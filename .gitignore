@@ -35,3 +35,6 @@ dist-ssr
 .native-node
 # server bundle 本地运行配置落点（构建产物，不入库）
 apps/config/
+
+# superpowers skill 会话过程产物（brainstorm/sdd 状态、截图、日志）
+.superpowers/

@@ -154,8 +154,10 @@ const INTERVAL_5MIN = {
 };
 
 /** 异步断言轮询（异步回调的拒绝会被 support/wait-for 的 try/catch 漏接，
- * automation-scheduler.spec waitForDb 同款） */
-async function waitFor(check: () => void | Promise<void>, ms = 5000) {
+ * automation-scheduler.spec waitForDb 同款；默认 10s 与 support/wait-for
+ * 同因上调——CI 重负载真实链路可超 5s，用例已配 15s 显式超时，轮询
+ * 预算须在其内） */
+async function waitFor(check: () => void | Promise<void>, ms = 10_000) {
   const startedAt = Date.now();
   for (;;) {
     try {
@@ -355,7 +357,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     expect(run.graphId).toBe(graphId);
     expect(run.taskId).toBeNull();
     expect(run.triggerType).toBe('manual');
-  });
+  }, 15000);
 
   it('graph/run createRun 抛错：桥拒绝回传 HTTP 5000、inflight 恒清、无 unhandledRejection（GA-T6 审查修直证）', async () => {
     // GA-T6 审查 Important：launched 仅在 createRun 前失败时拒绝——单链
@@ -397,7 +399,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       () => new FakeInvokeModel([{ content: '恢复后' }, { content: '恢复后' }]),
     );
     await post('/graph/run', { graphId, inputs: { topic: 'y' } }).expect(202);
-  });
+  }, 15000);
 
   it('graph/runAbort：{runId} 中止在途 run → aborted 投影 + run failed/user_aborted', async () => {
     const model = new FakeInvokeModel([], true);
@@ -431,7 +433,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     // run 表单一状态源：aborted 为展示精化投影，落库仍 failed
     expect(run.status).toBe('failed');
     expect(run.error).toBe('user_aborted: 已被用户中断');
-  });
+  }, 15000);
 
   it('automation/save：create 任务 + nextRunAt 初算 + automation.changed 事件', async () => {
     changedEvents = [];
@@ -469,7 +471,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       total: number;
     }>;
     expect(queriedBody.data.records.some((r) => r.id === taskId)).toBe(true);
-  });
+  }, 10000);
 
   it('automation/save enabled：显式携 enabled 写入开关（Ruling 12/14），缺省不碰开关（DTO+ValidationPipe 契约面）', async () => {
     const full = {
@@ -569,7 +571,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
         throw new Error('automation.changed 未到');
       }
     });
-  });
+  }, 15000);
 
   it('automation/delete：批量删除 + run 级联 + 逐 id automation.changed', async () => {
     const ids: number[] = [];

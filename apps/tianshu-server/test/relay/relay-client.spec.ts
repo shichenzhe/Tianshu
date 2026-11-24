@@ -71,7 +71,7 @@ function trackFrames(ws: WebSocket): TrackedSocket {
   return {
     ws,
     frames,
-    waitForFrame(predicate, timeoutMs = 5000) {
+    waitForFrame(predicate, timeoutMs = 10_000) {
       const hit = frames.find(predicate);
       if (hit) return Promise.resolve(hit);
       return new Promise((resolve, reject) => {

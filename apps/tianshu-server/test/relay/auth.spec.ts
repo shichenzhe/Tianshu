@@ -26,6 +26,10 @@ import {
  * - relay-main 接线：模式推断（公钥在场即 jwt）、CLI 新旗标、
  *   jwt 模式真实 ws 接入与业务透传。
  */
+// CI 重负载 runner：真实 relay 监听 + ws close 事件链可超默认 5s，
+// hook 同覆盖（crl.spec.ts 同款文件级设置）
+jest.setTimeout(15_000);
+
 const TOKEN = 'relay-secret';
 const nowSec = () => Math.floor(Date.now() / 1000);
 

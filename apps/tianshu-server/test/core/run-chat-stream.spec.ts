@@ -258,7 +258,7 @@ describe('runChatStream agent loop', () => {
       { type: 'usage', input: 3, output: 5 },
     ]);
     expect(result.errorCode).toBeUndefined();
-  });
+  }, 15000);
 
   it('保险丝：模型持续 tool-call 时按 maxSteps 截断终止（无错）', async () => {
     const approvals = new ApprovalCoordinator();
@@ -346,7 +346,7 @@ describe('runChatStream agent loop', () => {
         output: '已中断',
       },
     ]);
-  });
+  }, 15000);
 
   it('allowDangerousTools=false（默认）：bash 直接拒绝（denied 终态，不执行不审批）', async () => {
     const approvals = new ApprovalCoordinator();

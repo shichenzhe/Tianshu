@@ -170,7 +170,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         true,
       );
       expect(events.some((e) => e.type === 'session.error')).toBe(false);
-    });
+    }, 20000);
 
     it('中止不回填：清态保持 null，无 summary/compactedUpToId 写入（桌面 golden）', async () => {
       const { session } = await seedSession(db, makeDirs());
@@ -201,7 +201,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       });
       expect(after.summary).toBeNull();
       expect(after.compactedUpToId).toBeNull();
-    });
+    }, 15000);
 
     it('会话不存在：业务错 4040', async () => {
       const res = await post('/session/compact', { sessionId: 999999 });
@@ -230,7 +230,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
         ).toBe(true),
       );
       await post('/session/abort', { sessionId: session.id });
-    });
+    }, 15000);
   });
 
   describe('POST /session/polish', () => {

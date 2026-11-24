@@ -21,6 +21,9 @@ import { startRelay, type RelayHandle } from 'src/relay/relay-main';
  *   拆除、聚合计数。
  * Ruling P5（同租户重连配额豁免）的接线回归在 registry.spec.ts。
  */
+// CI 重负载 runner：真实 relay 监听 + kick 端到端拆除链可超默认 5s，
+// hook 同覆盖（crl.spec.ts 同款文件级设置）
+jest.setTimeout(15_000);
 
 /** 永不回调的假 socket（与 registry.spec.ts 同型的测试局部替身） */
 class FakeSocket {

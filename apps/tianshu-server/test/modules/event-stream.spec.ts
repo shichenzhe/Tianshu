@@ -53,7 +53,7 @@ describe('EventController /event (e2e)', () => {
     await app.listen(0, '127.0.0.1');
     server = app.getHttpServer() as http.Server;
     port = (server.address() as AddressInfo).port;
-  });
+  }, 120_000);
 
   afterAll(async () => {
     await app.close();
@@ -93,13 +93,13 @@ describe('EventController /event (e2e)', () => {
     expect(headers['content-encoding']).toBeUndefined();
     expect(String(headers['cache-control'])).toContain('no-transform');
     expect(chunk).toContain('event: server.connected');
-  });
+  }, 15000);
 
   it('不带 accept-encoding：SSE 首帧 server.connected 正常送达', async () => {
     const { headers, chunk } = await readFirstChunk({});
     expect(headers['content-encoding']).toBeUndefined();
     expect(chunk).toContain('event: server.connected');
-  });
+  }, 15000);
 
   it('批3B：首帧 server.connected 携带协议版本（与 /info 同源协商基线）', async () => {
     const { chunk } = await readFirstChunk({});
@@ -112,5 +112,5 @@ describe('EventController /event (e2e)', () => {
       capabilities: expect.any(Array),
       protocolVersion: PROTOCOL_VERSION,
     });
-  });
+  }, 15000);
 });

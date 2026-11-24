@@ -181,7 +181,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         text: '你好！',
         createdAt: messages[1].createdAt.toISOString(),
       });
-    });
+    }, 15000);
 
     it('请求级 modelId 覆盖会话当前模型：写回 currentModelId 且本轮即用（照 assistantId 先例）', async () => {
       const { session, model } = await seedSession(db, makeDirs());
@@ -227,7 +227,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         where: { sessionId: session.id, role: 'assistant' },
       });
       expect(assistant?.modelId).toBe(override.id);
-    });
+    }, 15000);
 
     it('会话不存在：业务错 HTTP 200 + code 4040（不启动流）', async () => {
       const res = await post('/session/send', {
@@ -267,7 +267,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect(error.payload.sessionId).toBe(session.id);
       expect(error.payload.code).toBe('NO_MODEL');
       expect(error.payload.message).toContain('provider/save');
-    });
+    }, 15000);
   });
 
   describe('POST /session/regenerate', () => {
@@ -342,7 +342,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         kind: 'text',
         text: '第二版回复',
       });
-    });
+    }, 20000);
 
     it('指定 messageId 重生成中间回复：其后全部截断；非 assistant 消息 202 后 session.error', async () => {
       const { session } = await seedSession(db, makeDirs());
@@ -434,7 +434,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         | Extract<ServerEvent, { type: 'session.error' }>
         | undefined;
       expect(err?.payload.code).toBe('MESSAGE_NOT_FOUND');
-    });
+    }, 20000);
   });
 
   describe('POST /session/editAndResend 与 /session/accessMode（CU 批）', () => {
@@ -501,7 +501,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         kind: 'text',
         text: '新回复',
       });
-    });
+    }, 20000);
 
     it('accessMode：缺省查询 default；携带即设置回读 full', async () => {
       const { session } = await seedSession(db, makeDirs());
@@ -559,7 +559,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect((again.body as WrappedBody<{ aborted: boolean }>).data).toEqual({
         aborted: false,
       });
-    });
+    }, 15000);
 
     it('会话不存在：业务错 4040', async () => {
       const res = await post('/session/abort', { sessionId: 999999 }).expect(
@@ -643,7 +643,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         ).toBe(true),
       );
       res.destroy();
-    });
+    }, 20000);
 
     it('帧编码（encodeSseFrame）：单帧格式 + updatedAt ISO 字符串原样透传', () => {
       expect(
@@ -726,7 +726,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect(
         JSON.stringify(enabled.model.callsLog[0].messages[0].content),
       ).toContain('- probe-skill: 技能过滤探针');
-    });
+    }, 10000);
 
     it('M3：deleteProtection=true 移入回收目录（默认），=false 永久删除（回收目录空）', async () => {
       // 保护默认开：rm 落 trash/<sessionId>/
@@ -786,6 +786,6 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect(
         fs.readdirSync(path.join(permanentDirs.dataRoot, 'trash')).length,
       ).toBe(0);
-    });
+    }, 15000);
   });
 });

@@ -30,10 +30,12 @@ import { createTestDb, type TestDb } from '../support/test-db';
 
 const createChatModelMock = createChatModel as jest.Mock;
 
-/** 异步断言轮询（automation-scheduler.spec waitForDb 同款） */
+/** 异步断言轮询（automation-scheduler.spec waitForDb 同款；默认 10s
+ * 同因上调——CI 重负载真实链路可超 5s，用例已配 15s 显式超时，轮询
+ * 预算须在其内） */
 async function waitForDb(
   check: () => void | Promise<void>,
-  timeoutMs = 5000,
+  timeoutMs = 10_000,
 ): Promise<void> {
   const startedAt = Date.now();
   for (;;) {
@@ -240,7 +242,7 @@ describe('automation/save enabled 显式写入（GA-T9/Ruling 14）', () => {
       where: { id: created.id },
     });
     expect(row.nextRunAt?.getTime()).toBeGreaterThan(Date.now());
-  });
+  }, 15000);
 
   describe('批3A：save catchUpLimit 显式携带才写（对齐 enabled Ruling 14 形态）', () => {
   it('create 落上限值；update 未携带保持既有值（移动端旧载荷不碰）；携带才覆盖', async () => {

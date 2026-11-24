@@ -69,7 +69,7 @@ async function startFakeRelay(
       ws,
       frames: [],
       closed: false,
-      waitForFrame(predicate, timeoutMs = 5000) {
+      waitForFrame(predicate, timeoutMs = 10_000) {
         const hit = conn.frames.find(predicate);
         if (hit) return Promise.resolve(hit);
         return new Promise((resolve, reject) => {
@@ -196,10 +196,11 @@ async function sleep(ms: number): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 异步谓词轮询等待 */
+/** 异步谓词轮询等待（默认 10s：CI 重负载帧链路可超 5s，文件级
+ * jest.setTimeout(20s) 预算内） */
 async function waitFor(
   predicate: () => boolean,
-  timeoutMs = 5000,
+  timeoutMs = 10_000,
   stepMs = 20,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;

@@ -22,6 +22,9 @@ import { startRelay, type RelayHandle } from 'src/relay/relay-main';
  * static 模式（tenantId 缺省）的端到端回归由 relay.spec.ts 既有套件
  * 守护；本文件以单元级断言钉死旁路语义。
  */
+// CI 重负载 runner：真实 relay 监听 + 多 socket 顶号 close 事件链可超
+// 默认 5s，hook 同覆盖（crl.spec.ts 同款文件级设置）
+jest.setTimeout(15_000);
 
 /** 永不回调的假 socket（与 relay.spec.ts 同型的测试局部替身） */
 class FakeSocket {

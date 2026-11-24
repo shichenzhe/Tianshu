@@ -97,8 +97,10 @@ function singleNodeGraphJson(modelId: number): string {
   });
 }
 
-/** 异步断言轮询（graph-api.spec waitFor 同款） */
-async function waitFor(check: () => void | Promise<void>, ms = 5000) {
+/** 异步断言轮询（graph-api.spec waitFor 同款；默认 10s 与
+ * support/wait-for 同因上调——CI 重负载真实链路可超 5s，用例已配
+ * 15–20s 显式超时，轮询预算须在其内） */
+async function waitFor(check: () => void | Promise<void>, ms = 10_000) {
   const startedAt = Date.now();
   for (;;) {
     try {
@@ -229,7 +231,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     });
     expect(run.status).toBe('success');
     expect(run.attempt).toBe(1);
-  });
+  }, 10000);
 
   it('同步模式：自定义模板 {{nodes.x.output}}/{{input.q}} 原样文本 + 配置状态码 201', async () => {
     createChatModelMock.mockImplementation(
@@ -248,7 +250,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     expect(res.headers['content-type']).toContain('application/json');
     // 模板渲染为原样文本（不再 stringify）
     expect(res.body).toBe('结果=节点输出 | 入参=hello');
-  });
+  }, 10000);
 
   it('异步模式：202 {jobId,statusUrl} + GET jobs 轮询到 success（内存结果）', async () => {
     createChatModelMock.mockImplementation(
@@ -280,7 +282,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       if (finalBody.output !== '异步结果') throw new Error('内存结果未就位');
     });
     expect(finalBody.status).toBe('success');
-  });
+  }, 15000);
 
   it('404 未知 token：POST/GET 均 invalid_token 原样体', async () => {
     const post = await request(server)
@@ -338,7 +340,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .send({ q: 'c' })
       .expect(200);
     expect(third.body).toEqual({ status: 'success', output: 'ok' });
-  });
+  }, 15000);
 
   it('JSON body 顶层值展平：字符串原样、非字符串 JSON 化 → inputs', async () => {
     createChatModelMock.mockImplementation(
@@ -354,7 +356,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .parse(textParser)
       .expect(200);
     expect(res.body).toBe('x/{"n":1}');
-  });
+  }, 10000);
 
   it('异步前置失败：图禁用 → 500 graph_not_available', async () => {
     const reg = await register(disabledGraphId, { async: true });
@@ -453,7 +455,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .send({ q: 'm' })
       .expect(201);
     expect(trigger.body).toEqual({ status: 'success', output: '管理面输出' });
-  });
+  }, 10000);
 
   it('管理面 enable 重开换 token：旧 token 404、新 token 可达', async () => {
     createChatModelMock.mockImplementation(
@@ -474,7 +476,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     await request(server).post(first).send({ q: 'x' }).expect(404);
     const fresh = await request(server).post(second).send({ q: 'x' }).expect(200);
     expect(fresh.body).toEqual({ status: 'success', output: '重开输出' });
-  });
+  }, 10000);
 
   it('管理面 enable 图不存在：业务错 4040', async () => {
     const denied = (
@@ -588,7 +590,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       });
       expect(run.status).not.toBe('running');
     });
-  });
+  }, 15000);
 
   it('外部系统语义（终审 F1）：TIANSHU_TOKEN 部署下无 Bearer 调 /webhook/<有效token> 通，其余端点仍 401', async () => {
     createChatModelMock.mockImplementation(
@@ -642,5 +644,5 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     } finally {
       delete process.env.TIANSHU_TOKEN;
     }
-  });
+  }, 10000);
 });

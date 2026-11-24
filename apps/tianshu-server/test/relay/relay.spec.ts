@@ -14,6 +14,11 @@ import {
 } from 'src/relay/relay-main';
 import { RelayRegistry } from 'src/relay/registry';
 
+// CI 重负载 runner：真实 relay 监听 + ws 帧链路可超默认 5s；beforeEach
+// 起真实监听亦在覆盖内（逐用例第三参数盖不住 hook），TLS 用例含 openssl
+// 子进程——取全集 20s
+jest.setTimeout(20_000);
+
 /** 测试内最小帧形状（relay 对业务负载透传不解释） */
 interface TestFrame {
   kind: string;

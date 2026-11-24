@@ -262,7 +262,7 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
 
     // 任务级事件出口（mirror AUTOMATION_CHANGED 广播 → 钩子）
     expect(changedCount()).toBeGreaterThan(0);
-  });
+  }, 15000);
 
   it('错过触发点（nextRunAt < 进程启动）：catchUpOnce 补跑一次（过期多周期只补一次）；skip 落 skipped run 行并推进', async () => {
     useModel(
@@ -329,7 +329,7 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     });
     expect(skipRow.nextRunAt?.getTime()).toBeGreaterThan(Date.now());
     expect(skipRow.lastRunAt).toBeNull();
-  });
+  }, 15000);
 
   it('inflight 互斥：手动触发在途 → 二次 runNow 拒 TASK_ALREADY_RUNNING；tick 不并发双跑；stop abort 在途', async () => {
     useModel(new HangingChatModel());

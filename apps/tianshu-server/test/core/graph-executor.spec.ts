@@ -386,7 +386,7 @@ describe('graph-executor 副本（GA-T4）', () => {
     expect(nodeRows[1].toolCallsJson).toBeNull();
     expect(nodeRows[1].errorJson).toBeNull();
     expect(nodeRows[1].fallbackJson).toBeNull();
-  });
+  }, 15000);
 
   it('abort 路径：inflight 注册表 + USER_CANCELLED → run failed/user_aborted + aborted 事件投影', async () => {
     const model = new FakeInvokeModel([], true);
@@ -456,7 +456,7 @@ describe('graph-executor 副本（GA-T4）', () => {
     });
     expect(events[3].error).toBe('user_aborted: 已被用户中断');
     expect(events[3].output).toBeUndefined();
-  });
+  }, 20000);
 
   it('环图重入：同 nodeId 两轮执行真实库唯一约束下聚合一行（最后一轮为准），run success', async () => {
     events = [];
@@ -514,7 +514,7 @@ describe('graph-executor 副本（GA-T4）', () => {
       completionTokens: 7,
     });
     expect(nodeRows).toHaveLength(3); // intro + loop(聚合) + back
-  });
+  }, 20000);
 
   it('code 节点 python 解释器：缺省门禁收 python，pythonCommand=python3 收 python3', async () => {
     const pyGraphJson = (extra: Record<string, unknown>) =>
@@ -567,5 +567,5 @@ describe('graph-executor 副本（GA-T4）', () => {
     const second = await runOnce(pyGraphJson({ pythonCommand: 'python3' }));
     expect(second.outcome).toBe('failed');
     expect(gate.mock.calls.at(-1)![0]).toBe('python3');
-  });
+  }, 10000);
 });

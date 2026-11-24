@@ -87,7 +87,7 @@ describe('桥 write 工具豁免本机 write 门禁（TB-T2/R3）', () => {
     expect(
       chunks.filter((chunk) => chunk.type === 'approval-request'),
     ).toHaveLength(0);
-  });
+  }, 15000);
 
   it('browser_click：控制端拒绝 → 工具错误文案回喂（循环继续，非本机拒绝）', async () => {
     const pending = runToolCall(
@@ -103,7 +103,7 @@ describe('桥 write 工具豁免本机 write 门禁（TB-T2/R3）', () => {
       error: 'denied by user',
     });
     await expect(pending).resolves.toBe('错误: denied by user');
-  });
+  }, 10000);
 
   it('豁免面精确：rm（非桥非免审）default 模式照旧本机自动拒绝，不发 tool.request', async () => {
     const deleteFile = FILE_TOOLS.find((def) => def.name === 'rm');

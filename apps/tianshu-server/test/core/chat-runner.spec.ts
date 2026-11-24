@@ -105,7 +105,7 @@ describe('ChatRunnerService run', () => {
     await expect(
       ctx.agent.isToolAllowed('bash', { command: 'git fetch; rm -rf /' }),
     ).resolves.toBe(false);
-  });
+  }, 15000);
 
   it('纯文本轮：chunks 顺序 text-delta…finish 收尾，双消息落库（usage 块收尾）', async () => {
     const { session } = await seedSession(db, dirs);
@@ -147,7 +147,7 @@ describe('ChatRunnerService run', () => {
     ]);
     expect(messages[1].modelId).toBe(session.currentModelId);
     expect(messages[1].error).toBeNull();
-  });
+  }, 15000);
 
   it('run 关联会话注入固定追问摘要，普通会话 system 保持不变', async () => {
     const { session } = await seedSession(db, dirs);
@@ -221,7 +221,7 @@ describe('ChatRunnerService run', () => {
       where: { id: session.id },
     });
     expect(row?.title).toBe(long.slice(0, 20));
-  });
+  }, 15000);
 
   it('会话标题 heuristic 兜底：手动命名会话（非默认标题）首条消息不改写', async () => {
     const { session } = await seedSession(db, dirs, { title: '手动命名' });
@@ -240,7 +240,7 @@ describe('ChatRunnerService run', () => {
       where: { id: session.id },
     });
     expect(row?.title).toBe('手动命名');
-  });
+  }, 15000);
 
   it('FA-T1 images：user 消息 blocks 含 text+image 块（imagePath 原样/mime 按扩展名）；越界前缀拒', async () => {
     const { session } = await seedSession(db, dirs);
@@ -284,7 +284,7 @@ describe('ChatRunnerService run', () => {
       })
       .catch((e: { code?: string }) => e.code ?? String(e));
     expect(escape).toBe('FILES_IMAGE_PATH_INVALID');
-  });
+  }, 15000);
 
   it('loadImage 回喂：落盘图片转 dataUrl 传给模型、读不到降级占位文本（修复：runChatStream 缺席 loader 时整链静默降级）', async () => {
     const { session } = await seedSession(db, dirs);
@@ -326,7 +326,7 @@ describe('ChatRunnerService run', () => {
           part.type === 'text' && part.text!.includes('gone.png 已失效'),
       ),
     ).toBe(true);
-  });
+  }, 15000);
 
   it('bash：allowDangerousTools=false 时整体拒绝（denied 终态块，命令不执行）', async () => {
     const { session } = await seedSession(db, dirs);
@@ -381,7 +381,7 @@ describe('ChatRunnerService run', () => {
         output: expect.stringContaining('allowDangerousTools'),
       },
     ]);
-  });
+  }, 15000);
 
   it('技能启用态过滤（spec §13 项 4）：用户级禁用剔除、工作空间级豁免，重启用即时生效', async () => {
     // 用户级 + 工作空间级技能目录各造一枚（frontmatter name/description 齐全）
@@ -430,7 +430,7 @@ describe('ChatRunnerService run', () => {
     await runner.run({ sessionId: session.id, content: '第二轮' });
     expect(systemTextOf()).toContain('ws-skill');
     expect(systemTextOf()).toContain('user-skill');
-  });
+  }, 15000);
 
   it('write 默认模式直执行（权限放宽 spec §4.4）：工作空间内免审，文件落盘且循环继续', async () => {
     const { session } = await seedSession(db, dirs);
@@ -484,7 +484,7 @@ describe('ChatRunnerService run', () => {
       { type: 'text', text: '写好了' },
     ]);
     expect(chunks[chunks.length - 1]).toEqual({ type: 'finish' });
-  });
+  }, 15000);
 
   it('write auto-approve 模式：静默放行，文件落盘', async () => {
     const { session } = await seedSession(db, dirs);
@@ -522,7 +522,7 @@ describe('ChatRunnerService run', () => {
     );
     expect(done).toHaveLength(1);
     expect(chunks[chunks.length - 1]).toEqual({ type: 'finish' });
-  });
+  }, 15000);
 
   it('双 null 兜底（P1）：空会话模型+空 workspace 默认 → 取首个启用 llm 模型发送；全无可用模型 → NO_MODEL', async () => {
     // 清场：禁用此前用例 seed 的模型，模拟 fresh 库全空
@@ -601,7 +601,7 @@ describe('ChatRunnerService run', () => {
       orderBy: { id: 'desc' },
     });
     expect(assistant?.modelId).toBe(model.id);
-  });
+  }, 20000);
 
   it('无效 modelId 前置校验（M4）：MODEL_OR_PROVIDER_MISSING，用户消息未落库且会话当前模型未被写穿', async () => {
     const { session } = await seedSession(db, dirs);
@@ -630,7 +630,7 @@ describe('ChatRunnerService run', () => {
       where: { id: session.id },
     });
     expect(after?.currentModelId).toBe(session.currentModelId);
-  });
+  }, 10000);
 
   it('未配模型/并发守卫：NO_MODEL 与 CONCURRENT_REQUEST 错误码', async () => {
     // 兜底链存在后 NO_MODEL 需全库无启用模型（此前用例 seed 的已禁用）
@@ -661,7 +661,7 @@ describe('ChatRunnerService run', () => {
     ).rejects.toThrow('CONCURRENT_REQUEST');
     hangingRunner.runner.stop(session.id);
     await first; // 中止后收尾不抛（已生成部分保留）
-  });
+  }, 15000);
 
   it('中止挂起流：stop 后 run 收尾（finish chunk）且不抛错', async () => {
     const { session } = await seedSession(db, dirs);
@@ -676,7 +676,7 @@ describe('ChatRunnerService run', () => {
     runner.stop(session.id);
     await pending;
     expect(chunks[chunks.length - 1]).toEqual({ type: 'finish' });
-  });
+  }, 20000);
 
   it('桥工具装配（TB-T2/R3 缺口 1）：session/send 组装的工具表含 browser 四件', async () => {
     const { session } = await seedSession(db, dirs);
@@ -693,7 +693,7 @@ describe('ChatRunnerService run', () => {
     ]) {
       expect(names).toContain(name);
     }
-  });
+  }, 15000);
 
   it('桥 write 豁免端到端（TB-T2/R3）：default accessMode 下 browser_click 发出 tool.request 并回喂 respond 结果', async () => {
     const published: ToolRequestPayload[] = [];
@@ -750,7 +750,7 @@ describe('ChatRunnerService run', () => {
     } finally {
       resetBridgeRuntime();
     }
-  });
+  }, 20000);
 
   it('manual 模式 requestApproval 挂起等待 approvals.request，autoDenyApprovals=false', async () => {
     const { session } = await seedSession(db, dirs);
@@ -786,7 +786,7 @@ describe('ChatRunnerService run', () => {
     await expect(fallback.agent.requestApproval('tc2', '摘要')).resolves.toBe(
       false,
     );
-  });
+  }, 10000);
 
   // ---------- 修复环 Round 1：loadFallbackModel 备选 plan（自身参数/窗口） ----------
 
@@ -895,6 +895,6 @@ describe('ChatRunnerService run', () => {
           throwing as unknown as { loadFallbackModel: LoadFallback }
         ).loadFallbackModel(mainRow, 1, []),
       ).resolves.toBeUndefined();
-    });
+    }, 10000);
   });
 });

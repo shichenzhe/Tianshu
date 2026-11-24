@@ -146,6 +146,16 @@ describe("GraphRunTraceView", () => {
     );
   });
 
+  it("展开后点击详情区文本（复制意图）不冒泡触发收起——详情保持展开", () => {
+    renderView(<GraphRunTraceView trace={entries} />);
+    fireEvent.click(screen.getByText("收集"));
+    expect(screen.getByText("上游节点输出预览文本")).toBeTruthy();
+    // 点击详情内文本：冒泡到行 onToggle 会收起（缺陷），须保持展开
+    fireEvent.click(screen.getByText("上游节点输出预览文本"));
+    expect(screen.getByText("上游节点输出预览文本")).toBeTruthy();
+    expect(screen.getByText("chat:orchestration.trace.output")).toBeTruthy();
+  });
+
   it("outputImage 存在 → 渲染缩略图且不显示路径文本 pre", async () => {
     const trace: TraceEntry[] = [
       {

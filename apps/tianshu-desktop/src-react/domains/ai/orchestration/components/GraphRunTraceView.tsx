@@ -188,7 +188,11 @@ function TraceDetail({
   const failed = entry.status === "failed";
   const outputText = full?.output ?? entry.outputPreview;
   return (
+    // 详情区整体阻断冒泡：行 onToggle 挂在 li 上，点击/选中区内文本
+    // （复制意图）不得触发收起（原缺陷：点详情即折叠，无法复制）；
+    // 行头仍为唯一展开/收起触发区
     <div
+      onClick={(e) => e.stopPropagation()}
       className={`mt-1 ml-4 flex flex-col gap-1 rounded-md p-2 ${
         failed ? "bg-destructive/5" : "bg-muted/40"
       }`}
@@ -211,11 +215,9 @@ function TraceDetail({
           <p className="text-xs font-medium text-muted-foreground">
             {t("chat:orchestration.trace.output")}
           </p>
-          {/* 点 chip 开 lightbox：阻断冒泡防行折叠（chip 与行展开点击互斥，
-              MessageImage 2026-10-24 chip 化后必须） */}
-          <div onClick={(e) => e.stopPropagation()}>
-            <MessageImage imagePath={entry.outputImage} />
-          </div>
+          {/* 点 chip 开 lightbox：详情区根 div 已阻断冒泡防行折叠
+              （chip 与行展开点击互斥） */}
+          <MessageImage imagePath={entry.outputImage} />
         </div>
       ) : (
         outputText && (

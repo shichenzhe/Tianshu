@@ -146,3 +146,93 @@ describe("makeOAuthProvider 非持久面形状", () => {
     expect(onRedirect).toHaveBeenCalledWith(url);
   });
 });
+
+describe("makeOAuthProvider 刷新单飞与授权会话关闭（B1 review 修复波）", () => {
+  it("并发 auth 链（clientInformation→tokens）单飞：rt 旧值只发一次，等待方拿刷新后新值", async () => {
+    const { provider } = makeProvider({ state: initialState });
+    // callTool A 401 → auth() 链：clientInformation 紧随 tokens（刷新候选读）
+    await provider.clientInformation();
+    const firstRead = await provider.tokens();
+    expect(firstRead?.refresh_token).toBe("rt-0");
+    // callTool B 401 → 第二条 auth 链并发到来（刷新在途）
+    await provider.clientInformation();
+    const secondRead = provider.tokens();
+    // A 的刷新落地（saveTokens 换发 rt-1）
+    await provider.saveTokens({
+      access_token: "at-1",
+      token_type: "Bearer",
+      refresh_token: "rt-1",
+    });
+    const second = await secondRead;
+    expect(second?.refresh_token).toBe("rt-1");
+    // rt-0 只被发出去一次——第二次读未再取到旧值（无同 token 并发刷新）
+    expect(second?.refresh_token).not.toBe("rt-0");
+  });
+
+  it("普通 header 读（无 clientInformation 前缀）不等待在途刷新窗口", async () => {
+    const { provider } = makeProvider({ state: initialState });
+    await provider.clientInformation();
+    await provider.tokens(); // 打开刷新窗口
+    // 无前缀普通读：立即返回当前值（不悬挂——请求带旧 token 401 后自会进单飞链）
+    const plain = await provider.tokens();
+    expect(plain?.refresh_token).toBe("rt-0");
+  });
+
+  it("redirectToAuthorization 走交互分支时关闭刷新窗口（无 saveTokens 也不死等）", async () => {
+    const { provider, onRedirect } = makeProvider({ state: initialState });
+    await provider.clientInformation();
+    await provider.tokens(); // 窗口开
+    await provider.redirectToAuthorization(
+      new URL("https://auth.example.com/a"),
+    );
+    expect(onRedirect).toHaveBeenCalledTimes(1);
+    // 窗口已关：后续 auth 链不等待
+    await provider.clientInformation();
+    const read = await provider.tokens();
+    expect(read?.refresh_token).toBe("rt-0");
+  });
+
+  it("settle 后 redirectToAuthorization 抛错且不再触达 onRedirect（防死胡同浏览器）", async () => {
+    const { provider, onRedirect } = makeProvider({ state: initialState });
+    const url = new URL("https://auth.example.com/authorize");
+    await provider.redirectToAuthorization(url);
+    expect(onRedirect).toHaveBeenCalledTimes(1);
+    provider.settle();
+    await expect(provider.redirectToAuthorization(url)).rejects.toThrow(
+      /MCP_OAUTH_SESSION_CLOSED/,
+    );
+    expect(onRedirect).toHaveBeenCalledTimes(1);
+    // settle 不影响 token 读写面（callTool 期刷新仍可用）
+    await provider.saveTokens({
+      access_token: "at-2",
+      token_type: "Bearer",
+    });
+    expect((await provider.tokens())?.access_token).toBe("at-2");
+  });
+
+  it("settle 使在途刷新窗口的等待方立即放行", async () => {
+    const { provider } = makeProvider({ state: initialState });
+    await provider.clientInformation();
+    await provider.tokens(); // 窗口开
+    await provider.clientInformation();
+    const waiting = provider.tokens();
+    provider.settle();
+    await expect(waiting).resolves.toMatchObject({ access_token: "at-0" });
+  });
+});
+
+describe("oauthRequestHeaders（静态 Authorization 剥离）", () => {
+  it("OAuth 分支剥离 Authorization 键（大小写不敏感），其余头保留", async () => {
+    const { oauthRequestHeaders } =
+      await import("../../electron/domains/ai/agent/mcp-oauth");
+    expect(
+      oauthRequestHeaders({
+        Authorization: "Bearer static",
+        "X-Key": "v",
+        authorization: "Bearer dup",
+      }),
+    ).toEqual({ "X-Key": "v" });
+    expect(oauthRequestHeaders(undefined)).toEqual({});
+    expect(oauthRequestHeaders({ "X-Key": "v" })).toEqual({ "X-Key": "v" });
+  });
+});

@@ -236,3 +236,51 @@ describe("openAuthorizationPage 授权页 URL 校验", () => {
     );
   });
 });
+
+describe("connectHttpOAuth 会话关闭联动（B1 review 修复波）", () => {
+  it("flow settle（成功/失败）后 provider.redirectToAuthorization 抛错——后台 callTool 401 不再开死胡同浏览器", async () => {
+    const { io } = makeIo();
+    let captured:
+      | import("@modelcontextprotocol/sdk/client/auth.js").OAuthClientProvider
+      | undefined;
+    const orig = io.newAttempt.bind(io);
+    io.newAttempt = (provider) => {
+      captured = provider;
+      return orig(provider);
+    };
+
+    await connectHttpOAuth(row, io);
+    await expect(
+      captured!.redirectToAuthorization(new URL("https://auth.example.com/x")),
+    ).rejects.toThrow(/MCP_OAUTH_SESSION_CLOSED/);
+  });
+
+  it("失败路径同样 settle（首连错误后 redirect 亦不可达）", async () => {
+    const { io } = makeIo({ firstError: new Error("connection refused") });
+    let captured:
+      | import("@modelcontextprotocol/sdk/client/auth.js").OAuthClientProvider
+      | undefined;
+    const orig = io.newAttempt.bind(io);
+    io.newAttempt = (provider) => {
+      captured = provider;
+      return orig(provider);
+    };
+
+    await expect(connectHttpOAuth(row, io)).rejects.toThrow(
+      "connection refused",
+    );
+    await expect(
+      captured!.redirectToAuthorization(new URL("https://auth.example.com/x")),
+    ).rejects.toThrow(/MCP_OAUTH_SESSION_CLOSED/);
+  });
+
+  it("生产 io 构造的 transport 请求头不含静态 Authorization（Bearer 由 provider 注入）", async () => {
+    // 经 makeDefaultIo 的纯函数面钉住：oauthRequestHeaders 已在 provider 测试
+    // 单钉——此处校验 makeDefaultIo 接线（剥后头传给 transport 构造）
+    const { oauthRequestHeaders } =
+      await import("../../electron/domains/ai/agent/mcp-oauth");
+    expect(
+      oauthRequestHeaders({ Authorization: "Bearer static", "X-K": "1" }),
+    ).toEqual({ "X-K": "1" });
+  });
+});

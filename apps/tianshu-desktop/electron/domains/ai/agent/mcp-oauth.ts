@@ -47,18 +47,63 @@ export interface MakeOAuthProviderOptions {
   onRedirect: (url: URL) => void | Promise<void>;
 }
 
+/** provider 本体 + 授权会话收口（flow settle 后 redirect 不可达） */
+export type McpOAuthProvider = OAuthClientProvider & {
+  /** 授权会话结束（连接流程 settle）：后续 redirectToAuthorization 抛错 */
+  settle(): void;
+};
+
+/** 在途刷新窗口的兜底时限（刷新 HTTP 挂死时防后续 auth 链死等） */
+const REFRESH_WINDOW_TIMEOUT_MS = 30_000;
+
 /**
  * 构造 OAuthClientProvider：内存持有当前授权态副本，写方法合并后整体
  * 密封落库（writeOAuthToken）。SDK 在 401/token 过期时经本面读取与刷新。
+ *
+ * 刷新单飞（B1 review 修复波）：SDK auth() 刷新链的调用序为
+ * clientInformation() 紧随 tokens()（普通请求头构造只读 tokens）——
+ * provider 据此识别刷新候选读：首个读取开「在途刷新窗口」，窗口内并发
+ * 到来的后续刷新读 await 同一 promise（saveTokens/redirect/settle/超时
+ * 收口），旧 refresh_token 只被发出去一次——防 rotating-refresh AS 上
+ * 同 token 并发刷新触发整族吊销。
  */
 export function makeOAuthProvider(
   row: McpOAuthRow,
   opts: MakeOAuthProviderOptions,
-): OAuthClientProvider {
+): McpOAuthProvider {
   // 副本隔离：不改动调用方传入的 oauthState 对象
   const state: McpOAuthState = { ...row.oauthState };
   const persist = (): Promise<void> => writeOAuthToken(row.id, state);
-  return {
+
+  // auth() 链上下文标记：clientInformation() 置位，紧随的 tokens() 消费
+  let authChainRead = false;
+  // 在途刷新窗口（resolve 后等待方放行重读最新 tokens）
+  let refreshWindow: {
+    done: Promise<void>;
+    resolve: () => void;
+    timer: ReturnType<typeof setTimeout>;
+  } | null = null;
+  // 授权会话已收口（connectHttpOAuth 流程结束）
+  let settled = false;
+
+  const closeRefreshWindow = (): void => {
+    if (refreshWindow) {
+      clearTimeout(refreshWindow.timer);
+      refreshWindow.resolve();
+      refreshWindow = null;
+    }
+  };
+
+  const openRefreshWindow = (): void => {
+    let resolve!: () => void;
+    const done = new Promise<void>((r) => (resolve = r));
+    const timer = setTimeout(closeRefreshWindow, REFRESH_WINDOW_TIMEOUT_MS);
+    // 不阻塞进程退出/测试收尾
+    timer.unref?.();
+    refreshWindow = { done, resolve, timer };
+  };
+
+  const provider: McpOAuthProvider = {
     get redirectUrl(): string {
       return opts.redirectUrl;
     },
@@ -69,16 +114,31 @@ export function makeOAuthProvider(
       };
     },
     state: () => opts.state,
-    clientInformation: async () => state.clientInformation,
+    clientInformation: async () => {
+      authChainRead = true;
+      return state.clientInformation;
+    },
     saveClientInformation: async (clientInformation) => {
       state.clientInformation = clientInformation;
       await persist();
     },
-    tokens: async () => state.tokens,
+    tokens: async () => {
+      const authDriven = authChainRead;
+      authChainRead = false;
+      if (authDriven && refreshWindow) {
+        // 在途刷新：等其落地（saveTokens/redirect/settle/超时）再读最新值
+        await refreshWindow.done;
+      } else if (authDriven) {
+        openRefreshWindow();
+      }
+      // 普通 header 读不等待（带旧 token 401 后自会进单飞链）
+      return state.tokens;
+    },
     saveTokens: async (tokens) => {
       state.tokens = tokens;
       // 落库时刻随写（oauthSummary 过期判定源）
       state.tokensSavedAt = Date.now();
+      closeRefreshWindow();
       await persist();
     },
     saveCodeVerifier: async (codeVerifier) => {
@@ -86,8 +146,24 @@ export function makeOAuthProvider(
       await persist();
     },
     codeVerifier: async () => state.codeVerifier ?? "",
-    redirectToAuthorization: (url) => opts.onRedirect(url),
+    redirectToAuthorization: async (url: URL) => {
+      // 交互分支不再有刷新落地：关窗口防后续刷新读死等
+      closeRefreshWindow();
+      if (settled) {
+        // flow 已结束（loopback 已关）：授权码无处可回，开浏览器只会得到
+        // 死胡同页——拒绝并引导重连重新授权
+        throw new Error(
+          "MCP_OAUTH_SESSION_CLOSED: 授权会话已结束，请重连该服务重新授权",
+        );
+      }
+      await opts.onRedirect(url);
+    },
+    settle: () => {
+      settled = true;
+      closeRefreshWindow();
+    },
   };
+  return provider;
 }
 
 // ---------------------------------------------------------------------------
@@ -122,11 +198,30 @@ export async function openAuthorizationPage(url: string | URL): Promise<void> {
   await shell.openExternal(raw);
 }
 
+/**
+ * OAuth 分支请求头归一（B1 review 修复波）：剥离静态 Authorization 键
+ * （大小写不敏感）——SDK _commonHeaders 的 merge 顺序 extraHeaders 后置，
+ * 残留静态头会覆盖 provider 注入的 Bearer token，授权形同虚设。非
+ * Authorization 头保留（静态自定义头与 OAuth 共存）。
+ */
+export function oauthRequestHeaders(
+  headers?: Record<string, string>,
+): Record<string, string> {
+  if (!headers) return {};
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() !== "authorization") {
+      kept[key] = value;
+    }
+  }
+  return kept;
+}
+
 /** 生产 io：真实 SDK transport/Client + loopback + shell */
 function makeDefaultIo(row: McpOauthConnectRow): OAuthConnectIo {
   const buildTransport = (provider: OAuthClientProvider) =>
     new StreamableHTTPClientTransport(new URL(row.url!), {
-      requestInit: { headers: row.headers ?? {} },
+      requestInit: { headers: oauthRequestHeaders(row.headers) },
       authProvider: provider,
     });
   const connectTransport = async (
@@ -196,8 +291,9 @@ export async function connectHttpOAuth(
     if (!row.url) throw new Error(`MCP 服务 ${row.name} 缺少 url`);
     const state = randomOAuthState();
     const loopback = await io.startLoopback(state);
+    let provider: McpOAuthProvider | undefined;
     try {
-      const provider = makeOAuthProvider(row, {
+      provider = makeOAuthProvider(row, {
         redirectUrl: loopback.redirectUrl,
         state,
         onRedirect: (url) => io.openExternal(String(url)),
@@ -223,6 +319,10 @@ export async function connectHttpOAuth(
         }
       }
     } finally {
+      // 授权会话收口（B1 review 修复波）：client 仍在服役（transport 持有
+      // provider 闭包），settle 后其 callTool 期 401→刷新失败→redirect 链
+      // 不再开死胡同浏览器（loopback 已关，授权码无处可回）
+      provider?.settle();
       await loopback.close();
     }
   })();

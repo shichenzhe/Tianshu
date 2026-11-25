@@ -364,7 +364,8 @@ export interface GraphExecutorPorts {
     userId: number,
   ): Promise<Array<{ id: number; name: string }>>;
   /** model_missing 停调度（desktop advanceTaskAfterRun 的
-   * automationTask.update error+disabled 分支） */
+   * automationTask.update error+disabled 分支；data 载荷精确为
+   * `{status:"error", enabled:false, statusNote:"model_missing"}`） */
   markTaskModelMissing(taskId: number): Promise<void>;
 
   // ---- 推送面 ----

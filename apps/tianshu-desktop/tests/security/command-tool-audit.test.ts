@@ -6,6 +6,7 @@ vi.mock("../../electron/commons/Log", () => ({
 }));
 
 import { makeRunCommandTool } from "../../electron/domains/ai/agent/command-tool";
+import { toolResultText } from "@tianshu/core";
 import type { SecurityEvent } from "../../src-react/domains/security/model/types";
 
 const CTX = { workspacePath: "/tmp/ws", sessionId: 1 };
@@ -18,7 +19,7 @@ describe("bash 安全事件", () => {
       { ...CTX, onSecurityEvent: (e) => events.push(e) },
       { command: "rm -rf /Users/x/data" },
     );
-    expect(out).toContain("安全策略拦截");
+    expect(toolResultText(out)).toContain("安全策略拦截");
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({
       eventType: "command-safety.blocked",

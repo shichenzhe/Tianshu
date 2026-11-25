@@ -6,6 +6,7 @@
  * electron/prisma 经 vi.mock 替身。
  */
 import { describe, expect, it, vi } from "vitest";
+import { toolResultText } from "@tianshu/core";
 
 vi.mock("electron", () => ({
   // 安全批：密封链引 safeStorage（降级形态——master-key 走 hex 路径）
@@ -157,7 +158,7 @@ describe("makeLibrarySearchTool 语义向量版", () => {
       embed: async () => [[1]],
       search: vi.fn(),
     }).execute(ctx(), { query: "q" });
-    expect(out).toBe("错误: 资料库向量块模型标识异常: xyz");
+    expect(toolResultText(out)).toBe("错误: 资料库向量块模型标识异常: xyz");
 
     const db = makeDb({ latestModel: "9", byWhere: () => [] });
     const out2 = await makeLibrarySearchTool({
@@ -167,7 +168,7 @@ describe("makeLibrarySearchTool 语义向量版", () => {
       },
       search: vi.fn(),
     }).execute(ctx(), { query: "q" });
-    expect(out2).toBe("错误: 检索向量化失败: boom");
+    expect(toolResultText(out2)).toBe("错误: 检索向量化失败: boom");
   });
 
   it("空白 query 返回空文案；kind=read；query 截 100 透传降级检索", async () => {

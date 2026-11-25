@@ -19,6 +19,7 @@ import {
   makeWorkflowWriteTool,
 } from "../../electron/domains/ai/orchestration/create-workflow";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";
+import { toolResultText } from "@tianshu/core";
 
 /** 合法双节点图（llm 起步串行） */
 const VALID_GRAPH = {
@@ -193,12 +194,12 @@ describe("workflow_write 新建模式（无 id）", () => {
   it("新建缺 graphJson / 缺 name → 模式错误文案（不落库）", async () => {
     const stubs = createStubs();
     const tool = makeWorkflowWriteTool(stubs as never);
-    expect(await tool.execute(CTX, { name: "x" })).toContain(
+    expect(toolResultText(await tool.execute(CTX, { name: "x" }))).toContain(
       "新建须提供 name 与 graphJson",
     );
-    expect(await tool.execute(CTX, { graphJson: VALID_GRAPH })).toContain(
-      "新建须提供 name 与 graphJson",
-    );
+    expect(
+      toolResultText(await tool.execute(CTX, { graphJson: VALID_GRAPH })),
+    ).toContain("新建须提供 name 与 graphJson");
     expect(stubs.graphs).toHaveLength(0);
   });
 
@@ -209,7 +210,7 @@ describe("workflow_write 新建模式（无 id）", () => {
       { ...CTX, sessionId: 999 },
       { name: "x", graphJson: VALID_GRAPH },
     );
-    expect(result).toContain("错误");
+    expect(toolResultText(result)).toContain("错误");
     expect(stubs.graphs).toHaveLength(0);
   });
 
@@ -224,7 +225,7 @@ describe("workflow_write 新建模式（无 id）", () => {
       name: "dup",
       graphJson: VALID_GRAPH,
     });
-    expect(second).toContain("已存在");
+    expect(toolResultText(second)).toContain("已存在");
     expect(stubs.graphs).toHaveLength(1);
   });
 
@@ -305,8 +306,8 @@ describe("workflow_write 更新模式（带 id）", () => {
       version: 5,
       name: "x",
     });
-    expect(conflict).toContain("版本冲突");
-    expect(conflict).toContain("version=1");
+    expect(toolResultText(conflict)).toContain("版本冲突");
+    expect(toolResultText(conflict)).toContain("version=1");
     const invalid = await update.execute(CTX, {
       id: 1,
       version: 1,
@@ -320,12 +321,12 @@ describe("workflow_write 更新模式（带 id）", () => {
     const create = makeWorkflowWriteTool(stubs as never);
     await create.execute(CTX, { name: "m-flow", graphJson: VALID_GRAPH });
     const update = makeWorkflowWriteTool(stubs as never);
-    expect(await update.execute(CTX, { id: 1, name: "x" })).toContain(
-      "更新须提供 version",
-    );
-    expect(await update.execute(CTX, { id: 1, version: 1 })).toContain(
-      "至少提供一个待改字段",
-    );
+    expect(
+      toolResultText(await update.execute(CTX, { id: 1, name: "x" })),
+    ).toContain("更新须提供 version");
+    expect(
+      toolResultText(await update.execute(CTX, { id: 1, version: 1 })),
+    ).toContain("至少提供一个待改字段");
   });
 
   it("更新成功 → notify 恰一次；版本冲突不 notify", async () => {
@@ -346,7 +347,7 @@ describe("workflow_write 更新模式（带 id）", () => {
       version: 9,
       name: "x",
     });
-    expect(conflict).toContain("版本冲突");
+    expect(toolResultText(conflict)).toContain("版本冲突");
     expect(notify).toHaveBeenCalledTimes(1);
   });
 });
@@ -387,7 +388,9 @@ describe("workflow_read（无参=清单；id/name=详情）", () => {
   it("详情态：不存在 → 明确错误", async () => {
     const stubs = createStubs();
     const read = makeWorkflowReadTool(stubs as never);
-    expect(await read.execute(CTX, { id: 99 })).toContain("不存在");
+    expect(toolResultText(await read.execute(CTX, { id: 99 }))).toContain(
+      "不存在",
+    );
   });
 });
 
@@ -416,7 +419,7 @@ describe("run_workflow 工具（异步触发）", () => {
       const launch = vi.fn();
       const run = makeRunWorkflowTool({ ...stubs, launch } as never);
       const result = await run.execute(CTX, { id: 1 });
-      expect(result).toContain("正在运行");
+      expect(toolResultText(result)).toContain("正在运行");
       expect(launch).not.toHaveBeenCalled();
     } finally {
       graphTestInflight.delete(1);
@@ -429,12 +432,18 @@ describe("run_workflow 工具（异步触发）", () => {
     await write.execute(CTX, { name: "w-flow", graphJson: VALID_GRAPH });
     const launch = vi.fn();
     const run = makeRunWorkflowTool({ ...stubs, launch } as never);
-    expect(await run.execute(CTX, { id: 99 })).toContain("不存在");
+    expect(toolResultText(await run.execute(CTX, { id: 99 }))).toContain(
+      "不存在",
+    );
     expect(
-      await run.execute({ ...CTX, workspacePath: "" }, { id: 1 }),
+      toolResultText(
+        await run.execute({ ...CTX, workspacePath: "" }, { id: 1 }),
+      ),
     ).toContain("未绑定工作空间");
     expect(
-      await run.execute({ ...CTX, workspacePath: "/other" }, { id: 1 }),
+      toolResultText(
+        await run.execute({ ...CTX, workspacePath: "/other" }, { id: 1 }),
+      ),
     ).toContain("工作空间记录");
     expect(launch).not.toHaveBeenCalled();
   });

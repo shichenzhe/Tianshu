@@ -11,6 +11,7 @@
  * ——write 审批挂起同款语义）。纯 Node（禁 import electron），vitest 直测。
  */
 import { z } from "zod";
+import { toolError, toolResultText, type ToolResult } from "@tianshu/core";
 import { registry } from "./tool-registry";
 import type { ToolContext, ToolDefinition } from "./file-tools";
 import { confirmForms } from "./confirm-registry";
@@ -54,14 +55,15 @@ export type ConfirmFormToolArgs = z.infer<typeof confirmFormArgsSchema>;
 
 /** run_workflow 执行体注入（默认经 registry 直调；测试注 stub 隔离
  *  tool-registry 的 electron 依赖链）。inputs 值 typed（切片 D4：卡片
- *  number/boolean 控件产原生值，run_workflow 入口归一再收口） */
+ *  number/boolean 控件产原生值，run_workflow 入口归一再收口）；
+ *  回执为 ToolResult（工具协议口径），拼回执文本时经 toolResultText 收口 */
 export type RunWorkflowExecutor = (
   ctx: ToolContext,
   args: {
     id: number;
     inputs?: Record<string, string | number | boolean>;
   },
-) => Promise<string>;
+) => Promise<ToolResult>;
 
 export function makeConfirmFormTool(deps: {
   graphDefinition: WorkflowGraphPrismaLike;
@@ -77,7 +79,7 @@ export function makeConfirmFormTool(deps: {
       const def = registry.find("run_workflow");
       if (!def) {
         return Promise.resolve(
-          "错误: run_workflow 工具未注册（无法执行确认后的工作流）",
+          toolError("run_workflow 工具未注册（无法执行确认后的工作流）"),
         );
       }
       return def.execute(ctx, args);
@@ -90,17 +92,21 @@ export function makeConfirmFormTool(deps: {
     kind: "read",
     execute: async (ctx, args) => {
       if (ctx.sessionId === null) {
-        return "错误: 无会话上下文，无法呈现确认卡（图执行/无人值守场景不适用本工具）";
+        return toolError(
+          "无会话上下文，无法呈现确认卡（图执行/无人值守场景不适用本工具）",
+        );
       }
       const userId = await userIdOf(ctx, deps.session);
       if (userId === null) {
-        return "错误: 会话不存在，无法确定当前用户";
+        return toolError("会话不存在，无法确定当前用户");
       }
       const workflow = await deps.graphDefinition.findFirst({
         where: { id: args.workflowId, userId },
       });
       if (!workflow) {
-        return "错误: 工作流不存在（可先用 workflow_read 无参列清单核对 id）";
+        return toolError(
+          "工作流不存在（可先用 workflow_read 无参列清单核对 id）",
+        );
       }
       const decision = await confirmForms.request(ctx.sessionId, {
         workflowId: args.workflowId,
@@ -118,10 +124,14 @@ export function makeConfirmFormTool(deps: {
           decision.values[field.key] ?? field.value,
         ]),
       );
-      const receipt = await runWorkflow(ctx, {
-        id: args.workflowId,
-        inputs,
-      });
+      // 回执为 run_workflow 的 ToolResult——错误臂经 toolResultText 收口
+      // （错误文案同样拼进回执文本，与旧直返字符串口径逐字一致）
+      const receipt = toolResultText(
+        await runWorkflow(ctx, {
+          id: args.workflowId,
+          inputs,
+        }),
+      );
       return `用户已在确认卡上确认，工作流已按最终参数执行。回执：\n${receipt}`;
     },
   };

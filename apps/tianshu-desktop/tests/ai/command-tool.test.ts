@@ -23,6 +23,7 @@ import {
   isDangerousCommand,
   makeRunCommandTool,
 } from "../../electron/domains/ai/agent/command-tool";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 type SpawnOptionsShape = { cwd?: string; timeout?: number };
 type SpawnCall = [string, string[], SpawnOptionsShape];
@@ -187,16 +188,20 @@ describe("bash execute", () => {
     expect(opts.timeout).toBe(60_000);
   });
 
-  it("非零退出码 → 错误串含退出码与 stdout/stderr 合并输出", async () => {
+  it("非零退出码 → 错误臂含退出码与 stdout/stderr 合并输出", async () => {
     fakeSpawn({ exitCode: 2, stdout: "partial out", stderr: "err line" });
     const out = await tool.execute(defaultCtx(), { command: "failing-cmd" });
-    expect(out).toBe("错误: 命令失败（退出码 2）\npartial out\nerr line");
+    expect(toolResultText(out)).toBe(
+      "错误: 命令失败（退出码 2）\npartial out\nerr line",
+    );
   });
 
-  it("SIGTERM 结算 → 错误串带/超时标记", async () => {
+  it("SIGTERM 结算 → 错误臂带/超时标记", async () => {
     fakeSpawn({ exitCode: null, signal: "SIGTERM", stderr: "terminated" });
     const out = await tool.execute(defaultCtx(), { command: "sleep 999" });
-    expect(out).toBe("错误: 命令失败（退出码 -/超时）\nterminated");
+    expect(toolResultText(out)).toBe(
+      "错误: 命令失败（退出码 -/超时）\nterminated",
+    );
   });
 
   it("stdout 超 1MB 溢出 → 标注输出超限且保留已捕获输出（经 8KB 截断）", async () => {
@@ -204,9 +209,10 @@ describe("bash execute", () => {
     // 已捕获的 9000 字节经 mergeOutput 截 8KB 加标记
     fakeSpawn({ overflowBaseline: "y".repeat(9000) });
     const out = await tool.execute(defaultCtx(), { command: "npm install" });
-    expect(out.startsWith("错误: 命令失败（退出码 -/输出超限）\n")).toBe(true);
-    expect(out.endsWith("…（已截断）")).toBe(true);
-    expect(out.length).toBeLessThan(9000);
+    const text = toolResultText(out);
+    expect(text.startsWith("错误: 命令失败（退出码 -/输出超限）\n")).toBe(true);
+    expect(text.endsWith("…（已截断）")).toBe(true);
+    expect(text.length).toBeLessThan(9000);
   });
 
   it("spawn 级失败（error 事件）→ 命令启动失败且不带输出", async () => {
@@ -215,7 +221,7 @@ describe("bash execute", () => {
     });
     fakeSpawn({ error });
     const out = await tool.execute(defaultCtx(), { command: "npm install" });
-    expect(out).toBe("错误: 命令启动失败（spawn npm ENOMEM）");
+    expect(toolResultText(out)).toBe("错误: 命令启动失败（spawn npm ENOMEM）");
   });
 
   it("输出超 8KB 截断并追加标记", async () => {
@@ -272,9 +278,12 @@ describe("bash execute", () => {
   it("危险命令拦截优先于执行（spawn 不被调用）；删文件类附 rm 指引", async () => {
     fakeSpawn({ stdout: "should-not-run" });
     const out = await tool.execute(fullCtx(), { command: "rm -rf /" });
-    expect(out).toBe(
-      "错误: 该命令被安全策略拦截（高风险破坏性操作）；删除文件请改用 rm 工具",
-    );
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toBe(
+        "该命令被安全策略拦截（高风险破坏性操作）；删除文件请改用 rm 工具",
+      );
+    }
     expect(mockSpawn).not.toHaveBeenCalled();
   });
 });

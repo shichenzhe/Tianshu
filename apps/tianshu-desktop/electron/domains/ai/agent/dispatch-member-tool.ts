@@ -19,7 +19,11 @@
  */
 import { z } from "zod";
 import type { MessageBlock } from "@tianshu/protocol";
-import { recordLlmCall, type LlmCallPrismaLike } from "@tianshu/core";
+import {
+  recordLlmCall,
+  toolError,
+  type LlmCallPrismaLike,
+} from "@tianshu/core";
 import type { TeamMember } from "../chat/expert-team";
 import type { ToolDefinition } from "./file-tools";
 
@@ -168,7 +172,9 @@ export function makeDispatchMemberTool(
       const member = deps.members.find((m) => m.id === args.member);
       if (!member) {
         const roster = deps.members.map((m) => m.id).join("、");
-        return `错误: 团队中不存在成员「${args.member}」，可用成员：${roster}`;
+        return toolError(
+          `团队中不存在成员「${args.member}」，可用成员：${roster}`,
+        );
       }
       const startedAt = Date.now();
       let usage: { inputTokens: number; outputTokens: number } | undefined;
@@ -192,7 +198,7 @@ export function makeDispatchMemberTool(
         return output;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
-        return `错误: 成员「${member.name}」执行失败（${message}）`;
+        return toolError(`成员「${member.name}」执行失败（${message}）`);
       }
     },
   };

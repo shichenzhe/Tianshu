@@ -1,8 +1,9 @@
 /**
  * plan-item 工具组单测（项目模块子系统 F T2；2026-10-29 工具名精简批次
  * 五件坍缩为 todo_write/todo_read）：deps 注入内存 stub（零 vi.mock，
- * create-skill 先例——工具直调 execute），错误断言统一为「错误: ...」
- * 字符串回喂。假时钟固定 2026-09-15（appendAiSummary 日期前缀无跨午夜
+ * create-skill 先例——工具直调 execute），错误断言统一为结构化错误臂
+ * （isToolError + message；批量混合行经 toolResultText 还原回喂文案）。
+ * 假时钟固定 2026-09-15（appendAiSummary 日期前缀无跨午夜
  * 脆弱性，Task 1 先例）。
  * todo_write 为批量写（无 omission-delete：计划清单人机共享，漏项即删
  * 会误删人类任务；进展行只增不改）。todo_read 二合一（无参=清单，
@@ -11,6 +12,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { makePlanTools } from "../../electron/domains/ai/agent/plan-tools";
 import type { ToolContext } from "../../electron/domains/ai/agent/file-tools";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 /** 内存行（stub 状态；仅工具消费到的列） */
 interface StubRow {
@@ -140,10 +142,10 @@ describe("projectId 门槛（非项目会话两工具均拒绝）", () => {
         toolOf(deps, "todo_write").execute(testCtx, {
           items: [{ title: "t" }],
         }),
-      ).resolves.toBe("错误: 当前会话未关联项目");
+      ).resolves.toEqual({ error: true, message: "当前会话未关联项目" });
       await expect(
         toolOf(deps, "todo_read").execute(testCtx, { id: 1 }),
-      ).resolves.toBe("错误: 当前会话未关联项目");
+      ).resolves.toEqual({ error: true, message: "当前会话未关联项目" });
       expect(calls.create).toEqual([]);
       expect(calls.update).toEqual([]);
     },
@@ -197,7 +199,11 @@ describe("todo_write 新建（无 id 项）", () => {
     const out = await toolOf(deps, "todo_write").execute(ctx(), {
       items: [{ title: "  " }, { title: "有效任务" }],
     });
-    expect(out).toBe("错误: 第 1 项标题不能为空\n已创建任务 #101《有效任务》");
+    // 首行为错误行 → 整批结构化错误臂；回喂文案与旧字符串口径逐字一致
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toBe(
+      "错误: 第 1 项标题不能为空\n已创建任务 #101《有效任务》",
+    );
     expect(calls.create).toHaveLength(1);
   });
 
@@ -206,7 +212,9 @@ describe("todo_write 新建（无 id 项）", () => {
     const out = await toolOf(deps, "todo_write").execute(ctx(), {
       items: [{ title: "t", dueDate: "09-20-2026" }],
     });
-    expect(out).toBe("错误: 第 1 项无效的截止日期格式（应为 yyyy-MM-dd）");
+    expect(toolResultText(out)).toBe(
+      "错误: 第 1 项无效的截止日期格式（应为 yyyy-MM-dd）",
+    );
     expect(calls.create).toEqual([]);
   });
 
@@ -216,7 +224,7 @@ describe("todo_write 新建（无 id 项）", () => {
       toolOf(deps, "todo_write").execute(ctx(99), {
         items: [{ title: "t" }],
       }),
-    ).resolves.toBe("错误: 项目不存在");
+    ).resolves.toEqual({ error: true, message: "项目不存在" });
   });
 });
 
@@ -293,7 +301,7 @@ describe("todo_write 更新（有 id 项：状态流转 + 进展追加）", () =
     const out = await toolOf(deps, "todo_write").execute(ctx(), {
       items: [{ id: 7, progress: "  " }],
     });
-    expect(out).toBe("错误: 第 1 项进展描述不能为空");
+    expect(toolResultText(out)).toBe("错误: 第 1 项进展描述不能为空");
     expect(calls.update).toEqual([]);
   });
 
@@ -305,7 +313,7 @@ describe("todo_write 更新（有 id 项：状态流转 + 进展追加）", () =
     const out = await toolOf(deps, "todo_write").execute(ctx(), {
       items: [{ id: 7, status: "done" }],
     });
-    expect(out).toBe("错误: 第 1 项任务不存在或不属于当前项目");
+    expect(toolResultText(out)).toBe("错误: 第 1 项任务不存在或不属于当前项目");
     expect(calls.update).toEqual([]);
   });
 
@@ -314,7 +322,7 @@ describe("todo_write 更新（有 id 项：状态流转 + 进展追加）", () =
     const out = await toolOf(deps, "todo_write").execute(ctx(), {
       items: [{ id: 7, title: "新标题" }],
     });
-    expect(out).toBe("错误: 第 1 项暂不支持修改标题");
+    expect(toolResultText(out)).toBe("错误: 第 1 项暂不支持修改标题");
   });
 });
 
@@ -407,6 +415,6 @@ describe("todo_read（无参=全量清单；id=详情）", () => {
 
     await expect(
       toolOf(deps, "todo_read").execute(ctx(), { id: 99 }),
-    ).resolves.toBe("错误: 任务不存在或不属于当前项目");
+    ).resolves.toEqual({ error: true, message: "任务不存在或不属于当前项目" });
   });
 });

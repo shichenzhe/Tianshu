@@ -16,6 +16,8 @@ import {
   estimateTokens,
   surfaceBudgetFor,
   MCP_TOOL_SURFACE_BUDGET_TOKENS,
+  toolError,
+  type ToolResult,
 } from "@tianshu/core";
 import type { ToolDefinition } from "./file-tools";
 import { registerTools, unregisterTools } from "./tool-registry";
@@ -476,7 +478,9 @@ export class McpManager {
         execute: (_ctx, args) => {
           if (!tools.some((tool) => tool.name === args.tool)) {
             return Promise.resolve(
-              `错误: 工具 ${args.tool} 不在 ${row.name} 目录中，请先调用 list_tools 获取目录`,
+              toolError(
+                `工具 ${args.tool} 不在 ${row.name} 目录中，请先调用 list_tools 获取目录`,
+              ),
             );
           }
           return this.callTool(row, client, args.tool, args.arguments);
@@ -485,13 +489,13 @@ export class McpManager {
     ];
   }
 
-  /** 任何抛错（含断连）统一转为错误文案回喂模型，不向 agent-loop 抛出 */
+  /** 任何抛错（含断连）统一转为结构化错误回喂模型，不向 agent-loop 抛出 */
   private async callTool(
     row: McpServerConfig,
     client: McpClientLike,
     toolName: string,
     args: unknown,
-  ): Promise<string> {
+  ): Promise<ToolResult> {
     try {
       const result = await client.callTool({ name: toolName, arguments: args });
       const texts = (result.content ?? [])
@@ -499,7 +503,9 @@ export class McpManager {
         .map((part) => part.text as string);
       return texts.length > 0 ? texts.join("\n") : "(无输出)";
     } catch (e) {
-      return `错误: MCP 服务不可用（${row.name}）：${errorMessageWithCause(e)}`;
+      return toolError(
+        `MCP 服务不可用（${row.name}）：${errorMessageWithCause(e)}`,
+      );
     }
   }
 }

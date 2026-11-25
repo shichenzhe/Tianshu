@@ -4,7 +4,7 @@
  * 纯 Node 实现（禁止 import electron），可被 vitest 直接测试；
  * prisma 经 deps 结构注入（生产 ChatService 装配真 client，测试传内存 stub，
  * create-skill 先例）。todo_write kind:"write" → 走统一两级审批门禁；
- * execute 错误一律转「错误: ...」字符串回喂模型，不抛出。
+ * execute 错误一律转结构化 ToolResult 错误臂回喂模型，不抛出。
  * 两工具共享 ctx.projectId 属地校验（非项目会话无计划上下文，直接拒绝）。
  * 坍缩语义裁定：不做 TodoWrite 式 omission-delete 全量覆写——计划清单
  * 人机共享（source 区分 ai/manual），漏项即删会误删人类任务；进展行
@@ -13,6 +13,11 @@
  */
 import { format } from "date-fns";
 import { z } from "zod";
+import {
+  toolError,
+  type ToolErrorResult,
+  type ToolResult,
+} from "@tianshu/core";
 import {
   appendAiSummaryLine,
   PLAN_PRIORITIES,
@@ -95,8 +100,14 @@ const STATUS_LABELS: Record<PlanStatus, string> = {
   done: "已完成",
 };
 
-/** 工具失败的统一文案（回喂模型，不抛出；与 file-tools 同口径） */
-function fail(message: string): string {
+/** 工具失败的统一结构化错误（回喂模型，不抛出；与 file-tools 同口径） */
+function fail(message: string): ToolErrorResult {
+  return toolError(message);
+}
+
+/** 批内单项错误文案行（todo_write 逐项隔离嵌入批结果文本，非顶层结果
+ *  ——顶层错误臂由 fail 结构化，批文本首行为错误行时整批转错误臂） */
+function failLine(message: string): string {
   return `错误: ${message}`;
 }
 
@@ -202,7 +213,7 @@ async function getItem(
   deps: PlanToolsDeps,
   ctx: ToolContext,
   id: number,
-): Promise<string> {
+): Promise<ToolResult> {
   const row = await findOwnedItem(deps, ctx, id);
   if (!row) {
     return fail("任务不存在或不属于当前项目");
@@ -302,10 +313,10 @@ async function applyItem(
   if (item.id === undefined) {
     // 新建：title/dueDate 前置校验（不触库）
     if (!item.title || !item.title.trim()) {
-      return fail(`第 ${index} 项标题不能为空`);
+      return failLine(`第 ${index} 项标题不能为空`);
     }
     if (item.dueDate !== undefined && parseDueDate(item.dueDate) === null) {
-      return fail(`第 ${index} 项无效的截止日期格式（应为 yyyy-MM-dd）`);
+      return failLine(`第 ${index} 项无效的截止日期格式（应为 yyyy-MM-dd）`);
     }
     return createOne(
       deps,
@@ -321,17 +332,17 @@ async function applyItem(
   }
   // 更新：title 显式拒绝（防静默忽略）
   if (item.title !== undefined) {
-    return fail(`第 ${index} 项暂不支持修改标题`);
+    return failLine(`第 ${index} 项暂不支持修改标题`);
   }
   if (item.status === undefined && item.progress === undefined) {
-    return fail(`第 ${index} 项更新项须含 status 或 progress`);
+    return failLine(`第 ${index} 项更新项须含 status 或 progress`);
   }
   if (item.progress !== undefined && !item.progress.trim()) {
-    return fail(`第 ${index} 项进展描述不能为空`);
+    return failLine(`第 ${index} 项进展描述不能为空`);
   }
   const row = await findOwnedItem(deps, ctx, item.id);
   if (!row) {
-    return fail(`第 ${index} 项任务不存在或不属于当前项目`);
+    return failLine(`第 ${index} 项任务不存在或不属于当前项目`);
   }
   const lines: string[] = [];
   if (item.status !== undefined) {
@@ -375,7 +386,12 @@ export function makePlanTools(deps: PlanToolsDeps): ToolDefinition[] {
             await applyItem(deps, ctx, item, index + 1, ownerId as number),
           );
         }
-        return lines.join("\n");
+        // 批结果首行为错误行 → 整批转结构化错误臂（与旧 gate「错误:」
+        // 前缀判定的终态口径逐字等价：剥首个前缀，toolResultText 回喂时补回）
+        const text = lines.join("\n");
+        return text.startsWith("错误:")
+          ? toolError(text.replace(/^错误: /, ""))
+          : text;
       } catch (e) {
         return fail(toMessage(e));
       }

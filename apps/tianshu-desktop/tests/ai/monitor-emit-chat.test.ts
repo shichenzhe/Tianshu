@@ -21,6 +21,7 @@ import {
   type AgentStreamOptions,
 } from "../../electron/domains/ai/agent/tool-gate";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
+import { toolError, type ToolResult } from "@tianshu/core";
 
 type ToolStatsEvent = Parameters<
   NonNullable<AgentStreamOptions["toolStats"]>
@@ -40,7 +41,7 @@ function makeAgent(over: Partial<AgentStreamOptions> = {}): AgentStreamOptions {
 
 /** 工具定义 stub：execute 固定输出；runToolCall 不触 description/parameters */
 function makeDef(
-  output: string,
+  output: ToolResult,
   over: Partial<ToolDefinition> = {},
 ): ToolDefinition {
   return {
@@ -68,10 +69,10 @@ describe("runToolCall toolStats 回调", () => {
     ]);
   });
 
-  it("输出以「错误:」开头 → error + durationMs", async () => {
+  it("工具返回结构化错误臂 → error + durationMs（C1：判定脱离字符串前缀）", async () => {
     const events: ToolStatsEvent[] = [];
     await runToolCall(
-      makeDef("错误: boom"),
+      makeDef(toolError("boom")),
       makeAgent({ toolStats: (e) => events.push(e) }),
       "call-2",
       {},

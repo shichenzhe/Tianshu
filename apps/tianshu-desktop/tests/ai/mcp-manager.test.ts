@@ -15,6 +15,7 @@ import {
   registry,
   unregisterTools,
 } from "../../electron/domains/ai/agent/tool-registry";
+import { toolResultText } from "@tianshu/core";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
 
 const server: McpServerConfig = {
@@ -278,9 +279,9 @@ describe("MCP 工具 execute", () => {
     const { manager } = makeManager([client]);
     await manager.connect(server);
 
-    expect(await registry.find("mcp__srv__t")!.execute(ctx(), {})).toBe(
-      "错误: MCP 服务不可用（srv）：connection closed",
-    );
+    expect(
+      toolResultText(await registry.find("mcp__srv__t")!.execute(ctx(), {})),
+    ).toBe("错误: MCP 服务不可用（srv）：connection closed");
   });
 
   it("callTool 网络策略拒绝（fetch failed + cause）回喂解包后策略文案", async () => {
@@ -295,8 +296,8 @@ describe("MCP 工具 execute", () => {
     await manager.connect(server);
 
     const result = await registry.find("mcp__srv__t")!.execute(ctx(), {});
-    expect(result).toContain("MCP 服务不可用");
-    expect(result).toContain("网络安全策略已拒绝");
+    expect(toolResultText(result)).toContain("MCP 服务不可用");
+    expect(toolResultText(result)).toContain("网络安全策略已拒绝");
   });
 });
 
@@ -617,8 +618,8 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
     const out = await registry
       .find("mcp__srv__call_tool")!
       .execute(ctx(), { tool: "made_up" });
-    expect(out).toContain("错误");
-    expect(out).toContain("list_tools");
+    expect(toolResultText(out)).toContain("错误");
+    expect(toolResultText(out)).toContain("list_tools");
   });
 
   it("call_tool execute：转发断连错误统一回喂（callTool 错误处理复用）", async () => {
@@ -629,7 +630,9 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
     const out = await registry
       .find("mcp__srv__call_tool")!
       .execute(ctx(), { tool: "big_a" });
-    expect(out).toBe("错误: MCP 服务不可用（srv）：connection closed");
+    expect(toolResultText(out)).toBe(
+      "错误: MCP 服务不可用（srv）：connection closed",
+    );
   });
 
   it("超线 server 重连：聚合工具随新目录更新（旧前缀注销语义不变）", async () => {

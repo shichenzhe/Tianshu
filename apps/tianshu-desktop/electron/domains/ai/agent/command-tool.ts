@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { toolError } from "@tianshu/core";
 import type { ToolDefinition } from "./file-tools";
 import { watchCommandTree } from "../../security/child-monitor";
 import { getNetworkGate } from "../../security/network-gate";
@@ -322,7 +323,7 @@ const runCommandTool: ToolDefinition<z.infer<typeof runCommandSchema>> = {
       const deleteHint = /\b(?:rm|rd|rmdir|del|erase)\b/i.test(args.command)
         ? "；删除文件请改用 rm 工具"
         : "";
-      return `错误: 该命令被安全策略拦截（高风险破坏性操作）${deleteHint}`;
+      return toolError(`该命令被安全策略拦截（高风险破坏性操作）${deleteHint}`);
     }
     try {
       const { promise, child } = runExec(
@@ -336,13 +337,13 @@ const runCommandTool: ToolDefinition<z.infer<typeof runCommandSchema>> = {
         const out = mergeOutput(stdout, stderr);
         if (code === 0) return `退出码 0\n${out}`;
         const suffix = label ? `/${label}` : "";
-        return `错误: 命令失败（退出码 ${code ?? "-"}${suffix}）\n${out}`;
+        return toolError(`命令失败（退出码 ${code ?? "-"}${suffix}）\n${out}`);
       } finally {
         stopWatch?.();
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      return `错误: 命令启动失败（${msg}）`;
+      return toolError(`命令启动失败（${msg}）`);
     }
   },
 };

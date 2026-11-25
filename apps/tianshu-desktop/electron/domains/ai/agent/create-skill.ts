@@ -8,6 +8,7 @@
 import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
+import { toolError } from "@tianshu/core";
 import { validateSkillMd } from "../skill/skill-archive";
 import { isInsideDir } from "../skill/skill-sync";
 import type { SkillRecordPrismaLike } from "../skill/skill-installer";
@@ -161,10 +162,12 @@ export function makeCreateSkillTool(deps: {
       const check = validateCreateSkillParams(args);
       // 校验失败是渐进披露位：创作规范指引（原在描述里）挪到此处
       if (!check.ok)
-        return `错误: ${check.reason}（规范可 read_skill 读取 skill-creator 技能）`;
+        return toolError(
+          `${check.reason}（规范可 read_skill 读取 skill-creator 技能）`,
+        );
       const skillDir = path.join(deps.skillsRoot, check.name);
       if (existsSync(skillDir)) {
-        return "错误: 技能已存在,请先在技能页卸载后重试";
+        return toolError("技能已存在,请先在技能页卸载后重试");
       }
       try {
         mkdirSync(skillDir, { recursive: true });
@@ -184,7 +187,7 @@ export function makeCreateSkillTool(deps: {
         } catch {
           // 清理失败不掩盖原错误；残留目录由技能页卸载兜底
         }
-        return `错误: 技能写入失败（${message}），已清理半成品目录`;
+        return toolError(`技能写入失败（${message}），已清理半成品目录`);
       }
       const data = {
         slug: null,

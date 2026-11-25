@@ -22,6 +22,7 @@ import {
   type AgentStreamOptions,
 } from "../../electron/domains/ai/agent/tool-gate";
 import { makeRunCommandTool } from "../../electron/domains/ai/agent/command-tool";
+import { toolResultText } from "@tianshu/core";
 import {
   makeFileTool,
   type ToolDefinition,
@@ -151,7 +152,7 @@ describe("bash 危险命令 source 标注", () => {
       },
       { command: "rm -rf /Users/x/data" },
     );
-    expect(out).toContain("安全策略拦截");
+    expect(toolResultText(out)).toContain("安全策略拦截");
     expect(events[0].detail).toMatchObject({ source: "dangerous" });
   });
 

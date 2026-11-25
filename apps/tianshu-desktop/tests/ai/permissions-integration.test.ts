@@ -598,9 +598,11 @@ describe("bash 注册（registry 接线）", () => {
     }
     expect(def.kind).toBe("write");
     const ctx: ToolContext = { workspacePath: "/tmp/ws", sessionId: 1 };
-    await expect(def.execute(ctx, { command: "rm -rf /" })).resolves.toBe(
-      "错误: 该命令被安全策略拦截（高风险破坏性操作）；删除文件请改用 rm 工具",
-    );
+    await expect(def.execute(ctx, { command: "rm -rf /" })).resolves.toEqual({
+      error: true,
+      message:
+        "该命令被安全策略拦截（高风险破坏性操作）；删除文件请改用 rm 工具",
+    });
   });
 });
 

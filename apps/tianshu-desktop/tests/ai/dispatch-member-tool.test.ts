@@ -5,6 +5,7 @@ import {
   withMemberReportBlocks,
 } from "../../electron/domains/ai/agent/dispatch-member-tool";
 import type { MessageBlock } from "@tianshu/protocol";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 const members = [
   {
@@ -49,19 +50,23 @@ it("调度成员：modelText 收到成员 systemPrompt 与任务上下文，返�
   expect(modelText.mock.calls[0][0].prompt).toContain("前情结论");
 });
 
-it("成员不存在返回错误文案（含可用 id）", async () => {
+it("成员不存在返回结构化错误（含可用 id）", async () => {
   const { modelText, abortSignal } = makeDeps();
   const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
   const out = await tool.execute(
     {} as never,
     { member: "nope", task: "x" } as never,
   );
-  expect(out).toContain("错误");
-  expect(out).toContain("macro-analyst");
+  expect(isToolError(out)).toBe(true);
+  if (isToolError(out)) {
+    expect(out.message).toContain("团队中不存在成员「nope」");
+    expect(out.message).toContain("macro-analyst");
+  }
+  expect(toolResultText(out)).toContain("错误");
   expect(modelText).not.toHaveBeenCalled();
 });
 
-it("modelText 异常 catch 为错误文案不抛出", async () => {
+it("modelText 异常 catch 为结构化错误不抛出", async () => {
   const { modelText, abortSignal } = makeDeps();
   modelText.mockRejectedValue(new Error("超时"));
   const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
@@ -72,7 +77,10 @@ it("modelText 异常 catch 为错误文案不抛出", async () => {
       task: "x",
     } as never,
   );
-  expect(out).toContain("顾大局").toContain("超时");
+  expect(isToolError(out)).toBe(true);
+  if (isToolError(out)) {
+    expect(out.message).toContain("顾大局").toContain("超时");
+  }
 });
 
 it("kind read（免审批）", () => {

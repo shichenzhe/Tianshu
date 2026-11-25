@@ -5,6 +5,7 @@
  * Task 9 收紧），测试注入已安装清单/空清单区分保留与剔除
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { toolResultText } from "@tianshu/core";
 import {
   makeCreateExpertTool,
   makeUpdateExpertTool,
@@ -138,35 +139,43 @@ describe("makeCreateExpertTool", () => {
     ).not.toContain("错误");
     // 非法 id
     expect(
-      await tool.execute(ctx(), {
-        ...base,
-        expertType: "team",
-        members: [
-          { id: "Bad_Id", name: "x", profession: "y", systemPrompt: "P" },
-        ],
-      } as never),
+      toolResultText(
+        await tool.execute(ctx(), {
+          ...base,
+          expertType: "team",
+          members: [
+            { id: "Bad_Id", name: "x", profession: "y", systemPrompt: "P" },
+          ],
+        } as never),
+      ),
     ).toContain("kebab-case");
     // 重复 id
     expect(
-      await tool.execute(ctx(), {
-        ...base,
-        expertType: "team",
-        members: [
-          { id: "a", name: "x", profession: "y", systemPrompt: "P" },
-          { id: "a", name: "z", profession: "w", systemPrompt: "Q" },
-        ],
-      } as never),
+      toolResultText(
+        await tool.execute(ctx(), {
+          ...base,
+          expertType: "team",
+          members: [
+            { id: "a", name: "x", profession: "y", systemPrompt: "P" },
+            { id: "a", name: "z", profession: "w", systemPrompt: "Q" },
+          ],
+        } as never),
+      ),
     ).toContain("重复");
     // team 缺 members
     expect(
-      await tool.execute(ctx(), { ...base, expertType: "team" } as never),
+      toolResultText(
+        await tool.execute(ctx(), { ...base, expertType: "team" } as never),
+      ),
     ).toContain("错误");
     // agent 带 members
     expect(
-      await tool.execute(ctx(), {
-        ...base,
-        members: [{ id: "a", name: "x", profession: "y", systemPrompt: "P" }],
-      } as never),
+      toolResultText(
+        await tool.execute(ctx(), {
+          ...base,
+          members: [{ id: "a", name: "x", profession: "y", systemPrompt: "P" }],
+        } as never),
+      ),
     ).toContain("错误");
     // 超 13 名成员
     const tooMany = Array.from({ length: 14 }, (_, i) => ({
@@ -176,11 +185,13 @@ describe("makeCreateExpertTool", () => {
       systemPrompt: "P",
     }));
     expect(
-      await tool.execute(ctx(), {
-        ...base,
-        expertType: "team",
-        members: tooMany,
-      } as never),
+      toolResultText(
+        await tool.execute(ctx(), {
+          ...base,
+          expertType: "team",
+          members: tooMany,
+        } as never),
+      ),
     ).toContain("13");
   });
 
@@ -302,7 +313,7 @@ describe("makeUpdateExpertTool", () => {
       expertType: "agent",
       members,
     } as never);
-    expect(out).toContain("错误");
+    expect(toolResultText(out)).toContain("错误");
     expect(prisma.update).not.toHaveBeenCalled();
     // 转 agent：expertType/members 连带清空
     await tool.execute(ctx(), { name: "架构师", expertType: "agent" } as never);
@@ -320,7 +331,7 @@ describe("makeUpdateExpertTool", () => {
       listInstalledSkillNames: async () => [],
     });
     const out = await tool.execute(ctx(), { name: "不存在" } as never);
-    expect(out).toContain("错误");
+    expect(toolResultText(out)).toContain("错误");
     expect(prisma.update).not.toHaveBeenCalled();
   });
 });

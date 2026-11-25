@@ -47,6 +47,7 @@ import {
   resolveSessionAppScope,
   type AppDefinitionPrismaLike,
 } from "../../electron/domains/ai/orchestration/create-workflow";
+import { toolResultText } from "@tianshu/core";
 import { AppRepository } from "../../electron/domains/ai/apps/app.repo";
 import prisma from "../../electron/commons/prisma-client";
 
@@ -227,7 +228,9 @@ describe("run_workflow 作用域闸", () => {
     const stubs = makeStubs({ appId: 11, appRow: appRow("[1]") });
     const tool = makeRunWorkflowTool({ ...stubs, launch } as never);
     const blocked = await tool.execute(CTX, { id: 3 });
-    expect(blocked).toContain("不在当前应用「记账应用」的作用域内");
+    expect(toolResultText(blocked)).toContain(
+      "不在当前应用「记账应用」的作用域内",
+    );
     expect(launch).not.toHaveBeenCalled();
     const ok = await tool.execute(CTX, { id: 1 });
     expect(ok).toContain("已启动");

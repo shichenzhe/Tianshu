@@ -7,6 +7,7 @@
  * electron），vitest 直测（widget-tool 先例）。
  */
 import { z } from "zod";
+import { toolError } from "@tianshu/core";
 import { MARKET_EXPERTS } from "../../../../src-react/domains/ai/experts/data/marketplace";
 import type { ToolDefinition } from "./file-tools";
 
@@ -74,7 +75,9 @@ export function makeRecommendExpertTool(): ToolDefinition<RecommendExpertArgs> {
         MARKET_EXPERTS.some((e) => e.slug === slug),
       );
       if (valid.length === 0) {
-        return "错误: 候选 slug 均不在专家目录中，请先调用 list_experts 获取目录后从中选择";
+        return toolError(
+          "候选 slug 均不在专家目录中，请先调用 list_experts 获取目录后从中选择",
+        );
       }
       return `已渲染 ${valid.length} 位专家的推荐卡（用户可点击添加并启用）`;
     },

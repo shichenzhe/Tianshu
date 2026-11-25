@@ -5,6 +5,7 @@ import {
   type WebFetcher,
 } from "../../electron/domains/ai/agent/web-tools";
 import type { ToolContext } from "../../electron/domains/ai/agent/file-tools";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 function fakeFetcher(
   over?: Partial<Awaited<ReturnType<WebFetcher>>>,
@@ -89,7 +90,8 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "https://example.com/api",
     });
-    expect(out).toMatch(/不支持|Content-Type/i);
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toMatch(/不支持|Content-Type/i);
   });
 
   it("SSRF 云 metadata 域拒绝", async () => {
@@ -98,14 +100,14 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "http://169.254.169.254/latest",
     });
-    expect(out).toMatch(/内网|SSRF|禁止/i);
+    expect(toolResultText(out)).toMatch(/内网|SSRF|禁止/i);
     expect(fetcher.calls).toHaveLength(0);
   });
 
   it("仅 http/https 放行（file:// 拒绝）", async () => {
     const tools = makeWebTools(fakeFetcher());
     const out = await tools[0].execute(ctx(), { url: "file:///etc/passwd" });
-    expect(out).toMatch(/http/i);
+    expect(toolResultText(out)).toMatch(/http/i);
   });
 
   it("HTTP 状态非 2xx 报状态码；网络错误回喂不抛", async () => {
@@ -113,12 +115,12 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "https://example.com/none",
     });
-    expect(out).toContain("404");
+    expect(toolResultText(out)).toContain("404");
     const boom = makeWebTools(async () => {
       throw new Error("timeout");
     });
     const out2 = await boom[0].execute(ctx(), { url: "https://example.com/x" });
-    expect(out2).toMatch(/失败|错误/);
+    expect(toolResultText(out2)).toMatch(/失败|错误/);
   });
 
   it("响应体 1MB 上限：text() 返回超限内容时拒绝", async () => {
@@ -127,7 +129,7 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "https://example.com/huge",
     });
-    expect(out).toMatch(/过大|1MB/i);
+    expect(toolResultText(out)).toMatch(/过大|1MB/i);
   });
 
   it("重定向到云 metadata 被拒（第二跳不发生）", async () => {
@@ -141,7 +143,7 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "https://example.com/redirect",
     });
-    expect(out).toMatch(/内网|SSRF|禁止/i);
+    expect(toolResultText(out)).toMatch(/内网|SSRF|禁止/i);
     expect(fetcher.calls).toEqual(["https://example.com/redirect"]);
   });
 
@@ -179,7 +181,7 @@ describe("fetch", () => {
     const out = await tools[0].execute(ctx(), {
       url: "https://example.com/loop/0",
     });
-    expect(out).toMatch(/超限|失败/);
+    expect(toolResultText(out)).toMatch(/超限|失败/);
     expect(fetcher.calls).toHaveLength(5);
   });
 });
@@ -202,7 +204,7 @@ describe("browse", () => {
     const fetcher = fakeFetcher();
     const tools = makeWebTools(fetcher);
     const out = await tools[1].execute(ctx(), { url: "https://example.com" });
-    expect(out).toMatch(/无交互面板|不支持 browse/);
+    expect(toolResultText(out)).toMatch(/无交互面板|不支持 browse/);
     expect(fetcher.calls).toHaveLength(0);
   });
 
@@ -214,6 +216,6 @@ describe("browse", () => {
       { url: "javascript:alert(1)" },
     );
     expect(emitPanel).not.toHaveBeenCalled();
-    expect(out).toMatch(/http/i);
+    expect(toolResultText(out)).toMatch(/http/i);
   });
 });

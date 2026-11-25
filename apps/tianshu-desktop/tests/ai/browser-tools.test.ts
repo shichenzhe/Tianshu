@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { makeBrowserTools } from "../../electron/domains/ai/agent/browser-tools";
 import type { ToolContext } from "../../electron/domains/ai/agent/file-tools";
+import { toolResultText } from "@tianshu/core";
 
 function fakeControl() {
   const exec = vi.fn(async (code: string) => {
@@ -24,7 +25,7 @@ describe("browser_snapshot", () => {
   it("无绑定返回引导文案；有绑定返回快照结构", async () => {
     const tools = makeBrowserTools(() => null);
     const out = await tools[0].execute(ctx, {});
-    expect(out).toMatch(/browse/);
+    expect(toolResultText(out)).toMatch(/browse/);
     const { exec, control } = fakeControl();
     const tools2 = makeBrowserTools(() => control);
     const out2 = await tools2[0].execute(ctx, {});
@@ -42,7 +43,7 @@ describe("browser_snapshot", () => {
       loadURL: async () => {},
     }));
     const out = await tools[0].execute(ctx, {});
-    expect(out).toMatch(/失败|错误/);
+    expect(toolResultText(out)).toMatch(/失败|错误/);
   });
 
   it("空 items 渲染「（无）」（无元素可交互页）", async () => {
@@ -65,7 +66,7 @@ describe("browser_snapshot", () => {
     exec.mockResolvedValue(undefined);
     const tools = makeBrowserTools(() => control);
     const out = await tools[0].execute(ctx, {});
-    expect(out).toContain("页面快照返回异常");
+    expect(toolResultText(out)).toContain("页面快照返回异常");
   });
 });
 
@@ -87,7 +88,7 @@ describe("browser_click / browser_type", () => {
     const type = tools.find((t) => t.name === "browser_type")!;
     expect(type.kind).toBe("write");
     const out = await type.execute(ctx, { idx: 5, text: 'a"b\\c' });
-    expect(out).toMatch(/重新|snapshot|快照/);
+    expect(toolResultText(out)).toMatch(/重新|snapshot|快照/);
     expect(exec.mock.calls[0][0]).toContain('"5"');
     expect(exec.mock.calls[0][0]).toContain(JSON.stringify('a"b\\c'));
   });
@@ -97,7 +98,7 @@ describe("browser_click / browser_type", () => {
     const tools = makeBrowserTools(() => control);
     const click = tools.find((t) => t.name === "browser_click")!;
     const out = await click.execute(ctx, { idx: 1.5 });
-    expect(out).toMatch(/序号必须为整数/);
+    expect(toolResultText(out)).toMatch(/序号必须为整数/);
     expect(exec).not.toHaveBeenCalled();
   });
 
@@ -107,7 +108,7 @@ describe("browser_click / browser_type", () => {
     const tools = makeBrowserTools(() => control);
     const click = tools.find((t) => t.name === "browser_click")!;
     const out = await click.execute(ctx, { idx: 9 });
-    expect(out).toMatch(/重新|snapshot|快照/);
+    expect(toolResultText(out)).toMatch(/重新|snapshot|快照/);
   });
 });
 
@@ -118,10 +119,10 @@ describe("browser_navigate", () => {
     const nav = tools.find((t) => t.name === "browser_navigate")!;
     expect(nav.kind).toBe("read");
     const bad = await nav.execute(ctx, { url: "http://169.254.169.254/x" });
-    expect(bad).toMatch(/内网|metadata/i);
+    expect(toolResultText(bad)).toMatch(/内网|metadata/i);
     expect(loadURL).not.toHaveBeenCalled();
     const bad2 = await nav.execute(ctx, { url: "file:///etc" });
-    expect(bad2).toMatch(/http/i);
+    expect(toolResultText(bad2)).toMatch(/http/i);
     const ok = await nav.execute(ctx, { url: "https://example.com/" });
     expect(ok).toMatch(/https:\/\/example.com\//);
     expect(loadURL).toHaveBeenCalledWith("https://example.com/");
@@ -132,7 +133,7 @@ describe("browser_navigate", () => {
     const tools = makeBrowserTools(() => control);
     const nav = tools.find((t) => t.name === "browser_navigate")!;
     const out = await nav.execute(ctx, { url: "not a url" });
-    expect(out).toContain("无效 URL");
+    expect(toolResultText(out)).toContain("无效 URL");
     expect(loadURL).not.toHaveBeenCalled();
   });
 });

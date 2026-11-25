@@ -9,7 +9,7 @@
  * prompt 每轮起会话调 run_workflow，到点直接执行图；graphId 归属经
  * graphFirst 校验（防幻觉引用他人图）。纯 Node 实现（禁止 import
  * electron），落库经 deps 注入可测（create-expert 先例）；错误一律转
- * 「错误: ...」字符串回喂模型，不抛出。
+ * 结构化 ToolResult 错误臂回喂模型，不抛出。
  */
 import { z } from "zod";
 import {
@@ -18,6 +18,7 @@ import {
   scheduleSchema,
 } from "../../../../src-react/domains/ai/automation/api/schedule.schema";
 import type { TaskCreateParams } from "../../../../src-react/domains/ai/automation/api/automation.api";
+import { toolError, type ToolErrorResult } from "@tianshu/core";
 import type { ToolContext, ToolDefinition } from "./file-tools";
 
 export const AUTOMATION_TOOL_NAME = "create_schedule";
@@ -117,9 +118,9 @@ export function validateAutomationTaskArgs(
   return { ok: true, data: parsed.data };
 }
 
-/** 工具失败的统一文案（回喂模型，不抛出；与 file-tools 同口径） */
-function fail(message: string): string {
-  return `错误: ${message}`;
+/** 工具失败的统一结构化错误（回喂模型，不抛出；与 file-tools 同口径） */
+function fail(message: string): ToolErrorResult {
+  return toolError(message);
 }
 
 /** createTask 返回的消费子集（AutomationRepository.createTask 返回 TaskRecord 满足；

@@ -17,6 +17,7 @@
  * get_workflow_run 终点完整输出（graphRunNode 反查）。
  */
 import { z } from "zod";
+import { toolError, type ToolErrorResult } from "@tianshu/core";
 import {
   normalizeGraph,
   validateGraph,
@@ -426,12 +427,14 @@ export function makeWorkflowWriteTool(deps: {
     execute: async (ctx, args) => {
       const userId = await userIdOf(ctx, deps.session);
       if (userId === null) {
-        return "错误: 会话不存在，无法确定当前用户";
+        return toolError("会话不存在，无法确定当前用户");
       }
       // ---- 新建分支（无 id；与原 create_workflow 参数兼容）----
       if (args.id === undefined) {
         if (args.name === undefined || args.graphJson === undefined) {
-          return "错误: 新建须提供 name 与 graphJson（修改已有图请带 id+version）";
+          return toolError(
+            "新建须提供 name 与 graphJson（修改已有图请带 id+version）",
+          );
         }
         const result = validateGraph(args.graphJson);
         if (!result.ok) {
@@ -475,21 +478,23 @@ export function makeWorkflowWriteTool(deps: {
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
           if (message.includes("UNIQUE")) {
-            return `错误: 工作流「${args.name}」已存在，请换个名称`;
+            return toolError(`工作流「${args.name}」已存在，请换个名称`);
           }
-          return `错误: 创建失败 ${message}`;
+          return toolError(`创建失败 ${message}`);
         }
       }
       // ---- 修改分支（带 id；与原 update_workflow 参数兼容）----
       if (args.version === undefined) {
-        return "错误: 更新须提供 version（先 workflow_read 获取当前版本）";
+        return toolError("更新须提供 version（先 workflow_read 获取当前版本）");
       }
       if (
         args.name === undefined &&
         args.description === undefined &&
         args.graphJson === undefined
       ) {
-        return "错误: 更新至少提供一个待改字段（name/description/graphJson）";
+        return toolError(
+          "更新至少提供一个待改字段（name/description/graphJson）",
+        );
       }
       let serialized: string | undefined;
       let hints: string[] = [];
@@ -529,8 +534,10 @@ export function makeWorkflowWriteTool(deps: {
           where: { id: args.id, userId },
         });
         return exists
-          ? `错误: 版本冲突（当前 version=${exists.version}），请重新 workflow_read 获取后再更新`
-          : "错误: 工作流不存在（可先用 workflow_read 查询核对 id）";
+          ? toolError(
+              `版本冲突（当前 version=${exists.version}），请重新 workflow_read 获取后再更新`,
+            )
+          : toolError("工作流不存在（可先用 workflow_read 查询核对 id）");
       }
       deps.notify?.();
       return `成功: 工作流 id=${args.id} 已更新（新 version=${args.version + 1}）${hints.length ? `\n${hints.join("\n")}` : ""}`;
@@ -556,7 +563,7 @@ export function makeWorkflowReadTool(deps: {
     execute: async (ctx, args) => {
       const userId = await userIdOf(ctx, deps.session);
       if (userId === null) {
-        return "错误: 会话不存在，无法确定当前用户";
+        return toolError("会话不存在，无法确定当前用户");
       }
       // ---- 清单分支（无参；与原 list_workflows 兼容）----
       if (args.id === undefined && args.name === undefined) {
@@ -616,7 +623,9 @@ export function makeWorkflowReadTool(deps: {
         }
       }
       if (!row) {
-        return "错误: 工作流不存在（可先用 workflow_read 无参列清单核对 id）";
+        return toolError(
+          "工作流不存在（可先用 workflow_read 无参列清单核对 id）",
+        );
       }
       return [
         `id=${row.id} version=${row.version}`,
@@ -690,7 +699,7 @@ function normalizeInputsForGraph(
   raw: Record<string, unknown>,
 ):
   | { ok: true; inputs: Record<string, GraphInputValue> }
-  | { ok: false; error: string } {
+  | { ok: false; error: ToolErrorResult } {
   let schema: unknown;
   try {
     schema = (JSON.parse(graphJson) as { inputSchema?: unknown }).inputSchema;
@@ -704,7 +713,9 @@ function normalizeInputsForGraph(
   if (!result.ok) {
     return {
       ok: false,
-      error: `错误: 输入参数无效：\n${result.issues.map((issue) => `- ${issue.message}`).join("\n")}`,
+      error: toolError(
+        `输入参数无效：\n${result.issues.map((issue) => `- ${issue.message}`).join("\n")}`,
+      ),
     };
   }
   return { ok: true, inputs: result.inputs };
@@ -729,16 +740,18 @@ export function makeRunWorkflowTool(deps: {
     execute: async (ctx, args) => {
       const userId = await userIdOf(ctx, deps.session);
       if (userId === null) {
-        return "错误: 会话不存在，无法确定当前用户";
+        return toolError("会话不存在，无法确定当前用户");
       }
       if (!ctx.workspacePath) {
-        return "错误: 当前会话未绑定工作空间目录，无法运行";
+        return toolError("当前会话未绑定工作空间目录，无法运行");
       }
       const row = await deps.graphDefinition.findFirst({
         where: { id: args.id, userId },
       });
       if (!row) {
-        return "错误: 工作流不存在（可先用 workflow_read 无参列清单核对 id）";
+        return toolError(
+          "工作流不存在（可先用 workflow_read 无参列清单核对 id）",
+        );
       }
       // 应用作用域闸（切片 C）：集合外的工作流对该会话不可运行——
       // 悬空绑定不拦（应用已删，按未作用域处理）
@@ -749,16 +762,20 @@ export function makeRunWorkflowTool(deps: {
         userId,
       );
       if (scope && !scope.dangling && !scope.graphIds.has(args.id)) {
-        return `错误: 工作流 id=${args.id} 不在当前应用「${scope.name}」的作用域内（该应用的可用工作流见 workflow_read 清单）`;
+        return toolError(
+          `工作流 id=${args.id} 不在当前应用「${scope.name}」的作用域内（该应用的可用工作流见 workflow_read 清单）`,
+        );
       }
       const ws = await deps.workspace.findFirst({
         where: { directoryPath: ctx.workspacePath, userId },
       });
       if (!ws) {
-        return `错误: 未找到目录 ${ctx.workspacePath} 对应的工作空间记录`;
+        return toolError(`未找到目录 ${ctx.workspacePath} 对应的工作空间记录`);
       }
       if (graphTestInflight.has(args.id)) {
-        return "错误: 该工作流正在运行中（同一图同时至多一个试运行），请稍后用 get_workflow_run 查询";
+        return toolError(
+          "该工作流正在运行中（同一图同时至多一个试运行），请稍后用 get_workflow_run 查询",
+        );
       }
       // 入口归一（切片 D）：按图 inputSchema 做 required 校验 + default
       // 填充 + 类型归一——缺参/类型不符在此结构化回喂（模型可自纠重试），
@@ -830,13 +847,15 @@ export function makeGetWorkflowRunTool(deps: {
     execute: async (ctx, args) => {
       const userId = await userIdOf(ctx, deps.session);
       if (userId === null) {
-        return "错误: 会话不存在，无法确定当前用户";
+        return toolError("会话不存在，无法确定当前用户");
       }
       const graph = await deps.graphDefinition.findFirst({
         where: { id: args.id, userId },
       });
       if (!graph) {
-        return "错误: 工作流不存在（可先用 workflow_read 无参列清单核对 id）";
+        return toolError(
+          "工作流不存在（可先用 workflow_read 无参列清单核对 id）",
+        );
       }
       const run = await deps.runs.findFirst({
         where: { graphId: args.id },

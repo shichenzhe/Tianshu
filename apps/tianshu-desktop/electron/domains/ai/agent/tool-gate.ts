@@ -7,6 +7,12 @@ import { resolveSafePath } from "./file-tools";
 // 与抽出前 chat.service 同源 import，不构成环
 import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
 import type { ToolCallBlock } from "../chat/blocks";
+import {
+  isToolError,
+  toolError,
+  toolResultText,
+  type ToolResult,
+} from "@tianshu/core";
 import fs from "node:fs/promises";
 import Log from "../../../commons/Log";
 import type { SecurityEventSink } from "../../../../src-react/domains/security/model/types";
@@ -214,13 +220,14 @@ async function requestToolApproval(
   return agent.requestApproval(toolCallId, argSummary);
 }
 
-/** 工具执行异常兜底：转「错误:」文案回喂，避免 tool-error 打断流 */
+/** 工具执行异常兜底：转结构化错误臂回喂（gate 统一 toolResultText 文案化），
+ *  避免 tool-error 打断流 */
 async function executeToolSafe(
   def: ToolDefinition,
   agent: AgentStreamOptions,
   input: unknown,
   abortSignal: AbortSignal | undefined,
-): Promise<string> {
+): Promise<ToolResult> {
   try {
     return await def.execute(
       // 未绑定工作空间时无路径（文件工具不会注入；mcp/read_skill 不读 ctx）；
@@ -261,7 +268,7 @@ async function executeToolSafe(
       input,
     );
   } catch (e) {
-    return `错误: ${e instanceof Error ? e.message : String(e)}`;
+    return toolError(e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -720,21 +727,25 @@ export async function runToolCall(
       return TOOL_ABORTED_OUTPUT;
     },
   );
+  // 错误判定走结构化协议（C1 批 Task 2）：错误臂 → error 终态，回喂
+  // 模型/进 chunk 的文案由 toolResultText 统一收口（错误臂补「错误:」前缀）
+  const state = isToolError(output) ? "error" : "done";
+  const text = toolResultText(output);
   if (abortSignal?.aborted) {
-    return output;
+    return text;
   }
   onChunk?.({
     type: "tool-update",
     toolCallId,
     toolName: def.name,
-    state: output.startsWith("错误:") ? "error" : "done",
-    output: output.slice(0, TOOL_OUTPUT_SLICE),
+    state,
+    output: text.slice(0, TOOL_OUTPUT_SLICE),
   });
   // 监控埋点（spec §4.1 #3）：终态计时上报（中止提前返回处不计，spec §4.2）
   agent.toolStats?.({
     toolName: def.name,
-    state: output.startsWith("错误:") ? "error" : "done",
+    state,
     durationMs: Date.now() - toolStartedAt,
   });
-  return output;
+  return text;
 }

@@ -8,6 +8,7 @@ vi.mock("electron", () => ({
 }));
 
 import { makeFileTool } from "../../electron/domains/ai/agent/file-tools";
+import { toolResultText } from "@tianshu/core";
 import type { SecurityEvent } from "../../src-react/domains/security/model/types";
 import type { BackupFileResult } from "../../electron/domains/security/file-history";
 
@@ -84,9 +85,9 @@ describe("rm 工具", () => {
     const out = await makeFileTool("rm").execute(ctx, {
       path: "nope",
     });
-    expect(out).toContain("错误");
+    expect(toolResultText(out)).toContain("错误");
     const out2 = await makeFileTool("rm").execute(ctx, { path: " " });
-    expect(out2).toContain("错误");
+    expect(toolResultText(out2)).toContain("错误");
   });
   it("备份失败不阻塞删除（fail-open）+ backup-skipped 审计", async () => {
     const ctx = makeCtx({
@@ -110,7 +111,7 @@ describe("rm 工具", () => {
     const out = await makeFileTool("rm").execute(ctx, {
       path: "t3.txt",
     });
-    expect(out).toContain("回收站失败");
+    expect(toolResultText(out)).toContain("回收站失败");
     expect(ctx.events.map((e) => e.eventType)).toContain(
       "data-safety.delete-failed",
     );

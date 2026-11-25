@@ -10,6 +10,7 @@ import {
   makeAutomationTool,
   validateAutomationTaskArgs,
 } from "../../electron/domains/ai/agent/automation-tool";
+import { toolResultText } from "@tianshu/core";
 
 const baseArgs = {
   name: "每日报告整理",
@@ -119,8 +120,8 @@ describe("makeAutomationTool", () => {
     const out = await tool.execute(ctx({ workspaceId: undefined }), {
       ...baseArgs,
     } as never);
-    expect(out).toContain("错误");
-    expect(out).toContain("工作空间");
+    expect(toolResultText(out)).toContain("错误");
+    expect(toolResultText(out)).toContain("工作空间");
     expect(createTask).not.toHaveBeenCalled();
   });
 
@@ -128,8 +129,8 @@ describe("makeAutomationTool", () => {
     const out = await tool.execute(ctx({ modelId: undefined }), {
       ...baseArgs,
     } as never);
-    expect(out).toContain("错误");
-    expect(out).toContain("模型");
+    expect(toolResultText(out)).toContain("错误");
+    expect(toolResultText(out)).toContain("模型");
     expect(createTask).not.toHaveBeenCalled();
   });
 
@@ -137,7 +138,7 @@ describe("makeAutomationTool", () => {
     const out = await tool.execute(ctx({ userId: undefined }), {
       ...baseArgs,
     } as never);
-    expect(out).toContain("错误");
+    expect(toolResultText(out)).toContain("错误");
     expect(createTask).not.toHaveBeenCalled();
   });
 
@@ -146,7 +147,7 @@ describe("makeAutomationTool", () => {
       ...baseArgs,
       schedule: { mode: "interval", value: 1, unit: "minute" },
     } as never);
-    expect(out).toContain("错误");
+    expect(toolResultText(out)).toContain("错误");
     expect(createTask).not.toHaveBeenCalled();
   });
 
@@ -166,7 +167,7 @@ describe("makeAutomationTool", () => {
       ...baseArgs,
       schedule: { mode: "interval", value: 1, unit: "minute" },
     } as never);
-    expect(bad).toContain("错误");
+    expect(toolResultText(bad)).toContain("错误");
     expect(notify).toHaveBeenCalledTimes(1);
   });
 
@@ -288,8 +289,8 @@ describe("makeAutomationTool（graphId 直连工作流）", () => {
   it("graphId 不存在或不归属 → 错误不落库", async () => {
     graphFirst.mockResolvedValueOnce(null);
     const out = await tool.execute(ctx(), graphArgs as never);
-    expect(out).toContain("错误");
-    expect(out).toContain("workflow_read");
+    expect(toolResultText(out)).toContain("错误");
+    expect(toolResultText(out)).toContain("workflow_read");
     expect(createTask).not.toHaveBeenCalled();
   });
 });

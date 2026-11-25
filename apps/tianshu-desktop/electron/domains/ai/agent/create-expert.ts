@@ -2,8 +2,8 @@
  * create_expert / update_expert 内置工具（专家 2.0，WorkBuddy expert-manager
  * 移植）：AI 在对话中创建/修改专家（assistant 行，builtin:false），落库后
  * 即可在「专家·技能·连接器」页与会话中选用。kind:"write" → 走统一审批
- * （runToolCall 挂起，批准后才 execute）；错误一律转「错误: ...」字符串
- * 回喂模型，不抛出。纯 Node 实现（禁止 import electron），prisma 仓储子集
+ * （runToolCall 挂起，批准后才 execute）；错误一律转结构化 ToolResult
+ * 错误臂回喂模型，不抛出。纯 Node 实现（禁止 import electron），prisma 仓储子集
  * 与已安装技能名清单经 deps 注入可测（create-skill 先例）；userId 取自
  * 工具 ctx（会话归属用户，executeToolSafe 装配透传）。
  * 专家团二期：+expertType/members（team 主理人 + 1-13 名成员）；成员校验
@@ -11,6 +11,7 @@
  * validateTeamMembers）导出供专家导入 schema 复用（DRY 单源）。
  */
 import { z } from "zod";
+import { toolError, type ToolErrorResult } from "@tianshu/core";
 import type { TeamMember } from "../chat/expert-team";
 import type { ToolContext, ToolDefinition } from "./file-tools";
 
@@ -242,9 +243,9 @@ export interface ExpertPrismaLike {
   }): Promise<unknown>;
 }
 
-/** 工具失败的统一文案（回喂模型，不抛出；与 file-tools 同口径） */
-function fail(message: string): string {
-  return `错误: ${message}`;
+/** 工具失败的统一结构化错误（回喂模型，不抛出；与 file-tools 同口径） */
+function fail(message: string): ToolErrorResult {
+  return toolError(message);
 }
 
 /**

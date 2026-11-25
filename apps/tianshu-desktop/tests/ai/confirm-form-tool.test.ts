@@ -8,6 +8,7 @@
  * - ConfirmFormCoordinator：覆盖式单飞、voidAll 作废、超时自动取消
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { toolResultText } from "@tianshu/core";
 
 vi.mock("electron", () => ({
   // 安全批：密封链引 safeStorage（降级形态——master-key 走 hex 路径）
@@ -124,10 +125,10 @@ describe("confirm_form 工具", () => {
       { ...CTX, sessionId: null },
       { workflowId: 3, fields },
     );
-    expect(noSession).toContain("无会话上下文");
+    expect(toolResultText(noSession)).toContain("无会话上下文");
     stubs.graphDefinition.findFirst.mockResolvedValueOnce(null);
     const missing = await tool.execute(CTX, { workflowId: 99, fields });
-    expect(missing).toContain("工作流不存在");
+    expect(toolResultText(missing)).toContain("工作流不存在");
     expect(confirmForms.pendingCount).toBe(0);
   });
 

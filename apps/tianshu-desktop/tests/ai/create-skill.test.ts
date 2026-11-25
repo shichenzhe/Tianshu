@@ -12,6 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 // skill-stats recorder 静态 import commons/Log(winston/electron 副作用),
 // 模块级 mock 隔离(参照 chat.service.test.ts 的 mock 边界先例)
@@ -283,7 +284,7 @@ describe("makeCreateSkillTool", () => {
       { workspacePath: skillsRoot, sessionId: 1 },
       validArgs(),
     );
-    expect(out).toBe("错误: 技能已存在,请先在技能页卸载后重试");
+    expect(toolResultText(out)).toBe("错误: 技能已存在,请先在技能页卸载后重试");
     expect(upsertCalls.length).toBe(0);
   });
 
@@ -294,8 +295,8 @@ describe("makeCreateSkillTool", () => {
       { workspacePath: skillsRoot, sessionId: 1 },
       { ...validArgs(), files: [{ path: "README.md", content: "x" }] },
     );
-    expect(out.startsWith("错误:")).toBe(true);
-    expect(out).toContain("SKILL.md");
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("SKILL.md");
     expect(existsSync(path.join(skillsRoot, "demo-skill"))).toBe(false);
     expect(upsertCalls.length).toBe(0);
   });
@@ -315,7 +316,7 @@ describe("makeCreateSkillTool", () => {
         ],
       },
     );
-    expect(out.startsWith("错误:")).toBe(true);
+    expect(isToolError(out)).toBe(true);
     expect(existsSync(path.join(skillsRoot, "demo-skill"))).toBe(false);
     expect(upsertCalls.length).toBe(0);
   });

@@ -6,6 +6,7 @@
  * 断言（目录段删除后唯一目录出口）。
  */
 import { describe, expect, it } from "vitest";
+import { toolResultText } from "@tianshu/core";
 import { MARKET_EXPERTS } from "../../src-react/domains/ai/experts/data/marketplace";
 import {
   EXPERT_RECOMMEND_TOOL_NAMES,
@@ -72,8 +73,8 @@ describe("makeRecommendExpertTool", () => {
         reason: "x",
       } as never,
     );
-    expect(out).toContain("错误");
-    expect(out).toContain("list_experts");
+    expect(toolResultText(out)).toContain("错误");
+    expect(toolResultText(out)).toContain("list_experts");
   });
 
   it("混合候选：未知 slug 剔除，合法候选保留渲染", async () => {

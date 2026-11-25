@@ -64,11 +64,11 @@ describe("read_skill execute", () => {
     expect(out).toBe(SKILL("greeting", "问候", "你好，我是问候技能"));
   });
 
-  it("未知名返回错误串且不触发任何文件读取（无 throw）", async () => {
+  it("未知名返回结构化错误且不触发任何文件读取（无 throw）", async () => {
     const tool = makeReadSkillTool(skills);
     await expect(
       tool.execute({ workspacePath: root, sessionId: 1 }, { name: "no-such" }),
-    ).resolves.toBe("错误: 技能不存在");
+    ).resolves.toEqual({ error: true, message: "技能不存在" });
     // 表内查不到即返回：即使所有 bodyPath 均不可读，也只报"不存在"而非"读取失败"
     const broken = makeReadSkillTool([
       {
@@ -81,10 +81,10 @@ describe("read_skill execute", () => {
     ]);
     await expect(
       broken.execute({ workspacePath: root, sessionId: 1 }, { name: "ghost" }),
-    ).resolves.toBe("错误: 技能文件读取失败");
+    ).resolves.toEqual({ error: true, message: "技能文件读取失败" });
     await expect(
       broken.execute({ workspacePath: root, sessionId: 1 }, { name: "other" }),
-    ).resolves.toBe("错误: 技能不存在");
+    ).resolves.toEqual({ error: true, message: "技能不存在" });
   });
 
   it("路径穿越式 name 不拼路径，只查表返回不存在", async () => {
@@ -96,7 +96,7 @@ describe("read_skill execute", () => {
           name: "../outside/secret",
         },
       ),
-    ).resolves.toBe("错误: 技能不存在");
+    ).resolves.toEqual({ error: true, message: "技能不存在" });
   });
 
   it("传入全量启用集即可读任意启用技能（项目挂载集是预设，不收窄工具）", async () => {
@@ -107,7 +107,7 @@ describe("read_skill execute", () => {
     ).resolves.toBe(SKILL("deploy", "部署"));
     await expect(
       tool.execute({ workspacePath: root, sessionId: 1 }, { name: "no-such" }),
-    ).resolves.toBe("错误: 技能不存在");
+    ).resolves.toEqual({ error: true, message: "技能不存在" });
   });
 
   it("文件总字节超过 256KB 时按字节截断至上限并追加尾部标记", async () => {
@@ -145,7 +145,7 @@ describe("read_skill execute", () => {
     expect(out).toBe(prefix + body + "\n");
   });
 
-  it("bodyPath 读取失败（不存在）返回错误串", async () => {
+  it("bodyPath 读取失败（不存在）返回结构化错误", async () => {
     const ghost: SkillInfo = {
       name: "ghost",
       description: "占位",
@@ -156,7 +156,7 @@ describe("read_skill execute", () => {
     const tool = makeReadSkillTool([ghost]);
     await expect(
       tool.execute({ workspacePath: root, sessionId: 1 }, { name: "ghost" }),
-    ).resolves.toBe("错误: 技能文件读取失败");
+    ).resolves.toEqual({ error: true, message: "技能文件读取失败" });
   });
 });
 
@@ -186,7 +186,7 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: "../outside.md" },
       ),
-    ).resolves.toBe("错误: 路径超出技能目录");
+    ).resolves.toEqual({ error: true, message: "路径超出技能目录" });
   });
 
   it("path 为绝对路径时拒绝", async () => {
@@ -196,7 +196,7 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: path.join(root, "outside.md") },
       ),
-    ).resolves.toBe("错误: 路径超出技能目录");
+    ).resolves.toEqual({ error: true, message: "路径超出技能目录" });
   });
 
   it("path 指向不存在文件返回读取失败", async () => {
@@ -206,7 +206,7 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: "references/no-such.md" },
       ),
-    ).resolves.toBe("错误: 技能文件读取失败");
+    ).resolves.toEqual({ error: true, message: "技能文件读取失败" });
   });
 
   it("path 指向目录返回读取失败", async () => {
@@ -216,7 +216,7 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: "references" },
       ),
-    ).resolves.toBe("错误: 技能文件读取失败");
+    ).resolves.toEqual({ error: true, message: "技能文件读取失败" });
   });
 
   it("包内 symlink 指向包外被 realpath 二次校验拒绝", async () => {
@@ -228,7 +228,7 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: "references/link.md" },
       ),
-    ).resolves.toBe("错误: 路径超出技能目录");
+    ).resolves.toEqual({ error: true, message: "路径超出技能目录" });
   });
 
   it("子文件超过 256KB 按字节截断并追加尾部标记", async () => {
@@ -249,7 +249,10 @@ describe("read_skill path 子文件读取（技能包内 references 等）", () 
         { workspacePath: root, sessionId: 1 },
         { name: "greeting", path: "references/bin.md" },
       ),
-    ).resolves.toBe("错误: 文件含二进制内容（NUL），不支持读取");
+    ).resolves.toEqual({
+      error: true,
+      message: "文件含二进制内容（NUL），不支持读取",
+    });
   });
 
   it("子文件成功读取触发 onRead；越界与读败不触发", async () => {

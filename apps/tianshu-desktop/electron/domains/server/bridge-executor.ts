@@ -13,6 +13,7 @@
 import { BrowserWindow, type WebContents } from "electron";
 import Log from "../../commons/Log";
 import type { BridgeToolResult, ToolRequestPayload } from "@tianshu/protocol";
+import { toolResultText } from "@tianshu/core";
 import { isSsrfHost } from "../security/ssrf-hosts";
 import { makeBrowserTools, type GuestControl } from "../ai/agent/browser-tools";
 import type { ToolDefinition } from "../ai/agent/file-tools";
@@ -162,8 +163,9 @@ export class BridgeExecutor {
 
   /**
    * 执行一次桥工具调用：read/navigate 直执，write 经审批门（拒绝/超时回
-   * ok:false）。工具输出为字符串（错误也以「错误:」文案返回，回喂模型
-   * 语义在 server 侧收敛——ok:true 携原文不影响模型可见性）。
+   * ok:false）。工具输出结构化后（C1 批 Task 2）错误臂经 toolResultText
+   * 收口为「错误:」文案上 wire（BridgeToolResult.output 恒 string，回喂
+   * 模型语义在 server 侧收敛——ok:true 携原文不影响模型可见性）。
    */
   async execute(payload: ToolRequestPayload): Promise<BridgeToolResult> {
     const def = this.tools.find((tool) => tool.name === payload.tool);
@@ -187,7 +189,7 @@ export class BridgeExecutor {
         { workspacePath: "", sessionId: payload.sessionId },
         payload.args,
       );
-      return { ok: true, output };
+      return { ok: true, output: toolResultText(output) };
     } catch (e) {
       return {
         ok: false,

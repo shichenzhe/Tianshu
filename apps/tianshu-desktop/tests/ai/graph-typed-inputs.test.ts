@@ -47,6 +47,7 @@ vi.mock("better-sqlite3", () => {
 
 import { runDatabaseQuery } from "../../electron/domains/ai/orchestration/db-client";
 import { makeRunWorkflowTool } from "../../electron/domains/ai/orchestration/create-workflow";
+import { toolResultText } from "@tianshu/core";
 import { normalizeGraphInputs } from "../../../../packages/tianshu-core/src/graph-inputs";
 import { validateGraph } from "../../../../packages/tianshu-core/src/graph-schema";
 
@@ -166,14 +167,14 @@ describe("run_workflow typed 入口归一", () => {
     const launch = vi.fn();
     const tool = makeRunWorkflowTool({ ...stubs, launch } as never);
     const missing = await tool.execute(CTX, { id: 1, inputs: {} });
-    expect(missing).toContain("输入参数无效");
-    expect(missing).toContain("缺少必填输入: amount");
+    expect(toolResultText(missing)).toContain("输入参数无效");
+    expect(toolResultText(missing)).toContain("缺少必填输入: amount");
     expect(launch).not.toHaveBeenCalled();
     const badEnum = await tool.execute(CTX, {
       id: 1,
       inputs: { amount: 1, category: "娱乐" },
     });
-    expect(badEnum).toContain("餐饮|交通");
+    expect(toolResultText(badEnum)).toContain("餐饮|交通");
     expect(launch).not.toHaveBeenCalled();
   });
 
@@ -279,8 +280,8 @@ describe("run_workflow json 输入（容器保型，2026-11-05）", () => {
       id: 1,
       inputs: { payload: "{a:1}" },
     });
-    expect(result).toContain("输入参数无效");
-    expect(result).toContain("JSON 对象/数组");
+    expect(toolResultText(result)).toContain("输入参数无效");
+    expect(toolResultText(result)).toContain("JSON 对象/数组");
     expect(launch).not.toHaveBeenCalled();
   });
 });

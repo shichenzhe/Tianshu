@@ -15,6 +15,7 @@ import {
   collectFiles,
   resolveSafePath,
 } from "../../electron/domains/ai/agent/file-tools";
+import { isToolError, toolResultText } from "@tianshu/core";
 
 let ws: string;
 const tool = (name: string) => FILE_TOOLS.find((t) => t.name === name)!;
@@ -73,25 +74,45 @@ describe("resolveSafePath 逃逸矩阵", () => {
   });
 });
 
+describe("ToolResult 结构化协议（C1）", () => {
+  it("失败路径 → isToolError true 且 message 含既有中文文案", async () => {
+    const out = await tool("read").execute(ctx(), { path: "../escape.txt" });
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toContain("路径超出工作空间范围");
+      expect(out.code).toBe("PATH_OUTSIDE_WORKSPACE");
+    }
+  });
+  it("成功路径仍为纯 string", async () => {
+    const out = await tool("read").execute(ctx(), { path: "a.txt" });
+    expect(typeof out).toBe("string");
+    expect(isToolError(out)).toBe(false);
+  });
+  it("错误臂经 toolResultText 还原既有「错误:」回喂文案", async () => {
+    const out = await tool("read").execute(ctx(), { path: "nope.txt" });
+    expect(toolResultText(out)).toBe("错误: 文件不存在");
+  });
+});
+
 describe("read", () => {
   it("带行号输出", async () => {
     const out = await tool("read").execute(ctx(), { path: "a.txt" });
     expect(out).toContain("   1| line1");
     expect(out).toContain(" 100| line100");
   });
-  it("不存在 → 错误字符串", async () => {
+  it("不存在 → 结构化错误", async () => {
     const out = await tool("read").execute(ctx(), { path: "nope.txt" });
-    expect(out).toMatch(/^错误: /);
+    expect(isToolError(out)).toBe(true);
   });
   it("二进制（NUL）拒绝", async () => {
     writeFileSync(path.join(ws, "bin.dat"), "a\0b");
     const out = await tool("read").execute(ctx(), { path: "bin.dat" });
-    expect(out).toMatch(/^错误: /);
+    expect(isToolError(out)).toBe(true);
   });
   it("超 512KB 拒绝", async () => {
     writeFileSync(path.join(ws, "big.txt"), "x".repeat(512 * 1024 + 1));
     const out = await tool("read").execute(ctx(), { path: "big.txt" });
-    expect(out).toMatch(/^错误: /);
+    expect(isToolError(out)).toBe(true);
   });
 });
 
@@ -113,7 +134,7 @@ describe("write", () => {
       path: "big.txt",
       content: "x".repeat(1024 * 1024 + 1),
     });
-    expect(out).toMatch(/^错误: /);
+    expect(isToolError(out)).toBe(true);
   });
   it("写盘成功后回调 onFileWritten（文件窗口广播钩子）；写失败不回调", async () => {
     const onFileWritten = vi.fn();
@@ -182,12 +203,12 @@ describe("grep", () => {
     });
     expect(out).not.toContain("node_modules");
   });
-  it("非法正则 → 错误字符串", async () => {
+  it("非法正则 → 结构化错误", async () => {
     const out = await tool("grep").execute(ctx(), {
       pattern: "([",
       output_mode: "files_with_matches",
     });
-    expect(out).toMatch(/^错误: /);
+    expect(isToolError(out)).toBe(true);
   });
   it("嵌套量词（(a+)* 形态）拒绝", async () => {
     const out = await tool("grep").execute(ctx(), {
@@ -203,7 +224,7 @@ describe("grep", () => {
         pattern,
         output_mode: "content",
       });
-      expect(out).not.toMatch(/^错误: /);
+      expect(isToolError(out)).toBe(false);
     }
   });
   it("超长正则拒绝（>200 字符）", async () => {
@@ -267,12 +288,20 @@ describe("fullAccess 完全访问边界", () => {
       const read = await tool("read").execute(ctx(), {
         path: outsideFile,
       });
-      expect(read).toBe("错误: 路径超出工作空间范围");
+      expect(isToolError(read)).toBe(true);
+      if (isToolError(read)) {
+        expect(read.message).toBe("路径超出工作空间范围");
+        expect(read.code).toBe("PATH_OUTSIDE_WORKSPACE");
+      }
       const write = await tool("write").execute(ctx(), {
         path: outsideFile,
         content: "x",
       });
-      expect(write).toBe("错误: 路径超出工作空间范围");
+      expect(isToolError(write)).toBe(true);
+      if (isToolError(write)) {
+        expect(write.message).toBe("路径超出工作空间范围");
+        expect(write.code).toBe("PATH_OUTSIDE_WORKSPACE");
+      }
     } finally {
       rmSync(outside, { recursive: true, force: true });
     }

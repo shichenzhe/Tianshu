@@ -1,5 +1,6 @@
 /**
- * 内置文件工具（P1）：路径全部限定工作空间内，错误一律转字符串回喂
+ * 内置文件工具（P1）：路径全部限定工作空间内，错误一律转结构化
+ * ToolResult 错误臂回喂（C1 批 Task 2；文案化收口在 gate 的 toolResultText）
  * 纯 Node 实现可被 vitest 直接测试；例外（SP4）：rm 的回收站
  * 删除依赖 electron shell.trashItem，测试侧以 vi.mock("electron") 注入
  */
@@ -8,6 +9,11 @@ import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
+import {
+  toolError,
+  type ToolErrorResult,
+  type ToolResult,
+} from "@tianshu/core";
 import type { BackupFileResult } from "../../security/file-history";
 import type { SandboxRunner } from "../../security/sandbox/runner";
 import type { SecurityEventSink } from "../../../../src-react/domains/security/model/types";
@@ -77,7 +83,7 @@ export interface ToolDefinition<TArgs = unknown> {
   parameters: z.ZodType<TArgs> | object;
   kind: "read" | "write";
   /** 方法签名（非属性）以保持 ToolDefinition<T> 到 ToolDefinition<unknown> 的可赋值性 */
-  execute(ctx: ToolContext, args: TArgs): Promise<string>;
+  execute(ctx: ToolContext, args: TArgs): Promise<ToolResult>;
 }
 
 const READ_LIMIT = 512 * 1024;
@@ -85,16 +91,16 @@ const WRITE_LIMIT = 1024 * 1024;
 const SEARCH_FILE_LIMIT = 2 * 1024 * 1024;
 const SEARCH_RESULT_LIMIT = 50;
 
-/** 工具失败的统一文案（回喂模型，不抛出）；web-tools 同语义复用 */
-export function fail(message: string): string {
-  return `错误: ${message}`;
+/** 工具失败的统一结构化错误（回喂模型，不抛出）；web-tools 同语义复用 */
+export function fail(message: string, code?: string): ToolErrorResult {
+  return toolError(message, code);
 }
 
-/** 任意异常 → 字符串文案：PATH_OUTSIDE_WORKSPACE / ENOENT / EISDIR 译为中文 */
-function toToolResult(e: unknown): string {
+/** 任意异常 → 结构化错误：PATH_OUTSIDE_WORKSPACE / ENOENT / EISDIR 译为中文 */
+function toToolResult(e: unknown): ToolErrorResult {
   if (e instanceof Error) {
     if (e.message === "PATH_OUTSIDE_WORKSPACE")
-      return fail("路径超出工作空间范围");
+      return fail("路径超出工作空间范围", "PATH_OUTSIDE_WORKSPACE");
     const code = (e as NodeJS.ErrnoException).code;
     if (code === "ENOENT") return fail("文件不存在");
     if (code === "EISDIR") return fail("目标是目录，无法作为文件处理");
@@ -533,7 +539,7 @@ async function trashDelete(
   ctx: ToolContext,
   target: string,
   rel: string,
-): Promise<string> {
+): Promise<ToolResult> {
   try {
     await shell.trashItem(target);
   } catch (e) {

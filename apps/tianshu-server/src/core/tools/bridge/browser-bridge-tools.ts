@@ -13,14 +13,16 @@
  *   （非全部 write）。
  */
 import { z } from 'zod';
+import type { ToolResult } from '@tianshu/core';
 import type { ToolDefinition } from '../tool-definition';
 import { fail } from '../file-tools';
 import { emitToolRequest } from './bridge-registry';
 
-/** 桥结果 → 工具输出（错误经 fail 统一「错误:」前缀回喂模型） */
+/** 桥结果 → 工具输出（错误经 fail 统一转结构化错误臂；回喂模型时由 gate
+ *  的 toolResultText 收口补「错误:」前缀——C1 批 Task 5） */
 function bridgeOutput(
   result: Awaited<ReturnType<typeof emitToolRequest>>,
-): string {
+): ToolResult {
   return result.ok ? result.output : fail(result.error);
 }
 
@@ -31,7 +33,7 @@ function callBridge(
   tool:
     'browser_snapshot' | 'browser_navigate' | 'browser_click' | 'browser_type',
   args: Record<string, unknown>,
-): Promise<string> {
+): Promise<ToolResult> {
   return emitToolRequest(sessionId, tool, args).then(bridgeOutput);
 }
 

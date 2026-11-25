@@ -5,6 +5,7 @@
  * commandWatchBlacklist（SP2 子进程监控，依赖 electron child-monitor）不移植。
  */
 import type { z } from 'zod';
+import type { ToolResult } from '@tianshu/core';
 import type { SecurityEventSink } from './security-events';
 
 export interface ToolContext {
@@ -50,6 +51,7 @@ export interface ToolDefinition<TArgs = unknown> {
   /** zod schema（内置工具）或 JSON Schema 对象（预留 MCP 通道） */
   parameters: z.ZodType<TArgs> | object;
   kind: 'read' | 'write';
-  /** 方法签名（非属性）以保持 ToolDefinition<T> 到 ToolDefinition<unknown> 的可赋值性 */
-  execute(ctx: ToolContext, args: TArgs): Promise<string>;
+  /** 方法签名（非属性）以保持 ToolDefinition<T> 到 ToolDefinition<unknown> 的可赋值性；
+   *  C1 批 Task 5 起返回结构化 ToolResult（错误臂 error:true，成功直返 string） */
+  execute(ctx: ToolContext, args: TArgs): Promise<ToolResult>;
 }

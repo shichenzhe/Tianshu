@@ -6,6 +6,7 @@
  */
 import { makeWorkflowTools } from 'src/core/tools/workflow-tools';
 import { makeDisplayTools } from 'src/core/tools/display-tools';
+import { toolResultText } from '@tianshu/core';
 
 const CTX = { workspacePath: '/ws', sessionId: 7, userId: 1 } as never;
 
@@ -133,14 +134,15 @@ describe('工作流四件（F1 六件坍缩对齐 mirror，2026-11-01 审查批�
     const deps = makeDeps();
     const run = toolsOf(deps).find((t) => t.name === 'run_workflow')!;
     const missing = await run.execute(CTX, { id: 1, inputs: {} });
-    expect(missing).toContain('缺少必填输入: amount');
+    // 错误臂经 toolResultText 收口断言（C1 批 Task 5，mirror 同款）
+    expect(toolResultText(missing)).toContain('缺少必填输入: amount');
     expect(deps.runGraph).not.toHaveBeenCalled();
     deps.runGraph.mockRejectedValueOnce(new Error('GRAPH_ALREADY_RUNNING'));
     const busy = await run.execute(CTX, { id: 1, inputs: { amount: 1 } });
-    expect(busy).toContain('正在运行中');
+    expect(toolResultText(busy)).toContain('正在运行中');
     deps.runGraph.mockRejectedValueOnce(new Error('WORKSPACE_NOT_FOUND'));
     const noWs = await run.execute(CTX, { id: 1, inputs: { amount: 1 } });
-    expect(noWs).toContain('工作空间');
+    expect(toolResultText(noWs)).toContain('工作空间');
   });
 
   it('E1 字段级回喂：缺 sql 定位到节点与字段并给期望形态（core union 展开共享）', async () => {
@@ -320,8 +322,8 @@ describe('run_workflow json 输入（容器保型，2026-11-05）', () => {
       id: 1,
       inputs: { payload: '{a:1}' },
     });
-    expect(result).toContain('输入参数无效');
-    expect(result).toContain('JSON 对象/数组');
+    expect(toolResultText(result)).toContain('输入参数无效');
+    expect(toolResultText(result)).toContain('JSON 对象/数组');
     expect(deps.runGraph).not.toHaveBeenCalled();
   });
 });
@@ -389,7 +391,7 @@ describe('workflow_tools 图变更广播（orchestration 路由化批 2026-11-10
       version: 1,
       name: '冲突',
     });
-    expect(result).toContain('版本冲突');
+    expect(toolResultText(result)).toContain('版本冲突');
     expect(events).toEqual([]);
   });
 });

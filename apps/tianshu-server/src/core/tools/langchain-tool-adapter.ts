@@ -19,6 +19,7 @@ import {
   type StructuredToolInterface,
 } from '@langchain/core/tools';
 import type { RunnableConfig } from '@langchain/core/runnables';
+import { toolError, toolResultText } from '@tianshu/core';
 import { runToolCall, type AgentStreamOptions } from './tool-gate';
 import type { ToolDefinition } from './tool-definition';
 import type { ChatStreamChunk, ToolCallBlock } from '@tianshu/protocol';
@@ -51,7 +52,10 @@ export function toLangChainTools(
         typeof modelCallId === 'string' && modelCallId
           ? modelCallId
           : `${def.name}-${Date.now()}-${toolCallSeq++}`;
-      return await runToolCall(
+      // outcome 消费（C1 批 Task 5，mirror Task 3 同构）：错误/拒绝/中止
+      // 终态经结构化 error 判定，回喂文案取 outcome.text（错误臂已由
+      // toolResultText 补「错误:」前缀）——引擎面工具返回恒 string 不变
+      const outcome = await runToolCall(
         def,
         agent,
         toolCallId,
@@ -60,6 +64,7 @@ export function toLangChainTools(
         opts.onChunk,
         opts.finalStates,
       );
+      return outcome.text;
     };
     if (def.parameters instanceof z.ZodType) {
       return new DynamicStructuredTool({
@@ -80,7 +85,15 @@ export function toLangChainTools(
         try {
           return await dispatch(JSON.parse(raw), runManager, config);
         } catch {
-          return '错误: 工具参数不是合法 JSON，请按 Input JSON Schema 输出 JSON 字符串';
+          // 参数解析失败回喂（C1 批 Task 5，mirror Task 3 同构）：文案经
+          // toolError/toolResultText 单点生成（「错误:」前缀收口）——parse
+          // 在 dispatch 之前失败，不经 gate 判定链，模型可见文案与旧硬
+          // 编码逐字一致
+          return toolResultText(
+            toolError(
+              '工具参数不是合法 JSON，请按 Input JSON Schema 输出 JSON 字符串',
+            ),
+          );
         }
       },
     });

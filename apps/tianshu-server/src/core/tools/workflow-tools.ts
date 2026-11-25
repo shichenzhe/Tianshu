@@ -16,7 +16,9 @@ import {
   validateGraph,
   normalizeGraphInputs,
   parseInputSchema,
+  toolError,
   type GraphInputValue,
+  type ToolErrorResult,
 } from '@tianshu/core';
 
 /** 四件名（2026-11-01 审查批对齐 mirror 2026-10-29 六件坍缩：write/read
@@ -279,7 +281,7 @@ export function makeWorkflowTools(deps: {
     raw: Record<string, unknown>,
   ):
     | { ok: true; inputs: Record<string, GraphInputValue> }
-    | { ok: false; error: string } {
+    | { ok: false; error: ToolErrorResult } {
     let schema: unknown = {};
     try {
       schema = (JSON.parse(graphJson) as { inputSchema?: unknown }).inputSchema;
@@ -293,9 +295,11 @@ export function makeWorkflowTools(deps: {
     if (!result.ok) {
       return {
         ok: false,
-        error: `错误: 输入参数无效：\n${result.issues
-          .map((issue) => `- ${issue.message}`)
-          .join('\n')}`,
+        error: toolError(
+          `输入参数无效：\n${result.issues
+            .map((issue) => `- ${issue.message}`)
+            .join('\n')}`,
+        ),
       };
     }
     return { ok: true, inputs: result.inputs };
@@ -337,7 +341,9 @@ export function makeWorkflowTools(deps: {
       // ---- 新建分支（无 id；与原 create_workflow 参数兼容）----
       if (args.id === undefined) {
         if (args.name === undefined || args.graphJson === undefined) {
-          return '错误: 新建须提供 name 与 graphJson（修改已有图请带 id+version）';
+          return toolError(
+            '新建须提供 name 与 graphJson（修改已有图请带 id+version）',
+          );
         }
         const userId = userIdOf(ctx);
         const result = validateGraph(args.graphJson);
@@ -373,14 +379,14 @@ export function makeWorkflowTools(deps: {
         } catch (e) {
           const message = e instanceof Error ? e.message : String(e);
           if (message.includes('UNIQUE')) {
-            return `错误: 工作流「${args.name}」已存在，请换个名称`;
+            return toolError(`工作流「${args.name}」已存在，请换个名称`);
           }
-          return `错误: 创建失败 ${message}`;
+          return toolError(`创建失败 ${message}`);
         }
       }
       // ---- 修改分支（id+version；与原 update_workflow 参数兼容）----
       if (args.version === undefined) {
-        return '错误: 修改须提供 version（先 workflow_read 获取当前版本）';
+        return toolError('修改须提供 version（先 workflow_read 获取当前版本）');
       }
       const userId = userIdOf(ctx);
       let serialized: string | undefined;
@@ -419,8 +425,10 @@ export function makeWorkflowTools(deps: {
           where: { id: args.id, userId },
         });
         return exists
-          ? `错误: 版本冲突（当前 version=${exists.version}），请重新 workflow_read 后再更新`
-          : '错误: 工作流不存在（可先用 workflow_read 核对 id）';
+          ? toolError(
+              `版本冲突（当前 version=${exists.version}），请重新 workflow_read 后再更新`,
+            )
+          : toolError('工作流不存在（可先用 workflow_read 核对 id）');
       }
       deps.publishGraphChanged?.({ graphId: args.id });
       return `成功: 工作流 id=${args.id} 已更新（新 version=${args.version + 1}）${hints.length ? `\n${hints.join('\n')}` : ''}`;
@@ -483,10 +491,12 @@ export function makeWorkflowTools(deps: {
       // ---- 单图分支（与原 get_workflow 兼容）----
       const row = await findGraph(ctx, args);
       if (row === 'MISSING_ARGS') {
-        return '错误: id 与 name 至少提供一个';
+        return toolError('id 与 name 至少提供一个');
       }
       if (!row) {
-        return '错误: 工作流不存在（可先用 workflow_read 无参清单核对 id）';
+        return toolError(
+          '工作流不存在（可先用 workflow_read 无参清单核对 id）',
+        );
       }
       return [
         `id=${row.id} version=${row.version}`,
@@ -531,7 +541,9 @@ export function makeWorkflowTools(deps: {
         where: { id: args.id, userId },
       });
       if (!row) {
-        return '错误: 工作流不存在（可先用 workflow_read 无参清单核对 id）';
+        return toolError(
+          '工作流不存在（可先用 workflow_read 无参清单核对 id）',
+        );
       }
       const normalized = normalizeInputsForGraph(
         row.graphJson,
@@ -553,12 +565,14 @@ export function makeWorkflowTools(deps: {
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         if (message.includes('GRAPH_ALREADY_RUNNING')) {
-          return '错误: 该工作流正在运行中（同一图同时至多一个试运行），请稍后用 get_workflow_run 查询';
+          return toolError(
+            '该工作流正在运行中（同一图同时至多一个试运行），请稍后用 get_workflow_run 查询',
+          );
         }
         if (message.includes('WORKSPACE_NOT_FOUND')) {
-          return '错误: 未找到可用工作空间，请先在控制端建工作空间';
+          return toolError('未找到可用工作空间，请先在控制端建工作空间');
         }
-        return `错误: 启动失败 ${message}`;
+        return toolError(`启动失败 ${message}`);
       }
     },
   };
@@ -578,7 +592,9 @@ export function makeWorkflowTools(deps: {
         where: { id: args.id, userId },
       });
       if (!graph) {
-        return '错误: 工作流不存在（可先用 workflow_read 无参清单核对 id）';
+        return toolError(
+          '工作流不存在（可先用 workflow_read 无参清单核对 id）',
+        );
       }
       const run = await deps.prisma.automationRun.findFirst({
         where: { graphId: args.id },

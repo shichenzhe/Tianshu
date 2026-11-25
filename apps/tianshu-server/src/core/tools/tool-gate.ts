@@ -16,6 +16,12 @@ import type { ToolDefinition } from './tool-definition';
 import type { BackupFileResult } from './tool-definition';
 import { resolveSafePath } from './file-tools';
 import { BRIDGE_TOOL_NAMES } from './bridge/browser-bridge-tools';
+import {
+  isToolError,
+  toolError,
+  toolResultText,
+  type ToolResult,
+} from '@tianshu/core';
 import type { ChatStreamChunk, ToolCallBlock } from '@tianshu/protocol';
 import fs from 'node:fs/promises';
 import { countFilesForEstimate } from '../security/file-history-estimate';
@@ -33,6 +39,19 @@ const TOOL_ABORTED_OUTPUT = '已中断';
 
 /** 工具输出 chunk / 落库截断上限，防止超长输出撑爆协议与 DB */
 const TOOL_OUTPUT_SLICE = 2000;
+
+/**
+ * runToolCall 返回（C1 批 Task 5，mirror Task 3 fix r1 统一不变量同构）：
+ * text = 回喂模型的文案（错误臂由 toolResultText 统一补「错误:」前缀；
+ * 中止/拒绝等常量保持原文）；error = 本次调用是否以非成功终态收场——
+ * 错误/拒绝/审批中止/执行中止/危险工具门与 autoDeny 拦截一律 true，
+ * 成功（含文案恰以「错误:」开头的成功直返串）一律 false。denied 与
+ * error 的具体终态以 finalStates 记录区分（落库块 state 判定单源）。
+ */
+export interface ToolRunOutcome {
+  text: string;
+  error: boolean;
+}
 
 /**
  * agent 上下文：工具执行与审批所需的最小注入集，由 ChatRunnerService
@@ -195,12 +214,13 @@ async function requestToolApproval(
   return agent.requestApproval(toolCallId, argSummary);
 }
 
-/** 工具执行异常兜底：转「错误:」文案回喂，避免 tool-error 打断流 */
+/** 工具执行异常兜底：转结构化错误臂回喂（gate 统一 toolResultText 文案化），
+ *  避免 tool-error 打断流 */
 async function executeToolSafe(
   def: ToolDefinition,
   agent: AgentStreamOptions,
   input: unknown,
-): Promise<string> {
+): Promise<ToolResult> {
   try {
     return await def.execute(
       {
@@ -221,7 +241,7 @@ async function executeToolSafe(
       input,
     );
   } catch (e) {
-    return `错误: ${e instanceof Error ? e.message : String(e)}`;
+    return toolError(e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -373,7 +393,8 @@ function emitFileEvent(
   });
 }
 
-/** 终态拒绝的统一出口：denied 记账 + chunk + 拒绝文案返回（循环继续） */
+/** 终态拒绝的统一出口：denied 记账 + chunk + 拒绝文案 outcome 返回
+ *  （循环继续；error: true——非成功终态统一不变量，C1 批 Task 5） */
 function denyWithChunk(
   agent: AgentStreamOptions,
   toolCallId: string,
@@ -381,7 +402,7 @@ function denyWithChunk(
   output: string,
   finalStates?: Map<string, ToolCallBlock['state']>,
   onChunk?: (chunk: ChatStreamChunk) => void,
-): string {
+): ToolRunOutcome {
   finalStates?.set(toolCallId, 'denied');
   agent.toolStats?.({ toolName: def.name, state: 'denied' });
   onChunk?.({
@@ -391,7 +412,7 @@ function denyWithChunk(
     state: 'denied',
     output,
   });
-  return output;
+  return { text: output, error: true };
 }
 
 /**
@@ -465,7 +486,7 @@ export async function runToolCall(
   abortSignal: AbortSignal | undefined,
   onChunk?: (chunk: ChatStreamChunk) => void,
   finalStates?: Map<string, ToolCallBlock['state']>,
-): Promise<string> {
+): Promise<ToolRunOutcome> {
   // 危险工具门（spec §12 偏离 2）：先于一切判定——allowDangerousTools
   // 缺省 false（安全侧），bash 整体不可用
   if (def.name === 'bash' && !agent.allowDangerousTools) {
@@ -634,7 +655,7 @@ export async function runToolCall(
     );
     if (decision === 'aborted') {
       finalStates?.set(toolCallId, 'error');
-      return TOOL_ABORTED_OUTPUT;
+      return { text: TOOL_ABORTED_OUTPUT, error: true };
     }
     if (decision === 'denied') {
       agent.onApprovalResolved?.(
@@ -673,20 +694,34 @@ export async function runToolCall(
       return TOOL_ABORTED_OUTPUT;
     },
   );
-  if (abortSignal?.aborted) {
-    return output;
+  // 错误判定走结构化协议（C1 批 Task 5）：错误臂 → error 终态，回喂
+  // 模型/进 chunk 的文案由 toolResultText 统一收口（错误臂补「错误:」前缀）
+  const error = isToolError(output);
+  const text = toolResultText(output);
+  // 错误终态登记（C1 批 Task 5，mirror Task 3）：错误臂显式落 finalStates
+  // ——最终块 state=error 从此有显式记录来源，不再依赖 chunk 文案回放推断；
+  // 置于中止早退之前，竞速双输（执行报错 × 流中止）也不丢登记
+  if (error) {
+    finalStates?.set(toolCallId, 'error');
   }
+  if (abortSignal?.aborted) {
+    // 执行中止早退（mirror fix r1 同构）：流中止收场一律 error: true
+    // ——onAbort 竞速胜出的「已中断」与中止前后落地的结果串同口径；
+    // text 保持原文（「已中断」不加前缀）
+    return { text, error: true };
+  }
+  const state = error ? 'error' : 'done';
   onChunk?.({
     type: 'tool-update',
     toolCallId,
     toolName: def.name,
-    state: output.startsWith('错误:') ? 'error' : 'done',
-    output: output.slice(0, TOOL_OUTPUT_SLICE),
+    state,
+    output: text.slice(0, TOOL_OUTPUT_SLICE),
   });
   agent.toolStats?.({
     toolName: def.name,
-    state: output.startsWith('错误:') ? 'error' : 'done',
+    state,
     durationMs: Date.now() - toolStartedAt,
   });
-  return output;
+  return { text, error };
 }

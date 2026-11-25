@@ -11,6 +11,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
+import { toolError, type ToolResult } from '@tianshu/core';
 import type { SkillInfo } from './skill-loader';
 import type { ToolContext, ToolDefinition } from './tool-definition';
 
@@ -56,21 +57,21 @@ function readSkillBody(
   subPath: string | undefined,
   ctx: ToolContext,
   onRead?: (ctx: ToolContext, skill: SkillInfo) => string | void,
-): string {
+): ToolResult {
   const skill = skills.find((s) => s.name === name);
-  if (!skill) return '错误: 技能不存在';
+  if (!skill) return toolError('技能不存在');
   // path 缺省读正文；给定则以技能目录为锚解析，越界即拒绝（不触读）
   const target = subPath
     ? resolveWithinSkillDir(skill.dir, subPath)
     : skill.bodyPath;
-  if (!target) return '错误: 路径超出技能目录';
+  if (!target) return toolError('路径超出技能目录');
   let buf: Buffer;
   try {
     buf = readFileSync(target);
   } catch {
-    return '错误: 技能文件读取失败';
+    return toolError('技能文件读取失败');
   }
-  if (buf.includes(0)) return '错误: 文件含二进制内容（NUL），不支持读取';
+  if (buf.includes(0)) return toolError('文件含二进制内容（NUL），不支持读取');
   const body =
     buf.byteLength > BODY_LIMIT
       ? `${buf.subarray(0, BODY_LIMIT).toString('utf8')}${TRUNCATED_SUFFIX}`

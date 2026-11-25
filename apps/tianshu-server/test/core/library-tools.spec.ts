@@ -17,6 +17,7 @@ import type {
 } from 'src/core/library/library.repository';
 import { registry } from 'src/core/tools/tool-registry';
 import { BRIDGE_TOOL_NAMES } from 'src/core/tools/bridge/browser-bridge-tools';
+import { isToolError, toolResultText } from '@tianshu/core';
 import {
   APPROVAL_AUTO_DENIED_OUTPUT,
   runToolCall,
@@ -151,7 +152,8 @@ describe('library 检索链（PL-2）', () => {
       { workspacePath: '', sessionId: 1, userId: 3 },
       { query: '批量', topK: 2 },
     );
-    expect(output.split('\n\n')).toHaveLength(2);
+    // 成功直返 string（C1 批 Task 5 起为 ToolResult 联合类型——文案化收口）
+    expect(toolResultText(output).split('\n\n')).toHaveLength(2);
   });
 
   it('空库空结果：无资料库块（他集合/他用户块在场）→ 空结果文案，不向量化不炸不伪造', async () => {
@@ -197,8 +199,9 @@ describe('library 检索链（PL-2）', () => {
       { workspacePath: '', sessionId: 1, userId: 11 },
       { query: 'x' },
     );
-    expect(output).toMatch(/^错误: /);
-    expect(output).toContain('not-a-number');
+    // 结构化错误臂（C1 批 Task 5）：isToolError 判臂 + message 口径
+    expect(isToolError(output)).toBe(true);
+    expect(toolResultText(output)).toContain('not-a-number');
     expect(calls()).toBe(0);
   });
 
@@ -248,9 +251,12 @@ describe('library 检索链（PL-2）', () => {
       (chunk) => chunks.push(chunk),
     );
     // read 工具不走 write 审批链：执行体真实返回（agent 无 userId → 空库
-    // 短路文案），非自动拒绝文案
-    expect(output).toBe(LIBRARY_EMPTY_OUTPUT);
-    expect(output).not.toBe(APPROVAL_AUTO_DENIED_OUTPUT);
+    // 短路文案），非自动拒绝文案——C1 批 Task 5 起为 outcome 形状
+    expect(output).toEqual({
+      text: LIBRARY_EMPTY_OUTPUT,
+      error: false,
+    });
+    expect(output.text).not.toBe(APPROVAL_AUTO_DENIED_OUTPUT);
     expect(
       chunks.filter((chunk) => chunk.type === 'approval-request'),
     ).toHaveLength(0);

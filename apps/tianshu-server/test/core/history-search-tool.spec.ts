@@ -14,6 +14,7 @@ import {
 } from 'src/core/tools/history-search-tool';
 import type { ToolContext } from 'src/core/tools/tool-definition';
 import { registry } from 'src/core/tools/tool-registry';
+import { toolResultText } from '@tianshu/core';
 
 /** 便捷造 blocks JSON（text 块） */
 const textBlocks = (text: string) => JSON.stringify([{ type: 'text', text }]);
@@ -190,7 +191,8 @@ describe('search_history execute 结果格式化', () => {
     );
     const tool = makeHistorySearchTool({ db });
     const out = await tool.execute(CTX(), { query: '部署方案' });
-    const lines = out.split('\n');
+    // 成功直返 string（C1 批 Task 5 起为 ToolResult 联合类型——文案化收口）
+    const lines = toolResultText(out).split('\n');
     expect(lines[0]).toBe('历史会话命中 2 个：');
     expect(lines[1]).toBe('- 更晚的排错（2026-11-02）：端口占用是根因');
     expect(lines[2]).toContain('部署讨论（2026-10-31）：');

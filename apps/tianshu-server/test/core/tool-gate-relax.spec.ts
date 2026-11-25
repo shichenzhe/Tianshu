@@ -91,7 +91,7 @@ describe('runToolCall 权限放宽：危险命令分级', () => {
       },
       undefined,
     );
-    expect(out).toBe('ok');
+    expect(out).toEqual({ text: 'ok', error: false });
     expect(agent.approvals).toHaveLength(0);
   });
 
@@ -147,7 +147,7 @@ describe('runToolCall 权限放宽：危险命令分级', () => {
       },
       undefined,
     );
-    expect(out).toBe('ok');
+    expect(out).toEqual({ text: 'ok', error: false });
     expect(agent.approvals).toHaveLength(0);
   });
 
@@ -177,7 +177,10 @@ describe('runToolCall 权限放宽：危险命令分级', () => {
       undefined,
       (chunk) => chunks.push(chunk),
     );
-    expect(out).toBe(APPROVAL_AUTO_DENIED_OUTPUT);
+    expect(out).toEqual({
+      text: APPROVAL_AUTO_DENIED_OUTPUT,
+      error: true,
+    });
     expect(agent.approvals).toHaveLength(0);
     expect(countDenied(chunks)).toBe(1);
   });
@@ -196,7 +199,10 @@ describe('runToolCall 权限放宽：危险命令分级', () => {
       },
       undefined,
     );
-    expect(out).toBe(COMMAND_DISABLED_OUTPUT);
+    expect(out).toEqual({
+      text: COMMAND_DISABLED_OUTPUT,
+      error: true,
+    });
     expect(agent.approvals).toHaveLength(0);
   });
 });
@@ -217,7 +223,7 @@ describe('runToolCall 权限放宽：write 兜底收窄', () => {
       },
       undefined,
     );
-    expect(out).toContain('已写入');
+    expect(out.text).toContain('已写入');
     expect(agent.approvals).toHaveLength(0);
     expect(existsSync(join(workspace, 'relax.txt'))).toBe(true);
     // 直执行决策留痕（spec §4.7，mirror 同构）：auto-allowed info 事件
@@ -272,7 +278,7 @@ describe('runToolCall 权限放宽：write 兜底收窄', () => {
       {},
       undefined,
     );
-    expect(out).toBe('ok');
+    expect(out).toEqual({ text: 'ok', error: false });
     expect(agent.approvals).toHaveLength(0);
   });
 });
@@ -295,7 +301,7 @@ describe('网络域免审（2026-10-24 裁定重落：任何档位直执行）',
       {},
       undefined,
     );
-    expect(out).toBe('ok');
+    expect(out).toEqual({ text: 'ok', error: false });
     expect(agent.approvals).toHaveLength(0);
   });
 });

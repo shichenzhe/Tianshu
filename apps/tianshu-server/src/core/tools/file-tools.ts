@@ -1,6 +1,8 @@
 /**
  * 内置文件工具（自 mirror electron/domains/ai/agent/file-tools.ts 移植）：
- * 路径全部限定工作空间内，错误一律转字符串回喂，纯 Node 可被 jest 直接测试。
+ * 路径全部限定工作空间内，错误一律转结构化 ToolResult 错误臂回喂
+ * （C1 批 Task 5；文案化收口在 gate 的 toolResultText），纯 Node 可被
+ * jest 直接测试。
  * 无头端偏离一处：rm 的回收站分支——mirror 依赖 electron
  * shell.trashItem，服务端改为移入数据根 trash/ 目录（rename 落盘，跨设备
  * EXDEV 回退 copy+rm），语义（默认保护、可恢复）与 mirror 对齐。
@@ -9,6 +11,11 @@ import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
+import {
+  toolError,
+  type ToolErrorResult,
+  type ToolResult,
+} from '@tianshu/core';
 import type { ToolContext, ToolDefinition } from './tool-definition';
 import { resolveDataRoot } from 'src/commons/util/path.util';
 
@@ -19,16 +26,16 @@ const WRITE_LIMIT = 1024 * 1024;
 const SEARCH_FILE_LIMIT = 2 * 1024 * 1024;
 const SEARCH_RESULT_LIMIT = 50;
 
-/** 工具失败的统一文案（回喂模型，不抛出）；web-tools 同语义复用 */
-export function fail(message: string): string {
-  return `错误: ${message}`;
+/** 工具失败的统一结构化错误（回喂模型，不抛出）；web-tools 同语义复用 */
+export function fail(message: string, code?: string): ToolErrorResult {
+  return toolError(message, code);
 }
 
-/** 任意异常 → 字符串文案：PATH_OUTSIDE_WORKSPACE / ENOENT / EISDIR 译为中文 */
-function toToolResult(e: unknown): string {
+/** 任意异常 → 结构化错误：PATH_OUTSIDE_WORKSPACE / ENOENT / EISDIR 译为中文 */
+function toToolResult(e: unknown): ToolErrorResult {
   if (e instanceof Error) {
     if (e.message === 'PATH_OUTSIDE_WORKSPACE')
-      return fail('路径超出工作空间范围');
+      return fail('路径超出工作空间范围', 'PATH_OUTSIDE_WORKSPACE');
     const code = (e as NodeJS.ErrnoException).code;
     if (code === 'ENOENT') return fail('文件不存在');
     if (code === 'EISDIR') return fail('目标是目录，无法作为文件处理');
@@ -492,7 +499,7 @@ async function trashDelete(
   ctx: ToolContext,
   target: string,
   rel: string,
-): Promise<string> {
+): Promise<ToolResult> {
   try {
     const dest = path.join(
       trashRootOf(ctx),

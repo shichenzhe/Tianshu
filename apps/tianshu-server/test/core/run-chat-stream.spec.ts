@@ -3,9 +3,18 @@
 // 本仓不存在（纯注入无副作用依赖），direct import 即可。
 import { z } from 'zod';
 import { ToolMessage, type BaseMessage } from '@langchain/core/messages';
+import {
+  DynamicStructuredTool,
+  type StructuredToolInterface,
+} from '@langchain/core/tools';
+import type { RunnableConfig } from '@langchain/core/runnables';
 import { scriptedChatModel } from '../helpers/scripted-chat-model';
 import { runChatStream } from 'src/core/chat-runner.service';
-import type { ChatStreamChunk } from '@tianshu/protocol';
+import {
+  runChatStream as runChatStreamCore,
+  type ToolBindOptions,
+} from '@tianshu/core';
+import type { ChatStreamChunk, ToolCallBlock } from '@tianshu/protocol';
 import type { AgentStreamOptions } from 'src/core/tools/tool-gate';
 import type { ToolDefinition } from 'src/core/tools/tool-definition';
 import { ApprovalCoordinator } from 'src/core/tools/approval';
@@ -411,6 +420,143 @@ describe('runChatStream agent loop', () => {
       },
       { type: 'text', text: '命令不可用，我改用别的方式' },
       { type: 'usage', input: 1, output: 2 },
+    ]);
+    expect(result.errorCode).toBeUndefined();
+  });
+});
+
+// ---------- C1 批 Task 4：工具终态判定（错误态唯一来源 finalStates） ----------
+
+/** fake 工具执行层（toTools 注入）：绕过 server gate（Task 5 才接新协议），
+ * 在 spec 内直接兑现「错误路径必 set finalStates」的 Task 3 约定——单点
+ * 驱动 core finalizeToolBlock 的落块终态判定。toolCallId 取
+ * config.toolCall.id（与真实 langchain-tool-adapter 同源口径） */
+function fakeGateBinder(
+  onExecute: (
+    toolCallId: string,
+    finalStates: Map<string, ToolCallBlock['state']>,
+  ) => string,
+) {
+  return (
+    defs: ToolDefinition[],
+    _agent: AgentStreamOptions,
+    opts: ToolBindOptions,
+  ): StructuredToolInterface[] =>
+    defs.map((def) => {
+      if (!(def.parameters instanceof z.ZodType)) {
+        throw new Error('fake gate 仅支持 zod 工具');
+      }
+      return new DynamicStructuredTool({
+        name: def.name,
+        description: def.description,
+        schema: def.parameters,
+        func: async (
+          _input: unknown,
+          _runManager?: unknown,
+          config?: RunnableConfig & { toolCall?: { id?: unknown } },
+        ) => {
+          const id = config?.toolCall?.id;
+          return onExecute(
+            typeof id === 'string' && id ? id : def.name,
+            opts.finalStates ?? new Map<string, ToolCallBlock['state']>(),
+          );
+        },
+      });
+    });
+}
+
+describe('runChatStream 工具终态判定（C1 批 Task 4：错误态唯一来源 finalStates）', () => {
+  it('gate 登记 finalStates error + 回喂任意文案（无「错误:」前缀）→ 落块 error', async () => {
+    const approvals = new ApprovalCoordinator();
+    const readTool = makeReadTool();
+    const { model } = agentModel([
+      {
+        steps: [
+          {
+            kind: 'tool',
+            toolCallId: 't1',
+            toolName: 'read',
+            input: { path: 'a.txt' },
+          },
+        ],
+      },
+      {
+        steps: [{ kind: 'text', delta: '读取失败，我换个思路' }],
+        usage: { input: 3, output: 5 },
+      },
+    ]);
+
+    // 模拟已接新协议的 gate：错误路径必 set finalStates，回喂文案不含前缀
+    // ——前缀判定删除后，任意文案的错误只可能经 finalStates 落块
+    const result = await runChatStreamCore({
+      model,
+      history: userHistory,
+      params: {},
+      toolDefinitions: [readTool],
+      agent: makeAgent(approvals, true),
+      toTools: fakeGateBinder((toolCallId, finalStates) => {
+        finalStates.set(toolCallId, 'error');
+        return '磁盘 I/O 失败';
+      }),
+    });
+
+    expect(result.blocks).toEqual([
+      {
+        type: 'tool_call',
+        toolCallId: 't1',
+        toolName: 'read',
+        args: { path: 'a.txt' },
+        state: 'error',
+        output: '磁盘 I/O 失败',
+      },
+      { type: 'text', text: '读取失败，我换个思路' },
+      { type: 'usage', input: 3, output: 5 },
+    ]);
+    expect(result.errorCode).toBeUndefined();
+  });
+
+  it('无 finalStates 记录 + 成功直返文案以「错误:」开头 → 落块 done（旧前缀假阳性钉死）', async () => {
+    const approvals = new ApprovalCoordinator();
+    const readTool = makeReadTool();
+    const { model } = agentModel([
+      {
+        steps: [
+          {
+            kind: 'tool',
+            toolCallId: 't1',
+            toolName: 'read',
+            input: { path: 'a.txt' },
+          },
+        ],
+      },
+      {
+        steps: [{ kind: 'text', delta: '拿到内容了' }],
+        usage: { input: 3, output: 5 },
+      },
+    ]);
+
+    // 成功直返场景：文案恰含旧协议错误前缀，gate 不登记 finalStates
+    // ——前缀判定删除后落 done，旧 fallback 会误判 error
+    const result = await runChatStreamCore({
+      model,
+      history: userHistory,
+      params: {},
+      toolDefinitions: [readTool],
+      agent: makeAgent(approvals, true),
+      toTools: fakeGateBinder(() => '错误: 这是文件内容本身'),
+    });
+
+    expect(result.blocks).toEqual([
+      {
+        type: 'tool_call',
+        toolCallId: 't1',
+        toolName: 'read',
+        args: { path: 'a.txt' },
+        state: 'done',
+        output: '错误: 这是文件内容本身',
+      },
+      { type: 'text', text: '拿到内容了' },
+      { type: 'usage', input: 3, output: 5 },
     ]);
     expect(result.errorCode).toBeUndefined();
   });

@@ -266,7 +266,9 @@ function handleToolCallPart(
   });
 }
 
-/** tool-result part：按拒绝/错误/成功落终态（拒绝/中止由 execute 包装器标记） */
+/** tool-result part：落终态——error/denied 唯一来源 finalStates（execute
+ * 包装器登记），缺席一律 done（C1 批 Task 4 裁定：删除「错误:」前缀
+ * fallback——成功直返文案恰含前缀不再误判 error） */
 function finalizeToolBlock(
   block: ToolCallBlock | undefined,
   output: string,
@@ -276,9 +278,7 @@ function finalizeToolBlock(
     return;
   }
   block.output = output;
-  block.state =
-    finalStates.get(block.toolCallId) ??
-    (output.startsWith("错误:") ? "error" : "done");
+  block.state = finalStates.get(block.toolCallId) ?? "done";
 }
 
 function markToolError(block: ToolCallBlock | undefined, error: unknown): void {

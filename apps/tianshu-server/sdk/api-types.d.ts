@@ -2658,10 +2658,10 @@ export interface components {
              */
             triggerType: "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
             /**
-             * @description 运行状态
+             * @description 运行状态（interrupted=approve 节点挂起等待审批）
              * @enum {string}
              */
-            status: "running" | "success" | "failed" | "skipped";
+            status: "running" | "success" | "failed" | "skipped" | "interrupted";
             /** @description 耗时（ms） */
             durationMs?: number;
             /** @description 提示词 tokens */
@@ -2743,10 +2743,10 @@ export interface components {
              */
             triggerType: "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
             /**
-             * @description 运行状态
+             * @description 运行状态（interrupted=approve 节点挂起等待审批）
              * @enum {string}
              */
-            status: "running" | "success" | "failed" | "skipped";
+            status: "running" | "success" | "failed" | "skipped" | "interrupted";
             /** @description 耗时（ms） */
             durationMs?: number;
             /** @description 提示词 tokens */
@@ -2920,10 +2920,10 @@ export interface components {
             /** @description 固定图入口仅查顶层运行（taskId=null 且 triggerType!=subflow） */
             topLevelOnly?: boolean;
             /**
-             * @description 运行状态筛选
+             * @description 运行状态筛选（interrupted=approve 节点挂起等待审批）
              * @enum {string}
              */
-            status?: "running" | "success" | "failed" | "skipped";
+            status?: "running" | "success" | "failed" | "skipped" | "interrupted";
         };
         RunIdDto: {
             /** @description 运行标识 */
@@ -3112,10 +3112,12 @@ export interface components {
             /** @description 备注 */
             note?: string;
         };
-        /** @description 图运行断点续跑DTO（A1 批 Task 3，spec §4.1 runResume：{runId}——失败 run 行校验后按原 thread 重入：saver 在座自断点续跑（断点前节点不重执行、新 run 行 attempt+1），saver 降级态退化全新执行；语义与 desktop orchestration:resumeRun 通道对称） */
+        /** @description 图运行断点续跑DTO（A1 批 Task 3，spec §4.1 runResume）：{runId} 失败 run 按原 thread 重入（saver 在座自断点续跑，降级态全新执行 attempt+1）；resumePayload（A1 批 Task 4）挂起 run 审批决议——Command resume 重入，approve 节点走 true/false 分支 */
         GraphRunResumeDto: {
             /** @description 待续跑的失败运行标识 */
             runId: number;
+            /** @description 挂起 run 的审批决议（true=通过 / false=拒绝）；interrupted run 必带，failed run 不得带 */
+            resumePayload?: boolean;
         };
     };
     responses: never;

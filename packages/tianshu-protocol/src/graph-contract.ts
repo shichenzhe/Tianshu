@@ -105,8 +105,11 @@ export interface TaskRecord {
   updatedAt: string;
 }
 
-/** 运行状态（automationRun.status；RunStatus 四值，桌面 automation.api.ts 同款） */
-export type AutomationRunStatus = "running" | "success" | "failed" | "skipped";
+/** 运行状态（automationRun.status；RunStatus 值域，桌面 automation.api.ts
+ * 同款——interrupted（A1 批 Task 4）= approve 节点挂起等待人工决议，
+ * 恢复后另起新 run） */
+export type AutomationRunStatus =
+  "running" | "success" | "failed" | "skipped" | "interrupted";
 
 /** 触发类型（automationRun.triggerType，桌面 automation.api.ts TriggerType 同款） */
 export type AutomationTriggerType =

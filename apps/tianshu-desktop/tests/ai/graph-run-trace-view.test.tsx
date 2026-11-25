@@ -313,6 +313,77 @@ describe("GraphRunTraceView", () => {
   });
 });
 
+describe("GraphRunTraceView 挂起审批（A1 批 Task 4）", () => {
+  const interruptedEntry: TraceEntry = {
+    id: "gate",
+    name: "审批",
+    status: "interrupted",
+    startedAt: "2026-11-26T00:00:00.000Z",
+    durationMs: 0,
+    interrupt: { nodeId: "gate", summary: "是否发布 周报草稿？" },
+  };
+
+  it("挂起条目：等待审批标注 + 主题色类；无 runId 不渲染决议按钮（即席场景）", () => {
+    vi.mocked(invoke).mockClear();
+    renderView(<GraphRunTraceView trace={[interruptedEntry]} />);
+    expect(
+      screen.getByText("chat:orchestration.trace.awaitApproval"),
+    ).toBeTruthy();
+    expect(screen.getByText("审批").className).toContain("text-primary-active");
+    expect(
+      screen.queryByRole("button", {
+        name: "chat:orchestration.trace.approve",
+      }),
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "chat:orchestration.trace.reject" }),
+    ).toBeNull();
+  });
+
+  it("展开挂起条目：显示挂起说明（interrupt.summary 已模板渲染）", () => {
+    renderView(<GraphRunTraceView trace={[interruptedEntry]} />);
+    fireEvent.click(screen.getByText("审批"));
+    expect(screen.getByText("是否发布 周报草稿？")).toBeTruthy();
+  });
+
+  it("runId 在场：通过/拒绝两键 → resumeRun 通道携 resumePayload true/false", async () => {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes" ? [] : undefined,
+    );
+    renderView(<GraphRunTraceView trace={[interruptedEntry]} runId={9} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "chat:orchestration.trace.approve" }),
+    );
+    await vi.waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("orchestration:resumeRun", 9, true);
+    });
+    // 决议流收尾（pending 复位、按钮重新可点）后再点拒绝
+    await vi.waitFor(() => {
+      const rejectBtn = screen.getByRole("button", {
+        name: "chat:orchestration.trace.reject",
+      }) as HTMLButtonElement;
+      expect(rejectBtn.disabled).toBe(false);
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "chat:orchestration.trace.reject" }),
+    );
+    await vi.waitFor(() => {
+      expect(invoke).toHaveBeenCalledWith("orchestration:resumeRun", 9, false);
+    });
+  });
+
+  it("无 runId 的挂起条目也可展开（说明可见）且不发起决议通道", () => {
+    vi.mocked(invoke).mockClear();
+    renderView(<GraphRunTraceView trace={[interruptedEntry]} />);
+    fireEvent.click(screen.getByText("审批"));
+    expect(screen.getByText("是否发布 周报草稿？")).toBeTruthy();
+    expect(
+      vi.mocked(invoke).mock.calls.map((call) => call[0] as string),
+    ).not.toContain("orchestration:resumeRun");
+  });
+});
+
 describe("parseTrace 容错", () => {
   it("undefined/非法 JSON/非数组 → 空数组；合法 → 条目", () => {
     expect(parseTrace(undefined)).toEqual([]);

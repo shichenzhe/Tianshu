@@ -20,7 +20,13 @@ import * as os from "node:os";
 import { spawn } from "node:child_process";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { createReadStream } from "node:fs";
-import { GraphRecursionError, isNodeError } from "@langchain/langgraph";
+import {
+  Command,
+  GraphInterrupt,
+  GraphRecursionError,
+  interrupt,
+  isNodeError,
+} from "@langchain/langgraph";
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -42,6 +48,7 @@ import {
   type JsonStringifyNode,
   type ConditionBranch,
   type ConditionNode,
+  type ApproveNode,
   type IntentNode,
   type DelayNode,
   type DocExtractNode,
@@ -98,7 +105,7 @@ import { clipNodeIo, clipWithOverflow } from "./node-overflow";
 export interface TraceEntry {
   id: string;
   name: string;
-  status: "success" | "failed" | "skipped";
+  status: "success" | "failed" | "skipped" | "interrupted";
   startedAt: string;
   durationMs: number;
   tokens?: { promptTokens: number; completionTokens: number };
@@ -125,6 +132,9 @@ export interface TraceEntry {
    * run 的断点前成功节点，非本 run 实际执行——监控埋点剔除防双计，
    * UI 可据此标注「断点前」 */
   inheritedRunId?: number;
+  /** 挂起条目（A1 批 Task 4）：approve 节点 interrupt 挂起——payload 的
+   * nodeId/summary（summary 已模板渲染），UI 审批卡据此展示 + 决议 */
+  interrupt?: { nodeId: string; summary: string };
 }
 
 export interface GraphRunParams {
@@ -165,6 +175,15 @@ export interface GraphRunParams {
    * graphTestInflight 先例）——分流自身无并发防护，同 thread 并发 invoke
    * 存在 checkpoint 版本竞争 */
   resumeFromRunId?: number;
+  /** 挂起恢复决议（A1 批 Task 4，与 resumeFromRunId 搭配）：在座 = 对
+   * interrupted 原挂起 run 以 Command({resume}) 重入同 thread（approve
+   * 节点 interrupt() 调用点返回该决议，true/false 路由 true/false 分支）
+   * ——缺席 = T3 失败续跑语义（null 输入重入）不变。前置校验：原 run
+   * 须为 interrupted（failed 带 payload / interrupted 缺 payload 均拒绝）；
+   * 挂起 thread checkpoint 丢失（saver 更换/库清理）抛
+   * resume_interrupt_missing（挂起决议不可降级为全新执行——无挂起点可回）
+   */
+  resumePayload?: boolean;
 }
 
 /** 依赖注入 seam：测试经模块 mock 替换三件，产线取 ports 注入的
@@ -303,7 +322,7 @@ interface ModelRuntime {
 
 interface FinishParams {
   runId: number;
-  status: "success" | "failed";
+  status: "success" | "failed" | "interrupted";
   trace: TraceEntry[];
   startedAt: number;
   task: AutomationTaskRow | null;
@@ -320,9 +339,11 @@ interface FinishParams {
   replayAt?: Date;
 }
 
-/** 图执行结果：status + 终点节点完整 output（子工作流节点消费） */
+/** 图执行结果：status + 终点节点完整 output（子工作流节点消费）。
+ * interrupted（A1 批 Task 4）= approve 挂起等待人工决议（resumePayload
+ * 恢复后另起新 run）——非终态失败 */
 export interface GraphRunResult {
-  status: "success" | "failed";
+  status: "success" | "failed" | "interrupted";
   /** 最后一个成功节点的完整 output；失败/无成功节点为空串 */
   output: string;
   /** 终态各节点完整 output（webhook 自定义响应模板渲染 {{nodes.x.output}}） */
@@ -338,7 +359,7 @@ export interface GraphRunResult {
 export async function executeGraphRun(
   params: GraphRunParams,
   deps: GraphExecutorDeps = defaultDeps,
-): Promise<"success" | "failed"> {
+): Promise<"success" | "failed" | "interrupted"> {
   return (await runGraphToResult(params, deps)).status;
 }
 
@@ -382,9 +403,24 @@ export async function runGraphToResult(
 }
 
 /** 可续跑的原 run 终态（run 行 status 值域 running|success|failed|skipped
- * ——可续跑=failed：含 user_aborted/调度 stop 等一切 failed 收尾，其
- * checkpoint 停在最后成功节点，重入语义成立） */
-const RESUMABLE_RUN_STATUSES = new Set(["failed"]);
+ * |interrupted——可续跑=failed（T3 断点续跑，含 user_aborted/调度 stop 等
+ * 一切 failed 收尾，其 checkpoint 停在最后成功节点，重入语义成立）+
+ * interrupted（A1 批 Task 4 挂起恢复，须带 resumePayload） */
+const RESUMABLE_RUN_STATUSES = new Set(["failed", "interrupted"]);
+
+/** GraphInterrupt 判别（A1 批 Task 4）：interrupt() 的挂起控制流——任何
+ * catch 面（重试循环/降级分支/节点包装）不得吞转，须原样重抛交
+ * LangGraph checkpoint 挂起（plan Review Focus 3） */
+function isGraphInterrupt(e: unknown): boolean {
+  return e instanceof GraphInterrupt;
+}
+
+/** 挂起恢复的 Command resume 载荷（A1 批 Task 4）：langgraph 1.6.0 对
+ * Command 判空走 truthiness——resume:false 即 EmptyInputError（probe 实
+ * 证），拒绝决议经 truthy 哨兵 "reject" 承载；approve handler 判
+ * `decision === true` 收窄（非 true 即拒绝，哨兵/异常值一律落拒绝
+ * 安全侧） */
+const RESUME_REJECT_SENTINEL = "reject";
 
 /** 断点续跑分流计划（A1 批 Task 3）：原 run 行校验 + 语义派生 */
 interface ResumePlan {
@@ -396,10 +432,15 @@ interface ResumePlan {
   inheritedTrace: TraceEntry[];
   /** 新 run 行 attempt（原行 +1，分流唯一权威——params.attempt 被覆盖） */
   attempt: number;
+  /** 挂起恢复（A1 批 Task 4）：原 run 为 interrupted 且 resumePayload 在座
+   * ——invoke 输入为 Command({resume}) 而非 null 重入 */
+  interruptResume: boolean;
 }
 
-/** 断点续跑前置校验与计划派生：原 run 存在、归属图一致、失败类终态；
- * attempt+1 与继承 trace 单源于此（通道层无需自行推算） */
+/** 断点续跑前置校验与计划派生：原 run 存在、归属图一致、失败/挂起类终态；
+ * attempt+1 与继承 trace 单源于此（通道层无需自行推算）。挂起恢复
+ * （A1 批 Task 4）分流：interrupted 须带 resumePayload、failed 不得带
+ * （决议只对挂起点有意义） */
 async function planResume(params: GraphRunParams): Promise<ResumePlan> {
   const ports = graphExecutor();
   if (!ports.findRunRow) {
@@ -427,10 +468,24 @@ async function planResume(params: GraphRunParams): Promise<ResumePlan> {
       `原 run ${row.id} 状态为 ${row.status}，仅失败 run 可断点续跑`,
     );
   }
+  const interruptResume = params.resumePayload !== undefined;
+  if (row.status === "interrupted" && !interruptResume) {
+    throw new GraphRunFailure(
+      "run_resume_payload_required",
+      `原 run ${row.id} 为挂起态，恢复须携带审批决议（resumePayload）`,
+    );
+  }
+  if (row.status === "failed" && interruptResume) {
+    throw new GraphRunFailure(
+      "run_not_interrupted",
+      `原 run ${row.id} 为失败态而非挂起态，仅挂起 run 可带审批决议（resumePayload）`,
+    );
+  }
   return {
     candidateRunIds: await resumeChainRunIds(row.id),
     inheritedTrace: inheritedTraceOf(row.graphTrace, row.id),
     attempt: row.attempt + 1,
+    interruptResume,
   };
 }
 
@@ -624,6 +679,18 @@ async function runGraph(
   // 编译口透传（A1 批 Task 1）：port 注入即带第三参（checkpointer/
   // interrupt 编排），缺席即两参——deps mock 量纲与 A3 前一致
   const compileOpts = graphExecutor().graphCompileOptions?.();
+  // 降级裁定（A1 批 Task 4）：无 checkpointer 时 interrupt() 抛
+  // GraphValueError 逃逸、handler catch 吞掉即静默直通（probe 实证）——
+  // 审批挂起语义（人工决议门）不允许静默绕过，含 approve 节点的图在
+  // 执行面前置显式报错（任何节点都未执行）
+  if (json.nodes.some((node) => node.kind === "approve")) {
+    if (!compileOpts?.checkpointer) {
+      throw new GraphRunFailure(
+        "approve_requires_checkpointer",
+        "审批（approve）节点需要 checkpoint 持久化支持，当前环境未装配 checkpointer（挂起将无法恢复）——为避免静默绕过人工审批，图执行被拒绝",
+      );
+    }
+  }
   // 重入决策先于 trace 预植：仅真重入路径继承断点前条目（降级全新执行
   // 会全量重跑，继承只会造成条目重复——不误报断点）
   const resumeThreadId = resume
@@ -633,6 +700,15 @@ async function runGraph(
         params.graph.id,
       )
     : null;
+  // 挂起恢复的 thread 硬约束（A1 批 Task 4）：决议（Command resume）只对
+  // 挂起 checkpoint 有意义——thread 丢失（saver 更换/清理）时降级全新执行
+  // 会把「带决议重跑全图」当成功，显式可读失败
+  if (resume?.interruptResume && resumeThreadId === null) {
+    throw new GraphRunFailure(
+      "resume_interrupt_missing",
+      `原挂起 run 的 checkpoint 不存在（checkpointer 已更换或 thread 已清理），审批决议无处恢复: run ${params.resumeFromRunId}`,
+    );
+  }
   if (resumeThreadId !== null && resume) {
     ctx.trace.push(...resume.inheritedTrace);
   }
@@ -658,7 +734,11 @@ async function runGraph(
             notifyNodeStatus(runId, params.graph.id, node.id, "success");
             return result;
           } catch (e) {
-            notifyNodeStatus(runId, params.graph.id, node.id, "failed");
+            // GraphInterrupt 穿透（A1 批 Task 4）：挂起控制流非节点失败——
+            // 原样重抛（LangGraph checkpoint 接住），不推 failed 终态
+            if (!isGraphInterrupt(e)) {
+              notifyNodeStatus(runId, params.graph.id, node.id, "failed");
+            }
             throw e;
           }
         },
@@ -683,16 +763,41 @@ async function runGraph(
     // 断点续跑重入（A1 批 Task 3）：null 输入 = 不写 __start__ 通道、自
     // 最后 checkpoint 续跑 pending 任务（失败节点重试；传输入会重排
     // 入口节点把断点前节点全量重跑）；全新执行（含降级——降级输入经
-    // degradeResumeInputs 归一）常规输入 + 本 run 自有 thread
-    const result = await compiled.graph.invoke(
-      resumeThreadId !== null ? null : { inputs: invokeInputs, nodes: {} },
-      {
-        ...compiled.config,
-        configurable: {
-          thread_id: resumeThreadId ?? `graph-${params.graph.id}-run-${runId}`,
-        },
+    // degradeResumeInputs 归一）常规输入 + 本 run 自有 thread。
+    // 挂起恢复（A1 批 Task 4）：interruptResume 时输入为 Command({resume})
+    // ——approve 节点 handler 自顶重执行、interrupt() 调用点返回决议值
+    // （langgraph probe 实证；false 经 RESUME_REJECT_SENTINEL 承载）
+    const invokeInput =
+      resumeThreadId !== null
+        ? resume!.interruptResume
+          ? new Command({
+              resume:
+                params.resumePayload === true ? true : RESUME_REJECT_SENTINEL,
+            })
+          : null
+        : { inputs: invokeInputs, nodes: {} };
+    const result = await compiled.graph.invoke(invokeInput, {
+      ...compiled.config,
+      configurable: {
+        thread_id: resumeThreadId ?? `graph-${params.graph.id}-run-${runId}`,
       },
-    );
+    });
+    // 挂起收尾（A1 批 Task 4）：invoke 正常返回但带 __interrupt__ 键
+    // （数组，元素含 interrupt payload）——run 行 interrupted 落库、trace
+    // 记挂起条目，非失败非成功；恢复经 resumePayload 通道另起新 run
+    const interruptHit = interruptPayloadOf(result);
+    if (interruptHit) {
+      ctx.trace.push(traceInterrupted(json, interruptHit));
+      appendSkippedEntries(json, ctx.trace);
+      const output = finalOutputOf(ctx.trace, result);
+      await finishRun({ ...base, status: "interrupted", finalOutput: output });
+      return {
+        status: "interrupted",
+        output,
+        nodeOutputs: nodeOutputsOf(result),
+        runId,
+      };
+    }
     appendSkippedEntries(json, ctx.trace);
     const output = finalOutputOf(ctx.trace, result);
     await finishRun({ ...base, status: "success", finalOutput: output });
@@ -748,6 +853,48 @@ function nodeOutputsOf(result: unknown): Record<string, string> {
     out[id] = entry?.output ?? "";
   }
   return out;
+}
+
+/** invoke 返回的 __interrupt__ 键（A1 批 Task 4）→ 挂起 payload 投影：
+ * 无键/空数组 = 未挂起 null；元素 value 形如 {nodeId, summary}（approve
+ * handler 构造），异常形态（注入式 GraphInterrupt 逃逸等）容错降级为
+ * 预览串（nodeId 缺省由 traceInterrupted 反查兜底） */
+function interruptPayloadOf(
+  result: unknown,
+): { nodeId?: string; summary: string } | null {
+  const arr = (result as { __interrupt__?: unknown }).__interrupt__;
+  if (!Array.isArray(arr) || arr.length === 0) {
+    return null;
+  }
+  const value = (arr[0] as { value?: unknown }).value;
+  if (value !== null && typeof value === "object") {
+    const v = value as { nodeId?: unknown; summary?: unknown };
+    return {
+      nodeId: typeof v.nodeId === "string" ? v.nodeId : undefined,
+      summary: typeof v.summary === "string" ? v.summary : previewOf(value),
+    };
+  }
+  return { summary: previewOf(value) };
+}
+
+/** 挂起 trace 条目（A1 批 Task 4）：nodeId 反查节点名（payload 缺失时
+ * 兜底「挂起」名）；durationMs 0（挂起非执行耗时），startedAt 取收尾时 */
+function traceInterrupted(
+  json: GraphJson,
+  payload: { nodeId?: string; summary: string },
+): TraceEntry {
+  const node = payload.nodeId
+    ? json.nodes.find((n) => n.id === payload.nodeId)
+    : undefined;
+  const nodeId = payload.nodeId ?? node?.id ?? "interrupted";
+  return {
+    id: nodeId,
+    name: node?.name ?? nodeId,
+    status: "interrupted",
+    startedAt: new Date().toISOString(),
+    durationMs: 0,
+    interrupt: { nodeId, summary: payload.summary },
+  };
 }
 
 function finalOutputOf(trace: TraceEntry[], result: unknown): string {
@@ -887,6 +1034,9 @@ function makeNodeHandler(node: GraphNode, ctx: NodeContext): NodeHandler {
   if (node.kind === "condition") {
     return makeConditionNodeHandler(node, ctx);
   }
+  if (node.kind === "approve") {
+    return makeApproveNodeHandler(node, ctx);
+  }
   if (node.kind === "intent") {
     return makeIntentNodeHandler(node, ctx);
   }
@@ -958,6 +1108,12 @@ function makeNodeHandler(node: GraphNode, ctx: NodeContext): NodeHandler {
       ctx.trace.push(traceSuccess(node, startedAt, done));
       return toNodeUpdate(node.id, done);
     } catch (e) {
+      // GraphInterrupt 穿透（A1 批 Task 4）：挂起控制流先于失败归因与
+      // defaultValue 降级（降级即静默吞掉人工审批门——probe 实证吞掉即
+      // 节点照常成功）
+      if (isGraphInterrupt(e)) {
+        throw e;
+      }
       const failure = toNodeFailure(node, e);
       // 异常处理方式=默认值：重试耗尽仍失败 → 以 errorOutput 作为节点
       // 输出继续下游（trace 带 fallback 标记，运行历史可辨降级原因；
@@ -986,7 +1142,8 @@ function makeNodeHandler(node: GraphNode, ctx: NodeContext): NodeHandler {
 const LLM_RETRY_INTERVAL_MS = 500;
 
 /** 易抖节点（code/database/email）失败重试：固定 0.5s 间隔（对齐 http/
- * llm 语义）；语义性失败（GraphNodeFailure）重试无益直接上抛 */
+ * llm 语义）；语义性失败（GraphNodeFailure）重试无益直接上抛；GraphInterrupt
+ * 挂起控制流穿透不重试（A1 批 Task 4） */
 async function retryAsync<T>(
   fn: () => Promise<T>,
   retries: number,
@@ -997,7 +1154,7 @@ async function retryAsync<T>(
     try {
       return await fn();
     } catch (e) {
-      if (e instanceof GraphNodeFailure) {
+      if (e instanceof GraphNodeFailure || isGraphInterrupt(e)) {
         throw e;
       }
       lastError = e;
@@ -1013,7 +1170,8 @@ async function retryAsync<T>(
 
 /** llm 节点调用：整体执行超时（含重试全程，对照 Coze「整体执行超时」）
  * + 失败重试（调用/超时/解析失败；GraphRunFailure 配置类错误重试无益
- * 直接上抛）。超时（signal 触发且非图中止）归一为 llm_timeout */
+ * 直接上抛；GraphInterrupt 挂起控制流穿透不重试——A1 批 Task 4）。
+ * 超时（signal 触发且非图中止）归一为 llm_timeout */
 async function runNodeWithRetry(
   node: LlmNode,
   ctx: NodeContext,
@@ -1029,7 +1187,7 @@ async function runNodeWithRetry(
     try {
       return await runNode(node, ctx, prompt, signal);
     } catch (e) {
-      if (e instanceof GraphRunFailure) {
+      if (e instanceof GraphRunFailure || isGraphInterrupt(e)) {
         throw e;
       }
       if (signal.aborted && !ctx.abort.aborted) {
@@ -2145,6 +2303,17 @@ function toNodeFailure(node: GraphNode, e: unknown): GraphNodeFailure {
 
 /** invoke 逃逸异常 → run 级错误（LangGraph 包 NodeError 时解包还原） */
 function toRunError(e: unknown): RunError {
+  if (isGraphInterrupt(e)) {
+    // 防御映射（A1 批 Task 4）：GraphInterrupt 逃逸 invoke 仅发生在无
+    // checkpointer 环境（在座时 pregel 接住转 __interrupt__ 返回）——
+    // 正常路径已被 runGraph 前置 approve_requires_checkpointer 拦截，
+    // 此处兜底注入式逃逸（runGraph catch 面穿透守卫）
+    return {
+      code: "approve_requires_checkpointer",
+      message:
+        "图挂起（interrupt）在无 checkpointer 环境不可持久化，执行被拒绝",
+    };
+  }
   if (e instanceof GraphRecursionError) {
     return { code: "graph_recursion_limit", message: errorMessage(e) };
   }
@@ -2189,7 +2358,9 @@ function appendSkippedEntries(json: GraphJson, trace: TraceEntry[]): void {
 /** run 收尾（成功/失败同径）：graphTrace/durationMs/tokens/finishedAt
  * 全量落库，error 聚合 node:<id> <code>: <msg> 截 500（sessionId 列
  * 保留但 graph 路径不再写——去会话化 2026-10-28） */
-async function finishRun(p: FinishParams): Promise<"success" | "failed"> {
+async function finishRun(
+  p: FinishParams,
+): Promise<"success" | "failed" | "interrupted"> {
   const ports = graphExecutor();
   const tokens = sumTokens(p.trace);
   // 监控埋点（spec §4.1 #4）：trace → 事件一次性写入（内部吞错，不影响
@@ -2267,9 +2438,14 @@ function sumTokens(
 }
 
 /** 任务推进：model_missing 标异常停调度（automation-runner failRun 先例，
- * 系统级配置缺失重试无益）；其余复用 advanceTask（manual/event 内部直返） */
+ * 系统级配置缺失重试无益）；interrupted（A1 批 Task 4）不推进——挂起等
+ * 待审批非终态，决议恢复的新 run 收尾时按其终态推进一次（此处推进会与
+ * 恢复 run 双计 nextRunAt）；其余复用 advanceTask（manual/event 内部直返） */
 async function advanceTaskAfterRun(p: FinishParams): Promise<void> {
   if (!p.task) {
+    return;
+  }
+  if (p.status === "interrupted") {
     return;
   }
   if (p.error?.code === "model_missing") {
@@ -3234,6 +3410,44 @@ function makeConditionNodeHandler(
   };
 }
 
+/** 审批挂起节点 handler（A1 批 Task 4 HITL）：summary 模板渲染进
+ * interrupt payload → interrupt() 挂起（首轮抛 GraphInterrupt 由
+ * LangGraph checkpoint 接住，invoke 带 __interrupt__ 返回；恢复轮
+ * handler 自顶重执行、interrupt() 调用点返回 Command resume 决议值）。
+ * 决议 `=== true` 收窄（reject 哨兵/异常值一律落拒绝安全侧）→
+ * route/output "true"/"false"（条件边分支语义与 condition 同构）。
+ * GraphInterrupt 穿透本 handler catch（吞掉即静默直通，probe 实证） */
+function makeApproveNodeHandler(
+  node: ApproveNode,
+  ctx: NodeContext,
+): NodeHandler {
+  return async (state) => {
+    const startedAt = Date.now();
+    try {
+      const summary = renderNodePrompt(node.summary, {
+        inputs: state.inputs,
+        nodes: state.nodes,
+        now: ctx.now,
+      });
+      const decision = interrupt({ nodeId: node.id, summary });
+      const approved = decision === true;
+      const output = approved ? "true" : "false";
+      await writeNodeRecord(ctx, node, summary, output, startedAt);
+      ctx.trace.push(traceSuccess(node, startedAt, { output }));
+      return toNodeUpdate(node.id, { output, route: output });
+    } catch (e) {
+      // 穿透守卫（plan Review Focus 3）：挂起控制流先于失败归因重抛
+      if (isGraphInterrupt(e)) {
+        throw e;
+      }
+      const failure = toNodeFailure(node, e);
+      await writeNodeFailureRecord(ctx, node, node.summary, failure, startedAt);
+      ctx.trace.push(traceFailure(node, startedAt, failure));
+      throw failure;
+    }
+  };
+}
+
 /** 工作空间内路径归一（fileRead/fileWrite/docExtract 共用）：相对/绝对
  * 都 resolve 后校验前缀，越界抛 file_outside_workspace */
 function resolveWorkspaceFile(
@@ -3859,6 +4073,16 @@ export async function testSingleNode(params: {
   { ok: true; output: string } | { ok: false; code: string; message: string }
 > {
   const abort = new AbortController().signal;
+  // approve 节点前置拒绝（A1 批 Task 4）：即席执行无 checkpointer/无挂起
+  // 恢复语义（interrupt() 无 saver 抛错、吞掉即静默直通）——显式可读
+  if (params.node.kind === "approve") {
+    return {
+      ok: false,
+      code: "approve_requires_checkpointer",
+      message:
+        "审批节点是图级挂起点（依赖 checkpoint 挂起/恢复），不支持单节点测试",
+    };
+  }
   // 伪图行：buildNodeContext 只消费 id/userId/graphJson 等少数字段
   const fakeGraph = {
     id: 0,

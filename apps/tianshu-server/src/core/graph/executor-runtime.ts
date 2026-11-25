@@ -53,7 +53,7 @@ export interface GraphRunStore {
   }) => Promise<number>;
   finishRun: (p: {
     runId: number;
-    status: 'success' | 'failed';
+    status: 'success' | 'failed' | 'interrupted';
     graphTrace: string;
     error: string | null;
     durationMs: number;

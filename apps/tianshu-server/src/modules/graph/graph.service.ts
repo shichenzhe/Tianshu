@@ -169,8 +169,14 @@ export class GraphService {
    * 返回新 {runId}（mirror run 的 onRunId 桥），执行流经
    * graph.run.updated 事件回传；单链收口（GA-T6 审查修同款——catch 落
    * 终点后 finally 恒清 inflight，拒绝恒有 handler）。
+   * 挂起恢复（A1 批 Task 4，mirror）：原 run 为 interrupted 时
+   * resumePayload（审批决议 true/false）必带——core 以 Command({resume})
+   * 重入同 thread；缺决议/失败 run 带决议均拒绝
    */
-  async resumeRun(runId: number): Promise<{ runId: number }> {
+  async resumeRun(
+    runId: number,
+    resumePayload?: boolean,
+  ): Promise<{ runId: number }> {
     const run = await this.prisma.automationRun.findUnique({
       where: { id: runId },
     });
@@ -183,8 +189,14 @@ export class GraphService {
     if (!graph) {
       throw new Error('GRAPH_NOT_FOUND');
     }
-    if (run.status !== 'failed') {
+    if (run.status !== 'failed' && run.status !== 'interrupted') {
       throw new Error('RUN_NOT_RESUMABLE');
+    }
+    if (run.status === 'interrupted' && resumePayload === undefined) {
+      throw new Error('RUN_DECISION_REQUIRED');
+    }
+    if (run.status === 'failed' && resumePayload !== undefined) {
+      throw new Error('RUN_NOT_INTERRUPTED');
     }
     if (run.workspaceId == null) {
       throw new Error('RUN_NOT_RESUMABLE');
@@ -225,6 +237,7 @@ export class GraphService {
       workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
       onRunId: resolveRunId,
       resumeFromRunId: runId,
+      ...(resumePayload !== undefined ? { resumePayload } : {}),
     });
     void launched
       .catch((e): 'failed' => {

@@ -50,8 +50,9 @@ export class AutomationRunRecordDto implements AutomationRunRecord {
   triggerType: AutomationRunRecord['triggerType'];
 
   @ApiProperty({
-    description: '运行状态',
-    enum: ['running', 'success', 'failed', 'skipped'],
+    description:
+      '运行状态（interrupted=approve 节点挂起等待审批，A1 批 Task 4）',
+    enum: ['running', 'success', 'failed', 'skipped', 'interrupted'],
   })
   status: AutomationRunRecord['status'];
 

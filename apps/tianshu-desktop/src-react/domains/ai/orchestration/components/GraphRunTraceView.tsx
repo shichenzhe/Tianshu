@@ -14,22 +14,29 @@
  * 节点行回落 outputPreview 预览。runId 不传(单节点测试等即席场景)维持
  * 纯预览渲染,不发起查询。环图轮次(C3-b,A3 批 Task 5):后端同 nodeId
  * 多轮行收敛为最大 round 行,round>1 行头显 ×N 徽标(纯符号无文案)。
+ * 挂起审批(A1 批 Task 4):interrupted 条目（approve 节点挂起）展开显
+ * 挂起说明（interrupt.summary）；runId 在场且该条目为挂起态时行尾置
+ * 「通过/拒绝」决议按钮——决议经 GraphApi.resumeRun(runId, true|false)
+ * 挂起恢复（另起新 run，收尾事件自动刷新）。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { toast } from "sonner";
+import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import {
   formatDateTime,
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import { GraphApi, type GraphRunNodeRow } from "../api/orchestration.api";
 
 export interface TraceEntry {
   id: string;
   name: string;
-  status: "success" | "failed" | "skipped";
+  status: "success" | "failed" | "skipped" | "interrupted";
   startedAt: string;
   durationMs: number;
   tokens?: { promptTokens: number; completionTokens: number };
@@ -51,17 +58,22 @@ export interface TraceEntry {
   /** notify 节点桌面通知未送达标注（改进项 9，无头端运行 server 落）：
    * no_channel 无通道 / send_failed 发送失败；已送达缺省 */
   notifySkipped?: string;
+  /** 挂起审批（A1 批 Task 4，与 executor 同构）：approve 节点 interrupt
+   * payload——summary 已模板渲染，审批卡展示；决议走恢复通道 */
+  interrupt?: { nodeId: string; summary: string };
 }
 
 const DOT_CLASSES: Record<TraceEntry["status"], string> = {
   success: "bg-primary",
   failed: "bg-destructive",
   skipped: "bg-muted-foreground/40",
+  interrupted: "bg-primary-active",
 };
 const TEXT_CLASSES: Record<TraceEntry["status"], string> = {
   success: "text-primary",
   failed: "text-destructive",
   skipped: "text-muted-foreground",
+  interrupted: "text-primary-active",
 };
 
 /** graphTrace JSON 列 → 轨迹数组;空/非法容错为空集(老 run 无 trace) */
@@ -139,7 +151,8 @@ function TraceRow({
   const full = nodeRows?.find((row) => row.nodeId === entry.id);
   const rounds = full?.round ?? 1;
   const failed = entry.status === "failed";
-  // success 有输出预览、failed 有错误详情，都可下钻；skipped 无内容
+  // success 有输出预览、failed 有错误详情、interrupted 有挂起说明，都可
+  // 下钻；skipped 无内容
   const expandable = entry.status !== "skipped";
   return (
     <li
@@ -151,6 +164,11 @@ function TraceRow({
           className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLASSES[entry.status]}`}
         />
         <span className={TEXT_CLASSES[entry.status]}>{entry.name}</span>
+        {entry.status === "interrupted" && (
+          <span className="text-xs text-muted-foreground">
+            {t("chat:orchestration.trace.awaitApproval")}
+          </span>
+        )}
         {rounds > 1 && (
           <span className="text-xs text-muted-foreground">{`×${rounds}`}</span>
         )}
@@ -175,9 +193,70 @@ function TraceRow({
               className={`h-3.5 w-3.5 ${failed ? "text-destructive" : "text-muted-foreground"}`}
             />
           ))}
+        {/* 挂起决议按钮（A1 批 Task 4）：行尾不占详情区——点击冒泡已断，
+            决议后收尾事件自动刷新运行历史 */}
+        {entry.status === "interrupted" && runId !== undefined && (
+          <DecisionButtons runId={runId} />
+        )}
       </div>
       {expandable && expanded && <TraceDetail entry={entry} full={full} />}
     </li>
+  );
+}
+
+/** 挂起审批决议（A1 批 Task 4）：通过/拒绝两键——GraphApi.resumeRun
+ * (runId, true|false) 触发挂起恢复（approve 节点按决议走 true/false
+ * 分支，另起新 run）；受理 toast 反馈，失败映射业务码文案 */
+function DecisionButtons({ runId }: { runId: number }) {
+  const { t } = useTranslation(["chat"]);
+  const [pending, setPending] = useState<boolean | null>(null);
+  async function decide(resumePayload: boolean) {
+    if (pending !== null) {
+      return;
+    }
+    setPending(resumePayload);
+    try {
+      await GraphApi.resumeRun(runId, resumePayload);
+      toast.success(t("chat:orchestration.trace.decisionSent"));
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      if (message.includes("GRAPH_ALREADY_RUNNING")) {
+        toast.error(t("chat:orchestration.testRun.alreadyRunning"));
+      } else {
+        toast.error(mapIpcError(e));
+      }
+    } finally {
+      setPending(null);
+    }
+  }
+  return (
+    <span
+      className="ml-auto flex shrink-0 items-center gap-1"
+      onClick={(e) => e.stopPropagation()}
+    >
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-6 px-2 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        disabled={pending !== null}
+        aria-label={t("chat:orchestration.trace.approve")}
+        onClick={() => void decide(true)}
+      >
+        <Check className="h-3 w-3" />
+        {t("chat:orchestration.trace.approve")}
+      </Button>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-6 px-2 hover:bg-primary-subtle hover:text-destructive hover:border-destructive/30"
+        disabled={pending !== null}
+        aria-label={t("chat:orchestration.trace.reject")}
+        onClick={() => void decide(false)}
+      >
+        <X className="h-3 w-3" />
+        {t("chat:orchestration.trace.reject")}
+      </Button>
+    </span>
   );
 }
 
@@ -208,6 +287,16 @@ function TraceDetail({
       <p className="text-xs text-muted-foreground">
         {formatDateTime(entry.startedAt)}
       </p>
+      {entry.interrupt && (
+        <div className="flex flex-col gap-0.5 rounded-md bg-primary-subtle p-1.5">
+          <p className="text-xs font-medium text-primary">
+            {t("chat:orchestration.trace.awaitApproval")}
+          </p>
+          <pre className="whitespace-pre-wrap break-all font-mono text-xs text-foreground/80">
+            {entry.interrupt.summary}
+          </pre>
+        </div>
+      )}
       {full?.input && (
         <div className="flex flex-col gap-0.5">
           <p className="text-xs font-medium text-muted-foreground">

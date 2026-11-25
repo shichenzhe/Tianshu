@@ -103,7 +103,9 @@ export type AutomationStatus = 'active' | 'error' | 'expired';
 export type AutomationSource = 'local' | 'project';
 export type MissedPolicy = 'skip' | 'catchUpOnce';
 export type AccessMode = 'default' | 'full';
-export type RunStatus = 'running' | 'success' | 'failed' | 'skipped';
+// interrupted（A1 批 Task 4）= approve 节点挂起等待人工决议（恢复另起新 run）
+export type RunStatus =
+  'running' | 'success' | 'failed' | 'skipped' | 'interrupted';
 export type TriggerType =
   'schedule' | 'catchUp' | 'retry' | 'manual' | 'event' | 'subflow' | 'webhook';
 
@@ -403,7 +405,11 @@ export class AutomationRepository {
         return 'failed';
       })
       .then((outcome) => {
-        this.deps.publishAutomationEvent?.(taskFinishedEvent(task, outcome));
+        // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
+        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布）
+        if (outcome !== 'interrupted') {
+          this.deps.publishAutomationEvent?.(taskFinishedEvent(task, outcome));
+        }
       })
       .finally(() => {
         inflight.delete(task.id);

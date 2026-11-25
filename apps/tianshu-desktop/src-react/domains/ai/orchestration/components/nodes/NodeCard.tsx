@@ -11,6 +11,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Handle, Position, type Node, type NodeProps } from "@xyflow/react";
 import {
+  UserCheck,
   ArrowDownWideNarrow,
   Bell,
   Braces,
@@ -48,9 +49,10 @@ import ProviderApi, {
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import type { CanvasNode } from "../../lib/graph-canvas-model";
 
-/** 运行状态叠加（Task 3 只读运行拓扑）：该节点末次 trace occurrence */
+/** 运行状态叠加（Task 3 只读运行拓扑）：该节点末次 trace occurrence。
+ * interrupted（A1 批 Task 4）= approve 节点挂起等待审批 */
 export interface NodeRunState {
-  status: "success" | "failed" | "skipped";
+  status: "success" | "failed" | "skipped" | "interrupted";
   durationMs: number;
 }
 
@@ -163,18 +165,22 @@ function cardBorderClass(
     : "border-border";
 }
 
-/** 状态字 i18n key（复用 automation.runs 既有三态文案） */
+/** 状态字 i18n key（复用 automation.runs 既有文案） */
 const RUN_STATUS_KEY: Record<NodeRunState["status"], string> = {
   success: "chat:automation.runs.statusSuccess",
   failed: "chat:automation.runs.statusFailed",
   skipped: "chat:automation.runs.statusSkipped",
+  interrupted: "chat:automation.runs.statusInterrupted",
 };
 
-/** 徽标配色（主题变量）：success 主色 / failed 危险色 / skipped 弱化 */
+/** 徽标配色（主题变量）：success 主色 / failed 危险色 / skipped 弱化 /
+ * interrupted 主色系描边（挂起待审批，非失败） */
 const RUN_BADGE_CLASS: Record<NodeRunState["status"], string> = {
   success: "border border-primary/30 bg-primary-subtle text-primary",
   failed: "border border-destructive/30 bg-destructive/10 text-destructive",
   skipped: "border border-border bg-muted text-muted-foreground",
+  interrupted:
+    "border border-primary-active/40 bg-primary-subtle text-primary-active",
 };
 
 /** 右上角运行状态徽标：状态字 + 末次耗时（只读运行拓扑叠加） */
@@ -215,6 +221,8 @@ function KindIcon({ kind }: { kind: CanvasNode["kind"] }) {
       return <Braces className={`${className} text-primary`} />;
     case "condition":
       return <GitBranch className={`${className} text-primary`} />;
+    case "approve":
+      return <UserCheck className={`${className} text-primary`} />;
     case "intent":
       return <Compass className={`${className} text-primary`} />;
     case "fileWrite":

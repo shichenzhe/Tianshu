@@ -54,7 +54,7 @@ const JOB_RESULTS_MAX = 200;
 /** 异步 job 结果（内存；重启后 GET 回落 run 表状态，output 置空并标注） */
 const jobResults = createBoundedMap<
   number,
-  { status: "success" | "failed"; output: string }
+  { status: "success" | "failed" | "interrupted"; output: string }
 >(JOB_RESULTS_MAX);
 
 let server: http.Server | null = null;
@@ -455,7 +455,7 @@ async function runForWebhook(
 ): Promise<
   | {
       ok: true;
-      status: "success" | "failed";
+      status: "success" | "failed" | "interrupted";
       output: string;
       body: unknown;
       runId?: number;
@@ -519,15 +519,19 @@ async function runForWebhook(
       });
     }
     // 完成即发布 taskFinished（同步/异步同径）——「图运行完成」链式任务
-    // 对 webhook 运行同样续上（异常 event-bus 内部吞掉）
-    const { publishAutomationEvent } =
-      await import("../automation/automation-event-bus");
-    await publishAutomationEvent({
-      source: "taskFinished",
-      targetType: "graph",
-      targetId: reg.graphId,
-      outcome: result.status,
-    });
+    // 对 webhook 运行同样续上（异常 event-bus 内部吞掉）。interrupted
+    // （A1 批 Task 4）挂起等待审批非终态——不发布（决议恢复的新 run
+    // 完成时按其终态发布）
+    if (result.status !== "interrupted") {
+      const { publishAutomationEvent } =
+        await import("../automation/automation-event-bus");
+      await publishAutomationEvent({
+        source: "taskFinished",
+        targetType: "graph",
+        targetId: reg.graphId,
+        outcome: result.status,
+      });
+    }
     // nodeOutputs 是 Record<id,string>；renderNodePrompt 要求 {output} 形态
     // ——逐项包装
     const nodesForRender: Record<string, { output: string }> = {};

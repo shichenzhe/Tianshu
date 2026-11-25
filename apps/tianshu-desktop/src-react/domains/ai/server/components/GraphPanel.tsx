@@ -54,7 +54,8 @@ interface GraphRunEntry {
   state: GraphRunState;
 }
 
-/** 状态徽标形态：运行中主题色实底、成功主题色描边、失败/中止破坏色 */
+/** 状态徽标形态：运行中主题色实底、成功主题色描边、失败/中止破坏色、
+ * 挂起（A1 批 Task 4）主色系描边（等待审批非失败） */
 const STATE_BADGE: Record<GraphRunState, string> = {
   idle: "",
   queued: "",
@@ -62,13 +63,14 @@ const STATE_BADGE: Record<GraphRunState, string> = {
   succeeded: "border-primary/30 text-primary",
   failed: "",
   aborted: "",
+  interrupted: "border-primary-active/40 text-primary-active",
 };
 
 function stateBadgeVariant(
   state: GraphRunState,
 ): "secondary" | "default" | "destructive" | "outline" {
   if (state === "running") return "default";
-  if (state === "succeeded") return "outline";
+  if (state === "succeeded" || state === "interrupted") return "outline";
   if (state === "failed" || state === "aborted") return "destructive";
   return "secondary";
 }

@@ -565,7 +565,11 @@ export class AutomationScheduler
         return 'failed';
       })
       .then((outcome) => {
-        this.deps.publishAutomationEvent?.(taskFinishedEvent(task, outcome));
+        // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
+        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布）
+        if (outcome !== 'interrupted') {
+          this.deps.publishAutomationEvent?.(taskFinishedEvent(task, outcome));
+        }
       })
       .finally(() => {
         inflight.delete(task.id);

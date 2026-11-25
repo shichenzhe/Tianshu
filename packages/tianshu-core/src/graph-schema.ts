@@ -401,6 +401,18 @@ export const delayNodeSchema = z.object({
   seconds: z.number().int().min(1).max(600).default(60),
 });
 
+/** 审批挂起节点（kind:approve，A1 批 Task 4 HITL）：handler 内 interrupt()
+ * 挂起等人工决议——summary 模板渲染（{{input.x}}/{{nodes.*.output}}）进
+ * interrupt payload（审批卡展示）；恢复经 Command({resume})，true/false
+ * 决议映射 route "true"/"false"（条件边分支语义与 condition 节点同构）。
+ * 挂起持久化依赖 checkpointer（无 saver 执行面显式报错，executor 侧） */
+export const approveNodeSchema = z.object({
+  ...nodeBase,
+  kind: z.literal("approve"),
+  /** 挂起说明（{{}} 占位符）：interrupt payload 的 summary */
+  summary: z.string().default(""),
+});
+
 /** 数据库节点（kind:database）：五引擎统一 (sql, params) 查询——SQLite
  * （better-sqlite3，限工作空间内文件）+ PostgreSQL/MySQL/Oracle(thin)/
  * SqlServer（连接参数直配，{{}} 占位）；params 参数化（?/$1/:name 按各
@@ -657,6 +669,7 @@ export const graphNodeSchema = z.union([
   docExtractNodeSchema,
   imageGenNodeSchema,
   delayNodeSchema,
+  approveNodeSchema,
   vectorizeNodeSchema,
   vectorSearchNodeSchema,
   hybridSearchNodeSchema,
@@ -706,6 +719,7 @@ export function isComfyUIImageGen(
   );
 }
 export type DelayNode = z.infer<typeof delayNodeSchema>;
+export type ApproveNode = z.infer<typeof approveNodeSchema>;
 export type VectorizeNode = z.infer<typeof vectorizeNodeSchema>;
 export type VectorSearchNode = z.infer<typeof vectorSearchNodeSchema>;
 export type HybridSearchNode = z.infer<typeof hybridSearchNodeSchema>;
@@ -742,8 +756,9 @@ function hasBranchOptions(node: {
 }
 
 /** 节点的条件边可选标签（分支输出通道）：condition=分支名+兜底、
- * intent=意图名+兜底、llm/code 仅 outputMode=branch；其余节点 null。
- * 编辑器边条件编辑与画布条件边校验共用（与 validateGraph 同规） */
+ * intent=意图名+兜底、approve=true/false 决议、llm/code 仅
+ * outputMode=branch；其余节点 null。编辑器边条件编辑与画布条件边校验
+ * 共用（与 validateGraph 同规） */
 export function branchOptionsOf(node: GraphNode): string[] | null {
   if (node.kind === "condition") {
     return [
@@ -756,6 +771,9 @@ export function branchOptionsOf(node: GraphNode): string[] | null {
       ...node.intents.map((intent) => intent.name),
       ...(node.fallback ? [node.fallback] : []),
     ];
+  }
+  if (node.kind === "approve") {
+    return APPROVE_BRANCH_OPTIONS;
   }
   if (
     (node.kind === "llm" || node.kind === "code") &&
@@ -929,6 +947,11 @@ function toGraphIssue(i: ZodIssueLike, json: unknown): GraphIssue {
 /** LangGraph 执行状态通道名：节点 id 与通道共享命名空间，撞名会在
  * 编译期报晦涩的 "already being used"——保存期在此前置拦截 */
 const RESERVED_NODE_IDS = new Set(["inputs", "nodes", "route"]);
+
+/** approve 节点分支通道（A1 批 Task 4）：Command resume 决议 true/false →
+ * route "true"/"false"（条件边分支语义与 condition 节点同构，
+ * branchOptionsOf/validateGraph 共用单源） */
+export const APPROVE_BRANCH_OPTIONS = ["true", "false"];
 
 /** 跨节点结构校验（spec §3 保存期校验清单） */
 /** union 分支的窄化重校验器（E1 字段级回喂前提）：zod union 失败只报
@@ -1121,6 +1144,10 @@ export function validateGraph(
           ...(n.fallback ? [n.fallback] : []),
         ],
       });
+    } else if (n.kind === "approve") {
+      // 审批节点分支通道 = 决议 true/false（A1 批 Task 4，与 condition
+      // 条件边机制同构）
+      branchable.set(n.id, { id: n.id, branchOptions: APPROVE_BRANCH_OPTIONS });
     } else if (
       (n.kind === "llm" || n.kind === "code") &&
       n.outputMode === "branch"

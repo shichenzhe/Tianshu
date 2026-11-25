@@ -103,11 +103,12 @@ interface Registration extends WebhookConfig {
   userId: number;
 }
 
-/** 执行 + 响应构建结果（mirror runForWebhook 返回形态） */
+/** 执行 + 响应构建结果（mirror runForWebhook 返回形态；interrupted
+ * （A1 批 Task 4）= approve 挂起等待人工决议——响应透传该状态） */
 type RunOutcome =
   | {
       ok: true;
-      status: 'success' | 'failed';
+      status: 'success' | 'failed' | 'interrupted';
       output: string;
       body: unknown;
       runId?: number;
@@ -198,7 +199,7 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
   /** 异步 job 结果（内存；重启后 GET 回落 run 表状态，output 置空并标注） */
   private readonly jobResults = createBoundedMap<
     number,
-    { status: 'success' | 'failed'; output: string }
+    { status: 'success' | 'failed' | 'interrupted'; output: string }
   >(JOB_RESULTS_MAX);
   /** 在途运行注册表（runId → {abort, graphId}）：注销或删除图时统一中止
    * （mirror activeRuns 同款先例；执行完成即移除） */

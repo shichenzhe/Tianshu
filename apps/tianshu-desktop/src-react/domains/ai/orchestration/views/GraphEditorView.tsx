@@ -131,6 +131,7 @@ import {
   newAggregateNode,
   newEmailNode,
   newMergeNode,
+  newApproveNode,
   newDocExtractNode,
   newFileReadNode,
   newFileWriteNode,
@@ -828,6 +829,7 @@ export default function GraphEditorView() {
       aggregate: newAggregateNode,
       email: newEmailNode,
       merge: newMergeNode,
+      approve: newApproveNode,
     };
     commitGraph((current) => {
       const base = FACTORY[kind](nodeId);

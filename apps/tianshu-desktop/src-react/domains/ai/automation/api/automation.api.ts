@@ -42,7 +42,9 @@ export type AutomationStatus = "active" | "error" | "expired";
 export type AutomationSource = "local" | "project";
 export type MissedPolicy = "skip" | "catchUpOnce";
 export type AccessMode = "default" | "full";
-export type RunStatus = "running" | "success" | "failed" | "skipped";
+/** interrupted（A1 批 Task 4）= approve 节点挂起等待人工决议（恢复另起新 run） */
+export type RunStatus =
+  "running" | "success" | "failed" | "skipped" | "interrupted";
 export type TriggerType =
   "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
 

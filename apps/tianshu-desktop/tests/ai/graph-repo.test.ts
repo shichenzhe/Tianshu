@@ -901,3 +901,68 @@ describe("exportWorkflow / importWorkflow（导入导出）", () => {
     await fs.rm(invalid, { force: true });
   });
 });
+
+describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
+  /** 挂起 run 行（approve interrupt 终态；error null） */
+  const interruptedRun = {
+    ...{
+      id: 77,
+      graphId: 5,
+      workspaceId: 9,
+      status: "failed",
+      attempt: 1,
+      triggerType: "manual",
+      graphJsonSnapshot: "{}",
+      error: "node:report code: x",
+    },
+    id: 78,
+    status: "interrupted",
+    error: null,
+  };
+
+  beforeEach(() => {
+    graphTestInflight.clear();
+    vi.mocked(executeGraphRun).mockClear();
+    vi.mocked(executeGraphRun).mockResolvedValue("success");
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
+      interruptedRun as never,
+    );
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+  });
+
+  it("interrupted 缺 resumePayload → RUN_DECISION_REQUIRED 且不发射", async () => {
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(78, UID)).rejects.toThrowError(
+      "RUN_DECISION_REQUIRED",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("failed 带 resumePayload → RUN_NOT_INTERRUPTED 且不发射", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      status: "failed",
+    } as never);
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(78, UID, true)).rejects.toThrowError(
+      "RUN_NOT_INTERRUPTED",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("interrupted + resumePayload → 透传 resumePayload 发射（Command 恢复挂起）", async () => {
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID, false);
+    expect(executeGraphRun).toHaveBeenCalledTimes(1);
+    const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+    expect(params.resumeFromRunId).toBe(78);
+    expect(params.resumePayload).toBe(false);
+    expect(params.triggerType).toBe("retry");
+  });
+});

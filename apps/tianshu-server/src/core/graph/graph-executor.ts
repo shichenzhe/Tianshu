@@ -218,7 +218,9 @@ const ports: GraphExecutorPorts = {
   },
   recordMonitorEvents: (params) => rt().recordMonitorEvents?.(params),
   // run 终态事件（GA-T4 授权面 7）：aborted = failed + user_aborted 的展示
-  // 精化（run 表单一状态源仍 success|failed）；output 为完整 finalOutput
+  // 精化（run 表单一状态源仍 success|failed）；interrupted（A1 批 Task 4）
+  // = approve 挂起等待人工决议（非终态，恢复经 runResume 携 resumePayload）；
+  // output 为完整 finalOutput
   publishRunFinished: (p) => {
     publishRunUpdated({
       runId: p.runId,
@@ -226,9 +228,11 @@ const ports: GraphExecutorPorts = {
       state:
         p.status === 'success'
           ? 'succeeded'
-          : p.error?.code === 'user_aborted'
-            ? 'aborted'
-            : 'failed',
+          : p.status === 'interrupted'
+            ? 'interrupted'
+            : p.error?.code === 'user_aborted'
+              ? 'aborted'
+              : 'failed',
       ...(p.finalOutput !== undefined ? { output: p.finalOutput } : {}),
       ...(p.error ? { error: p.error.formatted } : {}),
     });

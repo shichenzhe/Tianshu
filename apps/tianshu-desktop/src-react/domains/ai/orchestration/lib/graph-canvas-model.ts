@@ -3,6 +3,7 @@
  * 连线规则、分层自动布局。组件零状态逻辑，全部可测。
  */
 import {
+  APPROVE_BRANCH_OPTIONS,
   isLlmNode,
   type GraphEdge,
   type GraphJson,
@@ -100,6 +101,10 @@ function summaryOf(n: GraphNode): Partial<CanvasNode> {
           ...(n.fallback ? [n.fallback] : []),
         ],
       };
+    case "approve":
+      // 审批挂起节点（A1 批 Task 4）：true/false 决议分支通道（条件边
+      // 分支语义与 condition 同构——APPROVE_BRANCH_OPTIONS 单源）
+      return { branchOptions: APPROVE_BRANCH_OPTIONS };
     case "fileWrite":
     case "docExtract":
       return { path: n.path };

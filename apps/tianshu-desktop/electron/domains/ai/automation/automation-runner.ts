@@ -180,12 +180,13 @@ async function createRunningRun(
  * 单次执行(所有异常吞掉落库,绝不向调度器抛出)。
  * targetKind=graph 分流(spec §4)：workspace 校验后交 executeGraphRun，
  * 模型校验由 executor 按入口节点自查。
- * 返回值仅用于测试断言:最终 run.status。
+ * 返回值仅用于测试断言:最终 run.status（interrupted（A1 批 Task 4）=
+ * approve 挂起等待人工决议——非终态，链式事件发布面跳过）。
  */
 export async function executeTask(
   task: AutomationTaskRow,
   opts: ExecuteTaskOptions,
-): Promise<"success" | "failed"> {
+): Promise<"success" | "failed" | "interrupted"> {
   const now = new Date();
   const startedAt = Date.now();
   let runId: number | undefined;
@@ -280,7 +281,7 @@ async function executeGraphTask(
   opts: ExecuteTaskOptions,
   workspace: { id: number; directoryPath: string | null },
   startedAt: number,
-): Promise<"success" | "failed"> {
+): Promise<"success" | "failed" | "interrupted"> {
   const graph = task.graphId
     ? await prisma.graphDefinition.findUnique({ where: { id: task.graphId } })
     : null;

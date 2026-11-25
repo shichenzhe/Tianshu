@@ -477,7 +477,8 @@
         "running": "运行中",
         "succeeded": "已成功",
         "failed": "已失败",
-        "aborted": "已中止"
+        "aborted": "已中止",
+        "interrupted": "已挂起"
       },
       "webhook": {
         "title": "Webhook",

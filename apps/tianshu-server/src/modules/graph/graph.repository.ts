@@ -146,10 +146,12 @@ export interface CreateRunParams {
 
 /** run 收尾入参（mirror finishRun 落库字段的具名收口——trace 序列化/
  * token 汇总/错误归一在 executor 侧完成后传终值；sessionId 列保留但
- * graph 路径不再写——去会话化 2026-10-28） */
+ * graph 路径不再写——去会话化 2026-10-28。interrupted（A1 批 Task 4）=
+ * approve 节点挂起等待人工决议——error null，恢复经 runResume 携
+ * resumePayload） */
 export interface FinishRunParams {
   runId: number;
-  status: 'success' | 'failed';
+  status: 'success' | 'failed' | 'interrupted';
   graphTrace: string;
   error: string | null;
   durationMs: number;

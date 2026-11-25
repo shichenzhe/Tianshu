@@ -146,6 +146,65 @@ function hangGraphJson(modelId: number): string {
   });
 }
 
+/** 审批挂起图 JSON（A1 批 Task 4）：prep → approve →{true:publish,
+ * false:archive}——approve interrupt 挂起，runResume 携 resumePayload 决议 */
+function approveGraphJson(modelId: number): string {
+  return JSON.stringify({
+    version: 1,
+    inputSchema: { topic: 'string' },
+    nodes: [
+      {
+        id: 'prep',
+        name: '准备',
+        kind: 'llm',
+        modelId,
+        prompt: '草稿 {{input.topic}}',
+        tools: false,
+        outputMode: 'text',
+      },
+      {
+        id: 'gate',
+        name: '审批',
+        kind: 'approve',
+        summary: '是否发布 {{nodes.prep.output}}？',
+      },
+      {
+        id: 'publish',
+        name: '发布',
+        kind: 'llm',
+        modelId,
+        prompt: '发布 {{nodes.gate.output}}',
+        tools: false,
+        outputMode: 'text',
+      },
+      {
+        id: 'archive',
+        name: '归档',
+        kind: 'llm',
+        modelId,
+        prompt: '归档 {{nodes.gate.output}}',
+        tools: false,
+        outputMode: 'text',
+      },
+    ],
+    edges: [
+      { from: 'prep', to: 'gate' },
+      {
+        from: 'gate',
+        to: 'publish',
+        condition: { type: 'branch', value: 'true' },
+      },
+      {
+        from: 'gate',
+        to: 'archive',
+        condition: { type: 'branch', value: 'false' },
+      },
+      { from: 'publish', to: 'END' },
+      { from: 'archive', to: 'END' },
+    ],
+  });
+}
+
 /** 间隔 5 分钟调度（nextRunAt 推进后必在 5 分钟外，测试窗口内不被 tick 触发） */
 const INTERVAL_5MIN = {
   mode: 'interval',
@@ -178,6 +237,7 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
   let wsId: number;
   let graphId: number;
   let hangGraphId: number;
+  let approveGraphId: number;
   /** 协议事件捕获（graph.run.updated / automation.changed） */
   let runEvents: GraphRunUpdatedPayload[];
   let changedEvents: AutomationChangedPayload[];
@@ -213,6 +273,15 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     hangGraphId = (
       await db.prisma.graphDefinition.create({
         data: { name: '挂起图', graphJson: hangGraphJson(modelId), userId: 1 },
+      })
+    ).id;
+    approveGraphId = (
+      await db.prisma.graphDefinition.create({
+        data: {
+          name: '审批图',
+          graphJson: approveGraphJson(modelId),
+          userId: 1,
+        },
       })
     ).id;
 
@@ -551,6 +620,107 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     const after = await db.prisma.automationRun.count({ where: { graphId } });
     expect(after).toBe(before);
   }, 15000);
+
+  it('graph/run + runResume：approve 挂起 → run 行 interrupted/事件 interrupted 投影；缺决议拒绝；resumePayload=true 走通过分支（A1 批 Task 4）', async () => {
+    // 模型脚本：prep 草稿（run1）→ publish 发布（resume 轮）
+    let modelCalls = 0;
+    const approveModel = {
+      invoke: () => {
+        modelCalls += 1;
+        return Promise.resolve({
+          content: modelCalls === 1 ? '周报草稿' : '已发布',
+        });
+      },
+    };
+    createChatModelMock.mockImplementation(() => approveModel as never);
+
+    // 第 1 轮：prep 成功 → approve interrupt 挂起（真 checkpoints.db）
+    const first = await post('/graph/run', {
+      graphId: approveGraphId,
+      inputs: { topic: '周报' },
+    }).expect(202);
+    const runId = (first.body as WrappedBody<{ runId: number }>).data.runId;
+    await waitFor(() => {
+      const last = runEvents.filter((e) => e.runId === runId).pop();
+      if (last?.state !== 'interrupted')
+        throw new Error('run 未到 interrupted');
+    });
+    // run 行：interrupted 终态（非 failed）、error null、trace 挂起条目带
+    // summary（模板已渲染 {{nodes.prep.output}}）
+    const run = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: runId },
+    });
+    expect(run.status).toBe('interrupted');
+    expect(run.error).toBeNull();
+    const trace = JSON.parse(run.graphTrace ?? '[]') as Array<{
+      id: string;
+      status: string;
+      interrupt?: { nodeId: string; summary: string };
+    }>;
+    expect(trace.map((e) => [e.id, e.status])).toEqual([
+      ['prep', 'success'],
+      ['gate', 'interrupted'],
+      ['publish', 'skipped'],
+      ['archive', 'skipped'],
+    ]);
+    expect(trace[1].interrupt).toEqual({
+      nodeId: 'gate',
+      summary: '是否发布 周报草稿？',
+    });
+    // 分支未执行：模型恰 1 次
+    expect(modelCalls).toBe(1);
+    await waitFor(() => {
+      if (graphTestInflight.has(approveGraphId)) {
+        throw new Error('inflight 未清理');
+      }
+    });
+
+    // 挂起恢复缺决议 → RUN_DECISION_REQUIRED 且不落新 run 行
+    const before = await db.prisma.automationRun.count({
+      where: { graphId: approveGraphId },
+    });
+    const noPayload = await post('/graph/runResume', { runId }).expect(200);
+    expect((noPayload.body as WrappedBody<null>).success).toBe(false);
+    expect(String((noPayload.body as WrappedBody<null>).message)).toContain(
+      'RUN_DECISION_REQUIRED',
+    );
+    expect(
+      await db.prisma.automationRun.count({
+        where: { graphId: approveGraphId },
+      }),
+    ).toBe(before);
+
+    // 决议恢复（true）：202 回新 runId，approve 走 true 分支 → publish 执行
+    const res = await post('/graph/runResume', {
+      runId,
+      resumePayload: true,
+    }).expect(202);
+    const newRunId = (res.body as WrappedBody<{ runId: number }>).data.runId;
+    expect(newRunId).not.toBe(runId);
+    await waitFor(() => {
+      const last = runEvents.filter((e) => e.runId === newRunId).pop();
+      if (last?.state !== 'succeeded') throw new Error('恢复 run 未到终态');
+    });
+    const newRun = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: newRunId },
+    });
+    expect(newRun.status).toBe('success');
+    expect(newRun.attempt).toBe(2);
+    expect(newRun.triggerType).toBe('retry');
+    // 分支路由直证：恢复 run 仅 publish 执行（archive 无推送）
+    const resumedProgress = runEvents
+      .filter(
+        (e) => e.runId === newRunId && e.progress?.nodeStatus === 'success',
+      )
+      .map((e) => e.progress!.nodeId);
+    expect(resumedProgress).toEqual(['gate', 'publish']);
+    expect(modelCalls).toBe(2);
+    // 原 interrupted run 行原样保留
+    const original = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: runId },
+    });
+    expect(original.status).toBe('interrupted');
+  }, 20000);
 
   it('automation/save：create 任务 + nextRunAt 初算 + automation.changed 事件', async () => {
     changedEvents = [];

@@ -265,9 +265,12 @@ export default class GraphRepository {
       this.cancelTestRun(id, userId),
     );
     // 失败 run 断点续跑（A1 批 Task 3；渲染端运行历史失败行「从断点续跑」
-    // 入口；错误码由渲染端映射文案）
-    handleUser("orchestration:resumeRun", (_, userId, runId: number) =>
-      this.resumeRun(runId, userId),
+    // 入口；错误码由渲染端映射文案）。resumePayload（A1 批 Task 4）在座
+    // = 挂起 run 审批决议恢复（approve true/false），缺席 = T3 失败续跑
+    handleUser(
+      "orchestration:resumeRun",
+      (_, userId, runId: number, resumePayload?: boolean) =>
+        this.resumeRun(runId, userId, resumePayload),
     );
     handleUser(
       "orchestration:runs",
@@ -990,12 +993,17 @@ export default class GraphRepository {
         return "failed";
       })
       .then((outcome) => {
-        void publishAutomationEvent({
-          source: "taskFinished",
-          targetType: "graph",
-          targetId: graph.id,
-          outcome,
-        });
+        // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
+        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布，
+        // 此处发即 outcome-agnostic 链双触发）
+        if (outcome !== "interrupted") {
+          void publishAutomationEvent({
+            source: "taskFinished",
+            targetType: "graph",
+            targetId: graph.id,
+            outcome,
+          });
+        }
       })
       .finally(() => {
         graphTestInflight.delete(graph.id);
@@ -1027,8 +1035,16 @@ export default class GraphRepository {
    *  断点）；attempt/triggerType 由 core 权威派生（新 run 行
    *  attempt=原行+1、triggerType=retry）。目标图版本裁定：快照优先
    *  （checkpoint 状态由快照结构产生，图改后按现行版本续跑会结构错位
-   *  ——resumeGraphJsonOf 单份，坏快照回落现行版本） */
-  async resumeRun(runId: number, userId: number): Promise<void> {
+   *  ——resumeGraphJsonOf 单份，坏快照回落现行版本）。
+   *  挂起恢复（A1 批 Task 4）：原 run 为 interrupted 时 resumePayload
+   *  （审批决议 true/false）必带——core 以 Command({resume}) 重入同
+   *  thread，approve 节点按决议走 true/false 分支；缺决议/失败 run 带
+   *  决议均在通道层拒绝 */
+  async resumeRun(
+    runId: number,
+    userId: number,
+    resumePayload?: boolean,
+  ): Promise<void> {
     const run = await prisma.automationRun.findUnique({
       where: { id: runId },
     });
@@ -1041,8 +1057,14 @@ export default class GraphRepository {
     if (!graph) {
       throw new Error("GRAPH_NOT_FOUND");
     }
-    if (run.status !== "failed") {
+    if (run.status !== "failed" && run.status !== "interrupted") {
       throw new Error("RUN_NOT_RESUMABLE");
+    }
+    if (run.status === "interrupted" && resumePayload === undefined) {
+      throw new Error("RUN_DECISION_REQUIRED");
+    }
+    if (run.status === "failed" && resumePayload !== undefined) {
+      throw new Error("RUN_NOT_INTERRUPTED");
     }
     if (run.workspaceId == null) {
       throw new Error("RUN_NOT_RESUMABLE");
@@ -1063,17 +1085,21 @@ export default class GraphRepository {
       },
       { id: workspace.id, directoryPath: workspace.directoryPath },
       runId,
+      resumePayload,
     );
   }
 
   /** 断点续跑发射（mirror launchTestRun：互斥占位（check→set 间无
    *  await）+ fire-and-forget + 收尾清 inflight 推 graphs-changed；
    *  executor 吞异常落库，catch 仅兜 create run 之前的意外；断点续跑
-   *  语义的 attempt/triggerType/trace 继承全在 core resume 分流收口） */
+   *  语义的 attempt/triggerType/trace 继承全在 core resume 分流收口。
+   *  挂起恢复（A1 批 Task 4）：resumePayload 透传 core（interrupted
+   *  原挂起 run 以 Command resume 重入；缺席 = T3 null 重入语义） */
   launchResumeRun(
     graph: GraphRow,
     workspace: { id: number; directoryPath: string | null },
     resumeFromRunId: number,
+    resumePayload?: boolean,
   ): void {
     const abort = new AbortController();
     graphTestInflight.set(graph.id, abort);
@@ -1091,6 +1117,7 @@ export default class GraphRepository {
       workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
       disabledTools: this.disabledTools,
       resumeFromRunId,
+      ...(resumePayload !== undefined ? { resumePayload } : {}),
     })
       .catch((e): "failed" => {
         Log.error("图断点续跑失败", graph.id, e);

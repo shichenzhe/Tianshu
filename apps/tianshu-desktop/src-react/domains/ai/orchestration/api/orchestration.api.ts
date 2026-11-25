@@ -279,11 +279,21 @@ export class GraphApi {
   /** 失败 run 断点续跑（A1 批 Task 3）：失败 run 触发重入——远端有
    * checkpoint 自断点续跑（断点前节点不重执行、trace 继承），无 saver
    * 退化全新执行 attempt+1；非失败终态抛 RUN_NOT_RESUMABLE。受理即返回，
-   * 收尾推 graphs-changed 自动刷新 */
-  static async resumeRun(runId: number): Promise<void> {
+   * 收尾推 graphs-changed 自动刷新。
+   * resumePayload（A1 批 Task 4）：挂起 run（interrupted）的审批决议——
+   * true/false 经 Command resume 重入，approve 节点按决议走 true/false
+   * 分支；interrupted run 缺决议抛 RUN_DECISION_REQUIRED，失败 run 带决议
+   * 抛 RUN_NOT_INTERRUPTED */
+  static async resumeRun(
+    runId: number,
+    resumePayload?: boolean,
+  ): Promise<void> {
     return routeInvoke(
-      { ch: "orchestration:resumeRun", args: [runId] },
-      (connId) => remoteGraphResumeRun(runId, connId),
+      {
+        ch: "orchestration:resumeRun",
+        args: resumePayload === undefined ? [runId] : [runId, resumePayload],
+      },
+      (connId) => remoteGraphResumeRun(runId, connId, resumePayload),
     );
   }
 

@@ -16,6 +16,7 @@ const DOT_CLASSES: Record<TraceEntry["status"], string> = {
   success: "bg-primary",
   failed: "bg-destructive",
   skipped: "bg-muted-foreground/40",
+  interrupted: "bg-primary-active",
 };
 
 /** 紧凑步骤行：选中态高亮（bg-primary-subtle + aria-current），整行可点 */

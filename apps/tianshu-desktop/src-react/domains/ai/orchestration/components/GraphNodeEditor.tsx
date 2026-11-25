@@ -55,6 +55,7 @@ import ModelApi, {
 } from "@/domains/ai/api/model.api";
 import { GraphApi } from "../api/orchestration.api";
 import {
+  type ApproveNode,
   type CodeNode,
   type DatabaseNode,
   type ExcelReadNode,
@@ -467,6 +468,7 @@ export default function GraphNodeEditor({
                 "excelRead",
                 "excelWrite",
                 "merge",
+                "approve",
               ].includes(value)
                 ? (value as NodeKind)
                 : "llm",
@@ -521,6 +523,9 @@ export default function GraphNodeEditor({
             </SelectItem>
             <SelectItem value="delay">
               {t("chat:orchestration.editor.kindDelay")}
+            </SelectItem>
+            <SelectItem value="approve">
+              {t("chat:orchestration.editor.kindApprove")}
             </SelectItem>
             <SelectItem value="vectorize">
               {t("chat:orchestration.editor.kindVectorize")}
@@ -642,6 +647,8 @@ export function nodeFieldsOf(
       return <ImageGenNodeFields node={node} onPatch={onPatch} />;
     case "delay":
       return <DelayNodeFields node={node} onPatch={onPatch} />;
+    case "approve":
+      return <ApproveNodeFields node={node} onPatch={onPatch} />;
     case "vectorize":
       return <VectorizeNodeFields node={node} onPatch={onPatch} />;
     case "vectorSearch":
@@ -2903,6 +2910,31 @@ export function DelayNodeFields({
         />
       </Field>
     </>
+  );
+}
+
+/** 审批挂起节点字段区（A1 批 Task 4）：挂起说明模板（{{}} 占位符，
+ * 运行时渲染进 interrupt payload 供审批卡展示；true/false 决议分支由
+ * 节点语义固定，无需配置） */
+export function ApproveNodeFields({
+  node,
+  onPatch,
+}: {
+  node: ApproveNode;
+  onPatch: (patch: GraphNodePatch) => void;
+}) {
+  const { t } = useTranslation(["chat"]);
+  return (
+    <Field
+      label={t("chat:orchestration.editor.approveSummary")}
+      hint={t("chat:orchestration.editor.approveSummaryHint")}
+    >
+      <Textarea
+        className="min-h-16"
+        value={node.summary}
+        onChange={(e) => onPatch({ summary: e.target.value })}
+      />
+    </Field>
   );
 }
 

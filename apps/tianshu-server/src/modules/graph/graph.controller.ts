@@ -100,13 +100,15 @@ export class GraphController {
 
   /**
    * 失败 run 断点续跑（A1 批 Task 3）：202 受理即返回新 {runId}——saver
-   * 在座自断点重入（断点前节点不重执行），降级态退化全新执行 attempt+1
+   * 在座自断点重入（断点前节点不重执行），降级态退化全新执行 attempt+1。
+   * resumePayload（A1 批 Task 4）：挂起 run 审批决议——Command resume
+   * 重入，approve 节点走 true/false 分支
    */
   @Post('runResume')
   @HttpCode(HttpStatus.ACCEPTED)
-  @ApiOperation({ summary: '失败 run 断点续跑（202 受理，状态经事件流）' })
+  @ApiOperation({ summary: '失败/挂起 run 断点续跑（202 受理，状态经事件流）' })
   @ApiWrappedAccepted(inlineSchemas.runId)
   async resume(@Body() dto: GraphRunResumeDto): Promise<{ runId: number }> {
-    return await this.graphService.resumeRun(dto.runId);
+    return await this.graphService.resumeRun(dto.runId, dto.resumePayload);
   }
 }

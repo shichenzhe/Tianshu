@@ -208,6 +208,17 @@ export default function GraphRunHistoryDialog({
                                 {t("chat:automation.runs.statusSkipped")}
                               </Badge>
                             )}
+                            {run.status === "interrupted" && (
+                              <Badge
+                                variant="outline"
+                                className="border-primary-active/40 text-primary-active"
+                                title={t(
+                                  "chat:orchestration.trace.awaitApproval",
+                                )}
+                              >
+                                {t("chat:automation.runs.statusInterrupted")}
+                              </Badge>
+                            )}
                             {run.status === "running" && (
                               <span className="flex items-center gap-1.5">
                                 <Badge variant="outline">

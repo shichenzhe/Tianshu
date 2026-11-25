@@ -7,6 +7,7 @@
 import { createContext, useContext, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  UserCheck,
   ArrowDownWideNarrow,
   Bell,
   Braces,
@@ -50,6 +51,7 @@ import type { NodeKind } from "../lib/graph-editor-model";
 /** kind → 现有扁平 i18n key（kindLlm 等）+ 一句话描述 key */
 const KIND_NAME_KEY: Record<NodeKind, string> = {
   start: "chat:orchestration.editor.kindStart",
+  approve: "chat:orchestration.editor.kindApprove",
   llm: "chat:orchestration.editor.kindLlm",
   code: "chat:orchestration.editor.kindCode",
   http: "chat:orchestration.editor.kindHttp",
@@ -120,6 +122,7 @@ const GROUPS: Array<{
       { kind: "iterate", icon: Repeat },
       { kind: "subflow", icon: Workflow },
       { kind: "delay", icon: Hourglass },
+      { kind: "approve", icon: UserCheck },
       { kind: "merge", icon: GitMerge },
     ],
   },

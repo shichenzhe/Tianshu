@@ -168,11 +168,15 @@ export function createAutomationEventBus(
         // 收官广播（spec §5 继承 scheduler.notifyChanged）：事件路径不经
         // scheduler.launch 的 finally，这里自补——控制端列表/面板即时刷新
         deps.publishAutomationChanged?.({ taskId: task.id });
-        // 链式发布：event 触发的 run 完成同样成为 taskFinished 源（spec §5）
-        await publishAutomationEvent(
-          taskFinishedEvent(full, outcome),
-          chainDepth + 1,
-        );
+        // 链式发布：event 触发的 run 完成同样成为 taskFinished 源（spec §5）。
+        // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发布（决议
+        // 恢复的新 run 完成时按其终态发布）
+        if (outcome !== 'interrupted') {
+          await publishAutomationEvent(
+            taskFinishedEvent(full, outcome),
+            chainDepth + 1,
+          );
+        }
       }
     } catch (e) {
       logger.error(

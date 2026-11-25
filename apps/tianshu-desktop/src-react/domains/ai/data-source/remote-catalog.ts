@@ -585,12 +585,14 @@ export async function remoteGraphCancelTestRun(
 
 /** 失败 run 断点续跑（A1 批 Task 3）：远端 graph/runResume 按 runId——
  * 202 受理即回新 runId（执行流经 graph.run.updated 事件回传），语义
- * 与本地 resumeRun 通道对称 */
+ * 与本地 resumeRun 通道对称。resumePayload（A1 批 Task 4）：挂起 run
+ * 审批决议（true/false），缺席 = 失败续跑语义 */
 export async function remoteGraphResumeRun(
   runId: number,
   connId: string,
+  resumePayload?: boolean,
 ): Promise<void> {
-  await RemoteGraphApi.graphRunResume(runId, connId);
+  await RemoteGraphApi.graphRunResume(runId, connId, resumePayload);
 }
 
 /** webhook 三件：远端 url 为相对路径（/webhook/<token>），direct 连接
@@ -746,7 +748,8 @@ export async function remoteAutomationRunNow(
 export async function remoteAutomationRuns(
   page: number,
   taskId: number | undefined,
-  status: "running" | "success" | "failed" | "skipped" | undefined,
+  status:
+    "running" | "success" | "failed" | "skipped" | "interrupted" | undefined,
   connId: string,
 ): Promise<RunPage> {
   const result = await RemoteGraphApi.automationRuns(

@@ -8,6 +8,7 @@ import {
   graphJsonSchema,
   isLlmNode,
   validateGraph,
+  type ApproveNode,
   type CodeNode,
   type DatabaseNode,
   type ExcelReadNode,
@@ -91,7 +92,8 @@ export type GraphNodePatch = {
   Partial<Omit<VariableNode, "kind">> &
   Partial<Omit<AggregateNode, "kind">> &
   Partial<Omit<EmailNode, "kind">> &
-  Partial<Omit<MergeNode, "kind">> & {
+  Partial<Omit<MergeNode, "kind">> &
+  Partial<Omit<ApproveNode, "kind">> & {
     /** fileWrite/hybridSearch 共有字段名（见上注）：联合加宽回补 */
     mode?: FileWriteNode["mode"] | HybridSearchNode["mode"];
     /** http/rerank 共有字段名（见上注）：联合加宽回补 */
@@ -171,7 +173,8 @@ export type NodeKind =
   | "variable"
   | "aggregate"
   | "email"
-  | "merge";
+  | "merge"
+  | "approve";
 
 /** HTTP 节点默认：GET、空 URL/头参、无鉴权、无 body、不重试、120s 超时 */
 export function newHttpNode(id: string): HttpNode {
@@ -833,10 +836,17 @@ export function newMergeNode(id: string): MergeNode {
   return { id, name: "", kind: "merge", template: "" };
 }
 
+/** 审批挂起节点默认（A1 批 Task 4）：空说明（interrupt payload 的
+ * summary 模板） */
+export function newApproveNode(id: string): ApproveNode {
+  return { id, name: "", kind: "approve", summary: "" };
+}
+
 /** kind → 默认节点工厂注册表（switchNodeKind 类型切换 / 加节点 / 空图
  * 骨架共用；新 kind 必须补条目——Record<NodeKind,...> 编译期强制对账） */
 export const FACTORY: Record<NodeKind, (id: string) => GraphNode> = {
   start: newStartNode,
+  approve: newApproveNode,
   llm: newNode,
   code: newCodeNode,
   http: newHttpNode,

@@ -121,8 +121,11 @@ export type FaceEvent =
 export interface GraphRunUpdatedPayload {
   runId: number;
   graphId: number;
-  /** run 状态投影（wire 契约；aborted=failed+user_aborted 展示精化） */
-  state: "queued" | "running" | "succeeded" | "failed" | "aborted";
+  /** run 状态投影（wire 契约；aborted=failed+user_aborted 展示精化；
+   * interrupted（A1 批 Task 4）= approve 节点挂起等待人工决议——恢复经
+   * runResume 携 resumePayload，另起新 run） */
+  state:
+    "queued" | "running" | "succeeded" | "failed" | "aborted" | "interrupted";
   /** 终态 output（succeeded 时为最后成功节点完整输出） */
   output?: string;
   /** 终态错误聚合（run 表 error 同源） */

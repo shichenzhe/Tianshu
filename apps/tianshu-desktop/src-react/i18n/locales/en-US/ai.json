@@ -477,7 +477,8 @@
         "running": "Running",
         "succeeded": "Succeeded",
         "failed": "Failed",
-        "aborted": "Aborted"
+        "aborted": "Aborted",
+        "interrupted": "Interrupted"
       },
       "webhook": {
         "title": "Webhook",

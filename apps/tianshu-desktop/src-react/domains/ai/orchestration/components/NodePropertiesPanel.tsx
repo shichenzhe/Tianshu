@@ -248,6 +248,7 @@ function NodeBranch({
                 "aggregate",
                 "email",
                 "merge",
+                "approve",
               ].includes(value)
                 ? (value as NodeKind)
                 : "llm",
@@ -305,6 +306,9 @@ function NodeBranch({
             </SelectItem>
             <SelectItem value="delay">
               {t("chat:orchestration.editor.kindDelay")}
+            </SelectItem>
+            <SelectItem value="approve">
+              {t("chat:orchestration.editor.kindApprove")}
             </SelectItem>
             <SelectItem value="vectorize">
               {t("chat:orchestration.editor.kindVectorize")}

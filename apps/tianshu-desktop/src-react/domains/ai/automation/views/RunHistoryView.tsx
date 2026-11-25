@@ -183,6 +183,14 @@ export default function RunHistoryView() {
                             {t("chat:automation.runs.statusRunning")}
                           </Badge>
                         )}
+                        {run.status === "interrupted" && (
+                          <Badge
+                            variant="outline"
+                            className="border-primary-active/40 text-primary-active"
+                          >
+                            {t("chat:automation.runs.statusInterrupted")}
+                          </Badge>
+                        )}
                       </td>
                       <td className="px-4 py-2 text-muted-foreground">
                         {run.promptTokens !== undefined

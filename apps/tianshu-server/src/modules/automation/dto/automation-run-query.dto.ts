@@ -39,13 +39,14 @@ export class AutomationRunQueryDto {
   topLevelOnly?: boolean;
 
   @ApiProperty({
-    description: '运行状态筛选',
-    enum: ['running', 'success', 'failed', 'skipped'],
+    description:
+      '运行状态筛选（interrupted=approve 节点挂起等待审批，A1 批 Task 4）',
+    enum: ['running', 'success', 'failed', 'skipped', 'interrupted'],
     required: false,
   })
   @IsOptional()
-  @IsIn(['running', 'success', 'failed', 'skipped'], {
-    message: '运行状态必须是 running/success/failed/skipped',
+  @IsIn(['running', 'success', 'failed', 'skipped', 'interrupted'], {
+    message: '运行状态必须是 running/success/failed/skipped/interrupted',
   })
-  status?: 'running' | 'success' | 'failed' | 'skipped';
+  status?: 'running' | 'success' | 'failed' | 'skipped' | 'interrupted';
 }

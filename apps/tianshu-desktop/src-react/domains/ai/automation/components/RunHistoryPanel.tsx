@@ -42,12 +42,14 @@ import { useHostStore } from "../../data-source/host.store";
 type StatusFilter = "all" | RunStatus;
 const PAGE_SIZE = 20;
 const FILTERS: StatusFilter[] = ["all", "success", "failed", "running"];
-/** 状态配色走主题 token(成功即主题色,PRD 的绿为默认蓝主题下的主色,不硬编码绿) */
+/** 状态配色走主题 token(成功即主题色,PRD 的绿为默认蓝主题下的主色,不硬编码绿)；
+ * interrupted（A1 批 Task 4）挂起待审批——主色系 */
 const STATUS_CLASSES: Record<RunStatus, string> = {
   running: "text-muted-foreground",
   success: "text-primary",
   failed: "text-destructive",
   skipped: "text-muted-foreground",
+  interrupted: "text-primary-active",
 };
 
 const upperFirst = (s: string) => s[0].toUpperCase() + s.slice(1);

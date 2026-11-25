@@ -273,7 +273,9 @@
     "WIDGET_CAPTURE_RECT_INVALID": "Invalid capture area",
     "MERMAID_PNG_RENDER_FAILED": "Failed to convert chart to PNG",
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "Canvas export is unavailable in this environment",
-    "UNKNOWN": "Unknown error"
+    "UNKNOWN": "Unknown error",
+    "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
+    "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision"
   },
   "settings": {
     "skills": "Open Skills Folder",
@@ -745,7 +747,8 @@
       "statusRunning": "Running",
       "attempt": "Attempt {{n}}",
       "tokens": "{{in}} in / {{out}} out",
-      "openSession": "View session"
+      "openSession": "View session",
+      "statusInterrupted": "Interrupted"
     },
     "history": {
       "title": "Run history ({{count}})",
@@ -919,7 +922,11 @@
       "errorDetail": "Error detail",
       "notifySkipped": "Notification not delivered",
       "notifySkippedNoChannel": "No desktop notification channel (headless run, notify defaults to no-op)",
-      "notifySkippedSendFailed": "Desktop notification send failed (see run logs)"
+      "notifySkippedSendFailed": "Desktop notification send failed (see run logs)",
+      "awaitApproval": "Awaiting approval",
+      "approve": "Approve",
+      "reject": "Reject",
+      "decisionSent": "Decision submitted. The run will continue (see run history)."
     },
     "validation": {
       "duplicateNodeId": "Duplicate node id",
@@ -1467,7 +1474,10 @@
         "quickExplainPrompt": "Explain the structure and execution flow of the current workflow.",
         "quickSuggest": "Optimization tips",
         "quickSuggestPrompt": "Review the current workflow and suggest improvements (do not modify the graph)."
-      }
+      },
+      "kindApprove": "Approval",
+      "approveSummary": "Pending summary",
+      "approveSummaryHint": "Shown to the approver when suspended (supports {{input.x}}/{{nodes.*.output}} placeholders); approve/reject route via true/false edges"
     },
     "templates": {
       "dailyBriefTitle": "Branch Briefing",

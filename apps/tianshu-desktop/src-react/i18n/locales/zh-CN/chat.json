@@ -273,7 +273,9 @@
     "WIDGET_CAPTURE_RECT_INVALID": "截图区域参数无效",
     "MERMAID_PNG_RENDER_FAILED": "图表转 PNG 失败",
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "当前环境不支持画布导出",
-    "UNKNOWN": "未知错误"
+    "UNKNOWN": "未知错误",
+    "RUN_DECISION_REQUIRED": "挂起的运行须先做出审批决议（通过/拒绝）才能恢复",
+    "RUN_NOT_INTERRUPTED": "仅挂起（等待审批）的运行可携带审批决议"
   },
   "settings": {
     "skills": "打开技能目录",
@@ -745,7 +747,8 @@
       "statusRunning": "运行中",
       "attempt": "第 {{n}} 次",
       "tokens": "{{in}} 入 / {{out}} 出",
-      "openSession": "查看会话"
+      "openSession": "查看会话",
+      "statusInterrupted": "已挂起"
     },
     "history": {
       "title": "运行历史 ({{count}})",
@@ -919,7 +922,11 @@
       "errorDetail": "错误详情",
       "notifySkipped": "通知未送达",
       "notifySkippedNoChannel": "无桌面通知通道（无头端运行，通知缺省不发送）",
-      "notifySkippedSendFailed": "桌面通知发送失败（详见运行日志）"
+      "notifySkippedSendFailed": "桌面通知发送失败（详见运行日志）",
+      "awaitApproval": "等待审批",
+      "approve": "通过",
+      "reject": "拒绝",
+      "decisionSent": "已提交审批决议，运行将继续（见运行历史）"
     },
     "validation": {
       "duplicateNodeId": "节点 id 重复",
@@ -1467,7 +1474,10 @@
         "quickExplainPrompt": "请解释当前工作流的结构与执行流程。",
         "quickSuggest": "优化建议",
         "quickSuggestPrompt": "请检查当前工作流并给出改进建议（不要修改图）。"
-      }
+      },
+      "kindApprove": "审批",
+      "approveSummary": "挂起说明",
+      "approveSummaryHint": "挂起时展示给审批人的说明（支持 {{input.x}}/{{nodes.*.output}} 占位符）；通过/拒绝分别走 true/false 出边"
     },
     "templates": {
       "dailyBriefTitle": "分支日报",

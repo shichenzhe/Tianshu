@@ -188,7 +188,7 @@ export interface GraphNodeStatusPayload {
 export interface GraphRunFinishedPayload {
   runId: number;
   graphId: number;
-  status: "success" | "failed";
+  status: "success" | "failed" | "interrupted";
   /** 成功路径最后成功节点完整输出（失败路径缺席） */
   finalOutput?: string;
   /** 失败聚合：code 供 aborted 展示精化判定，formatted 为 run 表 error
@@ -213,10 +213,11 @@ export interface GraphRunCreateData {
 }
 
 /** run 收尾载荷（desktop prisma.automationRun.update data 同形；
- * graphTrace 为序列化 trace，error 为聚合格式化文案或 null） */
+ * graphTrace 为序列化 trace，error 为聚合格式化文案或 null；interrupted
+ * （A1 批 Task 4）= approve 挂起等待决议（error null，trace 含挂起条目） */
 export interface GraphRunFinishData {
   runId: number;
-  status: "success" | "failed";
+  status: "success" | "failed" | "interrupted";
   graphTrace: string;
   error: string | null;
   durationMs: number;

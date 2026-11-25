@@ -160,7 +160,8 @@ export interface ToolRequestPayload {
  * 桥工具执行结果（TB-T3 上提单份，spec §2.2）：控制端桌面执行完经
  * POST tool/respond 回传的 result 载荷（请求侧对应 ToolRequestPayload——
  * tool.request 事件出、tool/respond 端点入，同为桥 wire 契约）。
- * ok=true 携模型可见 output（错误文案也走 output 回喂的口径在控制端收敛）；
+ * ok=true 携模型可见 output（软失败走 ok:false.error 裸文案，由服务端
+ * fail→toolResultText 补「错误: 」前缀）；
  * ok=false 携 error（控制端拒绝/审批超时/执行失败文案由控制端定义——
  * server 侧转「错误:」前缀回喂模型）。
  */

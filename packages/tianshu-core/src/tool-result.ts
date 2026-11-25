@@ -39,3 +39,17 @@ export function isToolError(result: ToolResult): result is ToolErrorResult {
 export function toolResultText(result: ToolResult): string {
   return isToolError(result) ? `错误: ${result.message}` : result;
 }
+
+/**
+ * runToolCall 终态协议（A3 批 Task 6 自双端 tool-gate 提升单份；C1 批
+ * fix r1 统一不变量随迁）：text = 回喂模型的文案（错误臂由 toolResultText
+ * 统一补「错误:」前缀；中止/拒绝等常量保持原文）；error = 本次调用是否以
+ * 非成功终态收场——错误/拒绝/审批中止/执行中止/unattended 拦截一律
+ * error:true，成功（含文案恰以「错误:」开头的成功直返串）一律 error:false。
+ * denied 与 error 的具体终态由调用方以 finalStates 记录区分（落库块
+ * state 判定单源）。
+ */
+export interface ToolRunOutcome {
+  text: string;
+  error: boolean;
+}

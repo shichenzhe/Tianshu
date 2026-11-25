@@ -12,6 +12,7 @@ import {
   toolError,
   toolResultText,
   type ToolResult,
+  type ToolRunOutcome,
 } from "@tianshu/core";
 import fs from "node:fs/promises";
 import Log from "../../../commons/Log";
@@ -39,20 +40,6 @@ const TOOL_ABORTED_OUTPUT = "已中断";
 
 /** 工具输出 chunk / 落库截断上限，防止超长输出撑爆渲染层与 DB */
 const TOOL_OUTPUT_SLICE = 2000;
-
-/**
- * runToolCall 返回（C1 批 Task 3，fix r1 统一不变量）：text = 回喂模型的
- * 文案（错误臂由 toolResultText 统一补「错误:」前缀；中止/拒绝等常量保持
- * 原文）；error = 本次调用是否以非成功终态收场——错误/拒绝/审批中止/
- * 执行中止/unattended 拦截一律 true，成功（含文案恰以「错误:」开头的
- * 成功直返串）一律 false。denied 与 error 的具体终态以 finalStates
- * 记录区分（落库块 state 判定单源）。server mirror 在 C1 Task 5 按此
- * 不变量同构签名。
- */
-export interface ToolRunOutcome {
-  text: string;
-  error: boolean;
-}
 
 /**
  * agent 上下文（P1）：工具执行与审批所需的最小注入集，

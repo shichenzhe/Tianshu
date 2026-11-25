@@ -7,7 +7,7 @@
 // node-ABI 副本——双 ABI 根治体系）。
 import { describe, expect, it, vi } from "vitest";
 import { existsSync } from "node:fs";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 vi.mock("electron", () => ({
@@ -222,5 +222,14 @@ describe("checkpoint-store 单元", () => {
     // 现库表已建：直接断言目标无行时删除为 no-op
     await expect(deleteThreadByRun(999, 999)).resolves.toBeUndefined();
     expect(threadRowCount("graph-999-run-999")).toBe(0);
+  });
+
+  it("清理面惰性：库文件缺席时 deleteThreadByRun 零落盘（不物化空库，review F-4）", async () => {
+    closeCheckpointStore();
+    rmSync(checkpointsDbPath(), { force: true });
+
+    await deleteThreadByRun(5, 9);
+
+    expect(existsSync(checkpointsDbPath())).toBe(false);
   });
 });

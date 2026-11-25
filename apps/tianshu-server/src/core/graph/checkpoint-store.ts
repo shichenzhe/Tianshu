@@ -7,11 +7,13 @@
  *
  * server 独有 ABI 面（desktop 无此分叉）：本进程为系统 Node，而 monorepo
  * 主树 node_modules 的 better-sqlite3 常驻 Electron ABI（双 ABI 根治
- * 2026-11-04）——静态 import 即进程崩溃。故 native/SqliteSaver 均函数内
- * 懒 require：载入失败（ABI 不配/独立部署未随行）warn 一次并降级停用
- * saver（getCheckpointSaver 返回 undefined，装配面注空 compile 参数，
- * 未接路径行为零变化）；jest 经 moduleNameMapper 指桌面 .native-node
- * node-ABI 副本（与 desktop vitest alias 同一策略）。
+ * 2026-11-04）——native/SqliteSaver 均函数内懒 require。ABI 不配的失败
+ * 点在**构造器**而非 require（bindings 包把 dlopen 延迟到 new Database，
+ * monorepo 运行时 require 成功、构造抛 ERR_DLOPEN_FAILED）；Docker
+ * bundle 白名单未随行时 require 层即 MODULE_NOT_FOUND——两段失败均被
+ * 接住：warn 一次并降级停用 saver（getCheckpointSaver 返回 undefined，
+ * 装配面注空 compile 参数，未接路径行为零变化）；jest 经 moduleNameMapper
+ * 指桌面 .native-node node-ABI 副本（与 desktop vitest alias 同一策略）。
  *
  * 生命周期：懒建单例 + 复用 + 进程退出关闭（GraphModule onModuleDestroy，
  * close 幂等）；saver 首次使用幂等建 checkpoints/writes 两表并开 WAL。
@@ -33,11 +35,16 @@
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/no-require-imports */
 import { mkdirSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { graphExecutorRuntime } from './executor-runtime';
 import type DatabaseType from 'better-sqlite3';
+// F-5 备案：better-sqlite3 无自带 .d.ts，本行类型解析依赖根 node_modules
+// @types/better-sqlite3（desktop devDep 提升）+ tsconfig noImplicitAny:false
+// （缺席侧如 Docker builder 树静默 any 而非 TS7016）——未来收紧该开关时
+// Docker 构建需先补 @types 随行。
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 
 const logger = new Logger('checkpoint-store');
@@ -83,7 +90,9 @@ function loadSaverModules(): SaverModules | undefined {
   return saverModules;
 }
 
-/** saver 懒建单例；native 不可载降级 undefined（装配面注空 compile 参数） */
+/** saver 懒建单例；载入/构造任一段失败降级 undefined（装配面注空
+ * compile 参数；失败 sticky——每进程 warn 一次后不再重试）。路径解析
+ * 在 try 外：运行时未装配属配置错误，按现状上抛由调用面处置 */
 export function getCheckpointSaver(): SqliteSaver | undefined {
   if (store) {
     return store.saver;
@@ -93,10 +102,22 @@ export function getCheckpointSaver(): SqliteSaver | undefined {
     return undefined;
   }
   const dbPath = graphExecutorRuntime().checkpointsDbPath();
-  mkdirSync(dirname(dbPath), { recursive: true });
-  const db = new mods.Database(dbPath);
-  store = { db, saver: new mods.SqliteSaver(db) };
-  return store.saver;
+  try {
+    mkdirSync(dirname(dbPath), { recursive: true });
+    const db = new mods.Database(dbPath);
+    store = { db, saver: new mods.SqliteSaver(db) };
+    return store.saver;
+  } catch (e) {
+    // 构造期失败与载入期同款降级（review F-1）：monorepo 主树
+    // Electron ABI 副本于系统 Node 即此形态——require 成功而
+    // new Database 抛 ERR_DLOPEN_FAILED，不接住即穿透 compile 口
+    // 使每次图运行 failed
+    saverUnavailable = true;
+    logger.warn(
+      `SqliteSaver 不可用（checkpoints.db 打开/构造失败，checkpoints 停用降级）: ${e}`,
+    );
+    return undefined;
+  }
 }
 
 /** checkpoints 表是否已建（saver setup 首次使用前缺席——避免对空库
@@ -111,11 +132,15 @@ function checkpointsTableExists(db: DatabaseType.Database): boolean {
 }
 
 /** 删 run 级 checkpoint thread（连带 writes 行，包内 deleteThread 事务）；
- * saver 停用（降级）或表未建时静默无操作 */
+ * saver 停用（降级）或表未建时静默无操作。清理面惰性：库文件未物化
+ * （存量安装从未跑过带 saver 的图）不为此建空库（review F-4） */
 export async function deleteThreadByRun(
   graphId: number,
   runId: number,
 ): Promise<void> {
+  if (!store && !existsSync(graphExecutorRuntime().checkpointsDbPath())) {
+    return;
+  }
   const current = getCheckpointSaver();
   if (!current || !store || !checkpointsTableExists(store.db)) {
     return;

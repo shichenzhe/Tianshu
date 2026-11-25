@@ -284,4 +284,14 @@ describe('checkpoint-store server mirror（A1 批 Task 2）', () => {
       }
     }
   });
+
+  it('清理面惰性：库文件缺席时 deleteThreadByRun 零落盘（不物化空库，review F-4）', async () => {
+    closeCheckpointStore();
+    installGraphExecutorRuntime(runtimeStub());
+    fs.rmSync(checkpointsPath, { force: true });
+
+    await deleteThreadByRun(5, 9);
+
+    expect(fs.existsSync(checkpointsPath)).toBe(false);
+  });
 });

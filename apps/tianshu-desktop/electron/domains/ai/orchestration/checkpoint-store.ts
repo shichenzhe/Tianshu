@@ -20,7 +20,7 @@
  * 外置目录删（A3 T4 writeRunAsset 产物，此前无清理路径）；全程吞错记
  * warn，清理失败绝不炸删除主链。
  */
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import Database from "better-sqlite3";
@@ -68,11 +68,15 @@ function checkpointsTableExists(db: Database.Database): boolean {
 }
 
 /** 删 run 级 checkpoint thread（连带 writes 行，包内 deleteThread 事务）；
- * 表未建（从未跑过带 saver 的图）时静默无操作 */
+ * 表未建（从未跑过图）时静默无操作。清理面惰性：库文件未物化（存量
+ * 安装从未跑过带 saver 的图）不为此建空库（review F-4） */
 export async function deleteThreadByRun(
   graphId: number,
   runId: number,
 ): Promise<void> {
+  if (!store && !existsSync(checkpointsDbPath())) {
+    return;
+  }
   const current = ensureStore();
   if (!checkpointsTableExists(current.db)) {
     return;

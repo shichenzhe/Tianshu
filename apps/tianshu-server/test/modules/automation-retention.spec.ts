@@ -21,10 +21,16 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 
 // A1 批 Task 2 清理联动：retention 不触真 checkpoints.db——mock 收口并
-// 断言 purge 载荷（{id, graphId} 对，prompt run graphId=null 不含 thread）
-jest.mock('src/core/graph/checkpoint-store', () => ({
-  purgeRunExternals: jest.fn(),
-}));
+// 断言 purge 载荷（{id, graphId} 对，prompt run graphId=null 不含 thread）。
+// requireActual 展开保真其余导出（review F-2：test-db.ts cleanup 消费
+// closeCheckpointStore，部分 mock 会使 afterAll TypeError）
+jest.mock('src/core/graph/checkpoint-store', () => {
+  // requireActual 无类型面（any）——断言收口后再展开（review F-2 修复）
+  const actual = jest.requireActual<Record<string, unknown>>(
+    'src/core/graph/checkpoint-store',
+  );
+  return { ...actual, purgeRunExternals: jest.fn() };
+});
 
 import { purgeRunExternals } from 'src/core/graph/checkpoint-store';
 

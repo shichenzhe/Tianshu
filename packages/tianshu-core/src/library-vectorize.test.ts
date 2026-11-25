@@ -9,6 +9,7 @@ import { chunkText } from "./retrieval";
 import {
   isTextualContent,
   vectorizeLibraryContent,
+  resolveEmbeddingModel,
   LIBRARY_VECTOR_COLLECTION,
   type LibraryVectorizeDeps,
   type LibraryVectorizePrisma,
@@ -198,5 +199,74 @@ describe("vectorizeLibraryContent 编排", () => {
     );
     // 分块本体即 core chunkText（递归切分升级后同源）
     expect(params.chunks.map((c) => c.text)).toEqual(chunkText(content));
+  });
+});
+
+describe("resolveEmbeddingModel 显式绑定（B3 批 Task 4）", () => {
+  it("配置位为正整数直接生效（不触 fallback 查询）", async () => {
+    let queried = false;
+    const db: LibraryVectorizePrisma = {
+      model: {
+        findFirst: async () => {
+          queried = true;
+          return { id: 3 };
+        },
+      },
+    };
+    await expect(
+      resolveEmbeddingModel(db, { configured: 9 }),
+    ).resolves.toEqual({ id: 9, source: "configured" });
+    expect(queried).toBe(false);
+  });
+
+  it("未配置/非法配置回退现状缺省（enabled 首个，确定性）", async () => {
+    for (const configured of [null, undefined, 0, -1, Number.NaN, 2.5]) {
+      await expect(
+        resolveEmbeddingModel(makeDb({ id: 3 }), { configured }),
+      ).resolves.toEqual({ id: 3, source: "fallback" });
+    }
+  });
+
+  it("未配置且无启用模型 → null", async () => {
+    await expect(resolveEmbeddingModel(makeDb(null), {})).resolves.toBeNull();
+  });
+
+  it("vectorizeLibraryContent 接 embeddingModelId：embed/upsert 用配置模型", async () => {
+    const upsert = makeUpsertSpy();
+    let embeddedWith: number | null = null;
+    const out = await vectorizeLibraryContent(
+      {
+        db: upsert.deps.db,
+        embed: async (modelId, texts) => {
+          embeddedWith = modelId;
+          return texts.map(() => [1, 0.5]);
+        },
+        upsert: upsert.deps.upsert,
+      },
+      {
+        userId: 1,
+        sourceName: "笔记.md",
+        content: "有内容",
+        mimeType: "text/markdown",
+        fileType: "md",
+        embeddingModelId: 42,
+      },
+    );
+    expect(out).toBe("indexed");
+    expect(embeddedWith).toBe(42);
+    expect(upsert.calls[0].model).toBe("42");
+  });
+
+  it("缺省（不传 embeddingModelId）行为与现状逐字节一致", async () => {
+    const upsert = makeUpsertSpy(); // db 里第一个启用模型 id=9
+    const out = await vectorizeLibraryContent(upsert.deps, {
+      userId: 1,
+      sourceName: "笔记.md",
+      content: "有内容",
+      mimeType: "text/markdown",
+      fileType: "md",
+    });
+    expect(out).toBe("indexed");
+    expect(upsert.calls[0].model).toBe("9");
   });
 });

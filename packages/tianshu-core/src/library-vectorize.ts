@@ -85,13 +85,45 @@ export interface VectorizeLibraryContentParams {
   content: string;
   mimeType: string | null;
   fileType: string | null;
+  /** 显式绑定的 embedding 模型 id（B3 批 Task 4；配置位注入——core 不读
+   *  平台存储。null/缺省 = 未配置，走缺省推断；正整数直接生效） */
+  embeddingModelId?: number | null;
 }
 
 export type VectorizeOutcome = "indexed" | "skipped";
 
+/** 显式绑定解析结果 */
+export interface ResolvedEmbeddingModel {
+  id: number;
+  /** configured = 配置位显式生效；fallback = 缺省推断（首个启用） */
+  source: "configured" | "fallback";
+}
+
 /**
- * 单条目向量化编排：文本判定 → chunkText 分块 → 缺省 embedding 模型
- * （enabled type='embedding' 首个，确定性）→ embedTexts → upsertChunks
+ * embedding 模型显式绑定（B3 批 Task 4）：配置位（消费方从 option 表等
+ * 平台存储读出注入）为正整数时直接生效——配置即意图，不校验启用态
+ * （模型已删/停用的失败由 embed 调用面按既有 skip 语义暴露）；否则回退
+ * 现状缺省（enabled type='embedding' 首个）。未配置且无启用模型 → null。
+ */
+export async function resolveEmbeddingModel(
+  db: LibraryVectorizePrisma,
+  params: { configured?: number | null } = {},
+): Promise<ResolvedEmbeddingModel | null> {
+  const configured = params.configured ?? null;
+  if (Number.isInteger(configured) && (configured as number) > 0) {
+    return { id: configured as number, source: "configured" };
+  }
+  const model = await db.model.findFirst({
+    where: { enabled: true, type: "embedding" },
+    orderBy: { id: "asc" },
+    select: { id: true },
+  });
+  return model === null ? null : { id: model.id, source: "fallback" };
+}
+
+/**
+ * 单条目向量化编排：文本判定 → chunkText 分块 → embedding 模型解析
+ * （显式绑定优先，缺省 enabled 首个）→ embedTexts → upsertChunks
  * （同 sourceName 先删后插幂等）。任何 skip 态返回 'skipped'（调用方
  * fire-and-forget 场景仅日志观测）
  */
@@ -114,10 +146,8 @@ export async function vectorizeLibraryContent(
   if (chunks.length === 0) {
     return skip("library_vectorize_skip_empty", { name: params.sourceName });
   }
-  const model = await deps.db.model.findFirst({
-    where: { enabled: true, type: "embedding" },
-    orderBy: { id: "asc" },
-    select: { id: true },
+  const model = await resolveEmbeddingModel(deps.db, {
+    configured: params.embeddingModelId,
   });
   if (!model) {
     return skip("library_vectorize_no_model", { name: params.sourceName });

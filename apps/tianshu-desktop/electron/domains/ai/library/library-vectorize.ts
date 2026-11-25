@@ -20,6 +20,10 @@ import {
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import {
+  readConfiguredLibraryEmbeddingModel,
+  type LibraryOptionPrisma,
+} from "./library-embedding-binding";
+import {
   deleteSourceChunks,
   upsertChunks,
 } from "../orchestration/vector-store";
@@ -37,7 +41,9 @@ export type {
 const EMBED_TIMEOUT_MS = 60_000;
 
 export interface LibraryVectorizeDeps {
-  db?: LibraryVectorizePrisma;
+  /** 注入 db（测试替身）：embedding 模型查询面必填，option 绑定面可选
+   *  （缺面 = 未配置，走缺省推断） */
+  db?: LibraryVectorizePrisma & LibraryOptionPrisma;
   embed?: EmbedTexts;
   /** 入库注入面（测试替身；缺省 vector-store upsertChunks 真身） */
   upsert?: (params: UpsertVectorChunksParams) => Promise<void>;
@@ -69,20 +75,26 @@ const defaultOnSkip: (reason: string, detail: unknown) => void = (
 
 /**
  * 单条目向量化编排（桌面面）：deps 可选形态（缺省接进程真身），内填
- * 缺省后转 core 必填注入面。skip 态返回 'skipped'。
+ * 缺省后转 core 必填注入面。skip 态返回 'skipped'。embedding 模型解析
+ * 先读显式绑定 option（B3 批 Task 4——配置位优先，未配置回退缺省推断）。
  */
 export async function vectorizeLibraryContentDesktop(
   deps: LibraryVectorizeDeps,
   params: VectorizeLibraryContentParams,
 ): Promise<VectorizeOutcome> {
+  const db = deps.db ?? prisma;
+  const embeddingModelId = await readConfiguredLibraryEmbeddingModel(
+    db,
+    params.userId,
+  );
   return vectorizeLibraryContent(
     {
-      db: deps.db ?? prisma,
+      db,
       embed: deps.embed ?? defaultEmbed,
       upsert: deps.upsert ?? upsertChunks,
       onSkip: deps.onSkip ?? defaultOnSkip,
     },
-    params,
+    { ...params, embeddingModelId },
   );
 }
 

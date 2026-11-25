@@ -13,6 +13,10 @@ import { z } from "zod";
 import { LIBRARY_VECTOR_COLLECTION, type EmbedTexts } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import { searchChunks, type VectorHit } from "../orchestration/vector-store";
+import {
+  readConfiguredLibraryEmbeddingModel,
+  type LibraryOptionPrisma,
+} from "../library/library-embedding-binding";
 import { fail, type ToolDefinition } from "./file-tools";
 
 export const LIBRARY_SEARCH_TOOL_NAME = "library_search";
@@ -37,15 +41,24 @@ const argsSchema = z.object({
 export type LibrarySearchArgs = z.infer<typeof argsSchema>;
 
 /** 检索面最小 prisma 结构（真实客户端/测试 stub 均可注入；server
- *  LibraryToolPrismaLike 先例）——vectorChunk 取最新块定模型，
- *  libraryItem 文件名降级与命中回联 */
-interface LibraryToolDb {
+ *  LibraryToolPrismaLike 先例）——vectorChunk 取最新块定模型，option 为
+ *  embedding 显式绑定读取面（可选，B3 批 Task 4），libraryItem 文件名
+ *  降级与命中回联 */
+interface LibraryToolDb extends LibraryOptionPrisma {
   vectorChunk: {
     findFirst(args: {
       where: { userId: number; collection: string };
       orderBy: { id: "desc" };
       select: { model: true };
     }): Promise<{ model: string } | null>;
+    /** 旧模型块计数（换模型提示行；注入 stub 缺面时静默跳过提示） */
+    count?(args: {
+      where: {
+        userId: number;
+        collection: string;
+        model: { not: string };
+      };
+    }): Promise<number>;
   };
   libraryItem: {
     findMany(args: {
@@ -133,6 +146,30 @@ function formatHits(
     .join("\n\n");
 }
 
+/** 旧模型块计数（换模型提示行口径）：同用户 library 集合内 model ≠
+ *  本次检索模型的块——换模型不静默作废旧块的可见性保障；count 面缺
+ *  失（注入 stub）返回 0 静默跳过提示 */
+async function countStaleModelChunks(
+  db: LibraryToolDb,
+  userId: number,
+  searchModel: string,
+): Promise<number> {
+  if (typeof db.vectorChunk.count !== "function") {
+    return 0;
+  }
+  try {
+    return await db.vectorChunk.count({
+      where: {
+        userId,
+        collection: LIBRARY_VECTOR_COLLECTION,
+        model: { not: searchModel },
+      },
+    });
+  } catch {
+    return 0;
+  }
+}
+
 export function makeLibrarySearchTool(
   deps: LibrarySearchToolDeps = {},
 ): ToolDefinition<LibrarySearchArgs> {
@@ -161,10 +198,14 @@ export function makeLibrarySearchTool(
       if (!latest) {
         return searchByFilename(db, userId, trimmed, limit);
       }
-      const modelId = Number(latest.model);
+      // embedding 模型解析（B3 批 Task 4）：显式绑定配置位优先，未配置
+      // 回退最新块模型推断（现状）
+      const configured = await readConfiguredLibraryEmbeddingModel(db, userId);
+      const modelId = configured ?? Number(latest.model);
       if (!Number.isInteger(modelId) || modelId <= 0) {
         return fail(`资料库向量块模型标识异常: ${latest.model}`);
       }
+      const searchModel = String(modelId);
       let vectors: number[][];
       try {
         vectors = await (deps.embed ?? defaultEmbed)(modelId, [trimmed]);
@@ -180,7 +221,7 @@ export function makeLibrarySearchTool(
       const hits = await (deps.search ?? searchChunks)({
         userId,
         collection: LIBRARY_VECTOR_COLLECTION,
-        model: latest.model,
+        model: searchModel,
         queryVector,
         topK: limit,
       });
@@ -196,10 +237,16 @@ export function makeLibrarySearchTool(
           userId,
         },
       });
-      return formatHits(
+      let output = formatHits(
         hits,
         new Map(entries.map((row) => [row.name, row.id])),
       );
+      // 换模型不静默作废旧块：检索模型外的旧模型块计数提示（B3 Task 4）
+      const staleCount = await countStaleModelChunks(db, userId, searchModel);
+      if (staleCount > 0) {
+        output += `\n\n（另有 ${staleCount} 条旧模型块未纳入）`;
+      }
+      return output;
     },
   };
 }

@@ -34,16 +34,26 @@ import type { VectorHit } from "../../electron/domains/ai/orchestration/vector-s
 
 const ctx = () => ({ workspacePath: "/tmp/ws", sessionId: 1, userId: 7 });
 
-/** db 替身：最新块模型（null=空库）+ 文件名行/回联行共用 findMany（按
+/** db 替身：最新块模型（null=空库）+ embedding 绑定 option 行
+ *  （configuredModel：null=无行；字符串非法值也走这里）+ 旧模型块计数
+ *  （staleCount 缺省 0）+ 文件名行/回联行共用 findMany（按
  *  where.name 形态分派：contains=降级检索、in=命中回联） */
 function makeDb(opts: {
   latestModel?: string | null;
+  configuredModel?: string | null;
+  staleCount?: number;
   byWhere: (where: Record<string, unknown>) => Record<string, unknown>[];
 }) {
   return {
     vectorChunk: {
       findFirst: vi.fn(async () =>
         opts.latestModel == null ? null : { model: opts.latestModel },
+      ),
+      count: vi.fn(async () => opts.staleCount ?? 0),
+    },
+    option: {
+      findFirst: vi.fn(async () =>
+        opts.configuredModel == null ? null : { value: opts.configuredModel },
       ),
     },
     libraryItem: {
@@ -192,5 +202,95 @@ describe("makeLibrarySearchTool 语义向量版", () => {
   it("deps 缺省形态可构造（生产接线：db=prisma、embed/search=真身）", () => {
     const tool = makeLibrarySearchTool();
     expect(tool.name).toBe(LIBRARY_SEARCH_TOOL_NAME);
+  });
+});
+
+describe("embedding 显式绑定（B3 批 Task 4）", () => {
+  const hitRows = (where: Record<string, unknown>) =>
+    (where.name as { in: string[] }).in
+      .map((name) => ({ id: 3, name, updatedAt: new Date() }))
+      .filter((row) => row.name === "笔记.md");
+
+  it("配置位优先：embed/search 用配置模型，不取最新块推断", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      configuredModel: "12",
+      byWhere: hitRows,
+    });
+    const embed = vi.fn(async (modelId: number, texts: string[]) => {
+      expect(modelId).toBe(12);
+      return texts.map(() => [0.1, 0.9]);
+    });
+    const search = vi.fn(async (params: { model: string }) => {
+      expect(params.model).toBe("12");
+      return [hit("笔记.md", "片段", 0.9)];
+    });
+    const out = await makeLibrarySearchTool({ db, embed, search }).execute(
+      ctx(),
+      { query: "q" },
+    );
+    expect(out).toContain("【笔记.md（条目 #3）｜相似度 0.90】片段");
+  });
+
+  it("未配置/非法配置值：回退最新块模型推断（现状不变）", async () => {
+    for (const configuredModel of [null, "abc", "0"]) {
+      const db = makeDb({
+        latestModel: "9",
+        configuredModel,
+        byWhere: hitRows,
+      });
+      const embed = vi.fn(async (modelId: number, texts: string[]) => {
+        expect(modelId).toBe(9);
+        return texts.map(() => [0.1]);
+      });
+      const search = vi.fn(async (params: { model: string }) => {
+        expect(params.model).toBe("9");
+        return [hit("笔记.md", "片段", 0.9)];
+      });
+      await makeLibrarySearchTool({ db, embed, search }).execute(ctx(), {
+        query: "q",
+      });
+      expect(embed).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it("换模型提示行：旧模型块计数 > 0 时附「另有 N 条旧模型块未纳入」", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      configuredModel: "12",
+      staleCount: 7,
+      byWhere: hitRows,
+    });
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search: async () => [hit("笔记.md", "片段", 0.9)],
+    }).execute(ctx(), { query: "q" });
+    expect(out).toContain("另有 7 条旧模型块未纳入");
+    // 计数口径：同用户 library 集合内 model ≠ 检索模型的块
+    expect(db.vectorChunk.count).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          userId: 7,
+          collection: "library",
+          model: { not: "12" },
+        }),
+      }),
+    );
+  });
+
+  it("旧模型块计数为 0：无提示行", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      configuredModel: "12",
+      staleCount: 0,
+      byWhere: hitRows,
+    });
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search: async () => [hit("笔记.md", "片段", 0.9)],
+    }).execute(ctx(), { query: "q" });
+    expect(out).not.toContain("旧模型块");
   });
 });

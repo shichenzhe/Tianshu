@@ -15,7 +15,7 @@
 - 模型可见错误文案保持 `错误: {message}` 中文形态（生成单点收口，模型侧行为零变化）；仅判定协议变化
 - desktop 与 server 工具域是 mirror 双份，两侧签名/行为必须一致；`check:drift` 基线不动（本批不改 drift 面文件清单）
 - `packages/tianshu-core` 改动后必须 `npm --prefix packages/tianshu-core run build` 重建 dist，否则 server jest 解析失败
-- 验收：全仓（electron + src-react + server src，不含测试）grep `startsWith("错误` 为零；工具域源码 grep `错误:` 仅剩 toolResultText 单点
+- 验收：全仓（electron + src-react + server src，不含测试）grep `startsWith("错误` 为零；工具域源码 grep `错误:` 仅剩 toolResultText 单点——两处已裁定保留除外：plan-tools 批结果首行判定（desktop :392 / server :407，T2 扩展②按字节等价旧语义保留的 `startsWith("错误:")` 谓词）
 - 测试：desktop vitest 改动相关文件单跑（Windows 基线失败集外全绿）；server jest 隔离跑改动 spec
 - Prettier：双引号、分号、tabWidth 2、printWidth 80；文件名 kebab-case
 - commit 中文前缀（feat/fix/refactor/test），结尾 `Co-Authored-By: Claude Code <noreply@anthropic.com>`

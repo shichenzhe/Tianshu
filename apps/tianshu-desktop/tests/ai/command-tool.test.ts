@@ -191,6 +191,7 @@ describe("bash execute", () => {
   it("非零退出码 → 错误臂含退出码与 stdout/stderr 合并输出", async () => {
     fakeSpawn({ exitCode: 2, stdout: "partial out", stderr: "err line" });
     const out = await tool.execute(defaultCtx(), { command: "failing-cmd" });
+    expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toBe(
       "错误: 命令失败（退出码 2）\npartial out\nerr line",
     );
@@ -199,6 +200,7 @@ describe("bash execute", () => {
   it("SIGTERM 结算 → 错误臂带/超时标记", async () => {
     fakeSpawn({ exitCode: null, signal: "SIGTERM", stderr: "terminated" });
     const out = await tool.execute(defaultCtx(), { command: "sleep 999" });
+    expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toBe(
       "错误: 命令失败（退出码 -/超时）\nterminated",
     );
@@ -221,6 +223,7 @@ describe("bash execute", () => {
     });
     fakeSpawn({ error });
     const out = await tool.execute(defaultCtx(), { command: "npm install" });
+    expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toBe("错误: 命令启动失败（spawn npm ENOMEM）");
   });
 

@@ -126,6 +126,21 @@ describe("BridgeExecutor", () => {
     expect(pushApproval).not.toHaveBeenCalled();
   });
 
+  it("成功臂字符串原样 ok:true：navigate 成功文案不经错误臂映射（终审修复锚定）", async () => {
+    const executor = new BridgeExecutor({ pushApproval: vi.fn() });
+    const result = await executor.execute({
+      requestId: "ok-str",
+      sessionId: 5,
+      tool: "browser_navigate",
+      args: { url: "https://example.com/ok" },
+    });
+    expect(result).toEqual({
+      ok: true,
+      output:
+        "已导航到 https://example.com/ok，可再调用 browser_snapshot 读取新页面",
+    });
+  });
+
   it("桥窗单例懒建：两次执行仅构造一次 BrowserWindow（show:false）", async () => {
     const executor = new BridgeExecutor({ pushApproval: vi.fn() });
     await executor.execute(snapshotRequest("a"));
@@ -263,8 +278,9 @@ describe("桥窗加固（终审 F1：弹窗 deny + 导航/重定向复查）", (
     handler({ preventDefault: benign }, "https://example.com/next");
     expect(benign).not.toHaveBeenCalled();
     // 在途 302 被阻断 → loadURL Promise 以裸 ERR_ABORTED 拒绝（Electron
-    // preventDefault 语义）→ 包装层转带原因可读错误，navigate 工具收
-    // 「导航失败: …」文案（工具层错误结果，回传 server 回喂模型）
+    // preventDefault 语义）→ 包装层转带原因可读错误，navigate 工具回
+    // 「导航失败: …」结构化错误臂——桥执行面映射 ok:false 上 wire（终审
+    // 修复：server 侧 bridgeOutput→fail 转错误终态回喂模型）
     loadURL.mockImplementation(async () => {
       handler({ preventDefault: blocked }, "http://169.254.169.254/latest/");
       throw new Error("ERR_ABORTED");
@@ -276,10 +292,10 @@ describe("桥窗加固（终审 F1：弹窗 deny + 导航/重定向复查）", (
       tool: "browser_navigate",
       args: { url: "https://example.com/redir" },
     });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.output).toContain("导航被桥窗安全门阻断");
-      expect(result.output).toContain("169.254.169.254");
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error).toContain("导航被桥窗安全门阻断");
+      expect(result.error).toContain("169.254.169.254");
     }
   });
 

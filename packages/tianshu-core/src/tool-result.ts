@@ -21,7 +21,8 @@ export interface ToolErrorResult {
 /** 工具执行结果：成功直返 string（存量兼容），失败返回结构化错误对象 */
 export type ToolResult = string | ToolErrorResult;
 
-/** 构造错误结果；code 仅在显式传入时落键（wire 上不出现 null/空串） */
+/** 构造错误结果；code 仅在显式传入时落键（undefined 不落键，亦不归一化
+ *  ——显式空串会原样产出 code:""） */
 export function toolError(message: string, code?: string): ToolErrorResult {
   return code === undefined
     ? { error: true, message }

@@ -9,6 +9,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PrismaService } from 'src/commons/database/prisma.service';
+import { closeCheckpointStore } from 'src/core/graph/checkpoint-store';
 
 /** 测试库会话产物 */
 export interface TestDb {
@@ -72,6 +73,10 @@ export async function createTestDb(): Promise<TestDb> {
     dataRoot,
     cleanup: async () => {
       await prisma.$disconnect();
+      // A1 批 Task 2：跑过图的 spec 经装配面 checkpoint 口持有
+      // <dataRoot>/checkpoints.db 连接——清场前统一收口（幂等），防
+      // Windows 打开句柄阻 rmSync
+      closeCheckpointStore();
       rmSync(dataRoot, { recursive: true, force: true });
       if (originalDataRoot === undefined) {
         delete process.env.TIANSHU_DATA_ROOT;

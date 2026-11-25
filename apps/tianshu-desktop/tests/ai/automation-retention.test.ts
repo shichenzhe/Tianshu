@@ -21,6 +21,13 @@ vi.mock("../../electron/commons/Log", () => ({
   default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
 
+// A1 批 Task 2 清理联动：retention 不触真 checkpoints.db——mock 收口并
+// 断言 purge 载荷（{id, graphId} 对，prompt run graphId=null 不含 thread）
+const purgeRunExternals = vi.hoisted(() => vi.fn());
+vi.mock("../../electron/domains/ai/orchestration/checkpoint-store", () => ({
+  purgeRunExternals,
+}));
+
 import {
   DEFAULT_RUN_RETENTION,
   parseRunRetention,
@@ -136,11 +143,12 @@ function makeRetentionDb() {
   db.exec(GRAPH_RUN_NODE_DDL);
   db.exec(RUN_SESSION_DDL);
   const insert = db.prepare(
-    "INSERT INTO automationRun (taskId, sessionId, triggerType, status, startedAt, graphTrace) VALUES (?, ?, 'test', ?, ?, ?)",
+    "INSERT INTO automationRun (taskId, sessionId, graphId, triggerType, status, startedAt, graphTrace) VALUES (?, ?, ?, 'test', ?, ?, ?)",
   );
   const seedRun = (over: {
     taskId?: number | null;
     sessionId?: number | null;
+    graphId?: number | null;
     status: string;
     startedAt: Date;
     graphTrace?: string | null;
@@ -148,6 +156,7 @@ function makeRetentionDb() {
     const r = insert.run(
       over.taskId ?? null,
       over.sessionId ?? null,
+      over.graphId ?? null,
       over.status,
       over.startedAt.toISOString(),
       over.graphTrace ?? null,
@@ -575,6 +584,56 @@ describe("trimAutomationRuns（SQL 行为）", () => {
       failureKeepDeleted: 0,
     });
     expect(countRuns()).toBe(1);
+  });
+
+  // —— 外置清理联动（A1 批 Task 2：删 run 事务成功后 purge checkpoint
+  // thread + run-assets 目录；载荷 {id, graphId}，prompt run graphId=null）——
+
+  it("按天档删 run 后 purgeRunExternals 收到 {id, graphId} 载荷（prompt run graphId=null 保留）", async () => {
+    purgeRunExternals.mockClear();
+    const { prisma, seedRun } = makeRetentionDb();
+    await seedRun({ status: "success", startedAt: daysAgo(10), graphId: 5 });
+    await seedRun({ status: "success", startedAt: daysAgo(10), graphId: null });
+    await seedRun({ status: "success", startedAt: daysAgo(1), graphId: 5 });
+
+    await trimAutomationRuns(prisma, DEFAULT_RUN_RETENTION, NOW);
+
+    // 两行被删（10 天前），保留 run（1 天前）不入载荷；单次 deleteRunsWhere 单次 purge
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    expect(purgeRunExternals.mock.calls[0][0]).toEqual([
+      { id: 1, graphId: 5 },
+      { id: 2, graphId: null },
+    ]);
+  });
+
+  it("条数窗删 run 同样联动 purge（窗口 SQL 带 graphId 列）", async () => {
+    purgeRunExternals.mockClear();
+    const { prisma, seedRun } = makeRetentionDb();
+    for (let i = 0; i < 3; i++) {
+      await seedRun({
+        taskId: 6601,
+        status: "success",
+        startedAt: daysAgo(0.01),
+        graphId: 7,
+      });
+    }
+
+    await trimAutomationRuns(
+      prisma,
+      { ...DEFAULT_RUN_RETENTION, successKeep: 1 },
+      NOW,
+    );
+
+    // 窗口删 2（最旧两行），最新一行保留（窗口行序无契约——按 id 排序断言）
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    expect(
+      purgeRunExternals.mock.calls[0][0].sort(
+        (a: { id: number }, b: { id: number }) => a.id - b.id,
+      ),
+    ).toEqual([
+      { id: 1, graphId: 7 },
+      { id: 2, graphId: 7 },
+    ]);
   });
 });
 

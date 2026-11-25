@@ -45,6 +45,12 @@ export function databaseDir(): string {
   return appDataDir("database");
 }
 
+/** checkpoints.db 独立库落点（A1 批 Task 2）：与主库同目录（database/
+ * 分组下），LangGraph checkpointer 专用——两文件各自 WAL 互不干扰 */
+export function checkpointsDbPath(): string {
+  return path.join(databaseDir(), "checkpoints.db");
+}
+
 export function skillsDir(): string {
   return appDataDir("skills");
 }

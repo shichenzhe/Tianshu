@@ -29,6 +29,7 @@ import {
   dedupeName,
   parseWorkflowBundle,
 } from "./workflow-bundle";
+import { purgeRunExternals } from "./checkpoint-store";
 import { registerTools } from "../agent/tool-registry";
 import {
   makeGetWorkflowRunTool,
@@ -807,6 +808,11 @@ export default class GraphRepository {
       await tx.automationRun.deleteMany({ where: { graphId: id } });
       await tx.graphDefinition.deleteMany({ where: { id, userId } });
     });
+    // run 级外置清理（A1 批 Task 2）：本图全部 run 的 checkpoint thread
+    // （thread 前缀 graph-{id}-run-*）+ run-assets 目录，事务成功后吞错清
+    await purgeRunExternals(
+      runIds.map((runId) => ({ id: runId, graphId: id })),
+    );
   }
 
   private async toggleGraph(

@@ -49,6 +49,11 @@ vi.mock("../../electron/domains/ai/orchestration/graph-executor", () => ({
   runGraphToResult: vi.fn(),
   polishNodePrompt: vi.fn(),
 }));
+// A1 批 Task 2 清理联动：deleteGraph 事务后 purge 外置产物——mock 收口
+const purgeRunExternals = vi.hoisted(() => vi.fn());
+vi.mock("../../electron/domains/ai/orchestration/checkpoint-store", () => ({
+  purgeRunExternals,
+}));
 vi.mock("../../electron/domains/ai/automation/automation-event-bus", () => ({
   publishAutomationEvent: vi.fn(),
 }));
@@ -278,6 +283,13 @@ describe("deleteGraph 删除引用检查", () => {
     ).toBeLessThan(
       vi.mocked(prisma.automationRun.deleteMany).mock.invocationCallOrder[0],
     );
+    // A1 批 Task 2：事务成功后清本图全部 run 的外置产物（thread 前缀
+    // graph-5-run-* + run-assets 目录；graphId 恒为本图 id）
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    expect(purgeRunExternals).toHaveBeenCalledWith([
+      { id: 11, graphId: 5 },
+      { id: 12, graphId: 5 },
+    ]);
   });
 
   it("被其他图 subflow/iterate 节点引用 → GRAPH_IN_USE 带图名清单", async () => {

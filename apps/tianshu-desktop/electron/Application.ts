@@ -37,6 +37,7 @@ import AutomationScheduler from "./domains/ai/automation/automation-scheduler";
 import { setEventBusDisabledTools } from "./domains/ai/automation/automation-event-bus";
 import { setAutomationDataSafety } from "./domains/ai/automation/automation-runner";
 import { graphTestInflight } from "./domains/ai/orchestration/graph-inflight";
+import { closeCheckpointStore } from "./domains/ai/orchestration/checkpoint-store";
 import MemoryScheduler from "./domains/ai/personalization/memory-scheduler";
 import MemoryService from "./domains/ai/personalization/memory.service";
 import AuditLogService from "./domains/security/audit/audit-log.service";
@@ -185,6 +186,9 @@ export default class Application {
       void shutdownServerFace();
       // 控制端：拆连接注册表 transport + 停本地无头端子进程（T16）
       void shutdownServerConsole();
+      // checkpoints.db 连接关闭（A1 批 Task 2）：懒建单例随主库一并收口
+      //（幂等；WAL checkpoint 落盘在 close 内完成）
+      closeCheckpointStore();
       prisma.$disconnect();
       console.info("database closed");
     });

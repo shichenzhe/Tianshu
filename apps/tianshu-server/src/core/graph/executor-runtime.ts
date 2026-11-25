@@ -88,6 +88,9 @@ export interface GraphExecutorRuntime {
   libraryDir?: () => string;
   /** 工作流产物目录（缺省数据根 workflow-assets/） */
   workflowAssetsDir?: () => string;
+  /** checkpoints.db 落点（A1 批 Task 2；缺省数据根直下 checkpoints.db
+   * ——三目录同根派生，主库两文件各自 WAL 互不干扰） */
+  checkpointsDbPath?: () => string;
 }
 
 let installed: GraphExecutorRuntime | undefined;
@@ -127,5 +130,7 @@ export function graphExecutorRuntime(): Required<
     libraryDir: installed.libraryDir ?? (() => join(root, 'library')),
     workflowAssetsDir:
       installed.workflowAssetsDir ?? (() => join(root, 'workflow-assets')),
+    checkpointsDbPath:
+      installed.checkpointsDbPath ?? (() => join(root, 'checkpoints.db')),
   };
 }

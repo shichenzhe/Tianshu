@@ -43,6 +43,7 @@ import { openSecret } from "../../security/secret-field";
 import { signAcs3 } from "./acs3-sign";
 import { formatDbResult, runDatabaseQuery } from "./db-client";
 import { recordGraphMonitorEvents } from "../monitor/monitor-events";
+import { getCheckpointSaver } from "./checkpoint-store";
 import { installGraphExecutor, type GraphExecutorPorts } from "@tianshu/core";
 
 /** 宿主注入面：原实现各宿主调用点 → 原宿主模块委托（载荷逐点一致；
@@ -128,6 +129,10 @@ const ports: GraphExecutorPorts = {
   },
 
   // ---- 引擎面（LangChain 工厂 + 凭证解密 + ACS3 签名） ----
+  // checkpointer 装配（A1 批 Task 2）：checkpoints.db 懒建单例经 T1 的
+  // compile 口 port 注入——全部图运行落 checkpoint（thread_id 既有
+  // graph-{graphId}-run-{runId} 映射），断点续跑/HITL 基座
+  graphCompileOptions: () => ({ checkpointer: getCheckpointSaver() }),
   // 双参量纲收口移 core 侧（A1 批 Task 1：defaultDeps options===undefined
   // 条件透传），装配层直接引用原函数——vi.fn 实参个数断言链零改动
   createChatModel,

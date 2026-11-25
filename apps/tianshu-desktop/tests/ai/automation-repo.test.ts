@@ -10,6 +10,11 @@ vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn() },
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
 }));
+// A1 批 Task 2 清理联动：deleteTasks 事务后 purge 外置产物——mock 收口
+const purgeRunExternals = vi.hoisted(() => vi.fn());
+vi.mock("../../electron/domains/ai/orchestration/checkpoint-store", () => ({
+  purgeRunExternals,
+}));
 vi.mock("../../electron/commons/Log", () => ({
   default: { warn: vi.fn(), info: vi.fn(), error: vi.fn() },
 }));
@@ -545,17 +550,19 @@ describe("deleteTasks 级联删除", () => {
     ] as never);
     vi.mocked(prisma.automationRun.findMany).mockClear();
     vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
-      { id: 31, sessionId: 41 },
-      { id: 32, sessionId: 42 },
+      { id: 31, sessionId: 41, graphId: 5 },
+      { id: 32, sessionId: 42, graphId: null },
     ] as never);
     vi.mocked(prisma.graphRunNode.deleteMany).mockClear();
+    purgeRunExternals.mockClear();
     const repo = new AutomationRepository();
     const deleted = await repo.deleteTasks([7, 8, 99], UID);
     expect(deleted).toEqual([7, 8]);
-    // 他人/不存在 id（99）被过滤；run id 集合按 owned 任务限定
+    // 他人/不存在 id（99）被过滤；run id 集合按 owned 任务限定（graphId
+    // 随行取——事务后外置清理的 thread 反解源）
     expect(prisma.automationRun.findMany).toHaveBeenCalledWith({
       where: { taskId: { in: [7, 8] } },
-      select: { id: true },
+      select: { id: true, graphId: true },
     });
     expect(prisma.graphRunNode.deleteMany).toHaveBeenCalledWith({
       where: { runId: { in: [31, 32] } },
@@ -567,6 +574,21 @@ describe("deleteTasks 级联删除", () => {
       data: { automationTaskId: null, runGraphId: null },
     });
     expect(prisma.$transaction).toHaveBeenCalledTimes(1);
+    // A1 批 Task 2：事务成功后外置清理（mock 行含 clearRunSessionOwners
+    // 消费的 sessionId——purge 只读 id/graphId，按消费面投影断言；
+    // prompt run graphId=null 保留原样）
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    expect(
+      purgeRunExternals.mock.calls[0][0].map(
+        (row: { id: number; graphId: number | null }) => ({
+          id: row.id,
+          graphId: row.graphId,
+        }),
+      ),
+    ).toEqual([
+      { id: 31, graphId: 5 },
+      { id: 32, graphId: null },
+    ]);
   });
 
   it("无本人任务 → 返回空且不触库", async () => {

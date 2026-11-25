@@ -26,6 +26,7 @@ import {
   type GraphRunUpdatedPayload,
 } from 'src/core/graph/executor-runtime';
 import { graphTestInflight } from 'src/core/graph/graph-inflight';
+import { closeCheckpointStore } from 'src/core/graph/checkpoint-store';
 import { toLangChainTools } from 'src/core/tools/langchain-tool-adapter';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { createTestDb, type TestDb } from '../support/test-db';
@@ -256,6 +257,10 @@ describe('graph-executor 副本（GA-T4）', () => {
 
   afterAll(async () => {
     resetGraphExecutorRuntime();
+    // A1 批 Task 2：装配面 checkpoint 口在跑图期间已开 checkpoints.db 连接
+    //（默认落 TIANSHU_DATA_ROOT 临时根）——先收口再清场，防 Windows 打开
+    // 句柄阻 rmSync
+    closeCheckpointStore();
     await db.cleanup();
   });
 

@@ -49,6 +49,7 @@ import {
 } from "./automation-event-bus";
 import { emitAutomationChanged } from "./automation-change-bus";
 import { clearRunSessionOwners } from "./run-session-owner";
+import { purgeRunExternals } from "../orchestration/checkpoint-store";
 
 type TaskRow = NonNullable<
   Awaited<ReturnType<typeof prisma.automationTask.findFirst>>
@@ -471,13 +472,14 @@ export default class AutomationRepository {
       return [];
     }
     // graphRunNode 无 taskId 列（去会话化 2026-10-28，spec §3.1）：run 行
-    // 删除前先取 run id 集合连带删节点行，避免孤儿行（graph.repo 删图同款）
-    const runIds = (
-      await prisma.automationRun.findMany({
-        where: { taskId: { in: ownedIds } },
-        select: { id: true },
-      })
-    ).map((row) => row.id);
+    // 删除前先取 run id 集合连带删节点行，避免孤儿行（graph.repo 删图同款）；
+    // graphId 随行取——事务后外置清理（checkpoint thread + run-assets，
+    // A1 批 Task 2 清理联动）
+    const runRows = await prisma.automationRun.findMany({
+      where: { taskId: { in: ownedIds } },
+      select: { id: true, graphId: true },
+    });
+    const runIds = runRows.map((row) => row.id);
     await prisma.$transaction(async (tx) => {
       await clearRunSessionOwners(tx, runIds, { taskIds: ownedIds });
       await tx.graphRunNode.deleteMany({ where: { runId: { in: runIds } } });
@@ -486,6 +488,7 @@ export default class AutomationRepository {
       });
       await tx.automationTask.deleteMany({ where: { id: { in: ownedIds } } });
     });
+    await purgeRunExternals(runRows);
     return ownedIds;
   }
 

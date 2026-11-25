@@ -18,6 +18,7 @@ import {
   clearRunSessionOwners,
   type RunSessionOwnerDb,
 } from './run-session-owner';
+import { purgeRunExternals } from '../../core/graph/checkpoint-store';
 
 const logger = new Logger('automation-retention');
 
@@ -121,8 +122,14 @@ export interface RetentionDb extends RunSessionOwnerDb {
         status?: string | { notIn: string[] };
         startedAt?: { lt: Date };
       };
-      select: { id: true; sessionId: true };
-    }): Promise<Array<{ id: number; sessionId: number | null }>>;
+      select: { id: true; sessionId: true; graphId: true };
+    }): Promise<
+      Array<{
+        id: number;
+        sessionId: number | null;
+        graphId: number | null;
+      }>
+    >;
     deleteMany(args: {
       where: { id: { in: number[] } };
     }): Promise<{ count: number }>;
@@ -152,34 +159,38 @@ export interface RetentionTrimResult {
 const daysAgo = (now: Date, days: number): Date =>
   new Date(now.getTime() - days * 24 * 60 * 60 * 1000);
 
-/** 每任务条数窗待删 id：只计算一次，后续清理共用稳定集合。 */
+/** 每任务条数窗待删 run（含 graphId——外置清理的 thread 反解源）：只计算
+ * 一次，后续清理共用稳定集合。 */
 const trimKeepIdsSql = (
   statusWhere: string,
   engine: DbEngine = engineOf(overriddenDbUrl()),
 ): string =>
   engine === 'postgres'
     ? `
-  SELECT id FROM (
-    SELECT id, ROW_NUMBER() OVER (PARTITION BY "taskId" ORDER BY id DESC) AS rn
+  SELECT id, "graphId" FROM (
+    SELECT id, "graphId", ROW_NUMBER() OVER (PARTITION BY "taskId" ORDER BY id DESC) AS rn
     FROM "automationRun" WHERE ${statusWhere}
   ) WHERE rn > $1
 `
     : `
-  SELECT id FROM (
-    SELECT id, ROW_NUMBER() OVER (PARTITION BY taskId ORDER BY id DESC) AS rn
+  SELECT id, graphId FROM (
+    SELECT id, graphId, ROW_NUMBER() OVER (PARTITION BY taskId ORDER BY id DESC) AS rn
     FROM automationRun WHERE ${statusWhere}
   ) WHERE rn > ?
 `;
 
 const RUN_DELETE_BATCH_SIZE = 500;
 
-/** 所有 run 删除共用：单事务内按 500 个稳定 id 分批清理与删除。 */
+/** 所有 run 删除共用：单事务内按 500 个稳定 id 分批清理与删除；事务
+ * 成功后清 run 级外置产物（checkpoint thread + run-assets 目录，A1 批
+ * Task 2 清理联动——吞错不阻塞）。 */
 async function deleteRunRows(
   prisma: RetentionDb,
-  runIds: number[],
+  runs: Array<{ id: number; graphId: number | null }>,
 ): Promise<number> {
-  if (runIds.length === 0) return 0;
-  return prisma.$transaction(async (tx) => {
+  if (runs.length === 0) return 0;
+  const runIds = runs.map((row) => row.id);
+  const deleted = await prisma.$transaction(async (tx) => {
     let deleted = 0;
     for (let start = 0; start < runIds.length; start += RUN_DELETE_BATCH_SIZE) {
       const batch = runIds.slice(start, start + RUN_DELETE_BATCH_SIZE);
@@ -191,6 +202,8 @@ async function deleteRunRows(
     }
     return deleted;
   });
+  await purgeRunExternals(runs);
+  return deleted;
 }
 
 async function deleteRunsWhere(
@@ -199,11 +212,11 @@ async function deleteRunsWhere(
 ): Promise<number> {
   const rows = await prisma.automationRun.findMany({
     where,
-    select: { id: true, sessionId: true },
+    select: { id: true, sessionId: true, graphId: true },
   });
   return deleteRunRows(
     prisma,
-    rows.map((row) => row.id),
+    rows.map((row) => ({ id: row.id, graphId: row.graphId })),
   );
 }
 
@@ -215,10 +228,10 @@ async function trimRunsByKeep(
   const rows = (await prisma.$queryRawUnsafe(
     trimKeepIdsSql(statusWhere),
     keep,
-  )) as Array<{ id: number }>;
+  )) as Array<{ id: number; graphId: number | null }>;
   return deleteRunRows(
     prisma,
-    rows.map((row) => row.id),
+    rows.map((row) => ({ id: row.id, graphId: row.graphId })),
   );
 }
 

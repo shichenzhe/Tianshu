@@ -34,6 +34,7 @@ import {
   type RunRecord,
 } from 'src/modules/automation/automation.repository';
 import { clearRunSessionOwners } from 'src/modules/automation/run-session-owner';
+import { purgeRunExternals } from 'src/core/graph/checkpoint-store';
 
 /** DB 行类型（mirror GraphRow/RunRow 同位） */
 type GraphRow = GraphDefinition;
@@ -388,6 +389,11 @@ export class GraphRepository {
       await tx.automationRun.deleteMany({ where: { graphId: id } });
       await tx.graphDefinition.deleteMany({ where: { id, userId } });
     });
+    // run 级外置清理（A1 批 Task 2）：本图全部 run 的 checkpoint thread
+    // （thread 前缀 graph-{id}-run-*）+ run-assets 目录，事务成功后吞错清
+    await purgeRunExternals(
+      runIds.map((runId) => ({ id: runId, graphId: id })),
+    );
     this.publishGraphChanged({ graphId: id });
   }
 

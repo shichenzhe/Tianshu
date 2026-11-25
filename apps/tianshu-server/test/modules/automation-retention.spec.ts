@@ -20,6 +20,14 @@ import {
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 
+// A1 批 Task 2 清理联动：retention 不触真 checkpoints.db——mock 收口并
+// 断言 purge 载荷（{id, graphId} 对，prompt run graphId=null 不含 thread）
+jest.mock('src/core/graph/checkpoint-store', () => ({
+  purgeRunExternals: jest.fn(),
+}));
+
+import { purgeRunExternals } from 'src/core/graph/checkpoint-store';
+
 jest.setTimeout(120_000);
 
 describe('parseRunRetention', () => {
@@ -96,6 +104,7 @@ describe('trimAutomationRuns（真库）', () => {
     startedAt: Date;
     graphTrace?: string | null;
     sessionId?: number;
+    graphId?: number | null;
   }) =>
     db.prisma.automationRun.create({
       data: {
@@ -105,6 +114,7 @@ describe('trimAutomationRuns（真库）', () => {
         startedAt: over.startedAt,
         graphTrace: over.graphTrace ?? null,
         sessionId: over.sessionId ?? null,
+        graphId: over.graphId ?? null,
       },
     });
 
@@ -346,6 +356,63 @@ describe('trimAutomationRuns（真库）', () => {
     });
     expect(await countRuns()).toBe(1);
   });
+
+  // —— 外置清理联动（A1 批 Task 2：删 run 事务成功后 purge checkpoint
+  // thread + run-assets 目录；载荷 {id, graphId}，prompt run graphId=null）——
+
+  it('按天档删 run 后 purgeRunExternals 收到 {id, graphId} 载荷（prompt run graphId=null 保留）', async () => {
+    (purgeRunExternals as jest.Mock).mockClear();
+    const doomedGraph = await seedRun({
+      status: 'success',
+      startedAt: daysAgo(10),
+      graphId: 5,
+    });
+    const doomedPrompt = await seedRun({
+      status: 'success',
+      startedAt: daysAgo(10),
+      graphId: null,
+    });
+    await seedRun({ status: 'success', startedAt: daysAgo(1), graphId: 5 });
+
+    await trimAutomationRuns(db.prisma, DEFAULT_RUN_RETENTION, NOW);
+
+    // 两行被删（10 天前），保留 run（1 天前）不入载荷；单次 deleteRunsWhere 单次 purge
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    expect(purgeRunExternals).toHaveBeenCalledWith([
+      { id: doomedGraph.id, graphId: 5 },
+      { id: doomedPrompt.id, graphId: null },
+    ]);
+  });
+
+  it('条数窗删 run 同样联动 purge（窗口 SQL 带 graphId 列）', async () => {
+    (purgeRunExternals as jest.Mock).mockClear();
+    const seeded: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      const row = await seedRun({
+        taskId: 6601,
+        status: 'success',
+        startedAt: daysAgo(0.01),
+        graphId: 7,
+      });
+      seeded.push(row.id);
+    }
+
+    await trimAutomationRuns(
+      db.prisma,
+      { ...DEFAULT_RUN_RETENTION, successKeep: 1 },
+      NOW,
+    );
+
+    // 窗口删 2（最旧两行），最新一行保留（窗口行序无契约——按 id 排序断言）
+    expect(purgeRunExternals).toHaveBeenCalledTimes(1);
+    const purgeCalls = (purgeRunExternals as jest.Mock).mock.calls as Array<
+      [Array<{ id: number; graphId: number | null }>]
+    >;
+    expect(purgeCalls[0][0].sort((a, b) => a.id - b.id)).toEqual([
+      { id: seeded[0], graphId: 7 },
+      { id: seeded[1], graphId: 7 },
+    ]);
+  });
 });
 
 describe('trimAutomationRuns bounded batches', () => {
@@ -489,20 +556,21 @@ describe('trimKeep SQL 双引擎方言', () => {
     for (const sql of sqls) {
       expect(sql).not.toContain('?');
       expect(sql).toContain('WHERE rn > $1');
-      expect(sql).toContain('SELECT id FROM');
+      // A1 批 Task 2：graphId 随窗选出（外置清理 thread 反解源）
+      expect(sql).toContain('SELECT id, "graphId" FROM');
       expect(sql).toContain('PARTITION BY "taskId"');
       expect(sql).toContain('FROM "automationRun" WHERE');
     }
   });
 
-  it('SQLite 引擎：与既有 SQL 逐字节一致（零行为变化）', async () => {
+  it('SQLite 引擎：方言形态保持（A1 批 Task 2 增 graphId 列，其余逐字节不变）', async () => {
     delete process.env.TIANSHU_DB_URL;
     const sqls: string[] = [];
     await trimAutomationRuns(captureDb(sqls), DEFAULT_RUN_RETENTION, NOW);
     expect(sqls).toHaveLength(2);
     const sqliteIds = (statusWhere: string) => `
-  SELECT id FROM (
-    SELECT id, ROW_NUMBER() OVER (PARTITION BY taskId ORDER BY id DESC) AS rn
+  SELECT id, graphId FROM (
+    SELECT id, graphId, ROW_NUMBER() OVER (PARTITION BY taskId ORDER BY id DESC) AS rn
     FROM automationRun WHERE ${statusWhere}
   ) WHERE rn > ?
 `;

@@ -46,6 +46,7 @@ import {
   type ScheduleConfig,
 } from '@tianshu/core';
 import type { ChatStreamChunk } from '@tianshu/protocol';
+import { engineOf, overriddenDbUrl } from '../../commons/database/db-url';
 import { createChatModel } from '../provider/model-factory';
 import { toLangChainTools } from '../tools/langchain-tool-adapter';
 import { normalizeWorkspacePath } from '../tools/workspace-path';
@@ -60,6 +61,7 @@ import {
   graphExecutorRuntime,
   type GraphRunUpdatedPayload,
 } from './executor-runtime';
+import { getCheckpointSaver } from './checkpoint-store';
 import type { PrismaService } from '../../commons/database/prisma.service';
 
 /** server 行类型（GA-T3 graph.repository 同款：@prisma/client 生成模型名
@@ -238,7 +240,19 @@ const ports: GraphExecutorPorts = {
     }
   },
 
-  // ---- 引擎面（LangChain 工厂 + 凭证 + 签名） ----
+  // ---- 引擎面（LangChain 工厂 + 凭证 + 签名 + 编译口） ----
+  // checkpointer 装配（A1 批 Task 2）：默认 SQLite 引擎注 checkpoints.db
+  // 懒建 saver（经 T1 compile 口 port）；PG 引擎变体本批不接（ruling
+  // defer）——注空 compile 参数即无 checkpointer 现状；saver 停用降级
+  //（native 载入失败，见 checkpoint-store 头注释）同注空，未接路径
+  // 行为零变化
+  graphCompileOptions: () => {
+    if (engineOf(overriddenDbUrl()) !== 'sqlite') {
+      return {};
+    }
+    const saver = getCheckpointSaver();
+    return saver ? { checkpointer: saver } : {};
+  },
   createChatModel,
   // 授权面 8 双适配：core agent 面（unattended）→ server 门禁面
   // （autoDenyApprovals，无应答方 ask 即拒，spec §12 偏离 2 等价）；core

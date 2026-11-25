@@ -5,7 +5,7 @@
  * 模块（EventBusService 直接注入）。automation 模块 import 本模块以保证
  * 运行时先于其 scheduler/runner 消费就位。
  */
-import { Module } from '@nestjs/common';
+import { Module, type OnModuleDestroy } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import path from 'node:path';
 import { PrismaModule } from 'src/commons/database/prisma.module';
@@ -18,6 +18,7 @@ import {
   installGraphExecutorRuntime,
   type GraphExecutorRuntime,
 } from 'src/core/graph/executor-runtime';
+import { closeCheckpointStore } from 'src/core/graph/checkpoint-store';
 // installGraphExecutorRuntime 返回 void（安装即副作用）——工厂装完回
 // runtime 本体作 provider 值（token 无消费面，Nest 启动期实例化即安装）
 import { GraphRepository } from './graph.repository';
@@ -41,8 +42,6 @@ export const GRAPH_EXECUTOR_RUNTIME = Symbol('GRAPH_EXECUTOR_RUNTIME');
 
 /** registry 注册 provider token（无消费面——Nest 启动期实例化工厂即注册） */
 export const GRAPH_TOOLS_REGISTRATION = Symbol('GRAPH_TOOLS_REGISTRATION');
-
-
 
 @Module({
   // WebhookModule（GA-T7）：deleteGraph 钩子接线依赖 WebhookService + 触发
@@ -89,6 +88,8 @@ export const GRAPH_TOOLS_REGISTRATION = Symbol('GRAPH_TOOLS_REGISTRATION');
           skillsDir: () => path.join(dataRoot, 'skills'),
           libraryDir: () => path.join(dataRoot, 'library'),
           workflowAssetsDir: () => path.join(dataRoot, 'workflow-assets'),
+          // A1 批 Task 2：checkpoints.db 落数据根直下（三目录同根派生）
+          checkpointsDbPath: () => path.join(dataRoot, 'checkpoints.db'),
           // 授权面 2/7（GA-T4 头注释）：db/run 原语 + 事件出口注入化
           publishRunUpdated: (payload) =>
             bus.publish({ type: 'graph.run.updated', payload }),
@@ -140,4 +141,10 @@ export const GRAPH_TOOLS_REGISTRATION = Symbol('GRAPH_TOOLS_REGISTRATION');
   ],
   exports: [GraphRepository],
 })
-export class GraphModule {}
+/** checkpoints.db 连接进程级收口（A1 批 Task 2）：enableShutdownHooks
+ * 接通的 onModuleDestroy（ToolModule 全量收敛先例同款；幂等） */
+export class GraphModule implements OnModuleDestroy {
+  onModuleDestroy(): void {
+    closeCheckpointStore();
+  }
+}

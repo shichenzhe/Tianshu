@@ -49,6 +49,7 @@ import {
 } from './automation-runner';
 import { inflight } from './automation-inflight';
 import { clearRunSessionOwners } from './run-session-owner';
+import { purgeRunExternals } from 'src/core/graph/checkpoint-store';
 
 /** 可注入依赖（GA-T5 runNow 接线面；生产走 automation.module 工厂装配
  * T6，测试缺省安全侧） */
@@ -602,13 +603,13 @@ export class AutomationRepository {
     }
     // graphRunNode 无 taskId 列（去会话化 2026-10-28，spec §3.1）：run 行
     // 删除前先取 run id 集合连带删节点行，避免孤儿行（graph.repository
-    // 删图同款）
-    const runIds = (
-      await this.prisma.automationRun.findMany({
-        where: { taskId: { in: ownedIds } },
-        select: { id: true },
-      })
-    ).map((row) => row.id);
+    // 删图同款）；graphId 随行取——事务后外置清理（checkpoint thread +
+    // run-assets，A1 批 Task 2 清理联动）
+    const runRows = await this.prisma.automationRun.findMany({
+      where: { taskId: { in: ownedIds } },
+      select: { id: true, graphId: true },
+    });
+    const runIds = runRows.map((row) => row.id);
     await this.prisma.$transaction(async (tx) => {
       await clearRunSessionOwners(tx, runIds, { taskIds: ownedIds });
       await tx.graphRunNode.deleteMany({ where: { runId: { in: runIds } } });
@@ -619,6 +620,7 @@ export class AutomationRepository {
         where: { id: { in: ownedIds } },
       });
     });
+    await purgeRunExternals(runRows);
     return ownedIds;
   }
 

@@ -1081,7 +1081,9 @@ export default class GraphRepository {
       graph,
       task: null,
       // inputs 仅降级全新执行路径消费（断点重入 null 输入，输入态在
-      // checkpoint 里）；空对象由 inputSchema default 兜底
+      // checkpoint 里）；空对象在 core 降级分支经 inputSchema 归一
+      // （default 填充/required 缺失抛 resume_inputs_invalid——review I-1
+      // 修复，此前「default 兜底」宣称不实）
       inputs: {},
       triggerType: "retry",
       attempt: 1,

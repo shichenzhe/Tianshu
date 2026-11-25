@@ -72,6 +72,7 @@ import {
   type PromptRenderContext,
 } from "../graph-prompt";
 import type { GraphInputValue } from "../graph-inputs";
+import { normalizeGraphInputs, parseInputSchema } from "../graph-inputs";
 import {
   compileStateGraph,
   type GraphRunState,
@@ -156,9 +157,13 @@ export interface GraphRunParams {
    * （graph-{graphId}-run-{原runId}）重入 invoke——LangGraph 自最后
    * checkpoint 续跑、仅重试失败节点起的后段；新 run 行新 runId、
    * attempt=原行+1、triggerType=retry（分流权威派生，params 两值被
-   * 覆盖）。checkpointer 缺席或原 thread 无 checkpoint 时退化为全新执行
-   * （attempt+1 语义保留，不继承 trace 不误报断点）。前置校验（原 run
-   * 存在/失败类终态/归属图一致）失败在 run 行创建前抛出（不落垃圾行） */
+   * 覆盖）。checkpointer 缺席或续跑链 thread 无 checkpoint 时退化为全新
+   * 执行（attempt+1 语义保留，不继承 trace 不误报断点；降级输入经
+   * inputSchema 归一，required 缺失抛 resume_inputs_invalid）。前置校验
+   * （原 run 存在/失败类终态/归属图一致）失败在 run 行创建前抛出（不落
+   * 垃圾行）。调用方约定（review Minor-6）：须持 per-graph 互斥（通道
+   * graphTestInflight 先例）——分流自身无并发防护，同 thread 并发 invoke
+   * 存在 checkpoint 版本竞争 */
   resumeFromRunId?: number;
 }
 
@@ -383,8 +388,9 @@ const RESUMABLE_RUN_STATUSES = new Set(["failed"]);
 
 /** 断点续跑分流计划（A1 批 Task 3）：原 run 行校验 + 语义派生 */
 interface ResumePlan {
-  /** 原 run thread_id（checkpointer 在座且 thread 有 checkpoint 时重入） */
-  threadId: string;
+  /** 续跑链候选 run id 序列（自身在前，祖先按 trace inheritedRunId 回溯
+   * ——review I-2）：探测取首个有 checkpoint 的 thread 重入 */
+  candidateRunIds: number[];
   /** 断点前成功节点 trace（原序复制 + inheritedRunId 标注；仅重入路径
    * 预植新 run 视图——降级全新执行不继承） */
   inheritedTrace: TraceEntry[];
@@ -422,10 +428,51 @@ async function planResume(params: GraphRunParams): Promise<ResumePlan> {
     );
   }
   return {
-    threadId: `graph-${params.graph.id}-run-${row.id}`,
+    candidateRunIds: await resumeChainRunIds(row.id),
     inheritedTrace: inheritedTraceOf(row.graphTrace, row.id),
     attempt: row.attempt + 1,
   };
+}
+
+/** 续跑链回溯上限（review I-2）：链深=已续跑次数，正常 2-3；病态环/
+ * 超长链在此截断（探测全 miss 即降级，不会误挂） */
+const RESUME_CHAIN_LIMIT = 16;
+
+/** 续跑链 run id 序列（review Important-2）：checkpoint 续跑 run 的
+ * checkpoint 落**原** thread——自身 thread 恒空，对其再续跑须沿 trace
+ * inheritedRunId 回溯到有 checkpoint 的祖先 thread。自身在最前（新鲜
+ * run 自身 thread 即命中，语义不变）；祖先按发现序（BFS 单链即链序）。
+ * 行删除/坏 trace 跳过展开（其 id 仍参与探测——run 删除面已连带清
+ * thread，探测自然 miss，无需额外校验） */
+async function resumeChainRunIds(selfId: number): Promise<number[]> {
+  const ports = graphExecutor();
+  const seen = new Set<number>([selfId]);
+  const ordered = [selfId];
+  const queue = [selfId];
+  while (queue.length > 0 && ordered.length < RESUME_CHAIN_LIMIT) {
+    const row = await ports.findRunRow!(queue.shift()!);
+    if (!row?.graphTrace) {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.graphTrace);
+    } catch {
+      continue;
+    }
+    if (!Array.isArray(parsed)) {
+      continue;
+    }
+    for (const entry of parsed) {
+      const source = (entry as TraceEntry).inheritedRunId;
+      if (typeof source === "number" && !seen.has(source)) {
+        seen.add(source);
+        ordered.push(source);
+        queue.push(source);
+      }
+    }
+  }
+  return ordered;
 }
 
 /** 原 run graphTrace → 断点前成功节点条目：失败节点由重入重试产出新
@@ -458,29 +505,56 @@ function inheritedTraceOf(
     .map((entry) => ({ ...entry, inheritedRunId: runId }));
 }
 
-/** 重入决策（A1 批 Task 3）：checkpointer 在座且原 thread 已有 checkpoint
- * 才可 null 输入重入（LangGraph 自最后 checkpoint 续跑失败节点；getTuple
- * 探测）；否则返回 null=退化为全新执行（新 run 自有 thread + 常规输入，
- * attempt+1 语义保留不误报断点）。探测失败吞错按不可重入（saver 抖动
- * 退化为全新执行，绝不炸 run） */
+/** 重入决策（A1 批 Task 3，review I-2 链化）：checkpointer 在座且续跑链
+ * 上任一 thread 已有 checkpoint（getTuple 逐候选探测，自身在前）→ 返回
+ * 该 thread（null 输入重入，LangGraph 自最后 checkpoint 续跑失败节点）；
+ * 全 miss → null=退化为全新执行（新 run 自有 thread + 常规输入，attempt+1
+ * 语义保留不误报断点）。单候选探测抛错吞掉继续（saver 抖动按 miss，
+ * 退化为全新执行绝不炸 run） */
 async function resumableThreadId(
   compileOpts:
     | ReturnType<NonNullable<GraphExecutorPorts["graphCompileOptions"]>>
     | undefined,
-  threadId: string,
+  candidateRunIds: number[],
+  graphId: number,
 ): Promise<string | null> {
   const saver = compileOpts?.checkpointer;
   if (!saver) {
     return null;
   }
-  try {
-    const tuple = await saver.getTuple({
-      configurable: { thread_id: threadId },
-    });
-    return tuple ? threadId : null;
-  } catch {
-    return null;
+  for (const runId of candidateRunIds) {
+    const threadId = `graph-${graphId}-run-${runId}`;
+    try {
+      const tuple = await saver.getTuple({
+        configurable: { thread_id: threadId },
+      });
+      if (tuple) {
+        return threadId;
+      }
+    } catch {
+      // 单候选探测失败按 miss 继续
+    }
   }
+  return null;
+}
+
+/** 降级全新执行的输入归一（review Important-1）：resume 通道传 {}——
+ * 原 run 输入只存在于 checkpoint 态，无 saver 即不可复原，default 填充
+ * 是唯一兜底（normalizeGraphInputs 为唯一归一位置，通道与 core 此前均
+ * 未调）。required 缺失即抛 resume_inputs_invalid（runGraphToResult 兜底
+ * 收尾为 failed run 行，错误可读——不静默以空输入秒败于模板渲染） */
+function degradeResumeInputs(
+  json: GraphJson,
+  raw: Record<string, GraphInputValue>,
+): Record<string, GraphInputValue> {
+  const result = normalizeGraphInputs(parseInputSchema(json.inputSchema), raw);
+  if (!result.ok) {
+    throw new GraphRunFailure(
+      "resume_inputs_invalid",
+      `降级续跑输入无法复原（原 run 无 checkpoint，输入只存在于 checkpoint 态）: ${result.issues.map((issue) => issue.message).join("; ")}`,
+    );
+  }
+  return result.inputs;
 }
 
 /** 断点续跑目标 graphJson（A1 批 Task 3，通道层消费）：run 行快照可解
@@ -553,11 +627,22 @@ async function runGraph(
   // 重入决策先于 trace 预植：仅真重入路径继承断点前条目（降级全新执行
   // 会全量重跑，继承只会造成条目重复——不误报断点）
   const resumeThreadId = resume
-    ? await resumableThreadId(compileOpts, resume.threadId)
+    ? await resumableThreadId(
+        compileOpts,
+        resume.candidateRunIds,
+        params.graph.id,
+      )
     : null;
   if (resumeThreadId !== null && resume) {
     ctx.trace.push(...resume.inheritedTrace);
   }
+  // 降级全新执行的输入归一（review I-1）：仅 resume 降级分支做 default/
+  // 类型归一（非 resume 全新路径行为零变化——通道各自负责）；required
+  // 缺失在此抛 resume_inputs_invalid（下方 catch 兜底收尾 failed run 行）
+  const degrade = resume !== null && resumeThreadId === null;
+  const invokeInputs = degrade
+    ? degradeResumeInputs(json, params.inputs)
+    : params.inputs;
   const handlers = Object.fromEntries(
     json.nodes.map((node) => {
       const inner = makeNodeHandler(node, ctx);
@@ -597,10 +682,10 @@ async function runGraph(
   try {
     // 断点续跑重入（A1 批 Task 3）：null 输入 = 不写 __start__ 通道、自
     // 最后 checkpoint 续跑 pending 任务（失败节点重试；传输入会重排
-    // 入口节点把断点前节点全量重跑）；全新执行（含降级）常规输入 +
-    // 本 run 自有 thread
+    // 入口节点把断点前节点全量重跑）；全新执行（含降级——降级输入经
+    // degradeResumeInputs 归一）常规输入 + 本 run 自有 thread
     const result = await compiled.graph.invoke(
-      resumeThreadId !== null ? null : { inputs: params.inputs, nodes: {} },
+      resumeThreadId !== null ? null : { inputs: invokeInputs, nodes: {} },
       {
         ...compiled.config,
         configurable: {

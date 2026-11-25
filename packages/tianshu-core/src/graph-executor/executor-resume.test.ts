@@ -59,6 +59,8 @@ function makeResumePorts() {
     status: string;
     graphTrace: string;
     error: string | null;
+    promptTokens?: number;
+    completionTokens?: number;
   }> = [];
   const nodeRecords: Array<Record<string, unknown>> = [];
   const nodeRounds = new Map<string, number>();
@@ -96,6 +98,8 @@ function makeResumePorts() {
         status: p.status,
         graphTrace: p.graphTrace,
         error: p.error,
+        promptTokens: p.promptTokens,
+        completionTokens: p.completionTokens,
       });
     },
     findRunRow: async (runId) => {
@@ -288,9 +292,21 @@ describe("executeGraphRun 失败断点续跑（checkpoint 面）", () => {
   it("第 2 节点失败 → resumeFromRunId 重入：断点前节点不重执行、失败节点重试成功、attempt=2、thread 用原 run 映射、trace 继承", async () => {
     const fixture = makeResumePorts();
     const { model, invoke } = scriptedModel([
-      { ok: true, content: "首节点输出" },
+      {
+        ok: true,
+        content: {
+          content: "首节点输出",
+          usage_metadata: { input_tokens: 3, output_tokens: 5 },
+        },
+      },
       { ok: false, error: "次节点故障" },
-      { ok: true, content: "次节点重试成功" },
+      {
+        ok: true,
+        content: {
+          content: "次节点重试成功",
+          usage_metadata: { input_tokens: 7, output_tokens: 11 },
+        },
+      },
     ]);
     const saver = new MemorySaver();
     installGraphExecutor({
@@ -368,6 +384,17 @@ describe("executeGraphRun 失败断点续跑（checkpoint 面）", () => {
     ).toEqual(["second:r1:success"]);
     // 监控埋点剔除继承条目（原 run 已记——防双计）
     expect(fixture.monitorEvents[1].trace.map((e) => e.id)).toEqual(["second"]);
+    // token 合计含继承条目（review Minor-2 锚）：run 行口径=本逻辑 run 总
+    // 消耗（继承 first 3/5 + 本 run second 7/11 = 10/16）——与监控排除面
+    // （仅 second）双口径各自钉住
+    expect(fixture.finishedRuns[0]).toMatchObject({
+      promptTokens: 3,
+      completionTokens: 5,
+    });
+    expect(fixture.finishedRuns[1]).toMatchObject({
+      promptTokens: 10,
+      completionTokens: 16,
+    });
   });
 });
 
@@ -481,6 +508,247 @@ describe("executeGraphRun 断点续跑前置校验", () => {
         resumeFromRunId: 9,
       }),
     ).rejects.toThrow("findRunRow");
+  });
+});
+
+describe("executeGraphRun 断点续跑降级输入归一（review Important-1）", () => {
+  /** 单节点图：prompt 引用 {{input.topic}}，schema 声明 default——降级
+   * 续跑（无 checkpoint）输入不可复原，default 填充是唯一兜底 */
+  const defaultInputGraph: GraphRow = {
+    id: 5,
+    userId: 1,
+    graphJson: JSON.stringify({
+      version: 1,
+      inputSchema: {
+        topic: { type: "string", required: false, default: "默认主题" },
+      },
+      nodes: [
+        { id: "start", name: "开始", kind: "start", variables: [] },
+        {
+          id: "first",
+          name: "首节点",
+          kind: "llm",
+          modelId: 1,
+          prompt: "首节点 {{input.topic}}",
+          tools: false,
+          outputMode: "text",
+        },
+      ],
+      edges: [
+        { from: "start", to: "first" },
+        { from: "first", to: "END" },
+      ],
+    }),
+  };
+
+  /** 前置：库内已有一只 failed run（本批之前的存量失败行无 checkpoint，
+   * 降级是其唯一可达路径） */
+  async function seedFailedRun(fixture: ReturnType<typeof makeResumePorts>) {
+    fixture.runRows.set(9, {
+      id: 9,
+      graphId: 5,
+      status: "failed",
+      attempt: 1,
+      graphTrace: null,
+    });
+  }
+
+  it("调用方传 {}（resume 通道形态）→ inputSchema default 填充后全新执行成功，不再 template_ref_missing 秒败", async () => {
+    const fixture = makeResumePorts();
+    await seedFailedRun(fixture);
+    const { model } = scriptedModel([{ ok: true, content: "默认主题" }]);
+    installGraphExecutor({
+      ...fixture.ports,
+      createChatModel: () => model as unknown as BaseChatModel,
+      // saver 缺席：降级路径
+    });
+
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: defaultInputGraph,
+      inputs: {},
+      attempt: 1,
+      resumeFromRunId: 9,
+    });
+
+    expect(status).toBe("success");
+    const trace = JSON.parse(
+      fixture.finishedRuns[0].graphTrace,
+    ) as TraceEntry[];
+    // default 生效：prompt 渲染出「默认主题」（修复前 inputs={} 原样透传
+    // → template_ref_missing → failed）
+    expect(trace[0].outputPreview).toBe("默认主题");
+    expect(fixture.finishedRuns[0].error).toBeNull();
+  });
+
+  it("required 无 default → 降级续跑落 failed run 行，错误可读（resume_inputs_invalid + 缺少必填输入）", async () => {
+    const fixture = makeResumePorts();
+    await seedFailedRun(fixture);
+    const requiredGraph: GraphRow = {
+      ...defaultInputGraph,
+      graphJson: JSON.stringify({
+        version: 1,
+        inputSchema: { topic: { type: "string", required: true } },
+        nodes: JSON.parse(defaultInputGraph.graphJson).nodes,
+        edges: [
+          { from: "start", to: "first" },
+          { from: "first", to: "END" },
+        ],
+      }),
+    };
+    installGraphExecutor({
+      ...fixture.ports,
+      createChatModel: () => {
+        throw new Error("不应触达模型");
+      },
+    });
+
+    const status = await executeGraphRun({
+      ...baseParams,
+      graph: requiredGraph,
+      inputs: {},
+      attempt: 1,
+      resumeFromRunId: 9,
+    });
+
+    expect(status).toBe("failed");
+    expect(fixture.finishedRuns[0].error).toContain("resume_inputs_invalid");
+    expect(fixture.finishedRuns[0].error).toContain("缺少必填输入: topic");
+  });
+});
+
+describe("executeGraphRun 续跑链 thread 回溯（review Important-2）", () => {
+  /** 三节点链图：n3 为失败位——失败→续跑（重试再败）→对新 failed 行再续跑 */
+  const threeNodeGraph: GraphRow = {
+    id: 5,
+    userId: 1,
+    graphJson: JSON.stringify({
+      version: 1,
+      inputSchema: { topic: "string" },
+      nodes: [
+        { id: "start", name: "开始", kind: "start", variables: [] },
+        {
+          id: "n1",
+          name: "节点一",
+          kind: "llm",
+          modelId: 1,
+          prompt: "一 {{input.topic}}",
+          tools: false,
+          outputMode: "text",
+        },
+        {
+          id: "n2",
+          name: "节点二",
+          kind: "llm",
+          modelId: 1,
+          prompt: "二 {{nodes.n1.output}}",
+          tools: false,
+          outputMode: "text",
+        },
+        {
+          id: "n3",
+          name: "节点三",
+          kind: "llm",
+          modelId: 1,
+          prompt: "三 {{nodes.n2.output}}",
+          tools: false,
+          outputMode: "text",
+        },
+      ],
+      edges: [
+        { from: "start", to: "n1" },
+        { from: "n1", to: "n2" },
+        { from: "n2", to: "n3" },
+        { from: "n3", to: "END" },
+      ],
+    }),
+  };
+
+  it("n3 失败 → 续跑 n3 再败 → 对新 failed 行再续跑：沿链回溯到原 thread 真重入（非降级）", async () => {
+    const fixture = makeResumePorts();
+    const { model, invoke } = scriptedModel([
+      { ok: true, content: "一" }, // n1（run 9）
+      { ok: true, content: "二" }, // n2（run 9）
+      { ok: false, error: "n3 首败" }, // n3 → run 9 failed
+      { ok: false, error: "n3 再败" }, // n3 重试 → run 10 failed（checkpoint 面重入）
+      { ok: true, content: "三成功" }, // n3 重试 → run 11 success
+    ]);
+    const saver = new MemorySaver();
+    installGraphExecutor({
+      ...fixture.ports,
+      createChatModel: () => model as unknown as BaseChatModel,
+      graphCompileOptions: () => ({ checkpointer: saver }),
+    });
+
+    // run 9：n3 失败
+    const first = await executeGraphRun({
+      ...baseParams,
+      graph: threeNodeGraph,
+      inputs: { topic: "链" },
+      attempt: 1,
+    });
+    expect(first).toBe("failed");
+
+    // run 10：续跑 run 9——n3 重试再败（run 10 failed；checkpoint 落 run 9 thread）
+    const second = await executeGraphRun({
+      ...baseParams,
+      graph: threeNodeGraph,
+      inputs: { topic: "链" },
+      attempt: 1,
+      resumeFromRunId: 9,
+    });
+    expect(second).toBe("failed");
+    const afterSecond = await checkpointCount(saver, "graph-5-run-9");
+    expect(afterSecond).toBeGreaterThan(0);
+    expect(await checkpointCount(saver, "graph-5-run-10")).toBe(0);
+
+    // run 11：对 run 10（checkpoint 续跑 failed 行，自身 thread 恒空）再续跑
+    // ——须沿 trace inheritedRunId 回溯到 run 9 thread 真重入，而非降级
+    const third = await executeGraphRun({
+      ...baseParams,
+      graph: threeNodeGraph,
+      inputs: { topic: "链" },
+      attempt: 1,
+      resumeFromRunId: 10,
+    });
+
+    expect(third).toBe("success");
+    // 非降级直证 1：模型恰 5 次调用（降级会重排 n1/n2 → 8 次）
+    expect(invoke).toHaveBeenCalledTimes(5);
+    // 非降级直证 2：run 11 无 n1/n2 推送（不重执行）
+    expect(
+      fixture.pushes.filter(
+        (p) => p.runId === 11 && (p.nodeId === "n1" || p.nodeId === "n2"),
+      ),
+    ).toEqual([]);
+    // thread 归属：run 9 thread 持续增长，run 10/11 自身 thread 恒空
+    expect(await checkpointCount(saver, "graph-5-run-9")).toBeGreaterThan(
+      afterSecond,
+    );
+    expect(await checkpointCount(saver, "graph-5-run-10")).toBe(0);
+    expect(await checkpointCount(saver, "graph-5-run-11")).toBe(0);
+    // attempt 链：9→1、10→2、11→3
+    expect(fixture.createdRuns.map((r) => [r.id, r.attempt])).toEqual([
+      [9, 1],
+      [10, 2],
+      [11, 3],
+    ]);
+    // run 11 trace：n1/n2 继承自 run 10（immediate source 重标注）、n3 本 run 新条目
+    const trace = JSON.parse(
+      fixture.finishedRuns[2].graphTrace,
+    ) as TraceEntry[];
+    expect(trace.map((e) => [e.id, e.inheritedRunId])).toEqual([
+      ["n1", 10],
+      ["n2", 10],
+      ["n3", undefined],
+    ]);
+    expect(trace[2].outputPreview).toBe("三成功");
+    // 节点行：run 11 仅 n3（round 1）
+    expect(
+      fixture.nodeRecords
+        .filter((r) => r.runId === 11)
+        .map((r) => `${r.nodeId}:r${r.round}`),
+    ).toEqual(["n3:r1"]);
   });
 });
 

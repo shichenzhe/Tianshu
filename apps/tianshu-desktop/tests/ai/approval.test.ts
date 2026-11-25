@@ -46,11 +46,6 @@ function fakePersistence() {
       const idx = rows.findIndex((row) => row.toolCallId === toolCallId);
       if (idx >= 0) rows.splice(idx, 1);
     }),
-    removeBySession: vi.fn(async (sessionId: number) => {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        if (rows[i].sessionId === sessionId) rows.splice(i, 1);
-      }
-    }),
     list: vi.fn(async () => [...rows]),
   };
 }
@@ -101,7 +96,7 @@ describe("ApprovalCoordinator 持久化钩子（A1 批 Task 5）", () => {
     }
   });
 
-  it("voidAll 按会话删行（removeBySession 单次收口）", async () => {
+  it("voidAll 逐条删行且会话隔离（已落库行立即删）", async () => {
     const persistence = fakePersistence();
     const c = new ApprovalCoordinator({ persistence });
     void c.request(7, "a", "x", undefined, metaOf({ toolCallId: "a" }));
@@ -114,10 +109,35 @@ describe("ApprovalCoordinator 持久化钩子（A1 批 Task 5）", () => {
     );
     await vi.waitFor(() => expect(persistence.rows).toHaveLength(2));
     expect(c.voidAll(7)).toBe(1);
-    expect(persistence.removeBySession).toHaveBeenCalledWith(7);
     await vi.waitFor(() =>
       expect(persistence.rows.map((r) => r.toolCallId)).toEqual(["b"]),
     );
+  });
+
+  it("voidAll 对在途 insert 链式补删（NF-2）：收尾恰落 insert 飞行期不泄漏孤儿行", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    // 已落库行以恢复行形态在册（resolve null → 立即删路径）
+    await persistence.insert(metaOf({ toolCallId: "settled" }));
+    await c.restore();
+    // insert 在途的活流（流的 finally-voidAll 恰落在飞行期）
+    let releaseInsert: (() => void) | undefined;
+    persistence.insert.mockImplementationOnce(
+      (meta) =>
+        new Promise<void>((resolve) => {
+          releaseInsert = () => {
+            persistence.rows.push(meta);
+            resolve();
+          };
+        }),
+    );
+    const p = c.request(7, "inflight", "y");
+    expect(c.voidAll(7)).toBe(2);
+    // insert 随后落行：若 voidAll 先行空删即孤儿行（跨重启复活幽灵卡）——
+    // 链式补删后必须归零
+    releaseInsert?.();
+    await expect(p).resolves.toBe(false);
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
   });
 
   it("respond 早于 insert 落库完成：行落库后链式补删，不泄漏", async () => {

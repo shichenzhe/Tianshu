@@ -33,13 +33,6 @@ export function createPrismaApprovalStore(): ApprovalPersistence {
         Log.warn("审批挂起删行失败", e);
       }
     },
-    removeBySession: async (sessionId) => {
-      try {
-        await prisma.approvalPending.deleteMany({ where: { sessionId } });
-      } catch (e) {
-        Log.warn("审批挂起按会话删行失败", e);
-      }
-    },
     list: async () => {
       try {
         const rows = await prisma.approvalPending.findMany({

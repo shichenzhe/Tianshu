@@ -84,12 +84,6 @@ function fakePersistence() {
       if (idx >= 0) rows.splice(idx, 1);
       return Promise.resolve();
     }),
-    removeBySession: jest.fn((sessionId: number) => {
-      for (let i = rows.length - 1; i >= 0; i--) {
-        if (rows[i].sessionId === sessionId) rows.splice(i, 1);
-      }
-      return Promise.resolve();
-    }),
     list: jest.fn(() => Promise.resolve([...rows])),
   };
 }
@@ -202,6 +196,31 @@ describe('ApprovalCoordinator 重启恢复（消息级重建折中）', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('voidAll 对在途 insert 链式补删（NF-2）：收尾恰落 insert 飞行期不泄漏孤儿行', async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    // 已落库行以恢复行形态在册（resolve null → 立即删路径）
+    await persistence.insert(metaOf({ toolCallId: 'settled' }));
+    await c.restore();
+    // insert 在途的活流（流的 finally-voidAll 恰落在飞行期）
+    let releaseInsert: (() => void) | undefined;
+    persistence.insert.mockImplementationOnce(
+      (meta) =>
+        new Promise<void>((resolve) => {
+          releaseInsert = () => {
+            persistence.rows.push(meta);
+            resolve();
+          };
+        }),
+    );
+    const p = c.request(7, 'inflight', 'y');
+    expect(c.voidAll(7)).toBe(2);
+    // insert 随后落行：链式补删后必须归零（否则孤儿行跨重启复活幽灵卡）
+    releaseInsert?.();
+    await expect(p).resolves.toBe(false);
+    await waitForSpy(() => expect(persistence.rows).toHaveLength(0));
   });
 
   it('会话新流收尾 voidAll 作废恢复行：删行且不触发续跑回调', async () => {

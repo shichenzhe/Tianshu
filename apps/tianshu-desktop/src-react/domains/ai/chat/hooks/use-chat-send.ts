@@ -52,6 +52,23 @@ export function useChatSend(sessionId: number) {
     };
 
     const off = onChatStream(sessionId, (chunk) => {
+      // 主进程发起的流（A1 批 Task 5 review NF-1）：恢复审批决议的续跑流
+      // （主进程 send 发起，本端仅贡献决议 invoke）与被控面发起的流不经
+      // 本端 send——内容型 chunk 到达而本端无流态时补挂流态，否则实时
+      // 气泡/进度行/审批横幅（渲染门均为 isStreaming）全不渲染（续跑中
+      // 模型重发工具过门后横幅不可见 → 挂起至超时自动拒绝）。
+      // 控制型 chunk（finish/error/title-updated）不触发（防孤儿流态）；
+      // ended 复位——同一挂载内顺序多次外部流
+      if (
+        !useChatStore.getState().isStreaming[sessionId] &&
+        (chunk.type === "text-delta" ||
+          chunk.type === "reasoning-delta" ||
+          chunk.type === "tool-update" ||
+          chunk.type === "approval-request")
+      ) {
+        ended = false;
+        startStream(sessionId);
+      }
       if (chunk.type === "text-delta") {
         const flushed = buffers.current.text.push(chunk.text);
         if (flushed) {

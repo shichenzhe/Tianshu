@@ -41,7 +41,6 @@ export interface ApprovalRequestContext {
 export interface ApprovalPersistence {
   insert(meta: ApprovalPendingMeta): Promise<void>;
   remove(toolCallId: string): Promise<void>;
-  removeBySession(sessionId: number): Promise<void>;
   list(): Promise<ApprovalPendingMeta[]>;
 }
 
@@ -221,10 +220,10 @@ export class ApprovalCoordinator {
       // 恢复行无 resolve（原流已死），静默出队
       entry.resolve?.(false);
       this.pending.delete(toolCallId);
+      // 删行与 settle 同款逐条链式（review NF-2）：在途 insert 落行后再
+      // 补删——防 voidAll 先行空删、insert 随后落行的孤儿行跨重启复活
+      this.deleteRow(toolCallId, entry);
       count += 1;
-    }
-    if (count > 0) {
-      void this.options?.persistence?.removeBySession(sessionId);
     }
     return count;
   }

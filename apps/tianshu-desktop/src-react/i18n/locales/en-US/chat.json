@@ -274,6 +274,7 @@
     "WIDGET_CAPTURE_RECT_INVALID": "Invalid capture area",
     "MERMAID_PNG_RENDER_FAILED": "Failed to convert chart to PNG",
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "Canvas export is unavailable in this environment",
+    "APPROVAL_RESUME_FAILED": "Failed to resume after the approval decision. Try again later or send a new message",
     "UNKNOWN": "Unknown error",
     "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
     "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision",

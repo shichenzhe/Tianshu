@@ -12,7 +12,7 @@ interface ApprovalPendingClient {
   approvalPending: {
     create(args: { data: Record<string, unknown> }): Promise<unknown>;
     deleteMany(args: {
-      where: { toolCallId?: string; sessionId?: number };
+      where: { toolCallId?: string };
     }): Promise<{ count: number }>;
     findMany(args?: { orderBy?: { id: 'asc' | 'desc' } }): Promise<
       Array<{
@@ -57,13 +57,6 @@ export function createPrismaApprovalStore(
         });
       } catch (e) {
         logger.warn(`审批挂起删行失败: ${String(e)}`);
-      }
-    },
-    removeBySession: async (sessionId) => {
-      try {
-        await client.approvalPending.deleteMany({ where: { sessionId } });
-      } catch (e) {
-        logger.warn(`审批挂起按会话删行失败: ${String(e)}`);
       }
     },
     list: async () => {

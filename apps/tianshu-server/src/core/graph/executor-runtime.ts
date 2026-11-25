@@ -1,12 +1,14 @@
 /**
  * graph-executor 无头化运行时装配点（GA-T4，授权面 1/2/5/7 的承载面）。
  *
- * mirror executor 的模块级副作用依赖（prisma 单例/Electron BrowserWindow/
- * Notification/monitor 埋点/commons/paths）在 server 侧收敛为本模块的
- * 进程级运行时句柄：graph 模块工厂（T6）与测试经 installGraphExecutorRuntime
- * 安装，executor 副本内经 graphExecutorRuntime() 取用——未安装时给出可读
- * 错误（防静默错库）。数据目录三件缺省自数据根派生（~/.tianshu-server，
- * TIANSHU_DATA_ROOT 优先——chat-runner resolveDataRoot 同源）。
+ * A3 批 Task 3（2026-11-25）起 executor 主体在 @tianshu/core 单份实现：
+ * 本模块仍承载 server 进程级运行时句柄（db/runs/publish/notify/monitor/
+ * 三目录），graph 模块工厂（T6）与测试经 installGraphExecutorRuntime
+ * 安装；core ports 单例由 graph-executor 薄装配层在模块加载时安装，其
+ * 成员晚绑定 graphExecutorRuntime() 取用——install/reset 生命周期与本
+ * 模块完全同步（未安装时 ports 调用报下方可读错误，防静默错库）。数据
+ * 目录三件缺省自数据根派生（~/.tianshu-server，TIANSHU_DATA_ROOT 优先
+ * ——chat-runner resolveDataRoot 同源）。
  */
 import { join } from 'node:path';
 import type { PrismaService } from 'src/commons/database/prisma.service';

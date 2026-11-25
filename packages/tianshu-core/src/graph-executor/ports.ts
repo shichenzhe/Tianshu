@@ -4,8 +4,8 @@
  * 接口——数据面（run/节点详情/模型行/任务行落查）、推送面（节点状态/
  * 桌面通知/监控埋点/automation 变更）、路径面（skills/library/
  * workflow-assets 三目录）、引擎面（LangChain 模型/工具工厂 + 凭证解密
- * + ACS3 签名）、安全面（命令/文件判定门 + 工作空间路径归一 + 技能
- * 加载）、automation 面（断环摘取四符号——runner 调 executor、executor
+ * + ACS3 签名 + 可选编译口透传）、安全面（命令/文件判定门 + 工作空间
+ * 路径归一 + 技能加载）、automation 面（断环摘取四符号——runner 调 executor、executor
  * 不反调 runner，经注入恢复单向依赖）、编排服务面（doc 提取/向量库/DB
  * 查询三组宿主模块）与杂项（log / 可选 resolveDataSource / 可选
  * httpUrlPolicy）。
@@ -19,6 +19,8 @@ import type { BaseChatModel } from "@langchain/core/language_models/chat_models"
 import type { StructuredToolInterface } from "@langchain/core/tools";
 import type { GraphHttpUrlPolicy } from "../graph-http-guard";
 import type { FusedHit } from "../retrieval";
+import type { GraphCompileOptions } from "../graph-compiler";
+import type { ToolResult } from "../tool-result";
 import type { NodeContext, TraceEntry } from "./executor";
 
 // ---------------------------------------------------------------------------
@@ -151,7 +153,10 @@ export interface ExecutorToolDefinition {
   /** zod schema（内置工具）或 JSON Schema 对象（MCP 工具） */
   parameters: object;
   kind: "read" | "write";
-  execute(...args: never[]): Promise<object>;
+  /** 执行结果（A1 批 Task 1 自 Promise<object> 放宽）：ToolResult 单源
+   * （tool-result.ts string | 判别联合）——与双端宿主 ToolDefinition 的
+   * execute 返回精确互容，装配层四处 `as unknown as` 类型桥 retired */
+  execute(...args: never[]): Promise<ToolResult>;
 }
 
 /** 工具适配器选项（desktop langchain-tool-adapter ToolAdapterOptions 的
@@ -424,7 +429,13 @@ export interface GraphExecutorPorts {
    * 64KB 截断，外置绝不炸 run。缺席即降级（旧装配面/测试零改动兼容） */
   writeRunAsset?(relPath: string, content: string): Promise<string | null>;
 
-  // ---- 引擎面（LangChain 工厂 + 凭证 + 签名） ----
+  // ---- 引擎面（LangChain 工厂 + 凭证 + 签名 + 编译口） ----
+  /** compile 口透传项（A1 批 Task 1）：checkpointer/interruptBefore/
+   * interruptAfter 经 compileStateGraph 第三参直落 StateGraph.compile()。
+   * 进程级资源经 install 面注入（与 A3 装配习惯一致——Task 2 的
+   * checkpoint-store 单例懒建正合 install 生命周期）；缺席即不传第三参，
+   * 未接 saver 的路径 deps mock 两参量纲不变（行为零变化） */
+  graphCompileOptions?(): GraphCompileOptions;
   /** LangChain 模型构造（desktop langchain-model-factory） */
   createChatModel(
     provider: ProviderRuntimeInfo,

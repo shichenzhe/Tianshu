@@ -43,11 +43,7 @@ import { openSecret } from "../../security/secret-field";
 import { signAcs3 } from "./acs3-sign";
 import { formatDbResult, runDatabaseQuery } from "./db-client";
 import { recordGraphMonitorEvents } from "../monitor/monitor-events";
-import {
-  installGraphExecutor,
-  type ExecutorToolDefinition,
-  type GraphExecutorPorts,
-} from "@tianshu/core";
+import { installGraphExecutor, type GraphExecutorPorts } from "@tianshu/core";
 
 /** 宿主注入面：原实现各宿主调用点 → 原宿主模块委托（载荷逐点一致；
  * 方法语法成员可直接落模块函数，实现不依赖 this） */
@@ -132,22 +128,13 @@ const ports: GraphExecutorPorts = {
   },
 
   // ---- 引擎面（LangChain 工厂 + 凭证解密 + ACS3 签名） ----
-  // options 缺席时收拢为双参调用：原实现 polishNodePrompt 即两参直调
-  // （mock 断言按实参个数匹配），core 包装层会透传显式 undefined——
-  // 在此恢复原调用量纲，vi.fn 断言链零改动
-  createChatModel: (provider, modelId, options) =>
-    options === undefined
-      ? createChatModel(provider, modelId)
-      : createChatModel(provider, modelId, options),
-  // 宿主 ToolResult（string | 判别联合）与 core ExecutorToolDefinition
-  // （object 投影）存在类型缝隙——运行时产物即 ToolDefinition 原对象
-  // 零转换透传，仅类型面经断言收口（defs 流向 collectTools → 本成员）
-  toLangChainTools: (defs, agent, opts) =>
-    toLangChainTools(
-      defs as unknown as Parameters<typeof toLangChainTools>[0],
-      agent,
-      opts,
-    ),
+  // 双参量纲收口移 core 侧（A1 批 Task 1：defaultDeps options===undefined
+  // 条件透传），装配层直接引用原函数——vi.fn 实参个数断言链零改动
+  createChatModel,
+  // 宿主 ToolDefinition 与 core ExecutorToolDefinition 自 A1 批 Task 1
+  // 起双向兼容（execute 放宽 Promise<ToolResult>，tool-result 单源）——
+  // 运行时产物即 ToolDefinition 原对象零转换透传，类型桥 retired
+  toLangChainTools: (defs, agent, opts) => toLangChainTools(defs, agent, opts),
   openProviderSecrets,
   signAcs3,
 
@@ -159,12 +146,9 @@ const ports: GraphExecutorPorts = {
 
   // ---- automation 面（断环摘取四符号：runner 调 executor、executor
   // 经注入单向回调，core 不内联任何一份实现） ----
-  collectTools: async (workspacePath, skills, disabled) =>
-    (await collectTools(
-      workspacePath,
-      skills,
-      disabled,
-    )) as unknown as ExecutorToolDefinition[],
+  // 返回 cast retired（A1 批 Task 1）：execute 放宽后宿主 ToolDefinition
+  // 与 core 投影双向兼容，原函数直接引用
+  collectTools,
   resolveAutomationPermissions,
   rememberedToolOf,
   advanceTask,

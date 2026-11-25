@@ -3,14 +3,19 @@
 // start→llm→END 图，断言 executeGraphRun 全链路落迹：run 行创建、
 // graphRunNode upsert、trace 追加、节点状态推送（对齐 desktop
 // tests/ai/graph-executor.test.ts 的装配形态，零宿主依赖）。
+// A1 批 Task 1 增补：graphCompileOptions port → deps.compileStateGraph
+// 第三参透传（缺席即两参量纲不变，未接 saver 路径行为零变化）。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { MemorySaver } from "@langchain/langgraph";
+import { compileStateGraph } from "../graph-compiler";
 import {
   createBoundExecutor,
   executeGraphRun,
   graphExecutor,
   installGraphExecutor,
   resetGraphExecutor,
+  type GraphExecutorDeps,
   type GraphExecutorPorts,
   type GraphRow,
 } from "./index";
@@ -446,5 +451,73 @@ describe("executeGraphRun 环图重入轮次保真（C3-b）", () => {
       "back",
       "loop",
     ]);
+  });
+});
+
+describe("executeGraphRun 编译口透传（A1 批 Task 1）", () => {
+  /** deps 注入面：fake 模型 + 空 tools + spy 包真 compileStateGraph
+   * （server spec makeDeps 同款形态） */
+  const makeDeps = (
+    compileSpy: GraphExecutorDeps["compileStateGraph"],
+  ): GraphExecutorDeps => ({
+    createChatModel: () => fakeModel as unknown as BaseChatModel,
+    toLangChainTools: () => [],
+    compileStateGraph: compileSpy,
+  });
+
+  it("graphCompileOptions port 注入：checkpointer 经 deps.compileStateGraph 第三参透传（真 saver 全程跑通）", async () => {
+    const { ports } = makePorts();
+    const saver = new MemorySaver();
+    const compileSpy = vi.fn(compileStateGraph);
+    installGraphExecutor({
+      ...ports,
+      graphCompileOptions: () => ({ checkpointer: saver }),
+    });
+
+    const status = await executeGraphRun(
+      {
+        graph: twoNodeGraph,
+        task: null,
+        inputs: { topic: "天枢" },
+        triggerType: "manual",
+        attempt: 1,
+        abort: new AbortController().signal,
+        workspace: { id: 9, directoryPath: null },
+      },
+      makeDeps(compileSpy),
+    );
+
+    // 真 MemorySaver 挂上后 run 照常成功（thread_id 为 executor 既有注入）
+    expect(status).toBe("success");
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+    expect(compileSpy).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      { checkpointer: saver },
+    );
+  });
+
+  it("port 缺席：deps.compileStateGraph 两参调用（量纲不变，行为零变化）", async () => {
+    const { ports } = makePorts();
+    const compileSpy = vi.fn(compileStateGraph);
+    installGraphExecutor(ports);
+
+    const status = await executeGraphRun(
+      {
+        graph: twoNodeGraph,
+        task: null,
+        inputs: { topic: "天枢" },
+        triggerType: "manual",
+        attempt: 1,
+        abort: new AbortController().signal,
+        workspace: { id: 9, directoryPath: null },
+      },
+      makeDeps(compileSpy),
+    );
+
+    expect(status).toBe("success");
+    expect(compileSpy).toHaveBeenCalledTimes(1);
+    // 恰两实参：未接 checkpointer 的路径 deps mock 量纲与 A3 前一致
+    expect(compileSpy.mock.calls[0]).toHaveLength(2);
   });
 });

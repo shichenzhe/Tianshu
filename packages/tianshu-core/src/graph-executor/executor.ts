@@ -10,9 +10,11 @@
 /** 图执行编排（spec §4）：run 落库 → 逐节点（模板渲染 → LangChain 模型/
  * agent → 节点详情落 graphRunNode → trace 追加）→ 收尾（run/task/
  * usage）。全部异常吞掉落库返回 "failed"，绝不向调用方抛。
- * checkpointer 不接：JS LangGraph 的 MemorySaver 只能挂 compile() 期，
- * 而 compileStateGraph（T7 冻结）不透出该口；v1 无 resume/interrupt
- * 消费方，invoke 仍带 thread_id 供未来接入即换。 */
+ * checkpointer 解封（A1 批 Task 1）：compileStateGraph 透出
+ * checkpointer/interruptBefore/interruptAfter compile 口（T7 冻结的
+ * 「接入即换」兑现），经可选 port graphCompileOptions 注入——缺席即
+ * 两参调用（未接 saver 路径行为零变化）；invoke 既有 thread_id 供
+ * 断点续跑同 thread 重入。 */
 import * as path from "node:path";
 import * as os from "node:os";
 import { spawn } from "node:child_process";
@@ -150,17 +152,18 @@ export interface GraphRunParams {
 
 /** 依赖注入 seam：测试经模块 mock 替换三件，产线取 ports 注入的
  * 宿主实现（desktop 经装配层 mock 链继续生效）。toLangChainTools 的
- * defs 参数取宽松 unknown[]（方法语法参数双变）——宿主真实适配器的
- * ToolDefinition 与 core ExecutorToolDefinition 存在 documented 类型缝隙
- * （ToolResult string 判别联合 vs object 投影，desktop 装配层同注），
- * deps seam 是宿主注入面，宽松形让 server spec 直注本厂适配器零改动；
- * 运行时流经的即宿主原对象（装配层 collectTools 产出）零转换 */
+ * defs 参数曾取宽松 unknown[]（宿主 ToolDefinition 与 core 投影存在
+ * ToolResult/object 类型缝隙）——A1 批 Task 1 起 ExecutorToolDefinition.
+ * execute 放宽为 Promise<ToolResult>（tool-result 单源），缝隙双向
+ * 消除、收紧回 ports 形参类型；deps seam 仍是宿主注入面，server spec
+ * 直注本厂适配器经方法双变零改动，运行时流经的即宿主原对象（装配层
+ * collectTools 产出）零转换 */
 export interface GraphExecutorDeps {
   createChatModel(
     ...args: Parameters<GraphExecutorPorts["createChatModel"]>
   ): ReturnType<GraphExecutorPorts["createChatModel"]>;
   toLangChainTools(
-    defs: unknown[],
+    defs: Parameters<GraphExecutorPorts["toLangChainTools"]>[0],
     agent: Parameters<GraphExecutorPorts["toLangChainTools"]>[1],
     opts: Parameters<GraphExecutorPorts["toLangChainTools"]>[2],
   ): ReturnType<GraphExecutorPorts["toLangChainTools"]>;
@@ -168,14 +171,16 @@ export interface GraphExecutorDeps {
 }
 
 const defaultDeps: GraphExecutorDeps = {
+  // options 缺席收拢为双参调用（A1 批 Task 1 自 desktop 装配层收编）：
+  // 真函数第三参可选（内部 options ?? {} 收口），2/3 参运行时全等——
+  // 条件仅恢复 vi.fn 严格实参个数匹配的原量纲（polishNodePrompt 两参
+  // 直调；modelFor 恒传对象第三参不受影响）
   createChatModel: (provider, modelId, options) =>
-    graphExecutor().createChatModel(provider, modelId, options),
+    options === undefined
+      ? graphExecutor().createChatModel(provider, modelId)
+      : graphExecutor().createChatModel(provider, modelId, options),
   toLangChainTools: (defs, agent, opts) =>
-    graphExecutor().toLangChainTools(
-      defs as Parameters<GraphExecutorPorts["toLangChainTools"]>[0],
-      agent,
-      opts,
-    ),
+    graphExecutor().toLangChainTools(defs, agent, opts),
   compileStateGraph,
 };
 
@@ -409,7 +414,12 @@ async function runGraph(
       ];
     }),
   );
-  const compiled = deps.compileStateGraph(json, handlers);
+  // 编译口透传（A1 批 Task 1）：port 注入即带第三参（checkpointer/
+  // interrupt 编排），缺席即两参——deps mock 量纲与 A3 前一致
+  const compileOpts = graphExecutor().graphCompileOptions?.();
+  const compiled = compileOpts
+    ? deps.compileStateGraph(json, handlers, compileOpts)
+    : deps.compileStateGraph(json, handlers);
   const base = {
     runId,
     startedAt,

@@ -6,8 +6,12 @@
  * - addEdge(START, 入口) 直连合法（setEntryPoint 已废弃并推荐此法），无需 __entry__ 空节点
  * - recursionLimit 属 invoke 的 RunnableConfig，非 compile 选项——故返回 { graph, config }
  * - 图内 END 常量为 "__end__"，GraphJson 的 to 哨兵是 "END"，挂边时须翻译
- * - 未写入的 LastValue 通道读取得 undefined（不抛错），route 缺省或未映射均走 __fallback__ */
+ * - 未写入的 LastValue 通道读取得 undefined（不抛错），route 缺省或未映射均走 __fallback__
+ * - compile 口透出（A1 批 Task 1）：checkpointer/interruptBefore/
+ *   interruptAfter 经 GraphCompileOptions 直落 StateGraph.compile()——
+ *   仅已定义键透传，缺席/全空即无参调用（透传前行为逐字节一致） */
 import { END, START, StateGraph, Annotation } from "@langchain/langgraph";
+import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
 import type { GraphJson } from "./graph-schema";
 import type { FusedHit } from "./retrieval";
 import type { GraphInputValue } from "./graph-inputs";
@@ -44,6 +48,17 @@ export interface EdgePlan {
 export interface CompiledGraph {
   graph: ReturnType<typeof assembleGraph>;
   config: { recursionLimit: number };
+}
+
+/** compile 口透传项（A1 批 Task 1）：直落 StateGraph.compile() 参数——
+ * checkpointer 挂 saver（断点续跑/interrupt 的持久化基座），interruptBefore/
+ * After 为挂起节点名（HITL；compile 期 validate 不存在的节点名即抛）。
+ * 类型源 @langchain/langgraph-checkpoint（langgraph 1.6.0 常规依赖，
+ * BaseCheckpointSaver 官方契约位）；type-only import，emit 零影响 */
+export interface GraphCompileOptions {
+  checkpointer?: BaseCheckpointSaver;
+  interruptBefore?: Array<string>;
+  interruptAfter?: Array<string>;
 }
 
 const ROUTE_FALLBACK = "__fallback__";
@@ -113,7 +128,27 @@ function buildNodeActions(
   return nodeActions;
 }
 
-function assembleGraph(json: GraphJson, handlers: Record<string, NodeHandler>) {
+/** 仅已定义键落 compile 参数对象；全空/缺席即无参调用（与透传前逐字节
+ * 一致——未接 checkpointer 的路径行为零变化，A1 批不变量） */
+function compileParamsOf(opts: GraphCompileOptions) {
+  const params: GraphCompileOptions = {};
+  if (opts.checkpointer !== undefined) {
+    params.checkpointer = opts.checkpointer;
+  }
+  if (opts.interruptBefore !== undefined) {
+    params.interruptBefore = opts.interruptBefore;
+  }
+  if (opts.interruptAfter !== undefined) {
+    params.interruptAfter = opts.interruptAfter;
+  }
+  return Object.keys(params).length > 0 ? params : undefined;
+}
+
+function assembleGraph(
+  json: GraphJson,
+  handlers: Record<string, NodeHandler>,
+  opts: GraphCompileOptions,
+) {
   const entry = findEntryNode(json);
   const { direct, conditional } = buildEdgePlan(json);
   const graph = new StateGraph(GraphState)
@@ -138,15 +173,17 @@ function assembleGraph(json: GraphJson, handlers: Record<string, NodeHandler>) {
       pathMap,
     );
   }
-  return graph.compile();
+  const params = compileParamsOf(opts);
+  return params === undefined ? graph.compile() : graph.compile(params);
 }
 
 export function compileStateGraph(
   json: GraphJson,
   handlers: Record<string, NodeHandler>,
+  opts?: GraphCompileOptions,
 ): CompiledGraph {
   return {
-    graph: assembleGraph(json, handlers),
+    graph: assembleGraph(json, handlers, opts ?? {}),
     config: { recursionLimit: GRAPH_RECURSION_LIMIT },
   };
 }

@@ -41,7 +41,6 @@ import {
   computeNextRun,
   installGraphExecutor,
   isRememberedPermission,
-  type ExecutorToolDefinition,
   type GraphExecutorPorts,
   type GraphHttpUrlPolicy,
   type ScheduleConfig,
@@ -245,11 +244,12 @@ const ports: GraphExecutorPorts = {
   // （autoDenyApprovals，无应答方 ask 即拒，spec §12 偏离 2 等价）；core
   // onToolCall 钩子在 server 适配器无此面 → 经 onChunk tool-update 终态
   // 投影等价记录（done/denied/error 三终态，ok=done）。多余键 server
-  // 门禁不读，透传无害
+  // 门禁不读，透传无害。defs 类型桥 retired（A1 批 Task 1）：execute
+  // 放宽 Promise<ToolResult> 后宿主 ToolDefinition 与 core 投影双向兼容
   toLangChainTools: (defs, agent, opts) => {
     const onToolCall = opts?.onToolCall;
     return toLangChainTools(
-      defs as unknown as Parameters<typeof toLangChainTools>[0],
+      defs,
       { ...agent, autoDenyApprovals: true },
       {
         abortSignal: opts?.abortSignal,
@@ -287,12 +287,9 @@ const ports: GraphExecutorPorts = {
   loadSkills,
 
   // ---- automation 面（断环摘取段四符号居本文件尾段，见下） ----
-  collectTools: async (workspacePath, skills, disabled) =>
-    (await collectTools(
-      workspacePath,
-      skills,
-      disabled,
-    )) as unknown as ExecutorToolDefinition[],
+  // 返回 cast retired（A1 批 Task 1）：execute 放宽后本厂 ToolDefinition
+  // 与 core 投影双向兼容，原函数直接引用
+  collectTools,
   resolveAutomationPermissions,
   rememberedToolOf: (workspaceId) => (toolName, input) =>
     workspaceId == null

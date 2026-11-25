@@ -77,6 +77,8 @@ export function makeOAuthProvider(
     tokens: async () => state.tokens,
     saveTokens: async (tokens) => {
       state.tokens = tokens;
+      // 落库时刻随写（oauthSummary 过期判定源）
+      state.tokensSavedAt = Date.now();
       await persist();
     },
     saveCodeVerifier: async (codeVerifier) => {
@@ -155,6 +157,14 @@ const authInFlight = new Map<number, Promise<unknown>>();
 /** 非交互等待方的 redirect_uri 占位（不落授权请求——onRedirect 为 no-op） */
 const NON_INTERACTIVE_REDIRECT = "http://127.0.0.1:9/callback";
 
+/** 授权待办错误标记（manager connect 记 authRequired 位——reconnect 即授权入口） */
+function tagAuthRequired(e: unknown): unknown {
+  if (e instanceof Error) {
+    (e as { mcpOAuth?: boolean }).mcpOAuth = true;
+  }
+  return e;
+}
+
 /**
  * OAuth 增量连接编排（createDefaultClient http+oauthState 分支）。
  * 代际/并发守卫：同 server 并发触达时仅首个流程开浏览器，等待方待其
@@ -176,7 +186,12 @@ export async function connectHttpOAuth(
         onRedirect: () => undefined,
       },
     );
-    return io.newAttempt(waiter).connect();
+    try {
+      return await io.newAttempt(waiter).connect();
+    } catch (e) {
+      // 首流程授权未成（用户未完成/失败）仍需授权：标记待授权位
+      throw tagAuthRequired(e);
+    }
   }
   const flow = (async (): Promise<McpClientLike> => {
     if (!row.url) throw new Error(`MCP 服务 ${row.name} 缺少 url`);
@@ -194,9 +209,19 @@ export async function connectHttpOAuth(
       } catch (e) {
         if (!(e instanceof UnauthorizedError)) throw e;
         // SDK 已回调 redirectToAuthorization（授权页已开）：等 loopback 回调
-        const callback = await loopback.waitForCode();
-        await attempt.finishAuth(callback.code);
-        return await attempt.connect();
+        try {
+          const callback = await loopback.waitForCode();
+          await attempt.finishAuth(callback.code);
+        } catch (authError) {
+          // 授权未完成（超时/关停/换码失败）：待授权位，重连可重入授权流
+          throw tagAuthRequired(authError);
+        }
+        try {
+          return await attempt.connect();
+        } catch (e2) {
+          // 换码后仍 401（服务器侧会话/授权异常）——仍属待授权范畴
+          throw tagAuthRequired(e2);
+        }
       }
     } finally {
       await loopback.close();

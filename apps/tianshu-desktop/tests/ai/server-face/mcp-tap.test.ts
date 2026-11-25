@@ -281,3 +281,77 @@ describe("mcp-tap（A4 MCP 批）", () => {
     await face.setEnabled(1, false, UID);
   });
 });
+
+describe("mcp-tap（B1 OAuth 批：authRequired/oauth 摘要与写面拒绝）", () => {
+  it("statuses 透传 authRequired（缺省省略——契约可选段）", async () => {
+    const repo = new McpRepoDouble();
+    repo.statuses = async () => [
+      {
+        id: 1,
+        name: "saas",
+        state: "error",
+        toolCount: 0,
+        authRequired: true,
+      },
+      { id: 2, name: "hub-b", state: "connected", toolCount: 1 },
+    ];
+    const face = createMcpsFace(repo as unknown as McpRepoSubset);
+    const statuses = await face.statuses(UID);
+    expect(statuses).toEqual([
+      {
+        id: 1,
+        name: "saas",
+        state: "error",
+        toolCount: 0,
+        authRequired: true,
+      },
+      { id: 2, name: "hub-b", state: "connected", toolCount: 1 },
+    ]);
+  });
+
+  it("detail 透 oauth 摘要枚举（不透 token 原文）", async () => {
+    const { face } = makeFace([
+      record({
+        oauth: "authorized",
+        headers: '{"Authorization":"Bearer sk-live-secret"}',
+      }),
+    ]);
+    const detail = await face.detail(1, UID);
+    expect(detail.oauth).toBe("authorized");
+    expect(JSON.stringify(detail)).not.toContain("sk-live");
+  });
+
+  it("detail oauth 缺省段省略（旧记录兼容）", async () => {
+    const { face } = makeFace();
+    const detail = await face.detail(1, UID);
+    expect("oauth" in detail).toBe(false);
+  });
+
+  it("save 拒绝 oauth 字段（token 管理仅被控端）：MCP_INVALID", async () => {
+    const { face, repo } = makeFace();
+    for (const extra of [
+      { oauthToken: "enc:v1:stolen" },
+      { oauth: "authorized" },
+      { oauthState: { tokens: { access_token: "at" } } },
+      { tokens: { access_token: "at", token_type: "Bearer" } },
+      { codeVerifier: "v" },
+      { clientInformation: { client_id: "c" } },
+    ]) {
+      try {
+        await face.save(
+          {
+            id: 1,
+            name: "hub-a",
+            url: "https://mcp.example.com/v2",
+            ...extra,
+          } as never,
+          UID,
+        );
+        expect.unreachable();
+      } catch (error) {
+        expect((error as { code: string }).code).toBe("MCP_INVALID");
+      }
+    }
+    expect(repo.lastUpdate).toBeNull();
+  });
+});

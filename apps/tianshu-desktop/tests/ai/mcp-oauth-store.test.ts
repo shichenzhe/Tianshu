@@ -95,3 +95,45 @@ describe("readOAuthToken", () => {
     expect(await readOAuthToken({ oauthToken: "sealed:mcp.oauth:not-json" })).toBeUndefined();
   });
 });
+
+describe("oauthSummary 授权态摘要（B1 Task 4：detail 面枚举源）", () => {
+  it("无授权态 → none", async () => {
+    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    expect(oauthSummary(undefined)).toBe("none");
+    expect(oauthSummary({ codeVerifier: "half" })).toBe("none");
+  });
+
+  it("有 tokens 未过期 → authorized（缺 savedAt 乐观视为有效，连接期自会刷新）", async () => {
+    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    const now = Date.now();
+    expect(
+      oauthSummary({
+        tokens: { access_token: "at", token_type: "Bearer", expires_in: 3600 },
+        tokensSavedAt: now,
+      }),
+    ).toBe("authorized");
+    expect(
+      oauthSummary({
+        tokens: { access_token: "at", token_type: "Bearer" },
+      }),
+    ).toBe("authorized");
+  });
+
+  it("tokens 已过期（savedAt+expires_in 秒早于现在）→ expired", async () => {
+    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    // expires_in 单位为秒：60s 前保存、有效期 1s 已过
+    expect(
+      oauthSummary({
+        tokens: { access_token: "at", token_type: "Bearer", expires_in: 1 },
+        tokensSavedAt: Date.now() - 60_000,
+      }),
+    ).toBe("expired");
+    // 有效期 0 秒：保存于 5ms 前即已过期
+    expect(
+      oauthSummary({
+        tokens: { access_token: "at", token_type: "Bearer", expires_in: 0 },
+        tokensSavedAt: Date.now() - 5,
+      }),
+    ).toBe("expired");
+  });
+});

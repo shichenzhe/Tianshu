@@ -112,7 +112,8 @@ function maskJsonRecord(raw: string | undefined): Record<string, string> {
 }
 
 /** detail DTO：stdio 类型仅回摘要字段（args/env 不回传——进程执行面参数
- *  不透出）；HTTP 类型 args 透传（通常空数组），env/headers 恒掩码 */
+ *  不透出）；HTTP 类型 args 透传（通常空数组），env/headers 恒掩码；
+ *  oauth 授权摘要枚举透传（B1，token 原文不出被控端） */
 function toDetail(record: McpServerRecord): McpDetailResult {
   const base = {
     id: record.id,
@@ -122,11 +123,16 @@ function toDetail(record: McpServerRecord): McpDetailResult {
     url: record.url ?? null,
     enabled: record.enabled,
   };
+  const oauth =
+    record.oauth !== undefined
+      ? { oauth: record.oauth }
+      : ({} as { oauth?: McpDetailResult["oauth"] });
   if (record.transport !== "http") {
-    return { ...base, args: [], env: {}, headers: {} };
+    return { ...base, ...oauth, args: [], env: {}, headers: {} };
   }
   return {
     ...base,
+    ...oauth,
     args: parseArgs(record.args),
     env: maskJsonRecord(record.env),
     headers: maskJsonRecord(record.headers),
@@ -153,6 +159,17 @@ function toUpdateParams(
   };
 }
 
+/** OAuth 字段写面拒绝名单（B1）：token 管理仅被控端（OAuth 流内落库），
+ *  移动端载荷不得携带任何授权态字段 */
+const OAUTH_WRITE_FORBIDDEN_KEYS = [
+  "oauthToken",
+  "oauth",
+  "oauthState",
+  "tokens",
+  "codeVerifier",
+  "clientInformation",
+] as const;
+
 export function createMcpsFace(repo: McpRepoSubset): ServerFaceMcps {
   const save = async (
     payload: McpSavePayload,
@@ -160,6 +177,16 @@ export function createMcpsFace(repo: McpRepoSubset): ServerFaceMcps {
   ): Promise<McpDetailResult> => {
     if (!/^https?:\/\//i.test(payload.url)) {
       throw new FaceMcpError("MCP_INVALID", "url 必须为 http(s) 地址");
+    }
+    const forbidden = OAUTH_WRITE_FORBIDDEN_KEYS.find(
+      (key) =>
+        (payload as unknown as Record<string, unknown>)[key] !== undefined,
+    );
+    if (forbidden) {
+      throw new FaceMcpError(
+        "MCP_INVALID",
+        `OAuth 授权由被控端管理，写面不接受 ${forbidden} 字段`,
+      );
     }
     if (payload.id != null) {
       const existing = await mustGet(repo, payload.id, userId);
@@ -209,6 +236,10 @@ export function createMcpsFace(repo: McpRepoSubset): ServerFaceMcps {
         state: status.state,
         toolCount: status.toolCount,
         ...(status.error !== undefined ? { error: status.error } : {}),
+        // B1：OAuth 待授权透传（reconnect 即授权入口）
+        ...(status.authRequired !== undefined && status.authRequired !== false
+          ? { authRequired: status.authRequired }
+          : {}),
       })),
     save,
     remove: async (id, userId) => {

@@ -23,6 +23,8 @@ export interface McpServerRecord {
   /** JSON 字符串（含 Bearer 等认证头），UI 层 parse/stringify */
   headers?: string;
   enabled: boolean;
+  /** OAuth 授权摘要（B1）：none/authorized/expired——token 原文不出主进程 */
+  oauth?: "none" | "authorized" | "expired";
   createdAt: string;
   updatedAt: string;
 }
@@ -62,6 +64,8 @@ export interface McpServerStatus {
   /** 工具面超预算已折叠（聚合两跳注入；UI 暂不消费，2026-11-01 批） */
   deferred: boolean;
   error?: string;
+  /** OAuth 待授权（B1）：reconnect 即授权入口 */
+  authRequired?: boolean;
 }
 
 /** sync 结果计数（toast 汇总用） */

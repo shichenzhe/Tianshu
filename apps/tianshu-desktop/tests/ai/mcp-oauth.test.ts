@@ -71,7 +71,7 @@ describe("makeOAuthProvider 持久面往返", () => {
     expect(await provider.codeVerifier()).toBe("verifier-0");
   });
 
-  it("saveTokens 写回密封列并即时可读（合并保留其余字段）", async () => {
+  it("saveTokens 写回密封列并即时可读（合并保留其余字段 + 落库时刻戳）", async () => {
     const { provider } = makeProvider({ state: initialState });
     const next = {
       access_token: "at-1",
@@ -86,6 +86,7 @@ describe("makeOAuthProvider 持久面往返", () => {
         state: {
           clientInformation: initialState.clientInformation,
           tokens: next,
+          tokensSavedAt: expect.any(Number),
           codeVerifier: "verifier-0",
         },
       },

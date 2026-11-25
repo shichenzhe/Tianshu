@@ -253,3 +253,42 @@ describe("repo 联动点解密直达 manager（Application findMany 同款）", 
     );
   });
 });
+
+describe("list 记录 oauth 摘要（detail 面数据源，token 不出）", () => {
+  it("授权态行列 → record.oauth 摘要枚举；无授权态 → none", async () => {
+    const repo = new McpRepository(
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      undefined as any,
+    );
+    await repo.create(
+      {
+        name: "saas-ok",
+        transport: "http",
+        url: "https://mcp.example.com/a",
+        enabled: false,
+      },
+      1,
+    );
+    await repo.create(
+      {
+        name: "saas-authed",
+        transport: "http",
+        url: "https://mcp.example.com/b",
+        enabled: false,
+        headers: JSON.stringify({ "X-K": "v" }),
+      },
+      1,
+    );
+    // 手工植入授权态（生产经 OAuth 流落库）
+    table[1].oauthToken = `sealed:mcp.oauth:${JSON.stringify({
+      tokens: { access_token: "at-secret", token_type: "Bearer" },
+      tokensSavedAt: Date.now(),
+    })}`;
+    const records = await repo.list(1);
+    expect(records.find((r) => r.name === "saas-ok")?.oauth).toBe("none");
+    expect(records.find((r) => r.name === "saas-authed")?.oauth).toBe(
+      "authorized",
+    );
+    expect(JSON.stringify(records)).not.toContain("at-secret");
+  });
+});

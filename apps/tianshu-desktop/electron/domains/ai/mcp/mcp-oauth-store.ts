@@ -25,12 +25,35 @@ const OAUTH_FIELD = "mcp.oauth";
  * OAuth 授权态（SDK OAuthClientProvider 全持久面）：
  * - clientInformation：DCR 动态注册结果（client_id/secret）
  * - tokens：访问/刷新令牌（含 expires_in）
+ * - tokensSavedAt：tokens 落库时刻（epoch ms——oauthSummary 过期判定）
  * - codeVerifier：PKCE verifier（半完成授权态跨进程重启恢复用）
  */
 export interface McpOAuthState {
   clientInformation?: OAuthClientInformationMixed;
   tokens?: OAuthTokens;
+  tokensSavedAt?: number;
   codeVerifier?: string;
+}
+
+/** 授权摘要枚举（detail 面透出——token 不出） */
+export type McpOAuthSummary = "none" | "authorized" | "expired";
+
+/**
+ * 授权态 → 摘要枚举：无 tokens → none；tokensSavedAt + expires_in 已过 →
+ * expired；其余（含缺 savedAt 的乐观态——连接期 SDK 自会刷新）→ authorized
+ */
+export function oauthSummary(state: McpOAuthState | undefined): McpOAuthSummary {
+  if (!state?.tokens) return "none";
+  const savedAt = state.tokensSavedAt;
+  const expiresIn = state.tokens.expires_in;
+  if (
+    typeof savedAt === "number" &&
+    typeof expiresIn === "number" &&
+    Date.now() > savedAt + expiresIn * 1000
+  ) {
+    return "expired";
+  }
+  return "authorized";
 }
 
 /** 密封列原文 → 授权态（空/坏值容错 undefined） */

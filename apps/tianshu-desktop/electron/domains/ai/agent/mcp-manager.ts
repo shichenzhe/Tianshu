@@ -11,7 +11,11 @@
 import { z } from "zod";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import {
+  StreamableHTTPClientTransport,
+  StreamableHTTPError,
+} from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/client/auth.js";
 import {
   estimateTokens,
   surfaceBudgetFor,
@@ -93,6 +97,8 @@ export interface McpServerStatus {
   /** 工具面超预算已折叠（聚合两跳注入；toolCount 仍为元数据工具数） */
   deferred: boolean;
   error?: string;
+  /** OAuth 待授权（B1）：连接失败需用户完成/重做授权（reconnect 即授权入口） */
+  authRequired?: boolean;
 }
 
 interface McpManagerDeps {
@@ -120,6 +126,17 @@ interface ServerRecord {
   mcpTools: Array<
     Awaited<ReturnType<McpClientLike["listTools"]>>["tools"][number]
   >;
+  /** OAuth 待授权（mcpOAuth 错误标记置位；成功/停用复位） */
+  authRequired: boolean;
+}
+
+/** OAuth 路径错误标记（mcp-oauth 抛出/401 探测转道时附加的结构属性） */
+export function isOAuthError(e: unknown): boolean {
+  return (
+    typeof e === "object" &&
+    e !== null &&
+    (e as { mcpOAuth?: unknown }).mcpOAuth === true
+  );
 }
 
 /** 服务器内工具的统一前缀 */
@@ -207,6 +224,19 @@ export function mergeStdioEnv(
   return proxyEnv ? { ...row.env, ...proxyEnv } : row.env;
 }
 
+/**
+ * RFC 9728 发现探测（401 后判 OAuth 能力）：/.well-known/oauth-protected-resource
+ * 有文档 = OAuth MCP（转授权流）；404 = 非 OAuth（undefined）；探测自身网络
+ * 异常按非 OAuth 处理（原 401 错误语义透传，不吞错也不误开授权流）
+ */
+async function probeOAuthDiscovery(url: string): Promise<boolean> {
+  try {
+    return (await discoverOAuthProtectedResourceMetadata(url)) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
 /** 生产 client 工厂：SDK 唯一 import/构造点（其余仅依赖 McpClientLike） */
 export async function createDefaultClient(
   row: McpServerConfig,
@@ -226,6 +256,26 @@ export async function createDefaultClient(
     transport = new StreamableHTTPClientTransport(new URL(row.url), {
       requestInit: { headers: row.headers ?? {} },
     });
+    const connectPlain = async (): Promise<McpClientLike> => {
+      const plainClient = new Client({ name: "tianshu", version: "1.0.0" });
+      await plainClient.connect(transport!);
+      return plainClient as McpClientLike;
+    };
+    try {
+      return await connectPlain();
+    } catch (e) {
+      // 首次接入 OAuth 服务（无授权态）：401 且 RFC 9728 发现确认 OAuth
+      // → 转授权流（reconnect/首连即授权入口）；非 OAuth 401（静态
+      // headers 凭证错误等）原样透传，静态 headers 路径行为不变
+      if (e instanceof StreamableHTTPError && e.code === 401) {
+        const oauthCapable = await probeOAuthDiscovery(row.url);
+        if (oauthCapable) {
+          const { connectHttpOAuth } = await import("./mcp-oauth");
+          return connectHttpOAuth(row);
+        }
+      }
+      throw e;
+    }
   } else {
     if (!row.command) throw new Error(`MCP 服务 ${row.name} 缺少 command`);
     transport = new StdioClientTransport({
@@ -284,6 +334,7 @@ export class McpManager {
     const myGeneration = ++record.generation;
     record.state = "connecting";
     record.error = undefined;
+    record.authRequired = false;
     const previousClient = record.client;
     record.client = undefined;
     unregisterTools(toolPrefix(row.name));
@@ -334,6 +385,8 @@ export class McpManager {
       record.directDefs = [];
       record.mcpTools = [];
       record.error = e instanceof Error ? e.message : String(e);
+      // OAuth 待授权位（B1）：授权流超时/换码失败/401 待授权等标记错误置位
+      record.authRequired = isOAuthError(e);
     }
   }
 
@@ -365,6 +418,7 @@ export class McpManager {
         record.surfaceTokens = 0;
         record.directDefs = [];
         record.mcpTools = [];
+        record.authRequired = false;
         record.state = client ? "error" : record.state;
         if (client) {
           void closeQuietly(client);
@@ -390,6 +444,7 @@ export class McpManager {
     record.directDefs = [];
     record.mcpTools = [];
     record.error = undefined;
+    record.authRequired = false;
     if (client) {
       await closeQuietly(client);
     }
@@ -403,6 +458,8 @@ export class McpManager {
       toolCount: record.toolCount,
       deferred: record.deferred,
       error: record.error,
+      // 契约可选段：仅待授权时透出（false 不占载荷）
+      ...(record.authRequired ? { authRequired: true } : {}),
     }));
   }
 
@@ -418,6 +475,7 @@ export class McpManager {
         surfaceTokens: 0,
         directDefs: [],
         mcpTools: [],
+        authRequired: false,
       };
       this.records.set(row.id, record);
     }

@@ -131,3 +131,44 @@ describe("assertMcpHttpUrlAllowed 任意 URL 网络门（授权页复用）", ()
     ).not.toThrow();
   });
 });
+
+describe("McpManager authRequired（OAuth 待授权状态位）", () => {
+  it("OAuth 标记错误（mcpOAuth tag）→ authRequired true；普通错误 false；成功清位", async () => {
+    const { McpManager } = await import(
+      "../../electron/domains/ai/agent/mcp-manager"
+    );
+    const client = {
+      listTools: async () => ({ tools: [] }),
+      callTool: async () => ({ content: [] }),
+      close: async () => undefined,
+    };
+    const make = (impl: (row: unknown) => Promise<unknown>) =>
+      new McpManager({
+        createClient: impl as never,
+        prisma: { mcpServer: { findMany: async () => [] } },
+      });
+
+    const oauthErr = new Error("MCP_OAUTH_TIMEOUT: 授权回调等待超时");
+    (oauthErr as { mcpOAuth?: boolean }).mcpOAuth = true;
+    const mgr1 = make(async () => {
+      throw oauthErr;
+    });
+    await mgr1.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    expect(mgr1.getStatuses()[0]).toMatchObject({
+      state: "error",
+      authRequired: true,
+    });
+
+    const mgr2 = make(async () => {
+      throw new Error("connection refused");
+    });
+    await mgr2.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    expect(mgr2.getStatuses()[0]).toMatchObject({ state: "error" });
+    expect(mgr2.getStatuses()[0].authRequired).toBeUndefined();
+
+    const mgr3 = make(async () => client);
+    await mgr3.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    expect(mgr3.getStatuses()[0]).toMatchObject({ state: "connected" });
+    expect(mgr3.getStatuses()[0].authRequired).toBeUndefined();
+  });
+});

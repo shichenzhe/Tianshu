@@ -51,6 +51,7 @@ import McpServerApi, {
 import { mapIpcError } from "../../chat/lib/error-message";
 import {
   mergeTemplate,
+  hasAuthorizedOAuth,
   parseMcpConfig,
   recordsToJsonText,
   type McpServerJsonEntry,
@@ -263,6 +264,7 @@ export default function McpManageDialog({
             jsonText={jsonText}
             invalid={invalid}
             saving={saving}
+            hasOAuth={hasAuthorizedOAuth(servers)}
             onChange={(v) => setJsonText(v)}
             onBack={() => setMode("list")}
             onSave={handleSave}
@@ -447,12 +449,28 @@ function ServerRow({
   onDelete: (server: McpServerRecord) => void;
   t: TFunction;
 }) {
+  // OAuth 待授权（B1）：重连按钮即授权入口（tooltip 换文案）
+  const authRequired = status?.authRequired === true;
+  const reconnectLabel = authRequired
+    ? t("ai:mcp.authorize")
+    : t("ai:mcp.reconnect");
   return (
     <div className="bg-card flex items-center gap-3 rounded-lg border border-border/50 px-3 py-2.5">
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="truncate text-sm font-medium">{server.name}</span>
           <Badge variant="secondary">{t(`ai:mcp.${server.transport}`)}</Badge>
+          {authRequired && (
+            <Badge
+              variant="outline"
+              className="border-destructive/40 text-destructive"
+            >
+              {t("ai:mcp.authRequired")}
+            </Badge>
+          )}
+          {server.oauth === "expired" && !authRequired && (
+            <Badge variant="outline">{t("ai:mcp.oauthExpired")}</Badge>
+          )}
         </div>
         {status ? (
           <span
@@ -474,13 +492,13 @@ function ServerRow({
         aria-label={t("ai:mcp.enabled")}
       />
       {server.enabled && (
-        <IconTooltip label={t("ai:mcp.reconnect")}>
+        <IconTooltip label={reconnectLabel}>
           <Button
             variant="ghost"
             size="sm"
             className="h-8 w-8 p-0 hover:bg-primary-subtle hover:text-primary"
             onClick={() => onReconnect(server)}
-            aria-label={t("ai:mcp.reconnect")}
+            aria-label={reconnectLabel}
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </Button>
@@ -505,6 +523,7 @@ function EditPane({
   jsonText,
   invalid,
   saving,
+  hasOAuth,
   onChange,
   onBack,
   onSave,
@@ -513,6 +532,8 @@ function EditPane({
   jsonText: string;
   invalid: boolean;
   saving: boolean;
+  /** 存在 OAuth 授权态的连接器（B1）：编辑器提示授权由系统管理 */
+  hasOAuth: boolean;
   onChange: (v: string) => void;
   onBack: () => void;
   onSave: () => void;
@@ -554,6 +575,11 @@ function EditPane({
         <p className="mt-2 text-xs text-muted-foreground">
           {t("ai:mcp.market.jsonSyncNote")}
         </p>
+        {hasOAuth && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {t("ai:mcp.market.oauthNote")}
+          </p>
+        )}
       </DialogHeader>
       <div className="flex-1 overflow-y-auto p-5">
         <JsonConfigEditor

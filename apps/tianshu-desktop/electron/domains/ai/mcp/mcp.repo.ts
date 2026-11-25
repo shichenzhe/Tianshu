@@ -2,6 +2,7 @@ import { shell } from "electron";
 import { handleUser } from "../../../commons/ipc-user";
 import prisma from "../../../commons/prisma-client";
 import { openSecret, sealSecret } from "../../security/secret-field";
+import { oauthSummary, readOAuthToken } from "./mcp-oauth-store";
 import type { PrismaClient } from "../../../generated/prisma/client";
 import {
   McpManager,
@@ -68,6 +69,8 @@ export class McpRepository {
       url: row.url ?? undefined,
       headers: (await openSecret("mcp.headers", row.headers)) ?? undefined,
       enabled: row.enabled,
+      // OAuth 摘要枚举（B1）：token 原文不出主进程（掩码约束）
+      oauth: oauthSummary(await readOAuthToken(row)),
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };

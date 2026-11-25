@@ -263,8 +263,12 @@
       "errArgs": "\"{{value}}\": args must be an array of strings",
       "errEnv": "\"{{value}}\": env must be an object of string values",
       "errHeaders": "\"{{value}}\": headers must be an object of string values",
-      "errStructure": "Missing mcpServers object at top level"
-    }
+      "errStructure": "Missing mcpServers object at top level",
+      "oauthNote": "OAuth authorization for HTTP connectors is managed by the system (triggered via reconnect); authorization data is not part of the config"
+    },
+    "authRequired": "Authorization required",
+    "authorize": "Authorize & reconnect",
+    "oauthExpired": "Authorization expired"
   },
   "errors": {
     "AUTH_FAILED": "Authentication failed, please check the API Key",

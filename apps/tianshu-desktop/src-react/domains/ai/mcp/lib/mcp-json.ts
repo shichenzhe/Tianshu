@@ -205,6 +205,14 @@ function canonical(raw?: string | null): string | undefined {
   return value === undefined ? undefined : JSON.stringify(sortKeys(value));
 }
 
+/**
+ * 任一记录处于 OAuth 授权态（B1）：JSON 编辑器据此提示「OAuth 由系统
+ * 管理」——授权数据不在 mcp.json 中，编辑器只管连接参数
+ */
+export function hasAuthorizedOAuth(records: McpServerRecord[]): boolean {
+  return records.some((r) => r.oauth !== undefined && r.oauth !== "none");
+}
+
 function sortKeys(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(sortKeys);

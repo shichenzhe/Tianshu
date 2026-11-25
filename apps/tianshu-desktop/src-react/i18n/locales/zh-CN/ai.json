@@ -263,8 +263,12 @@
       "errArgs": "「{{value}}」：args 必须为字符串数组",
       "errEnv": "「{{value}}」：env 必须为字符串值对象",
       "errHeaders": "「{{value}}」：headers 必须为字符串值对象",
-      "errStructure": "顶层缺少 mcpServers 对象"
-    }
+      "errStructure": "顶层缺少 mcpServers 对象",
+      "oauthNote": "HTTP 连接器的 OAuth 授权由系统管理（经重连触发），配置中不含授权数据"
+    },
+    "authRequired": "需授权",
+    "authorize": "授权并重连",
+    "oauthExpired": "授权已过期"
   },
   "errors": {
     "AUTH_FAILED": "认证失败，请检查 API Key",

@@ -12,6 +12,8 @@ export interface McpStatusItemDto {
   state: string;
   toolCount: number;
   error?: string;
+  /** B1 OAuth：连接失败且需用户完成/重做授权（reconnect 即授权入口） */
+  authRequired?: boolean;
 }
 
 /** HTTP 单条 upsert：无 id 新建 / 有 id 更；url 必须 http(s)；
@@ -25,7 +27,8 @@ export interface McpSavePayload {
 }
 
 /** 详情读面（mcp/detail）：headers/env 恒掩码（有值回 REDACTED 占位）；
- *  args 仅 HTTP 类型回传（恒为空数组语义）；stdio 类型只回摘要字段 */
+ *  args 仅 HTTP 类型回传（恒为空数组语义）；stdio 类型只回摘要字段；
+ *  oauth 为授权态摘要枚举（B1）——token 原文不出被控端 */
 export interface McpDetailResult {
   id: number;
   name: string;
@@ -36,6 +39,8 @@ export interface McpDetailResult {
   args: string[];
   env: Record<string, string>;
   headers: Record<string, string>;
+  /** 授权摘要：none 未授权 / authorized 已授权 / expired 已过期（须重授权） */
+  oauth?: "none" | "authorized" | "expired";
 }
 
 export const MCP_ERROR_CODES = [

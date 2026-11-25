@@ -134,9 +134,8 @@ describe("assertMcpHttpUrlAllowed 任意 URL 网络门（授权页复用）", ()
 
 describe("McpManager authRequired（OAuth 待授权状态位）", () => {
   it("OAuth 标记错误（mcpOAuth tag）→ authRequired true；普通错误 false；成功清位", async () => {
-    const { McpManager } = await import(
-      "../../electron/domains/ai/agent/mcp-manager"
-    );
+    const { McpManager } =
+      await import("../../electron/domains/ai/agent/mcp-manager");
     const client = {
       listTools: async () => ({ tools: [] }),
       callTool: async () => ({ content: [] }),
@@ -153,7 +152,12 @@ describe("McpManager authRequired（OAuth 待授权状态位）", () => {
     const mgr1 = make(async () => {
       throw oauthErr;
     });
-    await mgr1.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    await mgr1.connect({
+      id: 1,
+      name: "a",
+      transport: "http",
+      url: "https://x",
+    });
     expect(mgr1.getStatuses()[0]).toMatchObject({
       state: "error",
       authRequired: true,
@@ -162,12 +166,22 @@ describe("McpManager authRequired（OAuth 待授权状态位）", () => {
     const mgr2 = make(async () => {
       throw new Error("connection refused");
     });
-    await mgr2.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    await mgr2.connect({
+      id: 1,
+      name: "a",
+      transport: "http",
+      url: "https://x",
+    });
     expect(mgr2.getStatuses()[0]).toMatchObject({ state: "error" });
     expect(mgr2.getStatuses()[0].authRequired).toBeUndefined();
 
     const mgr3 = make(async () => client);
-    await mgr3.connect({ id: 1, name: "a", transport: "http", url: "https://x" });
+    await mgr3.connect({
+      id: 1,
+      name: "a",
+      transport: "http",
+      url: "https://x",
+    });
     expect(mgr3.getStatuses()[0]).toMatchObject({ state: "connected" });
     expect(mgr3.getStatuses()[0].authRequired).toBeUndefined();
   });

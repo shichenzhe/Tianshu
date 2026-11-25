@@ -19,11 +19,9 @@ const store = vi.hoisted(() => ({
 vi.mock("../../electron/domains/ai/mcp/mcp-oauth-store", () => ({
   // 全替身（不 importOriginal——真模块顶层连 prisma-client 会炸测试环境）；
   // 真密封往返 Task 1 mcp-oauth-store.test.ts 已钉
-  writeOAuthToken: vi.fn(
-    async (id: number, state: unknown): Promise<void> => {
-      store.writes.push({ id, state });
-    },
-  ),
+  writeOAuthToken: vi.fn(async (id: number, state: unknown): Promise<void> => {
+    store.writes.push({ id, state });
+  }),
 }));
 
 import {
@@ -48,8 +46,7 @@ function makeProvider(overrides?: {
   state?: McpOAuthState;
   onRedirect?: (url: URL) => void | Promise<void>;
 }) {
-  const onRedirect =
-    overrides?.onRedirect ?? vi.fn(async () => undefined);
+  const onRedirect = overrides?.onRedirect ?? vi.fn(async () => undefined);
   const provider = makeOAuthProvider(
     { id: 9, name: "saas-mcp", oauthState: overrides?.state },
     { redirectUrl: REDIRECT, state: "st-fixed", onRedirect },

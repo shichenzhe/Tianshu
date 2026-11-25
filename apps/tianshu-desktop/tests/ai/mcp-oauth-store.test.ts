@@ -8,16 +8,18 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   // 密封替身：值加字段前缀模拟 enc 信封（往返可断言）
-  sealSecret: vi.fn(
-    async (field: string, value: string | null) =>
-      value === null ? null : `sealed:${field}:${value}`,
+  sealSecret: vi.fn(async (field: string, value: string | null) =>
+    value === null ? null : `sealed:${field}:${value}`,
   ),
   openSecret: vi.fn(async (field: string, stored: string | null) => {
     if (stored === null) return null;
     const marker = `sealed:${field}:`;
     return stored.startsWith(marker) ? stored.slice(marker.length) : stored;
   }),
-  updates: [] as Array<{ where: { id: number }; data: { oauthToken: string | null } }>,
+  updates: [] as Array<{
+    where: { id: number };
+    data: { oauthToken: string | null };
+  }>,
 }));
 
 vi.mock("../../electron/domains/security/secret-field", () => ({
@@ -28,10 +30,15 @@ vi.mock("../../electron/domains/security/secret-field", () => ({
 vi.mock("../../electron/commons/prisma-client", () => ({
   default: {
     mcpServer: {
-      update: vi.fn(async (args: { where: { id: number }; data: { oauthToken: string | null } }) => {
-        mocks.updates.push(args);
-        return { id: args.where.id, ...args.data };
-      }),
+      update: vi.fn(
+        async (args: {
+          where: { id: number };
+          data: { oauthToken: string | null };
+        }) => {
+          mocks.updates.push(args);
+          return { id: args.where.id, ...args.data };
+        },
+      ),
     },
   },
 }));
@@ -66,7 +73,10 @@ describe("writeOAuthToken", () => {
       JSON.stringify(state),
     );
     expect(mocks.updates).toEqual([
-      { where: { id: 5 }, data: { oauthToken: `sealed:mcp.oauth:${JSON.stringify(state)}` } },
+      {
+        where: { id: 5 },
+        data: { oauthToken: `sealed:mcp.oauth:${JSON.stringify(state)}` },
+      },
     ]);
   });
 
@@ -92,19 +102,23 @@ describe("readOAuthToken", () => {
   });
 
   it("坏 JSON 容错为 undefined（凭证缺失而非业务中断）", async () => {
-    expect(await readOAuthToken({ oauthToken: "sealed:mcp.oauth:not-json" })).toBeUndefined();
+    expect(
+      await readOAuthToken({ oauthToken: "sealed:mcp.oauth:not-json" }),
+    ).toBeUndefined();
   });
 });
 
 describe("oauthSummary 授权态摘要（B1 Task 4：detail 面枚举源）", () => {
   it("无授权态 → none", async () => {
-    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    const { oauthSummary } =
+      await import("../../electron/domains/ai/mcp/mcp-oauth-store");
     expect(oauthSummary(undefined)).toBe("none");
     expect(oauthSummary({ codeVerifier: "half" })).toBe("none");
   });
 
   it("有 tokens 未过期 → authorized（缺 savedAt 乐观视为有效，连接期自会刷新）", async () => {
-    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    const { oauthSummary } =
+      await import("../../electron/domains/ai/mcp/mcp-oauth-store");
     const now = Date.now();
     expect(
       oauthSummary({
@@ -120,7 +134,8 @@ describe("oauthSummary 授权态摘要（B1 Task 4：detail 面枚举源）", ()
   });
 
   it("tokens 已过期（savedAt+expires_in 秒早于现在）→ expired", async () => {
-    const { oauthSummary } = await import("../../electron/domains/ai/mcp/mcp-oauth-store");
+    const { oauthSummary } =
+      await import("../../electron/domains/ai/mcp/mcp-oauth-store");
     // expires_in 单位为秒：60s 前保存、有效期 1s 已过
     expect(
       oauthSummary({

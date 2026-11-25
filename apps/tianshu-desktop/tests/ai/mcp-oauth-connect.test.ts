@@ -141,7 +141,9 @@ describe("connectHttpOAuth 401 → 授权 → 换码 → 重连链", () => {
       firstError: new Error("connection refused"),
     });
 
-    await expect(connectHttpOAuth(row, io)).rejects.toThrow("connection refused");
+    await expect(connectHttpOAuth(row, io)).rejects.toThrow(
+      "connection refused",
+    );
     expect(openedUrls).toEqual([]);
     expect(state.finishAuthCodes).toEqual([]);
     expect(closedLoopbacks).toHaveLength(1);

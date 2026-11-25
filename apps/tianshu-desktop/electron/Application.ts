@@ -154,8 +154,11 @@ export default class Application {
     void ensureProviderColumns().catch((e) =>
       console.error("provider 表加列失败:", e),
     );
-    // mcpServer 表加列（B1 MCP OAuth：oauthToken 密封授权态）：幂等补建
-    void ensureMcpColumns().catch((e) =>
+    // mcpServer 表加列（B1 MCP OAuth：oauthToken 密封授权态）：幂等补建。
+    // 阻塞式（ensureRunSessionColumns 同理由）：再生的 Prisma client 显式列
+    // 清单含 oauthToken，旧库缺列时任何 mcpServer 查询即 no such column
+    //（v0.1.1 事故形态）——必须先于 registerServices 后的业务查询落列
+    await ensureMcpColumns().catch((e) =>
       console.error("mcpServer 表加列失败:", e),
     );
     await this.registerServices();

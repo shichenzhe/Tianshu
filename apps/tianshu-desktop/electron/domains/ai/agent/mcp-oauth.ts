@@ -137,8 +137,7 @@ function makeDefaultIo(row: McpOauthConnectRow): OAuthConnectIo {
     return client as McpClientLike;
   };
   return {
-    startLoopback: (expectedState) =>
-      startMcpLoopbackServer({ expectedState }),
+    startLoopback: (expectedState) => startMcpLoopbackServer({ expectedState }),
     openExternal: (url) => openAuthorizationPage(url),
     newAttempt: (provider) => {
       const transport = buildTransport(provider);

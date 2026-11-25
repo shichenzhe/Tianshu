@@ -42,7 +42,9 @@ export type McpOAuthSummary = "none" | "authorized" | "expired";
  * 授权态 → 摘要枚举：无 tokens → none；tokensSavedAt + expires_in 已过 →
  * expired；其余（含缺 savedAt 的乐观态——连接期 SDK 自会刷新）→ authorized
  */
-export function oauthSummary(state: McpOAuthState | undefined): McpOAuthSummary {
+export function oauthSummary(
+  state: McpOAuthState | undefined,
+): McpOAuthSummary {
   if (!state?.tokens) return "none";
   const savedAt = state.tokensSavedAt;
   const expiresIn = state.tokens.expires_in;
@@ -61,7 +63,11 @@ function parseState(raw: string | null): McpOAuthState | undefined {
   if (raw === null || raw === "") return undefined;
   try {
     const parsed: unknown = JSON.parse(raw);
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    if (
+      parsed === null ||
+      typeof parsed !== "object" ||
+      Array.isArray(parsed)
+    ) {
       return undefined;
     }
     return parsed as McpOAuthState;
@@ -97,7 +103,9 @@ export async function writeOAuthToken(
     where: { id },
     data: {
       oauthToken:
-        state === null ? null : await sealSecret(OAUTH_FIELD, JSON.stringify(state)),
+        state === null
+          ? null
+          : await sealSecret(OAUTH_FIELD, JSON.stringify(state)),
     },
   });
 }

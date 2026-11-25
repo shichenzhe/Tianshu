@@ -223,9 +223,8 @@ describe("syncParamsChanged", () => {
 
 describe("hasAuthorizedOAuth（B1：JSON 编辑器 OAuth 管理提示判定）", () => {
   it("任一 record oauth 非 none → true；全 none/缺省 → false", async () => {
-    const { hasAuthorizedOAuth } = await import(
-      "../../src-react/domains/ai/mcp/lib/mcp-json"
-    );
+    const { hasAuthorizedOAuth } =
+      await import("../../src-react/domains/ai/mcp/lib/mcp-json");
     expect(
       hasAuthorizedOAuth([
         record({ oauth: "authorized" }),

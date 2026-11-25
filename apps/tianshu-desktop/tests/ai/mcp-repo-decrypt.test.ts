@@ -18,9 +18,8 @@ vi.mock("../../electron/commons/Log", () => ({
 }));
 
 const mocks = vi.hoisted(() => ({
-  sealSecret: vi.fn(
-    async (field: string, value: string | null) =>
-      value === null || value === "" ? value : `sealed:${field}:${value}`,
+  sealSecret: vi.fn(async (field: string, value: string | null) =>
+    value === null || value === "" ? value : `sealed:${field}:${value}`,
   ),
   openSecret: vi.fn(async (field: string, stored: string | null) => {
     if (stored === null) return null;
@@ -151,9 +150,18 @@ describe("toMcpConfig 密文行解密（缺口修复本体）", () => {
       headers: { Authorization: "Bearer x" },
       oauthState: { tokens: { access_token: "at", token_type: "Bearer" } },
     });
-    expect(mocks.openSecret).toHaveBeenCalledWith("mcp.env", expect.any(String));
-    expect(mocks.openSecret).toHaveBeenCalledWith("mcp.headers", expect.any(String));
-    expect(mocks.openSecret).toHaveBeenCalledWith("mcp.oauth", expect.any(String));
+    expect(mocks.openSecret).toHaveBeenCalledWith(
+      "mcp.env",
+      expect.any(String),
+    );
+    expect(mocks.openSecret).toHaveBeenCalledWith(
+      "mcp.headers",
+      expect.any(String),
+    );
+    expect(mocks.openSecret).toHaveBeenCalledWith(
+      "mcp.oauth",
+      expect.any(String),
+    );
   });
 
   it("明文旧值/缺省列零变化透传", async () => {
@@ -216,7 +224,9 @@ describe("repo 联动点解密直达 manager（Application findMany 同款）", 
     manager.connect.mockClear();
     await repo.reconnect(created.id, 1);
     expect(manager.reconnect).toHaveBeenCalledTimes(1);
-    expect(manager.reconnect.mock.calls[0][0].headers).toEqual({ "X-Key": "k" });
+    expect(manager.reconnect.mock.calls[0][0].headers).toEqual({
+      "X-Key": "k",
+    });
   });
 
   it("update：enabled 变化时 setEnabled 收到解密后的 env", async () => {

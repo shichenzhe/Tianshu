@@ -32,9 +32,7 @@ type McpServerRow = NonNullable<
  * JSON.parse 容错吞掉（headers/env 静默丢失、授权态不可达）。repo 联动点
  * （create/update/delete/setEnabled/reconnect）与 Application findMany 共用。
  */
-export async function toMcpConfig(
-  row: McpServerRow,
-): Promise<McpServerConfig> {
+export async function toMcpConfig(row: McpServerRow): Promise<McpServerConfig> {
   // ?? null：密文列缺省归一（openSecret 契约为 string | null）
   return parseMcpRow({
     ...row,

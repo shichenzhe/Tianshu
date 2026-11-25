@@ -14,9 +14,7 @@ const STATE = "st-abc123";
 describe("startMcpLoopbackServer", () => {
   it("随机端口仅绑 127.0.0.1，redirectUrl 为 /callback 形态", async () => {
     const server = await startMcpLoopbackServer({ expectedState: STATE });
-    expect(server.redirectUrl).toMatch(
-      /^http:\/\/127\.0\.0\.1:\d+\/callback$/,
-    );
+    expect(server.redirectUrl).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/callback$/);
     await server.close();
   });
 
@@ -67,7 +65,9 @@ describe("startMcpLoopbackServer", () => {
         timeoutMs: 5_000,
       });
       const waiting = server.waitForCode();
-      const assertion = expect(waiting).rejects.toThrow(/授权超时|MCP_OAUTH_TIMEOUT/);
+      const assertion = expect(waiting).rejects.toThrow(
+        /授权超时|MCP_OAUTH_TIMEOUT/,
+      );
       await vi.advanceTimersByTimeAsync(5_100);
       await assertion;
       await expect(

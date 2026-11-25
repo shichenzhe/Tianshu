@@ -287,8 +287,8 @@
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/orchestration/vector-store.ts",
       "serverPath": "src/core/graph/vector-store.ts",
       "baselineDiff": true,
-      "baselineLines": 29,
-      "note": "向量存取（GA-T4；仅 prisma→运行时句柄改造点）。2026-10-30 hybridSearch 批基线 10→12：新增 searchFts（内存 BM25，FTS5 否决后 pivot）——findMany 行 prisma→graphExecutorRuntime().db 授权差异再现（同 countCollection 形态，单行不成对 ±2）。2026-10-31 server-pg-search 批基线 12→24：SEARCH_DB_URL 路由分派——四函数头部各一组 if/return/}（归一化后 4×3=12 行；import 块与注释被归一化剥离不计），server 有意分叉，PG 实现全落单份 search-pg.ts 不入守护面，本地实现零改动（diff 纯增量）。2026-11-02 资料库向量化批基线 24→36：新增 deleteSourceChunks（条目级块清理——library delete/rename 清孤儿块）同款路由分派 + deleteMany 4 行，server 单侧合理演进（PG 实现在 search-pg.ts 单份）。2026-11-05 批2 桌面写侧向量化：desktop 补齐 deleteSourceChunks（无 PG 路由分派——桌面无 PG 后端，deleteMany 行对齐）基线 36→29；chunkText 双侧收编 @tianshu/core 递归切分再导出（归一化对称剥离，diff 中性）"
+      "baselineLines": 172,
+      "note": "向量存取（GA-T4；仅 prisma→运行时句柄改造点）。2026-10-30 hybridSearch 批基线 10→12：新增 searchFts（内存 BM25，FTS5 否决后 pivot）——findMany 行 prisma→graphExecutorRuntime().db 授权差异再现（同 countCollection 形态，单行不成对 ±2）。2026-10-31 server-pg-search 批基线 12→24：SEARCH_DB_URL 路由分派——四函数头部各一组 if/return/}（归一化后 4×3=12 行；import 块与注释被归一化剥离不计），server 有意分叉，PG 实现全落单份 search-pg.ts 不入守护面，本地实现零改动（diff 纯增量）。2026-11-02 资料库向量化批基线 24→36：新增 deleteSourceChunks（条目级块清理——library delete/rename 清孤儿块）同款路由分派 + deleteMany 4 行，server 单侧合理演进（PG 实现在 search-pg.ts 单份）。2026-11-05 批2 桌面写侧向量化：desktop 补齐 deleteSourceChunks（无 PG 路由分派——桌面无 PG 后端，deleteMany 行对齐）基线 36→29；chunkText 双侧收编 @tianshu/core 递归切分再导出（归一化对称剥离，diff 中性）。2026-11-25 B3 桌面向量检索升级：desktop searchChunks 切 vec0 KNN（影子索引 + 降级 JS 余弦 + id-in 回读）与 upsert/delete 影子同步挂钩为桌面单侧演进（server 无 sqlite-vec 面，PG 实现单份 search-pg.ts 不动）基线 29→172"
     },
     {
       "id": "graph-acs3-sign",

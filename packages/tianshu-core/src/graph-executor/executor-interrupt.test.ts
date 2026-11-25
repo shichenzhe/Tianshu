@@ -36,6 +36,7 @@ import {
   installGraphExecutor,
   resetGraphExecutor,
   testSingleNode,
+  type AutomationTaskRow,
   type GraphExecutorPorts,
   type GraphRow,
   type TraceEntry,
@@ -275,8 +276,17 @@ const baseParams = {
   workspace: { id: 9, directoryPath: null },
 };
 
-/** 跑到挂起态（真 MemorySaver）：返回 fixture/saver/首轮 runId */
-async function runToInterrupted(script: ScriptStep[]): Promise<{
+/** 跑到挂起态（真 MemorySaver）：返回 fixture/saver/首轮 runId。
+ * opts（review NF-1 闭环锚）：task 以任务级参数执行（advanceTaskAfterRun
+ * 消费面——挂起/恢复的调度相位推进契约）；advanceTask 注入 spy 钉
+ * 「挂起不推进/恢复推进一次」 */
+async function runToInterrupted(
+  script: ScriptStep[],
+  opts?: {
+    task?: AutomationTaskRow | null;
+    advanceTask?: GraphExecutorPorts["advanceTask"];
+  },
+): Promise<{
   fixture: ReturnType<typeof makeInterruptPorts>;
   saver: MemorySaver;
   interruptedRunId: number;
@@ -286,11 +296,13 @@ async function runToInterrupted(script: ScriptStep[]): Promise<{
   const saver = new MemorySaver();
   installGraphExecutor({
     ...fixture.ports,
+    ...(opts?.advanceTask ? { advanceTask: opts.advanceTask } : {}),
     createChatModel: () => model as unknown as BaseChatModel,
     graphCompileOptions: () => ({ checkpointer: saver }),
   });
   const status = await executeGraphRun({
     ...baseParams,
+    ...(opts?.task !== undefined ? { task: opts.task } : {}),
     graph: approveGraph,
     inputs: { topic: "周报" },
     attempt: 1,
@@ -579,6 +591,70 @@ describe("降级面（无 saver）", () => {
       ok: false,
       code: "approve_requires_checkpointer",
     });
+  });
+});
+
+describe("调度相位推进（review NF-1：挂起不推进/决议恢复推进一次）", () => {
+  /** 任务级参数（advanceTaskAfterRun 消费面——宿主 advanceTask port 需
+   * scheduleJson，核心接口为最小声明、完整任务行透传，宿主行结构满足） */
+  const taskRow = {
+    id: 42,
+    userId: 1,
+    workspaceId: 9,
+    projectId: null,
+    accessMode: "default",
+    scheduleJson: '{"mode":"interval","value":5,"unit":"minute"}',
+  } as unknown as AutomationTaskRow;
+
+  it("挂起收尾不推进任务相位（advanceTask 零调用——挂起非终态，相位待决议）", async () => {
+    const advanceTask = vi.fn(async () => {});
+    const first = await runToInterrupted([{ ok: true, content: "周报草稿" }], {
+      task: taskRow,
+      advanceTask,
+    });
+    expect(advanceTask).not.toHaveBeenCalled();
+    // 挂起 run 行归属任务（taskId 落库——调度侧 latestByTask 反查依据）
+    expect(first.fixture.createdRuns[0]).toMatchObject({ taskId: 42 });
+  });
+
+  it("决议恢复 run 收尾推进相位一次（advanceTask 以 success/retry 调用；新 run 行归属任务）", async () => {
+    const advanceTask = vi.fn(async () => {});
+    const first = await runToInterrupted([{ ok: true, content: "周报草稿" }], {
+      task: taskRow,
+      advanceTask,
+    });
+    expect(advanceTask).not.toHaveBeenCalled();
+    const { model } = scriptedModel([{ ok: true, content: "已发布" }]);
+    installGraphExecutor({
+      ...first.fixture.ports,
+      advanceTask,
+      createChatModel: () => model as unknown as BaseChatModel,
+      graphCompileOptions: () => ({ checkpointer: first.saver }),
+    });
+    const status = await executeGraphRun({
+      ...baseParams,
+      task: taskRow,
+      graph: approveGraph,
+      inputs: {},
+      attempt: 1,
+      triggerType: "retry",
+      resumeFromRunId: first.interruptedRunId,
+      resumePayload: true,
+    });
+    expect(status).toBe("success");
+    // 闭环核心契约：恢复 run 收尾 advanceTask 恰一次（挂起轮零次 + 恢复轮
+    // 一次），triggerType=retry 消耗调度相位（advanceTask manual/event 直返
+    // 的例外面不命中）
+    expect(advanceTask).toHaveBeenCalledTimes(1);
+    expect(advanceTask).toHaveBeenCalledWith(
+      taskRow,
+      expect.any(Date),
+      "success",
+      "retry",
+      undefined,
+    );
+    // 新 run 行归属任务（taskId 落库——运行史/调度快照反查依据）
+    expect(first.fixture.createdRuns[1]).toMatchObject({ taskId: 42 });
   });
 });
 

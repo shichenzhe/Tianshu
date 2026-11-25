@@ -51,6 +51,7 @@ import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
 import { graphTestInflight } from "./graph-inflight";
 import { publishAutomationEvent } from "../automation/automation-event-bus";
+import type { AutomationTaskRow } from "../automation/automation-runner";
 import { clearRunSessionOwners } from "../automation/run-session-owner";
 
 type GraphRow = NonNullable<
@@ -994,8 +995,9 @@ export default class GraphRepository {
       })
       .then((outcome) => {
         // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
-        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布，
-        // 此处发即 outcome-agnostic 链双触发）
+        // taskFinished 链式事件（resume 通道从不发布该事件——T3 既有
+        // 语义，链式下游在挂起+恢复后错过该次事件，已知边界；此处发
+        // 即 outcome-agnostic 链双触发）
         if (outcome !== "interrupted") {
           void publishAutomationEvent({
             source: "taskFinished",
@@ -1039,12 +1041,20 @@ export default class GraphRepository {
    *  挂起恢复（A1 批 Task 4）：原 run 为 interrupted 时 resumePayload
    *  （审批决议 true/false）必带——core 以 Command({resume}) 重入同
    *  thread，approve 节点按决议走 true/false 分支；缺决议/失败 run 带
-   *  决议均在通道层拒绝 */
+   *  决议均在通道层拒绝。挂起原行挂任务时反解任务行传入（review NF-1
+   *  闭环：恢复 run 收尾推进调度相位一次）
+   */
   async resumeRun(
     runId: number,
     userId: number,
     resumePayload?: boolean,
   ): Promise<void> {
+    // 通道层类型硬化（review NF-4，对齐 server DTO @IsBoolean）：IPC 无
+    // schema 校验，字符串 "true" 等乱值若放行会被 core === true 收窄静默
+    // 落拒绝——显式可读拒绝（缺席 = T3 失败续跑语义，合法）
+    if (resumePayload !== undefined && typeof resumePayload !== "boolean") {
+      throw new Error("RUN_DECISION_INVALID");
+    }
     const run = await prisma.automationRun.findUnique({
       where: { id: runId },
     });
@@ -1078,6 +1088,17 @@ export default class GraphRepository {
     if (graphTestInflight.has(graph.id)) {
       throw new Error("GRAPH_ALREADY_RUNNING");
     }
+    // 挂起恢复推进闭环（review NF-1 后半）：interrupted 原行反解任务行
+    // 传入——恢复 run 收尾经 advanceTaskAfterRun→advanceTask 推进调度相位
+    // （lastRunAt/nextRunAt 前进，挂起环解除；新 run 行并落 taskId 归属）。
+    // failed 续跑（T3）相位已在原失败收尾消费——维持 task:null 不双计；
+    // 任务行缺席（试运行挂起/任务已删/不归本人）回落试运行语义（不推进）
+    const task =
+      run.status === "interrupted" && run.taskId != null
+        ? await prisma.automationTask.findFirst({
+            where: { id: run.taskId, userId },
+          })
+        : null;
     this.launchResumeRun(
       {
         ...graph,
@@ -1086,6 +1107,7 @@ export default class GraphRepository {
       { id: workspace.id, directoryPath: workspace.directoryPath },
       runId,
       resumePayload,
+      task,
     );
   }
 
@@ -1094,18 +1116,21 @@ export default class GraphRepository {
    *  executor 吞异常落库，catch 仅兜 create run 之前的意外；断点续跑
    *  语义的 attempt/triggerType/trace 继承全在 core resume 分流收口。
    *  挂起恢复（A1 批 Task 4）：resumePayload 透传 core（interrupted
-   *  原挂起 run 以 Command resume 重入；缺席 = T3 null 重入语义） */
+   *  原挂起 run 以 Command resume 重入；缺席 = T3 null 重入语义）；
+   *  task（review NF-1 闭环）= 挂起原行反解的任务行——恢复 run 收尾
+   *  推进调度相位（failed 续跑/试运行挂起为 null，不推进） */
   launchResumeRun(
     graph: GraphRow,
     workspace: { id: number; directoryPath: string | null },
     resumeFromRunId: number,
     resumePayload?: boolean,
+    task: AutomationTaskRow | null = null,
   ): void {
     const abort = new AbortController();
     graphTestInflight.set(graph.id, abort);
     void executeGraphRun({
       graph,
-      task: null,
+      task,
       // inputs 仅降级全新执行路径消费（断点重入 null 输入，输入态在
       // checkpoint 里）；空对象在 core 降级分支经 inputSchema 归一
       // （default 填充/required 缺失抛 resume_inputs_invalid——review I-1

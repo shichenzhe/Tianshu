@@ -858,7 +858,11 @@ function nodeOutputsOf(result: unknown): Record<string, string> {
 /** invoke 返回的 __interrupt__ 键（A1 批 Task 4）→ 挂起 payload 投影：
  * 无键/空数组 = 未挂起 null；元素 value 形如 {nodeId, summary}（approve
  * handler 构造），异常形态（注入式 GraphInterrupt 逃逸等）容错降级为
- * 预览串（nodeId 缺省由 traceInterrupted 反查兜底） */
+ * 预览串（nodeId 缺省由 traceInterrupted 反查兜底）。只取 arr[0]
+ * （review NF-7 备案）：并行分支多 approve 同时挂起时 langgraph 会给
+ * 多元素——决议仍会同时送达全部 interrupt 点（行为正确），trace 仅显
+ * 第一个挂起条目、其余 approve 落 skipped 标注（视图不全的边缘形态，
+ * 单挂起点为主流形态，不展开多挂起 UI） */
 function interruptPayloadOf(
   result: unknown,
 ): { nodeId?: string; summary: string } | null {
@@ -2439,8 +2443,10 @@ function sumTokens(
 
 /** 任务推进：model_missing 标异常停调度（automation-runner failRun 先例，
  * 系统级配置缺失重试无益）；interrupted（A1 批 Task 4）不推进——挂起等
- * 待审批非终态，决议恢复的新 run 收尾时按其终态推进一次（此处推进会与
- * 恢复 run 双计 nextRunAt）；其余复用 advanceTask（manual/event 内部直返） */
+ * 待审批非终态，此处推进会与恢复 run 双计 nextRunAt；相位由决议恢复的
+ * 新 run 收尾时按其终态推进一次（review NF-1 闭环：resume 通道对挂起原
+ * 行反解任务行传入，failed 续跑/试运行挂起为 task:null 不推进）；
+ * 其余复用 advanceTask（manual/event 内部直返） */
 async function advanceTaskAfterRun(p: FinishParams): Promise<void> {
   if (!p.task) {
     return;

@@ -216,6 +216,85 @@ describe("pickRetryTaskIds 指数退避 + 错误分类可重试面(批3A §6-4)"
   });
 });
 
+describe("decideTick 挂起相位冻结（A1 批 Task 4 review NF-1 止血）", () => {
+  const due = { ...base, nextRunAt: new Date("2026-09-07T09:00:00") };
+  it("最新 run=interrupted：到期相位不再 execute → noop（否则每 tick 以同一过期 nextRunAt 重跑全图——approve 上游真实重执行+run/checkpoint 堆积）", () => {
+    expect(decideTick(due as never, now, boot, 0, "interrupted")).toBe("noop");
+  });
+  it("最新 run=running 且任务不在 inflight（决议恢复 run 走 graph 互斥不经任务 inflight）→ 同样 noop（防恢复执行期重复拉起）", () => {
+    expect(decideTick(due as never, now, boot, 0, "running")).toBe("noop");
+  });
+  it("interrupted 同样冻结 catchUp/advance/expire 决策（挂起期间相位一律不动，由决议恢复的新 run 收尾一次性推进）", () => {
+    const missedCatchUp = {
+      ...base,
+      missedPolicy: "catchUpOnce",
+      nextRunAt: new Date("2026-09-07T07:00:00"),
+      lastRunAt: new Date("2026-09-06T09:00:00"),
+    };
+    expect(
+      decideTick(missedCatchUp as never, now, boot, 0, "interrupted"),
+    ).toBe("noop");
+    const ended = { ...base, endAt: new Date("2026-09-06T00:00:00") };
+    expect(decideTick(ended as never, now, boot, 0, "interrupted")).toBe(
+      "noop",
+    );
+  });
+  it("非 interrupted 最新 run 决策不受影响（success/failed/undefined 照常 execute）", () => {
+    expect(decideTick(due as never, now, boot, 0, "success")).toBe("execute");
+    expect(decideTick(due as never, now, boot, 0, "failed")).toBe("execute");
+    expect(decideTick(due as never, now, boot, 0, undefined)).toBe("execute");
+  });
+});
+
+describe("AutomationScheduler.tick 挂起相位冻结（NF-1 止血接线）", () => {
+  it("任务最新 run=interrupted → 不 launch 不推进不留痕（executeTask/update/run.create 均零调用）", async () => {
+    const scheduler = new AutomationScheduler();
+    // nextRunAt ≥ 进程启动时刻 → 无冻结时决策为 execute（对照组同款造数）
+    const due = { ...base, nextRunAt: new Date() };
+    vi.mocked(prisma.automationTask.findMany).mockClear();
+    vi.mocked(prisma.automationTask.findMany).mockResolvedValue([due as never]);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      {
+        taskId: 1,
+        status: "interrupted",
+        attempt: 1,
+        finishedAt: new Date(),
+        error: null,
+        triggerType: "schedule",
+        startedAt: new Date(),
+      } as never,
+    ]);
+    vi.mocked(executeTask).mockClear();
+    vi.mocked(prisma.automationTask.update).mockClear();
+    vi.mocked(prisma.automationRun.create).mockClear();
+    await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    expect(executeTask).not.toHaveBeenCalled();
+    expect(prisma.automationTask.update).not.toHaveBeenCalled();
+    expect(prisma.automationRun.create).not.toHaveBeenCalled();
+  });
+
+  it("最新 run 非 interrupted（success）→ 决策照常 execute（冻结不扩大面）", async () => {
+    const scheduler = new AutomationScheduler();
+    const due = { ...base, nextRunAt: new Date() };
+    vi.mocked(prisma.automationTask.findMany).mockClear();
+    vi.mocked(prisma.automationTask.findMany).mockResolvedValue([due as never]);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      {
+        taskId: 1,
+        status: "success",
+        attempt: 1,
+        finishedAt: new Date(),
+        error: null,
+        triggerType: "schedule",
+        startedAt: new Date(),
+      } as never,
+    ]);
+    vi.mocked(executeTask).mockClear();
+    await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    expect(executeTask).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("decideTick 补跑上限 catchUpLimit(批3A §6-1)", () => {
   const missed = {
     ...base,

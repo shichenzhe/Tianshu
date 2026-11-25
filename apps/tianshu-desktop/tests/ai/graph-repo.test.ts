@@ -30,7 +30,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       updateMany: vi.fn(),
       deleteMany: vi.fn(),
     },
-    automationTask: { findMany: vi.fn() },
+    automationTask: { findMany: vi.fn(), findFirst: vi.fn() },
     automationRun: {
       count: vi.fn(),
       findMany: vi.fn(),
@@ -964,5 +964,59 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     expect(params.resumeFromRunId).toBe(78);
     expect(params.resumePayload).toBe(false);
     expect(params.triggerType).toBe("retry");
+  });
+
+  it("interrupted + resumePayload + taskId → 反解任务行传入（review NF-1 闭环：恢复 run 收尾推进调度相位）", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      taskId: 88,
+    } as never);
+    const taskRow = { id: 88, userId: UID, scheduleJson: "{}" };
+    vi.mocked(prisma.automationTask.findFirst).mockClear();
+    vi.mocked(prisma.automationTask.findFirst).mockResolvedValue(
+      taskRow as never,
+    );
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID, true);
+    expect(prisma.automationTask.findFirst).toHaveBeenCalledWith({
+      where: { id: 88, userId: UID },
+    });
+    const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+    expect(params.task).toBe(taskRow);
+  });
+
+  it("interrupted 但任务行缺席（试运行挂起/任务已删）→ task=null 仍发射（试运行语义，不推进）", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      taskId: 88,
+    } as never);
+    vi.mocked(prisma.automationTask.findFirst).mockResolvedValue(null);
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID, true);
+    const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+    expect(params.task).toBeNull();
+  });
+
+  it("failed 续跑（T3）→ 不反解任务行（相位已在原失败收尾消费，不双计）", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      status: "failed",
+      taskId: 88,
+    } as never);
+    vi.mocked(prisma.automationTask.findFirst).mockClear();
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID);
+    expect(prisma.automationTask.findFirst).not.toHaveBeenCalled();
+    const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+    expect(params.task).toBeNull();
+  });
+
+  it("resumePayload 非布尔（IPC 乱值，review NF-4）→ RUN_DECISION_INVALID 且不查库不发射", async () => {
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(78, UID, "true" as never)).rejects.toThrowError(
+      "RUN_DECISION_INVALID",
+    );
+    expect(prisma.automationTask.findFirst).not.toHaveBeenCalled();
+    expect(executeGraphRun).not.toHaveBeenCalled();
   });
 });

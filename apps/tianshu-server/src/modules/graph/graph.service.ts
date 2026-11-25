@@ -171,12 +171,18 @@ export class GraphService {
    * 终点后 finally 恒清 inflight，拒绝恒有 handler）。
    * 挂起恢复（A1 批 Task 4，mirror）：原 run 为 interrupted 时
    * resumePayload（审批决议 true/false）必带——core 以 Command({resume})
-   * 重入同 thread；缺决议/失败 run 带决议均拒绝
+   * 重入同 thread；缺决议/失败 run 带决议均拒绝。挂起原行挂任务时反解
+   * 任务行传入（review NF-1 闭环：恢复 run 收尾推进调度相位一次）
    */
   async resumeRun(
     runId: number,
     resumePayload?: boolean,
   ): Promise<{ runId: number }> {
+    // 通道层类型硬化（mirror desktop NF-4；HTTP 面已由 DTO @IsBoolean 400，
+    // 此处兜非 HTTP 调用方——缺席 = T3 失败续跑语义，合法）
+    if (resumePayload !== undefined && typeof resumePayload !== 'boolean') {
+      throw new Error('RUN_DECISION_INVALID');
+    }
     const run = await this.prisma.automationRun.findUnique({
       where: { id: runId },
     });
@@ -212,6 +218,17 @@ export class GraphService {
     }
     const abort = new AbortController();
     graphTestInflight.set(graph.id, abort);
+    // 挂起恢复推进闭环（mirror desktop，review NF-1 后半）：interrupted
+    // 原行反解任务行传入——恢复 run 收尾经 advanceTaskAfterRun→advanceTask
+    // 推进调度相位（lastRunAt/nextRunAt 前进，挂起环解除；新 run 行并落
+    // taskId 归属）。failed 续跑（T3）相位已在原失败收尾消费——维持
+    // task:null 不双计；任务行缺席（试运行挂起/任务已删）回落试运行语义
+    const task =
+      run.status === 'interrupted' && run.taskId != null
+        ? await this.prisma.automationTask.findFirst({
+            where: { id: run.taskId, userId: COMPANION_USER_ID },
+          })
+        : null;
     let resolveRunId!: (runId: number) => void;
     let rejectRunId!: (reason: unknown) => void;
     const newRunIdPromise = new Promise<number>((resolve, reject) => {
@@ -225,7 +242,7 @@ export class GraphService {
         ...graph,
         graphJson: resumeGraphJsonOf(graph.graphJson, run.graphJsonSnapshot),
       },
-      task: null,
+      task,
       // inputs 仅降级全新执行路径消费（断点重入 null 输入，输入态在
       // checkpoint 里）；空对象在 core 降级分支经 inputSchema 归一
       // （default 填充/required 缺失抛 resume_inputs_invalid——review I-1

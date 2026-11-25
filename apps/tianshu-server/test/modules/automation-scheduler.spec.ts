@@ -28,6 +28,7 @@ jest.mock('src/core/provider/model-factory', () => ({
 
 import { createChatModel } from 'src/core/provider/model-factory';
 import { GraphRepository } from 'src/modules/graph/graph.repository';
+import { GraphService } from 'src/modules/graph/graph.service';
 import { AutomationRepository } from 'src/modules/automation/automation.repository';
 import { AutomationScheduler } from 'src/modules/automation/automation-scheduler';
 import {
@@ -606,6 +607,185 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     expect(decideTick(base as never, now, boot, 1)).toBe('advance');
     expect(decideTick(base as never, now, boot, 0)).toBe('catchUp');
   });
+
+  it('A1 批 Task 4 review NF-1：最新 run=interrupted/running 且任务不在 inflight → 决策冻结 noop（挂起相位止血；恢复执行期不重复拉起）', () => {
+    const due = {
+      id: 2,
+      name: 't2',
+      prompt: 'p',
+      workspaceId: 1,
+      modelId: 1,
+      temperature: null,
+      scheduleJson: INTERVAL_5MIN,
+      scheduleText: '每 5 分钟',
+      startAt: null,
+      endAt: null,
+      missedPolicy: 'skip',
+      enabled: true,
+      status: 'active',
+      statusNote: null,
+      lastRunAt: null,
+      nextRunAt: new Date(),
+      templateSlug: null,
+      targetKind: 'graph',
+      graphId: 5,
+      eventJson: null,
+      projectId: null,
+      userId: 1,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const now = new Date();
+    const boot = new Date(Date.now() - 60_000);
+    // 到期相位（nextRunAt ≥ 进程启动）无冻结时为 execute——挂起/他通道在途
+    // 均冻结；success/undefined 决策照常
+    expect(decideTick(due as never, now, boot, 0, 'interrupted')).toBe('noop');
+    expect(decideTick(due as never, now, boot, 0, 'running')).toBe('noop');
+    expect(decideTick(due as never, now, boot, 0, 'success')).toBe('execute');
+    expect(decideTick(due as never, now, boot, 0, undefined)).toBe('execute');
+  });
+
+  it('A1 批 Task 4 review NF-1 全链：approve 挂起冻结调度相位（tick 不重跑）→ 决议恢复 run 收尾推进相位（lastRunAt/nextRunAt 前进，环解除）', async () => {
+    // 模型脚本：prep 草稿（挂起轮）→ publish 发布（恢复轮）；多余调用会
+    // 以「未预期的额外执行」破坏计数断言（脚本耗尽即 3+ 次抛错）
+    let modelCalls = 0;
+    const approveModel = {
+      invoke: () => {
+        modelCalls += 1;
+        if (modelCalls > 2) {
+          return Promise.reject(new Error('意外的第三次模型调用（重触发环）'));
+        }
+        return Promise.resolve({
+          content: modelCalls === 1 ? '周报草稿' : '已发布',
+        });
+      },
+    };
+    createChatModelMock.mockImplementation(() => approveModel as never);
+    // 审批图：prep → gate(approve) →{true:publish, false:archive}（真
+    // checkpoints.db——scheduler 任务运行与 runResume 恢复同 thread）
+    const approveJson = JSON.stringify({
+      version: 1,
+      inputSchema: {},
+      nodes: [
+        {
+          id: 'prep',
+          name: '准备',
+          kind: 'llm',
+          modelId,
+          prompt: '起草',
+          tools: false,
+          outputMode: 'text',
+        },
+        {
+          id: 'gate',
+          name: '审批',
+          kind: 'approve',
+          summary: '是否发布 {{nodes.prep.output}}？',
+        },
+        {
+          id: 'publish',
+          name: '发布',
+          kind: 'llm',
+          modelId,
+          prompt: '发布 {{nodes.gate.output}}',
+          tools: false,
+          outputMode: 'text',
+        },
+        {
+          id: 'archive',
+          name: '归档',
+          kind: 'llm',
+          modelId,
+          prompt: '归档 {{nodes.gate.output}}',
+          tools: false,
+          outputMode: 'text',
+        },
+      ],
+      edges: [
+        { from: 'prep', to: 'gate' },
+        {
+          from: 'gate',
+          to: 'publish',
+          condition: { type: 'branch', value: 'true' },
+        },
+        {
+          from: 'gate',
+          to: 'archive',
+          condition: { type: 'branch', value: 'false' },
+        },
+        { from: 'publish', to: 'END' },
+        { from: 'archive', to: 'END' },
+      ],
+    });
+    const graph = await graphRepo.createGraph(
+      { name: '审批挂起图', graphJson: approveJson },
+      1,
+    );
+    const task = await createTask(db, wsId, modelId, {
+      name: '审批挂起任务',
+      targetKind: 'graph',
+      graphId: graph.id,
+      nextRunAt: new Date(),
+    });
+    scheduler.start();
+
+    // 第 1 轮：调度触发 → prep 成功 → approve 挂起 → run 行 interrupted
+    await waitForDb(async () => {
+      const run = await db.prisma.automationRun.findFirst({
+        where: { taskId: task.id },
+      });
+      if (run?.status !== 'interrupted') throw new Error('未挂起');
+    });
+    const suspendedRun = await db.prisma.automationRun.findFirstOrThrow({
+      where: { taskId: task.id },
+    });
+    expect(suspendedRun.triggerType).toBe('schedule');
+    expect(modelCalls).toBe(1);
+    // 止血：挂起期间 tick（50ms 轰 ~14 轮）不重跑——run 行恒 1、模型恒
+    // 1 次、相位冻结（lastRunAt 未推进）
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(
+      await db.prisma.automationRun.count({ where: { taskId: task.id } }),
+    ).toBe(1);
+    expect(modelCalls).toBe(1);
+    const heldRow = await db.prisma.automationTask.findUniqueOrThrow({
+      where: { id: task.id },
+    });
+    expect(heldRow.lastRunAt).toBeNull();
+
+    // 闭环：决议恢复（同 thread Command resume）→ 新 run success → 收尾
+    // 经 advanceTask 推进相位一次（lastRunAt 落值、nextRunAt 前进到未来）
+    const service = new GraphService(db.prisma, graphRepo);
+    const { runId: resumedRunId } = await service.resumeRun(
+      suspendedRun.id,
+      true,
+    );
+    await waitForDb(async () => {
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: task.id },
+      });
+      if (row.lastRunAt === null) throw new Error('相位未推进');
+    });
+    const resumed = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: resumedRunId },
+    });
+    expect(resumed.status).toBe('success');
+    expect(resumed.attempt).toBe(2);
+    // 反解任务归属：恢复 run 行挂任务（推进与调度快照反查的依据）
+    expect(resumed.taskId).toBe(task.id);
+    // prep 不重执行（同 thread 断点续跑）：模型恰 2 次
+    expect(modelCalls).toBe(2);
+    const row = await db.prisma.automationTask.findUniqueOrThrow({
+      where: { id: task.id },
+    });
+    expect(row.lastRunAt).not.toBeNull();
+    expect(row.nextRunAt?.getTime()).toBeGreaterThan(Date.now());
+    // 恢复后调度恢复正常：静置多 tick 不再触发（相位已在未来）
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(
+      await db.prisma.automationRun.count({ where: { taskId: task.id } }),
+    ).toBe(2);
+  }, 25000);
 
   it('批3A：catchUpLimit=3 + 错过多个间隔触发点 → 依次补 3 次后 advance 到未来（重放相位）', async () => {
     useModel(

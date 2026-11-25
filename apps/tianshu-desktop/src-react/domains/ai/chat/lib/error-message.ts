@@ -22,6 +22,8 @@ const ERROR_CODES = [
   // 挂起 run 审批恢复（A1 批 Task 4）：interrupted 缺决议 / failed 带决议
   "RUN_DECISION_REQUIRED",
   "RUN_NOT_INTERRUPTED",
+  // 决议类型硬化（Task 4 review NF-4）：IPC 乱值非布尔拒绝
+  "RUN_DECISION_INVALID",
   "ARCHIVED_SESSION",
   // workspace:listDir 沙箱越界（外指 symlink 展开出界等），DetailPanel 文件树
   "PATH_OUTSIDE_WORKSPACE",

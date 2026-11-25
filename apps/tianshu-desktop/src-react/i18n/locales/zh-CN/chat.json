@@ -275,7 +275,8 @@
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "当前环境不支持画布导出",
     "UNKNOWN": "未知错误",
     "RUN_DECISION_REQUIRED": "挂起的运行须先做出审批决议（通过/拒绝）才能恢复",
-    "RUN_NOT_INTERRUPTED": "仅挂起（等待审批）的运行可携带审批决议"
+    "RUN_NOT_INTERRUPTED": "仅挂起（等待审批）的运行可携带审批决议",
+    "RUN_DECISION_INVALID": "审批决议格式无效（须为通过/拒绝布尔值）"
   },
   "settings": {
     "skills": "打开技能目录",

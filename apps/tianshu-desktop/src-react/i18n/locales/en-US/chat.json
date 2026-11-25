@@ -275,7 +275,8 @@
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "Canvas export is unavailable in this environment",
     "UNKNOWN": "Unknown error",
     "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
-    "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision"
+    "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision",
+    "RUN_DECISION_INVALID": "Invalid approval decision (must be an approve/reject boolean)"
   },
   "settings": {
     "skills": "Open Skills Folder",

@@ -59,13 +59,25 @@ function catchUpLimitOf(task: { catchUpLimit?: number | null }): number {
 
 /** 决策树纯函数(spec §4;once 已跑过 = expire;missedCatchUps = 本进程
  * 已按 catchUp 补跑的次数——错过窗口多轮触发按 catchUpLimit 上限依次补,
- * 预算耗尽走 advance 跳到未来触发点) */
+ * 预算耗尽走 advance 跳到未来触发点)。
+ * latestRunStatus(A1 批 Task 4 review NF-1 止血)= 该任务最新 run 终态
+ * (loadRunSnapshots 投影,undefined=无 run):interrupted=该调度相位已触发
+ * 但挂起等待人工审批——挂起期间冻结全部调度决策(execute/catchUp 会以
+ * 同一过期 nextRunAt 每 tick 重跑全图,approve 上游真实重执行+run/
+ * checkpoint 堆积;advance/expire/skip 同样不动相位,由决议恢复的新 run
+ * 收尾经 advanceTask 一次性推进);running=决议恢复 run 经 graph 互斥
+ * (graphTestInflight)在途、不经任务 inflight——DB 侧在途同样不决策,
+ * 防恢复执行期重复拉起 */
 export function decideTick(
   task: AutomationTaskRow,
   now: Date,
   processStartTime: Date,
   missedCatchUps = 0,
+  latestRunStatus?: string,
 ): TickDecision {
+  if (latestRunStatus === "interrupted" || latestRunStatus === "running") {
+    return "noop";
+  }
   if (task.startAt && now < task.startAt) {
     return "noop";
   }
@@ -209,12 +221,14 @@ export default class AutomationScheduler {
           continue;
         }
         // 补跑计数:本进程内已按 catchUp 触发的 run 数(错过窗口补跑上限
-        // catchUpLimit 判定依据,批3A §6-1)
+        // catchUpLimit 判定依据,批3A §6-1);第 5 参透传最新 run 终态——
+        // interrupted/running 冻结决策(NF-1 止水,见 decideTick 注释)
         const decision = decideTick(
           task,
           new Date(),
           this.processStartTime,
           catchUpCounts.get(task.id) ?? 0,
+          latestByTask.get(task.id)?.status,
         );
         if (decision === "noop") {
           continue;
@@ -434,7 +448,9 @@ export default class AutomationScheduler {
       })
       .then((outcome) => {
         // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
-        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布）
+        // taskFinished 链式事件（resume 通道从不发布该事件——T3 既有
+        // 语义，taskFinished 链式下游在挂起+恢复后错过该次事件，已知
+        // 边界；调度相位推进由恢复 run 收尾 advanceTask 承担，NF-1 闭环）
         if (outcome !== "interrupted") {
           void publishAutomationEvent(taskFinishedEvent(task, outcome));
         }

@@ -406,7 +406,8 @@ export class AutomationRepository {
       })
       .then((outcome) => {
         // interrupted（A1 批 Task 4）：挂起等待审批非终态——不发
-        // taskFinished 链式事件（决议恢复的新 run 完成时按其终态发布）
+        // taskFinished 链式事件（resume 通道从不发布该事件——T3 既有
+        // 语义，链式下游在挂起+恢复后错过该次事件，已知边界）
         if (outcome !== 'interrupted') {
           this.deps.publishAutomationEvent?.(taskFinishedEvent(task, outcome));
         }

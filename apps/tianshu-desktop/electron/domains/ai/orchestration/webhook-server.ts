@@ -520,8 +520,8 @@ async function runForWebhook(
     }
     // 完成即发布 taskFinished（同步/异步同径）——「图运行完成」链式任务
     // 对 webhook 运行同样续上（异常 event-bus 内部吞掉）。interrupted
-    // （A1 批 Task 4）挂起等待审批非终态——不发布（决议恢复的新 run
-    // 完成时按其终态发布）
+    // （A1 批 Task 4）挂起等待审批非终态——不发布（resume 通道从不发布
+    // 该事件——T3 既有语义，链式下游在挂起+恢复后错过该次事件，已知边界）
     if (result.status !== "interrupted") {
       const { publishAutomationEvent } =
         await import("../automation/automation-event-bus");

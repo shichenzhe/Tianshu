@@ -125,6 +125,40 @@ describe("registerCatalogOverlay 运行时覆盖层（C4：host 拉取 /models �
     expect(lookupModelCatalog("b-model")?.contextWindow).toBe(2);
   });
 
+  it("同 key 重注册后写覆盖（review Fix 2 语义钉住：不同 key 累积）", () => {
+    registerCatalogOverlay({ "same-model": { contextWindow: 1 } });
+    registerCatalogOverlay({ "same-model": { contextWindow: 2 } });
+    expect(lookupModelCatalog("same-model")?.contextWindow).toBe(2);
+  });
+
+  it("空条目不屏蔽静态命中（review Fix 1）：ollama 全 tag 形态照旧得静态窗口", () => {
+    registerCatalogOverlay({ "llama3:latest": {} });
+    expect(lookupModelCatalog("llama3:latest")).toMatchObject({
+      contextWindow: 8_192,
+    });
+    // 四层链不掉 DEFAULT 131072
+    expect(effectiveContextWindow("llama3:latest", null, null)).toBe(8_192);
+  });
+
+  it("空条目不屏蔽静态命中（review Fix 1）：路径前缀形态保留静态价格", () => {
+    registerCatalogOverlay({ "openai/gpt-4o": {} });
+    expect(lookupModelCatalog("openai/gpt-4o")).toMatchObject({
+      contextWindow: 128_000,
+      priceInPerMTokens: 2.5,
+      priceOutPerMTokens: 10,
+    });
+  });
+
+  it("带值条目跨候选仍 overlay 优先（review Fix 1）：overlay 窗口赢、静态其余字段补", () => {
+    registerCatalogOverlay({ "llama3:latest": { contextWindow: 4_096 } });
+    expect(lookupModelCatalog("llama3:latest")?.contextWindow).toBe(4_096);
+    registerCatalogOverlay({ "openai/gpt-4o": { contextWindow: 111_111 } });
+    expect(lookupModelCatalog("openai/gpt-4o")).toMatchObject({
+      contextWindow: 111_111,
+      priceInPerMTokens: 2.5,
+    });
+  });
+
   it("clearCatalogOverlay 复位：静态行为完全还原", () => {
     registerCatalogOverlay({ "gpt-4o": { contextWindow: 1 } });
     clearCatalogOverlay();
@@ -171,6 +205,24 @@ describe("contextWindowHintOf：/models 行窗口提示字段提取", () => {
     expect(
       contextWindowHintOf({ id: "m", context_length: "abc" }),
     ).toBeUndefined();
+  });
+
+  it("病态输入拒收（review Fix 3）：布尔/十六进制串/科学计数串不 Number 强转", () => {
+    // true→1、"0x20000"→131072 是 Number() 强转漏洞，须拒收
+    expect(
+      contextWindowHintOf({ id: "m", context_length: true }),
+    ).toBeUndefined();
+    expect(
+      contextWindowHintOf({ id: "m", context_length: "0x20000" }),
+    ).toBeUndefined();
+    expect(
+      contextWindowHintOf({ id: "m", context_length: "1.5e5" }),
+    ).toBeUndefined();
+    expect(contextWindowHintOf({ id: "m", context_length: 0 })).toBeUndefined();
+    // 十进制纯数字串（含首尾空白）照收——Gemini int64 REST 形态是字符串
+    expect(contextWindowHintOf({ id: "m", context_length: " 131072 " })).toBe(
+      131_072,
+    );
   });
 });
 

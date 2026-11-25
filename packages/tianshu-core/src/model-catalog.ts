@@ -420,8 +420,9 @@ function candidatesOf(rawModelId: string): string[] {
 
 /**
  * 运行时覆盖层（C4）：host 拉 /models 成功后注册的进程内增补条目。
- * 键为归一化（trim + 小写）的远端模型 id；多次注册合并（多 provider
- * 并存），不替换——目录是尽力而为的知识层，上游下架旧 id 残留无害。
+ * 键为归一化（trim + 小写）的远端模型 id；多次注册不同 key 累积（多
+ * provider 并存）、同 key 后写覆盖（再次拉到即刷新）——目录是尽力
+ * 而为的知识层，上游下架旧 id 残留无害。
  */
 let overlayEntries: Record<string, ModelCatalogEntry> | null = null;
 
@@ -476,21 +477,31 @@ const WINDOW_HINT_FIELDS = [
   "inputTokenLimit", // Gemini v1beta（驼峰原生字段名）
 ] as const;
 
+/** 十进制纯数字串（trim 后校验；Gemini int64 REST 形态是字符串） */
+const DECIMAL_STRING = /^\d+(\.\d+)?$/;
+
 /**
- * /models 行 → 窗口提示提取（C4）：按字段表探测首个可解析正整数（字符串
- * 数字容收）；未知字段/非正数/非数字返回 undefined（存在性条目照旧）。
+ * /models 行 → 窗口提示提取（C4）：按字段表探测首个可解析正数——
+ * number 须 finite 且 > 0；字符串仅收十进制纯数字（review Fix 3 收窄：
+ * 不做 Number() 全量强转，布尔 true→1、"0x20000"→131072 等病态输入
+ * 拒收）；其余类型/非正数返回 undefined（存在性条目照旧）。
  */
 export function contextWindowHintOf(
   row: Record<string, unknown>,
 ): number | undefined {
   for (const field of WINDOW_HINT_FIELDS) {
     const raw = row[field];
-    if (raw === null || raw === undefined) {
+    if (typeof raw === "number") {
+      if (Number.isFinite(raw) && raw > 0) {
+        return raw;
+      }
       continue;
     }
-    const value = typeof raw === "number" ? raw : Number(raw);
-    if (Number.isFinite(value) && value > 0) {
-      return value;
+    if (typeof raw === "string" && DECIMAL_STRING.test(raw.trim())) {
+      const value = Number(raw);
+      if (value > 0) {
+        return value;
+      }
     }
   }
   return undefined;
@@ -524,22 +535,40 @@ export function catalogOverlayFromRemoteModels(
 export function lookupModelCatalog(
   modelId: string,
 ): ModelCatalogEntry | undefined {
+  // 全候选扫描（review Fix 1）：overlay 命中不提前返回——空条目/缺字段
+  // 由后续候选的静态命中补齐（llama3:latest 空 overlay + 静态 llama3 →
+  // 照旧 8192，不再屏蔽降级 {}）。同侧多候选命中时早候选字段优先
+  // （fillMissingFields：已收集字段保留，后命中只补缺）
+  let staticEntry: ModelCatalogEntry | undefined;
+  let overlayEntry: ModelCatalogEntry | undefined;
   for (const candidate of candidatesOf(modelId)) {
-    const overlayEntry = overlayEntries?.[candidate];
-    const staticEntry = CATALOG[candidate];
-    // 逐候选覆盖层优先：字段级叠加（覆盖层给出字段赢，缺席字段静态表补
-    // ——远端 id 恰与静态收录重叠时价格/能力知识不丢）
-    if (overlayEntry && staticEntry) {
-      return { ...staticEntry, ...overlayEntry };
+    const overlayHit = overlayEntries?.[candidate];
+    if (overlayHit) {
+      overlayEntry = overlayEntry
+        ? fillMissingFields(overlayEntry, overlayHit)
+        : overlayHit;
     }
-    if (overlayEntry) {
-      return overlayEntry;
-    }
-    if (staticEntry) {
-      return staticEntry;
+    const staticHit = CATALOG[candidate];
+    if (staticHit) {
+      staticEntry = staticEntry
+        ? fillMissingFields(staticEntry, staticHit)
+        : staticHit;
     }
   }
-  return undefined;
+  if (!overlayEntry && !staticEntry) {
+    return undefined;
+  }
+  // 字段级叠加：覆盖层给出字段赢，缺席字段静态表补（条目经注册期净化/
+  // 静态表恒定义，无 undefined 值键混入）
+  return { ...staticEntry, ...overlayEntry };
+}
+
+/** 同侧多候选命中合并：target 已有字段保留，src 只补缺（早候选优先） */
+function fillMissingFields(
+  target: ModelCatalogEntry,
+  src: ModelCatalogEntry,
+): ModelCatalogEntry {
+  return { ...src, ...target };
 }
 
 /**

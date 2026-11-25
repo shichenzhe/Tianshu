@@ -77,6 +77,7 @@ import { app, dialog } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { graphTestInflight } from "../../electron/domains/ai/orchestration/graph-inflight";
+import { inflight } from "../../electron/domains/ai/automation/automation-inflight";
 import { unregisterWebhook } from "../../electron/domains/ai/orchestration/webhook-server";
 
 /** 测试用户 id（graphDefinition 按 userId 隔离，repo 方法末位参数） */
@@ -922,6 +923,7 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
 
   beforeEach(() => {
     graphTestInflight.clear();
+    inflight.clear();
     vi.mocked(executeGraphRun).mockClear();
     vi.mocked(executeGraphRun).mockResolvedValue("success");
     vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
@@ -1039,5 +1041,56 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     );
     expect(prisma.automationTask.findFirst).not.toHaveBeenCalled();
     expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("NF-10：task 在座 → 恢复发射占共享任务 inflight（与图互斥同对注册），执行 settle 后 .finally 释放两表", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      taskId: 88,
+      triggerType: "schedule",
+    } as never);
+    vi.mocked(prisma.automationTask.findFirst).mockResolvedValue({
+      id: 88,
+      userId: UID,
+    } as never);
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID, true);
+    // 收尾竞态免疫面：任务 inflight 占位在座（tick 的 inflight.has 守卫
+    // 覆盖恢复 run 全生命周期，含 run 行翻终态→advanceTask 推相位的
+    // 非原子窗口）
+    expect(inflight.has(88)).toBe(true);
+    expect(graphTestInflight.has(5)).toBe(true);
+    // executeGraphRun settle（mock 即 resolve）后 .finally 释放两表——
+    // 生命周期与 scheduler launch 同构，异常路径无泄漏
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(inflight.has(88)).toBe(false);
+    expect(graphTestInflight.has(5)).toBe(false);
+  });
+
+  it("NF-10：task=null（manual 起源/试运行/任务缺席）→ 不占任务 inflight", async () => {
+    const repo = new GraphRepository();
+    await repo.resumeRun(78, UID, true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(inflight.size).toBe(0);
+  });
+
+  it("NF-10：任务在途（inflight 已占）→ TASK_ALREADY_RUNNING 拒绝且不发射不占图互斥", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...interruptedRun,
+      taskId: 88,
+      triggerType: "schedule",
+    } as never);
+    vi.mocked(prisma.automationTask.findFirst).mockResolvedValue({
+      id: 88,
+      userId: UID,
+    } as never);
+    inflight.set(88, new AbortController());
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(78, UID, true)).rejects.toThrowError(
+      "TASK_ALREADY_RUNNING",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
+    // 拒绝路径不占图互斥（graphTestInflight 未被触碰）
+    expect(graphTestInflight.has(5)).toBe(false);
   });
 });

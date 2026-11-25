@@ -864,6 +864,128 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     expect(row.status).toBe('active');
   }, 20000);
 
+  it('A1 批 Task 4 review NF-10：恢复 run 收尾窗口 tick 不重复拉起（任务 inflight 占位——run 行翻终态与 advanceTask 推相位两次提交非原子，单轮锚不可靠故 3 轮×风暴打点）', async () => {
+    // 手动 tick 驱动（不 start interval）：风暴循环可密集打点收尾窗口
+    const tick = async () => {
+      await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    };
+    // 模型哨兵：每轮恰 2 次（prep 草稿 + publish 发布）；竞态重拉起的
+    // 第 3 次调用即抛错 → 多余 run 以 failed 落行、计数断言破防
+    let modelCalls = 0;
+    const approveModel = {
+      invoke: () => {
+        modelCalls += 1;
+        if (modelCalls > 6) {
+          return Promise.reject(
+            new Error('意外的超额模型调用（收尾竞态重拉起）'),
+          );
+        }
+        return Promise.resolve({
+          content: modelCalls % 2 === 1 ? '草稿' : '已发布',
+        });
+      },
+    };
+    createChatModelMock.mockImplementation(() => approveModel as never);
+    const graph = await graphRepo.createGraph(
+      { name: '审批挂起图-竞态', graphJson: approveGraphJson(modelId) },
+      1,
+    );
+    const task = await createTask(db, wsId, modelId, {
+      name: '审批竞态任务',
+      targetKind: 'graph',
+      graphId: graph.id,
+      nextRunAt: new Date(),
+    });
+    // 确定性注入（reviewer 口径「确定性注入」形态）：窗口 = run 行翻
+    // success 提交 → advanceTask 的 automationTask.update 提交之间——
+    // 对 automationTask.update 注入 30ms 延迟把窗口拉宽到风暴 tick 必中；
+    // 修复（任务 inflight 占位）与窗口宽度无关，注入下仍绿即免疫直证
+    // prisma 泛型重载经 bind/spyOn 丢失——测试侧收窄为透传签名
+    const originalTaskUpdate = db.prisma.automationTask.update.bind(
+      db.prisma.automationTask,
+    ) as (args: unknown) => Promise<unknown>;
+    const slowTaskUpdate = jest
+      .spyOn(db.prisma.automationTask, 'update')
+      .mockImplementation((async (args: unknown) => {
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return originalTaskUpdate(args);
+      }) as never);
+    try {
+      // 3 轮「挂起 → 决议恢复 → 收尾窗口风暴」；轮目标用 run id 游标圈定
+      //（历史 interrupted 行永续存在，不可按 status 匹配）；轮内断言「本轮
+      // 恰 2 run（挂起+恢复）」——窗口命中即 +1 run（全局计数会被 dup 吸收
+      // 进轮结构，轮内计数才可见）
+      let maxRunId = 0;
+      for (let round = 1; round <= 3; round += 1) {
+        const roundStart = maxRunId;
+        if (round > 1) {
+          // 重置调度相位到到期（前轮收尾已推进到未来）
+          await originalTaskUpdate({
+            where: { id: task.id },
+            data: { nextRunAt: new Date(), lastRunAt: null },
+          });
+        }
+        await tick();
+        // 本轮新挂起 run（id > 前轮游标——原 interrupted 行恢复后原样保留）
+        await waitForDb(async () => {
+          const run = await db.prisma.automationRun.findFirst({
+            where: {
+              taskId: task.id,
+              status: 'interrupted',
+              id: { gt: maxRunId },
+            },
+            orderBy: { id: 'desc' },
+          });
+          if (!run) throw new Error('未挂起');
+        });
+        const suspendedRun = await db.prisma.automationRun.findFirstOrThrow({
+          where: {
+            taskId: task.id,
+            status: 'interrupted',
+            id: { gt: maxRunId },
+          },
+          orderBy: { id: 'desc' },
+        });
+        const service = new GraphService(db.prisma, graphRepo);
+        const { runId: resumedRunId } = await service.resumeRun(
+          suspendedRun.id,
+          true,
+        );
+        // 风暴：恢复执行期 + 收尾窗口全程密集 tick——窗口内
+        //「latest=success + 相位未推进 + 不在任务 inflight」即判 execute
+        // 重复拉起（注入的 30ms 窗口内必有多 tick 落入）
+        for (let i = 0; i < 200; i += 1) {
+          await tick();
+          const [resumed, taskRow] = await Promise.all([
+            db.prisma.automationRun.findUniqueOrThrow({
+              where: { id: resumedRunId },
+            }),
+            db.prisma.automationTask.findUniqueOrThrow({
+              where: { id: task.id },
+            }),
+          ]);
+          if (resumed.status === 'success' && taskRow.lastRunAt !== null) {
+            break;
+          }
+        }
+        const resumed = await db.prisma.automationRun.findUniqueOrThrow({
+          where: { id: resumedRunId },
+        });
+        expect(resumed.status).toBe('success');
+        maxRunId = Math.max(maxRunId, resumedRunId);
+        // 轮内恰 2 run（挂起 + 恢复）——窗口 dup 即时可见
+        expect(
+          await db.prisma.automationRun.count({
+            where: { taskId: task.id, id: { gt: roundStart } },
+          }),
+        ).toBe(2);
+      }
+      expect(modelCalls).toBe(6);
+    } finally {
+      slowTaskUpdate.mockRestore();
+    }
+  }, 25000);
+
   it('批3A：catchUpLimit=3 + 错过多个间隔触发点 → 依次补 3 次后 advance 到未来（重放相位）', async () => {
     useModel(
       scriptedChatModel([{ steps: [{ kind: 'text', delta: '补跑' }] }]).model,

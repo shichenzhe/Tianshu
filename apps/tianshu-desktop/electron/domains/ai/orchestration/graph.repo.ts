@@ -51,6 +51,7 @@ import { executeGraphRun, polishNodePrompt } from "./graph-executor";
 import { listGraphTemplates, type GraphTemplate } from "./graph-templates";
 import { graphTestInflight } from "./graph-inflight";
 import { publishAutomationEvent } from "../automation/automation-event-bus";
+import { inflight } from "../automation/automation-inflight";
 import type { AutomationTaskRow } from "../automation/automation-runner";
 import { clearRunSessionOwners } from "../automation/run-session-owner";
 
@@ -1114,6 +1115,13 @@ export default class GraphRepository {
             where: { id: run.taskId, userId },
           })
         : null;
+    // 任务在途互斥（review NF-10）：任务 run 在途（调度/retry/runNow）时
+    // 恢复同任务旧挂起 run = 同任务双 run 并发——与 runNow 的
+    // TASK_ALREADY_RUNNING 互斥同判，亦避免发射侧占位覆盖在途控制器；
+    // 位于图互斥占位之前，拒绝路径不泄漏 graphTestInflight
+    if (task && inflight.has(task.id)) {
+      throw new Error("TASK_ALREADY_RUNNING");
+    }
     this.launchResumeRun(
       {
         ...graph,
@@ -1133,7 +1141,16 @@ export default class GraphRepository {
    *  挂起恢复（A1 批 Task 4）：resumePayload 透传 core（interrupted
    *  原挂起 run 以 Command resume 重入；缺席 = T3 null 重入语义）；
    *  task（review NF-1 闭环）= 挂起原行反解的任务行——恢复 run 收尾
-   *  推进调度相位（failed 续跑/试运行挂起为 null，不推进） */
+   *  推进调度相位（failed 续跑/试运行挂起为 null，不推进）。
+   *  任务 inflight 占位（review NF-10）：恢复 run 收尾链（run 行翻终态
+   *  → advanceTask 推相位）两次提交非原子——run 行一翻 success 调度
+   *  冻结即解除，窗口内 tick 读「success + 相位未推进 + 不在任务
+   *  inflight」判 execute 重复拉起全图（正常调度 run 免疫：任务
+   *  inflight 贯穿其收尾链）。task 在座时占入共享任务 inflight（同一
+   *  AbortController 双注册——runNow 互斥与 stop abort 联动同权），
+   *  清理在 .finally（executeGraphRun settle 后收尾链已全部提交），
+   *  与 scheduler launch 生命周期同构——catch/异常路径均经 finally，
+   *  无泄漏面 */
   launchResumeRun(
     graph: GraphRow,
     workspace: { id: number; directoryPath: string | null },
@@ -1143,6 +1160,9 @@ export default class GraphRepository {
   ): void {
     const abort = new AbortController();
     graphTestInflight.set(graph.id, abort);
+    if (task) {
+      inflight.set(task.id, abort);
+    }
     void executeGraphRun({
       graph,
       task,
@@ -1164,6 +1184,11 @@ export default class GraphRepository {
         return "failed";
       })
       .finally(() => {
+        // NF-10：任务占位随收尾链提交后释放（executeGraphRun settle 时
+        // advanceTask 已落库——此后 tick 读到的相位已前进，窗口不存在）
+        if (task) {
+          inflight.delete(task.id);
+        }
         graphTestInflight.delete(graph.id);
         notifyGraphsChanged();
       });

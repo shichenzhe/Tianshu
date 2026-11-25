@@ -324,7 +324,16 @@ export class AutomationScheduler
     }
   }
 
+  /** tick 串行化标志（NF-10 补强）：setInterval 不等待异步 tick 完成，
+   * 慢库下间隔小于单轮耗时会重叠并发——两轮 tick 的快照读/写交错产生
+   * 重复决策（skip 双落行等）；tick 幂等，重叠轮直接让路（下轮补上） */
+  private ticking = false;
+
   private async tick(): Promise<void> {
+    if (this.ticking) {
+      return;
+    }
+    this.ticking = true;
     try {
       // 只调度 enabled+active：once 到期后 runner 的 advanceTask 置
       // status="expired" 但不动 enabled，不滤 status 会让 expire 分支每 30s
@@ -369,8 +378,32 @@ export class AutomationScheduler
         if (decision === 'expire' && retryPending.has(task.id)) {
           continue;
         }
+        // 决策重验（NF-10 补强）：决策基于 tick 开头的任务快照，快照可能
+        // 落后于并发提交——恢复 run 收尾的相位推进（run 行翻终态与
+        // advanceTask 两次提交非原子，任务 inflight 只护到执行 settle 后
+        // 释放，读在窗口内而行动在其后的 tick 逃逸）或相邻写——行动前
+        // 重读任务行重判，陈旧快照的决策落空为 noop（写路径双重校验）
+        const fresh = await this.prisma.automationTask.findUnique({
+          where: { id: task.id },
+        });
+        if (!fresh) {
+          continue;
+        }
+        const effective = decideTick(
+          fresh,
+          new Date(),
+          this.processStartTime,
+          catchUpCounts.get(task.id) ?? 0,
+          latestByTask.get(task.id)?.status,
+        );
+        if (effective === 'noop') {
+          continue;
+        }
+        if (effective === 'expire' && retryPending.has(task.id)) {
+          continue;
+        }
         changedIds.push(task.id);
-        await this.applyDecision(task, decision);
+        await this.applyDecision(fresh, effective);
       }
       await this.scanRetries(latestByTask);
       for (const id of changedIds) {
@@ -378,6 +411,8 @@ export class AutomationScheduler
       }
     } catch (e) {
       this.logger.error(`自动化调度 tick 异常 ${String(e)}`);
+    } finally {
+      this.ticking = false;
     }
     // 6h 节流，命中时开销仅一次时间比较（mirror 同款挂点）
     void maybeTrimAutomationRuns(this.prisma);

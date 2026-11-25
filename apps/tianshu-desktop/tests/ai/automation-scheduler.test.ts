@@ -11,7 +11,7 @@ vi.mock("electron", () => ({
 }));
 vi.mock("../../electron/commons/prisma-client", () => ({
   default: {
-    automationTask: { findMany: vi.fn(), update: vi.fn() },
+    automationTask: { findMany: vi.fn(), update: vi.fn(), findUnique: vi.fn() },
     automationRun: { create: vi.fn(), findMany: vi.fn(), updateMany: vi.fn() },
   },
 }));
@@ -290,8 +290,47 @@ describe("AutomationScheduler.tick 挂起相位冻结（NF-1 止血接线）", (
       } as never,
     ]);
     vi.mocked(executeTask).mockClear();
+    // NF-10 补强：execute 决策经 findUnique 重验（重读仍到期 → 照常发射）
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(due as never);
     await (scheduler as unknown as { tick: () => Promise<void> }).tick();
     expect(executeTask).toHaveBeenCalledTimes(1);
+  });
+
+  it("NF-10 补强：决策重验读到已推进相位（陈旧快照 execute）→ 落空 noop 不发射", async () => {
+    const scheduler = new AutomationScheduler();
+    // 快照行：到期（决策 execute）；重读行：相位已被并发提交推进（恢复
+    // run 收尾/相邻 tick 写）——陈旧决策必须落空
+    const staleDue = { ...base, nextRunAt: new Date() };
+    const freshAdvanced = {
+      ...base,
+      nextRunAt: new Date(Date.now() + 3_600_000),
+      lastRunAt: new Date(),
+    };
+    vi.mocked(prisma.automationTask.findMany).mockClear();
+    vi.mocked(prisma.automationTask.findMany).mockResolvedValue([
+      staleDue as never,
+    ]);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      {
+        taskId: 1,
+        status: "success",
+        attempt: 1,
+        finishedAt: new Date(),
+        error: null,
+        triggerType: "schedule",
+        startedAt: new Date(),
+      } as never,
+    ]);
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(
+      freshAdvanced as never,
+    );
+    vi.mocked(executeTask).mockClear();
+    vi.mocked(prisma.automationTask.update).mockClear();
+    await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    expect(executeTask).not.toHaveBeenCalled();
+    expect(prisma.automationTask.update).not.toHaveBeenCalled();
   });
 });
 
@@ -426,6 +465,11 @@ describe("AutomationScheduler.tick 补跑计数与重放相位(批3A §6-1)", ()
       // startedAt 晚于进程启动(调度器刚构造)→ 计数 1
       catchUpRun(60_000) as never,
     ]);
+    // NF-10 补强：决策重验经 findUnique 重读任务行
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(
+      missedCatchUpTask() as never,
+    );
     vi.mocked(prisma.automationTask.update).mockClear();
     const scheduler = new AutomationScheduler();
     await (scheduler as unknown as { tick: () => Promise<void> }).tick();
@@ -447,6 +491,10 @@ describe("AutomationScheduler.tick 补跑计数与重放相位(批3A §6-1)", ()
     vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
       catchUpRun(-3_600_000) as never,
     ]);
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(
+      task as never,
+    );
     vi.mocked(executeTask).mockClear();
     const scheduler = new AutomationScheduler();
     await (scheduler as unknown as { tick: () => Promise<void> }).tick();
@@ -466,6 +514,10 @@ describe("AutomationScheduler.tick 补跑计数与重放相位(批3A §6-1)", ()
     vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
       { ...catchUpRun(60_000), triggerType: "schedule" } as never,
     ]);
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(
+      missedCatchUpTask() as never,
+    );
     vi.mocked(executeTask).mockClear();
     const scheduler = new AutomationScheduler();
     await (scheduler as unknown as { tick: () => Promise<void> }).tick();

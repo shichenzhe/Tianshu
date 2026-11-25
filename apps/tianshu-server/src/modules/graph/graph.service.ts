@@ -6,6 +6,7 @@ import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { executeGraphRun } from 'src/core/graph/graph-executor';
 import { graphTestInflight } from 'src/core/graph/graph-inflight';
+import { inflight } from 'src/modules/automation/automation-inflight';
 import { GraphRepository, type GraphRecord } from './graph.repository';
 
 /** 消耗调度相位的 run 起源族（mirror desktop，review NF-9 门控）：
@@ -223,8 +224,6 @@ export class GraphService {
     if (graphTestInflight.has(graph.id)) {
       throw new Error('GRAPH_ALREADY_RUNNING');
     }
-    const abort = new AbortController();
-    graphTestInflight.set(graph.id, abort);
     // 挂起恢复推进闭环（mirror desktop，review NF-1 后半 + NF-9 门控）：
     // interrupted 原行反解任务行传入——恢复 run 收尾经
     // advanceTaskAfterRun→advanceTask 推进调度相位（lastRunAt/nextRunAt
@@ -244,6 +243,25 @@ export class GraphService {
             where: { id: run.taskId, userId: COMPANION_USER_ID },
           })
         : null;
+    // 任务在途互斥（review NF-10）：任务 run 在途（调度/retry/runNow）时
+    // 恢复同任务旧挂起 run = 同任务双 run 并发——与 runNow 的
+    // TASK_ALREADY_RUNNING 互斥同判，亦避免发射侧占位覆盖在途控制器；
+    // 位于图互斥占位之前，拒绝路径不泄漏 graphTestInflight
+    if (task && inflight.has(task.id)) {
+      throw new Error('TASK_ALREADY_RUNNING');
+    }
+    // 任务 inflight 占位（review NF-10）：恢复 run 收尾链（run 行翻终态 →
+    // advanceTask 推相位）两次提交非原子——run 行一翻 success 调度冻结即
+    // 解除，窗口内 tick 读「success + 相位未推进 + 不在任务 inflight」判
+    // execute 重复拉起全图（正常调度 run 免疫：任务 inflight 贯穿其收尾
+    // 链）。同一 AbortController 双注册（runNow 互斥与 stop abort 联动
+    // 同权）；清理在 .finally（executeGraphRun settle 后收尾链已全部
+    // 提交），与 scheduler launch 生命周期同构——无泄漏面
+    const abort = new AbortController();
+    graphTestInflight.set(graph.id, abort);
+    if (task) {
+      inflight.set(task.id, abort);
+    }
     let resolveRunId!: (runId: number) => void;
     let rejectRunId!: (reason: unknown) => void;
     const newRunIdPromise = new Promise<number>((resolve, reject) => {
@@ -278,6 +296,11 @@ export class GraphService {
         return 'failed';
       })
       .finally(() => {
+        // NF-10：任务占位随收尾链提交后释放（executeGraphRun settle 时
+        // advanceTask 已落库——此后 tick 读到的相位已前进，窗口不存在）
+        if (task) {
+          inflight.delete(task.id);
+        }
         graphTestInflight.delete(graph.id);
       });
     return { runId: await newRunIdPromise };

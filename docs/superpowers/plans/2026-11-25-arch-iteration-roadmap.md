@@ -1,0 +1,119 @@
+# 架构迭代 roadmap（主流 AI Agent 对比评审差距清偿）
+
+来源：2026-11-24 对比评审（Claude Code / LangGraph 官方范式 / Dify / MCP 生态基准）。
+原则：**逐项迭代、不跳项、不遗漏**；每项走 spec（有技术选型分歧才单独过审）→ plan → TDD 实施 → 测试绿 → 单独提交。
+
+## 执行结构
+
+- **主线串行**（A 系文件强耦合 + 依赖链，一项做完才做下一项）：C1 → A3(+C3) → A1 → A2 → B4 → B2 → C2
+- **支线并行**（文件面与主线及彼此互不重叠，可开 git worktree 同批推进）：B1、B3；C4 规模小并主线顺路
+- 每完成一项：更新本文档勾选状态并提交
+
+## 验收基线（每项通用）
+
+- `npm run typecheck` + `npm run lint` 绿
+- 改动相关单测单跑绿（desktop vitest 以改动相关测试为准，Windows 环境基线失败集除外；server jest 隔离跑 + 必要时 git stash 对照）
+- 涉及双端（desktop/server）的改动，两侧测试都过；涉及 packages/ 的改动后重建 dist（`npm --prefix packages/tianshu-core run build`）
+
+## 批次总览
+
+| 批次 | 项 | 规模 | 模式 | 状态 |
+|---|---|---|---|---|
+| 批 0 | C1 结构化工具错误协议 | S | 主线 | ✅ |
+| 批 1 | A3 执行器单份收编（含 C3） | L | 主线 | ☐ |
+| 批 1 | B1 MCP OAuth + 远程 server | M | 支线并行 | ☐ |
+| 批 1 | B3 桌面向量检索升级 | M | 支线并行 | ☐ |
+| 批 1 | C4 模型目录动态化 | S | 主线顺路 | ☐ |
+| 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ☐ |
+| 批 3 | A2 完整 subagent | L | 主线 | ☐ |
+| 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ☐ |
+| 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ☐ |
+| 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ☐ |
+
+---
+
+## C1 · 结构化工具错误协议（S，批 0）
+
+- **现状**：工具错误 = 硬编码中文前缀 `"错误:"` 字符串，`run-chat-stream.ts` 以 `output.startsWith("错误:")` 机器判定工具 error 态；模型文案 / UI 展示 / 机器判定三者耦合（`file-tools.ts` 各 `fail()`、`tool-gate.ts:715`）。
+- **目标**：`ToolDefinition.execute` 返回结构化结果（`{ ok: true, output } | { ok: false, code, message }` 或等价形态），错误态判定不再依赖字符串前缀；对模型的错误文案与 UI 展示文案解耦。
+- **验收**：全仓无 `startsWith("错误:")` 判定；工具 error 态由结构化标志驱动；既有测试改口径后全绿；desktop 与 server 两侧工具域同步（tool-registry 为 mirror 双份）。
+- **文件面**：`agent/file-tools.ts`（ToolDefinition 协议）、`tool-gate.ts`、各 `*-tool.ts` 的 fail 路径、`run-chat-stream.ts` finalizeToolBlock、server `core/tools/`。
+- **排序理由**：协议先定型，A1/A2 的测试面不再返工。
+
+## A3 · graph 执行器单份收编（L，批 1 主线，含 C3）
+
+- **现状**：`graph-executor.ts` 桌面/server 逐行 mirror（5099 行 ×2，server 版头注登记 9 条分叉点），靠 `check:drift` 容差守护；C3 同源问题——graphRunNode input/output 64KB 截断 + 环图重入 upsert 覆盖丢中间轮。
+- **目标**：执行器核心（节点 handler 编排、模板渲染、重试、trace 组装）下沉 `packages/tianshu-core` 单份；宿主差异（Electron BrowserWindow 推送 vs server EventBus、通知、prisma 句柄）经注入收口（server `executor-runtime.ts` 模式推广到两端）；graphRunNode 超长输出改为外部引用 + 环图轮次记录保真。
+- **验收**：`check:drift` 基线中 graph-executor 双份条目移除；两侧执行器行为等价（既有 graph-executor 测试双端通过）；环图多轮 run 各轮 graphRunNode 行可查。
+- **文件面**：`packages/tianshu-core/src/graph-executor*.ts`（新）、desktop/server `orchestration|core/graph/`、`drift-manifest.json`。
+- **排序理由**：A1 接 checkpointer 必改执行器，先收敛单份则 A1 只改一处。
+
+## B1 · MCP OAuth + 远程 server（M，批 1 支线）
+
+- **现状**：`@modelcontextprotocol/sdk` 仅 stdio + streamable-http + 静态 headers（`mcp-manager.ts:189`）；无 OAuth 授权流，SaaS 远程 MCP 全接不了；`mcpServer` 表无 OAuth 字段。
+- **目标**：SDK OAuth 能力接入（authorization code 流 + token 持久化），mcpServer 表与 mcp-contract 增 OAuth 字段（迁移走 vN 脚本），前端连接管理页支持授权跳转/重连换 token。
+- **验收**：对需要 OAuth 的远程 MCP server 可完成授权连接并调用工具（spec 定义测试策略：SDK OAuth 客户端单测 + mock 授权端点）；token 失效自动刷新或引导重授权。
+- **文件面**：`agent/mcp-manager.ts`、`prisma/schema.prisma`（mcpServer）、`@tianshu/protocol/src/mcp-contract.ts`、`src-react/domains/ai/`（MCP 配置 UI）、`script/vN`。
+- **并行性**：与 A3/B3/C4 文件面零重叠。
+
+## B3 · 桌面向量检索升级（M，批 1 支线）
+
+- **现状**：`vectorChunk.vector` 为 JSON 文本列，检索 `findMany` 全量拉回 JS 余弦（`vector-store.ts:90`）；embedding 模型取"第一个启用的"（`library-vectorize.ts:117`）非显式绑定；聊天 `library_search` 纯向量 topK，混合检索只在 graph hybridSearch 节点。
+- **目标**：向量相似度进 SQL（sqlite-vec 扩展，构建链接入 postinstall 三件套与双 ABI 副本面）；embedding 模型显式绑定集合（库级配置而非全局第一个）；`retrieval.ts` 混合检索（BM25+RRF）下沉到 `library_search` 工具，加 rerank 步骤。
+- **验收**：万级 chunk 检索毫秒级（基准测试）；换 embedding 模型不静默作废旧库（显式提示重嵌）；library_search 支持混合模式；既有 library 测试绿。
+- **文件面**：`orchestration/vector-store.ts`、`packages/tianshu-core/src/{library-vectorize,retrieval}.ts`、`agent/library-search-tool.ts`、根 `postinstall`/`setup:native`。
+- **并行性**：与 A3/B1 文件面零重叠；注意构建链（原生扩展）合并后需主线复验 `npm run setup:native`。
+
+## C4 · 模型目录动态化（S，批 1 主线顺路）
+
+- **现状**：`model-catalog.ts` 静态硬编码表，新模型上市即缺目录项（定位是 DB 回填层，可辩护但维护滞后）。
+- **目标**：provider 配置可选拉取 `/v1/models` 补目录（网络失败静默回退静态表）；静态表补近期主流模型条目。
+- **验收**：配置了兼容端点的 provider 可拉模型清单入目录；离线行为与现状一致。
+- **文件面**：`packages/tianshu-core/src/model-catalog.ts`、provider 域连接性检查面。
+
+## A1 · checkpointer / interrupt / resume（L，批 2，选型单独 spec）
+
+- **现状**：`graph-executor.ts:4` 自认"checkpointer 不接……v1 无 resume/interrupt"；中断仅 abort 不可续跑；节点失败整 run 报废；聊天审批挂起为进程内 Promise（ApprovalCoordinator），重启即丢；`invoke` 已带 `thread_id` 预留接入口。
+- **目标**：graph 执行接 LangGraph checkpointer（**选型待 spec**：官方 `@langchain/langgraph-checkpoint-sqlite` vs Prisma 自研 saver——涉及既有 better-sqlite3 双 ABI 面）；支持 run 级 pause/resume 与失败后从断点续跑；`interrupt()` HITL 挂起态持久化（审批中心地基）；聊天面审批挂起落库可恢复。
+- **验收**：automation 长任务失败后可从最后成功节点续跑（E2E 级验证）；interrupt 挂起跨进程重启后可恢复执行；审批挂起主进程重启后不丢。
+- **文件面**：`graph-executor`（收编后单份）、`automation-runner/scheduler`、`agent/approval.ts`、prisma schema（checkpoint 存储）、`GraphRunTraceView`（挂起态展示）。
+- **前置**：A3 完成。
+
+## A2 · 完整 subagent（L，批 3）
+
+- **现状**：专家团成员经 `dispatch` 工具单轮非流式补全（`dispatch-member-tool.ts:177`），无工具、无循环、无流式反馈。
+- **目标**：成员升级为完整 agent 循环（独立工具集/权限面/可流式），保留 dispatch 兼容协议；产出渐进反馈到主理人上下文；并行成员调度。
+- **验收**：成员可调用工具（读文件/library_search）；专家团会话成员产出流式可见；既有专家团测试绿 + 新增 subagent 行为测试。
+- **文件面**：`agent/dispatch-member-tool.ts`、`run-chat-stream.ts`/`chat.service.ts`（装配）、`expert-team.ts`、`MemberReportCard` 渲染。
+- **前置**：A1（中断/恢复地基）。
+
+## B4 · prompt caching + 精确 token 计数（M，批 4）
+
+- **现状**：全仓无 `cache_control` 显式标记；token 恒 1≈2 字符估算（`history-truncate.ts:7`），截断/compact 触发/surface-budget 全建立在估算上。
+- **目标**：精确 token 计数（按模型族 tokenizer，退化路径保留估算）；Anthropic 系 provider 显式 cache_control（system + 工具 schema 恒定前缀）；compact 触发与预算基于精确计数。
+- **验收**：长会话 Anthropic 计费口径下缓存命中（provider 返回的 cache read token 计入 usage）；截断点可预测（同输入同截断）。
+- **文件面**：`history-truncate.ts`、`mcp-surface-budget.ts`、provider 模型工厂、`chat.service.ts` 组装。
+
+## B2 · 工具面动态化（M，批 5，视 langgraph 演进裁剪）
+
+- **现状**：langgraph prebuilt 工具集静态绑定 → 自研 `mcp-surface-budget` list_tools/call_tool 两跳折叠补丁（`mcp-surface-budget.ts`）；`tool-registry.ts` 模块级单例数组（进程级非请求级）。
+- **目标**：升级 langgraph 评估官方动态工具面能力，能原生则退役自研折叠层；registry 改请求级装配快照（MCP 注册/注销不再碰活数组）。
+- **验收**：折叠层退役后 MCP 工具调用路径回归测试绿；并发会话 + MCP 重连竞态测试通过。
+- **前置**：A1/A2 稳定后再动引擎面。
+
+## C2 · trace 粒度提升（M，批 6）
+
+- **现状**：图 trace 节点级（状态/耗时/token 合计/200 字预览），llm tools 节点内部 agent 多步仅工具调用摘要；无 span 级观测导出。
+- **目标**：`agent-chunk-emitter` 事件流导出为 span 结构（OTel/Langfuse 兼容形态优先，避免自研方言）；GraphRunTraceView 支持展开节点内 agent 步骤；llmCallEvent/toolCallEvent 与 span 关联。
+- **验收**：一次 graph run 可导出完整 span 树（含节点内 agent 步骤）；既有 monitor 聚合不回归。
+- **文件面**：`agent-chunk-emitter.ts`、`graph-executor` trace 组装、`GraphRunTraceView.tsx`、monitor 域。
+
+---
+
+## 范围外备忘（评审提及但未立项，防丢失）
+
+- MCP resources/prompts/sampling/elicitation capability 消费（B1 只做 OAuth）
+- 工具域 desktop/server mirror 双份收编（同 A3 模式，工具域另行立项）
+- 会话级后台任务/跨重启 session resume（聊天面）
+- model-catalog 社区目录源（LiteLLM 式）
+- webhook 公网触发面（server 侧自动化触发器扩展）

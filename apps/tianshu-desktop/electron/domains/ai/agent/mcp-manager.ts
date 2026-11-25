@@ -23,6 +23,9 @@ import type { ToolDefinition } from "./file-tools";
 import { registerTools, unregisterTools } from "./tool-registry";
 import { getNetworkGate } from "../../security/network-gate";
 import type { NetworkVerdict } from "../../security/domain-policy";
+// 类型直引（编译期擦除）：oauthToken 授权态的运行时编排在 ./mcp-oauth
+//（createDefaultClient 经动态 import 触达，静态依赖面保持无 prisma/electron）
+import type { McpOAuthState } from "../mcp/mcp-oauth-store";
 import Log from "../../../commons/Log";
 import { errorMessageWithCause } from "../../../commons/error-message-with-cause";
 
@@ -45,6 +48,8 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  /** OAuth 授权态（oauthToken 列解密后 parse；存在即走 authProvider 增量路径） */
+  oauthState?: McpOAuthState;
 }
 
 /** prisma mcpServer 行（JSON 列为字符串，由 parseMcpRow 解析为 McpServerConfig） */
@@ -57,6 +62,7 @@ export interface McpServerRow {
   env?: string | null;
   url?: string | null;
   headers?: string | null;
+  oauthToken?: string | null;
   enabled?: boolean;
 }
 
@@ -129,7 +135,9 @@ function parseJsonField<T>(raw: string | null | undefined): T | undefined {
   }
 }
 
-/** prisma 行 → manager 配置（T6 repo 复用本函数） */
+/** prisma 行 → manager 配置（T6 repo 复用本函数）；oauthToken 须为
+ *  已解密 JSON（toMcpConfig 统一解密——密文行 parse 容错 undefined，
+ *  即回落静态 headers 路径） */
 export function parseMcpRow(row: McpServerRow): McpServerConfig {
   return {
     id: row.id,
@@ -140,6 +148,7 @@ export function parseMcpRow(row: McpServerRow): McpServerConfig {
     env: parseJsonField<Record<string, string>>(row.env),
     url: row.url ?? undefined,
     headers: parseJsonField<Record<string, string>>(row.headers),
+    oauthState: parseJsonField<McpOAuthState>(row.oauthToken),
   };
 }
 
@@ -179,6 +188,17 @@ function safeCheckUrl(
   }
 }
 
+/** 任意 http(s) URL 的网络门预判（B1：OAuth 授权页跳转复用，mcp 场景口径） */
+export function assertMcpHttpUrlAllowed(url: string): void {
+  const verdict = safeCheckUrl(url);
+  if (!verdict.ok) {
+    getNetworkGate()?.blockedAudit(verdict.host, verdict.rule, "mcp");
+    throw new Error(
+      `网络安全策略已拒绝 ${verdict.host}（规则：${verdict.rule}）`,
+    );
+  }
+}
+
 /** stdio 子进程 env（SP5）：合并 proxy 注入（门未装/代理未启动原样返回） */
 export function mergeStdioEnv(
   row: McpServerConfig,
@@ -195,6 +215,14 @@ export async function createDefaultClient(
   if (row.transport === "http") {
     if (!row.url) throw new Error(`MCP 服务 ${row.name} 缺少 url`);
     assertMcpUrlAllowed(row);
+    // OAuth 增量路径（B1）：有授权态的行经 authProvider 连接（401 时 SDK
+    // 内建 auth() 编排：DCR/PKCE/刷新，重定向经 onRedirect 开系统浏览器，
+    // loopback 收码 finishAuth 后重连一次）。动态 import 保静态依赖面
+    // （prisma/electron）不出本模块；无授权态行为零变化（静态 headers）
+    if (row.oauthState) {
+      const { connectHttpOAuth } = await import("./mcp-oauth");
+      return connectHttpOAuth(row);
+    }
     transport = new StreamableHTTPClientTransport(new URL(row.url), {
       requestInit: { headers: row.headers ?? {} },
     });

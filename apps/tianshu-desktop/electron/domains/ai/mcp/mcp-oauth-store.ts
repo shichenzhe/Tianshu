@@ -54,6 +54,17 @@ export async function readOAuthToken(row: {
   return parseState(await openSecret(OAUTH_FIELD, row.oauthToken ?? null));
 }
 
+/** 读侧（按 id 现查）：并发授权守卫的等待方重读最新落库授权态 */
+export async function readOAuthTokenById(
+  id: number,
+): Promise<McpOAuthState | undefined> {
+  const row = await prisma.mcpServer.findUnique({
+    where: { id },
+    select: { oauthToken: true },
+  });
+  return row ? readOAuthToken(row) : undefined;
+}
+
 /** 写侧：授权态密封落库；null 清除（撤销授权/删库语义） */
 export async function writeOAuthToken(
   id: number,

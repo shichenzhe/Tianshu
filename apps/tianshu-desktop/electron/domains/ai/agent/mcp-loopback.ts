@@ -66,7 +66,10 @@ export function startMcpLoopbackServer(opts: {
     return new Promise((done) => current.close(() => done()));
   }
 
-  function settle(error: Error, callback?: McpLoopbackCallback): void {
+  function settle(
+    error: Error | undefined,
+    callback?: McpLoopbackCallback,
+  ): void {
     if (outcome) return;
     outcome = error
       ? { ok: false, error }

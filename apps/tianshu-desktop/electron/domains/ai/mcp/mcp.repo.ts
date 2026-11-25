@@ -3,7 +3,11 @@ import { handleUser } from "../../../commons/ipc-user";
 import prisma from "../../../commons/prisma-client";
 import { openSecret, sealSecret } from "../../security/secret-field";
 import type { PrismaClient } from "../../../generated/prisma/client";
-import { McpManager, parseMcpRow } from "../agent/mcp-manager";
+import {
+  McpManager,
+  parseMcpRow,
+  type McpServerConfig,
+} from "../agent/mcp-manager";
 import { syncParamsChanged } from "../../../../src-react/domains/ai/mcp/lib/mcp-json";
 import type { McpServerSyncEntry } from "../../../../src-react/domains/ai/mcp/lib/mcp-json";
 import type {
@@ -20,6 +24,24 @@ const MCP_HUB_URL = "https://mcp.so";
 type McpServerRow = NonNullable<
   Awaited<ReturnType<typeof prisma.mcpServer.findFirst>>
 >;
+
+/**
+ * prisma 行 → manager 连接配置（B1 密文行缺口修复）：env/headers/oauthToken
+ * 密文列先 openSecret 解密再 parseMcpRow——此前密文直进 parseMcpRow 的
+ * JSON.parse 容错吞掉（headers/env 静默丢失、授权态不可达）。repo 联动点
+ * （create/update/delete/setEnabled/reconnect）与 Application findMany 共用。
+ */
+export async function toMcpConfig(
+  row: McpServerRow,
+): Promise<McpServerConfig> {
+  // ?? null：密文列缺省归一（openSecret 契约为 string | null）
+  return parseMcpRow({
+    ...row,
+    env: await openSecret("mcp.env", row.env ?? null),
+    headers: await openSecret("mcp.headers", row.headers ?? null),
+    oauthToken: await openSecret("mcp.oauth", row.oauthToken ?? null),
+  });
+}
 
 /**
  * mcpServer 仓储：CRUD + IPC，并联动 McpManager（Ruling 3）——
@@ -120,7 +142,7 @@ export class McpRepository {
     // 新建即启用：立即连接并注册工具（连接失败由 manager 记 error 状态，不阻塞创建）；
     // fire-and-forget——connect 内部不抛错，catch 仅为类型完备
     if (this.manager && row.enabled) {
-      void this.manager.connect(parseMcpRow(row)).catch(() => {});
+      void this.manager.connect(await toMcpConfig(row)).catch(() => {});
     }
     return this.toRecord(row);
   }
@@ -148,7 +170,7 @@ export class McpRepository {
     });
     // 仅启停联动生命周期；改连接参数后的重连由用户显式 reconnect 触发
     if (this.manager && before && before.enabled !== row.enabled) {
-      await this.manager.setEnabled(parseMcpRow(row), row.enabled);
+      await this.manager.setEnabled(await toMcpConfig(row), row.enabled);
     }
     // 改名后旧前缀工具不再被 connect/setEnabled 触达，显式清理防孤儿注册
     if (this.manager && before && before.name !== row.name) {
@@ -162,7 +184,7 @@ export class McpRepository {
     const row = await this.prismaClient.mcpServer.delete({ where: { id } });
     // 行已删，停用只为注销工具并断开（unregister + close），防残留子进程
     if (this.manager) {
-      await this.manager.setEnabled(parseMcpRow(row), false);
+      await this.manager.setEnabled(await toMcpConfig(row), false);
     }
   }
 
@@ -181,7 +203,7 @@ export class McpRepository {
     });
     // 冗余启停短路：目标状态与当前一致时不联动（重复 enable 会经 connect 重注册工具）
     if (this.manager && before && before.enabled !== enabled) {
-      await this.manager.setEnabled(parseMcpRow(row), enabled);
+      await this.manager.setEnabled(await toMcpConfig(row), enabled);
     }
   }
 
@@ -195,7 +217,7 @@ export class McpRepository {
       throw new Error("MCP_SERVER_MISSING");
     }
     if (this.manager) {
-      await this.manager.reconnect(parseMcpRow(row));
+      await this.manager.reconnect(await toMcpConfig(row));
     }
   }
 

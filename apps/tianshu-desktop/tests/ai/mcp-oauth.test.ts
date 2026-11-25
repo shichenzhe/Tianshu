@@ -6,6 +6,12 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// mcp-oauth 经 mcp-manager（→ network-gate → Log → electron）传递依赖：
+// Log 替换（mcp-manager.test 同款）
+vi.mock("../../electron/commons/Log", () => ({
+  default: { error: vi.fn(), warn: vi.fn(), info: vi.fn() },
+}));
+
 const store = vi.hoisted(() => ({
   writes: [] as Array<{ id: number; state: unknown }>,
 }));

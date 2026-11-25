@@ -1,17 +1,29 @@
 /**
- * B1 MCP OAuth 批（Task 2）：SDK OAuthClientProvider 工厂——把全授权态
- * （clientInformation/tokens/codeVerifier）映射到 mcpServer.oauthToken
- * 密封列（mcp-oauth-store）；授权跳转经 onRedirect 回调上抛（shell
- * .openExternal / URL 校验在 Task 3 的编排层）。半完成授权态（仅
- * codeVerifier）跨进程重启可恢复：下次授权流重新生成 verifier 覆写，
- * 不清库不锁死。
+ * B1 MCP OAuth 批（Task 2/3）：SDK OAuthClientProvider 工厂 + 连接编排。
+ * - makeOAuthProvider：全授权态（clientInformation/tokens/codeVerifier）
+ *   映射 mcpServer.oauthToken 密封列（mcp-oauth-store）；授权跳转经
+ *   onRedirect 回调上抛。半完成授权态（仅 codeVerifier）跨进程重启可
+ *   恢复：下次授权流重新生成 verifier 覆写，不清库不锁死。
+ * - connectHttpOAuth：authProvider 连接编排——SDK transport 内建 auth()
+ *   （RFC 9728 发现 → DCR → PKCE；token 过期走刷新不经浏览器），401 需
+ *   授权时 redirectToAuthorization 触达 onRedirect（shell.openExternal +
+ *   http(s)/网络门校验）并抛 UnauthorizedError → 等 loopback 回调（state
+ *   校验内建）→ transport.finishAuth 换码落库 → 同 transport 重连一次。
+ *   并发授权去重：authInFlight 按 serverId 守卫，等待方在首流程 settle
+ *   后以最新落库授权态非交互重试（不开第二个浏览器）。
  */
 import { randomBytes } from "node:crypto";
+import { shell } from "electron";
 import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.js";
-import type {
-  McpOAuthState,
-} from "../mcp/mcp-oauth-store";
-import { writeOAuthToken } from "../mcp/mcp-oauth-store";
+import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import type { McpOAuthState } from "../mcp/mcp-oauth-store";
+import { readOAuthTokenById, writeOAuthToken } from "../mcp/mcp-oauth-store";
+import { startMcpLoopbackServer } from "./mcp-loopback";
+import type { McpLoopbackServer } from "./mcp-loopback";
+import { assertMcpHttpUrlAllowed } from "./mcp-manager";
+import type { McpClientLike } from "./mcp-manager";
 
 /** 授权 state 随机值（128bit hex——随授权 URL 下发、loopback 回调比对） */
 export function randomOAuthState(): string {
@@ -74,4 +86,126 @@ export function makeOAuthProvider(
     codeVerifier: async () => state.codeVerifier ?? "",
     redirectToAuthorization: (url) => opts.onRedirect(url),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Task 3：连接编排（createDefaultClient 的 OAuth 增量分支）
+
+/** 连接编排行（McpServerConfig 结构子集——url/headers 供 transport 构造） */
+export interface McpOauthConnectRow extends McpOAuthRow {
+  url?: string;
+  headers?: Record<string, string>;
+}
+
+/** 一次连接尝试句柄：connect 可重入（重连=同 transport 新 Client） */
+export interface OAuthAttempt {
+  connect(): Promise<McpClientLike>;
+  finishAuth(code: string): Promise<void>;
+}
+
+/** 编排注入面（生产默认实现触真实 SDK/loopback/shell；单测全替身） */
+export interface OAuthConnectIo {
+  startLoopback(expectedState: string): Promise<McpLoopbackServer>;
+  openExternal(url: string): Promise<void>;
+  newAttempt(provider: OAuthClientProvider): OAuthAttempt;
+}
+
+/** 授权页打开：http(s) 形态校验 + 网络门（assertMcpHttpUrlAllowed）+ 系统浏览器 */
+export async function openAuthorizationPage(url: string | URL): Promise<void> {
+  const raw = String(url);
+  if (!/^https?:\/\//i.test(raw)) {
+    throw new Error(`MCP_OAUTH_URL_INVALID: 授权页地址必须为 http(s)：${raw}`);
+  }
+  assertMcpHttpUrlAllowed(raw);
+  await shell.openExternal(raw);
+}
+
+/** 生产 io：真实 SDK transport/Client + loopback + shell */
+function makeDefaultIo(row: McpOauthConnectRow): OAuthConnectIo {
+  const buildTransport = (provider: OAuthClientProvider) =>
+    new StreamableHTTPClientTransport(new URL(row.url!), {
+      requestInit: { headers: row.headers ?? {} },
+      authProvider: provider,
+    });
+  const connectTransport = async (
+    transport: StreamableHTTPClientTransport,
+  ): Promise<McpClientLike> => {
+    const client = new Client({ name: "tianshu", version: "1.0.0" });
+    await client.connect(transport);
+    return client as McpClientLike;
+  };
+  return {
+    startLoopback: (expectedState) =>
+      startMcpLoopbackServer({ expectedState }),
+    openExternal: (url) => openAuthorizationPage(url),
+    newAttempt: (provider) => {
+      const transport = buildTransport(provider);
+      return {
+        // 重连一次 = 同 transport（finishAuth 后 tokens 已入 provider）新 Client
+        connect: () => connectTransport(transport),
+        finishAuth: (code) => transport.finishAuth(code),
+      };
+    },
+  };
+}
+
+/** 并发授权守卫：serverId → 在途授权流程（等待方复用其 settle 后的落库态） */
+const authInFlight = new Map<number, Promise<unknown>>();
+
+/** 非交互等待方的 redirect_uri 占位（不落授权请求——onRedirect 为 no-op） */
+const NON_INTERACTIVE_REDIRECT = "http://127.0.0.1:9/callback";
+
+/**
+ * OAuth 增量连接编排（createDefaultClient http+oauthState 分支）。
+ * 代际/并发守卫：同 server 并发触达时仅首个流程开浏览器，等待方待其
+ * settle 后以 readOAuthTokenById 现读落库授权态非交互重试一次。
+ */
+export async function connectHttpOAuth(
+  row: McpOauthConnectRow,
+  io: OAuthConnectIo = makeDefaultIo(row),
+): Promise<McpClientLike> {
+  const inflight = authInFlight.get(row.id);
+  if (inflight) {
+    await inflight.catch(() => undefined);
+    const fresh = await readOAuthTokenById(row.id);
+    const waiter = makeOAuthProvider(
+      { ...row, oauthState: fresh },
+      {
+        redirectUrl: NON_INTERACTIVE_REDIRECT,
+        state: randomOAuthState(),
+        onRedirect: () => undefined,
+      },
+    );
+    return io.newAttempt(waiter).connect();
+  }
+  const flow = (async (): Promise<McpClientLike> => {
+    if (!row.url) throw new Error(`MCP 服务 ${row.name} 缺少 url`);
+    const state = randomOAuthState();
+    const loopback = await io.startLoopback(state);
+    try {
+      const provider = makeOAuthProvider(row, {
+        redirectUrl: loopback.redirectUrl,
+        state,
+        onRedirect: (url) => io.openExternal(String(url)),
+      });
+      const attempt = io.newAttempt(provider);
+      try {
+        return await attempt.connect();
+      } catch (e) {
+        if (!(e instanceof UnauthorizedError)) throw e;
+        // SDK 已回调 redirectToAuthorization（授权页已开）：等 loopback 回调
+        const callback = await loopback.waitForCode();
+        await attempt.finishAuth(callback.code);
+        return await attempt.connect();
+      }
+    } finally {
+      await loopback.close();
+    }
+  })();
+  authInFlight.set(row.id, flow);
+  try {
+    return await flow;
+  } finally {
+    authInFlight.delete(row.id);
+  }
 }

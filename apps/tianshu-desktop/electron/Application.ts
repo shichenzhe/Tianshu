@@ -20,9 +20,8 @@ import {
   McpManager,
   createDefaultClient,
   installMcpAdaptiveSource,
-  parseMcpRow,
 } from "./domains/ai/agent/mcp-manager";
-import { McpRepository } from "./domains/ai/mcp/mcp.repo";
+import { McpRepository, toMcpConfig } from "./domains/ai/mcp/mcp.repo";
 import { SkillRepository } from "./domains/ai/skill/skill.repo";
 import LibraryRepository from "./domains/ai/library/library.repo";
 import SettingsService from "./domains/app-settings/settings.service";
@@ -514,7 +513,9 @@ export default class Application {
             const rows = await prisma.mcpServer.findMany({
               where: { enabled: true },
             });
-            return rows.map(parseMcpRow);
+            // B1 密文行缺口修复：env/headers/oauthToken 密文列先解密再
+            // parseMcpRow（此前密文直进 parse 致 headers 丢失、授权态不可达）
+            return Promise.all(rows.map((row) => toMcpConfig(row)));
           },
         },
       },

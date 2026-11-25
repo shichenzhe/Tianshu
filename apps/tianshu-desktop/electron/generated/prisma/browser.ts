@@ -173,6 +173,11 @@ export type llmCallEvent = Prisma.llmCallEventModel
  */
 export type toolCallEvent = Prisma.toolCallEventModel
 /**
+ * Model approvalPending
+ * 
+ */
+export type approvalPending = Prisma.approvalPendingModel
+/**
  * Model dataSourceConfig
  * 
  */

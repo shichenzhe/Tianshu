@@ -132,6 +132,10 @@ export class WorkspaceService {
         where: { sessionId: { in: sessions.map((s) => s.id) } },
         data: { sessionId: null },
       });
+      // 审批挂起行随会话清理（A1 批 Task 5 清理联动）
+      await tx.approvalPending.deleteMany({
+        where: { sessionId: { in: sessions.map((s) => s.id) } },
+      });
       await tx.messageRecord.deleteMany({
         where: { sessionId: { in: sessions.map((s) => s.id) } },
       });

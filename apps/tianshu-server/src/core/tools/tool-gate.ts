@@ -75,8 +75,16 @@ export interface AgentStreamOptions {
    *  fire-and-forget 回写。旧签名 `(toolName) => boolean` 的实现/桩
    *  对新增可选参天然兼容 */
   isToolAllowed: (toolName: string, input?: unknown) => Promise<boolean>;
-  /** 挂起等待审批决议（relay 应答注入）；resolve false = 拒绝 */
-  requestApproval: (toolCallId: string, argSummary: string) => Promise<boolean>;
+  /**
+   * 挂起等待审批决议（relay 应答注入）；resolve false = 拒绝。
+   * toolName（A1 批 Task 5，mirror 同批）：审批挂起落库行携带工具名
+   * （重启恢复待审渲染与续跑指令消费）——旧实现/桩不接第三参天然兼容
+   */
+  requestApproval: (
+    toolCallId: string,
+    argSummary: string,
+    toolName?: string,
+  ) => Promise<boolean>;
   /** 无应答方裁定（T7）：true 时需审批操作不挂起，直接以
    *  APPROVAL_AUTO_DENIED_OUTPUT 拒绝（denied chunk 回喂，循环继续） */
   autoDenyApprovals?: boolean;
@@ -199,7 +207,7 @@ async function requestToolApproval(
     toolName: def.name,
     argSummary,
   });
-  return agent.requestApproval(toolCallId, argSummary);
+  return agent.requestApproval(toolCallId, argSummary, def.name);
 }
 
 /** 工具执行异常兜底：转结构化错误臂回喂（gate 统一 toolResultText 文案化），
@@ -303,12 +311,7 @@ function emitCommandEvent(
   });
 }
 
-const FILE_GATE_TOOLS = new Set([
-  'read',
-  'write',
-  'ls',
-  'rm',
-]);
+const FILE_GATE_TOOLS = new Set(['read', 'write', 'ls', 'rm']);
 
 /** 批量删除阈值缺省：与 mirror 安全中心默认配置一致 */
 export const BULK_DELETE_THRESHOLD_DEFAULT = 50;

@@ -26,6 +26,15 @@ import ServerApi from "@/domains/ai/server/api/server.api";
 
 export type { ChatModelParams, ChatSendImage, ChatSendParams, ChatStreamChunk };
 
+export type PolishStyle = "professional" | "concise" | "translate-en";
+
+/** 重启恢复的待审审批项（A1 批 Task 5）：聊天面待审卡渲染载荷 */
+export interface RestoredApprovalItem {
+  toolCallId: string;
+  toolName: string;
+  argSummary: string;
+}
+
 export interface ChatStatusResult {
   streaming: boolean;
   /** P3：会话工具权限模式（default 询问 / full 放行），切回会话恢复胶囊状态用 */
@@ -46,9 +55,9 @@ export interface ChatStatusResult {
       }
     >;
   };
+  /** A1 批 Task 5：重启恢复的待审行（活流挂起横幅仍由 tools 流态渲染） */
+  pendingApprovals: RestoredApprovalItem[];
 }
-
-export type PolishStyle = "professional" | "concise" | "translate-en";
 
 export default class ChatApi {
   /**
@@ -72,6 +81,9 @@ export default class ChatApi {
           text: "",
           thinking: "",
           tools: { order: [], map: {} },
+          // A1 批 Task 5：远程无同步 status 端点（本分支 P1 简化口径）——
+          // 重启恢复待审卡为本地主进程面，远程恒空
+          pendingApprovals: [],
         };
       },
     );

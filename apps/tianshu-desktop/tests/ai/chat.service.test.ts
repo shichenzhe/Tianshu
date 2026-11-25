@@ -145,6 +145,38 @@ const prismaStub = {
   ),
   /** 批 12 转办摘要：启用模型候选集（handover-summary 消费） */
   modelFindMany: vi.fn(async () => [] as unknown[]),
+  /** A1 批 Task 5：审批挂起行内存表（approvalPending——协调器持久化适配消费） */
+  approvalPendingRows: [] as Array<{
+    toolCallId: string;
+    sessionId: number;
+    userId: number | null;
+    toolName: string;
+    argSummary: string;
+    messageId: number | null;
+  }>,
+  approvalPendingCreate: vi.fn(
+    async (args: { data: Record<string, unknown> }) => {
+      prismaStub.approvalPendingRows.push(args.data as never);
+    },
+  ),
+  approvalPendingDeleteMany: vi.fn(
+    async (args?: { where?: { toolCallId?: string; sessionId?: number } }) => {
+      const where = args?.where ?? {};
+      const before = prismaStub.approvalPendingRows.length;
+      prismaStub.approvalPendingRows = prismaStub.approvalPendingRows.filter(
+        (row) =>
+          !(
+            (where.toolCallId === undefined ||
+              row.toolCallId === where.toolCallId) &&
+            (where.sessionId === undefined || row.sessionId === where.sessionId)
+          ),
+      );
+      return { count: before - prismaStub.approvalPendingRows.length };
+    },
+  ),
+  approvalPendingFindMany: vi.fn(async () => [
+    ...prismaStub.approvalPendingRows,
+  ]),
 };
 
 // assembleContext 读通道（项目会话 base 注入测试按需覆写返回值）；
@@ -196,6 +228,15 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     },
     workspace: {
       findMany: (args?: unknown) => prismaStub.workspaceFindMany(args),
+    },
+    // A1 批 Task 5：审批挂起行（ApprovalCoordinator prisma 适配消费）
+    approvalPending: {
+      create: (args: { data: Record<string, unknown> }) =>
+        prismaStub.approvalPendingCreate(args),
+      deleteMany: (args?: {
+        where?: { toolCallId?: string; sessionId?: number };
+      }) => prismaStub.approvalPendingDeleteMany(args),
+      findMany: () => prismaStub.approvalPendingFindMany(),
     },
     ...assembleReads,
     model: {
@@ -543,6 +584,7 @@ describe("ChatService.status（流中切回恢复）", () => {
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
+      pendingApprovals: [],
     });
   });
 
@@ -567,6 +609,7 @@ describe("ChatService.status（流中切回恢复）", () => {
       text: "半截",
       thinking: "",
       tools: { order: [], map: {} },
+      pendingApprovals: [],
     });
   });
 
@@ -594,6 +637,7 @@ describe("ChatService.status（流中切回恢复）", () => {
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
+      pendingApprovals: [],
     });
   });
 });
@@ -3566,5 +3610,146 @@ describe("ChatService pickAndRead 图片放行", () => {
     } as never);
     new ChatService({} as never);
     expect(await handlerOf("file:pickAndRead")()).toEqual([]);
+  });
+});
+
+/** A1 批 Task 5：审批挂起落库可恢复——重启重建 + 决议续跑消息级链路 */
+describe("ChatService 审批挂起持久化（A1 批 Task 5）", () => {
+  const restoredRow = (
+    overrides: Partial<{ toolCallId: string; sessionId: number }> = {},
+  ) => ({
+    toolCallId: "r-1",
+    sessionId: 1,
+    userId: null,
+    toolName: "bash",
+    argSummary: "bash → git push",
+    messageId: null,
+    ...overrides,
+  });
+
+  /** 续跑链 sessions stub：send 走到用户消息落库后在模型解析处失败（NO_MODEL） */
+  const makeResumeService = () => {
+    const sessions = {
+      getSession: vi.fn().mockResolvedValue({
+        id: 1,
+        assistantId: null,
+        compactedUpToId: null,
+        userId: 1,
+        workspaceId: null,
+      }),
+      setSessionModel: vi.fn().mockResolvedValue(undefined),
+      appendMessage: vi.fn().mockResolvedValue({}),
+      autotitleIfDefault: vi.fn().mockResolvedValue(undefined),
+      getEffectiveModelId: vi.fn().mockResolvedValue(null),
+    };
+    return {
+      sessions,
+      service: new ChatService(sessions as unknown as SessionRepository),
+    };
+  };
+
+  beforeEach(() => {
+    prismaStub.approvalPendingRows = [];
+    prismaStub.approvalPendingCreate.mockClear();
+    prismaStub.approvalPendingDeleteMany.mockClear();
+    prismaStub.approvalPendingFindMany.mockClear();
+  });
+
+  it("重启恢复：restorePendingApprovals 扫行重建，status 透出待审卡", async () => {
+    prismaStub.approvalPendingRows = [
+      restoredRow(),
+      restoredRow({ toolCallId: "r-2", sessionId: 2 }),
+    ];
+    const { service } = makeResumeService();
+    await service.restorePendingApprovals();
+    expect(service.status(1).pendingApprovals).toEqual([
+      {
+        toolCallId: "r-1",
+        toolName: "bash",
+        argSummary: "bash → git push",
+      },
+    ]);
+    // 会话维度隔离：会话 2 的待审不串台
+    expect(service.status(2).pendingApprovals.map((i) => i.toolCallId)).toEqual(
+      ["r-2"],
+    );
+    expect(service.status(3).pendingApprovals).toEqual([]);
+  });
+
+  it("恢复行决议（批准）：删行 + 决议指令作为新用户输入走既有 send 链路", async () => {
+    prismaStub.approvalPendingRows = [restoredRow()];
+    const { service, sessions } = makeResumeService();
+    await service.restorePendingApprovals();
+    expect(service.respondApproval("r-1", true)).toBe(true);
+    // 决议续跑（消息级重建）：[审批决议] 指令落 user 消息行——归属 userId
+    // 取会话行（行内 userId 为空回落行值）
+    await vi.waitFor(() =>
+      expect(sessions.appendMessage).toHaveBeenCalledWith(
+        expect.objectContaining({
+          sessionId: 1,
+          role: "user",
+        }),
+      ),
+    );
+    const blocks = JSON.parse(
+      (sessions.appendMessage.mock.calls[0]?.[0] as { blocks: string }).blocks,
+    ) as Array<{ type: string; text?: string }>;
+    expect(blocks.at(-1)?.type).toBe("text");
+    expect(blocks.at(-1)?.text).toContain("[审批决议]");
+    expect(blocks.at(-1)?.text).toContain("已批准");
+    expect(blocks.at(-1)?.text).toContain("bash → git push");
+    // 双源一致性（Review Focus 4）：挂起行随决议删除
+    await vi.waitFor(() =>
+      expect(prismaStub.approvalPendingRows).toHaveLength(0),
+    );
+    expect(service.status(1).pendingApprovals).toEqual([]);
+  });
+
+  it("恢复行决议（拒绝）：续跑指令含拒绝语义", async () => {
+    prismaStub.approvalPendingRows = [restoredRow()];
+    const { service, sessions } = makeResumeService();
+    await service.restorePendingApprovals();
+    expect(service.respondApproval("r-1", false)).toBe(true);
+    await vi.waitFor(() => expect(sessions.appendMessage).toHaveBeenCalled());
+    const blocks = JSON.parse(
+      (sessions.appendMessage.mock.calls[0]?.[0] as { blocks: string }).blocks,
+    ) as Array<{ type: string; text?: string }>;
+    expect(blocks.at(-1)?.text).toContain("已拒绝");
+    await vi.waitFor(() =>
+      expect(prismaStub.approvalPendingRows).toHaveLength(0),
+    );
+  });
+
+  it("恢复行决议后会话已删：静默放弃续跑（不 throw 不落库）", async () => {
+    prismaStub.approvalPendingRows = [restoredRow({ sessionId: 404 })];
+    const sessions = {
+      getSession: vi.fn().mockResolvedValue(null),
+      appendMessage: vi.fn(),
+    };
+    const service = new ChatService(sessions as unknown as SessionRepository);
+    await service.restorePendingApprovals();
+    expect(service.respondApproval("r-1", true)).toBe(true);
+    await vi.waitFor(() =>
+      expect(prismaStub.approvalPendingRows).toHaveLength(0),
+    );
+    expect(sessions.appendMessage).not.toHaveBeenCalled();
+  });
+
+  it("决议续跑 send 失败（并发流守卫）：错误 chunk 回传会话不逃逸", async () => {
+    prismaStub.approvalPendingRows = [restoredRow()];
+    const { service } = makeResumeService();
+    await service.restorePendingApprovals();
+    // 模拟并发流在册：send 首句即拒 CONCURRENT_REQUEST
+    const internal = service as unknown as {
+      aborts: Map<number, AbortController>;
+    };
+    internal.aborts.set(1, new AbortController());
+    expect(service.respondApproval("r-1", true)).toBe(true);
+    // resumeRestoredApproval 自吞错（fire-and-forget）：微任务排空即收尾
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(internal.aborts.has(1)).toBe(true);
+    await vi.waitFor(() =>
+      expect(prismaStub.approvalPendingRows).toHaveLength(0),
+    );
   });
 });

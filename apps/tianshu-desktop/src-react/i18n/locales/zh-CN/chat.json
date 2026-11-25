@@ -225,7 +225,8 @@
     },
     "approveRememberPrefix": "始终允许（{{pattern}}）",
     "approveRememberWhole": "始终允许整个工具（{{toolName}}）",
-    "approveRememberMore": "更多记住选项"
+    "approveRememberMore": "更多记住选项",
+    "restoredApprovalHint": "应用重启前挂起的审批——决议后将以新消息继续本会话"
   },
   "permission": {
     "default": "默认权限",

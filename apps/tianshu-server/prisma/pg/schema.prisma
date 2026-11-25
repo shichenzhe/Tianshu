@@ -468,6 +468,25 @@ model ToolPermission {
   @@map("toolPermission")
 }
 
+// 审批挂起表（A1 批 Task 5，消息级重建折中；逐字段对齐 mirror prisma/
+// schema.prisma 的 approvalPending，@@map 保留物理表名）：聊天面 write 工具
+// 挂起审批落行——request 落行、决议/超时/会话收尾删行；服务重启扫行恢复
+// 待审列表，决议以新输入续跑新流。新库走 7_ 增量迁移建表；SQLite 存量
+// 升级库（migrate deploy 快路径跳过）走 ensureApprovalPendingTable 幂等补建
+model ApprovalPending {
+  id         Int      @id @default(autoincrement())
+  toolCallId String   @unique
+  sessionId  Int
+  userId     Int? // 会话归属用户（重启后续跑链 run 归属校验用）
+  toolName   String
+  argSummary String
+  messageId  Int? // 挂起时会话最后一条 user 消息 id（锚定消息历史）
+  createdAt  DateTime @default(now())
+
+  @@index([sessionId])
+  @@map("approvalPending")
+}
+
 enum UserType {
   admin
   user

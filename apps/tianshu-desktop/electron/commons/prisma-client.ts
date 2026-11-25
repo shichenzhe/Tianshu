@@ -202,6 +202,30 @@ export async function ensureGraphRunNodeTable(): Promise<void> {
   );
 }
 
+/**
+ * 审批挂起表建表（A1 批 Task 5，消息级重建折中）：启动幂等补建，不走 v1
+ * 快照（指纹变化会触发旧库 drop 重建，monitor 先例）。须在 initDatabase
+ * 之后、ChatService 恢复扫描（restorePendingApprovals）之前调用。
+ */
+export async function ensureApprovalPendingTable(): Promise<void> {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS approvalPending (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      toolCallId TEXT NOT NULL,
+      sessionId INTEGER NOT NULL,
+      userId INTEGER,
+      toolName TEXT NOT NULL,
+      argSummary TEXT NOT NULL,
+      messageId INTEGER,
+      createdAt DATETIME NOT NULL,
+      CONSTRAINT approvalPending_toolCallId_key UNIQUE (toolCallId)
+    )
+  `);
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)",
+  );
+}
+
 const LEGACY_RUN_LINK_BATCH_SIZE = 500;
 
 /**

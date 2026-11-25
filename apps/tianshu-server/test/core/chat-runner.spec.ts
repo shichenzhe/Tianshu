@@ -16,6 +16,7 @@ import {
 import type { ToolRequestPayload } from '@tianshu/protocol';
 import type { ChatStreamChunk } from '@tianshu/protocol';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
+import { SessionRepository } from 'src/modules/session/session.repository';
 import { ScriptedChatModel } from '../helpers/scripted-chat-model';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { waitFor } from '../support/wait-for';
@@ -766,11 +767,16 @@ describe('ChatRunnerService run', () => {
     const manual = await internals.assembleContext(session.id, 1);
     expect(manual.agent.autoDenyApprovals).toBe(false);
     const viaAgent = manual.agent.requestApproval('tc1', '摘要');
-    // 挂起语义：返回 === approvals.request 同一 Promise（spy 透传），
-    // 超时按缺省 300s（config approvalTimeoutMs 未配置）
-    expect(spy).toHaveBeenCalledWith(session.id, 'tc1', '摘要', 300_000);
-    expect(viaAgent).toBe(spy.mock.results[spy.mock.results.length - 1].value);
-    // 远程应答经 respond 决议进同一 Promise
+    // 挂起语义（A1 批 Task 5 起落行上下文齐备）：requestApproval 先解
+    // lastUserMessageId（锚定消息历史）再透传 approvals.request——超时按
+    // 缺省 300s（config approvalTimeoutMs 未配置），注册经一跳微任务
+    await waitFor(() => expect(spy).toHaveBeenCalled());
+    expect(spy).toHaveBeenCalledWith(session.id, 'tc1', '摘要', 300_000, {
+      userId: 1,
+      toolName: '',
+      messageId: null,
+    });
+    // 远程应答经 respond 决议进同一挂起（settle 沿 .then 链传播）
     expect(internals.approvals.respond('tc1', true)).toBe(true);
     await expect(viaAgent).resolves.toBe(true);
 
@@ -897,4 +903,100 @@ describe('ChatRunnerService run', () => {
       ).resolves.toBeUndefined();
     }, 10000);
   });
+});
+
+describe('ChatRunnerService 审批挂起持久化（A1 批 Task 5）', () => {
+  let db: TestDb;
+  let dirs: TestDirs;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    dirs = makeDirs();
+  }, 120_000);
+
+  afterAll(async () => {
+    await db.cleanup();
+    dirs.cleanup();
+  });
+
+  it('恢复审批决议续跑：restore 扫行 → approve 命中 → 决议指令新流 + 双源删行', async () => {
+    const { session } = await seedSession(db, dirs);
+    // 模拟进程重启后的存量挂起行（重启前 request 落库、原流已死）
+    await db.prisma.approvalPending.create({
+      data: {
+        toolCallId: 'r-resume',
+        sessionId: session.id,
+        userId: 1,
+        toolName: 'bash',
+        argSummary: 'bash → git push',
+        messageId: null,
+      },
+    });
+    const chunks: ChatStreamChunk[] = [];
+    const model = new ScriptedChatModel([
+      {
+        steps: [{ kind: 'text' as const, delta: '已继续' }],
+        usage: { input: 2, output: 3 },
+      },
+    ]);
+    const runner = new ChatRunnerService(db.prisma, {
+      modelFactory: () => model,
+      config: () => ({
+        dataRoot: dirs.dataRoot,
+        allowDangerousTools: false,
+        deleteProtection: true,
+        accessMode: 'default' as const,
+      }),
+      onContinuationChunk: (_sessionId, chunk) => chunks.push(chunk),
+    });
+    // 重启恢复：扫行重建内存表（无活流等待者）
+    await runner.restorePendingApprovals();
+    // 决议命中恢复行：删行 + 以决议指令续跑新流（消息级重建）——
+    // 续跑 fire-and-forget，轮询等双消息落库（waitFor 仅收同步断言）
+    expect(runner.approve('r-resume', true)).toBe(true);
+    const deadline = Date.now() + 10_000;
+    let rows: Array<{ role: string; blocks: string }> = [];
+    for (;;) {
+      rows = await db.prisma.messageRecord.findMany({
+        where: { sessionId: session.id },
+        orderBy: { id: 'asc' },
+      });
+      if (rows.length >= 2 || Date.now() > deadline) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    // 决议 = 新用户输入：[审批决议] 指令落 user 消息行
+    expect(rows[0].role).toBe('user');
+    const blocks = JSON.parse(rows[0].blocks) as Array<{
+      type: string;
+      text?: string;
+    }>;
+    expect(blocks.at(-1)?.text).toContain('[审批决议]');
+    expect(blocks.at(-1)?.text).toContain('已批准');
+    expect(blocks.at(-1)?.text).toContain('bash：bash → git push');
+    // 新流收尾：assistant 回复落库
+    expect(rows[1].role).toBe('assistant');
+    // 续跑 chunk 经 onContinuationChunk 出口（在线控制端可见）
+    expect(chunks.some((chunk) => chunk.type === 'finish')).toBe(true);
+    // 双源一致性：挂起行随决议删除
+    expect(await db.prisma.approvalPending.count()).toBe(0);
+  }, 30_000);
+
+  it('会话删除清理联动：delete 事务一并删挂起行', async () => {
+    const { session } = await seedSession(db, dirs);
+    await db.prisma.approvalPending.create({
+      data: {
+        toolCallId: 'r-del',
+        sessionId: session.id,
+        userId: 1,
+        toolName: 'write',
+        argSummary: 'write → x.txt',
+        messageId: null,
+      },
+    });
+    const repo = new SessionRepository(db.prisma);
+    await repo.delete(session.id);
+    expect(await db.prisma.approvalPending.count()).toBe(0);
+  }, 15_000);
 });

@@ -385,7 +385,8 @@ export class SessionRepository {
   }
 
   /**
-   * 删除会话并级联清理消息（无外键，事务内双删）
+   * 删除会话并级联清理消息（无外键，事务内双删）；审批挂起行随会话清理
+   * （A1 批 Task 5 清理联动，mirror deleteSession 同款）
    */
   async delete(id: number): Promise<void> {
     await this.prisma.$transaction([
@@ -393,6 +394,7 @@ export class SessionRepository {
         where: { sessionId: id },
         data: { sessionId: null },
       }),
+      this.prisma.approvalPending.deleteMany({ where: { sessionId: id } }),
       this.prisma.messageRecord.deleteMany({ where: { sessionId: id } }),
       this.prisma.sessionRecord.delete({ where: { id } }),
     ]);

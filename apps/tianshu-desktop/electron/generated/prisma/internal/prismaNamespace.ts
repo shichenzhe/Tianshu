@@ -428,6 +428,7 @@ export const ModelName = {
   vectorChunk: 'vectorChunk',
   llmCallEvent: 'llmCallEvent',
   toolCallEvent: 'toolCallEvent',
+  approvalPending: 'approvalPending',
   dataSourceConfig: 'dataSourceConfig',
   appDefinition: 'appDefinition'
 } as const
@@ -445,7 +446,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "dataSourceConfig" | "appDefinition"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -2743,6 +2744,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    approvalPending: {
+      payload: Prisma.$approvalPendingPayload<ExtArgs>
+      fields: Prisma.approvalPendingFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.approvalPendingFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.approvalPendingFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        findFirst: {
+          args: Prisma.approvalPendingFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.approvalPendingFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        findMany: {
+          args: Prisma.approvalPendingFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>[]
+        }
+        create: {
+          args: Prisma.approvalPendingCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        createMany: {
+          args: Prisma.approvalPendingCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.approvalPendingCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>[]
+        }
+        delete: {
+          args: Prisma.approvalPendingDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        update: {
+          args: Prisma.approvalPendingUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        deleteMany: {
+          args: Prisma.approvalPendingDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.approvalPendingUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.approvalPendingUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>[]
+        }
+        upsert: {
+          args: Prisma.approvalPendingUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$approvalPendingPayload>
+        }
+        aggregate: {
+          args: Prisma.ApprovalPendingAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateApprovalPending>
+        }
+        groupBy: {
+          args: Prisma.approvalPendingGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ApprovalPendingGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.approvalPendingCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.ApprovalPendingCountAggregateOutputType> | number
+        }
+      }
+    }
     dataSourceConfig: {
       payload: Prisma.$dataSourceConfigPayload<ExtArgs>
       fields: Prisma.dataSourceConfigFieldRefs
@@ -3434,6 +3509,20 @@ export const ToolCallEventScalarFieldEnum = {
 export type ToolCallEventScalarFieldEnum = (typeof ToolCallEventScalarFieldEnum)[keyof typeof ToolCallEventScalarFieldEnum]
 
 
+export const ApprovalPendingScalarFieldEnum = {
+  id: 'id',
+  toolCallId: 'toolCallId',
+  sessionId: 'sessionId',
+  userId: 'userId',
+  toolName: 'toolName',
+  argSummary: 'argSummary',
+  messageId: 'messageId',
+  createdAt: 'createdAt'
+} as const
+
+export type ApprovalPendingScalarFieldEnum = (typeof ApprovalPendingScalarFieldEnum)[keyof typeof ApprovalPendingScalarFieldEnum]
+
+
 export const DataSourceConfigScalarFieldEnum = {
   id: 'id',
   name: 'name',
@@ -3703,6 +3792,7 @@ export type GlobalOmitConfig = {
   vectorChunk?: Prisma.vectorChunkOmit
   llmCallEvent?: Prisma.llmCallEventOmit
   toolCallEvent?: Prisma.toolCallEventOmit
+  approvalPending?: Prisma.approvalPendingOmit
   dataSourceConfig?: Prisma.dataSourceConfigOmit
   appDefinition?: Prisma.appDefinitionOmit
 }

@@ -1,5 +1,8 @@
-import { describe, expect, it } from "vitest";
-import { ApprovalCoordinator } from "../../electron/domains/ai/agent/approval";
+import { describe, expect, it, vi } from "vitest";
+import {
+  ApprovalCoordinator,
+  type ApprovalPendingMeta,
+} from "../../electron/domains/ai/agent/approval";
 
 describe("ApprovalCoordinator", () => {
   it("request 挂起，respond true 后 resolve true", async () => {
@@ -28,5 +31,199 @@ describe("ApprovalCoordinator", () => {
     await expect(p1).resolves.toBe(false);
     await expect(p2).resolves.toBe(false);
     expect(c.pendingCount).toBe(0);
+  });
+});
+
+/** 内存假持久层：落行/删行语义与 prisma 适配器同构 */
+function fakePersistence() {
+  const rows: ApprovalPendingMeta[] = [];
+  return {
+    rows,
+    insert: vi.fn(async (meta: ApprovalPendingMeta) => {
+      rows.push(meta);
+    }),
+    remove: vi.fn(async (toolCallId: string) => {
+      const idx = rows.findIndex((row) => row.toolCallId === toolCallId);
+      if (idx >= 0) rows.splice(idx, 1);
+    }),
+    removeBySession: vi.fn(async (sessionId: number) => {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].sessionId === sessionId) rows.splice(i, 1);
+      }
+    }),
+    list: vi.fn(async () => [...rows]),
+  };
+}
+
+const metaOf = (
+  overrides: Partial<ApprovalPendingMeta> = {},
+): ApprovalPendingMeta => ({
+  toolCallId: "tc-1",
+  sessionId: 7,
+  userId: 3,
+  toolName: "bash",
+  argSummary: "bash → git push",
+  messageId: 42,
+  ...overrides,
+});
+
+describe("ApprovalCoordinator 持久化钩子（A1 批 Task 5）", () => {
+  it("request 落行（含 userId/toolName/messageId），respond 删行", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    const p = c.request(7, "tc-1", "bash → git push", undefined, {
+      userId: 3,
+      toolName: "bash",
+      messageId: 42,
+    });
+    // 落行为异步 fire-and-forget：flush 微任务后可见
+    await vi.waitFor(() =>
+      expect(persistence.insert).toHaveBeenCalledWith(
+        expect.objectContaining(metaOf()),
+      ),
+    );
+    expect(c.respond("tc-1", true)).toBe(true);
+    await expect(p).resolves.toBe(true);
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
+  });
+
+  it("timeout 自动 deny 同步删行（持久化行随超时消亡）", async () => {
+    vi.useFakeTimers();
+    try {
+      const persistence = fakePersistence();
+      const c = new ApprovalCoordinator({ persistence });
+      const p = c.request(7, "tc-1", "x");
+      await vi.advanceTimersByTimeAsync(10 * 60 * 1000 + 1);
+      await expect(p).resolves.toBe(false);
+      expect(persistence.rows).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("voidAll 按会话删行（removeBySession 单次收口）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    void c.request(7, "a", "x", undefined, metaOf({ toolCallId: "a" }));
+    void c.request(
+      8,
+      "b",
+      "y",
+      undefined,
+      metaOf({ toolCallId: "b", sessionId: 8 }),
+    );
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(2));
+    expect(c.voidAll(7)).toBe(1);
+    expect(persistence.removeBySession).toHaveBeenCalledWith(7);
+    await vi.waitFor(() =>
+      expect(persistence.rows.map((r) => r.toolCallId)).toEqual(["b"]),
+    );
+  });
+
+  it("respond 早于 insert 落库完成：行落库后链式补删，不泄漏", async () => {
+    let releaseInsert: (() => void) | undefined;
+    const persistence = fakePersistence();
+    persistence.insert.mockImplementation(
+      (meta) =>
+        new Promise<void>((resolve) => {
+          releaseInsert = () => {
+            persistence.rows.push(meta);
+            resolve();
+          };
+        }),
+    );
+    const c = new ApprovalCoordinator({ persistence });
+    const p = c.request(7, "tc-1", "x", undefined, metaOf());
+    c.respond("tc-1", true);
+    await expect(p).resolves.toBe(true);
+    // insert 此刻仍未完成：释放后行必须被补删（先落行再删，防孤儿）
+    releaseInsert?.();
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
+  });
+
+  it("无持久层（缺省构造）：行为与既有完全一致，零存储调用", async () => {
+    const c = new ApprovalCoordinator();
+    const p = c.request(1, "t1", "x");
+    c.respond("t1", true);
+    await expect(p).resolves.toBe(true);
+    expect(c.pendingCount).toBe(0);
+  });
+});
+
+describe("ApprovalCoordinator 重启恢复（消息级重建折中）", () => {
+  it("restore 扫行重建内存条目：listRestored 透出、status 可渲染", async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: "r1" }));
+    await persistence.insert(
+      metaOf({ toolCallId: "r2", sessionId: 9, argSummary: "write → b.txt" }),
+    );
+    const c = new ApprovalCoordinator({ persistence });
+    const restored = await c.restore();
+    expect(restored.map((m) => m.toolCallId)).toEqual(["r1", "r2"]);
+    expect(c.pendingCount).toBe(2);
+    expect(c.listRestored(9).map((m) => m.toolCallId)).toEqual(["r2"]);
+    expect(c.listRestored(7).map((m) => m.toolCallId)).toEqual(["r1"]);
+  });
+
+  it("恢复行决议：删行 + onRestoredDecision 回调（不 resolve 任何原流）", async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: "r1" }));
+    const onRestoredDecision = vi.fn();
+    const c = new ApprovalCoordinator({ persistence, onRestoredDecision });
+    await c.restore();
+    expect(c.respond("r1", true)).toBe(true);
+    expect(onRestoredDecision).toHaveBeenCalledTimes(1);
+    expect(onRestoredDecision).toHaveBeenCalledWith(
+      metaOf({ toolCallId: "r1" }),
+      true,
+    );
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
+    expect(c.listRestored(7)).toHaveLength(0);
+  });
+
+  it("恢复行不重挂超时：跨重启持久（决议/会话新流收尾前不消亡）", async () => {
+    vi.useFakeTimers();
+    try {
+      const persistence = fakePersistence();
+      await persistence.insert(metaOf({ toolCallId: "r1", argSummary: "x" }));
+      const c = new ApprovalCoordinator({ persistence });
+      await c.restore();
+      await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
+      // 一小时后仍挂起：恢复行无超时（挂起审批重启不丢的字面语义）
+      expect(c.pendingCount).toBe(1);
+      expect(persistence.rows).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("恢复行与活流同 id 冲突：保活流，孤儿行删除", async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: "dup", argSummary: "x" }));
+    const c = new ApprovalCoordinator({ persistence });
+    const live = c.request(7, "dup", "y");
+    const restored = await c.restore();
+    expect(restored).toHaveLength(0);
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
+    // 活流不受影响
+    expect(c.respond("dup", true)).toBe(true);
+    await expect(live).resolves.toBe(true);
+  });
+
+  it("会话新流收尾 voidAll 作废恢复行：删行且不触发续跑回调", async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: "r1", argSummary: "x" }));
+    const onRestoredDecision = vi.fn();
+    const c = new ApprovalCoordinator({ persistence, onRestoredDecision });
+    await c.restore();
+    expect(c.voidAll(7)).toBe(1);
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(0));
+    expect(onRestoredDecision).not.toHaveBeenCalled();
+    expect(c.listRestored(7)).toHaveLength(0);
+  });
+
+  it("无持久层 restore：空列表零副作用", async () => {
+    const c = new ApprovalCoordinator();
+    await expect(c.restore()).resolves.toEqual([]);
   });
 });

@@ -447,6 +447,10 @@ export class SessionRepository {
         where: { sessionId: { in: sessionIds } },
         data: { sessionId: null },
       }),
+      // 审批挂起行随会话清理（A1 批 Task 5 清理联动，deleteSession 同款）
+      prisma.approvalPending.deleteMany({
+        where: { sessionId: { in: sessionIds } },
+      }),
       prisma.message.deleteMany({
         where: { sessionId: { in: sessionIds } },
       }),
@@ -1233,12 +1237,14 @@ export class SessionRepository {
   async deleteSession(id: number, userId: number): Promise<void> {
     await this.assertSessionOwned(id, userId);
     // automationRun.sessionId 为裸列（无外键级联）——先置空再删会话，
-    // 避免运行记录残留指向已删会话的死链（历史 run 保留供任务统计）
+    // 避免运行记录残留指向已删会话的死链（历史 run 保留供任务统计）；
+    // 审批挂起行随会话清理（A1 批 Task 5 清理联动，T2 模式）
     await prisma.$transaction([
       prisma.automationRun.updateMany({
         where: { sessionId: id },
         data: { sessionId: null },
       }),
+      prisma.approvalPending.deleteMany({ where: { sessionId: id } }),
       prisma.message.deleteMany({ where: { sessionId: id } }),
       prisma.session.delete({ where: { id } }),
     ]);

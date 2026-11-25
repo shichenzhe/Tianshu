@@ -27,7 +27,13 @@
  *   auto-approve 模式等价 mirror full 模式静默放行；manual 模式挂起等
  *   session/approve 端点的远程应答（超时自动 deny，移动端 spec §4.3）
  */
-import { Injectable, Logger, Optional, Inject } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  OnModuleInit,
+  Optional,
+  Inject,
+} from '@nestjs/common';
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -94,7 +100,8 @@ import { DISPLAY_TOOL_NAMES } from './tools/display-tools';
 import { getWorkflowToolbox } from './tools/workflow-toolbox';
 import type { AgentStreamOptions } from './tools/tool-gate';
 import { toLangChainTools } from './tools/langchain-tool-adapter';
-import { ApprovalCoordinator } from './tools/approval';
+import { ApprovalCoordinator, approvalResumeDirective } from './tools/approval';
+import { createPrismaApprovalStore } from './tools/approval-store';
 import { PermissionStore, type AccessMode } from './tools/permission-mode';
 import { loadPersonalization } from './personalization';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
@@ -212,6 +219,12 @@ export interface ChatRunnerDeps {
   ) => BaseChatModel;
   /** 配置读取（缺省 TIANSHU_DATA_ROOT > ~/.tianshu-server，危险工具关） */
   config?: () => ChatRunnerConfig;
+  /**
+   * 恢复审批决议续跑的 chunk 出口（A1 批 Task 5）：chat-core.module 装配
+   * EventBus message.chunk 发布——决议续跑的新流对在线控制端可见；
+   * 缺席（测试）续跑静默执行（消息照常落库，历史拉取可见）
+   */
+  onContinuationChunk?: (sessionId: number, chunk: ChatStreamChunk) => void;
 }
 
 /** Nest 注入 token（缺席时构造缺省依赖，直连单测无需装配） */
@@ -398,13 +411,21 @@ interface AssembledContext {
 }
 
 @Injectable()
-export class ChatRunnerService {
+export class ChatRunnerService implements OnModuleInit {
   private readonly logger = new Logger(ChatRunnerService.name);
   private aborts = new Map<number, AbortController>();
-  private approvals = new ApprovalCoordinator();
+  /**
+   * 审批协调器（A1 批 Task 5 增持久化）：request 落行 / 决议·超时·收尾
+   * 删行 / 重启扫行恢复——恢复行决议经 resumeRestoredApproval 以新输入
+   * 续跑新流（消息级重建折中，原 LangGraph 流不恢复）。构造体内装配
+   * （this.prisma 参数属性先于本字段可用——原生类字段初始化序不可依赖）
+   */
+  private readonly approvals: ApprovalCoordinator;
   private permissions = new PermissionStore();
   private readonly deps: Required<Pick<ChatRunnerDeps, 'modelFactory'>> & {
     config: () => ChatRunnerConfig;
+    /** 恢复审批决议续跑 chunk 出口（A1 批 Task 5；缺席测试静默） */
+    onContinuationChunk?: ChatRunnerDeps['onContinuationChunk'];
   };
 
   constructor(
@@ -423,7 +444,13 @@ export class ChatRunnerService {
           deleteProtection: true,
           accessMode: 'default',
         })),
+      onContinuationChunk: deps.onContinuationChunk,
     };
+    this.approvals = new ApprovalCoordinator({
+      persistence: createPrismaApprovalStore(this.prisma),
+      onRestoredDecision: (meta, approved) =>
+        void this.resumeRestoredApproval(meta, approved),
+    });
   }
 
   /** 运行配置（每次 run 实时读——改配置即生效） */
@@ -846,6 +873,85 @@ export class ChatRunnerService {
     return this.approvals.respond(toolCallId, approved);
   }
 
+  /** 重启恢复入口（A1 批 Task 5）：PrismaService onModuleInit 建表之后 */
+  async onModuleInit(): Promise<void> {
+    await this.restorePendingApprovals();
+  }
+
+  /** 扫 approvalPending 未决行重建内存表（失败仅记日志不阻断启动） */
+  async restorePendingApprovals(): Promise<void> {
+    try {
+      const restored = await this.approvals.restore();
+      if (restored.length > 0) {
+        this.logger.log(`审批挂起恢复 ${restored.length} 行（消息级重建待审）`);
+      }
+    } catch (e) {
+      this.logger.warn(`审批挂起恢复失败: ${String(e)}`);
+    }
+  }
+
+  /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */
+  private async lastUserMessageId(sessionId: number): Promise<number | null> {
+    try {
+      const row = await this.prisma.messageRecord.findFirst({
+        where: { sessionId, role: 'user' },
+        orderBy: { id: 'desc' },
+        select: { id: true },
+      });
+      return row?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 恢复行决议续跑（消息级重建折中；mirror chat.service 同构）：决议 =
+   * 新用户输入走既有 run 链路——原流 agent 上下文经会话 message 历史自然
+   * 延续，指令明示模型按决议继续（批准时如仍需该操作由模型重新发起，
+   * 重新过审批门）。会话已删/归档：行已在决议时删除，静默放弃续跑；
+   * chunk 经 onContinuationChunk 发布（在线控制端可见续跑新流）
+   */
+  private async resumeRestoredApproval(
+    meta: {
+      sessionId: number;
+      userId: number | null;
+      toolName: string;
+      argSummary: string;
+    },
+    approved: boolean,
+  ): Promise<void> {
+    try {
+      const session = await this.prisma.sessionRecord.findFirst({
+        where: { id: meta.sessionId },
+        select: { archivedAt: true, userId: true },
+      });
+      if (!session || session.archivedAt) {
+        return;
+      }
+      const userId = session.userId ?? meta.userId;
+      if (userId == null) {
+        this.logger.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
+        return;
+      }
+      await this.run({
+        sessionId: meta.sessionId,
+        content: approvalResumeDirective(meta, approved),
+        userId,
+        onChunk: (chunk) =>
+          this.deps.onContinuationChunk?.(meta.sessionId, chunk),
+      });
+    } catch (e) {
+      this.logger.warn(
+        `审批恢复续跑失败 sessionId=${meta.sessionId}: ${String(e)}`,
+      );
+      this.deps.onContinuationChunk?.(meta.sessionId, {
+        type: 'error',
+        errorCode: 'APPROVAL_RESUME_FAILED',
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
+  }
+
   /** 审批决议（可选记住——审批记忆批）：remember 且批准且上送 toolName
    *  时，经会话行取 workspaceId 后先落 toolPermission 记忆（findFirst+
    *  create 幂等——复合唯一含可空 pattern，SQLite/PG NULL 互异不可用
@@ -939,17 +1045,13 @@ export class ChatRunnerService {
       // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；
       // 截断丢失提示（2026-11-05）：kept 少于 trimmed 的条数即被裁消息数
       const trimmed = trimHistoryToolOutputs(ctx.history);
-      const kept = truncateHistory(
-        trimmed,
-        ctx.contextWindow ?? undefined,
-        {
-          reserveTokens: estimateReserveTokens(
-            ctx.merged.maxTokens,
-            ctx.systemWithSummary,
-            ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx),
-          ),
-        },
-      );
+      const kept = truncateHistory(trimmed, ctx.contextWindow ?? undefined, {
+        reserveTokens: estimateReserveTokens(
+          ctx.merged.maxTokens,
+          ctx.systemWithSummary,
+          ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx),
+        ),
+      });
       const truncatedMessages = trimmed.length - kept.length;
       const messages = kept.reduce(
         (sum, row) => sum + estimateMessageTokens(row.blocks),
@@ -1422,16 +1524,26 @@ export class ChatRunnerService {
             toolName,
             input,
           ),
-        // manual 模式挂起等远程应答（session/approve），超时自动 deny
-        requestApproval: (toolCallId, argSummary) =>
+        // manual 模式挂起等远程应答（session/approve），超时自动 deny。
+        // A1 批 Task 5：落行上下文齐备（userId/toolName/messageId——挂起时
+        // 会话最后一条 user 消息，锚定消息历史；lastUserMessageId 自吞错
+        // 降级 null，不挡审批链）
+        requestApproval: (toolCallId, argSummary, toolName) =>
           config.accessMode === 'auto-approve'
             ? Promise.resolve(true)
             : config.accessMode === 'manual'
-              ? this.approvals.request(
-                  sessionId,
-                  toolCallId,
-                  argSummary,
-                  config.approvalTimeoutMs ?? 300_000,
+              ? this.lastUserMessageId(sessionId).then((messageId) =>
+                  this.approvals.request(
+                    sessionId,
+                    toolCallId,
+                    argSummary,
+                    config.approvalTimeoutMs ?? 300_000,
+                    {
+                      userId: session.userId ?? null,
+                      toolName: toolName ?? '',
+                      messageId,
+                    },
+                  ),
                 )
               : Promise.resolve(false),
         autoDenyApprovals: !(

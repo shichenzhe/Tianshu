@@ -1,7 +1,13 @@
 // ApprovalCoordinator 单测：T7 一期 default 模式经 tool-gate autoDenyApprovals
 // 门自动拒绝，审批挂起链（request→respond/voidAll）在 run 链路不再触达——
 // 保留链的正确性由本单测钉死（二期 approve 端点接入的前提）。
-import { ApprovalCoordinator } from 'src/core/tools/approval';
+// A1 批 Task 5：持久化钩子与重启恢复（消息级重建折中）同构钉死（mirror
+// tests/ai/approval.test.ts 对齐——两仓协调器逐字同源）。
+import {
+  ApprovalCoordinator,
+  approvalResumeDirective,
+  type ApprovalPendingMeta,
+} from 'src/core/tools/approval';
 
 describe('ApprovalCoordinator 会话隔离作废', () => {
   it('voidAll(sessionId) 只作废该会话未决审批，他会的仍可决议', async () => {
@@ -63,3 +69,191 @@ describe('ApprovalCoordinator（保留审批链）', () => {
     });
   });
 });
+
+/** 内存假持久层：落行/删行语义与 prisma 适配器同构 */
+function fakePersistence() {
+  const rows: ApprovalPendingMeta[] = [];
+  return {
+    rows,
+    insert: jest.fn((meta: ApprovalPendingMeta) => {
+      rows.push(meta);
+      return Promise.resolve();
+    }),
+    remove: jest.fn((toolCallId: string) => {
+      const idx = rows.findIndex((row) => row.toolCallId === toolCallId);
+      if (idx >= 0) rows.splice(idx, 1);
+      return Promise.resolve();
+    }),
+    removeBySession: jest.fn((sessionId: number) => {
+      for (let i = rows.length - 1; i >= 0; i--) {
+        if (rows[i].sessionId === sessionId) rows.splice(i, 1);
+      }
+      return Promise.resolve();
+    }),
+    list: jest.fn(() => Promise.resolve([...rows])),
+  };
+}
+
+const metaOf = (
+  overrides: Partial<ApprovalPendingMeta> = {},
+): ApprovalPendingMeta => ({
+  toolCallId: 'tc-1',
+  sessionId: 7,
+  userId: 3,
+  toolName: 'bash',
+  argSummary: 'bash → git push',
+  messageId: 42,
+  ...overrides,
+});
+
+describe('ApprovalCoordinator 持久化钩子（A1 批 Task 5）', () => {
+  it('request 落行（含 userId/toolName/messageId），respond 删行', async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    const p = c.request(7, 'tc-1', 'bash → git push', undefined, {
+      userId: 3,
+      toolName: 'bash',
+      messageId: 42,
+    });
+    await waitForSpy(() =>
+      expect(persistence.insert).toHaveBeenCalledWith(
+        expect.objectContaining(metaOf()),
+      ),
+    );
+    expect(c.respond('tc-1', true)).toBe(true);
+    await expect(p).resolves.toBe(true);
+    await waitForSpy(() => expect(persistence.rows).toHaveLength(0));
+  });
+
+  it('timeout 自动 deny 同步删行（持久化行随超时消亡）', async () => {
+    jest.useFakeTimers();
+    try {
+      const persistence = fakePersistence();
+      const c = new ApprovalCoordinator({ persistence });
+      const p = c.request(7, 'tc-1', 'x');
+      await jest.advanceTimersByTimeAsync(300_001);
+      await expect(p).resolves.toBe(false);
+      expect(persistence.rows).toHaveLength(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('respond 早于 insert 落库完成：行落库后链式补删，不泄漏', async () => {
+    let releaseInsert: (() => void) | undefined;
+    const persistence = fakePersistence();
+    persistence.insert.mockImplementation(
+      (meta) =>
+        new Promise<void>((resolve) => {
+          releaseInsert = () => {
+            persistence.rows.push(meta);
+            resolve();
+          };
+        }),
+    );
+    const c = new ApprovalCoordinator({ persistence });
+    const p = c.request(7, 'tc-1', 'x', undefined, metaOf());
+    c.respond('tc-1', true);
+    await expect(p).resolves.toBe(true);
+    releaseInsert?.();
+    await waitForSpy(() => expect(persistence.rows).toHaveLength(0));
+  });
+});
+
+describe('ApprovalCoordinator 重启恢复（消息级重建折中）', () => {
+  it('restore 扫行重建内存条目：listRestored 会话维度透出', async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: 'r1' }));
+    await persistence.insert(
+      metaOf({ toolCallId: 'r2', sessionId: 9, argSummary: 'write → b.txt' }),
+    );
+    const c = new ApprovalCoordinator({ persistence });
+    const restored = await c.restore();
+    expect(restored.map((m) => m.toolCallId)).toEqual(['r1', 'r2']);
+    expect(c.pendingCount).toBe(2);
+    expect(c.listRestored(9).map((m) => m.toolCallId)).toEqual(['r2']);
+  });
+
+  it('恢复行决议：删行 + onRestoredDecision 回调（不 resolve 任何原流）', async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: 'r1' }));
+    const onRestoredDecision = jest.fn();
+    const c = new ApprovalCoordinator({ persistence, onRestoredDecision });
+    await c.restore();
+    expect(c.respond('r1', true)).toBe(true);
+    expect(onRestoredDecision).toHaveBeenCalledWith(
+      metaOf({ toolCallId: 'r1' }),
+      true,
+    );
+    await waitForSpy(() => expect(persistence.rows).toHaveLength(0));
+    expect(c.listRestored(7)).toHaveLength(0);
+  });
+
+  it('恢复行不重挂超时：跨重启持久（决议/会话新流收尾前不消亡）', async () => {
+    jest.useFakeTimers();
+    try {
+      const persistence = fakePersistence();
+      await persistence.insert(metaOf({ toolCallId: 'r1', argSummary: 'x' }));
+      const c = new ApprovalCoordinator({ persistence });
+      await c.restore();
+      await jest.advanceTimersByTimeAsync(60 * 60 * 1000);
+      expect(c.pendingCount).toBe(1);
+      expect(persistence.rows).toHaveLength(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('会话新流收尾 voidAll 作废恢复行：删行且不触发续跑回调', async () => {
+    const persistence = fakePersistence();
+    await persistence.insert(metaOf({ toolCallId: 'r1', argSummary: 'x' }));
+    const onRestoredDecision = jest.fn();
+    const c = new ApprovalCoordinator({ persistence, onRestoredDecision });
+    await c.restore();
+    expect(c.voidAll(7)).toBe(1);
+    await waitForSpy(() => expect(persistence.rows).toHaveLength(0));
+    expect(onRestoredDecision).not.toHaveBeenCalled();
+  });
+
+  it('无持久层 restore：空列表零副作用', async () => {
+    const c = new ApprovalCoordinator();
+    await expect(c.restore()).resolves.toEqual([]);
+  });
+});
+
+describe('approvalResumeDirective（决议续跑指令）', () => {
+  it('批准：前缀 + 工具与参数摘要 + 继续语义', () => {
+    const text = approvalResumeDirective(
+      { toolName: 'bash', argSummary: 'bash → git push' },
+      true,
+    );
+    expect(text).toContain('[审批决议]');
+    expect(text).toContain('已批准');
+    expect(text).toContain('bash：bash → git push');
+  });
+
+  it('拒绝：明示不执行该操作', () => {
+    const text = approvalResumeDirective(
+      { toolName: 'write', argSummary: 'write → a.txt' },
+      false,
+    );
+    expect(text).toContain('已拒绝');
+    expect(text).toContain('请勿执行该操作');
+  });
+});
+
+/** 微任务排空的轮询等待（fire-and-forget 落行/删行断言用） */
+async function waitForSpy(assert: () => void, timeoutMs = 1000): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    try {
+      assert();
+      return;
+    } catch (e) {
+      if (Date.now() - start > timeoutMs) {
+        throw e;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}

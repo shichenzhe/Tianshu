@@ -58,6 +58,10 @@ interface MessageListProps {
   renderExtra?: (message: MessageRecord) => ReactNode;
 }
 
+/** 空恢复待审批（引用稳定——useSyncExternalStore 快照比较，选择器内
+ * 字面量 [] 每渲染新引用会致无限重渲染） */
+const NO_RESTORED_APPROVALS: never[] = [];
+
 /** ApprovalBanner 接口必需的决议回调；可见性纯 store 态门控，本地无需记标记。
  *  置于模块级保持引用稳定，避免每次渲染创建新回调击穿 ApprovalBanner 的 memo */
 const noopOnDecided = () => {};
@@ -91,6 +95,17 @@ export default function MessageList({
   );
   const stream = useChatStore((state) =>
     sessionId === null ? undefined : state.streams[sessionId],
+  );
+  // 重启恢复的待审审批（A1 批 Task 5）：消息级重建待审卡（活流横幅之外
+  // 的第二渲染源——恢复行无活流，决议经 agent:approve 以新输入续跑）。
+  // 空态走模块级稳定引用（快照比较，防无限重渲染）
+  const restoredApprovals = useChatStore((state) =>
+    sessionId === null
+      ? NO_RESTORED_APPROVALS
+      : (state.restoredApprovals[sessionId] ?? NO_RESTORED_APPROVALS),
+  );
+  const dismissRestoredApproval = useChatStore(
+    (state) => state.dismissRestoredApproval,
   );
 
   // H6 分页：首屏最近一页，滚到顶向上翻页（滚动位置锚定）；invalidate
@@ -470,6 +485,29 @@ export default function MessageList({
                   />
                 ) : null;
               })}
+            {/* 重启恢复待审卡（A1 批 Task 5）：非流式态渲染（新流收尾
+                voidAll 会作废恢复行——流式期间隐藏避免决议撞并发守卫）；
+                决议走既有 agent:approve 通道，主进程删行并以决议指令续跑
+                新流；onDecided 乐观出队，status 重拉自愈 */}
+            {!isStreaming &&
+              sessionId !== null &&
+              restoredApprovals.map((item) => (
+                <div key={item.toolCallId} className="my-1">
+                  <p className="px-3 pb-0.5 text-xs text-muted-foreground">
+                    {t("chat:tool.restoredApprovalHint")}
+                  </p>
+                  <ApprovalBanner
+                    sessionId={sessionId}
+                    toolCallId={item.toolCallId}
+                    toolName={item.toolName}
+                    argSummary={item.argSummary}
+                    workspaceId={workspaceId}
+                    onDecided={() =>
+                      dismissRestoredApproval(sessionId, item.toolCallId)
+                    }
+                  />
+                </div>
+              ))}
           </>
         )}
         <div ref={bottomRef} />

@@ -140,7 +140,11 @@ import { buildTeamLeadSystem, parseTeamMembers } from "./expert-team";
 import { filterDisabledSkills } from "../skill/skill-sync";
 import type { ToolDefinition } from "../agent/file-tools";
 import { resolveSafePath } from "../agent/file-tools";
-import { ApprovalCoordinator } from "../agent/approval";
+import {
+  ApprovalCoordinator,
+  approvalResumeDirective,
+} from "../agent/approval";
+import { createPrismaApprovalStore } from "../agent/approval-store";
 import { PermissionStore } from "../agent/permission-mode";
 import {
   BULK_DELETE_THRESHOLD_DEFAULT,
@@ -433,7 +437,16 @@ type SkillDisabledLookup = {
 export default class ChatService {
   private aborts = new Map<number, AbortController>();
   private snapshots = new Map<number, StreamSnapshot>();
-  private approvals = new ApprovalCoordinator();
+  /**
+   * 审批协调器（A1 批 Task 5 增持久化）：request 落行 / 决议·超时·收尾删行 /
+   * 重启扫行恢复——恢复行决议经 resumeRestoredApproval 以新输入续跑新流
+   * （消息级重建折中，原 LangGraph 流不恢复）
+   */
+  private approvals = new ApprovalCoordinator({
+    persistence: createPrismaApprovalStore(),
+    onRestoredDecision: (meta, approved) =>
+      void this.resumeRestoredApproval(meta, approved),
+  });
   /**
    * 引擎接缝（AR-T1）：LangChain runChatStream 桥接 AgentRunner 契约
    * （@tianshu/protocol agent-runner——AsyncIterable chunk 流 + approve）。
@@ -1684,8 +1697,17 @@ export default class ChatService {
         // @tianshu/core isRememberedPermission（pattern 行参数级匹配，
         // 无 pattern 行旧全等语义；workspaceId 缺席恒 false）
         isRememberedPermission(prisma, workspaceId, toolName, input),
-      requestApproval: (toolCallId, argSummary) =>
-        this.approvals.request(sessionId, toolCallId, argSummary),
+      // A1 批 Task 5：落行上下文齐备（userId/toolName/messageId——挂起时
+      // 会话最后一条 user 消息，锚定消息历史）；lastUserMessageId 自吞错
+      // 降级 null（落行是尽力而为的持久化面，不挡审批链）
+      requestApproval: (toolCallId, argSummary, toolName) =>
+        this.lastUserMessageId(sessionId).then((messageId) =>
+          this.approvals.request(sessionId, toolCallId, argSummary, undefined, {
+            userId: session.userId ?? null,
+            toolName: toolName ?? "",
+            messageId,
+          }),
+        ),
       // 监控埋点（spec §4.1 #3）：终态工具事件 → fire-and-forget 落库
       // （recordToolCall 自吞错，失败不影响主流程）；userId 取 session 行
       toolStats: (e) =>
@@ -2632,7 +2654,9 @@ export default class ChatService {
 
   /**
    * 查询会话流状态（切回会话时恢复 UI 用，spec §4；P1 增含 tools 态，
-   * P3 增含 accessMode 供权限胶囊恢复）
+   * P3 增含 accessMode 供权限胶囊恢复）。A1 批 Task 5：增 pendingApprovals
+   * ——重启恢复的待审行（消息级重建待审卡渲染源；活流挂起横幅仍由 tools
+   * 流态渲染，两源不重叠）
    */
   status(sessionId: number): ChatStatusResult {
     const snap = this.snapshots.get(sessionId);
@@ -2642,6 +2666,11 @@ export default class ChatService {
       text: snap?.text ?? "",
       thinking: snap?.thinking ?? "",
       tools: snap?.tools ?? { order: [], map: {} },
+      pendingApprovals: this.approvals.listRestored(sessionId).map((meta) => ({
+        toolCallId: meta.toolCallId,
+        toolName: meta.toolName,
+        argSummary: meta.argSummary,
+      })),
     };
   }
 
@@ -2837,6 +2866,83 @@ export default class ChatService {
       currentModelId: session.currentModelId,
       modelText: this.handoverModelText,
     });
+  }
+
+  /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */
+  private async lastUserMessageId(sessionId: number): Promise<number | null> {
+    try {
+      const row = await prisma.message.findFirst({
+        where: { sessionId, role: "user" },
+        orderBy: { id: "desc" },
+        select: { id: true },
+      });
+      return row?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * 重启恢复入口（A1 批 Task 5）：Application 启动时扫 approvalPending
+   * 未决行重建内存表（ensureApprovalPendingTable 之后调用——建表先行，
+   * 否则 list 查询 no such table）。恢复行无活流等待者，待审卡经
+   * chat:status.pendingApprovals 透出渲染
+   */
+  async restorePendingApprovals(): Promise<void> {
+    try {
+      const restored = await this.approvals.restore();
+      if (restored.length > 0) {
+        Log.info(`审批挂起恢复 ${restored.length} 行（消息级重建待审）`);
+      }
+    } catch (e) {
+      Log.warn("审批挂起恢复失败", e instanceof Error ? e.message : e);
+    }
+  }
+
+  /**
+   * 恢复行决议续跑（消息级重建折中）：决议 = 新用户输入走既有 send 链路
+   * ——原流 agent 上下文经会话 message 历史自然延续，指令明示模型按决议
+   * 继续（批准时如仍需该操作由模型重新发起，重新过审批门）。会话已删/
+   * 归档/归属不可解：行已在决议时删除，静默放弃续跑；send 失败（并发流
+   * 等）toast 级错误 chunk 回传本会话视图
+   */
+  private async resumeRestoredApproval(
+    meta: {
+      sessionId: number;
+      userId: number | null;
+      toolName: string;
+      argSummary: string;
+    },
+    approved: boolean,
+  ): Promise<void> {
+    try {
+      const session = await this.sessions.getSession(meta.sessionId);
+      if (!session || session.archivedAt) {
+        return;
+      }
+      const userId = session.userId ?? meta.userId;
+      if (userId == null) {
+        Log.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
+        return;
+      }
+      await this.send(
+        {
+          sessionId: meta.sessionId,
+          content: approvalResumeDirective(meta, approved),
+        },
+        userId,
+      );
+    } catch (e) {
+      Log.warn(
+        `审批恢复续跑失败 sessionId=${meta.sessionId}`,
+        e instanceof Error ? e.message : e,
+      );
+      this.emit(meta.sessionId, {
+        type: "error",
+        errorCode: "APPROVAL_RESUME_FAILED",
+        message: e instanceof Error ? e.message : String(e),
+      });
+    }
   }
 
   stop(sessionId: number): void {

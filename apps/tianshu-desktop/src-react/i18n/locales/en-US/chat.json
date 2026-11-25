@@ -225,7 +225,8 @@
     },
     "approveRememberPrefix": "Always allow ({{pattern}})",
     "approveRememberWhole": "Always allow entire tool ({{toolName}})",
-    "approveRememberMore": "More remember options"
+    "approveRememberMore": "More remember options",
+    "restoredApprovalHint": "Approval pending from before restart — deciding continues this session as a new message"
   },
   "permission": {
     "default": "Default Access",

@@ -535,6 +535,23 @@ model toolCallEvent {
   @@index([userId, toolName]) // 工具排行分组
 }
 
+// 审批挂起表（A1 批 Task 5，消息级重建折中）：聊天面 write 工具挂起审批
+// 落行——request 落行、决议/超时/会话收尾删行；主进程重启扫行恢复待审
+// 列表，决议以新输入续跑新流。不走 v1 快照，实际建表由
+// ensureApprovalPendingTable 启动幂等补建（monitor 先例）
+model approvalPending {
+  id         Int      @id @default(autoincrement())
+  toolCallId String   @unique
+  sessionId  Int
+  userId     Int? // v12 多用户隔离（重启后续跑链 send 归属校验用）
+  toolName   String
+  argSummary String
+  messageId  Int? // 挂起时会话最后一条 user 消息 id（锚定消息历史）
+  createdAt  DateTime @default(now())
+
+  @@index([sessionId])
+}
+
 // 数据源配置（PG 首选通道，切片 B 2026-10-29）：database 节点 dataSourceId
 // 引用此处——连接凭据只落元库，不进图定义/画布/聊天上下文；首版 engine
 // 恒 postgres（SQLite 走节点内 sqlitePath 演示通道，不建配置行）

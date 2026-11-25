@@ -8,6 +8,7 @@ import {
   type DbEngine,
 } from './db-url';
 import { ensureGraphRunNodeTable } from './ensure-graph-run-node-table';
+import { ensureApprovalPendingTable } from './ensure-approval-pending-table';
 import { ensureAutomationRunGraphSnapshotColumn } from './ensure-automation-run-snapshot';
 import { ensureAutomationTaskCatchUpLimitColumn } from './ensure-automation-task-catch-up-limit';
 import { ensureModelCapabilityColumns } from './ensure-model-capability-columns';
@@ -15,7 +16,7 @@ import { ensurePermissionPatternColumns } from './ensure-permission-pattern-colu
 import { ensureRunSessionAggregation } from './ensure-run-session-aggregation';
 
 type PrismaClientOptions = ConstructorParameters<typeof PrismaClient>[0];
-/* eslint-disable @typescript-eslint/no-explicit-any */
+
 type AnyClient = any;
 
 /** 按 engine 装载 client 类：postgres → 派生 PG 生成物（prisma:generate:pg
@@ -26,11 +27,10 @@ function loadClientClass(
   engine: 'sqlite' | 'postgres',
 ): new (options?: PrismaClientOptions) => AnyClient {
   if (engine === 'postgres') {
-    // eslint-disable-next-line global-require, @typescript-eslint/no-var-requires
     const pg = require('../../generated/prisma-pg');
     return pg.PrismaClient;
   }
-  return PrismaClient as new (options?: PrismaClientOptions) => AnyClient;
+  return PrismaClient;
 }
 
 @Injectable()
@@ -100,6 +100,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     await ensurePermissionPatternColumns(this, this.dbEngine);
     // 运行会话聚合列/索引与 prompt 会话回填同款存量路径（migration 5）
     await ensureRunSessionAggregation(this, this.dbEngine);
+    // 审批挂起表建表（A1 批 Task 5，migration 7）：SQLite 存量升级库幂等
+    // 补建——先于 ChatRunnerService onModuleInit 的恢复扫描（否则 no such
+    // table）
+    await ensureApprovalPendingTable(this, this.dbEngine);
   }
 
   async onModuleDestroy() {

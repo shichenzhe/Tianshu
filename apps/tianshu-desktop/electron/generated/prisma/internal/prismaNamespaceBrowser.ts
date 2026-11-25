@@ -82,6 +82,7 @@ export const ModelName = {
   vectorChunk: 'vectorChunk',
   llmCallEvent: 'llmCallEvent',
   toolCallEvent: 'toolCallEvent',
+  approvalPending: 'approvalPending',
   dataSourceConfig: 'dataSourceConfig',
   appDefinition: 'appDefinition'
 } as const
@@ -604,6 +605,20 @@ export const ToolCallEventScalarFieldEnum = {
 } as const
 
 export type ToolCallEventScalarFieldEnum = (typeof ToolCallEventScalarFieldEnum)[keyof typeof ToolCallEventScalarFieldEnum]
+
+
+export const ApprovalPendingScalarFieldEnum = {
+  id: 'id',
+  toolCallId: 'toolCallId',
+  sessionId: 'sessionId',
+  userId: 'userId',
+  toolName: 'toolName',
+  argSummary: 'argSummary',
+  messageId: 'messageId',
+  createdAt: 'createdAt'
+} as const
+
+export type ApprovalPendingScalarFieldEnum = (typeof ApprovalPendingScalarFieldEnum)[keyof typeof ApprovalPendingScalarFieldEnum]
 
 
 export const DataSourceConfigScalarFieldEnum = {

@@ -13,6 +13,7 @@ import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { join } from 'node:path';
 import { PrismaModule } from 'src/commons/database/prisma.module';
+import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { TianshuConfig } from 'src/commons/config/tianshu-config.entity';
 import { TianshuConfig as TianshuConfigEntity } from 'src/commons/config/tianshu-config.entity';
 import { installGraphHttpUrlPolicy } from 'src/core/graph/graph-executor';
@@ -100,8 +101,8 @@ class SecurityGateInstaller implements OnModuleInit {
   providers: [
     {
       provide: CHAT_RUNNER_DEPS,
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService) => ({
+      inject: [ConfigService, EventBusService],
+      useFactory: (configService: ConfigService, bus: EventBusService) => ({
         config: () => {
           const tianshu = configService.get<TianshuConfig>(
             'tianshu',
@@ -117,6 +118,13 @@ class SecurityGateInstaller implements OnModuleInit {
             approvalTimeoutMs: tianshu.chat?.approvalTimeoutMs ?? 300_000,
           };
         },
+        // A1 批 Task 5：恢复审批决议续跑的 chunk 出口——决议续跑的新流对
+        // 在线控制端（SSE/relay）可见
+        onContinuationChunk: (sessionId, chunk) =>
+          bus.publish({
+            type: 'message.chunk',
+            payload: { sessionId, chunk },
+          }),
       }),
     },
     SecurityGateInstaller,

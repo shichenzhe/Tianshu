@@ -5,41 +5,145 @@
  * manual 模式应答方不在线时防永久挂死）；缺省 5 分钟，chat-runner 按
  * config approvalTimeoutMs 传值覆盖。挂起按会话维度隔离——会话收尾
  * 作废只及本会话，跨会话并发流互不影响（同 mirror 2026-10 修复）。
+ * 持久化（A1 批 Task 5，消息级重建折中；同 mirror）：注入 persistence 时
+ * request 落行、settle/voidAll 删行；重启后 restore() 扫未决行重建内存表
+ * ——恢复行无活流等待者（resolve=null），决议经 onRestoredDecision 以新
+ * 输入续跑新流（原 LangGraph 流不恢复，全恢复 defer A2）；恢复行不重挂
+ * 超时（挂起审批重启不丢的字面语义——消亡路径只剩决议与会话新流收尾作废）。
  */
 type Resolver = (approved: boolean) => void;
 
 /** 缺省审批挂起上限：5 分钟无应答自动拒绝 */
 export const APPROVAL_TIMEOUT_MS = 300_000;
 
+/** 挂起审批落库行（ApprovalPending 表；createdAt 由库端缺省） */
+export interface ApprovalPendingMeta {
+  toolCallId: string;
+  sessionId: number;
+  /** 会话归属用户（重启后续跑链 run 归属校验用；可空） */
+  userId: number | null;
+  toolName: string;
+  argSummary: string;
+  /** 挂起时会话最后一条 user 消息 id（锚定消息历史；可空） */
+  messageId: number | null;
+}
+
+/** request 的落库上下文（sessionId/toolCallId/argSummary 由位参承载） */
+export interface ApprovalRequestContext {
+  userId?: number | null;
+  toolName?: string;
+  messageId?: number | null;
+}
+
+/**
+ * 持久化钩子（缺席 = 纯内存行为，与既有完全一致）。
+ * 契约：实现自吞异常不 reject（落库失败降级为内存态——协调器保持
+ * 零依赖叶子模块，日志与重试由适配器侧收口）
+ */
+export interface ApprovalPersistence {
+  insert(meta: ApprovalPendingMeta): Promise<void>;
+  remove(toolCallId: string): Promise<void>;
+  removeBySession(sessionId: number): Promise<void>;
+  list(): Promise<ApprovalPendingMeta[]>;
+}
+
+export interface ApprovalCoordinatorOptions {
+  persistence?: ApprovalPersistence;
+  /** 重启恢复行的决议回调：原流已死，决议以新输入续跑（消息级重建） */
+  onRestoredDecision?: (meta: ApprovalPendingMeta, approved: boolean) => void;
+}
+
+/** 决议续跑指令前缀（落 user 消息行标明来源，[自动压缩] 先例） */
+export const APPROVAL_RESUME_PREFIX = '[审批决议]';
+
+/**
+ * 决议续跑指令（消息级重建折中的核心语义；与 mirror 逐字同源——两仓模型
+ * 可见指令同源，COMPACT_DIRECTIVE 先例）：决议 = 新用户输入，走既有 run
+ * 链路续跑新流——原流的 agent 上下文经会话 message 历史自然延续（chat 本
+ * 就逐 message 落库，重启丢失的只有未落库的当轮流）；被审批挡住的工具调用
+ * 不原样恢复（全恢复 defer A2），指令明示模型按决议继续——批准时如仍需
+ * 该操作由模型重新发起（重新触发审批门，语义诚实不越权）
+ */
+export function approvalResumeDirective(
+  meta: Pick<ApprovalPendingMeta, 'toolName' | 'argSummary'>,
+  approved: boolean,
+): string {
+  const action = `${meta.toolName}：${meta.argSummary}`;
+  return approved
+    ? `${APPROVAL_RESUME_PREFIX} 用户已批准应用重启前挂起的工具调用（${action}）。请基于以上对话继续完成用户的原始请求；如仍需该操作，请重新发起工具调用。`
+    : `${APPROVAL_RESUME_PREFIX} 用户已拒绝应用重启前挂起的工具调用（${action}）。请勿执行该操作，以其他方式继续或向用户说明。`;
+}
+
 interface PendingEntry {
   /** 挂起所属会话（收尾作废按会话过滤） */
   sessionId: number;
-  resolve: Resolver;
-  timer: NodeJS.Timeout;
+  /** null = 重启恢复行：无活流等待者，决议走 onRestoredDecision */
+  resolve: Resolver | null;
+  timer: NodeJS.Timeout | null;
+  meta: ApprovalPendingMeta;
+  /** 落库 insert 在途标记（已 resolve 的）：settle 时链式补删防泄漏行 */
+  insertDone: Promise<void> | null;
 }
 
 export class ApprovalCoordinator {
   private pending = new Map<string, PendingEntry>();
+  private readonly options?: ApprovalCoordinatorOptions;
+
+  constructor(options?: ApprovalCoordinatorOptions) {
+    this.options = options;
+  }
 
   get pendingCount(): number {
     return this.pending.size;
   }
 
+  /** 重启恢复行列表（移动端/控制端待审渲染用；活流条目不含——chunk 渲染） */
+  listRestored(sessionId: number): ApprovalPendingMeta[] {
+    const restored: ApprovalPendingMeta[] = [];
+    for (const entry of this.pending.values()) {
+      if (entry.resolve === null && entry.sessionId === sessionId) {
+        restored.push(entry.meta);
+      }
+    }
+    return restored;
+  }
+
   request(
     sessionId: number,
     toolCallId: string,
-    _argSummary: string,
+    argSummary: string,
     timeoutMs: number = APPROVAL_TIMEOUT_MS,
+    context?: ApprovalRequestContext,
   ): Promise<boolean> {
-    // _argSummary 供审批展示（tool-gate approval-request chunk 已带），协调器自身不存储
-    void _argSummary;
+    const meta: ApprovalPendingMeta = {
+      toolCallId,
+      sessionId,
+      userId: context?.userId ?? null,
+      toolName: context?.toolName ?? '',
+      argSummary,
+      messageId: context?.messageId ?? null,
+    };
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => this.settle(toolCallId, false), timeoutMs);
       // promise resolve 后不保活进程（远控长挂起场景不阻退出）
       if (typeof timer.unref === 'function') {
         timer.unref();
       }
-      this.pending.set(toolCallId, { sessionId, resolve, timer });
+      // 条目同步注册（respond 立即可命中）；落行异步 fire-and-forget，
+      // 失败仅降级为不持久化（决议链不受影响）
+      const entry: PendingEntry = {
+        sessionId,
+        resolve,
+        timer,
+        meta,
+        insertDone: null,
+      };
+      this.pending.set(toolCallId, entry);
+      const { persistence } = this.options ?? {};
+      if (persistence) {
+        // 契约：实现自吞异常不 reject（approval-store 适配收口日志）
+        entry.insertDone = persistence.insert(meta);
+      }
     });
   }
 
@@ -47,16 +151,67 @@ export class ApprovalCoordinator {
     return this.settle(toolCallId, approved);
   }
 
-  /** 决议单一出口：命中即清定时器并出队，未命中返回 false */
+  /**
+   * 重启恢复：扫未决行重建内存表（无超时、无活流等待者）。
+   * 与活流同 toolCallId 冲突（理论不可达）时保活流、删孤儿行。
+   */
+  async restore(): Promise<ApprovalPendingMeta[]> {
+    const { persistence } = this.options ?? {};
+    if (!persistence) {
+      return [];
+    }
+    const rows = await persistence.list();
+    const restored: ApprovalPendingMeta[] = [];
+    for (const meta of rows) {
+      if (this.pending.has(meta.toolCallId)) {
+        void persistence.remove(meta.toolCallId);
+        continue;
+      }
+      this.pending.set(meta.toolCallId, {
+        sessionId: meta.sessionId,
+        resolve: null,
+        timer: null,
+        meta,
+        insertDone: null,
+      });
+      restored.push(meta);
+    }
+    return restored;
+  }
+
+  /** 决议单一出口：命中即清定时器并出队（含删行），未命中返回 false */
   private settle(toolCallId: string, approved: boolean): boolean {
     const entry = this.pending.get(toolCallId);
     if (!entry) {
       return false;
     }
-    clearTimeout(entry.timer);
+    if (entry.timer !== null) {
+      clearTimeout(entry.timer);
+    }
     this.pending.delete(toolCallId);
-    entry.resolve(approved);
+    this.deleteRow(toolCallId, entry);
+    if (entry.resolve !== null) {
+      entry.resolve(approved);
+    } else {
+      // 恢复行决议：原流已死——交消息级续跑回调
+      this.options?.onRestoredDecision?.(entry.meta, approved);
+    }
     return true;
+  }
+
+  /** 删行：insert 在途时链式补删（先落行再删，防孤儿行跨重启残留） */
+  private deleteRow(toolCallId: string, entry: PendingEntry): void {
+    const { persistence } = this.options ?? {};
+    if (!persistence) {
+      return;
+    }
+    // 契约：remove 自吞异常不 reject（approval-store 适配收口日志）
+    const remove = () => void persistence.remove(toolCallId);
+    if (entry.insertDone !== null) {
+      void entry.insertDone.then(remove);
+    } else {
+      remove();
+    }
   }
 
   /** 会话收尾：作废该会话全部未决审批（resolve false），返回作废数量 */
@@ -66,10 +221,16 @@ export class ApprovalCoordinator {
       if (entry.sessionId !== sessionId) {
         continue;
       }
-      clearTimeout(entry.timer);
-      entry.resolve(false);
+      if (entry.timer !== null) {
+        clearTimeout(entry.timer);
+      }
+      // 恢复行无 resolve（原流已死），静默出队
+      entry.resolve?.(false);
       this.pending.delete(toolCallId);
       count += 1;
+    }
+    if (count > 0) {
+      void this.options?.persistence?.removeBySession(sessionId);
     }
     return count;
   }

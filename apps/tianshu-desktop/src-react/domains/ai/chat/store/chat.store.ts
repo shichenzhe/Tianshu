@@ -3,6 +3,7 @@
  */
 
 import { create } from "zustand";
+import type { RestoredApprovalItem } from "../../api/chat.api";
 
 /** 单个工具调用的流式状态（与 chat.api ChatStatusResult.tools.map 值同构） */
 export interface ToolStreamState {
@@ -41,8 +42,16 @@ function definedPatch(
 interface ChatStore {
   streams: Record<number, StreamContent>;
   isStreaming: Record<number, boolean>;
+  /** 重启恢复的待审审批（A1 批 Task 5）：会话维度，status 拉取覆写 */
+  restoredApprovals: Record<number, RestoredApprovalItem[]>;
   startStream: (sessionId: number) => void;
   setStreamContent: (sessionId: number, content: StreamContent) => void;
+  setRestoredApprovals: (
+    sessionId: number,
+    items: RestoredApprovalItem[],
+  ) => void;
+  /** 决议乐观出队（行删除由主进程收口，status 重拉自愈） */
+  dismissRestoredApproval: (sessionId: number, toolCallId: string) => void;
   appendDelta: (
     sessionId: number,
     kind: "text" | "thinking",
@@ -62,6 +71,7 @@ interface ChatStore {
 export const useChatStore = create<ChatStore>((set) => ({
   streams: {},
   isStreaming: {},
+  restoredApprovals: {},
   startStream: (sessionId) =>
     set((state) => ({
       isStreaming: { ...state.isStreaming, [sessionId]: true },
@@ -76,6 +86,24 @@ export const useChatStore = create<ChatStore>((set) => ({
       streams: { ...state.streams, [sessionId]: content },
       isStreaming: { ...state.isStreaming, [sessionId]: true },
     })),
+  // A1 批 Task 5：重启恢复待审（status 拉取覆写——主进程协调器单源）
+  setRestoredApprovals: (sessionId, items) =>
+    set((state) => ({
+      restoredApprovals: { ...state.restoredApprovals, [sessionId]: items },
+    })),
+  dismissRestoredApproval: (sessionId, toolCallId) =>
+    set((state) => {
+      const items = state.restoredApprovals[sessionId];
+      if (!items) {
+        return state;
+      }
+      return {
+        restoredApprovals: {
+          ...state.restoredApprovals,
+          [sessionId]: items.filter((item) => item.toolCallId !== toolCallId),
+        },
+      };
+    }),
   appendDelta: (sessionId, kind, delta) =>
     set((state) => {
       const current = state.streams[sessionId] ?? {
@@ -129,5 +157,6 @@ export const useChatStore = create<ChatStore>((set) => ({
       delete isStreaming[sessionId];
       return { streams, isStreaming };
     }),
-  resetAll: () => set({ streams: {}, isStreaming: {} }),
+  // 主机切换复位（HD-T4）：流式缓冲与恢复待审按主机无意义，整体清空
+  resetAll: () => set({ streams: {}, isStreaming: {}, restoredApprovals: {} }),
 }));

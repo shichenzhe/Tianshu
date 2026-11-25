@@ -27,6 +27,9 @@ export function useChatSend(sessionId: number) {
   const appendDelta = useChatStore((state) => state.appendDelta);
   const finishStream = useChatStore((state) => state.finishStream);
   const setStreamContent = useChatStore((state) => state.setStreamContent);
+  const setRestoredApprovals = useChatStore(
+    (state) => state.setRestoredApprovals,
+  );
   const updateTool = useChatStore((state) => state.updateTool);
   const buffers = useRef({
     text: new StreamBuffer(),
@@ -90,6 +93,8 @@ export function useChatSend(sessionId: number) {
     // 响应迟到于流结束时忽略，避免复活已结束的流状态
     void ChatApi.status(sessionId)
       .then((status) => {
+        // 重启恢复待审（A1 批 Task 5）：与流态无关，无条件覆写本地缓存
+        setRestoredApprovals(sessionId, status.pendingApprovals ?? []);
         if (!ended && status.streaming) {
           // FIFO 下快照已含未 flush 的缓冲增量，先清空缓冲避免重复渲染
           buffers.current.text.flush();
@@ -119,6 +124,7 @@ export function useChatSend(sessionId: number) {
     appendDelta,
     finishStream,
     setStreamContent,
+    setRestoredApprovals,
     updateTool,
     queryClient,
     t,

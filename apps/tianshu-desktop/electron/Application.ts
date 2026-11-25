@@ -62,6 +62,7 @@ import UpdateLogService from "./commons/update-log.service";
 import { setAppOption } from "./domains/app-settings/option-store";
 import prisma, {
   cleanupGraphRunSessions,
+  ensureApprovalPendingTable,
   ensureArtifactTable,
   ensureEventStatMaintenance,
   ensureGraphRunNodeTable,
@@ -121,6 +122,9 @@ export default class Application {
   private assetRepo: AssetRepository | null = null;
   private planItemRepo: PlanItemRepository | null = null;
   private planViewRepo: PlanViewRepository | null = null;
+  // ChatService 实例留存（A1 批 Task 5）：registerServices 后触发审批挂起
+  // 恢复扫描（restorePendingApprovals）
+  private chatService: ChatService | null = null;
   constructor(databaseVerson: number) {
     this.databaseVerson = databaseVerson;
   }
@@ -162,7 +166,16 @@ export default class Application {
     await ensureMcpColumns().catch((e) =>
       console.error("mcpServer 表加列失败:", e),
     );
+    // 审批挂起表建表（A1 批 Task 5）：阻塞式（ensureMcpColumns 同理由）——
+    // ChatService 构造即装配 prisma 适配器，恢复扫描与 request 落行均查询
+    // 本表，旧库缺表时 no such table；须先于 registerServices 落表
+    await ensureApprovalPendingTable().catch((e) =>
+      console.error("审批挂起表建表失败:", e),
+    );
     await this.registerServices();
+    // 审批挂起重启恢复（A1 批 Task 5）：扫未决行重建内存表——恢复行无活流
+    // 等待者，待审卡经 chat:status 透出，决议以新输入续跑（消息级重建）
+    await this.chatService?.restorePendingApprovals();
     this.memoryScheduler?.start();
     console.info("register dbservice success");
   }
@@ -492,6 +505,7 @@ export default class Application {
       // 不存在（collectToolDefinitions 组装尾统一收口）
       () => securityService.getConfigValue().disabledTools,
     );
+    this.chatService = chatService;
     // SP4 数据安全同源装配（审查批⑧）：scheduler/repo/event-bus 三触发
     // 路径的 executeTask 均不传 opts.dataSafety——模块级注入使此处一处
     // 装配全路径生效（与 ChatService 第 5 参同款闭包）

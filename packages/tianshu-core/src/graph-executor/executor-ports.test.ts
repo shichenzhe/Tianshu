@@ -1,0 +1,210 @@
+// A3 批 Task 1 冒烟（2026-11-25）：core graph-executor ports 最小装配——
+// fake ports（内存 run 库 + fake 模型 + no-op 推送）跑两节点
+// start→llm→END 图，断言 executeGraphRun 全链路落迹：run 行创建、
+// graphRunNode upsert、trace 追加、节点状态推送（对齐 desktop
+// tests/ai/graph-executor.test.ts 的装配形态，零宿主依赖）。
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import {
+  createBoundExecutor,
+  executeGraphRun,
+  graphExecutor,
+  installGraphExecutor,
+  resetGraphExecutor,
+  type GraphExecutorPorts,
+  type GraphRow,
+} from "./index";
+
+const fakeModel = {
+  invoke: vi.fn(async () => ({ content: "你好，世界" })),
+};
+
+interface FinishRecord {
+  runId: number;
+  status: string;
+  graphTrace: string;
+  error: string | null;
+}
+
+const makePorts = () => {
+  const createdRuns: Array<Record<string, unknown>> = [];
+  const finishedRuns: FinishRecord[] = [];
+  const nodeRecords: Array<Record<string, unknown>> = [];
+  const pushes: Array<{ graphId: number; nodeId: string; status: string }> = [];
+  const ports: GraphExecutorPorts = {
+    // 数据面：内存 run 库
+    createRunRow: async (data) => {
+      createdRuns.push({ ...data });
+      return 9;
+    },
+    finishRunRow: async (p) => {
+      finishedRuns.push({
+        runId: p.runId,
+        status: p.status,
+        graphTrace: p.graphTrace,
+        error: p.error,
+      });
+    },
+    upsertNodeRecord: async (data) => {
+      nodeRecords.push({ ...data });
+      return { id: nodeRecords.length };
+    },
+    findGraphRow: async () => null,
+    loadModelRow: async () => ({
+      id: 1,
+      providerId: 2,
+      modelId: "test-model",
+      type: "llm",
+    }),
+    loadProviderRow: async () => ({
+      type: "openai-compatible",
+      baseUrl: "http://localhost:9",
+      apiKey: "k",
+      extraHeaders: null,
+    }),
+    listLibraryFileRows: async () => [],
+    markTaskModelMissing: async () => {},
+    // 推送面：no-op 记录
+    pushNodeStatus: (payload) => {
+      pushes.push(payload);
+    },
+    notify: () => "shown",
+    recordMonitorEvents: () => {},
+    emitAutomationChanged: () => {},
+    // 路径面
+    skillsDir: () => "/tmp/tianshu-core-smoke/skills",
+    libraryDir: () => "/tmp/tianshu-core-smoke/library",
+    workflowAssetsDir: () => "/tmp/tianshu-core-smoke/workflow-assets",
+    // 引擎面：fake 模型（deps seam 同款形态）
+    createChatModel: () => fakeModel as unknown as BaseChatModel,
+    toLangChainTools: () => [],
+    openProviderSecrets: async (row) => ({
+      apiKey: row.apiKey ?? undefined,
+      extraHeaders: row.extraHeaders ?? undefined,
+    }),
+    signAcs3: () => ({ headers: {}, authorization: "" }),
+    // 安全面
+    commandGate: () => "allow",
+    fileGate: () => "allow",
+    normalizeWorkspacePath: (directoryPath) => directoryPath,
+    loadSkills: () => [],
+    // automation 面
+    collectTools: async () => [],
+    resolveAutomationPermissions: (accessMode) => ({
+      fullAccess: () => accessMode === "full",
+      isToolAllowed: async () => accessMode === "full",
+      requestApproval: async () => accessMode === "full",
+    }),
+    rememberedToolOf: () => async () => false,
+    advanceTask: async () => {},
+    // 编排服务面（本组用例不触达）
+    extractDocumentText: async () => ({ ok: true, text: "" }),
+    upsertChunks: async () => {},
+    searchChunks: async () => [],
+    searchFts: async () => [],
+    runDatabaseQuery: async () => ({}),
+    formatDbResult: () => "",
+    // 杂项
+    log: { warn: () => {}, error: () => {}, info: () => {} },
+  };
+  return { ports, createdRuns, finishedRuns, nodeRecords, pushes };
+};
+
+const twoNodeGraph: GraphRow = {
+  id: 5,
+  userId: 1,
+  graphJson: JSON.stringify({
+    version: 1,
+    inputSchema: { topic: "string" },
+    nodes: [
+      { id: "start", name: "开始", kind: "start", variables: [] },
+      {
+        id: "llm",
+        name: "生成",
+        kind: "llm",
+        modelId: 1,
+        prompt: "就 {{input.topic}} 写一句问候",
+        tools: false,
+        outputMode: "text",
+      },
+    ],
+    edges: [
+      { from: "start", to: "llm" },
+      { from: "llm", to: "END" },
+    ],
+  }),
+};
+
+afterEach(() => {
+  resetGraphExecutor();
+  vi.clearAllMocks();
+});
+
+describe("installGraphExecutor / graphExecutor 单例", () => {
+  it("未安装时 graphExecutor 抛可读错误", () => {
+    expect(() => graphExecutor()).toThrow(/installGraphExecutor/);
+  });
+
+  it("createBoundExecutor 安装单例并返回全部导出函数的 bound 集", () => {
+    const { ports } = makePorts();
+    const bound = createBoundExecutor(ports);
+    expect(bound.executeGraphRun).toBeInstanceOf(Function);
+    expect(bound.runGraphToResult).toBeInstanceOf(Function);
+    expect(bound.embedTexts).toBeInstanceOf(Function);
+    expect(() => graphExecutor()).not.toThrow();
+  });
+});
+
+describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
+  it("成功跑通并落 run 行/节点详情/trace/状态推送", async () => {
+    const { ports, createdRuns, finishedRuns, nodeRecords, pushes } =
+      makePorts();
+    installGraphExecutor(ports);
+
+    const status = await executeGraphRun({
+      graph: twoNodeGraph,
+      task: null,
+      inputs: { topic: "天枢" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    // run 行创建：running 起 + graphJson 快照
+    expect(createdRuns).toHaveLength(1);
+    expect(createdRuns[0]).toMatchObject({
+      taskId: null,
+      graphId: 5,
+      workspaceId: 9,
+      triggerType: "manual",
+      status: "running",
+    });
+    // 收尾：run 9 success + trace 序列化含 llm 成功条目
+    expect(finishedRuns).toHaveLength(1);
+    expect(finishedRuns[0].runId).toBe(9);
+    expect(finishedRuns[0].status).toBe("success");
+    expect(finishedRuns[0].error).toBeNull();
+    const trace = JSON.parse(finishedRuns[0].graphTrace) as Array<{
+      id: string;
+      status: string;
+      outputPreview?: string;
+    }>;
+    const llmEntry = trace.find((entry) => entry.id === "llm");
+    expect(llmEntry?.status).toBe("success");
+    expect(llmEntry?.outputPreview).toBe("你好，世界");
+    // 节点详情 upsert：llm 行 output 即模型输出
+    const record = nodeRecords.find((row) => row.nodeId === "llm");
+    expect(record).toMatchObject({
+      runId: 9,
+      nodeId: "llm",
+      status: "success",
+      output: "你好，世界",
+    });
+    // 节点状态推送：llm 先 running 后 success
+    expect(
+      pushes.filter((p) => p.nodeId === "llm").map((p) => p.status),
+    ).toEqual(["running", "success"]);
+  });
+});

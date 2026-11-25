@@ -87,3 +87,10 @@ export * from "./permission-pattern";
 // 判定/转文本三纯函数——工具错误不再混入 string 通道，后续工具域
 // （桌面 + server）同源消费
 export * from "./tool-result";
+// A3 批（graph 执行器单份收编 2026-11-25）：graph-executor 主体自
+// desktop/server mirror 平移入包——全部宿主依赖（prisma/BrowserWindow/
+// Notification/Log/commons/paths/automation-runner/provider-runtime/
+// security/skill-loader/monitor/vector-store/db-client/doc-extract/
+// acs3-sign/datasource-resolver）收敛为 GraphExecutorPorts 注入面，
+// desktop/server 经薄装配层 install/re-export（导出面与 mirror 原文一致）
+export * from "./graph-executor";

@@ -1,0 +1,474 @@
+/**
+ * graph-executor 宿主注入面（A3 批 Task 1，2026-11-25）：desktop/server
+ * 逐行 mirror 的 executor 主体（./executor）对宿主的全部依赖收敛为本
+ * 接口——数据面（run/节点详情/模型行/任务行落查）、推送面（节点状态/
+ * 桌面通知/监控埋点/automation 变更）、路径面（skills/library/
+ * workflow-assets 三目录）、引擎面（LangChain 模型/工具工厂 + 凭证解密
+ * + ACS3 签名）、安全面（命令/文件判定门 + 工作空间路径归一 + 技能
+ * 加载）、automation 面（断环摘取四符号——runner 调 executor、executor
+ * 不反调 runner，经注入恢复单向依赖）、编排服务面（doc 提取/向量库/DB
+ * 查询三组宿主模块）与杂项（log / 可选 resolveDataSource / 可选
+ * httpUrlPolicy）。
+ *
+ * 签名按 desktop 原调用点（electron/domains/ai/orchestration/
+ * graph-executor.ts）反推；成员一律方法语法（参数双变）——装配层可直接
+ * 落宿主原函数，实现不得依赖 this。行类型为结构子集（消费面字段），
+ * 宿主 prisma 行天然满足。
+ */
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { StructuredToolInterface } from "@langchain/core/tools";
+import type { GraphHttpUrlPolicy } from "../graph-http-guard";
+import type { FusedHit } from "../retrieval";
+import type { NodeContext, TraceEntry } from "./executor";
+
+// ---------------------------------------------------------------------------
+// 结构类型（宿主行/宿主模块契约的最小消费面投影）
+// ---------------------------------------------------------------------------
+
+/** 命令安全判定（desktop domains/security/command-policy 同名联合） */
+export type CommandDecision = "block" | "ask" | "allow" | "default";
+
+/** 文件安全判定（desktop domains/security/file-policy 同名联合） */
+export type FileAccessDecision = "block" | "allow" | "default";
+
+/** 技能条目（desktop agent/skill-loader SkillInfo 结构同形） */
+export interface SkillInfo {
+  /** frontmatter name（与目录名不一致时以此为准；同名去重键） */
+  name: string;
+  /** 一句话用途说明（注入 system prompt 供模型按需取用） */
+  description: string;
+  /** frontmatter 可选 `tools` 声明（原样保留，值域过滤在门控层收口） */
+  tools?: string[];
+  /** skill 条目目录（含 SKILL.md） */
+  dir: string;
+  /** SKILL.md 绝对路径（read_skill 工具按此读正文） */
+  bodyPath: string;
+  /** 来源：用户级（同名优先）或工作空间级 */
+  source: "user" | "workspace";
+}
+
+/** 工具执行上下文（desktop agent/tool-gate AgentStreamOptions 的 executor
+ * 消费面子集——buildAgentContext 可产出的字段 + 工具适配器读取的判定
+ * 面；宿主完整类型含更多可选回调，结构兼容） */
+export interface AgentStreamOptions {
+  /** 图执行无会话传 null（去会话化 2026-10-28） */
+  sessionId: number | null;
+  /** 绑定目录的规范化绝对路径（无尾部分隔符）；未绑定目录时缺省 */
+  workspacePath?: string;
+  /** 会话归属项目 id（非项目图执行为 null） */
+  projectId?: number | null;
+  /** 完全访问实时判定：每次 write 工具判定与执行前查询 */
+  fullAccess: () => boolean;
+  /** 工作空间级工具记忆（命中 toolPermission 表跳过审批直执行） */
+  isToolAllowed: (toolName: string, input?: unknown) => Promise<boolean>;
+  /** 挂起等待审批决议；resolve false = 拒绝 */
+  requestApproval: (toolCallId: string, argSummary: string) => Promise<boolean>;
+  /** 命令安全判定门（缺省走宿主 commandGate 模块单例） */
+  decideCommand?: (command: string) => CommandDecision;
+  /** 文件安全判定门（缺省走宿主 fileGate 模块单例） */
+  decideFileAccess?: (
+    absPath: string,
+    workspacePath: string,
+  ) => FileAccessDecision;
+  /** 无人值守流（automation）：ask 命中强制拒绝而非挂起审批 */
+  unattended?: boolean;
+}
+
+/** 无人值守权限分流结果（automation-runner / server 断环摘取段同形） */
+export interface AutomationPermissions {
+  fullAccess: () => boolean;
+  isToolAllowed: (toolName: string, input?: unknown) => Promise<boolean>;
+  requestApproval: () => Promise<boolean>;
+}
+
+/** 审批记忆查表闭包（rememberedToolOf 的返回形态） */
+export type RememberedToolLookup = (
+  toolName: string,
+  input?: unknown,
+) => Promise<boolean>;
+
+/** automationTask 行（executor 消费面字段的结构投影；宿主 prisma 行
+ * 天然满足——advanceTask port 透传原行） */
+export interface AutomationTaskRow {
+  id: number;
+  /** 图归属用户（监控埋点归属；null=历史行） */
+  userId: number | null;
+  /** 任务绑定工作空间（审批记忆查表键） */
+  workspaceId: number;
+  /** 项目归属（agent ctx.projectId；null=全局任务） */
+  projectId: number | null;
+  /** 访问模式（full/default——代码/写节点授权依据） */
+  accessMode: string;
+}
+
+/** graphDefinition 行（executor 消费面字段：run 落库/graphJson 解析/
+ * userId 隔离子图查询；宿主 prisma 行天然满足） */
+export interface GraphRow {
+  id: number;
+  graphJson: string;
+  userId: number | null;
+}
+
+/** provider 行（loadProviderRow/openProviderSecrets 消费面） */
+export interface ProviderRow {
+  type: string;
+  baseUrl: string;
+  apiKey?: string | null;
+  extraHeaders?: string | null;
+}
+
+/** 模型行（loadModelRow 消费面） */
+export interface ModelRow {
+  id: number;
+  providerId: number;
+  /** 模型 SDK id（createChatModel 第二参） */
+  modelId: string;
+  /** 模型类型位（llm/embedding/reranker…；历史桩行 null 兜底 llm） */
+  type: string | null;
+}
+
+/** provider 运行时信息（desktop provider-runtime 同形——createChatModel
+ * 第一参） */
+export interface ProviderRuntimeInfo {
+  type: string;
+  baseUrl: string;
+  apiKey?: string;
+  extraHeaders?: string | null;
+}
+
+/** 模型调用参数（desktop langchain-model-factory ModelCallOptions 同形） */
+export interface ModelCallOptions {
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+}
+
+/** 工具定义（desktop agent/file-tools ToolDefinition 的结构投影——
+ * executor 侧仅按 name 过滤并透传工具适配器） */
+export interface ExecutorToolDefinition {
+  name: string;
+  description: string;
+  /** zod schema（内置工具）或 JSON Schema 对象（MCP 工具） */
+  parameters: object;
+  kind: "read" | "write";
+  execute(...args: never[]): Promise<object>;
+}
+
+/** 工具适配器选项（desktop langchain-tool-adapter ToolAdapterOptions 的
+ * executor 消费面子集） */
+export interface ToolAdapterOptions {
+  abortSignal?: AbortSignal;
+  onToolCall?: (call: { name: string; ok: boolean }) => void;
+}
+
+/** 通知通道回执：shown=已送达；no_channel=宿主无通知通道（无头端）；
+ * send_failed=发送失败——后两者落 trace notifySkipped 标注 */
+export type NotifyOutcome = "shown" | "no_channel" | "send_failed";
+
+/** 节点状态实时推送载荷（desktop=orchestration:node-status 广播；
+ * server=graph.run.updated progress 投影） */
+export interface GraphNodeStatusPayload {
+  graphId: number;
+  nodeId: string;
+  status: "running" | "success" | "failed";
+}
+
+/** run 行创建载荷（desktop prisma.automationRun.create data 同形；执行
+ * 时 graphJson 快照截 64KB 对齐 graphRunNode 上限） */
+export interface GraphRunCreateData {
+  taskId: number | null;
+  graphId: number;
+  workspaceId: number;
+  attempt: number;
+  triggerType: string;
+  status: "running";
+  startedAt: Date;
+  graphJsonSnapshot: string;
+}
+
+/** run 收尾载荷（desktop prisma.automationRun.update data 同形；
+ * graphTrace 为序列化 trace，error 为聚合格式化文案或 null） */
+export interface GraphRunFinishData {
+  runId: number;
+  status: "success" | "failed";
+  graphTrace: string;
+  error: string | null;
+  durationMs: number;
+  promptTokens?: number;
+  completionTokens?: number;
+  finishedAt: Date;
+}
+
+/** graphRunNode 行数据（desktop nodeRecordData 产物同形；(runId, nodeId)
+ * 复合唯一键 upsert 载体，create/update 同 data 全量覆盖） */
+export interface GraphRunNodeRecordData {
+  runId: number;
+  nodeId: string;
+  nodeName: string;
+  status: "success" | "failed";
+  input: string;
+  output: string;
+  toolCallsJson: string | null;
+  promptTokens?: number;
+  completionTokens?: number;
+  durationMs: number;
+  startedAt: string;
+  outputImage?: string;
+  errorOutput: string | null;
+  fallbackJson: string | null;
+  errorJson?: string;
+}
+
+/** 监控埋点入参（core monitor-events buildGraphMonitorEvents 同形；
+ * 未注入效果的宿主可 no-op） */
+export interface GraphMonitorEventsParams {
+  graphId: number;
+  userId: number | null;
+  sessionId: number | null;
+  trace: TraceEntry[];
+}
+
+/** executor 日志面（desktop commons/Log / server Logger 包装同构） */
+export interface ExecutorLog {
+  info(...args: unknown[]): void;
+  warn(...args: unknown[]): void;
+  error(...args: unknown[]): void;
+}
+
+/** 数据源引用解析结果（desktop orchestration/datasource-resolver 同形
+ * 判别联合——desktop 独有面，server 未注入即 database 节点
+ * dataSourceId 报 datasource_unsupported_host） */
+export interface ResolvedDataSource {
+  engine: "postgres";
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl: boolean;
+}
+
+export type ResolveDataSourceResult =
+  | { ok: true; config: ResolvedDataSource }
+  | { ok: false; code: string; message: string };
+
+/** ACS3 签名入参（desktop orchestration/acs3-sign Acs3SignInput 消费面
+ * 子集——宿主实现可含 now/nonce 测试注入口） */
+export interface Acs3SignInput {
+  method: string;
+  url: URL;
+  headers: Record<string, string>;
+  /** 签名参与体（binary 请求体为 Uint8Array——sha256 update 双收） */
+  body: string | Uint8Array;
+  accessKeyId: string;
+  accessKeySecret: string;
+  headerPrefix?: string;
+  algorithm?: string;
+}
+
+export interface Acs3SignResult {
+  headers: Record<string, string>;
+  authorization: string;
+}
+
+/** 文档提取结果判别（宿主 DocExtractError 平面化——ok:false 携
+ * code/message 映射节点失败） */
+export type DocExtractOutcome =
+  { ok: true; text: string } | { ok: false; code: string; message: string };
+
+/** 向量库条目 upsert 载荷（desktop orchestration/vector-store
+ * upsertChunks 同形） */
+export interface VectorUpsertParams {
+  userId: number;
+  collection: string;
+  sourceName: string;
+  model: string;
+  chunks: Array<{ seq: number; text: string; vector: number[] }>;
+}
+
+/** 语义检索命中（desktop vector-store VectorHit 同形） */
+export interface VectorHit {
+  chunkId: number;
+  sourceName: string;
+  collection: string;
+  text: string;
+  score: number;
+}
+
+export interface VectorSearchParams {
+  userId: number;
+  collection: string;
+  model: string;
+  queryVector: number[];
+  topK: number;
+}
+
+export interface FtsSearchParams {
+  userId: number;
+  collection: string;
+  queryTokens: string[];
+  limit: number;
+}
+
+/** 数据库查询（desktop orchestration/db-client 消费面：ctx 供 sqlite
+ * 工作空间授权；DbError 鸭子判定（constructor.name）在 executor 侧） */
+export interface DbQueryParams {
+  engine: string;
+  sqlitePath: string;
+  host: string;
+  port: number;
+  database: string;
+  username: string;
+  password: string;
+  ssl?: boolean;
+  sql: string;
+  params: Array<string | number | boolean>;
+  maxRows: number;
+  batchRows: string[][] | null;
+  ctx: NodeContext;
+}
+
+export interface DbQueryResult {
+  rows?: Array<Record<string, unknown>>;
+  rowCount?: number;
+}
+
+/** 任务级调度触发类型（automation-runner ExecuteTaskOptions 同形） */
+export type AutomationTriggerType =
+  "schedule" | "catchUp" | "retry" | "manual" | "event";
+
+// ---------------------------------------------------------------------------
+// 注入接口
+// ---------------------------------------------------------------------------
+
+export interface GraphExecutorPorts {
+  // ---- 数据面（run/节点详情/模型行/图行/资料库/任务行） ----
+  /** run 行创建（desktop prisma.automationRun.create；返回 runId） */
+  createRunRow(data: GraphRunCreateData): Promise<number>;
+  /** run 收尾落库（desktop prisma.automationRun.update；run 行可能已被
+   * 删除——适配层吞错或上抛由 executor 统一兜底） */
+  finishRunRow(data: GraphRunFinishData): Promise<void>;
+  /** 节点详情行 upsert（desktop prisma.graphRunNode.upsert，
+   * (runId, nodeId) 复合唯一键） */
+  upsertNodeRecord(data: GraphRunNodeRecordData): Promise<unknown>;
+  /** 子工作流图行加载（desktop prisma.graphDefinition.findFirst，
+   * userId 隔离） */
+  findGraphRow(graphId: number, userId: number): Promise<GraphRow | null>;
+  /** 模型行加载（desktop prisma.model.findUnique） */
+  loadModelRow(modelId: number): Promise<ModelRow | null>;
+  /** 服务商行加载（desktop prisma.provider.findUnique） */
+  loadProviderRow(providerId: number): Promise<ProviderRow | null>;
+  /** 资料库文件行清单（desktop prisma.libraryItem.findMany
+   * kind=file 投影；librarySearch 节点消费） */
+  listLibraryFileRows(
+    userId: number,
+  ): Promise<Array<{ id: number; name: string }>>;
+  /** model_missing 停调度（desktop advanceTaskAfterRun 的
+   * automationTask.update error+disabled 分支） */
+  markTaskModelMissing(taskId: number): Promise<void>;
+
+  // ---- 推送面 ----
+  /** 节点状态实时推送（试运行画布高亮；尽力而为不炸 run） */
+  pushNodeStatus(payload: GraphNodeStatusPayload): void;
+  /** notify 节点桌面通知通道（desktop=Electron Notification；
+   * 无头端=no_channel） */
+  notify(title: string, body?: string): NotifyOutcome | Promise<NotifyOutcome>;
+  /** 监控埋点（trace → llm/tool 事件一次性写入；非关键路径） */
+  recordMonitorEvents(params: GraphMonitorEventsParams): void | Promise<void>;
+  /** automation 变更广播（desktop finishRun 尾部；server 未注入跳过） */
+  emitAutomationChanged?(taskId: number): void;
+
+  // ---- 路径面（数据根三目录） ----
+  skillsDir(): string;
+  libraryDir(): string;
+  workflowAssetsDir(): string;
+
+  // ---- 引擎面（LangChain 工厂 + 凭证 + 签名） ----
+  /** LangChain 模型构造（desktop langchain-model-factory） */
+  createChatModel(
+    provider: ProviderRuntimeInfo,
+    modelId: string,
+    options?: ModelCallOptions,
+  ): BaseChatModel;
+  /** 工具定义 → LangChain 工具（desktop langchain-tool-adapter） */
+  toLangChainTools(
+    defs: ExecutorToolDefinition[],
+    agent: AgentStreamOptions,
+    opts: ToolAdapterOptions,
+  ): StructuredToolInterface[];
+  /** provider 凭证列解密（desktop provider-runtime openProviderSecrets；
+   * 密文行解密后再喂 createChatModel） */
+  openProviderSecrets(row: {
+    apiKey?: string | null;
+    extraHeaders?: string | null;
+  }): Promise<{ apiKey?: string; extraHeaders?: string }>;
+  /** 阿里云 ACS3-HMAC-SHA256 签名（desktop/server acs3-sign 单份镜像；
+   * http 节点 acs3 鉴权消费） */
+  signAcs3(input: Acs3SignInput): Acs3SignResult;
+
+  // ---- 安全面 ----
+  /** 命令安全判定门（无人值守 ask 即拒，与 bash 同语义） */
+  commandGate(command: string): CommandDecision;
+  /** 文件安全判定门 */
+  fileGate(absPath: string, workspacePath: string): FileAccessDecision;
+  /** 工作空间路径归一（resolve 绝对化 + 去尾部分隔符） */
+  normalizeWorkspacePath(directoryPath: string): string;
+  /** 技能目录扫描（用户级在前优先；frontmatter 解析在宿主实现） */
+  loadSkills(
+    dirs: Array<{ dir: string; source: "user" | "workspace" }>,
+  ): SkillInfo[];
+
+  // ---- automation 面（断环摘取四符号——runner 调 executor、executor
+  // 经注入单向回调，core 不内联任何一份实现） ----
+  /** 工具集组装（read_skill 常驻 + 注册表注入层过滤） */
+  collectTools(
+    workspacePath: string | undefined,
+    skills: SkillInfo[],
+    disabled?: () => string[],
+  ): Promise<ExecutorToolDefinition[]>;
+  /** 无人值守权限分流（full=完全访问+审批放行；default=只读+记忆查表） */
+  resolveAutomationPermissions(
+    accessMode: "default" | "full",
+    rememberedTool?: RememberedToolLookup,
+  ): AutomationPermissions;
+  /** 审批记忆查表闭包（workspaceId 缺席恒 false） */
+  rememberedToolOf(
+    workspaceId: number | null | undefined,
+  ): RememberedToolLookup;
+  /** 任务调度推进（manual/event 直返；其余按 scheduleJson 算下次运行） */
+  advanceTask(
+    task: AutomationTaskRow,
+    now: Date,
+    outcome: "success" | "failed",
+    triggerType: AutomationTriggerType,
+    replayAt?: Date,
+  ): Promise<void>;
+
+  // ---- 编排服务面（宿主 orchestration 模块组） ----
+  /** 文档提取（PDF/docx/文本 → 纯文本；DocExtractError 平面化为
+   * ok:false 判别） */
+  extractDocumentText(filePath: string): Promise<DocExtractOutcome>;
+  /** 向量库条目级 upsert（同 collection+sourceName 先删后插幂等） */
+  upsertChunks(params: VectorUpsertParams): Promise<void>;
+  /** 语义检索（同模型余弦 topK） */
+  searchChunks(params: VectorSearchParams): Promise<VectorHit[]>;
+  /** 关键词检索（FTS BM25） */
+  searchFts(params: FtsSearchParams): Promise<FusedHit[]>;
+  /** 数据库查询（五引擎统一 (sql, params) → 行集/影响行数） */
+  runDatabaseQuery(params: DbQueryParams): Promise<DbQueryResult>;
+  /** 查询结果 → 节点 output 文本 */
+  formatDbResult(result: DbQueryResult, maxRows: number): string;
+
+  // ---- 杂项 ----
+  /** 日志面（warn/error；desktop commons/Log、server Logger 包装） */
+  log: ExecutorLog;
+  /** 数据源引用解析（desktop 独有：dataSourceId → 元库连接配置；
+   * 缺席时 database 节点 dataSourceId 报 datasource_unsupported_host） */
+  resolveDataSource?(params: {
+    dataSourceId: number | undefined;
+    userId: number;
+  }): Promise<ResolveDataSourceResult | null>;
+  /** HTTP 节点 URL 守卫策略（desktop=内网全权 allowPrivateNetwork:true；
+   * server 部署态经 config 显式登记。缺席即 desktop 缺省） */
+  httpUrlPolicy?: GraphHttpUrlPolicy;
+}

@@ -235,3 +235,99 @@ function hardWindow(text: string, size: number, overlap: number): string[] {
   }
   return chunks;
 }
+
+/* ---------- 重排（B3 批 Task 5，可选 rerank 下沉 library_search） ---------- */
+
+/** 重排结果条目：index 映射 documents 原始位置，score 为端点原生
+ *  relevance_score（缺失按 0）——调用方按需回挂自身候选结构 */
+export interface RerankResult {
+  index: number;
+  score: number;
+}
+
+/** rerankDocuments 请求参数（HTTP 形态对齐 graph rerank 节点现行实现：
+ *  POST {base}/rerank，body model/query/documents/top_n——Cohere/Jina/
+ *  vLLM 业界事实标准同形） */
+export interface RerankDocumentsParams {
+  /** 服务商 baseUrl（尾斜杠归一） */
+  baseUrl: string;
+  apiKey?: string | null;
+  /** 服务商侧模型标识（model.modelId，非本地行 id） */
+  model: string;
+  query: string;
+  documents: string[];
+  topN?: number;
+  extraHeaders?: Record<string, string>;
+  signal?: AbortSignal;
+}
+
+/**
+ * 重排纯函数：fetchImpl 注入可测（缺省全局 fetch）。错误链对齐 graph
+ * rerank 节点/embedTexts——非 2xx 与「HTTP 200 但缺 results 数组」均抛
+ * 错（调用方决定降级语义，library_search 静默跳过、graph 节点失败透传）。
+ * 空 documents 不发请求直接空结果（空召回不算错）。结果按
+ * relevance_score 降序切 topN；缺 index/越界条目剔除（graph 节点同款
+ * 防线——端点返回脏 index 不炸不串位）。
+ */
+export async function rerankDocuments(
+  params: RerankDocumentsParams,
+  fetchImpl: typeof fetch = fetch,
+): Promise<RerankResult[]> {
+  if (params.documents.length === 0) {
+    return [];
+  }
+  const topN = params.topN ?? params.documents.length;
+  const base = params.baseUrl.replace(/\/+$/, "");
+  let response: Response;
+  try {
+    response = await fetchImpl(`${base}/rerank`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(params.apiKey ? { Authorization: `Bearer ${params.apiKey}` } : {}),
+        ...params.extraHeaders,
+      },
+      body: JSON.stringify({
+        model: params.model,
+        query: params.query,
+        documents: params.documents,
+        // clamp 至候选数（不发空悬 top_n，防严格校验端点报错）
+        top_n: Math.min(topN, params.documents.length),
+      }),
+      signal: params.signal,
+    });
+  } catch (e) {
+    throw new Error(
+      `重排请求失败: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e },
+    );
+  }
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(
+      `重排接口返回 HTTP ${response.status}: ${JSON.stringify(payload)?.slice(0, 200)}`,
+    );
+  }
+  const results = (
+    payload as {
+      results?: Array<{ index?: number; relevance_score?: number }>;
+    }
+  )?.results;
+  if (!Array.isArray(results)) {
+    throw new Error(
+      `重排接口返回体缺少 results 数组（可能端点形态不兼容）: ${JSON.stringify(payload)?.slice(0, 200)}`,
+    );
+  }
+  return results
+    .filter(
+      (entry) =>
+        typeof entry.index === "number" &&
+        params.documents[entry.index] !== undefined,
+    )
+    .sort((a, b) => (b.relevance_score ?? 0) - (a.relevance_score ?? 0))
+    .slice(0, topN)
+    .map((entry) => ({
+      index: entry.index as number,
+      score: entry.relevance_score ?? 0,
+    }));
+}

@@ -10,7 +10,15 @@
  * electron），deps 注入面（db/embed/search）供 vitest 替身。
  */
 import { z } from "zod";
-import { LIBRARY_VECTOR_COLLECTION, type EmbedTexts } from "@tianshu/core";
+import {
+  LIBRARY_VECTOR_COLLECTION,
+  rankBm25,
+  rerankDocuments,
+  rrfFuse,
+  tokenize,
+  type EmbedTexts,
+  type FusedHit,
+} from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import { searchChunks, type VectorHit } from "../orchestration/vector-store";
 import {
@@ -29,6 +37,13 @@ export const LIBRARY_SEARCH_EMPTY = "资料库无命中条目";
 
 /** 缺省 embedding 超时（server 版 EMBED_TIMEOUT_MS 同值——工具步内上限） */
 const EMBED_TIMEOUT_MS = 60_000;
+
+/** 混合检索候选池（B3 批 Task 5）：graph hybridSearch 节点同源公式
+ *  max(50, topK×5)——融合参数不另立一套（Review Focus 5） */
+const hybridPoolSize = (topK: number): number => Math.max(50, topK * 5);
+
+/** 重排超时（工具步内上限，EMBED_TIMEOUT_MS 同量级） */
+const RERANK_TIMEOUT_MS = 60_000;
 
 const argsSchema = z.object({
   query: z
@@ -59,6 +74,34 @@ interface LibraryToolDb extends LibraryOptionPrisma {
         model: { not: string };
       };
     }): Promise<number>;
+    /** 混合检索 BM25 片段路面（B3 批 Task 5；注入 stub 缺面时跳过 BM25
+     *  两路，退纯向量） */
+    findMany?(args: {
+      where: { userId: number; collection: string };
+      select: { id: true; sourceName: true; collection: true; text: true };
+    }): Promise<
+      Array<{
+        id: number;
+        sourceName: string;
+        collection: string;
+        text: string;
+      }>
+    >;
+  };
+  /** reranker 模型面（B3 批 Task 5；缺面/未配置 → 跳过重排） */
+  model?: {
+    findFirst(args: {
+      where: { enabled: boolean; type: string };
+      orderBy: { id: "asc" };
+      select: { id: true; providerId: true; modelId: true };
+    }): Promise<{ id: number; providerId: number; modelId: string } | null>;
+  };
+  provider?: {
+    findUnique(args: { where: { id: number } }): Promise<{
+      baseUrl: string;
+      apiKey: string | null;
+      extraHeaders: string | null;
+    } | null>;
   };
   libraryItem: {
     findMany(args: {
@@ -85,6 +128,9 @@ export interface LibrarySearchToolDeps {
   db?: LibraryToolDb;
   embed?: EmbedTexts;
   search?: typeof searchChunks;
+  /** 重排 fetch 注入面（B3 批 Task 5；缺省全局 fetch——测试替身直测
+   *  重排生效/失败跳过两臂） */
+  rerankFetch?: typeof fetch;
 }
 
 const defaultEmbed: EmbedTexts = async (modelId, texts, signal) => {
@@ -170,6 +216,182 @@ async function countStaleModelChunks(
   }
 }
 
+/** BM25 两路候选（B3 批 Task 5）：片段路（块全文）+ 文件名路（每文件
+ *  一文档，chunkId 取该文件首块——文件名命中提升其代表块，融合键与
+ *  向量块同一空间）。findMany 面缺失/失败 → 空列表（退纯向量） */
+async function collectBm25Candidates(
+  db: LibraryToolDb,
+  userId: number,
+  queryTokens: string[],
+  poolSize: number,
+): Promise<{ chunkHits: FusedHit[]; nameHits: FusedHit[] }> {
+  const empty = { chunkHits: [] as FusedHit[], nameHits: [] as FusedHit[] };
+  if (
+    queryTokens.length === 0 ||
+    typeof db.vectorChunk.findMany !== "function"
+  ) {
+    return empty;
+  }
+  let rows: Array<{
+    id: number;
+    sourceName: string;
+    collection: string;
+    text: string;
+  }>;
+  try {
+    rows = await db.vectorChunk.findMany({
+      where: { userId, collection: LIBRARY_VECTOR_COLLECTION },
+      select: { id: true, sourceName: true, collection: true, text: true },
+    });
+  } catch {
+    return empty;
+  }
+  if (rows.length === 0) {
+    return empty;
+  }
+  // 每文件首块（最小 id）为文件名路代表块，text 回挂首块内容
+  const firstChunkByName = new Map<string, { id: number; text: string }>();
+  for (const row of [...rows].sort((a, b) => a.id - b.id)) {
+    if (!firstChunkByName.has(row.sourceName)) {
+      firstChunkByName.set(row.sourceName, { id: row.id, text: row.text });
+    }
+  }
+  const toFused = (hits: Array<Omit<FusedHit, "rank">>): FusedHit[] =>
+    hits.map((h, i) => ({ ...h, rank: i + 1 }));
+  return {
+    chunkHits: toFused(
+      rankBm25(
+        queryTokens,
+        rows.map((row) => ({
+          chunkId: row.id,
+          sourceName: row.sourceName,
+          collection: row.collection,
+          text: row.text,
+        })),
+        poolSize,
+      ),
+    ),
+    nameHits: toFused(
+      rankBm25(
+        queryTokens,
+        [...firstChunkByName.entries()].map(([sourceName, first]) => ({
+          chunkId: first.id,
+          sourceName,
+          collection: LIBRARY_VECTOR_COLLECTION,
+          text: sourceName,
+        })),
+        poolSize,
+      ).map((hit) => ({
+        ...hit,
+        text: firstChunkByName.get(hit.sourceName)?.text ?? hit.text,
+      })),
+    ),
+  };
+}
+
+/** 混合融合（Review Focus 5）：rrfFuse 单份 k=60——向量候选池 + BM25
+ *  片段/文件名两路 zip 合入单一 fts 列表（两路各自已按分排序，交替
+ *  占位防系统性压后）→ 融合切 topK */
+function hybridFuse(
+  vecHits: VectorHit[],
+  chunkHits: FusedHit[],
+  nameHits: FusedHit[],
+  topK: number,
+): FusedHit[] {
+  const ftsHits: FusedHit[] = [];
+  const len = Math.max(chunkHits.length, nameHits.length);
+  for (let i = 0; i < len; i += 1) {
+    if (chunkHits[i]) {
+      ftsHits.push(chunkHits[i]);
+    }
+    if (nameHits[i]) {
+      ftsHits.push(nameHits[i]);
+    }
+  }
+  const vecFused: FusedHit[] = vecHits.map((hit, i) => ({
+    chunkId: hit.chunkId,
+    sourceName: hit.sourceName,
+    collection: hit.collection,
+    text: hit.text,
+    score: hit.score,
+    rank: i + 1,
+  }));
+  return rrfFuse(vecFused, ftsHits).slice(0, topK);
+}
+
+/** 可选重排（B3 批 Task 5）：启用 reranker 模型时对融合 topK 候选调
+ *  rerankDocuments（HTTP 形态同 graph rerank 节点），失败/未配置/空结果
+ *  静默跳过（回落融合序） */
+async function rerankHits(
+  db: LibraryToolDb,
+  deps: LibrarySearchToolDeps,
+  query: string,
+  fused: FusedHit[],
+): Promise<FusedHit[] | null> {
+  if (
+    fused.length === 0 ||
+    db.model === undefined ||
+    db.provider === undefined
+  ) {
+    return null;
+  }
+  try {
+    const reranker = await db.model.findFirst({
+      where: { enabled: true, type: "reranker" },
+      orderBy: { id: "asc" },
+      select: { id: true, providerId: true, modelId: true },
+    });
+    if (!reranker) {
+      return null;
+    }
+    const provider = await db.provider.findUnique({
+      where: { id: reranker.providerId },
+    });
+    if (!provider) {
+      return null;
+    }
+    const results = await rerankDocuments(
+      {
+        baseUrl: provider.baseUrl,
+        apiKey: provider.apiKey,
+        model: reranker.modelId,
+        query,
+        documents: fused.map((hit) => hit.text.slice(0, 2000)),
+        topN: fused.length,
+        extraHeaders: parseExtraHeaderJson(provider.extraHeaders),
+        signal: AbortSignal.timeout(RERANK_TIMEOUT_MS),
+      },
+      deps.rerankFetch,
+    );
+    if (results.length === 0) {
+      return null;
+    }
+    return results.map((entry) => ({
+      ...fused[entry.index],
+      score: entry.score,
+    }));
+  } catch {
+    return null; // 重排是增强非依赖——静默跳过
+  }
+}
+
+/** provider.extraHeaders JSON 串 → 头记录（graph 侧 parseExtraHeaders
+ *  同语义的最小内联——本文件纯 Node 契约不引 provider-runtime 的
+ *  electron 依赖链） */
+function parseExtraHeaderJson(json: string | null): Record<string, string> {
+  if (!json) {
+    return {};
+  }
+  try {
+    const parsed: unknown = JSON.parse(json);
+    return typeof parsed === "object" && parsed !== null
+      ? (parsed as Record<string, string>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
 export function makeLibrarySearchTool(
   deps: LibrarySearchToolDeps = {},
 ): ToolDefinition<LibrarySearchArgs> {
@@ -218,27 +440,51 @@ export function makeLibrarySearchTool(
       if (!Array.isArray(queryVector) || queryVector.length === 0) {
         return fail("检索向量化返回空向量");
       }
-      const hits = await (deps.search ?? searchChunks)({
+      // 混合检索（B3 批 Task 5）：向量 KNN 候选池 ×5（graph hybridSearch
+      // poolSize 同源公式）+ BM25 片段/文件名两路 → rrfFuse（k=60 单份）
+      const poolSize = hybridPoolSize(limit);
+      const vecHits = await (deps.search ?? searchChunks)({
         userId,
         collection: LIBRARY_VECTOR_COLLECTION,
         model: searchModel,
         queryVector,
-        topK: limit,
+        topK: poolSize,
       });
-      if (hits.length === 0) {
+      const { chunkHits, nameHits } = await collectBm25Candidates(
+        db,
+        userId,
+        tokenize(trimmed),
+        poolSize,
+      );
+      const fused = hybridFuse(vecHits, chunkHits, nameHits, limit);
+      if (fused.length === 0) {
         // 语义零命中兜底：精确文件名场景再捞一轮
         return searchByFilename(db, userId, trimmed, limit);
       }
+      // 可选重排：reranker 模型在配时按 relevance 重排（失败静默跳过）
+      const reranked = await rerankHits(db, deps, trimmed, fused);
+      // 显示分：重排生效用 relevance；纯融合序用向量余弦（RRF 分量纲
+      // 不同），无向量分（BM25 独占命中）回落融合分——输出格式不变
+      const cosineByChunkId = new Map(
+        vecHits.map((hit) => [hit.chunkId, hit.score]),
+      );
+      const finalHits = (reranked ?? fused).map((hit) => ({
+        ...hit,
+        score:
+          reranked !== null
+            ? hit.score
+            : (cosineByChunkId.get(hit.chunkId) ?? hit.score),
+      }));
       // 命中块回联条目（精确名批量读；folder/他用户行天然排除）
       const entries = await db.libraryItem.findMany({
         where: {
           kind: "file",
-          name: { in: hits.map((hit) => hit.sourceName) },
+          name: { in: finalHits.map((hit) => hit.sourceName) },
           userId,
         },
       });
       let output = formatHits(
-        hits,
+        finalHits,
         new Map(entries.map((row) => [row.name, row.id])),
       );
       // 换模型不静默作废旧块：检索模型外的旧模型块计数提示（B3 Task 4）

@@ -36,12 +36,28 @@ const ctx = () => ({ workspacePath: "/tmp/ws", sessionId: 1, userId: 7 });
 
 /** db 替身：最新块模型（null=空库）+ embedding 绑定 option 行
  *  （configuredModel：null=无行；字符串非法值也走这里）+ 旧模型块计数
- *  （staleCount 缺省 0）+ 文件名行/回联行共用 findMany（按
+ *  （staleCount 缺省 0）+ 混合检索块面 findMany（chunkRows，B3 批
+ *  Task 5 BM25 片段/文件名两路）+ reranker 模型面（model/provider，
+ *  缺省未配置）+ 文件名行/回联行共用 findMany（按
  *  where.name 形态分派：contains=降级检索、in=命中回联） */
 function makeDb(opts: {
   latestModel?: string | null;
   configuredModel?: string | null;
   staleCount?: number;
+  chunkRows?: Array<{
+    id: number;
+    sourceName: string;
+    collection: string;
+    text: string;
+  }>;
+  reranker?: {
+    model: { id: number; providerId: number; modelId: string };
+    provider: {
+      baseUrl: string;
+      apiKey: string | null;
+      extraHeaders: string | null;
+    };
+  } | null;
   byWhere: (where: Record<string, unknown>) => Record<string, unknown>[];
 }) {
   return {
@@ -50,11 +66,18 @@ function makeDb(opts: {
         opts.latestModel == null ? null : { model: opts.latestModel },
       ),
       count: vi.fn(async () => opts.staleCount ?? 0),
+      findMany: vi.fn(async () => opts.chunkRows ?? []),
     },
     option: {
       findFirst: vi.fn(async () =>
         opts.configuredModel == null ? null : { value: opts.configuredModel },
       ),
+    },
+    model: {
+      findFirst: vi.fn(async () => opts.reranker?.model ?? null),
+    },
+    provider: {
+      findUnique: vi.fn(async () => opts.reranker?.provider ?? null),
     },
     libraryItem: {
       findMany: vi.fn(async (args: { where: Record<string, unknown> }) =>
@@ -87,7 +110,8 @@ describe("makeLibrarySearchTool 语义向量版", () => {
     });
     const search = vi.fn(async (params: { model: string; topK: number }) => {
       expect(params.model).toBe("9");
-      expect(params.topK).toBe(5);
+      // B3 混合检索：候选池扩样 max(50, topK×5)（graph hybridSearch 同源）
+      expect(params.topK).toBe(50);
       return [
         hit("笔记.md", "命中片段甲", 0.87),
         hit("孤儿.txt", "片段乙", 0.42),
@@ -292,5 +316,157 @@ describe("embedding 显式绑定（B3 批 Task 4）", () => {
       search: async () => [hit("笔记.md", "片段", 0.9)],
     }).execute(ctx(), { query: "q" });
     expect(out).not.toContain("旧模型块");
+  });
+});
+
+describe("混合检索 + 可选 rerank（B3 批 Task 5）", () => {
+  const hitRows = (where: Record<string, unknown>) =>
+    (where.name as { in: string[] }).in
+      .map((name) => ({ id: 3, name, updatedAt: new Date() }))
+      .filter((row) => ["发版流程.md", "无关.md"].includes(row.name));
+
+  /** 混合路专用 hit：chunkId 与 chunkRows.id 对齐（融合键同一空间——
+   *  顶部 hit() 助手的 name.length 假 id 会与块行 id 错位不累加） */
+  const vhit = (
+    chunkId: number,
+    sourceName: string,
+    text: string,
+    score: number,
+  ): VectorHit => ({
+    chunkId,
+    sourceName,
+    collection: "library",
+    text,
+    score,
+  });
+
+  it("混合融合：文件名/片段关键词命中把低向量分条目顶到纯向量序之前", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      chunkRows: [
+        {
+          id: 1,
+          sourceName: "发版流程.md",
+          collection: "library",
+          text: "发版流程说明与检查清单",
+        },
+        {
+          id: 2,
+          sourceName: "无关.md",
+          collection: "library",
+          text: "其他无关内容",
+        },
+      ],
+      byWhere: hitRows,
+    });
+    // 纯向量序：无关.md（0.9）> 发版流程.md（0.4）——关键词命中应反转
+    const search = vi.fn(async () => [
+      vhit(2, "无关.md", "无关片段", 0.9),
+      vhit(1, "发版流程.md", "发版片段", 0.4),
+    ]);
+    const rerankFetch = vi.fn();
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search,
+      rerankFetch,
+    }).execute(ctx(), { query: "发版流程" });
+    // 融合序：发版流程.md（BM25 片段+文件名两路加成）先于无关.md
+    const faPos = out.indexOf("发版流程.md");
+    const wuPos = out.indexOf("无关.md");
+    expect(faPos).toBeGreaterThanOrEqual(0);
+    expect(wuPos).toBeGreaterThanOrEqual(0);
+    expect(faPos).toBeLessThan(wuPos);
+    // 候选池扩样：向量检索 topK ×5（同 graph hybridSearch poolSize 公式）
+    expect(search).toHaveBeenCalledWith(
+      expect.objectContaining({ topK: expect.any(Number) }),
+    );
+    const calledTopK = search.mock.calls[0][0].topK;
+    expect(calledTopK).toBeGreaterThanOrEqual(25);
+    // 未配置 reranker：不触重排
+    expect(rerankFetch).not.toHaveBeenCalled();
+  });
+
+  it("rerank 生效：type=reranker 模型配置时按 relevance 重排输出", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      chunkRows: [],
+      reranker: {
+        model: { id: 8, providerId: 2, modelId: "rr-m" },
+        provider: {
+          baseUrl: "http://rr.example/v1/",
+          apiKey: "sk-rr",
+          extraHeaders: null,
+        },
+      },
+      byWhere: hitRows,
+    });
+    const rerankFetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe("http://rr.example/v1/rerank");
+      const body = JSON.parse(String(init.body)) as {
+        model: string;
+        top_n: number;
+        documents: string[];
+      };
+      expect(body.model).toBe("rr-m"); // 服务商侧标识，非本地行 id
+      expect(body.top_n).toBe(2);
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          // 反转序：原本排后的「无关.md」重排到首位
+          results: [
+            { index: 1, relevance_score: 0.98 },
+            { index: 0, relevance_score: 0.12 },
+          ],
+        }),
+      } as Response;
+    });
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search: async () => [
+        vhit(1, "发版流程.md", "片段甲", 0.9),
+        vhit(2, "无关.md", "片段乙", 0.4),
+      ],
+      rerankFetch,
+    }).execute(ctx(), { query: "发版流程" });
+    expect(rerankFetch).toHaveBeenCalledTimes(1);
+    // 输出序跟随 relevance；相似度显示重排分
+    const wuPos = out.indexOf("【无关.md");
+    const faPos = out.indexOf("【发版流程.md");
+    expect(wuPos).toBeLessThan(faPos);
+    expect(out).toContain("相似度 0.98】片段乙");
+  });
+
+  it("rerank 失败静默跳过：输出回落融合序（不 fail 不丢命中）", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      chunkRows: [],
+      reranker: {
+        model: { id: 8, providerId: 2, modelId: "rr-m" },
+        provider: {
+          baseUrl: "http://rr.example/v1",
+          apiKey: "k",
+          extraHeaders: null,
+        },
+      },
+      byWhere: hitRows,
+    });
+    const rerankFetch = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search: async () => [
+        vhit(1, "发版流程.md", "片段甲", 0.9),
+        vhit(2, "无关.md", "片段乙", 0.4),
+      ],
+      rerankFetch,
+    }).execute(ctx(), { query: "发版流程" });
+    expect(out).toContain("片段甲");
+    expect(out).toContain("片段乙");
+    expect(out).not.toContain("错误");
   });
 });

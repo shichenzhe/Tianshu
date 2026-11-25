@@ -23,42 +23,54 @@ async function tryImportSqliteVec(): Promise<SqliteVecModule | null> {
 }
 
 describe("sqlite-vec 探测（B3 Task 1）", () => {
-  it("dev 环境加载扩展并完成 vec0 KNN 往返", { timeout: 30_000 }, async (ctx) => {
-    const sqliteVec = await tryImportSqliteVec();
-    if (!sqliteVec) {
-      return void ctx.skip("sqlite-vec 未安装——跳过探测");
-    }
-    // 二进制缺失（平台子包未随装）同样 skip：loadable 路径不存在
-    let loadablePath: string;
-    try {
-      loadablePath = sqliteVec.getLoadablePath();
-    } catch {
-      return void ctx.skip("平台子包缺失（getLoadablePath 失败）——跳过探测");
-    }
-    expect(fs.existsSync(loadablePath)).toBe(true);
+  it(
+    "dev 环境加载扩展并完成 vec0 KNN 往返",
+    { timeout: 30_000 },
+    async (ctx) => {
+      const sqliteVec = await tryImportSqliteVec();
+      if (!sqliteVec) {
+        return void ctx.skip("sqlite-vec 未安装——跳过探测");
+      }
+      // 二进制缺失（平台子包未随装）同样 skip：loadable 路径不存在
+      let loadablePath: string;
+      try {
+        loadablePath = sqliteVec.getLoadablePath();
+      } catch {
+        return void ctx.skip("平台子包缺失（getLoadablePath 失败）——跳过探测");
+      }
+      expect(fs.existsSync(loadablePath)).toBe(true);
 
-    const dbPath = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "vec-probe-")), "probe.db");
-    const db = new Database(dbPath);
-    try {
-      sqliteVec.load(db);
-      db.exec("CREATE VIRTUAL TABLE vec_probe USING vec0(a float[4])");
-      // vec0 主键（rowid）要求严格 INTEGER 绑定——JS number 参数需经
-      // CAST 收敛（better-sqlite3 默认绑定过不了 vec0 类型闸），向量走
-      // Float32Array 原生绑定
-      const insert = db.prepare(
-        "INSERT INTO vec_probe(rowid, a) VALUES (CAST(? AS INTEGER), ?)",
+      const dbPath = path.join(
+        fs.mkdtempSync(path.join(os.tmpdir(), "vec-probe-")),
+        "probe.db",
       );
-      insert.run(1, new Float32Array([1, 0, 0, 0]));
-      insert.run(2, new Float32Array([0, 1, 0, 0]));
-      const rows = db
-        .prepare("SELECT rowid, distance FROM vec_probe WHERE a MATCH ? ORDER BY distance LIMIT 2")
-        .all(new Float32Array([1, 0, 0, 0])) as Array<{ rowid: number; distance: number }>;
-      expect(rows).toHaveLength(2);
-      expect(rows[0].rowid).toBe(1);
-      expect(rows[0].distance).toBeLessThan(rows[1].distance);
-    } finally {
-      db.close();
-      fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
-    }
-  });
+      const db = new Database(dbPath);
+      try {
+        sqliteVec.load(db);
+        db.exec("CREATE VIRTUAL TABLE vec_probe USING vec0(a float[4])");
+        // vec0 主键（rowid）要求严格 INTEGER 绑定——JS number 参数需经
+        // CAST 收敛（better-sqlite3 默认绑定过不了 vec0 类型闸），向量走
+        // Float32Array 原生绑定
+        const insert = db.prepare(
+          "INSERT INTO vec_probe(rowid, a) VALUES (CAST(? AS INTEGER), ?)",
+        );
+        insert.run(1, new Float32Array([1, 0, 0, 0]));
+        insert.run(2, new Float32Array([0, 1, 0, 0]));
+        const rows = db
+          .prepare(
+            "SELECT rowid, distance FROM vec_probe WHERE a MATCH ? ORDER BY distance LIMIT 2",
+          )
+          .all(new Float32Array([1, 0, 0, 0])) as Array<{
+          rowid: number;
+          distance: number;
+        }>;
+        expect(rows).toHaveLength(2);
+        expect(rows[0].rowid).toBe(1);
+        expect(rows[0].distance).toBeLessThan(rows[1].distance);
+      } finally {
+        db.close();
+        fs.rmSync(path.dirname(dbPath), { recursive: true, force: true });
+      }
+    },
+  );
 });

@@ -15,7 +15,11 @@ vi.mock("../../electron/commons/prisma-client", () => ({
   default: {
     // 去会话化：节点详情落 graphRunNode（session/message 两键已删；
     // 环图重入 upsert 聚合一行，mock 只需 upsert 键）
-    graphRunNode: { upsert: vi.fn(async () => ({ id: 1 })) },
+    graphRunNode: {
+      // C3-b 环图轮次：findNodeRounds port 读现存行数（单轮用例恒 0）
+      upsert: vi.fn(async () => ({ id: 1 })),
+      count: vi.fn(async () => 0),
+    },
     automationRun: { create: vi.fn(async () => ({ id: 9 })), update: vi.fn() },
     automationTask: { update: vi.fn() },
     model: {

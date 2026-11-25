@@ -181,12 +181,18 @@ export interface AutomationRunPage {
  * String 列直传（非 Date 序列化；列改 DateTime 会静默破坏移动端
  * toRunNodeRow 的 typeof 门禁，勿「顺手修」）。
  * 老图 run 无节点行（runNodes 前落库）——消费端按空数组回落 run 级展示。
- * @@unique([runId, nodeId]) 环图重入 upsert 覆盖，末轮为准。
+ * C3-b（A3 批 Task 5，2026-11-25）环图重入轮次保真：库内
+ * (runId, nodeId, round) 逐轮落新行，读通道收敛为最大 round 行透出
+ * （单轮 run 形态不变），round 随行可选透出（旧远端缺省视为 1）——
+ * UI 以 round>1 显 ×N 徽标。
  */
 export interface AutomationRunNodeRecord {
   id: number;
   runId: number;
   nodeId: string;
+  /** 环图重入轮次（C3-b）：首轮 1，重入逐轮 +1；读通道透出最大 round
+   *  行——round 即该节点执行轮数（旧远端/单轮缺省 1） */
+  round?: number;
   nodeName: string | null;
   /** "success" | "failed"（graphRunNode.status） */
   status: string;

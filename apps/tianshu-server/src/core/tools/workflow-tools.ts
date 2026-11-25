@@ -95,7 +95,12 @@ export interface WorkflowPrismaLike {
     }): Promise<RunRowLike | null>;
   };
   graphRunNode: {
-    findMany(args: { where: { runId: number } }): Promise<RunNodeRowLike[]>;
+    /** orderBy id desc：C3-b 环图逐轮新行后首个命中即最大 round 行
+     * （与旧「末轮覆盖」语义一致），单轮 run 行为不变 */
+    findMany(args: {
+      where: { runId: number };
+      orderBy: { id: 'desc' };
+    }): Promise<RunNodeRowLike[]>;
   };
 }
 
@@ -111,9 +116,7 @@ export function makeWorkflowTools(deps: {
   runGraph: RunGraphFn;
   /** 图变更广播（orchestration 路由化批 2026-11-10，可选——未注入不发）：
    *  create/update 成功后发 graph.changed，控制端编排页刷新闭环 */
-  publishGraphChanged?: (payload: {
-    graphId: number;
-  }) => void;
+  publishGraphChanged?: (payload: { graphId: number }) => void;
 }): ToolDefinition[] {
   const userIdOf = (ctx: ToolContext): number => ctx.userId ?? FALLBACK_USER_ID;
 
@@ -260,8 +263,7 @@ export function makeWorkflowTools(deps: {
               `默认:${
                 field.default === 'today'
                   ? '当天'
-                  : field.default !== null &&
-                      typeof field.default === 'object'
+                  : field.default !== null && typeof field.default === 'object'
                     ? JSON.stringify(field.default)
                     : String(field.default)
               }`,
@@ -390,7 +392,7 @@ export function makeWorkflowTools(deps: {
       }
       const userId = userIdOf(ctx);
       let serialized: string | undefined;
-      let hints: string[] = [];
+      const hints: string[] = [];
       if (args.graphJson !== undefined) {
         const result = validateGraph(args.graphJson);
         if (!result.ok) {
@@ -611,13 +613,16 @@ export function makeWorkflowTools(deps: {
         lines.push(`失败原因: ${run.error}`);
       }
       // 终点完整输出（≤4000 截断）：graphRunNode 全量反查（mirror 同款
-      // 透传通道——trace 预览仅 200 字，行集结果回喂需全量）
+      // 透传通道——trace 预览仅 200 字，行集结果回喂需全量）；id desc
+      // 首个命中即最大 round 行（C3-b 环图逐轮新行——与旧「末轮覆盖」
+      // 语义一致，单轮 run 行为不变）
       const preview = lastSuccessPreview(run.graphTrace);
       if (preview != null) {
         lines.push(`输出: ${preview}`);
       }
       const nodes = await deps.prisma.graphRunNode.findMany({
         where: { runId: run.id },
+        orderBy: { id: 'desc' },
       });
       const nodeId = lastSuccessNodeId(run.graphTrace);
       const finalRow = nodes.find(

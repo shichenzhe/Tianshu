@@ -22,7 +22,12 @@ vi.mock("../../electron/commons/prisma-client", () => ({
   default: {
     automationRun: { create: vi.fn(), update: vi.fn() },
     automationTask: { update: vi.fn() },
-    graphRunNode: { upsert: vi.fn() },
+    graphRunNode: {
+      // C3-b 环图轮次：findNodeRounds port 读现存行数（本测不执行 run，
+      // 装配面闭包晚绑定——mock 面保持与同源装配链一致）
+      upsert: vi.fn(),
+      count: vi.fn(async () => 0),
+    },
   },
 }));
 vi.mock("../../electron/commons/Log", () => ({

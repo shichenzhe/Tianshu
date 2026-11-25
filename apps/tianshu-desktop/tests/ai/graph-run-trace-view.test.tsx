@@ -13,7 +13,8 @@
  * mock(MessageImage→dialog→utils 链拉 @/i18n 需 initReactI18next)。
  * 行展开下钻全文(去会话化 2026-10-28):TraceRow 起 useQuery——所有渲染
  * 须包 QueryClientProvider(renderView 助手);runNodes 按 invoke 通道名
- * 分流 mock;不展开不拉/老 run 回落预览/无 runId 纯预览三态钉住。
+ * 分流 mock;runId 在场即拉/老 run 回落预览/无 runId 纯预览三态钉住
+ * (C3-b 起 runId 在场即拉——折叠态行头显 ×N 轮次徽标)。
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -225,11 +226,13 @@ describe("GraphRunTraceView", () => {
 
   // —— 行展开下钻全文（去会话化 2026-10-28，runNodes 拉取）——
 
-  /** graphRunNode 行样例（Task 1 表结构，nodeId 命中首条目 collect） */
+  /** graphRunNode 行样例（Task 1 表结构，nodeId 命中首条目 collect；
+   * round 为 C3-b 环图轮次——缺省 1 即单轮） */
   const nodeRow = {
     id: 21,
     runId: 9,
     nodeId: "collect",
+    round: 1,
     nodeName: "收集",
     status: "success",
     input: "完整输入全文……",
@@ -245,7 +248,7 @@ describe("GraphRunTraceView", () => {
     fallbackJson: null,
   };
 
-  it("runId 在场：不展开不拉；展开命中节点行 → 输入块+完整输出（标签切 outputFull，预览被覆盖）", async () => {
+  it("runId 在场：渲染即拉节点行（C3-b 徽标数据面）；展开命中节点行 → 输入块+完整输出（标签切 outputFull，预览被覆盖）", async () => {
     // invoke mock 为文件级共享：先清调用史，只断言本用例行为
     vi.mocked(invoke).mockClear();
     vi.mocked(invoke).mockImplementation(async (channel: string) =>
@@ -254,8 +257,17 @@ describe("GraphRunTraceView", () => {
         : "data:image/png;base64,AAA",
     );
     renderView(<GraphRunTraceView trace={entries} runId={9} />);
-    // enabled 守卫：未展开不发起 runNodes 查询
-    expect(invoke).not.toHaveBeenCalled();
+    // C3-b 起 runId 在场即拉（折叠态行头也要显 ×N 轮次徽标，不再等展开；
+    // 同 run 各行共用 queryKey 缓存，全程一次 invoke）
+    expect(
+      await vi.waitFor(() => {
+        if (vi.mocked(invoke).mock.calls.length === 0) {
+          throw new Error("runNodes 未发起");
+        }
+      }),
+    ).toBeUndefined();
+    // 单轮节点（round 1）无 ×N 徽标
+    expect(screen.queryByText("×1")).toBeNull();
     fireEvent.click(screen.getByText("收集"));
     expect(await screen.findByText("完整输出全文……")).toBeTruthy();
     expect(
@@ -275,6 +287,19 @@ describe("GraphRunTraceView", () => {
     expect(await screen.findByText("上游节点输出预览文本")).toBeTruthy();
     expect(screen.getByText("chat:orchestration.trace.output")).toBeTruthy();
     expect(screen.queryByText("chat:orchestration.trace.input")).toBeNull();
+  });
+
+  it("环图多轮（C3-b）：节点行 round>1 → 行头显 ×N 徽标（纯符号无文案）", async () => {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes"
+        ? [{ ...nodeRow, round: 2 }]
+        : "data:image/png;base64,AAA",
+    );
+    renderView(<GraphRunTraceView trace={entries} runId={9} />);
+    // 折叠态即显（不依赖展开）；round=2 → ×2
+    expect(await screen.findByText("×2")).toBeTruthy();
+    expect(screen.queryByText("×1")).toBeNull();
   });
 
   it("不传 runId（单节点测试等即席）→ 展开纯预览，不发起 runNodes 查询", () => {

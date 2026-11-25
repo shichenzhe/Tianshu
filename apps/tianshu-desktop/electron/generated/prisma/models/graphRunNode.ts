@@ -29,6 +29,7 @@ export type AggregateGraphRunNode = {
 export type GraphRunNodeAvgAggregateOutputType = {
   id: number | null
   runId: number | null
+  round: number | null
   promptTokens: number | null
   completionTokens: number | null
   durationMs: number | null
@@ -37,6 +38,7 @@ export type GraphRunNodeAvgAggregateOutputType = {
 export type GraphRunNodeSumAggregateOutputType = {
   id: number | null
   runId: number | null
+  round: number | null
   promptTokens: number | null
   completionTokens: number | null
   durationMs: number | null
@@ -46,6 +48,7 @@ export type GraphRunNodeMinAggregateOutputType = {
   id: number | null
   runId: number | null
   nodeId: string | null
+  round: number | null
   nodeName: string | null
   status: string | null
   input: string | null
@@ -65,6 +68,7 @@ export type GraphRunNodeMaxAggregateOutputType = {
   id: number | null
   runId: number | null
   nodeId: string | null
+  round: number | null
   nodeName: string | null
   status: string | null
   input: string | null
@@ -84,6 +88,7 @@ export type GraphRunNodeCountAggregateOutputType = {
   id: number
   runId: number
   nodeId: number
+  round: number
   nodeName: number
   status: number
   input: number
@@ -104,6 +109,7 @@ export type GraphRunNodeCountAggregateOutputType = {
 export type GraphRunNodeAvgAggregateInputType = {
   id?: true
   runId?: true
+  round?: true
   promptTokens?: true
   completionTokens?: true
   durationMs?: true
@@ -112,6 +118,7 @@ export type GraphRunNodeAvgAggregateInputType = {
 export type GraphRunNodeSumAggregateInputType = {
   id?: true
   runId?: true
+  round?: true
   promptTokens?: true
   completionTokens?: true
   durationMs?: true
@@ -121,6 +128,7 @@ export type GraphRunNodeMinAggregateInputType = {
   id?: true
   runId?: true
   nodeId?: true
+  round?: true
   nodeName?: true
   status?: true
   input?: true
@@ -140,6 +148,7 @@ export type GraphRunNodeMaxAggregateInputType = {
   id?: true
   runId?: true
   nodeId?: true
+  round?: true
   nodeName?: true
   status?: true
   input?: true
@@ -159,6 +168,7 @@ export type GraphRunNodeCountAggregateInputType = {
   id?: true
   runId?: true
   nodeId?: true
+  round?: true
   nodeName?: true
   status?: true
   input?: true
@@ -265,6 +275,7 @@ export type GraphRunNodeGroupByOutputType = {
   id: number
   runId: number
   nodeId: string
+  round: number
   nodeName: string | null
   status: string
   input: string | null
@@ -307,6 +318,7 @@ export type graphRunNodeWhereInput = {
   id?: Prisma.IntFilter<"graphRunNode"> | number
   runId?: Prisma.IntFilter<"graphRunNode"> | number
   nodeId?: Prisma.StringFilter<"graphRunNode"> | string
+  round?: Prisma.IntFilter<"graphRunNode"> | number
   nodeName?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
   status?: Prisma.StringFilter<"graphRunNode"> | string
   input?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
@@ -326,6 +338,7 @@ export type graphRunNodeOrderByWithRelationInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
   nodeId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   nodeName?: Prisma.SortOrderInput | Prisma.SortOrder
   status?: Prisma.SortOrder
   input?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -343,12 +356,13 @@ export type graphRunNodeOrderByWithRelationInput = {
 
 export type graphRunNodeWhereUniqueInput = Prisma.AtLeast<{
   id?: number
-  runId_nodeId?: Prisma.graphRunNodeRunIdNodeIdCompoundUniqueInput
+  runId_nodeId_round?: Prisma.graphRunNodeRunIdNodeIdRoundCompoundUniqueInput
   AND?: Prisma.graphRunNodeWhereInput | Prisma.graphRunNodeWhereInput[]
   OR?: Prisma.graphRunNodeWhereInput[]
   NOT?: Prisma.graphRunNodeWhereInput | Prisma.graphRunNodeWhereInput[]
   runId?: Prisma.IntFilter<"graphRunNode"> | number
   nodeId?: Prisma.StringFilter<"graphRunNode"> | string
+  round?: Prisma.IntFilter<"graphRunNode"> | number
   nodeName?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
   status?: Prisma.StringFilter<"graphRunNode"> | string
   input?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
@@ -362,12 +376,13 @@ export type graphRunNodeWhereUniqueInput = Prisma.AtLeast<{
   outputImage?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
   errorOutput?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
   fallbackJson?: Prisma.StringNullableFilter<"graphRunNode"> | string | null
-}, "id" | "runId_nodeId">
+}, "id" | "runId_nodeId_round">
 
 export type graphRunNodeOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
   nodeId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   nodeName?: Prisma.SortOrderInput | Prisma.SortOrder
   status?: Prisma.SortOrder
   input?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -395,6 +410,7 @@ export type graphRunNodeScalarWhereWithAggregatesInput = {
   id?: Prisma.IntWithAggregatesFilter<"graphRunNode"> | number
   runId?: Prisma.IntWithAggregatesFilter<"graphRunNode"> | number
   nodeId?: Prisma.StringWithAggregatesFilter<"graphRunNode"> | string
+  round?: Prisma.IntWithAggregatesFilter<"graphRunNode"> | number
   nodeName?: Prisma.StringNullableWithAggregatesFilter<"graphRunNode"> | string | null
   status?: Prisma.StringWithAggregatesFilter<"graphRunNode"> | string
   input?: Prisma.StringNullableWithAggregatesFilter<"graphRunNode"> | string | null
@@ -413,6 +429,7 @@ export type graphRunNodeScalarWhereWithAggregatesInput = {
 export type graphRunNodeCreateInput = {
   runId: number
   nodeId: string
+  round?: number
   nodeName?: string | null
   status: string
   input?: string | null
@@ -432,6 +449,7 @@ export type graphRunNodeUncheckedCreateInput = {
   id?: number
   runId: number
   nodeId: string
+  round?: number
   nodeName?: string | null
   status: string
   input?: string | null
@@ -450,6 +468,7 @@ export type graphRunNodeUncheckedCreateInput = {
 export type graphRunNodeUpdateInput = {
   runId?: Prisma.IntFieldUpdateOperationsInput | number
   nodeId?: Prisma.StringFieldUpdateOperationsInput | string
+  round?: Prisma.IntFieldUpdateOperationsInput | number
   nodeName?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   status?: Prisma.StringFieldUpdateOperationsInput | string
   input?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -469,6 +488,7 @@ export type graphRunNodeUncheckedUpdateInput = {
   id?: Prisma.IntFieldUpdateOperationsInput | number
   runId?: Prisma.IntFieldUpdateOperationsInput | number
   nodeId?: Prisma.StringFieldUpdateOperationsInput | string
+  round?: Prisma.IntFieldUpdateOperationsInput | number
   nodeName?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   status?: Prisma.StringFieldUpdateOperationsInput | string
   input?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -488,6 +508,7 @@ export type graphRunNodeCreateManyInput = {
   id?: number
   runId: number
   nodeId: string
+  round?: number
   nodeName?: string | null
   status: string
   input?: string | null
@@ -506,6 +527,7 @@ export type graphRunNodeCreateManyInput = {
 export type graphRunNodeUpdateManyMutationInput = {
   runId?: Prisma.IntFieldUpdateOperationsInput | number
   nodeId?: Prisma.StringFieldUpdateOperationsInput | string
+  round?: Prisma.IntFieldUpdateOperationsInput | number
   nodeName?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   status?: Prisma.StringFieldUpdateOperationsInput | string
   input?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -525,6 +547,7 @@ export type graphRunNodeUncheckedUpdateManyInput = {
   id?: Prisma.IntFieldUpdateOperationsInput | number
   runId?: Prisma.IntFieldUpdateOperationsInput | number
   nodeId?: Prisma.StringFieldUpdateOperationsInput | string
+  round?: Prisma.IntFieldUpdateOperationsInput | number
   nodeName?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   status?: Prisma.StringFieldUpdateOperationsInput | string
   input?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -540,15 +563,17 @@ export type graphRunNodeUncheckedUpdateManyInput = {
   fallbackJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
-export type graphRunNodeRunIdNodeIdCompoundUniqueInput = {
+export type graphRunNodeRunIdNodeIdRoundCompoundUniqueInput = {
   runId: number
   nodeId: string
+  round: number
 }
 
 export type graphRunNodeCountOrderByAggregateInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
   nodeId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   nodeName?: Prisma.SortOrder
   status?: Prisma.SortOrder
   input?: Prisma.SortOrder
@@ -567,6 +592,7 @@ export type graphRunNodeCountOrderByAggregateInput = {
 export type graphRunNodeAvgOrderByAggregateInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   promptTokens?: Prisma.SortOrder
   completionTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
@@ -576,6 +602,7 @@ export type graphRunNodeMaxOrderByAggregateInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
   nodeId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   nodeName?: Prisma.SortOrder
   status?: Prisma.SortOrder
   input?: Prisma.SortOrder
@@ -595,6 +622,7 @@ export type graphRunNodeMinOrderByAggregateInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
   nodeId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   nodeName?: Prisma.SortOrder
   status?: Prisma.SortOrder
   input?: Prisma.SortOrder
@@ -613,6 +641,7 @@ export type graphRunNodeMinOrderByAggregateInput = {
 export type graphRunNodeSumOrderByAggregateInput = {
   id?: Prisma.SortOrder
   runId?: Prisma.SortOrder
+  round?: Prisma.SortOrder
   promptTokens?: Prisma.SortOrder
   completionTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
@@ -624,6 +653,7 @@ export type graphRunNodeSelect<ExtArgs extends runtime.Types.Extensions.Internal
   id?: boolean
   runId?: boolean
   nodeId?: boolean
+  round?: boolean
   nodeName?: boolean
   status?: boolean
   input?: boolean
@@ -643,6 +673,7 @@ export type graphRunNodeSelectCreateManyAndReturn<ExtArgs extends runtime.Types.
   id?: boolean
   runId?: boolean
   nodeId?: boolean
+  round?: boolean
   nodeName?: boolean
   status?: boolean
   input?: boolean
@@ -662,6 +693,7 @@ export type graphRunNodeSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.
   id?: boolean
   runId?: boolean
   nodeId?: boolean
+  round?: boolean
   nodeName?: boolean
   status?: boolean
   input?: boolean
@@ -681,6 +713,7 @@ export type graphRunNodeSelectScalar = {
   id?: boolean
   runId?: boolean
   nodeId?: boolean
+  round?: boolean
   nodeName?: boolean
   status?: boolean
   input?: boolean
@@ -696,7 +729,7 @@ export type graphRunNodeSelectScalar = {
   fallbackJson?: boolean
 }
 
-export type graphRunNodeOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "runId" | "nodeId" | "nodeName" | "status" | "input" | "output" | "errorJson" | "toolCallsJson" | "promptTokens" | "completionTokens" | "durationMs" | "startedAt" | "outputImage" | "errorOutput" | "fallbackJson", ExtArgs["result"]["graphRunNode"]>
+export type graphRunNodeOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "runId" | "nodeId" | "round" | "nodeName" | "status" | "input" | "output" | "errorJson" | "toolCallsJson" | "promptTokens" | "completionTokens" | "durationMs" | "startedAt" | "outputImage" | "errorOutput" | "fallbackJson", ExtArgs["result"]["graphRunNode"]>
 
 export type $graphRunNodePayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "graphRunNode"
@@ -705,6 +738,7 @@ export type $graphRunNodePayload<ExtArgs extends runtime.Types.Extensions.Intern
     id: number
     runId: number
     nodeId: string
+    round: number
     nodeName: string | null
     status: string
     input: string | null
@@ -1144,6 +1178,7 @@ export interface graphRunNodeFieldRefs {
   readonly id: Prisma.FieldRef<"graphRunNode", 'Int'>
   readonly runId: Prisma.FieldRef<"graphRunNode", 'Int'>
   readonly nodeId: Prisma.FieldRef<"graphRunNode", 'String'>
+  readonly round: Prisma.FieldRef<"graphRunNode", 'Int'>
   readonly nodeName: Prisma.FieldRef<"graphRunNode", 'String'>
   readonly status: Prisma.FieldRef<"graphRunNode", 'String'>
   readonly input: Prisma.FieldRef<"graphRunNode", 'String'>

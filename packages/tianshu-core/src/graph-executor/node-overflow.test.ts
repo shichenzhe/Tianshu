@@ -3,8 +3,15 @@
 // fs）。四主径：≤64KB 透传 / 超限外置（行内前缀 + 外置标注）/ port 返回
 // null 降级裸截断 / port 缺席降级裸截断；边界恰 64KB 与 64KB+1，另覆盖
 // port 抛错与 runId=null（即席试跑无外置归属）两降级面。
+// A3 批 Task 5 / C3-b：外置文件名加轮次段 r{round}——首轮 r1、重入逐轮
+// 递增，同节点多轮外置文件不互覆。
 import { describe, expect, it, vi } from "vitest";
-import { clipNodeIo, clipWithOverflow, NODE_IO_LIMIT } from "./node-overflow";
+import {
+  clipNodeIo,
+  clipWithOverflow,
+  NODE_IO_LIMIT,
+  overflowRelPath,
+} from "./node-overflow";
 
 const ctx = (
   overrides: Partial<Parameters<typeof clipWithOverflow>[1]> = {},
@@ -12,6 +19,7 @@ const ctx = (
   runId: 42,
   nodeId: "llm",
   field: "output",
+  round: 1,
   ...overrides,
 });
 
@@ -34,17 +42,17 @@ describe("clipWithOverflow 超限外置", () => {
   it("上限+1 触发外置：行内保留 inlinePrefix 前缀 + 外置标注（含返回路径），落盘收全量", async () => {
     const writeRunAsset = vi.fn(
       async () =>
-        "/data/root/workflow-assets/run-assets/42/node-llm-output.txt",
+        "/data/root/workflow-assets/run-assets/42/node-llm-output-r1.txt",
     );
     const value = "abcdefghi"; // limit 8 → 9 字符恰越界 1
     const out = await clipWithOverflow(value, ctx({ limit: 8, writeRunAsset }));
     expect(out.text).toBe(
-      "abcdefghi\n…[已外置 9 字符，完整内容: /data/root/workflow-assets/run-assets/42/node-llm-output.txt]",
+      "abcdefghi\n…[已外置 9 字符，完整内容: /data/root/workflow-assets/run-assets/42/node-llm-output-r1.txt]",
     );
-    // 落盘载荷：run-assets/{runId}/node-{nodeId}-{field}.txt + 全量内容
+    // 落盘载荷：run-assets/{runId}/node-{nodeId}-{field}-r{round}.txt + 全量内容
     expect(writeRunAsset).toHaveBeenCalledTimes(1);
     expect(writeRunAsset).toHaveBeenCalledWith(
-      "run-assets/42/node-llm-output.txt",
+      "run-assets/42/node-llm-output-r1.txt",
       value,
     );
   });
@@ -57,8 +65,29 @@ describe("clipWithOverflow 超限外置", () => {
       `${value.slice(0, 2048)}\n…[已外置 ${70 * 1024} 字符，完整内容: /abs/path.txt]`,
     );
     expect(writeRunAsset).toHaveBeenCalledWith(
-      "run-assets/42/node-llm-output.txt",
+      "run-assets/42/node-llm-output-r1.txt",
       value,
+    );
+  });
+
+  it("环图重入轮次（C3-b）：文件名带轮次段 r{round}，同节点多轮外置不互覆", async () => {
+    const writeRunAsset = vi.fn(async () => "/abs/r2.txt");
+    const value = "z".repeat(9);
+    // round=2（第二轮重入）：文件名 r2——首轮 r1 文件不受覆写
+    await clipWithOverflow(value, ctx({ round: 2, limit: 8, writeRunAsset }));
+    expect(writeRunAsset).toHaveBeenCalledWith(
+      "run-assets/42/node-llm-output-r2.txt",
+      value,
+    );
+  });
+
+  it("overflowRelPath 轮次段：r1/r2 逐轮成文件名（首轮亦带 r1——命名统一）", () => {
+    const base = { runId: 42, nodeId: "loop", field: "output" } as const;
+    expect(overflowRelPath({ ...base, round: 1 })).toBe(
+      "run-assets/42/node-loop-output-r1.txt",
+    );
+    expect(overflowRelPath({ ...base, round: 12 })).toBe(
+      "run-assets/42/node-loop-output-r12.txt",
     );
   });
 

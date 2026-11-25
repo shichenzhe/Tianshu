@@ -33,8 +33,12 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       })),
     },
     // 节点详情行（去会话化：writeNodeRecord/writeNodeFailureRecord 落此；
-    // 环图重入 upsert 聚合一行，mock 只需 upsert 键）
-    graphRunNode: { upsert: vi.fn(async () => ({ id: 1 })) },
+    // C3-b 环图重入逐轮落新行——upsert 键含 round，count 供轮次推算）
+    graphRunNode: {
+      // C3-b 环图轮次：findNodeRounds port 读现存行数（单轮用例恒 0）
+      upsert: vi.fn(async () => ({ id: 1 })),
+      count: vi.fn(async () => 0),
+    },
   },
 }));
 vi.mock("../../electron/commons/Log", () => ({
@@ -134,8 +138,8 @@ const runParams = (inputs: Record<string, string>) => ({
 });
 
 /** graphRunNode.upsert 调用参数视图（去会话化后的节点详情行——create
- * 载荷即行数据；环图重入聚合一行）；from 截取本用例新增段（mock.calls
- * 跨用例累积） */
+ * 载荷即行数据；C3-b 环图重入逐轮新行——按 nodeId 过滤可得多行）；
+ * from 截取本用例新增段（mock.calls 跨用例累积） */
 const nodeRows = (from = 0) =>
   vi
     .mocked(prisma.graphRunNode.upsert)
@@ -219,7 +223,7 @@ const startGraph = {
 
 /** 环图（回边设计内形态：validateGraph 不查回边，recursionLimit 兜底）：
  * intro 入口 → loop（branch：go 走回边、stop 收口）→ back 条件回边回
- * loop——loop 两轮执行，同 (runId, nodeId) 节点详情行聚合 */
+ * loop——loop 两轮执行，同 (runId, nodeId) 逐轮落新行（C3-b round 递增） */
 const cyclicGraph = {
   ...graph,
   graphJson: JSON.stringify({
@@ -618,7 +622,7 @@ describe("图执行留痕去会话化", () => {
     );
   });
 
-  it("环图重入：同 nodeId 两轮执行 upsert 聚合一行（最后一轮为准），run 不因唯一约束失败", async () => {
+  it("环图重入：同 nodeId 两轮执行逐轮落新行（round 1/2 各存各的 output），唯一键含 round", async () => {
     modelMock.invoke.mockReset();
     modelMock.invoke
       .mockResolvedValueOnce({ content: "开场白" }) // intro 入口
@@ -627,26 +631,44 @@ describe("图执行留痕去会话化", () => {
       .mockResolvedValueOnce({ branch: "stop" }); // loop 第二轮 → END
     const writesBefore = vi.mocked(prisma.graphRunNode.upsert).mock.calls
       .length;
+    // count 模拟真实库：按 (runId, nodeId) 数已落行——第二轮 loop 查到
+    // 1 行 → round 2（C3-b 轮次推算数据面）
+    vi.mocked(prisma.graphRunNode.count).mockImplementation(
+      async (args?: { where?: { runId?: number; nodeId?: string } }) =>
+        vi
+          .mocked(prisma.graphRunNode.upsert)
+          .mock.calls.filter(
+            (c) =>
+              c[0].create.runId === args?.where?.runId &&
+              c[0].create.nodeId === args?.where?.nodeId,
+          ).length,
+    );
     const out = await executeGraphRun({
       ...runParams({ topic: "AI" }),
       graph: cyclicGraph,
     });
     // 旧 create 实现第二轮 loop 落库撞 (runId, nodeId) UNIQUE 约束 →
-    // 节点 handler catch 后失败行再撞，业务结果被吞以晦涩 sqlite 错误收场
+    // 节点 handler catch 后失败行再撞，业务结果被吞以晦涩 sqlite 错误收场；
+    // C3-b 起唯一键含 round，逐轮新行不再覆盖
     expect(out).toBe("success");
     const loopCalls = vi
       .mocked(prisma.graphRunNode.upsert)
       .mock.calls.slice(writesBefore)
       .filter((c) => c[0].create.nodeId === "loop");
     expect(loopCalls).toHaveLength(2);
+    expect(loopCalls.map((c) => c[0].create.round)).toEqual([1, 2]);
     for (const c of loopCalls) {
       expect(c[0].where).toEqual({
-        runId_nodeId: { runId: 9, nodeId: "loop" },
+        runId_nodeId_round: {
+          runId: 9,
+          nodeId: "loop",
+          round: c[0].create.round,
+        },
       });
-      expect(c[0].update).toEqual(c[0].create); // 全量覆盖
+      expect(c[0].update).toEqual(c[0].create); // 同轮重写仍全量覆盖（幂等）
     }
     expect(loopCalls[0][0].create.output).toBe("go");
-    expect(loopCalls[1][0].create.output).toBe("stop"); // 最后一轮为准
+    expect(loopCalls[1][0].create.output).toBe("stop"); // 各轮各存各的
   });
 });
 

@@ -68,11 +68,13 @@ import { ipcMain } from "electron";
 import GraphRepository from "../../electron/domains/ai/orchestration/graph.repo";
 import prisma from "../../electron/commons/prisma-client";
 
-/** 节点详情行样例（Task 1 表结构全字段，startedAt 为 ISO 字符串原样） */
+/** 节点详情行样例（Task 1 表结构全字段，startedAt 为 ISO 字符串原样；
+ * round 为 C3-b 环图轮次——单轮行缺省 1） */
 const NODE_ROW = {
   id: 21,
   runId: 9,
   nodeId: "research",
+  round: 1,
   nodeName: "调研",
   status: "success",
   input: "调研 x",
@@ -139,6 +141,38 @@ describe("orchestration:runNodes", () => {
     expect(prisma.graphRunNode.findMany).toHaveBeenCalledWith({
       where: { runId: 9 },
       orderBy: { id: "asc" },
+    });
+  });
+
+  it("环图多轮行（C3-b）：同 nodeId 收敛为最大 round 行（位置保持首次出现序），round 随行透出", async () => {
+    vi.mocked(prisma.automationRun.findFirst).mockResolvedValue({
+      graphId: 5,
+    } as never);
+    vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
+      userId: 7,
+    } as never);
+    // id 升序行集（库内真实形态）：loop 两轮各一行，round 2 末位
+    vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
+      { ...NODE_ROW, id: 31, nodeId: "intro", output: "开场白" },
+      { ...NODE_ROW, id: 32, nodeId: "loop", output: "go" },
+      { ...NODE_ROW, id: 33, nodeId: "back", output: "补充材料" },
+      { ...NODE_ROW, id: 34, nodeId: "loop", round: 2, output: "stop" },
+    ] as never);
+
+    const rows = (await (
+      await runNodesHandler()
+    )(null, 7, 9)) as Array<{
+      id: number;
+      nodeId: string;
+      round?: number;
+      output: string;
+    }>;
+    // 同 nodeId 取末行（= 最大 round）：loop 只回 round 2 行，位置仍在
+    // 首次出现处；单轮节点原样透传（旧 wire 形态不变）
+    expect(rows.map((r) => r.nodeId)).toEqual(["intro", "loop", "back"]);
+    expect(rows.find((r) => r.nodeId === "loop")).toMatchObject({
+      round: 2,
+      output: "stop",
     });
   });
 

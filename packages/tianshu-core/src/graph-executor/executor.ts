@@ -1680,7 +1680,8 @@ function previewOf(raw: unknown): string {
  * 完整输入/输出落 graphRunNode（单节点测试 runId=null 不落，对齐 Coze
  * 即席试跑）；input/output/errorOutput 超 64KB 外置资产文件（C3-a，
  * clipWithOverflow——行内存 2048 前缀 + 外置路径标注，port 缺席/失败
- * 降级现状截断），常量与降级截断单份在 ./node-overflow */
+ * 降级现状截断），常量与降级截断单份在 ./node-overflow；环图重入
+ * 逐轮落新行（C3-b——round 递增，外置文件名同带轮次段） */
 
 interface NodeRecordExtra {
   usage?: { promptTokens: number; completionTokens: number };
@@ -1688,6 +1689,13 @@ interface NodeRecordExtra {
   outputImage?: string;
   fallback?: { code: string; message: string };
   errorOutput?: string;
+}
+
+/** 环图重入下一轮轮次（C3-b）：现存行数 + 1（首轮无行 → 1；轮次连续
+ * 无缺口不变式，行数即最大轮次）——经 port 查宿主行库，不依赖进程内
+ * 状态（重启/多装配面下与库内真值一致） */
+async function nextNodeRound(runId: number, nodeId: string): Promise<number> {
+  return (await graphExecutor().findNodeRounds(runId, nodeId)) + 1;
 }
 
 async function nodeRecordData(
@@ -1698,15 +1706,18 @@ async function nodeRecordData(
   output: string,
   startedAt: number,
   extra: NodeRecordExtra,
+  round: number,
 ): Promise<GraphRunNodeRecordData> {
   const ports = graphExecutor();
-  // 三字段同口径外置（C3-a）：field 名入外置文件名尾段；≤64KB 快路径
-  // 与旧 clipNodeIo 逐字节一致
+  // 三字段同口径外置（C3-a）：field 名入外置文件名尾段，round 入轮次段
+  // （C3-b——同节点逐轮各外置一份）；≤64KB 快路径与旧 clipNodeIo
+  // 逐字节一致
   const clip = (field: string, value: string) =>
     clipWithOverflow(value, {
       runId: ctx.runId,
       nodeId: node.id,
       field,
+      round,
       writeRunAsset: ports.writeRunAsset,
     });
   const inputText = (await clip("input", input)).text;
@@ -1717,6 +1728,7 @@ async function nodeRecordData(
   return {
     runId: ctx.runId as number,
     nodeId: node.id,
+    round,
     nodeName: node.name,
     status,
     input: inputText,
@@ -1732,15 +1744,16 @@ async function nodeRecordData(
   };
 }
 
-/** (runId, nodeId) 复合唯一键 upsert 载体：create/update 同 data 全量覆盖
- * （失败行附加 errorJson）——A3 起经 ports.upsertNodeRecord 注入落库 */
+/** (runId, nodeId, round) 三列复合唯一键 upsert 载体（C3-b 环图重入
+ * 逐轮落新行）：create/update 同 data 全量覆盖（失败行附加 errorJson）
+ * ——A3 起经 ports.upsertNodeRecord 注入落库 */
 function upsertNodeRecord(data: GraphRunNodeRecordData): Promise<unknown> {
   return graphExecutor().upsertNodeRecord(data);
 }
 
-/** 节点成功详情落 graphRunNode；环图重入 upsert 覆盖（最后一轮为准）：
- * validateGraph 不查回边，条件回边下同节点多轮执行 create 撞
- * (runId, nodeId) 唯一约束——聚合一行，每轮全量覆盖 */
+/** 节点成功详情落 graphRunNode；环图重入逐轮落新行（C3-b——每轮
+ * round=现存量+1，首轮 1；validateGraph 不查回边，条件回边下同节点
+ * 多轮执行各留一行不再覆盖），upsert 幂等仅在同轮重写时收敛 */
 async function writeNodeRecord(
   ctx: NodeContext,
   node: GraphNode,
@@ -1750,15 +1763,25 @@ async function writeNodeRecord(
   extra: NodeRecordExtra = {},
 ): Promise<void> {
   if (ctx.runId === null) return; // 单节点测试即席，不留痕
+  const round = await nextNodeRound(ctx.runId, node.id);
   await upsertNodeRecord(
-    await nodeRecordData(ctx, node, "success", input, output, startedAt, extra),
+    await nodeRecordData(
+      ctx,
+      node,
+      "success",
+      input,
+      output,
+      startedAt,
+      extra,
+      round,
+    ),
   );
 }
 
 /** 节点失败落 graphRunNode：output=失败全貌（code: message + detail），
  * errorJson 同 trace error 形状（GraphNodeFailure 无 toolName 归属，
- * 该键缺省——trace error 同款可选字段）；环图重入 upsert 覆盖（最后一轮
- * 为准），同 writeNodeRecord */
+ * 该键缺省——trace error 同款可选字段）；环图重入逐轮落新行（C3-b），
+ * 同 writeNodeRecord */
 async function writeNodeFailureRecord(
   ctx: NodeContext,
   node: GraphNode,
@@ -1771,6 +1794,7 @@ async function writeNodeFailureRecord(
   const output = failure.detail
     ? `${summary}\n【详情】\n${failure.detail}`
     : summary;
+  const round = await nextNodeRound(ctx.runId, node.id);
   await upsertNodeRecord({
     ...(await nodeRecordData(
       ctx,
@@ -1780,6 +1804,7 @@ async function writeNodeFailureRecord(
       output,
       startedAt,
       {},
+      round,
     )),
     errorJson: JSON.stringify({
       code: failure.code,

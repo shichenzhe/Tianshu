@@ -15,6 +15,7 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
   let db: TestDb;
   let service: AutomationService;
   let graphRunId: number;
+  let cyclicRunId: number;
   let otherGraphRunId: number;
   let nullUserGraphRunId: number;
   let promptRunId: number;
@@ -95,6 +96,32 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
       durationMs: 3400,
     });
     await mkNode('tool-2', { nodeName: '工具', output: 'ok 输出' });
+    // 环图多轮 run（C3-b 读侧收敛直证）：loop 两轮 + back 单轮——读通道
+    // 须收敛为 loop 最大 round 行并透出 round
+    cyclicRunId = await mkRun({
+      taskId: null,
+      graphId: graph.id,
+      status: 'success',
+    });
+    const mkRoundNode = (
+      nodeId: string,
+      round: number,
+      output: string,
+    ) =>
+      db.prisma.graphRunNode.create({
+        data: {
+          runId: cyclicRunId,
+          nodeId,
+          round,
+          status: 'success',
+          durationMs: 10,
+          startedAt: '2026-11-25T08:00:00.000Z',
+          output,
+        },
+      });
+    await mkRoundNode('loop', 1, 'go');
+    await mkRoundNode('back', 1, '补充材料');
+    await mkRoundNode('loop', 2, 'stop');
     // 他人图 run：归属不符应空集
     otherGraphRunId = await mkRun({
       taskId: null,
@@ -150,6 +177,15 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
     expect(first?.durationMs).toBe(3400);
     expect(first?.startedAt).toBe('2026-10-29T08:00:00.000Z');
     expect(first?.runId).toBe(graphRunId);
+  });
+
+  it('环图多轮（C3-b）：同 nodeId 收敛为最大 round 行（位置保持首次出现序），round 随行透出', async () => {
+    const nodes = await service.runNodes(cyclicRunId);
+    // loop 两轮收敛为一行（round 2 即末轮），位置仍在首次出现处；
+    // back 单轮原样（旧 wire 形态不变）
+    expect(nodes.map((n) => n.nodeId)).toEqual(['loop', 'back']);
+    expect(nodes[0]).toMatchObject({ nodeId: 'loop', round: 2, output: 'stop' });
+    expect(nodes[1]).toMatchObject({ nodeId: 'back', round: 1, output: '补充材料' });
   });
 
   it('prompt run（graphId null）：空集', async () => {

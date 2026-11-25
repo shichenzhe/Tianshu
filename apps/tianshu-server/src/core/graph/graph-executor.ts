@@ -141,10 +141,19 @@ const ports: GraphExecutorPorts = {
     }),
   upsertNodeRecord: (data) =>
     rt().db.graphRunNode.upsert({
-      where: { runId_nodeId: { runId: data.runId, nodeId: data.nodeId } },
+      where: {
+        runId_nodeId_round: {
+          runId: data.runId,
+          nodeId: data.nodeId,
+          round: data.round,
+        },
+      },
       create: data,
       update: data,
     }),
+  // C3-b 环图轮次：现存行数即最大轮次（轮次连续无缺口），core 据此 +1
+  findNodeRounds: (runId, nodeId) =>
+    rt().db.graphRunNode.count({ where: { runId, nodeId } }),
   findGraphRow: (graphId, userId) =>
     rt().db.graphDefinition.findFirst({ where: { id: graphId, userId } }),
   loadModelRow: (modelId) =>

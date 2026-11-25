@@ -12,7 +12,8 @@
  * 经 orchestration:runNodes 拉该 run 的 graphRunNode 节点详情行,命中同
  * nodeId 行则输入/输出区展示完整文本(输入块置于输出区上方);老 run 无
  * 节点行回落 outputPreview 预览。runId 不传(单节点测试等即席场景)维持
- * 纯预览渲染,不发起查询。
+ * 纯预览渲染,不发起查询。环图轮次(C3-b,A3 批 Task 5):后端同 nodeId
+ * 多轮行收敛为最大 round 行,round>1 行头显 ×N 徽标(纯符号无文案)。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -123,16 +124,20 @@ function TraceRow({
   onToggle: () => void;
 }) {
   const { t } = useTranslation(["chat"]);
-  // 行展开详情全文（去会话化 2026-10-28）：runId 在场（运行历史/弹窗）
-  // 且行展开时按需拉节点行（enabled 守卫——不展开不拉）；老 run 无节点行
-  // 回落 outputPreview。同 run 各行共用查询缓存（queryKey 按 runId）
+  // 节点行查询（去会话化 2026-10-28）：runId 在场（运行历史/弹窗）即拉
+  // （非仅展开时——×N 轮次徽标折叠态也要显）；同 run 各行共用查询缓存
+  // （queryKey 按 runId，staleTime Infinity 全程一次）；老 run 无节点行
+  // 回落 outputPreview
   const { data: nodeRows } = useQuery({
     queryKey: ["orchestration", "runNodes", runId],
     queryFn: () => GraphApi.runNodes(runId!),
-    enabled: expanded && runId !== undefined,
+    enabled: runId !== undefined,
     staleTime: Infinity,
   });
+  // C3-b 环图轮次：后端已收敛为同 nodeId 最大 round 行——find 唯一命中；
+  // round>1 显 ×N 徽标（纯符号无文案，不走 i18n）
   const full = nodeRows?.find((row) => row.nodeId === entry.id);
+  const rounds = full?.round ?? 1;
   const failed = entry.status === "failed";
   // success 有输出预览、failed 有错误详情，都可下钻；skipped 无内容
   const expandable = entry.status !== "skipped";
@@ -146,6 +151,9 @@ function TraceRow({
           className={`h-2 w-2 shrink-0 rounded-full ${DOT_CLASSES[entry.status]}`}
         />
         <span className={TEXT_CLASSES[entry.status]}>{entry.name}</span>
+        {rounds > 1 && (
+          <span className="text-xs text-muted-foreground">{`×${rounds}`}</span>
+        )}
         <span className="text-xs text-muted-foreground">
           {formatDuration(entry.durationMs)}
         </span>

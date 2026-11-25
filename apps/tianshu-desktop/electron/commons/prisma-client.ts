@@ -151,6 +151,10 @@ export async function ensureMonitorTables(): Promise<void> {
 /**
  * 图运行节点详情表建表（图执行留痕去会话化 2026-10-28）：启动幂等补建，
  * 不走 v1 快照（指纹变化会触发旧库 drop 重建）。须在 initDatabase 之后调用。
+ * C3-b（A3 批 Task 5，2026-11-25）：加 round 列 + 唯一键三列化
+ * (runId, nodeId, round)——环图重入逐轮落新行；存量库补列走 ensureColumn
+ * 惯例（pragma 判缺 → ALTER ADD，默认 1 回填旧行即首轮），旧二列唯一
+ * 索引拆除重建为三列（SQLite 具名约束即同名索引，DROP INDEX 可拆）。
  */
 export async function ensureGraphRunNodeTable(): Promise<void> {
   await prisma.$executeRawUnsafe(`
@@ -158,6 +162,7 @@ export async function ensureGraphRunNodeTable(): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
       runId INTEGER NOT NULL,
       nodeId TEXT NOT NULL,
+      round INTEGER NOT NULL DEFAULT 1,
       nodeName TEXT,
       status TEXT NOT NULL,
       input TEXT,
@@ -171,9 +176,27 @@ export async function ensureGraphRunNodeTable(): Promise<void> {
       outputImage TEXT,
       errorOutput TEXT,
       fallbackJson TEXT,
-      CONSTRAINT graphRunNode_runId_nodeId_key UNIQUE (runId, nodeId)
+      CONSTRAINT graphRunNode_runId_nodeId_round_key UNIQUE (runId, nodeId, round)
     )
   `);
+  // 存量库补列（b32a8a26 ensureColumn 惯例）：旧表无 round，ALTER 补齐
+  // （DEFAULT 1 回填——旧行即首轮）
+  const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_table_info('graphRunNode')",
+  );
+  if (!columns.some((col) => col.name === "round")) {
+    await prisma.$executeRawUnsafe(
+      "ALTER TABLE graphRunNode ADD COLUMN round INTEGER NOT NULL DEFAULT 1",
+    );
+  }
+  // 唯一键三列化：拆旧二列索引（IF EXISTS 容新建库/已迁移库）+ 幂等建
+  // 三列索引（新建表 DDL 内联约束即同名索引，此处 IF NOT EXISTS 短路）
+  await prisma.$executeRawUnsafe(
+    "DROP INDEX IF EXISTS graphRunNode_runId_nodeId_key",
+  );
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS graphRunNode_runId_nodeId_round_key ON graphRunNode (runId, nodeId, round)",
+  );
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS graphRunNode_runId_idx ON graphRunNode (runId)",
   );

@@ -369,6 +369,7 @@ export const GraphRunNodeScalarFieldEnum = {
   id: 'id',
   runId: 'runId',
   nodeId: 'nodeId',
+  round: 'round',
   nodeName: 'nodeName',
   status: 'status',
   input: 'input',

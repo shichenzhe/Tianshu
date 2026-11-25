@@ -25,6 +25,7 @@ import { AutomationRun, AutomationTask, Prisma } from '@prisma/client';
 import {
   computeNextRun,
   eventJsonSchema,
+  latestRoundRows,
   runOwnerOf,
   scheduleSchema,
   type EventTriggerConfig,
@@ -897,7 +898,10 @@ export class AutomationRepository {
    *  过滤，null-userId 图实体不可见则节点详情不得倒置可读；原「null
    *  视为可查」系桌面历史行宽容的误移植，executor subflow 亦为精确
    *  匹配）；不符/不存在/老 run 无节点行一律空集（列表语义不暴露存在
-   *  性）；行原样透传（input/output 全文库内已截 64KB） */
+   *  性）；行原样透传（input/output 全文库内已截 64KB）。C3-b（A3 批
+   *  Task 5）环图轮次保真：同 nodeId 多轮行收敛为最大 round 行（单轮
+   *  run 旧 wire 形态不变），round 随行透出（mirror listRunNodes 同源，
+   *  latestRoundRows 单份在 @tianshu/core） */
   async listRunNodes(
     runId: number,
     userId: number,
@@ -916,10 +920,13 @@ export class AutomationRepository {
     if (!graph || graph.userId !== userId) {
       return [];
     }
-    return this.prisma.graphRunNode.findMany({
+    // id 升序 = 执行序：latestRoundRows 同 nodeId 取末行（最大 round），
+    // 位置保持首次出现序（core 单份，mirror graph.repo 同源）
+    const rows = await this.prisma.graphRunNode.findMany({
       where: { runId },
       orderBy: { id: 'asc' },
     });
+    return latestRoundRows(rows);
   }
 
   /** 健康度总览原始行集（automation/library 路由化批 2026-11-10）：

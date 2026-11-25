@@ -2671,8 +2671,10 @@ export interface components {
             id: number;
             /** @description 所属运行标识 */
             runId: number;
-            /** @description 节点 id（环图重入末轮为准） */
+            /** @description 节点 id（C3-b 环图重入逐轮落新行——读通道透出最大 round 行） */
             nodeId: string;
+            /** @description 环图重入轮次（C3-b）：即该节点执行轮数（旧远端/单轮缺省 1） */
+            round?: number;
             /** @description 节点名 */
             nodeName: string | null;
             /**

@@ -7637,7 +7637,11 @@
           },
           "nodeId": {
             "type": "string",
-            "description": "节点 id（环图重入末轮为准）"
+            "description": "节点 id（C3-b 环图重入逐轮落新行——读通道透出最大 round 行）"
+          },
+          "round": {
+            "type": "number",
+            "description": "环图重入轮次（C3-b）：即该节点执行轮数（旧远端/单轮缺省 1）"
           },
           "nodeName": {
             "type": "string",

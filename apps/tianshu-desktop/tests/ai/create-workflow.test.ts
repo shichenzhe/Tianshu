@@ -547,8 +547,12 @@ describe("get_workflow_run 终点完整输出（demo 切片 2026-10-28）", () =
     expect(result).toContain('输出: {"title":"支出明细"');
     // 完整输出段：终点 build 节点的全量 output
     expect(result).toContain('完整输出: {"title":"支出明细"}');
-    // 反查按 runId 查节点行
-    expect(runNodes.findMany).toHaveBeenCalledWith({ where: { runId: 21 } });
+    // 反查按 runId 查节点行（C3-b 环图逐轮新行——id desc 首个命中即
+    // 最大 round 行，与旧「末轮覆盖」语义一致）
+    expect(runNodes.findMany).toHaveBeenCalledWith({
+      where: { runId: 21 },
+      orderBy: { id: "desc" },
+    });
   });
 
   it("runNodes 缺席（旧装配）回退仅预览，不附完整输出段", async () => {

@@ -36,6 +36,9 @@ const makePorts = (model: object = fakeModel) => {
   const createdRuns: Array<Record<string, unknown>> = [];
   const finishedRuns: FinishRecord[] = [];
   const nodeRecords: Array<Record<string, unknown>> = [];
+  /** (runId:nodeId) → 已落最大轮次（模拟真实库行计数：upsert 落行后
+   * findNodeRounds 读数递增——环图重入逐轮 +1 的数据面直证） */
+  const nodeRounds = new Map<string, number>();
   const pushes: Array<{
     runId: number;
     graphId: number;
@@ -63,8 +66,15 @@ const makePorts = (model: object = fakeModel) => {
         error: p.error,
       });
     },
+    findNodeRounds: async (runId, nodeId) =>
+      nodeRounds.get(`${runId}:${nodeId}`) ?? 0,
     upsertNodeRecord: async (data) => {
       nodeRecords.push({ ...data });
+      const key = `${data.runId}:${data.nodeId}`;
+      nodeRounds.set(
+        key,
+        Math.max(nodeRounds.get(key) ?? 0, (data.round as number) ?? 1),
+      );
       return { id: nodeRecords.length };
     },
     findGraphRow: async () => null,
@@ -296,14 +306,15 @@ describe("executeGraphRun 节点超长 IO 外置（C3-a）", () => {
     });
 
     expect(status).toBe("success");
-    // 外置只落 output 一份（prompt 与 errorOutput 均在限内）
+    // 外置只落 output 一份（prompt 与 errorOutput 均在限内）；首轮文件名
+    // 带 r1（C3-b 命名统一，按 run 清理面简单）
     expect(writes.map((w) => w.relPath)).toEqual([
-      "run-assets/9/node-llm-output.txt",
+      "run-assets/9/node-llm-output-r1.txt",
     ]);
     expect(writes[0].content).toBe(longOutput);
     const record = nodeRecords.find((row) => row.nodeId === "llm");
     expect(record?.output).toBe(
-      `${longOutput.slice(0, 2048)}\n…[已外置 ${70 * 1024} 字符，完整内容: /data/workflow-assets/run-assets/9/node-llm-output.txt]`,
+      `${longOutput.slice(0, 2048)}\n…[已外置 ${70 * 1024} 字符，完整内容: /data/workflow-assets/run-assets/9/node-llm-output-r1.txt]`,
     );
     // snapshot 是图定义非产出（Task 4 Step 5 裁定）：恒 64KB 裸截断、无外置标注
     expect(createdRuns[0].graphJsonSnapshot).toBe(
@@ -332,5 +343,108 @@ describe("executeGraphRun 节点超长 IO 外置（C3-a）", () => {
     expect(status).toBe("success");
     const record = nodeRecords.find((row) => row.nodeId === "llm");
     expect(record?.output).toBe(longOutput.slice(0, 64 * 1024));
+  });
+});
+
+describe("executeGraphRun 环图重入轮次保真（C3-b）", () => {
+  /** 环图：intro → loop（branch go 走回边 / stop 收口）→ back 条件回边
+   * 回 loop——loop 两轮执行（desktop/server 环图用例同款拓扑） */
+  const cyclicGraph: GraphRow = {
+    id: 5,
+    userId: 1,
+    graphJson: JSON.stringify({
+      version: 1,
+      inputSchema: { topic: "string" },
+      nodes: [
+        {
+          id: "intro",
+          name: "开场",
+          kind: "llm",
+          modelId: 1,
+          prompt: "开场 {{input.topic}}",
+          tools: false,
+          outputMode: "text",
+        },
+        {
+          id: "loop",
+          name: "循环判定",
+          kind: "llm",
+          modelId: 1,
+          prompt: "判定 {{nodes.intro.output}}",
+          tools: false,
+          outputMode: "branch",
+          branchOptions: ["go", "stop"],
+        },
+        {
+          id: "back",
+          name: "回边",
+          kind: "llm",
+          modelId: 1,
+          prompt: "补充 {{nodes.loop.output}}",
+          tools: false,
+          outputMode: "text",
+        },
+      ],
+      edges: [
+        { from: "intro", to: "loop" },
+        {
+          from: "loop",
+          to: "back",
+          condition: { type: "branch", value: "go" },
+        },
+        {
+          from: "loop",
+          to: "END",
+          condition: { type: "branch", value: "stop" },
+        },
+        { from: "back", to: "loop" },
+      ],
+    }),
+  };
+
+  it("同 nodeId 两轮执行逐轮落新行（round 1/2 各存各的 output），不再覆盖", async () => {
+    const { ports, nodeRecords, finishedRuns } = makePorts({
+      invoke: vi
+        .fn()
+        .mockResolvedValueOnce({ content: "开场白" }) // intro
+        .mockResolvedValueOnce({ branch: "go" }) // loop 第一轮 → 回边
+        .mockResolvedValueOnce({ content: "补充材料" }) // back
+        .mockResolvedValueOnce({ branch: "stop" }), // loop 第二轮 → END
+    });
+    installGraphExecutor(ports);
+
+    const status = await executeGraphRun({
+      graph: cyclicGraph,
+      task: null,
+      inputs: { topic: "AI" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    // loop 两轮各落一行：round 1 持 go、round 2 持 stop（旧行为第二轮
+    // 覆盖第一轮——C3-b 起逐轮保真）；其余节点单轮 round 1
+    const loopRows = nodeRecords.filter((row) => row.nodeId === "loop");
+    expect(loopRows).toHaveLength(2);
+    expect(loopRows.map((row) => row.round)).toEqual([1, 2]);
+    expect(loopRows[0]).toMatchObject({ runId: 9, round: 1, output: "go" });
+    expect(loopRows[1]).toMatchObject({ runId: 9, round: 2, output: "stop" });
+    for (const nodeId of ["intro", "back"]) {
+      const rows = nodeRecords.filter((row) => row.nodeId === nodeId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ round: 1 });
+    }
+    // trace 逐轮追加（4 条，loop 出现两次）——轮次保真不改变 trace 形态
+    const trace = JSON.parse(finishedRuns[0].graphTrace) as Array<{
+      id: string;
+    }>;
+    expect(trace.map((entry) => entry.id)).toEqual([
+      "intro",
+      "loop",
+      "back",
+      "loop",
+    ]);
   });
 });

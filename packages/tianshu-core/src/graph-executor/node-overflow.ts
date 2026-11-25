@@ -2,9 +2,14 @@
  * graphRunNode 超长 IO 外置（C3-a，A3 批 Task 4，2026-11-25）：节点
  * input/output/errorOutput 超 NODE_IO_LIMIT（64KB）时不再裸截断——全量
  * 内容经 writeRunAsset port（宿主装配层实现）落盘 workflow-assets/
- * run-assets/{runId}/node-{nodeId}-{field}.txt，行内存前 inlinePrefix
- * （2048）字符 + 外置标注（N 为全量字符数，路径取 port 返回值）；port
- * 缺席/返回 null/抛错一律降级现状 64KB 裸截断——外置失败绝不炸 run。
+ * run-assets/{runId}/node-{nodeId}-{field}-r{round}.txt，行内存前
+ * inlinePrefix（2048）字符 + 外置标注（N 为全量字符数，路径取 port 返回
+ * 值）；port 缺席/返回 null/抛错一律降级现状 64KB 裸截断——外置失败绝不
+ * 炸 run。
+ *
+ * C3-b（A3 批 Task 5）：文件名加轮次段 r{round}——环图重入同节点逐轮
+ * 落新行，外置文件同样逐轮成一份不再互覆；首轮亦带 r1（命名统一，按
+ * run 清理面简单）。
  *
  * 纯决策模块：落盘动作由 ctx.writeRunAsset 注入，本文件不触碰 fs
  * （core 保持宿主 import 零依赖）。nodeId 经 graph-schema 约束为
@@ -30,6 +35,9 @@ export interface NodeOverflowContext {
   nodeId: string;
   /** 行字段名（input/output/errorOutput——外置文件名尾段） */
   field: string;
+  /** 写入轮次（C3-b 环图重入）：外置文件名轮次段 r{round}——同节点
+   * 逐轮各外置一份不互覆；首轮即 1 */
+  round: number;
   /** 截断上限（缺省 NODE_IO_LIMIT；测试缝） */
   limit?: number;
   /** 外置成功行内保留前缀长度（缺省 2048；测试缝） */
@@ -39,13 +47,14 @@ export interface NodeOverflowContext {
   writeRunAsset?: (relPath: string, content: string) => Promise<string | null>;
 }
 
-/** 外置文件相对路径（run-assets/{runId}/node-{nodeId}-{field}.txt） */
+/** 外置文件相对路径（run-assets/{runId}/node-{nodeId}-{field}-r{round}.txt） */
 export function overflowRelPath(ctx: {
   runId: number;
   nodeId: string;
   field: string;
+  round: number;
 }): string {
-  return `run-assets/${ctx.runId}/node-${ctx.nodeId}-${ctx.field}.txt`;
+  return `run-assets/${ctx.runId}/node-${ctx.nodeId}-${ctx.field}-r${ctx.round}.txt`;
 }
 
 /**
@@ -70,6 +79,7 @@ export async function clipWithOverflow(
         runId: ctx.runId,
         nodeId: ctx.nodeId,
         field: ctx.field,
+        round: ctx.round,
       }),
       value,
     );

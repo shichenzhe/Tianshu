@@ -135,7 +135,7 @@ function hangGraphJson(modelId: number): string {
 
 /** 环图（C1 回归，2026-10-28 终审）：intro 入口 → loop（branch：go 走
  * 回边、stop 收口）→ back 条件回边回 loop——loop 两轮执行，真实库
- * (runId, nodeId) 唯一约束下节点详情行 upsert 聚合（最后一轮为准） */
+ * (runId, nodeId, round) 三列唯一键下节点详情行逐轮保真（C3-b） */
 function cyclicGraphJson(modelId: number): string {
   return JSON.stringify({
     version: 1,
@@ -458,7 +458,7 @@ describe('graph-executor 副本（GA-T4）', () => {
     expect(events[3].output).toBeUndefined();
   }, 20000);
 
-  it('环图重入：同 nodeId 两轮执行真实库唯一约束下聚合一行（最后一轮为准），run success', async () => {
+  it('环图重入：同 nodeId 两轮执行逐轮落新行（round 1/2 各存各的 output，真实库三列唯一键下不再覆盖），run success', async () => {
     events = [];
     const model = new FakeInvokeModel([
       { content: '开场白' }, // intro
@@ -480,7 +480,8 @@ describe('graph-executor 副本（GA-T4）', () => {
       makeDeps(model),
     );
     // 旧 create 实现第二轮 loop 落库撞 UNIQUE (runId, nodeId) → run 以
-    // 晦涩 sqlite 约束错误失败；upsert 聚合后业务结果照常
+    // 晦涩 sqlite 约束错误失败；C3-b 起唯一键含 round，逐轮新行业务结果
+    // 照常
     expect(outcome).toBe('success');
     const runId = events[0].runId;
 
@@ -499,21 +500,30 @@ describe('graph-executor 副本（GA-T4）', () => {
       'loop',
     ]);
 
-    // 节点详情行：intro/back 各一，loop 两轮聚合一行且最后一轮覆盖
+    // 节点详情行：intro/back 各一，loop 两轮各一行（round 1 持 go、
+    // round 2 持 stop——旧行为第二轮覆盖第一轮，C3-b 起逐轮保真）
     const nodeRows = await db.prisma.graphRunNode.findMany({
       where: { runId },
       orderBy: { id: 'asc' },
     });
-    expect(nodeRows.filter((r) => r.nodeId === 'loop')).toHaveLength(1);
-    expect(
-      nodeRows.find((r) => r.nodeId === 'loop'),
-    ).toMatchObject({
+    const loopRows = nodeRows.filter((r) => r.nodeId === 'loop');
+    expect(loopRows).toHaveLength(2);
+    expect(loopRows.map((r) => r.round)).toEqual([1, 2]);
+    expect(loopRows[0]).toMatchObject({
+      round: 1,
+      status: 'success',
+      output: 'go',
+      promptTokens: 2,
+      completionTokens: 3,
+    });
+    expect(loopRows[1]).toMatchObject({
+      round: 2,
       status: 'success',
       output: 'stop',
       promptTokens: 5,
       completionTokens: 7,
     });
-    expect(nodeRows).toHaveLength(3); // intro + loop(聚合) + back
+    expect(nodeRows).toHaveLength(4); // intro + loop×2 + back
   }, 20000);
 
   it('code 节点 python 解释器：缺省门禁收 python，pythonCommand=python3 收 python3', async () => {

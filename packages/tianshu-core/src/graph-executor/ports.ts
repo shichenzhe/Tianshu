@@ -220,11 +220,15 @@ export interface GraphRunFinishData {
   finishedAt: Date;
 }
 
-/** graphRunNode 行数据（desktop nodeRecordData 产物同形；(runId, nodeId)
- * 复合唯一键 upsert 载体，create/update 同 data 全量覆盖） */
+/** graphRunNode 行数据（desktop nodeRecordData 产物同形；C3-b 环图
+ * 重入逐轮落新行——round 递增（首轮 1），(runId, nodeId, round) 复合
+ * 唯一键 upsert 载体，create/update 同 data 全量覆盖） */
 export interface GraphRunNodeRecordData {
   runId: number;
   nodeId: string;
+  /** 环图重入轮次（C3-b）：首轮 1，重入逐轮 max+1——外置文件名与
+   * 唯一键共用 */
+  round: number;
   nodeName: string;
   status: "success" | "failed";
   input: string;
@@ -369,9 +373,14 @@ export interface GraphExecutorPorts {
   /** run 收尾落库（desktop prisma.automationRun.update；run 行可能已被
    * 删除——适配层吞错或上抛由 executor 统一兜底） */
   finishRunRow(data: GraphRunFinishData): Promise<void>;
-  /** 节点详情行 upsert（desktop prisma.graphRunNode.upsert，
-   * (runId, nodeId) 复合唯一键） */
+  /** 节点详情行 upsert（desktop prisma.graphRunNode.upsert，C3-b 起
+   * (runId, nodeId, round) 三列复合唯一键——首轮 round=1，重入逐轮新行；
+   * upsert 保持首轮路径幂等（同轮重写覆盖，跨轮恒 create）） */
   upsertNodeRecord(data: GraphRunNodeRecordData): Promise<unknown>;
+  /** (runId, nodeId) 现存轮次行数（C3-b 环图轮次保真）：轮次连续无缺口
+   * （每轮 = 当前行数 + 1），行数即最大轮次——executor 据此定下一轮
+   * round（外置文件名与唯一键共用）；无行返回 0 */
+  findNodeRounds(runId: number, nodeId: string): Promise<number>;
   /** 子工作流图行加载（desktop prisma.graphDefinition.findFirst，
    * userId 隔离） */
   findGraphRow(graphId: number, userId: number): Promise<GraphRow | null>;
@@ -409,7 +418,8 @@ export interface GraphExecutorPorts {
   workflowAssetsDir(): string;
   /** 节点超长 IO 外置落盘（C3-a，A3 批 Task 4）：content 为节点产出
    * 超长 IO（>64KB）的全量落盘，relPath 相对 workflowAssetsDir()
-   * （run-assets/{runId}/node-{nodeId}-{field}.txt）；返回可供展示引用
+   * （run-assets/{runId}/node-{nodeId}-{field}-r{round}.txt——C3-b 起带
+   * 轮次段，同节点逐轮各一份）；返回可供展示引用
    * 的路径（装配层定为准对路径），不可写/失败返回 null——executor 降级
    * 64KB 截断，外置绝不炸 run。缺席即降级（旧装配面/测试零改动兼容） */
   writeRunAsset?(relPath: string, content: string): Promise<string | null>;

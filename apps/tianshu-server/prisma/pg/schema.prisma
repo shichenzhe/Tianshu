@@ -337,6 +337,7 @@ model GraphRunNode {
   id               Int     @id @default(autoincrement())
   runId            Int
   nodeId           String
+  round            Int     @default(1) // 环图重入轮次（C3-b）：首轮 1，重入逐轮新行
   nodeName         String?
   status           String // success | failed
   input            String? // 渲染后完整输入，截 64KB
@@ -351,7 +352,7 @@ model GraphRunNode {
   errorOutput      String? // 循环节点死信（onItemError=continue）
   fallbackJson     String? // 降级继续标记 { code, message }
 
-  @@unique([runId, nodeId])
+  @@unique([runId, nodeId, round])
   @@index([runId])
   @@map("graphRunNode")
 }

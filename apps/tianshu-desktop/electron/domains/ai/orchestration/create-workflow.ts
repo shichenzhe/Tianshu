@@ -814,10 +814,13 @@ export interface WorkflowRunPrismaLike {
 }
 
 /** graphRunNode 查询注入（get_workflow_run 终点完整输出口）：节点级执行
- *  详情行（executor writeNodeRecord 落全量 output，trace 只有 200 字预览） */
+ *  详情行（executor writeNodeRecord 落全量 output，trace 只有 200 字预览）；
+ *  orderBy id desc——C3-b 环图逐轮新行后 find 首个命中即最大 round 行
+ *  （与旧「upsert 末轮覆盖」语义一致），单轮 run 行为不变 */
 export interface WorkflowRunNodePrismaLike {
   findMany(args: {
     where: { runId: number };
+    orderBy: { id: "desc" };
   }): Promise<Array<{ nodeId: string; status: string; output: string | null }>>;
 }
 
@@ -930,13 +933,17 @@ function lastSuccessTrace(
 }
 
 /** 终点节点全量输出（graphRunNode 详情行反查；无匹配行/非 success/
- *  空输出 → null——保持「无则不附加」的旧形态） */
+ *  空输出 → null——保持「无则不附加」的旧形态）；id desc 取首个命中 =
+ *  最大 round 行（C3-b 环图逐轮新行——与旧「末轮覆盖」语义一致） */
 async function finalNodeOutput(
   runNodes: WorkflowRunNodePrismaLike,
   runId: number,
   nodeId: string,
 ): Promise<string | null> {
-  const rows = await runNodes.findMany({ where: { runId } });
+  const rows = await runNodes.findMany({
+    where: { runId },
+    orderBy: { id: "desc" },
+  });
   const row = rows.find((r) => r.nodeId === nodeId && r.status === "success");
   return row?.output ? row.output : null;
 }

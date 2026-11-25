@@ -14,8 +14,16 @@ export class AutomationRunNodeDto implements AutomationRunNodeRecord {
   @ApiProperty({ description: '所属运行标识' })
   runId: number;
 
-  @ApiProperty({ description: '节点 id（环图重入末轮为准）' })
+  @ApiProperty({
+    description: '节点 id（C3-b 环图重入逐轮落新行——读通道透出最大 round 行）',
+  })
   nodeId: string;
+
+  @ApiProperty({
+    description: '环图重入轮次（C3-b）：即该节点执行轮数（旧远端/单轮缺省 1）',
+    required: false,
+  })
+  round?: number;
 
   @ApiProperty({ description: '节点名', type: 'string', nullable: true })
   nodeName: string | null;
@@ -23,7 +31,11 @@ export class AutomationRunNodeDto implements AutomationRunNodeRecord {
   @ApiProperty({ description: '节点状态', enum: ['success', 'failed'] })
   status: string;
 
-  @ApiProperty({ description: '渲染后完整输入（截 64KB）', type: 'string', nullable: true })
+  @ApiProperty({
+    description: '渲染后完整输入（截 64KB）',
+    type: 'string',
+    nullable: true,
+  })
   input: string | null;
 
   @ApiProperty({

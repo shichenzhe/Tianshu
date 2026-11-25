@@ -12,7 +12,11 @@ const graphPrisma = vi.hoisted(() => ({
     update: vi.fn(async () => ({})),
   },
   automationTask: { update: vi.fn() },
-  graphRunNode: { upsert: vi.fn() },
+  graphRunNode: {
+    // C3-b 环图轮次：findNodeRounds port 读现存行数（单轮用例恒 0）
+    upsert: vi.fn(),
+    count: vi.fn(async () => 0),
+  },
 }));
 
 vi.mock("../../electron/commons/prisma-client", () => ({

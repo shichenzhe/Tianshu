@@ -261,6 +261,7 @@
     "PROVIDER_MISSING": "Provider not found",
     "ASSISTANT_BUILTIN": "Built-in assistants cannot be deleted",
     "GRAPH_NOT_RUNNING": "No test run in progress",
+    "RUN_NOT_RESUMABLE": "Only failed runs can be resumed from checkpoint",
     "IMAGE_UNSUPPORTED": "The current model does not support image input. Switch to a multimodal (vision) model or remove the image attachment",
     "ARCHIVED_SESSION": "Session is archived and read-only (unarchive to continue)",
     "PATH_OUTSIDE_WORKSPACE": "Path is outside the workspace",
@@ -898,6 +899,10 @@
       "cancelSent": "Interrupt request sent; status will refresh shortly",
       "selectValue": "Select a value",
       "invalidJson": "Must be a valid JSON object/array text"
+    },
+    "resumeRun": {
+      "button": "Resume from Checkpoint",
+      "sent": "Resume started. Check run history when it finishes."
     },
     "runs": {
       "title": "Run history",

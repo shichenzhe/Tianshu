@@ -372,6 +372,20 @@ export default class GraphApi {
     );
   }
 
+  /** 失败 run 断点续跑（A1 批 Task 3）：202 受理即回新 runId，执行流经
+   * graph.run.updated 事件回传（远端 saver 在座自断点重入，降级全新执行
+   * attempt+1——语义面在 server graph.service 与本地通道对称） */
+  static async graphRunResume(
+    runId: number,
+    connId: string,
+  ): Promise<{ runId: number }> {
+    return requestRemote<{ runId: number }>(
+      "server:graphRunResume",
+      { runId },
+      connId,
+    );
+  }
+
   static async automationList(
     params: RemoteQueryParams,
     connId: string,

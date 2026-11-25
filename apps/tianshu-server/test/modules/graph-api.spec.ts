@@ -399,6 +399,13 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
       () => new FakeInvokeModel([{ content: '恢复后' }, { content: '恢复后' }]),
     );
     await post('/graph/run', { graphId, inputs: { topic: 'y' } }).expect(202);
+    // 后台 run 收尾等待（A1 批 Task 3 补）：fire-and-forget run 不等收尾
+    // 会在下一用例 beforeEach mockReset 后拿不到模型实现（signalWait 挂起
+    // 死锁/undefined 崩）——inflight 永占 graphId 污染后续用例（graph/
+    // runResume 首轮即 GRAPH_ALREADY_RUNNING，2026-11-26 实测暴露）
+    await waitFor(() => {
+      if (graphTestInflight.has(graphId)) throw new Error('恢复 run 未收尾');
+    });
   }, 15000);
 
   it('graph/runAbort：{runId} 中止在途 run → aborted 投影 + run failed/user_aborted', async () => {
@@ -433,6 +440,116 @@ describe('graph/automation 九端点 + 事件（GA-T6 e2e）', () => {
     // run 表单一状态源：aborted 为展示精化投影，落库仍 failed
     expect(run.status).toBe('failed');
     expect(run.error).toBe('user_aborted: 已被用户中断');
+  }, 15000);
+
+  it('graph/runResume：失败 run 断点续跑 202 受理回新 {runId}——断点前节点不重执行、trace 继承、新 run 行 attempt=2/triggerType=retry（A1 批 Task 3）', async () => {
+    // 脚本化模型（按调用次序）：research 成功 → report 失败（run failed）
+    // → resume 重入仅重试 report（成功）——真 checkpoints.db（jest 经
+    // moduleNameMapper 指桌面 node-ABI 副本，TIANSHU_DATA_ROOT 隔离）
+    let modelCalls = 0;
+    const resumeModel = {
+      invoke: () => {
+        modelCalls += 1;
+        if (modelCalls === 2) {
+          return Promise.reject(new Error('报告节点故障'));
+        }
+        return Promise.resolve({
+          content: modelCalls === 1 ? '调研结果' : '最终报告',
+        });
+      },
+    };
+    createChatModelMock.mockImplementation(() => resumeModel as never);
+
+    // 第 1 轮：两节点图第 2 节点失败
+    const first = await post('/graph/run', {
+      graphId,
+      inputs: { topic: 'AI' },
+    }).expect(202);
+    const originalRunId = (first.body as WrappedBody<{ runId: number }>).data
+      .runId;
+    await waitFor(() => {
+      const last = runEvents.filter((e) => e.runId === originalRunId).pop();
+      if (last?.state !== 'failed') throw new Error('首 run 未到 failed 终态');
+    });
+    await waitFor(() => {
+      if (graphTestInflight.has(graphId)) throw new Error('inflight 未清理');
+    });
+
+    // 断点续跑受理：202 回新 runId（run 行 runId 与 checkpoint thread 解耦）
+    const res = await post('/graph/runResume', { runId: originalRunId }).expect(
+      202,
+    );
+    const resumedBody = res.body as WrappedBody<{ runId: number }>;
+    expect(resumedBody.code).toBe('2000');
+    const newRunId = resumedBody.data.runId;
+    expect(newRunId).not.toBe(originalRunId);
+
+    await waitFor(() => {
+      const last = runEvents.filter((e) => e.runId === newRunId).pop();
+      if (last?.state !== 'succeeded') throw new Error('续跑未到终态');
+    });
+    // 断点前节点不重执行：新 run progress 仅 report 节点（research 无重排）
+    const resumedProgress = runEvents
+      .filter((e) => e.runId === newRunId && e.progress)
+      .map((e) => ({ nodeId: e.progress!.nodeId, s: e.progress!.nodeStatus }));
+    expect(resumedProgress).toEqual([
+      { nodeId: 'report', s: 'running' },
+      { nodeId: 'report', s: 'success' },
+    ]);
+    // 模型恰 3 次调用（research + report 失败 + report 重试）
+    expect(modelCalls).toBe(3);
+
+    // 新 run 行：attempt=2、triggerType=retry、终态 success
+    const newRun = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: newRunId },
+    });
+    expect(newRun.status).toBe('success');
+    expect(newRun.attempt).toBe(2);
+    expect(newRun.triggerType).toBe('retry');
+    expect(newRun.graphId).toBe(graphId);
+    expect(newRun.taskId).toBeNull();
+    // trace 继承断点前成功节点（research 带 inheritedRunId 标注）+ report 新条目
+    const trace = JSON.parse(newRun.graphTrace ?? '[]') as Array<{
+      id: string;
+      inheritedRunId?: number;
+    }>;
+    expect(trace.map((e) => [e.id, e.inheritedRunId])).toEqual([
+      ['research', originalRunId],
+      ['report', undefined],
+    ]);
+    // 原 run 行原样保留（failed 终态不被续跑改写）
+    const originalRun = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: originalRunId },
+    });
+    expect(originalRun.status).toBe('failed');
+    expect(originalRun.attempt).toBe(1);
+  }, 15000);
+
+  it('graph/runResume 非失败终态拒绝：success run → RUN_NOT_RESUMABLE 且不落新 run 行', async () => {
+    // 复用既有 success run（graph/run 首用例落的行不可靠——事件序耦合，
+    // 此处自造一只跑单回复成功的 run 后对它续跑）
+    createChatModelMock.mockImplementation(
+      () =>
+        new FakeInvokeModel([{ content: '调研结果' }, { content: '最终报告' }]),
+    );
+    const ok = await post('/graph/run', {
+      graphId,
+      inputs: { topic: '续跑拒绝' },
+    }).expect(202);
+    const okRunId = (ok.body as WrappedBody<{ runId: number }>).data.runId;
+    await waitFor(() => {
+      const last = runEvents.filter((e) => e.runId === okRunId).pop();
+      if (last?.state !== 'succeeded') throw new Error('run 未到终态');
+    });
+    const before = await db.prisma.automationRun.count({ where: { graphId } });
+
+    const res = await post('/graph/runResume', { runId: okRunId }).expect(200); // 异常过滤器：非 HttpException → 200 + code 5000
+    const body = res.body as WrappedBody<null>;
+    expect(body.success).toBe(false);
+    expect(String(body.message)).toContain('RUN_NOT_RESUMABLE');
+
+    const after = await db.prisma.automationRun.count({ where: { graphId } });
+    expect(after).toBe(before);
   }, 15000);
 
   it('automation/save：create 任务 + nextRunAt 初算 + automation.changed 事件', async () => {

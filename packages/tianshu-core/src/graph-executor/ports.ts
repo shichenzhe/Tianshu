@@ -249,6 +249,20 @@ export interface GraphRunNodeRecordData {
   errorJson?: string;
 }
 
+/** 断点续跑原 run 行（A1 批 Task 3，core 消费面投影）：resumeFromRunId
+ * 分流的前置校验（存在/失败类终态）与语义派生（attempt+1、trace 继承）
+ * 的数据源；宿主 prisma 行天然满足 */
+export interface GraphRunResumeRow {
+  id: number;
+  /** 图运行行非空（prompt 型 run graphId null——不可续跑） */
+  graphId: number | null;
+  /** run 行 status 值域 running|success|failed|skipped——可续跑=failed */
+  status: string;
+  attempt: number;
+  /** 节点级轨迹 JSON（继承断点前成功节点的源） */
+  graphTrace: string | null;
+}
+
 /** 监控埋点入参（core monitor-events buildGraphMonitorEvents 同形；
  * 未注入效果的宿主可 no-op） */
 export interface GraphMonitorEventsParams {
@@ -386,6 +400,11 @@ export interface GraphExecutorPorts {
    * （每轮 = 当前行数 + 1），行数即最大轮次——executor 据此定下一轮
    * round（外置文件名与唯一键共用）；无行返回 0 */
   findNodeRounds(runId: number, nodeId: string): Promise<number>;
+  /** 断点续跑原 run 行加载（A1 批 Task 3）：resumeFromRunId 分流前置
+   * 校验（存在/失败类终态/归属图一致）与 attempt+1/trace 继承的数据源；
+   * 缺席时 resume 请求报 resume_unsupported（旧装配面兼容——非 resume
+   * 路径零影响） */
+  findRunRow?(runId: number): Promise<GraphRunResumeRow | null>;
   /** 子工作流图行加载（desktop prisma.graphDefinition.findFirst，
    * userId 隔离） */
   findGraphRow(graphId: number, userId: number): Promise<GraphRow | null>;

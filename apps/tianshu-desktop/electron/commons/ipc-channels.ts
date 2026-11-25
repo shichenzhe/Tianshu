@@ -423,6 +423,8 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:graphDelete",
   "server:graphRun",
   "server:graphRunAbort",
+  // 失败 run 断点续跑（A1 批 Task 3）：graph/runResume 透传
+  "server:graphRunResume",
   // 编排页路由化（orchestration 批 2026-11-10）：toggle 直达端点 + 图
   // 运行历史两读面（automation/runPage graphId 过滤 + runNodes）
   "server:graphToggle",

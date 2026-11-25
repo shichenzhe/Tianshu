@@ -261,6 +261,7 @@
     "PROVIDER_MISSING": "服务商不存在",
     "ASSISTANT_BUILTIN": "内置助手不可删除",
     "GRAPH_NOT_RUNNING": "没有正在运行的试运行",
+    "RUN_NOT_RESUMABLE": "仅失败的运行可从断点续跑",
     "IMAGE_UNSUPPORTED": "当前模型不支持图片输入，请更换多模态（视觉）模型或移除图片附件",
     "ARCHIVED_SESSION": "会话已归档，为只读状态（取消归档后可继续对话）",
     "PATH_OUTSIDE_WORKSPACE": "路径超出工作空间范围",
@@ -898,6 +899,10 @@
       "cancelSent": "已发出中断请求，状态稍后自动刷新",
       "selectValue": "请选择值",
       "invalidJson": "须为合法的 JSON 对象/数组文本"
+    },
+    "resumeRun": {
+      "button": "从断点续跑",
+      "sent": "已发起断点续跑，结束后在运行历史查看"
     },
     "runs": {
       "title": "运行历史",

@@ -291,6 +291,12 @@ export function registerServerIpc(
     "server:graphRunAbort",
     remoteHandler(registry, ENDPOINTS.graph.runAbort),
   );
+  // —— 失败 run 断点续跑（A1 批 Task 3）：编排页运行历史「从断点续跑」
+  //    按钮的远端通道（graph/runResume 202 受理回新 runId） ——
+  ipcMain.handle(
+    "server:graphRunResume",
+    remoteHandler(registry, ENDPOINTS.graph.runResume),
+  );
   // —— 编排页路由化（orchestration 批 2026-11-10）：toggle 直达端点 +
   //   图运行历史两读面（automation/runPage graphId 过滤 + runNodes
   //   节点级行；编排页 GraphApi.runs/runNodes 的远程通道） ——

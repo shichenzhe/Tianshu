@@ -583,6 +583,16 @@ export async function remoteGraphCancelTestRun(
   await RemoteGraphApi.graphRunAbort(runId, connId);
 }
 
+/** 失败 run 断点续跑（A1 批 Task 3）：远端 graph/runResume 按 runId——
+ * 202 受理即回新 runId（执行流经 graph.run.updated 事件回传），语义
+ * 与本地 resumeRun 通道对称 */
+export async function remoteGraphResumeRun(
+  runId: number,
+  connId: string,
+): Promise<void> {
+  await RemoteGraphApi.graphRunResume(runId, connId);
+}
+
 /** webhook 三件：远端 url 为相对路径（/webhook/<token>），direct 连接
  * 拼 baseUrl 成绝对地址（GraphPanel 同口径）；relay 无 baseUrl 时保留
  * 相对路径（webhook 本为 HTTP 入站面，relay 场景天然受限） */

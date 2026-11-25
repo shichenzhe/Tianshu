@@ -1042,6 +1042,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/graph/runResume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 失败 run 断点续跑（202 受理，状态经事件流） */
+        post: operations["GraphController_resume"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/webhook/{token}": {
         parameters: {
             query?: never;
@@ -3095,6 +3112,11 @@ export interface components {
             /** @description 备注 */
             note?: string;
         };
+        /** @description 图运行断点续跑DTO（A1 批 Task 3，spec §4.1 runResume：{runId}——失败 run 行校验后按原 thread 重入：saver 在座自断点续跑（断点前节点不重执行、新 run 行 attempt+1），saver 降级态退化全新执行；语义与 desktop orchestration:resumeRun 通道对称） */
+        GraphRunResumeDto: {
+            /** @description 待续跑的失败运行标识 */
+            runId: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -4973,6 +4995,39 @@ export interface operations {
                         data?: {
                             /** @example true */
                             aborted: boolean;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    GraphController_resume: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphRunResumeDto"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            runId: number;
                         };
                         /** @example success */
                         message?: string;

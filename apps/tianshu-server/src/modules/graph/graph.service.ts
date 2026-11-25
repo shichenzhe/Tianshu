@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { GraphInputValue } from '@tianshu/core';
+import { resumeGraphJsonOf } from '@tianshu/core';
 import { QueryResult } from 'src/commons/query/query-result';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { PrismaService } from 'src/commons/database/prisma.service';
@@ -156,6 +157,83 @@ export class GraphService {
     }
     abort.abort(new Error('USER_CANCELLED'));
     return { aborted: true };
+  }
+
+  /**
+   * 失败 run 断点续跑（A1 批 Task 3，mirror desktop resumeRun 通道）：原
+   * run 行校验（归属图/失败终态/工作空间可解析）后按 graphJsonSnapshot
+   * 覆盖发射重入——core resume 分流按 checkpoint 探测二择：saver 在座自
+   * 断点重入（断点前节点不重执行、trace 继承），saverUnavailable 降级态
+   * 退化全新执行 attempt+1（不误报断点）；attempt/triggerType 由 core
+   * 权威派生（新 run 行 attempt=原行+1、triggerType=retry）。202 受理即
+   * 返回新 {runId}（mirror run 的 onRunId 桥），执行流经
+   * graph.run.updated 事件回传；单链收口（GA-T6 审查修同款——catch 落
+   * 终点后 finally 恒清 inflight，拒绝恒有 handler）。
+   */
+  async resumeRun(runId: number): Promise<{ runId: number }> {
+    const run = await this.prisma.automationRun.findUnique({
+      where: { id: runId },
+    });
+    if (!run?.graphId) {
+      throw new Error('RUN_NOT_FOUND');
+    }
+    const graph = await this.prisma.graphDefinition.findFirst({
+      where: { id: run.graphId, userId: COMPANION_USER_ID },
+    });
+    if (!graph) {
+      throw new Error('GRAPH_NOT_FOUND');
+    }
+    if (run.status !== 'failed') {
+      throw new Error('RUN_NOT_RESUMABLE');
+    }
+    if (run.workspaceId == null) {
+      throw new Error('RUN_NOT_RESUMABLE');
+    }
+    const workspace = await this.prisma.workspace.findFirst({
+      where: { id: run.workspaceId, userId: COMPANION_USER_ID },
+    });
+    if (!workspace) {
+      throw new Error('WORKSPACE_NOT_FOUND');
+    }
+    if (graphTestInflight.has(graph.id)) {
+      throw new Error('GRAPH_ALREADY_RUNNING');
+    }
+    const abort = new AbortController();
+    graphTestInflight.set(graph.id, abort);
+    let resolveRunId!: (runId: number) => void;
+    let rejectRunId!: (reason: unknown) => void;
+    const newRunIdPromise = new Promise<number>((resolve, reject) => {
+      resolveRunId = resolve;
+      rejectRunId = reject;
+    });
+    const launched = executeGraphRun({
+      // 快照优先（checkpoint 状态由快照结构产生；坏快照回落现行版本——
+      // resumeGraphJsonOf 单份，与 desktop 通道同源）
+      graph: {
+        ...graph,
+        graphJson: resumeGraphJsonOf(graph.graphJson, run.graphJsonSnapshot),
+      },
+      task: null,
+      // inputs 仅降级全新执行路径消费（断点重入 null 输入，输入态在
+      // checkpoint 里）；空对象由 inputSchema default 兜底
+      inputs: {},
+      triggerType: 'retry',
+      attempt: 1,
+      abort: abort.signal,
+      workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
+      onRunId: resolveRunId,
+      resumeFromRunId: runId,
+    });
+    void launched
+      .catch((e): 'failed' => {
+        rejectRunId(e);
+        this.logger.error(`图断点续跑失败 ${graph.id} ${String(e)}`);
+        return 'failed';
+      })
+      .finally(() => {
+        graphTestInflight.delete(graph.id);
+      });
+    return { runId: await newRunIdPromise };
   }
 
   /** 工作空间解析：缺省挂用户最近一个空间（id desc，session create 同

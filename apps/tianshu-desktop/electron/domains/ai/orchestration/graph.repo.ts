@@ -14,7 +14,7 @@ import Log from "../../../commons/Log";
 import { handleUser } from "../../../commons/ipc-user";
 import { workflowAssetsDir } from "../../../commons/paths";
 import type { AutomationRunNodeRecord } from "@tianshu/protocol";
-import { latestRoundRows } from "@tianshu/core";
+import { latestRoundRows, resumeGraphJsonOf } from "@tianshu/core";
 import {
   graphNodeSchema,
   normalizeGraph,
@@ -263,6 +263,11 @@ export default class GraphRepository {
     // GRAPH_NOT_RUNNING / GRAPH_NOT_FOUND 由渲染端映射文案）
     handleUser("orchestration:cancelTestRun", (_, userId, id: number) =>
       this.cancelTestRun(id, userId),
+    );
+    // 失败 run 断点续跑（A1 批 Task 3；渲染端运行历史失败行「从断点续跑」
+    // 入口；错误码由渲染端映射文案）
+    handleUser("orchestration:resumeRun", (_, userId, runId: number) =>
+      this.resumeRun(runId, userId),
     );
     handleUser(
       "orchestration:runs",
@@ -1013,5 +1018,85 @@ export default class GraphRepository {
       throw new Error("GRAPH_NOT_RUNNING");
     }
     abort.abort(new Error("USER_CANCELLED"));
+  }
+
+  /** 失败 run 断点续跑（A1 批 Task 3）：校验原 run（归属图/失败终态/
+   *  工作空间可解析）后按原 run 的 graphJsonSnapshot 覆盖发射——core
+   *  resume 分流按 checkpoint 探测二择：saver 在座自断点重入（断点前
+   *  节点不重执行、trace 继承），否则退化全新执行 attempt+1（不误报
+   *  断点）；attempt/triggerType 由 core 权威派生（新 run 行
+   *  attempt=原行+1、triggerType=retry）。目标图版本裁定：快照优先
+   *  （checkpoint 状态由快照结构产生，图改后按现行版本续跑会结构错位
+   *  ——resumeGraphJsonOf 单份，坏快照回落现行版本） */
+  async resumeRun(runId: number, userId: number): Promise<void> {
+    const run = await prisma.automationRun.findUnique({
+      where: { id: runId },
+    });
+    if (!run?.graphId) {
+      throw new Error("RUN_NOT_FOUND");
+    }
+    const graph = await prisma.graphDefinition.findFirst({
+      where: { id: run.graphId, userId },
+    });
+    if (!graph) {
+      throw new Error("GRAPH_NOT_FOUND");
+    }
+    if (run.status !== "failed") {
+      throw new Error("RUN_NOT_RESUMABLE");
+    }
+    if (run.workspaceId == null) {
+      throw new Error("RUN_NOT_RESUMABLE");
+    }
+    const workspace = await prisma.workspace.findFirst({
+      where: { id: run.workspaceId, userId },
+    });
+    if (!workspace) {
+      throw new Error("WORKSPACE_NOT_FOUND");
+    }
+    if (graphTestInflight.has(graph.id)) {
+      throw new Error("GRAPH_ALREADY_RUNNING");
+    }
+    this.launchResumeRun(
+      {
+        ...graph,
+        graphJson: resumeGraphJsonOf(graph.graphJson, run.graphJsonSnapshot),
+      },
+      { id: workspace.id, directoryPath: workspace.directoryPath },
+      runId,
+    );
+  }
+
+  /** 断点续跑发射（mirror launchTestRun：互斥占位（check→set 间无
+   *  await）+ fire-and-forget + 收尾清 inflight 推 graphs-changed；
+   *  executor 吞异常落库，catch 仅兜 create run 之前的意外；断点续跑
+   *  语义的 attempt/triggerType/trace 继承全在 core resume 分流收口） */
+  launchResumeRun(
+    graph: GraphRow,
+    workspace: { id: number; directoryPath: string | null },
+    resumeFromRunId: number,
+  ): void {
+    const abort = new AbortController();
+    graphTestInflight.set(graph.id, abort);
+    void executeGraphRun({
+      graph,
+      task: null,
+      // inputs 仅降级全新执行路径消费（断点重入 null 输入，输入态在
+      // checkpoint 里）；空对象由 inputSchema default 兜底
+      inputs: {},
+      triggerType: "retry",
+      attempt: 1,
+      abort: abort.signal,
+      workspace: { id: workspace.id, directoryPath: workspace.directoryPath },
+      disabledTools: this.disabledTools,
+      resumeFromRunId,
+    })
+      .catch((e): "failed" => {
+        Log.error("图断点续跑失败", graph.id, e);
+        return "failed";
+      })
+      .finally(() => {
+        graphTestInflight.delete(graph.id);
+        notifyGraphsChanged();
+      });
   }
 }

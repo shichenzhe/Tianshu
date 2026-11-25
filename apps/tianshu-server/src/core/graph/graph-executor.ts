@@ -155,6 +155,19 @@ const ports: GraphExecutorPorts = {
   // C3-b 环图轮次：现存行数即最大轮次（轮次连续无缺口），core 据此 +1
   findNodeRounds: (runId, nodeId) =>
     rt().db.graphRunNode.count({ where: { runId, nodeId } }),
+  // 断点续跑原 run 行加载（A1 批 Task 3）：core resume 分流前置校验与
+  // attempt+1/trace 继承的数据源（消费面五字段投影，mirror desktop 装配层）
+  findRunRow: (runId) =>
+    rt().db.automationRun.findUnique({
+      where: { id: runId },
+      select: {
+        id: true,
+        graphId: true,
+        status: true,
+        attempt: true,
+        graphTrace: true,
+      },
+    }),
   findGraphRow: (graphId, userId) =>
     rt().db.graphDefinition.findFirst({ where: { id: graphId, userId } }),
   loadModelRow: (modelId) =>

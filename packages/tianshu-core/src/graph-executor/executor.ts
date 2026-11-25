@@ -120,6 +120,10 @@ export interface TraceEntry {
    * （无头端未注入 notify 钩子，server 副本落）/ send_failed 发送失败；
    * 已送达缺省不落 */
   notifySkipped?: string;
+  /** 断点续跑继承条目（A1 批 Task 3）：本条目复制自 resumeFromRunId 原
+   * run 的断点前成功节点，非本 run 实际执行——监控埋点剔除防双计，
+   * UI 可据此标注「断点前」 */
+  inheritedRunId?: number;
 }
 
 export interface GraphRunParams {
@@ -148,6 +152,14 @@ export interface GraphRunParams {
   /** 调度相位重放基点（批3A 错过补跑）：advanceTask 按 replayAt 推进
    * 任务调度字段（automation-runner 同名注释）；缺省按 now */
   replayAt?: Date;
+  /** 失败断点续跑（A1 批 Task 3）：按原 run 的 thread_id
+   * （graph-{graphId}-run-{原runId}）重入 invoke——LangGraph 自最后
+   * checkpoint 续跑、仅重试失败节点起的后段；新 run 行新 runId、
+   * attempt=原行+1、triggerType=retry（分流权威派生，params 两值被
+   * 覆盖）。checkpointer 缺席或原 thread 无 checkpoint 时退化为全新执行
+   * （attempt+1 语义保留，不继承 trace 不误报断点）。前置校验（原 run
+   * 存在/失败类终态/归属图一致）失败在 run 行创建前抛出（不落垃圾行） */
+  resumeFromRunId?: number;
 }
 
 /** 依赖注入 seam：测试经模块 mock 替换三件，产线取 ports 注入的
@@ -331,11 +343,20 @@ export async function runGraphToResult(
   deps: GraphExecutorDeps = defaultDeps,
 ): Promise<GraphRunResult> {
   const startedAt = Date.now();
-  const runId = await createRunRow(params);
+  // 断点续跑预处理（A1 批 Task 3）：置前于 run 行创建——前置校验失败即
+  // 抛出（可读错误回传调用方，不落垃圾 run 行；执行期异常仍走下方吞错
+  // 落库收尾）
+  const resume =
+    params.resumeFromRunId != null ? await planResume(params) : null;
+  const runId = await createRunRow(
+    resume
+      ? { ...params, attempt: resume.attempt, triggerType: "retry" }
+      : params,
+  );
   params.onRunId?.(runId);
   try {
     const json = parseGraphJson(params.graph.graphJson);
-    return await runGraph(params, deps, json, runId, startedAt);
+    return await runGraph(params, deps, json, runId, startedAt, resume);
   } catch (e) {
     graphExecutor().log.error("图执行异常", params.graph.id, e);
     await finishRun({
@@ -353,6 +374,135 @@ export async function runGraphToResult(
     });
     return { status: "failed", output: "" };
   }
+}
+
+/** 可续跑的原 run 终态（run 行 status 值域 running|success|failed|skipped
+ * ——可续跑=failed：含 user_aborted/调度 stop 等一切 failed 收尾，其
+ * checkpoint 停在最后成功节点，重入语义成立） */
+const RESUMABLE_RUN_STATUSES = new Set(["failed"]);
+
+/** 断点续跑分流计划（A1 批 Task 3）：原 run 行校验 + 语义派生 */
+interface ResumePlan {
+  /** 原 run thread_id（checkpointer 在座且 thread 有 checkpoint 时重入） */
+  threadId: string;
+  /** 断点前成功节点 trace（原序复制 + inheritedRunId 标注；仅重入路径
+   * 预植新 run 视图——降级全新执行不继承） */
+  inheritedTrace: TraceEntry[];
+  /** 新 run 行 attempt（原行 +1，分流唯一权威——params.attempt 被覆盖） */
+  attempt: number;
+}
+
+/** 断点续跑前置校验与计划派生：原 run 存在、归属图一致、失败类终态；
+ * attempt+1 与继承 trace 单源于此（通道层无需自行推算） */
+async function planResume(params: GraphRunParams): Promise<ResumePlan> {
+  const ports = graphExecutor();
+  if (!ports.findRunRow) {
+    throw new GraphRunFailure(
+      "resume_unsupported",
+      "断点续跑未装配（findRunRow port 缺席）",
+    );
+  }
+  const row = await ports.findRunRow(params.resumeFromRunId!);
+  if (!row) {
+    throw new GraphRunFailure(
+      "run_not_found",
+      `原 run 不存在: ${params.resumeFromRunId}`,
+    );
+  }
+  if (row.graphId !== params.graph.id) {
+    throw new GraphRunFailure(
+      "run_graph_mismatch",
+      `原 run ${row.id} 不归属图 ${params.graph.id}（graphId=${row.graphId}）`,
+    );
+  }
+  if (!RESUMABLE_RUN_STATUSES.has(row.status)) {
+    throw new GraphRunFailure(
+      "run_not_failed",
+      `原 run ${row.id} 状态为 ${row.status}，仅失败 run 可断点续跑`,
+    );
+  }
+  return {
+    threadId: `graph-${params.graph.id}-run-${row.id}`,
+    inheritedTrace: inheritedTraceOf(row.graphTrace, row.id),
+    attempt: row.attempt + 1,
+  };
+}
+
+/** 原 run graphTrace → 断点前成功节点条目：失败节点由重入重试产出新
+ * 条目（不继承），skipped 由 appendSkippedEntries 按新 run 执行面重算
+ * （不继承）；坏 JSON/非数组容错空集（老 run 无 trace 时继承面为空，
+ * 重入仍成立——checkpoint 是执行面事实源，trace 只是视图） */
+function inheritedTraceOf(
+  graphTrace: string | null,
+  runId: number,
+): TraceEntry[] {
+  if (!graphTrace) {
+    return [];
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(graphTrace);
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(parsed)) {
+    return [];
+  }
+  return parsed
+    .filter(
+      (entry): entry is TraceEntry =>
+        entry !== null &&
+        typeof entry === "object" &&
+        (entry as TraceEntry).status === "success",
+    )
+    .map((entry) => ({ ...entry, inheritedRunId: runId }));
+}
+
+/** 重入决策（A1 批 Task 3）：checkpointer 在座且原 thread 已有 checkpoint
+ * 才可 null 输入重入（LangGraph 自最后 checkpoint 续跑失败节点；getTuple
+ * 探测）；否则返回 null=退化为全新执行（新 run 自有 thread + 常规输入，
+ * attempt+1 语义保留不误报断点）。探测失败吞错按不可重入（saver 抖动
+ * 退化为全新执行，绝不炸 run） */
+async function resumableThreadId(
+  compileOpts:
+    | ReturnType<NonNullable<GraphExecutorPorts["graphCompileOptions"]>>
+    | undefined,
+  threadId: string,
+): Promise<string | null> {
+  const saver = compileOpts?.checkpointer;
+  if (!saver) {
+    return null;
+  }
+  try {
+    const tuple = await saver.getTuple({
+      configurable: { thread_id: threadId },
+    });
+    return tuple ? threadId : null;
+  } catch {
+    return null;
+  }
+}
+
+/** 断点续跑目标 graphJson（A1 批 Task 3，通道层消费）：run 行快照可解
+ * （validateGraph 过）即用快照——checkpoint 状态由快照结构产生，图改后
+ * 按现行版本续跑会结构错位；截断坏 JSON（>64KB snapshot 裸截断）/校验
+ * 不过回落现行版本 */
+export function resumeGraphJsonOf(
+  currentGraphJson: string,
+  snapshot: string | null | undefined,
+): string {
+  if (typeof snapshot !== "string" || snapshot.trim() === "") {
+    return currentGraphJson;
+  }
+  try {
+    const validated = validateGraph(JSON.parse(snapshot));
+    if (validated.ok) {
+      return snapshot;
+    }
+  } catch {
+    // 坏快照（截断/损坏）回落现行版本
+  }
+  return currentGraphJson;
 }
 
 async function createRunRow(params: GraphRunParams): Promise<number> {
@@ -383,15 +533,31 @@ function isUserCancelled(signal: AbortSignal | undefined): boolean {
 
 /** 编译图并驱动 LangGraph；节点异常已在 handler 落 trace，这里只收口
  * （成败都自行 finishRun 落库，返回结果对象；终点 output 为最后成功
- * 节点在终态 state 的完整值——trace 仅存 200 字预览） */
+ * 节点在终态 state 的完整值——trace 仅存 200 字预览）。断点续跑
+ * （A1 批 Task 3）：resume 计划在座且 saver 探测命中 → null 输入以原
+ * thread 重入（LangGraph 自最后 checkpoint 续跑失败节点，断点前节点不
+ * 重执行，trace 预植继承条目）；否则退化全新执行（常规输入 + 本 run
+ * 自有 thread） */
 async function runGraph(
   params: GraphRunParams,
   deps: GraphExecutorDeps,
   json: GraphJson,
   runId: number,
   startedAt: number,
+  resume?: ResumePlan | null,
 ): Promise<GraphRunResult> {
   const ctx = buildNodeContext(params, deps, runId);
+  // 编译口透传（A1 批 Task 1）：port 注入即带第三参（checkpointer/
+  // interrupt 编排），缺席即两参——deps mock 量纲与 A3 前一致
+  const compileOpts = graphExecutor().graphCompileOptions?.();
+  // 重入决策先于 trace 预植：仅真重入路径继承断点前条目（降级全新执行
+  // 会全量重跑，继承只会造成条目重复——不误报断点）
+  const resumeThreadId = resume
+    ? await resumableThreadId(compileOpts, resume.threadId)
+    : null;
+  if (resumeThreadId !== null && resume) {
+    ctx.trace.push(...resume.inheritedTrace);
+  }
   const handlers = Object.fromEntries(
     json.nodes.map((node) => {
       const inner = makeNodeHandler(node, ctx);
@@ -414,9 +580,6 @@ async function runGraph(
       ];
     }),
   );
-  // 编译口透传（A1 批 Task 1）：port 注入即带第三参（checkpointer/
-  // interrupt 编排），缺席即两参——deps mock 量纲与 A3 前一致
-  const compileOpts = graphExecutor().graphCompileOptions?.();
   const compiled = compileOpts
     ? deps.compileStateGraph(json, handlers, compileOpts)
     : deps.compileStateGraph(json, handlers);
@@ -432,11 +595,17 @@ async function runGraph(
     replayAt: params.replayAt,
   };
   try {
+    // 断点续跑重入（A1 批 Task 3）：null 输入 = 不写 __start__ 通道、自
+    // 最后 checkpoint 续跑 pending 任务（失败节点重试；传输入会重排
+    // 入口节点把断点前节点全量重跑）；全新执行（含降级）常规输入 +
+    // 本 run 自有 thread
     const result = await compiled.graph.invoke(
-      { inputs: params.inputs, nodes: {} },
+      resumeThreadId !== null ? null : { inputs: params.inputs, nodes: {} },
       {
         ...compiled.config,
-        configurable: { thread_id: `graph-${params.graph.id}-run-${runId}` },
+        configurable: {
+          thread_id: resumeThreadId ?? `graph-${params.graph.id}-run-${runId}`,
+        },
       },
     );
     appendSkippedEntries(json, ctx.trace);
@@ -1938,12 +2107,14 @@ function appendSkippedEntries(json: GraphJson, trace: TraceEntry[]): void {
 async function finishRun(p: FinishParams): Promise<"success" | "failed"> {
   const ports = graphExecutor();
   const tokens = sumTokens(p.trace);
-  // 监控埋点（spec §4.1 #4）：trace → 事件一次性写入（内部吞错，不影响收尾）
+  // 监控埋点（spec §4.1 #4）：trace → 事件一次性写入（内部吞错，不影响
+  // 收尾）。断点续跑继承条目剔除（A1 批 Task 3）——原 run 收尾已记，
+  // 重记即双计；tokens 列含继承段（run 行口径=本逻辑 run 总消耗）
   void ports.recordMonitorEvents({
     graphId: p.graphId,
     userId: p.task?.userId ?? p.userId ?? null,
     sessionId: null,
-    trace: p.trace,
+    trace: p.trace.filter((entry) => entry.inheritedRunId === undefined),
   });
   try {
     await ports.finishRunRow({

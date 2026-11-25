@@ -35,6 +35,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       count: vi.fn(),
       findMany: vi.fn(),
       findFirst: vi.fn(),
+      findUnique: vi.fn(),
       deleteMany: vi.fn(),
     },
     graphRunNode: { findMany: vi.fn(), deleteMany: vi.fn() },
@@ -542,7 +543,6 @@ describe("cancelTestRun 手工中断", () => {
     expect((abort.signal.reason as Error).message).toBe("USER_CANCELLED");
     expect(graphTestInflight.has(5)).toBe(true);
   });
-
   it("无在途 → GRAPH_NOT_RUNNING", async () => {
     vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
       graphRow as never,
@@ -562,6 +562,158 @@ describe("cancelTestRun 手工中断", () => {
       "GRAPH_NOT_FOUND",
     );
     expect(others.signal.aborted).toBe(false);
+  });
+});
+
+describe("resumeRun 失败断点续跑（A1 批 Task 3）", () => {
+  /** 可解快照（与库内版本不同——快照优先语义可观测） */
+  const snapshotJson = JSON.stringify({
+    ...JSON.parse(validGraphJson),
+    nodes: [
+      {
+        id: "collect",
+        name: "collect",
+        kind: "llm",
+        modelId: 3,
+        prompt: "快照版提示词",
+        tools: false,
+        outputMode: "text",
+      },
+    ],
+    edges: [{ from: "collect", to: "END" }],
+  });
+  /** 失败 run 行（graphId 归 graphRow.id=5；快照可解） */
+  const failedRun = {
+    id: 77,
+    graphId: 5,
+    workspaceId: 9,
+    status: "failed",
+    attempt: 1,
+    triggerType: "manual",
+    graphJsonSnapshot: snapshotJson,
+    error: "node:report code: x",
+  };
+
+  beforeEach(() => {
+    graphTestInflight.clear();
+    vi.mocked(executeGraphRun).mockClear();
+    vi.mocked(executeGraphRun).mockResolvedValue("success");
+  });
+
+  it("失败 run → 快照覆盖发射：resumeFromRunId 透传、triggerType=retry、attempt 由 core 派生（params 传 1）", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
+      failedRun as never,
+    );
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+
+    const repo = new GraphRepository();
+    await repo.resumeRun(77, UID);
+
+    expect(executeGraphRun).toHaveBeenCalledTimes(1);
+    const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+    expect(params.resumeFromRunId).toBe(77);
+    expect(params.graph.id).toBe(5);
+    // 快照优先：目标 graphJson 用 run 行快照（checkpoint 状态的结构源）
+    expect(params.graph.graphJson).toBe(snapshotJson);
+    expect(params.triggerType).toBe("retry");
+    expect(params.attempt).toBe(1);
+    expect(params.inputs).toEqual({});
+    expect(params.workspace).toEqual({ id: 9, directoryPath: null });
+    // 互斥占位（清理由执行收尾 .finally 负责，此处不删）
+    expect(graphTestInflight.has(5)).toBe(true);
+  });
+
+  it("快照坏 JSON（>64KB 截断等）→ 回落库内现行版本", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...failedRun,
+      graphJsonSnapshot: `${snapshotJson.slice(0, 40)}{"截断"`,
+    } as never);
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+
+    const repo = new GraphRepository();
+    await repo.resumeRun(77, UID);
+
+    expect(vi.mocked(executeGraphRun).mock.calls[0][0].graph.graphJson).toBe(
+      validGraphJson,
+    );
+  });
+
+  it("非失败终态 → RUN_NOT_RESUMABLE 且不发射", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+      ...failedRun,
+      status: "success",
+    } as never);
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(77, UID)).rejects.toThrowError(
+      "RUN_NOT_RESUMABLE",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("run 不存在 / 非 graph run（graphId null）→ RUN_NOT_FOUND", async () => {
+    vi.mocked(prisma.automationRun.findUnique)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ ...failedRun, graphId: null } as never);
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(404, UID)).rejects.toThrowError(
+      "RUN_NOT_FOUND",
+    );
+    await expect(repo.resumeRun(77, UID)).rejects.toThrowError("RUN_NOT_FOUND");
+    expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("图不归该用户 → GRAPH_NOT_FOUND；工作空间缺 → WORKSPACE_NOT_FOUND", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
+      failedRun as never,
+    );
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(null);
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(77, UID)).rejects.toThrowError(
+      "GRAPH_NOT_FOUND",
+    );
+
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue(null);
+    await expect(repo.resumeRun(77, UID)).rejects.toThrowError(
+      "WORKSPACE_NOT_FOUND",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
+  });
+
+  it("图在途 → GRAPH_ALREADY_RUNNING（不重复发射）", async () => {
+    vi.mocked(prisma.automationRun.findUnique).mockResolvedValue(
+      failedRun as never,
+    );
+    vi.mocked(prisma.graphDefinition.findFirst).mockResolvedValue(
+      graphRow as never,
+    );
+    vi.mocked(prisma.workspace.findFirst).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+    graphTestInflight.set(5, new AbortController());
+    const repo = new GraphRepository();
+    await expect(repo.resumeRun(77, UID)).rejects.toThrowError(
+      "GRAPH_ALREADY_RUNNING",
+    );
+    expect(executeGraphRun).not.toHaveBeenCalled();
   });
 });
 

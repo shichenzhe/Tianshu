@@ -493,6 +493,9 @@ export const ENDPOINTS = {
     delete: "graph/delete",
     run: "graph/run",
     runAbort: "graph/runAbort",
+    // 失败 run 断点续跑（A1 批 Task 3）：202 受理回新 runId——saver 在座
+    // 自断点重入（thread 重入、attempt+1），降级态退化全新执行
+    runResume: "graph/runResume",
     // orchestration 路由化批（2026-11-10）：控制端编排页 toggle 通道的
     // 远端等价（无乐观锁轻量 update；成功后 server 发 graph.changed）
     toggle: "graph/toggle",

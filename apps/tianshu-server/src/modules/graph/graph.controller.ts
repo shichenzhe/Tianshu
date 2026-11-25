@@ -18,6 +18,7 @@ import { GraphIdDto } from './dto/graph-id.dto';
 import { GraphToggleDto } from './dto/graph-toggle.dto';
 import { GraphRunDto } from './dto/graph-run.dto';
 import { GraphRunAbortDto } from './dto/graph-run-abort.dto';
+import { GraphRunResumeDto } from './dto/graph-run-resume.dto';
 
 /**
  * 编排图控制器（spec §4.1 五端点）：CRUD 薄转 GA-T3 仓储，run/runAbort
@@ -95,5 +96,17 @@ export class GraphController {
   @ApiWrappedOk(inlineSchemas.aborted)
   async abort(@Body() dto: GraphRunAbortDto): Promise<{ aborted: boolean }> {
     return await this.graphService.abortRun(dto.runId);
+  }
+
+  /**
+   * 失败 run 断点续跑（A1 批 Task 3）：202 受理即返回新 {runId}——saver
+   * 在座自断点重入（断点前节点不重执行），降级态退化全新执行 attempt+1
+   */
+  @Post('runResume')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({ summary: '失败 run 断点续跑（202 受理，状态经事件流）' })
+  @ApiWrappedAccepted(inlineSchemas.runId)
+  async resume(@Body() dto: GraphRunResumeDto): Promise<{ runId: number }> {
+    return await this.graphService.resumeRun(dto.runId);
   }
 }

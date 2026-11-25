@@ -17,6 +17,8 @@ const ERROR_CODES = [
   "PROVIDER_MISSING",
   "ASSISTANT_BUILTIN",
   "GRAPH_NOT_RUNNING",
+  // 失败 run 断点续跑：非失败终态拒绝（A1 批 Task 3）
+  "RUN_NOT_RESUMABLE",
   "ARCHIVED_SESSION",
   // workspace:listDir 沙箱越界（外指 symlink 展开出界等），DetailPanel 文件树
   "PATH_OUTSIDE_WORKSPACE",

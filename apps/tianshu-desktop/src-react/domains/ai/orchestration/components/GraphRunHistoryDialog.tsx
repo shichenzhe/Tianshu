@@ -2,12 +2,21 @@
 /** 图运行历史弹窗:GraphApi.runs 分页;graphs-changed(试运行收尾)与
  * tasks-changed(挂图任务运行收尾)双通道失效(app 级 registerQueryInvalidation
  * 前缀覆盖 runs 子 key);行点击展开节点轨迹(spec §4);running 行内嵌手工
- * 中断按钮(cancelTestRun,收尾事件自动刷新状态)。编辑器与工作流列表页共用 */
+ * 中断按钮(cancelTestRun,收尾事件自动刷新状态);failed 行内嵌「从断点
+ * 续跑」按钮(resumeRun,A1 批 Task 3——有 checkpoint 自断点重入,无 saver
+ * 降级全新执行 attempt+1,受理即返回收尾事件自动刷新)。编辑器与工作流
+ * 列表页共用 */
 import { Fragment, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronDown, ChevronLeft, ChevronRight, Square } from "lucide-react";
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
+  Square,
+} from "lucide-react";
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,6 +52,7 @@ export default function GraphRunHistoryDialog({
   const [page, setPage] = useState(1);
   const [expandedId, setExpandedId] = useState<number | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  const [resuming, setResuming] = useState(false);
   const { data } = useQuery({
     queryKey: ["orchestration", "runs", graphId, page],
     queryFn: () => GraphApi.runs(graphId, page),
@@ -80,6 +90,28 @@ export default function GraphRunHistoryDialog({
       toast.error(mapIpcError(e));
     } finally {
       setCancelling(false);
+    }
+  }
+
+  async function handleResumeRun(runId: number) {
+    if (resuming) {
+      return;
+    }
+    setResuming(true);
+    try {
+      await GraphApi.resumeRun(runId);
+      toast.success(t("chat:orchestration.resumeRun.sent"));
+    } catch (e) {
+      // 错误映射（GraphTestRunDialog 同款）：互斥→alreadyRunning，
+      // 其余（RUN_NOT_RESUMABLE 等业务码）经 mapIpcError 拉起 chat:errors
+      const message = e instanceof Error ? e.message : String(e);
+      if (message.includes("GRAPH_ALREADY_RUNNING")) {
+        toast.error(t("chat:orchestration.testRun.alreadyRunning"));
+      } else {
+        toast.error(mapIpcError(e));
+      }
+    } finally {
+      setResuming(false);
     }
   }
 
@@ -141,12 +173,35 @@ export default function GraphRunHistoryDialog({
                               </Badge>
                             )}
                             {run.status === "failed" && (
-                              <Badge
-                                variant="destructive"
-                                title={localizeRunError(run.error, t)}
-                              >
-                                {t("chat:automation.runs.statusFailed")}
-                              </Badge>
+                              <span className="flex items-center gap-1.5">
+                                <Badge
+                                  variant="destructive"
+                                  title={localizeRunError(run.error, t)}
+                                >
+                                  {t("chat:automation.runs.statusFailed")}
+                                </Badge>
+                                <IconTooltip
+                                  label={t(
+                                    "chat:orchestration.resumeRun.button",
+                                  )}
+                                >
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    className="h-6 px-1.5 hover:bg-primary-subtle hover:text-primary"
+                                    disabled={resuming}
+                                    aria-label={t(
+                                      "chat:orchestration.resumeRun.button",
+                                    )}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleResumeRun(run.id);
+                                    }}
+                                  >
+                                    <RotateCcw className="h-3 w-3" />
+                                  </Button>
+                                </IconTooltip>
+                              </span>
                             )}
                             {run.status === "skipped" && (
                               <Badge variant="secondary">

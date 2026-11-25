@@ -22,6 +22,7 @@ import {
   remoteGraphCancelTestRun,
   remoteGraphDelete,
   remoteGraphList,
+  remoteGraphResumeRun,
   remoteGraphRunNodes,
   remoteGraphRunTest,
   remoteGraphRuns,
@@ -272,6 +273,17 @@ export class GraphApi {
     return routeInvoke(
       { ch: "orchestration:cancelTestRun", args: [graphId] },
       (connId) => remoteGraphCancelTestRun(graphId, connId),
+    );
+  }
+
+  /** 失败 run 断点续跑（A1 批 Task 3）：失败 run 触发重入——远端有
+   * checkpoint 自断点续跑（断点前节点不重执行、trace 继承），无 saver
+   * 退化全新执行 attempt+1；非失败终态抛 RUN_NOT_RESUMABLE。受理即返回，
+   * 收尾推 graphs-changed 自动刷新 */
+  static async resumeRun(runId: number): Promise<void> {
+    return routeInvoke(
+      { ch: "orchestration:resumeRun", args: [runId] },
+      (connId) => remoteGraphResumeRun(runId, connId),
     );
   }
 

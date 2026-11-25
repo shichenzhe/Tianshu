@@ -7,6 +7,13 @@
  * DEFAULT_CONTEXT_WINDOW）。价格与窗口为收录时点近似值（各厂商页为准），
  * 用户可在模型表单显式覆盖。
  *
+ * 运行时覆盖层（C4 批 2026-11-25）：host 侧拉取 OpenAI 兼容 /v1/models
+ * 成功后经 registerCatalogOverlay 把远端 id（及上游透出的窗口提示字段）
+ * 注册进进程内覆盖层——lookupModelCatalog 逐候选先查覆盖层（字段级
+ * 叠加：覆盖层给出字段优先，缺席字段静态表补），再落静态表。core 保持
+ * 零网络：拉取在 host（桌面 connectivity / server provider.repository），
+ * 网络失败静默不注册——离线行为与本层引入前完全一致。
+ *
  * 别名容错（lookupModelCatalog 归一序）：小写/去空白 → ollama 冒号 tag
  * （qwen3:8b → qwen3，含 :latest）→ provider 路径前缀（openai/gpt-4o →
  * gpt-4o）→ OpenAI 日期后缀（gpt-4o-2024-07-18 → gpt-4o）→ 显式别名表
@@ -55,6 +62,12 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     priceOutPerMTokens: 2.5,
     tools: true,
   },
+  "kimi-k2-thinking": {
+    contextWindow: 262_144,
+    priceInPerMTokens: 0.6,
+    priceOutPerMTokens: 2.5,
+    tools: true,
+  },
   "moonshot-v1-8k": {
     contextWindow: 8_192,
     priceInPerMTokens: 1.7,
@@ -99,7 +112,26 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     vision: true,
     tools: true,
   },
+  "qwen3-max": {
+    contextWindow: 262_144,
+    priceInPerMTokens: 1.2,
+    priceOutPerMTokens: 6,
+    tools: true,
+  },
+  "qwen3-vl-plus": {
+    contextWindow: 131_072,
+    priceInPerMTokens: 0.28,
+    priceOutPerMTokens: 0.85,
+    vision: true,
+    tools: true,
+  },
   // —— 智谱 GLM ——
+  "glm-4.6": {
+    contextWindow: 200_000,
+    priceInPerMTokens: 0.6,
+    priceOutPerMTokens: 2.2,
+    tools: true,
+  },
   "glm-4.5": {
     contextWindow: 131_072,
     priceInPerMTokens: 0.6,
@@ -180,6 +212,20 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     vision: true,
     tools: true,
   },
+  "gpt-5.1": {
+    contextWindow: 400_000,
+    priceInPerMTokens: 1.25,
+    priceOutPerMTokens: 10,
+    vision: true,
+    tools: true,
+  },
+  "gpt-5-nano": {
+    contextWindow: 400_000,
+    priceInPerMTokens: 0.05,
+    priceOutPerMTokens: 0.4,
+    vision: true,
+    tools: true,
+  },
   o3: {
     contextWindow: 200_000,
     priceInPerMTokens: 2,
@@ -202,6 +248,13 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     tools: true,
   },
   // —— Anthropic ——
+  "claude-opus-4-5": {
+    contextWindow: 200_000,
+    priceInPerMTokens: 5,
+    priceOutPerMTokens: 25,
+    vision: true,
+    tools: true,
+  },
   "claude-opus-4-1": {
     contextWindow: 200_000,
     priceInPerMTokens: 15,
@@ -244,6 +297,13 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     tools: true,
   },
   // —— Google Gemini ——
+  "gemini-3-pro-preview": {
+    contextWindow: 1_048_576,
+    priceInPerMTokens: 2,
+    priceOutPerMTokens: 12,
+    vision: true,
+    tools: true,
+  },
   "gemini-2.5-pro": {
     contextWindow: 1_048_576,
     priceInPerMTokens: 1.25,
@@ -255,6 +315,13 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
     contextWindow: 1_048_576,
     priceInPerMTokens: 0.3,
     priceOutPerMTokens: 2.5,
+    vision: true,
+    tools: true,
+  },
+  "gemini-2.5-flash-lite": {
+    contextWindow: 1_048_576,
+    priceInPerMTokens: 0.1,
+    priceOutPerMTokens: 0.4,
     vision: true,
     tools: true,
   },
@@ -288,6 +355,7 @@ const CATALOG: Record<string, ModelCatalogEntry> = {
   "llama3.1": { contextWindow: 128_000, tools: true },
   "llama3.2": { contextWindow: 128_000, tools: true },
   "llama3.3": { contextWindow: 128_000, tools: true },
+  "llama4-scout": { contextWindow: 10_485_760, tools: true },
   mistral: { contextWindow: 32_768, tools: true },
   "mistral-nemo": { contextWindow: 128_000, tools: true },
   gemma3: { contextWindow: 128_000, vision: true },
@@ -304,7 +372,10 @@ const ALIASES: Record<string, string> = {
   "claude-haiku-4": "claude-haiku-4-5",
   "claude-opus-4": "claude-opus-4-1",
   "deepseek-v3": "deepseek-chat",
+  "deepseek-v3.1": "deepseek-chat",
+  "deepseek-v3.2": "deepseek-chat",
   "kimi-k2": "kimi-k2-instruct",
+  "gemini-3-pro": "gemini-3-pro-preview",
 };
 
 /** OpenAI 日期后缀（gpt-4o-2024-07-18 → gpt-4o） */
@@ -347,14 +418,125 @@ function candidatesOf(rawModelId: string): string[] {
   return out;
 }
 
-/** 目录查找（含别名容错）；未收录返回 undefined */
+/**
+ * 运行时覆盖层（C4）：host 拉 /models 成功后注册的进程内增补条目。
+ * 键为归一化（trim + 小写）的远端模型 id；多次注册合并（多 provider
+ * 并存），不替换——目录是尽力而为的知识层，上游下架旧 id 残留无害。
+ */
+let overlayEntries: Record<string, ModelCatalogEntry> | null = null;
+
+/** 注册键归一：与 lookupModelCatalog 首级候选同口径（trim + 小写） */
+function normalizeOverlayKey(modelId: string): string | null {
+  const key = modelId.trim().toLowerCase();
+  return key || null;
+}
+
+/** 条目净化：剥除值为 undefined 的字段（不让显式 undefined 杀伤静态表同名字段的叠加语义） */
+function sanitizeEntry(entry: ModelCatalogEntry): ModelCatalogEntry {
+  const clean: ModelCatalogEntry = {};
+  for (const [field, value] of Object.entries(entry)) {
+    if (value !== undefined) {
+      clean[field as keyof ModelCatalogEntry] = value;
+    }
+  }
+  return clean;
+}
+
+/**
+ * 注册运行时覆盖层条目（C4）：host 侧拉取 OpenAI 兼容 /v1/models 成功后
+ * 调用（桌面 connectivity.listRemoteModels / server provider.repository
+ * fetchUpstreamModels）；网络失败静默不注册（离线零变化）。纯同步、零
+ * 网络——本模块不发起任何请求。
+ */
+export function registerCatalogOverlay(
+  entries: Record<string, ModelCatalogEntry>,
+): void {
+  if (!overlayEntries) {
+    overlayEntries = {};
+  }
+  for (const [rawKey, rawEntry] of Object.entries(entries)) {
+    const key = normalizeOverlayKey(rawKey);
+    if (!key || rawEntry === null || typeof rawEntry !== "object") {
+      continue;
+    }
+    overlayEntries[key] = sanitizeEntry(rawEntry);
+  }
+}
+
+/** 清空覆盖层（测试复位 / provider 全量重置用）：静态行为完全还原 */
+export function clearCatalogOverlay(): void {
+  overlayEntries = null;
+}
+
+/** /models 行窗口提示字段（各家 OpenAI 兼容实现的非标透出，收录时点） */
+const WINDOW_HINT_FIELDS = [
+  "context_length", // OpenRouter / one-api 系
+  "max_model_len", // vLLM
+  "max_context_length", // LM Studio
+  "inputTokenLimit", // Gemini v1beta（驼峰原生字段名）
+] as const;
+
+/**
+ * /models 行 → 窗口提示提取（C4）：按字段表探测首个可解析正整数（字符串
+ * 数字容收）；未知字段/非正数/非数字返回 undefined（存在性条目照旧）。
+ */
+export function contextWindowHintOf(
+  row: Record<string, unknown>,
+): number | undefined {
+  for (const field of WINDOW_HINT_FIELDS) {
+    const raw = row[field];
+    if (raw === null || raw === undefined) {
+      continue;
+    }
+    const value = typeof raw === "number" ? raw : Number(raw);
+    if (Number.isFinite(value) && value > 0) {
+      return value;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 远端模型清单 → 覆盖层条目（C4 host 侧拉取后注册的纯映射，桌面/server
+ * 单份共用）：每个 id 落存在性条目（{} —— /v1/models 不回价格/能力，仅
+ * 标记「该 id 在此 provider 有效」），上游透出窗口提示字段时携带
+ * contextWindow（vLLM/LM Studio/Gemini 系有值——lookup 时字段级叠加静态
+ * 表，未知 id 即得真实窗口而非 DEFAULT 兜底）。
+ */
+export function catalogOverlayFromRemoteModels(
+  models: ReadonlyArray<{ modelId: string; contextWindow?: number }>,
+): Record<string, ModelCatalogEntry> {
+  const overlay: Record<string, ModelCatalogEntry> = {};
+  for (const model of models) {
+    const key = normalizeOverlayKey(model.modelId);
+    if (!key) {
+      continue;
+    }
+    overlay[key] =
+      model.contextWindow !== undefined && model.contextWindow > 0
+        ? { contextWindow: model.contextWindow }
+        : {};
+  }
+  return overlay;
+}
+
+/** 目录查找（含别名容错 + 运行时覆盖层）；未收录返回 undefined */
 export function lookupModelCatalog(
   modelId: string,
 ): ModelCatalogEntry | undefined {
   for (const candidate of candidatesOf(modelId)) {
-    const entry = CATALOG[candidate];
-    if (entry) {
-      return entry;
+    const overlayEntry = overlayEntries?.[candidate];
+    const staticEntry = CATALOG[candidate];
+    // 逐候选覆盖层优先：字段级叠加（覆盖层给出字段赢，缺席字段静态表补
+    // ——远端 id 恰与静态收录重叠时价格/能力知识不丢）
+    if (overlayEntry && staticEntry) {
+      return { ...staticEntry, ...overlayEntry };
+    }
+    if (overlayEntry) {
+      return overlayEntry;
+    }
+    if (staticEntry) {
+      return staticEntry;
     }
   }
   return undefined;

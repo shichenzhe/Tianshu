@@ -1,6 +1,11 @@
 import request from 'supertest'; // esModuleInterop 开启后 export= 不可命名空间直调
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
+import {
+  clearCatalogOverlay,
+  lookupModelCatalog,
+  registerCatalogOverlay,
+} from '@tianshu/core';
 import { ProviderModule } from 'src/modules/provider/provider.module';
 import { createTestDb, TestDb } from '../support/test-db';
 import { createTestApp, WrappedBody } from '../support/test-app';
@@ -232,23 +237,23 @@ describe('ProviderController (e2e)', () => {
       const id = created.data.models.find(
         (m) => m.providerId === providerId && m.modelId === 'gpt-4o',
       )!.id;
-      expect(
-        await db.prisma.model.findUnique({ where: { id } }),
-      ).toMatchObject({
-        capabilities: '{"vision":true,"tools":true}',
-        priceInPerMTokens: 2.5,
-        priceOutPerMTokens: 10,
-        fallbackModelId: null,
-      });
+      expect(await db.prisma.model.findUnique({ where: { id } })).toMatchObject(
+        {
+          capabilities: '{"vision":true,"tools":true}',
+          priceInPerMTokens: 2.5,
+          priceOutPerMTokens: 10,
+          fallbackModelId: null,
+        },
+      );
 
       // 未传 → 保留现值
       await save({ models: [{ id, providerId, modelId: 'gpt-4o' }] });
-      expect(
-        await db.prisma.model.findUnique({ where: { id } }),
-      ).toMatchObject({
-        capabilities: '{"vision":true,"tools":true}',
-        priceInPerMTokens: 2.5,
-      });
+      expect(await db.prisma.model.findUnique({ where: { id } })).toMatchObject(
+        {
+          capabilities: '{"vision":true,"tools":true}',
+          priceInPerMTokens: 2.5,
+        },
+      );
 
       // 显式 null → 清除
       await save({
@@ -263,13 +268,13 @@ describe('ProviderController (e2e)', () => {
           },
         ],
       });
-      expect(
-        await db.prisma.model.findUnique({ where: { id } }),
-      ).toMatchObject({
-        capabilities: null,
-        priceInPerMTokens: null,
-        priceOutPerMTokens: null,
-      });
+      expect(await db.prisma.model.findUnique({ where: { id } })).toMatchObject(
+        {
+          capabilities: null,
+          priceInPerMTokens: null,
+          priceOutPerMTokens: null,
+        },
+      );
     });
 
     it('provider 更新省略 apiKey/extraHeaders 不清空现值（F4-1：undefined 保留、null 清除）', async () => {
@@ -538,6 +543,7 @@ describe('ProviderController (e2e)', () => {
     const realFetch = global.fetch;
     afterEach(() => {
       (global as { fetch: typeof fetch }).fetch = realFetch;
+      clearCatalogOverlay();
     });
 
     it('fetchModels：openai-compatible 拼 /models 解析 data[].id；连通失败结构化 success=false', async () => {
@@ -559,7 +565,7 @@ describe('ProviderController (e2e)', () => {
         json: async () => ({
           data: [{ id: 'gpt-x', name: 'GPT X' }, { id: 'gpt-y' }],
         }),
-      } as never);
+      });
       const okBody = (
         await post('/provider/fetchModels', { providerId }).expect(200)
       ).body as WrappedBody<{
@@ -586,6 +592,53 @@ describe('ProviderController (e2e)', () => {
       expect(failBody.data.errorCode).toBe('UNREACHABLE');
     });
 
+    it('fetchModels 成功注册目录覆盖层（C4）：窗口提示入 overlay，失败静默不污染', async () => {
+      const seeded = await save({
+        providers: [
+          {
+            name: 'openai',
+            type: 'openai-compatible',
+            baseUrl: 'http://up.test/v1',
+            apiKey: 'sk-1',
+          },
+        ],
+      });
+      const providerId = seeded.data.providers[0].id;
+
+      (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          data: [
+            { id: 'server-model-x', context_length: 777_777 },
+            { id: 'server-bare' },
+          ],
+        }),
+      });
+      await post('/provider/fetchModels', { providerId }).expect(200);
+      // 拉取成功 → 目录覆盖层可见（未收录 id 得真实窗口；裸 id 存在性条目）
+      expect(lookupModelCatalog('server-model-x')).toEqual({
+        contextWindow: 777_777,
+      });
+      expect(lookupModelCatalog('server-bare')).toEqual({});
+      expect(lookupModelCatalog('never-pulled')).toBeUndefined();
+      // wire 形状不扩（协议零变更）：响应模型行仍只有 modelId/name
+      //（下失败段对 fetchModels 再断言即可，见 543 行同款）
+
+      // 失败静默回退：不注册新条目、既有覆盖层保留（离线行为与现状一致）
+      registerCatalogOverlay({ 'pre-registered': { contextWindow: 1 } });
+      (global as { fetch: unknown }).fetch = jest
+        .fn()
+        .mockRejectedValue(new Error('ECONNREFUSED'));
+      const failBody = (
+        await post('/provider/fetchModels', { providerId }).expect(200)
+      ).body as WrappedBody<{ success: boolean; errorCode: string }>;
+      expect(failBody.data.success).toBe(false);
+      expect(failBody.data.errorCode).toBe('UNREACHABLE');
+      expect(lookupModelCatalog('after-fail-model')).toBeUndefined();
+      expect(lookupModelCatalog('pre-registered')?.contextWindow).toBe(1);
+    });
+
     it('test：上游可达即 ok=true；HTTP 非 2xx 即 ok=false', async () => {
       const seeded = await save({
         providers: [
@@ -598,7 +651,7 @@ describe('ProviderController (e2e)', () => {
         ok: true,
         status: 200,
         json: async () => ({ data: [] }),
-      } as never);
+      });
       expect(
         (await post('/provider/test', { providerId }).expect(200)).body.data,
       ).toMatchObject({ ok: true });
@@ -607,7 +660,7 @@ describe('ProviderController (e2e)', () => {
         ok: false,
         status: 401,
         json: async () => ({}),
-      } as never);
+      });
       expect(
         (await post('/provider/test', { providerId }).expect(200)).body.data,
       ).toMatchObject({ ok: false });

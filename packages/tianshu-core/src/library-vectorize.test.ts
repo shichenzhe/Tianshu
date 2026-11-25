@@ -213,9 +213,9 @@ describe("resolveEmbeddingModel 显式绑定（B3 批 Task 4）", () => {
         },
       },
     };
-    await expect(
-      resolveEmbeddingModel(db, { configured: 9 }),
-    ).resolves.toEqual({ id: 9, source: "configured" });
+    await expect(resolveEmbeddingModel(db, { configured: 9 })).resolves.toEqual(
+      { id: 9, source: "configured" },
+    );
     expect(queried).toBe(false);
   });
 

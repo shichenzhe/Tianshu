@@ -1,8 +1,14 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
 import { AIMessageChunk, type BaseMessage } from "@langchain/core/messages";
 import { ChatGenerationChunk, type ChatResult } from "@langchain/core/outputs";
 import { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import {
+  clearCatalogOverlay,
+  effectiveContextWindow,
+  lookupModelCatalog,
+  registerCatalogOverlay,
+} from "@tianshu/core";
 
 // 传递依赖 prisma-client（provider-runtime→secret-field→master-key 链在
 // 模块作用域读 app.isPackaged，无 electron mock 时 import 期即炸）——
@@ -659,5 +665,102 @@ describe("benchModel 测速", () => {
     );
     expect(result.success).toBe(false);
     expect(result.errorCode).toBe("UNSUPPORTED_TYPE_BENCH");
+  });
+});
+
+describe("listRemoteModels 目录覆盖层注册（C4：拉取成功入 overlay，失败静默回退）", () => {
+  afterEach(() => {
+    clearCatalogOverlay();
+  });
+
+  it("成功入 overlay：max_model_len 窗口提示入条目、裸 id 落存在性条目、静态重叠 id 字段级叠加", async () => {
+    const stub = stubFetch([
+      {
+        match: (u) => u.endsWith("/v1/models"),
+        status: 200,
+        body: {
+          data: [
+            { id: "vendor-model-x", max_model_len: 999_999 },
+            { id: "bare-model" },
+            { id: "gpt-4o", context_length: 111_111 },
+          ],
+        },
+      },
+    ]);
+    try {
+      const models = await listRemoteModels({
+        type: "openai-compatible",
+        baseUrl: "https://x.com/v1",
+        apiKey: "sk-1",
+      });
+      // RemoteModel 携带窗口提示（上游有值才带键）
+      expect(models).toEqual([
+        { modelId: "vendor-model-x", contextWindow: 999_999 },
+        { modelId: "bare-model" },
+        { modelId: "gpt-4o", contextWindow: 111_111 },
+      ]);
+      // overlay 生效：未知 id 得真实窗口（不再 DEFAULT 兜底）
+      expect(lookupModelCatalog("vendor-model-x")).toEqual({
+        contextWindow: 999_999,
+      });
+      expect(effectiveContextWindow("vendor-model-x", null, null)).toBe(
+        999_999,
+      );
+      // 存在性条目：无窗口字段，链路照旧回落 provider/DEFAULT
+      expect(lookupModelCatalog("bare-model")).toEqual({});
+      expect(effectiveContextWindow("bare-model", null, 8_192)).toBe(8_192);
+      // 静态重叠 id：overlay 窗口赢、静态价格保留
+      expect(lookupModelCatalog("gpt-4o")).toMatchObject({
+        contextWindow: 111_111,
+        priceInPerMTokens: 2.5,
+      });
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("gemini inputTokenLimit 同样入 overlay（v1beta 行形态）", async () => {
+    const stub = stubFetch([
+      {
+        match: (u) => u.includes("/v1beta/models"),
+        status: 200,
+        body: {
+          models: [{ name: "models/gemini-x", inputTokenLimit: 123_456 }],
+        },
+      },
+    ]);
+    try {
+      const models = await listRemoteModels({
+        type: "gemini",
+        baseUrl: "https://x.com",
+        apiKey: "K",
+      });
+      expect(models).toEqual([{ modelId: "gemini-x", contextWindow: 123_456 }]);
+      expect(lookupModelCatalog("gemini-x")?.contextWindow).toBe(123_456);
+    } finally {
+      stub.restore();
+    }
+  });
+
+  it("失败静默回退：网络失败抛错且不污染目录（离线行为与现状一致）", async () => {
+    registerCatalogOverlay({ "pre-registered": { contextWindow: 1 } });
+    const original = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      throw new Error("ECONNREFUSED");
+    }) as typeof fetch;
+    try {
+      await expect(
+        listRemoteModels({
+          type: "openai-compatible",
+          baseUrl: "https://x.com/v1",
+          apiKey: "sk-1",
+        }),
+      ).rejects.toThrow("ECONNREFUSED");
+      // 未拉到的 id 仍未知；既有 overlay 不被清空
+      expect(lookupModelCatalog("never-pulled-model")).toBeUndefined();
+      expect(lookupModelCatalog("pre-registered")?.contextWindow).toBe(1);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });

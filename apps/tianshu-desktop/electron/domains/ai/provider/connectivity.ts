@@ -1,5 +1,10 @@
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { estimateTokens } from "@tianshu/core";
+import {
+  catalogOverlayFromRemoteModels,
+  estimateTokens,
+  registerCatalogOverlay,
+  contextWindowHintOf,
+} from "@tianshu/core";
 import { classifyError } from "../chat/error-classify";
 import { createChatModel } from "../orchestration/langchain-model-factory";
 import {
@@ -360,6 +365,11 @@ const LIST_TIMEOUT_MS = 10_000;
  * models/ 前缀）、ollama 复用 listOllamaModels；comfyui 无模型列表概念
  * 早退抛错（前端拉取入口已隐藏，此为误用守卫）。非 2xx 抛携
  * statusCode 的 Error("HTTP {status}")，由 repo 层 classifyError 归类。
+ *
+ * C4（2026-11-25）：拉取成功顺带把清单注册进 @tianshu/core 运行时目录
+ * 覆盖层（registerCatalogOverlay——未收录 id 由此得真实窗口而非 DEFAULT
+ * 兜底；上游无窗口字段时仅存在性标记）。失败路径抛错不注册——离线
+ * 行为与本增强前完全一致。
  */
 export async function listRemoteModels(
   provider: ProviderRuntimeInfo,
@@ -374,7 +384,9 @@ export async function listRemoteModels(
   }
   const extra = parseExtraHeaders(provider.extraHeaders);
   if (provider.type === "ollama") {
-    return listOllamaModels(provider.baseUrl);
+    const ollamaModels = await listOllamaModels(provider.baseUrl);
+    registerCatalogOverlay(catalogOverlayFromRemoteModels(ollamaModels));
+    return ollamaModels;
   }
   let url: string;
   const headers: Record<string, string> = { ...extra };
@@ -409,10 +421,12 @@ export async function listRemoteModels(
     });
   }
   const data = (await res.json()) as Record<string, unknown>;
-  return parseRemoteModels(provider.type, data);
+  const models = parseRemoteModels(provider.type, data);
+  registerCatalogOverlay(catalogOverlayFromRemoteModels(models));
+  return models;
 }
 
-/** 各协议响应 → RemoteModel[]（过滤空 id） */
+/** 各协议响应 → RemoteModel[]（过滤空 id；窗口提示字段有值才带键） */
 function parseRemoteModels(
   type: string,
   data: Record<string, unknown>,
@@ -421,20 +435,30 @@ function parseRemoteModels(
     const rows =
       (data.data as Array<Record<string, unknown>> | undefined) ?? [];
     return rows
-      .map((r) => ({
-        modelId: String(r.id ?? ""),
-        ownedBy:
-          r.owned_by !== undefined
-            ? String(r.owned_by)
-            : r.display_name !== undefined
-              ? String(r.display_name)
-              : undefined,
-      }))
+      .map((r) => {
+        const contextWindow = contextWindowHintOf(r);
+        return {
+          modelId: String(r.id ?? ""),
+          ownedBy:
+            r.owned_by !== undefined
+              ? String(r.owned_by)
+              : r.display_name !== undefined
+                ? String(r.display_name)
+                : undefined,
+          ...(contextWindow !== undefined ? { contextWindow } : {}),
+        };
+      })
       .filter((m) => m.modelId !== "");
   }
   const rows =
     (data.models as Array<Record<string, unknown>> | undefined) ?? [];
   return rows
-    .map((r) => ({ modelId: String(r.name ?? "").replace(/^models\//, "") }))
+    .map((r) => {
+      const contextWindow = contextWindowHintOf(r);
+      return {
+        modelId: String(r.name ?? "").replace(/^models\//, ""),
+        ...(contextWindow !== undefined ? { contextWindow } : {}),
+      };
+    })
     .filter((m) => m.modelId !== "");
 }

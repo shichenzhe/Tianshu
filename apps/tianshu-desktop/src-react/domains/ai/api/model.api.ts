@@ -119,6 +119,9 @@ export interface OllamaRemoteModel {
 export interface RemoteModel {
   modelId: string;
   ownedBy?: string;
+  /** 上游 /models 透出的窗口提示（vLLM max_model_len / LM Studio
+   *  max_context_length / Gemini inputTokenLimit 等非标字段；缺席不带键） */
+  contextWindow?: number;
 }
 
 /** 拉取模型列表结构化结果（与 TestConnectionResult 同模式：连通失败是预期结果） */

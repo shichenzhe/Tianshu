@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Model, Prisma, Provider } from '@prisma/client';
 import { REDACTED_SECRET } from '@tianshu/protocol';
+import {
+  catalogOverlayFromRemoteModels,
+  contextWindowHintOf,
+  registerCatalogOverlay,
+} from '@tianshu/core';
 import { openSecret, sealSecret } from 'src/commons/security/secret-field';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
@@ -92,11 +97,11 @@ export class ProviderRepository {
           apiKey:
             apiKey === undefined
               ? existing.apiKey
-              : sealSecret("provider.apiKey", apiKey),
+              : sealSecret('provider.apiKey', apiKey),
           extraHeaders:
             extraHeaders === undefined
               ? existing.extraHeaders
-              : sealSecret("provider.extraHeaders", extraHeaders),
+              : sealSecret('provider.extraHeaders', extraHeaders),
           enabled: item.enabled ?? existing.enabled,
         },
       });
@@ -107,11 +112,8 @@ export class ProviderRepository {
         name: item.name,
         type: item.type,
         baseUrl: item.baseUrl,
-        apiKey: sealSecret("provider.apiKey", apiKey ?? null),
-        extraHeaders: sealSecret(
-          "provider.extraHeaders",
-          extraHeaders ?? null,
-        ),
+        apiKey: sealSecret('provider.apiKey', apiKey ?? null),
+        extraHeaders: sealSecret('provider.extraHeaders', extraHeaders ?? null),
         enabled: item.enabled ?? true,
         userId,
       },
@@ -273,7 +275,11 @@ export class ProviderRepository {
   }
 
   /** 上游 /models 拉取（openai-compatible 与 ollama 两型；其余类型
-   * 结构化不支持）。5s 超时；错误归类 message 携原文 */
+   * 结构化不支持）。5s 超时；错误归类 message 携原文。拉取成功顺带把
+   * 清单注册进 @tianshu/core 运行时目录覆盖层（C4 2026-11-25：未收录
+   * id 经窗口提示字段得真实 contextWindow，裸 id 落存在性标记；本进程
+   * chat-runner 的 effectiveContextWindow 链即刻受益）；失败不注册——
+   * 离线行为与增强前一致 */
   private async fetchUpstreamModels(provider: Provider): Promise<{
     success: boolean;
     errorCode?: string;
@@ -304,18 +310,26 @@ export class ProviderRepository {
         };
       }
       const body = (await res.json()) as {
-        data?: Array<{ id: string; name?: string }>;
+        data?: Array<Record<string, unknown>>;
         models?: Array<{ name: string; model?: string }>;
       };
-      const models =
+      const remote: Array<{
+        modelId: string;
+        name?: string;
+        contextWindow?: number;
+      }> =
         provider.type === 'ollama'
           ? (body.models ?? []).map((m) => ({
               modelId: m.name ?? m.model ?? '',
             }))
           : (body.data ?? []).map((m) => ({
-              modelId: m.id,
-              ...(m.name ? { name: m.name } : {}),
+              modelId: String(m.id ?? ''),
+              ...(m.name !== undefined ? { name: String(m.name) } : {}),
+              ...pickContextWindow(m),
             }));
+      registerCatalogOverlay(catalogOverlayFromRemoteModels(remote));
+      // wire 形状不扩（协议零变更）：contextWindow 仅进程内目录消费
+      const models = remote.map(({ contextWindow: _c, ...m }) => m);
       return { success: true, message: '', models };
     } catch (e) {
       return {
@@ -326,4 +340,12 @@ export class ProviderRepository {
       };
     }
   }
+}
+
+/** /models 行窗口提示 → {contextWindow?}（有值才带键；字段表单份在 core） */
+function pickContextWindow(row: Record<string, unknown>): {
+  contextWindow?: number;
+} {
+  const contextWindow = contextWindowHintOf(row);
+  return contextWindow !== undefined ? { contextWindow } : {};
 }

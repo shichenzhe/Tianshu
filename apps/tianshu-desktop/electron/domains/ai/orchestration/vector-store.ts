@@ -1,13 +1,19 @@
 // electron/domains/ai/orchestration/vector-store.ts
 /**
- * 向量存储 v1（SQLite BLOB/JSON + 内存余弦）：桌面单机万级 chunk 毫秒
- * 级。接口抽象 VectorStore——后续升级 sqlite-vec（同库加扩展）或远端
- * （Qdrant 等，配置切换）时替换实现，节点/执行器零改动。
+ * 向量存储 v1（SQLite BLOB/JSON + 内存余弦）→ B3 升级 vec0 影子索引：
+ * vectorChunk 行仍由 Prisma 独家写入（写路径零变化——upsertChunks/
+ * deleteSourceChunks 的 Prisma transaction 原样），vector-index 维护同库
+ * vec0 影子表并在 searchChunks 里优先 KNN。影子同步 fire-and-forget，
+ * 失败只降级（记日志，检索走本文件旧 JS 余弦路径）不阻断写入；无影子
+ * 数据（旧库/同步失败/KNN 空命中）同样降级——渐进迁移，不强制全量重建。
  * 维度混用防线：块携带 embedding 模型 id，检索按同模型过滤（不同模型
  * 维度不同，余弦无意义）。
  */
+import path from "node:path";
 import { rankBm25, chunkText, type FusedHit } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
+import { databaseDir } from "../../../commons/paths";
+import { getVectorIndex, type VectorIndex } from "./vector-index";
 
 export interface VectorChunkRow {
   seq: number;
@@ -84,9 +90,108 @@ export async function upsertChunks(params: {
       }),
     ),
   ]);
+  scheduleShadowSync("upsertChunks", () =>
+    syncUpsertScope({
+      userId: params.userId,
+      collection: params.collection,
+      sourceName: params.sourceName,
+    }),
+  );
 }
 
-/** 语义检索：按同模型块内存余弦取 topK（collection 空串 = 全集合） */
+/** 影子同步（成功臂）：事务提交后回读 scope 现行行（写路径保持
+ *  $transaction 数组形态零变化，id 经回读获得）——空行=纯删，否则按
+ *  现行 model 整批入影子表 */
+async function syncUpsertScope(scope: {
+  userId: number;
+  collection: string;
+  sourceName: string;
+}): Promise<void> {
+  const idx = resolveVectorIndex();
+  if (idx === null) {
+    return;
+  }
+  const rows = await prisma.vectorChunk.findMany({
+    where: {
+      userId: scope.userId,
+      collection: scope.collection,
+      sourceName: scope.sourceName,
+    },
+    select: { id: true, vector: true, model: true },
+  });
+  if (rows.length === 0) {
+    idx.deleteChunks(scope);
+    return;
+  }
+  idx.syncChunks({
+    ...scope,
+    model: rows[0].model,
+    chunks: rows.map((row) => ({
+      chunkId: row.id,
+      vector: JSON.parse(row.vector) as number[],
+    })),
+  });
+}
+
+/** fire-and-forget 影子同步：失败降级记日志（懒加载 Log——纯 Node 测试
+ *  上下文 electron 模块可能不完整），绝不阻断 Prisma 写路径 */
+function scheduleShadowSync(label: string, task: () => Promise<void>): void {
+  void Promise.resolve()
+    .then(task)
+    .catch(async (e: unknown) => {
+      try {
+        const { default: Log } = await import("../../../commons/Log");
+        Log.warn(`vec0 影子同步失败（降级 JS 检索路径）:${label}`, e);
+      } catch {
+        // 日志面不可用（测试上下文）——静默降级
+      }
+    });
+}
+
+/* ---------- vec0 影子索引解析（注入面 + 不可用粘滞降级） ---------- */
+
+type VectorIndexFactory = () => VectorIndex | null;
+
+/** 打开失败（扩展缺失/库损坏）粘滞降级：本次运行不再重试，恒走 JS 路径 */
+let vec0Unavailable = false;
+
+const defaultVectorIndexFactory: VectorIndexFactory = () => {
+  if (vec0Unavailable) {
+    return null;
+  }
+  try {
+    return getVectorIndex(path.join(databaseDir(), "local.db"));
+  } catch {
+    vec0Unavailable = true;
+    return null;
+  }
+};
+
+let vectorIndexFactory: VectorIndexFactory = defaultVectorIndexFactory;
+
+/** 测试注入面：null 恢复缺省（并清粘滞标记） */
+export function __setVectorIndexFactoryForTests(
+  factory: VectorIndexFactory | null,
+): void {
+  vectorIndexFactory = factory ?? defaultVectorIndexFactory;
+  vec0Unavailable = false;
+}
+
+function resolveVectorIndex(): VectorIndex | null {
+  if (vec0Unavailable) {
+    return null;
+  }
+  try {
+    return vectorIndexFactory();
+  } catch {
+    vec0Unavailable = true;
+    return null;
+  }
+}
+
+/** 语义检索：vec0 KNN 优先（同模型维度影子表在且有数据），降级内存
+ *  余弦（collection 空串 = 全集合）。KNN 空命中 = 影子无该 scope 数据
+ *  （旧库/同步失败）→ 降级——vec0 KNN 是穷举最近邻，scope 有行必非空 */
 export async function searchChunks(params: {
   userId: number;
   collection: string;
@@ -94,6 +199,10 @@ export async function searchChunks(params: {
   queryVector: number[];
   topK: number;
 }): Promise<VectorHit[]> {
+  const vecHits = await searchByVec0(params);
+  if (vecHits !== null) {
+    return vecHits;
+  }
   const rows = await prisma.vectorChunk.findMany({
     where: {
       userId: params.userId,
@@ -110,6 +219,66 @@ export async function searchChunks(params: {
   }));
   hits.sort((a, b) => b.score - a.score);
   return hits.slice(0, params.topK);
+}
+
+/** vec0 KNN 检索：null = 降级信号（影子缺席/空命中/异常），调用方回退
+ *  旧 JS 余弦路径；命中则按距离保序回读行（id-in 收敛，非全量） */
+async function searchByVec0(params: {
+  userId: number;
+  collection: string;
+  model: string;
+  queryVector: number[];
+  topK: number;
+}): Promise<VectorHit[] | null> {
+  const idx = resolveVectorIndex();
+  if (idx === null) {
+    return null;
+  }
+  const dim = params.queryVector.length;
+  if (!idx.hasShadowTable(dim)) {
+    return null;
+  }
+  let knn;
+  try {
+    knn = idx.knnSearch({
+      queryVector: params.queryVector,
+      userId: params.userId,
+      model: params.model,
+      collection: params.collection,
+      topK: params.topK,
+    });
+  } catch {
+    return null;
+  }
+  if (knn.length === 0) {
+    return null;
+  }
+  const rows = await prisma.vectorChunk.findMany({
+    where: {
+      userId: params.userId,
+      model: params.model,
+      ...(params.collection ? { collection: params.collection } : {}),
+      id: { in: knn.map((hit) => hit.chunkId) },
+    },
+    select: { id: true, sourceName: true, collection: true, text: true },
+  });
+  const rowById = new Map(rows.map((row) => [row.id, row]));
+  // 距离保序；陈旧影子条目（Prisma 行已删）跳过不产假命中
+  return knn.flatMap((hit) => {
+    const row = rowById.get(hit.chunkId);
+    if (row === undefined) {
+      return [];
+    }
+    return [
+      {
+        chunkId: hit.chunkId,
+        sourceName: row.sourceName,
+        collection: row.collection,
+        text: row.text,
+        score: 1 - hit.distance,
+      },
+    ];
+  });
 }
 
 /** BM25 全文检索（内存，与 searchChunks 全表余弦同构——FTS5 否决后
@@ -164,5 +333,11 @@ export async function deleteSourceChunks(
 ): Promise<void> {
   await prisma.vectorChunk.deleteMany({
     where: { userId, collection, sourceName },
+  });
+  scheduleShadowSync("deleteSourceChunks", async () => {
+    const idx = resolveVectorIndex();
+    if (idx !== null) {
+      idx.deleteChunks({ userId, collection, sourceName });
+    }
   });
 }

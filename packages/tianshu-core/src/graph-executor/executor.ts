@@ -83,12 +83,14 @@ import type {
   AgentStreamOptions,
   AutomationTaskRow,
   GraphExecutorPorts,
+  GraphRunNodeRecordData,
   GraphRow,
   ProviderRuntimeInfo,
   ResolvedDataSource,
   ResolveDataSourceResult,
   SkillInfo,
 } from "./ports";
+import { clipNodeIo, clipWithOverflow } from "./node-overflow";
 
 export interface TraceEntry {
   id: string;
@@ -1676,9 +1678,9 @@ function previewOf(raw: unknown): string {
 
 /** 节点执行详情落库（去会话化 2026-10-28）：Coze 式运行记录——节点
  * 完整输入/输出落 graphRunNode（单节点测试 runId=null 不落，对齐 Coze
- * 即席试跑）；input/output 截 64KB 对齐 code 节点输出上限 */
-const NODE_IO_LIMIT = 64 * 1024;
-const clipNodeIo = (text: string) => text.slice(0, NODE_IO_LIMIT);
+ * 即席试跑）；input/output/errorOutput 超 64KB 外置资产文件（C3-a，
+ * clipWithOverflow——行内存 2048 前缀 + 外置路径标注，port 缺席/失败
+ * 降级现状截断），常量与降级截断单份在 ./node-overflow */
 
 interface NodeRecordExtra {
   usage?: { promptTokens: number; completionTokens: number };
@@ -1688,7 +1690,7 @@ interface NodeRecordExtra {
   errorOutput?: string;
 }
 
-function nodeRecordData(
+async function nodeRecordData(
   ctx: NodeContext,
   node: GraphNode,
   status: "success" | "failed",
@@ -1696,30 +1698,43 @@ function nodeRecordData(
   output: string,
   startedAt: number,
   extra: NodeRecordExtra,
-) {
+): Promise<GraphRunNodeRecordData> {
+  const ports = graphExecutor();
+  // 三字段同口径外置（C3-a）：field 名入外置文件名尾段；≤64KB 快路径
+  // 与旧 clipNodeIo 逐字节一致
+  const clip = (field: string, value: string) =>
+    clipWithOverflow(value, {
+      runId: ctx.runId,
+      nodeId: node.id,
+      field,
+      writeRunAsset: ports.writeRunAsset,
+    });
+  const inputText = (await clip("input", input)).text;
+  const outputText = (await clip("output", output)).text;
+  const errorOutputText = extra.errorOutput
+    ? (await clip("errorOutput", extra.errorOutput)).text
+    : null;
   return {
     runId: ctx.runId as number,
     nodeId: node.id,
     nodeName: node.name,
     status,
-    input: clipNodeIo(input),
-    output: clipNodeIo(output),
+    input: inputText,
+    output: outputText,
     toolCallsJson: extra.toolCalls ? JSON.stringify(extra.toolCalls) : null,
     promptTokens: extra.usage?.promptTokens,
     completionTokens: extra.usage?.completionTokens,
     durationMs: Date.now() - startedAt,
     startedAt: new Date(startedAt).toISOString(),
     outputImage: extra.outputImage,
-    errorOutput: extra.errorOutput ? clipNodeIo(extra.errorOutput) : null,
+    errorOutput: errorOutputText,
     fallbackJson: extra.fallback ? JSON.stringify(extra.fallback) : null,
   };
 }
 
 /** (runId, nodeId) 复合唯一键 upsert 载体：create/update 同 data 全量覆盖
  * （失败行附加 errorJson）——A3 起经 ports.upsertNodeRecord 注入落库 */
-function upsertNodeRecord(
-  data: ReturnType<typeof nodeRecordData> & { errorJson?: string },
-): Promise<unknown> {
+function upsertNodeRecord(data: GraphRunNodeRecordData): Promise<unknown> {
   return graphExecutor().upsertNodeRecord(data);
 }
 
@@ -1736,7 +1751,7 @@ async function writeNodeRecord(
 ): Promise<void> {
   if (ctx.runId === null) return; // 单节点测试即席，不留痕
   await upsertNodeRecord(
-    nodeRecordData(ctx, node, "success", input, output, startedAt, extra),
+    await nodeRecordData(ctx, node, "success", input, output, startedAt, extra),
   );
 }
 
@@ -1757,7 +1772,15 @@ async function writeNodeFailureRecord(
     ? `${summary}\n【详情】\n${failure.detail}`
     : summary;
   await upsertNodeRecord({
-    ...nodeRecordData(ctx, node, "failed", input, output, startedAt, {}),
+    ...(await nodeRecordData(
+      ctx,
+      node,
+      "failed",
+      input,
+      output,
+      startedAt,
+      {},
+    )),
     errorJson: JSON.stringify({
       code: failure.code,
       message: failure.message,

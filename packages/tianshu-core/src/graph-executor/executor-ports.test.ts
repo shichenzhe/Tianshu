@@ -128,7 +128,14 @@ const makePorts = (model: object = fakeModel) => {
     // 杂项
     log: { warn: () => {}, error: () => {}, info: () => {} },
   };
-  return { ports, createdRuns, finishedRuns, nodeRecords, pushes, finishEvents };
+  return {
+    ports,
+    createdRuns,
+    finishedRuns,
+    nodeRecords,
+    pushes,
+    finishEvents,
+  };
 };
 
 const twoNodeGraph: GraphRow = {
@@ -227,9 +234,7 @@ describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
     expect(
       pushes.filter((p) => p.nodeId === "llm").map((p) => p.status),
     ).toEqual(["running", "success"]);
-    expect(
-      pushes.every((p) => p.runId === 9 && p.graphId === 5),
-    ).toBe(true);
+    expect(pushes.every((p) => p.runId === 9 && p.graphId === 5)).toBe(true);
   });
 
   it("终态事件 publishRunFinished：finalOutput 跨边界取完整值（>200 字不截断）", async () => {
@@ -257,5 +262,75 @@ describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
     expect(finishEvents[0].finalOutput).toBe(LONG_REPLY);
     expect(finishEvents[0].finalOutput?.length).toBeGreaterThan(200);
     expect(finishEvents[0].error).toBeUndefined();
+  });
+});
+
+describe("executeGraphRun 节点超长 IO 外置（C3-a）", () => {
+  it("output 超 64KB：外置文件收全量、行内存 2048 前缀 + 外置标注；graphJsonSnapshot 维持 64KB 裸截断", async () => {
+    const longOutput = "长".repeat(70 * 1024);
+    const { ports, createdRuns, nodeRecords } = makePorts({
+      invoke: vi.fn(async () => ({ content: longOutput })),
+    });
+    const writes: Array<{ relPath: string; content: string }> = [];
+    installGraphExecutor({
+      ...ports,
+      writeRunAsset: async (relPath, content) => {
+        writes.push({ relPath, content });
+        return `/data/workflow-assets/${relPath}`;
+      },
+    });
+    // graphJson 垫过 64KB（JSON 尾随空白合法）：snapshot 与节点产出同轮对照
+    const graph = {
+      ...twoNodeGraph,
+      graphJson: `${twoNodeGraph.graphJson}\n${" ".repeat(70 * 1024)}`,
+    };
+
+    const status = await executeGraphRun({
+      graph,
+      task: null,
+      inputs: { topic: "天枢" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    // 外置只落 output 一份（prompt 与 errorOutput 均在限内）
+    expect(writes.map((w) => w.relPath)).toEqual([
+      "run-assets/9/node-llm-output.txt",
+    ]);
+    expect(writes[0].content).toBe(longOutput);
+    const record = nodeRecords.find((row) => row.nodeId === "llm");
+    expect(record?.output).toBe(
+      `${longOutput.slice(0, 2048)}\n…[已外置 ${70 * 1024} 字符，完整内容: /data/workflow-assets/run-assets/9/node-llm-output.txt]`,
+    );
+    // snapshot 是图定义非产出（Task 4 Step 5 裁定）：恒 64KB 裸截断、无外置标注
+    expect(createdRuns[0].graphJsonSnapshot).toBe(
+      graph.graphJson.slice(0, 64 * 1024),
+    );
+    expect(createdRuns[0].graphJsonSnapshot).not.toContain("…[已外置");
+  });
+
+  it("writeRunAsset 缺席（旧装配面兼容）：节点行降级现状 64KB 裸截断", async () => {
+    const longOutput = "y".repeat(70 * 1024);
+    const { ports, nodeRecords } = makePorts({
+      invoke: vi.fn(async () => ({ content: longOutput })),
+    });
+    installGraphExecutor(ports);
+
+    const status = await executeGraphRun({
+      graph: twoNodeGraph,
+      task: null,
+      inputs: { topic: "天枢" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    const record = nodeRecords.find((row) => row.nodeId === "llm");
+    expect(record?.output).toBe(longOutput.slice(0, 64 * 1024));
   });
 });

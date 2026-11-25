@@ -15,6 +15,8 @@
  * 路径与 vi.mock 目标零改动继续命中。
  */
 import { BrowserWindow, Notification } from "electron";
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import prisma from "../../../commons/prisma-client";
 import {
   skillsDir,
@@ -104,6 +106,21 @@ const ports: GraphExecutorPorts = {
   skillsDir,
   libraryDir,
   workflowAssetsDir,
+  // 节点超长 IO 外置落盘（C3-a，A3 批 Task 4）：relPath 相对
+  // workflowAssetsDir()，全量内容落 run-assets/{runId}/…；返回绝对路径
+  // （人检视 run 历史可直接粘贴打开——数据根相对路径需先知根，展示价值
+  // 低，两端单选绝对路径）；任何失败吞掉返回 null 降级 64KB 截断，
+  // 外置绝不炸 run
+  writeRunAsset: async (relPath, content) => {
+    try {
+      const absPath = path.join(workflowAssetsDir(), relPath);
+      await mkdir(path.dirname(absPath), { recursive: true });
+      await writeFile(absPath, content, "utf8");
+      return absPath;
+    } catch {
+      return null;
+    }
+  },
 
   // ---- 引擎面（LangChain 工厂 + 凭证解密 + ACS3 签名） ----
   // options 缺席时收拢为双参调用：原实现 polishNodePrompt 即两参直调

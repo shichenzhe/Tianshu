@@ -33,6 +33,8 @@
  *    toLangChainTools port 实现内做形状转换。
  * 9. libraryItem 缺表空召回守卫保留（listLibraryFileRows）。
  */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { Logger } from '@nestjs/common';
 import { GraphDefinition } from '@prisma/client';
 import {
@@ -213,6 +215,20 @@ const ports: GraphExecutorPorts = {
   skillsDir: () => rt().skillsDir(),
   libraryDir: () => rt().libraryDir(),
   workflowAssetsDir: () => rt().workflowAssetsDir(),
+  // 节点超长 IO 外置落盘（C3-a，A3 批 Task 4）：relPath 相对
+  // workflowAssetsDir()，全量内容落 run-assets/{runId}/…；返回绝对路径
+  // （与 desktop 装配层单选一致——人检视 run 历史可直接粘贴打开）；任何
+  // 失败吞掉返回 null 降级 64KB 截断，外置绝不炸 run
+  writeRunAsset: async (relPath, content) => {
+    try {
+      const absPath = join(rt().workflowAssetsDir(), relPath);
+      await mkdir(dirname(absPath), { recursive: true });
+      await writeFile(absPath, content, 'utf8');
+      return absPath;
+    } catch {
+      return null;
+    }
+  },
 
   // ---- 引擎面（LangChain 工厂 + 凭证 + 签名） ----
   createChatModel,

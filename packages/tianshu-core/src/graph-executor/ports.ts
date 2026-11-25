@@ -407,6 +407,12 @@ export interface GraphExecutorPorts {
   skillsDir(): string;
   libraryDir(): string;
   workflowAssetsDir(): string;
+  /** 节点超长 IO 外置落盘（C3-a，A3 批 Task 4）：content 为节点产出
+   * 超长 IO（>64KB）的全量落盘，relPath 相对 workflowAssetsDir()
+   * （run-assets/{runId}/node-{nodeId}-{field}.txt）；返回可供展示引用
+   * 的路径（装配层定为准对路径），不可写/失败返回 null——executor 降级
+   * 64KB 截断，外置绝不炸 run。缺席即降级（旧装配面/测试零改动兼容） */
+  writeRunAsset?(relPath: string, content: string): Promise<string | null>;
 
   // ---- 引擎面（LangChain 工厂 + 凭证 + 签名） ----
   /** LangChain 模型构造（desktop langchain-model-factory） */

@@ -45,6 +45,7 @@ export type McpServerMinAggregateOutputType = {
   env: string | null
   url: string | null
   headers: string | null
+  oauthToken: string | null
   enabled: boolean | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -60,6 +61,7 @@ export type McpServerMaxAggregateOutputType = {
   env: string | null
   url: string | null
   headers: string | null
+  oauthToken: string | null
   enabled: boolean | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -75,6 +77,7 @@ export type McpServerCountAggregateOutputType = {
   env: number
   url: number
   headers: number
+  oauthToken: number
   enabled: number
   createdAt: number
   updatedAt: number
@@ -102,6 +105,7 @@ export type McpServerMinAggregateInputType = {
   env?: true
   url?: true
   headers?: true
+  oauthToken?: true
   enabled?: true
   createdAt?: true
   updatedAt?: true
@@ -117,6 +121,7 @@ export type McpServerMaxAggregateInputType = {
   env?: true
   url?: true
   headers?: true
+  oauthToken?: true
   enabled?: true
   createdAt?: true
   updatedAt?: true
@@ -132,6 +137,7 @@ export type McpServerCountAggregateInputType = {
   env?: true
   url?: true
   headers?: true
+  oauthToken?: true
   enabled?: true
   createdAt?: true
   updatedAt?: true
@@ -234,6 +240,7 @@ export type McpServerGroupByOutputType = {
   env: string | null
   url: string | null
   headers: string | null
+  oauthToken: string | null
   enabled: boolean
   createdAt: Date
   updatedAt: Date
@@ -272,6 +279,7 @@ export type mcpServerWhereInput = {
   env?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   url?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   headers?: Prisma.StringNullableFilter<"mcpServer"> | string | null
+  oauthToken?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   enabled?: Prisma.BoolFilter<"mcpServer"> | boolean
   createdAt?: Prisma.DateTimeFilter<"mcpServer"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"mcpServer"> | Date | string
@@ -287,6 +295,7 @@ export type mcpServerOrderByWithRelationInput = {
   env?: Prisma.SortOrderInput | Prisma.SortOrder
   url?: Prisma.SortOrderInput | Prisma.SortOrder
   headers?: Prisma.SortOrderInput | Prisma.SortOrder
+  oauthToken?: Prisma.SortOrderInput | Prisma.SortOrder
   enabled?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -305,6 +314,7 @@ export type mcpServerWhereUniqueInput = Prisma.AtLeast<{
   env?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   url?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   headers?: Prisma.StringNullableFilter<"mcpServer"> | string | null
+  oauthToken?: Prisma.StringNullableFilter<"mcpServer"> | string | null
   enabled?: Prisma.BoolFilter<"mcpServer"> | boolean
   createdAt?: Prisma.DateTimeFilter<"mcpServer"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"mcpServer"> | Date | string
@@ -320,6 +330,7 @@ export type mcpServerOrderByWithAggregationInput = {
   env?: Prisma.SortOrderInput | Prisma.SortOrder
   url?: Prisma.SortOrderInput | Prisma.SortOrder
   headers?: Prisma.SortOrderInput | Prisma.SortOrder
+  oauthToken?: Prisma.SortOrderInput | Prisma.SortOrder
   enabled?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -343,6 +354,7 @@ export type mcpServerScalarWhereWithAggregatesInput = {
   env?: Prisma.StringNullableWithAggregatesFilter<"mcpServer"> | string | null
   url?: Prisma.StringNullableWithAggregatesFilter<"mcpServer"> | string | null
   headers?: Prisma.StringNullableWithAggregatesFilter<"mcpServer"> | string | null
+  oauthToken?: Prisma.StringNullableWithAggregatesFilter<"mcpServer"> | string | null
   enabled?: Prisma.BoolWithAggregatesFilter<"mcpServer"> | boolean
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"mcpServer"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"mcpServer"> | Date | string
@@ -357,6 +369,7 @@ export type mcpServerCreateInput = {
   env?: string | null
   url?: string | null
   headers?: string | null
+  oauthToken?: string | null
   enabled?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -372,6 +385,7 @@ export type mcpServerUncheckedCreateInput = {
   env?: string | null
   url?: string | null
   headers?: string | null
+  oauthToken?: string | null
   enabled?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -386,6 +400,7 @@ export type mcpServerUpdateInput = {
   env?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   url?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   headers?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  oauthToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -401,6 +416,7 @@ export type mcpServerUncheckedUpdateInput = {
   env?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   url?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   headers?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  oauthToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -416,6 +432,7 @@ export type mcpServerCreateManyInput = {
   env?: string | null
   url?: string | null
   headers?: string | null
+  oauthToken?: string | null
   enabled?: boolean
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -430,6 +447,7 @@ export type mcpServerUpdateManyMutationInput = {
   env?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   url?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   headers?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  oauthToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -445,6 +463,7 @@ export type mcpServerUncheckedUpdateManyInput = {
   env?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   url?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   headers?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  oauthToken?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -460,6 +479,7 @@ export type mcpServerCountOrderByAggregateInput = {
   env?: Prisma.SortOrder
   url?: Prisma.SortOrder
   headers?: Prisma.SortOrder
+  oauthToken?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -480,6 +500,7 @@ export type mcpServerMaxOrderByAggregateInput = {
   env?: Prisma.SortOrder
   url?: Prisma.SortOrder
   headers?: Prisma.SortOrder
+  oauthToken?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -495,6 +516,7 @@ export type mcpServerMinOrderByAggregateInput = {
   env?: Prisma.SortOrder
   url?: Prisma.SortOrder
   headers?: Prisma.SortOrder
+  oauthToken?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -517,6 +539,7 @@ export type mcpServerSelect<ExtArgs extends runtime.Types.Extensions.InternalArg
   env?: boolean
   url?: boolean
   headers?: boolean
+  oauthToken?: boolean
   enabled?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -532,6 +555,7 @@ export type mcpServerSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Ext
   env?: boolean
   url?: boolean
   headers?: boolean
+  oauthToken?: boolean
   enabled?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -547,6 +571,7 @@ export type mcpServerSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Ext
   env?: boolean
   url?: boolean
   headers?: boolean
+  oauthToken?: boolean
   enabled?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -562,13 +587,14 @@ export type mcpServerSelectScalar = {
   env?: boolean
   url?: boolean
   headers?: boolean
+  oauthToken?: boolean
   enabled?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   userId?: boolean
 }
 
-export type mcpServerOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "transport" | "command" | "args" | "env" | "url" | "headers" | "enabled" | "createdAt" | "updatedAt" | "userId", ExtArgs["result"]["mcpServer"]>
+export type mcpServerOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "transport" | "command" | "args" | "env" | "url" | "headers" | "oauthToken" | "enabled" | "createdAt" | "updatedAt" | "userId", ExtArgs["result"]["mcpServer"]>
 
 export type $mcpServerPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "mcpServer"
@@ -582,6 +608,7 @@ export type $mcpServerPayload<ExtArgs extends runtime.Types.Extensions.InternalA
     env: string | null
     url: string | null
     headers: string | null
+    oauthToken: string | null
     enabled: boolean
     createdAt: Date
     updatedAt: Date
@@ -1017,6 +1044,7 @@ export interface mcpServerFieldRefs {
   readonly env: Prisma.FieldRef<"mcpServer", 'String'>
   readonly url: Prisma.FieldRef<"mcpServer", 'String'>
   readonly headers: Prisma.FieldRef<"mcpServer", 'String'>
+  readonly oauthToken: Prisma.FieldRef<"mcpServer", 'String'>
   readonly enabled: Prisma.FieldRef<"mcpServer", 'Boolean'>
   readonly createdAt: Prisma.FieldRef<"mcpServer", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"mcpServer", 'DateTime'>

@@ -262,6 +262,7 @@ export const McpServerScalarFieldEnum = {
   env: 'env',
   url: 'url',
   headers: 'headers',
+  oauthToken: 'oauthToken',
   enabled: 'enabled',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',

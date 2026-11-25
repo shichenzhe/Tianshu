@@ -80,6 +80,22 @@ export async function ensureProviderColumns(): Promise<void> {
 }
 
 /**
+ * mcpServer 表加列（B1 MCP OAuth 批 2026-11-25）：oauthToken 密封授权态
+ * 列。启动幂等补建（ensureProviderColumns 先例，不走 v1 快照避免指纹变化
+ * 触发旧库 drop 重建）——SQLite ALTER ADD COLUMN 无 IF NOT EXISTS 形态，
+ * 先查 pragma_table_info 判列存在再补。
+ */
+export async function ensureMcpColumns(): Promise<void> {
+  const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_table_info('mcpServer')",
+  );
+  if (columns.some((col) => col.name === "oauthToken")) return;
+  await prisma.$executeRawUnsafe(
+    "ALTER TABLE mcpServer ADD COLUMN oauthToken TEXT",
+  );
+}
+
+/**
  * 监控事件表建表（token/工具监控 spec §3.2）：启动幂等补建，不走 v1
  * 快照（指纹变化会触发旧库 drop 重建）。须在 initDatabase 之后调用。
  */

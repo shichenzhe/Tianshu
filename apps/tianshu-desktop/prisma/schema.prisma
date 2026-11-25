@@ -171,18 +171,19 @@ model message {
 }
 
 model mcpServer {
-  id        Int      @id @default(autoincrement())
-  name      String
-  transport String
-  command   String?
-  args      String?
-  env       String?
-  url       String?
-  headers   String?
-  enabled   Boolean  @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  userId    Int? // v12 多用户隔离
+  id         Int      @id @default(autoincrement())
+  name       String
+  transport  String
+  command    String?
+  args       String?
+  env        String?
+  url        String?
+  headers    String?
+  oauthToken String? // B1 MCP OAuth：全授权态密封存档（enc:v1 信封，ensureMcpColumns 幂等补列）
+  enabled    Boolean  @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  userId     Int? // v12 多用户隔离
 
   @@index([userId], map: "mcpServer_userId_index")
 }

@@ -1,0 +1,69 @@
+/**
+ * B1 MCP OAuth 批：mcpServer.oauthToken 密封读写（Task 1）。
+ * OAuth 全授权态（clientInformation/tokens/codeVerifier）JSON 序列化后经
+ * sealSecret（enc:v1 信封，provider.apiKey / mcp.headers 同款）落
+ * oauthToken 列；明文仅存在于运行时内存。读侧 openSecret 透明解封，
+ * 解密失败/坏 JSON 容错为 undefined（授权态呈现为缺失，不阻断连接——
+ * 授权态可经授权流重建）。
+ *
+ * 独立模块（非 mcp.repo.ts）原因：消费者 agent/mcp-oauth.ts 与
+ * agent/mcp-manager.ts 不能反向 import mcp.repo（mcp.repo 构造函数注册
+ * IPC 且 import mcp-manager，静态环会破坏 mcp-manager 既有单测的
+ * 无 prisma 依赖面）。
+ */
+import type {
+  OAuthClientInformationMixed,
+  OAuthTokens,
+} from "@modelcontextprotocol/sdk/shared/auth.js";
+import prisma from "../../../commons/prisma-client";
+import { openSecret, sealSecret } from "../../security/secret-field";
+
+/** 密封字段名（sealSecret 域隔离 key） */
+const OAUTH_FIELD = "mcp.oauth";
+
+/**
+ * OAuth 授权态（SDK OAuthClientProvider 全持久面）：
+ * - clientInformation：DCR 动态注册结果（client_id/secret）
+ * - tokens：访问/刷新令牌（含 expires_in）
+ * - codeVerifier：PKCE verifier（半完成授权态跨进程重启恢复用）
+ */
+export interface McpOAuthState {
+  clientInformation?: OAuthClientInformationMixed;
+  tokens?: OAuthTokens;
+  codeVerifier?: string;
+}
+
+/** 密封列原文 → 授权态（空/坏值容错 undefined） */
+function parseState(raw: string | null): McpOAuthState | undefined {
+  if (raw === null || raw === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return undefined;
+    }
+    return parsed as McpOAuthState;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 读侧：行 oauthToken 列（sealed 密文）→ 授权态对象 */
+export async function readOAuthToken(row: {
+  oauthToken?: string | null;
+}): Promise<McpOAuthState | undefined> {
+  return parseState(await openSecret(OAUTH_FIELD, row.oauthToken ?? null));
+}
+
+/** 写侧：授权态密封落库；null 清除（撤销授权/删库语义） */
+export async function writeOAuthToken(
+  id: number,
+  state: McpOAuthState | null,
+): Promise<void> {
+  await prisma.mcpServer.update({
+    where: { id },
+    data: {
+      oauthToken:
+        state === null ? null : await sealSecret(OAUTH_FIELD, JSON.stringify(state)),
+    },
+  });
+}

@@ -65,6 +65,7 @@ import prisma, {
   ensureArtifactTable,
   ensureEventStatMaintenance,
   ensureGraphRunNodeTable,
+  ensureMcpColumns,
   ensureMonitorTables,
   ensureProviderColumns,
   ensureRunSessionColumns,
@@ -153,6 +154,10 @@ export default class Application {
     // provider 表加列（服务商级默认上下文窗口，2026-11-01）：幂等补建
     void ensureProviderColumns().catch((e) =>
       console.error("provider 表加列失败:", e),
+    );
+    // mcpServer 表加列（B1 MCP OAuth：oauthToken 密封授权态）：幂等补建
+    void ensureMcpColumns().catch((e) =>
+      console.error("mcpServer 表加列失败:", e),
     );
     await this.registerServices();
     this.memoryScheduler?.start();

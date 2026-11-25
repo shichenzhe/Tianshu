@@ -7,6 +7,13 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { executeGraphRun } from 'src/core/graph/graph-executor';
 import { graphTestInflight } from 'src/core/graph/graph-inflight';
 import { GraphRepository, type GraphRecord } from './graph.repository';
+
+/** 消耗调度相位的 run 起源族（mirror desktop，review NF-9 门控）：
+ * schedule/catchUp/retry 起因的挂起相位未消费、决议恢复后应推进；
+ * manual/event（runNow 试跑/taskFinished 链式）不消耗调度相位
+ * （runner advanceTask 明文不变量），恢复不得借道 triggerType:'retry'
+ * 推进（once 静默 expired） */
+const SCHEDULE_CONSUMING_TRIGGERS = new Set(['schedule', 'catchUp', 'retry']);
 import type { GraphQueryDto } from './dto/graph-query.dto';
 import type { GraphSaveDto } from './dto/graph-save.dto';
 import type { GraphRunDto } from './dto/graph-run.dto';
@@ -218,13 +225,21 @@ export class GraphService {
     }
     const abort = new AbortController();
     graphTestInflight.set(graph.id, abort);
-    // 挂起恢复推进闭环（mirror desktop，review NF-1 后半）：interrupted
-    // 原行反解任务行传入——恢复 run 收尾经 advanceTaskAfterRun→advanceTask
-    // 推进调度相位（lastRunAt/nextRunAt 前进，挂起环解除；新 run 行并落
-    // taskId 归属）。failed 续跑（T3）相位已在原失败收尾消费——维持
-    // task:null 不双计；任务行缺席（试运行挂起/任务已删）回落试运行语义
+    // 挂起恢复推进闭环（mirror desktop，review NF-1 后半 + NF-9 门控）：
+    // interrupted 原行反解任务行传入——恢复 run 收尾经
+    // advanceTaskAfterRun→advanceTask 推进调度相位（lastRunAt/nextRunAt
+    // 前进，挂起环解除；新 run 行并落 taskId 归属）。门控三面：① failed
+    // 续跑（T3）相位已在原失败收尾消费——维持 task:null 不双计；② NF-9
+    // 原行起源限调度族（schedule/catchUp/retry）——manual（runNow 试跑）/
+    // event（链式触发）起源本就不消耗调度相位（advanceTask 明文不变量），
+    // 恢复 run 恒以 triggerType:'retry' 发射，放行会借道推进（once 任务被
+    // 静默 expired）；retry 起源虽可溯至 manual 根（重试扫描不滤起源），
+    // 但同起源 run 正常完成即推进（既有语义按 run 自身 triggerType），
+    // 恢复与不挂起孪生行为一致，不做链回溯；③ 任务行缺席回落试运行语义
     const task =
-      run.status === 'interrupted' && run.taskId != null
+      run.status === 'interrupted' &&
+      run.taskId != null &&
+      SCHEDULE_CONSUMING_TRIGGERS.has(run.triggerType)
         ? await this.prisma.automationTask.findFirst({
             where: { id: run.taskId, userId: COMPANION_USER_ID },
           })

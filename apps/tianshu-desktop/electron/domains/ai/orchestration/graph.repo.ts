@@ -64,6 +64,12 @@ type RunRow = NonNullable<
 /** 图运行历史分页大小（对齐 automation listRuns 的 PAGE_SIZE=20） */
 const RUN_PAGE_SIZE = 20;
 
+/** 消耗调度相位的 run 起源族（review NF-9 门控）：schedule/catchUp/retry
+ * 起因的挂起相位未消费、决议恢复后应推进；manual/event（runNow 试跑/
+ * taskFinished 链式）不消耗调度相位（automation-runner advanceTask 明文
+ * 不变量），恢复不得借道 triggerType:"retry" 推进（once 静默 expired） */
+const SCHEDULE_CONSUMING_TRIGGERS = new Set(["schedule", "catchUp", "retry"]);
+
 /** 图变更收口推送：试运行收尾后通知渲染层刷新（先例
  * notifyTasksChanged；CRUD 响应即回不推，同 automation repo 语义——
  * IPC 调用方自 invalidate；chat 工具 create/update 写库无前端调用方，
@@ -1088,13 +1094,22 @@ export default class GraphRepository {
     if (graphTestInflight.has(graph.id)) {
       throw new Error("GRAPH_ALREADY_RUNNING");
     }
-    // 挂起恢复推进闭环（review NF-1 后半）：interrupted 原行反解任务行
-    // 传入——恢复 run 收尾经 advanceTaskAfterRun→advanceTask 推进调度相位
-    // （lastRunAt/nextRunAt 前进，挂起环解除；新 run 行并落 taskId 归属）。
-    // failed 续跑（T3）相位已在原失败收尾消费——维持 task:null 不双计；
-    // 任务行缺席（试运行挂起/任务已删/不归本人）回落试运行语义（不推进）
+    // 挂起恢复推进闭环（review NF-1 后半 + NF-9 门控）：interrupted 原行
+    // 反解任务行传入——恢复 run 收尾经 advanceTaskAfterRun→advanceTask 推进
+    // 调度相位（lastRunAt/nextRunAt 前进，挂起环解除；新 run 行并落 taskId
+    // 归属）。门控三面：① failed 续跑（T3）相位已在原失败收尾消费——维持
+    // task:null 不双计；② NF-9 原行起源限调度族（schedule/catchUp/retry）
+    // ——manual（runNow 试跑）/event（链式触发）起源本就不消耗调度相位
+    // （advanceTask 明文不变量），恢复 run 恒以 triggerType:"retry" 发射，
+    // 若放行会借道推进（once 任务被静默 expired）；retry 起源虽可溯至
+    // manual 根（重试扫描不滤起源），但同起源 run 正常完成即推进（既有
+    // advanceTask 语义按 run 自身 triggerType），恢复与不挂起孪生行为
+    // 一致，不做链回溯；③ 任务行缺席（试运行挂起/任务已删/不归本人）回
+    // 落试运行语义（不推进）
     const task =
-      run.status === "interrupted" && run.taskId != null
+      run.status === "interrupted" &&
+      run.taskId != null &&
+      SCHEDULE_CONSUMING_TRIGGERS.has(run.triggerType)
         ? await prisma.automationTask.findFirst({
             where: { id: run.taskId, userId },
           })

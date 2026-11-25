@@ -103,6 +103,66 @@ async function createTask(
   });
 }
 
+/** 审批挂起图 JSON（A1 批 Task 4 review NF-1/NF-9）：prep → gate(approve)
+ * →{true:publish, false:archive}——scheduler/manual 起源任务运行与
+ * runResume 决议恢复共用（真 checkpoints.db 同 thread） */
+function approveGraphJson(modelId: number): string {
+  return JSON.stringify({
+    version: 1,
+    inputSchema: {},
+    nodes: [
+      {
+        id: 'prep',
+        name: '准备',
+        kind: 'llm',
+        modelId,
+        prompt: '起草',
+        tools: false,
+        outputMode: 'text',
+      },
+      {
+        id: 'gate',
+        name: '审批',
+        kind: 'approve',
+        summary: '是否发布 {{nodes.prep.output}}？',
+      },
+      {
+        id: 'publish',
+        name: '发布',
+        kind: 'llm',
+        modelId,
+        prompt: '发布 {{nodes.gate.output}}',
+        tools: false,
+        outputMode: 'text',
+      },
+      {
+        id: 'archive',
+        name: '归档',
+        kind: 'llm',
+        modelId,
+        prompt: '归档 {{nodes.gate.output}}',
+        tools: false,
+        outputMode: 'text',
+      },
+    ],
+    edges: [
+      { from: 'prep', to: 'gate' },
+      {
+        from: 'gate',
+        to: 'publish',
+        condition: { type: 'branch', value: 'true' },
+      },
+      {
+        from: 'gate',
+        to: 'archive',
+        condition: { type: 'branch', value: 'false' },
+      },
+      { from: 'publish', to: 'END' },
+      { from: 'archive', to: 'END' },
+    ],
+  });
+}
+
 /** 假模型注入（runner 的 createChatModel 消费面） */
 function useModel(model: BaseChatModel | HangingChatModel): void {
   createChatModelMock.mockImplementation(() => model);
@@ -663,62 +723,8 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     createChatModelMock.mockImplementation(() => approveModel as never);
     // 审批图：prep → gate(approve) →{true:publish, false:archive}（真
     // checkpoints.db——scheduler 任务运行与 runResume 恢复同 thread）
-    const approveJson = JSON.stringify({
-      version: 1,
-      inputSchema: {},
-      nodes: [
-        {
-          id: 'prep',
-          name: '准备',
-          kind: 'llm',
-          modelId,
-          prompt: '起草',
-          tools: false,
-          outputMode: 'text',
-        },
-        {
-          id: 'gate',
-          name: '审批',
-          kind: 'approve',
-          summary: '是否发布 {{nodes.prep.output}}？',
-        },
-        {
-          id: 'publish',
-          name: '发布',
-          kind: 'llm',
-          modelId,
-          prompt: '发布 {{nodes.gate.output}}',
-          tools: false,
-          outputMode: 'text',
-        },
-        {
-          id: 'archive',
-          name: '归档',
-          kind: 'llm',
-          modelId,
-          prompt: '归档 {{nodes.gate.output}}',
-          tools: false,
-          outputMode: 'text',
-        },
-      ],
-      edges: [
-        { from: 'prep', to: 'gate' },
-        {
-          from: 'gate',
-          to: 'publish',
-          condition: { type: 'branch', value: 'true' },
-        },
-        {
-          from: 'gate',
-          to: 'archive',
-          condition: { type: 'branch', value: 'false' },
-        },
-        { from: 'publish', to: 'END' },
-        { from: 'archive', to: 'END' },
-      ],
-    });
     const graph = await graphRepo.createGraph(
-      { name: '审批挂起图', graphJson: approveJson },
+      { name: '审批挂起图', graphJson: approveGraphJson(modelId) },
       1,
     );
     const task = await createTask(db, wsId, modelId, {
@@ -786,6 +792,77 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
       await db.prisma.automationRun.count({ where: { taskId: task.id } }),
     ).toBe(2);
   }, 25000);
+
+  it('A1 批 Task 4 review NF-9：manual（runNow 试跑）起源挂起 → 决议恢复不消耗调度相位（lastRunAt/nextRunAt 不动，恢复 run 不挂任务）', async () => {
+    // 模型脚本：prep 草稿（manual 挂起轮）→ publish 发布（恢复轮）
+    let modelCalls = 0;
+    const approveModel = {
+      invoke: () => {
+        modelCalls += 1;
+        if (modelCalls > 2) {
+          return Promise.reject(new Error('意外的第三次模型调用'));
+        }
+        return Promise.resolve({
+          content: modelCalls === 1 ? '试跑草稿' : '已发布',
+        });
+      },
+    };
+    createChatModelMock.mockImplementation(() => approveModel as never);
+    const graph = await graphRepo.createGraph(
+      { name: '审批挂起图-手动', graphJson: approveGraphJson(modelId) },
+      1,
+    );
+    // nextRunAt 摆到未来：调度相位不在过去，tick 不会自行触发——本用例
+    // 不 start scheduler，隔离 manual 起源（相位快照前后对照不受污染）
+    const future = new Date(Date.now() + 60 * 60_000);
+    const task = await createTask(db, wsId, modelId, {
+      name: '审批手动试跑任务',
+      targetKind: 'graph',
+      graphId: graph.id,
+      nextRunAt: future,
+    });
+    await automations.runNow(task.id, 1);
+    await waitForDb(async () => {
+      const run = await db.prisma.automationRun.findFirst({
+        where: { taskId: task.id },
+      });
+      if (run?.status !== 'interrupted') throw new Error('未挂起');
+    });
+    const suspendedRun = await db.prisma.automationRun.findFirstOrThrow({
+      where: { taskId: task.id },
+    });
+    expect(suspendedRun.triggerType).toBe('manual');
+    expect(modelCalls).toBe(1);
+
+    // 决议恢复：新 run success，但 manual 起源不消耗调度相位——
+    // lastRunAt 仍 null、nextRunAt 原值不动（恢复 run 恒 retry 触发，
+    // 若借道推进会把未到触发点的 once 任务静默 expired，spec §5 不变量）
+    const service = new GraphService(db.prisma, graphRepo);
+    const { runId: resumedRunId } = await service.resumeRun(
+      suspendedRun.id,
+      true,
+    );
+    await waitForDb(async () => {
+      const resumed = await db.prisma.automationRun.findUniqueOrThrow({
+        where: { id: resumedRunId },
+      });
+      if (resumed.status !== 'success') throw new Error('恢复未完成');
+    });
+    const resumed = await db.prisma.automationRun.findUniqueOrThrow({
+      where: { id: resumedRunId },
+    });
+    expect(resumed.status).toBe('success');
+    expect(resumed.attempt).toBe(2);
+    // 门控直证：恢复 run 行不挂任务（taskId=null——不推进的落库投影）
+    expect(resumed.taskId).toBeNull();
+    expect(modelCalls).toBe(2);
+    const row = await db.prisma.automationTask.findUniqueOrThrow({
+      where: { id: task.id },
+    });
+    expect(row.lastRunAt).toBeNull();
+    expect(row.nextRunAt?.getTime()).toBe(future.getTime());
+    expect(row.status).toBe('active');
+  }, 20000);
 
   it('批3A：catchUpLimit=3 + 错过多个间隔触发点 → 依次补 3 次后 advance 到未来（重放相位）', async () => {
     useModel(

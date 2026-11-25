@@ -970,6 +970,9 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
       ...interruptedRun,
       taskId: 88,
+      // 调度起源（NF-9 门控面）：schedule/catchUp/retry 起因的挂起相位
+      // 未消费、恢复推进成立
+      triggerType: "schedule",
     } as never);
     const taskRow = { id: 88, userId: UID, scheduleJson: "{}" };
     vi.mocked(prisma.automationTask.findFirst).mockClear();
@@ -985,10 +988,28 @@ describe("resumeRun 挂起审批恢复（A1 批 Task 4）", () => {
     expect(params.task).toBe(taskRow);
   });
 
+  it.each(["manual", "event"])(
+    "NF-9：%s 起源挂起（试跑/链式触发）→ 决议恢复不反解任务（task:null——manual/event 不消耗调度相位，恢复 run 的 retry 触发不得借道推进/once 不得静默 expired）",
+    async (origin) => {
+      vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
+        ...interruptedRun,
+        taskId: 88,
+        triggerType: origin,
+      } as never);
+      vi.mocked(prisma.automationTask.findFirst).mockClear();
+      const repo = new GraphRepository();
+      await repo.resumeRun(78, UID, true);
+      expect(prisma.automationTask.findFirst).not.toHaveBeenCalled();
+      const params = vi.mocked(executeGraphRun).mock.calls[0][0];
+      expect(params.task).toBeNull();
+    },
+  );
+
   it("interrupted 但任务行缺席（试运行挂起/任务已删）→ task=null 仍发射（试运行语义，不推进）", async () => {
     vi.mocked(prisma.automationRun.findUnique).mockResolvedValue({
       ...interruptedRun,
       taskId: 88,
+      triggerType: "schedule",
     } as never);
     vi.mocked(prisma.automationTask.findFirst).mockResolvedValue(null);
     const repo = new GraphRepository();

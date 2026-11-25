@@ -67,15 +67,13 @@ interface SaverModules {
 
 let store: CheckpointStore | null = null;
 let saverModules: SaverModules | undefined;
-/** native 不可载降级标记（每进程记一次，防 warn 刷屏） */
+/** 降级标记（载入或构造任一段失败置位；sticky——置位后本进程不再尝试，
+ * 防每次图编译重试构造 + warn 刷屏，review R-1） */
 let saverUnavailable = false;
 
 function loadSaverModules(): SaverModules | undefined {
   if (saverModules) {
     return saverModules;
-  }
-  if (saverUnavailable) {
-    return undefined;
   }
   try {
     const Database = require('better-sqlite3');
@@ -91,11 +89,17 @@ function loadSaverModules(): SaverModules | undefined {
 }
 
 /** saver 懒建单例；载入/构造任一段失败降级 undefined（装配面注空
- * compile 参数；失败 sticky——每进程 warn 一次后不再重试）。路径解析
- * 在 try 外：运行时未装配属配置错误，按现状上抛由调用面处置 */
+ * compile 参数）。降级 sticky 收口于此（review R-1）：标记检查先于
+ * 模块缓存取用——构造失败分支 saverModules 已缓存，若靠
+ * loadSaverModules 内部检查会先命中缓存而绕过标记，导致每次调用
+ * 重试构造 + 重复 warn。路径解析在 try 外：运行时未装配属配置错误，
+ * 按现状上抛由调用面处置 */
 export function getCheckpointSaver(): SqliteSaver | undefined {
   if (store) {
     return store.saver;
+  }
+  if (saverUnavailable) {
+    return undefined;
   }
   const mods = loadSaverModules();
   if (!mods) {

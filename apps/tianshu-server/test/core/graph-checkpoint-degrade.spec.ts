@@ -1,11 +1,15 @@
-// A1 批 Task 2 review F-3（2026-11-26）：server mirror 降级路径用例——
+// A1 批 Task 2 review F-3/R-2（2026-11-26）：server mirror 降级路径用例——
 // native 构造期失败（monorepo 主树 Electron ABI 于系统 Node：bindings 把
 // dlopen 延迟到构造器，require 成功、new Database 抛 ERR_DLOPEN_FAILED）
 // 必须降级停用 saver（compile 注空），图运行行为与未接 checkpointer 的
-// 现状零变化；且降级 sticky（每进程只 warn 一次、不重试构造）。
-// 本文件正是 review Critical F-1 的复现锚：修复前图运行落 failed。
-// better-sqlite3 经 jest.mock 整体顶替（优先级高于 package.json
-// moduleNameMapper 的 .native-node 映射），构造器抛真实 code 形态。
+// 现状零变化；且降级 sticky（全程恰一次构造尝试 + 恰一次 warn——
+// review R-1 锚：修复前每次调用重试构造并重复告警）。
+// better-sqlite3 经 jest.mock 整体顶替（优先级高于 moduleNameMapper 的
+// .native-node 映射）。R-2 教训备案：生产消费面是
+// `const Database = require('better-sqlite3')` 直取模块对象——mock 工厂
+// 返回值即 module.exports，构造器必须直出（先前包在 default 导出里，
+// 生产侧实际抛 "mods.Database is not a constructor"，类体从不执行、
+// 构造计数恒 0，「零重试」断言恒真）。
 jest.mock('better-sqlite3', () => {
   const attempts = { constructorCalls: 0 };
   class AbiMismatchDatabase {
@@ -19,7 +23,8 @@ jest.mock('better-sqlite3', () => {
       throw e;
     }
   }
-  return { __esModule: true, default: AbiMismatchDatabase, attempts };
+  // module.exports 直出构造器（生产 require 直取），attempts 作静态侧信道
+  return Object.assign(AbiMismatchDatabase, { attempts });
 });
 jest.mock('../../src/core/security/command-gate', () => ({
   commandGate: jest.fn(() => 'default'),
@@ -27,6 +32,7 @@ jest.mock('../../src/core/security/command-gate', () => ({
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Logger } from '@nestjs/common';
 import { compileStateGraph } from '@tianshu/core';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { toLangChainTools } from 'src/core/tools/langchain-tool-adapter';
@@ -44,6 +50,13 @@ const attempts = (
     attempts: { constructorCalls: number };
   }
 ).attempts;
+
+/** checkpoint-store 降级 warn 计数（Nest Logger 实例面） */
+let warnSpy: jest.SpyInstance;
+const degradeWarns = (): number =>
+  (warnSpy.mock.calls as Array<[unknown, ...unknown[]]>).filter((call) =>
+    String(call[0]).includes('SqliteSaver'),
+  ).length;
 
 /** 脚本化假模型（两节点图各一答） */
 class FakeInvokeModel {
@@ -153,15 +166,17 @@ const runParams = {
 
 beforeAll(() => {
   installGraphExecutorRuntime(runtimeStub);
+  warnSpy = jest.spyOn(Logger.prototype, 'warn');
 });
 
 afterAll(() => {
+  warnSpy.mockRestore();
   resetGraphExecutorRuntime();
   delete process.env.TIANSHU_DB_URL;
   fs.rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-describe('checkpoint-store 构造期 ABI 失败降级（review F-1/F-3）', () => {
+describe('checkpoint-store 构造期 ABI 失败降级（review F-1/F-3/R-1/R-2）', () => {
   it('构造抛 ERR_DLOPEN_FAILED → saver 停用、图运行仍 success（行为零变化）', async () => {
     const model = new FakeInvokeModel([
       { content: '调研结论' },
@@ -172,17 +187,24 @@ describe('checkpoint-store 构造期 ABI 失败降级（review F-1/F-3）', () =
     expect(outcome).toBe('success');
     expect(getCheckpointSaver()).toBeUndefined();
     expect(fs.existsSync(checkpointsPath)).toBe(false);
+    // 首失败即降级：此后的直呼不再构造
+    expect(attempts.constructorCalls).toBe(1);
+    expect(degradeWarns()).toBe(1);
   });
 
-  it('降级 sticky：第二次图运行不再重试构造（warn 一次语义）', async () => {
-    const before = attempts.constructorCalls;
+  it('降级 sticky：第二次图运行零重试零重复告警（全程恰 1 构造 + 1 warn）', async () => {
     const model = new FakeInvokeModel([
       { content: '调研结论' },
       { content: '最终报告' },
     ]);
     const outcome = await executeGraphRun(runParams, makeDeps(model));
     expect(outcome).toBe('success');
-    expect(attempts.constructorCalls).toBe(before);
+    // R-1 锚：修复前每次 getCheckpointSaver 都重试构造并重复 warn
+    //（模块缓存命中先于降级标记检查），本断言当时必红
+    expect(attempts.constructorCalls).toBe(1);
+    expect(degradeWarns()).toBe(1);
     expect(getCheckpointSaver()).toBeUndefined();
+    expect(attempts.constructorCalls).toBe(1);
+    expect(degradeWarns()).toBe(1);
   });
 });

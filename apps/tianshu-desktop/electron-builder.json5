@@ -17,6 +17,10 @@
     output: "release/${version}"
   },
   files: ["dist", "dist-electron"],
+  // sqlite-vec 平台子包（vec0.dll/.so/.dylib）必须以实体文件存在——
+  // sqlite3_loadExtension 走 OS 文件 API，asar 虚拟路径不可达；运行时
+  // 由 vector-index 把解析路径中的 app.asar 改写为 app.asar.unpacked
+  asarUnpack: ["**/node_modules/sqlite-vec-*/**"],
   // 自动更新真源：GitHub Releases（electron-updater github provider，
   // 公开仓库免 token；打包时固化进 resources/app-update.yml，运行时
   // 原生读取）。发版流水线 release.yml 已把安装包 + latest*.yml 附到

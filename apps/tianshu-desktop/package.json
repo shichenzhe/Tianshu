@@ -27,7 +27,8 @@
     "mermaid": "^12.2.0",
     "moment": "^2.30.1",
     "node-pty": "^1.1.0",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "sqlite-vec": "^0.1.9"
   },
   "devDependencies": {
     "@codemirror/commands": "^6.11.1",

@@ -118,6 +118,10 @@ export default defineConfig(() => {
                   // dependencies=external 互锁铁律——electron-builder 装运
                   // prod 依赖，打包态 require("pg") 才可解析
                   "pg",
+                  // sqlite-vec（B3 向量检索）：纯 JS loader 内部
+                  // require.resolve 平台子包二进制——外部化保运行时解析，
+                  // 打包后经 asarUnpack 落 app.asar.unpacked 实体路径
+                  "sqlite-vec",
                 ],
               },
             },

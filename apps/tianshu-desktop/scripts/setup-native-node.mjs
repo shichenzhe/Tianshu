@@ -48,6 +48,24 @@ const mainVersion = JSON.parse(
   ),
 ).version;
 
+// sqlite-vec（B3 向量检索）同版本入副本：vitest 的 better-sqlite3 吃副本
+// ABI，扩展加载自检（load vec0）也在副本上下文里跑——平台子包
+// （vec0.dll 等）是 SQLite 扩展 ABI，与宿主 node ABI 无关，但副本内
+// 自洽可防根树重装/裁剪后 loader 解析悬空。版本读主树实装值，同不漂移
+const mainSqliteVecVersion = (() => {
+  try {
+    return JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, "node_modules", "sqlite-vec", "package.json"),
+        "utf8",
+      ),
+    ).version;
+  } catch {
+    // 主树未装 sqlite-vec（B3 之前的历史分支复跑本脚本）——跳过不拦
+    return null;
+  }
+})();
+
 // 副本目录预置 package.json（纯占位）。npm 11.19+ 项目作用域安装只认
 // 项目根 package.json 的 allowScripts 字段——根白名单已含 better-sqlite3，
 // 此处再写 allowScripts 会触发 EALLOWSCRIPTS（"--allow-scripts is not
@@ -79,6 +97,7 @@ execFileSync(
     "--prefix",
     targetDir,
     `better-sqlite3@${mainVersion}`,
+    ...(mainSqliteVecVersion ? [`sqlite-vec@${mainSqliteVecVersion}`] : []),
     "--no-save",
     "--no-audit",
     "--no-fund",
@@ -98,3 +117,25 @@ execFileSync(
   ],
   { stdio: "inherit" },
 );
+
+// sqlite-vec load 自检（可选段）：副本上下文里 load 扩展 + vec0 往返。
+// 主树未装 sqlite-vec 时静默跳过；装了但加载失败则非零退出（B3 检索
+// 链依赖扩展，坏了必须在装配期暴露而非检索期降级静默）
+if (mainSqliteVecVersion) {
+  const vecCheck = `
+    const Database = require(${JSON.stringify(
+      path.join(targetDir, "node_modules", "better-sqlite3"),
+    )});
+    const sqliteVec = require(${JSON.stringify(
+      path.join(targetDir, "node_modules", "sqlite-vec"),
+    )});
+    const db = new Database(":memory:");
+    sqliteVec.load(db);
+    db.exec("CREATE VIRTUAL TABLE vec_check USING vec0(a float[2])");
+    db.prepare("INSERT INTO vec_check(rowid, a) VALUES (CAST(? AS INTEGER), ?)").run(1, new Float32Array([1, 0]));
+    const rows = db.prepare("SELECT rowid FROM vec_check WHERE a MATCH ? LIMIT 1").all(new Float32Array([1, 0]));
+    if (rows.length !== 1) throw new Error("vec0 KNN 往返失败: " + JSON.stringify(rows));
+    console.log("[setup-native-node] 副本 sqlite-vec 自检通过");
+  `;
+  execFileSync("node", ["-e", vecCheck], { stdio: "inherit" });
+}

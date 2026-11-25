@@ -78,7 +78,7 @@ describe("runToolCall 命令判定门", () => {
   it("block：直接拒绝 + blocked 审计（source=blacklist），不触审批", async () => {
     const agent = makeAgent({ decideCommand: () => "block" });
     const out = await runToolCall(makeRunCommandTool(), agent, "t1", CMD);
-    expect(out).toContain("程序黑名单");
+    expect(out.text).toContain("程序黑名单");
     expect(agent.approvals).toHaveLength(0);
     expect(agent.events[0]).toMatchObject({
       eventType: "command-safety.blocked",
@@ -107,7 +107,7 @@ describe("runToolCall 命令判定门", () => {
       fullAccess: () => true,
     });
     const out = await runToolCall(makeRunCommandTool(), agent, "t3", CMD);
-    expect(out).toContain("无人值守");
+    expect(out.text).toContain("无人值守");
     expect(agent.approvals).toHaveLength(0);
     expect(agent.events[0]).toMatchObject({
       eventType: "command-safety.rejected",
@@ -120,7 +120,7 @@ describe("runToolCall 命令判定门", () => {
     const agent = makeAgent({ decideCommand: () => "allow" });
     const out = await runToolCall(makeRunCommandTool(), agent, "t4", CMD);
     expect(agent.approvals).toHaveLength(0);
-    expect(out).toContain("退出码 0");
+    expect(out.text).toContain("退出码 0");
     expect(
       agent.events.some((e) => e.eventType === "command-safety.allow-listed"),
     ).toBe(true);
@@ -130,7 +130,7 @@ describe("runToolCall 命令判定门", () => {
     const gated = makeAgent({ decideCommand: () => "default" });
     const out = await runToolCall(makeRunCommandTool(), gated, "t5", CMD);
     expect(gated.approvals).toHaveLength(0);
-    expect(out).toContain("退出码 0");
+    expect(out.text).toContain("退出码 0");
     const full = makeAgent({
       decideCommand: () => "default",
       fullAccess: () => true,
@@ -182,7 +182,7 @@ describe("runToolCall 权限放宽", () => {
       command: "ls -la",
     });
     // 成功输出断言照同文件既有用例（t4）：真实执行退出码 0
-    expect(out).toContain("退出码 0");
+    expect(out.text).toContain("退出码 0");
     expect(agent.requestApproval).not.toHaveBeenCalled();
   });
 
@@ -233,7 +233,7 @@ describe("runToolCall 权限放宽", () => {
     const out = await runToolCall(runCommandDef, agent, "c5", {
       command: "sudo reboot",
     });
-    expect(out).toContain("无人值守");
+    expect(out.text).toContain("无人值守");
     expect(agent.requestApproval).not.toHaveBeenCalled();
   });
 

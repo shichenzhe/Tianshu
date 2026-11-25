@@ -83,7 +83,7 @@ describe("runToolCall 记忆抑制面（参数级审批批）", () => {
       undefined,
     );
     expect(requestApproval).not.toHaveBeenCalled();
-    expect(out).toBe("done");
+    expect(out.text).toBe("done");
   });
 
   it("bash cmdAsk 未命中记忆照旧挂审批（行为不回归）", async () => {
@@ -201,7 +201,7 @@ describe("内置敏感路径 × 记忆行（子不变量钉死，2026-11-05 终�
       content: "x",
     });
     expect(approvals).toHaveLength(1); // block 面仍拦（未被参数级记忆抑制）
-    expect(denied).toContain("用户拒绝了此操作");
+    expect(denied.text).toContain("用户拒绝了此操作");
     expect(touched).toEqual([]); // pattern 行未命中：lastUsedAt 不回写
 
     // —— 对照（已声明设计）：整工具行（无 pattern）全参数抑制 block 面，
@@ -220,7 +220,7 @@ describe("内置敏感路径 × 记忆行（子不变量钉死，2026-11-05 终�
       content: "x",
     });
     expect(approvals).toHaveLength(1); // 仍只有上一次——整工具行免审直执行
-    expect(out).toBe("已写入");
+    expect(out.text).toBe("已写入");
     expect(touched).toEqual([2]); // 整工具行命中并回写 lastUsedAt
   });
 });

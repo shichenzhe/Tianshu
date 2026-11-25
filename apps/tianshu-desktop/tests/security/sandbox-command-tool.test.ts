@@ -199,7 +199,7 @@ describe("runToolCall 判定链不变集成（spec §7/§10）", () => {
     const out = await runToolCall(makeRunCommandTool(), agent, "s1", {
       command: "echo hi",
     });
-    expect(out).toContain("程序黑名单");
+    expect(out.text).toContain("程序黑名单");
     expect(agent.requestApproval).not.toHaveBeenCalled();
   });
 
@@ -209,7 +209,7 @@ describe("runToolCall 判定链不变集成（spec §7/§10）", () => {
     const out = await runToolCall(makeRunCommandTool(), agent, "s2", {
       command: "echo hi",
     });
-    expect(out).toContain("退出码 0");
+    expect(out.text).toContain("退出码 0");
     expect(agent.requestApproval).not.toHaveBeenCalled();
     if (process.platform === "darwin") {
       expect(
@@ -233,7 +233,7 @@ describe("runToolCall 判定链不变集成（spec §7/§10）", () => {
     const out = await runToolCall(makeRunCommandTool(), agent, "s4", {
       command: "rm -rf /Users/x/data",
     });
-    expect(out).toContain("安全策略拦截");
+    expect(out.text).toContain("安全策略拦截");
     expect(
       agent.events.some((e) => e.eventType === "command-safety.sandbox"),
     ).toBe(false);

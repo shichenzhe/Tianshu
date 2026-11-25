@@ -41,6 +41,18 @@ const TOOL_ABORTED_OUTPUT = "已中断";
 const TOOL_OUTPUT_SLICE = 2000;
 
 /**
+ * runToolCall 返回（C1 批 Task 3）：text = 回喂模型的文案（错误臂已带
+ * 「错误:」前缀，由 toolResultText 单点生成）；error = 本次调用是否以
+ * 错误/拒绝/中止收场——denied 与 aborted 同归 error: true，具体终态以
+ * finalStates 记录区分（落库块 state 判定单源）。server mirror 在
+ * C1 Task 5 同构此签名。
+ */
+export interface ToolRunOutcome {
+  text: string;
+  error: boolean;
+}
+
+/**
  * agent 上下文（P1）：工具执行与审批所需的最小注入集，
  * 由 ChatService 装配（prisma / ApprovalCoordinator），runChatStream 保持纯函数可测
  */
@@ -484,7 +496,7 @@ export async function runToolCall(
   abortSignal: AbortSignal | undefined,
   onChunk?: (chunk: ChatStreamChunk) => void,
   finalStates?: Map<string, ToolCallBlock["state"]>,
-): Promise<string> {
+): Promise<ToolRunOutcome> {
   const gate = resolveCommandGate(agent, def.name, input);
   if (gate === "block") {
     finalStates?.set(toolCallId, "denied");
@@ -500,7 +512,7 @@ export async function runToolCall(
     emitCommandEvent(agent, input, "command-safety.blocked", "blocked", {
       source: "blacklist",
     });
-    return COMMAND_BLOCKED_OUTPUT;
+    return { text: COMMAND_BLOCKED_OUTPUT, error: true };
   }
   // 危险分级（2026-10-24 权限放宽 spec §4.5）：HIGH/CRITICAL 两档均审批
   // （full 亦不豁免，对齐 WorkBuddy bypass "requires confirmation every
@@ -520,7 +532,7 @@ export async function runToolCall(
       reason: "unattended",
       risk: commandRisk,
     });
-    return COMMAND_UNATTENDED_OUTPUT;
+    return { text: COMMAND_UNATTENDED_OUTPUT, error: true };
   }
   if (commandRisk) {
     emitCommandEvent(agent, input, "command-safety.needs-approval", "info", {
@@ -541,7 +553,7 @@ export async function runToolCall(
     emitCommandEvent(agent, input, "command-safety.rejected", "rejected", {
       reason: "unattended",
     });
-    return COMMAND_UNATTENDED_OUTPUT;
+    return { text: COMMAND_UNATTENDED_OUTPUT, error: true };
   }
   if (gate === "ask") {
     emitCommandEvent(agent, input, "command-safety.needs-approval", "info", {});
@@ -569,7 +581,7 @@ export async function runToolCall(
     emitFileEvent(agent, input, "file-safety.rejected", "rejected", {
       reason: "unattended",
     });
-    return FILE_UNATTENDED_OUTPUT;
+    return { text: FILE_UNATTENDED_OUTPUT, error: true };
   }
   if (fileGateDecision === "block") {
     emitFileEvent(agent, input, "file-safety.needs-approval", "info", {
@@ -600,7 +612,7 @@ export async function runToolCall(
         reason: "unattended",
       },
     );
-    return BULK_UNATTENDED_OUTPUT;
+    return { text: BULK_UNATTENDED_OUTPUT, error: true };
   }
   if (bulkEstimate !== null) {
     emitFileEvent(
@@ -685,7 +697,7 @@ export async function runToolCall(
     );
     if (decision === "aborted") {
       finalStates?.set(toolCallId, "error");
-      return TOOL_ABORTED_OUTPUT;
+      return { text: TOOL_ABORTED_OUTPUT, error: true };
     }
     if (decision === "denied") {
       finalStates?.set(toolCallId, "denied");
@@ -702,7 +714,7 @@ export async function runToolCall(
         decision,
         summarizeArgs(def.name, input),
       );
-      return TOOL_DENIED_OUTPUT;
+      return { text: TOOL_DENIED_OUTPUT, error: true };
     }
     // aborted/denied 均已 return，此处必为 approved（SP1 审计：批准决议）
     agent.onApprovalResolved?.(
@@ -729,11 +741,18 @@ export async function runToolCall(
   );
   // 错误判定走结构化协议（C1 批 Task 2）：错误臂 → error 终态，回喂
   // 模型/进 chunk 的文案由 toolResultText 统一收口（错误臂补「错误:」前缀）
-  const state = isToolError(output) ? "error" : "done";
+  const error = isToolError(output);
   const text = toolResultText(output);
-  if (abortSignal?.aborted) {
-    return text;
+  // 错误终态登记（C1 批 Task 3）：错误臂显式落 finalStates——最终块
+  // state=error 从此有显式记录来源，不再依赖 chunk 文案回放推断；
+  // 置于中止早退之前，竞速双输（执行报错 × 流中止）也不丢登记
+  if (error) {
+    finalStates?.set(toolCallId, "error");
   }
+  if (abortSignal?.aborted) {
+    return { text, error };
+  }
+  const state = error ? "error" : "done";
   onChunk?.({
     type: "tool-update",
     toolCallId,
@@ -747,5 +766,5 @@ export async function runToolCall(
     state,
     durationMs: Date.now() - toolStartedAt,
   });
-  return text;
+  return { text, error };
 }

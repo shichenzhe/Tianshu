@@ -73,7 +73,7 @@ describe("runToolCall 文件判定门", () => {
       agent.events.some((e) => e.eventType === "file-safety.needs-approval"),
     ).toBe(true);
     // 直执行真实读取（内容 x 带行号前缀回喂）
-    expect(out).toContain("1| x");
+    expect(out.text).toContain("1| x");
   });
 
   it("block + unattended：强制拒绝，不触审批", async () => {
@@ -85,7 +85,7 @@ describe("runToolCall 文件判定门", () => {
     const out = await runToolCall(makeFileTool("read"), agent, "f2", {
       path: "secret/k.pem",
     });
-    expect(out).toContain("无人值守");
+    expect(out.text).toContain("无人值守");
     expect(agent.approvals).toHaveLength(0);
     expect(agent.events[0]).toMatchObject({
       eventType: "file-safety.rejected",
@@ -101,7 +101,7 @@ describe("runToolCall 文件判定门", () => {
       content: "hi",
     });
     expect(agent.approvals).toHaveLength(0);
-    expect(out).toContain("已写入");
+    expect(out.text).toContain("已写入");
     expect(
       agent.events.some((e) => e.eventType === "file-safety.allow-listed"),
     ).toBe(true);
@@ -114,20 +114,20 @@ describe("runToolCall 文件判定门", () => {
       content: "x",
     });
     expect(w.approvals).toHaveLength(0);
-    expect(wout).toContain("已写入");
+    expect(wout.text).toContain("已写入");
     const r = makeAgent({ decideFileAccess: () => "default" });
     const rout = await runToolCall(makeFileTool("read"), r, "f5", {
       path: "normal.txt",
     });
     expect(r.approvals).toHaveLength(0);
-    expect(rout).toContain("hello");
+    expect(rout.text).toContain("hello");
   });
 
   it("ls 无 path 参数不判定（直执行）", async () => {
     const agent = makeAgent({ decideFileAccess: () => "block" });
     const out = await runToolCall(makeFileTool("ls"), agent, "f6", {});
     expect(agent.approvals).toHaveLength(0);
-    expect(out).not.toContain("错误");
+    expect(out.text).not.toContain("错误");
   });
 
   it("grep 不在文件门内（无判定不回归）", async () => {
@@ -151,7 +151,7 @@ describe("write 直执行（权限放宽）", () => {
       content: "x",
     });
     expect(agent.approvals).toHaveLength(0);
-    expect(out).toContain("已写入");
+    expect(out.text).toContain("已写入");
     expect(
       agent.events.some(
         (e) =>

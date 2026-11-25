@@ -456,7 +456,7 @@ describe("runToolCall 链路（授权双层放行落地）", () => {
     );
     // resolveFileGate 透传授权清单：越界路径成功 resolve 并到达 gate
     expect(decideFileAccess).toHaveBeenCalledWith(grantedFile, ws);
-    expect(out).toContain("hello");
+    expect(out.text).toContain("hello");
   });
 
   it("write 授权路径：直执行免审（权限放宽 spec §4.4），写盘成功", async () => {
@@ -477,7 +477,7 @@ describe("runToolCall 链路（授权双层放行落地）", () => {
     );
     // 授权路径 gate=default 非 block：直执行不挂审批（审批面只剩 block）
     expect(approvals).toHaveLength(0);
-    expect(out).toContain("已写入");
+    expect(out.text).toContain("已写入");
     expect(fs.readFileSync(grantedFile, "utf8")).toBe("改写");
   });
 
@@ -497,7 +497,7 @@ describe("runToolCall 链路（授权双层放行落地）", () => {
       { path: path.join(libDir, "2.md") },
       undefined,
     );
-    expect(out).toContain("路径超出工作空间范围");
+    expect(out.text).toContain("路径超出工作空间范围");
     expect(approvals).toHaveLength(0);
   });
 });

@@ -76,7 +76,7 @@ describe("批量删除预估门", () => {
         (e) => e.eventType === "data-safety.bulk-delete-needs-approval",
       ),
     ).toBe(true);
-    expect(out).toContain("回收站"); // 直执行（mock trashItem）
+    expect(out.text).toContain("回收站"); // 直执行（mock trashItem）
   });
   it("unattended → 强拒不触审批 + rejected 事件", async () => {
     const agent = makeAgent({
@@ -91,7 +91,7 @@ describe("批量删除预估门", () => {
       { path: "." },
       undefined,
     );
-    expect(out).toContain("无人值守");
+    expect(out.text).toContain("无人值守");
     expect(agent.approvals).toHaveLength(0);
     expect(agent.events[0]).toMatchObject({
       eventType: "data-safety.bulk-delete-rejected",
@@ -114,7 +114,7 @@ describe("批量删除预估门", () => {
       undefined,
     );
     expect(agent.approvals).toHaveLength(0);
-    expect(out).toContain("回收站");
+    expect(out.text).toContain("回收站");
   });
   it("rm 黑名单路径 → SP3 文件门 block 生效（强制审批；default 档验证面）", async () => {
     const secret = path.join(WS, "secret");
@@ -147,7 +147,7 @@ describe("批量删除预估门", () => {
       undefined,
     );
     expect(agent.approvals).toHaveLength(0);
-    expect(out).toContain("x");
+    expect(out.text).toContain("x");
   });
   it("阈值 10000（钳制后上限）+ 超上限文件目录 → 仍强制审批（无 dead-zone；default 档验证面）", async () => {
     const huge = path.join(WS, "huge");
@@ -179,6 +179,6 @@ describe("批量删除预估门", () => {
         (e) => e.eventType === "data-safety.bulk-delete-needs-approval",
       ),
     ).toBe(true);
-    expect(out).toContain("回收站"); // 审批通过后执行（mock trashItem）
+    expect(out.text).toContain("回收站"); // 审批通过后执行（mock trashItem）
   }, 20000);
 });

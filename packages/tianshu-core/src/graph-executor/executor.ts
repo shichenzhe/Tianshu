@@ -147,10 +147,21 @@ export interface GraphRunParams {
 }
 
 /** 依赖注入 seam：测试经模块 mock 替换三件，产线取 ports 注入的
- * 宿主实现（desktop 经装配层 mock 链继续生效） */
+ * 宿主实现（desktop 经装配层 mock 链继续生效）。toLangChainTools 的
+ * defs 参数取宽松 unknown[]（方法语法参数双变）——宿主真实适配器的
+ * ToolDefinition 与 core ExecutorToolDefinition 存在 documented 类型缝隙
+ * （ToolResult string 判别联合 vs object 投影，desktop 装配层同注），
+ * deps seam 是宿主注入面，宽松形让 server spec 直注本厂适配器零改动；
+ * 运行时流经的即宿主原对象（装配层 collectTools 产出）零转换 */
 export interface GraphExecutorDeps {
-  createChatModel: GraphExecutorPorts["createChatModel"];
-  toLangChainTools: GraphExecutorPorts["toLangChainTools"];
+  createChatModel(
+    ...args: Parameters<GraphExecutorPorts["createChatModel"]>
+  ): ReturnType<GraphExecutorPorts["createChatModel"]>;
+  toLangChainTools(
+    defs: unknown[],
+    agent: Parameters<GraphExecutorPorts["toLangChainTools"]>[1],
+    opts: Parameters<GraphExecutorPorts["toLangChainTools"]>[2],
+  ): ReturnType<GraphExecutorPorts["toLangChainTools"]>;
   compileStateGraph: typeof compileStateGraph;
 }
 
@@ -158,7 +169,11 @@ const defaultDeps: GraphExecutorDeps = {
   createChatModel: (provider, modelId, options) =>
     graphExecutor().createChatModel(provider, modelId, options),
   toLangChainTools: (defs, agent, opts) =>
-    graphExecutor().toLangChainTools(defs, agent, opts),
+    graphExecutor().toLangChainTools(
+      defs as Parameters<GraphExecutorPorts["toLangChainTools"]>[0],
+      agent,
+      opts,
+    ),
   compileStateGraph,
 };
 
@@ -274,6 +289,9 @@ interface FinishParams {
   /** 监控埋点：事件归属用户（task 缺席时由调用方回退图归属） */
   userId?: number | null;
   error?: RunError;
+  /** 终态 output（成功路径最后成功节点完整 output——graph.run.updated 终态
+   * 投影源，server 独有消费面经 publishRunFinished port 跨边界） */
+  finalOutput?: string;
   /** 调度相位重放基点（批3A）：advanceTaskAfterRun 透传 advanceTask */
   replayAt?: Date;
 }
@@ -376,13 +394,13 @@ async function runGraph(
       return [
         node.id,
         async (state: GraphRunState) => {
-          notifyNodeStatus(params.graph.id, node.id, "running");
+          notifyNodeStatus(runId, params.graph.id, node.id, "running");
           try {
             const result = await inner(state);
-            notifyNodeStatus(params.graph.id, node.id, "success");
+            notifyNodeStatus(runId, params.graph.id, node.id, "success");
             return result;
           } catch (e) {
-            notifyNodeStatus(params.graph.id, node.id, "failed");
+            notifyNodeStatus(runId, params.graph.id, node.id, "failed");
             throw e;
           }
         },
@@ -410,10 +428,11 @@ async function runGraph(
       },
     );
     appendSkippedEntries(json, ctx.trace);
-    await finishRun({ ...base, status: "success" });
+    const output = finalOutputOf(ctx.trace, result);
+    await finishRun({ ...base, status: "success", finalOutput: output });
     return {
       status: "success",
-      output: finalOutputOf(ctx.trace, result),
+      output,
       nodeOutputs: nodeOutputsOf(result),
       runId,
     };
@@ -1884,6 +1903,25 @@ async function finishRun(p: FinishParams): Promise<"success" | "failed"> {
     // 不向调用方抛（P2025 类预期冲突；外层兜底会把二次 finishRun 抛错
     // 误判为新失败）
     ports.log.warn("图运行收尾落库失败（run 行可能已删除）", p.runId, e);
+  }
+  // run 终态事件（server graph.run.updated 投影源）：位于 run 行收尾之后、
+  // 任务调度推进之前（server 现位次逐字对齐）；desktop 不注入不发。
+  // finalOutput 跨边界取完整值（不经 trace 预览重建）
+  try {
+    ports.publishRunFinished?.({
+      runId: p.runId,
+      graphId: p.graphId,
+      status: p.status,
+      ...(p.finalOutput !== undefined ? { finalOutput: p.finalOutput } : {}),
+      ...(p.error
+        ? { error: { code: p.error.code, formatted: formatRunError(p.error) } }
+        : {}),
+      promptTokens: tokens?.promptTokens,
+      completionTokens: tokens?.completionTokens,
+      durationMs: Date.now() - p.startedAt,
+    });
+  } catch {
+    // 事件投影尽力而为（无事件出口/测试环境静默，绝不影响收尾链）
   }
   await advanceTaskAfterRun(p);
   ports.emitAutomationChanged?.(p.task?.id ?? 0);
@@ -3476,9 +3514,11 @@ async function downloadComfyImage(
   }
 }
 
-/** 节点状态实时推送（试运行画布高亮）：容错（测试环境无 BrowserWindow
- * 时不炸），事件 payload {graphId, nodeId, status} */
+/** 节点状态实时推送（试运行画布高亮）：容错（测试环境无通道时不炸），
+ * 事件 payload {runId, graphId, nodeId, status}——runId 归属执行中的 run
+ * （子图执行即子图自身 run，Task 3 前置 ruling 贯通） */
 function notifyNodeStatus(
+  runId: number,
   graphId: number,
   nodeId: string,
   status: "running" | "success" | "failed",
@@ -3486,7 +3526,7 @@ function notifyNodeStatus(
   try {
     // 推送通道 port：desktop=BrowserWindow 广播 orchestration:node-status；
     // server=graph.run.updated progress 投影——装配层接线
-    graphExecutor().pushNodeStatus({ graphId, nodeId, status });
+    graphExecutor().pushNodeStatus({ runId, graphId, nodeId, status });
   } catch {
     // 推送尽力而为（无窗口/测试环境静默）
   }

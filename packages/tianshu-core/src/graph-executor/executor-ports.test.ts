@@ -19,6 +19,12 @@ const fakeModel = {
   invoke: vi.fn(async () => ({ content: "你好，世界" })),
 };
 
+/** 长 output 模型（>200 字）：finalOutput 跨边界取完整值的非截断直证 */
+const LONG_REPLY = `${"长".repeat(260)}（完）`;
+const longModel = {
+  invoke: vi.fn(async () => ({ content: LONG_REPLY })),
+};
+
 interface FinishRecord {
   runId: number;
   status: string;
@@ -26,11 +32,23 @@ interface FinishRecord {
   error: string | null;
 }
 
-const makePorts = () => {
+const makePorts = (model: object = fakeModel) => {
   const createdRuns: Array<Record<string, unknown>> = [];
   const finishedRuns: FinishRecord[] = [];
   const nodeRecords: Array<Record<string, unknown>> = [];
-  const pushes: Array<{ graphId: number; nodeId: string; status: string }> = [];
+  const pushes: Array<{
+    runId: number;
+    graphId: number;
+    nodeId: string;
+    status: string;
+  }> = [];
+  const finishEvents: Array<{
+    runId: number;
+    graphId: number;
+    status: string;
+    finalOutput?: string;
+    error?: { code: string; formatted: string };
+  }> = [];
   const ports: GraphExecutorPorts = {
     // 数据面：内存 run 库
     createRunRow: async (data) => {
@@ -71,12 +89,15 @@ const makePorts = () => {
     notify: () => "shown",
     recordMonitorEvents: () => {},
     emitAutomationChanged: () => {},
+    publishRunFinished: (payload) => {
+      finishEvents.push(payload);
+    },
     // 路径面
     skillsDir: () => "/tmp/tianshu-core-smoke/skills",
     libraryDir: () => "/tmp/tianshu-core-smoke/library",
     workflowAssetsDir: () => "/tmp/tianshu-core-smoke/workflow-assets",
     // 引擎面：fake 模型（deps seam 同款形态）
-    createChatModel: () => fakeModel as unknown as BaseChatModel,
+    createChatModel: () => model as unknown as BaseChatModel,
     toLangChainTools: () => [],
     openProviderSecrets: async (row) => ({
       apiKey: row.apiKey ?? undefined,
@@ -107,7 +128,7 @@ const makePorts = () => {
     // 杂项
     log: { warn: () => {}, error: () => {}, info: () => {} },
   };
-  return { ports, createdRuns, finishedRuns, nodeRecords, pushes };
+  return { ports, createdRuns, finishedRuns, nodeRecords, pushes, finishEvents };
 };
 
 const twoNodeGraph: GraphRow = {
@@ -202,9 +223,39 @@ describe("executeGraphRun ports 冒烟（start→llm→END）", () => {
       status: "success",
       output: "你好，世界",
     });
-    // 节点状态推送：llm 先 running 后 success
+    // 节点状态推送：llm 先 running 后 success，载荷必带归属 runId
     expect(
       pushes.filter((p) => p.nodeId === "llm").map((p) => p.status),
     ).toEqual(["running", "success"]);
+    expect(
+      pushes.every((p) => p.runId === 9 && p.graphId === 5),
+    ).toBe(true);
+  });
+
+  it("终态事件 publishRunFinished：finalOutput 跨边界取完整值（>200 字不截断）", async () => {
+    const { ports, finishEvents } = makePorts(longModel);
+    installGraphExecutor(ports);
+
+    const status = await executeGraphRun({
+      graph: twoNodeGraph,
+      task: null,
+      inputs: { topic: "天枢" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    expect(finishEvents).toHaveLength(1);
+    expect(finishEvents[0]).toMatchObject({
+      runId: 9,
+      graphId: 5,
+      status: "success",
+    });
+    // 完整输出直证：长于 trace 预览 200 字上限仍逐字一致
+    expect(finishEvents[0].finalOutput).toBe(LONG_REPLY);
+    expect(finishEvents[0].finalOutput?.length).toBeGreaterThan(200);
+    expect(finishEvents[0].error).toBeUndefined();
   });
 });

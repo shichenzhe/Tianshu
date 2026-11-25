@@ -166,11 +166,32 @@ export interface ToolAdapterOptions {
 export type NotifyOutcome = "shown" | "no_channel" | "send_failed";
 
 /** 节点状态实时推送载荷（desktop=orchestration:node-status 广播；
- * server=graph.run.updated progress 投影） */
+ * server=graph.run.updated progress 投影——runId 必带（协议
+ * GraphRunUpdatedPayload 必填，Task 3 前置 2026-11-25 ruling）；desktop
+ * 广播透传多一字段向后兼容，UI 按 nodeId/status 消费） */
 export interface GraphNodeStatusPayload {
+  /** 归属 run（子图执行即子图自身 run） */
+  runId: number;
   graphId: number;
   nodeId: string;
   status: "running" | "success" | "failed";
+}
+
+/** run 终态事件载荷（server graph.run.updated 终态投影源；desktop 不注入
+ * publishRunFinished 不发——Task 3 前置 ruling：finalOutput 跨边界取完整值，
+ * 不经 trace 200 字预览重建） */
+export interface GraphRunFinishedPayload {
+  runId: number;
+  graphId: number;
+  status: "success" | "failed";
+  /** 成功路径最后成功节点完整输出（失败路径缺席） */
+  finalOutput?: string;
+  /** 失败聚合：code 供 aborted 展示精化判定，formatted 为 run 表 error
+   * 同源文案（node:<id> <code>: <msg> 截 500） */
+  error?: { code: string; formatted: string };
+  promptTokens?: number;
+  completionTokens?: number;
+  durationMs: number;
 }
 
 /** run 行创建载荷（desktop prisma.automationRun.create data 同形；执行
@@ -378,6 +399,9 @@ export interface GraphExecutorPorts {
   recordMonitorEvents(params: GraphMonitorEventsParams): void | Promise<void>;
   /** automation 变更广播（desktop finishRun 尾部；server 未注入跳过） */
   emitAutomationChanged?(taskId: number): void;
+  /** run 终态事件（server graph.run.updated 终态投影源；run 行收尾落库
+   * 后、任务调度推进前触发——desktop 不注入走既有 emitAutomationChanged） */
+  publishRunFinished?(payload: GraphRunFinishedPayload): void;
 
   // ---- 路径面（数据根三目录） ----
   skillsDir(): string;

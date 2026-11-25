@@ -81,14 +81,12 @@ const ports: GraphExecutorPorts = {
   },
 
   // ---- 推送面 ----
-  pushNodeStatus: ({ graphId, nodeId, status }) => {
+  // 载荷照透（含 Task 3 前置新增的 runId）：desktop UI 按 nodeId/status
+  // 消费，多一字段向后兼容——透传保持 core 载荷单源
+  pushNodeStatus: (payload) => {
     try {
       for (const win of BrowserWindow.getAllWindows()) {
-        win.webContents.send("orchestration:node-status", {
-          graphId,
-          nodeId,
-          status,
-        });
+        win.webContents.send("orchestration:node-status", payload);
       }
     } catch {
       // 推送尽力而为（无窗口/测试环境静默）

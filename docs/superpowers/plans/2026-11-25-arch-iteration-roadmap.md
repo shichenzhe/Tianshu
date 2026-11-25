@@ -117,3 +117,12 @@
 - 会话级后台任务/跨重启 session resume（聊天面）
 - model-catalog 社区目录源（LiteLLM 式）
 - webhook 公网触发面（server 侧自动化触发器扩展）
+- **B1 安全加固**：MCP OAuth 发现的 AS 端点（token/DCR/refresh）fetch 绕过网络门——需恶意 MCP 行配置为前提；安全加固批处理
+- **sqlite-vec 0.2.x ANN 升级pass**：一并解决 BM25 全表 O(N) 扫描预算、vec0 会话级不重试、50ms 检索目标（0.1.x 暴力扫根因）
+
+## 批 1 收尾 deferred 台账（final review 2026-11-25 triage，入批时消化）
+
+- **→ 批 2 A1 消化**：①A3 core 清理——defaultDeps 条件透传 + 装配层 2 处 `as` 类型桥 retire（ports execute 类型放宽）；②run-assets 外置文件清理路径（挂在 A1 的 run 生命周期/删除面）
+- **→ 批 4 B4 消化**：C4 catalog vision/tools 字段零消费（模型能力元数据与 token 计数/缓存天然同批）
+- **→ 批 6 C2 消化**：①node-run-dialog.tsx:50 过时唯一性注释勘误；②多轮节点早期 trace 钻取取末轮全文的粒度语义（trace 钻取粒度本就是 C2 主题）
+- **Drop（验证无害/无需动作）**：server eager db-client import（better-sqlite3 12 首次 new 才加载原生绑定，实证无害）、T5 三处顺带格式化、B1 statuses 冗余 guard、B1 rename 丢 oauthToken（update() 不含该列，实证非问题）、B1 降级明文姿态（桌面 OAuth by design）、B1 same-tick 残留（窗口收窄数个量级+失败安全）、B3 并发 upsert 影子竞态（下次检索自愈）、B3 完整打包复验（T7 已完成验证）

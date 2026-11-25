@@ -439,6 +439,48 @@ describe("混合检索 + 可选 rerank（B3 批 Task 5）", () => {
     expect(out).toContain("相似度 0.98】片段乙");
   });
 
+  it("混合命中分数展示：cosine 命中带相似度、BM25-only 命中抑制分数（review 修复波）", async () => {
+    const db = makeDb({
+      latestModel: "9",
+      chunkRows: [
+        {
+          id: 1,
+          sourceName: "发版流程.md",
+          collection: "library",
+          text: "发版流程说明",
+        },
+        {
+          id: 3,
+          sourceName: "其他资料.md",
+          collection: "library",
+          text: "发版流程附录内容",
+        },
+      ],
+      byWhere: (where) =>
+        (where.name as { in: string[] }).in.map((name) => ({
+          id: 3,
+          name,
+          updatedAt: new Date(),
+        })),
+    });
+    // 向量只召回 发版流程.md；其他资料.md 仅靠 BM25 文本命中进融合
+    const search = vi.fn(async () => [vhit(1, "发版流程.md", "片段甲", 0.9)]);
+    const out = await makeLibrarySearchTool({
+      db,
+      embed: async () => [[0.1]],
+      search,
+    }).execute(ctx(), { query: "发版流程" });
+    // cosine 来源命中：相似度照常展示
+    expect(out).toContain("相似度 0.90】片段甲");
+    // BM25-only 命中：RRF 贡献分（~0.02）不得冠「相似度」误导消费方
+    const otherLine = out
+      .split("\n\n")
+      .find((line) => line.includes("其他资料.md"));
+    expect(otherLine).toBeDefined();
+    expect(otherLine).toContain("【其他资料.md（条目 #3）】");
+    expect(otherLine).not.toContain("相似度");
+  });
+
   it("rerank 失败静默跳过：输出回落融合序（不 fail 不丢命中）", async () => {
     const db = makeDb({
       latestModel: "9",

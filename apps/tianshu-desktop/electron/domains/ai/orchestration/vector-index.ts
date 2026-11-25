@@ -78,6 +78,8 @@ export interface VectorIndex {
   syncChunks(params: VecUpsertParams): void;
   /** 条目级影子删除 */
   deleteChunks(params: VecDeleteParams): void;
+  /** 对账删除（检索回读发现的陈旧 chunk_id 直删；返回删除数） */
+  deleteChunkIds(dim: number, chunkIds: number[]): number;
   /** 维度 KNN：影子表不存在返回 []（降级信号），其余异常向上抛 */
   knnSearch(params: VecKnnParams): VecKnnHit[];
   /** 影子表是否已建（该维度是否有数据面） */
@@ -271,6 +273,26 @@ class VectorIndexImpl implements VectorIndex {
         )
         .all() as Array<{ name: string }>
     ).map((row) => row.name);
+  }
+
+  /** 对账删除：按 chunk_id 直删陈旧影子行（检索回读发现的悬空 id——
+   *  影子 deleteChunks 失败等残留）。影子表缺席/空集返回 0 */
+  deleteChunkIds(dim: number, chunkIds: number[]): number {
+    this.assertOpen();
+    assertDim(dim);
+    if (chunkIds.length === 0 || !this.hasShadowTable(dim)) {
+      return 0;
+    }
+    const del = this.db.prepare(
+      `DELETE FROM ${tableNameOf(dim)} WHERE chunk_id = CAST(? AS INTEGER)`,
+    );
+    let removed = 0;
+    this.db.transaction(() => {
+      for (const chunkId of chunkIds) {
+        removed += del.run(chunkId).changes;
+      }
+    })();
+    return removed;
   }
 
   knnSearch(params: VecKnnParams): VecKnnHit[] {

@@ -247,6 +247,60 @@ describe("vector-store vec0 切换（B3 Task 3）", () => {
     ).toEqual([]);
   });
 
+  it("KNN 全陈旧（Prisma 行已删）→ 对账清理 + 降级 JS 路径出真实结果（review 修复波）", async () => {
+    // 影子表存留 3 条陈旧 id（影子 deleteChunks 异步失败等场景），
+    // Prisma 侧库非空——检索不得把本可算出的活结果藏成 []
+    idx.syncChunks({
+      userId: 1,
+      collection: "lib",
+      sourceName: "a",
+      model: "5",
+      chunks: [
+        { chunkId: 301, vector: [1, 0, 0, 0] },
+        { chunkId: 302, vector: [1, 0, 0, 0] },
+        { chunkId: 303, vector: [1, 0, 0, 0] },
+      ],
+    });
+    const jsRows = [
+      {
+        id: 9,
+        sourceName: "live",
+        collection: "lib",
+        text: "活块",
+        vector: JSON.stringify([1, 0, 0, 0]),
+      },
+    ];
+    vi.mocked(prisma.vectorChunk.findMany).mockImplementation((async (args: {
+      where?: Record<string, unknown>;
+    }) => {
+      // 按 where 形态分派：vec0 回读（id-in）全空 = 陈旧；JS 全量路径返回活行
+      if (args?.where && "id" in args.where) {
+        return [];
+      }
+      return jsRows;
+    }) as unknown as typeof prisma.vectorChunk.findMany);
+    const hits = await searchChunks({
+      userId: 1,
+      collection: "lib",
+      model: "5",
+      queryVector: [1, 0, 0, 0],
+      topK: 5,
+    });
+    // 降级 JS 路径返回真实结果而非 []
+    expect(hits.map((h) => h.chunkId)).toEqual([9]);
+    expect(hits[0].sourceName).toBe("live");
+    // 对账删除（reconcile）：陈旧影子行被顺手清，不再占 KNN 位
+    expect(
+      idx.knnSearch({
+        queryVector: [1, 0, 0, 0],
+        userId: 1,
+        model: "5",
+        collection: "lib",
+        topK: 5,
+      }),
+    ).toEqual([]);
+  });
+
   it("vec0 整体不可用（factory null）：检索降级 + upsert/delete 不炸", async () => {
     __setVectorIndexFactoryForTests(() => null);
     vi.mocked(prisma.vectorChunk.findMany).mockResolvedValue([

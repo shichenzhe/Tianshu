@@ -173,11 +173,20 @@ async function searchByFilename(
   return `资料库命中 ${rows.length} 条：\n${lines.join("\n")}`;
 }
 
+/** 展示命中：score null = 非相似度量纲命中（BM25-only 进融合，RRF 贡献
+ *  分 ~0.02 与 cosine 混排展示误导消费方——review 修复波），抑制「相似
+ *  度」段退化为【名（条目 #id）】片段 */
+interface DisplayHit {
+  sourceName: string;
+  text: string;
+  score: number | null;
+}
+
 /** 命中 →「【名（条目 #id）｜相似度 x.xx】片段」回喂文本（server
  *  library-tools formatHits 同形；孤儿块无 libraryItem 行时回退纯
  *  sourceName，不因回联缺行丢命中） */
 function formatHits(
-  hits: readonly VectorHit[],
+  hits: readonly DisplayHit[],
   entryIdByName: ReadonlyMap<string, number>,
 ): string {
   return hits
@@ -187,7 +196,9 @@ function formatHits(
         entryId === undefined
           ? hit.sourceName
           : `${hit.sourceName}（条目 #${entryId}）`;
-      return `【${title}｜相似度 ${hit.score.toFixed(2)}】${hit.text}`;
+      const scoreSegment =
+        hit.score === null ? "" : `｜相似度 ${hit.score.toFixed(2)}`;
+      return `【${title}${scoreSegment}】${hit.text}`;
     })
     .join("\n\n");
 }
@@ -463,18 +474,27 @@ export function makeLibrarySearchTool(
       }
       // 可选重排：reranker 模型在配时按 relevance 重排（失败静默跳过）
       const reranked = await rerankHits(db, deps, trimmed, fused);
-      // 显示分：重排生效用 relevance；纯融合序用向量余弦（RRF 分量纲
-      // 不同），无向量分（BM25 独占命中）回落融合分——输出格式不变
+      // 显示分（review 修复波）：重排生效用 relevance；纯融合序用向量
+      // 余弦——BM25-only 命中无余弦可比，RRF 贡献分量纲不同不可冒充
+      // 相似度，置 null 抑制分数段（不误导消费 LLM）
       const cosineByChunkId = new Map(
         vecHits.map((hit) => [hit.chunkId, hit.score]),
       );
-      const finalHits = (reranked ?? fused).map((hit) => ({
-        ...hit,
-        score:
-          reranked !== null
-            ? hit.score
-            : (cosineByChunkId.get(hit.chunkId) ?? hit.score),
-      }));
+      const finalHits: DisplayHit[] = (reranked ?? fused).map((hit) => {
+        if (reranked !== null) {
+          return {
+            sourceName: hit.sourceName,
+            text: hit.text,
+            score: hit.score,
+          };
+        }
+        const cosine = cosineByChunkId.get(hit.chunkId);
+        return {
+          sourceName: hit.sourceName,
+          text: hit.text,
+          score: cosine !== undefined ? cosine : null,
+        };
+      });
       // 命中块回联条目（精确名批量读；folder/他用户行天然排除）
       const entries = await db.libraryItem.findMany({
         where: {

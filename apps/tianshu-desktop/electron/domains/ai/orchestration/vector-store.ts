@@ -221,8 +221,9 @@ export async function searchChunks(params: {
   return hits.slice(0, params.topK);
 }
 
-/** vec0 KNN 检索：null = 降级信号（影子缺席/空命中/异常），调用方回退
- *  旧 JS 余弦路径；命中则按距离保序回读行（id-in 收敛，非全量） */
+/** vec0 KNN 检索：null = 降级信号（影子缺席/空命中/异常/KNN 全陈旧），
+ *  调用方回退旧 JS 余弦路径；命中则按距离保序回读行（id-in 收敛，非
+ *  全量），陈旧影子行顺手对账删除 */
 async function searchByVec0(params: {
   userId: number;
   collection: string;
@@ -263,7 +264,24 @@ async function searchByVec0(params: {
     select: { id: true, sourceName: true, collection: true, text: true },
   });
   const rowById = new Map(rows.map((row) => [row.id, row]));
-  // 距离保序；陈旧影子条目（Prisma 行已删）跳过不产假命中
+  // 对账（reconcile）：回读缺席的 chunk_id = 陈旧影子行（影子删除失败
+  // 等残留），顺手直删防长期占 KNN 位——best-effort，失败不碍降级
+  const staleIds = knn
+    .filter((hit) => !rowById.has(hit.chunkId))
+    .map((hit) => hit.chunkId);
+  if (staleIds.length > 0) {
+    try {
+      idx.deleteChunkIds(dim, staleIds);
+    } catch {
+      // 对账失败无碍本次检索
+    }
+  }
+  if (rows.length === 0) {
+    // KNN 全陈旧：影子数据不可信——降级 JS 路径出活结果，不得返回 []
+    // 把本可算出的结果藏掉（review 修复波）
+    return null;
+  }
+  // 距离保序；陈旧影子条目已对账清理，此处只余活行
   return knn.flatMap((hit) => {
     const row = rowById.get(hit.chunkId);
     if (row === undefined) {

@@ -68,11 +68,20 @@ describe("runToolCall ToolRunOutcome（C1 批 Task 3）", () => {
     );
     expect(outcome).toEqual({ text: "错误: x", error: true });
     expect(finalStates.get("c-err")).toBe("error");
-    expect(
-      chunks.filter((c) => c.type === "tool-update"),
-    ).toEqual([
-      { type: "tool-update", toolCallId: "c-err", toolName: "read", state: "running" },
-      { type: "tool-update", toolCallId: "c-err", toolName: "read", state: "error", output: "错误: x" },
+    expect(chunks.filter((c) => c.type === "tool-update")).toEqual([
+      {
+        type: "tool-update",
+        toolCallId: "c-err",
+        toolName: "read",
+        state: "running",
+      },
+      {
+        type: "tool-update",
+        toolCallId: "c-err",
+        toolName: "read",
+        state: "error",
+        output: "错误: x",
+      },
     ]);
     expect(events).toEqual([
       { toolName: "read", state: "error", durationMs: expect.any(Number) },
@@ -138,5 +147,36 @@ describe("runToolCall ToolRunOutcome（C1 批 Task 3）", () => {
     const outcome = await pending;
     expect(outcome).toEqual({ text: "已中断", error: true });
     expect(finalStates.get("c-aborted")).toBe("error");
+  });
+
+  it("执行中止（raceWithAbort onAbort 胜出）→ 同口径 error: true，「已中断」原文不加前缀", async () => {
+    const chunks: ChatStreamChunk[] = [];
+    const events: Array<{ toolName: string; state: string }> = [];
+    const finalStates = new Map<string, "done" | "denied" | "error">();
+    const controller = new AbortController();
+    const pending = runToolCall(
+      // execute 永挂：abort 竞速必走 onAbort 分支（spec §4.5 中止兜底）
+      { ...makeDef("never"), execute: () => new Promise<ToolResult>(() => {}) },
+      makeAgent({ toolStats: (e) => events.push(e) }),
+      "c-exec-abort",
+      {},
+      controller.signal,
+      (c) => chunks.push(c),
+      finalStates,
+    );
+    controller.abort();
+    const outcome = await pending;
+    expect(outcome).toEqual({ text: "已中断", error: true });
+    expect(finalStates.get("c-exec-abort")).toBe("error");
+    // 中止早退不发终态 chunk / toolStats（spec §4.2 口径保持）：只有 running
+    expect(chunks.filter((c) => c.type === "tool-update")).toEqual([
+      {
+        type: "tool-update",
+        toolCallId: "c-exec-abort",
+        toolName: "read",
+        state: "running",
+      },
+    ]);
+    expect(events).toEqual([]);
   });
 });

@@ -5,10 +5,12 @@ import { z } from "zod";
 vi.mock("../../electron/domains/ai/agent/tool-gate", () => ({
   // C1 批 Task 3：runToolCall 返回 ToolRunOutcome（text + error），
   // ok 埋点与回喂文案分别取 outcome.error / outcome.text
-  runToolCall: vi.fn(async (_d: unknown, _a: unknown, _id: string, input: unknown) => ({
-    text: `ok:${JSON.stringify(input)}`,
-    error: false,
-  })),
+  runToolCall: vi.fn(
+    async (_d: unknown, _a: unknown, _id: string, input: unknown) => ({
+      text: `ok:${JSON.stringify(input)}`,
+      error: false,
+    }),
+  ),
 }));
 
 import { runToolCall } from "../../electron/domains/ai/agent/tool-gate";

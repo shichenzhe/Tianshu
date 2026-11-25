@@ -41,11 +41,13 @@ const TOOL_ABORTED_OUTPUT = "已中断";
 const TOOL_OUTPUT_SLICE = 2000;
 
 /**
- * runToolCall 返回（C1 批 Task 3）：text = 回喂模型的文案（错误臂已带
- * 「错误:」前缀，由 toolResultText 单点生成）；error = 本次调用是否以
- * 错误/拒绝/中止收场——denied 与 aborted 同归 error: true，具体终态以
- * finalStates 记录区分（落库块 state 判定单源）。server mirror 在
- * C1 Task 5 同构此签名。
+ * runToolCall 返回（C1 批 Task 3，fix r1 统一不变量）：text = 回喂模型的
+ * 文案（错误臂由 toolResultText 统一补「错误:」前缀；中止/拒绝等常量保持
+ * 原文）；error = 本次调用是否以非成功终态收场——错误/拒绝/审批中止/
+ * 执行中止/unattended 拦截一律 true，成功（含文案恰以「错误:」开头的
+ * 成功直返串）一律 false。denied 与 error 的具体终态以 finalStates
+ * 记录区分（落库块 state 判定单源）。server mirror 在 C1 Task 5 按此
+ * 不变量同构签名。
  */
 export interface ToolRunOutcome {
   text: string;
@@ -750,7 +752,10 @@ export async function runToolCall(
     finalStates?.set(toolCallId, "error");
   }
   if (abortSignal?.aborted) {
-    return { text, error };
+    // 执行中止早退（C1 fix r1）：流中止收场一律 error: true——onAbort
+    // 竞速胜出的「已中断」与中止前后落地的结果串同口径（统一不变量：
+    // 非成功终态 error:true）；text 保持原文（「已中断」不加前缀）
+    return { text, error: true };
   }
   const state = error ? "error" : "done";
   onChunk?.({

@@ -8,6 +8,7 @@ import Log from "../../commons/Log";
 import { handleUser } from "../../commons/ipc-user";
 import { projectsDir } from "../../commons/paths";
 import { revokeSession } from "../ai/file-window/granted-paths";
+import { deleteChatThreadsBySession } from "../ai/orchestration/checkpoint-store";
 import { emitProjectChanged } from "./project-change-bus";
 import { safeJoin } from "./asset.repo";
 import {
@@ -265,9 +266,11 @@ export default class ProjectRepository {
     });
     await prisma.session.deleteMany({ where: { projectId: id } });
     // 会话级路径授权随删回收（T28 spec §16 项 1）：级联删会话后尽力回收
-    // （revoke 内部自吞错；桶键取会话行自带 userId）
+    // （revoke 内部自吞错；桶键取会话行自带 userId）；同口径联动聊天
+    // checkpoint thread 批清（A2 批 Task 3 裁定 1/6——项目会话删除面）
     for (const s of sessions) {
       await revokeSession(s.id, s.userId ?? null);
+      await deleteChatThreadsBySession(s.id);
     }
     await prisma.projectMember.deleteMany({ where: { projectId: id } });
     await prisma.projectBinding.deleteMany({ where: { projectId: id } });

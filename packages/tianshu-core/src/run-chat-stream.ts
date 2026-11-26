@@ -19,6 +19,7 @@ import { createReactAgent, ToolNode } from "@langchain/langgraph/prebuilt";
 import { GraphRecursionError } from "@langchain/langgraph";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 import type { Command } from "@langchain/langgraph";
+import type { BaseCheckpointSaver } from "@langchain/langgraph-checkpoint";
 import type { ToolCall } from "@langchain/core/messages/tool";
 import type { ToolMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
@@ -195,6 +196,21 @@ export interface ChatStreamOptions<
   fallbackModel?: BaseChatModel | FallbackAttemptPlan;
   /** 瞬态重试退避毫秒（缺省 1.2s；测试注入 0/短值） */
   transientRetryDelayMs?: number;
+  /**
+   * checkpointer 注入口（A2 批 Task 3，2026-11-26，A1 T1 graphCompileOptions
+   * port 的 chat 面等价）：在座时经 createReactAgent 构造与 streamEvents
+   * config（configurable.thread_id = threadId）两点透传，聊天 agent 循环
+   * 每轮状态可落 checkpoints.db 供意外中断恢复；缺席路径逐字节等价
+   * （compile 与 config 均不增键，既有调用方行为零变化）
+   */
+  checkpointer?: BaseCheckpointSaver;
+  /**
+   * checkpoint thread id（与 checkpointer 同时在场才生效）：调用方命名
+   * 空间建议每轮独立 thread（chat-{sessionId}-turn-{turnKey} 形）且输入
+   * 仍全量历史——add_messages 累积语义下 thread 复用会把全量历史再追加
+   * 一遍（双份历史回喂模型）
+   */
+  threadId?: string;
 }
 
 /**
@@ -423,6 +439,8 @@ export async function runChatStream<
       // langgraph prebuilt 系统提示注入参数名为 prompt（安装版 d.ts 核对：
       // string | SystemMessage | fn | Runnable；string 即前置 SystemMessage）
       prompt: options.system,
+      // checkpointer 透传（A2 批 Task 3）：缺席不增键（缺席路径零变化）
+      ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
     });
 
     const eventStream = filterNestedEvents(
@@ -438,6 +456,11 @@ export async function runChatStream<
           signal: options.abortSignal,
           // 本轮事件 tag（根 run 下传子 run；嵌套自标见 NESTED_AGENT_EVENT_TAG）
           tags: options.eventTags,
+          // thread_id 透传（A2 批 Task 3）：checkpointer 在座才挂——无 saver
+          // 的 thread_id 无意义（带 saver 的图按 thread 读写 checkpoint）
+          ...(options.checkpointer && options.threadId
+            ? { configurable: { thread_id: options.threadId } }
+            : {}),
         },
       ),
       options.eventTags,
@@ -521,6 +544,21 @@ export async function runChatStream<
   const emittedNothing = (result: ChatStreamResult): boolean =>
     result.blocks.length === 0;
 
+  /** 重试/备选重入前的 thread 清底（A2 批 Task 3）：首试虽零可见块，
+   *  输入 checkpoint 可能已落库——同 thread add_messages 累积语义会把
+   *  全量历史再追加一遍（重试模型收到双份历史），删 thread 保每次尝试
+   *  从零起跑（对齐无 saver 路径行为）。清底失败不挡重试本身 */
+  const resetThreadForReattempt = async (): Promise<void> => {
+    if (!options.checkpointer || !options.threadId) {
+      return;
+    }
+    try {
+      await options.checkpointer.deleteThread(options.threadId);
+    } catch {
+      // 最坏情形：重试输入携带重复历史——仍优于放弃重试直报
+    }
+  };
+
   // 主 attempt 预算（窗口/参数）——主链路行为零变化
   const mainMessages = await buildAttemptMessages(
     options.contextWindow,
@@ -542,6 +580,7 @@ export async function runChatStream<
     // 退避期间用户中止：不再发起（防浪费请求；返回原错误——错误真实发生过）
     if (!options.abortSignal?.aborted) {
       retried = true;
+      await resetThreadForReattempt();
       result = await attemptOnce(options.model, mainMessages);
     }
   }
@@ -557,6 +596,7 @@ export async function runChatStream<
     emittedNothing(result)
   ) {
     fallbackUsed = true;
+    await resetThreadForReattempt();
     const plan = isFallbackAttemptPlan(options.fallbackModel)
       ? options.fallbackModel
       : { chatModel: options.fallbackModel };

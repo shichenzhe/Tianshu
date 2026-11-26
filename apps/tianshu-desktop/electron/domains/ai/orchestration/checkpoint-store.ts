@@ -12,7 +12,12 @@
  *
  * thread_id 沿 executor invoke 既有确定性映射 graph-{graphId}-run-{runId}
  * （threadIdOfRun 可反解）；deleteThreadByRun 供 run 清理面按 thread 清
- * checkpoint 行。
+ * checkpoint 行。chat 面每轮独立 thread（A2 批 Task 3，spec 2026-11-26
+ * 裁定 1）：chat-{sessionId}-turn-{turnKey}（turnKey 为 chat.service 发送
+ * 时分配的 uuid）——deleteChatThread 供发送路径终态清理（裁定 3：正常完/
+ * 主动停止/审批超时拒绝即终态删 thread，意外中断保留供恢复探测），
+ * deleteChatThreadsBySession 供会话删除面前缀批清（裁定 1/6：会话全量
+ * thread 一次清，graph 命名空间不受波及）。
  *
  * 清理联动（批 1 deferred ② 收口）：purgeRunExternals 供 run 删除面
  * （automation-retention / deleteTasks / deleteGraph）在 DB 行删除事务
@@ -31,6 +36,13 @@ import Log from "../../../commons/Log";
 /** run 级 thread_id（executor invoke 注入形态单源；可反解 */
 export function threadIdOfRun(graphId: number, runId: number): string {
   return `graph-${graphId}-run-${runId}`;
+}
+
+/** 聊天每轮 thread_id（A2 批 Task 3 裁定 1）：turnKey 为 chat.service
+ * 发送时分配的 uuid（assistant 行落库在流收尾后，行 id 无法先行承载；
+ * 恢复探测与会话批清均按 chat-{sessionId}-turn- 前缀可枚举，无需映射表） */
+export function chatThreadId(sessionId: number, turnKey: string): string {
+  return `chat-${sessionId}-turn-${turnKey}`;
 }
 
 interface CheckpointStore {
@@ -82,6 +94,55 @@ export async function deleteThreadByRun(
     return;
   }
   await current.saver.deleteThread(threadIdOfRun(graphId, runId));
+}
+
+/** 删单轮聊天 thread（发送路径终态清理面，A2 批 Task 3 裁定 3：正常完/
+ * 主动停止/审批超时拒绝为终态——收尾主动清；意外中断不调用本函数，
+ * thread 保留供恢复探测）；表未建/库未物化时静默无操作（deleteThreadByRun
+ * 同款惰性，不为此物化空库） */
+export async function deleteChatThread(threadId: string): Promise<void> {
+  if (!store && !existsSync(checkpointsDbPath())) {
+    return;
+  }
+  const current = ensureStore();
+  if (!checkpointsTableExists(current.db)) {
+    return;
+  }
+  await current.saver.deleteThread(threadId);
+}
+
+/** 会话删除面批清（裁定 1/6）：该会话全部聊天 thread 一次清。形态为
+ * list——checkpoints 表 SELECT DISTINCT thread_id（前缀 chat-{sessionId}-
+ * turn- 命中，段边界精确：chat-12-turn- 不误伤 chat-123-turn-）后逐
+ * thread 走包内 deleteThread（checkpoints/writes 两表清理单源在包）。
+ * 全程吞错记 warn（挂删除主链——purgeRunExternals 同语义：路径解析/库
+ * 访问等任何失败绝不炸会话删除），graph 命名空间与他会话 thread 不受波及 */
+export async function deleteChatThreadsBySession(
+  sessionId: number,
+): Promise<void> {
+  try {
+    if (!store && !existsSync(checkpointsDbPath())) {
+      return;
+    }
+    const current = ensureStore();
+    if (!checkpointsTableExists(current.db)) {
+      return;
+    }
+    const rows = current.db
+      .prepare(
+        "SELECT DISTINCT thread_id AS tid FROM checkpoints WHERE thread_id LIKE ?",
+      )
+      .all(`${chatThreadId(sessionId, "")}%`) as Array<{ tid: string }>;
+    for (const row of rows) {
+      try {
+        await current.saver.deleteThread(row.tid);
+      } catch (e) {
+        Log.warn(`chat thread 批清失败 (session ${sessionId})`, e);
+      }
+    }
+  } catch (e) {
+    Log.warn(`chat thread 批清失败 (session ${sessionId})`, e);
+  }
 }
 
 /** 删 run-assets/{runId} 外置目录（超长 IO 外置产物，A3 T4）；目录缺席

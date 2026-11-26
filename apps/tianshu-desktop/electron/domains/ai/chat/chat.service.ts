@@ -8,6 +8,7 @@ import {
 } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { randomUUID } from "node:crypto";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
@@ -77,6 +78,11 @@ import {
   isExternalReadAllowed,
 } from "./external-file-gate";
 import { createChatModel } from "../orchestration/langchain-model-factory";
+import {
+  chatThreadId,
+  deleteChatThread,
+  getCheckpointSaver,
+} from "../orchestration/checkpoint-store";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { toLangChainTools } from "../orchestration/langchain-tool-adapter";
 import {
@@ -2140,6 +2146,16 @@ export default class ChatService {
     maxSteps: number = DEFAULT_MAX_STEPS,
   ): Promise<void> {
     const startedAt = Date.now();
+    // 每轮 thread（A2 批 Task 3 裁定 1）：turnKey 发送时分配 uuid——assistant
+    // 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话批清均按
+    // chat-{sessionId}-turn- 前缀可枚举，uuid 无需落映射表。每轮独立 thread
+    // + 全量历史输入（thread 复用会因 add_messages 累积把历史双份回喂）
+    const turnKey = randomUUID();
+    const threadId = chatThreadId(sessionId, turnKey);
+    // 终态闸（裁定 3）：try 体走完才算终态（正常完/主动停止/审批超时拒绝
+    // ——超时即 deny，流照常收敛，均在 try 内走完）；异常逃逸（意外中断，
+    // 含 assistant 落库失败等不落终态形态）保持 false → thread 保留供恢复
+    let turnConcluded = false;
     const ctx = await this.assembleContext(sessionId, userId, overrides);
     // 面板联动（web 工具 browse）：会话 sender 绑定进 agent 闭包
     this.bindEmitPanel(ctx.agent, sessionId, sender);
@@ -2203,6 +2219,11 @@ export default class ChatService {
               ),
         agent: ctx.agent,
         maxSteps,
+        // 聊天面 checkpointer（A2 批 Task 3）：每轮独立 thread 落
+        // checkpoints.db（A1 批 checkpoint-store 懒建单例）——意外中断可
+        // 恢复的地基；终态清理见 finally
+        checkpointer: getCheckpointSaver(),
+        threadId,
         // 备用模型（批5 §6 项 3）：主模型瞬态重试后仍失败/配置类失败时切
         // 它再试一次（仅流建立前失败——流中途失败重试会重复内容，core 侧
         // 以「零可见块」为安全点判定）。修复环 Round 1：传完整 plan——
@@ -2305,6 +2326,9 @@ export default class ChatService {
           modelId: ctx.modelRow.modelId,
         });
       }
+      // 终态落定（A2 批 Task 3 裁定 3）：流收尾 + 落库 + 事件推送全部走完
+      // ——finally 据此清本轮 checkpoint thread（异常路径保持 false 保留）
+      turnConcluded = true;
     } finally {
       this.aborts.delete(sessionId);
       this.snapshots.delete(sessionId);
@@ -2313,6 +2337,16 @@ export default class ChatService {
       // 确认卡同口径作废（resolve cancel，confirm_form execute 不悬挂）
       this.approvals.voidAll(sessionId);
       confirmForms.respond(sessionId, { action: "cancel" });
+      // 终态清理（A2 批 Task 3）：正常完/主动停止/审批超时拒绝 → 删本轮
+      // thread（不出现「从中断处继续」）；意外中断（异常逃逸）不删——留供
+      // 恢复探测。吞错记 warn：清理失败不炸发送主链（会话删除面兜底批清）
+      if (turnConcluded) {
+        try {
+          await deleteChatThread(threadId);
+        } catch (e) {
+          Log.warn(`chat thread 终态清理失败 (session ${sessionId})`, e);
+        }
+      }
     }
   }
 

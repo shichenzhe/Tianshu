@@ -27,6 +27,7 @@ import { buildRunFollowupContext } from "@tianshu/core/run-session-context";
 import { toRunRecord } from "../automation/automation.repo";
 import type { SessionLastMessage, SessionReadResult } from "@tianshu/protocol";
 import { revokeSession } from "../file-window/granted-paths";
+import { deleteChatThreadsBySession } from "../orchestration/checkpoint-store";
 import { emitWorkspaceChanged } from "./workspace-change-bus";
 import { emitSessionChanged } from "./session-change-bus";
 import type { ArtifactListItem } from "../../../../src-react/domains/ai/api/artifact.api";
@@ -461,6 +462,11 @@ export class SessionRepository {
     // （revoke 内部自吞错），桶键取会话行自带 userId（与授权注册口径一致）
     for (const s of sessions) {
       await revokeSession(s.id, s.userId ?? null);
+    }
+    // 聊天 checkpoint thread 批清（A2 批 Task 3 裁定 1/6）：本空间全部
+    // 会话一次清（内部逐项吞错记 warn，deleteSession 同款联动）
+    for (const s of sessions) {
+      await deleteChatThreadsBySession(s.id);
     }
     emitWorkspaceChanged();
   }
@@ -1251,6 +1257,9 @@ export class SessionRepository {
     // 会话级路径授权随删回收（T28 spec §16 项 1）：删除成功后尽力回收
     // （主进程内直连，不加通道；revoke 内部自吞错不影响删除结果）
     await revokeSession(id, userId);
+    // 聊天 checkpoint thread 批清（A2 批 Task 3 裁定 1/6）：审批挂起行同款
+    // 会话删除面联动——事务成功后尽力清理（内部逐项吞错记 warn）
+    await deleteChatThreadsBySession(id);
     emitSessionChanged();
   }
 

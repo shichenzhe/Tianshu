@@ -232,8 +232,9 @@ export default class ProjectRepository {
 
   /**
    * 删除项目：先清资产空间（目录树 + workspace 行），再级联清
-   * 附件关联 → 定时任务 → 计划事项 → planView → message → session → member →
-   * binding → project（附件关联表无 projectId 列，按事项 id 集先删；
+   * 附件关联 → 定时任务 → 计划事项 → planView → 审批挂起行 → message →
+   * session → member → binding → project（附件关联与 approvalPending 表无
+   * projectId 列，分别按事项 id 集 / 项目会话 id 集先删；
    * 双语义：删项目时文件实体随资产目录树一并销毁，仅删除单个计划事项
    * 路径的附件关联解绑会保留文件实体在资产空间）
    * @param id 项目 id
@@ -260,6 +261,14 @@ export default class ProjectRepository {
     const sessions = await prisma.session.findMany({
       where: { projectId: id },
       select: { id: true, userId: true },
+    });
+    // 审批挂起行随项目会话批清（A2 批 final review 修复波）：session 删除面
+    // （deleteSession）与工作空间删除面（deleteWorkspace）已有 A1 批 Task 5
+    // 清理联动，项目删除面此处对齐补齐——approvalPending 无 projectId 列，
+    // 按项目会话 id 集 in 删（deleteWorkspace 同款 where 形态、同序先于
+    // message/session 删除）；本仓储级联为顺序执行非事务，与既有各面一致
+    await prisma.approvalPending.deleteMany({
+      where: { sessionId: { in: sessions.map((s) => s.id) } },
     });
     await prisma.message.deleteMany({
       where: { sessionId: { in: sessions.map((s) => s.id) } },

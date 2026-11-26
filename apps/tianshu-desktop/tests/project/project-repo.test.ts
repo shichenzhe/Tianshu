@@ -5,6 +5,8 @@
  * listMembers 成员列表（joinedAt 序 + join user 昵称回退，三期子系统 A）、
  * remove 级联清计划事项附件关联（v6：按事项 id 集删，先于 planItem 删除）、
  * remove 级联清项目定时任务（子系统 E：projectId 精确匹配，全局任务不受影响）、
+ * remove 级联清审批挂起行（A2 批 final review M2：approvalPending 无 projectId
+ * 列，按项目会话 id 集批删——A1 批 Task 5 session/workspace 清理联动对齐）、
  * list 主会话 D2 定序（createdAt 最早，多会话语义稳定）。
  * 依赖经 vi.mock 替换（electron ipcMain+app / Log / node:fs/promises /
  * prisma client），沿用 personalization-repo.test.ts 的 mock 模式。
@@ -74,6 +76,27 @@ const prismaStub = vi.hoisted(() => ({
   // 子系统 E：删项目级联清项目定时任务
   automationTask: { deleteMany: vi.fn() },
   planView: { deleteMany: vi.fn() },
+  // A2 批 final review M2：审批挂起行内存表（remove 级联「行清」断言用，
+  // chat.service.test.ts 同款 rows 模式；deleteMany 兼容单 id / in 集形态）
+  approvalPendingRows: [] as Array<{ toolCallId: string; sessionId: number }>,
+  approvalPending: {
+    deleteMany: vi.fn(
+      async (args?: { where?: { sessionId?: number | { in: number[] } } }) => {
+        const where = args?.where ?? {};
+        const hit = (row: { sessionId: number }) =>
+          where.sessionId === undefined
+            ? true
+            : typeof where.sessionId === "number"
+              ? row.sessionId === where.sessionId
+              : (where.sessionId.in ?? []).includes(row.sessionId);
+        const before = prismaStub.approvalPendingRows.length;
+        prismaStub.approvalPendingRows = prismaStub.approvalPendingRows.filter(
+          (row) => !hit(row),
+        );
+        return { count: before - prismaStub.approvalPendingRows.length };
+      },
+    ),
+  },
   assistant: { findMany: vi.fn() },
   skillRecord: { findMany: vi.fn() },
   mcpServer: { findMany: vi.fn() },
@@ -317,6 +340,39 @@ describe("ProjectRepository.remove", () => {
     expect(prismaStub.automationTask.deleteMany).toHaveBeenCalledWith({
       where: { projectId: 11 },
     });
+  });
+
+  it("项目会话挂起审批行随项目删除批清（A2 final review M2：无 projectId 列按会话 id 集 in 删，先于 session 删除，非项目会话行不受影响）", async () => {
+    prismaStub.workspace.findFirst.mockResolvedValue(null);
+    prismaStub.planItem.findMany.mockResolvedValue([]);
+    prismaStub.session.findMany.mockResolvedValue([
+      { id: 21, userId: UID },
+      { id: 22, userId: null },
+    ]);
+    // 建「项目 → 会话 → 挂起行」链：两条项目会话挂起行 + 一条无关会话行
+    prismaStub.approvalPendingRows = [
+      { toolCallId: "call-1", sessionId: 21 },
+      { toolCallId: "call-2", sessionId: 22 },
+      { toolCallId: "call-keep", sessionId: 99 },
+    ];
+
+    await repo.remove(11, UID);
+
+    // deleteWorkspace 同款 in 集形态（approvalPending 无 projectId 列）
+    expect(prismaStub.approvalPending.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: { in: [21, 22] } },
+    });
+    // 行清：项目会话挂起行删净，非项目会话行（99）保留
+    expect(prismaStub.approvalPendingRows).toEqual([
+      { toolCallId: "call-keep", sessionId: 99 },
+    ]);
+    // deleteWorkspace 同序：approval → message → session
+    expect(
+      prismaStub.approvalPending.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(prismaStub.message.deleteMany.mock.invocationCallOrder[0]);
+    expect(
+      prismaStub.approvalPending.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(prismaStub.session.deleteMany.mock.invocationCallOrder[0]);
   });
 
   it("命中资产空间 → 删整棵 projects/<id> 目录树 + workspace 行，先于会话级联", async () => {

@@ -59,6 +59,8 @@ import type {
   ProviderSavePayload,
   RemoteSkillBrief,
   RemoteWorkspaceBrief,
+  // A2 批 Task 6：待审行 wire 契约（session/status 清单载荷）
+  RestoredApprovalItem,
   SkillBriefExtension,
   SkillHubCategoryDto,
   SkillHubDetailDto,
@@ -208,6 +210,9 @@ export interface ServerFaceChat {
   stop(sessionId: number): void;
   /** 审批应答（T2）：不匹配 pending 返 false（session/approve 转发） */
   respondApproval(toolCallId: string, approved: boolean): boolean;
+  /** A2 批 Task 6：被控面待审清单数据源（session/status 端点桥——
+   *  ChatService 实例满足；approvals.listRestored 的实现源） */
+  listPendingApprovals(sessionId: number): RestoredApprovalItem[];
   /** 审批应答（可选记住——审批记住批）：归属校验+记忆先落在本方法内
    *  收口；remembered=false = 未请求记忆 / 拒绝 / toolName 未上送 /
    *  会话无工作空间 */
@@ -245,6 +250,10 @@ export interface ServerFaceApprovals {
     /** 参数级审批批（security P1-3）：pattern 可选——落参数级记忆行 */
     pattern?: string | null,
   ): Promise<{ hit: boolean; remembered: boolean }>;
+  /** A2 批 Task 6 待审清单透出（A1 deferred 清偿）：重启恢复的挂起行
+   *  列表——session/status 端点数据源（chat:status.pendingApprovals 同源
+   *  同形）；会话归属校验在路由层（会话 owner 门），实现只按会话取行 */
+  listRestored(sessionId: number): RestoredApprovalItem[];
 }
 
 /** A10 审批记忆面桥（permission 五段数据源——spec 2026-10-26 §1.2）：

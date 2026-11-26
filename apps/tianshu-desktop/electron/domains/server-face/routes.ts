@@ -32,6 +32,8 @@ import type {
   ImagePayload,
   McpSavePayload,
   MonitorScene,
+  // A2 批 Task 6：session/status 响应载荷（待审清单透出）
+  SessionStatusResult,
   PlanItemCreatePayload,
   PlanItemMovePayload,
   PlanItemUpdatePayload,
@@ -735,6 +737,28 @@ async function handleApprove(body: unknown): Promise<RouteResult> {
       return bizError("4040", "审批不存在或已应答");
     }
     return ok({ responded: true, remembered: r.remembered });
+  });
+}
+
+// —— A2 批 Task 6（A1 deferred 清偿）：session/status 待审清单透出——
+// 远程端可查重启恢复的挂起审批行（chat:status.pendingApprovals 同源同形；
+// 活流挂起仍由 approval-request chunk 推送渲染，两源不重叠）；决议走既有
+// session/approve。归属门先行（同 handleAbort 口径：4040 不触达清单源）
+async function handleSessionStatus(body: unknown): Promise<RouteResult> {
+  const sessionId = asInt((body as { sessionId?: unknown } | null)?.sessionId);
+  if (sessionId == null) {
+    return bizError("4040", "会话不存在");
+  }
+  return withUserId(async (userId) => {
+    const session = await faceDeps().sessions.getSession(sessionId);
+    if (!session || session.userId !== userId) {
+      return bizError("4040", "会话不存在");
+    }
+    const data: SessionStatusResult = {
+      sessionId,
+      pendingApprovals: faceDeps().approvals.listRestored(sessionId),
+    };
+    return ok(data);
   });
 }
 
@@ -2731,6 +2755,8 @@ const ROUTES: Record<string, RouteHandler> = {
   "POST monitor/stats": handleMonitorStats,
   "POST session/abort": handleAbort,
   "POST session/approve": handleApprove,
+  // A2 批 Task 6：待审清单透出（ENDPOINTS 协议常量直引——键漂移即测试红）
+  [`POST ${ENDPOINTS.session.status}`]: handleSessionStatus,
   "POST provider/query": handleProviderQuery,
   "POST provider/save": handleProviderSave,
   "POST provider/delete": handleProviderDelete,

@@ -311,6 +311,10 @@ export const ENDPOINTS = {
     accessMode: "session/accessMode",
     usage: "session/usage",
     approve: "session/approve",
+    // A2 批 Task 6（A1 deferred 清偿）：被控面待审清单透出——重启恢复的
+    // 挂起审批行（响应 SessionStatusResult；桌面被控端专属，无头端恢复面
+    // defer 不实现不报——旧端按接口不存在 4040，控制端空清单降级）
+    status: "session/status",
     // P1 未读角标批：已读游标单调推进（响应 SessionReadResult）
     read: "session/read",
     // A9 会话内工具批：compact 异步语义（202 受理后台执行，完成后

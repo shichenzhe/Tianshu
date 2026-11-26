@@ -59,6 +59,7 @@
   "imageFailed": "Failed to load image",
   "imageZoom": "Tap to view image {{name}}",
   "approveUnsupported": "This approval was already handled or the controlled end is outdated",
+  "approvalResumeFailed": "Failed to resume after the approval decision. Try again later or send a new message",
   "thinking": "Thinking",
   "sending": "Sending…",
   "generating": "Generating…",

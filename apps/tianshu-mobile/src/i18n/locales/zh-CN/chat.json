@@ -59,6 +59,7 @@
   "imageFailed": "图片加载失败",
   "imageZoom": "点击查看图片 {{name}}",
   "approveUnsupported": "该审批已被处理或被控端版本过旧",
+  "approvalResumeFailed": "审批决议续跑失败，请稍后重试或直接发送新消息",
   "thinking": "思考过程",
   "sending": "发送中…",
   "generating": "生成中…",

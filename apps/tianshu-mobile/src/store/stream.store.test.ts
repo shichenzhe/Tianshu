@@ -693,6 +693,34 @@ describe("stream store", () => {
     );
   });
 
+  it("applyChunk error chunk 错码映射：APPROVAL_RESUME_FAILED → i18n 文案（A2 批 Task 6）；码表外原样透传", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : ok({ accepted: true }, 202),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await useStreamStore.getState().startSend(7, "hi");
+    transport.request.mockClear();
+
+    useStreamStore.getState().applyChunk(7, {
+      type: "error",
+      errorCode: "APPROVAL_RESUME_FAILED",
+      message: "审批恢复续跑失败 sessionId=7",
+    });
+    // i18n 以 key 回显（文件头 mock）——白名单错码出映射文案而非原始 detail
+    expect(useStreamStore.getState().bySession[7]?.error).toBe(
+      "chat:approvalResumeFailed",
+    );
+
+    useStreamStore.getState().applyChunk(7, {
+      type: "error",
+      errorCode: "PROVIDER_ERROR",
+      message: "上游超时详情",
+    });
+    expect(useStreamStore.getState().bySession[7]?.error).toBe("上游超时详情");
+  });
+
   it("applySessionError：置错收尾不重拉（被拒轮次服务端不落库）；乐观消息滤除（fix1）", async () => {
     transport.request.mockResolvedValue(ok({ accepted: true }, 202));
     await useStreamStore.getState().startSend(7, "hi");

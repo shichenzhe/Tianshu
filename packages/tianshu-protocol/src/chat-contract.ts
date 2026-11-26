@@ -220,6 +220,30 @@ export interface ApproveParams {
   pattern?: string;
 }
 
+/**
+ * 重启恢复的待审审批项（A1 批 Task 5 桌面 chat:status 本机 IPC 形态；
+ * A2 批 Task 6 收编单份——wire 面 session/status 复用，desktop
+ * chat.api.ts 同名接口自此 re-export 本型）
+ */
+export interface RestoredApprovalItem {
+  toolCallId: string;
+  toolName: string;
+  argSummary: string;
+}
+
+/**
+ * session/status 响应（A2 批 Task 6，A1 deferred 清偿）：被控面待审清单
+ * 透出——远程端可查重启恢复的挂起审批（决议走既有 session/approve）；
+ * 活流挂起仍由 approval-request chunk 推送渲染，两源不重叠
+ * （chat:status.pendingApprovals 同口径）。无头端不实现（恢复面 defer，
+ * A1 裁定）——旧被控端无此端点按接口不存在 4040，控制端按空清单降级
+ */
+export interface SessionStatusResult {
+  sessionId: number;
+  /** 重启恢复的待审行（消息级重建待审卡渲染源；活流挂起不进本清单） */
+  pendingApprovals: RestoredApprovalItem[];
+}
+
 /** 图片读取响应（移动端 spec §4.2）：base64 单一形态，direct/relay 同构 */
 export interface ImagePayload {
   mime: string;

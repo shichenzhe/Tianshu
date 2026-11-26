@@ -11,6 +11,7 @@ import { getNotifyPrefs } from "./notify.store";
 import { notifyLocal } from "../lib/notify";
 import { parseBlocks, type MessageBlock } from "../logic/blocks";
 import { buildOptimisticUserMessage } from "../logic/optimistic-user-message";
+import { describeChunkError } from "../logic/chunk-error";
 import i18n from "../i18n";
 import {
   applyRemoteChunk,
@@ -442,10 +443,12 @@ export const useStreamStore = create<StreamState>((set, get) => {
             ...entry,
             live: applyRemoteChunk(entry.live, chunk),
             sending: terminal ? false : entry.sending,
-            // error 收尾：error chunk 置文案、finish 清残留（前轮失败不再悬挂）
+            // error 收尾：error chunk 置文案（白名单错码映射 i18n——
+            // describeChunkError，desktop mapIpcError 同族；未知码原文透传）、
+            // finish 清残留（前轮失败不再悬挂）
             error:
               chunk.type === "error"
-                ? chunk.message
+                ? describeChunkError(chunk, i18n.t)
                 : chunk.type === "finish"
                   ? null
                   : entry.error,

@@ -484,6 +484,11 @@ export function attachServerFace(deps: {
           toolName,
           pattern,
         ),
+      // A2 批 Task 6 待审清单透出（A1 deferred 清偿）：session/status
+      // 数据源桥 ChatService.listPendingApprovals（重启恢复挂起行，
+      // chat:status.pendingApprovals 同源）
+      listRestored: (sessionId) =>
+        deps.chatService.listPendingApprovals(sessionId),
     },
     providers: createProvidersFace({
       providerRepo: deps.providerRepo,

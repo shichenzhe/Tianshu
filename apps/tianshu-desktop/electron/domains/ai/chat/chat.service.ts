@@ -175,6 +175,8 @@ import type {
   ChatStatusResult,
   ChatStreamChunk,
   PolishStyle,
+  // A2 批 Task 6：待审行 wire 契约单份（chat.api re-export 同型）
+  RestoredApprovalItem,
 } from "../../../../src-react/domains/ai/api/chat.api";
 import type { WorkspaceRecord } from "../../../../src-react/domains/ai/api/workspace.api";
 import type { SecurityEventSink } from "../../../../src-react/domains/security/model/types";
@@ -2849,6 +2851,22 @@ export default class ChatService {
   }
 
   /**
+   * 挂起行 → 待审卡渲染载荷（A2 批 Task 6 提取单份：chat:status 与
+   * server-face session/status 清单同源同形）
+   */
+  private static restoredApprovalItemOf(meta: {
+    toolCallId: string;
+    toolName: string;
+    argSummary: string;
+  }): RestoredApprovalItem {
+    return {
+      toolCallId: meta.toolCallId,
+      toolName: meta.toolName,
+      argSummary: meta.argSummary,
+    };
+  }
+
+  /**
    * 查询会话流状态（切回会话时恢复 UI 用，spec §4；P1 增含 tools 态，
    * P3 增含 accessMode 供权限胶囊恢复）。A1 批 Task 5：增 pendingApprovals
    * ——重启恢复的待审行（消息级重建待审卡渲染源；活流挂起横幅仍由 tools
@@ -2873,13 +2891,23 @@ export default class ChatService {
       text: snap?.text ?? "",
       thinking: snap?.thinking ?? "",
       tools: snap?.tools ?? { order: [], map: {} },
-      pendingApprovals: this.approvals.listRestored(sessionId).map((meta) => ({
-        toolCallId: meta.toolCallId,
-        toolName: meta.toolName,
-        argSummary: meta.argSummary,
-      })),
+      pendingApprovals: this.approvals
+        .listRestored(sessionId)
+        .map(ChatService.restoredApprovalItemOf),
       resumableTurn,
     };
+  }
+
+  /**
+   * 被控面待审清单数据源（A2 批 Task 6，A1 deferred 清偿）：重启恢复的
+   * 挂起行列表——server-face session/status 端点桥（chat:status.
+   * pendingApprovals 同源同形；活流挂起由 approval-request chunk 流态
+   * 渲染不进本清单）。归属校验在路由层（会话 owner 门），行级不滤
+   */
+  listPendingApprovals(sessionId: number): RestoredApprovalItem[] {
+    return this.approvals
+      .listRestored(sessionId)
+      .map(ChatService.restoredApprovalItemOf);
   }
 
   /**

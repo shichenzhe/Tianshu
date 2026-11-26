@@ -498,10 +498,20 @@ function wireDeps(
     applyInstruction: vi.fn(async () => ({ ok: true, memory: "### 新" })),
     compile: vi.fn(async () => ({ ok: false, error: "MEMORY_NO_MATERIAL" })),
   };
+  // A2 批 Task 6：审批面替身扩待审清单源（listRestored——session/status
+  // 数据源；恢复行归属校验在路由层，本文件只验信封/归属门/清单透传）
+  const approvals = {
+    respondRemember: vi.fn(async () => ({ hit: true, remembered: false })),
+    listRestored: vi.fn<
+      (
+        sessionId: number,
+      ) => Array<{ toolCallId: string; toolName: string; argSummary: string }>
+    >(() => []),
+  };
   setServerFaceDeps({
     sessions: fake.sessions,
     chat,
-    approvals: { respond: vi.fn(() => true) },
+    approvals,
     providers,
     assistants,
     skills,
@@ -530,6 +540,7 @@ function wireDeps(
   return {
     ...fake,
     chat,
+    approvals,
     providers,
     assistants,
     skills,
@@ -3357,5 +3368,82 @@ describe("A7 项目域 23 端点：未装配 / 错误透传 / 单用户", () => 
       success: false,
       message: "被控端尚未初始化用户",
     });
+  });
+});
+
+// —— A2 批 Task 6（A1 deferred 清偿）：session/status 待审清单透出——
+// 远程端可见重启恢复的挂起审批行（chat:status.pendingApprovals 同源同形；
+// 活流挂起仍由 approval-request chunk 推送渲染，两源不重叠）；
+// 决议走既有 session/approve 不变
+describe("A2 批 Task 6：session/status 待审清单透出", () => {
+  it("恢复行清单透出：归属内会话返回重启恢复的挂起审批（ENDPOINTS 契约键）", async () => {
+    const wired = wireDeps();
+    const s = wired.seed("审批挂起会话");
+    wired.approvals.listRestored.mockReturnValue([
+      {
+        toolCallId: "call-1",
+        toolName: "bash",
+        argSummary: "git push --force",
+      },
+    ]);
+    const result = await handleRoute("POST", ENDPOINTS.session.status, {
+      sessionId: s.id,
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      code: "2000",
+      success: true,
+      data: {
+        sessionId: s.id,
+        pendingApprovals: [
+          {
+            toolCallId: "call-1",
+            toolName: "bash",
+            argSummary: "git push --force",
+          },
+        ],
+      },
+    });
+    expect(wired.approvals.listRestored).toHaveBeenCalledWith(s.id);
+  });
+
+  it("归属外/不存在会话 4040（不触达清单源——归属门先行）", async () => {
+    const wired = wireDeps();
+    const mine = wired.seed("我的会话");
+    const other = wired.seed("他人会话", { userId: UID + 1 });
+    wired.approvals.listRestored.mockReturnValue([
+      { toolCallId: "x", toolName: "bash", argSummary: "s" },
+    ]);
+    await expectBizError(
+      "POST",
+      ENDPOINTS.session.status,
+      { sessionId: other.id },
+      "4040",
+    );
+    expect(wired.approvals.listRestored).not.toHaveBeenCalled();
+    await expectBizError(
+      "POST",
+      ENDPOINTS.session.status,
+      { sessionId: mine.id + 100 },
+      "4040",
+    );
+    expect(wired.approvals.listRestored).not.toHaveBeenCalled();
+  });
+
+  it("无恢复行返回空数组；sessionId 缺失 4040", async () => {
+    const wired = wireDeps();
+    const s = wired.seed("干净会话");
+    const empty = await handleRoute("POST", ENDPOINTS.session.status, {
+      sessionId: s.id,
+    });
+    expect(empty.body).toMatchObject({
+      code: "2000",
+      success: true,
+      data: { sessionId: s.id, pendingApprovals: [] },
+    });
+    await expectBizError("POST", ENDPOINTS.session.status, {}, "4040");
+    // 清单源只被归属内合法调用触达一次（缺失 sessionId 的 4040 不触达）
+    expect(wired.approvals.listRestored).toHaveBeenCalledTimes(1);
+    expect(wired.approvals.listRestored).toHaveBeenCalledWith(s.id);
   });
 });

@@ -17,6 +17,8 @@ import type {
   ChatSendImage,
   ChatSendParams,
   ChatStreamChunk,
+  // A2 批 Task 6：待审行 wire 契约收编单份（session/status 响应复用）
+  RestoredApprovalItem,
   SessionUsageBreakdown,
 } from "@tianshu/protocol";
 import { routeInvoke } from "@/domains/ai/data-source/host-route";
@@ -24,16 +26,17 @@ import { onChatStream as routeOnChatStream } from "@/domains/ai/data-source/chat
 import * as remoteFiles from "@/domains/ai/data-source/remote-files";
 import ServerApi from "@/domains/ai/server/api/server.api";
 
-export type { ChatModelParams, ChatSendImage, ChatSendParams, ChatStreamChunk };
+export type {
+  ChatModelParams,
+  ChatSendImage,
+  ChatSendParams,
+  ChatStreamChunk,
+  // A2 批 Task 6：待审行 wire 契约收编 @tianshu/protocol（session/status
+  // 响应复用同型）——本文件不再本地定义
+  RestoredApprovalItem,
+};
 
 export type PolishStyle = "professional" | "concise" | "translate-en";
-
-/** 重启恢复的待审审批项（A1 批 Task 5）：聊天面待审卡渲染载荷 */
-export interface RestoredApprovalItem {
-  toolCallId: string;
-  toolName: string;
-  argSummary: string;
-}
 
 /** 中断可恢复轮（A2 批 Task 4）：chat:status.resumableTurn 载荷——渲染层
  *  据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）。远程主机无

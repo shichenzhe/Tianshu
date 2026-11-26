@@ -5,12 +5,78 @@
   },
   "list": {
     "columnName": "用例名称",
-    "columnStatus": "状态",
+    "columnBaseUrl": "入口地址",
+    "columnStatus": "最近结果",
     "columnLastRunAt": "最近运行",
     "columnActions": "操作",
     "empty": "暂无用例，可在对话中让成员录制生成",
     "createButton": "新建用例",
     "runButton": "运行",
-    "refreshButton": "刷新"
+    "refreshButton": "刷新",
+    "loadFailed": "用例加载失败：{{message}}",
+    "retry": "重试",
+    "deleteTitle": "删除用例",
+    "deleteBody": "确定删除用例「{{name}}」？其全部运行历史将一并删除",
+    "noRun": "未运行",
+    "toastDeleted": "用例已删除",
+    "toastRunDone": "重放完成：{{status}}",
+    "actionFailed": "操作失败：{{message}}"
+  },
+  "create": {
+    "title": "新建用例",
+    "name": "用例名称",
+    "namePlaceholder": "如：登录冒烟",
+    "baseUrl": "入口地址",
+    "baseUrlPlaceholder": "如：https://example.com（goto 相对地址的基准）",
+    "steps": "步骤 JSON",
+    "stepsPlaceholder": "[{\"kind\":\"goto\",\"url\":\"/login\"}]",
+    "stepsInvalid": "步骤 JSON 校验未通过：{{message}}",
+    "created": "用例已创建"
+  },
+  "detail": {
+    "back": "返回",
+    "notFound": "用例不存在或无权访问",
+    "loadFailed": "用例加载失败：{{message}}",
+    "baseUrl": "入口地址",
+    "enabled": "启用",
+    "replay": "重放",
+    "aiFix": "让 AI 修复",
+    "aiFixHint": "AI 修复将在下个版本接入",
+    "stepsTitle": "步骤",
+    "stepsCount": "共 {{count}} 步",
+    "editSteps": "编辑步骤",
+    "save": "保存",
+    "stepsSaved": "步骤已保存",
+    "runsTitle": "运行历史（{{count}}）",
+    "runsEmpty": "暂无运行记录，点「重放」跑一次",
+    "runsLoadFailed": "运行历史加载失败：{{message}}",
+    "runLoadFailed": "运行详情加载失败：{{message}}"
+  },
+  "step": {
+    "kindGoto": "打开",
+    "kindAct": "操作",
+    "kindExtract": "抽取",
+    "kindExpect": "断言",
+    "kindWait": "等待",
+    "kindScreenshot": "截图"
+  },
+  "timeline": {
+    "invalid": "步骤解析失败",
+    "empty": "用例暂无步骤",
+    "not": "非"
+  },
+  "run": {
+    "triggerReplay": "重放",
+    "triggerAi": "AI",
+    "triggerHeal": "自愈",
+    "statusPassed": "通过",
+    "statusFailed": "失败",
+    "statusError": "异常",
+    "statusRunning": "运行中",
+    "stepPassed": "通过",
+    "stepFailed": "失败",
+    "stepSkipped": "跳过",
+    "stepsSummary": "{{passed}}/{{total}} 步通过",
+    "errorTitle": "错误信息"
   }
 }

@@ -56,8 +56,12 @@ const BrowserView = lazy(
 const AutomationView = lazy(
   () => import("@/domains/ai/automation/views/AutomationView"),
 );
-// UI 测试（T10 骨架占位；列表/详情视图 T11/T12 增补）
+// UI 测试列表（T11 起为完整列表页；壳 UitestView 注册顶栏标题）
 const UitestView = lazy(() => import("@/domains/ai/uitest/views/UitestView"));
+// UI 测试用例详情（T11：步骤时间线/重放/运行历史）
+const CaseDetailView = lazy(
+  () => import("@/domains/ai/uitest/views/CaseDetailView"),
+);
 // 监控页（Token 消耗与工具调用统计）
 const MonitorView = lazy(
   () => import("@/domains/ai/monitor/views/MonitorView"),
@@ -270,11 +274,11 @@ export const router = createHashRouter([
                 ),
               },
               {
-                // 用例详情（T10 骨架期暂共用壳占位，T11/T12 换详情视图）
+                // 用例详情（T11：CaseDetailView——步骤时间线/重放/运行历史）
                 path: "uitest/case/:id",
                 element: (
                   <LazyWrapper>
-                    <UitestView />
+                    <CaseDetailView />
                   </LazyWrapper>
                 ),
               },

@@ -5,12 +5,78 @@
   },
   "list": {
     "columnName": "Case Name",
-    "columnStatus": "Status",
+    "columnBaseUrl": "Base URL",
+    "columnStatus": "Last Result",
     "columnLastRunAt": "Last Run",
     "columnActions": "Actions",
     "empty": "No test cases yet. Ask a member in chat to record one",
     "createButton": "New Case",
     "runButton": "Run",
-    "refreshButton": "Refresh"
+    "refreshButton": "Refresh",
+    "loadFailed": "Failed to load cases: {{message}}",
+    "retry": "Retry",
+    "deleteTitle": "Delete Case",
+    "deleteBody": "Delete case \"{{name}}\"? All of its run history will be removed too",
+    "noRun": "Not run",
+    "toastDeleted": "Case deleted",
+    "toastRunDone": "Replay finished: {{status}}",
+    "actionFailed": "Action failed: {{message}}"
+  },
+  "create": {
+    "title": "New Case",
+    "name": "Case Name",
+    "namePlaceholder": "e.g. Login smoke",
+    "baseUrl": "Base URL",
+    "baseUrlPlaceholder": "e.g. https://example.com (base for relative goto urls)",
+    "steps": "Steps JSON",
+    "stepsPlaceholder": "[{\"kind\":\"goto\",\"url\":\"/login\"}]",
+    "stepsInvalid": "Steps JSON validation failed: {{message}}",
+    "created": "Case created"
+  },
+  "detail": {
+    "back": "Back",
+    "notFound": "Case not found or not accessible",
+    "loadFailed": "Failed to load case: {{message}}",
+    "baseUrl": "Base URL",
+    "enabled": "Enabled",
+    "replay": "Replay",
+    "aiFix": "Ask AI to fix",
+    "aiFixHint": "AI fix arrives in the next iteration",
+    "stepsTitle": "Steps",
+    "stepsCount": "{{count}} steps",
+    "editSteps": "Edit steps",
+    "save": "Save",
+    "stepsSaved": "Steps saved",
+    "runsTitle": "Run history ({{count}})",
+    "runsEmpty": "No runs yet. Hit Replay to run once",
+    "runsLoadFailed": "Failed to load runs: {{message}}",
+    "runLoadFailed": "Failed to load run detail: {{message}}"
+  },
+  "step": {
+    "kindGoto": "Open",
+    "kindAct": "Act",
+    "kindExtract": "Extract",
+    "kindExpect": "Expect",
+    "kindWait": "Wait",
+    "kindScreenshot": "Screenshot"
+  },
+  "timeline": {
+    "invalid": "Failed to parse steps",
+    "empty": "No steps in this case",
+    "not": "NOT"
+  },
+  "run": {
+    "triggerReplay": "Replay",
+    "triggerAi": "AI",
+    "triggerHeal": "Healed",
+    "statusPassed": "Passed",
+    "statusFailed": "Failed",
+    "statusError": "Error",
+    "statusRunning": "Running",
+    "stepPassed": "Passed",
+    "stepFailed": "Failed",
+    "stepSkipped": "Skipped",
+    "stepsSummary": "{{passed}}/{{total}} steps passed",
+    "errorTitle": "Error"
   }
 }

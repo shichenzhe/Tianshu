@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+/**
+ * CaseListView 列表回归（uitest T11）：行渲染（名称/入口地址/标签）、
+ * 最近结果徽标色类（passed 绿 emerald / failed 红 destructive / 未运行
+ * 灰 bg-secondary）、行内重放按钮存在（aria-label「运行」）。
+ * api mock：UitestApi（caseList 按通道返回 fixture、runList 按用例
+ * 分流最近一次 run）+ WorkspaceApi.list；MemoryRouter + QueryClient
+ * 内渲染（assets-pane.test 先例），真实 i18n（zh-CN）据文案断言。
+ */
+import { cleanup, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import "../../src-react/i18n";
+import type {
+  UitestCaseRow,
+  UitestRunRow,
+  UitestRunStatus,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
+import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
+
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
+  UitestApi: {
+    caseList: vi.fn(),
+    caseCreate: vi.fn(),
+    caseUpdate: vi.fn(),
+    caseDelete: vi.fn(),
+    caseGet: vi.fn(),
+    runCase: vi.fn(),
+    runList: vi.fn(),
+    runGet: vi.fn(),
+  },
+}));
+
+vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
+  WorkspaceApi: { list: vi.fn() },
+}));
+
+import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import { WorkspaceApi } from "../../src-react/domains/ai/api/workspace.api";
+import CaseListView from "../../src-react/domains/ai/uitest/views/CaseListView";
+
+function caseRow(
+  p: Partial<UitestCaseRow> & Pick<UitestCaseRow, "id" | "name">,
+): UitestCaseRow {
+  return {
+    userId: 1,
+    workspaceId: 7,
+    description: null,
+    baseUrl: null,
+    stepsJson: "[]",
+    tagsJson: null,
+    enabled: true,
+    storageStateRelPath: null,
+    createdBySessionId: null,
+    createdAt: "2026-11-26T00:00:00.000Z",
+    updatedAt: "2026-11-26T00:00:00.000Z",
+    lastRunAt: null,
+    ...p,
+  };
+}
+
+function runRow(id: number, status: UitestRunStatus): UitestRunRow {
+  return {
+    id,
+    caseId: 0,
+    triggerType: "replay",
+    status,
+    passedSteps: 1,
+    failedSteps: 0,
+    totalSteps: 1,
+    durationMs: 120,
+    sessionId: null,
+    stepsSnapshotJson: "[]",
+    error: null,
+    startedAt: "2026-11-26T00:00:00.000Z",
+    finishedAt: "2026-11-26T00:00:01.000Z",
+  };
+}
+
+const CASES: UitestCaseRow[] = [
+  caseRow({
+    id: 1,
+    name: "登录冒烟",
+    baseUrl: "https://a.test",
+    tagsJson: '["冒烟"]',
+  }),
+  caseRow({ id: 2, name: "表单校验", baseUrl: "https://b.test" }),
+  caseRow({ id: 3, name: "新录制用例", baseUrl: "https://c.test" }),
+];
+
+function renderList() {
+  render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <MemoryRouter>
+        <CaseListView />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+beforeEach(() => {
+  vi.mocked(WorkspaceApi.list)
+    .mockReset()
+    .mockResolvedValue([{ id: 7, name: "默认空间" } as WorkspaceRecord]);
+  vi.mocked(UitestApi.caseList).mockReset().mockResolvedValue(CASES);
+  vi.mocked(UitestApi.runList)
+    .mockReset()
+    .mockImplementation(async (id) => {
+      if (id === 1) return [runRow(11, "passed")];
+      if (id === 2) return [runRow(12, "failed")];
+      return [];
+    });
+  vi.mocked(UitestApi.runCase).mockReset();
+  vi.mocked(UitestApi.caseUpdate).mockReset();
+  vi.mocked(UitestApi.caseDelete).mockReset();
+});
+
+afterEach(cleanup);
+
+describe("CaseListView 行渲染与徽标", () => {
+  it("行渲染：名称 / 入口地址 / 标签", async () => {
+    renderList();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    expect(screen.getByText("https://a.test")).toBeTruthy();
+    expect(screen.getByText("冒烟")).toBeTruthy();
+    expect(screen.getByText("表单校验")).toBeTruthy();
+  });
+
+  it("最近结果徽标色类：passed 绿 / failed 红 / 未运行 灰", async () => {
+    renderList();
+    // 徽标挂在每行独立的 runList(id,1) 查询上，晚于行渲染完成
+    expect((await screen.findByText("通过")).className).toContain("emerald");
+    expect(screen.getByText("失败").className).toContain("destructive");
+    expect(screen.getByText("未运行").className).toContain("bg-secondary");
+  });
+
+  it("行内重放按钮存在（每行一个，aria-label 运行）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.getAllByRole("button", { name: "运行" })).toHaveLength(3);
+  });
+});

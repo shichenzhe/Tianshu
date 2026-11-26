@@ -97,3 +97,6 @@ export * from "./graph-executor";
 // uitest 批（2026-11-26）：UI 自动化步骤 schema（六 kind 判别联合 +
 // 定位链 + parse/serialize + 预算常量）——执行核/driver/工具组消费面
 export * from "./uitest/schema";
+// uitest 批 Task 2：执行核 runTestSteps（失败即停/单步限时/预算闸/
+// onDispose 回收）+ UitestDriver 注入面——T4 driver/T8 工具组/T9 重放消费
+export * from "./uitest/runner";

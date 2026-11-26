@@ -1,0 +1,288 @@
+/**
+ * uitest 域执行核（2026-11-26 uitest spec Task 2）：runTestSteps 顺序驱动
+ * UitestDriver 跑步骤数组。driver 为纯注入面（T4 以 playwright-core 实现
+ * 本接口），行为契约三条：
+ * - 失败即停——任一步 failed 后续全部标 skipped（outcomes 完整保留）；
+ * - 单步限时——每步 Promise.race([driverCall, timeout])，未填 timeoutMs
+ *   取 STEP_TIMEOUT_MS（schema 只透传不落默认，默认值在此消费）；
+ * - run 总预算——总时长超 RUN_BUDGET_MS 返回 status:"error"。
+ * 资源回收（Review Focus 5）：结束/异常统一走 finally 的 opts.onDispose
+ * （重放/工具组侧关浏览器 context），回收失败不改写已定的运行结论。
+ * MAX_STEPS 不在此重复校验——parseSteps 已是同值硬上限（preflight 裁定）。
+ */
+import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
+import type { UitestStep } from "./schema";
+
+/** 浏览器驱动注入面：六 kind 各对应一方法（T4 playwright 实现） */
+export interface UitestDriver {
+  goto(url: string, timeoutMs: number): Promise<void>;
+  act(step: Extract<UitestStep, { kind: "act" }>): Promise<void>;
+  extract(step: Extract<UitestStep, { kind: "extract" }>): Promise<unknown>;
+  expect(
+    step: Extract<UitestStep, { kind: "expect" }>,
+  ): Promise<{ passed: boolean; diff: string }>;
+  wait(step: Extract<UitestStep, { kind: "wait" }>): Promise<void>;
+  screenshot(note?: string): Promise<Buffer>;
+}
+
+/** 单步结果（skipped 也占位——outcomes 与 steps 等长对齐） */
+export interface StepOutcome {
+  index: number;
+  kind: UitestStep["kind"];
+  action?: string;
+  status: "passed" | "failed" | "skipped";
+  detail?: string;
+  durationMs: number;
+  extractValue?: unknown;
+  screenshot?: Buffer;
+}
+
+export interface RunTestStepsOptions {
+  baseUrl?: string;
+  /** url 安检：非 null = 拒绝原因（goto 导航前先过检） */
+  assertUrl: (url: string) => string | null;
+  onStep?: (outcome: StepOutcome) => void;
+  /** 超时/失败/完成后的资源回收（Review Focus 5） */
+  onDispose?: () => Promise<void>;
+}
+
+/** 未知异常转可读文案 */
+function describeError(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** 步骤有效限时：未填（或该 kind 无此字段）取 STEP_TIMEOUT_MS */
+function stepTimeoutMs(step: UitestStep): number {
+  return "timeoutMs" in step && step.timeoutMs !== undefined
+    ? step.timeoutMs
+    : STEP_TIMEOUT_MS;
+}
+
+/**
+ * 单步限时 race：驱动调用与超时 Promise 先到先结算；无论谁胜都清掉
+ * 定时器（真实环境未清的 30s 定时器会拖住进程退出）。败者若迟到拒绝，
+ * 预挂的 no-op catch 兜住防未处理拒绝告警（race 侧仍正常收到拒绝）。
+ */
+async function raceTimeout<T>(call: Promise<T>, timeoutMs: number): Promise<T> {
+  void call.catch(() => {});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`步骤超时（${timeoutMs}ms）`)),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([call, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+}
+
+type ResolvedUrl = { ok: true; url: string } | { ok: false; reason: string };
+
+/**
+ * goto 地址解析：相对 url 以 new URL(url, baseUrl) 解析为绝对地址；无
+ * baseUrl 且相对 → 直接 failed（文案含 baseUrl，不静默拼 cwd——
+ * Review Focus 1）。绝对 url 传入时 baseUrl 被标准库忽略（原样保留）。
+ */
+function resolveGotoUrl(url: string, baseUrl: string | undefined): ResolvedUrl {
+  try {
+    return { ok: true, url: new URL(url, baseUrl).href };
+  } catch (cause) {
+    const reason = describeError(cause);
+    return baseUrl === undefined
+      ? {
+          ok: false,
+          reason: `相对 url「${url}」无法解析：用例未配置 baseUrl（${reason}）`,
+        }
+      : {
+          ok: false,
+          reason: `url「${url}」以 baseUrl「${baseUrl}」解析失败：${reason}`,
+        };
+  }
+}
+
+/** 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案） */
+async function runStep(
+  driver: UitestDriver,
+  step: UitestStep,
+  index: number,
+  opts: RunTestStepsOptions,
+): Promise<StepOutcome> {
+  const startedAt = Date.now();
+  const timeoutMs = stepTimeoutMs(step);
+  const finish = (
+    status: StepOutcome["status"],
+    detail?: string,
+    extra?: { extractValue?: unknown; screenshot?: Buffer },
+  ): StepOutcome => ({
+    index,
+    kind: step.kind,
+    ...(step.kind === "act" ? { action: step.action } : {}),
+    status,
+    detail,
+    durationMs: Date.now() - startedAt,
+    ...extra,
+  });
+  switch (step.kind) {
+    case "goto": {
+      const resolved = resolveGotoUrl(step.url, opts.baseUrl);
+      if (!resolved.ok) return finish("failed", resolved.reason);
+      const target = resolved.url;
+      // 安检先于导航：拒绝即 failed（文案=拒绝原因），不触达 driver
+      const denied = opts.assertUrl(target);
+      if (denied !== null) return finish("failed", denied);
+      try {
+        await raceTimeout(driver.goto(target, timeoutMs), timeoutMs);
+        return finish("passed");
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+    }
+    case "act":
+      try {
+        await raceTimeout(driver.act(step), timeoutMs);
+        return finish("passed");
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+    case "extract":
+      try {
+        const extractValue = await raceTimeout(driver.extract(step), timeoutMs);
+        return finish("passed", undefined, { extractValue });
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+    case "expect":
+      try {
+        const r = await raceTimeout(driver.expect(step), timeoutMs);
+        // not:true 语义反转在 runner 层（Review Focus 2）——diff 仍描述
+        // 正向匹配，原样保留进 detail（通过侧也可见）
+        const passed = step.not ? !r.passed : r.passed;
+        const detail =
+          r.diff || (passed ? undefined : "断言失败（driver 未提供 diff）");
+        return finish(passed ? "passed" : "failed", detail);
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+    case "wait":
+      try {
+        await raceTimeout(driver.wait(step), timeoutMs);
+        return finish("passed");
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+    case "screenshot":
+      try {
+        const screenshot = await raceTimeout(
+          driver.screenshot(step.note),
+          timeoutMs,
+        );
+        return finish("passed", undefined, { screenshot });
+      } catch (cause) {
+        return finish("failed", describeError(cause));
+      }
+  }
+}
+
+/**
+ * 顺序执行步骤数组（主体，由 runTestSteps 包裹）：
+ * - 失败即停：failed 步之后全部标 skipped，status:"failed"；
+ * - 预算闸在每步之前：总时长超 RUN_BUDGET_MS → 余步 skipped +
+ *   status:"error"（error 带原因文案）；全步跑完但总时长仍超预算同样
+ *   按 error 上报（brief：run 总时长超 RUN_BUDGET_MS → status:"error"）；
+ * - 基建回调抛错按运行级 error 处理（驱动调用异常已在 runStep 内转为
+ *   该步 failed，不进此分支；skipped 补标阶段 onStep 抛错则直接向外
+ *   传播——由 runTestSteps 的 finally 保证 onDispose 先行回收）。
+ */
+async function executeSteps(
+  driver: UitestDriver,
+  steps: UitestStep[],
+  opts: RunTestStepsOptions,
+): Promise<{
+  status: "passed" | "failed" | "error";
+  outcomes: StepOutcome[];
+  error?: string;
+}> {
+  const outcomes: StepOutcome[] = [];
+  const startedAt = Date.now();
+  let executedEnd = 0; // 已产出 outcome 的步数（含失败/超时步）
+  let failed = false;
+  let runError: string | undefined;
+  try {
+    for (let i = 0; i < steps.length; i++) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > RUN_BUDGET_MS) {
+        runError = `运行超预算：已耗时 ${elapsed}ms，超过 RUN_BUDGET_MS 上限 ${RUN_BUDGET_MS}ms`;
+        break;
+      }
+      const outcome = await runStep(driver, steps[i], i, opts);
+      outcomes.push(outcome);
+      executedEnd = i + 1;
+      // onStep 抛错按运行级 error 处理（executedEnd 先行更新，避免该步
+      // 被重复补标为 skipped）
+      opts.onStep?.(outcome);
+      if (outcome.status === "failed") {
+        failed = true;
+        break;
+      }
+    }
+  } catch (cause) {
+    runError = `运行异常中断：${describeError(cause)}`;
+  }
+  for (let i = executedEnd; i < steps.length; i++) {
+    const step = steps[i];
+    const skipped: StepOutcome = {
+      index: i,
+      kind: step.kind,
+      ...(step.kind === "act" ? { action: step.action } : {}),
+      status: "skipped",
+      durationMs: 0,
+    };
+    outcomes.push(skipped);
+    opts.onStep?.(skipped);
+  }
+  let status: "passed" | "failed" | "error";
+  if (failed) {
+    status = "failed";
+  } else if (runError !== undefined) {
+    status = "error";
+  } else {
+    const elapsed = Date.now() - startedAt;
+    if (steps.length > 0 && elapsed > RUN_BUDGET_MS) {
+      runError = `运行超预算：总耗时 ${elapsed}ms，超过 RUN_BUDGET_MS 上限 ${RUN_BUDGET_MS}ms`;
+      status = "error";
+    } else {
+      status = "passed";
+    }
+  }
+  return {
+    status,
+    outcomes,
+    ...(runError !== undefined ? { error: runError } : {}),
+  };
+}
+
+/** 入口（T8 工具组/T9 重放消费）：执行主体外包一层 dispose 保障 */
+export async function runTestSteps(
+  driver: UitestDriver,
+  steps: UitestStep[],
+  opts: RunTestStepsOptions,
+): Promise<{
+  status: "passed" | "failed" | "error";
+  outcomes: StepOutcome[];
+  error?: string;
+}> {
+  try {
+    return await executeSteps(driver, steps, opts);
+  } finally {
+    if (opts.onDispose) {
+      try {
+        await opts.onDispose();
+      } catch {
+        // 回收失败不改写运行结论（结果已在返回路上）
+      }
+    }
+  }
+}

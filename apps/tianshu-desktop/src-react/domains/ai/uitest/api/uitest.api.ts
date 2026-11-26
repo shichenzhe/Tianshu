@@ -1,0 +1,228 @@
+// src-react/domains/ai/uitest/api/uitest.api.ts
+/**
+ * UI 测试（uitest）域 API（IPC 封装，T10 骨架）：九通道直通主进程
+ * （T9 注册，automation.api invoke 封装先例）。本地数据面——不做主机
+ * 路由化：重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，
+ * 远程态语义待后续专项（host-route 接线时再评估）。
+ *
+ * Row 字段对齐 electron/domains/ai/uitest/uitest.repo.ts 返回行
+ * （prisma testCase/testRun/testStepResult）；日期字段主进程原样透传
+ * prisma Date（结构化克隆到渲染层仍是 Date 实例），api 边界统一归一
+ * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化）。
+ */
+import { invoke } from "@/lib/ipc";
+
+/** 运行终态（schema testRun.status 注释口径；running 为执行中初态） */
+export type UitestRunStatus = "running" | "passed" | "failed" | "error";
+/** 运行触发来源（schema testRun.triggerType 注释口径） */
+export type UitestTriggerType = "replay" | "ai" | "heal";
+/** 步骤结果状态（schema testStepResult.status 注释口径） */
+export type UitestStepStatus = "passed" | "failed" | "skipped";
+
+/** 用例行（testCase 表全列；stepsJson 为 @tianshu/core 步骤序列） */
+export interface UitestCaseRow {
+  id: number;
+  userId: number;
+  workspaceId: number;
+  name: string;
+  description: string | null;
+  /** 被测系统入口，goto 步骤相对地址的基准 */
+  baseUrl: string | null;
+  stepsJson: string;
+  tagsJson: string | null;
+  enabled: boolean;
+  /** 登录态文件相对路径（数据根 uitest/ 下，内容不落库） */
+  storageStateRelPath: string | null;
+  createdBySessionId: number | null;
+  createdAt: string;
+  updatedAt: string;
+  /** 最近一次完成运行时间（finishRun 同步，null=从未跑过） */
+  lastRunAt: string | null;
+}
+
+/** 用例创建参数（主进程 caseCreate 校验：name 非空 + stepsJson 字符串） */
+export interface UitestCaseCreateParams {
+  workspaceId: number;
+  name: string;
+  description?: string;
+  baseUrl?: string;
+  stepsJson: string;
+  tagsJson?: string;
+}
+
+/** 用例 patch（未给出的键主进程不更新） */
+export interface UitestCasePatch {
+  name?: string;
+  description?: string;
+  baseUrl?: string;
+  stepsJson?: string;
+  tagsJson?: string;
+  enabled?: boolean;
+}
+
+/** 运行行（testRun 表全列；自增 id 即时间序） */
+export interface UitestRunRow {
+  id: number;
+  caseId: number;
+  triggerType: UitestTriggerType;
+  status: UitestRunStatus;
+  passedSteps: number;
+  failedSteps: number;
+  totalSteps: number;
+  durationMs: number | null;
+  /** ai/heal 触发时的会话；replay 为 null */
+  sessionId: number | null;
+  /** 执行时步骤快照（自愈/审计依据，用例后续改动不覆盖） */
+  stepsSnapshotJson: string;
+  error: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+/** 步骤结果行（testStepResult 表全列，按 stepIndex 回放序） */
+export interface UitestStepRow {
+  id: number;
+  runId: number;
+  stepIndex: number;
+  /** goto | act | extract | expect | wait | screenshot */
+  stepKind: string;
+  /** act 细分：click/fill/select/press/hover/scroll */
+  action: string | null;
+  status: UitestStepStatus;
+  /** 断言 diff 摘要 / 错误分类与消息 / extract 抽取 JSON */
+  detail: string | null;
+  durationMs: number | null;
+  /** 相对数据根 uitest/runs/<runId>/step-<n>.png，预览走 readScreenshot */
+  screenshotPath: string | null;
+  startedAt: string;
+}
+
+/** 运行详情（runGet 通道：run + 步骤结果回放序） */
+export interface UitestRunDetail {
+  run: UitestRunRow;
+  steps: UitestStepRow[];
+}
+
+/** 重放摘要（runCase 通道返回；error null=无错误信息） */
+export interface UitestRunSummary {
+  id: number;
+  status: UitestRunStatus;
+  passedSteps: number;
+  failedSteps: number;
+  totalSteps: number;
+  error: string | null;
+}
+
+/** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
+type WireDate = Date | string;
+
+interface CaseWireRow extends Omit<
+  UitestCaseRow,
+  "createdAt" | "updatedAt" | "lastRunAt"
+> {
+  createdAt: WireDate;
+  updatedAt: WireDate;
+  lastRunAt: WireDate | null;
+}
+
+interface RunWireRow extends Omit<UitestRunRow, "startedAt" | "finishedAt"> {
+  startedAt: WireDate;
+  finishedAt: WireDate | null;
+}
+
+interface StepWireRow extends Omit<UitestStepRow, "startedAt"> {
+  startedAt: WireDate;
+}
+
+/** 日期归一 ISO（两种 wire 形状统一出口） */
+function iso(value: WireDate): string {
+  return value instanceof Date
+    ? value.toISOString()
+    : new Date(value).toISOString();
+}
+
+function toCaseRow(row: CaseWireRow): UitestCaseRow {
+  return {
+    ...row,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    lastRunAt: row.lastRunAt === null ? null : iso(row.lastRunAt),
+  };
+}
+
+function toRunRow(row: RunWireRow): UitestRunRow {
+  return {
+    ...row,
+    startedAt: iso(row.startedAt),
+    finishedAt: row.finishedAt === null ? null : iso(row.finishedAt),
+  };
+}
+
+function toStepRow(row: StepWireRow): UitestStepRow {
+  return { ...row, startedAt: iso(row.startedAt) };
+}
+
+export class UitestApi {
+  /** 用例列表（当前工作空间，最近编辑在前） */
+  static async caseList(workspaceId: number): Promise<UitestCaseRow[]> {
+    const rows = await invoke<CaseWireRow[]>("uitest:caseList", workspaceId);
+    return rows.map(toCaseRow);
+  }
+
+  static async caseCreate(
+    params: UitestCaseCreateParams,
+  ): Promise<UitestCaseRow> {
+    return toCaseRow(await invoke<CaseWireRow>("uitest:caseCreate", params));
+  }
+
+  static async caseUpdate(
+    id: number,
+    patch: UitestCasePatch,
+  ): Promise<UitestCaseRow> {
+    return toCaseRow(await invoke<CaseWireRow>("uitest:caseUpdate", id, patch));
+  }
+
+  /** 删用例（应用层级联清运行与步骤结果）；返回 1 已删 / 0 不存在或非本人 */
+  static async caseDelete(id: number): Promise<number> {
+    return invoke<number>("uitest:caseDelete", id);
+  }
+
+  /** 单查用例；null = 不存在或非本人（主进程同报 null 不泄露存在性） */
+  static async caseGet(id: number): Promise<UitestCaseRow | null> {
+    const row = await invoke<CaseWireRow | null>("uitest:caseGet", id);
+    return row === null ? null : toCaseRow(row);
+  }
+
+  /** 重放一次（无会话场景，主进程同步跑完收口）并返回 run 摘要 */
+  static async runCase(caseId: number): Promise<UitestRunSummary> {
+    return invoke<UitestRunSummary>("uitest:runCase", caseId);
+  }
+
+  /** 某用例运行历史（最新在前；limit 缺省全量） */
+  static async runList(
+    caseId: number,
+    limit?: number,
+  ): Promise<UitestRunRow[]> {
+    const rows = await invoke<RunWireRow[]>("uitest:runList", caseId, limit);
+    return rows.map(toRunRow);
+  }
+
+  /** 运行详情（run + 步骤结果）；null = 不存在或非本人 */
+  static async runGet(runId: number): Promise<UitestRunDetail | null> {
+    const detail = await invoke<{
+      run: RunWireRow;
+      steps: StepWireRow[];
+    } | null>("uitest:runGet", runId);
+    if (detail === null) return null;
+    return {
+      run: toRunRow(detail.run),
+      steps: detail.steps.map(toStepRow),
+    };
+  }
+
+  /** 失败步截图预览（主进程限定数据根 uitest/runs/ 子树防穿越）；
+   *  返回 jpeg base64，可直接拼 data URL 进 <img> */
+  static async readScreenshot(runId: number, relPath: string): Promise<string> {
+    return invoke<string>("uitest:screenshotRead", runId, relPath);
+  }
+}

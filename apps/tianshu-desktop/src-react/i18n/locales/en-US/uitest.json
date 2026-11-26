@@ -1,0 +1,16 @@
+{
+  "pageTitle": "UI Tests",
+  "sidebar": {
+    "entry": "UI Tests"
+  },
+  "list": {
+    "columnName": "Case Name",
+    "columnStatus": "Status",
+    "columnLastRunAt": "Last Run",
+    "columnActions": "Actions",
+    "empty": "No test cases yet. Ask a member in chat to record one",
+    "createButton": "New Case",
+    "runButton": "Run",
+    "refreshButton": "Refresh"
+  }
+}

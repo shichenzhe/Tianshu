@@ -1,7 +1,7 @@
 /**
  * 全局侧边栏（所有 /module/* 路由共用，MainLayout 渲染）：
  * 壳（w-64 右边框 + macOS/Windows Logo 区）+ 功能入口（新建任务/项目/专家/自动化/
- * 服务端/监控/资料库/浏览器，路由命中高亮）+ 主体区空间分组任务树（SessionTreePanel，二期
+ * UI 测试/服务端/监控/资料库/浏览器，路由命中高亮）+ 主体区空间分组任务树（SessionTreePanel，二期
  * 批 7 D8「我的项目」区移除——项目导航 = 顶部 nav「项目」+ 任务树项目组
  * 组头点击进入）+ 底部用户区（UserMenu，含语言切换，原顶栏右上角移入）。
  * 布局级快捷键分发（useAiLayoutKeybindings）在此挂载（原 AiLayout 职责迁入）。
@@ -14,6 +14,7 @@ import {
   Bot,
   Clock,
   FileText,
+  FlaskConical,
   FolderKanban,
   Globe,
   MessageSquare,
@@ -33,7 +34,7 @@ import UserMenu from "./UserMenu";
 
 export default function GlobalSidebar() {
   useAiLayoutKeybindings();
-  const { t } = useTranslation(["chat", "common", "project"]);
+  const { t } = useTranslation(["chat", "common", "project", "uitest"]);
   const navigate = useNavigate();
   const location = useLocation();
   const collapsed = useAiUiStore((s) => s.sidebarCollapsed);
@@ -80,6 +81,12 @@ export default function GlobalSidebar() {
       label: t("chat:sidebar.automation"),
       onClick: () => navigate("/module/ai/automation"),
       active: location.pathname.startsWith("/module/ai/automation"),
+    },
+    {
+      icon: <FlaskConical size={16} />,
+      label: t("uitest:sidebar.entry"),
+      onClick: () => navigate("/module/ai/uitest"),
+      active: location.pathname.startsWith("/module/ai/uitest"),
     },
     // 「服务端/主机」菜单项已迁（HD-P3c）：入口在顶栏 HostSwitcher 下拉
     // 「主机配置」（主机管理归属切换器语境，无连接时也常驻可达）

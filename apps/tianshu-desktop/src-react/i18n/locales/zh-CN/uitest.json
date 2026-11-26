@@ -1,0 +1,16 @@
+{
+  "pageTitle": "UI 测试",
+  "sidebar": {
+    "entry": "UI 测试"
+  },
+  "list": {
+    "columnName": "用例名称",
+    "columnStatus": "状态",
+    "columnLastRunAt": "最近运行",
+    "columnActions": "操作",
+    "empty": "暂无用例，可在对话中让成员录制生成",
+    "createButton": "新建用例",
+    "runButton": "运行",
+    "refreshButton": "刷新"
+  }
+}

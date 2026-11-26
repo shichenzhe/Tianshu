@@ -137,3 +137,7 @@
 - **server-face 恢复行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射**：决议链已通，被控面待审行清单透出与移动端错误码映射未做（T5 defer）
 - **LangGraph 聊天面全恢复**：聊天面审批恢复走消息级重建折中（挂起行落库+决议续新流），agent 循环级 LangGraph checkpoint resume defer 至 A2（ruling defer）
 - **调度器 retry 未接 resume**：调度器失败重试仍全新执行、未接 resumeFromRunId 断点续跑（T3 挂账）
+- **F-3 崩溃中断的 resume run 丢失续跑链**：graphTrace 仅在 finishRun 落库——恢复 run 执行中崩溃被启动 sweep 翻 failed 后 trace 为空，resumeChainRunIds 无法回溯祖先 thread，再续跑降级全新执行（approve 图重新挂起、重新审批）。安全性成立（无审批绕过），仅损失断点；可改对原 interrupted 行再决议恢复（final review 备案，低优先级）
+- **F-4 checkpoints.db 无容量上限/vacuum**：每节点一 checkpoint（全量 state 序列化）+ deleteThread 后 SQLite freelist 不还文件——长图大输出高水位增长。清理联动与 retention 已约束在库 run 数，实际风险受控；必要时补 per-thread checkpoint 数上限或定期 vacuum（final review 备案）
+- **F-5 server 降级态 deleteThreadByRun 静默跳过**：saverUnavailable 时直接 return（desktop 无条件尝试开库删除）——降级进程本不写 checkpoint，跨进程残留交非降态进程清理，良性不对称（final review 备案）
+- **F-6 解冻窗口同图并发（F-1 修复取舍残留）**：manual 起源恢复 run 在途（task=null，仅 graphTestInflight）期间 tick 可并发发射同图调度 run——调度发射路径从不消费 graphTestInflight（A1 前既有缝）。无 thread 碰撞、相位推进正当，代价为同图并发双份副作用；收紧方向＝解冻条件升「图级最新行已终态」+ 调度发射补图级互斥（final review 备案）

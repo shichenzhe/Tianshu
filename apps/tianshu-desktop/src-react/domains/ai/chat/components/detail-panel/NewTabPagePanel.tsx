@@ -7,6 +7,7 @@
 import { useTranslation } from "react-i18next";
 import {
   FileDiff,
+  FlaskConical,
   FolderTree,
   Globe,
   Package,
@@ -28,6 +29,7 @@ const KIND_LABEL: Record<TargetKind, string> = {
   workspace: "chat:detailPanel.openWorkspaceFiles",
   terminal: "chat:detailPanel.openTerminal",
   changes: "chat:detailPanel.openChanges",
+  uitestObserve: "chat:detailPanel.openUitestObserve",
 };
 
 const KIND_ICON: Record<TargetKind, typeof Globe> = {
@@ -36,6 +38,8 @@ const KIND_ICON: Record<TargetKind, typeof Globe> = {
   workspace: FolderTree,
   terminal: SquareTerminal,
   changes: FileDiff,
+  // uitest 域图标同款（GlobalSidebar/CaseListView 口径）
+  uitestObserve: FlaskConical,
 };
 
 interface NewTabPagePanelProps {

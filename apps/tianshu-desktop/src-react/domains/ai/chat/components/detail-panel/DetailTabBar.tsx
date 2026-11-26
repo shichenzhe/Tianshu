@@ -15,6 +15,7 @@ import { useTranslation } from "react-i18next";
 import {
   FileDiff,
   FileText,
+  FlaskConical,
   FolderTree,
   Globe,
   Package,
@@ -32,6 +33,7 @@ const KIND_ICON: Record<DetailTabKind, typeof Globe> = {
   terminal: SquareTerminal,
   changes: FileDiff,
   file: FileText,
+  uitestObserve: FlaskConical,
   newTab: SquarePlus,
 };
 

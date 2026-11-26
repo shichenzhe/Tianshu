@@ -40,6 +40,7 @@ import DetailTabBar from "./DetailTabBar";
 import FilePanelTab from "./FilePanelTab";
 import NewTabPagePanel from "./NewTabPagePanel";
 import TerminalTab from "./TerminalTab";
+import UitestObserveTab from "./UitestObserveTab";
 import WorkspaceFileTree from "./WorkspaceFileTree";
 
 /** Electron 无边框窗口拖拽区域样式（React CSSProperties 未内置该属性） */
@@ -87,6 +88,30 @@ export default function DetailPanel({
       openTab(sessionId, "artifacts", t("chat:detailPanel.artifacts"));
     }
   }, [sessionId, t]);
+
+  // 首帧自动开「测试观察」tab：uitest 工具跑用例时 screencast 帧到达即
+  // 自动展开观察视图（渲染层自驱，不动 emitPanel/chat.service）。同通道
+  // 订阅与 UitestObserveTab 并存（各自过滤各自退订）；getStateOf 直读防
+  // 过期闭包（同上初始化 effect 口径）；已开不重复
+  useEffect(() => {
+    // 帧载荷收窄（UitestObserveTab 同口径：listener 签名 (event, ...args)）
+    const handler = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as { sessionId: number } | undefined;
+      if (payload?.sessionId !== sessionId) return;
+      const already = useDetailPanelStore
+        .getStateOf(sessionId)
+        .tabs.some((tab) => tab.kind === "uitestObserve");
+      if (!already) {
+        openTab(
+          sessionId,
+          "uitestObserve",
+          t("chat:detailPanel.uitestObserve"),
+        );
+      }
+    };
+    const off = window.ipcRenderer?.on("uitest:screencastFrame", handler);
+    return () => off?.();
+  }, [sessionId, openTab, t]);
 
   const tabs = state?.tabs ?? [];
   const activeTabId = state?.activeTabId ?? "";
@@ -322,6 +347,9 @@ export default function DetailPanel({
                       {t("chat:detailPanel.workspaceBindHint")}
                     </div>
                   )
+                ) : tab.kind === "uitestObserve" ? (
+                  // 测试观察：帧经事件来、无负载字段，仅传 sessionId
+                  <UitestObserveTab sessionId={sessionId} />
                 ) : tab.kind === "newTab" ? (
                   // 占位 tab 内容页：key=tab.id，replaceTab 换 id 即重挂
                   <NewTabPagePanel

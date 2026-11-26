@@ -15,6 +15,7 @@ export type DetailTabKind =
   | "terminal"
   | "changes"
   | "file"
+  | "uitestObserve"
   | "newTab";
 
 export interface DetailTab {

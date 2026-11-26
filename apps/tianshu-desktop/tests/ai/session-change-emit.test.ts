@@ -49,6 +49,8 @@ const prismaStub = vi.hoisted(() => ({
   },
   message: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
   automationRun: { updateMany: vi.fn().mockResolvedValue({ count: 0 }) },
+  // A1 批 Task 5：deleteSession 联动清理审批挂起行
+  approvalPending: { deleteMany: vi.fn().mockResolvedValue({ count: 0 }) },
   $transaction: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("../../electron/commons/prisma-client", () => ({

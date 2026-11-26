@@ -73,6 +73,8 @@ vi.mock("../../../electron/commons/prisma-client", () => ({
     },
     message: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     automationRun: { updateMany: vi.fn(async () => ({ count: 0 })) },
+    // A1 批 Task 5：会话/工作空间删除联动清理审批挂起行
+    approvalPending: { deleteMany: vi.fn(async () => ({ count: 0 })) },
     // deleteSession 原子清理（数组形态顺序执行，同 session-repo.test）
     $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => {
       for (const op of ops) {

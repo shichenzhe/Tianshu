@@ -24,7 +24,7 @@
 | 批 1 | B1 MCP OAuth + 远程 server | M | 支线并行 | ✅ |
 | 批 1 | B3 桌面向量检索升级 | M | 支线并行 | ✅ |
 | 批 1 | C4 模型目录动态化 | S | 主线顺路 | ✅ |
-| 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ☐ |
+| 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ✅ |
 | 批 3 | A2 完整 subagent | L | 主线 | ☐ |
 | 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ☐ |
 | 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ☐ |
@@ -126,3 +126,14 @@
 - **→ 批 4 B4 消化**：C4 catalog vision/tools 字段零消费（模型能力元数据与 token 计数/缓存天然同批）
 - **→ 批 6 C2 消化**：①node-run-dialog.tsx:50 过时唯一性注释勘误；②多轮节点早期 trace 钻取取末轮全文的粒度语义（trace 钻取粒度本就是 C2 主题）
 - **Drop（验证无害/无需动作）**：server eager db-client import（better-sqlite3 12 首次 new 才加载原生绑定，实证无害）、T5 三处顺带格式化、B1 statuses 冗余 guard、B1 rename 丢 oauthToken（update() 不含该列，实证非问题）、B1 降级明文姿态（桌面 OAuth by design）、B1 same-tick 残留（窗口收窄数个量级+失败安全）、B3 并发 upsert 影子竞态（下次检索自愈）、B3 完整打包复验（T7 已完成验证）
+
+## 批 2 收尾 deferred 台账（A1 批 Task 6 汇总自 ledger，2026-11-26）
+
+- **server checkpoint 运行时生效路径**：SqliteSaver 在 server jest/运行时解析到 Electron ABI 的 better-sqlite3（NODE_MODULE_VERSION 149 vs 137）即触发降级（sticky warn-once，降级面闭环）——.native-node 运行时解析 vs Docker 白名单扩容待裁（T2 defer；降级语义已双锚回归钉住）
+- **server PG 引擎变体不接 saver**：本批仅默认 SQLite 引擎接 checkpoint，PG 变体（prisma/pg 派生）不装配（ruling defer）
+- **M-4 64KB 快照截断回落**：graphRunNode input/output 64KB 截断的快照回落路径挂账批后（T3 review 挂账）
+- **NF-6 嵌套 subflow approve 父图无成功路径**：嵌套 subflow 内 approve 挂起时父图缺成功路径（显式裁定 subflow_failed 语义下的备案，T4 备案）
+- **NF-11 resumeRun 互斥 TOCTOU 窄窗**：resumeRun 占位与 inflight 判定间存在窄窗竞态（inflight 占位已消主竞态，残余窄窗备案，T4 备案）
+- **server-face 恢复行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射**：决议链已通，被控面待审行清单透出与移动端错误码映射未做（T5 defer）
+- **LangGraph 聊天面全恢复**：聊天面审批恢复走消息级重建折中（挂起行落库+决议续新流），agent 循环级 LangGraph checkpoint resume defer 至 A2（ruling defer）
+- **调度器 retry 未接 resume**：调度器失败重试仍全新执行、未接 resumeFromRunId 断点续跑（T3 挂账）

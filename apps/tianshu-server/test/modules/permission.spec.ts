@@ -2,6 +2,7 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
 import { PermissionModule } from 'src/modules/permission/permission.module';
+import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
 import { createTestDb, TestDb } from '../support/test-db';
 import { createTestApp, WrappedBody } from '../support/test-app';
@@ -25,7 +26,9 @@ describe('PermissionController (e2e)', () => {
 
   beforeAll(async () => {
     db = await createTestDb();
-    const created = await createTestApp(db.prisma, [PermissionModule]);
+    // ChatRunnerService（经 ChatCoreModule）注入全局 EventBusService（A1 批
+    // Task 5 决议续跑出口）——全局模块仍需实例化于测试容器（session-approve 同款）
+    const created = await createTestApp(db.prisma, [EventBusModule, PermissionModule]);
     app = created.app;
     server = created.server;
     chatRunner = app.get(ChatRunnerService);

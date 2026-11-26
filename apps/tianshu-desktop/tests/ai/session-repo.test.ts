@@ -44,6 +44,8 @@ const prismaStub = vi.hoisted(() => ({
     findFirst: vi.fn(),
   },
   automationRun: { updateMany: vi.fn(), findMany: vi.fn(async () => []) },
+  // A1 批 Task 5：deleteSession 联动清理审批挂起行
+  approvalPending: { deleteMany: vi.fn() },
   // $transaction 数组形态：顺序执行（deleteSession 原子清理用）
   $transaction: vi.fn(async (ops: Array<Promise<unknown>>) => {
     for (const op of ops) {

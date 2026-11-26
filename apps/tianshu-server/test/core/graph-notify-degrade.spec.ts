@@ -58,7 +58,8 @@ describe('notify 节点无头端降级标注（批1C 改进项 9）', () => {
   const runOnce = async (
     notify?: (title: string, body?: string) => void,
   ): Promise<{
-    outcome: 'success' | 'failed';
+    // A1 批 Task 4：executeGraphRun 终态联合新增 interrupted（approve 挂起）
+    outcome: 'success' | 'failed' | 'interrupted';
     trace: TraceEntry[];
     runId: number;
   }> => {

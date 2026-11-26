@@ -225,6 +225,8 @@ describe("ChatApi 远程主机（适配器映射）", () => {
     await expect(ChatApi.status(9)).resolves.toEqual({
       streaming: false,
       accessMode: "full",
+      // A1 批 Task 5：status 透出恢复行清单（远程恒空——挂起行为本地态）
+      pendingApprovals: [],
       text: "",
       thinking: "",
       tools: { order: [], map: {} },

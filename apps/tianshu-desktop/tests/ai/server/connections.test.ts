@@ -840,6 +840,7 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:graphRun",
         "server:graphRunAbort",
         "server:graphRunNodes",
+        "server:graphRunResume",
         "server:graphRuns",
         "server:graphSave",
         "server:graphToggle",

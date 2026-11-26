@@ -50,7 +50,7 @@ description: 指导创建工作流：当用户想创建、生成一个工作流�
   `inputSchema` 必须与 variables 保持一致（`{ "<变量名>": "string" }`）。
 - start 节点不执行任何操作，其余节点经 `{{input.<变量名>}}` 引用输入。
 
-## 节点速查（30 种）
+## 节点速查（31 种）
 
 **模型与路由**
 - `start`：开始节点（**每图必含，无输入变量也不可省略**）。variables 定义图输入变量（与 inputSchema 一致），无执行语义、不允许入边
@@ -58,6 +58,7 @@ description: 指导创建工作流：当用户想创建、生成一个工作流�
 - `imageGen`：文生图，modelId + prompt
 - `condition`：规则分支。branches: [{ name, conditions: [{ source, operator, value }] }]（operator: eq/neq/contains/notContains/isEmpty/notEmpty/gt/gte/lt/lte/regex），fallback 可选
 - `intent`：语义分支（模型分类）。modelId + querySource + intents: [{ name, description }]，fallback 可选
+- `approve`：人工审批挂起点（HITL）。summary（{{}} 占位）为挂起说明；执行到此中断等待人工决议，批准走 true 分支、驳回走 false 分支（分支通道与 condition 同构）；依赖图执行环境装配 checkpointer（未装配前置拒绝）
 
 **循环与组合**
 - `iterate`：循环执行子工作流。loopMode: array（itemsSource 拆项）/ count（countSource 次数）/ while（breakCondition 终止）；graphId 引用子图（**必须用 workflow_read 查真实 id**）；itemVariable/carryVariable/maxItems/onItemError

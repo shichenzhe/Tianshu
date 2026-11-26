@@ -16,6 +16,8 @@ const db = vi.hoisted(() => ({
     deleteMany: vi.fn(),
   },
   message: { deleteMany: vi.fn() },
+  // A1 批 Task 5：deleteWorkspace 联动清理审批挂起行
+  approvalPending: { deleteMany: vi.fn() },
   $transaction: vi.fn(),
 }));
 

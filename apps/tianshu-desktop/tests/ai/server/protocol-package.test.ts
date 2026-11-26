@@ -244,6 +244,7 @@ describe("@tianshu/protocol 协议包", () => {
         delete: "graph/delete",
         run: "graph/run",
         runAbort: "graph/runAbort",
+        runResume: "graph/runResume",
         toggle: "graph/toggle",
       },
       automation: {

@@ -29,12 +29,13 @@ npm run test:packages
 npm run lint
 npm run typecheck
 
-# E2E（server / graph / bridge 通道冒烟、UI、relay 四链路抓帧）
+# E2E（server / graph / bridge 通道冒烟、UI、relay 四链路抓帧、uitest 真浏览器）
 npm run test:e2e:server
 npm run test:e2e:graph
 npm run test:e2e:bridge
 npm run test:e2e:ui
 npm run test:e2e:relayE2E
+npm run test:e2e:uitest   # uitest 域真浏览器冒烟（全绿重放/失败取证/工具直调三路径）
 
 # 双份文件漂移巡检（apps/tianshu-desktop ↔ apps/tianshu-server 仍双份文件基线守护）
 npm run check:drift
@@ -107,6 +108,7 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
   - `/module/ai/browser` - 内置浏览器（多标签 webview + 设备模拟）
   - `/module/ai/graphs`、`/module/ai/graphs/:id` - 流程编排列表/编辑器（`automation/graphs/:id` 为旧路径兼容重定向）
   - `/module/ai/automation` - 自动化（`automation/task/:id` 任务详情）
+  - `/module/ai/uitest`、`/module/ai/uitest/case/:id` - UI 测试用例库（Playwright headless 执行/确定性重放/AI 生成与自愈）
   - `/module/ai/server` - 主机页（无头端连接管理 + 编排区遥控；会话/聊天与模型配置遥控已由单 UI 主机路由取代；伴生 apps/tianshu-server）
   - `/module/ai/monitor` - 用量监控（LLM/工具调用事件聚合）
 - `/module/project`、`/module/project/:projectId` - 项目 hub / 项目工作台
@@ -118,10 +120,10 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 - 数据库文件：`~/.tianshu/<分组>/database/local.db`（迁移语义同上）
 - Schema 定义：`prisma/schema.prisma`
 - Prisma Client 输出：`electron/generated/prisma`
-- 当前数据库版本：1（`electron/Constants.ts`；v1 为发布前全量建表脚本，已并入原 v2–v14 的全部变更；发布后 schema 变更再逐版新增 `script/vN`；业务表带 userId 隔离，IPC 层经 token 解出 userId，前端不传用户 id）
+- 当前数据库版本：2（`electron/Constants.ts`；v1 为发布前全量建表脚本，已并入原 v2–v14 的全部变更；发布后 schema 变更再逐版新增 `script/vN`，v2 即 uitest 域三表增量（`electron/infrastructure/script/v2/upgrade-table.sql`）；业务表带 userId 隔离，IPC 层经 token 解出 userId，前端不传用户 id）
 - 快照指纹守卫（`electron/infrastructure/version/snapshot-guard.ts`）：发布前直接改 v1 快照不加版——旧库 `CREATE TABLE IF NOT EXISTS` 不补列，靠快照 sha256 指纹（存 option 表 `db.v1SnapshotHash`）识别「同版本但快照已变」及版本倒挂；仅开发态（未打包，`allowReset=!app.isPackaged`）自动 drop 全部业务表重放 v1 重建（开发期数据可弃），**打包态（稳定版）永不重置**——仅记错误日志以现有结构继续启动，安装/升级/降级均不动用户数据
 
-主要数据表（schema 共 31 张）：`user`、`db_version`、`option`、`provider`、`model`、`assistant`、`workspace`、`session`、`message`、`artifact`、`artifactFavorite`、`mcpServer`、`toolPermission`、`skillRecord`、`skillStat`、`automationTask`、`automationRun`、`automationStat`、`graphDefinition`、`graphRunNode`（图运行节点级执行详情，`ensureGraphRunNodeTable` 启动幂等补建）、`project`、`projectMember`、`projectBinding`、`planItem`、`planView`、`planItemAttachment`、`libraryItem`、`vectorChunk`、`llmCallEvent`、`toolCallEvent`、`securityAuditLog`
+主要数据表（schema 共 37 张）：`user`、`db_version`、`option`、`provider`、`model`、`assistant`、`workspace`、`session`、`message`、`artifact`、`artifactFavorite`、`mcpServer`、`toolPermission`、`skillRecord`、`skillStat`、`automationTask`、`automationRun`、`automationStat`、`graphDefinition`、`graphRunNode`（图运行节点级执行详情，`ensureGraphRunNodeTable` 启动幂等补建）、`project`、`projectMember`、`projectBinding`、`planItem`、`planView`、`planItemAttachment`、`libraryItem`、`vectorChunk`、`llmCallEvent`、`toolCallEvent`、`securityAuditLog`、`approvalPending`（聊天面 write 工具挂起审批：决议/超时删行，重启扫行恢复）、`dataSourceConfig`（图 database 节点 PG 连接配置，凭据只落元库）、`appDefinition`（应用定义：graphIds 聚合，会话绑定后工具面收窄）、`testCase`（UI 测试用例：步骤/标签 JSON 序列化 + 登录态文件相对路径）、`testRun`（运行记录：触发类型/状态/步骤计数/执行时步骤快照）、`testStepResult`（步骤级结果：断言 diff/错误分类/截图相对路径）
 
 ## 开发规范
 
@@ -229,6 +231,7 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 - user - 登录认证·示范域
 - option - 系统选项
 - ai - 可选 AI 模块（多厂商模型配置管理 + chat 调用封装；LLM 栈统一 LangChain）
+- uitest - UI 测试执行轨道域（`electron/domains/ai/uitest`：浏览器宿主/重放执行核装配/工具组/IPC，Playwright 二进制定位 cached→downloaded→系统 Edge 降级；执行核单份在 `@tianshu/core`——schema/runner/aria/playwright-driver；前端 `src-react/domains/ai/uitest` 用例库与运行详情 + 聊天面测试观察 tab；E2E 真浏览器冒烟 `npm run test:e2e:uitest`）
 - server - 无头服务端控制端域（`electron/domains/server`：Direct/Relay Transport、Supervisor 本地无头端启停、连接注册表；前端 `src-react/domains/ai/server` 主机页——连接管理列表为主体（HD-P3 收敛：无编排能力时居中独占），选中 capabilities 含 graph 的连接才展开右栏编排遥控 GraphPanel + AutomationPanel（capability 判定用连接运行时上报值，勿 import CAPABILITIES 常量做客户端判定）；协议类型单份在 `@tianshu/protocol`（mirror packages/tianshu-protocol））；relay 链路 E2E 端到端加密（握手/信封单份在 `packages/tianshu-core/src/e2e-crypto.ts`）四链路抓帧验证 `npm run test:e2e:relayE2E`（本机真 relay 子进程 + 双端真实握手栈）；relay 多租户（spec 2026-11-03）——jwt 验签共享多租户 + 运营控制平面 relay-admin（`apps/tianshu-server/src/relay-admin`：独立入口 `start:relay-admin`、独立库 `prisma/relay-admin`、租户/AK/access 签发/吊销 kick 联动/在线视图；部署文档 `apps/tianshu-server/README-relay.md`，公共 relay 镜像 `Dockerfile.relay` 零业务代码）
 - **单 UI 多主机架构（HD 批，spec 2026-10-19）**：桌面单 UI 经 HostSwitcher 在本地/远程主机间切换，聊天、会话、模型配置、专家、技能、审批对远程主机全功能可用。核心在 `src-react/domains/ai/data-source/` 主机数据源路由层——`host-route.ts` 在 api 模块内做双通道路由（本地走 invoke 原通道零行为变化，远程走调用方给定适配器闭包：server:* 通道 + 形状转换，UI 组件对路由完全透明）；chat/model/provider/assistant/session/message/skill 域与审批决议、模型配置写面（providerSave）均已路由化；workspace 协议化数据面——被控端工作空间透出（HD-A1）+ 侧栏远端 workspace 树（HD-A2，workspace 概念不跨主机）
 - server-face - 桌面端被控面域（`electron/domains/server-face`：本机 HTTP/WS 控制面 + relay 客户端，供远程端遥控桌面端；无前端路由，option 表开关启停；HD-A1 起向远程端透出 workspace 数据面）

@@ -85,7 +85,10 @@ const CORE_SRC = path.resolve(
   "src",
 );
 /** chromium 安装缓存（固定复用——重跑命中 cached，不污染数据根） */
-const CHROMIUM_CACHE_DIR = path.join(os.tmpdir(), "tianshu-uitest-e2e-chromium");
+const CHROMIUM_CACHE_DIR = path.join(
+  os.tmpdir(),
+  "tianshu-uitest-e2e-chromium",
+);
 
 const reporter = createE2eReporter("uitest-e2e");
 const { log, pass } = reporter;
@@ -125,7 +128,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 拷贝件 scope 自治：不依赖 tmpdir 沿线是否恰有 package.json
   writeFileSync(path.join(hooksDir, "package.json"), '{"type":"module"}\n');
   const zodUrl = JSON.stringify(String(import.meta.resolve("zod")));
-  const copyCoreFile = (rel: string, rewrites: Array<[string, string]>): void => {
+  const copyCoreFile = (
+    rel: string,
+    rewrites: Array<[string, string]>,
+  ): void => {
     let text = readFileSync(path.join(CORE_SRC, rel), "utf8");
     for (const [from, to] of rewrites) text = text.split(from).join(to);
     writeFileSync(path.join(hooksDir, path.basename(rel)), text);
@@ -218,23 +224,23 @@ async function ensureHooksInstalled(hooksDir: string): Promise<void> {
 // —— 本地测试页（127.0.0.1 随机端口；三路径共用） ——
 
 const TEST_PAGE_HTML = [
-  "<!doctype html><html><head><meta charset=\"utf-8\">",
+  '<!doctype html><html><head><meta charset="utf-8">',
   "<title>uitest e2e 冒烟测试页</title></head><body>",
-  "<main id=\"page1\">",
+  '<main id="page1">',
   "  <h1>uitest 冒烟测试页</h1>",
-  "  <button id=\"inc\">点我加一</button>",
-  "  <span id=\"count\">计数：0</span>",
-  "  <input id=\"name\" placeholder=\"姓名\" />",
-  "  <select id=\"fruit\">",
-  "    <option value=\"apple\">苹果</option>",
-  "    <option value=\"banana\">香蕉</option>",
+  '  <button id="inc">点我加一</button>',
+  '  <span id="count">计数：0</span>',
+  '  <input id="name" placeholder="姓名" />',
+  '  <select id="fruit">',
+  '    <option value="apple">苹果</option>',
+  '    <option value="banana">香蕉</option>',
   "  </select>",
-  "  <a id=\"next\" href=\"#page2\">前往第二页</a>",
+  '  <a id="next" href="#page2">前往第二页</a>',
   "</main>",
-  "<main id=\"page2\" hidden>",
+  '<main id="page2" hidden>',
   "  <h1>第二页</h1>",
-  "  <p id=\"page2-text\">第二页内容</p>",
-  "  <a id=\"back\" href=\"#page1\">返回</a>",
+  '  <p id="page2-text">第二页内容</p>',
+  '  <a id="back" href="#page1">返回</a>',
   "</main>",
   "<script>",
   "  var n = 0;",
@@ -329,8 +335,16 @@ async function runPathA(
         locators: [{ by: "css", selector: "#fruit" }],
         value: "banana",
       },
-      { kind: "act", action: "click", locators: [{ by: "css", selector: "#inc" }] },
-      { kind: "act", action: "click", locators: [{ by: "css", selector: "#inc" }] },
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#inc" }],
+      },
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#inc" }],
+      },
       {
         kind: "expect",
         matcher: "text",
@@ -529,9 +543,8 @@ async function resolveChromium(): Promise<{
   ) as { browsers: Array<{ name: string; revision: string }> };
   const entry = browsersJson.browsers.find((b) => b.name === "chromium");
   if (!entry) fail("browsers.json", "缺 chromium 条目");
-  const { resolveChromiumBinary } = await import(
-    "../../../electron/domains/ai/uitest/binary-resolver.ts"
-  );
+  const { resolveChromiumBinary } =
+    await import("../../../electron/domains/ai/uitest/binary-resolver.ts");
   const startedAt = Date.now();
   const resolution = await resolveChromiumBinary({
     browsersJson: { revision: entry.revision },
@@ -544,9 +557,10 @@ async function resolveChromium(): Promise<{
       return await resp.arrayBuffer();
     },
     existsImpl: async (p) =>
-      fs.promises
-        .stat(p)
-        .then((s) => s.isFile(), () => false),
+      fs.promises.stat(p).then(
+        (s) => s.isFile(),
+        () => false,
+      ),
   });
   log(
     `chromium 解析 source=${resolution.source} 耗时 ${Date.now() - startedAt}ms（executablePath=${resolution.executablePath ?? "无"} channel=${resolution.channel ?? "无"}）`,
@@ -566,15 +580,12 @@ async function main(): Promise<number> {
   await ensureHooksInstalled(hooksDir);
 
   const { chromium } = await import("playwright-core");
-  const { UitestHost } = await import(
-    "../../../electron/domains/ai/uitest/uitest-browser.ts"
-  );
-  const { makeUitestTools } = await import(
-    "../../../electron/domains/ai/uitest/uitest-tools.ts"
-  );
-  const { assertUrl } = await import(
-    "../../../electron/domains/security/assert-url.ts"
-  );
+  const { UitestHost } =
+    await import("../../../electron/domains/ai/uitest/uitest-browser.ts");
+  const { makeUitestTools } =
+    await import("../../../electron/domains/ai/uitest/uitest-tools.ts");
+  const { assertUrl } =
+    await import("../../../electron/domains/security/assert-url.ts");
   const core = await import("@tianshu/core");
 
   const pageServer = await startTestPageServer();
@@ -598,12 +609,15 @@ async function main(): Promise<number> {
       const reason = cause instanceof Error ? cause.message : String(cause);
       if (resolution.source === "channel") {
         console.log(
-          `[uitest-e2e] SKIP：chromium 下载不可用且系统 Edge 启动失败——` +
+          "[uitest-e2e] SKIP：chromium 下载不可用且系统 Edge 启动失败——" +
             `无浏览器环境（CI 无网不阻塞）。launch 失败原因：${reason}`,
         );
         return 0;
       }
-      fail("浏览器 launch", `source=${resolution.source} 仍启动失败：${reason}`);
+      fail(
+        "浏览器 launch",
+        `source=${resolution.source} 仍启动失败：${reason}`,
+      );
     }
     if (!browser) fail("浏览器 launch", "未取得 browser 实例");
     pass(
@@ -696,7 +710,10 @@ async function main(): Promise<number> {
       ],
     });
     if (!saveMsg.includes("通过") || !saveMsg.includes("状态 passed")) {
-      fail("路径C save_case", `回喂缺通过率/状态文案：${saveMsg.slice(0, 300)}`);
+      fail(
+        "路径C save_case",
+        `回喂缺通过率/状态文案：${saveMsg.slice(0, 300)}`,
+      );
     }
     const runCall = calls.createRun[0];
     const finishCall = calls.finishRun[0];

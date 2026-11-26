@@ -142,8 +142,9 @@
 - **F-5 server 降级态 deleteThreadByRun 静默跳过**：saverUnavailable 时直接 return（desktop 无条件尝试开库删除）——降级进程本不写 checkpoint，跨进程残留交非降态进程清理，良性不对称（final review 备案）
 - **F-6 解冻窗口同图并发（F-1 修复取舍残留）**：manual 起源恢复 run 在途（task=null，仅 graphTestInflight）期间 tick 可并发发射同图调度 run——调度发射路径从不消费 graphTestInflight（A1 前既有缝）。无 thread 碰撞、相位推进正当，代价为同图并发双份副作用；收紧方向＝解冻条件升「图级最新行已终态」+ 调度发射补图级互斥（final review 备案）
 
-## 批 3 收尾 deferred 台账（A2 批 Task 7 汇总自 ledger，2026-11-27）
+## 批 3 收尾 deferred 台账（A2 批 Task 7 汇总自 ledger，2026-11-27 + final review 补录）
 
+- **成员审批决议跨中断不传递（final review Important-1，复合缝）**：聊天流中断恢复时 dispatch 重放=成员循环从头重跑（成员无 checkpoint，设计裁定 5）→ 成员工具新 toolCallId → 预注入「同 id 重放稳定」仅对主循环工具成立 → 恢复行 `[成员:X]` 决议不达重放轮（批准/拒绝后被再次询问，离场场景 10 分钟自动 deny）。安全收敛无悬挂/越权。**修复属设计决策**：成员级稳定键（sessionId+toolName+args 摘要）次级查表——随审批消费批（mobile/desktop 消费接线批）与上条 I-3 双源订阅同批消化
 - **mobile UI 消费 session/status + desktop 远程分支接线**：`POST session/status` 端点与 server-face 待审清单透出已就位（A2-T6），mobile/desktop 消费面未接（T6 defer）；**I-3 设计输入**：完整审批视图须双源订阅——approval-request chunk + session/status 拉取（chunk 仅请求时刻推送，status 端点两源不重叠已实证）
 - **T4 Minor ③-⑥**：preseed 早亡残留窗口（内存态，restart 兜底）；窄竞态降级路径缺直测；ghost thread 清扫收敛延迟（探测轮次推进收敛）；终态删 thread 失败幻影按钮 no-op 自愈（均为有界/自愈语义，不阻断）
 - **T5 M-1**：`chat-runner.spec:981` 四套件并行 flaky（隔离跑稳绿；多 worker 并行放大时序，对照 [[server-jest-local-full-suite-baseline]] 同性质）
@@ -153,3 +154,5 @@
 - **resume 轮 requestSystem 不可用**（T4 concern 3）：请求级隐藏系统上下文不持久化，resume 组装走 systemWithSummary；仅影响使用 systemContext 的发送（UI 常规链路不传）
 - **server preseed 面 dormant**：服务装配层不可达（论证在 T5 报告），行为钉在桌面 approval.test 5 例 + 源码对漂移守护
 - **设计 Non-goals 备案**：per-member 工具覆盖口留结构不接 UI；成员断点恢复不承诺（每轮 thread 仅服务聊天面）；成员循环分层重构留批 5 B2 重估（工具面动态化批）
+- **在飞流中删除会话的永久 ghost thread（final review Minor-3）**：自增 sessionId 永不复用 → createdAt ghost 过滤器触不到该形态；修复方向=删会话前先 abort 在飞流（行为变更，另批）
+- **deleteProject approvalPending 清理**：final review Minor-2，已随 final review 修复波即修（见 A2 批尾 commit），此处仅记链路

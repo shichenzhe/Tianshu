@@ -1,15 +1,17 @@
 /**
  * UI 测试（uitest）chromium 二进制解析（T6，spec §4）：按注入的
  * playwright-core browsers.json chromium revision 判定本地已装
- * （installDir/chromium-<rev>/ 下递归找可执行文件）→ 未装则从 CDN
- * （dbazure 镜像）下载 zip 解压到 installDir 再找 → 任一步失败降级
- * 系统 Edge（channel）。纯逻辑零 electron（skill-installer 先例：node fs
- * + adm-zip 直接引），fetch/exists/unzip 经 deps 注入可测；browsers.json
- * 由调用方（T9 薄壳）读取后仅传 {revision}——本模块不读文件不锁版本。
+ * （installDir/chromium-<rev>/ 下有 INSTALLATION_COMPLETE 标记且递归
+ * 找到可执行文件——标记防半截解压残留被当 cached，playwright 官方
+ * 注册表先例）→ 未装则从 CDN（dbazure 镜像）下载 zip 解压到
+ * installDir 再找 → 任一步失败降级系统 Edge（channel）。纯逻辑零
+ * electron（skill-installer 先例：node fs + adm-zip 直接引），
+ * fetch/exists/unzip 经 deps 注入可测；browsers.json 由调用方
+ * （T9 薄壳）读取后仅传 {revision}——本模块不读文件不锁版本。
  * 降级是结果而非异常：source 供上层提示首启下载失败原因的展示口径。
  */
 import AdmZip from "adm-zip";
-import { mkdir, readdir } from "node:fs/promises";
+import { mkdir, readdir, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 export interface BinaryResolution {
@@ -21,6 +23,11 @@ export interface BinaryResolution {
 /** CDN（dbazure 镜像）chromium 构建包地址前缀 */
 const CDN_BASE =
   "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium";
+
+/** 安装完成标记文件名（playwright 官方注册表先例）：解压完整且可执行
+ * 校验通过后才写入；cached 判定必须标记与可执行同时存在——解压中途
+ * 死亡（磁盘满/进程被杀）的残留目录无标记，下次 resolve 重下载自愈 */
+const INSTALLATION_COMPLETE = "INSTALLATION_COMPLETE";
 
 /** 可执行文件名优先序（win → linux → mac 三布局全覆盖） */
 const EXECUTABLE_NAMES: readonly string[] = [
@@ -48,9 +55,13 @@ export async function resolveChromiumBinary(deps: {
   const { revision } = deps.browsersJson;
   const installSubdir = path.join(deps.installDir, `chromium-${revision}`);
 
-  const cached = await findExecutable(installSubdir, deps.existsImpl);
-  if (cached) {
-    return { executablePath: cached, channel: null, source: "cached" };
+  // cached 判定先看标记（真实 fs，与递归扫描同源）：无标记即半截残留，
+  // 直接走重下载路径，不把残留可执行当已装
+  if (await installationComplete(installSubdir)) {
+    const cached = await findExecutable(installSubdir, deps.existsImpl);
+    if (cached) {
+      return { executablePath: cached, channel: null, source: "cached" };
+    }
   }
 
   try {
@@ -61,10 +72,19 @@ export async function resolveChromiumBinary(deps: {
     await unzip(zip, deps.installDir);
     const executablePath = await findExecutable(installSubdir, deps.existsImpl);
     if (!executablePath) return CHANNEL_FALLBACK;
+    // 可执行校验通过后才写标记（写在前面会把校验失败的坏目录变 cached）
+    await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), "");
     return { executablePath, channel: null, source: "downloaded" };
   } catch {
     return CHANNEL_FALLBACK;
   }
+}
+
+/** 安装完成标记是否存在（普通文件；目录缺失/不可读按无标记计） */
+async function installationComplete(installSubdir: string): Promise<boolean> {
+  return stat(path.join(installSubdir, INSTALLATION_COMPLETE))
+    .then((s) => s.isFile())
+    .catch(() => false);
 }
 
 /** 平台 → CDN 包名字：win32→win64 / darwin（arm64→mac-arm64、其他→mac）/
@@ -122,7 +142,9 @@ async function collectExecutableCandidates(dir: string): Promise<string[]> {
 }
 
 /** 缺省解压：adm-zip 全量解压到 installDir（zip 内自带 chromium-<rev>/
- * 顶层目录），overwrite 容忍半截残留重试；目录先递归建齐 */
+ * 顶层目录），overwrite=true 让重下载覆盖半截残留里的同名旧文件——
+ * 残留识别本身靠 INSTALLATION_COMPLETE 标记（无标记即走重下载），
+ * overwrite 不承担该职责；目录先递归建齐 */
 async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   await new AdmZip(Buffer.from(zip)).extractAllToAsync(dir, true);

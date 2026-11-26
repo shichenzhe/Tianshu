@@ -5,6 +5,8 @@
  * 走真实递归扫描，skill-installer 落盘先例）；darwin 的 arch 分支经
  * defineProperty 临时改写 process.arch（descriptor configurable 保真还原）。
  * 缺省 unzip 路径用 adm-zip 在测试内构造真 zip——验证真实解压行为。
+ * cached 判定含 INSTALLATION_COMPLETE 标记要件：半截解压残留（有 exe
+ * 无标记）不得当 cached，须重下载自愈；标记只在解压后可执行校验通过时写。
  */
 import AdmZip from "adm-zip";
 import {
@@ -34,6 +36,18 @@ function plantExecutable(...segments: string[]): string {
   return target;
 }
 
+/** 安装完成标记路径（<installDir>/chromium-<rev>/INSTALLATION_COMPLETE） */
+function markerPath(): string {
+  return path.join(installDir, `chromium-${REVISION}`, "INSTALLATION_COMPLETE");
+}
+
+/** 伪造安装完成标记（cached 判定要件；residual 场景刻意不写） */
+function plantInstallationMarker(): string {
+  mkdirSync(path.dirname(markerPath()), { recursive: true });
+  writeFileSync(markerPath(), "");
+  return markerPath();
+}
+
 /** 跑一轮解析（常用缺省：exists 恒真 / fetch 不应被调到即抛） */
 function resolveWith(overrides: {
   platform: NodeJS.Platform;
@@ -61,6 +75,7 @@ afterEach(() => {
 
 describe("resolveChromiumBinary cached", () => {
   it("已装（win 布局 chrome.exe）→ 命中且不发起下载", async () => {
+    plantInstallationMarker();
     const exe = plantExecutable("chrome-win", "chrome.exe");
     const fetchImpl = vi.fn(async () => {
       throw new Error("cached 命中不应下载");
@@ -83,6 +98,7 @@ describe("resolveChromiumBinary cached", () => {
   });
 
   it("已装（mac 布局深层 Chromium.app）→ 递归扫描命中", async () => {
+    plantInstallationMarker();
     const exe = plantExecutable(
       "chrome-mac",
       "Chromium.app",
@@ -104,6 +120,7 @@ describe("resolveChromiumBinary cached", () => {
   });
 
   it("readdir 见到可执行但 existsImpl 否决 → 视为未装走下载", async () => {
+    plantInstallationMarker();
     plantExecutable("chrome-linux", "chrome");
     let verdict = false;
     // 首次（cached 探测）false，其后（下载后复验）true
@@ -151,6 +168,8 @@ describe("resolveChromiumBinary miss → download", () => {
     expect(result.executablePath).toBe(
       path.join(installDir, `chromium-${REVISION}`, "chrome-linux", "chrome"),
     );
+    // 解压+可执行校验通过 → 落安装完成标记（下次 resolve 走 cached）
+    expect(existsSync(markerPath())).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(unzipImpl).toHaveBeenCalledTimes(1);
   });
@@ -282,5 +301,54 @@ describe("CDN URL / 平台映射", () => {
     expect(fetchImpl).toHaveBeenCalledWith(
       `${CDN_PREFIX}/${REVISION}/${zipName}`,
     );
+  });
+});
+
+describe("安装完成标记（防半截解压残留污染缓存）", () => {
+  it("残留目录有 exe 无标记 → 不当 cached，重下载自愈并补写标记", async () => {
+    // 解压中途死亡的残留：可执行已写入但标记缺失
+    const exe = plantExecutable("chrome-win", "chrome.exe");
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = vi.fn(async () => {});
+
+    const first = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+
+    expect(first.source).toBe("downloaded");
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(existsSync(markerPath())).toBe(true);
+
+    // 自愈后再解析 → cached 命中且不再下载
+    const second = await resolveWith({
+      platform: "win32",
+      fetchImpl: vi.fn(async () => {
+        throw new Error("标记补齐后不应下载");
+      }),
+    });
+    expect(second).toEqual({
+      executablePath: exe,
+      channel: null,
+      source: "cached",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("标记只在可执行校验通过后写：解压后找不到 exe → 降级且无标记", async () => {
+    const result = await resolveWith({
+      platform: "linux",
+      fetchImpl: async () => new ArrayBuffer(8),
+      unzipImpl: async () => {},
+    });
+
+    expect(result).toEqual({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+    // exe 校验失败时不得预写标记——否则坏目录会被下次 resolve 当 cached
+    expect(existsSync(markerPath())).toBe(false);
   });
 });

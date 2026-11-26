@@ -4,11 +4,7 @@
     "entry": "UI 测试"
   },
   "list": {
-    "columnName": "用例名称",
-    "columnBaseUrl": "入口地址",
-    "columnStatus": "最近结果",
     "columnLastRunAt": "最近运行",
-    "columnActions": "操作",
     "empty": "暂无用例，可在对话中让成员录制生成",
     "createButton": "新建用例",
     "runButton": "运行",
@@ -40,8 +36,6 @@
     "baseUrl": "入口地址",
     "enabled": "启用",
     "replay": "重放",
-    "aiFix": "让 AI 修复",
-    "aiFixHint": "AI 修复将在下个版本接入",
     "stepsTitle": "步骤",
     "stepsCount": "共 {{count}} 步",
     "editSteps": "编辑步骤",
@@ -77,6 +71,16 @@
     "stepFailed": "失败",
     "stepSkipped": "跳过",
     "stepsSummary": "{{passed}}/{{total}} 步通过",
-    "errorTitle": "错误信息"
+    "errorTitle": "错误信息",
+    "healButton": "让 AI 修复",
+    "screenshotTitle": "失败截图",
+    "screenshotFailed": "截图加载失败"
+  },
+  "heal": {
+    "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。",
+    "failedStepLine": "#{{index}} {{kind}}{{action}} — {{detail}}",
+    "stepsOmitted": "（步骤较多，仅展示快照第 #{{start}} 步起、失败步前后 {{window}} 步；完整步骤见用例详情页）",
+    "errorBlock": "运行错误：{{message}}",
+    "screenshotBlock": "失败截图（数据根相对路径）：{{paths}}"
   }
 }

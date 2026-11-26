@@ -1,7 +1,8 @@
 // src-react/domains/ai/uitest/views/CaseListView.tsx
 /**
  * 用例列表（T11，automation TaskListView/TaskRow 先例风格）：工具栏
- * （新建/刷新）+ 表头 + 行列表 + 空态。行 = 名称（标签徽标）/入口地址
+ * （新建/刷新）+ 行列表 + 空态（T12 去表头——行布局非表格式，列宽不
+ * 受控）。行 = 名称（标签徽标）/入口地址
  * （副行含最近运行时间）/最近结果徽标（per 行 runList(id,1) 取最近一次
  * run：passed 绿 failed|error 红 未运行 灰）/启停开关（caseUpdate
  * enabled）/行内重放（runCase）/删除（确认弹层）；行点击进详情页。
@@ -104,6 +105,10 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
       );
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "lastRun", row.id],
+      });
+      // 行内 lastRunAt 副行同刷（重放完最近运行时间变化）
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "cases"],
       });
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
@@ -312,31 +317,25 @@ export default function CaseListView() {
 
   return (
     <div className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-      {/* 表头 + 工具栏（新建/刷新） */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-8 px-3 text-xs font-medium text-muted-foreground">
-          <span className="w-40 shrink-0">{t("uitest:list.columnName")}</span>
-          <span>{t("uitest:list.columnStatus")}</span>
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            onClick={() => void casesQuery.refetch()}
-          >
-            <RefreshCw className="mr-1 h-4 w-4" />
-            {t("uitest:list.refreshButton")}
-          </Button>
-          <Button
-            size="sm"
-            className="h-7"
-            onClick={() => setCreateOpen(true)}
-            disabled={workspaceId === undefined}
-          >
-            {t("uitest:list.createButton")}
-          </Button>
-        </div>
+      {/* 工具栏（新建/刷新；行布局非表格式，表头已去除——列宽不受控） */}
+      <div className="flex items-center justify-end gap-1">
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          onClick={() => void casesQuery.refetch()}
+        >
+          <RefreshCw className="mr-1 h-4 w-4" />
+          {t("uitest:list.refreshButton")}
+        </Button>
+        <Button
+          size="sm"
+          className="h-7"
+          onClick={() => setCreateOpen(true)}
+          disabled={workspaceId === undefined}
+        >
+          {t("uitest:list.createButton")}
+        </Button>
       </div>
       {cases.map((row) => (
         <CaseRow key={row.id} row={row} />

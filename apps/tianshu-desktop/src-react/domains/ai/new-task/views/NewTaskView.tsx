@@ -48,6 +48,16 @@ export default function NewTaskView() {
     });
   }, []);
 
+  // 外部预填（uitest 域「让 AI 修复」经 sessionStorage 传递 prompt，
+  // T12）：挂载时读取一次即清除；只填输入框不自动发送，用户确认后发
+  useState(() => {
+    const prompt = sessionStorage.getItem("uitest-heal-prompt");
+    if (prompt !== null) {
+      sessionStorage.removeItem("uitest-heal-prompt");
+      useNewTaskStore.getState().setContent(prompt);
+    }
+  });
+
   // 恢复持久化配置（store JSDoc「落地页挂载时调用一次」）：走 useState 惰性
   // 初始化而非 effect——子组件（ContextBar）的首空间跟随 effect 先于父 effect
   // 执行，effect 时机恢复会被 null 态先覆写持久化快照

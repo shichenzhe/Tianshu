@@ -4,11 +4,7 @@
     "entry": "UI Tests"
   },
   "list": {
-    "columnName": "Case Name",
-    "columnBaseUrl": "Base URL",
-    "columnStatus": "Last Result",
     "columnLastRunAt": "Last Run",
-    "columnActions": "Actions",
     "empty": "No test cases yet. Ask a member in chat to record one",
     "createButton": "New Case",
     "runButton": "Run",
@@ -40,8 +36,6 @@
     "baseUrl": "Base URL",
     "enabled": "Enabled",
     "replay": "Replay",
-    "aiFix": "Ask AI to fix",
-    "aiFixHint": "AI fix arrives in the next iteration",
     "stepsTitle": "Steps",
     "stepsCount": "{{count}} steps",
     "editSteps": "Edit steps",
@@ -77,6 +71,16 @@
     "stepFailed": "Failed",
     "stepSkipped": "Skipped",
     "stepsSummary": "{{passed}}/{{total}} steps passed",
-    "errorTitle": "Error"
+    "errorTitle": "Error",
+    "healButton": "Ask AI to fix",
+    "screenshotTitle": "Failure screenshot",
+    "screenshotFailed": "Failed to load screenshot"
+  },
+  "heal": {
+    "prompt": "Case \"{{caseName}}\" (caseId={{caseId}}, entry {{baseUrl}}) failed its latest run. Please fix it.\n\nFailed steps:\n{{failedSteps}}\n\nSteps snapshot (stepsSnapshotJson):{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\nFirst reproduce the failure with uitest_* tools (uitest_open the entry, uitest_snapshot the page, uitest_act/uitest_expect the failing step), find the root cause and correct the steps, then call uitest_save_case (caseId={{caseId}}) to save the fix and replay to verify.",
+    "failedStepLine": "#{{index}} {{kind}}{{action}} — {{detail}}",
+    "stepsOmitted": " (many steps; showing only snapshot steps from #{{start}}, failed step ±{{window}} — see the case detail page for the full steps)",
+    "errorBlock": "Run error: {{message}}",
+    "screenshotBlock": "Failure screenshots (data-root relative paths): {{paths}}"
   }
 }

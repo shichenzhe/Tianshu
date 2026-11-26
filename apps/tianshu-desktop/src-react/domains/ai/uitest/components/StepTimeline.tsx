@@ -4,8 +4,10 @@
  * 每步一行——kind 图标 + kind 名 + 摘要（goto url / act action+定位摘要
  * （`role:button "提交"` 风格）/ expect matcher+非标记 / extract
  * name+schemaHint / wait 条件要点 / screenshot note）。可选 results
- * （运行详情态）：按 stepIndex 对齐叠加行尾步骤状态与 detail 文本
- * （截图预览 T12 接）。解析失败/空步骤各给显式态，不静默空白。
+ * （运行详情态）：按 stepIndex 对齐叠加行尾步骤状态与 detail 文本。
+ * T12 收敛：摘要/kind 文案与 parseSteps 校验文案走 lib/display 单份；
+ * 运行详情的截图预览/耗时由 components/RunDetail 承载。
+ * 解析失败/空步骤各给显式态，不静默空白。
  */
 import { useTranslation } from "react-i18next";
 import {
@@ -20,14 +22,15 @@ import {
   Timer,
   type LucideIcon,
 } from "lucide-react";
-import {
-  parseSteps,
-  type LocatorChain,
-  type LocatorHint,
-  type UitestStep,
-} from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core";
 import { Badge } from "@/components/ui/badge";
 import type { UitestStepRow, UitestStepStatus } from "../api/uitest.api";
+import {
+  kindLabelKey,
+  parseStepsOrError,
+  stepStatusKey,
+  stepSummaryText,
+} from "../lib/display";
 
 export interface StepTimelineProps {
   /** 用例 stepsJson（或 run 的 stepsSnapshotJson） */
@@ -57,65 +60,6 @@ const STEP_STATUS_ICON: Record<UitestStepStatus, LucideIcon> = {
   skipped: MinusCircle,
 };
 
-const upperFirst = (text: string) => text[0].toUpperCase() + text.slice(1);
-const kindLabelKey = (kind: UitestStep["kind"]) =>
-  `uitest:step.kind${upperFirst(kind)}`;
-
-/** 单条定位提示摘要：`role:button "提交"` / `text:"登录"` 风格 */
-function hintSummary(hint: LocatorHint): string {
-  switch (hint.by) {
-    case "role":
-      return `role:${hint.role}${hint.name !== undefined ? ` "${hint.name}"` : ""}`;
-    case "text":
-      return `text:"${hint.text}"`;
-    case "label":
-      return `label:"${hint.label}"`;
-    case "placeholder":
-      return `placeholder:"${hint.text}"`;
-    case "testId":
-      return `testId:"${hint.id}"`;
-    case "css":
-      return `css:${hint.selector}`;
-  }
-}
-
-/** 定位链摘要：多 hint 以 >> 串联（候选回退序） */
-function locatorsSummary(locators: LocatorChain): string {
-  return locators.map(hintSummary).join(" >> ");
-}
-
-function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
-  const value = step.value !== undefined ? ` "${step.value}"` : "";
-  return `${step.action} ${locatorsSummary(step.locators)}${value}`;
-}
-
-/** 各 kind 摘要正文（kind 名/图标之外的补充信息） */
-function stepSummary(step: UitestStep): string {
-  switch (step.kind) {
-    case "goto":
-      return step.url;
-    case "act":
-      return actSummary(step);
-    case "expect":
-      return [step.matcher, step.locators ? locatorsSummary(step.locators) : ""]
-        .filter(Boolean)
-        .join(" ");
-    case "extract":
-      return `${step.name} · ${step.schemaHint}`;
-    case "wait":
-      return waitSummary(step);
-    case "screenshot":
-      return step.note ?? "";
-  }
-}
-
-/** wait 分支要点：selector 定位 / url 地址 / timeout 时长 */
-function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
-  if (step.for === "url") return `url ${step.url ?? ""}`.trim();
-  if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;
-  return `selector ${step.locators ? locatorsSummary(step.locators) : ""}`.trim();
-}
-
 /** 行尾步骤结果（运行详情态叠加）：状态图标 + 文案 */
 function StepResultTail({ status }: { status: UitestStepStatus }) {
   const { t } = useTranslation(["uitest"]);
@@ -125,7 +69,7 @@ function StepResultTail({ status }: { status: UitestStepStatus }) {
       className={`flex shrink-0 items-center gap-1 text-xs font-medium ${STEP_STATUS_CLASS[status]}`}
     >
       <Icon className="h-3.5 w-3.5" />
-      {t(`uitest:run.step${upperFirst(status)}`)}
+      {t(stepStatusKey(status))}
     </span>
   );
 }
@@ -135,20 +79,18 @@ export default function StepTimeline({
   results,
 }: StepTimelineProps) {
   const { t } = useTranslation(["uitest"]);
-  let steps: UitestStep[];
-  try {
-    steps = parseSteps(stepsJson);
-  } catch (cause) {
+  const parsed = parseStepsOrError(stepsJson);
+  if (parsed.error !== null) {
     return (
       <p
         data-testid="step-timeline-error"
         className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive"
       >
-        {t("uitest:timeline.invalid")}
-        {cause instanceof Error ? `：${cause.message}` : ""}
+        {t("uitest:timeline.invalid")}：{parsed.error}
       </p>
     );
   }
+  const steps = parsed.steps;
   if (steps.length === 0) {
     return (
       <p className="py-6 text-center text-sm text-muted-foreground">
@@ -188,7 +130,7 @@ export default function StepTimeline({
                   </Badge>
                 )}
                 <span className="min-w-0 break-all font-mono text-xs text-muted-foreground">
-                  {stepSummary(step)}
+                  {stepSummaryText(step)}
                 </span>
               </p>
               {result?.detail != null && (

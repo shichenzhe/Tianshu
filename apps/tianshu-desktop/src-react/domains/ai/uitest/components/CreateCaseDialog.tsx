@@ -10,7 +10,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { parseSteps } from "@tianshu/core";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -24,6 +23,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi } from "../api/uitest.api";
+import { parseStepsError } from "../lib/display";
 
 export interface CreateCaseDialogProps {
   open: boolean;
@@ -47,12 +47,7 @@ export function CreateCaseDialog({
   /** parseSteps 即时校验：空文本不标错（未填态），填了才校验 */
   function stepsError(text: string): string | null {
     if (text.trim().length === 0) return null;
-    try {
-      parseSteps(text);
-      return null;
-    } catch (cause) {
-      return cause instanceof Error ? cause.message : String(cause);
-    }
+    return parseStepsError(text);
   }
 
   const stepsErr = stepsError(stepsJson);

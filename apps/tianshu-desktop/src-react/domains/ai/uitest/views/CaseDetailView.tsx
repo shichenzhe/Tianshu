@@ -1,14 +1,15 @@
 // src-react/domains/ai/uitest/views/CaseDetailView.tsx
 /**
- * 用例详情页（T11，automation TaskDetailView 先例风格）：
+ * 用例详情页（T11，automation TaskDetailView 先例风格；T12 运行详情
+ * 完整版接入）：
  * - 顶栏（page-header）：返回 + 用例名 + 重放（runCase → 刷新运行历史并
- *   展开新 run 详情态）+「让 AI 修复」占位（disabled，T12 接）；
+ *   展开新 run 详情态）；
  * - 左栏：信息行（名称/入口地址/启停开关 caseUpdate enabled）+ 步骤区
  *   （只读 StepTimeline；编辑入口一期从简——JSON 文本框 + parseSteps
  *   校验 + caseUpdate stepsJson）；
  * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
- *   行点击展开运行详情态（StepTimeline 叠加步骤结果状态与 detail 文本，
- *   截图预览 T12 接）；
+ *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
+ *   失败截图预览/「让 AI 修复」入口）；
  * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -16,14 +17,7 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import {
-  ArrowLeft,
-  CircleAlert,
-  History,
-  Loader2,
-  Play,
-  Sparkles,
-} from "lucide-react";
+import { ArrowLeft, CircleAlert, History, Loader2, Play } from "lucide-react";
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -36,25 +30,30 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import { parseSteps } from "@tianshu/core";
-import { UitestApi, type UitestRunRow } from "../api/uitest.api";
+import {
+  UitestApi,
+  type UitestCaseRow,
+  type UitestRunRow,
+} from "../api/uitest.api";
 import { useUitestStore } from "../store/uitest.store";
-import { countSteps, runStatusKey, triggerTypeKey } from "../lib/display";
+import {
+  countSteps,
+  parseStepsError,
+  runStatusKey,
+  triggerTypeKey,
+} from "../lib/display";
 import { RunStatusBadge } from "../components/RunStatusBadge";
+import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
 
-/** 步骤编辑草稿校验：parseSteps 失败返回原因文案（null = 可保存） */
-function draftError(draft: string): string | null {
-  try {
-    parseSteps(draft);
-    return null;
-  } catch (cause) {
-    return cause instanceof Error ? cause.message : String(cause);
-  }
-}
-
-/** 展开的运行详情（StepTimeline 叠加步骤结果；回填 store currentRun） */
-function RunDetail({ runId }: { runId: number }) {
+/** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
+function RunDetailSection({
+  runId,
+  caseRow,
+}: {
+  runId: number;
+  caseRow: UitestCaseRow;
+}) {
   const { t } = useTranslation(["uitest"]);
   const setCurrentRun = useUitestStore((s) => s.setCurrentRun);
   const detailQuery = useQuery({
@@ -86,27 +85,19 @@ function RunDetail({ runId }: { runId: number }) {
       </p>
     );
   }
-  const { run, steps } = detail;
-  return (
-    <div className="space-y-2 border-t border-border/30 bg-muted/20 p-3">
-      {run.error !== null && (
-        <pre className="whitespace-pre-wrap rounded-md bg-destructive/10 p-2 text-xs text-destructive">
-          {t("uitest:run.errorTitle")}：{run.error}
-        </pre>
-      )}
-      <StepTimeline stepsJson={run.stepsSnapshotJson} results={steps} />
-    </div>
-  );
+  return <RunDetail detail={detail} caseRow={caseRow} />;
 }
 
 /** 单条运行行：triggerType 徽标 + 状态徽标 + 通过步数/耗时 + 时间；
  *  行点击展开运行详情态（再点收起） */
 function RunRow({
   run,
+  caseRow,
   expanded,
   onToggle,
 }: {
   run: UitestRunRow;
+  caseRow: UitestCaseRow;
   expanded: boolean;
   onToggle: () => void;
 }) {
@@ -135,7 +126,7 @@ function RunRow({
         {formatDateTime(run.startedAt)} ·{" "}
         {formatDuration(run.durationMs ?? undefined)}
       </p>
-      {expanded && <RunDetail runId={run.id} />}
+      {expanded && <RunDetailSection runId={run.id} caseRow={caseRow} />}
     </div>
   );
 }
@@ -244,7 +235,7 @@ export default function CaseDetailView() {
   }
 
   async function handleSaveSteps() {
-    if (draftError(draft) !== null) return;
+    if (parseStepsError(draft) !== null) return;
     setSaving(true);
     try {
       await UitestApi.caseUpdate(caseId, { stepsJson: draft });
@@ -258,9 +249,9 @@ export default function CaseDetailView() {
     }
   }
 
-  const draftErr = draftError(draft);
+  const draftErr = parseStepsError(draft);
 
-  // 顶栏：返回 + 用例名 + 重放 + AI 修复占位（T12）
+  // 顶栏：返回 + 用例名 + 重放（AI 修复入口挂在失败 run 详情内）
   usePageHeader(
     caseRow
       ? {
@@ -283,33 +274,20 @@ export default function CaseDetailView() {
             </h2>
           ),
           trailing: (
-            <>
-              <IconTooltip label={t("uitest:detail.aiFixHint")}>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                  disabled
-                >
-                  <Sparkles className="h-4 w-4" />
-                  {t("uitest:detail.aiFix")}
-                </Button>
-              </IconTooltip>
-              <Button
-                variant="outline"
-                size="sm"
-                className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                disabled={running}
-                onClick={() => void handleReplay()}
-              >
-                {running ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Play className="h-4 w-4" />
-                )}
-                {t("uitest:detail.replay")}
-              </Button>
-            </>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              disabled={running}
+              onClick={() => void handleReplay()}
+            >
+              {running ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Play className="h-4 w-4" />
+              )}
+              {t("uitest:detail.replay")}
+            </Button>
           ),
         }
       : null,
@@ -461,6 +439,7 @@ export default function CaseDetailView() {
                 <RunRow
                   key={run.id}
                   run={run}
+                  caseRow={caseRow}
                   expanded={expandedRunId === run.id}
                   onToggle={() =>
                     setExpandedRunId(expandedRunId === run.id ? null : run.id)

@@ -1,11 +1,23 @@
 // src-react/domains/ai/uitest/lib/display.ts
 /**
- * uitest 展示小工具（T11，automation run-display 先例）：状态/触发
- * 来源的 i18n key 拼接与步骤计数。runStatusKey 对 status 穷举但消费侧
- * 不写依赖 running 死分支的穷举 switch（runCase 返回恒为终态）。
+ * uitest 展示小工具（T11，automation run-display 先例；T12 收敛）：
+ * 状态/触发来源/步骤 kind 的 i18n key 拼接、步骤计数、parseSteps 校验
+ * 文案与步骤摘要。upperFirst 与「parseSteps 抛错→文案」T12 起单份在
+ * 此（StepTimeline/CreateCaseDialog/CaseDetailView/RunDetail 共用）。
+ * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
+ * switch（runCase 返回恒为终态）。
  */
-import { parseSteps } from "@tianshu/core";
-import type { UitestTriggerType, UitestRunStatus } from "../api/uitest.api";
+import {
+  parseSteps,
+  type LocatorChain,
+  type LocatorHint,
+  type UitestStep,
+} from "@tianshu/core";
+import type {
+  UitestTriggerType,
+  UitestRunStatus,
+  UitestStepStatus,
+} from "../api/uitest.api";
 
 export const upperFirst = (text: string) =>
   text[0].toUpperCase() + text.slice(1);
@@ -13,6 +25,16 @@ export const upperFirst = (text: string) =>
 /** run 状态 → 徽标/文案 key */
 export function runStatusKey(status: UitestRunStatus): string {
   return `uitest:run.status${upperFirst(status)}`;
+}
+
+/** 步骤结果状态 → 文案 key */
+export function stepStatusKey(status: UitestStepStatus): string {
+  return `uitest:run.step${upperFirst(status)}`;
+}
+
+/** 步骤 kind → 文案 key */
+export function kindLabelKey(kind: UitestStep["kind"]): string {
+  return `uitest:step.kind${upperFirst(kind)}`;
 }
 
 /** 触发来源 → 徽标文案 key */
@@ -26,5 +48,84 @@ export function countSteps(stepsJson: string): number {
     return parseSteps(stepsJson).length;
   } catch {
     return 0;
+  }
+}
+
+/** parseSteps 结果：成功得步骤序列，失败得可读原因 */
+export type ParseStepsOutcome =
+  { steps: UitestStep[]; error: null } | { steps: null; error: string };
+
+/** parseSteps 单次解析并归一错误文案（消费侧据 error 判空） */
+export function parseStepsOrError(text: string): ParseStepsOutcome {
+  try {
+    return { steps: parseSteps(text), error: null };
+  } catch (cause) {
+    return { steps: null, error: stepsErrorMessage(cause) };
+  }
+}
+
+/** parseSteps 抛错原因文案（null = 校验通过） */
+export function parseStepsError(text: string): string | null {
+  return parseStepsOrError(text).error;
+}
+
+/** 异常对象 → 可读文案（Error.message / 其余 String） */
+export function stepsErrorMessage(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** 单条定位提示摘要：`role:button "提交"` / `text:"登录"` 风格 */
+function hintSummary(hint: LocatorHint): string {
+  switch (hint.by) {
+    case "role":
+      return `role:${hint.role}${hint.name !== undefined ? ` "${hint.name}"` : ""}`;
+    case "text":
+      return `text:"${hint.text}"`;
+    case "label":
+      return `label:"${hint.label}"`;
+    case "placeholder":
+      return `placeholder:"${hint.text}"`;
+    case "testId":
+      return `testId:"${hint.id}"`;
+    case "css":
+      return `css:${hint.selector}`;
+  }
+}
+
+/** 定位链摘要：多 hint 以 >> 串联（候选回退序） */
+function locatorsSummary(locators: LocatorChain): string {
+  return locators.map(hintSummary).join(" >> ");
+}
+
+function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
+  const value = step.value !== undefined ? ` "${step.value}"` : "";
+  return `${step.action} ${locatorsSummary(step.locators)}${value}`;
+}
+
+/** wait 分支要点：selector 定位 / url 地址 / timeout 时长 */
+function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
+  if (step.for === "url") return `url ${step.url ?? ""}`.trim();
+  if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;
+  return `selector ${step.locators ? locatorsSummary(step.locators) : ""}`.trim();
+}
+
+/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与
+ *  RunDetail 共用单份） */
+export function stepSummaryText(step: UitestStep): string {
+  switch (step.kind) {
+    case "goto":
+      return step.url;
+    case "act":
+      return actSummary(step);
+    case "expect":
+      return [step.matcher, step.locators ? locatorsSummary(step.locators) : ""]
+        .filter(Boolean)
+        .join(" ");
+    case "extract":
+      return `${step.name} · ${step.schemaHint}`;
+    case "wait":
+      return waitSummary(step);
+    case "screenshot":
+      return step.note ?? "";
   }
 }

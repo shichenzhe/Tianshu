@@ -1885,7 +1885,6 @@
     "MEMORY_BUSY": "记忆整理进行中，请稍后重试"
   },
   "resume": {
-    "fromInterrupt": "从中断处继续",
-    "failed": "继续中断轮失败"
+    "fromInterrupt": "从中断处继续"
   }
 }

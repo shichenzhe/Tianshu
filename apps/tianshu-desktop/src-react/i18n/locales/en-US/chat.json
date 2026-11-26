@@ -1885,7 +1885,6 @@
     "MEMORY_BUSY": "Memory compile in progress, try later"
   },
   "resume": {
-    "fromInterrupt": "Continue from interruption",
-    "failed": "Failed to resume the interrupted turn"
+    "fromInterrupt": "Continue from interruption"
   }
 }

@@ -103,3 +103,6 @@ export * from "./uitest/runner";
 // uitest 批 Task 3：ariaSnapshot 文本解析 + 语义定位链折算（spec R4，
 // 产物零 ref/idx）——T8 save_case 轨迹折算消费
 export * from "./uitest/aria";
+// uitest 批 Task 4：Playwright driver 适配（makePlaywrightDriver/
+// resolveLocator + Page/Locator 最小结构面）——T8 工具组/T9 重放接线消费
+export * from "./uitest/playwright-driver";

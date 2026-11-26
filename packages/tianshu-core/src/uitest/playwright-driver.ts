@@ -1,0 +1,422 @@
+/**
+ * uitest 批 Task 4（2026-11-26）：core Playwright driver——makePlaywrightDriver
+ * 把 PlaywrightPageLike 适配为 UitestDriver（Task 2 执行核注入面），六 kind
+ * 行为契约：
+ * - goto：page.goto(url, { timeout })——timeout 为 runner 预算钳后透传值；
+ * - act：resolveLocator 定位后按六动作映射——click/fill(value)/select(value)/
+ *   press(value 当键名)/hover 直调 locator 方法；scroll 走 page.mouse.wheel
+ *   (0, value 数值化缺省 400)（像素量；locator 仍先解析，随动作一并校验
+ *   定位链有效）；
+ * - expect：五 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
+ *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
+ *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
+ *   缺必需 args 键属结构配置错误，快速抛错不进轮询；
+ * - extract：locators 定向 innerText（input 类元素 innerText 为空则回退
+ *   inputValue），无 locators 按整页 body 取文，统一截断
+ *   EXTRACT_TEXT_MAX_CHARS（结构化解析留消费方，本层返回纯文本）；
+ * - wait：selector→轮询定位链至命中；url→轮询 page.url() 包含目标；
+ *   timeout→直睡 ms；前两态超时抛错（runner 转该步 failed）；
+ * - screenshot：page.screenshot({ fullPage: true }) 返回 Buffer。
+ * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
+ * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
+ * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
+ * 最小结构面：方法简写声明保留参数双变（真实 Page 的 getByRole(role:
+ * AriaRole) 等收窄参数不影响结构可赋值，测试侧另有编译期见证）；测试
+ * mock 与真实 Page 同位注入，不起真浏览器。
+ */
+import type { Locator } from "playwright-core";
+
+import { STEP_TIMEOUT_MS } from "./schema";
+import type { LocatorChain, UitestStep } from "./schema";
+import type { UitestDriver } from "./runner";
+
+/** playwright Locator 裁剪的最小定位器面（driver 消费的方法集） */
+export type PlaywrightLocatorLike = Pick<
+  Locator,
+  | "count"
+  | "click"
+  | "fill"
+  | "selectOption"
+  | "press"
+  | "hover"
+  | "innerText"
+  | "inputValue"
+>;
+
+/** playwright Page 裁剪的最小页面面（真实 Page / 结构化 mock 同位注入） */
+export interface PlaywrightPageLike {
+  locator(selector: string): PlaywrightLocatorLike;
+  getByRole(role: string, options?: { name?: string }): PlaywrightLocatorLike;
+  getByText(text: string): PlaywrightLocatorLike;
+  getByLabel(label: string): PlaywrightLocatorLike;
+  getByPlaceholder(text: string): PlaywrightLocatorLike;
+  getByTestId(id: string): PlaywrightLocatorLike;
+  url(): string;
+  goto(url: string, options?: { timeout?: number }): Promise<unknown>;
+  screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
+  mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
+}
+
+/** expect/wait 轮询节拍（ms） */
+const POLL_INTERVAL_MS = 100;
+/** extract 文本截断上限（8KB 字符） */
+export const EXTRACT_TEXT_MAX_CHARS = 8 * 1024;
+/** diff 用实际值预览长度（长文本截断保可读） */
+const DIFF_PREVIEW_CHARS = 200;
+
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+type WaitStep = Extract<UitestStep, { kind: "wait" }>;
+
+/** expect 单轮探测结果（正向匹配；diff 人类可读实际 vs 预期） */
+type CheckResult = { passed: boolean; diff: string };
+
+/** 通过态工厂（每次新对象，避免共享可变引用） */
+function ok(): CheckResult {
+  return { passed: true, diff: "" };
+}
+
+/** 未知异常转可读文案 */
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * timeoutMs 内反复探测，任一轮通过即 true；探测自身异常按不通过计
+ * （结构配置错误应在进入前校验，不靠这里吞）。deadline 前最后一次休眠
+ * 收窄到剩余时长，不越界。
+ */
+async function pollUntil(
+  timeoutMs: number,
+  probe: () => Promise<boolean>,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await probe().catch(() => false)) return true;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) return false;
+    await sleep(Math.min(POLL_INTERVAL_MS, remaining));
+  }
+}
+
+/** 单 hint → locator 构造（六 by 判别映射，role 无 name 时 options 传 undefined） */
+function buildLocator(
+  page: PlaywrightPageLike,
+  hint: LocatorChain[number],
+): PlaywrightLocatorLike {
+  switch (hint.by) {
+    case "role":
+      return page.getByRole(
+        hint.role,
+        hint.name === undefined ? undefined : { name: hint.name },
+      );
+    case "text":
+      return page.getByText(hint.text);
+    case "label":
+      return page.getByLabel(hint.label);
+    case "placeholder":
+      return page.getByPlaceholder(hint.text);
+    case "testId":
+      return page.getByTestId(hint.id);
+    case "css":
+      return page.locator(hint.selector);
+  }
+}
+
+/**
+ * 定位链解析：链内按序构造 locator，第一个 count()>0 者胜出（链回退）；
+ * 全不命中（含空链）throw Error("定位链未命中")——可选 locators 的调用
+ * 方先经 chainOrBody 兜底，直达此处的空链属调用方误配。
+ */
+export async function resolveLocator(
+  page: PlaywrightPageLike,
+  chain: LocatorChain,
+): Promise<PlaywrightLocatorLike> {
+  for (const hint of chain) {
+    const locator = buildLocator(page, hint);
+    if ((await locator.count()) > 0) return locator;
+  }
+  throw new Error("定位链未命中");
+}
+
+const BODY_CHAIN: LocatorChain = [{ by: "css", selector: "body" }];
+
+/** 可选 locators 兜底：缺省/空链按整页 body（extract/expect/wait 同语义） */
+function chainOrBody(locators: LocatorChain | undefined): LocatorChain {
+  return locators !== undefined && locators.length > 0 ? locators : BODY_CHAIN;
+}
+
+/** diff 用实际值预览（长文本截 DIFF_PREVIEW_CHARS 字符） */
+function preview(text: string): string {
+  return text.length > DIFF_PREVIEW_CHARS
+    ? `${text.slice(0, DIFF_PREVIEW_CHARS)}…`
+    : text;
+}
+
+/** act 六动作映射（定位先行：链有效性随动作一并校验） */
+async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
+  const locator = await resolveLocator(page, step.locators);
+  const value = step.value ?? "";
+  switch (step.action) {
+    case "click":
+      return await locator.click();
+    case "fill":
+      return await locator.fill(value);
+    case "select":
+      // selectOption 返回已选值数组，动作侧不消费
+      await locator.selectOption(value);
+      return;
+    case "press":
+      return await locator.press(value);
+    case "hover":
+      return await locator.hover();
+    case "scroll": {
+      // value 为滚动像素量：缺省/空串 400，非数值兜底 400（wheel NaN 无效）
+      const dyRaw = Number(step.value || 400);
+      return await page.mouse.wheel(0, Number.isFinite(dyRaw) ? dyRaw : 400);
+    }
+  }
+}
+
+/**
+ * 定位类探测公共壳：resolveLocator / 元素读取异常均按本轮不通过计
+ * （元素未出现/未就绪是轮询的正常中间态），diff 带原因。
+ */
+async function withLocator(
+  page: PlaywrightPageLike,
+  locators: LocatorChain | undefined,
+  read: (locator: PlaywrightLocatorLike) => Promise<CheckResult>,
+): Promise<CheckResult> {
+  let locator: PlaywrightLocatorLike;
+  try {
+    locator = await resolveLocator(page, chainOrBody(locators));
+  } catch (cause) {
+    return { passed: false, diff: `定位失败：${describeCause(cause)}` };
+  }
+  try {
+    return await read(locator);
+  } catch (cause) {
+    return { passed: false, diff: `读取失败：${describeCause(cause)}` };
+  }
+}
+
+/** text：定向 innerText 子串包含 */
+async function probeText(
+  page: PlaywrightPageLike,
+  step: ExpectStep,
+): Promise<CheckResult> {
+  const expected = String(step.args.text);
+  return withLocator(page, step.locators, async (locator) => {
+    const actual = await locator.innerText();
+    return actual.includes(expected)
+      ? ok()
+      : {
+          passed: false,
+          diff: `期望文本包含「${expected}」，实际「${preview(actual)}」`,
+        };
+  });
+}
+
+/**
+ * visible：定位链可解析即可见——resolveLocator 的胜出判据本就是候选
+ * count()>0，元素缺失（count=0）时链不命中，正是「不可见」的实际态
+ * （不套 withLocator：那会把本应报告的 count=0 吞成定位失败）。
+ */
+async function probeVisible(
+  page: PlaywrightPageLike,
+  step: ExpectStep,
+): Promise<CheckResult> {
+  try {
+    await resolveLocator(page, chainOrBody(step.locators));
+    return ok();
+  } catch (cause) {
+    return {
+      passed: false,
+      diff: `期望元素可见，实际定位未命中（${describeCause(cause)}）`,
+    };
+  }
+}
+
+/** url：page.url() 包含 args.contains（不触达 locator） */
+function probeUrl(page: PlaywrightPageLike, step: ExpectStep): CheckResult {
+  const expected = String(step.args.contains);
+  const actual = page.url();
+  return actual.includes(expected)
+    ? ok()
+    : {
+        passed: false,
+        diff: `期望 url 包含「${expected}」，实际「${actual}」`,
+      };
+}
+
+/** value：inputValue() 与 args.value 相等 */
+async function probeValue(
+  page: PlaywrightPageLike,
+  step: ExpectStep,
+): Promise<CheckResult> {
+  const expected = String(step.args.value);
+  return withLocator(page, step.locators, async (locator) => {
+    const actual = await locator.inputValue();
+    return actual === expected
+      ? ok()
+      : {
+          passed: false,
+          diff: `期望输入值「${expected}」，实际「${preview(actual)}」`,
+        };
+  });
+}
+
+/** count：count() 与 Number(args.expected) 等值 */
+async function probeCount(
+  page: PlaywrightPageLike,
+  step: ExpectStep,
+): Promise<CheckResult> {
+  const expected = Number(step.args.expected);
+  return withLocator(page, step.locators, async (locator) => {
+    const actual = await locator.count();
+    return actual === expected
+      ? ok()
+      : { passed: false, diff: `期望匹配 ${expected} 个，实际 ${actual} 个` };
+  });
+}
+
+/** 五 matcher → 单轮探测（args 必需键已由 expectStep 前置校验） */
+const EXPECT_PROBES: Record<
+  ExpectStep["matcher"],
+  (
+    page: PlaywrightPageLike,
+    step: ExpectStep,
+  ) => CheckResult | Promise<CheckResult>
+> = {
+  text: probeText,
+  visible: probeVisible,
+  url: probeUrl,
+  value: probeValue,
+  count: probeCount,
+};
+
+/** matcher → 必需 args 键（visible 无参；缺键属结构配置错误） */
+const REQUIRED_ARG_KEY: Record<ExpectStep["matcher"], string | undefined> = {
+  text: "text",
+  visible: undefined,
+  url: "contains",
+  value: "value",
+  count: "expected",
+};
+
+/**
+ * expect 轮询重试：结构校验先行（缺 args 键快速抛错，不进轮询），随后
+ * POLL_INTERVAL_MS 节拍重试至 step.timeoutMs（缺省 STEP_TIMEOUT_MS）；
+ * 末轮 diff 保留（not 反转在 runner 层，diff 恒描述正向匹配）。
+ */
+async function expectStep(
+  page: PlaywrightPageLike,
+  step: ExpectStep,
+): Promise<CheckResult> {
+  const argKey = REQUIRED_ARG_KEY[step.matcher];
+  if (argKey !== undefined && step.args[argKey] === undefined) {
+    throw new Error(
+      `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
+    );
+  }
+  let lastDiff = "断言失败（未取到检查结果）";
+  const met = await pollUntil(step.timeoutMs ?? STEP_TIMEOUT_MS, async () => {
+    const result = await EXPECT_PROBES[step.matcher](page, step);
+    lastDiff = result.diff;
+    return result.passed;
+  });
+  return met ? ok() : { passed: false, diff: lastDiff };
+}
+
+function truncateText(text: string): string {
+  return text.length > EXTRACT_TEXT_MAX_CHARS
+    ? text.slice(0, EXTRACT_TEXT_MAX_CHARS)
+    : text;
+}
+
+/**
+ * extract 定向取文：resolveLocator 后 innerText（子树文本）；空白/不可读
+ * 回退 inputValue（input 类元素 innerText 为空串）；无 locators 按整页
+ * body。统一截断 EXTRACT_TEXT_MAX_CHARS。
+ */
+async function extractStep(
+  page: PlaywrightPageLike,
+  step: ExtractStep,
+): Promise<string> {
+  const locator = await resolveLocator(page, chainOrBody(step.locators));
+  const text = await locator.innerText().then(
+    (value) => value,
+    () => "",
+  );
+  if (text.trim() !== "") return truncateText(text);
+  const value = await locator.inputValue().then(
+    (item) => item,
+    () => "",
+  );
+  return truncateText(value);
+}
+
+/**
+ * wait 三态：selector→轮询定位链至命中（resolveLocator 未命中/读取异常
+ * 均按未见计）；url→轮询 page.url() 包含目标；timeout→直睡 ms（ms 本即
+ * 目标时长，不受 timeoutMs 轮询约束）。前两态超时抛错带实际态。
+ */
+async function waitStep(
+  page: PlaywrightPageLike,
+  step: WaitStep,
+): Promise<void> {
+  const timeoutMs = step.timeoutMs ?? STEP_TIMEOUT_MS;
+  switch (step.for) {
+    case "timeout":
+      await sleep(step.ms ?? 0);
+      return;
+    case "url": {
+      if (step.url === undefined) {
+        throw new Error("wait for=url 缺少 url 字段");
+      }
+      const target = step.url;
+      const met = await pollUntil(timeoutMs, async () =>
+        page.url().includes(target),
+      );
+      if (!met) {
+        throw new Error(
+          `等待 url 超时：期望包含「${target}」，实际「${page.url()}」`,
+        );
+      }
+      return;
+    }
+    case "selector": {
+      const chain = chainOrBody(step.locators);
+      const met = await pollUntil(timeoutMs, async () => {
+        const locator = await resolveLocator(page, chain).catch(() => null);
+        return locator !== null && (await locator.count()) > 0;
+      });
+      if (!met) {
+        throw new Error(`等待元素可见超时（${timeoutMs}ms）`);
+      }
+      return;
+    }
+  }
+}
+
+/**
+ * PlaywrightPageLike → UitestDriver 适配（Task 2 执行核注入面）：真实
+ * Page 与结构化 mock 同位注入（测试侧全 mock，不起真浏览器）。
+ */
+export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
+  return {
+    goto: async (url, timeoutMs) => {
+      await page.goto(url, { timeout: timeoutMs });
+    },
+    act: (step) => actStep(page, step),
+    extract: (step) => extractStep(page, step),
+    expect: (step) => expectStep(page, step),
+    wait: (step) => waitStep(page, step),
+    screenshot: async (_note) => page.screenshot({ fullPage: true }),
+  };
+}

@@ -1,0 +1,577 @@
+// uitest 批 Task 4：core Playwright driver 单测——page/locator 全结构化
+// mock（vi.fn 注入，不起真浏览器）：resolveLocator 六 hint 构造映射（role
+// 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 六动作映射
+// （scroll 像素量与缺省 400/非数值兜底）；expect 五 matcher 正向匹配与轮询
+// 重试（首查即中不轮询/延迟命中/超时 diff 实际 vs 预期、缺 args 键快速
+// 抛错、无 locators 走 body）；screenshot fullPage Buffer；extract 定向
+// innerText 与 inputValue 回退、8KB 截断、无 locators 整页 body；wait 三态
+// （selector 轮询至命中/超时抛错、url 轮询、timeout 直睡）。
+// fake timers 控轮询节拍（advanceTimersByTimeAsync 驱动 sleep 与 Date.now）；
+// 末条编译期见证：真实 playwright Page/Locator 结构可赋值最小面（临时
+// tsconfig 严格自查时生效——运行时仅空对象占位断言）。
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Locator, Page } from "playwright-core";
+
+import { EXTRACT_TEXT_MAX_CHARS } from "./playwright-driver";
+import { makePlaywrightDriver, resolveLocator } from "./playwright-driver";
+import type {
+  PlaywrightLocatorLike,
+  PlaywrightPageLike,
+} from "./playwright-driver";
+
+/** 全方法 vi.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
+function makeMockLocator() {
+  return {
+    count: vi.fn(async () => 1),
+    click: vi.fn(async () => {}),
+    fill: vi.fn(async () => {}),
+    // playwright 1.6x selectOption 返回已选值数组（Pick 类型面同源）
+    selectOption: vi.fn(async () => [] as string[]),
+    press: vi.fn(async () => {}),
+    hover: vi.fn(async () => {}),
+    innerText: vi.fn(async () => ""),
+    inputValue: vi.fn(async () => ""),
+  };
+}
+
+/**
+ * 结构化 mock page：六定位构造各返回独立 locator mock，locator("body")
+ * 单列（extract/expect 无 locators 的整页回退面）；url/goto/screenshot/
+ * mouse.wheel 可按用例覆写。page 字段经 makePlaywrightDriver /
+ * resolveLocator 形参处做结构类型检查（mock 满足 PlaywrightPageLike）。
+ */
+function makeMockPage() {
+  const loc = {
+    role: makeMockLocator(),
+    text: makeMockLocator(),
+    label: makeMockLocator(),
+    placeholder: makeMockLocator(),
+    testId: makeMockLocator(),
+    css: makeMockLocator(),
+    body: makeMockLocator(),
+  };
+  const page = {
+    getByRole: vi.fn(() => loc.role),
+    getByText: vi.fn(() => loc.text),
+    getByLabel: vi.fn(() => loc.label),
+    getByPlaceholder: vi.fn(() => loc.placeholder),
+    getByTestId: vi.fn(() => loc.testId),
+    locator: vi.fn((selector: string) =>
+      selector === "body" ? loc.body : loc.css,
+    ),
+    url: vi.fn((): string => "https://example.com/"),
+    goto: vi.fn(async (_url: string, _options?: { timeout?: number }) => null),
+    screenshot: vi.fn(async () => Buffer.from("fake-png")),
+    mouse: { wheel: vi.fn(async () => {}) },
+  };
+  return { page, loc };
+}
+
+describe("resolveLocator", () => {
+  it("六 hint 各自映射到对应构造 API（role 带/不带 name）", async () => {
+    const { page, loc } = makeMockPage();
+    await expect(
+      resolveLocator(page, [{ by: "role", role: "button", name: "提交" }]),
+    ).resolves.toBe(loc.role);
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "提交" });
+    await expect(
+      resolveLocator(page, [{ by: "role", role: "textbox" }]),
+    ).resolves.toBe(loc.role);
+    expect(page.getByRole).toHaveBeenCalledWith("textbox", undefined);
+    await expect(
+      resolveLocator(page, [{ by: "text", text: "欢迎" }]),
+    ).resolves.toBe(loc.text);
+    expect(page.getByText).toHaveBeenCalledWith("欢迎");
+    await expect(
+      resolveLocator(page, [{ by: "label", label: "用户名" }]),
+    ).resolves.toBe(loc.label);
+    expect(page.getByLabel).toHaveBeenCalledWith("用户名");
+    await expect(
+      resolveLocator(page, [{ by: "placeholder", text: "搜索关键词" }]),
+    ).resolves.toBe(loc.placeholder);
+    expect(page.getByPlaceholder).toHaveBeenCalledWith("搜索关键词");
+    await expect(
+      resolveLocator(page, [{ by: "testId", id: "submit-btn" }]),
+    ).resolves.toBe(loc.testId);
+    expect(page.getByTestId).toHaveBeenCalledWith("submit-btn");
+    await expect(
+      resolveLocator(page, [{ by: "css", selector: ".panel .title" }]),
+    ).resolves.toBe(loc.css);
+    expect(page.locator).toHaveBeenCalledWith(".panel .title");
+  });
+
+  it("链回退：按序探 count，首个 >0 者胜出且不触达后续 hint", async () => {
+    const { page, loc } = makeMockPage();
+    loc.role.count.mockResolvedValue(0);
+    const chain = [
+      { by: "role" as const, role: "button", name: "提交" },
+      { by: "testId" as const, id: "btn" },
+      { by: "css" as const, selector: ".x" },
+    ];
+    await expect(resolveLocator(page, chain)).resolves.toBe(loc.testId);
+    expect(page.locator).not.toHaveBeenCalled();
+    expect(loc.css.count).not.toHaveBeenCalled();
+  });
+
+  it("链回退顺序：两 hint 均命中时链首胜出", async () => {
+    const { page, loc } = makeMockPage();
+    await expect(
+      resolveLocator(page, [
+        { by: "text", text: "欢迎" },
+        { by: "css", selector: ".x" },
+      ]),
+    ).resolves.toBe(loc.text);
+    expect(page.locator).not.toHaveBeenCalled();
+  });
+
+  it("全不命中 → 抛「定位链未命中」", async () => {
+    const { page, loc } = makeMockPage();
+    loc.text.count.mockResolvedValue(0);
+    loc.css.count.mockResolvedValue(0);
+    await expect(
+      resolveLocator(page, [
+        { by: "text", text: "不存在" },
+        { by: "css", selector: ".none" },
+      ]),
+    ).rejects.toThrow("定位链未命中");
+  });
+});
+
+describe("makePlaywrightDriver", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("goto：url 与钳后 timeout 透传 page.goto", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.goto("https://example.com/", 8_000);
+    expect(page.goto).toHaveBeenCalledWith("https://example.com/", {
+      timeout: 8_000,
+    });
+  });
+
+  it("act click/hover：locator 方法无参调用", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "testId", id: "btn" }],
+    });
+    expect(loc.testId.click).toHaveBeenCalledWith();
+    await driver.act({
+      kind: "act",
+      action: "hover",
+      locators: [{ by: "testId", id: "btn" }],
+    });
+    expect(loc.testId.hover).toHaveBeenCalledWith();
+  });
+
+  it("act fill：value 直传，缺 value 按空串", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.act({
+      kind: "act",
+      action: "fill",
+      locators: [{ by: "testId", id: "q" }],
+      value: "天枢",
+    });
+    expect(loc.testId.fill).toHaveBeenCalledWith("天枢");
+    await driver.act({
+      kind: "act",
+      action: "fill",
+      locators: [{ by: "testId", id: "q" }],
+    });
+    expect(loc.testId.fill).toHaveBeenCalledWith("");
+  });
+
+  it("act select/press：value 分别作选项与键名", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.act({
+      kind: "act",
+      action: "select",
+      locators: [{ by: "testId", id: "sel" }],
+      value: "a1",
+    });
+    expect(loc.testId.selectOption).toHaveBeenCalledWith("a1");
+    await driver.act({
+      kind: "act",
+      action: "press",
+      locators: [{ by: "testId", id: "q" }],
+      value: "Enter",
+    });
+    expect(loc.testId.press).toHaveBeenCalledWith("Enter");
+  });
+
+  it("act scroll：像素量数值化，缺省 400，非数值兜底 400", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "body" }],
+      value: "300",
+    });
+    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 300);
+    await driver.act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "body" }],
+    });
+    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 400);
+    await driver.act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "body" }],
+      value: "abc",
+    });
+    expect(page.mouse.wheel).toHaveBeenLastCalledWith(0, 400);
+  });
+
+  it("expect text：首查即中不进轮询，diff 为空", async () => {
+    const { page, loc } = makeMockPage();
+    loc.text.innerText.mockResolvedValue("欢迎使用天枢");
+    const driver = makePlaywrightDriver(page);
+    const r = await driver.expect({
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "text", text: "欢迎" }],
+      args: { text: "欢迎" },
+      timeoutMs: 500,
+    });
+    expect(r).toEqual({ passed: true, diff: "" });
+    expect(loc.text.innerText).toHaveBeenCalledTimes(1);
+  });
+
+  it("expect text：延迟命中——轮询至第三次通过", async () => {
+    const { page, loc } = makeMockPage();
+    loc.text.innerText
+      .mockResolvedValueOnce("再见")
+      .mockResolvedValueOnce("加载中")
+      .mockResolvedValue("欢迎使用天枢");
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "text", text: "欢迎" }],
+      args: { text: "欢迎" },
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const r = await running;
+    expect(r.passed).toBe(true);
+    expect(loc.text.innerText).toHaveBeenCalledTimes(3);
+  });
+
+  it("expect text：超时未中——diff 给实际 vs 预期", async () => {
+    const { page, loc } = makeMockPage();
+    loc.text.innerText.mockResolvedValue("再见");
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "text", text: "欢迎" }],
+      args: { text: "欢迎" },
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    const r = await running;
+    expect(r.passed).toBe(false);
+    expect(r.diff).toContain("欢迎");
+    expect(r.diff).toContain("再见");
+  });
+
+  it("expect visible：count>0 通过；count=0 diff 带实际匹配数", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    const hit = await driver.expect({
+      kind: "expect",
+      matcher: "visible",
+      locators: [{ by: "testId", id: "btn" }],
+      args: {},
+      timeoutMs: 200,
+    });
+    expect(hit.passed).toBe(true);
+    loc.testId.count.mockResolvedValue(0);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "visible",
+      locators: [{ by: "testId", id: "btn" }],
+      args: {},
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const miss = await running;
+    expect(miss.passed).toBe(false);
+    expect(miss.diff).toContain("可见");
+    expect(miss.diff).toContain("未命中");
+  });
+
+  it("expect url：page.url() 包含判断，不触达 locator", async () => {
+    const { page, loc } = makeMockPage();
+    page.url.mockReturnValue("https://example.com/dashboard");
+    const driver = makePlaywrightDriver(page);
+    const hit = await driver.expect({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "/dashboard" },
+      timeoutMs: 200,
+    });
+    expect(hit.passed).toBe(true);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "/settings" },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const miss = await running;
+    expect(miss.passed).toBe(false);
+    expect(miss.diff).toContain("/settings");
+    expect(miss.diff).toContain("dashboard");
+    expect(loc.text.count).not.toHaveBeenCalled();
+  });
+
+  it("expect value：inputValue 相等/不等 diff", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.inputValue.mockResolvedValue("天枢");
+    const driver = makePlaywrightDriver(page);
+    const hit = await driver.expect({
+      kind: "expect",
+      matcher: "value",
+      locators: [{ by: "testId", id: "q" }],
+      args: { value: "天枢" },
+      timeoutMs: 200,
+    });
+    expect(hit.passed).toBe(true);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "value",
+      locators: [{ by: "testId", id: "q" }],
+      args: { value: "北斗" },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const miss = await running;
+    expect(miss.passed).toBe(false);
+    expect(miss.diff).toContain("天枢");
+    expect(miss.diff).toContain("北斗");
+  });
+
+  it("expect count：匹配数等值/不等 diff", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(2);
+    const driver = makePlaywrightDriver(page);
+    const hit = await driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "testId", id: "item" }],
+      args: { expected: 2 },
+      timeoutMs: 200,
+    });
+    expect(hit.passed).toBe(true);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "testId", id: "item" }],
+      args: { expected: 3 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const miss = await running;
+    expect(miss.passed).toBe(false);
+    expect(miss.diff).toContain("3");
+    expect(miss.diff).toContain("2");
+  });
+
+  it("expect 缺必需 args 键 → 快速抛错（结构错误不进轮询）", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.expect({
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "text", text: "欢迎" }],
+        args: {},
+        timeoutMs: 500,
+      }),
+    ).rejects.toThrow("args.text");
+    expect(loc.text.innerText).not.toHaveBeenCalled();
+  });
+
+  it("expect 无 locators：按整页 body 回退", async () => {
+    const { page, loc } = makeMockPage();
+    loc.body.innerText.mockResolvedValue("欢迎光临");
+    const driver = makePlaywrightDriver(page);
+    const r = await driver.expect({
+      kind: "expect",
+      matcher: "text",
+      args: { text: "欢迎" },
+      timeoutMs: 200,
+    });
+    expect(r.passed).toBe(true);
+    expect(page.locator).toHaveBeenCalledWith("body");
+  });
+
+  it("screenshot：fullPage:true，返回 Buffer", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    const buf = await driver.screenshot("首页");
+    expect(page.screenshot).toHaveBeenCalledWith({ fullPage: true });
+    expect(buf).toEqual(Buffer.from("fake-png"));
+  });
+
+  it("extract：locators 定向 innerText", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.innerText.mockResolvedValue("面板文本");
+    const driver = makePlaywrightDriver(page);
+    const value = await driver.extract({
+      kind: "extract",
+      name: "panel",
+      schemaHint: "string",
+      locators: [{ by: "testId", id: "panel" }],
+    });
+    expect(value).toBe("面板文本");
+  });
+
+  it("extract：innerText 空白回退 inputValue（input 类元素）", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.innerText.mockResolvedValue("   ");
+    loc.testId.inputValue.mockResolvedValue("输入框文本");
+    const driver = makePlaywrightDriver(page);
+    const value = await driver.extract({
+      kind: "extract",
+      name: "q",
+      schemaHint: "string",
+      locators: [{ by: "testId", id: "q" }],
+    });
+    expect(value).toBe("输入框文本");
+  });
+
+  it("extract：无 locators 整页 body，超 8KB 截断", async () => {
+    const { page, loc } = makeMockPage();
+    loc.body.innerText.mockResolvedValue(
+      "x".repeat(EXTRACT_TEXT_MAX_CHARS + 800),
+    );
+    const driver = makePlaywrightDriver(page);
+    const value = await driver.extract({
+      kind: "extract",
+      name: "page",
+      schemaHint: "string",
+    });
+    expect(value).toBe("x".repeat(EXTRACT_TEXT_MAX_CHARS));
+    expect(page.locator).toHaveBeenCalledWith("body");
+  });
+
+  it("wait timeout：直睡 ms 后完成", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    let done = false;
+    const running = driver
+      .wait({ kind: "wait", for: "timeout", ms: 200 })
+      .then(() => {
+        done = true;
+      });
+    await vi.advanceTimersByTimeAsync(199);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(done).toBe(true);
+    await running;
+  });
+
+  it("wait selector：首轮命中即过；轮询后命中亦过", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await driver.wait({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "testId", id: "btn" }],
+      timeoutMs: 500,
+    });
+    expect(loc.testId.count).toHaveBeenCalled();
+    loc.testId.count.mockResolvedValueOnce(0).mockResolvedValue(1);
+    const running = driver.wait({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "testId", id: "btn" }],
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(loc.testId.count.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("wait selector：超时未见 → 抛错", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.wait({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "testId", id: "btn" }],
+      timeoutMs: 300,
+    });
+    // 断言先挂再走表——拒绝发生在 advance 窗口内，迟挂会成未处理拒绝
+    const rejection = expect(running).rejects.toThrow("等待元素");
+    await vi.advanceTimersByTimeAsync(400);
+    await rejection;
+  });
+
+  it("wait url：首轮/延迟命中均过，超时抛错带实际 url", async () => {
+    const { page } = makeMockPage();
+    page.url.mockReturnValue("https://example.com/dashboard");
+    const driver = makePlaywrightDriver(page);
+    await driver.wait({
+      kind: "wait",
+      for: "url",
+      url: "/dashboard",
+      timeoutMs: 500,
+    });
+    page.url
+      .mockReturnValueOnce("https://example.com/")
+      .mockReturnValue("https://example.com/dashboard");
+    const delayed = driver.wait({
+      kind: "wait",
+      for: "url",
+      url: "/dashboard",
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    await delayed;
+    page.url.mockReturnValue("https://example.com/");
+    const timeoutRun = driver.wait({
+      kind: "wait",
+      for: "url",
+      url: "/dashboard",
+      timeoutMs: 300,
+    });
+    // 断言先挂再走表——拒绝发生在 advance 窗口内，迟挂会成未处理拒绝
+    const timeoutRejection = expect(timeoutRun).rejects.toThrow("dashboard");
+    await vi.advanceTimersByTimeAsync(400);
+    await timeoutRejection;
+  });
+
+  it("wait url：缺 url 字段 → 抛错", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.wait({ kind: "wait", for: "url", timeoutMs: 100 }),
+    ).rejects.toThrow("url");
+  });
+
+  it("类型见证：真实 playwright Page/Locator 可赋值最小面（编译期断言）", () => {
+    // {} 双断言为真实 Page/Locator 再赋给最小面——临时 tsconfig 严格自查
+    // 时验证 PlaywrightPageLike 与 playwright-core 类型兼容；运行时仅做
+    // 空对象占位断言（不依赖真浏览器）
+    const pageLike: PlaywrightPageLike = {} as unknown as Page;
+    const locatorLike: PlaywrightLocatorLike = {} as unknown as Locator;
+    expect(pageLike.url).toBeUndefined();
+    expect(locatorLike.count).toBeUndefined();
+  });
+});

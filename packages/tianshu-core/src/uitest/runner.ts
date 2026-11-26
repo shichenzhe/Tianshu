@@ -4,7 +4,9 @@
  * 本接口），行为契约三条：
  * - 失败即停——任一步 failed 后续全部标 skipped（outcomes 完整保留）；
  * - 单步限时——每步 Promise.race([driverCall, timeout])，未填 timeoutMs
- *   取 STEP_TIMEOUT_MS（schema 只透传不落默认，默认值在此消费）；
+ *   取 STEP_TIMEOUT_MS（schema 只透传不落默认，默认值在此消费）；有效
+ *   限时同时受预算余量钳制（min(stepTimeoutMs, RUN_BUDGET_MS - 已耗时)，
+ *   单步不可无界突破总预算——命中预算余量的超时文案标「预算耗尽」）；
  * - run 总预算——总时长超 RUN_BUDGET_MS 返回 status:"error"。
  * 资源回收（Review Focus 5）：结束/异常统一走 finally 的 opts.onDispose
  * （重放/工具组侧关浏览器 context），回收失败不改写已定的运行结论。
@@ -62,13 +64,24 @@ function stepTimeoutMs(step: UitestStep): number {
  * 单步限时 race：驱动调用与超时 Promise 先到先结算；无论谁胜都清掉
  * 定时器（真实环境未清的 30s 定时器会拖住进程退出）。败者若迟到拒绝，
  * 预挂的 no-op catch 兜住防未处理拒绝告警（race 侧仍正常收到拒绝）。
+ * budgetCapped=true 时限时由预算余量收紧（非步骤自报 timeoutMs 到期），
+ * 超时文案标「预算耗尽」以示成因。
  */
-async function raceTimeout<T>(call: Promise<T>, timeoutMs: number): Promise<T> {
+async function raceTimeout<T>(
+  call: Promise<T>,
+  timeoutMs: number,
+  budgetCapped: boolean,
+): Promise<T> {
   void call.catch(() => {});
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
-      () => reject(new Error(`步骤超时（${timeoutMs}ms）`)),
+      () =>
+        reject(
+          budgetCapped
+            ? new Error(`步骤超时（预算耗尽，剩余 ${timeoutMs}ms）`)
+            : new Error(`步骤超时（${timeoutMs}ms）`),
+        ),
       timeoutMs,
     );
   });
@@ -103,15 +116,24 @@ function resolveGotoUrl(url: string, baseUrl: string | undefined): ResolvedUrl {
   }
 }
 
-/** 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案） */
+/**
+ * 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案）。有效
+ * 限时 = min(步骤自报 timeoutMs，预算余量)——schema 对 timeoutMs 无上
+ * 约束（spec 许可覆写），不钳制则单步可无界突破 RUN_BUDGET_MS。
+ */
 async function runStep(
   driver: UitestDriver,
   step: UitestStep,
   index: number,
   opts: RunTestStepsOptions,
+  budgetRemaining: number,
 ): Promise<StepOutcome> {
   const startedAt = Date.now();
-  const timeoutMs = stepTimeoutMs(step);
+  const stepLimit = stepTimeoutMs(step);
+  const timeoutMs = Math.min(stepLimit, budgetRemaining);
+  const budgetCapped = timeoutMs < stepLimit;
+  const limit = <T>(call: Promise<T>): Promise<T> =>
+    raceTimeout(call, timeoutMs, budgetCapped);
   const finish = (
     status: StepOutcome["status"],
     detail?: string,
@@ -134,7 +156,7 @@ async function runStep(
       const denied = opts.assertUrl(target);
       if (denied !== null) return finish("failed", denied);
       try {
-        await raceTimeout(driver.goto(target, timeoutMs), timeoutMs);
+        await limit(driver.goto(target, timeoutMs));
         return finish("passed");
       } catch (cause) {
         return finish("failed", describeError(cause));
@@ -142,21 +164,21 @@ async function runStep(
     }
     case "act":
       try {
-        await raceTimeout(driver.act(step), timeoutMs);
+        await limit(driver.act(step));
         return finish("passed");
       } catch (cause) {
         return finish("failed", describeError(cause));
       }
     case "extract":
       try {
-        const extractValue = await raceTimeout(driver.extract(step), timeoutMs);
+        const extractValue = await limit(driver.extract(step));
         return finish("passed", undefined, { extractValue });
       } catch (cause) {
         return finish("failed", describeError(cause));
       }
     case "expect":
       try {
-        const r = await raceTimeout(driver.expect(step), timeoutMs);
+        const r = await limit(driver.expect(step));
         // not:true 语义反转在 runner 层（Review Focus 2）——diff 仍描述
         // 正向匹配，原样保留进 detail（通过侧也可见）
         const passed = step.not ? !r.passed : r.passed;
@@ -168,17 +190,14 @@ async function runStep(
       }
     case "wait":
       try {
-        await raceTimeout(driver.wait(step), timeoutMs);
+        await limit(driver.wait(step));
         return finish("passed");
       } catch (cause) {
         return finish("failed", describeError(cause));
       }
     case "screenshot":
       try {
-        const screenshot = await raceTimeout(
-          driver.screenshot(step.note),
-          timeoutMs,
-        );
+        const screenshot = await limit(driver.screenshot(step.note));
         return finish("passed", undefined, { screenshot });
       } catch (cause) {
         return finish("failed", describeError(cause));
@@ -189,9 +208,11 @@ async function runStep(
 /**
  * 顺序执行步骤数组（主体，由 runTestSteps 包裹）：
  * - 失败即停：failed 步之后全部标 skipped，status:"failed"；
- * - 预算闸在每步之前：总时长超 RUN_BUDGET_MS → 余步 skipped +
- *   status:"error"（error 带原因文案）；全步跑完但总时长仍超预算同样
- *   按 error 上报（brief：run 总时长超 RUN_BUDGET_MS → status:"error"）；
+ * - 预算双闸：每步之前查总时长，超 RUN_BUDGET_MS → 余步 skipped +
+ *   status:"error"（error 带原因文案）；每步有效限时钳到预算余量——
+ *   单步最晚在预算边界被超时叫停（failed，detail 标「预算耗尽」），
+ *   不能无界突破；全步跑完但总时长仍超预算同样按 error 上报（brief：
+ *   run 总时长超 RUN_BUDGET_MS → status:"error"）；
  * - 基建回调抛错按运行级 error 处理（驱动调用异常已在 runStep 内转为
  *   该步 failed，不进此分支；skipped 补标阶段 onStep 抛错则直接向外
  *   传播——由 runTestSteps 的 finally 保证 onDispose 先行回收）。
@@ -217,7 +238,13 @@ async function executeSteps(
         runError = `运行超预算：已耗时 ${elapsed}ms，超过 RUN_BUDGET_MS 上限 ${RUN_BUDGET_MS}ms`;
         break;
       }
-      const outcome = await runStep(driver, steps[i], i, opts);
+      const outcome = await runStep(
+        driver,
+        steps[i],
+        i,
+        opts,
+        RUN_BUDGET_MS - elapsed,
+      );
       outcomes.push(outcome);
       executedEnd = i + 1;
       // onStep 抛错按运行级 error 处理（executedEnd 先行更新，避免该步

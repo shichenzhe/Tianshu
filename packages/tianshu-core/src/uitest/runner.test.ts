@@ -248,15 +248,12 @@ describe("runTestSteps", () => {
   it("run 总时长超 RUN_BUDGET_MS → status error，余步 skipped", async () => {
     const driver = makeFakeDriver();
     driver.goto.mockImplementationOnce(async () => {
-      // 首步内跳表越过预算；单步限时给足（预算+60s）不触超时分支
+      // 首步内跳表越过预算——setSystemTime 只移表不触发定时器，goto
+      // 微任务先结算（有效限时虽被钳到预算余量，限时器未及触发）
       vi.setSystemTime(Date.now() + RUN_BUDGET_MS + 1);
     });
     const steps: UitestStep[] = [
-      {
-        kind: "goto",
-        url: "https://example.com",
-        timeoutMs: RUN_BUDGET_MS + 60_000,
-      },
+      { kind: "goto", url: "https://example.com" },
       { kind: "screenshot" },
       { kind: "screenshot" },
     ];
@@ -271,6 +268,35 @@ describe("runTestSteps", () => {
       "skipped",
       "skipped",
     ]);
+  });
+
+  it("单步限时受预算余量钳制：自报限时巨大，跨过预算即 failed detail 含「预算」", async () => {
+    const driver = makeFakeDriver();
+    driver.goto.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const steps: UitestStep[] = [
+      {
+        kind: "goto",
+        url: "https://example.com",
+        // 单步自报 1 小时（schema 对 timeoutMs 无上约束），远超预算
+        timeoutMs: RUN_BUDGET_MS + 60 * 60_000,
+      },
+      { kind: "screenshot" },
+    ];
+    const onDispose = vi.fn(async () => {});
+    const running = runTestSteps(driver, steps, {
+      assertUrl: () => null,
+      onDispose,
+    });
+    // 推进到预算边界：钳制限时（=剩余预算）先于自报限时到期叫停
+    await vi.advanceTimersByTimeAsync(RUN_BUDGET_MS);
+    const result = await running;
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("超时");
+    expect(result.outcomes[0].detail).toContain("预算耗尽");
+    expect(result.outcomes[0].durationMs).toBe(RUN_BUDGET_MS);
+    expect(result.outcomes[1].status).toBe("skipped");
+    expect(onDispose).toHaveBeenCalledTimes(1);
   });
 
   it("空步骤数组 → passed 零 outcomes", async () => {

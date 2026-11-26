@@ -13,8 +13,8 @@
  * - IPC 九通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
- *   路径限定数据根 uitest/runs/ 内（拼绝对路径后前缀校验，防 ../ 穿越）；
- *   runCase 重放（无会话场景）：getCase → createRun(replay) → openEphemeral
+ *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
+ *   前缀校验，防 ../ 穿越与跨 run 越权读取）；runCase 重放（无会话场景）：getCase → createRun(replay) → openEphemeral
  *   → runTestSteps → 逐步落库 → finishRun → run 摘要；createRun 后落库
  *   中断 best-effort error 收口（T8 修法：runId 已落行 → finishRun error）。
  */
@@ -389,14 +389,16 @@ export function registerUitestIpc(): void {
       if (typeof relPath !== "string" || relPath.length === 0) {
         throw new Error("截图路径必须为非空字符串");
       }
-      // 先验 run 归属（同 runGet 口径），再限定截图路径在数据根
-      // uitest/runs/ 子树内（resolve 抹平 ../ 与分隔符后前缀校验）
+      // 先验 run 归属（同 runGet 口径），再把截图路径限定到当次 run 的
+      // 数据根 uitest/runs/<runId>/ 子树内（resolve 抹平 ../ 与分隔符后
+      // 前缀校验）——绑 runId 而非 runs 根：持自己 run 的用户不可借
+      // relPath 读他人 run 的截图（终审 C1）
       const owned = await UitestRepo.getRunWithSteps(id, userId);
       if (!owned) throw new Error("运行不存在或无权访问");
       const root = appDataHome();
       const abs = path.resolve(root, relPath);
-      const runsRoot = path.resolve(root, "uitest", "runs");
-      if (!abs.startsWith(runsRoot + path.sep)) {
+      const runRoot = path.resolve(root, "uitest", "runs", String(id));
+      if (!abs.startsWith(runRoot + path.sep)) {
         throw new Error("截图路径越界");
       }
       try {

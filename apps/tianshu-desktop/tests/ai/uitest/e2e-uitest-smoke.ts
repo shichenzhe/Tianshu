@@ -422,13 +422,14 @@ async function runPathB(
       );
     }
     const failedStep = result.outcomes.find((o) => o.status === "failed");
-    // runner 与 driver 的 expect 轮询同界（同一 timeoutMs），race 计时器
-    // 先武装故先结算——失败步 detail 为超时文案；diff 文案由 driver 层
-    // 产出（下方直调断言），runner 不改写（实现现状，照实断言）
-    if (!failedStep?.detail || !failedStep.detail.includes("步骤超时")) {
+    // runner race 限时对 expect 步加 EXPECT_GRACE_MS 宽限（终审 I1）：
+    // driver pollUntil deadline（=timeoutMs）先到，末轮探测跨 deadline
+    // 携 diff 结算，早于 runner 宽限定时器——失败步 detail 即含 driver
+    // 产出的「期望文本包含」diff 文案，不再被「步骤超时」抢断
+    if (!failedStep?.detail || !failedStep.detail.includes("期望文本包含")) {
       fail(
         "路径B 失败 detail",
-        `失败步 detail 非超时收口文案：${failedStep?.detail ?? "（无 detail）"}`,
+        `失败步 detail 未含期望 diff 文案（疑被超时抢断）：${failedStep?.detail ?? "（无 detail）"}`,
       );
     }
     // driver 直调同款 expect：失败侧真实产出 diff（期望文本包含…实际…）

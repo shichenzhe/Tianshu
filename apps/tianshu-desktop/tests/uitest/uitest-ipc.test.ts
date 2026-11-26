@@ -269,6 +269,22 @@ describe("uitest:runGet / screenshotRead", () => {
     ).rejects.toThrow("截图路径越界");
   });
 
+  it("screenshotRead 跨 run 越权拒绝：持自己 run 借 relPath 读他人 run 截图（终审 C1）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    // 归属校验只认 runId=9，relPath 却指他人 run（10）的截图——路径校验
+    // 须绑当次 runId（uitest/runs/<runId>/ 子树），runs 根校验拦不住
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/runs/10/step-0.png",
+      ),
+    ).rejects.toThrow("截图路径越界");
+  });
+
   it("screenshotRead 归属 + 界内路径 → 返回 base64", async () => {
     prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
     prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });

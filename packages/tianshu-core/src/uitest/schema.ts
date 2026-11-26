@@ -10,6 +10,13 @@ import { z } from "zod";
 
 /** 单步默认超时（ms）——schema 不落默认，此值由 runner 对未填 timeoutMs 的步骤取用 */
 export const STEP_TIMEOUT_MS = 30_000;
+/**
+ * expect 步 race 限时宽限（ms）——driver 的 expect 自带同界轮询
+ * deadline（timeoutMs），末轮探测常跨 deadline 才产出 diff 结算；runner
+ * race 限时加此宽限让 driver deadline 先到携 diff 结算（race 退化为
+ * 挂死保险），避免期望失败 detail 恒为「步骤超时」的系统性失真。
+ */
+export const EXPECT_GRACE_MS = 1_000;
 /** 单次运行步骤数上限（parseSteps 同值硬上限） */
 export const MAX_STEPS = 200;
 /** 单次运行总时长预算（ms） */

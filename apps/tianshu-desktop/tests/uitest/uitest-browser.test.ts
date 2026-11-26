@@ -170,6 +170,60 @@ describe("UitestHost 会话生命周期", () => {
     expect(host.forSession(3)?.page).toBe(first.page);
   });
 
+  it("openSession newPage 失败：新 context 被回收、异常上抛、会话表不知情（终审 I2）", async () => {
+    const contextClose = vi.fn(async () => {});
+    const browserMock = {
+      newContext: vi.fn(async () => ({
+        newPage: vi.fn(async () => {
+          throw new Error("newPage 失败");
+        }),
+        close: contextClose,
+      })),
+      close: vi.fn(async () => {}),
+    };
+    const host = new UitestHost({
+      launch: vi.fn(
+        async () => browserMock as unknown as PlaywrightBrowserLike,
+      ),
+    });
+
+    await expect(host.openSession(1, {})).rejects.toThrow("newPage 失败");
+    expect(contextClose).toHaveBeenCalledTimes(1);
+    expect(host.forSession(1)).toBeNull();
+  });
+
+  it("重开同 session newPage 失败：旧会话原样保留，仅回收失败的新 context", async () => {
+    const badContextClose = vi.fn(async () => {});
+    const goodContext = {
+      newPage: vi.fn(async () => ({ close: vi.fn(async () => {}) })),
+      close: vi.fn(async () => {}),
+    };
+    const badContext = {
+      newPage: vi.fn(async () => {
+        throw new Error("newPage 失败");
+      }),
+      close: badContextClose,
+    };
+    let ctxIndex = 0;
+    const browserMock = {
+      newContext: vi.fn(async () =>
+        ctxIndex++ === 0 ? goodContext : badContext,
+      ),
+      close: vi.fn(async () => {}),
+    };
+    const host = new UitestHost({
+      launch: vi.fn(
+        async () => browserMock as unknown as PlaywrightBrowserLike,
+      ),
+    });
+
+    const first = await host.openSession(7, {});
+    await expect(host.openSession(7, {})).rejects.toThrow("newPage 失败");
+    expect(badContextClose).toHaveBeenCalledTimes(1);
+    expect(host.forSession(7)?.page).toBe(first.page);
+    expect(goodContext.close).not.toHaveBeenCalled();
+  });
+
   it("closeSession：关 page+context 并移除；重复关无害且不动 browser", async () => {
     const { host, browser, pages, contexts } = makeHarness();
     await host.openSession(1, {});

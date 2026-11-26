@@ -8,8 +8,9 @@
  * - openSession 每 session 一个独立 context（会话 cookie/存储互不串扰），
  *   storageState 先预检（读取/JSON 校验）——失败抛「storageState 文件不可用」
  *   受控文案，原因只含错误码/类别、绝不回显文件内容（JSON.parse 报错文本
- *   自带输入片段，不可透传）；预检/建 context 失败均不破坏既有会话；
- *   重开同 session 待新 context 就绪后关旧 page/context 再替换；
+ *   自带输入片段，不可透传）；预检/建 context/newPage 失败均不破坏既有
+ *   会话（newPage 失败回收新 context 后原样抛）；重开同 session 待新
+ *   page 就绪后关旧 page/context 再替换；
  * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新拉起。
  */
 import { readFile } from "node:fs/promises";
@@ -84,7 +85,10 @@ export class UitestHost {
     return browser;
   }
 
-  /** 开会话：storageState 预检 → browser → 新 context/page → 覆盖旧会话 */
+  /** 开会话：storageState 预检 → browser → 新 context/page → 覆盖旧会话。
+   *  newPage 失败回收新 context 后原样抛错（openEphemeral 同款防泄漏，
+   *  终审 I2）；旧 context 回收挪到新 page 就绪之后（新 context 建成/
+   *  newPage 期间旧会话仍完整——并发交错窗口收窄到替换一瞬）。 */
   async openSession(
     sessionId: number,
     o: { storageStatePath?: string } = {},
@@ -97,7 +101,13 @@ export class UitestHost {
     const context = await browser.newContext(
       o.storageStatePath ? { storageState: o.storageStatePath } : undefined,
     );
-    const page = await context.newPage();
+    let page: HostPageLike;
+    try {
+      page = await context.newPage();
+    } catch (cause) {
+      await context.close().catch(() => {});
+      throw cause;
+    }
     this.sessions.set(sessionId, { page, context });
     if (previous) await closeRecord(previous);
     return { page };

@@ -7,12 +7,15 @@
  *   取 STEP_TIMEOUT_MS（schema 只透传不落默认，默认值在此消费）；有效
  *   限时同时受预算余量钳制（min(stepTimeoutMs, RUN_BUDGET_MS - 已耗时)，
  *   单步不可无界突破总预算——命中预算余量的超时文案标「预算耗尽」）；
+ *   expect 步例外加宽限 EXPECT_GRACE_MS（driver 自带同界轮询 deadline，
+ *   末轮探测产 diff 迟于定时器——宽限让 diff 先结算，race 退化为挂死
+ *   保险；仅 expect 分支，act/goto/wait/screenshot 语义不变）；
  * - run 总预算——总时长超 RUN_BUDGET_MS 返回 status:"error"。
  * 资源回收（Review Focus 5）：结束/异常统一走 finally 的 opts.onDispose
  * （重放/工具组侧关浏览器 context），回收失败不改写已定的运行结论。
  * MAX_STEPS 不在此重复校验——parseSteps 已是同值硬上限（preflight 裁定）。
  */
-import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
+import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
 
 /** 浏览器驱动注入面：六 kind 各对应一方法（T4 playwright 实现） */
@@ -134,6 +137,17 @@ async function runStep(
   const budgetCapped = timeoutMs < stepLimit;
   const limit = <T>(call: Promise<T>): Promise<T> =>
     raceTimeout(call, timeoutMs, budgetCapped);
+  // expect 步专属限时（Review 终审 I1）：driver expect 自带同界轮询
+  // deadline（timeoutMs），末轮探测跨 deadline 产出 diff 迟于 runner 定时
+  // 器——期望失败 detail 恒为「步骤超时」系统性失真。非预算钳制时 race
+  // 限时加宽限 EXPECT_GRACE_MS：driver deadline 先到携 diff 结算，race
+  // 退化为挂死保险；预算钳制时维持钳后值（保「预算耗尽」语义，不加宽）。
+  const expectLimit = <T>(call: Promise<T>): Promise<T> =>
+    raceTimeout(
+      call,
+      budgetCapped ? timeoutMs : timeoutMs + EXPECT_GRACE_MS,
+      budgetCapped,
+    );
   const finish = (
     status: StepOutcome["status"],
     detail?: string,
@@ -178,7 +192,7 @@ async function runStep(
       }
     case "expect":
       try {
-        const r = await limit(driver.expect(step));
+        const r = await expectLimit(driver.expect(step));
         // not:true 语义反转在 runner 层（Review Focus 2）——diff 仍描述
         // 正向匹配，原样保留进 detail（通过侧也可见）
         const passed = step.not ? !r.passed : r.passed;

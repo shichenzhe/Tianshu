@@ -219,6 +219,64 @@ describe("runTestSteps", () => {
     expect(result.outcomes[0].detail).toBe("期望文本「欢迎」实际「再见」");
   });
 
+  it("expect 轮询耗尽：driver 慢于 timeoutMs 携 diff 结算 → detail 含 diff（宽限生效，终审 I1）", async () => {
+    const driver = makeFakeDriver();
+    // 真实机理复刻：driver pollUntil deadline 为 timeoutMs，末轮探测跨
+    // deadline 才产出 diff 结算——迟于 runner 原限时（旧实现此处被
+    // 「步骤超时」抢断）、早于 timeoutMs + EXPECT_GRACE_MS 宽限边界
+    driver.expect.mockImplementationOnce(
+      () =>
+        new Promise((resolve) =>
+          setTimeout(
+            () =>
+              resolve({
+                passed: false,
+                diff: "期望文本包含「欢迎」实际「再见」",
+              }),
+            5_000 + 200,
+          ),
+        ),
+    );
+    const steps: UitestStep[] = [
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "text", text: "欢迎" }],
+        args: { expected: "欢迎" },
+        timeoutMs: 5_000,
+      },
+    ];
+    const running = runTestSteps(driver, steps, { assertUrl: () => null });
+    // 推过 driver 结算点（5200ms）、未到宽限定时器（6000ms）
+    await vi.advanceTimersByTimeAsync(5_200);
+    const result = await running;
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("期望文本包含");
+  });
+
+  it("expect 预算钳制时不加宽限：跨预算边界即 failed detail 含「预算耗尽」", async () => {
+    const driver = makeFakeDriver();
+    driver.expect.mockImplementationOnce(
+      () => new Promise(() => {}), // 挂死：宽限未生效（钳后值）时由预算限时叫停
+    );
+    const steps: UitestStep[] = [
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "text", text: "欢迎" }],
+        args: { expected: "欢迎" },
+        timeoutMs: RUN_BUDGET_MS + 60 * 60_000,
+      },
+    ];
+    const running = runTestSteps(driver, steps, { assertUrl: () => null });
+    await vi.advanceTimersByTimeAsync(RUN_BUDGET_MS);
+    const result = await running;
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("超时");
+    expect(result.outcomes[0].detail).toContain("预算耗尽");
+  });
+
   it("单步超过 timeoutMs → failed detail 含超时，onDispose 被调（Review Focus 5）", async () => {
     const driver = makeFakeDriver();
     driver.act.mockImplementationOnce(() => new Promise<void>(() => {}));

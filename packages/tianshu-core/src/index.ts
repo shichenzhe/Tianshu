@@ -94,3 +94,6 @@ export * from "./tool-result";
 // acs3-sign/datasource-resolver）收敛为 GraphExecutorPorts 注入面，
 // desktop/server 经薄装配层 install/re-export（导出面与 mirror 原文一致）
 export * from "./graph-executor";
+// uitest 批（2026-11-26）：UI 自动化步骤 schema（六 kind 判别联合 +
+// 定位链 + parse/serialize + 预算常量）——执行核/driver/工具组消费面
+export * from "./uitest/schema";

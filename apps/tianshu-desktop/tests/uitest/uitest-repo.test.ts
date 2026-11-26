@@ -232,6 +232,40 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
     expect(run).toEqual({ id: 11 });
   });
 
+  it("createRun：可选 sessionId 落库（ai/heal 会话溯源，T8 裁定增补），缺省不写键", async () => {
+    prismaStub.testRun.create.mockResolvedValue({ id: 13 });
+    await UitestRepo.createRun({
+      caseId: 1,
+      triggerType: "ai",
+      stepsSnapshotJson: "[]",
+      sessionId: 5,
+    });
+    expect(prismaStub.testRun.create).toHaveBeenCalledWith({
+      data: {
+        caseId: 1,
+        triggerType: "ai",
+        stepsSnapshotJson: "[]",
+        sessionId: 5,
+        status: "running",
+      },
+      select: { id: true },
+    });
+    await UitestRepo.createRun({
+      caseId: 1,
+      triggerType: "replay",
+      stepsSnapshotJson: "[]",
+    });
+    expect(prismaStub.testRun.create).toHaveBeenLastCalledWith({
+      data: {
+        caseId: 1,
+        triggerType: "replay",
+        stepsSnapshotJson: "[]",
+        status: "running",
+      },
+      select: { id: true },
+    });
+  });
+
   it("recordStepResult：可选字段缺省归一 null、必填字段直传", async () => {
     prismaStub.testStepResult.create.mockResolvedValue({});
     await UitestRepo.recordStepResult(11, {

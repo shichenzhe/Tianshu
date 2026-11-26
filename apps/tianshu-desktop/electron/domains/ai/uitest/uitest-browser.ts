@@ -109,6 +109,25 @@ export class UitestHost {
     return record ? { page: record.page } : null;
   }
 
+  /** 开临时上下文（T8 裁定增补）：独立于会话槽位——save_case 同步验证
+   *  重放用，避免冲掉会话活 context；close 收口 page+context（不动
+   *  browser）。newPage 失败回收新 context 后原样抛错（防泄漏）。 */
+  async openEphemeral(): Promise<{
+    page: PlaywrightPageLike;
+    close(): Promise<void>;
+  }> {
+    const browser = await this.obtainBrowser();
+    const context = await browser.newContext();
+    let page: HostPageLike;
+    try {
+      page = await context.newPage();
+    } catch (cause) {
+      await context.close().catch(() => {});
+      throw cause;
+    }
+    return { page, close: () => closeRecord({ page, context }) };
+  }
+
   /** 关单会话（page+context，幂等；不动 browser） */
   async closeSession(sessionId: number): Promise<void> {
     const record = this.sessions.get(sessionId);

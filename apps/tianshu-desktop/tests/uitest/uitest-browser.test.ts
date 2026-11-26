@@ -228,6 +228,51 @@ describe("UitestHost 会话生命周期", () => {
   });
 });
 
+describe("UitestHost 临时上下文（openEphemeral，T8 裁定增补）", () => {
+  it("独立于会话槽位：新 context/page，close 收口且不动既有会话与 browser", async () => {
+    const { host, browser, pages, contexts } = makeHarness();
+    const sessionPage = await host.openSession(1, {});
+
+    const ephemeral = await host.openEphemeral();
+
+    expect(browser.newContext).toHaveBeenCalledTimes(2);
+    expect(contexts).toHaveLength(2);
+    expect(pages).toHaveLength(2);
+    expect(ephemeral.page).not.toBe(sessionPage.page);
+    // 临时上下文不占会话槽位：既有会话面不变
+    expect(host.forSession(1)?.page).toBe(sessionPage.page);
+
+    await ephemeral.close();
+
+    expect(pages[1].close).toHaveBeenCalledTimes(1);
+    expect(contexts[1].close).toHaveBeenCalledTimes(1);
+    expect(pages[0].close).not.toHaveBeenCalled();
+    expect(contexts[0].close).not.toHaveBeenCalled();
+    expect(browser.close).not.toHaveBeenCalled();
+  });
+
+  it("newPage 失败：新 context 被回收（close）且原样抛错", async () => {
+    const contextClose = vi.fn(async () => {});
+    const browserMock = {
+      newContext: vi.fn(async () => ({
+        newPage: vi.fn(async () => {
+          throw new Error("newPage 失败");
+        }),
+        close: contextClose,
+      })),
+      close: vi.fn(async () => {}),
+    };
+    const host = new UitestHost({
+      launch: vi.fn(
+        async () => browserMock as unknown as PlaywrightBrowserLike,
+      ),
+    });
+
+    await expect(host.openEphemeral()).rejects.toThrow("newPage 失败");
+    expect(contextClose).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("UitestHost 二进制解析接线", () => {
   it("resolveBinary 给 executablePath → launch 只收 executablePath", async () => {
     const launch = vi.fn(

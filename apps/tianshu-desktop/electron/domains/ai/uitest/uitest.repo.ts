@@ -114,17 +114,22 @@ export default class UitestRepo {
     return 1;
   }
 
-  /** 开跑：初态 running，步骤快照随 run 落库（自愈/审计依据） */
+  /** 开跑：初态 running，步骤快照随 run 落库（自愈/审计依据）；sessionId
+   * 可选（T8 裁定增补）——ai/heal 触发的会话溯源，replay 无会话缺省 null */
   static async createRun(input: {
     caseId: number;
     triggerType: "replay" | "ai" | "heal";
     stepsSnapshotJson: string;
+    sessionId?: number;
   }): Promise<{ id: number }> {
     return prisma.testRun.create({
       data: {
         caseId: input.caseId,
         triggerType: input.triggerType,
         stepsSnapshotJson: input.stepsSnapshotJson,
+        ...(input.sessionId !== undefined
+          ? { sessionId: input.sessionId }
+          : {}),
         status: "running",
       },
       select: { id: true },

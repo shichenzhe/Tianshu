@@ -1,0 +1,886 @@
+/**
+ * uitest-tools 单测（T8，spec §5 八工具）：SSRF 门禁/无会话统一 fail/
+ * snapshot 16KB 截断 + aria 表全文缓存/act ref 折算定位链/expect not 反转
+ * 回喂/save_case 轨迹白名单汇总、更新模式 heal 判定、同步验证重放回喂
+ * （openEphemeral 必 close）/storageState 缺失与非法 fail 不回显文件内容
+ * （Review Focus 4）。host/repo/screencast/driver（mock page 经真实
+ * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
+ * UitestHost（launch mock）验端到端受控文案。
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { isToolError, toolResultText } from "@tianshu/core";
+import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
+import { makeUitestTools } from "../../electron/domains/ai/uitest/uitest-tools";
+import type {
+  ToolContext,
+  ToolDefinition,
+} from "../../electron/domains/ai/agent/file-tools";
+import type UitestRepo from "../../electron/domains/ai/uitest/uitest.repo";
+
+/** 宽工具面（按名取用后以宽松 args 调 execute） */
+type AnyTool = ToolDefinition<Record<string, unknown>>;
+
+/** 会话 ctx（userId/workspaceId 供 save_case 落库） */
+const CTX: ToolContext = {
+  workspacePath: "/tmp/ws",
+  sessionId: 5,
+  userId: 3,
+  workspaceId: 7,
+};
+/** 图执行等无会话面 */
+const NULL_CTX: ToolContext = { workspacePath: "/tmp/ws", sessionId: null };
+
+const ARIA_SAMPLE = [
+  '- button "登录" [ref=e5]',
+  '- textbox "用户名" [ref=e6]',
+].join("\n");
+
+/** locator mock：count/click 等六动作 + innerText/inputValue + ariaSnapshot */
+function makeLocator(
+  o: { count?: number; text?: string; value?: string; snapshot?: string } = {},
+) {
+  return {
+    count: vi.fn(async () => o.count ?? 1),
+    click: vi.fn(async () => {}),
+    fill: vi.fn(async () => {}),
+    selectOption: vi.fn(async () => []),
+    press: vi.fn(async () => {}),
+    hover: vi.fn(async () => {}),
+    innerText: vi.fn(async () => o.text ?? ""),
+    inputValue: vi.fn(async () => o.value ?? ""),
+    ariaSnapshot: vi.fn(async () => o.snapshot ?? ""),
+  };
+}
+
+/** mock page：driver（makePlaywrightDriver）+ snapshot 消费面 */
+function makePage(
+  o: {
+    bodyText?: string;
+    ariaSnapshot?: string;
+    roleCount?: number;
+  } = {},
+) {
+  const bodyLocator = makeLocator({
+    text: o.bodyText,
+    count: 1,
+    snapshot: o.ariaSnapshot ?? "",
+  });
+  const roleLocator = makeLocator({
+    count: o.roleCount ?? 1,
+    text: o.bodyText,
+  });
+  const cssLocator = makeLocator({ count: 1, text: o.bodyText });
+  const page = {
+    locator: vi.fn((sel: string) =>
+      sel === "body" ? bodyLocator : cssLocator,
+    ),
+    getByRole: vi.fn(() => roleLocator),
+    getByText: vi.fn(() => roleLocator),
+    getByLabel: vi.fn(() => roleLocator),
+    getByPlaceholder: vi.fn(() => roleLocator),
+    getByTestId: vi.fn(() => roleLocator),
+    url: vi.fn(() => "https://example.com/page"),
+    goto: vi.fn(async () => {}),
+    screenshot: vi.fn(async () => Buffer.from("shot-bytes")),
+    mouse: { wheel: vi.fn(async () => {}) },
+  };
+  return Object.assign(page, { bodyLocator, roleLocator, cssLocator });
+}
+
+type PageMock = ReturnType<typeof makePage>;
+
+function makeRepoMock() {
+  return {
+    createCase: vi.fn(async () => ({ id: 41 })),
+    updateCase: vi.fn(async () => ({ id: 12 })),
+    lastRunOfCase: vi.fn(async () => null),
+    createRun: vi.fn(async () => ({ id: 77 })),
+    recordStepResult: vi.fn(async () => {}),
+    finishRun: vi.fn(async () => {}),
+    saveSessionScreenshot: vi.fn(async () => "uitest/session/5/shot-123.png"),
+    saveStepScreenshot: vi.fn(async () => "uitest/runs/77/step-0.png"),
+  };
+}
+
+type RepoMock = ReturnType<typeof makeRepoMock>;
+
+/** screencast 装配 mock：start 模拟真实行为（先经 newCdp 拿会话），
+ * 失败路径由测试侧 mockImplementation 覆写（newCdp 后再抛） */
+function makeScreencastMocks() {
+  const stop = vi.fn(async () => {});
+  const cdp = {
+    send: vi.fn(async () => {}),
+    on: vi.fn(),
+    detach: vi.fn(async () => {}),
+  };
+  const startScreencastFn = vi.fn(
+    async (d: { newCdp: () => Promise<unknown> }) => {
+      await d.newCdp();
+      return { stop };
+    },
+  );
+  const newCdp = vi.fn(async () => cdp);
+  const sendFrame = vi.fn();
+  return { startScreencastFn, newCdp, sendFrame, stop, cdp };
+}
+
+function makeHarness(
+  overrides: {
+    page?: PageMock;
+    ephemeralPage?: PageMock;
+    repo?: RepoMock;
+    screencast?: ReturnType<typeof makeScreencastMocks>;
+  } = {},
+) {
+  const page =
+    overrides.page ??
+    makePage({ bodyText: "登录成功", ariaSnapshot: ARIA_SAMPLE });
+  const ephemeralPage =
+    overrides.ephemeralPage ?? makePage({ bodyText: "登录成功" });
+  const ephemeralCloses: Array<ReturnType<typeof vi.fn>> = [];
+  const hostMock = {
+    openSession: vi.fn(
+      async (_sessionId: number, _o: { storageStatePath?: string }) => ({
+        page,
+      }),
+    ),
+    forSession: vi.fn((_sessionId: number) => ({ page })),
+    closeSession: vi.fn(async (_sessionId: number) => {}),
+    openEphemeral: vi.fn(async () => {
+      const close = vi.fn(async () => {});
+      ephemeralCloses.push(close);
+      return { page: ephemeralPage, close };
+    }),
+  };
+  const host = hostMock as unknown as UitestHost;
+  const repo = overrides.repo ?? makeRepoMock();
+  const tools = makeUitestTools({
+    host,
+    repo: repo as unknown as typeof UitestRepo,
+    shotsRootDir: () => tmpRoot,
+    storageStatesDir: () => path.join(tmpRoot, "storage-states"),
+    ...(overrides.screencast
+      ? {
+          startScreencastFn: overrides.screencast.startScreencastFn,
+          newCdp: overrides.screencast.newCdp,
+          sendFrame: overrides.screencast.sendFrame,
+        }
+      : {}),
+  });
+  const byName = (name: string) =>
+    tools.find((t) => t.name === name) as AnyTool;
+  return {
+    hostMock,
+    host,
+    repo,
+    page,
+    ephemeralPage,
+    ephemeralCloses,
+    tools,
+    byName,
+  };
+}
+
+let tmpRoot: string;
+
+beforeEach(() => {
+  tmpRoot = mkdtempSync(path.join(tmpdir(), "uitest-tools-"));
+});
+
+afterEach(() => {
+  rmSync(tmpRoot, { recursive: true, force: true });
+});
+
+describe("工具面形状：8 工具名与 kind 逐字（spec §5 表）", () => {
+  it("名/kind 照表", () => {
+    const { tools } = makeHarness();
+    expect(tools.map((t) => [t.name, t.kind])).toEqual([
+      ["uitest_open", "read"],
+      ["uitest_snapshot", "read"],
+      ["uitest_act", "write"],
+      ["uitest_extract", "read"],
+      ["uitest_expect", "read"],
+      ["uitest_screenshot", "read"],
+      ["uitest_save_case", "write"],
+      ["uitest_close", "read"],
+    ]);
+  });
+
+  it("expect 描述注明 not:visible 断元素不存在（count:0 不可达）", () => {
+    const { byName } = makeHarness();
+    const desc = byName("uitest_expect").description;
+    expect(desc).toContain("not:true");
+    expect(desc).toContain("expected:0");
+  });
+});
+
+describe("会话门禁：sessionId null 统一 fail「uitest 工具仅会话可用」", () => {
+  it("八工具逐一 fail 且不触达 host", async () => {
+    const { byName, hostMock } = makeHarness();
+    const cases: Array<[string, Record<string, unknown>]> = [
+      ["uitest_open", { url: "https://example.com/" }],
+      ["uitest_snapshot", {}],
+      ["uitest_act", { action: "click", ref: "e5" }],
+      ["uitest_extract", { description: "正文" }],
+      ["uitest_expect", { matcher: "visible", args: {} }],
+      ["uitest_screenshot", {}],
+      ["uitest_save_case", { name: "用例" }],
+      ["uitest_close", {}],
+    ];
+    for (const [name, args] of cases) {
+      const out = await byName(name).execute(NULL_CTX, args);
+      expect(isToolError(out), name).toBe(true);
+      expect(toolResultText(out)).toContain("uitest 工具仅会话可用");
+    }
+    expect(hostMock.openSession).not.toHaveBeenCalled();
+    expect(hostMock.openEphemeral).not.toHaveBeenCalled();
+  });
+});
+
+describe("uitest_open", () => {
+  it("SSRF 内网拒 + 协议拒 + 无效 URL：assertUrl 门禁先于 host", async () => {
+    const { byName, hostMock } = makeHarness();
+    const ssrf = await byName("uitest_open").execute(CTX, {
+      url: "http://169.254.169.254/x",
+    });
+    expect(toolResultText(ssrf)).toMatch(/内网|metadata/i);
+    const proto = await byName("uitest_open").execute(CTX, {
+      url: "file:///etc",
+    });
+    expect(toolResultText(proto)).toContain("仅支持 http/https");
+    const invalid = await byName("uitest_open").execute(CTX, {
+      url: "not a url",
+    });
+    expect(toolResultText(invalid)).toContain("无效 URL");
+    expect(hostMock.openSession).not.toHaveBeenCalled();
+  });
+
+  it("合法 url → openSession(sessionId, {storageStatePath: undefined}) 且记 goto 轨迹", async () => {
+    const { byName, hostMock } = makeHarness();
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    expect(out).toContain("https://example.com/");
+    expect(hostMock.openSession).toHaveBeenCalledWith(5, {
+      storageStatePath: undefined,
+    });
+  });
+
+  it("storageState 文件名拼 storageStatesDir 后透传 host", async () => {
+    const { byName, hostMock } = makeHarness();
+    await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      storageState: "state-a.json",
+    });
+    expect(hostMock.openSession).toHaveBeenCalledWith(5, {
+      storageStatePath: path.join(tmpRoot, "storage-states", "state-a.json"),
+    });
+  });
+
+  it("storageState 带路径 → fail 防穿越（仅接受文件名）", async () => {
+    const { byName, hostMock } = makeHarness();
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      storageState: "..\\sec.json",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(hostMock.openSession).not.toHaveBeenCalled();
+  });
+
+  it("storageState 缺失/非法 JSON → fail 受控文案且不回显文件内容（真实 UitestHost，Review Focus 4）", async () => {
+    const statesDir = path.join(tmpRoot, "storage-states");
+    mkdirSync(statesDir, { recursive: true });
+    writeFileSync(
+      path.join(statesDir, "broken.json"),
+      '{"secret": "CANARY-9f2a"',
+    );
+    const launch = vi.fn();
+    const realHost = new UitestHost({ launch });
+    const repo = makeRepoMock();
+    const tools = makeUitestTools({
+      host: realHost,
+      repo: repo as unknown as typeof UitestRepo,
+      shotsRootDir: () => tmpRoot,
+      storageStatesDir: () => statesDir,
+    });
+    const open = tools.find((t) => t.name === "uitest_open") as AnyTool;
+
+    const missing = await open.execute(CTX, {
+      url: "https://example.com/",
+      storageState: "absent.json",
+    });
+    expect(toolResultText(missing)).toMatch(/storageState 文件不可用: ENOENT/);
+
+    const broken = await open.execute(CTX, {
+      url: "https://example.com/",
+      storageState: "broken.json",
+    });
+    const msg = toolResultText(broken);
+    expect(msg).toContain("storageState 文件不可用");
+    expect(msg).not.toContain("CANARY-9f2a");
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  it("observe:true → screencast 装配（newCdp 收到会话 page；start 收 sessionId/send）", async () => {
+    const sc = makeScreencastMocks();
+    const { byName } = makeHarness({ screencast: sc });
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      observe: true,
+    });
+    expect(out).toContain("观察流已启动");
+    expect(sc.startScreencastFn).toHaveBeenCalledTimes(1);
+    const deps = sc.startScreencastFn.mock.calls[0][0];
+    expect(deps.sessionId).toBe(5);
+    expect(deps.send).toBe(sc.sendFrame);
+    // newCdp 闭包绑定会话 page：经 startScreencast 收到的闭包调通返回 mock cdp
+    expect(sc.newCdp).toHaveBeenCalledTimes(1);
+    expect(sc.newCdp.mock.calls[0][0]).toHaveProperty("locator");
+    await expect(deps.newCdp()).resolves.toBe(sc.cdp);
+  });
+
+  it("observe:true 但未注入装配 → 跳过观察流不报错", async () => {
+    const { byName } = makeHarness();
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      observe: true,
+    });
+    expect(out).toContain("跳过");
+  });
+
+  it("screencast 启动失败 → open 仍成功、CDP 会话被兜底 detach（T7 交接注记）", async () => {
+    const sc = makeScreencastMocks();
+    sc.startScreencastFn.mockImplementation(
+      async (d: { newCdp: () => Promise<unknown> }) => {
+        await d.newCdp();
+        throw new Error("startScreencast 失败");
+      },
+    );
+    const { byName } = makeHarness({ screencast: sc });
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      observe: true,
+    });
+    expect(toolResultText(out)).toContain("https://example.com/");
+    expect(toolResultText(out)).toContain("观察流启动失败");
+    expect(sc.cdp.detach).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("uitest_snapshot", () => {
+  it("小快照原样返回", async () => {
+    const { byName } = makeHarness({
+      page: makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE }),
+    });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {});
+    expect(out).toBe(ARIA_SAMPLE);
+  });
+
+  it("超 16KB 截断回喂；aria 表按全文解析缓存（16KB 外 ref 仍可折算）", async () => {
+    const head = '- button "顶部" [ref=e1]';
+    const filler = "x".repeat(17 * 1024);
+    const deep = '- button "深处按钮" [ref=e99]';
+    const bigText = `${head}\n${filler}\n${deep}`;
+    const page = makePage({ bodyText: "x", ariaSnapshot: bigText });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = (await byName("uitest_snapshot").execute(CTX, {})) as string;
+    expect(out.startsWith(bigText.slice(0, 16 * 1024))).toBe(true);
+    expect(out).toContain("截断");
+    expect(out).not.toContain(deep);
+    // 16KB 之外的 ref 仍命中 aria 表 → 折算 role+name 定位链
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e99" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "深处按钮" });
+    expect(page.roleLocator.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("无活跃会话 → fail 引导 uitest_open", async () => {
+    const harness = makeHarness();
+    harness.hostMock.forSession.mockReturnValue(null);
+    const out = await harness.byName("uitest_snapshot").execute(CTX, {});
+    expect(toolResultText(out)).toMatch(/先调用 uitest_open/);
+  });
+});
+
+describe("uitest_act", () => {
+  async function prepared(page: PageMock) {
+    const harness = makeHarness({ page });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    return harness;
+  }
+
+  it("ref 折算：aria 表 → ariaToLocatorChain → driver.act 的 step.locators", async () => {
+    const page = makePage({ bodyText: "登录成功", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(out)).toContain("click");
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
+    expect(page.roleLocator.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("fill 带 value：locator.fill 收值", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    await byName("uitest_act").execute(CTX, {
+      action: "fill",
+      ref: "e6",
+      value: "alice",
+    });
+    expect(page.getByRole).toHaveBeenCalledWith("textbox", { name: "用户名" });
+    expect(page.roleLocator.fill).toHaveBeenCalledWith("alice");
+  });
+
+  it("locators 直供（css）绕过 aria 表", async () => {
+    const page = makePage({ bodyText: "x" });
+    const { byName } = await prepared(page);
+    await byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    expect(page.locator).toHaveBeenCalledWith("#go");
+    expect(page.cssLocator.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("ref 与 locators 都缺 → fail「需要 ref 或 locators」", async () => {
+    const { byName } = await prepared(makePage({ bodyText: "x" }));
+    const out = await byName("uitest_act").execute(CTX, { action: "click" });
+    expect(toolResultText(out)).toContain("ref 或 locators");
+  });
+
+  it("ref 未命中（未 snapshot/已失效）→ fail 引导 snapshot", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e404",
+    });
+    expect(toolResultText(out)).toContain("e404");
+    expect(toolResultText(out)).toMatch(/uitest_snapshot/);
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("定位链未命中（元素消失）→ fail 引导重新 snapshot", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: ARIA_SAMPLE,
+      roleCount: 0,
+    });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(out)).toMatch(
+      /重新.*uitest_snapshot|uitest_snapshot.*重新/,
+    );
+  });
+
+  it("动作失败不记轨迹（save_case 汇总不含该步）", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: ARIA_SAMPLE,
+      roleCount: 0,
+    });
+    const { byName, repo } = await prepared(page);
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    await byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(
+      repo.createCase.mock.calls[0][0].stepsJson,
+    ) as Array<{
+      kind: string;
+    }>;
+    expect(steps.map((s) => s.kind)).toEqual(["goto"]);
+  });
+});
+
+describe("uitest_extract", () => {
+  it("无 locators → 整页 body innerText 回喂", async () => {
+    const { byName } = makeHarness({
+      page: makePage({ bodyText: "页面正文" }),
+    });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_extract").execute(CTX, {
+      description: "正文",
+    });
+    expect(out).toBe("页面正文");
+  });
+
+  it("长文本截 8KB（driver 侧截断）", async () => {
+    const { byName } = makeHarness({
+      page: makePage({ bodyText: "字".repeat(9000) }),
+    });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_extract").execute(CTX, {
+      description: "全文",
+    });
+    expect((out as string).length).toBe(8 * 1024);
+  });
+
+  it("定向 locators → 命中元素子树", async () => {
+    const page = makePage({ bodyText: "整页" });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_extract").execute(CTX, {
+      description: "结果区",
+      locators: [{ by: "role", role: "status" }],
+    });
+    expect(page.getByRole).toHaveBeenCalledWith("status", undefined);
+    expect(out).toBe("整页");
+  });
+});
+
+describe("uitest_expect", () => {
+  async function opened(bodyText: string) {
+    const harness = makeHarness({ page: makePage({ bodyText }) });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    return harness;
+  }
+
+  it("text 命中 → 断言通过（不抛错）", async () => {
+    const { byName } = await opened("登录成功");
+    const out = await byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      timeoutMs: 200,
+    });
+    expect(out).toContain("断言通过");
+  });
+
+  it("text 未命中 → 断言失败含 diff（小 timeoutMs 快速收敛）", async () => {
+    const { byName } = await opened("注册页");
+    const out = await byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      timeoutMs: 150,
+    });
+    expect(out).toContain("断言失败");
+    expect(out).toContain("登录成功");
+    expect(out).toContain("注册页");
+  });
+
+  it("not:true 反转：正向未命中 → 断言通过", async () => {
+    const { byName } = await opened("注册页");
+    const out = await byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      not: true,
+      timeoutMs: 150,
+    });
+    expect(out).toContain("断言通过");
+    expect(out).toContain("not");
+  });
+
+  it("expect 记入轨迹且保留 not（save_case 汇总可见）", async () => {
+    const { byName, repo } = await opened("注册页");
+    await byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      not: true,
+      timeoutMs: 150,
+    });
+    await byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(
+      repo.createCase.mock.calls[0][0].stepsJson,
+    ) as Array<{
+      kind: string;
+      not?: boolean;
+    }>;
+    const expectStep = steps.find((s) => s.kind === "expect");
+    expect(expectStep?.not).toBe(true);
+  });
+});
+
+describe("uitest_screenshot", () => {
+  it("driver 截图 → repo.saveSessionScreenshot(sessionId, buf, root) → 回喂相对路径", async () => {
+    const { byName, repo } = makeHarness();
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_screenshot").execute(CTX, {
+      note: "证据",
+    });
+    expect(repo.saveSessionScreenshot).toHaveBeenCalledWith(
+      5,
+      expect.any(Buffer),
+      tmpRoot,
+    );
+    expect(out).toContain("uitest/session/5/shot-123.png");
+  });
+
+  it("screenshot 记入轨迹（save_case 汇总含 screenshot 步）", async () => {
+    const { byName, repo } = makeHarness();
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_screenshot").execute(CTX, { note: "取证" });
+    await byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(
+      repo.createCase.mock.calls[0][0].stepsJson,
+    ) as Array<{
+      kind: string;
+      note?: string;
+    }>;
+    const shot = steps.find((s) => s.kind === "screenshot");
+    expect(shot?.note).toBe("取证");
+  });
+});
+
+describe("uitest_save_case", () => {
+  /** 标准动作序列：open → snapshot（不进）→ act（ref 折算）→ extract（不进）→ expect → screenshot */
+  async function runTypicalSession(harness: ReturnType<typeof makeHarness>) {
+    const { byName } = harness;
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    await byName("uitest_extract").execute(CTX, { description: "正文" });
+    await byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      timeoutMs: 200,
+    });
+    await byName("uitest_screenshot").execute(CTX, { note: "登录后" });
+  }
+
+  it("轨迹白名单汇总（Review Focus 3）：goto/act/expect/screenshot 进，snapshot/extract 不进；act 带折算定位链", async () => {
+    const harness = makeHarness();
+    await runTypicalSession(harness);
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+      description: "首版",
+      baseUrl: "https://example.com",
+    });
+    expect(isToolError(out)).toBe(false);
+    const input = harness.repo.createCase.mock.calls[0][0];
+    expect(input).toMatchObject({
+      userId: 3,
+      workspaceId: 7,
+      name: "登录冒烟",
+    });
+    const steps = JSON.parse(input.stepsJson) as Array<Record<string, unknown>>;
+    expect(steps.map((s) => s.kind)).toEqual([
+      "goto",
+      "act",
+      "expect",
+      "screenshot",
+    ]);
+    expect(steps[0]).toEqual({ kind: "goto", url: "https://example.com/" });
+    expect(steps[1]).toMatchObject({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "role", role: "button", name: "登录" }],
+    });
+    expect(steps[2]).toMatchObject({
+      kind: "expect",
+      matcher: "text",
+      args: { text: "登录成功" },
+    });
+  });
+
+  it("验证全绿：回喂文案含通过率；run 时序 createRun→recordStepResult→finishRun；ephemeral 必 close", async () => {
+    const harness = makeHarness();
+    await runTypicalSession(harness);
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+    });
+    const text = toolResultText(out);
+    expect(text).toContain("41");
+    expect(text).toContain("4/4");
+    expect(text).toContain("100%");
+    expect(text).toContain("passed");
+    const { repo, ephemeralCloses } = harness;
+    expect(repo.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseId: 41,
+        triggerType: "ai",
+        sessionId: 5,
+        stepsSnapshotJson: expect.any(String),
+      }),
+    );
+    expect(repo.recordStepResult).toHaveBeenCalledTimes(4);
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        status: "passed",
+        passedSteps: 4,
+        totalSteps: 4,
+      }),
+    );
+    // screenshot 步产物落 runs 域
+    expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      3,
+      expect.any(Buffer),
+      tmpRoot,
+    );
+    expect(ephemeralCloses).toHaveLength(1);
+    expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("验证失败：通过率/首失败 detail 回喂；失败步强制截图；run 收口 failed", async () => {
+    // 临时页元素消失（roleCount 0）→ 重放 act 快速失败（避开 expect 轮询
+    // 与 runner race 的同界竞态——core T4 已文档化的先到先停边界）
+    const harness = makeHarness({
+      ephemeralPage: makePage({ bodyText: "登录成功", roleCount: 0 }),
+    });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "click", ref: "e5" });
+    await harness.byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      timeoutMs: 200,
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+    });
+    const text = toolResultText(out);
+    expect(text).toContain("1/3");
+    expect(text).toContain("33%");
+    expect(text).toContain("failed");
+    expect(text).toContain("步骤 2");
+    expect(text).toContain("act");
+    expect(text).toContain("定位链未命中");
+    expect(harness.repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        status: "failed",
+        failedSteps: 1,
+        totalSteps: 3,
+      }),
+    );
+    // 失败步（index 1）强制截图落 runs 域
+    expect(harness.repo.saveStepScreenshot).toHaveBeenCalledWith(
+      77,
+      1,
+      expect.any(Buffer),
+      tmpRoot,
+    );
+    expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("更新模式 heal 判定（R10）：caseId 且最近 run failed → heal", async () => {
+    const repo = makeRepoMock();
+    repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+    });
+    expect(toolResultText(out)).toContain("heal");
+    expect(repo.lastRunOfCase).toHaveBeenCalledWith(12);
+    expect(repo.updateCase).toHaveBeenCalledWith(
+      12,
+      3,
+      expect.objectContaining({ name: "改名", stepsJson: expect.any(String) }),
+    );
+    expect(repo.createCase).not.toHaveBeenCalled();
+    expect(repo.createRun.mock.calls[0][0]).toMatchObject({
+      caseId: 12,
+      triggerType: "heal",
+      sessionId: 5,
+    });
+  });
+
+  it("更新模式非 failed 最近 run → ai；新建模式不查 lastRunOfCase", async () => {
+    const repo = makeRepoMock();
+    repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "passed" });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+    });
+    expect(repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+
+    const fresh = makeHarness();
+    await fresh
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await fresh.byName("uitest_save_case").execute(CTX, { name: "新" });
+    expect(fresh.repo.lastRunOfCase).not.toHaveBeenCalled();
+    expect(fresh.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+  });
+
+  it("显式 steps：合法照跑；非法 kind → fail 步骤校验", async () => {
+    const harness = makeHarness();
+    const ok = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "手写",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+    expect(toolResultText(ok)).toContain("1/1");
+    const bad = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "手写",
+      steps: [{ kind: "nope" }],
+    });
+    expect(toolResultText(bad)).toContain("步骤校验失败");
+    expect(harness.repo.createCase).toHaveBeenCalledTimes(1);
+  });
+
+  it("轨迹为空且未传 steps → fail 引导", async () => {
+    const harness = makeHarness();
+    const out = await harness
+      .byName("uitest_save_case")
+      .execute(CTX, { name: "空" });
+    expect(toolResultText(out)).toMatch(/轨迹为空/);
+    expect(harness.repo.createCase).not.toHaveBeenCalled();
+  });
+
+  it("验证重放落库异常 → fail 但 ephemeral 仍被 close（Review Focus 5 精神）", async () => {
+    const repo = makeRepoMock();
+    repo.recordStepResult.mockRejectedValue(new Error("db locked"));
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness
+      .byName("uitest_save_case")
+      .execute(CTX, { name: "t" });
+    expect(toolResultText(out)).toContain("同步验证重放异常");
+    expect(toolResultText(out)).toContain("41");
+    expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("uitest_close", () => {
+  it("closeSession + 文案回喂", async () => {
+    const { byName, hostMock } = makeHarness();
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_close").execute(CTX, {});
+    expect(hostMock.closeSession).toHaveBeenCalledWith(5);
+    expect(out).toContain("已关闭");
+  });
+
+  it("观察流随 close 收口（handle.stop）", async () => {
+    const sc = makeScreencastMocks();
+    const { byName } = makeHarness({ screencast: sc });
+    await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+      observe: true,
+    });
+    expect(sc.stop).not.toHaveBeenCalled();
+    await byName("uitest_close").execute(CTX, {});
+    expect(sc.stop).toHaveBeenCalledTimes(1);
+  });
+});

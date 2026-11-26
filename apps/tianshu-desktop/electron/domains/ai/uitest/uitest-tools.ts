@@ -1,0 +1,657 @@
+/**
+ * UI 测试（uitest）AI 工具组（T8，spec §5 会话内一期 8 工具）：open/
+ * snapshot/act/extract/expect/screenshot/save_case/close。全依赖注入
+ * （host/repo/screencast 装配/落盘根），零注册副作用——真实接线在 T9
+ * tool-registry 装配。行为契约：
+ * - 会话门禁：ctx.sessionId null（图执行等无会话面）统一 fail
+ *   「uitest 工具仅会话可用」；活跃 page 经 host.forSession 解析，
+ *   未开 → fail 引导 uitest_open；
+ * - open：assertUrl（SSRF/协议）先于一切；storageState 仅文件名（拼
+ *   storageStatesDir，basename 防穿越），预检失败走宿主受控文案——
+ *   绝不回显文件内容（Review Focus 4，凭据防泄漏）；observe 经注入
+ *   装配启动 CDP screencast，启动失败不拖垮 open 且兜底 detach 已开
+ *   CDP 会话（T7 交接注记）；
+ * - snapshot：ariaSnapshot 截 16KB 回喂，全文解析存本会话 aria 表——
+ *   ref 是即席身份（跨快照不稳），持久化前经 ariaToLocatorChain 折算
+ *   为语义定位链（R4：产物零 ref/idx）；
+ * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
+ *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
+ * - save_case：steps 省略汇总轨迹（白名单 goto/act/expect/screenshot
+ *   进，snapshot/extract/close 不进——R11 extract 是证据型无重放语义，
+ *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
+ *   （runTestSteps + assertUrl 注入），步骤结果落库并回喂通过率/首
+ *   失败（R10：更新模式且该用例最近 run failed → triggerType=heal）；
+ *   验证 context 必 close（Review Focus 5）；
+ * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
+ *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
+ */
+import path from "node:path";
+import { z } from "zod";
+import {
+  ariaToLocatorChain,
+  makePlaywrightDriver,
+  parseAriaSnapshot,
+  parseSteps,
+  runTestSteps,
+  serializeSteps,
+  type AriaElement,
+  type LocatorHint,
+  type LocatorChain,
+  type PlaywrightPageLike,
+  type StepOutcome,
+  type UitestDriver,
+  type UitestStep,
+} from "@tianshu/core";
+import { assertUrl } from "../../security/assert-url";
+import type { ToolContext, ToolDefinition } from "../agent/file-tools";
+import { fail } from "../agent/file-tools";
+import type { UitestHost } from "./uitest-browser";
+import type UitestRepo from "./uitest.repo";
+import type {
+  CdpSessionLike,
+  ScreencastDeps,
+  ScreencastHandle,
+  startScreencast,
+} from "./uitest-screencast";
+
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+
+const NO_SESSION_ID = "uitest 工具仅会话可用";
+const NO_SESSION =
+  "当前会话没有活跃的测试浏览器页——先调用 uitest_open 打开页面";
+/** 快照回喂截断（16KB 字符；aria 表按全文解析，截断只影响回喂） */
+const SNAPSHOT_FEED_MAX_CHARS = 16 * 1024;
+
+export interface UitestToolsDeps {
+  host: UitestHost;
+  repo: typeof UitestRepo;
+  /** 截图落盘根：repo.saveStepScreenshot/saveSessionScreenshot 的 rootDir
+   *  形参（数据分组根——repo 内部自拼 uitest/runs、uitest/session 子树） */
+  shotsRootDir: () => string;
+  /** storageState 文件目录（uitest_open 的 storageState 文件名拼此目录） */
+  storageStatesDir: () => string;
+  /** observe:true 观察流装配（T9 薄壳注入真实 CDP/IPC send；测试注入
+   *  mock）——三者须齐备才启动，缺省 observe 静默跳过 */
+  startScreencastFn?: typeof startScreencast;
+  newCdp?: (page: PlaywrightPageLike) => Promise<CdpSessionLike>;
+  sendFrame?: ScreencastDeps["send"];
+}
+
+/** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
+ *  playwright Locator 自带此方法，局部结构收窄消费（不改 core 接口） */
+interface AriaSnapshotFace {
+  ariaSnapshot(): Promise<string>;
+}
+
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+// —— zod 参数面 ————————————————————————————————————————————————
+// 定位链六 by 判别（core schema.ts 的镜像——core 未导出 zod 对象且本批
+// 不改 core；z.ZodType<LocatorHint> 注解与 core 类型单向锁定，漂移即红）
+const locatorHintSchema: z.ZodType<LocatorHint> = z.discriminatedUnion("by", [
+  z.object({
+    by: z.literal("role"),
+    role: z.string(),
+    name: z.string().optional(),
+  }),
+  z.object({ by: z.literal("text"), text: z.string() }),
+  z.object({ by: z.literal("label"), label: z.string() }),
+  z.object({ by: z.literal("placeholder"), text: z.string() }),
+  z.object({ by: z.literal("testId"), id: z.string() }),
+  z.object({ by: z.literal("css"), selector: z.string() }),
+]);
+const locatorChainSchema = z.array(locatorHintSchema);
+const actChainSchema = locatorChainSchema.min(1);
+
+export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
+  const { host, repo } = deps;
+  /** 会话 → aria 表（最近一次 snapshot 全文解析产物，act ref 折算源） */
+  const ariaTable = new Map<number, AriaElement[]>();
+  /** 会话 → 轨迹（save_case 白名单步骤，按发生序） */
+  const trajectories = new Map<number, UitestStep[]>();
+  /** 会话 → screencast stop 柄（close/重开时收口） */
+  const screencastHandles = new Map<number, ScreencastHandle>();
+
+  type SessionResolution =
+    | { ok: true; sessionId: number; page: PlaywrightPageLike }
+    | { ok: false; result: ReturnType<typeof fail> };
+
+  function resolveSession(ctx: ToolContext): SessionResolution {
+    if (ctx.sessionId === null) {
+      return { ok: false, result: fail(NO_SESSION_ID) };
+    }
+    const session = host.forSession(ctx.sessionId);
+    if (!session) return { ok: false, result: fail(NO_SESSION) };
+    return { ok: true, sessionId: ctx.sessionId, page: session.page };
+  }
+
+  function recordStep(sessionId: number, step: UitestStep): void {
+    const list = trajectories.get(sessionId) ?? [];
+    list.push(step);
+    trajectories.set(sessionId, list);
+  }
+
+  async function stopScreencast(sessionId: number): Promise<void> {
+    const handle = screencastHandles.get(sessionId);
+    if (!handle) return;
+    screencastHandles.delete(sessionId);
+    await handle.stop().catch(() => {});
+  }
+
+  /** observe 装配：newCdp 闭包绑定新 page；start 中途失败兜底 detach 已开
+   *  CDP 会话（T7 deferred：startScreencast reject 时 session 泄漏） */
+  async function launchScreencast(
+    sessionId: number,
+    page: PlaywrightPageLike,
+  ): Promise<string> {
+    const { startScreencastFn, newCdp, sendFrame } = deps;
+    if (!startScreencastFn || !newCdp || !sendFrame) {
+      return "（observe 已请求但 screencast 装配未注入——观察流跳过）";
+    }
+    let opened: CdpSessionLike | null = null;
+    try {
+      const handle = await startScreencastFn({
+        newCdp: async () => {
+          opened = await newCdp(page);
+          return opened;
+        },
+        sessionId,
+        send: sendFrame,
+      });
+      screencastHandles.set(sessionId, handle);
+      return "（观察流已启动）";
+    } catch (cause) {
+      // CFA 看不见闭包内赋值（窄化为 never）——显式还原宽类型再收口
+      const leaked = opened as CdpSessionLike | null;
+      await leaked?.detach().catch(() => {});
+      return `（观察流启动失败: ${describeCause(cause)}）`;
+    }
+  }
+
+  const open: ToolDefinition<{
+    url: string;
+    storageState?: string;
+    observe?: boolean;
+  }> = {
+    name: "uitest_open",
+    description:
+      "打开 UI 测试浏览器会话（独立无头 context，与 webview/browser_use 完全隔离）；" +
+      "storageState 按名加载登录态文件（只传文件名，不读内容）；observe:true 启动 CDP 观察帧流",
+    parameters: z.object({
+      url: z.string().describe("目标地址（http/https，绝对地址）"),
+      storageState: z
+        .string()
+        .optional()
+        .describe("登录态文件名（数据根 uitest/storage-states/ 下，仅文件名）"),
+      observe: z
+        .boolean()
+        .optional()
+        .describe(
+          "启动 CDP screencast 观察流（DetailPanel 测试观察 tab 实时渲染）",
+        ),
+    }),
+    kind: "read",
+    execute: async (ctx, args) => {
+      if (ctx.sessionId === null) return fail(NO_SESSION_ID);
+      const bad = assertUrl(args.url);
+      if (bad) return fail(bad);
+      let storageStatePath: string | undefined;
+      if (args.storageState !== undefined) {
+        // 仅文件名：拒绝任何路径形态（防穿越到数据根外任意文件）
+        if (args.storageState !== path.basename(args.storageState)) {
+          return fail("storageState 仅接受文件名（不允许路径）");
+        }
+        storageStatePath = path.join(
+          deps.storageStatesDir(),
+          args.storageState,
+        );
+      }
+      let page: PlaywrightPageLike;
+      try {
+        page = (await host.openSession(ctx.sessionId, { storageStatePath }))
+          .page;
+      } catch (cause) {
+        // 宿主受控报错（storageState 预检/浏览器启动），文案不含文件内容
+        return fail(`打开测试会话失败: ${describeCause(cause)}`);
+      }
+      ariaTable.delete(ctx.sessionId); // 新页面旧 ref 全失效
+      await stopScreencast(ctx.sessionId); // 旧观察流随重开收口
+      const observeNote = args.observe
+        ? await launchScreencast(ctx.sessionId, page)
+        : "";
+      recordStep(ctx.sessionId, { kind: "goto", url: args.url });
+      return (
+        `已打开测试页 ${args.url}` +
+        (args.storageState ? `（登录态 ${args.storageState} 已加载）` : "") +
+        `${observeNote}——可调用 uitest_snapshot 读取页面结构`
+      );
+    },
+  };
+
+  const snapshot: ToolDefinition<Record<string, never>> = {
+    name: "uitest_snapshot",
+    description:
+      "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
+      "页面变化（导航/刷新）后 ref 失效需重拍",
+    parameters: z.object({}),
+    kind: "read",
+    execute: async (ctx) => {
+      const s = resolveSession(ctx);
+      if (!s.ok) return s.result;
+      let raw: string;
+      try {
+        const body = s.page.locator("body") as unknown as AriaSnapshotFace;
+        raw = await body.ariaSnapshot();
+      } catch (cause) {
+        return fail(`读取页面快照失败: ${describeCause(cause)}`);
+      }
+      ariaTable.set(s.sessionId, parseAriaSnapshot(raw));
+      return raw.length > SNAPSHOT_FEED_MAX_CHARS
+        ? `${raw.slice(0, SNAPSHOT_FEED_MAX_CHARS)}\n…（快照超 16KB 已截断）`
+        : raw;
+    },
+  };
+
+  const act: ToolDefinition<{
+    action: ActStep["action"];
+    ref?: string;
+    locators?: LocatorChain;
+    value?: string;
+    timeoutMs?: number;
+  }> = {
+    name: "uitest_act",
+    description:
+      "在测试页执行动作（click/fill/select/press/hover/scroll）；ref 来自最近一次 " +
+      "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链），或 locators 直供持久定位链",
+    parameters: z.object({
+      action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
+      ref: z.string().optional().describe("快照元素 ref（如 e12）"),
+      locators: actChainSchema
+        .optional()
+        .describe("语义定位链（六 by 判别数组）"),
+      value: z
+        .string()
+        .optional()
+        .describe("fill/select 的值、press 的键名、scroll 的像素量"),
+      timeoutMs: z.number().optional(),
+    }),
+    kind: "write",
+    execute: async (ctx, args) => {
+      const s = resolveSession(ctx);
+      if (!s.ok) return s.result;
+      let locators: LocatorChain;
+      if (args.ref !== undefined) {
+        const el = ariaTable
+          .get(s.sessionId)
+          ?.find((item) => item.ref === args.ref);
+        if (!el) {
+          return fail(
+            `ref「${args.ref}」未命中——先 uitest_snapshot 获取当前页面有效 ref`,
+          );
+        }
+        locators = ariaToLocatorChain(el);
+        if (locators.length === 0) {
+          return fail(`ref「${args.ref}」无法折算定位链——请改用 locators 直供`);
+        }
+      } else if (args.locators !== undefined) {
+        locators = args.locators;
+      } else {
+        return fail("uitest_act 需要 ref 或 locators 之一");
+      }
+      const step: ActStep = {
+        kind: "act",
+        action: args.action,
+        locators,
+        ...(args.value !== undefined ? { value: args.value } : {}),
+        ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+      };
+      try {
+        await makePlaywrightDriver(s.page).act(step);
+      } catch (cause) {
+        return fail(
+          `动作 ${args.action} 失败: ${describeCause(cause)}` +
+            "——页面可能已变化，请重新 uitest_snapshot",
+        );
+      }
+      recordStep(s.sessionId, step);
+      return `已执行 ${args.action}${args.ref ? `（ref ${args.ref}）` : ""}`;
+    },
+  };
+
+  const extract: ToolDefinition<{
+    description: string;
+    locators?: LocatorChain;
+  }> = {
+    name: "uitest_extract",
+    description:
+      "抽取元素子树或整页文本回喂（≤8KB 截断；locators 可选定向，缺省整页 body）",
+    parameters: z.object({
+      description: z.string().describe("要抽取内容的自然语言描述"),
+      locators: locatorChainSchema.optional(),
+    }),
+    kind: "read",
+    execute: async (ctx, args) => {
+      const s = resolveSession(ctx);
+      if (!s.ok) return s.result;
+      const step: ExtractStep = {
+        kind: "extract",
+        name: args.description,
+        schemaHint: "文本",
+        ...(args.locators !== undefined ? { locators: args.locators } : {}),
+      };
+      let value: unknown;
+      try {
+        value = await makePlaywrightDriver(s.page).extract(step);
+      } catch (cause) {
+        return fail(`抽取失败: ${describeCause(cause)}`);
+      }
+      return typeof value === "string" ? value : JSON.stringify(value);
+    },
+  };
+
+  const expect: ToolDefinition<{
+    matcher: ExpectStep["matcher"];
+    args: Record<string, string | number>;
+    not?: boolean;
+    locators?: LocatorChain;
+    timeoutMs?: number;
+  }> = {
+    name: "uitest_expect",
+    description:
+      "确定性断言（自动等待重试至 timeoutMs）；返回结构化 pass/fail 文本（含 diff），不抛错。" +
+      "断元素不存在用 matcher:visible + not:true（count 的 expected:0 不可达）。" +
+      "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参",
+    parameters: z.object({
+      matcher: z.enum(["text", "visible", "url", "value", "count"]),
+      args: z.record(z.string(), z.union([z.string(), z.number()])),
+      not: z
+        .boolean()
+        .optional()
+        .describe("反转断言语义（visible+not=断不可见）"),
+      locators: locatorChainSchema.optional(),
+      timeoutMs: z.number().optional(),
+    }),
+    kind: "read",
+    execute: async (ctx, args) => {
+      const s = resolveSession(ctx);
+      if (!s.ok) return s.result;
+      const step: ExpectStep = {
+        kind: "expect",
+        matcher: args.matcher,
+        args: args.args,
+        ...(args.not === true ? { not: true } : {}),
+        ...(args.locators !== undefined ? { locators: args.locators } : {}),
+        ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+      };
+      let checked: { passed: boolean; diff: string };
+      try {
+        checked = await makePlaywrightDriver(s.page).expect(step);
+      } catch (cause) {
+        return fail(`断言执行失败: ${describeCause(cause)}`);
+      }
+      // not 反转在工具层（在线直断不走 runner；diff 仍描述正向匹配）
+      const passed = args.not === true ? !checked.passed : checked.passed;
+      recordStep(s.sessionId, step);
+      if (passed) {
+        return `断言通过${args.not === true ? "（not 反转）" : ""}`;
+      }
+      return `断言失败${args.not === true ? "（not 反转）" : ""}：${
+        checked.diff || "driver 未提供 diff"
+      }`;
+    },
+  };
+
+  const screenshot: ToolDefinition<{ note?: string }> = {
+    name: "uitest_screenshot",
+    description:
+      "测试页全页截图存证（数据根 uitest/session/<sessionId>/ 草稿域），返回相对路径",
+    parameters: z.object({
+      note: z.string().optional().describe("截图备注（随步骤保存）"),
+    }),
+    kind: "read",
+    execute: async (ctx, args) => {
+      const s = resolveSession(ctx);
+      if (!s.ok) return s.result;
+      let data: Buffer;
+      try {
+        data = await makePlaywrightDriver(s.page).screenshot(args.note);
+      } catch (cause) {
+        return fail(`截图失败: ${describeCause(cause)}`);
+      }
+      let relPath: string;
+      try {
+        relPath = await repo.saveSessionScreenshot(
+          s.sessionId,
+          data,
+          deps.shotsRootDir(),
+        );
+      } catch (cause) {
+        return fail(`截图落盘失败: ${describeCause(cause)}`);
+      }
+      recordStep(s.sessionId, {
+        kind: "screenshot",
+        ...(args.note !== undefined ? { note: args.note } : {}),
+      });
+      return `截图已存：${relPath}${args.note ? `（${args.note}）` : ""}`;
+    },
+  };
+
+  /** 验证重放产物落库：失败步强制截图（spec §6）+ screenshot 步产物归档
+   *  runs 域 + 逐步 recordStepResult；单步落库失败不拦其余（截图失败仅
+   *  缺 screenshotPath，recordStepResult 失败向上抛由外层统一收口） */
+  const persistOutcomes = async (
+    runId: number,
+    outcomes: StepOutcome[],
+    driver: UitestDriver,
+  ): Promise<void> => {
+    for (const outcome of outcomes) {
+      let screenshotPath: string | undefined;
+      if (outcome.status === "failed") {
+        const data = await driver.screenshot().catch(() => null);
+        if (data) {
+          screenshotPath = await repo.saveStepScreenshot(
+            runId,
+            outcome.index,
+            data,
+            deps.shotsRootDir(),
+          );
+        }
+      } else if (outcome.kind === "screenshot" && outcome.screenshot) {
+        screenshotPath = await repo.saveStepScreenshot(
+          runId,
+          outcome.index,
+          outcome.screenshot,
+          deps.shotsRootDir(),
+        );
+      }
+      await repo.recordStepResult(runId, {
+        stepIndex: outcome.index,
+        stepKind: outcome.kind,
+        ...(outcome.action !== undefined ? { action: outcome.action } : {}),
+        status: outcome.status,
+        ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
+        durationMs: outcome.durationMs,
+        ...(screenshotPath !== undefined ? { screenshotPath } : {}),
+      });
+    }
+  };
+
+  const saveCase: ToolDefinition<{
+    name: string;
+    description?: string;
+    baseUrl?: string;
+    caseId?: number;
+    steps?: Array<Record<string, unknown>>;
+  }> = {
+    name: "uitest_save_case",
+    description:
+      "保存 UI 测试用例并同步验证重放回喂结果（通过率/首失败，可迭代至绿）；" +
+      "steps 省略时汇总本会话轨迹（goto/act/expect/screenshot 进，snapshot/extract 不进）；" +
+      "带 caseId 为更新模式（最近 run failed → triggerType=heal 自愈）。显式 steps 六 kind：" +
+      "goto/act/extract/expect/wait/screenshot——wait for:timeout 时 timeoutMs 需大于 ms",
+    parameters: z.object({
+      name: z.string().describe("用例名"),
+      description: z.string().optional(),
+      baseUrl: z
+        .string()
+        .optional()
+        .describe("被测系统入口（goto 相对地址的基准）"),
+      caseId: z.number().int().optional().describe("更新模式的既有用例 id"),
+      steps: z
+        .array(z.record(z.string(), z.unknown()))
+        .optional()
+        .describe("显式步骤数组（结构经 core zod schema 单份校验）"),
+    }),
+    kind: "write",
+    execute: async (ctx, args) => {
+      if (ctx.sessionId === null) return fail(NO_SESSION_ID);
+      const sessionId = ctx.sessionId;
+      let steps: UitestStep[];
+      if (args.steps !== undefined) {
+        try {
+          steps = parseSteps(JSON.stringify(args.steps));
+        } catch (cause) {
+          return fail(`步骤校验失败: ${describeCause(cause)}`);
+        }
+      } else {
+        steps = trajectories.get(sessionId) ?? [];
+        if (steps.length === 0) {
+          return fail(
+            "会话轨迹为空——先 uitest_open/uitest_act 后再保存，或显式传 steps",
+          );
+        }
+      }
+      const stepsJson = serializeSteps(steps);
+      if (ctx.userId === undefined || ctx.workspaceId === undefined) {
+        return fail("缺少用户/工作空间上下文——无法保存 uitest 用例");
+      }
+      // heal 判定（R10）：更新模式且该用例最近一次 run 为 failed
+      let triggerType: "ai" | "heal" = "ai";
+      let caseId: number;
+      try {
+        if (args.caseId !== undefined) {
+          const last = await repo.lastRunOfCase(args.caseId);
+          if (last?.status === "failed") triggerType = "heal";
+          await repo.updateCase(args.caseId, ctx.userId, {
+            name: args.name,
+            description: args.description,
+            baseUrl: args.baseUrl,
+            stepsJson,
+          });
+          caseId = args.caseId;
+        } else {
+          const row = await repo.createCase({
+            userId: ctx.userId,
+            workspaceId: ctx.workspaceId,
+            name: args.name,
+            description: args.description,
+            baseUrl: args.baseUrl,
+            stepsJson,
+          });
+          caseId = row.id;
+        }
+      } catch (cause) {
+        return fail(`保存用例失败: ${describeCause(cause)}`);
+      }
+      const modeLabel =
+        args.caseId === undefined
+          ? "新建"
+          : triggerType === "heal"
+            ? "更新（自愈 heal）"
+            : "更新";
+      // 同步验证重放（裁定 1：openEphemeral 独立 context，不冲会话活 context）
+      let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
+      try {
+        ephemeral = await host.openEphemeral();
+      } catch (cause) {
+        return fail(
+          `用例已保存（id ${caseId}），但验证重放未能执行` +
+            `（临时浏览器上下文打开失败: ${describeCause(cause)}）`,
+        );
+      }
+      try {
+        const driver = makePlaywrightDriver(ephemeral.page);
+        const results = await runTestSteps(driver, steps, {
+          ...(args.baseUrl !== undefined ? { baseUrl: args.baseUrl } : {}),
+          assertUrl,
+        });
+        const run = await repo.createRun({
+          caseId,
+          triggerType,
+          stepsSnapshotJson: stepsJson,
+          sessionId,
+        });
+        await persistOutcomes(run.id, results.outcomes, driver);
+        const passedSteps = results.outcomes.filter(
+          (o) => o.status === "passed",
+        ).length;
+        const failedSteps = results.outcomes.filter(
+          (o) => o.status === "failed",
+        ).length;
+        await repo.finishRun(run.id, {
+          status: results.status,
+          passedSteps,
+          failedSteps,
+          totalSteps: steps.length,
+          durationMs: results.outcomes.reduce(
+            (sum, o) => sum + o.durationMs,
+            0,
+          ),
+          ...(results.error !== undefined ? { error: results.error } : {}),
+        });
+        const pct =
+          steps.length > 0
+            ? Math.round((passedSteps / steps.length) * 100)
+            : 100;
+        const firstFail = results.outcomes.find((o) => o.status === "failed");
+        const lines = [
+          `用例已保存（id ${caseId}，${modeLabel}，triggerType=${triggerType}）。`,
+          `同步验证重放：${passedSteps}/${steps.length} 步通过（${pct}%），状态 ${results.status}。`,
+        ];
+        if (firstFail) {
+          lines.push(
+            `首失败：步骤 ${firstFail.index + 1}（${firstFail.kind}）——${
+              firstFail.detail ?? "未提供 detail"
+            }`,
+          );
+        }
+        if (results.error !== undefined) {
+          lines.push(`运行级异常：${results.error}`);
+        }
+        return lines.join("\n");
+      } catch (cause) {
+        return fail(
+          `同步验证重放异常: ${describeCause(cause)}（用例已保存 id ${caseId}）`,
+        );
+      } finally {
+        // Review Focus 5：验证 context 无论成败必收口
+        await ephemeral.close().catch(() => {});
+      }
+    },
+  };
+
+  const close: ToolDefinition<Record<string, never>> = {
+    name: "uitest_close",
+    description: "关闭测试浏览器会话释放资源（context/观察流）",
+    parameters: z.object({}),
+    kind: "read",
+    execute: async (ctx) => {
+      if (ctx.sessionId === null) return fail(NO_SESSION_ID);
+      await stopScreencast(ctx.sessionId);
+      ariaTable.delete(ctx.sessionId);
+      trajectories.delete(ctx.sessionId);
+      try {
+        await host.closeSession(ctx.sessionId);
+      } catch (cause) {
+        return fail(`关闭测试会话失败: ${describeCause(cause)}`);
+      }
+      return "测试会话已关闭（context 已释放）";
+    },
+  };
+
+  return [open, snapshot, act, extract, expect, screenshot, saveCase, close];
+}

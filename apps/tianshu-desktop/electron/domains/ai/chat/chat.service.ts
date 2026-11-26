@@ -127,9 +127,13 @@ import {
   makeDispatchMemberTool,
   makeMemberCallRecorder,
   withMemberReportBlocks,
-  type DispatchMemberDeps,
-  type DispatchMemberModelTextFn,
 } from "../agent/dispatch-member-tool";
+// 成员 agent 循环装配（A2 批 Task 1）：runMemberAgent + 装配素材类型
+import {
+  runMemberAgent,
+  type MemberAssembly,
+  type MemberHostCtx,
+} from "../agent/member-loop";
 import { EXPERT_RECOMMEND_TOOL_NAMES } from "../agent/recommend-expert-tool";
 import {
   CREATE_EXPERT_TOOL_NAME,
@@ -1899,7 +1903,9 @@ export default class ChatService {
     agent: AgentStreamOptions,
     skills: SkillInfo[],
     isProjectSession: boolean,
-    team: DispatchMemberDeps | null,
+    /** 专家团成员装配素材（A2 批 Task 1：runMember 闭包在此拼装——
+     *  MemberHostCtx 的 toolDefinitions 取下方非 dispatch 基集） */
+    team: MemberAssembly | null,
     gate: ToolGroupGate,
     expertRecommend: boolean,
     /** 会话模型窗口（MCP 折叠自适应批 skills-tools-mcp §6-3）：MCP 面
@@ -1959,18 +1965,13 @@ export default class ChatService {
       : // plan 组项目专属：非项目会话剔除（显式名集——2026-10-29 改名
         // 批次 todo_* 坍缩后原 plan_ 前缀过滤失效）
         workspaceScoped.filter((def) => !PLAN_TOOL_NAMES.includes(def.name));
-    // dispatch 禁用即跳过构造（二期 T3，与 system 侧 withDispatch 同
-    // 口径）——工具每请求构造：deps 持当次成员/中止信号/modelText 闭包
-    const dispatchMember =
-      team &&
-      team.members.length > 0 &&
-      !(this.runtimeFilter?.() ?? []).includes(DISPATCH_MEMBER_TOOL_NAME)
-        ? makeDispatchMemberTool(team)
-        : null;
+    // 主理人基集（A2 批 Task 1 起两段式）：场景门控 + 用户禁用两层过滤
+    // 先收口非 dispatch 面；dispatch 非门控组成员、禁用另有显式前置判定
+    // （下方 runtimeFilter 检查），追加在基集之后与旧序语义等价
     // 注入层过滤（SP6 裁定 2）：禁用=对模型不存在；闭包实时读配置，
     // runtimeFilter 缺席（测试）不滤；两层叠加（spec §20 项 B）——场景
     // 门控在内层先剔（产品语义），用户禁用在外层后剔（安全配置语义）
-    return filterDisabledTools(
+    const base = filterDisabledTools(
       filterToolsBySession(
         [
           makeReadSkillTool(skills, (ctx, skill) => {
@@ -1982,25 +1983,53 @@ export default class ChatService {
             }
             return WORKFLOW_INTENT_NOTE;
           }),
-          ...(dispatchMember ? [dispatchMember] : []),
           ...injected,
         ],
         gate,
       ),
       this.runtimeFilter?.() ?? [],
     );
+    // dispatch 禁用即跳过构造（二期 T3，与 system 侧 withDispatch 同
+    // 口径）——工具每请求构造：runMember 闭包持成员循环 MemberHostCtx
+    //（toolDefinitions 取上方基集：成员白名单本就剔除 dispatch/write，
+    // 与全量集过滤后等价，且从源头杜绝成员拿到 dispatch——防递归双保险
+    // 的装配侧半边）
+    if (
+      !team ||
+      team.members.length === 0 ||
+      (this.runtimeFilter?.() ?? []).includes(DISPATCH_MEMBER_TOOL_NAME)
+    ) {
+      return base;
+    }
+    const memberHost: MemberHostCtx = {
+      model: team.memberModel,
+      toolDefinitions: base,
+      agent,
+      toTools: toLangChainTools,
+      abortSignal: team.abortSignal,
+      settleApproval: team.settleApproval,
+    };
+    return [
+      ...base,
+      makeDispatchMemberTool({
+        members: team.members,
+        runMember: (member, task, context) =>
+          runMemberAgent(member, task, context, memberHost),
+        onMemberCall: team.onMemberCall,
+      }),
+    ];
   }
 
   /**
-   * 成员单轮补全装配（专家团二期 T3）：dispatch 的 modelText 生产
-   * 实现，handover-summary defaultModelText 同构（createChatModel +
-   * LangChain invoke 非流式补全、超时熔断）；120s——成员单轮任务重于交接
-   * 摘要（30s），子 agent 独立分析可深推理。deps 透传的会话中止信号与
-   * 超时兜底组合（先到先断：用户停止即断，无外部信号时仅 120s 熔断）。
-   * 可观测性批（2026-11-05）：usage_metadata 在场时经 onUsage 回报
-   * （成员补全 token 进 llmCallEvent 的数据源；无元数据不报不造假）
+   * 成员模型构造（A2 批 Task 1 成员循环装配面）：memberModelText 升格
+   * ——createChatModel 工厂面原样复用（采样参数不随构造，与旧
+   * memberModelText 补全同形态），返回 BaseChatModel 直供 runMemberAgent
+   * 驱动 runChatStream 成员循环（构造不发网络请求，assembleContext 期
+   * 构造安全）。旧 120s 单轮熔断不再适用：多步循环由 maxSteps 12 +
+   * token 预算 + 会话中止三保险丝收敛（与主理人循环同语义，主链本无
+   * 模型级超时）
    */
-  private memberModelText(
+  private memberChatModel(
     modelRow: { modelId: string },
     providerRow: {
       type: string;
@@ -2008,38 +2037,16 @@ export default class ChatService {
       apiKey?: string | null;
       extraHeaders?: string | null;
     },
-  ): DispatchMemberModelTextFn {
-    return async ({ system, prompt, abortSignal, onUsage }) => {
-      const chat = createChatModel(
-        {
-          type: providerRow.type,
-          baseUrl: providerRow.baseUrl,
-          apiKey: providerRow.apiKey ?? undefined,
-          extraHeaders: providerRow.extraHeaders,
-        },
-        modelRow.modelId,
-      );
-      const aiMessage = await chat.invoke(
-        [new SystemMessage(system), new HumanMessage(prompt)],
-        {
-          signal: abortSignal
-            ? AbortSignal.any([abortSignal, AbortSignal.timeout(120_000)])
-            : AbortSignal.timeout(120_000),
-        },
-      );
-      const usage = aiMessage.usage_metadata;
-      if (
-        onUsage &&
-        typeof usage?.input_tokens === "number" &&
-        typeof usage?.output_tokens === "number"
-      ) {
-        onUsage({
-          inputTokens: usage.input_tokens,
-          outputTokens: usage.output_tokens,
-        });
-      }
-      return aiMessageContentToText(aiMessage.content);
-    };
+  ): BaseChatModel {
+    return createChatModel(
+      {
+        type: providerRow.type,
+        baseUrl: providerRow.baseUrl,
+        apiKey: providerRow.apiKey ?? undefined,
+        extraHeaders: providerRow.extraHeaders,
+      },
+      modelRow.modelId,
+    );
   }
 
   /**
@@ -2164,7 +2171,8 @@ export default class ChatService {
                 ctx.allSkills,
                 ctx.isProjectSession,
                 // 二期 T3：team 会话注入 dispatch；abort.signal 随
-                // 当次流透传（成员子 agent 与主对话同生共死）
+                // 当次流透传（成员 agent 循环与主对话同生共死——成员
+                // 工具审批挂起也随该信号收敛清行，A2 批 Task 1）
                 ctx.team ? { ...ctx.team, abortSignal: abort.signal } : null,
                 ctx.toolGate,
                 this.allowExpertRecommend(ctx),
@@ -2529,17 +2537,21 @@ export default class ChatService {
       /** 工具分组场景门控判定输入（spec §20 项 B）：collectToolDefinitions
        *  收口与 getUsageBreakdown/probeSendCost 估算同一来源（口径一致） */
       toolGate,
-      /** 专家团调度注入面（二期 T3）：team 助手且成员非空时
-       *  dispatch 的 deps（成员集 + memberModelText 装配）；
+      /** 专家团调度注入面（二期 T3 / A2 批 Task 1 升格成员 agent 循环）：
+       *  team 助手且成员非空时 dispatch 的装配素材（成员集 + 成员模型 +
+       *  审批行清理口 + 埋点）；runMember 闭包由 collectToolDefinitions
+       *  在工具集收口后拼装（MemberHostCtx.toolDefinitions 依赖工具集）；
        *  abortSignal 由 streamAndPersist 调用点随当次流补入；
-       *  onMemberCall（可观测性批 2026-11-05）：成员补全进 llmCallEvent
-       *  （meta 携带成员名/轮次——此前 memberModelText 直连 chat.invoke
-       *  绕过埋点，专家团会话真实成本不可见） */
+       *  onMemberCall（可观测性批 2026-11-05）：成员循环 token 进
+       *  llmCallEvent（meta 携带成员名/轮次——usage 来自 runMember 终态
+       *  usage 块，多轮全步累加） */
       team:
         teamMembers.length > 0
           ? {
               members: teamMembers,
-              modelText: this.memberModelText(modelRow, providerRuntimeRow),
+              memberModel: this.memberChatModel(modelRow, providerRuntimeRow),
+              settleApproval: (toolCallId: string, approved: boolean) =>
+                this.approvals.respond(toolCallId, approved),
               onMemberCall: makeMemberCallRecorder({
                 prisma,
                 userId: session.userId ?? null,

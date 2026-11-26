@@ -23,14 +23,17 @@ const members = [
 ];
 
 function makeDeps() {
-  const modelText = vi.fn().mockResolvedValue("成员产出");
-  const abortSignal = new AbortController().signal;
-  return { modelText, abortSignal };
+  const runMember = vi.fn(async () => ({
+    report: "成员产出",
+    inputTokens: 120,
+    outputTokens: 80,
+  }));
+  return { runMember };
 }
 
-it("调度成员：modelText 收到成员 systemPrompt 与任务上下文，返回产出", async () => {
-  const { modelText, abortSignal } = makeDeps();
-  const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
+it("调度成员：runMember 收到成员行/任务/上下文，返回 report 原文", async () => {
+  const { runMember } = makeDeps();
+  const tool = makeDispatchMemberTool({ members, runMember });
   const out = await tool.execute(
     {} as never,
     {
@@ -40,19 +43,16 @@ it("调度成员：modelText 收到成员 systemPrompt 与任务上下文，返�
     } as never,
   );
   expect(out).toBe("成员产出");
-  expect(modelText).toHaveBeenCalledWith(
-    expect.objectContaining({
-      system: "RISK_SYS",
-      prompt: expect.stringContaining("评估仓位风险"),
-      abortSignal,
-    }),
+  expect(runMember).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "risk-officer", systemPrompt: "RISK_SYS" }),
+    "评估仓位风险",
+    "前情结论",
   );
-  expect(modelText.mock.calls[0][0].prompt).toContain("前情结论");
 });
 
 it("成员不存在返回结构化错误（含可用 id）", async () => {
-  const { modelText, abortSignal } = makeDeps();
-  const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
+  const { runMember } = makeDeps();
+  const tool = makeDispatchMemberTool({ members, runMember });
   const out = await tool.execute(
     {} as never,
     { member: "nope", task: "x" } as never,
@@ -63,13 +63,13 @@ it("成员不存在返回结构化错误（含可用 id）", async () => {
     expect(out.message).toContain("macro-analyst");
   }
   expect(toolResultText(out)).toContain("错误");
-  expect(modelText).not.toHaveBeenCalled();
+  expect(runMember).not.toHaveBeenCalled();
 });
 
-it("modelText 异常 catch 为结构化错误不抛出", async () => {
-  const { modelText, abortSignal } = makeDeps();
-  modelText.mockRejectedValue(new Error("超时"));
-  const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
+it("runMember 异常 catch 为结构化错误不抛出", async () => {
+  const { runMember } = makeDeps();
+  runMember.mockRejectedValue(new Error("超时"));
+  const tool = makeDispatchMemberTool({ members, runMember });
   const out = await tool.execute(
     {} as never,
     {
@@ -84,33 +84,17 @@ it("modelText 异常 catch 为结构化错误不抛出", async () => {
 });
 
 it("kind read（免审批）", () => {
-  const { modelText, abortSignal } = makeDeps();
-  expect(makeDispatchMemberTool({ members, modelText, abortSignal }).kind).toBe(
-    "read",
-  );
-});
-
-it("modelText 入参携带 onUsage 回调（用量回报注入面）", async () => {
-  const { modelText, abortSignal } = makeDeps();
-  const tool = makeDispatchMemberTool({ members, modelText, abortSignal });
-  await tool.execute(
-    {} as never,
-    { member: "risk-officer", task: "x" } as never,
-  );
-  const args = modelText.mock.calls[0][0] as {
-    onUsage?: (u: { inputTokens: number; outputTokens: number }) => void;
-  };
-  expect(typeof args.onUsage).toBe("function");
+  const { runMember } = makeDeps();
+  expect(makeDispatchMemberTool({ members, runMember }).kind).toBe("read");
 });
 
 describe("onMemberCall 埋点（专家团可观测性批）", () => {
-  it("成功补全上报成员名/轮次/耗时，onUsage 用量随报", async () => {
-    const { modelText, abortSignal } = makeDeps();
+  it("成功调度上报成员名/轮次/耗时，runMember 用量随报", async () => {
+    const { runMember } = makeDeps();
     const onMemberCall = vi.fn();
     const tool = makeDispatchMemberTool({
       members,
-      modelText,
-      abortSignal,
+      runMember,
       onMemberCall,
     });
     await tool.execute(
@@ -122,23 +106,17 @@ describe("onMemberCall 埋点（专家团可观测性批）", () => {
     expect(event.memberName).toBe("严守仓");
     expect(event.round).toBe(1);
     expect(event.durationMs).toBeGreaterThanOrEqual(0);
-    // modelText stub 未回报用量 → usage 缺席（不造假 0）
-    expect(event.inputTokens).toBeUndefined();
+    // makeDeps 的 runMember 携带 usage → 随事件上报
+    expect(event.inputTokens).toBe(120);
+    expect(event.outputTokens).toBe(80);
   });
 
-  it("onUsage 回报后随事件携带 usage", async () => {
-    const { modelText, abortSignal } = makeDeps();
+  it("runMember 未携带用量（usage 缺席）不上报不造假 0", async () => {
+    const runMember = vi.fn(async () => ({ report: "成员产出" }));
     const onMemberCall = vi.fn();
-    modelText.mockImplementation(
-      async (args: { onUsage?: (u: unknown) => void }) => {
-        args.onUsage?.({ inputTokens: 120, outputTokens: 80 });
-        return "成员产出";
-      },
-    );
     const tool = makeDispatchMemberTool({
       members,
-      modelText,
-      abortSignal,
+      runMember,
       onMemberCall,
     });
     await tool.execute(
@@ -146,17 +124,16 @@ describe("onMemberCall 埋点（专家团可观测性批）", () => {
       { member: "macro-analyst", task: "x" } as never,
     );
     const event = onMemberCall.mock.calls[0][0];
-    expect(event.inputTokens).toBe(120);
-    expect(event.outputTokens).toBe(80);
+    expect(event.inputTokens).toBeUndefined();
+    expect(event.outputTokens).toBeUndefined();
   });
 
   it("同一工具实例多次调度轮次递增（每请求构造计数器）", async () => {
-    const { modelText, abortSignal } = makeDeps();
+    const { runMember } = makeDeps();
     const onMemberCall = vi.fn();
     const tool = makeDispatchMemberTool({
       members,
-      modelText,
-      abortSignal,
+      runMember,
       onMemberCall,
     });
     await tool.execute(
@@ -174,17 +151,16 @@ describe("onMemberCall 埋点（专家团可观测性批）", () => {
     ]);
   });
 
-  it("成员不存在/补全异常不上报（失败经 toolCallEvent 通用路径）", async () => {
-    const { modelText, abortSignal } = makeDeps();
+  it("成员不存在/调度异常不上报（失败经 toolCallEvent 通用路径）", async () => {
+    const { runMember } = makeDeps();
     const onMemberCall = vi.fn();
     const tool = makeDispatchMemberTool({
       members,
-      modelText,
-      abortSignal,
+      runMember,
       onMemberCall,
     });
     await tool.execute({} as never, { member: "nope", task: "x" } as never);
-    modelText.mockRejectedValue(new Error("超时"));
+    runMember.mockRejectedValue(new Error("超时"));
     await tool.execute(
       {} as never,
       { member: "macro-analyst", task: "x" } as never,
@@ -193,11 +169,10 @@ describe("onMemberCall 埋点（专家团可观测性批）", () => {
   });
 
   it("onMemberCall 缺席时正常调度（埋点可选）", async () => {
-    const { modelText, abortSignal } = makeDeps();
+    const { runMember } = makeDeps();
     const out = await makeDispatchMemberTool({
       members,
-      modelText,
-      abortSignal,
+      runMember,
     }).execute({} as never, { member: "macro-analyst", task: "x" } as never);
     expect(out).toBe("成员产出");
   });

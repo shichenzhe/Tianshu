@@ -1,19 +1,21 @@
 /**
  * dispatch 内置工具（专家团二期 T3）：主理人按 id 调度一名团队
- * 成员独立分析——成员 systemPrompt 为 system、task/context 拼 user prompt，
- * 经 deps.modelText 非流式单轮补全（生产装配 chat.service 的
- * memberModelText，测试注入 stub），产出原文回喂主理人（不落库不外显）。
- * 只发起模型调用、无文件/系统副作用 → kind:"read" 免审批；纯 Node 实现
- * （禁止 import electron），vitest 直测（recommend-expert-tool 先例）。
- * 工具每请求构造（collectToolDefinitions 注入时）：deps 持当次成员清单、
- * 会话中止信号与 modelText 闭包（TeamMember 全链路唯一类型源见
- * chat/expert-team.ts）。
+ * 成员独立分析——A2 批 Task 1 起成员为完整 agent 循环（runMemberAgent
+ * 装配：受限只读工具集 + recursionLimit 12 + token 预算钳制，见
+ * agent/member-loop.ts），经 deps.runMember 驱动，产出报告原文回喂主理人
+ * （不落库不外显）。只发起模型调用与只读工具 → kind:"read" 免审批；
+ * 纯 Node 实现（禁止 import electron），vitest 直测
+ * （recommend-expert-tool 先例）。
+ * 工具每请求构造（collectToolDefinitions 注入时）：deps 持当次成员清单与
+ * runMember 闭包（主理人请求级 MemberHostCtx，TeamMember 全链路唯一
+ * 类型源见 chat/expert-team.ts）。
  *
  * 专家团可观测性批（2026-11-05，experts §6 P1×2）：
- * - onMemberCall 埋点：成员补全的 token 消耗此前绕过 recordLlmCall 对
- *   用户不可见——现每次成功补全经 makeMemberCallRecorder 落 llmCallEvent
- *   （meta 携带成员名/轮次）；dispatch 工具调用本身走 runToolCall 通用
- *   toolStats 路径进 toolCallEvent（无需本文件处理）。
+ * - onMemberCall 埋点：成员循环的 token 消耗此前绕过 recordLlmCall 对
+ *   用户不可见——现每次成功调度经 makeMemberCallRecorder 落 llmCallEvent
+ *   （meta 携带成员名/轮次；usage 来自 runMember 循环终态 usage 块，多轮
+ *   全步累加）；dispatch 工具调用本身走 runToolCall 通用 toolStats 路径
+ *   进 toolCallEvent（无需本文件处理）。
  * - withMemberReportBlocks：成员产出以 memberReport 块落进当轮 assistant
  *   消息 blocks（不落库不外显 → 事后可审计，渲染折叠卡）。
  */
@@ -31,19 +33,22 @@ import type { ToolDefinition } from "./file-tools";
  *  withDispatch）与安全中心登记（BUILTIN_TOOLS/disabledTools）共用标识 */
 export const DISPATCH_MEMBER_TOOL_NAME = "dispatch";
 
-/** 成员单轮补全注入面（生产 memberModelText / 测试 stub 同构） */
-export interface DispatchMemberModelTextArgs {
-  system: string;
-  prompt: string;
-  abortSignal?: AbortSignal;
-  /** 用量回报（可观测性批）：实现侧从响应 usage_metadata 提取后回调；
-   *  缺席（测试 stub/provider 无元数据）不报——埋点可缺不可谎 */
-  onUsage?: (usage: { inputTokens: number; outputTokens: number }) => void;
+/**
+ * 成员循环产出（runMemberAgent 返回形状）：report 为终态 text 块聚合
+ * （预算耗尽时带尾注）；usage 缺席不报不造假（埋点可缺不可谎）
+ */
+export interface DispatchMemberRunResult {
+  report: string;
+  inputTokens?: number;
+  outputTokens?: number;
 }
 
-export type DispatchMemberModelTextFn = (
-  args: DispatchMemberModelTextArgs,
-) => Promise<string>;
+/** 成员 agent 循环注入面（生产 runMemberAgent 装配 / 测试 stub 同构） */
+export type DispatchMemberRunFn = (
+  member: TeamMember,
+  task: string,
+  context: string | undefined,
+) => Promise<DispatchMemberRunResult>;
 
 /** 成员调用埋点事件（onMemberCall 载荷） */
 export interface DispatchMemberCallEvent {
@@ -52,7 +57,7 @@ export interface DispatchMemberCallEvent {
   /** 当次请求内第几次成员调度（1 起，工具实例内计数） */
   round: number;
   durationMs: number;
-  /** 补全用量（modelText onUsage 回报在场时携带） */
+  /** 成员循环用量（runMember 结果携带时在场） */
   inputTokens?: number;
   outputTokens?: number;
 }
@@ -60,10 +65,10 @@ export interface DispatchMemberCallEvent {
 /** 工具构造依赖（每请求装配，见文件头注释） */
 export interface DispatchMemberDeps {
   members: TeamMember[];
-  /** 当次会话中止信号（streamAndPersist 的 abort.signal，用量拆解缺席） */
-  abortSignal?: AbortSignal;
-  modelText: DispatchMemberModelTextFn;
-  /** 成员调用埋点（可观测性批）：成功补全后上报；缺席不埋（测试） */
+  /** 成员 agent 循环驱动（中止信号/审批路由经 runMember 闭包承载，
+   *  不再是 deps 平铺字段） */
+  runMember: DispatchMemberRunFn;
+  /** 成员调用埋点（可观测性批）：成功调度后上报；缺席不埋（测试） */
   onMemberCall?: (event: DispatchMemberCallEvent) => void;
 }
 
@@ -79,8 +84,9 @@ const dispatchMemberSchema = z.object({
 
 export type DispatchMemberArgs = z.infer<typeof dispatchMemberSchema>;
 
-/** 成员任务 prompt：【任务】必选段 + 有 context 时【前序阶段产出】段 */
-function buildMemberPrompt(task: string, context?: string): string {
+/** 成员任务 prompt：【任务】必选段 + 有 context 时【前序阶段产出】段
+ *  （member-loop 装配消费——prompt 组装随成员循环下沉） */
+export function buildMemberPrompt(task: string, context?: string): string {
   const sections = [`【任务】\n${task}`];
   if (context) {
     sections.push(`【前序阶段产出】\n${context}`);
@@ -177,25 +183,23 @@ export function makeDispatchMemberTool(
         );
       }
       const startedAt = Date.now();
-      let usage: { inputTokens: number; outputTokens: number } | undefined;
       try {
-        // 产出原文直返：截断/汇总由主理人统筹（协作铁律 #2/#3）
-        const output = await deps.modelText({
-          system: member.systemPrompt,
-          prompt: buildMemberPrompt(args.task, args.context),
-          abortSignal: deps.abortSignal,
-          onUsage: (u) => {
-            usage = u;
-          },
-        });
+        // 产出原文直返（协议不变）：截断/汇总由主理人统筹（协作铁律 #2/#3）
+        const { report, inputTokens, outputTokens } = await deps.runMember(
+          member,
+          args.task,
+          args.context,
+        );
         deps.onMemberCall?.({
           memberId: member.id,
           memberName: member.name,
           round: (memberCallRound += 1),
           durationMs: Date.now() - startedAt,
-          ...(usage ?? {}),
+          ...(inputTokens != null && outputTokens != null
+            ? { inputTokens, outputTokens }
+            : {}),
         });
-        return output;
+        return report;
       } catch (e) {
         const message = e instanceof Error ? e.message : String(e);
         return toolError(`成员「${member.name}」执行失败（${message}）`);

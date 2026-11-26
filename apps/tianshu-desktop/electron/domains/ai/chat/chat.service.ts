@@ -80,8 +80,12 @@ import {
 import { createChatModel } from "../orchestration/langchain-model-factory";
 import {
   chatThreadId,
+  chatThreadLastCheckpointAt,
   deleteChatThread,
+  deleteChatThreadsBySession,
   getCheckpointSaver,
+  latestPendingChatTurn,
+  type PendingChatTurn,
 } from "../orchestration/checkpoint-store";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { toLangChainTools } from "../orchestration/langchain-tool-adapter";
@@ -410,6 +414,16 @@ export interface RememberedToolGrant {
   lastUsedAt?: string | null;
 }
 
+/**
+ * 中断可恢复轮标记（A2 批 Task 4 裁定 3）：chat:status.resumableTurn 透出
+ * 形态——渲染层据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）
+ */
+export interface ResumableTurnInfo {
+  turnKey: string;
+  /** 最新 checkpoint 时间 ISO（尽力估计，uuid v6 时间戳）；解析失败 null */
+  interruptedAt: string | null;
+}
+
 /** 流式工具态快照（chat:status 恢复渲染层 agent 态用，与 T6 store 同构） */
 export interface ToolSnapshotState {
   toolName: string;
@@ -551,6 +565,15 @@ export default class ChatService {
       await this.sessions.assertSessionOwned(sessionId, userId);
       return this.status(sessionId);
     });
+    // 中断恢复（A2 批 Task 4）：手动继续——resume 原流（checkpoint null
+    // 重入重放）。归属校验在 resumeTurn 内（getSession + userId 对齐）；
+    // RESUME_THREAD_LOST 供渲染层 toast（按钮存在性由 status 驱动，直调
+    // 的陈旧 turnKey 走同错不裸崩）
+    handleUser(
+      "chat:resumeTurn",
+      (_, userId, sessionId: number, turnKey: string) =>
+        this.resumeTurn(sessionId, turnKey, userId, _.sender),
+    );
     // 上下文用量拆解（输入框环形指示器数据源）
     handleUser("chat:usage", (_, userId, sessionId: number) =>
       this.getUsageBreakdown(sessionId, userId),
@@ -1262,6 +1285,79 @@ export default class ChatService {
       return;
     }
     await this.sessions.updateSummary(sessionId, summaryText, last.id);
+  }
+
+  /**
+   * 中断恢复·手动继续（A2 批 Task 4 裁定 2/3）：resume 原流——对探测出的
+   * pending thread 做引擎 null 重入（checkpoint 重放：已完成节点不重执行、
+   * 已生成内容不重喂），续跑产出照常流式推送 + 落单条 assistant 消息行
+   * （M-3：resume 段落单行，内容连续性来自 checkpoint）。守卫：并发流/
+   * 会话归属/归档；checkpoint 缺失或幽灵（I-2：thread 早于会话行）抛
+   * RESUME_THREAD_LOST（审批决议路径据此降级续新流，手动按钮路径 toast）
+   */
+  async resumeTurn(
+    sessionId: number,
+    turnKey: string,
+    userId: number,
+    sender?: WebContents,
+  ): Promise<void> {
+    if (this.aborts.has(sessionId)) {
+      throw new Error("CONCURRENT_REQUEST");
+    }
+    const abort = new AbortController();
+    this.aborts.set(sessionId, abort);
+    try {
+      const session = await this.sessions.getSession(sessionId);
+      if (!session || session.userId !== userId) {
+        throw new Error("SESSION_NOT_FOUND");
+      }
+      // 归档会话只读（send 同口径）
+      if (session.archivedAt) {
+        throw new Error("ARCHIVED_SESSION");
+      }
+      const threadId = chatThreadId(sessionId, turnKey);
+      const lastAt = await chatThreadLastCheckpointAt(threadId);
+      if (
+        lastAt === null ||
+        // I-2 幽灵缝（直调通道同过滤）：thread 早于会话行 = id 复用孤儿，
+        // 清扫后按丢失处理
+        (() => {
+          const createdMs = session.createdAt
+            ? new Date(session.createdAt).getTime()
+            : NaN;
+          const turnMs = new Date(lastAt).getTime();
+          return (
+            !Number.isNaN(createdMs) &&
+            !Number.isNaN(turnMs) &&
+            turnMs < createdMs
+          );
+        })()
+      ) {
+        if (lastAt !== null) {
+          try {
+            await deleteChatThread(threadId);
+          } catch (e) {
+            Log.warn(`chat 孤儿 thread 清扫失败 (session ${sessionId})`, e);
+          }
+        }
+        throw new Error("RESUME_THREAD_LOST");
+      }
+      await this.streamAndPersist(
+        sessionId,
+        userId,
+        abort,
+        sender,
+        undefined,
+        undefined,
+        DEFAULT_MAX_STEPS,
+        { threadId, turnKey },
+      );
+    } catch (error) {
+      // 早期失败清理注册（send 同口径）；streamAndPersist 的 finally 已清
+      // 理时此处为幂等空操作
+      this.aborts.delete(sessionId);
+      throw error;
+    }
   }
 
   async send(
@@ -2134,7 +2230,9 @@ export default class ChatService {
 
   /**
    * 通用编排：解析模型/助手 → 合并参数 → 截断历史 → agent 流式执行 → 持久化
-   * （AbortController 由调用方在首个 await 前注册并传入，此处负责 finally 清理）
+   * （AbortController 由调用方在首个 await 前注册并传入，此处负责 finally 清理）。
+   * resume（A2 批 Task 4）：中断轮 null 重入——thread/turnKey 复用探测出的
+   * pending 轮（不重分配、不批清、输入 null 重入），收尾照常终态清理
    */
   private async streamAndPersist(
     sessionId: number,
@@ -2144,18 +2242,32 @@ export default class ChatService {
     overrides?: ChatModelParams,
     requestSystem?: string,
     maxSteps: number = DEFAULT_MAX_STEPS,
+    resume?: { threadId: string; turnKey: string },
   ): Promise<void> {
     const startedAt = Date.now();
     // 每轮 thread（A2 批 Task 3 裁定 1）：turnKey 发送时分配 uuid——assistant
     // 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话批清均按
     // chat-{sessionId}-turn- 前缀可枚举，uuid 无需落映射表。每轮独立 thread
     // + 全量历史输入（thread 复用会因 add_messages 累积把历史双份回喂）
-    const turnKey = randomUUID();
-    const threadId = chatThreadId(sessionId, turnKey);
+    const turnKey = resume?.turnKey ?? randomUUID();
+    const threadId = resume?.threadId ?? chatThreadId(sessionId, turnKey);
+    // pending 接管（裁定 3）：新轮启动即作废本会话残留 pending thread（未续
+    // 的意外中断轮 + 批清失败孤儿），最新 pending 至多一个活口。resume 轮
+    // 不扫（目标即残留本身）；会话删除面兜底批清不受影响
+    if (!resume) {
+      await deleteChatThreadsBySession(sessionId);
+    }
     // 终态闸（裁定 3）：try 体走完才算终态（正常完/主动停止/审批超时拒绝
     // ——超时即 deny，流照常收敛，均在 try 内走完）；异常逃逸（意外中断，
     // 含 assistant 落库失败等不落终态形态）保持 false → thread 保留供恢复
     let turnConcluded = false;
+    /** 终态 chunk（A2 批 Task 4 时序裁定）：try 内算定，finally 清 thread
+     *  后再推——finish/error 后渲染层 status 重拉刷新恢复标记，不得见到
+     *  「终态已判、thread 未删」的残留窗口；异常逃逸路径无终态 chunk */
+    let terminalChunk: ChatStreamChunk | null = null;
+    /** 非错误轮的 AI 起标题上下文（finally 推完终态后触发，spec §6） */
+    let titleCtx:
+      Parameters<ChatService["generateTitleIfFirstExchange"]>[3] | null = null;
     const ctx = await this.assembleContext(sessionId, userId, overrides);
     // 面板联动（web 工具 browse）：会话 sender 绑定进 agent 闭包
     this.bindEmitPanel(ctx.agent, sessionId, sender);
@@ -2221,9 +2333,11 @@ export default class ChatService {
         maxSteps,
         // 聊天面 checkpointer（A2 批 Task 3）：每轮独立 thread 落
         // checkpoints.db（A1 批 checkpoint-store 懒建单例）——意外中断可
-        // 恢复的地基；终态清理见 finally
+        // 恢复的地基；终态清理见 finally。resume 轮 null 重入既有 thread
+        // （Task 4 裁定 2/3：checkpoint 重放，已完成节点不重执行）
         checkpointer: getCheckpointSaver(),
         threadId,
+        ...(resume ? { resumeThread: true } : {}),
         // 备用模型（批5 §6 项 3）：主模型瞬态重试后仍失败/配置类失败时切
         // 它再试一次（仅流建立前失败——流中途失败重试会重复内容，core 侧
         // 以「零可见块」为安全点判定）。修复环 Round 1：传完整 plan——
@@ -2309,25 +2423,27 @@ export default class ChatService {
         });
       }
       if (result.errorCode) {
-        this.emit(sessionId, {
+        terminalChunk = {
           type: "error",
           errorCode: result.errorCode,
           // 落库 error 与此处同源（上方 errorMessage，含 fallback 尾缀）
           message: errorMessage,
-        });
+        };
       } else {
-        this.emit(sessionId, { type: "finish" });
-        // 首轮问答完成 → AI 起标题（不阻塞、失败静默，spec §6）
-        void this.generateTitleIfFirstExchange(sessionId, userId, sender, {
+        terminalChunk = { type: "finish" };
+        // 首轮问答完成 → AI 起标题（不阻塞、失败静默，spec §6）——
+        // finally 推完终态 chunk 后触发
+        titleCtx = {
           type: ctx.providerRow.type,
           baseUrl: ctx.providerRow.baseUrl,
           apiKey: ctx.providerRow.apiKey ?? undefined,
           extraHeaders: ctx.providerRow.extraHeaders,
           modelId: ctx.modelRow.modelId,
-        });
+        };
       }
-      // 终态落定（A2 批 Task 3 裁定 3）：流收尾 + 落库 + 事件推送全部走完
-      // ——finally 据此清本轮 checkpoint thread（异常路径保持 false 保留）
+      // 终态落定（A2 批 Task 3 裁定 3）：流收尾 + 落库 + 埋点 + 终态 chunk
+      // 算定全部走完——finally 据此清本轮 thread 后推终态（异常路径保持
+      // false 保留 thread，无终态 chunk）
       turnConcluded = true;
     } finally {
       this.aborts.delete(sessionId);
@@ -2337,14 +2453,27 @@ export default class ChatService {
       // 确认卡同口径作废（resolve cancel，confirm_form execute 不悬挂）
       this.approvals.voidAll(sessionId);
       confirmForms.respond(sessionId, { action: "cancel" });
-      // 终态清理（A2 批 Task 3）：正常完/主动停止/审批超时拒绝 → 删本轮
-      // thread（不出现「从中断处继续」）；意外中断（异常逃逸）不删——留供
-      // 恢复探测。吞错记 warn：清理失败不炸发送主链（会话删除面兜底批清）
+      // 终态清理（A2 批 Task 3）+ 终态 chunk 后推（Task 4 时序裁定）：
+      // 正常完/主动停止/审批超时拒绝 → 先删本轮 thread 再推 finish/error
+      // （渲染层 endStream 的 status 重拉刷新「从中断处继续」标记时不再
+      // 有残留窗口）；意外中断（异常逃逸）不删不推——留供恢复探测。
+      // 吞错记 warn：清理失败不炸发送主链（会话删除面兜底批清）
       if (turnConcluded) {
         try {
           await deleteChatThread(threadId);
         } catch (e) {
           Log.warn(`chat thread 终态清理失败 (session ${sessionId})`, e);
+        }
+        if (terminalChunk) {
+          this.emit(sessionId, terminalChunk);
+        }
+        if (titleCtx) {
+          void this.generateTitleIfFirstExchange(
+            sessionId,
+            userId,
+            sender,
+            titleCtx,
+          );
         }
       }
     }
@@ -2723,10 +2852,21 @@ export default class ChatService {
    * 查询会话流状态（切回会话时恢复 UI 用，spec §4；P1 增含 tools 态，
    * P3 增含 accessMode 供权限胶囊恢复）。A1 批 Task 5：增 pendingApprovals
    * ——重启恢复的待审行（消息级重建待审卡渲染源；活流挂起横幅仍由 tools
-   * 流态渲染，两源不重叠）
+   * 流态渲染，两源不重叠）。A2 批 Task 4：增 resumableTurn——最新 pending
+   * 聊天轮（「从中断处继续」渲染源；在飞轮/孤儿幽灵不透）
    */
-  status(sessionId: number): ChatStatusResult {
+  async status(sessionId: number): Promise<ChatStatusResult> {
     const snap = this.snapshots.get(sessionId);
+    // 可恢复轮探测（失败不阻塞 status 主体——探测面自吞，恒 null 降级）
+    let resumableTurn: ResumableTurnInfo | null = null;
+    try {
+      const session = await this.sessions.getSession(sessionId);
+      if (session) {
+        resumableTurn = await this.findResumableTurn(session);
+      }
+    } catch {
+      // 会话行缺席/读失败：无恢复标记
+    }
     return {
       streaming: this.aborts.has(sessionId),
       accessMode: this.permissions.get(sessionId),
@@ -2738,7 +2878,46 @@ export default class ChatService {
         toolName: meta.toolName,
         argSummary: meta.argSummary,
       })),
+      resumableTurn,
     };
+  }
+
+  /**
+   * 会话可恢复轮判定（A2 批 Task 4 裁定 3 + I-2 幽灵缝）：在飞轮非恢复态
+   * （aborts 门——流式中不渲染按钮）；最新 pending 轮存在且 thread 时间晚
+   * 于会话行 createdAt 才可恢复——早于即孤儿（会话删除批清失败后 id 复用
+   * 的幽灵 thread），探测面就地清扫后按不可恢复处理
+   */
+  private async findResumableTurn(session: {
+    id: number;
+    createdAt?: Date | string | null;
+  }): Promise<ResumableTurnInfo | null> {
+    if (this.aborts.has(session.id)) {
+      return null;
+    }
+    const turn: PendingChatTurn | null = latestPendingChatTurn(session.id);
+    if (!turn) {
+      return null;
+    }
+    const turnMs = turn.interruptedAt
+      ? new Date(turn.interruptedAt).getTime()
+      : NaN;
+    const createdMs = session.createdAt
+      ? new Date(session.createdAt).getTime()
+      : NaN;
+    if (
+      !Number.isNaN(turnMs) &&
+      !Number.isNaN(createdMs) &&
+      turnMs < createdMs
+    ) {
+      try {
+        await deleteChatThread(turn.threadId);
+      } catch (e) {
+        Log.warn(`chat 孤儿 thread 清扫失败 (session ${session.id})`, e);
+      }
+      return null;
+    }
+    return { turnKey: turn.turnKey, interruptedAt: turn.interruptedAt };
   }
 
   /**
@@ -2967,14 +3146,18 @@ export default class ChatService {
   }
 
   /**
-   * 恢复行决议续跑（消息级重建折中）：决议 = 新用户输入走既有 send 链路
-   * ——原流 agent 上下文经会话 message 历史自然延续，指令明示模型按决议
-   * 继续（批准时如仍需该操作由模型重新发起，重新过审批门）。会话已删/
-   * 归档/归属不可解：行已在决议时删除，静默放弃续跑；send 失败（并发流
-   * 等）toast 级错误 chunk 回传本会话视图
+   * 恢复行决议续跑（A2 批 Task 4 切换：决议即 resume 原流）。原路径 = 消息
+   * 级重建续新流（T5）——本路径**先试 resume**：会话存在可恢复轮时决议值
+   * 预注入协调器，resumeTurn 对 pending thread null 重入，重放的工具节点
+   * 重触发审批命中预注入立即放行（工具以决议结果继续）；checkpoint 丢失
+   * （RESUME_THREAD_LOST）降级续新流（T5 既有路径，指令明示模型按决议
+   * 继续——批准时如仍需该操作由模型重新发起，重新过审批门，语义诚实不越
+   * 权）。会话已删/归档/归属不可解：行已在决议时删除，静默放弃续跑；
+   * send/resume 失败（并发流等）toast 级错误 chunk 回传本会话视图
    */
   private async resumeRestoredApproval(
     meta: {
+      toolCallId: string;
       sessionId: number;
       userId: number | null;
       toolName: string;
@@ -2992,6 +3175,34 @@ export default class ChatService {
         Log.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
         return;
       }
+      // 先试 resume 原流：预注入 + null 重入（T5 行消费已由 respond→settle
+      // 完成，预注入只登记重放直通值；未消费残留由轮收尾 voidAll 清）
+      const turn = await this.findResumableTurn(session);
+      if (turn) {
+        this.approvals.preseedDecision(
+          meta.toolCallId,
+          approved,
+          meta.sessionId,
+        );
+        try {
+          await this.resumeTurn(meta.sessionId, turn.turnKey, userId);
+          return;
+        } catch (e) {
+          // checkpoint 丢失（探测到 resume 间的窄竞态）→ 降级续新流；
+          // 其余错误上抛走既有 APPROVAL_RESUME_FAILED 面
+          if (
+            (e instanceof Error ? e.message : String(e)) !==
+            "RESUME_THREAD_LOST"
+          ) {
+            throw e;
+          }
+          Log.warn(
+            `审批恢复 resume 降级续新流 sessionId=${meta.sessionId}`,
+            e instanceof Error ? e.message : e,
+          );
+        }
+      }
+      // 降级链：checkpoint 丢失/无可恢复轮 → 续新流（T5 既有路径）
       await this.send(
         {
           sessionId: meta.sessionId,

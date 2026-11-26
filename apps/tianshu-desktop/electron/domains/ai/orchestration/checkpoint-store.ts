@@ -45,6 +45,112 @@ export function chatThreadId(sessionId: number, turnKey: string): string {
   return `chat-${sessionId}-turn-${turnKey}`;
 }
 
+/** 中断可恢复轮探测载荷（A2 批 Task 4 裁定 3）：turnKey 回填 chat:resumeTurn；
+ *  interruptedAt 为最新 checkpoint 时间（ISO，尽力估计——uuid v6 时间戳） */
+export interface PendingChatTurn {
+  threadId: string;
+  turnKey: string;
+  interruptedAt: string | null;
+}
+
+/** uuid v6 时间戳（checkpoint_id 形态，RFC 9562：time_high<<28|time_mid<<12
+ *  |time_low，60 bit × 100ns，格里高利 1582-10-15 历元）→ Unix 毫秒；
+ *  非 uuid 形态/解析失败返回 null。本机标定实测与 Date.now() 同毫秒级一致 */
+function checkpointIdToUnixMs(id: string): number | null {
+  const hex = id.replace(/-/g, "");
+  if (hex.length !== 32) {
+    return null;
+  }
+  try {
+    const ticks =
+      (BigInt(`0x${hex.slice(0, 8)}`) << 28n) |
+      (BigInt(`0x${hex.slice(8, 12)}`) << 12n) |
+      BigInt(`0x${hex.slice(13, 16)}`);
+    const ms = Number(ticks / 10000n) - 12219292800000;
+    return Number.isFinite(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+/** checkpoint_id（uuid v6 字典序 = 时序）→ ISO 时间（解析失败 null） */
+function checkpointIdToIso(id: string): string | null {
+  const ms = checkpointIdToUnixMs(id);
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+/** 探测惰性前置：库文件未物化（存量安装从未跑过带 saver 的流）或表未建
+ *  时不为此建空库（deleteThreadByRun 同款 F-4 裁定）；返回 null = 不可探测 */
+function probeReady(): Database.Database | null {
+  if (!store && !existsSync(checkpointsDbPath())) {
+    return null;
+  }
+  const current = ensureStore();
+  if (!checkpointsTableExists(current.db)) {
+    return null;
+  }
+  return current.db;
+}
+
+/** 该会话最新 pending 聊天轮探测（A2 批 Task 4 裁定 3 恢复语义）。形态 =
+ *  前缀 GLOB 扫 + checkpoint 时间序：thread_id GLOB chat-{sessionId}-turn-*
+ *  命中该会话全部轮（段边界精确），按 MAX(checkpoint_id)（uuid v6 字典序
+ *  = 时序）取最新轮。「非清理态」无须额外标记——终态轮在 streamAndPersist
+ *  finally 已删，存在即 pending。全程吞错记 warn（探测挂在 status 面不炸） */
+export function latestPendingChatTurn(
+  sessionId: number,
+): PendingChatTurn | null {
+  try {
+    const db = probeReady();
+    if (!db) {
+      return null;
+    }
+    const prefix = chatThreadId(sessionId, "");
+    const row = db
+      .prepare(
+        "SELECT thread_id AS tid, MAX(checkpoint_id) AS cid FROM checkpoints WHERE thread_id GLOB ? GROUP BY thread_id ORDER BY cid DESC LIMIT 1",
+      )
+      .get(`${prefix}*`) as { tid: string; cid: string } | undefined;
+    if (!row) {
+      return null;
+    }
+    return {
+      threadId: row.tid,
+      turnKey: row.tid.slice(prefix.length),
+      interruptedAt: checkpointIdToIso(row.cid),
+    };
+  } catch (e) {
+    Log.warn(`chat pending 轮探测失败 (session ${sessionId})`, e);
+    return null;
+  }
+}
+
+/** 单 thread 最新 checkpoint 时间（ISO；thread 缺席/库未物化/解析失败
+ *  null）——resumeTurn 幽灵缝过滤（thread 时间早于会话行 = id 复用孤儿）
+ *  用；与 latestPendingChatTurn 同源时间语义 */
+export async function chatThreadLastCheckpointAt(
+  threadId: string,
+): Promise<string | null> {
+  try {
+    const db = probeReady();
+    if (!db) {
+      return null;
+    }
+    const row = db
+      .prepare(
+        "SELECT MAX(checkpoint_id) AS cid FROM checkpoints WHERE thread_id = ?",
+      )
+      .get(threadId) as { cid: string } | undefined;
+    if (!row?.cid) {
+      return null;
+    }
+    return checkpointIdToIso(row.cid);
+  } catch (e) {
+    Log.warn(`chat thread checkpoint 时间探测失败 (${threadId})`, e);
+    return null;
+  }
+}
+
 interface CheckpointStore {
   db: Database.Database;
   saver: SqliteSaver;

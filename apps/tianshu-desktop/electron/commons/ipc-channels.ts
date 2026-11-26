@@ -93,6 +93,8 @@ export const IPC_INVOKE_ALLOWLIST = [
   "chat:regenerate",
   "chat:editAndResend",
   "chat:stop",
+  // 中断恢复·手动继续（A2 批 Task 4）：resume 原流（checkpoint 重放）
+  "chat:resumeTurn",
   "chat:compact",
   "chat:usage",
   "chat:polish",

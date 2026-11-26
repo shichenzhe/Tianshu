@@ -247,3 +247,59 @@ describe("ApprovalCoordinator 重启恢复（消息级重建折中）", () => {
     await expect(c.restore()).resolves.toEqual([]);
   });
 });
+
+describe("ApprovalCoordinator 决议预注入（A2 批 Task 4）", () => {
+  it("preseedDecision 注册后 request 立即按预注入值 resolve（不挂超时、不落行、不重挂审批卡）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    c.preseedDecision("tc-9", true, 7);
+    const p = c.request(7, "tc-9", "x");
+    await expect(p).resolves.toBe(true);
+    expect(c.pendingCount).toBe(0);
+    expect(persistence.insert).not.toHaveBeenCalled();
+  });
+
+  it("预注入拒绝决议直通：重放 request 解析为 false（denied 块路径）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("tc-10", false, 7);
+    await expect(c.request(7, "tc-10", "x")).resolves.toBe(false);
+    expect(c.pendingCount).toBe(0);
+  });
+
+  it("消费一次即失效：同 id 再 request 走正常挂起（不静默放行后续真实调用）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("tc-11", true, 7);
+    await expect(c.request(7, "tc-11", "x")).resolves.toBe(true);
+    const second = c.request(7, "tc-11", "y");
+    expect(c.pendingCount).toBe(1);
+    c.respond("tc-11", false);
+    await expect(second).resolves.toBe(false);
+  });
+
+  it("voidAll 清本会话未消费预注入（防泄漏误放行），他会话不受波及", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("tc-a", true, 7);
+    c.preseedDecision("tc-b", false, 7);
+    expect(c.voidAll(7)).toBe(0); // 恢复行/活流均不在座，仅清预注入
+    const reseeded = c.request(7, "tc-a", "x");
+    // tc-a 预注入已被清——正常挂起
+    expect(c.pendingCount).toBe(1);
+    c.respond("tc-a", true);
+    await expect(reseeded).resolves.toBe(true);
+  });
+
+  it("重启恢复行决议 → 预注入 → 重放 request 命中（restore/respond/预注入协同全链）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({
+      persistence,
+      onRestoredDecision: (meta, approved) =>
+        c.preseedDecision(meta.toolCallId, approved, meta.sessionId),
+    });
+    await persistence.insert(metaOf({ toolCallId: "tc-12", argSummary: "x" }));
+    await c.restore();
+    expect(c.respond("tc-12", true)).toBe(true);
+    // 重放（resume 轮工具重触发审批）命中预注入立即放行
+    await expect(c.request(7, "tc-12", "replay")).resolves.toBe(true);
+    expect(c.pendingCount).toBe(0);
+  });
+});

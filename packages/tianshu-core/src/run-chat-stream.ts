@@ -211,6 +211,16 @@ export interface ChatStreamOptions<
    * 一遍（双份历史回喂模型）
    */
   threadId?: string;
+  /**
+   * resume 语义（A2 批 Task 4，2026-11-26 裁定 2/3）：null 重入——图输入
+   * 传 null（而非 { messages }），从 checkpoint 续跑未完成节点（已完成
+   * 节点不重执行、已生成内容不重喂；A1 探针实证：恢复 thread invoke(null)
+   * 重试失败任务，已完成 thread 零执行零产出）。与 checkpointer+threadId
+   * 同时在场才生效（缺任一按普通形态走，输入形态不变）。恢复面配套：
+   * 瞬态重试/fallback 重入**不清底**（resetThreadForReattempt 跳过——
+   * thread 即恢复面；null 输入无新消息，重试天然无双份历史问题）
+   */
+  resumeThread?: boolean;
 }
 
 /**
@@ -407,6 +417,11 @@ export async function runChatStream<
     model: BaseChatModel,
     messages: Awaited<ReturnType<typeof buildAttemptMessages>>,
   ): Promise<ChatStreamResult> => {
+    // resume 形态（A2 批 Task 4）：null 重入三件齐备才生效——缺任一按
+    // 普通形态走（输入形态不变，既有调用方零变化）
+    const nullReentry = Boolean(
+      options.resumeThread && options.checkpointer && options.threadId,
+    );
     const blocks: MessageBlock[] = [];
     const toolBlocks = new Map<string, ToolCallBlock>();
     const finalStates = new Map<string, ToolCallBlock["state"]>();
@@ -445,7 +460,9 @@ export async function runChatStream<
 
     const eventStream = filterNestedEvents(
       agentExecutor.streamEvents(
-        { messages },
+        // resume（A2 批 Task 4）：null 重入——checkpoint 续跑，输入消息
+        // 不重喂（已完成节点不重执行）；普通形态输入形态不变
+        nullReentry ? null : { messages },
         {
           version: "v2",
           // stepCountIs(n) 的 n 步模型 ↔ langgraph recursionLimit：一步 agent =
@@ -550,6 +567,11 @@ export async function runChatStream<
    *  从零起跑（对齐无 saver 路径行为）。清底失败不挡重试本身 */
   const resetThreadForReattempt = async (): Promise<void> => {
     if (!options.checkpointer || !options.threadId) {
+      return;
+    }
+    // resume 轮永不清底（A2 批 Task 4）：thread 即恢复面，删除即毁恢复
+    // 状态；null 输入无新消息，重试/备选重入天然无双份历史问题
+    if (options.resumeThread) {
       return;
     }
     try {

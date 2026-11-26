@@ -577,19 +577,20 @@ describe("ChatService 并发防护", () => {
 });
 
 describe("ChatService.status（流中切回恢复）", () => {
-  it("无进行中流：streaming=false 空内容", () => {
+  it("无进行中流：streaming=false 空内容", async () => {
     const svc = new ChatService({} as never);
-    expect(svc.status(99)).toEqual({
+    expect(await svc.status(99)).toEqual({
       streaming: false,
       accessMode: "default",
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
       pendingApprovals: [],
+      resumableTurn: null,
     });
   });
 
-  it("有进行中流：返回累积快照", () => {
+  it("有进行中流：返回累积快照", async () => {
     const svc = new ChatService({} as never);
     const internal = svc as unknown as {
       aborts: Map<number, AbortController>;
@@ -604,8 +605,9 @@ describe("ChatService.status（流中切回恢复）", () => {
       thinking: "",
       tools: { order: [], map: {} },
     });
-    expect(svc.status(7)).toEqual({
+    expect(await svc.status(7)).toEqual({
       streaming: true,
+      resumableTurn: null,
       accessMode: "default",
       text: "半截",
       thinking: "",
@@ -614,7 +616,7 @@ describe("ChatService.status（流中切回恢复）", () => {
     });
   });
 
-  it("流结束后 finally 清理注册与快照：status 恢复空闲态", () => {
+  it("流结束后 finally 清理注册与快照：status 恢复空闲态", async () => {
     const svc = new ChatService({} as never);
     const internal = svc as unknown as {
       aborts: Map<number, AbortController>;
@@ -632,8 +634,9 @@ describe("ChatService.status（流中切回恢复）", () => {
     // 模拟 streamAndPersist 的 finally：删除注册与快照
     internal.aborts.delete(7);
     internal.snapshots.delete(7);
-    expect(svc.status(7)).toEqual({
+    expect(await svc.status(7)).toEqual({
       streaming: false,
+      resumableTurn: null,
       accessMode: "default",
       text: "",
       thinking: "",
@@ -3663,7 +3666,7 @@ describe("ChatService 审批挂起持久化（A1 批 Task 5）", () => {
     ];
     const { service } = makeResumeService();
     await service.restorePendingApprovals();
-    expect(service.status(1).pendingApprovals).toEqual([
+    expect((await service.status(1)).pendingApprovals).toEqual([
       {
         toolCallId: "r-1",
         toolName: "bash",
@@ -3671,10 +3674,10 @@ describe("ChatService 审批挂起持久化（A1 批 Task 5）", () => {
       },
     ]);
     // 会话维度隔离：会话 2 的待审不串台
-    expect(service.status(2).pendingApprovals.map((i) => i.toolCallId)).toEqual(
-      ["r-2"],
-    );
-    expect(service.status(3).pendingApprovals).toEqual([]);
+    expect(
+      (await service.status(2)).pendingApprovals.map((i) => i.toolCallId),
+    ).toEqual(["r-2"]);
+    expect((await service.status(3)).pendingApprovals).toEqual([]);
   });
 
   it("恢复行决议（批准）：删行 + 决议指令作为新用户输入走既有 send 链路", async () => {
@@ -3703,7 +3706,7 @@ describe("ChatService 审批挂起持久化（A1 批 Task 5）", () => {
     await vi.waitFor(() =>
       expect(prismaStub.approvalPendingRows).toHaveLength(0),
     );
-    expect(service.status(1).pendingApprovals).toEqual([]);
+    expect((await service.status(1)).pendingApprovals).toEqual([]);
   });
 
   it("恢复行决议（拒绝）：续跑指令含拒绝语义", async () => {

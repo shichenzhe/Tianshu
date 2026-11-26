@@ -3,7 +3,11 @@
  */
 
 import { create } from "zustand";
-import type { ChatStreamChunk, RestoredApprovalItem } from "../../api/chat.api";
+import type {
+  ChatStreamChunk,
+  ResumableTurnInfo,
+  RestoredApprovalItem,
+} from "../../api/chat.api";
 
 /** 单个工具调用的流式状态（与 chat.api ChatStatusResult.tools.map 值同构） */
 export interface ToolStreamState {
@@ -84,6 +88,12 @@ interface ChatStore {
   isStreaming: Record<number, boolean>;
   /** 重启恢复的待审审批（A1 批 Task 5）：会话维度，status 拉取覆写 */
   restoredApprovals: Record<number, RestoredApprovalItem[]>;
+  /**
+   * 中断可恢复轮（A2 批 Task 4）：会话维度，status 拉取覆写——
+   * startStream/finishStream 清（流式中与流收尾不渲染继续按钮，收尾由
+   * endStream 重拉自愈）、resetAll 随主机切换整体清空
+   */
+  resumableTurn: Record<number, ResumableTurnInfo | null>;
   startStream: (sessionId: number) => void;
   setStreamContent: (sessionId: number, content: StreamContent) => void;
   setRestoredApprovals: (
@@ -92,6 +102,8 @@ interface ChatStore {
   ) => void;
   /** 决议乐观出队（行删除由主进程收口，status 重拉自愈） */
   dismissRestoredApproval: (sessionId: number, toolCallId: string) => void;
+  /** 恢复标记覆写（status 重拉单源；null = 无可恢复轮） */
+  setResumableTurn: (sessionId: number, turn: ResumableTurnInfo | null) => void;
   appendDelta: (
     sessionId: number,
     kind: "text" | "thinking",
@@ -115,6 +127,7 @@ export const useChatStore = create<ChatStore>((set) => ({
   streams: {},
   isStreaming: {},
   restoredApprovals: {},
+  resumableTurn: {},
   startStream: (sessionId) =>
     set((state) => ({
       isStreaming: { ...state.isStreaming, [sessionId]: true },
@@ -122,6 +135,8 @@ export const useChatStore = create<ChatStore>((set) => ({
         ...state.streams,
         [sessionId]: { text: "", thinking: "", tools: emptyTools() },
       },
+      // 流式启动即无恢复态（A2 批 Task 4）：继续按钮随流式消失
+      resumableTurn: omitKey(state.resumableTurn, sessionId),
     })),
   // 以主进程快照整体覆盖（切回会话恢复半截内容，含 tools agent 进度），并标记为流式中
   setStreamContent: (sessionId, content) =>
@@ -133,6 +148,11 @@ export const useChatStore = create<ChatStore>((set) => ({
   setRestoredApprovals: (sessionId, items) =>
     set((state) => ({
       restoredApprovals: { ...state.restoredApprovals, [sessionId]: items },
+    })),
+  // A2 批 Task 4：恢复标记覆写（status 拉取单源）
+  setResumableTurn: (sessionId, turn) =>
+    set((state) => ({
+      resumableTurn: { ...state.resumableTurn, [sessionId]: turn },
     })),
   dismissRestoredApproval: (sessionId, toolCallId) =>
     set((state) => {
@@ -245,8 +265,24 @@ export const useChatStore = create<ChatStore>((set) => ({
       const isStreaming = { ...state.isStreaming };
       delete streams[sessionId];
       delete isStreaming[sessionId];
-      return { streams, isStreaming };
+      // 恢复标记随流收尾清（endStream 重拉自愈——A2 批 Task 4）
+      const resumableTurn = { ...state.resumableTurn };
+      delete resumableTurn[sessionId];
+      return { streams, isStreaming, resumableTurn };
     }),
   // 主机切换复位（HD-T4）：流式缓冲与恢复待审按主机无意义，整体清空
-  resetAll: () => set({ streams: {}, isStreaming: {}, restoredApprovals: {} }),
+  resetAll: () =>
+    set({
+      streams: {},
+      isStreaming: {},
+      restoredApprovals: {},
+      resumableTurn: {},
+    }),
 }));
+
+/** 记录键删除（startStream 清恢复标记用——undefined 键与缺席键语义一致） */
+function omitKey<T extends object>(record: T, key: number): T {
+  const next = { ...record };
+  delete (next as Record<number, unknown>)[key];
+  return next;
+}

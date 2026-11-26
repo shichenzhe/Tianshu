@@ -30,6 +30,7 @@ export function useChatSend(sessionId: number) {
   const setRestoredApprovals = useChatStore(
     (state) => state.setRestoredApprovals,
   );
+  const setResumableTurn = useChatStore((state) => state.setResumableTurn);
   const updateTool = useChatStore((state) => state.updateTool);
   const applyMemberUpdate = useChatStore((state) => state.applyMemberUpdate);
   const buffers = useRef({
@@ -46,6 +47,17 @@ export function useChatSend(sessionId: number) {
     if (sessionId <= 0) return;
     // 流结束标记：迟到的 status 响应不得复活已结束的流状态（spec §4）
     let ended = false;
+    // 恢复标记重拉（A2 批 Task 4）：主进程先清 thread 后推终态（时序裁定
+    // ——无「终态已判、thread 未删」残留窗口），endStream 重拉即真实面
+    const refreshResumableTurn = () => {
+      void ChatApi.status(sessionId)
+        .then((status) =>
+          setResumableTurn(sessionId, status.resumableTurn ?? null),
+        )
+        .catch(() => {
+          /* 会话已删等：无恢复标记 */
+        });
+    };
     // finish/error 公共收尾：尾部不足 30ms 的缓冲不补吐，invalidate 重取已含完整持久化内容
     const endStream = () => {
       ended = true;
@@ -53,6 +65,7 @@ export function useChatSend(sessionId: number) {
       void queryClient.invalidateQueries({
         queryKey: ["messages", sessionId],
       });
+      refreshResumableTurn();
     };
 
     const off = onChatStream(sessionId, (chunk) => {
@@ -142,6 +155,8 @@ export function useChatSend(sessionId: number) {
       .then((status) => {
         // 重启恢复待审（A1 批 Task 5）：与流态无关，无条件覆写本地缓存
         setRestoredApprovals(sessionId, status.pendingApprovals ?? []);
+        // 中断可恢复轮（A2 批 Task 4）：主进程判定单源（在飞轮/幽灵不透）
+        setResumableTurn(sessionId, status.resumableTurn ?? null);
         if (!ended && status.streaming) {
           // FIFO 下快照已含未 flush 的缓冲增量，先清空缓冲避免重复渲染
           buffers.current.text.flush();
@@ -173,6 +188,7 @@ export function useChatSend(sessionId: number) {
     appendDelta,
     applyMemberUpdate,
     finishStream,
+    setResumableTurn,
     setStreamContent,
     setRestoredApprovals,
     updateTool,
@@ -247,6 +263,25 @@ export function useChatSend(sessionId: number) {
     [sessionId, startStream, finishStream, queryClient],
   );
 
+  /** 中断恢复·手动继续（A2 批 Task 4）：resume 原流（checkpoint 重放）——
+   *  流态先行（外部流态补挂机制同 send：主进程 resume 的内容 chunk 到达时
+   *  无流态也会自挂，见订阅侧注释），失败收尾重取+恢复标记重拉自愈 */
+  const resumeTurn = useCallback(
+    async (turnKey: string) => {
+      startStream(sessionId);
+      try {
+        await ChatApi.resumeTurn(sessionId, turnKey);
+      } catch (e) {
+        finishStream(sessionId);
+        void queryClient.invalidateQueries({
+          queryKey: ["messages", sessionId],
+        });
+        throw e;
+      }
+    },
+    [sessionId, startStream, finishStream, queryClient],
+  );
+
   /** 编辑 user 消息并重发（与 regenerate 同模式：流式状态先行，失败收尾重取） */
   const editResend = useCallback(
     async (messageId: number, content: string) => {
@@ -269,6 +304,7 @@ export function useChatSend(sessionId: number) {
     send,
     regenerate,
     editResend,
+    resumeTurn,
     stop: useCallback(() => ChatApi.stop(sessionId), [sessionId]),
   };
 }

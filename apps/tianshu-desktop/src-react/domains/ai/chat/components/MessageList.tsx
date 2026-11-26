@@ -17,6 +17,7 @@ import { ArrowDown } from "lucide-react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 
 import IconTooltip from "@/components/common/icon-tooltip";
+import { Button } from "@/components/ui/button";
 
 import SessionApi, { type MessageRecord } from "../../api/session.api";
 import {
@@ -56,6 +57,8 @@ interface MessageListProps {
   assistantIcon?: string;
   /** 消息级插槽（图 AI 回执卡片等）：透传 MessageItem 渲染在气泡下方 */
   renderExtra?: (message: MessageRecord) => ReactNode;
+  /** 中断恢复回调（A2 批 Task 4）：未提供则隐藏「从中断处继续」按钮 */
+  onResumeTurn?: (turnKey: string) => void;
 }
 
 /** 空恢复待审批（引用稳定——useSyncExternalStore 快照比较，选择器内
@@ -88,6 +91,7 @@ export default function MessageList({
   onEditCancel,
   assistantIcon,
   renderExtra,
+  onResumeTurn,
 }: MessageListProps) {
   const { t } = useTranslation(["chat", "common"]);
   const isStreaming = useChatStore((state) =>
@@ -106,6 +110,11 @@ export default function MessageList({
   );
   const dismissRestoredApproval = useChatStore(
     (state) => state.dismissRestoredApproval,
+  );
+  // 中断可恢复轮（A2 批 Task 4）：非流式态渲染「从中断处继续」——
+  // startStream/finishStream 清（流式中与流收尾无按钮），endStream 重拉自愈
+  const resumableTurn = useChatStore((state) =>
+    sessionId === null ? undefined : (state.resumableTurn[sessionId] ?? null),
   );
 
   // H6 分页：首屏最近一页，滚到顶向上翻页（滚动位置锚定）；invalidate
@@ -530,6 +539,26 @@ export default function MessageList({
                   />
                 </div>
               ))}
+            {/* 中断恢复（A2 批 Task 4）：非流式态渲染「从中断处继续」——
+                resume 原流（checkpoint 重放）；决议即 resume 的恢复待审卡
+                与本按钮同区（恢复行决议走原流，纯中断轮走按钮）。startStream
+                /finishStream 清流式中与收尾态，endStream 重拉自愈 */}
+            {!isStreaming &&
+              resumableTurn &&
+              onResumeTurn &&
+              sessionId !== null && (
+                <div className="flex justify-center py-1">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    data-testid="resume-turn"
+                    className="hover:border-primary/30 hover:bg-primary-subtle hover:text-primary"
+                    onClick={() => void onResumeTurn(resumableTurn.turnKey)}
+                  >
+                    {t("chat:resume.fromInterrupt")}
+                  </Button>
+                </div>
+              )}
           </>
         )}
         <div ref={bottomRef} />

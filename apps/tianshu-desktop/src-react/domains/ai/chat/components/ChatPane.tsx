@@ -128,9 +128,8 @@ export default function ChatPane({
 }: ChatPaneProps) {
   const { t } = useTranslation(["chat", "common"]);
   const queryClient = useQueryClient();
-  const { sending, send, regenerate, editResend, stop } = useChatSend(
-    session.id,
-  );
+  const { sending, send, regenerate, editResend, stop, resumeTurn } =
+    useChatSend(session.id);
   const [accessMode, setAccessMode] = useState<AccessMode>("default");
   // 消息编辑态：messageId 定位待编辑 user 消息，text 为其原文回填；经
   // MessageList 透传到对应 MessageItem，气泡原位替换为 EditBar；进入编辑
@@ -350,6 +349,25 @@ export default function ChatPane({
   );
 
   /**
+   * 中断恢复·手动继续（A2 批 Task 4）：resume 原流（useChatSend.resumeTurn
+   * ——主进程 checkpoint null 重入重放）。失败 toast 兜底（RESUME_THREAD_
+   * LOST 等）；流态与恢复标记由订阅侧 endStream 重拉自愈
+   */
+  const handleResumeTurn = useCallback(
+    async (turnKey: string) => {
+      try {
+        await resumeTurn(turnKey);
+      } catch (e) {
+        toast.error(mapIpcError(e));
+        void queryClient.invalidateQueries({
+          queryKey: ["messages", session.id],
+        });
+      }
+    },
+    [resumeTurn, queryClient, session.id],
+  );
+
+  /**
    * 编辑重发：乐观退出编辑态并同步消息缓存（目标消息换新文本、其后历史
    * 立即截掉，与后端 editAndResend 删尾对齐；流结束 invalidate 拿回真值）；
    * 失败 toast 兜底 + invalidate 恢复服务器真值；messageId 在清空 editing
@@ -470,6 +488,7 @@ export default function ChatPane({
       onEditCancel={handleEditCancel}
       assistantIcon={assistantIcon}
       renderMessageExtra={renderMessageExtra}
+      onResumeTurn={isArchived ? undefined : handleResumeTurn}
     >
       {/* 归档只读横幅：消息可查看，操作不可用；一键取消归档恢复 */}
       {isArchived && (

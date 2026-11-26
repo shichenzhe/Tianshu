@@ -31,6 +31,8 @@ interface ChatMessagesProps {
   children?: ReactNode;
   /** 消息级插槽（图 AI 回执卡片等）：透传 MessageList → MessageItem */
   renderMessageExtra?: (message: MessageRecord) => ReactNode;
+  /** 中断恢复回调（A2 批 Task 4）：透传 MessageList——未提供则隐藏按钮 */
+  onResumeTurn?: (turnKey: string) => void;
 }
 
 export default function ChatMessages({
@@ -44,6 +46,7 @@ export default function ChatMessages({
   assistantIcon,
   children,
   renderMessageExtra,
+  onResumeTurn,
 }: ChatMessagesProps) {
   return (
     <div className="relative flex min-h-0 min-w-0 flex-1">
@@ -59,6 +62,7 @@ export default function ChatMessages({
           onEditCancel={onEditCancel}
           assistantIcon={assistantIcon}
           renderExtra={renderMessageExtra}
+          onResumeTurn={onResumeTurn}
         />
         {children}
       </div>

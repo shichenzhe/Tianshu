@@ -1883,5 +1883,9 @@
     "MEMORY_COMPILE_FAILED": "Memory compile failed, try again later",
     "MEMORY_NO_MATERIAL": "No conversation material",
     "MEMORY_BUSY": "Memory compile in progress, try later"
+  },
+  "resume": {
+    "fromInterrupt": "Continue from interruption",
+    "failed": "Failed to resume the interrupted turn"
   }
 }

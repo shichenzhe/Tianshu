@@ -329,7 +329,7 @@ describe("两级审批判定（send 级集成）", () => {
       expect(existsSync(escaped)).toBe(true);
       expect(readFileSync(escaped, "utf8")).toBe("hi");
       // status 快照透出权限模式（P3 决策 #5），流收尾后仍可查
-      expect(service.status(1)).toMatchObject({
+      expect(await service.status(1)).toMatchObject({
         accessMode: "full",
         streaming: false,
       });

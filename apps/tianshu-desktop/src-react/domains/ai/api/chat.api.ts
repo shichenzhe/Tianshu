@@ -35,6 +35,15 @@ export interface RestoredApprovalItem {
   argSummary: string;
 }
 
+/** 中断可恢复轮（A2 批 Task 4）：chat:status.resumableTurn 载荷——渲染层
+ *  据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）。远程主机无
+ *  恢复通道（P1 简化口径），恒缺席 */
+export interface ResumableTurnInfo {
+  turnKey: string;
+  /** 最新 checkpoint 时间 ISO（尽力估计）；解析失败 null */
+  interruptedAt: string | null;
+}
+
 export interface ChatStatusResult {
   streaming: boolean;
   /** P3：会话工具权限模式（default 询问 / full 放行），切回会话恢复胶囊状态用 */
@@ -57,6 +66,8 @@ export interface ChatStatusResult {
   };
   /** A1 批 Task 5：重启恢复的待审行（活流挂起横幅仍由 tools 流态渲染） */
   pendingApprovals: RestoredApprovalItem[];
+  /** A2 批 Task 4：中断可恢复轮（在飞轮/孤儿幽灵不透——主进程判定单源） */
+  resumableTurn?: ResumableTurnInfo | null;
 }
 
 export default class ChatApi {
@@ -173,6 +184,15 @@ export default class ChatApi {
     return routeInvoke({ ch: "chat:stop", args: [sessionId] }, (connId) =>
       ServerApi.sessionAbort(sessionId, connId),
     );
+  }
+
+  /**
+   * 中断恢复·手动继续（A2 批 Task 4）：resume 原流（checkpoint 重放）。
+   * 本地专属通道——远程主机无恢复端点且 status 恒不透 resumableTurn
+   * （按钮不出现即无入口）
+   */
+  static async resumeTurn(sessionId: number, turnKey: string): Promise<void> {
+    return invoke<void>("chat:resumeTurn", sessionId, turnKey);
   }
 
   /** 上下文用量五类拆解（本地 ContextUsageBreakdown 与远程

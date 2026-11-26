@@ -5,9 +5,10 @@
  * 挂起按会话维度隔离——会话收尾作废只及本会话，跨会话并发流互不影响。
  * 持久化（A1 批 Task 5，消息级重建折中）：注入 persistence 时 request 落行、
  * settle/voidAll 删行；重启后 restore() 扫未决行重建内存表——恢复行无活流
- * 等待者（resolve=null），决议经 onRestoredDecision 以新输入续跑新流（原
- * LangGraph 流不恢复，全恢复 defer A2）；恢复行不重挂超时（挂起审批重启
- * 不丢的字面语义——消亡路径只剩决议与会话新流收尾作废）。
+ * 等待者（resolve=null），决议经 onRestoredDecision 回调续跑（A2 批 Task 4
+ * 起：先试 resume 原流——决议预注入本协调器，checkpoint 重放的工具节点
+ * 重触发审批即直通；checkpoint 丢失降级续新流）。恢复行不重挂超时（挂起
+ * 审批重启不丢的字面语义——消亡路径只剩决议与会话新流收尾作废）。
  */
 type Resolver = (approved: boolean) => void;
 
@@ -84,6 +85,18 @@ interface PendingEntry {
 
 export class ApprovalCoordinator {
   private pending = new Map<string, PendingEntry>();
+  /**
+   * 决议预注入注册表（A2 批 Task 4 裁定 2 重放+预注入）：恢复行决议
+   * resume 原流时先在此登记（sessionId 随行——voidAll 按会话清，防未消费
+   * 预注入泄漏误放行）；原流 checkpoint 重放 pending 工具节点时工具执行
+   * 重触发审批（同 toolCallId——源自 checkpoint 内 AIMessage，重放稳定），
+   * request 命中即按预注入值立即 resolve（不重挂审批卡与超时定时器）。
+   * 消费一次即失效（同 id 后续真实调用走正常挂起，不静默放行）
+   */
+  private preseeds = new Map<
+    string,
+    { sessionId: number; approved: boolean }
+  >();
   private readonly options?: ApprovalCoordinatorOptions;
 
   constructor(options?: ApprovalCoordinatorOptions) {
@@ -92,6 +105,21 @@ export class ApprovalCoordinator {
 
   get pendingCount(): number {
     return this.pending.size;
+  }
+
+  /**
+   * 决议预注入（A2 批 Task 4）：恢复行决议路径在发起 resume 前调用——
+   * 登记 (toolCallId → approved)，重放轮 request 命中即直通。仅注册不
+   * 校验挂起行在座：T5 行消费仍走 respond→settle 既有单一出口（settle
+   * 先删行再回调 onRestoredDecision，预注入注册晚于行消费——二者协同
+   * 而非重叠）；预注入值未消费时由会话轮收尾 voidAll 统一清（不跨轮泄漏）
+   */
+  preseedDecision(
+    toolCallId: string,
+    approved: boolean,
+    sessionId: number,
+  ): void {
+    this.preseeds.set(toolCallId, { sessionId, approved });
   }
 
   /** 重启恢复行列表（chat:status 待审卡渲染用；活流条目不含——横幅由流态渲染） */
@@ -112,6 +140,13 @@ export class ApprovalCoordinator {
     timeoutMs: number = APPROVAL_TIMEOUT_MS,
     context?: ApprovalRequestContext,
   ): Promise<boolean> {
+    // 预注入命中（A2 批 Task 4）：resume 重放轮的审批重触发直通——立即按
+    // 预注入值 resolve，消费一次即失效（不注册挂起、不落行、不挂超时）
+    const preseeded = this.preseeds.get(toolCallId);
+    if (preseeded !== undefined) {
+      this.preseeds.delete(toolCallId);
+      return Promise.resolve(preseeded.approved);
+    }
     const meta: ApprovalPendingMeta = {
       toolCallId,
       sessionId,
@@ -209,7 +244,8 @@ export class ApprovalCoordinator {
     }
   }
 
-  /** 会话收尾：作废该会话全部未决审批（resolve false），返回作废数量 */
+  /** 会话收尾：作废该会话全部未决审批（resolve false），返回作废数量；
+   *  同会话未消费预注入一并清（A2 批 Task 4——防跨轮泄漏误放行） */
   voidAll(sessionId: number): number {
     let count = 0;
     for (const [toolCallId, entry] of this.pending) {
@@ -224,6 +260,11 @@ export class ApprovalCoordinator {
       // 补删——防 voidAll 先行空删、insert 随后落行的孤儿行跨重启复活
       this.deleteRow(toolCallId, entry);
       count += 1;
+    }
+    for (const [toolCallId, preseed] of this.preseeds) {
+      if (preseed.sessionId === sessionId) {
+        this.preseeds.delete(toolCallId);
+      }
     }
     return count;
   }

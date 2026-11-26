@@ -278,7 +278,8 @@
     "UNKNOWN": "Unknown error",
     "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
     "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision",
-    "RUN_DECISION_INVALID": "Invalid approval decision (must be an approve/reject boolean)"
+    "RUN_DECISION_INVALID": "Invalid approval decision (must be an approve/reject boolean)",
+    "TASK_ALREADY_RUNNING": "The task is still running; wait for it to finish before retrying"
   },
   "settings": {
     "skills": "Open Skills Folder",

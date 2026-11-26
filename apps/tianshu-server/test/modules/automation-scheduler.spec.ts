@@ -793,17 +793,18 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     ).toBe(2);
   }, 25000);
 
-  it('A1 批 Task 4 review NF-9：manual（runNow 试跑）起源挂起 → 决议恢复不消耗调度相位（lastRunAt/nextRunAt 不动，恢复 run 不挂任务）', async () => {
-    // 模型脚本：prep 草稿（manual 挂起轮）→ publish 发布（恢复轮）
+  it('A1 批 Task 4 review NF-9 + final review F-1：manual（runNow 试跑）起源挂起 → 决议恢复不消耗相位，且调度解冻照常决策（恢复 run taskId=null 不再永久冻结任务）', async () => {
+    // 模型脚本：prep 草稿（manual 挂起轮）→ publish 发布（恢复轮）→
+    // prep 草稿（F-1 尾段解冻后的调度轮）
     let modelCalls = 0;
     const approveModel = {
       invoke: () => {
         modelCalls += 1;
-        if (modelCalls > 2) {
-          return Promise.reject(new Error('意外的第三次模型调用'));
+        if (modelCalls > 3) {
+          return Promise.reject(new Error('意外的超额模型调用'));
         }
         return Promise.resolve({
-          content: modelCalls === 1 ? '试跑草稿' : '已发布',
+          content: modelCalls % 2 === 1 ? '试跑草稿' : '已发布',
         });
       },
     };
@@ -862,6 +863,38 @@ describe('automation runner/scheduler 副本（GA-T5）', () => {
     expect(row.lastRunAt).toBeNull();
     expect(row.nextRunAt?.getTime()).toBe(future.getTime());
     expect(row.status).toBe('active');
+
+    // F-1 解冻锚（final review）：manual 起源挂起原行永为 interrupted、
+    // 恢复 run taskId=null 不进任务投影——冻结若只看任务投影，任务在此
+    // 后永久 noop（静默停摆）。相位摆到期后手动 tick：解冻须照常 execute
+    //（新调度 run 落库并挂起——其 taskId=X 成为新的图级最新冻结键）
+    await db.prisma.automationTask.update({
+      where: { id: task.id },
+      data: { nextRunAt: new Date() },
+    });
+    await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    await waitForDb(async () => {
+      const run = await db.prisma.automationRun.findFirst({
+        where: { taskId: task.id, id: { gt: resumedRunId } },
+      });
+      if (!run) throw new Error('解冻后未发射调度 run');
+    });
+    const scheduled = await db.prisma.automationRun.findFirstOrThrow({
+      where: { taskId: task.id, id: { gt: resumedRunId } },
+      orderBy: { id: 'desc' },
+    });
+    expect(scheduled.triggerType).toBe('schedule');
+    // 调度 run 执行至挂起（prep 消耗第 3 次模型调用）
+    await waitForDb(() => {
+      if (modelCalls !== 3) throw new Error('调度 run 未执行');
+    });
+    // 任务投影行 = 挂起原行 + 新调度 run（恢复 run taskId=null 不计入）
+    expect(
+      await db.prisma.automationRun.count({ where: { taskId: task.id } }),
+    ).toBe(2);
+    expect(
+      await db.prisma.automationRun.count({ where: { graphId: graph.id } }),
+    ).toBe(3);
   }, 20000);
 
   it('A1 批 Task 4 review NF-10：恢复 run 收尾窗口 tick 不重复拉起（任务 inflight 占位——run 行翻终态与 advanceTask 推相位两次提交非原子，单轮锚不可靠故 3 轮×风暴打点）', async () => {

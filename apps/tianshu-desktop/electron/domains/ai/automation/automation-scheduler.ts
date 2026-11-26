@@ -213,7 +213,8 @@ export default class AutomationScheduler {
       const tasks = await prisma.automationTask.findMany({
         where: { enabled: true, status: "active" },
       });
-      const { latestByTask, catchUpCounts } = await this.loadRunSnapshots();
+      const { latestByTask, latestGraphRun, catchUpCounts } =
+        await this.loadRunSnapshots();
       // 重试预算集(最新 run failed 且 attempt<3 可重试;delayMs=0 不看冷却,
       // 冷却期内同样不许 expire):once 非系统失败后 nextRunAt=null、status 仍
       // active,若决策树 !nextRunAt 先行 expire,任务会被上面的 active 过滤
@@ -232,12 +233,34 @@ export default class AutomationScheduler {
         // 补跑计数:本进程内已按 catchUp 触发的 run 数(错过窗口补跑上限
         // catchUpLimit 判定依据,批3A §6-1);第 5 参透传最新 run 终态——
         // interrupted/running 冻结决策(NF-1 止水,见 decideTick 注释)
+        // 冻结键（NF-1/NF-10 + F-1 解冻）：挂起/在途行须仍是该图全量
+        // run（含 taskId=null 的恢复/试运行行）的最新者——manual/event
+        // 起源挂起的恢复 run 不挂 taskId（NF-9 门控）、任务投影感知不到，
+        // 决议后按图级最新判定解冻（否则任务永久 noop 静默停摆）；graphId
+        // null 的 prompt 任务无此形态，维持状态原判
+        const frozenStatusOf = (taskId: number): string | undefined => {
+          const latestRun = latestByTask.get(taskId);
+          if (!latestRun) {
+            return undefined;
+          }
+          if (
+            latestRun.status !== "interrupted" &&
+            latestRun.status !== "running"
+          ) {
+            return latestRun.status;
+          }
+          return latestRun.graphId !== null &&
+            latestGraphRun.get(latestRun.graphId) !== latestRun.id
+            ? undefined
+            : latestRun.status;
+        };
+        const latestRunStatus = frozenStatusOf(task.id);
         const decision = decideTick(
           task,
           new Date(),
           this.processStartTime,
           catchUpCounts.get(task.id) ?? 0,
-          latestByTask.get(task.id)?.status,
+          latestRunStatus,
         );
         if (decision === "noop") {
           continue;
@@ -261,7 +284,7 @@ export default class AutomationScheduler {
           new Date(),
           this.processStartTime,
           catchUpCounts.get(task.id) ?? 0,
-          latestByTask.get(task.id)?.status,
+          latestRunStatus,
         );
         if (effective === "noop") {
           continue;
@@ -350,25 +373,31 @@ export default class AutomationScheduler {
     }
   }
 
-  /** 每 taskId 取最新一条 run(id 倒序取 500 条内首个)+ 本进程 catchUp 补跑
-   * 计数(批3A:决策七列——error 供可重试面判定,triggerType/startedAt 供
-   * 补跑计数;graphTrace 大 JSON 仍不搬) */
+  /** 每 taskId 取最新一条 run(id 倒序取 500 条内首个)+ 图级最新 run id
+   * 投影(final review F-1 解冻键)+ 本进程 catchUp 补跑计数(批3A:决策
+   * 列——error 供可重试面判定,triggerType/startedAt 供补跑计数;
+   * graphTrace 大 JSON 仍不搬) */
   private async loadRunSnapshots(): Promise<{
     latestByTask: Map<
       number,
       {
+        id: number;
+        graphId: number | null;
         status: string;
         attempt: number;
         finishedAt?: Date;
         error?: string | null;
       }
     >;
+    latestGraphRun: Map<number, number>;
     catchUpCounts: Map<number, number>;
   }> {
     const runs = await prisma.automationRun.findMany({
       orderBy: { id: "desc" },
       take: 500,
       select: {
+        id: true,
+        graphId: true,
         taskId: true,
         status: true,
         attempt: true,
@@ -381,20 +410,30 @@ export default class AutomationScheduler {
     const latest = new Map<
       number,
       {
+        id: number;
+        graphId: number | null;
         status: string;
         attempt: number;
         finishedAt?: Date;
         error?: string | null;
       }
     >();
+    // 图级最新行（F-1 解冻键）：含 taskId=null 行（图试运行/manual 起源
+    // 挂起的恢复 run——NF-9 门控下不挂任务，任务投影无法感知其存在）
+    const latestGraphRun = new Map<number, number>();
     const catchUpCounts = new Map<number, number>();
     for (const run of runs) {
+      if (run.graphId !== null && !latestGraphRun.has(run.graphId)) {
+        latestGraphRun.set(run.graphId, run.id);
+      }
       // 图试运行 run(taskId=null)不挂任务,不参与任务重试决策
       if (run.taskId === null) {
         continue;
       }
       if (!latest.has(run.taskId)) {
         latest.set(run.taskId, {
+          id: run.id,
+          graphId: run.graphId,
           status: run.status,
           attempt: run.attempt,
           finishedAt: run.finishedAt ?? undefined,
@@ -410,7 +449,7 @@ export default class AutomationScheduler {
         catchUpCounts.set(run.taskId, (catchUpCounts.get(run.taskId) ?? 0) + 1);
       }
     }
-    return { latestByTask: latest, catchUpCounts };
+    return { latestByTask: latest, latestGraphRun, catchUpCounts };
   }
 
   /** 重试扫描:按 run 反查 taskId 独立取任务行(不复用 tick 调度快照——once 失败任务 nextRunAt 已推进,仍需可重试) */

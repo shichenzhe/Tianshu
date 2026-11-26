@@ -255,6 +255,8 @@ describe("AutomationScheduler.tick 挂起相位冻结（NF-1 止血接线）", (
     vi.mocked(prisma.automationTask.findMany).mockResolvedValue([due as never]);
     vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
       {
+        id: 101,
+        graphId: 5,
         taskId: 1,
         status: "interrupted",
         attempt: 1,
@@ -264,6 +266,9 @@ describe("AutomationScheduler.tick 挂起相位冻结（NF-1 止血接线）", (
         startedAt: new Date(),
       } as never,
     ]);
+    // 重验经 findUnique 重读（仍到期——冻结在决策前拦下）
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(due as never);
     vi.mocked(executeTask).mockClear();
     vi.mocked(prisma.automationTask.update).mockClear();
     vi.mocked(prisma.automationRun.create).mockClear();
@@ -271,6 +276,44 @@ describe("AutomationScheduler.tick 挂起相位冻结（NF-1 止血接线）", (
     expect(executeTask).not.toHaveBeenCalled();
     expect(prisma.automationTask.update).not.toHaveBeenCalled();
     expect(prisma.automationRun.create).not.toHaveBeenCalled();
+  });
+
+  it("F-1：挂起行已非图级最新（manual 起源恢复 run taskId=null 落其上）→ 解冻照常 execute（否则 manual 试跑挂起决议后任务永久停摆）", async () => {
+    const scheduler = new AutomationScheduler();
+    const due = { ...base, nextRunAt: new Date() };
+    vi.mocked(prisma.automationTask.findMany).mockClear();
+    vi.mocked(prisma.automationTask.findMany).mockResolvedValue([due as never]);
+    vi.mocked(prisma.automationRun.findMany).mockResolvedValue([
+      // id 倒序快照：恢复 run（挂起原行反解门控 NF-9 下 taskId=null）
+      // 在上、挂起原行在下——任务投影取 interrupted 行、图级最新为恢复行
+      {
+        id: 102,
+        graphId: 5,
+        taskId: null,
+        status: "success",
+        attempt: 2,
+        finishedAt: new Date(),
+        error: null,
+        triggerType: "retry",
+        startedAt: new Date(),
+      },
+      {
+        id: 101,
+        graphId: 5,
+        taskId: 1,
+        status: "interrupted",
+        attempt: 1,
+        finishedAt: new Date(),
+        error: null,
+        triggerType: "manual",
+        startedAt: new Date(),
+      } as never,
+    ]);
+    vi.mocked(prisma.automationTask.findUnique).mockClear();
+    vi.mocked(prisma.automationTask.findUnique).mockResolvedValue(due as never);
+    vi.mocked(executeTask).mockClear();
+    await (scheduler as unknown as { tick: () => Promise<void> }).tick();
+    expect(executeTask).toHaveBeenCalledTimes(1);
   });
 
   it("最新 run 非 interrupted（success）→ 决策照常 execute（冻结不扩大面）", async () => {
@@ -385,6 +428,8 @@ describe("AutomationScheduler.loadLatestRuns 查询限量", () => {
       orderBy: { id: "desc" },
       take: 500,
       select: {
+        id: true,
+        graphId: true,
         taskId: true,
         status: true,
         attempt: true,

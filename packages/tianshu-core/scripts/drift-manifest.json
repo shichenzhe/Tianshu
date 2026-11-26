@@ -319,8 +319,8 @@
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/automation/automation-scheduler.ts",
       "serverPath": "src/modules/automation/automation-scheduler.ts",
       "baselineDiff": true,
-      "baselineLines": 164,
-      "note": "调度器（GA-T5 副本）：BrowserWindow 推送→publishAutomationChanged 钩子、NestJS 生命周期、tickMs 可配（config tianshu.automation.tickMs）；决策树/重试扫描逐行保持；2026-10-22 基线 +8：server 独有 automationStat 90 天裁剪段（onApplicationBootstrap fire-and-forget，controller 裁定有意分叉；mirror 对应物在 commons ensureEventStatMaintenance 启动链，不属 scheduler） 批3A（2026-11-05）基线 127→142 过账：重试指数退避（pickRetryTaskIds 按 attempt 走 @tianshu/core nextRetryDelay + isRetryableRunError 配置类不重试）+ 补跑上限 catchUpLimit（decideTick 第 4 参 missedCatchUps + loadRunSnapshots 七列快照含补跑计数）+ launch replayAt 重放相位 + tick 收尾 maybeRollupAutomationStats——双端同构落地，增量 15 = import 源差异（mirror ./schedule shim vs server @tianshu/core 直引）+ maybeTrim 挂点 prisma/this.prisma 既有形态在新段的再现，逐段语义同构；162→164 过账（A1 批 Task 4 review 修复波第三波 NF-10：tick 串行化标志 + 决策重验 findUnique 重读——双端对称同改，增量对位近消（+2 为注释行宽差异））"
+      "baselineLines": 150,
+      "note": "调度器（GA-T5 副本）：BrowserWindow 推送→publishAutomationChanged 钩子、NestJS 生命周期、tickMs 可配（config tianshu.automation.tickMs）；决策树/重试扫描逐行保持；2026-10-22 基线 +8：server 独有 automationStat 90 天裁剪段（onApplicationBootstrap fire-and-forget，controller 裁定有意分叉；mirror 对应物在 commons ensureEventStatMaintenance 启动链，不属 scheduler） 批3A（2026-11-05）基线 127→142 过账：重试指数退避（pickRetryTaskIds 按 attempt 走 @tianshu/core nextRetryDelay + isRetryableRunError 配置类不重试）+ 补跑上限 catchUpLimit（decideTick 第 4 参 missedCatchUps + loadRunSnapshots 七列快照含补跑计数）+ launch replayAt 重放相位 + tick 收尾 maybeRollupAutomationStats——双端同构落地，增量 15 = import 源差异（mirror ./schedule shim vs server @tianshu/core 直引）+ maybeTrim 挂点 prisma/this.prisma 既有形态在新段的再现，逐段语义同构；162→164 过账（A1 批 Task 4 review 修复波第三波 NF-10：tick 串行化标志 + 决策重验 findUnique 重读——双端对称同改，增量对位近消（+2 为注释行宽差异））；164→150 过账（A1 批 final review F-1：loadRunSnapshots 增图级最新行投影（id/graphId 两列 + latestGraphRun map）+ tick 冻结键 frozenStatusOf 图级最新判定——双端对称同改，本波快照段重排使既有授权分叉行对位相消回落）"
     },
     {
       "id": "automation-inflight",

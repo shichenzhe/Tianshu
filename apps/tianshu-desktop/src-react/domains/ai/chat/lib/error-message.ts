@@ -24,6 +24,9 @@ const ERROR_CODES = [
   "RUN_NOT_INTERRUPTED",
   // 决议类型硬化（Task 4 review NF-4）：IPC 乱值非布尔拒绝
   "RUN_DECISION_INVALID",
+  // 恢复通道任务在途互斥（Task 4 review NF-10）：同任务 run 在途时
+  // 决议/续跑拒绝（runNow 互斥同码同判）
+  "TASK_ALREADY_RUNNING",
   "ARCHIVED_SESSION",
   // workspace:listDir 沙箱越界（外指 symlink 展开出界等），DetailPanel 文件树
   "PATH_OUTSIDE_WORKSPACE",

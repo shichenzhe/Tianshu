@@ -100,3 +100,6 @@ export * from "./uitest/schema";
 // uitest 批 Task 2：执行核 runTestSteps（失败即停/单步限时/预算闸/
 // onDispose 回收）+ UitestDriver 注入面——T4 driver/T8 工具组/T9 重放消费
 export * from "./uitest/runner";
+// uitest 批 Task 3：ariaSnapshot 文本解析 + 语义定位链折算（spec R4，
+// 产物零 ref/idx）——T8 save_case 轨迹折算消费
+export * from "./uitest/aria";

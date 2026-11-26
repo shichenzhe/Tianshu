@@ -79,6 +79,27 @@ export function fileHistoryDir(): string {
   return appDataDir("file-history");
 }
 
+/** UI 测试（uitest）域数据子树根（T6）：运行截图、storageState、浏览器
+ * 二进制统一收敛（R9 不复用 artifact 表），下辖目录经具名函数取用 */
+export function uitestDir(): string {
+  return appDataDir("uitest");
+}
+
+/** 运行产物目录（截图证据 uitest/runs/<runId>/，repo.saveStepScreenshot） */
+export function uitestRunsDir(): string {
+  return path.join(uitestDir(), "runs");
+}
+
+/** storageState 文件目录（会话登录态导出，uitest_open 注入面） */
+export function uitestStorageStatesDir(): string {
+  return path.join(uitestDir(), "storage-states");
+}
+
+/** chromium 二进制安装目录（binary-resolver 首启下载缓存） */
+export function uitestBrowserDir(): string {
+  return path.join(uitestDir(), "browser");
+}
+
 /** JWT 密钥文件（数据分组根直下，随应用数据备份） */
 export function jwtSecretPath(): string {
   return path.join(appDataHome(), ".jwt-secret");

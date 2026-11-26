@@ -1,0 +1,129 @@
+/**
+ * UI 测试（uitest）chromium 二进制解析（T6，spec §4）：按注入的
+ * playwright-core browsers.json chromium revision 判定本地已装
+ * （installDir/chromium-<rev>/ 下递归找可执行文件）→ 未装则从 CDN
+ * （dbazure 镜像）下载 zip 解压到 installDir 再找 → 任一步失败降级
+ * 系统 Edge（channel）。纯逻辑零 electron（skill-installer 先例：node fs
+ * + adm-zip 直接引），fetch/exists/unzip 经 deps 注入可测；browsers.json
+ * 由调用方（T9 薄壳）读取后仅传 {revision}——本模块不读文件不锁版本。
+ * 降级是结果而非异常：source 供上层提示首启下载失败原因的展示口径。
+ */
+import AdmZip from "adm-zip";
+import { mkdir, readdir } from "node:fs/promises";
+import path from "node:path";
+
+export interface BinaryResolution {
+  executablePath: string | null;
+  channel: "msedge" | null;
+  source: "cached" | "downloaded" | "channel";
+}
+
+/** CDN（dbazure 镜像）chromium 构建包地址前缀 */
+const CDN_BASE =
+  "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium";
+
+/** 可执行文件名优先序（win → linux → mac 三布局全覆盖） */
+const EXECUTABLE_NAMES: readonly string[] = [
+  "chrome.exe",
+  "chrome",
+  "Chromium",
+  "chromium",
+];
+
+/** 下载/解压/复找任一环失败的统一降级结果（系统 Edge channel） */
+const CHANNEL_FALLBACK: BinaryResolution = {
+  executablePath: null,
+  channel: "msedge",
+  source: "channel",
+};
+
+export async function resolveChromiumBinary(deps: {
+  browsersJson: { revision: string };
+  platform: NodeJS.Platform;
+  installDir: string;
+  fetchImpl: (url: string) => Promise<ArrayBuffer>;
+  existsImpl: (p: string) => Promise<boolean>;
+  unzipImpl?: (zip: ArrayBuffer, dir: string) => Promise<void>;
+}): Promise<BinaryResolution> {
+  const { revision } = deps.browsersJson;
+  const installSubdir = path.join(deps.installDir, `chromium-${revision}`);
+
+  const cached = await findExecutable(installSubdir, deps.existsImpl);
+  if (cached) {
+    return { executablePath: cached, channel: null, source: "cached" };
+  }
+
+  try {
+    const zip = await deps.fetchImpl(
+      chromiumDownloadUrl(revision, deps.platform),
+    );
+    const unzip = deps.unzipImpl ?? unzipWithAdmZip;
+    await unzip(zip, deps.installDir);
+    const executablePath = await findExecutable(installSubdir, deps.existsImpl);
+    if (!executablePath) return CHANNEL_FALLBACK;
+    return { executablePath, channel: null, source: "downloaded" };
+  } catch {
+    return CHANNEL_FALLBACK;
+  }
+}
+
+/** 平台 → CDN 包名字：win32→win64 / darwin（arm64→mac-arm64、其他→mac）/
+ * 其余（linux 家族）→linux；arch 只在 darwin 布局分叉，读 process.arch */
+function cdnPlatformName(platform: NodeJS.Platform): string {
+  if (platform === "win32") return "win64";
+  if (platform === "darwin") {
+    return process.arch === "arm64" ? "mac-arm64" : "mac";
+  }
+  return "linux";
+}
+
+function chromiumDownloadUrl(
+  revision: string,
+  platform: NodeJS.Platform,
+): string {
+  return `${CDN_BASE}/${revision}/chromium-${cdnPlatformName(platform)}.zip`;
+}
+
+/**
+ * 目录下递归收集可执行候选（名字精确匹配 EXECUTABLE_NAMES，仅普通文件；
+ * 目录缺失/不可读按无候选计），按文件名优先序、同级路径字典序保确定性；
+ * 候选还需 existsImpl 认可（fs 注入闸——扫描见名与实际可用解耦，测试 seam）。
+ */
+async function findExecutable(
+  dir: string,
+  existsImpl: (p: string) => Promise<boolean>,
+): Promise<string | null> {
+  const candidates = await collectExecutableCandidates(dir);
+  for (const candidate of candidates) {
+    if (await existsImpl(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function collectExecutableCandidates(dir: string): Promise<string[]> {
+  const targets = new Set<string>(EXECUTABLE_NAMES);
+  const hits: string[] = [];
+  const queue = [dir];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === undefined) break;
+    const entries = await readdir(current, { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) queue.push(full);
+      else if (entry.isFile() && targets.has(entry.name)) hits.push(full);
+    }
+  }
+  const priority = (p: string): number =>
+    EXECUTABLE_NAMES.indexOf(path.basename(p));
+  return hits.sort((a, b) => priority(a) - priority(b) || a.localeCompare(b));
+}
+
+/** 缺省解压：adm-zip 全量解压到 installDir（zip 内自带 chromium-<rev>/
+ * 顶层目录），overwrite 容忍半截残留重试；目录先递归建齐 */
+async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await new AdmZip(Buffer.from(zip)).extractAllToAsync(dir, true);
+}

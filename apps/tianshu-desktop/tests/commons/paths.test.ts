@@ -28,6 +28,10 @@ import {
   projectsDir,
   fileHistoryDir,
   jwtSecretPath,
+  uitestDir,
+  uitestRunsDir,
+  uitestStorageStatesDir,
+  uitestBrowserDir,
 } from "../../electron/commons/paths";
 
 describe("tianshuRoot / appDataHome", () => {
@@ -58,6 +62,15 @@ describe("具名数据目录", () => {
     expect(projectsDir()).toBe(path.join(appDataHome(), "projects"));
     expect(fileHistoryDir()).toBe(path.join(appDataHome(), "file-history"));
     expect(jwtSecretPath()).toBe(path.join(appDataHome(), ".jwt-secret"));
+  });
+
+  it("uitest 子树（T6）：根/runs/storage-states/browser 逐级落分组下", () => {
+    packaged.value = true;
+    const uitest = path.join(appDataHome(), "uitest");
+    expect(uitestDir()).toBe(uitest);
+    expect(uitestRunsDir()).toBe(path.join(uitest, "runs"));
+    expect(uitestStorageStatesDir()).toBe(path.join(uitest, "storage-states"));
+    expect(uitestBrowserDir()).toBe(path.join(uitest, "browser"));
   });
 
   it("开发分组下同名解析（防硬编码生产路径）", () => {

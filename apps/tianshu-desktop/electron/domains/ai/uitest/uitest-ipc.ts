@@ -364,7 +364,7 @@ export function registerUitestIpc(): void {
 
   handleUser(
     "uitest:runList",
-    async (_event, userId, caseId: unknown, limit: unknown) => {
+    async (_event, userId, caseId: unknown, limit: unknown, slim: unknown) => {
       const id = requireIntId(caseId, "caseId");
       // testRun 无 userId 列：先验用例归属（null 拒绝——不泄露运行史）
       const owned = await UitestRepo.getCase(id, userId);
@@ -373,7 +373,8 @@ export function registerUitestIpc(): void {
         typeof limit === "number" && Number.isInteger(limit) && limit > 0
           ? limit
           : undefined;
-      return UitestRepo.listRuns(id, take);
+      // slim（徽标查询）严格 boolean true 才剔除快照大列，其余缺省全量
+      return UitestRepo.listRuns(id, take, slim === true);
     },
   );
 

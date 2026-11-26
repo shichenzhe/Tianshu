@@ -198,12 +198,19 @@ export class UitestApi {
     return invoke<UitestRunSummary>("uitest:runCase", caseId);
   }
 
-  /** 某用例运行历史（最新在前；limit 缺省全量） */
+  /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主
+   *  进程 omit 剔除 stepsSnapshotJson 大列——徽标查询只读摘要列（slim 行
+   *  不含该字段，消费方勿读），详情展开不传取全量 */
   static async runList(
     caseId: number,
-    limit?: number,
+    opts?: { limit?: number; slim?: boolean },
   ): Promise<UitestRunRow[]> {
-    const rows = await invoke<RunWireRow[]>("uitest:runList", caseId, limit);
+    const rows = await invoke<RunWireRow[]>(
+      "uitest:runList",
+      caseId,
+      opts?.limit,
+      opts?.slim === true,
+    );
     return rows.map(toRunRow);
   }
 

@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
-import { parseSteps, type UitestStep } from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core";
 import {
   UitestApi,
   type UitestCaseRow,
@@ -29,6 +29,7 @@ import {
 } from "../api/uitest.api";
 import {
   kindLabelKey,
+  parseStepsOrEmpty,
   stepStatusKey,
   stepSummaryText,
   triggerTypeKey,
@@ -55,15 +56,6 @@ const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
   failed: "text-destructive",
   skipped: "text-muted-foreground",
 };
-
-/** 快照解析（失败仅得空列表，摘要退化为结果行 action） */
-function snapshotOf(stepsJson: string): UitestStep[] {
-  try {
-    return parseSteps(stepsJson);
-  } catch {
-    return [];
-  }
-}
 
 /** 失败步截图预览：缩略图点击弹出放大 Dialog；读取失败占位文案 */
 function StepScreenshot({
@@ -199,7 +191,7 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
   const navigate = useNavigate();
   const { run, steps } = detail;
   const snapshot = useMemo(
-    () => snapshotOf(run.stepsSnapshotJson),
+    () => parseStepsOrEmpty(run.stepsSnapshotJson),
     [run.stepsSnapshotJson],
   );
 

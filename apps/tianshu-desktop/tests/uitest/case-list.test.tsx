@@ -137,6 +137,11 @@ describe("CaseListView 行渲染与徽标", () => {
     expect((await screen.findByText("通过")).className).toContain("emerald");
     expect(screen.getByText("失败").className).toContain("destructive");
     expect(screen.getByText("未运行").className).toContain("bg-secondary");
+    // 徽标查询走 slim：只取最近一条 + 主进程剔除步骤快照大列
+    expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledWith(1, {
+      limit: 1,
+      slim: true,
+    });
   });
 
   it("行内重放按钮存在（每行一个，aria-label 运行）", async () => {

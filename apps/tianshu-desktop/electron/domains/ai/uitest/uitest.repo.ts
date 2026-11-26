@@ -19,6 +19,9 @@ export type TestCaseRow = NonNullable<
 export type TestRunRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testRun.findFirst>>
 >;
+/** 运行行 slim 变体：omit 掉 stepsSnapshotJson 大列（列表徽标查询只需
+ *  摘要列；快照详情展开另走 getRunWithSteps 全量） */
+export type TestRunSlimRow = Omit<TestRunRow, "stepsSnapshotJson">;
 export type TestStepResultRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testStepResult.findFirst>>
 >;
@@ -195,12 +198,20 @@ export default class UitestRepo {
     });
   }
 
-  /** 运行历史：自增 id 即时间序（startedAt 无并列歧义），最新在前 */
-  static async listRuns(caseId: number, limit?: number): Promise<TestRunRow[]> {
+  /** 运行历史：自增 id 即时间序（startedAt 无并列歧义），最新在前；
+   *  slim=true 经 findMany omit 剔除 stepsSnapshotJson 大列（缺省 false
+   *  行为不变）。返回类型统一收窄到 slim 变体：全列行为是其超集，且现
+   *  无调用方消费 listRuns 结果的 stepsSnapshotJson */
+  static async listRuns(
+    caseId: number,
+    limit?: number,
+    slim?: boolean,
+  ): Promise<TestRunSlimRow[]> {
     return prisma.testRun.findMany({
       where: { caseId },
       orderBy: { id: "desc" },
       ...(limit !== undefined ? { take: limit } : {}),
+      ...(slim === true ? { omit: { stepsSnapshotJson: true } } : {}),
     });
   }
 

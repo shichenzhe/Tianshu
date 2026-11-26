@@ -371,6 +371,23 @@ describe("运行查询", () => {
     });
   });
 
+  it("listRuns：slim=true 注入 omit 剔除 stepsSnapshotJson 大列，缺省不带 omit 键", async () => {
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    await UitestRepo.listRuns(1, 1, true);
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
+      where: { caseId: 1 },
+      orderBy: { id: "desc" },
+      take: 1,
+      omit: { stepsSnapshotJson: true },
+    });
+    // 缺省 slim：findMany 参数无 omit 键（行为不变，全列返回）
+    await UitestRepo.listRuns(1);
+    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
+      where: { caseId: 1 },
+      orderBy: { id: "desc" },
+    });
+  });
+
   it("getRunWithSteps：归属校验经 case（run 无 userId 列），steps 按 stepIndex 升序", async () => {
     const run = makeRunRow({ id: 11, caseId: 1 });
     prismaStub.testRun.findUnique.mockResolvedValue(run);

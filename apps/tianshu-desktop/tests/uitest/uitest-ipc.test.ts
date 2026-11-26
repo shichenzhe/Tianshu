@@ -216,6 +216,24 @@ describe("uitest:runList 越权防护（testRun 无 userId 列）", () => {
       take: 20,
     });
   });
+
+  it("归属通过 → 透传 slim 入参（true 注入 omit 剔除快照大列；未传不带 omit 键）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    await handler("uitest:runList")(undefined, UID, 5, 1, true);
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
+      where: { caseId: 5 },
+      orderBy: { id: "desc" },
+      take: 1,
+      omit: { stepsSnapshotJson: true },
+    });
+    // slim 未传（详情展开全量）：findMany 参数无 omit 键，行为不变
+    await handler("uitest:runList")(undefined, UID, 5);
+    expect(prismaStub.testRun.findMany).toHaveBeenLastCalledWith({
+      where: { caseId: 5 },
+      orderBy: { id: "desc" },
+    });
+  });
 });
 
 describe("uitest:runGet / screenshotRead", () => {

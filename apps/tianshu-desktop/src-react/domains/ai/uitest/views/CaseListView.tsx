@@ -3,8 +3,9 @@
  * 用例列表（T11，automation TaskListView/TaskRow 先例风格）：工具栏
  * （新建/刷新）+ 行列表 + 空态（T12 去表头——行布局非表格式，列宽不
  * 受控）。行 = 名称（标签徽标）/入口地址
- * （副行含最近运行时间）/最近结果徽标（per 行 runList(id,1) 取最近一次
- * run：passed 绿 failed|error 红 未运行 灰）/启停开关（caseUpdate
+ * （副行含最近运行时间）/最近结果徽标（per 行
+ * runList(id,{limit:1,slim:true}) 取最近一次 run——slim 剔除步骤快照
+ * 大列：passed 绿 failed|error 红 未运行 灰）/启停开关（caseUpdate
  * enabled）/行内重放（runCase）/删除（确认弹层）；行点击进详情页。
  * 列表态回填 uitest.store（T10 契约）；查询失败显式错误态 + 重试，
  * 不静默伪装空态。当前工作空间取 workspaces 首个（列表域无会话选中
@@ -79,7 +80,8 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const { data: lastRuns = [] } = useQuery({
     queryKey: ["uitest", "lastRun", row.id],
-    queryFn: () => UitestApi.runList(row.id, 1),
+    // slim：徽标只读 status，主进程剔除步骤快照大列（快照详情展开另走 runGet）
+    queryFn: () => UitestApi.runList(row.id, { limit: 1, slim: true }),
   });
   const tags = parseTags(row.tagsJson);
 

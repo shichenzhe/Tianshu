@@ -10,9 +10,9 @@
  * prompt 经 sessionStorage 传给 /module/ai/new（新建任务页挂载时读取
  * 一次即清，预填不自动发送）；key 单份在此，跨域只读字符串。
  */
-import { parseSteps, type UitestStep } from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core";
 import type { UitestCaseRow, UitestRunDetail } from "../api/uitest.api";
-import { kindLabelKey } from "./display";
+import { kindLabelKey, parseStepsOrEmpty } from "./display";
 
 /** 新建任务页读取的 sessionStorage key（写入方 = RunDetail） */
 export const HEAL_PROMPT_STORAGE_KEY = "uitest-heal-prompt";
@@ -29,22 +29,13 @@ interface HealPromptBase {
   steps: UitestRunDetail["steps"];
 }
 
-/** 快照解析（失败仅得空列表，不拦 prompt 组装） */
-function snapshotSteps(stepsJson: string): UitestStep[] {
-  try {
-    return parseSteps(stepsJson);
-  } catch {
-    return [];
-  }
-}
-
 /** 失败步 +/- 相邻窗口（失败步分布在快照两端时仍按连续区间切）；
  *  返回切片 JSON 与切片起始步序号（窗口省略前缀，序号有偏移） */
 function windowedStepsJson(
   stepsJson: string,
   failedIndices: number[],
 ): { json: string; start: number } | null {
-  const steps = snapshotSteps(stepsJson);
+  const steps = parseStepsOrEmpty(stepsJson);
   if (steps.length === 0 || failedIndices.length === 0) return null;
   const start = Math.max(0, Math.min(...failedIndices) - HEAL_STEP_WINDOW);
   const end = Math.min(
@@ -80,7 +71,7 @@ function compose(
   stepsJson: string,
   omittedNote: string,
 ): string {
-  const snapshot = snapshotSteps(base.run.stepsSnapshotJson);
+  const snapshot = parseStepsOrEmpty(base.run.stepsSnapshotJson);
   const failedSteps = base.steps
     .filter((step) => step.status === "failed")
     .map((step) => failedStepLine(t, snapshot, step))

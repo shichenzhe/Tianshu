@@ -21,6 +21,7 @@ import ContextBar from "../components/ContextBar";
 import NewTaskInputCard from "../components/NewTaskInputCard";
 import PromptChips from "../components/PromptChips";
 import { cn } from "@/lib/utils";
+import { HEAL_PROMPT_STORAGE_KEY } from "@/domains/ai/uitest/lib/heal-prompt";
 
 export default function NewTaskView() {
   const { t } = useTranslation(["newTask", "common"]);
@@ -50,10 +51,11 @@ export default function NewTaskView() {
 
   // 外部预填（uitest 域「让 AI 修复」经 sessionStorage 传递 prompt，
   // T12）：挂载时读取一次即清除；只填输入框不自动发送，用户确认后发
+  // （key 单份在 uitest/lib/heal-prompt，写入方 = RunDetail）
   useState(() => {
-    const prompt = sessionStorage.getItem("uitest-heal-prompt");
+    const prompt = sessionStorage.getItem(HEAL_PROMPT_STORAGE_KEY);
     if (prompt !== null) {
-      sessionStorage.removeItem("uitest-heal-prompt");
+      sessionStorage.removeItem(HEAL_PROMPT_STORAGE_KEY);
       useNewTaskStore.getState().setContent(prompt);
     }
   });

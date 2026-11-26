@@ -17,5 +17,6 @@ export class Constants {
     process.env.SKILLHUB_API_KEY ?? "skh-your-api-key";
   // 数据库版本（v1 为发布前全量建表脚本，已合并 v2–v14 全部变更；发布后
   // schema 变更再 +1 并在 script/ 下建 vN 目录）
-  static readonly DATABASE_VERSION: number = 1;
+  // v2 = uitest 三表（spec 2026-11-26 §3：testCase/testRun/testStepResult）
+  static readonly DATABASE_VERSION: number = 2;
 }

@@ -586,3 +586,61 @@ model appDefinition {
 
   @@index([userId])
 }
+
+// UI 测试域三表（uitest spec 2026-11-26 §3，v2 增量——script/v2/
+// upgrade-table.sql 双轨）：用例（步骤序列化 JSON）/运行（触发、状态、
+// 计数、执行时快照）/步骤结果（断言 diff、错误分类、截图相对路径）。
+// 截图等证据存数据根 uitest/ 子树（R9：不复用 artifact 表——其
+// sessionId NOT NULL 且 relPath 绑 workspace 目录，replay run 无会话）
+model testCase {
+  id                  Int       @id @default(autoincrement())
+  userId              Int
+  workspaceId         Int
+  name                String
+  description         String?
+  baseUrl             String? // 被测系统入口，goto 步骤相对地址的基准
+  stepsJson           String // 步骤数组（@tianshu-core zod schema 序列化）
+  tagsJson            String?
+  enabled             Boolean   @default(true)
+  storageStateRelPath String? // 登录态文件相对路径（数据根 uitest/ 下；内容不落库）
+  createdBySessionId  Int?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  lastRunAt           DateTime?
+
+  @@index([userId, workspaceId])
+}
+
+model testRun {
+  id                Int       @id @default(autoincrement())
+  caseId            Int
+  triggerType       String // replay | ai | heal
+  status            String // running | passed | failed | error
+  passedSteps       Int       @default(0)
+  failedSteps       Int       @default(0)
+  totalSteps        Int       @default(0)
+  durationMs        Int?
+  sessionId         Int? // ai/heal 触发时的会话；replay 为空
+  stepsSnapshotJson String // 执行时步骤快照（自愈/审计依据，用例后续改动不覆盖）
+  error             String?
+  startedAt         DateTime  @default(now())
+  finishedAt        DateTime?
+
+  @@index([caseId])
+  @@index([startedAt])
+}
+
+model testStepResult {
+  id             Int      @id @default(autoincrement())
+  runId          Int
+  stepIndex      Int
+  stepKind       String // goto | act | extract | expect | wait | screenshot
+  action         String? // act 细分：click/fill/select/press/hover/scroll
+  status         String // passed | failed | skipped
+  detail         String? // 断言 diff 摘要 / 错误分类与消息 / extract 步骤的抽取 JSON
+  durationMs     Int?
+  screenshotPath String? // 相对数据根 uitest/runs/<runId>/step-<n>.png，专用预览 IPC
+  startedAt      DateTime @default(now())
+
+  @@index([runId])
+}

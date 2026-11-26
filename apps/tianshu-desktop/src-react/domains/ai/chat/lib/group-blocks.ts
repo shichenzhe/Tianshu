@@ -135,12 +135,17 @@ export interface ConfirmFormPanelItem {
 }
 
 /** 成员报告条目（memberReport 块分流，专家团可观测性批）：成员补全产出的
- *  正文位折叠卡（MemberReportCard 呈现），独立于思考面板 */
+ *  正文位折叠卡（MemberReportCard 呈现），独立于思考面板。A2 批 Task 2
+ *  增运行态：state running 时 Card 展开渲染渐进 content + steps 工具步骤行 */
 export interface MemberReportPanelItem {
   memberName: string;
   task: string;
   content: string;
   round: number;
+  /** 运行态：缺席/done 按完成卡渲染（历史块兼容） */
+  state?: "running" | "done" | "error";
+  /** 工具步骤行（running 态渐进追加；落库块不带） */
+  steps?: string[];
 }
 
 export interface GroupedBlocks {
@@ -307,6 +312,8 @@ export function groupBlocks(blocks: MessageBlock[]): GroupedBlocks {
           task: block.task,
           content: block.content,
           round: block.round,
+          state: block.state,
+          steps: block.steps,
         });
         break;
     }

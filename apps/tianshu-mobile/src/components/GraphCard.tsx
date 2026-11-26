@@ -20,13 +20,14 @@ import {
 } from "@/store/orchestration.store";
 import { useThemeColors } from "@/store/theme";
 
-/** 五态徽标色（语义固定色，非主题强调色）：运行蓝/成功绿/失败红/中止橙/排队灰 */
+/** 六态徽标色（语义固定色，非主题强调色）：运行蓝/成功绿/失败红/中止橙/排队灰/待决议琥珀（interrupted = approve 挂起，A1 批 Task 4） */
 const STATE_STYLE: Record<GraphRunStatus, { fg: string; bg: string }> = {
   queued: { fg: "#8E8E93", bg: "#8E8E9324" },
   running: { fg: "#2563eb", bg: "#3b82f622" },
   succeeded: { fg: "#16a34a", bg: "#22c55e22" },
   failed: { fg: "#FF3B30", bg: "#FF3B3022" },
   aborted: { fg: "#ea580c", bg: "#f9731622" },
+  interrupted: { fg: "#d97706", bg: "#f59e0b22" },
 };
 
 /** 终态详情长度上限（Alert 弹窗可读性） */

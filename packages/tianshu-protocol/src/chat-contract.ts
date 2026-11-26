@@ -66,6 +66,32 @@ export type ChatStreamChunk =
       toolCallId: string;
       toolName: string;
       argSummary: string;
+    }
+  | {
+      /**
+       * 专家团成员流式增量（A2 批 Task 2，spec 2026-11-26 裁定 4）：成员
+       * agent 循环的产出渐进反馈——成员引擎 chunk 由 member-loop 包装本型
+       * 经主理人流转发（成员审批链 chunk 例外：awaiting-approval /
+       * approval-request 与决议后终态原样透传，供渲染层复用既有审批横幅
+       * 链）；前端按 memberId#round 双键路由进流式 memberReport 卡。
+       * 控制端（mobile/server-face）不消费的未知型原样透传不炸
+       */
+      type: "member-update";
+      /** 成员 id（dispatch args.member；路由键之一） */
+      memberId: string;
+      /** 成员名（展示用） */
+      memberName: string;
+      /** 当次请求内第几次成员调度（1 起，dispatch 发起时分配；路由键之二——
+       *  同成员串行两轮分卡） */
+      round: number;
+      /** text = 成员正文增量（渐进 content）；tool = 工具步骤行（steps 追加） */
+      phase: "tool" | "text";
+      text: string;
+      /** 任务描述（dispatch args.task）：仅每轮成员的首个 memberUpdate 携带
+       *  （running 卡头部展示，消费侧首见锁定） */
+      task?: string;
+      /** 成员循环收敛标记（卡态 running → done；落库 memberReport 块顶替） */
+      done?: boolean;
     };
 
 export interface TextBlock {
@@ -152,6 +178,15 @@ export interface MemberReportBlock {
   content: string;
   /** 当次请求内第几次成员调度（1 起） */
   round: number;
+  /**
+   * 运行态（A2 批 Task 2 流式批）：running = 成员循环进行中（仅流式
+   * memberUpdate 路径构造，落库块恒不带 running）；缺席或 done = 已完成
+   * （历史块无字段默认按 done 渲染；withMemberReportBlocks done 后插块
+   * 路径维持不带字段——实时路径优先，两路兼容）
+   */
+  state?: "running" | "done" | "error";
+  /** 工具步骤行摘要（running 态渐进追加；done 后插块路径不携带） */
+  steps?: string[];
 }
 
 export type MessageBlock =

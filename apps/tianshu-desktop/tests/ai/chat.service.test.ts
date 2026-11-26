@@ -294,7 +294,7 @@ import {
 } from "../../electron/domains/ai/agent/recommend-expert-tool";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
 import type { ToolGroupGate } from "../../electron/domains/ai/agent/tool-groups";
-import { dialog, ipcMain } from "electron";
+import { BrowserWindow, dialog, ipcMain } from "electron";
 import {
   grantExternalPaths,
   resetExternalGrants,
@@ -307,6 +307,7 @@ import { tmpdir } from "node:os";
 import nodePath from "node:path";
 import { appDataHome } from "../../electron/commons/paths";
 import type { ChatModelParams } from "../../electron/domains/ai/chat/param-merge";
+import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
 
 /** 工厂替身返回面（createChatModel mock 产物形状） */
 type BaseChatModelLike = { invoke: ReturnType<typeof vi.fn> };
@@ -3751,5 +3752,153 @@ describe("ChatService 审批挂起持久化（A1 批 Task 5）", () => {
     await vi.waitFor(() =>
       expect(prismaStub.approvalPendingRows).toHaveLength(0),
     );
+  });
+});
+
+/**
+ * 成员流式转发链（A2 批 Task 2）：memberHost.onChunk 装配后，成员循环
+ * chunk 经主理人流（this.emit 全窗口广播）到达渲染层——memberUpdate 包装
+ * 增量到达、成员文本不漏入主 text-delta 流、dispatch 工具块照旧（协议
+ * 不变的渲染面锚）。全链路替身：createChatModel 同一 scripted 模型按
+ * 调用序消费脚本（主理人 → 成员 → 主理人终答）
+ */
+describe("ChatService 成员流式转发（A2 批 Task 2 memberUpdate）", () => {
+  type MemberUpdateChunk = Extract<ChatStreamChunk, { type: "member-update" }>;
+
+  it("专家团 send：成员 chunk 包装 memberUpdate 经主理人流推送，成员文本不漏入主文本流", async () => {
+    // 渲染层广播捕获：伪窗口 webContents.send 收集 chat:stream:1 chunk
+    const sent: Array<[string, unknown]> = [];
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([
+      {
+        webContents: {
+          isDestroyed: () => false,
+          send: (...args: [string, unknown]) => {
+            sent.push(args);
+          },
+        },
+      },
+    ] as never);
+    // 脚本三段：主理人 dispatch 工具调用 → 成员文本 → 主理人终答
+    const { model } = scriptedChatModel([
+      {
+        steps: [
+          {
+            kind: "tool",
+            toolCallId: "d1",
+            toolName: "dispatch",
+            input: { member: "macro-analyst", task: "评估宏观" },
+          },
+        ],
+      },
+      { steps: [{ kind: "text" as const, delta: "成员结论" }] },
+      {
+        steps: [{ kind: "text" as const, delta: "最终回答" }],
+        usage: { input: 9, output: 9 },
+      },
+    ]);
+    (createChatModel as unknown as Mock).mockImplementation(() => model);
+    assembleReads.model.findUnique.mockResolvedValue({
+      id: 5,
+      providerId: 1,
+      modelId: "m",
+      temperature: null,
+      topP: null,
+      maxTokens: null,
+      contextWindow: null,
+    });
+    assembleReads.provider.findUnique.mockResolvedValue({
+      id: 1,
+      type: "openai-compatible",
+      baseUrl: "https://x.example/v1",
+      apiKey: "k",
+      extraHeaders: null,
+    });
+    assembleReads.assistant.findUnique.mockResolvedValue({
+      id: 1,
+      systemPrompt: "你是交易团主理人。",
+      temperature: null,
+      topP: null,
+      maxTokens: null,
+      expertType: "team",
+      members: JSON.stringify([
+        {
+          id: "macro-analyst",
+          name: "顾大局",
+          profession: "宏观分析师",
+          systemPrompt: "宏观分析……",
+        },
+      ]),
+    });
+    prismaStub.messages = [];
+    const sessions = {
+      getSession: vi.fn().mockResolvedValue({
+        id: 1,
+        userId: 1,
+        assistantId: 1,
+        archivedAt: null,
+        workspaceId: null,
+        projectId: null,
+        mode: null,
+        compactedUpToId: null,
+        summary: null,
+        title: "已命名",
+      }),
+      getEffectiveModelId: vi.fn().mockResolvedValue(5),
+      getWorkspace: vi.fn().mockResolvedValue(null),
+      setSessionModel: vi.fn().mockResolvedValue(undefined),
+      appendMessage: vi.fn().mockResolvedValue(undefined),
+      autotitleIfDefault: vi.fn().mockResolvedValue(undefined),
+      updateSummary: vi.fn().mockResolvedValue(undefined),
+      renameSession: vi.fn().mockResolvedValue(undefined),
+    };
+    const service = new ChatService(sessions as unknown as SessionRepository);
+
+    await service.send({ sessionId: 1, content: "分头调研" }, 1);
+
+    const chunks = sent
+      .filter(([channel]) => channel === "chat:stream:1")
+      .map(([, chunk]) => chunk as ChatStreamChunk);
+    const memberUpdates = chunks.filter(
+      (chunk): chunk is MemberUpdateChunk => chunk.type === "member-update",
+    );
+    // 成员文本经 memberUpdate 到达渲染层（memberId/名/轮次/任务/渐进文本）
+    expect(memberUpdates).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          memberId: "macro-analyst",
+          memberName: "顾大局",
+          round: 1,
+          phase: "text",
+          text: "成员结论",
+          task: "评估宏观",
+        }),
+      ]),
+    );
+    // 收敛 done 翻转与 finish 收尾在场
+    expect(memberUpdates.some((chunk) => chunk.done)).toBe(true);
+    expect(chunks.some((chunk) => chunk.type === "finish")).toBe(true);
+    // 主文本流零污染：text-delta 仅主理人终答（成员文本只进 memberUpdate）
+    expect(
+      chunks
+        .filter((chunk) => chunk.type === "text-delta")
+        .map((chunk) => (chunk as { text: string }).text)
+        .join(""),
+    ).toBe("最终回答");
+    // dispatch 工具块照旧进主工具流（协议不变的渲染面锚）
+    expect(
+      chunks.some(
+        (chunk) =>
+          chunk.type === "tool-update" &&
+          chunk.toolName === "dispatch" &&
+          chunk.state === "done",
+      ),
+    ).toBe(true);
+  });
+
+  afterEach(() => {
+    vi.mocked(BrowserWindow.getAllWindows).mockReturnValue([]);
+    (createChatModel as unknown as Mock).mockImplementation(() => ({
+      invoke: invokeStub,
+    }));
   });
 });

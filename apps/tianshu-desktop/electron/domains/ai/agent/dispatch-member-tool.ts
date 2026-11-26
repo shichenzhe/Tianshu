@@ -1,7 +1,7 @@
 /**
  * dispatch 内置工具（专家团二期 T3）：主理人按 id 调度一名团队
  * 成员独立分析——A2 批 Task 1 起成员为完整 agent 循环（runMemberAgent
- * 装配：受限只读工具集 + recursionLimit 12 + token 预算钳制，见
+ * 装配：受限只读工具集 + maxSteps 12 + token 预算钳制，见
  * agent/member-loop.ts），经 deps.runMember 驱动，产出报告原文回喂主理人
  * （不落库不外显）。只发起模型调用与只读工具 → kind:"read" 免审批；
  * 纯 Node 实现（禁止 import electron），vitest 直测

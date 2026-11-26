@@ -50,7 +50,15 @@ function isValidBlock(block: unknown): block is MessageBlock {
         typeof b.memberName === "string" &&
         typeof b.task === "string" &&
         typeof b.content === "string" &&
-        typeof b.round === "number"
+        typeof b.round === "number" &&
+        // A2 批 Task 2 运行态字段（可选）：在场才校验形状，老块零影响
+        (b.state === undefined ||
+          b.state === "running" ||
+          b.state === "done" ||
+          b.state === "error") &&
+        (b.steps === undefined ||
+          (Array.isArray(b.steps) &&
+            b.steps.every((step) => typeof step === "string")))
       );
     default:
       return false;

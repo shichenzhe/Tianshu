@@ -36,6 +36,8 @@ const STATUS_KEY: Record<AutomationRunStatus, string> = {
   success: "statusSuccess",
   failed: "statusFailed",
   skipped: "statusSkipped",
+  // interrupted = approve 节点挂起待人工决议（A1 批 Task 4；桌面端同语义）
+  interrupted: "statusInterrupted",
 };
 
 /** 节点失败结构（trace error 同构：code/toolName/message/detail 全可选） */

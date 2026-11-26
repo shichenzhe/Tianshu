@@ -2001,12 +2001,30 @@ export default class ChatService {
     ) {
       return base;
     }
-    const memberHost: MemberHostCtx = {
+    // 成员 chunk 经主理人流转发（A2 批 Task 2 裁定 4）：memberUpdate 增量
+    // 与成员审批链 chunk 快照累积 + 全窗口广播同主循环 for-await 面——
+    // 切回会话快照含成员审批横幅态；sessionId null（图执行无会话）无处
+    // 可推，跳过（team 装配理论上不达，防御）
+    const forwardMemberChunk = (chunk: ChatStreamChunk): void => {
+      const streamSessionId = agent.sessionId;
+      if (streamSessionId === null) {
+        return;
+      }
+      if (this.aborts.has(streamSessionId)) {
+        this.accumulateSnapshot(streamSessionId, chunk);
+      }
+      this.emit(streamSessionId, chunk);
+    };
+    // 调度序号（memberUpdate round 字段源）：runMember 发起时递增分配，
+    // 并行成员各持入口快照；流式卡按 memberId#round 分卡
+    let memberRoundSeq = 0;
+    const memberHost: Omit<MemberHostCtx, "round"> = {
       model: team.memberModel,
       toolDefinitions: base,
       agent,
       toTools: toLangChainTools,
       abortSignal: team.abortSignal,
+      onChunk: forwardMemberChunk,
       settleApproval: team.settleApproval,
     };
     return [
@@ -2014,7 +2032,10 @@ export default class ChatService {
       makeDispatchMemberTool({
         members: team.members,
         runMember: (member, task, context) =>
-          runMemberAgent(member, task, context, memberHost),
+          runMemberAgent(member, task, context, {
+            ...memberHost,
+            round: (memberRoundSeq += 1),
+          }),
         onMemberCall: team.onMemberCall,
       }),
     ];

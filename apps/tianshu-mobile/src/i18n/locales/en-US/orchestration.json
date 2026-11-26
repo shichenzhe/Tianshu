@@ -104,6 +104,7 @@
   "statusSuccess": "Success",
   "statusFailed": "Failed",
   "statusSkipped": "Skipped",
+  "statusInterrupted": "Awaiting decision",
   "historyEmpty": "No runs yet",
   "historyEmptyTip": "Run records will appear here after tasks execute",
   "tokensShort": "{{prompt}}+{{completion}} tokens",

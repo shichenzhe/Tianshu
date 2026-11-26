@@ -17,14 +17,23 @@
  *   stop 联动无残留——与主理人收尾 voidAll 同库幂等，先到先清）
  * - saver 显式不注（builder check 裁定 5：成员 thread 永不写 checkpoints.db
  *   ——Task 3 引入 checkpointer 注入口后成员装配仍不注，守卫测试见 T3）
- * - onChunk 转发占位：成员 chunk 原样透传 host.onChunk（Task 2 接流式
- *   memberUpdate 协议；T1 装配面不注 onChunk 即无成员 chunk 进主理人流）
+ * - 流式转发（A2 批 Task 2，裁定 4）：成员 chunk 包装 memberUpdate 增量
+ *   经 host.onChunk 转发——text 增量（渐进 content）与工具步骤行进成员
+ *   running 卡；成员审批链 chunk（awaiting-approval / approval-request 与
+ *   决议后终态）原样透传，渲染层复用既有审批横幅链（T1 盲区消解）；
+ *   reasoning 增量只记账不外显（成员思考流不进主理人面板）；收敛发 done
+ *   翻转（前置钳制等零转发场景不发——不开空卡）
  *
  * 纯 Node 装配模块（禁止 import electron 运行时依赖），vitest 直测
  * （dispatch-member-tool 先例）；TeamMember 全链路唯一类型源见
  * chat/expert-team.ts。
  */
-import { estimateTokens, runChatStream, type ToolBinder } from "@tianshu/core";
+import {
+  NESTED_AGENT_EVENT_TAG,
+  estimateTokens,
+  runChatStream,
+  type ToolBinder,
+} from "@tianshu/core";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { MessageBlock } from "@tianshu/protocol";
 import type { TeamMember } from "../chat/expert-team";
@@ -48,7 +57,7 @@ export const MEMBER_TOOL_ALLOWLIST: readonly string[] = [
   "library_search",
 ];
 
-/** 成员循环步数上限（设计裁定 5：recursionLimit 12，低于主理人缺省 50） */
+/** 成员循环步数上限（设计裁定 5：maxSteps 12，低于主理人缺省 50） */
 export const MEMBER_MAX_STEPS = 12;
 
 /**
@@ -77,10 +86,19 @@ export interface MemberHostCtx {
   agent: AgentStreamOptions;
   toTools: ToolBinder<ToolDefinition, AgentStreamOptions>;
   abortSignal?: AbortSignal;
-  /** 成员 chunk 出口（T2 接流式 memberUpdate；缺省不转发） */
+  /**
+   * 成员 chunk 出口（A2 批 Task 2）：文本增量/工具步骤行包装 memberUpdate
+   * 转发，成员审批链 chunk 原样透传（横幅渲染链）；缺席不转发
+   */
   onChunk?: (chunk: ChatStreamChunk) => void;
   /** 成员 token 预算上限（缺省 MEMBER_TOKEN_BUDGET_DEFAULT） */
   tokenBudget?: number;
+  /**
+   * 当次请求内成员调度序号（1 起，chat.service runMember 闭包逐次分配）：
+   * memberUpdate chunk 携带，前端 memberId#round 双键路由（同成员串行
+   * 两轮分卡）；并行成员各持当次调用的快照值
+   */
+  round: number;
   /**
    * 审批行清理口（主理人装配 ApprovalCoordinator.respond 绑定）：成员
    * 循环收敛时对本成员发起且未决议的审批行 settle(false) 删行；缺席
@@ -167,6 +185,37 @@ function withBudgetNote(report: string): string {
     : MEMBER_BUDGET_EXHAUSTED_NOTE;
 }
 
+/**
+ * 工具步骤行摘要（running 卡步骤行展示）：路径/查询/名称等关键参数优先，
+ * 其余 JSON 截断兜底——格式对齐 tool-gate summarizeArgs 的路径 idiom
+ * （`tool → path`，与审批横幅 argSummary 观感一致），但不复用其实现：
+ * tool-gate 经 Log 引 electron 运行时且在双份 drift 基线内，本模块保持
+ * 纯 Node（白名单只读三件 read/read_skill/library_search 的参数面收敛）
+ */
+function stepSummary(toolName: string, args: unknown): string {
+  const record =
+    typeof args === "object" && args !== null
+      ? (args as Record<string, unknown>)
+      : {};
+  const hint =
+    typeof record.path === "string" && record.path
+      ? record.path
+      : typeof record.query === "string" && record.query
+        ? record.query
+        : typeof record.name === "string" && record.name
+          ? record.name
+          : undefined;
+  if (hint) {
+    return `${toolName} → ${hint}`;
+  }
+  try {
+    const json = JSON.stringify(args);
+    return json && json !== "{}" ? json.slice(0, 100) : toolName;
+  } catch {
+    return toolName;
+  }
+}
+
 /** 成员 agent 循环（dispatch 的 runMember 生产装配）：
  *  - prompt 组装（buildMemberPrompt【任务】/【前序阶段产出】）+
  *    member.systemPrompt 为 system + 单条 user blocks 历史
@@ -185,6 +234,9 @@ export async function runMemberAgent(
   const prompt = buildMemberPrompt(task, context);
   const tools = filterMemberTools(host.toolDefinitions, allowTools);
   const budgetLimit = host.tokenBudget ?? MEMBER_TOKEN_BUDGET_DEFAULT;
+  // 调度序号入口快照（并行成员共享 host 对象时各自持当次值，不随后续
+  // 调用漂移）
+  const round = host.round;
   const breaker = new AbortController();
   const signal = combineAbortSignals([host.abortSignal, breaker.signal]);
   // 预算记账：system+任务输入一次性计入，流式增量随 chunk 累计
@@ -202,6 +254,56 @@ export async function runMemberAgent(
       );
     },
   };
+  // —— 流式转发（A2 批 Task 2）：文本/步骤包装 memberUpdate，审批链原样透传 ——
+  let taskSent = false;
+  let openedCard = false;
+  const stepSeenToolIds = new Set<string>();
+  const approvalToolIds = new Set<string>();
+  const emitUpdate = (phase: "text" | "tool", text: string): void => {
+    const first = !taskSent;
+    if (first) {
+      taskSent = true;
+    }
+    openedCard = true;
+    host.onChunk?.({
+      type: "member-update",
+      memberId: member.id,
+      memberName: member.name,
+      round,
+      phase,
+      text,
+      ...(first ? { task } : {}),
+    });
+  };
+  const forwardChunk = (chunk: ChatStreamChunk): void => {
+    if (chunk.type === "text-delta") {
+      if (chunk.text) {
+        emitUpdate("text", chunk.text);
+      }
+      return;
+    }
+    if (chunk.type === "tool-update") {
+      // 审批链原样透传：awaiting-approval 起登记，决议后终态（running/
+      // done/denied/error）随之透传收横幅——成员审批渲染复用主理人链
+      if (chunk.state === "awaiting-approval") {
+        approvalToolIds.add(chunk.toolCallId);
+      }
+      if (approvalToolIds.has(chunk.toolCallId)) {
+        host.onChunk?.(chunk);
+        return;
+      }
+      // 常规工具：ready 态首见发步骤行（running/done 等后续态不重复发）
+      if (!stepSeenToolIds.has(chunk.toolCallId)) {
+        stepSeenToolIds.add(chunk.toolCallId);
+        emitUpdate("tool", stepSummary(chunk.toolName, chunk.args));
+      }
+      return;
+    }
+    if (chunk.type === "approval-request") {
+      host.onChunk?.(chunk);
+    }
+    // reasoning-delta 等不外显：成员思考流只进预算记账（上方 onChunk），不进主理人面板
+  };
   const onChunk = (chunk: ChatStreamChunk): void => {
     if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
       usedTokens += estimateTokens(chunk.text);
@@ -214,7 +316,7 @@ export async function runMemberAgent(
     if (usedTokens > budgetLimit) {
       breaker.abort();
     }
-    host.onChunk?.(chunk);
+    forwardChunk(chunk);
   };
   // 预算前置钳制：任务输入本身超限时不发起模型调用（超限收敛不裸崩）
   if (usedTokens > budgetLimit) {
@@ -236,6 +338,10 @@ export async function runMemberAgent(
       toTools: host.toTools,
       maxSteps: MEMBER_MAX_STEPS,
       abortSignal: signal,
+      // 嵌套自标（NESTED_AGENT_EVENT_TAG 注释）：成员循环嵌在 dispatch 工具
+      // 执行内，回调继承会把成员模型/工具事件漏进主理人 trace——自标后
+      // 主理人侧过滤丢弃，成员产出只走 memberUpdate 转发面
+      eventTags: [NESTED_AGENT_EVENT_TAG],
       onChunk,
     });
     if (result.errorCode !== undefined) {
@@ -247,6 +353,19 @@ export async function runMemberAgent(
       ...usageOf(result.blocks),
     };
   } finally {
+    // 收敛 done 翻转：仅对已开卡（发过 memberUpdate）的成员发——前置钳制
+    // /上游失败等零转发场景不开发流式卡（错误经 dispatch 工具块外显）
+    if (openedCard) {
+      host.onChunk?.({
+        type: "member-update",
+        memberId: member.id,
+        memberName: member.name,
+        round,
+        phase: "text",
+        text: "",
+        done: true,
+      });
+    }
     // 审批行清理（Review Focus 2）：已决议行 respond 空操作；主理人收尾
     // voidAll 同库幂等——先到先清、后到 no-op
     for (const toolCallId of initiatedApprovals) {

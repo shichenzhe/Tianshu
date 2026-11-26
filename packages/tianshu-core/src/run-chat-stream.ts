@@ -23,6 +23,7 @@ import type { ToolCall } from "@langchain/core/messages/tool";
 import type { ToolMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { StructuredToolInterface } from "@langchain/core/tools";
+import type { StreamEvent } from "@langchain/core/tracers/log_stream";
 import type {
   ChatModelParams,
   ChatStreamChunk,
@@ -44,6 +45,16 @@ import { canonicalToolName } from "./tool-alias";
 
 /** 步数上限保险丝（spec 决策 #3：宽上限，上下文截断为自然限界） */
 export const DEFAULT_MAX_STEPS = 50;
+
+/**
+ * 嵌套 agent 事件 tag（A2 批 Task 2）：嵌套 agent 循环（成员循环在
+ * dispatch 工具执行内经 runChatStream 再入）在 streamEvents config.tags
+ * 自标——LangChain 回调管理器经 async 上下文继承把嵌套模型/工具事件
+ * 挂进外层 trace，外层消费不滤则嵌套产出漏进外层流（文本串流/工具卡
+ * 重复/usage 双计）。外层 runChatStream 对带本 tag 的事件全部丢弃
+ * （自标者除外——嵌套循环自身照常消费自己的事件）
+ */
+export const NESTED_AGENT_EVENT_TAG = "tianshu-nested-agent";
 
 /**
  * 瞬态错误码重试面（chat-core §6 项 2，Task 9 批 5）：限流/网络/超时
@@ -159,6 +170,12 @@ export interface ChatStreamOptions<
   toTools?: ToolBinder<TToolDef, TAgent>;
   /** SDK 多步循环步数上限（保险丝），默认 50 */
   maxSteps?: number;
+  /**
+   * 本轮事件 tag（streamEvents config.tags 随根 run 下传子 run）：嵌套
+   * agent 循环标注 NESTED_AGENT_EVENT_TAG 供外层过滤（见常量注释）；
+   * 缺省不标不过滤，既有调用方行为零变化
+   */
+  eventTags?: string[];
   /** 历史图片块 → dataUrl 读取器（多模态回喂）；缺省时 image 块降级占位 */
   loadImage?: ImageDataUrlLoader;
   /** skill_ref 块 → 技能全文读取器（组装侧展开注入）；缺省时降级行 */
@@ -302,6 +319,23 @@ function finalizeInterruptedToolBlocks(
   }
 }
 
+/** 嵌套事件过滤（NESTED_AGENT_EVENT_TAG 注释）：自标者透传，其余丢弃带标事件 */
+async function* filterNestedEvents(
+  events: AsyncIterable<StreamEvent>,
+  ownTags: string[] | undefined,
+): AsyncIterable<StreamEvent> {
+  if (ownTags?.includes(NESTED_AGENT_EVENT_TAG)) {
+    yield* events;
+    return;
+  }
+  for await (const event of events) {
+    if (event.tags?.includes(NESTED_AGENT_EVENT_TAG)) {
+      continue;
+    }
+    yield event;
+  }
+}
+
 /**
  * 流式执行核心（可注入 model 与工具，供单测）。T3-3 换引擎：
  * createReactAgent + streamEvents(v2)，事件经 consumeAgentStream 归一为
@@ -391,17 +425,22 @@ export async function runChatStream<
       prompt: options.system,
     });
 
-    const eventStream = agentExecutor.streamEvents(
-      { messages },
-      {
-        version: "v2",
-        // stepCountIs(n) 的 n 步模型 ↔ langgraph recursionLimit：一步 agent =
-        // 模型 + 工具两个 super-step。T3-3 实测（langgraph 1.5.0）：limit=2n
-        // 恰好 n 次模型调用（limit 触顶抛 GraphRecursionError，onError 侧按
-        // 保险丝语义吞掉，对齐旧 stopWhen 无错截断）；2n+2 会多调一次
-        recursionLimit: (options.maxSteps ?? DEFAULT_MAX_STEPS) * 2,
-        signal: options.abortSignal,
-      },
+    const eventStream = filterNestedEvents(
+      agentExecutor.streamEvents(
+        { messages },
+        {
+          version: "v2",
+          // stepCountIs(n) 的 n 步模型 ↔ langgraph recursionLimit：一步 agent =
+          // 模型 + 工具两个 super-step。T3-3 实测（langgraph 1.5.0）：limit=2n
+          // 恰好 n 次模型调用（limit 触顶抛 GraphRecursionError，onError 侧按
+          // 保险丝语义吞掉，对齐旧 stopWhen 无错截断）；2n+2 会多调一次
+          recursionLimit: (options.maxSteps ?? DEFAULT_MAX_STEPS) * 2,
+          signal: options.abortSignal,
+          // 本轮事件 tag（根 run 下传子 run；嵌套自标见 NESTED_AGENT_EVENT_TAG）
+          tags: options.eventTags,
+        },
+      ),
+      options.eventTags,
     );
 
     await consumeAgentStream(

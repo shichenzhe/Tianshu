@@ -1870,7 +1870,9 @@
     "empty": "暂无数据"
   },
   "memberReport": {
-    "title": "成员 {{member}} · 第 {{round}} 轮"
+    "title": "成员 {{member}} · 第 {{round}} 轮",
+    "running": "分析中…",
+    "error": "执行失败"
   },
   "memoryError": {
     "MEMORY_DISABLED": "记忆功能已关闭，无法存入",

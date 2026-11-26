@@ -104,6 +104,7 @@
   "statusSuccess": "成功",
   "statusFailed": "失败",
   "statusSkipped": "跳过",
+  "statusInterrupted": "待决议",
   "historyEmpty": "暂无运行记录",
   "historyEmptyTip": "任务运行后记录会出现在这里",
   "tokensShort": "{{prompt}}+{{completion}} tokens",

@@ -183,16 +183,21 @@ export default function MessageList({
     resetSearch();
   }, [sessionId, resetSearch]);
 
-  // 流式中的实时气泡：thinking + 工具调用 + text 拼成完整 blocks，
-  // 经 MessageItem 与历史消息走同一「深度思考面板 + 正文」管道
+  // 流式中的实时气泡：thinking + 工具调用 + memberReport（成员 running 卡，
+  // A2 批 Task 2）+ text 拼成完整 blocks，经 MessageItem 与历史消息走同一
+  // 「深度思考面板 + 正文」管道
   const liveMessage = useMemo<{
     blocks: MessageBlock[];
     message: MessageRecord;
   } | null>(() => {
+    const memberOrder = stream?.members?.order ?? [];
     if (
       !isStreaming ||
       !stream ||
-      (!stream.text && !stream.thinking && stream.tools.order.length === 0)
+      (!stream.text &&
+        !stream.thinking &&
+        stream.tools.order.length === 0 &&
+        memberOrder.length === 0)
     ) {
       return null;
     }
@@ -210,6 +215,22 @@ export default function MessageList({
           args: (tool.args ?? {}) as Record<string, unknown>,
           state: tool.state as ToolCallBlock["state"],
           output: tool.output,
+        });
+      }
+    }
+    // 成员 running 卡（memberUpdate 路由落点）：面板与最终回答之间的
+    // 正文位，与落库 memberReport 块同位渲染；finish 后由落库消息顶替
+    for (const key of memberOrder) {
+      const member = stream.members?.map[key];
+      if (member) {
+        blocks.push({
+          type: "memberReport",
+          memberName: member.memberName,
+          task: member.task,
+          content: member.content,
+          round: member.round,
+          state: member.state,
+          steps: member.steps,
         });
       }
     }
@@ -347,8 +368,8 @@ export default function MessageList({
     scrollToEnd();
   }, [sessionId, scrollToEnd]);
 
-  // 新内容到达仅在「底部附近」时跟随（spec §1）；工具卡/审批横幅到达同样
-  // 跟随（rAF 对齐，见 scrollToEnd）
+  // 新内容到达仅在「底部附近」时跟随（spec §1）；工具卡/审批横幅/成员
+  // running 卡到达同样跟随（rAF 对齐，见 scrollToEnd）
   useEffect(() => {
     if (isNearBottomRef.current) {
       scrollToEnd();
@@ -359,6 +380,7 @@ export default function MessageList({
     stream?.text,
     stream?.thinking,
     stream?.tools,
+    stream?.members,
     scrollToEnd,
   ]);
 

@@ -3,7 +3,7 @@
  */
 
 import { create } from "zustand";
-import type { RestoredApprovalItem } from "../../api/chat.api";
+import type { ChatStreamChunk, RestoredApprovalItem } from "../../api/chat.api";
 
 /** 单个工具调用的流式状态（与 chat.api ChatStatusResult.tools.map 值同构） */
 export interface ToolStreamState {
@@ -21,14 +21,54 @@ export interface ToolStreamMap {
   map: Record<string, ToolStreamState>;
 }
 
+/** memberUpdate chunk 收窄类型（members 切片路由载荷） */
+export type MemberUpdateChunk = Extract<
+  ChatStreamChunk,
+  { type: "member-update" }
+>;
+
+/**
+ * 单次成员调度的流式进度（A2 批 Task 2）：memberUpdate chunk 按
+ * memberId#round 双键路由的落点——running 卡渲染源（MessageList liveMessage
+ * 组 memberReport 块），finish 后由落库消息块顶替
+ */
+export interface MemberStreamState {
+  memberId: string;
+  memberName: string;
+  round: number;
+  /** 任务描述（首个携带 task 的 chunk 首见锁定） */
+  task: string;
+  /** 渐进正文（phase text 增量拼接） */
+  content: string;
+  /** 工具步骤行（phase tool 追加） */
+  steps: string[];
+  state: "running" | "done";
+}
+
+/** 流式成员集合：order 保序，map 按 memberId#round 键索引 */
+export interface MemberStreamMap {
+  order: string[];
+  map: Record<string, MemberStreamState>;
+}
+
 export interface StreamContent {
   text: string;
   thinking: string;
   tools: ToolStreamMap;
+  /** 成员流式进度（A2 批 Task 2）：主进程快照不携带（status 恢复无此面），
+   *  memberUpdate 到达时惰性创建 */
+  members?: MemberStreamMap;
 }
 
 /** 空 tools 集合（startStream / 兜底创建用） */
 const emptyTools = (): ToolStreamMap => ({ order: [], map: {} });
+
+/** 空 members 集合（applyMemberUpdate 兜底创建用） */
+const emptyMembers = (): MemberStreamMap => ({ order: [], map: {} });
+
+/** memberUpdate 路由键：memberId#round（同成员串行两轮分卡） */
+export const memberStreamKey = (memberId: string, round: number): string =>
+  `${memberId}#${round}`;
 
 /** 去除 patch 中的 undefined 值：迟到的 tool-update 缺省 args/output 不得抹掉已有值 */
 function definedPatch(
@@ -63,6 +103,9 @@ interface ChatStore {
     toolCallId: string,
     patch: Partial<ToolStreamState> & { toolName: string },
   ) => void;
+  /** memberUpdate chunk 合入（A2 批 Task 2）：memberId#round 键路由——
+   *  phase text 追 content / phase tool 追 steps / task 首见锁定 / done 翻转 */
+  applyMemberUpdate: (sessionId: number, chunk: MemberUpdateChunk) => void;
   finishStream: (sessionId: number) => void;
   /** 主机切换复位（HD-T4）：流式缓冲按主机无意义，整体清空 */
   resetAll: () => void;
@@ -144,6 +187,53 @@ export const useChatStore = create<ChatStore>((set) => ({
                 ? current.tools.order
                 : [...current.tools.order, toolCallId],
               map: { ...current.tools.map, [toolCallId]: merged },
+            },
+          },
+        },
+      };
+    }),
+  applyMemberUpdate: (sessionId, chunk) =>
+    set((state) => {
+      const current = state.streams[sessionId] ?? {
+        text: "",
+        thinking: "",
+        tools: emptyTools(),
+      };
+      const members = current.members ?? emptyMembers();
+      const key = memberStreamKey(chunk.memberId, chunk.round);
+      const existing = members.map[key];
+      // 与 updateTool 同构：新键追加 order，已有条目浅合并演进
+      const next: MemberStreamState = existing
+        ? {
+            ...existing,
+            task: existing.task || chunk.task || "",
+            content:
+              chunk.phase === "text"
+                ? existing.content + chunk.text
+                : existing.content,
+            steps:
+              chunk.phase === "tool"
+                ? [...existing.steps, chunk.text]
+                : existing.steps,
+            state: chunk.done ? "done" : existing.state,
+          }
+        : {
+            memberId: chunk.memberId,
+            memberName: chunk.memberName,
+            round: chunk.round,
+            task: chunk.task ?? "",
+            content: chunk.phase === "text" ? chunk.text : "",
+            steps: chunk.phase === "tool" ? [chunk.text] : [],
+            state: chunk.done ? "done" : "running",
+          };
+      return {
+        streams: {
+          ...state.streams,
+          [sessionId]: {
+            ...current,
+            members: {
+              order: existing ? members.order : [...members.order, key],
+              map: { ...members.map, [key]: next },
             },
           },
         },

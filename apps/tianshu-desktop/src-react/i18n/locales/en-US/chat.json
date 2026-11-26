@@ -1870,7 +1870,9 @@
     "empty": "No data"
   },
   "memberReport": {
-    "title": "Member {{member}} · Round {{round}}"
+    "title": "Member {{member}} · Round {{round}}",
+    "running": "Working…",
+    "error": "Failed"
   },
   "memoryError": {
     "MEMORY_DISABLED": "Memory is disabled",

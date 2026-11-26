@@ -12,7 +12,7 @@ import ChatApi, {
   type ChatModelParams,
   type ChatSendImage,
 } from "../../api/chat.api";
-import { useChatStore } from "../store/chat.store";
+import { memberStreamKey, useChatStore } from "../store/chat.store";
 import { StreamBuffer } from "../store/stream-buffer";
 import {
   appendOptimisticMessage,
@@ -31,9 +31,13 @@ export function useChatSend(sessionId: number) {
     (state) => state.setRestoredApprovals,
   );
   const updateTool = useChatStore((state) => state.updateTool);
+  const applyMemberUpdate = useChatStore((state) => state.applyMemberUpdate);
   const buffers = useRef({
     text: new StreamBuffer(),
     thinking: new StreamBuffer(),
+    // 成员文本增量缓冲（A2 批 Task 2）：memberId#round 键各一，与主文本
+    // 同 30ms 批量节奏；工具步骤行/done 即时应用（应用前先冲刷保序）
+    members: new Map<string, StreamBuffer>(),
   });
 
   useEffect(() => {
@@ -64,7 +68,8 @@ export function useChatSend(sessionId: number) {
         (chunk.type === "text-delta" ||
           chunk.type === "reasoning-delta" ||
           chunk.type === "tool-update" ||
-          chunk.type === "approval-request")
+          chunk.type === "approval-request" ||
+          chunk.type === "member-update")
       ) {
         ended = false;
         startStream(sessionId);
@@ -104,6 +109,31 @@ export function useChatSend(sessionId: number) {
           toolName: chunk.toolName,
           argSummary: chunk.argSummary,
         });
+      } else if (chunk.type === "member-update") {
+        // A2 批 Task 2：成员流式增量按 memberId#round 路由落卡——文本
+        // 走 30ms 批量（首推即吐，与主文本同节奏）；步骤行/done 即时
+        // 应用，应用前先冲刷该成员缓冲文本（done 前保内容时序）
+        const key = memberStreamKey(chunk.memberId, chunk.round);
+        const buffer = buffers.current.members.get(key) ?? new StreamBuffer();
+        buffers.current.members.set(key, buffer);
+        if (chunk.phase === "text" && !chunk.done) {
+          const flushed = buffer.push(chunk.text);
+          if (flushed) {
+            applyMemberUpdate(sessionId, { ...chunk, text: flushed });
+          }
+        } else {
+          const flushed = buffer.flush();
+          if (flushed) {
+            // 冲刷以文本相位落卡（done/步骤信息随后一条 chunk 应用）
+            applyMemberUpdate(sessionId, {
+              ...chunk,
+              phase: "text",
+              text: flushed,
+              done: false,
+            });
+          }
+          applyMemberUpdate(sessionId, chunk);
+        }
       }
     });
     // 切回会话：先订阅再查询，streaming 则以主进程快照恢复（spec §4）；
@@ -134,11 +164,14 @@ export function useChatSend(sessionId: number) {
     return () => {
       ended = true;
       off();
+      // 成员缓冲随流解绑清空（缓冲键不分会话，防换绑残留串卡）
+      buffers.current.members.clear();
       finishStream(sessionId);
     };
   }, [
     sessionId,
     appendDelta,
+    applyMemberUpdate,
     finishStream,
     setStreamContent,
     setRestoredApprovals,

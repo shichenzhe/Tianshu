@@ -88,6 +88,8 @@ describe("@tianshu/protocol 协议包", () => {
         update: "session/update",
         regenerate: "session/regenerate",
         send: "session/send",
+        // A2-T6 被控面待审清单透出：session/status（两源清单拉取）
+        status: "session/status",
         abort: "session/abort",
         accessMode: "session/accessMode",
         usage: "session/usage",

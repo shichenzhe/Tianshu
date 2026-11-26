@@ -232,9 +232,14 @@ const headlessEndpointExpectations = [
   { logical: ENDPOINTS.info, method: 'get' as const },
   // session/handoverSummary 为桌面被控端专属（项目补齐批⑪，electron
   // server-face 路由面，本仓不实现）——自 protocol dist 刷新后在场，
-  // 需显式排除（image/ui/* 同款口径）
+  // 需显式排除（image/ui/* 同款口径）；session/status 同款（A2-T6
+  // 被控面待审清单透出，electron server-face 路由面，本仓不实现）
   ...Object.values(ENDPOINTS.session)
-    .filter((logical) => logical !== ENDPOINTS.session.handoverSummary)
+    .filter(
+      (logical) =>
+        logical !== ENDPOINTS.session.handoverSummary &&
+        logical !== ENDPOINTS.session.status,
+    )
     .map((logical) => ({
       logical,
       method: 'post' as const,

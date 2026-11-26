@@ -25,7 +25,7 @@
 | 批 1 | B3 桌面向量检索升级 | M | 支线并行 | ✅ |
 | 批 1 | C4 模型目录动态化 | S | 主线顺路 | ✅ |
 | 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ✅ |
-| 批 3 | A2 完整 subagent | L | 主线 | ☐ |
+| 批 3 | A2 完整 subagent | L | 主线 | ✅ |
 | 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ☐ |
 | 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ☐ |
 | 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ☐ |
@@ -141,3 +141,15 @@
 - **F-4 checkpoints.db 无容量上限/vacuum**：每节点一 checkpoint（全量 state 序列化）+ deleteThread 后 SQLite freelist 不还文件——长图大输出高水位增长。清理联动与 retention 已约束在库 run 数，实际风险受控；必要时补 per-thread checkpoint 数上限或定期 vacuum（final review 备案）
 - **F-5 server 降级态 deleteThreadByRun 静默跳过**：saverUnavailable 时直接 return（desktop 无条件尝试开库删除）——降级进程本不写 checkpoint，跨进程残留交非降态进程清理，良性不对称（final review 备案）
 - **F-6 解冻窗口同图并发（F-1 修复取舍残留）**：manual 起源恢复 run 在途（task=null，仅 graphTestInflight）期间 tick 可并发发射同图调度 run——调度发射路径从不消费 graphTestInflight（A1 前既有缝）。无 thread 碰撞、相位推进正当，代价为同图并发双份副作用；收紧方向＝解冻条件升「图级最新行已终态」+ 调度发射补图级互斥（final review 备案）
+
+## 批 3 收尾 deferred 台账（A2 批 Task 7 汇总自 ledger，2026-11-27）
+
+- **mobile UI 消费 session/status + desktop 远程分支接线**：`POST session/status` 端点与 server-face 待审清单透出已就位（A2-T6），mobile/desktop 消费面未接（T6 defer）；**I-3 设计输入**：完整审批视图须双源订阅——approval-request chunk + session/status 拉取（chunk 仅请求时刻推送，status 端点两源不重叠已实证）
+- **T4 Minor ③-⑥**：preseed 早亡残留窗口（内存态，restart 兜底）；窄竞态降级路径缺直测；ghost thread 清扫收敛延迟（探测轮次推进收敛）；终态删 thread 失败幻影按钮 no-op 自愈（均为有界/自愈语义，不阻断）
+- **T5 M-1**：`chat-runner.spec:981` 四套件并行 flaky（隔离跑稳绿；多 worker 并行放大时序，对照 [[server-jest-local-full-suite-baseline]] 同性质）
+- **T2 Minor 三条**：卡排序瞬态（并行发起序）；StreamBuffer buffer Map 挂载级生命周期（不随流终态清）；两盲区——快照无 members 面 / error 卡无产源（代价有界，记档）
+- **T1 Minor ②**：token 预算记账三处少计（粗粒度保险丝语义成立；精确计数天然属批 4 B4）
+- **B4 形态（流完整跑完仅落库失败）**：resume no-op、回复内容随内存快照丢失不落库；完整回收需 AIMessage→blocks 逆向映射（现无单源，T4 deferred）——精确计数/落库域与批 4 B4 天然同批
+- **resume 轮 requestSystem 不可用**（T4 concern 3）：请求级隐藏系统上下文不持久化，resume 组装走 systemWithSummary；仅影响使用 systemContext 的发送（UI 常规链路不传）
+- **server preseed 面 dormant**：服务装配层不可达（论证在 T5 报告），行为钉在桌面 approval.test 5 例 + 源码对漂移守护
+- **设计 Non-goals 备案**：per-member 工具覆盖口留结构不接 UI；成员断点恢复不承诺（每轮 thread 仅服务聊天面）；成员循环分层重构留批 5 B2 重估（工具面动态化批）

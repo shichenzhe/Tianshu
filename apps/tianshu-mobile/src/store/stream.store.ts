@@ -396,7 +396,7 @@ export const useStreamStore = create<StreamState>((set, get) => {
           : {}),
       });
       if (r.ok) return true;
-      // 受理失败回滚：乐观消息撤回、流态置错、解锁（errorMessage 供 UI 展示）
+      // 受理失败回滚：乐观消息撤回、流态置错、解锁（errorMessage 仅测试消费，UI 错误面走 entry.error）
       const after = get().bySession[sessionId];
       if (after) {
         set((s) => ({

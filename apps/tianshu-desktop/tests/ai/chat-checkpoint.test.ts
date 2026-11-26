@@ -553,8 +553,49 @@ describe("core runChatStream checkpointer 注入", () => {
     expect(result.errorCode).toBeUndefined();
     expect(result.retried).toBe(true);
     expect(model.seenInputs).toHaveLength(2);
-    // 重试输入 = 首试输入（历史恰一份，无首试 checkpoint 追加出的双份）
+    // 重试输入 = 首试输入（历史恰一份，无首试 checkpoint 追加出的双份）。
+    // 注：瞬态点的 thread 清底对本断言天然幂等——重试复用同 mainMessages
+    // 实例（稳定 id 被 add_messages 就地去重/替换，review I-1 变异实证：
+    // 移除 :583 清底后本用例仍绿）；:583 保留为防御件（attempt 输入若换
+    // 实例即失幂等）。fallback 点的判别锚见 A5
     expect(textOf(model.seenInputs[1])).toEqual(["问"]);
+  });
+
+  it("A5 fallback 重入 thread 清底（判别锚）：主模型瞬态零块两败 → fallback 模型输入恰一份历史", async () => {
+    const rateLimited = () =>
+      Object.assign(new Error("Rate limit"), { status: 429 });
+    const { model } = scriptedChatModel([
+      { steps: [], error: rateLimited() },
+      { steps: [], error: rateLimited() },
+    ]);
+    const { model: fallbackModel } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "备选恢复" }],
+        usage: { input: 2, output: 1 },
+      },
+    ]);
+    const result = await runChatStreamCore({
+      model,
+      fallbackModel,
+      history: userHistory("问"),
+      params: {},
+      transientRetryDelayMs: 0,
+      checkpointer: new MemorySaver(),
+      threadId: "core-t5",
+    });
+    expect(result.fallbackUsed).toBe(true);
+    expect(result.retried).toBe(true);
+    expect(result.errorCode).toBeUndefined();
+    expect(result.blocks).toEqual([
+      { type: "text", text: "备选恢复" },
+      { type: "usage", input: 2, output: 1 },
+    ]);
+    // fallback attempt 的截断预算重算经 buildAttemptMessages 重建消息实例
+    // （新稳定 id）——无 :599 清底时同 thread 追加首试/重试的输入 checkpoint
+    // 副本，fallback 模型收 ["问","问"] 双份历史（review P4 探针直证）。
+    // 本断言即 :599 resetThreadForReattempt 的判别锚：移除该清底必红
+    expect(fallbackModel.seenInputs).toHaveLength(1);
+    expect(textOf(fallbackModel.seenInputs[0])).toEqual(["问"]);
   });
 });
 

@@ -130,9 +130,13 @@ export async function deleteChatThreadsBySession(
     }
     const rows = current.db
       .prepare(
-        "SELECT DISTINCT thread_id AS tid FROM checkpoints WHERE thread_id LIKE ?",
+        // GLOB 而非 LIKE（T3 review M-1）：thread_id 含小写字母时 LIKE 不触发
+        // SQLite 前缀优化（EXPLAIN 实证 covering index 全扫），GLOB 走索引
+        // 范围；thread_id 全小写/数字/连字符，大小写敏感无语义差。段边界
+        // 精确性同 LIKE（chat-12-turn-* 不误伤 chat-123-turn-*）
+        "SELECT DISTINCT thread_id AS tid FROM checkpoints WHERE thread_id GLOB ?",
       )
-      .all(`${chatThreadId(sessionId, "")}%`) as Array<{ tid: string }>;
+      .all(`${chatThreadId(sessionId, "")}*`) as Array<{ tid: string }>;
     for (const row of rows) {
       try {
         await current.saver.deleteThread(row.tid);

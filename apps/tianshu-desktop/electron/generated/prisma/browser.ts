@@ -187,3 +187,18 @@ export type dataSourceConfig = Prisma.dataSourceConfigModel
  * 
  */
 export type appDefinition = Prisma.appDefinitionModel
+/**
+ * Model testCase
+ * 
+ */
+export type testCase = Prisma.testCaseModel
+/**
+ * Model testRun
+ * 
+ */
+export type testRun = Prisma.testRunModel
+/**
+ * Model testStepResult
+ * 
+ */
+export type testStepResult = Prisma.testStepResultModel

@@ -84,7 +84,10 @@ export const ModelName = {
   toolCallEvent: 'toolCallEvent',
   approvalPending: 'approvalPending',
   dataSourceConfig: 'dataSourceConfig',
-  appDefinition: 'appDefinition'
+  appDefinition: 'appDefinition',
+  testCase: 'testCase',
+  testRun: 'testRun',
+  testStepResult: 'testStepResult'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -650,6 +653,61 @@ export const AppDefinitionScalarFieldEnum = {
 } as const
 
 export type AppDefinitionScalarFieldEnum = (typeof AppDefinitionScalarFieldEnum)[keyof typeof AppDefinitionScalarFieldEnum]
+
+
+export const TestCaseScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  workspaceId: 'workspaceId',
+  name: 'name',
+  description: 'description',
+  baseUrl: 'baseUrl',
+  stepsJson: 'stepsJson',
+  tagsJson: 'tagsJson',
+  enabled: 'enabled',
+  storageStateRelPath: 'storageStateRelPath',
+  createdBySessionId: 'createdBySessionId',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  lastRunAt: 'lastRunAt'
+} as const
+
+export type TestCaseScalarFieldEnum = (typeof TestCaseScalarFieldEnum)[keyof typeof TestCaseScalarFieldEnum]
+
+
+export const TestRunScalarFieldEnum = {
+  id: 'id',
+  caseId: 'caseId',
+  triggerType: 'triggerType',
+  status: 'status',
+  passedSteps: 'passedSteps',
+  failedSteps: 'failedSteps',
+  totalSteps: 'totalSteps',
+  durationMs: 'durationMs',
+  sessionId: 'sessionId',
+  stepsSnapshotJson: 'stepsSnapshotJson',
+  error: 'error',
+  startedAt: 'startedAt',
+  finishedAt: 'finishedAt'
+} as const
+
+export type TestRunScalarFieldEnum = (typeof TestRunScalarFieldEnum)[keyof typeof TestRunScalarFieldEnum]
+
+
+export const TestStepResultScalarFieldEnum = {
+  id: 'id',
+  runId: 'runId',
+  stepIndex: 'stepIndex',
+  stepKind: 'stepKind',
+  action: 'action',
+  status: 'status',
+  detail: 'detail',
+  durationMs: 'durationMs',
+  screenshotPath: 'screenshotPath',
+  startedAt: 'startedAt'
+} as const
+
+export type TestStepResultScalarFieldEnum = (typeof TestStepResultScalarFieldEnum)[keyof typeof TestStepResultScalarFieldEnum]
 
 
 export const SortOrder = {

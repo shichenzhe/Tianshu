@@ -430,7 +430,10 @@ export const ModelName = {
   toolCallEvent: 'toolCallEvent',
   approvalPending: 'approvalPending',
   dataSourceConfig: 'dataSourceConfig',
-  appDefinition: 'appDefinition'
+  appDefinition: 'appDefinition',
+  testCase: 'testCase',
+  testRun: 'testRun',
+  testStepResult: 'testStepResult'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -446,7 +449,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -2966,6 +2969,228 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    testCase: {
+      payload: Prisma.$testCasePayload<ExtArgs>
+      fields: Prisma.testCaseFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.testCaseFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.testCaseFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        findFirst: {
+          args: Prisma.testCaseFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.testCaseFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        findMany: {
+          args: Prisma.testCaseFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>[]
+        }
+        create: {
+          args: Prisma.testCaseCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        createMany: {
+          args: Prisma.testCaseCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.testCaseCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>[]
+        }
+        delete: {
+          args: Prisma.testCaseDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        update: {
+          args: Prisma.testCaseUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        deleteMany: {
+          args: Prisma.testCaseDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.testCaseUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.testCaseUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>[]
+        }
+        upsert: {
+          args: Prisma.testCaseUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testCasePayload>
+        }
+        aggregate: {
+          args: Prisma.TestCaseAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTestCase>
+        }
+        groupBy: {
+          args: Prisma.testCaseGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestCaseGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.testCaseCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestCaseCountAggregateOutputType> | number
+        }
+      }
+    }
+    testRun: {
+      payload: Prisma.$testRunPayload<ExtArgs>
+      fields: Prisma.testRunFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.testRunFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.testRunFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        findFirst: {
+          args: Prisma.testRunFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.testRunFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        findMany: {
+          args: Prisma.testRunFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>[]
+        }
+        create: {
+          args: Prisma.testRunCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        createMany: {
+          args: Prisma.testRunCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.testRunCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>[]
+        }
+        delete: {
+          args: Prisma.testRunDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        update: {
+          args: Prisma.testRunUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        deleteMany: {
+          args: Prisma.testRunDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.testRunUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.testRunUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>[]
+        }
+        upsert: {
+          args: Prisma.testRunUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testRunPayload>
+        }
+        aggregate: {
+          args: Prisma.TestRunAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTestRun>
+        }
+        groupBy: {
+          args: Prisma.testRunGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestRunGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.testRunCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestRunCountAggregateOutputType> | number
+        }
+      }
+    }
+    testStepResult: {
+      payload: Prisma.$testStepResultPayload<ExtArgs>
+      fields: Prisma.testStepResultFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.testStepResultFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.testStepResultFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        findFirst: {
+          args: Prisma.testStepResultFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.testStepResultFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        findMany: {
+          args: Prisma.testStepResultFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>[]
+        }
+        create: {
+          args: Prisma.testStepResultCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        createMany: {
+          args: Prisma.testStepResultCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.testStepResultCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>[]
+        }
+        delete: {
+          args: Prisma.testStepResultDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        update: {
+          args: Prisma.testStepResultUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        deleteMany: {
+          args: Prisma.testStepResultDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.testStepResultUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.testStepResultUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>[]
+        }
+        upsert: {
+          args: Prisma.testStepResultUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$testStepResultPayload>
+        }
+        aggregate: {
+          args: Prisma.TestStepResultAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateTestStepResult>
+        }
+        groupBy: {
+          args: Prisma.testStepResultGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestStepResultGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.testStepResultCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.TestStepResultCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3554,6 +3779,61 @@ export const AppDefinitionScalarFieldEnum = {
 export type AppDefinitionScalarFieldEnum = (typeof AppDefinitionScalarFieldEnum)[keyof typeof AppDefinitionScalarFieldEnum]
 
 
+export const TestCaseScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  workspaceId: 'workspaceId',
+  name: 'name',
+  description: 'description',
+  baseUrl: 'baseUrl',
+  stepsJson: 'stepsJson',
+  tagsJson: 'tagsJson',
+  enabled: 'enabled',
+  storageStateRelPath: 'storageStateRelPath',
+  createdBySessionId: 'createdBySessionId',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  lastRunAt: 'lastRunAt'
+} as const
+
+export type TestCaseScalarFieldEnum = (typeof TestCaseScalarFieldEnum)[keyof typeof TestCaseScalarFieldEnum]
+
+
+export const TestRunScalarFieldEnum = {
+  id: 'id',
+  caseId: 'caseId',
+  triggerType: 'triggerType',
+  status: 'status',
+  passedSteps: 'passedSteps',
+  failedSteps: 'failedSteps',
+  totalSteps: 'totalSteps',
+  durationMs: 'durationMs',
+  sessionId: 'sessionId',
+  stepsSnapshotJson: 'stepsSnapshotJson',
+  error: 'error',
+  startedAt: 'startedAt',
+  finishedAt: 'finishedAt'
+} as const
+
+export type TestRunScalarFieldEnum = (typeof TestRunScalarFieldEnum)[keyof typeof TestRunScalarFieldEnum]
+
+
+export const TestStepResultScalarFieldEnum = {
+  id: 'id',
+  runId: 'runId',
+  stepIndex: 'stepIndex',
+  stepKind: 'stepKind',
+  action: 'action',
+  status: 'status',
+  detail: 'detail',
+  durationMs: 'durationMs',
+  screenshotPath: 'screenshotPath',
+  startedAt: 'startedAt'
+} as const
+
+export type TestStepResultScalarFieldEnum = (typeof TestStepResultScalarFieldEnum)[keyof typeof TestStepResultScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -3795,6 +4075,9 @@ export type GlobalOmitConfig = {
   approvalPending?: Prisma.approvalPendingOmit
   dataSourceConfig?: Prisma.dataSourceConfigOmit
   appDefinition?: Prisma.appDefinitionOmit
+  testCase?: Prisma.testCaseOmit
+  testRun?: Prisma.testRunOmit
+  testStepResult?: Prisma.testStepResultOmit
 }
 
 /* Types for Logging */

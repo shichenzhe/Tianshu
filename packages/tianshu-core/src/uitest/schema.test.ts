@@ -1,7 +1,9 @@
 // uitest 批 Task 1：core 步骤 schema 单测——三种常量值锚定、六种 kind
 // 合法样例 serializeSteps→parseSteps 往返等值、非法输入（未知 kind /
 // 空 locators 的 act / 第 201 步 / matcher 非法值）抛带原因 Error、
-// expect 的 args 允许空对象（Record 语义）。
+// expect 的 args 允许空对象（Record 语义）。样例显式注解 UitestStep：
+// 字面量会拓宽 kind/action/matcher 为 string（严格 tsc 口径下 TS2345，
+// 包 tsconfig 排除 *.test.ts 不拦——兄弟测试同口径均严格类型干净）。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -11,6 +13,7 @@ import {
   parseSteps,
   serializeSteps,
 } from "./schema";
+import type { UitestStep } from "./schema";
 
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
@@ -21,7 +24,7 @@ describe("常量", () => {
 });
 
 describe("serializeSteps→parseSteps 往返等值", () => {
-  it.each([
+  it.each<[string, UitestStep]>([
     ["goto", { kind: "goto", url: "https://example.com" }],
     [
       "goto+timeoutMs",
@@ -85,13 +88,13 @@ describe("serializeSteps→parseSteps 往返等值", () => {
     ["wait.timeout", { kind: "wait", for: "timeout", ms: 1_000 }],
     ["screenshot", { kind: "screenshot", note: "首页快照" }],
     ["screenshot.无可选", { kind: "screenshot" }],
-  ])("%s → 往返等值", (_label, step) => {
+  ])("%s → 往返等值", (_label: string, step: UitestStep) => {
     const steps = [step];
     expect(parseSteps(serializeSteps(steps))).toEqual(steps);
   });
 
   it("多步混合数组往返等值", () => {
-    const steps = [
+    const steps: UitestStep[] = [
       { kind: "goto", url: "https://example.com" },
       { kind: "act", action: "click", locators: [{ by: "testId", id: "btn" }] },
       { kind: "screenshot" },
@@ -135,7 +138,9 @@ describe("parseSteps 非法输入抛带原因 Error", () => {
 
 describe("expect 的 args 允许空对象", () => {
   it("args: {} 合法往返", () => {
-    const steps = [{ kind: "expect", matcher: "visible", args: {} }];
+    const steps: UitestStep[] = [
+      { kind: "expect", matcher: "visible", args: {} },
+    ];
     expect(parseSteps(serializeSteps(steps))).toEqual(steps);
   });
 });

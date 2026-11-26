@@ -196,6 +196,17 @@ export const IPC_INVOKE_ALLOWLIST = [
   "automation:run:ensureSession",
   "automation:stat",
   "automation:stats",
+  // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查二 + 失败步
+  // 截图预览（base64）；观察帧流走事件通道（见 EVENT 白名单）
+  "uitest:caseList",
+  "uitest:caseCreate",
+  "uitest:caseUpdate",
+  "uitest:caseDelete",
+  "uitest:caseGet",
+  "uitest:runCase",
+  "uitest:runList",
+  "uitest:runGet",
+  "uitest:screenshotRead",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -563,6 +574,9 @@ export const IPC_EVENT_ALLOWLIST = [
   // 备份域（spec 2026-10-27 §4）：备份/恢复四相字节进度推送
   // （设置面板 BackupGroup 进度条监听；preload 拒听非白名单事件）
   "backup:progress",
+  // UI 测试观察帧流（uitest T7/T9）：CDP screencast 帧 jpeg base64 推渲染层
+  // DetailPanel 测试观察 tab（preload 拒听非白名单事件）
+  "uitest:screencastFrame",
 ] as const;
 
 /** 动态事件通道前缀（chat:stream:<sessionId>、terminal:data:<ptyId>、terminal:exit:<ptyId>、

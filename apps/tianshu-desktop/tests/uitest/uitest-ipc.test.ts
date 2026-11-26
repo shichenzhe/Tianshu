@@ -1,0 +1,452 @@
+/**
+ * uitest-ipc 单测（T9 装配）：九通道注册与安全义务——runList 越权先验
+ * 归属（getCase null → 不查 runs）、screenshotRead 验归属 + 路径限数据根
+ * uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy path（全 mock：repo/
+ * host 不真启浏览器——openEphemeral 喂 fake page 经真实 makePlaywrightDriver
+ * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
+ * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
+ * UitestHost 全 stub（uitest-repo.test 先例）。
+ */
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const prismaStub = vi.hoisted(() => ({
+  testCase: {
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    findFirst: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  testRun: {
+    findUnique: vi.fn(),
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  testStepResult: {
+    findMany: vi.fn(),
+    create: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  $transaction: vi.fn(),
+}));
+
+const handleUserMock = vi.hoisted(() => vi.fn());
+
+/** host 单例替身：openEphemeral 喂 fake page（per-test 配置返回值） */
+const hostMock = vi.hoisted(() => ({
+  openEphemeral: vi.fn(),
+  openSession: vi.fn(),
+  forSession: vi.fn(() => null),
+  closeSession: vi.fn(),
+  dispose: vi.fn(),
+}));
+
+vi.mock("electron", () => ({
+  app: {
+    getPath: vi.fn((key: string) => `/tmp/tianshu-uitest-ipc/${key}`),
+    isPackaged: false,
+  },
+  BrowserWindow: { getAllWindows: vi.fn(() => []) },
+  ipcMain: { handle: vi.fn() },
+}));
+// Log 模块加载即 ensureTianshuData（→ app.getAppPath 等），winston 链整体
+// 替换（automation-runner.test 先例；channel 降级 warn 分支有断言）
+const logMock = vi.hoisted(() => ({
+  warn: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("../../electron/commons/Log", () => ({ default: logMock }));
+const resolveChromiumBinaryMock = vi.hoisted(() => vi.fn());
+vi.mock("../../electron/commons/prisma-client", () => ({
+  default: prismaStub,
+}));
+vi.mock("../../electron/commons/ipc-user", () => ({
+  handleUser: (ch: string, fn: (...args: unknown[]) => unknown) =>
+    handleUserMock(ch, fn),
+}));
+vi.mock("../../electron/domains/ai/uitest/uitest-browser", () => ({
+  // 普通函数（箭头函数不可 new）：构造返回 hostMock 单例替身
+  UitestHost: vi.fn(function UitestHostFake() {
+    return hostMock;
+  }),
+}));
+vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
+  resolveChromiumBinary: resolveChromiumBinaryMock,
+}));
+
+import {
+  readChromiumRevision,
+  registerUitestIpc,
+  resolveBinaryForHost,
+} from "../../electron/domains/ai/uitest/uitest-ipc";
+import { appDataHome } from "../../electron/commons/paths";
+
+/** 测试用户 id（handleUser 剥 token 后注入） */
+const UID = 3;
+
+/** 取已注册的 handler（registerUitestIpc 后 handleUser 捕获） */
+function handler(channel: string) {
+  const call = vi
+    .mocked(handleUserMock)
+    .mock.calls.find(([ch]) => ch === channel);
+  if (!call) throw new Error(`handler ${channel} 未注册`);
+  return call[1] as (
+    event: unknown,
+    userId: number,
+    ...args: unknown[]
+  ) => Promise<unknown>;
+}
+
+/** fake page：仅 goto（goto-only 步骤的最小消费面，真实 driver 适配） */
+function makeFakePage() {
+  return { goto: vi.fn(async () => null) };
+}
+
+function makeCaseRow(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 5,
+    userId: UID,
+    workspaceId: 7,
+    name: "登录冒烟",
+    description: null,
+    baseUrl: "http://example.com",
+    stepsJson: '[{"kind":"goto","url":"/"}]',
+    tagsJson: null,
+    enabled: true,
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  registerUitestIpc();
+});
+
+describe("registerUitestIpc 通道注册", () => {
+  it("九通道全注册（handleUser 捕获）", () => {
+    const channels = vi
+      .mocked(handleUserMock)
+      .mock.calls.map(([ch]) => ch as string);
+    expect(channels).toEqual(
+      expect.arrayContaining([
+        "uitest:caseList",
+        "uitest:caseCreate",
+        "uitest:caseUpdate",
+        "uitest:caseDelete",
+        "uitest:caseGet",
+        "uitest:runCase",
+        "uitest:runList",
+        "uitest:runGet",
+        "uitest:screenshotRead",
+      ]),
+    );
+    expect(channels).toHaveLength(9);
+  });
+
+  it("caseGet 透传 getCase（userId 归属）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    const row = await handler("uitest:caseGet")(undefined, UID, 5);
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+    });
+    expect(row).toMatchObject({ id: 5 });
+  });
+
+  it("caseList 透传 listCases（userId + workspaceId）", async () => {
+    prismaStub.testCase.findMany.mockResolvedValue([makeCaseRow()]);
+    const rows = await handler("uitest:caseList")(undefined, UID, 7);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      orderBy: { updatedAt: "desc" },
+    });
+    expect(rows).toHaveLength(1);
+  });
+
+  it("caseCreate 透传 createCase（userId 注入）", async () => {
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
+    await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "登录冒烟",
+      stepsJson: "[]",
+    });
+    expect(prismaStub.testCase.create).toHaveBeenCalledWith({
+      data: {
+        userId: UID,
+        workspaceId: 7,
+        name: "登录冒烟",
+        description: null,
+        baseUrl: null,
+        stepsJson: "[]",
+        tagsJson: null,
+      },
+    });
+  });
+
+  it("caseDelete 透传 deleteCase（非本人 0 不动库）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    const n = await handler("uitest:caseDelete")(undefined, UID, 5);
+    expect(n).toBe(0);
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("uitest:runList 越权防护（testRun 无 userId 列）", () => {
+  it("getCase null → 拒绝且不查 runs（不泄露运行史）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    await expect(handler("uitest:runList")(undefined, UID, 5)).rejects.toThrow(
+      "用例不存在或无权访问",
+    );
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
+  });
+
+  it("归属通过 → 透传 listRuns（limit 可选）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    await handler("uitest:runList")(undefined, UID, 5, 20);
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
+      where: { caseId: 5 },
+      orderBy: { id: "desc" },
+      take: 20,
+    });
+  });
+});
+
+describe("uitest:runGet / screenshotRead", () => {
+  it("runGet 走 getRunWithSteps（归属内含：run→case→userId）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const result = await handler("uitest:runGet")(undefined, UID, 9);
+    expect(prismaStub.testRun.findUnique).toHaveBeenCalledWith({
+      where: { id: 9 },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
+    });
+    expect(result).toMatchObject({ run: { id: 9 }, steps: [] });
+  });
+
+  it("screenshotRead 越权 run → 拒绝（getRunWithSteps null）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue(null);
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/runs/9/a.png",
+      ),
+    ).rejects.toThrow("运行不存在或无权访问");
+  });
+
+  it("screenshotRead ../ 穿越拒绝（resolve 后前缀校验）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/runs/../../database/local.db",
+      ),
+    ).rejects.toThrow("截图路径越界");
+    // 兄弟目录变体（runs-evil）同样拒绝——前缀须带分隔符
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/runs-evil/secret.png",
+      ),
+    ).rejects.toThrow("截图路径越界");
+  });
+
+  it("screenshotRead 归属 + 界内路径 → 返回 base64", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const shotPath = path.join(
+      appDataHome(),
+      "uitest",
+      "runs",
+      "9",
+      "step-0.png",
+    );
+    mkdirSync(path.dirname(shotPath), { recursive: true });
+    writeFileSync(shotPath, Buffer.from("png-bytes"));
+    const base64 = await handler("uitest:screenshotRead")(
+      undefined,
+      UID,
+      9,
+      "uitest/runs/9/step-0.png",
+    );
+    expect(Buffer.from(base64 as string, "base64").toString()).toBe(
+      "png-bytes",
+    );
+    rmSync(path.dirname(shotPath), { recursive: true, force: true });
+  });
+});
+
+describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
+  function stubHappyPath() {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    const close = vi.fn(async () => {});
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage(),
+      close,
+    });
+    return close;
+  }
+
+  it("happy path：createRun(replay)→openEphemeral→runTestSteps→逐步落库→finishRun", async () => {
+    const close = stubHappyPath();
+    const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
+      id: number;
+      status: string;
+      passedSteps: number;
+      totalSteps: number;
+    };
+    expect(summary).toEqual({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    // ruling 4 时序：归属 → createRun(replay，无 sessionId) → openEphemeral
+    expect(prismaStub.testRun.create.mock.invocationCallOrder[0]).toBeLessThan(
+      hostMock.openEphemeral.mock.invocationCallOrder[0],
+    );
+    expect(prismaStub.testRun.create).toHaveBeenCalledWith({
+      data: {
+        caseId: 5,
+        triggerType: "replay",
+        stepsSnapshotJson: '[{"kind":"goto","url":"/"}]',
+        status: "running",
+      },
+      select: { id: true },
+    });
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        runId: 9,
+        stepIndex: 0,
+        status: "passed",
+      }),
+    });
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({
+        status: "passed",
+        passedSteps: 1,
+        failedSteps: 0,
+        totalSteps: 1,
+      }),
+      select: { caseId: true },
+    });
+    // finishRun 同步 lastRunAt
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: { lastRunAt: expect.any(Date) },
+    });
+    // 验证 context 必收口
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("用例不存在/非本人 → 拒绝且不建 run", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    await expect(handler("uitest:runCase")(undefined, UID, 5)).rejects.toThrow(
+      "用例不存在或无权访问",
+    );
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+    expect(hostMock.openEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("createRun 后落库中断（recordStepResult 拒）→ best-effort error 收口", async () => {
+    const close = stubHappyPath();
+    prismaStub.testStepResult.create.mockRejectedValue(new Error("db locked"));
+    await expect(handler("uitest:runCase")(undefined, UID, 5)).rejects.toThrow(
+      "db locked",
+    );
+    // 业务 finishRun 未达（persist 先抛）：仅 best-effort error 收口一次 update
+    expect(prismaStub.testRun.update).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({
+        status: "error",
+        totalSteps: 1,
+        error: expect.stringContaining("重放中断"),
+      }),
+      select: { caseId: true },
+    });
+    // 验证 context 无论成败必收口（Review Focus 5 同款）
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("openEphemeral 失败 → 已落 run 收口 error 后上抛", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    hostMock.openEphemeral.mockRejectedValue(new Error("launch timeout"));
+    await expect(handler("uitest:runCase")(undefined, UID, 5)).rejects.toThrow(
+      "launch timeout",
+    );
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "error" }),
+      select: { caseId: true },
+    });
+  });
+});
+
+describe("chromium 二进制解析装配", () => {
+  it("readChromiumRevision 经 playwright-core browsers.json 读实值 1255", () => {
+    // ruling 2：require.resolve("playwright-core/package.json") 的 dirname 拼
+    // browsers.json（exports map 不含子路径）；当前装订 1.65.1 的 chromium 实值
+    expect(readChromiumRevision()).toBe("1255");
+  });
+
+  it("resolveBinaryForHost：channel 降级记 warn 并透传结果（T6 点名）", async () => {
+    resolveChromiumBinaryMock.mockResolvedValue({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+    const resolution = await resolveBinaryForHost();
+    expect(resolution).toEqual({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+    expect(logMock.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolveBinaryForHost：cached 直用不记 warn，deps 携实值 revision", async () => {
+    resolveChromiumBinaryMock.mockResolvedValue({
+      executablePath: "C:/chromium-1255/chrome.exe",
+      channel: null,
+      source: "cached",
+    });
+    const resolution = await resolveBinaryForHost();
+    expect(resolution.source).toBe("cached");
+    expect(logMock.warn).not.toHaveBeenCalled();
+    expect(resolveChromiumBinaryMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        browsersJson: { revision: "1255" },
+        platform: process.platform,
+      }),
+    );
+  });
+});

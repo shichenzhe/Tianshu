@@ -122,6 +122,11 @@ export default defineConfig(() => {
                   // require.resolve 平台子包二进制——外部化保运行时解析，
                   // 打包后经 asarUnpack 落 app.asar.unpacked 实体路径
                   "sqlite-vec",
+                  // playwright-core（uitest T9）：prod 依赖随包装运；uitest
+                  // 装配经 createRequire.resolve("playwright-core/package.json")
+                  // 读 browsers.json（exports map 无该子路径），且其内部注册表
+                  // 相对自身定位二进制——外部化保 node_modules 运行时解析一致
+                  "playwright-core",
                 ],
               },
             },

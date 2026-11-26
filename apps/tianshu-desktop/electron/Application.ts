@@ -103,6 +103,11 @@ import { RelayTransport } from "./domains/server/relay-transport";
 import { installTerminalAuditSink } from "./domains/ai/terminal/terminal-ipc";
 import { registerBackupIpc, type BackupIpcDeps } from "./domains/backup/ipc";
 import { createBackupFace } from "./domains/server-face/backup-tap";
+import {
+  installUitestTools,
+  registerUitestIpc,
+} from "./domains/ai/uitest/uitest-ipc";
+import UitestRepo from "./domains/ai/uitest/uitest.repo";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -382,7 +387,8 @@ export default class Application {
         return {
           exemptDomains: buildExemptDomains(
             providerDomains,
-            Constants.UPGRADE_HOSTS,
+            // uitest chromium 首启下载域（T9，UPGRADE_HOSTS 先例同款追加）
+            [...Constants.UPGRADE_HOSTS, ...Constants.PLAYWRIGHT_CDN_HOSTS],
           ),
           domainAllow: config.domainAllow,
           domainDeny: config.domainDeny,
@@ -470,6 +476,12 @@ export default class Application {
     registerBrowserGuestPopupForwarding();
     // browser_use 工具组地基：guest 注册表 + 会话绑定通道
     installGuestRegistry();
+    // UI 测试域（uitest T9 装配）：会话工具组注册（registerTools 注入，
+    // MCP 先例——不走 tool-registry 静态 definitions，uitest.repo 的
+    // prisma 值引入会传染 registry 全部传递消费方的测试面）+ 九 IPC 通道
+    //（用例 CRUD/重放/运行查询/截图预览）
+    installUitestTools();
+    registerUitestIpc();
     // TTL 异步刷新（首启动即拉一次）+ 代理生命周期初对齐（配置变更时经
     // onConfigChange 重触发）；退出时停本地代理释放端口
     void readProviderDomains();
@@ -727,5 +739,14 @@ export default class Application {
     // 调度器启动（原在 execute 注册完成后首行，等价前移至接线尾——securityService
     // 为本方法局部闭包，跨方法不可达）：SP6 裁定 2，注入工具禁用闭包实时读配置
     this.scheduler.start(() => securityService.getConfigValue().disabledTools);
+    // uitest 孤儿运行清扫（R12）：上次退出中断遗留的 running run 批量标
+    // error——fire-and-forget，失败仅日志（prisma 已就绪，装配段尾部调用）
+    void UitestRepo.markOrphanRunsError()
+      .then((count) => {
+        if (count > 0) {
+          Log.info(`uitest 启动清扫：${count} 条中断运行已标 error`);
+        }
+      })
+      .catch((e) => Log.error("uitest 孤儿运行清扫失败", e));
   }
 }

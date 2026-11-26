@@ -1,0 +1,410 @@
+/**
+ * UI 测试（uitest）域装配与 IPC（T9）：T5–T8 产物接进主进程。
+ * - 工具组装配 installUitestTools：makeUitestTools 真实 deps（host 单例/
+ *   repo/数据分组根/storageState 目录/CDP screencast 推送）经 registerTools
+ *   注册（MCP 先例）——不走 tool-registry 静态 definitions：uitest.repo 的
+ *   prisma 值引入会把建目录/连库副作用传染 registry 全部传递消费方
+ *   （mcp-manager.test 等无 electron mock 的测试面即崩）；
+ * - 浏览器宿主：launch 闭包接 playwright chromium.launch（headless 恒 true，
+ *   executablePath/channel 二选一透传），resolveBinary 注入 binary-resolver
+ *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
+ *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
+ *   （source==="channel"）记 Winston warn；
+ * - IPC 九通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
+ *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
+ *   路径限定数据根 uitest/runs/ 内（拼绝对路径后前缀校验，防 ../ 穿越）；
+ *   runCase 重放（无会话场景）：getCase → createRun(replay) → openEphemeral
+ *   → runTestSteps → 逐步落库 → finishRun → run 摘要；createRun 后落库
+ *   中断 best-effort error 收口（T8 修法：runId 已落行 → finishRun error）。
+ */
+import { createRequire } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { BrowserWindow } from "electron";
+import { chromium, type Page } from "playwright-core";
+import {
+  makePlaywrightDriver,
+  parseSteps,
+  runTestSteps,
+  type PlaywrightPageLike,
+  type UitestStep,
+} from "@tianshu/core";
+import { handleUser } from "../../../commons/ipc-user";
+import Log from "../../../commons/Log";
+import {
+  appDataHome,
+  uitestBrowserDir,
+  uitestStorageStatesDir,
+} from "../../../commons/paths";
+import { registerTools } from "../agent/tool-registry";
+import { assertUrl } from "../../security/assert-url";
+import UitestRepo from "./uitest.repo";
+import { UitestHost } from "./uitest-browser";
+import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
+import { startScreencast, type CdpSessionLike } from "./uitest-screencast";
+import {
+  resolveChromiumBinary,
+  type BinaryResolution,
+} from "./binary-resolver";
+
+const nodeRequire = createRequire(import.meta.url);
+
+/** browsers.json 的 chromium revision（binary-resolver 判定本地已装依据）。
+ *  require.resolve("playwright-core/package.json") 后拼同名 browsers.json
+ *  ——playwright-core 1.65.1 的 exports map 不含该子路径，直接 resolve
+ *  子路径会失败（T6 交接实测）。 */
+export function readChromiumRevision(): string {
+  const dir = path.dirname(nodeRequire.resolve("playwright-core/package.json"));
+  const browsers = JSON.parse(
+    readFileSync(path.join(dir, "browsers.json"), "utf8"),
+  ) as { browsers: Array<{ name: string; revision: string }> };
+  const entry = browsers.browsers.find((b) => b.name === "chromium");
+  if (!entry) {
+    throw new Error("playwright-core browsers.json 缺 chromium 条目");
+  }
+  return entry.revision;
+}
+
+/** chromium 解析闭包（UitestHost.resolveBinary 注入）：cached/downloaded 直
+ *  用，降级系统 Edge 记 warn（不注则 msedge 降级静默消失——T6 review 点名）。
+ *  导出供单测钉住 warn 分支（vector-index toUnpackedIfPresent 先例）。 */
+export async function resolveBinaryForHost(): Promise<BinaryResolution> {
+  const resolution = await resolveChromiumBinary({
+    browsersJson: { revision: readChromiumRevision() },
+    platform: process.platform,
+    installDir: uitestBrowserDir(),
+    fetchImpl: async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`chromium 下载失败 HTTP ${res.status}`);
+      return res.arrayBuffer();
+    },
+    existsImpl: async (p) => existsSync(p),
+  });
+  if (resolution.source === "channel") {
+    Log.warn(
+      "uitest chromium 不可用（首启下载失败或本地未装），已降级系统 Edge（channel msedge）",
+    );
+  }
+  return resolution;
+}
+
+/** 宿主单例：会话 context 与重放临时 context 共享同一 browser 进程 */
+let hostSingleton: UitestHost | null = null;
+
+export function uitestHost(): UitestHost {
+  hostSingleton ??= new UitestHost({
+    // executablePath/channel 由 host 按 resolveBinary 结果二选一透传；
+    // headless 恒 true（观察走 CDP screencast 帧流，不开有头窗）
+    launch: (opts) =>
+      chromium.launch({
+        ...(opts.executablePath !== undefined
+          ? { executablePath: opts.executablePath }
+          : {}),
+        ...(opts.channel !== undefined ? { channel: opts.channel } : {}),
+        headless: true,
+      }),
+    resolveBinary: resolveBinaryForHost,
+  });
+  return hostSingleton;
+}
+
+/** screencast 帧推渲染层：主窗 webContents.send（file-write-ipc 广播先例，
+ *  isDestroyed 守卫 + 单窗失败不阻断其余） */
+function sendScreencastFrame(
+  channel: "uitest:screencastFrame",
+  payload: { sessionId: number; jpegBase64: string },
+): void {
+  try {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win.isDestroyed()) continue;
+      try {
+        win.webContents.send(channel, payload);
+      } catch {
+        // 单窗发送失败（半销毁等）不阻断其余窗口
+      }
+    }
+  } catch {
+    // 无窗可播（如测试环境未提供 BrowserWindow）：静默
+  }
+}
+
+/** CDP 会话薄壳：host 吐出的 page 即完整 playwright Page（core 裁剪面无
+ *  context），装配处转型还原后开 CDP 会话（T8 交接注记） */
+const newCdp = async (page: PlaywrightPageLike): Promise<CdpSessionLike> => {
+  const full = page as Page;
+  const session = await full.context().newCDPSession(full);
+  return session as unknown as CdpSessionLike;
+};
+
+/** 工具组注册（Application 装配调一次；registerTools 追加进 registry 活
+ *  数组，chat 侧 collectToolDefinitions 运行期消费） */
+export function installUitestTools(): void {
+  registerTools(
+    makeUitestTools({
+      host: uitestHost(),
+      repo: UitestRepo,
+      // 数据分组根：repo 内部自拼 uitest/runs、uitest/session 子树——传
+      // uitestRunsDir() 会双拼（T8 报告裁定 1）
+      shotsRootDir: appDataHome,
+      storageStatesDir: uitestStorageStatesDir,
+      startScreencastFn: startScreencast,
+      newCdp,
+      sendFrame: sendScreencastFrame,
+    }),
+  );
+}
+
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+function requireIntId(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`${label} 必须为整数`);
+  }
+  return value;
+}
+
+/** 可选字符串字段校验（undefined 直通；非字符串抛错） */
+function optionalString(value: unknown, label: string): string | undefined {
+  if (value !== undefined && typeof value !== "string") {
+    throw new Error(`${label} 必须为字符串`);
+  }
+  return value as string | undefined;
+}
+
+/** runCase 重放主体（无会话场景，spec §6）：createRun(replay) → 独立临时
+ *  context 跑 runTestSteps → 逐步落库（失败步截图）→ finishRun → 摘要；
+ *  createRun 后任一环中断 best-effort 把 run 收口 error（防悬挂 running
+ *  ——R12 启动清扫只兜应用重启） */
+async function replayCase(
+  userId: number,
+  caseId: number,
+): Promise<{
+  id: number;
+  status: "passed" | "failed" | "error";
+  passedSteps: number;
+  failedSteps: number;
+  totalSteps: number;
+  error: string | null;
+}> {
+  const row = await UitestRepo.getCase(caseId, userId);
+  if (!row) throw new Error("用例不存在或无权访问");
+  let steps: UitestStep[];
+  try {
+    steps = parseSteps(row.stepsJson);
+  } catch (cause) {
+    throw new Error(`步骤快照解析失败: ${describeCause(cause)}`, { cause });
+  }
+  const run = await UitestRepo.createRun({
+    caseId,
+    triggerType: "replay",
+    stepsSnapshotJson: row.stepsJson,
+  });
+  const runId = run.id;
+  try {
+    const ephemeral = await uitestHost().openEphemeral();
+    try {
+      const driver = makePlaywrightDriver(ephemeral.page);
+      const results = await runTestSteps(driver, steps, {
+        ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
+        assertUrl,
+      });
+      await persistUitestOutcomes(
+        UitestRepo,
+        runId,
+        results.outcomes,
+        driver,
+        appDataHome(),
+      );
+      const passedSteps = results.outcomes.filter(
+        (o) => o.status === "passed",
+      ).length;
+      const failedSteps = results.outcomes.filter(
+        (o) => o.status === "failed",
+      ).length;
+      await UitestRepo.finishRun(runId, {
+        status: results.status,
+        passedSteps,
+        failedSteps,
+        totalSteps: steps.length,
+        durationMs: results.outcomes.reduce((sum, o) => sum + o.durationMs, 0),
+        ...(results.error !== undefined ? { error: results.error } : {}),
+      });
+      return {
+        id: runId,
+        status: results.status,
+        passedSteps,
+        failedSteps,
+        totalSteps: steps.length,
+        error: results.error ?? null,
+      };
+    } finally {
+      // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
+      // runTestSteps 之后——失败步截图依赖 page 仍活）
+      await ephemeral.close().catch(() => {});
+    }
+  } catch (cause) {
+    await UitestRepo.finishRun(runId, {
+      status: "error",
+      passedSteps: 0,
+      failedSteps: 0,
+      totalSteps: steps.length,
+      durationMs: 0,
+      error: `重放中断: ${describeCause(cause)}`,
+    }).catch(() => {});
+    throw cause;
+  }
+}
+
+/** 九通道注册（Application 装配调一次，browser-actions-ipc 先例） */
+export function registerUitestIpc(): void {
+  handleUser(
+    "uitest:caseList",
+    async (_event, userId, workspaceId: unknown) => {
+      return UitestRepo.listCases(
+        userId,
+        requireIntId(workspaceId, "workspaceId"),
+      );
+    },
+  );
+
+  handleUser(
+    "uitest:caseCreate",
+    async (
+      _event,
+      userId,
+      input: {
+        workspaceId?: unknown;
+        name?: unknown;
+        description?: unknown;
+        baseUrl?: unknown;
+        stepsJson?: unknown;
+        tagsJson?: unknown;
+      },
+    ) => {
+      if (typeof input?.name !== "string" || input.name.length === 0) {
+        throw new Error("name 必须为非空字符串");
+      }
+      if (typeof input?.stepsJson !== "string") {
+        throw new Error("stepsJson 必须为字符串");
+      }
+      return UitestRepo.createCase({
+        userId,
+        workspaceId: requireIntId(input.workspaceId, "workspaceId"),
+        name: input.name,
+        description: optionalString(input.description, "description"),
+        baseUrl: optionalString(input.baseUrl, "baseUrl"),
+        stepsJson: input.stepsJson,
+        tagsJson: optionalString(input.tagsJson, "tagsJson"),
+      });
+    },
+  );
+
+  handleUser(
+    "uitest:caseUpdate",
+    async (
+      _event,
+      userId,
+      id: unknown,
+      patch: {
+        name?: unknown;
+        description?: unknown;
+        baseUrl?: unknown;
+        stepsJson?: unknown;
+        tagsJson?: unknown;
+        enabled?: unknown;
+      },
+    ) => {
+      const caseId = requireIntId(id, "caseId");
+      const clean: {
+        name?: string;
+        description?: string;
+        baseUrl?: string;
+        stepsJson?: string;
+        tagsJson?: string;
+        enabled?: boolean;
+      } = {};
+      for (const key of [
+        "name",
+        "description",
+        "baseUrl",
+        "stepsJson",
+        "tagsJson",
+      ] as const) {
+        const v = patch?.[key];
+        if (v !== undefined) {
+          if (typeof v !== "string") throw new Error(`${key} 必须为字符串`);
+          clean[key] = v;
+        }
+      }
+      if (patch?.enabled !== undefined) {
+        if (typeof patch.enabled !== "boolean") {
+          throw new Error("enabled 必须为布尔值");
+        }
+        clean.enabled = patch.enabled;
+      }
+      return UitestRepo.updateCase(caseId, userId, clean);
+    },
+  );
+
+  handleUser("uitest:caseDelete", async (_event, userId, id: unknown) => {
+    return UitestRepo.deleteCase(requireIntId(id, "caseId"), userId);
+  });
+
+  handleUser("uitest:caseGet", async (_event, userId, id: unknown) => {
+    return UitestRepo.getCase(requireIntId(id, "caseId"), userId);
+  });
+
+  handleUser("uitest:runCase", async (_event, userId, caseId: unknown) => {
+    return replayCase(userId, requireIntId(caseId, "caseId"));
+  });
+
+  handleUser(
+    "uitest:runList",
+    async (_event, userId, caseId: unknown, limit: unknown) => {
+      const id = requireIntId(caseId, "caseId");
+      // testRun 无 userId 列：先验用例归属（null 拒绝——不泄露运行史）
+      const owned = await UitestRepo.getCase(id, userId);
+      if (!owned) throw new Error("用例不存在或无权访问");
+      const take =
+        typeof limit === "number" && Number.isInteger(limit) && limit > 0
+          ? limit
+          : undefined;
+      return UitestRepo.listRuns(id, take);
+    },
+  );
+
+  handleUser("uitest:runGet", async (_event, userId, runId: unknown) => {
+    // 归属内含（run → case → userId；非本人与不存在同报 null 不泄露存在性）
+    return UitestRepo.getRunWithSteps(requireIntId(runId, "runId"), userId);
+  });
+
+  handleUser(
+    "uitest:screenshotRead",
+    async (_event, userId, runId: unknown, relPath: unknown) => {
+      const id = requireIntId(runId, "runId");
+      if (typeof relPath !== "string" || relPath.length === 0) {
+        throw new Error("截图路径必须为非空字符串");
+      }
+      // 先验 run 归属（同 runGet 口径），再限定截图路径在数据根
+      // uitest/runs/ 子树内（resolve 抹平 ../ 与分隔符后前缀校验）
+      const owned = await UitestRepo.getRunWithSteps(id, userId);
+      if (!owned) throw new Error("运行不存在或无权访问");
+      const root = appDataHome();
+      const abs = path.resolve(root, relPath);
+      const runsRoot = path.resolve(root, "uitest", "runs");
+      if (!abs.startsWith(runsRoot + path.sep)) {
+        throw new Error("截图路径越界");
+      }
+      try {
+        const data = await readFile(abs);
+        return data.toString("base64");
+      } catch (cause) {
+        throw new Error(`截图读取失败: ${describeCause(cause)}`, { cause });
+      }
+    },
+  );
+}

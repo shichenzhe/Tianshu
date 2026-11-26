@@ -90,6 +90,51 @@ function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/**
+ * 验证重放产物落库（save_case 与 uitest:runCase 重放共用，T9 抽取单份）：
+ * 失败步强制截图（spec §6）+ screenshot 步产物归档 runs 域 + 逐步
+ * recordStepResult；截图失败仅缺 screenshotPath 不拦当步记录，
+ * recordStepResult 失败向上抛由外层统一收口（error finishRun）。
+ */
+export async function persistUitestOutcomes(
+  repo: typeof UitestRepo,
+  runId: number,
+  outcomes: StepOutcome[],
+  driver: UitestDriver,
+  shotsRootDir: string,
+): Promise<void> {
+  for (const outcome of outcomes) {
+    let screenshotPath: string | undefined;
+    if (outcome.status === "failed") {
+      const data = await driver.screenshot().catch(() => null);
+      if (data) {
+        screenshotPath = await repo.saveStepScreenshot(
+          runId,
+          outcome.index,
+          data,
+          shotsRootDir,
+        );
+      }
+    } else if (outcome.kind === "screenshot" && outcome.screenshot) {
+      screenshotPath = await repo.saveStepScreenshot(
+        runId,
+        outcome.index,
+        outcome.screenshot,
+        shotsRootDir,
+      );
+    }
+    await repo.recordStepResult(runId, {
+      stepIndex: outcome.index,
+      stepKind: outcome.kind,
+      ...(outcome.action !== undefined ? { action: outcome.action } : {}),
+      status: outcome.status,
+      ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
+      durationMs: outcome.durationMs,
+      ...(screenshotPath !== undefined ? { screenshotPath } : {}),
+    });
+  }
+}
+
 // —— zod 参数面 ————————————————————————————————————————————————
 // 定位链六 by 判别（core schema.ts 的镜像——core 未导出 zod 对象且本批
 // 不改 core；z.ZodType<LocatorHint> 注解与 core 类型单向锁定，漂移即红）
@@ -441,46 +486,6 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     },
   };
 
-  /** 验证重放产物落库：失败步强制截图（spec §6）+ screenshot 步产物归档
-   *  runs 域 + 逐步 recordStepResult；单步落库失败不拦其余（截图失败仅
-   *  缺 screenshotPath，recordStepResult 失败向上抛由外层统一收口） */
-  const persistOutcomes = async (
-    runId: number,
-    outcomes: StepOutcome[],
-    driver: UitestDriver,
-  ): Promise<void> => {
-    for (const outcome of outcomes) {
-      let screenshotPath: string | undefined;
-      if (outcome.status === "failed") {
-        const data = await driver.screenshot().catch(() => null);
-        if (data) {
-          screenshotPath = await repo.saveStepScreenshot(
-            runId,
-            outcome.index,
-            data,
-            deps.shotsRootDir(),
-          );
-        }
-      } else if (outcome.kind === "screenshot" && outcome.screenshot) {
-        screenshotPath = await repo.saveStepScreenshot(
-          runId,
-          outcome.index,
-          outcome.screenshot,
-          deps.shotsRootDir(),
-        );
-      }
-      await repo.recordStepResult(runId, {
-        stepIndex: outcome.index,
-        stepKind: outcome.kind,
-        ...(outcome.action !== undefined ? { action: outcome.action } : {}),
-        status: outcome.status,
-        ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
-        durationMs: outcome.durationMs,
-        ...(screenshotPath !== undefined ? { screenshotPath } : {}),
-      });
-    }
-  };
-
   const saveCase: ToolDefinition<{
     name: string;
     description?: string;
@@ -591,7 +596,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           sessionId,
         });
         runId = run.id;
-        await persistOutcomes(run.id, results.outcomes, driver);
+        await persistUitestOutcomes(
+          repo,
+          run.id,
+          results.outcomes,
+          driver,
+          deps.shotsRootDir(),
+        );
         const passedSteps = results.outcomes.filter(
           (o) => o.status === "passed",
         ).length;

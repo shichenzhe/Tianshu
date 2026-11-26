@@ -125,3 +125,34 @@ describe("ipc-channels 项目域新通道（批8）", () => {
     expect(isInvokeAllowed("project:appendMemory")).toBe(true);
   });
 });
+
+describe("ipc-channels uitest 域通道（T9 装配）", () => {
+  const UITEST_INVOKE = [
+    "uitest:caseList",
+    "uitest:caseCreate",
+    "uitest:caseUpdate",
+    "uitest:caseDelete",
+    "uitest:caseGet",
+    "uitest:runCase",
+    "uitest:runList",
+    "uitest:runGet",
+    "uitest:screenshotRead",
+  ] as const;
+
+  it("invoke 放行 uitest 九通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览）", () => {
+    for (const ch of UITEST_INVOKE) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
+      expect(isInvokeAllowed(ch)).toBe(true);
+    }
+  });
+
+  it("事件放行 uitest:screencastFrame（观察帧流，preload 拒听非白名单事件）", () => {
+    expect(IPC_EVENT_ALLOWLIST).toContain("uitest:screencastFrame");
+    expect(isEventAllowed("uitest:screencastFrame")).toBe(true);
+  });
+
+  it("invoke 拒绝未注册的 uitest:* 变体（防拼写绕过）", () => {
+    expect(isInvokeAllowed("uitest:nope")).toBe(false);
+    expect(isInvokeAllowed("uitest:runDelete")).toBe(false);
+  });
+});

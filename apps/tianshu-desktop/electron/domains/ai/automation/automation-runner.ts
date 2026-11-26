@@ -69,11 +69,15 @@ export async function collectTools(
   // 带上只会得到「未关联项目」拒绝——剔除,避免污染模型的工具列表
   // 专家推荐两跳组同剔(2026-11-01 目录出 system 批):无人值守语境无
   // 推荐卡消费方(渲染层在聊天会话 UI),目录不进自动化 payload
+  // uitest_* 同剔(T9,R8):会话门禁工具(ctx.sessionId 强依赖),无人值守
+  // 语境统一 fail——本函数被 graph-executor 复用,单点剔除即覆盖
+  // automation+graph 两链
   const registered = registry
     .getDefinitions()
     .filter(
       (def) =>
         !def.name.startsWith("plan_") &&
+        !def.name.startsWith("uitest_") &&
         !EXPERT_RECOMMEND_TOOL_NAMES.has(def.name),
     );
   const injected = workspacePath

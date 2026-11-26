@@ -225,7 +225,7 @@ describe("RunDetail 失败截图预览", () => {
     const img = (await screen.findByTestId("run-step-shot")).querySelector(
       "img",
     );
-    expect(img?.getAttribute("src")).toBe("data:image/jpeg;base64,QUJD");
+    expect(img?.getAttribute("src")).toBe("data:image/png;base64,QUJD");
   });
 
   it("点击缩略图弹出放大 Dialog", async () => {

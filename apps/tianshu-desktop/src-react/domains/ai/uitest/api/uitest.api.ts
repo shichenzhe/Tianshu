@@ -221,7 +221,7 @@ export class UitestApi {
   }
 
   /** 失败步截图预览（主进程限定数据根 uitest/runs/ 子树防穿越）；
-   *  返回 jpeg base64，可直接拼 data URL 进 <img> */
+   *  返回 png base64（page.screenshot 默认 PNG），可直接拼 data URL 进 <img> */
   static async readScreenshot(runId: number, relPath: string): Promise<string> {
     return invoke<string>("uitest:screenshotRead", runId, relPath);
   }

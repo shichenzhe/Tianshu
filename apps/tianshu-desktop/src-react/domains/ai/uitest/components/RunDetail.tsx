@@ -94,7 +94,7 @@ function StepScreenshot({
       </div>
     );
   }
-  const src = `data:image/jpeg;base64,${shotQuery.data}`;
+  const src = `data:image/png;base64,${shotQuery.data}`;
   return (
     <>
       <button

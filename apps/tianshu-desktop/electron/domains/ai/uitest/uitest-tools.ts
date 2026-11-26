@@ -264,6 +264,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         // 宿主受控报错（storageState 预检/浏览器启动），文案不含文件内容
         return fail(`打开测试会话失败: ${describeCause(cause)}`);
       }
+      try {
+        // open 即导航（回喂「已打开测试页」的前提；E2E 冒烟发现缺此步时
+        // snapshot 停在 about:blank）。失败时会话保持开启，重开即替换
+        await page.goto(args.url);
+      } catch (cause) {
+        return fail(`打开测试页失败: ${describeCause(cause)}`);
+      }
       ariaTable.delete(ctx.sessionId); // 新页面旧 ref 全失效
       await stopScreencast(ctx.sessionId); // 旧观察流随重开收口
       const observeNote = args.observe

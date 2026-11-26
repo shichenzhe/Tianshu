@@ -348,8 +348,10 @@ export default function DetailPanel({
                     </div>
                   )
                 ) : tab.kind === "uitestObserve" ? (
-                  // 测试观察：帧经事件来、无负载字段，仅传 sessionId
-                  <UitestObserveTab sessionId={sessionId} />
+                  // 测试观察：帧经事件来、无负载字段，仅传 sessionId；
+                  // key=sessionId：切会话重挂——帧状态属会话，残留会结转
+                  // 旧会话最后帧（ChangesPanelTab key 先例）
+                  <UitestObserveTab key={sessionId} sessionId={sessionId} />
                 ) : tab.kind === "newTab" ? (
                   // 占位 tab 内容页：key=tab.id，replaceTab 换 id 即重挂
                   <NewTabPagePanel

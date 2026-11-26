@@ -259,8 +259,8 @@ describe("uitest_open", () => {
     expect(hostMock.openSession).not.toHaveBeenCalled();
   });
 
-  it("合法 url → openSession(sessionId, {storageStatePath: undefined}) 且记 goto 轨迹", async () => {
-    const { byName, hostMock } = makeHarness();
+  it("合法 url → openSession(sessionId, {storageStatePath: undefined})、goto 导航且记 goto 轨迹", async () => {
+    const { byName, hostMock, page } = makeHarness();
     const out = await byName("uitest_open").execute(CTX, {
       url: "https://example.com/",
     });
@@ -268,6 +268,23 @@ describe("uitest_open", () => {
     expect(hostMock.openSession).toHaveBeenCalledWith(5, {
       storageStatePath: undefined,
     });
+    // open 即导航（E2E 冒烟曾发现缺此步——snapshot 停在 about:blank）
+    expect(page.goto).toHaveBeenCalledWith("https://example.com/");
+  });
+
+  it("goto 导航失败 → fail 受控文案（会话保持，重开即替换）", async () => {
+    const { byName } = makeHarness({
+      page: (() => {
+        const p = makePage({ bodyText: "登录成功" });
+        p.goto.mockRejectedValueOnce(new Error("net::ERR_CONNECTION_REFUSED"));
+        return p;
+      })(),
+    });
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("打开测试页失败");
   });
 
   it("storageState 文件名拼 storageStatesDir 后透传 host", async () => {

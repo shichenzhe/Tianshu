@@ -21,7 +21,8 @@
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
  *   （runTestSteps + assertUrl 注入），步骤结果落库并回喂通过率/首
  *   失败（R10：更新模式且该用例最近 run failed → triggerType=heal）；
- *   验证 context 必 close（Review Focus 5）；
+ *   验证 context 必 close（Review Focus 5）；createRun 后落库中断则
+ *   run 就地 best-effort 收口 error（防悬挂 running——R12 只兜应用重启）；
  * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
  */
@@ -573,6 +574,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             `（临时浏览器上下文打开失败: ${describeCause(cause)}）`,
         );
       }
+      // runId 提升出 try：落库中断时 catch 侧可收口 run——防悬挂 running
+      //（R12 启动清扫只兜应用重启，进程内失败须就地收尾；createRun 未
+      // 成功则保持 undefined，catch 不虚构 error 收尾）
+      let runId: number | undefined;
       try {
         const driver = makePlaywrightDriver(ephemeral.page);
         const results = await runTestSteps(driver, steps, {
@@ -585,6 +590,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           stepsSnapshotJson: stepsJson,
           sessionId,
         });
+        runId = run.id;
         await persistOutcomes(run.id, results.outcomes, driver);
         const passedSteps = results.outcomes.filter(
           (o) => o.status === "passed",
@@ -624,6 +630,21 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         }
         return lines.join("\n");
       } catch (cause) {
+        // createRun 已落行但时序中断（DB 锁/截图盘错）：best-effort 把 run
+        // 收口 error——幽灵 running 会无限期挂运行列表，且下次更新模式
+        // save 的 heal 判定（lastRun.status==="failed"）被 running 误成 ai
+        if (runId !== undefined) {
+          await repo
+            .finishRun(runId, {
+              status: "error",
+              passedSteps: 0,
+              failedSteps: 0,
+              totalSteps: steps.length,
+              durationMs: 0,
+              error: `落库中断: ${describeCause(cause)}`,
+            })
+            .catch(() => {});
+        }
         return fail(
           `同步验证重放异常: ${describeCause(cause)}（用例已保存 id ${caseId}）`,
         );

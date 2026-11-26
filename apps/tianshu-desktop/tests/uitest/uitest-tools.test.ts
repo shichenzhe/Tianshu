@@ -847,7 +847,7 @@ describe("uitest_save_case", () => {
     expect(harness.repo.createCase).not.toHaveBeenCalled();
   });
 
-  it("验证重放落库异常 → fail 但 ephemeral 仍被 close（Review Focus 5 精神）", async () => {
+  it("落库中断（recordStepResult 拒）→ run 收口 error 防悬挂 running；fail 但 ephemeral 仍 close", async () => {
     const repo = makeRepoMock();
     repo.recordStepResult.mockRejectedValue(new Error("db locked"));
     const harness = makeHarness({ repo });
@@ -859,6 +859,31 @@ describe("uitest_save_case", () => {
       .execute(CTX, { name: "t" });
     expect(toolResultText(out)).toContain("同步验证重放异常");
     expect(toolResultText(out)).toContain("41");
+    // createRun 已落行 → catch 侧 best-effort error 收尾（R12 只兜应用重启）
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({
+        status: "error",
+        totalSteps: 1,
+        error: expect.stringContaining("落库中断"),
+      }),
+    );
+    expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("createRun 本身失败（run 未落行）→ 不虚构 error 收尾", async () => {
+    const repo = makeRepoMock();
+    repo.createRun.mockRejectedValue(new Error("createRun 失败"));
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness
+      .byName("uitest_save_case")
+      .execute(CTX, { name: "t" });
+    expect(toolResultText(out)).toContain("同步验证重放异常");
+    expect(repo.finishRun).not.toHaveBeenCalled();
+    expect(repo.recordStepResult).not.toHaveBeenCalled();
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
   });
 });

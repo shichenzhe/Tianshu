@@ -20,7 +20,14 @@ import { useTranslation } from "react-i18next";
 import { useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ArrowLeft, CircleAlert, History, Loader2, Play } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleAlert,
+  Download,
+  History,
+  Loader2,
+  Play,
+} from "lucide-react";
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -45,6 +52,7 @@ import {
   runStatusKey,
   triggerTypeKey,
 } from "../lib/display";
+import { buildSpecSource } from "../lib/spec-export";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
@@ -313,6 +321,30 @@ export default function CaseDetailView() {
     }
   }
 
+  // 导出 spec（三期 Task 8，R39 逃生舱）：渲染层生成模板（lib/spec-export
+  // 纯模板零依赖）→ 主进程保存对话框写盘（uitest:exportSpec）；步骤 JSON
+  // 非法与 IPC 失败 toast，用户取消静默
+  async function handleExportSpec() {
+    if (caseRow === null) return;
+    const outcome = buildSpecSource({
+      name: caseRow.name,
+      baseUrl: caseRow.baseUrl,
+      stepsJson: caseRow.stepsJson,
+    });
+    if (outcome.code === null) {
+      toast.error(t("uitest:detail.exportFailed", { message: outcome.error }));
+      return;
+    }
+    try {
+      const saved = await UitestApi.exportSpec(caseRow.name, outcome.code);
+      if (saved !== null) {
+        toast.success(t("uitest:detail.specExported"));
+      }
+    } catch (e) {
+      toast.error(t("uitest:detail.exportFailed", { message: mapIpcError(e) }));
+    }
+  }
+
   const draftErr = parseStepsError(draft);
 
   // 顶栏：返回 + 用例名 + 重放（AI 修复入口挂在失败 run 详情内）
@@ -338,20 +370,31 @@ export default function CaseDetailView() {
             </h2>
           ),
           trailing: (
-            <Button
-              variant="outline"
-              size="sm"
-              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-              disabled={running}
-              onClick={() => void handleReplay()}
-            >
-              {running ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Play className="h-4 w-4" />
-              )}
-              {t("uitest:detail.replay")}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                onClick={() => void handleExportSpec()}
+              >
+                <Download className="h-4 w-4" />
+                {t("uitest:detail.exportSpec")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                disabled={running}
+                onClick={() => void handleReplay()}
+              >
+                {running ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+                {t("uitest:detail.replay")}
+              </Button>
+            </div>
           ),
         }
       : null,

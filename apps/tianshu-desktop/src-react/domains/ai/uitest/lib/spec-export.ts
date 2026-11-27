@@ -1,0 +1,296 @@
+// src-react/domains/ai/uitest/lib/spec-export.ts
+/**
+ * Playwright spec 导出（三期 Task 8，R39 逃生舱）：stepsJson → `.spec.ts`
+ * 字符串的纯模板生成（零运行时依赖，输出即文本——调用方负责保存/复制）。
+ *
+ * 逃生舱口径（头注释同文随产物落盘）：
+ * - 语义近似而非逐字等价：定位链只导出首个定位提示（driver resolveLocator
+ *   的回退候选不导出）；文本断言导出为 toContainText（平台内子串包含语义）、
+ *   url 断言导出为 toHaveURL 正则字面量（contains 子串语义）、visible 导出
+ *   为 toBeVisible（平台内为「定位可解析」判定）；断言时序/重试语义以平台
+ *   内重放为准；
+ * - 登录态与凭据材料不随导出：测试体首行留占位注释，需登录的页面自行补齐；
+ * - 视觉断言（expect matcher:screenshot）导出为 toHaveScreenshot 注释占位：
+ *   导出物不带基线图，需先 `npx playwright test --update-snapshots` 捕获；
+ * - extract 步为 AI 语义抽取，无模板对应代码，同样注释占位留痕。
+ *
+ * 映射总表：goto→page.goto；act click/fill/select/press/hover→locator 同名
+ * 方法、scroll→page.mouse.wheel；expect text/visible/url/value/count→
+ * toContainText/toBeVisible/toHaveURL/toHaveValue/toHaveCount；wait selector/
+ * url/timeout→locator.waitFor/page.waitForURL/page.waitForTimeout；
+ * screenshot 步→page.screenshot(fullPage)。
+ */
+import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import { parseStepsOrError } from "./display";
+
+/** 导出入口：用例名（test 标题）+ baseUrl（goto 相对地址基准）+ stepsJson */
+export interface SpecExportInput {
+  name: string;
+  baseUrl?: string | null;
+  stepsJson: string;
+}
+
+/** 生成结果：stepsJson 非法 → {code:null, error}（parseSteps 可读原因） */
+export type SpecExportOutcome =
+  { code: string; error: null } | { code: null; error: string };
+
+/** 头注释四要点（逃生舱定位随产物落盘，测试钉住在场） */
+export const SPEC_HEADER_NOTE = {
+  escapeHatch:
+    "逃生舱定位：语义近似的起步模板，供脱离平台后在 Playwright 工程内继续维护",
+  notVerbatim:
+    "不承诺行为逐字等价：定位链只导出首个定位提示（回退候选不导出），断言时序与重试语义以平台内重放为准",
+  noLoginMaterial:
+    "登录态与凭据材料不随导出（测试体首行留占位注释，需登录的页面请自行补齐）",
+  visualBaseline:
+    "视觉断言步导出为注释占位：导出物不带基线图，先 `npx playwright test --update-snapshots` 捕获基线后再启用",
+} as const;
+
+/** 测试体首行占位注释（不导出登录材料，文案避开凭据域专有名词） */
+export const LOGIN_PLACEHOLDER_NOTE =
+  "登录态占位：平台内保存的登录材料不随导出，需登录的页面请自行补齐";
+
+type GotoStep = Extract<UitestStep, { kind: "goto" }>;
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+type WaitStep = Extract<UitestStep, { kind: "wait" }>;
+type ScreenshotStep = Extract<UitestStep, { kind: "screenshot" }>;
+
+/** 字符串字面量引号包装（JSON 转义即合法 TS 字面量，含引号/换行安全） */
+const q = (text: string): string => JSON.stringify(text);
+
+/** 多行文本收单行（note/schemaHint 落注释防换行破坏行结构） */
+const oneline = (text: string): string => text.replace(/\r?\n/g, " ");
+
+/** 正则字面量安全转义（含 / 与换行——url 子串常含路径分隔符） */
+function escapeRegExp(text: string): string {
+  return text
+    .replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n");
+}
+
+/** 独占一个 options 位（click/hover/waitFor）：无 timeout 空参 */
+function timeoutArg(timeoutMs?: number): string {
+  return timeoutMs === undefined ? "" : `{ timeout: ${timeoutMs} }`;
+}
+
+/** 追加 options 位（goto/fill 与 expect 断言第二参）：无 timeout 空串 */
+function timeoutOpt(timeoutMs?: number): string {
+  return timeoutMs === undefined ? "" : `, { timeout: ${timeoutMs} }`;
+}
+
+/**
+ * 定位链 → locator 表达式：只取首提示（回退候选不导出，头注释已注明）；
+ * 缺省/空链兜底 body（driver chainOrBody 同口径）。
+ */
+function locatorExpr(chain: LocatorChain | undefined): string {
+  const hint = chain?.[0];
+  if (hint === undefined) return 'page.locator("body")';
+  switch (hint.by) {
+    case "role":
+      return hint.name === undefined
+        ? `page.getByRole(${q(hint.role)})`
+        : `page.getByRole(${q(hint.role)}, { name: ${q(hint.name)} })`;
+    case "text":
+      return `page.getByText(${q(hint.text)})`;
+    case "label":
+      return `page.getByLabel(${q(hint.label)})`;
+    case "placeholder":
+      return `page.getByPlaceholder(${q(hint.text)})`;
+    case "testId":
+      return `page.getByTestId(${q(hint.id)})`;
+    case "css":
+      return `page.locator(${q(hint.selector)})`;
+  }
+}
+
+/** goto 地址解析：相对地址按 new URL(url, baseUrl) 解析（runner 同语义）；
+ *  无 baseUrl 或解析失败原样导出（不静默拼地址，运行期语义与平台内一致失败） */
+function resolveGotoUrl(
+  url: string,
+  baseUrl: string | null | undefined,
+): string {
+  try {
+    return new URL(url, baseUrl ?? undefined).href;
+  } catch {
+    return url;
+  }
+}
+
+function gotoLines(
+  step: GotoStep,
+  baseUrl: string | null | undefined,
+): string[] {
+  const url = resolveGotoUrl(step.url, baseUrl);
+  return [`await page.goto(${q(url)}${timeoutOpt(step.timeoutMs)});`];
+}
+
+/** act 六动作映射：value 缺省空串（runner step.value ?? "" 同口径）；
+ *  scroll 像素量解析同 runner（Number(value || 400)，非数值兜底 400） */
+function actLines(step: ActStep): string[] {
+  const loc = locatorExpr(step.locators);
+  const arg = timeoutArg(step.timeoutMs);
+  const opt = timeoutOpt(step.timeoutMs);
+  const value = q(step.value ?? "");
+  switch (step.action) {
+    case "click":
+      return [`await ${loc}.click(${arg});`];
+    case "hover":
+      return [`await ${loc}.hover(${arg});`];
+    case "fill":
+      return [`await ${loc}.fill(${value}${opt});`];
+    case "select":
+      return [`await ${loc}.selectOption(${value}${opt});`];
+    case "press":
+      return [`await ${loc}.press(${value}${opt});`];
+    case "scroll": {
+      const raw = Number(step.value || 400);
+      return [
+        `await page.mouse.wheel(0, ${Number.isFinite(raw) ? raw : 400});`,
+      ];
+    }
+  }
+}
+
+/** expect 视觉断言（R24）→ toHaveScreenshot 注释占位：导出物无基线图，
+ *  先 --update-snapshots 捕获后启用；maxDiffRatio → maxDiffPixelRatio */
+function screenshotExpectLines(step: ExpectStep, index: number): string[] {
+  const raw = step.args.maxDiffRatio;
+  const ratio = typeof raw === "number" && raw >= 0 && raw <= 1 ? raw : 0.02;
+  const no = index + 1;
+  return [
+    `// 视觉断言步（第 ${no} 步）：基线图不随导出——先 \`npx playwright test --update-snapshots\` 捕获基线后启用下行`,
+    `// await expect(page).toHaveScreenshot("step-${no}.png", { maxDiffPixelRatio: ${ratio} });`,
+  ];
+}
+
+/** expect 五定向映射（not 反转 → .not.；count 非数值兜底 0） */
+function expectLines(step: ExpectStep, index: number): string[] {
+  if (step.matcher === "screenshot") {
+    return screenshotExpectLines(step, index);
+  }
+  const loc = locatorExpr(step.locators);
+  const dot = step.not === true ? ".not." : ".";
+  const opt = timeoutOpt(step.timeoutMs);
+  switch (step.matcher) {
+    case "text":
+      return [
+        `await expect(${loc})${dot}toContainText(${q(String(step.args.text))}${opt});`,
+      ];
+    case "visible":
+      return [
+        `await expect(${loc})${dot}toBeVisible(${timeoutArg(step.timeoutMs)});`,
+      ];
+    case "url":
+      return [
+        `await expect(page)${dot}toHaveURL(/${escapeRegExp(String(step.args.contains))}/${opt});`,
+      ];
+    case "value":
+      return [
+        `await expect(${loc})${dot}toHaveValue(${q(String(step.args.value))}${opt});`,
+      ];
+    case "count": {
+      const raw = Number(step.args.expected);
+      const expected = Number.isFinite(raw) ? raw : 0;
+      return [`await expect(${loc})${dot}toHaveCount(${expected}${opt});`];
+    }
+  }
+}
+
+/** extract 步注释占位：AI 语义抽取无模板对应代码，name/schemaHint 留痕 */
+function extractLines(step: ExtractStep, index: number): string[] {
+  const no = index + 1;
+  return [
+    `// 抽取步（第 ${no} 步「${oneline(step.name)}」）：AI 语义抽取无模板对应代码——请按 schemaHint「${oneline(step.schemaHint)}」人工改为页面读取逻辑`,
+  ];
+}
+
+function waitLines(step: WaitStep): string[] {
+  switch (step.for) {
+    case "selector":
+      return [
+        `await ${locatorExpr(step.locators)}.waitFor(${timeoutArg(step.timeoutMs)});`,
+      ];
+    case "url":
+      return [
+        `await page.waitForURL(/${escapeRegExp(step.url ?? "")}/${timeoutOpt(step.timeoutMs)});`,
+      ];
+    case "timeout":
+      return [`await page.waitForTimeout(${step.ms ?? 0});`];
+  }
+}
+
+/** screenshot 存证步：page.screenshot fullPage（runner 同语义），note 留注释 */
+function screenshotLines(step: ScreenshotStep, index: number): string[] {
+  const no = index + 1;
+  const note =
+    step.note !== undefined ? [`// 截图存证：${oneline(step.note)}`] : [];
+  return [
+    ...note,
+    `await page.screenshot({ path: "step-${no}.png", fullPage: true });`,
+  ];
+}
+
+/** 逐 kind 分发（行不带缩进，组装时统一加两格） */
+function renderStep(
+  step: UitestStep,
+  index: number,
+  baseUrl: string | null | undefined,
+): string[] {
+  switch (step.kind) {
+    case "goto":
+      return gotoLines(step, baseUrl);
+    case "act":
+      return actLines(step);
+    case "expect":
+      return expectLines(step, index);
+    case "extract":
+      return extractLines(step, index);
+    case "wait":
+      return waitLines(step);
+    case "screenshot":
+      return screenshotLines(step, index);
+  }
+}
+
+/** 头注释块（逃生舱四要点，凭据域专有名词不入文案） */
+function headerComment(): string[] {
+  return [
+    "/**",
+    " * 天枢 UI 测试用例导出（R39 逃生舱模板，纯模板生成零依赖）：",
+    ` * - ${SPEC_HEADER_NOTE.escapeHatch}`,
+    ` * - ${SPEC_HEADER_NOTE.notVerbatim}`,
+    ` * - ${SPEC_HEADER_NOTE.noLoginMaterial}`,
+    ` * - ${SPEC_HEADER_NOTE.visualBaseline}`,
+    " */",
+  ];
+}
+
+/**
+ * stepsJson → `.spec.ts` 字符串：parseSteps 校验失败返回 error 面（可读
+ * 原因直通 toast）；成功拼头注释 + import + test 骨架（用例名 JSON 转义
+ * 落标题）+ 登录态占位注释 + 逐步映射（行统一两格缩进）。
+ */
+export function buildSpecSource(input: SpecExportInput): SpecExportOutcome {
+  const parsed = parseStepsOrError(input.stepsJson);
+  if (parsed.steps === null) {
+    return { code: null, error: parsed.error };
+  }
+  const body = parsed.steps.flatMap((step, index) =>
+    renderStep(step, index, input.baseUrl),
+  );
+  const lines = [
+    ...headerComment(),
+    "",
+    'import { expect, test } from "@playwright/test";',
+    "",
+    `test(${q(input.name)}, async ({ page }) => {`,
+    `  // ${LOGIN_PLACEHOLDER_NOTE}`,
+    ...body.map((line) => `  ${line}`),
+    "});",
+    "",
+  ];
+  return { code: lines.join("\n"), error: null };
+}

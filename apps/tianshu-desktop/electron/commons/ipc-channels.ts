@@ -217,6 +217,8 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:credentialList",
   "uitest:credentialRename",
   "uitest:credentialDelete",
+  // exportSpec（三期 Task 8，R39）：spec 导出保存对话框 + 写盘（内容渲染层生成）
+  "uitest:exportSpec",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

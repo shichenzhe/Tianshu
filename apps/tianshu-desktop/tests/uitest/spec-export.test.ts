@@ -1,0 +1,397 @@
+// tests/uitest/spec-export.test.ts
+/**
+ * Playwright spec 导出单测（三期 Task 8，R39 逃生舱）：
+ * - 逐 kind 映射断言（goto/act 六动作/expect 五定向/extract/wait 三态/
+ *   screenshot 存证）；
+ * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
+ *   视觉基线 --update-snapshots 捕获说明）；
+ * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
+ * - 凭据材料零出现：产物不含 storageState/credential 字样（R39/R6 不导
+ *   出登录态与凭据——注释占位文案亦避开这两个词）；
+ * - 定位链只导出首提示（回退候选省略，头注释注明）；
+ * - 用例名转义（引号/换行安全落 test 标题）；
+ * - 主进程默认文件名清洗（sanitizeSpecSaveName：basename + 强制 .spec.ts
+ *   后缀，防目录注入，media-export sanitizeSaveName 先例）。
+ */
+import ts from "typescript";
+import { describe, expect, it } from "vitest";
+import {
+  buildSpecSource,
+  LOGIN_PLACEHOLDER_NOTE,
+  SPEC_HEADER_NOTE,
+} from "../../src-react/domains/ai/uitest/lib/spec-export";
+import { sanitizeSpecSaveName } from "../../electron/domains/ai/uitest/spec-save";
+
+/** 按行断言产物包含（trim 后精确行匹配，缩进无关） */
+function expectLine(code: string, line: string): void {
+  expect(code.split("\n").map((l) => l.trim())).toContain(line);
+}
+
+describe("spec 导出头注释（逃生舱定位）", () => {
+  it("头注释在场：逃生舱/不承诺逐字等价/登录材料不导出/视觉基线捕获说明", () => {
+    const { code, error } = buildSpecSource({
+      name: "登录冒烟",
+      baseUrl: "https://a.test",
+      stepsJson: "[]",
+    });
+    expect(error).toBeNull();
+    expect(code).toContain(SPEC_HEADER_NOTE.escapeHatch);
+    expect(code).toContain(SPEC_HEADER_NOTE.notVerbatim);
+    expect(code).toContain(SPEC_HEADER_NOTE.noLoginMaterial);
+    expect(code).toContain(SPEC_HEADER_NOTE.visualBaseline);
+    expect(code).toContain("--update-snapshots");
+  });
+
+  it("凭据材料零出现：产物不含 storageState/credential 字样（含头注释）", () => {
+    const { code } = buildSpecSource({
+      name: "凭据 vault 用例",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"goto","url":"https://a.test/login"},{"kind":"screenshot"}]',
+    });
+    expect(/storageState|credential/i.test(code)).toBe(false);
+  });
+
+  it("测试体内登录材料占位注释在场", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: "[]",
+    });
+    expect(code).toContain(LOGIN_PLACEHOLDER_NOTE);
+  });
+
+  it("import 行与 test 骨架在场", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: "[]",
+    });
+    expectLine(code, 'import { expect, test } from "@playwright/test";');
+    expect(code).toContain('test("t", async ({ page }) => {');
+    expectLine(code, "});");
+  });
+});
+
+describe("goto 映射", () => {
+  it("相对地址按 baseUrl 解析为绝对地址（new URL 语义同 runner）", () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://a.test",
+      stepsJson: '[{"kind":"goto","url":"/login"}]',
+    });
+    expect(error).toBeNull();
+    expectLine(code, 'await page.goto("https://a.test/login");');
+  });
+
+  it("绝对地址原样导出；timeoutMs 落 { timeout }", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://a.test",
+      stepsJson: '[{"kind":"goto","url":"https://b.test/x","timeoutMs":5000}]',
+    });
+    expectLine(code, 'await page.goto("https://b.test/x", { timeout: 5000 });');
+  });
+
+  it("无 baseUrl 的相对地址原样导出（同 runner 失败语义，不静默拼地址）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"goto","url":"/login"}]',
+    });
+    expectLine(code, 'await page.goto("/login");');
+  });
+});
+
+describe("act 六动作映射（getByRole/getByText 等语义近似）", () => {
+  it("click：role+name 定位 → getByRole(...).click()", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"click","locators":[{"by":"role","role":"button","name":"提交"}]}]',
+    });
+    expectLine(
+      code,
+      'await page.getByRole("button", { name: "提交" }).click();',
+    );
+  });
+
+  it("fill：css 定位 → locator(...).fill(value)", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"fill","locators":[{"by":"css","selector":"#user"}],"value":"alice"}]',
+    });
+    expectLine(code, 'await page.locator("#user").fill("alice");');
+  });
+
+  it("fill 缺 value 落空串（runner value ?? '' 同口径）；timeoutMs 落 options", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"fill","locators":[{"by":"label","label":"用户名"}],"timeoutMs":3000}]',
+    });
+    expectLine(
+      code,
+      'await page.getByLabel("用户名").fill("", { timeout: 3000 });',
+    );
+  });
+
+  it("select → selectOption(value)；press → press(value)", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"select","locators":[{"by":"testId","id":"city"}],"value":"2"},' +
+        '{"kind":"act","action":"press","locators":[{"by":"placeholder","text":"搜索"}],"value":"Enter"}]',
+    });
+    expectLine(code, 'await page.getByTestId("city").selectOption("2");');
+    expectLine(code, 'await page.getByPlaceholder("搜索").press("Enter");');
+  });
+
+  it("hover → hover()；scroll → page.mouse.wheel(0, dy)（value 缺省 400 同 runner）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"hover","locators":[{"by":"text","text":"菜单"}]},' +
+        '{"kind":"act","action":"scroll","locators":[{"by":"css","selector":"body"}],"value":"800"}]',
+    });
+    expectLine(code, 'await page.getByText("菜单").hover();');
+    expectLine(code, "await page.mouse.wheel(0, 800);");
+  });
+
+  it("定位链多候选只导出首提示（回退候选省略，语义近似口径）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"act","action":"click","locators":[{"by":"role","role":"button","name":"提交"},{"by":"text","text":"提交"}]}]',
+    });
+    expectLine(
+      code,
+      'await page.getByRole("button", { name: "提交" }).click();',
+    );
+    expect(code).not.toContain('getByText("提交")');
+  });
+});
+
+describe("expect 五定向 + 视觉映射", () => {
+  it("text → toContainText（平台内子串包含语义）；not:true → .not.", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"text","locators":[{"by":"text","text":"欢迎"}],"args":{"text":"欢迎回来"}},' +
+        '{"kind":"expect","matcher":"text","locators":[{"by":"text","text":"页"}],"args":{"text":"失败"},"not":true}]',
+    });
+    expectLine(
+      code,
+      'await expect(page.getByText("欢迎")).toContainText("欢迎回来");',
+    );
+    expectLine(
+      code,
+      'await expect(page.getByText("页")).not.toContainText("失败");',
+    );
+  });
+
+  it("visible → toBeVisible（定位可解析的近似）；缺省 locators 兜底 body（chainOrBody 同口径）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"visible","args":{}},' +
+        '{"kind":"expect","matcher":"visible","locators":[{"by":"css","selector":".ok"}],"args":{}}]',
+    });
+    expectLine(code, 'await expect(page.locator("body")).toBeVisible();');
+    expectLine(code, 'await expect(page.locator(".ok")).toBeVisible();');
+  });
+
+  it("url → toHaveURL 正则字面量（contains 子串语义，特殊字符转义）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"url","args":{"contains":"a.test/dashboard?x=1"}}]',
+    });
+    expectLine(
+      code,
+      "await expect(page).toHaveURL(/a\\.test\\/dashboard\\?x=1/);",
+    );
+  });
+
+  it("value → toHaveValue；count → toHaveCount", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"value","locators":[{"by":"placeholder","text":"邮箱"}],"args":{"value":"a@b.c"}},' +
+        '{"kind":"expect","matcher":"count","locators":[{"by":"css","selector":".item"}],"args":{"expected":3}}]',
+    });
+    expectLine(
+      code,
+      'await expect(page.getByPlaceholder("邮箱")).toHaveValue("a@b.c");',
+    );
+    expectLine(code, 'await expect(page.locator(".item")).toHaveCount(3);');
+  });
+
+  it("screenshot matcher → toHaveScreenshot 注释占位（步序号 + maxDiffRatio 映射）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"goto","url":"https://a.test"},{"kind":"expect","matcher":"screenshot","args":{"maxDiffRatio":0.05}}]',
+    });
+    expect(code).toContain("toHaveScreenshot");
+    expect(code).toContain("--update-snapshots");
+    // 占位为注释：toHaveScreenshot 行不生效
+    expectLine(
+      code,
+      '// await expect(page).toHaveScreenshot("step-2.png", { maxDiffPixelRatio: 0.05 });',
+    );
+  });
+
+  it("screenshot matcher 缺 maxDiffRatio 落缺省 0.02（runner 同口径）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"expect","matcher":"screenshot","args":{}}]',
+    });
+    expectLine(
+      code,
+      '// await expect(page).toHaveScreenshot("step-1.png", { maxDiffPixelRatio: 0.02 });',
+    );
+  });
+});
+
+describe("extract / wait / screenshot 映射", () => {
+  it("extract → 注释占位（AI 语义抽取无模板代码，schemaHint 留痕）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"extract","name":"itemName","schemaHint":"商品标题字符串"}]',
+    });
+    expect(code).toContain("itemName");
+    expect(code).toContain("商品标题字符串");
+    // 无可生成代码：该步为纯注释（非注释行零 itemName 出现）
+    const nonCommentLines = code
+      .split("\n")
+      .filter((l) => !l.trim().startsWith("//"));
+    expect(nonCommentLines.join("\n")).not.toContain("itemName");
+  });
+
+  it("wait 三态：selector → waitFor；url → waitForURL 正则；timeout → waitForTimeout", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"wait","for":"selector","locators":[{"by":"text","text":"就绪"}]},' +
+        '{"kind":"wait","for":"url","url":"a.test/done","timeoutMs":8000},' +
+        '{"kind":"wait","for":"timeout","ms":1000}]',
+    });
+    expectLine(code, 'await page.getByText("就绪").waitFor();');
+    expectLine(
+      code,
+      "await page.waitForURL(/a\\.test\\/done/, { timeout: 8000 });",
+    );
+    expectLine(code, "await page.waitForTimeout(1000);");
+  });
+
+  it("screenshot 步 → page.screenshot fullPage 存证（note 留注释）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"screenshot","note":"首页存证"}]',
+    });
+    expectLine(
+      code,
+      'await page.screenshot({ path: "step-1.png", fullPage: true });',
+    );
+    expect(code).toContain("首页存证");
+  });
+});
+
+describe("用例名转义与解析失败", () => {
+  it("用例名含引号/反斜杠安全落 test 标题（JSON 字符串转义）", () => {
+    const { code } = buildSpecSource({
+      name: '带"引号"的\\名字',
+      baseUrl: null,
+      stepsJson: "[]",
+    });
+    expect(code).toContain(
+      'test("带\\"引号\\"的\\\\名字", async ({ page }) => {',
+    );
+  });
+
+  it("stepsJson 非法 → error 文案（code 为 null）", () => {
+    const { error } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '{"kind":"goto"}',
+    });
+    expect(error).toContain("uitest 步骤");
+  });
+});
+
+describe("产物语法有效性（逃生舱底线：生成物可被 TS 解析）", () => {
+  // 全 kind 覆盖样本：任意 kind 组合的产物都必须是合法 TS——行级断言
+  // 只钉映射正确性，此处兜住「拼出来根本编译不过」的结构性缺陷
+  const ALL_KINDS_STEPS_JSON =
+    "[" +
+    '{"kind":"goto","url":"/login","timeoutMs":5000},' +
+    '{"kind":"act","action":"click","locators":[{"by":"role","role":"button","name":"提交"},{"by":"text","text":"提交"}]},' +
+    '{"kind":"act","action":"fill","locators":[{"by":"css","selector":"#user"}],"value":"alice","timeoutMs":3000},' +
+    '{"kind":"act","action":"scroll","locators":[{"by":"css","selector":"body"}],"value":"800"},' +
+    '{"kind":"extract","name":"itemName","schemaHint":"商品标题\\n多行提示"},' +
+    '{"kind":"expect","matcher":"text","locators":[{"by":"text","text":"欢迎"}],"args":{"text":"欢迎回来"},"not":true,"timeoutMs":2000},' +
+    '{"kind":"expect","matcher":"visible","args":{}},' +
+    '{"kind":"expect","matcher":"url","args":{"contains":"a.test/dashboard?x=1"}},' +
+    '{"kind":"expect","matcher":"value","locators":[{"by":"placeholder","text":"邮箱"}],"args":{"value":"a@b.c"}},' +
+    '{"kind":"expect","matcher":"count","locators":[{"by":"css","selector":".item"}],"args":{"expected":3}},' +
+    '{"kind":"expect","matcher":"screenshot","args":{"maxDiffRatio":0.05}},' +
+    '{"kind":"wait","for":"selector","locators":[{"by":"text","text":"就绪"}]},' +
+    '{"kind":"wait","for":"url","url":"a.test/done"},' +
+    '{"kind":"wait","for":"timeout","ms":1000},' +
+    '{"kind":"screenshot","note":"首页存证"}' +
+    "]";
+
+  it("全 kind 组合产物零解析错误（typescript parseDiagnostics 空）", () => {
+    const { code, error } = buildSpecSource({
+      name: "全 kind 用例",
+      baseUrl: "https://a.test",
+      stepsJson: ALL_KINDS_STEPS_JSON,
+    });
+    expect(error).toBeNull();
+    const sourceFile = ts.createSourceFile(
+      "exported.spec.ts",
+      code,
+      ts.ScriptTarget.ES2020,
+      true,
+      ts.ScriptKind.TS,
+    );
+    expect(
+      (sourceFile as unknown as { parseDiagnostics: unknown[] })
+        .parseDiagnostics,
+    ).toEqual([]);
+  });
+});
+
+describe("主进程默认文件名清洗（sanitizeSpecSaveName）", () => {
+  it("强制 .spec.ts 后缀（无扩展名补齐）", () => {
+    expect(sanitizeSpecSaveName("登录冒烟")).toBe("登录冒烟.spec.ts");
+  });
+
+  it("已有其他扩展名一律改写为 .spec.ts（后缀口径统一）", () => {
+    expect(sanitizeSpecSaveName("case.txt")).toBe("case.spec.ts");
+    expect(sanitizeSpecSaveName("case.spec.ts")).toBe("case.spec.ts");
+  });
+
+  it("路径分隔符与非法字符剔除（防目录注入），空名兜底", () => {
+    expect(sanitizeSpecSaveName("..\\x/y*.ts?")).toBe("y.spec.ts");
+    expect(sanitizeSpecSaveName("  ")).toBe("case.spec.ts");
+  });
+});

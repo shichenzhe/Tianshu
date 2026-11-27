@@ -10,7 +10,7 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 十三通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 十四通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
@@ -30,9 +30,9 @@
  */
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { BrowserWindow } from "electron";
+import { BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
   makePlaywrightDriver,
@@ -55,6 +55,7 @@ import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
 import { UitestHost } from "./uitest-browser";
+import { sanitizeSpecSaveName } from "./spec-save";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
 import {
   resolveStorageState,
@@ -419,7 +420,7 @@ export async function replayCase(
   }
 }
 
-/** 九通道注册（Application 装配调一次，browser-actions-ipc 先例） */
+/** 十四通道注册（Application 装配调一次，browser-actions-ipc 先例） */
 export function registerUitestIpc(): void {
   handleUser(
     "uitest:caseList",
@@ -679,4 +680,40 @@ export function registerUitestIpc(): void {
       requireIntId(id, "credentialId"),
     );
   });
+
+  // —— spec 导出保存通道（三期 Task 8，R39 逃生舱）————————————————
+  // 内容在渲染层生成（纯模板零依赖，src-react uitest lib/spec-export），
+  // 主进程只管保存对话框与写盘；默认文件名不信任渲染层（spec-save 清洗
+  // 强制 .spec.ts 后缀，防目录注入），用户自选路径尊重原值、仅在无扩展
+  // 时补齐后缀（media-export 同口径）；取消返回 null
+  handleUser(
+    "uitest:exportSpec",
+    async (
+      _event,
+      _userId,
+      defaultName: unknown,
+      content: unknown,
+    ): Promise<string | null> => {
+      if (
+        typeof defaultName !== "string" ||
+        typeof content !== "string" ||
+        content.length === 0
+      ) {
+        throw new Error("SPEC_EXPORT_INVALID");
+      }
+      const result = await dialog.showSaveDialog({
+        defaultPath: sanitizeSpecSaveName(defaultName),
+        filters: [{ name: "Playwright spec", extensions: ["ts"] }],
+      });
+      if (result.canceled || !result.filePath) {
+        return null;
+      }
+      const target = path.extname(result.filePath)
+        ? result.filePath
+        : `${result.filePath}.spec.ts`;
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, content, "utf8");
+      return target;
+    },
+  );
 }

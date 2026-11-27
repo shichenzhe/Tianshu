@@ -327,4 +327,14 @@ export class UitestApi {
   ): Promise<UitestCredentialDeleteResult> {
     return invoke<UitestCredentialDeleteResult>("uitest:credentialDelete", id);
   }
+
+  /** spec 导出保存（三期 Task 8，R39 逃生舱）：内容渲染层生成（纯模板
+   *  零依赖，lib/spec-export），主进程保存对话框 + 写盘；取消返回 null，
+   *  成功返回落盘路径 */
+  static async exportSpec(
+    defaultName: string,
+    content: string,
+  ): Promise<string | null> {
+    return invoke<string | null>("uitest:exportSpec", defaultName, content);
+  }
 }

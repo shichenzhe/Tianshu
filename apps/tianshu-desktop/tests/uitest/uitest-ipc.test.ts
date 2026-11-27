@@ -84,6 +84,7 @@ vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
 import {
   readChromiumRevision,
   registerUitestIpc,
+  replayCase,
   resolveBinaryForHost,
 } from "../../electron/domains/ai/uitest/uitest-ipc";
 import { appDataHome } from "../../electron/commons/paths";
@@ -329,20 +330,25 @@ describe("uitest:runGet / screenshotRead", () => {
   });
 });
 
-describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
-  function stubHappyPath() {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
-    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
-    const close = vi.fn(async () => {});
-    hostMock.openEphemeral.mockResolvedValue({
-      page: makeFakePage(),
-      close,
-    });
-    return close;
-  }
+/** 重放 happy path 桩：归属用例 + run 建行/收口 + 临时 context（runCase
+ *  IPC 面与 replayCase 直调面共用） */
+function stubHappyPath() {
+  prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+  prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+  prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+  // 落库中断用例的 mockRejectedValue 会跨用例残留（clearAllMocks 只清
+  // calls 不清实现）——桩内统一还原健康实现，返回值 persist 不消费
+  prismaStub.testStepResult.create.mockResolvedValue(undefined);
+  const close = vi.fn(async () => {});
+  hostMock.openEphemeral.mockResolvedValue({
+    page: makeFakePage(),
+    close,
+  });
+  return close;
+}
 
+describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
   it("happy path：createRun(replay)→openEphemeral→runTestSteps→逐步落库→finishRun", async () => {
     const close = stubHappyPath();
     const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
@@ -441,6 +447,36 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
       where: { id: 9 },
       data: expect.objectContaining({ status: "error" }),
       select: { caseId: true },
+    });
+  });
+});
+
+/** T2 参数化面直调（不经 IPC）：opts.triggerType 透传 createRun（automation
+ *  T3 复用）、缺省 "replay" 回归钉住、返回形状逐字段不变 */
+describe("replayCase 参数化 triggerType（automation 复用）", () => {
+  it('opts.triggerType:"schedule" → createRun 收到 "schedule"', async () => {
+    stubHappyPath();
+    await replayCase(UID, 5, { triggerType: "schedule" });
+    expect(prismaStub.testRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ triggerType: "schedule" }),
+      select: { id: true },
+    });
+  });
+
+  it("缺省调用 createRun 仍收 replay，返回形状逐字段不变", async () => {
+    stubHappyPath();
+    const summary = await replayCase(UID, 5);
+    expect(prismaStub.testRun.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ triggerType: "replay" }),
+      select: { id: true },
+    });
+    expect(summary).toEqual({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
     });
   });
 });

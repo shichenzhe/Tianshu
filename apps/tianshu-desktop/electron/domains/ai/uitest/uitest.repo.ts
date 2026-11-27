@@ -121,7 +121,9 @@ export default class UitestRepo {
    * 可选（T8 裁定增补）——ai/heal 触发的会话溯源，replay 无会话缺省 null */
   static async createRun(input: {
     caseId: number;
-    triggerType: "replay" | "ai" | "heal";
+    /** schedule 为二期定时回归（automation 挂接）新增触发来源（列本身
+     *  String，无 DB 枚举约束） */
+    triggerType: "replay" | "ai" | "heal" | "schedule";
     stepsSnapshotJson: string;
     sessionId?: number;
   }): Promise<{ id: number }> {

@@ -175,13 +175,17 @@ function optionalString(value: unknown, label: string): string | undefined {
   return value as string | undefined;
 }
 
-/** runCase 重放主体（无会话场景，spec §6）：createRun(replay) → 独立临时
- *  context 跑 runTestSteps → 逐步落库（失败步截图）→ finishRun → 摘要；
- *  createRun 后任一环中断 best-effort 把 run 收口 error（防悬挂 running
- *  ——R12 启动清扫只兜应用重启） */
-async function replayCase(
+/** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
+ *  replay) → 独立临时 context 跑 runTestSteps → 逐步落库（失败步截图）→
+ *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
+ *  （防悬挂 running——R12 启动清扫只兜应用重启）。二期参数化（automation
+ *  定时回归 T3 复用）：opts.triggerType 透传 createRun（schedule），IPC 面
+ *  不传 opts 行为逐字不变；opts.observe 本任务仅类型面收参（T4 接
+ *  screencast）。 */
+export async function replayCase(
   userId: number,
   caseId: number,
+  opts: { triggerType?: "replay" | "schedule"; observe?: boolean } = {},
 ): Promise<{
   id: number;
   status: "passed" | "failed" | "error";
@@ -200,7 +204,7 @@ async function replayCase(
   }
   const run = await UitestRepo.createRun({
     caseId,
-    triggerType: "replay",
+    triggerType: opts.triggerType ?? "replay",
     stepsSnapshotJson: row.stepsJson,
   });
   const runId = run.id;
@@ -233,6 +237,7 @@ async function replayCase(
         durationMs: results.outcomes.reduce((sum, o) => sum + o.durationMs, 0),
         ...(results.error !== undefined ? { error: results.error } : {}),
       });
+      // opts.observe 仅类型面收参占位（T4 接 screencast 实时观察流）
       return {
         id: runId,
         status: results.status,

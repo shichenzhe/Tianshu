@@ -76,6 +76,10 @@
     "screenshotTitle": "失败截图",
     "screenshotFailed": "截图加载失败"
   },
+  "observe": {
+    "running": "运行中",
+    "waiting": "等待帧…"
+  },
   "heal": {
     "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。",
     "failedStepLine": "#{{index}} {{kind}}{{action}} — {{detail}}",

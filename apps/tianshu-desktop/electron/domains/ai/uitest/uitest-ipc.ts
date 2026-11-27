@@ -14,9 +14,11 @@
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
- *   前缀校验，防 ../ 穿越与跨 run 越权读取）；runCase 重放（无会话场景）：getCase → createRun(replay) → openEphemeral
- *   → runTestSteps → 逐步落库 → finishRun → run 摘要；createRun 后落库
- *   中断 best-effort error 收口（T8 修法：runId 已落行 → finishRun error）。
+ *   前缀校验，防 ../ 穿越与跨 run 越权读取）；runCase 重放（无会话场景）：
+ *   getCase → createRun(replay) → openEphemeral → runTestSteps → 逐步落库
+ *   → finishRun → run 摘要；createRun 后落库中断 best-effort error 收口
+ *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
+ *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
  */
 import { createRequire } from "node:module";
 import { existsSync, readFileSync } from "node:fs";
@@ -43,7 +45,11 @@ import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
 import { UitestHost } from "./uitest-browser";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
-import { startScreencast, type CdpSessionLike } from "./uitest-screencast";
+import {
+  startScreencast,
+  type CdpSessionLike,
+  type ScreencastHandle,
+} from "./uitest-screencast";
 import {
   resolveChromiumBinary,
   type BinaryResolution,
@@ -110,11 +116,13 @@ export function uitestHost(): UitestHost {
   return hostSingleton;
 }
 
-/** screencast 帧推渲染层：主窗 webContents.send（file-write-ipc 广播先例，
- *  isDestroyed 守卫 + 单窗失败不阻断其余） */
+/** screencast 帧与 runStarted 事件推渲染层：主窗 webContents.send（
+ *  file-write-ipc 广播先例，isDestroyed 守卫 + 单窗失败不阻断其余） */
 function sendScreencastFrame(
-  channel: "uitest:screencastFrame",
-  payload: { sessionId: number; jpegBase64: string },
+  channel: "uitest:screencastFrame" | "uitest:runStarted",
+  payload:
+    | { sessionId?: number; runId?: number; jpegBase64: string }
+    | { runId: number; caseId: number },
 ): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -180,8 +188,11 @@ function optionalString(value: unknown, label: string): string | undefined {
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
  *  （防悬挂 running——R12 启动清扫只兜应用重启）。二期参数化（automation
  *  定时回归 T3 复用）：opts.triggerType 透传 createRun（schedule），IPC 面
- *  不传 opts 行为逐字不变；opts.observe 本任务仅类型面收参（T4 接
- *  screencast）。 */
+ *  不传 opts 行为逐字不变；opts.observe=true 接实时观察流（R21，spec §4）：
+ *  createRun 后先推 uitest:runStarted {runId, caseId}（runId 先行，渲染层
+ *  先挂观察区再收帧）→ 对 ephemeral page 开 CDP screencast 推 runId 帧
+ *  （automation observe 与手动重放共用），执行完 finally stop；启动失败
+ *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。 */
 export async function replayCase(
   userId: number,
   caseId: number,
@@ -208,8 +219,36 @@ export async function replayCase(
     stepsSnapshotJson: row.stepsJson,
   });
   const runId = run.id;
+  const observe = opts.observe === true;
+  if (observe) {
+    sendScreencastFrame("uitest:runStarted", { runId, caseId });
+  }
   try {
     const ephemeral = await uitestHost().openEphemeral();
+    // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
+    let screencast: ScreencastHandle | null = null;
+    if (observe) {
+      // newCdp 闭包记录已开会话：start 中途失败兜底 detach（T7 deferred，
+      // 照 T8 launchScreencast 口径）
+      let opened: CdpSessionLike | null = null;
+      try {
+        screencast = await startScreencast({
+          newCdp: async () => {
+            opened = await newCdp(ephemeral.page);
+            return opened;
+          },
+          runId,
+          send: sendScreencastFrame,
+        });
+      } catch (cause) {
+        // 启动失败不拖垮重放（观察是辅助面）
+        const leaked = opened as CdpSessionLike | null;
+        await leaked?.detach().catch(() => {});
+        Log.warn(
+          `uitest 重放观察流启动失败（runId ${runId}，重放不受影响）: ${describeCause(cause)}`,
+        );
+      }
+    }
     try {
       const driver = makePlaywrightDriver(ephemeral.page);
       const results = await runTestSteps(driver, steps, {
@@ -237,7 +276,6 @@ export async function replayCase(
         durationMs: results.outcomes.reduce((sum, o) => sum + o.durationMs, 0),
         ...(results.error !== undefined ? { error: results.error } : {}),
       });
-      // opts.observe 仅类型面收参占位（T4 接 screencast 实时观察流）
       return {
         id: runId,
         status: results.status,
@@ -247,6 +285,8 @@ export async function replayCase(
         error: results.error ?? null,
       };
     } finally {
+      // 观察流随 run 收口（R21：执行完 stop）——先断 CDP 帧流再关 context
+      await screencast?.stop().catch(() => {});
       // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
       // runTestSteps 之后——失败步截图依赖 page 仍活）
       await ephemeral.close().catch(() => {});
@@ -363,9 +403,20 @@ export function registerUitestIpc(): void {
     return UitestRepo.getCase(requireIntId(id, "caseId"), userId);
   });
 
-  handleUser("uitest:runCase", async (_event, userId, caseId: unknown) => {
-    return replayCase(userId, requireIntId(caseId, "caseId"));
-  });
+  handleUser(
+    "uitest:runCase",
+    async (_event, userId, caseId: unknown, observe: unknown) => {
+      // observe 可选（R21：手动重放用户在场，缺省 true 开实时观察流）；
+      // automation 定时批不经此通道（executeUitestTask 直调 replayCase，
+      // observe 照任务快照，缺省 false 省流）
+      if (observe !== undefined && typeof observe !== "boolean") {
+        throw new Error("observe 必须为布尔值");
+      }
+      return replayCase(userId, requireIntId(caseId, "caseId"), {
+        observe: observe !== false,
+      });
+    },
+  );
 
   handleUser(
     "uitest:runList",

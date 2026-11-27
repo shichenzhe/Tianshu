@@ -10,10 +10,23 @@
  *   `uitest-heal-prompt` 并跳 `/module/ai/new`；prompt 含用例名/
  *   caseId/失败步 detail/截图路径与 uitest_save_case 指示；
  * - 步骤快照过长时 prompt 收作失败步 ±2 窗口（含省略提示）。
+ * 二期 T4 重放实时观察区（runId 维度帧订阅）：
+ * - runId 帧到达 → 区块挂载渲染 `<img>`（data:image/jpeg）；
+ *   sessionId 帧（runId undefined）不渲染（Review Focus 5 二义隔离）；
+ * - runStarted（caseId 匹配当前详情用例）→「运行中」实时区挂载
+ *   （等待帧态），帧 runId 切到新 run；caseId 不匹配不挂载；
+ * - 卸载双 off（screencastFrame/runStarted 两通道退订）。
  * api mock：UitestApi.readScreenshot；MemoryRouter + navigate mock，
- * 真实 i18n（zh-CN）据文案断言。
+ * 真实 i18n（zh-CN）据文案断言。ipc 事件桩照 uitest-observe-tab.test
+ * （window.ipcRenderer on/off 数组注册表）。
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +46,35 @@ vi.mock("react-router-dom", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-router-dom")>();
   return { ...actual, useNavigate: () => navigateMock };
 });
+
+// —— ipc 事件桩：数组注册表（uitest-observe-tab.test 先例） ——
+type Handler = (event: unknown, ...args: unknown[]) => void;
+const listeners = new Map<string, Handler[]>();
+const offSpies: Array<ReturnType<typeof vi.fn>> = [];
+
+vi.stubGlobal("ipcRenderer", {
+  on: (channel: string, handler: Handler) => {
+    const arr = listeners.get(channel) ?? [];
+    arr.push(handler);
+    listeners.set(channel, arr);
+    const off = vi.fn(() => {
+      const cur = listeners.get(channel) ?? [];
+      listeners.set(
+        channel,
+        cur.filter((h) => h !== handler),
+      );
+    });
+    offSpies.push(off);
+    return off as () => void;
+  },
+});
+
+/** 触发主进程事件广播（payload 取 args[0]，与帧/事件消费口径一致） */
+function emit(channel: string, payload: unknown) {
+  for (const handler of [...(listeners.get(channel) ?? [])]) {
+    handler({}, payload);
+  }
+}
 
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import RunDetail from "../../src-react/domains/ai/uitest/components/RunDetail";
@@ -165,6 +207,8 @@ function renderDetail(detail: UitestRunDetail) {
 beforeEach(() => {
   sessionStorage.clear();
   navigateMock.mockReset();
+  listeners.clear();
+  offSpies.length = 0;
   vi.mocked(UitestApi.readScreenshot).mockReset().mockResolvedValue("QUJD");
 });
 
@@ -277,5 +321,116 @@ describe("RunDetail 让 AI 修复", () => {
     const prompt = sessionStorage.getItem("uitest-heal-prompt") ?? "";
     expect(prompt).toContain("仅展示");
     expect(prompt.length).toBeLessThan(1900);
+  });
+});
+
+/** 二期 T4 重放实时观察区（runId 维度帧订阅；Review Focus 5 二义隔离） */
+describe("RunDetail 重放观察区（runId 帧）", () => {
+  it("无帧无 runStarted：观察区块不渲染（历史 run 静默）", () => {
+    renderDetail(failedDetail());
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
+  });
+
+  it("runId 帧到达 → 区块挂载，img src 为 jpeg base64 data URL", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "RUN1" }));
+    expect(screen.getByTestId("run-observe")).toBeTruthy();
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,RUN1",
+    );
+  });
+
+  it("sessionId 帧（runId undefined）不渲染——帧维度二义隔离", () => {
+    renderDetail(failedDetail());
+    act(() =>
+      emit("uitest:screencastFrame", { sessionId: 401, jpegBase64: "SESS" }),
+    );
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    // 后续 runId 帧不受污染正常渲染
+    act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "RUN1" }));
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,RUN1",
+    );
+  });
+
+  it("他 run 的 runId 帧不采纳（当前详情 runId 过滤）", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:screencastFrame", { runId: 99, jpegBase64: "OTH" }));
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+  });
+
+  it("新帧替换旧帧（单 img 恒最新）", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "OLD" }));
+    act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "NEW" }));
+    expect(screen.getAllByTestId("run-observe-frame")).toHaveLength(1);
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,NEW",
+    );
+  });
+});
+
+describe("RunDetail runStarted 实时区（caseId 匹配）", () => {
+  it("runStarted（caseId 匹配）→「运行中」实时区挂载 + 等待帧态", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    expect(screen.getByTestId("run-observe")).toBeTruthy();
+    expect(screen.getByTestId("run-observe-live").textContent).toContain(
+      "运行中",
+    );
+    expect(screen.getByText("等待帧…")).toBeTruthy();
+    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
+  });
+
+  it("runStarted 切帧目标：新 runId 帧渲染（runId 切到新 run 的帧）", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    act(() => emit("uitest:screencastFrame", { runId: 9, jpegBase64: "RUN9" }));
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,RUN9",
+    );
+    // 运行中徽标仍在
+    expect(screen.getByTestId("run-observe-live")).toBeTruthy();
+  });
+
+  it("caseId 不匹配的 runStarted 忽略（他用例重放不污染本详情）", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 999 }));
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    // 帧目标未切换：runId 9（他 case 的 run）帧不采纳
+    act(() => emit("uitest:screencastFrame", { runId: 9, jpegBase64: "X" }));
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+  });
+
+  it("runStarted 帧目标切换后旧 runId 帧不再采纳", () => {
+    renderDetail(failedDetail());
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    act(() => emit("uitest:screencastFrame", { runId: 9, jpegBase64: "RUN9" }));
+    act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "RUN1" }));
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,RUN9",
+    );
+  });
+
+  it("卸载双 off：screencastFrame/runStarted 两通道监听器移除", () => {
+    const { unmount } = render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <RunDetail detail={failedDetail()} caseRow={CASE_ROW} />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(listeners.get("uitest:screencastFrame")).toHaveLength(1);
+    expect(listeners.get("uitest:runStarted")).toHaveLength(1);
+    unmount();
+    expect((listeners.get("uitest:screencastFrame") ?? []).length).toBe(0);
+    expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
+    expect(offSpies).toHaveLength(2);
+    for (const off of offSpies) expect(off).toHaveBeenCalled();
   });
 });

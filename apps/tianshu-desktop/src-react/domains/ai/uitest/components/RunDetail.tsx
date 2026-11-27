@@ -8,10 +8,16 @@
  * （run.status==="failed" 显示：组装修复 prompt 写 sessionStorage，
  * 跳 /module/ai/new 预填，不自动发送）。
  *
+ * 二期 T4 重放实时观察区（R21）：订阅 uitest:screencastFrame 只采纳
+ * runId 帧且命中帧目标（sessionId 帧归会话观察 tab，二义隔离），帧
+ * 渲染 <img>（区块仅在有帧或运行中后显示）；另订阅 uitest:runStarted
+ * （caseId 匹配当前详情用例）→「运行中」实时区挂载且帧目标切新 run；
+ * 详情切换 run 复位防串页；卸载双 off。
+ *
  * 步骤摘要/kind 文案与 run 状态 key 复用 lib/display 单份；prompt 组装
  * 与长度策略在 lib/heal-prompt。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -36,6 +42,69 @@ import {
 } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { RunStatusBadge } from "./RunStatusBadge";
+
+/** screencast 帧载荷（electron uitest-screencast 契约：帧目标
+ *  sessionId/runId 二者恰一） */
+interface ScreencastFramePayload {
+  sessionId?: number;
+  runId?: number;
+  jpegBase64: string;
+}
+
+/** 重放观察态：帧目标 runId（详情 run 或 runStarted 切换的新 run）、
+ *  运行中标记、最新帧 */
+interface RunObserveState {
+  targetRunId: number;
+  live: boolean;
+  frame: string | null;
+}
+
+/** 重放观察流订阅（T4）：screencastFrame 只认 runId 维度帧且命中帧目标
+ *  （sessionId 帧归会话观察 tab，二义隔离）；runStarted caseId 匹配 →
+ *  运行中 + 帧目标切新 run（旧末帧清零防残留）；卸载双 off */
+function useRunObserve(runId: number, caseId: number): RunObserveState {
+  const [state, setState] = useState<RunObserveState>({
+    targetRunId: runId,
+    live: false,
+    frame: null,
+  });
+  const targetRef = useRef(runId);
+
+  // 详情切换 run（展开另一行/重放完成刷新）时复位——防上一 run 实时态
+  // 与末帧串页
+  useEffect(() => {
+    targetRef.current = runId;
+    setState({ targetRunId: runId, live: false, frame: null });
+  }, [runId]);
+
+  useEffect(() => {
+    const onFrame = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as ScreencastFramePayload | undefined;
+      if (payload?.runId === undefined || payload.runId !== targetRef.current) {
+        return;
+      }
+      setState((s) => ({ ...s, frame: payload.jpegBase64 }));
+    };
+    const onStarted = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as
+        { runId?: number; caseId?: number } | undefined;
+      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
+        return;
+      }
+      targetRef.current = payload.runId;
+      setState({ targetRunId: payload.runId, live: true, frame: null });
+    };
+    // listener 签名 (event, ...args)（帧/事件载荷取 args[0]，FilePreview 同口径）
+    const offFrame = window.ipcRenderer?.on("uitest:screencastFrame", onFrame);
+    const offStarted = window.ipcRenderer?.on("uitest:runStarted", onStarted);
+    return () => {
+      offFrame?.();
+      offStarted?.();
+    };
+  }, [caseId]);
+
+  return state;
+}
 
 export interface RunDetailProps {
   /** runGet 结果（run + 步骤结果回放序） */
@@ -190,6 +259,7 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
   const { t } = useTranslation(["uitest"]);
   const navigate = useNavigate();
   const { run, steps } = detail;
+  const observe = useRunObserve(run.id, caseRow.id);
   const snapshot = useMemo(
     () => parseStepsOrEmpty(run.stepsSnapshotJson),
     [run.stepsSnapshotJson],
@@ -240,6 +310,36 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
           </Button>
         )}
       </div>
+      {(observe.frame !== null || observe.live) && (
+        <div
+          data-testid="run-observe"
+          className="space-y-1 rounded-lg border border-border/50 bg-muted/30 p-2"
+        >
+          {observe.live && (
+            <p
+              data-testid="run-observe-live"
+              className="flex items-center gap-1.5 text-xs font-medium text-primary"
+            >
+              <Loader2 className="h-3 w-3 animate-spin" />
+              {t("uitest:observe.running")}
+            </p>
+          )}
+          {observe.frame !== null ? (
+            <img
+              data-testid="run-observe-frame"
+              alt={t("uitest:observe.running")}
+              className="max-h-64 w-full rounded-md object-contain"
+              src={`data:image/jpeg;base64,${observe.frame}`}
+            />
+          ) : (
+            observe.live && (
+              <p className="text-xs text-muted-foreground">
+                {t("uitest:observe.waiting")}
+              </p>
+            )
+          )}
+        </div>
+      )}
       {run.error !== null && (
         <div className="space-y-0.5">
           <p className="text-xs font-medium text-destructive">

@@ -577,8 +577,11 @@ export const IPC_EVENT_ALLOWLIST = [
   // （设置面板 BackupGroup 进度条监听；preload 拒听非白名单事件）
   "backup:progress",
   // UI 测试观察帧流（uitest T7/T9）：CDP screencast 帧 jpeg base64 推渲染层
-  // DetailPanel 测试观察 tab（preload 拒听非白名单事件）
+  // DetailPanel 测试观察 tab（preload 拒听非白名单事件）；runStarted（二期
+  // T4/R21）：重放 runId 先行事件（createRun 后推送，RunDetail 据此挂载
+  // 「运行中」实时区并切帧目标）
   "uitest:screencastFrame",
+  "uitest:runStarted",
 ] as const;
 
 /** 动态事件通道前缀（chat:stream:<sessionId>、terminal:data:<ptyId>、terminal:exit:<ptyId>、

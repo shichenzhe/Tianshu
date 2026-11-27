@@ -193,9 +193,15 @@ export class UitestApi {
     return row === null ? null : toCaseRow(row);
   }
 
-  /** 重放一次（无会话场景，主进程同步跑完收口）并返回 run 摘要 */
-  static async runCase(caseId: number): Promise<UitestRunSummary> {
-    return invoke<UitestRunSummary>("uitest:runCase", caseId);
+  /** 重放一次（无会话场景，主进程同步跑完收口）并返回 run 摘要；
+   *  opts.observe（R21，缺省 true）：runId 维度实时观察流（runStarted
+   *  事件 + screencast 帧推 RunDetail 观察区）——用户在场按按钮即观察；
+   *  显式 false 关流省带宽 */
+  static async runCase(
+    caseId: number,
+    opts?: { observe?: boolean },
+  ): Promise<UitestRunSummary> {
+    return invoke<UitestRunSummary>("uitest:runCase", caseId, opts?.observe);
   }
 
   /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主

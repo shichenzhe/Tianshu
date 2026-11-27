@@ -116,6 +116,24 @@ describe("UitestObserveTab 帧订阅", () => {
     expect(screen.queryByRole("img")).toBeNull();
   });
 
+  it("runId 帧（payload.sessionId undefined）不渲染——二期重放观察帧只进 RunDetail（T4 二义隔离）", () => {
+    render(<UitestObserveTab sessionId={S1} />);
+    act(() => emitFrame({ runId: 9, jpegBase64: "RUNFRAME" }));
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(
+      screen.getByText("暂无画面，运行 UI 测试后此处实时显示"),
+    ).toBeTruthy();
+    // 会话帧不被 runId 帧污染：前后夹击仍按 sessionId 采纳
+    act(() => emitFrame({ sessionId: S1, jpegBase64: "SESSFRAME" }));
+    expect(screen.getByRole("img").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,SESSFRAME",
+    );
+    act(() => emitFrame({ runId: 9, jpegBase64: "RUNFRAME2" }));
+    expect(screen.getByRole("img").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,SESSFRAME",
+    );
+  });
+
   it("新帧替换旧帧（始终最新一帧，单 img）", () => {
     render(<UitestObserveTab sessionId={S1} />);
     act(() => emitFrame({ sessionId: S1, jpegBase64: "OLD" }));

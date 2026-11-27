@@ -5,13 +5,18 @@
  * 替换——screencast 帧自洽完整，无需排队）。tab 无负载字段（帧经事件
  * 来，detail-panel.store 不存帧）；无帧空态文案；卸载退订（FilePreview
  * 事件模式：window.ipcRenderer?.on 返回 off，cleanup 调用）。
+ * 二期 T4 守卫（Review Focus 5 二义隔离）：帧目标二选一后，runId 帧
+ * （重放观察，payload.sessionId 为 undefined）在此被天然拒绝——重放
+ * 实时画面只进 uitest 页 RunDetail 观察区，会话 tab 永不渲染。
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-/** uitest:screencastFrame 帧载荷（electron uitest-screencast 契约） */
+/** uitest:screencastFrame 帧载荷（electron uitest-screencast 契约：
+ *  sessionId/runId 二者恰一，本 tab 只认 sessionId 帧） */
 interface ScreencastFramePayload {
-  sessionId: number;
+  sessionId?: number;
+  runId?: number;
   jpegBase64: string;
 }
 
@@ -25,7 +30,8 @@ export default function UitestObserveTab({ sessionId }: UitestObserveTabProps) {
 
   useEffect(() => {
     // listener 签名 (event, ...args)（ipc-channels 白名单通道直发无 token），
-    // 帧载荷取 args[0] 收窄（FilePreview fileChanged 同口径）
+    // 帧载荷取 args[0] 收窄（FilePreview fileChanged 同口径）；严格相等守卫
+    // 兼拒他会话帧与 runId 帧（payload.sessionId undefined ≠ 数字 sessionId）
     const handler = (_event: unknown, ...args: unknown[]) => {
       const payload = args[0] as ScreencastFramePayload | undefined;
       if (payload?.sessionId !== sessionId) return;

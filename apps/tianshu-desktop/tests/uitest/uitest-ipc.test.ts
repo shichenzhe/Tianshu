@@ -4,6 +4,8 @@
  * uitest/runs/ 内（防 ../ 穿越）、runCase 重放 happy path（全 mock：repo/
  * host 不真启浏览器——openEphemeral 喂 fake page 经真实 makePlaywrightDriver
  * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
+ * 二期 T4：runCase observe 观察流（缺省 true——runStarted 事件推送 + CDP
+ * screencast 启停；false 零 CDP 零事件；replayCase 直调面 automation 透传）。
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
  */
@@ -38,6 +40,16 @@ const prismaStub = vi.hoisted(() => ({
 
 const handleUserMock = vi.hoisted(() => vi.fn());
 
+/** BrowserWindow 替身：getAllWindows 按测试配置返回假窗（观察流广播捕获） */
+const browserWindowMock = vi.hoisted(() => ({
+  getAllWindows: vi.fn(
+    (): Array<{
+      isDestroyed: () => boolean;
+      webContents: { send: (channel: string, payload: unknown) => void };
+    }> => [],
+  ),
+}));
+
 /** host 单例替身：openEphemeral 喂 fake page（per-test 配置返回值） */
 const hostMock = vi.hoisted(() => ({
   openEphemeral: vi.fn(),
@@ -52,7 +64,7 @@ vi.mock("electron", () => ({
     getPath: vi.fn((key: string) => `/tmp/tianshu-uitest-ipc/${key}`),
     isPackaged: false,
   },
-  BrowserWindow: { getAllWindows: vi.fn(() => []) },
+  BrowserWindow: browserWindowMock,
   ipcMain: { handle: vi.fn() },
 }));
 // Log 模块加载即 ensureTianshuData（→ app.getAppPath 等），winston 链整体
@@ -105,9 +117,23 @@ function handler(channel: string) {
   ) => Promise<unknown>;
 }
 
-/** fake page：仅 goto（goto-only 步骤的最小消费面，真实 driver 适配） */
+/** fake page：仅 goto（goto-only 步骤的最小消费面，真实 driver 适配）+
+ *  CDP 会话薄壳（observe screencast 走真实 startScreencast——context()
+ *  .newCDPSession 返回记调用的 mock 会话，Page.startScreencast/detach
+ *  供断言） */
 function makeFakePage() {
-  return { goto: vi.fn(async () => null) };
+  const cdp = {
+    send: vi.fn(async (_method: string, _params?: unknown) => {}),
+    on: vi.fn(),
+    detach: vi.fn(async () => {}),
+  };
+  const newCDPSession = vi.fn(async () => cdp);
+  return {
+    goto: vi.fn(async () => null),
+    context: vi.fn(() => ({ newCDPSession })),
+    newCDPSession,
+    __cdp: cdp,
+  };
 }
 
 function makeCaseRow(overrides: Record<string, unknown> = {}) {
@@ -127,6 +153,7 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  browserWindowMock.getAllWindows.mockReturnValue([]);
   registerUitestIpc();
 });
 
@@ -340,17 +367,15 @@ function stubHappyPath() {
   // 落库中断用例的 mockRejectedValue 会跨用例残留（clearAllMocks 只清
   // calls 不清实现）——桩内统一还原健康实现，返回值 persist 不消费
   prismaStub.testStepResult.create.mockResolvedValue(undefined);
+  const fake = makeFakePage();
   const close = vi.fn(async () => {});
-  hostMock.openEphemeral.mockResolvedValue({
-    page: makeFakePage(),
-    close,
-  });
-  return close;
+  hostMock.openEphemeral.mockResolvedValue({ page: fake, close });
+  return { close, page: fake };
 }
 
 describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
   it("happy path：createRun(replay)→openEphemeral→runTestSteps→逐步落库→finishRun", async () => {
-    const close = stubHappyPath();
+    const { close } = stubHappyPath();
     const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
       id: number;
       status: string;
@@ -415,7 +440,7 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
   });
 
   it("createRun 后落库中断（recordStepResult 拒）→ best-effort error 收口", async () => {
-    const close = stubHappyPath();
+    const { close } = stubHappyPath();
     prismaStub.testStepResult.create.mockRejectedValue(new Error("db locked"));
     await expect(handler("uitest:runCase")(undefined, UID, 5)).rejects.toThrow(
       "db locked",
@@ -518,5 +543,120 @@ describe("chromium 二进制解析装配", () => {
         platform: process.platform,
       }),
     );
+  });
+});
+
+/** 二期 T4 重放观察流：runCase observe 参（缺省 true）与 replayCase 直调
+ *  observe 透传（automation T3 面）。广播经 browserWindowMock 假窗
+ *  webContents.send 捕获；CDP 启动/停止经 fake page 的 mock CDP 会话
+ *  （Page.startScreencast / detach）断言——真实 startScreencast 消费。 */
+describe("uitest:runCase observe 观察流（二期 T4）", () => {
+  /** 广播捕获：getAllWindows 返回带 webContents.send 记录的假窗 */
+  function captureBroadcast() {
+    const sends: Array<{ channel: string; payload: unknown }> = [];
+    browserWindowMock.getAllWindows.mockReturnValue([
+      {
+        isDestroyed: () => false,
+        webContents: {
+          send: (channel: string, payload: unknown) =>
+            sends.push({ channel, payload }),
+        },
+      },
+    ]);
+    return sends;
+  }
+
+  it("observe 缺省（true）：runStarted 推送 + CDP screencast 启动 + 结束 stop detach", async () => {
+    const sends = captureBroadcast();
+    const { close, page } = stubHappyPath();
+
+    const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
+      id: number;
+    };
+
+    expect(summary.id).toBe(9);
+    // 广播恰一条 runStarted（mock CDP 不吐帧）；payload 逐字
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+    ]);
+    // CDP 会话已开且 Page.startScreencast 参数逐字（真实 startScreencast）
+    expect(page.newCDPSession).toHaveBeenCalledTimes(1);
+    expect(page.__cdp.send).toHaveBeenCalledWith("Page.startScreencast", {
+      format: "jpeg",
+      maxWidth: 1280,
+      quality: 70,
+    });
+    // 结束 stop：detach 收口，先于验证 context close
+    expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
+    expect(page.__cdp.detach.mock.invocationCallOrder[0]).toBeLessThan(
+      close.mock.invocationCallOrder[0],
+    );
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("observe=false：零广播零 CDP（不推 runStarted、不开 screencast 会话）", async () => {
+    const sends = captureBroadcast();
+    const { close, page } = stubHappyPath();
+
+    const summary = (await handler("uitest:runCase")(
+      undefined,
+      UID,
+      5,
+      false,
+    )) as { id: number };
+
+    expect(summary.id).toBe(9);
+    expect(sends).toEqual([]);
+    expect(page.newCDPSession).not.toHaveBeenCalled();
+    expect(page.__cdp.send).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("observe 显式 true：同缺省路径（runStarted + screencast 启停）", async () => {
+    const sends = captureBroadcast();
+    const { page } = stubHappyPath();
+
+    await handler("uitest:runCase")(undefined, UID, 5, true);
+
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+    ]);
+    expect(page.newCDPSession).toHaveBeenCalledTimes(1);
+    expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("replayCase 直调不传 observe（automation 缺省面）：零广播零 CDP", async () => {
+    const sends = captureBroadcast();
+    const { page } = stubHappyPath();
+
+    await replayCase(UID, 5);
+
+    expect(sends).toEqual([]);
+    expect(page.newCDPSession).not.toHaveBeenCalled();
+  });
+
+  it("replayCase 直调 observe:true（automation T3 透传面）：runStarted + CDP 启停", async () => {
+    const sends = captureBroadcast();
+    const { page } = stubHappyPath();
+
+    await replayCase(UID, 5, { observe: true });
+
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+    ]);
+    expect(page.newCDPSession).toHaveBeenCalledTimes(1);
+    expect(page.__cdp.send).toHaveBeenCalledWith("Page.startScreencast", {
+      format: "jpeg",
+      maxWidth: 1280,
+      quality: 70,
+    });
+    expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
+  });
+
+  it("observe 非布尔 → 拒绝（参数校验）", async () => {
+    stubHappyPath();
+    await expect(
+      handler("uitest:runCase")(undefined, UID, 5, "yes"),
+    ).rejects.toThrow("observe 必须为布尔值");
   });
 });

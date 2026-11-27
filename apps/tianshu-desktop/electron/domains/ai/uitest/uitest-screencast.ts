@@ -3,7 +3,10 @@
  * 开启 Page.startScreencast（jpeg/1280/70），把 Page.screencastFrame
  * 帧逐帧转发给渲染层并回 ack。零 electron——newCdp 由调用方（T8/T9
  * 薄壳）注入 page.context().newCDPSession(page)。行为契约：
- * - 帧事件先推业务 send（uitest:screencastFrame，业务 sessionId +
+ * - 帧目标二选一（二期 T4）：deps 带 sessionId（会话观察 tab，一期）
+ *   或 runId（重放观察区，automation/手动重放共用）二者恰一，双缺/
+ *   双供在入口抛错不开 CDP 会话；
+ * - 帧事件先推业务 send（uitest:screencastFrame，帧目标维度字段 +
  *   jpegBase64），后回 Page.screencastFrameAck——ack 用帧载荷里的
  *   CDP 帧会话 id（非业务 sessionId，注意区分）；ack 失败吞掉防
  *   未处理拒绝；
@@ -18,13 +21,22 @@ export interface CdpSessionLike {
   detach(): Promise<void>;
 }
 
-/** screencast 启动依赖：newCdp 薄壳注入 + 业务帧转发通道 */
+/** screencast 帧载荷（帧目标 sessionId/runId 二者恰一，消费端按维度过滤） */
+export interface ScreencastFramePayload {
+  sessionId?: number;
+  runId?: number;
+  jpegBase64: string;
+}
+
+/** screencast 启动依赖：newCdp 薄壳注入 + 业务帧转发通道（帧目标
+ *  sessionId/runId 二选一，入口校验） */
 export interface ScreencastDeps {
   newCdp: () => Promise<CdpSessionLike>;
-  sessionId: number;
+  sessionId?: number;
+  runId?: number;
   send: (
     channel: "uitest:screencastFrame",
-    payload: { sessionId: number; jpegBase64: string },
+    payload: ScreencastFramePayload,
   ) => void;
 }
 
@@ -46,15 +58,25 @@ interface ScreencastFrame {
   sessionId?: string;
 }
 
-/** 单帧转发：先推渲染层（业务 sessionId + jpegBase64），后以帧载荷
+/** 帧目标二选一校验（双缺/双供皆抛——帧消费端按维度过滤，歧义帧拒绝） */
+function assertFrameTarget(deps: ScreencastDeps): void {
+  const hasSession = deps.sessionId !== undefined;
+  const hasRun = deps.runId !== undefined;
+  if (hasSession === hasRun) {
+    throw new Error("screencast 帧目标 sessionId/runId 必须二选一");
+  }
+}
+
+/** 单帧转发：先推渲染层（帧目标维度字段 + jpegBase64），后以帧载荷
  * 里的 CDP 会话 id 回 ack（fire-and-forget，失败吞掉防未处理拒绝） */
 function makeFrameForwarder(
   cdp: CdpSessionLike,
-  deps: Pick<ScreencastDeps, "sessionId" | "send">,
+  deps: Pick<ScreencastDeps, "sessionId" | "runId" | "send">,
 ): (frame: ScreencastFrame) => void {
   return (frame) => {
     deps.send("uitest:screencastFrame", {
-      sessionId: deps.sessionId,
+      ...(deps.sessionId !== undefined ? { sessionId: deps.sessionId } : {}),
+      ...(deps.runId !== undefined ? { runId: deps.runId } : {}),
       jpegBase64: frame.data,
     });
     void cdp
@@ -63,11 +85,12 @@ function makeFrameForwarder(
   };
 }
 
-/** 开启 screencast 帧流：注册帧监听 → Page.startScreencast；返回
- * stop 柄（detach 收口，幂等吞错） */
+/** 开启 screencast 帧流：帧目标校验 → 注册帧监听 → Page.startScreencast；
+ * 返回 stop 柄（detach 收口，幂等吞错） */
 export async function startScreencast(
   deps: ScreencastDeps,
 ): Promise<ScreencastHandle> {
+  assertFrameTarget(deps);
   const cdp = await deps.newCdp();
   let stopped = false;
   const forwardFrame = makeFrameForwarder(cdp, deps);

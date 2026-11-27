@@ -106,3 +106,8 @@ export * from "./uitest/aria";
 // uitest 批 Task 4：Playwright driver 适配（makePlaywrightDriver/
 // resolveLocator + Page/Locator 最小结构面）——T8 工具组/T9 重放接线消费
 export * from "./uitest/playwright-driver";
+// uitest 三期（2026-11-27）：视觉基线比对纯函数（pngjs 解码 +
+// pixelmatch 比对，pass/diff/size_mismatch 三态；per-pixel threshold
+// 0.1 内置）——runner 视觉分支同源消费，桌面 replayCase 视觉接线与
+// server 三期复用（VisualContext 注入面在 uitest/runner 随包导出）
+export * from "./uitest/visual";

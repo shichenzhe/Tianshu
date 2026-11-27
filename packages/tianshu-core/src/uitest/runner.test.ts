@@ -10,10 +10,11 @@
 // 形参处类型检查覆盖），步骤字面量显式注解 UitestStep[]（严格 tsc 口径，
 // 同 schema.test.ts 教训）。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PNG } from "pngjs";
 
 import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
-import { runTestSteps } from "./runner";
+import { DEFAULT_MAX_DIFF_RATIO, runTestSteps } from "./runner";
 import type { StepOutcome } from "./runner";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
@@ -25,7 +26,41 @@ function makeFakeDriver() {
     expect: vi.fn(async () => ({ passed: true, diff: "" })),
     wait: vi.fn(async () => {}),
     screenshot: vi.fn(async () => Buffer.from("fake-png")),
+    // 返回类型显式 Buffer：Buffer.from 推断 Buffer<ArrayBuffer>，会拒
+    // mockResolvedValueOnce 注入的 Buffer<ArrayBufferLike>（严格口径）
+    viewportScreenshot: vi.fn(async (): Promise<Buffer> =>
+      Buffer.from("fake-viewport-png"),
+    ),
   };
+}
+
+/** fake 视觉上下文：缺省无基线（loadBaseline→null），行为按用例 mock 注入 */
+function makeFakeVisual() {
+  return {
+    loadBaseline: vi.fn(async (_stepIndex: number) => null as Buffer | null),
+    saveBaseline: vi.fn(async (_stepIndex: number, _png: Buffer) => {}),
+    saveDiff: vi.fn(async (_stepIndex: number, _diffPng: Buffer) => {}),
+  };
+}
+
+/**
+ * 黑底合成 png + 左上角 bw×bh 白色实心块（alpha 恒 255）：视觉分支用例
+ * 的基线/实际图——实色块避 pixelmatch AA 判定，差像素计数即块面积
+ * （与 visual.test.ts 同口径，测试件各自内联不进 src 源）。
+ */
+function canvasPng(w: number, h: number, bw = 0, bh = 0): Buffer {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      const white = x < bw && y < bh;
+      png.data[p] = white ? 255 : 0;
+      png.data[p + 1] = white ? 255 : 0;
+      png.data[p + 2] = white ? 255 : 0;
+      png.data[p + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
 }
 
 describe("runTestSteps", () => {
@@ -365,5 +400,143 @@ describe("runTestSteps", () => {
     expect(result.status).toBe("passed");
     expect(result.outcomes).toEqual([]);
     expect(result.error).toBeUndefined();
+  });
+});
+
+describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** 视觉断言步（matcher screenshot；maxDiffRatio 按用例覆写） */
+  function visualStep(args: Record<string, string | number> = {}): UitestStep {
+    return { kind: "expect", matcher: "screenshot", args };
+  }
+
+  it("无基线 → 捕获即基线：passed+detail「已捕获基线」，saveBaseline 落视口图（R26）", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    const actual = canvasPng(100, 100);
+    driver.viewportScreenshot.mockResolvedValueOnce(actual);
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(result.status).toBe("passed");
+    expect(result.outcomes[0].status).toBe("passed");
+    expect(result.outcomes[0].detail).toBe("已捕获基线");
+    expect(visual.loadBaseline).toHaveBeenCalledWith(0);
+    expect(visual.saveBaseline).toHaveBeenCalledTimes(1);
+    expect(visual.saveBaseline.mock.calls[0][0]).toBe(0);
+    expect(visual.saveBaseline.mock.calls[0][1]).toBe(actual);
+    // 成败均落：视口图走既有 screenshot 通道（「设为新基线」数据源 R29①）
+    expect(result.outcomes[0].screenshot).toBe(actual);
+    expect(driver.expect).not.toHaveBeenCalled();
+  });
+
+  it("超阈 → failed+saveDiff+detail 文案锚定 spec（视觉基线不一致：diff x% > 阈 y%）", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    // 基线全黑 vs 白块 50×50（25% 差异 > 缺省阈 2%）
+    visual.loadBaseline.mockResolvedValueOnce(canvasPng(100, 100));
+    const actual = canvasPng(100, 100, 50, 50);
+    driver.viewportScreenshot.mockResolvedValueOnce(actual);
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe(
+      `视觉基线不一致：diff 25% > 阈 ${Math.round(DEFAULT_MAX_DIFF_RATIO * 100)}%`,
+    );
+    expect(visual.saveDiff).toHaveBeenCalledTimes(1);
+    expect(visual.saveDiff.mock.calls[0][0]).toBe(0);
+    expect(visual.saveDiff.mock.calls[0][1].length).toBeGreaterThan(0);
+    // 成败均落：failed 视觉步同样落视口图
+    expect(result.outcomes[0].screenshot).toBe(actual);
+    expect(visual.saveBaseline).not.toHaveBeenCalled();
+  });
+
+  it("尺寸不一致 → failed detail「基线尺寸过期：10×10→20×20」，不落 diff", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    visual.loadBaseline.mockResolvedValueOnce(canvasPng(10, 10));
+    const actual = canvasPng(20, 20);
+    driver.viewportScreenshot.mockResolvedValueOnce(actual);
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe("基线尺寸过期：10×10→20×20");
+    expect(visual.saveDiff).not.toHaveBeenCalled();
+    // 成败均落：尺寸过期步同样落视口图（可「设为新基线」重捕获）
+    expect(result.outcomes[0].screenshot).toBe(actual);
+  });
+
+  it("无 visualCtx → failed「宿主未提供视觉基线设施」，不触达 driver，后续步 skipped", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [visualStep(), { kind: "screenshot" }],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe("宿主未提供视觉基线设施");
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+    expect(driver.expect).not.toHaveBeenCalled();
+    expect(result.outcomes[1].status).toBe("skipped");
+  });
+
+  it("maxDiffRatio 覆写生效：4% 差异在 0.5 覆写下 passed（缺省阈本会 failed）", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    // 白块 20×20 = 4% 差异：缺省阈 2% 判 diff，覆写 0.5 判 pass
+    visual.loadBaseline.mockResolvedValueOnce(canvasPng(100, 100));
+    const actual = canvasPng(100, 100, 20, 20);
+    driver.viewportScreenshot.mockResolvedValueOnce(actual);
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe(
+      `视觉基线不一致：diff 4% > 阈 ${Math.round(DEFAULT_MAX_DIFF_RATIO * 100)}%`,
+    );
+    // 同图覆写 maxDiffRatio 0.5 → passed，零 diff 产物
+    const visual2 = makeFakeVisual();
+    const driver2 = makeFakeDriver();
+    visual2.loadBaseline.mockResolvedValueOnce(canvasPng(100, 100));
+    driver2.viewportScreenshot.mockResolvedValueOnce(actual);
+    const passed = await runTestSteps(
+      driver2,
+      [visualStep({ maxDiffRatio: 0.5 })],
+      { assertUrl: () => null, visual: visual2 },
+    );
+    expect(passed.status).toBe("passed");
+    expect(passed.outcomes[0].status).toBe("passed");
+    expect(passed.outcomes[0].detail).toBeUndefined();
+    expect(visual2.saveDiff).not.toHaveBeenCalled();
+    expect(visual2.saveBaseline).not.toHaveBeenCalled();
+  });
+
+  it("maxDiffRatio 非法（越 0–1 界）→ failed 配置错误文案，不触达截图", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    const result = await runTestSteps(
+      driver,
+      [visualStep({ maxDiffRatio: 1.5 })],
+      { assertUrl: () => null, visual },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("maxDiffRatio");
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
   });
 });

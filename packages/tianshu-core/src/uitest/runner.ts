@@ -14,9 +14,16 @@
  * 资源回收（Review Focus 5）：结束/异常统一走 finally 的 opts.onDispose
  * （重放/工具组侧关浏览器 context），回收失败不改写已定的运行结论。
  * MAX_STEPS 不在此重复校验——parseSteps 已是同值硬上限（preflight 裁定）。
+ * 视觉断言（三期 2026-11-27，R24/R26/R28/R31）：expect matcher
+ * screenshot 走视觉分支——比对逻辑在 compareVisual（visual.ts），基线/
+ * diff 文件 IO 由宿主经 opts.visual（VisualContext）注入，缺省 undefined
+ * 时遇 screenshot matcher 步 failed「宿主未提供视觉基线设施」（R31 复用
+ * failed 枚举，后续步照失败即停）；视觉步成败均落视口 png 到 outcome
+ * screenshot（既有 screenshotPath 通道，「设为新基线」数据源 R29①）。
  */
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
+import { compareVisual } from "./visual";
 
 /** 浏览器驱动注入面：六 kind 各对应一方法（T4 playwright 实现） */
 export interface UitestDriver {
@@ -28,7 +35,30 @@ export interface UitestDriver {
   ): Promise<{ passed: boolean; diff: string }>;
   wait(step: Extract<UitestStep, { kind: "wait" }>): Promise<void>;
   screenshot(note?: string): Promise<Buffer>;
+  /**
+   * 视觉比对用视口截图（fullPage=false——R28 尺寸确定性依赖 context 显式
+   * viewport；与 screenshot 步的 fullPage 存证图区分）
+   */
+  viewportScreenshot(): Promise<Buffer>;
 }
+
+/**
+ * 视觉基线上下文注入面（宿主文件 IO，core 只管比对语义）：基线落
+ * uitest/baselines/<caseId>/step-<n>.png（R25），diff 落
+ * uitest/runs/<runId>/step-<n>-diff.png（R27）——路径细节归宿主。
+ */
+export interface VisualContext {
+  /** null = 无基线（首跑捕获语义 R26） */
+  loadBaseline(stepIndex: number): Promise<Buffer | null>;
+  saveBaseline(stepIndex: number, png: Buffer): Promise<void>;
+  saveDiff(stepIndex: number, diffPng: Buffer): Promise<void>;
+}
+
+/**
+ * 视觉断言缺省整体 diff 率上限（R24：0–1，缺省 0.02 即容忍 2% 像素
+ * 不一致；步骤 args.maxDiffRatio 可覆写，语义在本 runner 消费）
+ */
+export const DEFAULT_MAX_DIFF_RATIO = 0.02;
 
 /** 单步结果（skipped 也占位——outcomes 与 steps 等长对齐） */
 export interface StepOutcome {
@@ -49,11 +79,115 @@ export interface RunTestStepsOptions {
   onStep?: (outcome: StepOutcome) => void;
   /** 超时/失败/完成后的资源回收（Review Focus 5） */
   onDispose?: () => Promise<void>;
+  /**
+   * 视觉基线上下文（三期）：缺省 undefined——遇 screenshot matcher 步
+   * failed「宿主未提供视觉基线设施」（会话内工具面无基线语义，仅重放
+   * 宿主注入）
+   */
+  visual?: VisualContext;
 }
 
 /** 未知异常转可读文案 */
 function describeError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * 视觉 detail 百分比文案（0.25 → "25%"、0.023 → "2.3%"）：一位小数
+ * 四舍五入后去尾零——spec 示例「diff 2.3% > 阈 2%」同款，且规避
+ * ratio*100 的浮点尾差（0.29*100 = 28.999…）。
+ */
+function formatPercent(ratio: number): string {
+  return `${Number((ratio * 100).toFixed(1))}%`;
+}
+
+/**
+ * 步骤 args.maxDiffRatio 解析：未填取缺省（R24 缺省 0.02）；填了但非
+ * 有限数值或越 0–1 界返回 null（配置错误——调用方步 failed，不静默
+ * 回落，同 driver「缺参快速抛错」口径）。
+ */
+function resolveMaxDiffRatio(
+  args: Record<string, string | number>,
+): number | null {
+  const raw = args.maxDiffRatio;
+  if (raw === undefined) return DEFAULT_MAX_DIFF_RATIO;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= 0 && value <= 1 ? value : null;
+}
+
+/** runStep 内联 finish 工厂的签名（视觉分支经参数传递复用） */
+type StepFinish = (
+  status: StepOutcome["status"],
+  detail?: string,
+  extra?: { extractValue?: unknown; screenshot?: Buffer },
+) => StepOutcome;
+
+/**
+ * expect screenshot 分支（R24/R26/R28/R31）：视口截图 → 基线比对。
+ * - 无 visualCtx → failed「宿主未提供视觉基线设施」，不触达 driver；
+ * - loadBaseline null → 捕获即基线（saveBaseline）+ passed + detail
+ *   「已捕获基线」（R26 无人值守首跑不误报）；
+ * - size_mismatch → failed「基线尺寸过期：<w×h>→<w×h>」（R28，基线
+ *   绑定本机 viewport，尺寸漂移即过期重捕获）；diff 超阈 → failed
+ *   「视觉基线不一致：diff <x.x%> > 阈 <y%>」+ saveDiff（saveDiff
+ *   失败不改写视觉结论——failed 状态与 detail 是通知/heal 链的语义
+ *   载体，同 onDispose「回收失败不改写结论」先例）；
+ * - 视觉步成败均落视口 png 到 outcome screenshot（R29①「设为新基线」
+ *   数据源）；not 反转不适用（基线比对无反向语义，R24 未定义）。
+ * 截图走 driver 限时 race；基线 IO 异常/解码失败转步 failed（detail =
+ * 原因文案）。
+ */
+async function runVisualExpect(
+  step: Extract<UitestStep, { kind: "expect" }>,
+  index: number,
+  visual: VisualContext | undefined,
+  driver: UitestDriver,
+  limit: <T>(call: Promise<T>) => Promise<T>,
+  finish: StepFinish,
+): Promise<StepOutcome> {
+  if (visual === undefined) {
+    return finish("failed", "宿主未提供视觉基线设施");
+  }
+  const maxDiffRatio = resolveMaxDiffRatio(step.args);
+  if (maxDiffRatio === null) {
+    return finish(
+      "failed",
+      `maxDiffRatio 配置非法：${String(step.args.maxDiffRatio)}（需 0–1 数值）`,
+    );
+  }
+  let actual: Buffer | undefined;
+  try {
+    actual = await limit(driver.viewportScreenshot());
+    const baseline = await visual.loadBaseline(index);
+    if (baseline === null) {
+      await visual.saveBaseline(index, actual);
+      return finish("passed", "已捕获基线", { screenshot: actual });
+    }
+    const r = compareVisual({ baseline, actual, maxDiffRatio });
+    if (r.kind === "pass") {
+      return finish("passed", undefined, { screenshot: actual });
+    }
+    if (r.kind === "size_mismatch") {
+      return finish(
+        "failed",
+        `基线尺寸过期：${r.baselineSize.w}×${r.baselineSize.h}→${r.actualSize.w}×${r.actualSize.h}`,
+        { screenshot: actual },
+      );
+    }
+    await visual.saveDiff(index, r.diffPng).catch(() => {
+      // diff 图落盘失败不改写视觉结论（见上注释）；无 diff 图时消费侧
+      // 以 diffImageRelPath 缺省感知
+    });
+    return finish(
+      "failed",
+      `视觉基线不一致：diff ${formatPercent(r.diffRatio)} > 阈 ${formatPercent(maxDiffRatio)}`,
+      { screenshot: actual },
+    );
+  } catch (cause) {
+    return finish("failed", describeError(cause), {
+      ...(actual !== undefined ? { screenshot: actual } : {}),
+    });
+  }
 }
 
 /** 步骤有效限时：未填（或该 kind 无此字段）取 STEP_TIMEOUT_MS */
@@ -148,11 +282,7 @@ async function runStep(
       budgetCapped ? timeoutMs : timeoutMs + EXPECT_GRACE_MS,
       budgetCapped,
     );
-  const finish = (
-    status: StepOutcome["status"],
-    detail?: string,
-    extra?: { extractValue?: unknown; screenshot?: Buffer },
-  ): StepOutcome => ({
+  const finish: StepFinish = (status, detail?, extra?): StepOutcome => ({
     index,
     kind: step.kind,
     ...(step.kind === "act" ? { action: step.action } : {}),
@@ -191,6 +321,11 @@ async function runStep(
         return finish("failed", describeError(cause));
       }
     case "expect":
+      // screenshot matcher 截流进视觉分支（不触 driver.expect——五定向
+      // 探测面不含视觉语义，R24/R42）
+      if (step.matcher === "screenshot") {
+        return runVisualExpect(step, index, opts.visual, driver, limit, finish);
+      }
       try {
         const r = await expectLimit(driver.expect(step));
         // not:true 语义反转在 runner 层（Review Focus 2）——diff 仍描述

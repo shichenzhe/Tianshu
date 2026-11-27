@@ -47,7 +47,12 @@ export type UitestStep =
     }
   | {
       kind: "expect";
-      matcher: "text" | "visible" | "url" | "value" | "count";
+      /**
+       * 五定向断言（text/visible/url/value/count）+ 三期视觉断言
+       * screenshot（R24：全视口基线比对，locators 不适用；args 可带
+       * maxDiffRatio——0–1 数值，缺省 0.02 语义在 runner）。
+       */
+      matcher: "text" | "visible" | "url" | "value" | "count" | "screenshot";
       locators?: LocatorChain;
       args: Record<string, string | number>;
       not?: boolean;
@@ -100,7 +105,9 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("expect"),
-    matcher: z.enum(["text", "visible", "url", "value", "count"]),
+    // screenshot（三期 R24）：全视口视觉断言，args.maxDiffRatio 数值可选
+    // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）
+    matcher: z.enum(["text", "visible", "url", "value", "count", "screenshot"]),
     locators: z.array(locatorHintSchema).optional(),
     args: z.record(z.string(), z.union([z.string(), z.number()])),
     not: z.boolean().optional(),

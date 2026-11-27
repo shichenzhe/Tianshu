@@ -17,6 +17,9 @@
  * - wait：selector→轮询定位链至命中；url→轮询 page.url() 包含目标；
  *   timeout→直睡 ms；前两态超时抛错（runner 转该步 failed）；
  * - screenshot：page.screenshot({ fullPage: true }) 返回 Buffer。
+ * - viewportScreenshot（三期视觉比对，R24/R28）：page.screenshot 复用
+ *   通道取视口图（fullPage: false）——尺寸确定性由宿主 context 显式
+ *   viewport 保证，基线比对不吃 fullPage 存证图。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
@@ -285,9 +288,14 @@ async function probeCount(
   });
 }
 
-/** 五 matcher → 单轮探测（args 必需键已由 expectStep 前置校验） */
+/**
+ * 五定向 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
+ * Exclude screenshot：视觉 matcher 由 runner 视觉分支截流（R24/R42），
+ * driver expect 只见五定向探测。
+ */
+type DirectedMatcher = Exclude<ExpectStep["matcher"], "screenshot">;
 const EXPECT_PROBES: Record<
-  ExpectStep["matcher"],
+  DirectedMatcher,
   (
     page: PlaywrightPageLike,
     step: ExpectStep,
@@ -301,7 +309,7 @@ const EXPECT_PROBES: Record<
 };
 
 /** matcher → 必需 args 键（visible 无参；缺键属结构配置错误） */
-const REQUIRED_ARG_KEY: Record<ExpectStep["matcher"], string | undefined> = {
+const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   text: "text",
   visible: undefined,
   url: "contains",
@@ -318,7 +326,16 @@ async function expectStep(
   page: PlaywrightPageLike,
   step: ExpectStep,
 ): Promise<CheckResult> {
-  const argKey = REQUIRED_ARG_KEY[step.matcher];
+  // 防御 + 收窄：screenshot matcher 由 runner 视觉分支截流（R24/R42），
+  // 直达此处属上游误配——快速抛错不进轮询
+  if (step.matcher === "screenshot") {
+    throw new Error(
+      "screenshot matcher 应由 runner 视觉分支处理，不进 driver expect",
+    );
+  }
+  // 截流守卫后收窄为五定向 matcher（闭包内窄化失效，取局部快照）
+  const matcher: DirectedMatcher = step.matcher;
+  const argKey = REQUIRED_ARG_KEY[matcher];
   if (argKey !== undefined && step.args[argKey] === undefined) {
     throw new Error(
       `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
@@ -326,7 +343,7 @@ async function expectStep(
   }
   let lastDiff = "断言失败（未取到检查结果）";
   const met = await pollUntil(step.timeoutMs ?? STEP_TIMEOUT_MS, async () => {
-    const result = await EXPECT_PROBES[step.matcher](page, step);
+    const result = await EXPECT_PROBES[matcher](page, step);
     lastDiff = result.diff;
     return result.passed;
   });
@@ -418,5 +435,9 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     expect: (step) => expectStep(page, step),
     wait: (step) => waitStep(page, step),
     screenshot: async (_note) => page.screenshot({ fullPage: true }),
+    // 视觉比对取图（runner 视觉分支消费）：与 screenshot 步同通道
+    // page.screenshot，仅 fullPage 差异——视口图（R28 尺寸确定性依赖
+    // context 显式 viewport 1280×720）
+    viewportScreenshot: async () => page.screenshot({ fullPage: false }),
   };
 }

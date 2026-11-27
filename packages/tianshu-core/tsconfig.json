@@ -19,6 +19,10 @@
     "module": "commonjs",
     "moduleResolution": "node10",
     "ignoreDeprecations": "5.0",
+    // 视觉比对批（2026-11-27）：pixelmatch 5.3.0 为 CJS export= 函数，
+    // 默认导入需 interop（包内其余导入全具名，emit 零影响——仅
+    // visual.js 增 __importDefault 助手）
+    "esModuleInterop": true,
     "strict": true,
     "declaration": true,
     "outDir": "dist",

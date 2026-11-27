@@ -137,9 +137,13 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:runList",
     "uitest:runGet",
     "uitest:screenshotRead",
+    // 凭据 vault 三通道（三期 Task 5，R35/R36）
+    "uitest:credentialList",
+    "uitest:credentialRename",
+    "uitest:credentialDelete",
   ] as const;
 
-  it("invoke 放行 uitest 九通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览）", () => {
+  it("invoke 放行 uitest 十二通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + 凭据三）", () => {
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

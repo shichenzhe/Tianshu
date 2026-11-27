@@ -107,16 +107,19 @@ export interface RunDetailProps {
   caseRow: UitestCaseRow;
 }
 
-/** 状态色点（passed 绿 / failed 红 / skipped 灰；主题规则只禁硬编码蓝） */
+/** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
+ *  红系照 RunStatusBadge 先例，文案/图标区分；主题规则只禁硬编码蓝） */
 const STEP_DOT_CLASS: Record<UitestStepStatus, string> = {
   passed: "bg-emerald-500",
   failed: "bg-destructive",
+  error: "bg-destructive",
   skipped: "bg-muted-foreground/40",
 };
 
 const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
   passed: "text-emerald-600 dark:text-emerald-400",
   failed: "text-destructive",
+  error: "text-destructive",
   skipped: "text-muted-foreground",
 };
 
@@ -223,7 +226,7 @@ function StepResultRow({
         {step.detail !== null && (
           <p
             className={`mt-0.5 text-xs ${
-              step.status === "failed"
+              step.status === "failed" || step.status === "error"
                 ? "text-destructive"
                 : "text-muted-foreground"
             }`}

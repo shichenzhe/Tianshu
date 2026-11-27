@@ -3,6 +3,31 @@
   "sidebar": {
     "entry": "UI Tests"
   },
+  "tabs": {
+    "label": "UI test sections",
+    "cases": "Cases",
+    "credentials": "Credentials"
+  },
+  "credentials": {
+    "empty": "No credentials yet. They are collected when cases are saved with a live session login",
+    "refreshButton": "Refresh",
+    "loadFailed": "Failed to load credentials: {{message}}",
+    "retry": "Retry",
+    "columnUpdatedAt": "Updated",
+    "columnLastUsedAt": "Last used",
+    "refCount": "{{count}} case refs",
+    "byteSize": "{{count}} bytes",
+    "notEncrypted": "Unencrypted",
+    "renameButton": "Rename",
+    "renameTitle": "Credential name",
+    "deleteButton": "Delete",
+    "deleteTitle": "Delete Credential",
+    "deleteBody": "Delete credential \"{{name}}\"?",
+    "deleteBlocked": "This credential is referenced by these cases and cannot be deleted: {{names}}",
+    "toastRenamed": "Credential renamed",
+    "toastDeleted": "Credential deleted",
+    "actionFailed": "Action failed: {{message}}"
+  },
   "list": {
     "columnLastRunAt": "Last Run",
     "empty": "No test cases yet. Ask a member in chat to record one",
@@ -70,6 +95,7 @@
     "stepPassed": "Passed",
     "stepFailed": "Failed",
     "stepSkipped": "Skipped",
+    "stepError": "Error",
     "stepsSummary": "{{passed}}/{{total}} steps passed",
     "errorTitle": "Error",
     "healButton": "Ask AI to fix",

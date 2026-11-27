@@ -1,6 +1,6 @@
 // src-react/domains/ai/uitest/api/uitest.api.ts
 /**
- * UI 测试（uitest）域 API（IPC 封装，T10 骨架）：九通道直通主进程
+ * UI 测试（uitest）域 API（IPC 封装，T10 骨架）：十二通道直通主进程
  * （T9 注册，automation.api invoke 封装先例）。本地数据面——不做主机
  * 路由化：重放/截图预览依赖本地浏览器宿主与本地数据根 uitest/ 子树，
  * 远程态语义待后续专项（host-route 接线时再评估）。
@@ -21,8 +21,12 @@ export type { ScreencastFramePayload } from "../../../../../electron/domains/ai/
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
 /** 运行触发来源（schema testRun.triggerType 注释口径） */
 export type UitestTriggerType = "replay" | "ai" | "heal";
-/** 步骤结果状态（schema testStepResult.status 注释口径） */
-export type UitestStepStatus = "passed" | "failed" | "skipped";
+/**
+ * 步骤结果状态（schema testStepResult.status 注释口径 + error）：
+ * error 为异常中断步（core runner StepOutcome.status 同口径——基础设施
+ * 类中断，非断言失败；persistUitestOutcomes 原样落库，wire 必须携带）
+ */
+export type UitestStepStatus = "passed" | "failed" | "skipped" | "error";
 
 /** 用例行（testCase 表全列；stepsJson 为 @tianshu/core 步骤序列） */
 export interface UitestCaseRow {
@@ -108,6 +112,28 @@ export interface UitestRunDetail {
   steps: UitestStepRow[];
 }
 
+/** 凭据行（credentialRecord 面板面，三期 Task 5 R35/R36）：内容不回显——
+ *  只给 sealedBlob 的字节长与加密标记（encrypted=false 即「未加密」徽标）；
+ *  refCount 为本用户用例的 credentialId 引用计数 */
+export interface UitestCredentialRow {
+  id: number;
+  name: string;
+  /** 列默认 storageState（spec 仅此一种，列宽留扩展） */
+  kind: string;
+  /** sealedBlob 信封前缀判定（false=明文兜底行，「未加密」徽标） */
+  encrypted: boolean;
+  /** sealedBlob UTF-8 字节长（内容不回显） */
+  byteSize: number;
+  updatedAt: string;
+  /** 重放读侧命中时更新（touchCredentialUsed），null=从未用于重放 */
+  lastUsedAt: string | null;
+  refCount: number;
+}
+
+/** 凭据删除结果（R35 引用拦截：被用例引用时 {ok:false, caseNames} 不删行） */
+export type UitestCredentialDeleteResult =
+  { ok: false; caseNames: string[] } | { ok: true };
+
 /** 重放摘要（runCase 通道返回；error null=无错误信息） */
 export interface UitestRunSummary {
   id: number;
@@ -139,6 +165,14 @@ interface StepWireRow extends Omit<UitestStepRow, "startedAt"> {
   startedAt: WireDate;
 }
 
+interface CredentialWireRow extends Omit<
+  UitestCredentialRow,
+  "updatedAt" | "lastUsedAt"
+> {
+  updatedAt: WireDate;
+  lastUsedAt: WireDate | null;
+}
+
 /** 日期归一 ISO（两种 wire 形状统一出口） */
 function iso(value: WireDate): string {
   return value instanceof Date
@@ -165,6 +199,14 @@ function toRunRow(row: RunWireRow): UitestRunRow {
 
 function toStepRow(row: StepWireRow): UitestStepRow {
   return { ...row, startedAt: iso(row.startedAt) };
+}
+
+function toCredentialRow(row: CredentialWireRow): UitestCredentialRow {
+  return {
+    ...row,
+    updatedAt: iso(row.updatedAt),
+    lastUsedAt: row.lastUsedAt === null ? null : iso(row.lastUsedAt),
+  };
 }
 
 export class UitestApi {
@@ -242,5 +284,25 @@ export class UitestApi {
    *  返回 png base64（page.screenshot 默认 PNG），可直接拼 data URL 进 <img> */
   static async readScreenshot(runId: number, relPath: string): Promise<string> {
     return invoke<string>("uitest:screenshotRead", runId, relPath);
+  }
+
+  /** 凭据列表（R35 面板数据源，updatedAt 倒序；只给字节数/加密标记/
+   *  引用数，内容不回显） */
+  static async credentialList(): Promise<UitestCredentialRow[]> {
+    const rows = await invoke<CredentialWireRow[]>("uitest:credentialList");
+    return rows.map(toCredentialRow);
+  }
+
+  /** 凭据重命名（R35 面板面；他人/不存在主进程同 updateCase 口径抛错） */
+  static async credentialRename(id: number, name: string): Promise<void> {
+    return invoke<void>("uitest:credentialRename", id, name);
+  }
+
+  /** 凭据删除（R35 引用拦截）：被用例引用返回 {ok:false, caseNames} 不删行，
+   *  面板提示引用用例名；{ok:true} 已删（调用方失效列表） */
+  static async credentialDelete(
+    id: number,
+  ): Promise<UitestCredentialDeleteResult> {
+    return invoke<UitestCredentialDeleteResult>("uitest:credentialDelete", id);
   }
 }

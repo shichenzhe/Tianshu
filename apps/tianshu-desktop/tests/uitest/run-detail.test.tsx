@@ -279,6 +279,32 @@ describe("RunDetail 头部与步骤结果时间线", () => {
     ).toContain("muted");
     expect(rows[2].textContent).toContain("跳过");
   });
+
+  it("error 步骤行：destructive 色点 + 异常文案 + detail 红（wire 枚举补 error）", () => {
+    const detail = failedDetail();
+    detail.steps = [
+      stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" }),
+      stepRow({
+        stepIndex: 1,
+        status: "error",
+        stepKind: "act",
+        action: "click",
+        detail: "浏览器崩溃",
+        durationMs: 50,
+      }),
+    ];
+    renderDetail(detail);
+    const rows = screen.getAllByTestId("run-step-row");
+    // error 与 failed 同红系（RunStatusBadge 先例），文案区分「异常」
+    expect(
+      rows[1].querySelector('[data-testid="run-step-dot"]')?.className,
+    ).toContain("destructive");
+    expect(rows[1].textContent).toContain("异常");
+    // detail 随 error 显红（同 failed 口径）
+    expect(rows[1].querySelector(".text-destructive")?.textContent).toContain(
+      "浏览器崩溃",
+    );
+  });
 });
 
 describe("RunDetail 失败截图预览", () => {

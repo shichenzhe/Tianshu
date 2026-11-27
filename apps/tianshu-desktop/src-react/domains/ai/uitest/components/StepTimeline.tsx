@@ -14,6 +14,7 @@ import {
   Camera,
   Check,
   CircleAlert,
+  CircleX,
   Globe,
   MinusCircle,
   MousePointerClick,
@@ -51,12 +52,15 @@ const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
 const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
   passed: "text-emerald-600 dark:text-emerald-400",
   failed: "text-destructive",
+  error: "text-destructive",
   skipped: "text-muted-foreground",
 };
 
 const STEP_STATUS_ICON: Record<UitestStepStatus, LucideIcon> = {
   passed: Check,
   failed: CircleAlert,
+  // error 与 failed 同红系照 RunStatusBadge 先例，图标/文案区分（异常中断）
+  error: CircleX,
   skipped: MinusCircle,
 };
 
@@ -136,7 +140,7 @@ export default function StepTimeline({
               {result?.detail != null && (
                 <p
                   className={`mt-0.5 text-xs ${
-                    result.status === "failed"
+                    result.status === "failed" || result.status === "error"
                       ? "text-destructive"
                       : "text-muted-foreground"
                   }`}

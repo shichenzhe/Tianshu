@@ -10,7 +10,7 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 九通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 十二通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
@@ -516,4 +516,30 @@ export function registerUitestIpc(): void {
       }
     },
   );
+
+  // —— 凭据 vault 三通道（三期 Task 5，R35/R36）——————————————
+  // 直通 repo（userId 隔离在 repo 内）；列表只给字节数与加密标记不回显
+  // 内容；删除带引用拦截（{ok:false, caseNames} 由面板提示引用用例名）
+
+  handleUser("uitest:credentialList", async (_event, userId) => {
+    return UitestRepo.listCredentials(userId);
+  });
+
+  handleUser(
+    "uitest:credentialRename",
+    async (_event, userId, id: unknown, name: unknown) => {
+      const credId = requireIntId(id, "credentialId");
+      if (typeof name !== "string" || name.length === 0) {
+        throw new Error("name 必须为非空字符串");
+      }
+      return UitestRepo.renameCredential(userId, credId, name);
+    },
+  );
+
+  handleUser("uitest:credentialDelete", async (_event, userId, id: unknown) => {
+    return UitestRepo.deleteCredential(
+      userId,
+      requireIntId(id, "credentialId"),
+    );
+  });
 }

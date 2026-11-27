@@ -115,4 +115,22 @@ describe("StepTimeline 边界与运行结果叠加", () => {
     // 无对应结果的行不显示状态尾巴
     expect(rows[3].textContent).not.toContain("通过");
   });
+
+  it("error 步骤行：异常文案 + CircleX 图标 + detail 红（wire 枚举补 error，原缺 key 映射 undefined 不渲染）", () => {
+    render(
+      <StepTimeline
+        stepsJson={STEPS_JSON}
+        results={[
+          stepResult({ stepIndex: 0, status: "passed" }),
+          stepResult({ stepIndex: 1, status: "error", detail: "浏览器崩溃" }),
+        ]}
+      />,
+    );
+    const rows = screen.getAllByTestId("step-row");
+    expect(rows[1].textContent).toContain("异常");
+    // detail 随 error 显红（同 failed 口径）
+    expect(rows[1].querySelector(".text-destructive")?.textContent).toContain(
+      "浏览器崩溃",
+    );
+  });
 });

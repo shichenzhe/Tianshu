@@ -43,6 +43,10 @@ const prismaStub = vi.hoisted(() => ({
   },
   credentialRecord: {
     findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),
   $executeRawUnsafe: vi.fn(),
@@ -182,7 +186,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("九通道全注册（handleUser 捕获）", () => {
+  it("十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -197,9 +201,12 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runList",
         "uitest:runGet",
         "uitest:screenshotRead",
+        "uitest:credentialList",
+        "uitest:credentialRename",
+        "uitest:credentialDelete",
       ]),
     );
-    expect(channels).toHaveLength(9);
+    expect(channels).toHaveLength(12);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -246,6 +253,85 @@ describe("registerUitestIpc 通道注册", () => {
     const n = await handler("uitest:caseDelete")(undefined, UID, 5);
     expect(n).toBe(0);
     expect(prismaStub.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+/** 凭据 vault 三通道（三期 Task 5，R35/R36）：列表只给字节数/加密标记
+ *  不回显内容；重命名校验非空；删除带引用拦截（{ok:false, caseNames}） */
+describe("uitest:credential 三通道（三期 Task 5，R35/R36）", () => {
+  it("credentialList 透传 listCredentials（userId 隔离；encrypted/byteSize/refCount 装配）", async () => {
+    prismaStub.credentialRecord.findMany.mockResolvedValue([
+      {
+        id: 66,
+        name: "主站登录态",
+        kind: "storageState",
+        sealedBlob: "enc:v1:AAA",
+        updatedAt: new Date("2026-11-27T08:00:00.000Z"),
+        lastUsedAt: null,
+      },
+    ]);
+    prismaStub.testCase.findMany.mockResolvedValue([
+      { credentialId: 66 },
+      { credentialId: 66 },
+      { credentialId: 77 },
+    ]);
+    const rows = (await handler("uitest:credentialList")(
+      undefined,
+      UID,
+    )) as Array<{
+      id: number;
+      encrypted: boolean;
+      byteSize: number;
+      refCount: number;
+    }>;
+    expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
+      where: { userId: UID },
+      orderBy: { updatedAt: "desc" },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: 66,
+      encrypted: true,
+      byteSize: expect.any(Number),
+      refCount: 2,
+    });
+  });
+
+  it("credentialRename 校验整数 id 与非空名后透传（userId 注入）", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 66 });
+    await handler("uitest:credentialRename")(undefined, UID, 66, "新名");
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 66 },
+      data: { name: "新名" },
+    });
+    await expect(
+      handler("uitest:credentialRename")(undefined, UID, 66, ""),
+    ).rejects.toThrow("name 必须为非空字符串");
+    await expect(
+      handler("uitest:credentialRename")(undefined, UID, "66", "x"),
+    ).rejects.toThrow("credentialId 必须为整数");
+  });
+
+  it("credentialDelete 被引拦截：{ok:false, caseNames} 不删行", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 66 });
+    prismaStub.testCase.findMany.mockResolvedValue([
+      { name: "登录冒烟" },
+      { name: "下单流" },
+    ]);
+    const result = await handler("uitest:credentialDelete")(undefined, UID, 66);
+    expect(result).toEqual({ ok: false, caseNames: ["登录冒烟", "下单流"] });
+    expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("credentialDelete 无引用：{ok:true} 删行（userId 隔离）", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 66 });
+    prismaStub.testCase.findMany.mockResolvedValue([]);
+    prismaStub.credentialRecord.deleteMany.mockResolvedValue({ count: 1 });
+    const result = await handler("uitest:credentialDelete")(undefined, UID, 66);
+    expect(result).toEqual({ ok: true });
+    expect(prismaStub.credentialRecord.deleteMany).toHaveBeenCalledWith({
+      where: { id: 66, userId: UID },
+    });
   });
 });
 

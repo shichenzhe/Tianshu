@@ -3,6 +3,31 @@
   "sidebar": {
     "entry": "UI 测试"
   },
+  "tabs": {
+    "label": "UI 测试分区",
+    "cases": "用例",
+    "credentials": "凭据"
+  },
+  "credentials": {
+    "empty": "暂无凭据，会话内用例保存登录态时自动归集",
+    "refreshButton": "刷新",
+    "loadFailed": "凭据加载失败：{{message}}",
+    "retry": "重试",
+    "columnUpdatedAt": "更新时间",
+    "columnLastUsedAt": "最后使用",
+    "refCount": "{{count}} 个用例引用",
+    "byteSize": "{{count}} 字节",
+    "notEncrypted": "未加密",
+    "renameButton": "重命名",
+    "renameTitle": "凭据名称",
+    "deleteButton": "删除",
+    "deleteTitle": "删除凭据",
+    "deleteBody": "确定删除凭据「{{name}}」？",
+    "deleteBlocked": "该凭据被以下用例引用，无法删除：{{names}}",
+    "toastRenamed": "凭据已重命名",
+    "toastDeleted": "凭据已删除",
+    "actionFailed": "操作失败：{{message}}"
+  },
   "list": {
     "columnLastRunAt": "最近运行",
     "empty": "暂无用例，可在对话中让成员录制生成",
@@ -70,6 +95,7 @@
     "stepPassed": "通过",
     "stepFailed": "失败",
     "stepSkipped": "跳过",
+    "stepError": "异常",
     "stepsSummary": "{{passed}}/{{total}} 步通过",
     "errorTitle": "错误信息",
     "healButton": "让 AI 修复",

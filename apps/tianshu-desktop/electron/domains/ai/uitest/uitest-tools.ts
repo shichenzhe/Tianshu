@@ -189,7 +189,17 @@ export async function persistUitestOutcomes(
 ): Promise<void> {
   for (const outcome of outcomes) {
     let screenshotPath: string | undefined;
-    if (outcome.status === "failed") {
+    if (outcome.kind === "expect" && outcome.screenshot) {
+      // 视觉 expect 步（三期 T2 语义）：outcome.screenshot=比对用视口图，
+      // 成败均归档（「设为新基线」数据源 R29①）——优先于失败步强制
+      // fullPage 存证（基线须视口图，fullPage 与 R28 尺寸检查自锁）
+      screenshotPath = await repo.saveStepScreenshot(
+        runId,
+        outcome.index,
+        outcome.screenshot,
+        shotsRootDir,
+      );
+    } else if (outcome.status === "failed") {
       const data = await driver.screenshot().catch(() => null);
       if (data) {
         screenshotPath = await repo.saveStepScreenshot(

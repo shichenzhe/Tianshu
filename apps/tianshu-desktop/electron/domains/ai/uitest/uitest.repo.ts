@@ -113,7 +113,9 @@ export default class UitestRepo {
   }
 
   /** 删用例：应用层级联清运行与步骤结果（automation.repo deleteTasks
-   * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库 */
+   * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库。三期 Task 6
+   * （台账 T3 minor③）：基线目录随用例一并清除（事务成功后——删库失败
+   * 基线保留，不产生半删状态） */
   static async deleteCase(id: number, userId: number): Promise<number> {
     const owned = await prisma.testCase.findFirst({
       where: { id, userId },
@@ -135,6 +137,7 @@ export default class UitestRepo {
       await tx.testRun.deleteMany({ where: { caseId: id } });
       await tx.testCase.deleteMany({ where: { id, userId } });
     });
+    await UitestRepo.clearBaselines(id);
     return 1;
   }
 

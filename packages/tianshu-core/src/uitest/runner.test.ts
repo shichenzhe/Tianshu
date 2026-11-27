@@ -497,6 +497,18 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     expect(result.outcomes[1].status).toBe("skipped");
   });
 
+  it("error 步 run.error 兜底锚（台账 T2 复审②）：detail 直通且恒非空——缺失走「步骤 error 未提供文案」兜底，run 不塌缩 passed", async () => {
+    // 当前唯一 error 产源（视觉无 ctx）恒带 detail——兜底为未来 error 产源
+    // 守住「error 不塌缩 passed」语义；经本直通面钉住 run.error 非空恒成立
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+    });
+    expect(result.status).toBe("error");
+    expect(result.error).toBe("宿主未提供视觉基线设施"); // detail 直通（兜底不触发）
+    expect(typeof result.error).toBe("string"); // 兜底保证 run.error 恒非空
+  });
+
   it("maxDiffRatio 覆写生效：4% 差异在 0.5 覆写下 passed（缺省阈本会 failed）", async () => {
     const driver = makeFakeDriver();
     const visual = makeFakeVisual();

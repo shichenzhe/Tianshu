@@ -258,6 +258,21 @@ describe("用例 CRUD", () => {
     expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
     expect(prismaStub.testCase.deleteMany).not.toHaveBeenCalled();
   });
+
+  it("deleteCase：基线目录随用例一并清除（台账 T3 minor③，孤儿磁盘残留）；非本人不动基线", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      const otherDir = seedBaselineDir(root, 99);
+      prismaStub.testCase.findFirst.mockResolvedValue({ id: 1 });
+      prismaStub.testRun.findMany.mockResolvedValue([]);
+      await expect(UitestRepo.deleteCase(1, UID)).resolves.toBe(1);
+      expect(existsSync(dir)).toBe(false);
+      // 非本人/不存在（find null → 0）不动其基线目录
+      prismaStub.testCase.findFirst.mockResolvedValue(null);
+      await expect(UitestRepo.deleteCase(99, UID)).resolves.toBe(0);
+      expect(existsSync(otherDir)).toBe(true);
+    });
+  });
 });
 
 describe("运行时序 createRun→recordStepResult→finishRun", () => {

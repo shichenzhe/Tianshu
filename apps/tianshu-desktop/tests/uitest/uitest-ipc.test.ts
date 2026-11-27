@@ -6,6 +6,9 @@
  * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
  * 二期 T4：runCase observe 观察流（缺省 true——runStarted 事件推送 + CDP
  * screencast 启停；false 零 CDP 零事件；replayCase 直调面 automation 透传）。
+ * 三期 Task 6（视觉）：replayCase 视觉 ctx 全链（捕获→基线落盘 / diff 超阈
+ * →failed+diff 落盘+diffImageRelPath 入库）、screenshotRead baselines 域
+ * 扩展（绑当 run 所属用例）、setBaseline（复制覆盖/非视觉步拒绝/跨用户拒绝）。
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
  */
@@ -17,6 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { PNG } from "pngjs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const prismaStub = vi.hoisted(() => ({
@@ -146,8 +150,9 @@ function handler(channel: string) {
 /** fake page：仅 goto（goto-only 步骤的最小消费面，真实 driver 适配）+
  *  CDP 会话薄壳（observe screencast 走真实 startScreencast——context()
  *  .newCDPSession 返回记调用的 mock 会话，Page.startScreencast/detach
- *  供断言） */
-function makeFakePage() {
+ *  供断言）；opts.screenshot 注入视口截图实现（三期 Task 6 视觉步消费，
+ *  真实 driver 的 viewportScreenshot 复用 page.screenshot fullPage:false） */
+function makeFakePage(opts: { screenshot?: () => Promise<Buffer> } = {}) {
   const cdp = {
     send: vi.fn(async (_method: string, _params?: unknown) => {}),
     on: vi.fn(),
@@ -159,7 +164,28 @@ function makeFakePage() {
     context: vi.fn(() => ({ newCDPSession })),
     newCDPSession,
     __cdp: cdp,
+    ...(opts.screenshot !== undefined
+      ? { screenshot: vi.fn(async () => opts.screenshot!()) }
+      : {}),
   };
+}
+
+/** 黑底合成 png + 左上角 bw×bh 白色实心块（alpha 恒 255）：视觉全链用例的
+ *  基线/实际图（实色块避 pixelmatch AA 判定，差像素计数即块面积——与
+ *  core runner.test/visual.test 同口径，测试件各自内联不进 src 源） */
+function canvasPng(w: number, h: number, bw = 0, bh = 0): Buffer {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      const white = x < bw && y < bh;
+      png.data[p] = white ? 255 : 0;
+      png.data[p + 1] = white ? 255 : 0;
+      png.data[p + 2] = white ? 255 : 0;
+      png.data[p + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
 }
 
 function makeCaseRow(overrides: Record<string, unknown> = {}) {
@@ -186,7 +212,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道）", () => {
+  it("十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -201,12 +227,13 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runList",
         "uitest:runGet",
         "uitest:screenshotRead",
+        "uitest:setBaseline",
         "uitest:credentialList",
         "uitest:credentialRename",
         "uitest:credentialDelete",
       ]),
     );
-    expect(channels).toHaveLength(12);
+    expect(channels).toHaveLength(13);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -464,6 +491,46 @@ describe("uitest:runGet / screenshotRead", () => {
       "png-bytes",
     );
     rmSync(path.dirname(shotPath), { recursive: true, force: true });
+  });
+
+  it("screenshotRead baselines 域扩展（三期 R27）：本 run 所属用例的基线图可读", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const baselinePath = path.join(
+      appDataHome(),
+      "uitest",
+      "baselines",
+      "5",
+      "step-1.png",
+    );
+    mkdirSync(path.dirname(baselinePath), { recursive: true });
+    writeFileSync(baselinePath, Buffer.from("baseline-png"));
+    const base64 = await handler("uitest:screenshotRead")(
+      undefined,
+      UID,
+      9,
+      "uitest/baselines/5/step-1.png",
+    );
+    expect(Buffer.from(base64 as string, "base64").toString()).toBe(
+      "baseline-png",
+    );
+    rmSync(path.dirname(baselinePath), { recursive: true, force: true });
+  });
+
+  it("screenshotRead baselines 域绑定当 run 所属用例：他用例基线借 relPath 拒绝（C1 同款绑定）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    // caseId=999 非本 run 所属用例（即便存在也拒绝——域绑定 caseId=5）
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/baselines/999/step-0.png",
+      ),
+    ).rejects.toThrow("截图路径越界");
   });
 });
 
@@ -1065,6 +1132,243 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
         payload: { runId: 9, caseId: 5, status: "error" },
       },
     ]);
+  });
+});
+
+/** 三期 Task 6 视觉 ctx 全链（R25/R26/R27）：replayCase 注入真实文件 IO
+ *  的 VisualContext——无基线捕获落盘+passed；diff 超阈 failed+diff 文件
+ *  落盘+diffImageRelPath 入库。图用真实 png（pngjs 合成）——compareVisual
+ *  真解码比对（与 core runner.test 同口径 canvasPng）。 */
+describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
+  const VISUAL_STEPS_JSON = JSON.stringify([
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "screenshot", args: {} },
+  ]);
+
+  function stubVisualRun(stepsJson: string) {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ stepsJson }));
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+  }
+
+  function baselineAbs(stepIndex: number): string {
+    return path.join(
+      appDataHome(),
+      "uitest",
+      "baselines",
+      "5",
+      `step-${stepIndex}.png`,
+    );
+  }
+
+  function cleanupVisualArtifacts() {
+    rmSync(path.join(appDataHome(), "uitest", "baselines", "5"), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.join(appDataHome(), "uitest", "runs", "9"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  it("无基线 → 捕获即基线：baselines/<caseId>/step-1.png 落盘 + 步 passed「已捕获基线」+ 视口图归档（R26/R29①）", async () => {
+    stubVisualRun(VISUAL_STEPS_JSON);
+    const actual = canvasPng(100, 100);
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({ screenshot: async () => actual }),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("passed");
+      // 基线文件落盘（png 原样）
+      expect(existsSync(baselineAbs(1))).toBe(true);
+      expect(readFileSync(baselineAbs(1))).toEqual(actual);
+      // 视觉步 outcome：passed + detail「已捕获基线」+ 视口图归档
+      // screenshotPath（「设为新基线」数据源）
+      expect(prismaStub.testStepResult.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          stepIndex: 1,
+          stepKind: "expect",
+          status: "passed",
+          detail: "已捕获基线",
+          screenshotPath: "uitest/runs/9/step-1.png",
+          diffImageRelPath: null,
+        }),
+      });
+      expect(
+        readFileSync(
+          path.join(appDataHome(), "uitest", "runs", "9", "step-1.png"),
+        ),
+      ).toEqual(actual);
+    } finally {
+      cleanupVisualArtifacts();
+    }
+  });
+
+  it("diff 超阈 → failed + diff 图落盘 + diffImageRelPath 入库（R27）", async () => {
+    stubVisualRun(VISUAL_STEPS_JSON);
+    // 基线全黑 100×100 vs 白块 50×50（25% 差异 > 缺省阈 2%）
+    mkdirSync(path.dirname(baselineAbs(1)), { recursive: true });
+    writeFileSync(baselineAbs(1), canvasPng(100, 100));
+    const actual = canvasPng(100, 100, 50, 50);
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({ screenshot: async () => actual }),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("failed");
+      expect(summary.failedSteps).toBe(1);
+      // diff 图落 runs 域
+      const diffAbs = path.join(
+        appDataHome(),
+        "uitest",
+        "runs",
+        "9",
+        "step-1-diff.png",
+      );
+      expect(existsSync(diffAbs)).toBe(true);
+      // 相对路径经 persist 面入 testStepResult.diffImageRelPath；视口图
+      // 归档 screenshotPath（非失败步 fullPage 存证图——R29① 口径）
+      expect(prismaStub.testStepResult.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          stepIndex: 1,
+          status: "failed",
+          detail: "视觉基线不一致：diff 25% > 阈 2%",
+          screenshotPath: "uitest/runs/9/step-1.png",
+          diffImageRelPath: "uitest/runs/9/step-1-diff.png",
+        }),
+      });
+      expect(readFileSync(diffAbs).length).toBeGreaterThan(0);
+    } finally {
+      cleanupVisualArtifacts();
+    }
+  });
+});
+
+/** 三期 Task 6 setBaseline（R29①「设为新基线」）：校验 run→用例归属 +
+ *  视觉步判定（preflight 裁定双层 gating 的 IPC 侧）+ 复制该步视口 actual
+ *  覆盖基线。业务拒绝走 {ok:false, error}（UI toast 直显文案，不抛 IPC 异常）。 */
+describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
+  const VISUAL_SNAPSHOT_JSON = JSON.stringify([
+    { kind: "goto", url: "/" },
+    { kind: "expect", matcher: "screenshot", args: {} },
+  ]);
+
+  /** run 归属 + 步行 + 快照桩（默认视觉步在 index 1，screenshotPath 有值） */
+  function stubRun(
+    snapshotJson: string,
+    steps: Array<{ stepIndex: number; screenshotPath: string | null }> = [
+      { stepIndex: 1, screenshotPath: "uitest/runs/9/step-1.png" },
+    ],
+  ) {
+    prismaStub.testRun.findUnique.mockResolvedValue({
+      id: 9,
+      caseId: 5,
+      stepsSnapshotJson: snapshotJson,
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue(steps);
+  }
+
+  function actualAbs(): string {
+    return path.join(appDataHome(), "uitest", "runs", "9", "step-1.png");
+  }
+
+  function baselineAbs(): string {
+    return path.join(appDataHome(), "uitest", "baselines", "5", "step-1.png");
+  }
+
+  function cleanup() {
+    rmSync(path.join(appDataHome(), "uitest", "runs", "9"), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.join(appDataHome(), "uitest", "baselines", "5"), {
+      recursive: true,
+      force: true,
+    });
+  }
+
+  it("视觉步 + 有 actual：复制视口图覆盖基线 → {ok:true}（旧基线被覆盖）", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON);
+    mkdirSync(path.dirname(actualAbs()), { recursive: true });
+    writeFileSync(actualAbs(), Buffer.from("viewport-actual-new"));
+    mkdirSync(path.dirname(baselineAbs()), { recursive: true });
+    writeFileSync(baselineAbs(), Buffer.from("old-baseline"));
+    try {
+      const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(baselineAbs()).toString()).toBe(
+        "viewport-actual-new",
+      );
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("首建基线（目录不存在）→ 自建目录落盘 {ok:true}", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON);
+    mkdirSync(path.dirname(actualAbs()), { recursive: true });
+    writeFileSync(actualAbs(), Buffer.from("viewport-actual"));
+    try {
+      const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(baselineAbs()).toString()).toBe("viewport-actual");
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("非视觉步（goto）→ {ok:false, error} 不写基线（双层 gating IPC 侧）", async () => {
+    stubRun(JSON.stringify([{ kind: "goto", url: "/" }]), [
+      { stepIndex: 0, screenshotPath: "uitest/runs/9/step-0.png" },
+    ]);
+    const result = await handler("uitest:setBaseline")(undefined, UID, 9, 0);
+    expect(result).toEqual({
+      ok: false,
+      error: "仅视觉断言步（expect matcher:screenshot）可设为基线",
+    });
+    expect(
+      existsSync(path.join(appDataHome(), "uitest", "baselines", "5")),
+    ).toBe(false);
+  });
+
+  it("快照对位步不存在（stepIndex 越界）→ {ok:false}", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON);
+    const result = await handler("uitest:setBaseline")(undefined, UID, 9, 7);
+    expect(result).toEqual({
+      ok: false,
+      error: "仅视觉断言步（expect matcher:screenshot）可设为基线",
+    });
+  });
+
+  it("无 actual（screenshotPath null）→ {ok:false}", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON, [{ stepIndex: 1, screenshotPath: null }]);
+    const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+    expect(result).toEqual({
+      ok: false,
+      error: "该步无实际视口截图，无法设为基线",
+    });
+  });
+
+  it("跨用户拒绝（getRunWithSteps null）→ {ok:false}（不泄露存在性）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+    expect(result).toEqual({ ok: false, error: "运行不存在或无权访问" });
+  });
+
+  it("actual 图源越界（库值污染 relPath 指 runs 域外）→ {ok:false}", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON, [
+      { stepIndex: 1, screenshotPath: "uitest/storage-states/evil.json" },
+    ]);
+    const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+    expect(result).toEqual({ ok: false, error: "截图路径越界" });
   });
 });
 

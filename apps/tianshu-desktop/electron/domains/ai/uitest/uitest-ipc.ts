@@ -10,19 +10,26 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 十二通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 十三通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
- *   前缀校验，防 ../ 穿越与跨 run 越权读取）；runCase 重放（无会话场景）：
- *   getCase → createRun(replay) → openEphemeral → runTestSteps → 逐步落库
- *   → finishRun → run 摘要（三期 R40：openEphemeral 前按用例行
- *   credentialId ?? relPath 解析登录态，vault 解封经临时文件，finally 删）；createRun 后落库中断 best-effort error 收口
+ *   前缀校验，防 ../ 穿越与跨 run 越权读取；三期 R27 扩基线域
+ *   uitest/baselines/<run.caseId>/——C1 同款绑定）；runCase 重放（无会话
+ *   场景）：getCase → createRun(replay) → openEphemeral → runTestSteps →
+ *   逐步落库 → finishRun → run 摘要（三期 R40：openEphemeral 前按用例行
+ *   credentialId ?? relPath 解析登录态，vault 解封经临时文件，finally 删；
+ *   三期 Task 6：runTestSteps 注入真实文件 IO 的视觉 ctx——基线/ diff 落盘
+ *   + saveDiff 相对路径经 persist 面入 testStepResult.diffImageRelPath）；
+ *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
+ *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
+ *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
+ *   best-effort error 收口
  *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
  *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
  */
 import { createRequire } from "node:module";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { BrowserWindow } from "electron";
@@ -33,6 +40,7 @@ import {
   runTestSteps,
   type PlaywrightPageLike,
   type UitestStep,
+  type VisualContext,
 } from "@tianshu/core";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
@@ -40,6 +48,7 @@ import {
   appDataHome,
   uitestBaselinesDir,
   uitestBrowserDir,
+  uitestRunsDir,
   uitestStorageStatesDir,
 } from "../../../commons/paths";
 import { registerTools } from "../agent/tool-registry";
@@ -186,6 +195,56 @@ function requireIntId(value: unknown, label: string): number {
   return value;
 }
 
+/** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */
+function isEnoent(cause: unknown): boolean {
+  return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/**
+ * 重放视觉 ctx（三期 Task 6，R25/R26/R27）：真实文件 IO 实现 core
+ * VisualContext——基线落 uitest/baselines/<caseId>/step-<n>.png（存在即
+ * 基线），diff 落 uitest/runs/<runId>/step-<n>-diff.png；saveDiff 成功后
+ * 按步收集相对路径，persist 面经 diffImageRelPathByStep 落
+ * testStepResult.diffImageRelPath（视觉步 actual 视口图归档 screenshotPath
+ * 在 persist 侧，R29①「设为新基线」数据源）。loadBaseline：文件不存在 →
+ * null（首跑捕获语义 R26）；其余 IO 异常上抛（core 转步 failed——不静默
+ * 重捕获覆盖既有基线）。
+ */
+function makeReplayVisual(
+  caseId: number,
+  runId: number,
+): VisualContext & { diffByStep: ReadonlyMap<number, string> } {
+  const diffByStep = new Map<number, string>();
+  const baselinePath = (stepIndex: number): string =>
+    path.join(uitestBaselinesDir(), String(caseId), `step-${stepIndex}.png`);
+  return {
+    loadBaseline: async (stepIndex) => {
+      try {
+        return readFileSync(baselinePath(stepIndex));
+      } catch (cause) {
+        if (isEnoent(cause)) return null;
+        throw cause;
+      }
+    },
+    saveBaseline: async (stepIndex, png) => {
+      mkdirSync(path.dirname(baselinePath(stepIndex)), { recursive: true });
+      writeFileSync(baselinePath(stepIndex), png);
+    },
+    saveDiff: async (stepIndex, diffPng) => {
+      const rel = `uitest/runs/${runId}/step-${stepIndex}-diff.png`;
+      mkdirSync(path.join(uitestRunsDir(), String(runId)), {
+        recursive: true,
+      });
+      writeFileSync(
+        path.join(uitestRunsDir(), String(runId), `step-${stepIndex}-diff.png`),
+        diffPng,
+      );
+      diffByStep.set(stepIndex, rel);
+    },
+    diffByStep,
+  };
+}
+
 /** 可选字符串字段校验（undefined 直通；非字符串抛错） */
 function optionalString(value: unknown, label: string): string | undefined {
   if (value !== undefined && typeof value !== "string") {
@@ -281,9 +340,14 @@ export async function replayCase(
     }
     try {
       const driver = makePlaywrightDriver(ephemeral.page);
+      // 视觉 ctx（三期 Task 6）：baselines/diff 真实文件 IO——无基线捕获
+      // /超阈 diff 落盘语义在 core runner，此处只供宿主 IO 面；save_case
+      // 同步验证走 T4 捕获模式 ctx（uitest-tools），重放走比对模式本 ctx
+      const visual = makeReplayVisual(caseId, runId);
       const results = await runTestSteps(driver, steps, {
         ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
         assertUrl,
+        visual,
       });
       await persistUitestOutcomes(
         UitestRepo,
@@ -291,6 +355,7 @@ export async function replayCase(
         results.outcomes,
         driver,
         appDataHome(),
+        { diffImageRelPathByStep: visual.diffByStep },
       );
       const passedSteps = results.outcomes.filter(
         (o) => o.status === "passed",
@@ -496,16 +561,29 @@ export function registerUitestIpc(): void {
       if (typeof relPath !== "string" || relPath.length === 0) {
         throw new Error("截图路径必须为非空字符串");
       }
-      // 先验 run 归属（同 runGet 口径），再把截图路径限定到当次 run 的
-      // 数据根 uitest/runs/<runId>/ 子树内（resolve 抹平 ../ 与分隔符后
-      // 前缀校验）——绑 runId 而非 runs 根：持自己 run 的用户不可借
-      // relPath 读他人 run 的截图（终审 C1）
+      // 先验 run 归属（同 runGet 口径），再把截图路径限定到白名单域内
+      // （resolve 抹平 ../ 与分隔符后前缀校验）：
+      // - uitest/runs/<runId>/：绑当次 runId——持自己 run 的用户不可借
+      //   relPath 读他人 run 的截图（终审 C1）；diff 图
+      //   step-<n>-diff.png（三期 R27）同在本域，前缀校验自然覆盖；
+      // - uitest/baselines/<run.caseId>/（三期 R27 扩基线域）：绑当 run
+      //   所属用例（C1 同款绑定，他人用例基线借 relPath 不可读）——归属
+      //   经 getRunWithSteps 的 run→case→userId 链内含
       const owned = await UitestRepo.getRunWithSteps(id, userId);
       if (!owned) throw new Error("运行不存在或无权访问");
       const root = appDataHome();
       const abs = path.resolve(root, relPath);
       const runRoot = path.resolve(root, "uitest", "runs", String(id));
-      if (!abs.startsWith(runRoot + path.sep)) {
+      const baselineRoot = path.resolve(
+        root,
+        "uitest",
+        "baselines",
+        String(owned.run.caseId),
+      );
+      if (
+        !abs.startsWith(runRoot + path.sep) &&
+        !abs.startsWith(baselineRoot + path.sep)
+      ) {
         throw new Error("截图路径越界");
       }
       try {
@@ -513,6 +591,65 @@ export function registerUitestIpc(): void {
         return data.toString("base64");
       } catch (cause) {
         throw new Error(`截图读取失败: ${describeCause(cause)}`, { cause });
+      }
+    },
+  );
+
+  // —— 视觉基线（三期 Task 6，R29①「设为新基线」）——————————————————
+  // 业务拒绝走 {ok:false, error}（UI toast 直显文案，不抛 IPC 异常）；
+  // 视觉步判定（preflight 裁定双层 gating 的 IPC 侧）：执行时快照对位步须
+  // expect 且 matcher=screenshot——非视觉步的截图可能是 fullPage 存证图，
+  // 覆盖基线会与 R28 尺寸检查自锁；actual 图源取该步行 screenshotPath
+  // （persist 面保证视觉步落比对用视口图，成败均落）
+  handleUser(
+    "uitest:setBaseline",
+    async (_event, userId, runId: unknown, stepIndex: unknown) => {
+      const id = requireIntId(runId, "runId");
+      const stepNo = requireIntId(stepIndex, "stepIndex");
+      const owned = await UitestRepo.getRunWithSteps(id, userId);
+      if (!owned) return { ok: false as const, error: "运行不存在或无权访问" };
+      let snapshot: UitestStep[];
+      try {
+        snapshot = parseSteps(owned.run.stepsSnapshotJson);
+      } catch (cause) {
+        return {
+          ok: false as const,
+          error: `步骤快照解析失败: ${describeCause(cause)}`,
+        };
+      }
+      const snapStep = snapshot[stepNo];
+      if (snapStep?.kind !== "expect" || snapStep.matcher !== "screenshot") {
+        return {
+          ok: false as const,
+          error: "仅视觉断言步（expect matcher:screenshot）可设为基线",
+        };
+      }
+      const stepRow = owned.steps.find((s) => s.stepIndex === stepNo);
+      const shotRel = stepRow?.screenshotPath ?? null;
+      if (shotRel === null) {
+        return {
+          ok: false as const,
+          error: "该步无实际视口截图，无法设为基线",
+        };
+      }
+      // actual 图源须在本次 run 产物域内（防库值污染 relPath 越界读）
+      const root = appDataHome();
+      const actualAbs = path.resolve(root, shotRel);
+      const runRoot = path.resolve(root, "uitest", "runs", String(id));
+      if (!actualAbs.startsWith(runRoot + path.sep)) {
+        return { ok: false as const, error: "截图路径越界" };
+      }
+      try {
+        const png = await readFile(actualAbs);
+        const dir = path.join(uitestBaselinesDir(), String(owned.run.caseId));
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(path.join(dir, `step-${stepNo}.png`), png);
+        return { ok: true as const };
+      } catch (cause) {
+        return {
+          ok: false as const,
+          error: `基线写入失败: ${describeCause(cause)}`,
+        };
       }
     },
   );

@@ -51,6 +51,7 @@ function stepResult(
     detail: null,
     durationMs: 10,
     screenshotPath: null,
+    diffImageRelPath: null,
     startedAt: "2026-11-26T00:00:00.000Z",
     ...p,
   };

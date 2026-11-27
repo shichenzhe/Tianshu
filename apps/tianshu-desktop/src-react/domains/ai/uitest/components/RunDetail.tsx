@@ -8,6 +8,13 @@
  * （run.status==="failed" 显示：组装修复 prompt 写 sessionStorage，
  * 跳 /module/ai/new 预填，不自动发送）。
  *
+ * 三期 Task 6（R27/R29①）视觉步展开：判定（步快照 matcher=screenshot
+ * 首选 + detail 文案前缀兜底——快照解析失败仍可辨）后渲染基线/实际/差异
+ * 三图并排（读经 screenshotRead 扩域：baselines 绑当 run 所属用例、
+ * diff/actual 在 runs 域）+ diff 率徽标（detail 文案解析）+「设为新基线」
+ * （run terminal 且该步有 actual 才可点——IPC 侧同样校验视觉步，双层
+ * gating）；成功失效基线图查询缓存（下次渲染读新图）。
+ *
  * 二期 T4 重放实时观察区（R21）：订阅 uitest:screencastFrame 只采纳
  * runId 帧且命中帧目标（sessionId 帧归会话观察 tab，二义隔离），帧
  * 渲染 <img>（区块仅在有帧或运行中后显示）；另订阅 uitest:runStarted
@@ -21,18 +28,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Sparkles } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestStep } from "@tianshu/core";
 import {
   UitestApi,
   type ScreencastFramePayload,
   type UitestCaseRow,
   type UitestRunDetail,
+  type UitestStepRow,
   type UitestStepStatus,
 } from "../api/uitest.api";
 import {
@@ -123,13 +133,19 @@ const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
   skipped: "text-muted-foreground",
 };
 
-/** 失败步截图预览：缩略图点击弹出放大 Dialog；读取失败占位文案 */
-function StepScreenshot({
+/** 读图预览（读经 screenshotRead IPC——runs 域/三期 baselines 域共用）：
+ *  缩略图点击弹出放大 Dialog；读取失败占位文案 */
+function ShotPreview({
   runId,
   relPath,
+  label,
+  testId,
 }: {
   runId: number;
   relPath: string;
+  /** 缩略图 alt 与放大 Dialog 标题 */
+  label: string;
+  testId: string;
 }) {
   const { t } = useTranslation(["uitest"]);
   const [open, setOpen] = useState(false);
@@ -157,24 +173,18 @@ function StepScreenshot({
     <>
       <button
         type="button"
-        data-testid="run-step-shot"
+        data-testid={testId}
         className="mt-1 block cursor-pointer overflow-hidden rounded-md border border-border/50 transition-colors hover:border-primary/30"
         onClick={() => setOpen(true)}
       >
-        <img
-          src={src}
-          alt={t("uitest:run.screenshotTitle")}
-          className="h-16 w-auto object-cover"
-        />
+        <img src={src} alt={label} className="h-16 w-auto object-cover" />
       </button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-3xl border border-border/50 rounded-lg shadow-lg">
-          <DialogTitle className="text-sm font-medium">
-            {t("uitest:run.screenshotTitle")}
-          </DialogTitle>
+          <DialogTitle className="text-sm font-medium">{label}</DialogTitle>
           <img
             src={src}
-            alt={t("uitest:run.screenshotTitle")}
+            alt={label}
             className="max-h-[70vh] w-full rounded-md object-contain"
           />
         </DialogContent>
@@ -183,14 +193,189 @@ function StepScreenshot({
   );
 }
 
-/** 单步结果行：色点 + kind/action 摘要 + detail + 耗时 + 状态文案 + 截图 */
+/** 失败步截图预览（ShotPreview 既有形态：失败截图标题） */
+function StepScreenshot({
+  runId,
+  relPath,
+}: {
+  runId: number;
+  relPath: string;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <ShotPreview
+      runId={runId}
+      relPath={relPath}
+      label={t("uitest:run.screenshotTitle")}
+      testId="run-step-shot"
+    />
+  );
+}
+
+/**
+ * 视觉步判定（三期 R27，双信源）：步快照 matcher=screenshot 首选；
+ * 快照缺失/解析失败时 detail 文案前缀兜底（core runner 文案锚——视觉
+ * 不一致/尺寸过期/已捕获基线三种 detail 恒为视觉步产物）。
+ */
+function isVisualStepRow(
+  step: UitestStepRow,
+  capture: UitestStep | undefined,
+): boolean {
+  if (capture?.kind === "expect" && capture.matcher === "screenshot") {
+    return true;
+  }
+  return (
+    step.stepKind === "expect" &&
+    step.detail !== null &&
+    (step.detail.startsWith("视觉基线不一致") ||
+      step.detail.startsWith("基线尺寸过期") ||
+      step.detail.startsWith("已捕获基线"))
+  );
+}
+
+/** diff 率解析（detail 文案锚「视觉基线不一致：diff 25% > 阈 2%」）：
+ *  取 diff 值百分数文案，非视觉失败步 detail 不命中返回 null */
+function parseDiffRatio(detail: string | null): string | null {
+  if (detail === null) return null;
+  const m = detail.match(/diff\s+([\d.]+%)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * 视觉步展开块（三期 R27 三图并排 + R29① 设为新基线）：基线（数据根
+ * uitest/baselines/<caseId>/step-<n>.png 相对路径）/ 实际（screenshotPath
+ * ——persist 面归档的比对用视口图）/ 差异（diffImageRelPath，超阈步才有）
+ * + diff 率徽标（detail 解析）+「设为新基线」按钮（run terminal 且该步有
+ * actual——IPC 侧同样校验，双层 gating）；成功后失效基线图查询缓存。
+ */
+function VisualStepBlock({
+  runId,
+  runStatus,
+  caseId,
+  step,
+}: {
+  runId: number;
+  runStatus: UitestRunDetail["run"]["status"];
+  caseId: number;
+  step: UitestStepRow;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const [setting, setSetting] = useState(false);
+  const baselineRel = `uitest/baselines/${caseId}/step-${step.stepIndex}.png`;
+  const hasActual = step.screenshotPath !== null;
+  // 按钮双条件（R29①）：run terminal + 该步有 actual 视口图
+  const canSetBaseline = runStatus !== "running" && hasActual;
+  const diffRatio = parseDiffRatio(step.detail);
+
+  async function handleSetBaseline() {
+    setSetting(true);
+    try {
+      const result = await UitestApi.setBaseline(runId, step.stepIndex);
+      if (result.ok) {
+        toast.success(t("uitest:run.baselineSet"));
+        // 基线图已覆盖：失效缓存让三图区读新图
+        await queryClient.invalidateQueries({
+          queryKey: ["uitest", "screenshot", runId, baselineRel],
+        });
+      } else {
+        toast.error(
+          t("uitest:run.baselineSetFailed", { message: result.error }),
+        );
+      }
+    } catch (e) {
+      toast.error(
+        t("uitest:run.baselineSetFailed", { message: mapIpcError(e) }),
+      );
+    } finally {
+      setSetting(false);
+    }
+  }
+
+  return (
+    <div data-testid="run-step-visual" className="mt-1 space-y-1">
+      {(diffRatio !== null || canSetBaseline) && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {diffRatio !== null && (
+            <Badge
+              data-testid="run-step-diff-badge"
+              variant="outline"
+              className="border-destructive/40 px-1.5 py-0 text-destructive"
+            >
+              {t("uitest:run.visualDiffBadge", { ratio: diffRatio })}
+            </Badge>
+          )}
+          {canSetBaseline && (
+            <Button
+              data-testid="run-step-set-baseline"
+              variant="outline"
+              size="sm"
+              className="h-6 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              disabled={setting}
+              onClick={() => void handleSetBaseline()}
+            >
+              {setting && <Loader2 className="h-3 w-3 animate-spin" />}
+              {t("uitest:run.setBaseline")}
+            </Button>
+          )}
+        </div>
+      )}
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">
+            {t("uitest:run.baselineImg")}
+          </p>
+          <ShotPreview
+            runId={runId}
+            relPath={baselineRel}
+            label={t("uitest:run.baselineImg")}
+            testId="run-step-baseline"
+          />
+        </div>
+        {hasActual && (
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">
+              {t("uitest:run.actualImg")}
+            </p>
+            <ShotPreview
+              runId={runId}
+              relPath={step.screenshotPath!}
+              label={t("uitest:run.actualImg")}
+              testId="run-step-actual"
+            />
+          </div>
+        )}
+        {step.diffImageRelPath !== null && (
+          <div className="min-w-0">
+            <p className="text-xs text-muted-foreground">
+              {t("uitest:run.diffImg")}
+            </p>
+            <ShotPreview
+              runId={runId}
+              relPath={step.diffImageRelPath}
+              label={t("uitest:run.diffImg")}
+              testId="run-step-diff"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 单步结果行：色点 + kind/action 摘要 + detail + 耗时 + 状态文案 + 截图
+ *  （视觉步走 VisualStepBlock 三图展开——actual 与失败截图同图不重复渲染） */
 function StepResultRow({
   runId,
+  runStatus,
+  caseId,
   step,
   index,
   capture,
 }: {
   runId: number;
+  runStatus: UitestRunDetail["run"]["status"];
+  caseId: number;
   step: UitestRunDetail["steps"][number];
   index: number;
   capture: UitestStep | undefined;
@@ -199,6 +384,7 @@ function StepResultRow({
   const kindLabel =
     capture !== undefined ? t(kindLabelKey(capture.kind)) : step.stepKind;
   const summary = capture !== undefined ? stepSummaryText(capture) : "";
+  const visual = isVisualStepRow(step, capture);
   return (
     <li
       data-testid="run-step-row"
@@ -234,8 +420,17 @@ function StepResultRow({
             {step.detail}
           </p>
         )}
-        {step.screenshotPath !== null && (
-          <StepScreenshot runId={runId} relPath={step.screenshotPath} />
+        {visual ? (
+          <VisualStepBlock
+            runId={runId}
+            runStatus={runStatus}
+            caseId={caseId}
+            step={step}
+          />
+        ) : (
+          step.screenshotPath !== null && (
+            <StepScreenshot runId={runId} relPath={step.screenshotPath} />
+          )
         )}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5">
@@ -356,6 +551,8 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
           <StepResultRow
             key={step.stepIndex}
             runId={run.id}
+            runStatus={run.status}
+            caseId={caseRow.id}
             step={step}
             index={step.stepIndex}
             capture={snapshot[step.stepIndex]}

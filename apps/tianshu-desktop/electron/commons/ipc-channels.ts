@@ -201,7 +201,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // UI 测试域（uitest T9）：用例 CRUD 四 + 单查 + 重放 + 运行查二 + 失败步
   // 截图预览（base64）；观察帧流走事件通道（见 EVENT 白名单）；
   // credential 三通道（三期 Task 5，R35）：凭据 vault 列表/重命名/删除
-  // （删除带引用拦截，返回 {ok:false, caseNames} 不删行）
+  // （删除带引用拦截，返回 {ok:false, caseNames} 不删行）；
+  // setBaseline（三期 Task 6，R29①）：视觉步「设为新基线」——复制该步
+  // 视口 actual 覆盖基线（双层 gating：IPC 校验视觉步 + UI 按步属性）
   "uitest:caseList",
   "uitest:caseCreate",
   "uitest:caseUpdate",
@@ -211,6 +213,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:runList",
   "uitest:runGet",
   "uitest:screenshotRead",
+  "uitest:setBaseline",
   "uitest:credentialList",
   "uitest:credentialRename",
   "uitest:credentialDelete",

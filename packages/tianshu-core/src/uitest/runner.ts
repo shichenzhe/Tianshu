@@ -409,9 +409,12 @@ async function executeSteps(
       // 被重复补标为 skipped）
       opts.onStep?.(outcome);
       // error 步（基建/宿主设施类）与 failed 同停，但 run 以 error 收口
-      // 且 error 文案 = 步 detail 逐字（spec §3.1）——不进 heal 链
+      // 且 error 文案 = 步 detail 逐字（spec §3.1）——不进 heal 链；
+      // detail 缺失走兜底文案（防 run.error 塌缩 undefined → status 判
+      // passed，台账 T2 复审②——当前唯一 error 产源恒带 detail，兜底
+      // 为未来 error 产源守住语义）
       if (outcome.status === "error") {
-        runError = outcome.detail;
+        runError = outcome.detail ?? "步骤 error 未提供文案";
         break;
       }
       if (outcome.status === "failed") {

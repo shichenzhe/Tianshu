@@ -103,6 +103,9 @@ export interface UitestStepRow {
   durationMs: number | null;
   /** 相对数据根 uitest/runs/<runId>/step-<n>.png，预览走 readScreenshot */
   screenshotPath: string | null;
+  /** 视觉 diff 图相对路径（uitest/runs/<runId>/step-<n>-diff.png，三期
+   *  R27；null=无 diff 图——通过/捕获/尺寸过期步不落 diff） */
+  diffImageRelPath: string | null;
   startedAt: string;
 }
 
@@ -143,6 +146,11 @@ export interface UitestRunSummary {
   totalSteps: number;
   error: string | null;
 }
+
+/** 设为新基线结果（三期 R29①）：业务拒绝走 ok:false + error 文案（UI
+ *  toast 直显），不抛 IPC 异常 */
+export type UitestSetBaselineResult =
+  { ok: true } | { ok: false; error: string };
 
 /** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
 type WireDate = Date | string;
@@ -284,6 +292,20 @@ export class UitestApi {
    *  返回 png base64（page.screenshot 默认 PNG），可直接拼 data URL 进 <img> */
   static async readScreenshot(runId: number, relPath: string): Promise<string> {
     return invoke<string>("uitest:screenshotRead", runId, relPath);
+  }
+
+  /** 设为新基线（三期 R29①）：复制该步实际视口截图覆盖基线；业务拒绝
+   *  返回 {ok:false, error}（主进程校验 run 归属 + 视觉步判定，双层
+   *  gating 的 IPC 侧） */
+  static async setBaseline(
+    runId: number,
+    stepIndex: number,
+  ): Promise<UitestSetBaselineResult> {
+    return invoke<UitestSetBaselineResult>(
+      "uitest:setBaseline",
+      runId,
+      stepIndex,
+    );
   }
 
   /** 凭据列表（R35 面板数据源，updatedAt 倒序；只给字节数/加密标记/

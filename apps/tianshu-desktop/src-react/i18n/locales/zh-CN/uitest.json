@@ -100,7 +100,14 @@
     "errorTitle": "错误信息",
     "healButton": "让 AI 修复",
     "screenshotTitle": "失败截图",
-    "screenshotFailed": "截图加载失败"
+    "screenshotFailed": "截图加载失败",
+    "baselineImg": "基线",
+    "actualImg": "实际",
+    "diffImg": "差异",
+    "visualDiffBadge": "视觉差异 {{ratio}}",
+    "setBaseline": "设为新基线",
+    "baselineSet": "已设为新基线",
+    "baselineSetFailed": "设置基线失败：{{message}}"
   },
   "observe": {
     "running": "运行中",

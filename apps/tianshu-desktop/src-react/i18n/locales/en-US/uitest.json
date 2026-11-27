@@ -100,7 +100,14 @@
     "errorTitle": "Error",
     "healButton": "Ask AI to fix",
     "screenshotTitle": "Failure screenshot",
-    "screenshotFailed": "Failed to load screenshot"
+    "screenshotFailed": "Failed to load screenshot",
+    "baselineImg": "Baseline",
+    "actualImg": "Actual",
+    "diffImg": "Diff",
+    "visualDiffBadge": "Visual diff {{ratio}}",
+    "setBaseline": "Set as baseline",
+    "baselineSet": "Baseline updated",
+    "baselineSetFailed": "Failed to set baseline: {{message}}"
   },
   "observe": {
     "running": "Running",

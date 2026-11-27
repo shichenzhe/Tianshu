@@ -16,9 +16,15 @@
  * - runStarted（caseId 匹配当前详情用例）→「运行中」实时区挂载
  *   （等待帧态），帧 runId 切到新 run；caseId 不匹配不挂载；
  * - 卸载双 off（screencastFrame/runStarted 两通道退订）。
- * api mock：UitestApi.readScreenshot；MemoryRouter + navigate mock，
- * 真实 i18n（zh-CN）据文案断言。ipc 事件桩照 uitest-observe-tab.test
- * （window.ipcRenderer on/off 数组注册表）。
+ * 三期 Task 6 视觉步展开（R27/R29①）：
+ * - 视觉步（快照 matcher=screenshot 判定）三图并排（基线/实际/差异），
+ *   readScreenshot 三路调用（baselines 域/actual/diff 相对路径）；
+ * - diff 率徽标（detail 文案解析）；
+ * - 「设为新基线」gating（run terminal 且有 actual）+ 点击调 IPC +
+ *   成功/业务拒绝 toast。
+ * api mock：UitestApi.readScreenshot/setBaseline；sonner toast mock；
+ * MemoryRouter + navigate mock，真实 i18n（zh-CN）据文案断言。
+ * ipc 事件桩照 uitest-observe-tab.test（window.ipcRenderer on/off 数组注册表）。
  */
 import {
   act,
@@ -26,10 +32,12 @@ import {
   fireEvent,
   render,
   screen,
+  waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import "../../src-react/i18n";
 import type {
   UitestCaseRow,
@@ -38,7 +46,11 @@ import type {
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
-  UitestApi: { readScreenshot: vi.fn() },
+  UitestApi: { readScreenshot: vi.fn(), setBaseline: vi.fn() },
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
 }));
 
 const navigateMock = vi.fn();
@@ -121,6 +133,7 @@ function stepRow(
     detail: null,
     durationMs: 120,
     screenshotPath: null,
+    diffImageRelPath: null,
     startedAt: "2026-11-26T00:00:00.000Z",
     ...p,
   };
@@ -231,7 +244,10 @@ beforeEach(() => {
   navigateMock.mockReset();
   listeners.clear();
   offSpies.length = 0;
+  vi.mocked(toast.success).mockReset();
+  vi.mocked(toast.error).mockReset();
   vi.mocked(UitestApi.readScreenshot).mockReset().mockResolvedValue("QUJD");
+  vi.mocked(UitestApi.setBaseline).mockReset().mockResolvedValue({ ok: true });
 });
 
 afterEach(cleanup);
@@ -491,5 +507,134 @@ describe("RunDetail runStarted 实时区（caseId 匹配 + terminal 守卫）", 
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
     expect(offSpies).toHaveLength(2);
     for (const off of offSpies) expect(off).toHaveBeenCalled();
+  });
+});
+
+/** 三期 Task 6 视觉步 fixtures（R27/R29①）：快照含 expect matcher
+ *  screenshot 步；失败步带 detail（diff 率文案）/screenshotPath/diffImageRelPath */
+const VISUAL_STEPS_JSON = JSON.stringify([
+  { kind: "goto", url: "/login" },
+  { kind: "expect", matcher: "screenshot", args: {} },
+]);
+
+function visualDetail(
+  status: "failed" | "passed" | "running",
+  stepOverrides: Partial<UitestStepRow> = {},
+): UitestRunDetail {
+  return {
+    run: {
+      id: 3,
+      caseId: 12,
+      triggerType: "replay",
+      status,
+      passedSteps: status === "failed" ? 1 : 2,
+      failedSteps: status === "failed" ? 1 : 0,
+      totalSteps: 2,
+      durationMs: 900,
+      sessionId: null,
+      stepsSnapshotJson: VISUAL_STEPS_JSON,
+      error: null,
+      startedAt: "2026-11-27T00:00:00.000Z",
+      finishedAt: status === "running" ? null : "2026-11-27T00:00:00.900Z",
+    },
+    steps: [
+      stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" }),
+      stepRow({
+        stepIndex: 1,
+        stepKind: "expect",
+        status: status === "running" ? "passed" : status,
+        detail: status === "failed" ? "视觉基线不一致：diff 25% > 阈 2%" : null,
+        screenshotPath: "uitest/runs/3/step-1.png",
+        diffImageRelPath:
+          status === "failed" ? "uitest/runs/3/step-1-diff.png" : null,
+        ...stepOverrides,
+      }),
+    ],
+  };
+}
+
+/** 三期 Task 6 视觉步展开（R27 三图 + R29① 设为新基线） */
+describe("RunDetail 视觉步三图与设为新基线（三期 Task 6）", () => {
+  it("视觉步三图并排：基线/实际/diff 三 img + readScreenshot 三路相对路径", async () => {
+    renderDetail(visualDetail("failed"));
+    expect(UitestApi.readScreenshot).toHaveBeenCalledWith(
+      3,
+      "uitest/baselines/12/step-1.png",
+    );
+    expect(UitestApi.readScreenshot).toHaveBeenCalledWith(
+      3,
+      "uitest/runs/3/step-1.png",
+    );
+    expect(UitestApi.readScreenshot).toHaveBeenCalledWith(
+      3,
+      "uitest/runs/3/step-1-diff.png",
+    );
+    expect(
+      (await screen.findByTestId("run-step-baseline")).querySelector("img"),
+    ).not.toBeNull();
+    expect(
+      screen.getByTestId("run-step-actual").querySelector("img"),
+    ).not.toBeNull();
+    expect(
+      screen.getByTestId("run-step-diff").querySelector("img"),
+    ).not.toBeNull();
+  });
+
+  it("diff 率徽标：detail 文案解析 25%", () => {
+    renderDetail(visualDetail("failed"));
+    expect(screen.getByTestId("run-step-diff-badge").textContent).toContain(
+      "25%",
+    );
+  });
+
+  it("设为新基线按钮：terminal + 有 actual 可见；点击调 IPC（runId+stepIndex）+ 成功 toast", async () => {
+    vi.mocked(UitestApi.setBaseline).mockResolvedValue({ ok: true });
+    renderDetail(visualDetail("failed"));
+    fireEvent.click(screen.getByTestId("run-step-set-baseline"));
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(UitestApi.setBaseline)).toHaveBeenCalledWith(3, 1);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("业务拒绝（ok:false）→ toast.error 携主进程 error 文案", async () => {
+    vi.mocked(UitestApi.setBaseline).mockResolvedValue({
+      ok: false,
+      error: "仅视觉断言步（expect matcher:screenshot）可设为基线",
+    });
+    renderDetail(visualDetail("failed"));
+    fireEvent.click(screen.getByTestId("run-step-set-baseline"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.error.mock.calls[0][0]).toContain("仅视觉断言步");
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("gating：run running → 按钮不渲染（须 run terminal）", () => {
+    renderDetail(visualDetail("running"));
+    expect(screen.queryByTestId("run-step-set-baseline")).toBeNull();
+    // 三图照常展开（观察信息面）
+    expect(screen.getByTestId("run-step-visual")).toBeTruthy();
+  });
+
+  it("gating：无 actual（screenshotPath null）→ 按钮不渲染且不读实际图", () => {
+    renderDetail(
+      visualDetail("failed", { screenshotPath: null, diffImageRelPath: null }),
+    );
+    expect(screen.queryByTestId("run-step-set-baseline")).toBeNull();
+    expect(screen.queryByTestId("run-step-actual")).toBeNull();
+  });
+
+  it("非视觉步（act 失败）不渲染视觉块与按钮（快照 matcher 判定）", () => {
+    renderDetail(failedDetail());
+    expect(screen.queryByTestId("run-step-visual")).toBeNull();
+    expect(screen.queryByTestId("run-step-set-baseline")).toBeNull();
+  });
+
+  it("捕获通过步（已捕获基线）：基线+实际两图、无 diff 图与徽标、按钮可用", async () => {
+    renderDetail(visualDetail("passed"));
+    expect(await screen.findByTestId("run-step-baseline")).toBeTruthy();
+    expect(screen.getByTestId("run-step-actual")).toBeTruthy();
+    expect(screen.queryByTestId("run-step-diff")).toBeNull();
+    expect(screen.queryByTestId("run-step-diff-badge")).toBeNull();
+    expect(screen.getByTestId("run-step-set-baseline")).toBeTruthy();
   });
 });

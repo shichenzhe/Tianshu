@@ -36,7 +36,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import type { UitestStep } from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 import {
   UitestApi,
   type ScreencastFramePayload,

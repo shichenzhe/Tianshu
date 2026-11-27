@@ -10,7 +10,7 @@
  * prompt 经 sessionStorage 传给 /module/ai/new（新建任务页挂载时读取
  * 一次即清，预填不自动发送）；key 单份在此，跨域只读字符串。
  */
-import type { UitestStep } from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 import type { UitestCaseRow, UitestRunDetail } from "../api/uitest.api";
 import { kindLabelKey, parseStepsOrEmpty } from "./display";
 

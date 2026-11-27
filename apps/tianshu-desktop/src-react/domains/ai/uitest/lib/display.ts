@@ -13,7 +13,7 @@ import {
   type LocatorChain,
   type LocatorHint,
   type UitestStep,
-} from "@tianshu/core";
+} from "@tianshu/core/uitest/schema";
 import type {
   UitestTriggerType,
   UitestRunStatus,

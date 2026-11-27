@@ -23,7 +23,7 @@ import {
   Timer,
   type LucideIcon,
 } from "lucide-react";
-import type { UitestStep } from "@tianshu/core";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 import { Badge } from "@/components/ui/badge";
 import type { UitestStepRow, UitestStepStatus } from "../api/uitest.api";
 import {

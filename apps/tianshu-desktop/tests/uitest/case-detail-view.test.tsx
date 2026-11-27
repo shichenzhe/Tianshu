@@ -10,7 +10,14 @@
  * MemoryRouter + Routes 注 useParams caseId；ipc 事件桩照 run-detail.test
  * （window.ipcRenderer on/off 数组注册表）；真实 i18n（zh-CN）。
  */
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -36,6 +43,7 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
 
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { useUitestStore } from "../../src-react/domains/ai/uitest/store/uitest.store";
+import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
 import CaseDetailView from "../../src-react/domains/ai/uitest/views/CaseDetailView";
 
 // —— ipc 事件桩：数组注册表（run-detail.test 先例） ——
@@ -111,6 +119,37 @@ const RUNNING_DETAIL: UitestRunDetail = {
   steps: [],
 };
 
+/** 终态详情（完成/中断后 runGet 应 refetch 到的形状——running 徽标 /
+ *  空 steps 的滞留态的反面） */
+const FAILED_DETAIL: UitestRunDetail = {
+  run: {
+    ...RUN_ROW_RUNNING,
+    status: "failed",
+    passedSteps: 0,
+    failedSteps: 1,
+    error: "元素未找到：登录按钮",
+    finishedAt: "2026-11-26T00:00:02.000Z",
+  },
+  steps: [],
+};
+
+const ERROR_DETAIL: UitestRunDetail = {
+  run: {
+    ...RUN_ROW_RUNNING,
+    status: "error",
+    error: "重放中断: launch timeout",
+    finishedAt: "2026-11-26T00:00:02.000Z",
+  },
+  steps: [],
+};
+
+/** 页头宿主替身：渲染 usePageHeaderStore 槽位（重放按钮注册在顶栏，
+ *  不在 CaseDetailView 自身 DOM——真实由 TopBar PageHeaderHost 渲染） */
+function HeaderHost() {
+  const slot = usePageHeaderStore((s) => s.slot);
+  return <>{slot?.trailing}</>;
+}
+
 function renderCaseView() {
   return render(
     <QueryClientProvider
@@ -125,6 +164,7 @@ function renderCaseView() {
             element={<CaseDetailView />}
           />
         </Routes>
+        <HeaderHost />
       </MemoryRouter>
     </QueryClientProvider>,
   );
@@ -195,5 +235,59 @@ describe("CaseDetailView runStarted 自动展开（重放观察主路径）", ()
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
     expect(offSpies).toHaveLength(1);
     expect(offSpies[0]).toHaveBeenCalled();
+  });
+});
+
+/** 完成链路失效单数键（fix round 2 回归钉）：自动展开的详情查询键
+ *  ["uitest","run",runId] 无人失效时，展开区在重放完成后永远渲染
+ *  running 徽标 + 空步骤（refetchOnWindowFocus:false + staleTime 下
+ *  永不 refetch）——「让 AI 修复」与失败截图不出现 */
+describe("CaseDetailView 重放完成失效 run 详情键", () => {
+  it("重放完成 → 详情键失效 refetch：failed 徽标 + 「让 AI 修复」出现", async () => {
+    let detail: UitestRunDetail = RUNNING_DETAIL;
+    vi.mocked(UitestApi.runGet)
+      .mockReset()
+      .mockImplementation(async (runId: number) =>
+        runId === 9 ? detail : null,
+      );
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 9,
+      status: "failed",
+      passedSteps: 0,
+      failedSteps: 1,
+      totalSteps: 1,
+      error: "元素未找到：登录按钮",
+    });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByTestId("run-detail-header");
+    // 重放完成：runGet 数据源切终态后触发完成链路
+    detail = FAILED_DETAIL;
+    fireEvent.click(screen.getByRole("button", { name: "重放" }));
+    expect(
+      await screen.findByRole("button", { name: "让 AI 修复" }),
+    ).toBeTruthy();
+  });
+
+  it("重放中断（runCase reject）→ 展开详情同样失效 refetch（error 徽标，不滞留 running）", async () => {
+    let detail: UitestRunDetail = RUNNING_DETAIL;
+    vi.mocked(UitestApi.runGet)
+      .mockReset()
+      .mockImplementation(async (runId: number) =>
+        runId === 9 ? detail : null,
+      );
+    vi.mocked(UitestApi.runCase).mockRejectedValue(new Error("launch timeout"));
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByTestId("run-detail-header");
+    detail = ERROR_DETAIL;
+    fireEvent.click(screen.getByRole("button", { name: "重放" }));
+    // 初始 fetch 1 次 + 失效 refetch 1 次
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2),
+    );
+    expect(await screen.findByText("异常")).toBeTruthy();
   });
 });

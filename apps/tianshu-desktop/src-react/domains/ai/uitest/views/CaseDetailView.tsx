@@ -146,6 +146,9 @@ export default function CaseDetailView() {
   const [draft, setDraft] = useState("");
   const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
   const notFoundRef = useRef(false);
+  // 最近一次 runStarted 的 runId（中断路径失效单数详情键用——handleReplay
+  // 的 catch 里拿不到 runCase 的返回，state 又可能因点击后未重渲而陈旧）
+  const liveRunIdRef = useRef<number | null>(null);
 
   // 重放实时观察主路径（R21，review Important 1）：runStarted（caseId
   // 匹配当前用例）→ 立即展开该 run 详情——RunDetail 观察区随之挂载收
@@ -159,6 +162,7 @@ export default function CaseDetailView() {
       if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
         return;
       }
+      liveRunIdRef.current = payload.runId;
       setExpandedRunId(payload.runId);
       void queryClient.invalidateQueries({
         queryKey: ["uitest", "runs", caseId],
@@ -238,6 +242,13 @@ export default function CaseDetailView() {
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "runs", caseId],
       });
+      // 自动展开的详情键一并失效（fix round 2）：runStarted 自动展开挂载
+      // 的 ["uitest","run",runId] 查询无人失效会永远渲染 running 徽标 +
+      // 空步骤（refetchOnWindowFocus:false + staleTime 下永不 refetch），
+      // 「让 AI 修复」/失败截图不出现
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "run", summary.id],
+      });
       await invalidateCase();
       setExpandedRunId(summary.id);
       toast.success(
@@ -246,10 +257,16 @@ export default function CaseDetailView() {
         }),
       );
     } catch (e) {
-      // 失败路径后端也已收口 error run 落库，运行历史一并刷新
+      // 失败路径后端也已收口 error run 落库，运行历史一并刷新；自动展开
+      // 的详情同样失效（runId 取 runStarted 记录——catch 无 summary）
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "runs", caseId],
       });
+      if (liveRunIdRef.current !== null) {
+        await queryClient.invalidateQueries({
+          queryKey: ["uitest", "run", liveRunIdRef.current],
+        });
+      }
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     } finally {
       setRunning(false);

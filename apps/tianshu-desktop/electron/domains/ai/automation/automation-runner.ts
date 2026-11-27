@@ -375,7 +375,7 @@ function uitestResultJsonOf(items: UitestResultItem[]): string {
  * getCase 归属过滤 + replayCase schedule 触发/observe 透传——R22 heal 联动
  * 依据）→ automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒
  * null 无会话）→ 通知（task.enabled 且 notifyBody 非空；notifyBody 只因
- * failed/case_missing 产生）→ 全缺硬停（照 graph_missing 先例：任务
+ * failed/error/case_missing 产生）→ 全缺硬停（照 graph_missing 先例：任务
  * error+enabled=false，不通知不推进调度——确定性缺陷重试无益，防轰炸）。
  * run 行由本路径自建自收（batch 纯函数不触库），返回照 executeGraphTask
  * 约定 "success"|"failed"；批前异常（target 解析失败等）走批整体异常

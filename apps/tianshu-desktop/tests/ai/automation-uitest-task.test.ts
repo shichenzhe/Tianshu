@@ -337,7 +337,7 @@ describe("硬停与异常路径", () => {
     expect(replayCase).not.toHaveBeenCalled();
   });
 
-  it("replay 抛错不中断批：error 项后后续用例照跑，批 failed 返回（executeTask 不抛出）", async () => {
+  it("replay 抛错不中断批：error 项后后续用例照跑，批 failed 返回（executeTask 不抛出）；error 计通知（首 error 文案）", async () => {
     const notify = vi.fn();
     setUitestNotify(notify);
     stubUitestChain({ 11: {}, 12: {} }, { 11: new Error("browser crash") });
@@ -362,7 +362,9 @@ describe("硬停与异常路径", () => {
         }),
       }),
     );
-    expect(notify).not.toHaveBeenCalled();
+    // error 批计通知（Minor 1 行为变更回归钉，与 batch.test 文案一致）
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(notify).toHaveBeenCalledWith("回归批", "通过 1/2，首 error：用例11");
   });
 
   it("target 缺失（uitestTargetJson=null）→ 批整体异常路径：run failed+uitest_batch_error，replay 不调，executeTask 不抛出", async () => {

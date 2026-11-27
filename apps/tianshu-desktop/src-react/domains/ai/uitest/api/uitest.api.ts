@@ -12,6 +12,11 @@
  */
 import { invoke } from "@/lib/ipc";
 
+// screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
+// automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
+// export type 编译期擦除，不把主进程模块拉进渲染层）
+export type { ScreencastFramePayload } from "../../../../../electron/domains/ai/uitest/uitest-screencast";
+
 /** 运行终态（schema testRun.status 注释口径；running 为执行中初态） */
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
 /** 运行触发来源（schema testRun.triggerType 注释口径） */

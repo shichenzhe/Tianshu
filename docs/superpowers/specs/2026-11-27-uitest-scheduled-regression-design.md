@@ -29,7 +29,7 @@
   - `testCase.enabled=false` → 聚合项 `skipped`（无 runId），不执行不计通知——用户主动停用是有意行为
   - `failFast=true` 时首 failed 后剩余项标 `skipped`
 - **批 status**：实际执行项全 passed（skipped/case_missing 不算）→ `success`；含 failed → `failed`；批整体异常 → `failed` + error 分类（attempt/triggerType/durationMs 照既有语义）
-- **通知条件**：批含 failed **或** 含 case_missing，且任务 enabled → `new Notification({title: 任务名, body: 通过率 + 首失败用例名 / 缺失计数})`（graph-executor.ts:118 先例）；全绿且无缺失不通知
+- **通知条件**：批含 failed、error **或** 含 case_missing，且任务 enabled → `new Notification({title: 任务名, body: 通过率 + 首失败/首 error 用例名 / 缺失计数})`（graph-executor.ts:118 先例）；全绿且无缺失不通知
 - **重试**：既有 retry 扫描天然覆盖（failed run attempt<3 时**整批重跑**，R17——不做单用例重试）
 - `automationRun.sessionId` 保持 null（无会话）；workspaceId 照任务归属
 - **并发**：不新造锁——automation 既有 inflight 串行化 + UitestHost 单 browser 进程即容量上限；与手动重放并发时顺序化由 browser 实例天然承担（观察项，非保证）

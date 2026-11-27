@@ -4,9 +4,10 @@
  * 与批语义全矩阵——R20 缺失/停用（case_missing 不中断不计 status 计通知、
  * enabled=false skipped 不执行不通知）、全缺/空集硬停（case_missing_all）、
  * failFast 首 failed 后剩余 skipped（不再 replay，Review Focus 2）、批
- * status 只看执行项（R17）、notifyBody 通过率+首失败名/缺失计数（全绿必
- * null）、replay 抛错 error 项不中断批、R22 schedule/observe 透传（heal
- * 联动入参）。纯函数零依赖：loadCase/replay 全注入（spec §7 测试策略）。
+ * status 只看执行项（R17）、notifyBody 通过率+首失败/首 error 名/缺失计数
+ * （全绿必 null，error 项同计入通知）、replay 抛错 error 项不中断批、R22
+ * schedule/observe 透传（heal 联动入参）。纯函数零依赖：loadCase/replay
+ * 全注入（spec §7 测试策略）。
  */
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -202,7 +203,7 @@ describe("runUitestBatch 批语义（R17/R20/R22/R23）", () => {
     });
   });
 
-  it("replay 抛错 → error 项无 runId，批不中断后续用例照跑；批 failed 但 notifyBody null（通知条件只认 failed/case_missing）", async () => {
+  it("replay 抛错 → error 项无 runId，批不中断后续用例照跑；error 计通知（首 error 段文案）", async () => {
     const deps = stubDeps(
       { 11: {}, 12: {} },
       { 11: new Error("browser crash") },
@@ -220,7 +221,21 @@ describe("runUitestBatch 批语义（R17/R20/R22/R23）", () => {
     expect(deps.replay).toHaveBeenCalledTimes(2);
     expect(outcome.status).toBe("failed");
     expect(outcome.error).toBeUndefined();
-    expect(outcome.notifyBody).toBeNull();
+    expect(outcome.notifyBody).toBe("通过 1/2，首 error：用例11");
+  });
+
+  it("纯 error 批触发通知（Minor 1）：run failed 且 notifyBody 含首 error 用例名", async () => {
+    const deps = stubDeps(
+      { 11: {}, 12: {} },
+      { 11: new Error("browser crash"), 12: new Error("browser crash") },
+    );
+    const { items, outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [11, 12], failFast: false, observe: false },
+    });
+    expect(items.every((item) => item.status === "error")).toBe(true);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.notifyBody).toBe("通过 0/2，首 error：用例11");
   });
 
   it("failFast=true：首 failed 后剩余项 skipped 且不再 replay（Review Focus 2）", async () => {

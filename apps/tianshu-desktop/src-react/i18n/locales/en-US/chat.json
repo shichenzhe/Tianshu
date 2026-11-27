@@ -657,6 +657,7 @@
       "errEventSelfReference": "Event target cannot be the task itself",
       "targetUitest": "UI tests",
       "uitestCases": "Test cases",
+      "uitestCaseDisabled": "Disabled",
       "uitestPickWorkspace": "Select a workspace first — cases are fetched per workspace",
       "uitestCaseEmpty": "No test cases in this workspace yet",
       "uitestGoCreate": "Create cases",

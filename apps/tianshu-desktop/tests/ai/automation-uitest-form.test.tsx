@@ -463,6 +463,21 @@ describe("CreateTaskDialog 用例多选固化 caseIds", () => {
       observe: true,
     });
   });
+
+  it("task-form：缺布尔的存量行（手写 DB 数据）parse 回填草稿不回落空（Minor 2）", () => {
+    // 后端 parseUitestTarget 两布尔 .default(false)；前端 schema 同口径——
+    // {"caseIds":[1,2]} 这类缺布尔行编辑时回填 false，不回落空草稿
+    const values = buildInitialValues(
+      { task: { ...UITEST_TASK, uitestTargetJson: '{"caseIds":[3,1]}' } },
+      (k) => k,
+    );
+    expect(values.targetKind).toBe("uitest");
+    expect(values.uitestTarget).toEqual({
+      caseIds: [3, 1],
+      failFast: false,
+      observe: false,
+    });
+  });
 });
 
 describe("工作空间切换清空用例草稿（Review Important 1）", () => {
@@ -563,5 +578,39 @@ describe("TaskDetailView uitest 编辑", () => {
     expect(params.targetKind).toBe("uitest");
     // 恒带全量面：勾选按快照 [3,1] + 新勾 2 → [3,1,2]
     expect(JSON.parse(params.uitestTargetJson).caseIds).toEqual([3, 1, 2]);
+  });
+});
+
+describe("UitestTargetFields 停用用例行（Minor 3）", () => {
+  it("enabled=false 行降样（opacity）+ 停用徽标，不禁选——仍可勾选进快照", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRowFixture(1, "登录冒烟"),
+      { ...caseRowFixture(2, "停用用例"), enabled: false },
+    ]);
+    renderDialog(PROJECT);
+    await screen.findByRole("dialog");
+    fireEvent.click(targetButton("uitest"));
+    const disabledCheckbox = await screen.findByRole("checkbox", {
+      name: "停用用例",
+    });
+    // 停用徽标在场（t 桩返回 key 原文）
+    expect(
+      screen.getByText("chat:automation.create.uitestCaseDisabled"),
+    ).toBeTruthy();
+    // 降样：行 label 挂 opacity-60
+    expect(disabledCheckbox.closest("label")?.className).toContain(
+      "opacity-60",
+    );
+    // 不禁选：勾选生效（aria-checked 翻 true）
+    fireEvent.click(disabledCheckbox);
+    await waitFor(() => {
+      expect(
+        (
+          screen.getByRole("checkbox", {
+            name: "停用用例",
+          }) as HTMLButtonElement
+        ).getAttribute("aria-checked"),
+      ).toBe("true");
+    });
   });
 });

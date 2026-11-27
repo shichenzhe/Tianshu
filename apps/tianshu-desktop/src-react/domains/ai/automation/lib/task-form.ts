@@ -53,12 +53,13 @@ export type TaskFormValidation =
 /**
  * uitest 目标草稿 zod 校验（uitest 二期 Review Focus 1 前端面）：caseIds
  * min 1 + 整数元素——与 electron uitest-batch.ts 解析 schema 同口径（min 1
- * 拒空选，int 拒脏数据）；failFast/observe 缺省布尔回填。
+ * 拒空选，int 拒脏数据）；failFast/observe .default(false) 同后端口径——
+ * 缺布尔的存量行（手写 DB 数据）parse 回填 false 不回落空草稿（Minor 2）。
  */
 export const uitestTargetDraftSchema = z.object({
   caseIds: z.array(z.number().int()).min(1),
-  failFast: z.boolean(),
-  observe: z.boolean(),
+  failFast: z.boolean().default(false),
+  observe: z.boolean().default(false),
 });
 
 /** uitest 目标空草稿（新建初值/回填非法兜底——空选由校验拦截提交） */

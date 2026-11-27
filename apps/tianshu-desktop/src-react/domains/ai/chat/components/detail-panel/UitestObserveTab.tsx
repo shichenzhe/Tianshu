@@ -11,14 +11,7 @@
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-/** uitest:screencastFrame 帧载荷（electron uitest-screencast 契约：
- *  sessionId/runId 二者恰一，本 tab 只认 sessionId 帧） */
-interface ScreencastFramePayload {
-  sessionId?: number;
-  runId?: number;
-  jpegBase64: string;
-}
+import type { ScreencastFramePayload } from "@/domains/ai/uitest/api/uitest.api";
 
 interface UitestObserveTabProps {
   sessionId: number;

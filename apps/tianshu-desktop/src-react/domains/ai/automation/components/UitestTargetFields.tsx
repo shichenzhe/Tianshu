@@ -33,7 +33,9 @@ export interface UitestTargetFieldsProps {
   onChange: (next: UitestTarget) => void;
 }
 
-/** 单用例行：勾选 + 名称 + 标签徽标（选中态由草稿 caseIds 决定） */
+/** 单用例行：勾选 + 名称 + 标签徽标（选中态由草稿 caseIds 决定）。
+ * 停用行（enabled=false）降样 + 停用徽标提示恒 skipped（Minor 3），不禁选
+ * ——聚合面可追溯「已跳过」，保持勾选灵活 */
 function CasePickRow({
   row,
   checked,
@@ -43,9 +45,14 @@ function CasePickRow({
   checked: boolean;
   onToggle: () => void;
 }) {
+  const { t } = useTranslation(["chat"]);
   const tags = parseCaseTags(row.tagsJson);
   return (
-    <label className="flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-primary-subtle">
+    <label
+      className={`flex cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 hover:bg-primary-subtle ${
+        row.enabled ? "" : "opacity-60"
+      }`}
+    >
       <Checkbox
         checked={checked}
         onCheckedChange={onToggle}
@@ -64,6 +71,14 @@ function CasePickRow({
           {tag}
         </Badge>
       ))}
+      {!row.enabled && (
+        <Badge
+          variant="outline"
+          className="border-border/50 px-1.5 py-0 font-medium text-muted-foreground"
+        >
+          {t("chat:automation.create.uitestCaseDisabled")}
+        </Badge>
+      )}
     </label>
   );
 }

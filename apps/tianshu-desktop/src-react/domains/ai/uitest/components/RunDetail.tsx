@@ -30,6 +30,7 @@ import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import type { UitestStep } from "@tianshu/core";
 import {
   UitestApi,
+  type ScreencastFramePayload,
   type UitestCaseRow,
   type UitestRunDetail,
   type UitestStepStatus,
@@ -43,14 +44,6 @@ import {
 } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { RunStatusBadge } from "./RunStatusBadge";
-
-/** screencast 帧载荷（electron uitest-screencast 契约：帧目标
- *  sessionId/runId 二者恰一） */
-interface ScreencastFramePayload {
-  sessionId?: number;
-  runId?: number;
-  jpegBase64: string;
-}
 
 /** 重放观察态：帧目标 runId（详情 run 或 runStarted 切换的新 run）、
  *  运行中标记、最新帧 */

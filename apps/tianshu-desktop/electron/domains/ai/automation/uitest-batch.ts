@@ -9,8 +9,8 @@
  * graph_missing 硬停任务）；failFast 首 failed 后剩余项 skipped（不再 replay，
  * Review Focus 2——名字仍经 loadCase 解析供聚合展示，缺失兜底 #id，状态恒
  * skipped 非 case_missing）；批 status 只看执行项（R17，failed/error 均
- * failed）；notifyBody 只因 failed/case_missing 产生（hardStop 恒 null——
- * 硬停防通知轰炸）。类型单份导出（T1 preflight 裁定：T5 前端 api 层
+ * failed）；notifyBody 只因 failed/error/case_missing 产生（hardStop 恒
+ * null——硬停防通知轰炸）。类型单份导出（T1 preflight 裁定：T5 前端 api 层
  * re-export 消费，不重复定义）。
  */
 import { z } from "zod";
@@ -91,10 +91,10 @@ function missingName(caseId: number): string {
   return `#${caseId}`;
 }
 
-/** 通知文案（spec §3 通知条件：批含 failed 或含 case_missing；hardStop 全缺
- * 恒 null——硬停不通知防轰炸）。固定中文（automation 执行链不跟 i18n，
- * replaceVariables 先例）：通过率（执行项口径，R17）+ 首失败名 + 缺失计数；
- * 执行项为零时省率段（不产 0/0） */
+/** 通知文案（spec §3 通知条件：批含 failed/error 或含 case_missing；
+ * hardStop 全缺恒 null——硬停不通知防轰炸）。固定中文（automation 执行链
+ * 不跟 i18n，replaceVariables 先例）：通过率（执行项口径，R17）+ 首失败/
+ * 首 error 名 + 缺失计数；执行项为零时省率段（不产 0/0） */
 function buildNotifyBody(
   executed: UitestResultItem[],
   missingCount: number,
@@ -103,8 +103,10 @@ function buildNotifyBody(
   if (hardStop) {
     return null;
   }
-  const firstFailed = executed.find((item) => item.status === "failed");
-  if (!firstFailed && missingCount === 0) {
+  const firstFailure = executed.find(
+    (item) => item.status === "failed" || item.status === "error",
+  );
+  if (!firstFailure && missingCount === 0) {
     return null;
   }
   const passed = executed.filter((item) => item.status === "passed").length;
@@ -112,8 +114,12 @@ function buildNotifyBody(
   if (executed.length > 0) {
     parts.push(`通过 ${passed}/${executed.length}`);
   }
-  if (firstFailed) {
-    parts.push(`首失败：${firstFailed.caseName}`);
+  if (firstFailure) {
+    parts.push(
+      firstFailure.status === "error"
+        ? `首 error：${firstFailure.caseName}`
+        : `首失败：${firstFailure.caseName}`,
+    );
   }
   if (missingCount > 0) {
     parts.push(`${missingCount} 条用例已删除`);

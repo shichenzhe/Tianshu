@@ -10,12 +10,14 @@
  * 编辑回填,taskFinished 允许 targetId 暂缺由校验拦截提交)。
  */
 import { format } from "date-fns";
+import { z } from "zod";
 import type {
   AccessMode,
   EventTriggerConfig,
   TaskCreateParams,
   TaskRecord,
   TemplateRecord,
+  UitestTarget,
 } from "../api/automation.api";
 import { scheduleSchema, type ScheduleConfig } from "../api/schedule.schema";
 import { camelSlug } from "./camel-slug";
@@ -42,7 +44,47 @@ export type EventTriggerDraft =
 
 /** 执行体/事件触发校验码(错误文案展示用,"ok" 表示通过) */
 export type TaskFormValidation =
-  "ok" | "graphMissing" | "eventTargetMissing" | "eventSelfReference";
+  | "ok"
+  | "graphMissing"
+  | "uitestCaseIds"
+  | "eventTargetMissing"
+  | "eventSelfReference";
+
+/**
+ * uitest 目标草稿 zod 校验（uitest 二期 Review Focus 1 前端面）：caseIds
+ * min 1 + 整数元素——与 electron uitest-batch.ts 解析 schema 同口径（min 1
+ * 拒空选，int 拒脏数据）；failFast/observe 缺省布尔回填。
+ */
+export const uitestTargetDraftSchema = z.object({
+  caseIds: z.array(z.number().int()).min(1),
+  failFast: z.boolean(),
+  observe: z.boolean(),
+});
+
+/** uitest 目标空草稿（新建初值/回填非法兜底——空选由校验拦截提交） */
+export const EMPTY_UITEST_TARGET: UitestTarget = {
+  caseIds: [],
+  failFast: false,
+  observe: false,
+};
+
+/** TaskRecord.uitestTargetJson → 草稿（缺失/非法 JSON/结构不合一律回落
+ * 空草稿，编辑态不炸；空选经 zod 校验拦截提交，与 parseEventDraft 同款
+ * 防御口径） */
+export function parseUitestTargetDraft(
+  uitestTargetJson: string | null | undefined,
+): UitestTarget {
+  if (!uitestTargetJson) {
+    return { ...EMPTY_UITEST_TARGET };
+  }
+  try {
+    const raw: unknown = JSON.parse(uitestTargetJson);
+    const parsed = uitestTargetDraftSchema.safeParse(raw);
+    return parsed.success ? parsed.data : { ...EMPTY_UITEST_TARGET };
+  } catch {
+    return { ...EMPTY_UITEST_TARGET };
+  }
+}
 
 /** 任务表单值:弹窗与详情页共用的受控状态形状 */
 export interface TaskFormValues {
@@ -60,10 +102,12 @@ export interface TaskFormValues {
   validity: { startAt?: string; endAt?: string };
   accessMode: AccessMode;
   templateSlug?: string;
-  /** 执行体:prompt 单模型 | graph 编排(spec §7 弹窗扩展) */
-  targetKind: "prompt" | "graph";
+  /** 执行体:prompt 单模型 | graph 编排 | uitest 定时回归(spec §7) */
+  targetKind: "prompt" | "graph" | "uitest";
   /** targetKind=graph 时指向编排图;prompt 任务为 null */
   graphId: number | null;
+  /** targetKind=uitest 目标草稿(R15 显式快照;勾选序即 caseIds 序) */
+  uitestTarget: UitestTarget;
   /** 事件触发配置(null=未配置;taskFinished 草稿目标未选不可提交) */
   eventTrigger: EventTriggerDraft | null;
 }
@@ -158,8 +202,15 @@ export function buildInitialValues(
       },
       accessMode: e.accessMode,
       templateSlug: e.templateSlug,
-      targetKind: e.targetKind === "graph" ? "graph" : "prompt",
+      // uitest 二期：三值判别透传（未知值兜底 prompt，与 repo 行映射同口径）
+      targetKind:
+        e.targetKind === "uitest"
+          ? "uitest"
+          : e.targetKind === "graph"
+            ? "graph"
+            : "prompt",
       graphId: e.graphId ?? null,
+      uitestTarget: parseUitestTargetDraft(e.uitestTargetJson),
       eventTrigger: parseEventDraft(e.eventJson),
     };
   }
@@ -177,6 +228,7 @@ export function buildInitialValues(
     accessMode: "default",
     targetKind: "prompt",
     graphId: null,
+    uitestTarget: { ...EMPTY_UITEST_TARGET },
     eventTrigger: null,
   };
   if (source.template) {
@@ -210,6 +262,7 @@ export function serializeForm(v: TaskFormValues): string {
     v.templateSlug,
     v.targetKind,
     v.graphId,
+    v.uitestTarget,
     v.eventTrigger,
   ]);
 }
@@ -224,18 +277,23 @@ function describeMissedPolicySegment(v: TaskFormValues, t: TFunc): string {
 export function buildTaskParams(v: TaskFormValues, t: TFunc): TaskCreateParams {
   const schedule = v.schedule as ScheduleConfig;
   // graph 任务:模型在各节点,prompt 清空/modelId=0 占位并携带 graphId
-  // (与后端 buildTaskData 同口径);prompt 任务不带 graphId(后端恒置 null)
+  // (与后端 buildTaskData 同口径);uitest 任务(uitest 二期 R16)零 LLM:
+  // prompt 清空(后端落自动描述串)/modelId=0 哨兵、恒带 uitestTargetJson
+  // 全量快照面(update 全量语义漏传会清空——编辑回填即解析自任务行);
+  // prompt 任务不带 graphId(后端恒置 null)
   const graph = v.targetKind === "graph";
+  const uitest = v.targetKind === "uitest";
   return {
     name: v.name.trim(),
-    prompt: graph ? "" : v.prompt,
+    prompt: graph || uitest ? "" : v.prompt,
     workspaceId: v.workspaceId!,
     // 项目归属(子系统 E):null = 全局任务;AI 模块路径未选项目时同值
     projectId: v.projectId ?? null,
-    modelId: graph ? 0 : v.modelId!,
+    modelId: graph || uitest ? 0 : v.modelId!,
     temperature: v.temperature,
     targetKind: v.targetKind,
     graphId: graph ? v.graphId! : undefined,
+    uitestTargetJson: uitest ? JSON.stringify(v.uitestTarget) : undefined,
     eventJson: toEventJson(v.eventTrigger),
     schedule,
     scheduleText: `${describeSchedule(schedule, t)} · ${describeValidity(
@@ -271,6 +329,14 @@ export function validateTaskForm(
   if (v.targetKind === "graph" && !v.graphId) {
     return "graphMissing";
   }
+  // uitest 任务(uitest 二期 Review Focus 1):目标快照必含 ≥1 个 caseId
+  // (zod min 1,与 electron 解析 schema 同口径)
+  if (
+    v.targetKind === "uitest" &&
+    !uitestTargetDraftSchema.safeParse(v.uitestTarget).success
+  ) {
+    return "uitestCaseIds";
+  }
   const ev = v.eventTrigger;
   if (!ev || ev.source === "appStarted") {
     return "ok";
@@ -298,8 +364,9 @@ export function validateTaskForm(
 
 /**
  * 可提交判定:name 非空、执行体齐备(prompt 任务 prompt/模型已选,
- * graph 任务 graphId 已选)、空间已选、调度配置合法(scheduleSchema +
- * validateSchedule)、执行体/事件校验通过(validateTaskForm)。
+ * graph 任务 graphId 已选,uitest 任务 caseIds ≥1)、空间已选、调度配置
+ * 合法(scheduleSchema + validateSchedule)、执行体/事件校验通过
+ * (validateTaskForm)。
  * startAtUnchanged:编辑未改开始日期视为维持原任务生命周期,跳过
  * 创建期防倒流校验(运行中任务已过 startAt,否则编辑任意字段都会
  * 被 errTimeInPast 卡死)。
@@ -318,7 +385,10 @@ export function canSubmitForm(
   const targetOk =
     v.targetKind === "graph"
       ? Boolean(v.graphId)
-      : Boolean(v.prompt.trim() && v.modelId);
+      : v.targetKind === "uitest"
+        ? // zod caseIds min 1(Review Focus 1 前端面)
+          uitestTargetDraftSchema.safeParse(v.uitestTarget).success
+        : Boolean(v.prompt.trim() && v.modelId);
   return Boolean(
     v.name.trim() &&
     targetOk &&

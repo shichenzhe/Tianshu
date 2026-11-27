@@ -93,6 +93,8 @@ export function toTaskRecord(
     temperature: row.temperature ?? undefined,
     targetKind: TASK_KIND_BY_ROW[row.targetKind] ?? "prompt",
     graphId: row.graphId ?? null,
+    // uitest 二期 T5：目标快照透出（前端编辑回填需要；prompt/graph 恒 null）
+    uitestTargetJson: row.uitestTargetJson ?? null,
     eventJson: row.eventJson ?? null,
     scheduleJson: row.scheduleJson,
     scheduleText: row.scheduleText,
@@ -219,6 +221,11 @@ export function toRunRecord(
     taskName,
     graphId: row.graphId ?? undefined,
     ...(includeGraphTrace && { graphTrace: row.graphTrace ?? undefined }),
+    // uitest 二期 T5：聚合列透出（仅 uitest 任务 run 有值；分组摘要 select
+    // 不投影该列——行缺字段即 undefined，照 graphTrace 同款省流语义）
+    ...(row.uitestResultJson != null && {
+      uitestResultJson: row.uitestResultJson,
+    }),
     // 快照仅单运行详情（run:get）产出；runs 分页/分组摘要缺省不带
     ...(includeSnapshot && {
       graphJsonSnapshot: row.graphJsonSnapshot ?? undefined,

@@ -36,10 +36,12 @@ import {
 import { AutomationApi, type TemplateRecord } from "../api/automation.api";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useGraphs } from "@/domains/ai/orchestration/views/GraphListView";
+import { useHostStore } from "@/domains/ai/data-source/host.store";
 import type { EventTriggerDraft } from "../lib/task-form";
 import { useTaskForm } from "../lib/use-task-form";
 import { SchedulePicker } from "./SchedulePicker";
 import TaskPromptInput from "./TaskPromptInput";
+import { UitestTargetFields } from "./UitestTargetFields";
 
 const PARAM_PRESETS = [
   { key: "precise", temperature: 0.2 },
@@ -88,6 +90,9 @@ export function CreateTaskDialog({
 
   const [saving, setSaving] = useState(false);
   const switchCountRef = useRef(0);
+  // 远端主机门控（uitest 二期 T1 concern 2）：server 无 uitest 执行——
+  // 远端态 uitest 选项禁选并提示，防创建被 prompt 臂静默兜转
+  const isRemote = useHostStore((s) => s.activeHost.kind === "remote");
 
   const form = useTaskForm({
     template,
@@ -205,31 +210,42 @@ export function CreateTaskDialog({
             />
           </div>
 
-          {/* 执行体类型(Task 15):Prompt | 编排图,分段钮(照 Tab pill 先例) */}
-          <div className="flex items-center gap-2">
-            <Label className="w-20 shrink-0">
-              {t("chat:automation.create.targetKind")}
-            </Label>
-            <div className="inline-flex items-center rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5">
-              {(["prompt", "graph"] as const).map((k) => (
-                <button
-                  key={k}
-                  type="button"
-                  className={`flex items-center rounded-md px-3 py-1 text-sm transition-colors ${
-                    values.targetKind === k
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:text-primary"
-                  }`}
-                  onClick={() => patch({ targetKind: k })}
-                >
-                  {t(
-                    k === "prompt"
-                      ? "chat:automation.create.targetPrompt"
-                      : "chat:automation.create.targetGraph",
-                  )}
-                </button>
-              ))}
+          {/* 执行体类型(Task 15 + uitest 二期 T5):Prompt | 编排图 | UI 测试,
+              分段钮(照 Tab pill 先例);远端主机 uitest 禁选 + 提示 */}
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <Label className="w-20 shrink-0">
+                {t("chat:automation.create.targetKind")}
+              </Label>
+              <div className="inline-flex items-center rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5">
+                {(["prompt", "graph", "uitest"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    disabled={k === "uitest" && isRemote}
+                    className={`flex items-center rounded-md px-3 py-1 text-sm transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                      values.targetKind === k
+                        ? "bg-primary text-primary-foreground"
+                        : "text-muted-foreground hover:text-primary"
+                    }`}
+                    onClick={() => patch({ targetKind: k })}
+                  >
+                    {t(
+                      k === "prompt"
+                        ? "chat:automation.create.targetPrompt"
+                        : k === "graph"
+                          ? "chat:automation.create.targetGraph"
+                          : "chat:automation.create.targetUitest",
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
+            {isRemote && (
+              <p className="pl-[5.5rem] text-xs text-muted-foreground">
+                {t("chat:automation.create.uitestRemoteHint")}
+              </p>
+            )}
           </div>
 
           {values.targetKind === "prompt" ? (
@@ -274,6 +290,15 @@ export function CreateTaskDialog({
                 </div>
               </div>
             </>
+          ) : values.targetKind === "uitest" ? (
+            // uitest 目标区(uitest 二期 spec §5):用例多选+failFast/observe;
+            // 提示词/参数预设区该 kind 隐藏(R16 零 LLM——后端自动存描述串+
+            // 哨兵 modelId 0)
+            <UitestTargetFields
+              workspaceId={values.workspaceId}
+              value={values.uitestTarget}
+              onChange={(uitestTarget) => patch({ uitestTarget })}
+            />
           ) : (
             <div className="space-y-1.5">
               <Label>{t("chat:automation.create.graphSelect")}</Label>
@@ -317,10 +342,13 @@ export function CreateTaskDialog({
             </div>
           )}
           {/* 弹框不暴露权限选择:落库恒为受限权限(default,写类运行时被拒),
-              完全访问须保存后进任务详情页开启;两种执行体同样适用 */}
-          <p className="text-xs text-destructive">
-            {t("chat:automation.create.fullAccessWarn")}
-          </p>
+              完全访问须保存后进任务详情页开启;uitest kind 零 LLM 零工具,
+              accessMode 无意义(spec §6)——警告一并隐藏 */}
+          {values.targetKind !== "uitest" && (
+            <p className="text-xs text-destructive">
+              {t("chat:automation.create.fullAccessWarn")}
+            </p>
+          )}
 
           <div className="space-y-1.5">
             <Label>{t("chat:automation.create.workspace")}</Label>

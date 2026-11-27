@@ -605,7 +605,8 @@
       "deleteTitle": "删除自动化",
       "deleteBody": "将删除 {{count}} 个任务及其全部运行记录，此操作不可恢复。",
       "lastRun": "上次 {{time}}",
-      "graphBadge": "工作流"
+      "graphBadge": "工作流",
+      "uitestBadge": "UI 测试"
     },
     "create": {
       "titleCreate": "添加自动化",
@@ -653,7 +654,18 @@
       "onAny": "任意",
       "errGraphMissing": "请选择要执行的工作流",
       "errEventTargetMissing": "请选择事件监听的目标",
-      "errEventSelfReference": "事件监听目标不能指向任务自身"
+      "errEventSelfReference": "事件监听目标不能指向任务自身",
+      "targetUitest": "UI 测试",
+      "uitestCases": "测试用例",
+      "uitestCaseEmpty": "当前工作空间还没有测试用例",
+      "uitestGoCreate": "去创建用例",
+      "uitestLoadFailed": "用例加载失败：{{message}}",
+      "uitestFailFast": "失败即停",
+      "uitestFailFastHint": "某用例失败后，批内剩余用例跳过不执行",
+      "uitestObserve": "重放观察",
+      "uitestObserveHint": "执行时在主窗口推送实时画面（默认关闭省流量）",
+      "uitestRemoteHint": "远端主机暂不支持 UI 测试回归任务，仅本地可用",
+      "errUitestCaseIds": "请至少选择 1 条测试用例"
     },
     "detail": {
       "back": "返回",
@@ -766,7 +778,15 @@
       "viewSession": "查看会话",
       "viewGraphRuns": "运行历史",
       "prevPage": "上一页",
-      "nextPage": "下一页"
+      "nextPage": "下一页",
+      "uitestPassed": "通过",
+      "uitestFailed": "失败",
+      "uitestError": "异常",
+      "uitestCaseMissing": "已删除",
+      "uitestSkipped": "已跳过",
+      "uitestPassRate": "通过率",
+      "uitestViewCase": "查看用例",
+      "uitestParseFailed": "聚合结果解析失败（数据可能被截断）"
     },
     "toast": {
       "created": "任务已创建",

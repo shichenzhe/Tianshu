@@ -605,7 +605,8 @@
       "deleteTitle": "Delete automation",
       "deleteBody": "This will delete {{count}} tasks and all of their run history. This cannot be undone.",
       "lastRun": "Last {{time}}",
-      "graphBadge": "Graph"
+      "graphBadge": "Graph",
+      "uitestBadge": "UI tests"
     },
     "create": {
       "titleCreate": "Add Automation",
@@ -653,7 +654,18 @@
       "onAny": "Any",
       "errGraphMissing": "Select a graph to run",
       "errEventTargetMissing": "Select an event target",
-      "errEventSelfReference": "Event target cannot be the task itself"
+      "errEventSelfReference": "Event target cannot be the task itself",
+      "targetUitest": "UI tests",
+      "uitestCases": "Test cases",
+      "uitestCaseEmpty": "No test cases in this workspace yet",
+      "uitestGoCreate": "Create cases",
+      "uitestLoadFailed": "Failed to load cases: {{message}}",
+      "uitestFailFast": "Stop on first failure",
+      "uitestFailFastHint": "Skip remaining cases in the batch after the first failure",
+      "uitestObserve": "Live observation",
+      "uitestObserveHint": "Stream live frames to the main window during runs (off by default to save bandwidth)",
+      "uitestRemoteHint": "Remote hosts don't support UI test regression tasks (local only)",
+      "errUitestCaseIds": "Select at least 1 test case"
     },
     "detail": {
       "back": "Back",
@@ -766,7 +778,15 @@
       "viewSession": "Open session",
       "viewGraphRuns": "Run history",
       "prevPage": "Previous page",
-      "nextPage": "Next page"
+      "nextPage": "Next page",
+      "uitestPassed": "Passed",
+      "uitestFailed": "Failed",
+      "uitestError": "Error",
+      "uitestCaseMissing": "Deleted",
+      "uitestSkipped": "Skipped",
+      "uitestPassRate": "Pass rate",
+      "uitestViewCase": "View case",
+      "uitestParseFailed": "Failed to parse aggregate result (data may be truncated)"
     },
     "toast": {
       "created": "Task created",

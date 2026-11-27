@@ -99,13 +99,16 @@ export function useTaskForm(source: TaskFormSource): UseTaskFormResult {
   }, [source.resetKey]);
 
   // 工作空间默认模型联动(迁移自弹窗):选中空间且模型未选时预填;
-  // graph 任务模型在各节点,不预填(buildTaskParams 恒 0 占位)
+  // graph 任务模型在各节点、uitest 任务零 LLM(R16 哨兵 0),均不预填
+  // (buildTaskParams 恒 0 占位)
   useEffect(() => {
     if (values.workspaceId) {
       const ws = source.workspaces.find((w) => w.id === values.workspaceId);
       if (ws?.defaultModelId) {
         setValues((prev) =>
-          prev.targetKind === "graph" || prev.modelId
+          prev.targetKind === "graph" ||
+          prev.targetKind === "uitest" ||
+          prev.modelId
             ? prev
             : { ...prev, modelId: ws.defaultModelId! },
         );

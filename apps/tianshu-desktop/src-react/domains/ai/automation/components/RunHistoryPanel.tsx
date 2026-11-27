@@ -37,6 +37,7 @@ import {
 import GraphRunHistoryDialog from "@/domains/ai/orchestration/components/GraphRunHistoryDialog";
 import { runOwnerOf } from "@tianshu/core/run-session";
 import { runSessionPath } from "../lib/run-session-route";
+import { UitestRunAggregate } from "./UitestRunAggregate";
 import { useHostStore } from "../../data-source/host.store";
 
 type StatusFilter = "all" | RunStatus;
@@ -223,10 +224,14 @@ function RunRow({
   onOpenGraph?: () => void;
 }) {
   const { t } = useTranslation(["chat"]);
+  // uitest 二期：聚合列在场即聚合渲染展开（非 failed 亦可看通过率明细）
+  const hasUitestAggregate = Boolean(run.uitestResultJson);
   // 三分支互斥：graphId（executor 落库）与 sessionId（prompt 落库）不同时在场
   const rowAction =
     onOpenRun ?? onOpenGraph ?? (run.sessionId ? onOpenSession : undefined);
   const clickable = rowAction !== undefined;
+  // 状态文案点开：失败报错（既有）或 uitest 聚合明细（uitest 二期）
+  const expandable = run.status === "failed" || hasUitestAggregate;
   return (
     <div
       className={`border-b border-border/30 px-4 py-2.5 ${clickable ? "hover:bg-primary-subtle" : ""}`}
@@ -237,9 +242,9 @@ function RunRow({
         onClick={rowAction}
       >
         <span
-          className={`flex items-center gap-1.5 text-sm ${STATUS_CLASSES[run.status]} ${run.status === "failed" ? "cursor-pointer" : ""}`}
+          className={`flex items-center gap-1.5 text-sm ${STATUS_CLASSES[run.status]} ${expandable ? "cursor-pointer" : ""}`}
           onClick={
-            run.status === "failed"
+            expandable
               ? (e) => {
                   e.stopPropagation();
                   onToggleExpand();
@@ -277,11 +282,16 @@ function RunRow({
         {run.triggerType === "manual" &&
           ` · ${t("chat:automation.history.triggerManual")}`}
       </p>
-      {expanded && (
-        <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-xs text-destructive">
-          {localizeRunError(run.error, t) ||
-            t("chat:automation.history.errorDetail")}
-        </pre>
+      {expanded && hasUitestAggregate ? (
+        // uitest 任务 run：聚合明细渲染（五状态/通过率/用例跳转，防御性解析）
+        <UitestRunAggregate run={run} />
+      ) : (
+        expanded && (
+          <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-xs text-destructive">
+            {localizeRunError(run.error, t) ||
+              t("chat:automation.history.errorDetail")}
+          </pre>
+        )
       )}
     </div>
   );

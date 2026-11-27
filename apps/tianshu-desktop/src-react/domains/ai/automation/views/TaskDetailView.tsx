@@ -43,6 +43,7 @@ import { useAutomationTasks } from "../lib/use-automation-tasks";
 import { mapIpcError } from "../../chat/lib/error-message";
 import PermissionCapsule from "../../chat/components/PermissionCapsule";
 import TaskPromptInput from "../components/TaskPromptInput";
+import { UitestTargetFields } from "../components/UitestTargetFields";
 import RunHistoryPanel from "../components/RunHistoryPanel";
 import { ScheduleDialog } from "../components/ScheduleDialog";
 
@@ -255,7 +256,15 @@ export default function TaskDetailView() {
             />
           </div>
 
-          {form.values.targetKind === "graph" ? (
+          {form.values.targetKind === "uitest" ? (
+            // uitest 目标区(uitest 二期):编辑回填快照勾选态;保存恒带全量
+            // uitestTargetJson 面(update 全量语义漏传会清空快照,T1 钉住)
+            <UitestTargetFields
+              workspaceId={form.values.workspaceId}
+              value={form.values.uitestTarget}
+              onChange={(uitestTarget) => form.patch({ uitestTarget })}
+            />
+          ) : form.values.targetKind === "graph" ? (
             <div className="space-y-1.5">
               <Label>{t("chat:automation.detail.graph")}</Label>
               <div className="flex items-center gap-2 rounded-lg border border-border/50 px-3 py-2">
@@ -317,14 +326,18 @@ export default function TaskDetailView() {
             </Select>
           </div>
 
-          <div className="space-y-1.5">
-            <Label>{t("chat:automation.detail.permission")}</Label>
-            <PermissionCapsule
-              sessionId={task.id}
-              accessMode={form.values.accessMode}
-              onChange={(accessMode) => form.patch({ accessMode })}
-            />
-          </div>
+          {/* 执行权限:uitest kind 零 LLM 零工具 accessMode 无意义
+              (uitest 二期 spec §6)——控件隐藏 */}
+          {form.values.targetKind !== "uitest" && (
+            <div className="space-y-1.5">
+              <Label>{t("chat:automation.detail.permission")}</Label>
+              <PermissionCapsule
+                sessionId={task.id}
+                accessMode={form.values.accessMode}
+                onChange={(accessMode) => form.patch({ accessMode })}
+              />
+            </div>
+          )}
 
           <div className="space-y-1.5">
             <div className="flex items-center justify-between">

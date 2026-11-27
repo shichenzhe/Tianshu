@@ -38,6 +38,15 @@ import type { ScheduleConfig } from "./schedule.schema";
 
 export type { AutomationStats };
 
+// uitest 二期目标/聚合类型单源 re-export（preflight 裁定：类型单份在
+// electron uitest-batch.ts，前端消费走 re-export 不重复定义；electron
+// 相对路径直引源码照 assistant.api.ts 先例——import type 编译期擦除，
+// 不把 zod 运行时拉进渲染层）
+export type {
+  UitestTarget,
+  UitestResultItem,
+} from "../../../../../electron/domains/ai/automation/uitest-batch";
+
 export type AutomationStatus = "active" | "error" | "expired";
 export type AutomationSource = "local" | "project";
 export type MissedPolicy = "skip" | "catchUpOnce";
@@ -75,6 +84,9 @@ export interface TaskRecord {
   targetKind: TaskTargetKind;
   /** targetKind=graph 时指向编排图，prompt 任务为 null */
   graphId: number | null;
+  /** targetKind=uitest 目标快照 JSON（{ caseIds, failFast, observe } 序列，
+   *  R15 显式快照；编辑回填需要——prompt/graph 任务恒 null） */
+  uitestTargetJson?: string | null;
   /** 事件触发配置(EventTriggerConfig 的 JSON 序列)，null=未配置 */
   eventJson: string | null;
   /** ScheduleConfig 的 JSON 序列(组件用 JSON.parse 还原) */
@@ -138,6 +150,9 @@ export interface RunRecord {
   workspaceId?: number;
   /** 节点级轨迹 JSON(spec §4 graphTrace)，仅图运行 */
   graphTrace?: string;
+  /** uitest 二期聚合数组 JSON 序列（UitestResultItem[]，截 64KB）——仅
+   *  uitest 任务 run 有值；64KB 截断可致非法 JSON，消费端防御性解析 */
+  uitestResultJson?: string | null;
   sessionId?: number;
   attempt: number;
   triggerType: TriggerType;

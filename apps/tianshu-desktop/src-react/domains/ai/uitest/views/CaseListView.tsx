@@ -47,22 +47,9 @@ import {
   type UitestRunStatus,
 } from "../api/uitest.api";
 import { useUitestStore } from "../store/uitest.store";
-import { runStatusKey } from "../lib/display";
+import { parseCaseTags, runStatusKey } from "../lib/display";
 import { CreateCaseDialog } from "../components/CreateCaseDialog";
 import { RunStatusBadge } from "../components/RunStatusBadge";
-
-/** tagsJson 防御解析：非 JSON 数组/混入非字符串项一律收敛为 [] */
-function parseTags(tagsJson: string | null): string[] {
-  if (tagsJson === null) return [];
-  try {
-    const raw: unknown = JSON.parse(tagsJson);
-    return Array.isArray(raw)
-      ? raw.filter((tag): tag is string => typeof tag === "string")
-      : [];
-  } catch {
-    return [];
-  }
-}
 
 /** 最近结果徽标：无运行为灰「未运行」，有 run 复用 RunStatusBadge */
 function LastRunBadge({ status }: { status: UitestRunStatus | null }) {
@@ -83,7 +70,7 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
     // slim：徽标只读 status，主进程剔除步骤快照大列（快照详情展开另走 runGet）
     queryFn: () => UitestApi.runList(row.id, { limit: 1, slim: true }),
   });
-  const tags = parseTags(row.tagsJson);
+  const tags = parseCaseTags(row.tagsJson);
 
   async function handleToggle(next: boolean) {
     try {

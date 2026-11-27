@@ -59,6 +59,20 @@ export function countSteps(stepsJson: string): number {
   return parseStepsOrEmpty(stepsJson).length;
 }
 
+/** tagsJson 防御解析：非 JSON 数组/混入非字符串项一律收敛为 []（CaseListView
+ *  徽标与 automation uitest 目标表单 tag 筛选共用单份，uitest 二期 T5） */
+export function parseCaseTags(tagsJson: string | null): string[] {
+  if (tagsJson === null) return [];
+  try {
+    const raw: unknown = JSON.parse(tagsJson);
+    return Array.isArray(raw)
+      ? raw.filter((tag): tag is string => typeof tag === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** parseSteps 结果：成功得步骤序列，失败得可读原因 */
 export type ParseStepsOutcome =
   { steps: UitestStep[]; error: null } | { steps: null; error: string };

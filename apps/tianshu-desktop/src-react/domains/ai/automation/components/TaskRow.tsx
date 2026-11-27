@@ -1,9 +1,11 @@
 // src-react/domains/ai/automation/components/TaskRow.tsx
 /** 单行任务:名称/归属/scheduleText/启停开关/状态;行主体点击进详情页。
- * Task 15:graph 任务(graphId 非空)名称前缀「编排图」徽标 */
+ * Task 15:graph 任务(graphId 非空)名称前缀「编排图」徽标;uitest 二期:
+ * uitest 任务「UI 测试」徽标（模型列该 kind 无展示面——列表行不显模型,
+ * prompt 模型卡只在 prompt kind 渲染,R16 哨兵 0 不外露） */
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
-import { Workflow } from "lucide-react";
+import { FlaskConical, Workflow } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -56,14 +58,24 @@ export function TaskRow({
       )}
       <div className="min-w-0 flex-1">
         <p className="truncate text-sm font-medium text-foreground">
-          {task.graphId != null && (
+          {task.targetKind === "uitest" ? (
             <Badge
               variant="outline"
               className="mr-1.5 gap-1 border-primary/30 px-1.5 py-0 font-medium text-primary"
             >
-              <Workflow className="h-3 w-3" />
-              {t("chat:automation.list.graphBadge")}
+              <FlaskConical className="h-3 w-3" />
+              {t("chat:automation.list.uitestBadge")}
             </Badge>
+          ) : (
+            task.graphId != null && (
+              <Badge
+                variant="outline"
+                className="mr-1.5 gap-1 border-primary/30 px-1.5 py-0 font-medium text-primary"
+              >
+                <Workflow className="h-3 w-3" />
+                {t("chat:automation.list.graphBadge")}
+              </Badge>
+            )
           )}
           {task.name}
         </p>

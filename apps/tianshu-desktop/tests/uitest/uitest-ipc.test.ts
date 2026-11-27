@@ -476,6 +476,22 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
   });
 });
 
+/** 广播捕获：getAllWindows 返回带 webContents.send 记录的假窗（T4 观察
+ *  流与三期 runFinished 完成事件两个 describe 共用，置模块层防复制） */
+function captureBroadcast() {
+  const sends: Array<{ channel: string; payload: unknown }> = [];
+  browserWindowMock.getAllWindows.mockReturnValue([
+    {
+      isDestroyed: () => false,
+      webContents: {
+        send: (channel: string, payload: unknown) =>
+          sends.push({ channel, payload }),
+      },
+    },
+  ]);
+  return sends;
+}
+
 /** T2 参数化面直调（不经 IPC）：opts.triggerType 透传 createRun（automation
  *  T3 复用）、缺省 "replay" 回归钉住、返回形状逐字段不变 */
 describe("replayCase 参数化 triggerType（automation 复用）", () => {
@@ -551,21 +567,6 @@ describe("chromium 二进制解析装配", () => {
  *  webContents.send 捕获；CDP 启动/停止经 fake page 的 mock CDP 会话
  *  （Page.startScreencast / detach）断言——真实 startScreencast 消费。 */
 describe("uitest:runCase observe 观察流（二期 T4）", () => {
-  /** 广播捕获：getAllWindows 返回带 webContents.send 记录的假窗 */
-  function captureBroadcast() {
-    const sends: Array<{ channel: string; payload: unknown }> = [];
-    browserWindowMock.getAllWindows.mockReturnValue([
-      {
-        isDestroyed: () => false,
-        webContents: {
-          send: (channel: string, payload: unknown) =>
-            sends.push({ channel, payload }),
-        },
-      },
-    ]);
-    return sends;
-  }
-
   it("observe 缺省（true）：runStarted 推送 + CDP screencast 启动 + 结束 stop detach", async () => {
     const sends = captureBroadcast();
     const { close, page } = stubHappyPath();
@@ -575,9 +576,13 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     };
 
     expect(summary.id).toBe(9);
-    // 广播恰一条 runStarted（mock CDP 不吐帧）；payload 逐字
+    // runStarted + runFinished（三期完成事件）两条；payload 逐字
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
     ]);
     // CDP 会话已开且 Page.startScreencast 参数逐字（真实 startScreencast）
     expect(page.newCDPSession).toHaveBeenCalledTimes(1);
@@ -594,7 +599,7 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("observe=false：零广播零 CDP（不推 runStarted、不开 screencast 会话）", async () => {
+  it("observe=false：不推 runStarted、不开 screencast 会话（runFinished 与 observe 解耦仍推）", async () => {
     const sends = captureBroadcast();
     const { close, page } = stubHappyPath();
 
@@ -606,13 +611,18 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     )) as { id: number };
 
     expect(summary.id).toBe(9);
-    expect(sends).toEqual([]);
+    expect(sends).toEqual([
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
+    ]);
     expect(page.newCDPSession).not.toHaveBeenCalled();
     expect(page.__cdp.send).not.toHaveBeenCalled();
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("observe 显式 true：同缺省路径（runStarted + screencast 启停）", async () => {
+  it("observe 显式 true：同缺省路径（runStarted/runFinished + screencast 启停）", async () => {
     const sends = captureBroadcast();
     const { page } = stubHappyPath();
 
@@ -620,22 +630,31 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
     ]);
     expect(page.newCDPSession).toHaveBeenCalledTimes(1);
     expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
   });
 
-  it("replayCase 直调不传 observe（automation 缺省面）：零广播零 CDP", async () => {
+  it("replayCase 直调不传 observe（automation 缺省面）：无 runStarted 无 CDP，runFinished 仍推", async () => {
     const sends = captureBroadcast();
     const { page } = stubHappyPath();
 
     await replayCase(UID, 5);
 
-    expect(sends).toEqual([]);
+    expect(sends).toEqual([
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
+    ]);
     expect(page.newCDPSession).not.toHaveBeenCalled();
   });
 
-  it("replayCase 直调 observe:true（automation T3 透传面）：runStarted + CDP 启停", async () => {
+  it("replayCase 直调 observe:true（automation T3 透传面）：runStarted/runFinished + CDP 启停", async () => {
     const sends = captureBroadcast();
     const { page } = stubHappyPath();
 
@@ -643,6 +662,10 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(sends).toEqual([
       { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
     ]);
     expect(page.newCDPSession).toHaveBeenCalledTimes(1);
     expect(page.__cdp.send).toHaveBeenCalledWith("Page.startScreencast", {
@@ -658,5 +681,75 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     await expect(
       handler("uitest:runCase")(undefined, UID, 5, "yes"),
     ).rejects.toThrow("observe 必须为布尔值");
+  });
+});
+
+/** 三期 Task 1 完成事件：replayCase 返回前广播 uitest:runFinished——手动
+ *  runCase handler 与 automation executeUitestTask 双路径共用 replayCase
+ *  自动覆盖；与 observe 解耦（observe=false 也推，统一收口 automation
+ *  observe 完成面）；重放中断 catch 收口 error 路径同推（payload.status
+ *  与 finishRun 落库 status 同源）。 */
+describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦）", () => {
+  it("passed：finishRun 后返回前广播，payload 逐字（runId/caseId/status）", async () => {
+    const sends = captureBroadcast();
+    stubHappyPath();
+
+    const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
+      status: string;
+    };
+
+    expect(summary.status).toBe("passed");
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
+    ]);
+  });
+
+  it("failed：步骤失败 run → status failed（与 finishRun 落库 status 同源）", async () => {
+    const sends = captureBroadcast();
+    const { page } = stubHappyPath();
+    page.goto.mockRejectedValue(new Error("导航失败"));
+
+    const summary = (await handler("uitest:runCase")(undefined, UID, 5)) as {
+      status: string;
+    };
+
+    expect(summary.status).toBe("failed");
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "failed" },
+      },
+    ]);
+    // 落库 status 与事件 status 同源（finishRun failed）
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "failed" }),
+      select: { caseId: true },
+    });
+  });
+
+  it("error：重放中断（openEphemeral 拒）→ best-effort 收口 error 后广播再上抛", async () => {
+    const sends = captureBroadcast();
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    hostMock.openEphemeral.mockRejectedValue(new Error("launch timeout"));
+
+    await expect(handler("uitest:runCase")(undefined, UID, 5)).rejects.toThrow(
+      "launch timeout",
+    );
+
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "error" },
+      },
+    ]);
   });
 });

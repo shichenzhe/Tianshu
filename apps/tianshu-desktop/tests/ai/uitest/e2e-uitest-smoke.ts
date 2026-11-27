@@ -405,11 +405,20 @@ async function ensureHooksInstalled(hooksDir: string): Promise<void> {
  * VERSION 149），plain node（ABI 137）dlopen 即炸——落到 .native-node 的
  * node-ABI 副本。Module._resolveFilename 补丁同时覆盖 CJS require 链
  * （@prisma/adapter-better-sqlite3）与 ESM→CJS 解析（checkpoint-store），
- * module.register resolve 钩子管不到 CJS require。副本缺失时跳过补丁
- * （postinstall 未跑的场景走 setup:native-node 修复，此处给出可读报错）。
+ * module.register resolve 钩子管不到 CJS require。副本缺失时 fail-fast
+ * 抛可读错误（三期 Task 1 前为静默跳过——跳过后 prisma 链 dlopen 炸出
+ * 难懂的 NODE_MODULE_VERSION mismatch，报错不实）：postinstall 未跑的
+ * 场景先走 setup:native-node 修复再重试。
  */
 function redirectNativeSqliteResolution(): void {
-  if (!existsSync(NATIVE_SQLITE_DIR)) return;
+  if (!existsSync(NATIVE_SQLITE_DIR)) {
+    throw new Error(
+      "better-sqlite3 node-ABI 副本缺失（apps/tianshu-desktop/.native-node）：" +
+        "本 E2E 以 plain node 直跑主进程源码（ABI 137），根 node_modules 的 " +
+        "Electron ABI 副本不可加载。请先执行 `npm run setup:native-node` " +
+        "装配副本后重试（随根 postinstall 自动跑，缺失即装配失败需排查）",
+    );
+  }
   const nodeRequire = createRequire(import.meta.url);
   const Module = nodeRequire("node:module") as unknown as {
     _resolveFilename: (

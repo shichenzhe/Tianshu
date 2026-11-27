@@ -4,6 +4,12 @@
  * uitest:runStarted——payload.caseId 匹配当前用例时立即 setExpandedRunId
  * 自动展开该 run 详情（RunDetail 观察区随之挂载收帧，不再等 runCase
  * 完成后才展开）；caseId 不匹配忽略；卸载 off。
+ * 三期 Task 1：另订阅 uitest:runFinished（完成事件，与 observe 解耦，
+ * 手动与 automation observe 双路径）——caseId 匹配 → 失效该 run 详情
+ * 单数键 ["uitest","run",runId] refetch（幂等补充：既有 handleReplay
+ * 完成失效与 liveRunIdRef catch 路径保留不动；统一收口 automation
+ * observe 完成面——事件驱动，无 handleReplay 在场也刷新）；不匹配忽略；
+ * 卸载 off。
  * 此前缺口：「打开用例页 → 点重放」全程无展开行，runStarted/帧广播零
  * 消费者，实时观察在主路径不可见。
  * api mock：UitestApi（caseGet/runList/runGet/caseUpdate/runCase 等）；
@@ -227,14 +233,18 @@ describe("CaseDetailView runStarted 自动展开（重放观察主路径）", ()
     expect(screen.queryByTestId("run-detail-header")).toBeNull();
   });
 
-  it("卸载 off：runStarted 监听器移除", async () => {
+  it("卸载 off：runStarted/runFinished 监听器均移除", async () => {
     const { unmount } = renderCaseView();
     await screen.findByText("登录冒烟");
     expect(listeners.get("uitest:runStarted")).toHaveLength(1);
+    expect(listeners.get("uitest:runFinished")).toHaveLength(1);
     unmount();
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
-    expect(offSpies).toHaveLength(1);
+    expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
+    // 两订阅各一个 off（runStarted + runFinished）
+    expect(offSpies).toHaveLength(2);
     expect(offSpies[0]).toHaveBeenCalled();
+    expect(offSpies[1]).toHaveBeenCalled();
   });
 });
 
@@ -289,5 +299,68 @@ describe("CaseDetailView 重放完成失效 run 详情键", () => {
       expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2),
     );
     expect(await screen.findByText("异常")).toBeTruthy();
+  });
+});
+
+/** 三期 Task 1：runFinished 完成事件订阅失效（幂等补充）——automation
+ *  observe 场景无 handleReplay 在场，完成面统一由事件驱动：caseId 匹配
+ *  当前用例 → 失效该 run 详情单数键 refetch；不匹配忽略；卸载 off。 */
+describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () => {
+  it("匹配 runFinished → run 详情单数键失效 refetch（failed 徽标 + 「让 AI 修复」出现）", async () => {
+    let detail: UitestRunDetail = RUNNING_DETAIL;
+    vi.mocked(UitestApi.runGet)
+      .mockReset()
+      .mockImplementation(async (runId: number) =>
+        runId === 9 ? detail : null,
+      );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByTestId("run-detail-header");
+    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
+    // automation observe 完成面：无 handleReplay/runCase 在场——完成事件
+    // 单独驱动详情刷新（runGet 数据源切终态后失效 refetch 到终态）
+    detail = FAILED_DETAIL;
+    act(() =>
+      emit("uitest:runFinished", {
+        runId: 9,
+        caseId: 12,
+        status: "failed",
+      }),
+    );
+    expect(
+      await screen.findByRole("button", { name: "让 AI 修复" }),
+    ).toBeTruthy();
+    // 初始 fetch 1 次 + 事件失效 refetch 1 次
+    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2);
+  });
+
+  it("caseId 不匹配的 runFinished 忽略（详情不 refetch）", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByTestId("run-detail-header");
+    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
+    act(() =>
+      emit("uitest:runFinished", {
+        runId: 9,
+        caseId: 999,
+        status: "passed",
+      }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // 无失效：runGet 仍只初始 1 次（若缺 caseId 守卫会误失效 ["uitest","run",9]）
+    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "让 AI 修复" })).toBeNull();
+  });
+
+  it("卸载 off：runFinished 监听器移除", async () => {
+    const { unmount } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(listeners.get("uitest:runFinished")).toHaveLength(1);
+    unmount();
+    expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
   });
 });

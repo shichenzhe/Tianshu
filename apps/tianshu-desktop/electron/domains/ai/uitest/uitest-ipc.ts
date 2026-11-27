@@ -116,13 +116,16 @@ export function uitestHost(): UitestHost {
   return hostSingleton;
 }
 
-/** screencast 帧与 runStarted 事件推渲染层：主窗 webContents.send（
- *  file-write-ipc 广播先例，isDestroyed 守卫 + 单窗失败不阻断其余） */
+/** screencast 帧与 runStarted/runFinished 事件推渲染层：主窗
+ *  webContents.send（file-write-ipc 广播先例，isDestroyed 守卫 + 单窗失败
+ *  不阻断其余） */
 function sendScreencastFrame(
-  channel: "uitest:screencastFrame" | "uitest:runStarted",
+  channel:
+    "uitest:screencastFrame" | "uitest:runStarted" | "uitest:runFinished",
   payload:
     | { sessionId?: number; runId?: number; jpegBase64: string }
-    | { runId: number; caseId: number },
+    | { runId: number; caseId: number }
+    | { runId: number; caseId: number; status: "passed" | "failed" | "error" },
 ): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -192,7 +195,11 @@ function optionalString(value: unknown, label: string): string | undefined {
  *  createRun 后先推 uitest:runStarted {runId, caseId}（runId 先行，渲染层
  *  先挂观察区再收帧）→ 对 ephemeral page 开 CDP screencast 推 runId 帧
  *  （automation observe 与手动重放共用），执行完 finally stop；启动失败
- *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。 */
+ *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。
+ *  三期 Task 1 完成事件：finishRun 后返回前广播 uitest:runFinished
+ *  {runId, caseId, status}（status 与 finishRun 落库同源；重放中断 catch
+ *  收口 error 同推）——与 observe 解耦，手动 runCase 与 automation
+ *  executeUitestTask 双路径共用本函数自动覆盖（统一收口完成通知面）。 */
 export async function replayCase(
   userId: number,
   caseId: number,
@@ -276,6 +283,13 @@ export async function replayCase(
         durationMs: results.outcomes.reduce((sum, o) => sum + o.durationMs, 0),
         ...(results.error !== undefined ? { error: results.error } : {}),
       });
+      // 完成事件（三期 Task 1）：finishRun 落库后、返回前广播——status 与
+      // 落库/返回值同源；与 observe 解耦（observe=false 也推）
+      sendScreencastFrame("uitest:runFinished", {
+        runId,
+        caseId,
+        status: results.status,
+      });
       return {
         id: runId,
         status: results.status,
@@ -300,6 +314,13 @@ export async function replayCase(
       durationMs: 0,
       error: `重放中断: ${describeCause(cause)}`,
     }).catch(() => {});
+    // 完成事件 error 面（三期 Task 1）：中断收口后同样广播（收口本身
+    // best-effort 已吞错），通知面不区分成败路径
+    sendScreencastFrame("uitest:runFinished", {
+      runId,
+      caseId,
+      status: "error",
+    });
     throw cause;
   }
 }

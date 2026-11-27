@@ -12,7 +12,8 @@
  * runId 帧且命中帧目标（sessionId 帧归会话观察 tab，二义隔离），帧
  * 渲染 <img>（区块仅在有帧或运行中后显示）；另订阅 uitest:runStarted
  * （caseId 匹配当前详情用例）→「运行中」实时区挂载且帧目标切新 run；
- * 详情切换 run 复位防串页；卸载双 off。
+ * run 已 terminal（经既有刷新链路到达）时隐藏实时区防滞留；详情切换
+ * run 复位防串页；卸载双 off。
  *
  * 步骤摘要/kind 文案与 run 状态 key 复用 lib/display 单份；prompt 组装
  * 与长度策略在 lib/heal-prompt。
@@ -260,6 +261,10 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
   const navigate = useNavigate();
   const { run, steps } = detail;
   const observe = useRunObserve(run.id, caseRow.id);
+  // 实时态守卫（review Minor 3）：runStarted 先于浏览器启动推送，启动失
+  // 败时 run 经既有刷新链路落 terminal——此时隐藏实时区（运行中徽标 +
+  // 等待帧），防「运行中」无限期滞留；帧图不受守卫（末帧可留观）
+  const liveVisible = observe.live && run.status === "running";
   const snapshot = useMemo(
     () => parseStepsOrEmpty(run.stepsSnapshotJson),
     [run.stepsSnapshotJson],
@@ -310,12 +315,12 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
           </Button>
         )}
       </div>
-      {(observe.frame !== null || observe.live) && (
+      {(observe.frame !== null || liveVisible) && (
         <div
           data-testid="run-observe"
           className="space-y-1 rounded-lg border border-border/50 bg-muted/30 p-2"
         >
-          {observe.live && (
+          {liveVisible && (
             <p
               data-testid="run-observe-live"
               className="flex items-center gap-1.5 text-xs font-medium text-primary"
@@ -327,12 +332,12 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
           {observe.frame !== null ? (
             <img
               data-testid="run-observe-frame"
-              alt={t("uitest:observe.running")}
+              alt={t("uitest:observe.frameAlt")}
               className="max-h-64 w-full rounded-md object-contain"
               src={`data:image/jpeg;base64,${observe.frame}`}
             />
           ) : (
-            observe.live && (
+            liveVisible && (
               <p className="text-xs text-muted-foreground">
                 {t("uitest:observe.waiting")}
               </p>

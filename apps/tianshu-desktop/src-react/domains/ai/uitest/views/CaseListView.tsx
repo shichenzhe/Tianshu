@@ -99,7 +99,9 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
   async function handleReplay() {
     setReplaying(true);
     try {
-      const summary = await UitestApi.runCase(row.id);
+      // observe 显式 false（R18 省流）：列表页无观察消费者，缺省 true 会
+      // 让主进程对 ephemeral page 全程空转产帧（review Important 2）
+      const summary = await UitestApi.runCase(row.id, { observe: false });
       toast.success(
         t("uitest:list.toastRunDone", {
           status: t(runStatusKey(summary.status)),

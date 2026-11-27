@@ -147,6 +147,28 @@ export default function CaseDetailView() {
   const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
   const notFoundRef = useRef(false);
 
+  // 重放实时观察主路径（R21，review Important 1）：runStarted（caseId
+  // 匹配当前用例）→ 立即展开该 run 详情——RunDetail 观察区随之挂载收
+  // 帧，不再等 runCase 完成后才展开（「打开用例页 → 点重放」全程可看）；
+  // 同时刷新运行历史列表（此刻 run 行已落库 running，列表还是旧数据，
+  // 不刷则无 id 命中行、展开落空）
+  useEffect(() => {
+    const onStarted = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as
+        { runId?: number; caseId?: number } | undefined;
+      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
+        return;
+      }
+      setExpandedRunId(payload.runId);
+      void queryClient.invalidateQueries({
+        queryKey: ["uitest", "runs", caseId],
+      });
+    };
+    // listener 签名 (event, ...args)（载荷取 args[0]，FilePreview 同口径）
+    const off = window.ipcRenderer?.on("uitest:runStarted", onStarted);
+    return () => off?.();
+  }, [caseId, queryClient]);
+
   const caseQuery = useQuery({
     queryKey: ["uitest", "case", caseId],
     queryFn: () => UitestApi.caseGet(caseId),

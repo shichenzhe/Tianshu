@@ -7,7 +7,13 @@
  * 分流最近一次 run）+ WorkspaceApi.list；MemoryRouter + QueryClient
  * 内渲染（assets-pane.test 先例），真实 i18n（zh-CN）据文案断言。
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -148,5 +154,26 @@ describe("CaseListView 行渲染与徽标", () => {
     renderList();
     await screen.findByText("登录冒烟");
     expect(screen.getAllByRole("button", { name: "运行" })).toHaveLength(3);
+  });
+});
+
+describe("CaseListView 行内重放省流（R18，review Important 2）", () => {
+  it("行内重放 runCase 显式 observe:false（列表页零消费者不空转产帧）", async () => {
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 99,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    renderList();
+    const buttons = await screen.findAllByRole("button", { name: "运行" });
+    fireEvent.click(buttons[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledWith(1, {
+        observe: false,
+      }),
+    );
   });
 });

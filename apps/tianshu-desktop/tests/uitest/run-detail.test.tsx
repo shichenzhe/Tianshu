@@ -190,6 +190,28 @@ function passedDetail(): UitestRunDetail {
   };
 }
 
+/** running run 详情（重放进行中——实时区「运行中」态的合法载体） */
+function runningDetail(): UitestRunDetail {
+  return {
+    run: {
+      id: 1,
+      caseId: 12,
+      triggerType: "replay",
+      status: "running",
+      passedSteps: 0,
+      failedSteps: 0,
+      totalSteps: 3,
+      durationMs: null,
+      sessionId: null,
+      stepsSnapshotJson: STEPS_JSON,
+      error: null,
+      startedAt: "2026-11-26T02:00:00.000Z",
+      finishedAt: null,
+    },
+    steps: [],
+  };
+}
+
 function renderDetail(detail: UitestRunDetail) {
   render(
     <QueryClientProvider
@@ -332,13 +354,13 @@ describe("RunDetail 重放观察区（runId 帧）", () => {
     expect(screen.queryByTestId("run-observe-frame")).toBeNull();
   });
 
-  it("runId 帧到达 → 区块挂载，img src 为 jpeg base64 data URL", () => {
+  it("runId 帧到达 → 区块挂载，img src jpeg data URL + alt 专用词条", () => {
     renderDetail(failedDetail());
     act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "RUN1" }));
     expect(screen.getByTestId("run-observe")).toBeTruthy();
-    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
-      "data:image/jpeg;base64,RUN1",
-    );
+    const img = screen.getByTestId("run-observe-frame");
+    expect(img.getAttribute("src")).toBe("data:image/jpeg;base64,RUN1");
+    expect(img.getAttribute("alt")).toBe("重放实时画面");
   });
 
   it("sessionId 帧（runId undefined）不渲染——帧维度二义隔离", () => {
@@ -371,9 +393,12 @@ describe("RunDetail 重放观察区（runId 帧）", () => {
   });
 });
 
-describe("RunDetail runStarted 实时区（caseId 匹配）", () => {
+/** runStarted 实时区（caseId 匹配）：实时态仅运行中 run 合法——run 已
+ *  terminal（经既有刷新链路到达）即隐藏/卸载实时区（review Minor 3
+ *  「运行中」滞留守卫） */
+describe("RunDetail runStarted 实时区（caseId 匹配 + terminal 守卫）", () => {
   it("runStarted（caseId 匹配）→「运行中」实时区挂载 + 等待帧态", () => {
-    renderDetail(failedDetail());
+    renderDetail(runningDetail());
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
     expect(screen.getByTestId("run-observe")).toBeTruthy();
     expect(screen.getByTestId("run-observe-live").textContent).toContain(
@@ -383,8 +408,16 @@ describe("RunDetail runStarted 实时区（caseId 匹配）", () => {
     expect(screen.queryByTestId("run-observe-frame")).toBeNull();
   });
 
-  it("runStarted 切帧目标：新 runId 帧渲染（runId 切到新 run 的帧）", () => {
+  it("run 状态 terminal（failed）→ runStarted 不挂实时区（浏览器启动失败不滞留）", () => {
     renderDetail(failedDetail());
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    expect(screen.queryByTestId("run-observe-live")).toBeNull();
+    expect(screen.queryByText("等待帧…")).toBeNull();
+  });
+
+  it("runStarted 切帧目标：新 runId 帧渲染（runId 切到新 run 的帧）", () => {
+    renderDetail(runningDetail());
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
     act(() => emit("uitest:screencastFrame", { runId: 9, jpegBase64: "RUN9" }));
     expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
@@ -395,7 +428,7 @@ describe("RunDetail runStarted 实时区（caseId 匹配）", () => {
   });
 
   it("caseId 不匹配的 runStarted 忽略（他用例重放不污染本详情）", () => {
-    renderDetail(failedDetail());
+    renderDetail(runningDetail());
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 999 }));
     expect(screen.queryByTestId("run-observe")).toBeNull();
     // 帧目标未切换：runId 9（他 case 的 run）帧不采纳
@@ -404,7 +437,7 @@ describe("RunDetail runStarted 实时区（caseId 匹配）", () => {
   });
 
   it("runStarted 帧目标切换后旧 runId 帧不再采纳", () => {
-    renderDetail(failedDetail());
+    renderDetail(runningDetail());
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
     act(() => emit("uitest:screencastFrame", { runId: 9, jpegBase64: "RUN9" }));
     act(() => emit("uitest:screencastFrame", { runId: 1, jpegBase64: "RUN1" }));

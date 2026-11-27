@@ -337,6 +337,137 @@ describe("用例名转义与解析失败", () => {
   });
 });
 
+describe("不可映射步注释占位（driver 快速失败镜像，评审 Important 1/rider）", () => {
+  // 语法底线守卫：占位形态产物逐个过 TS 解析（空正则字面量会退化成
+  // `//` 行注释吃掉行尾——评审点名的 schema 合法但产物破损形态）
+  function expectParsable(code: string): void {
+    const sourceFile = ts.createSourceFile(
+      "exported.spec.ts",
+      code,
+      ts.ScriptTarget.ES2020,
+      true,
+      ts.ScriptKind.TS,
+    );
+    expect(
+      (sourceFile as unknown as { parseDiagnostics: unknown[] })
+        .parseDiagnostics,
+    ).toEqual([]);
+  }
+
+  it("wait for:url 缺 url → 占位注释（无 waitForURL 代码行），产物可解析", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"wait","for":"url"}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（wait）无法自动映射：缺少 url 字段——请在天枢内重放",
+    );
+    expect(code).not.toContain("waitForURL");
+    expectParsable(code);
+  });
+
+  it("wait for:url url 空串 → 占位（空正则字面量不可渲染，不产 // 破损）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"wait","for":"url","url":""}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（wait）无法自动映射：url 为空串，正则字面量无法渲染——请在天枢内重放",
+    );
+    expect(code).not.toContain("waitForURL");
+    expectParsable(code);
+  });
+
+  it("expect url contains 空串 → 占位，无 toHaveURL 代码行，产物可解析", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: '[{"kind":"expect","matcher":"url","args":{"contains":""}}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（expect）无法自动映射：args.contains 为空串，正则字面量无法渲染——请在天枢内重放",
+    );
+    expect(code).not.toContain("toHaveURL");
+    expectParsable(code);
+  });
+
+  it("expect url 缺 args.contains → 占位（driver REQUIRED_ARG_KEY 同口径）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"url","locators":[{"by":"css","selector":"body"}],"args":{}}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（expect）无法自动映射：缺少断言参数 args.contains——请在天枢内重放",
+    );
+    expect(code).not.toContain("toHaveURL");
+    expectParsable(code);
+  });
+
+  it("expect text 缺 args.text → 占位（不再静默导出 undefined 断言，rider）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"text","locators":[{"by":"text","text":"欢迎"}],"args":{}}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（expect）无法自动映射：缺少断言参数 args.text——请在天枢内重放",
+    );
+    expect(code).not.toContain("toContainText");
+    expect(code).not.toContain('"undefined"');
+    expectParsable(code);
+  });
+
+  it("expect value 缺 args.value / count 缺 args.expected → 占位（不再兜底 toHaveCount(0)）", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson:
+        '[{"kind":"expect","matcher":"value","locators":[{"by":"placeholder","text":"邮箱"}],"args":{}},' +
+        '{"kind":"expect","matcher":"count","locators":[{"by":"css","selector":".item"}],"args":{}}]',
+    });
+    expectLine(
+      code,
+      "// TODO: 步骤 1（expect）无法自动映射：缺少断言参数 args.value——请在天枢内重放",
+    );
+    expectLine(
+      code,
+      "// TODO: 步骤 2（expect）无法自动映射：缺少断言参数 args.expected——请在天枢内重放",
+    );
+    expect(code).not.toContain("toHaveValue");
+    expect(code).not.toContain("toHaveCount");
+    expectParsable(code);
+  });
+
+  it("全部退化形态组合产物仍可解析（语法底线扩样）", () => {
+    const { code, error } = buildSpecSource({
+      name: "退化形态用例",
+      baseUrl: null,
+      stepsJson:
+        "[" +
+        '{"kind":"wait","for":"url"},' +
+        '{"kind":"wait","for":"url","url":""},' +
+        '{"kind":"expect","matcher":"url","args":{"contains":""}},' +
+        '{"kind":"expect","matcher":"url","args":{}},' +
+        '{"kind":"expect","matcher":"text","args":{}},' +
+        '{"kind":"expect","matcher":"value","args":{}},' +
+        '{"kind":"expect","matcher":"count","args":{}}' +
+        "]",
+    });
+    expect(error).toBeNull();
+    expectParsable(code);
+  });
+});
+
 describe("产物语法有效性（逃生舱底线：生成物可被 TS 解析）", () => {
   // 全 kind 覆盖样本：任意 kind 组合的产物都必须是合法 TS——行级断言
   // 只钉映射正确性，此处兜住「拼出来根本编译不过」的结构性缺陷

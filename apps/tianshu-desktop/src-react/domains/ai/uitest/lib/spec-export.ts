@@ -18,7 +18,9 @@
  * 方法、scroll→page.mouse.wheel；expect text/visible/url/value/count→
  * toContainText/toBeVisible/toHaveURL/toHaveValue/toHaveCount；wait selector/
  * url/timeout→locator.waitFor/page.waitForURL/page.waitForTimeout；
- * screenshot 步→page.screenshot(fullPage)。
+ * screenshot 步→page.screenshot(fullPage)。必需参数缺失（driver
+ * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
+ * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
  */
 import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
 import { parseStepsOrError } from "./display";
@@ -154,6 +156,46 @@ function actLines(step: ActStep): string[] {
   }
 }
 
+/** 不可映射步占位（driver 快速失败镜像：不渲染代码行，注释留痕——
+ *  防 schema 合法形态产出语法破损/静默错断言的 .spec.ts） */
+function unmappedLines(
+  step: UitestStep,
+  index: number,
+  reason: string,
+): string[] {
+  return [
+    `// TODO: 步骤 ${index + 1}（${step.kind}）无法自动映射：${reason}——请在天枢内重放`,
+  ];
+}
+
+/**
+ * expect 必需 args 校验（driver REQUIRED_ARG_KEY 同口径）：缺失即占位
+ * （平台内快速失败，导出不静默产出 "undefined" 断言）；url 额外拦空串
+ * ——空正则字面量（`//`）是注释而非表达式，产物会语法破损。
+ */
+function expectRequiredArgIssue(step: ExpectStep): string | null {
+  switch (step.matcher) {
+    case "text":
+      return step.args.text === undefined ? "缺少断言参数 args.text" : null;
+    case "url": {
+      if (step.args.contains === undefined) {
+        return "缺少断言参数 args.contains";
+      }
+      return String(step.args.contains) === ""
+        ? "args.contains 为空串，正则字面量无法渲染"
+        : null;
+    }
+    case "value":
+      return step.args.value === undefined ? "缺少断言参数 args.value" : null;
+    case "count":
+      return step.args.expected === undefined
+        ? "缺少断言参数 args.expected"
+        : null;
+    default:
+      return null; // visible 无参；screenshot 已在 expectLines 入口截流
+  }
+}
+
 /** expect 视觉断言（R24）→ toHaveScreenshot 注释占位：导出物无基线图，
  *  先 --update-snapshots 捕获后启用；maxDiffRatio → maxDiffPixelRatio */
 function screenshotExpectLines(step: ExpectStep, index: number): string[] {
@@ -166,10 +208,14 @@ function screenshotExpectLines(step: ExpectStep, index: number): string[] {
   ];
 }
 
-/** expect 五定向映射（not 反转 → .not.；count 非数值兜底 0） */
+/** expect 五定向映射（not 反转 → .not.；必需 args 缺失/空正则源 → 占位） */
 function expectLines(step: ExpectStep, index: number): string[] {
   if (step.matcher === "screenshot") {
     return screenshotExpectLines(step, index);
+  }
+  const issue = expectRequiredArgIssue(step);
+  if (issue !== null) {
+    return unmappedLines(step, index, issue);
   }
   const loc = locatorExpr(step.locators);
   const dot = step.not === true ? ".not." : ".";
@@ -207,16 +253,24 @@ function extractLines(step: ExtractStep, index: number): string[] {
   ];
 }
 
-function waitLines(step: WaitStep): string[] {
+/** wait 三态：url 缺失/空串占位（空正则字面量 `//` 会破损产物） */
+function waitLines(step: WaitStep, index: number): string[] {
   switch (step.for) {
     case "selector":
       return [
         `await ${locatorExpr(step.locators)}.waitFor(${timeoutArg(step.timeoutMs)});`,
       ];
-    case "url":
+    case "url": {
+      if (step.url === undefined) {
+        return unmappedLines(step, index, "缺少 url 字段");
+      }
+      if (step.url === "") {
+        return unmappedLines(step, index, "url 为空串，正则字面量无法渲染");
+      }
       return [
-        `await page.waitForURL(/${escapeRegExp(step.url ?? "")}/${timeoutOpt(step.timeoutMs)});`,
+        `await page.waitForURL(/${escapeRegExp(step.url)}/${timeoutOpt(step.timeoutMs)});`,
       ];
+    }
     case "timeout":
       return [`await page.waitForTimeout(${step.ms ?? 0});`];
   }
@@ -249,7 +303,7 @@ function renderStep(
     case "extract":
       return extractLines(step, index);
     case "wait":
-      return waitLines(step);
+      return waitLines(step, index);
     case "screenshot":
       return screenshotLines(step, index);
   }

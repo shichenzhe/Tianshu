@@ -16,7 +16,8 @@
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
  *   前缀校验，防 ../ 穿越与跨 run 越权读取）；runCase 重放（无会话场景）：
  *   getCase → createRun(replay) → openEphemeral → runTestSteps → 逐步落库
- *   → finishRun → run 摘要；createRun 后落库中断 best-effort error 收口
+ *   → finishRun → run 摘要（三期 R40：openEphemeral 前按用例行
+ *   credentialId ?? relPath 解析登录态，vault 解封经临时文件，finally 删）；createRun 后落库中断 best-effort error 收口
  *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
  *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
  */
@@ -37,6 +38,7 @@ import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import {
   appDataHome,
+  uitestBaselinesDir,
   uitestBrowserDir,
   uitestStorageStatesDir,
 } from "../../../commons/paths";
@@ -45,6 +47,10 @@ import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
 import { UitestHost } from "./uitest-browser";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
+import {
+  resolveStorageState,
+  type ResolvedStorageState,
+} from "./uitest-storage-state";
 import {
   startScreencast,
   type CdpSessionLike,
@@ -160,6 +166,8 @@ export function installUitestTools(): void {
       // uitestRunsDir() 会双拼（T8 报告裁定 1）
       shotsRootDir: appDataHome,
       storageStatesDir: uitestStorageStatesDir,
+      // 视觉基线目录（三期 R25）：save_case 捕获模式 ctx 落基线图
+      baselinesDir: uitestBaselinesDir,
       startScreencastFn: startScreencast,
       newCdp,
       sendFrame: sendScreencastFrame,
@@ -199,7 +207,12 @@ function optionalString(value: unknown, label: string): string | undefined {
  *  三期 Task 1 完成事件：finishRun 后返回前广播 uitest:runFinished
  *  {runId, caseId, status}（status 与 finishRun 落库同源；重放中断 catch
  *  收口 error 同推）——与 observe 解耦，手动 runCase 与 automation
- *  executeUitestTask 双路径共用本函数自动覆盖（统一收口完成通知面）。 */
+ *  executeUitestTask 双路径共用本函数自动覆盖（统一收口完成通知面）。
+ *  三期 Task 4 读侧登录态（R40 一期欠账补建）：开临时 context 前按用例行
+ *  credentialId ?? storageStateRelPath 解析（resolveStorageState 单份，
+ *  save_case 验证重放同语义）——vault 命中解封落临时文件喂 context、
+ *  finally 回收；解封失败匿名照跑不阻断。automation schedule 触发同函数
+ *  零分支自动继承。 */
 export async function replayCase(
   userId: number,
   caseId: number,
@@ -230,8 +243,18 @@ export async function replayCase(
   if (observe) {
     sendScreencastFrame("uitest:runStarted", { runId, caseId });
   }
+  // 登录态解析提升到 try 外层：storage 在内层 finally（成功窗口）与
+  // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
+  // 两处重叠无害
+  let storage: ResolvedStorageState | null = null;
   try {
-    const ephemeral = await uitestHost().openEphemeral();
+    storage = await resolveStorageState(userId, row, {
+      dataRoot: appDataHome(),
+      repo: UitestRepo,
+    });
+    const ephemeral = await uitestHost().openEphemeral(
+      storage ? { storageStatePath: storage.path } : {},
+    );
     // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
     let screencast: ScreencastHandle | null = null;
     if (observe) {
@@ -304,8 +327,14 @@ export async function replayCase(
       // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
       // runTestSteps 之后——失败步截图依赖 page 仍活）
       await ephemeral.close().catch(() => {});
+      // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
+      // storage 为 null 跳过）
+      await storage?.cleanup();
     }
   } catch (cause) {
+    // openEphemeral 失败窗口的临时文件回收（rm force 幂等，与 finally
+    // 内回收可重叠）
+    await storage?.cleanup();
     await UitestRepo.finishRun(runId, {
       status: "error",
       passedSteps: 0,

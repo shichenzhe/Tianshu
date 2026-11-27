@@ -23,9 +23,23 @@
  *   失败（R10：更新模式且该用例最近 run failed → triggerType=heal）；
  *   验证 context 必 close（Review Focus 5）；createRun 后落库中断则
  *   run 就地 best-effort 收口 error（防悬挂 running——R12 只兜应用重启）；
+ * - vault 写侧（三期 R34/R40/R41）：保存前导出活会话登录态
+ *   （exportSessionStorageState）——空态跳过不铸；非空 sealSecret 入库，
+ *   首存新铸（缺省名「<用例名>-<月日>」credentialName 可覆写）/更新
+ *   模式已有 credentialId 就地刷新（id 不变，共享凭据一处重录多用例
+ *   生效）；用例行落 credentialId 不落 relPath（写侧单轨 vault）；
+ * - 验证重放读侧（三期 R40）：与 replayCase 同语义（resolveStorageState
+ *   单份）按保存后用例行 credentialId ?? relPath 解析登录态喂临时
+ *   context——后续 replayCase 行为预演；
+ * - 验证重放捕获模式视觉 ctx（台账裁定 T2 Ruling 注入）：loadBaseline
+ *   恒 null（首跑捕获语义），update 模式写真基线目录 write-through
+ *   （repo.updateCase 已清基线=重录重捕获语义顺），create 模式内存
+ *   stash 待保存完成后 flush（detail「已捕获基线」保真），saveDiff
+ *   no-op（捕获模式无比对）；
  * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
  */
+import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -42,12 +56,18 @@ import {
   type StepOutcome,
   type UitestDriver,
   type UitestStep,
+  type VisualContext,
 } from "@tianshu/core";
 import { assertUrl } from "../../security/assert-url";
+import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
 import type { UitestHost } from "./uitest-browser";
 import type UitestRepo from "./uitest.repo";
+import {
+  resolveStorageState,
+  type ResolvedStorageState,
+} from "./uitest-storage-state";
 import type {
   CdpSessionLike,
   ScreencastDeps,
@@ -69,10 +89,15 @@ export interface UitestToolsDeps {
   host: UitestHost;
   repo: typeof UitestRepo;
   /** 截图落盘根：repo.saveStepScreenshot/saveSessionScreenshot 的 rootDir
-   *  形参（数据分组根——repo 内部自拼 uitest/runs、uitest/session 子树） */
+   *  形参（数据分组根——repo 内部自拼 uitest/runs、uitest/session 子树；
+   *  兼作验证重放读侧登录态解析的 dataRoot——relPath 基准与 vault 临时
+   *  文件落点，uitest-storage-state 单份消费） */
   shotsRootDir: () => string;
   /** storageState 文件目录（uitest_open 的 storageState 文件名拼此目录） */
   storageStatesDir: () => string;
+  /** 视觉基线目录（三期 R25，save_case 捕获模式 ctx 落基线图的根——
+   *  内部自拼 <caseId>/step-<n>.png） */
+  baselinesDir: () => string;
   /** observe:true 观察流装配（T9 薄壳注入真实 CDP/IPC send；测试注入
    *  mock）——三者须齐备才启动，缺省 observe 静默跳过 */
   startScreencastFn?: typeof startScreencast;
@@ -88,6 +113,57 @@ interface AriaSnapshotFace {
 
 function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** vault 密封字段命名（security 域 option-secrets 的 namespace.field 先例，
+ *  与 uitest-storage-state 读侧 openSecret 同名配对） */
+const CREDENTIAL_FIELD = "uitest.credential";
+
+/** 缺省凭据名后缀（R34「<用例名>-<月日>」）：本地时区 MMDD 两位补零 */
+function monthDay(): string {
+  const now = new Date();
+  return `${String(now.getMonth() + 1).padStart(2, "0")}${String(
+    now.getDate(),
+  ).padStart(2, "0")}`;
+}
+
+/**
+ * 捕获模式视觉 ctx（台账裁定 T2 Ruling，save_case 同步验证重放注入）：
+ * loadBaseline 恒 null——遇 screenshot matcher 步一律走首跑捕获分支
+ * （R26，验证重放即重捕获）；saveBaseline 双态落点——update 模式写真
+ * 基线目录 write-through（repo.updateCase 已清基线=重录重捕获语义顺），
+ * create 模式进内存 stash（caseId 落库前不触盘），flush 在保存完成路径
+ * 显式调用（detail「已捕获基线」回喂保真——落盘失败不打断保存，附注
+ * 说明）；saveDiff no-op（捕获模式无比对，永不触达，防御性空实现）。
+ */
+function makeCaptureVisual(
+  caseId: number,
+  mode: "update" | "create",
+  baselinesDir: string,
+): VisualContext & { flush(): Promise<void> } {
+  const stash = new Map<number, Buffer>();
+  const write = (stepIndex: number, png: Buffer): void => {
+    const dir = path.join(baselinesDir, String(caseId));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, `step-${stepIndex}.png`), png);
+  };
+  return {
+    loadBaseline: async () => null,
+    saveBaseline: async (stepIndex, png) => {
+      if (mode === "update") {
+        write(stepIndex, png);
+      } else {
+        stash.set(stepIndex, png);
+      }
+    },
+    saveDiff: async () => {},
+    flush: async () => {
+      for (const [stepIndex, png] of stash) {
+        write(stepIndex, png);
+      }
+      stash.clear();
+    },
+  };
 }
 
 /**
@@ -428,6 +504,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "断元素不存在用 matcher:visible + not:true（count 的 expected:0 不可达）。" +
       "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参",
     parameters: z.object({
+      // R42：枚举显式列举不含 screenshot——会话内无基线语义（会话内存证走
+      // uitest_screenshot；视觉断言经 save_case 显式 steps 进入重放面）
       matcher: z.enum(["text", "visible", "url", "value", "count"]),
       args: z.record(z.string(), z.union([z.string(), z.number()])),
       not: z
@@ -508,13 +586,16 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     baseUrl?: string;
     caseId?: number;
     steps?: Array<Record<string, unknown>>;
+    credentialName?: string;
   }> = {
     name: "uitest_save_case",
     description:
       "保存 UI 测试用例并同步验证重放回喂结果（通过率/首失败，可迭代至绿）；" +
       "steps 省略时汇总本会话轨迹（goto/act/expect/screenshot 进，snapshot/extract 不进）；" +
       "带 caseId 为更新模式（最近 run failed → triggerType=heal 自愈）。显式 steps 六 kind：" +
-      "goto/act/extract/expect/wait/screenshot——wait for:timeout 时 timeoutMs 需大于 ms",
+      "goto/act/extract/expect/wait/screenshot——wait for:timeout 时 timeoutMs 需大于 ms。" +
+      "expect matcher:screenshot=与基线像素比对（首跑无基线自动捕获为基线）；" +
+      "保存时自动导出会话登录态铸/刷新凭据（credentialName 可自定义凭据名，空登录态跳过）",
     parameters: z.object({
       name: z.string().describe("用例名"),
       description: z.string().optional(),
@@ -527,6 +608,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .array(z.record(z.string(), z.unknown()))
         .optional()
         .describe("显式步骤数组（结构经 core zod schema 单份校验）"),
+      credentialName: z
+        .string()
+        .optional()
+        .describe("凭据名（缺省「<用例名>-<月日>」；仅会话有登录态时生效）"),
     }),
     kind: "write",
     execute: async (ctx, args) => {
@@ -551,21 +636,79 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (ctx.userId === undefined || ctx.workspaceId === undefined) {
         return fail("缺少用户/工作空间上下文——无法保存 uitest 用例");
       }
-      // heal 判定（R10）：更新模式且该用例最近一次 run 为 failed
+      // vault 写侧捕获源（R41）：导出活会话登录态（空态/无会话/导出异常
+      // → null 跳过铸凭据——vault 是附加面，不拦保存）
+      let exportedState: string | null;
+      try {
+        exportedState = await host.exportSessionStorageState(sessionId);
+      } catch {
+        exportedState = null;
+      }
+      // heal 判定（R10）：更新模式且该用例最近一次 run 为 failed。
+      // vault 写侧（R34/R41）与用例写同一 try 收口：凭据写入失败同
+      // 「保存用例失败」fail——用例不带着半截凭据状态出去。
       let triggerType: "ai" | "heal" = "ai";
       let caseId: number;
       try {
+        const credName = args.credentialName ?? `${args.name}-${monthDay()}`;
         if (args.caseId !== undefined) {
+          // 更新模式先取行：判定就地刷新（已有 credentialId）vs 新铸（R41）；
+          // null 同 updateCase 口径抛错（不泄露存在性）
+          const existing = await repo.getCase(args.caseId, ctx.userId);
+          if (!existing) {
+            throw new Error(`uitest case ${args.caseId} not found`);
+          }
           const last = await repo.lastRunOfCase(args.caseId);
           if (last?.status === "failed") triggerType = "heal";
+          // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
+          // 新铸回写 credentialId；空登录态跳过不铸、既有绑定保留
+          let mintedCredentialId: number | undefined;
+          if (exportedState !== null) {
+            const sealed = await sealSecret(CREDENTIAL_FIELD, exportedState);
+            if (sealed === null) {
+              throw new Error("凭据密封返回空（exportedState 非空时不可达）");
+            }
+            if (existing.credentialId !== null) {
+              await repo.updateCredentialBlob(
+                ctx.userId,
+                existing.credentialId,
+                sealed,
+              );
+            } else {
+              const created = await repo.createCredential(
+                ctx.userId,
+                credName,
+                sealed,
+              );
+              mintedCredentialId = created.id;
+            }
+          }
           await repo.updateCase(args.caseId, ctx.userId, {
             name: args.name,
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
+            ...(mintedCredentialId !== undefined
+              ? { credentialId: mintedCredentialId }
+              : {}),
           });
           caseId = args.caseId;
         } else {
+          // 新建模式：有登录态先铸凭据再落用例引用（R33 写侧单轨 vault，
+          // 不落 relPath）；空登录态两者皆跳
+          let credentialId: number | undefined;
+          if (exportedState !== null) {
+            const sealed = await sealSecret(CREDENTIAL_FIELD, exportedState);
+            if (sealed === null) {
+              throw new Error("凭据密封返回空（exportedState 非空时不可达）");
+            }
+            const created = await repo.createCredential(
+              ctx.userId,
+              credName,
+              sealed,
+            );
+            credentialId = created.id;
+          }
           const row = await repo.createCase({
             userId: ctx.userId,
             workspaceId: ctx.workspaceId,
@@ -573,6 +716,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
+            ...(credentialId !== undefined ? { credentialId } : {}),
           });
           caseId = row.id;
         }
@@ -585,11 +729,34 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           : triggerType === "heal"
             ? "更新（自愈 heal）"
             : "更新";
-      // 同步验证重放（裁定 1：openEphemeral 独立 context，不冲会话活 context）
+      // 捕获模式视觉 ctx（台账裁定 T2 Ruling）：update 模式写真基线目录
+      // write-through（repo.updateCase 已清基线=重录重捕获语义顺），
+      // create 模式 stash 待保存完成 flush（detail「已捕获基线」保真）
+      const visual = makeCaptureVisual(
+        caseId,
+        args.caseId === undefined ? "create" : "update",
+        deps.baselinesDir(),
+      );
+      // 同步验证重放（裁定 1：openEphemeral 独立 context，不冲会话活
+      // context）。读侧登录态（R40）：与 replayCase 同语义（单份
+      // resolveStorageState）按保存后用例行解析——后续 replayCase 行为
+      // 预演；解析提升出内层 try：storage 的 cleanup 在成功 finally 与
+      // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）
+      let storage: ResolvedStorageState | null = null;
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       try {
-        ephemeral = await host.openEphemeral();
+        const savedRow = await repo.getCase(caseId, ctx.userId);
+        storage = savedRow
+          ? await resolveStorageState(ctx.userId, savedRow, {
+              dataRoot: deps.shotsRootDir(),
+              repo,
+            })
+          : null;
+        ephemeral = await host.openEphemeral(
+          storage ? { storageStatePath: storage.path } : {},
+        );
       } catch (cause) {
+        await storage?.cleanup();
         return fail(
           `用例已保存（id ${caseId}），但验证重放未能执行` +
             `（临时浏览器上下文打开失败: ${describeCause(cause)}）`,
@@ -604,7 +771,18 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         const results = await runTestSteps(driver, steps, {
           ...(args.baseUrl !== undefined ? { baseUrl: args.baseUrl } : {}),
           assertUrl,
+          visual,
         });
+        // create 模式 stash flush（台账裁定）：run 步全落定后一次性落盘
+        // ——「已捕获基线」detail 回喂保真；落盘失败不打断保存（附注说明）
+        let baselineNote = "";
+        if (args.caseId === undefined) {
+          try {
+            await visual.flush();
+          } catch (cause) {
+            baselineNote = `（基线落盘失败: ${describeCause(cause)}）`;
+          }
+        }
         const run = await repo.createRun({
           caseId,
           triggerType,
@@ -655,6 +833,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         if (results.error !== undefined) {
           lines.push(`运行级异常：${results.error}`);
         }
+        if (baselineNote) {
+          lines.push(baselineNote);
+        }
         return lines.join("\n");
       } catch (cause) {
         // createRun 已落行但时序中断（DB 锁/截图盘错）：best-effort 把 run
@@ -678,6 +859,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       } finally {
         // Review Focus 5：验证 context 无论成败必收口
         await ephemeral.close().catch(() => {});
+        // vault 临时文件随验证收口删除（凭据内容不驻盘长存；匿名验证
+        // storage 为 null 跳过）
+        await storage?.cleanup();
       }
     },
   };

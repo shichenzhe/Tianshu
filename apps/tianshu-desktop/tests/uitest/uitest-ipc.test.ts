@@ -9,7 +9,13 @@
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
  */
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -35,10 +41,22 @@ const prismaStub = vi.hoisted(() => ({
     create: vi.fn(),
     deleteMany: vi.fn(),
   },
+  credentialRecord: {
+    findFirst: vi.fn(),
+  },
   $transaction: vi.fn(),
+  $executeRawUnsafe: vi.fn(),
 }));
 
 const handleUserMock = vi.hoisted(() => vi.fn());
+
+/** security 域密封/解封替身（uitest-storage-state 读侧与 R40 解封失败路径
+ *  的确定性控制面；缺省恒等——入什么返什么） */
+const secretFieldMock = vi.hoisted(() => ({
+  sealSecret: vi.fn(async (_field: string, value: string | null) => value),
+  openSecret: vi.fn(async (_field: string, stored: string | null) => stored),
+}));
+vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
 /** BrowserWindow 替身：getAllWindows 按测试配置返回假窗（观察流广播捕获） */
 const browserWindowMock = vi.hoisted(() => ({
@@ -147,6 +165,8 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     stepsJson: '[{"kind":"goto","url":"/"}]',
     tagsJson: null,
     enabled: true,
+    credentialId: null,
+    storageStateRelPath: null,
     ...overrides,
   };
 }
@@ -518,6 +538,203 @@ describe("replayCase 参数化 triggerType（automation 复用）", () => {
       failedSteps: 0,
       totalSteps: 1,
       error: null,
+    });
+  });
+});
+
+/** 重放读侧登录态（三期 T4，R40 一期欠账补建）：用例行 credentialId ??
+ *  storageStateRelPath 两源回落——vault 解封→数据根临时文件→finally 删
+ *  →touch；解封失败匿名照跑（Review Focus 4）；relPath 直读；automation
+ *  schedule 触发同链零分支自动继承。 */
+describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
+  /** openEphemeral 消费点桩：记录临时文件在消费瞬间的存在性与内容 */
+  function stubEphemeralCapture() {
+    let pathAtEphemeral: string | undefined;
+    let contentAtEphemeral: string | null = null;
+    hostMock.openEphemeral.mockImplementation(
+      async (o: { storageStatePath?: string } = {}) => {
+        pathAtEphemeral = o?.storageStatePath;
+        contentAtEphemeral =
+          o?.storageStatePath && existsSync(o.storageStatePath)
+            ? readFileSync(o.storageStatePath, "utf8")
+            : null;
+        const fake = makeFakePage();
+        return { page: fake, close: vi.fn(async () => {}) };
+      },
+    );
+    return {
+      get path() {
+        return pathAtEphemeral;
+      },
+      get content() {
+        return contentAtEphemeral;
+      },
+    };
+  }
+
+  it("credentialId 命中：解封→数据根 uitest/tmp/ 临时文件喂 openEphemeral→finally 删→touchCredentialUsed", async () => {
+    const stateJson = JSON.stringify({
+      cookies: [{ name: "sid", value: "abc" }],
+      origins: [],
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 66 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(stateJson);
+    const cap = stubEphemeralCapture();
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await replayCase(UID, 5);
+
+    const used = cap.path;
+    expect(used).toBeDefined();
+    expect(used.startsWith(path.join(appDataHome(), "uitest", "tmp"))).toBe(
+      true,
+    );
+    expect(used.endsWith(".json")).toBe(true);
+    expect(cap.content).toBe(stateJson);
+    // 返回后 finally 已删临时文件（凭据内容不驻盘长存）
+    expect(existsSync(used)).toBe(false);
+    // 命中 vault 成功加载 → touch（裸 UPDATE 只写 lastUsedAt）
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE credentialRecord SET lastUsedAt = ? WHERE id = ? AND userId = ?",
+      expect.any(Date),
+      66,
+      UID,
+    );
+  });
+
+  it("解封失败（openSecret null）→ 跳过登录态匿名照跑不阻断（Review Focus 4），不 touch", async () => {
+    // 先 happy 桩后覆写行（stubHappyPath 内部默认行会覆盖先前 mock）
+    const { close, page } = stubHappyPath();
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 66 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(null);
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(page.__cdp.send).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("credentialId 指向他人/缺失凭据（repo null）→ 同款匿名照跑", async () => {
+    stubHappyPath();
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 77 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("无 credentialId 走 relPath 直读（数据根 join），不解封不 touch 不落临时文件", async () => {
+    const { close } = stubHappyPath();
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        credentialId: null,
+        storageStateRelPath: "uitest/storage-states/legacy.json",
+      }),
+    );
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({
+      storageStatePath: path.join(
+        appDataHome(),
+        "uitest",
+        "storage-states",
+        "legacy.json",
+      ),
+    });
+    expect(secretFieldMock.openSecret).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("两源皆无 → openEphemeral({}) 匿名重放（一期行为保持）", async () => {
+    stubHappyPath();
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
+    expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("automation schedule 触发同链继承（读侧零分支——定时批自动获得登录态）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 66 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(
+      JSON.stringify({ cookies: [{ name: "sid" }], origins: [] }),
+    );
+    const cap = stubEphemeralCapture();
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await replayCase(UID, 5, { triggerType: "schedule", observe: false });
+
+    expect(cap.path).toBeDefined();
+    expect(cap.path.startsWith(path.join(appDataHome(), "uitest", "tmp"))).toBe(
+      true,
+    );
+    expect(existsSync(cap.path)).toBe(false);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE credentialRecord SET lastUsedAt = ? WHERE id = ? AND userId = ?",
+      expect.any(Date),
+      66,
+      UID,
+    );
+  });
+
+  it("openEphemeral 失败窗口：已落临时文件仍被回收（不泄漏凭据内容）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 66 }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(
+      JSON.stringify({ cookies: [], origins: [] }),
+    );
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    let leakedPath: string | undefined;
+    hostMock.openEphemeral.mockImplementationOnce(
+      async (o: { storageStatePath?: string } = {}) => {
+        leakedPath = o?.storageStatePath;
+        throw new Error("launch timeout");
+      },
+    );
+
+    await expect(replayCase(UID, 5)).rejects.toThrow("launch timeout");
+
+    // openEphemeral 拒前临时文件已落盘；中断路径仍回收（rm force 幂等）
+    expect(leakedPath).toBeDefined();
+    expect(existsSync(leakedPath)).toBe(false);
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "error" }),
+      select: { caseId: true },
     });
   });
 });

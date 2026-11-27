@@ -7,7 +7,14 @@
  * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
  * UitestHost（launch mock）验端到端受控文案。
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +27,14 @@ import type {
   ToolDefinition,
 } from "../../electron/domains/ai/agent/file-tools";
 import type UitestRepo from "../../electron/domains/ai/uitest/uitest.repo";
+
+/** security 域密封/解封替身（vault 写侧与验证重放读侧的确定性控制面；
+ *  缺省恒等——入什么返什么） */
+const secretFieldMock = vi.hoisted(() => ({
+  sealSecret: vi.fn(async (_field: string, value: string | null) => value),
+  openSecret: vi.fn(async (_field: string, stored: string | null) => stored),
+}));
+vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
 /** 宽工具面（按名取用后以宽松 args 调 execute） */
 type AnyTool = ToolDefinition<Record<string, unknown>>;
@@ -97,12 +112,22 @@ function makeRepoMock() {
   return {
     createCase: vi.fn(async () => ({ id: 41 })),
     updateCase: vi.fn(async () => ({ id: 12 })),
+    getCase: vi.fn(async () => ({
+      id: 12,
+      name: "旧名",
+      credentialId: null,
+      storageStateRelPath: null,
+    })),
     lastRunOfCase: vi.fn(async () => null),
     createRun: vi.fn(async () => ({ id: 77 })),
     recordStepResult: vi.fn(async () => {}),
     finishRun: vi.fn(async () => {}),
     saveSessionScreenshot: vi.fn(async () => "uitest/session/5/shot-123.png"),
     saveStepScreenshot: vi.fn(async () => "uitest/runs/77/step-0.png"),
+    createCredential: vi.fn(async () => ({ id: 88 })),
+    updateCredentialBlob: vi.fn(async () => {}),
+    getCredential: vi.fn(async () => ({ sealedBlob: "enc:v1:SEALED" })),
+    touchCredentialUsed: vi.fn(async () => {}),
   };
 }
 
@@ -155,6 +180,8 @@ function makeHarness(
       ephemeralCloses.push(close);
       return { page: ephemeralPage, close };
     }),
+    // R41 写侧捕获源：缺省空登录态（既有用例语义保持——无凭据写入）
+    exportSessionStorageState: vi.fn(async () => null),
   };
   const host = hostMock as unknown as UitestHost;
   const repo = overrides.repo ?? makeRepoMock();
@@ -163,6 +190,7 @@ function makeHarness(
     repo: repo as unknown as typeof UitestRepo,
     shotsRootDir: () => tmpRoot,
     storageStatesDir: () => path.join(tmpRoot, "storage-states"),
+    baselinesDir: () => path.join(tmpRoot, "baselines"),
     ...(overrides.screencast
       ? {
           startScreencastFn: overrides.screencast.startScreencastFn,
@@ -323,6 +351,7 @@ describe("uitest_open", () => {
       repo: repo as unknown as typeof UitestRepo,
       shotsRootDir: () => tmpRoot,
       storageStatesDir: () => statesDir,
+      baselinesDir: () => path.join(tmpRoot, "baselines"),
     });
     const open = tools.find((t) => t.name === "uitest_open") as AnyTool;
 
@@ -924,5 +953,343 @@ describe("uitest_close", () => {
     expect(sc.stop).not.toHaveBeenCalled();
     await byName("uitest_close").execute(CTX, {});
     expect(sc.stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+/** 三期 T4 vault 写侧（R34/R40/R41）+ 验证重放读侧（R40）：save_case 导出
+ *  活会话登录态——空态跳过不铸；首存新铸（缺省名 <用例名>-<月日>）；更新
+ *  模式已有 credentialId 就地刷新 id 不变；用例行落 credentialId 不落
+ *  relPath；验证重放按保存后用例行同 replayCase 语义解析登录态。 */
+describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
+  const STATE = JSON.stringify({
+    cookies: [{ name: "sid", value: "abc" }],
+    origins: [],
+  });
+
+  it("空登录态（export null）→ 跳过铸凭据，用例行不落 credentialId/relPath", async () => {
+    const { byName, repo, hostMock } = makeHarness();
+    hostMock.exportSessionStorageState.mockResolvedValue(null);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "匿名用例",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(repo.createCredential).not.toHaveBeenCalled();
+    expect(repo.updateCredentialBlob).not.toHaveBeenCalled();
+    const input = repo.createCase.mock.calls[0][0];
+    expect(input.credentialId).toBeUndefined();
+    expect("storageStateRelPath" in input).toBe(false);
+  });
+
+  it("首存新铸：export→sealSecret→createCredential（缺省名 <用例名>-<月日>）→createCase 带 credentialId", async () => {
+    const { byName, repo, hostMock } = makeHarness();
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:SEALED");
+    repo.createCredential.mockResolvedValueOnce({ id: 88 });
+    // 验证重放读侧按保存后用例行解封同一密封 blob（replayCase 同语义）
+    secretFieldMock.openSecret.mockResolvedValueOnce(STATE);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(secretFieldMock.sealSecret).toHaveBeenCalledWith(
+      "uitest.credential",
+      STATE,
+    );
+    expect(repo.createCredential).toHaveBeenCalledTimes(1);
+    const [userId, credName, sealed] = repo.createCredential.mock.calls[0];
+    expect(userId).toBe(3);
+    expect(credName).toMatch(/^登录冒烟-\d{4}$/);
+    expect(sealed).toBe("enc:v1:SEALED");
+    expect(repo.createCase.mock.calls[0][0]).toMatchObject({
+      credentialId: 88,
+    });
+    expect(
+      repo.createCase.mock.calls[0][0].storageStateRelPath,
+    ).toBeUndefined();
+  });
+
+  it("credentialName 参数覆写缺省自动名", async () => {
+    const { byName, repo, hostMock } = makeHarness();
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    repo.createCredential.mockResolvedValueOnce({ id: 88 });
+    secretFieldMock.openSecret.mockResolvedValueOnce(STATE);
+
+    await byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+      credentialName: "共享登录",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(repo.createCredential.mock.calls[0][1]).toBe("共享登录");
+  });
+
+  it("更新模式用例已有 credentialId → 就地刷新 blob id 不变，不新铸（R41 一处重录多用例生效）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      credentialId: 88,
+      storageStateRelPath: null,
+    });
+    const { byName, hostMock } = makeHarness({ repo });
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:NEW");
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "更新",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(repo.updateCredentialBlob).toHaveBeenCalledWith(3, 88, "enc:v1:NEW");
+    expect(repo.createCredential).not.toHaveBeenCalled();
+    // updateCase patch 不带 credentialId（引用不变无需回写）
+    expect(repo.updateCase.mock.calls[0][2].credentialId).toBeUndefined();
+  });
+
+  it("更新模式用例无 credentialId → 新铸并回写 credentialId（不落 relPath）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      credentialId: null,
+      storageStateRelPath: "uitest/storage-states/legacy.json",
+    });
+    const { byName, hostMock } = makeHarness({ repo });
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:SEALED");
+    repo.createCredential.mockResolvedValueOnce({ id: 90 });
+    secretFieldMock.openSecret.mockResolvedValueOnce(STATE);
+
+    await byName("uitest_save_case").execute(CTX, {
+      name: "更新",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(repo.createCredential).toHaveBeenCalledTimes(1);
+    expect(repo.updateCase).toHaveBeenCalledWith(
+      12,
+      3,
+      expect.objectContaining({ credentialId: 90 }),
+    );
+    // 存量 relPath 不回写不动（写侧单轨 vault，relPath 只读）
+    expect(
+      repo.updateCase.mock.calls[0][2].storageStateRelPath,
+    ).toBeUndefined();
+  });
+
+  it("更新模式会话空登录态 → vault 不动、既有绑定保留", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      credentialId: 88,
+      storageStateRelPath: null,
+    });
+    const { byName, hostMock } = makeHarness({ repo });
+    hostMock.exportSessionStorageState.mockResolvedValue(null);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "更新",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(repo.createCredential).not.toHaveBeenCalled();
+    expect(repo.updateCredentialBlob).not.toHaveBeenCalled();
+    expect(repo.updateCase.mock.calls[0][2].credentialId).toBeUndefined();
+  });
+
+  it("验证重放读侧（R40）：按保存后用例行解析登录态，临时文件内容=解封明文，finally 删 + touch", async () => {
+    const { byName, repo, hostMock, ephemeralPage, ephemeralCloses } =
+      makeHarness();
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:SEALED");
+    repo.createCredential.mockResolvedValueOnce({ id: 88 });
+    // 保存后用例行（createCase 落 credentialId 88，getCase 回读）
+    repo.getCase.mockResolvedValue({
+      id: 41,
+      name: "登录冒烟",
+      credentialId: 88,
+      storageStateRelPath: null,
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(STATE);
+    let pathAtEphemeral: string | undefined;
+    let contentAtEphemeral: string | null = null;
+    hostMock.openEphemeral.mockImplementation(
+      async (o: { storageStatePath?: string } = {}) => {
+        pathAtEphemeral = o?.storageStatePath;
+        contentAtEphemeral =
+          o?.storageStatePath && existsSync(o.storageStatePath)
+            ? readFileSync(o.storageStatePath, "utf8")
+            : null;
+        const close = vi.fn(async () => {});
+        ephemeralCloses.push(close);
+        return { page: ephemeralPage, close };
+      },
+    );
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(pathAtEphemeral).toBeDefined();
+    expect(
+      pathAtEphemeral.startsWith(path.join(tmpRoot, "uitest", "tmp")),
+    ).toBe(true);
+    expect(contentAtEphemeral).toBe(STATE);
+    expect(existsSync(pathAtEphemeral)).toBe(false);
+    expect(repo.touchCredentialUsed).toHaveBeenCalledWith(3, 88);
+    expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("vault 写入失败 → 同「保存用例失败」收口（用例不带着半截凭据状态出去）", async () => {
+    const repo = makeRepoMock();
+    repo.createCredential.mockRejectedValue(new Error("db locked"));
+    const { byName, hostMock } = makeHarness({ repo });
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("保存用例失败");
+    expect(repo.createCase).not.toHaveBeenCalled();
+  });
+});
+
+/** 台账裁定（T2 评审 Ruling，T4 落实）：save_case 同步验证注入捕获模式
+ *  visual ctx——loadBaseline 恒 null（首跑捕获语义）；update 模式写真基线
+ *  目录 write-through（repo.updateCase 已清基线=重录重捕获语义顺）；create
+ *  模式内存 stash 待保存完成后 flush（detail「已捕获基线」保真）；
+ *  saveDiff no-op（捕获模式无比对）。 */
+describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () => {
+  /** 双视觉步：第二个 screenshot 步截图瞬间检查 step-1.png 是否已在盘上
+   *  ——write-through（已有）与 stash（未有）的唯一可观测分野 */
+  const VISUAL_STEPS = [
+    { kind: "goto", url: "https://example.com/" },
+    { kind: "expect", matcher: "screenshot", args: {} },
+    { kind: "expect", matcher: "screenshot", args: {} },
+  ];
+
+  function watchBaselineDuringReplay(
+    ephemeralPage: ReturnType<typeof makePage>,
+    caseDir: string,
+  ) {
+    let calls = 0;
+    let fileDuringReplay: boolean | null = null;
+    ephemeralPage.screenshot.mockImplementation(async () => {
+      calls += 1;
+      if (calls === 2) {
+        fileDuringReplay = existsSync(path.join(caseDir, "step-1.png"));
+      }
+      return Buffer.from("viewport-png");
+    });
+    return {
+      get during() {
+        return fileDuringReplay;
+      },
+    };
+  }
+
+  it("create 模式：replay 期间不落盘（stash），保存完成 flush 到真目录", async () => {
+    const { byName, ephemeralPage } = makeHarness();
+    const caseDir = path.join(tmpRoot, "baselines", "41");
+    const watch = watchBaselineDuringReplay(ephemeralPage, caseDir);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "视觉冒烟",
+      steps: VISUAL_STEPS,
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(toolResultText(out)).toContain("3/3");
+    expect(watch.during).toBe(false);
+    // flush 后两步基线全落盘
+    expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(true);
+  });
+
+  it("update 模式：真基线目录 write-through（重录重捕获语义顺）", async () => {
+    const repo = makeRepoMock();
+    const { byName, ephemeralPage } = makeHarness({ repo });
+    const caseDir = path.join(tmpRoot, "baselines", "12");
+    const watch = watchBaselineDuringReplay(ephemeralPage, caseDir);
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "视觉更新",
+      caseId: 12,
+      steps: VISUAL_STEPS,
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(toolResultText(out)).toContain("3/3");
+    expect(watch.during).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(true);
+  });
+
+  it("无 screenshot 步 → 不建基线目录（visual ctx 无副作用）", async () => {
+    const { byName } = makeHarness();
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "无视觉",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(existsSync(path.join(tmpRoot, "baselines"))).toBe(false);
+  });
+
+  it("视觉步捕获 detail 保真（已捕获基线）——runner 首跑捕获语义贯通", async () => {
+    const { byName, repo } = makeHarness();
+    await byName("uitest_save_case").execute(CTX, {
+      name: "视觉冒烟",
+      steps: VISUAL_STEPS,
+    });
+    // 捕获分支步 passed（无 diff 无 fail），run 收口 passed
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed" }),
+    );
+  });
+});
+
+/** R42 工具面钉：uitest_expect 不支持 screenshot matcher（会话内无基线
+ *  语义）；save_case 描述补视觉断言与凭据捕获说明。 */
+describe("R42 工具面钉（会话内无基线语义）", () => {
+  it("uitest_expect matcher 枚举显式不含 screenshot", () => {
+    const { byName } = makeHarness();
+    const ok = byName("uitest_expect").parameters.safeParse({
+      matcher: "text",
+      args: { text: "x" },
+    });
+    expect(ok.success).toBe(true);
+    const bad = byName("uitest_expect").parameters.safeParse({
+      matcher: "screenshot",
+      args: {},
+    });
+    expect(bad.success).toBe(false);
+  });
+
+  it("save_case 描述注明视觉断言语义与凭据捕获（credentialName）", () => {
+    const { byName } = makeHarness();
+    const desc = byName("uitest_save_case").description;
+    expect(desc).toContain("screenshot");
+    expect(desc).toContain("基线");
+    expect(desc).toContain("credentialName");
   });
 });

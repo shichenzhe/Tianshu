@@ -11,7 +11,17 @@
  *   自带输入片段，不可透传）；预检/建 context/newPage 失败均不破坏既有
  *   会话（newPage 失败回收新 context 后原样抛）；重开同 session 待新
  *   page 就绪后关旧 page/context 再替换；
- * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新拉起。
+ * - 两入口（openSession/openEphemeral）context 显式 viewport 1280x720
+ *   （三期 R28 截图确定性：基线绑定本机视口尺寸，显式化防 Playwright
+ *   默认值漂移）；
+ * - openEphemeral 独立于会话槽位（T8 裁定增补），三期 R40 增可选
+ *   storageStatePath（与 openSession 同款预检+透传，重放登录态链）；
+ * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新
+ *   拉起；
+ * - exportSessionStorageState（三期 R41 写侧捕获源）：活会话 context
+ *   storageState() 导出 JSON 串；空态（cookies+origins 全空）返回 null
+ *   ——save_case 空登录态跳过铸凭据的判定源；无会话同 null；storageState()
+ *   异常原样上抛（调用方自行降级）。
  */
 import { readFile } from "node:fs/promises";
 import type { Browser, BrowserContext, Page } from "playwright-core";
@@ -21,8 +31,16 @@ import type { BinaryResolution } from "./binary-resolver";
 /** playwright Browser 裁剪的最小宿主消费面 */
 export type PlaywrightBrowserLike = Pick<Browser, "newContext" | "close">;
 
-/** playwright BrowserContext 裁剪（newPage 返回完整 Page） */
-export type PlaywrightContextLike = Pick<BrowserContext, "newPage" | "close">;
+/** playwright BrowserContext 裁剪（newPage 返回完整 Page；storageState
+ *  供 exportSessionStorageState 导出登录态，三期 R41） */
+export type PlaywrightContextLike = Pick<
+  BrowserContext,
+  "newPage" | "close" | "storageState"
+>;
+
+/** context 显式视口（三期 R28 截图确定性：视觉基线绑定本机 1280x720，
+ *  尺寸漂移即过期重捕获——显式传入防 Playwright 默认值变化） */
+const CONTEXT_VIEWPORT = { width: 1280, height: 720 } as const;
 
 /** 宿主内部 page 面：core PlaywrightPageLike（T8 driver 消费）+ close */
 type HostPageLike = PlaywrightPageLike & Pick<Page, "close">;
@@ -98,9 +116,10 @@ export class UitestHost {
     }
     const browser = await this.obtainBrowser();
     const previous = this.sessions.get(sessionId);
-    const context = await browser.newContext(
-      o.storageStatePath ? { storageState: o.storageStatePath } : undefined,
-    );
+    const context = await browser.newContext({
+      ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+      viewport: CONTEXT_VIEWPORT,
+    });
     let page: HostPageLike;
     try {
       page = await context.newPage();
@@ -120,14 +139,22 @@ export class UitestHost {
   }
 
   /** 开临时上下文（T8 裁定增补）：独立于会话槽位——save_case 同步验证
-   *  重放用，避免冲掉会话活 context；close 收口 page+context（不动
-   *  browser）。newPage 失败回收新 context 后原样抛错（防泄漏）。 */
-  async openEphemeral(): Promise<{
+   *  重放用，避免冲掉会话活 context；三期 R40 增可选 storageStatePath
+   *  （与 openSession 同款预检+透传，重放登录态链）；close 收口 page+
+   *  context（不动 browser）。newPage 失败回收新 context 后原样抛错
+   *  （防泄漏）。 */
+  async openEphemeral(o: { storageStatePath?: string } = {}): Promise<{
     page: PlaywrightPageLike;
     close(): Promise<void>;
   }> {
+    if (o.storageStatePath) {
+      await UitestHost.assertStorageStateUsable(o.storageStatePath);
+    }
     const browser = await this.obtainBrowser();
-    const context = await browser.newContext();
+    const context = await browser.newContext({
+      ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+      viewport: CONTEXT_VIEWPORT,
+    });
     let page: HostPageLike;
     try {
       page = await context.newPage();
@@ -136,6 +163,20 @@ export class UitestHost {
       throw cause;
     }
     return { page, close: () => closeRecord({ page, context }) };
+  }
+
+  /**
+   * 导出会话登录态（三期 R41 vault 写侧捕获源）：活会话 context
+   * storageState() 串行化为 JSON；空态（cookies+origins 全空）返回 null
+   * ——调用方（save_case）据此跳过铸凭据，防空记录灌水；无会话/已关同
+   * null；context.storageState() 异常原样上抛（调用方自行降级）。
+   */
+  async exportSessionStorageState(sessionId: number): Promise<string | null> {
+    const record = this.sessions.get(sessionId);
+    if (!record) return null;
+    const state = await record.context.storageState();
+    if (state.cookies.length === 0 && state.origins.length === 0) return null;
+    return JSON.stringify(state);
   }
 
   /** 关单会话（page+context，幂等；不动 browser） */

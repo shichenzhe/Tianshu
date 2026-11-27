@@ -43,7 +43,9 @@ export default class UitestRepo {
     });
   }
 
-  /** 建用例：可选字段缺省归一 null（enabled/storageState 等走列默认） */
+  /** 建用例：可选字段缺省归一 null（enabled/storageState 等走列默认）。
+   *  credentialId 三期（R33 写侧单轨 vault）：save_case 铸凭据后落引用，
+   *  不落 relPath（读侧 credentialId ?? relPath 回落） */
   static async createCase(input: {
     userId: number;
     workspaceId: number;
@@ -52,6 +54,7 @@ export default class UitestRepo {
     baseUrl?: string;
     stepsJson: string;
     tagsJson?: string;
+    credentialId?: number;
   }): Promise<TestCaseRow> {
     return prisma.testCase.create({
       data: {
@@ -62,6 +65,9 @@ export default class UitestRepo {
         baseUrl: input.baseUrl ?? null,
         stepsJson: input.stepsJson,
         tagsJson: input.tagsJson ?? null,
+        ...(input.credentialId !== undefined
+          ? { credentialId: input.credentialId }
+          : {}),
       },
     });
   }
@@ -70,7 +76,9 @@ export default class UitestRepo {
    *  清基线单点（三期 R29）：stepsJson 值变更时先清该用例基线目录再落
    *  库——save_case（uitest-tools）与 uitest:caseUpdate（uitest-ipc）两
    *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
-   *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获） */
+   *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获）。
+   *  credentialId（三期）：save_case 更新模式新铸凭据后回写引用（IPC
+   *  caseUpdate 白名单不含此键——凭据引用只经 vault 写侧变更） */
   static async updateCase(
     id: number,
     userId: number,
@@ -81,6 +89,7 @@ export default class UitestRepo {
       stepsJson?: string;
       tagsJson?: string;
       enabled?: boolean;
+      credentialId?: number;
     },
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({
@@ -285,6 +294,19 @@ export default class UitestRepo {
     return prisma.credentialRecord.create({
       data: { userId, name, sealedBlob: sealed },
       select: { id: true },
+    });
+  }
+
+  /** 单条凭据取密封 blob（三期 R40 重放读侧，resolveStorageState 消费）：
+   *  非本人/不存在返回 null（同 getCase 口径不泄露存在性）；解封在
+   *  security 域 openSecret（repo 只存不解） */
+  static async getCredential(
+    userId: number,
+    id: number,
+  ): Promise<{ sealedBlob: string } | null> {
+    return prisma.credentialRecord.findFirst({
+      where: { id, userId },
+      select: { sealedBlob: true },
     });
   }
 

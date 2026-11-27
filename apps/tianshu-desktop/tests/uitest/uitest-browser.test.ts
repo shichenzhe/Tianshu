@@ -4,6 +4,9 @@
  * （不回显文件内容）、closeSession/dispose 全量收口、resolveBinary
  * 注入时 executablePath/channel 二选一透传 launch。launch 闭包 mock
  * （browser/context/page 各自独立实例，隔离断言的 Review Focus 侧证）。
+ * 三期 T4：openEphemeral storageState 透传（R40）、两入口显式 viewport
+ * 1280x720（R28）、exportSessionStorageState 空态 null/有态 JSON 串
+ * （R41 写侧捕获源）。
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +26,7 @@ interface PageMock {
 interface ContextMock {
   newPage: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
+  storageState: ReturnType<typeof vi.fn>;
 }
 
 interface BrowserMock {
@@ -30,8 +34,17 @@ interface BrowserMock {
   close: ReturnType<typeof vi.fn>;
 }
 
-/** 装配 browser mock + 其名下的 context/page 记录（各自独立实例，隔离断言侧证） */
-function makeBrowserMock(): BrowserMock & {
+/** 装配 browser mock + 其名下的 context/page 记录（各自独立实例，隔离断言侧证）。
+ *  o.storageState 返回值配置 context.storageState()（exportSessionStorageState
+ *  消费面）；缺省空态 { cookies: [], origins: [] } */
+function makeBrowserMock(
+  o: {
+    storageState?: () => Promise<{
+      cookies: Array<Record<string, unknown>>;
+      origins: Array<Record<string, unknown>>;
+    }>;
+  } = {},
+): BrowserMock & {
   pages: PageMock[];
   contexts: ContextMock[];
 } {
@@ -47,6 +60,8 @@ function makeBrowserMock(): BrowserMock & {
             return page;
           }),
           close: vi.fn(async () => {}),
+          storageState:
+            o.storageState ?? vi.fn(async () => ({ cookies: [], origins: [] })),
         };
         contexts.push(context);
         return context;
@@ -59,8 +74,15 @@ function makeBrowserMock(): BrowserMock & {
 }
 
 /** host + launch mock + browser 记录 */
-function makeHarness() {
-  const browser = makeBrowserMock();
+function makeHarness(
+  o: {
+    storageState?: () => Promise<{
+      cookies: Array<Record<string, unknown>>;
+      origins: Array<Record<string, unknown>>;
+    }>;
+  } = {},
+) {
+  const browser = makeBrowserMock(o);
   const launch = vi.fn(async () => browser as unknown as PlaywrightBrowserLike);
   const host = new UitestHost({ launch });
   return {
@@ -114,7 +136,7 @@ describe("UitestHost 会话生命周期", () => {
     expect(browser.newContext).toHaveBeenCalledTimes(2);
   });
 
-  it("storageState 合法文件 → newContext 透传路径", async () => {
+  it("storageState 合法文件 → newContext 透传路径 + 显式 viewport（R28）", async () => {
     const { host, browser } = makeHarness();
     const statePath = path.join(workDir, "state.json");
     writeFileSync(statePath, JSON.stringify({ cookies: [], origins: [] }));
@@ -123,6 +145,7 @@ describe("UitestHost 会话生命周期", () => {
 
     expect(browser.newContext).toHaveBeenCalledWith({
       storageState: statePath,
+      viewport: { width: 1280, height: 720 },
     });
   });
 
@@ -324,6 +347,124 @@ describe("UitestHost 临时上下文（openEphemeral，T8 裁定增补）", () =
 
     await expect(host.openEphemeral()).rejects.toThrow("newPage 失败");
     expect(contextClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("openEphemeral storageState 合法文件 → newContext 透传 + 显式 viewport（R40/R28）", async () => {
+    const { host, browser } = makeHarness();
+    const statePath = path.join(workDir, "replay-state.json");
+    writeFileSync(statePath, JSON.stringify({ cookies: [], origins: [] }));
+
+    await host.openEphemeral({ storageStatePath: statePath });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      storageState: statePath,
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("openEphemeral storageState 非法 JSON → 受控报错不回显内容、browser 未启动（openSession 同款预检）", async () => {
+    const { host, launch, browser } = makeHarness();
+    const statePath = path.join(workDir, "broken.json");
+    writeFileSync(statePath, '{"broken": "CANARY-SECRET-9f2a"');
+
+    let caught: unknown;
+    try {
+      await host.openEphemeral({ storageStatePath: statePath });
+    } catch (err) {
+      caught = err;
+    }
+
+    const message = (caught as Error)?.message ?? "";
+    expect(message).toBe("storageState 文件不可用: 内容不是合法 JSON");
+    expect(message).not.toContain("CANARY-SECRET-9f2a");
+    expect(launch).not.toHaveBeenCalled();
+    expect(browser.newContext).not.toHaveBeenCalled();
+  });
+
+  it("openEphemeral storageState 文件缺失 → 同款受控报错（含错误码）", async () => {
+    const { host } = makeHarness();
+
+    await expect(
+      host.openEphemeral({
+        storageStatePath: path.join(workDir, "absent.json"),
+      }),
+    ).rejects.toThrow(/storageState 文件不可用: ENOENT/);
+  });
+
+  it("两入口 context 显式 viewport 1280x720（R28 防漂移；无 storageState 也传）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openSession(1, {});
+    await host.openEphemeral();
+
+    expect(browser.newContext).toHaveBeenNthCalledWith(1, {
+      viewport: { width: 1280, height: 720 },
+    });
+    expect(browser.newContext).toHaveBeenNthCalledWith(2, {
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+});
+
+describe("UitestHost exportSessionStorageState（三期 T4，R41 写侧捕获源）", () => {
+  it("无会话/已关闭会话 → null", async () => {
+    const { host } = makeHarness();
+    await expect(host.exportSessionStorageState(99)).resolves.toBeNull();
+
+    await host.openSession(1, {});
+    await host.closeSession(1);
+    await expect(host.exportSessionStorageState(1)).resolves.toBeNull();
+  });
+
+  it("空态（cookies+origins 全空）→ null（空登录态跳过铸凭据的判定源）", async () => {
+    const { host, contexts } = makeHarness();
+    await host.openSession(5, {});
+
+    const out = await host.exportSessionStorageState(5);
+
+    expect(out).toBeNull();
+    expect(contexts[0].storageState).toHaveBeenCalledTimes(1);
+  });
+
+  it("有登录态 → JSON 串（parse 还原 cookies/origins）", async () => {
+    const state = {
+      cookies: [{ name: "sid", value: "abc" }],
+      origins: [{ origin: "https://example.com", localStorage: [] }],
+    };
+    const { host } = makeHarness({
+      storageState: vi.fn(async () => state),
+    });
+    await host.openSession(5, {});
+
+    const raw = await host.exportSessionStorageState(5);
+
+    expect(raw).not.toBeNull();
+    expect(JSON.parse(raw as string)).toEqual(state);
+  });
+
+  it("非空判定只认两源并存：origins 非空 cookies 空 → 照常导出", async () => {
+    const state = { cookies: [], origins: [{ origin: "https://x.com" }] };
+    const { host } = makeHarness({
+      storageState: vi.fn(async () => state),
+    });
+    await host.openSession(5, {});
+
+    const raw = await host.exportSessionStorageState(5);
+
+    expect(JSON.parse(raw as string)).toEqual(state);
+  });
+
+  it("context.storageState() 拒绝 → 原样上抛（调用方 save_case 自行降级跳过）", async () => {
+    const { host } = makeHarness({
+      storageState: vi.fn(async () => {
+        throw new Error("context already closed");
+      }),
+    });
+    await host.openSession(5, {});
+
+    await expect(host.exportSessionStorageState(5)).rejects.toThrow(
+      "context already closed",
+    );
   });
 });
 

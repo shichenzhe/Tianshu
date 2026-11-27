@@ -3462,6 +3462,7 @@ export const AutomationTaskScalarFieldEnum = {
   targetKind: 'targetKind',
   graphId: 'graphId',
   eventJson: 'eventJson',
+  uitestTargetJson: 'uitestTargetJson',
   projectId: 'projectId',
   userId: 'userId',
   createdAt: 'createdAt',
@@ -3485,6 +3486,7 @@ export const AutomationRunScalarFieldEnum = {
   graphId: 'graphId',
   graphTrace: 'graphTrace',
   graphJsonSnapshot: 'graphJsonSnapshot',
+  uitestResultJson: 'uitestResultJson',
   error: 'error',
   startedAt: 'startedAt',
   finishedAt: 'finishedAt'

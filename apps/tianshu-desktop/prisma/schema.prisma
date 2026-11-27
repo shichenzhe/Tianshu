@@ -229,32 +229,33 @@ model skillStat {
 }
 
 model automationTask {
-  id           Int       @id @default(autoincrement())
-  name         String
-  prompt       String
-  workspaceId  Int
-  modelId      Int
-  temperature  Float?
-  scheduleJson String
-  scheduleText String
-  startAt      DateTime?
-  endAt        DateTime?
-  missedPolicy String    @default("skip")
-  catchUpLimit Int       @default(1) // 错过补跑上限（missedPolicy=catchUpOnce 时生效，批3A；1=既有只补一次）
-  accessMode   String    @default("default")
-  enabled      Boolean   @default(true)
-  status       String    @default("active")
-  statusNote   String?
-  lastRunAt    DateTime?
-  nextRunAt    DateTime?
-  templateSlug String?
-  targetKind   String    @default("prompt") // prompt | graph
-  graphId      Int?      // targetKind=graph 时必填；引用 graphDefinition.id
-  eventJson    String?   // 事件触发配置，与 scheduleJson 可并存
-  projectId    Int?      // NULL = 全局任务（子系统 E）
-  userId       Int?      // v12 多用户隔离
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id               Int       @id @default(autoincrement())
+  name             String
+  prompt           String
+  workspaceId      Int
+  modelId          Int
+  temperature      Float?
+  scheduleJson     String
+  scheduleText     String
+  startAt          DateTime?
+  endAt            DateTime?
+  missedPolicy     String    @default("skip")
+  catchUpLimit     Int       @default(1) // 错过补跑上限（missedPolicy=catchUpOnce 时生效，批3A；1=既有只补一次）
+  accessMode       String    @default("default")
+  enabled          Boolean   @default(true)
+  status           String    @default("active")
+  statusNote       String?
+  lastRunAt        DateTime?
+  nextRunAt        DateTime?
+  templateSlug     String?
+  targetKind       String    @default("prompt") // prompt | graph | uitest
+  graphId          Int?      // targetKind=graph 时必填；引用 graphDefinition.id
+  eventJson        String?   // 事件触发配置，与 scheduleJson 可并存
+  uitestTargetJson String?   // targetKind=uitest 目标快照 JSON：{ caseIds, failFast, observe }（uitest 二期 spec §2，R15/R18）
+  projectId        Int?      // NULL = 全局任务（子系统 E）
+  userId           Int?      // v12 多用户隔离
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
   @@index([enabled])
   @@index([projectId], map: "automation_task_projectId_index")
@@ -275,6 +276,7 @@ model automationRun {
   graphId          Int?   // 图运行（试运行 taskId=null）
   graphTrace       String? // 节点级轨迹 JSON（spec §4）
   graphJsonSnapshot String? // 执行时 graphJson 快照（批1C 改进项 3：图改后历史轨迹/节点行可对照当时结构；截 64KB）
+  uitestResultJson  String? // 定时回归聚合结果 JSON（uitest 二期 spec §2：[{ caseId, caseName, runId?, status, ... }]，R23；截 64KB）
   error            String?
   startedAt        DateTime  @default(now())
   finishedAt       DateTime?

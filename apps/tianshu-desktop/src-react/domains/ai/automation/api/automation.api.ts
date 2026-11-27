@@ -48,8 +48,8 @@ export type RunStatus =
 export type TriggerType =
   "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
 
-/** 任务执行体(prompt 单模型 | graph 编排) */
-export type TaskTargetKind = "prompt" | "graph";
+/** 任务执行体(prompt 单模型 | graph 编排 | uitest 定时回归) */
+export type TaskTargetKind = "prompt" | "graph" | "uitest";
 
 /** 事件触发配置(spec §5)：appStarted 启动即发；taskFinished 链式——
  * 目标任务/图运行结束按 on 匹配触发。JSON 序列存 automationTask.eventJson */
@@ -107,6 +107,9 @@ export interface TaskCreateParams {
   /** 缺省 prompt；graph 任务模型在各节点，modelId 允许 0 占位提交 */
   targetKind?: TaskTargetKind;
   graphId?: number;
+  /** targetKind=uitest 目标快照 JSON（{ caseIds, failFast, observe } 序列，
+   *  R15 显式快照）；uitest 臂必带，prompt/graph 缺省不写（落库归一 null） */
+  uitestTargetJson?: string;
   /** EventTriggerConfig 的 JSON 序列，缺省不配置事件触发 */
   eventJson?: string;
   schedule: ScheduleConfig;

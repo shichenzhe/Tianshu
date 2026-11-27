@@ -52,8 +52,9 @@ export type AutomationSource = "local" | "project";
 export type MissedPolicy = "skip" | "catchUpOnce";
 export type AccessMode = "default" | "full";
 
-/** 任务执行体（prompt 单模型 | graph 编排） */
-export type TaskTargetKind = "prompt" | "graph";
+/** 任务执行体（prompt 单模型 | graph 编排 | uitest 定时回归，uitest 二期
+ * spec 2026-11-27 §2——server 端执行为独立后续 spec，wire 类型先行） */
+export type TaskTargetKind = "prompt" | "graph" | "uitest";
 
 /** 前端图记录（nodeCount 由 graphJson 派生，坏 JSON 容错 0，列表卡片直显） */
 export interface GraphRecord {

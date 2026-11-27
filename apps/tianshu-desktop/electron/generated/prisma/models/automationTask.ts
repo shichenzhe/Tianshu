@@ -71,6 +71,7 @@ export type AutomationTaskMinAggregateOutputType = {
   targetKind: string | null
   graphId: number | null
   eventJson: string | null
+  uitestTargetJson: string | null
   projectId: number | null
   userId: number | null
   createdAt: Date | null
@@ -100,6 +101,7 @@ export type AutomationTaskMaxAggregateOutputType = {
   targetKind: string | null
   graphId: number | null
   eventJson: string | null
+  uitestTargetJson: string | null
   projectId: number | null
   userId: number | null
   createdAt: Date | null
@@ -129,6 +131,7 @@ export type AutomationTaskCountAggregateOutputType = {
   targetKind: number
   graphId: number
   eventJson: number
+  uitestTargetJson: number
   projectId: number
   userId: number
   createdAt: number
@@ -182,6 +185,7 @@ export type AutomationTaskMinAggregateInputType = {
   targetKind?: true
   graphId?: true
   eventJson?: true
+  uitestTargetJson?: true
   projectId?: true
   userId?: true
   createdAt?: true
@@ -211,6 +215,7 @@ export type AutomationTaskMaxAggregateInputType = {
   targetKind?: true
   graphId?: true
   eventJson?: true
+  uitestTargetJson?: true
   projectId?: true
   userId?: true
   createdAt?: true
@@ -240,6 +245,7 @@ export type AutomationTaskCountAggregateInputType = {
   targetKind?: true
   graphId?: true
   eventJson?: true
+  uitestTargetJson?: true
   projectId?: true
   userId?: true
   createdAt?: true
@@ -356,6 +362,7 @@ export type AutomationTaskGroupByOutputType = {
   targetKind: string
   graphId: number | null
   eventJson: string | null
+  uitestTargetJson: string | null
   projectId: number | null
   userId: number | null
   createdAt: Date
@@ -408,6 +415,7 @@ export type automationTaskWhereInput = {
   targetKind?: Prisma.StringFilter<"automationTask"> | string
   graphId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   eventJson?: Prisma.StringNullableFilter<"automationTask"> | string | null
+  uitestTargetJson?: Prisma.StringNullableFilter<"automationTask"> | string | null
   projectId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   userId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   createdAt?: Prisma.DateTimeFilter<"automationTask"> | Date | string
@@ -437,6 +445,7 @@ export type automationTaskOrderByWithRelationInput = {
   targetKind?: Prisma.SortOrder
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   eventJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  uitestTargetJson?: Prisma.SortOrderInput | Prisma.SortOrder
   projectId?: Prisma.SortOrderInput | Prisma.SortOrder
   userId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -469,6 +478,7 @@ export type automationTaskWhereUniqueInput = Prisma.AtLeast<{
   targetKind?: Prisma.StringFilter<"automationTask"> | string
   graphId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   eventJson?: Prisma.StringNullableFilter<"automationTask"> | string | null
+  uitestTargetJson?: Prisma.StringNullableFilter<"automationTask"> | string | null
   projectId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   userId?: Prisma.IntNullableFilter<"automationTask"> | number | null
   createdAt?: Prisma.DateTimeFilter<"automationTask"> | Date | string
@@ -498,6 +508,7 @@ export type automationTaskOrderByWithAggregationInput = {
   targetKind?: Prisma.SortOrder
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   eventJson?: Prisma.SortOrderInput | Prisma.SortOrder
+  uitestTargetJson?: Prisma.SortOrderInput | Prisma.SortOrder
   projectId?: Prisma.SortOrderInput | Prisma.SortOrder
   userId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -535,6 +546,7 @@ export type automationTaskScalarWhereWithAggregatesInput = {
   targetKind?: Prisma.StringWithAggregatesFilter<"automationTask"> | string
   graphId?: Prisma.IntNullableWithAggregatesFilter<"automationTask"> | number | null
   eventJson?: Prisma.StringNullableWithAggregatesFilter<"automationTask"> | string | null
+  uitestTargetJson?: Prisma.StringNullableWithAggregatesFilter<"automationTask"> | string | null
   projectId?: Prisma.IntNullableWithAggregatesFilter<"automationTask"> | number | null
   userId?: Prisma.IntNullableWithAggregatesFilter<"automationTask"> | number | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"automationTask"> | Date | string
@@ -563,6 +575,7 @@ export type automationTaskCreateInput = {
   targetKind?: string
   graphId?: number | null
   eventJson?: string | null
+  uitestTargetJson?: string | null
   projectId?: number | null
   userId?: number | null
   createdAt?: Date | string
@@ -592,6 +605,7 @@ export type automationTaskUncheckedCreateInput = {
   targetKind?: string
   graphId?: number | null
   eventJson?: string | null
+  uitestTargetJson?: string | null
   projectId?: number | null
   userId?: number | null
   createdAt?: Date | string
@@ -620,6 +634,7 @@ export type automationTaskUpdateInput = {
   targetKind?: Prisma.StringFieldUpdateOperationsInput | string
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   eventJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestTargetJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -649,6 +664,7 @@ export type automationTaskUncheckedUpdateInput = {
   targetKind?: Prisma.StringFieldUpdateOperationsInput | string
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   eventJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestTargetJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -678,6 +694,7 @@ export type automationTaskCreateManyInput = {
   targetKind?: string
   graphId?: number | null
   eventJson?: string | null
+  uitestTargetJson?: string | null
   projectId?: number | null
   userId?: number | null
   createdAt?: Date | string
@@ -706,6 +723,7 @@ export type automationTaskUpdateManyMutationInput = {
   targetKind?: Prisma.StringFieldUpdateOperationsInput | string
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   eventJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestTargetJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -735,6 +753,7 @@ export type automationTaskUncheckedUpdateManyInput = {
   targetKind?: Prisma.StringFieldUpdateOperationsInput | string
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   eventJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestTargetJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   projectId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   userId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -764,6 +783,7 @@ export type automationTaskCountOrderByAggregateInput = {
   targetKind?: Prisma.SortOrder
   graphId?: Prisma.SortOrder
   eventJson?: Prisma.SortOrder
+  uitestTargetJson?: Prisma.SortOrder
   projectId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -804,6 +824,7 @@ export type automationTaskMaxOrderByAggregateInput = {
   targetKind?: Prisma.SortOrder
   graphId?: Prisma.SortOrder
   eventJson?: Prisma.SortOrder
+  uitestTargetJson?: Prisma.SortOrder
   projectId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -833,6 +854,7 @@ export type automationTaskMinOrderByAggregateInput = {
   targetKind?: Prisma.SortOrder
   graphId?: Prisma.SortOrder
   eventJson?: Prisma.SortOrder
+  uitestTargetJson?: Prisma.SortOrder
   projectId?: Prisma.SortOrder
   userId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -875,6 +897,7 @@ export type automationTaskSelect<ExtArgs extends runtime.Types.Extensions.Intern
   targetKind?: boolean
   graphId?: boolean
   eventJson?: boolean
+  uitestTargetJson?: boolean
   projectId?: boolean
   userId?: boolean
   createdAt?: boolean
@@ -904,6 +927,7 @@ export type automationTaskSelectCreateManyAndReturn<ExtArgs extends runtime.Type
   targetKind?: boolean
   graphId?: boolean
   eventJson?: boolean
+  uitestTargetJson?: boolean
   projectId?: boolean
   userId?: boolean
   createdAt?: boolean
@@ -933,6 +957,7 @@ export type automationTaskSelectUpdateManyAndReturn<ExtArgs extends runtime.Type
   targetKind?: boolean
   graphId?: boolean
   eventJson?: boolean
+  uitestTargetJson?: boolean
   projectId?: boolean
   userId?: boolean
   createdAt?: boolean
@@ -962,13 +987,14 @@ export type automationTaskSelectScalar = {
   targetKind?: boolean
   graphId?: boolean
   eventJson?: boolean
+  uitestTargetJson?: boolean
   projectId?: boolean
   userId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
 }
 
-export type automationTaskOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "prompt" | "workspaceId" | "modelId" | "temperature" | "scheduleJson" | "scheduleText" | "startAt" | "endAt" | "missedPolicy" | "catchUpLimit" | "accessMode" | "enabled" | "status" | "statusNote" | "lastRunAt" | "nextRunAt" | "templateSlug" | "targetKind" | "graphId" | "eventJson" | "projectId" | "userId" | "createdAt" | "updatedAt", ExtArgs["result"]["automationTask"]>
+export type automationTaskOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "name" | "prompt" | "workspaceId" | "modelId" | "temperature" | "scheduleJson" | "scheduleText" | "startAt" | "endAt" | "missedPolicy" | "catchUpLimit" | "accessMode" | "enabled" | "status" | "statusNote" | "lastRunAt" | "nextRunAt" | "templateSlug" | "targetKind" | "graphId" | "eventJson" | "uitestTargetJson" | "projectId" | "userId" | "createdAt" | "updatedAt", ExtArgs["result"]["automationTask"]>
 
 export type $automationTaskPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "automationTask"
@@ -996,6 +1022,7 @@ export type $automationTaskPayload<ExtArgs extends runtime.Types.Extensions.Inte
     targetKind: string
     graphId: number | null
     eventJson: string | null
+    uitestTargetJson: string | null
     projectId: number | null
     userId: number | null
     createdAt: Date
@@ -1445,6 +1472,7 @@ export interface automationTaskFieldRefs {
   readonly targetKind: Prisma.FieldRef<"automationTask", 'String'>
   readonly graphId: Prisma.FieldRef<"automationTask", 'Int'>
   readonly eventJson: Prisma.FieldRef<"automationTask", 'String'>
+  readonly uitestTargetJson: Prisma.FieldRef<"automationTask", 'String'>
   readonly projectId: Prisma.FieldRef<"automationTask", 'Int'>
   readonly userId: Prisma.FieldRef<"automationTask", 'Int'>
   readonly createdAt: Prisma.FieldRef<"automationTask", 'DateTime'>

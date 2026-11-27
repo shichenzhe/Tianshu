@@ -64,6 +64,7 @@ export type AutomationRunMinAggregateOutputType = {
   graphId: number | null
   graphTrace: string | null
   graphJsonSnapshot: string | null
+  uitestResultJson: string | null
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
@@ -83,6 +84,7 @@ export type AutomationRunMaxAggregateOutputType = {
   graphId: number | null
   graphTrace: string | null
   graphJsonSnapshot: string | null
+  uitestResultJson: string | null
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
@@ -102,6 +104,7 @@ export type AutomationRunCountAggregateOutputType = {
   graphId: number
   graphTrace: number
   graphJsonSnapshot: number
+  uitestResultJson: number
   error: number
   startedAt: number
   finishedAt: number
@@ -147,6 +150,7 @@ export type AutomationRunMinAggregateInputType = {
   graphId?: true
   graphTrace?: true
   graphJsonSnapshot?: true
+  uitestResultJson?: true
   error?: true
   startedAt?: true
   finishedAt?: true
@@ -166,6 +170,7 @@ export type AutomationRunMaxAggregateInputType = {
   graphId?: true
   graphTrace?: true
   graphJsonSnapshot?: true
+  uitestResultJson?: true
   error?: true
   startedAt?: true
   finishedAt?: true
@@ -185,6 +190,7 @@ export type AutomationRunCountAggregateInputType = {
   graphId?: true
   graphTrace?: true
   graphJsonSnapshot?: true
+  uitestResultJson?: true
   error?: true
   startedAt?: true
   finishedAt?: true
@@ -291,6 +297,7 @@ export type AutomationRunGroupByOutputType = {
   graphId: number | null
   graphTrace: string | null
   graphJsonSnapshot: string | null
+  uitestResultJson: string | null
   error: string | null
   startedAt: Date
   finishedAt: Date | null
@@ -333,6 +340,7 @@ export type automationRunWhereInput = {
   graphId?: Prisma.IntNullableFilter<"automationRun"> | number | null
   graphTrace?: Prisma.StringNullableFilter<"automationRun"> | string | null
   graphJsonSnapshot?: Prisma.StringNullableFilter<"automationRun"> | string | null
+  uitestResultJson?: Prisma.StringNullableFilter<"automationRun"> | string | null
   error?: Prisma.StringNullableFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"automationRun"> | Date | string | null
@@ -352,6 +360,7 @@ export type automationRunOrderByWithRelationInput = {
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   graphTrace?: Prisma.SortOrderInput | Prisma.SortOrder
   graphJsonSnapshot?: Prisma.SortOrderInput | Prisma.SortOrder
+  uitestResultJson?: Prisma.SortOrderInput | Prisma.SortOrder
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -374,6 +383,7 @@ export type automationRunWhereUniqueInput = Prisma.AtLeast<{
   graphId?: Prisma.IntNullableFilter<"automationRun"> | number | null
   graphTrace?: Prisma.StringNullableFilter<"automationRun"> | string | null
   graphJsonSnapshot?: Prisma.StringNullableFilter<"automationRun"> | string | null
+  uitestResultJson?: Prisma.StringNullableFilter<"automationRun"> | string | null
   error?: Prisma.StringNullableFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"automationRun"> | Date | string | null
@@ -393,6 +403,7 @@ export type automationRunOrderByWithAggregationInput = {
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   graphTrace?: Prisma.SortOrderInput | Prisma.SortOrder
   graphJsonSnapshot?: Prisma.SortOrderInput | Prisma.SortOrder
+  uitestResultJson?: Prisma.SortOrderInput | Prisma.SortOrder
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -420,6 +431,7 @@ export type automationRunScalarWhereWithAggregatesInput = {
   graphId?: Prisma.IntNullableWithAggregatesFilter<"automationRun"> | number | null
   graphTrace?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
   graphJsonSnapshot?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
+  uitestResultJson?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
   error?: Prisma.StringNullableWithAggregatesFilter<"automationRun"> | string | null
   startedAt?: Prisma.DateTimeWithAggregatesFilter<"automationRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"automationRun"> | Date | string | null
@@ -438,6 +450,7 @@ export type automationRunCreateInput = {
   graphId?: number | null
   graphTrace?: string | null
   graphJsonSnapshot?: string | null
+  uitestResultJson?: string | null
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
@@ -457,6 +470,7 @@ export type automationRunUncheckedCreateInput = {
   graphId?: number | null
   graphTrace?: string | null
   graphJsonSnapshot?: string | null
+  uitestResultJson?: string | null
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
@@ -475,6 +489,7 @@ export type automationRunUpdateInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   graphTrace?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   graphJsonSnapshot?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestResultJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -494,6 +509,7 @@ export type automationRunUncheckedUpdateInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   graphTrace?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   graphJsonSnapshot?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestResultJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -513,6 +529,7 @@ export type automationRunCreateManyInput = {
   graphId?: number | null
   graphTrace?: string | null
   graphJsonSnapshot?: string | null
+  uitestResultJson?: string | null
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
@@ -531,6 +548,7 @@ export type automationRunUpdateManyMutationInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   graphTrace?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   graphJsonSnapshot?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestResultJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -550,6 +568,7 @@ export type automationRunUncheckedUpdateManyInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   graphTrace?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   graphJsonSnapshot?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  uitestResultJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
@@ -569,6 +588,7 @@ export type automationRunCountOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   graphTrace?: Prisma.SortOrder
   graphJsonSnapshot?: Prisma.SortOrder
+  uitestResultJson?: Prisma.SortOrder
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
@@ -600,6 +620,7 @@ export type automationRunMaxOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   graphTrace?: Prisma.SortOrder
   graphJsonSnapshot?: Prisma.SortOrder
+  uitestResultJson?: Prisma.SortOrder
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
@@ -619,6 +640,7 @@ export type automationRunMinOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   graphTrace?: Prisma.SortOrder
   graphJsonSnapshot?: Prisma.SortOrder
+  uitestResultJson?: Prisma.SortOrder
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
@@ -652,6 +674,7 @@ export type automationRunSelect<ExtArgs extends runtime.Types.Extensions.Interna
   graphId?: boolean
   graphTrace?: boolean
   graphJsonSnapshot?: boolean
+  uitestResultJson?: boolean
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
@@ -671,6 +694,7 @@ export type automationRunSelectCreateManyAndReturn<ExtArgs extends runtime.Types
   graphId?: boolean
   graphTrace?: boolean
   graphJsonSnapshot?: boolean
+  uitestResultJson?: boolean
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
@@ -690,6 +714,7 @@ export type automationRunSelectUpdateManyAndReturn<ExtArgs extends runtime.Types
   graphId?: boolean
   graphTrace?: boolean
   graphJsonSnapshot?: boolean
+  uitestResultJson?: boolean
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
@@ -709,12 +734,13 @@ export type automationRunSelectScalar = {
   graphId?: boolean
   graphTrace?: boolean
   graphJsonSnapshot?: boolean
+  uitestResultJson?: boolean
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
 }
 
-export type automationRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "taskId" | "sessionId" | "workspaceId" | "attempt" | "triggerType" | "status" | "durationMs" | "promptTokens" | "completionTokens" | "graphId" | "graphTrace" | "graphJsonSnapshot" | "error" | "startedAt" | "finishedAt", ExtArgs["result"]["automationRun"]>
+export type automationRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "taskId" | "sessionId" | "workspaceId" | "attempt" | "triggerType" | "status" | "durationMs" | "promptTokens" | "completionTokens" | "graphId" | "graphTrace" | "graphJsonSnapshot" | "uitestResultJson" | "error" | "startedAt" | "finishedAt", ExtArgs["result"]["automationRun"]>
 
 export type $automationRunPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "automationRun"
@@ -733,6 +759,7 @@ export type $automationRunPayload<ExtArgs extends runtime.Types.Extensions.Inter
     graphId: number | null
     graphTrace: string | null
     graphJsonSnapshot: string | null
+    uitestResultJson: string | null
     error: string | null
     startedAt: Date
     finishedAt: Date | null
@@ -1172,6 +1199,7 @@ export interface automationRunFieldRefs {
   readonly graphId: Prisma.FieldRef<"automationRun", 'Int'>
   readonly graphTrace: Prisma.FieldRef<"automationRun", 'String'>
   readonly graphJsonSnapshot: Prisma.FieldRef<"automationRun", 'String'>
+  readonly uitestResultJson: Prisma.FieldRef<"automationRun", 'String'>
   readonly error: Prisma.FieldRef<"automationRun", 'String'>
   readonly startedAt: Prisma.FieldRef<"automationRun", 'DateTime'>
   readonly finishedAt: Prisma.FieldRef<"automationRun", 'DateTime'>

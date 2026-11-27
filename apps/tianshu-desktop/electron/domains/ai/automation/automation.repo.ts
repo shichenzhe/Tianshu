@@ -56,16 +56,26 @@ type TaskRow = NonNullable<
 >;
 type RunRow = Omit<
   NonNullable<Awaited<ReturnType<typeof prisma.automationRun.findFirst>>>,
-  "graphTrace" | "graphJsonSnapshot"
+  "graphTrace" | "graphJsonSnapshot" | "uitestResultJson"
 > & {
   /** 分组摘要查询不读这些大字段；单 run 详情与既有分页保留完整轨迹 */
   graphTrace?: string | null;
   graphJsonSnapshot?: string | null;
+  /** uitest 二期聚合列（64KB 级大 JSON 同上）：分组摘要 select 不投影 */
+  uitestResultJson?: string | null;
 };
 
 /** 手动执行收口推送:同 scheduler.notifyChanged 机制(不引 scheduler 实例),
  * executeTask 本身不推送,runNow 须自行通知渲染层刷新——CRUD 批起经
  * automation-change-bus 扇出（face 桥 → automation.changed 远程端） */
+
+/** row.targetKind → 前端判别值（三值显式映射，uitest 臂见 uitest 二期
+ * spec §2；未知值兜底 prompt——一期二值判别的容错语义延续） */
+const TASK_KIND_BY_ROW: Record<string, TaskRecord["targetKind"]> = {
+  prompt: "prompt",
+  graph: "graph",
+  uitest: "uitest",
+};
 
 /** DB 行 + workspace → 前端记录(source 派生规则 spec §0) */
 export function toTaskRecord(
@@ -81,7 +91,7 @@ export function toTaskRecord(
     source: workspace?.directoryPath ? "project" : "local",
     modelId: row.modelId,
     temperature: row.temperature ?? undefined,
-    targetKind: row.targetKind === "graph" ? "graph" : "prompt",
+    targetKind: TASK_KIND_BY_ROW[row.targetKind] ?? "prompt",
     graphId: row.graphId ?? null,
     eventJson: row.eventJson ?? null,
     scheduleJson: row.scheduleJson,
@@ -107,7 +117,11 @@ export function toTaskRecord(
  * enabled/status——编辑已暂停任务不得重置用户开关。projectId 未传时写
  * null = 解除项目关联（TaskUpdateParams 全量更新语义，子系统 E）。
  * graph 任务:模型在各节点，modelId=0 占位、prompt 清空；eventJson 经
- * eventJsonSchema 校验后规范化序列（非法结构在保存期即拒） */
+ * eventJsonSchema 校验后规范化序列（非法结构在保存期即拒）。uitest
+ * 任务（uitest 二期 spec §2/R16）：prompt/modelId NOT NULL 维持——
+ * prompt 落自动描述串、modelId=0 哨兵由调用方传（repo 不特判照实落），
+ * uitestTargetJson 透传、graphId 恒 null；非 uitest 臂显式清该列
+ * （kind 切换不留残留目标） */
 export function buildTaskData(params: TaskCreateParams, now: Date) {
   const schedule = scheduleSchema.parse(params.schedule) as ScheduleConfig;
   const startAt = params.startAt ? new Date(params.startAt) : null;
@@ -125,13 +139,23 @@ export function buildTaskData(params: TaskCreateParams, now: Date) {
           graphId: params.graphId ?? null,
           prompt: "",
           modelId: 0,
+          uitestTargetJson: null,
         }
-      : {
-          targetKind: "prompt" as const,
-          graphId: null,
-          prompt: params.prompt,
-          modelId: params.modelId,
-        }),
+      : params.targetKind === "uitest"
+        ? {
+            targetKind: "uitest" as const,
+            graphId: null,
+            prompt: `UI 测试回归：${params.name}`,
+            modelId: params.modelId,
+            uitestTargetJson: params.uitestTargetJson ?? null,
+          }
+        : {
+            targetKind: "prompt" as const,
+            graphId: null,
+            prompt: params.prompt,
+            modelId: params.modelId,
+            uitestTargetJson: null,
+          }),
     eventJson: params.eventJson
       ? JSON.stringify(parseEventJson(params.eventJson))
       : null,
@@ -334,7 +358,8 @@ export default class AutomationRepository {
 
   /** 校验任务引用的工作空间与模型归当前用户（model 经 provider 链路）。
    * graph 任务跳过模型校验——模型在各节点，由 executor 自查；graphId
-   * 归属在 assertTriggerRefsOwned 另行校验 */
+   * 归属在 assertTriggerRefsOwned 另行校验。uitest 任务同样跳过——
+   * 零 LLM（R3/R16），modelId=0 哨兵不指向真实模型 */
   private async assertTaskRefsOwned(
     workspaceId: number,
     modelId: number,
@@ -347,7 +372,7 @@ export default class AutomationRepository {
     if (!workspace) {
       throw new Error("WORKSPACE_NOT_FOUND");
     }
-    if (targetKind === "graph") {
+    if (targetKind === "graph" || targetKind === "uitest") {
       return;
     }
     const model = await prisma.model.findUnique({ where: { id: modelId } });

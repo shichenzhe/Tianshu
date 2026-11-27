@@ -71,7 +71,7 @@ export interface RemoteTaskRecord {
   source: "local" | "project";
   modelId: number;
   temperature?: number;
-  targetKind: "prompt" | "graph";
+  targetKind: "prompt" | "graph" | "uitest";
   graphId: number | null;
   eventJson: string | null;
   scheduleJson: string;
@@ -108,7 +108,7 @@ export interface RemoteTaskSaveParams {
   workspaceId: number;
   modelId: number;
   temperature?: number;
-  targetKind?: "prompt" | "graph";
+  targetKind?: "prompt" | "graph" | "uitest";
   graphId?: number;
   eventJson?: string;
   /** ScheduleConfig 对象（查询行 scheduleJson 需 JSON.parse 还原） */

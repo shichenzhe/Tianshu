@@ -1,13 +1,16 @@
 /**
- * schema ↔ v2 SQL 漂移回归（合后跟进批）：uitest 三模型（testCase/
- * testRun/testStepResult）在 prisma/schema.prisma 与 electron/
- * infrastructure/script/v2/upgrade-table.sql 必须逐列对齐——列名序列 /
+ * schema ↔ vN SQL 漂移回归（一期合后跟进批起）：v2 三表（testCase/
+ * testRun/testStepResult 全列对齐）+ v3 两列（uitest 二期定时回归
+ * automationTask.uitestTargetJson / automationRun.uitestResultJson，
+ * ALTER ADD COLUMN 增量）——prisma/schema.prisma 与 electron/
+ * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
  * DEFAULT，autoincrement ↔ PRIMARY KEY AUTOINCREMENT）/ 索引（@@index ↔
- * CREATE INDEX）。防将来 schema 改了忘同步 v2 SQL——老库升级路径只走
- * v2 脚本（v1 快照不回写，CREATE TABLE IF NOT EXISTS 不补列），漂移即红。
- * 两文件文本正则解析；SQL 方言以 v2 文件实际风格为准（列行逗号收尾、
- * `);` 收口建表语句、表级约束未用、索引独立 CREATE INDEX 语句）。
+ * CREATE INDEX）。防将来 schema 改了忘同步 vN SQL——老库升级路径只走
+ * vN 脚本（v1 快照不回写，CREATE TABLE IF NOT EXISTS 不补列；ALTER
+ * ADD COLUMN 无 IF NOT EXISTS，靠 db_version 一次性执行保证幂等），
+ * 漂移即红。两文件文本正则解析；SQL 方言以各 vN 文件实际风格为准
+ * （建表列行逗号收尾、`);` 收口、索引独立 CREATE INDEX 语句）。
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -21,6 +24,13 @@ const sqlText = readFileSync(
   path.resolve(
     __dirname,
     "../../electron/infrastructure/script/v2/upgrade-table.sql",
+  ),
+  "utf8",
+);
+const v3SqlText = readFileSync(
+  path.resolve(
+    __dirname,
+    "../../electron/infrastructure/script/v3/upgrade-table.sql",
   ),
   "utf8",
 );
@@ -174,4 +184,73 @@ describe("prisma schema ↔ v2 upgrade-table.sql 三表对齐", () => {
       }
     });
   }
+});
+
+/** v3 ALTER ADD COLUMN 列（表名/列名/SQL 类型/可空性/默认值存在性） */
+interface SqlAlterColumn {
+  table: string;
+  name: string;
+  sqlType: string;
+  notNull: boolean;
+  hasDefault: boolean;
+}
+
+/** v3 SQL 增量语句序列（ALTER TABLE ... ADD COLUMN ...; 逐行解析） */
+function sqlAlterColumns(text: string): SqlAlterColumn[] {
+  const out: SqlAlterColumn[] = [];
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.trim().replace(/;$/, "");
+    if (!/^ALTER TABLE /i.test(line)) continue;
+    const c = line.match(
+      new RegExp(
+        `^ALTER TABLE (\\w+) ADD COLUMN (\\w+)\\s+(${SQL_TYPES})(?:\\s+(NOT NULL|NULL))?(?:\\s+DEFAULT\\s+(\\S+))?$`,
+        "i",
+      ),
+    );
+    if (!c) {
+      throw new Error(`v3 upgrade-table.sql 无法解析增量语句行: ${rawLine}`);
+    }
+    out.push({
+      table: c[1],
+      name: c[2],
+      sqlType: c[3].toUpperCase(),
+      notNull: (c[4] ?? "").toUpperCase() === "NOT NULL",
+      hasDefault: c[5] !== undefined,
+    });
+  }
+  return out;
+}
+
+describe("prisma schema ↔ v3 upgrade-table.sql 两新列对齐", () => {
+  const V3_COLUMNS = [
+    { table: "automationTask", field: "uitestTargetJson" },
+    { table: "automationRun", field: "uitestResultJson" },
+  ] as const;
+
+  it("ALTER ADD COLUMN 语句与 schema 字段逐列一致（类型/可空性/无默认值）", () => {
+    const alters = sqlAlterColumns(v3SqlText);
+    expect(
+      alters.length,
+      "v3 SQL 增量语句数与漂移检查口径不一致（须两侧同步）",
+    ).toBe(V3_COLUMNS.length);
+    for (const { table, field } of V3_COLUMNS) {
+      const col = alters.find((c) => c.table === table && c.name === field);
+      expect(col, `v3 SQL 缺 ${table}.${field} ADD COLUMN`).toBeDefined();
+      const field0 = schemaFields(table).find((f) => f.name === field);
+      expect(
+        field0,
+        `schema.prisma model ${table} 缺字段 ${field}`,
+      ).toBeDefined();
+      // 类型映射（prisma 标量 → SQLite 方言）
+      expect(col!.sqlType, `列 ${field} 类型不一致`).toBe(
+        SQL_TYPE_BY_PRISMA[field0!.type],
+      );
+      // 可空性：`?` ↔ NULL / 无 `?` ↔ NOT NULL
+      expect(col!.notNull, `列 ${field} 可空性不一致`).toBe(!field0!.nullable);
+      // 默认值存在性（v3 两列均为可空无默认）
+      expect(col!.hasDefault, `列 ${field} @default/DEFAULT 存在性不一致`).toBe(
+        field0!.attrs.includes("@default("),
+      );
+    }
+  });
 });

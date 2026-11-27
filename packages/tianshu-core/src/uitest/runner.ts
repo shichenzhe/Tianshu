@@ -17,9 +17,10 @@
  * 视觉断言（三期 2026-11-27，R24/R26/R28/R31）：expect matcher
  * screenshot 走视觉分支——比对逻辑在 compareVisual（visual.ts），基线/
  * diff 文件 IO 由宿主经 opts.visual（VisualContext）注入，缺省 undefined
- * 时遇 screenshot matcher 步 failed「宿主未提供视觉基线设施」（R31 复用
- * failed 枚举，后续步照失败即停）；视觉步成败均落视口 png 到 outcome
- * screenshot（既有 screenshotPath 通道，「设为新基线」数据源 R29①）。
+ * 时遇 screenshot matcher 步 error「宿主未提供视觉基线设施」（基建缺口
+ * 判 error 非 failed，heal 链不误标自愈，后续步照停）；视觉步成败均落
+ * 视口 png 到 outcome screenshot（既有 screenshotPath 通道，「设为新基
+ * 线」数据源 R29①）。
  */
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
@@ -65,7 +66,12 @@ export interface StepOutcome {
   index: number;
   kind: UitestStep["kind"];
   action?: string;
-  status: "passed" | "failed" | "skipped";
+  /**
+   * error = 基建/宿主设施类错误（如视觉步无 VisualContext），非测试
+   * 断言失败——run 以 error 收口且不落 failed，避免 heal 链按
+   * lastRun.status==="failed" 误标自愈（评审 Issue 1，2026-11-27）
+   */
+  status: "passed" | "failed" | "error" | "skipped";
   detail?: string;
   durationMs: number;
   extractValue?: unknown;
@@ -81,8 +87,8 @@ export interface RunTestStepsOptions {
   onDispose?: () => Promise<void>;
   /**
    * 视觉基线上下文（三期）：缺省 undefined——遇 screenshot matcher 步
-   * failed「宿主未提供视觉基线设施」（会话内工具面无基线语义，仅重放
-   * 宿主注入）
+   * error「宿主未提供视觉基线设施」（会话内工具面无基线语义，仅重放
+   * 宿主注入；基建缺口判 error 不进 heal 链）
    */
   visual?: VisualContext;
 }
@@ -124,7 +130,8 @@ type StepFinish = (
 
 /**
  * expect screenshot 分支（R24/R26/R28/R31）：视口截图 → 基线比对。
- * - 无 visualCtx → failed「宿主未提供视觉基线设施」，不触达 driver；
+ * - 无 visualCtx → 步 error「宿主未提供视觉基线设施」（spec §3.1 逐字；
+ *   基建缺口判 error 非 failed，不触达 driver，余步随停补 skipped）；
  * - loadBaseline null → 捕获即基线（saveBaseline）+ passed + detail
  *   「已捕获基线」（R26 无人值守首跑不误报）；
  * - size_mismatch → failed「基线尺寸过期：<w×h>→<w×h>」（R28，基线
@@ -146,7 +153,9 @@ async function runVisualExpect(
   finish: StepFinish,
 ): Promise<StepOutcome> {
   if (visual === undefined) {
-    return finish("failed", "宿主未提供视觉基线设施");
+    // spec §3.1 逐字：宿主设施缺失是基建缺口判步 error（非 failed——
+    // heal 链按 failed 误标自愈），余步随 executeSteps 停止补 skipped
+    return finish("error", "宿主未提供视觉基线设施");
   }
   const maxDiffRatio = resolveMaxDiffRatio(step.args);
   if (maxDiffRatio === null) {
@@ -399,6 +408,12 @@ async function executeSteps(
       // onStep 抛错按运行级 error 处理（executedEnd 先行更新，避免该步
       // 被重复补标为 skipped）
       opts.onStep?.(outcome);
+      // error 步（基建/宿主设施类）与 failed 同停，但 run 以 error 收口
+      // 且 error 文案 = 步 detail 逐字（spec §3.1）——不进 heal 链
+      if (outcome.status === "error") {
+        runError = outcome.detail;
+        break;
+      }
       if (outcome.status === "failed") {
         failed = true;
         break;

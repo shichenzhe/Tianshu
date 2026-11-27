@@ -6,9 +6,12 @@
  *   （含等号，R26 首跑捕获语义之外唯一隐性通过口）；超阈回传 diffPng
  *   （pixelmatch diffImage，差像素红色高亮）供落盘与 RunDetail 三图；
  * - pixelmatch per-pixel threshold 固定 0.1 内置不外露（R24）；
- * - 依赖口径：pixelmatch 锁 ^5.3.0——6+ 纯 ESM，本包 dist 为 CJS、server
- *   部署面（node:20 alpine）require 不可达；5.3.0 的比对 API（threshold
- *   选项 + diff 图回填 + Buffer 形参）与 6+ 零差异。pngjs ^7 CJS。
+ * - 依赖口径：pixelmatch 锁 ^5.3.0（最后 CJS 版）——6+ 纯 ESM；Node
+ *   20.19+ 的 require(esm) 虽已默认启用、bundle 侧亦可内联消化，但
+ *   server jest 的 CJS 加载器对外部 ESM 包仍需 transformIgnorePatterns
+ *   配置面改动；锁 5.3.0 保 dist require/jest/bundle 三消费面零配置
+ *   改动，且 @types/pixelmatch 5.x 直接对齐，比对 API（threshold 选项
+ *   + diff 图回填 + Buffer 形参）与 6+ 零差异。pngjs ^7 CJS。
  */
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";

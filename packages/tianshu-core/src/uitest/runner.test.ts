@@ -479,15 +479,18 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     expect(result.outcomes[0].screenshot).toBe(actual);
   });
 
-  it("无 visualCtx → failed「宿主未提供视觉基线设施」，不触达 driver，后续步 skipped", async () => {
+  it("无 visualCtx → 步 error「宿主未提供视觉基线设施」（spec §3.1 逐字），不触达 driver，余步 skipped + run error", async () => {
     const driver = makeFakeDriver();
     const result = await runTestSteps(
       driver,
       [visualStep(), { kind: "screenshot" }],
       { assertUrl: () => null },
     );
-    expect(result.status).toBe("failed");
-    expect(result.outcomes[0].status).toBe("failed");
+    // 基建缺口判 error 非 failed：heal 链按 lastRun.status==="failed"
+    // 误标自愈（评审 Issue 1），run/步双层都不得落 failed
+    expect(result.status).toBe("error");
+    expect(result.error).toBe("宿主未提供视觉基线设施");
+    expect(result.outcomes[0].status).toBe("error");
     expect(result.outcomes[0].detail).toBe("宿主未提供视觉基线设施");
     expect(driver.viewportScreenshot).not.toHaveBeenCalled();
     expect(driver.expect).not.toHaveBeenCalled();

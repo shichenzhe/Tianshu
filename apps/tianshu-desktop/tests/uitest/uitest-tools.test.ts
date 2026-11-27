@@ -22,6 +22,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isToolError, toolResultText } from "@tianshu/core";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import { makeUitestTools } from "../../electron/domains/ai/uitest/uitest-tools";
+import { CREDENTIAL_FIELD } from "../../electron/domains/ai/uitest/uitest-storage-state";
 import type {
   ToolContext,
   ToolDefinition,
@@ -997,8 +998,10 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     });
 
     expect(isToolError(out)).toBe(false);
+    // 写侧 seal 走单点 CREDENTIAL_FIELD（AAD 附加数据——评审 Important 1
+    // 相等性钉：与读侧 open 同源常量，漂移即解封 null→静默匿名）
     expect(secretFieldMock.sealSecret).toHaveBeenCalledWith(
-      "uitest.credential",
+      CREDENTIAL_FIELD,
       STATE,
     );
     expect(repo.createCredential).toHaveBeenCalledTimes(1);

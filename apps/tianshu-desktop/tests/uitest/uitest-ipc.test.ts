@@ -117,6 +117,10 @@ import {
   replayCase,
   resolveBinaryForHost,
 } from "../../electron/domains/ai/uitest/uitest-ipc";
+import {
+  CREDENTIAL_FIELD,
+  sweepStaleTempStorageStates,
+} from "../../electron/domains/ai/uitest/uitest-storage-state";
 import { appDataHome } from "../../electron/commons/paths";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
@@ -598,6 +602,13 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     );
     expect(used.endsWith(".json")).toBe(true);
     expect(cap.content).toBe(stateJson);
+    // 读侧解封走单点 CREDENTIAL_FIELD（AAD 附加数据——评审 Important 1
+    // 相等性钉：写侧 seal 与读侧 open 必须同源常量，漂移即解封 null
+    // → 静默匿名）
+    expect(secretFieldMock.openSecret).toHaveBeenCalledWith(
+      CREDENTIAL_FIELD,
+      "enc:v1:SEALED",
+    );
     // 返回后 finally 已删临时文件（凭据内容不驻盘长存）
     expect(existsSync(used)).toBe(false);
     // 命中 vault 成功加载 → touch（裸 UPDATE 只写 lastUsedAt）
@@ -968,5 +979,46 @@ describe("uitest:runFinished 完成事件（三期 Task 1，与 observe 解耦�
         payload: { runId: 9, caseId: 5, status: "error" },
       },
     ]);
+  });
+});
+
+/** 启动清扫（评审 Important 2）：进程崩溃/断电可致解封明文滞留
+ *  uitest/tmp/（finally/catch 只覆盖进程内窗口）——应用启动链在孤儿
+ *  run 清扫（R12）同点全量清空该目录。残留文件→全删并计数；目录
+ *  不存在（从未写过临时文件）→静默 0 不炸。 */
+describe("uitest/tmp 明文临时文件启动清扫（评审 Important 2）", () => {
+  const tmpDir = () => path.join(appDataHome(), "uitest", "tmp");
+
+  it("残留文件 → 全量清除并返回删除数", async () => {
+    mkdirSync(tmpDir(), { recursive: true });
+    const keepOutside = path.join(appDataHome(), "uitest", "tmp-keep.json");
+    writeFileSync(path.join(tmpDir(), "a.json"), "PLAINTEXT-A");
+    writeFileSync(path.join(tmpDir(), "b.json"), "PLAINTEXT-B");
+    writeFileSync(keepOutside, "outside-tmp-dir");
+
+    const removed = await sweepStaleTempStorageStates(appDataHome());
+
+    expect(removed).toBe(2);
+    expect(existsSync(tmpDir())).toBe(false);
+    expect(existsSync(keepOutside)).toBe(true);
+    rmSync(keepOutside, { force: true });
+  });
+
+  it("目录不存在（从未写过临时文件）→ 静默 0 不炸", async () => {
+    rmSync(tmpDir(), { recursive: true, force: true });
+
+    const removed = await sweepStaleTempStorageStates(appDataHome());
+
+    expect(removed).toBe(0);
+  });
+
+  it("半破坏目录（tmp 下有子目录）→ 一并清除", async () => {
+    mkdirSync(path.join(tmpDir(), "nested"), { recursive: true });
+    writeFileSync(path.join(tmpDir(), "nested", "c.json"), "PLAINTEXT-C");
+
+    const removed = await sweepStaleTempStorageStates(appDataHome());
+
+    expect(removed).toBe(1);
+    expect(existsSync(tmpDir())).toBe(false);
   });
 });

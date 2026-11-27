@@ -65,6 +65,7 @@ import { fail } from "../agent/file-tools";
 import type { UitestHost } from "./uitest-browser";
 import type UitestRepo from "./uitest.repo";
 import {
+  CREDENTIAL_FIELD,
   resolveStorageState,
   type ResolvedStorageState,
 } from "./uitest-storage-state";
@@ -115,9 +116,9 @@ function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** vault 密封字段命名（security 域 option-secrets 的 namespace.field 先例，
- *  与 uitest-storage-state 读侧 openSecret 同名配对） */
-const CREDENTIAL_FIELD = "uitest.credential";
+// vault 密封字段命名：单点真相在 uitest-storage-state（CREDENTIAL_FIELD
+// 导出）——field 参与 AES-GCM AAD，写侧 seal 与读侧 open 漂移即解封
+// null → 全部 vault 用例静默匿名重放（评审 Important 1 抽单点）
 
 /** 缺省凭据名后缀（R34「<用例名>-<月日>」）：本地时区 MMDD 两位补零 */
 function monthDay(): string {

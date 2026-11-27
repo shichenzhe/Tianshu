@@ -49,7 +49,7 @@ import {
 } from "./domains/security/command-gate";
 import { installSandboxRunner } from "./domains/security/sandbox/runner";
 import { installFileGate, makeFileDecider } from "./domains/security/file-gate";
-import { tianshuRoot, fileHistoryDir } from "./commons/paths";
+import { tianshuRoot, fileHistoryDir, appDataHome } from "./commons/paths";
 import { FileHistoryService } from "./domains/security/file-history";
 import FileWriteIpc from "./domains/ai/file-window/file-write-ipc";
 import { isPathGrantedSync } from "./domains/ai/file-window/granted-paths";
@@ -107,6 +107,7 @@ import {
   installUitestTools,
   registerUitestIpc,
 } from "./domains/ai/uitest/uitest-ipc";
+import { sweepStaleTempStorageStates } from "./domains/ai/uitest/uitest-storage-state";
 import UitestRepo from "./domains/ai/uitest/uitest.repo";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -748,5 +749,15 @@ export default class Application {
         }
       })
       .catch((e) => Log.error("uitest 孤儿运行清扫失败", e));
+    // uitest 明文登录态临时文件启动清扫（评审 Important 2）：进程崩溃/
+    // 断电残留的解封明文 uitest/tmp/*（vault at-rest 加密兜底）——孤儿
+    // run 清扫同点 fire-and-forget，失败仅日志
+    void sweepStaleTempStorageStates(appDataHome())
+      .then((count) => {
+        if (count > 0) {
+          Log.info(`uitest 启动清扫：${count} 个明文登录态临时文件已清除`);
+        }
+      })
+      .catch((e) => Log.error("uitest 临时文件清扫失败", e));
   }
 }

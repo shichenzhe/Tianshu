@@ -639,7 +639,7 @@ model testStepResult {
   stepIndex      Int
   stepKind       String // goto | act | extract | expect | wait | screenshot
   action         String? // act 细分：click/fill/select/press/hover/scroll
-  status         String // passed | failed | skipped
+  status         String // passed | failed | error | skipped（error=基建/宿主设施类步骤错误，三期 runner 语义）
   detail         String? // 断言 diff 摘要 / 错误分类与消息 / extract 步骤的抽取 JSON
   durationMs     Int?
   screenshotPath String? // 相对数据根 uitest/runs/<runId>/step-<n>.png，专用预览 IPC

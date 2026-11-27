@@ -1,6 +1,7 @@
 /**
- * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D）：
- * 真浏览器端到端验证——单进程跑完四条路径，退出码即结果：
+ * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
+ * 三期 T7 增路径 E/F）：真浏览器端到端验证——单进程跑完六条路径，退出码
+ * 即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -21,7 +22,24 @@
  *   断言 automationRun.uitestResultJson 聚合两 items（绿 passed 3/3 步 +
  *   红 failed）、批 status failed、setUitestNotify 注入 mock 被调（title=
  *   任务名 + 通过率/首失败文案）、两条 testRun triggerType 均为 schedule
- *   （通知经 runner 注入面，mock 不真弹）。
+ *   （通知经 runner 注入面，mock 不真弹）；
+ * - 路径 E 视觉基线链（三期 Task 7）：可变被测页（server 闭包换 HTML
+ *   两版——改标题文案+色块颜色）+ 真 replayCase 三连跑——首跑 expect
+ *   matcher:screenshot 无基线走捕获语义（passed + baselines/<caseId>/
+ *   step-1.png 落盘 + detail「已捕获基线」）→ 换页面版本二重放 failed
+ *   （diff 图落 runs/<runId>/step-1-diff.png + testStepResult.
+ *   diffImageRelPath 入库 + detail「视觉基线不一致」）→ uitest:setBaseline
+ *   经真 IPC handler（electron stub 把 handleUser 注册面记录进 handlers
+ *   map，generateUserToken 真签发 token 走 verifyUserId 解 userId）覆盖
+ *   基线后三跑 passed（基线文件字节=run2 视口 actual）；
+ * - 路径 F 凭据 vault 链（三期 Task 7）：sealSecret（真 master-key 链
+ *   ——stub safeStorage 不可用降级 hex 明文落 option 表，enc:v1 信封
+ *   真实 AES-GCM）直插 credentialRecord + 用例 credentialId → 真
+ *   replayCase 开临时 context 灌 storageState cookie（被测页带 cookie
+ *   分支：有「e2e_auth=1」渲染「登录态：已登录」，否则游客）——文本
+ *   断言「已登录」passed 即登录态生效 + credentialRecord.lastUsedAt
+ *   非空（touchCredentialUsed）+ uitest/tmp 临时明文文件随重放收口
+ *   清空（凭据内容不驻盘）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/server/e2e-smoke.ts）的
@@ -37,7 +55,8 @@
  * node_modules 下 .ts 做 strip——后 module.register；配置内联不走
  * init(data)——hooks 线程 init 与首次 resolve 有竞态）：
  * - resolve 钩子：无扩展名相对说明符 → .ts/.tsx/index 补齐；
- * - @tianshu/core → core src 拷贝件 shim 重导出（uitest 五模块 + 路径 D
+ * - @tianshu/core → core src 拷贝件 shim 重导出（uitest 六模块（三期
+ *   增 visual.ts——pixelmatch/pngjs 说明符改写绝对 URL）+ 路径 D
  *   链所需纯函数模块：permission-pattern/crypto-envelope/blocks/
  *   automation-rollup/monitor-events；子路径说明符 graph-schema/
  *   graph-inputs/schedule-schema/automation-stats 单独映射拷贝件——绕开
@@ -50,7 +69,9 @@
  *   URL 重定向到 stub；
  * - electron → stub（路径 D 起 app/ipcMain/BrowserWindow/Notification/
  *   safeStorage 全齐：prisma-client 数据根装配、uitest-ipc 广播面、
- *   runner 缺省通知闭包——注入 mock 后不真弹）。
+ *   runner 缺省通知闭包——注入 mock 后不真弹；路径 E 起 ipcMain.handle
+ *   把 handleUser 注册面记录进 handlers map（__ipcHandlers 导出）——
+ *   registerUitestIpc 后经真 IPC handler 调 uitest:setBaseline）。
  * transform-types 缺失时 spawnSync 自身一次重启（保 package.json 脚本行
  * 为纯 `node <file>`）；需 Node ≥ 22.7（transform-types 引入版本）。
  *
@@ -68,6 +89,7 @@ import fs, {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -159,6 +181,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     String(import.meta.resolve("@langchain/core/messages")),
   );
   const dateFnsUrl = JSON.stringify(String(import.meta.resolve("date-fns")));
+  const pixelmatchUrl = JSON.stringify(
+    String(import.meta.resolve("pixelmatch")),
+  );
+  const pngjsUrl = JSON.stringify(String(import.meta.resolve("pngjs")));
   const copyCoreFile = (
     rel: string,
     rewrites: Array<[string, string]>,
@@ -172,10 +198,15 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   ]);
   copyCoreFile(path.join("uitest", "runner.ts"), [
     ['from "./schema"', 'from "./schema.ts"'],
+    ['from "./visual"', 'from "./visual.ts"'],
   ]);
   copyCoreFile(path.join("uitest", "aria.ts"), []);
   copyCoreFile(path.join("uitest", "playwright-driver.ts"), [
     ['from "./schema"', 'from "./schema.ts"'],
+  ]);
+  copyCoreFile(path.join("uitest", "visual.ts"), [
+    ['from "pixelmatch"', `from ${pixelmatchUrl}`],
+    ['from "pngjs"', `from ${pngjsUrl}`],
   ]);
   copyCoreFile("tool-result.ts", []);
   // —— 路径 D 链所需 core 纯函数模块（bare import 命中 shim）——
@@ -204,19 +235,21 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     pathToFileURL(path.join(DESKTOP_ROOT, rel)).href;
   const electronStubUrl = hookFileUrl("electron-stub.mjs");
   const coreShimUrl = hookFileUrl("core-shim.mjs");
+  const jwtAdapterUrl = hookFileUrl("jwt-adapter.mjs");
   const nativeSqliteUrl = pathToFileURL(
     path.join(NATIVE_SQLITE_DIR, "lib", "index.js"),
   ).href;
   writeFileSync(
     path.join(hooksDir, "core-shim.mjs"),
     [
-      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 五模块 + 路径",
+      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + 路径",
       "// D 链纯函数拷贝件）——绕开 src/index.ts 全量图（不拖 langchain 图",
       "// 执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
       'export * from "./aria.ts";',
       'export * from "./playwright-driver.ts";',
+      'export * from "./visual.ts";',
       'export * from "./tool-result.ts";',
       'export * from "./permission-pattern.ts";',
       'export * from "./crypto-envelope.ts";',
@@ -248,7 +281,18 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "  getAppPath: () => process.cwd(),",
       "  on: noop,",
       "};",
-      "export const ipcMain = { handle: noop, on: noop };",
+      "export const ipcMain = (() => {",
+      "  // 路径 E 起：handleUser 注册面记录进 map——registerUitestIpc 后",
+      "  // 经真 IPC handler 直调（token 校验层完整触达）",
+      "  const handlers = new Map();",
+      "  return {",
+      "    handle: (channel, handler) => {",
+      "      handlers.set(channel, handler);",
+      "    },",
+      "    on: noop,",
+      "    __handlers: handlers,",
+      "  };",
+      "})();",
       "export const BrowserWindow = { getAllWindows: () => [] };",
       "export class Notification {",
       "  constructor(options) {",
@@ -309,6 +353,24 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     path.join(hooksDir, "sqlite-stmt-cache-stub.mjs"),
     "// prisma-client 副作用补丁（Electron GC 竞态修复）与本 E2E 无关——空壳\n",
   );
+  // jsonwebtoken（CJS）plain-node ESM 命名导出探测失效（import * 命名空间
+  // 无 sign/verify）——适配器转 createRequire require 后具名重导出。真实
+  // 主进程由 rolldown 打包消化，本适配仅 E2E 环境所需（路径 E 起经
+  // ipc-user 真签发/校验 token）
+  writeFileSync(
+    path.join(hooksDir, "jwt-adapter.mjs"),
+    [
+      "// e2e-uitest-smoke 生成：jsonwebtoken CJS→ESM 具名导出适配",
+      'import { createRequire } from "node:module";',
+      `const require = createRequire(${JSON.stringify(path.join(DESKTOP_ROOT, "package.json"))});`,
+      'const jwt = require("jsonwebtoken");',
+      "export const sign = jwt.sign;",
+      "export const verify = jwt.verify;",
+      "export const decode = jwt.decode;",
+      "export default jwt;",
+      "",
+    ].join("\n"),
+  );
   const redirects = {
     [desktopFileUrl("electron/domains/ai/chat/chat.service.ts")]:
       hookFileUrl("chat-stub.mjs"),
@@ -344,6 +406,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// 不走 init(data)——hooks 线程 init 与首次 resolve 有竞态）",
       `const ELECTRON_STUB_URL = ${JSON.stringify(electronStubUrl)};`,
       `const CORE_SHIM_URL = ${JSON.stringify(coreShimUrl)};`,
+      `const JWT_ADAPTER_URL = ${JSON.stringify(jwtAdapterUrl)};`,
       `const NATIVE_SQLITE_URL = ${JSON.stringify(nativeSqliteUrl)};`,
       `const CORE_SUBPATHS = ${JSON.stringify(coreSubpaths)};`,
       `const REDIRECTS = ${JSON.stringify(redirects)};`,
@@ -373,6 +436,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "  }",
       '  if (specifier === "@tianshu/core") {',
       "    return { url: CORE_SHIM_URL, shortCircuit: true };",
+      "  }",
+      '  if (specifier === "jsonwebtoken") {',
+      "    return { url: JWT_ADAPTER_URL, shortCircuit: true };",
       "  }",
       "  const sub = CORE_SUBPATHS[specifier];",
       "  if (sub) {",
@@ -484,11 +550,13 @@ interface TestPageServer {
   close(): Promise<void>;
 }
 
-function startTestPageServer(): Promise<TestPageServer> {
+/** 页面 server 工厂：HTML 经 getter 供给——闭包换值即「被测页变更」
+ *  （路径 E 视觉基线的换版二重放靠此实现，A/B/C/D 固定页传常量） */
+function startPageServer(getHtml: () => string): Promise<TestPageServer> {
   return new Promise<TestPageServer>((resolve, reject) => {
     const server = http.createServer((_req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(TEST_PAGE_HTML);
+      res.end(getHtml());
     });
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -770,12 +838,13 @@ interface PathDResultItem {
 /**
  * 路径 D 主体：真迁移链建库 → 种子 user/workspace → 两用例（一绿一红）
  * → createTask 真建面（targetKind=uitest）→ executeTask(schedule) 真跑
- * → 断言聚合/批状态/通知/triggerType。
+ * → 断言聚合/批状态/通知/triggerType。返回 workspaceId 供路径 E/F 用例
+ * 归属复用（同库同用户，E2E 单进程共享种子面）。
  */
 async function runPathD(
   pageUrl: string,
   chromiumExecutablePath: string | null,
-): Promise<void> {
+): Promise<{ workspaceId: number }> {
   const { setUitestNotify, executeTask } =
     await import("../../../electron/domains/ai/automation/automation-runner.ts");
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
@@ -817,9 +886,11 @@ async function runPathD(
     `路径D 数据根迁移 v${currentVersion}→v${Constants.DATABASE_VERSION} 完成`,
   );
 
-  // 种子归属（user/workspace；任务与用例归属校验依赖）
+  // 种子归属（user/workspace；任务与用例归属校验依赖）。user 显式 id=
+  // PATH_D_UID（autoincrement 主键允许显式插入）——路径 E 起真 IPC 面
+  // verifyUserId 回查 user 表，幻影 userId 会拒（不显式对齐即炸）
   await prisma.user.create({
-    data: { username: "uitest-e2e", password: "-" },
+    data: { id: PATH_D_UID, username: "uitest-e2e", password: "-" },
   });
   const workspace = await prisma.workspace.create({
     data: { name: "uitest-e2e 空间", userId: PATH_D_UID },
@@ -1012,6 +1083,300 @@ async function runPathD(
     "路径D 定时回归批执行",
     `两用例批真跑：items=[${greenItem.caseName} ${greenItem.passedSteps}/${greenItem.totalSteps} passed, ${redItem.caseName} failed]，run failed，通知「${notifyTitle}｜${notifyBody}」，testRun schedule ×2`,
   );
+  return { workspaceId: workspace.id };
+}
+
+// —— 路径 E：视觉基线链（三期 Task 7，R24–R31 真 replay 接线） ——
+
+/** 视觉被测页两版 HTML（改标题文案 + 色块颜色——diff 率远超缺省阈 2%） */
+function visualPageHtml(version: 1 | 2): string {
+  const title = version === 1 ? "视觉基线第一版" : "视觉基线第二版";
+  const block = version === 1 ? "#3fa34d" : "#c0392b";
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<title>uitest e2e 视觉基线测试页</title><style>",
+    "body{margin:0;background:#ffffff;font-family:sans-serif}",
+    "#banner{height:120px;background:#2c5fa8;display:flex;" +
+      "align-items:center;padding-left:24px}",
+    "#banner h1{color:#ffffff;font-size:28px;margin:0}",
+    `#block{width:320px;height:160px;background:${block};margin:24px}`,
+    "</style></head><body>",
+    `<div id="banner"><h1 id="title">${title}</h1></div>`,
+    '<div id="block"></div>',
+    "</body></html>",
+  ].join("\n");
+}
+
+/**
+ * 路径 E 主体：可变被测页（server 闭包换 HTML 两版）+ 真 replayCase
+ * 三连跑（真 DB/真宿主/真视觉 ctx 文件 IO）——首跑无基线走捕获语义
+ * （passed + 基线落盘 + detail「已捕获基线」）→ 换页面版本二重放
+ * failed（diff 图落盘 + diffImageRelPath 入库 + detail「视觉基线不一致」）
+ * → uitest:setBaseline 经真 IPC handler 覆盖基线 → 三跑 passed。
+ */
+async function runPathE(hooksDir: string, workspaceId: number): Promise<void> {
+  const { replayCase, registerUitestIpc } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { generateUserToken } =
+    await import("../../../electron/commons/ipc-user.ts");
+  const { uitestBaselinesDir, uitestRunsDir } =
+    await import("../../../electron/commons/paths.ts");
+
+  let currentHtml = visualPageHtml(1);
+  const visualServer = await startPageServer(() => currentHtml);
+  const visualUrl = `http://127.0.0.1:${visualServer.port}/`;
+  try {
+    const steps: UitestStep[] = [
+      { kind: "goto", url: visualUrl },
+      { kind: "expect", matcher: "screenshot", args: {} },
+    ];
+    const caseRow = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 视觉基线链",
+      stepsJson: JSON.stringify(steps),
+    });
+    const baselinePath = path.join(
+      uitestBaselinesDir(),
+      String(caseRow.id),
+      "step-1.png",
+    );
+
+    // 一跑：无基线 → 捕获语义（passed + 基线落盘 + detail「已捕获基线」）
+    const run1 = await replayCase(PATH_D_UID, caseRow.id);
+    if (run1.status !== "passed" || run1.passedSteps !== 2) {
+      fail(
+        "路径E 首跑捕获",
+        `期望 passed 2/2 实为 ${run1.status} ${run1.passedSteps}/${run1.totalSteps}（error=${run1.error ?? "-"}）`,
+      );
+    }
+    if (!isPng(readFileSync(baselinePath))) {
+      fail("路径E 基线落盘", `${baselinePath} 非 PNG 或不存在`);
+    }
+    const step1 = await prisma.testStepResult.findFirst({
+      where: { runId: run1.id, stepIndex: 1 },
+    });
+    if (
+      step1?.status !== "passed" ||
+      !step1.detail?.includes("已捕获基线") ||
+      step1.diffImageRelPath !== null
+    ) {
+      fail(
+        "路径E 首跑步结果",
+        `status=${step1?.status} detail=「${step1?.detail ?? "-"}」 diff=${step1?.diffImageRelPath ?? "-"}`,
+      );
+    }
+
+    // 二跑：换页面版本二 → failed + diff 图落盘 + diffImageRelPath 入库
+    currentHtml = visualPageHtml(2);
+    const run2 = await replayCase(PATH_D_UID, caseRow.id);
+    if (run2.status !== "failed") {
+      fail(
+        "路径E 换版重放",
+        `期望 failed 实为 ${run2.status}（error=${run2.error ?? "-"}）`,
+      );
+    }
+    const step2 = await prisma.testStepResult.findFirst({
+      where: { runId: run2.id, stepIndex: 1 },
+    });
+    const diffRel = step2?.diffImageRelPath ?? null;
+    if (
+      step2?.status !== "failed" ||
+      !step2.detail?.includes("视觉基线不一致") ||
+      diffRel !== `uitest/runs/${run2.id}/step-1-diff.png` ||
+      step2.screenshotPath === null
+    ) {
+      fail(
+        "路径E 换版步结果",
+        `status=${step2?.status} detail=「${step2?.detail ?? "-"}」 diff=${diffRel} shot=${step2?.screenshotPath ?? "-"}`,
+      );
+    }
+    if (
+      !isPng(
+        readFileSync(
+          path.join(uitestRunsDir(), String(run2.id), "step-1-diff.png"),
+        ),
+      )
+    ) {
+      fail("路径E diff 图落盘", `${diffRel} 非 PNG 或不存在`);
+    }
+
+    // setBaseline：真 IPC handler（registerUitestIpc 经 handleUser 注册进
+    // stub 的 handlers map；generateUserToken 真签发，verifyUserId 解
+    // userId + 回查 user 表——token 校验层完整触达）
+    registerUitestIpc();
+    const electronStub = (await import(
+      pathToFileURL(path.join(hooksDir, "electron-stub.mjs")).href
+    )) as {
+      ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
+    };
+    const setBaseline =
+      electronStub.ipcMain.__handlers.get("uitest:setBaseline");
+    if (!setBaseline) {
+      fail("路径E setBaseline", "registerUitestIpc 后通道未注册进 stub");
+    }
+    const token = generateUserToken({
+      id: PATH_D_UID,
+      username: "uitest-e2e",
+    });
+    const setResult = (await setBaseline(null, run2.id, 1, token)) as {
+      ok: boolean;
+      error?: string;
+    };
+    if (setResult.ok !== true) {
+      fail("路径E setBaseline", `ok=false error=${setResult.error ?? "-"}`);
+    }
+    // 基线覆盖保真：新基线字节 = run2 视口 actual（persist 归档件）
+    const newBaseline = readFileSync(baselinePath);
+    const run2Actual = readFileSync(
+      path.join(uitestRunsDir(), String(run2.id), "step-1.png"),
+    );
+    if (!newBaseline.equals(run2Actual)) {
+      fail("路径E 基线覆盖", "setBaseline 后基线字节 ≠ run2 视口 actual");
+    }
+
+    // 三跑：基线已更新为版二 → passed
+    const run3 = await replayCase(PATH_D_UID, caseRow.id);
+    if (run3.status !== "passed") {
+      fail(
+        "路径E 设基线后重放",
+        `期望 passed 实为 ${run3.status}（error=${run3.error ?? "-"}）`,
+      );
+    }
+    pass(
+      "路径E 视觉基线链",
+      `三连跑（case ${caseRow.id}）：首跑捕获基线（detail「已捕获基线」+ baselines step-1.png 落盘）→ 换版二 failed（「${(step2.detail ?? "").slice(0, 34)}」+ diff 图 ${diffRel} 入库）→ setBaseline 经 IPC handler 覆盖基线（字节=run2 actual）→ 三跑 passed`,
+    );
+  } finally {
+    await visualServer.close().catch(() => {});
+  }
+}
+
+// —— 路径 F：凭据 vault 链（三期 Task 7，R32–R40 真 replay 读侧） ——
+
+/** vault 被测页：cookie 分支——storageState 灌「e2e_auth=1」渲染已登录 */
+const VAULT_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e vault 登录态测试页</title></head><body>",
+  '<main><p id="auth-state">登录态：游客</p></main>',
+  "<script>",
+  "  if (document.cookie.indexOf('e2e_auth=1') !== -1) {",
+  "    document.getElementById('auth-state').textContent = '登录态：已登录';",
+  "  }",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/**
+ * 路径 F 主体：sealSecret（真 master-key 链）直插 credentialRecord +
+ * 用例 credentialId → 真 replayCase 开临时 context 灌 storageState
+ * cookie——被测页 cookie 分支渲染「登录态：已登录」，文本断言 passed
+ * 即登录态生效；断言 lastUsedAt 非空（touchCredentialUsed）+ uitest/tmp
+ * 临时明文文件随重放收口清空。
+ */
+async function runPathF(workspaceId: number): Promise<void> {
+  const { replayCase } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { sealSecret } =
+    await import("../../../electron/domains/security/secret-field.ts");
+  const { CREDENTIAL_FIELD } =
+    await import("../../../electron/domains/ai/uitest/uitest-storage-state.ts");
+  const { isEncryptedField } = await import("@tianshu/core");
+  const { appDataHome } = await import("../../../electron/commons/paths.ts");
+
+  const vaultServer = await startPageServer(() => VAULT_PAGE_HTML);
+  const vaultUrl = `http://127.0.0.1:${vaultServer.port}/`;
+  try {
+    // 真实 master-key 链铸凭据：sealSecret enc:v1 信封（stub safeStorage
+    // 不可用 → 主密钥 hex 明文落 option 表降级形态，信封仍真 AES-GCM）
+    const storageState = JSON.stringify({
+      cookies: [
+        {
+          name: "e2e_auth",
+          value: "1",
+          domain: "127.0.0.1",
+          path: "/",
+          expires: -1,
+          httpOnly: false,
+          secure: false,
+          sameSite: "Lax",
+        },
+      ],
+      origins: [],
+    });
+    const sealed = await sealSecret(CREDENTIAL_FIELD, storageState);
+    if (sealed === null || !isEncryptedField(sealed)) {
+      fail(
+        "路径F 铸凭据",
+        `sealSecret 产物非 enc:v1 信封：${sealed === null ? "null" : sealed.slice(0, 12)}`,
+      );
+    }
+    const cred = await UitestRepo.createCredential(
+      PATH_D_UID,
+      "e2e vault 凭据",
+      sealed,
+    );
+    const steps: UitestStep[] = [
+      { kind: "goto", url: vaultUrl },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#auth-state" }],
+        args: { text: "登录态：已登录" },
+      },
+    ];
+    const caseRow = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e vault 登录态链",
+      stepsJson: JSON.stringify(steps),
+      credentialId: cred.id,
+    });
+
+    const run = await replayCase(PATH_D_UID, caseRow.id);
+    if (run.status !== "passed" || run.passedSteps !== 2) {
+      fail(
+        "路径F 登录态重放",
+        `期望 passed 2/2 实为 ${run.status} ${run.passedSteps}/${run.totalSteps}（error=${run.error ?? "-"}）——storageState 未生效或凭据解封失败`,
+      );
+    }
+    const runRow = await prisma.testRun.findUnique({ where: { id: run.id } });
+    if (runRow?.triggerType !== "replay" || runRow.status !== "passed") {
+      fail(
+        "路径F testRun",
+        `triggerType=${runRow?.triggerType} status=${runRow?.status}`,
+      );
+    }
+    const credRow = await prisma.credentialRecord.findUnique({
+      where: { id: cred.id },
+    });
+    if (credRow?.lastUsedAt == null) {
+      fail(
+        "路径F touchCredentialUsed",
+        `lastUsedAt=${credRow?.lastUsedAt ?? "null"}（重放命中应非空）`,
+      );
+    }
+    // 临时明文文件随重放收口清空（凭据内容不驻盘长存）
+    const tmpDir = path.join(appDataHome(), "uitest", "tmp");
+    const leftovers = existsSync(tmpDir) ? readdirSync(tmpDir) : [];
+    if (leftovers.length > 0) {
+      fail("路径F 临时文件清扫", `uitest/tmp 残留 ${leftovers.length} 项`);
+    }
+    pass(
+      "路径F 凭据 vault 链",
+      `sealSecret enc:v1 信封（真 master-key）铸 credentialRecord ${cred.id} → 用例 credentialId 引用 → replayCase 灌 storageState cookie 文本断言「登录态：已登录」passed（登录态生效）+ lastUsedAt 非空 + uitest/tmp 已清空`,
+    );
+  } finally {
+    await vaultServer.close().catch(() => {});
+  }
 }
 
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
@@ -1059,7 +1424,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器四路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器六路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -1080,7 +1445,7 @@ async function main(): Promise<number> {
     await import("../../../electron/domains/security/assert-url.ts");
   const core = await import("@tianshu/core");
 
-  const pageServer = await startTestPageServer();
+  const pageServer = await startPageServer(() => TEST_PAGE_HTML);
   const pageUrl = `http://127.0.0.1:${pageServer.port}/`;
   log(`测试页 server：${pageUrl}`);
 
@@ -1140,6 +1505,9 @@ async function main(): Promise<number> {
       repo: makeRepoStub(calls),
       shotsRootDir: () => workDir,
       storageStatesDir: () => workDir,
+      // 三期 T4 起 save_case 依赖必填（捕获模式视觉 ctx 落基线图的根）；
+      // 本路径步骤无 screenshot 步不触写盘，传 workDir 占位同真实接线
+      baselinesDir: () => workDir,
     });
     const ctx: ToolContext = {
       workspacePath: workDir,
@@ -1226,7 +1594,13 @@ async function main(): Promise<number> {
     );
 
     // ⑥ 路径 D：定时回归批执行真跑（executeUitestTask）
-    await runPathD(pageUrl, resolution.executablePath ?? null);
+    const pathD = await runPathD(pageUrl, resolution.executablePath ?? null);
+
+    // ⑦ 路径 E：视觉基线链（捕获 → 换版 diff → setBaseline → 绿）
+    await runPathE(hooksDir, pathD.workspaceId);
+
+    // ⑧ 路径 F：凭据 vault 链（登录态重放 + touchCredentialUsed）
+    await runPathF(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

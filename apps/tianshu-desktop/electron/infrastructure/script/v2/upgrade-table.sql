@@ -4,6 +4,8 @@
 -- 新装库（v1 建全量后逐版到 v2）与旧库升级同走本脚本
 
 --/p 新建测试用例表（uitest）：stepsJson 为 @tianshu-core 步骤 zod 序列化
+--/p （三期 R33 起新增 credentialId 凭据引用列——增量在 script/v4/
+--/p upgrade-table.sql ALTER，本建表保持 v2 形态不回写）
 CREATE TABLE IF NOT EXISTS testCase (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     userId INTEGER NOT NULL,
@@ -50,6 +52,8 @@ CREATE INDEX IF NOT EXISTS testRun_caseId_index ON testRun (caseId);
 CREATE INDEX IF NOT EXISTS testRun_startedAt_index ON testRun (startedAt);
 
 --/p 新建测试步骤结果表（uitest）：失败步强制截图，screenshotPath 相对数据根
+--/p （三期 R27 起新增 diffImageRelPath 视觉 diff 图列——增量在 script/
+--/p v4/upgrade-table.sql ALTER，本建表保持 v2 形态不回写）
 CREATE TABLE IF NOT EXISTS testStepResult (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
     runId INTEGER NOT NULL,

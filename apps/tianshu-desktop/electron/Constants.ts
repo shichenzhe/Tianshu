@@ -23,5 +23,8 @@ export class Constants {
   // v2 = uitest 三表（spec 2026-11-26 §3：testCase/testRun/testStepResult）
   // v3 = uitest 二期定时回归两列（spec 2026-11-27 §2：automationTask
   // uitestTargetJson + automationRun uitestResultJson，ALTER ADD COLUMN）
-  static readonly DATABASE_VERSION: number = 3;
+  // v4 = uitest 三期凭据 vault + 视觉回归（spec 2026-11-27 §3.2/§4.1：
+  // credentialRecord 建表 + testCase.credentialId + testStepResult
+  // diffImageRelPath 两 ALTER）
+  static readonly DATABASE_VERSION: number = 4;
 }

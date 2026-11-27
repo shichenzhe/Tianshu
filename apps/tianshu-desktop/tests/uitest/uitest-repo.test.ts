@@ -7,7 +7,14 @@
  * file-write 先例；截图落盘根经 rootDir 参数注入 mkdtemp（skill-installer
  * skillsRoot 注入先例）。相对路径恒正斜杠形状（落库/预览 IPC 消费口径）。
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -34,6 +41,14 @@ const prismaStub = vi.hoisted(() => ({
     create: vi.fn(),
     deleteMany: vi.fn(),
   },
+  credentialRecord: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   // $transaction 回调形态（automation.repo deleteTasks 同款）：tx 即 stub 本体
   $transaction: vi.fn(),
 }));
@@ -50,6 +65,8 @@ import UitestRepo, {
   type TestCaseRow,
   type TestRunRow,
 } from "../../electron/domains/ai/uitest/uitest.repo";
+import { persistUitestOutcomes } from "../../electron/domains/ai/uitest/uitest-tools";
+import type { StepOutcome, UitestDriver } from "@tianshu/core";
 
 prismaStub.$transaction.mockImplementation(
   async (fn: (tx: typeof prismaStub) => Promise<unknown>) => fn(prismaStub),
@@ -70,6 +87,7 @@ function makeCaseRow(overrides: Partial<TestCaseRow> = {}): TestCaseRow {
     tagsJson: null,
     enabled: true,
     storageStateRelPath: null,
+    credentialId: null,
     createdBySessionId: null,
     createdAt: new Date("2026-11-01T00:00:00Z"),
     updatedAt: new Date("2026-11-02T00:00:00Z"),
@@ -93,6 +111,32 @@ function makeRunRow(overrides: Partial<TestRunRow> = {}): TestRunRow {
     error: null,
     startedAt: new Date("2026-11-03T00:00:00Z"),
     finishedAt: null,
+    ...overrides,
+  };
+}
+
+/** 凭据 vault 行（credentialRecord，三期 §4.1） */
+function makeCredentialRow(
+  overrides: Partial<{
+    id: number;
+    userId: number;
+    name: string;
+    kind: string;
+    sealedBlob: string;
+    createdAt: Date;
+    updatedAt: Date;
+    lastUsedAt: Date | null;
+  }> = {},
+) {
+  return {
+    id: 5,
+    userId: UID,
+    name: "后台登录态",
+    kind: "storageState",
+    sealedBlob: "enc:v1:AAAA",
+    createdAt: new Date("2026-11-20T00:00:00Z"),
+    updatedAt: new Date("2026-11-21T00:00:00Z"),
+    lastUsedAt: null,
     ...overrides,
   };
 }
@@ -152,7 +196,7 @@ describe("用例 CRUD", () => {
 
   it("updateCase：归属校验后 patch 原样转发（仅给出的键）", async () => {
     const updated = makeCaseRow({ name: "改名" });
-    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1, stepsJson: "[]" });
     prismaStub.testCase.update.mockResolvedValue(updated);
     const row = await UitestRepo.updateCase(1, UID, {
       name: "改名",
@@ -160,7 +204,9 @@ describe("用例 CRUD", () => {
     });
     expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
       where: { id: 1, userId: UID },
-      select: { id: true },
+      // stepsJson 一并取出（R29 清基线单点需旧值比对；本 patch 无
+      // stepsJson 不触发清理）
+      select: { id: true, stepsJson: true },
     });
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 1 },
@@ -285,6 +331,7 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
         detail: "text 不包含",
         durationMs: 1200,
         screenshotPath: null,
+        diffImageRelPath: null,
       },
     });
     await UitestRepo.recordStepResult(11, {
@@ -305,6 +352,7 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
         detail: null,
         durationMs: 30,
         screenshotPath: "uitest/runs/11/step-0.png",
+        diffImageRelPath: null,
       },
     });
   });
@@ -467,5 +515,339 @@ describe("截图落盘（rootDir 注入）", () => {
         path.join(root, "uitest", "session", "5", path.basename(rel)),
       ),
     ).toEqual(data);
+  });
+});
+
+/**
+ * 清基线测试的临时数据根：clearBaselines/updateCase 清目录走
+ * commons/paths 数据根解析（无 rootDir 注入参数，签名照 brief 逐字），
+ * 测试经 TIANSHU_DATA_ROOT 环境变量按调用时取值特性重定向，用后恢复。
+ */
+async function withTmpDataRoot(
+  fn: (root: string) => Promise<void>,
+): Promise<void> {
+  const root = makeTmpRoot();
+  const prev = process.env.TIANSHU_DATA_ROOT;
+  process.env.TIANSHU_DATA_ROOT = root;
+  try {
+    await fn(root);
+  } finally {
+    if (prev === undefined) {
+      delete process.env.TIANSHU_DATA_ROOT;
+    } else {
+      process.env.TIANSHU_DATA_ROOT = prev;
+    }
+  }
+}
+
+/** 造基线目录（dev 分组——electron mock isPackaged:false）含一个基线文件 */
+function seedBaselineDir(root: string, caseId: number): string {
+  const dir = path.join(root, "dev", "uitest", "baselines", String(caseId));
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "step-2.png"), "baseline-png");
+  return dir;
+}
+
+describe("清基线单点（三期 R25/R29）", () => {
+  it("clearBaselines：删 uitest/baselines/<caseId>/ 整目录；目录不存在静默", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 5);
+      await UitestRepo.clearBaselines(5);
+      expect(existsSync(dir)).toBe(false);
+      // 不存在的用例基线目录不炸、也不新造目录（rmSync force 语义）
+      await expect(UitestRepo.clearBaselines(404)).resolves.toBeUndefined();
+      expect(
+        existsSync(path.join(root, "dev", "uitest", "baselines", "404")),
+      ).toBe(false);
+    });
+  });
+
+  it("updateCase：stepsJson 值变更先清基线目录再落库（save_case/caseUpdate 两写径共用单点）", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      const row = makeCaseRow({ stepsJson: "[]" });
+      prismaStub.testCase.findFirst.mockResolvedValue(row);
+      prismaStub.testCase.update.mockResolvedValue(row);
+      const updated = await UitestRepo.updateCase(1, UID, {
+        stepsJson: '[{"kind":"goto","url":"/v2"}]',
+      });
+      expect(existsSync(dir)).toBe(false);
+      expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { stepsJson: '[{"kind":"goto","url":"/v2"}]' },
+      });
+      expect(updated).toBe(row);
+    });
+  });
+
+  it("updateCase：stepsJson 值未变更不清基线（先读旧值比对）", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ stepsJson: "[]" }),
+      );
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+      await UitestRepo.updateCase(1, UID, { stepsJson: "[]" });
+      expect(existsSync(dir)).toBe(true);
+      expect(prismaStub.testCase.update).toHaveBeenCalled();
+    });
+  });
+
+  it("updateCase：patch 无 stepsJson 不清基线（改名等编辑不触发重捕获）", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+      await UitestRepo.updateCase(1, UID, { name: "改名" });
+      expect(existsSync(dir)).toBe(true);
+    });
+  });
+
+  it("updateCase：他人/不存在用例 → throw 且不碰基线目录", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 99);
+      prismaStub.testCase.findFirst.mockResolvedValue(null);
+      await expect(
+        UitestRepo.updateCase(99, UID, { stepsJson: "[]" }),
+      ).rejects.toThrow("uitest case 99 not found");
+      expect(existsSync(dir)).toBe(true);
+      expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    });
+  });
+});
+
+describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
+  it("createCredential：sealedBlob 落库只回 id", async () => {
+    prismaStub.credentialRecord.create.mockResolvedValue({ id: 5 });
+    await expect(
+      UitestRepo.createCredential(UID, "后台登录态", "enc:v1:AAAA"),
+    ).resolves.toEqual({ id: 5 });
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledWith({
+      data: { userId: UID, name: "后台登录态", sealedBlob: "enc:v1:AAAA" },
+      select: { id: true },
+    });
+  });
+
+  it("updateCredentialBlob：归属校验后就地刷新 sealedBlob（R41 id 不变）", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 5 });
+    await UitestRepo.updateCredentialBlob(UID, 5, "enc:v1:BBBB");
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { id: true },
+    });
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: { sealedBlob: "enc:v1:BBBB" },
+    });
+  });
+
+  it("renameCredential：归属校验后改 name", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 5 });
+    await UitestRepo.renameCredential(UID, 5, "新名字");
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: { name: "新名字" },
+    });
+  });
+
+  it("updateCredentialBlob/renameCredential：他人/不存在 → throw（不泄露存在性），不落 update", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    await expect(
+      UitestRepo.updateCredentialBlob(UID, 99, "enc:v1:XX"),
+    ).rejects.toThrow("uitest credential 99 not found");
+    await expect(UitestRepo.renameCredential(UID, 99, "x")).rejects.toThrow(
+      "uitest credential 99 not found",
+    );
+    expect(prismaStub.credentialRecord.update).not.toHaveBeenCalled();
+  });
+
+  it("deleteCredential：被引用拦截——返回引用用例名不删行（R35）", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testCase.findMany.mockResolvedValue([
+      { name: "登录冒烟" },
+      { name: "下单链路" },
+    ]);
+    await expect(UitestRepo.deleteCredential(UID, 5)).resolves.toEqual({
+      ok: false,
+      caseNames: ["登录冒烟", "下单链路"],
+    });
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, credentialId: 5 },
+      select: { name: true },
+    });
+    expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("deleteCredential：无引用删行返回 ok:true", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({ id: 6 });
+    prismaStub.testCase.findMany.mockResolvedValue([]);
+    await expect(UitestRepo.deleteCredential(UID, 6)).resolves.toEqual({
+      ok: true,
+    });
+    expect(prismaStub.credentialRecord.deleteMany).toHaveBeenCalledWith({
+      where: { id: 6, userId: UID },
+    });
+  });
+
+  it("deleteCredential：他人/不存在 → throw，不触引用查询与删行", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    await expect(UitestRepo.deleteCredential(UID, 99)).rejects.toThrow(
+      "uitest credential 99 not found",
+    );
+    expect(prismaStub.testCase.findMany).not.toHaveBeenCalled();
+    expect(prismaStub.credentialRecord.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("listCredentials：encrypted 按信封前缀判定、byteSize 字节长、refCount 按 credentialId 计数", async () => {
+    const d0 = new Date("2026-11-21T00:00:00Z");
+    const d1 = new Date("2026-11-22T08:00:00Z");
+    prismaStub.credentialRecord.findMany.mockResolvedValue([
+      makeCredentialRow({ id: 5, updatedAt: d0, lastUsedAt: d1 }),
+      makeCredentialRow({
+        id: 6,
+        name: "明文凭据",
+        sealedBlob: "plain-secret",
+        updatedAt: d1,
+        lastUsedAt: null,
+      }),
+    ]);
+    prismaStub.testCase.findMany.mockResolvedValue([
+      { credentialId: 5 },
+      { credentialId: 6 },
+      { credentialId: 5 },
+    ]);
+    const rows = await UitestRepo.listCredentials(UID);
+    expect(prismaStub.credentialRecord.findMany).toHaveBeenCalledWith({
+      where: { userId: UID },
+      orderBy: { updatedAt: "desc" },
+    });
+    expect(rows).toEqual([
+      {
+        id: 5,
+        name: "后台登录态",
+        kind: "storageState",
+        encrypted: true,
+        byteSize: Buffer.byteLength("enc:v1:AAAA"),
+        updatedAt: d0,
+        lastUsedAt: d1,
+        refCount: 2,
+      },
+      {
+        id: 6,
+        name: "明文凭据",
+        kind: "storageState",
+        encrypted: false,
+        byteSize: Buffer.byteLength("plain-secret"),
+        updatedAt: d1,
+        lastUsedAt: null,
+        refCount: 1,
+      },
+    ]);
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, credentialId: { not: null } },
+      select: { credentialId: true },
+    });
+  });
+
+  it("touchCredentialUsed：lastUsedAt 更新（userId 隔离 where）", async () => {
+    prismaStub.credentialRecord.updateMany.mockResolvedValue({ count: 1 });
+    await UitestRepo.touchCredentialUsed(UID, 5);
+    expect(prismaStub.credentialRecord.updateMany).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      data: { lastUsedAt: expect.any(Date) },
+    });
+  });
+});
+
+describe("步行持久化 diffImageRelPath 透传（三期 R27，T6 视觉 ctx 回写）", () => {
+  /** driver stub：失败步强制截图通道（persist 内消费） */
+  function makeDriverStub(): UitestDriver {
+    return {
+      screenshot: vi.fn(async () => Buffer.from("evidence-fullpage")),
+    } as unknown as UitestDriver;
+  }
+
+  it("persistUitestOutcomes：diffImageRelPathByStep 按步透传 recordStepResult，无映射步 null", async () => {
+    prismaStub.testStepResult.create.mockResolvedValue({});
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "act",
+        action: "click",
+        status: "passed",
+        durationMs: 10,
+      },
+      {
+        index: 1,
+        kind: "expect",
+        status: "failed",
+        detail: "视觉基线不一致：diff 5% > 阈 2%",
+        durationMs: 20,
+        screenshot: Buffer.from("viewport-actual"),
+      },
+    ];
+    await persistUitestOutcomes(
+      UitestRepo,
+      11,
+      outcomes,
+      makeDriverStub(),
+      makeTmpRoot(),
+      {
+        diffImageRelPathByStep: new Map([
+          [1, "uitest/runs/11/step-1-diff.png"],
+        ]),
+      },
+    );
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testStepResult.create).toHaveBeenNthCalledWith(1, {
+      data: {
+        runId: 11,
+        stepIndex: 0,
+        stepKind: "act",
+        action: "click",
+        status: "passed",
+        detail: null,
+        durationMs: 10,
+        screenshotPath: null,
+        diffImageRelPath: null,
+      },
+    });
+    expect(prismaStub.testStepResult.create).toHaveBeenNthCalledWith(2, {
+      data: {
+        runId: 11,
+        stepIndex: 1,
+        stepKind: "expect",
+        action: null,
+        status: "failed",
+        detail: "视觉基线不一致：diff 5% > 阈 2%",
+        durationMs: 20,
+        screenshotPath: "uitest/runs/11/step-1.png",
+        diffImageRelPath: "uitest/runs/11/step-1-diff.png",
+      },
+    });
+  });
+
+  it("recordStepResult：diffImageRelPath 缺省归一 null（列可空语义集中）", async () => {
+    prismaStub.testStepResult.create.mockResolvedValue({});
+    await UitestRepo.recordStepResult(11, {
+      stepIndex: 3,
+      stepKind: "expect",
+      status: "passed",
+      detail: "已捕获基线",
+      durationMs: 40,
+    });
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledWith({
+      data: {
+        runId: 11,
+        stepIndex: 3,
+        stepKind: "expect",
+        action: null,
+        status: "passed",
+        detail: "已捕获基线",
+        durationMs: 40,
+        screenshotPath: null,
+        diffImageRelPath: null,
+      },
+    });
   });
 });

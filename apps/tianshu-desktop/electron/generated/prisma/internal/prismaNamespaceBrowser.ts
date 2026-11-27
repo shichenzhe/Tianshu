@@ -87,7 +87,8 @@ export const ModelName = {
   appDefinition: 'appDefinition',
   testCase: 'testCase',
   testRun: 'testRun',
-  testStepResult: 'testStepResult'
+  testStepResult: 'testStepResult',
+  credentialRecord: 'credentialRecord'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -668,6 +669,7 @@ export const TestCaseScalarFieldEnum = {
   tagsJson: 'tagsJson',
   enabled: 'enabled',
   storageStateRelPath: 'storageStateRelPath',
+  credentialId: 'credentialId',
   createdBySessionId: 'createdBySessionId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
@@ -706,10 +708,25 @@ export const TestStepResultScalarFieldEnum = {
   detail: 'detail',
   durationMs: 'durationMs',
   screenshotPath: 'screenshotPath',
+  diffImageRelPath: 'diffImageRelPath',
   startedAt: 'startedAt'
 } as const
 
 export type TestStepResultScalarFieldEnum = (typeof TestStepResultScalarFieldEnum)[keyof typeof TestStepResultScalarFieldEnum]
+
+
+export const CredentialRecordScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  kind: 'kind',
+  sealedBlob: 'sealedBlob',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  lastUsedAt: 'lastUsedAt'
+} as const
+
+export type CredentialRecordScalarFieldEnum = (typeof CredentialRecordScalarFieldEnum)[keyof typeof CredentialRecordScalarFieldEnum]
 
 
 export const SortOrder = {

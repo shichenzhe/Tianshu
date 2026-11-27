@@ -95,6 +95,9 @@ function describeCause(cause: unknown): string {
  * 失败步强制截图（spec §6）+ screenshot 步产物归档 runs 域 + 逐步
  * recordStepResult；截图失败仅缺 screenshotPath 不拦当步记录，
  * recordStepResult 失败向上抛由外层统一收口（error finishRun）。
+ * 三期 R27 扩参（步行持久化面透传）：diffImageRelPathByStep 由
+ * replayCase 视觉 ctx（T6 接线）在 saveDiff 落盘后按步收集，缺省
+ * undefined 行为逐字不变（无 diff 图步 diffImageRelPath 落 null）。
  */
 export async function persistUitestOutcomes(
   repo: typeof UitestRepo,
@@ -102,6 +105,10 @@ export async function persistUitestOutcomes(
   outcomes: StepOutcome[],
   driver: UitestDriver,
   shotsRootDir: string,
+  opts?: {
+    /** 步序 → diff 图相对路径（uitest/runs/<runId>/step-<n>-diff.png） */
+    diffImageRelPathByStep?: ReadonlyMap<number, string>;
+  },
 ): Promise<void> {
   for (const outcome of outcomes) {
     let screenshotPath: string | undefined;
@@ -123,6 +130,7 @@ export async function persistUitestOutcomes(
         shotsRootDir,
       );
     }
+    const diffImageRelPath = opts?.diffImageRelPathByStep?.get(outcome.index);
     await repo.recordStepResult(runId, {
       stepIndex: outcome.index,
       stepKind: outcome.kind,
@@ -131,6 +139,7 @@ export async function persistUitestOutcomes(
       ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
       durationMs: outcome.durationMs,
       ...(screenshotPath !== undefined ? { screenshotPath } : {}),
+      ...(diffImageRelPath !== undefined ? { diffImageRelPath } : {}),
     });
   }
 }

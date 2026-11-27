@@ -433,7 +433,8 @@ export const ModelName = {
   appDefinition: 'appDefinition',
   testCase: 'testCase',
   testRun: 'testRun',
-  testStepResult: 'testStepResult'
+  testStepResult: 'testStepResult',
+  credentialRecord: 'credentialRecord'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -449,7 +450,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -3191,6 +3192,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    credentialRecord: {
+      payload: Prisma.$credentialRecordPayload<ExtArgs>
+      fields: Prisma.credentialRecordFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.credentialRecordFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.credentialRecordFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        findFirst: {
+          args: Prisma.credentialRecordFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.credentialRecordFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        findMany: {
+          args: Prisma.credentialRecordFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>[]
+        }
+        create: {
+          args: Prisma.credentialRecordCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        createMany: {
+          args: Prisma.credentialRecordCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.credentialRecordCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>[]
+        }
+        delete: {
+          args: Prisma.credentialRecordDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        update: {
+          args: Prisma.credentialRecordUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        deleteMany: {
+          args: Prisma.credentialRecordDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.credentialRecordUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.credentialRecordUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>[]
+        }
+        upsert: {
+          args: Prisma.credentialRecordUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$credentialRecordPayload>
+        }
+        aggregate: {
+          args: Prisma.CredentialRecordAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateCredentialRecord>
+        }
+        groupBy: {
+          args: Prisma.credentialRecordGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.CredentialRecordGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.credentialRecordCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.CredentialRecordCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3792,6 +3867,7 @@ export const TestCaseScalarFieldEnum = {
   tagsJson: 'tagsJson',
   enabled: 'enabled',
   storageStateRelPath: 'storageStateRelPath',
+  credentialId: 'credentialId',
   createdBySessionId: 'createdBySessionId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
@@ -3830,10 +3906,25 @@ export const TestStepResultScalarFieldEnum = {
   detail: 'detail',
   durationMs: 'durationMs',
   screenshotPath: 'screenshotPath',
+  diffImageRelPath: 'diffImageRelPath',
   startedAt: 'startedAt'
 } as const
 
 export type TestStepResultScalarFieldEnum = (typeof TestStepResultScalarFieldEnum)[keyof typeof TestStepResultScalarFieldEnum]
+
+
+export const CredentialRecordScalarFieldEnum = {
+  id: 'id',
+  userId: 'userId',
+  name: 'name',
+  kind: 'kind',
+  sealedBlob: 'sealedBlob',
+  createdAt: 'createdAt',
+  updatedAt: 'updatedAt',
+  lastUsedAt: 'lastUsedAt'
+} as const
+
+export type CredentialRecordScalarFieldEnum = (typeof CredentialRecordScalarFieldEnum)[keyof typeof CredentialRecordScalarFieldEnum]
 
 
 export const SortOrder = {
@@ -4080,6 +4171,7 @@ export type GlobalOmitConfig = {
   testCase?: Prisma.testCaseOmit
   testRun?: Prisma.testRunOmit
   testStepResult?: Prisma.testStepResultOmit
+  credentialRecord?: Prisma.credentialRecordOmit
 }
 
 /* Types for Logging */

@@ -605,6 +605,7 @@ model testCase {
   tagsJson            String?
   enabled             Boolean   @default(true)
   storageStateRelPath String? // 登录态文件相对路径（数据根 uitest/ 下；内容不落库）
+  credentialId        Int? // 凭据 vault 引用（读侧 ?? storageStateRelPath 回落 R33；写侧单轨 vault，relPath 只读）
   createdBySessionId  Int?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
@@ -642,7 +643,25 @@ model testStepResult {
   detail         String? // 断言 diff 摘要 / 错误分类与消息 / extract 步骤的抽取 JSON
   durationMs     Int?
   screenshotPath String? // 相对数据根 uitest/runs/<runId>/step-<n>.png，专用预览 IPC
+  diffImageRelPath String? // 视觉 diff 图相对路径（uitest/runs/<runId>/step-<n>-diff.png，R27）
   startedAt      DateTime @default(now())
 
   @@index([runId])
+}
+
+// 凭据 vault 表（三期 spec §4.1，v4 增量——script/v4/upgrade-table.sql
+// 双轨）：登录态集中加密管理，用例经 credentialId 引用。sealedBlob 经
+// security 域 sealSecret enc:v1 信封（safeStorage 不可用沿用明文兜底）；
+// 面板只显字节数不回显内容（R35）
+model credentialRecord {
+  id         Int      @id @default(autoincrement())
+  userId     Int
+  name       String // 用户命名（面板重命名面）
+  kind       String   @default("storageState")
+  sealedBlob String // sealSecret enc:v1 信封密文（前缀判定「未加密」徽标）
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  lastUsedAt DateTime? // 重放读侧命中时更新（touchCredentialUsed）
+
+  @@index([userId])
 }

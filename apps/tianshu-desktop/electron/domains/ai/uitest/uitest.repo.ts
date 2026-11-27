@@ -1,6 +1,10 @@
 /**
  * UI 测试（uitest）域仓储（v2 三表，spec §3）：用例 CRUD、运行时序
  * （createRun→recordStepResult→finishRun）、运行查询与启动清扫。
+ * 三期扩（视觉回归+凭据 vault，spec 2026-11-27 §3.2/§4.1）：凭据
+ * CRUD（sealedBlob 经 security 域 sealSecret 信封，repo 只存不解）、
+ * updateCase stepsJson 变更清基线目录单点（save_case 与 caseUpdate
+ * 两写径共用）、recordStepResult diffImageRelPath 透传。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -8,10 +12,11 @@
  * commons/paths appDataHome()；返回的相对路径恒正斜杠形状（落库与
  * 预览 IPC 的跨平台稳定口径）。
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { isEncryptedField } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
-import { appDataHome } from "../../../commons/paths";
+import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
 
 export type TestCaseRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCase.findFirst>>
@@ -61,7 +66,11 @@ export default class UitestRepo {
     });
   }
 
-  /** 改用例：归属校验后 patch 原样转发（未给出的键 Prisma 不更新） */
+  /** 改用例：归属校验后 patch 原样转发（未给出的键 Prisma 不更新）。
+   *  清基线单点（三期 R29）：stepsJson 值变更时先清该用例基线目录再落
+   *  库——save_case（uitest-tools）与 uitest:caseUpdate（uitest-ipc）两
+   *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
+   *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获） */
   static async updateCase(
     id: number,
     userId: number,
@@ -76,10 +85,13 @@ export default class UitestRepo {
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({
       where: { id, userId },
-      select: { id: true },
+      select: { id: true, stepsJson: true },
     });
     if (!owned) {
       throw new Error(`uitest case ${id} not found`);
+    }
+    if (patch.stepsJson !== undefined && owned.stepsJson !== patch.stepsJson) {
+      await UitestRepo.clearBaselines(id);
     }
     return prisma.testCase.update({ where: { id }, data: patch });
   }
@@ -141,7 +153,9 @@ export default class UitestRepo {
     });
   }
 
-  /** 记步骤结果：可选字段缺省归一 null（列可空语义集中在此） */
+  /** 记步骤结果：可选字段缺省归一 null（列可空语义集中在此）。
+   *  diffImageRelPath 三期 R27：视觉失败步 diff 图相对路径（步行持久化
+   *  面透传，replayCase 视觉 ctx saveDiff 落盘后回写，T6 接线） */
   static async recordStepResult(
     runId: number,
     o: {
@@ -152,6 +166,7 @@ export default class UitestRepo {
       detail?: string;
       durationMs: number;
       screenshotPath?: string;
+      diffImageRelPath?: string;
     },
   ): Promise<void> {
     await prisma.testStepResult.create({
@@ -164,6 +179,7 @@ export default class UitestRepo {
         detail: o.detail ?? null,
         durationMs: o.durationMs,
         screenshotPath: o.screenshotPath ?? null,
+        diffImageRelPath: o.diffImageRelPath ?? null,
       },
     });
   }
@@ -255,6 +271,135 @@ export default class UitestRepo {
     return result.count;
   }
 
+  // —— 凭据 vault（三期 §4.1，均带 userId 隔离）——————————————————
+  // sealedBlob 只存不读：密封/解封在 security 域 sealSecret/openSecret
+  // （T4 写侧/读侧接线），repo 无密钥依赖；不回显内容，列表只给字节数
+  // 与加密标记（isEncryptedField 前缀判定，R35/R36「未加密」徽标数据源）
+
+  /** 铸凭据：kind 走列默认 storageState（spec 仅此一种，列宽留扩展） */
+  static async createCredential(
+    userId: number,
+    name: string,
+    sealed: string,
+  ): Promise<{ id: number }> {
+    return prisma.credentialRecord.create({
+      data: { userId, name, sealedBlob: sealed },
+      select: { id: true },
+    });
+  }
+
+  /** 就地刷新密封 blob（R41 共享凭据一处重录多用例生效——id 不变，
+   *  引用该凭据的用例下次重放即生效）；他人/不存在同 updateCase 口径 */
+  static async updateCredentialBlob(
+    userId: number,
+    id: number,
+    sealed: string,
+  ): Promise<void> {
+    await UitestRepo.requireCredential(userId, id);
+    await prisma.credentialRecord.update({
+      where: { id },
+      data: { sealedBlob: sealed },
+    });
+  }
+
+  /** 面板重命名（R35）；他人/不存在同 updateCase 口径 */
+  static async renameCredential(
+    userId: number,
+    id: number,
+    name: string,
+  ): Promise<void> {
+    await UitestRepo.requireCredential(userId, id);
+    await prisma.credentialRecord.update({ where: { id }, data: { name } });
+  }
+
+  /** 删除带引用拦截（R35）：被用例引用时返回 { ok:false, caseNames }
+   *  不删行（提示引用用例名由面板呈现）；先归属校验再查引用（不泄露
+   *  他人凭据存在性与引用面） */
+  static async deleteCredential(
+    userId: number,
+    id: number,
+  ): Promise<{ ok: false; caseNames: string[] } | { ok: true }> {
+    await UitestRepo.requireCredential(userId, id);
+    const referencing = await prisma.testCase.findMany({
+      where: { userId, credentialId: id },
+      select: { name: true },
+    });
+    if (referencing.length > 0) {
+      return { ok: false, caseNames: referencing.map((row) => row.name) };
+    }
+    await prisma.credentialRecord.deleteMany({ where: { id, userId } });
+    return { ok: true };
+  }
+
+  /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
+   *  refCount 按本用户用例的 credentialId 引用计数；encrypted 按
+   *  sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行 false），
+   *  byteSize 为 UTF-8 字节长（内容不回显） */
+  static async listCredentials(userId: number): Promise<
+    Array<{
+      id: number;
+      name: string;
+      kind: string;
+      encrypted: boolean;
+      byteSize: number;
+      updatedAt: Date;
+      lastUsedAt: Date | null;
+      refCount: number;
+    }>
+  > {
+    const rows = await prisma.credentialRecord.findMany({
+      where: { userId },
+      orderBy: { updatedAt: "desc" },
+    });
+    const refRows = await prisma.testCase.findMany({
+      where: { userId, credentialId: { not: null } },
+      select: { credentialId: true },
+    });
+    const refCount = new Map<number, number>();
+    for (const row of refRows) {
+      if (row.credentialId !== null) {
+        refCount.set(
+          row.credentialId,
+          (refCount.get(row.credentialId) ?? 0) + 1,
+        );
+      }
+    }
+    return rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      encrypted: isEncryptedField(row.sealedBlob),
+      byteSize: Buffer.byteLength(row.sealedBlob, "utf8"),
+      updatedAt: row.updatedAt,
+      lastUsedAt: row.lastUsedAt,
+      refCount: refCount.get(row.id) ?? 0,
+    }));
+  }
+
+  /** 重放读侧命中时更新 lastUsedAt（T4 replayCase 接线；updateMany 带
+   *  userId where——调用侧已经用例归属校验，此处仍收口隔离） */
+  static async touchCredentialUsed(userId: number, id: number): Promise<void> {
+    await prisma.credentialRecord.updateMany({
+      where: { id, userId },
+      data: { lastUsedAt: new Date() },
+    });
+  }
+
+  /** 凭据归属校验（updateCredentialBlob/renameCredential/deleteCredential
+   *  共用）：非本人/不存在同 updateCase 口径 throw（不泄露存在性） */
+  private static async requireCredential(
+    userId: number,
+    id: number,
+  ): Promise<void> {
+    const owned = await prisma.credentialRecord.findFirst({
+      where: { id, userId },
+      select: { id: true },
+    });
+    if (!owned) {
+      throw new Error(`uitest credential ${id} not found`);
+    }
+  }
+
   /** 失败步/screenshot 步产物：写 <root>/uitest/runs/<runId>/step-<n>.png，
    * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库 */
   static async saveStepScreenshot(
@@ -270,6 +415,16 @@ export default class UitestRepo {
       data,
     );
     return rel;
+  }
+
+  /** 清该用例视觉基线目录（三期 R25/R29：uitest/baselines/<caseId>/，
+   *  paths.uitestBaselinesDir 单点解析）：目录不存在静默（rmSync force，
+   *  首跑前 updateCase 也会走到） */
+  static async clearBaselines(caseId: number): Promise<void> {
+    rmSync(path.join(uitestBaselinesDir(), String(caseId)), {
+      recursive: true,
+      force: true,
+    });
   }
 
   /** 会话草稿域截图（T8 截图工具，preflight 裁定：run 尚不存在时落

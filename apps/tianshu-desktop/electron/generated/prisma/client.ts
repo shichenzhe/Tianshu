@@ -226,3 +226,8 @@ export type testRun = Prisma.testRunModel
  * 
  */
 export type testStepResult = Prisma.testStepResultModel
+/**
+ * Model credentialRecord
+ * 
+ */
+export type credentialRecord = Prisma.credentialRecordModel

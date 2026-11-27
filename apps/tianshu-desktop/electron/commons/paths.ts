@@ -90,6 +90,12 @@ export function uitestRunsDir(): string {
   return path.join(uitestDir(), "runs");
 }
 
+/** 视觉基线目录（三期 R25：uitest/baselines/<caseId>/step-<n>.png——
+ * 存在即基线，元数据不落库；stepsJson 变更经 repo.clearBaselines 整目录清除） */
+export function uitestBaselinesDir(): string {
+  return path.join(uitestDir(), "baselines");
+}
+
 /** storageState 文件目录（会话登录态导出，uitest_open 注入面） */
 export function uitestStorageStatesDir(): string {
   return path.join(uitestDir(), "storage-states");

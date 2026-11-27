@@ -50,6 +50,7 @@ export type TestStepResultMinAggregateOutputType = {
   detail: string | null
   durationMs: number | null
   screenshotPath: string | null
+  diffImageRelPath: string | null
   startedAt: Date | null
 }
 
@@ -63,6 +64,7 @@ export type TestStepResultMaxAggregateOutputType = {
   detail: string | null
   durationMs: number | null
   screenshotPath: string | null
+  diffImageRelPath: string | null
   startedAt: Date | null
 }
 
@@ -76,6 +78,7 @@ export type TestStepResultCountAggregateOutputType = {
   detail: number
   durationMs: number
   screenshotPath: number
+  diffImageRelPath: number
   startedAt: number
   _all: number
 }
@@ -105,6 +108,7 @@ export type TestStepResultMinAggregateInputType = {
   detail?: true
   durationMs?: true
   screenshotPath?: true
+  diffImageRelPath?: true
   startedAt?: true
 }
 
@@ -118,6 +122,7 @@ export type TestStepResultMaxAggregateInputType = {
   detail?: true
   durationMs?: true
   screenshotPath?: true
+  diffImageRelPath?: true
   startedAt?: true
 }
 
@@ -131,6 +136,7 @@ export type TestStepResultCountAggregateInputType = {
   detail?: true
   durationMs?: true
   screenshotPath?: true
+  diffImageRelPath?: true
   startedAt?: true
   _all?: true
 }
@@ -231,6 +237,7 @@ export type TestStepResultGroupByOutputType = {
   detail: string | null
   durationMs: number | null
   screenshotPath: string | null
+  diffImageRelPath: string | null
   startedAt: Date
   _count: TestStepResultCountAggregateOutputType | null
   _avg: TestStepResultAvgAggregateOutputType | null
@@ -267,6 +274,7 @@ export type testStepResultWhereInput = {
   detail?: Prisma.StringNullableFilter<"testStepResult"> | string | null
   durationMs?: Prisma.IntNullableFilter<"testStepResult"> | number | null
   screenshotPath?: Prisma.StringNullableFilter<"testStepResult"> | string | null
+  diffImageRelPath?: Prisma.StringNullableFilter<"testStepResult"> | string | null
   startedAt?: Prisma.DateTimeFilter<"testStepResult"> | Date | string
 }
 
@@ -280,6 +288,7 @@ export type testStepResultOrderByWithRelationInput = {
   detail?: Prisma.SortOrderInput | Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   screenshotPath?: Prisma.SortOrderInput | Prisma.SortOrder
+  diffImageRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
 }
 
@@ -296,6 +305,7 @@ export type testStepResultWhereUniqueInput = Prisma.AtLeast<{
   detail?: Prisma.StringNullableFilter<"testStepResult"> | string | null
   durationMs?: Prisma.IntNullableFilter<"testStepResult"> | number | null
   screenshotPath?: Prisma.StringNullableFilter<"testStepResult"> | string | null
+  diffImageRelPath?: Prisma.StringNullableFilter<"testStepResult"> | string | null
   startedAt?: Prisma.DateTimeFilter<"testStepResult"> | Date | string
 }, "id">
 
@@ -309,6 +319,7 @@ export type testStepResultOrderByWithAggregationInput = {
   detail?: Prisma.SortOrderInput | Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   screenshotPath?: Prisma.SortOrderInput | Prisma.SortOrder
+  diffImageRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   _count?: Prisma.testStepResultCountOrderByAggregateInput
   _avg?: Prisma.testStepResultAvgOrderByAggregateInput
@@ -330,6 +341,7 @@ export type testStepResultScalarWhereWithAggregatesInput = {
   detail?: Prisma.StringNullableWithAggregatesFilter<"testStepResult"> | string | null
   durationMs?: Prisma.IntNullableWithAggregatesFilter<"testStepResult"> | number | null
   screenshotPath?: Prisma.StringNullableWithAggregatesFilter<"testStepResult"> | string | null
+  diffImageRelPath?: Prisma.StringNullableWithAggregatesFilter<"testStepResult"> | string | null
   startedAt?: Prisma.DateTimeWithAggregatesFilter<"testStepResult"> | Date | string
 }
 
@@ -342,6 +354,7 @@ export type testStepResultCreateInput = {
   detail?: string | null
   durationMs?: number | null
   screenshotPath?: string | null
+  diffImageRelPath?: string | null
   startedAt?: Date | string
 }
 
@@ -355,6 +368,7 @@ export type testStepResultUncheckedCreateInput = {
   detail?: string | null
   durationMs?: number | null
   screenshotPath?: string | null
+  diffImageRelPath?: string | null
   startedAt?: Date | string
 }
 
@@ -367,6 +381,7 @@ export type testStepResultUpdateInput = {
   detail?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   screenshotPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  diffImageRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -380,6 +395,7 @@ export type testStepResultUncheckedUpdateInput = {
   detail?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   screenshotPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  diffImageRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -393,6 +409,7 @@ export type testStepResultCreateManyInput = {
   detail?: string | null
   durationMs?: number | null
   screenshotPath?: string | null
+  diffImageRelPath?: string | null
   startedAt?: Date | string
 }
 
@@ -405,6 +422,7 @@ export type testStepResultUpdateManyMutationInput = {
   detail?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   screenshotPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  diffImageRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -418,6 +436,7 @@ export type testStepResultUncheckedUpdateManyInput = {
   detail?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   screenshotPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  diffImageRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -431,6 +450,7 @@ export type testStepResultCountOrderByAggregateInput = {
   detail?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   screenshotPath?: Prisma.SortOrder
+  diffImageRelPath?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
 }
 
@@ -451,6 +471,7 @@ export type testStepResultMaxOrderByAggregateInput = {
   detail?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   screenshotPath?: Prisma.SortOrder
+  diffImageRelPath?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
 }
 
@@ -464,6 +485,7 @@ export type testStepResultMinOrderByAggregateInput = {
   detail?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   screenshotPath?: Prisma.SortOrder
+  diffImageRelPath?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
 }
 
@@ -486,6 +508,7 @@ export type testStepResultSelect<ExtArgs extends runtime.Types.Extensions.Intern
   detail?: boolean
   durationMs?: boolean
   screenshotPath?: boolean
+  diffImageRelPath?: boolean
   startedAt?: boolean
 }, ExtArgs["result"]["testStepResult"]>
 
@@ -499,6 +522,7 @@ export type testStepResultSelectCreateManyAndReturn<ExtArgs extends runtime.Type
   detail?: boolean
   durationMs?: boolean
   screenshotPath?: boolean
+  diffImageRelPath?: boolean
   startedAt?: boolean
 }, ExtArgs["result"]["testStepResult"]>
 
@@ -512,6 +536,7 @@ export type testStepResultSelectUpdateManyAndReturn<ExtArgs extends runtime.Type
   detail?: boolean
   durationMs?: boolean
   screenshotPath?: boolean
+  diffImageRelPath?: boolean
   startedAt?: boolean
 }, ExtArgs["result"]["testStepResult"]>
 
@@ -525,10 +550,11 @@ export type testStepResultSelectScalar = {
   detail?: boolean
   durationMs?: boolean
   screenshotPath?: boolean
+  diffImageRelPath?: boolean
   startedAt?: boolean
 }
 
-export type testStepResultOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "runId" | "stepIndex" | "stepKind" | "action" | "status" | "detail" | "durationMs" | "screenshotPath" | "startedAt", ExtArgs["result"]["testStepResult"]>
+export type testStepResultOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "runId" | "stepIndex" | "stepKind" | "action" | "status" | "detail" | "durationMs" | "screenshotPath" | "diffImageRelPath" | "startedAt", ExtArgs["result"]["testStepResult"]>
 
 export type $testStepResultPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "testStepResult"
@@ -543,6 +569,7 @@ export type $testStepResultPayload<ExtArgs extends runtime.Types.Extensions.Inte
     detail: string | null
     durationMs: number | null
     screenshotPath: string | null
+    diffImageRelPath: string | null
     startedAt: Date
   }, ExtArgs["result"]["testStepResult"]>
   composites: {}
@@ -976,6 +1003,7 @@ export interface testStepResultFieldRefs {
   readonly detail: Prisma.FieldRef<"testStepResult", 'String'>
   readonly durationMs: Prisma.FieldRef<"testStepResult", 'Int'>
   readonly screenshotPath: Prisma.FieldRef<"testStepResult", 'String'>
+  readonly diffImageRelPath: Prisma.FieldRef<"testStepResult", 'String'>
   readonly startedAt: Prisma.FieldRef<"testStepResult", 'DateTime'>
 }
     

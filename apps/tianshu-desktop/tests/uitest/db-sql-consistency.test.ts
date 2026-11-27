@@ -2,7 +2,9 @@
  * schema ↔ vN SQL 漂移回归（一期合后跟进批起）：v2 三表（testCase/
  * testRun/testStepResult 全列对齐）+ v3 两列（uitest 二期定时回归
  * automationTask.uitestTargetJson / automationRun.uitestResultJson，
- * ALTER ADD COLUMN 增量）——prisma/schema.prisma 与 electron/
+ * ALTER ADD COLUMN 增量）+ v4 三处（三期凭据 vault credentialRecord
+ * 建表全列 + testCase.credentialId / testStepResult.diffImageRelPath
+ * 两 ALTER）——prisma/schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
  * DEFAULT，autoincrement ↔ PRIMARY KEY AUTOINCREMENT）/ 索引（@@index ↔
@@ -31,6 +33,13 @@ const v3SqlText = readFileSync(
   path.resolve(
     __dirname,
     "../../electron/infrastructure/script/v3/upgrade-table.sql",
+  ),
+  "utf8",
+);
+const v4SqlText = readFileSync(
+  path.resolve(
+    __dirname,
+    "../../electron/infrastructure/script/v4/upgrade-table.sql",
   ),
   "utf8",
 );
@@ -101,9 +110,9 @@ function schemaIndexColumns(model: string): string[][] {
   return out;
 }
 
-/** v2 SQL 建表列序列（CREATE TABLE IF NOT EXISTS <t> ( ... ); 拆列行） */
-function sqlColumns(table: string): SqlColumn[] {
-  const m = sqlText.match(
+/** vN SQL 建表列序列（CREATE TABLE IF NOT EXISTS <t> ( ... ); 拆列行） */
+function sqlColumns(table: string, text: string): SqlColumn[] {
+  const m = text.match(
     new RegExp(`CREATE TABLE IF NOT EXISTS ${table} \\(([\\s\\S]*?)\\);`),
   );
   if (!m) throw new Error(`upgrade-table.sql 缺 ${table} 建表语句`);
@@ -130,58 +139,82 @@ function sqlColumns(table: string): SqlColumn[] {
   return columns;
 }
 
+/**
+ * 建表列逐列对齐断言（v2/v4 建表段共用）：列名序列/类型/可空性/自增
+ * 主键/默认值存在性。skipFields = schema 侧剔除的后期增量列（v2 建表
+ * 保持建表时形态，后期列由对应 vN ALTER 对照，见 V4_ADDED_COLUMNS）。
+ */
+function expectColumnsAligned(
+  table: string,
+  text: string,
+  skipFields: string[] = [],
+): void {
+  const schema = schemaFields(table).filter(
+    (f) => !skipFields.includes(f.name),
+  );
+  const sql = sqlColumns(table, text);
+  expect(
+    schema.length,
+    "schema 字段数与 SQL 列数不一致（漂移须两侧同步）",
+  ).toBeGreaterThan(0);
+  expect(sql.map((c) => c.name)).toEqual(schema.map((f) => f.name));
+  schema.forEach((field, i) => {
+    const col = sql[i];
+    // 类型映射（prisma 标量 → SQLite 方言）
+    expect(col.sqlType, `列 ${field.name} 类型不一致`).toBe(
+      SQL_TYPE_BY_PRISMA[field.type],
+    );
+    // 可空性：`?` ↔ NULL / 无 `?` ↔ NOT NULL
+    expect(col.notNull, `列 ${field.name} 可空性不一致`).toBe(!field.nullable);
+    // 默认值存在性：autoincrement ↔ PRIMARY KEY AUTOINCREMENT（无
+    // DEFAULT 子句）；其余 @default(...) ↔ DEFAULT
+    const isAutoincrement = field.attrs.includes("@default(autoincrement())");
+    expect(col.autoincrement, `列 ${field.name} 自增主键不一致`).toBe(
+      isAutoincrement,
+    );
+    if (isAutoincrement) {
+      expect(col.hasDefault, `列 ${field.name} 不应带 DEFAULT`).toBe(false);
+    } else {
+      expect(
+        col.hasDefault,
+        `列 ${field.name} @default/DEFAULT 存在性不一致`,
+      ).toBe(field.attrs.includes("@default("));
+    }
+  });
+}
+
+/** @@index ↔ CREATE INDEX 对齐断言（v2/v4 建表段共用） */
+function expectIndexesAligned(table: string, text: string): void {
+  const indexes = schemaIndexColumns(table);
+  expect(
+    indexes.length,
+    "schema 索引缺失或解析失效（漂移检查口径须复核）",
+  ).toBeGreaterThan(0);
+  for (const cols of indexes) {
+    // 名称按 prisma 默认约定 <table>_<列依次_>_index（v2/v4 文件即此风格）
+    const expected = `CREATE INDEX IF NOT EXISTS ${table}_${cols.join("_")}_index ON ${table} (${cols.join(", ")})`;
+    expect(text.includes(expected), `SQL 缺索引: ${expected}`).toBe(true);
+  }
+}
+
+/**
+ * v4 增量列（三期 schema 已含；v2 建表保持建表时形态——老库已执行 v2，
+ * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由 v4 ALTER 段单独
+ * 对照）
+ */
+const V4_ADDED_COLUMNS: Record<string, string[]> = {
+  testCase: ["credentialId"],
+  testStepResult: ["diffImageRelPath"],
+};
+
 describe("prisma schema ↔ v2 upgrade-table.sql 三表对齐", () => {
   for (const table of ["testCase", "testRun", "testStepResult"] as const) {
     it(`${table}: 列名序列/类型/可空性/默认值逐列一致`, () => {
-      const schema = schemaFields(table);
-      const sql = sqlColumns(table);
-      expect(
-        schema.length,
-        "schema 字段数与 v2 SQL 列数不一致（漂移须两侧同步）",
-      ).toBeGreaterThan(0);
-      expect(sql.map((c) => c.name)).toEqual(schema.map((f) => f.name));
-      schema.forEach((field, i) => {
-        const col = sql[i];
-        // 类型映射（prisma 标量 → SQLite 方言）
-        expect(col.sqlType, `列 ${field.name} 类型不一致`).toBe(
-          SQL_TYPE_BY_PRISMA[field.type],
-        );
-        // 可空性：`?` ↔ NULL / 无 `?` ↔ NOT NULL
-        expect(col.notNull, `列 ${field.name} 可空性不一致`).toBe(
-          !field.nullable,
-        );
-        // 默认值存在性：autoincrement ↔ PRIMARY KEY AUTOINCREMENT（无
-        // DEFAULT 子句）；其余 @default(...) ↔ DEFAULT
-        const isAutoincrement = field.attrs.includes(
-          "@default(autoincrement())",
-        );
-        expect(col.autoincrement, `列 ${field.name} 自增主键不一致`).toBe(
-          isAutoincrement,
-        );
-        if (isAutoincrement) {
-          expect(col.hasDefault, `列 ${field.name} 不应带 DEFAULT`).toBe(false);
-        } else {
-          expect(
-            col.hasDefault,
-            `列 ${field.name} @default/DEFAULT 存在性不一致`,
-          ).toBe(field.attrs.includes("@default("));
-        }
-      });
+      expectColumnsAligned(table, sqlText, V4_ADDED_COLUMNS[table] ?? []);
     });
 
     it(`${table}: @@index ↔ CREATE INDEX 对齐`, () => {
-      const indexes = schemaIndexColumns(table);
-      expect(
-        indexes.length,
-        "schema 索引缺失或解析失效（漂移检查口径须复核）",
-      ).toBeGreaterThan(0);
-      for (const cols of indexes) {
-        // 名称按 prisma 默认约定 <table>_<列依次_>_index（v2 文件即此风格）
-        const expected = `CREATE INDEX IF NOT EXISTS ${table}_${cols.join("_")}_index ON ${table} (${cols.join(", ")})`;
-        expect(sqlText.includes(expected), `v2 SQL 缺索引: ${expected}`).toBe(
-          true,
-        );
-      }
+      expectIndexesAligned(table, sqlText);
     });
   }
 });
@@ -221,6 +254,38 @@ function sqlAlterColumns(text: string): SqlAlterColumn[] {
   return out;
 }
 
+/** ALTER ADD COLUMN 增量对照断言（v3/v4 段共用） */
+function expectAlterColumnsAligned(
+  text: string,
+  columns: ReadonlyArray<{ table: string; field: string }>,
+  label: string,
+): void {
+  const alters = sqlAlterColumns(text);
+  expect(
+    alters.length,
+    `${label} SQL 增量语句数与漂移检查口径不一致（须两侧同步）`,
+  ).toBe(columns.length);
+  for (const { table, field } of columns) {
+    const col = alters.find((c) => c.table === table && c.name === field);
+    expect(col, `${label} SQL 缺 ${table}.${field} ADD COLUMN`).toBeDefined();
+    const field0 = schemaFields(table).find((f) => f.name === field);
+    expect(
+      field0,
+      `schema.prisma model ${table} 缺字段 ${field}`,
+    ).toBeDefined();
+    // 类型映射（prisma 标量 → SQLite 方言）
+    expect(col!.sqlType, `列 ${field} 类型不一致`).toBe(
+      SQL_TYPE_BY_PRISMA[field0!.type],
+    );
+    // 可空性：`?` ↔ NULL / 无 `?` ↔ NOT NULL
+    expect(col!.notNull, `列 ${field} 可空性不一致`).toBe(!field0!.nullable);
+    // 默认值存在性（增量列均为可空无默认）
+    expect(col!.hasDefault, `列 ${field} @default/DEFAULT 存在性不一致`).toBe(
+      field0!.attrs.includes("@default("),
+    );
+  }
+}
+
 describe("prisma schema ↔ v3 upgrade-table.sql 两新列对齐", () => {
   const V3_COLUMNS = [
     { table: "automationTask", field: "uitestTargetJson" },
@@ -228,29 +293,27 @@ describe("prisma schema ↔ v3 upgrade-table.sql 两新列对齐", () => {
   ] as const;
 
   it("ALTER ADD COLUMN 语句与 schema 字段逐列一致（类型/可空性/无默认值）", () => {
-    const alters = sqlAlterColumns(v3SqlText);
-    expect(
-      alters.length,
-      "v3 SQL 增量语句数与漂移检查口径不一致（须两侧同步）",
-    ).toBe(V3_COLUMNS.length);
-    for (const { table, field } of V3_COLUMNS) {
-      const col = alters.find((c) => c.table === table && c.name === field);
-      expect(col, `v3 SQL 缺 ${table}.${field} ADD COLUMN`).toBeDefined();
-      const field0 = schemaFields(table).find((f) => f.name === field);
-      expect(
-        field0,
-        `schema.prisma model ${table} 缺字段 ${field}`,
-      ).toBeDefined();
-      // 类型映射（prisma 标量 → SQLite 方言）
-      expect(col!.sqlType, `列 ${field} 类型不一致`).toBe(
-        SQL_TYPE_BY_PRISMA[field0!.type],
-      );
-      // 可空性：`?` ↔ NULL / 无 `?` ↔ NOT NULL
-      expect(col!.notNull, `列 ${field} 可空性不一致`).toBe(!field0!.nullable);
-      // 默认值存在性（v3 两列均为可空无默认）
-      expect(col!.hasDefault, `列 ${field} @default/DEFAULT 存在性不一致`).toBe(
-        field0!.attrs.includes("@default("),
-      );
-    }
+    expectAlterColumnsAligned(v3SqlText, V3_COLUMNS, "v3");
+  });
+});
+
+describe("prisma schema ↔ v4 upgrade-table.sql 三处对照（三期凭据 vault + 视觉两列）", () => {
+  it("credentialRecord：建表全列逐列一致（列名序列/类型/可空性/默认值/自增）", () => {
+    expectColumnsAligned("credentialRecord", v4SqlText);
+  });
+
+  it("credentialRecord：@@index ↔ CREATE INDEX 对齐", () => {
+    expectIndexesAligned("credentialRecord", v4SqlText);
+  });
+
+  it("两新列 ALTER ADD COLUMN 与 schema 字段逐列一致（类型/可空性/无默认值）", () => {
+    expectAlterColumnsAligned(
+      v4SqlText,
+      [
+        { table: "testCase", field: "credentialId" },
+        { table: "testStepResult", field: "diffImageRelPath" },
+      ],
+      "v4",
+    );
   });
 });

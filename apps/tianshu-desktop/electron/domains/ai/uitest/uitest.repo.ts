@@ -16,6 +16,7 @@ import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { isEncryptedField } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
+import Log from "../../../commons/Log";
 import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
 
 export type TestCaseRow = NonNullable<
@@ -115,7 +116,10 @@ export default class UitestRepo {
   /** 删用例：应用层级联清运行与步骤结果（automation.repo deleteTasks
    * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库。三期 Task 6
    * （台账 T3 minor③）：基线目录随用例一并清除（事务成功后——删库失败
-   * 基线保留，不产生半删状态） */
+   * 基线保留，不产生半删状态）。清基线失败（Windows 文件锁 EBUSY/EPERM
+   * 等）不改删除结果——事务已提交用例已删，向上抛错只会造成「删除失败」
+   * 假象，且重试走 findFirst null 早退永不再清、目录成永久孤儿（评审
+   * Important 2026-11-27）：warn 留观（孤儿清扫可挂既有启动清扫批） */
   static async deleteCase(id: number, userId: number): Promise<number> {
     const owned = await prisma.testCase.findFirst({
       where: { id, userId },
@@ -137,7 +141,14 @@ export default class UitestRepo {
       await tx.testRun.deleteMany({ where: { caseId: id } });
       await tx.testCase.deleteMany({ where: { id, userId } });
     });
-    await UitestRepo.clearBaselines(id);
+    try {
+      await UitestRepo.clearBaselines(id);
+    } catch (cause) {
+      Log.warn(
+        `uitest 用例 ${id} 删除后清基线目录失败（用例已删，孤儿目录留观）: ` +
+          `${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
     return 1;
   }
 

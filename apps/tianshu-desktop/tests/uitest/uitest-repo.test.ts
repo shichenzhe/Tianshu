@@ -62,6 +62,14 @@ vi.mock("electron", () => ({
 vi.mock("../../electron/commons/prisma-client", () => ({
   default: prismaStub,
 }));
+// Log 模块加载即 ensureTianshuData（automation-runner.test 先例）——整体
+// 替换；deleteCase 清基线容错（评审 Important）的 warn 分支有断言
+const logMock = vi.hoisted(() => ({
+  warn: vi.fn(),
+  info: vi.fn(),
+  error: vi.fn(),
+}));
+vi.mock("../../electron/commons/Log", () => ({ default: logMock }));
 
 import UitestRepo, {
   type TestCaseRow,
@@ -272,6 +280,25 @@ describe("用例 CRUD", () => {
       await expect(UitestRepo.deleteCase(99, UID)).resolves.toBe(0);
       expect(existsSync(otherDir)).toBe(true);
     });
+  });
+
+  it("deleteCase：清基线失败（Windows 文件锁 EBUSY/EPERM）→ 不改删除结果仍返回 1 + Log.warn（评审 Important：事务已提交用例已删，抛错只会造成删除失败假象且重试早退成永久孤儿）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 1 });
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    const spy = vi
+      .spyOn(UitestRepo, "clearBaselines")
+      .mockRejectedValueOnce(new Error("EBUSY: resource busy or locked"));
+    try {
+      await expect(UitestRepo.deleteCase(1, UID)).resolves.toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(logMock.warn).toHaveBeenCalledWith(
+      expect.stringContaining("清基线目录失败"),
+    );
+    expect(logMock.warn.mock.calls[0][0]).toContain("EBUSY");
+    // 事务（级联删除）已在清基线之前完成——删除语义不受影响
+    expect(prismaStub.testCase.deleteMany).toHaveBeenCalled();
   });
 });
 

@@ -1,6 +1,7 @@
 /**
  * 自动化任务执行器(spec §4):targetKind=graph 分流 executeGraphRun(图
- * 编排,spec §4);prompt 任务:建 session → 引用解析注入(spec §2,文件/技能
+ * 编排,spec §4);targetKind=uitest 分流 executeUitestTask(定时回归,uitest
+ * 二期 spec §3——零 LLM 批重放);prompt 任务:建 session → 引用解析注入(spec §2,文件/技能
  * 内容前缀 + 技能聚焦 + 变量替换)→ 静默 runChatStream(权限按任务
  * accessMode 分流,无人值守)→ 落 message 与 run(调度字段仅 schedule/
  * catchUp/retry 触发推进,手动测试运行不消耗调度)。不经渲染层(onChunk 不传)，产物在
@@ -8,6 +9,7 @@
  * (trim 后非空)作为 buildSystemPrompt base 注入。
  */
 import { format } from "date-fns";
+import { Notification } from "electron";
 import { isRememberedPermission } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
@@ -28,6 +30,14 @@ import { computeNextRun } from "./schedule";
 import { resolveAttachments } from "./resolve-attachments";
 import { executeGraphRun } from "../orchestration/graph-executor";
 import { recordLlmCall, recordToolCall } from "../monitor/monitor-events";
+import UitestRepo from "../uitest/uitest.repo";
+import { replayCase } from "../uitest/uitest-ipc";
+import {
+  parseUitestTarget,
+  runUitestBatch,
+  type UitestBatchOutcome,
+  type UitestResultItem,
+} from "./uitest-batch";
 import type { ScheduleConfig } from "../../../../src-react/domains/ai/automation/api/schedule.schema";
 
 export type AutomationTaskRow = NonNullable<
@@ -213,6 +223,9 @@ export async function executeTask(
     if (task.targetKind === "graph") {
       return await executeGraphTask(task, opts, workspace, startedAt);
     }
+    if (task.targetKind === "uitest") {
+      return await executeUitestTask(task, opts, startedAt);
+    }
     const modelRow = await prisma.model.findUnique({
       where: { id: task.modelId },
     });
@@ -322,6 +335,108 @@ async function executeGraphTask(
     disabledTools: opts.disabledTools,
     replayAt: opts.replayAt,
   });
+}
+
+/** 桌面通知注入面（spec §7：测试 mock 不真弹；setAutomationDataSafety
+ * 模块级注入先例）。缺省 Electron Notification（构造/show 抛错吞掉——
+ * 通知尽力而为，绝不炸执行链） */
+function defaultUitestNotify(title: string, body: string): void {
+  try {
+    new Notification({ title, body }).show();
+  } catch {
+    // 无窗口环境/构造失败：静默（通知尽力而为）
+  }
+}
+
+let uitestNotify: (title: string, body: string) => void = defaultUitestNotify;
+
+export function setUitestNotify(
+  fn: (title: string, body: string) => void,
+): void {
+  uitestNotify = fn;
+}
+
+/** 测试复位（模块级注入跨用例泄漏防护；master-key
+ * resetMasterKeyCacheForTest 先例） */
+export function resetUitestNotifyForTest(): void {
+  uitestNotify = defaultUitestNotify;
+}
+
+/** uitestResultJson 聚合列 64KB 截断（照 graphJsonSnapshot 的 clipNodeIo
+ * 先例：UTF-16 码元裸 slice——超限宁可截尾不炸 run） */
+const UITEST_RESULT_JSON_LIMIT = 64 * 1024;
+
+function uitestResultJsonOf(items: UitestResultItem[]): string {
+  return JSON.stringify(items).slice(0, UITEST_RESULT_JSON_LIMIT);
+}
+
+/** uitest 任务执行（uitest 二期 spec §3）：解析目标快照 → runUitestBatch
+ * 顺序批（批语义纯函数在 uitest-batch.ts，此处接线真实依赖：UitestRepo
+ * getCase 归属过滤 + replayCase schedule 触发/observe 透传——R22 heal 联动
+ * 依据）→ automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒
+ * null 无会话）→ 通知（task.enabled 且 notifyBody 非空；notifyBody 只因
+ * failed/case_missing 产生）→ 全缺硬停（照 graph_missing 先例：任务
+ * error+enabled=false，不通知不推进调度——确定性缺陷重试无益，防轰炸）。
+ * run 行由本路径自建自收（batch 纯函数不触库），返回照 executeGraphTask
+ * 约定 "success"|"failed"；批前异常（target 解析失败等）走批整体异常
+ * 路径收尾（uitest_batch_error，照常规失败推进调度留给重试扫描）。 */
+async function executeUitestTask(
+  task: AutomationTaskRow,
+  opts: ExecuteTaskOptions,
+  startedAt: number,
+): Promise<"success" | "failed"> {
+  const run = await createRunningRun(task, opts, new Date());
+  const runId = run.id;
+  let items: UitestResultItem[] = [];
+  let outcome: UitestBatchOutcome = {
+    status: "failed",
+    error: "uitest_batch_error",
+    hardStop: false,
+    notifyBody: null,
+  };
+  try {
+    const target = parseUitestTarget(task.uitestTargetJson);
+    const batch = await runUitestBatch(
+      {
+        loadCase: (id) => UitestRepo.getCase(id, task.userId ?? 0),
+        replay: (userId, caseId, replayOpts) =>
+          replayCase(userId, caseId, replayOpts),
+      },
+      { userId: task.userId ?? 0, target },
+    );
+    items = batch.items;
+    outcome = batch.outcome;
+  } catch (cause) {
+    Log.error("uitest 批执行异常", task.id, cause);
+  }
+  await prisma.automationRun.update({
+    where: { id: runId },
+    data: {
+      status: outcome.status,
+      uitestResultJson: uitestResultJsonOf(items),
+      durationMs: Date.now() - startedAt,
+      error: outcome.error ?? null,
+      finishedAt: new Date(),
+    },
+  });
+  if (outcome.hardStop) {
+    await prisma.automationTask.update({
+      where: { id: task.id },
+      data: { status: "error", enabled: false, statusNote: "case_missing_all" },
+    });
+    return "failed";
+  }
+  if (outcome.notifyBody && task.enabled) {
+    uitestNotify(task.name, outcome.notifyBody);
+  }
+  await advanceTask(
+    task,
+    new Date(),
+    outcome.status,
+    opts.triggerType,
+    opts.replayAt,
+  );
+  return outcome.status;
 }
 
 async function createSession(task: AutomationTaskRow): Promise<number> {

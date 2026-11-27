@@ -7,7 +7,7 @@
  * 同源同键）；空态给用例库入口。accessMode/fullAccess 对该 kind 无意义
  * （spec §6 零 LLM 零工具）不在此渲染——调用方隐藏权限控件。
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -75,8 +75,12 @@ export function UitestTargetFields({
 }: UitestTargetFieldsProps) {
   const { t } = useTranslation(["chat"]);
   const navigate = useNavigate();
-  // tag 筛选辅助（单选 pill，再点取消）：空=不过滤
+  // tag 筛选辅助（单选 pill，再点取消）：空=不过滤；空间切换即重置
+  // （筛选态属空间维度，避免对换轨后列表失效残留——Review Important 1 连带）
   const [tagFilter, setTagFilter] = useState<string | null>(null);
+  useEffect(() => {
+    setTagFilter(null);
+  }, [workspaceId]);
   const {
     data: cases = [],
     isError,
@@ -110,7 +114,13 @@ export function UitestTargetFields({
   return (
     <div className="space-y-2">
       <Label>{t("chat:automation.create.uitestCases")}</Label>
-      {isError ? (
+      {workspaceId === null ? (
+        // 未选空间：用例列表按空间拉取，先引导选空间（Minor 2——空态文案
+        // 在此语境误导）
+        <p className="rounded-lg border border-dashed border-border/50 px-3 py-2 text-sm text-muted-foreground">
+          {t("chat:automation.create.uitestPickWorkspace")}
+        </p>
+      ) : isError ? (
         <p className="text-sm text-destructive">
           {t("chat:automation.create.uitestLoadFailed", {
             message: mapIpcError(error),

@@ -86,6 +86,13 @@ export function parseUitestTargetDraft(
   }
 }
 
+/** 工作空间切换时清空已选用例草稿（仅 caseIds，failFast/observe 为
+ * kind 级偏好不随空间重置——T5 review Important 1：执行面 loadCase 无
+ * 空间过滤，残留 id 静默跨空间执行且换轨后不可见不可取消） */
+export function withClearedCaseIds(target: UitestTarget): UitestTarget {
+  return { ...target, caseIds: [] };
+}
+
 /** 任务表单值:弹窗与详情页共用的受控状态形状 */
 export interface TaskFormValues {
   name: string;

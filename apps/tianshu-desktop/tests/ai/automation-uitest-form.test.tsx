@@ -167,6 +167,18 @@ const WORKSPACES: WorkspaceRecord[] = [
   },
 ];
 
+/** 双空间候选（Important 1 切换测试用） */
+const TWO_WORKSPACES: WorkspaceRecord[] = [
+  ...WORKSPACES,
+  {
+    id: 40,
+    name: "另一空间",
+    defaultModelId: null,
+    createdAt: "2026-09-01T00:00:00.000Z",
+    updatedAt: "2026-09-01T00:00:00.000Z",
+  },
+];
+
 /** uitest 任务夹具（detail 编辑回填用）：快照 [3,1] + failFast/observe 开 */
 const UITEST_TASK = {
   id: 9,
@@ -247,6 +259,23 @@ const targetButton = (kind: string) =>
   screen.getByRole("button", {
     name: `chat:automation.create.target${kind[0].toUpperCase()}${kind.slice(1)}`,
   });
+
+/** 工作空间 Select 触发器（combobox 可访问名） */
+const getWorkspaceTrigger = () =>
+  screen.getByRole("combobox", {
+    name: "chat:automation.create.workspace",
+  }) as HTMLButtonElement;
+
+/** Radix Select 选项切换：mouse pointerDown 展开 + click 选中（照
+ *  tests/ai/create-task-project.test.tsx 先例） */
+async function selectOption(trigger: HTMLElement, optionName: string) {
+  fireEvent.pointerDown(trigger, {
+    button: 0,
+    ctrlKey: false,
+    pointerType: "mouse",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+}
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -433,6 +462,50 @@ describe("CreateTaskDialog 用例多选固化 caseIds", () => {
       failFast: true,
       observe: true,
     });
+  });
+});
+
+describe("工作空间切换清空用例草稿（Review Important 1）", () => {
+  it("选用例后切空间：草稿 caseIds 清空——提交被 min 1 拦 + 错误文案可见", async () => {
+    vi.mocked(WorkspaceApi.list).mockResolvedValue(TWO_WORKSPACES);
+    renderDialog();
+    await screen.findByRole("dialog");
+    // 先选空间 30（用例列表按空间拉取）
+    await selectOption(getWorkspaceTrigger(), "研发空间");
+    fireEvent.click(targetButton("uitest"));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "登录冒烟" }));
+    fireEvent.change(
+      screen.getByPlaceholderText("chat:automation.create.namePlaceholder"),
+      { target: { value: "夜间回归" } },
+    );
+    // 切空间 40：草稿 caseIds 清空（跨空间 id 不静默携带——执行面
+    // loadCase 无空间过滤，残留即静默跨空间执行）
+    await selectOption(getWorkspaceTrigger(), "另一空间");
+    // 用例列表换轨 caseList(40)=[]：残留勾选行不可见不可取消
+    await waitFor(() =>
+      expect(screen.queryByRole("checkbox", { name: "登录冒烟" })).toBeNull(),
+    );
+    const confirm = screen.getByRole("button", {
+      name: "common:confirm",
+    }) as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(true));
+    // caseIds 清空后 errUitestCaseIds 文案经 form.error 模板接线
+    expect(
+      screen.getByText("chat:automation.create.errUitestCaseIds"),
+    ).toBeTruthy();
+  });
+
+  it("未选空间：显「请先选择工作空间」引导文案，不显空态误导文案（Minor 2）", async () => {
+    renderDialog();
+    // open 时 workspaces 查询发起但 workspaceId 初值 null——未选空间
+    await screen.findByRole("dialog");
+    fireEvent.click(targetButton("uitest"));
+    expect(
+      screen.getByText("chat:automation.create.uitestPickWorkspace"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("chat:automation.create.uitestCaseEmpty"),
+    ).toBeNull();
   });
 });
 

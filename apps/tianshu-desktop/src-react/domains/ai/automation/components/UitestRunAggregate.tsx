@@ -5,14 +5,15 @@
  * （五枚举 passed/failed/error/case_missing/skipped）+ 通过率（执行项
  * 口径，R17——skipped/case_missing 不参与，执行项为零省率段）+ 每项
  * 「查看用例」跳转 /module/ai/uitest/case/:id。防御性解析（T3 known
- * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩。
+ * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩；空数组
+ * （executeUitestTask 批前异常路径恒写 "[]"）显错误文案不渲染空盒。
  */
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDuration } from "../lib/run-display";
+import { formatDuration, localizeRunError } from "../lib/run-display";
 import type { RunRecord, UitestResultItem } from "../api/automation.api";
 
 /** 五枚举 → 徽标色类（主题 token；passed 绿照 uitest RunStatusBadge
@@ -77,6 +78,16 @@ export function UitestRunAggregate({ run }: { run: RunRecord }) {
       <p className="mt-1 rounded-md bg-muted/60 p-2 text-xs text-muted-foreground">
         {t("chat:automation.history.uitestParseFailed")}
       </p>
+    );
+  }
+  if (items.length === 0) {
+    // 批异常 run（executeUitestTask 批前异常路径恒写 "[]"）：错误文案
+    // 不被空盒吞（Minor 1，既有 failed 展开同款 localizeRunError 链）
+    return (
+      <pre className="mt-1 whitespace-pre-wrap rounded-md bg-muted/60 p-2 text-xs text-destructive">
+        {localizeRunError(run.error, t) ||
+          t("chat:automation.history.errorDetail")}
+      </pre>
     );
   }
   // 通过率执行项口径（R17）：skipped/case_missing 不参与；执行项为零

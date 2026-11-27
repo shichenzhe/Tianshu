@@ -39,6 +39,7 @@ import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useGraphs } from "@/domains/ai/orchestration/views/GraphListView";
 import { AutomationApi } from "../api/automation.api";
 import { useTaskForm } from "../lib/use-task-form";
+import { withClearedCaseIds } from "../lib/task-form";
 import { useAutomationTasks } from "../lib/use-automation-tasks";
 import { mapIpcError } from "../../chat/lib/error-message";
 import PermissionCapsule from "../../chat/components/PermissionCapsule";
@@ -309,7 +310,13 @@ export default function TaskDetailView() {
                   ? String(form.values.workspaceId)
                   : undefined
               }
-              onValueChange={(v) => form.patch({ workspaceId: Number(v) })}
+              // 空间切换即清空 uitest 用例草稿（Review Important 1，同弹窗）
+              onValueChange={(v) =>
+                form.patch({
+                  workspaceId: Number(v),
+                  uitestTarget: withClearedCaseIds(form.values.uitestTarget),
+                })
+              }
             >
               <SelectTrigger>
                 <SelectValue

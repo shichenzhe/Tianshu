@@ -176,4 +176,24 @@ describe("RunHistoryPanel uitest 聚合渲染", () => {
     expect(await screen.findByText("boom")).toBeTruthy();
     expect(screen.queryByText("通过率")).toBeNull();
   });
+
+  it("批异常 run（聚合空数组）展开显错误文案不渲染空盒（Minor 1）", async () => {
+    // executeUitestTask 批前异常路径恒写 uitestResultJsonOf([])="[]"（T3
+    // 已合并代码）——合法空数组原实现渲染空灰盒吞 run.error
+    taskRuns.mockResolvedValue({
+      total: 1,
+      items: [
+        run({
+          id: 25,
+          status: "failed",
+          uitestResultJson: "[]",
+          error: "uitest_batch_error",
+        }),
+      ],
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByText("失败"));
+    expect(await screen.findByText("uitest_batch_error")).toBeTruthy();
+    expect(screen.queryByText("通过率")).toBeNull();
+  });
 });

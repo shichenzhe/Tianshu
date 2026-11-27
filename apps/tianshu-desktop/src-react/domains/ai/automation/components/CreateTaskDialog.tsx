@@ -37,7 +37,7 @@ import { AutomationApi, type TemplateRecord } from "../api/automation.api";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useGraphs } from "@/domains/ai/orchestration/views/GraphListView";
 import { useHostStore } from "@/domains/ai/data-source/host.store";
-import type { EventTriggerDraft } from "../lib/task-form";
+import { withClearedCaseIds, type EventTriggerDraft } from "../lib/task-form";
 import { useTaskForm } from "../lib/use-task-form";
 import { SchedulePicker } from "./SchedulePicker";
 import TaskPromptInput from "./TaskPromptInput";
@@ -356,7 +356,14 @@ export function CreateTaskDialog({
               value={
                 values.workspaceId ? String(values.workspaceId) : undefined
               }
-              onValueChange={(v) => patch({ workspaceId: Number(v) })}
+              // 空间切换即清空 uitest 用例草稿（Review Important 1：caseIds
+              // 不跨空间携带，残留不可见且会静默跨空间执行）
+              onValueChange={(v) =>
+                patch({
+                  workspaceId: Number(v),
+                  uitestTarget: withClearedCaseIds(values.uitestTarget),
+                })
+              }
               disabled={Boolean(project)}
             >
               <SelectTrigger aria-label={t("chat:automation.create.workspace")}>

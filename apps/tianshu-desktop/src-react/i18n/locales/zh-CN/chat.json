@@ -657,6 +657,7 @@
       "errEventSelfReference": "事件监听目标不能指向任务自身",
       "targetUitest": "UI 测试",
       "uitestCases": "测试用例",
+      "uitestPickWorkspace": "请先选择工作空间，用例按空间归属拉取",
       "uitestCaseEmpty": "当前工作空间还没有测试用例",
       "uitestGoCreate": "去创建用例",
       "uitestLoadFailed": "用例加载失败：{{message}}",

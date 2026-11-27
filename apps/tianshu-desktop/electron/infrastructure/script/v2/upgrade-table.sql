@@ -25,7 +25,8 @@ CREATE TABLE IF NOT EXISTS testCase (
 --/ignore
 CREATE INDEX IF NOT EXISTS testCase_userId_workspaceId_index ON testCase (userId, workspaceId);
 
---/p 新建测试运行表（uitest）：triggerType replay|ai|heal；status running|passed|failed|error；
+--/p 新建测试运行表（uitest）：triggerType replay|ai|heal|schedule（schedule
+--/p = automation 定时回归批触发，uitest 二期 T2 参数化）；status running|passed|failed|error；
 --/p stepsSnapshotJson 为执行时步骤快照（自愈/审计依据，用例后续改动不覆盖）
 CREATE TABLE IF NOT EXISTS testRun (
     id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,

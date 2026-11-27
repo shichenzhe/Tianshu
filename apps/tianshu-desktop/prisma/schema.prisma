@@ -616,7 +616,7 @@ model testCase {
 model testRun {
   id                Int       @id @default(autoincrement())
   caseId            Int
-  triggerType       String // replay | ai | heal
+  triggerType       String // replay | ai | heal | schedule（schedule=automation 定时回归批，uitest 二期）
   status            String // running | passed | failed | error
   passedSteps       Int       @default(0)
   failedSteps       Int       @default(0)

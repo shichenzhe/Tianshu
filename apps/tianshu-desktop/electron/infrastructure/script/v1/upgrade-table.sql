@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS automationTask (
     lastRunAt DATETIME,
     nextRunAt DATETIME,
     templateSlug TEXT,
+    -- targetKind 枚举 prompt | graph | uitest（uitest=定时回归批，uitest
+    -- 二期挂接；发布前快照直改不加版，开发库经指纹守卫自动重放重建）
     targetKind TEXT NOT NULL DEFAULT 'prompt',
     graphId INTEGER,
     eventJson TEXT,

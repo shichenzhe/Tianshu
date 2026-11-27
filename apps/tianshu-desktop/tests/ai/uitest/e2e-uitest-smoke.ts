@@ -1,6 +1,6 @@
 /**
- * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14）：真浏览器端到端
- * 验证——单进程跑完三条路径，退出码即结果：
+ * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D）：
+ * 真浏览器端到端验证——单进程跑完四条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -12,7 +12,16 @@
  * - 路径 C 工具直调：makeUitestTools 接真 UitestHost（launch/resolveBinary
  *   真接线）+ 内存 stub repo，uitest_open → snapshot（含按钮 aria 文本）→
  *   act → expect visible → screenshot（断言 repo 收到 saveSessionScreenshot）
- *   → close；uitest_save_case 显式 steps 断言同步验证重放回喂含「通过」。
+ *   → close；uitest_save_case 显式 steps 断言同步验证重放回喂含「通过」；
+ * - 路径 D 定时回归批执行（uitest 二期 T6）：临时数据根（TIANSHU_DATA_ROOT
+ *   环境变量）+ 真 prisma SQLite（VersionRepository/SqlFileExecutor 真实
+ *   v1→v3 迁移链）+ 真 UitestRepo/replayCase/executeTask——两条用例（一绿
+ *   一红）经 createTask 真建面落 automationTask（targetKind=uitest，R16：
+ *   prompt 落「UI 测试回归：<名>」、modelId=0）后 executeUitestTask 真跑批：
+ *   断言 automationRun.uitestResultJson 聚合两 items（绿 passed 3/3 步 +
+ *   红 failed）、批 status failed、setUitestNotify 注入 mock 被调（title=
+ *   任务名 + 通过率/首失败文案）、两条 testRun triggerType 均为 schedule
+ *   （通知经 runner 注入面，mock 不真弹）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/server/e2e-smoke.ts）的
@@ -28,11 +37,20 @@
  * node_modules 下 .ts 做 strip——后 module.register；配置内联不走
  * init(data)——hooks 线程 init 与首次 resolve 有竞态）：
  * - resolve 钩子：无扩展名相对说明符 → .ts/.tsx/index 补齐；
- * - @tianshu/core → core src 五模块（schema/runner/aria/playwright-driver/
- *   tool-result）逐字拷贝件 shim 重导出（绕开 index.ts 全量图——不拖
- *   langchain，不依赖 dist 时序，也不触碰并行线可能在改的 core 模块）；
- * - electron → stub（file-tools 仅声明 import { shell }，冒烟路径不触达；
- *   electron npm 包 ESM 下导出二进制路径字符串，named import 链接期即炸）。
+ * - @tianshu/core → core src 拷贝件 shim 重导出（uitest 五模块 + 路径 D
+ *   链所需纯函数模块：permission-pattern/crypto-envelope/blocks/
+ *   automation-rollup/monitor-events；子路径说明符 graph-schema/
+ *   graph-inputs/schedule-schema/automation-stats 单独映射拷贝件——绕开
+ *   index.ts 全量图，不拖 langchain 图执行面）；
+ * - 路径 D 链的 prompt/graph 分支重依赖与本路径无关（uitest 分支零触达，
+ *   R3 零 LLM）——chat.service/langchain-model-factory/tool-registry/
+ *   skill-loader/graph-executor/recommend-expert-tool（拖 core expert-market
+ *   数据分片）/src-react automation.api（拖渲染层 ipc/store 链）/sqlite-
+ *   stmt-cache（裸 require，Electron GC 补丁）经 resolve 钩子按解析结果
+ *   URL 重定向到 stub；
+ * - electron → stub（路径 D 起 app/ipcMain/BrowserWindow/Notification/
+ *   safeStorage 全齐：prisma-client 数据根装配、uitest-ipc 广播面、
+ *   runner 缺省通知闭包——注入 mock 后不真弹）。
  * transform-types 缺失时 spawnSync 自身一次重启（保 package.json 脚本行
  * 为纯 `node <file>`）；需 Node ≥ 22.7（transform-types 引入版本）。
  *
@@ -40,9 +58,10 @@
  * createRequire resolve playwright-core/package.json 拼 browsers.json 取
  * revision → CDN 真下载解压 → INSTALLATION_COMPLETE 标记后 cached）。
  * 安装目录固定 os.tmpdir()/tianshu-uitest-e2e-chromium——重跑命中 cached
- * 且不污染数据根；source 三态（downloaded/cached/channel）皆 PASS，输出
- * 注明实际 source。无浏览器环境（下载失败且系统无 Edge，如 CI 无网）→
- * 打印 SKIP 退出 0，不阻塞常规测试。
+ * 且不污染数据根；路径 D 的 replayCase 浏览器定位（uitestBrowserDir 数据
+ * 树）经 junction 复用同一缓存目录，免二次下载。source 三态（downloaded/
+ * cached/channel）皆 PASS，输出注明实际 source。无浏览器环境（下载失败
+ * 且系统无 Edge，如 CI 无网）→ 打印 SKIP 退出 0，不阻塞常规测试。
  */
 import { spawnSync } from "node:child_process";
 import fs, {
@@ -89,6 +108,13 @@ const CHROMIUM_CACHE_DIR = path.join(
   os.tmpdir(),
   "tianshu-uitest-e2e-chromium",
 );
+/** node-ABI better-sqlite3 副本（vitest alias 同款语义；postinstall 装配） */
+const NATIVE_SQLITE_DIR = path.join(
+  DESKTOP_ROOT,
+  ".native-node",
+  "node_modules",
+  "better-sqlite3",
+);
 
 const reporter = createE2eReporter("uitest-e2e");
 const { log, pass } = reporter;
@@ -120,14 +146,19 @@ if (
  *   "type":"commonjs"，.ts 会被 node 按 CJS 解析（ESM export 语法即炸）；
  * - 不能拷进 desktop 的 node_modules——node 对 node_modules 下 .ts 一律
  *   拒绝 strip/transform（ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING）；
- * - tmpdir 上溯链解析不到 bare 依赖——拷贝时改写说明符："zod" → 脚本侧
- *   import.meta.resolve 的绝对 URL（本包语义解析，ESM 入口），内部相对
- *   导入 "./schema" → 显式 "./schema.ts"（其余由钩子补齐兜底）。
+ * - tmpdir 上溯链解析不到 bare 依赖——拷贝时改写说明符："zod" 与
+ *   "@langchain/core/messages" → 脚本侧 import.meta.resolve 的绝对 URL
+ *   （本包语义解析），内部相对导入 "./schema" → 显式 "./schema.ts"
+ *   （其余由钩子补齐兜底）。
  */
 function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 拷贝件 scope 自治：不依赖 tmpdir 沿线是否恰有 package.json
   writeFileSync(path.join(hooksDir, "package.json"), '{"type":"module"}\n');
   const zodUrl = JSON.stringify(String(import.meta.resolve("zod")));
+  const langchainMessagesUrl = JSON.stringify(
+    String(import.meta.resolve("@langchain/core/messages")),
+  );
+  const dateFnsUrl = JSON.stringify(String(import.meta.resolve("date-fns")));
   const copyCoreFile = (
     rel: string,
     rewrites: Array<[string, string]>,
@@ -147,20 +178,53 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     ['from "./schema"', 'from "./schema.ts"'],
   ]);
   copyCoreFile("tool-result.ts", []);
-  const electronStubUrl = pathToFileURL(
-    path.join(hooksDir, "electron-stub.mjs"),
+  // —— 路径 D 链所需 core 纯函数模块（bare import 命中 shim）——
+  copyCoreFile("permission-pattern.ts", []);
+  copyCoreFile("crypto-envelope.ts", []);
+  copyCoreFile("blocks.ts", [
+    ['from "@langchain/core/messages"', `from ${langchainMessagesUrl}`],
+  ]);
+  copyCoreFile("automation-rollup.ts", []);
+  copyCoreFile("monitor-events.ts", []);
+  copyCoreFile("error-classify.ts", []);
+  copyCoreFile("schedule.ts", [
+    ['from "date-fns"', `from ${dateFnsUrl}`],
+    ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
+  ]);
+  // —— 路径 D 链所需 core 子路径模块（"@tianshu/core/<sub>" 单独映射）——
+  copyCoreFile("graph-schema.ts", [['from "zod"', `from ${zodUrl}`]]);
+  copyCoreFile("graph-inputs.ts", [
+    ['from "./graph-schema"', 'from "./graph-schema.ts"'],
+  ]);
+  copyCoreFile("schedule-schema.ts", [['from "zod"', `from ${zodUrl}`]]);
+  copyCoreFile("automation-stats.ts", []);
+  const hookFileUrl = (name: string): string =>
+    pathToFileURL(path.join(hooksDir, name)).href;
+  const desktopFileUrl = (rel: string): string =>
+    pathToFileURL(path.join(DESKTOP_ROOT, rel)).href;
+  const electronStubUrl = hookFileUrl("electron-stub.mjs");
+  const coreShimUrl = hookFileUrl("core-shim.mjs");
+  const nativeSqliteUrl = pathToFileURL(
+    path.join(NATIVE_SQLITE_DIR, "lib", "index.js"),
   ).href;
-  const coreShimUrl = pathToFileURL(path.join(hooksDir, "core-shim.mjs")).href;
   writeFileSync(
     path.join(hooksDir, "core-shim.mjs"),
     [
-      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 五模块拷贝件）",
-      "// ——绕开 src/index.ts 全量图（不拖 langchain，不依赖 dist 时序）",
+      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 五模块 + 路径",
+      "// D 链纯函数拷贝件）——绕开 src/index.ts 全量图（不拖 langchain 图",
+      "// 执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
       'export * from "./aria.ts";',
       'export * from "./playwright-driver.ts";',
       'export * from "./tool-result.ts";',
+      'export * from "./permission-pattern.ts";',
+      'export * from "./crypto-envelope.ts";',
+      'export * from "./blocks.ts";',
+      'export * from "./automation-rollup.ts";',
+      'export * from "./monitor-events.ts";',
+      'export * from "./error-classify.ts";',
+      'export * from "./schedule.ts";',
       "",
     ].join("\n"),
   );
@@ -168,14 +232,111 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     path.join(hooksDir, "electron-stub.mjs"),
     [
       "// e2e-uitest-smoke 生成：electron npm 包 ESM 下导出字符串（二进制",
-      "// 路径），named import { shell } 在链接期即炸——file-tools 仅声明",
-      "// 未触达，stub 换成空对象即可",
+      "// 路径），named import 在链接期即炸——按冒烟路径实际触达面给 stub：",
+      "// shell（file-tools）/app（paths/prisma 数据根装配，userData 指向",
+      "// TIANSHU_E2E_USER_DATA 隔离目录）/ipcMain（ipc-user 注册面，仅声明",
+      "// 不触达）/BrowserWindow（uitest-ipc/change-bus 广播面，无窗静默）/",
+      "// Notification（runner 缺省通知闭包，路径 D 注入 mock 不真弹）/",
+      "// safeStorage（master-key）；类型位值导入（IpcMainInvokeEvent 等）",
+      "// node strip-types 不擦除非 import type 命名——给空类占位",
+      'import os from "node:os";',
       "const noop = async () => {};",
       "export const shell = { openExternal: noop, openPath: noop, trashItem: noop };",
+      "export const app = {",
+      "  isPackaged: false,",
+      "  getPath: () => process.env.TIANSHU_E2E_USER_DATA ?? os.tmpdir(),",
+      "  getAppPath: () => process.cwd(),",
+      "  on: noop,",
+      "};",
+      "export const ipcMain = { handle: noop, on: noop };",
+      "export const BrowserWindow = { getAllWindows: () => [] };",
+      "export class Notification {",
+      "  constructor(options) {",
+      "    this.options = options ?? {};",
+      "  }",
+      "  show() {}",
+      "}",
+      "export const safeStorage = { isEncryptionAvailable: () => false };",
+      "export const IpcMainInvokeEvent = class {};",
+      "export const WebContents = class {};",
+      "export const Session = class {};",
       "export default { shell };",
       "",
     ].join("\n"),
   );
+  // 路径 D 链 stub：prompt/graph 分支重依赖与 uitest 分支无关（R3 零
+  // LLM，uitest 分支零触达）——重定向后 import 面齐全、执行面永不触达
+  writeFileSync(
+    path.join(hooksDir, "chat-stub.mjs"),
+    "export async function runChatStream() {\n" +
+      '  throw new Error("E2E stub: prompt 分支不应触达");\n}\n',
+  );
+  writeFileSync(
+    path.join(hooksDir, "model-factory-stub.mjs"),
+    "export function createChatModel() {\n" +
+      '  throw new Error("E2E stub: 模型工厂不应触达");\n}\n',
+  );
+  writeFileSync(
+    path.join(hooksDir, "tool-registry-stub.mjs"),
+    [
+      "export const registry = { getDefinitions: () => [] };",
+      "export function filterDisabledTools(defs) {",
+      "  return defs;",
+      "}",
+      "export function registerTools() {}",
+      "export function unregisterTools() {}",
+      "",
+    ].join("\n"),
+  );
+  writeFileSync(
+    path.join(hooksDir, "skill-loader-stub.mjs"),
+    "export async function loadSkills() {\n  return [];\n}\n",
+  );
+  writeFileSync(
+    path.join(hooksDir, "graph-executor-stub.mjs"),
+    "export async function executeGraphRun() {\n" +
+      '  throw new Error("E2E stub: graph 分支不应触达");\n}\n',
+  );
+  writeFileSync(
+    path.join(hooksDir, "automation-api-stub.mjs"),
+    'export const AUTOMATION_CHANGED_EVENT = "automation:tasks-changed";\n',
+  );
+  writeFileSync(
+    path.join(hooksDir, "expert-tool-stub.mjs"),
+    "export const EXPERT_RECOMMEND_TOOL_NAMES = new Set();\n",
+  );
+  writeFileSync(
+    path.join(hooksDir, "sqlite-stmt-cache-stub.mjs"),
+    "// prisma-client 副作用补丁（Electron GC 竞态修复）与本 E2E 无关——空壳\n",
+  );
+  const redirects = {
+    [desktopFileUrl("electron/domains/ai/chat/chat.service.ts")]:
+      hookFileUrl("chat-stub.mjs"),
+    [desktopFileUrl(
+      "electron/domains/ai/orchestration/langchain-model-factory.ts",
+    )]: hookFileUrl("model-factory-stub.mjs"),
+    [desktopFileUrl("electron/domains/ai/agent/tool-registry.ts")]: hookFileUrl(
+      "tool-registry-stub.mjs",
+    ),
+    [desktopFileUrl("electron/domains/ai/agent/skill-loader.ts")]: hookFileUrl(
+      "skill-loader-stub.mjs",
+    ),
+    [desktopFileUrl("electron/domains/ai/orchestration/graph-executor.ts")]:
+      hookFileUrl("graph-executor-stub.mjs"),
+    [desktopFileUrl("src-react/domains/ai/automation/api/automation.api.ts")]:
+      hookFileUrl("automation-api-stub.mjs"),
+    [desktopFileUrl("electron/domains/ai/agent/recommend-expert-tool.ts")]:
+      hookFileUrl("expert-tool-stub.mjs"),
+    [desktopFileUrl("electron/commons/sqlite-stmt-cache.ts")]: hookFileUrl(
+      "sqlite-stmt-cache-stub.mjs",
+    ),
+  };
+  const coreSubpaths = {
+    "@tianshu/core/graph-schema": hookFileUrl("graph-schema.ts"),
+    "@tianshu/core/graph-inputs": hookFileUrl("graph-inputs.ts"),
+    "@tianshu/core/schedule-schema": hookFileUrl("schedule-schema.ts"),
+    "@tianshu/core/automation-stats": hookFileUrl("automation-stats.ts"),
+  };
   writeFileSync(
     path.join(hooksDir, "hooks.mjs"),
     [
@@ -183,29 +344,46 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// 不走 init(data)——hooks 线程 init 与首次 resolve 有竞态）",
       `const ELECTRON_STUB_URL = ${JSON.stringify(electronStubUrl)};`,
       `const CORE_SHIM_URL = ${JSON.stringify(coreShimUrl)};`,
+      `const NATIVE_SQLITE_URL = ${JSON.stringify(nativeSqliteUrl)};`,
+      `const CORE_SUBPATHS = ${JSON.stringify(coreSubpaths)};`,
+      `const REDIRECTS = ${JSON.stringify(redirects)};`,
       "const RELATIVE = /^\\.\\.?\\//;",
+      "const HAS_EXT = /\\.(m?js|cjs|tsx?|json)$/;",
+      'const SUFFIXES = [".ts", ".tsx", "/index.ts", "/index.tsx"];',
+      "async function resolveTarget(specifier, context, next) {",
+      "  if (!RELATIVE.test(specifier) || HAS_EXT.test(specifier)) {",
+      "    return await next(specifier, context);",
+      "  }",
+      "  let lastErr;",
+      "  for (const suffix of SUFFIXES) {",
+      "    try {",
+      "      return await next(specifier + suffix, context);",
+      "    } catch (err) {",
+      "      lastErr = err;",
+      "    }",
+      "  }",
+      "  throw lastErr;",
+      "}",
       "export async function resolve(specifier, context, next) {",
       '  if (specifier === "electron") {',
       "    return { url: ELECTRON_STUB_URL, shortCircuit: true };",
       "  }",
+      '  if (specifier === "better-sqlite3") {',
+      "    return { url: NATIVE_SQLITE_URL, shortCircuit: true };",
+      "  }",
       '  if (specifier === "@tianshu/core") {',
       "    return { url: CORE_SHIM_URL, shortCircuit: true };",
       "  }",
-      "  try {",
-      "    return await next(specifier, context);",
-      "  } catch (err) {",
-      "    if (!context.parentURL || !RELATIVE.test(specifier)) throw err;",
-      "    if (/\\.(m?js|cjs|tsx?|json)$/.test(specifier)) throw err;",
-      "    let lastErr = err;",
-      '    for (const suffix of [".ts", ".tsx", "/index.ts", "/index.tsx"]) {',
-      "      try {",
-      "        return await next(specifier + suffix, context);",
-      "      } catch (nextErr) {",
-      "        lastErr = nextErr;",
-      "      }",
-      "    }",
-      "    throw lastErr;",
+      "  const sub = CORE_SUBPATHS[specifier];",
+      "  if (sub) {",
+      "    return { url: sub, shortCircuit: true };",
       "  }",
+      "  const resolved = await resolveTarget(specifier, context, next);",
+      '  const target = REDIRECTS[resolved.url.split("?")[0]];',
+      "  if (target) {",
+      "    return { url: target, shortCircuit: true };",
+      "  }",
+      "  return resolved;",
       "}",
       "",
     ].join("\n"),
@@ -219,6 +397,35 @@ async function ensureHooksInstalled(hooksDir: string): Promise<void> {
   writeAndRegisterModuleHooks(hooksDir);
   // register 异步装配——让一轮宏任务落地后再放行动态 import
   await new Promise<void>((resolveTick) => setImmediate(resolveTick));
+}
+
+/**
+ * better-sqlite3 CJS 解析改道（路径 D 真 prisma 链，双 ABI 常备语义同
+ * vitest.config alias）：根 node_modules 常驻 Electron ABI（NODE_MODULE
+ * VERSION 149），plain node（ABI 137）dlopen 即炸——落到 .native-node 的
+ * node-ABI 副本。Module._resolveFilename 补丁同时覆盖 CJS require 链
+ * （@prisma/adapter-better-sqlite3）与 ESM→CJS 解析（checkpoint-store），
+ * module.register resolve 钩子管不到 CJS require。副本缺失时跳过补丁
+ * （postinstall 未跑的场景走 setup:native-node 修复，此处给出可读报错）。
+ */
+function redirectNativeSqliteResolution(): void {
+  if (!existsSync(NATIVE_SQLITE_DIR)) return;
+  const nodeRequire = createRequire(import.meta.url);
+  const Module = nodeRequire("node:module") as unknown as {
+    _resolveFilename: (
+      this: unknown,
+      request: string,
+      ...rest: unknown[]
+    ) => string;
+  };
+  const originalResolve = Module._resolveFilename;
+  Module._resolveFilename = function (request, ...rest) {
+    return originalResolve.call(
+      this,
+      request === "better-sqlite3" ? NATIVE_SQLITE_DIR : request,
+      ...rest,
+    );
+  };
 }
 
 // —— 本地测试页（127.0.0.1 随机端口；三路径共用） ——
@@ -530,6 +737,274 @@ function makeToolRunner(
   };
 }
 
+// —— 路径 D：定时回归批执行（automation 二期接入，真 DB + 真 replay） ——
+
+/** E2E 用户 id（user/workspace/testCase/automationTask 归属一致） */
+const PATH_D_UID = 7;
+/** 任务名（通知 title 断言用） */
+const PATH_D_TASK_NAME = "e2e 定时回归批";
+
+/** main() finally 收口柄：路径 D 引入的 prisma 连接与 uitest 宿主单例 */
+let prismaRef: { $disconnect(): Promise<void> } | null = null;
+let uitestHostRef: { dispose(): Promise<void> } | null = null;
+
+/** uitestResultJson 聚合项形状（uitest-batch UitestResultItem 运行时面） */
+interface PathDResultItem {
+  caseId: number;
+  caseName: string;
+  runId?: number;
+  status: string;
+  passedSteps?: number;
+  totalSteps?: number;
+}
+
+/**
+ * 路径 D 主体：真迁移链建库 → 种子 user/workspace → 两用例（一绿一红）
+ * → createTask 真建面（targetKind=uitest）→ executeTask(schedule) 真跑
+ * → 断言聚合/批状态/通知/triggerType。
+ */
+async function runPathD(
+  pageUrl: string,
+  chromiumExecutablePath: string | null,
+): Promise<void> {
+  const { setUitestNotify, executeTask } =
+    await import("../../../electron/domains/ai/automation/automation-runner.ts");
+  const prisma = (await import("../../../electron/commons/prisma-client.ts"))
+    .default;
+  const { default: VersionRepository } =
+    await import("../../../electron/infrastructure/version/version.repo.ts");
+  const { default: SqlFileExecutor } =
+    await import("../../../electron/commons/sql-file-executor.ts");
+  const { Constants } = await import("../../../electron/Constants.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { default: AutomationRepository } =
+    await import("../../../electron/domains/ai/automation/automation.repo.ts");
+  const { uitestHost } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  prismaRef = prisma;
+  uitestHostRef = uitestHost();
+
+  // 真实迁移链（Application.initDatabase 同序；快照指纹仅防旧库漂移，
+  // 临时单次库不复跑——跳过指纹记录）
+  const currentVersion = await VersionRepository.getCurrent();
+  if (currentVersion === 0) {
+    await VersionRepository.initTable();
+  }
+  const executor = new SqlFileExecutor();
+  const scriptDir = path.join(
+    DESKTOP_ROOT,
+    "electron",
+    "infrastructure",
+    "script",
+  );
+  for (let v = currentVersion + 1; v <= Constants.DATABASE_VERSION; v++) {
+    await executor.executeFile(
+      path.join(scriptDir, `v${v}`, "upgrade-table.sql"),
+    );
+  }
+  await VersionRepository.update(currentVersion, Constants.DATABASE_VERSION);
+  log(
+    `路径D 数据根迁移 v${currentVersion}→v${Constants.DATABASE_VERSION} 完成`,
+  );
+
+  // 种子归属（user/workspace；任务与用例归属校验依赖）
+  await prisma.user.create({
+    data: { username: "uitest-e2e", password: "-" },
+  });
+  const workspace = await prisma.workspace.create({
+    data: { name: "uitest-e2e 空间", userId: PATH_D_UID },
+  });
+
+  // chromium 缓存复用：replayCase 的 binary-resolver 在数据树 uitest/browser
+  // 定位——junction 指向路径 A 已解析的缓存目录免二次下载（channel 态无
+  // 缓存目录跳过；清理时 rmSync 不穿越 junction，缓存目录无恙）
+  if (chromiumExecutablePath) {
+    const browserDir = path.join(
+      process.env.TIANSHU_DATA_ROOT ?? "",
+      "dev",
+      "uitest",
+      "browser",
+    );
+    fs.mkdirSync(path.dirname(browserDir), { recursive: true });
+    try {
+      fs.symlinkSync(CHROMIUM_CACHE_DIR, browserDir, "junction");
+    } catch {
+      // 已存在/平台不支持：resolver 自行走下载→Edge 降级链
+    }
+  }
+
+  // 两用例：绿（点击计数断言 3 步）+ 红（断错误值 2 步）
+  const green = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId: workspace.id,
+    name: "e2e 回归-全绿",
+    stepsJson: JSON.stringify([
+      { kind: "goto", url: pageUrl },
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#inc" }],
+      },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#count" }],
+        args: { text: "计数：1" },
+      },
+    ] satisfies UitestStep[]),
+  });
+  const red = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId: workspace.id,
+    name: "e2e 回归-失败",
+    stepsJson: JSON.stringify([
+      { kind: "goto", url: pageUrl },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#count" }],
+        args: { text: "绝不存在的文案" },
+        timeoutMs: 800,
+      },
+    ] satisfies UitestStep[]),
+  });
+
+  // 建任务（真 createTask 建面；R16：uitest 臂 prompt 由 repo 落
+  // 「UI 测试回归：<名>」描述串、modelId=0 哨兵；prototype 直构避开构造
+  // 器 IPC 注册副作用）
+  const repo = Object.create(
+    AutomationRepository.prototype,
+  ) as AutomationRepository;
+  const taskRecord = await repo.createTask(
+    {
+      name: PATH_D_TASK_NAME,
+      prompt: "",
+      workspaceId: workspace.id,
+      modelId: 0,
+      targetKind: "uitest",
+      uitestTargetJson: JSON.stringify({
+        caseIds: [green.id, red.id],
+        failFast: false,
+        observe: false,
+      }),
+      schedule: { mode: "periodic", kind: "daily", time: "09:00" },
+      scheduleText: "每天 09:00",
+      missedPolicy: "skip",
+    },
+    PATH_D_UID,
+  );
+  if (taskRecord.prompt !== `UI 测试回归：${PATH_D_TASK_NAME}`) {
+    fail("路径D 建任务面", `prompt 非 R16 描述串：${taskRecord.prompt}`);
+  }
+  const taskRow = await prisma.automationTask.findUnique({
+    where: { id: taskRecord.id },
+  });
+  if (!taskRow) {
+    fail("路径D 任务行", "createTask 后 automationTask 查无此行");
+  }
+
+  // 通知注入面（runner 注入 mock，不真弹）
+  const notifyCalls: Array<[string, string]> = [];
+  setUitestNotify((title, body) => {
+    notifyCalls.push([title, body]);
+  });
+
+  const outcome = await executeTask(taskRow, {
+    triggerType: "schedule",
+    attempt: 1,
+    abort: new AbortController().signal,
+  });
+
+  // 断言 1：批 outcome 与 run 行聚合（状态/通过率）
+  if (outcome !== "failed") {
+    fail("路径D 批 outcome", `期望 failed（含红用例）实为 ${outcome}`);
+  }
+  const runRow = await prisma.automationRun.findFirst({
+    where: { taskId: taskRow.id },
+    orderBy: { id: "desc" },
+  });
+  if (!runRow || runRow.status !== "failed") {
+    fail(
+      "路径D automationRun",
+      `status 期望 failed 实为 ${runRow?.status ?? "无行"}`,
+    );
+  }
+  if (runRow.triggerType !== "schedule") {
+    fail("路径D automationRun 触发面", `triggerType=${runRow.triggerType}`);
+  }
+  const items = JSON.parse(
+    runRow.uitestResultJson ?? "[]",
+  ) as PathDResultItem[];
+  if (items.length !== 2) {
+    fail(
+      "路径D 聚合 items",
+      `期望 2 项实为 ${items.length}：${runRow.uitestResultJson?.slice(0, 200)}`,
+    );
+  }
+  const [greenItem, redItem] = items;
+  if (
+    greenItem.caseId !== green.id ||
+    greenItem.status !== "passed" ||
+    typeof greenItem.runId !== "number" ||
+    greenItem.passedSteps !== greenItem.totalSteps ||
+    (greenItem.totalSteps ?? 0) !== 3
+  ) {
+    fail(
+      "路径D 绿用例聚合项",
+      `期望 passed 3/3+runId 实为 ${JSON.stringify(greenItem)}`,
+    );
+  }
+  if (
+    redItem.caseId !== red.id ||
+    redItem.status !== "failed" ||
+    typeof redItem.runId !== "number"
+  ) {
+    fail(
+      "路径D 红用例聚合项",
+      `期望 failed+runId 实为 ${JSON.stringify(redItem)}`,
+    );
+  }
+
+  // 断言 2：通知注入 mock 被调（title=任务名；通过率+首失败文案）
+  if (notifyCalls.length !== 1) {
+    fail("路径D 通知", `注入 mock 期望 1 次实为 ${notifyCalls.length} 次`);
+  }
+  const [notifyTitle, notifyBody] = notifyCalls[0];
+  if (
+    notifyTitle !== PATH_D_TASK_NAME ||
+    !notifyBody.includes("通过 1/2") ||
+    !notifyBody.includes(`首失败：${red.name}`)
+  ) {
+    fail("路径D 通知文案", `title=「${notifyTitle}」 body=「${notifyBody}」`);
+  }
+
+  // 断言 3：两条 testRun triggerType 均为 schedule（R22）
+  const testRuns = await prisma.testRun.findMany({
+    where: { caseId: { in: [green.id, red.id] } },
+    orderBy: { id: "asc" },
+  });
+  if (testRuns.length !== 2) {
+    fail(
+      "路径D testRun 行数",
+      `期望 2 行实为 ${testRuns.length}（caseIds ${green.id}/${red.id}）`,
+    );
+  }
+  for (const run of testRuns) {
+    const expected = run.caseId === green.id ? "passed" : "failed";
+    if (run.triggerType !== "schedule" || run.status !== expected) {
+      fail(
+        "路径D testRun",
+        `caseId=${run.caseId} triggerType=${run.triggerType} status=${run.status}（期望 schedule/${expected}）`,
+      );
+    }
+  }
+  pass(
+    "路径D 定时回归批执行",
+    `两用例批真跑：items=[${greenItem.caseName} ${greenItem.passedSteps}/${greenItem.totalSteps} passed, ${redItem.caseName} failed]，run failed，通知「${notifyTitle}｜${notifyBody}」，testRun schedule ×2`,
+  );
+}
+
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
 
 async function resolveChromium(): Promise<{
@@ -575,9 +1050,16 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器三路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器四路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
+  // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
+  // workDir；Log 开发日志落 cwd=desktop 根 logs/（开发态常规去向，
+  // gitignored）——chdir 须先于主进程域源码 import）
+  process.chdir(DESKTOP_ROOT);
+  process.env.TIANSHU_DATA_ROOT = path.join(workDir, "data-root");
+  process.env.TIANSHU_E2E_USER_DATA = path.join(workDir, "user-data");
+  redirectNativeSqliteResolution();
   await ensureHooksInstalled(hooksDir);
 
   const { chromium } = await import("playwright-core");
@@ -733,9 +1215,14 @@ async function main(): Promise<number> {
       "save_case 同步验证重放",
       `「${saveMsg.split("\n")[1] ?? saveMsg.slice(0, 60)}」；createRun(triggerType=ai)+finishRun(status=passed)+${calls.recordStepResult.length} 步记录`,
     );
+
+    // ⑥ 路径 D：定时回归批执行真跑（executeUitestTask）
+    await runPathD(pageUrl, resolution.executablePath ?? null);
   } finally {
     if (host) await host.dispose().catch(() => {});
+    if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});
     if (browser) await browser.close().catch(() => {});
+    if (prismaRef) await prismaRef.$disconnect().catch(() => {});
     await pageServer.close();
     for (const dir of [workDir, hooksDir]) {
       try {

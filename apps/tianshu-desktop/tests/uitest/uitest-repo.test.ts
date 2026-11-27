@@ -51,6 +51,8 @@ const prismaStub = vi.hoisted(() => ({
   },
   // $transaction 回调形态（automation.repo deleteTasks 同款）：tx 即 stub 本体
   $transaction: vi.fn(),
+  // 裸 SQL 通道（touchCredentialUsed 绕开 @updatedAt，评审 Important）
+  $executeRawUnsafe: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -749,13 +751,22 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
     });
   });
 
-  it("touchCredentialUsed：lastUsedAt 更新（userId 隔离 where）", async () => {
-    prismaStub.credentialRecord.updateMany.mockResolvedValue({ count: 1 });
+  it("touchCredentialUsed：裸 UPDATE 只写 lastUsedAt（userId 归属），不连带翻新 updatedAt", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
     await UitestRepo.touchCredentialUsed(UID, 5);
-    expect(prismaStub.credentialRecord.updateMany).toHaveBeenCalledWith({
-      where: { id: 5, userId: UID },
-      data: { lastUsedAt: expect.any(Date) },
-    });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE credentialRecord SET lastUsedAt = ? WHERE id = ? AND userId = ?",
+      expect.any(Date),
+      5,
+      UID,
+    );
+    // SQL 只碰 lastUsedAt 列——updatedAt 挂 @updatedAt，Prisma update 族
+    // 即便只写 lastUsedAt 也会连带翻新，R35 面板「更新时间」会被重放使用
+    // 刷成使用序（评审 Important，2026-11-27）
+    const sql = String(prismaStub.$executeRawUnsafe.mock.calls[0][0]);
+    expect(sql).not.toContain("updatedAt");
+    expect(prismaStub.credentialRecord.updateMany).not.toHaveBeenCalled();
+    expect(prismaStub.credentialRecord.update).not.toHaveBeenCalled();
   });
 });
 

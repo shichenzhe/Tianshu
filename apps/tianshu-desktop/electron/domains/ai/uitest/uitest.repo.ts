@@ -376,13 +376,19 @@ export default class UitestRepo {
     }));
   }
 
-  /** 重放读侧命中时更新 lastUsedAt（T4 replayCase 接线；updateMany 带
-   *  userId where——调用侧已经用例归属校验，此处仍收口隔离） */
+  /** 重放读侧命中时更新 lastUsedAt（T4 replayCase 接线）：裸 UPDATE 只写
+   *  lastUsedAt（$executeRawUnsafe 全参数化，prisma-client.ts 先例）——
+   *  Prisma update 族连带 @updatedAt 会翻新 updatedAt，R35 面板
+   *  「更新时间/最后使用」两列语义塌缩为使用序（评审 Important 修复
+   *  2026-11-27；Date 参数经 adapter 序列化即 Prisma 原生 DateTime 存储
+   *  形态，读侧反序列化已实证）；WHERE 带 id+userId 归属 */
   static async touchCredentialUsed(userId: number, id: number): Promise<void> {
-    await prisma.credentialRecord.updateMany({
-      where: { id, userId },
-      data: { lastUsedAt: new Date() },
-    });
+    await prisma.$executeRawUnsafe(
+      "UPDATE credentialRecord SET lastUsedAt = ? WHERE id = ? AND userId = ?",
+      new Date(),
+      id,
+      userId,
+    );
   }
 
   /** 凭据归属校验（updateCredentialBlob/renameCredential/deleteCredential

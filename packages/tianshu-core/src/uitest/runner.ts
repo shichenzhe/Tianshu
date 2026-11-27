@@ -20,7 +20,8 @@
  * 时遇 screenshot matcher 步 error「宿主未提供视觉基线设施」（基建缺口
  * 判 error 非 failed，heal 链不误标自愈，后续步照停）；视觉步成败均落
  * 视口 png 到 outcome screenshot（既有 screenshotPath 通道，「设为新基
- * 线」数据源 R29①）。
+ * 线」数据源 R29①；取图失败步除外——error 且无图，persist 面不落
+ * fullPage 兜底防基线污染）。
  */
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
@@ -132,6 +133,10 @@ type StepFinish = (
  * expect screenshot 分支（R24/R26/R28/R31）：视口截图 → 基线比对。
  * - 无 visualCtx → 步 error「宿主未提供视觉基线设施」（spec §3.1 逐字；
  *   基建缺口判 error 非 failed，不触达 driver，余步随停补 skipped）；
+ * - 视口截图失败（抛错/竞速超时）→ 步 error「视觉步截图失败：<原因>」
+ *   （基建面故障非视觉差异，不进 heal 链；无 outcome screenshot——
+ *   persist 面 failed 分支的 fullPage 存证兜底不触达，防存证图经「设
+ *   为新基线」铸成基线，终审 Important-1 污染链）；
  * - loadBaseline null → 捕获即基线（saveBaseline）+ passed + detail
  *   「已捕获基线」（R26 无人值守首跑不误报）；
  * - size_mismatch → failed「基线尺寸过期：<w×h>→<w×h>」（R28，基线
@@ -193,9 +198,16 @@ async function runVisualExpect(
       { screenshot: actual },
     );
   } catch (cause) {
-    return finish("failed", describeError(cause), {
-      ...(actual !== undefined ? { screenshot: actual } : {}),
-    });
+    if (actual === undefined) {
+      // 取图失败（抛错/竞速超时）= 基建面故障判步 error：非视觉差异不
+      // 进 heal 链；且无 outcome screenshot——persist 面 failed 分支的
+      // fullPage 存证兜底不触达，「设为新基线」门不开，防存证图铸成
+      // 基线（终审 Important-1 基线污染链）
+      return finish("error", `视觉步截图失败：${describeError(cause)}`);
+    }
+    // 比对后段（基线 IO/解码）异常转 failed——截图已取且为真视口图，
+    // 随 outcome 落 screenshot 通道（「设为新基线」数据源合规）
+    return finish("failed", describeError(cause), { screenshot: actual });
   }
 }
 

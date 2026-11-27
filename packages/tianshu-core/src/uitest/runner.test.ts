@@ -484,7 +484,9 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     const result = await runTestSteps(
       driver,
       [visualStep(), { kind: "screenshot" }],
-      { assertUrl: () => null },
+      {
+        assertUrl: () => null,
+      },
     );
     // 基建缺口判 error 非 failed：heal 链按 lastRun.status==="failed"
     // 误标自愈（评审 Issue 1），run/步双层都不得落 failed
@@ -495,6 +497,31 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     expect(driver.viewportScreenshot).not.toHaveBeenCalled();
     expect(driver.expect).not.toHaveBeenCalled();
     expect(result.outcomes[1].status).toBe("skipped");
+  });
+
+  it("视口截图失败 → 步 error（基建面故障非视觉差异），无 actual 不进比对不产基线/diff", async () => {
+    const driver = makeFakeDriver();
+    const visual = makeFakeVisual();
+    visual.loadBaseline.mockResolvedValueOnce(canvasPng(100, 100));
+    driver.viewportScreenshot.mockRejectedValueOnce(new Error("CDP 瞬断"));
+    const result = await runTestSteps(driver, [visualStep()], {
+      assertUrl: () => null,
+      visual,
+    });
+    // 截图失败=基建面故障判 error 非 failed：persist 面 failed 分支的
+    // fullPage 存证兜底不触达（终审 Important-1 基线污染链——存证图经
+    // 「设为新基线」铸成基线则后续重放全「基线尺寸过期」）
+    expect(result.status).toBe("error");
+    expect(result.error).toBe("视觉步截图失败：CDP 瞬断");
+    expect(result.outcomes[0].status).toBe("error");
+    expect(result.outcomes[0].detail).toBe("视觉步截图失败：CDP 瞬断");
+    // 无 actual：outcome 不带 screenshot，persist 面「设为新基线」数据源
+    // 不落；取图失败也不进比对（基线 IO/diff 产物零触达）
+    expect(result.outcomes[0].screenshot).toBeUndefined();
+    expect(visual.loadBaseline).not.toHaveBeenCalled();
+    expect(visual.saveBaseline).not.toHaveBeenCalled();
+    expect(visual.saveDiff).not.toHaveBeenCalled();
+    expect(driver.screenshot).not.toHaveBeenCalled();
   });
 
   it("error 步 run.error 兜底锚（台账 T2 复审②）：detail 直通且恒非空——缺失走「步骤 error 未提供文案」兜底，run 不塌缩 passed", async () => {

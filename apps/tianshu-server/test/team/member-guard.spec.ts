@@ -409,11 +409,19 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
         // 节流只限审计行数，不改变鉴权裁决——每次都 401
         await request(throttleServer).get('/probe/team').expect(401);
       }
-      expect(
-        await db.prisma.memberActionLog.count({
+      // 审计是 fire-and-forget（I1 fail-open）——落行可能晚于响应到达，
+      // 计数断言前轮询等全部在途写落库（终审修复：--runInBand 下立即
+      // 计数曾稳定偏少；轮询到期望值或超时，超时即按实值失败）
+      const deadline = Date.now() + 2000;
+      let after = before;
+      for (;;) {
+        after = await db.prisma.memberActionLog.count({
           where: { action: 'authFail' },
-        }),
-      ).toBe(before + 10);
+        });
+        if (after === before + 10 || Date.now() > deadline) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      expect(after).toBe(before + 10);
     });
   });
 });

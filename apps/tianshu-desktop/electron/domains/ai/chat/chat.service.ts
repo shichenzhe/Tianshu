@@ -529,9 +529,14 @@ export default class ChatService {
 
   /**
    * 非 vision 模型含 image 块告警（计数口径层，spec 设计决定 7：发送
-   * 前置拦截维持 deferred）：查 model-catalog 静态表 vision 能力（overlay
-   * 未拉取/模型未收录 → 不告警，防误报）；会话历史（实际回喂集）含
-   * image 块且目录未声明 vision → Log.warn 一次/会话
+   * 前置拦截维持 deferred）：查 model-catalog vision 能力。告警面（fix
+   * round 1 勘误后的如实表述）：
+   * - 目录**完全未收录**（lookupModelCatalog 返回 undefined）→ 不告警
+   *   ——「完全不知道」≠「不支持」，防误报；
+   * - 已收录且 vision 显式 true → 不告警；
+   * - 已收录且 vision 未显式 true（显式 false 或已收录未声明 undefined）
+   *   → 会话回喂（实际发送集）含 image 块时 Log.warn 一次/会话——对
+   *   目录已收录但能力缺口模型温和提示
    */
   private warnIfImagesToNonVisionModel(
     sessionId: number,
@@ -542,8 +547,6 @@ export default class ChatService {
       return;
     }
     const catalog = lookupModelCatalog(modelId);
-    // 目录未收录/能力未声明（undefined）不告警——overlay 存在性条目只带
-    // 窗口字段，静态表缺席时「不知道」≠「不支持」，不误报
     if (!catalog || catalog.vision) {
       return;
     }

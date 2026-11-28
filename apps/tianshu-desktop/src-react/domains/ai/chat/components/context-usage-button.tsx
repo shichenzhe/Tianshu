@@ -66,7 +66,12 @@ const SEGMENTS = [
   { key: "skills", label: "chat:usage.skills", bar: "bg-pink-500" },
 ] as const;
 
-/** 与主进程 estimateTokens 同口径：1 token ≈ 2 字符 */
+/**
+ * 草稿 token 近似（len/2，1 token ≈ 2 字符）：renderer 本批不接
+ * @tianshu/core 计数模块（B4 批裁定 renderer 无消费者不 init），与
+ * 主进程存在口径差——主进程 B4 批 Task 2 起为校准计数
+ * （countTextTokens，tiktoken 基线），本近似对 CJK 文本 ~2× 低估
+ */
 const estimateDraftTokens = (text: string) => Math.ceil(text.length / 2);
 
 /** token 数格式化为 K（47768 → 47.8K；小于 1K 原样） */

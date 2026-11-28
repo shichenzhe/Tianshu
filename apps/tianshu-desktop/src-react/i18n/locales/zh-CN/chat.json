@@ -55,6 +55,7 @@
     "todayOutputTokens": "今日输出 Token",
     "todayLlmCalls": "今日 LLM 轮次",
     "todayToolCalls": "今日工具调用",
+    "cacheHitRate": "缓存命中率",
     "trendTitle": "近 7 天趋势",
     "trendTokens": "Token",
     "trendCalls": "调用次数",
@@ -64,6 +65,7 @@
     "modelCalls": "轮次",
     "modelInput": "输入 Token",
     "modelOutput": "输出 Token",
+    "modelCacheRate": "缓存命中",
     "modelCost": "成本",
     "totalCost": "累计成本",
     "costUnknown": "未知价",
@@ -170,6 +172,7 @@
   },
   "message": {
     "usage": "{{input}} 输入 / {{output}} 输出 tokens",
+    "usageCache": "缓存读 {{read}} / 缓存写 {{created}} tokens",
     "failed": "生成失败",
     "regenerate": "重新生成",
     "regenerateTip": "点击将重新生成内容,此会话后的内容将被覆盖,请谨慎操作",

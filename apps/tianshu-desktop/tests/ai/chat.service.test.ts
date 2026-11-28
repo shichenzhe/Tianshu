@@ -57,6 +57,13 @@ const prismaStub = {
     async (_args?: unknown) =>
       [] as Array<{ inputTokens: number; outputTokens: number }>,
   ),
+  /** llmCallEvent.create 捕获（B4 T5）：chat 轮次埋点行载荷断言
+   *  （缓存计量两列透传面） */
+  llmCallEventCreates: [] as Array<Record<string, unknown>>,
+  llmCallEventCreate: vi.fn(async (args: { data: Record<string, unknown> }) => {
+    prismaStub.llmCallEventCreates.push(args.data);
+    return null;
+  }),
   /**
    * message.findMany 读通道：模拟 prisma 查询语义（where 过滤 / orderBy /
    * take / select 投影），守卫测试断言查询参数用；无参形态退化为全量返回。
@@ -209,6 +216,8 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     // 成员调度累计（可观测性批 getUsageBreakdown meta 行聚合读通道）
     llmCallEvent: {
       findMany: (args?: unknown) => prismaStub.llmCallEventFindMany(args),
+      create: (args: { data: Record<string, unknown> }) =>
+        prismaStub.llmCallEventCreate(args),
     },
     message: {
       findMany: (args?: MessageFindManyArgs) =>
@@ -3991,6 +4000,7 @@ describe("ChatService usage 回读校准接线（B4 T2 预埋）", () => {
     // EMA 表复位（校准接线面必须从干净态观测样本写入；计数编码态随
     // 复位回退——本组断言经 clamp 吸收 baseline，与计数口径无关）
     resetTokenCountingForTests();
+    prismaStub.llmCallEventCreates = [];
     prismaStub.messages = [
       {
         id: 1,
@@ -4037,6 +4047,112 @@ describe("ChatService usage 回读校准接线（B4 T2 预埋）", () => {
     ]);
     createChatModelMock.mockImplementation(() => model);
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+  });
+
+  it("uncached 总和口径（B4 T5 强制输入 2）：actual = input+cacheRead+cacheCreation", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        // 可辨性构造：裸 input 10（除以有界 baseline ~几十 ≤ 0.3 → 越下界
+        // EMA 0.79）；总和 10+1e6 恒越上界 3 → EMA 1.6——两口径结果可辨
+        usage: { input: 10, output: 5, cacheRead: 1_000_000 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
+    // 埋点行缓存列透传（usage 块 → recordLlmCall）
+    expect(prismaStub.llmCallEventCreates.at(-1)).toMatchObject({
+      scene: "chat",
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 1_000_000,
+      cacheCreationTokens: 0,
+    });
+  });
+
+  it("旧形状 usage 块（无缓存字段）：埋点行缓存列缺席不落（协议向后兼容）", async () => {
+    const service = makeT2Service();
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        usage: { input: 8, output: 2 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    const row = prismaStub.llmCallEventCreates.at(-1) as Record<
+      string,
+      unknown
+    >;
+    expect(row.inputTokens).toBe(8);
+    // 缺席 = undefined 值透传（Prisma 对 undefined 字段按缺列处理）
+    expect(row.cacheReadTokens).toBeUndefined();
+    expect(row.cacheCreationTokens).toBeUndefined();
+  });
+
+  it("fallback 轮不写样本（T2 ⚠️ 路由钉）：备选模型 usage 不作主模型样本", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    // 主模型行带 fallbackModelId=9 → 备选行/备选 provider 链
+    assembleReads.model.findUnique
+      .mockResolvedValueOnce({
+        id: 5,
+        providerId: 1,
+        modelId: "m",
+        temperature: null,
+        topP: null,
+        maxTokens: 100,
+        contextWindow: 1_000_000,
+        fallbackModelId: 9,
+      })
+      .mockResolvedValue({
+        id: 9,
+        providerId: 2,
+        modelId: "fb",
+        type: "llm",
+        temperature: null,
+        topP: null,
+        maxTokens: null,
+        contextWindow: null,
+        fallbackModelId: null,
+      });
+    assembleReads.provider.findUnique
+      .mockResolvedValueOnce(t2ProviderRow)
+      .mockResolvedValue({
+        id: 2,
+        type: "openai-compatible",
+        baseUrl: "http://fb",
+        apiKey: null,
+        extraHeaders: null,
+        contextWindow: null,
+        userId: 1,
+      });
+    // 主模型配置类错误（零产出，不重试不污染）→ 切备选成功（带大 usage）
+    const main = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "x" }],
+        error: Object.assign(new Error("bad key"), { status: 401 }),
+      },
+    ]);
+    const fb = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "备选回答" }],
+        usage: { input: 1_000_000, output: 3 },
+      },
+    ]);
+    createChatModelMock
+      .mockImplementationOnce(() => main.model)
+      .mockImplementationOnce(() => fb.model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    // fallbackUsed 分支守卫：主族比率不动（备选 usage 不入样本）
     expect(calibrationRatio(FAMILY_KEY)).toBe(1);
   });
 });

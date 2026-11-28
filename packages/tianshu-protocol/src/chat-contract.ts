@@ -110,6 +110,14 @@ export interface UsageBlock {
   type: "usage";
   input: number;
   output: number;
+  /**
+   * 缓存读命中 token（B4 批 Task 5，prompt caching 计量）：emitter 自
+   * additional_kwargs.usage（anthropic 原始 usage 面）补读。可选字段——
+   * 旧块/非缓存族无字段，解析与渲染不炸（三端向后兼容）
+   */
+  cacheReadTokens?: number;
+  /** 缓存写 token（anthropic cache_creation_input_tokens 等价面） */
+  cacheCreationTokens?: number;
 }
 
 export interface ToolCallBlock {

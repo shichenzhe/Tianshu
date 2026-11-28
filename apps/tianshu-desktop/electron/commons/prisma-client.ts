@@ -110,21 +110,32 @@ export async function ensureMonitorTables(): Promise<void> {
       graphId INTEGER,
       inputTokens INTEGER NOT NULL,
       outputTokens INTEGER NOT NULL,
+      cacheReadTokens INTEGER,
+      cacheCreationTokens INTEGER,
       durationMs INTEGER,
       meta TEXT,
       createdAt DATETIME NOT NULL
     )
   `);
-  // meta 列补建（专家团可观测性批 2026-11-05，ensureProviderColumns 先例）：
-  // CREATE TABLE IF NOT EXISTS 不补列，旧库经 pragma 判缺席后 ALTER
+  // 旧库补列（ensureProviderColumns 先例）：CREATE TABLE IF NOT EXISTS
+  // 不补列，pragma 判缺席后 ALTER——meta（专家团批）+ 缓存计量两列
+  //（B4 批 prompt caching 计量，server 侧迁移成对）
   const llmColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
     "SELECT name FROM pragma_table_info('llmCallEvent')",
   );
-  if (!llmColumns.some((col) => col.name === "meta")) {
-    await prisma.$executeRawUnsafe(
-      "ALTER TABLE llmCallEvent ADD COLUMN meta TEXT",
-    );
-  }
+  const ensureLlmColumn = async (
+    column: string,
+    ddl: string,
+  ): Promise<void> => {
+    if (!llmColumns.some((col) => col.name === column)) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE llmCallEvent ADD COLUMN ${ddl}`,
+      );
+    }
+  };
+  await ensureLlmColumn("meta", "meta TEXT");
+  await ensureLlmColumn("cacheReadTokens", "cacheReadTokens INTEGER");
+  await ensureLlmColumn("cacheCreationTokens", "cacheCreationTokens INTEGER");
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS toolCallEvent (
       id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,

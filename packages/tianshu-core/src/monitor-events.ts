@@ -17,6 +17,14 @@ export interface LlmCallEventInput {
   graphId?: number | null;
   inputTokens: number;
   outputTokens: number;
+  /**
+   * 缓存读命中 token（B4 批 Task 5）：usage 块 cacheReadTokens 透传——
+   * 列由桌面 ensureMonitorTables 幂等补建 + server 迁移成对；缺席（旧
+   * 块/非缓存族）不落（null）
+   */
+  cacheReadTokens?: number;
+  /** 缓存写 token（anthropic cache_creation_input_tokens 等价面） */
+  cacheCreationTokens?: number;
   durationMs?: number | null;
   /** 元信息 JSON 串（专家团可观测性批 2026-11-05）：成员补全行携带
    *  {kind:"member", member, round}；列由桌面 ensureMonitorTables 幂等
@@ -50,14 +58,33 @@ export interface ToolCallPrismaLike {
   };
 }
 
-/** blocks 内 usage 块提取；缺失（错误轮次/中止）返回 null（spec §4.1 #1） */
-export function usageFromBlocks(
-  blocks: MessageBlock[],
-): { input: number; output: number } | null {
+/**
+ * blocks 内 usage 块提取；缺失（错误轮次/中止）返回 null（spec §4.1 #1）。
+ * B4 批 Task 5：缓存计量字段透传（可选——旧块无字段为 undefined，调用
+ * 方按缺席处理；协议向后兼容）
+ */
+export function usageFromBlocks(blocks: MessageBlock[]): {
+  input: number;
+  output: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+} | null {
   const usage = blocks.find(
     (b): b is Extract<MessageBlock, { type: "usage" }> => b.type === "usage",
   );
-  return usage ? { input: usage.input, output: usage.output } : null;
+  if (!usage) {
+    return null;
+  }
+  return {
+    input: usage.input,
+    output: usage.output,
+    ...(usage.cacheReadTokens !== undefined
+      ? { cacheReadTokens: usage.cacheReadTokens }
+      : {}),
+    ...(usage.cacheCreationTokens !== undefined
+      ? { cacheCreationTokens: usage.cacheCreationTokens }
+      : {}),
+  };
 }
 
 export async function recordLlmCall(

@@ -222,3 +222,101 @@ describe("computeMonitorStats 成本折算（P1-3）", () => {
     expect(s.totalCost).toBeNull();
   });
 });
+
+// ---------------------------------------------------------------------------
+// B4 批 Task 5：缓存命中率聚合（口径 cacheRead/(input+cacheRead+cacheCreation)，
+// 今日 llm 行与 byModel 求和；无缓存计量行（旧数据）命中率按 0 记诚实零值）
+// ---------------------------------------------------------------------------
+describe("computeMonitorStats 缓存命中率（B4 T5）", () => {
+  it("带缓存计量行：今日与 byModel 命中率按求和口径", () => {
+    const s = computeMonitorStats(
+      [
+        llmRow({
+          modelId: 1,
+          inputTokens: 100,
+          outputTokens: 10,
+          cacheReadTokens: 300,
+          cacheCreationTokens: 100,
+        }),
+        llmRow({
+          modelId: 1,
+          inputTokens: 0,
+          outputTokens: 5,
+          cacheReadTokens: 0,
+          cacheCreationTokens: 0,
+        }),
+      ],
+      [],
+      [{ id: 1, name: "claude", modelId: "claude-x" }],
+      now,
+    );
+    // 今日：read 300 / (100+0 input + 300 read + 100 created) = 0.6
+    expect(s.today.cacheHitRate).toBeCloseTo(300 / 500, 10);
+    // byModel 同口径
+    expect(s.byModel[0]?.cacheHitRate).toBeCloseTo(300 / 500, 10);
+  });
+
+  it("无缓存计量行（旧数据/null 列）：命中率 0 而非 NaN", () => {
+    const s = computeMonitorStats(
+      [llmRow({ modelId: 1, inputTokens: 100, outputTokens: 5 })],
+      [],
+      [{ id: 1, name: null, modelId: "m" }],
+      now,
+    );
+    expect(s.today.cacheHitRate).toBe(0);
+    expect(s.byModel[0]?.cacheHitRate).toBe(0);
+  });
+
+  it("多模型分桶各自求和，互不串账；跨日行不进今日命中率", () => {
+    const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
+    const s = computeMonitorStats(
+      [
+        llmRow({
+          modelId: 1,
+          inputTokens: 100,
+          outputTokens: 0,
+          cacheReadTokens: 100,
+          cacheCreationTokens: 0,
+        }),
+        llmRow({
+          modelId: 2,
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadTokens: 50,
+          cacheCreationTokens: 50,
+        }),
+        // 昨日行：进趋势桶但不进今日命中率
+        llmRow({
+          modelId: 1,
+          inputTokens: 1000,
+          outputTokens: 0,
+          cacheReadTokens: 9000,
+          cacheCreationTokens: 0,
+          createdAt: yesterday,
+        }),
+      ],
+      [],
+      [
+        { id: 1, name: null, modelId: "a" },
+        { id: 2, name: null, modelId: "b" },
+      ],
+      now,
+    );
+    // 今日：model1 read100/input100 → 0.5；model2 read50/(0+50+50)=0.5
+    expect(s.today.cacheHitRate).toBeCloseTo(150 / 300, 10);
+    // byModel 为 7 天窗口求和：model1 含昨日行（read9000/input1000）
+    expect(s.byModel.find((m) => m.modelId === 1)?.cacheHitRate).toBeCloseTo(
+      9100 / 10200,
+      10,
+    );
+    expect(s.byModel.find((m) => m.modelId === 2)?.cacheHitRate).toBeCloseTo(
+      50 / 100,
+      10,
+    );
+  });
+
+  it("空数据：today.cacheHitRate 恒在场且为 0（生产侧恒构造该字段）", () => {
+    const s = computeMonitorStats([], [], [], now);
+    expect(s.today.cacheHitRate).toBe(0);
+  });
+});

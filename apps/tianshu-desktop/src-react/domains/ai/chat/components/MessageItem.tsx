@@ -97,12 +97,34 @@ interface MessageItemProps {
   renderExtra?: (message: MessageRecord) => ReactNode;
 }
 
-function UsageBlockView({ input, output }: { input: number; output: number }) {
+/** 逐消息用量行（B4 批 T5：缓存计量徽标——字段在座才渲染，旧块/非缓存
+ *  族无字段不显示，协议向后兼容） */
+function UsageBlockView({
+  input,
+  output,
+  cacheReadTokens,
+  cacheCreationTokens,
+}: {
+  input: number;
+  output: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+}) {
   const { t } = useTranslation(["chat"]);
+  const hasCache =
+    cacheReadTokens !== undefined || cacheCreationTokens !== undefined;
 
   return (
     <div className="mt-1 text-xs text-muted-foreground">
       {t("chat:message.usage", { input, output })}
+      {hasCache && (
+        <span className="ml-2 text-primary/80">
+          {t("chat:message.usageCache", {
+            read: cacheReadTokens ?? 0,
+            created: cacheCreationTokens ?? 0,
+          })}
+        </span>
+      )}
     </div>
   );
 }
@@ -618,6 +640,8 @@ function MessageItemImpl({
           <UsageBlockView
             input={grouped.usage.input}
             output={grouped.usage.output}
+            cacheReadTokens={grouped.usage.cacheReadTokens}
+            cacheCreationTokens={grouped.usage.cacheCreationTokens}
           />
         )}
         {/* 操作行:默认常显(不随悬浮);复制/重新生成带冒泡提示,重生成右侧为当

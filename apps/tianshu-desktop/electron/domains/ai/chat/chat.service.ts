@@ -23,6 +23,7 @@ import {
   trimPersonalizationForBudget,
   modelFamilyKey,
   recordUsageSample,
+  calibrationRatio,
   countTextTokens,
   type ChatStreamOptions as ChatStreamOptionsCore,
   type ChatStreamResult,
@@ -1613,19 +1614,31 @@ export default class ChatService {
       // ——请求级上下文注历史尾部参与 historyCost，system 预留只计
       // systemWithSummary（不再并 requestContext，见 streamAndPersist 同款）；
       // B4 批 Task 4：anthropic 族瘦身豁免同口径（baseline 与实际回喂一致，
-      // 豁免在座按全文计）
+      // 豁免在座按全文计）；B4 批 Task 5：预算计数乘该族 EMA 比率（校准
+      // 预算面——与截断判定同源）
+      const calibration = {
+        providerType: ctx.providerRow.type,
+        modelName: ctx.modelRow.modelId,
+      };
+      const ratio = calibrationRatio(
+        modelFamilyKey(calibration.providerType, calibration.modelName),
+      );
       const historyCost = trimHistoryToolOutputs(
         appendRequestContext(ctx.history, params.systemContext),
         { skipForCache: ctx.providerRow.type === "anthropic" },
-      ).reduce((sum, m) => sum + estimateMessageTokens(m.blocks), 0);
+      ).reduce(
+        (sum, m) => sum + estimateMessageTokens(m.blocks, calibration),
+        0,
+      );
       return {
         cost:
           historyCost +
-          countTextTokens(params.content) +
+          countTextTokens(params.content) * ratio +
           estimateReserveTokens(
             ctx.merged.maxTokens,
             ctx.systemWithSummary,
             toolDefinitions,
+            calibration,
           ),
         contextWindow,
       };
@@ -1984,6 +1997,8 @@ export default class ChatService {
         chatModel: BaseChatModel;
         contextWindow: number;
         params: ChatModelParams;
+        /** 备选族校准引用（B4 T5）：备选 attempt 截断按备选族校准 */
+        calibrationModel: { providerType: string; modelName: string };
       }
     | undefined
   > {
@@ -2033,6 +2048,10 @@ export default class ChatService {
         chatModel,
         params,
         contextWindow: this.effectiveContextWindow(fbModel, fbProvider),
+        calibrationModel: {
+          providerType: fbProvider.type,
+          modelName: fbModel.modelId,
+        },
       };
     } catch (e) {
       // 修复环 Minor 2：备选构造抛错（comfyui 备选 provider →
@@ -2358,7 +2377,14 @@ export default class ChatService {
     // token-count.recordUsageSample 契约 baseline 侧）；keptMessages
     // 供 vision 告警的 image 块扫描（装配处 catalog vision 消费）。
     // B4 批 Task 4：anthropic 族瘦身豁免同口径（trim 跳过按全文计，
-    // baseline 与 runChatStream 实际回喂一致）
+    // baseline 与 runChatStream 实际回喂一致）。
+    // B4 批 Task 5（I-2 路由）：calibration 只影响 keptMessages 截断
+    // 选择（与 runChatStream calibrationModel 同值——比率影响「留哪些」，
+    // baseline 求和恒原始口径，EMA 配对契约不变）
+    const calibrationModel = {
+      providerType: ctx.providerRow.type,
+      modelName: ctx.modelRow.modelId,
+    };
     const { baseline: calibrationBaseline, keptMessages } =
       requestBaselineTokens({
         system: effectiveSystem,
@@ -2367,6 +2393,7 @@ export default class ChatService {
         contextWindow,
         maxTokens: ctx.merged.maxTokens,
         skipForCache: ctx.providerRow.type === "anthropic",
+        calibration: calibrationModel,
       });
     this.warnIfImagesToNonVisionModel(
       sessionId,
@@ -2433,16 +2460,22 @@ export default class ChatService {
         // 备用模型（批5 §6 项 3）：主模型瞬态重试后仍失败/配置类失败时切
         // 它再试一次（仅流建立前失败——流中途失败重试会重复内容，core 侧
         // 以「零可见块」为安全点判定）。修复环 Round 1：传完整 plan——
-        // 备选 attempt 的截断预算与采样/预留参数按备选自身行计算
+        // 备选 attempt 的截断预算与采样/预留参数按备选自身行计算。
+        // B4 批 Task 5：备选族校准引用随 plan 携带（跨族备选按备选族校准）
         ...(fallbackPlan
           ? {
               fallbackModel: {
                 chatModel: fallbackPlan.chatModel,
                 contextWindow: fallbackPlan.contextWindow,
                 params: fallbackPlan.params,
+                calibrationModel: fallbackPlan.calibrationModel,
               },
             }
           : {}),
+        // B4 批 Task 5（I-2 路由）：截断预算/预留计数乘该族 EMA 比率
+        //（3 样本前比率恒 1 = 现状；同输入同截断不变量不被破坏——比率
+        // 只在响应后经 recordUsageSample 更新）
+        calibrationModel,
         // 历史图片块回喂：按数据根读盘转 dataUrl（读不到由转换层降级占位）
         loadImage: (imagePath) => readImageAsDataUrl(appDataHome(), imagePath),
         // skill_ref 块展开（skill_ref 批）：ctx.allSkills 精确匹配读正文——
@@ -2504,16 +2537,18 @@ export default class ChatService {
       // 错误轮次/中止无 usage 块不写）；成员补全另有 meta 行（onMemberCall）
       const usage = usageFromBlocks(finalBlocks);
       if (usage) {
-        // B4 批 Task 2（T5 管道前半段预埋）：usage 回读校准样本——
-        // baseline = requestBaselineTokens 的原始计数（强制输入 1：回灌
-        // 已校准数会令 EMA 自指收敛到 1）；actual 先接现有 usage 面的
-        // input 字段（uncached 口径 input+cacheRead+cacheCreation 由 T5
-        // 补全）；fallback 轮 usage 属备选模型，不作主模型样本
+        // B4 批 Task 5（T2 预埋补全）：usage 回读校准样本——baseline =
+        // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**
+        // input + cacheRead + cacheCreation（缓存命中时裸 input 系统性
+        // 偏小，直接除会拉低比率——token-count.recordUsageSample 契约）；
+        // fallback 轮 usage 属备选模型，不作主模型样本
         if (!result.fallbackUsed) {
           recordUsageSample(
             modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
             calibrationBaseline,
-            usage.input,
+            usage.input +
+              (usage.cacheReadTokens ?? 0) +
+              (usage.cacheCreationTokens ?? 0),
           );
         }
         void recordLlmCall(prisma, {
@@ -2523,6 +2558,9 @@ export default class ChatService {
           sessionId,
           inputTokens: usage.input,
           outputTokens: usage.output,
+          // B4 批 Task 5：缓存计量两列（可选字段缺席不落）
+          cacheReadTokens: usage.cacheReadTokens,
+          cacheCreationTokens: usage.cacheCreationTokens,
           durationMs: Date.now() - startedAt,
         });
       }
@@ -2902,8 +2940,13 @@ export default class ChatService {
           ),
           params: ctx.merged,
           // B4 批 Task 4：anthropic 族瘦身豁免同口径（与下次请求实际
-          // 回喂一致——豁免在座按全文计）
+          // 回喂一致——豁免在座按全文计）；B4 批 Task 5：计数乘该族
+          // EMA 比率（面板展示与截断判定同源校准口径）
           skipForCache: ctx.providerRow.type === "anthropic",
+          calibration: {
+            providerType: ctx.providerRow.type,
+            modelName: ctx.modelRow.modelId,
+          },
         }),
         ...(memberRows.length > 0
           ? { member: summarizeMemberUsage(memberRows) }

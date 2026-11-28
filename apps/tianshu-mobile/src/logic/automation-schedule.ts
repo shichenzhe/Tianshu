@@ -6,7 +6,12 @@
  * eventJson/templateSlug/projectId/temperature/interval weekdays 原样
  * 回传，防全量 save 丢配置）。
  */
-import type { AccessMode, MissedPolicy, TaskRecord } from "@tianshu/protocol";
+import type {
+  AccessMode,
+  MissedPolicy,
+  TaskRecord,
+  TaskTargetKind,
+} from "@tianshu/protocol";
 
 export type ScheduleKind =
   "once" | "daily" | "weekly" | "biweekly" | "monthly" | "yearly" | "interval";
@@ -45,10 +50,13 @@ export const WEEKDAY_KEYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 export const ONCE_MIN_LEAD_MS = 60_000;
 
-/** prompt/graph 双模式表单的执行体相关校验输入 */
+/** prompt/graph 双模式表单的执行体相关校验输入。targetKind 收全协议族
+ *  （B4 T5 随 protocol dist 重建对齐——uitest 任务在移动端编辑回填的
+ *  透传面；UI 编辑能力仍只覆盖 prompt/graph，uitest 行为与类型化前
+ *  运行时一致：分支双不命中即透传） */
 export interface TargetValues {
   name: string;
-  targetKind: "prompt" | "graph";
+  targetKind: TaskTargetKind;
   /** graph 模式选图；prompt 模式 null */
   graphId: number | null;
   /** prompt 模式必选；graph 模式 0 占位 */
@@ -344,7 +352,8 @@ export interface AutomationEditPayload {
   workspaceId: number;
   modelId: number;
   temperature?: number;
-  targetKind: "prompt" | "graph";
+  /** 全协议族（B4 T5 随 TargetValues 对齐——uitest 任务编辑透传原 kind） */
+  targetKind: TaskTargetKind;
   graphId?: number;
   eventJson?: string;
   templateSlug?: string;

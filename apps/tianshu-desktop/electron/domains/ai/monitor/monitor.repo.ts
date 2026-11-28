@@ -38,6 +38,9 @@ export class MonitorRepository {
           modelId: true,
           inputTokens: true,
           outputTokens: true,
+          // 缓存计量列（B4 批 T5 命中率聚合；旧库补列后恒在场）
+          cacheReadTokens: true,
+          cacheCreationTokens: true,
           createdAt: true,
         },
       }),

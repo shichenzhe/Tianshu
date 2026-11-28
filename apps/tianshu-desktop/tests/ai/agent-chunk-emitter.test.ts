@@ -41,7 +41,13 @@ function makeRecorder(): EmitterCallbacks & { log: string[] } {
     onToolResult: (c) => log.push(`result|${c.toolCallId}|${c.output}`),
     onToolError: (c) => log.push(`tool-error|${c.toolCallId}|${c.error}`),
     onFinish: (u) =>
-      log.push(`finish|${u === undefined ? "none" : `${u.input}/${u.output}`}`),
+      log.push(
+        `finish|${
+          u === undefined
+            ? "none"
+            : `${u.input}/${u.output}/${u.cacheRead}/${u.cacheCreation}`
+        }`,
+      ),
     onError: (e) =>
       log.push(`error|${e instanceof Error ? e.message : String(e)}`),
   };
@@ -421,7 +427,7 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
       withUsage,
       () => false,
     );
-    expect(withUsage.log).toEqual(["text|终答", "finish|7/16"]);
+    expect(withUsage.log).toEqual(["text|终答", "finish|7/16/0/0"]);
 
     const noUsage = makeRecorder();
     await consumeAgentStream(
@@ -457,7 +463,7 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
       () => false,
     );
     // 双报不双计：两轮各计一次 = 2/7 + 5/9，而非 14/32
-    expect(rec.log).toEqual(["text|终答", "finish|7/16"]);
+    expect(rec.log).toEqual(["text|终答", "finish|7/16/0/0"]);
   });
 
   it("D3 仅聚合上报（流式 chunk 无 usage_metadata）→ end 事件兜底入账", async () => {
@@ -473,7 +479,7 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
       rec,
       () => false,
     );
-    expect(rec.log).toEqual(["text|终答", "finish|5/9"]);
+    expect(rec.log).toEqual(["text|终答", "finish|5/9/0/0"]);
   });
 
   it("D4 同轮多 chunk 上报：end 聚合为该轮权威总值覆盖流式累计（累计口径 chunk 不重复计）", async () => {
@@ -498,7 +504,7 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
       rec,
       () => false,
     );
-    expect(rec.log).toEqual(["finish|2/7"]);
+    expect(rec.log).toEqual(["finish|2/7/0/0"]);
   });
 
   it("E1 迭代抛错且未中止 → 先补 onFinish(usage) 再 onError（终审 T9a 行为变化，非回归：错误路径统一关块转发已结算 usage，此处无 usage → undefined；已产出内容保留）", async () => {
@@ -567,7 +573,7 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
 
     expect(rec.log).toEqual([
       "text|第一轮",
-      "finish|7/16",
+      "finish|7/16/0/0",
       "error|Recursion limit of 8 reached",
     ]);
   });
@@ -585,5 +591,107 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
     await consumeAgentStream(eventStream, rec, () => false);
 
     expect(rec.log).toEqual(["finish|none", "error|died before anything"]);
+  });
+
+  it("D5 anthropic additional_kwargs.usage 缓存字段补读（B4 T5）：流式块携带 cache_read/cache_creation_input_tokens → finish 随 input/output 累加", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        // anthropic 形态：usage_metadata + additional_kwargs.usage 同块
+        //（T4 probe 实证字段在座；concat 合流时两处数值字段同求和）
+        streamChunk("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 0 },
+          additional_kwargs: {
+            usage: {
+              input_tokens: 100,
+              output_tokens: 0,
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 500,
+            },
+          },
+        }),
+        streamChunk("m2", {
+          content: "终答",
+          usage_metadata: { input_tokens: 50, output_tokens: 9 },
+          additional_kwargs: {
+            usage: {
+              input_tokens: 50,
+              output_tokens: 9,
+              cache_read_input_tokens: 300,
+              cache_creation_input_tokens: 0,
+            },
+          },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    expect(rec.log).toEqual(["text|终答", "finish|150/9/300/500"]);
+  });
+
+  it("D6 on_chat_model_end 聚合覆盖含缓存面（B4 T5）：同轮双报去重 + end 值权威，缓存字段随覆盖不双计", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        streamChunk("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 7 },
+          additional_kwargs: {
+            usage: {
+              cache_read_input_tokens: 80,
+              cache_creation_input_tokens: 0,
+            },
+          },
+        }),
+        modelEnd("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 7 },
+          additional_kwargs: {
+            usage: {
+              cache_read_input_tokens: 80,
+              cache_creation_input_tokens: 0,
+            },
+          },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    expect(rec.log).toEqual(["finish|100/7/80/0"]);
+  });
+
+  it("D7 openai 系 usage_metadata.input_token_details.cache_read 兜底读（B4 T5）：无 additional_kwargs.usage 时取标准面", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        streamChunk("m1", {
+          content: "答",
+          usage_metadata: {
+            input_tokens: 200,
+            output_tokens: 10,
+            input_token_details: { cache_read: 150 },
+          },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    expect(rec.log).toEqual(["text|答", "finish|200/10/150/0"]);
+  });
+
+  it("D8 无缓存字段（旧载荷/非缓存族）→ cacheRead/cacheCreation 恒 0（诚实零值，协议向后兼容）", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        streamChunk("m1", {
+          content: "答",
+          usage_metadata: { input_tokens: 3, output_tokens: 2 },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    expect(rec.log).toEqual(["text|答", "finish|3/2/0/0"]);
   });
 });

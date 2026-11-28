@@ -134,3 +134,52 @@ describe("MonitorView", () => {
     expect(screen.queryByText("$0.0000")).toBeNull();
   });
 });
+
+describe("MonitorView 缓存命中率（B4 批 T5）", () => {
+  afterEach(cleanup);
+
+  it("today.cacheHitRate KPI 与 byModel 缓存列渲染（i18n key 形态 + 百分比）", async () => {
+    const withCache = {
+      ...fixture,
+      today: { ...fixture.today, cacheHitRate: 0.6 },
+      byModel: fixture.byModel.map((m, i) => ({
+        ...m,
+        cacheHitRate: i === 0 ? 0.6 : 0,
+      })),
+    };
+    vi.mocked(MonitorApi.stats).mockImplementationOnce(
+      async () => withCache as never,
+    );
+    renderView();
+    expect(await screen.findByText(/cacheHitRate/)).toBeTruthy();
+    // KPI 60% + 主力模型列 60%（两处）
+    expect((await screen.findAllByText("60%")).length).toBe(2);
+    expect(await screen.findByText(/modelCacheRate/)).toBeTruthy();
+    // 本地模型 0 命中 → 0%
+    expect(await screen.findByText("0%")).toBeTruthy();
+  });
+
+  it("旧响应缺 cacheHitRate 字段 → KPI 恒渲染按 0%（增量兼容）", async () => {
+    renderView();
+    expect(await screen.findByText(/cacheHitRate/)).toBeTruthy();
+    expect((await screen.findAllByText("0%")).length).toBeGreaterThan(0);
+  });
+
+  it("i18n 双语键同步在场（zh-CN/en-US chat.json：message.usageCache + monitor 缓存两键）", async () => {
+    const { readFileSync } = await import("node:fs");
+    const path = await import("node:path");
+    // vitest root = apps/tianshu-desktop（package.json scripts 直跑）
+    const localesDir = path.join(process.cwd(), "src-react", "i18n", "locales");
+    for (const locale of ["zh-CN", "en-US"]) {
+      const raw = JSON.parse(
+        readFileSync(path.join(localesDir, locale, "chat.json"), "utf8"),
+      ) as {
+        message: Record<string, string>;
+        monitor: Record<string, string>;
+      };
+      expect(raw.message.usageCache).toBeTruthy();
+      expect(raw.monitor.cacheHitRate).toBeTruthy();
+      expect(raw.monitor.modelCacheRate).toBeTruthy();
+    }
+  });
+});

@@ -32,11 +32,16 @@ export function mcpServerOf(toolName: string): string | null {
   return sep === -1 ? rest : rest.slice(0, sep);
 }
 
-/** findMany 产出行（llmCallEvent select 子集） */
+/** findMany 产出行（llmCallEvent select 子集）。缓存计量列（B4 批 Task 5）
+ *  可选——旧 select 面/无缓存行缺席按 0 计 */
 export interface LlmEventRow {
   modelId: number | null;
   inputTokens: number;
   outputTokens: number;
+  /** 缓存读命中 token（null/缺席 = 无缓存计量面，记 0） */
+  cacheReadTokens?: number | null;
+  /** 缓存写 token */
+  cacheCreationTokens?: number | null;
   createdAt: Date;
 }
 
@@ -152,6 +157,17 @@ function withRate<T extends { total: number; done: number }>(
   };
 }
 
+/** 缓存命中率（B4 批 Task 5）：cacheRead / (input + cacheRead +
+ *  cacheCreation)，分母 0（无缓存计量数据）记 0 */
+export function cacheHitRateOf(parts: {
+  input: number;
+  cacheRead: number;
+  cacheCreation: number;
+}): number {
+  const denom = parts.input + parts.cacheRead + parts.cacheCreation;
+  return denom > 0 ? parts.cacheRead / denom : 0;
+}
+
 export function computeMonitorStats(
   llmRows: LlmEventRow[],
   toolRows: ToolEventRow[],
@@ -171,17 +187,29 @@ export function computeMonitorStats(
     ),
   );
   const trendByDate = new Map(trend.map((day) => [day.date, day]));
+  const todayKey = trend[TREND_DAYS - 1].date;
+  // 缓存命中率累计（B4 T5，口径 cacheRead/(input+cacheRead+cacheCreation)）：
+  // 今日 llm 行求和；无缓存列行（旧数据）denom 计 input、分子 0——命中率
+  // 被历史无计量行稀释是诚实口径（有缓存计量面后随窗口滚动收敛）
+  let todayCacheRead = 0;
+  let todayCacheCreation = 0;
+  let todayInputSum = 0;
   for (const row of llmRows) {
-    const bucket = trendByDate.get(localDateKey(row.createdAt));
+    const key = localDateKey(row.createdAt);
+    const bucket = trendByDate.get(key);
     if (bucket) {
       bucket.inputTokens += row.inputTokens;
       bucket.outputTokens += row.outputTokens;
       bucket.llmCalls += 1;
     }
+    if (key === todayKey) {
+      todayInputSum += row.inputTokens;
+      todayCacheRead += row.cacheReadTokens ?? 0;
+      todayCacheCreation += row.cacheCreationTokens ?? 0;
+    }
   }
   // —— 工具趋势分桶 + 今日成功率分子（denied/error 进分母，spec §5.2）——
   let todayToolDone = 0;
-  const todayKey = trend[TREND_DAYS - 1].date;
   for (const row of toolRows) {
     const key = localDateKey(row.createdAt);
     const bucket = trendByDate.get(key);
@@ -203,7 +231,11 @@ export function computeMonitorStats(
   );
   const byModelMap = new Map<
     number,
-    MonitorStats["byModel"][number] & { costSum: number | null }
+    MonitorStats["byModel"][number] & {
+      costSum: number | null;
+      cacheRead: number;
+      cacheCreation: number;
+    }
   >();
   for (const row of llmRows) {
     if (row.modelId === null) {
@@ -216,10 +248,15 @@ export function computeMonitorStats(
       inputTokens: 0,
       outputTokens: 0,
       costSum: null,
+      cacheRead: 0,
+      cacheCreation: 0,
     };
+    const cacheRead = row.cacheReadTokens ?? 0;
     item.calls += 1;
     item.inputTokens += row.inputTokens;
     item.outputTokens += row.outputTokens;
+    item.cacheRead += cacheRead;
+    item.cacheCreation += row.cacheCreationTokens ?? 0;
     const pricePair = prices.get(row.modelId);
     if (pricePair) {
       const cost = llmCostUsd(row.inputTokens, row.outputTokens, pricePair);
@@ -228,9 +265,14 @@ export function computeMonitorStats(
     byModelMap.set(row.modelId, item);
   }
   const byModel = [...byModelMap.values()]
-    .map(({ costSum, ...item }) => ({
+    .map(({ costSum, cacheRead, cacheCreation, ...item }) => ({
       ...item,
       cost: costSum === null ? null : Math.round(costSum * 1e6) / 1e6,
+      cacheHitRate: cacheHitRateOf({
+        input: item.inputTokens,
+        cacheRead,
+        cacheCreation,
+      }),
     }))
     .sort((a, b) => b.inputTokens - a.inputTokens);
   // totalCost = 有价行和；全未知/零数据 null（未知价 ≠ 免费）
@@ -305,6 +347,11 @@ export function computeMonitorStats(
       toolCalls: today.toolCalls,
       toolSuccessRate:
         today.toolCalls === 0 ? 0 : todayToolDone / today.toolCalls,
+      cacheHitRate: cacheHitRateOf({
+        input: todayInputSum,
+        cacheRead: todayCacheRead,
+        cacheCreation: todayCacheCreation,
+      }),
     },
     trend,
     byModel,

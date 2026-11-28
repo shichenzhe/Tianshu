@@ -68,6 +68,10 @@ import {
   recordLlmCall,
   recordToolCall,
   usageFromBlocks,
+  requestBaselineTokens,
+  recordUsageSample,
+  modelFamilyKey,
+  calibrationRatio,
 } from '@tianshu/core';
 import type {
   AutomationRunDetail,
@@ -1033,15 +1037,23 @@ export class ChatRunnerService implements OnModuleInit {
     try {
       const uid = userId ?? COMPANION_USER_ID;
       const ctx = await this.assembleContext(sessionId, uid);
-      // B4 批 Task 2：计量换 countTextTokens 校准基线（estimateTokens
-      // 保留在 estimateMessageTokens/estimateReserveTokens 内部回退链）
+      // B4 批 Task 5：计数乘该族 EMA 比率（mirror getUsageBreakdown 同款
+      // 校准口径——面板展示与截断判定同源）；3 样本前比率恒 1 = 现状
+      const calibration = {
+        providerType: ctx.providerRow.type,
+        modelName: ctx.modelRow.modelId,
+      };
+      const ratio = calibrationRatio(
+        modelFamilyKey(calibration.providerType, calibration.modelName),
+      );
+      const toolDefinitions =
+        ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx);
       const system = ctx.systemWithSummary
-        ? countTextTokens(ctx.systemWithSummary)
+        ? Math.round(countTextTokens(ctx.systemWithSummary) * ratio)
         : 0;
-      const tools =
-        ctx.mode === 'ask'
-          ? 0
-          : countTextTokens(JSON.stringify(this.collectToolDefinitions(ctx)));
+      const tools = ctx.mode === 'ask' ? 0 : Math.round(
+        countTextTokens(JSON.stringify(toolDefinitions)) * ratio,
+      );
       // messages 经截断+工具输出瘦身（2026-11-01 审查批补齐，与
       // computeUsageBreakdown/mirror 同口径——此前原样求和可超窗，与
       // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；
@@ -1051,13 +1063,17 @@ export class ChatRunnerService implements OnModuleInit {
         reserveTokens: estimateReserveTokens(
           ctx.merged.maxTokens,
           ctx.systemWithSummary,
-          ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx),
+          toolDefinitions,
+          calibration,
         ),
+        calibration,
       });
       const truncatedMessages = trimmed.length - kept.length;
-      const messages = kept.reduce(
-        (sum, row) => sum + estimateMessageTokens(row.blocks),
-        0,
+      const messages = Math.round(
+        kept.reduce(
+          (sum, row) => sum + estimateMessageTokens(row.blocks, calibration),
+          0,
+        ),
       );
       return {
         system,
@@ -1091,6 +1107,27 @@ export class ChatRunnerService implements OnModuleInit {
   ): Promise<void> {
     const startedAt = Date.now();
     const ctx = await this.assembleContext(sessionId, userId);
+    // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
+    // ——desktop 同款装配形态；ask 模式空集）
+    const toolDefinitions =
+      ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx);
+    // B4 批 Task 5（T2 ⚠️ 路由补全）：发送前原始基线计数（EMA baseline
+    // 侧；求和恒原始口径——回灌已校准数自指收敛，recordUsageSample 契约）
+    // + calibration 只影响截断选择（与 runChatStream calibrationModel 同值，
+    // 比率影响「留哪些」）。server 请求面不标 cache_control（T4 裁定缺席
+    // = 现状），skipForCache 不传与其自洽
+    const calibrationModel = {
+      providerType: ctx.providerRow.type,
+      modelName: ctx.modelRow.modelId,
+    };
+    const { baseline: calibrationBaseline } = requestBaselineTokens({
+      system: ctx.systemWithSummary,
+      toolDefinitions,
+      history: ctx.history,
+      contextWindow: ctx.contextWindow,
+      maxTokens: ctx.merged.maxTokens,
+      calibration: calibrationModel,
+    });
     // 备用模型解析（批5 fallback；修复环 Round 1 完整 plan）：备选按自身
     // 行参数构造 + 自身窗口截断；未配置/不可用为 undefined，主链路行为
     // 与既有完全一致。上层参数层与主链 mergeParams 同序（assistant——
@@ -1126,13 +1163,15 @@ export class ChatRunnerService implements OnModuleInit {
           },
         ),
         // 修复环 Round 1：完整 plan——备选 attempt 截断预算与采样/预留
-        // 参数按备选自身行计算（core 侧重算备选 messages）
+        // 参数按备选自身行计算（core 侧重算备选 messages）。
+        // B4 批 Task 5：备选族校准引用随 plan 携带（跨族备选按备选族校准）
         ...(fallbackPlan
           ? {
               fallbackModel: {
                 chatModel: fallbackPlan.chatModel,
                 contextWindow: fallbackPlan.contextWindow,
                 params: fallbackPlan.params,
+                calibrationModel: fallbackPlan.calibrationModel,
               },
             }
           : {}),
@@ -1141,8 +1180,10 @@ export class ChatRunnerService implements OnModuleInit {
         contextWindow: ctx.contextWindow,
         params: ctx.merged,
         abortSignal: abort.signal,
-        toolDefinitions:
-          ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx),
+        // B4 批 Task 5（I-2 路由）：截断预算/预留计数乘该族 EMA 比率
+        //（3 样本前比率恒 1 = 现状；同输入同截断不被破坏）
+        calibrationModel,
+        toolDefinitions,
         agent: ctx.agent,
         onChunk: options.onChunk,
         // 历史图片块回喂：config 数据根读盘转 dataUrl（与 files.service
@@ -1182,9 +1223,21 @@ export class ChatRunnerService implements OnModuleInit {
         });
       }
       // 监控埋点（MO 批；mirror chat.service 同位）：落库时提取 usage
-      // （错误轮次/中止无 usage 块不写）；recordLlmCall 自吞错
+      // （错误轮次/中止无 usage 块不写）；recordLlmCall 自吞错。
+      // B4 批 Task 5：usage 回读校准样本——uncached 总和口径（input +
+      // cacheRead + cacheCreation；缓存命中时裸 input 系统性偏小会拉低
+      // 比率）；fallback 轮 usage 属备选模型不作样本（mirror 同款守卫）
       const usage = usageFromBlocks(result.blocks);
       if (usage) {
+        if (!result.fallbackUsed) {
+          recordUsageSample(
+            modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
+            calibrationBaseline,
+            usage.input +
+              (usage.cacheReadTokens ?? 0) +
+              (usage.cacheCreationTokens ?? 0),
+          );
+        }
         void recordLlmCall(this.prisma, {
           userId,
           scene: 'chat',
@@ -1192,6 +1245,9 @@ export class ChatRunnerService implements OnModuleInit {
           sessionId,
           inputTokens: usage.input,
           outputTokens: usage.output,
+          // 缓存计量两列（B4 T5，迁移 9_llm_call_cache_tokens 成对）
+          cacheReadTokens: usage.cacheReadTokens,
+          cacheCreationTokens: usage.cacheCreationTokens,
           durationMs: Date.now() - startedAt,
         });
       }
@@ -1237,6 +1293,8 @@ export class ChatRunnerService implements OnModuleInit {
         chatModel: BaseChatModel;
         contextWindow: number;
         params: { temperature?: number; topP?: number; maxTokens?: number };
+        /** 备选族校准引用（B4 T5）：备选 attempt 截断按备选族校准 */
+        calibrationModel: { providerType: string; modelName: string };
       }
     | undefined
   > {
@@ -1296,6 +1354,10 @@ export class ChatRunnerService implements OnModuleInit {
           fbModel.contextWindow,
           null,
         ),
+        calibrationModel: {
+          providerType: fbProvider.type,
+          modelName: fbModel.modelId,
+        },
       };
     } catch (e) {
       // 修复环 Minor 2：备选构造抛错（comfyui 备选 provider →

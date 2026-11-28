@@ -51,7 +51,8 @@
 import type { StreamEvent } from "@langchain/core/tracers/log_stream";
 import { canonicalToolName } from "./tool-alias";
 
-/** Task 9 消费的回调协议（签名即契约，勿改） */
+/** Task 9 消费的回调协议（签名即契约，勿改；B4 T5 onFinish 载荷扩展
+ *  EmitterUsage 为**加形可选兼容**——旧消费方按 input/output 读不受影响） */
 export interface EmitterCallbacks {
   onTextDelta(text: string): void;
   onReasoningDelta(text: string): void;
@@ -62,17 +63,76 @@ export interface EmitterCallbacks {
   }): void;
   onToolResult(call: { toolCallId: string; output: string }): void;
   onToolError(call: { toolCallId: string; error: string }): void;
-  onFinish(usage: { input: number; output: number } | undefined): void;
+  /**
+   * 流收尾 usage（B4 批 Task 5 扩展）：input/output 原口径不变，新增
+   * cacheRead/cacheCreation 缓存计量（非缓存族/旧载荷恒 0）——缺席
+   * （undefined）与旧引擎无 usage 不产块口径一致
+   */
+  onFinish(usage: EmitterUsage | undefined): void;
   onError(error: unknown): void;
+}
+
+/**
+ * usage 记账终值（B4 批 Task 5 缓存计量扩展）：cacheRead/cacheCreation
+ * 为 provider 缓存 token 面——anthropic 自 additional_kwargs.usage 的
+ * `cache_read_input_tokens`/`cache_creation_input_tokens` 补读（T4 probe
+ * 实证字段在座）；openai 系自 usage_metadata.input_token_details.cache_read
+ * 兜底读；两源皆缺恒 0（非缓存族命中率 0 即诚实零值）。语义：uncached
+ * 总和口径 = input + cacheRead + cacheCreation（token-count.recordUsageSample
+ * 契约的 actual 侧）——缓存命中时裸 input 系统性偏小，直接作 actual 会
+ * 拉低校准比率
+ */
+export interface EmitterUsage {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
 }
 
 /** 工具输出归一的截断上限（非字符串载荷 JSON 序列化后；对齐计划口径 500 字符） */
 const MAX_TOOL_OUTPUT_LENGTH = 500;
 
-/** usage_metadata 只读子集（流式 chunk 与 on_chat_model_end 聚合消息共用形状） */
+/** usage_metadata 只读子集（流式 chunk 与 on_chat_model_end 聚合消息共用形状；
+ * input_token_details 为 openai 系缓存 token 标准面（可选，旧载荷缺席）） */
 interface UsageMetadataShape {
   input_tokens?: number;
   output_tokens?: number;
+  input_token_details?: { cache_read?: number } | undefined;
+}
+
+/** additional_kwargs.usage 只读子集（anthropic 原始 usage 面——cache 字段
+ * 在此，T4 probe 实证；core concat 合流时 usage 数值字段求和，聚合消息
+ * 与流式侧同语义） */
+interface RawUsageKwargs {
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+/** 非负整型化（缺省/非法记 0——cache 计量面是统计旁证，坏值不污染账目） */
+const nonNeg = (value: unknown): number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
+
+/**
+ * 缓存 token 补读（B4 批 Task 5）：additional_kwargs.usage（anthropic
+ * 原始 usage）优先，usage_metadata.input_token_details.cache_read（openai
+ * 系标准面）兜底——键在座即采信不双计（0 为合法值），两源皆缺恒 0
+ */
+function cacheTokensOf(chunk: ModelStreamChunk | undefined): {
+  cacheRead: number;
+  cacheCreation: number;
+} {
+  const raw = (
+    chunk?.additional_kwargs as { usage?: RawUsageKwargs } | undefined
+  )?.usage;
+  const rawRead = raw?.cache_read_input_tokens;
+  const cacheRead =
+    typeof rawRead === "number" && Number.isFinite(rawRead)
+      ? Math.max(0, rawRead)
+      : nonNeg(chunk?.usage_metadata?.input_token_details?.cache_read);
+  return {
+    cacheRead,
+    cacheCreation: nonNeg(raw?.cache_creation_input_tokens),
+  };
 }
 
 /** on_chat_model_stream 载荷 chunk 的结构化读法（AIMessageChunk 只读子集） */
@@ -238,51 +298,73 @@ interface PendingToolCall {
   argsJson: string;
 }
 
+/** 缓存计量面（B4 批 Task 5）：run 账/总账与 input/output 同生命周期 */
+interface CacheTokens {
+  cacheRead: number;
+  cacheCreation: number;
+}
+
 /**
  * 多轮 usage 记账（对齐旧 AI SDK finish.totalUsage 全步累加语义）。
  *
  * 同一轮（run_id）usage 上报两处：流式 chunk（OpenAI 末 chunk 单报、
  * anthropic/google 分 chunk 增量报——core AIMessageChunk.concat 对
- * usage_metadata 求和）与 on_chat_model_end 聚合消息（concat 产物，该轮
- * 权威总值）。记账规则：
- * - 流式 chunk 报告按轮累加进轮账（增量口径正确；单报即全值亦然）
+ * usage_metadata 与 additional_kwargs.usage 数值字段求和）与
+ * on_chat_model_end 聚合消息（concat 产物，该轮权威总值）。记账规则：
+ * - 流式 chunk 报告按轮累加进轮账（增量口径正确；单报即全值亦然），
+ *   cacheRead/cacheCreation（B4 T5 缓存计量）随 input/output 同步累加
  * - on_chat_model_end 到达时以聚合值覆盖轮账后结算入总账（T3-3 回退分支：
- *   仅聚合上报的模型在此生效）；settledRuns 去重保证每轮恰计一次
+ *   仅聚合上报的模型在此生效；缓存面同轮账覆盖——end 聚合与流式侧同源
+ *   concat 求和，口径一致）；settledRuns 去重保证每轮恰计一次
  * - finish 收尾时轮账仍有余额（退化流缺 end 事件）按已上报值兜底结算；
  *   幂等可双调（runUsage 清空后二调原值返回）——中止路径不调 finish，
  *   错误路径补调一次转发余额（终审 T9a）
  */
 function makeUsageAccumulator(): {
-  addStreamReport(runId: string, usage: UsageMetadataShape): void;
-  settleRun(runId: string, endUsage: UsageMetadataShape | undefined): void;
-  finish(): { input: number; output: number } | undefined;
+  addStreamReport(
+    runId: string,
+    usage: UsageMetadataShape,
+    cache: CacheTokens,
+  ): void;
+  settleRun(
+    runId: string,
+    endUsage: UsageMetadataShape | undefined,
+    cache: CacheTokens,
+  ): void;
+  finish(): EmitterUsage | undefined;
 } {
-  let total: { input: number; output: number } | undefined;
-  const runUsage = new Map<string, { input: number; output: number }>();
+  let total: EmitterUsage | undefined;
+  const runUsage = new Map<string, EmitterUsage>();
   const settledRuns = new Set<string>();
   const hasTokens = (usage: UsageMetadataShape): boolean =>
     Boolean(usage.input_tokens || usage.output_tokens);
-  const absorb = (run: { input: number; output: number }): void => {
+  const absorb = (run: EmitterUsage): void => {
     total = {
       input: (total?.input ?? 0) + run.input,
       output: (total?.output ?? 0) + run.output,
+      cacheRead: (total?.cacheRead ?? 0) + run.cacheRead,
+      cacheCreation: (total?.cacheCreation ?? 0) + run.cacheCreation,
     };
   };
   return {
-    addStreamReport(runId, usage) {
+    addStreamReport(runId, usage, cache) {
       if (settledRuns.has(runId) || !hasTokens(usage)) return;
       const prev = runUsage.get(runId);
       runUsage.set(runId, {
         input: (prev?.input ?? 0) + (usage.input_tokens ?? 0),
         output: (prev?.output ?? 0) + (usage.output_tokens ?? 0),
+        cacheRead: (prev?.cacheRead ?? 0) + cache.cacheRead,
+        cacheCreation: (prev?.cacheCreation ?? 0) + cache.cacheCreation,
       });
     },
-    settleRun(runId, endUsage) {
+    settleRun(runId, endUsage, cache) {
       if (settledRuns.has(runId)) return;
       if (endUsage && hasTokens(endUsage)) {
         runUsage.set(runId, {
           input: endUsage.input_tokens ?? 0,
           output: endUsage.output_tokens ?? 0,
+          cacheRead: cache.cacheRead,
+          cacheCreation: cache.cacheCreation,
         });
       }
       const run = runUsage.get(runId);
@@ -326,15 +408,21 @@ export async function consumeAgentStream(
         if (!chunk) continue;
         emitModelChunk(chunk, cb);
         if (chunk.usage_metadata) {
-          usageAcc.addStreamReport(String(ev.run_id), chunk.usage_metadata);
+          usageAcc.addStreamReport(
+            String(ev.run_id),
+            chunk.usage_metadata,
+            cacheTokensOf(chunk),
+          );
         }
       } else if (ev.event === "on_chat_model_end") {
         // usage 结算：end 聚合为该轮权威总值（覆盖流式累计），settledRuns
         // 保证同轮 stream/end 双报不双计；仅聚合上报的模型（T3-3 回退分支）
-        // 在此首次入账
+        // 在此首次入账；缓存计量面随聚合值同覆盖（B4 T5）
+        const endOutput = ev.data?.output as ModelStreamChunk | undefined;
         usageAcc.settleRun(
           String(ev.run_id),
-          (ev.data?.output as ModelStreamChunk | undefined)?.usage_metadata,
+          endOutput?.usage_metadata,
+          cacheTokensOf(endOutput),
         );
         const toolCalls = (
           ev.data?.output as { tool_calls?: unknown } | undefined

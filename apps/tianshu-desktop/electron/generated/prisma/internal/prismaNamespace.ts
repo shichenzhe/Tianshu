@@ -3789,6 +3789,8 @@ export const LlmCallEventScalarFieldEnum = {
   graphId: 'graphId',
   inputTokens: 'inputTokens',
   outputTokens: 'outputTokens',
+  cacheReadTokens: 'cacheReadTokens',
+  cacheCreationTokens: 'cacheCreationTokens',
   durationMs: 'durationMs',
   meta: 'meta',
   createdAt: 'createdAt'

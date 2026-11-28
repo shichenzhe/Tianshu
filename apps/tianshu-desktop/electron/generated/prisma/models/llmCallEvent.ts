@@ -34,6 +34,8 @@ export type LlmCallEventAvgAggregateOutputType = {
   graphId: number | null
   inputTokens: number | null
   outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
   durationMs: number | null
 }
 
@@ -45,6 +47,8 @@ export type LlmCallEventSumAggregateOutputType = {
   graphId: number | null
   inputTokens: number | null
   outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
   durationMs: number | null
 }
 
@@ -57,6 +61,8 @@ export type LlmCallEventMinAggregateOutputType = {
   graphId: number | null
   inputTokens: number | null
   outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
   durationMs: number | null
   meta: string | null
   createdAt: Date | null
@@ -71,6 +77,8 @@ export type LlmCallEventMaxAggregateOutputType = {
   graphId: number | null
   inputTokens: number | null
   outputTokens: number | null
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
   durationMs: number | null
   meta: string | null
   createdAt: Date | null
@@ -85,6 +93,8 @@ export type LlmCallEventCountAggregateOutputType = {
   graphId: number
   inputTokens: number
   outputTokens: number
+  cacheReadTokens: number
+  cacheCreationTokens: number
   durationMs: number
   meta: number
   createdAt: number
@@ -100,6 +110,8 @@ export type LlmCallEventAvgAggregateInputType = {
   graphId?: true
   inputTokens?: true
   outputTokens?: true
+  cacheReadTokens?: true
+  cacheCreationTokens?: true
   durationMs?: true
 }
 
@@ -111,6 +123,8 @@ export type LlmCallEventSumAggregateInputType = {
   graphId?: true
   inputTokens?: true
   outputTokens?: true
+  cacheReadTokens?: true
+  cacheCreationTokens?: true
   durationMs?: true
 }
 
@@ -123,6 +137,8 @@ export type LlmCallEventMinAggregateInputType = {
   graphId?: true
   inputTokens?: true
   outputTokens?: true
+  cacheReadTokens?: true
+  cacheCreationTokens?: true
   durationMs?: true
   meta?: true
   createdAt?: true
@@ -137,6 +153,8 @@ export type LlmCallEventMaxAggregateInputType = {
   graphId?: true
   inputTokens?: true
   outputTokens?: true
+  cacheReadTokens?: true
+  cacheCreationTokens?: true
   durationMs?: true
   meta?: true
   createdAt?: true
@@ -151,6 +169,8 @@ export type LlmCallEventCountAggregateInputType = {
   graphId?: true
   inputTokens?: true
   outputTokens?: true
+  cacheReadTokens?: true
+  cacheCreationTokens?: true
   durationMs?: true
   meta?: true
   createdAt?: true
@@ -252,6 +272,8 @@ export type LlmCallEventGroupByOutputType = {
   graphId: number | null
   inputTokens: number
   outputTokens: number
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
   durationMs: number | null
   meta: string | null
   createdAt: Date
@@ -289,6 +311,8 @@ export type llmCallEventWhereInput = {
   graphId?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   inputTokens?: Prisma.IntFilter<"llmCallEvent"> | number
   outputTokens?: Prisma.IntFilter<"llmCallEvent"> | number
+  cacheReadTokens?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
+  cacheCreationTokens?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   durationMs?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   meta?: Prisma.StringNullableFilter<"llmCallEvent"> | string | null
   createdAt?: Prisma.DateTimeFilter<"llmCallEvent"> | Date | string
@@ -303,6 +327,8 @@ export type llmCallEventOrderByWithRelationInput = {
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrderInput | Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrderInput | Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   meta?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -320,6 +346,8 @@ export type llmCallEventWhereUniqueInput = Prisma.AtLeast<{
   graphId?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   inputTokens?: Prisma.IntFilter<"llmCallEvent"> | number
   outputTokens?: Prisma.IntFilter<"llmCallEvent"> | number
+  cacheReadTokens?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
+  cacheCreationTokens?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   durationMs?: Prisma.IntNullableFilter<"llmCallEvent"> | number | null
   meta?: Prisma.StringNullableFilter<"llmCallEvent"> | string | null
   createdAt?: Prisma.DateTimeFilter<"llmCallEvent"> | Date | string
@@ -334,6 +362,8 @@ export type llmCallEventOrderByWithAggregationInput = {
   graphId?: Prisma.SortOrderInput | Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrderInput | Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrderInput | Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   meta?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -356,6 +386,8 @@ export type llmCallEventScalarWhereWithAggregatesInput = {
   graphId?: Prisma.IntNullableWithAggregatesFilter<"llmCallEvent"> | number | null
   inputTokens?: Prisma.IntWithAggregatesFilter<"llmCallEvent"> | number
   outputTokens?: Prisma.IntWithAggregatesFilter<"llmCallEvent"> | number
+  cacheReadTokens?: Prisma.IntNullableWithAggregatesFilter<"llmCallEvent"> | number | null
+  cacheCreationTokens?: Prisma.IntNullableWithAggregatesFilter<"llmCallEvent"> | number | null
   durationMs?: Prisma.IntNullableWithAggregatesFilter<"llmCallEvent"> | number | null
   meta?: Prisma.StringNullableWithAggregatesFilter<"llmCallEvent"> | string | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"llmCallEvent"> | Date | string
@@ -369,6 +401,8 @@ export type llmCallEventCreateInput = {
   graphId?: number | null
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number | null
+  cacheCreationTokens?: number | null
   durationMs?: number | null
   meta?: string | null
   createdAt?: Date | string
@@ -383,6 +417,8 @@ export type llmCallEventUncheckedCreateInput = {
   graphId?: number | null
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number | null
+  cacheCreationTokens?: number | null
   durationMs?: number | null
   meta?: string | null
   createdAt?: Date | string
@@ -396,6 +432,8 @@ export type llmCallEventUpdateInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   inputTokens?: Prisma.IntFieldUpdateOperationsInput | number
   outputTokens?: Prisma.IntFieldUpdateOperationsInput | number
+  cacheReadTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  cacheCreationTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   meta?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -410,6 +448,8 @@ export type llmCallEventUncheckedUpdateInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   inputTokens?: Prisma.IntFieldUpdateOperationsInput | number
   outputTokens?: Prisma.IntFieldUpdateOperationsInput | number
+  cacheReadTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  cacheCreationTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   meta?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -424,6 +464,8 @@ export type llmCallEventCreateManyInput = {
   graphId?: number | null
   inputTokens: number
   outputTokens: number
+  cacheReadTokens?: number | null
+  cacheCreationTokens?: number | null
   durationMs?: number | null
   meta?: string | null
   createdAt?: Date | string
@@ -437,6 +479,8 @@ export type llmCallEventUpdateManyMutationInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   inputTokens?: Prisma.IntFieldUpdateOperationsInput | number
   outputTokens?: Prisma.IntFieldUpdateOperationsInput | number
+  cacheReadTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  cacheCreationTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   meta?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -451,6 +495,8 @@ export type llmCallEventUncheckedUpdateManyInput = {
   graphId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   inputTokens?: Prisma.IntFieldUpdateOperationsInput | number
   outputTokens?: Prisma.IntFieldUpdateOperationsInput | number
+  cacheReadTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  cacheCreationTokens?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   meta?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -465,6 +511,8 @@ export type llmCallEventCountOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   meta?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -478,6 +526,8 @@ export type llmCallEventAvgOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
 }
 
@@ -490,6 +540,8 @@ export type llmCallEventMaxOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   meta?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -504,6 +556,8 @@ export type llmCallEventMinOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   meta?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
@@ -517,6 +571,8 @@ export type llmCallEventSumOrderByAggregateInput = {
   graphId?: Prisma.SortOrder
   inputTokens?: Prisma.SortOrder
   outputTokens?: Prisma.SortOrder
+  cacheReadTokens?: Prisma.SortOrder
+  cacheCreationTokens?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
 }
 
@@ -531,6 +587,8 @@ export type llmCallEventSelect<ExtArgs extends runtime.Types.Extensions.Internal
   graphId?: boolean
   inputTokens?: boolean
   outputTokens?: boolean
+  cacheReadTokens?: boolean
+  cacheCreationTokens?: boolean
   durationMs?: boolean
   meta?: boolean
   createdAt?: boolean
@@ -545,6 +603,8 @@ export type llmCallEventSelectCreateManyAndReturn<ExtArgs extends runtime.Types.
   graphId?: boolean
   inputTokens?: boolean
   outputTokens?: boolean
+  cacheReadTokens?: boolean
+  cacheCreationTokens?: boolean
   durationMs?: boolean
   meta?: boolean
   createdAt?: boolean
@@ -559,6 +619,8 @@ export type llmCallEventSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.
   graphId?: boolean
   inputTokens?: boolean
   outputTokens?: boolean
+  cacheReadTokens?: boolean
+  cacheCreationTokens?: boolean
   durationMs?: boolean
   meta?: boolean
   createdAt?: boolean
@@ -573,12 +635,14 @@ export type llmCallEventSelectScalar = {
   graphId?: boolean
   inputTokens?: boolean
   outputTokens?: boolean
+  cacheReadTokens?: boolean
+  cacheCreationTokens?: boolean
   durationMs?: boolean
   meta?: boolean
   createdAt?: boolean
 }
 
-export type llmCallEventOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "scene" | "modelId" | "sessionId" | "graphId" | "inputTokens" | "outputTokens" | "durationMs" | "meta" | "createdAt", ExtArgs["result"]["llmCallEvent"]>
+export type llmCallEventOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "scene" | "modelId" | "sessionId" | "graphId" | "inputTokens" | "outputTokens" | "cacheReadTokens" | "cacheCreationTokens" | "durationMs" | "meta" | "createdAt", ExtArgs["result"]["llmCallEvent"]>
 
 export type $llmCallEventPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "llmCallEvent"
@@ -592,6 +656,8 @@ export type $llmCallEventPayload<ExtArgs extends runtime.Types.Extensions.Intern
     graphId: number | null
     inputTokens: number
     outputTokens: number
+    cacheReadTokens: number | null
+    cacheCreationTokens: number | null
     durationMs: number | null
     meta: string | null
     createdAt: Date
@@ -1026,6 +1092,8 @@ export interface llmCallEventFieldRefs {
   readonly graphId: Prisma.FieldRef<"llmCallEvent", 'Int'>
   readonly inputTokens: Prisma.FieldRef<"llmCallEvent", 'Int'>
   readonly outputTokens: Prisma.FieldRef<"llmCallEvent", 'Int'>
+  readonly cacheReadTokens: Prisma.FieldRef<"llmCallEvent", 'Int'>
+  readonly cacheCreationTokens: Prisma.FieldRef<"llmCallEvent", 'Int'>
   readonly durationMs: Prisma.FieldRef<"llmCallEvent", 'Int'>
   readonly meta: Prisma.FieldRef<"llmCallEvent", 'String'>
   readonly createdAt: Prisma.FieldRef<"llmCallEvent", 'DateTime'>

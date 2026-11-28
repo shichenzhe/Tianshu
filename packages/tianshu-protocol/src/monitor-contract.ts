@@ -10,6 +10,12 @@ export interface MonitorStats {
     llmCalls: number;
     toolCalls: number;
     toolSuccessRate: number; // done/(done+denied+error)，分母 0 记 0
+    /**
+     * 缓存命中率（B4 批 Task 5）：cacheReadTokens / (inputTokens +
+     * cacheReadTokens + cacheCreationTokens)，今日 llm 行求和口径；分母
+     * 0（无缓存计量数据）记 0。可选字段：旧服务端响应/移动端增量兼容
+     */
+    cacheHitRate?: number;
   };
   trend: Array<{
     date: string;
@@ -31,6 +37,11 @@ export interface MonitorStats {
      * 服务端响应/移动端等既有消费面增量兼容
      */
     cost?: number | null;
+    /**
+     * 缓存命中率（B4 批 Task 5）：该模型行 cacheReadTokens / (input +
+     * cacheRead + cacheCreation) 求和口径；分母 0 记 0。可选字段
+     */
+    cacheHitRate?: number;
   }>;
   tools: Array<{
     toolName: string;

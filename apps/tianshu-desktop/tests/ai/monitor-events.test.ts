@@ -124,6 +124,34 @@ describe("usageFromBlocks", () => {
     ).toEqual({ input: 12, output: 5 });
     expect(usageFromBlocks([{ type: "text", text: "hi" }])).toBeNull();
   });
+
+  it("旧 usage 块（无缓存字段，B4 T5 协议向后兼容）：解析不炸、缓存字段缺席", () => {
+    const result = usageFromBlocks([
+      { type: "usage", input: 12, output: 5 } as never,
+    ]);
+    expect(result).toEqual({ input: 12, output: 5 });
+    expect(result?.cacheReadTokens).toBeUndefined();
+    expect(result?.cacheCreationTokens).toBeUndefined();
+  });
+
+  it("新 usage 块缓存字段透传（B4 T5 emitter 补读面）", () => {
+    expect(
+      usageFromBlocks([
+        {
+          type: "usage",
+          input: 100,
+          output: 20,
+          cacheReadTokens: 300,
+          cacheCreationTokens: 50,
+        },
+      ]),
+    ).toEqual({
+      input: 100,
+      output: 20,
+      cacheReadTokens: 300,
+      cacheCreationTokens: 50,
+    });
+  });
 });
 
 describe("buildGraphMonitorEvents", () => {

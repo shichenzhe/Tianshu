@@ -37,6 +37,7 @@ describe("computeMonitorStats", () => {
       llmCalls: 0,
       toolCalls: 0,
       toolSuccessRate: 0,
+      cacheHitRate: 0,
     });
     expect(s.trend).toHaveLength(7);
     expect(s.trend.every((d) => d.llmCalls === 0 && d.toolCalls === 0)).toBe(
@@ -69,6 +70,7 @@ describe("computeMonitorStats", () => {
       llmCalls: 1,
       toolCalls: 2,
       toolSuccessRate: 0.5,
+      cacheHitRate: 0, // 旧数据无缓存计量列：命中率诚实零值（B4 T5）
     });
     expect(s.trend[6].llmCalls).toBe(1);
     expect(s.trend[6].toolCalls).toBe(2);
@@ -98,6 +100,7 @@ describe("computeMonitorStats", () => {
         inputTokens: 50,
         outputTokens: 5,
         cost: null,
+        cacheHitRate: 0, // 无缓存计量列：诚实零值（B4 T5）
       },
       {
         modelId: 1,
@@ -106,6 +109,7 @@ describe("computeMonitorStats", () => {
         inputTokens: 10,
         outputTokens: 2,
         cost: null,
+        cacheHitRate: 0,
       },
     ]);
     expect(s.totalCost).toBeNull();

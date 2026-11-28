@@ -18,6 +18,7 @@ import type {
   GraphRecord,
   MissedPolicy,
   TaskRecord,
+  TaskTargetKind,
 } from "@tianshu/protocol";
 
 import { ModelPicker } from "@/components/ModelPicker";
@@ -496,7 +497,7 @@ export default function NewAutomationScreen() {
   const loadTasks = useOrchestrationStore((state) => state.loadTasks);
   const workspaces = useSessionsStore((state) => state.workspaces);
   const loadFirst = useSessionsStore((state) => state.loadFirst);
-  const [targetKind, setTargetKind] = useState<"prompt" | "graph">("graph");
+  const [targetKind, setTargetKind] = useState<TaskTargetKind>("graph");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [modelId, setModelId] = useState<number | null>(null);

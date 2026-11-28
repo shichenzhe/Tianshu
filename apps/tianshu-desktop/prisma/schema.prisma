@@ -516,6 +516,8 @@ model llmCallEvent {
   graphId      Int? // graph 场景
   inputTokens  Int
   outputTokens Int
+  cacheReadTokens     Int? // 缓存读命中 token（B4 批 prompt caching 计量；null = 无缓存计量面）
+  cacheCreationTokens Int? // 缓存写 token
   durationMs   Int? // 流式轮次耗时
   meta         String? // 元信息 JSON（专家团可观测性批：成员补全 {kind,member,round}；server 侧 schema 无此列）
   createdAt    DateTime @default(now())

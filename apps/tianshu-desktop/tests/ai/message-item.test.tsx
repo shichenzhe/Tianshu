@@ -136,3 +136,50 @@ describe("MessageItem memberReport 折叠卡（专家团可观测性批）", () 
     expect(container.textContent).toContain("主理人结论");
   });
 });
+
+describe("MessageItem usage 缓存计量徽标（B4 批 T5）", () => {
+  afterEach(cleanup);
+
+  it("usage 块带缓存字段 → 缓存徽标渲染（i18n key 形态）", () => {
+    const { container } = render(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MessageItem, {
+          message: {
+            ...base,
+            blocks: JSON.stringify([
+              { type: "text", text: "回答" },
+              {
+                type: "usage",
+                input: 100,
+                output: 20,
+                cacheReadTokens: 300,
+                cacheCreationTokens: 50,
+              },
+            ]),
+          } as MessageRecord,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("chat:message.usage");
+    expect(container.textContent).toContain("chat:message.usageCache");
+  });
+
+  it("旧 usage 块（无缓存字段）→ 只渲染基础用量行（协议向后兼容）", () => {
+    const { container } = render(
+      createElement(
+        QueryClientProvider,
+        { client: new QueryClient() },
+        createElement(MessageItem, {
+          message: {
+            ...base,
+            blocks: JSON.stringify([{ type: "usage", input: 12, output: 5 }]),
+          } as MessageRecord,
+        }),
+      ),
+    );
+    expect(container.textContent).toContain("chat:message.usage");
+    expect(container.textContent).not.toContain("chat:message.usageCache");
+  });
+});

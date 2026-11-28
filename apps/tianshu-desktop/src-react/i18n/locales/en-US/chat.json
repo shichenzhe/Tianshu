@@ -55,6 +55,7 @@
     "todayOutputTokens": "Output tokens today",
     "todayLlmCalls": "LLM calls today",
     "todayToolCalls": "Tool calls today",
+    "cacheHitRate": "Cache hit rate",
     "trendTitle": "Last 7 days",
     "trendTokens": "Tokens",
     "trendCalls": "Calls",
@@ -64,6 +65,7 @@
     "modelCalls": "Calls",
     "modelInput": "Input tokens",
     "modelOutput": "Output tokens",
+    "modelCacheRate": "Cache hit",
     "modelCost": "Cost",
     "totalCost": "Total cost",
     "costUnknown": "Unknown price",
@@ -170,6 +172,7 @@
   },
   "message": {
     "usage": "{{input}} input / {{output}} output tokens",
+    "usageCache": "cache read {{read}} / cache write {{created}} tokens",
     "failed": "Generation failed",
     "regenerate": "Regenerate",
     "regenerateTip": "Regenerate this reply; messages after it will be replaced. Proceed with care",

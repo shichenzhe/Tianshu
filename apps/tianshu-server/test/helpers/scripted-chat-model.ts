@@ -26,8 +26,15 @@ export type ScriptStep =
 export interface StepScript {
   steps: ScriptStep[];
   /** 该轮（一次模型调用）末个流式 chunk 携带的 usage_metadata——多轮各自
-   * 上报，消费侧（emitter usage 记账）按 run_id 去重后跨轮累加 */
-  usage?: { input: number; output: number };
+   * 上报，消费侧（emitter usage 记账）按 run_id 去重后跨轮累加。cacheRead/
+   * cacheCreation（B4 T5）在座时同步挂 additional_kwargs.usage（anthropic
+   * 原始 usage 面形态，emitter 缓存补读的输入形状） */
+  usage?: {
+    input: number;
+    output: number;
+    cacheRead?: number;
+    cacheCreation?: number;
+  };
   /** usage 仅随 on_chat_model_end 聚合消息上报（部分 provider 形态）：
    * 流式 chunk 不携带 usage，改挂在一个不触发 handleLLMNewToken 的静默
    * 收尾 chunk 上——core 仍按 concat 聚合进 end 消息，但流式事件侧不可见 */
@@ -53,6 +60,29 @@ interface ChunkFields {
     type: 'tool_call';
   }>;
   usage_metadata?: { input_tokens: number; output_tokens: number };
+}
+
+/** usage 脚本 → chunk 字段注入（B4 T5）：usage_metadata 恒挂；cacheRead/
+ * cacheCreation 任一在座时补 additional_kwargs.usage（anthropic 形态） */
+function applyUsageFields(
+  fields: ChunkFields,
+  usage: NonNullable<StepScript['usage']>,
+): void {
+  fields.usage_metadata = {
+    input_tokens: usage.input,
+    output_tokens: usage.output,
+  };
+  if (usage.cacheRead !== undefined || usage.cacheCreation !== undefined) {
+    fields.additional_kwargs = {
+      ...fields.additional_kwargs,
+      usage: {
+        input_tokens: usage.input,
+        output_tokens: usage.output,
+        cache_read_input_tokens: usage.cacheRead ?? 0,
+        cache_creation_input_tokens: usage.cacheCreation ?? 0,
+      },
+    };
+  }
 }
 
 /** runManager 最小面：仅需 handleLLMNewToken（token, …, {chunk}) */
@@ -130,10 +160,7 @@ export class ScriptedChatModel extends BaseChatModel {
       chunks.push({ content: '', tool_calls: toolCalls });
     }
     if (script.usage && !script.usageOnEndOnly && chunks.length > 0) {
-      chunks[chunks.length - 1].usage_metadata = {
-        input_tokens: script.usage.input,
-        output_tokens: script.usage.output,
-      };
+      applyUsageFields(chunks[chunks.length - 1], script.usage);
     }
     for (const fields of chunks) {
       // core 1.2.18 起 ChatGenerationChunk 构造要求显式 text（mirror 1.2.17
@@ -155,13 +182,8 @@ export class ScriptedChatModel extends BaseChatModel {
     if (script.usage && script.usageOnEndOnly) {
       // 静默收尾 chunk：进入 core 的 concat 聚合（on_chat_model_end 消息带
       // usage），但不调 handleLLMNewToken（流式事件侧无 usage）
-      const usageFields: ChunkFields = {
-        content: '',
-        usage_metadata: {
-          input_tokens: script.usage.input,
-          output_tokens: script.usage.output,
-        },
-      };
+      const usageFields: ChunkFields = { content: '' };
+      applyUsageFields(usageFields, script.usage);
       yield new ChatGenerationChunk({
         text: '',
         message: new AIMessageChunk(usageFields as never),

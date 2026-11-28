@@ -19,10 +19,13 @@ interface Props {
   isLast?: boolean;
 }
 
-/** targetKind 徽标色点：graph 橙点 / prompt 蓝点（执行体形态一目了然） */
+/** targetKind 徽标色点：graph 橙点 / prompt 蓝点 / uitest 中性灰（B4 T5
+ *  随 protocol dist 重建补列——桌面 uitest 定时批任务在移动端的最低呈现，
+ *  UI 面完整编辑能力不在本批范围） */
 const KIND_DOT_COLOR: Record<TaskRecord["targetKind"], string> = {
   graph: "#f97316",
   prompt: "#3b82f6",
+  uitest: "#6b7280",
 };
 
 /** 下次运行文案（wire 口径 ISO 字符串 → 本地相对时间；M2c 未来分支） */

@@ -95,6 +95,9 @@ export class MonitorService implements OnModuleInit, OnModuleDestroy {
           modelId: true,
           inputTokens: true,
           outputTokens: true,
+          // 缓存计量列（B4 批 T5 命中率聚合；迁移 9 成对）
+          cacheReadTokens: true,
+          cacheCreationTokens: true,
           createdAt: true,
         },
       }),

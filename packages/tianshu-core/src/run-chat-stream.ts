@@ -39,6 +39,7 @@ import {
   type SkillBodyLoader,
 } from "./blocks";
 import { estimateReserveTokens, truncateHistory } from "./history-truncate";
+import type { TokenModelRef } from "./token-count";
 import { trimHistoryToolOutputs } from "./tool-output-trim";
 import {
   anthropicSystemBreakpoint,
@@ -47,7 +48,7 @@ import {
   type AnthropicCacheControl,
 } from "./cache-breakpoint";
 import { classifyError, type ChatErrorCode } from "./error-classify";
-import { consumeAgentStream } from "./agent-chunk-emitter";
+import { consumeAgentStream, type EmitterUsage } from "./agent-chunk-emitter";
 import { canonicalToolName } from "./tool-alias";
 
 /** 步数上限保险丝（spec 决策 #3：宽上限，上下文截断为自然限界） */
@@ -238,6 +239,15 @@ export interface ChatStreamOptions<
    * 兜底裁剪
    */
   cacheControl?: AnthropicCacheControl;
+  /**
+   * 校准模型引用（B4 批 Task 5，I-2 路由的截断消费面）：在座时截断
+   * 预算/预留计数乘 calibrationRatio(modelFamilyKey(...))（EMA 比率，
+   * 3 样本前恒 1 = 现状）——比率只在响应后经 recordUsageSample 更新，
+   * 请求前计数确定性不破坏（同输入同截断）。缺席 = 原始基线口径
+   * （既有调用方零变化）。fallback attempt 的族引用随 FallbackAttemptPlan
+   * 单独携带（跨族备选按备选族校准，缺席不校准）
+   */
+  calibrationModel?: TokenModelRef;
 }
 
 /**
@@ -252,6 +262,9 @@ export interface FallbackAttemptPlan {
   contextWindow?: number;
   /** 备选的采样/预留参数（maxTokens 参与截断预留）；缺省沿用主 params */
   params?: ChatModelParams;
+  /** 备选族的校准引用（B4 T5）：备选 attempt 截断按备选族校准；缺席 =
+   *  备选不校准（跨族备选沿用主族引用会比率错配，宁缺勿错） */
+  calibrationModel?: TokenModelRef;
 }
 
 export interface ChatStreamResult {
@@ -408,6 +421,7 @@ export async function runChatStream<
     contextWindow: number | undefined,
     params: ChatModelParams,
     skipForCache = false,
+    calibration?: TokenModelRef,
   ) =>
     (
       await Promise.all(
@@ -419,7 +433,9 @@ export async function runChatStream<
               params.maxTokens,
               options.system,
               options.toolDefinitions ?? [],
+              calibration,
             ),
+            calibration,
           },
         ).map((m) =>
           blocksToModelMessages(
@@ -448,7 +464,7 @@ export async function runChatStream<
     const finalStates = new Map<string, ToolCallBlock["state"]>();
     let openText: TextBlock | null = null;
     let openThinking: ThinkingBlock | null = null;
-    let usage: { input: number; output: number } | undefined;
+    let usage: EmitterUsage | undefined;
     let errorCode: string | undefined;
     let errorMessage: string | undefined;
 
@@ -586,7 +602,19 @@ export async function runChatStream<
     finalizeInterruptedToolBlocks(toolBlocks);
 
     if (usage) {
-      blocks.push({ type: "usage", input: usage.input, output: usage.output });
+      // 缓存计量面（B4 T5）：任一缓存字段 > 0 才携带新可选字段——旧块
+      // 形状（无字段）在非缓存族/零命中轮保持逐字节等价（协议向后兼容）
+      blocks.push({
+        type: "usage",
+        input: usage.input,
+        output: usage.output,
+        ...(usage.cacheRead > 0 || usage.cacheCreation > 0
+          ? {
+              cacheReadTokens: usage.cacheRead,
+              cacheCreationTokens: usage.cacheCreation,
+            }
+          : {}),
+      });
     }
     return { blocks, errorCode, errorMessage };
   };
@@ -625,6 +653,7 @@ export async function runChatStream<
     options.contextWindow,
     options.params,
     mainCacheFamily,
+    options.calibrationModel,
   );
   let retried = false;
   let result = await attemptOnce(options.model, mainMessages, mainCacheFamily);
@@ -669,6 +698,7 @@ export async function runChatStream<
       plan.contextWindow ?? options.contextWindow,
       plan.params ?? options.params,
       fallbackCacheFamily,
+      plan.calibrationModel,
     );
     result = await attemptOnce(
       plan.chatModel,

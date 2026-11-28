@@ -166,7 +166,7 @@ export default function MonitorView() {
         ) : (
           <div className="flex flex-col gap-4">
             <section className="rounded-lg border border-border/50 p-3">
-              <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
+              <div className="grid grid-cols-2 gap-2 md:grid-cols-6">
                 <KpiCard
                   label={t("chat:monitor.todayInputTokens")}
                   value={formatCount(data.today.inputTokens)}
@@ -182,6 +182,11 @@ export default function MonitorView() {
                 <KpiCard
                   label={`${t("chat:monitor.todayToolCalls")} · ${Math.round(data.today.toolSuccessRate * 100)}%`}
                   value={formatCount(data.today.toolCalls)}
+                />
+                {/* 缓存命中率（B4 批 T5）：旧远端响应缺席按 0% 展示 */}
+                <KpiCard
+                  label={t("chat:monitor.cacheHitRate")}
+                  value={`${Math.round((data.today.cacheHitRate ?? 0) * 100)}%`}
                 />
                 <KpiCard
                   label={t("chat:monitor.totalCost")}
@@ -214,6 +219,7 @@ export default function MonitorView() {
                     t("chat:monitor.modelCalls"),
                     t("chat:monitor.modelInput"),
                     t("chat:monitor.modelOutput"),
+                    t("chat:monitor.modelCacheRate"),
                     t("chat:monitor.modelCost"),
                   ]}
                   rows={data.byModel.map((m) => [
@@ -221,6 +227,9 @@ export default function MonitorView() {
                     { text: String(m.calls) },
                     { text: formatCount(m.inputTokens) },
                     { text: formatCount(m.outputTokens) },
+                    {
+                      text: `${Math.round((m.cacheHitRate ?? 0) * 100)}%`,
+                    },
                     {
                       text:
                         m.cost == null

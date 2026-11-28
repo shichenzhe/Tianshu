@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -59,6 +59,8 @@ describe("@tianshu/protocol 协议包", () => {
       "library",
       "monitor",
       "team", // 一线团队鉴权批（2026-11-28）：team/* 通道全集
+      // uitest 四期二线中心用例库批（2026-11-28）：case-library/* 通道全集
+      "caseLibrary",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",
@@ -325,6 +327,22 @@ describe("@tianshu/protocol 协议包", () => {
         inviteRevoke: "team/invites/revoke",
         memberRevoke: "team/members/revoke",
         memberRename: "team/members/rename",
+      },
+      // uitest 四期二线中心用例库批（2026-11-28 T2）：case-library/* 十一段
+      // （无头端专属团队用例库；无 pull 键——casePull 的 server 面=get 端点；
+      // leaseHeartbeat/leaseRelease 为 lease 子路径）
+      caseLibrary: {
+        publish: "case-library/publish",
+        list: "case-library/list",
+        get: "case-library/get",
+        create: "case-library/create",
+        update: "case-library/update",
+        delete: "case-library/delete",
+        versions: "case-library/versions",
+        rollback: "case-library/rollback",
+        lease: "case-library/lease",
+        leaseHeartbeat: "case-library/lease/heartbeat",
+        leaseRelease: "case-library/lease/release",
       },
     });
   });

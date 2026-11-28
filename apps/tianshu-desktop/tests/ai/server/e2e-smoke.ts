@@ -12,6 +12,12 @@
  * - ③ 无 AK 既有面回归：无 AK 调团队面 → 401 + authFail 审计行；形状合法
  *   的未知 AK → 401（reason=invalid）；info 无 role 提示态；其后既有
  *   send→流式→abort→删会话全链路不带第二头照常（runSmokeFlow 原样即证）
+ * - ④ 中心用例库全链（uitest 四期二线批 T6）：成员 A 发布（载荷恰五字段）
+ *   → 成员 B get（=pull 源，全量含 stepsJson 回读）→ 并发 update 双写
+ *   （同 expectedVersion）恰一胜 409（败者 body 恰三键归因）→ rollback
+ *   （旧 expectedVersion 409 / 正确 expectedVersion 成功→内容还原+版本链
+ *   3,2,1）→ 软租约占用者可见（非排他不抢占）→ 删除后 get 404；复用
+ *   ①② 成员装配（owner 签第二张邀请码让成员 B 入队）
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -69,6 +75,7 @@ import {
   type ModelChoice,
   DirectControl,
   type ProtocolEvent,
+  type RequestFn,
   type RequestResult,
   getFreePort,
   nextEventIn,
@@ -361,6 +368,53 @@ async function waitForRow(
   }
 }
 
+/** 乐观锁败者 409 断言（R63/R71 wire 契约）：TeamStatusFilter 直出真实
+ *  状态码 + body 恰三键 {success:false, version, lastModifiedBy}——update
+ *  败者与 rollback 竞态败者共用（version=现值、lastModifiedBy=最近修改人
+ *  displayName）。中继链路经 relay-client res 帧转发，形状逐键一致。 */
+function assertConflict409(
+  res: RequestResult,
+  label: string,
+  expected: { version: number; lastModifiedBy: string },
+): void {
+  const body = res.body as {
+    success?: boolean;
+    version?: number;
+    lastModifiedBy?: string;
+  } | null;
+  const keys = body && typeof body === "object" ? Object.keys(body) : [];
+  if (
+    res.status !== 409 ||
+    body === null ||
+    typeof body !== "object" ||
+    body.success !== false ||
+    body.version !== expected.version ||
+    body.lastModifiedBy !== expected.lastModifiedBy ||
+    keys.sort().join(",") !== "lastModifiedBy,success,version"
+  ) {
+    fail(
+      label,
+      `期望 HTTP 409 恰三键 {success:false,version:${expected.version},lastModifiedBy:${expected.lastModifiedBy}}，实为 HTTP ${res.status} ${JSON.stringify(res.body).slice(0, 200)}`,
+    );
+  }
+}
+
+/** case-library/get 详情全量（含 stepsJson；lastModifiedAt/editing.since
+ *  JSON 序列化为 ISO 字符串） */
+interface CentralCaseDetail {
+  id: string;
+  name: string;
+  baseUrl: string;
+  description: string | null;
+  tagsJson: string | null;
+  version: number;
+  stepsJson: string;
+  createdBy: string;
+  lastModifiedBy: string;
+  lastModifiedAt: string;
+  editing: { displayName: string; since: string } | null;
+}
+
 /** 团队鉴权三链路（直连/中继两链路共用断言面——中继链路的成员身份走
  *  req 帧 memberAk 字段，被控端真 relay-client 形状门重建第二头）：
  *
@@ -372,6 +426,11 @@ async function waitForRow(
  *     端标记分腿断言（R49：直连腿记 ip= 禁 via=relay / 中继腿记 via=relay
  *     禁 ip=——inject 恒附 x-tianshu-via，被控端视角 IP 无区分度）；
  *     既有 send→流式→abort 全链路不带第二头照常由其后 runSmokeFlow 原样即证
+ *  ④ 中心用例库全链（uitest 四期二线批 T6）：成员 A（②的 e2e-member）
+ *     发布（载荷恰五字段）→ 成员 B（新邀请入队）get（=pull 源）→ 并发
+ *     update 双写（同 expectedVersion）恰一胜 409 → rollback（旧
+ *     expectedVersion 409 / 正确 expectedVersion 成功）→ 软租约占用者
+ *     可见 → 删除后 get 404
  */
 async function runTeamChains(
   label: string,
@@ -666,6 +725,293 @@ async function runTeamChains(
   pass(
     `${label} ③ 无 AK 既有面回归（团队面负面 + 审计）`,
     `无 AK → 401/4010 + authFail(reason=missing, ${mark} 锚)；未知 AK → 401 + authFail(reason=invalid, ak 摘要锚+${mark})；info 提示态 {claimed:true} 无 role；既有链路不带第二头照常（其后 runSmokeFlow 原样）`,
+  );
+
+  // —— ④ 中心用例库全链（uitest 四期二线批 T6）：复用 ①② 成员装配（owner
+  //    + 成员 A=e2e-member），owner 再签一张邀请码让成员 B（e2e-member-b）
+  //    入队——发布（载荷恰五字段）→ 拉取（get 全量回读）→ 并发双写恰一胜
+  //    409 → 回滚（旧 expectedVersion 409 / 正确成功）→ 软租约占用者可见
+  //    → 删除后 get 404；成员身份同 ①② 口径（头/req 帧 memberAk）
+
+  // 成员 B 入队（照 ② 邀请码自助加入先例）
+  const inviteB = (await call(
+    ownerRequest,
+    `${label} ④ owner 签第二张邀请码`,
+    "team/invites",
+    { maxUses: 1, ttlHours: 1 },
+  )) as { inviteId: string; inviteCode: string };
+  if (!inviteB.inviteId || !INVITE_CODE_RE.test(inviteB.inviteCode ?? "")) {
+    fail(
+      `${label} ④ owner 签第二张邀请码`,
+      `邀请码形态异常：${JSON.stringify(inviteB).slice(0, 200)}`,
+    );
+  }
+  const memberB = (await call(
+    control.request.bind(control),
+    `${label} ④ 成员 B join`,
+    "team/join",
+    { inviteCode: inviteB.inviteCode, displayName: "e2e-member-b" },
+  )) as { memberId: string; ak: string };
+  if (!memberB.memberId || !MEMBER_AK_RE.test(memberB.ak ?? "")) {
+    fail(
+      `${label} ④ 成员 B join`,
+      `join 出 AK 形态异常：${JSON.stringify(memberB).slice(0, 200)}`,
+    );
+  }
+  const memberBRequest = asMember(memberB.ak);
+
+  // 成员 A 发布（R61/R73：载荷恰五字段——credentialId/storageStateRelPath
+  // 等登录态字段永不外发，与桌面编排层收窄口径同源）
+  const caseName = "e2e-中心用例";
+  const stepsV1 = JSON.stringify([
+    { type: "goto", url: "https://e2e.example.com/login" },
+  ]);
+  const published = (await call(
+    memberRequest,
+    `${label} ④ 成员 A 发布`,
+    "case-library/publish",
+    {
+      name: caseName,
+      baseUrl: "https://e2e.example.com",
+      description: "e2e 描述",
+      stepsJson: stepsV1,
+      tagsJson: JSON.stringify(["e2e"]),
+    },
+  )) as { id: string; version: number };
+  if (!published?.id || published.version !== 1) {
+    fail(
+      `${label} ④ 成员 A 发布`,
+      `期望 {id,version:1}，实为 ${JSON.stringify(published).slice(0, 200)}`,
+    );
+  }
+  const caseId = published.id;
+  // get 全量闭包（B 拉取/回滚还原/租约可见/释放回读四用共用）
+  const pullDetail = (by: RequestFn, tag: string): Promise<CentralCaseDetail> =>
+    call(
+      by,
+      `${label} ④ ${tag}`,
+      `case-library/get?id=${encodeURIComponent(caseId)}`,
+      undefined,
+      "GET",
+    ) as Promise<CentralCaseDetail>;
+  // casePublish 审计行（service await 落行，轮询窗兜库写锁竞争）
+  await waitForRow(
+    `${label} ④ casePublish 审计行`,
+    dbPath,
+    "SELECT detail FROM MemberActionLog WHERE action = 'casePublish' AND detail LIKE ?",
+    [`%caseId=${caseId}%`],
+  );
+
+  // 成员 B get（=pull 源）：全量回读（含 stepsJson）+ 归属人/无租约
+  const pulled = await pullDetail(memberBRequest, "成员 B 拉取");
+  if (
+    pulled.id !== caseId ||
+    pulled.version !== 1 ||
+    pulled.name !== caseName ||
+    pulled.baseUrl !== "https://e2e.example.com" ||
+    pulled.description !== "e2e 描述" ||
+    pulled.tagsJson !== JSON.stringify(["e2e"]) ||
+    pulled.stepsJson !== stepsV1 ||
+    pulled.createdBy !== "e2e-member" ||
+    pulled.lastModifiedBy !== "e2e-member" ||
+    pulled.editing !== null
+  ) {
+    fail(
+      `${label} ④ 成员 B 拉取`,
+      `全量回读不符：${JSON.stringify(pulled).slice(0, 300)}`,
+    );
+  }
+  // casePull 审计行（controller get 端点 await 补记，detail 携 caseId）
+  await waitForRow(
+    `${label} ④ casePull 审计行`,
+    dbPath,
+    "SELECT detail FROM MemberActionLog WHERE action = 'casePull' AND detail LIKE ?",
+    [`%caseId=${caseId}%`],
+  );
+  pass(
+    `${label} ④ 发布与拉取`,
+    `A publish 载荷恰五字段 → caseId=${caseId.slice(0, 8)}… v1；B get 全量回读（含 stepsJson/createdBy=e2e-member/editing=null）+casePublish/casePull 审计行`,
+  );
+
+  // 并发双写恰一胜（乐观锁 R63/R71）：同 expectedVersion=1 竞写——胜者升
+  // v2，败者 409 恰三键 {success:false,version:2,lastModifiedBy:胜者}
+  const [resA, resB] = await Promise.all([
+    memberRequest("POST", "case-library/update", {
+      id: caseId,
+      expectedVersion: 1,
+      patch: {
+        name: "e2e-中心用例·A改",
+        stepsJson: JSON.stringify([
+          { type: "goto", url: "https://a.example.com" },
+        ]),
+      },
+    }),
+    memberBRequest("POST", "case-library/update", {
+      id: caseId,
+      expectedVersion: 1,
+      patch: {
+        name: "e2e-中心用例·B改",
+        stepsJson: JSON.stringify([
+          { type: "goto", url: "https://b.example.com" },
+        ]),
+      },
+    }),
+  ]);
+  const racers = [
+    { displayName: "e2e-member", res: resA },
+    { displayName: "e2e-member-b", res: resB },
+  ];
+  const winners = racers.filter((r) => r.res.status === 200);
+  if (winners.length !== 1) {
+    fail(
+      `${label} ④ 并发双写`,
+      `期望恰一胜（HTTP 200 恰一份），实为 A=${resA.status} B=${resB.status} bodies=${JSON.stringify([resA.body, resB.body]).slice(0, 300)}`,
+    );
+  }
+  const winner = winners[0];
+  const loser = racers.find((r) => r !== winner) as {
+    displayName: string;
+    res: RequestResult;
+  };
+  const winnerBody = winner.res.body as Envelope;
+  const winnerData = winnerBody.data as { version: number } | undefined;
+  if (winnerBody?.success !== true || winnerData?.version !== 2) {
+    fail(
+      `${label} ④ 并发双写`,
+      `胜者期望 success:true+version:2，实为 ${JSON.stringify(winner.res.body).slice(0, 200)}`,
+    );
+  }
+  assertConflict409(loser.res, `${label} ④ 并发双写 409`, {
+    version: 2,
+    lastModifiedBy: winner.displayName,
+  });
+  pass(
+    `${label} ④ 并发双写恰一胜`,
+    `同 expectedVersion=1 双写：胜者=${winner.displayName} 升 v2；败者 ${loser.displayName} 409 恰三键归因`,
+  );
+
+  // 回滚（R66/R71）：旧 expectedVersion 竞态败者 409 / 正确 expectedVersion
+  // 成功——目标 v1 快照为新 v3 追加（历史只增，name/stepsJson 还原）
+  const staleRollback = await memberRequest("POST", "case-library/rollback", {
+    caseId,
+    targetVersion: 1,
+    expectedVersion: 1,
+  });
+  assertConflict409(staleRollback, `${label} ④ 回滚旧 expectedVersion`, {
+    version: 2,
+    lastModifiedBy: winner.displayName,
+  });
+  const rolledBack = (await call(
+    memberRequest,
+    `${label} ④ 回滚成功`,
+    "case-library/rollback",
+    { caseId, targetVersion: 1, expectedVersion: 2 },
+  )) as { version: number };
+  if (rolledBack?.version !== 3) {
+    fail(
+      `${label} ④ 回滚成功`,
+      `期望 v3，实为 ${JSON.stringify(rolledBack).slice(0, 200)}`,
+    );
+  }
+  const restored = await pullDetail(memberBRequest, "回滚还原回读");
+  if (
+    restored.version !== 3 ||
+    restored.name !== caseName ||
+    restored.stepsJson !== stepsV1
+  ) {
+    fail(
+      `${label} ④ 回滚还原回读`,
+      `期望 v3 且 name/stepsJson 还原 v1 快照，实为 ${JSON.stringify(restored).slice(0, 300)}`,
+    );
+  }
+  const versions = (await call(
+    memberBRequest,
+    `${label} ④ 版本历史`,
+    `case-library/versions?caseId=${encodeURIComponent(caseId)}`,
+    undefined,
+    "GET",
+  )) as Array<{ version: number; name: string; modifiedBy: string }>;
+  if (
+    !Array.isArray(versions) ||
+    versions.map((v) => v.version).join(",") !== "3,2,1" ||
+    versions[0]?.name !== caseName ||
+    versions[0]?.modifiedBy !== "e2e-member"
+  ) {
+    fail(
+      `${label} ④ 版本历史`,
+      `期望倒序 3,2,1 且 v3=还原内容（回滚人 e2e-member），实为 ${JSON.stringify(versions).slice(0, 300)}`,
+    );
+  }
+  pass(
+    `${label} ④ 版本回滚`,
+    "旧 expectedVersion 409 → 正确 expectedVersion 建 v3；B 回读 name/stepsJson 还原 v1；版本链 3,2,1（append-only）",
+  );
+
+  // 软租约（R63 非排他）：A 租 → B get 可见 → B 再租不抢占仅回 occupant
+  // → A 释 → B 不可见（乐观锁仍是一致性防线，软锁仅提示）
+  const leaseTaken = (await call(
+    memberRequest,
+    `${label} ④ A 取软锁`,
+    "case-library/lease",
+    { caseId },
+  )) as { occupant: { displayName: string; since: string } | null };
+  if (leaseTaken?.occupant !== null) {
+    fail(
+      `${label} ④ A 取软锁`,
+      `期望 {occupant:null}，实为 ${JSON.stringify(leaseTaken).slice(0, 200)}`,
+    );
+  }
+  const leasedView = await pullDetail(memberBRequest, "软锁占用者可见");
+  if (leasedView.editing?.displayName !== "e2e-member") {
+    fail(
+      `${label} ④ 软锁占用者可见`,
+      `B 视角期望 editing=e2e-member，实为 ${JSON.stringify(leasedView.editing).slice(0, 200)}`,
+    );
+  }
+  const leaseRaced = (await call(
+    memberBRequest,
+    `${label} ④ B 再租不抢占`,
+    "case-library/lease",
+    { caseId },
+  )) as { occupant: { displayName: string; since: string } | null };
+  if (leaseRaced?.occupant?.displayName !== "e2e-member") {
+    fail(
+      `${label} ④ B 再租不抢占`,
+      `期望 occupant=e2e-member（非排他仅提示），实为 ${JSON.stringify(leaseRaced).slice(0, 200)}`,
+    );
+  }
+  await call(
+    memberRequest,
+    `${label} ④ A 释软锁`,
+    "case-library/lease/release",
+    { caseId },
+  );
+  const releasedView = await pullDetail(memberBRequest, "软锁释放回读");
+  if (releasedView.editing !== null) {
+    fail(
+      `${label} ④ 软锁释放回读`,
+      `释放后期望 editing=null，实为 ${JSON.stringify(releasedView.editing).slice(0, 200)}`,
+    );
+  }
+
+  // 删除（R65：member 仅删自建——A 删自己发布的）→ B get 404（pull/sync
+  // 消费面按 HTTP 404 判「中心已删」）
+  await call(memberRequest, `${label} ④ 成员 A 删除`, "case-library/delete", {
+    id: caseId,
+  });
+  const gone = await memberBRequest(
+    "GET",
+    `case-library/get?id=${encodeURIComponent(caseId)}`,
+  );
+  if (gone.status !== 404 || (gone.body as Envelope)?.success !== false) {
+    fail(
+      `${label} ④ 删除后 get 404`,
+      `期望 HTTP 404 + success:false，实为 HTTP ${gone.status} ${JSON.stringify(gone.body).slice(0, 200)}`,
+    );
+  }
+  pass(
+    `${label} ④ 软租约与删除`,
+    "A 租→B get 可见→B 再租回 occupant（非排他不抢占）→A 释→不可见；A 删自建 → B get HTTP 404",
   );
 }
 

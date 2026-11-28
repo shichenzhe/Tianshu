@@ -57,7 +57,9 @@ vi.mock("@/lib/ipc", () => ({
   },
 }));
 
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+}));
 
 vi.mock("react-i18next", async (importOriginal) => {
   const actual = await importOriginal<typeof import("react-i18next")>();
@@ -73,6 +75,7 @@ vi.mock("react-i18next", async (importOriginal) => {
 import TeamPanel from "../../../src-react/domains/ai/server/components/TeamPanel";
 import ServerConsoleView from "../../../src-react/domains/ai/server/views/ServerConsoleView";
 import type { ConnectionView } from "../../../src-react/domains/ai/server/api/server.api";
+import { toast } from "sonner";
 
 /** starter 包装体全信封（requestRemote 拆封语义） */
 const envelope = (data: unknown) => ({
@@ -209,6 +212,9 @@ beforeEach(() => {
   cleanup();
   invoke.mockReset();
   listeners.clear();
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.warning).mockClear();
   stubInvoke();
 });
 
@@ -436,6 +442,43 @@ describe("claim / join 签发流（AK 明文回显恰一次 + 自动回填连接
       0,
     );
   });
+
+  it("落库失败不吞 AK 明文：回显照常 + 误报失败不出现（评审 Important-1）", async () => {
+    stubInvoke({
+      "server:teamInfo": infoSequence(
+        { claimed: false },
+        { claimed: true, role: "owner" },
+      ),
+      "server:teamClaimOwner": envelope({
+        memberId: "m-owner",
+        ak: "tsm-ak-9",
+      }),
+      "server:teamMemberList": envelope(ROSTER),
+      "server:teamActivity": envelope(ACTIVITY),
+      // 落库抛错（磁盘失败等）：签发窗口已关，明文必须仍在场可复制
+      "server:connectionSave": () => {
+        throw new Error("disk boom");
+      },
+    });
+    renderPanel(conn());
+    fireEvent.change(await screen.findByTestId("team-claim-name"), {
+      target: { value: "张三" },
+    });
+    fireEvent.click(screen.getByTestId("team-claim-submit"));
+    // AK 明文回显不因落库失败丢失（整页恰一次可复制）
+    expect(await screen.findByTestId("team-ak-once")).toBeTruthy();
+    expect(countOccurrences(document.body.textContent ?? "", "tsm-ak-9")).toBe(
+      1,
+    );
+    // 落库失败单独明示（warning），不误报「认领失败」（error）
+    await waitFor(() => {
+      expect(toast.warning).toHaveBeenCalled();
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.success).toHaveBeenCalledWith("ai:server.team.claimOk");
+    // teamInfo 重探不受落库失败牵连 → owner 视图照常就位
+    expect(await screen.findByTestId("team-member-row-m-owner")).toBeTruthy();
+  });
 });
 
 describe("owner 邀请码管理与行操作（R52/R53/R59）", () => {
@@ -446,6 +489,7 @@ describe("owner 邀请码管理与行操作（R52/R53/R59）", () => {
       "server:teamActivity": envelope(ACTIVITY),
       "server:teamMemberRename": envelope(null),
       "server:teamMemberRevoke": envelope(null),
+      "server:teamInviteRevoke": envelope(null),
       ...(inviteCode === undefined
         ? {}
         : { "server:teamInviteCreate": inviteCode }),
@@ -459,19 +503,64 @@ describe("owner 邀请码管理与行操作（R52/R53/R59）", () => {
     renderPanel(conn());
     expect(await screen.findByTestId("team-invite-section")).toBeTruthy();
     fireEvent.click(screen.getByTestId("team-invite-create"));
-    expect(await screen.findByTestId("team-invite-once")).toBeTruthy();
+    expect(await screen.findByTestId("team-invite-once-inv-1")).toBeTruthy();
     expect(
       countOccurrences(document.body.textContent ?? "", "tsi-ff0000"),
     ).toBe(1);
-    expect(screen.getByTestId("team-invite-once-copy")).toBeTruthy();
+    // 卡携 inviteId 元数据（吊销定位面——无列表端点下的唯一凭据）
+    expect(screen.getByTestId("team-invite-once-inv-1").textContent).toContain(
+      "inv-1",
+    );
+    expect(screen.getByTestId("team-invite-once-inv-1-copy")).toBeTruthy();
     // 吊销（未收起回显也可吊销——丢失即吊销重发口径）
-    fireEvent.click(screen.getByTestId("team-invite-once-revoke"));
+    fireEvent.click(screen.getByTestId("team-invite-once-inv-1-revoke"));
     await waitFor(() => {
       const call = invoke.mock.calls.find(
         (c) => c[0] === "server:teamInviteRevoke",
       );
       expect(call).toBeTruthy();
       expect((call?.[1] as { inviteId?: string }).inviteId).toBe("inv-1");
+    });
+  });
+
+  it("连续签发逐张陈列不替换：两卡俱在、各自可吊销（评审 Important-2）", async () => {
+    let calls = 0;
+    stubOwner(() => {
+      calls += 1;
+      return calls === 1
+        ? envelope({ inviteId: "inv-1", inviteCode: "tsi-aa".padEnd(68, "0") })
+        : envelope({ inviteId: "inv-2", inviteCode: "tsi-bb".padEnd(68, "0") });
+    });
+    renderPanel(conn());
+    await screen.findByTestId("team-invite-section");
+    fireEvent.click(screen.getByTestId("team-invite-create"));
+    expect(await screen.findByTestId("team-invite-once-inv-1")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("team-invite-create"));
+    expect(await screen.findByTestId("team-invite-once-inv-2")).toBeTruthy();
+    // 旧卡不静默替换：两卡俱在，旧码明文与吊销入口保留
+    expect(screen.getByTestId("team-invite-once-inv-1")).toBeTruthy();
+    expect(screen.getByTestId("team-invite-once-inv-1-revoke")).toBeTruthy();
+    // 各自可吊销：inv-1 吊销后卡退场，inv-2 保留
+    fireEvent.click(screen.getByTestId("team-invite-once-inv-1-revoke"));
+    await waitFor(() => {
+      const call = invoke.mock.calls.find(
+        (c) => c[0] === "server:teamInviteRevoke",
+      );
+      expect((call?.[1] as { inviteId?: string }).inviteId).toBe("inv-1");
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("team-invite-once-inv-1")).toBeNull();
+    });
+    expect(screen.getByTestId("team-invite-once-inv-2")).toBeTruthy();
+    // inv-2 吊销走各自通道（不串卡）
+    fireEvent.click(screen.getByTestId("team-invite-once-inv-2-revoke"));
+    await waitFor(() => {
+      const calls2 = invoke.mock.calls.filter(
+        (c) => c[0] === "server:teamInviteRevoke",
+      );
+      expect((calls2.at(-1)?.[1] as { inviteId?: string }).inviteId).toBe(
+        "inv-2",
+      );
     });
   });
 

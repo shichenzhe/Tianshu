@@ -8,10 +8,12 @@
  * 加入表单，团队管理面隐藏）。
  * AK/邀请码明文回显各恰一次（复制按钮 + 确认收起，R45/R59）；claim/join
  * 成功自动回填连接行 memberAk（R58，与静态 token 同层密封持久化）并重建
- * transport——下一请求起携第二头/帧字段。owner 行自吊销按钮禁用（R53 前置
+ * transport——下一请求起携第二头/帧字段。回显与落库解耦（评审 Important-1）：
+ * AK 明文到手即展示，落库失败单独明示手动保存路径——签发窗口已关，吞明文
+ * =唯一副本丢失。owner 行自吊销按钮禁用（R53 前置
  * UX：签发响应 memberId 留档识别自身；重开面板降级为服务端 409 兜底）。
- * 邀请码无列表端点（T2/T3 面）——本面板只陈列本会话签发项，明文丢失即吊
- * 销重发（文档口径）。
+ * 邀请码无列表端点（T2/T3 面）——本面板逐张陈列本会话签发项不替换（评审
+ * Important-2：单槽替换会消灭旧码吊销入口），明文丢失即吊销重发（文档口径）。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -87,6 +89,7 @@ function OnceCard({
   title,
   hint,
   value,
+  meta,
   dismissLabel,
   extraAction,
   onDismiss,
@@ -95,6 +98,8 @@ function OnceCard({
   title: string;
   hint: string;
   value: string;
+  /** 非敏感附注（邀请卡携 inviteId——无列表端点下的吊销定位面） */
+  meta?: string;
   dismissLabel: string;
   /** 复制之外的行内动作（邀请码回显卡的「吊销」——丢失即吊销重发） */
   extraAction?: { label: string; testId: string; onClick: () => void };
@@ -144,6 +149,7 @@ function OnceCard({
           </Button>
         )}
       </div>
+      {meta && <p className="text-[10px] text-muted-foreground/60">{meta}</p>}
       <p className="text-xs text-muted-foreground/80">{hint}</p>
       <Button
         variant="outline"
@@ -466,27 +472,28 @@ function MembersTable({
   );
 }
 
-/** 邀请码管理（owner-only R59）：签发（明文回显一次）+ 本会话签发项吊销 */
+/** 邀请码管理（owner-only R59）：签发（明文逐张回显）+ 本会话签发项吊销。
+ *  陈列为数组不替换（评审 Important-2）：无列表端点（T2/T3 面如此），
+ *  单槽替换会静默消灭旧码的吊销入口——违背「丢失即吊销重发」口径 */
 function InviteSection({ connId }: { connId: string }) {
   const { t } = useTranslation(["ai", "common"]);
   const queryClient = useQueryClient();
   const [maxUses, setMaxUses] = useState("");
   const [ttlHours, setTtlHours] = useState("");
   const [creating, setCreating] = useState(false);
-  const [issued, setIssued] = useState<TeamIssuedInvite | null>(null);
+  const [issuedList, setIssuedList] = useState<TeamIssuedInvite[]>([]);
 
   const handleCreate = async () => {
     setCreating(true);
     try {
-      setIssued(
-        await TeamApi.inviteCreate(
-          {
-            ...(maxUses.trim() ? { maxUses: Number(maxUses) } : {}),
-            ...(ttlHours.trim() ? { ttlHours: Number(ttlHours) } : {}),
-          },
-          connId,
-        ),
+      const issued = await TeamApi.inviteCreate(
+        {
+          ...(maxUses.trim() ? { maxUses: Number(maxUses) } : {}),
+          ...(ttlHours.trim() ? { ttlHours: Number(ttlHours) } : {}),
+        },
+        connId,
       );
+      setIssuedList((prev) => [...prev, issued]);
     } catch (e) {
       toast.error(
         t("ai:server.team.inviteCreateFailed", { message: describeError(e) }),
@@ -496,11 +503,13 @@ function InviteSection({ connId }: { connId: string }) {
     }
   };
 
-  const handleRevokeIssued = async () => {
-    if (!issued) return;
+  /** 单卡吊销（按 inviteId 定位）：成功即卡退场 + 活动流刷新 */
+  const handleRevokeOne = async (invite: TeamIssuedInvite) => {
     try {
-      await TeamApi.inviteRevoke(issued.inviteId, connId);
-      setIssued(null);
+      await TeamApi.inviteRevoke(invite.inviteId, connId);
+      setIssuedList((prev) =>
+        prev.filter((item) => item.inviteId !== invite.inviteId),
+      );
       await queryClient.invalidateQueries({
         queryKey: TEAM_ACTIVITY_QUERY_KEY(connId),
       });
@@ -568,21 +577,27 @@ function InviteSection({ connId }: { connId: string }) {
       <p className="text-xs text-muted-foreground/80">
         {t("ai:server.team.inviteHint")}
       </p>
-      {issued && (
+      {issuedList.map((invite) => (
         <OnceCard
-          testId="team-invite-once"
+          key={invite.inviteId}
+          testId={`team-invite-once-${invite.inviteId}`}
           title={t("ai:server.team.inviteOnceTitle")}
           hint={t("ai:server.team.inviteOnceHint")}
-          value={issued.inviteCode}
+          value={invite.inviteCode}
+          meta={`${t("ai:server.team.inviteIdLabel")} ${invite.inviteId}`}
           dismissLabel={t("ai:server.team.inviteDismiss")}
           extraAction={{
             label: t("ai:server.team.inviteRevoke"),
-            testId: "team-invite-once-revoke",
-            onClick: () => void handleRevokeIssued(),
+            testId: `team-invite-once-${invite.inviteId}-revoke`,
+            onClick: () => void handleRevokeOne(invite),
           }}
-          onDismiss={() => setIssued(null)}
+          onDismiss={() =>
+            setIssuedList((prev) =>
+              prev.filter((item) => item.inviteId !== invite.inviteId),
+            )
+          }
         />
-      )}
+      ))}
     </div>
   );
 }
@@ -677,11 +692,19 @@ export default function TeamPanel({ connection }: TeamPanelProps) {
     });
   };
 
-  /** 签发收口（claim/join 共用）：AK 回填连接行 → 回显一次 → 重探状态机 */
+  /** 签发收口（claim/join 共用）：回显与落库解耦（评审 Important-1）——
+   *  AK 明文到手即展示（claim/加入窗口在服务端已永久关闭，save 抛错时
+   *  吞明文=唯一副本丢失，只剩 R53 DB 手术），落库随后进行；失败单独
+   *  toast 明示手动保存路径，不走 claim/join 的失败面（服务端已签发成
+   *  功，误报相悖） */
   const handleIssued = async (issued: TeamIssuedAk): Promise<void> => {
     setSelfMemberId(issued.memberId);
-    await saveMemberAk(connection, issued.ak);
     setAkOnce(issued.ak);
+    try {
+      await saveMemberAk(connection, issued.ak);
+    } catch {
+      toast.warning(t("ai:server.team.akSaveFailed"));
+    }
     await queryClient.invalidateQueries({ queryKey: CONNECTIONS_QUERY_KEY });
     await queryClient.invalidateQueries({
       queryKey: TEAM_INFO_QUERY_KEY(connection.id),

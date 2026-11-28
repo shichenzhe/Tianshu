@@ -1,5 +1,9 @@
 import { app, BrowserWindow } from "electron";
 import path from "path";
+// B4 批 Task 2：校准 token 计数 init 三点之一（desktop 主进程启动）——
+// js-tiktoken 懒加载预热，fire-and-forget 不阻塞启动（计数面未就绪前
+// 经 token-count 单出口回退 len/2 口径）
+import { ensureTokenCounting } from "@tianshu/core";
 import VersionRepository from "./infrastructure/version/version.repo";
 import {
   dropAllTables,
@@ -171,6 +175,11 @@ export default class Application {
     //（v0.1.1 事故形态）——必须先于 registerServices 后的业务查询落列
     await ensureMcpColumns().catch((e) =>
       console.error("mcpServer 表加列失败:", e),
+    );
+    // 校准 token 计数 init（B4 批 Task 2，幂等不抛不阻塞）：js-tiktoken
+    // 编码懒加载就绪前计数面自动回退 len/2 口径
+    void ensureTokenCounting().catch((e) =>
+      console.error("token counting init failed:", e),
     );
     // 审批挂起表建表（A1 批 Task 5）：阻塞式（ensureMcpColumns 同理由）——
     // ChatService 构造即装配 prisma 适配器，恢复扫描与 request 落行均查询

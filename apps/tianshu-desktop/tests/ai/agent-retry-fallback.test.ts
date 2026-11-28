@@ -257,10 +257,12 @@ describe("runChatStream fallback 备用模型", () => {
 
 // ---------- 修复环 Round 1：fallback 按备选自身窗口/参数截断 ----------
 
-/** 长历史夹具：N 对 user/assistant（每条 ~3000 token）+ 末条 user——
- *  131072 窗口全量保留；8192 窗口（预算扣除 maxTokens 预留后）必裁早期消息 */
+/** 长历史夹具：N 对 user/assistant（每条 ~6000 token，CJK 1 字符
+ *  1 token——B4 校准计数基线）+ 末条 user——131072 窗口全量保留；
+ *  8192 窗口（预算扣除 maxTokens 预留后）必裁早期消息。
+ *  断言为不等式形态，len/2 回退口径下同样成立（regime-independent） */
 function longHistory(pairs: number) {
-  const big = "字".repeat(6000); // estimateTokens = ceil(len/2) ≈ 3000
+  const big = "字".repeat(6000); // 校准计数 6000 token（len/2 回退 3000）
   const rows: Array<{ role: "user" | "assistant"; blocks: string }> = [];
   for (let i = 0; i < pairs; i += 1) {
     rows.push({
@@ -281,7 +283,7 @@ function longHistory(pairs: number) {
 
 describe("fallback 备选自身的窗口与参数（修复环 Round 1）", () => {
   it("plan 形态：备选 attempt 按 contextWindow=8192 截断（主 131072 全量零变化）", async () => {
-    const history = longHistory(6); // 13 条消息 ≈ 3.6 万 token
+    const history = longHistory(6); // 13 条消息 ≈ 7.8 万 token（校准基线）
     const primary = scriptedChatModel([
       { steps: [], error: rateLimited() },
       { steps: [], error: rateLimited() },

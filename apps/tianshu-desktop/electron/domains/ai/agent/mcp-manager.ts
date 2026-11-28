@@ -17,7 +17,7 @@ import {
 } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { discoverOAuthProtectedResourceMetadata } from "@modelcontextprotocol/sdk/client/auth.js";
 import {
-  estimateTokens,
+  countTextTokens,
   surfaceBudgetFor,
   MCP_TOOL_SURFACE_BUDGET_TOKENS,
   toolError,
@@ -118,7 +118,7 @@ interface ServerRecord {
    * await 恢复后核对代际，不符即整体丢弃结果（I1 竞态守卫）
    */
   generation: number;
-  /** 直接工具面 token 估值（estimateTokens，会话级自适应折叠判定输入） */
+  /** 直接工具面 token 估值（countTextTokens 校准基线，自适应折叠判定输入） */
   surfaceTokens: number;
   /** 直接工具面留存（自适应折叠的直注分支与 unfold 复用；连接成功后非空数组） */
   directDefs: ToolDefinition[];
@@ -355,8 +355,9 @@ export class McpManager {
       // 工具面预算折叠：超线不注册直接工具（schema 不常驻每会话），
       // 改挂 list_tools/call_tool 两聚合工具（spec §1）；线内零行为变化。
       // 会话级自适应批（§6-3）：直接面/目录/估值留存于 record，供
-      // adaptiveDefinitions 按会话 contextWindow 动态折叠/直注（注册层不动）
-      const surfaceTokens = estimateTokens(JSON.stringify(defs));
+      // adaptiveDefinitions 按会话 contextWindow 动态折叠/直注（注册层不动）。
+      // B4 批 Task 2：计量换 countTextTokens 校准基线（预算常量不变）
+      const surfaceTokens = countTextTokens(JSON.stringify(defs));
       const deferred = surfaceTokens > MCP_TOOL_SURFACE_BUDGET_TOKENS;
       registerTools(
         deferred ? this.toAggregateTools(row, connected, tools) : defs,

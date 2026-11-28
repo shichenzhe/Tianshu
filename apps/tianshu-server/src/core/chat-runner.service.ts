@@ -52,9 +52,9 @@ import {
   buildRunFollowupContext,
   buildScenarioSystem,
   effectiveContextWindow as effectiveContextWindowOf,
+  countTextTokens,
   estimateMessageTokens,
   estimateReserveTokens,
-  estimateTokens,
   isRememberedPermission,
   truncateHistory,
   trimHistoryToolOutputs,
@@ -1033,13 +1033,15 @@ export class ChatRunnerService implements OnModuleInit {
     try {
       const uid = userId ?? COMPANION_USER_ID;
       const ctx = await this.assembleContext(sessionId, uid);
+      // B4 批 Task 2：计量换 countTextTokens 校准基线（estimateTokens
+      // 保留在 estimateMessageTokens/estimateReserveTokens 内部回退链）
       const system = ctx.systemWithSummary
-        ? estimateTokens(ctx.systemWithSummary)
+        ? countTextTokens(ctx.systemWithSummary)
         : 0;
       const tools =
         ctx.mode === 'ask'
           ? 0
-          : estimateTokens(JSON.stringify(this.collectToolDefinitions(ctx)));
+          : countTextTokens(JSON.stringify(this.collectToolDefinitions(ctx)));
       // messages 经截断+工具输出瘦身（2026-11-01 审查批补齐，与
       // computeUsageBreakdown/mirror 同口径——此前原样求和可超窗，与
       // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；

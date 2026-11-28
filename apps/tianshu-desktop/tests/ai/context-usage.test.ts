@@ -1,4 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import {
+  countTextTokens,
+  ensureTokenCounting,
+  resetTokenCountingForTests,
+} from "@tianshu/core";
 import {
   computeUsageBreakdown,
   summarizeMemberUsage,
@@ -30,6 +35,13 @@ const skills: SkillInfo[] = [
 ];
 
 describe("上下文用量拆解", () => {
+  // B4 批 Task 2：计量换 countTextTokens 校准基线——钉校准态（真
+  // js-tiktoken），len/2 手算断言按新基线更新（改写清单见任务报告）
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
   it("五类拆分：system 去技能段、tools/mcp 按前缀、messages 全量", () => {
     // 技能段用真实 buildSystemPrompt 输出拼接，与 SKILL_SECTION_HEADER 文案解耦
     const skillsSection = buildSystemPrompt(undefined, skills) ?? "";
@@ -44,9 +56,7 @@ describe("上下文用量拆解", () => {
     });
     expect(result.system).toBeGreaterThan(0);
     expect(result.skills).toBeGreaterThan(0);
-    expect(result.system + result.skills).toBe(
-      Math.ceil(wholeSystem.length / 2),
-    );
+    expect(result.system + result.skills).toBe(countTextTokens(wholeSystem));
     expect(result.tools).toBeGreaterThan(0);
     expect(result.mcp).toBeGreaterThan(0);
     expect(result.messages).toBe(2);
@@ -70,7 +80,7 @@ describe("上下文用量拆解", () => {
     });
     expect(result.skills).toBe(0);
     expect(result.mcp).toBe(0);
-    expect(result.system).toBe(Math.ceil("人设".length / 2));
+    expect(result.system).toBe(countTextTokens("人设"));
   });
 
   it("超窗时 messages 按截断后（含 reserve）计算而非全量", () => {
@@ -80,7 +90,8 @@ describe("上下文用量拆解", () => {
       skills: [],
       toolDefinitions: [],
       history: longHistory,
-      // budget = max(1, 500 - 0) → total 2000 超窗 → 滞回截到 400
+      // 't'×200 tiktoken 25 token/条 → total 500 贴预算线内；断言保持
+      // 不等式形态（「截断后少于全量估算」两口径皆成立）
       contextWindow: 500,
       params: {},
     });
@@ -140,7 +151,8 @@ describe("上下文用量拆解", () => {
   });
 
   it("contextWindow 未配置时返回 null 分母且不截断", () => {
-    const history = Array.from({ length: 50 }, () => msg("t".repeat(200)));
+    // CJK 夹具（1 字符 1 token）：50 条 × 200 token = 10000，新基线手算
+    const history = Array.from({ length: 50 }, () => msg("字".repeat(200)));
     const result = computeUsageBreakdown({
       systemWithSummary: "x",
       skills: [],
@@ -150,6 +162,6 @@ describe("上下文用量拆解", () => {
       params: {},
     });
     expect(result.contextWindow).toBeNull();
-    expect(result.messages).toBe(5000);
+    expect(result.messages).toBe(10000);
   });
 });

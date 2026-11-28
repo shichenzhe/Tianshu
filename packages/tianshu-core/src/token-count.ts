@@ -18,8 +18,17 @@
  * 依赖面：js-tiktoken 为本包常规依赖（纯 JS 无 WASM，动态 import 懒
  * 加载，CJS/ESM 双格式）；除 estimateTokens 复用外零包内依赖，不拖
  * @langchain/*。
+ *
+ * T2 性能护栏（实测驱动）：js-tiktoken 纯 JS BPE 为**片内二次复杂度**
+ * （正则切出的单个 piece 长度 n 的合并循环 O(n²)——本机实测单片 10K
+ * 纯汉字 217s、10K 重复 ASCII 141s），中文历史/工具输出（无标点长串、
+ * base64 块）直接喂全量 encode 会冻结主进程。故 countTextTokens 内部
+ * 分块计数（块内线性）+ 超长采样外推（>1024 字符只精数头 512 字符）
+ * + content 寻址计数缓存（同一文本单次 send 内被探测/拆解/组装重复
+ * 计数多次），单次调用最坏 ~70ms、典型亚毫秒；采样偏差由 per-family
+ * EMA 校准吸收。
  */
-import { estimateTokens } from "./history-truncate";
+import { estimateTokens } from "./token-estimate";
 
 /** js-tiktoken 编码名（本模块映射面只收两代主流 base 编码） */
 export type TokenEncodingName = "o200k_base" | "cl100k_base";
@@ -73,7 +82,23 @@ export async function ensureTokenCounting(
   initPromise = (async () => {
     let loaded: { getEncoding(encodingName: string): TiktokenLike };
     try {
-      loaded = loader ? await loader() : await import("js-tiktoken");
+      // 注入缝优先（单测假装载器）；生产链路动态 import js-tiktoken，
+      // CJS 互操作加固：打包器对 CJS 依赖的动态 import 命名空间形状
+      // 不可依赖（vite-plugin-electron 构建历史结论——moment 被转成
+      // 命名空间对象致运行时 not a function），default 侧兜底解包；
+      // 两处皆缺 → TypeError 被 catch → degraded，不抛
+      if (loader) {
+        loaded = await loader();
+      } else {
+        const mod = (await import("js-tiktoken")) as unknown as {
+          getEncoding?: (encodingName: string) => TiktokenLike;
+          default?: { getEncoding: (encodingName: string) => TiktokenLike };
+        };
+        loaded =
+          typeof mod.getEncoding === "function"
+            ? { getEncoding: mod.getEncoding }
+            : { getEncoding: mod.default!.getEncoding };
+      }
     } catch {
       // 库整体加载失败：全局退化（回退 len/2），不抛
       degraded = true;
@@ -181,7 +206,7 @@ export function encodingForModel(
 }
 
 // ---------------------------------------------------------------------------
-// 同步计数入口
+// 同步计数入口（分块 + 采样护栏）
 // ---------------------------------------------------------------------------
 
 /** 编码查表：未 init（表空）或 degraded → null；族无编码 → null */
@@ -199,6 +224,105 @@ function pickEncoding(model?: TokenModelRef): TiktokenLike | null {
 }
 
 /**
+ * 编码分块步长（字符）：js-tiktoken 纯 JS BPE 的合并循环为片内 O(n²)
+ * （头注释实测），块步长必须远小于病态阈值——64 字符单片最坏 ~7ms、
+ * 典型亚毫秒，全文计数线性化。块界劈开 BPE piece 至多多计 1 token
+ * （CJK 场景 +1.6% 上界），EMA 校准吸收。
+ */
+const ENCODE_CHUNK_CHARS = 64;
+/** 精确计数字符上限：超过只精数头部采样窗、余量按密度外推（超长文本
+ *  全量精数的耗时不可接受——见头注释实测；1024 字符内最坏 ~110ms） */
+const EXACT_COUNT_CHAR_LIMIT = 1024;
+/** 采样窗大小（字符）：外推基准窗，头部 512 字符的计数密度代表全文 */
+const SAMPLE_WINDOW_CHARS = 512;
+
+/** 块界回退一位避免劈开代理对（emoji 等 astral 字符跨块） */
+function chunkEndOf(text: string, start: number): number {
+  const end = Math.min(start + ENCODE_CHUNK_CHARS, text.length);
+  if (end < text.length && end > start) {
+    const last = text.charCodeAt(end - 1);
+    if (last >= 0xd800 && last < 0xdc00) {
+      return end - 1 > start ? end - 1 : end;
+    }
+  }
+  return end;
+}
+
+/** 分块精数（线性化全文编码：每块独立 encode 后求和） */
+function encodedCountExact(encoding: TiktokenLike, text: string): number {
+  let total = 0;
+  for (let start = 0; start < text.length;) {
+    const end = chunkEndOf(text, start);
+    total += encoding.encode(text.slice(start, end)).length;
+    start = end;
+  }
+  return total;
+}
+
+/**
+ * 编码计数（唯一 encode 出口）：
+ * - ≤1024 字符：分块精数（块界至多 +1 token/块，见 ENCODE_CHUNK_CHARS）；
+ * - >1024 字符：头部 512 字符精数外推全文（round 按密度），单次调用
+ *   计码工作量封顶在采样窗——超长工具输出/历史不冻结主进程；密度
+ *   前后不均匀时估计偏差 ±20% 级，由 EMA 校准吸收。
+ */
+function encodedCount(encoding: TiktokenLike, text: string): number {
+  if (text.length <= EXACT_COUNT_CHAR_LIMIT) {
+    return encodedCountExact(encoding, text);
+  }
+  const sample = encodedCountExact(
+    encoding,
+    text.slice(0, SAMPLE_WINDOW_CHARS),
+  );
+  if (sample <= 0) {
+    return 0;
+  }
+  return Math.round((sample * text.length) / SAMPLE_WINDOW_CHARS);
+}
+
+/**
+ * 编码计数缓存（content 寻址，B4 T2 实测驱动）：同一文本在单次 send
+ * 内被重复计数多次（预算探测 / usage 拆解 / runChatStream 组装各计一遍，
+ * 跨 send 历史增量稳定）——缓存使重复探测量近零。键 = 编码名 → 文本
+ * 两级 Map（免拼大 key 串）；总量封顶整体清空驱逐。reset 随编码态一并
+ * 清空（伪编码器注入/degraded 切换不留陈值）
+ */
+const countCache = new Map<TokenEncodingName, Map<string, number>>();
+const COUNT_CACHE_MAX_ENTRIES = 1024;
+const COUNT_CACHE_MAX_CHARS = 4_000_000;
+let countCacheChars = 0;
+
+function cachedEncodedCount(
+  name: TokenEncodingName,
+  encoding: TiktokenLike,
+  text: string,
+): number {
+  let perEncoding = countCache.get(name);
+  if (!perEncoding) {
+    perEncoding = new Map();
+    countCache.set(name, perEncoding);
+  }
+  const hit = perEncoding.get(text);
+  if (hit !== undefined) {
+    return hit;
+  }
+  const count = encodedCount(encoding, text);
+  if (
+    perEncoding.size >= COUNT_CACHE_MAX_ENTRIES ||
+    countCacheChars + text.length > COUNT_CACHE_MAX_CHARS
+  ) {
+    countCache.clear();
+    countCacheChars = 0;
+    // clear 后 perEncoding 已是游离 Map，重建并挂回（否则本次写入丢失）
+    perEncoding = new Map();
+    countCache.set(name, perEncoding);
+  }
+  perEncoding.set(text, count);
+  countCacheChars += text.length;
+  return count;
+}
+
+/**
  * 基线 token 计数（同步，恒不抛）：
  * - 已 init 且非 degraded：model 给定 → encodingForModel 路由编码计数
  *   （未知族回退 estimateTokens）；model 缺省 → 单编码基线
@@ -212,8 +336,14 @@ export function countTextTokens(text: string, model?: TokenModelRef): number {
   if (!encoding) {
     return estimateTokens(text);
   }
+  const name = model
+    ? encodingForModel(model.providerType, model.modelName)
+    : DEFAULT_ENCODING;
+  if (!name) {
+    return estimateTokens(text);
+  }
   try {
-    return encoding.encode(text).length;
+    return cachedEncodedCount(name, encoding, text);
   } catch {
     // 编码器字符级异常（理论不可达）也兜底——计数在预算热路径上，抛错会击穿调用方
     return estimateTokens(text);
@@ -302,4 +432,6 @@ export function resetTokenCountingForTests(): void {
   degraded = false;
   initPromise = null;
   calibrationMap.clear();
+  countCache.clear();
+  countCacheChars = 0;
 }

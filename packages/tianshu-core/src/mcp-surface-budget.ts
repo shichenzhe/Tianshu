@@ -1,9 +1,12 @@
 /** MCP 工具面折叠预算（skills-tools-mcp §6-3 会话级自适应）：
- *  原全局静态线 4000 token（estimateTokens 1token≈2 字符口径）按会话
- *  contextWindow 线性调线——小窗模型更激进折叠（直接工具面挤占对话
- *  空间）、大窗模型保直注体验；注册层静态线（连接时点折叠判定）不
- *  动，本函数供会话装配层消费（折叠判定输入增 modelContextWindow 一维）。
- *  纯函数零依赖三端单源；缺省/非法窗口回落静态线（现行为零漂移）。 */
+ *  原全局静态线 4000 token 按 会话 contextWindow 线性调线——小窗模型
+ *  更激进折叠（直接工具面挤占对话空间）、大窗模型保直注体验；注册层
+ *  静态线（连接时点折叠判定）不动，本函数供会话装配层消费（折叠判定
+ *  输入增 modelContextWindow 一维）。纯函数零依赖三端单源；缺省/非法
+ *  窗口回落静态线（现行为零漂移）。
+ *  B4 批 Task 2：预算线的计量口径自 len/2 估算换用校准计数（桌面
+ *  mcp-manager 面经 countTextTokens 计值），预算常量本身不变——线的
+ *  语义是 token 预算，计准才是修法 */
 import { DEFAULT_CONTEXT_WINDOW } from "./param-merge";
 
 /** 预算基准：静态线（注册层折叠判定同值——desktop mcp-manager 消费） */

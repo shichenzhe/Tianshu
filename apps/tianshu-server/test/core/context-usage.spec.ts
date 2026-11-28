@@ -1,10 +1,17 @@
 import { computeUsageBreakdown } from 'src/core/context-usage';
 import { buildSystemPrompt, type SkillSummary } from 'src/core/skill-prompt';
 import type { ToolDefinitionLike } from 'src/core/context-usage';
+import {
+  countTextTokens,
+  ensureTokenCounting,
+  resetTokenCountingForTests,
+} from '@tianshu/core';
 
 // 移植自 mirror tests/ai/context-usage.test.ts（ae83c03）：
 // SkillInfo/ToolDefinition 引 mirror 工具层类型，服务端此处以结构
 // 兼容的最小形状（SkillSummary/ToolDefinitionLike）代之。
+// B4 批 Task 2：计量换 countTextTokens 校准基线——钉校准态（真
+// js-tiktoken），len/2 手算断言按新基线更新（改写清单见任务报告）
 
 const def = (name: string): ToolDefinitionLike => ({
   name,
@@ -25,6 +32,11 @@ const skills: SkillSummary[] = [
 ];
 
 describe('上下文用量拆解', () => {
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
   it('五类拆分：system 去技能段、tools/mcp 按前缀、messages 全量', () => {
     // 技能段用真实 buildSystemPrompt 输出拼接，与 SKILL_SECTION_HEADER 文案解耦
     const skillsSection = buildSystemPrompt(undefined, skills) ?? '';
@@ -39,9 +51,7 @@ describe('上下文用量拆解', () => {
     });
     expect(result.system).toBeGreaterThan(0);
     expect(result.skills).toBeGreaterThan(0);
-    expect(result.system + result.skills).toBe(
-      Math.ceil(wholeSystem.length / 2),
-    );
+    expect(result.system + result.skills).toBe(countTextTokens(wholeSystem));
     expect(result.tools).toBeGreaterThan(0);
     expect(result.mcp).toBeGreaterThan(0);
     expect(result.messages).toBe(2);
@@ -65,7 +75,7 @@ describe('上下文用量拆解', () => {
     });
     expect(result.skills).toBe(0);
     expect(result.mcp).toBe(0);
-    expect(result.system).toBe(Math.ceil('人设'.length / 2));
+    expect(result.system).toBe(countTextTokens('人设'));
   });
 
   it('超窗时 messages 按截断后（含 reserve）计算而非全量', () => {
@@ -120,6 +130,8 @@ describe('上下文用量拆解', () => {
       params: {},
     });
     expect(result.contextWindow).toBeNull();
-    expect(result.messages).toBe(5000);
+    // 全量不截：messages = 50 条的校准基线合成（'t'×200 = 25 token/条
+    // ——合成钉法对计数口径中性）
+    expect(result.messages).toBe(countTextTokens('t'.repeat(200)) * 50);
   });
 });

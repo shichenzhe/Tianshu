@@ -5,7 +5,7 @@
  * （测试/局部装配零扰动）。与 mcp-manager.test.ts 的 adaptiveDefinitions
  * 直测互补，此处钉「装配层真的换了面 + 窗口真的透传」。
  */
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({
   ipcMain: { handle: vi.fn(), on: vi.fn() },
@@ -17,6 +17,7 @@ vi.mock("electron", () => ({
   BrowserWindow: { getAllWindows: vi.fn(() => []) },
 }));
 
+import { ensureTokenCounting, resetTokenCountingForTests } from "@tianshu/core";
 import {
   McpManager,
   installMcpAdaptiveSource,
@@ -31,6 +32,15 @@ import {
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
 
+/**
+ * B4 批 Task 2：折叠计量换 countTextTokens 校准基线——自适应判定依赖
+ * 计数口径，本套件钉校准态；夹具 CJK（1 字符 1 token）
+ */
+beforeAll(async () => {
+  resetTokenCountingForTests();
+  await ensureTokenCounting();
+});
+
 const server: McpServerConfig = {
   id: 1,
   name: "srv",
@@ -44,7 +54,7 @@ const client: McpClientLike = {
     tools: [
       {
         name: "tool_a",
-        description: "A".repeat(3000),
+        description: "工".repeat(3000),
         inputSchema: { type: "object" },
       },
     ],
@@ -97,7 +107,7 @@ describe("collectToolDefinitions MCP 自适应面接线", () => {
       prisma: { mcpServer: { findMany: async () => [] } },
     });
     await manager.connect(server);
-    // 单工具 ≈1.5K token：静态线 4000 内直注（registry 面为直接工具）
+    // 单工具 ≈3K token（CJK 1 字符 1 token）：静态线 4000 内直注（registry 面为直接工具）
     expect(
       registry.getDefinitions().some((d) => d.name === "mcp__srv__tool_a"),
     ).toBe(true);

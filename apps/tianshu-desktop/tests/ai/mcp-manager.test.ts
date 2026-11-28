@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 // mcp-manager 传递依赖 Log（→ electron，终审 S2），经 vi.mock 替换
 vi.mock("../../electron/commons/Log", () => ({
   default: { error: vi.fn() },
 }));
 
+import { ensureTokenCounting, resetTokenCountingForTests } from "@tianshu/core";
 import {
   McpManager,
   parseMcpRow,
@@ -17,6 +18,16 @@ import {
 } from "../../electron/domains/ai/agent/tool-registry";
 import { toolResultText } from "@tianshu/core";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
+
+/**
+ * B4 批 Task 2：折叠计量换 countTextTokens 校准基线——折叠判定依赖
+ * 计数口径，本套件钉校准态（真 js-tiktoken）；夹具 CJK（1 字符 1 token）
+ * 使 token 算术可读
+ */
+beforeAll(async () => {
+  resetTokenCountingForTests();
+  await ensureTokenCounting();
+});
 
 const server: McpServerConfig = {
   id: 1,
@@ -443,17 +454,17 @@ describe("McpManager 连接竞态守卫与旧连接释放", () => {
 });
 
 describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-budget）", () => {
-  /** 超线工具集：3 工具 × 3000 字符描述 ≈ 9K+ 字符面 > 4000 token 线 */
+  /** 超线工具集：3 工具 × 3000 字符 CJK 描述 ≈ 9K token 面 > 4000 token 线 */
   const bigTools = () => [
     {
       name: "big_a",
-      description: "A".repeat(3000),
+      description: "大".repeat(3000),
       inputSchema: { type: "object", properties: { q: { type: "string" } } },
     },
-    { name: "big_b", description: "B".repeat(3000) },
+    { name: "big_b", description: "中".repeat(3000) },
     {
       name: "big_c",
-      description: "C".repeat(3000),
+      description: "工".repeat(3000),
       annotations: { readOnlyHint: true },
     },
   ];
@@ -490,25 +501,25 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
 
   describe("会话级自适应折叠（skills-tools-mcp §6-3：surfaceBudgetFor 动态线）", () => {
     /**
-     * 中型工具集：3 工具 × 2900 字符描述 + 显式 schema ≈ 9.1K 字符
-     * ≈ 4.6K token——静态线 4000 折叠、1M 窗自适应线 8000 直注
-     * （bigTools 的无 schema 工具会落 zod 空对象，序列化面不可控，
-     * 此处全显式 schema 保证估值确定性）
+     * 中型工具集：3 工具 × 1500 字 CJK 描述 + 显式 schema ≈ 4.6K token
+     * ——静态线 4000 折叠、1M 窗自适应线 8000 直注（bigTools 的无 schema
+     * 工具会落 zod 空对象，序列化面不可控，此处全显式 schema 保证估值
+     * 确定性；B4 批 Task 2 起 CJK 夹具——1 字符 1 token 算术可辨）
      */
     const midTools = () => [
       {
         name: "mid_a",
-        description: "A".repeat(2900),
+        description: "中".repeat(1500),
         inputSchema: { type: "object" },
       },
       {
         name: "mid_b",
-        description: "B".repeat(2900),
+        description: "型".repeat(1500),
         inputSchema: { type: "object" },
       },
       {
         name: "mid_c",
-        description: "C".repeat(2900),
+        description: "集".repeat(1500),
         inputSchema: { type: "object" },
       },
     ];
@@ -528,11 +539,11 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
     });
 
     it("静态线直注的 server 小窗激进折叠：32K 窗（预算 1000）下换聚合两跳", async () => {
-      // 单工具 3000 字符 ≈ 1.5K token：静态线 4000 直注、自适应线 1000 折叠
+      // 单工具 3000 字 CJK ≈ 3K token：静态线 4000 直注、自适应线 1000 折叠
       const { client } = fakeClient([
         {
           name: "medium",
-          description: "M".repeat(3000),
+          description: "字".repeat(3000),
           inputSchema: { type: "object" },
         },
       ]);
@@ -586,7 +597,7 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
 
     const out = await registry.find("mcp__srv__list_tools")!.execute(ctx(), {});
     expect(out).toContain("big_a");
-    expect(out).toContain("描述: A");
+    expect(out).toContain("描述: 大");
     expect(out).toContain("参数 Schema:");
     expect(out).toContain('"properties"');
     // 3 个工具各占一段
@@ -637,11 +648,11 @@ describe("McpManager 工具面预算折叠（spec 2026-11-01-mcp-tool-surface-bu
 
   it("超线 server 重连：聚合工具随新目录更新（旧前缀注销语义不变）", async () => {
     const first = fakeClient(bigTools());
-    // 新目录同样超线（3 工具 × 3000 字符），保持折叠态
+    // 新目录同样超线（3 工具 × 3000 字 CJK 描述），保持折叠态
     const second = fakeClient([
-      { name: "new_a", description: "N".repeat(3000) },
-      { name: "new_b", description: "M".repeat(3000) },
-      { name: "new_c", description: "K".repeat(3000) },
+      { name: "new_a", description: "新".repeat(3000) },
+      { name: "new_b", description: "目".repeat(3000) },
+      { name: "new_c", description: "录".repeat(3000) },
     ]);
     const { manager } = makeManager([first.client, second.client]);
     await manager.connect(server);

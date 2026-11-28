@@ -12,6 +12,7 @@
 import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { join } from 'node:path';
+import { ensureTokenCounting } from '@tianshu/core';
 import { PrismaModule } from 'src/commons/database/prisma.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { TianshuConfig } from 'src/commons/config/tianshu-config.entity';
@@ -93,6 +94,12 @@ class SecurityGateInstaller implements OnModuleInit {
   onModuleInit(): void {
     installSecurityGates(this.configService);
     installGraphHttpGuardPolicy(this.configService);
+    // B4 批 Task 2 init 三点之一（server chat-core module）：校准 token
+    // 计数懒加载预热——fire-and-forget 不阻塞装配；编码就绪前计数面经
+    // token-count 单出口回退 len/2 口径（幂等不抛）
+    void ensureTokenCounting().catch((e) =>
+      console.error('token counting init failed:', e),
+    );
   }
 }
 

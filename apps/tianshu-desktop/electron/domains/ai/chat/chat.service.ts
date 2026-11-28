@@ -16,9 +16,14 @@ import {
   effectiveContextWindow as effectiveContextWindowOf,
   isRememberedPermission,
   listWorkspaceFiles,
+  lookupModelCatalog,
   readTextFileGuarded,
+  requestBaselineTokens,
   runChatStream as runChatStreamCore,
   trimPersonalizationForBudget,
+  modelFamilyKey,
+  recordUsageSample,
+  countTextTokens,
   type ChatStreamOptions as ChatStreamOptionsCore,
   type ChatStreamResult,
 } from "@tianshu/core";
@@ -36,7 +41,7 @@ import { loadPersonalization } from "../personalization/personalization.repo";
 import { aiMessageContentToText } from "./ai-content";
 import { createLangChainAgentRunner } from "./agent-runner";
 import { parseBlocks, serializeBlocks, type ImageBlock } from "./blocks";
-import type { SkillRefBlock } from "@tianshu/protocol";
+import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
 import { buildScenarioSystem } from "./scenario-prompt";
 import { withTimeBlock } from "./time-context";
@@ -44,7 +49,6 @@ import { mergeRequestSystem } from "./request-context";
 import {
   estimateMessageTokens,
   estimateReserveTokens,
-  estimateTokens,
 } from "./history-truncate";
 import { trimHistoryToolOutputs } from "./tool-output-trim";
 import {
@@ -516,6 +520,44 @@ export default class ChatService {
    * 丢失可接受——丢失只是允许再压，冷却带是防抖非安全语义）
    */
   private autoCompactBaselines = new Map<number, number>();
+  /**
+   * 非 vision 模型图片告警会话集（B4 批 Task 2，spec Goal 6 / C4 catalog
+   * vision 消费——计数口径层）：每会话只告警一次；内存态（重启丢失仅
+   * 是可能再告警一次，可接受）
+   */
+  private visionWarnedSessions = new Set<number>();
+
+  /**
+   * 非 vision 模型含 image 块告警（计数口径层，spec 设计决定 7：发送
+   * 前置拦截维持 deferred）：查 model-catalog 静态表 vision 能力（overlay
+   * 未拉取/模型未收录 → 不告警，防误报）；会话历史（实际回喂集）含
+   * image 块且目录未声明 vision → Log.warn 一次/会话
+   */
+  private warnIfImagesToNonVisionModel(
+    sessionId: number,
+    modelId: string,
+    keptMessages: Array<{ blocks: MessageBlock[] }>,
+  ): void {
+    if (this.visionWarnedSessions.has(sessionId)) {
+      return;
+    }
+    const catalog = lookupModelCatalog(modelId);
+    // 目录未收录/能力未声明（undefined）不告警——overlay 存在性条目只带
+    // 窗口字段，静态表缺席时「不知道」≠「不支持」，不误报
+    if (!catalog || catalog.vision) {
+      return;
+    }
+    const hasImage = keptMessages.some((m) =>
+      m.blocks.some((b) => b.type === "image"),
+    );
+    if (!hasImage) {
+      return;
+    }
+    this.visionWarnedSessions.add(sessionId);
+    Log.warn(
+      `模型 ${modelId} 目录未声明视觉能力，会话回喂含 image 块——发送可能被 provider 拒绝（B4 C4 catalog vision 消费）`,
+    );
+  }
 
   constructor(
     private sessions: SessionRepository,
@@ -1571,7 +1613,7 @@ export default class ChatService {
       return {
         cost:
           historyCost +
-          estimateTokens(params.content) +
+          countTextTokens(params.content) +
           estimateReserveTokens(
             ctx.merged.maxTokens,
             mergeRequestSystem(ctx.systemWithSummary, params.systemContext),
@@ -2271,6 +2313,51 @@ export default class ChatService {
     let titleCtx:
       Parameters<ChatService["generateTitleIfFirstExchange"]>[3] | null = null;
     const ctx = await this.assembleContext(sessionId, userId, overrides);
+    // B4 批 Task 2 接线前挂：system/tools/窗口三件与 run options 同值
+    // （effectiveSystem/toolDefs/contextWindow 同时喂 requestBaselineTokens
+    // 与 runChatStream——基线与实际 payload 同源同值）
+    const effectiveSystem = mergeRequestSystem(
+      ctx.systemWithSummary,
+      requestSystem,
+    );
+    const contextWindow = this.effectiveContextWindow(
+      ctx.modelRow,
+      ctx.providerRow,
+    );
+    const toolDefs =
+      ctx.mode === "ask"
+        ? []
+        : this.collectToolDefinitions(
+            ctx.agent,
+            ctx.allSkills,
+            ctx.isProjectSession,
+            // 二期 T3：team 会话注入 dispatch；abort.signal 随当次流
+            // 透传（成员 agent 循环与主对话同生共死——成员工具审批挂起
+            // 也随该信号收敛清行，A2 批 Task 1）
+            ctx.team ? { ...ctx.team, abortSignal: abort.signal } : null,
+            ctx.toolGate,
+            this.allowExpertRecommend(ctx),
+            // MCP 折叠自适应（§6-3）：预算线随主会话模型窗口（备选窗口
+            // 差异不重算——切备选为瞬态失败路径，保主口径）
+            contextWindow,
+          );
+    // B4 批 Task 2（T5 管道前半段预埋）：发送前对同一 payload 的原始
+    // 基线计数（未乘校准比率——回灌已校准数会令 EMA 自指收敛到 1，
+    // token-count.recordUsageSample 契约 baseline 侧）；keptMessages
+    // 供 vision 告警的 image 块扫描（装配处 catalog vision 消费）
+    const { baseline: calibrationBaseline, keptMessages } =
+      requestBaselineTokens({
+        system: effectiveSystem,
+        toolDefinitions: toolDefs,
+        history: ctx.history,
+        contextWindow,
+        maxTokens: ctx.merged.maxTokens,
+      });
+    this.warnIfImagesToNonVisionModel(
+      sessionId,
+      ctx.modelRow.modelId,
+      keptMessages,
+    );
     // 面板联动（web 工具 browse）：会话 sender 绑定进 agent 闭包
     this.bindEmitPanel(ctx.agent, sessionId, sender);
     // 备用模型解析（批5 fallback；修复环 Round 1 完整 plan）：备选按自身
@@ -2306,31 +2393,12 @@ export default class ChatService {
             maxTokens: ctx.merged.maxTokens,
           },
         ),
-        system: mergeRequestSystem(ctx.systemWithSummary, requestSystem),
+        system: effectiveSystem,
         history: ctx.history,
-        contextWindow: this.effectiveContextWindow(
-          ctx.modelRow,
-          ctx.providerRow,
-        ),
+        contextWindow,
         params: ctx.merged,
         abortSignal: abort.signal,
-        toolDefinitions:
-          ctx.mode === "ask"
-            ? []
-            : this.collectToolDefinitions(
-                ctx.agent,
-                ctx.allSkills,
-                ctx.isProjectSession,
-                // 二期 T3：team 会话注入 dispatch；abort.signal 随
-                // 当次流透传（成员 agent 循环与主对话同生共死——成员
-                // 工具审批挂起也随该信号收敛清行，A2 批 Task 1）
-                ctx.team ? { ...ctx.team, abortSignal: abort.signal } : null,
-                ctx.toolGate,
-                this.allowExpertRecommend(ctx),
-                // MCP 折叠自适应（§6-3）：预算线随主会话模型窗口（备选
-                // 窗口差异不重算——切备选为瞬态失败路径，保主口径）
-                this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
-              ),
+        toolDefinitions: toolDefs,
         agent: ctx.agent,
         maxSteps,
         // 聊天面 checkpointer（A2 批 Task 3）：每轮独立 thread 落
@@ -2414,6 +2482,18 @@ export default class ChatService {
       // 错误轮次/中止无 usage 块不写）；成员补全另有 meta 行（onMemberCall）
       const usage = usageFromBlocks(finalBlocks);
       if (usage) {
+        // B4 批 Task 2（T5 管道前半段预埋）：usage 回读校准样本——
+        // baseline = requestBaselineTokens 的原始计数（强制输入 1：回灌
+        // 已校准数会令 EMA 自指收敛到 1）；actual 先接现有 usage 面的
+        // input 字段（uncached 口径 input+cacheRead+cacheCreation 由 T5
+        // 补全）；fallback 轮 usage 属备选模型，不作主模型样本
+        if (!result.fallbackUsed) {
+          recordUsageSample(
+            modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
+            calibrationBaseline,
+            usage.input,
+          );
+        }
         void recordLlmCall(prisma, {
           userId,
           scene: "chat",
@@ -2665,11 +2745,12 @@ export default class ChatService {
     const personalized = buildPersonalizedSystem(personalization, modeSystem);
     // 记忆占用（usage 面板透出）：个性化段实际注入 token —— personalized
     // 与 mode 段的字符差（包含裁剪后的真实注入量；空个性化 = 0）
+    // （B4 批 Task 2：计量换 countTextTokens 校准基线）
     const personalizationTokens = personalized
       ? Math.max(
           0,
-          estimateTokens(personalized) -
-            (modeSystem ? estimateTokens(modeSystem) : 0),
+          countTextTokens(personalized) -
+            (modeSystem ? countTextTokens(modeSystem) : 0),
         )
       : 0;
     // 专家目录段已删（2026-11-01 目录出 system 批，spec 见

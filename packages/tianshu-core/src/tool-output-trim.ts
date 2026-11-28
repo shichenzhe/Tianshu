@@ -9,14 +9,26 @@
  * 逐块判断超限并截断。
  */
 import { parseBlocks } from "./blocks";
+import { countTextTokens } from "./token-count";
 import type { MessageBlock, ToolCallBlock } from "@tianshu/protocol";
 
-/** 触发瘦身的 output 字符数阈值（超过才截） */
-export const TRIM_THRESHOLD_CHARS = 6000;
-/** 瘦身保留头部字符数 */
-export const TRIM_HEAD_CHARS = 3000;
-/** 瘦身保留尾部字符数 */
-export const TRIM_TAIL_CHARS = 1000;
+/**
+ * 瘦身预算（token 口径，B4 批 Task 2 token 化）：[触发阈值, 保留头,
+ * 保留尾]，旧字符口径 6000/3000/1000 按 1token≈2 字符换算——degraded
+ * 回退（未 init/加载失败）时 countTextTokens = ceil(len/2)，三档恰等
+ * 价旧字符行为（语义不变量：同输入确定性）。
+ * 头/尾按 token 预算等比折算字符窗切片（密度 = 全文 token/字符），采样
+ * 密度下的切片长度 ±密度局部波动，预算面语义不受影响
+ */
+export const TOOL_OUTPUT_TOKEN_BUDGETS = [3000, 1500, 500] as const;
+
+/** 触发瘦身的 output token 阈值（超过才截） */
+const TRIM_THRESHOLD_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[0];
+/** 瘦身保留头部 token 预算 */
+const TRIM_HEAD_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[1];
+/** 瘦身保留尾部 token 预算 */
+const TRIM_TAIL_TOKENS = TOOL_OUTPUT_TOKEN_BUDGETS[2];
+
 /** 最近 N 个工具轮（含 tool_call 的消息）整条豁免 */
 export const TRIM_RECENT_ROUNDS = 2;
 
@@ -35,12 +47,30 @@ export interface TrimToolOutputsOptions {
  * 防误导）
  */
 function trimOutput(output: string): string {
-  const removed = output.length - TRIM_HEAD_CHARS - TRIM_TAIL_CHARS;
-  return (
-    output.slice(0, TRIM_HEAD_CHARS) +
-    `\n\n[已截断 ${removed} 字符]\n\n` +
-    output.slice(-TRIM_TAIL_CHARS)
+  const total = countTextTokens(output);
+  const head = sliceTokenPortion(output, total, TRIM_HEAD_TOKENS, false);
+  const tail = sliceTokenPortion(output, total, TRIM_TAIL_TOKENS, true);
+  const removed = output.length - head.length - tail.length;
+  return `${head}\n\n[已截断 ${removed} 字符]\n\n${tail}`;
+}
+
+/**
+ * 按 token 预算等比折算字符窗切片：density = total/len（token/字符），
+ * 字符窗 = budget/density = len×budget/total。fromEnd 取尾部窗；
+ * clamp 保证非空且不越界（total > 触发阈值 ≥ head+tail 预算时
+ * head/tail 窗互不重叠）
+ */
+function sliceTokenPortion(
+  output: string,
+  total: number,
+  budgetTokens: number,
+  fromEnd: boolean,
+): string {
+  const chars = Math.min(
+    output.length,
+    Math.max(1, Math.round((output.length * budgetTokens) / total)),
   );
+  return fromEnd ? output.slice(output.length - chars) : output.slice(0, chars);
 }
 
 const isToolCall = (block: MessageBlock): block is ToolCallBlock =>
@@ -65,7 +95,7 @@ export function trimToolOutputs(
   return blocks.map((block) =>
     isToolCall(block) &&
     typeof block.output === "string" &&
-    block.output.length > TRIM_THRESHOLD_CHARS
+    countTextTokens(block.output) > TRIM_THRESHOLD_TOKENS
       ? { ...block, output: trimOutput(block.output) }
       : block,
   );

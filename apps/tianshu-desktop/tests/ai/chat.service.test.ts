@@ -3020,27 +3020,30 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
     };
   };
 
-  /** 大块历史种子：3 条 2 万字符文本（≈1.5 万 token，超小窗预算）+ 末条 id=900 assistant 摘要行（压缩回填读它） */
+  /** 大块历史种子：3 条 2 万 CJK 字符文本（校准基线 2 万 token/条，len/2
+   *  回退 1 万/条——两口径均超小窗预算）+ 末条 id=900 assistant 摘要行
+   *  （压缩回填读它）。B4 批 Task 2 起夹具 CJK 化（原 ASCII 重复串在
+   *  tiktoken 下压缩至 ~2500 token/条，触发算术不再确定） */
   const seedHistory = () => [
     {
       id: 1,
       sessionId: 1,
       role: "user",
-      blocks: JSON.stringify([{ type: "text", text: "u".repeat(20000) }]),
+      blocks: JSON.stringify([{ type: "text", text: "问".repeat(20000) }]),
       error: null,
     },
     {
       id: 2,
       sessionId: 1,
       role: "assistant",
-      blocks: JSON.stringify([{ type: "text", text: "a".repeat(20000) }]),
+      blocks: JSON.stringify([{ type: "text", text: "答".repeat(20000) }]),
       error: null,
     },
     {
       id: 3,
       sessionId: 1,
       role: "user",
-      blocks: JSON.stringify([{ type: "text", text: "u".repeat(20000) }]),
+      blocks: JSON.stringify([{ type: "text", text: "述".repeat(20000) }]),
       error: null,
     },
     {
@@ -3164,12 +3167,13 @@ describe("ChatService 自动压缩（spec §18 项 2）", () => {
       "问题1",
       "问题2",
     ]);
-    // 历史再涨 ≥20%（追加 2 万字符 ≈ +1 万 token）→ 解除冷却再压
+    // 历史再涨 ≥20%（追加 2 万 CJK 字符 = 校准基线 2 万 token / 回退 1 万）
+    // → 解除冷却再压
     prismaStub.messages.splice(3, 0, {
       id: 4,
       sessionId: 1,
       role: "user",
-      blocks: JSON.stringify([{ type: "text", text: "z".repeat(20000) }]),
+      blocks: JSON.stringify([{ type: "text", text: "增".repeat(20000) }]),
       error: null,
     });
     await service.send({ sessionId: 1, content: "问题3" }, 1);
@@ -3903,5 +3907,223 @@ describe("ChatService 成员流式转发（A2 批 Task 2 memberUpdate）", () =>
     (createChatModel as unknown as Mock).mockImplementation(() => ({
       invoke: invokeStub,
     }));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// B4 批 Task 2：usage 回读校准接线（T5 管道前半段预埋）+ C4 catalog vision
+// 消费（非 vision 模型含 image 块告警恰一次/会话，spec Goal 6 / 设计决定 7）。
+// 断言经 clamp 吸收 baseline 具体值（1e6 → 样本比率恒 clamp 上界 3）——
+// 钉「接线在位 + actual=usage.input + familyKey 形态」；baseline 原始口径
+// （未乘校准比率）由 core token-count.test.ts 组④强锚钉（比率≠1 下同参
+// 基线逐字节不变）
+// ---------------------------------------------------------------------------
+import {
+  calibrationRatio,
+  modelFamilyKey,
+  recordUsageSample,
+  resetTokenCountingForTests,
+} from "@tianshu/core";
+import Log from "../../electron/commons/Log";
+
+/** T2 套件 provider 行（openai-compatible 网关形态，与 autoCompact 套件同形） */
+const t2ProviderRow = {
+  id: 1,
+  type: "openai-compatible",
+  baseUrl: "https://x.example/v1",
+  apiKey: "k",
+  extraHeaders: null,
+};
+
+/** 最小 send 链路替身（autoCompact 套件同形；窗口拉大免自动压缩干扰） */
+const makeT2Service = (modelId = "m", contextWindow = 1_000_000) => {
+  const sessions = {
+    getSession: vi.fn().mockResolvedValue({
+      id: 1,
+      userId: 1,
+      assistantId: null,
+      archivedAt: null,
+      workspaceId: null,
+      projectId: null,
+      mode: null,
+      compactedUpToId: null,
+      summary: null,
+      title: "会话",
+    }),
+    getEffectiveModelId: vi.fn().mockResolvedValue(5),
+    getWorkspace: vi.fn().mockResolvedValue(null),
+    setSessionModel: vi.fn().mockResolvedValue(undefined),
+    appendMessage: vi.fn().mockResolvedValue(undefined),
+    autotitleIfDefault: vi.fn().mockResolvedValue(undefined),
+    updateSummary: vi.fn().mockResolvedValue(undefined),
+    renameSession: vi.fn().mockResolvedValue(undefined),
+  };
+  assembleReads.model.findUnique.mockResolvedValue({
+    id: 5,
+    providerId: 1,
+    modelId,
+    temperature: null,
+    topP: null,
+    maxTokens: 100,
+    contextWindow,
+  });
+  assembleReads.provider.findUnique.mockResolvedValue(t2ProviderRow);
+  assembleReads.assistant.findUnique.mockResolvedValue(null);
+  return new ChatService(sessions as unknown as SessionRepository);
+};
+
+/** 复位模型工厂 mock 至默认形态（afterEach 通用收尾） */
+const restoreT2Mocks = () => {
+  (createChatModel as unknown as Mock).mockReset();
+  (createChatModel as unknown as Mock).mockImplementation(() => ({
+    invoke: invokeStub,
+  }));
+  assembleReads.model.findUnique.mockReset();
+  assembleReads.provider.findUnique.mockReset();
+  assembleReads.assistant.findUnique.mockReset();
+};
+
+describe("ChatService usage 回读校准接线（B4 T2 预埋）", () => {
+  const createChatModelMock = createChatModel as unknown as Mock;
+  const FAMILY_KEY = modelFamilyKey("openai-compatible", "m");
+
+  beforeEach(() => {
+    // EMA 表复位（校准接线面必须从干净态观测样本写入；计数编码态随
+    // 复位回退——本组断言经 clamp 吸收 baseline，与计数口径无关）
+    resetTokenCountingForTests();
+    prismaStub.messages = [
+      {
+        id: 1,
+        sessionId: 1,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "你好" }]),
+        error: null,
+      },
+    ];
+  });
+
+  afterEach(restoreT2Mocks);
+
+  it("带 usage 的成功轮写样本：actual=usage.input，EMA 比率经 clamp 上界移动", async () => {
+    const service = makeT2Service();
+    // 预置 3 样本使比率激活于 1（第 4 样本起 EMA 可观测移动）
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        usage: { input: 1_000_000, output: 5 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    // actual=1e6 → 样本比率 1e6/baseline 恒越 clamp 上界 3（小 payload
+    // 基线有界）→ EMA 1×0.7+3×0.3=1.6，与 baseline 具体值无关
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
+  });
+
+  it("无 usage 块（错误轮）不写样本：比率保持预置值", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "半截" }],
+        error: Object.assign(new Error("boom"), { status: 500 }),
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+  });
+});
+
+describe("ChatService 非 vision 模型 image 块告警（B4 T2 vision 消费）", () => {
+  const createChatModelMock = createChatModel as unknown as Mock;
+
+  /** image 块历史种子（ImageBlock 协议形状：imagePath 相对数据根） */
+  const imageHistory = () => [
+    {
+      id: 1,
+      sessionId: 1,
+      role: "user",
+      blocks: JSON.stringify([
+        { type: "text", text: "这是什么图" },
+        { type: "image", imagePath: "attachments/a.png", mime: "image/png" },
+      ]),
+      error: null,
+    },
+    {
+      id: 2,
+      sessionId: 1,
+      role: "assistant",
+      blocks: JSON.stringify([{ type: "text", text: "看不出" }]),
+      error: null,
+    },
+  ];
+
+  beforeEach(() => {
+    prismaStub.messages = imageHistory();
+    resetTokenCountingForTests();
+  });
+
+  afterEach(restoreT2Mocks);
+
+  it("目录未声明 vision（deepseek-chat 静态表无 vision 字段）→ Log.warn 恰一次/会话", async () => {
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    const service = makeT2Service("deepseek-chat");
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "回答" }] },
+      { steps: [{ kind: "text", delta: "再答" }] },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "再看一次" }, 1);
+    const visionWarns = warnSpy.mock.calls.filter((call) =>
+      String(call.join(" ")).includes("视觉"),
+    );
+    expect(visionWarns).toHaveLength(1);
+    // 同会话第二发不再告警（一次/会话）
+    await service.send({ sessionId: 1, content: "第三问" }, 1);
+    expect(
+      warnSpy.mock.calls.filter((call) =>
+        String(call.join(" ")).includes("视觉"),
+      ),
+    ).toHaveLength(1);
+    warnSpy.mockRestore();
+  });
+
+  it("未知模型（目录未收录，overlay 未拉取态）不误告警", async () => {
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    const service = makeT2Service("totally-unknown-model");
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "回答" }] },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(
+      warnSpy.mock.calls.filter((call) =>
+        String(call.join(" ")).includes("视觉"),
+      ),
+    ).toHaveLength(0);
+    warnSpy.mockRestore();
+  });
+
+  it("vision 模型（gpt-4o 目录 vision: true）不告警", async () => {
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    const service = makeT2Service("gpt-4o");
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "回答" }] },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(
+      warnSpy.mock.calls.filter((call) =>
+        String(call.join(" ")).includes("视觉"),
+      ),
+    ).toHaveLength(0);
+    warnSpy.mockRestore();
   });
 });

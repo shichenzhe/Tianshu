@@ -8,7 +8,7 @@
  * 工作背景/个人背景 > 当前关注 > 近期动态——超预算时从最低优先级起裁。
  * persona 是用户亲自撰写的人设，不在裁剪序内（恒保留，先占预算）。
  */
-import { estimateTokens } from "./history-truncate";
+import { countTextTokens } from "./token-count";
 import type { PersonalizationConfig } from "./personalization-config";
 
 /** 记忆段预算占上下文窗口比例（131072 窗口 → ~15.7K token，覆盖
@@ -95,13 +95,13 @@ export function trimProfileToBudget(
   profile: string,
   budgetTokens: number,
 ): string {
-  if (profile === "" || estimateTokens(profile) <= budgetTokens) {
+  if (profile === "" || countTextTokens(profile) <= budgetTokens) {
     return profile;
   }
   const lines = classifyProfileLines(profile);
   // 逐行丢弃循环：每轮找裁剪序内仍有内容行的最前节，按该节丢弃向丢一行
   for (;;) {
-    if (estimateTokens(rebuildProfile(lines)) <= budgetTokens) {
+    if (countTextTokens(rebuildProfile(lines)) <= budgetTokens) {
       return rebuildProfile(lines);
     }
     let removed = false;
@@ -165,9 +165,9 @@ export function trimPersonalizationForBudget(
     return config;
   }
   const fixed =
-    estimateTokens(config.persona) +
-    estimateTokens(config.memory) +
-    estimateTokens(config.customInstructions);
+    countTextTokens(config.persona) +
+    countTextTokens(config.memory) +
+    countTextTokens(config.customInstructions);
   const profileBudget = budget - fixed;
   const trimmed =
     profileBudget <= 0

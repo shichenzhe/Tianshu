@@ -8,9 +8,9 @@
 import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
 import {
   type ChatModelParams,
+  countTextTokens,
   estimateMessageTokens,
   estimateReserveTokens,
-  estimateTokens,
   trimHistoryToolOutputs,
   truncateHistory,
 } from '@tianshu/core';
@@ -61,7 +61,7 @@ interface ComputeUsageParams {
 
 /** 工具定义 token：空集不序列化（计 0），与截断侧口径一致 */
 function toolDefinitionTokens(defs: ToolDefinitionLike[]): number {
-  return defs.length === 0 ? 0 : estimateTokens(JSON.stringify(defs));
+  return defs.length === 0 ? 0 : countTextTokens(JSON.stringify(defs));
 }
 
 /**
@@ -77,9 +77,9 @@ export function computeUsageBreakdown(
     params.skills.length > 0
       ? buildSystemPrompt(undefined, params.skills)
       : undefined;
-  const skills = skillsSection ? estimateTokens(skillsSection) : 0;
+  const skills = skillsSection ? countTextTokens(skillsSection) : 0;
   const systemTokens = params.systemWithSummary
-    ? estimateTokens(params.systemWithSummary)
+    ? countTextTokens(params.systemWithSummary)
     : 0;
   const system = Math.max(0, systemTokens - skills);
   const isMcp = (def: ToolDefinitionLike) => def.name.startsWith('mcp__');

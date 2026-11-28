@@ -7,7 +7,7 @@
  * - trimPersonalizationForBudget（persona/memory/customInstructions 先占预算，
  *   画像只用余量；优先序 customInstructions > memory > 背景 > 当前关注 > 近期动态）
  */
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 import {
   MEMORY_BUDGET_MIN_TOKENS,
@@ -24,6 +24,11 @@ import {
   memoryProfileKeyFor,
   personalizationUserKey,
 } from "./personalization-config";
+import {
+  countTextTokens,
+  ensureTokenCounting,
+  resetTokenCountingForTests,
+} from "./token-count";
 
 describe("per-user option key 单源（P2.1）", () => {
   it("personalizationUserKey 拼 personalization.<userId>.<field>", () => {
@@ -86,14 +91,25 @@ const PROFILE = [
 ].join("\n");
 
 describe("trimProfileToBudget", () => {
+  // B4 批 Task 2：裁剪计量换 countTextTokens 校准基线——钉校准态（真
+  // js-tiktoken），len/2 手算断言按新基线更新（改写清单见任务报告）
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
   it("预算内 → 原样返回（逐字节稳定，前缀缓存友好）", () => {
     expect(trimProfileToBudget(PROFILE, 10_000)).toBe(PROFILE);
     expect(trimProfileToBudget("", 100)).toBe("");
   });
   it("超预算 → 先丢近期动态节尾行（最低优先级），其余节不动", () => {
-    // 1 token ≈ 2 字符：给足预算只容丢 1~2 行的程度
-    const budget = Math.ceil(PROFILE.length / 2) - 8;
-    const trimmed = trimProfileToBudget(PROFILE, budget);
+    // 预算恰容丢最末一行（按校准基线计该行 token）——校准态下丢 v2 后
+    // 恰好贴线停手，v1 与其余节原样
+    const v2 = "[2026-10-06] - 发布 v2";
+    const trimmed = trimProfileToBudget(
+      PROFILE,
+      countTextTokens(PROFILE) - countTextTokens(v2),
+    );
     expect(trimmed).toContain("[2026-10-05] - 发布 v1");
     expect(trimmed).not.toContain("发布 v2");
     expect(trimmed).toContain("## 近期动态");
@@ -103,10 +119,7 @@ describe("trimProfileToBudget", () => {
   it("持续收紧 → 依序丢近期动态 → 当前关注 → 个人背景（工作背景最后）", () => {
     // 只容工作背景一行的紧预算：追加序语义下丢节头最旧（10-01），留 10-02
     const keep = "## 工作背景\n[2026-10-02] - 桌面用 Electron";
-    const trimmed = trimProfileToBudget(
-      PROFILE,
-      Math.ceil(keep.length / 2) + 4,
-    );
+    const trimmed = trimProfileToBudget(PROFILE, countTextTokens(keep) + 4);
     expect(trimmed).toContain("[2026-10-02] - 桌面用 Electron");
     expect(trimmed).not.toContain("[2026-10-01] - 后端用 NestJS");
     expect(trimmed).not.toContain("## 近期动态");
@@ -117,21 +130,20 @@ describe("trimProfileToBudget", () => {
     expect(trimProfileToBudget(PROFILE, 1)).toBe("");
   });
   it("节内清空后标题行一并移除（不留空节标题）", () => {
-    const trimmed = trimProfileToBudget(
-      PROFILE,
-      Math.ceil(PROFILE.length / 2) - 20,
-    );
+    const trimmed = trimProfileToBudget(PROFILE, countTextTokens(PROFILE) - 20);
     if (!trimmed.includes("发布 v1")) {
       // 近期动态整节被清的场景下不残留孤立标题
       expect(trimmed).not.toMatch(/^## 近期动态$/m);
     }
   });
   it("无标题画像（全量进工作背景语义）从尾部裁剪", () => {
-    const noHeading = ["a".repeat(10), "b".repeat(10), "c".repeat(10)].join(
+    // CJK 行（1 字符 1 token）：三行各 10 token + 2 换行 = 32，预算 12
+    // → 丢头两行后剩 10 ≤ 12 停手
+    const noHeading = ["字".repeat(10), "字".repeat(10), "字".repeat(10)].join(
       "\n",
     );
-    const trimmed = trimProfileToBudget(noHeading, 8);
-    expect(trimmed).toBe("c".repeat(10));
+    const trimmed = trimProfileToBudget(noHeading, 12);
+    expect(trimmed).toBe("字".repeat(10));
   });
 });
 
@@ -142,9 +154,9 @@ describe("trimPersonalizationForBudget", () => {
     expect(trimPersonalizationForBudget(config, undefined)).toBe(config);
   });
   it("persona/memory/customInstructions 先占预算，画像只用余量", () => {
-    // 窗口 40000 → 预算 floor(40000*0.12)=4800；固定段 1000+500+300=1800
-    // → 画像余量 3000 token（≈6000 字符）；画像 200 行×51 字 ≈ 10200 字符
-    // 必须裁剪且裁到余量内
+    // 窗口 40000 → 预算 floor(40000*0.12)=4800；固定段校准基线
+    // 2000+1000+600=3600（CJK 1 字符 1 token）→ 画像余量 1200 token；
+    // 画像 200 行必超 → 裁剪且裁到余量内
     const bigProfile = [
       "## 工作背景",
       ...Array.from({ length: 200 }, (_, i) =>

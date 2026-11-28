@@ -4,7 +4,7 @@
 // 无效样本拒收；契约面在 token-count.ts recordUsageSample 的 JSDoc）
 // ⑤encodingForModel 映射表。模块级单例态经 resetTokenCountingForTests
 // 隔离（beforeEach 全量复位，用例间零串扰）。
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   calibrationRatio,
   countTextTokens,
@@ -14,6 +14,15 @@ import {
   recordUsageSample,
   resetTokenCountingForTests,
 } from "./token-count";
+import {
+  estimateMessageTokens,
+  estimateReserveTokens,
+  requestBaselineTokens,
+  truncateHistory,
+} from "./history-truncate";
+import { TOOL_OUTPUT_TOKEN_BUDGETS, trimToolOutputs } from "./tool-output-trim";
+import { estimateTokens } from "./token-estimate";
+import type { MessageBlock, ToolCallBlock } from "@tianshu/protocol";
 
 /** 中文为主夹英文/数字的混合文本（o200k_base 基线计数须落在 (len/2, len)） */
 const MIXED_TEXT =
@@ -187,5 +196,194 @@ describe("encodingForModel 映射表（组⑤）", () => {
     expect(modelFamilyKey("openai-compatible", "gpt-4o")).toBe(
       "openai-compatible/gpt-4o",
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// B4 批 Task 2：四消费面换用 + trim 阈值 token 化（brief Step 1 组①~④，
+// 外加强制输入 1 的 baseline 原始口径锚）。夹具用 CJK 汉字（o200k_base
+// 实测 1 字符 1 token）使 token 算术可读且与 len/2 口径可辨；degraded
+// 组收尾置回退态（其后无消费方）
+// ---------------------------------------------------------------------------
+
+/** core 侧 tool_call 夹具（与 desktop/server trim 套件同形） */
+const toolCall = (output: string): ToolCallBlock => ({
+  type: "tool_call",
+  toolCallId: "call-1",
+  toolName: "read",
+  args: { path: "src/a.ts" },
+  state: "done",
+  output,
+});
+
+describe("T2 消费面换用（校准计数 + trim token 阈值）", () => {
+  // 钉校准态（真 js-tiktoken）：T1 各组 beforeEach 复位后可能残留伪编码
+  // 器/退化态，此处复位重 init 保证 CJK 算术成立
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
+  describe("组① estimateMessageTokens/estimateReserveTokens 换用校准计数", () => {
+    it("text 块按校准计数：CJK 计数 ≠ len/2 且等于 countTextTokens", () => {
+      const text = "校".repeat(100); // tiktoken 100 token / len/2 50 token
+      const blocks: MessageBlock[] = [{ type: "text", text }];
+      expect(estimateMessageTokens(blocks)).toBe(countTextTokens(text));
+      expect(estimateMessageTokens(blocks)).not.toBe(estimateTokens(text));
+    });
+
+    it("tool_call 块按 args JSON + 输出校准基线计数（+20 结构开销不变）", () => {
+      const output = "汉".repeat(4000); // 4000 token（旧 len/2 口径 2000）
+      const argsJson = JSON.stringify({ path: "src/a.ts" });
+      expect(estimateMessageTokens([toolCall(output)])).toBe(
+        countTextTokens(argsJson) + countTextTokens(output) + 20,
+      );
+      expect(estimateMessageTokens([toolCall(output)])).toBeGreaterThan(4000);
+    });
+
+    it("estimateReserveTokens 换用校准计数（maxTokens 常数不变）", () => {
+      const system = "系".repeat(100);
+      const toolDefinitions = [{ name: "read" }];
+      expect(estimateReserveTokens(1024, system, toolDefinitions)).toBe(
+        1024 +
+          countTextTokens(system) +
+          countTextTokens(JSON.stringify(toolDefinitions)),
+      );
+    });
+
+    it("image 块 IMAGE_TOKEN_ESTIMATE 保留退化口径（spec 设计决定 4）", () => {
+      const blocks = [
+        { type: "image", mime: "image/png", path: "a.png" },
+      ] as unknown as MessageBlock[];
+      expect(estimateMessageTokens(blocks)).toBe(1000);
+    });
+  });
+
+  describe("组② trim 阈值 token 化", () => {
+    it("TOOL_OUTPUT_TOKEN_BUDGETS = [3000, 1500, 500]（token 口径）", () => {
+      expect([...TOOL_OUTPUT_TOKEN_BUDGETS]).toEqual([3000, 1500, 500]);
+    });
+
+    it("3200 token 工具输出 → 折叠到 3000 档（头 1500 + 标注 + 尾 500）", () => {
+      const output = "字".repeat(3200); // 3200 token
+      const blocks: MessageBlock[] = [toolCall(output)];
+      const result = trimToolOutputs(blocks, { newerToolCallRounds: 2 });
+      const trimmed = (result[0] as ToolCallBlock).output;
+      expect(trimmed).toContain("[已截断 1200 字符]"); // 3200-1500-500
+      expect(trimmed.startsWith("字".repeat(1500))).toBe(true);
+      expect(trimmed.endsWith("字".repeat(500))).toBe(true);
+    });
+
+    it("恰好 3000 token（阈值不超）不截", () => {
+      const output = "字".repeat(3000);
+      const blocks: MessageBlock[] = [toolCall(output)];
+      const result = trimToolOutputs(blocks, { newerToolCallRounds: 2 });
+      expect(result[0]).toBe(blocks[0]);
+    });
+  });
+
+  describe("组③ 同输入同截断（校准比率冻结态）", () => {
+    it("truncateHistory 两次调用同输入同输出，比率更新前后不变", () => {
+      const history = [1, 2, 3, 4].map((i) => ({
+        role: "user" as const,
+        blocks: JSON.stringify([{ type: "text", text: "字".repeat(600 * i) }]),
+      }));
+      const first = truncateHistory(history, 3000);
+      const second = truncateHistory(history, 3000);
+      expect(second).toEqual(first);
+      // 比率更新（响应后）不改变请求前计数——spec「同输入同截断」不变量
+      const key = modelFamilyKey("t2-freeze", "freeze");
+      recordUsageSample(key, 100, 300);
+      recordUsageSample(key, 100, 300);
+      recordUsageSample(key, 100, 300);
+      expect(calibrationRatio(key)).not.toBe(1);
+      expect(truncateHistory(history, 3000)).toEqual(first);
+    });
+  });
+
+  describe("组④强 requestBaselineTokens 原始口径锚（T1 review 强制输入 1）", () => {
+    const params = {
+      system: "系".repeat(50),
+      toolDefinitions: [{ name: "read" }],
+      history: [
+        {
+          role: "user" as const,
+          blocks: JSON.stringify([{ type: "text", text: "汉".repeat(100) }]),
+        },
+      ],
+    };
+
+    it("基线未乘校准比率：比率 ≠1 时同参基线计数逐字节不变", () => {
+      const { baseline: raw } = requestBaselineTokens(params);
+      const key = modelFamilyKey("t2-anchor", "anchor");
+      for (let i = 0; i < 3; i++) {
+        recordUsageSample(key, 100, 200); // 比率收敛 2
+      }
+      expect(calibrationRatio(key)).toBeCloseTo(2, 5);
+      expect(requestBaselineTokens(params).baseline).toBe(raw);
+    });
+
+    it("基线覆盖 system+tools+截断后历史（超窗时计入截断 participates）", () => {
+      const bigHistory = [800, 900, 1000].map((n) => ({
+        role: "user" as const,
+        blocks: JSON.stringify([{ type: "text", text: "字".repeat(n) }]),
+      }));
+      const untruncated =
+        countTextTokens(params.system) +
+        countTextTokens(JSON.stringify(params.toolDefinitions)) +
+        bigHistory.reduce((sum, m) => sum + estimateMessageTokens(m.blocks), 0);
+      const { baseline } = requestBaselineTokens({
+        ...params,
+        history: bigHistory,
+        contextWindow: 1500,
+      });
+      expect(baseline).toBeLessThan(untruncated);
+      expect(baseline).toBeGreaterThan(0);
+    });
+  });
+
+  describe("组⑤（T2 版）init 幂等 + degraded 全链回退", () => {
+    it("init 幂等：并发共享同一 init 且计数两次同值", async () => {
+      resetTokenCountingForTests();
+      await Promise.all([ensureTokenCounting(), ensureTokenCounting()]);
+      const first = countTextTokens("校".repeat(80));
+      const second = countTextTokens("校".repeat(80));
+      expect(first).toBe(second);
+      expect(first).toBe(80);
+    });
+
+    it("计数缓存越界驱逐后计数仍精确（>1024 条目压力）", async () => {
+      resetTokenCountingForTests();
+      await ensureTokenCounting();
+      for (let i = 0; i < 1030; i++) {
+        countTextTokens(`缓存压力${"字".repeat(i % 7)}#${i}`);
+      }
+      // 驱逐触发后新写入不丢（游离 Map 重建挂回），计数精确性不受影响
+      expect(countTextTokens("字".repeat(300))).toBe(300);
+      expect(countTextTokens("字".repeat(300))).toBe(300);
+    });
+
+    it("未 init 全链回退：截断/瘦身/基线 len/2 口径不抛，trim 行为=旧字符档", () => {
+      resetTokenCountingForTests(); // 置回退态（不再 init——本文件收尾）
+      const blocks: MessageBlock[] = [{ type: "text", text: "校".repeat(80) }];
+      expect(estimateMessageTokens(blocks)).toBe(40); // ceil(160/2)
+      const list = [{ role: "user" as const, blocks: JSON.stringify(blocks) }];
+      expect(truncateHistory(list, 1000)).toEqual(list);
+      // 回退口径恰等价旧字符阈值：7000 字符 → len/2 3500 token > 3000 触发
+      // → 头 round(7000×1500/3500)=3000 字符 + 尾 1000 字符 = 旧行为
+      const trimmed = trimToolOutputs([toolCall("x".repeat(7000))], {
+        newerToolCallRounds: 2,
+      });
+      expect((trimmed[0] as ToolCallBlock).output).toContain(
+        "[已截断 3000 字符]",
+      );
+      expect(() =>
+        requestBaselineTokens({
+          system: "s",
+          toolDefinitions: [],
+          history: list,
+        }),
+      ).not.toThrow();
+    });
   });
 });

@@ -1,13 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
+import { ensureTokenCounting, resetTokenCountingForTests } from "@tianshu/core";
 import type {
   MessageBlock,
   ToolCallBlock,
 } from "../../electron/domains/ai/chat/blocks";
 import {
-  TRIM_HEAD_CHARS,
+  TOOL_OUTPUT_TOKEN_BUDGETS,
   TRIM_RECENT_ROUNDS,
-  TRIM_TAIL_CHARS,
-  TRIM_THRESHOLD_CHARS,
   trimHistoryToolOutputs,
   trimToolOutputs,
 } from "../../electron/domains/ai/chat/tool-output-trim";
@@ -24,19 +23,42 @@ const toolCall = (
   output,
 });
 
-/** 头/中/尾字符可辨的超限输出（长度 = 阈值 + extra） */
+/**
+ * 头/中/尾字符可辨的超限输出（token 口径）：CJK 1 字符 1 token（o200k_base
+ * 实测），总 token = 总字符 → 等比折算的字符窗恰等于 token 预算
+ * （阈值 + extra - head - tail 为中段长度，extra 缺省 2000）
+ */
 const oversized = (extra = 2000) =>
-  "H".repeat(TRIM_HEAD_CHARS) +
-  "M".repeat(TRIM_THRESHOLD_CHARS + extra - TRIM_HEAD_CHARS - TRIM_TAIL_CHARS) +
-  "T".repeat(TRIM_TAIL_CHARS);
+  "字".repeat(TOOL_OUTPUT_TOKEN_BUDGETS[1]) +
+  "中".repeat(
+    TOOL_OUTPUT_TOKEN_BUDGETS[0] +
+      extra -
+      TOOL_OUTPUT_TOKEN_BUDGETS[1] -
+      TOOL_OUTPUT_TOKEN_BUDGETS[2],
+  ) +
+  "尾".repeat(TOOL_OUTPUT_TOKEN_BUDGETS[2]);
 
 /** 超限输出被移除的字符数（长度 - 头 - 尾） */
 const removedChars = (extra = 2000) =>
-  TRIM_THRESHOLD_CHARS + extra - TRIM_HEAD_CHARS - TRIM_TAIL_CHARS;
+  TOOL_OUTPUT_TOKEN_BUDGETS[0] +
+  extra -
+  TOOL_OUTPUT_TOKEN_BUDGETS[1] -
+  TOOL_OUTPUT_TOKEN_BUDGETS[2];
 
 const annotation = (removed: number) => `[已截断 ${removed} 字符]`;
 
-describe("trimToolOutputs 旧轮工具输出瘦身", () => {
+/**
+ * B4 批 Task 2：trim 阈值 token 化（6000/3000/1000 字符 → 3000/1500/500
+ * token）——本套件钉校准态（真 js-tiktoken）下的 token 算术；回退口径
+ * （未 init 时 countTextTokens=len/2，三档恰等价旧字符行为）由 core
+ * token-count.test.ts 组⑤钉
+ */
+describe("trimToolOutputs 旧轮工具输出瘦身（token 预算）", () => {
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
   it("非最近轮超限截断：头 + 动态字符数标注 + 尾（轮内全部超限块）", () => {
     const output = oversized();
     const blocks: MessageBlock[] = [
@@ -46,9 +68,9 @@ describe("trimToolOutputs 旧轮工具输出瘦身", () => {
     // 本消息之后已有 2 个工具轮 → 本消息非最近轮，块级超限全截
     const result = trimToolOutputs(blocks, { newerToolCallRounds: 2 });
     const expected =
-      "H".repeat(TRIM_HEAD_CHARS) +
+      "字".repeat(TOOL_OUTPUT_TOKEN_BUDGETS[1]) +
       `\n\n${annotation(removedChars())}\n\n` +
-      "T".repeat(TRIM_TAIL_CHARS);
+      "尾".repeat(TOOL_OUTPUT_TOKEN_BUDGETS[2]);
     expect(result[0]).toEqual({ ...toolCall("a", output), output: expected });
     expect(result[1]).toEqual({ ...toolCall("b", output), output: expected });
   });
@@ -70,9 +92,9 @@ describe("trimToolOutputs 旧轮工具输出瘦身", () => {
     expect(stillRecent[2]).toBe(blocks[2]);
   });
 
-  it("恰好阈值不截断", () => {
+  it("恰好阈值不截断（3000 token 整）", () => {
     const blocks: MessageBlock[] = [
-      toolCall("old", "x".repeat(TRIM_THRESHOLD_CHARS)),
+      toolCall("old", "字".repeat(TOOL_OUTPUT_TOKEN_BUDGETS[0])),
     ];
     const result = trimToolOutputs(blocks, { newerToolCallRounds: 2 });
     expect(result[0]).toBe(blocks[0]);
@@ -122,7 +144,12 @@ describe("trimToolOutputs 旧轮工具输出瘦身", () => {
   });
 });
 
-describe("trimHistoryToolOutputs 整段历史接线", () => {
+describe("trimHistoryToolOutputs 整段历史接线（token 预算）", () => {
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
   it("从尾数工具轮整条豁免：倒数第 3 个工具轮起截，入参 JSON 不动", () => {
     const history = [
       {
@@ -165,11 +192,11 @@ describe("trimHistoryToolOutputs 整段历史接线", () => {
     expect(oldMsg[1].output).toContain(annotation(removedChars()));
     expect((result[2].blocks as ToolCallBlock[])[0].output).toBe("ok");
     const newMsg = result[4].blocks as ToolCallBlock[];
-    expect(newMsg[0].output).toHaveLength(TRIM_THRESHOLD_CHARS + 2000);
-    expect(newMsg[1].output).toHaveLength(TRIM_THRESHOLD_CHARS + 2000);
+    expect(newMsg[0].output).toHaveLength(TOOL_OUTPUT_TOKEN_BUDGETS[0] + 2000);
+    expect(newMsg[1].output).toHaveLength(TOOL_OUTPUT_TOKEN_BUDGETS[0] + 2000);
     // 入参 JSON 字符串原样（DB 原文不动）
     expect(history.map((m) => m.blocks)).toEqual(snapshot);
-    expect(history[0].blocks).toContain("MMM");
+    expect(history[0].blocks).toContain("中中中");
   });
 
   it("解析失败的畸形 blocks 容错为空数组", () => {
@@ -199,16 +226,14 @@ describe("trimHistoryToolOutputs 整段历史接线", () => {
     // 从尾数工具轮：new-a 为第 1 轮，old-a 为第 2 轮 → 仍豁免
     // （若误按消息数计，old-a 会成第 3 轮被误截）
     expect((result[0].blocks as ToolCallBlock[])[0].output).toHaveLength(
-      TRIM_THRESHOLD_CHARS + 2000,
+      TOOL_OUTPUT_TOKEN_BUDGETS[0] + 2000,
     );
   });
 });
 
 describe("常量集中可调", () => {
-  it("导出阈值/头尾/最近轮常量", () => {
-    expect(TRIM_THRESHOLD_CHARS).toBe(6000);
-    expect(TRIM_HEAD_CHARS).toBe(3000);
-    expect(TRIM_TAIL_CHARS).toBe(1000);
+  it("导出 token 预算/最近轮常量", () => {
+    expect([...TOOL_OUTPUT_TOKEN_BUDGETS]).toEqual([3000, 1500, 500]);
     expect(TRIM_RECENT_ROUNDS).toBe(2);
   });
 });

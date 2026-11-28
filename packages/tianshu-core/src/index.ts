@@ -11,6 +11,11 @@
  *   + zod/date-fns（graph-schema/schedule-schema，GA-T2）+ 包内相对
  *   （闭包自洽准入，RC-T3/T4、GA-T2）。
  */
+// B4 批（prompt caching + 精确 token 计数 §6 项 1）：js-tiktoken 基线
+// 计数 + per-model-family usage 回读 EMA 校准（校准比率应用面在消费方；
+// estimateTokens 退化口径单源在 token-estimate，经 history-truncate
+// re-export——两路径不同名导出，无 barrel 星导冲突）
+export * from "./token-count";
 export * from "./blocks";
 export * from "./monitor-events";
 export * from "./monitor-stats";

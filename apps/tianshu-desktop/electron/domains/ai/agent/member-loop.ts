@@ -30,7 +30,7 @@
  */
 import {
   NESTED_AGENT_EVENT_TAG,
-  estimateTokens,
+  countTextTokens,
   runChatStream,
   type ToolBinder,
 } from "@tianshu/core";
@@ -240,7 +240,9 @@ export async function runMemberAgent(
   const breaker = new AbortController();
   const signal = combineAbortSignals([host.abortSignal, breaker.signal]);
   // 预算记账：system+任务输入一次性计入，流式增量随 chunk 累计
-  let usedTokens = estimateTokens(member.systemPrompt) + estimateTokens(prompt);
+  // （B4 批 Task 2：计量换 countTextTokens 校准基线）
+  let usedTokens =
+    countTextTokens(member.systemPrompt) + countTextTokens(prompt);
   // 本成员发起的审批行（收敛时逐个 settle 清理，防悬挂残留）
   const initiatedApprovals = new Set<string>();
   const memberAgent: AgentStreamOptions = {
@@ -306,12 +308,12 @@ export async function runMemberAgent(
   };
   const onChunk = (chunk: ChatStreamChunk): void => {
     if (chunk.type === "text-delta" || chunk.type === "reasoning-delta") {
-      usedTokens += estimateTokens(chunk.text);
+      usedTokens += countTextTokens(chunk.text);
     } else if (
       chunk.type === "tool-update" &&
       typeof chunk.output === "string"
     ) {
-      usedTokens += estimateTokens(chunk.output) + TOOL_CALL_OVERHEAD_TOKENS;
+      usedTokens += countTextTokens(chunk.output) + TOOL_CALL_OVERHEAD_TOKENS;
     }
     if (usedTokens > budgetLimit) {
       breaker.abort();

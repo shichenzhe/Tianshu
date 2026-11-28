@@ -42,6 +42,13 @@ export interface UitestCaseRow {
   enabled: boolean;
   /** 登录态文件相对路径（数据根 uitest/ 下，内容不落库） */
   storageStateRelPath: string | null;
+  /** 登录态凭据引用（三期 vault，credentialRecord 行 id；null=未挂凭据）。
+   *  发布拒发前置 R62/R73 的 UI 预检判定源 */
+  credentialId: number | null;
+  /** 中心共享用例库关联 id（四期：非空=已发布/已拉取的只读缓存行，编辑/
+   *  删除入口移除、须走团队区；null=私有可编辑）。发布面 casePublishToTeam
+   *  成功后由主进程回填 */
+  centralId: string | null;
   createdBySessionId: number | null;
   createdAt: string;
   updatedAt: string;
@@ -336,5 +343,38 @@ export class UitestApi {
     content: string,
   ): Promise<string | null> {
     return invoke<string | null>("uitest:exportSpec", defaultName, content);
+  }
+
+  // —— 中心用例库编排三通道（四期二线 T5 前端消费，spec §3/§6）：拒发
+  //    前置/载荷收窄/centralId 回填全在主进程（R62/R73），UI 只做预检
+  //    双层与 toast 分流 ——
+
+  /** 发布到团队（R61）：成功返回 centralId+首版 version（本地行已回填
+   *  centralId——UI 失效列表即得只读行）；登录态/空 baseUrl 由主进程
+   *  再拦（UI 预检先行分流两文案） */
+  static async casePublishToTeam(
+    caseId: number,
+    connId: string,
+  ): Promise<{ centralId: string; version: number }> {
+    return invoke("uitest:casePublishToTeam", { caseId, connId });
+  }
+
+  /** 拉取到本地（R68 幂等双用途）：团队区入口后续接线预留（本面板当前
+   *  消费发布/同步两面）；新建/刷新分支由主进程 upsertCentralCache 收口 */
+  static async casePullFromTeam(input: {
+    centralCaseId: string;
+    connId: string;
+    workspaceId: number;
+  }): Promise<{ caseId: number; created: boolean }> {
+    return invoke("uitest:casePullFromTeam", input);
+  }
+
+  /** 从团队同步（R67/R68）：detached=true=中心已删（本地行已恢复私有
+   *  可编辑，UI toast 后失效列表即得）；成功为五字段权威刷新 */
+  static async caseSyncFromTeam(
+    caseId: number,
+    connId: string,
+  ): Promise<{ synced: boolean; detached: boolean }> {
+    return invoke("uitest:caseSyncFromTeam", { caseId, connId });
   }
 }

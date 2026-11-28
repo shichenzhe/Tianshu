@@ -1,0 +1,738 @@
+// src-react/domains/ai/uitest/components/TeamLibraryPanel.tsx
+/**
+ * 团队用例库面板（uitest 四期二线 T5，spec §6，用例库页「团队」tab 载体）：
+ * - 内嵌连接选择器（R72）：列连接注册表中已配置 memberAk 的连接（ TeamPanel
+ *   先例——uitest 页无连接概念），恰一条自动选中并隐藏选择器
+ * - 五态门控（绑定所选连接的运行时 capability 与 teamInfo）：未连接 / 无
+ *   caseLibrary 能力（入口全隐零报错——能力门先于 teamInfo 探测，旧 server
+ *   零请求；判定用连接运行时上报值，勿 import CAPABILITIES 常量）/ 未认领 /
+ *   已注册（列表+详情+编辑+版本历史）/ 无效身份（claimed 无 role）
+ * - 列表行：名/版本/最近修改人/「<显示名> 正在编辑」软锁徽标（R63 非排他，
+ *   列表 editing 与 lease occupant 同源）
+ * - 详情=复用既有展示件（StepTimeline 只读时间线 + parseStepsError 校验
+ *   + Textarea 编辑，CaseDetailView 同款 primitives）对中心行 CRUD：保存走
+ *   update {id, expectedVersion: 当前 version}，409（CaseVersionConflictError）
+ *   → toast「已被 <lastModifiedBy> 更新为 v<version>」+ 失效详情刷新重试
+ *   （乐观锁 R63/R71）；版本历史=列表+回滚按钮（带当前 version 作
+ *   expectedVersion，R66/R71）
+ * - 软锁生命周期：进编辑面 lease acquire → 心跳（45s≤60s，租约 TTL 90s）
+ *   → 卸载 release（退出编辑/换详情/面板卸载）；lease 返回他人 occupant →
+ *   「<显示名> 正在编辑」徽标，非排他不阻断
+ * - 本地面（发布/同步/只读徽标）在 CaseListView，与此面板独立——无能力仅
+ *   隐团队面，本地私有库照常
+ */
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  ArrowLeft,
+  CircleAlert,
+  History,
+  Loader2,
+  Pencil,
+  RefreshCw,
+  Undo2,
+  Users,
+} from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import ServerApi, {
+  type ConnectionView,
+} from "@/domains/ai/server/api/server.api";
+import TeamApi from "@/domains/ai/server/api/team.api";
+import CaseLibraryApi, {
+  type CentralCaseDetail,
+  type CentralCaseSummary,
+  CaseVersionConflictError,
+} from "../api/case-library.api";
+import { countSteps, parseStepsError } from "../lib/display";
+import StepTimeline from "./StepTimeline";
+
+/** 心跳间隔（≤60s 规则上限内取 45s——被控端租约 TTL 90s，一次丢拍不断租） */
+const LEASE_HEARTBEAT_MS = 45_000;
+
+export interface TeamLibraryPanelProps {
+  /** 「在团队区打开」跳转焦点（CaseListView 发布行携带）：列表到手后命中
+   *  即自动开详情并回调消费，避免往返残留重复触发 */
+  focusCaseId?: string | null;
+  /** 焦点消费回调（UitestView 清空 focus 态） */
+  onFocusConsumed?: () => void;
+}
+
+/** 面板展示相位（五态 + 加载/失败中间态） */
+type TeamPhase =
+  | "disconnected"
+  | "no-capability"
+  | "loading"
+  | "load-error"
+  | "unclaimed"
+  | "invalid-identity"
+  | "registered";
+
+/** 已注册团队用例行（名/版本/修改人/软锁徽标；行点击开详情） */
+function CentralCaseRow({
+  row,
+  onOpen,
+}: {
+  row: CentralCaseSummary;
+  onOpen: () => void;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid={`team-case-row-${row.id}`}
+      className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-primary-subtle"
+      onClick={onOpen}
+    >
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
+          {row.name}
+          {row.editing !== null && (
+            <Badge
+              data-testid="team-lease-badge"
+              variant="outline"
+              className="border-primary/30 px-1.5 py-0 font-medium text-primary"
+            >
+              {t("uitest:team.editingBadge", {
+                name: row.editing.displayName,
+              })}
+            </Badge>
+          )}
+        </p>
+        <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
+          <span>{t("uitest:team.versionLabel", { version: row.version })}</span>
+          <span>
+            {t("uitest:team.lastModifiedBy", { name: row.lastModifiedBy })}
+          </span>
+          <span>{formatDateTime(row.lastModifiedAt)}</span>
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** 步骤编辑器（CaseDetailView 同款 primitives：Textarea + parseStepsError
+ *  即时校验；保存走 update 带当前 version 作 expectedVersion）。软锁生命
+ *  周期挂本组件：进面 acquire（他人占用 → occupant 徽标，非排他不阻断）
+ *  → 心跳续租 → 卸载 release */
+function CentralCaseEditor({
+  connId,
+  detail,
+  onSaved,
+  onConflict,
+  onCancel,
+}: {
+  connId: string;
+  detail: CentralCaseDetail;
+  onSaved: () => void;
+  onConflict: () => void;
+  onCancel: () => void;
+}) {
+  const { t } = useTranslation(["uitest", "common"]);
+  const [draft, setDraft] = useState(detail.stepsJson);
+  const [saving, setSaving] = useState(false);
+  const [occupant, setOccupant] = useState<{
+    displayName: string;
+    since: string;
+  } | null>(null);
+
+  useEffect(() => {
+    let gone = false;
+    CaseLibraryApi.lease(detail.id, connId)
+      .then((r) => {
+        if (!gone && r.occupant !== null) setOccupant(r.occupant);
+      })
+      .catch(() => {});
+    const timer = setInterval(() => {
+      CaseLibraryApi.leaseHeartbeat(detail.id, connId).catch(() => {});
+    }, LEASE_HEARTBEAT_MS);
+    return () => {
+      gone = true;
+      clearInterval(timer);
+      CaseLibraryApi.leaseRelease(detail.id, connId).catch(() => {});
+    };
+  }, [detail.id, connId]);
+
+  async function handleSave() {
+    if (parseStepsError(draft) !== null) return;
+    setSaving(true);
+    try {
+      await CaseLibraryApi.update(
+        {
+          id: detail.id,
+          expectedVersion: detail.version,
+          patch: { stepsJson: draft },
+        },
+        connId,
+      );
+      toast.success(t("uitest:team.stepsSaved"));
+      onSaved();
+    } catch (e) {
+      if (e instanceof CaseVersionConflictError) {
+        toast.error(
+          t("uitest:team.conflict", {
+            name: e.lastModifiedBy,
+            version: e.version,
+          }),
+        );
+        onConflict();
+      } else {
+        toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
+      }
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const draftErr = parseStepsError(draft);
+  return (
+    <div data-testid="team-case-editor" className="space-y-2">
+      {occupant !== null && (
+        <Badge
+          data-testid="team-editor-lease-badge"
+          variant="outline"
+          className="border-primary/30 px-1.5 py-0 font-medium text-primary"
+        >
+          {t("uitest:team.editingBadge", { name: occupant.displayName })}
+        </Badge>
+      )}
+      <Textarea
+        value={draft}
+        aria-label={t("uitest:detail.editSteps")}
+        className="min-h-64 font-mono text-xs"
+        onChange={(e) => setDraft(e.target.value)}
+      />
+      {draftErr !== null && (
+        <p className="text-sm text-destructive">
+          {t("uitest:create.stepsInvalid", { message: draftErr })}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          {t("common:cancel")}
+        </Button>
+        <Button
+          size="sm"
+          disabled={draftErr !== null || saving}
+          onClick={() => void handleSave()}
+        >
+          {saving ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            t("uitest:detail.save")
+          )}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** 版本历史（versions 倒序快照链）：列表 + 行内回滚（目标版快照为新
+ *  version 追加，乐观锁同 update——expectedVersion 带当前 version）。
+ *  回滚只还原版本表列集（name/baseUrl/stepsJson），按钮文案不含「还原
+ *  全部字段」语义 */
+function VersionHistorySection({
+  connId,
+  caseId,
+  currentVersion,
+}: {
+  connId: string;
+  caseId: string;
+  currentVersion: number;
+}) {
+  const { t } = useTranslation(["uitest", "common"]);
+  const queryClient = useQueryClient();
+  const [rolling, setRolling] = useState<number | null>(null);
+  const versionsQuery = useQuery({
+    queryKey: ["uitest", "centralCaseVersions", connId, caseId],
+    queryFn: () => CaseLibraryApi.versions(caseId, connId),
+  });
+
+  const handleRollback = async (targetVersion: number) => {
+    setRolling(targetVersion);
+    try {
+      const next = await CaseLibraryApi.rollback(
+        { caseId, targetVersion, expectedVersion: currentVersion },
+        connId,
+      );
+      toast.success(t("uitest:team.rollbackOk", { version: next.version }));
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "centralCaseVersions", connId, caseId],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "centralCase", connId, caseId],
+      });
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "centralCases", connId],
+      });
+    } catch (e) {
+      if (e instanceof CaseVersionConflictError) {
+        toast.error(
+          t("uitest:team.conflict", {
+            name: e.lastModifiedBy,
+            version: e.version,
+          }),
+        );
+        await queryClient.invalidateQueries({
+          queryKey: ["uitest", "centralCase", connId, caseId],
+        });
+      } else {
+        toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
+      }
+    } finally {
+      setRolling(null);
+    }
+  };
+
+  return (
+    <div className="space-y-1.5">
+      <h3 className="text-sm font-medium text-foreground">
+        <History className="mr-1 inline h-4 w-4 text-muted-foreground" />
+        {t("uitest:team.versionsTitle")}
+      </h3>
+      {versionsQuery.isError ? (
+        <p className="text-sm text-destructive">
+          {t("uitest:team.versionsLoadFailed", {
+            message: mapIpcError(versionsQuery.error),
+          })}
+        </p>
+      ) : versionsQuery.isPending ? (
+        <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          {t("common:loading")}
+        </div>
+      ) : versionsQuery.data.length === 0 ? (
+        <p className="py-2 text-sm text-muted-foreground">
+          {t("uitest:team.versionsEmpty")}
+        </p>
+      ) : (
+        versionsQuery.data.map((row) => (
+          <div
+            key={row.version}
+            data-testid={`team-version-row-${row.version}`}
+            className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm hover:bg-primary-subtle"
+          >
+            <Badge
+              variant="outline"
+              className="border-primary/30 px-1.5 py-0 font-medium text-primary"
+            >
+              {t("uitest:team.versionLabel", { version: row.version })}
+            </Badge>
+            <span className="min-w-0 flex-1 truncate text-foreground">
+              {row.name}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {t("uitest:team.lastModifiedBy", { name: row.modifiedBy })} ·{" "}
+              {formatDateTime(row.modifiedAt)}
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              aria-label={t("uitest:team.rollbackButton")}
+              disabled={rolling !== null}
+              onClick={() => void handleRollback(row.version)}
+            >
+              {rolling === row.version ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Undo2 className="h-3.5 w-3.5" />
+              )}
+              {t("uitest:team.rollbackButton")}
+            </Button>
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+/** 中心用例详情（复用只读 StepTimeline + 编辑器切换）：信息行
+ *  （baseUrl/版本/最近修改人）+ 步骤区 + 版本历史 */
+function CentralCaseDetailSection({
+  connId,
+  caseId,
+  onBack,
+}: {
+  connId: string;
+  caseId: string;
+  onBack: () => void;
+}) {
+  const { t } = useTranslation(["uitest", "common"]);
+  const queryClient = useQueryClient();
+  const [editing, setEditing] = useState(false);
+  const detailQuery = useQuery({
+    queryKey: ["uitest", "centralCase", connId, caseId],
+    queryFn: () => CaseLibraryApi.get(caseId, connId),
+    retry: false,
+  });
+
+  const refreshAll = useCallback(async () => {
+    await queryClient.invalidateQueries({
+      queryKey: ["uitest", "centralCase", connId, caseId],
+    });
+    await queryClient.invalidateQueries({
+      queryKey: ["uitest", "centralCaseVersions", connId, caseId],
+    });
+    await queryClient.invalidateQueries({
+      queryKey: ["uitest", "centralCases", connId],
+    });
+  }, [queryClient, connId, caseId]);
+
+  if (detailQuery.isError) {
+    return (
+      <div className="flex flex-col items-center gap-2 py-6">
+        <p className="text-sm text-destructive">
+          {t("uitest:team.listLoadFailed", {
+            message: mapIpcError(detailQuery.error),
+          })}
+        </p>
+        <Button
+          variant="outline"
+          size="sm"
+          className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          onClick={() => void detailQuery.refetch()}
+        >
+          <RefreshCw className="mr-1 h-3.5 w-3.5" />
+          {t("uitest:list.retry")}
+        </Button>
+      </div>
+    );
+  }
+  const detail = detailQuery.data;
+  if (detail === undefined) {
+    return (
+      <div className="flex justify-center py-6">
+        <Loader2 className="h-5 w-5 animate-spin text-primary" />
+      </div>
+    );
+  }
+  return (
+    <div data-testid="team-case-detail" className="space-y-3">
+      <div className="flex items-center gap-2">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          aria-label={t("uitest:detail.back")}
+          onClick={onBack}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          {t("uitest:detail.back")}
+        </Button>
+        <h3 className="truncate text-sm font-semibold text-foreground">
+          {detail.name}
+        </h3>
+        {detail.editing !== null && (
+          <Badge
+            variant="outline"
+            className="border-primary/30 px-1.5 py-0 font-medium text-primary"
+          >
+            {t("uitest:team.editingBadge", {
+              name: detail.editing.displayName,
+            })}
+          </Badge>
+        )}
+      </div>
+      <div className="space-y-1 rounded-lg border border-border/50 p-3 text-xs text-muted-foreground">
+        <p>
+          {t("uitest:team.infoBaseUrl")}：{detail.baseUrl}
+        </p>
+        <p className="flex flex-wrap gap-x-3">
+          <span>
+            {t("uitest:team.infoVersion")}：
+            {t("uitest:team.versionLabel", { version: detail.version })}
+          </span>
+          <span>
+            {t("uitest:team.infoLastModifiedBy")}：{detail.lastModifiedBy}
+          </span>
+          <span>{formatDateTime(detail.lastModifiedAt)}</span>
+        </p>
+      </div>
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h3 className="text-sm font-medium text-foreground">
+            {t("uitest:detail.stepsTitle")}
+            <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+              {t("uitest:detail.stepsCount", {
+                count: countSteps(detail.stepsJson),
+              })}
+            </span>
+          </h3>
+          {!editing && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              onClick={() => setEditing(true)}
+            >
+              <Pencil className="h-4 w-4" />
+              {t("uitest:detail.editSteps")}
+            </Button>
+          )}
+        </div>
+        {editing ? (
+          <CentralCaseEditor
+            connId={connId}
+            detail={detail}
+            onSaved={() => {
+              setEditing(false);
+              void refreshAll();
+            }}
+            onConflict={() => void refreshAll()}
+            onCancel={() => setEditing(false)}
+          />
+        ) : (
+          <StepTimeline stepsJson={detail.stepsJson} />
+        )}
+      </div>
+      <VersionHistorySection
+        connId={connId}
+        caseId={detail.id}
+        currentVersion={detail.version}
+      />
+    </div>
+  );
+}
+
+export default function TeamLibraryPanel({
+  focusCaseId,
+  onFocusConsumed,
+}: TeamLibraryPanelProps) {
+  const { t } = useTranslation(["uitest", "common"]);
+  const [selectedConnId, setSelectedConnId] = useState<string | null>(null);
+  const [openCaseId, setOpenCaseId] = useState<string | null>(null);
+
+  const connsQuery = useQuery({
+    // 与主机页连接注册表同键同源（ServerConsoleView 同款查询），缓存共享
+    queryKey: ["server", "connections"],
+    queryFn: () => ServerApi.listConnections(),
+    refetchInterval: 5_000,
+  });
+  /** 已配置成员身份的连接（R72 选择器候选） */
+  const teamConns = useMemo(
+    () =>
+      (connsQuery.data?.connections ?? []).filter(
+        (c) => typeof c.memberAk === "string" && c.memberAk.length > 0,
+      ),
+    [connsQuery.data],
+  );
+  // 恰一条自动选中并隐藏选择器（R72）；多条/零条等显式交互
+  useEffect(() => {
+    if (selectedConnId === null && teamConns.length === 1) {
+      setSelectedConnId(teamConns[0].id);
+    }
+  }, [teamConns, selectedConnId]);
+  const selectedConn = teamConns.find((c) => c.id === selectedConnId) ?? null;
+  const connected = selectedConn !== null && selectedConn.state === "connected";
+  // capability 判定用连接运行时上报值（R70；TeamPanel/主机页同款判定法，
+  // 勿 import CAPABILITIES 常量）——无能力仅隐团队面且零请求（Review
+  // Focus 5：能力门先于 teamInfo 探测，旧 server 零报错）
+  const capable =
+    connected && (selectedConn?.capabilities ?? []).includes("caseLibrary");
+
+  const infoQuery = useQuery({
+    queryKey: ["uitest", "teamInfo", selectedConnId],
+    queryFn: () => TeamApi.teamInfo(selectedConnId as string),
+    enabled: capable,
+    retry: false,
+  });
+  const phase: TeamPhase = !capable
+    ? connected
+      ? "no-capability"
+      : "disconnected"
+    : infoQuery.isPending
+      ? "loading"
+      : infoQuery.isError
+        ? "load-error"
+        : !infoQuery.data.claimed
+          ? "unclaimed"
+          : infoQuery.data.role === undefined
+            ? "invalid-identity"
+            : "registered";
+
+  const listQuery = useQuery({
+    queryKey: ["uitest", "centralCases", selectedConnId],
+    queryFn: () => CaseLibraryApi.list(selectedConnId as string),
+    enabled: phase === "registered",
+  });
+
+  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 UitestView
+  // 清空 focus 态，往返不残留）
+  useEffect(() => {
+    if (
+      typeof focusCaseId === "string" &&
+      focusCaseId.length > 0 &&
+      listQuery.data?.some((c) => c.id === focusCaseId)
+    ) {
+      setOpenCaseId(focusCaseId);
+      onFocusConsumed?.();
+    }
+  }, [focusCaseId, listQuery.data, onFocusConsumed]);
+
+  const backToList = useCallback(() => setOpenCaseId(null), []);
+
+  return (
+    <section
+      data-testid="team-library-panel"
+      className="flex flex-1 flex-col gap-2 overflow-y-auto p-3"
+    >
+      {/* 连接选择器（R72）：多条 memberAk 连接才现身；恰一条自动选中全隐 */}
+      {teamConns.length > 1 && (
+        <div className="flex items-center gap-2">
+          <Label className="text-xs text-muted-foreground">
+            {t("uitest:team.selectLabel")}
+          </Label>
+          <Select
+            value={selectedConnId ?? ""}
+            onValueChange={(v) => {
+              setSelectedConnId(v);
+              setOpenCaseId(null);
+            }}
+          >
+            <SelectTrigger className="h-8 w-56">
+              <SelectValue placeholder={t("uitest:team.selectPlaceholder")} />
+            </SelectTrigger>
+            {/* 弹层边框/圆角/阴影由 ui/select.tsx 基类默认携带（border-border/50
+                rounded-lg shadow-lg），此处零叠加 */}
+            <SelectContent>
+              {teamConns.map((c: ConnectionView) => (
+                <SelectItem key={c.id} value={c.id}>
+                  {c.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
+
+      {phase === "disconnected" && (
+        <p
+          data-testid="team-state-disconnected"
+          className="py-6 text-center text-sm text-muted-foreground"
+        >
+          {t("uitest:team.disconnected")}
+        </p>
+      )}
+      {phase === "no-capability" && (
+        <p
+          data-testid="team-state-no-capability"
+          className="py-6 text-center text-sm text-muted-foreground"
+        >
+          {t("uitest:team.noCapability")}
+        </p>
+      )}
+      {phase === "loading" && (
+        <div className="flex flex-1 items-center justify-center py-6 text-sm text-muted-foreground">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          {t("common:loading")}
+        </div>
+      )}
+      {phase === "load-error" && (
+        <div className="flex flex-col items-center gap-2 py-6">
+          <CircleAlert className="h-8 w-8 text-destructive/60" />
+          <p className="text-sm text-destructive">
+            {t("uitest:team.loadFailed", {
+              message: mapIpcError(infoQuery.error),
+            })}
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            onClick={() => void infoQuery.refetch()}
+          >
+            <RefreshCw className="mr-1 h-3.5 w-3.5" />
+            {t("uitest:list.retry")}
+          </Button>
+        </div>
+      )}
+      {phase === "unclaimed" && (
+        <p
+          data-testid="team-state-unclaimed"
+          className="py-6 text-center text-sm text-muted-foreground"
+        >
+          <Users className="mb-1 h-8 w-8 text-muted-foreground/50" />
+          <br />
+          {t("uitest:team.unclaimed")}
+        </p>
+      )}
+      {phase === "invalid-identity" && (
+        <p
+          data-testid="team-state-invalid-identity"
+          className="py-6 text-center text-sm text-muted-foreground"
+        >
+          {t("uitest:team.invalidIdentity")}
+        </p>
+      )}
+      {phase === "registered" && selectedConnId !== null && (
+        <div className="flex flex-1 flex-col gap-2">
+          <div className="flex items-center justify-end">
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              onClick={() => void listQuery.refetch()}
+            >
+              <RefreshCw
+                className={`mr-1 h-4 w-4 ${listQuery.isFetching ? "animate-spin" : ""}`}
+              />
+              {t("uitest:list.refreshButton")}
+            </Button>
+          </div>
+          {openCaseId !== null ? (
+            <CentralCaseDetailSection
+              connId={selectedConnId}
+              caseId={openCaseId}
+              onBack={backToList}
+            />
+          ) : listQuery.isError ? (
+            <div className="flex flex-col items-center gap-2 py-6">
+              <CircleAlert className="h-8 w-8 text-destructive/60" />
+              <p className="text-sm text-destructive">
+                {t("uitest:team.listLoadFailed", {
+                  message: mapIpcError(listQuery.error),
+                })}
+              </p>
+              <Button
+                variant="outline"
+                size="sm"
+                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                onClick={() => void listQuery.refetch()}
+              >
+                {t("uitest:list.retry")}
+              </Button>
+            </div>
+          ) : (listQuery.data ?? []).length === 0 ? (
+            <p
+              data-testid="team-cases-empty"
+              className="py-6 text-center text-sm text-muted-foreground"
+            >
+              {t("uitest:team.empty")}
+            </p>
+          ) : (
+            (listQuery.data ?? []).map((row) => (
+              <CentralCaseRow
+                key={row.id}
+                row={row}
+                onOpen={() => setOpenCaseId(row.id)}
+              />
+            ))
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

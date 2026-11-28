@@ -6,7 +6,8 @@
   "tabs": {
     "label": "UI 测试分区",
     "cases": "用例",
-    "credentials": "凭据"
+    "credentials": "凭据",
+    "team": "团队"
   },
   "credentials": {
     "empty": "暂无凭据，会话内用例保存登录态时自动归集",
@@ -41,7 +42,17 @@
     "noRun": "未运行",
     "toastDeleted": "用例已删除",
     "toastRunDone": "重放完成：{{status}}",
-    "actionFailed": "操作失败：{{message}}"
+    "actionFailed": "操作失败：{{message}}",
+    "publishButton": "发布到团队",
+    "publishOk": "已发布到团队",
+    "publishBlockedCredential": "带登录态的用例暂不能发布：团队凭据线待接入",
+    "publishBlockedBaseUrl": "请先补全入口地址（baseUrl）再发布到团队",
+    "publishNoConnection": "未连接团队主机，请先在「主机」页连接带成员身份的无头端",
+    "teamReadonlyBadge": "团队只读",
+    "openInTeamButton": "在团队区打开",
+    "syncButton": "从团队同步",
+    "toastSynced": "已同步团队最新版本",
+    "toastDetached": "中心已删，已恢复私有可编辑"
   },
   "create": {
     "title": "新建用例",
@@ -116,6 +127,31 @@
     "running": "运行中",
     "waiting": "等待帧…",
     "frameAlt": "重放实时画面"
+  },
+  "team": {
+    "selectLabel": "团队连接",
+    "selectPlaceholder": "选择团队连接",
+    "disconnected": "尚未连接团队主机——请先在「主机」页为连接配置成员身份并连接",
+    "noCapability": "当前主机未提供中心用例库能力，请升级对端无头端",
+    "unclaimed": "该主机尚未认领团队——请先在「主机」页团队面板完成认领或加入",
+    "invalidIdentity": "本机成员身份无效——请在「主机」页团队面板重新加入团队",
+    "loadFailed": "团队状态加载失败：{{message}}",
+    "empty": "团队区暂无共享用例",
+    "listLoadFailed": "团队用例列表加载失败：{{message}}",
+    "versionLabel": "v{{version}}",
+    "lastModifiedBy": "修改人 {{name}}",
+    "editingBadge": "「{{name}}」正在编辑",
+    "infoBaseUrl": "入口地址",
+    "infoVersion": "版本",
+    "infoLastModifiedBy": "最近修改人",
+    "stepsSaved": "团队用例已保存",
+    "conflict": "已被 {{name}} 更新为 v{{version}}",
+    "actionFailed": "操作失败：{{message}}",
+    "versionsTitle": "版本历史",
+    "versionsEmpty": "暂无版本记录",
+    "versionsLoadFailed": "版本历史加载失败：{{message}}",
+    "rollbackButton": "回滚到此版本",
+    "rollbackOk": "已回滚到 v{{version}}"
   },
   "heal": {
     "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。",

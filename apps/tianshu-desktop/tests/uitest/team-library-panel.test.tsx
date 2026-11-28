@@ -1,0 +1,428 @@
+// @vitest-environment jsdom
+/**
+ * TeamLibraryPanel 团队用例库面板回归（uitest 四期二线 T5，spec §6）：
+ * - 五态各渲染：未连接（无 memberAk 连接）/ 无 caseLibrary 能力（零报错
+ *   ——teamInfo 与团队列表零调用）/ 未认领 / 已注册（列表行：名/版本/
+ *   修改人/软锁徽标）/ 无效身份
+ * - 连接选择器（R72）：多条 memberAk 连接可选；恰一条自动选中且选择器隐藏
+ * - 详情编辑：保存走 update {id, expectedVersion: 当前 version}；409
+ *   （CaseVersionConflictError）→ toast 含 lastModifiedBy+version + 详情
+ *   刷新重试（保持编辑态）
+ * - 版本历史：回滚调用形状 {caseId, targetVersion, expectedVersion: 当前 version}
+ * - 软锁（R63 非排他）：进编辑 lease acquire → 心跳（≤60s）→ 卸载 release
+ *   三调用；lease 返回 occupant → 「<显示名> 正在编辑」徽标；列表行
+ *   editing 同源徽标
+ * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
+ * sonner——真实 i18n（zh-CN）据文案断言。
+ */
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import "../../src-react/i18n";
+import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
+import ServerApi from "../../src-react/domains/ai/server/api/server.api";
+import TeamApi from "../../src-react/domains/ai/server/api/team.api";
+import CaseLibraryApi, {
+  type CentralCaseDetail,
+  type CentralCaseSummary,
+  type CentralCaseVersionRow,
+  CaseVersionConflictError,
+} from "../../src-react/domains/ai/uitest/api/case-library.api";
+import { toast } from "sonner";
+import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
+
+// Radix Select 交互桩（team-panel.test / create-task-project.test 先例）
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => {};
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+vi.mock(
+  "../../src-react/domains/ai/server/api/server.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/server/api/server.api")
+      >();
+    return {
+      ...actual,
+      default: { ...actual.default, listConnections: vi.fn() },
+    };
+  },
+);
+
+vi.mock("../../src-react/domains/ai/server/api/team.api", () => ({
+  default: { teamInfo: vi.fn() },
+}));
+
+vi.mock(
+  "../../src-react/domains/ai/uitest/api/case-library.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/uitest/api/case-library.api")
+      >();
+    return {
+      ...actual,
+      default: {
+        ...actual.default,
+        list: vi.fn(),
+        get: vi.fn(),
+        versions: vi.fn(),
+        create: vi.fn(),
+        update: vi.fn(),
+        delete: vi.fn(),
+        rollback: vi.fn(),
+        lease: vi.fn(),
+        leaseHeartbeat: vi.fn(),
+        leaseRelease: vi.fn(),
+      },
+    };
+  },
+);
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+// —— 文案锚（真实 zh-CN 资源；实现侧 i18n key 与此一一对应） ——
+const COPY = {
+  disconnected: "尚未连接团队主机——请先在「主机」页为连接配置成员身份并连接",
+  noCapability: "当前主机未提供中心用例库能力，请升级对端无头端",
+  unclaimed: "该主机尚未认领团队——请先在「主机」页团队面板完成认领或加入",
+  invalidIdentity: "本机成员身份无效——请在「主机」页团队面板重新加入团队",
+  editingBadge: "「王五」正在编辑",
+  conflict: "已被 王五 更新为 v3",
+  rollbackButton: "回滚到此版本",
+};
+
+function conn(over: Partial<ConnectionView> = {}): ConnectionView {
+  return {
+    id: "c1",
+    name: "团队无头端",
+    mode: "direct",
+    baseUrl: "http://127.0.0.1:3000",
+    state: "connected",
+    capabilities: ["chat", "team", "caseLibrary"],
+    memberAk: "ak-1",
+    ...over,
+  } as ConnectionView;
+}
+
+function centralCase(
+  p: Partial<CentralCaseSummary> & Pick<CentralCaseSummary, "id" | "name">,
+): CentralCaseSummary {
+  return {
+    baseUrl: "https://a.test",
+    description: null,
+    tagsJson: null,
+    version: 3,
+    createdBy: "张三",
+    lastModifiedBy: "李四",
+    lastModifiedAt: "2026-11-28T00:00:00.000Z",
+    editing: null,
+    ...p,
+  };
+}
+
+function centralDetail(
+  p: Partial<CentralCaseDetail> & Pick<CentralCaseDetail, "id" | "name">,
+): CentralCaseDetail {
+  return {
+    ...centralCase(p),
+    stepsJson: '[{"kind":"goto","url":"/login"}]',
+  };
+}
+
+function versionRow(
+  p: Partial<CentralCaseVersionRow> & Pick<CentralCaseVersionRow, "version">,
+): CentralCaseVersionRow {
+  return {
+    name: "登录冒烟",
+    baseUrl: "https://a.test",
+    modifiedBy: "张三",
+    modifiedAt: "2026-11-27T00:00:00.000Z",
+    ...p,
+  };
+}
+
+function renderPanel(
+  props: {
+    focusCaseId?: string | null;
+    onFocusConsumed?: () => void;
+  } = {},
+) {
+  return render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <TeamLibraryPanel {...props} />
+    </QueryClientProvider>,
+  );
+}
+
+/** Radix Select 选项切换（create-task-project.test 先例） */
+async function selectOption(trigger: HTMLElement, optionName: string) {
+  fireEvent.pointerDown(trigger, {
+    button: 0,
+    ctrlKey: false,
+    pointerType: "mouse",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+}
+
+/** 微任务冲刷（fake timers 段内替代 waitFor） */
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+const DEFAULT_DETAIL = centralDetail({ id: "cc-1", name: "登录冒烟" });
+
+beforeEach(() => {
+  vi.mocked(ServerApi.listConnections)
+    .mockReset()
+    .mockResolvedValue({
+      activeConnId: null,
+      connections: [conn()],
+    });
+  vi.mocked(TeamApi.teamInfo)
+    .mockReset()
+    .mockResolvedValue({ claimed: true, role: "member" });
+  vi.mocked(CaseLibraryApi.list)
+    .mockReset()
+    .mockResolvedValue([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+  vi.mocked(CaseLibraryApi.get).mockReset().mockResolvedValue(DEFAULT_DETAIL);
+  vi.mocked(CaseLibraryApi.versions)
+    .mockReset()
+    .mockResolvedValue([
+      versionRow({ version: 2, modifiedBy: "李四" }),
+      versionRow({ version: 1, modifiedBy: "张三" }),
+    ]);
+  vi.mocked(CaseLibraryApi.update)
+    .mockReset()
+    .mockResolvedValue({ version: 4 });
+  vi.mocked(CaseLibraryApi.rollback)
+    .mockReset()
+    .mockResolvedValue({ version: 4 });
+  vi.mocked(CaseLibraryApi.lease)
+    .mockReset()
+    .mockResolvedValue({ occupant: null });
+  vi.mocked(CaseLibraryApi.leaseHeartbeat).mockReset().mockResolvedValue();
+  vi.mocked(CaseLibraryApi.leaseRelease).mockReset().mockResolvedValue();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("TeamLibraryPanel 五态", () => {
+  it("未连接：无 memberAk 连接 → 未连接提示；teamInfo 与团队列表零调用", async () => {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: null,
+      connections: [conn({ memberAk: undefined })],
+    });
+    renderPanel();
+    expect(await screen.findByText(COPY.disconnected)).toBeTruthy();
+    expect(TeamApi.teamInfo).not.toHaveBeenCalled();
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+  });
+
+  it("无 caseLibrary 能力：连接已连但能力缺失 → 能力提示且零报错（teamInfo/列表零调用）", async () => {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [conn({ capabilities: ["chat", "team"] })],
+    });
+    renderPanel();
+    expect(await screen.findByText(COPY.noCapability)).toBeTruthy();
+    expect(TeamApi.teamInfo).not.toHaveBeenCalled();
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+  });
+
+  it("未认领：teamInfo claimed=false → 未认领提示", async () => {
+    vi.mocked(TeamApi.teamInfo).mockResolvedValue({ claimed: false });
+    renderPanel();
+    expect(await screen.findByText(COPY.unclaimed)).toBeTruthy();
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+  });
+
+  it("无效身份：teamInfo claimed=true 无 role → 无效身份提示", async () => {
+    vi.mocked(TeamApi.teamInfo).mockResolvedValue({ claimed: true });
+    renderPanel();
+    expect(await screen.findByText(COPY.invalidIdentity)).toBeTruthy();
+    expect(CaseLibraryApi.list).not.toHaveBeenCalled();
+  });
+
+  it("已注册：teamInfo claimed+role → 列表行渲染（名/版本/最近修改人）", async () => {
+    renderPanel();
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    expect(screen.getByText("v3")).toBeTruthy();
+    expect(screen.getByText("修改人 李四")).toBeTruthy();
+    expect(CaseLibraryApi.list).toHaveBeenCalledWith("c1");
+  });
+});
+
+describe("TeamLibraryPanel 连接选择器（R72）", () => {
+  it("恰一条 memberAk 连接 → 自动选中并隐藏选择器；teamInfo 以该连接调用", async () => {
+    renderPanel();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(TeamApi.teamInfo).toHaveBeenCalledWith("c1");
+  });
+
+  it("多条 memberAk 连接 → 选择器可见可选；选中后以所选连接探活", async () => {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: null,
+      connections: [conn({ id: "c1" }), conn({ id: "c2", name: "二连" })],
+    });
+    renderPanel();
+    const trigger = await screen.findByRole("combobox");
+    expect(TeamApi.teamInfo).not.toHaveBeenCalled();
+    await selectOption(trigger, "二连");
+    await waitFor(() => expect(TeamApi.teamInfo).toHaveBeenCalledWith("c2"));
+  });
+});
+
+describe("TeamLibraryPanel 详情与编辑", () => {
+  it("点击列表行 → 详情渲染（get 以 connId 调用；步骤时间线复用渲染）", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    expect(await screen.findByTestId("team-case-detail")).toBeTruthy();
+    expect(CaseLibraryApi.get).toHaveBeenCalledWith("cc-1", "c1");
+    expect(screen.getByTestId("step-row")).toBeTruthy();
+  });
+
+  it("编辑保存 409 → toast 含 lastModifiedBy+version，详情失效刷新且保持编辑态", async () => {
+    vi.mocked(CaseLibraryApi.update).mockRejectedValue(
+      new CaseVersionConflictError(3, "王五"),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("team-case-editor");
+    // 保存走 update {id, expectedVersion: 当前 version}，connId 末位
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.conflict),
+    );
+    expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+      {
+        id: "cc-1",
+        expectedVersion: 3,
+        patch: { stepsJson: DEFAULT_DETAIL.stepsJson },
+      },
+      "c1",
+    );
+    // 刷新重试：详情键失效 refetch（初始 + 冲突后 ≥2 次），编辑态保留
+    await waitFor(() =>
+      expect(
+        vi.mocked(CaseLibraryApi.get).mock.calls.length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
+  });
+
+  it("软锁三调用：进编辑 lease acquire → 心跳（≤60s）续租 → 卸载 release", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await flush();
+    expect(CaseLibraryApi.lease).toHaveBeenCalledWith("cc-1", "c1");
+    act(() => {
+      vi.advanceTimersByTime(46_000);
+    });
+    await flush();
+    expect(CaseLibraryApi.leaseHeartbeat).toHaveBeenCalledWith("cc-1", "c1");
+    cleanup();
+    await flush();
+    expect(CaseLibraryApi.leaseRelease).toHaveBeenCalledWith("cc-1", "c1");
+  });
+
+  it("软锁 occupant：lease 返回他人占用 → 编辑面「<显示名> 正在编辑」徽标（非排他不阻断）", async () => {
+    vi.mocked(CaseLibraryApi.lease).mockResolvedValue({
+      occupant: { displayName: "王五", since: "2026-11-28T00:00:00.000Z" },
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    expect(await screen.findByText(COPY.editingBadge)).toBeTruthy();
+    // 非排他：编辑器与保存入口照常在场
+    expect(screen.getByRole("button", { name: "保存" })).toBeTruthy();
+  });
+
+  it("列表行软锁徽标：editing occupant → 行内「<显示名> 正在编辑」徽标", async () => {
+    vi.mocked(CaseLibraryApi.list).mockResolvedValue([
+      centralCase({
+        id: "cc-1",
+        name: "登录冒烟",
+        editing: { displayName: "王五", since: "2026-11-28T00:00:00.000Z" },
+      }),
+    ]);
+    renderPanel();
+    expect(await screen.findByText(COPY.editingBadge)).toBeTruthy();
+  });
+});
+
+describe("TeamLibraryPanel 版本历史与回滚", () => {
+  it("版本历史列表渲染 + 回滚调用形状（expectedVersion=当前 version，connId 末位）", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    // 版本历史随详情常驻（列表+回滚按钮，无折叠门）；点 v1 行的回滚
+    expect(await screen.findByText("v1")).toBeTruthy();
+    expect(screen.getByText("v2")).toBeTruthy();
+    fireEvent.click(
+      within(screen.getByTestId("team-version-row-1")).getByRole("button", {
+        name: COPY.rollbackButton,
+      }),
+    );
+    await waitFor(() =>
+      expect(CaseLibraryApi.rollback).toHaveBeenCalledWith(
+        { caseId: "cc-1", targetVersion: 1, expectedVersion: 3 },
+        "c1",
+      ),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("已回滚到 v4"),
+    );
+  });
+});

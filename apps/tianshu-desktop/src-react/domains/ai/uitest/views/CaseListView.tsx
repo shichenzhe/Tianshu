@@ -10,14 +10,22 @@
  * 列表态回填 uitest.store（T10 契约）；查询失败显式错误态 + 重试，
  * 不静默伪装空态。当前工作空间取 workspaces 首个（列表域无会话选中
  * 上下文，deriveCurrentWorkspaceId 的无选中分支同口径）。
+ * 四期扩（中心用例库，spec §6，T5）：本地行发布/同步三面——未发布行
+ * 「发布到团队」（R62/R73 拒发 UI 预检双层：登录态/缺 baseUrl/toast
+ * 分流，主进程前置兜底）；已发布行（centralId 非空）只读缓存徽标 +
+ * 启停/删除入口移除（R69 repo 拦截的 UI 双层）+ 离线重放保留 +
+ * 「在团队区打开」（onOpenInTeam 回调切团队 tab）+「从团队同步」
+ * （R68；detached=true=中心已删，toast 恢复私有可编辑）。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   CircleAlert,
+  CloudUpload,
+  ExternalLink,
   FlaskConical,
   Loader2,
   Play,
@@ -39,6 +47,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
+import ServerApi from "@/domains/ai/server/api/server.api";
 import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
@@ -58,13 +67,38 @@ function LastRunBadge({ status }: { status: UitestRunStatus | null }) {
   return <Badge variant="secondary">{t("uitest:list.noRun")}</Badge>;
 }
 
-function CaseRow({ row }: { row: UitestCaseRow }) {
+/** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）：返回
+ *  拒发文案 key（null=放行）——登录态两源任一在场 / 缺 baseUrl */
+function publishBlockKey(row: UitestCaseRow): string | null {
+  if (row.credentialId !== null || row.storageStateRelPath !== null) {
+    return "uitest:list.publishBlockedCredential";
+  }
+  if (!row.baseUrl) {
+    return "uitest:list.publishBlockedBaseUrl";
+  }
+  return null;
+}
+
+function CaseRow({
+  row,
+  teamConnId,
+  onOpenInTeam,
+}: {
+  row: UitestCaseRow;
+  teamConnId: string | null;
+  onOpenInTeam: (centralId: string) => void;
+}) {
   const { t } = useTranslation(["uitest", "common"]);
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [replaying, setReplaying] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  /** 已发布/已拉取行（centralId 非空）：只读缓存——R69 repo 拦编辑/删除，
+   *  UI 双层移除入口，编辑走团队区 */
+  const published = typeof row.centralId === "string" && row.centralId !== "";
   const { data: lastRuns = [] } = useQuery({
     queryKey: ["uitest", "lastRun", row.id],
     // slim：徽标只读 status，主进程剔除步骤快照大列（快照详情展开另走 runGet）
@@ -124,14 +158,78 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
     }
   }
 
+  /** 发布到团队（R61）：UI 预检拒发分流两文案 + 连接提示；成功 toast 后
+   *  失效列表——centralId 已由主进程回填，行即转只读缓存形态 */
+  async function handlePublish() {
+    const blocked = publishBlockKey(row);
+    if (blocked !== null) {
+      toast.error(t(blocked));
+      return;
+    }
+    if (teamConnId === null) {
+      toast.error(t("uitest:list.publishNoConnection"));
+      return;
+    }
+    setPublishing(true);
+    try {
+      await UitestApi.casePublishToTeam(row.id, teamConnId);
+      toast.success(t("uitest:list.publishOk"));
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "cases"],
+      });
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  /** 从团队同步（R67/R68）：detached=true=中心已删（主进程已恢复私有
+   *  可编辑），toast 后失效列表即得；成功为五字段权威刷新 */
+  async function handleSync() {
+    if (teamConnId === null) {
+      toast.error(t("uitest:list.publishNoConnection"));
+      return;
+    }
+    setSyncing(true);
+    try {
+      const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
+      if (result.detached) {
+        toast.info(t("uitest:list.toastDetached"));
+      } else {
+        toast.success(t("uitest:list.toastSynced"));
+      }
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "cases"],
+      });
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   return (
     <div
-      className="flex cursor-pointer items-center gap-3 rounded-lg px-3 py-2.5 hover:bg-primary-subtle"
-      onClick={() => navigate(`/module/ai/uitest/case/${row.id}`)}
+      className={`flex items-center gap-3 rounded-lg px-3 py-2.5 ${published ? "" : "cursor-pointer hover:bg-primary-subtle"}`}
+      onClick={
+        published
+          ? undefined
+          : () => navigate(`/module/ai/uitest/case/${row.id}`)
+      }
     >
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-center gap-1.5 truncate text-sm font-medium text-foreground">
           {row.name}
+          {published && (
+            <Badge
+              data-testid="team-readonly-badge"
+              variant="outline"
+              className="border-primary/30 px-1.5 py-0 font-medium text-primary"
+            >
+              {t("uitest:list.teamReadonlyBadge")}
+            </Badge>
+          )}
           {tags.map((tag) => (
             <Badge
               key={tag}
@@ -153,6 +251,82 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
         </p>
       </div>
       <LastRunBadge status={lastRuns[0]?.status ?? null} />
+      {published ? (
+        <>
+          {/* 在团队区打开：切团队 tab 并聚焦该中心用例（UitestView 接线） */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenInTeam(row.centralId as string);
+            }}
+          >
+            <ExternalLink className="mr-1 h-3.5 w-3.5" />
+            {t("uitest:list.openInTeamButton")}
+          </Button>
+          {/* 从团队同步（R68）：detached=中心已删恢复私有 */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            disabled={syncing}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handleSync();
+            }}
+          >
+            {syncing ? (
+              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="mr-1 h-3.5 w-3.5" />
+            )}
+            {t("uitest:list.syncButton")}
+          </Button>
+        </>
+      ) : (
+        <>
+          {/* 发布到团队：拒发 UI 预检先行分流（登录态/baseUrl/无连接） */}
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            disabled={publishing}
+            onClick={(e) => {
+              e.stopPropagation();
+              void handlePublish();
+            }}
+          >
+            {publishing ? (
+              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <CloudUpload className="mr-1 h-3.5 w-3.5" />
+            )}
+            {t("uitest:list.publishButton")}
+          </Button>
+          <Switch
+            checked={row.enabled}
+            onCheckedChange={(next) => void handleToggle(next)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={t("uitest:detail.enabled")}
+          />
+          <IconTooltip label={t("uitest:list.deleteTitle")}>
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              aria-label={t("uitest:list.deleteTitle")}
+              onClick={(e) => {
+                e.stopPropagation();
+                setConfirmOpen(true);
+              }}
+            >
+              <Trash2 className="h-4 w-4" />
+            </Button>
+          </IconTooltip>
+        </>
+      )}
       <IconTooltip label={t("uitest:list.runButton")}>
         <Button
           variant="ghost"
@@ -170,26 +344,6 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
           ) : (
             <Play className="h-4 w-4" />
           )}
-        </Button>
-      </IconTooltip>
-      <Switch
-        checked={row.enabled}
-        onCheckedChange={(next) => void handleToggle(next)}
-        onClick={(e) => e.stopPropagation()}
-        aria-label={t("uitest:detail.enabled")}
-      />
-      <IconTooltip label={t("uitest:list.deleteTitle")}>
-        <Button
-          variant="ghost"
-          size="icon"
-          className="h-7 w-7 text-muted-foreground hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-          aria-label={t("uitest:list.deleteTitle")}
-          onClick={(e) => {
-            e.stopPropagation();
-            setConfirmOpen(true);
-          }}
-        >
-          <Trash2 className="h-4 w-4" />
         </Button>
       </IconTooltip>
 
@@ -217,7 +371,12 @@ function CaseRow({ row }: { row: UitestCaseRow }) {
   );
 }
 
-export default function CaseListView() {
+export interface CaseListViewProps {
+  /** 「在团队区打开」回调（UitestView 切团队 tab 并携 centralId 焦点） */
+  onOpenInTeam?: (centralCaseId: string) => void;
+}
+
+export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
   const { t } = useTranslation(["uitest"]);
   const setCases = useUitestStore((s) => s.setCases);
   const setCasesLoading = useUitestStore((s) => s.setCasesLoading);
@@ -228,6 +387,21 @@ export default function CaseListView() {
     queryFn: () => WorkspaceApi.list(),
   });
   const workspaceId = workspacesQuery.data?.[0]?.id;
+  // 发布/同步的目标连接（R72 同源口径）：已配置 memberAk 且已连接者取首个；
+  // 无则发布面 toast 连接提示（团队 tab 面板独立判定，本地面互不影响）
+  const connsQuery = useQuery({
+    queryKey: ["server", "connections"],
+    queryFn: () => ServerApi.listConnections(),
+  });
+  const teamConnId = useMemo(() => {
+    const usable = (connsQuery.data?.connections ?? []).filter(
+      (c) =>
+        typeof c.memberAk === "string" &&
+        c.memberAk.length > 0 &&
+        c.state === "connected",
+    );
+    return usable.length > 0 ? usable[0].id : null;
+  }, [connsQuery.data]);
   const casesQuery = useQuery({
     queryKey: ["uitest", "cases", workspaceId],
     queryFn: () => UitestApi.caseList(workspaceId!),
@@ -329,7 +503,12 @@ export default function CaseListView() {
         </Button>
       </div>
       {cases.map((row) => (
-        <CaseRow key={row.id} row={row} />
+        <CaseRow
+          key={row.id}
+          row={row}
+          teamConnId={teamConnId}
+          onOpenInTeam={(centralId) => onOpenInTeam?.(centralId)}
+        />
       ))}
       <CreateCaseDialog
         open={createOpen}

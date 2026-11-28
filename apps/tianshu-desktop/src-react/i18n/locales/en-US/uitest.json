@@ -6,7 +6,8 @@
   "tabs": {
     "label": "UI test sections",
     "cases": "Cases",
-    "credentials": "Credentials"
+    "credentials": "Credentials",
+    "team": "Team"
   },
   "credentials": {
     "empty": "No credentials yet. They are collected when cases are saved with a live session login",
@@ -41,7 +42,17 @@
     "noRun": "Not run",
     "toastDeleted": "Case deleted",
     "toastRunDone": "Replay finished: {{status}}",
-    "actionFailed": "Action failed: {{message}}"
+    "actionFailed": "Action failed: {{message}}",
+    "publishButton": "Publish to team",
+    "publishOk": "Published to team",
+    "publishBlockedCredential": "Cases with saved login state cannot be published yet (team credential line pending)",
+    "publishBlockedBaseUrl": "Add a base URL before publishing to the team",
+    "publishNoConnection": "No team host connected — connect a headless host with member identity on the Hosts page first",
+    "teamReadonlyBadge": "Team read-only",
+    "openInTeamButton": "Open in team",
+    "syncButton": "Sync from team",
+    "toastSynced": "Synced the latest team version",
+    "toastDetached": "Central case deleted — restored as a private editable case"
   },
   "create": {
     "title": "New Case",
@@ -116,6 +127,31 @@
     "running": "Running",
     "waiting": "Waiting for frames…",
     "frameAlt": "Live replay view"
+  },
+  "team": {
+    "selectLabel": "Team connection",
+    "selectPlaceholder": "Select a team connection",
+    "disconnected": "Not connected to a team host — configure member identity on a connection and connect on the Hosts page first",
+    "noCapability": "The connected host does not provide the central case library — upgrade the peer headless server",
+    "unclaimed": "This host has not claimed a team yet — claim or join from the team panel on the Hosts page first",
+    "invalidIdentity": "Local member identity is invalid — rejoin the team from the team panel on the Hosts page",
+    "loadFailed": "Failed to load team status: {{message}}",
+    "empty": "No shared cases in the team library",
+    "listLoadFailed": "Failed to load team cases: {{message}}",
+    "versionLabel": "v{{version}}",
+    "lastModifiedBy": "Modified by {{name}}",
+    "editingBadge": "\"{{name}}\" is editing",
+    "infoBaseUrl": "Base URL",
+    "infoVersion": "Version",
+    "infoLastModifiedBy": "Last modified by",
+    "stepsSaved": "Team case saved",
+    "conflict": "Updated to v{{version}} by {{name}}",
+    "actionFailed": "Action failed: {{message}}",
+    "versionsTitle": "Version history",
+    "versionsEmpty": "No version records",
+    "versionsLoadFailed": "Failed to load version history: {{message}}",
+    "rollbackButton": "Roll back to this version",
+    "rollbackOk": "Rolled back to v{{version}}"
   },
   "heal": {
     "prompt": "Case \"{{caseName}}\" (caseId={{caseId}}, entry {{baseUrl}}) failed its latest run. Please fix it.\n\nFailed steps:\n{{failedSteps}}\n\nSteps snapshot (stepsSnapshotJson):{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\nFirst reproduce the failure with uitest_* tools (uitest_open the entry, uitest_snapshot the page, uitest_act/uitest_expect the failing step), find the root cause and correct the steps, then call uitest_save_case (caseId={{caseId}}) to save the fix and replay to verify.",

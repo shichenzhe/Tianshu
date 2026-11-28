@@ -490,7 +490,13 @@ export class McpManager {
    * （超线 server 换 list_tools/call_tool 两聚合）、大窗保直注（静态线外
    * 的 server 直注）。窗口缺席/非法回落静态线（与注册层判定一致，行为零
    * 漂移）；仅 connected 态记录参与（connecting/error/disabled 无工具面）。
-   * 注册层（全局 registry）不动——graph/automation 等其余消费面维持静态线
+   * 注册层（全局 registry）不动——graph/automation 等其余消费面维持静态线。
+   * 快照隔离（B2 批 Task 2 钉）：返回数组每次新建（逐调用重建 defs、逐元素
+   * spread，内部 directDefs 留存数组本体不出 manager；directDefs 全部写入
+   * 均为整组赋值无就地突变），与后续 records 突变互不波及；窗口参数逐调用
+   * 传入逐次重算，无跨调用缓存。元素引用按不可变约定共享，语义由
+   * tests/ai/mcp-adaptive.test.ts「adaptiveDefinitions 快照隔离（B2 锚）」
+   * 钉死
    */
   adaptiveDefinitions(modelContextWindow?: number | null): ToolDefinition[] {
     const budget = surfaceBudgetFor(modelContextWindow);
@@ -602,7 +608,9 @@ export class McpManager {
  * Application 装配 McpManager 后 install；chat.service
  * collectToolDefinitions 经 mcpAdaptiveDefinitions 消费（装配晚于
  * ChatService 构造，install 只需先于首个 send）。未安装（测试/局部
- * 构造）返回空数组——chat 链 MCP 面回落 registry 静态线，行为不变
+ * 构造）返回空数组——chat 链 MCP 面回落 registry 静态线，行为不变。
+ * 纯转发无缓存（B2 批 Task 2 钉）：每次调用透传窗口至 manager
+ * 方法逐次重算，结果数组隔离语义同 manager.adaptiveDefinitions
  */
 let adaptiveSource: McpManager | null = null;
 

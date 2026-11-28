@@ -8,6 +8,7 @@ import {
   contextWindowHintOf,
   effectiveContextWindow,
   lookupModelCatalog,
+  modelSupportsTools,
   registerCatalogOverlay,
 } from "./model-catalog";
 
@@ -299,5 +300,38 @@ describe("effectiveContextWindow 四层兜底（model > 目录 > provider > 1310
     expect(
       effectiveContextWindow("my-private-model", undefined, undefined),
     ).toBe(131_072);
+  });
+});
+
+describe("modelSupportsTools 工具能力谓词（B2 批 Task 3：C4 tools 路由单源）", () => {
+  afterEach(() => {
+    clearCatalogOverlay();
+  });
+
+  it("显式 tools:false → false（overlay 注入条目——静态表无此形态）", () => {
+    // 未收录先行：谓词不拦截（防呆路线上 false 才动作）
+    expect(modelSupportsTools("no-tools-model")).toBe(true);
+    registerCatalogOverlay({ "no-tools-model": { tools: false } });
+    expect(modelSupportsTools("no-tools-model")).toBe(false);
+  });
+
+  it("overlay tools:false 覆盖静态 tools:true（字段级叠加语义——防呆用户覆盖）", () => {
+    expect(modelSupportsTools("gpt-4o")).toBe(true);
+    registerCatalogOverlay({ "gpt-4o": { tools: false } });
+    expect(modelSupportsTools("gpt-4o")).toBe(false);
+  });
+
+  it("显式 tools:true → true；已收录未声明（gemma3 无 tools 字段）→ true", () => {
+    registerCatalogOverlay({ "tools-yes-model": { tools: true } });
+    expect(modelSupportsTools("tools-yes-model")).toBe(true);
+    // 夹具前提锚：gemma3 确实是「已收录但未声明 tools」形态
+    expect(lookupModelCatalog("gemma3")?.tools).toBeUndefined();
+    expect(modelSupportsTools("gemma3")).toBe(true);
+  });
+
+  it("未收录 → true；空串/纯空白名 → true（零拦截兜底——undefined/未收录零漂移）", () => {
+    expect(modelSupportsTools("totally-unknown-model")).toBe(true);
+    expect(modelSupportsTools("")).toBe(true);
+    expect(modelSupportsTools("   ")).toBe(true);
   });
 });

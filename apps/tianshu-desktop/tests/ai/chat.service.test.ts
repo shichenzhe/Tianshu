@@ -3932,6 +3932,9 @@ import {
   modelFamilyKey,
   recordUsageSample,
   resetTokenCountingForTests,
+  registerCatalogOverlay,
+  clearCatalogOverlay,
+  lookupModelCatalog,
 } from "@tianshu/core";
 import Log from "../../electron/commons/Log";
 
@@ -4240,6 +4243,91 @@ describe("ChatService 非 vision 模型 image 块告警（B4 T2 vision 消费）
         String(call.join(" ")).includes("视觉"),
       ),
     ).toHaveLength(0);
+    warnSpy.mockRestore();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// B2 批 Task 3（C4 tools 路由，Review Focus 3）：catalog 显式
+// `tools === false` 模型装配面零注入（模型收不到 tools，纯聊天跑）+
+// Log.warn 恰一次/会话（键 sessionId，形态对齐上方 visionWarnedSessions
+// 先例——send 全链二次 send 不再 warn）；undefined（已收录未声明 gemma3）/
+// 未收录（m）夹具工具注入与现状一致（零漂移）。catalog 静态表无
+// tools:false 形态——夹具经 registerCatalogOverlay 注入条目。
+// ---------------------------------------------------------------------------
+describe("ChatService C4 tools 路由零注入（B2 批 Task 3）", () => {
+  const NO_TOOLS_MODEL = "no-tools-model";
+  const createChatModelMock = createChatModel as unknown as Mock;
+
+  beforeEach(() => {
+    resetTokenCountingForTests();
+    prismaStub.messages = [
+      {
+        id: 1,
+        sessionId: 1,
+        role: "user",
+        blocks: JSON.stringify([{ type: "text", text: "你好" }]),
+        error: null,
+      },
+    ];
+  });
+
+  afterEach(restoreT2Mocks);
+  // overlay 进程级全局（catalog 目录覆盖层）：用后清理防泄漏后续用例
+  afterEach(() => {
+    clearCatalogOverlay();
+  });
+
+  it("显式 tools:false：send 全链零注入（模型未绑定任何工具名）+ warn 恰一次/会话（二次 send 不再 warn）", async () => {
+    registerCatalogOverlay({ [NO_TOOLS_MODEL]: { tools: false } });
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    const service = makeT2Service(NO_TOOLS_MODEL);
+    const { model } = scriptedChatModel([
+      { steps: [{ kind: "text", delta: "回答" }] },
+      { steps: [{ kind: "text", delta: "再答" }] },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "第一问" }, 1);
+    // 零注入：模型调用未绑定任何工具名（内置 + MCP + dispatch 全禁——纯聊天跑）
+    expect(model.callsLog.length).toBeGreaterThan(0);
+    expect(model.callsLog.every((c) => c.toolNames.length === 0)).toBe(true);
+    expect(
+      warnSpy.mock.calls.filter((call) =>
+        String(call.join(" ")).includes("工具调用"),
+      ),
+    ).toHaveLength(1);
+    // 二次 send（同会话）：仍纯聊天，告警集去重不再 warn
+    await service.send({ sessionId: 1, content: "第二问" }, 1);
+    expect(model.callsLog.slice(1).every((c) => c.toolNames.length === 0)).toBe(
+      true,
+    );
+    expect(
+      warnSpy.mock.calls.filter((call) =>
+        String(call.join(" ")).includes("工具调用"),
+      ),
+    ).toHaveLength(1);
+    warnSpy.mockRestore();
+  });
+
+  it("undefined（gemma3 已收录未声明）/未收录（m）夹具：send 全链照常注入工具 + 零告警（零漂移锚）", async () => {
+    const warnSpy = vi.spyOn(Log, "warn").mockImplementation(() => {});
+    // 已收录未声明：gemma3 无 tools 字段（夹具前提锚）
+    expect(lookupModelCatalog("gemma3")?.tools).toBeUndefined();
+    for (const modelId of ["gemma3", "m"]) {
+      const service = makeT2Service(modelId);
+      const { model } = scriptedChatModel([
+        { steps: [{ kind: "text", delta: "回答" }] },
+      ]);
+      createChatModelMock.mockImplementation(() => model);
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      expect(model.callsLog.length).toBeGreaterThan(0);
+      expect(model.callsLog[0].toolNames).toContain("read_skill");
+      expect(
+        warnSpy.mock.calls.filter((call) =>
+          String(call.join(" ")).includes("工具调用"),
+        ),
+      ).toHaveLength(0);
+    }
     warnSpy.mockRestore();
   });
 });

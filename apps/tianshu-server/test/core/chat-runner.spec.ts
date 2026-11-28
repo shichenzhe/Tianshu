@@ -27,6 +27,7 @@ import {
   type TestDirs,
 } from '../support/chat-fixture';
 import { HangingChatModel } from '../helpers/scripted-chat-model';
+import { clearCatalogOverlay, registerCatalogOverlay } from '@tianshu/core';
 
 /** 私有成员经类型收窄取用面（assembleContext 产出的 agent 参数对象断言用） */
 type RunnerInternals = {
@@ -793,6 +794,72 @@ describe('ChatRunnerService run', () => {
       false,
     );
   }, 10000);
+
+  it('C4 tools 路由（B2 批 Task 3，Review Focus 5）：catalog tools:false 模型零注入 + warn 一次/会话；未收录零漂移', async () => {
+    // catalog 静态表无 tools:false 形态——overlay 注入夹具条目（跑完清理）
+    registerCatalogOverlay({ 'no-tools-model': { tools: false } });
+    try {
+      const { session, model } = await seedSession(db, dirs);
+      await db.prisma.model.update({
+        where: { id: model.id },
+        data: { modelId: 'no-tools-model' },
+      });
+      const { runner, model: scripted } = makeRunner(db, dirs, [
+        {
+          steps: [{ kind: 'text', delta: '好' }],
+          usage: { input: 1, output: 1 },
+        },
+        {
+          steps: [{ kind: 'text', delta: '再好' }],
+          usage: { input: 1, output: 1 },
+        },
+      ]);
+      const warnSpy = jest.spyOn(
+        (
+          runner as unknown as {
+            logger: { warn: (...args: unknown[]) => void };
+          }
+        ).logger,
+        'warn',
+      );
+      const chunks: ChatStreamChunk[] = [];
+      await runner.run({
+        sessionId: session.id,
+        content: '打个招呼',
+        onChunk: (chunk) => chunks.push(chunk),
+      });
+      // 零注入：模型调用未绑定任何工具名（纯聊天跑）
+      expect(scripted.callsLog.length).toBeGreaterThan(0);
+      expect(
+        scripted.callsLog.every((call) => call.toolNames.length === 0),
+      ).toBe(true);
+      // warn 恰一次（会话级键）
+      expect(
+        warnSpy.mock.calls.filter((call) =>
+          String(call.join(' ')).includes('工具调用'),
+        ),
+      ).toHaveLength(1);
+      expect(chunks[chunks.length - 1]).toEqual({ type: 'finish' });
+      // 二次 run（同会话）：告警集去重不再 warn
+      await runner.run({ sessionId: session.id, content: '再来' });
+      expect(
+        warnSpy.mock.calls.filter((call) =>
+          String(call.join(' ')).includes('工具调用'),
+        ),
+      ).toHaveLength(1);
+      warnSpy.mockRestore();
+
+      // 未收录零漂移锚：默认 test-model（目录未收录）照常注入工具组
+      const plain = await seedSession(db, dirs);
+      const { runner: plainRunner, model: plainModel } = makeRunner(db, dirs, [
+        { steps: [{ kind: 'text', delta: 'ok' }] },
+      ]);
+      await plainRunner.run({ sessionId: plain.session.id, content: 'hi' });
+      expect(plainModel.callsLog[0].toolNames.length).toBeGreaterThan(0);
+    } finally {
+      clearCatalogOverlay();
+    }
+  }, 20000);
 
   // ---------- 修复环 Round 1：loadFallbackModel 备选 plan（自身参数/窗口） ----------
 

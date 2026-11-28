@@ -31,6 +31,7 @@ import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { anthropicSystemBreakpoint } from "../cache-breakpoint";
+import { modelSupportsTools } from "../model-catalog";
 import {
   validateGraph,
   isLlmNode,
@@ -311,6 +312,11 @@ export interface NodeContext {
   trace: TraceEntry[];
   modelCache: Map<number, Promise<ModelRuntime>>;
   deps: GraphExecutorDeps;
+  /** C4 tools 路由 run 级告警旗标（B2 批 Task 3）：tools:false 模型本 run
+   *  已告警过（per-run ctx 共享可变态——同 run 多 llm 节点 warn 恰一次，
+   *  跨 run/子工作流各自独立预算；图执行 sessionId null 去会话化，会话键
+   *  不可用，run 级键由此落地） */
+  toolsWarned?: boolean;
 }
 
 interface ModelRuntime {
@@ -1242,7 +1248,23 @@ async function runNode(
   // 家族信息经 ports loadProviderRow → resolveModelRuntime 链透出（brief
   // 装配面口径），graph 面只落 system 静态前缀断点（spec 设计决定 2，
   // 无 conversation 断点——inputs 模板渲染每 run 不同）
-  const { model, anthropicCache } = await modelFor(ctx, node);
+  const { model, anthropicCache, sdkId } = await modelFor(ctx, node);
+  // C4 tools 路由（B2 批 Task 3）：catalog 显式 tools === false 模型的
+  // llm 节点零工具注入——tools 节点降级纯聊天跑（runPlainNode，不经
+  // createReactAgent 工具面）+ run 级 warn 恰一次；undefined（已收录
+  // 未声明）/未收录零拦截零变化——谓词单源 @tianshu/core
+  // modelSupportsTools（本包内直引）
+  if (node.tools && !modelSupportsTools(sdkId)) {
+    if (!ctx.toolsWarned) {
+      ctx.toolsWarned = true;
+      // 日志走 ports log（desktop commons/Log / server Logger 包装——
+      // defaultDeps 不含 log，graphExecutor() 单例为唯一日志出口）
+      graphExecutor().log.warn(
+        `模型 ${sdkId} 目录声明不支持工具调用（catalog tools: false），节点不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
+      );
+    }
+    return await runPlainNode(node, ctx, model, prompt, signal, anthropicCache);
+  }
   if (node.tools) {
     return await runToolNode(node, ctx, model, prompt, signal, anthropicCache);
   }
@@ -1941,7 +1963,7 @@ function lastAgentMessage(result: unknown): unknown {
 async function modelFor(
   ctx: NodeContext,
   node: { modelId: number; temperature?: number },
-): Promise<{ model: BaseChatModel; anthropicCache: boolean }> {
+): Promise<{ model: BaseChatModel; anthropicCache: boolean; sdkId: string }> {
   const runtime = await resolveModelRuntime(ctx, node.modelId);
   return {
     model: ctx.deps.createChatModel(runtime.provider, runtime.sdkId, {
@@ -1951,6 +1973,8 @@ async function modelFor(
     // "anthropic" 注 cache_control（openai-compatible 网关跑 claude 不标
     // ——不享受但不 400）
     anthropicCache: runtime.provider.type === "anthropic",
+    // C4 tools 路由（B2 批 Task 3）：模型名串（catalog 谓词判定输入）
+    sdkId: runtime.sdkId,
   };
 }
 

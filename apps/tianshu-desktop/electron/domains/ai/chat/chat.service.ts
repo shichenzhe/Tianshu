@@ -17,6 +17,7 @@ import {
   isRememberedPermission,
   listWorkspaceFiles,
   lookupModelCatalog,
+  modelSupportsTools,
   readTextFileGuarded,
   requestBaselineTokens,
   runChatStream as runChatStreamCore,
@@ -560,6 +561,34 @@ export default class ChatService {
     this.visionWarnedSessions.add(sessionId);
     Log.warn(
       `模型 ${modelId} 目录未声明视觉能力，会话回喂含 image 块——发送可能被 provider 拒绝（B4 C4 catalog vision 消费）`,
+    );
+  }
+
+  /**
+   * 不支持工具模型已告警会话集（B2 批 Task 3，C4 catalog tools 消费——
+   * 计数口径层）：每会话只告警一次；内存态（重启丢失仅是可能再告警一次，
+   * 可接受）——形态对齐 visionWarnedSessions 先例
+   */
+  private toolsWarnedSessions = new Set<number>();
+
+  /**
+   * 不支持工具模型告警（计数口径层，B2 批 Task 3）：catalog 显式
+   * `tools === false` 的判定在 collectToolDefinitions 装配入口（谓词单源
+   * @tianshu/core modelSupportsTools），本方法只管一次/会话的告警去重。
+   * 图执行 sessionId null 不经本面（图面 warn 键 run 级，见 core
+   * graph-executor）。告警集只抑制重复告警不阻拦注入判定——换模型后
+   * catalog 判定翻转时下一轮自然恢复注入
+   */
+  private warnIfToolsToUnsupportedModel(
+    sessionId: number | null,
+    modelId: string,
+  ): void {
+    if (sessionId === null || this.toolsWarnedSessions.has(sessionId)) {
+      return;
+    }
+    this.toolsWarnedSessions.add(sessionId);
+    Log.warn(
+      `模型 ${modelId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
     );
   }
 
@@ -1609,6 +1638,8 @@ export default class ChatService {
               this.allowExpertRecommend(ctx),
               // MCP 折叠自适应（§6-3）：预算线随会话窗口（与下次请求同集）
               this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
+              // C4 tools 路由（B2 批 Task 3）：与下次请求同集（估算口径一致）
+              ctx.modelRow.modelId,
             );
       // B4 批 Task 3（requestContext 后移）：探测口径与实际 payload 同构
       // ——请求级上下文注历史尾部参与 historyCost，system 预留只计
@@ -2085,7 +2116,20 @@ export default class ChatService {
      *  按会话 contextWindow 动态调线（surfaceBudgetFor）；缺席回落注册层
      *  静态线（registry 内已按 4K 折叠的面），行为零漂移 */
     modelContextWindow?: number | null,
+    /** 会话模型名（B2 批 Task 3，C4 tools 路由判定输入）：缺席视为未收录
+     *  （不拦截——既有调用方/测试窄参零漂移） */
+    modelName?: string | null,
   ): ToolDefinition[] {
+    // C4 tools 路由（B2 批 Task 3）：catalog 显式 tools === false → 零注入
+    // （内置+MCP+dispatch 全禁——模型收不到 tools，纯聊天跑）+ Log.warn
+    // 一次/会话（键 sessionId，形态对齐 visionWarnedSessions 先例）；
+    // undefined（已收录未声明）/未收录零拦截零变化。成员循环装配面经此
+    // 传递覆盖：基集为空时 dispatch 不构造（runMemberAgent 不可达），
+    // filterMemberTools([]) 亦为空——成员纯聊天，无需独立判定点
+    if (!modelSupportsTools(modelName ?? "")) {
+      this.warnIfToolsToUnsupportedModel(agent.sessionId, modelName ?? "");
+      return [];
+    }
     // 专家推荐两跳组注入面（2026-11-01 目录出 system 批）：原 system
     // 目录段三合一条件的工具层平移——非 agent 模式/已绑专家时整组缺席
     // （目录在 list_experts 的工具结果里，工具缺席即目录缺席）；安全
@@ -2371,6 +2415,8 @@ export default class ChatService {
             // MCP 折叠自适应（§6-3）：预算线随主会话模型窗口（备选窗口
             // 差异不重算——切备选为瞬态失败路径，保主口径）
             contextWindow,
+            // C4 tools 路由（B2 批 Task 3）：显式 tools:false 零注入判定输入
+            ctx.modelRow.modelId,
           );
     // B4 批 Task 2（T5 管道前半段预埋）：发送前对同一 payload 的原始
     // 基线计数（未乘校准比率——回灌已校准数会令 EMA 自指收敛到 1，
@@ -2921,6 +2967,8 @@ export default class ChatService {
               this.allowExpertRecommend(ctx),
               // MCP 折叠自适应（§6-3）：与下次请求同口径
               this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
+              // C4 tools 路由（B2 批 Task 3）：与下次请求同集（估算口径一致）
+              ctx.modelRow.modelId,
             );
       // 成员调度累计：meta 非空行即成员补全埋点（当前唯一 meta 写入面）
       const memberRows = await prisma.llmCallEvent.findMany({

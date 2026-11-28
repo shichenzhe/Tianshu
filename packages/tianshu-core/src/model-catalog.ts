@@ -572,6 +572,20 @@ function fillMissingFields(
 }
 
 /**
+ * 工具调用能力谓词（B2 批 Task 3，C4 catalog tools 字段路由到装配面）：
+ * 仅显式 `tools === false` 才判否（装配面禁注入工具组），其余——显式
+ * true / 已收录未声明（undefined）/ 未收录（含空串与纯空白名，lookup
+ * 返回 undefined）——一律 true，零拦截。语义对齐 B4 vision 告警裁定
+ * 「只有显式否定才动作」：undefined（已收录未声明）≠ 不支持，未收录
+ * =「完全不知道」更不误杀。直查形态（内调 lookupModelCatalog）而非
+ * entry 参：四个装配面（desktop chat.service / 成员循环 / graph-executor
+ * / server chat-runner）手头都只有模型名串，无持有 entry 的调用方。
+ */
+export function modelSupportsTools(modelName: string): boolean {
+  return lookupModelCatalog(modelName)?.tools !== false;
+}
+
+/**
  * 生效上下文窗口四层兜底（Task 9 批 5 起）：model 显式 > 内置目录 >
  * provider 级默认 > DEFAULT_CONTEXT_WINDOW = 131_072。目录层先于 provider
  * ——目录值是按模型 id 的精确知识，provider 级是整服务商的粗默认。

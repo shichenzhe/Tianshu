@@ -72,6 +72,7 @@ import {
   recordUsageSample,
   modelFamilyKey,
   calibrationRatio,
+  modelSupportsTools,
 } from '@tianshu/core';
 import type {
   AutomationRunDetail,
@@ -1660,7 +1661,40 @@ export class ChatRunnerService implements OnModuleInit {
    * tool.request 转控制端桌面执行，不依赖本机工作空间；library_search
    * （PL-2，spec §2.2）同样常驻——用户级资料库语义检索，不依赖工作空间。
    */
+  /**
+   * 不支持工具模型已告警会话集（B2 批 Task 3，C4 catalog tools 消费——
+   * 计数口径层，mirror desktop toolsWarnedSessions 同款）：每会话只告警
+   * 一次；内存态（重启丢失仅是可能再告警一次，可接受）
+   */
+  private toolsWarnedSessions = new Set<number>();
+
+  /** 不支持工具模型告警（计数口径层）：catalog 判定在装配入口已过，本方法只管一次/会话去重 */
+  private warnIfToolsToUnsupportedModel(
+    sessionId: number | null,
+    modelId: string,
+  ): void {
+    if (sessionId === null || this.toolsWarnedSessions.has(sessionId)) {
+      return;
+    }
+    this.toolsWarnedSessions.add(sessionId);
+    this.logger.warn(
+      `模型 ${modelId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
+    );
+  }
+
   private collectToolDefinitions(ctx: AssembledContext): ToolDefinition[] {
+    // C4 tools 路由（B2 批 Task 3，mirror desktop collectToolDefinitions
+    // 同款）：catalog 显式 tools === false → 零注入（工具数组空——模型收
+    // 不到 tools，纯聊天跑）+ warn 一次/会话（键 sessionId，形态对齐
+    // desktop visionWarnedSessions 先例）；undefined（已收录未声明）/未
+    // 收录零拦截零变化——谓词单源 @tianshu/core modelSupportsTools
+    if (!modelSupportsTools(ctx.modelRow.modelId)) {
+      this.warnIfToolsToUnsupportedModel(
+        ctx.agent.sessionId,
+        ctx.modelRow.modelId,
+      );
+      return [];
+    }
     const baseTools: ToolDefinition[] = [
       ...FILE_TOOLS,
       makeRunCommandTool(),

@@ -6,7 +6,7 @@
 // A1 批 Task 1 增补：graphCompileOptions port → deps.compileStateGraph
 // 第三参透传（缺席即两参量纲不变，未接 saver 路径行为零变化）。
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import { MemorySaver } from "@langchain/langgraph";
 import { compileStateGraph } from "../graph-compiler";
 import {
@@ -19,6 +19,43 @@ import {
   type GraphExecutorPorts,
   type GraphRow,
 } from "./index";
+import { clearCatalogOverlay, registerCatalogOverlay } from "../model-catalog";
+import { DynamicStructuredTool } from "@langchain/core/tools";
+import { z } from "zod";
+import type { BaseMessage } from "@langchain/core/messages";
+import { AIMessageChunk } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
+
+/** 最小 BaseChatModel（真类——langgraph createReactAgent 校验 llm 的
+ *  bindTools 方法形态，plain object 替身不达；server/desktop ScriptedChat
+ *  Model 同款模式的最小复刻） */
+class ToolPathModel extends BaseChatModel {
+  calls = 0;
+  boundToolNames: string[] = [];
+  constructor() {
+    super({});
+  }
+  _llmType(): string {
+    return "tool-path-test";
+  }
+  bindTools(tools: Array<{ name: string }>): ToolPathModel {
+    this.boundToolNames = tools.map((tool) => tool.name);
+    return this;
+  }
+  async _generate(
+    _messages: BaseMessage[],
+  ): Promise<{ generations: ChatGenerationChunk[] }> {
+    this.calls += 1;
+    return {
+      generations: [
+        new ChatGenerationChunk({
+          text: "工具路径回答",
+          message: new AIMessageChunk("工具路径回答"),
+        }),
+      ],
+    };
+  }
+}
 
 const fakeModel = {
   invoke: vi.fn(async () => ({ content: "你好，世界" })),
@@ -519,5 +556,188 @@ describe("executeGraphRun 编译口透传（A1 批 Task 1）", () => {
     expect(compileSpy).toHaveBeenCalledTimes(1);
     // 恰两实参：未接 checkpointer 的路径 deps mock 量纲与 A3 前一致
     expect(compileSpy.mock.calls[0]).toHaveLength(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// C4 tools 路由（B2 批 Task 3）：catalog 显式 `tools === false` 模型的图执行
+// 面——llm 节点（tools:true）零工具注入（不经 createReactAgent 工具面，纯
+// 聊天跑）+ run 级 warn 恰一次（图执行 sessionId null 去会话化，键取 per-run
+// NodeContext 共享旗标——同 run 多 llm 节点共享一次，跨 run 独立）；
+// undefined/未收录模型零拦截（工具装配面照进，零行为变化）。
+// ---------------------------------------------------------------------------
+describe("C4 tools 路由（B2 批 Task 3）：tools:false 模型图面零注入 + run 级 warn", () => {
+  /** 两 llm 节点（tools:true）串行图——同 run 两次工具装配 */
+  const twoLlmToolsGraph: GraphRow = {
+    id: 8,
+    userId: 1,
+    graphJson: JSON.stringify({
+      version: 1,
+      inputSchema: { topic: "string" },
+      nodes: [
+        { id: "start", name: "开始", kind: "start", variables: [] },
+        {
+          id: "llm1",
+          name: "生成一",
+          kind: "llm",
+          modelId: 1,
+          prompt: "就 {{input.topic}} 写一句问候一",
+          tools: true,
+          outputMode: "text",
+        },
+        {
+          id: "llm2",
+          name: "生成二",
+          kind: "llm",
+          modelId: 1,
+          prompt: "就 {{input.topic}} 写一句问候二",
+          tools: true,
+          outputMode: "text",
+        },
+      ],
+      edges: [
+        { from: "start", to: "llm1" },
+        { from: "llm1", to: "llm2" },
+        { from: "llm2", to: "END" },
+      ],
+    }),
+  };
+
+  /** 路由组专用 ports：tools:false 模型行 + 一件伪工具 + 装配/告警捕获。
+   *  opts.model 换模型替身、opts.toolsReturn 换绑定返回（未收录锚需真工具
+   *  ——createReactAgent 空工具集会抛，ToolNode 需至少一件） */
+  const makeRoutePorts = (
+    warnings: string[],
+    boundDefs: string[][],
+    opts: { model?: object; toolsReturn?: unknown[] } = {},
+  ) => {
+    const { ports } = makePorts(opts.model ?? fakeModel);
+    return {
+      ...ports,
+      loadModelRow: async () => ({
+        id: 1,
+        providerId: 2,
+        modelId: "no-tools-model",
+        type: "llm",
+      }),
+      collectTools: async () => [
+        {
+          name: "bash",
+          description: "伪工具（不被触达执行体）",
+          parameters: {},
+          kind: "read",
+          execute: async () => "ok",
+        },
+      ],
+      toLangChainTools: (
+        defs: Parameters<GraphExecutorPorts["toLangChainTools"]>[0],
+      ) => {
+        boundDefs.push(defs.map((def) => def.name));
+        return (opts.toolsReturn ?? []) as ReturnType<
+          GraphExecutorPorts["toLangChainTools"]
+        >;
+      },
+      log: {
+        info: () => {},
+        warn: (...args: unknown[]) => warnings.push(args.join(" ")),
+        error: () => {},
+      },
+    };
+  };
+
+  afterEach(() => {
+    clearCatalogOverlay();
+    resetGraphExecutor();
+  });
+
+  it("tools:true 节点 × tools:false 模型：零工具绑定（装配面未进）+ 同 run 两节点 warn 恰一次", async () => {
+    // catalog 静态表无 tools:false 形态——overlay 注入夹具条目
+    registerCatalogOverlay({ "no-tools-model": { tools: false } });
+    const warnings: string[] = [];
+    const boundDefs: string[][] = [];
+    installGraphExecutor(makeRoutePorts(warnings, boundDefs));
+
+    const status = await executeGraphRun({
+      graph: twoLlmToolsGraph,
+      task: null,
+      inputs: { topic: "天枢" },
+      triggerType: "manual",
+      attempt: 1,
+      abort: new AbortController().signal,
+      workspace: { id: 9, directoryPath: null },
+    });
+
+    expect(status).toBe("success");
+    // 零注入：toLangChainTools 从未被调——模型收不到 tools，纯聊天跑
+    expect(boundDefs).toEqual([]);
+    // run 级键：同 run 两次 llm 节点装配 warn 恰一次
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("no-tools-model");
+  });
+
+  it("run 级键跨 run 独立：新 run 重新告警；未收录模型零拦截（工具面照进）", async () => {
+    const runOnce = async (
+      warnings: string[],
+      boundDefs: string[][],
+      modelId: string,
+      opts: { model?: object; toolsReturn?: unknown[] } = {},
+    ) => {
+      installGraphExecutor({
+        ...makeRoutePorts(warnings, boundDefs, opts),
+        loadModelRow: async () => ({
+          id: 1,
+          providerId: 2,
+          modelId,
+          type: "llm",
+        }),
+      });
+      return await executeGraphRun({
+        graph: twoLlmToolsGraph,
+        task: null,
+        inputs: { topic: "天枢" },
+        triggerType: "manual",
+        attempt: 1,
+        abort: new AbortController().signal,
+        workspace: { id: 9, directoryPath: null },
+      });
+    };
+
+    // run 1 / run 2（各自新 ctx）：每 run 各 warn 一次（键 run 级不跨 run 抑制）
+    registerCatalogOverlay({ "no-tools-model": { tools: false } });
+    const warnings: string[] = [];
+    const boundDefs: string[][] = [];
+    expect(await runOnce(warnings, boundDefs, "no-tools-model")).toBe(
+      "success",
+    );
+    expect(await runOnce(warnings, boundDefs, "no-tools-model")).toBe(
+      "success",
+    );
+    expect(warnings).toHaveLength(2);
+    expect(boundDefs).toEqual([]);
+
+    // 未收录模型：零拦截——工具装配面照进（每节点 toLangChainTools 各一次，
+    // 真 BaseChatModel 子类 + 真结构化工具——createReactAgent 对 llm 面
+    // 校验 bindTools 在类上，plain object 替身不达）
+    const toolModel = new ToolPathModel();
+    const okWarnings: string[] = [];
+    const okBoundDefs: string[][] = [];
+    expect(
+      await runOnce(okWarnings, okBoundDefs, "test-model", {
+        model: toolModel,
+        toolsReturn: [
+          new DynamicStructuredTool({
+            name: "bash",
+            description: "真结构化工具替身（不被触达——模型不产出 tool_calls）",
+            schema: z.object({}),
+            func: async () => "ok",
+          }),
+        ],
+      }),
+    ).toBe("success");
+    expect(toolModel.calls).toBe(2); // 两 llm 节点各一次模型调用
+    expect(toolModel.boundToolNames).toEqual(["bash"]);
+    expect(okWarnings).toHaveLength(0);
+    expect(okBoundDefs).toEqual([["bash"], ["bash"]]);
+    clearCatalogOverlay();
   });
 });

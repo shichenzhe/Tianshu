@@ -151,7 +151,10 @@
     "versionsEmpty": "暂无版本记录",
     "versionsLoadFailed": "版本历史加载失败：{{message}}",
     "rollbackButton": "回滚到此版本",
-    "rollbackOk": "已回滚到 v{{version}}"
+    "rollbackOk": "已回滚到 v{{version}}",
+    "pullButton": "拉取到本地",
+    "pullOk": "已拉取到本地",
+    "pullRefreshed": "本地已有该用例，已同步为团队最新版本"
   },
   "heal": {
     "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。",

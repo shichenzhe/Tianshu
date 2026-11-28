@@ -544,8 +544,11 @@ export default class UitestRepo {
 
   /** 发布成功回填 centralId（R61，T4 编排通道消费）：归属校验后直写——
    *  不经 updateCase（其 patch 白名单无 centralId 键，且 R69 对已发布行
-   *  拦编辑方向相反）；仅空→非空单方向（发布前置拦登录态/空 baseUrl，
-   *  已发布行走团队区编辑，无重复挂接窗口） */
+   *  拦编辑方向相反）；仅空→非空单方向（发布前置拦登录态/空 baseUrl）。
+   *  重复挂接防线在本 repo（终审 M1）：已挂接行（centralId 非空且 ≠ 新值）
+   *  再 attach → throw「已发布用例请勿重复发布」（覆写会孤儿化旧中心
+   *  行——同一本地行重复发布/并发双通道竞态；本守卫前注释曾称「无重复
+   *  挂接窗口」，实际无拦截） */
   static async attachCentral(
     caseId: number,
     userId: number,
@@ -553,10 +556,13 @@ export default class UitestRepo {
   ): Promise<void> {
     const owned = await prisma.testCase.findFirst({
       where: { id: caseId, userId },
-      select: { id: true },
+      select: { id: true, centralId: true },
     });
     if (!owned) {
       throw new Error(`uitest case ${caseId} not found`);
+    }
+    if (owned.centralId !== null && owned.centralId !== centralId) {
+      throw new Error("已发布用例请勿重复发布");
     }
     await prisma.testCase.update({
       where: { id: caseId },

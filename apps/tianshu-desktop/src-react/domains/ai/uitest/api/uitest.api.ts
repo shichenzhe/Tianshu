@@ -359,8 +359,9 @@ export class UitestApi {
     return invoke("uitest:casePublishToTeam", { caseId, connId });
   }
 
-  /** 拉取到本地（R68 幂等双用途）：团队区入口后续接线预留（本面板当前
-   *  消费发布/同步两面）；新建/刷新分支由主进程 upsertCentralCache 收口 */
+  /** 拉取到本地（R68 幂等双用途）：TeamLibraryPanel 列表行「拉取到本地」
+   *  按钮消费（终审 I1 接线）；新建/刷新分支由主进程 upsertCentralCache
+   *  收口，created 分流两成功文案 */
   static async casePullFromTeam(input: {
     centralCaseId: string;
     connId: string;

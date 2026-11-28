@@ -12,8 +12,13 @@
  * - 软锁（R63 非排他）：进编辑 lease acquire → 心跳（≤60s）→ 卸载 release
  *   三调用；lease 返回 occupant → 「<显示名> 正在编辑」徽标；列表行
  *   editing 同源徽标
+ * - 拉取到本地（R68 UI 入口，终审 I1）：列表行按钮调
+ *   UitestApi.casePullFromTeam {centralCaseId, connId, workspaceId}
+ *   （workspaceId=workspaces 首个，CaseListView 同款）；created 分流两
+ *   成功文案（幂等=刷新不承诺新建），失败走 team.actionFailed
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
- * sonner——真实 i18n（zh-CN）据文案断言。
+ * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
+ * （zh-CN）据文案断言。
  */
 import {
   act,
@@ -45,6 +50,11 @@ import CaseLibraryApi, {
   type CentralCaseVersionRow,
   CaseVersionConflictError,
 } from "../../src-react/domains/ai/uitest/api/case-library.api";
+import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  WorkspaceApi,
+  type WorkspaceRecord,
+} from "../../src-react/domains/ai/api/workspace.api";
 import { toast } from "sonner";
 import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
 
@@ -110,6 +120,16 @@ vi.mock(
   },
 );
 
+// 拉取面（终审 I1）：本地编排通道 UitestApi.casePullFromTeam + 拉取目标
+// 工作空间 WorkspaceApi.list（CaseListView 同款口径）——各自最小 mock
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
+  UitestApi: { casePullFromTeam: vi.fn() },
+}));
+
+vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
+  WorkspaceApi: { list: vi.fn() },
+}));
+
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
@@ -123,6 +143,10 @@ const COPY = {
   editingBadge: "「王五」正在编辑",
   conflict: "已被 王五 更新为 v3",
   rollbackButton: "回滚到此版本",
+  pullButton: "拉取到本地",
+  pullOk: "已拉取到本地",
+  pullRefreshed: "本地已有该用例，已同步为团队最新版本",
+  pullFail: "操作失败：远端拉取失败",
 };
 
 function conn(over: Partial<ConnectionView> = {}): ConnectionView {
@@ -222,6 +246,12 @@ beforeEach(() => {
   vi.mocked(TeamApi.teamInfo)
     .mockReset()
     .mockResolvedValue({ claimed: true, role: "member" });
+  vi.mocked(WorkspaceApi.list)
+    .mockReset()
+    .mockResolvedValue([{ id: 7, name: "默认空间" } as WorkspaceRecord]);
+  vi.mocked(UitestApi.casePullFromTeam)
+    .mockReset()
+    .mockResolvedValue({ caseId: 9, created: true });
   vi.mocked(CaseLibraryApi.list)
     .mockReset()
     .mockResolvedValue([centralCase({ id: "cc-1", name: "登录冒烟" })]);
@@ -423,6 +453,59 @@ describe("TeamLibraryPanel 版本历史与回滚", () => {
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("已回滚到 v4"),
+    );
+  });
+});
+
+describe("TeamLibraryPanel 拉取到本地（R68 UI 入口，终审 I1）", () => {
+  it("已注册列表行渲染「拉取到本地」按钮", async () => {
+    renderPanel();
+    expect(
+      await screen.findByRole("button", { name: COPY.pullButton }),
+    ).toBeTruthy();
+  });
+
+  it("点击 → casePullFromTeam 调用形状 {centralCaseId, connId, workspaceId}；created=true → 已拉取 toast", async () => {
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.pullButton }),
+    );
+    await waitFor(() =>
+      expect(UitestApi.casePullFromTeam).toHaveBeenCalledWith({
+        centralCaseId: "cc-1",
+        connId: "c1",
+        workspaceId: 7,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.pullOk),
+    );
+  });
+
+  it("created=false（本地已有同 centralId 缓存行）→ 同步刷新文案 toast（幂等=刷新，不承诺新建）", async () => {
+    vi.mocked(UitestApi.casePullFromTeam).mockResolvedValue({
+      caseId: 9,
+      created: false,
+    });
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.pullButton }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.pullRefreshed),
+    );
+  });
+
+  it("拉取失败 → team.actionFailed toast 携 mapIpcError 原文", async () => {
+    vi.mocked(UitestApi.casePullFromTeam).mockRejectedValue(
+      new Error("远端拉取失败"),
+    );
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.pullButton }),
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.pullFail),
     );
   });
 });

@@ -1142,4 +1142,49 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     );
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
+
+  it("attachCentral：未挂接行 → 回填照旧（空→非空单方向，终审 M1 行为不变面）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValueOnce({
+      id: 1,
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 1 }));
+    await expect(
+      UitestRepo.attachCentral(1, UID, "ct-1"),
+    ).resolves.toBeUndefined();
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: UID },
+      select: { id: true, centralId: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { centralId: "ct-1" },
+    });
+  });
+
+  it("attachCentral：已挂接行（centralId 非空且 ≠ 新值）再 attach → throw 且行不变（终审 M1：覆写会孤儿化旧中心行，防线在主进程）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValueOnce({
+      id: 1,
+      centralId: "ct-1",
+    });
+    await expect(UitestRepo.attachCentral(1, UID, "ct-2")).rejects.toThrow(
+      "已发布用例请勿重复发布",
+    );
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("attachCentral：同值再 attach → 幂等放行（仅拦 ≠ 新值的重复挂接）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValueOnce({
+      id: 1,
+      centralId: "ct-1",
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 1 }));
+    await expect(
+      UitestRepo.attachCentral(1, UID, "ct-1"),
+    ).resolves.toBeUndefined();
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { centralId: "ct-1" },
+    });
+  });
 });

@@ -8,7 +8,10 @@
  *   零请求；判定用连接运行时上报值，勿 import CAPABILITIES 常量）/ 未认领 /
  *   已注册（列表+详情+编辑+版本历史）/ 无效身份（claimed 无 role）
  * - 列表行：名/版本/最近修改人/「<显示名> 正在编辑」软锁徽标（R63 非排他，
- *   列表 editing 与 lease occupant 同源）
+ *   列表 editing 与 lease occupant 同源）+「拉取到本地」（R68 UI 入口，
+ *   终审 I1：调 uitest:casePullFromTeam 编排通道，workspaceId=workspaces
+ *   首个；幂等双用途——本地无该 centralId 行新建缓存行 / 有则刷新五字段，
+ *   created 分流两文案）
  * - 详情=复用既有展示件（StepTimeline 只读时间线 + parseStepsError 校验
  *   + Textarea 编辑，CaseDetailView 同款 primitives）对中心行 CRUD：保存走
  *   update {id, expectedVersion: 当前 version}，409（CaseVersionConflictError）
@@ -28,6 +31,7 @@ import { toast } from "sonner";
 import {
   ArrowLeft,
   CircleAlert,
+  Download,
   History,
   Loader2,
   Pencil,
@@ -46,12 +50,14 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { formatDateTime } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import ServerApi, {
   type ConnectionView,
 } from "@/domains/ai/server/api/server.api";
 import TeamApi from "@/domains/ai/server/api/team.api";
+import { UitestApi } from "../api/uitest.api";
 import CaseLibraryApi, {
   type CentralCaseDetail,
   type CentralCaseSummary,
@@ -81,15 +87,50 @@ type TeamPhase =
   | "invalid-identity"
   | "registered";
 
-/** 已注册团队用例行（名/版本/修改人/软锁徽标；行点击开详情） */
+/** 已注册团队用例行（名/版本/修改人/软锁徽标；行点击开详情）。行内
+ *  「拉取到本地」（R68 UI 入口，终审 I1）：调 uitest:casePullFromTeam
+ *  编排通道——workspaceId 取 workspaces 首个（CaseListView 同款口径）；
+ *  R68 幂等双用途：本地无该 centralId 行新建缓存行 / 有则刷新五字段，
+ *  created 分流两文案（不承诺新建） */
 function CentralCaseRow({
   row,
+  connId,
+  workspaceId,
   onOpen,
 }: {
   row: CentralCaseSummary;
+  connId: string;
+  workspaceId: number | undefined;
   onOpen: () => void;
 }) {
   const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const [pulling, setPulling] = useState(false);
+
+  /** 拉取（幂等）：成功失效本地用例列表（CaseListView ["uitest","cases"]
+   *  键前缀同源，缓存行新增/刷新即得）；失败 toast 携 mapIpcError 原文 */
+  async function handlePull() {
+    if (workspaceId === undefined) return;
+    setPulling(true);
+    try {
+      const result = await UitestApi.casePullFromTeam({
+        centralCaseId: row.id,
+        connId,
+        workspaceId,
+      });
+      toast.success(
+        result.created
+          ? t("uitest:team.pullOk")
+          : t("uitest:team.pullRefreshed"),
+      );
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+    } catch (e) {
+      toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      setPulling(false);
+    }
+  }
+
   return (
     <div
       data-testid={`team-case-row-${row.id}`}
@@ -119,6 +160,24 @@ function CentralCaseRow({
           <span>{formatDateTime(row.lastModifiedAt)}</span>
         </p>
       </div>
+      <Button
+        variant="outline"
+        size="sm"
+        className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        disabled={pulling || workspaceId === undefined}
+        aria-label={t("uitest:team.pullButton")}
+        onClick={(e) => {
+          e.stopPropagation();
+          void handlePull();
+        }}
+      >
+        {pulling ? (
+          <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+        ) : (
+          <Download className="mr-1 h-3.5 w-3.5" />
+        )}
+        {t("uitest:team.pullButton")}
+      </Button>
     </div>
   );
 }
@@ -569,6 +628,14 @@ export default function TeamLibraryPanel({
     enabled: phase === "registered",
   });
 
+  // 拉取目标工作空间（终审 I1）：workspaces 首个（CaseListView 同款口径
+  // ——列表域无会话选中上下文，deriveCurrentWorkspaceId 的无选中分支同口径）
+  const workspacesQuery = useQuery({
+    queryKey: ["workspaces"],
+    queryFn: () => WorkspaceApi.list(),
+  });
+  const workspaceId = workspacesQuery.data?.[0]?.id;
+
   // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 UitestView
   // 清空 focus 态，往返不残留）
   useEffect(() => {
@@ -727,6 +794,8 @@ export default function TeamLibraryPanel({
               <CentralCaseRow
                 key={row.id}
                 row={row}
+                connId={selectedConnId}
+                workspaceId={workspaceId}
                 onOpen={() => setOpenCaseId(row.id)}
               />
             ))

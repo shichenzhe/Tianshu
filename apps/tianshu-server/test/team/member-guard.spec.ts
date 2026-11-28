@@ -71,8 +71,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
 
   /** 发一个成员 AK（直造：邀请码 → join）并回其身份 */
   const joinMember = async (displayName: string) => {
-    const { code } = await svc.createInviteCode({});
-    return svc.joinByInvite(code, displayName);
+    const { inviteCode } = await svc.createInviteCode({});
+    return svc.joinByInvite(inviteCode, displayName);
   };
 
   beforeAll(async () => {
@@ -406,8 +406,8 @@ describe('请求日志脱敏（C1：真实装配 + 真实日志文件）', () =>
   });
 
   it('携成员 AK 的团队面请求不落 x-tianshu-member 明文', async () => {
-    const { code } = await svc.createInviteCode({});
-    const issued = await svc.joinByInvite(code, '日志成员');
+    const { inviteCode } = await svc.createInviteCode({});
+    const issued = await svc.joinByInvite(inviteCode, '日志成员');
     await request(server)
       .get('/probe/team')
       .set('X-Tianshu-Member', issued.ak)
@@ -421,11 +421,11 @@ describe('请求日志脱敏（C1：真实装配 + 真实日志文件）', () =>
   it('join 请求体邀请码与响应 AK 均不落 tsm-/tsi- 明文', async () => {
     process.env[TOKEN_KEY] = STATIC_TOKEN;
     try {
-      const { code } = await svc.createInviteCode({});
+      const { inviteCode } = await svc.createInviteCode({});
       await request(server)
         .post('/team/join')
         .set('Authorization', `Bearer ${STATIC_TOKEN}`)
-        .send({ inviteCode: code, displayName: '日志加入者' })
+        .send({ inviteCode, displayName: '日志加入者' })
         .expect(200);
       const logs = await readLogsUntil('/team/join');
       expect(logs).toContain('/team/join'); // 轮询确已落盘

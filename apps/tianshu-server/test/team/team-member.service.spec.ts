@@ -163,12 +163,12 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
 
   describe('邀请码（R59 hash 库存/限次/限时/吊销）', () => {
     it('createInviteCode 缺省：maxUses=1、限时 24h、code 明文 tsi- 前缀只回显一次', async () => {
-      const { inviteId, code } = await svc.createInviteCode({});
-      expect(code).toMatch(/^tsi-[0-9a-f]{64}$/);
+      const { inviteId, inviteCode } = await svc.createInviteCode({});
+      expect(inviteCode).toMatch(/^tsi-[0-9a-f]{64}$/);
       const row = await db.prisma.teamInvite.findUnique({
         where: { id: inviteId },
       });
-      expect(row!.codeHash).toBe(sha256Hex(code));
+      expect(row!.codeHash).toBe(sha256Hex(inviteCode));
       expect(row!.maxUses).toBe(1);
       expect(row!.uses).toBe(0);
       expect(row!.revokedAt).toBeNull();
@@ -180,8 +180,8 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
 
     it('join 有效码：发 member AK（角色恒 member）并扣 uses', async () => {
-      const { inviteId, code } = await svc.createInviteCode({});
-      const issued = await svc.joinByInvite(code, '甲');
+      const { inviteId, inviteCode } = await svc.createInviteCode({});
+      const issued = await svc.joinByInvite(inviteCode, '甲');
       expect(issued.ak).toMatch(/^tsm-[0-9a-f]{64}$/);
       const member = await db.prisma.teamMember.findUnique({
         where: { id: issued.memberId },
@@ -206,42 +206,42 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
 
     it('join 超次拒：maxUses=1 第二人拒绝且 uses 不再增', async () => {
-      const { code } = await svc.createInviteCode({});
-      await svc.joinByInvite(code, '首用者');
+      const { inviteCode } = await svc.createInviteCode({});
+      await svc.joinByInvite(inviteCode, '首用者');
       const countBefore = await db.prisma.teamMember.count();
-      await expect(svc.joinByInvite(code, '第二人')).rejects.toBeInstanceOf(
-        BusinessException,
-      );
+      await expect(
+        svc.joinByInvite(inviteCode, '第二人'),
+      ).rejects.toBeInstanceOf(BusinessException);
       const row = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(code) },
+        where: { codeHash: sha256Hex(inviteCode) },
       });
       expect(row!.uses).toBe(1);
       expect(await db.prisma.teamMember.count()).toBe(countBefore);
     });
 
     it('join 多次码：maxUses=3 前三人放行、第四人拒', async () => {
-      const { code } = await svc.createInviteCode({ maxUses: 3 });
-      await svc.joinByInvite(code, '一');
-      await svc.joinByInvite(code, '二');
-      await svc.joinByInvite(code, '三');
-      await expect(svc.joinByInvite(code, '四')).rejects.toBeInstanceOf(
+      const { inviteCode } = await svc.createInviteCode({ maxUses: 3 });
+      await svc.joinByInvite(inviteCode, '一');
+      await svc.joinByInvite(inviteCode, '二');
+      await svc.joinByInvite(inviteCode, '三');
+      await expect(svc.joinByInvite(inviteCode, '四')).rejects.toBeInstanceOf(
         BusinessException,
       );
       const row = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(code) },
+        where: { codeHash: sha256Hex(inviteCode) },
       });
       expect(row!.uses).toBe(3);
     });
 
     it('join 过期拒', async () => {
-      const { inviteId, code } = await svc.createInviteCode({});
+      const { inviteId, inviteCode } = await svc.createInviteCode({});
       await db.prisma.teamInvite.update({
         where: { id: inviteId },
         data: { expiresAt: new Date(Date.now() - 1) },
       });
-      await expect(svc.joinByInvite(code, '迟到的')).rejects.toBeInstanceOf(
-        BusinessException,
-      );
+      await expect(
+        svc.joinByInvite(inviteCode, '迟到的'),
+      ).rejects.toBeInstanceOf(BusinessException);
       const row = await db.prisma.teamInvite.findUnique({
         where: { id: inviteId },
       });
@@ -249,26 +249,28 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
 
     it('join 吊销拒；revokeInvite 幂等、未知 invite 拒', async () => {
-      const { inviteId, code } = await svc.createInviteCode({});
+      const { inviteId, inviteCode } = await svc.createInviteCode({});
       await svc.revokeInvite(inviteId);
       await svc.revokeInvite(inviteId); // 幂等：重复吊销不抛
-      await expect(svc.joinByInvite(code, '被吊销的')).rejects.toBeInstanceOf(
-        BusinessException,
-      );
+      await expect(
+        svc.joinByInvite(inviteCode, '被吊销的'),
+      ).rejects.toBeInstanceOf(BusinessException);
       await expect(svc.revokeInvite(randomUUID())).rejects.toBeInstanceOf(
         BusinessException,
       );
     });
 
     it('并发 join 原子扣减不超发（maxUses=2，6 并发恰好放行 2）', async () => {
-      const { code } = await svc.createInviteCode({ maxUses: 2 });
+      const { inviteCode } = await svc.createInviteCode({ maxUses: 2 });
       const results = await Promise.allSettled(
-        Array.from({ length: 6 }, (_, i) => svc.joinByInvite(code, `并发${i}`)),
+        Array.from({ length: 6 }, (_, i) =>
+          svc.joinByInvite(inviteCode, `并发${i}`),
+        ),
       );
       const fulfilled = results.filter((r) => r.status === 'fulfilled');
       expect(fulfilled).toHaveLength(2);
       const row = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(code) },
+        where: { codeHash: sha256Hex(inviteCode) },
       });
       expect(row!.uses).toBe(2);
       const joined = await db.prisma.teamMember.findMany({
@@ -287,9 +289,9 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
 
     it('join 建行失败整体回滚：uses 不烧号、无孤儿行（事务边界钉住）', async () => {
-      const { code } = await svc.createInviteCode({ maxUses: 3 });
+      const { inviteCode } = await svc.createInviteCode({ maxUses: 3 });
       const inviteBefore = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(code) },
+        where: { codeHash: sha256Hex(inviteCode) },
       });
       const membersBefore = await db.prisma.teamMember.count();
       const logsBefore = await db.prisma.memberActionLog.count();
@@ -335,7 +337,7 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
           });
         });
       try {
-        await expect(svc.joinByInvite(code, '回滚者')).rejects.toThrow(
+        await expect(svc.joinByInvite(inviteCode, '回滚者')).rejects.toThrow(
           '模拟 member.create 失败',
         );
       } finally {
@@ -343,21 +345,21 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
       }
       // 事务回滚钉住：扣减随建行失败一并撤销（烧号清零）
       const inviteAfter = await db.prisma.teamInvite.findFirst({
-        where: { codeHash: sha256Hex(code) },
+        where: { codeHash: sha256Hex(inviteCode) },
       });
       expect(inviteAfter!.uses).toBe(inviteBefore!.uses);
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
       expect(await db.prisma.memberActionLog.count()).toBe(logsBefore);
       // 回滚后额度完好——重试 join 成功
-      const retry = await svc.joinByInvite(code, '重试者');
+      const retry = await svc.joinByInvite(inviteCode, '重试者');
       expect(retry.memberId).toBeTruthy();
     });
   });
 
   describe('revoke 硬删（R55）', () => {
     it('硬删成员行、AK 即刻失效、MemberActionLog 保留审计链', async () => {
-      const { code } = await svc.createInviteCode({});
-      const issued = await svc.joinByInvite(code, '待吊销者');
+      const { inviteCode } = await svc.createInviteCode({});
+      const issued = await svc.joinByInvite(inviteCode, '待吊销者');
       await svc.revoke(issued.memberId);
       expect(
         await db.prisma.teamMember.findUnique({

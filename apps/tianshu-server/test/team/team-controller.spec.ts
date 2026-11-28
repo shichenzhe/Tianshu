@@ -11,6 +11,8 @@
 import { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
 import { createHash } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import request from 'supertest';
 import { CAPABILITIES } from '@tianshu/protocol';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
@@ -28,6 +30,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
   let app: INestApplication;
   let server: http.Server;
   let svc: TeamMemberService;
+  let logDir = '';
   const TOKEN_KEY = 'TIANSHU_TOKEN';
   const STATIC_TOKEN = 'st-team-controller-test';
   let originalToken: string | undefined;
@@ -40,13 +43,38 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
 
   /** 直造成员（service 直调：邀请码 → join），回 { memberId, ak } */
   const makeMember = async (displayName: string) => {
-    const { code } = await svc.createInviteCode({});
-    return svc.joinByInvite(code, displayName);
+    const { inviteCode } = await svc.createInviteCode({});
+    return svc.joinByInvite(inviteCode, displayName);
   };
 
   /** fire-and-forget 审计让出（I1）：100ms 让出事件循环照 403 用例先例 */
   const yieldForAudit = () =>
     new Promise((resolve) => setTimeout(resolve, 100));
+
+  /** 轮询读取 logDir 下全部日志文件直至出现 marker（或超时）——winston
+   *  按日轮转文件名带日期后缀，读目录全量（member-guard.spec C1 先例） */
+  const readLogsUntil = async (
+    marker: string,
+    timeoutMs = 8000,
+  ): Promise<string> => {
+    const deadline = Date.now() + timeoutMs;
+    let content = '';
+    for (;;) {
+      content = '';
+      try {
+        for (const file of readdirSync(logDir)) {
+          if (file.endsWith('.json')) continue; // winston 内部 audit 哈希
+          content += readFileSync(join(logDir, file), 'utf8');
+        }
+      } catch {
+        // logDir 尚未落文件
+      }
+      if (content.includes(marker) || Date.now() > deadline) {
+        return content;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
 
   beforeAll(async () => {
     originalToken = process.env[TOKEN_KEY];
@@ -55,6 +83,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
     const booted = await createTeamTestApp(db);
     app = booted.app;
     server = booted.server;
+    logDir = booted.logDir;
     svc = app.get(TeamMemberService);
   }, 120_000);
 
@@ -139,12 +168,12 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
 
   describe('POST /team/join（R59 自助激活）', () => {
     it('有效邀请码 → 200 发 member AK（无需成员 AK 头）且扣 uses、落 join 审计', async () => {
-      const { code } = await svc.createInviteCode({});
+      const { inviteCode } = await svc.createInviteCode({});
       const membersBefore = await db.prisma.teamMember.count();
       const res = await request(server)
         .post('/team/join')
         .set(bearer()) // 仅静态 token——R59 无需成员 AK
-        .send({ inviteCode: code, displayName: '乙' })
+        .send({ inviteCode, displayName: '乙' })
         .expect(200);
       expect(res.body.success).toBe(true);
       const { memberId, ak } = res.body.data;
@@ -247,13 +276,13 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .send({})
         .expect(200);
       expect(res.body.success).toBe(true);
-      const { inviteId, code } = res.body.data;
+      const { inviteId, inviteCode } = res.body.data;
       expect(inviteId).toBeTruthy();
-      expect(code).toMatch(/^tsi-[0-9a-f]{64}$/);
+      expect(inviteCode).toMatch(/^tsi-[0-9a-f]{64}$/);
       const row = await db.prisma.teamInvite.findUnique({
         where: { id: inviteId },
       });
-      expect(row!.codeHash).toBe(sha256Hex(code)); // 库存只存 hash（R59）
+      expect(row!.codeHash).toBe(sha256Hex(inviteCode)); // 库存只存 hash（R59）
       expect(row!.maxUses).toBe(1); // 缺省 1 次
       // 限时缺省 24h（±1h 容差——计时抖动）
       expect(row!.expiresAt.getTime()).toBeGreaterThan(
@@ -276,7 +305,23 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
       const dump =
         JSON.stringify(await db.prisma.teamInvite.findMany()) +
         JSON.stringify(await db.prisma.memberActionLog.findMany());
-      expect(dump).not.toContain(code);
+      expect(dump).not.toContain(inviteCode);
+    });
+
+    it('响应邀请码明文不落请求日志（R59 日志面不变量——真实拦截器 + 按日轮转日志文件）', async () => {
+      const res = await request(server)
+        .post('/team/invites')
+        .set(bearer())
+        .set('X-Tianshu-Member', ownerAk)
+        .send({})
+        .expect(200);
+      const { inviteCode } = res.body.data;
+      expect(inviteCode).toMatch(/^tsi-[0-9a-f]{64}$/); // 响应键即 inviteCode（wire 形状钉）
+      const logs = await readLogsUntil('/team/invites');
+      expect(logs).toContain('/team/invites'); // 轮询确已落盘
+      // 键名对齐 SENSITIVE_VALUE_KEYS（小写 invitecode）——响应值打码
+      expect(logs).not.toContain(inviteCode);
+      expect(logs).not.toContain('tsi-'); // 明文任何形态不入盘
     });
 
     it('owner 自定义 maxUses/ttlHours → 落库自定义值', async () => {
@@ -717,8 +762,8 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
   });
 
   it('已认领 + member AK → claimed:true + role member（R52 本 AK 角色读面）', async () => {
-    const { code } = await svc.createInviteCode({});
-    const issued = await svc.joinByInvite(code, '信息成员');
+    const { inviteCode } = await svc.createInviteCode({});
+    const issued = await svc.joinByInvite(inviteCode, '信息成员');
     const info = await request(server)
       .get('/team/info')
       .set(bearer())

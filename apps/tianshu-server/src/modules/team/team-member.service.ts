@@ -107,23 +107,26 @@ export class TeamMemberService {
   /** 生成邀请码（R59）：明文只在本返回值回显一次（丢失即吊销重发——通道
      层 owner-only）；maxUses 缺省 1、限时缺省 24h。maxUses/ttlHours 的
      DTO 边界校验归通道层（T2）；本层对 <=0 值不特殊处理——0 次/即期邀请
-     码自然不可用（join 恒拒），无害。createdBy 置空：本层无操作者上下文。 */
+     码自然不可用（join 恒拒），无害。createdBy 置空：本层无操作者上下文。
+     返回键名 inviteCode（非 code）：请求日志拦截器 SENSITIVE_VALUE_KEYS
+     按小写键精确匹配打码——`code` 与统一信封业务码同名漏打码（T3 评审
+     Important-1），`invitecode` 已在打码集（join 请求体同键）。 */
   async createInviteCode(input: {
     maxUses?: number;
     ttlHours?: number;
-  }): Promise<{ inviteId: string; code: string }> {
+  }): Promise<{ inviteId: string; inviteCode: string }> {
     const maxUses = input.maxUses ?? 1;
     const ttlHours = input.ttlHours ?? DEFAULT_INVITE_TTL_HOURS;
-    const code = `tsi-${randomBytes(32).toString('hex')}`;
+    const inviteCode = `tsi-${randomBytes(32).toString('hex')}`;
     const invite = await this.prisma.teamInvite.create({
       data: {
-        codeHash: sha256Hex(code),
+        codeHash: sha256Hex(inviteCode),
         maxUses,
         expiresAt: new Date(Date.now() + ttlHours * 60 * 60 * 1000),
         createdBy: '',
       },
     });
-    return { inviteId: invite.id, code };
+    return { inviteId: invite.id, inviteCode };
   }
 
   /** 吊销邀请码（R59 可吊销）：重复吊销幂等；未知 invite 拒 4040。 */

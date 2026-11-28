@@ -304,27 +304,30 @@ export class TeamController {
     return this.teamMemberService.listActivity(effective);
   }
 
-  /** 邀请码签发（R59 owner-only）：code 明文仅本响应回显一次（库存 hash，
+  /** 邀请码签发（R59 owner-only）：明文仅本响应回显一次（库存 hash，
    *  丢失即吊销重发）。inviteCreate 审计经 logAction 通道层补记（操作者
    *  身份在守卫面，service 签名无 actor 上下文——T1 口径）。await 落行
    *  （非 fire-and-forget）：签发成功而审计失败时宁回错误信封（可重试
-   *  新签发），不做静默丢弃——R49 append-only 链完整优先。 */
+   *  新签发），不做静默丢弃——R49 append-only 链完整优先。响应键名
+   *  inviteCode（非 code）：对齐请求日志拦截器 SENSITIVE_VALUE_KEYS
+   *  小写键打码集（`code` 与统一信封业务码同名漏打码，T3 评审
+   *  Important-1）。 */
   @Post('invites')
   @TeamFace('owner')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '签发邀请码（owner-only，code 明文仅此一次回显）' })
+  @ApiOperation({ summary: '签发邀请码（owner-only，明文仅此一次回显）' })
   @ApiWrappedOk({
     type: 'object',
     properties: {
       inviteId: { type: 'string', format: 'uuid' },
-      code: { type: 'string', description: '邀请码明文（不再回显）' },
+      inviteCode: { type: 'string', description: '邀请码明文（不再回显）' },
     },
-    required: ['inviteId', 'code'],
+    required: ['inviteId', 'inviteCode'],
   })
   async createInvite(
     @MemberAuth() actor: MemberContext,
     @Body() dto: CreateInviteDto,
-  ): Promise<{ inviteId: string; code: string }> {
+  ): Promise<{ inviteId: string; inviteCode: string }> {
     const issued = await this.teamMemberService.createInviteCode({
       maxUses: dto.maxUses,
       ttlHours: dto.ttlHours,

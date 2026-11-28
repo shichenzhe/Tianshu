@@ -26,7 +26,7 @@
 | 批 1 | C4 模型目录动态化 | S | 主线顺路 | ✅ |
 | 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ✅ |
 | 批 3 | A2 完整 subagent | L | 主线 | ✅ |
-| 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ☐ |
+| 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ✅ |
 | 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ☐ |
 | 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ☐ |
 
@@ -88,6 +88,8 @@
 - **前置**：A1（中断/恢复地基）。
 
 ## B4 · prompt caching + 精确 token 计数（M，批 4）
+
+> **完成摘要（2026-11-28）**：精确 token 计数单源下沉 `@tianshu/core`（js-tiktoken 懒 chunk，估算退化保留）四消费面（截断/compact 触发/surface-budget/probeSendCost）换用；requestContext 后移保前缀稳定；Anthropic cache_control 装配（system 断点 + conversation 断点，严格 type 门控）+ 瘦身豁免；usage 管道带出缓存计量（monitor 命中率 + 逐消息面板）。验收锚：payload 携标记 stub 快照三路径实证、四链路缓存计量穿过、202 用例定向穿过全部新接线。
 
 - **现状**：全仓无 `cache_control` 显式标记；token 恒 1≈2 字符估算（`history-truncate.ts:7`），截断/compact 触发/surface-budget 全建立在估算上。
 - **目标**：精确 token 计数（按模型族 tokenizer，退化路径保留估算）；Anthropic 系 provider 显式 cache_control（system + 工具 schema 恒定前缀）；compact 触发与预算基于精确计数。
@@ -156,3 +158,17 @@
 - **设计 Non-goals 备案**：per-member 工具覆盖口留结构不接 UI；成员断点恢复不承诺（每轮 thread 仅服务聊天面）；成员循环分层重构留批 5 B2 重估（工具面动态化批）
 - **在飞流中删除会话的永久 ghost thread（final review Minor-3）**：自增 sessionId 永不复用 → createdAt ghost 过滤器触不到该形态；修复方向=删会话前先 abort 在飞流（行为变更，另批）
 - **deleteProject approvalPending 清理**：final review Minor-2，已随 final review 修复波即修（见 A2 批尾 commit），此处仅记链路
+
+## 批 4 收尾 deferred 台账（B4 批 Task 6 汇总自 ledger，2026-11-28）
+
+- **真实 provider cache_read>0 集成验证未完成**：本机 anthropic key 走代理网关，端点不支持 prompt caching——payload 携标记已由 stub 快照三路径实证（T4 报告）；后续有直连端点时补验
+- **真实 provider 流式 additional_kwargs.usage 逐 chunk 增量形态未实证**：若实为累计值会系统性多计缓存计量（clamp 有界）——T5 M-3，后续批做 T4 式探针
+- **校准比率持久化**：本批内存级，重启回退基线；spec Non-goal，视效果另批
+- **openai-compatible 网关 opt-in 开关**：跑 claude 的网关目前不标 cache_control，不享受但不 400；后续按 provider 开关支持
+- **C4 tools 字段消费路由留 B2 批**：本批只做了 vision 字段计数口径层
+- **成员循环（member-loop）与 automation-runner:506 直调点未接 cacheControl**：现状字节等价，后续批统一接
+- **T2: requestBaselineTokens 与 runChatStreamCore 组装重复**（T5 已评估接口变更另议）；visionWarnedSessions Set 无上界（重启清零）；MCP connect 计数态竞态（init 窗口极窄重连自愈）
+- **T3: appendRequestContext 无去重守卫**：生产链每轮自 DB 新取历史不可达，防御性
+- **T4: conversation 断点 payload 级断言未达 committed 层**（LangChain 升级风险锚）；三族零污染为消息对象级断言；probeSendCost skipForCache 无专项测试
+- **T5: T2 组④锚补 calibration 在座变体**（守护盲区，生产形态有 desktop 锚钉）；addStreamReport 早退丢纯缓存 chunk（现实影响趋零）；recordLlmCall 吞错为既有行为 + server 部署 prisma:generate 运维注意
+- **server session-send.spec 全量超时未跑**（Windows 临时库开销，定向 202 用例已实证穿过全部新接线）——Task 6 全量跑复现同性质（518s 套级超时族，非新失败形态）

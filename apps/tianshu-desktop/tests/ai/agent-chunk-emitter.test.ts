@@ -729,7 +729,10 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
           content: "",
           usage_metadata: { input_tokens: 100, output_tokens: 7 },
           additional_kwargs: {
-            usage: { cache_read_input_tokens: 80, cache_creation_input_tokens: 0 },
+            usage: {
+              cache_read_input_tokens: 80,
+              cache_creation_input_tokens: 0,
+            },
           },
         }),
         // 聚合面显式携带 0（源在座的合法零值）→ 权威覆盖，不回退流式累计
@@ -737,7 +740,10 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
           content: "",
           usage_metadata: { input_tokens: 100, output_tokens: 7 },
           additional_kwargs: {
-            usage: { cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+            usage: {
+              cache_read_input_tokens: 0,
+              cache_creation_input_tokens: 0,
+            },
           },
         }),
       ]),

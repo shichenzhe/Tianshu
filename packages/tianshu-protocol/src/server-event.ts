@@ -206,7 +206,9 @@ export interface GraphChangedPayload {
  * library 批增 library——资料库十七端点管理面（list/tree/search/recent/
  * favorites/新建/链接/重命名/移动/删除/收藏/读/读图/写内容），无头端
  * LibraryModule 全量实现，连接 capability 三上报点（info/event/relay）
- * 同引本常量自动携带） */
+ * 同引本常量自动携带；一线团队鉴权批（2026-11-28）增 team——团队面
+ * team/* 通道全集（claim-owner/join/info/members/activity/invites 及
+ * revoke/rename 写径），控制端据此渲染团队管理面 */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -218,6 +220,9 @@ export const CAPABILITIES = [
   // （chat-runner/graph-executor/automation-runner）+端点已落；连接
   // capability 三上报点同引本常量自动携带
   "monitor",
+  // 一线团队鉴权批（2026-11-28）：team/* 通道全集（R52/R53/R59/R60）——
+  // 成员管理/邀请码/活动流，三上报点 [...] 单源自动携带
+  "team",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面

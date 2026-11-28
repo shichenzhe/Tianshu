@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -58,6 +58,7 @@ describe("@tianshu/protocol 协议包", () => {
       "files",
       "library",
       "monitor",
+      "team", // 一线团队鉴权批（2026-11-28）：team/* 通道全集
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",

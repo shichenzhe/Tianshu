@@ -237,6 +237,12 @@ export class TeamMemberService {
     );
   }
 
+  /** 团队认领态查询（T3 info 通道，tab 状态机驱动面）：表非空即已认领
+   *  （R47 claim 一次性窗口语义——空表=未认领，claim 窗口开）。 */
+  async isClaimed(): Promise<boolean> {
+    return (await this.prisma.teamMember.count()) > 0;
+  }
+
   /** 成员列表（R45/R52 roster 只读基本面）：字段白名单，无 akHash 透出。 */
   async list(): Promise<TeamMemberView[]> {
     const rows = await this.prisma.teamMember.findMany({

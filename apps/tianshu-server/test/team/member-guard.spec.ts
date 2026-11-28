@@ -107,6 +107,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     const before = await db.prisma.memberActionLog.count();
     const res = await request(server).get('/probe/team').expect(401);
     expect(res.body.success).toBe(false);
+    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
     const log = await db.prisma.memberActionLog.findFirst({
       orderBy: { createdAt: 'desc' },
@@ -123,6 +125,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Member', badAk)
       .expect(401);
     expect(res.body.success).toBe(false);
+    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
     const log = await db.prisma.memberActionLog.findFirst({
       orderBy: { createdAt: 'desc' },
@@ -176,6 +180,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Member', issued.ak)
       .expect(401);
+    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
   });
 

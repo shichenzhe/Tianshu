@@ -252,6 +252,46 @@ describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-membe
     ).not.toContain('x-tianshu-member');
   });
 
+  it('CRLF 头走私值 → 不设头（伪造第二 authorization 失败，Bearer 不被覆盖）', async () => {
+    const conn = relay.connections[0];
+    // 恶意帧把头终止符与第二 authorization 藏进 memberAk 值——该头本不可
+    // 经帧面伪造（由进程配置注入），走私分支必须被封死
+    conn.send({
+      kind: 'req',
+      id: 5,
+      method: 'GET',
+      path: 'info',
+      memberAk: 'tsm-aa\r\nauthorization: Bearer evil',
+    });
+    const res = await conn.waitForFrame((f) => f.kind === 'res' && f.id === 5);
+    // 请求照常派发（形状门拒绝是值级降级，非请求失败）
+    expect(res.status).toBe(200);
+
+    expect(injects).toHaveLength(1);
+    const headers = injects[0].headers as Record<string, string>;
+    expect(Object.keys(headers)).not.toContain('x-tianshu-member');
+    // 唯一 authorization 仍是进程配置的 Bearer（未被走私值顶替/叠加）
+    expect(headers.authorization).toBe(`Bearer ${GUARD_TOKEN}`);
+  });
+
+  it('垃圾超长 memberAk（非 hex 超 128 上限）→ 不设头不 500（同降级语义）', async () => {
+    const conn = relay.connections[0];
+    conn.send({
+      kind: 'req',
+      id: 6,
+      method: 'GET',
+      path: 'info',
+      memberAk: `tsm-${'z'.repeat(500)}`,
+    });
+    const res = await conn.waitForFrame((f) => f.kind === 'res' && f.id === 6);
+    expect(res.status).toBe(200);
+
+    expect(injects).toHaveLength(1);
+    expect(
+      Object.keys(injects[0].headers as Record<string, string>),
+    ).not.toContain('x-tianshu-member');
+  });
+
   it('e2e 密封信道同重建：memberAk 随内层帧解封后照常建头（envelope 既有面承载）', async () => {
     // 独立装配（新连接新协商）：密文门禁下明文 req 会被拒——本用例重启
     // 被控端走完整握手，与前三用例的明文装配解耦

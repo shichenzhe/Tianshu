@@ -439,8 +439,8 @@
       "mirrorPath": "apps/tianshu-desktop/electron/domains/server-face/relay-client.ts",
       "serverPath": "src/relay/relay-client.ts",
       "baselineDiff": true,
-      "baselineLines": 627,
-      "note": "relay 被控端接入件同构对偶（桌面被控面 vs 无头服务端）：活性 ping/pong、指数退避重连、e2e 握手/信封、AK 凭证通道四段同构（历史协调同改先例 ec280855/4d3d26fd「四端同构」）；有意分叉=Nest DI（EventBus 事件外推/Prisma option 表存静态对）vs 桌面模块（face-events/e2e-keys/renewable-credential）、fastify.inject 派发 vs handleRoute 进程内路由。2026-11-28 团队批（T4）入册：计划误判本对「双份守护」（从未登记——preflight 假设与 manifest 实情不符），T4 改 server 侧（R56 唯一重建点=req 帧 memberAk → inject x-tianshu-member 头）而 desktop server-face 走 handleRoute 无 HTTP inject、无成员消费面不随改——登记固化基线防继续无告警漂移，后续单侧改动即警"
+      "baselineLines": 630,
+      "note": "relay 被控端接入件同构对偶（桌面被控面 vs 无头服务端）：活性 ping/pong、指数退避重连、e2e 握手/信封、AK 凭证通道四段同构（历史协调同改先例 ec280855/4d3d26fd「四端同构」）；有意分叉=Nest DI（EventBus 事件外推/Prisma option 表存静态对）vs 桌面模块（face-events/e2e-keys/renewable-credential）、fastify.inject 派发 vs handleRoute 进程内路由。2026-11-28 团队批（T4）入册：计划误判本对「双份守护」（从未登记——preflight 假设与 manifest 实情不符），T4 改 server 侧（R56 唯一重建点=req 帧 memberAk → inject x-tianshu-member 头）而 desktop server-face 走 handleRoute 无 HTTP inject、无成员消费面不随改——登记固化基线防继续无告警漂移，后续单侧改动即警。T4 review fix（13c170ac）server 侧增形状门 memberAkHeaderValue + MEMBER_AK_PATTERN（~3 行净增）定向过账 627→630"
     }
   ]
 }

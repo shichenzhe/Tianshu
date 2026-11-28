@@ -151,6 +151,22 @@ function isReqFrame(frame: unknown): frame is ReqFrame {
   );
 }
 
+// ---- 成员头重建形状门（R45/R56）----
+// wire 帧对 memberAk 无校验面（isReqFrame 最小形状校验不扩），值原样进
+// inject header 有头走私/请求破坏双风险：值内 CRLF 可被解析器截断为头
+// 终止符——最坏可伪造第二个 authorization（帧面唯一摸不到的头——由进程
+// 配置注入）；垃圾值/超 16KB 头限则 inject 失败 500。形状按签发格式钉死
+// （team-member.service：`tsm-` + randomBytes hex，总长 ≤128），不合法
+// 一律不设头=既有「未注册连接」降级语义（MemberGuard 查无此人 401），
+// 零新增兼容负担。
+const MEMBER_AK_PATTERN = /^tsm-[0-9a-f]{1,124}$/;
+
+/** 形状门（信任建立前的唯一闸口）：合法返回原值（重建头用），否则
+ * undefined（不设头） */
+function memberAkHeaderValue(ak: unknown): string | undefined {
+  return typeof ak === 'string' && MEMBER_AK_PATTERN.test(ak) ? ak : undefined;
+}
+
 let app: HeadlessRelayApp | null = null;
 let bearerToken: string | undefined;
 let relayUrl = '';
@@ -295,6 +311,7 @@ function sendBusiness(target: WebSocket, frame: Record<string, unknown>): void {
 async function answerReq(target: WebSocket, frame: ReqFrame): Promise<void> {
   if (!app) return;
   const method = frame.method === 'GET' ? 'GET' : 'POST';
+  const memberHeader = memberAkHeaderValue(frame.memberAk);
   try {
     const response = await app.inject({
       method,
@@ -304,13 +321,11 @@ async function answerReq(target: WebSocket, frame: ReqFrame): Promise<void> {
       headers: {
         'content-type': 'application/json',
         ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
-        // R56 唯一重建点：req 帧 memberAk（R51 协议字段）重建为成员第二头
-        // ——Nest guard 链对来源无感知；字段缺失/旧端无字段 → 不设头=
-        // 未注册连接（无害降级）；非字符串越契约帧同样不设头（isReqFrame
-        // 最小形状校验不扩，wire 帧无 zod）
-        ...(typeof frame.memberAk === 'string' && frame.memberAk
-          ? { 'x-tianshu-member': frame.memberAk }
-          : {}),
+        // R56 唯一重建点：req 帧 memberAk（R51 协议字段）经形状门重建为
+        // 成员第二头——Nest guard 链对来源无感知；字段缺失/旧端无字段/
+        // 越契约非字符串/形状非法（CRLF 走私、非 hex、超长）一律不设头=
+        // 未注册连接（无害降级）
+        ...(memberHeader ? { 'x-tianshu-member': memberHeader } : {}),
       },
     });
     sendBusiness(target, {

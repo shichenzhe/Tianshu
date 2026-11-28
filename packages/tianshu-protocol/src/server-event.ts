@@ -208,7 +208,10 @@ export interface GraphChangedPayload {
  * LibraryModule 全量实现，连接 capability 三上报点（info/event/relay）
  * 同引本常量自动携带；一线团队鉴权批（2026-11-28）增 team——团队面
  * team/* 通道全集（claim-owner/join/info/members/activity/invites 及
- * revoke/rename 写径），控制端据此渲染团队管理面 */
+ * revoke/rename 写径），控制端据此渲染团队管理面；uitest 四期二线
+ * 中心用例库批（2026-11-28）增 caseLibrary——中心共享用例库
+ * case-library/* 通道全集（发布/拉取/团队 CRUD/版本回滚/软租约），
+ * 控制端据此渲染用例库页「团队」tab */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -223,6 +226,10 @@ export const CAPABILITIES = [
   // 一线团队鉴权批（2026-11-28）：team/* 通道全集（R52/R53/R59/R60）——
   // 成员管理/邀请码/活动流，三上报点 [...] 单源自动携带
   "team",
+  // uitest 四期二线中心用例库批（2026-11-28）：case-library/* 通道全集
+  // （R61–R71）——发布/拉取/团队 CRUD（乐观锁）/版本回滚/软租约，三上报
+  // 点 [...] 单源自动携带
+  "caseLibrary",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
@@ -588,6 +595,25 @@ export const ENDPOINTS = {
     inviteRevoke: "team/invites/revoke",
     memberRevoke: "team/members/revoke",
     memberRename: "team/members/rename",
+  },
+  // uitest 四期二线中心用例库批（2026-11-28 T2）：case-library/* 十一段
+  // （无头端专属团队用例库——桌面被控面无此概念不实现不报；控制端 T4
+  // wire 消费，键漂移编译期红）。路径以 tianshu-server
+  // case-library.controller 实际路由为准；GET 读面三段（list/get/
+  // versions）+ 写面 POST 八段。无 pull 键——casePull 的 server 面=get
+  // 端点（不另设通道）；leaseHeartbeat/leaseRelease 为 lease 子路径
+  caseLibrary: {
+    publish: "case-library/publish",
+    list: "case-library/list",
+    get: "case-library/get",
+    create: "case-library/create",
+    update: "case-library/update",
+    delete: "case-library/delete",
+    versions: "case-library/versions",
+    rollback: "case-library/rollback",
+    lease: "case-library/lease",
+    leaseHeartbeat: "case-library/lease/heartbeat",
+    leaseRelease: "case-library/lease/release",
   },
 } as const;
 

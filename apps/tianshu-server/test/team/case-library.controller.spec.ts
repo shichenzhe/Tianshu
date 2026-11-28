@@ -1,0 +1,433 @@
+// 四期二线中心用例库（spec 2026-11-28）Task 2：case-library 通道 HTTP 端点
+// e2e——publish/create 建 v1（审计动作 casePublish/caseCreate 可区分）/
+// list/get 形状（get 含 stepsJson、list 不含）+ casePull 审计（detail 携
+// caseId）/ update 乐观锁 409 body 恰 {success:false, version,
+// lastModifiedBy}（Review Focus 1 通道面）/ rollback 旧 expectedVersion
+// 409（Review Focus 2）/ delete 权限矩阵（R65）/ lease 三端点软锁语义
+// （R63 occupant displayName）/ 无成员头 401（@TeamFace 强制）/ get·versions
+// 未知 id 404 真状态码（编排层判「中心已删」）/ CAPABILITIES 含 caseLibrary
+// （protocol 单源三上报点自动生效）。真装配照 team-controller.spec harness
+// （真实守卫链 + 拦截器 + 过滤器 + 临时库）。
+import { INestApplication } from '@nestjs/common';
+import * as http from 'node:http';
+import request from 'supertest';
+import { CAPABILITIES } from '@tianshu/protocol';
+import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { LoggerFactory } from 'src/commons/log/logger-factory';
+import { createTestDb, type TestDb } from '../support/test-db';
+import { createTeamTestApp } from './team-test-app';
+
+describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）', () => {
+  let db: TestDb;
+  let app: INestApplication;
+  let server: http.Server;
+  let svc: TeamMemberService;
+  const TOKEN_KEY = 'TIANSHU_TOKEN';
+  const STATIC_TOKEN = 'st-case-library-test';
+  let originalToken: string | undefined;
+  // 身份夹具（claim/join 用例捕获）：owner 任意删、member 甲乙对写冲突面
+  let ownerAk = '';
+  let jiaAk = '';
+  let yiAk = '';
+  const JIA_NAME = '成员甲';
+
+  const bearer = () => ({ Authorization: `Bearer ${STATIC_TOKEN}` });
+
+  /** 成员请求头（静态 token + 成员 AK 双凭证） */
+  const asMember = (ak: string) => ({
+    Authorization: `Bearer ${STATIC_TOKEN}`,
+    'X-Tianshu-Member': ak,
+  });
+
+  /** 发布一条中心用例（默认载荷，可覆写 name），回 {id, version} */
+  const publishCase = async (
+    ak: string,
+    name = '登录流程',
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const res = await request(server)
+      .post('/case-library/publish')
+      .set(asMember(ak))
+      .send({
+        name,
+        baseUrl: 'https://example.com',
+        description: '登录全链路冒烟',
+        stepsJson: JSON.stringify([{ act: 'goto', url: '/login' }]),
+        tagsJson: JSON.stringify(['smoke']),
+        ...overrides,
+      })
+      .expect(200);
+    return res.body.data as { id: string; version: number };
+  };
+
+  beforeAll(async () => {
+    originalToken = process.env[TOKEN_KEY];
+    delete process.env[TOKEN_KEY]; // claim 前置校验逐请求读 env——先删后设
+    db = await createTestDb();
+    const booted = await createTeamTestApp(db);
+    app = booted.app;
+    server = booted.server;
+    svc = app.get(TeamMemberService);
+    process.env[TOKEN_KEY] = STATIC_TOKEN;
+    // owner 认领 + 两名普通成员（甲/乙）——AK 明文夹具供 HTTP 双凭证
+    const claimed = await request(server)
+      .post('/team/claim-owner')
+      .set(bearer())
+      .send({ displayName: '站长' })
+      .expect(200);
+    ownerAk = claimed.body.data.ak;
+    jiaAk = (
+      await svc.joinByInvite(
+        (await svc.createInviteCode({})).inviteCode,
+        JIA_NAME,
+      )
+    ).ak;
+    yiAk = (
+      await svc.joinByInvite(
+        (await svc.createInviteCode({})).inviteCode,
+        '成员乙',
+      )
+    ).ak;
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+    // winston 轮转传输器持临时根内日志文件句柄——清场前统一收口
+    app.get(LoggerFactory).closeAll();
+    await db.cleanup();
+    if (originalToken === undefined) {
+      delete process.env[TOKEN_KEY];
+    } else {
+      process.env[TOKEN_KEY] = originalToken;
+    }
+  });
+
+  describe('POST /case-library/publish 与 /case-library/create（建 v1）', () => {
+    it('publish → 200 {id, version:1} + casePublish 审计行（detail 携 caseId）', async () => {
+      const created = await publishCase(jiaAk);
+      expect(created).toMatchObject({ version: 1 });
+      expect(created.id).toBeTruthy();
+      const row = await db.prisma.centralTestCase.findUnique({
+        where: { id: created.id },
+      });
+      expect(row!.version).toBe(1);
+      expect(row!.createdByMemberId).toBeTruthy();
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'casePublish' },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`caseId=${created.id}`);
+    });
+
+    it('create → 同壳建 v1 且审计走 caseCreate（两通道动作可区分）', async () => {
+      const created = await request(server)
+        .post('/case-library/create')
+        .set(asMember(jiaAk))
+        .send({
+          name: '团队区草稿',
+          baseUrl: 'https://d.example',
+          stepsJson: '[]',
+        })
+        .expect(200);
+      expect(created.body.data).toMatchObject({ version: 1 });
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'caseCreate' },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`caseId=${created.body.data.id}`);
+    });
+  });
+
+  describe('GET /case-library/list 与 /case-library/get（形状 + casePull）', () => {
+    let caseId = '';
+    beforeAll(async () => {
+      caseId = (await publishCase(jiaAk, '形状检查用例')).id;
+    });
+
+    it('member 可读列表且不含 stepsJson（列表面瘦身）', async () => {
+      const res = await request(server)
+        .get('/case-library/list')
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(res.body.success).toBe(true);
+      const rows = res.body.data as Array<Record<string, unknown>>;
+      expect(Array.isArray(rows)).toBe(true);
+      const mine = rows.find((r) => r.id === caseId);
+      expect(mine).toMatchObject({ name: '形状检查用例', version: 1 });
+      expect(rows.some((r) => 'stepsJson' in r)).toBe(false);
+    });
+
+    it('get?id= → 含 stepsJson 全量 + casePull 审计（detail 携 caseId）', async () => {
+      const res = await request(server)
+        .get('/case-library/get')
+        .query({ id: caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data).toMatchObject({
+        id: caseId,
+        name: '形状检查用例',
+        version: 1,
+      });
+      expect(res.body.data.stepsJson).toBe(
+        JSON.stringify([{ act: 'goto', url: '/login' }]),
+      );
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'casePull' },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`caseId=${caseId}`);
+    });
+
+    it('无成员 AK → 守卫层 401（@TeamFace 团队面强制）', async () => {
+      await request(server).get('/case-library/list').set(bearer()).expect(401);
+      // MemberGuard authFail 审计 fire-and-forget——让出不污染后续断言
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+  });
+
+  describe('POST /case-library/update（乐观锁 409——Review Focus 1 通道面）', () => {
+    let caseId = '';
+    beforeAll(async () => {
+      caseId = (await publishCase(jiaAk, '冲突用例')).id;
+    });
+
+    it('同 expectedVersion 串行双写恰一胜；败者 409 body 恰 {success:false, version, lastModifiedBy}', async () => {
+      const updateBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'caseUpdate' },
+      });
+      // 甲持 v1 先写 → 胜，version 2
+      const first = await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({ id: caseId, expectedVersion: 1, patch: { name: '甲改名' } })
+        .expect(200);
+      expect(first.body.data).toEqual({ version: 2 });
+      // 乙持同 expectedVersion=1 后写 → 败者 409，body 恰三键
+      const stale = await request(server)
+        .post('/case-library/update')
+        .set(asMember(yiAk))
+        .send({ id: caseId, expectedVersion: 1, patch: { name: '乙改名' } })
+        .expect(409);
+      expect(stale.body).toEqual({
+        success: false,
+        version: 2,
+        lastModifiedBy: JIA_NAME,
+      });
+      expect(Object.keys(stale.body).sort()).toEqual([
+        'lastModifiedBy',
+        'success',
+        'version',
+      ]);
+      // 版本链不虚增（败者不落快照）+ 胜者恰一条 caseUpdate 审计
+      const versions = await request(server)
+        .get('/case-library/versions')
+        .query({ caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(versions.body.data).toHaveLength(2);
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseUpdate' },
+        }),
+      ).toBe(updateBefore + 1);
+    });
+  });
+
+  describe('POST /case-library/rollback（409 竞态——Review Focus 2）与 GET versions', () => {
+    let caseId = '';
+    beforeAll(async () => {
+      caseId = (await publishCase(jiaAk, '回滚用例')).id;
+    });
+
+    it('rollback 旧 expectedVersion → 409（竞态败者不落库）；正确 expectedVersion → 目标版快照落新 version', async () => {
+      // 先升到 v2（甲改 name）
+      await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({ id: caseId, expectedVersion: 1, patch: { name: 'v2名' } })
+        .expect(200);
+      const rollbackBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'caseRollback' },
+      });
+      // 乙持过期 expectedVersion=1 回滚 → 409（回滚碾压并发写被拦）
+      const staleRb = await request(server)
+        .post('/case-library/rollback')
+        .set(asMember(yiAk))
+        .send({ caseId, targetVersion: 1, expectedVersion: 1 })
+        .expect(409);
+      expect(staleRb.body).toMatchObject({ success: false, version: 2 });
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseRollback' },
+        }),
+      ).toBe(rollbackBefore);
+      // 甲持正确 expectedVersion=2 回滚到 v1 → 新 version=3、内容=目标版快照
+      const okRb = await request(server)
+        .post('/case-library/rollback')
+        .set(asMember(jiaAk))
+        .send({ caseId, targetVersion: 1, expectedVersion: 2 })
+        .expect(200);
+      expect(okRb.body.data).toEqual({ version: 3 });
+      const full = await request(server)
+        .get('/case-library/get')
+        .query({ id: caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(full.body.data).toMatchObject({ version: 3, name: '回滚用例' });
+      expect(full.body.data.stepsJson).toBe(
+        JSON.stringify([{ act: 'goto', url: '/login' }]),
+      );
+      // 版本链 v3,v2,v1 倒序 + caseRollback 审计恰一条
+      const versions = await request(server)
+        .get('/case-library/versions')
+        .query({ caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      const versionRows = versions.body.data as Array<{ version: number }>;
+      expect(versionRows.map((v) => v.version)).toEqual([3, 2, 1]);
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseRollback' },
+        }),
+      ).toBe(rollbackBefore + 1);
+    });
+  });
+
+  describe('POST /case-library/delete（R65 权限矩阵）', () => {
+    it('member 删他人 → 403 且行保留零 caseDelete 审计；本人删 → 成功；owner 任意删', async () => {
+      const others = await publishCase(jiaAk, '甲的用例');
+      const deleteBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'caseDelete' },
+      });
+      // 乙（member）删甲的 → 403
+      await request(server)
+        .post('/case-library/delete')
+        .set(asMember(yiAk))
+        .send({ id: others.id })
+        .expect(403);
+      expect(
+        await db.prisma.centralTestCase.findUnique({
+          where: { id: others.id },
+        }),
+      ).toBeTruthy();
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseDelete' },
+        }),
+      ).toBe(deleteBefore);
+      // 甲删自己的 → 成功 + caseDelete 审计
+      await request(server)
+        .post('/case-library/delete')
+        .set(asMember(jiaAk))
+        .send({ id: others.id })
+        .expect(200);
+      expect(
+        await db.prisma.centralTestCase.findUnique({
+          where: { id: others.id },
+        }),
+      ).toBeNull();
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseDelete' },
+        }),
+      ).toBe(deleteBefore + 1);
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'caseDelete' },
+        orderBy: { createdAt: 'desc' },
+      });
+      expect(log!.detail).toContain(`caseId=${others.id}`);
+      // owner 任意删（乙的用例也归 owner 删）
+      const yiCase = await publishCase(yiAk, '乙的用例');
+      await request(server)
+        .post('/case-library/delete')
+        .set(asMember(ownerAk))
+        .send({ id: yiCase.id })
+        .expect(200);
+      expect(
+        await db.prisma.centralTestCase.findUnique({
+          where: { id: yiCase.id },
+        }),
+      ).toBeNull();
+    });
+  });
+
+  describe('POST /case-library/lease 三端点（R63 软锁）', () => {
+    let caseId = '';
+    beforeAll(async () => {
+      caseId = (await publishCase(jiaAk, '租约用例')).id;
+    });
+
+    it('空表取得 occupant null；他人有效租约不抢占返 occupant（displayName）；heartbeat 续期；release 清空', async () => {
+      // 甲取得 → 无占有人
+      const first = await request(server)
+        .post('/case-library/lease')
+        .set(asMember(jiaAk))
+        .send({ caseId })
+        .expect(200);
+      expect(first.body.data).toEqual({ occupant: null });
+      // 乙不抢占 → occupant 携甲 displayName
+      const second = await request(server)
+        .post('/case-library/lease')
+        .set(asMember(yiAk))
+        .send({ caseId })
+        .expect(200);
+      expect(second.body.data.occupant).toMatchObject({
+        displayName: JIA_NAME,
+      });
+      expect(second.body.data.occupant.since).toBeTruthy();
+      // 甲心跳续期 → 静默 200
+      await request(server)
+        .post('/case-library/lease/heartbeat')
+        .set(asMember(jiaAk))
+        .send({ caseId })
+        .expect(200);
+      // 甲释放 → 乙再取得即无占有人（甲租约已清）
+      await request(server)
+        .post('/case-library/lease/release')
+        .set(asMember(jiaAk))
+        .send({ caseId })
+        .expect(200);
+      const afterRelease = await request(server)
+        .post('/case-library/lease')
+        .set(asMember(yiAk))
+        .send({ caseId })
+        .expect(200);
+      expect(afterRelease.body.data).toEqual({ occupant: null });
+    });
+  });
+
+  describe('不存在 caseId（404 分层——编排层判「中心已删」）', () => {
+    it('get/versions → 404 真状态码；update 等写面 → 统一包装 code 4040', async () => {
+      await request(server)
+        .get('/case-library/get')
+        .query({ id: '00000000-0000-0000-0000-000000000000' })
+        .set(asMember(yiAk))
+        .expect(404);
+      await request(server)
+        .get('/case-library/versions')
+        .query({ caseId: '00000000-0000-0000-0000-000000000000' })
+        .set(asMember(yiAk))
+        .expect(404);
+      // preflight 裁定：仅 get/versions 走 404（pull/sync 消费面）；写面照
+      // team 先例统一包装（HTTP 200 + code 4040）
+      const envelope = await request(server)
+        .post('/case-library/update')
+        .set(asMember(yiAk))
+        .send({
+          id: '00000000-0000-0000-0000-000000000000',
+          expectedVersion: 1,
+          patch: { name: 'x' },
+        })
+        .expect(200);
+      expect(envelope.body.success).toBe(false);
+      expect(envelope.body.code).toBe('4040');
+    });
+  });
+
+  describe('CAPABILITIES 含 caseLibrary（protocol 单源）', () => {
+    it('CAPABILITIES 数组含 "caseLibrary"——三上报点（info/event/relay）自动生效', () => {
+      expect(CAPABILITIES).toContain('caseLibrary');
+    });
+  });
+});

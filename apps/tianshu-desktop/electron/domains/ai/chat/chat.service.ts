@@ -1611,9 +1611,12 @@ export default class ChatService {
             );
       // B4 批 Task 3（requestContext 后移）：探测口径与实际 payload 同构
       // ——请求级上下文注历史尾部参与 historyCost，system 预留只计
-      // systemWithSummary（不再并 requestContext，见 streamAndPersist 同款）
+      // systemWithSummary（不再并 requestContext，见 streamAndPersist 同款）；
+      // B4 批 Task 4：anthropic 族瘦身豁免同口径（baseline 与实际回喂一致，
+      // 豁免在座按全文计）
       const historyCost = trimHistoryToolOutputs(
         appendRequestContext(ctx.history, params.systemContext),
+        { skipForCache: ctx.providerRow.type === "anthropic" },
       ).reduce((sum, m) => sum + estimateMessageTokens(m.blocks), 0);
       return {
         cost:
@@ -2353,7 +2356,9 @@ export default class ChatService {
     // B4 批 Task 2（T5 管道前半段预埋）：发送前对同一 payload 的原始
     // 基线计数（未乘校准比率——回灌已校准数会令 EMA 自指收敛到 1，
     // token-count.recordUsageSample 契约 baseline 侧）；keptMessages
-    // 供 vision 告警的 image 块扫描（装配处 catalog vision 消费）
+    // 供 vision 告警的 image 块扫描（装配处 catalog vision 消费）。
+    // B4 批 Task 4：anthropic 族瘦身豁免同口径（trim 跳过按全文计，
+    // baseline 与 runChatStream 实际回喂一致）
     const { baseline: calibrationBaseline, keptMessages } =
       requestBaselineTokens({
         system: effectiveSystem,
@@ -2361,6 +2366,7 @@ export default class ChatService {
         history,
         contextWindow,
         maxTokens: ctx.merged.maxTokens,
+        skipForCache: ctx.providerRow.type === "anthropic",
       });
     this.warnIfImagesToNonVisionModel(
       sessionId,
@@ -2406,6 +2412,13 @@ export default class ChatService {
         history,
         contextWindow,
         params: ctx.merged,
+        // Anthropic 前缀缓存断点（B4 批 Task 4，严格 provider.type 门控）：
+        // system 尾块覆盖 tools+system + conversation 最后 user turn 断点
+        // + 旧轮工具输出瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
+        // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
+        ...(ctx.providerRow.type === "anthropic"
+          ? { cacheControl: { kind: "anthropic" } as const }
+          : {}),
         abortSignal: abort.signal,
         toolDefinitions: toolDefs,
         agent: ctx.agent,
@@ -2888,6 +2901,9 @@ export default class ChatService {
             ctx.providerRow,
           ),
           params: ctx.merged,
+          // B4 批 Task 4：anthropic 族瘦身豁免同口径（与下次请求实际
+          // 回喂一致——豁免在座按全文计）
+          skipForCache: ctx.providerRow.type === "anthropic",
         }),
         ...(memberRows.length > 0
           ? { member: summarizeMemberUsage(memberRows) }

@@ -41,6 +41,18 @@ export interface TrimToolOutputsOptions {
   newerToolCallRounds?: number;
 }
 
+/** trimHistoryToolOutputs 整段接线选项 */
+export interface TrimHistoryOptions {
+  /**
+   * Anthropic 族缓存豁免（B4 批 Task 4，spec 设计 4）：true 跳过旧轮
+   * 瘦身——缓存读 0.1× 便宜于改写历史前缀重付 1×，瘦身改写即打掉
+   * messages 缓存；blocks 仍解析（truncateHistory/estimateMessageTokens
+   * 消费面口径不变）。**豁免 ≠ 不截断**：超窗历史仍由调用方
+   * truncateHistory 兜底裁剪。缺席/false = 现状逐字节等价
+   */
+  skipForCache?: boolean;
+}
+
 /**
  * 截断标注：被移除字符数动态计算。中文常量——这是给模型看的提示而非
  * UI 文案，不适用 i18n；不提示「原文见历史」（DB 原文对模型不可达，
@@ -121,11 +133,17 @@ export interface TrimmedHistoryMessage {
  */
 export function trimHistoryToolOutputs(
   history: HistoryMessage[],
+  opts: TrimHistoryOptions = {},
 ): TrimmedHistoryMessage[] {
   const parsed: TrimmedHistoryMessage[] = history.map((m) => ({
     ...m,
     blocks: parseBlocks(m.blocks),
   }));
+  // Anthropic 族缓存豁免（B4 批 Task 4）：只解析不截断（块解析面与
+  // 现状同构，后续 truncateHistory 消费零改动）
+  if (opts.skipForCache) {
+    return parsed;
+  }
   let newerToolCallRounds = 0;
   for (let i = parsed.length - 1; i >= 0; i--) {
     parsed[i] = {

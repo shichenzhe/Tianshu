@@ -54,6 +54,11 @@ interface ComputeUsageParams {
   history: Array<{ role: "user" | "assistant"; blocks: string }>;
   contextWindow: number | null;
   params: ChatModelParams;
+  /**
+   * Anthropic 族缓存豁免（B4 批 Task 4）：与下次请求实际回喂同口径——
+   * 豁免在座旧轮工具输出不瘦身（按全文计）；缺席 = 现状
+   */
+  skipForCache?: boolean;
 }
 
 /** 工具定义 token：空集不序列化（计 0），与截断侧口径一致 */
@@ -85,8 +90,11 @@ export function computeUsageBreakdown(
   );
   const mcp = toolDefinitionTokens(params.toolDefinitions.filter(isMcp));
   // 解析一次复用 + 旧轮工具输出瘦身（spec §18 项 1）：与 runChatStream
-  // 回喂组装同口径——展示的是下次请求实际占用的上下文
-  const trimmed = trimHistoryToolOutputs(params.history);
+  // 回喂组装同口径——展示的是下次请求实际占用的上下文；anthropic 族
+  // 缓存豁免同口径（skipForCache，B4 批 Task 4）
+  const trimmed = trimHistoryToolOutputs(params.history, {
+    skipForCache: params.skipForCache,
+  });
   const kept = truncateHistory(trimmed, params.contextWindow ?? undefined, {
     reserveTokens: estimateReserveTokens(
       params.params.maxTokens,

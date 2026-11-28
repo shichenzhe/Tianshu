@@ -132,12 +132,18 @@ export function requestBaselineTokens(params: {
   history: HistoryMessage[];
   contextWindow?: number;
   maxTokens?: number;
+  /** Anthropic 族缓存豁免（B4 批 Task 4）：与 runChatStream 实际回喂
+   *  同口径——豁免在座时 baseline 按全文计（trim 跳过），否则基线与
+   *  payload 口径劈叉（EMA 校准比率漂移） */
+  skipForCache?: boolean;
 }): {
   baseline: number;
   keptMessages: TrimmedHistoryMessage[];
 } {
   const keptMessages = truncateHistory(
-    trimHistoryToolOutputs(params.history),
+    trimHistoryToolOutputs(params.history, {
+      skipForCache: params.skipForCache,
+    }),
     params.contextWindow,
     {
       reserveTokens: estimateReserveTokens(

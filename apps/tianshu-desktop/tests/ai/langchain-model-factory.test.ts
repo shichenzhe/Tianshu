@@ -3,13 +3,17 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOllama } from "@langchain/ollama";
+import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 
 // 传递依赖 prisma-client（provider-runtime→secret-field→master-key 链在
 // 模块作用域读 app.isPackaged，无 electron mock 时 import 期即炸）——
 // 本 suite 不触库，最小替身拦截（command-gate-integration.test 同款）
 vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
 
-import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
+import {
+  anthropicCacheControl,
+  createChatModel,
+} from "../../electron/domains/ai/orchestration/langchain-model-factory";
 import { parseExtraHeaders } from "../../electron/domains/ai/provider/provider-runtime";
 
 describe("parseExtraHeaders（归属 provider-runtime，工厂与 graph-executor 共用）", () => {
@@ -196,5 +200,130 @@ describe("createChatModel", () => {
     );
     expect(m).toBeInstanceOf(ChatOpenAI);
     expect((m as ChatOpenAI).clientConfig.defaultHeaders ?? {}).toEqual({});
+  });
+});
+
+// —— B4 批 Task 4：anthropicCacheControl 装配辅助 + 请求体快照（brief
+//    测试清单 ①②：anthropic system 尾块断点落 API payload；openai/
+//    gemini/ollama 族零 cache_control 污染）——
+describe("anthropicCacheControl（factory 装配辅助）", () => {
+  const SYS = "稳定 system 字节";
+
+  it("ChatAnthropic → SystemMessage 单文本块携 ephemeral cache_control，文本保真", () => {
+    const anthropic = createChatModel(
+      { type: "anthropic", baseUrl: "http://y", apiKey: "k" },
+      "claude-x",
+    );
+    const marked = anthropicCacheControl(anthropic, SYS);
+    expect(marked).toBeInstanceOf(SystemMessage);
+    expect((marked as SystemMessage).content).toEqual([
+      {
+        type: "text",
+        text: SYS,
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+  });
+
+  it("openai/gemini/ollama 族 → 字符串原样透传（结构上零污染源）", () => {
+    const sys = anthropicCacheControl(
+      createChatModel(
+        { type: "openai-compatible", baseUrl: "http://x", apiKey: "k" },
+        "gpt-x",
+      ),
+      SYS,
+    );
+    expect(sys).toBe(SYS);
+    expect(sys).not.toBeInstanceOf(SystemMessage);
+    expect(
+      anthropicCacheControl(
+        createChatModel({ type: "gemini", baseUrl: "", apiKey: "k" }, "gem-x"),
+        SYS,
+      ),
+    ).toBe(SYS);
+    expect(
+      anthropicCacheControl(
+        createChatModel({ type: "ollama", baseUrl: "http://z" }, "qwen-x"),
+        SYS,
+      ),
+    ).toBe(SYS);
+  });
+
+  it("system 缺席/空串：原样返回（undefined→undefined、''→''）", () => {
+    const anthropic = createChatModel(
+      { type: "anthropic", baseUrl: "http://y", apiKey: "k" },
+      "claude-x",
+    );
+    expect(anthropicCacheControl(anthropic, undefined)).toBeUndefined();
+    expect(anthropicCacheControl(anthropic, "")).toBe("");
+  });
+
+  it("请求体快照（stub Anthropic client 实证 @langchain/anthropic 1.5.12 透传面）：system 块数组携 cache_control 落 payload；bindTools 在场合并断点覆盖 tools+system", async () => {
+    const anthropic = createChatModel(
+      { type: "anthropic", baseUrl: "http://y", apiKey: "k" },
+      "claude-x",
+    );
+    const captured: Array<Record<string, unknown>> = [];
+    const stub = {
+      messages: {
+        create: async (payload: Record<string, unknown>) => {
+          captured.push(payload);
+          return {
+            id: "x",
+            type: "message",
+            role: "assistant",
+            model: "claude-x",
+            content: [{ type: "text", text: "ok" }],
+            stop_reason: "end_turn",
+            usage: { input_tokens: 10, output_tokens: 5 },
+          };
+        },
+      },
+    };
+    for (const key of ["client", "_client", "batchClient", "streamingClient"]) {
+      try {
+        (anthropic as unknown as Record<string, unknown>)[key] = stub;
+      } catch {
+        // 实例字段不可写时跳过（版本形态漂移即测试显式失败）
+      }
+    }
+    const sys = anthropicCacheControl(anthropic, SYS) as SystemMessage;
+    await anthropic._generate([sys, new HumanMessage("问")], {});
+    expect(captured).toHaveLength(1);
+    expect(captured[0].system).toEqual([
+      {
+        type: "text",
+        text: SYS,
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+
+    // tools 在场：工具级 cache_control 不透传（bindTools 转换剥除）——
+    // 合并断点 = system 尾块标记覆盖 tools+system（spec 权威口径）
+    const bound = anthropic.bindTools([
+      {
+        name: "t1",
+        description: "d1",
+        schema: { type: "object", properties: {} },
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    captured.length = 0;
+    await bound.invoke([sys, new HumanMessage("问")]);
+    expect(captured[0].tools).toEqual([
+      {
+        name: "t1",
+        description: "d1",
+        input_schema: { type: "object", properties: {} },
+      },
+    ]);
+    expect(captured[0].system).toEqual([
+      {
+        type: "text",
+        text: SYS,
+        cache_control: { type: "ephemeral" },
+      },
+    ]);
+    expect(JSON.stringify(captured[0])).toContain("cache_control");
   });
 });

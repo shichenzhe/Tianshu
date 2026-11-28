@@ -237,3 +237,78 @@ describe("常量集中可调", () => {
     expect(TRIM_RECENT_ROUNDS).toBe(2);
   });
 });
+
+// —— B4 批 Task 4：anthropic 族缓存豁免门（brief 接口③）——
+describe("trimHistoryToolOutputs skipForCache（anthropic 族缓存豁免）", () => {
+  beforeAll(async () => {
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+  });
+
+  /** 含旧轮超限工具输出的三轮历史（旧轮 = 第 3 工具轮，现状会被截；
+   *  TRIM_RECENT_ROUNDS=2 只豁免倒数两轮） */
+  const exemptHistory = () => [
+    {
+      role: "assistant" as const,
+      blocks: JSON.stringify([toolCall("old-a", oversized())]),
+    },
+    {
+      role: "user" as const,
+      blocks: JSON.stringify([{ type: "text", text: "继续" }]),
+    },
+    {
+      role: "assistant" as const,
+      blocks: JSON.stringify([toolCall("mid-a", "ok")]),
+    },
+    {
+      role: "user" as const,
+      blocks: JSON.stringify([{ type: "text", text: "再看" }]),
+    },
+    {
+      role: "assistant" as const,
+      blocks: JSON.stringify([toolCall("new-a", "ok")]),
+    },
+    {
+      role: "user" as const,
+      blocks: JSON.stringify([{ type: "text", text: "总结" }]),
+    },
+  ];
+
+  it("skipForCache=true：旧轮超限输出不瘦身（全文保真），块仍解析为数组", async () => {
+    const history = exemptHistory();
+    const result = trimHistoryToolOutputs(history, { skipForCache: true });
+    const oldBlocks = result[0].blocks as ToolCallBlock[];
+    // 全文原样（无「[已截断」标注）——缓存前缀字节不被改写
+    expect(oldBlocks[0].output).toBe(oversized());
+    expect(JSON.stringify(result)).not.toContain("[已截断");
+    // 块仍已解析（truncateHistory/estimateMessageTokens 消费面口径不变）
+    expect(Array.isArray(result[1].blocks)).toBe(true);
+    expect((result[2].blocks as ToolCallBlock[])[0].output).toBe("ok");
+    // 入参 JSON 字符串原样
+    expect(history[0].blocks).toContain("字字字");
+  });
+
+  it("缺席（缺省）= 现状：旧轮超限输出照常瘦身（逐字节等价路径）", () => {
+    const result = trimHistoryToolOutputs(exemptHistory());
+    expect((result[0].blocks as ToolCallBlock[])[0].output).toContain(
+      annotation(removedChars()),
+    );
+  });
+
+  it("skipForCache=false 显式传参 = 现状", () => {
+    const result = trimHistoryToolOutputs(exemptHistory(), {
+      skipForCache: false,
+    });
+    expect((result[0].blocks as ToolCallBlock[])[0].output).toContain(
+      annotation(removedChars()),
+    );
+  });
+
+  it("skipForCache=true 畸形 blocks 仍容错解析为空数组", () => {
+    const result = trimHistoryToolOutputs(
+      [{ role: "user" as const, blocks: "not-json" }],
+      { skipForCache: true },
+    );
+    expect(result[0].blocks).toEqual([]);
+  });
+});

@@ -1,11 +1,17 @@
 /** LangChain 协议适配唯一收口：全应用唯一模型构造入口（2026-10-15 单栈收敛）。
  * 各构造参数名以安装版本 d.ts 为准（@langchain/openai 1.6.2 /
- * @langchain/anthropic 1.5.12 / @langchain/google-genai 2.3.2 / @langchain/ollama 1.3.0）。 */
+ * @langchain/anthropic 1.5.12 / @langchain/google-genai 2.3.2 / @langchain/ollama 1.3.0）。
+ * B4 批 Task 4（LangChain 透传 probe 实证）：ChatAnthropic 构造**无需**
+ * 任何新选项——cache_control 断点经 content block 逐字透传进 API payload
+ * （system 块数组 / messages 内容块均验证；additional_kwargs 与工具级
+ * cache_control 不透传），装配辅助 anthropicCacheControl 见文件尾。 */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { SystemMessage } from "@langchain/core/messages";
 import { ChatOpenAI } from "@langchain/openai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatOllama } from "@langchain/ollama";
+import { anthropicSystemBreakpoint } from "@tianshu/core";
 import {
   parseExtraHeaders,
   type ProviderRuntimeInfo,
@@ -112,4 +118,26 @@ export function createChatModel(
         ...capped,
       });
   }
+}
+
+/**
+ * Anthropic cache_control system 断点装配辅助（B4 批 Task 4）：模型为
+ * anthropic 族（本工厂仅 provider.type==="anthropic" 产出 ChatAnthropic
+ * ——instanceof 判定即严格 type 门控的工厂侧镜像）时把 system 字符串
+ * 包装为单文本块 SystemMessage 标 ephemeral（覆盖 tools+system 前缀，
+ * 文本逐字节保真）；其余族原字符串透传（请求体零 cache_control 污染，
+ * Review Focus 4）。装配实现单源 @tianshu/core cache-breakpoint（双面
+ * ——run-chat-stream/graph-executor 同源），本辅助为 desktop 直接
+ * model.invoke 型调用点的同名入口。缺席/空串 system 原样返回。
+ */
+export function anthropicCacheControl(
+  model: BaseChatModel,
+  system: string | undefined,
+): string | SystemMessage | undefined {
+  if (!system) {
+    return system;
+  }
+  return model instanceof ChatAnthropic
+    ? anthropicSystemBreakpoint(system)
+    : system;
 }

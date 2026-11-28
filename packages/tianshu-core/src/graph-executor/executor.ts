@@ -30,6 +30,7 @@ import {
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { anthropicSystemBreakpoint } from "../cache-breakpoint";
 import {
   validateGraph,
   isLlmNode,
@@ -1237,11 +1238,15 @@ async function runNode(
   prompt: string,
   signal: AbortSignal,
 ): Promise<NodeOutput> {
-  const model = await modelFor(ctx, node);
+  // Anthropic 族缓存断点（B4 批 Task 4，严格 provider.type 门控）：
+  // 家族信息经 ports loadProviderRow → resolveModelRuntime 链透出（brief
+  // 装配面口径），graph 面只落 system 静态前缀断点（spec 设计决定 2，
+  // 无 conversation 断点——inputs 模板渲染每 run 不同）
+  const { model, anthropicCache } = await modelFor(ctx, node);
   if (node.tools) {
-    return await runToolNode(node, ctx, model, prompt, signal);
+    return await runToolNode(node, ctx, model, prompt, signal, anthropicCache);
   }
-  return await runPlainNode(node, ctx, model, prompt, signal);
+  return await runPlainNode(node, ctx, model, prompt, signal, anthropicCache);
 }
 
 /** 无工具节点：branch 走 JSON 提示词 + 响应解析（单一受测路径——
@@ -1252,10 +1257,11 @@ async function runPlainNode(
   model: BaseChatModel,
   prompt: string,
   signal: AbortSignal,
+  anthropicCache = false,
 ): Promise<NodeOutput> {
   const options = node.branchOptions ?? [];
   const raw = await model.invoke(
-    nodeMessages(node, promptWithBranch(node, prompt, options)),
+    nodeMessages(node, promptWithBranch(node, prompt, options), anthropicCache),
     { signal },
   );
   const usage = extractTokenUsage(raw);
@@ -1291,9 +1297,19 @@ function branchOutcome(
   return { output: label, route: label, usage };
 }
 
-function nodeMessages(node: LlmNode, prompt: string) {
+function nodeMessages(node: LlmNode, prompt: string, anthropicCache = false) {
+  const system = node.systemPrompt;
   return [
-    ...(node.systemPrompt ? [new SystemMessage(node.systemPrompt)] : []),
+    // anthropic 族缓存断点（B4 批 Task 4）：system 静态前缀单文本块标
+    // ephemeral（覆盖 tools+system 前缀，文本逐字节保真）；其余族原样
+    // SystemMessage 字符串（请求体零 cache_control 污染）
+    ...(system
+      ? [
+          anthropicCache
+            ? anthropicSystemBreakpoint(system)
+            : new SystemMessage(system),
+        ]
+      : []),
     new HumanMessage(prompt),
   ];
 }
@@ -1309,6 +1325,7 @@ async function runToolNode(
   model: BaseChatModel,
   prompt: string,
   signal: AbortSignal,
+  anthropicCache = false,
 ): Promise<NodeOutput> {
   const toolCalls: NonNullable<TraceEntry["toolCalls"]> = [];
   const mark = { at: Date.now() };
@@ -1330,10 +1347,24 @@ async function runToolNode(
   const agent = createReactAgent({
     llm: model,
     tools,
-    ...(node.systemPrompt ? { prompt: node.systemPrompt } : {}),
+    ...(node.systemPrompt
+      ? {
+          // anthropic 族合并断点（B4 批 Task 4）：system 尾块标记覆盖
+          // tools+system 前缀（Anthropic 前缀序 tools 在 system 之前）
+          prompt: anthropicCache
+            ? anthropicSystemBreakpoint(node.systemPrompt)
+            : node.systemPrompt,
+        }
+      : {}),
   });
   const result = await agent.invoke(
-    { messages: nodeMessages(node, promptWithBranch(node, prompt, options)) },
+    {
+      messages: nodeMessages(
+        node,
+        promptWithBranch(node, prompt, options),
+        anthropicCache,
+      ),
+    },
     { recursionLimit: node.maxSteps ?? DEFAULT_AGENT_STEPS, signal },
   );
   const final = lastAgentMessage(result);
@@ -1910,11 +1941,17 @@ function lastAgentMessage(result: unknown): unknown {
 async function modelFor(
   ctx: NodeContext,
   node: { modelId: number; temperature?: number },
-): Promise<BaseChatModel> {
+): Promise<{ model: BaseChatModel; anthropicCache: boolean }> {
   const runtime = await resolveModelRuntime(ctx, node.modelId);
-  return ctx.deps.createChatModel(runtime.provider, runtime.sdkId, {
-    temperature: node.temperature,
-  });
+  return {
+    model: ctx.deps.createChatModel(runtime.provider, runtime.sdkId, {
+      temperature: node.temperature,
+    }),
+    // 严格 provider.type 门控（builder check 七问裁定 1）：仅 type=
+    // "anthropic" 注 cache_control（openai-compatible 网关跑 claude 不标
+    // ——不享受但不 400）
+    anthropicCache: runtime.provider.type === "anthropic",
+  };
 }
 
 /** 节点模型解析缓存（同图多节点共模型只查一次；anthropic 空 apiKey
@@ -3291,7 +3328,8 @@ function makeIntentNodeHandler(
       now: ctx.now,
     });
     try {
-      const model = await modelFor(ctx, node);
+      // 意图识别为一次性分类调用（无静态高频前缀收益），不落缓存断点
+      const { model } = await modelFor(ctx, node);
       const raw = await model.invoke(
         [
           new SystemMessage(

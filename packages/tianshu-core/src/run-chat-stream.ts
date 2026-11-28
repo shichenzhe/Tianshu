@@ -40,6 +40,12 @@ import {
 } from "./blocks";
 import { estimateReserveTokens, truncateHistory } from "./history-truncate";
 import { trimHistoryToolOutputs } from "./tool-output-trim";
+import {
+  anthropicSystemBreakpoint,
+  annotateLastUserTurn,
+  isAnthropicFamily,
+  type AnthropicCacheControl,
+} from "./cache-breakpoint";
 import { classifyError, type ChatErrorCode } from "./error-classify";
 import { consumeAgentStream } from "./agent-chunk-emitter";
 import { canonicalToolName } from "./tool-alias";
@@ -221,6 +227,17 @@ export interface ChatStreamOptions<
    * thread 即恢复面；null 输入无新消息，重试天然无双份历史问题）
    */
   resumeThread?: boolean;
+  /**
+   * Anthropic 前缀缓存断点（B4 批 Task 4，spec 设计决定 2/3）：在座且
+   * attempt 模型为 anthropic 族（引擎侧 isAnthropicFamily 二次门控）时
+   * ——①system 尾块断点（单文本块标 ephemeral，覆盖 tools+system 前缀，
+   * 文本逐字节保真）；②conversation 最后 user turn 断点；③旧轮工具输出
+   * 瘦身豁免（trimHistoryToolOutputs skipForCache，缓存读 0.1× 便宜于
+   * 改写前缀重付 1×）。**缺席 = 现状逐字节等价**（非 anthropic 族调用方
+   * 不传，既有调用方零变化）；豁免 ≠ 不截断——超窗仍由 truncateHistory
+   * 兜底裁剪
+   */
+  cacheControl?: AnthropicCacheControl;
 }
 
 /**
@@ -383,16 +400,19 @@ export async function runChatStream<
   // options.contextWindow/params；备选 plan 携带自身窗口/参数时按备选算
   // ——token 估算与模型消息转换共享同一 parse 结果，避免长会话下同一批
   // blocks 被 JSON.parse 两遍；旧轮工具输出先瘦身（spec §18 项 1）——
-  // 只影响回喂副本（DB blocks/编辑重发/回看不动）；blocksToModelMessages
-  // 读图转 image_url content block 为 async，逐消息并行后拍平
+  // 只影响回喂副本（DB blocks/编辑重发/回看不动）；anthropic 族缓存
+  // 豁免按 attempt 模型族门控（skipForCache，B4 批 Task 4）；
+  // blocksToModelMessages 读图转 image_url content block 为 async，逐消息
+  // 并行后拍平
   const buildAttemptMessages = async (
     contextWindow: number | undefined,
     params: ChatModelParams,
+    skipForCache = false,
   ) =>
     (
       await Promise.all(
         truncateHistory(
-          trimHistoryToolOutputs(options.history),
+          trimHistoryToolOutputs(options.history, { skipForCache }),
           contextWindow,
           {
             reserveTokens: estimateReserveTokens(
@@ -416,6 +436,7 @@ export async function runChatStream<
   const attemptOnce = async (
     model: BaseChatModel,
     messages: Awaited<ReturnType<typeof buildAttemptMessages>>,
+    annotateBreakpoints = false,
   ): Promise<ChatStreamResult> => {
     // resume 形态（A2 批 Task 4）：null 重入三件齐备才生效——缺任一按
     // 普通形态走（输入形态不变，既有调用方零变化）
@@ -453,7 +474,13 @@ export async function runChatStream<
       tools: new AliasToolNode(tools),
       // langgraph prebuilt 系统提示注入参数名为 prompt（安装版 d.ts 核对：
       // string | SystemMessage | fn | Runnable；string 即前置 SystemMessage）
-      prompt: options.system,
+      // anthropic 族缓存断点（B4 批 Task 4）：system 尾块单文本块标
+      // ephemeral（覆盖 tools+system 前缀，文本逐字节保真）；缺席/非
+      // anthropic 族原字符串透传（零行为变化）
+      prompt:
+        annotateBreakpoints && options.system
+          ? anthropicSystemBreakpoint(options.system)
+          : options.system,
       // checkpointer 透传（A2 批 Task 3）：缺席不增键（缺席路径零变化）
       ...(options.checkpointer ? { checkpointer: options.checkpointer } : {}),
     });
@@ -461,8 +488,16 @@ export async function runChatStream<
     const eventStream = filterNestedEvents(
       agentExecutor.streamEvents(
         // resume（A2 批 Task 4）：null 重入——checkpoint 续跑，输入消息
-        // 不重喂（已完成节点不重执行）；普通形态输入形态不变
-        nullReentry ? null : { messages },
+        // 不重喂（已完成节点不重执行）；普通形态输入形态不变；anthropic
+        // 族 conversation 最后 user turn 断点（annotateLastUserTurn 原引用
+        // 保留非目标消息，B4 批 Task 4）
+        nullReentry
+          ? null
+          : {
+              messages: annotateBreakpoints
+                ? annotateLastUserTurn(messages)
+                : messages,
+            },
         {
           version: "v2",
           // stepCountIs(n) 的 n 步模型 ↔ langgraph recursionLimit：一步 agent =
@@ -581,13 +616,18 @@ export async function runChatStream<
     }
   };
 
-  // 主 attempt 预算（窗口/参数）——主链路行为零变化
+  // 主 attempt 预算（窗口/参数）——主链路行为零变化。anthropic 族缓存
+  // 面按主模型族门控（cacheControl 在座 × 引擎侧 family 二次门控，B4
+  // 批 Task 4）：断点标注与瘦身豁免同一门控值（payload 口径一致）
+  const cacheControlOn = options.cacheControl?.kind === "anthropic";
+  const mainCacheFamily = cacheControlOn && isAnthropicFamily(options.model);
   const mainMessages = await buildAttemptMessages(
     options.contextWindow,
     options.params,
+    mainCacheFamily,
   );
   let retried = false;
-  let result = await attemptOnce(options.model, mainMessages);
+  let result = await attemptOnce(options.model, mainMessages, mainCacheFamily);
 
   // —— 瞬态同模型重试 1 次（流建立前失败；同模型沿用主预算）——
   if (
@@ -603,13 +643,14 @@ export async function runChatStream<
     if (!options.abortSignal?.aborted) {
       retried = true;
       await resetThreadForReattempt();
-      result = await attemptOnce(options.model, mainMessages);
+      result = await attemptOnce(options.model, mainMessages, mainCacheFamily);
     }
   }
 
   // —— fallback 备选 1 次（主模型仍失败/配置类失败，且流未产出内容）——
   // plan 形态按备选自身窗口/参数重算截断（修复环 Round 1）；简式（裸
-  // 模型）沿用主预算
+  // 模型）沿用主预算。备选族门控独立计算：跨族备选（anthropic 主 →
+  // openai 备选等）不标不豁免，payload 与备选协议一致
   let fallbackUsed = false;
   if (
     result.errorCode !== undefined &&
@@ -622,11 +663,18 @@ export async function runChatStream<
     const plan = isFallbackAttemptPlan(options.fallbackModel)
       ? options.fallbackModel
       : { chatModel: options.fallbackModel };
+    const fallbackCacheFamily =
+      cacheControlOn && isAnthropicFamily(plan.chatModel);
     const fallbackMessages = await buildAttemptMessages(
       plan.contextWindow ?? options.contextWindow,
       plan.params ?? options.params,
+      fallbackCacheFamily,
     );
-    result = await attemptOnce(plan.chatModel, fallbackMessages);
+    result = await attemptOnce(
+      plan.chatModel,
+      fallbackMessages,
+      fallbackCacheFamily,
+    );
   }
 
   return {

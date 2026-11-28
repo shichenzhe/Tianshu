@@ -28,6 +28,11 @@ export * from "./time-context";
 // B4 批 Task 3（前缀稳定改造）：requestContext 后移装配（appendRequestContext，
 // 接替已删除的 mergeRequestSystem——图编排快照注最后一条 user 消息尾部文本块）
 export * from "./request-context";
+// B4 批 Task 4（Anthropic prompt caching）：cache_control 断点装配纯函数
+// （system 尾块覆盖 tools+system + conversation 最后 user turn +
+// isAnthropicFamily 引擎侧二次门控）——run-chat-stream/graph-executor
+// 双面消费，desktop factory anthropicCacheControl 装配辅助单源
+export * from "./cache-breakpoint";
 export * from "./scenario-prompt";
 export * from "./agent-chunk-emitter";
 export * from "./run-chat-stream";

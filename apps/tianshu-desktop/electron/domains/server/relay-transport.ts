@@ -69,6 +69,10 @@ export interface RelayTransportOptions {
   relayToken: string;
   /** 目标被控端 connectionId（relay 注册键 = 被控端 instanceId） */
   connectionId: string;
+  /** 成员身份 AK（R51/R58 前置参数面）：req 帧携带 memberAk 字段，被控
+   *  端 inject 重建 X-Tianshu-Member 头；缺省/空串帧不带键=未注册连接
+   *  （T5 连接注册表行接线——本参数面先行） */
+  memberAk?: string;
   /** 已存被控端指纹（TOFU 首连空缺省——会话可用但状态 pending-confirm
    *   待用户确认；在场且 ack 不匹配即断——mitm-suspect） */
   fingerprint?: string;
@@ -92,6 +96,8 @@ interface PendingRequest {
 export class RelayTransport extends TransportBase {
   private readonly wsUrl: string;
   private readonly connectionId: string;
+  /** 成员身份 AK（空串归缺省=帧不带键） */
+  private readonly memberAk: string | undefined;
   private readonly expectedFingerprint: string | undefined;
   private readonly e2eHandshakeTimeoutMs: number;
   private readonly requestTimeoutMs: number;
@@ -135,6 +141,7 @@ export class RelayTransport extends TransportBase {
     this.wsUrl = buildClientUrl(options.relayUrl);
     this.relayToken = options.relayToken;
     this.connectionId = options.connectionId;
+    this.memberAk = options.memberAk || undefined;
     this.expectedFingerprint = options.fingerprint || undefined;
     this.e2eHandshakeTimeoutMs =
       options.e2eHandshakeTimeoutMs ?? DEFAULT_E2E_HANDSHAKE_TIMEOUT_MS;
@@ -181,7 +188,16 @@ export class RelayTransport extends TransportBase {
       }, this.requestTimeoutMs);
       this.pending.set(id, { resolve, reject, timer });
       try {
-        this.sendBusinessFrame(ws, { kind: "req", id, method, path, body });
+        this.sendBusinessFrame(ws, {
+          kind: "req",
+          id,
+          method,
+          path,
+          body,
+          // 成员身份帧字段（R51）：缺省 undefined=不带键（JSON.stringify
+          // 丢弃）——旧被控端忽略未知字段，两向降级零噪音
+          ...(this.memberAk ? { memberAk: this.memberAk } : {}),
+        });
       } catch (e) {
         clearTimeout(timer);
         this.pending.delete(id);

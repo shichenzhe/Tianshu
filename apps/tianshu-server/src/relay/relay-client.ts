@@ -127,13 +127,17 @@ export interface HeadlessRelayOptions {
   akRetryBaseMs?: number;
 }
 
-/** req 帧最少合法形状判别（畸形帧静默丢弃，防打断其他帧处理） */
+/** req 帧最少合法形状判别（畸形帧静默丢弃，防打断其他帧处理；wire 契约
+ * 单源 @tianshu/protocol relay-frames——此处仅本地最小面，未知字段宽容） */
 interface ReqFrame {
   kind: 'req';
   id: number;
   method: string;
   path: string;
   body?: unknown;
+  /** 成员身份 AK（R51 可选字段）：inject 时重建 X-Tianshu-Member 头
+   * （R56）；缺失/旧端无字段 → 不设头=未注册连接 */
+  memberAk?: string;
 }
 
 function isReqFrame(frame: unknown): frame is ReqFrame {
@@ -300,6 +304,13 @@ async function answerReq(target: WebSocket, frame: ReqFrame): Promise<void> {
       headers: {
         'content-type': 'application/json',
         ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
+        // R56 唯一重建点：req 帧 memberAk（R51 协议字段）重建为成员第二头
+        // ——Nest guard 链对来源无感知；字段缺失/旧端无字段 → 不设头=
+        // 未注册连接（无害降级）；非字符串越契约帧同样不设头（isReqFrame
+        // 最小形状校验不扩，wire 帧无 zod）
+        ...(typeof frame.memberAk === 'string' && frame.memberAk
+          ? { 'x-tianshu-member': frame.memberAk }
+          : {}),
       },
     });
     sendBusiness(target, {

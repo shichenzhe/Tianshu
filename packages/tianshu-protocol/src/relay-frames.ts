@@ -13,7 +13,19 @@
  *   req/res 配对，两承载（直连 HTTP / relay 隧道）上层无感。
  */
 export type RelayFrame =
-  | { kind: "req"; id: number; method: string; path: string; body?: unknown }
+  | {
+      kind: "req";
+      id: number;
+      method: string;
+      path: string;
+      body?: unknown;
+      /** 成员身份 AK（团队批 2026-11-28 R51，additive——旧端忽略未知字段
+       * 无害）：控制端连接配置携带，随 req 帧过 relay；被控端 inject 时
+       * 重建为 X-Tianshu-Member 头（R56 唯一重建点，guard 链对来源无感
+       * 知）。字段缺失/旧端无字段 → 不设头=未注册连接（两向降级零噪音）；
+       * 信封加密既有面承载 AK 明文字段，不新增通道加密 */
+      memberAk?: string;
+    }
   | { kind: "res"; id: number; status: number; body: unknown }
   | { kind: "event"; type: string; payload: unknown }
   | { kind: "open"; connectionId: string }

@@ -694,4 +694,56 @@ describe("consumeAgentStream（StreamEvent → onChunk 映射）", () => {
     );
     expect(rec.log).toEqual(["text|答", "finish|3/2/0/0"]);
   });
+
+  it("D9 end 聚合缺缓存源（T5 review F-1）：hasTokens=true 但缓存两源皆缺 → 保留流式累计不被整覆盖归零", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        // openai 系形态：流式 chunk 经 input_token_details.cache_read 兜底
+        // 累计缓存；concat 聚合消息未并合 input_token_details（缺陷场景）
+        streamChunk("m1", {
+          content: "",
+          usage_metadata: {
+            input_tokens: 100,
+            output_tokens: 7,
+            input_token_details: { cache_read: 80 },
+          },
+        }),
+        modelEnd("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 7 },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    // 修复前：end 整覆盖 {0,0} → finish|100/7/0/0（缓存少计，命中率偏低）
+    expect(rec.log).toEqual(["finish|100/7/80/0"]);
+  });
+
+  it("D10 end 聚合带缓存源（含合法 0）：仍以聚合面为准覆盖（D6 锚语义不破）", async () => {
+    const rec = makeRecorder();
+    await consumeAgentStream(
+      asyncOf<SyntheticEvent>([
+        streamChunk("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 7 },
+          additional_kwargs: {
+            usage: { cache_read_input_tokens: 80, cache_creation_input_tokens: 0 },
+          },
+        }),
+        // 聚合面显式携带 0（源在座的合法零值）→ 权威覆盖，不回退流式累计
+        modelEnd("m1", {
+          content: "",
+          usage_metadata: { input_tokens: 100, output_tokens: 7 },
+          additional_kwargs: {
+            usage: { cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          },
+        }),
+      ]),
+      rec,
+      () => false,
+    );
+    expect(rec.log).toEqual(["finish|100/7/0/0"]);
+  });
 });

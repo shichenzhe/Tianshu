@@ -108,30 +108,33 @@ interface RawUsageKwargs {
   cache_creation_input_tokens?: number;
 }
 
-/** 非负整型化（缺省/非法记 0——cache 计量面是统计旁证，坏值不污染账目） */
-const nonNeg = (value: unknown): number =>
-  typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0;
-
 /**
  * 缓存 token 补读（B4 批 Task 5）：additional_kwargs.usage（anthropic
  * 原始 usage）优先，usage_metadata.input_token_details.cache_read（openai
- * 系标准面）兜底——键在座即采信不双计（0 为合法值），两源皆缺恒 0
+ * 系标准面）兜底——键在座即采信不双计（0 为合法值），两源皆缺恒 0 且
+ * present=false（源缺席 ≠ 合法零值，settleRun 覆盖决策消费该标记）
  */
-function cacheTokensOf(chunk: ModelStreamChunk | undefined): {
-  cacheRead: number;
-  cacheCreation: number;
-} {
+function cacheTokensOf(chunk: ModelStreamChunk | undefined): CacheTokens {
   const raw = (
     chunk?.additional_kwargs as { usage?: RawUsageKwargs } | undefined
   )?.usage;
   const rawRead = raw?.cache_read_input_tokens;
-  const cacheRead =
-    typeof rawRead === "number" && Number.isFinite(rawRead)
-      ? Math.max(0, rawRead)
-      : nonNeg(chunk?.usage_metadata?.input_token_details?.cache_read);
+  const rawCreation = raw?.cache_creation_input_tokens;
+  const rawReadPresent =
+    typeof rawRead === "number" && Number.isFinite(rawRead);
+  const rawCreationPresent =
+    typeof rawCreation === "number" && Number.isFinite(rawCreation);
+  const detailsRead = chunk?.usage_metadata?.input_token_details?.cache_read;
+  const detailsPresent =
+    typeof detailsRead === "number" && Number.isFinite(detailsRead);
   return {
-    cacheRead,
-    cacheCreation: nonNeg(raw?.cache_creation_input_tokens),
+    cacheRead: rawReadPresent
+      ? Math.max(0, rawRead)
+      : detailsPresent
+        ? Math.max(0, detailsRead)
+        : 0,
+    cacheCreation: rawCreationPresent ? Math.max(0, rawCreation) : 0,
+    present: rawReadPresent || rawCreationPresent || detailsPresent,
   };
 }
 
@@ -298,10 +301,13 @@ interface PendingToolCall {
   argsJson: string;
 }
 
-/** 缓存计量面（B4 批 Task 5）：run 账/总账与 input/output 同生命周期 */
+/** 缓存计量面（B4 批 Task 5）：run 账/总账与 input/output 同生命周期。
+ *  present = 缓存源在座标记——settleRun 据此区分聚合面的「合法 0」与
+ *  「字段缺席」（F-1：聚合缺源不得整覆盖流式累计归零） */
 interface CacheTokens {
   cacheRead: number;
   cacheCreation: number;
+  present: boolean;
 }
 
 /**
@@ -314,8 +320,10 @@ interface CacheTokens {
  * - 流式 chunk 报告按轮累加进轮账（增量口径正确；单报即全值亦然），
  *   cacheRead/cacheCreation（B4 T5 缓存计量）随 input/output 同步累加
  * - on_chat_model_end 到达时以聚合值覆盖轮账后结算入总账（T3-3 回退分支：
- *   仅聚合上报的模型在此生效；缓存面同轮账覆盖——end 聚合与流式侧同源
- *   concat 求和，口径一致）；settledRuns 去重保证每轮恰计一次
+ *   仅聚合上报的模型在此生效；缓存面在聚合**携带缓存源**时随轮账覆盖
+ *   ——end 聚合与流式侧同源 concat 求和，口径一致；聚合缺缓存源时保留
+ *   流式累计（F-1 修复：concat 聚合未并合该源 ≠ 缓存为零，归零即少计））；
+ *   settledRuns 去重保证每轮恰计一次
  * - finish 收尾时轮账仍有余额（退化流缺 end 事件）按已上报值兜底结算；
  *   幂等可双调（runUsage 清空后二调原值返回）——中止路径不调 finish，
  *   错误路径补调一次转发余额（终审 T9a）
@@ -360,11 +368,19 @@ function makeUsageAccumulator(): {
     settleRun(runId, endUsage, cache) {
       if (settledRuns.has(runId)) return;
       if (endUsage && hasTokens(endUsage)) {
+        const prev = runUsage.get(runId);
+        // 聚合消息携带缓存源（present）：以聚合面为准覆盖——0 是合法值
+        //（覆盖不双计，D6 锚）；聚合缺缓存源（F-1 边缘：concat 聚合消息
+        // 未并合任一缓存源，如 openai 系 input_token_details 未随聚合
+        // 消息上抛）→ 保留流式累计——聚合的 input/output 已是该轮权威
+        // 总值，缓存字段只是缺席，整覆盖归零即少计（monitor 命中率偏低）
         runUsage.set(runId, {
           input: endUsage.input_tokens ?? 0,
           output: endUsage.output_tokens ?? 0,
-          cacheRead: cache.cacheRead,
-          cacheCreation: cache.cacheCreation,
+          cacheRead: cache.present ? cache.cacheRead : (prev?.cacheRead ?? 0),
+          cacheCreation: cache.present
+            ? cache.cacheCreation
+            : (prev?.cacheCreation ?? 0),
         });
       }
       const run = runUsage.get(runId);

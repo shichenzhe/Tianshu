@@ -2947,7 +2947,7 @@
             }
           }
         },
-        "summary": "失败 run 断点续跑（202 受理，状态经事件流）",
+        "summary": "失败/挂起 run 断点续跑（202 受理，状态经事件流）",
         "tags": [
           "编排图"
         ]
@@ -5778,6 +5778,546 @@
           "备份"
         ]
       }
+    },
+    "/team/claim-owner": {
+      "post": {
+        "operationId": "TeamController_claimOwner",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimOwnerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "memberId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "ak": {
+                          "type": "string",
+                          "description": "成员 AK 明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "memberId",
+                        "ak"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "首连 owner 认领（一次性窗口，AK 仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/join": {
+      "post": {
+        "operationId": "TeamController_join",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "memberId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "ak": {
+                          "type": "string",
+                          "description": "成员 AK 明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "memberId",
+                        "ak"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "邀请码激活加入（发 member AK，仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/info": {
+      "get": {
+        "operationId": "TeamController_info",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "claimed": {
+                          "type": "boolean"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "member"
+                          ],
+                          "nullable": true,
+                          "description": "仅已认领且请求携有效成员 AK 时携带"
+                        }
+                      },
+                      "required": [
+                        "claimed"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队认领态与自身角色（tab 状态机驱动）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members": {
+      "get": {
+        "operationId": "TeamController_members",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "member"
+                            ]
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "成员名册（member 可读，无 AK hash 透出）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/activity": {
+      "get": {
+        "operationId": "TeamController_activity",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "memberId": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队活动流（全员可读，倒序；limit 缺省 20 上限 100）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/invites": {
+      "post": {
+        "operationId": "TeamController_createInvite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "inviteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inviteCode": {
+                          "type": "string",
+                          "description": "邀请码明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "inviteId",
+                        "inviteCode"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "签发邀请码（owner-only，明文仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/invites/revoke": {
+      "post": {
+        "operationId": "TeamController_revokeInvite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRevokeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销邀请码（owner-only，幂等）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members/revoke": {
+      "post": {
+        "operationId": "TeamController_revokeMember",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberRevokeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销成员（owner-only，自吊销 409，硬删）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members/rename": {
+      "post": {
+        "operationId": "TeamController_renameMember",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberRenameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "重命名成员（owner-only）",
+        "tags": [
+          "团队"
+        ]
+      }
     }
   },
   "info": {
@@ -7332,6 +7872,22 @@
           "runId"
         ]
       },
+      "GraphRunResumeDto": {
+        "type": "object",
+        "properties": {
+          "runId": {
+            "type": "number",
+            "description": "待续跑的失败/挂起运行标识"
+          },
+          "resumePayload": {
+            "type": "boolean",
+            "description": "挂起 run 的审批决议（true=通过 / false=拒绝）"
+          }
+        },
+        "required": [
+          "runId"
+        ]
+      },
       "WebhookManageDto": {
         "type": "object",
         "properties": {
@@ -7613,7 +8169,7 @@
           },
           "status": {
             "type": "string",
-            "description": "运行状态（interrupted=approve 节点挂起等待审批）",
+            "description": "运行状态（interrupted=approve 节点挂起等待审批，A1 批 Task 4）",
             "enum": [
               "running",
               "success",
@@ -7834,7 +8390,7 @@
           },
           "status": {
             "type": "string",
-            "description": "运行状态（interrupted=approve 节点挂起等待审批）",
+            "description": "运行状态（interrupted=approve 节点挂起等待审批，A1 批 Task 4）",
             "enum": [
               "running",
               "success",
@@ -8336,7 +8892,7 @@
           },
           "status": {
             "type": "string",
-            "description": "运行状态筛选（interrupted=approve 节点挂起等待审批）",
+            "description": "运行状态筛选（interrupted=approve 节点挂起等待审批，A1 批 Task 4）",
             "enum": [
               "running",
               "success",
@@ -8875,22 +9431,88 @@
           }
         }
       },
-      "GraphRunResumeDto": {
+      "ClaimOwnerDto": {
         "type": "object",
         "properties": {
-          "runId": {
-            "type": "number",
-            "description": "待续跑的失败运行标识"
-          },
-          "resumePayload": {
-            "type": "boolean",
-            "description": "挂起 run 的审批决议（true=通过 / false=拒绝）；interrupted run 必带，failed run 不得带"
+          "displayName": {
+            "type": "string",
+            "description": "成员显示名（非空，≤64 字符）"
           }
         },
         "required": [
-          "runId"
-        ],
-        "description": "图运行断点续跑DTO（A1 批 Task 3，spec §4.1 runResume）：{runId} 失败 run 按原 thread 重入（saver 在座自断点续跑，降级态全新执行 attempt+1）；resumePayload（A1 批 Task 4）挂起 run 审批决议——Command resume 重入，approve 节点走 true/false 分支"
+          "displayName"
+        ]
+      },
+      "JoinDto": {
+        "type": "object",
+        "properties": {
+          "inviteCode": {
+            "type": "string",
+            "description": "邀请码（tsi- 前缀 64 位 hex，明文只回显一次）"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "成员显示名（非空，≤64 字符）"
+          }
+        },
+        "required": [
+          "inviteCode",
+          "displayName"
+        ]
+      },
+      "CreateInviteDto": {
+        "type": "object",
+        "properties": {
+          "maxUses": {
+            "type": "number",
+            "description": "最大使用次数（缺省 1）"
+          },
+          "ttlHours": {
+            "type": "number",
+            "description": "有效期小时数（缺省 24）"
+          }
+        }
+      },
+      "InviteRevokeDto": {
+        "type": "object",
+        "properties": {
+          "inviteId": {
+            "type": "string",
+            "description": "邀请码行 id（uuid）"
+          }
+        },
+        "required": [
+          "inviteId"
+        ]
+      },
+      "MemberRevokeDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "成员行 id（uuid）"
+          }
+        },
+        "required": [
+          "memberId"
+        ]
+      },
+      "MemberRenameDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "成员行 id（uuid）"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "新显示名（非空，≤64 字符）"
+          }
+        },
+        "required": [
+          "memberId",
+          "displayName"
+        ]
       }
     }
   }

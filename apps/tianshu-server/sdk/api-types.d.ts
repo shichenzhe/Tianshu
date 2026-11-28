@@ -1051,7 +1051,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 失败 run 断点续跑（202 受理，状态经事件流） */
+        /** 失败/挂起 run 断点续跑（202 受理，状态经事件流） */
         post: operations["GraphController_resume"];
         delete?: never;
         options?: never;
@@ -1960,6 +1960,159 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/team/claim-owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 首连 owner 认领（一次性窗口，AK 仅此一次回显） */
+        post: operations["TeamController_claimOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 邀请码激活加入（发 member AK，仅此一次回显） */
+        post: operations["TeamController_join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队认领态与自身角色（tab 状态机驱动） */
+        get: operations["TeamController_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成员名册（member 可读，无 AK hash 透出） */
+        get: operations["TeamController_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队活动流（全员可读，倒序；limit 缺省 20 上限 100） */
+        get: operations["TeamController_activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 签发邀请码（owner-only，明文仅此一次回显） */
+        post: operations["TeamController_createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/invites/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销邀请码（owner-only，幂等） */
+        post: operations["TeamController_revokeInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销成员（owner-only，自吊销 409，硬删） */
+        post: operations["TeamController_revokeMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重命名成员（owner-only） */
+        post: operations["TeamController_renameMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2536,6 +2689,12 @@ export interface components {
             /** @description 运行标识 */
             runId: number;
         };
+        GraphRunResumeDto: {
+            /** @description 待续跑的失败/挂起运行标识 */
+            runId: number;
+            /** @description 挂起 run 的审批决议（true=通过 / false=拒绝） */
+            resumePayload?: boolean;
+        };
         WebhookManageDto: {
             /** @description 是否已注册 */
             enabled: boolean;
@@ -2658,7 +2817,7 @@ export interface components {
              */
             triggerType: "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
             /**
-             * @description 运行状态（interrupted=approve 节点挂起等待审批）
+             * @description 运行状态（interrupted=approve 节点挂起等待审批，A1 批 Task 4）
              * @enum {string}
              */
             status: "running" | "success" | "failed" | "skipped" | "interrupted";
@@ -2743,7 +2902,7 @@ export interface components {
              */
             triggerType: "schedule" | "catchUp" | "retry" | "manual" | "event" | "subflow" | "webhook";
             /**
-             * @description 运行状态（interrupted=approve 节点挂起等待审批）
+             * @description 运行状态（interrupted=approve 节点挂起等待审批，A1 批 Task 4）
              * @enum {string}
              */
             status: "running" | "success" | "failed" | "skipped" | "interrupted";
@@ -2920,7 +3079,7 @@ export interface components {
             /** @description 固定图入口仅查顶层运行（taskId=null 且 triggerType!=subflow） */
             topLevelOnly?: boolean;
             /**
-             * @description 运行状态筛选（interrupted=approve 节点挂起等待审批）
+             * @description 运行状态筛选（interrupted=approve 节点挂起等待审批，A1 批 Task 4）
              * @enum {string}
              */
             status?: "running" | "success" | "failed" | "skipped" | "interrupted";
@@ -3112,12 +3271,35 @@ export interface components {
             /** @description 备注 */
             note?: string;
         };
-        /** @description 图运行断点续跑DTO（A1 批 Task 3，spec §4.1 runResume）：{runId} 失败 run 按原 thread 重入（saver 在座自断点续跑，降级态全新执行 attempt+1）；resumePayload（A1 批 Task 4）挂起 run 审批决议——Command resume 重入，approve 节点走 true/false 分支 */
-        GraphRunResumeDto: {
-            /** @description 待续跑的失败运行标识 */
-            runId: number;
-            /** @description 挂起 run 的审批决议（true=通过 / false=拒绝）；interrupted run 必带，failed run 不得带 */
-            resumePayload?: boolean;
+        ClaimOwnerDto: {
+            /** @description 成员显示名（非空，≤64 字符） */
+            displayName: string;
+        };
+        JoinDto: {
+            /** @description 邀请码（tsi- 前缀 64 位 hex，明文只回显一次） */
+            inviteCode: string;
+            /** @description 成员显示名（非空，≤64 字符） */
+            displayName: string;
+        };
+        CreateInviteDto: {
+            /** @description 最大使用次数（缺省 1） */
+            maxUses?: number;
+            /** @description 有效期小时数（缺省 24） */
+            ttlHours?: number;
+        };
+        InviteRevokeDto: {
+            /** @description 邀请码行 id（uuid） */
+            inviteId: string;
+        };
+        MemberRevokeDto: {
+            /** @description 成员行 id（uuid） */
+            memberId: string;
+        };
+        MemberRenameDto: {
+            /** @description 成员行 id（uuid） */
+            memberId: string;
+            /** @description 新显示名（非空，≤64 字符） */
+            displayName: string;
         };
     };
     responses: never;
@@ -6692,6 +6874,320 @@ export interface operations {
                             /** @example true */
                             removed: boolean;
                         };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_claimOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimOwnerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            memberId: string;
+                            /** @description 成员 AK 明文（不再回显） */
+                            ak: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            memberId: string;
+                            /** @description 成员 AK 明文（不再回显） */
+                            ak: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            claimed: boolean;
+                            /**
+                             * @description 仅已认领且请求携有效成员 AK 时携带
+                             * @enum {string|null}
+                             */
+                            role?: "owner" | "member" | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            displayName?: string;
+                            /** @enum {string} */
+                            role?: "owner" | "member";
+                            status?: string;
+                            note?: string | null;
+                            /** Format: date-time */
+                            createdAt?: string;
+                            /** Format: date-time */
+                            lastSeenAt?: string | null;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_activity: {
+        parameters: {
+            query: {
+                limit: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            memberId?: string;
+                            action?: string;
+                            detail?: string | null;
+                            /** Format: date-time */
+                            createdAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_createInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            inviteId: string;
+                            /** @description 邀请码明文（不再回显） */
+                            inviteCode: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_revokeInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteRevokeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_revokeMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRevokeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_renameMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRenameDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
                         /** @example success */
                         message?: string;
                     };

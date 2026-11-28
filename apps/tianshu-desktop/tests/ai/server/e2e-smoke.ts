@@ -1,7 +1,20 @@
 /**
  * 双链路 E2E 冒烟（T19，spec §9）：直连与中继两条真实链路各走一轮
  * 「provider 落位 → 建 session → 订阅事件 → send → 流式回传 → abort
- * 幂等 → 删会话」。
+ * 幂等 → 删会话」，并各走一轮团队鉴权三链路（一线团队鉴权批 T6，spec
+ * §6 端到端验证面）：
+ *
+ * - ① AK 握手：claim-owner（一次性窗口，AK 仅此回显）→ 持 AK 调 team 面
+ *   （members/info）→ memberContext 生效（owner 名册可读 + role 回显）
+ * - ② 邀请码自助加入：owner team/invites 签发 → 第二成员 team/join 持码
+ *   换 AK → member 调写径（invites，owner-only）→ 403（TeamStatusFilter
+ *   真状态码）+ forbidden 审计行（库直查）
+ * - ③ 无 AK 既有面回归：无 AK 调团队面 → 401 + authFail 审计行；形状合法
+ *   的未知 AK → 401（reason=invalid）；info 无 role 提示态；其后既有
+ *   send→流式→abort→删会话全链路不带第二头照常（runSmokeFlow 原样即证）
+ * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
+ *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
+ *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
  *
  * - 直连链路：spawn tianshu-server（TIANSHU_TOKEN=e2e）→ 扫 stdout 握手行
  *   → 原生 fetch + 手写 SSE 解析按协议直连（/info 协商、/event 订阅、
@@ -10,15 +23,18 @@
  *   TIANSHU_RELAY_URL/TIANSHU_RELAY_TOKEN 起 headless relay 客户端（被控端，
  *   main.ts env 路径）→ 控制侧 ws role=client open 帧（connectionId=被控端
  *   instanceId）配对 → req/res 帧承载请求 + event 帧收流（relay 无 SSE，
- *   server.connected 语义由控制侧 GET /info 承担——RelayTransport 同款契约）
+ *   server.connected 语义由控制侧 GET /info 承担——RelayTransport 同款契约）；
+ *   团队链路成员身份走 req 帧 memberAk 字段（R51/R56——被控端真 relay-client
+ *   形状门重建 x-tianshu-member 头，端到端实证 T4 承载）
  * - 不复用 mirror electron/domains/server 的 DirectTransport/RelayTransport：
  *   其依赖 electron/commons 的 Log（顶层 import electron 取 app.isPackaged，
  *   纯 node 下即抛错），本脚本跑在 node——按协议原生实现（wire 口径与
  *   transport 实现一致：Bearer 鉴权、SSE 帧解析、relay 帧配对）
- * - 真实模型：E2E_MODEL_BASE_URL / E2E_MODEL_API_KEY / E2E_MODEL_MODEL env
+ * - 真实模型（仅 send→流式冒烟需要；T6 起团队鉴权三链路零模型依赖恒跑）：
+ *   E2E_MODEL_BASE_URL / E2E_MODEL_API_KEY / E2E_MODEL_MODEL env
  *   全配才用 env；否则回退读 mirror dev 库（~/.tianshu/dev/database/
  *   local.db，只读）第一个启用 provider + 启用 llm 模型；两者皆无 →
- *   SKIP 打印退出 0（preflight Ruling 3）
+ *   模型依赖面跳过（团队链路照常，preflight Ruling 3 收窄语义）
  * - 数据隔离：TIANSHU_DATA_ROOT 指向临时目录（chat 沙箱/回收站等不落真实
  *   数据根，完事递归删除）。注意 Prisma SQLite 库址在 schema 内写死
  *   （prisma/local.db，非 env 可重定向）——DB 落 tianshu-server 仓，脚本以
@@ -36,9 +52,11 @@
  * 保留 RelayControl 与 ControlSession 抽象（两链路统一面）。
  */
 import { spawnSync, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import WebSocket from "ws";
 import {
@@ -66,6 +84,8 @@ interface ControlSession {
     method: "GET" | "POST",
     reqPath: string,
     body?: unknown,
+    /** 团队链路成员身份（直连=x-tianshu-member 头 / 中继=req 帧 memberAk） */
+    opts?: { memberAk?: string },
   ): Promise<RequestResult>;
   /** 下一协议事件（server.connected/message.chunk/session.*）；流关闭抛错 */
   nextEvent(): Promise<ProtocolEvent>;
@@ -110,13 +130,16 @@ class RelayControl implements ControlSession {
   private readonly opened: Promise<void>;
 
   constructor(relayUrl: string, relayToken: string, connectionId: string) {
-    const joiner = relayUrl.includes("?") ? "&" : "?";
-    this.ws = new WebSocket(
-      `${relayUrl}${joiner}role=client&token=${encodeURIComponent(relayToken)}`,
-    );
+    // 安全批 I/J：凭证出 query（query 双轨兼容窗已闭）——首帧 auth（token+
+    // role）→ open（配对），顺序即协议（RelayTransport onWsOpen 同款；
+    // URL 只承载路径，role 语义在 auth 帧）
+    this.ws = new WebSocket(relayUrl);
     this.ws.on("message", (raw) => this.onFrame(String(raw)));
     this.opened = new Promise<void>((resolve, reject) => {
       this.ws.once("open", () => {
+        this.ws.send(
+          JSON.stringify({ kind: "auth", token: relayToken, role: "client" }),
+        );
         this.ws.send(JSON.stringify({ kind: "open", connectionId }));
         resolve();
       });
@@ -131,6 +154,7 @@ class RelayControl implements ControlSession {
     method: "GET" | "POST",
     reqPath: string,
     body?: unknown,
+    opts?: { memberAk?: string },
   ): Promise<RequestResult> {
     await this.opened;
     if (this.ws.readyState !== WebSocket.OPEN) {
@@ -148,6 +172,9 @@ class RelayControl implements ControlSession {
             method,
             path: reqPath,
             body: body ?? null,
+            // R51：req 帧 memberAk 字段——被控端 relay-client 经形状门
+            // 重建 x-tianshu-member 头（R56），缺失/畸形不设头=未注册
+            ...(opts?.memberAk ? { memberAk: opts.memberAk } : {}),
           }),
         );
       } catch (e) {
@@ -287,12 +314,345 @@ async function ensureProviderModel(
   return finalRow.id;
 }
 
+// —— 团队鉴权三链路（一线团队鉴权批 T6） ——
+
+/** AK/邀请码明文形态（team-member.service 签发算法同形：tsm-/tsi- + 32 字节 hex） */
+const MEMBER_AK_RE = /^tsm-[0-9a-f]{64}$/;
+const INVITE_CODE_RE = /^tsi-[0-9a-f]{64}$/;
+
+/** 形状合法但库中无主的 AK（R56 形状门放行、resolveByAk 落空——401
+ *  reason=invalid 审计归因面用；三链路 ③） */
+const UNKNOWN_AK = `tsm-${"a".repeat(64)}`;
+
+/** fire-and-forget 审计落行轮询窗（响应先回、行后到） */
+const AUDIT_POLL_MS = 5_000;
+
+/** 审计/成员行只读直查（TIANSHU_DB_URL 库；node:sqlite 与 resolveModel
+ *  同源依赖）。行未落/库被写锁短促占用 → 200ms 重试至超窗 fail。 */
+async function waitForRow(
+  label: string,
+  dbPath: string,
+  sql: string,
+  params: (string | number)[],
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + AUDIT_POLL_MS;
+  let lastError = "";
+  for (;;) {
+    try {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = db.prepare(sql).get(...params) as
+          Record<string, unknown> | undefined;
+        if (row) return row;
+      } finally {
+        db.close();
+      }
+    } catch (e) {
+      lastError = e instanceof Error ? e.message : String(e);
+    }
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `${AUDIT_POLL_MS}ms 内未等到行（sql=${sql} params=${JSON.stringify(params)}）${lastError ? `；末次查询错：${lastError}` : ""}`,
+      );
+    }
+    await delay(200);
+  }
+}
+
+/** 团队鉴权三链路（直连/中继两链路共用断言面——中继链路的成员身份走
+ *  req 帧 memberAk 字段，被控端真 relay-client 形状门重建第二头）：
+ *
+ *  ① AK 握手：claim-owner → 持 AK 调 team 面 → memberContext 生效
+ *  ② 邀请码自助加入：owner invites → 第二成员 join 得 AK → member 调
+ *     写径（invites）→ 403 + forbidden 审计行
+ *  ③ 无 AK 既有面回归：未认领/已认领 info 状态机探活 + 无 AK/未知 AK
+ *     团队面 401 + authFail 审计行（reason=missing/invalid 各一行）；
+ *     既有 send→流式→abort 全链路不带第二头照常由其后 runSmokeFlow 原样即证
+ */
+async function runTeamChains(
+  label: string,
+  control: ControlSession,
+  dbPath: string,
+): Promise<void> {
+  /** 携成员 AK 的请求闭包（call 包装体消费——RequestFn 同构） */
+  const asMember =
+    (ak: string) =>
+    (
+      method: "GET" | "POST",
+      reqPath: string,
+      body?: unknown,
+    ): Promise<RequestResult> =>
+      control.request(method, reqPath, body, { memberAk: ak });
+
+  if (!fs.existsSync(dbPath)) {
+    fail(`${label} 团队 DB`, `库文件不在 ${dbPath}（首启建库未落？）`);
+  }
+
+  // —— ③ 前置态：未认领 info（claimed:false 恒无 role——claim 窗口开） ——
+  const info0 = await control.request("GET", "team/info");
+  const info0Envelope = info0.body as Envelope;
+  const info0Data = info0Envelope.data as
+    { claimed?: boolean; role?: string } | undefined;
+  if (
+    info0.status !== 200 ||
+    info0Envelope.success !== true ||
+    info0Data?.claimed !== false ||
+    "role" in (info0Data ?? {})
+  ) {
+    fail(
+      `${label} ③ team/info 未认领态`,
+      `期望 200 {claimed:false} 无 role，实为 HTTP ${info0.status} ${JSON.stringify(info0.body).slice(0, 200)}`,
+    );
+  }
+  pass(
+    `${label} ③ team/info 未认领态`,
+    "claimed:false 无 role（claim 窗口开）",
+  );
+
+  // —— ① AK 握手：claim-owner（一次性窗口，AK 仅此回显） ——
+  const owner = (await call(
+    control.request.bind(control),
+    `${label} ① claim-owner`,
+    "team/claim-owner",
+    { displayName: "e2e-owner" },
+  )) as { memberId: string; ak: string };
+  if (!owner.memberId || !MEMBER_AK_RE.test(owner.ak ?? "")) {
+    fail(
+      `${label} ① claim-owner`,
+      `AK 形态异常（期望 tsm-+64hex 仅此回显）：${JSON.stringify(owner).slice(0, 200)}`,
+    );
+  }
+  // 持 owner AK 调团队面：members 名册可读 + 字段白名单（无 akHash 透出，
+  // R45 泄漏面）+ info 回显 role=owner（memberContext 生效）
+  const ownerRequest = asMember(owner.ak);
+  const roster = (await call(
+    ownerRequest,
+    `${label} ① owner 调 team/members`,
+    "team/members",
+    undefined,
+    "GET",
+  )) as Array<{ displayName: string; role: string; status: string }>;
+  if (
+    !Array.isArray(roster) ||
+    roster.length !== 1 ||
+    roster[0]?.displayName !== "e2e-owner" ||
+    roster[0]?.role !== "owner" ||
+    roster[0]?.status !== "active" ||
+    roster.some((m) => "akHash" in m)
+  ) {
+    fail(
+      `${label} ① owner 调 team/members`,
+      `期望恰 1 行 e2e-owner/owner/active 且无 akHash 字段，实为 ${JSON.stringify(roster).slice(0, 200)}`,
+    );
+  }
+  const ownerInfo = await ownerRequest("GET", "team/info");
+  const ownerInfoEnvelope = ownerInfo.body as Envelope;
+  const ownerInfoData = ownerInfoEnvelope.data as
+    { claimed?: boolean; role?: string } | undefined;
+  if (
+    ownerInfo.status !== 200 ||
+    ownerInfoData?.claimed !== true ||
+    ownerInfoData?.role !== "owner"
+  ) {
+    fail(
+      `${label} ① owner 调 team/info`,
+      `期望 {claimed:true,role:'owner'}，实为 HTTP ${ownerInfo.status} ${JSON.stringify(ownerInfo.body).slice(0, 200)}`,
+    );
+  }
+  // claimOwner 审计同事务落行（service 层承诺——行在 claim 响应前已提交）
+  const claimLog = await waitForRow(
+    `${label} ① claimOwner 审计行`,
+    dbPath,
+    "SELECT memberId, action FROM MemberActionLog WHERE action = 'claimOwner'",
+    [],
+  );
+  pass(
+    `${label} ① AK 握手（claim-owner→memberContext 生效）`,
+    `memberId=${owner.memberId.slice(0, 8)}…；名册 1 行无 akHash；info role=owner；审计 action=${claimLog.action}`,
+  );
+
+  // —— ② 邀请码自助加入 ——
+  const invite = (await call(
+    ownerRequest,
+    `${label} ② owner 签发邀请码`,
+    "team/invites",
+    { maxUses: 1, ttlHours: 1 },
+  )) as { inviteId: string; inviteCode: string };
+  if (!invite.inviteId || !INVITE_CODE_RE.test(invite.inviteCode ?? "")) {
+    fail(
+      `${label} ② owner 签发邀请码`,
+      `邀请码形态异常：${JSON.stringify(invite).slice(0, 200)}`,
+    );
+  }
+  const member = (await call(
+    control.request.bind(control),
+    `${label} ② member join`,
+    "team/join",
+    { inviteCode: invite.inviteCode, displayName: "e2e-member" },
+  )) as { memberId: string; ak: string };
+  if (!member.memberId || !MEMBER_AK_RE.test(member.ak ?? "")) {
+    fail(
+      `${label} ② member join`,
+      `join 出 AK 形态异常：${JSON.stringify(member).slice(0, 200)}`,
+    );
+  }
+  const memberRequest = asMember(member.ak);
+  const roster2 = (await call(
+    memberRequest,
+    `${label} ② member 调 team/members`,
+    "team/members",
+    undefined,
+    "GET",
+  )) as Array<{ displayName: string; role: string }>;
+  if (
+    !Array.isArray(roster2) ||
+    roster2.length !== 2 ||
+    !roster2.some((m) => m.role === "owner" && m.displayName === "e2e-owner") ||
+    !roster2.some((m) => m.role === "member" && m.displayName === "e2e-member")
+  ) {
+    fail(
+      `${label} ② member 调 team/members`,
+      `期望 2 行（owner+member），实为 ${JSON.stringify(roster2).slice(0, 200)}`,
+    );
+  }
+  const memberInfo = await memberRequest("GET", "team/info");
+  const memberInfoData = (memberInfo.body as Envelope).data as
+    { claimed?: boolean; role?: string } | undefined;
+  if (memberInfoData?.claimed !== true || memberInfoData?.role !== "member") {
+    fail(
+      `${label} ② member 调 team/info`,
+      `期望 {claimed:true,role:'member'}，实为 ${JSON.stringify(memberInfo.body).slice(0, 200)}`,
+    );
+  }
+  // member 调写径（owner-only 通道）→ 403 直出（TeamStatusFilter 真状态
+  // 码）+ forbidden 审计行（守卫 fire-and-forget 落行——轮询窗等）
+  const forbidden = await memberRequest("POST", "team/invites", {
+    maxUses: 1,
+  });
+  const forbiddenEnvelope = forbidden.body as Envelope;
+  if (
+    forbidden.status !== 403 ||
+    forbiddenEnvelope?.success !== false ||
+    forbiddenEnvelope?.code !== "4030"
+  ) {
+    fail(
+      `${label} ② member 调写径`,
+      `期望 HTTP 403 + code 4030（TeamStatusFilter 直出），实为 HTTP ${forbidden.status} ${JSON.stringify(forbidden.body).slice(0, 200)}`,
+    );
+  }
+  const forbiddenLog = await waitForRow(
+    `${label} ② forbidden 审计行`,
+    dbPath,
+    "SELECT detail FROM MemberActionLog WHERE action = 'forbidden' AND memberId = ?",
+    [member.memberId],
+  );
+  if (!String(forbiddenLog.detail ?? "").includes("required=owner")) {
+    fail(
+      `${label} ② forbidden 审计行`,
+      `detail 缺 required=owner：${JSON.stringify(forbiddenLog)}`,
+    );
+  }
+  // 活动流（R60 全员可读）：动态流白名单六动作在流、鉴权失败类不入流
+  //（I2①——forbidden 刚产生，仍未进流即白名单排除断言的活证）
+  const activity = (await call(
+    memberRequest,
+    `${label} ② 团队活动流`,
+    "team/activity",
+    undefined,
+    "GET",
+  )) as Array<{ action: string }>;
+  const actions = Array.isArray(activity) ? activity.map((a) => a.action) : [];
+  if (
+    !actions.includes("claimOwner") ||
+    !actions.includes("join") ||
+    !actions.includes("inviteCreate") ||
+    actions.includes("forbidden") ||
+    actions.includes("authFail")
+  ) {
+    fail(
+      `${label} ② 团队活动流`,
+      `期望含 claimOwner/join/inviteCreate 且不含 forbidden/authFail，实为 ${JSON.stringify(actions)}`,
+    );
+  }
+  pass(
+    `${label} ② 邀请码自助加入（join→AK→写径 403+审计）`,
+    `inviteId=${invite.inviteId.slice(0, 8)}…；member ${member.memberId.slice(0, 8)}… 调 invites → 403/4030；forbidden 审计锚 memberId；活动流白名单排除 forbidden/authFail`,
+  );
+
+  // —— ③ 无 AK 既有面回归 ——
+  const noAk = await control.request("GET", "team/members");
+  const noAkEnvelope = noAk.body as Envelope;
+  if (
+    noAk.status !== 401 ||
+    noAkEnvelope?.success !== false ||
+    noAkEnvelope?.code !== "4010"
+  ) {
+    fail(
+      `${label} ③ 无 AK 调团队面`,
+      `期望 HTTP 401 + code 4010，实为 HTTP ${noAk.status} ${JSON.stringify(noAk.body).slice(0, 200)}`,
+    );
+  }
+  const missingLog = await waitForRow(
+    `${label} ③ authFail(missing) 审计行`,
+    dbPath,
+    "SELECT detail FROM MemberActionLog WHERE action = 'authFail' AND detail LIKE '%reason=missing%'",
+    [],
+  );
+  if (!String(missingLog.detail ?? "").includes("ip=")) {
+    fail(
+      `${label} ③ authFail(missing) 审计行`,
+      `detail 缺 ip 来源标记：${JSON.stringify(missingLog)}`,
+    );
+  }
+  // 形状合法未知 AK（R56 形状门放行、resolveByAk 落空）→ 401 reason=invalid
+  const badAk = await control.request("GET", "team/members", undefined, {
+    memberAk: UNKNOWN_AK,
+  });
+  if (badAk.status !== 401) {
+    fail(
+      `${label} ③ 未知 AK 调团队面`,
+      `期望 HTTP 401，实为 HTTP ${badAk.status} ${JSON.stringify(badAk.body).slice(0, 120)}`,
+    );
+  }
+  const invalidLog = await waitForRow(
+    `${label} ③ authFail(invalid) 审计行`,
+    dbPath,
+    "SELECT detail FROM MemberActionLog WHERE action = 'authFail' AND detail LIKE '%reason=invalid%' AND detail LIKE '%ak=%'",
+    [],
+  );
+  // R45 取证面：detail 只落 AK 摘要前 16 位——与本请求 AK 的摘要前缀对表
+  const invalidAkPrefix = createHash("sha256")
+    .update(UNKNOWN_AK, "utf8")
+    .digest("hex")
+    .slice(0, 16);
+  if (!String(invalidLog.detail ?? "").includes(`ak=${invalidAkPrefix}`)) {
+    fail(
+      `${label} ③ authFail(invalid) 审计行`,
+      `detail 缺本 AK 摘要锚 ak=${invalidAkPrefix}：${JSON.stringify(invalidLog)}`,
+    );
+  }
+  // 已认领 + 无 AK → join 提示态（claimed:true 无 role——状态机三态之一）
+  const infoNoAk = await control.request("GET", "team/info");
+  const infoNoAkData = (infoNoAk.body as Envelope).data as
+    { claimed?: boolean; role?: string } | undefined;
+  if (infoNoAkData?.claimed !== true || "role" in (infoNoAkData ?? {})) {
+    fail(
+      `${label} ③ team/info 提示态`,
+      `期望 {claimed:true} 无 role（join 提示态），实为 ${JSON.stringify(infoNoAk.body).slice(0, 200)}`,
+    );
+  }
+  pass(
+    `${label} ③ 无 AK 既有面回归（团队面负面 + 审计）`,
+    "无 AK → 401/4010 + authFail(reason=missing, ip 锚)；未知 AK → 401 + authFail(reason=invalid, ak 摘要锚)；info 提示态 {claimed:true} 无 role；既有链路不带第二头照常（其后 runSmokeFlow 原样）",
+  );
+}
+
 /**
  * 单链路冒烟流程。connectedFrame：直连链路多断言一条「SSE 首帧
  * server.connected」；中继链路无 SSE（身份经 /info，RelayTransport
  * 同款契约），不发该帧。
- */
-async function runSmokeFlow(
+ */ async function runSmokeFlow(
   label: string,
   control: ControlSession,
   model: ModelChoice,
@@ -542,7 +902,7 @@ async function runSmokeFlow(
 
 // —— 链路装配 ——
 
-async function runDirect(model: ModelChoice): Promise<void> {
+async function runDirect(model: ModelChoice | null): Promise<void> {
   const label = "直连链路";
   const dataRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), "tianshu-e2e-direct-"),
@@ -589,7 +949,20 @@ async function runDirect(model: ModelChoice): Promise<void> {
 
     const direct = new DirectControl(info.port, info.token);
     control.current = direct;
-    await runSmokeFlow(label, direct, model, true);
+    // 团队鉴权三链路先行（零模型依赖 fail-fast；其后既有链路即「无 AK
+    // 既有面回归」的照常实证——已认领部署非团队面零回归）
+    await runTeamChains(
+      label,
+      direct,
+      path.join(dataRoot, "database", "local.db"),
+    );
+    if (model) {
+      await runSmokeFlow(label, direct, model, true);
+    } else {
+      log(
+        `${label} 模型依赖面跳过（无真实模型——send→流式冒烟需模型，团队链路已跑）`,
+      );
+    }
   } finally {
     control.current?.close();
     await stopChild(child);
@@ -597,7 +970,7 @@ async function runDirect(model: ModelChoice): Promise<void> {
   }
 }
 
-async function runRelay(model: ModelChoice): Promise<void> {
+async function runRelay(model: ModelChoice | null): Promise<void> {
   const label = "中继链路";
   const relayToken = `relay-e2e-${Date.now().toString(36)}`;
   let relayChild: ChildProcess | null = null;
@@ -620,7 +993,10 @@ async function runRelay(model: ModelChoice): Promise<void> {
     const port = await getFreePort();
     fs.writeFileSync(
       E2E_CONFIG,
-      `# e2e-smoke 生成（运行完自动删除）\napp:\n  port: ${port}\n`,
+      // 安全批 J 收敛：tianshu.relay.e2e 缺省 required（拒明文业务帧）——
+      // 本链路刻意走明文控制端（e2e-secure 有专属四链路抓帧 harness
+      // test:e2e:relayE2E），此处置 relay.e2e=auto 放行明文往返
+      `# e2e-smoke 生成（运行完自动删除）\napp:\n  port: ${port}\ntianshu:\n  relay:\n    e2e: auto\n`,
     );
     const server = await spawnScan(
       process.execPath,
@@ -661,7 +1037,21 @@ async function runRelay(model: ModelChoice): Promise<void> {
     pass(`${label} relay 注册`, registeredLine.trim().slice(0, 80));
 
     control = new RelayControl(relayUrl, relayToken, info.instanceId);
-    await runSmokeFlow(label, control, model, false);
+    // 团队鉴权三链路（中继形态）：成员身份走 req 帧 memberAk 字段——
+    // 被控端真 relay-client 形状门重建 x-tianshu-member 头（R56，T4 承载
+    // 端到端实证）；其后既有链路同 runDirect 口径
+    await runTeamChains(
+      label,
+      control,
+      path.join(dataRoot, "database", "local.db"),
+    );
+    if (model) {
+      await runSmokeFlow(label, control, model, false);
+    } else {
+      log(
+        `${label} 模型依赖面跳过（无真实模型——send→流式冒烟需模型，团队链路已跑）`,
+      );
+    }
   } finally {
     control?.close();
     await stopChild(serverChild);
@@ -676,15 +1066,18 @@ async function main(): Promise<number> {
   log("tianshu-server 双链路 E2E 冒烟启动");
   log(`server 仓：${SERVER_DIR}`);
 
+  // 模型可选化（T6）：团队鉴权三链路零模型依赖恒跑；真实模型仅
+  // send→流式冒烟需要——env 全配或 mirror dev 库可用才走，否则该面跳过
+  //（原「无模型整体 SKIP 退出 0」收窄为模型依赖面跳过）
   const model = await resolveModel(log);
   if (!model) {
-    console.log(
-      "[e2e] SKIP：未配置 E2E_MODEL_BASE_URL/E2E_MODEL_API_KEY/E2E_MODEL_MODEL，" +
-        "且 mirror dev 库无可用模型（preflight Ruling 3）——不阻塞常规测试",
+    log(
+      "未配置 E2E_MODEL_BASE_URL/E2E_MODEL_API_KEY/E2E_MODEL_MODEL，且 mirror dev 库无可用模型" +
+        "（preflight Ruling 3）——团队鉴权三链路照跑，send→流式冒烟跳过",
     );
-    return 0;
+  } else {
+    log(`模型来源 ${model.source}：${model.modelId} @ ${model.baseUrl}`);
   }
-  log(`模型来源 ${model.source}：${model.modelId} @ ${model.baseUrl}`);
 
   if (!fs.existsSync(SERVER_ENTRY)) {
     console.error(
@@ -694,10 +1087,13 @@ async function main(): Promise<number> {
   }
   if (!process.env.TIANSHU_E2E_SKIP_BUILD) {
     log("构建 tianshu-server（TIANSHU_E2E_SKIP_BUILD=1 可跳过）…");
+    // shell:true：Windows 下 npm 是 .cmd，Node ≥18.20 无 shell spawn 报
+    // ENOENT（CVE-2024-27980 收紧）——本机实测确认；POSIX 经 sh -c 等价
     const build = spawnSync("npm", ["run", "build"], {
       cwd: SERVER_DIR,
       stdio: ["ignore", "pipe", "pipe"],
       encoding: "utf8",
+      shell: true,
     });
     if (build.status !== 0) {
       console.error(

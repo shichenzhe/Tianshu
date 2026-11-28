@@ -8,14 +8,6 @@
       {
         "include": "config/config.yml",
         "outDir": "dist"
-      },
-      {
-        "include": "generated",
-        "outDir": "dist/src"
-      },
-      {
-        "include": "relay-admin/generated",
-        "outDir": "dist/src"
       }
     ]
   }

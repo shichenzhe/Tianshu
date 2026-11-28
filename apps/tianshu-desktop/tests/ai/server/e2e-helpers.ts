@@ -383,12 +383,16 @@ export class DirectControl {
     method: "GET" | "POST",
     reqPath: string,
     body?: unknown,
+    /** 一线团队鉴权批 T6：可选成员 AK——直连重建 x-tianshu-member 第二头
+     * （R51 协议字段直连形态；中继链路经 req 帧 memberAk 字段承载） */
+    opts?: { memberAk?: string },
   ): Promise<RequestResult> {
     const response = await fetch(`${this.base}/${reqPath.replace(/^\//, "")}`, {
       method,
       headers: {
         ...this.headers,
         ...(method === "POST" ? { "content-type": "application/json" } : {}),
+        ...(opts?.memberAk ? { "x-tianshu-member": opts.memberAk } : {}),
       },
       body: method === "POST" ? JSON.stringify(body ?? null) : undefined,
     });

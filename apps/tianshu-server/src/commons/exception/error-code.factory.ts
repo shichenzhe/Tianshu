@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   UnauthorizedException,
   ForbiddenException,
   NotFoundException,
@@ -16,6 +17,7 @@ export class ErrorCodeFactory {
     [UnauthorizedException, ErrorCodeEnum.UNAUTHORIZED],
     [ForbiddenException, ErrorCodeEnum.FORBIDDEN],
     [NotFoundException, ErrorCodeEnum.NOT_FOUND],
+    [ConflictException, ErrorCodeEnum.CONFLICT],
     [MethodNotAllowedException, ErrorCodeEnum.METHOD_NOT_ALLOWED],
     [UnsupportedMediaTypeException, ErrorCodeEnum.UNSUPPORTED_MEDIA_TYPE],
   ]);

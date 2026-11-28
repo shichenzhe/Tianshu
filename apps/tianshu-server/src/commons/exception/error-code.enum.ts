@@ -14,6 +14,8 @@ export enum ErrorCodeEnum {
   FORBIDDEN = '4030',
   /** 资源不存在 */
   NOT_FOUND = '4040',
+  /** 冲突（团队 claim 窗口关闭/前置未满足——一线团队鉴权 spec R47/R54） */
+  CONFLICT = '4090',
   /** 方法不允许 */
   METHOD_NOT_ALLOWED = '4050',
   /** 不支持的媒体类型 */

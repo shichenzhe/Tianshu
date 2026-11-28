@@ -23,6 +23,8 @@ import { MetricsInterceptor } from './commons/web/management/metrics/metrics.int
 import { OperationLogModule } from './modules/operationlog/operation-log.module';
 import { EventBusModule } from './commons/event-bus/event-bus.module';
 import { StaticTokenGuard } from './commons/auth/guard/token.guard';
+import { MemberGuard } from './commons/auth/guard/member.guard';
+import { TeamModule } from './modules/team/team.module';
 import { EventModule } from './modules/event/event.module';
 import { InfoModule } from './modules/info/info.module';
 import { SessionModule } from './modules/session/session.module';
@@ -89,9 +91,14 @@ import { BackupModule } from './modules/backup/backup.module';
     // 备份批（spec 2026-10-27）：桌面端全量数据备份六端点——
     // BackupGuard 二层专用 token（TIANSHU_BACKUP_TOKEN）
     BackupModule,
+    // 一线团队鉴权（spec 2026-11-28）：TeamController claim-owner/join
+    // 通道 + TeamMemberService（MemberGuard 全局守卫的依赖源）
+    TeamModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: StaticTokenGuard }, // 静态 token 守卫：TIANSHU_TOKEN 设置时全局校验 Bearer/query token，不感知 @Public；豁免 ${contextPath}/webhook/ 与 ${contextPath}/backup/ 两前缀（webhook=外部系统仅凭每图 token，终审 F1；backup=三层鉴权实况，终审 C1——JWT 层经 BackupController 类级 @Public 豁免 → 本守卫 backup 前缀豁免 → BackupGuard fail-closed 二层兜底）。
+    // APP_GUARD 数组序=执行序（R54）：MemberGuard 必须注册于 StaticTokenGuard 之后——部署闸门先（无效静态 token 在团队面判前已 401），成员身份守卫后（仅 @TeamFace 团队面强制，非团队面零回归放行）。
+    { provide: APP_GUARD, useClass: MemberGuard },
     { provide: APP_INTERCEPTOR, useClass: RequestLoggerInterceptor }, // 应用请求日志拦截器。
     { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor }, // 应用响应拦截器。
     { provide: APP_INTERCEPTOR, useClass: JsonSerializerInterceptor },

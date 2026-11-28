@@ -327,8 +327,9 @@ const UNKNOWN_AK = `tsm-${"a".repeat(64)}`;
 /** fire-and-forget 审计落行轮询窗（响应先回、行后到） */
 const AUDIT_POLL_MS = 5_000;
 
-/** 审计/成员行只读直查（TIANSHU_DB_URL 库；node:sqlite 与 resolveModel
- *  同源依赖）。行未落/库被写锁短促占用 → 200ms 重试至超窗 fail。 */
+/** 审计/成员行只读直查（dataRoot/database/local.db——server 由
+ *  TIANSHU_DB_URL env 派生同一落点；node:sqlite 与 resolveModel 同源依赖）。
+ *  行未落/库被写锁短促占用 → 200ms 重试至超窗 fail。 */
 async function waitForRow(
   label: string,
   dbPath: string,
@@ -367,14 +368,23 @@ async function waitForRow(
  *  ② 邀请码自助加入：owner invites → 第二成员 join 得 AK → member 调
  *     写径（invites）→ 403 + forbidden 审计行
  *  ③ 无 AK 既有面回归：未认领/已认领 info 状态机探活 + 无 AK/未知 AK
- *     团队面 401 + authFail 审计行（reason=missing/invalid 各一行）；
+ *     团队面 401 + authFail 审计行（reason=missing/invalid 各一行）；来源
+ *     端标记分腿断言（R49：直连腿记 ip= 禁 via=relay / 中继腿记 via=relay
+ *     禁 ip=——inject 恒附 x-tianshu-via，被控端视角 IP 无区分度）；
  *     既有 send→流式→abort 全链路不带第二头照常由其后 runSmokeFlow 原样即证
  */
 async function runTeamChains(
   label: string,
   control: ControlSession,
   dbPath: string,
+  /** R49 来源标记分腿口径：直连 false（审计记 ip=）/ 中继 true（via=relay） */
+  viaRelay: boolean,
 ): Promise<void> {
+  // R49 分腿断言锚：审计 detail 的来源端记法必须与链路一致——直连腿 ip=
+  // 且禁 via=relay；中继腿 via=relay 且禁 ip=（否则等于用 E2E 把 spec
+  // 偏差钉成契约——T6 评审 Important 教训）
+  const mark = viaRelay ? "via=relay" : "ip=";
+  const notMark = viaRelay ? "ip=" : "via=relay";
   /** 携成员 AK 的请求闭包（call 包装体消费——RequestFn 同构） */
   const asMember =
     (ak: string) =>
@@ -547,10 +557,14 @@ async function runTeamChains(
     "SELECT detail FROM MemberActionLog WHERE action = 'forbidden' AND memberId = ?",
     [member.memberId],
   );
-  if (!String(forbiddenLog.detail ?? "").includes("required=owner")) {
+  if (
+    !String(forbiddenLog.detail ?? "").includes("required=owner") ||
+    !String(forbiddenLog.detail ?? "").includes(mark) ||
+    String(forbiddenLog.detail ?? "").includes(notMark)
+  ) {
     fail(
       `${label} ② forbidden 审计行`,
-      `detail 缺 required=owner：${JSON.stringify(forbiddenLog)}`,
+      `detail 缺 required=owner 或来源标记分腿不符（期望 ${mark} 禁 ${notMark}）：${JSON.stringify(forbiddenLog)}`,
     );
   }
   // 活动流（R60 全员可读）：动态流白名单六动作在流、鉴权失败类不入流
@@ -599,10 +613,13 @@ async function runTeamChains(
     "SELECT detail FROM MemberActionLog WHERE action = 'authFail' AND detail LIKE '%reason=missing%'",
     [],
   );
-  if (!String(missingLog.detail ?? "").includes("ip=")) {
+  if (
+    !String(missingLog.detail ?? "").includes(mark) ||
+    String(missingLog.detail ?? "").includes(notMark)
+  ) {
     fail(
       `${label} ③ authFail(missing) 审计行`,
-      `detail 缺 ip 来源标记：${JSON.stringify(missingLog)}`,
+      `来源标记分腿不符（期望 ${mark} 禁 ${notMark}）：${JSON.stringify(missingLog)}`,
     );
   }
   // 形状合法未知 AK（R56 形状门放行、resolveByAk 落空）→ 401 reason=invalid
@@ -626,10 +643,14 @@ async function runTeamChains(
     .update(UNKNOWN_AK, "utf8")
     .digest("hex")
     .slice(0, 16);
-  if (!String(invalidLog.detail ?? "").includes(`ak=${invalidAkPrefix}`)) {
+  if (
+    !String(invalidLog.detail ?? "").includes(`ak=${invalidAkPrefix}`) ||
+    !String(invalidLog.detail ?? "").includes(mark) ||
+    String(invalidLog.detail ?? "").includes(notMark)
+  ) {
     fail(
       `${label} ③ authFail(invalid) 审计行`,
-      `detail 缺本 AK 摘要锚 ak=${invalidAkPrefix}：${JSON.stringify(invalidLog)}`,
+      `detail 缺本 AK 摘要锚 ak=${invalidAkPrefix} 或来源标记分腿不符（期望 ${mark} 禁 ${notMark}）：${JSON.stringify(invalidLog)}`,
     );
   }
   // 已认领 + 无 AK → join 提示态（claimed:true 无 role——状态机三态之一）
@@ -644,7 +665,7 @@ async function runTeamChains(
   }
   pass(
     `${label} ③ 无 AK 既有面回归（团队面负面 + 审计）`,
-    "无 AK → 401/4010 + authFail(reason=missing, ip 锚)；未知 AK → 401 + authFail(reason=invalid, ak 摘要锚)；info 提示态 {claimed:true} 无 role；既有链路不带第二头照常（其后 runSmokeFlow 原样）",
+    `无 AK → 401/4010 + authFail(reason=missing, ${mark} 锚)；未知 AK → 401 + authFail(reason=invalid, ak 摘要锚+${mark})；info 提示态 {claimed:true} 无 role；既有链路不带第二头照常（其后 runSmokeFlow 原样）`,
   );
 }
 
@@ -652,7 +673,8 @@ async function runTeamChains(
  * 单链路冒烟流程。connectedFrame：直连链路多断言一条「SSE 首帧
  * server.connected」；中继链路无 SSE（身份经 /info，RelayTransport
  * 同款契约），不发该帧。
- */ async function runSmokeFlow(
+ */
+async function runSmokeFlow(
   label: string,
   control: ControlSession,
   model: ModelChoice,
@@ -955,6 +977,7 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
       label,
       direct,
       path.join(dataRoot, "database", "local.db"),
+      false,
     );
     if (model) {
       await runSmokeFlow(label, direct, model, true);
@@ -1044,6 +1067,7 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
       label,
       control,
       path.join(dataRoot, "database", "local.db"),
+      true,
     );
     if (model) {
       await runSmokeFlow(label, control, model, false);

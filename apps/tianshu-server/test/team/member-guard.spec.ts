@@ -222,6 +222,90 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
     expect(log!.detail).toContain('role=member');
   });
 
+  // —— R49 来源标记（评审 Important 修复，TDD 先红）：审计 detail 的来源
+  // —— 端记法分腿——直连（无 via 头）记 ip=<实值>；relay inject 恒附
+  // —— x-tianshu-via: relay（被控端 inject 视角恒 127.0.0.1，IP 无区分度）
+  // —— → 记 via=relay；白名单外值视同无标记（伪造降级直连口径）。
+
+  it('直连腿（无 via 头）authFail 记 ip= 且不含 via=relay（R49 直连半边）', async () => {
+    const before = await db.prisma.memberActionLog.count();
+    await request(server).get('/probe/team').expect(401);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
+    const log = await db.prisma.memberActionLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(log!.action).toBe('authFail');
+    expect(log!.detail).toContain('ip=');
+    expect(log!.detail).not.toContain('via=relay');
+  });
+
+  it('relay 腿（x-tianshu-via: relay）authFail 记 via=relay 不记 ip=（R49 relay 半边）', async () => {
+    const before = await db.prisma.memberActionLog.count();
+    const res = await request(server)
+      .get('/probe/team')
+      .set('X-Tianshu-Via', 'relay')
+      .expect(401);
+    expect(res.body.success).toBe(false);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
+    const log = await db.prisma.memberActionLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(log!.action).toBe('authFail');
+    expect(log!.detail).toContain('via=relay');
+    expect(log!.detail).not.toContain('ip=');
+  });
+
+  it('via 头白名单外值视同直连 → 记 ip=（伪造降级直连口径）', async () => {
+    const before = await db.prisma.memberActionLog.count();
+    await request(server)
+      .get('/probe/team')
+      .set('X-Tianshu-Via', 'relay-evil')
+      .expect(401);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
+    const log = await db.prisma.memberActionLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(log!.action).toBe('authFail');
+    expect(log!.detail).toContain('ip=');
+    expect(log!.detail).not.toContain('via=relay');
+  });
+
+  it('forbidden 直连腿记 ip=（R49 直连半边——越权审计同来源标记语义）', async () => {
+    const issued = await joinMember('越权直连者');
+    const res = await request(server)
+      .get('/probe/owner')
+      .set('X-Tianshu-Member', issued.ak)
+      .expect(403);
+    expect(res.body.code).toBe('4030');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const log = await db.prisma.memberActionLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(log!.action).toBe('forbidden');
+    expect(log!.detail).toContain('ip=');
+    expect(log!.detail).not.toContain('via=relay');
+  });
+
+  it('forbidden relay 腿记 via=relay 不记 ip=（R49 relay 半边）', async () => {
+    const issued = await joinMember('越权中继者');
+    const res = await request(server)
+      .get('/probe/owner')
+      .set('X-Tianshu-Member', issued.ak)
+      .set('X-Tianshu-Via', 'relay')
+      .expect(403);
+    expect(res.body.code).toBe('4030');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const log = await db.prisma.memberActionLog.findFirst({
+      orderBy: { createdAt: 'desc' },
+    });
+    expect(log!.action).toBe('forbidden');
+    expect(log!.detail).toContain('via=relay');
+    expect(log!.detail).not.toContain('ip=');
+  });
+
   it('owner 角色打 owner 路由 → 200（memberContext role=owner）', async () => {
     // 直插 owner 行（claimOwner 一次性窗口已被此前 join 用例关闭——表非空）
     const plain = `tsm-${'a'.repeat(64)}`;

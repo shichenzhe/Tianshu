@@ -36,10 +36,21 @@ interface ThrottleBucket {
 
 /** MemberGuard 读取/写入的请求字段（fastify 形状：header 名恒小写） */
 interface MemberRequest {
-  headers: { 'x-tianshu-member'?: string | string[] };
+  headers: {
+    'x-tianshu-member'?: string | string[];
+    /** R49 来源标记（R51/T4 落地面）：relay-client inject 恒附 `relay`——
+     *  直连无此头；白名单外值视同无标记（伪造降级直连口径） */
+    'x-tianshu-via'?: string | string[];
+  };
   ip?: string;
   memberContext?: MemberContext;
 }
+
+/** relay 来源标记头与白名单值（R49 来源标记）：被控端 inject 视角恒
+ *  127.0.0.1，直记 IP 无来源区分度——inject 恒附本头（成员凭据在场与否
+ *  不影响），guard 审计据白名单值记 `via=relay`，无头记 `ip=<实值>` */
+const RELAY_VIA_HEADER = 'x-tianshu-via';
+const RELAY_VIA_TRUSTED = 'relay';
 
 /** sha256 hex 摘要（审计 hash 前缀锚点——AK 明文永不入日志，R45） */
 function sha256Hex(input: string): string {
@@ -122,10 +133,19 @@ export class MemberGuard implements CanActivate {
     return true;
   }
 
+  /** 审计来源端记法（R49 来源标记 relay 半边落地）：请求携白名单 via 头
+   *  （relay-client inject 恒附）→ `via=relay`；直连（无头/白名单外值，
+   *  伪造降级直连口径）→ `ip=<实值>`。authFail/forbidden 两审计共用。 */
+  private sourceMark(request: MemberRequest): string {
+    const raw = request?.headers?.[RELAY_VIA_HEADER];
+    const via = Array.isArray(raw) ? raw[0] : raw;
+    return via === RELAY_VIA_TRUSTED ? 'via=relay' : `ip=${this.ipOf(request)}`;
+  }
+
   /** 鉴权失败审计（R49/R54）：action=authFail；无成员可锚定 → memberId
-   *  空串锚；detail 带原因 + AK 的 sha256 前 16 位（无效 AK 取证）+ ip
-   *  （R49 来源标记直连记 IP——relay 注入视角恒 127.0.0.1 无害，R51 落地
-   *  后由 relay 面补标记）——**明文 AK 任何形态不入日志**。
+   *  空串锚；detail 带原因 + AK 的 sha256 前 16 位（无效 AK 取证）+ 来源
+   *  端标记（R49：relay 腿经 inject 恒附 x-tianshu-via: relay 记 via=relay，
+   *  直连记 ip=<实值>）——**明文 AK 任何形态不入日志**。
    *  fail-open（I1）：写失败吞错记内部 warn，鉴权 401 照常抛出。 */
   private auditAuthFail(request: MemberRequest, ak?: string): void {
     if (!this.authFailAllowed(request)) return; // I2 节流：超量静默丢弃
@@ -133,7 +153,7 @@ export class MemberGuard implements CanActivate {
     if (ak) {
       parts.push(`ak=${sha256Hex(ak).slice(0, 16)}`);
     }
-    parts.push(`ip=${this.ipOf(request)}`);
+    parts.push(this.sourceMark(request));
     this.teamMemberService
       .logAction('', 'authFail', parts.join(';'))
       .catch((e: unknown) =>
@@ -142,7 +162,8 @@ export class MemberGuard implements CanActivate {
   }
 
   /** 越权审计（R54）：action=forbidden，锚真实 memberContext；不节流
-   *  （持有有效 AK 的行为审计，量级自限）。fail-open（I1）同上。 */
+   *  （持有有效 AK 的行为审计，量级自限）；来源端标记同 authFail 口径
+   *  （sourceMark，R49 relay 半边）。fail-open（I1）同上。 */
   private auditForbidden(
     memberContext: MemberContext,
     requiredRole: string,
@@ -152,7 +173,7 @@ export class MemberGuard implements CanActivate {
       .logAction(
         memberContext.memberId,
         'forbidden',
-        `required=${requiredRole};role=${memberContext.role};ip=${this.ipOf(request)}`,
+        `required=${requiredRole};role=${memberContext.role};${this.sourceMark(request)}`,
       )
       .catch((e: unknown) =>
         this.logger.warn(`鉴权审计落行失败: ${String(e)}`),

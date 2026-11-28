@@ -234,6 +234,23 @@ describe('relay 链路成员身份（req 帧 memberAk → inject x-tianshu-membe
     ).not.toContain('x-tianshu-member');
   });
 
+  it('inject 恒附 x-tianshu-via: relay（R49 来源标记——member 头有无不影响）', async () => {
+    const conn = relay.connections[0];
+    // 无 memberAk 的旧形状帧：via 标记照附（authFail(missing) 行同样能归因
+    // relay 面——标记语义是「请求经 relay 到达」，与成员凭据在场无关）
+    conn.send({ kind: 'req', id: 7, method: 'GET', path: 'info' });
+    const res = await conn.waitForFrame((f) => f.kind === 'res' && f.id === 7);
+    expect(res.status).toBe(200);
+    expect(injects).toHaveLength(1);
+    expect(injects[0].headers).toMatchObject({
+      authorization: `Bearer ${GUARD_TOKEN}`,
+      'x-tianshu-via': 'relay',
+    });
+    expect(
+      Object.keys(injects[0].headers as Record<string, string>),
+    ).not.toContain('x-tianshu-member');
+  });
+
   it('越契约非字符串 memberAk → 不设头（wire 帧无校验面，健壮性收口）', async () => {
     const conn = relay.connections[0];
     conn.send({

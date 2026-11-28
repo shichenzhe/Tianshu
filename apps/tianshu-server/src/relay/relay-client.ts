@@ -321,6 +321,10 @@ async function answerReq(target: WebSocket, frame: ReqFrame): Promise<void> {
       headers: {
         'content-type': 'application/json',
         ...(bearerToken ? { authorization: `Bearer ${bearerToken}` } : {}),
+        // R49 来源标记：inject 恒附（成员凭据在场与否不影响——missing 无
+        // AK 的 authFail 行同样要能归因 relay 面）；guard 按白名单值记
+        // via=relay，直连无此头记 ip=
+        'x-tianshu-via': 'relay',
         // R56 唯一重建点：req 帧 memberAk（R51 协议字段）经形状门重建为
         // 成员第二头——Nest guard 链对来源无感知；字段缺失/旧端无字段/
         // 越契约非字符串/形状非法（CRLF 走私、非 hex、超长）一律不设头=

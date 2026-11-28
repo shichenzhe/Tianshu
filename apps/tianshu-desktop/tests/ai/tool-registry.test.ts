@@ -22,7 +22,11 @@ vi.mock("../../electron/commons/prisma-client", () => ({
   },
 }));
 
-import { registry, registerTools, unregisterTools } from "../../electron/domains/ai/agent/tool-registry";
+import {
+  registry,
+  registerTools,
+  unregisterTools,
+} from "../../electron/domains/ai/agent/tool-registry";
 import type { ToolDefinition } from "../../electron/domains/ai/agent/file-tools";
 
 /** 本套件专用前缀（afterEach 清场，不污染注册表） */

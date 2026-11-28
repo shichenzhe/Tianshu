@@ -27,7 +27,7 @@
 | 批 2 | A1 checkpointer/interrupt/resume | L | 主线（选型单独 spec） | ✅ |
 | 批 3 | A2 完整 subagent | L | 主线 | ✅ |
 | 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ✅ |
-| 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ☐ |
+| 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ✅ |
 | 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ☐ |
 
 ---
@@ -97,6 +97,8 @@
 - **文件面**：`history-truncate.ts`、`mcp-surface-budget.ts`、provider 模型工厂、`chat.service.ts` 组装。
 
 ## B2 · 工具面动态化（M，批 5，视 langgraph 演进裁剪）
+
+> **完成摘要（2026-11-28）**：registry 请求级快照化（写时复制，desktop+server 双端 mirror 同款三点）+ adaptiveDefinitions 去单例化（无状态纯计算逐 send 重算）+ C4 tools 能力路由四面单源（core `modelSupportsTools` 谓词：chat 面/成员循环/graph 面/server chat-runner，`tools: false` 零注入 + warn 恰一次；automation 第五面 gate 随 T6 并入）+ server 面 cache_control 补装与校准比率同步（B4 批间发现，T6）；折叠层重估保留（langgraph 无原生动态工具面，自研两跳即官方 split 范式）；成员循环分层评估**不成立**记台账（触发条件三条见批 5 台账）。验收锚：并发会话 × MCP 重连竞态测试钉 + `tools: false` 零注入四面锚 + 既有折叠/自适应测试零改动绿（desktop 237 用例、server 109 用例）。
 
 - **现状**：langgraph prebuilt 工具集静态绑定 → 自研 `mcp-surface-budget` list_tools/call_tool 两跳折叠补丁（`mcp-surface-budget.ts`）；`tool-registry.ts` 模块级单例数组（进程级非请求级）。
 - **目标**：升级 langgraph 评估官方动态工具面能力，能原生则退役自研折叠层；registry 改请求级装配快照（MCP 注册/注销不再碰活数组）。
@@ -174,3 +176,12 @@
 - **server session-send.spec 全量超时未跑**（Windows 临时库开销，定向 202 用例已实证穿过全部新接线）——Task 6 全量跑复现同性质（518s 套级超时族，非新失败形态）
 - **graph 面 usage 闭环断链（final review F-1）**——graph llm 节点已获 cache_control 断点（T4）但 extractTokenUsage/buildGraphMonitorEvents 不采缓存计量（executor.ts:2022、monitor-events.ts:128）→ graph 场景 llmCallEvent 行 token 低计、monitor 命中率恒 0（anthropic input_tokens 不含缓存部分）；修复面约 4 文件（graph executor usage 提取 + monitor-events 采缓存 + 双端测试），随卫生批落
 - **校准样本配对口径劈叉（final review F-2）**——recordUsageSample 的 baseline 为单发请求基线而 actual 为 N 步工具循环回合总量（chat.service.ts:2546、server chat-runner.service.ts:1233）→ 工具密集会话比率被抬高，N≥3 步即 clamp 到 3 上界，截断/autoCompact 预算 ~3× 高估过早收紧；随校准持久化批（拆步配对或回合级口径）落
+- **闭环补录（B2 批 Task 5）**：server 面 cache_control 缺口与 context-usage 比率缺口已于 B2 批 Task 6 修复（`90567140`）——B2 批间发现，drift ALERT 显形归因
+
+## 批 5 收尾 deferred 台账（B2 批 Task 5 汇总自 ledger，2026-11-28）
+
+- **成员循环分层重构评估结论：不成立**（A2 deferred「抽共享 agent 循环核」B2 批重估，T4 完整证据链 `.superpowers/sdd/2026-11-28-b2-tool-surface-dynamics/task-4-report.md`）：A2 已单源引擎本体（core runChatStream 733 行）后，两侧宿主壳剩余真实复制面仅 usageOf ~10 行 + 策略对齐段 ~58 行（审批清理粒度/终态时序，双侧注释互指+测试锚在座），vs 抽核测试面 ≥16 文件 ~9411 行重推导——B 侧对 A 侧三处「复用」全是组合非复制，收益不抵成本。**重开触发条件三条**：①任一侧宿主壳新增 ≥30 行同构逻辑（现状可抽面 10 行的 3 倍阈值，对照表增量重跑判定）；②A2 裁定 5 翻转（成员需要 checkpoint/恢复面）；③C1 形状差收敛诉求（成员监控需 cache 计量时 10 行级顺带抽，单独微改不必等整壳评估）
+- **server automation prompt 任务面未 gate**（T6 披露，drift note 在案）：server `src/modules/automation/automation-runner.ts:416` 直调 collectTools 旁路 T3 谓词——desktop 五面已 gate、server 自动化面未 gate 的不对称（runNode gate 覆盖图运行面；函数直调路径旁路）；tools:false 模型的 server 自动化任务仍注入工具组，随后续批收口
+- **C4 tools 路由 UI 提示触发条件**（spec 设计决定 3 备案）：静态表几乎全 `tools: true`，路由短期不触发（防呆性质）；catalog overlay 接入后若高频触发再立 UI 面（warn 日志已在装配四面就位）
+- **T1/T6 minors 收口状态**：T1 uitest-ipc 陈旧注释已随 T6 顺带修（`90567140`）；T6 M-1 openai 负锚分层遮蔽（设计非缺陷）、M-2 server 原始口径本地锚缺席（core 单点守护背书）、M-3 锚测试不复位 EMA（无害）、M-4 computeUsageBreakdown 参数面（仅单测消费）——均备案不动
+- **graph-executor.test.ts 2 失败归类（T5 定向复核，T3 ⚠️-2 闭环）**：**新立基线条目**（非 Windows 路径/tar 五族、非 exceljs flake；非本批引入——T3 基线 worktree 23da73ce 对照同挂 + T5 HEAD 复跑 `2 failed | 17 passed` 同签名）。根因链：desktop 测试 `vi.mock("@langchain/langgraph/prebuilt")` 对 @tianshu/core（alias 内联 src）执行器模块的同名 import 不拦截（仅测试文件自身 import 生效）→ 两个失败恰为文件内仅有的两个 `tools: true` 用例（tools+branch 组合 / agent 工具步超时），走真 createReactAgent → langgraph 1.6.0 校验 llm `bindTools` 须为类方法（`dist/prebuilt/react_agent_executor.js` `_simpleBindTools` 兜底 throw `llm ${llm} must define bindTools method.`，错误串逐字吻合）→ 测试 `modelMock` 纯对象（仅 invoke）不达；17 个 `tools: false` 用例（runPlainNode 直调 invoke）全绿。修复方向（另批，不动产品代码）：测试 model mock 复用 T3 `ToolPathModel` 真 BaseChatModel 复刻，或 `@langchain/langgraph` 入 vitest alias 恢复 mock 拦截

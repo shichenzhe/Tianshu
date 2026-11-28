@@ -522,3 +522,53 @@ model toolCallEvent {
   @@index([userId, createdAt])
   @@index([userId, toolName])
 }
+
+// ===== 一线团队鉴权（spec 2026-11-28，R43–R60）：成员体系底座三表。无 Team 表
+// （R43 一 server 一团队）；member 是连接身份域，不复用 User 登录域（R44）。
+// AK/邀请码明文只在签发响应回显一次，库存 sha256（RaAccessKey 同构，R45/R59）；
+// 表名即模型名无 @@map（llmCallEvent 先例），relationMode=prisma 无外键、
+// 关联在 service 层维护 =====
+
+// 团队成员（连接身份）：role 恒 owner|member，首连 claimOwner 一次性窗口
+// 建唯一 owner（R47）；吊销走硬删（R55），status=revoked 仅供旁路插入防御
+// （resolveByAk 不命中，R54）——服务层从不产出该状态
+model TeamMember {
+  id          String    @id @default(uuid())
+  displayName String
+  role        String // "owner" | "member"
+  akHash      String    @unique // sha256(`tsm-<ak>`)，AK 明文仅签发响应出现一次
+  status      String    @default("active") // active | revoked
+  note        String?
+  createdBy   String? // 溯源：claim-owner / invite:<inviteId>（invite 系服务层无操作者上下文，置空）
+  createdAt   DateTime  @default(now())
+  lastSeenAt  DateTime? // 心动面，裸 UPDATE 单列写（R50，防连带）
+
+  @@index([status])
+}
+
+// 邀请码（R59 激活制）：codeHash 库存、限次（maxUses/uses 原子扣减——并发
+// join 不超发）、限时（expiresAt）、可吊销（revokedAt，幂等）
+model TeamInvite {
+  id        String    @id @default(uuid())
+  codeHash  String    @unique // sha256(`tsi-<code>`)
+  maxUses   Int       @default(1)
+  uses      Int       @default(0)
+  expiresAt DateTime
+  createdBy String // 服务层无操作者上下文，置空（owner 审计在通道层 MemberActionLog 补记）
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+}
+
+// 成员行为审计（R49 照 RaAuditLog 同构：append-only 仅 createdAt，无更新面）：
+// v1 记管理动作与鉴权失败（authFail/forbidden 由鉴权层 T2/T3 经 logAction 补记）；
+// revoke 硬删成员行后本表为唯一留痕（R55），AK 明文永不入日志
+model MemberActionLog {
+  id        String   @id @default(uuid())
+  memberId  String
+  action    String // claimOwner/inviteCreate/inviteRevoke/join/revoke/rename/authFail/forbidden
+  detail    String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt(sort: Desc)])
+  @@index([memberId])
+}

@@ -2,8 +2,11 @@ import { computeUsageBreakdown } from 'src/core/context-usage';
 import { buildSystemPrompt, type SkillSummary } from 'src/core/skill-prompt';
 import type { ToolDefinitionLike } from 'src/core/context-usage';
 import {
+  calibrationRatio,
   countTextTokens,
   ensureTokenCounting,
+  modelFamilyKey,
+  recordUsageSample,
   resetTokenCountingForTests,
 } from '@tianshu/core';
 
@@ -133,5 +136,41 @@ describe('上下文用量拆解', () => {
     // 全量不截：messages = 50 条的校准基线合成（'t'×200 = 25 token/条
     // ——合成钉法对计数口径中性）
     expect(result.messages).toBe(countTextTokens('t'.repeat(200)) * 50);
+  });
+
+  it('校准比率（B4 T5 mirror 同构，B2 T6）：3 样本后比率≠1，五类估算随比率移动', async () => {
+    // 本仓 EMA 是模块级单例：复位后钉「样本前比率 1（现状）→ 样本后 2」
+    resetTokenCountingForTests();
+    await ensureTokenCounting();
+    const family = modelFamilyKey('openai-compatible', 'test-model');
+    const common = {
+      systemWithSummary: '基础人设',
+      skills,
+      toolDefinitions: [def('read'), def('mcp__github__issue')],
+      history: [msg('a'), msg('b')],
+      contextWindow: 131072,
+      params: {},
+    };
+    const base = computeUsageBreakdown(common);
+    // 3 样本 ×2 倍（actual/baseline = 200/100，clamp 内）→ EMA 恒 2
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(family, 100, 200);
+    }
+    expect(calibrationRatio(family)).toBe(2);
+
+    const calibrated = computeUsageBreakdown({
+      ...common,
+      calibration: {
+        providerType: 'openai-compatible',
+        modelName: 'test-model',
+      },
+    });
+    // 五类计数逐类翻倍（ratio=2 整数倍乘、取整无漂移——与缺席路径可辨）
+    expect(calibrated.system).toBe(base.system * 2);
+    expect(calibrated.skills).toBe(base.skills * 2);
+    expect(calibrated.tools).toBe(base.tools * 2);
+    expect(calibrated.mcp).toBe(base.mcp * 2);
+    expect(calibrated.messages).toBe(base.messages * 2);
+    expect(calibrated.total).toBe(base.total * 2);
   });
 });

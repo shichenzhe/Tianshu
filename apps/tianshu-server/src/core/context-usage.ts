@@ -8,11 +8,14 @@
 import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
 import {
   type ChatModelParams,
+  calibrationRatio,
   countTextTokens,
   estimateMessageTokens,
   estimateReserveTokens,
+  modelFamilyKey,
   trimHistoryToolOutputs,
   truncateHistory,
+  type TokenModelRef,
 } from '@tianshu/core';
 
 /**
@@ -57,11 +60,22 @@ interface ComputeUsageParams {
   history: Array<{ role: 'user' | 'assistant'; blocks: string }>;
   contextWindow: number | null;
   params: ChatModelParams;
+  /**
+   * 校准模型引用（B4 批 Task 5 mirror 补装，B2 批 Task 6，I-2 路由）：
+   * 在座时五类计数乘该族 EMA 比率（面板展示与截断判定同源校准口径）；
+   * 缺席 = 现状（比率 1）
+   */
+  calibration?: TokenModelRef;
 }
 
 /** 工具定义 token：空集不序列化（计 0），与截断侧口径一致 */
-function toolDefinitionTokens(defs: ToolDefinitionLike[]): number {
-  return defs.length === 0 ? 0 : countTextTokens(JSON.stringify(defs));
+function toolDefinitionTokens(
+  defs: ToolDefinitionLike[],
+  ratio: number,
+): number {
+  return defs.length === 0
+    ? 0
+    : Math.round(countTextTokens(JSON.stringify(defs)) * ratio);
 }
 
 /**
@@ -73,33 +87,51 @@ function toolDefinitionTokens(defs: ToolDefinitionLike[]): number {
 export function computeUsageBreakdown(
   params: ComputeUsageParams,
 ): ContextUsageBreakdown {
+  // 校准比率（B4 T5 mirror 补装，B2 批 Task 6）：缺席/未满样本恒 1（现状）；
+  // 五类计数统一乘
+  const ratio = params.calibration
+    ? calibrationRatio(
+        modelFamilyKey(
+          params.calibration.providerType,
+          params.calibration.modelName,
+        ),
+      )
+    : 1;
   const skillsSection =
     params.skills.length > 0
       ? buildSystemPrompt(undefined, params.skills)
       : undefined;
-  const skills = skillsSection ? countTextTokens(skillsSection) : 0;
-  const systemTokens = params.systemWithSummary
-    ? countTextTokens(params.systemWithSummary)
+  const skills = skillsSection
+    ? Math.round(countTextTokens(skillsSection) * ratio)
     : 0;
-  const system = Math.max(0, systemTokens - skills);
+  const systemTokens = params.systemWithSummary
+    ? countTextTokens(params.systemWithSummary) * ratio
+    : 0;
+  const system = Math.max(0, Math.round(systemTokens - skills));
   const isMcp = (def: ToolDefinitionLike) => def.name.startsWith('mcp__');
   const tools = toolDefinitionTokens(
     params.toolDefinitions.filter((def) => !isMcp(def)),
+    ratio,
   );
-  const mcp = toolDefinitionTokens(params.toolDefinitions.filter(isMcp));
+  const mcp = toolDefinitionTokens(params.toolDefinitions.filter(isMcp), ratio);
   // 解析一次复用 + 旧轮工具输出瘦身（spec §18 项 1）：与 runChatStream
-  // 回喂组装同口径——展示的是下次请求实际占用的上下文
+  // 回喂组装同口径——展示的是下次请求实际占用的上下文；校准比率随截断
+  // 同参（B4 批 Task 5 mirror 补装）
   const trimmed = trimHistoryToolOutputs(params.history);
   const kept = truncateHistory(trimmed, params.contextWindow ?? undefined, {
     reserveTokens: estimateReserveTokens(
       params.params.maxTokens,
       params.systemWithSummary,
       params.toolDefinitions,
+      params.calibration,
     ),
+    calibration: params.calibration,
   });
-  const messages = kept.reduce(
-    (sum, m) => sum + estimateMessageTokens(m.blocks),
-    0,
+  const messages = Math.round(
+    kept.reduce(
+      (sum, m) => sum + estimateMessageTokens(m.blocks, params.calibration),
+      0,
+    ),
   );
   // 截断丢失提示（chat-core §6 项 5，mirror 同构）：硬截静默发生 → 面板
   // 透出「已裁早期上下文」——kept 少于 trimmed 的条数即被裁消息数

@@ -972,6 +972,129 @@ describe('ChatRunnerService run', () => {
   });
 });
 
+// ---------- B2 批 Task 6：B4 批间发现补装——server 面 anthropic 缓存断点 ----------
+// 形态对齐 mirror tests/ai/chat-cache-control.test.ts A1/A2 锚：请求面快照
+// （scripted 假模型实收消息）断言 system 尾块 + conversation 末 user turn
+// 携 ephemeral cache_control；非 anthropic 族请求面零 cache_control。
+
+describe('ChatRunnerService anthropic 缓存断点（B4 T4 mirror 补装，B2 T6）', () => {
+  let db: TestDb;
+  let dirs: TestDirs;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    dirs = makeDirs();
+  }, 120_000);
+
+  afterAll(async () => {
+    await db.cleanup();
+    dirs.cleanup();
+  });
+
+  /** anthropic 链夹具：anthropic provider + assistant（system 锚文本）绑定
+   *  会话；scripted 模型覆写 _llmType 为 anthropic 族（引擎二次门控命中） */
+  async function seedAnthropicSession(): Promise<{ sessionId: number }> {
+    const provider = await db.prisma.provider.create({
+      data: {
+        name: 'p-anthropic',
+        type: 'anthropic',
+        baseUrl: 'http://localhost:9/v1',
+        apiKey: 'sk-ant',
+        userId: 1,
+      },
+    });
+    const model = await db.prisma.model.create({
+      data: {
+        providerId: provider.id,
+        modelId: 'claude-x',
+        name: 'Claude',
+        contextWindow: 8192,
+        type: 'llm',
+        enabled: true,
+      },
+    });
+    const assistant = await db.prisma.assistant.create({
+      data: { name: 'cache-assist', systemPrompt: '稳定 system 字节锚' },
+    });
+    const workspace = await db.prisma.workspace.create({
+      data: {
+        name: `ws-anthropic-${Date.now()}-${Math.floor(Math.random() * 1e6)}`,
+        directoryPath: dirs.workspace,
+        defaultModelId: model.id,
+        userId: 1,
+      },
+    });
+    const session = await db.prisma.sessionRecord.create({
+      data: {
+        workspaceId: workspace.id,
+        currentModelId: model.id,
+        assistantId: assistant.id,
+        title: 't',
+        userId: 1,
+      },
+    });
+    return { sessionId: session.id };
+  }
+
+  it('anthropic 族：cacheControl 门控装配 system 尾块 + conversation 末 user turn 断点（请求面快照，文本逐字节保真）', async () => {
+    const { sessionId } = await seedAnthropicSession();
+    // scripted 假模型覆写 _llmType 为 anthropic 族（引擎侧 isAnthropicFamily
+    // 二次门控命中——mirror scriptedAs 同款）
+    const scripted = new ScriptedChatModel([
+      {
+        steps: [{ kind: 'text', delta: '答' }],
+        usage: { input: 40, output: 4 },
+      },
+    ]);
+    (scripted as unknown as { _llmType: () => string })._llmType = () =>
+      'anthropic';
+    const { runner, model } = makeRunner(db, dirs, scripted);
+    // 发送前捕获组装 system（断点文本逐字节保真的对照基准；无自动化
+    // run 行/个性化默认 = 组装确定性）
+    const internals = runner as unknown as RunnerInternals;
+    const captured = await internals.assembleContext(sessionId, 1);
+
+    await runner.run({ sessionId, content: '打个招呼' });
+
+    const first = model.seenInputs[0];
+    // system 尾块断点：单文本块承载全量 system 并标 ephemeral，文本保真
+    const systemMsg = first[0] as {
+      content: Array<{ type: string; text: string; cache_control?: unknown }>;
+      constructor: { name: string };
+    };
+    expect(systemMsg.constructor.name).toBe('SystemMessage');
+    expect(systemMsg.content).toEqual([
+      {
+        type: 'text',
+        text: captured.systemWithSummary,
+        cache_control: { type: 'ephemeral' },
+      },
+    ]);
+    // conversation 末 user turn 断点：末条 HumanMessage 最后文本块标 ephemeral
+    const lastMsg = first[first.length - 1] as unknown as {
+      constructor: { name: string };
+      content: Array<{ type: string; text?: string; cache_control?: unknown }>;
+    };
+    expect(lastMsg.constructor.name).toBe('HumanMessage');
+    const lastPart = lastMsg.content[lastMsg.content.length - 1];
+    expect(lastPart.cache_control).toEqual({ type: 'ephemeral' });
+    expect(lastPart.text).toContain('打个招呼');
+    // 恰两处断点（system + conversation 末 turn），无第三处污染
+    expect(JSON.stringify(first).split('cache_control').length - 1).toBe(2);
+  }, 15000);
+
+  it('openai-compatible 族：cacheControl 不传——请求面零 cache_control（Review Focus 4）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, model } = makeRunner(db, dirs, [
+      { steps: [{ kind: 'text', delta: '答' }] },
+    ]);
+
+    await runner.run({ sessionId: session.id, content: '打个招呼' });
+
+    expect(JSON.stringify(model.seenInputs[0])).not.toContain('cache_control');
+  }, 15000);
+});
+
 describe('ChatRunnerService 审批挂起持久化（A1 批 Task 5）', () => {
   let db: TestDb;
   let dirs: TestDirs;

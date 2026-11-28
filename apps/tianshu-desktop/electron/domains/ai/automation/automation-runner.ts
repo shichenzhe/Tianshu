@@ -10,7 +10,7 @@
  */
 import { format } from "date-fns";
 import { Notification } from "electron";
-import { isRememberedPermission } from "@tianshu/core";
+import { isRememberedPermission, modelSupportsTools } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import { runChatStream, type ChatDataSafety } from "../chat/chat.service";
@@ -503,6 +503,18 @@ async function streamAndRecord(
     },
   });
   const skills = resolution.skills;
+  // C4 tools 路由（B2 批 Task 3 谓词，T3 review ⚠️-1 裁定并入 B2 批
+  // Task 6 落第五面）：catalog 显式 tools === false → 零注入（collectTools
+  // 短路空集——模型收不到 tools，纯聊天跑）+ Log.warn 一次/task run
+  // （streamAndRecord 每次 run 恰执行一次，形态对齐 T3 各面）；undefined
+  // （已收录未声明）/未收录零拦截零变化——谓词单源 @tianshu/core
+  // modelSupportsTools（本文件直接 model.invoke 型装配入口在座）
+  const supportsTools = modelSupportsTools(ctx.modelSdkId);
+  if (!supportsTools) {
+    Log.warn(
+      `模型 ${ctx.modelSdkId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
+    );
+  }
   const result = await runChatStream({
     // T3-3 换栈：模型构造收口 createChatModel（采样参数随构造注入）
     model: createChatModel(
@@ -524,11 +536,9 @@ async function streamAndRecord(
     ],
     params: { temperature: task.temperature ?? undefined },
     abortSignal: opts.abort,
-    toolDefinitions: await collectTools(
-      ctx.workspacePath,
-      skills,
-      opts.disabledTools,
-    ),
+    toolDefinitions: supportsTools
+      ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
+      : [],
     agent: {
       sessionId: ctx.sessionId,
       workspacePath: ctx.workspacePath,

@@ -170,8 +170,9 @@ const newCdp = async (page: PlaywrightPageLike): Promise<CdpSessionLike> => {
   return session as unknown as CdpSessionLike;
 };
 
-/** 工具组注册（Application 装配调一次；registerTools 追加进 registry 活
- *  数组，chat 侧 collectToolDefinitions 运行期消费） */
+/** 工具组注册（Application 装配调一次；registerTools 写时复制并入
+ *  registry——B2 T1 快照化后消费面经 getDefinitions 快照即取即用，chat 侧
+ *  collectToolDefinitions 运行期消费） */
 export function installUitestTools(): void {
   registerTools(
     makeUitestTools({

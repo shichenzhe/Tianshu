@@ -73,9 +73,14 @@ vi.mock("../../electron/domains/ai/chat/workspace-files", () => ({
 
 import fs from "node:fs/promises";
 import prisma from "../../electron/commons/prisma-client";
+import Log from "../../electron/commons/Log";
 import { runChatStream } from "../../electron/domains/ai/chat/chat.service";
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
-import { encryptField } from "@tianshu/core";
+import {
+  clearCatalogOverlay,
+  encryptField,
+  registerCatalogOverlay,
+} from "@tianshu/core";
 import { loadSkills } from "../../electron/domains/ai/agent/skill-loader";
 import { buildSystemPrompt } from "../../electron/domains/ai/agent/skill-prompt";
 import { readWorkspaceFile } from "../../electron/domains/ai/chat/workspace-files";
@@ -887,5 +892,93 @@ describe("executeTask 调度相位重放 replayAt(批3A §6-1 错过补跑)", ()
     expect(executeGraphRun).toHaveBeenCalledWith(
       expect.objectContaining({ replayAt }),
     );
+  });
+});
+
+// —— B2 批 Task 6（T3 review ⚠️-1 裁定并入）：automation 第五面 tools 能力
+//    路由——catalog 显式 tools === false → collectTools 短路空集（模型收不
+//    到 tools，纯聊天跑）+ Log.warn 一次/task run（streamAndRecord 每次 run
+//    恰一次）；undefined（未收录）零拦截零变化（B4 Review Focus 4 同款
+//    「只有显式否定才动作」）。谓词单源 @tianshu/core modelSupportsTools。
+describe("executeTask tools 能力路由（B2 T6 第五面 gate）", () => {
+  /** prompt 任务 happy path stub（「工具装配剔除 plan_*」用例同款） */
+  async function stubGateHappyPath(modelSdkId: string) {
+    const { executeTask } =
+      await import("../../electron/domains/ai/automation/automation-runner");
+    vi.mocked(prisma.automationRun.create).mockResolvedValue({
+      id: 1,
+    } as never);
+    vi.mocked(prisma.workspace.findUnique).mockResolvedValue({
+      id: 9,
+      // 非空目录路径 → collectTools 全量注入分支（mcp-only 分支会滤掉探针）
+      directoryPath: "/tmp/probe-ws",
+    } as never);
+    vi.mocked(prisma.model.findUnique).mockResolvedValue({
+      id: 1,
+      providerId: 2,
+      modelId: modelSdkId,
+    } as never);
+    vi.mocked(prisma.provider.findUnique).mockResolvedValue({
+      type: "openai-compatible",
+      baseUrl: "https://api.test/v1",
+      apiKey: "k",
+      extraHeaders: null,
+    } as never);
+    vi.mocked(prisma.session.create).mockResolvedValue({ id: 99 } as never);
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [{ type: "text", text: "ok" }],
+    } as never);
+    return executeTask;
+  }
+
+  it("tools:false 模型 → 零注入（toolDefinitions 空）+ warn 恰一次/task run", async () => {
+    registerCatalogOverlay({ "no-tools-model": { tools: false } });
+    try {
+      const executeTask = await stubGateHappyPath("no-tools-model");
+      vi.mocked(Log.warn).mockClear();
+      await executeTask(taskRow as never, {
+        triggerType: "schedule",
+        attempt: 1,
+        abort: new AbortController().signal,
+      });
+      const names = vi
+        .mocked(runChatStream)
+        .mock.calls.at(-1)?.[0]
+        .toolDefinitions.map((def) => def.name);
+      expect(names).toEqual([]);
+      const warns = vi
+        .mocked(Log.warn)
+        .mock.calls.filter((call) =>
+          String(call.join(" ")).includes("工具调用"),
+        );
+      expect(warns).toHaveLength(1);
+      expect(String(warns[0].join(" "))).toContain("no-tools-model");
+    } finally {
+      clearCatalogOverlay();
+    }
+  });
+
+  it("未收录模型（undefined）：零拦截零变化——工具照常注入且不 warn", async () => {
+    const executeTask = await stubGateHappyPath("gpt-test");
+    vi.mocked(Log.warn).mockClear();
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    const names = vi
+      .mocked(runChatStream)
+      .mock.calls.at(-1)?.[0]
+      .toolDefinitions.map((def) => def.name);
+    // read_skill 常驻（collectTools 头部注入）= 注入链未被 gate 拦截
+    expect(names).toContain("read_skill");
+    expect(names?.length).toBeGreaterThan(1);
+    expect(
+      vi
+        .mocked(Log.warn)
+        .mock.calls.filter((call) =>
+          String(call.join(" ")).includes("工具调用"),
+        ),
+    ).toHaveLength(0);
   });
 });

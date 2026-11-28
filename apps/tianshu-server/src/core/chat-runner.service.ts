@@ -1052,14 +1052,21 @@ export class ChatRunnerService implements OnModuleInit {
       const system = ctx.systemWithSummary
         ? Math.round(countTextTokens(ctx.systemWithSummary) * ratio)
         : 0;
-      const tools = ctx.mode === 'ask' ? 0 : Math.round(
-        countTextTokens(JSON.stringify(toolDefinitions)) * ratio,
-      );
+      const tools =
+        ctx.mode === 'ask'
+          ? 0
+          : Math.round(
+              countTextTokens(JSON.stringify(toolDefinitions)) * ratio,
+            );
       // messages 经截断+工具输出瘦身（2026-11-01 审查批补齐，与
       // computeUsageBreakdown/mirror 同口径——此前原样求和可超窗，与
       // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；
-      // 截断丢失提示（2026-11-05）：kept 少于 trimmed 的条数即被裁消息数
-      const trimmed = trimHistoryToolOutputs(ctx.history);
+      // 截断丢失提示（2026-11-05）：kept 少于 trimmed 的条数即被裁消息数。
+      // B2 批 Task 6（B4 批间发现补装）：anthropic 族瘦身豁免同口径
+      // （skipForCache——与下次请求实际回喂一致，豁免在座按全文计）
+      const trimmed = trimHistoryToolOutputs(ctx.history, {
+        skipForCache: ctx.providerRow.type === 'anthropic',
+      });
       const kept = truncateHistory(trimmed, ctx.contextWindow ?? undefined, {
         reserveTokens: estimateReserveTokens(
           ctx.merged.maxTokens,
@@ -1115,8 +1122,9 @@ export class ChatRunnerService implements OnModuleInit {
     // B4 批 Task 5（T2 ⚠️ 路由补全）：发送前原始基线计数（EMA baseline
     // 侧；求和恒原始口径——回灌已校准数自指收敛，recordUsageSample 契约）
     // + calibration 只影响截断选择（与 runChatStream calibrationModel 同值，
-    // 比率影响「留哪些」）。server 请求面不标 cache_control（T4 裁定缺席
-    // = 现状），skipForCache 不传与其自洽
+    // 比率影响「留哪些」）。B2 批 Task 6（B4 批间发现补装）：anthropic 族
+    // 基线计数带瘦身豁免（skipForCache）——与 cacheControl 在座时引擎实际
+    // 回喂同口径，baseline/actual 配对不因在座旧轮工具输出瘦身而错位
     const calibrationModel = {
       providerType: ctx.providerRow.type,
       modelName: ctx.modelRow.modelId,
@@ -1127,6 +1135,7 @@ export class ChatRunnerService implements OnModuleInit {
       history: ctx.history,
       contextWindow: ctx.contextWindow,
       maxTokens: ctx.merged.maxTokens,
+      skipForCache: ctx.providerRow.type === 'anthropic',
       calibration: calibrationModel,
     });
     // 备用模型解析（批5 fallback；修复环 Round 1 完整 plan）：备选按自身
@@ -1180,6 +1189,14 @@ export class ChatRunnerService implements OnModuleInit {
         history: ctx.history,
         contextWindow: ctx.contextWindow,
         params: ctx.merged,
+        // Anthropic 前缀缓存断点（B4 批 Task 4 mirror 补装，B2 批 Task 6
+        // 批间发现修复，严格 provider.type 门控）：system 尾块覆盖
+        // tools+system + conversation 最后 user turn 断点 + 旧轮工具输出
+        // 瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
+        // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
+        ...(ctx.providerRow.type === 'anthropic'
+          ? { cacheControl: { kind: 'anthropic' } as const }
+          : {}),
         abortSignal: abort.signal,
         // B4 批 Task 5（I-2 路由）：截断预算/预留计数乘该族 EMA 比率
         //（3 样本前比率恒 1 = 现状；同输入同截断不被破坏）

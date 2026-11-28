@@ -37,6 +37,12 @@ const SENSITIVE_VALUE_KEYS = new Set([
   // data.akSecret 为 32B hex 长期凭证（GitHub PAT 同级）——「明文仅本次
   // 响应返回一次」不变量在日志面同样成立（clienttoken 先例同款镜像）
   'aksecret',
+  // 一线团队鉴权（spec 2026-11-28，R45/R59）：claim-owner/join 包装响应
+  // data.ak 为成员 AK 明文（tsm- 前缀长期凭据，owner AK 即系统皇冠凭据），
+  // join 请求体 inviteCode 为邀请码明文——「明文仅回显一次」不变量在日志
+  // 面同样成立（clienttoken/aksecret 先例同款镜像），不落按日轮转日志
+  'ak',
+  'invitecode',
   // 口令面（复审补）：/auth/login 请求体 password、改密 DTO 三键、
   // user query 响应 passwordHash（bcrypt 摘要亦不落日志）
   'password',
@@ -143,9 +149,9 @@ export class RequestLoggerInterceptor implements NestInterceptor {
   private payloadDigest(body: unknown): string {
     try {
       const json = JSON.stringify(body ?? {});
-      return createHash("sha256").update(json).digest("hex").slice(0, 8);
+      return createHash('sha256').update(json).digest('hex').slice(0, 8);
     } catch {
-      return "n/a";
+      return 'n/a';
     }
   }
 
@@ -154,7 +160,7 @@ export class RequestLoggerInterceptor implements NestInterceptor {
     if (!query || typeof query !== 'object') {
       return query;
     }
-    const masked: Record<string, unknown> = { ...(query as object) };
+    const masked: Record<string, unknown> = { ...query };
     if ('token' in masked) {
       masked.token = MASKED_VALUE;
     }
@@ -195,6 +201,9 @@ export class RequestLoggerInterceptor implements NestInterceptor {
   ): Record<string, string | string[] | undefined> {
     const sensitiveHeaders = [
       'authorization',
+      // 一线团队鉴权（spec 2026-11-28，R45）：第二凭证头承载成员 AK 明文
+      // （tsm- 前缀）——与 authorization 同级脱敏，删除不落盘
+      'x-tianshu-member',
       'content-length',
       'cookie',
       'sec-ch-ua',

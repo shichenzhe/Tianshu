@@ -418,6 +418,53 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
     });
   });
 
+  describe('listActivity 动态流过滤（I2 裁定版①：鉴权失败留审计表不进动态流）', () => {
+    it('authFail/forbidden 行不进 activity；管理/成员动态六类齐全', async () => {
+      const base = Date.now();
+      await db.prisma.memberActionLog.createMany({
+        data: [
+          {
+            memberId: 'x-a',
+            action: 'authFail',
+            detail: 'reason=missing',
+            createdAt: new Date(base + 9000),
+          },
+          {
+            memberId: 'x-b',
+            action: 'forbidden',
+            detail: 'required=owner',
+            createdAt: new Date(base + 8000),
+          },
+          {
+            memberId: 'x-c',
+            action: 'inviteCreate',
+            createdAt: new Date(base + 7000),
+          },
+          {
+            memberId: 'x-d',
+            action: 'inviteRevoke',
+            createdAt: new Date(base + 6000),
+          },
+        ],
+      });
+      const activity = await svc.listActivity(100);
+      const actions = activity.map((a) => a.action);
+      expect(actions).not.toContain('authFail');
+      expect(actions).not.toContain('forbidden');
+      // 管理/成员动态六类：claimOwner/join/inviteCreate/inviteRevoke/revoke/rename
+      for (const required of [
+        'claimOwner',
+        'join',
+        'inviteCreate',
+        'inviteRevoke',
+        'revoke',
+        'rename',
+      ]) {
+        expect(actions).toContain(required);
+      }
+    });
+  });
+
   describe('审计无明文（R45/R59 Review Focus）', () => {
     it('三表全量行无 tsm-/tsi- 明文（库存只存 hash）', async () => {
       const dump = JSON.stringify({

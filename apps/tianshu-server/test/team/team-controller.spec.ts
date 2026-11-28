@@ -8,6 +8,7 @@ import * as http from 'node:http';
 import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
 
@@ -40,6 +41,8 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
 
   afterAll(async () => {
     await app.close();
+    // winston 轮转传输器持临时根内日志文件句柄——清场前统一收口
+    app.get(LoggerFactory).closeAll();
     await db.cleanup();
     if (originalToken === undefined) {
       delete process.env[TOKEN_KEY];

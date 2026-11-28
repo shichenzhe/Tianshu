@@ -34,6 +34,19 @@ export interface TeamActivityView {
 /** 邀请码缺省有效期（小时） */
 const DEFAULT_INVITE_TTL_HOURS = 24;
 
+/** 动态流动作白名单（I2 裁定版①）：teamActivity（R60 全员可读活动流）
+ *  只回管理/成员动态六类——鉴权失败（authFail/forbidden）留审计表不进
+ *  动态流（预鉴权行无界灌表不得污染活动流）；战线 2 业务审计 additive
+ *  扩枚举时在此补列即入流 */
+export const TEAM_ACTIVITY_ACTIONS = [
+  'claimOwner',
+  'join',
+  'inviteCreate',
+  'inviteRevoke',
+  'revoke',
+  'rename',
+] as const;
+
 /** sha256 hex 摘要（AK/邀请码库存形态——RaAccessKey 同构，spec R45/R59） */
 function sha256Hex(input: string): string {
   return createHash('sha256').update(input, 'utf8').digest('hex');
@@ -241,9 +254,11 @@ export class TeamMemberService {
   }
 
   /** 活动流（R60 全员可读）：近期 MemberActionLog 倒序，limit 由通道层钳
-   * （缺省 20 上限 100），本层原样透传。 */
+   * （缺省 20 上限 100），本层原样透传。只回动态流白名单动作
+   * （TEAM_ACTIVITY_ACTIONS——authFail/forbidden 留审计表不进流，I2①）。 */
   async listActivity(limit: number): Promise<TeamActivityView[]> {
     const rows = await this.prisma.memberActionLog.findMany({
+      where: { action: { in: [...TEAM_ACTIVITY_ACTIONS] } },
       orderBy: { createdAt: 'desc' },
       take: limit,
     });

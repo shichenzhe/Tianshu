@@ -8,6 +8,8 @@
 import { Controller, Get, Module, UseFilters } from '@nestjs/common';
 import { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
@@ -15,6 +17,7 @@ import { TeamFace } from 'src/commons/auth/decorator/team-face.decorator';
 import { MemberAuth } from 'src/commons/auth/decorator/member-auth.decorator';
 import type { MemberContext } from 'src/commons/auth/guard/member.guard';
 import { TeamStatusFilter } from 'src/modules/team/team-status.filter';
+import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
@@ -84,6 +87,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
 
   afterAll(async () => {
     await app.close();
+    // winston 轮转传输器持临时根内日志文件句柄——清场前统一收口
+    app.get(LoggerFactory).closeAll();
     await db.cleanup();
     if (originalToken === undefined) {
       delete process.env[TOKEN_KEY];
@@ -199,6 +204,8 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .expect(403);
     expect(res.body.success).toBe(false);
     expect(res.body.code).toBe('4030');
+    // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
+    await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
     const log = await db.prisma.memberActionLog.findFirst({
       orderBy: { createdAt: 'desc' },
@@ -249,5 +256,177 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
   it('审计无 AK 明文（R45）：全量 MemberActionLog dump 无 tsm-', async () => {
     const dump = JSON.stringify(await db.prisma.memberActionLog.findMany());
     expect(dump).not.toContain('tsm-');
+  });
+
+  // —— I1 评审项：审计写在守卫关键路径上必须 fail-open——审计库瞬断
+  //    不得把 401/403 翻成 200 信封、不得外泄内部错误原文。
+  describe('审计容错（I1：fail-open）', () => {
+    it('authFail 审计失败 → 仍 401 且内部错误不外泄', async () => {
+      const spy = jest
+        .spyOn(svc, 'logAction')
+        .mockRejectedValueOnce(new Error('审计库瞬断'));
+      try {
+        const res = await request(server).get('/probe/team').expect(401);
+        expect(res.body.success).toBe(false);
+        expect(res.body.message).not.toContain('审计库瞬断');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it('forbidden 审计失败 → 仍 403 真状态码且内部错误不外泄', async () => {
+      const issued = await joinMember('容错越权者');
+      const spy = jest
+        .spyOn(svc, 'logAction')
+        .mockRejectedValueOnce(new Error('审计库瞬断'));
+      try {
+        const res = await request(server)
+          .get('/probe/owner')
+          .set('X-Tianshu-Member', issued.ak)
+          .expect(403);
+        expect(res.body.code).toBe('4030');
+        expect(res.body.message).not.toContain('审计库瞬断');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  // —— I2 评审项（裁定版②）：同来源（IP）同分钟 authFail 至多 10 条——
+  //    预鉴权行无界写放大设防（超量静默丢弃，鉴权裁决不受影响）。独立
+  //    装配新 app=新 MemberGuard 实例（节流态干净，不受前组用例同 IP
+  //    消耗影响）。
+  describe('authFail 节流（I2：同 IP 同分钟 ≤10 条）', () => {
+    let throttleApp: INestApplication;
+    let throttleServer: http.Server;
+
+    beforeAll(async () => {
+      const booted = await createTeamTestApp(db, [ProbeModule]);
+      throttleApp = booted.app;
+      throttleServer = booted.server;
+    }, 120_000);
+
+    afterAll(async () => {
+      await throttleApp.close();
+      throttleApp.get(LoggerFactory).closeAll();
+    });
+
+    it('15 次无头请求全部 401，authFail 仅落 10 条（超量静默丢弃）', async () => {
+      const before = await db.prisma.memberActionLog.count({
+        where: { action: 'authFail' },
+      });
+      for (let i = 0; i < 15; i++) {
+        // 节流只限审计行数，不改变鉴权裁决——每次都 401
+        await request(throttleServer).get('/probe/team').expect(401);
+      }
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'authFail' },
+        }),
+      ).toBe(before + 10);
+    });
+  });
+});
+
+// —— C1 评审项（系统级日志面）：真实 RequestLoggerInterceptor 装配下断言
+//    按日轮转日志文件无 AK/邀请码明文——MemberActionLog dump 断言之上的
+//    端到端不变量（读临时 dataRoot 真日志文件，轮询等 winston 落盘）。
+//    独立 fresh 库装配：claim-owner 是 R47 一次性窗口（表空才可），须先于
+//    任何 join 发生——主 describe 已有成员行，故此组自建干净库。
+describe('请求日志脱敏（C1：真实装配 + 真实日志文件）', () => {
+  let db: TestDb;
+  let app: INestApplication;
+  let server: http.Server;
+  let logDir: string;
+  let svc: TeamMemberService;
+  const TOKEN_KEY = 'TIANSHU_TOKEN';
+  const STATIC_TOKEN = 'st-member-guard-log';
+
+  /** 轮询读取 logDir 下全部日志文件直至出现 marker（或超时），返回全文
+   *  ——winston-daily-rotate-file 文件名带日期后缀（*.log.2026-11-28），
+   *  读目录全量（含 error 面）而非按名过滤 */
+  const readLogsUntil = async (
+    marker: string,
+    timeoutMs = 8000,
+  ): Promise<string> => {
+    const deadline = Date.now() + timeoutMs;
+    let content = '';
+    for (;;) {
+      content = '';
+      try {
+        for (const file of readdirSync(logDir)) {
+          if (file.endsWith('.json')) continue; // winston 内部 audit 哈希
+          content += readFileSync(join(logDir, file), 'utf8');
+        }
+      } catch {
+        // logDir 尚未落文件
+      }
+      if (content.includes(marker) || Date.now() > deadline) {
+        return content;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  };
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    const booted = await createTeamTestApp(db, [ProbeModule]);
+    app = booted.app;
+    server = booted.server;
+    logDir = booted.logDir;
+    svc = app.get(TeamMemberService);
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+    app.get(LoggerFactory).closeAll();
+    await db.cleanup();
+  });
+
+  it('claim-owner 成功响应不落 tsm- 明文（owner AK 不入日志）', async () => {
+    process.env[TOKEN_KEY] = STATIC_TOKEN;
+    try {
+      await request(server)
+        .post('/team/claim-owner')
+        .set('Authorization', `Bearer ${STATIC_TOKEN}`)
+        .send({ displayName: '日志站长' })
+        .expect(200);
+      const logs = await readLogsUntil('claim-owner');
+      expect(logs).toContain('claim-owner'); // 轮询确已落盘
+      expect(logs).not.toContain('tsm-'); // 响应 data.ak 全文打码
+    } finally {
+      delete process.env[TOKEN_KEY];
+    }
+  });
+
+  it('携成员 AK 的团队面请求不落 x-tianshu-member 明文', async () => {
+    const { code } = await svc.createInviteCode({});
+    const issued = await svc.joinByInvite(code, '日志成员');
+    await request(server)
+      .get('/probe/team')
+      .set('X-Tianshu-Member', issued.ak)
+      .expect(200);
+    const logs = await readLogsUntil('/probe/team');
+    expect(logs).toContain('/probe/team'); // 轮询确已落盘
+    expect(logs).not.toContain('x-tianshu-member'); // 请求头块名单删除
+    expect(logs).not.toContain(issued.ak); // 明文不入盘
+  });
+
+  it('join 请求体邀请码与响应 AK 均不落 tsm-/tsi- 明文', async () => {
+    process.env[TOKEN_KEY] = STATIC_TOKEN;
+    try {
+      const { code } = await svc.createInviteCode({});
+      await request(server)
+        .post('/team/join')
+        .set('Authorization', `Bearer ${STATIC_TOKEN}`)
+        .send({ inviteCode: code, displayName: '日志加入者' })
+        .expect(200);
+      const logs = await readLogsUntil('/team/join');
+      expect(logs).toContain('/team/join'); // 轮询确已落盘
+      expect(logs).not.toContain('tsm-'); // 响应 data.ak 打码
+      expect(logs).not.toContain('tsi-'); // 请求体 inviteCode 打码
+    } finally {
+      delete process.env[TOKEN_KEY];
+    }
   });
 });

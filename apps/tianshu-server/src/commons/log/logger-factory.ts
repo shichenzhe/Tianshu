@@ -147,4 +147,16 @@ export class LoggerFactory {
   clearCache(): void {
     this.loggerCache.clear();
   }
+
+  /**
+   * 关闭全部缓存 logger（进程级优雅收口）：winston DailyRotateFile 流式
+   * 传输器持打开文件句柄——测试临时数据根清理（rmSync）与进程退出前
+   * 必须先 close 防句柄阻删/丢尾帧；close 自带 flush 语义。
+   */
+  closeAll(): void {
+    for (const logger of this.loggerCache.values()) {
+      logger.close();
+    }
+    this.loggerCache.clear();
+  }
 }

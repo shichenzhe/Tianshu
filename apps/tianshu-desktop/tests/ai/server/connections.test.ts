@@ -130,6 +130,12 @@ class FakeFace {
     path: string;
     member: string | string[] | undefined;
   }> = [];
+  /** 全量请求线记录（method/path/raw body——中心用例库通道接线断言用） */
+  public readonly wireRequests: Array<{
+    method: string;
+    path: string;
+    body: string;
+  }> = [];
   private constructor(
     private readonly server: http.Server,
     public token: string | null,
@@ -179,6 +185,11 @@ class FakeFace {
         raw += chunk.toString("utf8");
       });
       req.on("end", () => {
+        face.wireRequests.push({
+          method: req.method ?? "",
+          path: req.url!,
+          body: raw,
+        });
         if (req.method === "GET" && req.url?.startsWith("/info")) {
           reply(res, 200, {
             name: "fake-face",
@@ -835,7 +846,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("89 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("99 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -861,6 +872,16 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:automationSave",
         "server:automationStats",
         "server:bridgeDecision",
+        "server:caseLibraryCreate",
+        "server:caseLibraryDelete",
+        "server:caseLibraryGet",
+        "server:caseLibraryLease",
+        "server:caseLibraryLeaseHeartbeat",
+        "server:caseLibraryLeaseRelease",
+        "server:caseLibraryList",
+        "server:caseLibraryRollback",
+        "server:caseLibraryUpdate",
+        "server:caseLibraryVersions",
         "server:connectionActivate",
         "server:connectionConfirmFingerprint",
         "server:connectionDelete",
@@ -1346,6 +1367,92 @@ describe("连接成员 AK（memberAk，团队批 T5 R58）", () => {
         face.teamRequests.find((r) => r.path.startsWith("/team/activity"))
           ?.path,
       ).toBe("/team/activity?limit=50");
+    } finally {
+      await face.kill();
+    }
+  });
+
+  it("server:caseLibrary* 十通道接线：GET 三读面 query 串 + POST 七写面，路径=ENDPOINTS.caseLibrary 逐字（publish 无直通）", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+        memberAk: "tsm-ak-header",
+      });
+      await untilConnState(registry, "conn-1", "connected");
+      // 只取本轮注册的 handler：ipcMain.handle mock 的 calls 跨用例累积，
+      // 全量 find 会捞到早前用例注册的同名通道（闭包持旧注册表实例——
+      // 请求被路由到已 kill 的旧 face 端口），必须按下界切片
+      const callsBefore = vi.mocked(ipcMain.handle).mock.calls.length;
+      registerServerIpc(registry);
+      const handlers = vi.mocked(ipcMain.handle).mock.calls.slice(callsBefore);
+      const invokeChannel = async (channel: string, ...rest: unknown[]) => {
+        const handler = handlers.find((c) => c[0] === channel)?.[1] as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        expect(handler).toBeTruthy();
+        return handler({}, ...rest);
+      };
+      // GET 读面三通道：query 对象 → URL query 串（缺省 query 直通裸路径）
+      await invokeChannel("server:caseLibraryList", {}, "conn-1");
+      await invokeChannel("server:caseLibraryGet", { id: "ct-1" }, "conn-1");
+      await invokeChannel(
+        "server:caseLibraryVersions",
+        { caseId: "ct-1" },
+        "conn-1",
+      );
+      // POST 写面七通道：载荷原样透传（乐观锁 expectedVersion 在载荷内）
+      const updateBody = {
+        id: "ct-1",
+        expectedVersion: 2,
+        patch: { name: "改名" },
+      };
+      await invokeChannel("server:caseLibraryCreate", {}, "conn-1");
+      await invokeChannel("server:caseLibraryUpdate", updateBody, "conn-1");
+      await invokeChannel("server:caseLibraryDelete", { id: "ct-1" }, "conn-1");
+      await invokeChannel(
+        "server:caseLibraryRollback",
+        { caseId: "ct-1", targetVersion: 1, expectedVersion: 3 },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:caseLibraryLease",
+        { caseId: "ct-1" },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:caseLibraryLeaseHeartbeat",
+        { caseId: "ct-1" },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:caseLibraryLeaseRelease",
+        { caseId: "ct-1" },
+        "conn-1",
+      );
+      const paths = face.wireRequests.map((r) => r.path);
+      expect(paths).toEqual([
+        "/case-library/list",
+        "/case-library/get?id=ct-1",
+        "/case-library/versions?caseId=ct-1",
+        "/case-library/create",
+        "/case-library/update",
+        "/case-library/delete",
+        "/case-library/rollback",
+        "/case-library/lease",
+        "/case-library/lease/heartbeat",
+        "/case-library/lease/release",
+      ]);
+      // 404 信封经 remoteHandler 原样返回（ FakeFace 无 case-library 路由
+      // ——透传面不解释响应，状态码语义在被控端）
+      // update 载荷逐字（乐观锁三键 wire 形状——R63/R71）
+      const updateWire = face.wireRequests.find(
+        (r) => r.path === "/case-library/update",
+      );
+      expect(JSON.parse(updateWire!.body)).toEqual(updateBody);
     } finally {
       await face.kill();
     }

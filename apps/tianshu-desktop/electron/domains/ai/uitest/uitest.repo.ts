@@ -542,6 +542,28 @@ export default class UitestRepo {
     });
   }
 
+  /** 发布成功回填 centralId（R61，T4 编排通道消费）：归属校验后直写——
+   *  不经 updateCase（其 patch 白名单无 centralId 键，且 R69 对已发布行
+   *  拦编辑方向相反）；仅空→非空单方向（发布前置拦登录态/空 baseUrl，
+   *  已发布行走团队区编辑，无重复挂接窗口） */
+  static async attachCentral(
+    caseId: number,
+    userId: number,
+    centralId: string,
+  ): Promise<void> {
+    const owned = await prisma.testCase.findFirst({
+      where: { id: caseId, userId },
+      select: { id: true },
+    });
+    if (!owned) {
+      throw new Error(`uitest case ${caseId} not found`);
+    }
+    await prisma.testCase.update({
+      where: { id: caseId },
+      data: { centralId },
+    });
+  }
+
   /** 失败步/screenshot 步产物：写 <root>/uitest/runs/<runId>/step-<n>.png，
    * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库 */
   static async saveStepScreenshot(

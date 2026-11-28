@@ -708,6 +708,53 @@ export function registerServerIpc(
     "server:teamMemberRename",
     remoteHandler(registry, ENDPOINTS.team.memberRename),
   );
+  // —— 中心用例库通道（uitest 四期二线 T4，spec §4）：读面 GET 三通道
+  //   （list/get/versions——remoteGetHandler query 串）+ 写面 POST 七通道
+  //   （create/update/delete/rollback/lease/leaseHeartbeat/leaseRelease）；
+  //   publish 不设直通——发布必经 uitest:casePublishToTeam 编排口（拒发
+  //   前置 + 载荷收窄恰五字段 + centralId 回填在主进程，R62/R73）；成员
+  //   门禁与乐观锁 409/读面 404 在被控端（TeamStatusFilter 直出真状态码），
+  //   控制端原样透传不二次判权 ——
+  ipcMain.handle(
+    "server:caseLibraryList",
+    remoteGetHandler(registry, ENDPOINTS.caseLibrary.list),
+  );
+  ipcMain.handle(
+    "server:caseLibraryGet",
+    remoteGetHandler(registry, ENDPOINTS.caseLibrary.get),
+  );
+  ipcMain.handle(
+    "server:caseLibraryVersions",
+    remoteGetHandler(registry, ENDPOINTS.caseLibrary.versions),
+  );
+  ipcMain.handle(
+    "server:caseLibraryCreate",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.create),
+  );
+  ipcMain.handle(
+    "server:caseLibraryUpdate",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.update),
+  );
+  ipcMain.handle(
+    "server:caseLibraryDelete",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.delete),
+  );
+  ipcMain.handle(
+    "server:caseLibraryRollback",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.rollback),
+  );
+  ipcMain.handle(
+    "server:caseLibraryLease",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.lease),
+  );
+  ipcMain.handle(
+    "server:caseLibraryLeaseHeartbeat",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.leaseHeartbeat),
+  );
+  ipcMain.handle(
+    "server:caseLibraryLeaseRelease",
+    remoteHandler(registry, ENDPOINTS.caseLibrary.leaseRelease),
+  );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——
   ipcMain.handle("server:bridgeDecision", (_event, raw) => {

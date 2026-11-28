@@ -42,6 +42,7 @@ import {
   type UitestStep,
   type VisualContext,
 } from "@tianshu/core";
+import { ENDPOINTS } from "@tianshu/protocol";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import {
@@ -51,6 +52,10 @@ import {
   uitestRunsDir,
   uitestStorageStatesDir,
 } from "../../../commons/paths";
+import {
+  serverConnections,
+  type ConnectionRegistry,
+} from "../../server/connections";
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
@@ -260,6 +265,40 @@ function optionalString(value: unknown, label: string): string | undefined {
   return value as string | undefined;
 }
 
+/** 中心库通道非空字符串校验（connId/centralCaseId） */
+function requireNonEmptyString(value: unknown, label: string): string {
+  if (typeof value !== "string" || value.length === 0) {
+    throw new Error(`${label} 必须为非空字符串`);
+  }
+  return value;
+}
+
+/** 中心 get 端点 query 路径（casePull 的 server 面=get 端点，不另设通道
+ *  ——T2 protocol 裁定；id encodeURIComponent 防 query 串注入） */
+function centralGetPath(centralCaseId: string): string {
+  return `${ENDPOINTS.caseLibrary.get}?id=${encodeURIComponent(centralCaseId)}`;
+}
+
+/** 中心用例库 remote 信封拆封：success=false / 非协议形状上抛（message
+ *  原文透传——编排层不吞不改；409 恰三键载荷信封只在 update/rollback
+ *  直通通道出现，由渲染层 CaseLibraryApi 消费）。remote 失败即短路——
+ *  编排「先远端后本地」，失败窗口本地零半写 */
+function requireCentralData<T>(
+  envelope: { status: number; body: unknown } | undefined,
+  action: string,
+): T {
+  const wire = envelope?.body as
+    { success?: unknown; data?: unknown; message?: unknown } | undefined;
+  if (!wire || typeof wire !== "object" || wire.success !== true) {
+    throw new Error(
+      typeof wire?.message === "string" && wire.message
+        ? wire.message
+        : `团队用例库${action}失败`,
+    );
+  }
+  return wire.data as T;
+}
+
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
  *  replay) → 独立临时 context 跑 runTestSteps → 逐步落库（失败步截图）→
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
@@ -426,8 +465,12 @@ export async function replayCase(
   }
 }
 
-/** 十四通道注册（Application 装配调一次，browser-actions-ipc 先例） */
-export function registerUitestIpc(): void {
+/** 十七通道注册（Application 装配调一次，browser-actions-ipc 先例；
+ *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
+ *  注独立替身，registerServerIpc(registry) 同款口径） */
+export function registerUitestIpc(
+  registry: ConnectionRegistry = serverConnections,
+): void {
   handleUser(
     "uitest:caseList",
     async (_event, userId, workspaceId: unknown) => {
@@ -728,6 +771,126 @@ export function registerUitestIpc(): void {
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");
       return target;
+    },
+  );
+
+  // —— 中心用例库编排三通道（四期 spec 2026-11-28 §3，R61/R62/R67/R68/
+  //    R73）——————————————————————————————————————————————
+  // 拒发前置与载荷收窄全在主进程（R73），凭据/登录态字段永不外发；remote
+  // 失败原样透传且本地不动（先远端后本地）；团队区 CRUD/版本/租约编辑面
+  // 走 server:caseLibrary* 直通通道（server/ipc.ts，publish 无直通——发布
+  // 必经本编排口）
+
+  /** 发布（R61）：getCase → 前置拒发（登录态两源任一在场 → R62/R73；
+   *  空 baseUrl → R62）→ remote POST publish 载荷恰五字段 → attachCentral
+   *  回填 centralId（回填不经 updateCase——patch 白名单无此键且 R69 方向
+   *  相反） */
+  handleUser(
+    "uitest:casePublishToTeam",
+    async (_event, userId, input: { caseId?: unknown; connId?: unknown }) => {
+      const caseId = requireIntId(input?.caseId, "caseId");
+      const connId = requireNonEmptyString(input?.connId, "connId");
+      const row = await UitestRepo.getCase(caseId, userId);
+      if (!row) throw new Error("用例不存在或无权访问");
+      if (row.credentialId !== null || row.storageStateRelPath !== null) {
+        throw new Error("登录态用例待团队凭据线");
+      }
+      if (!row.baseUrl) throw new Error("请先补 baseUrl");
+      const published = requireCentralData<{ id: string; version: number }>(
+        await registry.request(connId, "POST", ENDPOINTS.caseLibrary.publish, {
+          name: row.name,
+          baseUrl: row.baseUrl,
+          description: row.description,
+          stepsJson: row.stepsJson,
+          tagsJson: row.tagsJson,
+        }),
+        "发布",
+      );
+      await UitestRepo.attachCentral(caseId, userId, published.id);
+      return { centralId: published.id, version: published.version };
+    },
+  );
+
+  /** 拉取（R68 幂等双用途）：remote get 全量（query 驱动）→
+   *  upsertCentralCache——本地无该 centralId 行新建缓存行 / 有则刷新五
+   *  字段；凭据引用不随拉取建行（repo 恒 null） */
+  handleUser(
+    "uitest:casePullFromTeam",
+    async (
+      _event,
+      userId,
+      input: {
+        centralCaseId?: unknown;
+        connId?: unknown;
+        workspaceId?: unknown;
+      },
+    ) => {
+      const centralCaseId = requireNonEmptyString(
+        input?.centralCaseId,
+        "centralCaseId",
+      );
+      const connId = requireNonEmptyString(input?.connId, "connId");
+      const workspaceId = requireIntId(input?.workspaceId, "workspaceId");
+      const detail = requireCentralData<{
+        id: string;
+        name: string;
+        baseUrl: string;
+        description?: string | null;
+        stepsJson: string;
+        tagsJson?: string | null;
+      }>(
+        await registry.request(connId, "GET", centralGetPath(centralCaseId)),
+        "拉取",
+      );
+      return UitestRepo.upsertCentralCache(userId, workspaceId, {
+        centralId: detail.id,
+        name: detail.name,
+        baseUrl: detail.baseUrl,
+        description: detail.description ?? null,
+        stepsJson: detail.stepsJson,
+        tagsJson: detail.tagsJson ?? null,
+      });
+    },
+  );
+
+  /** 同步（R67/R68）：本地行查 centralId（无 → 拒——未关联无同步面）→
+   *  remote get：HTTP 404 = 中心已删 → detachCentral 恢复私有；成功 →
+   *  upsertCentralCache 刷新（查径沿用本地行 workspaceId，行随空间移动
+   *  后仍命中自己）；其余 remote 失败透传不误 detach */
+  handleUser(
+    "uitest:caseSyncFromTeam",
+    async (_event, userId, input: { caseId?: unknown; connId?: unknown }) => {
+      const caseId = requireIntId(input?.caseId, "caseId");
+      const connId = requireNonEmptyString(input?.connId, "connId");
+      const row = await UitestRepo.getCase(caseId, userId);
+      if (!row) throw new Error("用例不存在或无权访问");
+      if (!row.centralId) throw new Error("未关联团队用例，无法同步");
+      const envelope = await registry.request(
+        connId,
+        "GET",
+        centralGetPath(row.centralId),
+      );
+      if (envelope.status === 404) {
+        await UitestRepo.detachCentral(caseId, userId);
+        return { synced: false, detached: true };
+      }
+      const detail = requireCentralData<{
+        id: string;
+        name: string;
+        baseUrl: string;
+        description?: string | null;
+        stepsJson: string;
+        tagsJson?: string | null;
+      }>(envelope, "同步");
+      await UitestRepo.upsertCentralCache(userId, row.workspaceId, {
+        centralId: row.centralId,
+        name: detail.name,
+        baseUrl: detail.baseUrl,
+        description: detail.description ?? null,
+        stepsJson: detail.stepsJson,
+        tagsJson: detail.tagsJson ?? null,
+      });
+      return { synced: true, detached: false };
     },
   );
 }

@@ -219,6 +219,12 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:credentialDelete",
   // exportSpec（三期 Task 8，R39）：spec 导出保存对话框 + 写盘（内容渲染层生成）
   "uitest:exportSpec",
+  // 中心用例库编排三通道（uitest 四期二线 T4，spec 2026-11-28 §3）：发布/
+  // 拉取/同步——拒发前置（R62/R73）与 centralId 回填在主进程；团队区
+  // CRUD/版本/租约编辑面走下方 server:caseLibrary* 直通通道
+  "uitest:casePublishToTeam",
+  "uitest:casePullFromTeam",
+  "uitest:caseSyncFromTeam",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -512,6 +518,19 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:teamInviteRevoke",
   "server:teamMemberRevoke",
   "server:teamMemberRename",
+  // 中心用例库通道（uitest 四期二线 T4）：读面 GET 三通道 + 写面 POST
+  // 七通道透传（publish 无直通——发布走 uitest:casePublishToTeam 编排口）；
+  // 乐观锁 409/读面 404 在被控端直出真状态码，控制端原样透传
+  "server:caseLibraryList",
+  "server:caseLibraryGet",
+  "server:caseLibraryVersions",
+  "server:caseLibraryCreate",
+  "server:caseLibraryUpdate",
+  "server:caseLibraryDelete",
+  "server:caseLibraryRollback",
+  "server:caseLibraryLease",
+  "server:caseLibraryLeaseHeartbeat",
+  "server:caseLibraryLeaseRelease",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

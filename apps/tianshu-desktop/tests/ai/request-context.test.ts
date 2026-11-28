@@ -1,18 +1,33 @@
-// 请求级隐藏系统上下文合并：图 AI 指令/快照只进模型提示，不进用户消息
+// 请求级上下文后移装配（B4 批 Task 3）：图编排指令/快照经
+// appendRequestContext 注最后一条 user 消息尾部文本块——实现随
+// @tianshu/core 物理搬入，桌面 shim re-export 兼容；本文件即 shim
+// import 链锚（老路径导入面不回归），断言核心形态取自 core 单测。
 import { describe, expect, it } from "vitest";
-import { mergeRequestSystem } from "../../electron/domains/ai/chat/request-context";
+import { appendRequestContext } from "../../electron/domains/ai/chat/request-context";
 
-describe("mergeRequestSystem", () => {
-  it("请求上下文追加在会话系统提示之后", () => {
-    expect(mergeRequestSystem("会话规则", "图指令+快照")).toBe(
-      "会话规则\n\n图指令+快照",
-    );
+describe("appendRequestContext（desktop shim 链）", () => {
+  it("尾部注入：最后一条 user 消息 blocks 尾部追加文本块，原文逐字保留", () => {
+    const history = [
+      {
+        role: "user" as const,
+        blocks: JSON.stringify([{ type: "text", text: "新问" }]),
+      },
+    ];
+    const out = appendRequestContext(history, "编排指令\n\n当前图快照：SNAP-A");
+    expect(JSON.parse(out[0].blocks)).toEqual([
+      { type: "text", text: "新问" },
+      { type: "text", text: "编排指令\n\n当前图快照：SNAP-A" },
+    ]);
   });
 
-  it("无会话系统提示时仍可注入，缺省请求上下文保持原值", () => {
-    expect(mergeRequestSystem(undefined, "图指令")).toBe("图指令");
-    expect(mergeRequestSystem("会话规则", undefined)).toBe("会话规则");
-    expect(mergeRequestSystem(undefined, undefined)).toBeUndefined();
-    expect(mergeRequestSystem("会话规则", "")).toBe("会话规则");
+  it("空白/缺席 → 原样返回（同引用零变化路径）", () => {
+    const history = [
+      {
+        role: "user" as const,
+        blocks: JSON.stringify([{ type: "text", text: "问" }]),
+      },
+    ];
+    expect(appendRequestContext(history, undefined)).toBe(history);
+    expect(appendRequestContext(history, "   ")).toBe(history);
   });
 });

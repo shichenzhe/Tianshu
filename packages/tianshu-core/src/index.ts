@@ -25,6 +25,9 @@ export * from "./tool-output-trim";
 export * from "./param-merge";
 export * from "./error-classify";
 export * from "./time-context";
+// B4 批 Task 3（前缀稳定改造）：requestContext 后移装配（appendRequestContext，
+// 接替已删除的 mergeRequestSystem——图编排快照注最后一条 user 消息尾部文本块）
+export * from "./request-context";
 export * from "./scenario-prompt";
 export * from "./agent-chunk-emitter";
 export * from "./run-chat-stream";

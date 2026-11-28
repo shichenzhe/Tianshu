@@ -45,7 +45,7 @@ import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
 import { buildScenarioSystem } from "./scenario-prompt";
 import { withTimeBlock } from "./time-context";
-import { mergeRequestSystem } from "./request-context";
+import { appendRequestContext } from "./request-context";
 import {
   estimateMessageTokens,
   estimateReserveTokens,
@@ -1609,17 +1609,19 @@ export default class ChatService {
               // MCP 折叠自适应（§6-3）：预算线随会话窗口（与下次请求同集）
               this.effectiveContextWindow(ctx.modelRow, ctx.providerRow),
             );
-      const historyCost = trimHistoryToolOutputs(ctx.history).reduce(
-        (sum, m) => sum + estimateMessageTokens(m.blocks),
-        0,
-      );
+      // B4 批 Task 3（requestContext 后移）：探测口径与实际 payload 同构
+      // ——请求级上下文注历史尾部参与 historyCost，system 预留只计
+      // systemWithSummary（不再并 requestContext，见 streamAndPersist 同款）
+      const historyCost = trimHistoryToolOutputs(
+        appendRequestContext(ctx.history, params.systemContext),
+      ).reduce((sum, m) => sum + estimateMessageTokens(m.blocks), 0);
       return {
         cost:
           historyCost +
           countTextTokens(params.content) +
           estimateReserveTokens(
             ctx.merged.maxTokens,
-            mergeRequestSystem(ctx.systemWithSummary, params.systemContext),
+            ctx.systemWithSummary,
             toolDefinitions,
           ),
         contextWindow,
@@ -2319,10 +2321,14 @@ export default class ChatService {
     // B4 批 Task 2 接线前挂：system/tools/窗口三件与 run options 同值
     // （effectiveSystem/toolDefs/contextWindow 同时喂 requestBaselineTokens
     // 与 runChatStream——基线与实际 payload 同源同值）
-    const effectiveSystem = mergeRequestSystem(
-      ctx.systemWithSummary,
-      requestSystem,
-    );
+    // B4 批 Task 3（requestContext 后移，前缀稳定改造）：system 恒为
+    // systemWithSummary——图编排快照经 appendRequestContext 注最后一条
+    // user 消息尾部文本块（形态对齐 withTimeBlock 先例），连续轮次
+    // system 字节一致（Anthropic 前缀缓存生效前提，T4 断点装配依赖）；
+    // 后移 ≠ 丢失，模型可见性不变。注入仅改回喂副本，DB blocks/UI 不动
+    const effectiveSystem = ctx.systemWithSummary;
+    // 请求级上下文注入（回喂副本）；空白/缺席原样返回（普通会话零变化）
+    const history = appendRequestContext(ctx.history, requestSystem);
     const contextWindow = this.effectiveContextWindow(
       ctx.modelRow,
       ctx.providerRow,
@@ -2352,7 +2358,7 @@ export default class ChatService {
       requestBaselineTokens({
         system: effectiveSystem,
         toolDefinitions: toolDefs,
-        history: ctx.history,
+        history,
         contextWindow,
         maxTokens: ctx.merged.maxTokens,
       });
@@ -2397,7 +2403,7 @@ export default class ChatService {
           },
         ),
         system: effectiveSystem,
-        history: ctx.history,
+        history,
         contextWindow,
         params: ctx.merged,
         abortSignal: abort.signal,

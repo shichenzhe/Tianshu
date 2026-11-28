@@ -73,6 +73,11 @@ import {
 
 const nodeRequire = createRequire(import.meta.url);
 
+/** spec 导出内容长度上限：10MB 字符（file:saveDataUrl media-export
+ *  10MB 先例同款；uitest:exportSpec 消费，超限 SPEC_EXPORT_TOO_LARGE
+ *  拒绝——渲染层 mapIpcError 映射友好文案） */
+export const SPEC_EXPORT_MAX_LENGTH = 10 * 1024 * 1024;
+
 /** browsers.json 的 chromium revision（binary-resolver 判定本地已装依据）。
  *  require.resolve("playwright-core/package.json") 后拼同名 browsers.json
  *  ——playwright-core 1.65.1 的 exports map 不含该子路径，直接 resolve
@@ -686,6 +691,9 @@ export function registerUitestIpc(): void {
   // 主进程只管保存对话框与写盘；默认文件名不信任渲染层（spec-save 清洗
   // 强制 .spec.ts 后缀，防目录注入），用户自选路径尊重原值、仅在无扩展
   // 时补齐后缀（media-export 同口径）；取消返回 null
+  // 入参大小上限（T8 minor）：10MB（file:saveDataUrl 仓库先例同款——
+  // spec 模板正常远小于此，防御渲染层异常巨包撑爆 IPC 通道）；超限
+  // SPEC_EXPORT_TOO_LARGE 前置拒绝，不触达对话框与写盘
   handleUser(
     "uitest:exportSpec",
     async (
@@ -700,6 +708,11 @@ export function registerUitestIpc(): void {
         content.length === 0
       ) {
         throw new Error("SPEC_EXPORT_INVALID");
+      }
+      if (content.length > SPEC_EXPORT_MAX_LENGTH) {
+        throw new Error(
+          `SPEC_EXPORT_TOO_LARGE: ${content.length} > ${SPEC_EXPORT_MAX_LENGTH}`,
+        );
       }
       const result = await dialog.showSaveDialog({
         defaultPath: sanitizeSpecSaveName(defaultName),

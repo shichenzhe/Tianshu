@@ -8,8 +8,9 @@
  * 手动与 automation observe 双路径）——caseId 匹配 → 失效该 run 详情
  * 单数键 ["uitest","run",runId] refetch（幂等补充：既有 handleReplay
  * 完成失效与 liveRunIdRef catch 路径保留不动；统一收口 automation
- * observe 完成面——事件驱动，无 handleReplay 在场也刷新）；不匹配忽略；
- * 卸载 off。
+ * observe 完成面——事件驱动，无 handleReplay 在场也刷新）；followup
+ * T1 minor①：同失效运行历史复数键 ["uitest","runs",caseId]——否则
+ * observe 场景运行列表行徽标滞留 running；不匹配忽略；卸载 off。
  * 此前缺口：「打开用例页 → 点重放」全程无展开行，runStarted/帧广播零
  * 消费者，实时观察在主路径不可见。
  * api mock：UitestApi（caseGet/runList/runGet/caseUpdate/runCase 等）；
@@ -304,7 +305,8 @@ describe("CaseDetailView 重放完成失效 run 详情键", () => {
 
 /** 三期 Task 1：runFinished 完成事件订阅失效（幂等补充）——automation
  *  observe 场景无 handleReplay 在场，完成面统一由事件驱动：caseId 匹配
- *  当前用例 → 失效该 run 详情单数键 refetch；不匹配忽略；卸载 off。 */
+ *  当前用例 → 失效该 run 详情单数键 + 运行历史复数键（followup T1
+ *  minor①，行徽标滞留 running 缺口）refetch；不匹配忽略；卸载 off。 */
 describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () => {
   it("匹配 runFinished → run 详情单数键失效 refetch（failed 徽标 + 「让 AI 修复」出现）", async () => {
     let detail: UitestRunDetail = RUNNING_DETAIL;
@@ -333,6 +335,12 @@ describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () 
     ).toBeTruthy();
     // 初始 fetch 1 次 + 事件失效 refetch 1 次
     expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2);
+    // 运行历史复数键 ["uitest","runs",caseId] 同步失效 refetch（挂载 1 次
+    // + runStarted 刷新 1 次 + runFinished 失效 1 次）——automation
+    // observe 场景运行列表行徽标滞留 running 的缺口钉（followup T1 minor①）
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(3),
+    );
   });
 
   it("caseId 不匹配的 runFinished 忽略（详情不 refetch）", async () => {
@@ -351,8 +359,11 @@ describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () 
     await act(async () => {
       await Promise.resolve();
     });
-    // 无失效：runGet 仍只初始 1 次（若缺 caseId 守卫会误失效 ["uitest","run",9]）
+    // 无失效：runGet 仍只初始 1 次（若缺 caseId 守卫会误失效 ["uitest","run",9]）；
+    // 运行历史复数键同样不失效（挂载 1 次 + runStarted 刷新 1 次 = 2，
+    // 不因 runFinished 再增）
     expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(2);
     expect(screen.queryByRole("button", { name: "让 AI 修复" })).toBeNull();
   });
 

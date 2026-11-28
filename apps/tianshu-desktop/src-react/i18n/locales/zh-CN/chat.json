@@ -271,6 +271,7 @@
     "IMAGE_DATAURL_INVALID": "图片数据无效，无法导出",
     "IMAGE_DATAURL_MIME_REJECTED": "不支持的图片格式（仅 png/jpg/webp/gif）",
     "IMAGE_DATAURL_TOO_LARGE": "图片超过 10MB 上限，无法导出",
+    "SPEC_EXPORT_TOO_LARGE": "spec 内容超过 10MB 上限，无法导出",
     "WIDGET_CAPTURE_RECT_INVALID": "截图区域参数无效",
     "MERMAID_PNG_RENDER_FAILED": "图表转 PNG 失败",
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "当前环境不支持画布导出",

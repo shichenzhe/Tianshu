@@ -11,8 +11,9 @@
  *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
  *   失败截图预览/「让 AI 修复」入口）；
  * - 完成事件订阅（三期 Task 1）：uitest:runFinished（caseId 匹配）失效
- *   run 详情单数键 refetch——automation observe 完成面统一收口（幂等
- *   补充，与既有 handleReplay 失效并存）；
+ *   run 详情单数键 + 运行历史复数键（followup T1 minor①）refetch——
+ *   automation observe 完成面统一收口（幂等补充，与既有 handleReplay
+ *   失效并存）；
  * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -187,9 +188,12 @@ export default function CaseDetailView() {
   // 完成事件失效（三期 Task 1，幂等补充）：replayCase 返回前推
   // uitest:runFinished（与 observe 解耦，手动与 automation observe 双路径
   // 共用）——payload.caseId 匹配当前用例 → 失效该 run 详情单数键，展开区
-  // refetch 到终态。既有 handleReplay 完成失效与 liveRunIdRef catch 路径
-  // 保留不动（幂等防御）；此订阅统一收口 automation observe 完成面（该
-  // 场景无 handleReplay 在场，完成通知仅此一路）。不匹配忽略；卸载 off。
+  // refetch 到终态；同时失效运行历史复数键（followup T1 minor①：
+  // automation observe 场景无 handleReplay 在场，run 行 status 已落终态而
+  // 列表不刷，行徽标滞留 running）。既有 handleReplay 完成失效与
+  // liveRunIdRef catch 路径保留不动（幂等防御）；此订阅统一收口
+  // automation observe 完成面（该场景无 handleReplay 在场，完成通知仅此
+  // 一路）。不匹配忽略；卸载 off。
   useEffect(() => {
     const onFinished = (_event: unknown, ...args: unknown[]) => {
       const payload = args[0] as
@@ -199,6 +203,9 @@ export default function CaseDetailView() {
       }
       void queryClient.invalidateQueries({
         queryKey: ["uitest", "run", payload.runId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["uitest", "runs", caseId],
       });
     };
     // listener 签名 (event, ...args)（同 onStarted 口径）

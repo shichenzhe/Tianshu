@@ -48,6 +48,8 @@ const ERROR_CODES = [
 const PREFIXED_ERROR_CODES = [
   "IMAGE_DATAURL_MIME_REJECTED",
   "IMAGE_DATAURL_TOO_LARGE",
+  // spec 导出超 10MB 上限（uitest:exportSpec，字节数细节对用户无意义）
+  "SPEC_EXPORT_TOO_LARGE",
 ] as const;
 
 export function mapIpcError(e: unknown): string {

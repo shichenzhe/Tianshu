@@ -1,26 +1,32 @@
 /**
- * v1→v4 迁移链真 SQLite 顺序重放（三期 T7 rider，T3 scratch 实证方法学
+ * v1→CURRENT 迁移链真 SQLite 顺序重放（三期 T7 rider，T3 scratch 实证方法学
  * 收编常驻回归）：漂移测试（db-sql-consistency）只文本正则解析不执行
  * SQL——本文件补执行面：node:sqlite（:memory:，plain node ABI 无涉，
- * v1-fullschema.test.ts 先例）按版本顺序重放 v1..v4 全部 upgrade-table.sql
- * 语句，PRAGMA 断言三期增量真实成库——credentialRecord 八列全就位（kind
- * 默认 'storageState'、lastUsedAt 可空）、userId 索引在场、testCase.
- * credentialId / testStepResult.diffImageRelPath 两 ALTER 落列可写。
- * 模拟新装路径（v1 全量建表→v2/v3/v4 增量）；老库升级同构（差异仅起点
- * 版本，增量脚本语句集相同）。ALTER ADD COLUMN 无 IF NOT EXISTS，重复
+ * v1-fullschema.test.ts 先例）按版本顺序重放 v1..CURRENT 全部
+ * upgrade-table.sql 语句，PRAGMA 断言三期增量真实成库——credentialRecord
+ * 八列全就位（kind 默认 'storageState'、lastUsedAt 可空）、userId 索引在
+ * 场、testCase.credentialId / testStepResult.diffImageRelPath 两 ALTER 落
+ * 列可写。模拟新装路径（v1 全量建表→v2 起增量）；老库升级同构（差异仅起
+ * 点版本，增量脚本语句集相同）。ALTER ADD COLUMN 无 IF NOT EXISTS，重复
  * 执行会炸——幂等由 db_version 一次性推进保证（Application.initDatabase
  * 语义），此处不重放两次。
+ * 版本联动（followup T7 minor①）：版本号 import Constants.DATABASE_VERSION
+ * 不再硬编码——v5 落地后重放自动覆盖新版本；目录断言钉「版本号与脚本目录
+ * 同步推进」（只改 Constants 不建 vN 目录即显式失败），防静默停止覆盖。
  */
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
+import { Constants } from "../../electron/Constants";
 
 const SCRIPT_DIR = path.resolve(
   __dirname,
   "../../electron/infrastructure/script",
 );
-const CURRENT_VERSION = 4;
+// 版本号与 Constants 联动（先例 tests/security/domain-policy.test.ts 直引
+// 纯常量；Constants.ts 零 electron 依赖，vitest 直引安全）
+const CURRENT_VERSION = Constants.DATABASE_VERSION;
 
 /** 去注释行后按分号拆分（模拟 sql-file-executor 最小语义，v1 全量测试同款） */
 function statements(sql: string): string[] {
@@ -58,8 +64,22 @@ function columnsOf(db: DatabaseSync, table: string): ColumnInfo[] {
   return db.prepare(`PRAGMA table_info(${table})`).all() as ColumnInfo[];
 }
 
-describe("v1→v4 迁移链真 SQLite 顺序重放（三期增量 PRAGMA 断言）", () => {
+describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增量 PRAGMA 断言）`, () => {
   const db = replayV1ToCurrent();
+
+  it("重放 SQL 目录列表 == v1..Constants.DATABASE_VERSION（版本号与脚本目录联动）", () => {
+    const dirs = readdirSync(SCRIPT_DIR, { withFileTypes: true })
+      .filter((e) => e.isDirectory() && /^v\d+$/.test(e.name))
+      .map((e) => e.name)
+      .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
+    const expected = Array.from(
+      { length: CURRENT_VERSION },
+      (_, i) => `v${i + 1}`,
+    );
+    // v5 落地：只改 DATABASE_VERSION 不建目录 → 此断言 + 重放 readFileSync
+    // 双失败显式提醒；反向（先建目录不推进版本号）亦失败不静默
+    expect(dirs).toEqual(expected);
+  });
 
   it("credentialRecord 八列全就位（列名序列/kind 默认/lastUsedAt 可空）", () => {
     const cols = columnsOf(db, "credentialRecord");

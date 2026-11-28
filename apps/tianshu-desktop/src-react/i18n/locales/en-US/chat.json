@@ -271,6 +271,7 @@
     "IMAGE_DATAURL_INVALID": "Invalid image data, cannot export",
     "IMAGE_DATAURL_MIME_REJECTED": "Unsupported image format (png/jpg/webp/gif only)",
     "IMAGE_DATAURL_TOO_LARGE": "Image exceeds the 10MB limit, cannot export",
+    "SPEC_EXPORT_TOO_LARGE": "Spec content exceeds the 10MB limit, cannot export",
     "WIDGET_CAPTURE_RECT_INVALID": "Invalid capture area",
     "MERMAID_PNG_RENDER_FAILED": "Failed to convert chart to PNG",
     "MERMAID_PNG_CANVAS_UNAVAILABLE": "Canvas export is unavailable in this environment",

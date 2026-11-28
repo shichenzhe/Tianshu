@@ -76,6 +76,15 @@ const browserWindowMock = vi.hoisted(() => ({
   ),
 }));
 
+/** 保存对话框替身（exportSpec 消费；缺省取消——不触写盘路径） */
+const dialogMock = vi.hoisted(() => ({
+  showSaveDialog: vi.fn(
+    async (): Promise<{ canceled: boolean; filePath?: string }> => ({
+      canceled: true,
+    }),
+  ),
+}));
+
 /** host 单例替身：openEphemeral 喂 fake page（per-test 配置返回值） */
 const hostMock = vi.hoisted(() => ({
   openEphemeral: vi.fn(),
@@ -92,6 +101,7 @@ vi.mock("electron", () => ({
   },
   BrowserWindow: browserWindowMock,
   ipcMain: { handle: vi.fn() },
+  dialog: dialogMock,
 }));
 // Log 模块加载即 ensureTianshuData（→ app.getAppPath 等），winston 链整体
 // 替换（automation-runner.test 先例；channel 降级 warn 分支有断言）
@@ -124,6 +134,7 @@ import {
   registerUitestIpc,
   replayCase,
   resolveBinaryForHost,
+  SPEC_EXPORT_MAX_LENGTH,
 } from "../../electron/domains/ai/uitest/uitest-ipc";
 import {
   CREDENTIAL_FIELD,
@@ -1411,5 +1422,28 @@ describe("uitest/tmp 明文临时文件启动清扫（评审 Important 2）", ()
 
     expect(removed).toBe(1);
     expect(existsSync(tmpDir())).toBe(false);
+  });
+});
+
+describe("uitest:exportSpec 入参大小上限（T8 minor，file:saveDataUrl 10MB 先例）", () => {
+  it("content 超 10MB → SPEC_EXPORT_TOO_LARGE 拒绝（不触达保存对话框）", async () => {
+    dialogMock.showSaveDialog.mockClear();
+    const big = "x".repeat(SPEC_EXPORT_MAX_LENGTH + 1);
+    await expect(
+      handler("uitest:exportSpec")(undefined, UID, "登录冒烟", big),
+    ).rejects.toThrow(/SPEC_EXPORT_TOO_LARGE/);
+    expect(dialogMock.showSaveDialog).not.toHaveBeenCalled();
+  });
+
+  it("恰好等于上限放行（进保存对话框面；取消返回 null 不写盘）", async () => {
+    const ok = "x".repeat(SPEC_EXPORT_MAX_LENGTH);
+    const result = await handler("uitest:exportSpec")(
+      undefined,
+      UID,
+      "登录冒烟",
+      ok,
+    );
+    expect(result).toBeNull();
+    expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
   });
 });

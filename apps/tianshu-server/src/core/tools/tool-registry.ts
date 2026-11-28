@@ -20,7 +20,12 @@ import { LIBRARY_SEARCH_TOOL } from '../library/library-tools';
 import { HISTORY_SEARCH_TOOL } from './history-search-tool';
 import { canonicalToolName } from '@tianshu/core';
 
-const definitions: ToolDefinition[] = [
+/**
+ * 写时复制：register/unregister 构造新数组整体替换，getDefinitions 返回浅拷贝
+ * 快照——活引用语义已废弃（B2）。调用方（ChatRunnerService/graph-executor
+ * 等）即取即用，快照化零行为漂移（mirror 同款）。
+ */
+let definitions: ToolDefinition[] = [
   ...FILE_TOOLS,
   makeRunCommandTool(),
   ...makeWebTools(),
@@ -37,7 +42,7 @@ const definitions: ToolDefinition[] = [
 ];
 
 export const registry = {
-  getDefinitions: () => definitions,
+  getDefinitions: () => [...definitions],
   // 老名归一（2026-10-29 改名批次，mirror 同款）：历史回喂/编辑重发的
   // 老名 tool_call 经 canonicalToolName 路由到新名工具，DB blocks 不迁移
   find: (name: string) =>
@@ -45,20 +50,20 @@ export const registry = {
 };
 
 export function registerTools(defs: ToolDefinition[]): void {
-  definitions.push(...defs);
+  // 写时复制（B2）：concat 构造新数组整体替换，已发出的快照不受影响
+  definitions = definitions.concat(defs);
 }
 
 /**
- * 按名注销工具，就地过滤以保持 getDefinitions 返回的活数组引用有效。
- * 返回移除数量。
+ * 按名注销工具。写时复制（B2）：过滤结果构造新数组整体替换，先前
+ * getDefinitions 快照不受影响。返回移除数量。
  */
 export function unregisterTools(names: string[]): number {
   const remove = new Set(names);
-  const before = definitions.length;
-  for (let i = definitions.length - 1; i >= 0; i--) {
-    if (remove.has(definitions[i].name)) definitions.splice(i, 1);
-  }
-  return before - definitions.length;
+  const kept = definitions.filter((tool) => !remove.has(tool.name));
+  const removed = definitions.length - kept.length;
+  definitions = kept;
+  return removed;
 }
 
 /** 注入层过滤：禁用=对模型不存在。双侧经 canonicalToolName 归一成别名

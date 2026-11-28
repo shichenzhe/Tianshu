@@ -86,8 +86,26 @@
 - [ ] **Step 2: 裁定并执行**——评估口径（spec 设计决定 6：公共面行数 × 漂移风险 vs 抽核测试面重建成本）：**不成立**（预期路径——builder check 预判重复面小）→ 评估结论+触发条件写 task 报告与 roadmap 台账，本 task 无代码改动；**成立** → TDD 抽共享核（先失败测试再抽，既有全部测试绿为准）
 - [ ] **Step 3: Commit**——不成立分支：`docs: 成员循环分层评估结论——不成立与触发条件（B2 批 Task 4）`（若结论写入既有报告文件无独立 docs 改动，则并入 Task 5 收尾 commit，报告记录）；成立分支：`refactor: 成员循环与主聊天流抽共享宿主核（B2 批 Task 4）`
 
+### Task 6: B4 遗留——server 面 cache_control 补装 + context-usage 比率同步 + drift 过账
+
+> 批间发现（B2 T1 收尾时 drift ALERT 显形，controller 归因实锤）：B4 的 server mirror 面系统性缺口——①server chat 面 cache_control 全缺（chat-runner 不传 cacheControl option、model-factory mirror 无断点装配——移动端/无头端 anthropic 会话零缓存标记，功能级）；②server context-usage 估算不乘 calibrationRatio（B4 T5 的 I-2 落地只做 desktop 侧）；③两对 drift 基线未过账（langchain-model-factory 39>28、chat-context-usage 68>31）。B4 T6 收尾报告「drift 零告警」与 final review 均漏检。
+
+**Files:**
+- Modify: `apps/tianshu-server/src/core/chat-runner.service.ts`（装配面传 `cacheControl`——族判定与传参形态对齐 desktop chat.service 的 B4 T4 落点）
+- Modify: `apps/tianshu-server/src/core/provider/model-factory.ts`（mirror 同步：import core `anthropicSystemBreakpoint` + 断点装配，形态对齐 desktop `langchain-model-factory.ts` 的 B4 T4 落点）
+- Modify: `apps/tianshu-server/src/core/context-usage.ts`（mirror 同步：`* calibrationRatio(...)` 消费面，对齐 desktop `context-usage.ts` 的 B4 T5 落点）
+- Modify: `packages/tianshu-core/scripts/drift-manifest.json`（修复后 diff 回落至新基线过账，note 记批间发现）
+- Test: server chat-runner cache 断点装配锚（对齐 desktop T4 测试形态）+ context-usage ratio 锚 + 既有 server 套件零回归
+
+**Interfaces:**
+- Consumes: core `cache-breakpoint.ts` 的 `anthropicSystemBreakpoint`（B4 T4 单源）；core `token-count.ts` 的 `calibrationRatio`/`modelFamilyKey`（B4 T1/T5）；desktop 侧 B4 落点为同构参照（读形态对齐，勿复制分叉）
+- Produces: server 面 anthropic 缓存标记（system 断点 + conversation 尾断点）与校准估算——与 desktop 行为对齐；drift 两对新基线
+
+- [ ] **Step 1: 失败测试**——①server chat 面 anthropic 模型装配：请求面/消息对象断言含 cache_control 断点（system 尾块 + conversation 末 user turn——对齐 desktop T4 锚形态）；②openai/gemini/ollama 族零污染（B4 Review Focus 4 同款）；③server context-usage 估算乘 calibrationRatio（样本后比率 ≠ 1 时估算随之变化）
+- [ ] **Step 2: 确认失败** → **Step 3: 实现补装**（对齐 desktop 落点形态；严格 `provider.type === "anthropic"` 门控；core 改动为零——全部消费既有单源）→ **Step 4: server 套件绿 + drift 处置**（修复后 diff 回落：若两对回到容差内仅更新 note；若仍有合理结构差则 `check:drift -- --rebase` 过账新基线）→ **Step 5: Commit** `feat: server 面 cache_control 补装与校准估算同步——B4 批间发现修复（B2 批 Task 6）`
+
 ### Task 5: 批收尾
 
 - [ ] 全量回归（desktop vitest/packages/server jest/mobile，基线处置零未归因——desktop ~108 Windows 基线/server 11 稳定基线套+负载 flake 族/mobile 770 全绿）+ typecheck 三端 + lint + check:drift + core/protocol dist 新鲜度
-- [ ] roadmap B2 行 ☐→✅ + deferred 台账（C4 UI 提示触发条件、分层评估结论若不成立、审计发现的任何残留）+ spec 评估结论节回填
+- [ ] roadmap B2 行 ☐→✅ + deferred 台账（C4 UI 提示触发条件、分层评估结论若不成立、审计发现的任何残留）+ spec 评估结论节回填 + **B4 台账补录 server 面缺口修复链**（Task 6 承接项闭环）
 - [ ] Commit `docs: B2 工具面动态化收尾——roadmap 批 5 勾选` → final review（opus 整批审计，B4 先例）

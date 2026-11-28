@@ -9,6 +9,7 @@
   },
   "files": ["dist"],
   "dependencies": {
+    "js-tiktoken": "^1.0.21",
     "pngjs": "^7.0.0",
     "pixelmatch": "^5.3.0"
   },

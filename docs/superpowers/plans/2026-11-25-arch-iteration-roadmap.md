@@ -172,3 +172,5 @@
 - **T4: conversation 断点 payload 级断言未达 committed 层**（LangChain 升级风险锚）；三族零污染为消息对象级断言；probeSendCost skipForCache 无专项测试
 - **T5: T2 组④锚补 calibration 在座变体**（守护盲区，生产形态有 desktop 锚钉）；addStreamReport 早退丢纯缓存 chunk（现实影响趋零）；recordLlmCall 吞错为既有行为 + server 部署 prisma:generate 运维注意
 - **server session-send.spec 全量超时未跑**（Windows 临时库开销，定向 202 用例已实证穿过全部新接线）——Task 6 全量跑复现同性质（518s 套级超时族，非新失败形态）
+- **graph 面 usage 闭环断链（final review F-1）**——graph llm 节点已获 cache_control 断点（T4）但 extractTokenUsage/buildGraphMonitorEvents 不采缓存计量（executor.ts:2022、monitor-events.ts:128）→ graph 场景 llmCallEvent 行 token 低计、monitor 命中率恒 0（anthropic input_tokens 不含缓存部分）；修复面约 4 文件（graph executor usage 提取 + monitor-events 采缓存 + 双端测试），随卫生批落
+- **校准样本配对口径劈叉（final review F-2）**——recordUsageSample 的 baseline 为单发请求基线而 actual 为 N 步工具循环回合总量（chat.service.ts:2546、server chat-runner.service.ts:1233）→ 工具密集会话比率被抬高，N≥3 步即 clamp 到 3 上界，截断/autoCompact 预算 ~3× 高估过早收紧；随校准持久化批（拆步配对或回合级口径）落

@@ -129,4 +129,13 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
     expect(diff?.notnull).toBe(0);
     expect(diff?.dflt_value).toBeNull();
   });
+
+  it("v5 ALTER 落列：testCase.centralId 可空无默认（四期中心库缓存标记，R61/R68）", () => {
+    const centralId = columnsOf(db, "testCase").find(
+      (c) => c.name === "centralId",
+    );
+    expect(centralId, "v5 重放后 testCase 缺 centralId 列").toBeDefined();
+    expect(centralId?.notnull).toBe(0);
+    expect(centralId?.dflt_value).toBeNull();
+  });
 });

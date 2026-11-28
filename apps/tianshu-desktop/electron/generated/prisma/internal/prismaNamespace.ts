@@ -3870,6 +3870,7 @@ export const TestCaseScalarFieldEnum = {
   enabled: 'enabled',
   storageStateRelPath: 'storageStateRelPath',
   credentialId: 'credentialId',
+  centralId: 'centralId',
   createdBySessionId: 'createdBySessionId',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',

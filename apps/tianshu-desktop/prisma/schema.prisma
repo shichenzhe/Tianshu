@@ -608,6 +608,7 @@ model testCase {
   enabled             Boolean   @default(true)
   storageStateRelPath String? // 登录态文件相对路径（数据根 uitest/ 下；内容不落库）
   credentialId        Int? // 凭据 vault 引用（读侧 ?? storageStateRelPath 回落 R33；写侧单轨 vault，relPath 只读）
+  centralId           String? // 中心用例库缓存标记（四期 spec 2026-11-28 §2/§3，v5 增量）：非空=已发布/已拉取——本地副本降只读缓存（R69 repo 层 update/delete 拦截），置 null 恢复私有可编辑（R67 中心已删）
   createdBySessionId  Int?
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt

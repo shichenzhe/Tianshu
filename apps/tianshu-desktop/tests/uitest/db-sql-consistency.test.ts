@@ -4,7 +4,8 @@
  * automationTask.uitestTargetJson / automationRun.uitestResultJson，
  * ALTER ADD COLUMN 增量）+ v4 三处（三期凭据 vault credentialRecord
  * 建表全列 + testCase.credentialId / testStepResult.diffImageRelPath
- * 两 ALTER）——prisma/schema.prisma 与 electron/
+ * 两 ALTER）+ v5 一列（四期中心用例库 testCase.centralId）——prisma/
+ * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔
  * DEFAULT，autoincrement ↔ PRIMARY KEY AUTOINCREMENT）/ 索引（@@index ↔
@@ -40,6 +41,13 @@ const v4SqlText = readFileSync(
   path.resolve(
     __dirname,
     "../../electron/infrastructure/script/v4/upgrade-table.sql",
+  ),
+  "utf8",
+);
+const v5SqlText = readFileSync(
+  path.resolve(
+    __dirname,
+    "../../electron/infrastructure/script/v5/upgrade-table.sql",
   ),
   "utf8",
 );
@@ -198,19 +206,19 @@ function expectIndexesAligned(table: string, text: string): void {
 }
 
 /**
- * v4 增量列（三期 schema 已含；v2 建表保持建表时形态——老库已执行 v2，
- * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由 v4 ALTER 段单独
- * 对照）
+ * v2 后增量列（schema 已含；v2 建表保持建表时形态——老库已执行 v2，
+ * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由对应 vN ALTER 段
+ * 单独对照：v4 两列 + v5 一列）
  */
-const V4_ADDED_COLUMNS: Record<string, string[]> = {
-  testCase: ["credentialId"],
+const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
+  testCase: ["credentialId", "centralId"],
   testStepResult: ["diffImageRelPath"],
 };
 
 describe("prisma schema ↔ v2 upgrade-table.sql 三表对齐", () => {
   for (const table of ["testCase", "testRun", "testStepResult"] as const) {
     it(`${table}: 列名序列/类型/可空性/默认值逐列一致`, () => {
-      expectColumnsAligned(table, sqlText, V4_ADDED_COLUMNS[table] ?? []);
+      expectColumnsAligned(table, sqlText, POST_V2_ADDED_COLUMNS[table] ?? []);
     });
 
     it(`${table}: @@index ↔ CREATE INDEX 对齐`, () => {
@@ -314,6 +322,16 @@ describe("prisma schema ↔ v4 upgrade-table.sql 三处对照（三期凭据 vau
         { table: "testStepResult", field: "diffImageRelPath" },
       ],
       "v4",
+    );
+  });
+});
+
+describe("prisma schema ↔ v5 upgrade-table.sql centralId 增量（四期中心用例库）", () => {
+  it("centralId ALTER ADD COLUMN 与 schema 字段逐列一致（类型/可空性/无默认值）", () => {
+    expectAlterColumnsAligned(
+      v5SqlText,
+      [{ table: "testCase", field: "centralId" }],
+      "v5",
     );
   });
 });

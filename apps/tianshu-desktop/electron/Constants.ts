@@ -26,5 +26,7 @@ export class Constants {
   // v4 = uitest 三期凭据 vault + 视觉回归（spec 2026-11-27 §3.2/§4.1：
   // credentialRecord 建表 + testCase.credentialId + testStepResult
   // diffImageRelPath 两 ALTER）
-  static readonly DATABASE_VERSION: number = 4;
+  // v5 = uitest 四期中心用例库（spec 2026-11-28 §2/§3：testCase.centralId
+  // 缓存标记一 ALTER——非空=已发布/已拉取只读缓存）
+  static readonly DATABASE_VERSION: number = 5;
 }

@@ -54,6 +54,7 @@ export type TestCaseMinAggregateOutputType = {
   enabled: boolean | null
   storageStateRelPath: string | null
   credentialId: number | null
+  centralId: string | null
   createdBySessionId: number | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -72,6 +73,7 @@ export type TestCaseMaxAggregateOutputType = {
   enabled: boolean | null
   storageStateRelPath: string | null
   credentialId: number | null
+  centralId: string | null
   createdBySessionId: number | null
   createdAt: Date | null
   updatedAt: Date | null
@@ -90,6 +92,7 @@ export type TestCaseCountAggregateOutputType = {
   enabled: number
   storageStateRelPath: number
   credentialId: number
+  centralId: number
   createdBySessionId: number
   createdAt: number
   updatedAt: number
@@ -126,6 +129,7 @@ export type TestCaseMinAggregateInputType = {
   enabled?: true
   storageStateRelPath?: true
   credentialId?: true
+  centralId?: true
   createdBySessionId?: true
   createdAt?: true
   updatedAt?: true
@@ -144,6 +148,7 @@ export type TestCaseMaxAggregateInputType = {
   enabled?: true
   storageStateRelPath?: true
   credentialId?: true
+  centralId?: true
   createdBySessionId?: true
   createdAt?: true
   updatedAt?: true
@@ -162,6 +167,7 @@ export type TestCaseCountAggregateInputType = {
   enabled?: true
   storageStateRelPath?: true
   credentialId?: true
+  centralId?: true
   createdBySessionId?: true
   createdAt?: true
   updatedAt?: true
@@ -267,6 +273,7 @@ export type TestCaseGroupByOutputType = {
   enabled: boolean
   storageStateRelPath: string | null
   credentialId: number | null
+  centralId: string | null
   createdBySessionId: number | null
   createdAt: Date
   updatedAt: Date
@@ -308,6 +315,7 @@ export type testCaseWhereInput = {
   enabled?: Prisma.BoolFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableFilter<"testCase"> | string | null
   credentialId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  centralId?: Prisma.StringNullableFilter<"testCase"> | string | null
   createdBySessionId?: Prisma.IntNullableFilter<"testCase"> | number | null
   createdAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
@@ -326,6 +334,7 @@ export type testCaseOrderByWithRelationInput = {
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
   credentialId?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -347,6 +356,7 @@ export type testCaseWhereUniqueInput = Prisma.AtLeast<{
   enabled?: Prisma.BoolFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableFilter<"testCase"> | string | null
   credentialId?: Prisma.IntNullableFilter<"testCase"> | number | null
+  centralId?: Prisma.StringNullableFilter<"testCase"> | string | null
   createdBySessionId?: Prisma.IntNullableFilter<"testCase"> | number | null
   createdAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
@@ -365,6 +375,7 @@ export type testCaseOrderByWithAggregationInput = {
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
   credentialId?: Prisma.SortOrderInput | Prisma.SortOrder
+  centralId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -391,6 +402,7 @@ export type testCaseScalarWhereWithAggregatesInput = {
   enabled?: Prisma.BoolWithAggregatesFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   credentialId?: Prisma.IntNullableWithAggregatesFilter<"testCase"> | number | null
+  centralId?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   createdBySessionId?: Prisma.IntNullableWithAggregatesFilter<"testCase"> | number | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"testCase"> | Date | string
@@ -408,6 +420,7 @@ export type testCaseCreateInput = {
   enabled?: boolean
   storageStateRelPath?: string | null
   credentialId?: number | null
+  centralId?: string | null
   createdBySessionId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -426,6 +439,7 @@ export type testCaseUncheckedCreateInput = {
   enabled?: boolean
   storageStateRelPath?: string | null
   credentialId?: number | null
+  centralId?: string | null
   createdBySessionId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -443,6 +457,7 @@ export type testCaseUpdateInput = {
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   credentialId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdBySessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -461,6 +476,7 @@ export type testCaseUncheckedUpdateInput = {
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   credentialId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdBySessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -479,6 +495,7 @@ export type testCaseCreateManyInput = {
   enabled?: boolean
   storageStateRelPath?: string | null
   credentialId?: number | null
+  centralId?: string | null
   createdBySessionId?: number | null
   createdAt?: Date | string
   updatedAt?: Date | string
@@ -496,6 +513,7 @@ export type testCaseUpdateManyMutationInput = {
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   credentialId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdBySessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -514,6 +532,7 @@ export type testCaseUncheckedUpdateManyInput = {
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   credentialId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  centralId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdBySessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
@@ -532,6 +551,7 @@ export type testCaseCountOrderByAggregateInput = {
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
   credentialId?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -558,6 +578,7 @@ export type testCaseMaxOrderByAggregateInput = {
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
   credentialId?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -576,6 +597,7 @@ export type testCaseMinOrderByAggregateInput = {
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
   credentialId?: Prisma.SortOrder
+  centralId?: Prisma.SortOrder
   createdBySessionId?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
@@ -604,6 +626,7 @@ export type testCaseSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   enabled?: boolean
   storageStateRelPath?: boolean
   credentialId?: boolean
+  centralId?: boolean
   createdBySessionId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -622,6 +645,7 @@ export type testCaseSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   enabled?: boolean
   storageStateRelPath?: boolean
   credentialId?: boolean
+  centralId?: boolean
   createdBySessionId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -640,6 +664,7 @@ export type testCaseSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   enabled?: boolean
   storageStateRelPath?: boolean
   credentialId?: boolean
+  centralId?: boolean
   createdBySessionId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
@@ -658,13 +683,14 @@ export type testCaseSelectScalar = {
   enabled?: boolean
   storageStateRelPath?: boolean
   credentialId?: boolean
+  centralId?: boolean
   createdBySessionId?: boolean
   createdAt?: boolean
   updatedAt?: boolean
   lastRunAt?: boolean
 }
 
-export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt", ExtArgs["result"]["testCase"]>
+export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "centralId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt", ExtArgs["result"]["testCase"]>
 
 export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "testCase"
@@ -681,6 +707,7 @@ export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     enabled: boolean
     storageStateRelPath: string | null
     credentialId: number | null
+    centralId: string | null
     createdBySessionId: number | null
     createdAt: Date
     updatedAt: Date
@@ -1119,6 +1146,7 @@ export interface testCaseFieldRefs {
   readonly enabled: Prisma.FieldRef<"testCase", 'Boolean'>
   readonly storageStateRelPath: Prisma.FieldRef<"testCase", 'String'>
   readonly credentialId: Prisma.FieldRef<"testCase", 'Int'>
+  readonly centralId: Prisma.FieldRef<"testCase", 'String'>
   readonly createdBySessionId: Prisma.FieldRef<"testCase", 'Int'>
   readonly createdAt: Prisma.FieldRef<"testCase", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"testCase", 'DateTime'>

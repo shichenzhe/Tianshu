@@ -5,6 +5,10 @@
  * CRUD（sealedBlob 经 security 域 sealSecret 信封，repo 只存不解）、
  * updateCase stepsJson 变更清基线目录单点（save_case 与 caseUpdate
  * 两写径共用）、recordStepResult diffImageRelPath 透传。
+ * 四期扩（中心用例库，spec 2026-11-28 §2/§3）：updateCase/deleteCase
+ * R69 只读强制（centralId 非空行拦截，先于任何写与基线清理——AI
+ * save_case/自愈/录制覆盖等绕 UI 写径同拦）+ upsertCentralCache 拉取
+ * 缓存行直写（不经 updateCase，否则自拦）+ detachCentral 恢复私有。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -31,6 +35,15 @@ export type TestRunSlimRow = Omit<TestRunRow, "stepsSnapshotJson">;
 export type TestStepResultRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testStepResult.findFirst>>
 >;
+/** 中心用例载荷（四期 T4 casePull/caseSync 下行全量五字段；凭据引用不在此列） */
+export interface CentralCacheInput {
+  centralId: string;
+  name: string;
+  baseUrl: string;
+  description?: string | null;
+  stepsJson: string;
+  tagsJson?: string | null;
+}
 
 export default class UitestRepo {
   /** 用例列表：按用户+工作空间过滤，最近编辑在前 */
@@ -74,6 +87,9 @@ export default class UitestRepo {
   }
 
   /** 改用例：归属校验后 patch 原样转发（未给出的键 Prisma 不更新）。
+   *  R69 只读强制（四期）：centralId 非空行（已发布/已拉取）直接拒绝
+   *  「已发布用例请在团队区编辑」——先于任何写与基线清理（AI save_case
+   *  更新/自愈/录制覆盖等绕 UI 写径全经此径被拦，UI 入口移除只是表象）。
    *  清基线单点（三期 R29）：stepsJson 值变更时先清该用例基线目录再落
    *  库——save_case（uitest-tools）与 uitest:caseUpdate（uitest-ipc）两
    *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
@@ -95,10 +111,13 @@ export default class UitestRepo {
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({
       where: { id, userId },
-      select: { id: true, stepsJson: true },
+      select: { id: true, stepsJson: true, centralId: true },
     });
     if (!owned) {
       throw new Error(`uitest case ${id} not found`);
+    }
+    if (owned.centralId) {
+      throw new Error("已发布用例请在团队区编辑");
     }
     if (patch.stepsJson !== undefined && owned.stepsJson !== patch.stepsJson) {
       await UitestRepo.clearBaselines(id);
@@ -114,18 +133,24 @@ export default class UitestRepo {
   }
 
   /** 删用例：应用层级联清运行与步骤结果（automation.repo deleteTasks
-   * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库。三期 Task 6
-   * （台账 T3 minor③）：基线目录随用例一并清除（事务成功后——删库失败
-   * 基线保留，不产生半删状态）。清基线失败（Windows 文件锁 EBUSY/EPERM
-   * 等）不改删除结果——事务已提交用例已删，向上抛错只会造成「删除失败」
-   * 假象，且重试走 findFirst null 早退永不再清、目录成永久孤儿（评审
-   * Important 2026-11-27）：warn 留观（孤儿清扫可挂既有启动清扫批） */
+   * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库。R69 只读强制
+   * （四期）：centralId 非空行（已发布/已拉取）拒绝删除——归属校验后
+   * 即拦（先于级联删除与基线清理），删中心用例走团队区（R67 撤回后
+   * detachCentral 恢复私有再删）。三期 Task 6（台账 T3 minor③）：基线
+   * 目录随用例一并清除（事务成功后——删库失败基线保留，不产生半删状
+   * 态）。清基线失败（Windows 文件锁 EBUSY/EPERM 等）不改删除结果——
+   * 事务已提交用例已删，向上抛错只会造成「删除失败」假象，且重试走
+   * findFirst null 早退永不再清、目录成永久孤儿（评审 Important
+   * 2026-11-27）：warn 留观（孤儿清扫可挂既有启动清扫批） */
   static async deleteCase(id: number, userId: number): Promise<number> {
     const owned = await prisma.testCase.findFirst({
       where: { id, userId },
-      select: { id: true },
+      select: { id: true, centralId: true },
     });
     if (!owned) return 0;
+    if (owned.centralId) {
+      throw new Error("已发布用例请在团队区编辑");
+    }
     const runs = await prisma.testRun.findMany({
       where: { caseId: id },
       select: { id: true },
@@ -440,6 +465,74 @@ export default class UitestRepo {
     if (!owned) {
       throw new Error(`uitest credential ${id} not found`);
     }
+  }
+
+  // —— 中心用例库缓存行（四期 spec 2026-11-28 §3，T4 发布/拉取/同步消费）
+  // ————————————————————————————————————————————————
+  // 本地行以 centralId 标记归属（非空=已发布/已拉取，R69 只读强制在
+  // updateCase/deleteCase）；拉取/同步的落库不经 updateCase（否则被
+  // R69 自拦）——upsertCentralCache 直写。凭据引用永不出桌面：拉取
+  // 建行 credentialId/storageStateRelPath 恒 null（凭据不在中心载荷）
+
+  /** 拉取/同步落库（R68 幂等双用途，T4 编排调用）：按 centralId 查——
+   *  无则新建本地只读缓存行（enabled=true、credentialId=null、
+   *  storageStateRelPath=null、centralId 挂接）；有则仅刷新中心权威五
+   *  字段 name/baseUrl/description/stepsJson/tagsJson——id（引用稳定）、
+   *  enabled/credentialId/storageStateRelPath/centralId 等本地字段不动。
+   *  直写不经 updateCase（R69 会自拦），也不触发清基线（基线对位语义
+   *  由 T4 同步面裁定，repo 层不夹带） */
+  static async upsertCentralCache(
+    userId: number,
+    workspaceId: number,
+    input: CentralCacheInput,
+  ): Promise<{ caseId: number; created: boolean }> {
+    const existing = await prisma.testCase.findFirst({
+      where: { userId, centralId: input.centralId },
+    });
+    const fiveFields = {
+      name: input.name,
+      baseUrl: input.baseUrl,
+      description: input.description ?? null,
+      stepsJson: input.stepsJson,
+      tagsJson: input.tagsJson ?? null,
+    };
+    if (!existing) {
+      const row = await prisma.testCase.create({
+        data: {
+          userId,
+          workspaceId,
+          ...fiveFields,
+          enabled: true,
+          credentialId: null,
+          storageStateRelPath: null,
+          centralId: input.centralId,
+        },
+        select: { id: true },
+      });
+      return { caseId: row.id, created: true };
+    }
+    await prisma.testCase.update({
+      where: { id: existing.id },
+      data: fiveFields,
+    });
+    return { caseId: existing.id, created: false };
+  }
+
+  /** 解除只读（R67 中心已删/撤回，T4 sync 404 与本地撤回消费）：
+   *  centralId 置 null，行内容保留——恢复私有可编辑；他人/不存在同
+   *  updateCase 口径 throw（不泄露存在性） */
+  static async detachCentral(caseId: number, userId: number): Promise<void> {
+    const owned = await prisma.testCase.findFirst({
+      where: { id: caseId, userId },
+      select: { id: true },
+    });
+    if (!owned) {
+      throw new Error(`uitest case ${caseId} not found`);
+    }
+    await prisma.testCase.update({
+      where: { id: caseId },
+      data: { centralId: null },
+    });
   }
 
   /** 失败步/screenshot 步产物：写 <root>/uitest/runs/<runId>/step-<n>.png，

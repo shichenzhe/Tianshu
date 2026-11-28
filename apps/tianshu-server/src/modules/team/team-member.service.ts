@@ -131,9 +131,11 @@ export class TeamMemberService {
   }
 
   /** 邀请码激活加入（R59）：先按明文 hash 定位 invite（无效 4040）→ 精确
-   * 预检（吊销/过期/超次各自语义化拒绝）→ 条件更新原子扣减 uses（where 带
-   * 全部守卫条件，并发败者 count=0 按新值归因）→ 发 member AK。角色恒
-   * member（R52 invite 仅发 member）；createdBy=invite:<id> 溯源。 */
+   * 预检（吊销/过期/超次各自语义化拒绝）→ 事务内三语句一体：条件更新原子
+   * 扣减 uses（where 带全部守卫条件——事务包裹语义等价，并发败者 count=0
+   * 按新值归因）→ 建 member → join 审计。任一步失败整体回滚：无「烧号」
+   * （uses 扣了没成员）也无孤儿审计行。角色恒 member（R52 invite 仅发
+   * member）；createdBy=invite:<id> 溯源。 */
   async joinByInvite(code: string, displayName: string): Promise<IssuedAk> {
     const invite = await this.prisma.teamInvite.findUnique({
       where: { codeHash: sha256Hex(code) },
@@ -142,42 +144,47 @@ export class TeamMemberService {
       throw new BusinessException('邀请码无效', ErrorCodeEnum.NOT_FOUND);
     }
     this.rejectIfUnusable(invite);
-    // 原子扣减：where 携带限次+未吊销+未过期全部守卫，扣减即激活凭证
-    const claimed = await this.prisma.teamInvite.updateMany({
-      where: {
-        id: invite.id,
-        uses: { lt: invite.maxUses },
-        revokedAt: null,
-        expiresAt: { gt: new Date() },
-      },
-      data: { uses: { increment: 1 } },
-    });
-    if (claimed.count === 0) {
-      // 竞态败者（额度被并发取尽）或状态刚变——按现值精确归因
-      const fresh = await this.prisma.teamInvite.findUnique({
-        where: { id: invite.id },
+    const { member, ak } = await this.prisma.$transaction(async (tx) => {
+      // 原子扣减：where 携带限次+未吊销+未过期全部守卫，扣减即激活凭证
+      const claimed = await tx.teamInvite.updateMany({
+        where: {
+          id: invite.id,
+          uses: { lt: invite.maxUses },
+          revokedAt: null,
+          expiresAt: { gt: new Date() },
+        },
+        data: { uses: { increment: 1 } },
       });
-      this.rejectIfUnusable(fresh);
-      throw BusinessException.of(
-        '邀请码使用次数已达上限',
-        ErrorCodeEnum.FORBIDDEN,
-      );
-    }
-    const ak = `tsm-${randomBytes(32).toString('hex')}`;
-    const member = await this.prisma.teamMember.create({
-      data: {
-        displayName,
-        role: 'member',
-        akHash: sha256Hex(ak),
-        status: 'active',
-        createdBy: `invite:${invite.id}`,
-      },
+      if (claimed.count === 0) {
+        // 竞态败者（额度被并发取尽）或状态刚变——按现值精确归因
+        const fresh = await tx.teamInvite.findUnique({
+          where: { id: invite.id },
+        });
+        this.rejectIfUnusable(fresh);
+        throw BusinessException.of(
+          '邀请码使用次数已达上限',
+          ErrorCodeEnum.FORBIDDEN,
+        );
+      }
+      const issuedAk = `tsm-${randomBytes(32).toString('hex')}`;
+      const created = await tx.teamMember.create({
+        data: {
+          displayName,
+          role: 'member',
+          akHash: sha256Hex(issuedAk),
+          status: 'active',
+          createdBy: `invite:${invite.id}`,
+        },
+      });
+      await tx.memberActionLog.create({
+        data: {
+          memberId: created.id,
+          action: 'join',
+          detail: `displayName=${displayName};inviteId=${invite.id}`,
+        },
+      });
+      return { member: created, ak: issuedAk };
     });
-    await this.logAction(
-      member.id,
-      'join',
-      `displayName=${displayName};inviteId=${invite.id}`,
-    );
     return { memberId: member.id, ak };
   }
 

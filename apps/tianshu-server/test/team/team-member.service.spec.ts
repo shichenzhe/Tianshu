@@ -4,6 +4,7 @@
 // 库存与日志无明文 ak/code（R45/R59）。真临时库照 createTestDb 先例；
 // status=revoked 与 note 等服务层不产出的状态经直插库构造（旁路防御面）。
 import { createHash, randomUUID } from 'node:crypto';
+import { Prisma } from '@prisma/client';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { createTestDb, type TestDb } from '../support/test-db';
@@ -283,6 +284,73 @@ describe('TeamMemberService（一线团队鉴权 spec 2026-11-28）', () => {
       await expect(
         svc.joinByInvite(`tsi-${'9'.repeat(64)}`, '路人'),
       ).rejects.toBeInstanceOf(BusinessException);
+    });
+
+    it('join 建行失败整体回滚：uses 不烧号、无孤儿行（事务边界钉住）', async () => {
+      const { code } = await svc.createInviteCode({ maxUses: 3 });
+      const inviteBefore = await db.prisma.teamInvite.findFirst({
+        where: { codeHash: sha256Hex(code) },
+      });
+      const membersBefore = await db.prisma.teamMember.count();
+      const logsBefore = await db.prisma.memberActionLog.count();
+      // 注入 member.create 失败：PrismaService 构造期 Proxy 的 get-trap 对
+      // 自有属性直通 engineClient——spy db.prisma.$transaction 拦不到调用，
+      // 须 spy engineClient 本尊；tx 客户端经 Proxy 换掉 teamMember.create
+      const engine = (
+        db.prisma as unknown as {
+          engineClient: {
+            $transaction: (
+              cb: (tx: Prisma.TransactionClient) => Promise<unknown>,
+            ) => Promise<unknown>;
+          };
+        }
+      ).engineClient;
+      // bind 在 strictBindCallApply 关闭态返回 any（eslint no-unsafe-call 源），
+      // 断言钉回结构面
+      const originalTx = engine.$transaction.bind(
+        engine,
+      ) as typeof engine.$transaction;
+      const spy = jest
+        .spyOn(engine, '$transaction')
+        .mockImplementationOnce((cb) => {
+          const rejectedCreate = () =>
+            Promise.reject(new Error('模拟 member.create 失败'));
+          return originalTx(async (tx) => {
+            const brokenTeamMember = new Proxy(tx.teamMember, {
+              get(target, prop, receiver) {
+                if (prop === 'create') {
+                  return rejectedCreate;
+                }
+                return Reflect.get(target, prop, receiver) as unknown;
+              },
+            });
+            const tampered = new Proxy(tx, {
+              get(target, prop, receiver) {
+                return prop === 'teamMember'
+                  ? brokenTeamMember
+                  : (Reflect.get(target, prop, receiver) as unknown);
+              },
+            });
+            return cb(tampered);
+          });
+        });
+      try {
+        await expect(svc.joinByInvite(code, '回滚者')).rejects.toThrow(
+          '模拟 member.create 失败',
+        );
+      } finally {
+        spy.mockRestore();
+      }
+      // 事务回滚钉住：扣减随建行失败一并撤销（烧号清零）
+      const inviteAfter = await db.prisma.teamInvite.findFirst({
+        where: { codeHash: sha256Hex(code) },
+      });
+      expect(inviteAfter!.uses).toBe(inviteBefore!.uses);
+      expect(await db.prisma.teamMember.count()).toBe(membersBefore);
+      expect(await db.prisma.memberActionLog.count()).toBe(logsBefore);
+      // 回滚后额度完好——重试 join 成功
+      const retry = await svc.joinByInvite(code, '重试者');
+      expect(retry.memberId).toBeTruthy();
     });
   });
 

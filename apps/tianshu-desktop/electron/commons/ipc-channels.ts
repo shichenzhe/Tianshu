@@ -500,6 +500,18 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:uiOpenSession",
   "server:uiNotify",
   "server:uiOpenRoute",
+  // 团队通道（一线团队鉴权批 T5，spec §4）：team/* 九端点透传——读面
+  // GET 三通道（info/members/activity）+ 写面 POST 六通道（claim/join/
+  // invites 签发吊销/成员吊销改名）；owner-only 门禁在被控端守卫链
+  "server:teamInfo",
+  "server:teamMemberList",
+  "server:teamActivity",
+  "server:teamClaimOwner",
+  "server:teamJoin",
+  "server:teamInviteCreate",
+  "server:teamInviteRevoke",
+  "server:teamMemberRevoke",
+  "server:teamMemberRename",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

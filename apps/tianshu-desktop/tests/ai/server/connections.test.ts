@@ -65,6 +65,10 @@ import {
 } from "../../../electron/domains/server/connections";
 import { registerServerIpc } from "../../../electron/domains/server/ipc";
 import { HANDSHAKE_PREFIX } from "../../../electron/domains/server/supervisor";
+import {
+  TransportBase,
+  type TransportRequestResult,
+} from "../../../electron/domains/server/transport";
 
 /** option 表内存实现装配（每用例重置行与调用记录） */
 function resetOptionTable(): void {
@@ -121,6 +125,11 @@ class FakeFace {
   /** 运行会话三端点收到的路径与请求体（Task 9 透传断言用） */
   public readonly runSessionRequests: Array<{ path: string; body: unknown }> =
     [];
+  /** 团队通道收到的第二头与 query 串（团队批 T5 透传断言用） */
+  public readonly teamRequests: Array<{
+    path: string;
+    member: string | string[] | undefined;
+  }> = [];
   private constructor(
     private readonly server: http.Server,
     public token: string | null,
@@ -179,6 +188,31 @@ class FakeFace {
             // 批3B：协议版本上报（testConnection 结果透传）
             protocolVersion: 1,
           });
+          return;
+        }
+        // 团队面（团队批 T5）：记第二头与 query 串，供成员 AK 透传断言
+        if (
+          req.method === "GET" &&
+          (req.url?.startsWith("/team/info") ||
+            req.url?.startsWith("/team/activity"))
+        ) {
+          face.teamRequests.push({
+            path: req.url!,
+            member: req.headers["x-tianshu-member"],
+          });
+          if (req.url.startsWith("/team/info")) {
+            reply(res, 200, { claimed: true, role: "owner" });
+          } else {
+            reply(res, 200, [
+              {
+                id: "log-1",
+                memberId: "m-owner",
+                action: "claimOwner",
+                detail: null,
+                createdAt: "2026-11-28T00:00:00.000Z",
+              },
+            ]);
+          }
           return;
         }
         if (req.method === "POST" && req.url?.startsWith("/session/query")) {
@@ -801,7 +835,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("80 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("89 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -890,6 +924,15 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:skillsQuery",
         "server:skillsRead",
         "server:skillsSetEnabled",
+        "server:teamActivity",
+        "server:teamClaimOwner",
+        "server:teamInfo",
+        "server:teamInviteCreate",
+        "server:teamInviteRevoke",
+        "server:teamJoin",
+        "server:teamMemberList",
+        "server:teamMemberRename",
+        "server:teamMemberRevoke",
         "server:testConnection",
         "server:uiNotify",
         "server:uiOpenRoute",
@@ -1173,4 +1216,154 @@ describe("保存即建链 + 启动恢复（2026-11-09 激活死锁修复）", ()
     await registry.saveConnection(DIRECT_CONFIG); // 只存不激活
     await expect(restoreActiveConnection(registry)).resolves.toBeUndefined();
   });
+});
+
+describe("连接成员 AK（memberAk，团队批 T5 R58）", () => {
+  /** 零副作用 transport 替身：捕获 transportFactory 收到的 options */
+  class StubTransport extends TransportBase {
+    public readonly options: ConnectionConfig;
+    constructor(options: ConnectionConfig) {
+      super();
+      this.options = options;
+      this.setState("closed");
+    }
+    async request(): Promise<TransportRequestResult> {
+      throw new Error("stub transport 不发请求");
+    }
+    close(): void {
+      /* 无资源 */
+    }
+  }
+
+  function newCapturingRegistry(): {
+    registry: ConnectionRegistry;
+    created: StubTransport[];
+  } {
+    const created: StubTransport[] = [];
+    const registry = new ConnectionRegistry({
+      transportFactory: (options) => {
+        const stub = new StubTransport(options);
+        created.push(stub);
+        return stub;
+      },
+    });
+    registries.push(registry);
+    return { registry, created };
+  }
+
+  it("direct/relay 连接行均收 memberAk；CRUD 透传（save 白名单、list 回读）", async () => {
+    const registry = newRegistry();
+    const direct = await registry.saveConnection({
+      ...DIRECT_CONFIG,
+      memberAk: "tsm-direct-ak",
+    });
+    expect(direct.connections[0].memberAk).toBe("tsm-direct-ak");
+    // R58 与 token 同层持久化：安全批 D1 密封链同列——落表 enc:v1 信封
+    const persistedDirect = readPersistedShape()
+      .connections[0] as ConnectionConfig;
+    expect(persistedDirect.memberAk).toMatch(/^enc:v1:/);
+    expect(persistedDirect.memberAk).not.toContain("tsm-direct-ak");
+    // list 回读透明解封
+    const reread = (await registry.list()).connections[0];
+    expect(reread.memberAk).toBe("tsm-direct-ak");
+
+    // relay 连接同面（AK 换发链不受影响——spread 透传）
+    const relay = await registry.saveConnection({
+      id: "conn-r",
+      name: "中继",
+      mode: "relay",
+      relayUrl: "ws://127.0.0.1:1/ws",
+      relayToken: "rt",
+      connectionId: "inst-r",
+      memberAk: "tsm-relay-ak",
+    });
+    expect(relay.connections.find((c) => c.id === "conn-r")?.memberAk).toBe(
+      "tsm-relay-ak",
+    );
+    const persistedRelay = readPersistedShape().connections.find(
+      (c) => c.id === "conn-r",
+    ) as ConnectionConfig;
+    expect(persistedRelay.memberAk).toMatch(/^enc:v1:/);
+
+    // 空串不落行（validateConfig 收口——与 token 家族同口径）
+    await registry.saveConnection({ ...DIRECT_CONFIG, memberAk: "" });
+    expect(
+      readPersistedShape().connections.find((c) => c.id === DIRECT_CONFIG.id)
+        ?.memberAk,
+    ).toBeUndefined();
+  });
+
+  it("transport options 穿透：direct/relay 建链 options 均携 memberAk", async () => {
+    const { registry, created } = newCapturingRegistry();
+    await registry.saveConnection({ ...DIRECT_CONFIG, memberAk: "tsm-ak-1" });
+    expect(created.at(-1)?.options.memberAk).toBe("tsm-ak-1");
+    await registry.saveConnection({
+      id: "conn-r2",
+      name: "中继",
+      mode: "relay",
+      relayUrl: "ws://127.0.0.1:1/ws",
+      relayToken: "rt",
+      connectionId: "inst-r2",
+      memberAk: "tsm-ak-2",
+    });
+    expect(created.at(-1)?.options.memberAk).toBe("tsm-ak-2");
+    // 不带 memberAk 的连接：options 无该键（未注册连接语义不变）
+    await registry.saveConnection({ ...DIRECT_CONFIG, id: "conn-plain" });
+    expect(
+      "memberAk" in (created.at(-1)!.options as Record<string, unknown>),
+    ).toBe(false);
+  });
+
+  it("server:team* 通道接线：GET 读面携第二头直达被控端（remoteGetHandler）", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+        memberAk: "tsm-ak-header",
+      });
+      await untilConnState(registry, "conn-1", "connected");
+      registerServerIpc(registry);
+      const handlers = vi.mocked(ipcMain.handle).mock.calls;
+      const invokeChannel = async (channel: string, ...rest: unknown[]) => {
+        const handler = handlers.find((c) => c[0] === channel)?.[1] as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        expect(handler).toBeTruthy();
+        return handler({}, ...rest);
+      };
+      // GET /team/info：双头并存在场（Bearer + x-tianshu-member）
+      const info = (await invokeChannel("server:teamInfo", null, "conn-1")) as {
+        body: { data: { claimed: boolean; role: string } };
+      };
+      expect(info.body.data).toEqual({ claimed: true, role: "owner" });
+      expect(face.teamRequests[0]?.member).toBe("tsm-ak-header");
+      // GET /team/activity?limit=50：query 对象 → URL query 串
+      await invokeChannel("server:teamActivity", { limit: 50 }, "conn-1");
+      expect(
+        face.teamRequests.find((r) => r.path.startsWith("/team/activity"))
+          ?.path,
+      ).toBe("/team/activity?limit=50");
+    } finally {
+      await face.kill();
+    }
+  });
+
+  /** 轮询连接视图状态（SSE 建连是真实异步——50ms 步进至 deadline） */
+  async function untilConnState(
+    registry: ConnectionRegistry,
+    id: string,
+    state: string,
+    timeoutMs = 3_000,
+  ): Promise<boolean> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const view = (await registry.list()).connections.find((c) => c.id === id);
+      if (view?.state === state) return true;
+      if (Date.now() > deadline) return false;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
 });

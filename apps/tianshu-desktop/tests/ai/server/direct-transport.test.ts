@@ -27,6 +27,8 @@ function sseFrame(type: string, payload: unknown): string {
 /** 假被控端（server-face 契约子集）；heartbeat 关 = 发完首帧沉默 */
 class FakeFace {
   readonly connectedSent: number[] = [];
+  /** 团队批 T5：收到的 x-tianshu-member 第二头（undefined=未设） */
+  readonly memberHeaders: Array<string | string[] | undefined> = [];
   private readonly sseStreams = new Set<http.ServerResponse>();
   private constructor(private readonly server: http.Server) {}
 
@@ -68,6 +70,7 @@ class FakeFace {
         res.end(JSON.stringify({ code: "4010", success: false, data: null }));
         return;
       }
+      holder.face!.memberHeaders.push(req.headers["x-tianshu-member"]);
       if (req.method === "GET" && req.url?.startsWith("/event")) {
         streamSse(req, res, opts);
         return;
@@ -354,6 +357,43 @@ describe("DirectTransport（本机假被控端）", () => {
       await face.kill();
     }
   }, 10_000);
+
+  it("成员身份第二头（团队批 T5，R45/R58）：memberAk 在场随请求携 x-tianshu-member；缺省不设", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port);
+    const transport = new DirectTransport({
+      baseUrl: `http://127.0.0.1:${port}`,
+      token: TOKEN,
+      memberAk: "tsm-ak-header",
+    });
+    try {
+      await waitFor(() => transport.state === "connected");
+      // GET info 与 POST session/query 均双头并存在场
+      await transport.request("GET", "info");
+      await transport.request("POST", "session/query", { page: 1 });
+      expect(face.memberHeaders.length).toBeGreaterThanOrEqual(2);
+      expect(face.memberHeaders.every((h) => h === "tsm-ak-header")).toBe(true);
+      transport.close();
+
+      // 缺省（无 memberAk）：头不设——未注册连接两向降级零噪音
+      const plainPort = await reservePort();
+      const plain = await FakeFace.start(plainPort);
+      const plainTransport = new DirectTransport({
+        baseUrl: `http://127.0.0.1:${plainPort}`,
+        token: TOKEN,
+      });
+      try {
+        await waitFor(() => plainTransport.state === "connected");
+        await plainTransport.request("GET", "info");
+        expect(plain.memberHeaders.every((h) => h === undefined)).toBe(true);
+        plainTransport.close();
+      } finally {
+        await plain.kill();
+      }
+    } finally {
+      await face.kill();
+    }
+  }, 10000);
 
   it("SSE 解析容错：注释行忽略、单 chunk 多帧逐帧分发", async () => {
     const port = await reservePort();

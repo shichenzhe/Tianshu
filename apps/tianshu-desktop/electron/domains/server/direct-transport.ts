@@ -22,6 +22,10 @@ export interface DirectTransportOptions {
   /** 被控端基址（http://host:port，尾斜杠归一） */
   baseUrl: string;
   token: string;
+  /** 成员身份 AK（一线团队鉴权批 T5，R45/R58）：在场即随请求携第二头
+   *  x-tianshu-member（Authorization 专留静态 token，双凭证并存在场）；
+   *  缺省/空串不设头=未注册连接（两向降级零噪音） */
+  memberAk?: string;
   /** SSE 无入站字节判死窗口（默认 60s；测试注入缩短） */
   idleTimeoutMs?: number;
   /** 重连退避基数/封顶（默认 1s / 30s） */
@@ -54,7 +58,12 @@ export class DirectTransport extends TransportBase {
   constructor(options: DirectTransportOptions) {
     super();
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.headers = { authorization: `Bearer ${options.token}` };
+    // 团队批 T5：成员身份第二头（R45）——Authorization 专留静态 token；
+    // 空串归缺省不设键（未注册连接语义）
+    this.headers = {
+      authorization: `Bearer ${options.token}`,
+      ...(options.memberAk ? { "x-tianshu-member": options.memberAk } : {}),
+    };
     this.idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
     this.reconnectBaseMs = options.reconnectBaseMs ?? DEFAULT_RECONNECT_BASE_MS;
     this.reconnectMaxMs = options.reconnectMaxMs ?? DEFAULT_RECONNECT_MAX_MS;

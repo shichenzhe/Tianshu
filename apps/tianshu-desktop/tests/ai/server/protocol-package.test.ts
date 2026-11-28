@@ -313,6 +313,19 @@ describe("@tianshu/protocol 协议包", () => {
         toggleFavorite: "artifact/toggleFavorite",
         read: "artifact/read",
       },
+      // 团队批 T5（2026-11-28）：team/* 九端点（无头端专属——桌面被控面
+      // 不实现不报；控制端 remoteHandler/remoteGetHandler 引常量）
+      team: {
+        claimOwner: "team/claim-owner",
+        join: "team/join",
+        info: "team/info",
+        members: "team/members",
+        activity: "team/activity",
+        invites: "team/invites",
+        inviteRevoke: "team/invites/revoke",
+        memberRevoke: "team/members/revoke",
+        memberRename: "team/members/rename",
+      },
     });
   });
 

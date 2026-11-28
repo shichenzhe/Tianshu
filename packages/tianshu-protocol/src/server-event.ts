@@ -574,6 +574,21 @@ export const ENDPOINTS = {
     toggleFavorite: "artifact/toggleFavorite",
     read: "artifact/read",
   },
+  // 一线团队鉴权批（2026-11-28 T5）：team/* 九端点（无头端专属——桌面
+  // 被控面无成员概念不实现不报；控制端 remoteHandler/remoteGetHandler
+  // 引本常量，键漂移编译期红）。路径以 tianshu-server team.controller
+  // 实际路由为准；GET 读面三段（info/members/activity）+ 写面 POST 六段
+  team: {
+    claimOwner: "team/claim-owner",
+    join: "team/join",
+    info: "team/info",
+    members: "team/members",
+    activity: "team/activity",
+    invites: "team/invites",
+    inviteRevoke: "team/invites/revoke",
+    memberRevoke: "team/members/revoke",
+    memberRename: "team/members/rename",
+  },
 } as const;
 
 /** provider/delete 载荷（批量删除，与 save upsert 数组语义对称）：

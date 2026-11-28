@@ -3,7 +3,9 @@
  * 「主机」页（T17/T18；HD-P2c/P3b/P3d 收敛）：连接管理为主体——
  * 无编排能力时列表居中独占（HD-P3d 去冗余：详情卡/上下文条与列表行
  * 三重重复信息全删）；选中无头端（capabilities 含 graph）才展开右栏
- * 编排遥控（GraphPanel + AutomationPanel——单 UI 无等价物）。会话/
+ * 编排遥控（GraphPanel + AutomationPanel——单 UI 无等价物）。团队批
+ * T5：上报含 team 能力的连接挂成员管理面板（TeamPanel——teamInfo 探测
+ * 驱动五态，两布局各有挂点）。会话/
  * 聊天与模型配置遥控已由单 UI（HostSwitcher + api 主机路由 +
  * providerSave 写面）取代。capability 判定用连接运行时上报值，勿
  * import CAPABILITIES 常量做客户端判定。
@@ -21,6 +23,7 @@ import { CONNECTIONS_QUERY_KEY } from "../components/ConnectionDialog";
 import E2eFingerprintCard from "../components/E2eFingerprintCard";
 import GraphPanel from "../components/GraphPanel";
 import AutomationPanel from "../components/AutomationPanel";
+import TeamPanel from "../components/TeamPanel";
 import BridgeApprovalCard from "../components/BridgeApprovalCard";
 import MonitorSummaryCard from "../components/MonitorSummaryCard";
 import { usePageHeader } from "@/components/layout/page-header.store";
@@ -56,6 +59,9 @@ export default function ServerConsoleView() {
   const monitorCapable = (selectedConnection?.capabilities ?? []).includes(
     "monitor",
   );
+  // 团队成员管理面门控（团队批 T5）：连接运行时上报含 team 才挂面板
+  // （无头端专属能力；无 team 能力入口全隐——面板内再由 teamInfo 分五态）
+  const teamCapable = (selectedConnection?.capabilities ?? []).includes("team");
 
   // 重连全量刷新（spec §13 项 2）：server.connected 下发渲染层——连接态
   // 即时刷新（免等 5s 轮询；会话/消息缓存失效重取在 HostSwitcher 侧承接）
@@ -106,6 +112,9 @@ export default function ServerConsoleView() {
               ) : null}
               <GraphPanel connId={selectedConnId} />
               <AutomationPanel connId={selectedConnId} />
+              {teamCapable && selectedConnection ? (
+                <TeamPanel connection={selectedConnection} />
+              ) : null}
             </div>
           </>
         ) : (
@@ -118,6 +127,9 @@ export default function ServerConsoleView() {
             ) : null}
             {monitorCapable && selectedConnId ? (
               <MonitorSummaryCard connId={selectedConnId} />
+            ) : null}
+            {teamCapable && selectedConnection ? (
+              <TeamPanel connection={selectedConnection} />
             ) : null}
             <ConnectionList
               variant="page"

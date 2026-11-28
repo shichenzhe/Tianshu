@@ -8,6 +8,8 @@
  * direct token 同口径掩码显示），必填与 URL 形态校验（与主进程
  * validateConfig 同口径——渲染层先拦，主进程兜底），「测试连接」用当前表单
  * 草稿走临时 transport（不落库）；保存走 server:connectionSave。
+ * 成员身份 AK（团队批 T5 R58）：双模式通用可选字段，缺省=未注册连接
+ * （团队入口隐藏）；认领/加入成功后由 TeamPanel 自动回填。
  */
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -62,6 +64,9 @@ interface ConnectionDraft {
   adminUrl: string;
   akId: string;
   akSecret: string;
+  /** 成员身份 AK（团队批 T5 R58）：可选，缺省=未注册连接（团队入口
+   *  隐藏）；认领/加入成功后面板自动回填 */
+  memberAk: string;
   fingerprint: string;
   e2eMode: ConnectionE2eMode;
 }
@@ -79,6 +84,7 @@ const EMPTY_DRAFT: ConnectionDraft = {
   adminUrl: "",
   akId: "",
   akSecret: "",
+  memberAk: "",
   fingerprint: "",
   e2eMode: "auto",
 };
@@ -98,6 +104,7 @@ function draftFrom(initial: ConnectionConfig | null): ConnectionDraft {
     adminUrl: initial.adminUrl ?? "",
     akId: initial.akId ?? "",
     akSecret: initial.akSecret ?? "",
+    memberAk: initial.memberAk ?? "",
     fingerprint: initial.fingerprint ?? "",
     e2eMode: initial.e2eMode ?? "auto",
   };
@@ -130,6 +137,9 @@ function draftToConfig(draft: ConnectionDraft): ConnectionConfig {
       config.fingerprint = draft.fingerprint.trim().toLowerCase();
     }
   }
+  // 成员身份 AK（团队批 T5 R58）：双模式通用（团队面在无头端，两承载
+  // 均可达）；可选项——留空 = 未注册连接
+  if (draft.memberAk.trim()) config.memberAk = draft.memberAk.trim();
   return config;
 }
 
@@ -534,6 +544,30 @@ export function ConnectionDialog({
               </p>
             </>
           )}
+          {/* 成员身份 AK（团队批 T5 R58）：双模式通用——认领/邀请码加入
+              成功后由团队成员面板自动回填，通常无需手填 */}
+          <p className="pt-2.5 text-xs font-medium text-muted-foreground">
+            {t("ai:server.connection.groupMember")}
+          </p>
+          <div className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2.5">
+            <Label
+              htmlFor="conn-member-ak"
+              className="whitespace-nowrap text-right"
+            >
+              {t("ai:server.connection.memberAk")}
+            </Label>
+            <Input
+              id="conn-member-ak"
+              data-testid="conn-member-ak"
+              type="password"
+              value={draft.memberAk}
+              onChange={(e) => patch({ memberAk: e.target.value })}
+              placeholder={t("ai:server.connection.memberAkPlaceholder")}
+            />
+          </div>
+          <p className="text-[10px] leading-relaxed text-muted-foreground/80">
+            {t("ai:server.connection.memberAkHint")}
+          </p>
           {error && (
             <p
               data-testid="conn-error"

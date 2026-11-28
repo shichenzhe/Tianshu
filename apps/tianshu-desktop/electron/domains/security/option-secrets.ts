@@ -3,8 +3,9 @@
  * 连接 token 家族的字段级密封——load 时透明解封（旧明文兼容）、save
  * 时加密。信封复用 @tianshu/core crypto-envelope（C1）+ 桌面主密钥。
  *
- * 覆盖：connections 行（token/backupToken/relayToken/akSecret——akSecret
- * 自多租户 T17 控制端连接配置起在列）、serverFace 行（token/relayToken/
+ * 覆盖：connections 行（token/backupToken/relayToken/akSecret/memberAk
+ * ——akSecret 自多租户 T17 控制端连接配置起在列，memberAk 自团队批 T5
+ * R58「与静态 token 同层同惯例」起在列）、serverFace 行（token/relayToken/
  * akSecret）、serverFace.e2eKey 行（静态私钥）、webhook:<graphId> 行
  * （每图 token）。
  */
@@ -16,6 +17,7 @@ const CONNECTION_SECRET_FIELDS = [
   "backupToken",
   "relayToken",
   "akSecret",
+  "memberAk",
 ] as const;
 
 /** 任意 JSON 对象的敏感字段密封（深度 1——这些行均为扁平结构）；泛型

@@ -60,6 +60,9 @@ export interface ConnectionConfig {
   adminUrl?: string;
   akId?: string;
   akSecret?: string;
+  /** 成员身份 AK（团队批 T5 R58）：随连接配置持久化；缺省 = 未注册连接
+   *  （团队面入口隐藏）；claim/join 成功后自动回填 */
+  memberAk?: string;
   /** 被控端 E2E 指纹（hex16；TOFU 首连经用户确认卡钉扎——P0-1 仪式。
    * 仅 relay 模式） */
   fingerprint?: string;

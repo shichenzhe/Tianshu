@@ -64,6 +64,34 @@ function remoteHandler(
     );
 }
 
+/** 远程透传通道工厂（GET 面，团队批 T5 起）：query 对象 → URL query 串
+ * （undefined/null/空串值跳过——缺省语义由被控端钳制）；connId 语义同
+ * POST 面（显式即透传并粘性切换，省略走活动连接） */
+function remoteGetHandler(
+  registry: ConnectionRegistry,
+  wirePath: string,
+): (
+  event: Electron.IpcMainInvokeEvent,
+  query?: unknown,
+  connId?: unknown,
+) => unknown {
+  return (_event, query, connId) => {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries(
+      (query ?? {}) as Record<string, unknown>,
+    )) {
+      if (value === undefined || value === null || value === "") continue;
+      search.append(key, String(value));
+    }
+    const queryString = search.toString();
+    return registry.request(
+      typeof connId === "string" && connId ? connId : null,
+      "GET",
+      queryString ? `${wirePath}?${queryString}` : wirePath,
+    );
+  };
+}
+
 /** Application 构造期装配（幂等由 ipcMain "second handler" 报错保障，
  * server-face/ipc 同款口径）；测试可注入独立注册表实例 */
 export function registerServerIpc(
@@ -639,6 +667,46 @@ export function registerServerIpc(
   ipcMain.handle(
     "server:uiOpenRoute",
     remoteHandler(registry, ENDPOINTS.ui.openRoute),
+  );
+  // —— 团队通道（一线团队鉴权批 T5，spec §4）：读面 GET 三通道
+  //   （info/members/activity——remoteGetHandler query 串）+ 写面 POST
+  //   六通道；owner-only 门禁在被控端守卫链（非 owner 403、无 AK 401
+  //   直出真实状态码），控制端原样透传不二次判权 ——
+  ipcMain.handle(
+    "server:teamInfo",
+    remoteGetHandler(registry, ENDPOINTS.team.info),
+  );
+  ipcMain.handle(
+    "server:teamMemberList",
+    remoteGetHandler(registry, ENDPOINTS.team.members),
+  );
+  ipcMain.handle(
+    "server:teamActivity",
+    remoteGetHandler(registry, ENDPOINTS.team.activity),
+  );
+  ipcMain.handle(
+    "server:teamClaimOwner",
+    remoteHandler(registry, ENDPOINTS.team.claimOwner),
+  );
+  ipcMain.handle(
+    "server:teamJoin",
+    remoteHandler(registry, ENDPOINTS.team.join),
+  );
+  ipcMain.handle(
+    "server:teamInviteCreate",
+    remoteHandler(registry, ENDPOINTS.team.invites),
+  );
+  ipcMain.handle(
+    "server:teamInviteRevoke",
+    remoteHandler(registry, ENDPOINTS.team.inviteRevoke),
+  );
+  ipcMain.handle(
+    "server:teamMemberRevoke",
+    remoteHandler(registry, ENDPOINTS.team.memberRevoke),
+  );
+  ipcMain.handle(
+    "server:teamMemberRename",
+    remoteHandler(registry, ENDPOINTS.team.memberRename),
   );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——

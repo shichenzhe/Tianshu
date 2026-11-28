@@ -76,6 +76,10 @@ export interface ConnectionConfig {
   adminUrl?: string;
   akId?: string;
   akSecret?: string;
+  /** 成员身份 AK（一线团队鉴权批 T5，R58）：随连接配置持久化（与静态
+   *  token 同层同惯例——密封落表）；transport 每请求携第二头/帧字段，
+   *  缺省 = 未注册连接（团队面 401/无 role，入口降级） */
+  memberAk?: string;
   local?: boolean;
 }
 
@@ -356,6 +360,11 @@ function validateConfig(raw: unknown): ConnectionConfig {
   if (typeof candidate.backupToken === "string" && candidate.backupToken) {
     config.backupToken = candidate.backupToken;
   }
+  // 成员身份 AK 透传（团队批 T5 R58）：双模式通用（团队面在无头端，
+  // direct/relay 承载均可达）；空串归缺省=未注册连接
+  if (typeof candidate.memberAk === "string" && candidate.memberAk.trim()) {
+    config.memberAk = candidate.memberAk.trim();
+  }
   if (candidate.local === true) config.local = true;
   return config;
 }
@@ -374,12 +383,16 @@ const defaultTransportFactory: TransportFactory = (config) =>
         relayUrl: config.relayUrl!,
         relayToken: config.relayToken!,
         connectionId: config.connectionId!,
+        // 成员身份 AK（团队批 T5 R58 接线）：req 帧字段承载，缺省帧不带键
+        memberAk: config.memberAk,
         fingerprint: config.fingerprint,
         e2eMode: config.e2eMode,
       })
     : new DirectTransport({
         baseUrl: config.baseUrl!,
         token: config.token ?? "",
+        // 双头并存在场（R45）：Authorization 静态 token + x-tianshu-member
+        memberAk: config.memberAk,
       });
 
 /** AK 凭证失效占位 transport（T17）：无凭证不裸连 relay（鉴权语义），

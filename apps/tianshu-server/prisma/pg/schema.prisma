@@ -575,3 +575,47 @@ model MemberActionLog {
   @@index([createdAt(sort: Desc)])
   @@index([memberId])
 }
+
+// 中心共享用例（四期二线 spec 2026-11-28）：多人共同维护的团队用例库主行。
+// baseUrl 必带（R73——goto 相对址解析基准，任何端可正确重放的前提）；
+// description 列名对齐桌面 testCase（不另造 note）；stepsJson 与桌面
+// UitestStep 同构单份（@tianshu/core 为准，不 fork 步骤模型）；
+// version 乐观锁（update/rollback 条件更新恰一行，409 归因）；
+// editingMemberId/editingSince 软锁租约（R63 非排他，TTL 90s 心跳续期，
+// 惰性过期——读写路径按 editingSince 与 now 比对判定，无定时器）；
+// createdBy/lastModified 语义列存 memberId，displayName 经 TeamMember 表取回。
+// 无外键（relationMode=prisma），删除级联版本快照在 service 层维护
+model CentralTestCase {
+  id                     String   @id @default(uuid())
+  name                   String
+  baseUrl                String
+  description            String?
+  stepsJson              String
+  tagsJson               String?
+  version                Int      @default(1)
+  createdByMemberId      String
+  lastModifiedByMemberId String
+  lastModifiedAt         DateTime @default(now())
+  editingMemberId        String? // 软锁租约持有人（memberId）
+  editingSince           DateTime? // 租约取得/心跳续期时间
+  createdAt              DateTime @default(now())
+  updatedAt              DateTime @updatedAt // 内容面更新时间（租约裸 UPDATE 不连带）
+
+  @@index([lastModifiedAt])
+}
+
+// 中心用例版本快照（R66 全量快照）：append-only 历史只增不改；回滚=以目标版
+// 快照为新 version 追加（乐观锁同 update，R71）；快照小不设保留上限（YAGNI）。
+// caseId → CentralTestCase.id 无外键（级联硬删在 service 层）
+model CentralTestCaseVersion {
+  id                 String   @id @default(uuid())
+  caseId             String // → CentralTestCase.id
+  version            Int
+  name               String
+  baseUrl            String
+  stepsJson          String
+  modifiedByMemberId String
+  modifiedAt         DateTime @default(now())
+
+  @@index([caseId, version])
+}

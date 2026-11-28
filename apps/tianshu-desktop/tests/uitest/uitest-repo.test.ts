@@ -983,7 +983,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
       }),
     ).resolves.toEqual({ caseId: 42, created: true });
     expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
-      where: { userId: UID, centralId: "ct-9" },
+      where: { userId: UID, workspaceId: 7, centralId: "ct-9" },
     });
     expect(prismaStub.testCase.create).toHaveBeenCalledWith({
       data: {
@@ -1004,37 +1004,100 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
-  it("upsertCentralCache：已有 centralId 行 → 仅刷新五字段（id 稳定、enabled/credentialId/storageStateRelPath/centralId 不入 data），created=false", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(
-      makeCaseRow({
-        id: 42,
+  it("upsertCentralCache：已有 centralId 行 → 仅刷新五字段（id 稳定、enabled/credentialId/storageStateRelPath/centralId 不入 data）+ stepsJson 变更先清基线目录（R29 同一单点，评审 I1），created=false", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 42);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({
+          id: 42,
+          centralId: "ct-9",
+          enabled: false,
+          credentialId: 5,
+          stepsJson: "[]",
+        }),
+      );
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 42 }));
+      await expect(
+        UitestRepo.upsertCentralCache(UID, 7, {
+          centralId: "ct-9",
+          name: "下单链路 v2",
+          baseUrl: "https://shop.example.com/v2",
+          description: "中心同步",
+          stepsJson: '[{"kind":"goto","url":"/v2"}]',
+          tagsJson: '["冒烟"]',
+        }),
+      ).resolves.toEqual({ caseId: 42, created: false });
+      expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+        where: { id: 42 },
+        data: {
+          name: "下单链路 v2",
+          baseUrl: "https://shop.example.com/v2",
+          description: "中心同步",
+          stepsJson: '[{"kind":"goto","url":"/v2"}]',
+          tagsJson: '["冒烟"]',
+        },
+      });
+      expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+      expect(existsSync(dir)).toBe(false);
+    });
+  });
+
+  it("upsertCentralCache：刷新 stepsJson 未变 → 基线目录保留、五字段照刷（评审 I1 反向）", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 42);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ id: 42, centralId: "ct-9", stepsJson: "[]" }),
+      );
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 42 }));
+      await UitestRepo.upsertCentralCache(UID, 7, {
         centralId: "ct-9",
-        enabled: false,
-        credentialId: 5,
+        name: "改名不动步骤",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+      });
+      expect(existsSync(dir)).toBe(true);
+      expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+        where: { id: 42 },
+        data: expect.objectContaining({ name: "改名不动步骤" }),
+      });
+    });
+  });
+
+  it("upsertCentralCache：查径 userId+workspaceId+centralId 三键——同 userId 不同 workspace 各自 upsert 互不串行（评审 I2）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    prismaStub.testCase.create.mockResolvedValue({ id: 42 });
+    await UitestRepo.upsertCentralCache(UID, 7, {
+      centralId: "ct-9",
+      name: "ws7 副本",
+      baseUrl: "https://shop.example.com",
+      stepsJson: "[]",
+    });
+    await UitestRepo.upsertCentralCache(UID, 8, {
+      centralId: "ct-9",
+      name: "ws8 副本",
+      baseUrl: "https://shop.example.com",
+      stepsJson: "[]",
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { userId: UID, workspaceId: 7, centralId: "ct-9" },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(2, {
+      where: { userId: UID, workspaceId: 8, centralId: "ct-9" },
+    });
+    // 各 workspace 各建各行（ws8 查不到 ws7 行 → 新建而非静默刷新）
+    expect(prismaStub.testCase.create).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testCase.create).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        data: expect.objectContaining({ workspaceId: 7, centralId: "ct-9" }),
       }),
     );
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 42 }));
-    await expect(
-      UitestRepo.upsertCentralCache(UID, 7, {
-        centralId: "ct-9",
-        name: "下单链路 v2",
-        baseUrl: "https://shop.example.com/v2",
-        description: "中心同步",
-        stepsJson: '[{"kind":"goto","url":"/v2"}]',
-        tagsJson: '["冒烟"]',
+    expect(prismaStub.testCase.create).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        data: expect.objectContaining({ workspaceId: 8, centralId: "ct-9" }),
       }),
-    ).resolves.toEqual({ caseId: 42, created: false });
-    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
-      where: { id: 42 },
-      data: {
-        name: "下单链路 v2",
-        baseUrl: "https://shop.example.com/v2",
-        description: "中心同步",
-        stepsJson: '[{"kind":"goto","url":"/v2"}]',
-        tagsJson: '["冒烟"]',
-      },
-    });
-    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+    );
   });
 
   it("upsertCentralCache 刷新分支：centralId 行不被 R69 拦（直写不经 updateCase）", async () => {

@@ -474,20 +474,24 @@ export default class UitestRepo {
   // R69 自拦）——upsertCentralCache 直写。凭据引用永不出桌面：拉取
   // 建行 credentialId/storageStateRelPath 恒 null（凭据不在中心载荷）
 
-  /** 拉取/同步落库（R68 幂等双用途，T4 编排调用）：按 centralId 查——
+  /** 拉取/同步落库（R68 幂等双用途，T4 编排调用）：按
+   *  userId+workspaceId+centralId 三键查（workspace 收窄，评审 Important
+   *  I1 轮 2026-11-29：两键查径会跨工作空间命中不可见行静默刷新）——
    *  无则新建本地只读缓存行（enabled=true、credentialId=null、
-   *  storageStateRelPath=null、centralId 挂接）；有则仅刷新中心权威五
-   *  字段 name/baseUrl/description/stepsJson/tagsJson——id（引用稳定）、
-   *  enabled/credentialId/storageStateRelPath/centralId 等本地字段不动。
-   *  直写不经 updateCase（R69 会自拦），也不触发清基线（基线对位语义
-   *  由 T4 同步面裁定，repo 层不夹带） */
+   *  storageStateRelPath=null、centralId 挂接、挂当前 workspace）；有则
+   *  仅刷新中心权威五字段 name/baseUrl/description/stepsJson/tagsJson——
+   *  id（引用稳定）、enabled/credentialId/storageStateRelPath/centralId
+   *  等本地字段不动。直写不经 updateCase（R69 会自拦）；清基线照
+   *  updateCase R29 同一单点惯例（同轮评审 Important I1）：刷新 stepsJson
+   *  值变更时先清该用例基线目录再落库——中心同步步骤重排/增删后旧基线
+   *  stepIndex 对位失义，不清则视觉比对幻影失败/假通过 */
   static async upsertCentralCache(
     userId: number,
     workspaceId: number,
     input: CentralCacheInput,
   ): Promise<{ caseId: number; created: boolean }> {
     const existing = await prisma.testCase.findFirst({
-      where: { userId, centralId: input.centralId },
+      where: { userId, workspaceId, centralId: input.centralId },
     });
     const fiveFields = {
       name: input.name,
@@ -510,6 +514,9 @@ export default class UitestRepo {
         select: { id: true },
       });
       return { caseId: row.id, created: true };
+    }
+    if (existing.stepsJson !== input.stepsJson) {
+      await UitestRepo.clearBaselines(existing.id);
     }
     await prisma.testCase.update({
       where: { id: existing.id },

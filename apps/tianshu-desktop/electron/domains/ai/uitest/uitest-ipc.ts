@@ -308,11 +308,13 @@ function requireCentralData<T>(
 }
 
 /** 团队凭据对齐账本（R83 对照值不落库——计划裁定「对齐即时比对，避免
- *  v6 之外再加列」）：teamCredentialId → 本机最近一次对齐到的中心版本。
- *  vaultGet 响应版本在 upsert 落库成功后记账；进程重启清零 → 对照值缺失
- *  一律视为落后走刷新分支（vaultGet 幂等就地刷新，R41 同内容重密封无害
- *  ——宁冗余一次也不冒陈旧登录态）。跨用户无扰：账本值是团队凭据的版本
- *  属性，同机多账号持有同一团队凭据时共享同一真值 */
+ *  v6 之外再加列」）：`${userId}:${teamCredentialId}` → 该用户本机最近
+ *  一次对齐到的中心版本。键含 userId（评审 F-1）：账本值是「机器观察到的
+ *  版本」而非各用户本地行的真值——同机双账号若共享键，后对齐账号会把
+ *  「已最新」快速路径错借给本地行落后的先到账号，静默用陈旧登录态。账本
+ *  在 vaultGet 响应 upsert 落库成功后记账；进程重启清零 → 对照值缺失一律
+ *  视为落后走刷新分支（vaultGet 幂等就地刷新，R41 同内容重密封无害——
+ *  宁冗余一次也不冒陈旧登录态） */
 const alignedTeamVersions = new Map<string, number>();
 
 /** 中心凭据元数据块（R83 caseGet 载荷附带；lastRefreshedAt 不消费——
@@ -342,7 +344,7 @@ async function alignTeamCredential(
   fallbackName: string,
 ): Promise<{ localCredentialId: number | null; skipped: boolean }> {
   const local = await UitestRepo.getCredentialByTeamId(userId, meta.ref);
-  if (local && alignedTeamVersions.get(meta.ref) === meta.version) {
+  if (local && alignedTeamVersions.get(`${userId}:${meta.ref}`) === meta.version) {
     return { localCredentialId: local.id, skipped: false };
   }
   const envelope = await registry.request(
@@ -372,7 +374,7 @@ async function alignTeamCredential(
     sealedBlob: sealed ?? vault.plaintext,
     version: vault.version,
   });
-  alignedTeamVersions.set(meta.ref, vault.version);
+  alignedTeamVersions.set(`${userId}:${meta.ref}`, vault.version);
   return { localCredentialId: upserted.credentialId, skipped: false };
 }
 

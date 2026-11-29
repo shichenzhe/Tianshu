@@ -1246,6 +1246,44 @@ describe("团队凭据对齐 repo（四期四线 T3，spec 2026-11-29 §3）", (
     });
   });
 
+  it("upsertCredentialFromTeam：并发唯一冲突（P2002）→ 重查对手方行转就地刷新（恰一行，created=false）", async () => {
+    prismaStub.credentialRecord.findFirst
+      .mockResolvedValueOnce(null) // 首查未持有
+      .mockResolvedValueOnce({ id: 7, teamCredentialId: "tv-race" }); // 冲突后重查命中
+    prismaStub.credentialRecord.create.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    await expect(
+      UitestRepo.upsertCredentialFromTeam(UID, {
+        teamCredentialId: "tv-race",
+        name: "团队登录态",
+        sealedBlob: "enc:v1:S",
+        version: 1,
+      }),
+    ).resolves.toEqual({ credentialId: 7, created: false });
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledTimes(1);
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 7 },
+      data: { sealedBlob: "enc:v1:S", name: "团队登录态" },
+    });
+  });
+
+  it("upsertCredentialFromTeam：唯一冲突后重查仍无行（异常态）→ 原冲突错误上抛", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    prismaStub.credentialRecord.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    await expect(
+      UitestRepo.upsertCredentialFromTeam(UID, {
+        teamCredentialId: "tv-race2",
+        name: "团队登录态",
+        sealedBlob: "enc:v1:S",
+        version: 1,
+      }),
+    ).rejects.toThrow("Unique constraint failed");
+    expect(prismaStub.credentialRecord.update).not.toHaveBeenCalled();
+  });
+
   it("getCredentialPlaintext：行在场 → openSecret 解封回明文；非本人/不存在 → null 不泄露存在性；解封失败 → null", async () => {
     prismaStub.credentialRecord.findFirst.mockResolvedValueOnce({
       sealedBlob: "enc:v1:AAAA",

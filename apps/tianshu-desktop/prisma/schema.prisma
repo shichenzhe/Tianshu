@@ -674,4 +674,7 @@ model credentialRecord {
   teamCredentialId String? // 团队凭据引用（四期四线：非空=团队派生行，对齐链按此查持有——对齐判定即时比对不落版本）
 
   @@index([userId])
+  // 并发 pull 双 upsert 防重（评审 F-2）：SQLite 唯一索引对 NULL 不冲突
+  // （多行 NULL=本地私有凭据行合法）；v6 迁移同步落 CREATE UNIQUE INDEX
+  @@unique([userId, teamCredentialId])
 }

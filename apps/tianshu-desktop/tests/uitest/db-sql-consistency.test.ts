@@ -351,4 +351,17 @@ describe("prisma schema ↔ v6 upgrade-table.sql teamCredentialId 增量（四�
       "v6",
     );
   });
+
+  it("并发防重唯一索引对齐（评审 F-2）：@@unique([userId, teamCredentialId]) ↔ CREATE UNIQUE INDEX（prisma 默认名 <table>_<列>_key）", () => {
+    expect(
+      v6SqlText.includes(
+        "CREATE UNIQUE INDEX IF NOT EXISTS credentialRecord_userId_teamCredentialId_key ON credentialRecord (userId, teamCredentialId)",
+      ),
+    ).toBe(true);
+    // 清重先于索引（唯一索引落得上——存量重复行会炸 CREATE UNIQUE INDEX）
+    const deletePos = v6SqlText.indexOf("DELETE FROM credentialRecord");
+    const indexPos = v6SqlText.indexOf("CREATE UNIQUE INDEX");
+    expect(deletePos).toBeGreaterThan(-1);
+    expect(indexPos).toBeGreaterThan(deletePos);
+  });
 });

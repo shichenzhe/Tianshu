@@ -268,6 +268,7 @@ export type credentialRecordOrderByWithRelationInput = {
 
 export type credentialRecordWhereUniqueInput = Prisma.AtLeast<{
   id?: number
+  userId_teamCredentialId?: Prisma.credentialRecordUserIdTeamCredentialIdCompoundUniqueInput
   AND?: Prisma.credentialRecordWhereInput | Prisma.credentialRecordWhereInput[]
   OR?: Prisma.credentialRecordWhereInput[]
   NOT?: Prisma.credentialRecordWhereInput | Prisma.credentialRecordWhereInput[]
@@ -279,7 +280,7 @@ export type credentialRecordWhereUniqueInput = Prisma.AtLeast<{
   updatedAt?: Prisma.DateTimeFilter<"credentialRecord"> | Date | string
   lastUsedAt?: Prisma.DateTimeNullableFilter<"credentialRecord"> | Date | string | null
   teamCredentialId?: Prisma.StringNullableFilter<"credentialRecord"> | string | null
-}, "id">
+}, "id" | "userId_teamCredentialId">
 
 export type credentialRecordOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
@@ -392,6 +393,11 @@ export type credentialRecordUncheckedUpdateManyInput = {
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
   teamCredentialId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+}
+
+export type credentialRecordUserIdTeamCredentialIdCompoundUniqueInput = {
+  userId: number
+  teamCredentialId: string
 }
 
 export type credentialRecordCountOrderByAggregateInput = {

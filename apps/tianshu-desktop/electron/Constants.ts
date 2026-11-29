@@ -28,8 +28,8 @@ export class Constants {
   // diffImageRelPath 两 ALTER）
   // v5 = uitest 四期中心用例库（spec 2026-11-28 §2/§3：testCase.centralId
   // 缓存标记一 ALTER——非空=已发布/已拉取只读缓存）
-  // v6 = uitest 四期四线团队凭据 vault（spec 2026-11-29 §3：
-  // credentialRecord.teamCredentialId 一 ALTER——非空=团队派生凭据行，
-  // 拉取/同步对齐链按此查持有）
+  // v6 = uitest 四期四线团队凭据 vault（spec 2026-11-29 §3：credentialRecord
+  // teamCredentialId 一 ALTER + 并发防重唯一索引（清重后 CREATE UNIQUE
+  // INDEX）——非空=团队派生凭据行，拉取/同步对齐链按此查持有）
   static readonly DATABASE_VERSION: number = 6;
 }

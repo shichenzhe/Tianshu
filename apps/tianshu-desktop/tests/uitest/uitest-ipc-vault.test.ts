@@ -720,6 +720,72 @@ describe("uitest:casePullFromTeam 凭据对齐四分支（R83）", () => {
     // 不挂接（不清引用不中断）
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
+
+  it("跨账号（同机双 userId）账本互不干扰（评审 F-1）：账号 3 对齐 v1 后账号 4 未持有仍 vaultGet 新建，各自记账；账号 4 第二拉才走已最新零 vaultGet", async () => {
+    // 三次编排调用序列：U3 拉（未持有）→ U4 拉（未持有——不借 U3 账本快速路径）
+    // → U4 再拉（已持有已最新——零 vaultGet）
+    const credDetail = () =>
+      centralDetail({
+        credential: { ref: "tv-U1", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" },
+      });
+    remoteRequest
+      .mockResolvedValueOnce(OK_ENVELOPE(credDetail()))
+      .mockResolvedValueOnce(OK_ENVELOPE({ plaintext: "PLAIN", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" }))
+      .mockResolvedValueOnce(OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]))
+      .mockResolvedValueOnce(OK_ENVELOPE(credDetail()))
+      .mockResolvedValueOnce(OK_ENVELOPE({ plaintext: "PLAIN", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" }))
+      .mockResolvedValueOnce(OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]))
+      .mockResolvedValueOnce(OK_ENVELOPE(credDetail()));
+    prismaStub.credentialRecord.findFirst
+      .mockResolvedValueOnce(null) // U3 对齐查：未持有
+      .mockResolvedValueOnce(null) // U3 upsert 查径：未持有 → 新建
+      .mockResolvedValueOnce(null) // U4 对齐查：未持有（不共享账本）
+      .mockResolvedValueOnce(null) // U4 upsert 查径：未持有 → 新建
+      .mockResolvedValueOnce({ id: 10, teamCredentialId: "tv-U1" }); // U4 二拉：持有
+    prismaStub.credentialRecord.create
+      .mockResolvedValueOnce({ id: 9 })
+      .mockResolvedValueOnce({ id: 10 });
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(null) // U3 upsert 新建
+      .mockResolvedValueOnce(makeCaseRow({ id: 42 })) // U3 attach
+      .mockResolvedValueOnce(null) // U4 upsert 新建
+      .mockResolvedValueOnce(makeCaseRow({ id: 43 })) // U4 attach
+      .mockResolvedValueOnce(makeCaseRow({ id: 43, centralId: "ct-1" })) // U4 二拉 upsert 刷新
+      .mockResolvedValueOnce(makeCaseRow({ id: 43, credentialId: 10 })); // U4 二拉 attach
+    prismaStub.testCase.create
+      .mockResolvedValueOnce({ id: 42 })
+      .mockResolvedValueOnce({ id: 43 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 43 }));
+
+    await handler("uitest:casePullFromTeam")(undefined, UID, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    expect(remoteCallsByPath("vault/get?id=tv-U1")).toHaveLength(1);
+    await handler("uitest:casePullFromTeam")(undefined, 4, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    // U4 未持有 → 自己的 vaultGet（若账本误共享则此处零调用即红）
+    expect(remoteCallsByPath("vault/get?id=tv-U1")).toHaveLength(2);
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 3, teamCredentialId: "tv-U1" }),
+      select: { id: true },
+    });
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ userId: 4, teamCredentialId: "tv-U1" }),
+      select: { id: true },
+    });
+    await handler("uitest:casePullFromTeam")(undefined, 4, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    // U4 第二拉：自己账本命中 → 零 vaultGet（总调用数不增）
+    expect(remoteCallsByPath("vault/get?id=tv-U1")).toHaveLength(2);
+  });
 });
 
 describe("uitest:caseSyncFromTeam 凭据对齐（与拉取同径）", () => {

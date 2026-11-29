@@ -112,6 +112,8 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
       }>
     ).map((i) => i.name);
     expect(indexes).toContain("credentialRecord_userId_index");
+    // v6 并发防重唯一索引（评审 F-2）：@@unique 默认名 <table>_<列>_key
+    expect(indexes).toContain("credentialRecord_userId_teamCredentialId_key");
     db.exec(
       "INSERT INTO credentialRecord (userId, name, sealedBlob, updatedAt) " +
         "VALUES (7, 'e2e 凭据', 'enc:v1:fake', '2026-11-27 00:00:00')",
@@ -142,5 +144,41 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
     expect(centralId, "v5 重放后 testCase 缺 centralId 列").toBeDefined();
     expect(centralId?.notnull).toBe(0);
     expect(centralId?.dflt_value).toBeNull();
+  });
+});
+
+describe("v6 团队派生行唯一约束真 SQLite 语义（评审 F-2）", () => {
+  it("并发双 upsert 防重：(userId, teamCredentialId) 重复插入炸唯一索引——恰一行", () => {
+    const db = replayV1ToCurrent();
+    const insert = db.prepare(
+      "INSERT INTO credentialRecord (userId, name, sealedBlob, updatedAt, teamCredentialId) " +
+        "VALUES (8, '团队登录态', 'enc:v1:fake', '2026-11-29 00:00:00', 'tv-1')",
+    );
+    expect(insert.run()).toBeTruthy();
+    expect(() => insert.run()).toThrow();
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM credentialRecord WHERE userId = 8 AND teamCredentialId = 'tv-1'",
+        )
+        .get(),
+    ).toEqual({ n: 1 });
+  });
+
+  it("NULL teamCredentialId 不参与唯一冲突：本地私有凭据行多行合法（SQLite 唯一索引 NULL 语义）", () => {
+    const db = replayV1ToCurrent();
+    const insert = db.prepare(
+      "INSERT INTO credentialRecord (userId, name, sealedBlob, updatedAt) " +
+        "VALUES (9, '私有凭据', 'enc:v1:fake', '2026-11-29 00:00:00')",
+    );
+    insert.run();
+    expect(() => insert.run()).not.toThrow();
+    expect(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM credentialRecord WHERE userId = 9 AND teamCredentialId IS NULL",
+        )
+        .get(),
+    ).toEqual({ n: 2 });
   });
 });

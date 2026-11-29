@@ -481,7 +481,10 @@ export default class UitestRepo {
   /** 团队凭据 upsert（R83 对齐链落库，R41 id 不变语义）：按
    *  userId+teamCredentialId 查——无则新建团队派生行；有则就地刷新
    *  sealedBlob/name（id 不变，引用该行的用例下次重放即生效）。version
-   *  仅作调用契约（编排对齐判定即时比对），不落库 */
+   *  仅作调用契约（编排对齐判定即时比对），不落库。并发兜底（评审 F-2）：
+   *  v6 唯一索引 (userId, teamCredentialId) 下并发 pull 双 upsert 的
+   *  findFirst-then-create 竞态由 P2002 唯一冲突捕获转重查——恰一行，
+   *  后到方转就地刷新 */
   static async upsertCredentialFromTeam(
     userId: number,
     input: {
@@ -491,20 +494,30 @@ export default class UitestRepo {
       version: number;
     },
   ): Promise<{ credentialId: number; created: boolean }> {
-    const existing = await prisma.credentialRecord.findFirst({
-      where: { userId, teamCredentialId: input.teamCredentialId },
-    });
-    if (!existing) {
-      const row = await prisma.credentialRecord.create({
-        data: {
-          userId,
-          name: input.name,
-          sealedBlob: input.sealedBlob,
-          teamCredentialId: input.teamCredentialId,
-        },
-        select: { id: true },
+    const findExisting = () =>
+      prisma.credentialRecord.findFirst({
+        where: { userId, teamCredentialId: input.teamCredentialId },
       });
-      return { credentialId: row.id, created: true };
+    let existing = await findExisting();
+    if (!existing) {
+      try {
+        const row = await prisma.credentialRecord.create({
+          data: {
+            userId,
+            name: input.name,
+            sealedBlob: input.sealedBlob,
+            teamCredentialId: input.teamCredentialId,
+          },
+          select: { id: true },
+        });
+        return { credentialId: row.id, created: true };
+      } catch (cause) {
+        if ((cause as { code?: string } | null)?.code !== "P2002") {
+          throw cause;
+        }
+        existing = await findExisting();
+        if (!existing) throw cause;
+      }
     }
     await prisma.credentialRecord.update({
       where: { id: existing.id },

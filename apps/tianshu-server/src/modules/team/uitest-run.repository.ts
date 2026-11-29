@@ -99,7 +99,10 @@ export class UitestRunRepository {
     return { id: row.id };
   }
 
-  /** 落终态（passed/failed/error）+ 计数 + finishedAt：执行核收尾一次性写。 */
+  /** 落终态（passed/failed/error）+ 计数 + finishedAt：执行核收尾一次性写。
+   *  前置状态守卫（T1 评审 minor 收口，T2 派工携带）：仅 running 行可收尾
+   *  （updateMany where 带卫条件——竞态安全）——已终态行的重复 finishRun
+   *  no-op（first finish wins，防中断清理路径与正常收尾竞态覆写终态）。 */
   async finishRun(
     id: string,
     result: {
@@ -110,8 +113,8 @@ export class UitestRunRepository {
       errorText?: string;
     },
   ): Promise<void> {
-    await this.prisma.testRun.update({
-      where: { id },
+    await this.prisma.testRun.updateMany({
+      where: { id, status: 'running' },
       data: {
         status: result.status,
         stepTotal: result.stepTotal,

@@ -1,0 +1,816 @@
+// 四期三线 server 执行（spec 2026-11-29）Task 2：UitestExecutorService 执行器
+// 单测——runOnce happy path（fake browser page 全绿：步骤结果/finishRun 状态/
+// 截图落盘 relPath/绝对 url 导航）/TestRun 行锁后才落（执行前 listRuns 空，
+// R97）/FIFO 串行（前 run 收尾后下个 run 才进 getCase）+ queueDepth 观测/
+// enqueue 同任务 in-flight 去重（含排队中；跨 triggerType 不互斥）/凭据注入
+// （vault.get 被调 + storageState 入 launch；日志/台账/错误路径无明文——
+// Review Focus 4；解封失败匿名降级照跑）/视觉三态（first-run 捕获=passed+
+// 基线落盘按 centralId 键控；size mismatch=failed；截图失败=step error 且基
+// 线不写——Review Focus 2）/中心用例不存在不落行上抛/onModuleInit
+// failStaleRunning 启动扫行（"进程重启中断"）。fake page 替身照
+// @tianshu/core runner.test.ts / playwright-driver.test.ts 先例（结构化 mock，
+// 不起真浏览器——真浏览器面留 T5 E2E）；browser-supply 解析链（env 命中/
+// cached 真实 fs 命中/下载失败降级 channel）随文件尾 describe 钉住。
+// 运行时桩（fake page/launch/fetch）窄面结构类型引出 require-await 与
+// unsafe-return/call——照 test/core/graph-checkpoint-store.spec.ts 先例
+// 文件级熄灭（本仓既有告警姿态：no-unsafe-assignment 仍留 warn）。
+/* eslint-disable @typescript-eslint/require-await */
+/* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call */
+import { Logger } from '@nestjs/common';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { PNG } from 'pngjs';
+import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { CentralCaseService } from 'src/modules/team/central-case.service';
+import { UitestRunRepository } from 'src/modules/team/uitest-run.repository';
+import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
+import {
+  resolveBrowserSupply,
+  type BrowserLaunchOptions,
+} from 'src/modules/team/uitest-browser-supply';
+import type { VaultService } from 'src/modules/team/vault.service';
+import type { PlaywrightPageLike } from '@tianshu/core';
+import { createTestDb, type TestDb } from '../support/test-db';
+
+// —— fake browser page 替身（runner.test.ts / playwright-driver.test.ts 先例）——
+
+/** 页行为注入面（按用例覆写截图/导航/动作失败；缺省全绿） */
+interface PageBehavior {
+  screenshot?: (opts?: { fullPage?: boolean }) => Promise<Buffer>;
+  goto?: (url: string, options?: { timeout?: number }) => Promise<unknown>;
+  /** act 动作抛错文案（driver 转该步 failed） */
+  actError?: string;
+}
+
+/** 全方法 jest.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
+function makeMockLocator(behavior: PageBehavior) {
+  return {
+    count: jest.fn(async () => 1),
+    click: jest.fn(async () => {
+      if (behavior.actError) throw new Error(behavior.actError);
+    }),
+    fill: jest.fn(async () => {
+      if (behavior.actError) throw new Error(behavior.actError);
+    }),
+    selectOption: jest.fn(async () => [] as string[]),
+    press: jest.fn(async () => {
+      if (behavior.actError) throw new Error(behavior.actError);
+    }),
+    hover: jest.fn(async () => {
+      if (behavior.actError) throw new Error(behavior.actError);
+    }),
+    // 缺省含「欢迎」：expect text 断言步（innerText 包含探测）可过
+    innerText: jest.fn(async () => '欢迎登录'),
+    inputValue: jest.fn(async () => ''),
+  };
+}
+
+/** 结构化 mock page：六定位构造各返回独立 locator mock；url/goto/screenshot/
+ *  按用例覆写。结构满足 PlaywrightPageLike（driver 形参处检查）。 */
+function makeMockPage(behavior: PageBehavior) {
+  const loc = {
+    role: makeMockLocator(behavior),
+    text: makeMockLocator(behavior),
+    label: makeMockLocator(behavior),
+    placeholder: makeMockLocator(behavior),
+    testId: makeMockLocator(behavior),
+    css: makeMockLocator(behavior),
+    body: makeMockLocator(behavior),
+  };
+  const page = {
+    getByRole: jest.fn(() => loc.role),
+    getByText: jest.fn(() => loc.text),
+    getByLabel: jest.fn(() => loc.label),
+    getByPlaceholder: jest.fn(() => loc.placeholder),
+    getByTestId: jest.fn(() => loc.testId),
+    locator: jest.fn((selector: string) =>
+      selector === 'body' ? loc.body : loc.css,
+    ),
+    url: jest.fn((): string => 'https://example.com/login'),
+    goto: jest.fn(
+      behavior.goto ??
+        (async (_url: string, _options?: { timeout?: number }) => {
+          void _url;
+          void _options;
+          return null;
+        }),
+    ),
+    screenshot: jest.fn(
+      behavior.screenshot ??
+        (async (): Promise<Buffer> => Buffer.from('fake-shot')),
+    ),
+    mouse: { wheel: jest.fn(async () => {}) },
+  };
+  return { page: page as unknown as PlaywrightPageLike, loc, raw: page };
+}
+
+type MockPageBundle = ReturnType<typeof makeMockPage>;
+
+/** 轮询等待（真实 timers，队列循环/异步收尾无 fake-timer 干扰） */
+async function waitFor(
+  assertion: () => boolean | Promise<boolean>,
+  timeoutMs = 3000,
+): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    if (await assertion()) return;
+    if (Date.now() - start > timeoutMs) throw new Error('waitFor 超时');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/** 黑底合成 png + 左上角 bw×bh 白色实心块（视觉用例基线/实际图，与
+ *  core runner.test.ts 同口径） */
+function canvasPng(w: number, h: number, bw = 0, bh = 0): Buffer {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      const white = x < bw && y < bh;
+      png.data[p] = white ? 255 : 0;
+      png.data[p + 1] = white ? 255 : 0;
+      png.data[p + 2] = white ? 255 : 0;
+      png.data[p + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
+}
+
+/** 全绿步骤快照（goto+act+expect text+screenshot） */
+function happyStepsJson(): string {
+  return JSON.stringify([
+    { kind: 'goto', url: '/login' },
+    {
+      kind: 'act',
+      action: 'fill',
+      locators: [{ by: 'role', role: 'textbox' }],
+      value: '天枢',
+    },
+    {
+      kind: 'expect',
+      matcher: 'text',
+      locators: [{ by: 'text', text: '欢迎' }],
+      args: { text: '欢迎' },
+    },
+    { kind: 'screenshot', note: '登录页' },
+  ]);
+}
+
+/** 视觉断言步用例（goto + expect screenshot；stepIndex 1 为视觉步） */
+function visualStepsJson(): string {
+  return JSON.stringify([
+    { kind: 'goto', url: '/login' },
+    { kind: 'expect', matcher: 'screenshot', args: {} },
+  ]);
+}
+
+// —— harness ——
+
+describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）', () => {
+  let db: TestDb;
+  let teamMembers: TeamMemberService;
+  let repo: UitestRunRepository;
+  let centralCases: CentralCaseService;
+  let dataRoot: string;
+  /** 页行为注入（每用例覆写后由 fake launch 组装 page） */
+  let behavior: PageBehavior;
+  /** fake launch 调用记录（storageState 注入面断言） */
+  let launchCalls: BrowserLaunchOptions[];
+  /** fake 会话页记录（按 launch 次序） */
+  let sessions: MockPageBundle[];
+  /** 每个 launch 出来的 session close 记录 */
+  let closeFns: Array<jest.Mock>;
+  /** 凭据 get 替身 */
+  let vaultGet: jest.Mock;
+  let vault: VaultService;
+  let service: UitestExecutorService;
+
+  /** 直插中心用例行并回 id（credentialId 给定时连带直插凭据行——getCase
+   *  的 credential 元数据块需 teamCredential 行在场才透出 ref） */
+  async function insertCase(
+    overrides: {
+      stepsJson?: string;
+      baseUrl?: string;
+      credentialId?: string | null;
+    } = {},
+  ): Promise<string> {
+    const row = await db.prisma.centralTestCase.create({
+      data: {
+        name: '团队用例',
+        baseUrl: overrides.baseUrl ?? 'https://example.com',
+        stepsJson: overrides.stepsJson ?? happyStepsJson(),
+        credentialId: overrides.credentialId ?? null,
+        createdByMemberId: 'member-1',
+        lastModifiedByMemberId: 'member-1',
+      },
+    });
+    if (overrides.credentialId) {
+      await db.prisma.teamCredential.create({
+        data: {
+          id: overrides.credentialId,
+          name: `凭据-${overrides.credentialId}`,
+          version: 3,
+          createdByMemberId: 'member-1',
+          lastModifiedByMemberId: 'member-1',
+        },
+      });
+    }
+    return row.id;
+  }
+
+  /** 装配执行器（launch/resolveBinary 走 fake；vaultGet 可按用例覆写）。
+   *  overrides.launch 缺省=即时开 fake 会话并记录。 */
+  function buildService(
+    overrides: {
+      launch?: (
+        opts: BrowserLaunchOptions,
+      ) => Promise<{ page: PlaywrightPageLike; close(): Promise<void> }>;
+      vaultGetImpl?: jest.Mock;
+    } = {},
+  ): UitestExecutorService {
+    launchCalls = [];
+    sessions = [];
+    closeFns = [];
+    const launch =
+      overrides.launch ??
+      (async (opts: BrowserLaunchOptions) => {
+        launchCalls.push(opts);
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      });
+    vaultGet =
+      overrides.vaultGetImpl ??
+      jest.fn(async () => {
+        throw new Error('凭据不存在');
+      });
+    vault = { get: vaultGet } as unknown as VaultService;
+    return new UitestExecutorService(repo, centralCases, vault, dataRoot, {
+      resolveBinary: async () => ({
+        executablePath: '/fake/chrome',
+        channel: null,
+        source: 'cached',
+      }),
+      launch,
+    });
+  }
+
+  beforeEach(() => {
+    behavior = {};
+  });
+
+  afterEach(async () => {
+    if (service) service.onModuleDestroy(); // 同步置停（当前 run 收尾后循环退出）
+    service = undefined as unknown as UitestExecutorService;
+    jest.restoreAllMocks();
+  });
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    teamMembers = new TeamMemberService(db.prisma);
+    repo = new UitestRunRepository(db.prisma, teamMembers);
+    centralCases = new CentralCaseService(db.prisma, teamMembers);
+    dataRoot = db.dataRoot;
+  }, 120_000);
+
+  afterAll(async () => {
+    await db.cleanup();
+  });
+
+  // —— runOnce happy path ——
+
+  it('runOnce happy path：fake page 全绿——步骤落行/finishRun passed/截图落盘 relPath/绝对 url 导航', async () => {
+    const stepsJson = happyStepsJson();
+    const caseId = await insertCase({ stepsJson });
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      centralCaseId: caseId,
+      triggerType: 'manual',
+      status: 'passed',
+      stepTotal: 4,
+      stepPassed: 4,
+      stepFailed: 0,
+      triggeredByMemberId: 'member-1',
+      automationRunId: null,
+      finishedAt: expect.any(Date),
+      errorText: null,
+    });
+    // 执行时步骤快照 = 用例当前版 stepsJson 逐字
+    expect(rows[0].stepsSnapshotJson).toBe(stepsJson);
+
+    const runId = rows[0].id;
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId },
+      orderBy: { stepIndex: 'asc' },
+    });
+    expect(steps.map((s) => s.status)).toEqual([
+      'passed',
+      'passed',
+      'passed',
+      'passed',
+    ]);
+    expect(steps.map((s) => s.stepTitle)).toEqual([
+      'goto',
+      'act:fill',
+      'expect:text',
+      'screenshot',
+    ]);
+    // screenshot 步产物归档 runs 域（rel 正斜杠 + 文件真实存在）
+    expect(steps[3].screenshotRelPath).toBe(`uitest/runs/${runId}/step-3.png`);
+    expect(
+      existsSync(join(dataRoot, 'uitest', 'runs', runId, 'step-3.png')),
+    ).toBe(true);
+    // goto 以 baseUrl 解析为绝对地址（相对 /login → host 拼接；timeout
+    // 以 options 对象透传——driver 面 page.goto(url, { timeout })）
+    expect(sessions[0].raw.goto).toHaveBeenCalledWith(
+      'https://example.com/login',
+      { timeout: expect.any(Number) },
+    );
+    // 会话收口（执行完 close 闭包被调）
+    expect(closeFns[0]).toHaveBeenCalledTimes(1);
+  });
+
+  // —— R97：TestRun 行锁后才落 ——
+
+  it('TestRun 行锁后才落：launch 挂起窗口 listRuns 空且不落行，释放后才落（R97 排队不进台账）', async () => {
+    const caseId = await insertCase();
+    let release!: () => void;
+    const gated = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    service = buildService({
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        await gated;
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    const createSpy = jest.spyOn(repo, 'createRun');
+    const running = service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    // launch 挂起（锁未获取）：台账零行、createRun 未触
+    await waitFor(() => launchCalls.length === 1);
+    expect(await repo.listRuns(caseId)).toEqual([]);
+    expect(createSpy).not.toHaveBeenCalled();
+    release();
+    await running;
+    expect(await repo.listRuns(caseId)).toHaveLength(1);
+    expect(createSpy).toHaveBeenCalledTimes(1);
+  });
+
+  // —— FIFO 串行 + queueDepth ——
+
+  it('FIFO 串行：前 run 收尾后下个 run 才进 getCase，queueDepth 观测排队', async () => {
+    const caseA = await insertCase();
+    const caseB = await insertCase();
+    let releaseA!: () => void;
+    const gateA = new Promise<void>((resolve) => {
+      releaseA = resolve;
+    });
+    service = buildService({
+      // 首个 launch 挂起（锁持有面），可释放；后续 launch 即时
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        if (launchCalls.length === 1) await gateA;
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    // 事件序表（经真实服务透传记录）
+    const events: string[] = [];
+    const origGetCase = centralCases.getCase.bind(centralCases);
+    const getCaseSpy = jest
+      .spyOn(centralCases, 'getCase')
+      .mockImplementation(async (id: string) => {
+        events.push(`getCase:${id}`);
+        return origGetCase(id);
+      });
+    const origFinish = repo.finishRun.bind(repo);
+    const finishSpy = jest
+      .spyOn(repo, 'finishRun')
+      .mockImplementation(async (id, result) => {
+        const row = await db.prisma.testRun.findUnique({ where: { id } });
+        events.push(`finishRun:${row?.centralCaseId}`);
+        return origFinish(id, result);
+      });
+
+    await service.onModuleInit();
+    service.enqueue({
+      centralCaseId: caseA,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    service.enqueue({
+      centralCaseId: caseB,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+
+    // A 已开跑（锁持有）：B 尚未入 getCase——串行实证；B 在队里
+    await waitFor(() => launchCalls.length === 1);
+    expect(getCaseSpy.mock.calls.length).toBe(1);
+    expect(service.queueDepth()).toBe(1);
+
+    releaseA();
+    await waitFor(() => finishSpy.mock.calls.length === 2);
+    // FIFO：A 全程（含 finishRun）先于 B 的 getCase
+    expect(events.filter((e) => e.startsWith('finishRun'))).toEqual([
+      `finishRun:${caseA}`,
+      `finishRun:${caseB}`,
+    ]);
+    const idxA = events.indexOf(`finishRun:${caseA}`);
+    const idxB = events.indexOf(`getCase:${caseB}`);
+    expect(idxA).toBeGreaterThan(-1);
+    expect(idxB).toBeGreaterThan(idxA);
+    expect(service.queueDepth()).toBe(0);
+  });
+
+  // —— enqueue 去重 ——
+
+  it('enqueue 同任务 in-flight 去重：执行中二次 enqueue 被拒；跨 triggerType 不互斥照常排队', async () => {
+    const caseId = await insertCase();
+    let release!: () => void;
+    const gated = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    service = buildService({
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        if (launchCalls.length === 1) await gated;
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    await service.onModuleInit();
+    service.enqueue({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    service.enqueue({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    }); // 同任务 in-flight（含排队中）→ 去重跳过
+    await waitFor(() => launchCalls.length === 1);
+    expect(service.queueDepth()).toBe(0); // 第二次未入队
+    // 跨 triggerType 不互斥（manual 与 schedule 是不同任务面）→ 照常入队
+    service.enqueue({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'schedule',
+      automationRunId: 7,
+    });
+    expect(service.queueDepth()).toBe(1);
+    release();
+    await waitFor(async () => {
+      const list = await repo.listRuns(caseId);
+      return list.length === 2 && list.every((r) => r.status !== 'running');
+    }, 5000);
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+      orderBy: { startedAt: 'asc' },
+    });
+    expect(rows.map((r) => r.triggerType)).toEqual(['manual', 'schedule']);
+    expect(rows[1].automationRunId).toBe(7);
+  });
+
+  // —— 凭据注入（Review Focus 4） ——
+
+  it('凭据注入：vault.get 被调 + plaintext 入 launch storageState；失败步日志/台账/错误路径无明文', async () => {
+    const PLAINTEXT = '{"cookies":[],"origins":[]}';
+    const caseId = await insertCase({
+      credentialId: 'cred-ref-1',
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'act',
+          action: 'click',
+          locators: [{ by: 'testId', id: 'btn' }],
+        },
+      ]),
+    });
+    behavior.actError = '元素不可点击';
+    service = buildService({
+      vaultGetImpl: jest.fn(async () => ({
+        plaintext: PLAINTEXT,
+        version: 3,
+        lastRefreshedAt: new Date(),
+      })),
+    });
+    const logMessages: string[] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, m).mockImplementation(function (
+        ...args: unknown[]
+      ) {
+        logMessages.push(args.map((a) => String(a)).join(' '));
+        return undefined;
+      });
+    }
+
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+
+    expect(vaultGet).toHaveBeenCalledWith('cred-ref-1');
+    expect(launchCalls[0].storageState).toBe(PLAINTEXT);
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({ status: 'failed', errorText: null });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: rows[0].id },
+    });
+    const failed = steps.find((s) => s.status === 'failed');
+    expect(failed?.errorText).toBe('元素不可点击');
+    // 明文不出进程：日志与台账全部文本均无凭据内容（R81/R91）
+    const allText = [
+      ...logMessages,
+      ...steps.map((s) => s.errorText ?? ''),
+      rows[0].errorText ?? '',
+    ].join('\n');
+    expect(allText).not.toContain(PLAINTEXT);
+    expect(allText).not.toContain('cookies');
+  });
+
+  it('凭据解封失败匿名降级：launch 无 storageState，run 照常 passed', async () => {
+    const caseId = await insertCase({
+      credentialId: 'cred-ref-missing',
+      stepsJson: happyStepsJson(),
+    });
+    service = buildService({
+      vaultGetImpl: jest.fn(async () => {
+        throw new Error('团队密钥不匹配，凭据需重录');
+      }),
+    });
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(launchCalls[0].storageState).toBeUndefined();
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({ status: 'passed' });
+  });
+
+  // —— 视觉三态 ——
+
+  it('first-run 捕获=passed+基线落盘（按 centralCaseId 键控）+视口图归档', async () => {
+    const caseId = await insertCase({ stepsJson: visualStepsJson() });
+    const actual = canvasPng(100, 100, 50, 50);
+    behavior.screenshot = async () => actual;
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({
+      status: 'passed',
+      stepTotal: 2,
+      stepPassed: 2,
+    });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: rows[0].id },
+      orderBy: { stepIndex: 'asc' },
+    });
+    expect(steps[1]).toMatchObject({
+      status: 'passed',
+      errorText: '已捕获基线',
+      screenshotRelPath: `uitest/runs/${rows[0].id}/step-1.png`,
+    });
+    // 基线落盘（R90 server 独立演进：centralId 键控）+ 字节即视口图
+    const baselinePath = join(
+      dataRoot,
+      'uitest',
+      'baselines',
+      caseId,
+      'step-1.png',
+    );
+    expect(existsSync(baselinePath)).toBe(true);
+    expect(readFileSync(baselinePath)).toEqual(actual);
+    // 视口图归档「设为新基线」数据源（R29① 同构）
+    expect(
+      existsSync(join(dataRoot, 'uitest', 'runs', rows[0].id, 'step-1.png')),
+    ).toBe(true);
+  });
+
+  it('size mismatch=failed：基线尺寸过期文案，不落 diff 图', async () => {
+    const caseId = await insertCase({ stepsJson: visualStepsJson() });
+    mkdirSync(join(dataRoot, 'uitest', 'baselines', caseId), {
+      recursive: true,
+    });
+    writeFileSync(
+      join(dataRoot, 'uitest', 'baselines', caseId, 'step-1.png'),
+      canvasPng(10, 10),
+    );
+    const actual = canvasPng(20, 20);
+    behavior.screenshot = async () => actual;
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({ status: 'failed', errorText: null });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: rows[0].id },
+      orderBy: { stepIndex: 'asc' },
+    });
+    expect(steps[1]).toMatchObject({
+      status: 'failed',
+      errorText: '基线尺寸过期：10×10→20×20',
+      diffImageRelPath: null,
+      screenshotRelPath: `uitest/runs/${rows[0].id}/step-1.png`,
+    });
+  });
+
+  it('截图失败=step error 且基线不写（Review Focus 2）：run error、无存证图、余步 skipped', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        { kind: 'expect', matcher: 'screenshot', args: {} },
+        { kind: 'screenshot', note: '兜底' },
+      ]),
+    });
+    behavior.screenshot = async () => {
+      throw new Error('CDP 瞬断');
+    };
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({
+      status: 'error',
+      errorText: '视觉步截图失败：CDP 瞬断',
+    });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: rows[0].id },
+      orderBy: { stepIndex: 'asc' },
+    });
+    expect(steps[1]).toMatchObject({
+      status: 'error',
+      errorText: '视觉步截图失败：CDP 瞬断',
+      screenshotRelPath: null,
+    });
+    expect(steps[2].status).toBe('skipped');
+    // 基线不写：目录不存在或零文件（取图失败进不了比对，捕获门不开）
+    const baselineDir = join(dataRoot, 'uitest', 'baselines', caseId);
+    expect(
+      existsSync(baselineDir) &&
+        readFileSync(join(baselineDir, 'step-1.png')).length > 0,
+    ).toBe(false);
+  });
+
+  // —— 404 语义 ——
+
+  it('中心用例不存在：不落 run 行，上抛「用例不存在」', async () => {
+    service = buildService();
+    const createSpy = jest.spyOn(repo, 'createRun');
+    await expect(
+      service.runOnce({
+        centralCaseId: 'missing-case',
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toMatchObject({ message: '用例不存在' });
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(await repo.listRuns('missing-case')).toEqual([]);
+  });
+
+  // —— 启动扫行 ——
+
+  it('onModuleInit failStaleRunning：遗留 running 行置 error「进程重启中断」', async () => {
+    const caseId = await insertCase();
+    await db.prisma.testRun.create({
+      data: {
+        centralCaseId: caseId,
+        triggerType: 'manual',
+        status: 'running',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: 'member-1',
+      },
+    });
+    service = buildService();
+    await service.onModuleInit();
+    const row = await db.prisma.testRun.findFirst({
+      where: { centralCaseId: caseId },
+    });
+    expect(row).toMatchObject({
+      status: 'error',
+      errorText: '进程重启中断',
+      finishedAt: expect.any(Date),
+    });
+    // 扫行后队列循环已就位（空队 idle 不炸）——enqueue 可正常处理
+    service.enqueue({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    await waitFor(async () => (await repo.listRuns(caseId)).length === 2);
+  });
+});
+
+// —— browser-supply 解析链 ——
+
+describe('uitest-browser-supply', () => {
+  const ENV_KEY = 'UITEST_BROWSER_PATH';
+  let tmpRoot: string;
+  const originalEnv = process.env[ENV_KEY];
+
+  beforeEach(() => {
+    tmpRoot = mkdtempSync(join(tmpdir(), 'tianshu-supply-test-'));
+  });
+
+  afterEach(() => {
+    if (originalEnv === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = originalEnv;
+    rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  it('UITEST_BROWSER_PATH 命中直用（Docker 内置，R86）：source=env', async () => {
+    process.env[ENV_KEY] = join(tmpRoot, 'chrome');
+    const r = await resolveBrowserSupply({ dataRoot: tmpRoot });
+    expect(r).toEqual({
+      executablePath: process.env[ENV_KEY],
+      channel: null,
+      source: 'env',
+    });
+  });
+
+  it('env 未设走解析链：cached 命中（真实 fs，INSTALLATION_COMPLETE 标记+可执行）', async () => {
+    delete process.env[ENV_KEY];
+    const dir = join(tmpRoot, 'uitest', 'browser', 'chromium-9999');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'chrome.exe'), '');
+    writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '');
+    const r = await resolveBrowserSupply({
+      dataRoot: tmpRoot,
+      readRevision: () => '9999',
+      fetchImpl: async () => {
+        throw new Error('不应触网');
+      },
+    });
+    expect(r.source).toBe('cached');
+    expect(r.executablePath).toContain(join('chromium-9999', 'chrome.exe'));
+    expect(r.channel).toBeNull();
+  });
+
+  it('cached 缺失且下载失败 → 降级系统 Edge（channel，降级是结果非异常）', async () => {
+    delete process.env[ENV_KEY];
+    const r = await resolveBrowserSupply({
+      dataRoot: tmpRoot,
+      readRevision: () => '1',
+      fetchImpl: async () => {
+        throw new Error('CDN 不通');
+      },
+    });
+    expect(r).toEqual({
+      executablePath: null,
+      channel: 'msedge',
+      source: 'channel',
+    });
+  });
+});

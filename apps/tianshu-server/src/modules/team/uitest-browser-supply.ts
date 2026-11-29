@@ -1,0 +1,238 @@
+/**
+ * uitest 四期三线 server 浏览器供给（spec 2026-11-29 §2/R86，Task 2）：
+ * `UITEST_BROWSER_PATH` env 命中直用（Docker 内置 chromium——生产
+ * Docker-only 面，Playwright 官方基座镜像随镜像内置）> dev 态解析链
+ * （cached→downloaded→系统浏览器降级——desktop
+ * `electron/domains/ai/uitest/binary-resolver.ts` 零 electron 纯 node
+ * **直摘**，resolveChromiumBinary 逐行同源，降级是结果而非异常）。
+ * 降级链装在数据根 `uitest/browser/` 子树（runs/baselines 同根）；
+ * browsers.json 的 chromium revision 经 require.resolve
+ * （"playwright-core/package.json" 的 dirname 拼取——desktop
+ * readChromiumRevision 同构，exports map 不含该子路径）。
+ * fetchImpl/existsImpl/readRevision 注入面保测试不起真下载；模块零
+ * Nest 依赖（纯 node），executor 经 deps.resolveBinary 注入本入口。
+ */
+import AdmZip from 'adm-zip';
+import { existsSync, readFileSync } from 'node:fs';
+import { mkdir, readdir, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+/** 供给解析结果（env 命中带路径；降级链三档同 desktop BinaryResolution，
+ *  source 扩 'env' 档） */
+export interface BrowserResolution {
+  executablePath: string | null;
+  channel: 'msedge' | null;
+  source: 'env' | 'cached' | 'downloaded' | 'channel';
+}
+
+/** launch 闭包选项（executablePath/channel 二选一 + 登录态；storageState
+ *  为 vault 解封的 JSON 明文串——只在内存流转，明文不出进程 R91） */
+export interface BrowserLaunchOptions {
+  executablePath?: string;
+  channel?: string;
+  storageState?: string;
+}
+
+/** CDN（dbazure 镜像）chromium 构建包地址前缀 */
+const CDN_BASE =
+  'https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium';
+
+/** 安装完成标记文件名（playwright 官方注册表先例）：解压完整且可执行
+ *  校验通过后才写入；cached 判定必须标记与可执行同时存在——解压中途
+ *  死亡（磁盘满/进程被杀）的残留目录无标记，下次 resolve 重下载自愈 */
+const INSTALLATION_COMPLETE = 'INSTALLATION_COMPLETE';
+
+/** 可执行文件名优先序（win → linux → mac 三布局全覆盖） */
+const EXECUTABLE_NAMES: readonly string[] = [
+  'chrome.exe',
+  'chrome',
+  'Chromium',
+  'chromium',
+];
+
+/** 下载/解压/复找任一环失败的统一降级结果（系统 Edge channel） */
+const CHANNEL_FALLBACK: BrowserResolution = {
+  executablePath: null,
+  channel: 'msedge',
+  source: 'channel',
+};
+
+/**
+ * chromium 二进制解析（desktop binary-resolver.ts 直摘——零 electron
+ * 纯 node：node fs + adm-zip 直接引；browsers.json 由调用方读取后仅传
+ * {revision}，本模块不读文件不锁版本）：
+ * 按注入的 playwright-core browsers.json chromium revision 判定本地已装
+ * （installDir/chromium-<rev>/ 下有 INSTALLATION_COMPLETE 标记且递归找到
+ * 可执行文件——标记防半截解压残留被当 cached）→ 未装则从 CDN 下载 zip
+ * 解压到 installDir 再找 → 任一步失败降级系统 Edge（channel）。
+ */
+export async function resolveChromiumBinary(deps: {
+  browsersJson: { revision: string };
+  platform: NodeJS.Platform;
+  installDir: string;
+  fetchImpl: (url: string) => Promise<ArrayBuffer>;
+  existsImpl: (p: string) => Promise<boolean>;
+  unzipImpl?: (zip: ArrayBuffer, dir: string) => Promise<void>;
+}): Promise<BrowserResolution> {
+  const { revision } = deps.browsersJson;
+  const installSubdir = path.join(deps.installDir, `chromium-${revision}`);
+
+  // cached 判定先看标记（真实 fs，与递归扫描同源）：无标记即半截残留，
+  // 直接走重下载路径，不把残留可执行当已装
+  if (await installationComplete(installSubdir)) {
+    const cached = await findExecutable(installSubdir, deps.existsImpl);
+    if (cached) {
+      return { executablePath: cached, channel: null, source: 'cached' };
+    }
+  }
+
+  try {
+    const zip = await deps.fetchImpl(
+      chromiumDownloadUrl(revision, deps.platform),
+    );
+    const unzip = deps.unzipImpl ?? unzipWithAdmZip;
+    await unzip(zip, deps.installDir);
+    const executablePath = await findExecutable(installSubdir, deps.existsImpl);
+    if (!executablePath) return CHANNEL_FALLBACK;
+    // 可执行校验通过后才写标记（写在前面会把校验失败的坏目录变 cached）
+    await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), '');
+    return { executablePath, channel: null, source: 'downloaded' };
+  } catch {
+    return CHANNEL_FALLBACK;
+  }
+}
+
+/** 安装完成标记是否存在（普通文件；目录缺失/不可读按无标记计） */
+async function installationComplete(installSubdir: string): Promise<boolean> {
+  return stat(path.join(installSubdir, INSTALLATION_COMPLETE))
+    .then((s) => s.isFile())
+    .catch(() => false);
+}
+
+/** 平台 → CDN 包名字：win32→win64 / darwin（arm64→mac-arm64、其他→mac）/
+ *  其余（linux 家族）→linux；arch 只在 darwin 布局分叉，读 process.arch */
+function cdnPlatformName(platform: NodeJS.Platform): string {
+  if (platform === 'win32') return 'win64';
+  if (platform === 'darwin') {
+    return process.arch === 'arm64' ? 'mac-arm64' : 'mac';
+  }
+  return 'linux';
+}
+
+function chromiumDownloadUrl(
+  revision: string,
+  platform: NodeJS.Platform,
+): string {
+  return `${CDN_BASE}/${revision}/chromium-${cdnPlatformName(platform)}.zip`;
+}
+
+/**
+ * 目录下递归收集可执行候选（名字精确匹配 EXECUTABLE_NAMES，仅普通文件；
+ * 目录缺失/不可读按无候选计），按文件名优先序、同级路径字典序保确定性；
+ * 候选还需 existsImpl 认可（fs 注入闸——扫描见名与实际可用解耦，测试 seam）。
+ */
+async function findExecutable(
+  dir: string,
+  existsImpl: (p: string) => Promise<boolean>,
+): Promise<string | null> {
+  const candidates = await collectExecutableCandidates(dir);
+  for (const candidate of candidates) {
+    if (await existsImpl(candidate)) return candidate;
+  }
+  return null;
+}
+
+async function collectExecutableCandidates(dir: string): Promise<string[]> {
+  const targets = new Set<string>(EXECUTABLE_NAMES);
+  const hits: string[] = [];
+  const queue = [dir];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === undefined) break;
+    const entries = await readdir(current, { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) queue.push(full);
+      else if (entry.isFile() && targets.has(entry.name)) hits.push(full);
+    }
+  }
+  const priority = (p: string): number =>
+    EXECUTABLE_NAMES.indexOf(path.basename(p));
+  return hits.sort((a, b) => priority(a) - priority(b) || a.localeCompare(b));
+}
+
+/** 缺省解压：adm-zip 全量解压到 installDir（zip 内自带 chromium-<rev>/
+ *  顶层目录），overwrite=true 让重下载覆盖半截残留里的同名旧文件——
+ *  残留识别本身靠 INSTALLATION_COMPLETE 标记（无标记即走重下载），
+ *  overwrite 不承担该职责；目录先递归建齐 */
+async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
+  await mkdir(dir, { recursive: true });
+  await new AdmZip(Buffer.from(zip)).extractAllToAsync(dir, true);
+}
+
+// —— server 供给入口（env 命中 > dev 解析链） ——
+
+/** playwright-core browsers.json 的 chromium revision（desktop
+ *  readChromiumRevision 同构——exports map 不含 browsers.json 子路径，
+ *  直接 resolve 子路径会失败，故先 resolve package.json 再拼同名文件） */
+export function readChromiumRevision(): string {
+  const dir = path.dirname(require.resolve('playwright-core/package.json'));
+  const browsers = JSON.parse(
+    readFileSync(path.join(dir, 'browsers.json'), 'utf8'),
+  ) as { browsers: Array<{ name: string; revision: string }> };
+  const entry = browsers.browsers.find((b) => b.name === 'chromium');
+  if (!entry) {
+    throw new Error('playwright-core browsers.json 缺 chromium 条目');
+  }
+  return entry.revision;
+}
+
+/** 供给解析入参（dataRoot 必带；测试 seam 可注入 revision 读取与下载） */
+export interface BrowserSupplyOptions {
+  /** server 数据根（tianshuDataRoot 单源）——降级链安装根派生锚 */
+  dataRoot: string;
+  /** 安装根覆写（缺省 <dataRoot>/uitest/browser） */
+  installDir?: string;
+  /** revision 读取覆写（缺省 playwright-core browsers.json） */
+  readRevision?: () => string;
+  fetchImpl?: (url: string) => Promise<ArrayBuffer>;
+  existsImpl?: (p: string) => Promise<boolean>;
+}
+
+/**
+ * 浏览器供给主入口：`UITEST_BROWSER_PATH` 非空即直用（显式运维覆写——
+ * Docker 内置 chromium；路径配置错在 launch 处显式失败可诊断，不静默
+ * 回落下载）；未设走 dev 态解析链（cached→downloaded→系统 Edge）。
+ * 每次执行调用一次（cached 档命中为纯 fs 快路径，不缓存实例）。
+ */
+export async function resolveBrowserSupply(
+  opts: BrowserSupplyOptions,
+): Promise<BrowserResolution> {
+  const envPath = process.env.UITEST_BROWSER_PATH;
+  if (envPath) {
+    return { executablePath: envPath, channel: null, source: 'env' };
+  }
+  return resolveChromiumBinary({
+    browsersJson: {
+      revision: opts.readRevision
+        ? opts.readRevision()
+        : readChromiumRevision(),
+    },
+    platform: process.platform,
+    installDir:
+      opts.installDir ?? path.join(opts.dataRoot, 'uitest', 'browser'),
+    fetchImpl: opts.fetchImpl ?? defaultFetch,
+    existsImpl: opts.existsImpl ?? ((p) => Promise.resolve(existsSync(p))),
+  });
+}
+
+/** 缺省 CDN 下载（非 2xx 抛错——降级链 catch 收口为 channel 档） */
+async function defaultFetch(url: string): Promise<ArrayBuffer> {
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error(`chromium 下载失败 HTTP ${res.status}`);
+  }
+  return res.arrayBuffer();
+}

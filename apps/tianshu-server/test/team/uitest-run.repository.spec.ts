@@ -211,6 +211,42 @@ describe('UitestRunRepository（四期三线 server 执行 spec 2026-11-29）', 
         errorText: '浏览器启动失败',
       });
     });
+
+    it('finishRun 状态守卫：已终态行重复收尾 no-op（first finish wins，T2 派工 minor 收口）', async () => {
+      const caseId = await insertCentralCase('守卫用例');
+      const { id } = await repo.createRun({
+        centralCaseId: caseId,
+        triggerType: 'manual',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: zhangId,
+      });
+      await repo.finishRun(id, {
+        status: 'passed',
+        stepTotal: 2,
+        stepPassed: 2,
+        stepFailed: 0,
+      });
+      const first = await db.prisma.testRun.findUnique({ where: { id } });
+      expect(first!.finishedAt).toBeInstanceOf(Date);
+      // 二次收尾（竞态/清理路径误触）：running 前置守卫拦下——终态/计数/
+      // finishedAt/errorText 均不被覆写
+      await repo.finishRun(id, {
+        status: 'failed',
+        stepTotal: 9,
+        stepPassed: 0,
+        stepFailed: 9,
+        errorText: '迟到的收尾',
+      });
+      const row = await db.prisma.testRun.findUnique({ where: { id } });
+      expect(row).toMatchObject({
+        status: 'passed',
+        stepTotal: 2,
+        stepPassed: 2,
+        stepFailed: 0,
+        errorText: null,
+      });
+      expect(row!.finishedAt).toEqual(first!.finishedAt);
+    });
   });
 
   describe('appendStep（步骤结果顺序行）', () => {

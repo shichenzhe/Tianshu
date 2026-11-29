@@ -1,0 +1,499 @@
+/**
+ * uitest 四期三线 server 执行器（spec 2026-11-29 §5/R97，Task 2）：中心
+ * 用例库重放的执行语义与 FIFO 队列——数据层在 T1 UitestRunRepository，
+ * 通道/capability 归 T3（本服务由 T3 装配进 module）。
+ *
+ * - 执行语义（runOnce）：getCase → parseSteps（快照内容坏上抛，不落行，
+ *   照桌面 replayCase 先例）→ 凭据（credentialRef 有则 VaultService.get
+ *   解封注入 storageState；解封/JSON 校验失败匿名降级照跑不阻断，明文
+ *   只在内存流转不入日志/台账/错误响应——R91/Review Focus 4）→ chromium
+ *   launch（browser-supply 解析：env > cached > downloaded > channel）→
+ *   makePlaywrightDriver → core runTestSteps（视觉上下文：基线
+ *   uitest/baselines/<centralCaseId>/step-<n>.png、diff/截图落
+ *   uitest/runs/<runId>/，数据根 uitest/ 子树按 centralId 键控——R90）→
+ *   逐步 appendStep + finishRun；中心用例不存在（404 语义）→ 不落 run
+ *   行直接上抛（批语义全缺硬停判定用）；
+ * - R97 并发：v1 全局单浏览器 FIFO 排队——enqueue 撞锁入队不拒绝；同
+ *   centralCaseId+triggerType in-flight（含排队中）去重跳过；TestRun 行
+ *   锁获取后（浏览器会话在手）才落（排队不进台账，防僵尸 running 行）；
+ *   onModuleInit 启动装配：failStaleRunning("进程重启中断")扫行 +
+ *   dequeue 循环（onModuleDestroy 置停——队列中未起跑项随进程退出丢弃，
+ *   无台账残留）；队内执行错误只记日志不外抛（受理即返回，runList 见
+ *   行为准）；不并发多浏览器（YAGNI，⑤ 之后再议）；
+ * - 视觉三态语义在 core runner（first-run 捕获=passed；size mismatch=
+ *   failed；截图失败=step error 且基线不写——Review Focus 2），本层只
+ *   供宿主文件 IO 面；persist 面照桌面 persistUitestOutcomes：视觉 expect
+ *   步成败均归档视口图（「设为新基线」数据源 R29①）、failed 步强制
+ *   fullPage 存证（取图失败仅缺 relPath 不拦当步）、screenshot 步产物归
+ *   档——存证在 persist 阶段故会话收口放其后（失败步截图依赖 page 仍活）；
+ *   createRun 后任一环中断 best-effort 把 run 收口 error（防悬挂 running）。
+ * launch/resolveBinary 经 deps 注入可测（fake browser page 不起真浏览器
+ * ——真浏览器面留 T5 E2E）；session/page 面与 core PlaywrightPageLike 对齐。
+ */
+import {
+  Injectable,
+  Logger,
+  type OnModuleDestroy,
+  type OnModuleInit,
+} from '@nestjs/common';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { chromium } from 'playwright-core';
+import { makePlaywrightDriver, parseSteps, runTestSteps } from '@tianshu/core';
+import type {
+  PlaywrightPageLike,
+  StepOutcome,
+  UitestStep,
+  VisualContext,
+} from '@tianshu/core';
+import { isSsrfHost } from 'src/core/tools/ssrf-hosts';
+import { CentralCaseService } from './central-case.service';
+import {
+  resolveBrowserSupply,
+  type BrowserLaunchOptions,
+  type BrowserResolution,
+} from './uitest-browser-supply';
+import { UitestRunRepository } from './uitest-run.repository';
+import { VaultService } from './vault.service';
+
+/** 执行请求（R100：caseRun=manual 单跑；调度批成员=schedule 带批跑关联） */
+export interface ExecuteRequest {
+  centralCaseId: string;
+  triggeredByMemberId: string;
+  triggerType: 'manual' | 'schedule';
+  automationRunId?: number;
+}
+
+/** 浏览器会话面：page（core driver 消费）+ 收口（page/context/browser） */
+export interface UitestSession {
+  page: PlaywrightPageLike;
+  close(): Promise<void>;
+}
+
+/** 测试 seam：resolveBinary/launch 可注入替身（缺省真实供给链+playwright） */
+export interface UitestExecutorDeps {
+  resolveBinary?: () => Promise<BrowserResolution>;
+  launch?: (opts: BrowserLaunchOptions) => Promise<UitestSession>;
+}
+
+/** in-flight 去重键（同任务=centralCaseId+triggerType；照 automation
+ *  inflight 先例语义，R97「含排队中」） */
+function inflightKey(req: ExecuteRequest): string {
+  return `${req.centralCaseId}:${req.triggerType}`;
+}
+
+/** 未知异常转可读文案 */
+function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/**
+ * URL 安检（协议 + SSRF 云 metadata 内网清单）：server web-tools.ts 内嵌
+ * assertUrl 同语义提取（照桌面 assert-url.ts 单份抽取先例，源头注明）；
+ * core runner goto 导航前先过检，拒绝即该步 failed。
+ */
+function assertUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return '无效 URL';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return '仅支持 http/https';
+  }
+  if (isSsrfHost(parsed.hostname)) {
+    return '禁止访问云 metadata 内网地址';
+  }
+  return null;
+}
+
+/** 步骤标题合成（stepTitle 列读面）：act 带动作、expect 带 matcher，
+ *  其余 kind 原样——outcomes 与 steps 等长对齐（index 对位取 matcher） */
+function stepTitleOf(
+  step: UitestStep | undefined,
+  outcome: StepOutcome,
+): string {
+  if (step?.kind === 'act') return `act:${step.action}`;
+  if (step?.kind === 'expect') return `expect:${step.matcher}`;
+  return step?.kind ?? `step-${outcome.index}`;
+}
+
+/** context 显式视口（照桌面三期 R28：基线绑定本机视口尺寸，显式传防
+ *  Playwright 默认值漂移） */
+const CONTEXT_VIEWPORT = { width: 1280, height: 720 } as const;
+
+/**
+ * 缺省 launch 闭包（playwright 真实链）：headless 恒 true，
+ * executablePath/channel 二选一透传；storageState 为解封明文 JSON 串
+ * （只在内存流转）解析后喂 context；viewport 显式 1280×720。close 收口
+ * page/context/browser 三层（吞错——清理失败不掩执行结论）。
+ */
+async function defaultLaunch(
+  opts: BrowserLaunchOptions,
+): Promise<UitestSession> {
+  const browser = await chromium.launch({
+    ...(opts.executablePath !== undefined
+      ? { executablePath: opts.executablePath }
+      : {}),
+    ...(opts.channel !== undefined ? { channel: opts.channel } : {}),
+    headless: true,
+  });
+  const context = await browser.newContext({
+    ...(opts.storageState !== undefined
+      ? { storageState: JSON.parse(opts.storageState) }
+      : {}),
+    viewport: CONTEXT_VIEWPORT,
+  });
+  const page = await context.newPage();
+  const close = async (): Promise<void> => {
+    await page.close().catch(() => {});
+    await context.close().catch(() => {});
+    await browser.close().catch(() => {});
+  };
+  return { page, close };
+}
+
+/**
+ * 重放视觉上下文（desktop makeReplayVisual 同构，键控换 centralCaseId，
+ * R90）：真实文件 IO 实现 core VisualContext——基线落
+ * uitest/baselines/<centralCaseId>/step-<n>.png（存在即基线），diff 落
+ * uitest/runs/<runId>/step-<n>-diff.png 且 saveDiff 成功后按步收集相对
+ * 路径（persist 面 diffImageRelPath）。loadBaseline 文件不存在 → null
+ * （首跑捕获语义）；其余 IO 异常上抛（core 转步 failed——不静默重捕获
+ * 覆盖既有基线）。
+ */
+function makeServerVisualContext(
+  dataRoot: string,
+  centralCaseId: string,
+  runId: string,
+): VisualContext & { diffByStep: ReadonlyMap<number, string> } {
+  const diffByStep = new Map<number, string>();
+  const baselinePath = (stepIndex: number): string =>
+    path.join(
+      dataRoot,
+      'uitest',
+      'baselines',
+      centralCaseId,
+      `step-${stepIndex}.png`,
+    );
+  return {
+    loadBaseline: async (stepIndex) => {
+      try {
+        return await readFile(baselinePath(stepIndex));
+      } catch (cause) {
+        if (isEnoent(cause)) return null;
+        throw cause;
+      }
+    },
+    saveBaseline: async (stepIndex, png) => {
+      await mkdir(path.dirname(baselinePath(stepIndex)), { recursive: true });
+      await writeFile(baselinePath(stepIndex), png);
+    },
+    saveDiff: async (stepIndex, diffPng) => {
+      const rel = `uitest/runs/${runId}/step-${stepIndex}-diff.png`;
+      const abs = path.join(
+        dataRoot,
+        'uitest',
+        'runs',
+        runId,
+        `step-${stepIndex}-diff.png`,
+      );
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, diffPng);
+      diffByStep.set(stepIndex, rel);
+    },
+    diffByStep,
+  };
+}
+
+/** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */
+function isEnoent(cause: unknown): boolean {
+  return (cause as NodeJS.ErrnoException | null)?.code === 'ENOENT';
+}
+
+@Injectable()
+export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
+  private readonly logger = new Logger('UitestExecutor');
+
+  /** FIFO 队列（R97 撞锁入队不拒绝） */
+  private readonly queue: ExecuteRequest[] = [];
+  /** in-flight 注册表（enqueue 即登记，runOnce 收尾清——含排队中） */
+  private readonly inflight = new Set<string>();
+  private loopActive = false;
+  private stopped = false;
+  private wake: (() => void) | null = null;
+
+  private readonly deps: Required<
+    Pick<UitestExecutorDeps, 'resolveBinary' | 'launch'>
+  >;
+
+  constructor(
+    private readonly repo: UitestRunRepository,
+    private readonly centralCases: CentralCaseService,
+    private readonly vault: VaultService,
+    private readonly dataRoot: string,
+    deps?: UitestExecutorDeps,
+  ) {
+    this.deps = {
+      resolveBinary:
+        deps?.resolveBinary ??
+        (async () => resolveBrowserSupply({ dataRoot: this.dataRoot })),
+      launch: deps?.launch ?? defaultLaunch,
+    };
+  }
+
+  /**
+   * 启动装配（T3 装配进 module 后随生命周期自动调；Review Focus 3）：
+   * 先 failStaleRunning 扫行（进程重启遗留 running 置 error——须先于
+   * dequeue 循环，防误扫本轮新落行），再起 FIFO 出队循环。
+   */
+  async onModuleInit(): Promise<void> {
+    const swept = await this.repo.failStaleRunning('进程重启中断');
+    if (swept > 0) {
+      this.logger.log(`uitest 启动扫行：已收口 ${swept} 条遗留 running run`);
+    }
+    void this.pumpLoop();
+  }
+
+  /** 停机：置停标并唤醒空转等待（当前执行中的 run 完整收尾后循环退出） */
+  onModuleDestroy(): void {
+    this.stopped = true;
+    this.wakeUp();
+  }
+
+  /** FIFO 入队（R97 撞锁入队不拒绝）；同任务 in-flight（含排队中）去重
+   *  跳过（重触发不算 missed，照 automation inflight 先例）。 */
+  enqueue(req: ExecuteRequest): void {
+    const key = inflightKey(req);
+    if (this.inflight.has(key)) return;
+    this.inflight.add(key);
+    this.queue.push(req);
+    this.wakeUp();
+  }
+
+  /** 队列深度观测面（测试/通道用——不含执行中项） */
+  queueDepth(): number {
+    return this.queue.length;
+  }
+
+  /**
+   * 单次执行（出队循环内部调用；测试/T3 批面可直接调跳队列——串行性由
+   * 调用方保证）。锁获取（浏览器会话在手）后才 createRun（R97 排队不进
+   * 台账）；404 语义（中心用例不存在）不落行直接上抛。
+   */
+  async runOnce(req: ExecuteRequest): Promise<void> {
+    // 1) 中心用例 404 语义：不落 run 行，上抛（批语义全缺硬停判定用）
+    const kase = await this.centralCases.getCase(req.centralCaseId);
+    // 2) 步骤快照解析（内容坏上抛不落行——照桌面 replayCase 先例）
+    const steps = parseSteps(kase.stepsJson);
+    // 3) 凭据解封（明文只在内存；失败匿名降级照跑不阻断）
+    const storageState = await this.resolveCredential(kase.credential?.ref);
+    // 4) 浏览器会话（锁获取面：env/解析链供给 + storageState 注入）
+    const resolution = await this.deps.resolveBinary();
+    const session = await this.deps.launch({
+      ...(resolution.executablePath
+        ? { executablePath: resolution.executablePath }
+        : {}),
+      ...(resolution.channel ? { channel: resolution.channel } : {}),
+      ...(storageState !== undefined ? { storageState } : {}),
+    });
+    // 5) 锁内落 run 行（执行时步骤快照逐字）
+    let runId: string | undefined;
+    try {
+      const { id } = await this.repo.createRun({
+        centralCaseId: req.centralCaseId,
+        triggerType: req.triggerType,
+        stepsSnapshotJson: kase.stepsJson,
+        triggeredByMemberId: req.triggeredByMemberId,
+        ...(req.automationRunId !== undefined
+          ? { automationRunId: req.automationRunId }
+          : {}),
+      });
+      runId = id;
+      // 6) 执行核（core 单份）：视觉 ctx 注入数据根 uitest/ 子树
+      const driver = makePlaywrightDriver(session.page);
+      const visual = makeServerVisualContext(
+        this.dataRoot,
+        req.centralCaseId,
+        id,
+      );
+      const results = await runTestSteps(driver, steps, {
+        ...(kase.baseUrl !== undefined && kase.baseUrl !== ''
+          ? { baseUrl: kase.baseUrl }
+          : {}),
+        assertUrl,
+        visual,
+      });
+      // 7) persist（存证截图依赖 page 仍活——收口放 persist 后）
+      await this.persistOutcomes(
+        id,
+        steps,
+        results.outcomes,
+        driver,
+        visual.diffByStep,
+      );
+      // 8) finishRun（终态 + 计数；failed 无 run 级 errorText）
+      const stepPassed = results.outcomes.filter(
+        (o) => o.status === 'passed',
+      ).length;
+      const stepFailed = results.outcomes.filter(
+        (o) => o.status === 'failed',
+      ).length;
+      await this.repo.finishRun(id, {
+        status: results.status,
+        stepTotal: results.outcomes.length,
+        stepPassed,
+        stepFailed,
+        ...(results.error !== undefined ? { errorText: results.error } : {}),
+      });
+    } catch (cause) {
+      // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
+      // 原因文案不触凭据明文——解封面已隔离）——照桌面 replayCase catch 面
+      if (runId !== undefined) {
+        await this.repo
+          .finishRun(runId, {
+            status: 'error',
+            stepTotal: 0,
+            stepPassed: 0,
+            stepFailed: 0,
+            errorText: `重放中断: ${describeCause(cause)}`,
+          })
+          .catch(() => {});
+      }
+      throw cause;
+    } finally {
+      // 会话无论成败必收口（吞错——清理失败不掩执行结论）
+      await session.close().catch(() => {});
+    }
+  }
+
+  /**
+   * 凭据解封（R91 明文不出进程）：credentialRef 有则 vault.get 取当前版
+   * 明文并 JSON 健全校验（playwright storageState 形态），串透传 launch
+   * 喂 context；失败（缺失/软删/钥不匹配/非合法 JSON）→ 匿名降级照跑
+   * 不阻断（照桌面 resolveStorageState 语义）——告警只带 ref 与类别，
+   * 不带原因原文（JSON.parse 报错文本自带输入片段，透传即回显明文）。
+   */
+  private async resolveCredential(
+    ref: string | null | undefined,
+  ): Promise<string | undefined> {
+    if (!ref) return undefined;
+    try {
+      const { plaintext } = await this.vault.get(ref);
+      JSON.parse(plaintext); // 健全校验：非合法 JSON 同样走匿名降级
+      return plaintext;
+    } catch {
+      this.logger.warn(
+        `uitest 凭据解封失败（credentialRef=${ref}），本次 run 匿名照跑`,
+      );
+      return undefined;
+    }
+  }
+
+  /**
+   * persist 面（照桌面 persistUitestOutcomes 形状）：视觉 expect 步成败
+   * 均归档视口图（R29①「设为新基线」数据源）、failed 步强制 fullPage
+   * 存证（取图失败仅缺 relPath 不拦当步）、screenshot 步产物归档 runs
+   * 域；逐步 appendStep（error/skipped 步无存证——error 步的 fullPage
+   * 兜底不触达防存证图铸成基线，终审 Important-1 污染链）。
+   */
+  private async persistOutcomes(
+    runId: string,
+    steps: UitestStep[],
+    outcomes: StepOutcome[],
+    driver: ReturnType<typeof makePlaywrightDriver>,
+    diffByStep: ReadonlyMap<number, string>,
+  ): Promise<void> {
+    for (const outcome of outcomes) {
+      let screenshotRelPath: string | null = null;
+      if (outcome.kind === 'expect' && outcome.screenshot) {
+        // 视觉 expect 步：outcome.screenshot=比对用视口图，成败均归档
+        screenshotRelPath = await this.saveShot(
+          runId,
+          outcome.index,
+          outcome.screenshot,
+        );
+      } else if (outcome.status === 'failed') {
+        // 失败步强制存证（fullPage）；取图失败仅缺 relPath 不拦当步
+        const data = await driver.screenshot().catch(() => null);
+        if (data)
+          screenshotRelPath = await this.saveShot(runId, outcome.index, data);
+      } else if (outcome.kind === 'screenshot' && outcome.screenshot) {
+        screenshotRelPath = await this.saveShot(
+          runId,
+          outcome.index,
+          outcome.screenshot,
+        );
+      }
+      await this.repo.appendStep(runId, {
+        stepIndex: outcome.index,
+        stepTitle: stepTitleOf(steps[outcome.index], outcome),
+        status: outcome.status,
+        errorText: outcome.detail ?? null,
+        screenshotRelPath,
+        diffImageRelPath: diffByStep.get(outcome.index) ?? null,
+        durationMs: outcome.durationMs,
+      });
+    }
+  }
+
+  /** 失败/截图步产物：写 <dataRoot>/uitest/runs/<runId>/step-<n>.png，
+   *  返回相对路径（正斜杠）供 screenshotRelPath 落库（照桌面 saveStepScreenshot
+   *  形状；runId 为 uuid 字符串） */
+  private async saveShot(
+    runId: string,
+    stepIndex: number,
+    data: Buffer,
+  ): Promise<string> {
+    const rel = `uitest/runs/${runId}/step-${stepIndex}.png`;
+    const dir = path.join(this.dataRoot, 'uitest', 'runs', runId);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `step-${stepIndex}.png`), data);
+    return rel;
+  }
+
+  /** FIFO 出队循环（onModuleInit 起，onModuleDestroy 停）：空队挂起等
+   *  唤醒；队内执行错误只记日志不外抛（受理即返回，runList 见行为准）；
+   *  in-flight 键随 run 收尾清（执行完才允许同任务再入队）。 */
+  private async pumpLoop(): Promise<void> {
+    if (this.loopActive) return;
+    this.loopActive = true;
+    try {
+      while (!this.stopped) {
+        const req = this.queue.shift();
+        if (req === undefined) {
+          await this.waitForWork();
+          continue;
+        }
+        const key = inflightKey(req);
+        try {
+          await this.runOnce(req);
+        } catch (cause) {
+          // 404（中心已删）/步骤快照坏等无台账错误同样只记——批语义全缺
+          // 判定归 T3 批面
+          this.logger.warn(
+            `uitest run 执行失败（centralCaseId=${req.centralCaseId}）: ${describeCause(cause)}`,
+          );
+        } finally {
+          this.inflight.delete(key);
+        }
+      }
+    } finally {
+      this.loopActive = false;
+    }
+  }
+
+  /** 空队挂起：enqueue/onModuleDestroy 唤醒（无定时轮询） */
+  private waitForWork(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      this.wake = resolve;
+    });
+  }
+
+  private wakeUp(): void {
+    const w = this.wake;
+    this.wake = null;
+    w?.();
+  }
+}

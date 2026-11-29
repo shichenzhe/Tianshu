@@ -98,6 +98,9 @@ const RUN_SUMMARY_SELECT = {
   error: true,
   startedAt: true,
   finishedAt: true,
+  // 四期三线（迁移 15_）新列——RunRow 源自 AutomationRun 全标量面，摘要
+  // select 缺列即 tsc 红（T1 schema 落列连带收口）
+  uitestResultJson: true,
 } as const;
 
 // ===== 前端契约类型副本（type-only，逐字段自 mirror automation.api.ts）=====

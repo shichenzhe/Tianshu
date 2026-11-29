@@ -239,8 +239,11 @@ function spansOfNode(
  * 同 nodeId 事件按执行实例切界分组：实例内 nodeRound 严格递增，出现
  * 不大于组内已见最大值即新实例（重入重置）。返回按实例序排布的事件组
  * （组内保行 id 序）。
+ *
+ * C2 批 Task 5 起 export：runNodes 展示侧（node-step-rows attachNodeSteps）
+ * 复用同款切界规则——导出面与展示面单源，不另造冲突规则。
  */
-function groupByInstance<E extends { nodeRound: number | null }>(
+export function groupByInstance<E extends { nodeRound: number | null }>(
   rows: E[],
 ): E[][] {
   const groups: E[][] = [];

@@ -960,7 +960,10 @@
       "decisionSent": "已提交审批决议，运行将继续（见运行历史）",
       "export": "导出 trace",
       "exported": "已导出 trace 到 {{path}}",
-      "exportEmpty": "无可导出的 trace（运行不存在或无权访问）"
+      "exportEmpty": "无可导出的 trace（运行不存在或无权访问）",
+      "agentSteps": "执行步骤",
+      "stepRoundLabel": "Agent 轮 {{round}}",
+      "unknownModel": "未知模型"
     },
     "validation": {
       "duplicateNodeId": "节点 id 重复",

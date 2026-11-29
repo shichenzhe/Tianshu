@@ -178,6 +178,35 @@ export interface AutomationRunPage {
 }
 
 /**
+ * 节点内 agent 步骤行（C2 批 Task 5，trace 粒度展示面）：T2 per-step
+ * 事件（llmCallEvent/toolCallEvent 三键行）经 T4 切界归属规则挂
+ * AutomationRunNodeRecord.steps——desktop orchestration:runNodes 与 server
+ * automation/runNodes 同源 wire 面。llm 步带 model/promptTokens/
+ * completionTokens；tool 步带 toolName/ok/durationMs；nodeRound=节点内
+ * agent 循环轮（执行实例内 1 基递增）。
+ */
+export interface GraphNodeStepRecord {
+  /** llm=agent 轮 LLM 调用；tool=工具执行 */
+  kind: "llm" | "tool";
+  /** 节点内 agent 循环轮（1 基，执行实例内） */
+  nodeRound: number;
+  /** llm 步：model 行 id（llmCallEvent.modelId） */
+  modelId?: number | null;
+  /** llm 步：模型名（通道层批查 model 表补位；未命中 null——展示层
+   * 回落 #id 形态） */
+  modelName?: string | null;
+  /** llm 步：轮 usage */
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  /** tool 步：工具名 */
+  toolName?: string;
+  /** tool 步：toolCallEvent.state done→true（denied/error→false） */
+  ok?: boolean;
+  /** 步耗时 ms（llm=轮耗时；tool=工具耗时；缺席 null） */
+  durationMs: number | null;
+}
+
+/**
  * 运行节点详情契约（automation/runNodes 端点载荷，移动端执行详情批）：
  * mirror 桌面 GraphRunNodeRow（orchestration.api.ts）同构 wire 面——
  * graphRunNode 表逐字段原样透传（input/output 全文库里已截 64KB），
@@ -219,6 +248,10 @@ export interface AutomationRunNodeRecord {
   errorOutput: string | null;
   /** 降级继续标记 JSON 序列：{ code, message } */
   fallbackJson: string | null;
+  /** 节点内 agent 步骤（C2 批 Task 5，可选）：T2 per-step 事件经 T4 切界
+   *  归属挂行（core attachNodeSteps 单源）；老 run/chat 类/非 llm 节点
+   *  零事件时字段整体缺席（wire 兼容，旧 UI 零感知） */
+  steps?: GraphNodeStepRecord[];
 }
 
 /** run 状态投影便捷别名（单源自 server-event GraphRunUpdatedPayload 的

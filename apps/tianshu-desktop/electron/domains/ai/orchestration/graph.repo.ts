@@ -16,6 +16,7 @@ import { tracesDir, workflowAssetsDir } from "../../../commons/paths";
 import type { AutomationRunNodeRecord } from "@tianshu/protocol";
 import {
   allRoundsLatestFirst,
+  attachNodeSteps,
   buildOtelSpanTree,
   resumeGraphJsonOf,
 } from "@tianshu/core";
@@ -896,7 +897,11 @@ export default class GraphRepository {
    *  Task 3（2026-11-29）读侧收敛放开：全轮行透出（每轮全文可独立
    *  钻取），排序保证同 nodeId 最大 round 行组内居首——旧 find() 消费
    *  仍命中末轮（relay 远端版本 skew 降级消除）；单轮 run 与旧 wire
-   *  形态逐字节一致，行透出 round 供 UI 轮次消费 */
+   *  形态逐字节一致，行透出 round 供 UI 轮次消费。C2 批 Task 5
+   *  （2026-11-29）steps 步骤直挂：两事件表按 graphRunId 各一次批查
+   *  （无 N+1），模型名批查补位（monitor.repo 同款），core
+   *  attachNodeSteps 切界归属挂行（server automation/runNodes mirror
+   *  同源）；零事件行 steps 字段缺席（旧 wire 兼容） */
   async listRunNodes(
     runId: number,
     userId: number,
@@ -917,12 +922,36 @@ export default class GraphRepository {
     }
     // id 升序 = 执行序：allRoundsLatestFirst 全轮行放开——每 nodeId 最大
     // round 行组内居首（旧 find() 语义保留），头行位置保持首次出现序，
-    // 早轮行尾随透出（core 单份，server automation.repository 同源）
-    const rows = await prisma.graphRunNode.findMany({
-      where: { runId },
-      orderBy: { id: "asc" },
-    });
-    return allRoundsLatestFirst(rows);
+    // 早轮行尾随透出（core 单份，server automation.repository 同源）；
+    // 两事件表同轮询批查（graphRunId 直查各一次，非逐节点 N+1）
+    const [rows, llmRows, toolRows] = await Promise.all([
+      prisma.graphRunNode.findMany({
+        where: { runId },
+        orderBy: { id: "asc" },
+      }),
+      prisma.llmCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: "asc" },
+      }),
+      prisma.toolCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: "asc" },
+      }),
+    ]);
+    const nodeRows = allRoundsLatestFirst(rows);
+    // 模型名批查补位（monitor.repo 同款先例）：仅当 llm 事件带 modelId
+    const modelIds = [
+      ...new Set(
+        llmRows.map((r) => r.modelId).filter((id): id is number => id !== null),
+      ),
+    ];
+    const models = modelIds.length
+      ? await prisma.model.findMany({
+          where: { id: { in: modelIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    return attachNodeSteps(nodeRows, llmRows, toolRows, models);
   }
 
   /** 运行 trace 导出（C2 批 Task 4）：OTel span 树（core buildOtelSpanTree

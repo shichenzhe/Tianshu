@@ -22,8 +22,12 @@
  * 「通过/拒绝」决议按钮——决议经 GraphApi.resumeRun(runId, true|false)
  * 挂起恢复（另起新 run，收尾事件自动刷新）。导出 trace（C2 批 Task 4）：
  * runId 在场即显工具栏「导出 trace」按钮——orchestration:exportTrace 落
- * 本机数据根 traces/{runId}.json（OTel span 树；远程态 API 层门控），
- * 只加按钮不加步骤列表（步骤展开归 Task 5）。
+ * 本机数据根 traces/{runId}.json（OTel span 树；远程态 API 层门控）。
+ * 节点内 agent 步骤展开（C2 批 Task 5）：命中轮次行带 steps（通道层
+ * T4 切界归属挂行，两事件表批查直挂）时详情区渲染步骤列表——llm 步
+ * 模型名+tokens+耗时、tool 步 ok 状态点+工具名+耗时；多 agent 轮按轮
+ * 分组显轮标签（单轮平铺不显轮头）；老 run/chat 类/非 llm 节点零事件
+ * steps 缺席→不渲染零报错。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -42,7 +46,11 @@ import {
 } from "@/domains/ai/automation/lib/node-run-round";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
-import { GraphApi, type GraphRunNodeRow } from "../api/orchestration.api";
+import {
+  GraphApi,
+  type GraphNodeStepRecord,
+  type GraphRunNodeRow,
+} from "../api/orchestration.api";
 
 export interface TraceEntry {
   id: string;
@@ -123,8 +131,7 @@ export default function GraphRunTraceView({
   return (
     <div className="flex flex-col gap-1">
       {/* 导出 trace 工具栏（C2 批 Task 4）：runId 在场即显（运行历史弹窗
-          与任务运行历史两消费面同享）；即席场景（无 runId）不渲染。
-          只加按钮不加步骤列表（步骤展开归 C2 批 Task 5） */}
+          与任务运行历史两消费面同享）；即席场景（无 runId）不渲染 */}
       {runId !== undefined && <ExportTraceButton runId={runId} />}
       <ol className="flex flex-col divide-y divide-border/30">
         {trace.map((entry, index) => (
@@ -473,6 +480,11 @@ function TraceDetail({
           )}
         </>
       )}
+      {/* 节点内 agent 步骤（C2 批 Task 5）：命中轮次行 steps 在场才渲染
+          （老 run/chat 类/非 llm 节点零事件缺席→零报错回落纯预览） */}
+      {full?.steps && full.steps.length > 0 && (
+        <NodeStepList steps={full.steps} />
+      )}
       {entry.toolCalls && entry.toolCalls.length > 0 && (
         <div className="flex flex-col gap-0.5">
           <p className="text-xs text-muted-foreground">
@@ -492,6 +504,95 @@ function TraceDetail({
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+/** 步骤按 agent 轮分组（C2 批 Task 5）：steps 已按 (createdAt, llm 先,
+ * 行 id) 排序、实例内 nodeRound 严格递增——相邻 nodeRound 即成组；单轮
+ * 平铺不显轮头（「多轮按轮分组」口径，单轮无轮标签噪音） */
+function groupStepsByRound(
+  steps: GraphNodeStepRecord[],
+): Array<{ round: number; items: GraphNodeStepRecord[] }> {
+  const groups: Array<{ round: number; items: GraphNodeStepRecord[] }> = [];
+  for (const step of steps) {
+    const last = groups[groups.length - 1];
+    if (last && last.round === step.nodeRound) {
+      last.items.push(step);
+    } else {
+      groups.push({ round: step.nodeRound, items: [step] });
+    }
+  }
+  return groups;
+}
+
+/** 节点内 agent 步骤列表（C2 批 Task 5）：数据面为通道层 T4 切界归属
+ * 挂行的 steps（与 OTel 导出同款规则单源——展示/导出永不冲突）；llm 步
+ * 模型名（未命中回落 #id）+tokens+耗时，tool 步 ok 状态点（主题变量
+ * bg-primary/bg-destructive，DOT_CLASSES 先例）+工具名+耗时（失败步
+ * 整行标红，toolCalls 摘要 ok=false 先例对齐） */
+function NodeStepList({ steps }: { steps: GraphNodeStepRecord[] }) {
+  const { t } = useTranslation(["chat"]);
+  const groups = groupStepsByRound(steps);
+  const renderItem = (step: GraphNodeStepRecord, i: number) =>
+    step.kind === "llm" ? (
+      <p
+        key={`llm-${i}`}
+        className="flex items-center gap-1.5 text-xs text-muted-foreground"
+      >
+        <span className="text-foreground/80">
+          {step.modelName ??
+            (step.modelId != null ? `#${step.modelId}` : null) ??
+            t("chat:orchestration.trace.unknownModel")}
+        </span>
+        <span>
+          {t("chat:automation.runs.tokens", {
+            in: step.promptTokens ?? 0,
+            out: step.completionTokens ?? 0,
+          })}
+        </span>
+        {step.durationMs != null && (
+          <span>{formatDuration(step.durationMs)}</span>
+        )}
+      </p>
+    ) : (
+      <p
+        key={`tool-${i}`}
+        className={`flex items-center gap-1.5 text-xs ${
+          step.ok ? "text-muted-foreground" : "text-destructive"
+        }`}
+      >
+        <span
+          className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+            step.ok ? "bg-primary" : "bg-destructive"
+          }`}
+        />
+        <span>{step.toolName}</span>
+        {step.durationMs != null && (
+          <span>{formatDuration(step.durationMs)}</span>
+        )}
+      </p>
+    );
+  return (
+    <div className="flex flex-col gap-0.5">
+      <p className="text-xs font-medium text-muted-foreground">
+        {t("chat:orchestration.trace.agentSteps")}
+      </p>
+      {groups.length > 1
+        ? groups.map((group) => (
+            <div
+              key={group.round}
+              className="ml-2 flex flex-col gap-0.5 border-l border-border/50 pl-2"
+            >
+              <p className="text-xs font-medium text-muted-foreground">
+                {t("chat:orchestration.trace.stepRoundLabel", {
+                  round: group.round,
+                })}
+              </p>
+              {group.items.map(renderItem)}
+            </div>
+          ))
+        : (groups[0]?.items ?? []).map(renderItem)}
     </div>
   );
 }

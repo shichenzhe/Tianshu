@@ -19,7 +19,7 @@
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactElement } from "react";
 
 vi.mock("react-i18next", async (importOriginal) => {
@@ -39,6 +39,8 @@ import GraphRunTraceView, {
   type TraceEntry,
 } from "@/domains/ai/orchestration/components/GraphRunTraceView";
 import { invoke } from "@/lib/ipc";
+import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
+import enChat from "../../src-react/i18n/locales/en-US/chat.json";
 
 afterEach(cleanup);
 
@@ -382,6 +384,182 @@ describe("GraphRunTraceView", () => {
     expect(
       vi.mocked(invoke).mock.calls.map((call) => call[0] as string),
     ).not.toContain("orchestration:runNodes");
+  });
+});
+
+// —— 节点内 agent 步骤展开（C2 批 Task 5：steps 步骤列表按轮分组）——
+
+/** 2 轮 3 工具 steps fixture（wire 形状 = GraphNodeStepRecord）：
+ * 轮1 = llm + web_search(ok)；轮2 = llm + web_search(fail) + file_read(ok) */
+const stepFixture = [
+  {
+    kind: "llm",
+    nodeRound: 1,
+    modelId: 7,
+    modelName: "DeepSeek",
+    promptTokens: 30,
+    completionTokens: 12,
+    durationMs: 1200,
+  },
+  {
+    kind: "tool",
+    nodeRound: 1,
+    toolName: "web_search",
+    ok: true,
+    durationMs: 120,
+  },
+  {
+    kind: "llm",
+    nodeRound: 2,
+    modelId: 7,
+    modelName: "DeepSeek",
+    promptTokens: 60,
+    completionTokens: 20,
+    durationMs: 1500,
+  },
+  {
+    kind: "tool",
+    nodeRound: 2,
+    toolName: "web_search",
+    ok: false,
+    durationMs: 300,
+  },
+  {
+    kind: "tool",
+    nodeRound: 2,
+    toolName: "file_read",
+    ok: true,
+    durationMs: 100,
+  },
+];
+const stepRowBase = {
+  id: 21,
+  runId: 9,
+  nodeId: "collect",
+  round: 1,
+  nodeName: "收集",
+  status: "success",
+  input: "完整输入全文……",
+  output: "完整输出全文……",
+  errorJson: null,
+  toolCallsJson: null,
+  promptTokens: 10,
+  completionTokens: 5,
+  durationMs: 800,
+  startedAt: "2026-10-28T00:00:00.000Z",
+  outputImage: null,
+  errorOutput: null,
+  fallbackJson: null,
+};
+const stepNodeRow = {
+  ...stepRowBase,
+  steps: stepFixture,
+};
+
+describe("GraphRunTraceView 节点内 agent 步骤展开（C2 批 Task 5）", () => {
+  beforeEach(() => {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes"
+        ? [stepNodeRow]
+        : "data:image/png;base64,AAA",
+    );
+  });
+
+  it("①步骤列表渲染：2 轮 3 工具展开区 5 步（2 llm + 3 tool）按轮分组（轮标签 ×2）、各步字段渲染", async () => {
+    renderView(<GraphRunTraceView trace={entries} runId={9} />);
+    fireEvent.click(screen.getByText("收集"));
+    // 步骤区头 + 两轮分组标签（多轮按轮分组）
+    expect(
+      await screen.findByText("chat:orchestration.trace.agentSteps"),
+    ).toBeTruthy();
+    expect(
+      screen.getAllByText("chat:orchestration.trace.stepRoundLabel"),
+    ).toHaveLength(2);
+    // llm 步 ×2：模型名 + tokens key（t mock 直返 key）——tokens 计 3 处
+    // =2 llm 步 + 行头 entry.tokens 徽标（fixture collect 带 tokens）
+    expect(screen.getAllByText("DeepSeek")).toHaveLength(2);
+    expect(screen.getAllByText("chat:automation.runs.tokens")).toHaveLength(3);
+    // tool 步：web_search r1/r2 各一条、file_read 一条；耗时字段渲染
+    expect(screen.getAllByText("web_search")).toHaveLength(2);
+    expect(screen.getByText("file_read")).toBeTruthy();
+    expect(screen.getByText("120ms")).toBeTruthy();
+    expect(screen.getByText("300ms")).toBeTruthy();
+    expect(screen.getByText("100ms")).toBeTruthy();
+    // llm 步耗时 ≥1s 走 formatDuration 秒档（1200ms→1.2s / 1500ms→1.5s）；
+    // 1.2s 计 2 处 = llm 步 + fixture 条目「成文」行头耗时（1200）
+    expect(screen.getAllByText("1.2s")).toHaveLength(2);
+    expect(screen.getByText("1.5s")).toBeTruthy();
+  });
+
+  it("②ok 状态点主题色：失败工具步行 text-destructive（成功步 muted），与 toolCalls 摘要标红先例对齐", async () => {
+    renderView(<GraphRunTraceView trace={entries} runId={9} />);
+    fireEvent.click(screen.getByText("收集"));
+    await screen.findByText("file_read");
+    const webRows = screen
+      .getAllByText("web_search")
+      .map((el) => el.closest("p"));
+    // r1 ok=true muted / r2 ok=false destructive——同名两步状态可区分
+    expect(webRows.some((p) => p?.className.includes("text-destructive"))).toBe(
+      true,
+    );
+    expect(
+      webRows.some((p) => p?.className.includes("text-muted-foreground")),
+    ).toBe(true);
+    // 状态点：失败步点 bg-destructive、成功步点 bg-primary（DOT_CLASSES 先例）
+    // （点为 p 内第一个 span 子元素）
+    const failDot = webRows
+      .find((p) => p?.className.includes("text-destructive"))
+      ?.querySelector("span");
+    expect(failDot?.className).toContain("bg-destructive");
+    const okDot = webRows
+      .find((p) => p?.className.includes("text-muted-foreground"))
+      ?.querySelector("span");
+    expect(okDot?.className).toContain("bg-primary");
+  });
+
+  it("③单轮节点（steps 全同轮）不显轮分组标签（平铺无轮头噪音）；无事件节点展开区零步骤列表零报错", async () => {
+    // 单轮：全 steps nodeRound=1 → 无 stepRoundLabel
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes"
+        ? [{ ...stepRowBase, steps: [stepFixture[0], stepFixture[1]] }]
+        : "data:image/png;base64,AAA",
+    );
+    renderView(<GraphRunTraceView trace={entries} runId={9} />);
+    fireEvent.click(screen.getByText("收集"));
+    await screen.findByText("DeepSeek");
+    expect(
+      screen.getByText("chat:orchestration.trace.agentSteps"),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText("chat:orchestration.trace.stepRoundLabel"),
+    ).toBeNull();
+    // 老 run（无 steps 字段）：展开区不渲染步骤列表、零报错（回落纯预览）
+    cleanup();
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes"
+        ? [stepRowBase]
+        : "data:image/png;base64,AAA",
+    );
+    renderView(<GraphRunTraceView trace={entries} runId={9} />);
+    fireEvent.click(screen.getByText("收集"));
+    expect(await screen.findByText("完整输出全文……")).toBeTruthy();
+    expect(
+      screen.queryByText("chat:orchestration.trace.agentSteps"),
+    ).toBeNull();
+  });
+
+  it("④i18n 双语：zh-CN/en-US chat.json 均定义 agentSteps/stepRoundLabel（含 {{round}} 插值）", () => {
+    const zhTrace = (
+      zhChat as { orchestration: { trace: Record<string, unknown> } }
+    ).orchestration.trace;
+    const enTrace = (
+      enChat as { orchestration: { trace: Record<string, unknown> } }
+    ).orchestration.trace;
+    expect(typeof zhTrace.agentSteps).toBe("string");
+    expect(typeof enTrace.agentSteps).toBe("string");
+    expect(String(zhTrace.stepRoundLabel)).toContain("{{round}}");
+    expect(String(enTrace.stepRoundLabel)).toContain("{{round}}");
   });
 });
 

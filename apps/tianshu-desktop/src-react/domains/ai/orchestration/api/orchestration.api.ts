@@ -72,11 +72,29 @@ export interface GraphRunPage {
   items: RunRecord[];
 }
 
+/** 节点内 agent 步骤行（C2 批 Task 5，trace 粒度展示面）——mirror 协议包
+ * GraphNodeStepRecord（graph-contract.ts）同构就地镜像：llm 步=model/
+ * tokens；tool 步=name/ok/durationMs；nodeRound=节点内 agent 循环轮（执行
+ * 实例内 1 基递增，切界归属 T4 规则单源 core attachNodeSteps） */
+export interface GraphNodeStepRecord {
+  kind: "llm" | "tool";
+  nodeRound: number;
+  modelId?: number | null;
+  modelName?: string | null;
+  promptTokens?: number | null;
+  completionTokens?: number | null;
+  toolName?: string;
+  ok?: boolean;
+  durationMs: number | null;
+}
+
 /** graphRunNode 节点详情行（去会话化 2026-10-28；后端原样透传，时间字段
  * 为 ISO 字符串；老 run 无行——前端回落 trace 预览）。C3-b 环图轮次行
  * 存储；C2 批 Task 3 读通道全轮行放开：同 nodeId 各轮行俱在、组内最大
  * round 行居首（旧 find() 消费仍命中末轮），round 可选透出（旧远端/
- * 单轮缺省 1），前端按 (nodeId, round) 每轮独立钻取 */
+ * 单轮缺省 1），前端按 (nodeId, round) 每轮独立钻取。C2 批 Task 5：
+ * steps 可选携带（节点内 agent 步骤，通道层两事件表批查直挂）——老 run/
+ * 非 llm 节点零事件字段缺席（旧 UI 零感知） */
 export interface GraphRunNodeRow {
   id: number;
   runId: number;
@@ -98,6 +116,8 @@ export interface GraphRunNodeRow {
   outputImage: string | null;
   errorOutput: string | null;
   fallbackJson: string | null;
+  /** 节点内 agent 步骤（可选，零事件缺席） */
+  steps?: GraphNodeStepRecord[];
 }
 
 /** 内置图模板（后端 graph-templates）：graphJson 为对象非序列（编辑器

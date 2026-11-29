@@ -3046,6 +3046,29 @@ export interface components {
             /** @description 当前页记录 */
             items: components["schemas"]["AutomationRunRecordDto"][];
         };
+        GraphNodeStepDto: {
+            /**
+             * @description 步骤类型
+             * @enum {string}
+             */
+            kind: "llm" | "tool";
+            /** @description 节点内 agent 循环轮（1 基，执行实例内） */
+            nodeRound: number;
+            /** @description llm 步：model 行 id */
+            modelId?: number | null;
+            /** @description llm 步：模型名（model 表批查补位，未命中 null） */
+            modelName?: string | null;
+            /** @description llm 步：轮 prompt tokens */
+            promptTokens?: number | null;
+            /** @description llm 步：轮 completion tokens */
+            completionTokens?: number | null;
+            /** @description tool 步：工具名 */
+            toolName?: string;
+            /** @description tool 步：state done→true（denied/error→false） */
+            ok?: boolean;
+            /** @description 步耗时 ms（llm=轮耗时；tool=工具耗时） */
+            durationMs: number | null;
+        };
         AutomationRunNodeDto: {
             /** @description 节点行标识 */
             id: number;
@@ -3084,6 +3107,8 @@ export interface components {
             errorOutput: string | null;
             /** @description 降级继续标记 JSON 序列：{ code, message } */
             fallbackJson: string | null;
+            /** @description 节点内 agent 步骤（C2 Task 5，可选）：T2 per-step 事件经 T4 切界归属挂行；零事件（老 run/非 llm 节点）字段缺席 */
+            steps?: components["schemas"]["GraphNodeStepDto"][];
         };
         AutomationRunTraceDto: {
             /** @description trace 标识（32-hex，sha256(graphRunId) 派生） */

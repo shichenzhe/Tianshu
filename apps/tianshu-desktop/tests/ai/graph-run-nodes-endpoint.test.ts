@@ -42,6 +42,9 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       deleteMany: vi.fn(),
     },
     graphRunNode: { findMany: vi.fn() },
+    llmCallEvent: { findMany: vi.fn() },
+    toolCallEvent: { findMany: vi.fn() },
+    model: { findMany: vi.fn() },
     $transaction: vi.fn(),
   },
 }));
@@ -121,6 +124,9 @@ describe("orchestration:runNodes", () => {
     vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
       { ...NODE_ROW },
     ] as never);
+    // C2 Task 5 起通道并查两事件表（步骤直挂）——零事件形态
+    vi.mocked(prisma.llmCallEvent.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.toolCallEvent.findMany).mockResolvedValue([] as never);
 
     const rows = (await (
       await runNodesHandler()
@@ -159,6 +165,9 @@ describe("orchestration:runNodes", () => {
       { ...NODE_ROW, id: 34, nodeId: "loop", round: 2, output: "again" },
       { ...NODE_ROW, id: 35, nodeId: "loop", round: 3, output: "stop" },
     ] as never);
+    // C2 Task 5 起通道并查两事件表（步骤直挂）——零事件形态
+    vi.mocked(prisma.llmCallEvent.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.toolCallEvent.findMany).mockResolvedValue([] as never);
 
     const rows = (await (
       await runNodesHandler()
@@ -220,5 +229,161 @@ describe("orchestration:runNodes", () => {
     expect(await handler(null, 7, 9)).toEqual([]);
     // null-userId：实体在图列表/runPage 均不可见，节点详情不得倒置可读
     expect(await handler(null, 7, 9)).toEqual([]);
+  });
+
+  // —— 节点内 agent 步骤展开（C2 批 Task 5：steps 批查直挂）——
+
+  /** llmCallEvent 行样例（graph 场景三键 + modelId + usage） */
+  const LLM_EVENT = {
+    id: 101,
+    graphRunId: 9,
+    graphNodeId: "research",
+    nodeRound: 1,
+    modelId: 7,
+    inputTokens: 30,
+    outputTokens: 12,
+    durationMs: 1200,
+    createdAt: new Date("2026-11-29T08:00:00.000Z"),
+  };
+  /** toolCallEvent 行样例（state 原样——ok 映射在 core 单源内） */
+  const TOOL_EVENT = {
+    id: 102,
+    graphRunId: 9,
+    graphNodeId: "research",
+    nodeRound: 1,
+    toolName: "web_search",
+    state: "done",
+    durationMs: 120,
+    createdAt: new Date("2026-11-29T08:00:01.000Z"),
+  };
+
+  it("步骤事件批查直挂（C2 Task 5）：两事件表各恰一次批查（无 N+1）、steps 挂行字段精确、modelName 批查补位", async () => {
+    vi.mocked(prisma.automationRun.findFirst).mockResolvedValue({
+      graphId: 5,
+    } as never);
+    vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
+      userId: 7,
+    } as never);
+    vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
+      { ...NODE_ROW },
+    ] as never);
+    vi.mocked(prisma.llmCallEvent.findMany).mockResolvedValue([
+      { ...LLM_EVENT },
+    ] as never);
+    vi.mocked(prisma.toolCallEvent.findMany).mockResolvedValue([
+      { ...TOOL_EVENT },
+    ] as never);
+    vi.mocked(prisma.model.findMany).mockResolvedValue([
+      { id: 7, name: "DeepSeek" },
+    ] as never);
+
+    const rows = (await (
+      await runNodesHandler()
+    )(null, 7, 9)) as Array<{ nodeId: string; steps?: unknown[] }>;
+    // 一次批查（通道层断言）：两事件表各恰一次 findMany（非逐节点 N+1），
+    // 查询形状 graphRunId 直查 + id 升序（落库序=执行序，归属扫描前提）
+    expect(prisma.llmCallEvent.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.llmCallEvent.findMany).toHaveBeenCalledWith({
+      where: { graphRunId: 9 },
+      orderBy: { id: "asc" },
+    });
+    expect(prisma.toolCallEvent.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.toolCallEvent.findMany).toHaveBeenCalledWith({
+      where: { graphRunId: 9 },
+      orderBy: { id: "asc" },
+    });
+    // 模型名批查补位（monitor.repo 同款）：仅当 llm 事件带 modelId 才发起
+    expect(prisma.model.findMany).toHaveBeenCalledTimes(1);
+    expect(prisma.model.findMany).toHaveBeenCalledWith({
+      where: { id: { in: [7] } },
+      select: { id: true, name: true },
+    });
+    // steps 挂行：llm 步=model 名/tokens/耗时；tool 步=name/ok（done→true）/耗时
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.steps).toEqual([
+      {
+        kind: "llm",
+        nodeRound: 1,
+        modelId: 7,
+        modelName: "DeepSeek",
+        promptTokens: 30,
+        completionTokens: 12,
+        durationMs: 1200,
+      },
+      {
+        kind: "tool",
+        nodeRound: 1,
+        toolName: "web_search",
+        ok: true,
+        durationMs: 120,
+      },
+    ]);
+  });
+
+  it("环图重入切界归属（通道级）：loop 两实例事件 nodeRound [1,1,2] → round1 行 1 步、round2 行 2 步（T4 同款规则）", async () => {
+    vi.mocked(prisma.automationRun.findFirst).mockResolvedValue({
+      graphId: 5,
+    } as never);
+    vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
+      userId: 7,
+    } as never);
+    vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
+      { ...NODE_ROW, id: 31, nodeId: "loop", round: 1 },
+      { ...NODE_ROW, id: 32, nodeId: "loop", round: 2 },
+    ] as never);
+    vi.mocked(prisma.llmCallEvent.findMany).mockResolvedValue([
+      { ...LLM_EVENT, id: 1, graphNodeId: "loop", nodeRound: 1 },
+      {
+        ...LLM_EVENT,
+        id: 2,
+        graphNodeId: "loop",
+        nodeRound: 1,
+        createdAt: new Date("2026-11-29T08:01:00.000Z"),
+      },
+      {
+        ...LLM_EVENT,
+        id: 3,
+        graphNodeId: "loop",
+        nodeRound: 2,
+        createdAt: new Date("2026-11-29T08:01:01.000Z"),
+      },
+    ] as never);
+    vi.mocked(prisma.toolCallEvent.findMany).mockResolvedValue([] as never);
+
+    const rows = (await (
+      await runNodesHandler()
+    )(null, 7, 9)) as Array<{
+      id: number;
+      round?: number;
+      steps?: Array<{ nodeRound: number }>;
+    }>;
+    const r1 = rows.find((r) => r.round === 1)!;
+    const r2 = rows.find((r) => r.round === 2)!;
+    expect(r1.steps).toHaveLength(1);
+    expect(r1.steps![0]!.nodeRound).toBe(1);
+    expect(r2.steps).toHaveLength(2);
+    expect(r2.steps!.map((s) => s.nodeRound)).toEqual([1, 2]);
+  });
+
+  it("零事件（老 run/chat 类/非 llm 节点）：steps 字段缺席（wire 兼容）且不发起模型名批查", async () => {
+    vi.mocked(prisma.automationRun.findFirst).mockResolvedValue({
+      graphId: 5,
+    } as never);
+    vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
+      userId: 7,
+    } as never);
+    vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
+      { ...NODE_ROW },
+    ] as never);
+    vi.mocked(prisma.llmCallEvent.findMany).mockResolvedValue([] as never);
+    vi.mocked(prisma.toolCallEvent.findMany).mockResolvedValue([] as never);
+
+    const rows = (await (
+      await runNodesHandler()
+    )(null, 7, 9)) as Array<Record<string, unknown>>;
+    expect(rows).toHaveLength(1);
+    expect(Object.prototype.hasOwnProperty.call(rows[0], "steps")).toBe(false);
+    // llm 事件空 → modelIds 空 → 模型名批查跳过
+    expect(prisma.model.findMany).not.toHaveBeenCalled();
   });
 });

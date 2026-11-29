@@ -1,5 +1,73 @@
 import { ApiProperty } from '@nestjs/swagger';
-import type { AutomationRunNodeRecord } from '@tianshu/protocol';
+import type {
+  AutomationRunNodeRecord,
+  GraphNodeStepRecord,
+} from '@tianshu/protocol';
+
+/**
+ * 节点内 agent 步骤响应 DTO（C2 批 Task 5，trace 粒度展示面）：wire 形状
+ * = 协议包 GraphNodeStepRecord（llm 步=model/tokens；tool 步=name/ok/
+ * durationMs；nodeRound=节点内 agent 循环轮，T4 切界归属挂行）。
+ */
+export class GraphNodeStepDto implements GraphNodeStepRecord {
+  @ApiProperty({ description: '步骤类型', enum: ['llm', 'tool'] })
+  kind: 'llm' | 'tool';
+
+  @ApiProperty({ description: '节点内 agent 循环轮（1 基，执行实例内）' })
+  nodeRound: number;
+
+  @ApiProperty({
+    description: 'llm 步：model 行 id',
+    type: 'number',
+    nullable: true,
+    required: false,
+  })
+  modelId?: number | null;
+
+  @ApiProperty({
+    description: 'llm 步：模型名（model 表批查补位，未命中 null）',
+    type: 'string',
+    nullable: true,
+    required: false,
+  })
+  modelName?: string | null;
+
+  @ApiProperty({
+    description: 'llm 步：轮 prompt tokens',
+    type: 'number',
+    nullable: true,
+    required: false,
+  })
+  promptTokens?: number | null;
+
+  @ApiProperty({
+    description: 'llm 步：轮 completion tokens',
+    type: 'number',
+    nullable: true,
+    required: false,
+  })
+  completionTokens?: number | null;
+
+  @ApiProperty({
+    description: 'tool 步：工具名',
+    required: false,
+  })
+  toolName?: string;
+
+  @ApiProperty({
+    description: 'tool 步：state done→true（denied/error→false）',
+    type: 'boolean',
+    required: false,
+  })
+  ok?: boolean;
+
+  @ApiProperty({
+    description: '步耗时 ms（llm=轮耗时；tool=工具耗时）',
+    type: 'number',
+    nullable: true,
+  })
+  durationMs: number | null;
+}
 
 /**
  * 运行节点详情响应 DTO（移动端执行详情批）：wire 形状 = 协议包
@@ -91,4 +159,12 @@ export class AutomationRunNodeDto implements AutomationRunNodeRecord {
     nullable: true,
   })
   fallbackJson: string | null;
+
+  @ApiProperty({
+    description:
+      '节点内 agent 步骤（C2 Task 5，可选）：T2 per-step 事件经 T4 切界归属挂行；零事件（老 run/非 llm 节点）字段缺席',
+    type: () => [GraphNodeStepDto],
+    required: false,
+  })
+  steps?: GraphNodeStepRecord[];
 }

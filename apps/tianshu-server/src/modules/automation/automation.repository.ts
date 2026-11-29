@@ -24,6 +24,7 @@ import { Injectable, Logger, Optional, Inject } from '@nestjs/common';
 import { AutomationRun, AutomationTask, Prisma } from '@prisma/client';
 import {
   allRoundsLatestFirst,
+  attachNodeSteps,
   buildOtelSpanTree,
   computeNextRun,
   eventJsonSchema,
@@ -914,7 +915,10 @@ export class AutomationRepository {
    *  全轮行透出（每轮全文可独立钻取），排序保证同 nodeId 最大 round 行
    *  组内居首——旧 find() 消费仍命中末轮；单轮 run 旧 wire 形态不变，
    *  round 随行透出（mirror listRunNodes 同源，allRoundsLatestFirst
-   *  单份在 @tianshu/core） */
+   *  单份在 @tianshu/core）。C2 批 Task 5（2026-11-29）steps 步骤直挂
+   *  mirror 成对：两事件表按 graphRunId 各一次批查（无 N+1）+ 模型名
+   *  批查补位，core attachNodeSteps 切界归属挂行（desktop graph.repo
+   *  同源）；零事件行 steps 字段缺席（旧 wire 兼容） */
   async listRunNodes(
     runId: number,
     userId: number,
@@ -935,12 +939,36 @@ export class AutomationRepository {
     }
     // id 升序 = 执行序：allRoundsLatestFirst 全轮行放开——每 nodeId 最大
     // round 行组内居首（旧 find() 语义保留），头行位置保持首次出现序，
-    // 早轮行尾随透出（core 单份，mirror graph.repo 同源）
-    const rows = await this.prisma.graphRunNode.findMany({
-      where: { runId },
-      orderBy: { id: 'asc' },
-    });
-    return allRoundsLatestFirst(rows);
+    // 早轮行尾随透出（core 单份，mirror graph.repo 同源）；两事件表同
+    // 轮询批查（graphRunId 直查各一次，非逐节点 N+1）
+    const [rows, llmRows, toolRows] = await Promise.all([
+      this.prisma.graphRunNode.findMany({
+        where: { runId },
+        orderBy: { id: 'asc' },
+      }),
+      this.prisma.llmCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: 'asc' },
+      }),
+      this.prisma.toolCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: 'asc' },
+      }),
+    ]);
+    const nodeRows = allRoundsLatestFirst(rows);
+    // 模型名批查补位（monitor.repo 同款先例）：仅当 llm 事件带 modelId
+    const modelIds = [
+      ...new Set(
+        llmRows.map((r) => r.modelId).filter((id): id is number => id !== null),
+      ),
+    ];
+    const models = modelIds.length
+      ? await this.prisma.model.findMany({
+          where: { id: { in: modelIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    return attachNodeSteps(nodeRows, llmRows, toolRows, models);
   }
 
   /** 运行 trace 导出（C2 批 Task 4，mirror 桌面 orchestration:exportTrace

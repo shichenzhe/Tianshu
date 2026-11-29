@@ -20,6 +20,7 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
   let nullUserGraphRunId: number;
   let promptRunId: number;
   let bareGraphRunId: number;
+  let llmModelId: number;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -73,6 +74,44 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
       status: 'failed',
       error: 'node boom',
     });
+    // 模型名补位数据面（C2 Task 5：steps llm 步 model 名解析）
+    const provider = await db.prisma.provider.create({
+      data: { name: 'p1', type: 'openai', baseUrl: 'https://api.test' },
+    });
+    const model = await db.prisma.model.create({
+      data: {
+        providerId: provider.id,
+        modelId: 'deepseek-chat',
+        name: 'DeepSeek',
+      },
+    });
+    llmModelId = model.id;
+    await db.prisma.llmCallEvent.create({
+      data: {
+        userId: 1,
+        scene: 'graph',
+        modelId: model.id,
+        graphId: graph.id,
+        graphRunId,
+        graphNodeId: 'llm-1',
+        nodeRound: 1,
+        inputTokens: 11,
+        outputTokens: 22,
+        durationMs: 1200,
+      },
+    });
+    await db.prisma.toolCallEvent.create({
+      data: {
+        userId: 1,
+        scene: 'graph',
+        toolName: 'read_skill',
+        state: 'done',
+        durationMs: 120,
+        graphRunId,
+        graphNodeId: 'llm-1',
+        nodeRound: 1,
+      },
+    });
     const mkNode = (
       nodeId: string,
       data: Partial<Prisma.GraphRunNodeUncheckedCreateInput>,
@@ -121,6 +160,24 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
     await mkRoundNode('loop', 1, 'go');
     await mkRoundNode('back', 1, '补充材料');
     await mkRoundNode('loop', 2, 'stop');
+    // 环图重入事件（C2 Task 5 切界归属直证）：loop 两执行实例——实例1
+    // 一轮（nodeRound 1）、实例2两轮（nodeRound 1,2），id 升序扫描切两组
+    for (const [i, nodeRound] of [1, 1, 2].entries()) {
+      await db.prisma.llmCallEvent.create({
+        data: {
+          userId: 1,
+          scene: 'graph',
+          graphId: graph.id,
+          graphRunId: cyclicRunId,
+          graphNodeId: 'loop',
+          nodeRound,
+          inputTokens: 5,
+          outputTokens: 3,
+          durationMs: 100,
+          createdAt: new Date(`2026-11-29T08:0${i}:00.000Z`),
+        },
+      });
+    }
     // 他人图 run：归属不符应空集
     otherGraphRunId = await mkRun({
       taskId: null,
@@ -202,6 +259,45 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
       round: 2,
       output: 'stop',
     });
+  });
+
+  it('steps 步骤直挂（C2 Task 5）：llm 步=model 名/tokens/耗时、tool 步=name/ok/耗时（state done→true）', async () => {
+    const nodes = await service.runNodes(graphRunId);
+    // llm-1 行挂 2 步（llm + tool），modelName 经 model 表批查补位
+    expect(nodes[0]?.steps).toEqual([
+      {
+        kind: 'llm',
+        nodeRound: 1,
+        modelId: llmModelId,
+        modelName: 'DeepSeek',
+        promptTokens: 11,
+        completionTokens: 22,
+        durationMs: 1200,
+      },
+      {
+        kind: 'tool',
+        nodeRound: 1,
+        toolName: 'read_skill',
+        ok: true,
+        durationMs: 120,
+      },
+    ]);
+    // tool-2 行零事件：steps 字段缺席（wire 兼容，非空数组占位）
+    expect(Object.prototype.hasOwnProperty.call(nodes[1], 'steps')).toBe(false);
+  });
+
+  it('steps 环图重入切界归属（C2 Task 5，T4 同款规则）：loop 实例1事件挂 round1 行、实例2两轮挂 round2 行', async () => {
+    const nodes = await service.runNodes(cyclicRunId);
+    // 展示序：loop round2 行居组内首——挂实例2两轮（nodeRound [1,2]）
+    expect(nodes[0]).toMatchObject({ nodeId: 'loop', round: 2 });
+    expect(nodes[0]?.steps?.map((s) => s.nodeRound)).toEqual([1, 2]);
+    expect(nodes[0]?.steps).toHaveLength(2);
+    // back 单轮零事件：steps 缺席
+    expect(Object.prototype.hasOwnProperty.call(nodes[1], 'steps')).toBe(false);
+    // loop round1 早轮行（尾随）——挂实例1单轮
+    expect(nodes[2]).toMatchObject({ nodeId: 'loop', round: 1 });
+    expect(nodes[2]?.steps).toHaveLength(1);
+    expect(nodes[2]?.steps?.[0]?.nodeRound).toBe(1);
   });
 
   it('prompt run（graphId null）：空集', async () => {

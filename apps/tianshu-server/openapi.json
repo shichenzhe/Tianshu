@@ -955,6 +955,86 @@
         ]
       }
     },
+    "/session/status": {
+      "post": {
+        "operationId": "SessionController_status",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionStatusDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "sessionId": {
+                          "type": "number"
+                        },
+                        "pendingApprovals": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "toolCallId": {
+                                "type": "string"
+                              },
+                              "toolName": {
+                                "type": "string"
+                              },
+                              "argSummary": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "toolCallId",
+                              "toolName",
+                              "argSummary"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "sessionId",
+                        "pendingApprovals"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "会话待审清单（重启恢复挂起审批透出）",
+        "tags": [
+          "会话"
+        ]
+      }
+    },
     "/session/delete": {
       "post": {
         "operationId": "SessionController_delete",
@@ -6569,6 +6649,24 @@
                                 "format": "date-time"
                               }
                             }
+                          },
+                          "credential": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
+                            "properties": {
+                              "ref": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "version": {
+                                "type": "number"
+                              },
+                              "lastRefreshedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
                           }
                         }
                       }
@@ -6664,6 +6762,24 @@
                               "type": "string"
                             },
                             "since": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        "credential": {
+                          "type": "object",
+                          "nullable": true,
+                          "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
+                          "properties": {
+                            "ref": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "version": {
+                              "type": "number"
+                            },
+                            "lastRefreshedAt": {
                               "type": "string",
                               "format": "date-time"
                             }
@@ -7092,6 +7208,431 @@
         "summary": "释放软锁（仅清本人租约）",
         "tags": [
           "团队-中心用例库"
+        ]
+      }
+    },
+    "/vault/list": {
+      "get": {
+        "operationId": "VaultController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "number"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastRefreshedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "deletedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "versions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          },
+                          "stale": {
+                            "type": "boolean"
+                          },
+                          "byteSize": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队凭据列表（元数据面，含软删行/版本链/stale）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/get": {
+      "get": {
+        "operationId": "VaultController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "description": "团队凭据 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "plaintext": {
+                          "type": "string",
+                          "description": "登录态明文（日志面打码）"
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "lastRefreshedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "plaintext",
+                        "version",
+                        "lastRefreshedAt"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/upload": {
+      "post": {
+        "operationId": "VaultController_upload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "restored": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version",
+                        "restored"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "上传凭据（按名 upsert，隐式恢复 restored=true）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/rollback": {
+      "post": {
+        "operationId": "VaultController_rollback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultRollbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "回滚到目标版本（密文拷贝追加，软删行 404）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/restore": {
+      "post": {
+        "operationId": "VaultController_restore",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "恢复软删凭据（undelete，任意 member）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/delete": {
+      "post": {
+        "operationId": "VaultController_delete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "软删凭据（创建者或 owner，越权 403）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/rename": {
+      "post": {
+        "operationId": "VaultController_rename",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultRenameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "凭据改名（创建者或 owner，撞名 409）",
+        "tags": [
+          "团队-凭据 vault"
         ]
       }
     }
@@ -7694,6 +8235,18 @@
           "sessionId",
           "toolCallId",
           "approved"
+        ]
+      },
+      "SessionStatusDto": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "number",
+            "description": "会话标识"
+          }
+        },
+        "required": [
+          "sessionId"
         ]
       },
       "SessionUpdateDto": {
@@ -10440,6 +10993,10 @@
           "tagsJson": {
             "type": "object",
             "description": "标签 JSON 文本（可缺省/null）"
+          },
+          "credentialRef": {
+            "type": "object",
+            "description": "团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）"
           }
         },
         "required": [
@@ -10522,6 +11079,69 @@
         },
         "required": [
           "caseId"
+        ]
+      },
+      "VaultUploadDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "凭据名（团队内唯一含软删行——撞名即追版）"
+          },
+          "plaintext": {
+            "type": "string",
+            "description": "登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计）"
+          }
+        },
+        "required": [
+          "name",
+          "plaintext"
+        ]
+      },
+      "VaultRollbackDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          },
+          "targetVersion": {
+            "type": "number",
+            "description": "目标版本号（被截/不存在 → 404）"
+          }
+        },
+        "required": [
+          "id",
+          "targetVersion"
+        ]
+      },
+      "VaultIdDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "VaultRenameDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          },
+          "name": {
+            "type": "string",
+            "description": "新凭据名（非空）"
+          }
+        },
+        "required": [
+          "id",
+          "name"
         ]
       }
     }

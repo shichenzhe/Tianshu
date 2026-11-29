@@ -17,6 +17,7 @@ import {
 import type {
   ChatStreamChunk,
   SessionReadResult,
+  SessionStatusResult,
   SessionUsageBreakdown,
 } from '@tianshu/protocol';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
@@ -166,6 +167,26 @@ export class SessionService {
       throw new BusinessException('会话不存在', ErrorCodeEnum.NOT_FOUND);
     }
     return this.chatRunner.stop(sessionId);
+  }
+
+  /**
+   * 会话状态待审清单（审批消费批 Task 3，session/status）：重启恢复的
+   * 挂起审批行透出——归属门先行（4040 不触达清单源，desktop server-face
+   * 同口径）；活流挂起由 approval-request chunk 流态推送不进本清单
+   * （两源不重叠）。决议走既有 session/approve
+   */
+  async status(sessionId: number): Promise<SessionStatusResult> {
+    const session = await this.sessionRepository.findById(
+      sessionId,
+      COMPANION_USER_ID,
+    );
+    if (!session) {
+      throw new BusinessException('会话不存在', ErrorCodeEnum.NOT_FOUND);
+    }
+    return {
+      sessionId,
+      pendingApprovals: this.chatRunner.listPendingApprovals(sessionId),
+    };
   }
 
   /**

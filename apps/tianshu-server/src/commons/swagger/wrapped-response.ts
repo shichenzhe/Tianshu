@@ -176,6 +176,27 @@ export const inlineSchemas = {
     },
     required: ['sessionId', 'lastReadMessageId', 'unreadCount'],
   },
+  /** session/status：重启恢复挂起审批清单（协议 SessionStatusResult 同形
+   *  ——行 wire 形三字段，userId/messageId/argsDigest 不透出） */
+  sessionStatus: {
+    type: 'object',
+    properties: {
+      sessionId: { type: 'number' },
+      pendingApprovals: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            toolCallId: { type: 'string' },
+            toolName: { type: 'string' },
+            argSummary: { type: 'string' },
+          },
+          required: ['toolCallId', 'toolName', 'argSummary'],
+        },
+      },
+    },
+    required: ['sessionId', 'pendingApprovals'],
+  },
   providerFetchModels: {
     type: 'object',
     properties: {

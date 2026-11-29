@@ -447,6 +447,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/session/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 会话待审清单（重启恢复挂起审批透出） */
+        post: operations["SessionController_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/session/delete": {
         parameters: {
             query?: never;
@@ -2317,6 +2334,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/vault/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队凭据列表（元数据面，含软删行/版本链/stale） */
+        get: operations["VaultController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计） */
+        get: operations["VaultController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上传凭据（按名 upsert，隐式恢复 restored=true） */
+        post: operations["VaultController_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到目标版本（密文拷贝追加，软删行 404） */
+        post: operations["VaultController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复软删凭据（undelete，任意 member） */
+        post: operations["VaultController_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 软删凭据（创建者或 owner，越权 403） */
+        post: operations["VaultController_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 凭据改名（创建者或 owner，撞名 409） */
+        post: operations["VaultController_rename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2540,6 +2676,10 @@ export interface components {
             toolName?: string;
             /** @description 参数级 pattern（批7 security P1-3）：bash 前缀 `git *` / 路径 glob `src/**`，缺席 = 整工具记忆；命中判定 @tianshu/core matchPermissionPattern */
             pattern?: string;
+        };
+        SessionStatusDto: {
+            /** @description 会话标识 */
+            sessionId: number;
         };
         SessionUpdateDto: {
             /** @description 会话标识 */
@@ -3127,7 +3267,7 @@ export interface components {
             endTimeUnixNano: string;
             /** @description 属性（节点 nodeId/name/status/durationMs/tokens/round；llm 步 modelId/tokens；tool 步 toolName/ok/durationMs） */
             attributes: {
-                [key: string]: string;
+                [key: string]: string | number | boolean;
             };
             /** @description Span.Status（UNSET=0/OK=1/ERROR=2，failed 附 message 摘要） */
             status: {
@@ -3565,6 +3705,8 @@ export interface components {
             stepsJson: string;
             /** @description 标签 JSON 文本（可缺省/null） */
             tagsJson?: Record<string, never>;
+            /** @description 团队凭据引用（TeamCredential.id，可缺省——四期四线 R79） */
+            credentialRef?: Record<string, never>;
         };
         CasePatchDto: Record<string, never>;
         CaseUpdateDto: {
@@ -3590,6 +3732,28 @@ export interface components {
         CaseLeaseDto: {
             /** @description 中心用例 id（uuid） */
             caseId: string;
+        };
+        VaultUploadDto: {
+            /** @description 凭据名（团队内唯一含软删行——撞名即追版） */
+            name: string;
+            /** @description 登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计） */
+            plaintext: string;
+        };
+        VaultRollbackDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+            /** @description 目标版本号（被截/不存在 → 404） */
+            targetVersion: number;
+        };
+        VaultIdDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+        };
+        VaultRenameDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+            /** @description 新凭据名（非空） */
+            name: string;
         };
     };
     responses: never;
@@ -4331,6 +4495,44 @@ export interface operations {
                             responded: boolean;
                             /** @example false */
                             remembered?: boolean;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    SessionController_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionStatusDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            sessionId: number;
+                            pendingApprovals: {
+                                toolCallId: string;
+                                toolName: string;
+                                argSummary: string;
+                            }[];
                         };
                         /** @example success */
                         message?: string;
@@ -7624,6 +7826,14 @@ export interface operations {
                                 /** Format: date-time */
                                 since?: string;
                             } | null;
+                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
+                            credential?: {
+                                /** Format: uuid */
+                                ref?: string;
+                                version?: number;
+                                /** Format: date-time */
+                                lastRefreshedAt?: string;
+                            } | null;
                         }[];
                         /** @example success */
                         message?: string;
@@ -7671,6 +7881,14 @@ export interface operations {
                                 displayName?: string;
                                 /** Format: date-time */
                                 since?: string;
+                            } | null;
+                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
+                            credential?: {
+                                /** Format: uuid */
+                                ref?: string;
+                                version?: number;
+                                /** Format: date-time */
+                                lastRefreshedAt?: string;
                             } | null;
                         };
                         /** @example success */
@@ -7894,6 +8112,250 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            name?: string;
+                            version?: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            /** Format: date-time */
+                            lastRefreshedAt?: string;
+                            /** Format: date-time */
+                            deletedAt?: string | null;
+                            versions?: Record<string, never>[];
+                            stale?: boolean;
+                            byteSize?: number;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_get: {
+        parameters: {
+            query: {
+                /** @description 团队凭据 id（uuid） */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @description 登录态明文（日志面打码） */
+                            plaintext: string;
+                            version: number;
+                            /** Format: date-time */
+                            lastRefreshedAt: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultUploadDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                            restored: boolean;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRollbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRenameDto"];
             };
         };
         responses: {

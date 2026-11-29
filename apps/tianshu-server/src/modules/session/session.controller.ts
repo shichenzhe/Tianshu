@@ -14,7 +14,7 @@ import { SessionSummaryRecord } from './session.repository';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
-import type { SessionReadResult } from '@tianshu/protocol';
+import type { SessionReadResult, SessionStatusResult } from '@tianshu/protocol';
 import { SessionService } from './session.service';
 import { SessionCreateDto } from './dto/session-create.dto';
 import { SessionQueryDto } from './dto/session-query.dto';
@@ -24,6 +24,7 @@ import { SessionSummaryWireDto, SessionWireDto } from './dto/session-wire.dto';
 import { SessionSendDto } from './dto/session-send.dto';
 import { SessionAbortDto } from './dto/session-abort.dto';
 import { SessionApproveDto } from './dto/session-approve.dto';
+import { SessionStatusDto } from './dto/session-status.dto';
 import { SessionUpdateDto } from './dto/session-update.dto';
 import { SessionRegenerateDto } from './dto/session-regenerate.dto';
 import { SessionEditResendDto } from './dto/session-edit-resend.dto';
@@ -116,6 +117,20 @@ export class SessionController {
     @Body() dto: SessionApproveDto,
   ): Promise<{ responded: boolean; remembered: boolean }> {
     return this.sessionService.approve(dto);
+  }
+
+  /**
+   * 会话状态待审清单（审批消费批 Task 3）：重启恢复的挂起审批行透出——
+   * 远程端可查重启前的待审（决议走既有 session/approve）；活流挂起由
+   * approval-request chunk 推送（两源不重叠）。desktop server-face
+   * session/status 同形（协议 SessionStatusResult 单源）
+   */
+  @Post('status')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '会话待审清单（重启恢复挂起审批透出）' })
+  @ApiWrappedOk(inlineSchemas.sessionStatus)
+  async status(@Body() params: SessionStatusDto): Promise<SessionStatusResult> {
+    return await this.sessionService.status(params.sessionId);
   }
 
   /**

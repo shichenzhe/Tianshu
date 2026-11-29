@@ -78,6 +78,7 @@ import type {
   AutomationRunDetail,
   ChatStreamChunk,
   MessageBlock,
+  RestoredApprovalItem,
 } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
@@ -910,18 +911,27 @@ export class ChatRunnerService implements OnModuleInit {
   }
 
   /**
-   * 恢复行决议续跑（消息级重建折中；mirror chat.service 同构）：决议 =
-   * 新用户输入走既有 run 链路——原流 agent 上下文经会话 message 历史自然
-   * 延续，指令明示模型按决议继续（批准时如仍需该操作由模型重新发起，
-   * 重新过审批门）。会话已删/归档：行已在决议时删除，静默放弃续跑；
-   * chunk 经 onContinuationChunk 发布（在线控制端可见续跑新流）
+   * 恢复行决议续跑（审批消费批 T3 resume-first；mirror chat.service 同构）：
+   * server chat 无 checkpoint 面（装配不注 saver——checkpoint-store 为 graph
+   * 域，见 chat-resume-degrade.spec A 组头注），无 resumeTurn/
+   * RESUME_THREAD_LOST 等价面——降级链即唯一形态（mirror 差异披露）：
+   * 决议先 preseedDecision 预注入（一级+二级键）再续新流——流内工具重触发
+   * 审批即直通（同签名成员重跑的新 toolCallId 走二级命中，决议跨中断传递；
+   * 异参异摘要不命中照常挂起），未消费残留由流收尾 voidAll 清（防跨轮泄漏）。
+   * 指令明示模型按决议继续（批准时如仍需该操作由模型重新发起——预注入后
+   * 同签名重触发直通，语义即决议本意）。会话已删/归档：行已在决议时删除，
+   * 静默放弃续跑；chunk 经 onContinuationChunk 发布（在线控制端可见续跑
+   * 新流）；run 失败（并发流等）APPROVAL_RESUME_FAILED error chunk 回传
    */
   private async resumeRestoredApproval(
     meta: {
+      toolCallId: string;
       sessionId: number;
       userId: number | null;
       toolName: string;
       argSummary: string;
+      /** T1 落行摘要（审批消费批 T3 二级键兜底注册用；旧行 null 仅一级） */
+      argsDigest: string | null;
     },
     approved: boolean,
   ): Promise<void> {
@@ -938,6 +948,14 @@ export class ChatRunnerService implements OnModuleInit {
         this.logger.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
         return;
       }
+      // 预注入先行（审批消费批 T3）：一级（toolCallId）+二级（签名）双注册
+      // ——续流内同签名重触发直通，决议跨中断传递
+      this.approvals.preseedDecision(
+        meta.toolCallId,
+        approved,
+        meta.sessionId,
+        { toolName: meta.toolName, argsDigest: meta.argsDigest },
+      );
       await this.run({
         sessionId: meta.sessionId,
         content: approvalResumeDirective(meta, approved),
@@ -955,6 +973,21 @@ export class ChatRunnerService implements OnModuleInit {
         message: e instanceof Error ? e.message : String(e),
       });
     }
+  }
+
+  /**
+   * 被控面待审清单数据源（审批消费批 T3，session/status 端点桥）：重启
+   * 恢复的挂起行列表（core listRestored 从零调用方接线；desktop
+   * server-face session/status 同形）——活流挂起由 approval-request chunk
+   * 流态推送不进本清单（两源不重叠）。归属校验在路由层（会话 owner 门），
+   * 行级不滤
+   */
+  listPendingApprovals(sessionId: number): RestoredApprovalItem[] {
+    return this.approvals.listRestored(sessionId).map((meta) => ({
+      toolCallId: meta.toolCallId,
+      toolName: meta.toolName,
+      argSummary: meta.argSummary,
+    }));
   }
 
   /** 审批决议（可选记住——审批记忆批）：remember 且批准且上送 toolName

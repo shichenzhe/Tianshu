@@ -38,7 +38,9 @@ const DEFAULT_INVITE_TTL_HOURS = 24;
  *  只回管理/成员动态与用例库动态——鉴权失败（authFail/forbidden）留审计表
  *  不进动态流（预鉴权行无界灌表不得污染活动流）；战线业务审计 additive
  *  扩枚举时在此补列即入流。四期二线中心用例库（spec 2026-11-28 §4）扩六：
- *  casePublish/casePull/caseCreate/caseUpdate/caseDelete/caseRollback */
+ *  casePublish/casePull/caseCreate/caseUpdate/caseDelete/caseRollback；
+ *  四期四线团队凭据 vault（spec 2026-11-29 §4）扩六：vaultUpload/
+ *  vaultRollback/vaultDelete/vaultRestore/vaultRename/vaultPull */
 export const TEAM_ACTIVITY_ACTIONS = [
   'claimOwner',
   'join',
@@ -52,6 +54,12 @@ export const TEAM_ACTIVITY_ACTIONS = [
   'caseUpdate',
   'caseDelete',
   'caseRollback',
+  'vaultUpload',
+  'vaultRollback',
+  'vaultDelete',
+  'vaultRestore',
+  'vaultRename',
+  'vaultPull',
 ] as const;
 
 /** sha256 hex 摘要（AK/邀请码库存形态——RaAccessKey 同构，spec R45/R59） */

@@ -598,6 +598,7 @@ model CentralTestCase {
   description            String?
   stepsJson              String
   tagsJson               String?
+  credentialId           String? // 团队凭据引用（四期四线 vault）：当前行属性不进版本快照（回滚不动凭据关联，防悬空引用，R79）
   version                Int      @default(1)
   createdByMemberId      String
   lastModifiedByMemberId String
@@ -624,4 +625,45 @@ model CentralTestCaseVersion {
   modifiedAt         DateTime @default(now())
 
   @@index([caseId, version])
+}
+
+// ===== 四期四线团队凭据 vault（spec 2026-11-29，R74–R85）：迁移 12_
+// （11_ 已被 C2 monitor 批占用）。blob 只以团队钥 enc:v1 密文落库（明文
+// 不落库，R77/R81）；name 团队内唯一且含软删行（R84 软删不释放名字）——
+// DB 层不建唯一索引（软删行共享名字语义），唯一性 service 层事务内查改
+// 保证（@@index([name]) 辅助查改）；版本表 append-only 只留最新 5 版
+// （R80 追加截最旧），回滚=以目标版密文为新 version 追加；表名即模型名
+// 无 @@map，relationMode=prisma 无外键、关联在 service 层维护 =====
+
+// 团队凭据主行：version 当前版号（1 递增）；lastRefreshedAt 新鲜度基准
+// （R78：超 14 天列表 stale 徽标）；deletedAt 软删标记（vaultGet 拒读，
+// 上传同名隐式恢复）；lastModifiedAt 列表倒序基准
+model TeamCredential {
+  id                     String    @id @default(uuid())
+  name                   String
+  version                Int       @default(1)
+  createdByMemberId      String
+  lastModifiedByMemberId String
+  lastModifiedAt         DateTime  @default(now())
+  lastRefreshedAt        DateTime  @default(now())
+  deletedAt              DateTime?
+  createdAt              DateTime  @default(now())
+  updatedAt              DateTime  @updatedAt
+
+  @@index([name])
+}
+
+// 团队凭据版本快照：sealedBlob 为团队主密钥密封的 enc:v1 信封（AAD 绑
+// teamCredential.sealedBlob 字段常量）；credentialId → TeamCredential.id
+// 无外键（级联删除在 service 层）；复合索引覆盖按凭据取版本链（列表/
+// 回滚）主路径
+model TeamCredentialVersion {
+  id                 String   @id @default(uuid())
+  credentialId       String // → TeamCredential.id
+  version            Int
+  sealedBlob         String
+  modifiedByMemberId String
+  modifiedAt         DateTime @default(now())
+
+  @@index([credentialId, version])
 }

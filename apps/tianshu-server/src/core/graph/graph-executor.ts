@@ -41,6 +41,8 @@ import {
   computeNextRun,
   installGraphExecutor,
   isRememberedPermission,
+  recordLlmCall,
+  recordToolCall,
   type GraphExecutorPorts,
   type GraphHttpUrlPolicy,
   type ScheduleConfig,
@@ -216,7 +218,38 @@ const ports: GraphExecutorPorts = {
     hook(title, body);
     return 'shown';
   },
-  recordMonitorEvents: (params) => rt().recordMonitorEvents?.(params),
+  // 图面 per-step 事件链（C2 批 Task 2，trace 粒度）：节点内每轮 LLM 调用
+  // 一条 llm 事件、每工具步一条工具事件——三键（graphRunId/graphNodeId/
+  // nodeRound）+ modelId + 逐轮 usage 直写事件表（recordLlmCall/
+  // recordToolCall 自吞错 fire-and-forget，mirror desktop 装配层同款）。
+  // run 尾派生录制（原 runtime recordMonitorEvents →
+  // recordGraphMonitorEvents——trace 摘要派生：每节点一条、modelId 恒
+  // null、tokens 只取末消息 usage）已退役，保留即双计（spec 设计决定 3）；
+  // monitor 图面聚合口径迁移为逐事件求和
+  recordLlmStep: (event) =>
+    void recordLlmCall(rt().db, {
+      userId: event.userId,
+      scene: 'graph',
+      graphId: event.graphId,
+      modelId: event.modelId,
+      graphRunId: event.graphRunId,
+      graphNodeId: event.graphNodeId,
+      nodeRound: event.nodeRound,
+      inputTokens: event.inputTokens,
+      outputTokens: event.outputTokens,
+      durationMs: event.durationMs,
+    }),
+  recordToolStep: (event) =>
+    void recordToolCall(rt().db, {
+      userId: event.userId,
+      scene: 'graph',
+      toolName: event.toolName,
+      state: event.ok ? 'done' : 'error',
+      durationMs: event.durationMs,
+      graphRunId: event.graphRunId,
+      graphNodeId: event.graphNodeId,
+      nodeRound: event.nodeRound,
+    }),
   // run 终态事件（GA-T4 授权面 7）：aborted = failed + user_aborted 的展示
   // 精化（run 表单一状态源仍 success|failed）；interrupted（A1 批 Task 4）
   // = approve 挂起等待人工决议（非终态，恢复经 runResume 携 resumePayload）；

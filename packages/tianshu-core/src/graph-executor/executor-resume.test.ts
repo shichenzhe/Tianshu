@@ -70,7 +70,6 @@ function makeResumePorts() {
     nodeId: string;
     status: string;
   }> = [];
-  const monitorEvents: Array<{ trace: TraceEntry[] }> = [];
   const runRows = new Map<number, StoredRun>();
   let nextRunId = 9;
   const ports: GraphExecutorPorts = {
@@ -144,9 +143,6 @@ function makeResumePorts() {
       pushes.push(payload);
     },
     notify: () => "shown",
-    recordMonitorEvents: (params) => {
-      monitorEvents.push({ trace: params.trace });
-    },
     emitAutomationChanged: () => {},
     skillsDir: () => "/tmp/tianshu-core-resume/skills",
     libraryDir: () => "/tmp/tianshu-core-resume/library",
@@ -184,7 +180,6 @@ function makeResumePorts() {
     finishedRuns,
     nodeRecords,
     pushes,
-    monitorEvents,
     runRows,
   };
 }
@@ -382,11 +377,10 @@ describe("executeGraphRun 失败断点续跑（checkpoint 面）", () => {
         .filter((r) => r.runId === 10)
         .map((r) => `${r.nodeId}:r${r.round}:${r.status}`),
     ).toEqual(["second:r1:success"]);
-    // 监控埋点剔除继承条目（原 run 已记——防双计）
-    expect(fixture.monitorEvents[1].trace.map((e) => e.id)).toEqual(["second"]);
     // token 合计含继承条目（review Minor-2 锚）：run 行口径=本逻辑 run 总
-    // 消耗（继承 first 3/5 + 本 run second 7/11 = 10/16）——与监控排除面
-    // （仅 second）双口径各自钉住
+    // 消耗（继承 first 3/5 + 本 run second 7/11 = 10/16）。监控埋点剔除
+    // 继承条目的旧派生面已退役（C2 批 Task 2）——per-step 链只在节点
+    // 实际执行时落事件，继承条目（非本 run 执行）结构性零事件零双计
     expect(fixture.finishedRuns[0]).toMatchObject({
       promptTokens: 3,
       completionTokens: 5,

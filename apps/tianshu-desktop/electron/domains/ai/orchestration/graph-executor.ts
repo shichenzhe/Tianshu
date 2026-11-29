@@ -42,7 +42,7 @@ import { resolveDataSource } from "./datasource-resolver";
 import { openSecret } from "../../security/secret-field";
 import { signAcs3 } from "./acs3-sign";
 import { formatDbResult, runDatabaseQuery } from "./db-client";
-import { recordGraphMonitorEvents } from "../monitor/monitor-events";
+import { recordLlmCall, recordToolCall } from "../monitor/monitor-events";
 import { getCheckpointSaver } from "./checkpoint-store";
 import { installGraphExecutor, type GraphExecutorPorts } from "@tianshu/core";
 
@@ -118,7 +118,37 @@ const ports: GraphExecutorPorts = {
     new Notification({ title, ...(body ? { body } : {}) }).show();
     return "shown";
   },
-  recordMonitorEvents: (params) => recordGraphMonitorEvents(prisma, params),
+  // 图面 per-step 事件链（C2 批 Task 2，trace 粒度）：节点内每轮 LLM 调用
+  // 一条 llm 事件、每工具步一条工具事件——三键（graphRunId/graphNodeId/
+  // nodeRound）+ modelId + 逐轮 usage 直写事件表（recordLlmCall/
+  // recordToolCall 自吞错 fire-and-forget）。run 尾派生录制
+  // （recordGraphMonitorEvents——trace 摘要派生：每节点一条、modelId 恒
+  // null、tokens 只取末消息 usage）已退役，保留即双计（spec 设计决定 3）；
+  // monitor 图面聚合口径迁移为逐事件求和
+  recordLlmStep: (event) =>
+    void recordLlmCall(prisma, {
+      userId: event.userId,
+      scene: "graph",
+      graphId: event.graphId,
+      modelId: event.modelId,
+      graphRunId: event.graphRunId,
+      graphNodeId: event.graphNodeId,
+      nodeRound: event.nodeRound,
+      inputTokens: event.inputTokens,
+      outputTokens: event.outputTokens,
+      durationMs: event.durationMs,
+    }),
+  recordToolStep: (event) =>
+    void recordToolCall(prisma, {
+      userId: event.userId,
+      scene: "graph",
+      toolName: event.toolName,
+      state: event.ok ? "done" : "error",
+      durationMs: event.durationMs,
+      graphRunId: event.graphRunId,
+      graphNodeId: event.graphNodeId,
+      nodeRound: event.nodeRound,
+    }),
   emitAutomationChanged: (taskId) => emitAutomationChanged(taskId),
 
   // ---- 路径面（数据根三目录） ----

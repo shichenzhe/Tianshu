@@ -21,7 +21,7 @@ import type { GraphHttpUrlPolicy } from "../graph-http-guard";
 import type { FusedHit } from "../retrieval";
 import type { GraphCompileOptions } from "../graph-compiler";
 import type { ToolResult } from "../tool-result";
-import type { NodeContext, TraceEntry } from "./executor";
+import type { NodeContext } from "./executor";
 
 // ---------------------------------------------------------------------------
 // 结构类型（宿主行/宿主模块契约的最小消费面投影）
@@ -264,13 +264,46 @@ export interface GraphRunResumeRow {
   graphTrace: string | null;
 }
 
-/** 监控埋点入参（core monitor-events buildGraphMonitorEvents 同形；
- * 未注入效果的宿主可 no-op） */
-export interface GraphMonitorEventsParams {
+/** 图面 per-step LLM 事件载荷（C2 批 Task 2，trace 粒度）：executor 节点内
+ * 每轮 LLM 调用一条（runToolNode agent 循环逐轮 + runPlainNode 单轮），
+ * 宿主落库装配经 recordLlmCall 直写 llmCallEvent——scene="graph"、三键
+ * （graphRunId/graphNodeId/nodeRound）+ modelId + 逐轮 usage。逐事件求和
+ * 即 monitor 图面新口径（run 尾派生录制已随本链退役——保留即双计，spec
+ * 设计决定 3）。fire-and-forget 吞错在宿主实现（recordLlmCall 自吞错） */
+export interface GraphLlmStepEvent {
+  /** 事件归属图 id（llmCallEvent.graphId） */
+  graphId: number;
+  /** 事件归属用户（task 缺席回退图归属——finishRun 同口径） */
+  userId: number | null;
+  /** 关联 automationRun.id（llmCallEvent.graphRunId） */
+  graphRunId: number;
+  /** 关联节点字符串 id（graphRunNode.nodeId） */
+  graphNodeId: string;
+  /** 节点内第几轮 agent 循环（1 基；plain 单轮节点恒 1） */
+  nodeRound: number;
+  /** DB model 行 id（llmCallEvent.modelId——per-step 链后 graph 场景有值） */
+  modelId: number;
+  /** 本轮 usage（usage_metadata 缺席的轮次整条不落——不硬造，旧派生面同口径） */
+  inputTokens: number;
+  outputTokens: number;
+  /** 本轮 LLM 调用耗时（handleLLMStart→End 近似值） */
+  durationMs: number;
+}
+
+/** 图面 per-step 工具事件载荷（C2 批 Task 2）：每工具步一条，宿主落库装配
+ * 经 recordToolCall 直写 toolCallEvent——三键 + name/ok/durationMs 近似
+ * （adapter 只在完成时刻回调，durationMs 为上次事件以来的间隔值） */
+export interface GraphToolStepEvent {
   graphId: number;
   userId: number | null;
-  sessionId: number | null;
-  trace: TraceEntry[];
+  graphRunId: number;
+  graphNodeId: string;
+  /** 归属轮 = 请求该工具的 LLM 响应轮 */
+  nodeRound: number;
+  toolName: string;
+  ok: boolean;
+  /** 近似耗时（executor trackToolCall 既有口径） */
+  durationMs: number;
 }
 
 /** executor 日志面（desktop commons/Log / server Logger 包装同构） */
@@ -429,8 +462,14 @@ export interface GraphExecutorPorts {
   /** notify 节点桌面通知通道（desktop=Electron Notification；
    * 无头端=no_channel） */
   notify(title: string, body?: string): NotifyOutcome | Promise<NotifyOutcome>;
-  /** 监控埋点（trace → llm/tool 事件一次性写入；非关键路径） */
-  recordMonitorEvents(params: GraphMonitorEventsParams): void | Promise<void>;
+  /** 图面 per-step LLM 事件落库（C2 批 Task 2，trace 粒度）：节点内每轮
+   * LLM 调用一条（三键+modelId+逐轮 usage）——替代 run 尾派生录制
+   * （recordMonitorEvents 已退役，保留即双计）。fire-and-forget 吞错在宿主
+   * 实现；缺席即跳过（旧装配面/测试 mock 零改动兼容） */
+  recordLlmStep?(event: GraphLlmStepEvent): void | Promise<void>;
+  /** 图面 per-step 工具事件落库：每工具步一条（三键+name/ok/durationMs
+   * 近似）；缺席即跳过（同上） */
+  recordToolStep?(event: GraphToolStepEvent): void | Promise<void>;
   /** automation 变更广播（desktop finishRun 尾部；server 未注入跳过） */
   emitAutomationChanged?(taskId: number): void;
   /** run 终态事件（server graph.run.updated 终态投影源；run 行收尾落库

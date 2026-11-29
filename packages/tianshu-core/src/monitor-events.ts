@@ -4,6 +4,13 @@
  * re-export）：fire-and-forget 写入、静默吞错（埋点属可观测性，失败绝不
  * 影响主流程）、PrismaLike 缺席（纯函数测试/独立形态）静默跳过——
  * skill-stats 先例同款。
+ * C2 批 Task 2（trace 粒度 2026-11-29）：run 尾派生录制退役——
+ * recordGraphMonitorEvents/buildGraphMonitorEvents（trace 摘要 → 事件：
+ * 每带 tokens 节点一条 llm 事件、modelId 恒 null、tokens 只取末消息
+ * usage 的低估口径）已删除，graph 面事件链改为 executor per-step 直落
+ * （graph-executor recordLlmStep/recordToolStep ports——逐事件求和即
+ * 图面聚合新口径，保留派生面即双计，spec 设计决定 3）。chat/automation
+ * 面的 recordLlmCall/recordToolCall 调用零改动（三键缺席恒 null）。
  */
 import type { MessageBlock } from "@tianshu/protocol";
 
@@ -135,64 +142,4 @@ export async function recordToolCall(
   } catch {
     // 同上：静默吞错
   }
-}
-
-/** graph trace 行结构子集（TraceEntry 的聚合所需列） */
-export interface GraphTraceLike {
-  name: string;
-  durationMs: number;
-  tokens?: { promptTokens: number; completionTokens: number };
-  toolCalls?: Array<{ name: string; ok: boolean; durationMs: number }>;
-}
-
-/** trace → 监控事件（纯函数，spec §4.1 #4）：带 tokens 节点逐个一行
- * llm 事件（modelId 恒 null：trace 无模型归属），toolCalls 逐条工具事件 */
-export function buildGraphMonitorEvents(input: {
-  graphId: number;
-  userId?: number | null;
-  sessionId?: number | null;
-  trace: GraphTraceLike[];
-}): { llm: LlmCallEventInput[]; tools: ToolCallEventInput[] } {
-  const llm: LlmCallEventInput[] = [];
-  const tools: ToolCallEventInput[] = [];
-  for (const entry of input.trace) {
-    if (entry.tokens) {
-      llm.push({
-        userId: input.userId,
-        scene: "graph",
-        modelId: null,
-        sessionId: input.sessionId,
-        graphId: input.graphId,
-        inputTokens: entry.tokens.promptTokens,
-        outputTokens: entry.tokens.completionTokens,
-        durationMs: entry.durationMs,
-      });
-    }
-    for (const call of entry.toolCalls ?? []) {
-      tools.push({
-        userId: input.userId,
-        scene: "graph",
-        toolName: call.name,
-        state: call.ok ? "done" : "error",
-        durationMs: call.durationMs,
-        sessionId: input.sessionId,
-      });
-    }
-  }
-  return { llm, tools };
-}
-
-/** graph 收尾一次性写入（recordLlmCall/recordToolCall 已各自吞错） */
-export async function recordGraphMonitorEvents(
-  prisma: (LlmCallPrismaLike & ToolCallPrismaLike) | undefined,
-  input: Parameters<typeof buildGraphMonitorEvents>[0],
-): Promise<void> {
-  if (!prisma) {
-    return;
-  }
-  const { llm, tools } = buildGraphMonitorEvents(input);
-  await Promise.all([
-    ...llm.map((event) => recordLlmCall(prisma, event)),
-    ...tools.map((event) => recordToolCall(prisma, event)),
-  ]);
 }

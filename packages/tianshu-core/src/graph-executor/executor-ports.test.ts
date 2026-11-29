@@ -139,7 +139,6 @@ const makePorts = (model: object = fakeModel) => {
       pushes.push(payload);
     },
     notify: () => "shown",
-    recordMonitorEvents: () => {},
     emitAutomationChanged: () => {},
     publishRunFinished: (payload) => {
       finishEvents.push(payload);

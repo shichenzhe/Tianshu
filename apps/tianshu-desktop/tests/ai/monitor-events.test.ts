@@ -1,12 +1,9 @@
 // monitor-events 单测：写入载荷、吞错、缺席跳过（skill-stats 先例）、
-// usageFromBlocks 提取、buildGraphMonitorEvents trace → 事件映射
+// usageFromBlocks 提取。buildGraphMonitorEvents/recordGraphMonitorEvents
+// （run 尾派生录制）已随 C2 批 Task 2 退役——graph 面事件链改为 executor
+// per-step 直落（graph-executor-steps.test.ts 集成面）
 import { describe, expect, it, vi } from "vitest";
-import {
-  buildGraphMonitorEvents,
-  recordLlmCall,
-  recordToolCall,
-  usageFromBlocks,
-} from "@tianshu/core";
+import { recordLlmCall, recordToolCall, usageFromBlocks } from "@tianshu/core";
 
 // Log 模块 mock 隔离（skill-stats.test 同款）：Log.ts 顶层读
 // app.getPath("userData")，vitest node 环境无 electron 会收集期抛错
@@ -151,61 +148,5 @@ describe("usageFromBlocks", () => {
       cacheReadTokens: 300,
       cacheCreationTokens: 50,
     });
-  });
-});
-
-describe("buildGraphMonitorEvents", () => {
-  it("带 tokens 节点 → llm 事件；toolCalls → 工具事件（ok→done / !ok→error）", () => {
-    const { llm, tools } = buildGraphMonitorEvents({
-      graphId: 9,
-      userId: 7,
-      sessionId: 4,
-      trace: [
-        {
-          name: "n1",
-          durationMs: 500,
-          tokens: { promptTokens: 20, completionTokens: 8 },
-        },
-        {
-          name: "n2",
-          durationMs: 300,
-          toolCalls: [
-            { name: "write", ok: true, durationMs: 120 },
-            { name: "bash", ok: false, durationMs: 60 },
-          ],
-        },
-        { name: "n3", durationMs: 10 },
-      ],
-    });
-    expect(llm).toEqual([
-      {
-        userId: 7,
-        scene: "graph",
-        modelId: null,
-        sessionId: 4,
-        graphId: 9,
-        inputTokens: 20,
-        outputTokens: 8,
-        durationMs: 500,
-      },
-    ]);
-    expect(tools).toEqual([
-      {
-        userId: 7,
-        scene: "graph",
-        toolName: "write",
-        state: "done",
-        durationMs: 120,
-        sessionId: 4,
-      },
-      {
-        userId: 7,
-        scene: "graph",
-        toolName: "bash",
-        state: "error",
-        durationMs: 60,
-        sessionId: 4,
-      },
-    ]);
   });
 });

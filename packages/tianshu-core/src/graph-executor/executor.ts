@@ -30,6 +30,8 @@ import {
 import { createReactAgent } from "@langchain/langgraph/prebuilt";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { BaseCallbackHandler } from "@langchain/core/callbacks/base";
+import type { LLMResult } from "@langchain/core/outputs";
 import { anthropicSystemBreakpoint } from "../cache-breakpoint";
 import { modelSupportsTools } from "../model-catalog";
 import {
@@ -95,8 +97,10 @@ import type {
   AgentStreamOptions,
   AutomationTaskRow,
   GraphExecutorPorts,
-  GraphRunNodeRecordData,
+  GraphLlmStepEvent,
   GraphRow,
+  GraphToolStepEvent,
+  GraphRunNodeRecordData,
   ProviderRuntimeInfo,
   ResolvedDataSource,
   ResolveDataSourceResult,
@@ -300,6 +304,12 @@ export interface NodeContext {
   workspace: { id: number; directoryPath: string | null };
   /** 子工作流节点加载子图按 userId 隔离 */
   userId: number;
+  /** C2 批 Task 2（per-step 事件链）：事件归属图 id（事件表 graphId 列
+   * ——finishRun 收尾埋点同源取 params.graph.id） */
+  graphId: number;
+  /** C2 批 Task 2（per-step 事件链）：事件归属用户（finishRun 同口径
+   * task?.userId ?? graph.userId ?? null——监控事件 userId 列可空） */
+  monitorUserId: number | null;
   /** 代码节点授权：试运行（用户显式触发）或任务完全访问——default
    * 任务的代码节点拒执行（对齐 bash 的 write 审批语义） */
   codeAuthorized: boolean;
@@ -953,6 +963,10 @@ function buildNodeContext(
     workspace: params.workspace,
     // 历史 graph 行 userId 可空：0 永不匹配子图查询 → subflow_missing 兜底
     userId: params.graph.userId ?? 0,
+    // per-step 事件归属（C2 批 Task 2）：图 id + 监控 userId（finishRun
+    // 同口径——task 优先，缺席回退图归属）
+    graphId: params.graph.id,
+    monitorUserId: params.task?.userId ?? params.graph.userId ?? null,
     // 试运行（用户显式触发）或任务完全访问——default 任务的代码节点
     // 拒执行（对齐 bash 的 write 审批语义）；webhook 等外部触发
     // 显式传 false 对齐 default 无人值守语义（params.codeAuthorized 覆盖）
@@ -1272,7 +1286,9 @@ async function runNode(
 }
 
 /** 无工具节点：branch 走 JSON 提示词 + 响应解析（单一受测路径——
- * withStructuredOutput 依赖模型实例方法形态，协议差异大且 mock 不可覆盖） */
+ * withStructuredOutput 依赖模型实例方法形态，协议差异大且 mock 不可覆盖）。
+ * C2 批 Task 2：单轮 LLM 调用经 per-step 采集器落一条 llm 事件（round 1
+ * ——聚合迁移不丢无工具节点计量） */
 async function runPlainNode(
   node: LlmNode,
   ctx: NodeContext,
@@ -1282,9 +1298,10 @@ async function runPlainNode(
   anthropicCache = false,
 ): Promise<NodeOutput> {
   const options = node.branchOptions ?? [];
+  const recorder = makeStepRecorder(node, ctx);
   const raw = await model.invoke(
     nodeMessages(node, promptWithBranch(node, prompt, options), anthropicCache),
-    { signal },
+    { signal, callbacks: [recorder.handler] },
   );
   const usage = extractTokenUsage(raw);
   if (node.outputMode !== "branch") {
@@ -1351,6 +1368,9 @@ async function runToolNode(
 ): Promise<NodeOutput> {
   const toolCalls: NonNullable<TraceEntry["toolCalls"]> = [];
   const mark = { at: Date.now() };
+  // C2 批 Task 2 per-step 事件链：agent 循环逐轮 LLM 事件（回调面）+
+  // 工具步事件（adapter 完成回调点）
+  const recorder = makeStepRecorder(node, ctx);
   const defs = filterNodeTools(
     await graphExecutor().collectTools(
       ctx.workspacePath,
@@ -1363,7 +1383,10 @@ async function runToolNode(
     // 工具步同样受节点超时约束（正在执行的工具随 signal 中断），
     // 与 LLM 调用同口径
     abortSignal: AbortSignal.any([ctx.abort, signal]),
-    onToolCall: (call) => trackToolCall(toolCalls, call, mark),
+    onToolCall: (call) => {
+      const entry = trackToolCall(toolCalls, call, mark);
+      recorder.recordToolStep(call, entry.durationMs);
+    },
   });
   const options = node.branchOptions ?? [];
   const agent = createReactAgent({
@@ -1387,7 +1410,12 @@ async function runToolNode(
         anthropicCache,
       ),
     },
-    { recursionLimit: node.maxSteps ?? DEFAULT_AGENT_STEPS, signal },
+    {
+      recursionLimit: node.maxSteps ?? DEFAULT_AGENT_STEPS,
+      signal,
+      // per-step 事件链（C2 批 Task 2）：回调传播进 agent 循环逐轮 LLM 调用
+      callbacks: [recorder.handler],
+    },
   );
   const final = lastAgentMessage(result);
   const usage = extractTokenUsage(final);
@@ -1947,10 +1975,109 @@ function trackToolCall(
   toolCalls: NonNullable<TraceEntry["toolCalls"]>,
   call: { name: string; ok: boolean },
   mark: { at: number },
-): void {
+): { name: string; ok: boolean; durationMs: number } {
   const durationMs = Date.now() - mark.at;
   mark.at = Date.now();
-  toolCalls.push({ name: call.name, ok: call.ok, durationMs });
+  const entry = { name: call.name, ok: call.ok, durationMs };
+  toolCalls.push(entry);
+  return entry;
+}
+
+// ---------------------------------------------------------------------------
+// 图面 per-step 事件链（C2 批 Task 2，trace 粒度）：节点内每轮 LLM 调用
+// 一条 llm 事件（三键+modelId+逐轮 usage）、每工具步一条工具事件——经
+// ports recordLlmStep/recordToolStep 直落（宿主装配 recordLlmCall/
+// recordToolCall 写事件表）。run 尾派生录制（原 finishRun →
+// recordMonitorEvents → recordGraphMonitorEvents）随之退役——per-step
+// 链就位后保留即双计（spec 设计决定 3），monitor 图面聚合口径迁移为
+// 逐事件求和（修「只计末消息 usage」低估缺陷）。
+// ---------------------------------------------------------------------------
+
+/** 本轮 LLM 结果（LangChain 回调 handleLLMEnd 载荷——chat 模型
+ * generations[0][0].message 即该轮 AIMessage，usage_metadata 在消息上） */
+interface LlmRoundOutput {
+  generations?: Array<Array<{ message?: unknown }>>;
+}
+
+/** 单节点执行的 per-step 事件采集器：LangChain 回调（agent.invoke/
+ * model.invoke config 传播，与产线真模型回调管理器同机制——plain object
+ * 测试替身不进回调属替身形态限制）逐轮捕获 usage 落事件；工具事件在
+ * adapter 完成回调点随发（归属轮=当前 LLM 轮）。usage 缺席的轮次整条
+ * 不落（不硬造，旧派生面同口径——无计量面不计数）；recording 全程
+ * fire-and-forget 吞错，绝不炸 run */
+function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
+  let round = 0;
+  let llmStartAt = Date.now();
+  const emitLlmStep = (event: GraphLlmStepEvent): void => {
+    try {
+      void graphExecutor().recordLlmStep?.(event);
+    } catch {
+      // 埋点尽力而为（宿主实现同步抛错吞掉——绝不炸 run）
+    }
+  };
+  const emitToolStep = (event: GraphToolStepEvent): void => {
+    try {
+      void graphExecutor().recordToolStep?.(event);
+    } catch {
+      // 同上
+    }
+  };
+  const handler = new (class extends BaseCallbackHandler {
+    name = "graph-step-recorder";
+    handleLLMStart(): void {
+      llmStartAt = Date.now();
+    }
+    handleLLMEnd(output: LLMResult): void {
+      round += 1;
+      // 结构读取（ChatGeneration.message）——usage_metadata 在该轮
+      // AIMessage 上，extractTokenUsage 与节点末消息同款提取口径
+      const raw = (
+        output.generations as unknown as LlmRoundOutput["generations"]
+      )?.[0]?.[0]?.message;
+      const usage = extractTokenUsage(raw);
+      // usage 缺席不硬造不落（旧派生面同口径——无计量面不计数）
+      if (!usage) {
+        return;
+      }
+      if (ctx.runId === null) {
+        return; // 单节点测试即席不留痕（与节点详情行同口径）
+      }
+      emitLlmStep({
+        graphId: ctx.graphId,
+        userId: ctx.monitorUserId,
+        graphRunId: ctx.runId,
+        graphNodeId: node.id,
+        nodeRound: round,
+        modelId: node.modelId,
+        inputTokens: usage.promptTokens,
+        outputTokens: usage.completionTokens,
+        durationMs: Date.now() - llmStartAt,
+      });
+    }
+  })();
+  return {
+    /** LangChain 回调处理器（agent.invoke / model.invoke config 传播） */
+    handler,
+    /** 当前 LLM 轮次（工具事件归属轮——LLM 响应完成即轮次就位，工具
+     * 执行先于下一轮 LLM 开始，时序单调） */
+    currentRound: () => round,
+    /** 工具步事件（onToolCall 完成回调点调用；durationMs 为近似值） */
+    recordToolStep(call: { name: string; ok: boolean }, durationMs: number) {
+      if (ctx.runId === null) {
+        return;
+      }
+      emitToolStep({
+        graphId: ctx.graphId,
+        userId: ctx.monitorUserId,
+        graphRunId: ctx.runId,
+        graphNodeId: node.id,
+        nodeRound: Math.max(round, 1),
+        toolName: call.name,
+        ok: call.ok,
+        durationMs,
+      });
+    },
+  };
 }
 
 function lastAgentMessage(result: unknown): unknown {
@@ -2428,15 +2555,12 @@ async function finishRun(
 ): Promise<"success" | "failed" | "interrupted"> {
   const ports = graphExecutor();
   const tokens = sumTokens(p.trace);
-  // 监控埋点（spec §4.1 #4）：trace → 事件一次性写入（内部吞错，不影响
-  // 收尾）。断点续跑继承条目剔除（A1 批 Task 3）——原 run 收尾已记，
-  // 重记即双计；tokens 列含继承段（run 行口径=本逻辑 run 总消耗）
-  void ports.recordMonitorEvents({
-    graphId: p.graphId,
-    userId: p.task?.userId ?? p.userId ?? null,
-    sessionId: null,
-    trace: p.trace.filter((entry) => entry.inheritedRunId === undefined),
-  });
+  // 监控埋点（run 尾派生录制）已退役（C2 批 Task 2，spec 设计决定 3）：
+  // 图面事件链改为 executor per-step 直落（recordLlmStep/recordToolStep
+  // ports——节点内逐轮逐工具带键落库），此处保留旧派生面（trace 摘要
+  // → 每节点一条、modelId 恒 null、tokens 只取末消息 usage）即双计。
+  // run 行 tokens 列仍含继承段（run 行口径=本逻辑 run 总消耗，A1 批
+  // Task 3 语义不变——与监控事件面互不相干）
   try {
     await ports.finishRunRow({
       runId: p.runId,

@@ -89,7 +89,6 @@ function makeInterruptPorts() {
     nodeId: string;
     status: string;
   }> = [];
-  const monitorEvents: Array<{ trace: TraceEntry[] }> = [];
   const runRows = new Map<number, StoredRun>();
   let nextRunId = 9;
   const ports: GraphExecutorPorts = {
@@ -161,9 +160,6 @@ function makeInterruptPorts() {
       pushes.push(payload);
     },
     notify: () => "shown",
-    recordMonitorEvents: (params) => {
-      monitorEvents.push({ trace: params.trace });
-    },
     emitAutomationChanged: () => {},
     skillsDir: () => "/tmp/tianshu-core-interrupt/skills",
     libraryDir: () => "/tmp/tianshu-core-interrupt/library",
@@ -201,7 +197,6 @@ function makeInterruptPorts() {
     finishedRuns,
     nodeRecords,
     pushes,
-    monitorEvents,
     runRows,
   };
 }

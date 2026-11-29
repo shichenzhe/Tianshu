@@ -53,7 +53,6 @@ const makePorts = (model: object, providerType: string): GraphExecutorPorts =>
     markTaskModelMissing: async () => {},
     pushNodeStatus: () => "shown" as never,
     notify: () => "shown" as never,
-    recordMonitorEvents: () => {},
     skillsDir: () => "/tmp/tianshu-core-cache/skills",
     libraryDir: () => "/tmp/tianshu-core-cache/library",
     workflowAssetsDir: () => "/tmp/tianshu-core-cache/workflow-assets",

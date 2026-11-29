@@ -13,7 +13,6 @@
 import { join } from 'node:path';
 import type { PrismaService } from 'src/commons/database/prisma.service';
 import { resolveDataRoot } from 'src/core/chat-runner.service';
-import type { TraceEntry } from 'src/core/graph/graph-executor';
 import type { GraphRunUpdatedPayload as GraphRunUpdatedWirePayload } from '@tianshu/protocol';
 
 /**
@@ -62,14 +61,6 @@ export interface GraphRunStore {
   }) => Promise<void>;
 }
 
-/** 监控埋点入参（mirror recordGraphMonitorEvents 同形；server 无 monitor 域） */
-export interface GraphMonitorEventsParams {
-  graphId: number;
-  userId: number | null;
-  sessionId: number | null;
-  trace: TraceEntry[];
-}
-
 /** executor 进程级运行时（db 与 run 落库原语必装；其余可选缺省 no-op/派生） */
 export interface GraphExecutorRuntime {
   /** server 自有 Prisma 句柄（授权面 2） */
@@ -80,8 +71,6 @@ export interface GraphExecutorRuntime {
   publishRunUpdated?: (payload: GraphRunUpdatedPayload) => void;
   /** notify 节点副作用（授权面 1；无头端缺省无桌面通知通道） */
   notify?: (title: string, body?: string) => void;
-  /** 监控埋点（授权面 5；监控非关键路径，未注入跳过） */
-  recordMonitorEvents?: (params: GraphMonitorEventsParams) => void;
   /** 技能目录（缺省数据根 skills/） */
   skillsDir?: () => string;
   /** 资料库目录（缺省数据根 library/） */
@@ -110,12 +99,11 @@ function defaultDataRoot(): string {
   return resolveDataRoot('~/.tianshu-server');
 }
 
-/** 取运行时（目录三件未显式注入时以数据根派生补齐） */
+/** 取运行时（目录三件未显式注入时以数据根派生补齐）。监控埋点
+ * recordMonitorEvents 已退役（C2 批 Task 2）——图面事件链为 executor
+ * per-step 直落（ports recordLlmStep/recordToolStep 直写 db 事件表） */
 export function graphExecutorRuntime(): Required<
-  Omit<
-    GraphExecutorRuntime,
-    'publishRunUpdated' | 'notify' | 'recordMonitorEvents'
-  >
+  Omit<GraphExecutorRuntime, 'publishRunUpdated' | 'notify'>
 > &
   GraphExecutorRuntime {
   if (!installed) {

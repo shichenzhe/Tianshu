@@ -22,7 +22,6 @@ import { closeCheckpointStore } from 'src/core/graph/checkpoint-store';
 // installGraphExecutorRuntime 返回 void（安装即副作用）——工厂装完回
 // runtime 本体作 provider 值（token 无消费面，Nest 启动期实例化即安装）
 import { GraphRepository } from './graph.repository';
-import { recordGraphMonitorEvents } from '@tianshu/core';
 import { GraphService } from './graph.service';
 import { GraphController } from './graph.controller';
 import {
@@ -90,13 +89,13 @@ export const GRAPH_TOOLS_REGISTRATION = Symbol('GRAPH_TOOLS_REGISTRATION');
           workflowAssetsDir: () => path.join(dataRoot, 'workflow-assets'),
           // A1 批 Task 2：checkpoints.db 落数据根直下（三目录同根派生）
           checkpointsDbPath: () => path.join(dataRoot, 'checkpoints.db'),
-          // 授权面 2/7（GA-T4 头注释）：db/run 原语 + 事件出口注入化
+          // 授权面 7（GA-T4 头注释）：事件出口注入化。监控埋点
+          // recordMonitorEvents（授权面 5，run 尾派生录制
+          // recordGraphMonitorEvents）已退役（C2 批 Task 2，spec 设计决定
+          // 3）——图面事件链为 executor per-step 直落（ports
+          // recordLlmStep/recordToolStep 直写 db 事件表），保留派生面即双计
           publishRunUpdated: (payload) =>
             bus.publish({ type: 'graph.run.updated', payload }),
-          // 授权面 5（MO 批兑现）：trace 收尾 → 监控事件（fire-and-forget
-          // 吞错在 core recordGraphMonitorEvents 内）
-          recordMonitorEvents: (params) =>
-            void recordGraphMonitorEvents(prisma, params),
         };
         installGraphExecutorRuntime(runtime);
         return runtime;

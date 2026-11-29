@@ -61,7 +61,9 @@ export default class UitestRepo {
 
   /** 建用例：可选字段缺省归一 null（enabled/storageState 等走列默认）。
    *  credentialId 三期（R33 写侧单轨 vault）：save_case 铸凭据后落引用，
-   *  不落 relPath（读侧 credentialId ?? relPath 回落） */
+   *  并显式落 storageStateRelPath null（终审 I1：铸凭据落位即清残留，
+   *  行级恒 null——credentialId 与 relPath 不双非空）；读侧 credentialId
+   *  ?? relPath 回落 */
   static async createCase(input: {
     userId: number;
     workspaceId: number;
@@ -71,6 +73,7 @@ export default class UitestRepo {
     stepsJson: string;
     tagsJson?: string;
     credentialId?: number;
+    storageStateRelPath?: null;
   }): Promise<TestCaseRow> {
     return prisma.testCase.create({
       data: {
@@ -83,6 +86,9 @@ export default class UitestRepo {
         tagsJson: input.tagsJson ?? null,
         ...(input.credentialId !== undefined
           ? { credentialId: input.credentialId }
+          : {}),
+        ...(input.storageStateRelPath !== undefined
+          ? { storageStateRelPath: input.storageStateRelPath }
           : {}),
       },
     });
@@ -97,7 +103,11 @@ export default class UitestRepo {
    *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
    *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获）。
    *  credentialId（三期）：save_case 更新模式新铸凭据后回写引用（IPC
-   *  caseUpdate 白名单不含此键——凭据引用只经 vault 写侧变更） */
+   *  caseUpdate 白名单不含此键——凭据引用只经 vault 写侧变更）。
+   *  storageStateRelPath（终审 I1）：仅 save_case 新铸凭据时落 null 清
+   *  legacy 残留（清空=迁移完成，R85 拒发引导可达；patch 类型只放行
+   *  null——写侧不可能经此径写入非空 relPath；IPC caseUpdate 白名单
+   *  同样不含此键） */
   static async updateCase(
     id: number,
     userId: number,
@@ -109,6 +119,7 @@ export default class UitestRepo {
       tagsJson?: string;
       enabled?: boolean;
       credentialId?: number;
+      storageStateRelPath?: null;
     },
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({

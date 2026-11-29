@@ -334,6 +334,39 @@ describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
+  it("重录迁移完成态（credentialId 非空、relPath 已清）→ 携带发布放行——R85 引导可达（终审 I1：铸凭据清残留后 legacy 用例走 carry 流）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 66, storageStateRelPath: null }),
+    );
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      name: "重录登录态",
+      sealedBlob: "enc:v1:NEW",
+    });
+    secretFieldMock.openSecret.mockResolvedValue('{"cookies":[],"origins":[]}');
+    remoteRequest
+      .mockResolvedValueOnce(
+        OK_ENVELOPE({ id: "tv-3", version: 1, restored: false }),
+      )
+      .mockResolvedValueOnce(OK_ENVELOPE({ id: "ct-3", version: 1 }));
+
+    const result = (await handler("uitest:casePublishToTeam")(undefined, UID, {
+      caseId: 5,
+      connId: "c1",
+    })) as { centralId: string; version: number };
+
+    // 不再被 R85 残留 relPath 拒发——全 carry 流走通：upload → publish
+    // （+credentialRef）→ attachCentral 回填
+    expect(result).toEqual({ centralId: "ct-3", version: 1 });
+    expect(remoteCallsByPath("vault/upload")).toHaveLength(1);
+    expect(vi.mocked(remoteRequest).mock.calls[1][3]).toMatchObject({
+      credentialRef: "tv-3",
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: { centralId: "ct-3" },
+    });
+  });
+
   it("解封失败（openSecret null）→ 拒发「凭据解封失败」，upload 未被调（不外发半成品）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ credentialId: 66 }),

@@ -214,13 +214,16 @@ describe("用例 CRUD", () => {
     expect(created).toBe(row);
   });
 
-  it("updateCase：归属校验后 patch 原样转发（仅给出的键）", async () => {
+  it("updateCase：归属校验后 patch 原样转发（仅给出的键；含 storageStateRelPath null 透传——save_case 铸凭据清残留依赖此径）", async () => {
     const updated = makeCaseRow({ name: "改名" });
     prismaStub.testCase.findFirst.mockResolvedValue({ id: 1, stepsJson: "[]" });
     prismaStub.testCase.update.mockResolvedValue(updated);
     const row = await UitestRepo.updateCase(1, UID, {
       name: "改名",
       enabled: false,
+      // 终审 I1：清残留键透传（patch 类型只放行 null——写侧不可能借
+      // updateCase 写入非空 relPath）
+      storageStateRelPath: null,
     });
     expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
       where: { id: 1, userId: UID },
@@ -230,7 +233,7 @@ describe("用例 CRUD", () => {
     });
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 1 },
-      data: { name: "改名", enabled: false },
+      data: { name: "改名", enabled: false, storageStateRelPath: null },
     });
     expect(row).toBe(updated);
   });

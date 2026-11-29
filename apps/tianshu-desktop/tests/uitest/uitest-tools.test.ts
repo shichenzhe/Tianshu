@@ -959,8 +959,10 @@ describe("uitest_close", () => {
 
 /** 三期 T4 vault 写侧（R34/R40/R41）+ 验证重放读侧（R40）：save_case 导出
  *  活会话登录态——空态跳过不铸；首存新铸（缺省名 <用例名>-<月日>）；更新
- *  模式已有 credentialId 就地刷新 id 不变；用例行落 credentialId 不落
- *  relPath；验证重放按保存后用例行同 replayCase 语义解析登录态。 */
+ *  模式已有 credentialId 就地刷新 id 不变；用例行落 credentialId 即清
+ *  relPath 残留（终审 I1：vault 引用就位后 relPath 无读用途——清空=迁移
+ *  完成，R85 拒发引导「重录铸凭据再发布」可达）；验证重放按保存后用例
+ *  行同 replayCase 语义解析登录态。 */
 describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
   const STATE = JSON.stringify({
     cookies: [{ name: "sid", value: "abc" }],
@@ -984,7 +986,7 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect("storageStateRelPath" in input).toBe(false);
   });
 
-  it("首存新铸：export→sealSecret→createCredential（缺省名 <用例名>-<月日>）→createCase 带 credentialId", async () => {
+  it("首存新铸：export→sealSecret→createCredential（缺省名 <用例名>-<月日>）→createCase 带 credentialId 且 relPath 空（终审 I1 迁移完成语义）", async () => {
     const { byName, repo, hostMock } = makeHarness();
     hostMock.exportSessionStorageState.mockResolvedValue(STATE);
     secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:SEALED");
@@ -1011,10 +1013,9 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(sealed).toBe("enc:v1:SEALED");
     expect(repo.createCase.mock.calls[0][0]).toMatchObject({
       credentialId: 88,
+      // 铸凭据落位即显式清 relPath（行级恒 null，清空语义=迁移完成）
+      storageStateRelPath: null,
     });
-    expect(
-      repo.createCase.mock.calls[0][0].storageStateRelPath,
-    ).toBeUndefined();
   });
 
   it("credentialName 参数覆写缺省自动名", async () => {
@@ -1055,9 +1056,13 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(repo.createCredential).not.toHaveBeenCalled();
     // updateCase patch 不带 credentialId（引用不变无需回写）
     expect(repo.updateCase.mock.calls[0][2].credentialId).toBeUndefined();
+    // 就地刷新不写 relPath 键（清 relPath 只挂新铸——行 relPath 恒不增写）
+    expect("storageStateRelPath" in repo.updateCase.mock.calls[0][2]).toBe(
+      false,
+    );
   });
 
-  it("更新模式用例无 credentialId → 新铸并回写 credentialId（不落 relPath）", async () => {
+  it("更新模式用例无 credentialId → 新铸回写 credentialId 并清 relPath 残留（终审 I1：legacy 用例重录后 R85 引导可达）", async () => {
     const repo = makeRepoMock();
     repo.getCase.mockResolvedValue({
       id: 12,
@@ -1081,12 +1086,14 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(repo.updateCase).toHaveBeenCalledWith(
       12,
       3,
-      expect.objectContaining({ credentialId: 90 }),
+      expect.objectContaining({
+        credentialId: 90,
+        // 存量 relPath 随新铸一并清空（vault 引用就位后无读用途——读侧
+        // credentialId 优先，R33 回落仅在 credentialId 空时生效；清空=
+        // 迁移完成，发布前置不再被残留 relPath 永久拒发）
+        storageStateRelPath: null,
+      }),
     );
-    // 存量 relPath 不回写不动（写侧单轨 vault，relPath 只读）
-    expect(
-      repo.updateCase.mock.calls[0][2].storageStateRelPath,
-    ).toBeUndefined();
   });
 
   it("更新模式会话空登录态 → vault 不动、既有绑定保留", async () => {
@@ -1110,6 +1117,10 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(repo.createCredential).not.toHaveBeenCalled();
     expect(repo.updateCredentialBlob).not.toHaveBeenCalled();
     expect(repo.updateCase.mock.calls[0][2].credentialId).toBeUndefined();
+    // 空登录态不铸凭据 → 不清 relPath（清空只挂铸凭据落位，既有绑定保留）
+    expect("storageStateRelPath" in repo.updateCase.mock.calls[0][2]).toBe(
+      false,
+    );
   });
 
   it("验证重放读侧（R40）：按保存后用例行解析登录态，临时文件内容=解封明文，finally 删 + touch", async () => {

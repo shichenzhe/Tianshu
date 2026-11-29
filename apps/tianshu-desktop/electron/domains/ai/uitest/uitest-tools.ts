@@ -27,7 +27,8 @@
  *   （exportSessionStorageState）——空态跳过不铸；非空 sealSecret 入库，
  *   首存新铸（缺省名「<用例名>-<月日>」credentialName 可覆写）/更新
  *   模式已有 credentialId 就地刷新（id 不变，共享凭据一处重录多用例
- *   生效）；用例行落 credentialId 不落 relPath（写侧单轨 vault）；
+ *   生效）；新铸落位即清 relPath（终审 I1 迁移完成语义——credentialId
+ *   与 relPath 不双非空，R85 拒发「重录铸凭据再发布」引导可达）；
  * - 验证重放读侧（三期 R40）：与 replayCase 同语义（resolveStorageState
  *   单份）按保存后用例行 credentialId ?? relPath 解析登录态喂临时
  *   context——后续 replayCase 行为预演；
@@ -672,7 +673,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           const last = await repo.lastRunOfCase(args.caseId);
           if (last?.status === "failed") triggerType = "heal";
           // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
-          // 新铸回写 credentialId；空登录态跳过不铸、既有绑定保留
+          // 新铸回写 credentialId 并清 relPath 残留（终审 I1，清空只挂
+          // 新铸落位）；空登录态跳过不铸、既有绑定保留
           let mintedCredentialId: number | undefined;
           if (exportedState !== null) {
             const sealed = await sealSecret(CREDENTIAL_FIELD, exportedState);
@@ -700,13 +702,20 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             baseUrl: args.baseUrl,
             stepsJson,
             ...(mintedCredentialId !== undefined
-              ? { credentialId: mintedCredentialId }
+              ? {
+                  credentialId: mintedCredentialId,
+                  // 终审 I1：新铸落位即清 legacy relPath 残留——vault 引用
+                  // 就位后 relPath 无读用途（读侧 credentialId 优先，R33
+                  // 回落仅在 credentialId 空时生效），清空=迁移完成，发布
+                  // 前置不再被残留 relPath 永久拒发（R85 引导可达）
+                  storageStateRelPath: null,
+                }
               : {}),
           });
           caseId = args.caseId;
         } else {
           // 新建模式：有登录态先铸凭据再落用例引用（R33 写侧单轨 vault，
-          // 不落 relPath）；空登录态两者皆跳
+          // 新铸即显式 relPath null——终审 I1 迁移完成语义）；空登录态跳过
           let credentialId: number | undefined;
           if (exportedState !== null) {
             const sealed = await sealSecret(CREDENTIAL_FIELD, exportedState);
@@ -727,7 +736,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
-            ...(credentialId !== undefined ? { credentialId } : {}),
+            ...(credentialId !== undefined
+              ? {
+                  credentialId,
+                  // 终审 I1：新铸落位即显式 relPath null（行级恒 null，
+                  // 清空语义=迁移完成——与更新模式清残留同口径）
+                  storageStateRelPath: null,
+                }
+              : {}),
           });
           caseId = row.id;
         }

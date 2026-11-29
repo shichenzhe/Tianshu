@@ -28,6 +28,15 @@
  *   走「跳过保留」，R83）→ 审计行集恰 vaultUpload×2/vaultPull×2/
  *   vaultDelete 且 detail 无 plaintext + 请求日志 url/掩码体锚在而 blob
  *   明文全文不出现（R81 钉测）；/info capabilities 携 teamVault（R76）
+ * - ⑥ server 执行全链（uitest 四期三线批 T6）：成员 A 建中心用例（真
+ *   HTTP 目标步骤——本机 node:http 目标页，127.0.0.1 不在 SSRF 封锁清单）
+ *   → scheduleCreate → scheduleRunNow → 轮询 runList 至终态 passed（dev
+ *   态解析链真浏览器跑真 HTTP 目标；首次 chromium 下载耗时已裁接受，
+ *   轮询窗沿用 harness 既有缺省 STREAM_TIMEOUT_MS）→ runGet 步骤齐（快照
+ *   逐字 + 步骤行全 passed）→ runArtifact 图像可读（HTTP 200 + image/png
+ *   + PNG 魔数，R94 白名单）→ caseRun 单跑 → runList 新行（manual 触发）
+ *   ；未持有用例 scheduleRunNow → 批 error（全缺硬停：任务 error+
+ *   enabled=false+statusNote=case_missing_all + uitestHardStop 审计）
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -70,6 +79,7 @@
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -530,6 +540,49 @@ interface CentralCaseDetail {
   } | null;
 }
 
+/** uitest-run/run-list 行（RunSummary wire 面——startedAt/finishedAt JSON
+ *  序列化为 ISO 字符串；automationRunId 仅 schedule 批成员有值） */
+interface UitestRunWire {
+  id: string;
+  centralCaseId: string;
+  triggerType: "schedule" | "manual";
+  status: "running" | "passed" | "failed" | "error";
+  stepTotal: number;
+  stepPassed: number;
+  stepFailed: number;
+  triggeredBy: string;
+  automationRunId: number | null;
+  startedAt: string;
+  finishedAt: string | null;
+  errorText: string | null;
+}
+
+/** uitest-run/run-get 详情（摘要 + 执行时步骤快照 + 步骤结果行升序） */
+interface UitestRunDetailWire extends UitestRunWire {
+  stepsSnapshotJson: string;
+  steps: Array<{
+    stepIndex: number;
+    stepTitle: string;
+    status: string;
+    screenshotRelPath: string | null;
+    diffImageRelPath: string | null;
+  }>;
+}
+
+/** uitest-run/schedule-list 行（ScheduleView wire 面——lastRunAt/nextRunAt
+ *  ISO 字符串；mine=行归属自证，createdBy=displayName） */
+interface UitestScheduleWire {
+  taskId: number;
+  name: string;
+  scheduleText: string;
+  centralCaseIds: string[];
+  enabled: boolean;
+  status: string;
+  statusNote: string | null;
+  createdBy: string;
+  mine: boolean;
+}
+
 /** 团队鉴权三链路（直连/中继两链路共用断言面——中继链路的成员身份走
  *  req 帧 memberAk 字段，被控端真 relay-client 形状门重建第二头）：
  *
@@ -550,6 +603,11 @@ interface CentralCaseDetail {
  *     credentialRef → B get 凭据块在 → B vault/get 解封回读 → A 追版 v2
  *     → B get version 前进 → A 软删 → B get 凭据块仍在 + B vault/get 404
  *     → 审计行集/请求日志无 plaintext（R81 钉测）；capabilities 含 teamVault
+ *  ⑥ server 执行全链（uitest 四期三线批 T6）：成员 A 建中心用例（真
+ *     HTTP 目标步骤）→ scheduleCreate → scheduleRunNow → 轮询 runList 至
+ *     终态 passed（真浏览器跑真 HTTP 目标）→ runGet 步骤齐 → runArtifact
+ *     图像可读 → caseRun 单跑 → runList 新行；未持有用例 scheduleRunNow
+ *     → 批 error（全缺硬停 + uitestHardStop 审计）
  */
 async function runTeamChains(
   label: string,
@@ -1330,6 +1388,402 @@ async function runTeamChains(
     `${label} ⑤ 明文不落盘（R81）`,
     "审计行集恰 5 行（upload×2/pull×2/delete）detail 仅 id+version；请求日志 url+掩码体锚在、明文标记全文不出现",
   );
+
+  // —— ⑥ server 执行全链（uitest 四期三线批 T6）：真 HTTP 目标页由本机
+  //    node:http 承载（127.0.0.1 不在 SSRF 封锁清单——executor assertUrl
+  //    放行）；直连/中继两链路 server 同机，本地回环可达
+  const httpTarget = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      "<html><body><h1>Tianshu E2E Target</h1>" +
+        "<p>uitest server 执行链路冒烟目标页</p></body></html>",
+    );
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpTarget.once("error", reject);
+      httpTarget.listen(0, "127.0.0.1", resolve);
+    });
+    const targetPort = (httpTarget.address() as { port: number }).port;
+
+    // 成员 A 建中心用例：步骤真浏览器可执行（goto 相对 url 以 baseUrl
+    // 解析 + expect text 定位 h1 + screenshot 产物归档 runs 域）
+    const stepsJson6 = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "h1" }],
+        args: { text: "Tianshu E2E Target" },
+      },
+      { kind: "screenshot", note: "e2e 产物" },
+    ]);
+    const baseUrl6 = `http://127.0.0.1:${targetPort}`;
+    const published6 = (await call(
+      memberRequest,
+      `${label} ⑥ 成员 A 建中心用例`,
+      "case-library/publish",
+      {
+        name: "e2e-回归用例",
+        baseUrl: baseUrl6,
+        description: "e2e server 执行",
+        stepsJson: stepsJson6,
+        tagsJson: JSON.stringify(["e2e"]),
+      },
+    )) as { id: string; version: number };
+    if (!published6?.id || published6.version !== 1) {
+      fail(
+        `${label} ⑥ 成员 A 建中心用例`,
+        `期望 {id,version:1}，实为 ${JSON.stringify(published6).slice(0, 200)}`,
+      );
+    }
+    const caseId6 = published6.id;
+
+    // scheduleCreate（R89 member 可建）：daily 03:00 首点在次日——E2E
+    // 窗口内调度器不会自发 tick 干扰轮询
+    const schedule6 = (await call(
+      memberRequest,
+      `${label} ⑥ scheduleCreate`,
+      "uitest-run/schedule-create",
+      {
+        name: "e2e-回归调度",
+        scheduleJson: JSON.stringify({
+          mode: "periodic",
+          kind: "daily",
+          time: "03:00",
+        }),
+        centralCaseIds: [caseId6],
+      },
+    )) as { taskId: number };
+    if (!schedule6?.taskId) {
+      fail(
+        `${label} ⑥ scheduleCreate`,
+        `期望 {taskId}，实为 ${JSON.stringify(schedule6).slice(0, 200)}`,
+      );
+    }
+    // scheduleList 归属自证：A 视角 mine=true + 目标快照解析；B 视角同
+    // taskId mine=false（R95 全员可读 + R96 行归属自证）
+    const listA = (await call(
+      memberRequest,
+      `${label} ⑥ scheduleList（A 视角）`,
+      "uitest-run/schedule-list",
+      undefined,
+      "GET",
+    )) as UitestScheduleWire[];
+    const rowA = Array.isArray(listA)
+      ? listA.find((r) => r.taskId === schedule6.taskId)
+      : undefined;
+    if (
+      !rowA ||
+      rowA.mine !== true ||
+      rowA.createdBy !== "e2e-member" ||
+      rowA.enabled !== true ||
+      rowA.status !== "active" ||
+      rowA.scheduleText !== "每天 03:00" ||
+      rowA.centralCaseIds?.join(",") !== caseId6
+    ) {
+      fail(
+        `${label} ⑥ scheduleList（A 视角）`,
+        `期望 mine=true createdBy=e2e-member active/每天 03:00 且快照含本用例，实为 ${JSON.stringify(rowA).slice(0, 200)}`,
+      );
+    }
+    const listB = (await call(
+      memberBRequest,
+      `${label} ⑥ scheduleList（B 视角）`,
+      "uitest-run/schedule-list",
+      undefined,
+      "GET",
+    )) as UitestScheduleWire[];
+    const rowB = Array.isArray(listB)
+      ? listB.find((r) => r.taskId === schedule6.taskId)
+      : undefined;
+    if (!rowB || rowB.mine !== false || rowB.createdBy !== "e2e-member") {
+      fail(
+        `${label} ⑥ scheduleList（B 视角）`,
+        `期望同 taskId mine=false createdBy=e2e-member，实为 ${JSON.stringify(rowB).slice(0, 200)}`,
+      );
+    }
+    pass(
+      `${label} ⑥ 建用例与调度`,
+      `caseId=${caseId6.slice(0, 8)}…（baseUrl=${baseUrl6}，3 步）→ taskId=${schedule6.taskId}（每天 03:00）；A 视角 mine=true，B 视角 mine=false`,
+    );
+
+    // scheduleRunNow（R100 创建者可）：受理即返回，批 fire-and-forget——
+    // 批成员恒 schedule 语义挂 automationRunId（spec §4）
+    const runNow6 = (await call(
+      memberRequest,
+      `${label} ⑥ scheduleRunNow`,
+      "uitest-run/schedule-run-now",
+      { taskId: schedule6.taskId },
+    )) as { accepted: boolean };
+    if (runNow6?.accepted !== true) {
+      fail(
+        `${label} ⑥ scheduleRunNow`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(runNow6).slice(0, 200)}`,
+      );
+    }
+    // 轮询 runList 至终态（真浏览器墙钟——chromium 下载/启动/导航）
+    const batchRun = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑥ 批 runList 轮询`,
+      caseId6,
+      "schedule",
+    );
+    if (
+      batchRun.status !== "passed" ||
+      batchRun.stepTotal !== 3 ||
+      batchRun.stepPassed !== 3 ||
+      batchRun.stepFailed !== 0 ||
+      batchRun.automationRunId == null ||
+      batchRun.triggeredBy !== "e2e-member" ||
+      !batchRun.finishedAt
+    ) {
+      fail(
+        `${label} ⑥ 批 runList 轮询`,
+        `期望 schedule 行 passed 3/3（automationRunId/finishedAt 在，triggeredBy=e2e-member），实为 ${JSON.stringify(batchRun).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑥ 批跑至终态 passed`,
+      `runId=${batchRun.id.slice(0, 8)}… schedule 触发 3/3 步，automationRunId=${batchRun.automationRunId}（批关联）`,
+    );
+
+    // runGet 步骤齐：执行时步骤快照逐字 + 步骤结果行 0..2 升序全 passed
+    const runDetail = (await call(
+      memberRequest,
+      `${label} ⑥ runGet`,
+      `uitest-run/run-get?runId=${encodeURIComponent(batchRun.id)}`,
+      undefined,
+      "GET",
+    )) as UitestRunDetailWire;
+    if (
+      runDetail?.stepsSnapshotJson !== stepsJson6 ||
+      runDetail.steps?.length !== 3 ||
+      runDetail.steps.map((s) => s.stepIndex).join(",") !== "0,1,2" ||
+      runDetail.steps.map((s) => s.stepTitle).join(",") !==
+        "goto,expect:text,screenshot" ||
+      runDetail.steps.some((s) => s.status !== "passed")
+    ) {
+      fail(
+        `${label} ⑥ runGet 步骤齐`,
+        `期望快照逐字 + 步骤行 0..2 全 passed，实为 ${JSON.stringify(runDetail?.steps).slice(0, 400)}`,
+      );
+    }
+
+    // runArtifact 图像可读（R94 数据根相对路径白名单）：B 读（R95 全员
+    // 可读）——HTTP 200 + image/png + PNG 魔数
+    const shotRel6 = runDetail.steps[2]?.screenshotRelPath;
+    if (!shotRel6 || !shotRel6.startsWith(`uitest/runs/${batchRun.id}/`)) {
+      fail(
+        `${label} ⑥ runArtifact`,
+        `screenshot 步产物 relPath 缺或不在 runs 域：${String(shotRel6)}`,
+      );
+    }
+    const artifact = (await call(
+      memberBRequest,
+      `${label} ⑥ runArtifact`,
+      `uitest-run/run-artifact?relPath=${encodeURIComponent(shotRel6)}`,
+      undefined,
+      "GET",
+    )) as { mime: string; dataBase64: string };
+    const artifactBytes = artifact?.dataBase64
+      ? Buffer.from(artifact.dataBase64, "base64")
+      : null;
+    if (
+      artifact?.mime !== "image/png" ||
+      !artifactBytes ||
+      artifactBytes.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a"
+    ) {
+      fail(
+        `${label} ⑥ runArtifact`,
+        `期望 image/png + PNG 魔数，实为 mime=${artifact?.mime} bytes=${artifactBytes?.length ?? 0}`,
+      );
+    }
+    pass(
+      `${label} ⑥ runGet + runArtifact`,
+      `步骤行 0..2 全 passed（快照逐字）；${shotRel6} → image/png ${artifactBytes.length}B 可读（R94 白名单/R95 全员可读）`,
+    );
+
+    // caseRun 单跑（R100 member 可，202 受理）→ runList 新行（manual
+    // 触发——浏览器二跑走 cached 档快路径）
+    const beforeIds = (
+      (await call(
+        memberBRequest,
+        `${label} ⑥ runList 基线`,
+        `uitest-run/run-list?centralCaseId=${encodeURIComponent(caseId6)}`,
+        undefined,
+        "GET",
+      )) as UitestRunWire[]
+    ).map((r) => r.id);
+    const caseRun6 = (await call(
+      memberRequest,
+      `${label} ⑥ caseRun 单跑`,
+      "uitest-run/case-run",
+      { centralCaseId: caseId6 },
+    )) as { accepted: boolean };
+    if (caseRun6?.accepted !== true) {
+      fail(
+        `${label} ⑥ caseRun 单跑`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(caseRun6).slice(0, 200)}`,
+      );
+    }
+    const manualRun = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑥ 单跑 runList 轮询`,
+      caseId6,
+      "manual",
+    );
+    if (
+      manualRun.status !== "passed" ||
+      manualRun.automationRunId !== null ||
+      beforeIds.includes(manualRun.id)
+    ) {
+      fail(
+        `${label} ⑥ 单跑 runList 轮询`,
+        `期望 manual 新行 passed（automationRunId=null，不在批前 id 集），实为 ${JSON.stringify(manualRun).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑥ caseRun 单跑新行`,
+      `202 受理 → runId=${manualRun.id.slice(0, 8)}… manual 触发 passed（automationRunId=null）`,
+    );
+
+    // 未持有用例 scheduleRunNow → 批 error（全缺硬停，R20/§5 镜像）：建
+    // 指向从未创建用例 id 的调度——批成员全 case_missing → 任务
+    // error+enabled=false+statusNote=case_missing_all（确定性缺陷重试无
+    // 益防轰炸）+ uitestHardStop 审计（audit-only 不进活动流）
+    const missingSchedule6 = (await call(
+      memberRequest,
+      `${label} ⑥ 全缺调度建行`,
+      "uitest-run/schedule-create",
+      {
+        name: "e2e-全缺调度",
+        scheduleJson: JSON.stringify({
+          mode: "periodic",
+          kind: "daily",
+          time: "03:00",
+        }),
+        centralCaseIds: [`e2e-missing-${Date.now().toString(36)}`],
+      },
+    )) as { taskId: number };
+    if (!missingSchedule6?.taskId) {
+      fail(
+        `${label} ⑥ 全缺调度建行`,
+        `期望 {taskId}，实为 ${JSON.stringify(missingSchedule6).slice(0, 200)}`,
+      );
+    }
+    await call(
+      memberRequest,
+      `${label} ⑥ 全缺 scheduleRunNow`,
+      "uitest-run/schedule-run-now",
+      { taskId: missingSchedule6.taskId },
+    );
+    const stopped = await waitForScheduleRow(
+      memberRequest,
+      `${label} ⑥ 全缺硬停轮询`,
+      missingSchedule6.taskId,
+      (r) => r.status === "error" && r.statusNote === "case_missing_all",
+    );
+    if (stopped.enabled !== false) {
+      fail(
+        `${label} ⑥ 全缺硬停轮询`,
+        `硬停后期望 enabled=false，实为 ${JSON.stringify(stopped).slice(0, 200)}`,
+      );
+    }
+    // uitestHardStop 审计行（批上下文无客户端——MemberActionLog 库直查）
+    await waitForRow(
+      `${label} ⑥ uitestHardStop 审计行`,
+      dbPath,
+      "SELECT detail FROM MemberActionLog WHERE action = 'uitestHardStop' AND detail LIKE ?",
+      [`%taskId=${missingSchedule6.taskId}%`],
+    );
+    pass(
+      `${label} ⑥ 未持有用例批 error（全缺硬停）`,
+      `taskId=${missingSchedule6.taskId} 指向缺失用例 → 任务 error+enabled=false+statusNote=case_missing_all；uitestHardStop 审计行在`,
+    );
+  } finally {
+    // close 在未成功 listen 的异常路径上会同步抛 ERR_SERVER_NOT_RUNNING
+    // ——吞掉防掩原始失败
+    await new Promise<void>((resolve) => {
+      try {
+        httpTarget.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+}
+
+/** run 台账终态轮询（⑥）：真浏览器墙钟（chromium 下载/启动/导航——首次
+ *  下载耗时已裁接受），窗口沿用 harness 既有缺省 STREAM_TIMEOUT_MS；
+ *  500ms 间隔轮询 run-list（centralCaseId 过滤），命中 triggerType 行且
+ *  终态（非 running）即返回，超窗 fail 带末次行集。 */
+async function waitForRunFinal(
+  by: RequestFn,
+  label: string,
+  centralCaseId: string,
+  triggerType: UitestRunWire["triggerType"],
+): Promise<UitestRunWire> {
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  let seen: string;
+  for (;;) {
+    const rows = (await call(
+      by,
+      label,
+      `uitest-run/run-list?centralCaseId=${encodeURIComponent(centralCaseId)}`,
+      undefined,
+      "GET",
+    )) as UitestRunWire[];
+    const hit = rows.find(
+      (r) => r.triggerType === triggerType && r.status !== "running",
+    );
+    if (hit) return hit;
+    seen = Array.isArray(rows)
+      ? rows.map((r) => `${r.triggerType}/${r.status}`).join(",")
+      : String(rows);
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `${STREAM_TIMEOUT_MS}ms 内未等到 ${triggerType} 终态 run（末次行集 ${seen || "空"}）`,
+      );
+    }
+    await delay(500);
+  }
+}
+
+/** 团队调度任务行状态轮询（⑥ 全缺硬停）：批 fire-and-forget——轮询
+ *  schedule-list 至谓词命中（超窗 fail 带末次状态）。 */
+async function waitForScheduleRow(
+  by: RequestFn,
+  label: string,
+  taskId: number,
+  until: (row: UitestScheduleWire) => boolean,
+): Promise<UitestScheduleWire> {
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  let seen: string;
+  for (;;) {
+    const rows = (await call(
+      by,
+      label,
+      "uitest-run/schedule-list",
+      undefined,
+      "GET",
+    )) as UitestScheduleWire[];
+    const hit = Array.isArray(rows)
+      ? rows.find((r) => r.taskId === taskId)
+      : undefined;
+    if (hit && until(hit)) return hit;
+    seen = hit
+      ? `${hit.status}/${hit.statusNote ?? "-"}/enabled=${hit.enabled}`
+      : "缺行";
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `${STREAM_TIMEOUT_MS}ms 内任务行未达期望状态（末次 ${seen}）`,
+      );
+    }
+    await delay(500);
+  }
 }
 
 /**

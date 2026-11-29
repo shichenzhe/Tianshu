@@ -276,22 +276,24 @@ function CaseRow({
   }
 
   /** 发布到团队（R61 + 四期四线 R85 三态）：UI 预检分流——legacy 登录态
-   *  文件拒发引导重录 / 缺 baseUrl 拒发 / 登录态行开携带对话框（勾选面）
-   *  / 普通行直发（通道调用与二线零 diff）；成功 toast 后失效列表——
-   *  centralId 已由主进程回填，行即转只读缓存形态 */
+   *  文件拒发引导重录 / 缺 baseUrl 拒发 / 无连接前置提示（评审 M1——不
+   *  开携带对话框）/ 登录态行开携带对话框（勾选面）/ 普通行直发（通道
+   *  调用与二线零 diff）；成功 toast 后失效列表——centralId 已由主进程
+   *  回填，行即转只读缓存形态 */
   function handlePublish() {
     const blocked = publishBlockKey(row);
     if (blocked !== null) {
       toast.error(t(blocked));
       return;
     }
+    if (teamConnId === null) {
+      // 评审 M1：连接前置——无连接不进携带对话框（确认前即提示）
+      toast.error(t("uitest:list.publishNoConnection"));
+      return;
+    }
     if (row.credentialId !== null) {
       // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
       setPublishOpen(true);
-      return;
-    }
-    if (teamConnId === null) {
-      toast.error(t("uitest:list.publishNoConnection"));
       return;
     }
     void doPublish(undefined);

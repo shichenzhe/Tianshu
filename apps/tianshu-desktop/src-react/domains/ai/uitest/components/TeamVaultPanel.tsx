@@ -67,7 +67,7 @@ import VaultApi, { type VaultSummary } from "../api/vault.api";
 
 /** 版本历史（versions 倒序快照链，R82 列表随 summary 下发零额外请求）：
  *  版本/修改人/时间/大小 + 行内回滚（rollback connId 末位——软删行 404
- *  引导先 restore，入口已在父行收掉） */
+ *  引导先 restore，入口已在父行收掉）；当前版无回滚入口（评审 M2） */
 function VaultVersionHistory({
   connId,
   row,
@@ -127,21 +127,24 @@ function VaultVersionHistory({
           <span className="shrink-0 text-xs text-muted-foreground">
             {t("uitest:credentials.byteSize", { count: v.byteSize })}
           </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-6 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            aria-label={t("uitest:team.rollbackButton")}
-            disabled={rolling !== null}
-            onClick={() => void handleRollback(v.version)}
-          >
-            {rolling === v.version ? (
-              <Loader2 className="h-3 w-3 animate-spin" />
-            ) : (
-              <Undo2 className="h-3 w-3" />
-            )}
-            {t("uitest:team.rollbackButton")}
-          </Button>
+          {/* 当前版不设回滚入口（评审 M2——回滚到当前版无意义） */}
+          {v.version !== row.version && (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-6 shrink-0 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              aria-label={t("uitest:team.rollbackButton")}
+              disabled={rolling !== null}
+              onClick={() => void handleRollback(v.version)}
+            >
+              {rolling === v.version ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Undo2 className="h-3 w-3" />
+              )}
+              {t("uitest:team.rollbackButton")}
+            </Button>
+          )}
         </div>
       ))}
     </div>
@@ -366,9 +369,9 @@ function VaultRow({ row, connId }: { row: VaultSummary; connId: string }) {
               {t("uitest:team.versionLabel", { version: row.version })}
             </span>
             <span>
-              {t("uitest:team.vaultVersionCount", {
-                count: row.versions.length,
-              })}
+              {/* 版本数=当前版号（单调递增=真实历史总数）——versions 是
+                  服务端保留上限 5 的截断链，length 会少计（评审 I1） */}
+              {t("uitest:team.vaultVersionCount", { count: row.version })}
             </span>
             <span>
               {t("uitest:credentials.byteSize", { count: row.byteSize })}

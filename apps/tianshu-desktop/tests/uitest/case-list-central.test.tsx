@@ -10,8 +10,9 @@
  *   连接提示
  * - 发布携带对话框（三态面）：「携带登录态到团队 vault」勾选默认开 +
  *   团队名输入缺省本地凭据名；确认调用形状
- *   (caseId, connId, {carryCredential, teamCredentialName})；不勾确认 →
- *   维持拒发 toast 且通道零调用（R62）
+ *   (caseId, connId, {carryCredential, teamCredentialName})；无连接 →
+ *   连接提示不开对话框（评审 M1 连接前置）；不勾确认 → 维持拒发 toast
+ *   且通道零调用（R62）
  * - 发布成功 → 列表刷新后行三件套：团队只读徽标 / 启停与删除入口移除
  *   （R69 repo 拦截的 UI 双层）/ 「从团队同步」+「在团队区打开」按钮；
  *   已发布行离线重放按钮保留
@@ -393,6 +394,22 @@ describe("CaseListView 发布携带勾选（四期四线 T4，spec 2026-11-29 §
         teamCredentialName: "团队凭据X",
       }),
     );
+  });
+
+  it("无团队连接 → 连接提示且不开携带对话框（评审 M1 连接前置）", async () => {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: null,
+      connections: [],
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.publishNoConnection),
+    );
+    expect(screen.queryByText(COPY.publishDialogTitle)).toBeNull();
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
   });
 
   it("不勾携带确认 → 维持拒发 toast 且通道零调用（R62）", async () => {

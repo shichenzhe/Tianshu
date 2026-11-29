@@ -4,7 +4,8 @@
  * §4）：面板载体为 TeamLibraryPanel（registered 相位内嵌「凭据」区）——
  * - 门控：所选连接运行时 capability 含 teamVault 才渲染凭据区（无键隐藏
  *   零报错——VaultApi 零调用，团队用例面照旧；团队 tab 五态缺失同样隐藏）
- * - 列表行：名/当前版本 v N/版本数/大小/创建者/最近修改人/陈旧徽标
+ * - 列表行：名/当前版本 v N/版本数（=版号，versions 为保留上限 5 截断
+ *   链——评审 I1）/大小/创建者/最近修改人/陈旧徽标
  *   （stale 服务端 14 天判定）/软删行灰显+「恢复」（restore 调用形状
  *   connId 末位）+ 无改名/删除/回滚入口（T1 评审携带③）
  * - 上传对话框三件：本地凭据下拉（credentialList——切行重置缺省名）/
@@ -12,7 +13,8 @@
  *   （Review Focus 3 名字即身份追版语义）；确认走
  *   UitestApi.vaultUploadFromLocal {localCredentialId, name, connId}
  * - 版本历史：行点开列表（版本/修改人/时间/大小）+ 回滚调用形状
- *   ({id, targetVersion}, connId)；改名/软删调用形状
+ *   ({id, targetVersion}, connId)，当前版无回滚入口（评审 M2）；改名/软删
+ *   调用形状
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi.list /
  * VaultApi / UitestApi（pull/credentials/vaultUpload）/ WorkspaceApi.list /
  * sonner——真实 i18n（zh-CN）据文案断言（team-library-panel.test 先例）。
@@ -143,12 +145,12 @@ const COPY = {
   deletedBadge: "已删除",
   restoreButton: "恢复",
   restoreOk: "凭据已恢复",
-  versionCount: "2 个版本",
+  // 版本数=当前版号（3），非 versions.length（2）——评审 I1 截断链语义
+  versionCount: "3 个版本",
   createdBy: "创建者 张三",
   modifiedBy: "修改人 李四",
   size: "128 字节",
   rollbackButton: "回滚到此版本",
-  rollbackOk: "已回滚到 v4",
   renameButton: "重命名",
   renameTitle: "重命名团队凭据",
   renameOk: "团队凭据已重命名",
@@ -423,29 +425,84 @@ describe("TeamVaultPanel 上传对话框（Review Focus 3）", () => {
 });
 
 describe("TeamVaultPanel 版本历史与回滚", () => {
-  it("活跃行点开版本历史（版本/修改人/大小）+ 回滚调用形状 ({id, targetVersion}, connId)", async () => {
+  it("活跃行点开版本历史（版本/修改人/大小）+ 回滚调用形状 ({id, targetVersion}, connId)；当前版无回滚入口（评审 M2）", async () => {
+    // 服务端版本链保留上限 5 的截断链：7 版只留 v7..v3（当前版 v7 在列）
+    vi.mocked(VaultApi.list).mockResolvedValue([
+      vaultRow({
+        id: "va-1",
+        name: "登录凭据",
+        version: 7,
+        lastModifiedAt: "2026-11-28T00:00:00.000Z",
+        versions: [
+          {
+            version: 7,
+            modifiedBy: "李四",
+            modifiedAt: "2026-11-28T00:00:00.000Z",
+            byteSize: 128,
+          },
+          {
+            version: 6,
+            modifiedBy: "李四",
+            modifiedAt: "2026-11-27T00:00:00.000Z",
+            byteSize: 120,
+          },
+          {
+            version: 5,
+            modifiedBy: "张三",
+            modifiedAt: "2026-11-26T00:00:00.000Z",
+            byteSize: 110,
+          },
+          {
+            version: 4,
+            modifiedBy: "张三",
+            modifiedAt: "2026-11-25T00:00:00.000Z",
+            byteSize: 105,
+          },
+          {
+            version: 3,
+            modifiedBy: "张三",
+            modifiedAt: "2026-11-24T00:00:00.000Z",
+            byteSize: 100,
+          },
+        ],
+      }),
+    ]);
+    vi.mocked(VaultApi.rollback).mockResolvedValue({ version: 8 });
     renderPanel();
     const row = await screen.findByTestId("team-vault-row-va-1");
+    // 评审 I1：版本数=版号 7（截断链 length=5 会少计为「5 个版本」）
+    expect(screen.getByText("7 个版本")).toBeTruthy();
     fireEvent.click(row);
     const history = await screen.findByTestId("team-vault-history-va-1");
-    expect(within(history).getByText("v2")).toBeTruthy();
-    expect(within(history).getByText("v1")).toBeTruthy();
-    expect(within(history).getByText("修改人 张三")).toBeTruthy();
+    expect(within(history).getByText("v7")).toBeTruthy();
+    expect(within(history).getByText("v3")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("team-vault-version-row-7")).getByText(
+        "修改人 李四",
+      ),
+    ).toBeTruthy();
     expect(within(history).getByText("100 字节")).toBeTruthy();
+    // 当前版 v7 行无回滚按钮（评审 M2——回滚到当前版无意义）
+    expect(
+      within(screen.getByTestId("team-vault-version-row-7")).queryByRole(
+        "button",
+        { name: COPY.rollbackButton },
+      ),
+    ).toBeNull();
     fireEvent.click(
-      within(screen.getByTestId("team-vault-version-row-1")).getByRole(
+      within(screen.getByTestId("team-vault-version-row-3")).getByRole(
         "button",
         { name: COPY.rollbackButton },
       ),
     );
     await waitFor(() =>
       expect(VaultApi.rollback).toHaveBeenCalledWith(
-        { id: "va-1", targetVersion: 1 },
+        { id: "va-1", targetVersion: 3 },
         "c1",
       ),
     );
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith(COPY.rollbackOk),
+      expect(toast.success).toHaveBeenCalledWith("已回滚到 v8"),
     );
   });
 

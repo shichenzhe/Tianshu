@@ -38,7 +38,7 @@ function makeUpsertSpy() {
   const calls: UpsertParams[] = [];
   const deps: LibraryVectorizeDeps = {
     upsert: async (params) => {
-      calls.push(params as UpsertParams);
+      calls.push(params);
     },
   };
   return { deps, calls };

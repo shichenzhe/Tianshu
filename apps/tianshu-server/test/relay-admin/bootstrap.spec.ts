@@ -84,9 +84,7 @@ describe('relay-admin bootstrap（Task 9：鉴权/统一包装/health）', () =>
     const response = await request(ra.server).get('/actuator/health');
     expect(response.status).toBe(200);
     // 直出（无统一包装）：Terminus 体顶层 status=ok（up 是各指标项语义）
-    expect(response.body).toEqual(
-      expect.objectContaining({ status: 'ok' }),
-    );
+    expect(response.body).toEqual(expect.objectContaining({ status: 'ok' }));
   });
 
   it('Swagger 操作台挂载（spec §6）：/api-docs UI 200 + /api-docs-json 含管理面路由', async () => {

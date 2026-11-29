@@ -17,10 +17,7 @@ export const URL_PREVIEW_MAX_LENGTH = 100;
  */
 export function maskUrlToken(url: string): string {
   let masked = url.replace(/([?&])token=[^&]*/gi, `$1token=${MASKED_VALUE}`);
-  masked = masked.replace(
-    /(\/webhook\/)[a-f0-9]{16,}/gi,
-    `$1${MASKED_VALUE}`,
-  );
+  masked = masked.replace(/(\/webhook\/)[a-f0-9]{16,}/gi, `$1${MASKED_VALUE}`);
   return masked;
 }
 

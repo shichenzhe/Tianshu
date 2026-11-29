@@ -74,10 +74,10 @@ describe('PG_DDL 与 upsert 语句', () => {
     expect(ddl).toContain(
       'CREATE TABLE IF NOT EXISTS tianshu_search.vector_chunk',
     );
+    expect(ddl).toContain('ON tianshu_search.vector_chunk USING gin(text_tsv)');
     expect(ddl).toContain(
-      'ON tianshu_search.vector_chunk USING gin(text_tsv)',
+      'ON tianshu_search.vector_chunk (user_id, collection)',
     );
-    expect(ddl).toContain('ON tianshu_search.vector_chunk (user_id, collection)');
     expect(ddl).toContain('text_tsv tsvector NOT NULL');
     expect(ddl).toContain('vector vector');
     // 裸表名引用零残留（索引名 vector_chunk_* 前缀不构成表引用——
@@ -433,9 +433,7 @@ describe('vector-store 检索路由', () => {
         { id: 5, collection: 'c', source_name: 's', text: '原文', score: 0.9 },
       ],
     });
-    const { searchChunks } = await import(
-      '../../src/core/graph/vector-store'
-    );
+    const { searchChunks } = await import('../../src/core/graph/vector-store');
     const hits = await searchChunks({
       userId: 1,
       collection: 'c',
@@ -455,9 +453,8 @@ describe('vector-store 检索路由', () => {
     jest.resetModules();
     const { __query } = require('pg') as { __query: jest.Mock };
     __query.mockReset().mockResolvedValue({ rows: [{ n: 7 }] });
-    const { countCollection } = await import(
-      '../../src/core/graph/vector-store'
-    );
+    const { countCollection } =
+      await import('../../src/core/graph/vector-store');
     await expect(countCollection(1, 'c')).resolves.toBe(7);
     expect(__query).toHaveBeenCalledWith(
       expect.stringContaining('FROM tianshu_search.vector_chunk'),

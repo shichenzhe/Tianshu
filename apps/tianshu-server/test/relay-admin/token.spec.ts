@@ -108,15 +108,19 @@ describe('relay-admin token + revocations（Task 12）', () => {
     const keyPath = join(ra.tmpRoot, 'keys', 'relay-access.pem');
     expect(existsSync(keyPath)).toBe(true);
     expect(statSync(keyPath).mode & 0o777).toBe(0o600);
-    expect(
-      existsSync(join(ra.tmpRoot, 'keys', 'relay-access.pub.pem')),
-    ).toBe(true);
+    expect(existsSync(join(ra.tmpRoot, 'keys', 'relay-access.pub.pem'))).toBe(
+      true,
+    );
     // 落盘私钥与内存同一把（此后走加载路径，不重生）
     expect(readFileSync(keyPath, 'utf8')).toBe(keypair.getPrivateKeyPem());
   });
 
   it('client 角色 AK → 换得 client role 的 access（role 分离，同一公钥可验）', async () => {
-    const user = await createUserViaApi(server, adminToken, 'client-role-owner');
+    const user = await createUserViaApi(
+      server,
+      adminToken,
+      'client-role-owner',
+    );
     const issued = await issueAkViaApi(server, adminToken, user.userId, {
       role: 'client',
     });
@@ -183,7 +187,11 @@ describe('relay-admin token + revocations（Task 12）', () => {
   });
 
   it('属主用户被禁用而 AK 仍 active（直插库绕过级联）→ 401 disabled（纵深）', async () => {
-    const user = await createUserViaApi(server, adminToken, 'depth-token-owner');
+    const user = await createUserViaApi(
+      server,
+      adminToken,
+      'depth-token-owner',
+    );
     const issued = await issueAkViaApi(server, adminToken, user.userId);
     await ra.raPrisma.raUser.update({
       where: { id: user.userId },

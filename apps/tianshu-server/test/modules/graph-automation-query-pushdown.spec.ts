@@ -130,7 +130,11 @@ describe('graph/automation 列表查询下推（repo pageGraphs/pageTasks）', (
           },
         });
       }
-      for (const [i, name] of ['甲任务', 'Report 任务', '乙任务早报'].entries()) {
+      for (const [i, name] of [
+        '甲任务',
+        'Report 任务',
+        '乙任务早报',
+      ].entries()) {
         await db.prisma.automationTask.create({
           data: {
             name,

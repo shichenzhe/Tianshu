@@ -82,7 +82,7 @@ function makePrismaDouble() {
       ),
       findFirst: jest.fn(
         async (args: { where?: Record<string, unknown> }) =>
-          (rows.find((row) => matches(row, args.where)) ?? null) as Row | null,
+          rows.find((row) => matches(row, args.where)) ?? null,
       ),
       create: jest.fn(async (args: { data: Record<string, unknown> }) => {
         const now = new Date();
@@ -352,7 +352,7 @@ describe('LibraryService 元数据面', () => {
       name: 'other.md',
       kind: 'file',
       userId: 2,
-    } as Row);
+    });
 
     expect(await svc.subtreeCount(folder.id)).toBe(3);
     await expect(svc.subtreeCount(999)).rejects.toThrow('条目不存在');
@@ -387,7 +387,7 @@ describe('LibraryService 元数据面', () => {
       userId: 2,
       createdAt: new Date(),
       updatedAt: new Date(),
-    } as Row);
+    });
     await expect(svc.rename(42, 'x.md')).rejects.toThrow('条目不存在');
     await expect(svc.subtreeCount(42)).rejects.toThrow('条目不存在');
     // 内容面守卫：稳定码 LIBRARY_NOT_FOUND（存在性不泄露）
@@ -595,7 +595,7 @@ describe('LibraryService 上传面 uploadFile', () => {
       userId: 2,
       createdAt: new Date(),
       updatedAt: new Date(),
-    } as Row);
+    });
     const file = await svc.createFile('plain.md', null);
     await expectBiz(
       svc.uploadFile({ name: 'x.txt', base64: b64, parentId: 42 }),
@@ -708,9 +708,9 @@ describe('LibraryController 十八端点委托', () => {
     const { controller, service } = makeController();
     await controller.list({});
     expect(service.list).toHaveBeenCalledWith(null);
-    await controller.createFolder({ name: 'x' } as never);
+    await controller.createFolder({ name: 'x' });
     expect(service.createFolder).toHaveBeenCalledWith('x', null);
-    await controller.createFolder({ name: 'x', parentId: 3 } as never);
+    await controller.createFolder({ name: 'x', parentId: 3 });
     expect(service.createFolder).toHaveBeenCalledWith('x', 3);
   });
 
@@ -720,24 +720,24 @@ describe('LibraryController 十八端点委托', () => {
       url: 'https://a.com',
       title: undefined,
       parentId: null,
-    } as never);
+    });
     expect(service.addLink).toHaveBeenCalledWith('https://a.com', null, null);
 
-    await controller.move({ ids: [1, 2], targetParentId: 5 } as never);
+    await controller.move({ ids: [1, 2], targetParentId: 5 });
     expect(service.move).toHaveBeenCalledWith([1, 2], 5);
-    await controller.move({ ids: [1] } as never);
+    await controller.move({ ids: [1] });
     expect(service.move).toHaveBeenCalledWith([1], null);
 
-    await controller.delete({ ids: [7] } as never);
+    await controller.delete({ ids: [7] });
     expect(service.delete).toHaveBeenCalledWith([7]);
 
-    await controller.subtreeCount({ id: 9 } as never);
+    await controller.subtreeCount({ id: 9 });
     expect(service.subtreeCount).toHaveBeenCalledWith(9);
 
-    await controller.writeContent({ id: 4, content: 'c' } as never);
+    await controller.writeContent({ id: 4, content: 'c' });
     expect(service.writeContent).toHaveBeenCalledWith(4, 'c');
 
-    await controller.uploadFile({ name: 'f.txt', base64: 'eA==' } as never);
+    await controller.uploadFile({ name: 'f.txt', base64: 'eA==' });
     expect(service.uploadFile).toHaveBeenCalledWith({
       name: 'f.txt',
       base64: 'eA==',
@@ -746,7 +746,7 @@ describe('LibraryController 十八端点委托', () => {
       name: 'f.txt',
       base64: 'eA==',
       parentId: 7,
-    } as never);
+    });
     expect(service.uploadFile).toHaveBeenCalledWith({
       name: 'f.txt',
       base64: 'eA==',
@@ -756,25 +756,25 @@ describe('LibraryController 十八端点委托', () => {
 
   it('rename/toggleFavorite/markViewed/read/readImage/tree/search/listRecent/listFavorites 全委托', async () => {
     const { controller, service } = makeController();
-    await controller.rename({ id: 1, name: 'n' } as never);
+    await controller.rename({ id: 1, name: 'n' });
     expect(service.rename).toHaveBeenCalledWith(1, 'n');
-    await controller.toggleFavorite({ id: 2 } as never);
+    await controller.toggleFavorite({ id: 2 });
     expect(service.toggleFavorite).toHaveBeenCalledWith(2);
-    await controller.markViewed({ id: 3 } as never);
+    await controller.markViewed({ id: 3 });
     expect(service.markViewed).toHaveBeenCalledWith(3);
-    await controller.read({ id: 4 } as never);
+    await controller.read({ id: 4 });
     expect(service.read).toHaveBeenCalledWith(4);
-    await controller.readImage({ id: 5 } as never);
+    await controller.readImage({ id: 5 });
     expect(service.readImage).toHaveBeenCalledWith(5);
     await controller.tree();
     expect(service.tree).toHaveBeenCalled();
-    await controller.search({ keyword: 'k' } as never);
+    await controller.search({ keyword: 'k' });
     expect(service.search).toHaveBeenCalledWith('k');
     await controller.listRecent();
     expect(service.listRecent).toHaveBeenCalled();
     await controller.listFavorites();
     expect(service.listFavorites).toHaveBeenCalled();
-    await controller.createFile({ name: 'f.md' } as never);
+    await controller.createFile({ name: 'f.md' });
     expect(service.createFile).toHaveBeenCalledWith('f.md', null);
   });
 });

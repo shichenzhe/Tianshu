@@ -79,7 +79,14 @@ describe('POST /session/approve (e2e)', () => {
     expect(body.success).toBe(true);
     expect(body.data).toEqual({ responded: true, remembered: false });
     // 批7 参数级审批批：pattern 第 6 参随载荷透传（缺席 null = 整工具记忆）
-    expect(approveStub).toHaveBeenCalledWith(1, 'tc-x', true, false, null, null);
+    expect(approveStub).toHaveBeenCalledWith(
+      1,
+      'tc-x',
+      true,
+      false,
+      null,
+      null,
+    );
   });
 
   it('remember+toolName 透传：remembered 随真值返回', async () => {
@@ -116,7 +123,7 @@ describe('POST /session/approve (e2e)', () => {
     }).expect(200);
     const body = res.body as WrappedBody<{ remembered: boolean }>;
     expect(body.code).toBe('2000');
-    expect(body.data!.remembered).toBe(false);
+    expect(body.data.remembered).toBe(false);
   });
 
   it('remember+会话不存在（归属校验升格）：业务错 4040', async () => {

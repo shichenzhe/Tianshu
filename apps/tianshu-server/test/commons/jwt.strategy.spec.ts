@@ -62,7 +62,7 @@ describe('JwtStrategy.validate（幻影用户防护）', () => {
 
   it('payload 缺 sub → 401 拒绝', async () => {
     await expect(
-      strategy.validate({ ...validPayload, sub: '' } as IJwtPayload),
+      strategy.validate({ ...validPayload, sub: '' }),
     ).rejects.toThrow(UnauthorizedException);
   });
 });

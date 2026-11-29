@@ -498,12 +498,7 @@ describe('graph-executor 副本（GA-T4）', () => {
       id: string;
       status: string;
     }>;
-    expect(trace.map((t) => t.id)).toEqual([
-      'intro',
-      'loop',
-      'back',
-      'loop',
-    ]);
+    expect(trace.map((t) => t.id)).toEqual(['intro', 'loop', 'back', 'loop']);
 
     // 节点详情行：intro/back 各一，loop 两轮各一行（round 1 持 go、
     // round 2 持 stop——旧行为第二轮覆盖第一轮，C3-b 起逐轮保真）

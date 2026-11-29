@@ -99,9 +99,7 @@ async function connectControl(port: number): Promise<TrackedSocket> {
     ws.once('open', () => resolve());
     ws.once('error', (error) => reject(error));
   });
-  ws.send(
-    JSON.stringify({ kind: 'auth', token: RELAY_TOKEN, role: 'client' }),
-  );
+  ws.send(JSON.stringify({ kind: 'auth', token: RELAY_TOKEN, role: 'client' }));
   ws.send(JSON.stringify({ kind: 'open', connectionId: instanceId }));
   return trackFrames(ws);
 }

@@ -264,23 +264,21 @@ describe('runToolCall 权限放宽：write 兜底收窄', () => {
     expect(agent.approvals).toHaveLength(0);
   });
 
-  it.each([
-    'todo_write',
-    'todo_write',
-    'todo_write',
-    'create_skill',
-  ])('DB 写工具 %s 直执行', async (name) => {
-    const agent = makeAgent({ decideCommand: () => 'default' });
-    const out = await runToolCall(
-      { ...writeDefBase, name },
-      agent,
-      'c9-' + name,
-      {},
-      undefined,
-    );
-    expect(out).toEqual({ text: 'ok', error: false });
-    expect(agent.approvals).toHaveLength(0);
-  });
+  it.each(['todo_write', 'todo_write', 'todo_write', 'create_skill'])(
+    'DB 写工具 %s 直执行',
+    async (name) => {
+      const agent = makeAgent({ decideCommand: () => 'default' });
+      const out = await runToolCall(
+        { ...writeDefBase, name },
+        agent,
+        'c9-' + name,
+        {},
+        undefined,
+      );
+      expect(out).toEqual({ text: 'ok', error: false });
+      expect(agent.approvals).toHaveLength(0);
+    },
+  );
 });
 
 describe('网络域免审（2026-10-24 裁定重落：任何档位直执行）', () => {

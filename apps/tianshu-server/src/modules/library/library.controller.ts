@@ -415,10 +415,7 @@ export class LibraryController {
     }
     raw.setHeader('Content-Type', meta.mimeType);
     raw.setHeader('Accept-Ranges', 'bytes');
-    const range = parseStreamRange(
-      req.headers?.range as string | undefined,
-      meta.size,
-    );
+    const range = parseStreamRange(req.headers?.range, meta.size);
     if (range === 'invalid') {
       raw.writeHead(416, { 'Content-Range': `bytes */${meta.size}` });
       raw.end();

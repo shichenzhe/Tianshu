@@ -45,8 +45,6 @@ export function resolveRelayBaseUrl(
 ): string | undefined {
   const fromEnv = env[RA_RELAY_BASE_URL_ENV]?.trim();
   if (fromEnv) return fromEnv;
-  const fromYml = configService
-    .get<string>('relayAdmin.relayBaseUrl')
-    ?.trim();
+  const fromYml = configService.get<string>('relayAdmin.relayBaseUrl')?.trim();
   return fromYml || undefined;
 }

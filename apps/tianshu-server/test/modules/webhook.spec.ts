@@ -316,7 +316,11 @@ describe('webhook 端点（GA-T7 e2e）', () => {
   it('同图并发互斥（批1C）：在途第二个 POST 500 graph_inflight，完成后恢复可触发', async () => {
     const mutexGraphId = (
       await db.prisma.graphDefinition.create({
-        data: { name: '互斥图', graphJson: singleNodeGraphJson(modelId), userId: 1 },
+        data: {
+          name: '互斥图',
+          graphJson: singleNodeGraphJson(modelId),
+          userId: 1,
+        },
       })
     ).id;
     // 挂起模型：同步 150ms 强杀窗口内第二个并发 POST 必被拒
@@ -474,7 +478,10 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     const second = await enable();
     expect(second).not.toBe(first);
     await request(server).post(first).send({ q: 'x' }).expect(404);
-    const fresh = await request(server).post(second).send({ q: 'x' }).expect(200);
+    const fresh = await request(server)
+      .post(second)
+      .send({ q: 'x' })
+      .expect(200);
     expect(fresh.body).toEqual({ status: 'success', output: '重开输出' });
   }, 10000);
 

@@ -196,7 +196,7 @@ describe('automation-event-bus publishAutomationEvent 行为', () => {
     expect(changed).toHaveBeenCalledTimes(1);
     expect(changed).toHaveBeenCalledWith({
       taskId: 3,
-    } as AutomationChangedPayload);
+    });
   });
 
   it('taskFinished 匹配执行透传 inputs={outcome}，链式向下游发布', async () => {

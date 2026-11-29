@@ -83,8 +83,7 @@ describe('containsFilter（contains 大小写双引擎统一）', () => {
 
 describe('ensureDatabasePg 连接类失败有界重试（终审 F2，migrate 契约）', () => {
   const OLD = process.env.TIANSHU_DB_URL;
-  const spawnSync = require('node:child_process')
-    .spawnSync as jest.Mock;
+  const spawnSync = require('node:child_process').spawnSync as jest.Mock;
   const RETRY_FAST = { attempts: 3, backoffMs: 1 };
   /** 真实 P1001 文本（终审收尾 live 实测拒连端口的 prisma CLI 输出形状——
    * 无 connect/ECONNREFUSED 字样，regex 须显式列 P1001 码/can't reach 文本；

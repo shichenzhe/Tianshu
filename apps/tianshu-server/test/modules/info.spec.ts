@@ -11,7 +11,7 @@ import { StaticTokenGuard } from 'src/commons/auth/guard/token.guard';
 import { ResponseInterceptor } from 'src/commons/web/interceptor/response.interceptor';
 import { InfoModule } from 'src/modules/info/info.module';
 import { instanceId } from 'src/modules/info/info.controller';
-import { PROTOCOL_VERSION } from '@tianshu/protocol';
+import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
 
 /** /info 经 starter 统一包装后的响应体形状 */
 interface InfoResponseBody {
@@ -99,25 +99,14 @@ describe('InfoController (e2e)', () => {
       expect(typeof body.data.version).toBe('string');
       expect(body.data.version).not.toBe('');
       expect(body.data.capabilities).toContain('chat');
-      // GA-T6：无头端能力域增 graph（编排/自动化归并，spec §4.2）；FA-T1
-      // 增 files（远程文件三端点，spec 2026-10-20 §3.1）；library 批增
-      // library（资料库十七端点管理面，spec 2026-10-26）；MO 批增
-      // monitor（用量统计只读聚合面，spec 2026-10-27）；RA 批增
-      // runSessions（运行伴随会话，spec 2026-11-16）；一线团队批增
-      // team + uitest 四期二线批增 caseLibrary（2026-11-28）；uitest 四期
-      // 四线批增 teamVault（团队凭据 vault/*，2026-11-29）
-      expect(body.data.capabilities).toEqual([
-        'chat',
-        'provider',
-        'graph',
-        'runSessions',
-        'files',
-        'library',
-        'monitor',
-        'team',
-        'caseLibrary',
-        'teamVault',
-      ]);
+      // 常量源断言（卫生批 T5，2026-11-29）：只钉「端点实报集合与协议
+      // CAPABILITIES 常量一致」这一真实不变量——字面清单形态已被实证两次
+      // 陈旧转红（team/caseLibrary/teamVault 三次能力域增量），常量源后
+      // 常量增长零维护；常量自身正确性由 protocol 评审 + 各域
+      // controller.spec 的 CAPABILITIES toContain 钉测分守。历史增量：
+      // GA-T6 graph、FA-T1 files、library、monitor、runSessions、team、
+      // caseLibrary、teamVault（spec 2026-10~11 各域）
+      expect(body.data.capabilities).toEqual([...CAPABILITIES]);
       // UD-T1：ui-drive 为桌面被控端专属能力（DESKTOP_CAPABILITIES），无头
       // 端不报——防协议包常量扩充后 capability 泄漏回归（ui/* 三端点本端
       // 不实现，控制端据 capability 门控不可达，直连调用返回 404）

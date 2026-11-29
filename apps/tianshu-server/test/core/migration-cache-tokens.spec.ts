@@ -20,9 +20,7 @@ const PG_MIGRATION = join(
 
 const expectColumns = (sql: string, label: string): void => {
   // jest 版 expect 不收断言消息参（@types/jest 形态）——缺列时报 diff 自明
-  expect(`${label}: ${sql}`).toContain(
-    'ADD COLUMN "cacheReadTokens" INTEGER',
-  );
+  expect(`${label}: ${sql}`).toContain('ADD COLUMN "cacheReadTokens" INTEGER');
   expect(`${label}: ${sql}`).toContain(
     'ADD COLUMN "cacheCreationTokens" INTEGER',
   );
@@ -30,8 +28,13 @@ const expectColumns = (sql: string, label: string): void => {
 
 describe('llmCallEvent 缓存计量迁移成对（B4 T5）', () => {
   it('schema 主源两列在场且可空（SQLite 单源）', () => {
-    const schema = readFileSync(join(PROJECT_ROOT, 'prisma/schema.prisma'), 'utf8');
-    expect(schema).toMatch(/model llmCallEvent \{[\s\S]*?cacheReadTokens\s+Int\?/);
+    const schema = readFileSync(
+      join(PROJECT_ROOT, 'prisma/schema.prisma'),
+      'utf8',
+    );
+    expect(schema).toMatch(
+      /model llmCallEvent \{[\s\S]*?cacheReadTokens\s+Int\?/,
+    );
     expect(schema).toMatch(
       /model llmCallEvent \{[\s\S]*?cacheCreationTokens\s+Int\?/,
     );

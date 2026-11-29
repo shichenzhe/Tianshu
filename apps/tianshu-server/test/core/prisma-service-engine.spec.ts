@@ -4,17 +4,31 @@
  */
 jest.mock('@prisma/client', () => ({
   PrismaClient: jest.fn(function (this: any, options?: unknown) {
-    return { __engine: 'sqlite', options, $connect: jest.fn(), $disconnect: jest.fn() };
+    return {
+      __engine: 'sqlite',
+      options,
+      $connect: jest.fn(),
+      $disconnect: jest.fn(),
+    };
   }),
 }));
 // 路径须与实现侧 require 解析到同一模块：jest.mock 相对 spec 文件
 // （test/core/），实现相对 src/commons/database/——即本文件加 src/ 前缀
 // （virtual：无生成物的新 clone 也能注册桩，Artifact 存在时被工厂替换）
-jest.mock('../../src/generated/prisma-pg', () => ({
-  PrismaClient: jest.fn(function (this: any, options?: unknown) {
-    return { __engine: 'postgres', options, $connect: jest.fn(), $disconnect: jest.fn() };
+jest.mock(
+  '../../src/generated/prisma-pg',
+  () => ({
+    PrismaClient: jest.fn(function (this: any, options?: unknown) {
+      return {
+        __engine: 'postgres',
+        options,
+        $connect: jest.fn(),
+        $disconnect: jest.fn(),
+      };
+    }),
   }),
-}), { virtual: true });
+  { virtual: true },
+);
 
 import { PrismaService } from '../../src/commons/database/prisma.service';
 
@@ -46,7 +60,9 @@ describe('PrismaService 双引擎门面', () => {
   });
   it('options 注入优先于 env（测试临时库通道保留）', () => {
     process.env.TIANSHU_DB_URL = 'postgres://u:p@h:5432/d';
-    const svc = new PrismaService({ datasources: { db: { url: 'file:/tmp/test.db' } } } as any) as any;
+    const svc = new PrismaService({
+      datasources: { db: { url: 'file:/tmp/test.db' } },
+    }) as any;
     expect(svc.__engine).toBe('sqlite');
   });
 });

@@ -5,10 +5,7 @@ import { RaPrismaService } from '../prisma.service';
 import { KeypairService } from '../keys/keypair.service';
 import { RelayProtocolException } from '../protocol/relay-protocol.exception';
 import { ErrorCodeEnum } from '../../commons/exception/error-code.enum';
-import {
-  signAccessJwt,
-  type AccessClaims,
-} from '../../relay/jwt-eddsa';
+import { signAccessJwt, type AccessClaims } from '../../relay/jwt-eddsa';
 
 /** access TTL：30d（spec §5.1/§5.3——D5 长效 access，到期只拦新连接） */
 const ACCESS_TTL_SEC = 30 * 24 * 60 * 60; // 2592000

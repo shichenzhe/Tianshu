@@ -30,6 +30,7 @@
 | 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ✅ |
 | 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ✅ |
 | 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ✅ |
+| 卫生批 | 台账消化 + 基线注记（T1-T5） | M | 台账收口（零散立项首批） | ✅ |
 
 ---
 
@@ -171,33 +172,57 @@
 - **校准比率持久化**：本批内存级，重启回退基线；spec Non-goal，视效果另批
 - **openai-compatible 网关 opt-in 开关**：跑 claude 的网关目前不标 cache_control，不享受但不 400；后续按 provider 开关支持
 - **C4 tools 字段消费路由留 B2 批**：本批只做了 vision 字段计数口径层
-- **成员循环（member-loop）与 automation-runner:506 直调点未接 cacheControl**：现状字节等价，后续批统一接
+- **成员循环（member-loop）直调点未接 cacheControl**：现状字节等价，后续批统一接——automation-runner 面：server 侧已随卫生批 T1 消化（`87c8663d`），desktop automation 缺口另立（卫生批重排表 P2）
 - **T2: requestBaselineTokens 与 runChatStreamCore 组装重复**（T5 已评估接口变更另议）；visionWarnedSessions Set 无上界（重启清零）；MCP connect 计数态竞态（init 窗口极窄重连自愈）
 - **T3: appendRequestContext 无去重守卫**：生产链每轮自 DB 新取历史不可达，防御性
 - **T4: conversation 断点 payload 级断言未达 committed 层**（LangChain 升级风险锚）；三族零污染为消息对象级断言；probeSendCost skipForCache 无专项测试
 - **T5: T2 组④锚补 calibration 在座变体**（守护盲区，生产形态有 desktop 锚钉）；addStreamReport 早退丢纯缓存 chunk（现实影响趋零）；recordLlmCall 吞错为既有行为 + server 部署 prisma:generate 运维注意
 - **server session-send.spec 全量超时未跑**（Windows 临时库开销，定向 202 用例已实证穿过全部新接线）——Task 6 全量跑复现同性质（518s 套级超时族，非新失败形态）
-- **graph 面 usage 闭环断链（final review F-1）**——graph llm 节点已获 cache_control 断点（T4）但 extractTokenUsage/buildGraphMonitorEvents 不采缓存计量（executor.ts:2022、monitor-events.ts:128）→ graph 场景 llmCallEvent 行 token 低计、monitor 命中率恒 0（anthropic input_tokens 不含缓存部分）；修复面约 4 文件（graph executor usage 提取 + monitor-events 采缓存 + 双端测试），随卫生批落
 - **校准样本配对口径劈叉（final review F-2）**——recordUsageSample 的 baseline 为单发请求基线而 actual 为 N 步工具循环回合总量（chat.service.ts:2546、server chat-runner.service.ts:1233）→ 工具密集会话比率被抬高，N≥3 步即 clamp 到 3 上界，截断/autoCompact 预算 ~3× 高估过早收紧；随校准持久化批（拆步配对或回合级口径）落
 - **闭环补录（B2 批 Task 5）**：server 面 cache_control 缺口与 context-usage 比率缺口已于 B2 批 Task 6 修复（`90567140`）——B2 批间发现，drift ALERT 显形归因
 
 ## 批 5 收尾 deferred 台账（B2 批 Task 5 汇总自 ledger，2026-11-28）
 
 - **成员循环分层重构评估结论：不成立**（A2 deferred「抽共享 agent 循环核」B2 批重估，T4 完整证据链 `.superpowers/sdd/2026-11-28-b2-tool-surface-dynamics/task-4-report.md`）：A2 已单源引擎本体（core runChatStream 733 行）后，两侧宿主壳剩余真实复制面仅 usageOf ~10 行 + 策略对齐段 ~58 行（审批清理粒度/终态时序，双侧注释互指+测试锚在座），vs 抽核测试面 ≥16 文件 ~9411 行重推导——B 侧对 A 侧三处「复用」全是组合非复制，收益不抵成本。**重开触发条件三条**：①任一侧宿主壳新增 ≥30 行同构逻辑（现状可抽面 10 行的 3 倍阈值，对照表增量重跑判定）；②A2 裁定 5 翻转（成员需要 checkpoint/恢复面）；③C1 形状差收敛诉求（成员监控需 cache 计量时 10 行级顺带抽，单独微改不必等整壳评估）
-- **server automation prompt 任务面未 gate**（T6 披露，drift note 在案）：server `src/modules/automation/automation-runner.ts:416` 直调 collectTools 旁路 T3 谓词——desktop 五面已 gate、server 自动化面未 gate 的不对称（runNode gate 覆盖图运行面；函数直调路径旁路）；tools:false 模型的 server 自动化任务仍注入工具组，随后续批收口——同面 runChatStream 亦不传 cacheControl 与 calibrationModel（孪生缺口，B2 final review F-1），随后续批统一收口
 - **C4 tools 路由 UI 提示触发条件**（spec 设计决定 3 备案）：静态表几乎全 `tools: true`，路由短期不触发（防呆性质）；catalog overlay 接入后若高频触发再立 UI 面（warn 日志已在装配四面就位）
 - **T1/T6 minors 收口状态**：T1 uitest-ipc 陈旧注释已随 T6 顺带修（`90567140`）；T6 M-1 openai 负锚分层遮蔽（设计非缺陷）、M-2 server 原始口径本地锚缺席（core 单点守护背书）、M-3 锚测试不复位 EMA（无害）、M-4 computeUsageBreakdown 参数面（仅单测消费）——均备案不动
-- **graph-executor.test.ts 2 失败归类（T5 定向复核，T3 ⚠️-2 闭环）**：**新立基线条目**（非 Windows 路径/tar 五族、非 exceljs flake；非本批引入——T3 基线 worktree 23da73ce 对照同挂 + T5 HEAD 复跑 `2 failed | 17 passed` 同签名）。根因链：desktop 测试 `vi.mock("@langchain/langgraph/prebuilt")` 对 @tianshu/core（alias 内联 src）执行器模块的同名 import 不拦截（仅测试文件自身 import 生效）→ 两个失败恰为文件内仅有的两个 `tools: true` 用例（tools+branch 组合 / agent 工具步超时），走真 createReactAgent → langgraph 1.6.0 校验 llm `bindTools` 须为类方法（`dist/prebuilt/react_agent_executor.js` `_simpleBindTools` 兜底 throw `llm ${llm} must define bindTools method.`，错误串逐字吻合）→ 测试 `modelMock` 纯对象（仅 invoke）不达；17 个 `tools: false` 用例（runPlainNode 直调 invoke）全绿。修复方向（另批，不动产品代码）：测试 model mock 复用 T3 `ToolPathModel` 真 BaseChatModel 复刻，或 `@langchain/langgraph` 入 vitest alias 恢复 mock 拦截
+- **已随卫生批消化（2026-11-29，条目撤出，见卫生批台账）**：server automation prompt 任务面三缺口（tools gate 旁路 + cacheControl + calibrationModel，T1 `87c8663d`）；graph-executor.test.ts 2 基线条目（vi.mock 拦截边界根修，T2 `e4477b4e`——根因链与基建结论移存 memory `vitest-mock-alias-inline-core`）
 
 ## 批 6 收尾 deferred 台账（C2 批 Task 6 汇总自 ledger，2026-11-29；主线收官批——后续转台账消化）
 
-- **adapter start 事件面精确计时**：工具步 `durationMs` 为近似继承（onToolCall 完成回调点跨度近似，非工具执行精确 wall-clock）——精确化需 adapter 层 start/end 事件对面（工具执行窗口起止埋点），随观测卫生批落
+- **adapter start 事件面精确计时**：工具步 `durationMs` 为近似继承（onToolCall 完成回调点跨度近似，非工具执行精确 wall-clock）——精确化需 adapter 层 start/end 事件对面（工具执行窗口起止埋点），随观测批落
 - **Langfuse 双格式导出**：OTel span 树导出已就位（T4），Langfuse ingestion 原生格式导出按需另加（两者数据模型同构，转换层薄）
 - **OTel collector 直推/实时上报**：现为文件导出形态（`traces/{runId}.json` 手动触发落本机数据根）——OTLP collector 直推与实时流式上报（运行中推送）未做，接后端观测平台时立项
 - **chat 面会话 span**：本批 span 导出仅覆盖 graph run 面——chat 会话级 trace（回合 → 工具 span 树）未接，会话导出诉求出现时随批扩
-- **导出文件管理策略**：`traces/` 目录无清理策略（无保留期/上限，桌面监控事件表有 90 天裁剪先例可循）——文件堆积风险低频（手动触发），随数据根治理批统一
 - **mobile 全轮行 duplicate-key 告警适配 + 展开联动**：C2 批 T3 runNodes 全轮行放开后 mobile 侧若有同 nodeId 多轮行渲染路径，React key 线索为装饰性 skew（重复键告警非功能缺陷）；mobile 面未在 C2 批文件面内，展开联动（桌面 GraphRunTraceView 同款每轮钻取）随 mobile 观测批
-- **T4 归属近似边界**：over-cut 方向（同轮 N 工具共用同一 nodeRound 的轮值伪切界）**已随 final review F-1 修复**——归属规则改 llm 锚切段（segmentNodeEvents 单源：llm 轮值回落/恒等即执行实例切界，工具事件归当前段不触发切界；导出面 buildOtelSpanTree 与展示面 attachNodeSteps 同源同修）；under-cut 方向仍存（前实例末轮 < 后实例首批记录轮且后实例整段零 llm 锚时切界不触发，步骤事件并入前实例）——span 树结构闭合不受影响（仅归属轮次近似），精确切界需 per-instance 事件流隔离（观测卫生批候选）
+- **T4 归属近似边界**：over-cut 方向（同轮 N 工具共用同一 nodeRound 的轮值伪切界）**已随 final review F-1 修复**——归属规则改 llm 锚切段（segmentNodeEvents 单源：llm 轮值回落/恒等即执行实例切界，工具事件归当前段不触发切界；导出面 buildOtelSpanTree 与展示面 attachNodeSteps 同源同修）；under-cut 方向仍存（前实例末轮 < 后实例首批记录轮且后实例整段零 llm 锚时切界不触发，步骤事件并入前实例）——span 树结构闭合不受影响（仅归属轮次近似），精确切界需 per-instance 事件流隔离（观测批候选）
 - **T4 F3 swagger additionalProperties**：**已随收尾代清**（attributes 值域声明放宽 string|number|boolean anyOf，openapi.json 重导出，收尾 commit 同载）——无遗留
-- **graph-executor 2 基线条目**：langgraph bindTools 类方法校验 × mock 拦截边失效（tools:true 两用例基线挂）——**卫生批优先**，完整根因链与修复方向见批 5 收尾台账末条（勿重记）
-- **server automation prompt 面三缺口**：tools gate 旁路 + cacheControl 缺席 + calibrationModel 缺席——B2 批收尾台账已录（批 5 台账第 2 条，孪生缺口随后续批统一收口），此处仅引用不重记
+- **已随卫生批消化（2026-11-29，条目撤出）**：graph-executor 2 基线条目（T2 `e4477b4e`，见批 5 台账撤出注记）；server automation prompt 面三缺口（T1 `87c8663d`）；traces/ 目录清理策略（T4 `937dfdbb`——90 天 mtime cutoff，先例 ensureEventStatMaintenance 同构）
+
+## 卫生批收尾台账（2026-11-29，T1-T5——七批主线收官后首个零散立项批）
+
+> **完成摘要**：五 commit（T1 `87c8663d` → T5），BASE `937dfdbb`。消化八件：
+> ① **B2 F-1 孪生三缺口**（T1）：server automation prompt 面 tools gate 旁路 + cacheControl 缺席 + calibrationModel 缺席，逐项 mirror `90567140` 已审形态，`automation-runner.spec` 5 锚 RED→GREEN；
+> ② **graph-executor 基线 2 条退役**（T2 `e4477b4e`）：根修=测试基建——vi.mock 拦不到 alias 内联 core 的外部化 import，改 BaseChatModel 子类受控 fake model 经 createChatModel port 注入（基建结论入 memory `vitest-mock-alias-inline-core`），19/19×3 稳定复跑；
+> ③ **B4 F-1 终修**（T3 `62b4e389`）：graph 面 usage 闭环断链补齐——executor `cacheTokensOf` 姊妹提取（kwargs 优先/details 兜底，缺席省略语义）+ ports 两字段 + 双端装配透传，per-step llmCallEvent 缓存两列落库闭环；
+> ④ **traces/ 90 天清理**（T4 `937dfdbb`）：`traces-cleanup.ts` commons 模块（mtime cutoff，先例同构，单写点 exportTrace 仅触 *.json）；
+> ⑤ **info.spec capabilities 常量源断言**（T5）：`toEqual([...CAPABILITIES])` 替代字面清单——三能力增量两次陈旧转红实证后的一行级根修，防并行会话再加能力又转红；
+> ⑥ **server eslint config ignores 补 generated**（T5）：`src/generated/**`、`src/relay-admin/generated/**`、`dist/**` 入 ignores——gitignored prisma 产物假红 ~663 出清，repo-wide 1695 → 685（余项归档：unsafe-* warn 族 ~508、require-await 102、no-require-imports 19、no-unused-vars 18 等均语义性）；
+> ⑦ **desktop vitest Windows 基线 ~115 注记 + 七族归族表**（T4，memory 双文件）；
+> ⑧ **core index.ts segmentNodeEvents 注释勘误**（T4）。
+>
+> 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
+
+## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
+
+已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文：
+
+| 优先 | 台账项 | 出处 | 触发条件/时机 |
+|---|---|---|---|
+| P1 | 校准持久化 + F-2 配对口径劈叉（拆步配对或回合级口径同批落） | 批 4 | 有效果实测依据时立项（「无依据不预做」Ruling 维持） |
+| P1 | 审批消费批：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表） | 批 2/3 | mobile/远程审批消费诉求出现时成批 |
+| P2 | desktop automation 反向缺口：automation-runner 不传 cacheControl/calibrationModel（desktop 二者只在 ChatService.send 面）——server automation 经 T1 后领先 desktop | 卫生批 T1 | 下一跨端 prompt 面批 mirror 收口 |
+| P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
+| P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |
+| P3 | C4 tools 路由 UI 提示（批 5）/ Langfuse 双格式导出、OTel collector 直推与实时上报、chat 面会话 span、mobile 全轮行 duplicate-key 适配（批 6）——各自触发条件见原条目 | 批 5/6 | 各自诉求出现时 |
+| P3 | B2/B4 及 A1/A2 各 M 级散项与备案：成员循环分层重开（三触发条件）、真实 provider cache_read 直连补验、流式 usage 增量形态探针、openai-compatible opt-in 开关、member-loop 直调点 cacheControl、F-3~F-6/NF-6/NF-11/M-4 等备案 minors | 批 2-6 | 近距离批次顺路消化 |

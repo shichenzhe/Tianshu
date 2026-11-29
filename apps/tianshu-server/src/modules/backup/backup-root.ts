@@ -12,11 +12,8 @@ export const BACKUP_DIR_ENV = 'TIANSHU_BACKUP_DIR';
  * 同源修复） */
 export function resolveBackupRoot(dataRoot?: string): string {
   const root = process.env[BACKUP_DIR_ENV]?.trim()
-    ? path.resolve(process.env[BACKUP_DIR_ENV]!.trim())
-    : path.join(
-        dataRoot ?? resolveDataRoot('~/.tianshu-server'),
-        'backups',
-      );
+    ? path.resolve(process.env[BACKUP_DIR_ENV].trim())
+    : path.join(dataRoot ?? resolveDataRoot('~/.tianshu-server'), 'backups');
   // 安全批 D2：备份根 0700（同机其他用户不可读）
   mkdirSync(root, { recursive: true, mode: 0o700 });
   return root;

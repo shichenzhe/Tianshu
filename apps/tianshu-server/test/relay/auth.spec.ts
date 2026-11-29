@@ -57,9 +57,9 @@ describe('static 鉴权器（现状平移）', () => {
   });
 
   it('错 token → 4001 invalid-token', () => {
-    expect(auth.admit({ token: 'WRONG', role: 'client', connectionId: '' })).toEqual(
-      { ok: false, closeCode: 4001, reason: 'invalid-token' },
-    );
+    expect(
+      auth.admit({ token: 'WRONG', role: 'client', connectionId: '' }),
+    ).toEqual({ ok: false, closeCode: 4001, reason: 'invalid-token' });
   });
 
   it('非法 role → 4000 invalid-role', () => {
@@ -95,15 +95,15 @@ describe('jwt 鉴权器', () => {
 
   it('合法 token → ok 且带 tenantId/role/quota/ak', () => {
     const auth = createJwtAuthenticator(keys.publicKeyPem, neverRevoked);
-    expect(auth.admit({ token: sign(baseClaims), role: '', connectionId: '' })).toEqual(
-      {
-        ok: true,
-        role: 'server',
-        tenantId: 'tenant-alpha',
-        quota: { maxServers: 3, maxClients: 10 },
-        ak: 'ak_live_000123',
-      },
-    );
+    expect(
+      auth.admit({ token: sign(baseClaims), role: '', connectionId: '' }),
+    ).toEqual({
+      ok: true,
+      role: 'server',
+      tenantId: 'tenant-alpha',
+      quota: { maxServers: 3, maxClients: 10 },
+      ak: 'ak_live_000123',
+    });
   });
 
   it('角色以（已签名的）claims 为准，不理首帧自报 role', () => {
@@ -126,9 +126,9 @@ describe('jwt 鉴权器', () => {
   it('过期 token → 4001 invalid-token', () => {
     const auth = createJwtAuthenticator(keys.publicKeyPem, neverRevoked);
     const expired = sign({ ...baseClaims, exp: nowSec() - 1 });
-    expect(auth.admit({ token: expired, role: 'client', connectionId: '' })).toEqual(
-      { ok: false, closeCode: 4001, reason: 'invalid-token' },
-    );
+    expect(
+      auth.admit({ token: expired, role: 'client', connectionId: '' }),
+    ).toEqual({ ok: false, closeCode: 4001, reason: 'invalid-token' });
   });
 
   it('tid 缺失/空串/非字符串 → 4001（畸形载荷 fail-closed：正常签发恒带 tid，缺失即畸形——终审 Minor #3 更新 T4 旁路 ruling）', () => {
@@ -377,7 +377,11 @@ describe('relay-main 鉴权模式接线（真实 ws）', () => {
   });
 
   it('jwt 模式：token 不再是启动必要条件（token 留空可启动）', async () => {
-    const own = await startRelay({ port: 0, token: '', authPubkeyFile: pubkeyFile });
+    const own = await startRelay({
+      port: 0,
+      token: '',
+      authPubkeyFile: pubkeyFile,
+    });
     expect(own.port).toBeGreaterThan(0);
     await own.close();
   });

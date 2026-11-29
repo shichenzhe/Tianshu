@@ -77,10 +77,7 @@ describe('BackupRegistry', () => {
     const bad = results.filter((r) => r.status === 'rejected');
     expect(ok).toHaveLength(1);
     expect(bad).toHaveLength(2);
-    for (const r of bad)
-      expect((r as PromiseRejectedResult).reason.code).toBe(
-        'BACKUP_INVITE_INVALID',
-      );
+    for (const r of bad) expect(r.reason.code).toBe('BACKUP_INVITE_INVALID');
   });
 
   it('claim：设备名已注册拒绝 BACKUP_CLIENT_NAME_TAKEN', async () => {

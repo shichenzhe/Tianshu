@@ -156,9 +156,10 @@ export async function destroyRaTestApp(ra: RaTestApp): Promise<void> {
 
 /** 管理员登录换 accessToken（装配期一次，套件内复用） */
 export async function loginAdmin(server: http.Server): Promise<string> {
-  const login = await request(server)
-    .post('/relay-admin/auth/login')
-    .send({ username: RA_TEST_ADMIN_USERNAME, password: RA_TEST_ADMIN_PASSWORD });
+  const login = await request(server).post('/relay-admin/auth/login').send({
+    username: RA_TEST_ADMIN_USERNAME,
+    password: RA_TEST_ADMIN_PASSWORD,
+  });
   expect(login.status).toBe(200);
   expect(login.body.code).toBe('2000');
   return login.body.data.accessToken as string;

@@ -660,7 +660,9 @@ describe('首帧鉴权（安全批 I：凭证出 URL query）', () => {
   });
 
   it('query 双轨已关闭：query 凭证 + 首帧 register（老客户端形态）→ 立即 4001', async () => {
-    const ws = await openQuerySocket(`role=server&token=${TOKEN}&connectionId=s1`);
+    const ws = await openQuerySocket(
+      `role=server&token=${TOKEN}&connectionId=s1`,
+    );
     openedSockets.push(ws);
     ws.send(
       JSON.stringify({ kind: 'register', instanceId: 's1', capabilities: [] }),
@@ -690,9 +692,7 @@ describe('首帧鉴权（安全批 I：凭证出 URL query）', () => {
     server.ws.send(
       JSON.stringify({ kind: 'register', instanceId: 's1', capabilities: [] }),
     );
-    const client = trackFrames(
-      await authedBareSocket({ role: 'client' }),
-    );
+    const client = trackFrames(await authedBareSocket({ role: 'client' }));
     openedSockets.push(client.ws);
     client.ws.send(JSON.stringify({ kind: 'open', connectionId: 's1' }));
     await server.waitForFrame((frame) => frame.kind === 'open');
@@ -721,9 +721,12 @@ describe('relay 原生 TLS（安全批 I：--cert/--key 可选通道）', () => 
       // /health 走 https；fetch 与 Agent 必须同源 npm undici——全局 fetch 是
       // Node 内嵌 undici（CI node22 内嵌 6.x 与包 8.x dispatcher 协议不匹配，
       // InvalidArgumentError: invalid onRequestStart method）
-      const health = await undiciFetch(`https://127.0.0.1:${relay.port}/health`, {
-        dispatcher: new Agent({ connect: { rejectUnauthorized: false } }),
-      });
+      const health = await undiciFetch(
+        `https://127.0.0.1:${relay.port}/health`,
+        {
+          dispatcher: new Agent({ connect: { rejectUnauthorized: false } }),
+        },
+      );
       expect(health.status).toBe(200);
       // wss 客户端首帧 auth 接入（TLS 通道上协议行为不变）
       const ws = new WebSocket(`wss://127.0.0.1:${relay.port}/ws`, {

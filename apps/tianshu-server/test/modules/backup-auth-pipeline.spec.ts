@@ -42,12 +42,17 @@ interface OptionRow {
 const rows = new Map<string, string>();
 const prismaStub = {
   option: {
-    findUnique: jest.fn(({ where }: { where: { type_name: { name: string } } }) =>
-      Promise.resolve(
-        rows.has(where.type_name.name)
-          ? ({ type: 'app', name: where.type_name.name, value: rows.get(where.type_name.name)! } as OptionRow)
-          : null,
-      ),
+    findUnique: jest.fn(
+      ({ where }: { where: { type_name: { name: string } } }) =>
+        Promise.resolve(
+          rows.has(where.type_name.name)
+            ? {
+                type: 'app',
+                name: where.type_name.name,
+                value: rows.get(where.type_name.name)!,
+              }
+            : null,
+        ),
     ),
     upsert: jest.fn(
       ({
@@ -87,7 +92,11 @@ describe('backup 鉴权管线（终审 C1：@Public 三层贯通）', () => {
     rows.set(
       'backupInvites',
       JSON.stringify([
-        { code: 'TS-AB2XYZ9H', note: null, createdAt: '2026-10-28T00:00:00.000Z' },
+        {
+          code: 'TS-AB2XYZ9H',
+          note: null,
+          createdAt: '2026-10-28T00:00:00.000Z',
+        },
       ]),
     );
     const built = await createTestApp(prismaStub as never, [
@@ -108,7 +117,8 @@ describe('backup 鉴权管线（终审 C1：@Public 三层贯通）', () => {
     await app.close();
     if (ORIG_TOKEN === undefined) delete process.env.TIANSHU_TOKEN;
     else process.env.TIANSHU_TOKEN = ORIG_TOKEN;
-    if (ORIG_BACKUP_TOKEN === undefined) delete process.env.TIANSHU_BACKUP_TOKEN;
+    if (ORIG_BACKUP_TOKEN === undefined)
+      delete process.env.TIANSHU_BACKUP_TOKEN;
     else process.env.TIANSHU_BACKUP_TOKEN = ORIG_BACKUP_TOKEN;
     if (ORIG_BACKUP_DIR === undefined) delete process.env.TIANSHU_BACKUP_DIR;
     else process.env.TIANSHU_BACKUP_DIR = ORIG_BACKUP_DIR;

@@ -289,7 +289,14 @@ export function ensureDatabase(startDir = __dirname): void {
     if (needsBaselineResolve('sqlite', startDir)) {
       runMigrateChecked(
         cli,
-        ['migrate', 'resolve', '--applied', BASELINE_MIGRATION, '--schema', tmpSchema],
+        [
+          'migrate',
+          'resolve',
+          '--applied',
+          BASELINE_MIGRATION,
+          '--schema',
+          tmpSchema,
+        ],
         env,
         '首启建库失败',
       );
@@ -352,7 +359,14 @@ export function ensureDatabasePg(
     if (needsBaselineResolve('postgres', startDir)) {
       runMigrateChecked(
         cli,
-        ['migrate', 'resolve', '--applied', BASELINE_MIGRATION, '--schema', schema],
+        [
+          'migrate',
+          'resolve',
+          '--applied',
+          BASELINE_MIGRATION,
+          '--schema',
+          schema,
+        ],
         env,
         'PG 首启迁移失败',
       );
@@ -376,7 +390,12 @@ export function ensureDatabasePg(
       }
       // 同步短退避（ensureDatabase 全链同步，无异步 sleep 可用）：
       // Atomics.wait 是 Node 主/工作线程均合法的同步等待原语
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.backoffMs);
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        retry.backoffMs,
+      );
     }
   }
 }

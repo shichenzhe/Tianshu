@@ -35,7 +35,7 @@ describe('ensureGraphRunNodeTable（存量库幂等补建）', () => {
       expect(createTable).toHaveLength(1);
       // DDL 与 mirror electron/commons/prisma-client.ts 逐字同源（抽样
       // 关键列 + 三列复合唯一约束——C3-b 环图逐轮落新行的唯一键）
-      const ddl = createTable[0]!;
+      const ddl = createTable[0];
       for (const col of [
         'runId INTEGER NOT NULL',
         'nodeId TEXT NOT NULL',

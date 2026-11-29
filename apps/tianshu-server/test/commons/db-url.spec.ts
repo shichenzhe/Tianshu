@@ -182,9 +182,7 @@ describe('ensureDatabase（首启建库，migrate deploy 契约）', () => {
     );
     mockStat.mockReturnValue({ size: 0 });
     mockRead.mockReturnValue(SCHEMA);
-    mockSpawn
-      .mockReturnValueOnce(probeEmpty)
-      .mockReturnValueOnce(spawnOk);
+    mockSpawn.mockReturnValueOnce(probeEmpty).mockReturnValueOnce(spawnOk);
     ensureDatabase(startDir);
     // 探测（空库否定）+ deploy，无 resolve
     expect(mockSpawn).toHaveBeenCalledTimes(2);
@@ -217,8 +215,7 @@ describe('ensureDatabase（首启建库，migrate deploy 契约）', () => {
     process.env[DB_URL_ENV] = '/data/db/local.db';
     mockExists.mockImplementation(
       (path: unknown) =>
-        path === '/proj/prisma/schema.prisma' ||
-        path === '/data/db/local.db',
+        path === '/proj/prisma/schema.prisma' || path === '/data/db/local.db',
     );
     mockStat.mockReturnValue({ size: 0 });
     mockRead.mockReturnValue(SCHEMA);
@@ -278,13 +275,11 @@ describe('ensureDatabase（首启建库，migrate deploy 契约）', () => {
       (path: unknown) => path === '/proj/prisma/schema.prisma',
     );
     mockRead.mockReturnValue(SCHEMA);
-    mockSpawn
-      .mockReturnValueOnce(probeEmpty)
-      .mockReturnValueOnce({
-        status: 1,
-        stdout: '',
-        stderr: 'Error: schema engine boom',
-      });
+    mockSpawn.mockReturnValueOnce(probeEmpty).mockReturnValueOnce({
+      status: 1,
+      stdout: '',
+      stderr: 'Error: schema engine boom',
+    });
     expect(() => ensureDatabase(startDir)).toThrow(
       /首启建库失败（prisma migrate deploy 退出码 1）.*schema engine boom/s,
     );

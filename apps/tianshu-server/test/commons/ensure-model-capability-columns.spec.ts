@@ -63,10 +63,7 @@ describe('ensureModelCapabilityColumns（存量库幂等补列）', () => {
   });
 
   it('部分列在场：仅补缺席列（半升级态自愈）', async () => {
-    columns = [
-      { name: 'id' },
-      { name: 'capabilities' },
-    ];
+    columns = [{ name: 'id' }, { name: 'capabilities' }];
     await expect(ensureModelCapabilityColumns(db)).resolves.toBeUndefined();
     expect(executeRawCalls).toHaveLength(3);
     expect(executeRawCalls.join('\n')).not.toContain('"capabilities"');

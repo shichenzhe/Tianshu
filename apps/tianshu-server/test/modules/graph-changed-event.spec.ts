@@ -59,10 +59,7 @@ describe('graph.changed 事件与 enabled 写面（orchestration 路由化批）
       { name: '事件图改', graphJson: validGraphJson, version: created.version },
       UID,
     );
-    expect(events).toEqual([
-      { graphId: created.id },
-      { graphId: created.id },
-    ]);
+    expect(events).toEqual([{ graphId: created.id }, { graphId: created.id }]);
 
     const toggled = await graphs.toggleGraph(created.id, false, UID);
     expect(toggled.enabled).toBe(false);
@@ -92,9 +89,9 @@ describe('graph.changed 事件与 enabled 写面（orchestration 路由化批）
         UID,
       ),
     ).rejects.toThrowError('VERSION_CONFLICT');
-    await expect(
-      graphs.deleteGraph(row.id + 999999, UID),
-    ).rejects.toThrowError('GRAPH_NOT_FOUND');
+    await expect(graphs.deleteGraph(row.id + 999999, UID)).rejects.toThrowError(
+      'GRAPH_NOT_FOUND',
+    );
     expect(events).toHaveLength(before + 1);
   });
 

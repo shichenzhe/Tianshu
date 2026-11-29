@@ -334,7 +334,7 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
         clearTimeout(authTimer);
         const first = parseFrame(decodeRaw(raw));
         if (first?.kind !== 'auth') return void ws.close(4001, 'invalid-token');
-        const auth = first as AuthFrame;
+        const auth = first;
         admitConnection(
           ws,
           typeof auth.token === 'string' ? auth.token : '',

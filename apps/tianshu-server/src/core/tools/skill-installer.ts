@@ -213,9 +213,7 @@ function parseSkill(items: ArchiveItem[]): {
   const rootPrefix = located.root ? `${located.root}/` : '';
   const skillMdEntry = entries.find((e) => e.name === `${rootPrefix}SKILL.md`);
   if (!skillMdEntry) throw new Error('未找到 SKILL.md');
-  const skillMd = validateSkillMd(skillMdEntry.read().toString('utf8')) as
-    | { ok: false; reason: string }
-    | { ok: true; name: string; description: string };
+  const skillMd = validateSkillMd(skillMdEntry.read().toString('utf8'));
   if (!skillMd.ok) throw new Error(skillMd.reason);
   if (!isSafeDirName(skillMd.name)) {
     throw new Error(`技能名不能用作目录名:${skillMd.name}`);

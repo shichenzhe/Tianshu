@@ -1,7 +1,13 @@
 // 无头端 files 模块（FA-T1，spec §3.1）：files/list|read|uploadImage
 // 三端点 service 面单测（controller 薄，HTTP 面由 starter 管道保障）。
 // workspace 行按 directoryPath 注入临时目录；dataRoot 构造注入隔离落盘。
-import { mkdtempSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import {
+  mkdtempSync,
+  writeFileSync,
+  mkdirSync,
+  existsSync,
+  readFileSync,
+} from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { FilesService } from 'src/modules/files/files.service';
@@ -19,8 +25,7 @@ process.env.TIANSHU_DATA_ROOT = dataRoot;
 // config 替身：dataRoot 同测试临时目录（env 覆写链同源——resolveDataRoot
 // 优先 env，config 值被覆盖，两口径汇于同目录）
 const configStub = { get: () => ({ dataRoot: '~/.tianshu-server' }) };
-const svc = () =>
-  new FilesService(prismaStub as never, configStub as never);
+const svc = () => new FilesService(prismaStub as never, configStub as never);
 
 function bindWorkspace(directoryPath: string | null) {
   prismaStub.workspace.findFirst.mockResolvedValue(

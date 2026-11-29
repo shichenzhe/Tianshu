@@ -61,7 +61,7 @@ export class AssistantService {
       throw new BusinessException('专家不存在', ErrorCodeEnum.NOT_FOUND);
     }
     return {
-      json: JSON.stringify(serializeExpert(row as ExpertRowLike), null, 2),
+      json: JSON.stringify(serializeExpert(row), null, 2),
     };
   }
 

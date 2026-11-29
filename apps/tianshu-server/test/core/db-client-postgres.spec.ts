@@ -107,13 +107,11 @@ describe('runDatabaseQuery postgres 引擎', () => {
   });
 
   it('connect 失败包装 db_connect_failed（不触 query）', async () => {
-    pg.__connect
-      .mockReset()
-      .mockRejectedValue(
-        Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), {
-          code: 'ECONNREFUSED',
-        }),
-      );
+    pg.__connect.mockReset().mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:5432'), {
+        code: 'ECONNREFUSED',
+      }),
+    );
     // connect 在 try 外——失败不进 finally，query 不被触
     await expect(runDatabaseQuery(pgParams())).rejects.toMatchObject({
       name: 'DbError',

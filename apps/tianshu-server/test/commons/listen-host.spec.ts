@@ -13,7 +13,10 @@ import {
  * 静默放行语义维持（token-guard 的 dev 放行先例）。
  */
 
-function collectWarnings(hostname: string, token: string | undefined): string[] {
+function collectWarnings(
+  hostname: string,
+  token: string | undefined,
+): string[] {
   const warnings: string[] = [];
   emitListenSecurityWarnings(hostname, token, (message) =>
     warnings.push(message),
@@ -85,9 +88,7 @@ describe('emitListenSecurityWarnings', () => {
     expect(() => collectWarnings('192.168.1.10', undefined)).toThrow(
       /安全拒绝启动/,
     );
-    expect(() => collectWarnings('0.0.0.0', undefined)).toThrow(
-      /安全拒绝启动/,
-    );
+    expect(() => collectWarnings('0.0.0.0', undefined)).toThrow(/安全拒绝启动/);
   });
 
   it('非 loopback 地址且有 token：无告警', () => {
@@ -101,9 +102,7 @@ describe('emitNonLoopbackTlsWarning（P2-1 部署面 TLS 告警）', () => {
     opts?: { relayUrl?: string; behindTlsProxy?: boolean },
   ): string[] {
     const warnings: string[] = [];
-    emitNonLoopbackTlsWarning({ hostname, ...opts }, (m) =>
-      warnings.push(m),
-    );
+    emitNonLoopbackTlsWarning({ hostname, ...opts }, (m) => warnings.push(m));
     return warnings;
   }
 
@@ -139,9 +138,9 @@ describe('emitNonLoopbackTlsWarning（P2-1 部署面 TLS 告警）', () => {
   });
 
   it('反代终止 TLS 声明（behindTlsProxy）：不告警', () => {
-    expect(
-      collectTls('192.168.1.10', { behindTlsProxy: true }),
-    ).toHaveLength(0);
+    expect(collectTls('192.168.1.10', { behindTlsProxy: true })).toHaveLength(
+      0,
+    );
   });
 
   it('relay 未启动（undefined）：非 loopback 即告警', () => {

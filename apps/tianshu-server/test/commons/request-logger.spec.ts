@@ -190,7 +190,9 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
     );
     expect(responseLog.response).not.toContain(plain);
     expect(responseBody!.data.akSecret).toBe('***');
-    expect(responseBody!.data.akId).toBe('0d9f5a11-0000-4000-8000-000000000000');
+    expect(responseBody!.data.akId).toBe(
+      '0d9f5a11-0000-4000-8000-000000000000',
+    );
   });
 
   it('token 换发响应打码（Task 12）：包装响应 data.accessToken 整值 ***（camelCase 命中既有 accesstoken 键），expiresAt/maxAgeSec 保留', async () => {

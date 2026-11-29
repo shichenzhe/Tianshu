@@ -279,9 +279,7 @@ describe('run_workflow json 输入（容器保型，2026-11-05）', () => {
   }
 
   it('工具参数 schema 收容器对象/数组（zod union 扩 json）', () => {
-    const run = toolsOf(makeJsonDeps()).find(
-      (t) => t.name === 'run_workflow',
-    )!;
+    const run = toolsOf(makeJsonDeps()).find((t) => t.name === 'run_workflow')!;
     const parameters = run.parameters as unknown as {
       safeParse: (value: unknown) => { success: boolean };
     };

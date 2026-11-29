@@ -58,9 +58,7 @@ interface FakeRelay {
 }
 
 /** 裸 relay 观测桩：收一切连接、记全部入站帧（auth/register/ping 等） */
-async function startFakeRelay(
-  onConnect?: () => void,
-): Promise<FakeRelay> {
+async function startFakeRelay(onConnect?: () => void): Promise<FakeRelay> {
   const wss = new WebSocketServer({ port: 0 });
   const connections: TrackedServerConn[] = [];
   wss.on('connection', (ws) => {
@@ -130,7 +128,7 @@ function fakeApp(): HeadlessRelayApp {
   return {
     inject: async () => ({ statusCode: 200, json: () => null, body: null }),
     get: () => ({ subscribe: () => () => undefined }),
-  } as unknown as HeadlessRelayApp;
+  };
 }
 
 /** T12 token 端点成功响应（统一信封 {code,message,data} 三元组） */

@@ -38,7 +38,10 @@ class FakeSocket {
 }
 
 /** kick sendClose 回调替身：记录被拆除的 socket（不真正断） */
-function collectTerminated(): { list: PeerSocket[]; sendClose: (ws: PeerSocket) => void } {
+function collectTerminated(): {
+  list: PeerSocket[];
+  sendClose: (ws: PeerSocket) => void;
+} {
   const list: PeerSocket[] = [];
   return { list, sendClose: (ws) => list.push(ws) };
 }
@@ -193,7 +196,11 @@ describe('relay 内部端点 /internal/kick + /internal/stats（真实 http + ws
       ws.on('error', reject);
     });
 
-  const sendAuth = (ws: WebSocket, token: string, over: Record<string, unknown> = {}): void => {
+  const sendAuth = (
+    ws: WebSocket,
+    token: string,
+    over: Record<string, unknown> = {},
+  ): void => {
     ws.send(JSON.stringify({ kind: 'auth', token, ...over }));
   };
 
@@ -212,7 +219,10 @@ describe('relay 内部端点 /internal/kick + /internal/stats（真实 http + ws
     return ws;
   }
 
-  const authedInternal = (path: string, init: RequestInit = {}): Promise<Response> =>
+  const authedInternal = (
+    path: string,
+    init: RequestInit = {},
+  ): Promise<Response> =>
     fetch(`http://127.0.0.1:${relay.port}${path}`, {
       ...init,
       headers: {
@@ -230,9 +240,12 @@ describe('relay 内部端点 /internal/kick + /internal/stats（真实 http + ws
         body: JSON.stringify({ tenantId: 'tenant-a' }),
       });
       expect(kick.status).toBe(404);
-      const stats = await fetch(`http://127.0.0.1:${bare.port}/internal/stats`, {
-        headers: { authorization: `Bearer ${INTERNAL_SECRET}` },
-      });
+      const stats = await fetch(
+        `http://127.0.0.1:${bare.port}/internal/stats`,
+        {
+          headers: { authorization: `Bearer ${INTERNAL_SECRET}` },
+        },
+      );
       expect(stats.status).toBe(404);
       const health = await fetch(`http://127.0.0.1:${bare.port}/health`);
       expect(health.status).toBe(200); // 内部端点关闭不影响基础面
@@ -252,14 +265,28 @@ describe('relay 内部端点 /internal/kick + /internal/stats（真实 http + ws
       headers: { authorization: 'Bearer wrong-secret' },
     });
     expect(stats.status).toBe(401);
-    const noHeader = await fetch(`http://127.0.0.1:${relay.port}/internal/stats`);
+    const noHeader = await fetch(
+      `http://127.0.0.1:${relay.port}/internal/stats`,
+    );
     expect(noHeader.status).toBe(401);
   });
 
   it('kick tenantId：拆除该租户在线 server/client（kicked 计数），他租户不受影响', async () => {
-    const serverToken = signTenantToken({ tid: 'tenant-a', role: 'server', ak: 'ak-server-a' });
-    const clientToken = signTenantToken({ tid: 'tenant-a', role: 'client', ak: 'ak-client-a' });
-    const otherToken = signTenantToken({ tid: 'tenant-b', role: 'server', ak: 'ak-server-b' });
+    const serverToken = signTenantToken({
+      tid: 'tenant-a',
+      role: 'server',
+      ak: 'ak-server-a',
+    });
+    const clientToken = signTenantToken({
+      tid: 'tenant-a',
+      role: 'client',
+      ak: 'ak-client-a',
+    });
+    const otherToken = signTenantToken({
+      tid: 'tenant-b',
+      role: 'server',
+      ak: 'ak-server-b',
+    });
     const serverA = await authedSocket(serverToken, {
       role: 'server',
       connectionId: 'ep-1',
@@ -301,8 +328,16 @@ describe('relay 内部端点 /internal/kick + /internal/stats（真实 http + ws
   });
 
   it('kick ak：按凭证维度拆除（body 字段接线——命中该 ak 的 client，server 保留）', async () => {
-    const serverToken = signTenantToken({ tid: 'tenant-a', role: 'server', ak: 'ak-server' });
-    const clientToken = signTenantToken({ tid: 'tenant-a', role: 'client', ak: 'ak-client' });
+    const serverToken = signTenantToken({
+      tid: 'tenant-a',
+      role: 'server',
+      ak: 'ak-server',
+    });
+    const clientToken = signTenantToken({
+      tid: 'tenant-a',
+      role: 'client',
+      ak: 'ak-client',
+    });
     const server = await authedSocket(serverToken, {
       role: 'server',
       connectionId: 'ep-3',

@@ -3,7 +3,11 @@ import type { FastifyReply } from 'fastify';
 import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
-import { CAPABILITIES, PROTOCOL_VERSION, type ServerEvent } from '@tianshu/protocol';
+import {
+  CAPABILITIES,
+  PROTOCOL_VERSION,
+  type ServerEvent,
+} from '@tianshu/protocol';
 import { instanceId } from 'src/modules/info/info.controller';
 
 /** SSE 心跳间隔：注释行防中间层（代理/网关）空闲超时断连 */

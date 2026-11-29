@@ -8,12 +8,24 @@ describe('EventBusService', () => {
     const off2 = bus.subscribe((e) => got.push(e.type + '2'));
     bus.publish({
       type: 'session.updated',
-      payload: { id: 1, title: null, updatedAt: '2026-10-17T00:00:00.000Z', unreadCount: 0, lastMessage: null },
+      payload: {
+        id: 1,
+        title: null,
+        updatedAt: '2026-10-17T00:00:00.000Z',
+        unreadCount: 0,
+        lastMessage: null,
+      },
     });
     off2();
     bus.publish({
       type: 'session.updated',
-      payload: { id: 2, title: null, updatedAt: '2026-10-17T00:00:01.000Z', unreadCount: 0, lastMessage: null },
+      payload: {
+        id: 2,
+        title: null,
+        updatedAt: '2026-10-17T00:00:01.000Z',
+        unreadCount: 0,
+        lastMessage: null,
+      },
     });
     expect(got).toEqual([
       'session.updated',

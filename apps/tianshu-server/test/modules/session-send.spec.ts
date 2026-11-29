@@ -275,9 +275,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       const { session } = await seedSession(db, makeDirs());
       activeModel = new ScriptedChatModel([
         {
-          steps: [
-            { kind: 'text', delta: '第一版回复' },
-          ],
+          steps: [{ kind: 'text', delta: '第一版回复' }],
           usage: { input: 3, output: 5 },
         },
       ]);
@@ -299,9 +297,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       // 第二版脚本 + 重生成
       activeModel = new ScriptedChatModel([
         {
-          steps: [
-            { kind: 'text', delta: '第二版回复' },
-          ],
+          steps: [{ kind: 'text', delta: '第二版回复' }],
           usage: { input: 3, output: 7 },
         },
       ]);
@@ -309,9 +305,9 @@ describe('session/send + abort + SSE (e2e)', () => {
       const res = await post('/session/regenerate', {
         sessionId: session.id,
       }).expect(202);
-      expect(
-        (res.body as WrappedBody<{ accepted: boolean }>).data,
-      ).toEqual({ accepted: true });
+      expect((res.body as WrappedBody<{ accepted: boolean }>).data).toEqual({
+        accepted: true,
+      });
       await waitFor(() =>
         expect(
           events.filter((event) => event.type === 'session.updated').length,
@@ -431,8 +427,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         ),
       );
       const err = events.find((event) => event.type === 'session.error') as
-        | Extract<ServerEvent, { type: 'session.error' }>
-        | undefined;
+        Extract<ServerEvent, { type: 'session.error' }> | undefined;
       expect(err?.payload.code).toBe('MESSAGE_NOT_FOUND');
     }, 20000);
   });
@@ -505,15 +500,19 @@ describe('session/send + abort + SSE (e2e)', () => {
 
     it('accessMode：缺省查询 default；携带即设置回读 full', async () => {
       const { session } = await seedSession(db, makeDirs());
-      const got = (await post('/session/accessMode', {
-        sessionId: session.id,
-      }).expect(200)).body as WrappedBody<{ mode: string }>;
+      const got = (
+        await post('/session/accessMode', {
+          sessionId: session.id,
+        }).expect(200)
+      ).body as WrappedBody<{ mode: string }>;
       expect(got.data.mode).toBe('default');
 
-      const set = (await post('/session/accessMode', {
-        sessionId: session.id,
-        mode: 'full',
-      }).expect(200)).body as WrappedBody<{ mode: string }>;
+      const set = (
+        await post('/session/accessMode', {
+          sessionId: session.id,
+          mode: 'full',
+        }).expect(200)
+      ).body as WrappedBody<{ mode: string }>;
       expect(set.data.mode).toBe('full');
     });
   });

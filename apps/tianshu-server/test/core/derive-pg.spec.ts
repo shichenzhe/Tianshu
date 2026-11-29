@@ -7,7 +7,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const serverRoot = join(__dirname, '..', '..');
-const mainSchema = readFileSync(join(serverRoot, 'prisma/schema.prisma'), 'utf8');
+const mainSchema = readFileSync(
+  join(serverRoot, 'prisma/schema.prisma'),
+  'utf8',
+);
 /** PG 变体唯一落点（prisma-migrate 批 Task 1：migrations 目录跟随 schema
  * 位置且不可自定义，变体迁 prisma/pg/ 子目录，腾出 prisma/migrations 归
  * SQLite） */

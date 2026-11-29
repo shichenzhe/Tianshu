@@ -3,7 +3,10 @@ import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { ConfigService } from '@nestjs/config';
 import { RaPrismaService } from '../prisma.service';
-import { IAuthConfig, IJwtPayload } from '../../commons/auth/interface/auth.interface';
+import {
+  IAuthConfig,
+  IJwtPayload,
+} from '../../commons/auth/interface/auth.interface';
 
 /**
  * relay-admin 管理员 JWT 验证策略（Task 9）

@@ -126,9 +126,9 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // 主模型行带 fallbackModelId → 备选行链（同用户 llm）
     const fbModel = await db.prisma.model.create({
       data: {
-        providerId: (
-          await db.prisma.model.findUnique({ where: { id: session.currentModelId! } })
-        )!.providerId,
+        providerId: (await db.prisma.model.findUnique({
+          where: { id: session.currentModelId! },
+        }))!.providerId,
         modelId: 'fb-model',
         name: '备选',
         type: 'llm',

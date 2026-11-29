@@ -49,7 +49,11 @@ describe('relay-admin users API（Task 10）', () => {
 
     // audit：user.create 一行，operator/target 落管理员/新户
     const createAudit = await ra.raPrisma.raAuditLog.findFirst({
-      where: { action: 'user.create', operator: 'admin', target: created.userId },
+      where: {
+        action: 'user.create',
+        operator: 'admin',
+        target: created.userId,
+      },
     });
     expect(createAudit).not.toBeNull();
 

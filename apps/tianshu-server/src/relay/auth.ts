@@ -22,7 +22,11 @@ export type AuthDecision =
 
 /** 鉴权器：admit 纯同步裁决，不持有连接状态（close 由 relay-main 落） */
 export interface Authenticator {
-  admit(p: { token: string; role: unknown; connectionId: string }): AuthDecision;
+  admit(p: {
+    token: string;
+    role: unknown;
+    connectionId: string;
+  }): AuthDecision;
 }
 
 /** static 鉴权器：共享 token 比对 + 角色白名单——原 admitConnection 内联

@@ -68,9 +68,7 @@ describe('relay-admin aks API（Task 11）', () => {
     expect(row.creator).toBe('admin');
 
     // expireAt 缺省 now+365d（容差 ±1d）
-    expect(row.expireAt.getTime()).toBeGreaterThan(
-      Date.now() + 364 * DAY_MS,
-    );
+    expect(row.expireAt.getTime()).toBeGreaterThan(Date.now() + 364 * DAY_MS);
     expect(row.expireAt.getTime()).toBeLessThan(Date.now() + 366 * DAY_MS);
 
     // audit：ak.create 一行（operator 管理员、target akId）
@@ -106,7 +104,10 @@ describe('relay-admin aks API（Task 11）', () => {
     // bad-secret：合法 AK + 错误 secret
     const user = await createUserViaApi(server, adminToken, 'bad-secret-owner');
     const issued = await issueAkViaApi(server, adminToken, user.userId);
-    const wrongSecret = await aksService.isAkUsable(issued.akId, 'f'.repeat(64));
+    const wrongSecret = await aksService.isAkUsable(
+      issued.akId,
+      'f'.repeat(64),
+    );
     expect(wrongSecret).toEqual({ ok: false, reason: 'bad-secret' });
 
     // disabled：禁用后正确 secret 也不可用
@@ -166,9 +167,10 @@ describe('relay-admin aks API（Task 11）', () => {
     });
     expect(akRow.status).toBe('active'); // AK 本身仍 active（未走级联）
 
-    expect(
-      await aksService.isAkUsable(issued.akId, issued.akSecret),
-    ).toEqual({ ok: false, reason: 'disabled' });
+    expect(await aksService.isAkUsable(issued.akId, issued.akSecret)).toEqual({
+      ok: false,
+      reason: 'disabled',
+    });
   });
 
   it('disable/enable 端点 → 状态翻转 + isAkUsable 随动 + audit ak.disable/ak.enable', async () => {
@@ -180,9 +182,10 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(disable.status).toBe(200);
     expect(disable.body.code).toBe('2000');
-    expect(
-      await aksService.isAkUsable(issued.akId, issued.akSecret),
-    ).toEqual({ ok: false, reason: 'disabled' });
+    expect(await aksService.isAkUsable(issued.akId, issued.akSecret)).toEqual({
+      ok: false,
+      reason: 'disabled',
+    });
     expect(
       await ra.raPrisma.raAuditLog.findFirst({
         where: { action: 'ak.disable', operator: 'admin', target: issued.akId },
@@ -194,9 +197,12 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(enable.status).toBe(200);
     expect(enable.body.code).toBe('2000');
-    expect(
-      await aksService.isAkUsable(issued.akId, issued.akSecret),
-    ).toEqual({ ok: true, userId: user.userId, role: 'server', quota: { maxServers: 5, maxClients: 10 } });
+    expect(await aksService.isAkUsable(issued.akId, issued.akSecret)).toEqual({
+      ok: true,
+      userId: user.userId,
+      role: 'server',
+      quota: { maxServers: 5, maxClients: 10 },
+    });
     expect(
       await ra.raPrisma.raAuditLog.findFirst({
         where: { action: 'ak.enable', operator: 'admin', target: issued.akId },
@@ -398,7 +404,9 @@ describe('relay-admin aks API（Task 11）', () => {
       const response = await request(server)
         .post(`/relay-admin/aks/${ghostId}/${action}`)
         .set('Authorization', `Bearer ${adminToken}`)
-        .send(action === 'extend' ? { expireAt: new Date().toISOString() } : {});
+        .send(
+          action === 'extend' ? { expireAt: new Date().toISOString() } : {},
+        );
       expect(response.status).toBe(200);
       expect(response.body.code).toBe('4040');
       expect(response.body.success).toBe(false);

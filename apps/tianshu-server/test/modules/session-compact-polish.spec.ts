@@ -95,7 +95,9 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
   });
 
   const post = (path: string, body?: Record<string, unknown>): request.Test =>
-    request(server).post(path).send(body ?? {});
+    request(server)
+      .post(path)
+      .send(body ?? {});
 
   beforeEach(() => {
     events.length = 0;
@@ -191,9 +193,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
 
       await post('/session/abort', { sessionId: session.id }).expect(200);
       await waitFor(() =>
-        expect(
-          events.some((e) => e.type === 'session.updated'),
-        ).toBe(true),
+        expect(events.some((e) => e.type === 'session.updated')).toBe(true),
       );
       // 中止后不回填：压缩态维持清空态（摘要轮为残文，桌面同语义）
       const after = await db.prisma.sessionRecord.findUniqueOrThrow({
@@ -271,7 +271,9 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       expect(messages[1].content).toBe('帮我把这段改专业点');
       // 不落库不建会话：消息表无新增（本会话无消息）
       expect(
-        await db.prisma.messageRecord.count({ where: { sessionId: session.id } }),
+        await db.prisma.messageRecord.count({
+          where: { sessionId: session.id },
+        }),
       ).toBe(0);
     });
 

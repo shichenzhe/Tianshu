@@ -41,9 +41,7 @@ describe('installGraphHttpGuardPolicy（HTTP 守卫策略装配）', () => {
   });
 
   it('缺 graph 段缺省严拦（S5/F1 语义零变化）', () => {
-    installGraphHttpGuardPolicy(
-      configOf({ dataRoot: '~/.tianshu-server' }),
-    );
+    installGraphHttpGuardPolicy(configOf({ dataRoot: '~/.tianshu-server' }));
     expect(currentGraphHttpUrlPolicy()).toEqual({
       allowPrivateNetwork: false,
       allowlist: [],

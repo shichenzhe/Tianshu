@@ -17,9 +17,7 @@ export class OperationLogConfig {
  * 解析启用态：段缺失/字段缺失均回落 true（缺省启用——启用是本批的
  * 语义本体，关闭需显式 false）；非布尔值（脏配置）同样回落缺省
  */
-export function resolveOperationLogEnabled(
-  raw: unknown,
-): boolean {
+export function resolveOperationLogEnabled(raw: unknown): boolean {
   if (raw && typeof raw === 'object' && 'enabled' in raw) {
     const enabled = (raw as { enabled?: unknown }).enabled;
     return typeof enabled === 'boolean' ? enabled : true;

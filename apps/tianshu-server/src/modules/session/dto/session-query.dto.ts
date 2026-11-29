@@ -18,7 +18,8 @@ export class SessionQueryDto extends QueryFilter {
   workspaceId?: number;
 
   @ApiProperty({
-    description: '会话归属项目过滤（项目组深翻页定向拉取；无头端项目会话恒 null）',
+    description:
+      '会话归属项目过滤（项目组深翻页定向拉取；无头端项目会话恒 null）',
     required: false,
   })
   @IsOptional()

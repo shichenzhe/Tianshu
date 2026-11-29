@@ -84,13 +84,9 @@ describe('SkillsService（A3 批契约增量）', () => {
     const prevRoot = process.env.TIANSHU_DATA_ROOT;
     delete process.env.TIANSHU_DATA_ROOT;
     try {
-      await new SkillsService(
-        makePrismaDouble([]),
-        makeConfigDouble(),
-      ).query();
+      await new SkillsService(makePrismaDouble([]), makeConfigDouble()).query();
       const { loadSkills } = jest.requireMock('src/core/tools/skill-loader');
-      const dir = (loadSkills as jest.Mock).mock.calls[0][0][0]
-        .dir as string;
+      const dir = (loadSkills as jest.Mock).mock.calls[0][0][0].dir as string;
       // 曾为 resolveDataRoot('.') → './skills'（CWD 相对），默认部署下
       // query 恒空、install 落到 chat 永不加载的目录
       expect(dir).toBe(path.join(os.homedir(), '.tianshu-server', 'skills'));

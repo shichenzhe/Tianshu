@@ -15,31 +15,33 @@ import { createTestDb, type TestDb } from './support/test-db';
 
 /** 核心端点断言面：method + 请求体 schema $ref（webhook 触发体为外部
  * 系统自由 JSON（@Body() unknown，无 DTO 面板）——只断言路径与 operationId） */
-const corePaths: Record<string, { method: 'post' | 'get'; schemaRef?: string }> =
-  {
-    '/session/query': {
-      method: 'post',
-      schemaRef: '#/components/schemas/SessionQueryDto',
-    },
-    '/session/send': {
-      method: 'post',
-      schemaRef: '#/components/schemas/SessionSendDto',
-    },
-    // P1 未读角标批：已读上报端点入册
-    '/session/read': {
-      method: 'post',
-      schemaRef: '#/components/schemas/SessionReadDto',
-    },
-    '/graph/run': {
-      method: 'post',
-      schemaRef: '#/components/schemas/GraphRunDto',
-    },
-    '/tool/respond': {
-      method: 'post',
-      schemaRef: '#/components/schemas/ToolRespondDto',
-    },
-    '/webhook/{token}': { method: 'post' },
-  };
+const corePaths: Record<
+  string,
+  { method: 'post' | 'get'; schemaRef?: string }
+> = {
+  '/session/query': {
+    method: 'post',
+    schemaRef: '#/components/schemas/SessionQueryDto',
+  },
+  '/session/send': {
+    method: 'post',
+    schemaRef: '#/components/schemas/SessionSendDto',
+  },
+  // P1 未读角标批：已读上报端点入册
+  '/session/read': {
+    method: 'post',
+    schemaRef: '#/components/schemas/SessionReadDto',
+  },
+  '/graph/run': {
+    method: 'post',
+    schemaRef: '#/components/schemas/GraphRunDto',
+  },
+  '/tool/respond': {
+    method: 'post',
+    schemaRef: '#/components/schemas/ToolRespondDto',
+  },
+  '/webhook/{token}': { method: 'post' },
+};
 
 describe('buildOpenApiDocument（SK-1 导出契约）', () => {
   let app: INestApplication;
@@ -81,8 +83,8 @@ describe('buildOpenApiDocument（SK-1 导出契约）', () => {
       expect(operation.operationId).toMatch(/.+/);
 
       if (schemaRef) {
-        const bodySchema = operation.requestBody?.content?.['application/json']
-          ?.schema;
+        const bodySchema =
+          operation.requestBody?.content?.['application/json']?.schema;
         expect(bodySchema?.$ref).toBe(schemaRef);
         // $ref 目标 schema 真实存在（防悬空引用——生成类型的前提）
         const schemaName = schemaRef.split('/').pop() as string;

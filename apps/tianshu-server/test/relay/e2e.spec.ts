@@ -106,9 +106,7 @@ async function connectControl(port: number): Promise<TrackedSocket> {
     ws.once('open', () => resolve());
     ws.once('error', (error) => reject(error));
   });
-  ws.send(
-    JSON.stringify({ kind: 'auth', token: RELAY_TOKEN, role: 'client' }),
-  );
+  ws.send(JSON.stringify({ kind: 'auth', token: RELAY_TOKEN, role: 'client' }));
   ws.send(JSON.stringify({ kind: 'open', connectionId: instanceId }));
   return trackFrames(ws);
 }
@@ -291,7 +289,13 @@ describe('headless relay E2E（真 relay + 真 Nest app）', () => {
     try {
       app.get(EventBusService).publish({
         type: 'session.updated',
-        payload: { id: 1, title: null, updatedAt: '2026-10-18T08:00:00.000Z', unreadCount: 0, lastMessage: null },
+        payload: {
+          id: 1,
+          title: null,
+          updatedAt: '2026-10-18T08:00:00.000Z',
+          unreadCount: 0,
+          lastMessage: null,
+        },
       });
       await new Promise((resolve) => setTimeout(resolve, 300));
       expect(control.frames.some((f) => f.kind === 'event')).toBe(false);

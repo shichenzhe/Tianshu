@@ -53,10 +53,17 @@ describe('automation/runPage 运行历史分页（移动端 CRUD 批）', () => 
     const T0 = Date.now() - 10 * 3600_000;
     const mkRun = (
       i: number,
-      data: Omit<Prisma.AutomationRunUncheckedCreateInput, 'startedAt' | 'triggerType'>,
+      data: Omit<
+        Prisma.AutomationRunUncheckedCreateInput,
+        'startedAt' | 'triggerType'
+      >,
     ) =>
       db.prisma.automationRun.create({
-        data: { triggerType: 'schedule', startedAt: new Date(T0 + i * 3600_000), ...data },
+        data: {
+          triggerType: 'schedule',
+          startedAt: new Date(T0 + i * 3600_000),
+          ...data,
+        },
       });
     // 甲三 run（success 最新档/failed 中档/running 再早）+ 乙一 run（最早）
     await mkRun(1, { taskId: taskA, status: 'running' });
@@ -151,14 +158,18 @@ describe('automation/runPage 运行历史分页（移动端 CRUD 批）', () => 
   });
 
   it('契约字段直证：耗时/tokens/attempt/triggerType/ISO 时间', async () => {
-    const page = await service.runPage({ page: 1, taskId: taskA, status: 'success' });
+    const page = await service.runPage({
+      page: 1,
+      taskId: taskA,
+      status: 'success',
+    });
     const run = page.items[0];
     expect(run?.durationMs).toBe(1500);
     expect(run?.promptTokens).toBe(10);
     expect(run?.completionTokens).toBe(20);
     expect(run?.attempt).toBe(1);
     expect(run?.triggerType).toBe('schedule');
-    expect(run?.startedAt).toEqual(new Date(run!.startedAt).toISOString());
+    expect(run?.startedAt).toEqual(new Date(run.startedAt).toISOString());
   });
 });
 

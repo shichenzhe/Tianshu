@@ -19,7 +19,7 @@ export function ensureRaDatabaseUrl(): string {
   if (!process.env[RA_DATABASE_URL_ENV]) {
     process.env[RA_DATABASE_URL_ENV] = RA_DATABASE_URL_DEFAULT;
   }
-  return process.env[RA_DATABASE_URL_ENV] as string;
+  return process.env[RA_DATABASE_URL_ENV];
 }
 
 /** relay-admin 独立库 client（生成物 prisma:generate:ra 产出，git-ignored）：

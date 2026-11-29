@@ -26,7 +26,11 @@ const EXPECTED_ALTERS = [
   'ADD COLUMN "nodeRound" INTEGER',
 ];
 
-const expectTableColumns = (sql: string, table: string, label: string): void => {
+const expectTableColumns = (
+  sql: string,
+  table: string,
+  label: string,
+): void => {
   // jest 版 expect 不收断言消息参（@types/jest 形态）——缺列时报 diff 自明
   for (const alter of EXPECTED_ALTERS) {
     expect(`${label}: ${sql}`).toContain(`ALTER TABLE "${table}" ${alter}`);
@@ -35,7 +39,10 @@ const expectTableColumns = (sql: string, table: string, label: string): void => 
 
 describe('事件表图三关联键迁移成对（C2 T1）', () => {
   it('schema 主源两表六列在场且可空（SQLite 单源）', () => {
-    const schema = readFileSync(join(PROJECT_ROOT, 'prisma/schema.prisma'), 'utf8');
+    const schema = readFileSync(
+      join(PROJECT_ROOT, 'prisma/schema.prisma'),
+      'utf8',
+    );
     for (const table of ['llmCallEvent', 'toolCallEvent']) {
       const model = schema.match(
         new RegExp(`model ${table} \\{[\\s\\S]*?\\n\\}`),

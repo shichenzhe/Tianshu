@@ -72,7 +72,7 @@ function authedRequest(over: RequestLike = {}): Partial<FastifyRequest> {
     headers: { 'user-agent': 'jest-agent' },
     operateContext: { operator: { code: 'u1' } },
     ...over,
-  } as Partial<FastifyRequest>;
+  };
 }
 
 async function runOnce(
@@ -151,7 +151,7 @@ describe('OperationLogInterceptor 配置驱动开关', () => {
         headers: {
           'user-agent': 'Mobile/1.0',
           'x-forwarded-for': '10.0.0.1, 10.0.0.2',
-        } as FastifyRequest['headers'],
+        },
       }),
     );
     expect(harness.captured[0].entity.ipAddress).toBe('10.0.0.1');
@@ -171,7 +171,7 @@ describe('OperationLogInterceptor details 脱敏（commandPreview 口径）', ()
         query: { token: 'secret-token' },
         params: { id: 7 },
         body: { password: 'p@ss' },
-      } as Partial<FastifyRequest>),
+      }),
     );
     const details = harness.captured[0].entity.details as Record<
       string,

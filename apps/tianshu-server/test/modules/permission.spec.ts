@@ -28,7 +28,10 @@ describe('PermissionController (e2e)', () => {
     db = await createTestDb();
     // ChatRunnerService（经 ChatCoreModule）注入全局 EventBusService（A1 批
     // Task 5 决议续跑出口）——全局模块仍需实例化于测试容器（session-approve 同款）
-    const created = await createTestApp(db.prisma, [EventBusModule, PermissionModule]);
+    const created = await createTestApp(db.prisma, [
+      EventBusModule,
+      PermissionModule,
+    ]);
     app = created.app;
     server = created.server;
     chatRunner = app.get(ChatRunnerService);

@@ -29,10 +29,7 @@ export function serverMasterKey(): MasterKey | null {
 }
 
 /** 写侧：有主密钥即加密（null/空串/已密文透传） */
-export function sealSecret(
-  field: string,
-  value: string | null,
-): string | null {
+export function sealSecret(field: string, value: string | null): string | null {
   if (value === null || value === '' || isEncryptedField(value)) {
     return value;
   }

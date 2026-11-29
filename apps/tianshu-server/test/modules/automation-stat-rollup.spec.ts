@@ -25,12 +25,14 @@ type StatRow = { id: number; detail: string };
 
 /** prisma 替身（rollup 写方消费的四个模型面；返回类型对齐
  * AutomationRollupPrismaLike 结构类型,jest 严格 TS 不放行宽 Record） */
-function makePrisma(overrides: {
-  runs?: RollupRunRow[];
-  tasks?: OwnerRow[];
-  graphs?: OwnerRow[];
-  stats?: StatRow[];
-} = {}) {
+function makePrisma(
+  overrides: {
+    runs?: RollupRunRow[];
+    tasks?: OwnerRow[];
+    graphs?: OwnerRow[];
+    stats?: StatRow[];
+  } = {},
+) {
   return {
     automationRun: {
       findMany: jest.fn(
@@ -41,7 +43,9 @@ function makePrisma(overrides: {
       findMany: jest.fn(async (): Promise<OwnerRow[]> => overrides.tasks ?? []),
     },
     graphDefinition: {
-      findMany: jest.fn(async (): Promise<OwnerRow[]> => overrides.graphs ?? []),
+      findMany: jest.fn(
+        async (): Promise<OwnerRow[]> => overrides.graphs ?? [],
+      ),
     },
     automationStat: {
       findMany: jest.fn(async (): Promise<StatRow[]> => overrides.stats ?? []),
@@ -133,9 +137,11 @@ describe('maybeRollupAutomationStats（server 副本）', () => {
     await maybeRollupAutomationStats(prisma);
     expect(prisma.automationRun.findMany).toHaveBeenCalledTimes(calls);
     const broken = makePrisma();
-    broken.automationRun.findMany = jest.fn(async (): Promise<RollupRunRow[]> => {
-      throw new Error('db down');
-    });
+    broken.automationRun.findMany = jest.fn(
+      async (): Promise<RollupRunRow[]> => {
+        throw new Error('db down');
+      },
+    );
     await expect(maybeRollupAutomationStats(broken)).resolves.toBeUndefined();
     await expect(
       maybeRollupAutomationStats(undefined),

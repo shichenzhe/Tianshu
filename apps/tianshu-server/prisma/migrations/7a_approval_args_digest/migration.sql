@@ -1,3 +1,6 @@
+-- 目录名 7a_（原 13_）：迁移按目录名字典序应用，本文件 ALTER 依赖
+-- 7_approval_pending 建表——数字前缀 13_ 会排到 7_ 前致首启建库炸
+-- （P3018 no such table: approvalPending），2026-11-30 E2E 首启实证后改名。
 -- approvalPending argsDigest（审批消费批 Task 1，成员决议稳定键）：参数摘要
 -- sha256(toolName\n+JSON.stringify(args)) 截 16 hex——成员审批决议跨中断
 -- 传递按 (sessionId, toolName, argsDigest) 匹配挂起行。nullable：缺席参数/

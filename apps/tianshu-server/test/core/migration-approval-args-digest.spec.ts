@@ -1,9 +1,10 @@
 // 审批消费批 Task 1：approvalPending argsDigest「schema/迁移成对」契约锚
 // （C2 批 migration-graph-keys.spec 同款形态）——主 schema（SQLite 单源）、
-// SQLite 迁移 13_、PG 派生迁移三面列名一致且 nullable（重放/续跑缺席参数
+// SQLite 迁移 7a_、PG 派生迁移三面列名一致且 nullable（重放/续跑缺席参数
 // 场景恒 NULL）。迁移 SQL 断言代替跑真迁移（临时库面由 db push 以 schema
 // 为单一事实源覆盖——test-db.ts 头注释口径），防漂移靠本锚：任一面缺列/
-// 改名即红。
+// 改名即红。（目录名原 13_——迁移按目录名字典序应用，本迁移 ALTER 依赖
+// 7_ 建表，2026-11-30 改名 7a_ 排到 7_ 后，头注释详。）
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -12,11 +13,11 @@ const PROJECT_ROOT = join(__dirname, '..', '..');
 
 const SQLITE_MIGRATION = join(
   PROJECT_ROOT,
-  'prisma/migrations/13_approval_args_digest/migration.sql',
+  'prisma/migrations/7a_approval_args_digest/migration.sql',
 );
 const PG_MIGRATION = join(
   PROJECT_ROOT,
-  'prisma/pg/migrations/13_approval_args_digest/migration.sql',
+  'prisma/pg/migrations/7a_approval_args_digest/migration.sql',
 );
 
 const EXPECTED_ALTER = 'ADD COLUMN "argsDigest" TEXT';

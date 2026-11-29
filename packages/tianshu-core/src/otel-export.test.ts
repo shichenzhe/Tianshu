@@ -329,4 +329,149 @@ describe("buildOtelSpanTree", () => {
   it("⑤空输入零出：无节点行 → 空数组", () => {
     expect(buildOtelSpanTree([], [], [])).toEqual([]);
   });
+
+  // —— final review F-1 回归锚（同轮多工具伪切界）——
+
+  it("F-1 环图重入 × 同轮 ≥2 工具：llm 锚切界——同轮多工具不伪切界，各实例 llm+全部同轮工具挂各自执行轮行", () => {
+    // reviewer 实证形态：loop 两执行实例 × 每实例 1 轮 1 llm + 2 工具
+    // （executor 同轮 N 工具共用同一 nodeRound——T2 core 钉死 [t1,1],[t2,1]）
+    const nodes = [
+      nodeRow({ id: 301, nodeId: "loop", round: 1, nodeName: "循环" }),
+      nodeRow({ id: 302, nodeId: "loop", round: 2, nodeName: "循环" }),
+    ];
+    const base = Date.parse("2026-11-29T08:00:00.000Z");
+    const at = (n: number) => new Date(base + n * 100);
+    const llm = [
+      llmRow({ id: 1, graphNodeId: "loop", createdAt: at(0) }),
+      llmRow({ id: 2, graphNodeId: "loop", createdAt: at(4) }),
+    ];
+    const tools = [
+      toolRow({
+        id: 10,
+        graphNodeId: "loop",
+        toolName: "t1",
+        createdAt: at(1),
+      }),
+      toolRow({
+        id: 11,
+        graphNodeId: "loop",
+        toolName: "t2",
+        createdAt: at(2),
+      }),
+      toolRow({
+        id: 12,
+        graphNodeId: "loop",
+        toolName: "t3",
+        createdAt: at(5),
+      }),
+      toolRow({
+        id: 13,
+        graphNodeId: "loop",
+        toolName: "t4",
+        createdAt: at(6),
+      }),
+    ];
+    const spans = buildOtelSpanTree(nodes, llm, tools);
+    const r1 = spans.find(
+      (s) =>
+        s.attributes.nodeId === "loop" &&
+        s.attributes.round === 1 &&
+        s.parentSpanId === undefined,
+    )!;
+    const r2 = spans.find(
+      (s) =>
+        s.attributes.nodeId === "loop" &&
+        s.attributes.round === 2 &&
+        s.parentSpanId === undefined,
+    )!;
+    const stepsOf = (parent: string) =>
+      spans.filter((s) => s.parentSpanId === parent);
+    // 各实例 llm + 全部同轮工具（修复前 r1 只得 [llm,t1]，t2 错挂 r2）
+    expect(stepsOf(r1.spanId)).toHaveLength(3);
+    expect(stepsOf(r2.spanId)).toHaveLength(3);
+    // 归属精确到工具名：r1=[t1,t2]，r2=[t3,t4]（llm 各一）
+    const toolNames = (parent: string) =>
+      stepsOf(parent)
+        .filter((s) => s.attributes.toolName !== undefined)
+        .map((s) => s.attributes.toolName);
+    expect(toolNames(r1.spanId)).toEqual(["t1", "t2"]);
+    expect(toolNames(r2.spanId)).toEqual(["t3", "t4"]);
+    // 无孤儿不变
+    const ids = new Set(spans.map((s) => s.spanId));
+    expect(
+      spans
+        .filter((s) => s.parentSpanId !== undefined)
+        .every((s) => ids.has(s.parentSpanId!)),
+    ).toBe(true);
+  });
+
+  it("F-1 兜底形态钉：首锚前工具归实例 1 不切界；纯工具零 llm 退化轮值重置切界（信息论不可判维持批内旧口径）", () => {
+    // 首锚前工具（防御形态——产线工具必由 LLM 响应请求）：不触发切界，
+    // 全段归实例 1
+    const preAnchor = buildOtelSpanTree(
+      [nodeRow({ id: 311, nodeId: "n1", nodeName: "节点" })],
+      [llmRow({ id: 20, graphNodeId: "n1" })],
+      [
+        toolRow({
+          id: 21,
+          graphNodeId: "n1",
+          toolName: "pre1",
+          createdAt: new Date(Date.parse("2026-11-29T08:00:00.000Z") - 100),
+        }),
+        toolRow({
+          id: 22,
+          graphNodeId: "n1",
+          toolName: "pre2",
+          createdAt: new Date(Date.parse("2026-11-29T08:00:00.000Z") - 50),
+        }),
+      ],
+    );
+    const n1 = preAnchor.find(
+      (s) => s.attributes.nodeId === "n1" && s.parentSpanId === undefined,
+    )!;
+    expect(preAnchor.filter((s) => s.parentSpanId === n1.spanId)).toHaveLength(
+      3,
+    );
+    // 纯工具零 llm 锚：轮值重置切界（[1,1] 切两段→两行各一；信息论
+    // 不可判——维持批内旧口径，与 llm 锚形态共存双钉）
+    const toolsOnly = buildOtelSpanTree(
+      [
+        nodeRow({ id: 321, nodeId: "n2", round: 1, nodeName: "节点" }),
+        nodeRow({ id: 322, nodeId: "n2", round: 2, nodeName: "节点" }),
+      ],
+      [],
+      [
+        toolRow({
+          id: 30,
+          graphNodeId: "n2",
+          toolName: "x",
+          createdAt: new Date(Date.parse("2026-11-29T08:00:00.000Z")),
+        }),
+        toolRow({
+          id: 31,
+          graphNodeId: "n2",
+          toolName: "x",
+          createdAt: new Date(Date.parse("2026-11-29T08:00:01.000Z")),
+        }),
+      ],
+    );
+    const n2r1 = toolsOnly.find(
+      (s) =>
+        s.attributes.nodeId === "n2" &&
+        s.attributes.round === 1 &&
+        s.parentSpanId === undefined,
+    )!;
+    const n2r2 = toolsOnly.find(
+      (s) =>
+        s.attributes.nodeId === "n2" &&
+        s.attributes.round === 2 &&
+        s.parentSpanId === undefined,
+    )!;
+    expect(
+      toolsOnly.filter((s) => s.parentSpanId === n2r1.spanId),
+    ).toHaveLength(1);
+    expect(
+      toolsOnly.filter((s) => s.parentSpanId === n2r2.spanId),
+    ).toHaveLength(1);
+  });
 });

@@ -16,14 +16,17 @@
  * 自增行 id（天然唯一）即免碰撞且零 schema 变更；备选「补执行实例列」
  * 否决（T1 已收口，动表代价不匹配）。
  *
- * 步骤归属（两轮语义对齐）：graphRunNode.round=环图执行轮（(runId,
- * nodeId,round) 唯一）；事件 nodeRound=执行实例内 agent 循环轮（重入
- * 重置）。同 nodeId 事件按行 id 序（落库序）扫描，nodeRound 不大于组内
- * 已见最大值即执行实例切界（实例内轮值严格递增）——第 k 组事件挂该
- * 节点 round=k 行；组数多于行数（远端 skew 防御形态）时多余组归最大
- * round 行（宁可归最大 round 披露口径）。已知近似边界：前实例末轮小于
- * 后实例首批记录轮时轮值不回退、切界不触发，事件并入前实例（计量归属
- * 近似，结构闭合不受影响）。步骤 span 组内按 (createdAt, 表序 llm 先,
+ * 步骤归属（两轮语义对齐，final review F-1 修正为 llm 锚切段）：
+ * graphRunNode.round=环图执行轮（(runId,nodeId,round) 唯一）；事件
+ * nodeRound=执行实例内 agent 循环轮（重入重置）。同 nodeId 两表事件
+ * 合并按 (createdAt, llm 先, 行 id) 流序，llm 事件作实例边界锚（实例
+ * 内 llm 轮值严格递增，轮值回落/恒等即重入切界——精确）；工具事件
+ * 不触发切界（同轮 N 工具共用同一 nodeRound，见 segmentNodeEvents
+ * 头注释），归当前段；段 k 挂该节点 round=k 行，段数多于行数（远端
+ * skew 防御形态）多余段归最大 round 行。零 llm 锚退化轮值重置切界。
+ * 已知近似边界（under-cut，维持披露）：前实例末轮小于后实例首批记录
+ * 轮且后实例整段零 llm 锚时切界不触发，事件并入前实例（计量归属近似，
+ * 结构闭合不受影响）。步骤 span 组内按 (createdAt, 表序 llm 先,
  * 行 id) 排序——两表 id 序列独立，跨表时序以 createdAt 近似重建。
  */
 
@@ -197,11 +200,13 @@ function spansOfNode(
         startTimeUnixNano: toNano(at - duration),
         endTimeUnixNano: toNano(at),
         // model 以事件行 modelId 透传（行上唯一模型标识；名称解析留
-        // 消费端展示层——导出器不为纯函数引入 model 表连接）
+        // 消费端展示层——导出器不为纯函数引入 model 表连接）。null 时
+        // 属性整体省略（final review F-4：哨兵 0 可与真实行 id 混淆；
+        // per-step 链恒有值，此为防御形态）
         attributes: {
-          modelId: e.modelId ?? 0,
           promptTokens: e.inputTokens,
           completionTokens: e.outputTokens,
+          ...(e.modelId !== null ? { modelId: e.modelId } : {}),
         },
         status: { code: 1 },
       },
@@ -236,12 +241,86 @@ function spansOfNode(
 }
 
 /**
+ * 双表事件按执行实例切段（llm 锚形态，final review F-1 修正）：agent
+ * 循环恒 LLM→tools→LLM→…，每轮恰一条 llm 事件（usage 在场轮）——
+ * llm 事件作实例边界锚；工具事件不触发切界（同一 agent 轮的 N 个工具
+ * 共用同一 nodeRound，executor-steps 钉死形态 [t1,1],[t2,1]——轮值比较
+ * 在工具流上伪切界）。合并流按 (createdAt, llm 先, 行 id) 排序（与 span
+ * 组内排序同键，跨表时序以 createdAt 近似重建、平局键保证确定性）；
+ * llm 轮值不大于前一 llm 轮值即执行实例切界（实例内 llm 轮值严格递增，
+ * 恒等/回落不可能——切界精确）；同轮多工具夹在相邻锚界内天然免疫。
+ * 首锚前工具（防御——产线工具必由 LLM 响应请求）与末锚后工具尾归当前
+ * 段。节点零 llm 事件（usage 全缺席/纯工具节点）退化 groupByInstance
+ * 轮值重置切界（信息论不可判，维持批内旧口径）。导出供 T5 展示面
+ * （node-step-rows）复用——导出面与展示面单源，不另造冲突规则。
+ */
+export interface NodeEventSegment<L, T> {
+  llm: L[];
+  tools: T[];
+}
+
+export function segmentNodeEvents<
+  L extends { id: number; nodeRound: number | null; createdAt: string | Date },
+  T extends { id: number; nodeRound: number | null; createdAt: string | Date },
+>(llm: readonly L[], tools: readonly T[]): NodeEventSegment<L, T>[] {
+  if (llm.length === 0) {
+    // 兜底：零 llm 锚——轮值重置切界（纯工具流形态不可判，旧口径）
+    return groupByInstance([...tools]).map((tools) => ({
+      llm: [],
+      tools,
+    }));
+  }
+  const merged: Array<{
+    rank: number;
+    id: number;
+    at: number;
+    isLlm: boolean;
+    row: L | T;
+  }> = [
+    ...llm.map((row) => ({
+      rank: 0,
+      id: row.id,
+      at: eventMs(row.createdAt),
+      isLlm: true,
+      row: row as L | T,
+    })),
+    ...tools.map((row) => ({
+      rank: 1,
+      id: row.id,
+      at: eventMs(row.createdAt),
+      isLlm: false,
+      row: row as L | T,
+    })),
+  ];
+  merged.sort((a, b) => a.at - b.at || a.rank - b.rank || a.id - b.id);
+  const segments: NodeEventSegment<L, T>[] = [{ llm: [], tools: [] }];
+  let lastLlmRound = 0;
+  let seenLlm = false;
+  for (const item of merged) {
+    if (item.isLlm) {
+      const round = item.row.nodeRound ?? 1;
+      if (seenLlm && round <= lastLlmRound) {
+        segments.push({ llm: [], tools: [] });
+      }
+      (segments[segments.length - 1] as NodeEventSegment<L, T>).llm.push(
+        item.row as L,
+      );
+      lastLlmRound = round;
+      seenLlm = true;
+    } else {
+      (segments[segments.length - 1] as NodeEventSegment<L, T>).tools.push(
+        item.row as T,
+      );
+    }
+  }
+  return segments;
+}
+
+/**
  * 同 nodeId 事件按执行实例切界分组：实例内 nodeRound 严格递增，出现
  * 不大于组内已见最大值即新实例（重入重置）。返回按实例序排布的事件组
- * （组内保行 id 序）。
- *
- * C2 批 Task 5 起 export：runNodes 展示侧（node-step-rows attachNodeSteps）
- * 复用同款切界规则——导出面与展示面单源，不另造冲突规则。
+ * （组内保行 id 序）。零 llm 锚的纯工具流退化兜底（segmentNodeEvents
+ * 内部消费）；保留导出为该兜底的单份实现。
  */
 export function groupByInstance<E extends { nodeRound: number | null }>(
   rows: E[],
@@ -323,24 +402,25 @@ export function buildOtelSpanTree(
     const sorted = [...rows].sort(
       (a, b) => (a.round ?? 1) - (b.round ?? 1) || a.id - b.id,
     );
-    const llmGroups = groupByInstance(llmByNode.get(nodeId) ?? []);
-    const toolGroups = groupByInstance(toolByNode.get(nodeId) ?? []);
-    const groupCount = Math.max(llmGroups.length, toolGroups.length);
-    // 实例组 g → round=g+1 行；越界（组数>行数，远端 skew 防御形态）
-    // 回落最大 round 行——每行恰一个节点 span，步骤按行累积（无孤儿，
-    // 不因多组复制节点 span）
+    // llm 锚切段（F-1 修正：同轮多工具不伪切界）——段 g → round=g+1 行；
+    // 越界（段数>行数，远端 skew 防御形态）回落最大 round 行——每行恰
+    // 一个节点 span，步骤按行累积（无孤儿，不因多段复制节点 span）
+    const segments = segmentNodeEvents(
+      llmByNode.get(nodeId) ?? [],
+      toolByNode.get(nodeId) ?? [],
+    );
     const llmByRow = new Map<number, OtelLlmEventRow[]>();
     const toolByRow = new Map<number, OtelToolEventRow[]>();
-    for (let g = 0; g < groupCount; g++) {
+    for (let g = 0; g < segments.length; g++) {
       const target = sorted[Math.min(g, sorted.length - 1)]!;
-      if (llmGroups[g]) {
+      if (segments[g].llm.length > 0) {
         const bucket = llmByRow.get(target.id) ?? [];
-        bucket.push(...llmGroups[g]);
+        bucket.push(...segments[g].llm);
         llmByRow.set(target.id, bucket);
       }
-      if (toolGroups[g]) {
+      if (segments[g].tools.length > 0) {
         const bucket = toolByRow.get(target.id) ?? [];
-        bucket.push(...toolGroups[g]);
+        bucket.push(...segments[g].tools);
         toolByRow.set(target.id, bucket);
       }
     }

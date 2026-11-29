@@ -5,11 +5,13 @@
  * automation/runNodes 端点同源消费（mirror 单源，无 N+1：事件行由调用方
  * 一次批查传入，本函数纯内存装配）。
  *
- * 归属规则与 otel-export 同源（groupByInstance 直接复用）：同 nodeId 事件
- * 按行 id 序（落库序=执行序）扫描，nodeRound 不大于组内已见最大值即执行
- * 实例切界（实例内 agent 轮值严格递增，重入重置为界）；第 k 组挂该节点
- * round=k 行（round 缺席视为 1）；组数多于行数（远端 skew 防御形态）多余
- * 组归最大 round 行——展示侧与导出侧永不冲突（同一规则单源）。
+ * 归属规则与 otel-export 同源（segmentNodeEvents llm 锚切段直接复用，
+ * final review F-1 修正单源——同轮多工具不伪切界）：同 nodeId 两表事件
+ * 合并按 (createdAt, llm 先, 行 id) 流序，llm 轮值回落/恒等即执行实例
+ * 切界（实例内 llm 轮值严格递增），工具事件归当前段不触发切界；段 k
+ * 挂该节点 round=k 行（round 缺席视为 1）；段数多于行数（远端 skew
+ * 防御形态）多余段归最大 round 行——展示侧与导出侧永不冲突（同一
+ * 规则单源）。零 llm 锚退化轮值重置切界（信息论不可判）。
  *
  * 步骤组内排序 (createdAt, 表序 llm 先, 行 id)——与 otel-export 同款平局
  * 键（两表 id 序列独立，跨表时序以 createdAt 近似重建）。
@@ -24,7 +26,7 @@
  */
 
 import type { GraphNodeStepRecord } from "@tianshu/protocol";
-import { groupByInstance } from "./otel-export";
+import { segmentNodeEvents } from "./otel-export";
 
 /** llmCallEvent 行结构投影（graph 场景三键在场的行；createdAt 为组内
  * 排序键，Prisma Date / wire ISO string 双形态） */
@@ -137,13 +139,17 @@ export function attachNodeSteps<R extends NodeStepNodeRow>(
     const sorted = [...rows].sort(
       (a, b) => (a.round ?? 1) - (b.round ?? 1) || a.id - b.id,
     );
-    const llmGroups = groupByInstance(llmByNode.get(nodeId) ?? []);
-    const toolGroups = groupByInstance(toolByNode.get(nodeId) ?? []);
-    const groupCount = Math.max(llmGroups.length, toolGroups.length);
-    for (let g = 0; g < groupCount; g++) {
+    // llm 锚切段（F-1 修正同源：同轮多工具不伪切界，segmentNodeEvents
+    // 单份复用）；段 g → round=g+1 行；越界（段数>行数，远端 skew 防御
+    // 形态）回落最大 round 行；每行步骤按 (createdAt, llm 先, id) 排序
+    const segments = segmentNodeEvents(
+      llmByNode.get(nodeId) ?? [],
+      toolByNode.get(nodeId) ?? [],
+    );
+    for (let g = 0; g < segments.length; g++) {
       const target = sorted[Math.min(g, sorted.length - 1)]!;
       const bucket = stepsByRowId.get(target.id) ?? [];
-      for (const e of llmGroups[g] ?? []) {
+      for (const e of segments[g].llm) {
         bucket.push({
           rank: 0,
           id: e.id,
@@ -160,7 +166,7 @@ export function attachNodeSteps<R extends NodeStepNodeRow>(
           },
         });
       }
-      for (const e of toolGroups[g] ?? []) {
+      for (const e of segments[g].tools) {
         bucket.push({
           rank: 1,
           id: e.id,

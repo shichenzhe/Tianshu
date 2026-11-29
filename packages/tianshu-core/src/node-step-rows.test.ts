@@ -294,6 +294,66 @@ describe("attachNodeSteps", () => {
     expect(attachNodeSteps([], [], [])).toEqual([]);
   });
 
+  it("⑨F-1 回归（final review）：环图重入 × 同轮 ≥2 工具——llm 锚切界，各实例 llm+全部同轮工具挂各自执行轮行（展示面与导出面同源同钉）", () => {
+    // reviewer 实证形态：loop 两执行实例 × 每实例 1 轮 1 llm + 2 工具
+    // （同轮 N 工具共用同一 nodeRound——修复前伪切界 r1 只得 [llm,t1]）
+    const rows = attachNodeSteps(
+      [
+        nodeRow({ id: 41, nodeId: "loop", round: 1 }),
+        nodeRow({ id: 42, nodeId: "loop", round: 2 }),
+      ],
+      [
+        llmRow({ id: 1, nodeRound: 1, graphNodeId: "loop" }),
+        llmRow({
+          id: 2,
+          nodeRound: 1,
+          graphNodeId: "loop",
+          createdAt: "2026-11-29T08:00:04.000Z",
+        }),
+      ],
+      [
+        toolRow({
+          id: 10,
+          nodeRound: 1,
+          toolName: "t1",
+          graphNodeId: "loop",
+          createdAt: "2026-11-29T08:00:01.000Z",
+        }),
+        toolRow({
+          id: 11,
+          nodeRound: 1,
+          toolName: "t2",
+          graphNodeId: "loop",
+          createdAt: "2026-11-29T08:00:02.000Z",
+        }),
+        toolRow({
+          id: 12,
+          nodeRound: 1,
+          toolName: "t3",
+          graphNodeId: "loop",
+          createdAt: "2026-11-29T08:00:05.000Z",
+        }),
+        toolRow({
+          id: 13,
+          nodeRound: 1,
+          toolName: "t4",
+          graphNodeId: "loop",
+          createdAt: "2026-11-29T08:00:06.000Z",
+        }),
+      ],
+    );
+    const r1 = rows.find((r) => r.round === 1)!;
+    const r2 = rows.find((r) => r.round === 2)!;
+    expect(r1.steps).toHaveLength(3);
+    expect(r2.steps).toHaveLength(3);
+    expect(
+      r1.steps!.filter((s) => s.kind === "tool").map((s) => s.toolName),
+    ).toEqual(["t1", "t2"]);
+    expect(
+      r2.steps!.filter((s) => s.kind === "tool").map((s) => s.toolName),
+    ).toEqual(["t3", "t4"]);
+  });
+
   it("⑧llmEvents/toolEvents 缺席（undefined）防御为空集——通道 mock 未接线不炸", () => {
     const rows = attachNodeSteps(
       [nodeRow({ id: 21, nodeId: "agent", round: 1 })],

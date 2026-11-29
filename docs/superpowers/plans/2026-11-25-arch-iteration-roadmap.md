@@ -197,7 +197,7 @@
 - **chat 面会话 span**：本批 span 导出仅覆盖 graph run 面——chat 会话级 trace（回合 → 工具 span 树）未接，会话导出诉求出现时随批扩
 - **导出文件管理策略**：`traces/` 目录无清理策略（无保留期/上限，桌面监控事件表有 90 天裁剪先例可循）——文件堆积风险低频（手动触发），随数据根治理批统一
 - **mobile 全轮行 duplicate-key 告警适配 + 展开联动**：C2 批 T3 runNodes 全轮行放开后 mobile 侧若有同 nodeId 多轮行渲染路径，React key 线索为装饰性 skew（重复键告警非功能缺陷）；mobile 面未在 C2 批文件面内，展开联动（桌面 GraphRunTraceView 同款每轮钻取）随 mobile 观测批
-- **T4 归属近似边界**：前实例末轮 < 后实例首批记录轮时切界不触发（步骤事件并入前实例）——span 树结构闭合不受影响（仅归属轮次近似），精确切界需 per-instance 事件流隔离（观测卫生批候选）
+- **T4 归属近似边界**：over-cut 方向（同轮 N 工具共用同一 nodeRound 的轮值伪切界）**已随 final review F-1 修复**——归属规则改 llm 锚切段（segmentNodeEvents 单源：llm 轮值回落/恒等即执行实例切界，工具事件归当前段不触发切界；导出面 buildOtelSpanTree 与展示面 attachNodeSteps 同源同修）；under-cut 方向仍存（前实例末轮 < 后实例首批记录轮且后实例整段零 llm 锚时切界不触发，步骤事件并入前实例）——span 树结构闭合不受影响（仅归属轮次近似），精确切界需 per-instance 事件流隔离（观测卫生批候选）
 - **T4 F3 swagger additionalProperties**：**已随收尾代清**（attributes 值域声明放宽 string|number|boolean anyOf，openapi.json 重导出，收尾 commit 同载）——无遗留
 - **graph-executor 2 基线条目**：langgraph bindTools 类方法校验 × mock 拦截边失效（tools:true 两用例基线挂）——**卫生批优先**，完整根因链与修复方向见批 5 收尾台账末条（勿重记）
 - **server automation prompt 面三缺口**：tools gate 旁路 + cacheControl 缺席 + calibrationModel 缺席——B2 批收尾台账已录（批 5 台账第 2 条，孪生缺口随后续批统一收口），此处仅引用不重记

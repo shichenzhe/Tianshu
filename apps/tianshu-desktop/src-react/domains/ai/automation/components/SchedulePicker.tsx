@@ -134,6 +134,10 @@ export interface SchedulePickerProps {
   onValidityChange: (v: { startAt?: string; endAt?: string }) => void;
   /** 埋点:模式切换累计(tab ↔ interval) */
   onModeSwitch?: () => void;
+  /** 有效期段显隐(缺省 true):调用方契约无 validity 字段时传 false 整段
+   *  隐藏——团队 uitest 调度面(TeamRunPanel)无有效期能力,留着是死 UI
+   *  静默吞输入 */
+  showValidity?: boolean;
 }
 
 export function SchedulePicker({
@@ -142,6 +146,7 @@ export function SchedulePicker({
   validity,
   onValidityChange,
   onModeSwitch,
+  showValidity = true,
 }: SchedulePickerProps) {
   const { t } = useTranslation(["chat", "common"]);
   const mode = value?.mode ?? "periodic";
@@ -386,8 +391,13 @@ export function SchedulePicker({
         />
       )}
 
-      {/* 有效期 */}
-      <ValidityFields validity={validity} onValidityChange={onValidityChange} />
+      {/* 有效期(团队面 showValidity=false 整段隐藏) */}
+      {showValidity && (
+        <ValidityFields
+          validity={validity}
+          onValidityChange={onValidityChange}
+        />
+      )}
 
       {/* 摘要栏 */}
       <div className="rounded-md bg-primary-subtle px-3 py-2 text-sm text-foreground">

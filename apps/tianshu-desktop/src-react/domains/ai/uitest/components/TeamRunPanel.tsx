@@ -8,11 +8,11 @@
  *   态徽标）+ 新建对话框（名称 + SchedulePicker 照桌面 automation 先例
  *   直用——团队面无有效期字段，空有效期 no-op + 中心用例多选）+ owner 侧
  *   立即运行/暂停恢复（toggle）/删除（确认弹层——删除级联 run 记录）
- * - 权限显示门（R89 创建者或 owner）：owner 全量操作；成员侧 fail-closed
- *   隐藏三操作并显「仅创建者或 owner」徽标——创建者自识别依赖被控端
- *   self-identity（team/info 只回 role、scheduleList 行只回显示名，协议
- *   无 whoami 面），本批不可判定即不显示（越权操作在被控端 403 兜底）；
- *   挂账：server scheduleList 行携 mine 标志即可补全创建者自管理
+ * - 权限显示门（R89 创建者或 owner）：owner 全量操作；成员侧行归属由被控
+ *   端行级 mine 自证（createdByMemberId === 本机 memberId——team/info 只回
+ *   role 无 memberId，UI 无法自判创建者），mine 行放行创建者三操作（T5
+ *   fix F1），其余 fail-closed 隐藏并显「仅创建者或 owner」徽标（M4：本人
+ *   行不显徽标降噪）；越权操作仍由被控端 403+forbidden 审计兜底
  * - 运行区（R95 全员可读）：runList 行（用例名/状态/触发来源/时间/触发者/
  *   步骤统计）+ 按中心用例筛选（缺省全员 run 面）+ 行点击展开 runGet
  *   详情（步骤行 + 截图/diff 内嵌图——runArtifact 流读图拼 data URL，
@@ -197,13 +197,15 @@ function ScheduleCreateDialog({
             )}
           </div>
           {/* scheduleJson 选择器照桌面 automation 先例直用 SchedulePicker；
-              团队面契约无有效期字段（ScheduleCreateDto 无 validity）——空
-              有效期 no-op，选择器仅作调度配置输入 */}
+              团队面契约无有效期字段（ScheduleCreateDto 无 validity）——
+              showValidity={false} 隐藏有效期段（fix M3：不留死 UI 吞输入），
+              validity/onValidityChange 为组件必填签名占位 no-op */}
           <SchedulePicker
             value={schedule}
             onChange={setSchedule}
             validity={{}}
             onValidityChange={() => {}}
+            showValidity={false}
           />
         </div>
         <DialogFooter>
@@ -224,8 +226,8 @@ function ScheduleCreateDialog({
 }
 
 /** 调度行：名称/调度文案/下次运行/目标用例数/创建者 + 启用态徽标；
- *  owner 侧三操作（立即运行/暂停恢复/删除——删除带确认弹层），非 owner
- *  显「仅创建者或 owner」徽标（权限显示门见头注释） */
+ *  可管理侧（owner 或 mine 行）三操作（立即运行/暂停恢复/删除——删除带
+ *  确认弹层），其余显「仅创建者或 owner」徽标（权限显示门见头注释） */
 function ScheduleRow({
   row,
   connId,
@@ -656,6 +658,9 @@ export default function TeamRunPanel({
   const runsQuery = useQuery({
     queryKey: ["uitest", "teamRuns", connId, runsFilter],
     queryFn: () => UitestRunApi.runList(connId, runsFilter ?? undefined),
+    // 运行为短生命周期状态（受理 202 → 入队执行 → 终态），10s 轮询收敛
+    // 「稍后可见」承诺（fix F2——受理失效 + 到期重拉双路，防滞旧列表）
+    refetchInterval: 10_000,
   });
   // 中心用例列表（与父面 TeamLibraryPanel 同键同源——缓存共享零重复请求；
   // 新建对话框候选与运行筛选行名解析共用）
@@ -715,7 +720,11 @@ export default function TeamRunPanel({
               key={row.taskId}
               row={row}
               connId={connId}
-              canManage={role === "owner"}
+              // 权限显示门（R89 + fix F1）：owner 全量或行归属自证 mine
+              // （被控端 createdByMemberId === 本机 memberId）——创建者
+              // 自管理恢复；其余成员 fail-closed 显徽标（M4：本人行不再
+              // 显「仅创建者或 owner」噪声）
+              canManage={role === "owner" || row.mine}
             />
           ))
         )}

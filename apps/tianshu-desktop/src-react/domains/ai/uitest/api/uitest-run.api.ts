@@ -35,6 +35,10 @@ export interface TeamScheduleRow {
   nextRunAt: string | null;
   /** 创建者显示名（硬删兜底「已移除成员」——member-display 单源） */
   createdBy: string;
+  /** 行归属自证（被控端 createdByMemberId === 本机 memberId——创建者
+   *  自管理显示面：team/info 只回 role 无 memberId，UI 据 mine 放行
+   *  创建者三操作，T5 fix F1） */
+  mine: boolean;
 }
 
 /** 建调度入参（R89 member 可建；scheduleJson 为 ScheduleConfig JSON 串，

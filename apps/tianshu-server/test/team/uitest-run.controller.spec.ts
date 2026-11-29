@@ -197,9 +197,14 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .expect(400);
     });
 
-    it('list 含 createdBy 显示名/nextRunAt/enabled/centralCaseIds；owner 与 member 同读', async () => {
+    it('list 含 createdBy 显示名/nextRunAt/enabled/centralCaseIds；owner 与 member 同读；行级 mine 两态（本人行 true/他人行 false——T5 fix F1 创建者自管理显示面）', async () => {
       const created = await createSchedule(jiaAk, { name: '列表批' });
-      for (const ak of [ownerAk, yiAk]) {
+      // 甲=创建者本人行 → mine=true；owner/乙=他人行 → mine=false
+      for (const [ak, mine] of [
+        [jiaAk, true],
+        [ownerAk, false],
+        [yiAk, false],
+      ] as const) {
         const res = await request(server)
           .get('/uitest-run/schedule-list')
           .set(asMember(ak))
@@ -213,6 +218,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
           enabled: true,
           createdBy: JIA_NAME,
           centralCaseIds: ['case-1', 'case-2'],
+          mine,
         });
         expect(row!.nextRunAt).toBeTruthy();
         expect(row!.scheduleText).toBeTruthy();

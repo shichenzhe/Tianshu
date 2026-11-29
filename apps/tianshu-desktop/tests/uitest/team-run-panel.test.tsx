@@ -219,6 +219,7 @@ function scheduleRow(p: Partial<TeamScheduleRow> = {}): TeamScheduleRow {
     lastRunAt: null,
     nextRunAt: "2026-11-30T01:00:00.000Z",
     createdBy: "张三",
+    mine: true,
     ...p,
   };
 }
@@ -406,11 +407,14 @@ describe("TeamRunPanel 调度区", () => {
     expect(screen.getByRole("button", { name: "恢复" })).toBeTruthy();
   });
 
-  it("member 权限分支：三操作隐藏 + 「仅创建者或 owner」徽标", async () => {
+  it("member 权限分支：他人行（mine=false）三操作隐藏 + 「仅创建者或 owner」徽标", async () => {
     vi.mocked(TeamApi.teamInfo).mockResolvedValue({
       claimed: true,
       role: "member",
     });
+    vi.mocked(UitestRunApi.scheduleList).mockResolvedValue([
+      scheduleRow({ mine: false }),
+    ]);
     renderPanel();
     const row = await screen.findByTestId("team-schedule-row-5");
     const badge = await screen.findByTestId("team-schedule-owner-badge");
@@ -422,12 +426,37 @@ describe("TeamRunPanel 调度区", () => {
     expect(row).toBeTruthy();
   });
 
+  it("创建者分支（T5 fix F1）：member + mine=true 行三操作可见 + 调用形状（本人行不显 owner-only 徽标——M4 降噪）", async () => {
+    vi.mocked(TeamApi.teamInfo).mockResolvedValue({
+      claimed: true,
+      role: "member",
+    });
+    renderPanel();
+    expect(await screen.findByTestId("team-schedule-row-5")).toBeTruthy();
+    // 三操作全在场（mine 放行创建者自管理）
+    expect(screen.getByRole("button", { name: "立即运行" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "暂停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+    // 本人行不显「仅创建者或 owner」徽标
+    expect(screen.queryByTestId("team-schedule-owner-badge")).toBeNull();
+    // 调用形状照 owner 分支（toggle 携 taskId+enabled 取反）
+    fireEvent.click(screen.getByRole("button", { name: "暂停" }));
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleToggle).toHaveBeenCalledWith(
+        { taskId: 5, enabled: false },
+        "c1",
+      ),
+    );
+  });
+
   it("新建对话框：名称+目标用例多选 → scheduleCreate {name, scheduleJson, centralCaseIds} 调用形状 + 成功 toast", async () => {
     renderPanel();
     fireEvent.click(
       await screen.findByRole("button", { name: COPY.scheduleCreateButton }),
     );
     const dialog = await screen.findByTestId("team-schedule-dialog");
+    // fix M3：有效期段隐藏（团队契约无 validity 字段——死 UI 不现身吞输入）
+    expect(screen.queryByText("有效期")).toBeNull();
     // 名称输入 + 用例多选（未选用例时创建禁用）
     fireEvent.change(screen.getByLabelText(COPY.scheduleNameLabel), {
       target: { value: "夜间回归" },
@@ -564,6 +593,25 @@ describe("TeamRunPanel 运行区", () => {
     renderPanel();
     expect(await screen.findByText(COPY.runEmpty)).toBeTruthy();
   });
+
+  it("运行列表 10s 轮询（fix F2）：refetchInterval 配置钉测（受理后收敛断言在 caseRun 例）", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <TeamLibraryPanel />
+      </QueryClientProvider>,
+    );
+    await screen.findByTestId("team-run-row-run-1");
+    // 轮询配置钉测：teamRuns 查询（无筛选变体）refetchInterval === 10s——
+    // 运行受理 202 → 入队执行 → 终态全异步，无轮询则「稍后可见」滞旧列表
+    const query = queryClient.getQueryCache().find({
+      queryKey: ["uitest", "teamRuns", "c1", null],
+    });
+    expect(query).toBeTruthy();
+    expect(query?.options.refetchInterval).toBe(10_000);
+  });
 });
 
 describe("用例列表行「运行」按钮（caseRun）", () => {
@@ -578,6 +626,12 @@ describe("用例列表行「运行」按钮（caseRun）", () => {
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(COPY.caseRunSubmitted),
+    );
+    // 受理后收敛（fix F2 同源）：caseRun 成功失效 teamRuns 前缀键 → runList 重拉
+    await waitFor(() =>
+      expect(
+        vi.mocked(UitestRunApi.runList).mock.calls.length,
+      ).toBeGreaterThanOrEqual(2),
     );
   });
 });

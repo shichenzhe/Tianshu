@@ -207,11 +207,13 @@
 > ③ **B4 F-1 终修**（T3 `62b4e389`）：graph 面 usage 闭环断链补齐——executor `cacheTokensOf` 姊妹提取（kwargs 优先/details 兜底，缺席省略语义）+ ports 两字段 + 双端装配透传，per-step llmCallEvent 缓存两列落库闭环；
 > ④ **traces/ 90 天清理**（T4 `937dfdbb`）：`traces-cleanup.ts` commons 模块（mtime cutoff，先例同构，单写点 exportTrace 仅触 *.json）；
 > ⑤ **info.spec capabilities 常量源断言**（T5）：`toEqual([...CAPABILITIES])` 替代字面清单——三能力增量两次陈旧转红实证后的一行级根修，防并行会话再加能力又转红；
-> ⑥ **server eslint config ignores 补 generated**（T5）：`src/generated/**`、`src/relay-admin/generated/**`、`dist/**` 入 ignores——gitignored prisma 产物假红 ~663 出清，repo-wide 1695 → 685（余项归档：unsafe-* warn 族 ~508、require-await 102、no-require-imports 19、no-unused-vars 18 等均语义性）；
+> ⑥ **server eslint config ignores 补 generated**（T5）：`src/generated/**`、`src/relay-admin/generated/**`、`dist/**` 入 ignores——gitignored prisma 产物假红 ~663 出清，repo-wide 1695 → 685 → 732 终态（drift-paired 12 文件回退 +41E+6W 后；余项归档：unsafe-* warn 族 ~508、require-await 102、no-require-imports 19、no-unused-vars 18 等均语义性）；
 > ⑦ **desktop vitest Windows 基线 ~115 注记 + 七族归族表**（T4，memory 双文件）；
 > ⑧ **core index.ts segmentNodeEvents 注释勘误**（T4）。
 >
 > 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
+
+- **并行 vault 会话桌面面欠账（卫生批 final review I-1）**：desktop protocol-package.test 2 红（CAPABILITIES 缺 teamVault + ENDPOINTS 缺 vault 段——其 commit `7360eba5` 未同步字面清单，info.spec 同病第三实例，建议同款 `toEqual([...CAPABILITIES])` 常量源根修）+ 其文件 6 个 prettier 项（root lint exit 1 系于此）——归属并行会话，其收口后核销
 
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 

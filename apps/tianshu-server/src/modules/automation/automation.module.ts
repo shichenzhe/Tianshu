@@ -11,6 +11,10 @@
  *   createAutomationEventBus 单实例注入 scheduler/repo 两 deps——
  *   appStarted（scheduler.start）+ launch/runNow 收官三发布点生效
  * - disabledTools 未注入（SP6 裁定 2 缺省不滤；安全配置面后续按需）
+ * - uitest 批运行时（四期三线 T3，spec 2026-11-29）：import TeamModule，
+ *   工厂装配 installUitestBatchRuntime（loadCase=中心用例/replay=执行器
+ *   runOnce/audit=成员审计）——scheduler uitest 分支（executeUitestTask）
+ *   消费
  */
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -20,12 +24,22 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { AutomationChangedPayload } from '@tianshu/protocol';
 import { resolveDataRoot } from 'src/core/chat-runner.service';
+import { BusinessException } from 'src/commons/exception/bussiness-exception';
+import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
 import {
   TianshuConfig as TianshuConfigEntity,
   type TianshuConfig,
 } from 'src/commons/config/tianshu-config.entity';
 import { GraphModule } from 'src/modules/graph/graph.module';
 import { SessionModule } from 'src/modules/session/session.module';
+import { TeamModule } from 'src/modules/team/team.module';
+import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { CentralCaseService } from 'src/modules/team/central-case.service';
+import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
+import {
+  installUitestBatchRuntime,
+  type UitestBatchRuntime,
+} from './uitest-batch';
 import { AutomationScheduler } from './automation-scheduler';
 import {
   AutomationRepository,
@@ -55,10 +69,59 @@ function automationSafety(configService: ConfigService) {
   };
 }
 
+/** uitest 批运行时安装 provider token（无消费面——Nest 启动期实例化工厂
+ * 即安装，GRAPH_EXECUTOR_RUNTIME 同款先例） */
+export const UITEST_BATCH_RUNTIME = Symbol('UITEST_BATCH_RUNTIME');
+
 @Module({
-  imports: [PrismaModule, GraphModule, SessionModule],
+  // TeamModule（四期三线 T3）：CentralCaseService/UitestExecutorService
+  // 批运行时装配面（scheduler uitest 分支经 uitestBatchRuntime 消费）
+  imports: [PrismaModule, GraphModule, SessionModule, TeamModule],
   controllers: [AutomationController],
   providers: [
+    {
+      // uitest 批运行时安装（GA-T4 graphExecutorRuntime 工厂安装同款——
+      // Nest 启动期实例化即安装；token 无消费面）：loadCase=中心用例 404
+      // 归 null（批 case_missing 判定面）、replay=执行器 runOnce schedule
+      // 语义挂 automationRunId（R97/spec §4）、audit=成员审计落行
+      provide: UITEST_BATCH_RUNTIME,
+      inject: [CentralCaseService, UitestExecutorService, TeamMemberService],
+      useFactory: (
+        centralCases: CentralCaseService,
+        executor: UitestExecutorService,
+        teamMembers: TeamMemberService,
+      ): boolean => {
+        const runtime: UitestBatchRuntime = {
+          loadCase: async (centralCaseId) => {
+            try {
+              const kase = await centralCases.getCase(centralCaseId);
+              return { id: kase.id, name: kase.name };
+            } catch (e) {
+              if (
+                e instanceof BusinessException &&
+                e.getCode() === (ErrorCodeEnum.NOT_FOUND as string)
+              ) {
+                return null;
+              }
+              throw e;
+            }
+          },
+          replay: (memberId, centralCaseId, opts) =>
+            executor.runOnce({
+              centralCaseId,
+              triggeredByMemberId: memberId,
+              triggerType: 'schedule',
+              ...(opts.automationRunId !== undefined
+                ? { automationRunId: opts.automationRunId }
+                : {}),
+            }),
+          audit: (memberId, action, detail) =>
+            teamMembers.logAction(memberId, action, detail),
+        };
+        installUitestBatchRuntime(runtime);
+        return true;
+      },
+    },
     {
       // 链式事件总线单实例（EB 批）：appStarted（scheduler.start）+
       // launch/runNow 收官三发布点同源；automation.changed 广播自补

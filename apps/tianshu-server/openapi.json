@@ -3835,6 +3835,2221 @@
         ]
       }
     },
+    "/team/claim-owner": {
+      "post": {
+        "operationId": "TeamController_claimOwner",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimOwnerDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "memberId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "ak": {
+                          "type": "string",
+                          "description": "成员 AK 明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "memberId",
+                        "ak"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "首连 owner 认领（一次性窗口，AK 仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/join": {
+      "post": {
+        "operationId": "TeamController_join",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JoinDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "memberId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "ak": {
+                          "type": "string",
+                          "description": "成员 AK 明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "memberId",
+                        "ak"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "邀请码激活加入（发 member AK，仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/info": {
+      "get": {
+        "operationId": "TeamController_info",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "claimed": {
+                          "type": "boolean"
+                        },
+                        "role": {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "member"
+                          ],
+                          "nullable": true,
+                          "description": "仅已认领且请求携有效成员 AK 时携带"
+                        }
+                      },
+                      "required": [
+                        "claimed"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队认领态与自身角色（tab 状态机驱动）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members": {
+      "get": {
+        "operationId": "TeamController_members",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "displayName": {
+                            "type": "string"
+                          },
+                          "role": {
+                            "type": "string",
+                            "enum": [
+                              "owner",
+                              "member"
+                            ]
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastSeenAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "成员名册（member 可读，无 AK hash 透出）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/activity": {
+      "get": {
+        "operationId": "TeamController_activity",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": true,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "memberId": {
+                            "type": "string"
+                          },
+                          "action": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队活动流（全员可读，倒序；limit 缺省 20 上限 100）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/invites": {
+      "post": {
+        "operationId": "TeamController_createInvite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateInviteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "inviteId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "inviteCode": {
+                          "type": "string",
+                          "description": "邀请码明文（不再回显）"
+                        }
+                      },
+                      "required": [
+                        "inviteId",
+                        "inviteCode"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "签发邀请码（owner-only，明文仅此一次回显）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/invites/revoke": {
+      "post": {
+        "operationId": "TeamController_revokeInvite",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InviteRevokeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销邀请码（owner-only，幂等）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members/revoke": {
+      "post": {
+        "operationId": "TeamController_revokeMember",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberRevokeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "吊销成员（owner-only，自吊销 409，硬删）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/team/members/rename": {
+      "post": {
+        "operationId": "TeamController_renameMember",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemberRenameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "重命名成员（owner-only）",
+        "tags": [
+          "团队"
+        ]
+      }
+    },
+    "/case-library/publish": {
+      "post": {
+        "operationId": "CaseLibraryController_publish",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpsertDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "发布本地用例到团队（建 v1，casePublish 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/create": {
+      "post": {
+        "operationId": "CaseLibraryController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpsertDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队区新建草稿用例（建 v1，caseCreate 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/list": {
+      "get": {
+        "operationId": "CaseLibraryController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "baseUrl": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "tagsJson": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "version": {
+                            "type": "number"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "editing": {
+                            "type": "object",
+                            "nullable": true,
+                            "properties": {
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "since": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          },
+                          "credential": {
+                            "type": "object",
+                            "nullable": true,
+                            "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
+                            "properties": {
+                              "ref": {
+                                "type": "string",
+                                "format": "uuid"
+                              },
+                              "version": {
+                                "type": "number"
+                              },
+                              "lastRefreshedAt": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心用例列表（倒序，不含 stepsJson）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/get": {
+      "get": {
+        "operationId": "CaseLibraryController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "description": "中心用例 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "baseUrl": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "tagsJson": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "stepsJson": {
+                          "type": "string"
+                        },
+                        "createdBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "editing": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "since": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        },
+                        "credential": {
+                          "type": "object",
+                          "nullable": true,
+                          "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
+                          "properties": {
+                            "ref": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "version": {
+                              "type": "number"
+                            },
+                            "lastRefreshedAt": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "baseUrl",
+                        "version",
+                        "stepsJson"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心用例详情（含 stepsJson，casePull 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/update": {
+      "post": {
+        "operationId": "CaseLibraryController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "更新中心用例（乐观锁，败者 409 恰三键 body）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/delete": {
+      "post": {
+        "operationId": "CaseLibraryController_delete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除中心用例（R65 权限，越权 403）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/versions": {
+      "get": {
+        "operationId": "CaseLibraryController_versions",
+        "parameters": [
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "query",
+            "description": "中心用例 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "baseUrl": {
+                            "type": "string"
+                          },
+                          "modifiedBy": {
+                            "type": "string"
+                          },
+                          "modifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "版本历史（倒序，不含 stepsJson）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/rollback": {
+      "post": {
+        "operationId": "CaseLibraryController_rollback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRollbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "回滚到目标版本（乐观锁，竞态败者 409）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease": {
+      "post": {
+        "operationId": "CaseLibraryController_lease",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "occupant": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "since": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "occupant"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "取软锁（非排他，他人持有时返 occupant）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease/heartbeat": {
+      "post": {
+        "operationId": "CaseLibraryController_leaseHeartbeat",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "软锁心跳续期（仅本人有效租约续期）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease/release": {
+      "post": {
+        "operationId": "CaseLibraryController_leaseRelease",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "释放软锁（仅清本人租约）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/vault/list": {
+      "get": {
+        "operationId": "VaultController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "version": {
+                            "type": "number"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "lastRefreshedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "deletedAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "nullable": true
+                          },
+                          "versions": {
+                            "type": "array",
+                            "items": {
+                              "type": "object"
+                            }
+                          },
+                          "stale": {
+                            "type": "boolean"
+                          },
+                          "byteSize": {
+                            "type": "number"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队凭据列表（元数据面，含软删行/版本链/stale）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/get": {
+      "get": {
+        "operationId": "VaultController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "description": "团队凭据 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "plaintext": {
+                          "type": "string",
+                          "description": "登录态明文（日志面打码）"
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "lastRefreshedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "plaintext",
+                        "version",
+                        "lastRefreshedAt"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/upload": {
+      "post": {
+        "operationId": "VaultController_upload",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultUploadDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "restored": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version",
+                        "restored"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "上传凭据（按名 upsert，隐式恢复 restored=true）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/rollback": {
+      "post": {
+        "operationId": "VaultController_rollback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultRollbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "回滚到目标版本（密文拷贝追加，软删行 404）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/restore": {
+      "post": {
+        "operationId": "VaultController_restore",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "恢复软删凭据（undelete，任意 member）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/delete": {
+      "post": {
+        "operationId": "VaultController_delete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "软删凭据（创建者或 owner，越权 403）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/vault/rename": {
+      "post": {
+        "operationId": "VaultController_rename",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VaultRenameDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "凭据改名（创建者或 owner，撞名 409）",
+        "tags": [
+          "团队-凭据 vault"
+        ]
+      }
+    },
+    "/uitest-run/schedule-create": {
+      "post": {
+        "operationId": "UitestRunController_scheduleCreate",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleCreateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "taskId": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "taskId"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "建团队回归调度（member 可建，scheduleCreate 审计）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/schedule-list": {
+      "get": {
+        "operationId": "UitestRunController_scheduleList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队回归调度列表（含 createdBy 显示名/nextRunAt）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/schedule-delete": {
+      "post": {
+        "operationId": "UitestRunController_scheduleDelete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UitestTaskIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "删团队调度（创建者或 owner，越权 403+审计）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/schedule-toggle": {
+      "post": {
+        "operationId": "UitestRunController_scheduleToggle",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScheduleToggleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "启停团队调度（创建者或 owner，越权 403+审计）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/schedule-run-now": {
+      "post": {
+        "operationId": "UitestRunController_scheduleRunNow",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UitestTaskIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "accepted"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "手动触发团队回归批（202 受理，不消耗调度字段）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/case-run": {
+      "post": {
+        "operationId": "UitestRunController_caseRun",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRunDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
+                        }
+                      },
+                      "required": [
+                        "accepted"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "单用例立即跑（member 可，202 受理，caseRun 审计）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/run-list": {
+      "get": {
+        "operationId": "UitestRunController_runList",
+        "parameters": [
+          {
+            "name": "centralCaseId",
+            "required": false,
+            "in": "query",
+            "description": "中心用例 id（缺省=全员 run 面）",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "条数上限（缺省 50，钳 1–200）",
+            "schema": {
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "run 列表（倒序，全员可读，limit 钳 1–200）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/run-get": {
+      "get": {
+        "operationId": "UitestRunController_runGet",
+        "parameters": [
+          {
+            "name": "runId",
+            "required": true,
+            "in": "query",
+            "description": "run id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "run 详情（含步骤快照与步骤结果行）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/run-artifact": {
+      "get": {
+        "operationId": "UitestRunController_runArtifact",
+        "parameters": [
+          {
+            "name": "relPath",
+            "required": true,
+            "in": "query",
+            "description": "数据根相对路径（uitest/runs/ 或 uitest/baselines/ 前缀）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "mime": {
+                          "type": "string"
+                        },
+                        "dataBase64": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "mime",
+                        "dataBase64"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "run 产物图像读（数据根相对路径白名单，逃逸 400）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
     "/permission/listRemembered": {
       "post": {
         "operationId": "PermissionController_listRemembered",
@@ -5908,1731 +8123,6 @@
         "summary": "踢除设备（admin，该设备名可重新申领）",
         "tags": [
           "备份"
-        ]
-      }
-    },
-    "/team/claim-owner": {
-      "post": {
-        "operationId": "TeamController_claimOwner",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/ClaimOwnerDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "memberId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "ak": {
-                          "type": "string",
-                          "description": "成员 AK 明文（不再回显）"
-                        }
-                      },
-                      "required": [
-                        "memberId",
-                        "ak"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "首连 owner 认领（一次性窗口，AK 仅此一次回显）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/join": {
-      "post": {
-        "operationId": "TeamController_join",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/JoinDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "memberId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "ak": {
-                          "type": "string",
-                          "description": "成员 AK 明文（不再回显）"
-                        }
-                      },
-                      "required": [
-                        "memberId",
-                        "ak"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "邀请码激活加入（发 member AK，仅此一次回显）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/info": {
-      "get": {
-        "operationId": "TeamController_info",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "claimed": {
-                          "type": "boolean"
-                        },
-                        "role": {
-                          "type": "string",
-                          "enum": [
-                            "owner",
-                            "member"
-                          ],
-                          "nullable": true,
-                          "description": "仅已认领且请求携有效成员 AK 时携带"
-                        }
-                      },
-                      "required": [
-                        "claimed"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "团队认领态与自身角色（tab 状态机驱动）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/members": {
-      "get": {
-        "operationId": "TeamController_members",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "displayName": {
-                            "type": "string"
-                          },
-                          "role": {
-                            "type": "string",
-                            "enum": [
-                              "owner",
-                              "member"
-                            ]
-                          },
-                          "status": {
-                            "type": "string"
-                          },
-                          "note": {
-                            "type": "string",
-                            "nullable": true
-                          },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "lastSeenAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "nullable": true
-                          }
-                        }
-                      }
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "成员名册（member 可读，无 AK hash 透出）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/activity": {
-      "get": {
-        "operationId": "TeamController_activity",
-        "parameters": [
-          {
-            "name": "limit",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "memberId": {
-                            "type": "string"
-                          },
-                          "action": {
-                            "type": "string"
-                          },
-                          "detail": {
-                            "type": "string",
-                            "nullable": true
-                          },
-                          "createdAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          }
-                        }
-                      }
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "团队活动流（全员可读，倒序；limit 缺省 20 上限 100）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/invites": {
-      "post": {
-        "operationId": "TeamController_createInvite",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateInviteDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "inviteId": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "inviteCode": {
-                          "type": "string",
-                          "description": "邀请码明文（不再回显）"
-                        }
-                      },
-                      "required": [
-                        "inviteId",
-                        "inviteCode"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "签发邀请码（owner-only，明文仅此一次回显）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/invites/revoke": {
-      "post": {
-        "operationId": "TeamController_revokeInvite",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InviteRevokeDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "吊销邀请码（owner-only，幂等）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/members/revoke": {
-      "post": {
-        "operationId": "TeamController_revokeMember",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemberRevokeDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "吊销成员（owner-only，自吊销 409，硬删）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/team/members/rename": {
-      "post": {
-        "operationId": "TeamController_renameMember",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/MemberRenameDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "重命名成员（owner-only）",
-        "tags": [
-          "团队"
-        ]
-      }
-    },
-    "/case-library/publish": {
-      "post": {
-        "operationId": "CaseLibraryController_publish",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseUpsertDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "version": {
-                          "type": "number",
-                          "enum": [
-                            1
-                          ]
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "version"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "发布本地用例到团队（建 v1，casePublish 审计）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/create": {
-      "post": {
-        "operationId": "CaseLibraryController_create",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseUpsertDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "version": {
-                          "type": "number",
-                          "enum": [
-                            1
-                          ]
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "version"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "团队区新建草稿用例（建 v1，caseCreate 审计）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/list": {
-      "get": {
-        "operationId": "CaseLibraryController_list",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "baseUrl": {
-                            "type": "string"
-                          },
-                          "description": {
-                            "type": "string",
-                            "nullable": true
-                          },
-                          "tagsJson": {
-                            "type": "string",
-                            "nullable": true
-                          },
-                          "version": {
-                            "type": "number"
-                          },
-                          "createdBy": {
-                            "type": "string"
-                          },
-                          "lastModifiedBy": {
-                            "type": "string"
-                          },
-                          "lastModifiedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "editing": {
-                            "type": "object",
-                            "nullable": true,
-                            "properties": {
-                              "displayName": {
-                                "type": "string"
-                              },
-                              "since": {
-                                "type": "string",
-                                "format": "date-time"
-                              }
-                            }
-                          },
-                          "credential": {
-                            "type": "object",
-                            "nullable": true,
-                            "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
-                            "properties": {
-                              "ref": {
-                                "type": "string",
-                                "format": "uuid"
-                              },
-                              "version": {
-                                "type": "number"
-                              },
-                              "lastRefreshedAt": {
-                                "type": "string",
-                                "format": "date-time"
-                              }
-                            }
-                          }
-                        }
-                      }
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "中心用例列表（倒序，不含 stepsJson）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/get": {
-      "get": {
-        "operationId": "CaseLibraryController_get",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "query",
-            "description": "中心用例 id（uuid）",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "name": {
-                          "type": "string"
-                        },
-                        "baseUrl": {
-                          "type": "string"
-                        },
-                        "description": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "tagsJson": {
-                          "type": "string",
-                          "nullable": true
-                        },
-                        "version": {
-                          "type": "number"
-                        },
-                        "stepsJson": {
-                          "type": "string"
-                        },
-                        "createdBy": {
-                          "type": "string"
-                        },
-                        "lastModifiedBy": {
-                          "type": "string"
-                        },
-                        "lastModifiedAt": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "editing": {
-                          "type": "object",
-                          "nullable": true,
-                          "properties": {
-                            "displayName": {
-                              "type": "string"
-                            },
-                            "since": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
-                          }
-                        },
-                        "credential": {
-                          "type": "object",
-                          "nullable": true,
-                          "description": "团队凭据元数据（无关联/悬空 null——R83 对齐链）",
-                          "properties": {
-                            "ref": {
-                              "type": "string",
-                              "format": "uuid"
-                            },
-                            "version": {
-                              "type": "number"
-                            },
-                            "lastRefreshedAt": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
-                          }
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "name",
-                        "baseUrl",
-                        "version",
-                        "stepsJson"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "中心用例详情（含 stepsJson，casePull 审计）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/update": {
-      "post": {
-        "operationId": "CaseLibraryController_update",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseUpdateDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "version"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "更新中心用例（乐观锁，败者 409 恰三键 body）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/delete": {
-      "post": {
-        "operationId": "CaseLibraryController_delete",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseDeleteDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "删除中心用例（R65 权限，越权 403）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/versions": {
-      "get": {
-        "operationId": "CaseLibraryController_versions",
-        "parameters": [
-          {
-            "name": "caseId",
-            "required": true,
-            "in": "query",
-            "description": "中心用例 id（uuid）",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "version": {
-                            "type": "number"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "baseUrl": {
-                            "type": "string"
-                          },
-                          "modifiedBy": {
-                            "type": "string"
-                          },
-                          "modifiedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          }
-                        }
-                      }
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "版本历史（倒序，不含 stepsJson）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/rollback": {
-      "post": {
-        "operationId": "CaseLibraryController_rollback",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseRollbackDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "version"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "回滚到目标版本（乐观锁，竞态败者 409）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/lease": {
-      "post": {
-        "operationId": "CaseLibraryController_lease",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseLeaseDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "occupant": {
-                          "type": "object",
-                          "nullable": true,
-                          "properties": {
-                            "displayName": {
-                              "type": "string"
-                            },
-                            "since": {
-                              "type": "string",
-                              "format": "date-time"
-                            }
-                          }
-                        }
-                      },
-                      "required": [
-                        "occupant"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "取软锁（非排他，他人持有时返 occupant）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/lease/heartbeat": {
-      "post": {
-        "operationId": "CaseLibraryController_leaseHeartbeat",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseLeaseDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "软锁心跳续期（仅本人有效租约续期）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/case-library/lease/release": {
-      "post": {
-        "operationId": "CaseLibraryController_leaseRelease",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CaseLeaseDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "释放软锁（仅清本人租约）",
-        "tags": [
-          "团队-中心用例库"
-        ]
-      }
-    },
-    "/vault/list": {
-      "get": {
-        "operationId": "VaultController_list",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "array",
-                      "items": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string",
-                            "format": "uuid"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "version": {
-                            "type": "number"
-                          },
-                          "createdBy": {
-                            "type": "string"
-                          },
-                          "lastModifiedBy": {
-                            "type": "string"
-                          },
-                          "lastModifiedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "lastRefreshedAt": {
-                            "type": "string",
-                            "format": "date-time"
-                          },
-                          "deletedAt": {
-                            "type": "string",
-                            "format": "date-time",
-                            "nullable": true
-                          },
-                          "versions": {
-                            "type": "array",
-                            "items": {
-                              "type": "object"
-                            }
-                          },
-                          "stale": {
-                            "type": "boolean"
-                          },
-                          "byteSize": {
-                            "type": "number"
-                          }
-                        }
-                      }
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "团队凭据列表（元数据面，含软删行/版本链/stale）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/get": {
-      "get": {
-        "operationId": "VaultController_get",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "query",
-            "description": "团队凭据 id（uuid）",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "plaintext": {
-                          "type": "string",
-                          "description": "登录态明文（日志面打码）"
-                        },
-                        "version": {
-                          "type": "number"
-                        },
-                        "lastRefreshedAt": {
-                          "type": "string",
-                          "format": "date-time"
-                        }
-                      },
-                      "required": [
-                        "plaintext",
-                        "version",
-                        "lastRefreshedAt"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/upload": {
-      "post": {
-        "operationId": "VaultController_upload",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VaultUploadDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "id": {
-                          "type": "string",
-                          "format": "uuid"
-                        },
-                        "version": {
-                          "type": "number"
-                        },
-                        "restored": {
-                          "type": "boolean"
-                        }
-                      },
-                      "required": [
-                        "id",
-                        "version",
-                        "restored"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "上传凭据（按名 upsert，隐式恢复 restored=true）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/rollback": {
-      "post": {
-        "operationId": "VaultController_rollback",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VaultRollbackDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "type": "object",
-                      "properties": {
-                        "version": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "version"
-                      ]
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "回滚到目标版本（密文拷贝追加，软删行 404）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/restore": {
-      "post": {
-        "operationId": "VaultController_restore",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VaultIdDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "恢复软删凭据（undelete，任意 member）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/delete": {
-      "post": {
-        "operationId": "VaultController_delete",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VaultIdDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "软删凭据（创建者或 owner，越权 403）",
-        "tags": [
-          "团队-凭据 vault"
-        ]
-      }
-    },
-    "/vault/rename": {
-      "post": {
-        "operationId": "VaultController_rename",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VaultRenameDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object",
-                  "properties": {
-                    "code": {
-                      "type": "string",
-                      "example": "2000"
-                    },
-                    "success": {
-                      "type": "boolean",
-                      "example": true
-                    },
-                    "data": {
-                      "nullable": true,
-                      "description": "无返回体（void）"
-                    },
-                    "message": {
-                      "type": "string",
-                      "example": "success"
-                    }
-                  }
-                }
-              }
-            }
-          }
-        },
-        "summary": "凭据改名（创建者或 owner，撞名 409）",
-        "tags": [
-          "团队-凭据 vault"
         ]
       }
     }
@@ -10403,6 +10893,328 @@
           "since"
         ]
       },
+      "ClaimOwnerDto": {
+        "type": "object",
+        "properties": {
+          "displayName": {
+            "type": "string",
+            "description": "成员显示名（非空，≤64 字符）"
+          }
+        },
+        "required": [
+          "displayName"
+        ]
+      },
+      "JoinDto": {
+        "type": "object",
+        "properties": {
+          "inviteCode": {
+            "type": "string",
+            "description": "邀请码（tsi- 前缀 64 位 hex，明文只回显一次）"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "成员显示名（非空，≤64 字符）"
+          }
+        },
+        "required": [
+          "inviteCode",
+          "displayName"
+        ]
+      },
+      "CreateInviteDto": {
+        "type": "object",
+        "properties": {
+          "maxUses": {
+            "type": "number",
+            "description": "最大使用次数（缺省 1）"
+          },
+          "ttlHours": {
+            "type": "number",
+            "description": "有效期小时数（缺省 24）"
+          }
+        }
+      },
+      "InviteRevokeDto": {
+        "type": "object",
+        "properties": {
+          "inviteId": {
+            "type": "string",
+            "description": "邀请码行 id（uuid）"
+          }
+        },
+        "required": [
+          "inviteId"
+        ]
+      },
+      "MemberRevokeDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "成员行 id（uuid）"
+          }
+        },
+        "required": [
+          "memberId"
+        ]
+      },
+      "MemberRenameDto": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "成员行 id（uuid）"
+          },
+          "displayName": {
+            "type": "string",
+            "description": "新显示名（非空，≤64 字符）"
+          }
+        },
+        "required": [
+          "memberId",
+          "displayName"
+        ]
+      },
+      "CaseUpsertDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "用例名（非空）"
+          },
+          "baseUrl": {
+            "type": "string",
+            "description": "目标站点 base URL（非空）"
+          },
+          "description": {
+            "type": "object",
+            "description": "描述（可缺省/null）"
+          },
+          "stepsJson": {
+            "type": "string",
+            "description": "步骤 JSON 文本（非空）"
+          },
+          "tagsJson": {
+            "type": "object",
+            "description": "标签 JSON 文本（可缺省/null）"
+          },
+          "credentialRef": {
+            "type": "object",
+            "description": "团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）"
+          }
+        },
+        "required": [
+          "name",
+          "baseUrl",
+          "stepsJson"
+        ]
+      },
+      "CasePatchDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CaseUpdateDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "期望版本（乐观锁）"
+          },
+          "patch": {
+            "description": "局部更新载荷",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CasePatchDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "expectedVersion",
+          "patch"
+        ]
+      },
+      "CaseDeleteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "CaseRollbackDto": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          },
+          "targetVersion": {
+            "type": "number",
+            "description": "目标版本号（历史只增，取既有快照）"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "期望版本（乐观锁，竞态败者 409）"
+          }
+        },
+        "required": [
+          "caseId",
+          "targetVersion",
+          "expectedVersion"
+        ]
+      },
+      "CaseLeaseDto": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          }
+        },
+        "required": [
+          "caseId"
+        ]
+      },
+      "VaultUploadDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "凭据名（团队内唯一含软删行——撞名即追版）"
+          },
+          "plaintext": {
+            "type": "string",
+            "description": "登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计）"
+          }
+        },
+        "required": [
+          "name",
+          "plaintext"
+        ]
+      },
+      "VaultRollbackDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          },
+          "targetVersion": {
+            "type": "number",
+            "description": "目标版本号（被截/不存在 → 404）"
+          }
+        },
+        "required": [
+          "id",
+          "targetVersion"
+        ]
+      },
+      "VaultIdDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "VaultRenameDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "团队凭据 id（uuid）"
+          },
+          "name": {
+            "type": "string",
+            "description": "新凭据名（非空）"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ]
+      },
+      "ScheduleCreateDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "调度名（非空）"
+          },
+          "scheduleJson": {
+            "type": "string",
+            "description": "调度配置 JSON 串（ScheduleConfig）"
+          },
+          "centralCaseIds": {
+            "description": "中心用例 id 列表（非空）",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "name",
+          "scheduleJson",
+          "centralCaseIds"
+        ]
+      },
+      "UitestTaskIdDto": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "number",
+            "description": "团队调度任务 id"
+          }
+        },
+        "required": [
+          "taskId"
+        ]
+      },
+      "ScheduleToggleDto": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "number",
+            "description": "团队调度任务 id"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "目标启用态"
+          }
+        },
+        "required": [
+          "taskId",
+          "enabled"
+        ]
+      },
+      "CaseRunDto": {
+        "type": "object",
+        "properties": {
+          "centralCaseId": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          }
+        },
+        "required": [
+          "centralCaseId"
+        ]
+      },
       "PermissionRememberedWireDto": {
         "type": "object",
         "properties": {
@@ -10887,262 +11699,6 @@
             "description": "备注"
           }
         }
-      },
-      "ClaimOwnerDto": {
-        "type": "object",
-        "properties": {
-          "displayName": {
-            "type": "string",
-            "description": "成员显示名（非空，≤64 字符）"
-          }
-        },
-        "required": [
-          "displayName"
-        ]
-      },
-      "JoinDto": {
-        "type": "object",
-        "properties": {
-          "inviteCode": {
-            "type": "string",
-            "description": "邀请码（tsi- 前缀 64 位 hex，明文只回显一次）"
-          },
-          "displayName": {
-            "type": "string",
-            "description": "成员显示名（非空，≤64 字符）"
-          }
-        },
-        "required": [
-          "inviteCode",
-          "displayName"
-        ]
-      },
-      "CreateInviteDto": {
-        "type": "object",
-        "properties": {
-          "maxUses": {
-            "type": "number",
-            "description": "最大使用次数（缺省 1）"
-          },
-          "ttlHours": {
-            "type": "number",
-            "description": "有效期小时数（缺省 24）"
-          }
-        }
-      },
-      "InviteRevokeDto": {
-        "type": "object",
-        "properties": {
-          "inviteId": {
-            "type": "string",
-            "description": "邀请码行 id（uuid）"
-          }
-        },
-        "required": [
-          "inviteId"
-        ]
-      },
-      "MemberRevokeDto": {
-        "type": "object",
-        "properties": {
-          "memberId": {
-            "type": "string",
-            "description": "成员行 id（uuid）"
-          }
-        },
-        "required": [
-          "memberId"
-        ]
-      },
-      "MemberRenameDto": {
-        "type": "object",
-        "properties": {
-          "memberId": {
-            "type": "string",
-            "description": "成员行 id（uuid）"
-          },
-          "displayName": {
-            "type": "string",
-            "description": "新显示名（非空，≤64 字符）"
-          }
-        },
-        "required": [
-          "memberId",
-          "displayName"
-        ]
-      },
-      "CaseUpsertDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "用例名（非空）"
-          },
-          "baseUrl": {
-            "type": "string",
-            "description": "目标站点 base URL（非空）"
-          },
-          "description": {
-            "type": "object",
-            "description": "描述（可缺省/null）"
-          },
-          "stepsJson": {
-            "type": "string",
-            "description": "步骤 JSON 文本（非空）"
-          },
-          "tagsJson": {
-            "type": "object",
-            "description": "标签 JSON 文本（可缺省/null）"
-          },
-          "credentialRef": {
-            "type": "object",
-            "description": "团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）"
-          }
-        },
-        "required": [
-          "name",
-          "baseUrl",
-          "stepsJson"
-        ]
-      },
-      "CasePatchDto": {
-        "type": "object",
-        "properties": {}
-      },
-      "CaseUpdateDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "中心用例 id（uuid）"
-          },
-          "expectedVersion": {
-            "type": "number",
-            "description": "期望版本（乐观锁）"
-          },
-          "patch": {
-            "description": "局部更新载荷",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/CasePatchDto"
-              }
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "expectedVersion",
-          "patch"
-        ]
-      },
-      "CaseDeleteDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "中心用例 id（uuid）"
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "CaseRollbackDto": {
-        "type": "object",
-        "properties": {
-          "caseId": {
-            "type": "string",
-            "description": "中心用例 id（uuid）"
-          },
-          "targetVersion": {
-            "type": "number",
-            "description": "目标版本号（历史只增，取既有快照）"
-          },
-          "expectedVersion": {
-            "type": "number",
-            "description": "期望版本（乐观锁，竞态败者 409）"
-          }
-        },
-        "required": [
-          "caseId",
-          "targetVersion",
-          "expectedVersion"
-        ]
-      },
-      "CaseLeaseDto": {
-        "type": "object",
-        "properties": {
-          "caseId": {
-            "type": "string",
-            "description": "中心用例 id（uuid）"
-          }
-        },
-        "required": [
-          "caseId"
-        ]
-      },
-      "VaultUploadDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "description": "凭据名（团队内唯一含软删行——撞名即追版）"
-          },
-          "plaintext": {
-            "type": "string",
-            "description": "登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计）"
-          }
-        },
-        "required": [
-          "name",
-          "plaintext"
-        ]
-      },
-      "VaultRollbackDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "团队凭据 id（uuid）"
-          },
-          "targetVersion": {
-            "type": "number",
-            "description": "目标版本号（被截/不存在 → 404）"
-          }
-        },
-        "required": [
-          "id",
-          "targetVersion"
-        ]
-      },
-      "VaultIdDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "团队凭据 id（uuid）"
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "VaultRenameDto": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "description": "团队凭据 id（uuid）"
-          },
-          "name": {
-            "type": "string",
-            "description": "新凭据名（非空）"
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ]
       }
     }
   }

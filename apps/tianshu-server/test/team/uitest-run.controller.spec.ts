@@ -1,0 +1,642 @@
+// 四期三线 server 执行（spec 2026-11-29）Task 3：uitest-run 九通道 HTTP
+// e2e——调度面五段（schedule-create member 可建 R89 + schedule-list 含
+// createdBy 显示名/nextRunAt/enabled + delete/toggle/run-now 创建者或
+// owner 403+审计 R89）/运行面四段（case-run 受理 202 {accepted} + 审计
+// caseRun；run-list/run-get 全员可读 R95；run-artifact 白名单 Review
+// Focus 1：runs/baselines 前缀 + resolve 含数据根守卫，逃逸与白名单外
+// 400）/REST automation 面 userId=null 不可见（R98 零回归——团队行不进
+// 既有列表）+ activity 流含 scheduleCreate（TEAM_ACTIVITY_ACTIONS 扩）/
+// CAPABILITIES 含 uitestRun + ENDPOINTS.uitestRun 九键全路径（protocol
+// 单源三上报点自动生效）。真装配照 case-library.controller.spec harness
+// （真实守卫链 + 拦截器 + 过滤器 + 临时库）；执行器替身 provider 覆盖
+// （通道面不起真浏览器供给链——执行语义 T2 spec 已钉）；schedule-run-now
+// 背景批经真实 executeTask 链（graphExecutorRuntime + 批 runtime fake
+// 装配，照 uitest-batch.spec 同款）断言批真跑（automationRun 聚合落行）。
+// 装配面 fake（执行器替身 enqueue 等——无 await 表达式）引出
+// require-await——照 uitest-batch.spec / graph-checkpoint-store.spec 先例
+// 文件级熄灭（本仓既有告警姿态：unsafe-* 仍留 warn）。
+/* eslint-disable @typescript-eslint/require-await */
+import { INestApplication } from '@nestjs/common';
+import * as http from 'node:http';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import request from 'supertest';
+import { CAPABILITIES, ENDPOINTS } from '@tianshu/protocol';
+import { CentralCaseService } from 'src/modules/team/central-case.service';
+import { UitestRunRepository } from 'src/modules/team/uitest-run.repository';
+import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
+import { TeamMemberService } from 'src/modules/team/team-member.service';
+import {
+  installUitestBatchRuntime,
+  resetUitestBatchRuntimeForTest,
+} from 'src/modules/automation/uitest-batch';
+import {
+  installGraphExecutorRuntime,
+  resetGraphExecutorRuntime,
+} from 'src/core/graph/executor-runtime';
+import { LoggerFactory } from 'src/commons/log/logger-factory';
+import { createTestDb, type TestDb } from '../support/test-db';
+import { createTeamTestApp } from './team-test-app';
+
+/** 轮询等待（schedule-run-now 背景批收尾无同步完成面——run 行终态轮询） */
+async function waitFor(
+  assertion: () => boolean | Promise<boolean>,
+  timeoutMs = 5000,
+): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    if (await assertion()) return;
+    if (Date.now() - start > timeoutMs) throw new Error('waitFor 超时');
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
+describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', () => {
+  let db: TestDb;
+  let app: INestApplication;
+  let server: http.Server;
+  let svc: TeamMemberService;
+  let runRepo: UitestRunRepository;
+  let executorEnqueue: jest.Mock;
+  const TOKEN_KEY = 'TIANSHU_TOKEN';
+  const STATIC_TOKEN = 'st-uitest-run-test';
+  let originalToken: string | undefined;
+  // 身份夹具：owner 全量、甲=建调度者、乙=其他 member（权限矩阵两腿）
+  let ownerAk = '';
+  let jiaAk = '';
+  let jiaMemberId = '';
+  let yiAk = '';
+  let yiMemberId = '';
+  const JIA_NAME = '成员甲';
+
+  const bearer = () => ({ Authorization: `Bearer ${STATIC_TOKEN}` });
+
+  /** 成员请求头（静态 token + 成员 AK 双凭证） */
+  const asMember = (ak: string) => ({
+    Authorization: `Bearer ${STATIC_TOKEN}`,
+    'X-Tianshu-Member': ak,
+  });
+
+  /** 建一条团队调度（默认载荷，可覆写），回 {taskId} */
+  const createSchedule = async (
+    ak: string,
+    overrides: Record<string, unknown> = {},
+  ) => {
+    const res = await request(server)
+      .post('/uitest-run/schedule-create')
+      .set(asMember(ak))
+      .send({
+        name: '回归批',
+        scheduleJson: JSON.stringify({
+          mode: 'interval',
+          value: 30,
+          unit: 'minute',
+        }),
+        centralCaseIds: ['case-1', 'case-2'],
+        ...overrides,
+      })
+      .expect(200);
+    return res.body.data as { taskId: number };
+  };
+
+  beforeAll(async () => {
+    originalToken = process.env[TOKEN_KEY];
+    delete process.env[TOKEN_KEY]; // claim 前置校验逐请求读 env——先删后设
+    db = await createTestDb();
+    executorEnqueue = jest.fn();
+    const executorStub = {
+      enqueue: executorEnqueue,
+      runOnce: jest.fn(async () => {
+        throw new Error('替身不执行');
+      }),
+      queueDepth: jest.fn(() => 0),
+    };
+    const booted = await createTeamTestApp(
+      db,
+      [],
+      [{ token: UitestExecutorService, useValue: executorStub }],
+    );
+    app = booted.app;
+    server = booted.server;
+    svc = app.get(TeamMemberService);
+    runRepo = app.get(UitestRunRepository);
+    process.env[TOKEN_KEY] = STATIC_TOKEN;
+    // owner 认领 + 两名普通成员（甲/乙）——AK 明文夹具供 HTTP 双凭证
+    const claimed = await request(server)
+      .post('/team/claim-owner')
+      .set(bearer())
+      .send({ displayName: '站长' })
+      .expect(200);
+    ownerAk = claimed.body.data.ak;
+    jiaAk = (
+      await svc.joinByInvite(
+        (await svc.createInviteCode({})).inviteCode,
+        JIA_NAME,
+      )
+    ).ak;
+    jiaMemberId = (await svc.resolveByAk(jiaAk))!.memberId;
+    yiAk = (
+      await svc.joinByInvite(
+        (await svc.createInviteCode({})).inviteCode,
+        '成员乙',
+      )
+    ).ak;
+    yiMemberId = (await svc.resolveByAk(yiAk))!.memberId;
+  }, 120_000);
+
+  afterAll(async () => {
+    await app.close();
+    app.get(LoggerFactory).closeAll();
+    await db.cleanup();
+    resetGraphExecutorRuntime();
+    resetUitestBatchRuntimeForTest();
+    if (originalToken === undefined) {
+      delete process.env[TOKEN_KEY];
+    } else {
+      process.env[TOKEN_KEY] = originalToken;
+    }
+  });
+
+  describe('POST /uitest-run/schedule-create 与 GET /uitest-run/schedule-list', () => {
+    it('member 可建（R89）：行落 targetKind=uitest + createdByMemberId + userId=null + audit scheduleCreate', async () => {
+      const created = await createSchedule(jiaAk, { name: '冒烟批' });
+      expect(created.taskId).toBeGreaterThan(0);
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: created.taskId },
+      });
+      expect(row).toMatchObject({
+        targetKind: 'uitest',
+        createdByMemberId: jiaMemberId,
+        userId: null,
+        enabled: true,
+        status: 'active',
+        prompt: '',
+      });
+      // 目标快照 + 调度（computeNextRun 首点已算——nextRunAt 非空）
+      expect(JSON.parse(row.uitestTargetJson ?? '{}')).toEqual({
+        centralCaseIds: ['case-1', 'case-2'],
+      });
+      expect(row.nextRunAt).not.toBeNull();
+      // 审计（detail 记 taskId）
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'scheduleCreate', memberId: jiaMemberId },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`taskId=${created.taskId}`);
+    });
+
+    it('非法 scheduleJson → 400（real status——通道面可判）', async () => {
+      await request(server)
+        .post('/uitest-run/schedule-create')
+        .set(asMember(jiaAk))
+        .send({
+          name: '坏调度',
+          scheduleJson: 'not-json',
+          centralCaseIds: ['case-1'],
+        })
+        .expect(400);
+    });
+
+    it('list 含 createdBy 显示名/nextRunAt/enabled/centralCaseIds；owner 与 member 同读', async () => {
+      const created = await createSchedule(jiaAk, { name: '列表批' });
+      for (const ak of [ownerAk, yiAk]) {
+        const res = await request(server)
+          .get('/uitest-run/schedule-list')
+          .set(asMember(ak))
+          .expect(200);
+        const row = (res.body.data as Array<Record<string, unknown>>).find(
+          (t) => t.taskId === created.taskId,
+        );
+        expect(row).toBeTruthy();
+        expect(row).toMatchObject({
+          name: '列表批',
+          enabled: true,
+          createdBy: JIA_NAME,
+          centralCaseIds: ['case-1', 'case-2'],
+        });
+        expect(row!.nextRunAt).toBeTruthy();
+        expect(row!.scheduleText).toBeTruthy();
+      }
+    });
+  });
+
+  describe('权限矩阵：schedule-delete/toggle/run-now（创建者或 owner，R89）', () => {
+    let taskId = 0;
+
+    beforeEach(async () => {
+      taskId = (await createSchedule(jiaAk, { name: '矩阵批' })).taskId;
+    });
+
+    it('他人 member 三写面 → 403（real status）+ forbidden 审计；行不动', async () => {
+      const del = await request(server)
+        .post('/uitest-run/schedule-delete')
+        .set(asMember(yiAk))
+        .send({ taskId })
+        .expect(403);
+      expect(del.body.success).toBe(false);
+      const tog = await request(server)
+        .post('/uitest-run/schedule-toggle')
+        .set(asMember(yiAk))
+        .send({ taskId, enabled: false })
+        .expect(403);
+      expect(tog.body.success).toBe(false);
+      const now = await request(server)
+        .post('/uitest-run/schedule-run-now')
+        .set(asMember(yiAk))
+        .send({ taskId })
+        .expect(403);
+      expect(now.body.success).toBe(false);
+      const forbids = await db.prisma.memberActionLog.findMany({
+        where: { action: 'forbidden' },
+      });
+      expect(forbids.length).toBeGreaterThanOrEqual(3);
+      // 行未被动
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: taskId },
+      });
+      expect(row.enabled).toBe(true);
+    });
+
+    it('owner 全量：delete/toggle/run-now 放行 + 三 action 审计落行', async () => {
+      const tog = await request(server)
+        .post('/uitest-run/schedule-toggle')
+        .set(asMember(ownerAk))
+        .send({ taskId, enabled: false })
+        .expect(200);
+      expect(tog.body.success).toBe(true);
+      const togLog = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'scheduleToggle' },
+      });
+      expect(togLog).toBeTruthy();
+      expect(togLog!.detail).toContain('enabled=false');
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: taskId },
+      });
+      expect(row.enabled).toBe(false);
+      // 重新启用 → status 回 active（toggleTask 镜像）
+      await request(server)
+        .post('/uitest-run/schedule-toggle')
+        .set(asMember(ownerAk))
+        .send({ taskId, enabled: true })
+        .expect(200);
+      const reRow = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: taskId },
+      });
+      expect(reRow.enabled).toBe(true);
+      expect(reRow.status).toBe('active');
+      expect(reRow.statusNote).toBeNull();
+    });
+
+    it('创建者本人放行 + scheduleRunNow 背景批真跑（automationRun 聚合落行）', async () => {
+      // 装配真实批链（graphExecutorRuntime + fake 批 runtime）——
+      // schedule-run-now 经 executeTask → executeUitestTask 背景执行
+      const replayCalls: string[] = [];
+      installGraphExecutorRuntime({
+        db: db.prisma,
+        runs: {
+          createRun: jest.fn(async () => 0),
+          finishRun: jest.fn(async () => {}),
+        },
+      });
+      installUitestBatchRuntime({
+        loadCase: async (id) => ({ id, name: `用例${id}` }),
+        replay: async (_memberId, centralCaseId) => {
+          replayCalls.push(centralCaseId);
+          return {
+            id: `run-${centralCaseId}`,
+            status: 'passed',
+            passedSteps: 2,
+            failedSteps: 0,
+            totalSteps: 2,
+            durationMs: 90,
+          };
+        },
+        audit: async () => {},
+      });
+      const runNowTaskId = (await createSchedule(jiaAk, { name: '立即批' }))
+        .taskId;
+      const res = await request(server)
+        .post('/uitest-run/schedule-run-now')
+        .set(asMember(jiaAk))
+        .send({ taskId: runNowTaskId })
+        .expect(202);
+      expect(res.body.data).toEqual({ accepted: true });
+      await waitFor(async () => {
+        const run = await db.prisma.automationRun.findFirst({
+          where: { taskId: runNowTaskId },
+        });
+        return run !== null && run.uitestResultJson !== null;
+      });
+      const run = await db.prisma.automationRun.findFirstOrThrow({
+        where: { taskId: runNowTaskId },
+      });
+      expect(run.status).toBe('success');
+      const items = JSON.parse(run.uitestResultJson ?? '[]') as Array<{
+        centralCaseId: string;
+      }>;
+      expect(items.map((i) => i.centralCaseId)).toEqual(['case-1', 'case-2']);
+      expect(replayCalls).toEqual(['case-1', 'case-2']);
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'scheduleRunNow' },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`taskId=${runNowTaskId}`);
+      // 手动触发不消耗调度字段（repo.runNow 同口径）
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: runNowTaskId },
+      });
+      expect(row.lastRunAt).toBeNull();
+    }, 15000);
+
+    it('delete 级联 run 行 + scheduleDelete 审计；未知/非 uitest 任务 4040', async () => {
+      // 造一条 prompt 任务（不得被团队通道删除）
+      const promptTask = await db.prisma.automationTask.create({
+        data: {
+          name: 'prompt 任务',
+          prompt: 'p',
+          workspaceId: 0,
+          modelId: 1,
+          scheduleJson: '{"mode":"interval","value":30,"unit":"minute"}',
+          scheduleText: '每 30 分钟',
+          missedPolicy: 'skip',
+          accessMode: 'default',
+          enabled: true,
+          status: 'active',
+          targetKind: 'prompt',
+          userId: 1,
+        },
+      });
+      await request(server)
+        .post('/uitest-run/schedule-delete')
+        .set(asMember(ownerAk))
+        .send({ taskId: promptTask.id })
+        .expect(200)
+        .expect((res) => {
+          // 统一包装 code 4040（团队写面不存在——NotFoundException 不在此翻译）
+          expect(res.body.code).toBe('4040');
+        });
+      expect(
+        await db.prisma.automationTask.findUnique({
+          where: { id: promptTask.id },
+        }),
+      ).not.toBeNull();
+
+      const taskId = (await createSchedule(jiaAk, { name: '删除批' })).taskId;
+      await db.prisma.automationRun.create({
+        data: {
+          taskId,
+          triggerType: 'schedule',
+          status: 'success',
+          startedAt: new Date(),
+          finishedAt: new Date(),
+        },
+      });
+      await request(server)
+        .post('/uitest-run/schedule-delete')
+        .set(asMember(jiaAk))
+        .send({ taskId })
+        .expect(200);
+      expect(
+        await db.prisma.automationTask.findUnique({ where: { id: taskId } }),
+      ).toBeNull();
+      expect(await db.prisma.automationRun.count({ where: { taskId } })).toBe(
+        0,
+      );
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'scheduleDelete' },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`taskId=${taskId}`);
+      // prompt 任务仍在（未被误删）
+      expect(
+        await db.prisma.automationTask.findUnique({
+          where: { id: promptTask.id },
+        }),
+      ).not.toBeNull();
+    });
+  });
+
+  describe('运行面：case-run / run-list / run-get（R95/R100）', () => {
+    let caseId = '';
+
+    beforeAll(async () => {
+      // 造一条中心用例（caseRun 存在性预检用——走 service 直建免 HTTP 往返）
+      const centralCases = app.get(CentralCaseService);
+      caseId = (
+        await centralCases.createCase(
+          {
+            name: '登录流程',
+            baseUrl: 'https://example.com',
+            stepsJson: '[]',
+          },
+          { memberId: jiaMemberId, role: 'member' },
+        )
+      ).id;
+    });
+
+    it('caseRun：member 可（R100）→ 202 {accepted:true} + enqueue 受理 + audit caseRun', async () => {
+      executorEnqueue.mockClear();
+      const res = await request(server)
+        .post('/uitest-run/case-run')
+        .set(asMember(jiaAk))
+        .send({ centralCaseId: caseId })
+        .expect(202);
+      expect(res.body.data).toEqual({ accepted: true });
+      expect(executorEnqueue).toHaveBeenCalledWith({
+        centralCaseId: caseId,
+        triggeredByMemberId: jiaMemberId,
+        triggerType: 'manual',
+      });
+      const log = await db.prisma.memberActionLog.findFirst({
+        where: { action: 'caseRun', memberId: jiaMemberId },
+      });
+      expect(log).toBeTruthy();
+      expect(log!.detail).toContain(`centralCaseId=${caseId}`);
+    });
+
+    it('caseRun 中心不存在 → 统一包装 code 4040（受理前置，不空受理）', async () => {
+      await request(server)
+        .post('/uitest-run/case-run')
+        .set(asMember(yiAk))
+        .send({ centralCaseId: 'no-such-case' })
+        .expect(200)
+        .expect((res) => {
+          expect(res.body.code).toBe('4040');
+        });
+      expect(executorEnqueue).not.toHaveBeenCalledWith({
+        centralCaseId: 'no-such-case',
+        triggeredByMemberId: yiMemberId,
+        triggerType: 'manual',
+      });
+    });
+
+    it('run-list：centralCaseId 过滤 + limit 钳制（缺省 50 上限 200——通道层防守）', async () => {
+      // 造 3 条 run（同用例）
+      for (let i = 0; i < 3; i++) {
+        const { id } = await runRepo.createRun({
+          centralCaseId: caseId,
+          triggerType: i === 0 ? 'manual' : 'schedule',
+          stepsSnapshotJson: '[]',
+          triggeredByMemberId: jiaMemberId,
+        });
+        await runRepo.finishRun(id, {
+          status: 'passed',
+          stepTotal: 2,
+          stepPassed: 2,
+          stepFailed: 0,
+        });
+      }
+      for (const ak of [ownerAk, yiAk]) {
+        const res = await request(server)
+          .get('/uitest-run/run-list')
+          .query({ centralCaseId: caseId })
+          .set(asMember(ak))
+          .expect(200);
+        const rows = res.body.data as Array<Record<string, unknown>>;
+        expect(rows).toHaveLength(3);
+        expect(rows[0]).toMatchObject({
+          centralCaseId: caseId,
+          triggeredBy: JIA_NAME,
+          status: 'passed',
+        });
+      }
+      // limit=2 → 恰 2 行；limit=999 → 钳上限 200 后全量（仅 3 行在库）
+      const limited = await request(server)
+        .get('/uitest-run/run-list')
+        .query({ centralCaseId: caseId, limit: 2 })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(limited.body.data).toHaveLength(2);
+      const clamped = await request(server)
+        .get('/uitest-run/run-list')
+        .query({ centralCaseId: caseId, limit: 999 })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(clamped.body.data).toHaveLength(3);
+    });
+
+    it('run-get：详情含步骤快照与步骤行；未知 id 404（real status）', async () => {
+      const { id } = await runRepo.createRun({
+        centralCaseId: caseId,
+        triggerType: 'manual',
+        stepsSnapshotJson: '[{"kind":"act","action":"goto","url":"/"}]',
+        triggeredByMemberId: jiaMemberId,
+      });
+      await runRepo.appendStep(id, {
+        stepIndex: 0,
+        stepTitle: 'goto',
+        status: 'passed',
+        durationMs: 12,
+      });
+      await runRepo.finishRun(id, {
+        status: 'passed',
+        stepTotal: 1,
+        stepPassed: 1,
+        stepFailed: 0,
+      });
+      const res = await request(server)
+        .get('/uitest-run/run-get')
+        .query({ runId: id })
+        .set(asMember(yiAk))
+        .expect(200);
+      const detail = res.body.data as Record<string, unknown>;
+      expect(detail).toMatchObject({ id, status: 'passed', stepTotal: 1 });
+      expect(detail.stepsSnapshotJson).toContain('goto');
+      expect(detail.steps).toHaveLength(1);
+
+      await request(server)
+        .get('/uitest-run/run-get')
+        .query({ runId: 'no-such-run' })
+        .set(asMember(yiAk))
+        .expect(404);
+    });
+  });
+
+  describe('run-artifact 白名单（Review Focus 1）', () => {
+    it('合法 runs/baselines 前缀 → 200 {mime, dataBase64}；逃逸与白名单外 400；未知文件 404', async () => {
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      const runShot = join(
+        db.dataRoot,
+        'uitest',
+        'runs',
+        'run-9',
+        'step-1.png',
+      );
+      mkdirSync(dirname(runShot), { recursive: true });
+      writeFileSync(runShot, png);
+      const baseline = join(
+        db.dataRoot,
+        'uitest',
+        'baselines',
+        'case-x',
+        'step-2.png',
+      );
+      mkdirSync(dirname(baseline), { recursive: true });
+      writeFileSync(baseline, png);
+
+      const okRuns = await request(server)
+        .get('/uitest-run/run-artifact')
+        .query({ relPath: 'uitest/runs/run-9/step-1.png' })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(okRuns.body.data).toEqual({
+        mime: 'image/png',
+        dataBase64: png.toString('base64'),
+      });
+      const okBaselines = await request(server)
+        .get('/uitest-run/run-artifact')
+        .query({ relPath: 'uitest/baselines/case-x/step-2.png' })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(okBaselines.body.data.mime).toBe('image/png');
+
+      // ../ 逃逸（前缀合法但 resolve 出数据根）→ 400
+      await request(server)
+        .get('/uitest-run/run-artifact')
+        .query({ relPath: 'uitest/runs/../../secret.txt' })
+        .set(asMember(yiAk))
+        .expect(400);
+      // 白名单外前缀 → 400
+      await request(server)
+        .get('/uitest-run/run-artifact')
+        .query({ relPath: 'attachments/a.png' })
+        .set(asMember(yiAk))
+        .expect(400);
+      // 前缀合法但文件不存在 → 404
+      await request(server)
+        .get('/uitest-run/run-artifact')
+        .query({ relPath: 'uitest/runs/none/step-1.png' })
+        .set(asMember(yiAk))
+        .expect(404);
+    });
+  });
+
+  describe('capability 与 activity 流', () => {
+    it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 九键全路径串', () => {
+      expect(CAPABILITIES).toContain('uitestRun');
+      expect(ENDPOINTS.uitestRun).toEqual({
+        scheduleCreate: 'uitest-run/schedule-create',
+        scheduleList: 'uitest-run/schedule-list',
+        scheduleDelete: 'uitest-run/schedule-delete',
+        scheduleToggle: 'uitest-run/schedule-toggle',
+        scheduleRunNow: 'uitest-run/schedule-run-now',
+        caseRun: 'uitest-run/case-run',
+        runList: 'uitest-run/run-list',
+        runGet: 'uitest-run/run-get',
+        runArtifact: 'uitest-run/run-artifact',
+      });
+    });
+
+    it('活动流含 scheduleCreate（TEAM_ACTIVITY_ACTIONS 扩五 action）', async () => {
+      const feed = await svc.listActivity(100);
+      expect(feed.some((a) => a.action === 'scheduleCreate')).toBe(true);
+    });
+
+    it('无成员头 → 401（@TeamFace 强制）', async () => {
+      await request(server)
+        .get('/uitest-run/schedule-list')
+        .set(bearer())
+        .expect(401);
+    });
+  });
+});

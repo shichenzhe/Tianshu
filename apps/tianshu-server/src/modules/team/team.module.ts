@@ -1,6 +1,9 @@
 import { Module, OnModuleInit } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PrismaModule } from 'src/commons/database/prisma.module';
 import { PrismaService } from 'src/commons/database/prisma.service';
+import { tianshuDataRoot } from 'src/commons/config/tianshu-data-root';
+import { resolveDataRoot } from 'src/commons/util/path.util';
 import { TeamMemberService } from './team-member.service';
 import { TeamController } from './team.controller';
 import { CentralCaseService } from './central-case.service';
@@ -8,24 +11,70 @@ import { CaseLibraryController } from './case-library.controller';
 import { VaultService } from './vault.service';
 import { VaultController } from './vault.controller';
 import { getTeamMasterKey } from './vault-key';
+import { UitestRunRepository } from './uitest-run.repository';
+import { UitestExecutorService } from './uitest-executor.service';
+import { UitestRunController } from './uitest-run.controller';
 
 /**
  * 团队成员域（一线团队鉴权 spec 2026-11-28 + 四期二线中心用例库
- * spec 2026-11-28 + 四期四线团队凭据 vault spec 2026-11-29）：
+ * spec 2026-11-28 + 四期四线团队凭据 vault spec 2026-11-29 + 四期三线
+ * server 执行 spec 2026-11-29）：
  * TeamMemberService 数据层与纯逻辑（T1）+ TeamController 通道
  * （claim-owner/join；成员管理面 info/members/invites 等通道 T3 扩展）；
  * CentralCaseService 中心用例库纯逻辑与 CaseLibraryController 通道全集
  * （四期二线 T1/T2——发布/拉取/团队 CRUD 乐观锁/版本回滚/软租约）；
  * VaultService 团队凭据 vault 纯逻辑与 VaultController 通道全集（四期
  * 四线 T1/T2——元数据五直通 + blob 二服务端点，desktop 仅编排直调
- * R77/R82）。exports 供 MemberGuard（app.module 全局注册消费
- * resolveByAk/touchLastSeen/logAction）与后续通道模块消费。
+ * R77/R82）；UitestRunRepository run 台账 + UitestExecutorService 执行器
+ * （四期三线 T1/T2——FIFO 单浏览器重放，dataRoot 经 config 派生工厂装配）
+ * 与 UitestRunController 九通道（四期三线 T3——调度五段/运行四段）。
+ * exports 供 MemberGuard（app.module 全局注册消费 resolveByAk/touchLastSeen/
+ * logAction）与 automation 模块消费（CentralCaseService/UitestExecutorService
+ * ——uitest 批运行时装配）。
  */
 @Module({
   imports: [PrismaModule],
-  controllers: [TeamController, CaseLibraryController, VaultController],
-  providers: [TeamMemberService, CentralCaseService, VaultService],
-  exports: [TeamMemberService],
+  controllers: [
+    TeamController,
+    CaseLibraryController,
+    VaultController,
+    UitestRunController,
+  ],
+  providers: [
+    TeamMemberService,
+    CentralCaseService,
+    VaultService,
+    UitestRunRepository,
+    {
+      // 执行器工厂（dataRoot 非注入类型——config 派生，graph.module 同款）；
+      // deps 缺省（真实供给链 + playwright launch——测试经 overrideProvider
+      // 替换整 provider 或注入 deps 假浏览器）。ConfigService 可选注入
+      // （四线 vault OnModuleInit 预热 spec 以裸 TeamModule 装配——缺席时
+      // dataRoot 走 env > ~/.tianshu-server 缺省链，chat-runner 同源）
+      provide: UitestExecutorService,
+      inject: [
+        UitestRunRepository,
+        CentralCaseService,
+        VaultService,
+        { token: ConfigService, optional: true },
+      ],
+      useFactory: (
+        repo: UitestRunRepository,
+        centralCases: CentralCaseService,
+        vault: VaultService,
+        configService?: ConfigService,
+      ) =>
+        new UitestExecutorService(
+          repo,
+          centralCases,
+          vault,
+          configService
+            ? tianshuDataRoot(configService)
+            : resolveDataRoot('~/.tianshu-server'),
+        ),
+    },
+  ],
+  exports: [TeamMemberService, CentralCaseService, UitestExecutorService],
 })
 export class TeamModule implements OnModuleInit {
   constructor(private readonly prisma: PrismaService) {}

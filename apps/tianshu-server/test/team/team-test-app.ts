@@ -34,12 +34,18 @@ import { type TestDb } from '../support/test-db';
 export async function createTeamTestApp(
   db: TestDb,
   extraModules: Type<any>[] = [],
+  // provider 覆盖（uitest-run.controller.spec：执行器替身——通道面不起真
+  // 浏览器供给链；overrideProvider 同 token 替换整个 provider）
+  overrideProviders: {
+    token: Type<unknown> | string | symbol;
+    useValue: unknown;
+  }[] = [],
 ): Promise<{ app: INestApplication; server: http.Server; logDir: string }> {
   // 日志落临时数据根内（真实 RequestLoggerInterceptor 装配——C1 评审项的
   // 断言面：真实拦截器 + 真实轮转日志文件）
   const logDir = join(db.dataRoot, 'logs');
   mkdirSync(logDir, { recursive: true });
-  const moduleRef = await Test.createTestingModule({
+  const builder = Test.createTestingModule({
     imports: [
       ConfigModule.forRoot({
         isGlobal: true,
@@ -82,10 +88,15 @@ export async function createTeamTestApp(
       { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
       { provide: APP_FILTER, useClass: HttpExceptionFilter },
     ],
-  })
-    .overrideProvider(PrismaService)
-    .useValue(db.prisma)
-    .compile();
+  });
+
+  // Prisma 覆盖 + provider 替换（overrideProvider——模块内 provider 亦可
+  // 替换；根 providers 数组盖不住 import 模块内部 provider 定义）
+  builder.overrideProvider(PrismaService).useValue(db.prisma);
+  for (const override of overrideProviders) {
+    builder.overrideProvider(override.token).useValue(override.useValue);
+  }
+  const moduleRef = await builder.compile();
 
   const app = moduleRef.createNestApplication(new FastifyAdapter());
   // 与 main.ts 同款全局管道：transform + 隐式类型转换（test-app.ts 同款）

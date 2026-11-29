@@ -51,6 +51,7 @@ import type {
 } from '@tianshu/core';
 import { isSsrfHost } from 'src/core/tools/ssrf-hosts';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
+import type { UitestReplaySummary } from '../automation/uitest-batch';
 import { CentralCaseService } from './central-case.service';
 import {
   resolveBrowserSupply,
@@ -282,11 +283,33 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
-   * 单次执行（出队循环内部调用；测试/T3 批面可直接调跳队列——串行性由
-   * 调用方保证）。锁获取（浏览器会话在手）后才 createRun（R97 排队不进
-   * 台账）；404 语义（中心用例不存在）不落行直接上抛。
+   * 单次执行（出队循环内部调用；测试/T3 调度批面可直接调——R97 全局
+   * 单浏览器互斥在本方法内部收口：pump 循环（enqueue 面）与调度批直调
+   * 共用同一把 promise 链锁，任一入口都在链尾等待前序 settle 才起跑，
+   * 浏览器会话互不重叠，批面 bypass 队列数组但同锁串行）。
+   * 锁获取（浏览器会话在手）后才 createRun（R97 排队不进台账）；
+   * 404 语义（中心用例不存在）/凭据解封失败不落行直接上抛（批语义
+   * case_missing/error 判定消费同一异常面）。返回重放摘要（批聚合项
+   * 数据源：TestRun id/终态/步数/墙钟）；上抛路径无摘要（批落 error 项）。
    */
-  async runOnce(req: ExecuteRequest): Promise<void> {
+  runOnce(req: ExecuteRequest): Promise<UitestReplaySummary> {
+    return this.locked(() => this.runOnceLocked(req));
+  }
+
+  /** R97 全局单浏览器互斥（promise 链锁——尾插等待前序 settle；执行异常
+   *  不毒化链：锁引用只吞错续链） */
+  private browserLock: Promise<unknown> = Promise.resolve();
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.browserLock.then(fn, fn);
+    this.browserLock = run.catch(() => undefined);
+    return run;
+  }
+
+  private async runOnceLocked(
+    req: ExecuteRequest,
+  ): Promise<UitestReplaySummary> {
+    const startedAtMs = Date.now();
     // 1) 中心用例 404 语义：不落 run 行，上抛（批语义全缺硬停判定用）
     const kase = await this.centralCases.getCase(req.centralCaseId);
     // 2) 步骤快照解析（内容坏上抛不落行——照桌面 replayCase 先例）
@@ -363,6 +386,15 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
         stepFailed,
         ...(results.error !== undefined ? { errorText: results.error } : {}),
       });
+      // 重放摘要（批聚合项数据源，T3）：id/终态/步数 + runOnce 墙钟
+      return {
+        id,
+        status: results.status,
+        passedSteps: stepPassed,
+        failedSteps: stepFailed,
+        totalSteps: results.outcomes.length,
+        durationMs: Date.now() - startedAtMs,
+      };
     } catch (cause) {
       // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
       // 原因文案不触凭据明文——解封面已隔离）——照桌面 replayCase catch 面

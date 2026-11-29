@@ -61,6 +61,13 @@ import { commandGate } from '../../core/security/command-gate';
 import { fileGate } from '../../core/security/file-gate';
 import { resolveAttachments, defaultResolveDeps } from './resolve-attachments';
 import {
+  parseUitestTarget,
+  runUitestBatch,
+  uitestBatchRuntime,
+  type UitestBatchOutcome,
+  type UitestResultItem,
+} from './uitest-batch';
+import {
   advanceTask,
   collectTools,
   resolveAutomationPermissions,
@@ -193,6 +200,12 @@ export async function executeTask(
   let runId: number | undefined;
   let sessionId: number | undefined;
   try {
+    // uitest 分流（四期三线 R87）：零 LLM 零工作空间——批语义直跑（工作
+    // 空间/模型校验均不适用；workspaceId/modelId 为建面 0 占位）。分支
+    // 先于 workspace 查找，勿动 prompt/graph 既有路径（Review Focus 5）
+    if (task.targetKind === 'uitest') {
+      return await executeUitestTask(task, opts, startedAt);
+    }
     const workspace = await graphExecutorRuntime().db.workspace.findUnique({
       where: { id: task.workspaceId },
     });
@@ -489,7 +502,7 @@ async function streamAndRecord(
   });
   // 定点豁免（GA-T3 graph.repository 同况）：@tianshu file: 包经 symlink 双
   // 路径解析出两份名义 MessageBlock 身份，tsc 判等而 typed-lint 误报
-  // eslint-disable-next-line @typescript-eslint/no-unsafe-argument
+
   const usage = extractUsage(result.blocks);
   // 监控埋点（MO 批；mirror 同位）：automation prompt 任务 usage 提取后
   // fire-and-forget（recordLlmCall 自吞错）
@@ -575,4 +588,99 @@ async function failRun(
     await advanceTask(task, new Date(), 'failed', triggerType, replayAt);
   }
   return 'failed';
+}
+
+/** uitestResultJson 聚合序列化（镜像桌面 64KB 截断——graphTrace 同款上限） */
+const UITEST_RESULT_JSON_LIMIT = 64 * 1024;
+function uitestResultJsonOf(items: UitestResultItem[]): string {
+  return JSON.stringify(items).slice(0, UITEST_RESULT_JSON_LIMIT);
+}
+
+/**
+ * uitest 任务执行（四期三线 spec 2026-11-29，R87——语义镜像桌面
+ * executeUitestTask，真实依赖改走 uitest 批运行时安装面）：解析目标快照
+ * → runUitestBatch 顺序批（loadCase=中心用例 404 归 null、replay=执行器
+ * runOnce schedule 语义并挂 automationRunId、audit=成员审计）→
+ * automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒 null
+ * 无会话，零 LLM）→ 全缺硬停（照 graph_missing 先例：任务 error+
+ * enabled=false，不推进调度——确定性缺陷重试无益防轰炸）+ uitestHardStop
+ * 审计（audit-only action 不进活动流——TEAM_ACTIVITY_ACTIONS 白名单仅
+ * 五通道 action）。run 行由本路径自建自收（batch 纯函数不触库），返回照
+ * executeGraphTask 约定 "success"|"failed"；批前异常（target 解析失败/
+ * 运行时未安装等）走批整体异常路径收尾（uitest_batch_error，照常规失败
+ * 推进调度留给重试扫描）。
+ */
+export async function executeUitestTask(
+  task: AutomationTaskRow,
+  opts: ExecuteTaskOptions,
+  startedAt: number,
+): Promise<'success' | 'failed'> {
+  const runId = (await createRunningRun(task, opts, new Date())).id;
+  const memberId = task.createdByMemberId ?? '';
+  let items: UitestResultItem[] = [];
+  let outcome: UitestBatchOutcome = {
+    status: 'failed',
+    error: 'uitest_batch_error',
+    hardStop: false,
+  };
+  try {
+    const target = parseUitestTarget(task.uitestTargetJson);
+    const batch = await runUitestBatch(
+      {
+        loadCase: (id) => uitestBatchRuntime().loadCase(id),
+        replay: (member, caseId, replayOpts) =>
+          uitestBatchRuntime().replay(member, caseId, replayOpts),
+      },
+      {
+        triggeredByMemberId: memberId,
+        automationRunId: runId,
+        target,
+      },
+    );
+    items = batch.items;
+    outcome = batch.outcome;
+  } catch (cause) {
+    logger.error(`uitest 批执行异常 ${task.id} ${String(cause)}`);
+  }
+  await graphExecutorRuntime().db.automationRun.update({
+    where: { id: runId },
+    data: {
+      status: outcome.status,
+      uitestResultJson: uitestResultJsonOf(items),
+      durationMs: Date.now() - startedAt,
+      error: outcome.error ?? null,
+      finishedAt: new Date(),
+    },
+  });
+  if (outcome.hardStop) {
+    await graphExecutorRuntime().db.automationTask.update({
+      where: { id: task.id },
+      data: {
+        status: 'error',
+        enabled: false,
+        statusNote: 'case_missing_all',
+      },
+    });
+    // 批 error+审计（spec §5「全缺 → 批 error + 审计，不空跑」）：best-
+    // effort 落行（调度上下文无客户端——失败吞错记 warn，MemberGuard
+    // fail-open 同款）
+    await uitestBatchRuntime()
+      .audit(
+        memberId,
+        'uitestHardStop',
+        `taskId=${task.id};error=case_missing_all`,
+      )
+      .catch((e) =>
+        logger.warn(`uitest 硬停审计落行失败 ${task.id} ${String(e)}`),
+      );
+    return 'failed';
+  }
+  await advanceTask(
+    task,
+    new Date(),
+    outcome.status,
+    opts.triggerType,
+    opts.replayAt,
+  );
+  return outcome.status;
 }

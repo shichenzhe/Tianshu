@@ -1348,6 +1348,618 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/team/claim-owner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 首连 owner 认领（一次性窗口，AK 仅此一次回显） */
+        post: operations["TeamController_claimOwner"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 邀请码激活加入（发 member AK，仅此一次回显） */
+        post: operations["TeamController_join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队认领态与自身角色（tab 状态机驱动） */
+        get: operations["TeamController_info"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 成员名册（member 可读，无 AK hash 透出） */
+        get: operations["TeamController_members"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队活动流（全员可读，倒序；limit 缺省 20 上限 100） */
+        get: operations["TeamController_activity"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/invites": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 签发邀请码（owner-only，明文仅此一次回显） */
+        post: operations["TeamController_createInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/invites/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销邀请码（owner-only，幂等） */
+        post: operations["TeamController_revokeInvite"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 吊销成员（owner-only，自吊销 409，硬删） */
+        post: operations["TeamController_revokeMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/team/members/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 重命名成员（owner-only） */
+        post: operations["TeamController_renameMember"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布本地用例到团队（建 v1，casePublish 审计） */
+        post: operations["CaseLibraryController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 团队区新建草稿用例（建 v1，caseCreate 审计） */
+        post: operations["CaseLibraryController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心用例列表（倒序，不含 stepsJson） */
+        get: operations["CaseLibraryController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心用例详情（含 stepsJson，casePull 审计） */
+        get: operations["CaseLibraryController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 更新中心用例（乐观锁，败者 409 恰三键 body） */
+        post: operations["CaseLibraryController_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删除中心用例（R65 权限，越权 403） */
+        post: operations["CaseLibraryController_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 版本历史（倒序，不含 stepsJson） */
+        get: operations["CaseLibraryController_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到目标版本（乐观锁，竞态败者 409） */
+        post: operations["CaseLibraryController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取软锁（非排他，他人持有时返 occupant） */
+        post: operations["CaseLibraryController_lease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 软锁心跳续期（仅本人有效租约续期） */
+        post: operations["CaseLibraryController_leaseHeartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放软锁（仅清本人租约） */
+        post: operations["CaseLibraryController_leaseRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队凭据列表（元数据面，含软删行/版本链/stale） */
+        get: operations["VaultController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计） */
+        get: operations["VaultController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/upload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 上传凭据（按名 upsert，隐式恢复 restored=true） */
+        post: operations["VaultController_upload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到目标版本（密文拷贝追加，软删行 404） */
+        post: operations["VaultController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复软删凭据（undelete，任意 member） */
+        post: operations["VaultController_restore"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 软删凭据（创建者或 owner，越权 403） */
+        post: operations["VaultController_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/vault/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 凭据改名（创建者或 owner，撞名 409） */
+        post: operations["VaultController_rename"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/schedule-create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 建团队回归调度（member 可建，scheduleCreate 审计） */
+        post: operations["UitestRunController_scheduleCreate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/schedule-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 团队回归调度列表（含 createdBy 显示名/nextRunAt） */
+        get: operations["UitestRunController_scheduleList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/schedule-delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删团队调度（创建者或 owner，越权 403+审计） */
+        post: operations["UitestRunController_scheduleDelete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/schedule-toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启停团队调度（创建者或 owner，越权 403+审计） */
+        post: operations["UitestRunController_scheduleToggle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/schedule-run-now": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 手动触发团队回归批（202 受理，不消耗调度字段） */
+        post: operations["UitestRunController_scheduleRunNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/case-run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 单用例立即跑（member 可，202 受理，caseRun 审计） */
+        post: operations["UitestRunController_caseRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/run-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 列表（倒序，全员可读，limit 钳 1–200） */
+        get: operations["UitestRunController_runList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/run-get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 详情（含步骤快照与步骤结果行） */
+        get: operations["UitestRunController_runGet"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/run-artifact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 产物图像读（数据根相对路径白名单，逃逸 400） */
+        get: operations["UitestRunController_runArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/permission/listRemembered": {
         parameters: {
             query?: never;
@@ -1988,465 +2600,6 @@ export interface paths {
         put?: never;
         /** 踢除设备（admin，该设备名可重新申领） */
         post: operations["BackupController_deleteClient"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/claim-owner": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 首连 owner 认领（一次性窗口，AK 仅此一次回显） */
-        post: operations["TeamController_claimOwner"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/join": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 邀请码激活加入（发 member AK，仅此一次回显） */
-        post: operations["TeamController_join"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/info": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 团队认领态与自身角色（tab 状态机驱动） */
-        get: operations["TeamController_info"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/members": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 成员名册（member 可读，无 AK hash 透出） */
-        get: operations["TeamController_members"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/activity": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 团队活动流（全员可读，倒序；limit 缺省 20 上限 100） */
-        get: operations["TeamController_activity"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/invites": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 签发邀请码（owner-only，明文仅此一次回显） */
-        post: operations["TeamController_createInvite"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/invites/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 吊销邀请码（owner-only，幂等） */
-        post: operations["TeamController_revokeInvite"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/members/revoke": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 吊销成员（owner-only，自吊销 409，硬删） */
-        post: operations["TeamController_revokeMember"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/team/members/rename": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 重命名成员（owner-only） */
-        post: operations["TeamController_renameMember"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/publish": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 发布本地用例到团队（建 v1，casePublish 审计） */
-        post: operations["CaseLibraryController_publish"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/create": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 团队区新建草稿用例（建 v1，caseCreate 审计） */
-        post: operations["CaseLibraryController_create"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 中心用例列表（倒序，不含 stepsJson） */
-        get: operations["CaseLibraryController_list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/get": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 中心用例详情（含 stepsJson，casePull 审计） */
-        get: operations["CaseLibraryController_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/update": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 更新中心用例（乐观锁，败者 409 恰三键 body） */
-        post: operations["CaseLibraryController_update"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 删除中心用例（R65 权限，越权 403） */
-        post: operations["CaseLibraryController_delete"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/versions": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 版本历史（倒序，不含 stepsJson） */
-        get: operations["CaseLibraryController_versions"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/rollback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 回滚到目标版本（乐观锁，竞态败者 409） */
-        post: operations["CaseLibraryController_rollback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/lease": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 取软锁（非排他，他人持有时返 occupant） */
-        post: operations["CaseLibraryController_lease"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/lease/heartbeat": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 软锁心跳续期（仅本人有效租约续期） */
-        post: operations["CaseLibraryController_leaseHeartbeat"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/case-library/lease/release": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 释放软锁（仅清本人租约） */
-        post: operations["CaseLibraryController_leaseRelease"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/list": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 团队凭据列表（元数据面，含软删行/版本链/stale） */
-        get: operations["VaultController_list"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/get": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** 团队凭据当前版解封（blob 面——仅编排直调，vaultPull 审计） */
-        get: operations["VaultController_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/upload": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 上传凭据（按名 upsert，隐式恢复 restored=true） */
-        post: operations["VaultController_upload"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/rollback": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 回滚到目标版本（密文拷贝追加，软删行 404） */
-        post: operations["VaultController_rollback"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/restore": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 恢复软删凭据（undelete，任意 member） */
-        post: operations["VaultController_restore"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/delete": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 软删凭据（创建者或 owner，越权 403） */
-        post: operations["VaultController_delete"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/vault/rename": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** 凭据改名（创建者或 owner，撞名 409） */
-        post: operations["VaultController_rename"];
         delete?: never;
         options?: never;
         head?: never;
@@ -3491,6 +3644,119 @@ export interface components {
             /** @description 统计窗口起点（ISO，客户端 7 天窗口） */
             since: string;
         };
+        ClaimOwnerDto: {
+            /** @description 成员显示名（非空，≤64 字符） */
+            displayName: string;
+        };
+        JoinDto: {
+            /** @description 邀请码（tsi- 前缀 64 位 hex，明文只回显一次） */
+            inviteCode: string;
+            /** @description 成员显示名（非空，≤64 字符） */
+            displayName: string;
+        };
+        CreateInviteDto: {
+            /** @description 最大使用次数（缺省 1） */
+            maxUses?: number;
+            /** @description 有效期小时数（缺省 24） */
+            ttlHours?: number;
+        };
+        InviteRevokeDto: {
+            /** @description 邀请码行 id（uuid） */
+            inviteId: string;
+        };
+        MemberRevokeDto: {
+            /** @description 成员行 id（uuid） */
+            memberId: string;
+        };
+        MemberRenameDto: {
+            /** @description 成员行 id（uuid） */
+            memberId: string;
+            /** @description 新显示名（非空，≤64 字符） */
+            displayName: string;
+        };
+        CaseUpsertDto: {
+            /** @description 用例名（非空） */
+            name: string;
+            /** @description 目标站点 base URL（非空） */
+            baseUrl: string;
+            /** @description 描述（可缺省/null） */
+            description?: Record<string, never>;
+            /** @description 步骤 JSON 文本（非空） */
+            stepsJson: string;
+            /** @description 标签 JSON 文本（可缺省/null） */
+            tagsJson?: Record<string, never>;
+            /** @description 团队凭据引用（TeamCredential.id，可缺省——四期四线 R79） */
+            credentialRef?: Record<string, never>;
+        };
+        CasePatchDto: Record<string, never>;
+        CaseUpdateDto: {
+            /** @description 中心用例 id（uuid） */
+            id: string;
+            /** @description 期望版本（乐观锁） */
+            expectedVersion: number;
+            /** @description 局部更新载荷 */
+            patch: components["schemas"]["CasePatchDto"];
+        };
+        CaseDeleteDto: {
+            /** @description 中心用例 id（uuid） */
+            id: string;
+        };
+        CaseRollbackDto: {
+            /** @description 中心用例 id（uuid） */
+            caseId: string;
+            /** @description 目标版本号（历史只增，取既有快照） */
+            targetVersion: number;
+            /** @description 期望版本（乐观锁，竞态败者 409） */
+            expectedVersion: number;
+        };
+        CaseLeaseDto: {
+            /** @description 中心用例 id（uuid） */
+            caseId: string;
+        };
+        VaultUploadDto: {
+            /** @description 凭据名（团队内唯一含软删行——撞名即追版） */
+            name: string;
+            /** @description 登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计） */
+            plaintext: string;
+        };
+        VaultRollbackDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+            /** @description 目标版本号（被截/不存在 → 404） */
+            targetVersion: number;
+        };
+        VaultIdDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+        };
+        VaultRenameDto: {
+            /** @description 团队凭据 id（uuid） */
+            id: string;
+            /** @description 新凭据名（非空） */
+            name: string;
+        };
+        ScheduleCreateDto: {
+            /** @description 调度名（非空） */
+            name: string;
+            /** @description 调度配置 JSON 串（ScheduleConfig） */
+            scheduleJson: string;
+            /** @description 中心用例 id 列表（非空） */
+            centralCaseIds: string[];
+        };
+        UitestTaskIdDto: {
+            /** @description 团队调度任务 id */
+            taskId: number;
+        };
+        ScheduleToggleDto: {
+            /** @description 团队调度任务 id */
+            taskId: number;
+            /** @description 目标启用态 */
+            enabled: boolean;
+        };
+        CaseRunDto: {
+            /** @description 中心用例 id（uuid） */
+            centralCaseId: string;
+        };
         PermissionRememberedWireDto: {
             /** @description 记忆行标识 */
             id: number;
@@ -3663,97 +3929,6 @@ export interface components {
             count?: number;
             /** @description 备注 */
             note?: string;
-        };
-        ClaimOwnerDto: {
-            /** @description 成员显示名（非空，≤64 字符） */
-            displayName: string;
-        };
-        JoinDto: {
-            /** @description 邀请码（tsi- 前缀 64 位 hex，明文只回显一次） */
-            inviteCode: string;
-            /** @description 成员显示名（非空，≤64 字符） */
-            displayName: string;
-        };
-        CreateInviteDto: {
-            /** @description 最大使用次数（缺省 1） */
-            maxUses?: number;
-            /** @description 有效期小时数（缺省 24） */
-            ttlHours?: number;
-        };
-        InviteRevokeDto: {
-            /** @description 邀请码行 id（uuid） */
-            inviteId: string;
-        };
-        MemberRevokeDto: {
-            /** @description 成员行 id（uuid） */
-            memberId: string;
-        };
-        MemberRenameDto: {
-            /** @description 成员行 id（uuid） */
-            memberId: string;
-            /** @description 新显示名（非空，≤64 字符） */
-            displayName: string;
-        };
-        CaseUpsertDto: {
-            /** @description 用例名（非空） */
-            name: string;
-            /** @description 目标站点 base URL（非空） */
-            baseUrl: string;
-            /** @description 描述（可缺省/null） */
-            description?: Record<string, never>;
-            /** @description 步骤 JSON 文本（非空） */
-            stepsJson: string;
-            /** @description 标签 JSON 文本（可缺省/null） */
-            tagsJson?: Record<string, never>;
-            /** @description 团队凭据引用（TeamCredential.id，可缺省——四期四线 R79） */
-            credentialRef?: Record<string, never>;
-        };
-        CasePatchDto: Record<string, never>;
-        CaseUpdateDto: {
-            /** @description 中心用例 id（uuid） */
-            id: string;
-            /** @description 期望版本（乐观锁） */
-            expectedVersion: number;
-            /** @description 局部更新载荷 */
-            patch: components["schemas"]["CasePatchDto"];
-        };
-        CaseDeleteDto: {
-            /** @description 中心用例 id（uuid） */
-            id: string;
-        };
-        CaseRollbackDto: {
-            /** @description 中心用例 id（uuid） */
-            caseId: string;
-            /** @description 目标版本号（历史只增，取既有快照） */
-            targetVersion: number;
-            /** @description 期望版本（乐观锁，竞态败者 409） */
-            expectedVersion: number;
-        };
-        CaseLeaseDto: {
-            /** @description 中心用例 id（uuid） */
-            caseId: string;
-        };
-        VaultUploadDto: {
-            /** @description 凭据名（团队内唯一含软删行——撞名即追版） */
-            name: string;
-            /** @description 登录态 blob 明文（enc:v1 密封落库；明文不入日志/审计） */
-            plaintext: string;
-        };
-        VaultRollbackDto: {
-            /** @description 团队凭据 id（uuid） */
-            id: string;
-            /** @description 目标版本号（被截/不存在 → 404） */
-            targetVersion: number;
-        };
-        VaultIdDto: {
-            /** @description 团队凭据 id（uuid） */
-            id: string;
-        };
-        VaultRenameDto: {
-            /** @description 团队凭据 id（uuid） */
-            id: string;
-            /** @description 新凭据名（非空） */
-            name: string;
         };
     };
     responses: never;
@@ -6197,6 +6372,1267 @@ export interface operations {
             };
         };
     };
+    TeamController_claimOwner: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimOwnerDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            memberId: string;
+                            /** @description 成员 AK 明文（不再回显） */
+                            ak: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JoinDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            memberId: string;
+                            /** @description 成员 AK 明文（不再回显） */
+                            ak: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            claimed: boolean;
+                            /**
+                             * @description 仅已认领且请求携有效成员 AK 时携带
+                             * @enum {string|null}
+                             */
+                            role?: "owner" | "member" | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_members: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            displayName?: string;
+                            /** @enum {string} */
+                            role?: "owner" | "member";
+                            status?: string;
+                            note?: string | null;
+                            /** Format: date-time */
+                            createdAt?: string;
+                            /** Format: date-time */
+                            lastSeenAt?: string | null;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_activity: {
+        parameters: {
+            query: {
+                limit: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            memberId?: string;
+                            action?: string;
+                            detail?: string | null;
+                            /** Format: date-time */
+                            createdAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_createInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateInviteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            inviteId: string;
+                            /** @description 邀请码明文（不再回显） */
+                            inviteCode: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_revokeInvite: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InviteRevokeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_revokeMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRevokeDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    TeamController_renameMember: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemberRenameDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpsertDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {number} */
+                            version: 1;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpsertDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {number} */
+                            version: 1;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            name?: string;
+                            baseUrl?: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            version?: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            editing?: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
+                            credential?: {
+                                /** Format: uuid */
+                                ref?: string;
+                                version?: number;
+                                /** Format: date-time */
+                                lastRefreshedAt?: string;
+                            } | null;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_get: {
+        parameters: {
+            query: {
+                /** @description 中心用例 id（uuid） */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            baseUrl: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            version: number;
+                            stepsJson: string;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            editing?: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
+                            credential?: {
+                                /** Format: uuid */
+                                ref?: string;
+                                version?: number;
+                                /** Format: date-time */
+                                lastRefreshedAt?: string;
+                            } | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseDeleteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_versions: {
+        parameters: {
+            query: {
+                /** @description 中心用例 id（uuid） */
+                caseId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version?: number;
+                            name?: string;
+                            baseUrl?: string;
+                            modifiedBy?: string;
+                            /** Format: date-time */
+                            modifiedAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseRollbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_lease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            occupant: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_leaseHeartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_leaseRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            name?: string;
+                            version?: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            /** Format: date-time */
+                            lastRefreshedAt?: string;
+                            /** Format: date-time */
+                            deletedAt?: string | null;
+                            versions?: Record<string, never>[];
+                            stale?: boolean;
+                            byteSize?: number;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_get: {
+        parameters: {
+            query: {
+                /** @description 团队凭据 id（uuid） */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @description 登录态明文（日志面打码） */
+                            plaintext: string;
+                            version: number;
+                            /** Format: date-time */
+                            lastRefreshedAt: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_upload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultUploadDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            version: number;
+                            restored: boolean;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRollbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_restore: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    VaultController_rename: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VaultRenameDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_scheduleCreate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleCreateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            taskId: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_scheduleList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_scheduleDelete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UitestTaskIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_scheduleToggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduleToggleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_scheduleRunNow: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UitestTaskIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @enum {boolean} */
+                            accepted: true;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_caseRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseRunDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @enum {boolean} */
+                            accepted: true;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_runList: {
+        parameters: {
+            query?: {
+                /** @description 中心用例 id（缺省=全员 run 面） */
+                centralCaseId?: string;
+                /** @description 条数上限（缺省 50，钳 1–200） */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_runGet: {
+        parameters: {
+            query: {
+                /** @description run id（uuid） */
+                runId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_runArtifact: {
+        parameters: {
+            query: {
+                /** @description 数据根相对路径（uitest/runs/ 或 uitest/baselines/ 前缀） */
+                relPath: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            mime: string;
+                            dataBase64: string;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     PermissionController_listRemembered: {
         parameters: {
             query?: never;
@@ -7397,980 +8833,6 @@ export interface operations {
                             /** @example true */
                             removed: boolean;
                         };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_claimOwner: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["ClaimOwnerDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            memberId: string;
-                            /** @description 成员 AK 明文（不再回显） */
-                            ak: string;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_join: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["JoinDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            memberId: string;
-                            /** @description 成员 AK 明文（不再回显） */
-                            ak: string;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_info: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            claimed: boolean;
-                            /**
-                             * @description 仅已认领且请求携有效成员 AK 时携带
-                             * @enum {string|null}
-                             */
-                            role?: "owner" | "member" | null;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_members: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id?: string;
-                            displayName?: string;
-                            /** @enum {string} */
-                            role?: "owner" | "member";
-                            status?: string;
-                            note?: string | null;
-                            /** Format: date-time */
-                            createdAt?: string;
-                            /** Format: date-time */
-                            lastSeenAt?: string | null;
-                        }[];
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_activity: {
-        parameters: {
-            query: {
-                limit: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id?: string;
-                            memberId?: string;
-                            action?: string;
-                            detail?: string | null;
-                            /** Format: date-time */
-                            createdAt?: string;
-                        }[];
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_createInvite: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateInviteDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            inviteId: string;
-                            /** @description 邀请码明文（不再回显） */
-                            inviteCode: string;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_revokeInvite: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InviteRevokeDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_revokeMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemberRevokeDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    TeamController_renameMember: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["MemberRenameDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_publish: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseUpsertDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id: string;
-                            /** @enum {number} */
-                            version: 1;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_create: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseUpsertDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id: string;
-                            /** @enum {number} */
-                            version: 1;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id?: string;
-                            name?: string;
-                            baseUrl?: string;
-                            description?: string | null;
-                            tagsJson?: string | null;
-                            version?: number;
-                            createdBy?: string;
-                            lastModifiedBy?: string;
-                            /** Format: date-time */
-                            lastModifiedAt?: string;
-                            editing?: {
-                                displayName?: string;
-                                /** Format: date-time */
-                                since?: string;
-                            } | null;
-                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
-                            credential?: {
-                                /** Format: uuid */
-                                ref?: string;
-                                version?: number;
-                                /** Format: date-time */
-                                lastRefreshedAt?: string;
-                            } | null;
-                        }[];
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_get: {
-        parameters: {
-            query: {
-                /** @description 中心用例 id（uuid） */
-                id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id: string;
-                            name: string;
-                            baseUrl: string;
-                            description?: string | null;
-                            tagsJson?: string | null;
-                            version: number;
-                            stepsJson: string;
-                            createdBy?: string;
-                            lastModifiedBy?: string;
-                            /** Format: date-time */
-                            lastModifiedAt?: string;
-                            editing?: {
-                                displayName?: string;
-                                /** Format: date-time */
-                                since?: string;
-                            } | null;
-                            /** @description 团队凭据元数据（无关联/悬空 null——R83 对齐链） */
-                            credential?: {
-                                /** Format: uuid */
-                                ref?: string;
-                                version?: number;
-                                /** Format: date-time */
-                                lastRefreshedAt?: string;
-                            } | null;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_update: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseUpdateDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            version: number;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseDeleteDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_versions: {
-        parameters: {
-            query: {
-                /** @description 中心用例 id（uuid） */
-                caseId: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            version?: number;
-                            name?: string;
-                            baseUrl?: string;
-                            modifiedBy?: string;
-                            /** Format: date-time */
-                            modifiedAt?: string;
-                        }[];
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_rollback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseRollbackDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            version: number;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_lease: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseLeaseDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            occupant: {
-                                displayName?: string;
-                                /** Format: date-time */
-                                since?: string;
-                            } | null;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_leaseHeartbeat: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseLeaseDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    CaseLibraryController_leaseRelease: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CaseLeaseDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_list: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id?: string;
-                            name?: string;
-                            version?: number;
-                            createdBy?: string;
-                            lastModifiedBy?: string;
-                            /** Format: date-time */
-                            lastModifiedAt?: string;
-                            /** Format: date-time */
-                            lastRefreshedAt?: string;
-                            /** Format: date-time */
-                            deletedAt?: string | null;
-                            versions?: Record<string, never>[];
-                            stale?: boolean;
-                            byteSize?: number;
-                        }[];
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_get: {
-        parameters: {
-            query: {
-                /** @description 团队凭据 id（uuid） */
-                id: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** @description 登录态明文（日志面打码） */
-                            plaintext: string;
-                            version: number;
-                            /** Format: date-time */
-                            lastRefreshedAt: string;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_upload: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultUploadDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            /** Format: uuid */
-                            id: string;
-                            version: number;
-                            restored: boolean;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_rollback: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultRollbackDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        data?: {
-                            version: number;
-                        };
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_restore: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultIdDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_delete: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultIdDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
-                        /** @example success */
-                        message?: string;
-                    };
-                };
-            };
-        };
-    };
-    VaultController_rename: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["VaultRenameDto"];
-            };
-        };
-        responses: {
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        /** @example 2000 */
-                        code?: string;
-                        /** @example true */
-                        success?: boolean;
-                        /** @description 无返回体（void） */
-                        data?: unknown;
                         /** @example success */
                         message?: string;
                     };

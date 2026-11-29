@@ -40,7 +40,10 @@ const DEFAULT_INVITE_TTL_HOURS = 24;
  *  扩枚举时在此补列即入流。四期二线中心用例库（spec 2026-11-28 §4）扩六：
  *  casePublish/casePull/caseCreate/caseUpdate/caseDelete/caseRollback；
  *  四期四线团队凭据 vault（spec 2026-11-29 §4）扩六：vaultUpload/
- *  vaultRollback/vaultDelete/vaultRestore/vaultRename/vaultPull */
+ *  vaultRollback/vaultDelete/vaultRestore/vaultRename/vaultPull；四期三线
+ *  server 执行（spec 2026-11-29 §4）扩五：scheduleCreate/scheduleDelete/
+ *  scheduleToggle/scheduleRunNow/caseRun（调度/运行通道写面——uitestHardStop
+ *  等系统面审计不在此列不进流） */
 export const TEAM_ACTIVITY_ACTIONS = [
   'claimOwner',
   'join',
@@ -60,6 +63,11 @@ export const TEAM_ACTIVITY_ACTIONS = [
   'vaultRestore',
   'vaultRename',
   'vaultPull',
+  'scheduleCreate',
+  'scheduleDelete',
+  'scheduleToggle',
+  'scheduleRunNow',
+  'caseRun',
 ] as const;
 
 /** sha256 hex 摘要（AK/邀请码库存形态——RaAccessKey 同构，spec R45/R59） */

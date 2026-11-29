@@ -213,7 +213,10 @@ export interface GraphChangedPayload {
  * case-library/* 通道全集（发布/拉取/团队 CRUD/版本回滚/软租约），
  * 控制端据此渲染用例库页「团队」tab；uitest 四期四线团队凭据 vault 批
  * （2026-11-29）增 teamVault——团队凭据 vault/* 通道全集（元数据五直通
- * + blob 二编排直调），控制端据此渲染凭据管理区（R76） */
+ * + blob 二编排直调），控制端据此渲染凭据管理区（R76）；uitest 四期三线
+ * server 执行批（2026-11-29）增 uitestRun——中心用例库 uitest-run/*
+ * 通道全集（调度五段/运行四段），控制端据此渲染团队 tab「调度」「运行」
+ * 两区（R92/R96） */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -237,6 +240,12 @@ export const CAPABILITIES = [
   // blob 二服务端点（upload/get——desktop 仅主进程编排 transport 直调，
   // R77/R82），三上报点 [...] 单源自动携带
   "teamVault",
+  // uitest 四期三线 server 执行批（2026-11-29）：uitest-run/* 通道全集
+  // （R92–R100）——调度五段（scheduleCreate member 可建/delete/toggle/
+  // runNow 创建者或 owner）+ 运行四段（caseRun 单用例立即跑/runList/
+  // runGet/runArtifact 图像读——数据根相对路径白名单 R94），三上报点
+  // [...] 单源自动携带
+  "uitestRun",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
@@ -638,6 +647,25 @@ export const ENDPOINTS = {
     restore: "vault/restore",
     delete: "vault/delete",
     rename: "vault/rename",
+  },
+  // uitest 四期三线 server 执行批（2026-11-29 T3）：uitest-run/* 九段（无头
+  // 端专属团队运行面——桌面被控面无此概念不实现不报；控制端 T5 wire 消费，
+  // 键漂移编译期红）。路径以 tianshu-server uitest-run.controller 实际路由
+  // 为准；GET 读面四段（scheduleList/runList/runGet/runArtifact——
+  // runArtifact 数据根相对路径白名单 R94）+ 写面 POST 五段。scheduleCreate
+  // member 可建（R89）；scheduleDelete/scheduleToggle/scheduleRunNow=
+  // 创建者或 owner；caseRun member 可（受理 202 语义——单用例立即跑，
+  // R100）
+  uitestRun: {
+    scheduleCreate: "uitest-run/schedule-create",
+    scheduleList: "uitest-run/schedule-list",
+    scheduleDelete: "uitest-run/schedule-delete",
+    scheduleToggle: "uitest-run/schedule-toggle",
+    scheduleRunNow: "uitest-run/schedule-run-now",
+    caseRun: "uitest-run/case-run",
+    runList: "uitest-run/run-list",
+    runGet: "uitest-run/run-get",
+    runArtifact: "uitest-run/run-artifact",
   },
 } as const;
 

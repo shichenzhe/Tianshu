@@ -1,5 +1,6 @@
 import {
   ArgumentsHost,
+  BadRequestException,
   Catch,
   ConflictException,
   ExceptionFilter,
@@ -36,8 +37,18 @@ import { ErrorCodeFactory } from 'src/commons/exception/error-code.factory';
  * NotFoundException 在此直出真实 404；其余写面不存在照 team 先例走
  * 统一包装（BusinessException 不在本 @Catch 集，落全局信封 code 4040）。
  * 其余异常类型亦落全局兜底（join 未知码 4040 走统一包装现状）。
+ *
+ * 400 直出扩展（四期三线 server 执行批 2026-11-29，R94/Review Focus 1）：
+ * uitest-run 通道 run-artifact 路径白名单与 schedule-create 调度配置不合法
+ * 抛 BadRequestException——机器可判真实 HTTP 400（逃逸/白名单外/坏调度）；
+ * envelope 字段面同上（code 走 ErrorCodeFactory 兜底）。
  */
-@Catch(ForbiddenException, ConflictException, NotFoundException)
+@Catch(
+  ForbiddenException,
+  ConflictException,
+  NotFoundException,
+  BadRequestException,
+)
 export class TeamStatusFilter implements ExceptionFilter {
   catch(exception: HttpException, host: ArgumentsHost): void {
     const response = host.switchToHttp().getResponse<FastifyReply>();

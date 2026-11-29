@@ -61,13 +61,24 @@ describe("ensureApprovalPendingTable", () => {
     expect(createTable[0]).toContain("messageId INTEGER");
     expect(createTable[0]).toContain("createdAt DATETIME NOT NULL");
     expect(createTable[0]).toContain("UNIQUE (toolCallId)");
-    // 会话维度索引（清理联动按会话删行的主路径）
+    // 会话维度索引（审批消费批 T2 强制输入收编）：单列最左前缀被复合覆盖
+    // ——ensure 改发复合 CREATE + 单列 DROP IF EXISTS（幂等容不在场）
     expect(
       sqls.filter((s) =>
         s.includes(
-          "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)",
+          "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_toolName_argsDigest_idx ON approvalPending (sessionId, toolName, argsDigest)",
         ),
       ),
     ).toHaveLength(1);
+    expect(
+      sqls.filter((s) =>
+        s.includes("DROP INDEX IF EXISTS approvalPending_sessionId_idx"),
+      ),
+    ).toHaveLength(1);
+    expect(
+      sqls.filter((s) =>
+        s.includes("CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx"),
+      ),
+    ).toHaveLength(0);
   });
 });

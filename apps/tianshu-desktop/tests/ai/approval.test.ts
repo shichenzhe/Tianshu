@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { approvalArgsDigest } from "@tianshu/core";
 import {
   ApprovalCoordinator,
   type ApprovalPendingMeta,
@@ -358,5 +359,158 @@ describe("ApprovalCoordinator 落行摘要（审批消费批 Task 1）", () => {
     ).resolves.toBe(true);
     expect(persistence.rows).toHaveLength(0);
     expect(c.pendingCount).toBe(0);
+  });
+});
+
+describe("ApprovalCoordinator 预注入二级键（审批消费批 Task 2）", () => {
+  /** 成员场景锚定参数：同会话同工具同参——二级键三要素对齐 T1 落行摘要 */
+  const ARGS = { command: "git push" };
+  const DIGEST = approvalArgsDigest("bash", ARGS);
+  const memberRequest = (
+    c: ApprovalCoordinator,
+    toolCallId: string,
+    sessionId = 7,
+  ) =>
+    c.request(sessionId, toolCallId, "成员 → bash", undefined, {
+      toolName: "bash",
+      args: ARGS,
+    });
+
+  it("①成员场景二级键命中：中断重跑新 toolCallId 同签名直通不再挂起", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    // 恢复行决议预注入：一级=旧成员 toolCallId，二级=(7, bash, 摘要)
+    c.preseedDecision("old-m1", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    // resume 重跑成员循环生成新 toolCallId——一级必 miss，二级命中直通
+    const p = memberRequest(c, "new-m1");
+    expect(c.pendingCount).toBe(0);
+    expect(persistence.insert).not.toHaveBeenCalled();
+    c.respond("new-m1", true); // RED 排水（GREEN 直通后 settle miss 无害）
+    await expect(p).resolves.toBe(true);
+  });
+
+  it("②主循环一级命中零回归：同 toolCallId 直通；联动清二级（裁定：一级命中即整单消费）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("tc-1", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    // 一级路径零回归：checkpoint 重放同 toolCallId 直通（既有语义不变）
+    await expect(
+      c.request(7, "tc-1", "x", undefined, { toolName: "bash", args: ARGS }),
+    ).resolves.toBe(true);
+    // 联动清二级：同签名新 id 再 request 走正常挂起（不静默放行）
+    const p2 = memberRequest(c, "new-2");
+    expect(c.pendingCount).toBe(1);
+    c.respond("new-2", false);
+    await expect(p2).resolves.toBe(false);
+  });
+
+  it("③二级消费一次即失效：同签名第二个新 id 走正常挂起", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("old-1", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    const first = memberRequest(c, "new-1");
+    expect(c.pendingCount).toBe(0);
+    c.respond("new-1", true); // RED 排水
+    await expect(first).resolves.toBe(true);
+    // 消费后同签名真实调用照常挂起（不静默放行后续调用）
+    const second = memberRequest(c, "new-2");
+    expect(c.pendingCount).toBe(1);
+    c.respond("new-2", false);
+    await expect(second).resolves.toBe(false);
+  });
+
+  it("④voidAll 清二级残留：本会话同签名不再直通；他会话二级不受波及", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("old-a", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    c.preseedDecision("old-b", false, 9, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    expect(c.voidAll(7)).toBe(0); // 恢复行/活流均不在座，仅清预注入
+    // 本会话：二级已清——同签名新 id 挂起
+    const p7 = memberRequest(c, "new-a");
+    expect(c.pendingCount).toBe(1);
+    c.respond("new-a", true);
+    await expect(p7).resolves.toBe(true);
+    // 他会话（9）二级未清：同签名新 id 仍直通 deny
+    const p9 = memberRequest(c, "new-b", 9);
+    expect(c.pendingCount).toBe(0);
+    c.respond("new-b", false); // RED 排水（GREEN 直通后 settle miss 无害）
+    await expect(p9).resolves.toBe(false);
+  });
+
+  it("⑤同签名后决议覆盖先决议：最近意图优先（后到 deny 覆盖先到 approve，测试钉）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("id-a", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    c.preseedDecision("id-b", false, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    // 重放同签名命中后到决议（deny 直通）
+    const p = memberRequest(c, "new-1");
+    expect(c.pendingCount).toBe(0);
+    c.respond("new-1", false); // RED 排水
+    await expect(p).resolves.toBe(false);
+    // 先到决议的一级键已随覆盖删除：旧 id-a 不再直通，照常挂起
+    const stale = c.request(7, "id-a", "x");
+    expect(c.pendingCount).toBe(1);
+    c.respond("id-a", true);
+    await expect(stale).resolves.toBe(true);
+  });
+
+  it("二级命中联动清一级：旧 toolCallId 残留不再直通（消费即整单）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("old-1", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    await expect(memberRequest(c, "new-1")).resolves.toBe(true);
+    // 旧 id（一级键）已随二级消费联动删除：再以旧 id request → 照常挂起
+    const stale = c.request(7, "old-1", "x");
+    expect(c.pendingCount).toBe(1);
+    c.respond("old-1", true);
+    await expect(stale).resolves.toBe(true);
+  });
+
+  it("异参异摘要二级 miss：照常挂起（不静默放行异参调用）", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("old-1", true, 7, {
+      toolName: "bash",
+      argsDigest: DIGEST,
+    });
+    const p = c.request(7, "new-1", "成员 → bash", undefined, {
+      toolName: "bash",
+      args: { command: "rm -rf /tmp/x" }, // 异参 → 异摘要 → 不命中
+    });
+    expect(c.pendingCount).toBe(1);
+    c.respond("new-1", false);
+    await expect(p).resolves.toBe(false);
+  });
+
+  it("恢复行无摘要（argsDigest null/旧行）：仅一级索引，二级不误命中", async () => {
+    const c = new ApprovalCoordinator();
+    c.preseedDecision("old-1", true, 7, {
+      toolName: "bash",
+      argsDigest: null, // T1 前旧行
+    });
+    const p = memberRequest(c, "new-1");
+    expect(c.pendingCount).toBe(1); // 无二级键可用——照常挂起
+    c.respond("new-1", true);
+    await expect(p).resolves.toBe(true);
+    // 一级键不受影响：旧 id 直通（零回归）
+    await expect(c.request(7, "old-1", "x")).resolves.toBe(true);
   });
 });

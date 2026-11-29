@@ -270,11 +270,13 @@ export async function ensureApprovalPendingTable(): Promise<void> {
       "ALTER TABLE approvalPending ADD COLUMN argsDigest TEXT",
     );
   }
+  // 成员决议稳定键查询索引（审批消费批 T1，T2 二级键查表用）：(sessionId,
+  // toolName, argsDigest) 复合。既有 sessionId 单列索引收编（审批消费批 T2
+  // 强制输入）：最左前缀被复合覆盖成对 DROP——IF EXISTS 容新建库（v1 快照
+  // 无 approvalPending，索引均由本 ensure 建，已无单列可拆）与既有库幂等
   await prisma.$executeRawUnsafe(
-    "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)",
+    "DROP INDEX IF EXISTS approvalPending_sessionId_idx",
   );
-  // 成员决议稳定键查询索引（审批消费批 T1，T2 查表用）：(sessionId,
-  // toolName, argsDigest) 复合——既有 sessionId 单列索引保留不动
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_toolName_argsDigest_idx ON approvalPending (sessionId, toolName, argsDigest)",
   );

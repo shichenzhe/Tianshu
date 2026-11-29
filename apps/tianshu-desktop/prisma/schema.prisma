@@ -563,7 +563,8 @@ model approvalPending {
   argsDigest String?
   createdAt  DateTime @default(now())
 
-  @@index([sessionId])
+  // sessionId 单列索引已收编（审批消费批 T2 强制输入）：最左前缀被下方
+  // 复合索引覆盖，存量库经 ensureApprovalPendingTable DROP IF EXISTS 幂等拆除
   @@index([sessionId, toolName, argsDigest])
 }
 

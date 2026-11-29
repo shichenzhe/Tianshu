@@ -151,6 +151,25 @@ describe.skipIf(!Database)(
       expect(row.argsDigest).toBe("a3b28e181957b9ec");
     });
 
+    it("sessionId 单列索引收编（审批消费批 T2 强制输入）：存量库 DROP、不存在时不炸", async () => {
+      // 模拟 T1 后 T2 前存量库：单列索引在场（T1 既有 ensure 行为）
+      realDb.current
+        .prepare(
+          "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)",
+        )
+        .run();
+      expect(indexNames()).toContain("approvalPending_sessionId_idx");
+      await ensureApprovalPendingTable();
+      // 最左前缀被复合覆盖——单列收编拆除、复合保留
+      expect(indexNames()).not.toContain("approvalPending_sessionId_idx");
+      expect(indexNames()).toContain(
+        "approvalPending_sessionId_toolName_argsDigest_idx",
+      );
+      // 索引已不在场时再跑不炸（IF EXISTS 幂等）
+      await expect(ensureApprovalPendingTable()).resolves.toBeUndefined();
+      expect(indexNames()).not.toContain("approvalPending_sessionId_idx");
+    });
+
     it("幂等：二跑零异常、结构不变", async () => {
       await ensureApprovalPendingTable();
       const columnsBefore = columnNames("approvalPending");

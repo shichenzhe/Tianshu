@@ -8,7 +8,9 @@ import { engineOf, overriddenDbUrl, type DbEngine } from './db-url';
  * ensureApprovalPendingTable 逐字同源；schema.prisma 模型保留（新库走
  * 7_approval_pending 增量迁移建表）。须在 ensureDatabase 之后调用。
  * argsDigest 补列/复合索引（审批消费批 Task 1，mirror 同款 pragma 判缺
- * ALTER 惯例——migrate deploy 已升级库走 13_ 迁移，ensure 快路径库走此处）。
+ * ALTER 惯例——migrate deploy 已升级库走 13_ 迁移，ensure 快路径库走此处）；
+ * sessionId 单列索引收编（审批消费批 Task 2 强制输入）迁移走 14_，ensure
+ * 快路径库走此处 DROP IF EXISTS 同款幂等。
  */
 /** 结构最小面：仅需执行原生 DDL（PrismaService / 测试桩同构满足） */
 interface RawExecutor {
@@ -50,11 +52,13 @@ export async function ensureApprovalPendingTable(
       'ALTER TABLE approvalPending ADD COLUMN argsDigest TEXT',
     );
   }
+  // sessionId 单列索引收编（审批消费批 T2 强制输入，mirror 同款）：最左前缀
+  // 被复合索引覆盖成对 DROP IF EXISTS——幂等容新建库（本 ensure 建表路径
+  // 不再建单列）与既有库
   await db.$executeRawUnsafe(
-    'CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)',
+    'DROP INDEX IF EXISTS approvalPending_sessionId_idx',
   );
-  // 成员决议稳定键查询索引（审批消费批 T1，T2 查表用）；既有 sessionId
-  // 单列索引保留不动
+  // 成员决议稳定键查询索引（审批消费批 T1，T2 二级键查表用）
   await db.$executeRawUnsafe(
     'CREATE INDEX IF NOT EXISTS approvalPending_sessionId_toolName_argsDigest_idx ON approvalPending (sessionId, toolName, argsDigest)',
   );

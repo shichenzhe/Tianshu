@@ -94,6 +94,19 @@ interface PendingEntry {
   insertDone: Promise<void> | null;
 }
 
+/** 预注入条目：一级（toolCallId）与二级（签名）双索引共享同一决议对象 */
+interface PreseedEntry {
+  sessionId: number;
+  approved: boolean;
+  /** 一级键（注册 toolCallId）：二级命中联动删除防残留误放行 */
+  toolCallId: string;
+  /**
+   * 二级键 `${toolName}\n${argsDigest}`（挂 preseedsBySignature[sessionId]
+   * 下）；null = 无摘要（T1 前旧行/缺席 args）——仅一级索引
+   */
+  secondaryKey: string | null;
+}
+
 export class ApprovalCoordinator {
   private pending = new Map<string, PendingEntry>();
   /**
@@ -102,12 +115,18 @@ export class ApprovalCoordinator {
    * 预注入泄漏误放行）；原流 checkpoint 重放 pending 工具节点时工具执行
    * 重触发审批（同 toolCallId——源自 checkpoint 内 AIMessage，重放稳定），
    * request 命中即按预注入值立即 resolve（不重挂审批卡与超时定时器）。
-   * 消费一次即失效（同 id 后续真实调用走正常挂起，不静默放行）
+   * 消费一次即失效（同 id 后续真实调用走正常挂起，不静默放行）。
+   * 二级索引（审批消费批 T2，成员决议跨中断）：成员循环嵌在 dispatch 工具
+   * 执行内的独立 runChatStream，不在主 checkpoint 内——resume 重跑成员重新
+   * 生成新 toolCallId，一级必 miss。注册时按 (sessionId, toolName,
+   * argsDigest)（T1 落行摘要）建第二索引，request 一级 miss 查二级——同会话
+   * 同工具同参即命中同语义直通（异参异摘要不命中照常挂起）。一级/二级共享
+   * 单条目：任一命中即整单消费（联动删另一索引，防残留误放行）；同签名后
+   * 决议覆盖先决议（最近用户意图优先，测试钉）
    */
-  private preseeds = new Map<
-    string,
-    { sessionId: number; approved: boolean }
-  >();
+  private preseeds = new Map<string, PreseedEntry>();
+  /** 二级索引：sessionId → (toolName\nargsDigest → 条目)——会话隔离复用 voidAll 口径 */
+  private preseedsBySignature = new Map<number, Map<string, PreseedEntry>>();
   private readonly options?: ApprovalCoordinatorOptions;
 
   constructor(options?: ApprovalCoordinatorOptions) {
@@ -123,14 +142,60 @@ export class ApprovalCoordinator {
    * 登记 (toolCallId → approved)，重放轮 request 命中即直通。仅注册不
    * 校验挂起行在座：T5 行消费仍走 respond→settle 既有单一出口（settle
    * 先删行再回调 onRestoredDecision，预注入注册晚于行消费——二者协同
-   * 而非重叠）；预注入值未消费时由会话轮收尾 voidAll 统一清（不跨轮泄漏）
+   * 而非重叠）；预注入值未消费时由会话轮收尾 voidAll 统一清（不跨轮泄漏）。
+   * secondary（审批消费批 T2）：恢复行 toolName+argsDigest（T1 落行摘要）
+   * 齐备时同建二级索引——成员循环 resume 重跑生成的新 toolCallId 一级
+   * miss，request 落到二级按签名命中同语义直通；摘要缺席仅一级（旧行为）
    */
   preseedDecision(
     toolCallId: string,
     approved: boolean,
     sessionId: number,
+    secondary?: { toolName: string; argsDigest: string | null },
   ): void {
-    this.preseeds.set(toolCallId, { sessionId, approved });
+    const entry: PreseedEntry = {
+      sessionId,
+      approved,
+      toolCallId,
+      secondaryKey: null,
+    };
+    this.preseeds.set(toolCallId, entry);
+    if (!secondary?.toolName || !secondary.argsDigest) {
+      return;
+    }
+    const secondaryKey = `${secondary.toolName}\n${secondary.argsDigest}`;
+    entry.secondaryKey = secondaryKey;
+    const inner = this.innerOf(sessionId);
+    // 同签名覆盖裁定（测试⑤钉）：后决议覆盖先决议——最近用户意图优先；
+    // 被覆盖条目两索引同撤（决议单元原子性：不留半条旧决议直通）
+    const existing = inner.get(secondaryKey);
+    if (existing !== undefined && existing !== entry) {
+      this.removePreseed(existing);
+    }
+    inner.set(secondaryKey, entry);
+  }
+
+  /** 二级索引内层（按会话取，缺席建空） */
+  private innerOf(sessionId: number): Map<string, PreseedEntry> {
+    let inner = this.preseedsBySignature.get(sessionId);
+    if (!inner) {
+      inner = new Map();
+      this.preseedsBySignature.set(sessionId, inner);
+    }
+    return inner;
+  }
+
+  /** 预注入条目移除（守卫式——仅当索引仍指向该条目才删，覆盖竞态防误删） */
+  private removePreseed(entry: PreseedEntry): void {
+    if (this.preseeds.get(entry.toolCallId) === entry) {
+      this.preseeds.delete(entry.toolCallId);
+    }
+    if (entry.secondaryKey !== null) {
+      const inner = this.preseedsBySignature.get(entry.sessionId);
+      if (inner?.get(entry.secondaryKey) === entry) {
+        inner.delete(entry.secondaryKey);
+      }
+    }
   }
 
   /** 重启恢复行列表（chat:status 待审卡渲染用；活流条目不含——横幅由流态渲染） */
@@ -151,12 +216,31 @@ export class ApprovalCoordinator {
     timeoutMs: number = APPROVAL_TIMEOUT_MS,
     context?: ApprovalRequestContext,
   ): Promise<boolean> {
-    // 预注入命中（A2 批 Task 4）：resume 重放轮的审批重触发直通——立即按
-    // 预注入值 resolve，消费一次即失效（不注册挂起、不落行、不挂超时）
+    // 预注入一级命中（A2 批 Task 4）：resume 重放轮的审批重触发直通——立即按
+    // 预注入值 resolve，消费一次即失效（不注册挂起、不落行、不挂超时）；
+    // 联动撤二级（同决议整单消费，防残留误放行——T2）
     const preseeded = this.preseeds.get(toolCallId);
     if (preseeded !== undefined) {
-      this.preseeds.delete(toolCallId);
+      this.removePreseed(preseeded);
       return Promise.resolve(preseeded.approved);
+    }
+    // 摘要就近单算一次（二级查表与落行共用同一值——T1 落行语义不变）
+    const argsDigest =
+      context?.args === undefined
+        ? null
+        : approvalArgsDigest(context?.toolName ?? "", context.args);
+    // 预注入二级命中（审批消费批 T2）：toolCallId 变化（成员循环 resume 重跑
+    // 等不在 checkpoint 内的工具重触发）时按 (sessionId, toolName, argsDigest)
+    // 匹配同决议直通——同语义消费一次即失效；异参异摘要不命中照常挂起
+    if (argsDigest !== null && (context?.toolName ?? "") !== "") {
+      const secondaryKey = `${context?.toolName}\n${argsDigest}`;
+      const bySignature = this.preseedsBySignature
+        .get(sessionId)
+        ?.get(secondaryKey);
+      if (bySignature !== undefined) {
+        this.removePreseed(bySignature);
+        return Promise.resolve(bySignature.approved);
+      }
     }
     const meta: ApprovalPendingMeta = {
       toolCallId,
@@ -165,12 +249,7 @@ export class ApprovalCoordinator {
       toolName: context?.toolName ?? "",
       argSummary,
       messageId: context?.messageId ?? null,
-      // 摘要算入时机=落 approvalPending 行时（非决议时）：预注入命中提前
-      // return 不落行不计摘要；context.args 缺席落 null（旧行为兼容）
-      argsDigest:
-        context?.args === undefined
-          ? null
-          : approvalArgsDigest(context?.toolName ?? "", context.args),
+      argsDigest,
     };
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => this.settle(toolCallId, false), timeoutMs);
@@ -283,6 +362,9 @@ export class ApprovalCoordinator {
         this.preseeds.delete(toolCallId);
       }
     }
+    // 二级索引残留同清（审批消费批 T2）：整会话签名索引一并撤（防未消费
+    // 二级预注入跨轮泄漏误放行）
+    this.preseedsBySignature.delete(sessionId);
     return count;
   }
 }

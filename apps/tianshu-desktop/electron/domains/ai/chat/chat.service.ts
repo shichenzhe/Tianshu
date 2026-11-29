@@ -3388,6 +3388,8 @@ export default class ChatService {
       userId: number | null;
       toolName: string;
       argSummary: string;
+      /** T1 落行摘要（审批消费批 T2 二级键兜底注册用；旧行 null 仅一级） */
+      argsDigest: string | null;
     },
     approved: boolean,
   ): Promise<void> {
@@ -3402,13 +3404,17 @@ export default class ChatService {
         return;
       }
       // 先试 resume 原流：预注入 + null 重入（T5 行消费已由 respond→settle
-      // 完成，预注入只登记重放直通值；未消费残留由轮收尾 voidAll 清）
+      // 完成，预注入只登记重放直通值；未消费残留由轮收尾 voidAll 清）。
+      // 二级键同注册（审批消费批 T2）：成员循环不在主 checkpoint 内——resume
+      // 重跑成员重新生成新 toolCallId，一级 miss 时按 (sessionId, toolName,
+      // argsDigest) 二级命中直通，决议跨中断传递
       const turn = await this.findResumableTurn(session);
       if (turn) {
         this.approvals.preseedDecision(
           meta.toolCallId,
           approved,
           meta.sessionId,
+          { toolName: meta.toolName, argsDigest: meta.argsDigest },
         );
         try {
           await this.resumeTurn(meta.sessionId, turn.turnKey, userId);

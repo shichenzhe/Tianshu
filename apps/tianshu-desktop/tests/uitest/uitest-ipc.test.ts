@@ -223,7 +223,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("十七通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道）", () => {
+  it("十八通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -246,9 +246,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:casePublishToTeam",
         "uitest:casePullFromTeam",
         "uitest:caseSyncFromTeam",
+        "uitest:vaultUploadFromLocal",
       ]),
     );
-    expect(channels).toHaveLength(17);
+    expect(channels).toHaveLength(18);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {

@@ -755,6 +755,32 @@ export function registerServerIpc(
     "server:caseLibraryLeaseRelease",
     remoteHandler(registry, ENDPOINTS.caseLibrary.leaseRelease),
   );
+  // —— 团队凭据 vault 元数据五直通（uitest 四期四线 T3，spec 2026-11-29
+  //    §4）：list 读面 GET + rollback/restore/delete/rename 写面 POST 四
+  //    通道；**upload/get 为 blob 面服务端点不注册渲染层通道**（R77/R82
+  //    ——仅主进程编排 transport 直调：uitest:casePublishToTeam 携带流/
+  //    uitest:vaultUploadFromLocal/拉取同步对齐链，明文只在主进程内存）；
+  //    软删越权 403/撞名 409/读面 404 在被控端直出真状态码，原样透传 ——
+  ipcMain.handle(
+    "server:vaultList",
+    remoteGetHandler(registry, ENDPOINTS.vault.list),
+  );
+  ipcMain.handle(
+    "server:vaultRollback",
+    remoteHandler(registry, ENDPOINTS.vault.rollback),
+  );
+  ipcMain.handle(
+    "server:vaultRestore",
+    remoteHandler(registry, ENDPOINTS.vault.restore),
+  );
+  ipcMain.handle(
+    "server:vaultDelete",
+    remoteHandler(registry, ENDPOINTS.vault.delete),
+  );
+  ipcMain.handle(
+    "server:vaultRename",
+    remoteHandler(registry, ENDPOINTS.vault.rename),
+  );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——
   ipcMain.handle("server:bridgeDecision", (_event, raw) => {

@@ -81,7 +81,7 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
     expect(dirs).toEqual(expected);
   });
 
-  it("credentialRecord 八列全就位（列名序列/kind 默认/lastUsedAt 可空）", () => {
+  it("credentialRecord 九列全就位（列名序列/kind 默认/lastUsedAt 可空；v6 +teamCredentialId 可空）", () => {
     const cols = columnsOf(db, "credentialRecord");
     expect(cols.map((c) => c.name)).toEqual([
       "id",
@@ -92,12 +92,17 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
       "createdAt",
       "updatedAt",
       "lastUsedAt",
+      "teamCredentialId",
     ]);
     const kind = cols.find((c) => c.name === "kind");
     expect(kind?.dflt_value).toBe("'storageState'");
     const lastUsedAt = cols.find((c) => c.name === "lastUsedAt");
     expect(lastUsedAt?.notnull).toBe(0);
     expect(lastUsedAt?.dflt_value).toBeNull();
+    // v6 团队凭据引用列（四期四线 T3）：可空无默认——本地私有凭据行 null
+    const teamCredentialId = cols.find((c) => c.name === "teamCredentialId");
+    expect(teamCredentialId?.notnull).toBe(0);
+    expect(teamCredentialId?.dflt_value).toBeNull();
   });
 
   it("credentialRecord_userId_index 在场；凭据行可插入（lastUsedAt 缺省 NULL）", () => {

@@ -732,7 +732,8 @@ export const CredentialRecordScalarFieldEnum = {
   sealedBlob: 'sealedBlob',
   createdAt: 'createdAt',
   updatedAt: 'updatedAt',
-  lastUsedAt: 'lastUsedAt'
+  lastUsedAt: 'lastUsedAt',
+  teamCredentialId: 'teamCredentialId'
 } as const
 
 export type CredentialRecordScalarFieldEnum = (typeof CredentialRecordScalarFieldEnum)[keyof typeof CredentialRecordScalarFieldEnum]

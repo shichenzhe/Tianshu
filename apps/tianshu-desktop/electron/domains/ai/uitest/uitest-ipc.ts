@@ -64,8 +64,10 @@ import { sanitizeSpecSaveName } from "./spec-save";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
 import {
   resolveStorageState,
+  CREDENTIAL_FIELD,
   type ResolvedStorageState,
 } from "./uitest-storage-state";
+import { sealSecret } from "../../security/secret-field";
 import {
   startScreencast,
   type CdpSessionLike,
@@ -279,6 +281,12 @@ function centralGetPath(centralCaseId: string): string {
   return `${ENDPOINTS.caseLibrary.get}?id=${encodeURIComponent(centralCaseId)}`;
 }
 
+/** 团队凭据 get 端点 query 路径（blob 面服务端点，仅主进程编排直调——
+ *  R77/R82，渲染层无此通道）；id encodeURIComponent 防 query 串注入 */
+function vaultGetPath(teamCredentialId: string): string {
+  return `${ENDPOINTS.vault.get}?id=${encodeURIComponent(teamCredentialId)}`;
+}
+
 /** 中心用例库 remote 信封拆封：success=false / 非协议形状上抛（message
  *  原文透传——编排层不吞不改；409 恰三键载荷信封只在 update/rollback
  *  直通通道出现，由渲染层 CaseLibraryApi 消费）。remote 失败即短路——
@@ -297,6 +305,94 @@ function requireCentralData<T>(
     );
   }
   return wire.data as T;
+}
+
+/** 团队凭据对齐账本（R83 对照值不落库——计划裁定「对齐即时比对，避免
+ *  v6 之外再加列」）：teamCredentialId → 本机最近一次对齐到的中心版本。
+ *  vaultGet 响应版本在 upsert 落库成功后记账；进程重启清零 → 对照值缺失
+ *  一律视为落后走刷新分支（vaultGet 幂等就地刷新，R41 同内容重密封无害
+ *  ——宁冗余一次也不冒陈旧登录态）。跨用户无扰：账本值是团队凭据的版本
+ *  属性，同机多账号持有同一团队凭据时共享同一真值 */
+const alignedTeamVersions = new Map<string, number>();
+
+/** 中心凭据元数据块（R83 caseGet 载荷附带；lastRefreshedAt 不消费——
+ *  对照以 version 单值为准） */
+interface TeamCredentialMeta {
+  ref: string;
+  version: number;
+}
+
+/** 团队凭据对齐（pull/sync 统一「对齐到中心当前版」语义，R83）：
+ * - 已持有且账本对照值一致（已最新）→ 零 vaultGet，仅回本地行 id 供挂接；
+ * - 未持有/对照值缺失（重启）/中心 version 变化 → vaultGet（404=软删/
+ *   竞态 → 跳过保留本地不落半成品）→ vaultList 查团队名（本地行命名=
+ *   团队名，上传对话框缺省名回传同名团队凭据——按名 upsert 不 fork）→
+ *   sealSecret 本机密封（CREDENTIAL_FIELD 不变）→ upsertCredentialFromTeam
+ *   （新建/就地刷新 id 不变照 R41）→ 账本前进；
+ * - vaultGet 失败（非 404）原样上抛——调用方保证此刻本地零写（先远端后
+ *   本地，Review Focus 5「对齐失败不半写」）。
+ * 返回 localCredentialId=对齐产物本地行 id（404 跳过时为既有持有行 id 或
+ * null）；skipped=true 表示凭据面跳过（调用方回传 credentialSkipped 且不
+ * 挂接——不清引用不中断） */
+async function alignTeamCredential(
+  registry: ConnectionRegistry,
+  userId: number,
+  connId: string,
+  meta: TeamCredentialMeta,
+  fallbackName: string,
+): Promise<{ localCredentialId: number | null; skipped: boolean }> {
+  const local = await UitestRepo.getCredentialByTeamId(userId, meta.ref);
+  if (local && alignedTeamVersions.get(meta.ref) === meta.version) {
+    return { localCredentialId: local.id, skipped: false };
+  }
+  const envelope = await registry.request(
+    connId,
+    "GET",
+    vaultGetPath(meta.ref),
+  );
+  if (envelope.status === 404) {
+    // 软删/竞态：跳过+保留本地（不清引用不中断——用例仍可本地重放，R83）
+    return { localCredentialId: local?.id ?? null, skipped: true };
+  }
+  const vault = requireCentralData<{
+    plaintext: string;
+    version: number;
+    lastRefreshedAt: string;
+  }>(envelope, "凭据拉取");
+  const name = await teamCredentialName(
+    registry,
+    connId,
+    meta.ref,
+    fallbackName,
+  );
+  const sealed = await sealSecret(CREDENTIAL_FIELD, vault.plaintext);
+  const upserted = await UitestRepo.upsertCredentialFromTeam(userId, {
+    teamCredentialId: meta.ref,
+    name,
+    sealedBlob: sealed ?? vault.plaintext,
+    version: vault.version,
+  });
+  alignedTeamVersions.set(meta.ref, vault.version);
+  return { localCredentialId: upserted.credentialId, skipped: false };
+}
+
+/** 团队凭据名查取（vaultList 元数据面）：本地团队派生行命名跟随团队名
+ *  （重命名/追版后刷新名）；列表查无此 id（窄竞态）回退「团队凭据（<case
+ *  名>）」占位——vaultGet 刚成功，此分支仅防御性保底 */
+async function teamCredentialName(
+  registry: ConnectionRegistry,
+  connId: string,
+  teamCredentialId: string,
+  fallbackName: string,
+): Promise<string> {
+  const envelope = await registry.request(connId, "GET", ENDPOINTS.vault.list);
+  const items = requireCentralData<Array<{ id: string; name: string }>>(
+    envelope,
+    "凭据列表",
+  );
+  return (
+    items.find((item) => item.id === teamCredentialId)?.name ?? fallbackName
+  );
 }
 
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
@@ -775,27 +871,76 @@ export function registerUitestIpc(
   );
 
   // —— 中心用例库编排三通道（四期 spec 2026-11-28 §3，R61/R62/R67/R68/
-  //    R73）——————————————————————————————————————————————
-  // 拒发前置与载荷收窄全在主进程（R73），凭据/登录态字段永不外发；remote
-  // 失败原样透传且本地不动（先远端后本地）；团队区 CRUD/版本/租约编辑面
-  // 走 server:caseLibrary* 直通通道（server/ipc.ts，publish 无直通——发布
-  // 必经本编排口）
+  //    R73；四期四线 2026-11-29 扩凭据携带与对齐，R77/R83/R85）—————————
+  // 拒发前置与载荷收窄全在主进程（R73）；remote 失败原样透传且本地不动
+  // （先远端后本地）；团队区 CRUD/版本/租约编辑面走 server:caseLibrary*
+  // 直通通道（server/ipc.ts，publish 无直通——发布必经本编排口）
 
-  /** 发布（R61）：getCase → 前置拒发（登录态两源任一在场 → R62/R73；
-   *  空 baseUrl → R62）→ remote POST publish 载荷恰五字段 → attachCentral
-   *  回填 centralId（回填不经 updateCase——patch 白名单无此键且 R69 方向
-   *  相反） */
+  /** 发布（R61/R85 三态）：getCase → 前置拒发（storageStateRelPath 用例
+   *  永久拒发——legacy 登录态不可携带，R85 文案引导重录铸凭据；
+   *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62）→
+   *  携带流（缺省 carry=true）：getCredentialPlaintext 解封 → vault/upload
+   *  上传（名字=teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）
+   *  → publish 载荷 +credentialRef；无凭据用例载荷恰五字段（二线行为零
+   *  diff）→ attachCentral 回填 centralId（回填不经 updateCase——patch
+   *  白名单无此键且 R69 方向相反）。blob 明文只在主进程内存（R77——不落
+   *  渲染层返回值/日志） */
   handleUser(
     "uitest:casePublishToTeam",
-    async (_event, userId, input: { caseId?: unknown; connId?: unknown }) => {
+    async (
+      _event,
+      userId,
+      input: {
+        caseId?: unknown;
+        connId?: unknown;
+        carryCredential?: unknown;
+        teamCredentialName?: unknown;
+      },
+    ) => {
       const caseId = requireIntId(input?.caseId, "caseId");
       const connId = requireNonEmptyString(input?.connId, "connId");
+      if (
+        input?.carryCredential !== undefined &&
+        typeof input.carryCredential !== "boolean"
+      ) {
+        throw new Error("carryCredential 必须为布尔值");
+      }
+      const carry = input?.carryCredential !== false;
+      const teamName = optionalString(
+        input?.teamCredentialName,
+        "teamCredentialName",
+      );
       const row = await UitestRepo.getCase(caseId, userId);
       if (!row) throw new Error("用例不存在或无权访问");
-      if (row.credentialId !== null || row.storageStateRelPath !== null) {
+      if (row.storageStateRelPath !== null) {
+        // R85：legacy 登录态文件不可凭据化携带——永久拒发（carry 与否均拒，
+        // 不调 upload），文案引导重录铸凭据
+        throw new Error("请先重录铸凭据再发布");
+      }
+      if (row.credentialId !== null && !carry) {
+        // R62 维持：不携带登录态的登录态用例不发
         throw new Error("登录态用例待团队凭据线");
       }
       if (!row.baseUrl) throw new Error("请先补 baseUrl");
+      let credentialRef: string | undefined;
+      if (row.credentialId !== null) {
+        const plaintext = await UitestRepo.getCredentialPlaintext(
+          row.credentialId,
+          userId,
+        );
+        if (plaintext === null) {
+          throw new Error("凭据解封失败，请重录后再发布");
+        }
+        const cred = await UitestRepo.getCredential(userId, row.credentialId);
+        const uploaded = requireCentralData<{ id: string; version: number }>(
+          await registry.request(connId, "POST", ENDPOINTS.vault.upload, {
+            name: teamName ?? cred?.name ?? `凭据${row.credentialId}`,
+            plaintext,
+          }),
+          "凭据上传",
+        );
+        credentialRef = uploaded.id;
+      }
       const published = requireCentralData<{ id: string; version: number }>(
         await registry.request(connId, "POST", ENDPOINTS.caseLibrary.publish, {
           name: row.name,
@@ -803,6 +948,7 @@ export function registerUitestIpc(
           description: row.description,
           stepsJson: row.stepsJson,
           tagsJson: row.tagsJson,
+          ...(credentialRef !== undefined ? { credentialRef } : {}),
         }),
         "发布",
       );
@@ -811,9 +957,11 @@ export function registerUitestIpc(
     },
   );
 
-  /** 拉取（R68 幂等双用途）：remote get 全量（query 驱动）→
-   *  upsertCentralCache——本地无该 centralId 行新建缓存行 / 有则刷新五
-   *  字段；凭据引用不随拉取建行（repo 恒 null） */
+  /** 拉取（R68 幂等双用途 + R83 凭据对齐）：remote get 全量 → 凭据对齐
+   *  （vaultGet 失败窗口本地零写——对齐先于落库）→ upsertCentralCache 五
+   *  字段建行/刷新 → 对齐产物挂接（credentialId 补挂，upsertCentralCache
+   *  不动本地字段）；凭据软删 404 → credentialSkipped:true（用例照常落库，
+   *  不挂接不清引用） */
   handleUser(
     "uitest:casePullFromTeam",
     async (
@@ -838,11 +986,25 @@ export function registerUitestIpc(
         description?: string | null;
         stepsJson: string;
         tagsJson?: string | null;
+        credential?: TeamCredentialMeta | null;
       }>(
         await registry.request(connId, "GET", centralGetPath(centralCaseId)),
         "拉取",
       );
-      return UitestRepo.upsertCentralCache(userId, workspaceId, {
+      let aligned: {
+        localCredentialId: number | null;
+        skipped: boolean;
+      } | null = null;
+      if (detail.credential?.ref) {
+        aligned = await alignTeamCredential(
+          registry,
+          userId,
+          connId,
+          detail.credential,
+          `团队凭据（${detail.name}）`,
+        );
+      }
+      const cache = await UitestRepo.upsertCentralCache(userId, workspaceId, {
         centralId: detail.id,
         name: detail.name,
         baseUrl: detail.baseUrl,
@@ -850,13 +1012,26 @@ export function registerUitestIpc(
         stepsJson: detail.stepsJson,
         tagsJson: detail.tagsJson ?? null,
       });
+      if (aligned && !aligned.skipped && aligned.localCredentialId !== null) {
+        await UitestRepo.attachCaseCredential(
+          cache.caseId,
+          userId,
+          aligned.localCredentialId,
+        );
+      }
+      return {
+        caseId: cache.caseId,
+        created: cache.created,
+        ...(aligned?.skipped ? { credentialSkipped: true as const } : {}),
+      };
     },
   );
 
-  /** 同步（R67/R68）：本地行查 centralId（无 → 拒——未关联无同步面）→
-   *  remote get：HTTP 404 = 中心已删 → detachCentral 恢复私有；成功 →
-   *  upsertCentralCache 刷新（查径沿用本地行 workspaceId，行随空间移动
-   *  后仍命中自己）；其余 remote 失败透传不误 detach */
+  /** 同步（R67/R68 + R83 对齐同径）：本地行查 centralId（无 → 拒——未关联
+   *  无同步面）→ remote get：HTTP 404 = 中心已删 → detachCentral 恢复私有；
+   *  成功 → 凭据对齐（同拉取四分支）→ upsertCentralCache 刷新（查径沿用
+   *  本地行 workspaceId，行随空间移动后仍命中自己）→ 挂接；其余 remote
+   *  失败透传不误 detach */
   handleUser(
     "uitest:caseSyncFromTeam",
     async (_event, userId, input: { caseId?: unknown; connId?: unknown }) => {
@@ -881,7 +1056,21 @@ export function registerUitestIpc(
         description?: string | null;
         stepsJson: string;
         tagsJson?: string | null;
+        credential?: TeamCredentialMeta | null;
       }>(envelope, "同步");
+      let aligned: {
+        localCredentialId: number | null;
+        skipped: boolean;
+      } | null = null;
+      if (detail.credential?.ref) {
+        aligned = await alignTeamCredential(
+          registry,
+          userId,
+          connId,
+          detail.credential,
+          `团队凭据（${detail.name}）`,
+        );
+      }
       await UitestRepo.upsertCentralCache(userId, row.workspaceId, {
         centralId: row.centralId,
         name: detail.name,
@@ -890,7 +1079,59 @@ export function registerUitestIpc(
         stepsJson: detail.stepsJson,
         tagsJson: detail.tagsJson ?? null,
       });
-      return { synced: true, detached: false };
+      if (aligned && !aligned.skipped && aligned.localCredentialId !== null) {
+        await UitestRepo.attachCaseCredential(
+          caseId,
+          userId,
+          aligned.localCredentialId,
+        );
+      }
+      return {
+        synced: true,
+        detached: false,
+        ...(aligned?.skipped ? { credentialSkipped: true as const } : {}),
+      };
+    },
+  );
+
+  // —— 团队凭据上传编排（四期四线 T3，R77/R82）————————————————————
+  // 本地凭据选取上传团队 vault：blob 明文只在主进程内存流转（解封 →
+  // transport 直调 vault/upload），invoke 返回值恰 {id, version, restored}
+  // 无 plaintext（Review Focus 1）；渲染层无 vault/upload 直通通道
+
+  handleUser(
+    "uitest:vaultUploadFromLocal",
+    async (
+      _event,
+      userId,
+      input: { localCredentialId?: unknown; name?: unknown; connId?: unknown },
+    ) => {
+      const localCredentialId = requireIntId(
+        input?.localCredentialId,
+        "localCredentialId",
+      );
+      const connId = requireNonEmptyString(input?.connId, "connId");
+      const name = optionalString(input?.name, "name");
+      const cred = await UitestRepo.getCredential(userId, localCredentialId);
+      if (!cred) throw new Error("凭据不存在或无权访问");
+      const plaintext = await UitestRepo.getCredentialPlaintext(
+        localCredentialId,
+        userId,
+      );
+      if (plaintext === null) {
+        throw new Error("凭据解封失败，请重录后再上传");
+      }
+      return requireCentralData<{
+        id: string;
+        version: number;
+        restored: boolean;
+      }>(
+        await registry.request(connId, "POST", ENDPOINTS.vault.upload, {
+          name: name ?? cred.name,
+          plaintext,
+        }),
+        "凭据上传",
+      );
     },
   );
 }

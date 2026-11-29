@@ -846,7 +846,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("99 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("104 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -958,6 +958,11 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:uiNotify",
         "server:uiOpenRoute",
         "server:uiOpenSession",
+        "server:vaultDelete",
+        "server:vaultList",
+        "server:vaultRename",
+        "server:vaultRestore",
+        "server:vaultRollback",
         "server:webhookDisable",
         "server:webhookEnable",
         "server:webhookStatus",
@@ -1453,6 +1458,60 @@ describe("连接成员 AK（memberAk，团队批 T5 R58）", () => {
         (r) => r.path === "/case-library/update",
       );
       expect(JSON.parse(updateWire!.body)).toEqual(updateBody);
+    } finally {
+      await face.kill();
+    }
+  });
+
+  it("server:vault* 五通道接线：GET 一读面 + POST 四写面，路径=ENDPOINTS.vault 逐字（upload/get 不注册——blob 面仅主进程编排直调，R77/R82）", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+        memberAk: "tsm-ak-header",
+      });
+      await untilConnState(registry, "conn-1", "connected");
+      // 只取本轮注册的 handler（跨用例累积防串——caseLibrary 接线同款切片）
+      const callsBefore = vi.mocked(ipcMain.handle).mock.calls.length;
+      registerServerIpc(registry);
+      const handlers = vi.mocked(ipcMain.handle).mock.calls.slice(callsBefore);
+      const invokeChannel = async (channel: string, ...rest: unknown[]) => {
+        const handler = handlers.find((c) => c[0] === channel)?.[1] as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        expect(handler).toBeTruthy();
+        return handler({}, ...rest);
+      };
+      await invokeChannel("server:vaultList", {}, "conn-1");
+      await invokeChannel(
+        "server:vaultRollback",
+        { id: "tv-1", targetVersion: 1 },
+        "conn-1",
+      );
+      await invokeChannel("server:vaultRestore", { id: "tv-1" }, "conn-1");
+      await invokeChannel("server:vaultDelete", { id: "tv-1" }, "conn-1");
+      await invokeChannel(
+        "server:vaultRename",
+        { id: "tv-1", name: "改名" },
+        "conn-1",
+      );
+      expect(face.wireRequests.map((r) => r.path)).toEqual([
+        "/vault/list",
+        "/vault/rollback",
+        "/vault/restore",
+        "/vault/delete",
+        "/vault/rename",
+      ]);
+      // upload/get 反断言：blob 面服务端点不在 ipcMain 注册面
+      expect(
+        handlers.find(
+          ([channel]) =>
+            channel === "server:vaultUpload" || channel === "server:vaultGet",
+        ),
+      ).toBeUndefined();
     } finally {
       await face.kill();
     }

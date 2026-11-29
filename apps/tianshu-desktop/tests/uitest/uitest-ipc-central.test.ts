@@ -231,7 +231,7 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     );
   });
 
-  it("含 credentialId 行拒发（remote 未被调、本地不写）", async () => {
+  it("含 credentialId 行 carry=false 拒发（R62 维持——remote 未被调、本地不写；缺省携带面在 uitest-ipc-vault.test）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ credentialId: 66 }),
     );
@@ -239,13 +239,14 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
       handler("uitest:casePublishToTeam")(undefined, UID, {
         caseId: 5,
         connId: "c1",
+        carryCredential: false,
       }),
     ).rejects.toThrow("登录态用例待团队凭据线");
     expect(remoteRequest).not.toHaveBeenCalled();
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
-  it("含 storageStateRelPath 行拒发（legacy 登录态同不外发，R62 精神）", async () => {
+  it("含 storageStateRelPath 行拒发（R85 永久拒发——legacy 登录态不可携带，文案引导重录铸凭据）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ storageStateRelPath: "uitest/storage-states/legacy.json" }),
     );
@@ -254,7 +255,7 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
         caseId: 5,
         connId: "c1",
       }),
-    ).rejects.toThrow("登录态用例待团队凭据线");
+    ).rejects.toThrow("请先重录铸凭据再发布");
     expect(remoteRequest).not.toHaveBeenCalled();
   });
 

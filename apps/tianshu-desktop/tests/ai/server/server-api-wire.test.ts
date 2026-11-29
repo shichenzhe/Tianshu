@@ -20,6 +20,7 @@ import ServerApi from "../../../src-react/domains/ai/server/api/server.api";
 import CaseLibraryApi, {
   CaseVersionConflictError,
 } from "../../../src-react/domains/ai/uitest/api/case-library.api";
+import VaultApi from "../../../src-react/domains/ai/uitest/api/vault.api";
 import { RemoteRequestError } from "../../../src-react/domains/ai/server/api/server.api";
 
 const OK_ENVELOPE = {
@@ -270,5 +271,118 @@ describe("CaseLibraryApi wire 形状（server:caseLibrary* 十通道）", () => 
     for (const channel of caseLibraryChannels) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
     }
+  });
+});
+
+/** 团队凭据 vault 元数据五直通 wire 形状（uitest 四期四线 T3，spec
+ *  2026-11-29 §4）：VaultApi 五方法 → server:vault* 五通道（connId 末位
+ *  参，照 CaseLibraryApi 形状）。**upload/get 为 blob 面服务端点不注册
+ *  渲染层通道**（R77/R82——仅主进程编排 transport 直调，反断言钉注册
+ *  面；明文只在主进程内存）；业务错信封 → RemoteRequestError（403 越权/
+ *  409 撞名在被控端直出真状态码，控制端原样透传不二次判权）。 */
+describe("VaultApi wire 形状（server:vault* 五直通，upload/get 反断言）", () => {
+  it("list GET {} + connId 末位", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: [
+          {
+            id: "tv-1",
+            name: "团队登录态",
+            version: 2,
+            createdBy: "张三",
+            lastModifiedBy: "李四",
+            lastModifiedAt: "2026-11-29T08:00:00.000Z",
+            lastRefreshedAt: "2026-11-29T08:00:00.000Z",
+            deletedAt: null,
+            versions: [],
+            stale: false,
+            byteSize: 16,
+          },
+        ],
+        message: "success",
+      },
+    });
+    const rows = await VaultApi.list("c1");
+    expect(invokeMock).toHaveBeenLastCalledWith("server:vaultList", {}, "c1");
+    expect(rows[0]).toMatchObject({ id: "tv-1", version: 2 });
+  });
+
+  it("写面四通道：载荷直传 + connId 末位（rollback 携 targetVersion）", async () => {
+    await VaultApi.rollback({ id: "tv-1", targetVersion: 1 }, "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:vaultRollback",
+      { id: "tv-1", targetVersion: 1 },
+      "c1",
+    );
+
+    await VaultApi.restore("tv-1", "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:vaultRestore",
+      { id: "tv-1" },
+      "c1",
+    );
+
+    await VaultApi.delete("tv-1", "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:vaultDelete",
+      { id: "tv-1" },
+      "c1",
+    );
+
+    await VaultApi.rename({ id: "tv-1", name: "改名" }, "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:vaultRename",
+      { id: "tv-1", name: "改名" },
+      "c1",
+    );
+  });
+
+  it("rollback 出参 {version}；业务错信封 → RemoteRequestError（code/message 原文）", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { version: 1 },
+        message: "success",
+      },
+    });
+    await expect(
+      VaultApi.rollback({ id: "tv-1", targetVersion: 1 }, "c1"),
+    ).resolves.toEqual({ version: 1 });
+
+    invokeMock.mockResolvedValue({
+      status: 403,
+      body: {
+        code: "4030",
+        success: false,
+        data: null,
+        message: "仅创建者或 owner",
+      },
+    });
+    const err = await VaultApi.delete("tv-1", "c1").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RemoteRequestError);
+    expect(err).toMatchObject({ code: "4030", message: "仅创建者或 owner" });
+  });
+
+  it("五直通在 invoke 白名单；upload/get 反断言不在注册面（blob 面仅主进程编排）", () => {
+    for (const channel of [
+      "server:vaultList",
+      "server:vaultRollback",
+      "server:vaultRestore",
+      "server:vaultDelete",
+      "server:vaultRename",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+    }
+    // R77/R82：blob 面服务端点不设渲染层通道——注册面出现即泄漏明文面
+    expect(IPC_INVOKE_ALLOWLIST).not.toContain("server:vaultUpload");
+    expect(IPC_INVOKE_ALLOWLIST).not.toContain("server:vaultGet");
   });
 });

@@ -225,6 +225,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:casePublishToTeam",
   "uitest:casePullFromTeam",
   "uitest:caseSyncFromTeam",
+  // 团队凭据上传编排（uitest 四期四线 T3，R77/R82）：本地凭据选取上传团队
+  // vault——blob 明文只在主进程内存（解封→transport 直调），invoke 返回值
+  // 无明文；vault/upload/get 无渲染层直通（blob 面仅主进程编排直调）
+  "uitest:vaultUploadFromLocal",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -533,6 +537,15 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:caseLibraryLease",
   "server:caseLibraryLeaseHeartbeat",
   "server:caseLibraryLeaseRelease",
+  // 团队凭据 vault 元数据五直通（uitest 四期四线 T3）：list 读面 GET +
+  // rollback/restore/delete/rename 写面 POST 四通道透传；**upload/get 为
+  // blob 面服务端点不注册**（R77/R82——仅主进程编排 transport 直调，
+  // 明文只在主进程内存）；403/409/404 在被控端直出真状态码
+  "server:vaultList",
+  "server:vaultRollback",
+  "server:vaultRestore",
+  "server:vaultDelete",
+  "server:vaultRename",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

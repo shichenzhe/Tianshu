@@ -22,6 +22,8 @@ import { isEncryptedField } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
+import { openSecret } from "../../security/secret-field";
+import { CREDENTIAL_FIELD } from "./uitest-storage-state";
 
 export type TestCaseRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCase.findFirst>>
@@ -336,16 +338,17 @@ export default class UitestRepo {
     });
   }
 
-  /** 单条凭据取密封 blob（三期 R40 重放读侧，resolveStorageState 消费）：
-   *  非本人/不存在返回 null（同 getCase 口径不泄露存在性）；解封在
-   *  security 域 openSecret（repo 只存不解） */
+  /** 单条凭据取密封 blob + 名字（三期 R40 重放读侧 / 四期四线上传编排
+   *  缺省团队名）：非本人/不存在返回 null（同 getCase 口径不泄露存在性）；
+   *  解封在 security 域 openSecret（repo 只存不解，getCredentialPlaintext
+   *  单独封装解封面） */
   static async getCredential(
     userId: number,
     id: number,
-  ): Promise<{ sealedBlob: string } | null> {
+  ): Promise<{ name: string; sealedBlob: string } | null> {
     return prisma.credentialRecord.findFirst({
       where: { id, userId },
-      select: { sealedBlob: true },
+      select: { name: true, sealedBlob: true },
     });
   }
 
@@ -395,7 +398,8 @@ export default class UitestRepo {
   /** 凭据列表（R35 面板数据源）：updatedAt 倒序（listCases 先例）；
    *  refCount 按本用户用例的 credentialId 引用计数；encrypted 按
    *  sealedBlob 信封前缀判定（safeStorage 不可用的明文兜底行 false），
-   *  byteSize 为 UTF-8 字节长（内容不回显） */
+   *  byteSize 为 UTF-8 字节长（内容不回显）；teamCredentialId 非空=
+   *  团队派生行（四期四线——面板展示/上传对话框按名回传的出处） */
   static async listCredentials(userId: number): Promise<
     Array<{
       id: number;
@@ -406,6 +410,7 @@ export default class UitestRepo {
       updatedAt: Date;
       lastUsedAt: Date | null;
       refCount: number;
+      teamCredentialId: string | null;
     }>
   > {
     const rows = await prisma.credentialRecord.findMany({
@@ -434,6 +439,7 @@ export default class UitestRepo {
       updatedAt: row.updatedAt,
       lastUsedAt: row.lastUsedAt,
       refCount: refCount.get(row.id) ?? 0,
+      teamCredentialId: row.teamCredentialId,
     }));
   }
 
@@ -465,6 +471,96 @@ export default class UitestRepo {
     if (!owned) {
       throw new Error(`uitest credential ${id} not found`);
     }
+  }
+
+  // —— 团队凭据对齐（四期四线 spec 2026-11-29 §3，编排通道消费）——————
+  // teamCredentialId 非空行=团队派生（v6 列）；对齐版本对照值不落库
+  // （计划裁定——避免 v6 之外再加列）：拉取/同步编排即时比对（进程内存
+  // 记账），repo 只管行的建/刷/查
+
+  /** 团队凭据 upsert（R83 对齐链落库，R41 id 不变语义）：按
+   *  userId+teamCredentialId 查——无则新建团队派生行；有则就地刷新
+   *  sealedBlob/name（id 不变，引用该行的用例下次重放即生效）。version
+   *  仅作调用契约（编排对齐判定即时比对），不落库 */
+  static async upsertCredentialFromTeam(
+    userId: number,
+    input: {
+      teamCredentialId: string;
+      name: string;
+      sealedBlob: string;
+      version: number;
+    },
+  ): Promise<{ credentialId: number; created: boolean }> {
+    const existing = await prisma.credentialRecord.findFirst({
+      where: { userId, teamCredentialId: input.teamCredentialId },
+    });
+    if (!existing) {
+      const row = await prisma.credentialRecord.create({
+        data: {
+          userId,
+          name: input.name,
+          sealedBlob: input.sealedBlob,
+          teamCredentialId: input.teamCredentialId,
+        },
+        select: { id: true },
+      });
+      return { credentialId: row.id, created: true };
+    }
+    await prisma.credentialRecord.update({
+      where: { id: existing.id },
+      data: { sealedBlob: input.sealedBlob, name: input.name },
+    });
+    return { credentialId: existing.id, created: false };
+  }
+
+  /** 按团队凭据 id 查本地持有行（R83 对齐链判定/挂接数据源）：
+   *  未持有返回 null */
+  static async getCredentialByTeamId(
+    userId: number,
+    teamCredentialId: string,
+  ): Promise<{ id: number } | null> {
+    return prisma.credentialRecord.findFirst({
+      where: { userId, teamCredentialId },
+      select: { id: true },
+    });
+  }
+
+  /** 解封取明文（R77 上传编排用——vaultUploadFromLocal/发布携带共用）：
+   *  归属内含（id+userId），非本人/不存在/解封失败一律 null（openSecret
+   *  解密封面；明文只在主进程内存流转，不落日志不入渲染层返回值） */
+  static async getCredentialPlaintext(
+    credentialId: number,
+    userId: number,
+  ): Promise<string | null> {
+    const row = await prisma.credentialRecord.findFirst({
+      where: { id: credentialId, userId },
+      select: { sealedBlob: true },
+    });
+    if (!row) return null;
+    return openSecret(CREDENTIAL_FIELD, row.sealedBlob);
+  }
+
+  /** 用例行凭据引用挂接（upsertCentralCache 之后补挂——upsertCentralCache
+   *  不动 credentialId（本地字段语义），拉取/同步对齐链在建/刷本地凭据行
+   *  后经本方法把本地用例行指向对齐产物；attachCentral 同构薄方法：归属
+   *  校验后直写（不经 updateCase——R69 对已发布行拦编辑方向相反）；幂等
+   *  同值写无害，中心引用换绑（credentialRef 变更）时覆写即跟随） */
+  static async attachCaseCredential(
+    caseId: number,
+    userId: number,
+    credentialId: number,
+  ): Promise<void> {
+    const owned = await prisma.testCase.findFirst({
+      where: { id: caseId, userId },
+      select: { id: true },
+    });
+    if (!owned) {
+      throw new Error(`uitest case ${caseId} not found`);
+    }
+    await prisma.testCase.update({
+      where: { id: caseId },
+      data: { credentialId },
+    });
   }
 
   // —— 中心用例库缓存行（四期 spec 2026-11-28 §3，T4 发布/拉取/同步消费）

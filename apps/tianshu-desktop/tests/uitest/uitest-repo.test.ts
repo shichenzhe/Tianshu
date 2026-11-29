@@ -70,6 +70,13 @@ const logMock = vi.hoisted(() => ({
   error: vi.fn(),
 }));
 vi.mock("../../electron/commons/Log", () => ({ default: logMock }));
+// security 域密封/解封替身（四期四线 T3：getCredentialPlaintext 解封面——
+// 真实现引 electron safeStorage，repo 测试面保持离线）
+const secretFieldMock = vi.hoisted(() => ({
+  sealSecret: vi.fn(async (_field: string, value: string | null) => value),
+  openSecret: vi.fn(async (_field: string, stored: string | null) => stored),
+}));
+vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
 import UitestRepo, {
   type TestCaseRow,
@@ -126,7 +133,7 @@ function makeRunRow(overrides: Partial<TestRunRow> = {}): TestRunRow {
   };
 }
 
-/** 凭据 vault 行（credentialRecord，三期 §4.1） */
+/** 凭据 vault 行（credentialRecord，三期 §4.1；四期四线 +teamCredentialId） */
 function makeCredentialRow(
   overrides: Partial<{
     id: number;
@@ -137,6 +144,7 @@ function makeCredentialRow(
     createdAt: Date;
     updatedAt: Date;
     lastUsedAt: Date | null;
+    teamCredentialId: string | null;
   }> = {},
 ) {
   return {
@@ -148,6 +156,7 @@ function makeCredentialRow(
     createdAt: new Date("2026-11-20T00:00:00Z"),
     updatedAt: new Date("2026-11-21T00:00:00Z"),
     lastUsedAt: null,
+    teamCredentialId: null,
     ...overrides,
   };
 }
@@ -754,6 +763,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         sealedBlob: "plain-secret",
         updatedAt: d1,
         lastUsedAt: null,
+        teamCredentialId: "tv-6",
       }),
     ]);
     prismaStub.testCase.findMany.mockResolvedValue([
@@ -776,6 +786,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         updatedAt: d0,
         lastUsedAt: d1,
         refCount: 2,
+        teamCredentialId: null,
       },
       {
         id: 6,
@@ -786,6 +797,7 @@ describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
         updatedAt: d1,
         lastUsedAt: null,
         refCount: 1,
+        teamCredentialId: "tv-6",
       },
     ]);
     expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
@@ -1185,6 +1197,133 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 1 },
       data: { centralId: "ct-1" },
+    });
+  });
+});
+
+describe("团队凭据对齐 repo（四期四线 T3，spec 2026-11-29 §3）", () => {
+  it("upsertCredentialFromTeam：未持有 → 新建（teamCredentialId 落行、version 不落库——对照值即时比对）created=true", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    prismaStub.credentialRecord.create.mockResolvedValue({ id: 9 });
+    await expect(
+      UitestRepo.upsertCredentialFromTeam(UID, {
+        teamCredentialId: "tv-1",
+        name: "团队登录态",
+        sealedBlob: "enc:v1:SEALED",
+        version: 2,
+      }),
+    ).resolves.toEqual({ credentialId: 9, created: true });
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledWith({
+      where: { userId: UID, teamCredentialId: "tv-1" },
+    });
+    expect(prismaStub.credentialRecord.create).toHaveBeenCalledWith({
+      data: {
+        userId: UID,
+        name: "团队登录态",
+        sealedBlob: "enc:v1:SEALED",
+        teamCredentialId: "tv-1",
+      },
+      select: { id: true },
+    });
+  });
+
+  it("upsertCredentialFromTeam：已持有 → 就地刷新 sealedBlob/name（id 不变照 R41、version 不落库）created=false", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(
+      makeCredentialRow({ id: 5, teamCredentialId: "tv-1" }),
+    );
+    await expect(
+      UitestRepo.upsertCredentialFromTeam(UID, {
+        teamCredentialId: "tv-1",
+        name: "团队登录态改名",
+        sealedBlob: "enc:v1:NEW",
+        version: 3,
+      }),
+    ).resolves.toEqual({ credentialId: 5, created: false });
+    expect(prismaStub.credentialRecord.create).not.toHaveBeenCalled();
+    expect(prismaStub.credentialRecord.update).toHaveBeenCalledWith({
+      where: { id: 5 },
+      data: { sealedBlob: "enc:v1:NEW", name: "团队登录态改名" },
+    });
+  });
+
+  it("getCredentialPlaintext：行在场 → openSecret 解封回明文；非本人/不存在 → null 不泄露存在性；解封失败 → null", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce({
+      sealedBlob: "enc:v1:AAAA",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce('{"cookies":[]}');
+    await expect(UitestRepo.getCredentialPlaintext(5, UID)).resolves.toBe(
+      '{"cookies":[]}',
+    );
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { sealedBlob: true },
+    });
+
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      UitestRepo.getCredentialPlaintext(99, UID),
+    ).resolves.toBeNull();
+
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce({
+      sealedBlob: "enc:v1:AAAA",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(null);
+    await expect(UitestRepo.getCredentialPlaintext(5, UID)).resolves.toBeNull();
+  });
+
+  it("getCredentialByTeamId：按 userId+teamCredentialId 查 {id}；无 → null", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce({ id: 5 });
+    await expect(
+      UitestRepo.getCredentialByTeamId(UID, "tv-1"),
+    ).resolves.toEqual({ id: 5 });
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledWith({
+      where: { userId: UID, teamCredentialId: "tv-1" },
+      select: { id: true },
+    });
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      UitestRepo.getCredentialByTeamId(UID, "tv-x"),
+    ).resolves.toBeNull();
+  });
+
+  it("attachCaseCredential：归属校验后回填 credentialId（upsertCentralCache 之后补挂，upsertCentralCache 不动 credentialId 语义不变）；他人/不存在 → throw", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValueOnce(
+      makeCaseRow({ id: 1, centralId: "ct-1" }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ id: 1, credentialId: 9 }),
+    );
+    await expect(
+      UitestRepo.attachCaseCredential(1, UID, 9),
+    ).resolves.toBeUndefined();
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: UID },
+      select: { id: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { credentialId: 9 },
+    });
+
+    prismaStub.testCase.findFirst.mockResolvedValueOnce(null);
+    await expect(UitestRepo.attachCaseCredential(99, UID, 9)).rejects.toThrow(
+      "uitest case 99 not found",
+    );
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("getCredential：select 带 name（上传编排缺省团队名数据源）与 sealedBlob", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValueOnce({
+      name: "后台登录态",
+      sealedBlob: "enc:v1:AAAA",
+    });
+    await expect(UitestRepo.getCredential(UID, 5)).resolves.toEqual({
+      name: "后台登录态",
+      sealedBlob: "enc:v1:AAAA",
+    });
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+      select: { name: true, sealedBlob: true },
     });
   });
 });

@@ -51,6 +51,13 @@ const v5SqlText = readFileSync(
   ),
   "utf8",
 );
+const v6SqlText = readFileSync(
+  path.resolve(
+    __dirname,
+    "../../electron/infrastructure/script/v6/upgrade-table.sql",
+  ),
+  "utf8",
+);
 
 /** prisma 标量类型 → v2 SQL 列类型（v2 文件实际方言） */
 const SQL_TYPE_BY_PRISMA: Record<string, string> = {
@@ -306,8 +313,8 @@ describe("prisma schema ↔ v3 upgrade-table.sql 两新列对齐", () => {
 });
 
 describe("prisma schema ↔ v4 upgrade-table.sql 三处对照（三期凭据 vault + 视觉两列）", () => {
-  it("credentialRecord：建表全列逐列一致（列名序列/类型/可空性/默认值/自增）", () => {
-    expectColumnsAligned("credentialRecord", v4SqlText);
+  it("credentialRecord：建表全列逐列一致（列名序列/类型/可空性/默认值/自增；teamCredentialId 后期增量列剔除，由 v6 ALTER 对照）", () => {
+    expectColumnsAligned("credentialRecord", v4SqlText, ["teamCredentialId"]);
   });
 
   it("credentialRecord：@@index ↔ CREATE INDEX 对齐", () => {
@@ -332,6 +339,16 @@ describe("prisma schema ↔ v5 upgrade-table.sql centralId 增量（四期中心
       v5SqlText,
       [{ table: "testCase", field: "centralId" }],
       "v5",
+    );
+  });
+});
+
+describe("prisma schema ↔ v6 upgrade-table.sql teamCredentialId 增量（四期四线团队凭据 vault）", () => {
+  it("teamCredentialId ALTER ADD COLUMN 与 schema 字段逐列一致（类型/可空性/无默认值）", () => {
+    expectAlterColumnsAligned(
+      v6SqlText,
+      [{ table: "credentialRecord", field: "teamCredentialId" }],
+      "v6",
     );
   });
 });

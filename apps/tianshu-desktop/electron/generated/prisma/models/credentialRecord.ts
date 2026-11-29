@@ -45,6 +45,7 @@ export type CredentialRecordMinAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   lastUsedAt: Date | null
+  teamCredentialId: string | null
 }
 
 export type CredentialRecordMaxAggregateOutputType = {
@@ -56,6 +57,7 @@ export type CredentialRecordMaxAggregateOutputType = {
   createdAt: Date | null
   updatedAt: Date | null
   lastUsedAt: Date | null
+  teamCredentialId: string | null
 }
 
 export type CredentialRecordCountAggregateOutputType = {
@@ -67,6 +69,7 @@ export type CredentialRecordCountAggregateOutputType = {
   createdAt: number
   updatedAt: number
   lastUsedAt: number
+  teamCredentialId: number
   _all: number
 }
 
@@ -90,6 +93,7 @@ export type CredentialRecordMinAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastUsedAt?: true
+  teamCredentialId?: true
 }
 
 export type CredentialRecordMaxAggregateInputType = {
@@ -101,6 +105,7 @@ export type CredentialRecordMaxAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastUsedAt?: true
+  teamCredentialId?: true
 }
 
 export type CredentialRecordCountAggregateInputType = {
@@ -112,6 +117,7 @@ export type CredentialRecordCountAggregateInputType = {
   createdAt?: true
   updatedAt?: true
   lastUsedAt?: true
+  teamCredentialId?: true
   _all?: true
 }
 
@@ -210,6 +216,7 @@ export type CredentialRecordGroupByOutputType = {
   createdAt: Date
   updatedAt: Date
   lastUsedAt: Date | null
+  teamCredentialId: string | null
   _count: CredentialRecordCountAggregateOutputType | null
   _avg: CredentialRecordAvgAggregateOutputType | null
   _sum: CredentialRecordSumAggregateOutputType | null
@@ -244,6 +251,7 @@ export type credentialRecordWhereInput = {
   createdAt?: Prisma.DateTimeFilter<"credentialRecord"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"credentialRecord"> | Date | string
   lastUsedAt?: Prisma.DateTimeNullableFilter<"credentialRecord"> | Date | string | null
+  teamCredentialId?: Prisma.StringNullableFilter<"credentialRecord"> | string | null
 }
 
 export type credentialRecordOrderByWithRelationInput = {
@@ -255,6 +263,7 @@ export type credentialRecordOrderByWithRelationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastUsedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  teamCredentialId?: Prisma.SortOrderInput | Prisma.SortOrder
 }
 
 export type credentialRecordWhereUniqueInput = Prisma.AtLeast<{
@@ -269,6 +278,7 @@ export type credentialRecordWhereUniqueInput = Prisma.AtLeast<{
   createdAt?: Prisma.DateTimeFilter<"credentialRecord"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"credentialRecord"> | Date | string
   lastUsedAt?: Prisma.DateTimeNullableFilter<"credentialRecord"> | Date | string | null
+  teamCredentialId?: Prisma.StringNullableFilter<"credentialRecord"> | string | null
 }, "id">
 
 export type credentialRecordOrderByWithAggregationInput = {
@@ -280,6 +290,7 @@ export type credentialRecordOrderByWithAggregationInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastUsedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  teamCredentialId?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.credentialRecordCountOrderByAggregateInput
   _avg?: Prisma.credentialRecordAvgOrderByAggregateInput
   _max?: Prisma.credentialRecordMaxOrderByAggregateInput
@@ -299,6 +310,7 @@ export type credentialRecordScalarWhereWithAggregatesInput = {
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"credentialRecord"> | Date | string
   updatedAt?: Prisma.DateTimeWithAggregatesFilter<"credentialRecord"> | Date | string
   lastUsedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"credentialRecord"> | Date | string | null
+  teamCredentialId?: Prisma.StringNullableWithAggregatesFilter<"credentialRecord"> | string | null
 }
 
 export type credentialRecordCreateInput = {
@@ -309,6 +321,7 @@ export type credentialRecordCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastUsedAt?: Date | string | null
+  teamCredentialId?: string | null
 }
 
 export type credentialRecordUncheckedCreateInput = {
@@ -320,6 +333,7 @@ export type credentialRecordUncheckedCreateInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastUsedAt?: Date | string | null
+  teamCredentialId?: string | null
 }
 
 export type credentialRecordUpdateInput = {
@@ -330,6 +344,7 @@ export type credentialRecordUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  teamCredentialId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type credentialRecordUncheckedUpdateInput = {
@@ -341,6 +356,7 @@ export type credentialRecordUncheckedUpdateInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  teamCredentialId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type credentialRecordCreateManyInput = {
@@ -352,6 +368,7 @@ export type credentialRecordCreateManyInput = {
   createdAt?: Date | string
   updatedAt?: Date | string
   lastUsedAt?: Date | string | null
+  teamCredentialId?: string | null
 }
 
 export type credentialRecordUpdateManyMutationInput = {
@@ -362,6 +379,7 @@ export type credentialRecordUpdateManyMutationInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  teamCredentialId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type credentialRecordUncheckedUpdateManyInput = {
@@ -373,6 +391,7 @@ export type credentialRecordUncheckedUpdateManyInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastUsedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  teamCredentialId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
 }
 
 export type credentialRecordCountOrderByAggregateInput = {
@@ -384,6 +403,7 @@ export type credentialRecordCountOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastUsedAt?: Prisma.SortOrder
+  teamCredentialId?: Prisma.SortOrder
 }
 
 export type credentialRecordAvgOrderByAggregateInput = {
@@ -400,6 +420,7 @@ export type credentialRecordMaxOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastUsedAt?: Prisma.SortOrder
+  teamCredentialId?: Prisma.SortOrder
 }
 
 export type credentialRecordMinOrderByAggregateInput = {
@@ -411,6 +432,7 @@ export type credentialRecordMinOrderByAggregateInput = {
   createdAt?: Prisma.SortOrder
   updatedAt?: Prisma.SortOrder
   lastUsedAt?: Prisma.SortOrder
+  teamCredentialId?: Prisma.SortOrder
 }
 
 export type credentialRecordSumOrderByAggregateInput = {
@@ -429,6 +451,7 @@ export type credentialRecordSelect<ExtArgs extends runtime.Types.Extensions.Inte
   createdAt?: boolean
   updatedAt?: boolean
   lastUsedAt?: boolean
+  teamCredentialId?: boolean
 }, ExtArgs["result"]["credentialRecord"]>
 
 export type credentialRecordSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -440,6 +463,7 @@ export type credentialRecordSelectCreateManyAndReturn<ExtArgs extends runtime.Ty
   createdAt?: boolean
   updatedAt?: boolean
   lastUsedAt?: boolean
+  teamCredentialId?: boolean
 }, ExtArgs["result"]["credentialRecord"]>
 
 export type credentialRecordSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -451,6 +475,7 @@ export type credentialRecordSelectUpdateManyAndReturn<ExtArgs extends runtime.Ty
   createdAt?: boolean
   updatedAt?: boolean
   lastUsedAt?: boolean
+  teamCredentialId?: boolean
 }, ExtArgs["result"]["credentialRecord"]>
 
 export type credentialRecordSelectScalar = {
@@ -462,9 +487,10 @@ export type credentialRecordSelectScalar = {
   createdAt?: boolean
   updatedAt?: boolean
   lastUsedAt?: boolean
+  teamCredentialId?: boolean
 }
 
-export type credentialRecordOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "name" | "kind" | "sealedBlob" | "createdAt" | "updatedAt" | "lastUsedAt", ExtArgs["result"]["credentialRecord"]>
+export type credentialRecordOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "name" | "kind" | "sealedBlob" | "createdAt" | "updatedAt" | "lastUsedAt" | "teamCredentialId", ExtArgs["result"]["credentialRecord"]>
 
 export type $credentialRecordPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "credentialRecord"
@@ -478,6 +504,7 @@ export type $credentialRecordPayload<ExtArgs extends runtime.Types.Extensions.In
     createdAt: Date
     updatedAt: Date
     lastUsedAt: Date | null
+    teamCredentialId: string | null
   }, ExtArgs["result"]["credentialRecord"]>
   composites: {}
 }
@@ -909,6 +936,7 @@ export interface credentialRecordFieldRefs {
   readonly createdAt: Prisma.FieldRef<"credentialRecord", 'DateTime'>
   readonly updatedAt: Prisma.FieldRef<"credentialRecord", 'DateTime'>
   readonly lastUsedAt: Prisma.FieldRef<"credentialRecord", 'DateTime'>
+  readonly teamCredentialId: Prisma.FieldRef<"credentialRecord", 'String'>
 }
     
 

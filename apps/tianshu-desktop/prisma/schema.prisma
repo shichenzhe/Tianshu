@@ -663,14 +663,15 @@ model testStepResult {
 // security 域 sealSecret enc:v1 信封（safeStorage 不可用沿用明文兜底）；
 // 面板只显字节数不回显内容（R35）
 model credentialRecord {
-  id         Int      @id @default(autoincrement())
-  userId     Int
-  name       String // 用户命名（面板重命名面）
-  kind       String   @default("storageState")
-  sealedBlob String // sealSecret enc:v1 信封密文（前缀判定「未加密」徽标）
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
-  lastUsedAt DateTime? // 重放读侧命中时更新（touchCredentialUsed）
+  id               Int      @id @default(autoincrement())
+  userId           Int
+  name             String // 用户命名（面板重命名面）
+  kind             String   @default("storageState")
+  sealedBlob       String // sealSecret enc:v1 信封密文（前缀判定「未加密」徽标）
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+  lastUsedAt       DateTime? // 重放读侧命中时更新（touchCredentialUsed）
+  teamCredentialId String? // 团队凭据引用（四期四线：非空=团队派生行，对齐链按此查持有——对齐判定即时比对不落版本）
 
   @@index([userId])
 }

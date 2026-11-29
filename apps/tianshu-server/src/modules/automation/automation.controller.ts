@@ -8,12 +8,14 @@ import type {
   RunGroupRecord,
   RunSessionResult,
 } from '@tianshu/protocol';
+import type { OtelSpan } from '@tianshu/core';
 import { TaskRecordDto } from './dto/task-record.dto';
 import {
   AutomationRunPageResultDto,
   AutomationRunRecordDto,
 } from './dto/automation-run-record.dto';
 import { AutomationRunNodeDto } from './dto/automation-run-node.dto';
+import { AutomationRunTraceDto } from './dto/automation-run-trace.dto';
 import {
   ApiWrappedAccepted,
   ApiWrappedOk,
@@ -49,6 +51,7 @@ import {
   AutomationRunRecordDto,
   AutomationRunPageResultDto,
   AutomationRunNodeDto,
+  AutomationRunTraceDto,
   AutomationRunDetailDto,
   RunGroupRecordDto,
   RunSessionResultDto,
@@ -161,6 +164,24 @@ export class AutomationController {
   })
   async runNodes(@Body() dto: RunIdDto): Promise<AutomationRunNodeRecord[]> {
     return await this.automationService.runNodes(dto.runId);
+  }
+
+  /**
+   * 运行 trace 导出（C2 批 Task 4，trace 粒度；mirror 桌面
+   * orchestration:exportTrace 通道同源——无头端无文件消费面，OTel span
+   * 树载荷返回；归属不符空集语义同 runNodes）
+   */
+  @Post('exportTrace')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '运行 OTel span 树导出（图 run，空集语义不暴露存在性）',
+  })
+  @ApiWrappedOk({
+    type: 'array',
+    items: { $ref: getSchemaPath(AutomationRunTraceDto) },
+  })
+  async exportTrace(@Body() dto: RunIdDto): Promise<OtelSpan[]> {
+    return await this.automationService.exportTrace(dto.runId);
   }
 
   /**

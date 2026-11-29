@@ -3620,6 +3620,58 @@
         ]
       }
     },
+    "/automation/exportTrace": {
+      "post": {
+        "operationId": "AutomationController_exportTrace",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunIdDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AutomationRunTraceDto"
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "运行 OTel span 树导出（图 run，空集语义不暴露存在性）",
+        "tags": [
+          "自动化"
+        ]
+      }
+    },
     "/automation/stats": {
       "post": {
         "operationId": "AutomationController_stats",
@@ -6318,6 +6370,730 @@
           "团队"
         ]
       }
+    },
+    "/case-library/publish": {
+      "post": {
+        "operationId": "CaseLibraryController_publish",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpsertDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "发布本地用例到团队（建 v1，casePublish 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/create": {
+      "post": {
+        "operationId": "CaseLibraryController_create",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpsertDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "version": {
+                          "type": "number",
+                          "enum": [
+                            1
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "团队区新建草稿用例（建 v1，caseCreate 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/list": {
+      "get": {
+        "operationId": "CaseLibraryController_list",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "baseUrl": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "tagsJson": {
+                            "type": "string",
+                            "nullable": true
+                          },
+                          "version": {
+                            "type": "number"
+                          },
+                          "createdBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedBy": {
+                            "type": "string"
+                          },
+                          "lastModifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "editing": {
+                            "type": "object",
+                            "nullable": true,
+                            "properties": {
+                              "displayName": {
+                                "type": "string"
+                              },
+                              "since": {
+                                "type": "string",
+                                "format": "date-time"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心用例列表（倒序，不含 stepsJson）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/get": {
+      "get": {
+        "operationId": "CaseLibraryController_get",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "query",
+            "description": "中心用例 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "baseUrl": {
+                          "type": "string"
+                        },
+                        "description": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "tagsJson": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "version": {
+                          "type": "number"
+                        },
+                        "stepsJson": {
+                          "type": "string"
+                        },
+                        "createdBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedBy": {
+                          "type": "string"
+                        },
+                        "lastModifiedAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "editing": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "since": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "baseUrl",
+                        "version",
+                        "stepsJson"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中心用例详情（含 stepsJson，casePull 审计）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/update": {
+      "post": {
+        "operationId": "CaseLibraryController_update",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseUpdateDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "更新中心用例（乐观锁，败者 409 恰三键 body）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/delete": {
+      "post": {
+        "operationId": "CaseLibraryController_delete",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseDeleteDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "删除中心用例（R65 权限，越权 403）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/versions": {
+      "get": {
+        "operationId": "CaseLibraryController_versions",
+        "parameters": [
+          {
+            "name": "caseId",
+            "required": true,
+            "in": "query",
+            "description": "中心用例 id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "version": {
+                            "type": "number"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "baseUrl": {
+                            "type": "string"
+                          },
+                          "modifiedBy": {
+                            "type": "string"
+                          },
+                          "modifiedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          }
+                        }
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "版本历史（倒序，不含 stepsJson）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/rollback": {
+      "post": {
+        "operationId": "CaseLibraryController_rollback",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseRollbackDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "version": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "version"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "回滚到目标版本（乐观锁，竞态败者 409）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease": {
+      "post": {
+        "operationId": "CaseLibraryController_lease",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "occupant": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "displayName": {
+                              "type": "string"
+                            },
+                            "since": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "occupant"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "取软锁（非排他，他人持有时返 occupant）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease/heartbeat": {
+      "post": {
+        "operationId": "CaseLibraryController_leaseHeartbeat",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "软锁心跳续期（仅本人有效租约续期）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
+    },
+    "/case-library/lease/release": {
+      "post": {
+        "operationId": "CaseLibraryController_leaseRelease",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CaseLeaseDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "nullable": true,
+                      "description": "无返回体（void）"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "释放软锁（仅清本人租约）",
+        "tags": [
+          "团队-中心用例库"
+        ]
+      }
     }
   },
   "info": {
@@ -8343,6 +9119,62 @@
           "fallbackJson"
         ]
       },
+      "AutomationRunTraceDto": {
+        "type": "object",
+        "properties": {
+          "traceId": {
+            "type": "string",
+            "description": "trace 标识（32-hex，sha256(graphRunId) 派生）"
+          },
+          "spanId": {
+            "type": "string",
+            "description": "span 标识（16-hex，traceId+行 id 确定性派生）"
+          },
+          "parentSpanId": {
+            "type": "string",
+            "description": "父 span 标识（步骤 span 挂节点 span；节点为根 span 缺席）",
+            "nullable": true
+          },
+          "name": {
+            "type": "string",
+            "description": "span 名（节点名/llm/工具名）"
+          },
+          "kind": {
+            "type": "number",
+            "description": "SpanKind 数值（INTERNAL=1/CLIENT=3，llm 步=CLIENT）"
+          },
+          "startTimeUnixNano": {
+            "type": "string",
+            "description": "开始时间（Unix 纳秒字符串，OTLP-JSON 惯例）"
+          },
+          "endTimeUnixNano": {
+            "type": "string",
+            "description": "结束时间（Unix 纳秒字符串）"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "属性（节点 nodeId/name/status/durationMs/tokens/round；llm 步 modelId/tokens；tool 步 toolName/ok/durationMs）",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "status": {
+            "type": "object",
+            "description": "Span.Status（UNSET=0/OK=1/ERROR=2，failed 附 message 摘要）",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "traceId",
+          "spanId",
+          "name",
+          "kind",
+          "startTimeUnixNano",
+          "endTimeUnixNano",
+          "attributes",
+          "status"
+        ]
+      },
       "AutomationRunDetailDto": {
         "type": "object",
         "properties": {
@@ -9512,6 +10344,112 @@
         "required": [
           "memberId",
           "displayName"
+        ]
+      },
+      "CaseUpsertDto": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "用例名（非空）"
+          },
+          "baseUrl": {
+            "type": "string",
+            "description": "目标站点 base URL（非空）"
+          },
+          "description": {
+            "type": "object",
+            "description": "描述（可缺省/null）"
+          },
+          "stepsJson": {
+            "type": "string",
+            "description": "步骤 JSON 文本（非空）"
+          },
+          "tagsJson": {
+            "type": "object",
+            "description": "标签 JSON 文本（可缺省/null）"
+          }
+        },
+        "required": [
+          "name",
+          "baseUrl",
+          "stepsJson"
+        ]
+      },
+      "CasePatchDto": {
+        "type": "object",
+        "properties": {}
+      },
+      "CaseUpdateDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "期望版本（乐观锁）"
+          },
+          "patch": {
+            "description": "局部更新载荷",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CasePatchDto"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "expectedVersion",
+          "patch"
+        ]
+      },
+      "CaseDeleteDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "CaseRollbackDto": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          },
+          "targetVersion": {
+            "type": "number",
+            "description": "目标版本号（历史只增，取既有快照）"
+          },
+          "expectedVersion": {
+            "type": "number",
+            "description": "期望版本（乐观锁，竞态败者 409）"
+          }
+        },
+        "required": [
+          "caseId",
+          "targetVersion",
+          "expectedVersion"
+        ]
+      },
+      "CaseLeaseDto": {
+        "type": "object",
+        "properties": {
+          "caseId": {
+            "type": "string",
+            "description": "中心用例 id（uuid）"
+          }
+        },
+        "required": [
+          "caseId"
         ]
       }
     }

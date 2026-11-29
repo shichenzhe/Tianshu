@@ -239,6 +239,8 @@ export const IPC_INVOKE_ALLOWLIST = [
   "orchestration:cancelTestRun",
   "orchestration:runs",
   "orchestration:runNodes",
+  // 运行 trace 导出（C2 批 Task 4）：OTel span 树落 tracesDir/{runId}.json
+  "orchestration:exportTrace",
   "orchestration:polishPrompt",
   "orchestration:pickBinaryFile",
   "orchestration:exportWorkflow",

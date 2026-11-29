@@ -24,11 +24,13 @@ import { Injectable, Logger, Optional, Inject } from '@nestjs/common';
 import { AutomationRun, AutomationTask, Prisma } from '@prisma/client';
 import {
   allRoundsLatestFirst,
+  buildOtelSpanTree,
   computeNextRun,
   eventJsonSchema,
   runOwnerOf,
   scheduleSchema,
   type EventTriggerConfig,
+  type OtelSpan,
   type ScheduleConfig,
 } from '@tianshu/core';
 import { PrismaService } from 'src/commons/database/prisma.service';
@@ -939,6 +941,49 @@ export class AutomationRepository {
       orderBy: { id: 'asc' },
     });
     return allRoundsLatestFirst(rows);
+  }
+
+  /** 运行 trace 导出（C2 批 Task 4，mirror 桌面 orchestration:exportTrace
+   *  同源）：OTel span 树（core buildOtelSpanTree 单源——节点父 span +
+   *  步骤子 span，id 确定性派生、事件行 id 入 hash 免环图重入碰撞）。
+   *  归属两段校验与 listRunNodes 同源（run.graphId → graph.userId 精确
+   *  匹配），不符空数组不暴露存在性。无头端无文件消费面——导出面为
+   *  载荷返回（桌面侧落 tracesDir/{runId}.json 的镜像成对）；节点行/
+   *  事件行均 id 升序（执行序）直查（非 listRunNodes 展示排序） */
+  async exportTrace(runId: number, userId: number): Promise<OtelSpan[]> {
+    const run = await this.prisma.automationRun.findFirst({
+      where: { id: runId, graphId: { not: null } },
+      select: { graphId: true },
+    });
+    if (!run?.graphId) {
+      return [];
+    }
+    const graph = await this.prisma.graphDefinition.findUnique({
+      where: { id: run.graphId },
+      select: { userId: true },
+    });
+    if (!graph || graph.userId !== userId) {
+      return [];
+    }
+    const [nodeRows, llmRows, toolRows] = await Promise.all([
+      this.prisma.graphRunNode.findMany({
+        where: { runId },
+        orderBy: { id: 'asc' },
+      }),
+      this.prisma.llmCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: 'asc' },
+      }),
+      this.prisma.toolCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: 'asc' },
+      }),
+    ]);
+    return buildOtelSpanTree(
+      nodeRows,
+      llmRows,
+      toolRows.map((row) => ({ ...row, ok: row.state === 'done' })),
+    );
   }
 
   /** 健康度总览原始行集（automation/library 路由化批 2026-11-10）：

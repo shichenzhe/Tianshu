@@ -12,9 +12,13 @@ import path from "node:path";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import { handleUser } from "../../../commons/ipc-user";
-import { workflowAssetsDir } from "../../../commons/paths";
+import { tracesDir, workflowAssetsDir } from "../../../commons/paths";
 import type { AutomationRunNodeRecord } from "@tianshu/protocol";
-import { allRoundsLatestFirst, resumeGraphJsonOf } from "@tianshu/core";
+import {
+  allRoundsLatestFirst,
+  buildOtelSpanTree,
+  resumeGraphJsonOf,
+} from "@tianshu/core";
 import {
   graphNodeSchema,
   normalizeGraph,
@@ -290,6 +294,12 @@ export default class GraphRepository {
     // server-face automation/runNodes 桥同源消费）
     handleUser("orchestration:runNodes", (_, userId, runId: number) =>
       this.listRunNodes(runId, userId),
+    );
+    // 运行 trace 导出（C2 批 Task 4）：OTel span 树落 tracesDir/
+    // {runId}.json——落盘文件面语义（本机数据根），归属两段校验与
+    // runNodes 同源（不符返回 null 不落盘不暴露存在性）
+    handleUser("orchestration:exportTrace", (_, userId, runId: number) =>
+      this.exportTrace(runId, userId),
     );
     // 提示词 AI 润色（编辑器轻量能力，不走图执行链路）
     handleUser(
@@ -913,6 +923,55 @@ export default class GraphRepository {
       orderBy: { id: "asc" },
     });
     return allRoundsLatestFirst(rows);
+  }
+
+  /** 运行 trace 导出（C2 批 Task 4）：OTel span 树（core buildOtelSpanTree
+   *  单源——节点父 span + 步骤子 span，id 确定性派生）JSON 落
+   *  tracesDir()/{runId}.json，返回落盘路径。归属两段校验与 listRunNodes
+   *  同源（run.graphId → graph.userId 精确匹配，prompt 型 run graphId
+   *  null 直拒）；不符返回 null 不落盘（与 runNodes 空集语义同口径——
+   *  不暴露存在性）。节点行/事件行均按 id 升序（执行序）直查，导出器
+   *  消费原始执行序（非 listRunNodes 的展示排序）；老 run 无行无事件
+   *  导出空 span 数组（校验通过即落盘） */
+  async exportTrace(runId: number, userId: number): Promise<string | null> {
+    const run = await prisma.automationRun.findFirst({
+      where: { id: runId, graphId: { not: null } },
+      select: { graphId: true },
+    });
+    if (!run?.graphId) {
+      return null;
+    }
+    const graph = await prisma.graphDefinition.findUnique({
+      where: { id: run.graphId },
+      select: { userId: true },
+    });
+    if (!graph || graph.userId !== userId) {
+      return null;
+    }
+    const [nodeRows, llmRows, toolRows] = await Promise.all([
+      prisma.graphRunNode.findMany({
+        where: { runId },
+        orderBy: { id: "asc" },
+      }),
+      prisma.llmCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: "asc" },
+      }),
+      prisma.toolCallEvent.findMany({
+        where: { graphRunId: runId },
+        orderBy: { id: "asc" },
+      }),
+    ]);
+    const spans = buildOtelSpanTree(
+      nodeRows,
+      llmRows,
+      toolRows.map((r) => ({ ...r, ok: r.state === "done" })),
+    );
+    const dir = tracesDir();
+    await fs.mkdir(dir, { recursive: true });
+    const file = path.join(dir, `${runId}.json`);
+    await fs.writeFile(file, JSON.stringify(spans, null, 2), "utf8");
+    return file;
   }
 
   /** 试运行（spec §5 手动触发）：无任务上下文，workspace 行须自查归属

@@ -269,6 +269,17 @@ export class GraphApi {
     );
   }
 
+  /** 运行 trace 导出（C2 批 Task 4）：OTel span 树落本机数据根
+   *  traces/{runId}.json，返回落盘路径；归属不符返回 null（前端映射
+   *  「无可导出」文案）。本机文件面语义（traces 目录在控制端数据根），
+   *  远程态门控（文件在控制端、库在远端跨端组合待专项设计——同
+   *  导入导出三通道口径）；server 侧同款能力经 automation/exportTrace
+   *  端点透出（返回 span 载荷，无头端无文件消费面） */
+  static async exportTrace(runId: number): Promise<string | null> {
+    rejectOnRemote("导出 trace");
+    return invoke<string | null>("orchestration:exportTrace", runId);
+  }
+
   /** 手工中断试运行（无在途抛 GRAPH_NOT_RUNNING；收尾推 graphs-changed 自动刷新） */
   static async cancelTestRun(graphId: number): Promise<void> {
     return routeInvoke(

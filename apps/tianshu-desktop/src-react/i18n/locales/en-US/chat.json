@@ -957,7 +957,10 @@
       "awaitApproval": "Awaiting approval",
       "approve": "Approve",
       "reject": "Reject",
-      "decisionSent": "Decision submitted. The run will continue (see run history)."
+      "decisionSent": "Decision submitted. The run will continue (see run history).",
+      "export": "Export trace",
+      "exported": "Trace exported to {{path}}",
+      "exportEmpty": "No trace to export (run missing or access denied)"
     },
     "validation": {
       "duplicateNodeId": "Duplicate node id",

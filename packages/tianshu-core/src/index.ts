@@ -19,6 +19,11 @@ export * from "./token-count";
 export * from "./blocks";
 export * from "./monitor-events";
 export * from "./monitor-stats";
+// C2 批 Task 4（trace 粒度 2026-11-29）：OTel span 树导出器纯函数——
+// graph run 三行集（graphRunNode + 两事件表）→ 节点父 span + 步骤子
+// span（id 确定性派生、环图重入以事件行 id 入 hash 免撞）；desktop
+// exportTrace 通道与 server automation/exportTrace 端点同源消费
+export * from "./otel-export";
 export * from "./workspace-files-scan";
 export * from "./history-truncate";
 export * from "./tool-output-trim";

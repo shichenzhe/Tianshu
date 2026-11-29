@@ -20,13 +20,16 @@
  * 挂起审批(A1 批 Task 4):interrupted 条目（approve 节点挂起）展开显
  * 挂起说明（interrupt.summary）；runId 在场且该条目为挂起态时行尾置
  * 「通过/拒绝」决议按钮——决议经 GraphApi.resumeRun(runId, true|false)
- * 挂起恢复（另起新 run，收尾事件自动刷新）。
+ * 挂起恢复（另起新 run，收尾事件自动刷新）。导出 trace（C2 批 Task 4）：
+ * runId 在场即显工具栏「导出 trace」按钮——orchestration:exportTrace 落
+ * 本机数据根 traces/{runId}.json（OTel span 树；远程态 API 层门控），
+ * 只加按钮不加步骤列表（步骤展开归 Task 5）。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Download, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   formatDateTime,
@@ -118,21 +121,73 @@ export default function GraphRunTraceView({
     );
   }
   return (
-    <ol className="flex flex-col divide-y divide-border/30">
-      {trace.map((entry, index) => (
-        <TraceRow
-          key={`${entry.id}-${index}`}
-          entry={entry}
-          index={index}
-          trace={trace}
-          runId={runId}
-          expanded={expandedIndex === index}
-          onToggle={() =>
-            setExpandedIndex(expandedIndex === index ? null : index)
-          }
-        />
-      ))}
-    </ol>
+    <div className="flex flex-col gap-1">
+      {/* 导出 trace 工具栏（C2 批 Task 4）：runId 在场即显（运行历史弹窗
+          与任务运行历史两消费面同享）；即席场景（无 runId）不渲染。
+          只加按钮不加步骤列表（步骤展开归 C2 批 Task 5） */}
+      {runId !== undefined && <ExportTraceButton runId={runId} />}
+      <ol className="flex flex-col divide-y divide-border/30">
+        {trace.map((entry, index) => (
+          <TraceRow
+            key={`${entry.id}-${index}`}
+            entry={entry}
+            index={index}
+            trace={trace}
+            runId={runId}
+            expanded={expandedIndex === index}
+            onToggle={() =>
+              setExpandedIndex(expandedIndex === index ? null : index)
+            }
+          />
+        ))}
+      </ol>
+    </div>
+  );
+}
+
+/** 「导出 trace」按钮（C2 批 Task 4）：GraphApi.exportTrace 落本机数据根
+ * traces/{runId}.json（OTel span 树）——成功 toast 落盘路径、归属不符
+ * （null）toast 无可导出、异常经 mapIpcError。远程态门控在 API 层
+ * （rejectOnRemote），点击即本地化报错文案 */
+function ExportTraceButton({ runId }: { runId: number }) {
+  const { t } = useTranslation(["chat"]);
+  const [exporting, setExporting] = useState(false);
+  async function handleExport() {
+    if (exporting) {
+      return;
+    }
+    setExporting(true);
+    try {
+      const file = await GraphApi.exportTrace(runId);
+      if (file) {
+        toast.success(t("chat:orchestration.trace.exported", { path: file }));
+      } else {
+        toast.error(t("chat:orchestration.trace.exportEmpty"));
+      }
+    } catch (e) {
+      toast.error(mapIpcError(e));
+    } finally {
+      setExporting(false);
+    }
+  }
+  return (
+    <div className="flex justify-end">
+      <Button
+        variant="ghost"
+        size="sm"
+        className="h-6 px-2 text-xs hover:bg-primary-subtle hover:text-primary"
+        disabled={exporting}
+        aria-label={t("chat:orchestration.trace.export")}
+        onClick={(e) => {
+          // 工具栏在行列表外，冒泡无行折叠风险；断泡仅防御
+          e.stopPropagation();
+          void handleExport();
+        }}
+      >
+        <Download className="h-3 w-3" />
+        {t("chat:orchestration.trace.export")}
+      </Button>
+    </div>
   );
 }
 

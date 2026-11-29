@@ -13,6 +13,7 @@ import type {
   RunGroupRecord,
   RunSessionResult,
 } from '@tianshu/protocol';
+import type { OtelSpan } from '@tianshu/core';
 import { QueryResult } from 'src/commons/query/query-result';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
@@ -135,6 +136,13 @@ export class AutomationService {
    * 节点级执行详情（全文输入/输出/工具调用摘要），prompt run 恒空集 */
   async runNodes(runId: number): Promise<AutomationRunNodeRecord[]> {
     return await this.repository.listRunNodes(runId, COMPANION_USER_ID);
+  }
+
+  /** 运行 trace 导出（C2 批 Task 4，mirror 桌面 exportTrace 通道同源）：
+   *  repo exportTrace 薄层——OTel span 树载荷返回（无头端无文件消费面，
+   *  落盘在桌面侧 tracesDir） */
+  async exportTrace(runId: number): Promise<OtelSpan[]> {
+    return await this.repository.exportTrace(runId, COMPANION_USER_ID);
   }
 
   /** 健康度总览原始行集（automation/library 路由化批 2026-11-10）：

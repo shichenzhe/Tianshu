@@ -71,6 +71,12 @@ export function workflowAssetsDir(): string {
   return appDataDir("workflow-assets");
 }
 
+/** 运行 trace 导出目录（C2 批 Task 4）：orchestration:exportTrace 通道
+ * 落盘 {runId}.json（OTel span 树，buildOtelSpanTree 单源输出） */
+export function tracesDir(): string {
+  return appDataDir("traces");
+}
+
 export function projectsDir(): string {
   return appDataDir("projects");
 }

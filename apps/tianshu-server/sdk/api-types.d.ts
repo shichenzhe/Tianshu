@@ -1297,6 +1297,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/automation/exportTrace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 运行 OTel span 树导出（图 run，空集语义不暴露存在性） */
+        post: operations["AutomationController_exportTrace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/automation/stats": {
         parameters: {
             query?: never;
@@ -2113,6 +2130,193 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/case-library/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 发布本地用例到团队（建 v1，casePublish 审计） */
+        post: operations["CaseLibraryController_publish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/create": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 团队区新建草稿用例（建 v1，caseCreate 审计） */
+        post: operations["CaseLibraryController_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心用例列表（倒序，不含 stepsJson） */
+        get: operations["CaseLibraryController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/get": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 中心用例详情（含 stepsJson，casePull 审计） */
+        get: operations["CaseLibraryController_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 更新中心用例（乐观锁，败者 409 恰三键 body） */
+        post: operations["CaseLibraryController_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删除中心用例（R65 权限，越权 403） */
+        post: operations["CaseLibraryController_delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 版本历史（倒序，不含 stepsJson） */
+        get: operations["CaseLibraryController_versions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 回滚到目标版本（乐观锁，竞态败者 409） */
+        post: operations["CaseLibraryController_rollback"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 取软锁（非排他，他人持有时返 occupant） */
+        post: operations["CaseLibraryController_lease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease/heartbeat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 软锁心跳续期（仅本人有效租约续期） */
+        post: operations["CaseLibraryController_leaseHeartbeat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/case-library/lease/release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 释放软锁（仅清本人租约） */
+        post: operations["CaseLibraryController_leaseRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2881,6 +3085,30 @@ export interface components {
             /** @description 降级继续标记 JSON 序列：{ code, message } */
             fallbackJson: string | null;
         };
+        AutomationRunTraceDto: {
+            /** @description trace 标识（32-hex，sha256(graphRunId) 派生） */
+            traceId: string;
+            /** @description span 标识（16-hex，traceId+行 id 确定性派生） */
+            spanId: string;
+            /** @description 父 span 标识（步骤 span 挂节点 span；节点为根 span 缺席） */
+            parentSpanId?: string | null;
+            /** @description span 名（节点名/llm/工具名） */
+            name: string;
+            /** @description SpanKind 数值（INTERNAL=1/CLIENT=3，llm 步=CLIENT） */
+            kind: number;
+            /** @description 开始时间（Unix 纳秒字符串，OTLP-JSON 惯例） */
+            startTimeUnixNano: string;
+            /** @description 结束时间（Unix 纳秒字符串） */
+            endTimeUnixNano: string;
+            /** @description 属性（节点 nodeId/name/status/durationMs/tokens/round；llm 步 modelId/tokens；tool 步 toolName/ok/durationMs） */
+            attributes: {
+                [key: string]: string;
+            };
+            /** @description Span.Status（UNSET=0/OK=1/ERROR=2，failed 附 message 摘要） */
+            status: {
+                [key: string]: unknown;
+            };
+        };
         AutomationRunDetailDto: {
             /** @description 运行标识 */
             id: number;
@@ -3300,6 +3528,43 @@ export interface components {
             memberId: string;
             /** @description 新显示名（非空，≤64 字符） */
             displayName: string;
+        };
+        CaseUpsertDto: {
+            /** @description 用例名（非空） */
+            name: string;
+            /** @description 目标站点 base URL（非空） */
+            baseUrl: string;
+            /** @description 描述（可缺省/null） */
+            description?: Record<string, never>;
+            /** @description 步骤 JSON 文本（非空） */
+            stepsJson: string;
+            /** @description 标签 JSON 文本（可缺省/null） */
+            tagsJson?: Record<string, never>;
+        };
+        CasePatchDto: Record<string, never>;
+        CaseUpdateDto: {
+            /** @description 中心用例 id（uuid） */
+            id: string;
+            /** @description 期望版本（乐观锁） */
+            expectedVersion: number;
+            /** @description 局部更新载荷 */
+            patch: components["schemas"]["CasePatchDto"];
+        };
+        CaseDeleteDto: {
+            /** @description 中心用例 id（uuid） */
+            id: string;
+        };
+        CaseRollbackDto: {
+            /** @description 中心用例 id（uuid） */
+            caseId: string;
+            /** @description 目标版本号（历史只增，取既有快照） */
+            targetVersion: number;
+            /** @description 期望版本（乐观锁，竞态败者 409） */
+            expectedVersion: number;
+        };
+        CaseLeaseDto: {
+            /** @description 中心用例 id（uuid） */
+            caseId: string;
         };
     };
     responses: never;
@@ -5636,6 +5901,37 @@ export interface operations {
             };
         };
     };
+    AutomationController_exportTrace: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunIdDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: components["schemas"]["AutomationRunTraceDto"][];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     AutomationController_stats: {
         parameters: {
             query?: never;
@@ -7173,6 +7469,406 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["MemberRenameDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_publish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpsertDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {number} */
+                            version: 1;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpsertDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            /** @enum {number} */
+                            version: 1;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_list: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id?: string;
+                            name?: string;
+                            baseUrl?: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            version?: number;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            editing?: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_get: {
+        parameters: {
+            query: {
+                /** @description 中心用例 id（uuid） */
+                id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** Format: uuid */
+                            id: string;
+                            name: string;
+                            baseUrl: string;
+                            description?: string | null;
+                            tagsJson?: string | null;
+                            version: number;
+                            stepsJson: string;
+                            createdBy?: string;
+                            lastModifiedBy?: string;
+                            /** Format: date-time */
+                            lastModifiedAt?: string;
+                            editing?: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseUpdateDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseDeleteDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_versions: {
+        parameters: {
+            query: {
+                /** @description 中心用例 id（uuid） */
+                caseId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version?: number;
+                            name?: string;
+                            baseUrl?: string;
+                            modifiedBy?: string;
+                            /** Format: date-time */
+                            modifiedAt?: string;
+                        }[];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_rollback: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseRollbackDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            version: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_lease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            occupant: {
+                                displayName?: string;
+                                /** Format: date-time */
+                                since?: string;
+                            } | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_leaseHeartbeat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        /** @description 无返回体（void） */
+                        data?: unknown;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    CaseLibraryController_leaseRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaseLeaseDto"];
             };
         };
         responses: {

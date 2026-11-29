@@ -615,6 +615,28 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .set(asMember(yiAk))
         .expect(404);
     });
+
+    it('子树逃逸（终审 I1）：前缀合法且 resolve 后在数据根内但出 uitest/runs|baselines 子树 → 400', async () => {
+      // 逃逸目标真落文件（library/ 与 other/ 各一）——修复前该向量两关
+      // （字符串前缀 + 数据根 containment）全过、200 真读宿主图像；修复
+      // 后子树 containment 拦截 400
+      const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      for (const rel of ['library/x.png', 'other/x.png']) {
+        const target = join(db.dataRoot, ...rel.split('/'));
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, png);
+      }
+      for (const relPath of [
+        'uitest/runs/../../library/x.png',
+        'uitest/baselines/../../other/x.png',
+      ]) {
+        await request(server)
+          .get('/uitest-run/run-artifact')
+          .query({ relPath })
+          .set(asMember(yiAk))
+          .expect(400);
+      }
+    });
   });
 
   describe('capability 与 activity 流', () => {

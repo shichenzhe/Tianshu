@@ -220,9 +220,12 @@ function parseTargetIds(json: string | null): string[] {
   }
 }
 
-/** run-artifact 白名单（R94/Review Focus 1）：relPath 必须以 uitest/runs/
- *  或 uitest/baselines/ 开头 **且 resolve 后仍在数据根内**——前缀合法的
- *  `../` 逃逸与白名单外路径一律 400（TeamStatusFilter BadRequest 分支
+/** run-artifact 白名单（R94/Review Focus 1 + 终审 I1 收口）：relPath 必须
+ *  以 uitest/runs/ 或 uitest/baselines/ 开头（字符串关）、resolve 后仍在
+ *  数据根内（数据根关）**且落在两白名单子树之一内**（子树 containment 关
+ *  ——仅前两关拦不住 `uitest/runs/../../library/x.png`：前缀过、数据根内
+ *  也过，可读宿主 library/attachments 图像；resolve 后与子树根比对才钉死
+ *  子树限定）。白名单外路径一律 400（TeamStatusFilter BadRequest 分支
  *  直出真实状态码）。反斜杠归一（Windows 直传分隔符同判）。 */
 const ARTIFACT_PREFIXES = ['uitest/runs/', 'uitest/baselines/'];
 function resolveArtifactPath(dataRoot: string, relPath: string): string {
@@ -233,7 +236,14 @@ function resolveArtifactPath(dataRoot: string, relPath: string): string {
   const resolved = path.resolve(dataRoot, normalized);
   const contained =
     resolved === dataRoot || resolved.startsWith(dataRoot + path.sep);
-  if (!allowed || !contained) {
+  // 子树 containment（resolve 后判——`..` 已归零，比未 resolve 字符串可靠）
+  const inSubtree = ARTIFACT_PREFIXES.some((prefix) => {
+    const subtreeRoot = path.resolve(dataRoot, prefix);
+    return (
+      resolved === subtreeRoot || resolved.startsWith(subtreeRoot + path.sep)
+    );
+  });
+  if (!allowed || !contained || !inSubtree) {
     throw new BadRequestException('产物路径不在白名单内');
   }
   return resolved;

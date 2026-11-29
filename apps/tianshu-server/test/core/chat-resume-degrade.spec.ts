@@ -268,6 +268,7 @@ const metaOf = (
   toolName: 'bash',
   argSummary: 'bash → git push',
   messageId: 42,
+  argsDigest: null,
   ...overrides,
 });
 

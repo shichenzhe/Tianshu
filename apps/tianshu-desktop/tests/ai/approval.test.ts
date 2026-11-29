@@ -59,6 +59,7 @@ const metaOf = (
   toolName: "bash",
   argSummary: "bash → git push",
   messageId: 42,
+  argsDigest: null,
   ...overrides,
 });
 
@@ -300,6 +301,62 @@ describe("ApprovalCoordinator 决议预注入（A2 批 Task 4）", () => {
     expect(c.respond("tc-12", true)).toBe(true);
     // 重放（resume 轮工具重触发审批）命中预注入立即放行
     await expect(c.request(7, "tc-12", "replay")).resolves.toBe(true);
+    expect(c.pendingCount).toBe(0);
+  });
+});
+
+describe("ApprovalCoordinator 落行摘要（审批消费批 Task 1）", () => {
+  it("request 落行带 argsDigest（context.args 经 core 单源摘要，硬编码锚）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    void c.request(7, "tc-d1", "bash → ls", undefined, {
+      toolName: "bash",
+      args: { command: "ls" },
+    });
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(1));
+    expect(persistence.rows[0].argsDigest).toBe("a3b28e181957b9ec");
+  });
+
+  it("同参恒同摘要、异参异摘要（确定性锚）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    void c.request(7, "tc-a1", "x", undefined, {
+      toolName: "bash",
+      args: { command: "ls" },
+    });
+    void c.request(7, "tc-a2", "x", undefined, {
+      toolName: "bash",
+      args: { command: "ls" },
+    });
+    void c.request(7, "tc-a3", "x", undefined, {
+      toolName: "bash",
+      args: { command: "ls -la" },
+    });
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(3));
+    const digests = persistence.rows.map((r) => r.argsDigest);
+    expect(digests[0]).toBe(digests[1]);
+    expect(digests[0]).not.toBe(digests[2]);
+  });
+
+  it("context.args 缺席落行摘要 null（旧行为零变化）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    void c.request(7, "tc-n1", "x");
+    await vi.waitFor(() => expect(persistence.rows).toHaveLength(1));
+    expect(persistence.rows[0].argsDigest).toBeNull();
+  });
+
+  it("预注入命中不落行不计摘要（摘要算入时机=落 approvalPending 行时）", async () => {
+    const persistence = fakePersistence();
+    const c = new ApprovalCoordinator({ persistence });
+    c.preseedDecision("tc-p1", true, 7);
+    await expect(
+      c.request(7, "tc-p1", "x", undefined, {
+        toolName: "bash",
+        args: { command: "ls" },
+      }),
+    ).resolves.toBe(true);
+    expect(persistence.rows).toHaveLength(0);
     expect(c.pendingCount).toBe(0);
   });
 });

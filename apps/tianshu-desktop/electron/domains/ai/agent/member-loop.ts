@@ -247,12 +247,15 @@ export async function runMemberAgent(
   const initiatedApprovals = new Set<string>();
   const memberAgent: AgentStreamOptions = {
     ...host.agent,
-    requestApproval: (toolCallId, argSummary, toolName) => {
+    // 成员包装只改 argSummary 展示文案；toolName/args 原样透传——落行
+    // 摘要（argsDigest）跨成员包装稳定（审批消费批 T1 成员稳定键前提）
+    requestApproval: (toolCallId, argSummary, toolName, args) => {
       initiatedApprovals.add(toolCallId);
       return host.agent.requestApproval(
         toolCallId,
         `[成员:${member.name}] ${argSummary}`,
         toolName,
+        args,
       );
     },
   };

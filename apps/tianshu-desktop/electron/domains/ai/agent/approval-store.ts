@@ -20,6 +20,7 @@ export function createPrismaApprovalStore(): ApprovalPersistence {
             toolName: meta.toolName,
             argSummary: meta.argSummary,
             messageId: meta.messageId ?? undefined,
+            argsDigest: meta.argsDigest ?? undefined,
           },
         });
       } catch (e) {
@@ -45,6 +46,7 @@ export function createPrismaApprovalStore(): ApprovalPersistence {
           toolName: row.toolName,
           argSummary: row.argSummary,
           messageId: row.messageId ?? null,
+          argsDigest: row.argsDigest ?? null,
         }));
       } catch (e) {
         Log.warn("审批挂起行扫描失败", e);

@@ -629,6 +629,7 @@ export const ApprovalPendingScalarFieldEnum = {
   toolName: 'toolName',
   argSummary: 'argSummary',
   messageId: 'messageId',
+  argsDigest: 'argsDigest',
   createdAt: 'createdAt'
 } as const
 

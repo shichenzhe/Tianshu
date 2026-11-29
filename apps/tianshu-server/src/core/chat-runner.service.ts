@@ -1610,7 +1610,7 @@ export class ChatRunnerService implements OnModuleInit {
         // A1 批 Task 5：落行上下文齐备（userId/toolName/messageId——挂起时
         // 会话最后一条 user 消息，锚定消息历史；lastUserMessageId 自吞错
         // 降级 null，不挡审批链）
-        requestApproval: (toolCallId, argSummary, toolName) =>
+        requestApproval: (toolCallId, argSummary, toolName, args) =>
           config.accessMode === 'auto-approve'
             ? Promise.resolve(true)
             : config.accessMode === 'manual'
@@ -1624,6 +1624,7 @@ export class ChatRunnerService implements OnModuleInit {
                       userId: session.userId ?? null,
                       toolName: toolName ?? '',
                       messageId,
+                      args,
                     },
                   ),
                 )

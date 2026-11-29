@@ -48,6 +48,7 @@ export type ApprovalPendingMinAggregateOutputType = {
   toolName: string | null
   argSummary: string | null
   messageId: number | null
+  argsDigest: string | null
   createdAt: Date | null
 }
 
@@ -59,6 +60,7 @@ export type ApprovalPendingMaxAggregateOutputType = {
   toolName: string | null
   argSummary: string | null
   messageId: number | null
+  argsDigest: string | null
   createdAt: Date | null
 }
 
@@ -70,6 +72,7 @@ export type ApprovalPendingCountAggregateOutputType = {
   toolName: number
   argSummary: number
   messageId: number
+  argsDigest: number
   createdAt: number
   _all: number
 }
@@ -97,6 +100,7 @@ export type ApprovalPendingMinAggregateInputType = {
   toolName?: true
   argSummary?: true
   messageId?: true
+  argsDigest?: true
   createdAt?: true
 }
 
@@ -108,6 +112,7 @@ export type ApprovalPendingMaxAggregateInputType = {
   toolName?: true
   argSummary?: true
   messageId?: true
+  argsDigest?: true
   createdAt?: true
 }
 
@@ -119,6 +124,7 @@ export type ApprovalPendingCountAggregateInputType = {
   toolName?: true
   argSummary?: true
   messageId?: true
+  argsDigest?: true
   createdAt?: true
   _all?: true
 }
@@ -217,6 +223,7 @@ export type ApprovalPendingGroupByOutputType = {
   toolName: string
   argSummary: string
   messageId: number | null
+  argsDigest: string | null
   createdAt: Date
   _count: ApprovalPendingCountAggregateOutputType | null
   _avg: ApprovalPendingAvgAggregateOutputType | null
@@ -251,6 +258,7 @@ export type approvalPendingWhereInput = {
   toolName?: Prisma.StringFilter<"approvalPending"> | string
   argSummary?: Prisma.StringFilter<"approvalPending"> | string
   messageId?: Prisma.IntNullableFilter<"approvalPending"> | number | null
+  argsDigest?: Prisma.StringNullableFilter<"approvalPending"> | string | null
   createdAt?: Prisma.DateTimeFilter<"approvalPending"> | Date | string
 }
 
@@ -262,6 +270,7 @@ export type approvalPendingOrderByWithRelationInput = {
   toolName?: Prisma.SortOrder
   argSummary?: Prisma.SortOrder
   messageId?: Prisma.SortOrderInput | Prisma.SortOrder
+  argsDigest?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -276,6 +285,7 @@ export type approvalPendingWhereUniqueInput = Prisma.AtLeast<{
   toolName?: Prisma.StringFilter<"approvalPending"> | string
   argSummary?: Prisma.StringFilter<"approvalPending"> | string
   messageId?: Prisma.IntNullableFilter<"approvalPending"> | number | null
+  argsDigest?: Prisma.StringNullableFilter<"approvalPending"> | string | null
   createdAt?: Prisma.DateTimeFilter<"approvalPending"> | Date | string
 }, "id" | "toolCallId">
 
@@ -287,6 +297,7 @@ export type approvalPendingOrderByWithAggregationInput = {
   toolName?: Prisma.SortOrder
   argSummary?: Prisma.SortOrder
   messageId?: Prisma.SortOrderInput | Prisma.SortOrder
+  argsDigest?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   _count?: Prisma.approvalPendingCountOrderByAggregateInput
   _avg?: Prisma.approvalPendingAvgOrderByAggregateInput
@@ -306,6 +317,7 @@ export type approvalPendingScalarWhereWithAggregatesInput = {
   toolName?: Prisma.StringWithAggregatesFilter<"approvalPending"> | string
   argSummary?: Prisma.StringWithAggregatesFilter<"approvalPending"> | string
   messageId?: Prisma.IntNullableWithAggregatesFilter<"approvalPending"> | number | null
+  argsDigest?: Prisma.StringNullableWithAggregatesFilter<"approvalPending"> | string | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"approvalPending"> | Date | string
 }
 
@@ -316,6 +328,7 @@ export type approvalPendingCreateInput = {
   toolName: string
   argSummary: string
   messageId?: number | null
+  argsDigest?: string | null
   createdAt?: Date | string
 }
 
@@ -327,6 +340,7 @@ export type approvalPendingUncheckedCreateInput = {
   toolName: string
   argSummary: string
   messageId?: number | null
+  argsDigest?: string | null
   createdAt?: Date | string
 }
 
@@ -337,6 +351,7 @@ export type approvalPendingUpdateInput = {
   toolName?: Prisma.StringFieldUpdateOperationsInput | string
   argSummary?: Prisma.StringFieldUpdateOperationsInput | string
   messageId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  argsDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -348,6 +363,7 @@ export type approvalPendingUncheckedUpdateInput = {
   toolName?: Prisma.StringFieldUpdateOperationsInput | string
   argSummary?: Prisma.StringFieldUpdateOperationsInput | string
   messageId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  argsDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -359,6 +375,7 @@ export type approvalPendingCreateManyInput = {
   toolName: string
   argSummary: string
   messageId?: number | null
+  argsDigest?: string | null
   createdAt?: Date | string
 }
 
@@ -369,6 +386,7 @@ export type approvalPendingUpdateManyMutationInput = {
   toolName?: Prisma.StringFieldUpdateOperationsInput | string
   argSummary?: Prisma.StringFieldUpdateOperationsInput | string
   messageId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  argsDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -380,6 +398,7 @@ export type approvalPendingUncheckedUpdateManyInput = {
   toolName?: Prisma.StringFieldUpdateOperationsInput | string
   argSummary?: Prisma.StringFieldUpdateOperationsInput | string
   messageId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  argsDigest?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -391,6 +410,7 @@ export type approvalPendingCountOrderByAggregateInput = {
   toolName?: Prisma.SortOrder
   argSummary?: Prisma.SortOrder
   messageId?: Prisma.SortOrder
+  argsDigest?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -409,6 +429,7 @@ export type approvalPendingMaxOrderByAggregateInput = {
   toolName?: Prisma.SortOrder
   argSummary?: Prisma.SortOrder
   messageId?: Prisma.SortOrder
+  argsDigest?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -420,6 +441,7 @@ export type approvalPendingMinOrderByAggregateInput = {
   toolName?: Prisma.SortOrder
   argSummary?: Prisma.SortOrder
   messageId?: Prisma.SortOrder
+  argsDigest?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -440,6 +462,7 @@ export type approvalPendingSelect<ExtArgs extends runtime.Types.Extensions.Inter
   toolName?: boolean
   argSummary?: boolean
   messageId?: boolean
+  argsDigest?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["approvalPending"]>
 
@@ -451,6 +474,7 @@ export type approvalPendingSelectCreateManyAndReturn<ExtArgs extends runtime.Typ
   toolName?: boolean
   argSummary?: boolean
   messageId?: boolean
+  argsDigest?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["approvalPending"]>
 
@@ -462,6 +486,7 @@ export type approvalPendingSelectUpdateManyAndReturn<ExtArgs extends runtime.Typ
   toolName?: boolean
   argSummary?: boolean
   messageId?: boolean
+  argsDigest?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["approvalPending"]>
 
@@ -473,10 +498,11 @@ export type approvalPendingSelectScalar = {
   toolName?: boolean
   argSummary?: boolean
   messageId?: boolean
+  argsDigest?: boolean
   createdAt?: boolean
 }
 
-export type approvalPendingOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "toolCallId" | "sessionId" | "userId" | "toolName" | "argSummary" | "messageId" | "createdAt", ExtArgs["result"]["approvalPending"]>
+export type approvalPendingOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "toolCallId" | "sessionId" | "userId" | "toolName" | "argSummary" | "messageId" | "argsDigest" | "createdAt", ExtArgs["result"]["approvalPending"]>
 
 export type $approvalPendingPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "approvalPending"
@@ -489,6 +515,7 @@ export type $approvalPendingPayload<ExtArgs extends runtime.Types.Extensions.Int
     toolName: string
     argSummary: string
     messageId: number | null
+    argsDigest: string | null
     createdAt: Date
   }, ExtArgs["result"]["approvalPending"]>
   composites: {}
@@ -920,6 +947,7 @@ export interface approvalPendingFieldRefs {
   readonly toolName: Prisma.FieldRef<"approvalPending", 'String'>
   readonly argSummary: Prisma.FieldRef<"approvalPending", 'String'>
   readonly messageId: Prisma.FieldRef<"approvalPending", 'Int'>
+  readonly argsDigest: Prisma.FieldRef<"approvalPending", 'String'>
   readonly createdAt: Prisma.FieldRef<"approvalPending", 'DateTime'>
 }
     

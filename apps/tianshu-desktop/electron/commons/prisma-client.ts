@@ -259,8 +259,24 @@ export async function ensureApprovalPendingTable(): Promise<void> {
       CONSTRAINT approvalPending_toolCallId_key UNIQUE (toolCallId)
     )
   `);
+  // 旧库补列（ensureMonitorTables 先例）：CREATE TABLE IF NOT EXISTS 不补
+  // 列，pragma 判缺席后 ALTER——argsDigest（审批消费批 T1，server 侧迁移
+  // 13_ 成对）
+  const approvalColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_table_info('approvalPending')",
+  );
+  if (!approvalColumns.some((col) => col.name === "argsDigest")) {
+    await prisma.$executeRawUnsafe(
+      "ALTER TABLE approvalPending ADD COLUMN argsDigest TEXT",
+    );
+  }
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_idx ON approvalPending (sessionId)",
+  );
+  // 成员决议稳定键查询索引（审批消费批 T1，T2 查表用）：(sessionId,
+  // toolName, argsDigest) 复合——既有 sessionId 单列索引保留不动
+  await prisma.$executeRawUnsafe(
+    "CREATE INDEX IF NOT EXISTS approvalPending_sessionId_toolName_argsDigest_idx ON approvalPending (sessionId, toolName, argsDigest)",
   );
 }
 

@@ -557,9 +557,14 @@ model approvalPending {
   toolName   String
   argSummary String
   messageId  Int? // 挂起时会话最后一条 user 消息 id（锚定消息历史）
+  // 审批参数摘要（审批消费批 T1）：sha256(toolName\n+JSON.stringify(args))
+  // 截 16 hex，request 落行时经 @tianshu/core approvalArgsDigest 计算；
+  // 成员决议跨中断传递稳定键（sessionId 复合索引 T2 查表用）；旧行/缺席 null
+  argsDigest String?
   createdAt  DateTime @default(now())
 
   @@index([sessionId])
+  @@index([sessionId, toolName, argsDigest])
 }
 
 // 数据源配置（PG 首选通道，切片 B 2026-10-29）：database 节点 dataSourceId

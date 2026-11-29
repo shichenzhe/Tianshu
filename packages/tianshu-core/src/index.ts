@@ -107,6 +107,10 @@ export * from "./model-type";
 // tool-gate 装配与桌面审批横幅建议同源消费）
 export * from "./mcp-surface-budget";
 export * from "./permission-pattern";
+// 审批消费批 Task 1（2026-11-29）：审批参数摘要单源（sha256(toolName\n+
+// JSON.stringify(args)) 截 16 hex）——成员审批决议跨中断传递稳定键三要素
+// 之一，双端 ApprovalCoordinator.request 落行时计算，T2 查表/T3 端点消费
+export * from "./approval-args-digest";
 // C1 批（结构化工具错误协议 2026-11-25）：ToolResult 判别联合 + 构造/
 // 判定/转文本三纯函数——工具错误不再混入 string 通道，后续工具域
 // （桌面 + server）同源消费

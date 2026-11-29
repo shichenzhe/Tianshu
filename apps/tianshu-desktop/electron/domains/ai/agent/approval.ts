@@ -10,6 +10,10 @@
  * 重触发审批即直通；checkpoint 丢失降级续新流）。恢复行不重挂超时（挂起
  * 审批重启不丢的字面语义——消亡路径只剩决议与会话新流收尾作废）。
  */
+// 审批参数摘要单源（审批消费批 T1）：@tianshu/core 纯函数，协调器保持
+// 叶子模块（零宿主依赖——prisma/Log 仍由适配器侧收口）
+import { approvalArgsDigest } from "@tianshu/core";
+
 type Resolver = (approved: boolean) => void;
 
 /** 缺省审批挂起上限：10 分钟无应答自动拒绝 */
@@ -25,6 +29,11 @@ export interface ApprovalPendingMeta {
   argSummary: string;
   /** 挂起时会话最后一条 user 消息 id（锚定消息历史；可空） */
   messageId: number | null;
+  /**
+   * 审批参数摘要（审批消费批 T1）：sha256(toolName\n+JSON.stringify(args))
+   * 截 16 hex，request 落行时计算——成员决议跨中断传递稳定键；旧行/缺席 null
+   */
+  argsDigest: string | null;
 }
 
 /** request 的落库上下文（sessionId/toolCallId/argSummary 由位参承载） */
@@ -32,6 +41,8 @@ export interface ApprovalRequestContext {
   userId?: number | null;
   toolName?: string;
   messageId?: number | null;
+  /** 工具原始参数（落行时经 core approvalArgsDigest 算摘要；缺席=不落摘要） */
+  args?: unknown;
 }
 
 /**
@@ -154,6 +165,12 @@ export class ApprovalCoordinator {
       toolName: context?.toolName ?? "",
       argSummary,
       messageId: context?.messageId ?? null,
+      // 摘要算入时机=落 approvalPending 行时（非决议时）：预注入命中提前
+      // return 不落行不计摘要；context.args 缺席落 null（旧行为兼容）
+      argsDigest:
+        context?.args === undefined
+          ? null
+          : approvalArgsDigest(context?.toolName ?? "", context.args),
     };
     return new Promise<boolean>((resolve) => {
       const timer = setTimeout(() => this.settle(toolCallId, false), timeoutMs);

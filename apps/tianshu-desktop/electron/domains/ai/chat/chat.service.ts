@@ -1902,12 +1902,13 @@ export default class ChatService {
       // A1 批 Task 5：落行上下文齐备（userId/toolName/messageId——挂起时
       // 会话最后一条 user 消息，锚定消息历史）；lastUserMessageId 自吞错
       // 降级 null（落行是尽力而为的持久化面，不挡审批链）
-      requestApproval: (toolCallId, argSummary, toolName) =>
+      requestApproval: (toolCallId, argSummary, toolName, args) =>
         this.lastUserMessageId(sessionId).then((messageId) =>
           this.approvals.request(sessionId, toolCallId, argSummary, undefined, {
             userId: session.userId ?? null,
             toolName: toolName ?? "",
             messageId,
+            args,
           }),
         ),
       // 监控埋点（spec §4.1 #3）：终态工具事件 → fire-and-forget 落库

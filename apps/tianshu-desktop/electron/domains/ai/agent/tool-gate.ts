@@ -91,12 +91,16 @@ export interface AgentStreamOptions {
   /**
    * 挂起等待渲染层审批决议；resolve false = 拒绝。
    * toolName（A1 批 Task 5）：审批挂起落库行携带工具名（重启恢复待审卡
-   * 渲染与续跑指令消费）——旧实现/桩不接第三参天然兼容
+   * 渲染与续跑指令消费）——旧实现/桩不接第三参天然兼容。
+   * args（审批消费批 T1）：原始参数透传——装配实现携入 request 落库上下文，
+   * 落行时经 core approvalArgsDigest 算摘要（成员稳定键）；旧实现/桩不接
+   * 第四参天然兼容
    */
   requestApproval: (
     toolCallId: string,
     argSummary: string,
     toolName?: string,
+    args?: unknown,
   ) => Promise<boolean>;
   /** 安全事件上报（SP1）：透传给工具 ctx（bash 拦截/cwd 回退） */
   onSecurityEvent?: SecurityEventSink;
@@ -226,7 +230,7 @@ async function requestToolApproval(
     toolName: def.name,
     argSummary,
   });
-  return agent.requestApproval(toolCallId, argSummary, def.name);
+  return agent.requestApproval(toolCallId, argSummary, def.name, input);
 }
 
 /** 工具执行异常兜底：转结构化错误臂回喂（gate 统一 toolResultText 文案化），

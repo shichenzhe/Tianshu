@@ -22,6 +22,7 @@ interface ApprovalPendingClient {
         toolName: string;
         argSummary: string;
         messageId: number | null;
+        argsDigest: string | null;
       }>
     >;
   };
@@ -44,6 +45,7 @@ export function createPrismaApprovalStore(
             toolName: meta.toolName,
             argSummary: meta.argSummary,
             messageId: meta.messageId ?? undefined,
+            argsDigest: meta.argsDigest ?? undefined,
           },
         });
       } catch (e) {
@@ -71,6 +73,7 @@ export function createPrismaApprovalStore(
           toolName: row.toolName,
           argSummary: row.argSummary,
           messageId: row.messageId ?? null,
+          argsDigest: row.argsDigest ?? null,
         }));
       } catch (e) {
         logger.warn(`审批挂起行扫描失败: ${String(e)}`);

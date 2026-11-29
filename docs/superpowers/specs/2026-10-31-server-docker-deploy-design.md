@@ -21,6 +21,7 @@ server Dockerfile 是独立仓时代产物（subtree 前史）：`COPY package*.
 | 5 | workspace 不提升：prisma CLI 与 `.prisma` 生成物在 `apps/tianshu-server/node_modules/`；根 `node_modules/.prisma` 是 postinstall **占位**（空 schema 生成物，`UserType` 等枚举缺失 → IsEnum 崩） | COPY 源精确到 `/repo/apps/tianshu-server/node_modules/.prisma` |
 | 6 | compose 相对 context 相对 compose 文件目录（`..` 只到 apps/） | `context: ../..`（上批已落） |
 | 7 | **实施期新增**：spike 的健康 ok 系假阳性——主树 gitignored 开发库 `prisma/local.db` 被 COPY 烘进镜像，掩盖了首启 `prisma db push` 依赖 CLI（devDep 被 transform 删除）的事实 | transform 将 `prisma` CLI 按 builder 实装精确版本提升进 prod 依赖；`.dockerignore` 加 `**/local.db*`（另加 `**/.env` 防开发密钥入构建上下文——终审追加） |
+| 8 | **续编（2026-11-29 uitest 四期三线）**：Alpine/musl 不在 Playwright 支持面——uitest 需容器内跑 chromium，musl 基座装不了官方浏览器产物与全量系统依赖；连带 builder（alpine）生成的 prisma client musl 引擎在 Debian 基座 dlopen 失败 | runner 段 FROM 换 `mcr.microsoft.com/playwright:v1.65.1-noble`（tag 跟随根 lock 的 playwright-core 解析值，非依赖声明字面 ^1.56.0）+ `UITEST_BROWSER_PATH` 显式 env + runner 段 prisma generate 平台重生成；compose 数据根上卷/healthcheck 换 node fetch/ipc host——详见下方「坑 8」节 |
 
 ## 设计
 
@@ -88,6 +89,34 @@ coverage
 | `apps/tianshu-server/Dockerfile.spike` | 删除（throwaway 收尾） |
 
 镜像 ~1.13GB（@langchain 全家桶 + prisma engine 大头，`--omit=dev` 已做）；深度瘦身（multi-stage 依赖裁剪/基础镜像换 distroless）不扩本期。
+
+## 坑 8（2026-11-29 uitest 四期三线）：runner 基座换 Playwright 官方镜像 + 数据根上卷
+
+**坑**：uitest 四期三线给 server 落 playwright-core 依赖后，回归批需在 server 容器内跑真 chromium。Alpine/musl 不在 Playwright 支持面（官方文档：「Alpine Linux and other distributions that are based on the musl standard library are not supported」——firefox/webkit 均为 glibc 构建，musl 基座装不了官方浏览器产物，chromium 全量系统依赖也不随 alpine 给）。
+
+**处置**（两文件三处）：
+
+- **Dockerfile runner 段**：FROM `node:20.19.5-alpine3.22` → `mcr.microsoft.com/playwright:v1.65.1-noble`（官方 Debian noble 基座：自带全量浏览器系统依赖 + 内置浏览器 `/ms-playwright/`）。builder 段不动。**tag 钉死规则**：跟随根 `package-lock.json` 的 playwright-core 解析值——双 workspace 均声明 `^1.56.0`（= >=1.56.0 <2.0.0），npm 去重解析 **1.65.1**；按声明字面钉 v1.56.0-noble 会造 core(1.65.1)↔browser(1.56) 版本偏斜（官方明示：镜像版本与项目版本不匹配会找不到浏览器可执行文件）。chromium 经 `ENV UITEST_BROWSER_PATH=/ms-playwright/chromium-1255/chrome-linux64/chrome` 显式供给（browser-supply env 档直用，launch 失败显式可诊断，不静默回落 CDN 下载）；`chrome-linux64/` 是 Chrome for Testing 构建的 linux 布局（1.65.1 EXECUTABLE_PATHS 实证，旧 `chrome-linux/` 布局已废）；revision 1255 与镜像内浏览器同源（同 1.65.1 browsers.json）。
+- **runner 段 prisma client 平台重生成**（连带发现）：builder（alpine）生成的 client 内嵌 linux-musl 查询引擎（prisma 6.19.3 library 引擎按生成平台落二进制），换 glibc 基座后 dlopen 失败、首个 DB 查询即崩。builder 段不动，runner 段 `prisma generate` 按运行平台重生成 main + PG 变体两 client（PG 变体重生成后搬回 `/app/generated/` require 锚）；原 builder `.prisma` COPY（坑 #5 产物）随 musl 引擎一并移除。
+- **docker-compose.yml**：env `TIANSHU_DATA_ROOT=/app/data`（数据根整体上卷 server-data 卷）；healthcheck `wget` → `node fetch`（非 alpine 后 busybox wget 无保障，node 为镜像自带最稳工具面）；`ipc: host`（官方建议：/dev/shm 过小 chromium 会 OOM 崩）。
+
+**影响**：
+
+- 镜像体积↑（Playwright 官方镜像为 GB 级全功能基座 vs node-alpine ~50MB 基底；换来内置 chromium/firefox/webkit 与全量浏览器系统依赖——§5 的 ~1.13GB 记录系 alpine 时代实测，作废待重测）。
+- 运行行为不变（bundle/npm ci/prisma 机制全为基座无关；bcrypt 在 glibc 基座直接命中 linux-x64 预编译，不再依赖 musl 侧编译路径）。
+- 容器默认 root 用户不变（官方镜像缺省 root 跑浏览器，chromium 随 root 自动 `--no-sandbox`——部署面跑受信自家 server 代码，符合官方受信场景立场；pwuser+seccomp 收紧留后续可选）。
+
+**升级迁移注记（既有部署）**：旧缺省数据根 `~/.tianshu-server` 在容器内为**非卷挂载**路径，随容器重建即弃（本就无持久化承诺）；uitest 子树（baselines/runs/截图/浏览器下载）系本批新增，旧部署至多积累临时文件，无迁移面。DB 本就落卷（`server-data:/app/data` 的 `local.db`，路径不变）。上卷后新子树全部落卷。唯一迁移面：曾自行加挂 `~/.tianshu-server` 卷的部署，须手动将内容迁入 server-data 卷对应子树。
+
+**验证核对单（本机无 Docker，待部署环境验证——2026-11-29 记）**：
+
+- [ ] `docker build -f apps/tianshu-server/Dockerfile .`（根 context）成功
+- [ ] `docker compose config -q` 合法（TIANSHU_DATA_ROOT / ipc / node fetch healthcheck 新形态全过）
+- [ ] `docker compose up -d` 后 `/actuator/health` ok（node fetch 探测通）
+- [ ] 首启 `migrate deploy` 正常（runner 重生成的 debian 引擎可用性实证）
+- [ ] 容器内 `ls /ms-playwright/chromium-1255/chrome-linux64/chrome` 命中（env 路径实证）
+- [ ] uitest 用例 server 容器内真跑通（chromium launch + 截图落 `/app/data/uitest/`）
+- [ ] `--profile main-pg` 模式下 PrismaService PG 变体引擎加载通过
 
 ## 假设与开放问题
 

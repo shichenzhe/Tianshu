@@ -4,7 +4,8 @@
 # → 三包 build → 组装 vendor 内嵌 bundle（@tianshu/* → file:./vendors/*）。
 # 六坑处置见 docs/superpowers/specs/2026-10-31-server-docker-deploy-design.md
 # （坑 1「apk 工具链编过 node-pty」已随 --ignore-scripts 免编译整行移除，
-# 见下 npm ci 注释；其余各坑处置不变）
+# 见下 npm ci 注释；其余各坑处置不变）；坑 8（2026-11-29 uitest 四期三线
+# runner 基座换 Playwright 官方镜像 + 数据根上卷）见同文档「坑 8」节
 FROM node:20.19.5-alpine3.22 AS builder
 WORKDIR /repo
 COPY package.json package-lock.json ./
@@ -83,9 +84,25 @@ RUN mkdir -p /bundle/dist/src /bundle/config /bundle/generated /bundle/prisma /b
 # --registry 必须显式钉官方源：上面 npm config set 写入的是全局配置，跨层粘滞
 RUN cd /bundle && npm install --package-lock-only --omit=dev --no-audit --no-fund --registry=https://registry.npmjs.org/
 
-FROM node:20.19.5-alpine3.22 AS runner
+# —— runner 基座（坑 8，2026-11-29 uitest 四期三线）——
+# 从 node:20.19.5-alpine3.22 换 Playwright 官方 Debian 镜像：Alpine/musl
+# 不在 Playwright 支持面（官方文档明示 musl 发行版不支持，firefox/webkit
+# 均为 glibc 构建），uitest 需在容器内跑 chromium——官方基座自带全量
+# 浏览器系统依赖与内置浏览器（/ms-playwright/）。tag 钉死规则：跟随根
+# package-lock.json 的 playwright-core 解析值（双 workspace 均 ^1.56.0，
+# npm 去重实际解析 1.65.1——若按依赖声明字面钉 v1.56.0-noble 反造
+# core(1.65.1)↔browser(1.56) 版本偏斜，官方明示版本不匹配会找不到浏览器
+# 可执行文件）。tag 升级时下方 UITEST_BROWSER_PATH 与 FROM 同步改
+FROM mcr.microsoft.com/playwright:v1.65.1-noble AS runner
 WORKDIR /app
 ENV NODE_ENV=production
+# uitest chromium 显式供给（browser-supply env 档直用——launch 显式失败
+# 可诊断，不静默回落 CDN 下载）。路径 = 镜像内置浏览器根 /ms-playwright/
+# 下 chromium-<revision>/chrome-linux64/chrome：revision 1255 取自
+# playwright-core 1.65.1 browsers.json（与 FROM tag 同源）；chrome-linux64/
+# 是 Chrome for Testing 构建的 linux 布局（1.65.1 EXECUTABLE_PATHS 实证，
+# 旧 chrome-linux/ 布局已废）
+ENV UITEST_BROWSER_PATH=/ms-playwright/chromium-1255/chrome-linux64/chrome
 COPY --from=builder /bundle /app
 # config.yml 落 /config（bundle 态 configuration.ts __dirname 三级上解析位）
 COPY --from=builder /bundle-cfg /config
@@ -96,9 +113,21 @@ COPY --from=builder /bundle-cfg /config
 # 剔除即 MODULE_NOT_FOUND 启动崩（2026-11-09 容器实测），非懒加载
 RUN npm ci --omit=dev --no-audit --no-fund --cache /tmp/npm-cache \
  && rm -rf /tmp/npm-cache
-# .prisma 生成物拷贝须在 install 之后（install 会重建 node_modules）；
-# 源路径是 server 本地 node_modules（workspace 不提升；根下的是 postinstall
-# 占位——--ignore-scripts 下连占位也不生成，本 Dockerfile 从不消费它）
-COPY --from=builder /repo/apps/tianshu-server/node_modules/.prisma /app/node_modules/.prisma
+# —— prisma client 平台重生成（坑 8 连带发现）——
+# builder（alpine）生成的 client 内嵌 linux-musl 查询引擎二进制
+# （prisma 6.19.3 library 引擎按生成平台落二进制），本段基座换 Debian
+# noble（glibc）后 musl .so dlopen 直接失败、首个 DB 查询即崩。builder
+# 段不动（约定），平台差在 runner 收口：按运行平台重生成两 client——
+# main schema 缺省输出 node_modules/.prisma；PG 变体 output
+# src/generated/prisma-pg，重生成后搬回运行时 require 锚 /app/generated/
+# （PrismaService require('../../generated/prisma-pg')）。本 RUN 替代原
+# builder .prisma COPY（坑 #5 产物——musl 引擎版已无用，整行移除）；
+# engines 为构建期按需下载（与 builder generate 同机制，非源码编译）
+RUN rm -rf node_modules/.prisma \
+ && npx prisma generate \
+ && npx prisma generate --schema prisma/pg/schema.prisma \
+ && rm -rf generated/prisma-pg && mkdir -p generated \
+ && cp -r src/generated/prisma-pg generated/prisma-pg \
+ && rm -rf src
 EXPOSE 3000
 CMD ["node","dist/src/main.js"]

@@ -1,7 +1,9 @@
 # apps/tianshu-server/docker-compose.yml
 # 全栈部署：server（SQLite 主库挂卷持久化，缺省）+ PG 检索库（可选能力，
 # 随栈提供）+ 主库 PG（可选 profile main-pg，见 README 双模式段）
-# 一键：docker compose up -d（构建慢首次 ~10 分钟；data 卷持久化 SQLite 主库）
+# 一键：docker compose up -d（构建慢首次 ~10 分钟；data 卷持久化数据根
+# 全树——TIANSHU_DATA_ROOT=/app/data 上卷后 SQLite 主库 + uitest
+# baselines/runs/截图/浏览器下载等子树同卷，见部署文档坑 8）
 services:
   search-pg:
     image: pgvector/pgvector:pg17
@@ -46,6 +48,12 @@ services:
       # fail-closed：未设/空串直接拒绝起栈——token.guard 将空串当未设放行全部
       # 路由（graph/session 等 @Public 面 JWT 也不兜底），不可静默无鉴权裸奔
       TIANSHU_TOKEN: ${TIANSHU_TOKEN:?TIANSHU_TOKEN required (openssl rand -hex 32)}
+      # 数据根整体上卷（uitest 四期三线，部署文档坑 8）：缺省数据根
+      # ~/.tianshu-server 在容器内为非卷挂载、随容器重建即弃；显式钉到
+      # server-data 卷——baselines/runs/截图/浏览器下载/库文件等子树随根
+      # 入卷（SQLite 主库本就落卷：TIANSHU_DB_URL=file:/app/data/local.db
+      # 同点不变，DB 无需迁移）
+      TIANSHU_DATA_ROOT: /app/data
       # 主库落点（PrismaService 的 TIANSHU_DB_URL 覆盖机制）：缺省 SQLite
       # 落 server-data 卷；main-pg 模式（--profile main-pg）先
       # export TIANSHU_DB_URL=postgres://tianshu:tianshu_main@main-pg:5432/tianshu_main
@@ -54,6 +62,10 @@ services:
       SEARCH_DB_URL: postgres://tianshu:tianshu_search@search-pg:5432/tianshu_search
     volumes:
       - server-data:/app/data
+    # chromium 官方建议（playwright docker 文档）：容器缺省共享内存过小
+    # （/dev/shm 64MB）时 chromium 会 OOM 崩——host IPC 直通最稳（受信
+    # 自家 server 代码部署面；收紧到具名 shm 留后续可选）
+    ipc: host
     depends_on:
       search-pg:
         condition: service_healthy
@@ -64,14 +76,17 @@ services:
     restart: unless-stopped
     ports:
       - "3000:3000"
-    # 存活探测：alpine busybox wget 打 actuator 健康端点。两处不能按直觉写：
-    # ① host 用 127.0.0.1——busybox wget 解析 localhost 优先 ::1，服务只听
-    #   IPv4（0.0.0.0:3000），写 localhost 每探测必 refused、永久 unhealthy；
+    # 存活探测：node fetch 打 actuator 健康端点（坑 8 基座换 Playwright
+    # 官方 Debian 镜像后非 alpine、busybox wget 无保障；node 为镜像自带
+    # 最稳工具面）。两处不能按直觉写：
+    # ① host 用 127.0.0.1——写 localhost 会被解析为 ::1 优先，服务只听
+    #   IPv4（0.0.0.0:3000），写 localhost 每探测必 refused、永久 unhealthy
+    #   （node fetch 直连字面 IPv4 同样适用）；
     # ② 必须带 Bearer token——StaticTokenGuard 不感知 @Public（豁免仅
-    #   webhook/、backup/ 两前缀），TIANSHU_TOKEN 部署下裸 wget 必 401；
-    #   $$ 转义交由容器内 shell 从 environment 展开真实 token
+    #   webhook/、backup/ 两前缀），TIANSHU_TOKEN 部署下裸探测必 401；
+    #   token 从 process.env 直读（容器 environment 注入，无 shell 展开面）
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- --header \"Authorization: Bearer $$TIANSHU_TOKEN\" http://127.0.0.1:3000/actuator/health > /dev/null 2>&1 || exit 1"]
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:3000/actuator/health',{headers:{Authorization:'Bearer '+process.env.TIANSHU_TOKEN}}).then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
       interval: 15s
       timeout: 5s
       retries: 5

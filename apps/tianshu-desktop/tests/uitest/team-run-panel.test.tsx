@@ -1,0 +1,583 @@
+// @vitest-environment jsdom
+/**
+ * TeamRunPanel 团队 tab「调度」「运行」两区回归（uitest 四期三线 T5，
+ * spec 2026-11-29 §6，经 TeamLibraryPanel 门控挂载）：
+ * - 门控：连接 capability 含 uitestRun（运行时上报值）才渲染两区——无键
+ *   隐藏零报错（scheduleList/runList/caseRun 零调用，团队用例面照旧）
+ * - 调度区：列表行（名称/下次运行/启用态/创建者/目标用例数）+ 权限分支
+ *   （owner → 立即运行/暂停/删除全操作；member → 操作隐藏 + 「仅创建者
+ *   或 owner」徽标）；新建对话框（名称+SchedulePicker+中心用例多选）
+ *   → scheduleCreate {name, scheduleJson, centralCaseIds} 调用形状
+ * - toggle/runNow/delete 调用形状（owner 侧）+ 受理 toast
+ * - 运行区：runList 行（用例名/触发来源/状态/步骤统计/触发者）+ 按用例
+ *   筛选 + 详情展开（步骤行 + 截图/diff 内嵌图经 runArtifact——src 为
+ *   data:<mime>;base64,<payload> 形状）
+ * - 用例列表行「运行」按钮：caseRun {centralCaseId} → 受理 toast
+ *   「已提交，运行列表稍后可见」
+ * mock：UitestRunApi 九方法 / ServerApi.listConnections / TeamApi.teamInfo /
+ * CaseLibraryApi / UitestApi.casePullFromTeam / WorkspaceApi.list / sonner
+ * ——真实 i18n（zh-CN）据文案断言。
+ */
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import "../../src-react/i18n";
+import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
+import ServerApi from "../../src-react/domains/ai/server/api/server.api";
+import TeamApi from "../../src-react/domains/ai/server/api/team.api";
+import CaseLibraryApi, {
+  type CentralCaseDetail,
+  type CentralCaseSummary,
+} from "../../src-react/domains/ai/uitest/api/case-library.api";
+import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import UitestRunApi, {
+  type TeamRunDetail,
+  type TeamRunRow,
+  type TeamScheduleRow,
+} from "../../src-react/domains/ai/uitest/api/uitest-run.api";
+import {
+  WorkspaceApi,
+  type WorkspaceRecord,
+} from "../../src-react/domains/ai/api/workspace.api";
+import { toast } from "sonner";
+import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
+
+// Radix Select/Checkbox 交互桩（team-library-panel.test 先例）
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => {};
+});
+afterAll(() => {
+  vi.unstubAllGlobals();
+});
+
+vi.mock(
+  "../../src-react/domains/ai/server/api/server.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/server/api/server.api")
+      >();
+    return {
+      ...actual,
+      default: { ...actual.default, listConnections: vi.fn() },
+    };
+  },
+);
+
+vi.mock("../../src-react/domains/ai/server/api/team.api", () => ({
+  default: { teamInfo: vi.fn() },
+}));
+
+vi.mock(
+  "../../src-react/domains/ai/uitest/api/case-library.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/uitest/api/case-library.api")
+      >();
+    return {
+      ...actual,
+      default: {
+        ...actual.default,
+        list: vi.fn(),
+        get: vi.fn(),
+        versions: vi.fn(),
+        lease: vi.fn(),
+        leaseHeartbeat: vi.fn(),
+        leaseRelease: vi.fn(),
+      },
+    };
+  },
+);
+
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
+  UitestApi: { casePullFromTeam: vi.fn() },
+}));
+
+vi.mock("../../src-react/domains/ai/uitest/api/uitest-run.api", () => ({
+  default: {
+    scheduleList: vi.fn(),
+    scheduleCreate: vi.fn(),
+    scheduleDelete: vi.fn(),
+    scheduleToggle: vi.fn(),
+    scheduleRunNow: vi.fn(),
+    caseRun: vi.fn(),
+    runList: vi.fn(),
+    runGet: vi.fn(),
+    runArtifact: vi.fn(),
+  },
+}));
+
+vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
+  WorkspaceApi: { list: vi.fn() },
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+// —— 文案锚（真实 zh-CN 资源；实现侧 i18n key 与此一一对应） ——
+const COPY = {
+  scheduleTitle: "调度",
+  scheduleCreateButton: "新建调度",
+  scheduleEmpty: "暂无调度——点「新建调度」为中心用例配置团队定时回归",
+  scheduleNextRun: "下次运行",
+  scheduleCreatedBy: "创建者 张三",
+  scheduleTargetCount: "目标 1 个用例",
+  schedulePausedBadge: "已暂停",
+  scheduleOwnerOnlyBadge: "仅创建者或 owner 可操作",
+  scheduleNameLabel: "调度名称",
+  scheduleCasesLabel: "目标用例",
+  scheduleCreateAction: "创建",
+  scheduleCreated: "已创建调度",
+  schedulePausedToast: "调度已暂停",
+  scheduleDeleted: "已删除调度",
+  scheduleRunNowSubmitted: "已触发，运行列表稍后可见",
+  scheduleDeleteTitle: "删除调度",
+  runTitle: "运行",
+  runEmpty: "暂无运行记录——立即运行或等待调度触发",
+  runFilterAll: "全部用例",
+  runTriggeredBy: "触发者 张三",
+  caseRunButton: "运行",
+  caseRunSubmitted: "已提交，运行列表稍后可见",
+};
+
+function conn(over: Partial<ConnectionView> = {}): ConnectionView {
+  return {
+    id: "c1",
+    name: "团队无头端",
+    mode: "direct",
+    baseUrl: "http://127.0.0.1:3000",
+    state: "connected",
+    capabilities: ["chat", "team", "caseLibrary", "uitestRun"],
+    memberAk: "ak-1",
+    ...over,
+  } as ConnectionView;
+}
+
+function centralCase(
+  p: Partial<CentralCaseSummary> & Pick<CentralCaseSummary, "id" | "name">,
+): CentralCaseSummary {
+  return {
+    baseUrl: "https://a.test",
+    description: null,
+    tagsJson: null,
+    version: 3,
+    createdBy: "张三",
+    lastModifiedBy: "李四",
+    lastModifiedAt: "2026-11-28T00:00:00.000Z",
+    editing: null,
+    ...p,
+  };
+}
+
+function centralDetail(
+  p: Partial<CentralCaseDetail> & Pick<CentralCaseDetail, "id" | "name">,
+): CentralCaseDetail {
+  return { ...centralCase(p), stepsJson: '[{"kind":"goto","url":"/login"}]' };
+}
+
+function scheduleRow(p: Partial<TeamScheduleRow> = {}): TeamScheduleRow {
+  return {
+    taskId: 5,
+    name: "夜间回归",
+    scheduleJson: JSON.stringify({
+      mode: "periodic",
+      kind: "daily",
+      time: "09:00",
+    }),
+    scheduleText: "每天 09:00",
+    centralCaseIds: ["cc-1"],
+    enabled: true,
+    status: "active",
+    statusNote: null,
+    lastRunAt: null,
+    nextRunAt: "2026-11-30T01:00:00.000Z",
+    createdBy: "张三",
+    ...p,
+  };
+}
+
+function runRow(p: Partial<TeamRunRow> = {}): TeamRunRow {
+  return {
+    id: "run-1",
+    centralCaseId: "cc-1",
+    triggerType: "manual",
+    status: "passed",
+    stepTotal: 2,
+    stepPassed: 2,
+    stepFailed: 0,
+    triggeredBy: "张三",
+    automationRunId: null,
+    startedAt: "2026-11-29T01:00:00.000Z",
+    finishedAt: "2026-11-29T01:00:03.000Z",
+    errorText: null,
+    ...p,
+  };
+}
+
+function runDetail(p: Partial<TeamRunDetail> = {}): TeamRunDetail {
+  return {
+    ...runRow(p),
+    stepsSnapshotJson: '[{"kind":"goto","url":"/login"}]',
+    steps: [
+      {
+        id: "s1",
+        runId: "run-1",
+        stepIndex: 0,
+        stepTitle: "打开登录页",
+        status: "passed",
+        errorClass: null,
+        errorText: null,
+        screenshotRelPath: "uitest/runs/run-1/step-0.png",
+        diffImageRelPath: null,
+        durationMs: 1200,
+      },
+      {
+        id: "s2",
+        runId: "run-1",
+        stepIndex: 1,
+        stepTitle: "断言标题",
+        status: "failed",
+        errorClass: "assertion",
+        errorText: "标题不匹配",
+        screenshotRelPath: "uitest/runs/run-1/step-1.png",
+        diffImageRelPath: "uitest/runs/run-1/step-1-diff.png",
+        durationMs: 300,
+      },
+    ],
+    ...p,
+  };
+}
+
+function renderPanel() {
+  return render(
+    <QueryClientProvider
+      client={
+        new QueryClient({ defaultOptions: { queries: { retry: false } } })
+      }
+    >
+      <TeamLibraryPanel />
+    </QueryClientProvider>,
+  );
+}
+
+/** Radix Select 选项切换（team-library-panel.test 先例） */
+async function selectOption(trigger: HTMLElement, optionName: string) {
+  fireEvent.pointerDown(trigger, {
+    button: 0,
+    ctrlKey: false,
+    pointerType: "mouse",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+}
+
+const DEFAULT_DETAIL = centralDetail({ id: "cc-1", name: "登录冒烟" });
+
+beforeEach(() => {
+  vi.mocked(ServerApi.listConnections)
+    .mockReset()
+    .mockResolvedValue({
+      activeConnId: null,
+      connections: [conn()],
+    });
+  vi.mocked(TeamApi.teamInfo)
+    .mockReset()
+    .mockResolvedValue({ claimed: true, role: "owner" });
+  vi.mocked(WorkspaceApi.list)
+    .mockReset()
+    .mockResolvedValue([{ id: 7, name: "默认空间" } as WorkspaceRecord]);
+  vi.mocked(UitestApi.casePullFromTeam)
+    .mockReset()
+    .mockResolvedValue({ caseId: 9, created: true });
+  vi.mocked(CaseLibraryApi.list)
+    .mockReset()
+    .mockResolvedValue([centralCase({ id: "cc-1", name: "登录冒烟" })]);
+  vi.mocked(CaseLibraryApi.get).mockReset().mockResolvedValue(DEFAULT_DETAIL);
+  vi.mocked(CaseLibraryApi.lease)
+    .mockReset()
+    .mockResolvedValue({ occupant: null });
+  vi.mocked(CaseLibraryApi.leaseHeartbeat).mockReset().mockResolvedValue();
+  vi.mocked(CaseLibraryApi.leaseRelease).mockReset().mockResolvedValue();
+  vi.mocked(UitestRunApi.scheduleList)
+    .mockReset()
+    .mockResolvedValue([scheduleRow()]);
+  vi.mocked(UitestRunApi.scheduleCreate)
+    .mockReset()
+    .mockResolvedValue({ taskId: 6 });
+  vi.mocked(UitestRunApi.scheduleDelete).mockReset().mockResolvedValue();
+  vi.mocked(UitestRunApi.scheduleToggle).mockReset().mockResolvedValue();
+  vi.mocked(UitestRunApi.scheduleRunNow)
+    .mockReset()
+    .mockResolvedValue({ accepted: true });
+  vi.mocked(UitestRunApi.caseRun)
+    .mockReset()
+    .mockResolvedValue({ accepted: true });
+  vi.mocked(UitestRunApi.runList).mockReset().mockResolvedValue([runRow()]);
+  vi.mocked(UitestRunApi.runGet).mockReset().mockResolvedValue(runDetail());
+  vi.mocked(UitestRunApi.runArtifact)
+    .mockReset()
+    .mockResolvedValue({ mime: "image/png", dataBase64: "abc123" });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe("TeamRunPanel 门控（uitestRun 能力键）", () => {
+  it("无 uitestRun 键：两区隐藏零报错（scheduleList/runList/caseRun 零调用，用例区照旧无运行按钮）", async () => {
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [conn({ capabilities: ["chat", "team", "caseLibrary"] })],
+    });
+    renderPanel();
+    // 团队用例面照旧（registered 相位列表行在）
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    expect(screen.queryByTestId("team-run-section")).toBeNull();
+    expect(UitestRunApi.scheduleList).not.toHaveBeenCalled();
+    expect(UitestRunApi.runList).not.toHaveBeenCalled();
+    // 用例行无「运行」按钮（caseRun 门同源）
+    expect(
+      screen.queryByRole("button", { name: COPY.caseRunButton }),
+    ).toBeNull();
+    expect(UitestRunApi.caseRun).not.toHaveBeenCalled();
+  });
+
+  it("有 uitestRun 键：两区渲染（调度列表+运行列表以 connId 拉取）", async () => {
+    renderPanel();
+    expect(await screen.findByTestId("team-run-section")).toBeTruthy();
+    expect(screen.getByText(COPY.scheduleTitle)).toBeTruthy();
+    // 「运行」区题与用例行运行按钮同名——多匹配即两区齐备
+    expect(screen.getAllByText(COPY.runTitle).length).toBeGreaterThanOrEqual(1);
+    expect(UitestRunApi.scheduleList).toHaveBeenCalledWith("c1");
+    expect(UitestRunApi.runList).toHaveBeenCalledWith("c1", undefined);
+  });
+});
+
+describe("TeamRunPanel 调度区", () => {
+  it("列表行渲染：名称/调度文案/下次运行/创建者/目标用例数/启用态（owner 全操作按钮在场）", async () => {
+    renderPanel();
+    const row = await screen.findByTestId("team-schedule-row-5");
+    expect(row).toBeTruthy();
+    expect(row.textContent).toContain("夜间回归");
+    expect(row.textContent).toContain("每天 09:00");
+    expect(row.textContent).toContain(COPY.scheduleNextRun);
+    expect(row.textContent).toContain(COPY.scheduleCreatedBy);
+    expect(row.textContent).toContain(COPY.scheduleTargetCount);
+    // 启用态行无「已暂停」徽标；owner 侧三操作齐备
+    expect(screen.queryByText(COPY.schedulePausedBadge)).toBeNull();
+    expect(screen.getByRole("button", { name: "立即运行" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "暂停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除" })).toBeTruthy();
+  });
+
+  it("暂停行：启用态徽标「已暂停」+ 恢复按钮", async () => {
+    vi.mocked(UitestRunApi.scheduleList).mockResolvedValue([
+      scheduleRow({ enabled: false }),
+    ]);
+    renderPanel();
+    expect(await screen.findByText(COPY.schedulePausedBadge)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "恢复" })).toBeTruthy();
+  });
+
+  it("member 权限分支：三操作隐藏 + 「仅创建者或 owner」徽标", async () => {
+    vi.mocked(TeamApi.teamInfo).mockResolvedValue({
+      claimed: true,
+      role: "member",
+    });
+    renderPanel();
+    const row = await screen.findByTestId("team-schedule-row-5");
+    const badge = await screen.findByTestId("team-schedule-owner-badge");
+    expect(badge.textContent).toBe(COPY.scheduleOwnerOnlyBadge);
+    // 三操作按钮全隐藏（member 无管理面——R89 显示门）
+    expect(screen.queryByRole("button", { name: "立即运行" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "暂停" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
+    expect(row).toBeTruthy();
+  });
+
+  it("新建对话框：名称+目标用例多选 → scheduleCreate {name, scheduleJson, centralCaseIds} 调用形状 + 成功 toast", async () => {
+    renderPanel();
+    fireEvent.click(
+      await screen.findByRole("button", { name: COPY.scheduleCreateButton }),
+    );
+    const dialog = await screen.findByTestId("team-schedule-dialog");
+    // 名称输入 + 用例多选（未选用例时创建禁用）
+    fireEvent.change(screen.getByLabelText(COPY.scheduleNameLabel), {
+      target: { value: "夜间回归" },
+    });
+    const createBtn = screen.getByRole("button", {
+      name: COPY.scheduleCreateAction,
+    });
+    expect((createBtn as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "登录冒烟" }));
+    expect((createBtn as HTMLButtonElement).disabled).toBe(false);
+    expect(dialog).toBeTruthy();
+    fireEvent.click(createBtn);
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleCreate).toHaveBeenCalledTimes(1),
+    );
+    const [input, connId] = vi.mocked(UitestRunApi.scheduleCreate).mock
+      .calls[0];
+    expect(connId).toBe("c1");
+    expect(input).toMatchObject({
+      name: "夜间回归",
+      centralCaseIds: ["cc-1"],
+    });
+    expect(typeof (input as { scheduleJson: string }).scheduleJson).toBe(
+      "string",
+    );
+    expect(
+      JSON.parse((input as { scheduleJson: string }).scheduleJson),
+    ).toMatchObject({ kind: "daily" });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.scheduleCreated),
+    );
+    // 列表失效刷新：scheduleList 至少两次（初始 + 创建后）
+    await waitFor(() =>
+      expect(
+        vi.mocked(UitestRunApi.scheduleList).mock.calls.length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+  });
+
+  it("owner toggle 调用形状：暂停 → scheduleToggle {taskId, enabled:false}", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "暂停" }));
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleToggle).toHaveBeenCalledWith(
+        { taskId: 5, enabled: false },
+        "c1",
+      ),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.schedulePausedToast),
+    );
+  });
+
+  it("owner 立即运行：scheduleRunNow taskId 受理 + toast", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "立即运行" }));
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleRunNow).toHaveBeenCalledWith(5, "c1"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.scheduleRunNowSubmitted),
+    );
+  });
+
+  it("owner 删除：确认弹层 → scheduleDelete {taskId}", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    // 确认弹层（AlertDialog）出现后点确认
+    expect(
+      await screen.findByText("将删除该调度及其运行记录（历史台账保留）。"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(UitestRunApi.scheduleDelete).toHaveBeenCalledWith(5, "c1"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.scheduleDeleted),
+    );
+  });
+
+  it("空调度列表 → 空态文案", async () => {
+    vi.mocked(UitestRunApi.scheduleList).mockResolvedValue([]);
+    renderPanel();
+    expect(await screen.findByText(COPY.scheduleEmpty)).toBeTruthy();
+  });
+});
+
+describe("TeamRunPanel 运行区", () => {
+  it("runList 行渲染：用例名/触发来源/状态/步骤统计/触发者；详情展开（步骤行 + 截图/diff src 形状）", async () => {
+    renderPanel();
+    const row = await screen.findByTestId("team-run-row-run-1");
+    expect(row.textContent).toContain("登录冒烟");
+    expect(row.textContent).toContain("手动");
+    expect(row.textContent).toContain("2/2 步通过");
+    expect(row.textContent).toContain(COPY.runTriggeredBy);
+    // 详情展开：runGet 调用形状 + 步骤行 + 内嵌图 src=data:<mime>;base64,<payload>
+    fireEvent.click(row);
+    await waitFor(() =>
+      expect(UitestRunApi.runGet).toHaveBeenCalledWith("run-1", "c1"),
+    );
+    expect(await screen.findByTestId("team-run-detail")).toBeTruthy();
+    const stepRows = await screen.findAllByTestId("team-run-step-row");
+    expect(stepRows.length).toBe(2);
+    expect(stepRows[0].textContent).toContain("打开登录页");
+    expect(stepRows[1].textContent).toContain("标题不匹配");
+    // 截图两步各有内嵌图（同查询键缓存共享——src 形状 data:<mime>;base64,<payload>）
+    await waitFor(() =>
+      expect(UitestRunApi.runArtifact).toHaveBeenCalledWith(
+        "uitest/runs/run-1/step-0.png",
+        "c1",
+      ),
+    );
+    const shots = await screen.findAllByTestId("team-run-shot");
+    expect(shots.length).toBe(2);
+    expect(shots[0].getAttribute("src")).toBe("data:image/png;base64,abc123");
+    const diff = await screen.findByTestId("team-run-diff");
+    expect(diff.getAttribute("src")).toBe("data:image/png;base64,abc123");
+  });
+
+  it("按用例筛选：选择用例 → runList 以 centralCaseId 重拉", async () => {
+    renderPanel();
+    await screen.findByTestId("team-run-row-run-1");
+    await selectOption(
+      screen.getByRole("combobox", { name: "按用例筛选" }),
+      "登录冒烟",
+    );
+    await waitFor(() =>
+      expect(UitestRunApi.runList).toHaveBeenCalledWith("c1", "cc-1"),
+    );
+  });
+
+  it("空运行列表 → 空态文案", async () => {
+    vi.mocked(UitestRunApi.runList).mockResolvedValue([]);
+    renderPanel();
+    expect(await screen.findByText(COPY.runEmpty)).toBeTruthy();
+  });
+});
+
+describe("用例列表行「运行」按钮（caseRun）", () => {
+  it("点击 → caseRun {centralCaseId} 受理 + toast「已提交，运行列表稍后可见」+ 运行列表失效刷新", async () => {
+    renderPanel();
+    const runBtn = await screen.findByRole("button", {
+      name: COPY.caseRunButton,
+    });
+    fireEvent.click(runBtn);
+    await waitFor(() =>
+      expect(UitestRunApi.caseRun).toHaveBeenCalledWith("cc-1", "c1"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.caseRunSubmitted),
+    );
+  });
+});

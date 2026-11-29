@@ -549,6 +549,21 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:vaultRestore",
   "server:vaultDelete",
   "server:vaultRename",
+  // 团队 uitest-run 九直通（uitest 四期三线 T5，spec 2026-11-29 §4）：读面
+  // GET 四通道（scheduleList/runList/runGet/runArtifact）+ 写面 POST 五
+  // 通道（scheduleCreate/scheduleDelete/scheduleToggle/scheduleRunNow/
+  // caseRun）透传；scheduleCreate/caseRun=member、三写面创建者或 owner
+  // （越权 403+审计）与 runArtifact 路径白名单（R94 逃逸 400）在被控端
+  // 直出真状态码，控制端原样透传
+  "server:uitestRunScheduleList",
+  "server:uitestRunScheduleCreate",
+  "server:uitestRunScheduleDelete",
+  "server:uitestRunScheduleToggle",
+  "server:uitestRunScheduleRunNow",
+  "server:uitestRunCaseRun",
+  "server:uitestRunRunList",
+  "server:uitestRunRunGet",
+  "server:uitestRunRunArtifact",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

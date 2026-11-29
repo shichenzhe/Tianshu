@@ -787,6 +787,49 @@ export function registerServerIpc(
     "server:vaultRename",
     remoteHandler(registry, ENDPOINTS.vault.rename),
   );
+  // —— 团队 uitest-run 九直通（uitest 四期三线 T5，spec 2026-11-29 §4）：
+  //    读面 GET 四通道（scheduleList/runList/runGet/runArtifact——query
+  //    串化，runArtifact 数据根相对路径白名单 R94）+ 写面 POST 五通道
+  //    （scheduleCreate/scheduleDelete/scheduleToggle/scheduleRunNow/
+  //    caseRun）；scheduleCreate/caseRun=member、三写面创建者或 owner
+  //    （越权 403+forbidden 审计）与坏调度 400 在被控端直出真状态码，
+  //    控制端原样透传不二次判权 ——
+  ipcMain.handle(
+    "server:uitestRunScheduleList",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.scheduleList),
+  );
+  ipcMain.handle(
+    "server:uitestRunScheduleCreate",
+    remoteHandler(registry, ENDPOINTS.uitestRun.scheduleCreate),
+  );
+  ipcMain.handle(
+    "server:uitestRunScheduleDelete",
+    remoteHandler(registry, ENDPOINTS.uitestRun.scheduleDelete),
+  );
+  ipcMain.handle(
+    "server:uitestRunScheduleToggle",
+    remoteHandler(registry, ENDPOINTS.uitestRun.scheduleToggle),
+  );
+  ipcMain.handle(
+    "server:uitestRunScheduleRunNow",
+    remoteHandler(registry, ENDPOINTS.uitestRun.scheduleRunNow),
+  );
+  ipcMain.handle(
+    "server:uitestRunCaseRun",
+    remoteHandler(registry, ENDPOINTS.uitestRun.caseRun),
+  );
+  ipcMain.handle(
+    "server:uitestRunRunList",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.runList),
+  );
+  ipcMain.handle(
+    "server:uitestRunRunGet",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.runGet),
+  );
+  ipcMain.handle(
+    "server:uitestRunRunArtifact",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.runArtifact),
+  );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——
   ipcMain.handle("server:bridgeDecision", (_event, raw) => {

@@ -25,6 +25,9 @@
  *   隐团队面，本地私有库照常
  * - 凭据管理区（四期四线 T4，spec 2026-11-29 §4）：registered 相位内嵌
  *   TeamVaultPanel，teamVault 能力键（运行时上报值）无则整区隐藏零报错
+ * - 调度/运行两区（四期三线 T5，spec 2026-11-29 §6）：registered 相位内嵌
+ *   TeamRunPanel，uitestRun 能力键（运行时上报值）无则整区隐藏零报错；
+ *   用例列表行「运行」按钮（caseRun 受理）随同能力门收口
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -37,6 +40,7 @@ import {
   History,
   Loader2,
   Pencil,
+  Play,
   RefreshCw,
   Undo2,
   Users,
@@ -60,6 +64,7 @@ import ServerApi, {
 } from "@/domains/ai/server/api/server.api";
 import TeamApi from "@/domains/ai/server/api/team.api";
 import { UitestApi } from "../api/uitest.api";
+import UitestRunApi from "../api/uitest-run.api";
 import CaseLibraryApi, {
   type CentralCaseDetail,
   type CentralCaseSummary,
@@ -67,6 +72,7 @@ import CaseLibraryApi, {
 } from "../api/case-library.api";
 import { countSteps, parseStepsError } from "../lib/display";
 import StepTimeline from "./StepTimeline";
+import TeamRunPanel from "./TeamRunPanel";
 import TeamVaultPanel from "./TeamVaultPanel";
 
 /** 心跳间隔（≤60s 规则上限内取 45s——被控端租约 TTL 90s，一次丢拍不断租） */
@@ -99,16 +105,35 @@ function CentralCaseRow({
   row,
   connId,
   workspaceId,
+  runCapable,
   onOpen,
 }: {
   row: CentralCaseSummary;
   connId: string;
   workspaceId: number | undefined;
+  /** 「运行」按钮门（uitestRun 能力——caseRun 受理面，R100） */
+  runCapable: boolean;
   onOpen: () => void;
 }) {
   const { t } = useTranslation(["uitest"]);
   const queryClient = useQueryClient();
   const [pulling, setPulling] = useState(false);
+  const [running, setRunning] = useState(false);
+
+  /** 单用例立即跑（R100 member 可，202 受理）：受理 toast「已提交，运行
+   *  列表稍后可见」+ 失效团队 run 列表（前缀键——带筛选变体一并刷新） */
+  async function handleCaseRun() {
+    setRunning(true);
+    try {
+      await UitestRunApi.caseRun(row.id, connId);
+      toast.success(t("uitest:team.caseRunSubmitted"));
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "teamRuns"] });
+    } catch (e) {
+      toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      setRunning(false);
+    }
+  }
 
   /** 拉取（幂等）：成功失效本地用例列表（CaseListView ["uitest","cases"]
    *  键前缀同源，缓存行新增/刷新即得）；失败 toast 携 mapIpcError 原文 */
@@ -168,6 +193,27 @@ function CentralCaseRow({
           <span>{formatDateTime(row.lastModifiedAt)}</span>
         </p>
       </div>
+      {/* 运行按钮（R100 单用例立即跑——uitestRun 能力门在父面收口） */}
+      {runCapable && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          disabled={running}
+          aria-label={t("uitest:team.caseRunButton")}
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleCaseRun();
+          }}
+        >
+          {running ? (
+            <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <Play className="mr-1 h-3.5 w-3.5" />
+          )}
+          {t("uitest:team.caseRunButton")}
+        </Button>
+      )}
       <Button
         variant="outline"
         size="sm"
@@ -613,6 +659,11 @@ export default function TeamLibraryPanel({
   // 无 teamVault 键仅隐凭据区（零请求零报错），团队用例面照旧
   const vaultCapable =
     connected && (selectedConn?.capabilities ?? []).includes("teamVault");
+  // 调度/运行两区门（四期三线 T5，spec §6）：同款运行时值判定——无
+  // uitestRun 键两区隐藏零报错（scheduleList/runList/caseRun 零请求），
+  // 团队用例面照旧
+  const runCapable =
+    connected && (selectedConn?.capabilities ?? []).includes("uitestRun");
 
   const infoQuery = useQuery({
     queryKey: ["uitest", "teamInfo", selectedConnId],
@@ -620,6 +671,8 @@ export default function TeamLibraryPanel({
     enabled: capable,
     retry: false,
   });
+  // 本机成员角色（registered 相位恒有值——TeamRunPanel 权限显示门数据源）
+  const teamRole = infoQuery.data?.role;
   const phase: TeamPhase = !capable
     ? connected
       ? "no-capability"
@@ -808,9 +861,16 @@ export default function TeamLibraryPanel({
                 row={row}
                 connId={selectedConnId}
                 workspaceId={workspaceId}
+                runCapable={runCapable}
                 onOpen={() => setOpenCaseId(row.id)}
               />
             ))
+          )}
+          {/* 调度/运行两区（四期三线 T5，spec §6）：uitestRun 能力门在
+              能力判定处——无键整区隐藏零报错，团队用例面照旧；role 为
+              registered 相位 teamInfo 已证值（undefined 守卫仅类型收口） */}
+          {runCapable && teamRole !== undefined && (
+            <TeamRunPanel connId={selectedConnId} role={teamRole} />
           )}
           {/* 凭据管理区（四期四线 T4）：teamVault 能力门在能力判定处——
               无键整区隐藏零报错，团队用例面照旧 */}

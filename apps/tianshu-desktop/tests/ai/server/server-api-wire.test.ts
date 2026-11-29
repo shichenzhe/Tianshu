@@ -21,6 +21,7 @@ import CaseLibraryApi, {
   CaseVersionConflictError,
 } from "../../../src-react/domains/ai/uitest/api/case-library.api";
 import VaultApi from "../../../src-react/domains/ai/uitest/api/vault.api";
+import UitestRunApi from "../../../src-react/domains/ai/uitest/api/uitest-run.api";
 import { RemoteRequestError } from "../../../src-react/domains/ai/server/api/server.api";
 
 const OK_ENVELOPE = {
@@ -413,5 +414,193 @@ describe("VaultApi wire 形状（server:vault* 五直通，upload/get 反断言�
     // R77/R82：blob 面服务端点不设渲染层通道——注册面出现即泄漏明文面
     expect(IPC_INVOKE_ALLOWLIST).not.toContain("server:vaultUpload");
     expect(IPC_INVOKE_ALLOWLIST).not.toContain("server:vaultGet");
+  });
+});
+
+/** 团队 uitest-run 九直通 wire 形状（uitest 四期三线 T5，spec 2026-11-29
+ *  §4）：UitestRunApi 九方法 → server:uitestRun* 九通道（connId 末位参，
+ *  照 CaseLibraryApi/VaultApi 形状）。读面 GET 四通道（scheduleList/
+ *  runList/runGet/runArtifact——主进程 remoteGetHandler query 串化）+
+ *  写面 POST 五通道（scheduleCreate/scheduleDelete/scheduleToggle/
+ *  scheduleRunNow/caseRun）。scheduleCreate/caseRun=member、三写面
+ *  创建者或 owner（越权 403+审计）与 runArtifact 路径白名单（R94 逃逸
+ *  400）在被控端直出真状态码，控制端原样透传不二次判权；caseRun/
+ *  scheduleRunNow 出参 {accepted:true} 受理（202 语义）。 */
+describe("UitestRunApi wire 形状（server:uitestRun* 九直通）", () => {
+  it("读面 GET 四通道：query 载荷 + connId 末位（runList 可选 centralCaseId/limit）", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: [
+          {
+            taskId: 5,
+            name: "夜间回归",
+            scheduleJson: "{}",
+            scheduleText: "每天 09:00",
+            centralCaseIds: ["cc-1"],
+            enabled: true,
+            status: "active",
+            statusNote: null,
+            lastRunAt: null,
+            nextRunAt: "2026-11-30T01:00:00.000Z",
+            createdBy: "张三",
+          },
+        ],
+        message: "success",
+      },
+    });
+    await UitestRunApi.scheduleList("c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunScheduleList",
+      {},
+      "c1",
+    );
+
+    await UitestRunApi.runList("c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunRunList",
+      {},
+      "c1",
+    );
+    await UitestRunApi.runList("c1", "cc-1", 20);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunRunList",
+      { centralCaseId: "cc-1", limit: 20 },
+      "c1",
+    );
+
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { id: "run-1", steps: [], stepsSnapshotJson: "[]" },
+        message: "success",
+      },
+    });
+    await UitestRunApi.runGet("run-1", "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunRunGet",
+      { runId: "run-1" },
+      "c1",
+    );
+
+    await UitestRunApi.runArtifact("uitest/runs/run-1/step-0.png", "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunRunArtifact",
+      { relPath: "uitest/runs/run-1/step-0.png" },
+      "c1",
+    );
+  });
+
+  it("写面 POST 五通道：载荷直传 + connId 末位（scheduleCreate/caseRun 出参拆封）", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { taskId: 7 },
+        message: "success",
+      },
+    });
+    await expect(
+      UitestRunApi.scheduleCreate(
+        {
+          name: "夜间回归",
+          scheduleJson: '{"mode":"periodic","kind":"daily","time":"09:00"}',
+          centralCaseIds: ["cc-1"],
+        },
+        "c1",
+      ),
+    ).resolves.toEqual({ taskId: 7 });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunScheduleCreate",
+      {
+        name: "夜间回归",
+        scheduleJson: '{"mode":"periodic","kind":"daily","time":"09:00"}',
+        centralCaseIds: ["cc-1"],
+      },
+      "c1",
+    );
+
+    await UitestRunApi.scheduleDelete(5, "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunScheduleDelete",
+      { taskId: 5 },
+      "c1",
+    );
+
+    await UitestRunApi.scheduleToggle({ taskId: 5, enabled: false }, "c1");
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunScheduleToggle",
+      { taskId: 5, enabled: false },
+      "c1",
+    );
+
+    invokeMock.mockResolvedValue({
+      status: 202,
+      body: {
+        code: "2000",
+        success: true,
+        data: { accepted: true },
+        message: "success",
+      },
+    });
+    await expect(UitestRunApi.scheduleRunNow(5, "c1")).resolves.toEqual({
+      accepted: true,
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunScheduleRunNow",
+      { taskId: 5 },
+      "c1",
+    );
+
+    await expect(UitestRunApi.caseRun("cc-1", "c1")).resolves.toEqual({
+      accepted: true,
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunCaseRun",
+      { centralCaseId: "cc-1" },
+      "c1",
+    );
+  });
+
+  it("业务错信封 → RemoteRequestError（越权 403 code/message 原文）", async () => {
+    invokeMock.mockResolvedValue({
+      status: 403,
+      body: {
+        code: "4030",
+        success: false,
+        data: null,
+        message: "仅创建者本人或 owner 可操作",
+      },
+    });
+    const err = await UitestRunApi.scheduleDelete(5, "c1").then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(err).toBeInstanceOf(RemoteRequestError);
+    expect(err).toMatchObject({
+      code: "4030",
+      message: "仅创建者本人或 owner 可操作",
+    });
+  });
+
+  it("九直通全在 invoke 白名单（preload 放行面——缺登记渲染层 invoke 即拒）", () => {
+    for (const channel of [
+      "server:uitestRunScheduleCreate",
+      "server:uitestRunScheduleList",
+      "server:uitestRunScheduleDelete",
+      "server:uitestRunScheduleToggle",
+      "server:uitestRunScheduleRunNow",
+      "server:uitestRunCaseRun",
+      "server:uitestRunRunList",
+      "server:uitestRunRunGet",
+      "server:uitestRunRunArtifact",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+    }
   });
 });

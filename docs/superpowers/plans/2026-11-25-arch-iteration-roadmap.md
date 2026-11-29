@@ -142,7 +142,7 @@
 - **M-4 64KB 快照截断回落**：graphRunNode input/output 64KB 截断的快照回落路径挂账批后（T3 review 挂账）
 - **NF-6 嵌套 subflow approve 父图无成功路径**：嵌套 subflow 内 approve 挂起时父图缺成功路径（显式裁定 subflow_failed 语义下的备案，T4 备案）
 - **NF-11 resumeRun 互斥 TOCTOU 窄窗**：resumeRun 占位与 inflight 判定间存在窄窗竞态（inflight 占位已消主竞态，残余窄窗备案，T4 备案）
-- **server-face 恢复行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射**：决议链已通，被控面待审行清单透出与移动端错误码映射未做（T5 defer）
+- **server-face 恢复行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射**：决议链已通，被控面待审行清单透出与移动端错误码映射未做（T5 defer）——**已随审批消费批清偿（2026-11-29）**：清单透出经 session/status 端点落地（T3，38c0c7d2）、消费接线见 P1 行核销注记；APPROVAL_RESUME_FAILED 映射 A2-T4/T6 已在座（mobile chunk-error 白名单 + i18n）
 - **LangGraph 聊天面全恢复**：聊天面审批恢复走消息级重建折中（挂起行落库+决议续新流），agent 循环级 LangGraph checkpoint resume defer 至 A2（ruling defer）
 - **调度器 retry 未接 resume**：调度器失败重试仍全新执行、未接 resumeFromRunId 断点续跑（T3 挂账）
 - **F-3 崩溃中断的 resume run 丢失续跑链**：graphTrace 仅在 finishRun 落库——恢复 run 执行中崩溃被启动 sweep 翻 failed 后 trace 为空，resumeChainRunIds 无法回溯祖先 thread，再续跑降级全新执行（approve 图重新挂起、重新审批）。安全性成立（无审批绕过），仅损失断点；可改对原 interrupted 行再决议恢复（final review 备案，低优先级）
@@ -152,8 +152,8 @@
 
 ## 批 3 收尾 deferred 台账（A2 批 Task 7 汇总自 ledger，2026-11-27 + final review 补录）
 
-- **成员审批决议跨中断不传递（final review Important-1，复合缝）**：聊天流中断恢复时 dispatch 重放=成员循环从头重跑（成员无 checkpoint，设计裁定 5）→ 成员工具新 toolCallId → 预注入「同 id 重放稳定」仅对主循环工具成立 → 恢复行 `[成员:X]` 决议不达重放轮（批准/拒绝后被再次询问，离场场景 10 分钟自动 deny）。安全收敛无悬挂/越权。**修复属设计决策**：成员级稳定键（sessionId+toolName+args 摘要）次级查表——随审批消费批（mobile/desktop 消费接线批）与上条 I-3 双源订阅同批消化
-- **mobile UI 消费 session/status + desktop 远程分支接线**：`POST session/status` 端点与 server-face 待审清单透出已就位（A2-T6），mobile/desktop 消费面未接（T6 defer）；**I-3 设计输入**：完整审批视图须双源订阅——approval-request chunk + session/status 拉取（chunk 仅请求时刻推送，status 端点两源不重叠已实证）
+- **成员审批决议跨中断不传递（final review Important-1，复合缝）**：聊天流中断恢复时 dispatch 重放=成员循环从头重跑（成员无 checkpoint，设计裁定 5）→ 成员工具新 toolCallId → 预注入「同 id 重放稳定」仅对主循环工具成立 → 恢复行 `[成员:X]` 决议不达重放轮（批准/拒绝后被再次询问，离场场景 10 分钟自动 deny）。安全收敛无悬挂/越权。**修复属设计决策**：成员级稳定键（sessionId+toolName+args 摘要）次级查表——随审批消费批（mobile/desktop 消费接线批）与上条 I-3 双源订阅同批消化——**已随审批消费批消化（2026-11-29）**：approvalPending 加 argsDigest 确定性摘要列（T1，d83c5e61，core 单源 `approvalArgsDigest` sha256 截 16 hex）+ preseedDecision 二级键兜底（toolCallId miss → sessionId+toolName+argsDigest 直通，LWW 覆盖、消费一次失效、voidAll 清二级；desktop T2 49b1f7cd、server 逐项同构 mirror T3 38c0c7d2）
+- **mobile UI 消费 session/status + desktop 远程分支接线**：`POST session/status` 端点与 server-face 待审清单透出已就位（A2-T6），mobile/desktop 消费面未接（T6 defer）；**I-3 设计输入**：完整审批视图须双源订阅——approval-request chunk + session/status 拉取（chunk 仅请求时刻推送，status 端点两源不重叠已实证）——**已随审批消费批消化（2026-11-29，T4 76296d41）**：mobile status 补队单点内嵌 loadHistory（挂载/断线重连/finish 定稿重拉）+ 合流去重（toolCallId 单键，chunk 队列在前恢复行追加）+ 流收尾出队收口；desktop `server:sessionStatus` 直通通道 + 远程 status 接真（恒空 P1 简化退役，老端 404 降级空清单）；孤儿 remote-stream/approval-queue 删除清零（全仓零引用核）；遗留见审批消费批台账段（F1/F2 等）
 - **T4 Minor ③-⑥**：preseed 早亡残留窗口（内存态，restart 兜底）；窄竞态降级路径缺直测；ghost thread 清扫收敛延迟（探测轮次推进收敛）；终态删 thread 失败幻影按钮 no-op 自愈（均为有界/自愈语义，不阻断）
 - **T5 M-1**：`chat-runner.spec:981` 四套件并行 flaky（隔离跑稳绿；多 worker 并行放大时序，对照 [[server-jest-local-full-suite-baseline]] 同性质）
 - **T2 Minor 三条**：卡排序瞬态（并行发起序）；StreamBuffer buffer Map 挂载级生命周期（不随流终态清）；两盲区——快照无 members 面 / error 卡无产源（代价有界，记档）
@@ -215,6 +215,17 @@
 
 - **并行 vault 会话桌面面欠账（卫生批 final review I-1）**：desktop protocol-package.test 2 红（CAPABILITIES 缺 teamVault + ENDPOINTS 缺 vault 段——其 commit `7360eba5` 未同步字面清单，info.spec 同病第三实例，建议同款 `toEqual([...CAPABILITIES])` 常量源根修）+ 其文件 6 个 prettier 项（root lint exit 1 系于此）——归属并行会话，其收口后核销
 
+## 审批消费批收尾 deferred 台账（批 Task 5 汇总自 ledger，2026-11-29；A2 deferred P1 清偿批）
+
+- **resumeTurn 远程化**：server status 端点仅透出恢复行，远程 resumeTurn（断点续跑轮次）未做——checkpoint 状态远程语义面大，用户拍板留后续批（spec 设计拍板 1：仅 status 透出）
+- **F1 mobile 恢复行横幅回滚四路径不补回**：startSend/regenerate/editAndResend 回滚 + applySessionError 清队后恢复行不补回，横幅短暂消失——下次挂载/断线重连/finish 定稿重拉补回（自愈窗口内有界）
+- **F2 desktop ChatApi.status 远程分支 catch 降级吞瞬时网络错**：`sessionStatus.catch(()=>null)` 降级空清单吞瞬时错——至下次挂载/重连自愈；老端无端点 404 与瞬时网络错同径，细分需错误分类接入
+- **断线未重启场景活流挂起不可由 status 补回**：server listRestored 只含恢复行、活流挂起仅 chunk 推送——两源不重叠设计固有面（桌面控制端同口径）；断线重连即恢复（活流 chunk 重订阅）
+- **复合索引 (sessionId,toolName,argsDigest) 复合三列键零 SQL 消费者**：最左前缀 sessionId 实有 deleteMany 消费面（migration 14 拆单列后由复合承接）——本批消费在内存面（preseed 二级键注册），三列定点 SQL 扫描面为后续预留，勿误判死列
+- **preseed 泄漏角：run() 早期失败不经流 finally voidAll**：assembleContext 抛错等早期失败路径预注入残留至同会话下一轮流收尾才清——双端同角（desktop send/resumeTurn 失败路径同）；残留仅内存 Map，重启兜底，无越权复挂面
+- **openapi regen 归属注记**：38c0c7d2（T3）的 openapi.json/sdk 重生成除 /session/status 外同步收编了前批 vault/* 7 路径（其批 openapi regen 受阻顺带补齐，正确但防误归因）
+- 卫生批台账既有条目（desktop automation 反向缺口等）不动，仅增本段
+
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 
 已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文：
@@ -222,7 +233,7 @@
 | 优先 | 台账项 | 出处 | 触发条件/时机 |
 |---|---|---|---|
 | P1 | 校准持久化 + F-2 配对口径劈叉（拆步配对或回合级口径同批落） | 批 4 | 有效果实测依据时立项（「无依据不预做」Ruling 维持） |
-| P1 | 审批消费批：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表） | 批 2/3 | mobile/远程审批消费诉求出现时成批 |
+| P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
 | P2 | desktop automation 反向缺口：automation-runner 不传 cacheControl/calibrationModel（desktop 二者只在 ChatService.send 面）——server automation 经 T1 后领先 desktop | 卫生批 T1 | 下一跨端 prompt 面批 mirror 收口 |
 | P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |

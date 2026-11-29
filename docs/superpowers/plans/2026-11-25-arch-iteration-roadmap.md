@@ -224,6 +224,7 @@
 - **复合索引 (sessionId,toolName,argsDigest) 复合三列键零 SQL 消费者**：最左前缀 sessionId 实有 deleteMany 消费面（migration 14 拆单列后由复合承接）——本批消费在内存面（preseed 二级键注册），三列定点 SQL 扫描面为后续预留，勿误判死列
 - **preseed 泄漏角：run() 早期失败不经流 finally voidAll**：assembleContext 抛错等早期失败路径预注入残留至同会话下一轮流收尾才清——双端同角（desktop send/resumeTurn 失败路径同）；残留仅内存 Map，重启兜底，无越权复挂面
 - **openapi regen 归属注记**：38c0c7d2（T3）的 openapi.json/sdk 重生成除 /session/status 外同步收编了前批 vault/* 7 路径（其批 openapi regen 受阻顺带补齐，正确但防误归因）
+- **M-1 mobile refreshRestoredApprovals 迟到响应窗口无独立时序令牌**（final review 2026-11-29）：断线重连拉取的迟到响应可能与新一轮 live 流交错——当前合流安全性靠幂等+toolCallId 去重+服务端真值行的构造性质兜底（行为无缺陷，final review 判真 deferral）——下一 mobile 批一行顺带补显式时序令牌门
 - 卫生批台账既有条目（desktop automation 反向缺口等）不动，仅增本段
 
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）

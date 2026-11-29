@@ -63,3 +63,73 @@ describe("recordToolCall 静默吞错", () => {
     ).resolves.toBeUndefined();
   });
 });
+
+describe("recordLlmCall/recordToolCall 图三关联键（C2 批 Task 1）", () => {
+  const keys = { graphRunId: 7, graphNodeId: "node-1", nodeRound: 2 };
+
+  it("llm 事件带三键透传落 create（graph 场景 per-step 挂节点）", async () => {
+    const create = vi.fn(async () => ({}));
+    await recordLlmCall(
+      { llmCallEvent: { create } },
+      {
+        userId: 1,
+        scene: "graph",
+        modelId: 3,
+        sessionId: 4,
+        graphId: 5,
+        inputTokens: 10,
+        outputTokens: 2,
+        // 三键直接写字面量（spread 绕过 excess property 检查——类型面红于此）
+        graphRunId: 7,
+        graphNodeId: "node-1",
+        nodeRound: 2,
+      },
+    );
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining(keys),
+    });
+  });
+
+  it("llm 事件三键缺席不携带键（chat/automation 面现状 NULL，零行为变化）", async () => {
+    const create = vi.fn(async () => ({}));
+    await recordLlmCall(
+      { llmCallEvent: { create } },
+      { scene: "chat", inputTokens: 1, outputTokens: 1 },
+    );
+    const data = create.mock.calls[0][0].data as Record<string, unknown>;
+    expect("graphRunId" in data).toBe(false);
+    expect("graphNodeId" in data).toBe(false);
+    expect("nodeRound" in data).toBe(false);
+  });
+
+  it("tool 事件带三键透传落 create", async () => {
+    const create = vi.fn(async () => ({}));
+    await recordToolCall(
+      { toolCallEvent: { create } },
+      {
+        scene: "graph",
+        toolName: "web_search",
+        state: "done",
+        durationMs: 800,
+        graphRunId: 7,
+        graphNodeId: "node-1",
+        nodeRound: 2,
+      },
+    );
+    expect(create).toHaveBeenCalledWith({
+      data: expect.objectContaining(keys),
+    });
+  });
+
+  it("tool 事件三键缺席不携带键（chat 面现状 NULL，零行为变化）", async () => {
+    const create = vi.fn(async () => ({}));
+    await recordToolCall(
+      { toolCallEvent: { create } },
+      { scene: "chat", toolName: "dispatch", state: "done" },
+    );
+    const data = create.mock.calls[0][0].data as Record<string, unknown>;
+    expect("graphRunId" in data).toBe(false);
+    expect("graphNodeId" in data).toBe(false);
+    expect("nodeRound" in data).toBe(false);
+  });
+});

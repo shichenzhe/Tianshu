@@ -31,6 +31,8 @@ export type ToolCallEventAvgAggregateOutputType = {
   userId: number | null
   durationMs: number | null
   sessionId: number | null
+  graphRunId: number | null
+  nodeRound: number | null
 }
 
 export type ToolCallEventSumAggregateOutputType = {
@@ -38,6 +40,8 @@ export type ToolCallEventSumAggregateOutputType = {
   userId: number | null
   durationMs: number | null
   sessionId: number | null
+  graphRunId: number | null
+  nodeRound: number | null
 }
 
 export type ToolCallEventMinAggregateOutputType = {
@@ -48,6 +52,9 @@ export type ToolCallEventMinAggregateOutputType = {
   state: string | null
   durationMs: number | null
   sessionId: number | null
+  graphRunId: number | null
+  graphNodeId: string | null
+  nodeRound: number | null
   createdAt: Date | null
 }
 
@@ -59,6 +66,9 @@ export type ToolCallEventMaxAggregateOutputType = {
   state: string | null
   durationMs: number | null
   sessionId: number | null
+  graphRunId: number | null
+  graphNodeId: string | null
+  nodeRound: number | null
   createdAt: Date | null
 }
 
@@ -70,6 +80,9 @@ export type ToolCallEventCountAggregateOutputType = {
   state: number
   durationMs: number
   sessionId: number
+  graphRunId: number
+  graphNodeId: number
+  nodeRound: number
   createdAt: number
   _all: number
 }
@@ -80,6 +93,8 @@ export type ToolCallEventAvgAggregateInputType = {
   userId?: true
   durationMs?: true
   sessionId?: true
+  graphRunId?: true
+  nodeRound?: true
 }
 
 export type ToolCallEventSumAggregateInputType = {
@@ -87,6 +102,8 @@ export type ToolCallEventSumAggregateInputType = {
   userId?: true
   durationMs?: true
   sessionId?: true
+  graphRunId?: true
+  nodeRound?: true
 }
 
 export type ToolCallEventMinAggregateInputType = {
@@ -97,6 +114,9 @@ export type ToolCallEventMinAggregateInputType = {
   state?: true
   durationMs?: true
   sessionId?: true
+  graphRunId?: true
+  graphNodeId?: true
+  nodeRound?: true
   createdAt?: true
 }
 
@@ -108,6 +128,9 @@ export type ToolCallEventMaxAggregateInputType = {
   state?: true
   durationMs?: true
   sessionId?: true
+  graphRunId?: true
+  graphNodeId?: true
+  nodeRound?: true
   createdAt?: true
 }
 
@@ -119,6 +142,9 @@ export type ToolCallEventCountAggregateInputType = {
   state?: true
   durationMs?: true
   sessionId?: true
+  graphRunId?: true
+  graphNodeId?: true
+  nodeRound?: true
   createdAt?: true
   _all?: true
 }
@@ -217,6 +243,9 @@ export type ToolCallEventGroupByOutputType = {
   state: string
   durationMs: number | null
   sessionId: number | null
+  graphRunId: number | null
+  graphNodeId: string | null
+  nodeRound: number | null
   createdAt: Date
   _count: ToolCallEventCountAggregateOutputType | null
   _avg: ToolCallEventAvgAggregateOutputType | null
@@ -251,6 +280,9 @@ export type toolCallEventWhereInput = {
   state?: Prisma.StringFilter<"toolCallEvent"> | string
   durationMs?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
   sessionId?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
+  graphRunId?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
+  graphNodeId?: Prisma.StringNullableFilter<"toolCallEvent"> | string | null
+  nodeRound?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
   createdAt?: Prisma.DateTimeFilter<"toolCallEvent"> | Date | string
 }
 
@@ -262,6 +294,9 @@ export type toolCallEventOrderByWithRelationInput = {
   state?: Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   sessionId?: Prisma.SortOrderInput | Prisma.SortOrder
+  graphRunId?: Prisma.SortOrderInput | Prisma.SortOrder
+  graphNodeId?: Prisma.SortOrderInput | Prisma.SortOrder
+  nodeRound?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -276,6 +311,9 @@ export type toolCallEventWhereUniqueInput = Prisma.AtLeast<{
   state?: Prisma.StringFilter<"toolCallEvent"> | string
   durationMs?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
   sessionId?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
+  graphRunId?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
+  graphNodeId?: Prisma.StringNullableFilter<"toolCallEvent"> | string | null
+  nodeRound?: Prisma.IntNullableFilter<"toolCallEvent"> | number | null
   createdAt?: Prisma.DateTimeFilter<"toolCallEvent"> | Date | string
 }, "id">
 
@@ -287,6 +325,9 @@ export type toolCallEventOrderByWithAggregationInput = {
   state?: Prisma.SortOrder
   durationMs?: Prisma.SortOrderInput | Prisma.SortOrder
   sessionId?: Prisma.SortOrderInput | Prisma.SortOrder
+  graphRunId?: Prisma.SortOrderInput | Prisma.SortOrder
+  graphNodeId?: Prisma.SortOrderInput | Prisma.SortOrder
+  nodeRound?: Prisma.SortOrderInput | Prisma.SortOrder
   createdAt?: Prisma.SortOrder
   _count?: Prisma.toolCallEventCountOrderByAggregateInput
   _avg?: Prisma.toolCallEventAvgOrderByAggregateInput
@@ -306,6 +347,9 @@ export type toolCallEventScalarWhereWithAggregatesInput = {
   state?: Prisma.StringWithAggregatesFilter<"toolCallEvent"> | string
   durationMs?: Prisma.IntNullableWithAggregatesFilter<"toolCallEvent"> | number | null
   sessionId?: Prisma.IntNullableWithAggregatesFilter<"toolCallEvent"> | number | null
+  graphRunId?: Prisma.IntNullableWithAggregatesFilter<"toolCallEvent"> | number | null
+  graphNodeId?: Prisma.StringNullableWithAggregatesFilter<"toolCallEvent"> | string | null
+  nodeRound?: Prisma.IntNullableWithAggregatesFilter<"toolCallEvent"> | number | null
   createdAt?: Prisma.DateTimeWithAggregatesFilter<"toolCallEvent"> | Date | string
 }
 
@@ -316,6 +360,9 @@ export type toolCallEventCreateInput = {
   state: string
   durationMs?: number | null
   sessionId?: number | null
+  graphRunId?: number | null
+  graphNodeId?: string | null
+  nodeRound?: number | null
   createdAt?: Date | string
 }
 
@@ -327,6 +374,9 @@ export type toolCallEventUncheckedCreateInput = {
   state: string
   durationMs?: number | null
   sessionId?: number | null
+  graphRunId?: number | null
+  graphNodeId?: string | null
+  nodeRound?: number | null
   createdAt?: Date | string
 }
 
@@ -337,6 +387,9 @@ export type toolCallEventUpdateInput = {
   state?: Prisma.StringFieldUpdateOperationsInput | string
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   sessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphNodeId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  nodeRound?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -348,6 +401,9 @@ export type toolCallEventUncheckedUpdateInput = {
   state?: Prisma.StringFieldUpdateOperationsInput | string
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   sessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphNodeId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  nodeRound?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -359,6 +415,9 @@ export type toolCallEventCreateManyInput = {
   state: string
   durationMs?: number | null
   sessionId?: number | null
+  graphRunId?: number | null
+  graphNodeId?: string | null
+  nodeRound?: number | null
   createdAt?: Date | string
 }
 
@@ -369,6 +428,9 @@ export type toolCallEventUpdateManyMutationInput = {
   state?: Prisma.StringFieldUpdateOperationsInput | string
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   sessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphNodeId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  nodeRound?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -380,6 +442,9 @@ export type toolCallEventUncheckedUpdateManyInput = {
   state?: Prisma.StringFieldUpdateOperationsInput | string
   durationMs?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   sessionId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphRunId?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  graphNodeId?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  nodeRound?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
 }
 
@@ -391,6 +456,9 @@ export type toolCallEventCountOrderByAggregateInput = {
   state?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  graphRunId?: Prisma.SortOrder
+  graphNodeId?: Prisma.SortOrder
+  nodeRound?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -399,6 +467,8 @@ export type toolCallEventAvgOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  graphRunId?: Prisma.SortOrder
+  nodeRound?: Prisma.SortOrder
 }
 
 export type toolCallEventMaxOrderByAggregateInput = {
@@ -409,6 +479,9 @@ export type toolCallEventMaxOrderByAggregateInput = {
   state?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  graphRunId?: Prisma.SortOrder
+  graphNodeId?: Prisma.SortOrder
+  nodeRound?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -420,6 +493,9 @@ export type toolCallEventMinOrderByAggregateInput = {
   state?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  graphRunId?: Prisma.SortOrder
+  graphNodeId?: Prisma.SortOrder
+  nodeRound?: Prisma.SortOrder
   createdAt?: Prisma.SortOrder
 }
 
@@ -428,6 +504,8 @@ export type toolCallEventSumOrderByAggregateInput = {
   userId?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  graphRunId?: Prisma.SortOrder
+  nodeRound?: Prisma.SortOrder
 }
 
 
@@ -440,6 +518,9 @@ export type toolCallEventSelect<ExtArgs extends runtime.Types.Extensions.Interna
   state?: boolean
   durationMs?: boolean
   sessionId?: boolean
+  graphRunId?: boolean
+  graphNodeId?: boolean
+  nodeRound?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["toolCallEvent"]>
 
@@ -451,6 +532,9 @@ export type toolCallEventSelectCreateManyAndReturn<ExtArgs extends runtime.Types
   state?: boolean
   durationMs?: boolean
   sessionId?: boolean
+  graphRunId?: boolean
+  graphNodeId?: boolean
+  nodeRound?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["toolCallEvent"]>
 
@@ -462,6 +546,9 @@ export type toolCallEventSelectUpdateManyAndReturn<ExtArgs extends runtime.Types
   state?: boolean
   durationMs?: boolean
   sessionId?: boolean
+  graphRunId?: boolean
+  graphNodeId?: boolean
+  nodeRound?: boolean
   createdAt?: boolean
 }, ExtArgs["result"]["toolCallEvent"]>
 
@@ -473,10 +560,13 @@ export type toolCallEventSelectScalar = {
   state?: boolean
   durationMs?: boolean
   sessionId?: boolean
+  graphRunId?: boolean
+  graphNodeId?: boolean
+  nodeRound?: boolean
   createdAt?: boolean
 }
 
-export type toolCallEventOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "scene" | "toolName" | "state" | "durationMs" | "sessionId" | "createdAt", ExtArgs["result"]["toolCallEvent"]>
+export type toolCallEventOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "scene" | "toolName" | "state" | "durationMs" | "sessionId" | "graphRunId" | "graphNodeId" | "nodeRound" | "createdAt", ExtArgs["result"]["toolCallEvent"]>
 
 export type $toolCallEventPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "toolCallEvent"
@@ -489,6 +579,9 @@ export type $toolCallEventPayload<ExtArgs extends runtime.Types.Extensions.Inter
     state: string
     durationMs: number | null
     sessionId: number | null
+    graphRunId: number | null
+    graphNodeId: string | null
+    nodeRound: number | null
     createdAt: Date
   }, ExtArgs["result"]["toolCallEvent"]>
   composites: {}
@@ -920,6 +1013,9 @@ export interface toolCallEventFieldRefs {
   readonly state: Prisma.FieldRef<"toolCallEvent", 'String'>
   readonly durationMs: Prisma.FieldRef<"toolCallEvent", 'Int'>
   readonly sessionId: Prisma.FieldRef<"toolCallEvent", 'Int'>
+  readonly graphRunId: Prisma.FieldRef<"toolCallEvent", 'Int'>
+  readonly graphNodeId: Prisma.FieldRef<"toolCallEvent", 'String'>
+  readonly nodeRound: Prisma.FieldRef<"toolCallEvent", 'Int'>
   readonly createdAt: Prisma.FieldRef<"toolCallEvent", 'DateTime'>
 }
     

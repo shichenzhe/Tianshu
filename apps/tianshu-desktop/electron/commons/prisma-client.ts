@@ -112,6 +112,9 @@ export async function ensureMonitorTables(): Promise<void> {
       outputTokens INTEGER NOT NULL,
       cacheReadTokens INTEGER,
       cacheCreationTokens INTEGER,
+      graphRunId INTEGER,
+      graphNodeId TEXT,
+      nodeRound INTEGER,
       durationMs INTEGER,
       meta TEXT,
       createdAt DATETIME NOT NULL
@@ -119,7 +122,8 @@ export async function ensureMonitorTables(): Promise<void> {
   `);
   // 旧库补列（ensureProviderColumns 先例）：CREATE TABLE IF NOT EXISTS
   // 不补列，pragma 判缺席后 ALTER——meta（专家团批）+ 缓存计量两列
-  //（B4 批 prompt caching 计量，server 侧迁移成对）
+  //（B4 批 prompt caching 计量）+ 图三关联键（C2 批 trace 粒度，server
+  // 侧迁移成对）
   const llmColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
     "SELECT name FROM pragma_table_info('llmCallEvent')",
   );
@@ -136,6 +140,9 @@ export async function ensureMonitorTables(): Promise<void> {
   await ensureLlmColumn("meta", "meta TEXT");
   await ensureLlmColumn("cacheReadTokens", "cacheReadTokens INTEGER");
   await ensureLlmColumn("cacheCreationTokens", "cacheCreationTokens INTEGER");
+  await ensureLlmColumn("graphRunId", "graphRunId INTEGER");
+  await ensureLlmColumn("graphNodeId", "graphNodeId TEXT");
+  await ensureLlmColumn("nodeRound", "nodeRound INTEGER");
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS toolCallEvent (
       id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
@@ -145,9 +152,29 @@ export async function ensureMonitorTables(): Promise<void> {
       state TEXT NOT NULL,
       durationMs INTEGER,
       sessionId INTEGER,
+      graphRunId INTEGER,
+      graphNodeId TEXT,
+      nodeRound INTEGER,
       createdAt DATETIME NOT NULL
     )
   `);
+  // 旧库补列（同上惯例）：图三关联键（C2 批 trace 粒度）
+  const toolColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_table_info('toolCallEvent')",
+  );
+  const ensureToolColumn = async (
+    column: string,
+    ddl: string,
+  ): Promise<void> => {
+    if (!toolColumns.some((col) => col.name === column)) {
+      await prisma.$executeRawUnsafe(
+        `ALTER TABLE toolCallEvent ADD COLUMN ${ddl}`,
+      );
+    }
+  };
+  await ensureToolColumn("graphRunId", "graphRunId INTEGER");
+  await ensureToolColumn("graphNodeId", "graphNodeId TEXT");
+  await ensureToolColumn("nodeRound", "nodeRound INTEGER");
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS llmCallEvent_userId_createdAt_idx ON llmCallEvent (userId, createdAt)",
   );

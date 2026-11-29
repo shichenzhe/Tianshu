@@ -25,6 +25,18 @@ export interface LlmCallEventInput {
   cacheReadTokens?: number;
   /** 缓存写 token（anthropic cache_creation_input_tokens 等价面） */
   cacheCreationTokens?: number;
+  /**
+   * 图 run 关联键三列（C2 批 Task 1，trace 粒度）：graph 场景 per-step
+   * 事件挂节点——graphRunId 对 automationRun.id、graphNodeId 对
+   * graphRunNode.nodeId、nodeRound 节点内第几轮 agent 循环（1 基）。
+   * 列由桌面 ensureMonitorTables 幂等补建 + server 迁移成对；chat/
+   * automation 面调用点不传（缺席不落 null，现状零变化）
+   */
+  graphRunId?: number | null;
+  /** 关联 graphRunNode.nodeId（executor 节点字符串 id） */
+  graphNodeId?: string | null;
+  /** 节点内第几轮 agent 循环（1 基；非循环节点恒 1） */
+  nodeRound?: number | null;
   durationMs?: number | null;
   /** 元信息 JSON 串（专家团可观测性批 2026-11-05）：成员补全行携带
    *  {kind:"member", member, round}；列由桌面 ensureMonitorTables 幂等
@@ -39,6 +51,16 @@ export interface ToolCallEventInput {
   state: "done" | "denied" | "error";
   durationMs?: number | null;
   sessionId?: number | null;
+  /**
+   * 图 run 关联键三列（C2 批 Task 1，trace 粒度）：与 LlmCallEventInput
+   * 同构——graph 场景 per-step 工具事件挂节点；chat/automation 面不传
+   * （缺席不落 null，现状零变化）
+   */
+  graphRunId?: number | null;
+  /** 关联 graphRunNode.nodeId（executor 节点字符串 id） */
+  graphNodeId?: string | null;
+  /** 节点内第几轮 agent 循环（1 基；非循环节点恒 1） */
+  nodeRound?: number | null;
 }
 
 /** prisma delegate 结构子集（注入 stub/真实客户端均可，skill-stats 先例） */

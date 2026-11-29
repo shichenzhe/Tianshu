@@ -518,6 +518,9 @@ model llmCallEvent {
   outputTokens Int
   cacheReadTokens     Int? // 缓存读命中 token（B4 批 prompt caching 计量；null = 无缓存计量面）
   cacheCreationTokens Int? // 缓存写 token
+  graphRunId   Int?    // 图 run 关联键（C2 批 trace 粒度，对 automationRun.id）；chat/automation 恒 null
+  graphNodeId  String? // 关联 graphRunNode.nodeId（graph 场景 per-step 事件挂节点）
+  nodeRound    Int?    // 节点内第几轮 agent 循环（1 基）
   durationMs   Int? // 流式轮次耗时
   meta         String? // 元信息 JSON（专家团可观测性批：成员补全 {kind,member,round}；server 侧 schema 无此列）
   createdAt    DateTime @default(now())
@@ -533,6 +536,9 @@ model toolCallEvent {
   state      String // done | denied | error
   durationMs Int?
   sessionId  Int?
+  graphRunId Int?    // 图 run 关联键（C2 批 trace 粒度，对 automationRun.id）；chat/automation 恒 null
+  graphNodeId String? // 关联 graphRunNode.nodeId（graph 场景 per-step 工具事件挂节点）
+  nodeRound  Int?    // 节点内第几轮 agent 循环（1 基）
   createdAt  DateTime @default(now())
 
   @@index([userId, createdAt])

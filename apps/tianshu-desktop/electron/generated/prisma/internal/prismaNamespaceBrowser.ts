@@ -593,6 +593,9 @@ export const LlmCallEventScalarFieldEnum = {
   outputTokens: 'outputTokens',
   cacheReadTokens: 'cacheReadTokens',
   cacheCreationTokens: 'cacheCreationTokens',
+  graphRunId: 'graphRunId',
+  graphNodeId: 'graphNodeId',
+  nodeRound: 'nodeRound',
   durationMs: 'durationMs',
   meta: 'meta',
   createdAt: 'createdAt'
@@ -609,6 +612,9 @@ export const ToolCallEventScalarFieldEnum = {
   state: 'state',
   durationMs: 'durationMs',
   sessionId: 'sessionId',
+  graphRunId: 'graphRunId',
+  graphNodeId: 'graphNodeId',
+  nodeRound: 'nodeRound',
   createdAt: 'createdAt'
 } as const
 

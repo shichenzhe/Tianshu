@@ -286,6 +286,14 @@ export interface GraphLlmStepEvent {
   /** 本轮 usage（usage_metadata 缺席的轮次整条不落——不硬造，旧派生面同口径） */
   inputTokens: number;
   outputTokens: number;
+  /** 缓存读命中 token（卫生批 Task 3，B4 F-1 终修）：anthropic
+   * additional_kwargs.usage.cache_read_input_tokens 优先，openai 系
+   * usage_metadata.input_token_details.cache_read 兜底；两源皆缺席
+   * （不硬造——列 null = 无缓存计量面，LlmCallEventInput 同口径） */
+  cacheReadTokens?: number;
+  /** 缓存写 token（anthropic cache_creation_input_tokens 等价面；
+   * 缺席不落） */
+  cacheCreationTokens?: number;
   /** 本轮 LLM 调用耗时（handleLLMStart→End 近似值） */
   durationMs: number;
 }

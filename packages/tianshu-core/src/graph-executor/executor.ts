@@ -2042,6 +2042,9 @@ function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
       if (ctx.runId === null) {
         return; // 单节点测试即席不留痕（与节点详情行同口径）
       }
+      // 缓存计量补读（B4 F-1 终修）：两源皆缺为空对象，可选字段
+      // spread 缺席不落（列 null = 无缓存计量面）
+      const cache = cacheTokensOf(raw);
       emitLlmStep({
         graphId: ctx.graphId,
         userId: ctx.monitorUserId,
@@ -2051,6 +2054,7 @@ function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
         modelId: node.modelId,
         inputTokens: usage.promptTokens,
         outputTokens: usage.completionTokens,
+        ...cache,
         durationMs: Date.now() - llmStartAt,
       });
     }
@@ -2195,6 +2199,50 @@ function extractTokenUsage(raw: unknown): NodeResult["usage"] | undefined {
     };
   }
   return undefined;
+}
+
+/** additional_kwargs.usage 只读子集（anthropic 原始 usage 面——缓存字段
+ * 在此，B4 T4 probe 实证；agent-chunk-emitter RawUsageKwargs 同源同语义） */
+interface RawUsageKwargs {
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
+}
+
+/**
+ * 缓存 token 补读（卫生批 Task 3，B4 F-1 终修）：照抄 B4 批 Task 5
+ * emitter cacheTokensOf 已审口径——additional_kwargs.usage（anthropic
+ * 原始 usage）优先，usage_metadata.input_token_details.cache_read
+ * （openai 系标准面）兜底；键在座即采信不双计（0 为合法值）。形态差：
+ * emitter 恒 0 形态属其 settleRun 累加器，per-step 事件面为可选字段——
+ * 两源皆缺省略（缺席 ≠ 合法零值，落库 null = 无缓存计量面，
+ * LlmCallEventInput「缺席不落」同口径）
+ */
+function cacheTokensOf(raw: unknown): {
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+} {
+  const kwargs = (raw as { additional_kwargs?: { usage?: RawUsageKwargs } })
+    ?.additional_kwargs?.usage;
+  const read = kwargs?.cache_read_input_tokens;
+  const creation = kwargs?.cache_creation_input_tokens;
+  const readPresent = typeof read === "number" && Number.isFinite(read);
+  const creationPresent =
+    typeof creation === "number" && Number.isFinite(creation);
+  const detailsRead = (
+    raw as {
+      usage_metadata?: { input_token_details?: { cache_read?: number } };
+    }
+  )?.usage_metadata?.input_token_details?.cache_read;
+  const detailsPresent =
+    typeof detailsRead === "number" && Number.isFinite(detailsRead);
+  return {
+    ...(readPresent
+      ? { cacheReadTokens: Math.max(0, read) }
+      : detailsPresent
+        ? { cacheReadTokens: Math.max(0, detailsRead) }
+        : {}),
+    ...(creationPresent ? { cacheCreationTokens: Math.max(0, creation) } : {}),
+  };
 }
 
 /** AIMessage content → 纯文本（string / 分块数组归并） */

@@ -136,6 +136,9 @@ const ports: GraphExecutorPorts = {
       nodeRound: event.nodeRound,
       inputTokens: event.inputTokens,
       outputTokens: event.outputTokens,
+      // 卫生批 Task 3（B4 F-1 终修）：缓存计量两列透传（可选字段缺席不落）
+      cacheReadTokens: event.cacheReadTokens,
+      cacheCreationTokens: event.cacheCreationTokens,
       durationMs: event.durationMs,
     }),
   recordToolStep: (event) =>

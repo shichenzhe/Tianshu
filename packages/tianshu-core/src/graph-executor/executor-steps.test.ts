@@ -40,7 +40,15 @@ class StepScriptedModel extends BaseChatModel {
   constructor(
     private readonly rounds: Array<{
       content: string;
-      usage?: { input: number; output: number };
+      usage?: {
+        input: number;
+        output: number;
+        /** openai 系标准面兜底锚（input_token_details.cache_read） */
+        detailsRead?: number;
+      };
+      /** anthropic 原始 usage 面（additional_kwargs.usage——缓存字段在座）
+       * 卫生批 Task 3（B4 F-1 终修）：缓存计量补读锚 */
+      additionalUsageKwargs?: { read: number; creation: number };
       toolCalls?: string[];
     }>,
   ) {
@@ -78,6 +86,24 @@ class StepScriptedModel extends BaseChatModel {
             usage_metadata: {
               input_tokens: step.usage.input,
               output_tokens: step.usage.output,
+              ...(step.usage.detailsRead !== undefined
+                ? {
+                    input_token_details: {
+                      cache_read: step.usage.detailsRead,
+                    },
+                  }
+                : {}),
+            },
+          }
+        : {}),
+      ...(step.additionalUsageKwargs
+        ? {
+            additional_kwargs: {
+              usage: {
+                cache_read_input_tokens: step.additionalUsageKwargs.read,
+                cache_creation_input_tokens:
+                  step.additionalUsageKwargs.creation,
+              },
             },
           }
         : {}),
@@ -461,5 +487,81 @@ describe("图面 per-step 事件链（C2 批 Task 2）", () => {
       (fixture.finishedRuns[0] as { graphTrace: string }).graphTrace,
     ) as Array<{ id: string; status: string }>;
     expect(trace.find((e) => e.id === "agent")?.status).toBe("failed");
+  });
+
+  it("⑥ anthropic 缓存计量补读（B4 F-1 终修）：additional_kwargs.usage 缓存两字段随 per-step 事件落——kwargs 优先于 details 兜底面、0 为合法值", async () => {
+    const model = new StepScriptedModel([
+      {
+        content: "",
+        usage: { input: 100, output: 10, detailsRead: 90 },
+        // anthropic 形态：usage_metadata + additional_kwargs.usage 同块；
+        // kwargs 在座时 openai 兜底面（details 90）不抢——照抄 B4 T5 口径
+        additionalUsageKwargs: { read: 70, creation: 30 },
+        toolCalls: ["t1"],
+      },
+      {
+        content: "干完了",
+        usage: { input: 150, output: 15 },
+        // 键在座即采信：0 为合法值（非缺席——不回落 details 面）
+        additionalUsageKwargs: { read: 0, creation: 0 },
+      },
+    ]);
+    const fixture = makeStepPorts(model);
+    installGraphExecutor(fixture.ports);
+
+    const status = await executeGraphRun(runParams(agentGraph));
+    expect(status).toBe("success");
+
+    expect(fixture.llmSteps).toHaveLength(2);
+    expect(fixture.llmSteps[0]).toMatchObject({
+      nodeRound: 1,
+      inputTokens: 100,
+      outputTokens: 10,
+      cacheReadTokens: 70,
+      cacheCreationTokens: 30,
+    });
+    expect(fixture.llmSteps[1]).toMatchObject({
+      nodeRound: 2,
+      inputTokens: 150,
+      outputTokens: 15,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+    });
+    // llmCallEvent 行级断言由宿主装配透传（desktop/server recordLlmStep →
+    // recordLlmCall 可选字段直通）——port 面即行形状单源
+  });
+
+  it("⑦ openai 兜底 + 缺席不落：input_token_details.cache_read 兜底读；两源皆缺省略（列 null = 无缓存计量面）", async () => {
+    const model = new StepScriptedModel([
+      {
+        content: "",
+        usage: { input: 42, output: 4, detailsRead: 40 },
+        toolCalls: ["t1"],
+      },
+      {
+        // 两源皆缺（无 kwargs、无 details）：缓存字段省略——缺席 ≠ 合法
+        // 零值，落库 null = 无缓存计量面（LlmCallEventInput 同口径）
+        content: "干完了",
+        usage: { input: 10, output: 3 },
+      },
+    ]);
+    const fixture = makeStepPorts(model);
+    installGraphExecutor(fixture.ports);
+
+    expect(await executeGraphRun(runParams(agentGraph))).toBe("success");
+
+    expect(fixture.llmSteps).toHaveLength(2);
+    // openai 系标准面兜底：cacheRead 自 input_token_details 读（creation
+    // 无 anthropic 面 → 缺席）
+    expect(fixture.llmSteps[0]).toMatchObject({
+      nodeRound: 1,
+      inputTokens: 42,
+      outputTokens: 4,
+      cacheReadTokens: 40,
+    });
+    expect(fixture.llmSteps[0].cacheCreationTokens).toBeUndefined();
+    // 两源皆缺：两字段整体省略（不硬造 0）
+    expect(fixture.llmSteps[1].cacheReadTokens).toBeUndefined();
+    expect(fixture.llmSteps[1].cacheCreationTokens).toBeUndefined();
   });
 });

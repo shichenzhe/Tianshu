@@ -1,16 +1,23 @@
 // @vitest-environment jsdom
 /**
- * CaseListView 本地行中心库三面回归（uitest 四期二线 T5，spec §6）：
+ * CaseListView 本地行中心库三面回归（uitest 四期二线 T5，spec §6；四期
+ * 四线 T4 扩发布携带勾选，spec 2026-11-29 §4）：
  * - 未发布行「发布到团队」按钮恒可见（与所选连接能力无关——无 caseLibrary
  *   能力仅隐团队面，本地私有库照常）
- * - R62/R73 拒发两文案（UI 预检双层）：登录态行（credentialId 非空）/
- *   缺 baseUrl 行各 toast 分流；无团队连接 → 连接提示；通道调用形状
- *   (caseId, connId)
+ * - 拒发分流（UI 预检双层，主进程兜底）：登录态文件行（storageStateRelPath）
+ *   →「先重录铸凭据」引导 toast（无勾选面）；缺 baseUrl 行 → baseUrl 文案；
+ *   登录态行（credentialId）→ 打开携带对话框（不再裸拒发）；无团队连接 →
+ *   连接提示
+ * - 发布携带对话框（三态面）：「携带登录态到团队 vault」勾选默认开 +
+ *   团队名输入缺省本地凭据名；确认调用形状
+ *   (caseId, connId, {carryCredential, teamCredentialName})；不勾确认 →
+ *   维持拒发 toast 且通道零调用（R62）
  * - 发布成功 → 列表刷新后行三件套：团队只读徽标 / 启停与删除入口移除
  *   （R69 repo 拦截的 UI 双层）/ 「从团队同步」+「在团队区打开」按钮；
  *   已发布行离线重放按钮保留
  * - 从团队同步：detached=true → toast「中心已删，已恢复私有可编辑」+
- *   列表刷新恢复可编辑；成功 → 已同步 toast
+ *   列表刷新恢复可编辑；成功 → 已同步 toast；credentialSkipped=true →
+ *   「团队凭据已删除，本地保留副本」toast
  * - 「在团队区打开」→ onOpenInTeam(centralId) 回调（UitestView 切 tab 焦点）
  * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner——
  * 真实 i18n（zh-CN）据文案断言（case-list.test 先例）。
@@ -26,7 +33,10 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
-import type { UitestCaseRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import type {
+  UitestCaseRow,
+  UitestCredentialRow,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import ServerApi from "../../src-react/domains/ai/server/api/server.api";
@@ -45,6 +55,7 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     casePublishToTeam: vi.fn(),
     casePullFromTeam: vi.fn(),
     caseSyncFromTeam: vi.fn(),
+    credentialList: vi.fn(),
   },
 }));
 
@@ -78,14 +89,20 @@ import CaseListView from "../../src-react/domains/ai/uitest/views/CaseListView";
 const COPY = {
   publishButton: "发布到团队",
   publishOk: "已发布到团队",
-  publishBlockedCredential: "带登录态的用例暂不能发布：团队凭据线待接入",
+  publishBlockedCredential:
+    "登录态用例未携带凭据，不能发布到团队——请勾选「携带登录态到团队 vault」",
+  publishBlockedLegacy: "旧版登录态文件用例不能发布——请先重录铸凭据再发布",
   publishBlockedBaseUrl: "请先补全入口地址（baseUrl）再发布到团队",
   publishNoConnection: "未连接团队主机，请先在「主机」页连接带成员身份的无头端",
+  publishDialogTitle: "发布登录态用例到团队",
+  publishCarryLabel: "携带登录态到团队 vault",
+  publishConfirm: "发布",
   teamReadonlyBadge: "团队只读",
   openInTeamButton: "在团队区打开",
   syncButton: "从团队同步",
   toastSynced: "已同步团队最新版本",
   toastDetached: "中心已删，已恢复私有可编辑",
+  toastCredentialSkipped: "团队凭据已删除，本地保留副本",
 };
 
 function caseRow(
@@ -120,6 +137,20 @@ function conn(over: Partial<ConnectionView> = {}): ConnectionView {
     memberAk: "ak-1",
     ...over,
   } as ConnectionView;
+}
+
+function credRow(
+  p: Partial<UitestCredentialRow> & Pick<UitestCredentialRow, "id" | "name">,
+): UitestCredentialRow {
+  return {
+    kind: "storageState",
+    encrypted: true,
+    byteSize: 16,
+    updatedAt: "2026-11-26T00:00:00.000Z",
+    lastUsedAt: null,
+    refCount: 1,
+    ...p,
+  };
 }
 
 function renderList(
@@ -158,6 +189,7 @@ beforeEach(() => {
   vi.mocked(UitestApi.caseDelete).mockReset();
   vi.mocked(UitestApi.casePublishToTeam).mockReset();
   vi.mocked(UitestApi.caseSyncFromTeam).mockReset();
+  vi.mocked(UitestApi.credentialList).mockReset().mockResolvedValue([]);
 });
 
 afterEach(cleanup);
@@ -177,7 +209,7 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     ).toBeTruthy();
   });
 
-  it("登录态行（credentialId 非空）拒发 → 登录态文案 toast，通道零调用", async () => {
+  it("登录态行（credentialId 非空）点发布 → 打开携带对话框（勾选默认开，团队名缺省本地凭据名）", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({
         id: 1,
@@ -186,16 +218,23 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
         credentialId: 5,
       }),
     ]);
+    vi.mocked(UitestApi.credentialList).mockResolvedValue([
+      credRow({ id: 5, name: "本地凭据A" }),
+    ]);
     renderList();
     await screen.findByText("登录冒烟");
     fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedCredential),
-    );
+    // 对话框出现：勾选默认开 + 团队名缺省本地凭据名，通道零调用
+    expect(await screen.findByText(COPY.publishDialogTitle)).toBeTruthy();
+    const box = await screen.findByRole("checkbox");
+    expect(box.getAttribute("data-state")).toBe("checked");
+    expect(
+      (await screen.findByDisplayValue("本地凭据A")) as HTMLInputElement,
+    ).toBeTruthy();
     expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
   });
 
-  it("登录态文件行（storageStateRelPath 非空）同样走登录态文案", async () => {
+  it("登录态文件行（storageStateRelPath 非空）→「先重录铸凭据」引导 toast（无勾选面）", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({
         id: 1,
@@ -208,8 +247,9 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     await screen.findByText("登录冒烟");
     fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
     await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedCredential),
+      expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedLegacy),
     );
+    expect(screen.queryByRole("checkbox")).toBeNull();
     expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
   });
 
@@ -301,6 +341,76 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
   });
 });
 
+describe("CaseListView 发布携带勾选（四期四线 T4，spec 2026-11-29 §4）", () => {
+  beforeEach(() => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        baseUrl: "https://a.test",
+        credentialId: 5,
+      }),
+    ]);
+    vi.mocked(UitestApi.credentialList).mockResolvedValue([
+      credRow({ id: 5, name: "本地凭据A" }),
+    ]);
+  });
+
+  /** 打开携带对话框的公共步（勾选默认开 + 缺省名断言见拒发分流 describe） */
+  async function openDialog() {
+    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    await screen.findByText(COPY.publishDialogTitle);
+  }
+
+  it("默认勾选确认 → 调用形状 (caseId, connId, {carryCredential:true, teamCredentialName:缺省名})", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    await openDialog();
+    // 缺省名异步回填（credentialList 到手）后再确认
+    await screen.findByDisplayValue("本地凭据A");
+    fireEvent.click(screen.getByRole("button", { name: COPY.publishConfirm }));
+    await waitFor(() =>
+      expect(UitestApi.casePublishToTeam).toHaveBeenCalledWith(1, "c1", {
+        carryCredential: true,
+        teamCredentialName: "本地凭据A",
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.publishOk),
+    );
+  });
+
+  it("改团队名后确认 → teamCredentialName 携带输入值", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    await openDialog();
+    const input = await screen.findByDisplayValue("本地凭据A");
+    fireEvent.change(input, { target: { value: "团队凭据X" } });
+    fireEvent.click(screen.getByRole("button", { name: COPY.publishConfirm }));
+    await waitFor(() =>
+      expect(UitestApi.casePublishToTeam).toHaveBeenCalledWith(1, "c1", {
+        carryCredential: true,
+        teamCredentialName: "团队凭据X",
+      }),
+    );
+  });
+
+  it("不勾携带确认 → 维持拒发 toast 且通道零调用（R62）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    await openDialog();
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("checkbox").getAttribute("data-state")).toBe(
+      "unchecked",
+    );
+    fireEvent.click(screen.getByRole("button", { name: COPY.publishConfirm }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedCredential),
+    );
+    expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
+  });
+});
+
 describe("CaseListView 从团队同步（R67/R68）", () => {
   beforeEach(() => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
@@ -326,6 +436,20 @@ describe("CaseListView 从团队同步（R67/R68）", () => {
     );
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(COPY.toastSynced),
+    );
+  });
+
+  it("credentialSkipped=true（团队凭据已删）→「团队凭据已删除，本地保留副本」toast", async () => {
+    vi.mocked(UitestApi.caseSyncFromTeam).mockResolvedValue({
+      synced: true,
+      detached: false,
+      credentialSkipped: true,
+    });
+    renderList();
+    await screen.findByText(COPY.teamReadonlyBadge);
+    fireEvent.click(screen.getByRole("button", { name: COPY.syncButton }));
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(COPY.toastCredentialSkipped),
     );
   });
 

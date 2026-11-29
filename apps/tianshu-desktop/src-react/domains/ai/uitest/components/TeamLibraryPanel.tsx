@@ -23,6 +23,8 @@
  *   「<显示名> 正在编辑」徽标，非排他不阻断
  * - 本地面（发布/同步/只读徽标）在 CaseListView，与此面板独立——无能力仅
  *   隐团队面，本地私有库照常
+ * - 凭据管理区（四期四线 T4，spec 2026-11-29 §4）：registered 相位内嵌
+ *   TeamVaultPanel，teamVault 能力键（运行时上报值）无则整区隐藏零报错
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -65,6 +67,7 @@ import CaseLibraryApi, {
 } from "../api/case-library.api";
 import { countSteps, parseStepsError } from "../lib/display";
 import StepTimeline from "./StepTimeline";
+import TeamVaultPanel from "./TeamVaultPanel";
 
 /** 心跳间隔（≤60s 规则上限内取 45s——被控端租约 TTL 90s，一次丢拍不断租） */
 const LEASE_HEARTBEAT_MS = 45_000;
@@ -118,11 +121,16 @@ function CentralCaseRow({
         connId,
         workspaceId,
       });
-      toast.success(
-        result.created
-          ? t("uitest:team.pullOk")
-          : t("uitest:team.pullRefreshed"),
-      );
+      if (result.credentialSkipped === true) {
+        // R83：中心凭据软删跳过对齐——用例照常落库不挂接，本地保留副本
+        toast.warning(t("uitest:team.credentialSkippedToast"));
+      } else {
+        toast.success(
+          result.created
+            ? t("uitest:team.pullOk")
+            : t("uitest:team.pullRefreshed"),
+        );
+      }
       await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
     } catch (e) {
       toast.error(t("uitest:team.actionFailed", { message: mapIpcError(e) }));
@@ -601,6 +609,10 @@ export default function TeamLibraryPanel({
   // Focus 5：能力门先于 teamInfo 探测，旧 server 零报错）
   const capable =
     connected && (selectedConn?.capabilities ?? []).includes("caseLibrary");
+  // 凭据区门（四期四线 T4，spec 2026-11-29 §4）：同款运行时值判定——
+  // 无 teamVault 键仅隐凭据区（零请求零报错），团队用例面照旧
+  const vaultCapable =
+    connected && (selectedConn?.capabilities ?? []).includes("teamVault");
 
   const infoQuery = useQuery({
     queryKey: ["uitest", "teamInfo", selectedConnId],
@@ -800,6 +812,9 @@ export default function TeamLibraryPanel({
               />
             ))
           )}
+          {/* 凭据管理区（四期四线 T4）：teamVault 能力门在能力判定处——
+              无键整区隐藏零报错，团队用例面照旧 */}
+          {vaultCapable && <TeamVaultPanel connId={selectedConnId} />}
         </div>
       )}
     </section>

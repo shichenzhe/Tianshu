@@ -349,33 +349,69 @@ export class UitestApi {
   //    前置/载荷收窄/centralId 回填全在主进程（R62/R73），UI 只做预检
   //    双层与 toast 分流 ——
 
-  /** 发布到团队（R61）：成功返回 centralId+首版 version（本地行已回填
-   *  centralId——UI 失效列表即得只读行）；登录态/空 baseUrl 由主进程
-   *  再拦（UI 预检先行分流两文案） */
+  /** 发布到团队（R61；四期四线 R85 三态扩参）：成功返回 centralId+首版
+   *  version（本地行已回填 centralId——UI 失效列表即得只读行）；登录态/
+   *  空 baseUrl 由主进程再拦（UI 预检先行分流）。opts.carryCredential
+   *  （缺省 true）：登录态用例携带凭据开关——false 主进程拒发（R62 维持
+   *  不携带不发）；opts.teamCredentialName：团队 vault 侧凭据名（缺省
+   *  本地凭据名，按名 upsert 追版不 fork）。无凭据用例不传 opts 行为
+   *  二线零 diff */
   static async casePublishToTeam(
     caseId: number,
     connId: string,
+    opts?: { carryCredential?: boolean; teamCredentialName?: string },
   ): Promise<{ centralId: string; version: number }> {
-    return invoke("uitest:casePublishToTeam", { caseId, connId });
+    return invoke("uitest:casePublishToTeam", {
+      caseId,
+      connId,
+      ...(opts?.carryCredential !== undefined
+        ? { carryCredential: opts.carryCredential }
+        : {}),
+      ...(opts?.teamCredentialName !== undefined
+        ? { teamCredentialName: opts.teamCredentialName }
+        : {}),
+    });
   }
 
-  /** 拉取到本地（R68 幂等双用途）：TeamLibraryPanel 列表行「拉取到本地」
-   *  按钮消费（终审 I1 接线）；新建/刷新分支由主进程 upsertCentralCache
-   *  收口，created 分流两成功文案 */
+  /** 拉取到本地（R68 幂等双用途 + R83 凭据对齐）：TeamLibraryPanel 列表
+   *  行「拉取到本地」按钮消费（终审 I1 接线）；新建/刷新分支由主进程
+   *  upsertCentralCache 收口，created 分流两成功文案；credentialSkipped
+   *  （R83）=中心凭据软删 404 跳过对齐——用例照常落库不挂接 */
   static async casePullFromTeam(input: {
     centralCaseId: string;
     connId: string;
     workspaceId: number;
-  }): Promise<{ caseId: number; created: boolean }> {
+  }): Promise<{
+    caseId: number;
+    created: boolean;
+    credentialSkipped?: boolean;
+  }> {
     return invoke("uitest:casePullFromTeam", input);
   }
 
-  /** 从团队同步（R67/R68）：detached=true=中心已删（本地行已恢复私有
-   *  可编辑，UI toast 后失效列表即得）；成功为五字段权威刷新 */
+  /** 从团队同步（R67/R68 + R83 对齐同径）：detached=true=中心已删（本地
+   *  行已恢复私有可编辑，UI toast 后失效列表即得）；成功为五字段权威刷新；
+   *  credentialSkipped 语义同 pull（凭据软删跳过，本地保留副本） */
   static async caseSyncFromTeam(
     caseId: number,
     connId: string,
-  ): Promise<{ synced: boolean; detached: boolean }> {
+  ): Promise<{
+    synced: boolean;
+    detached: boolean;
+    credentialSkipped?: boolean;
+  }> {
     return invoke("uitest:caseSyncFromTeam", { caseId, connId });
+  }
+
+  /** 团队凭据上传编排（四期四线 R77/R82）：本地凭据解封 → transport 直调
+   *  vault/upload 按名 upsert（name 缺省本地凭据名，主进程兜底）；返回
+   *  {id, version, restored} 无 plaintext——blob 明文只在主进程内存，
+   *  渲染层无 vault/upload 直通通道（R77 wire 反断言钉注册面） */
+  static async vaultUploadFromLocal(input: {
+    localCredentialId: number;
+    name?: string;
+    connId: string;
+  }): Promise<{ id: string; version: number; restored: boolean }> {
+    return invoke("uitest:vaultUploadFromLocal", input);
   }
 }

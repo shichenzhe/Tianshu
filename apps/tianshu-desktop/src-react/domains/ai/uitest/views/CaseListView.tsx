@@ -16,6 +16,11 @@
  * 启停/删除入口移除（R69 repo 拦截的 UI 双层）+ 离线重放保留 +
  * 「在团队区打开」（onOpenInTeam 回调切团队 tab）+「从团队同步」
  * （R68；detached=true=中心已删，toast 恢复私有可编辑）。
+ * 四期四线扩（spec 2026-11-29 §4，R85 三态）：登录态行（credentialId）
+ * 发布改走携带对话框——「携带登录态到团队 vault」勾选默认开 + 团队名
+ * 缺省本地凭据名，不勾维持拒发 toast（R62）；legacy 登录态文件行
+ * （storageStateRelPath）拒发文案引导重录铸凭据（无勾选面）；同步
+ * credentialSkipped →「团队凭据已删除，本地保留副本」toast。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +40,17 @@ import {
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -67,16 +82,117 @@ function LastRunBadge({ status }: { status: UitestRunStatus | null }) {
   return <Badge variant="secondary">{t("uitest:list.noRun")}</Badge>;
 }
 
-/** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）：返回
- *  拒发文案 key（null=放行）——登录态两源任一在场 / 缺 baseUrl */
+/** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
+ *  R85 三态：登录态文件行永久拒发（legacy 不可携带，文案引导重录铸凭据）；
+ *  缺 baseUrl 拒发；credentialId 行不再裸拒发——开携带对话框（勾选面） */
 function publishBlockKey(row: UitestCaseRow): string | null {
-  if (row.credentialId !== null || row.storageStateRelPath !== null) {
-    return "uitest:list.publishBlockedCredential";
+  if (row.storageStateRelPath !== null) {
+    return "uitest:list.publishBlockedLegacy";
   }
   if (!row.baseUrl) {
     return "uitest:list.publishBlockedBaseUrl";
   }
   return null;
+}
+
+/** 登录态用例发布携带对话框（四期四线 T4，spec 2026-11-29 §4）：
+ *  「携带登录态到团队 vault」勾选默认开 + 团队名输入缺省本地凭据名
+ *  （credentialList 按 credentialId 查名）；不勾确认 → 维持拒发 toast
+ *  （R62 不携带不发）通道零调用；确认 → onPublish 携调用形状收口 */
+function PublishCarryDialog({
+  row,
+  open,
+  onOpenChange,
+  onPublish,
+}: {
+  row: UitestCaseRow;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onPublish: (opts: {
+    carryCredential: boolean;
+    teamCredentialName?: string;
+  }) => void;
+}) {
+  const { t } = useTranslation(["uitest", "common"]);
+  const [carry, setCarry] = useState(true);
+  const [name, setName] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  // 本地凭据名解析（团队名缺省源）：凭据列表面板面通道，对话框打开才查
+  const credsQuery = useQuery({
+    queryKey: ["uitest", "credentials"],
+    queryFn: () => UitestApi.credentialList(),
+    enabled: open,
+  });
+
+  // 打开重置（勾选每次默认开）；缺省名在凭据列表到手且用户未改过时回填
+  useEffect(() => {
+    if (open) {
+      setCarry(true);
+      setName("");
+      setNameTouched(false);
+    }
+  }, [open]);
+  useEffect(() => {
+    if (open && !nameTouched && credsQuery.data) {
+      const cred = credsQuery.data.find((c) => c.id === row.credentialId);
+      setName(cred?.name ?? "");
+    }
+  }, [open, nameTouched, credsQuery.data, row.credentialId]);
+
+  function handleConfirm() {
+    if (!carry) {
+      // R62 维持：不携带登录态的登录态用例不发（通道零调用）
+      toast.error(t("uitest:list.publishBlockedCredential"));
+      return;
+    }
+    onPublish({
+      carryCredential: true,
+      ...(name.trim().length > 0 ? { teamCredentialName: name.trim() } : {}),
+    });
+    onOpenChange(false);
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="max-w-md border border-border/50 rounded-lg shadow-lg">
+        <DialogHeader>
+          <DialogTitle>{t("uitest:list.publishDialogTitle")}</DialogTitle>
+        </DialogHeader>
+        <div className="space-y-3">
+          <label className="flex items-center gap-2 text-sm text-foreground">
+            <Checkbox
+              checked={carry}
+              data-testid="publish-carry-checkbox"
+              onCheckedChange={(v) => setCarry(v === true)}
+            />
+            {t("uitest:list.publishCarryLabel")}
+          </label>
+          {carry && (
+            <div className="space-y-1.5">
+              <Label>{t("uitest:list.publishNameLabel")}</Label>
+              <Input
+                value={name}
+                data-testid="publish-team-name-input"
+                aria-label={t("uitest:list.publishNameLabel")}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  setNameTouched(true);
+                }}
+              />
+            </div>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)}>
+            {t("common:cancel")}
+          </Button>
+          <Button onClick={handleConfirm}>
+            {t("uitest:list.publishConfirmButton")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 function CaseRow({
@@ -96,6 +212,7 @@ function CaseRow({
   const [publishing, setPublishing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
   /** 已发布/已拉取行（centralId 非空）：只读缓存——R69 repo 拦编辑/删除，
    *  UI 双层移除入口，编辑走团队区 */
   const published = typeof row.centralId === "string" && row.centralId !== "";
@@ -158,21 +275,43 @@ function CaseRow({
     }
   }
 
-  /** 发布到团队（R61）：UI 预检拒发分流两文案 + 连接提示；成功 toast 后
-   *  失效列表——centralId 已由主进程回填，行即转只读缓存形态 */
-  async function handlePublish() {
+  /** 发布到团队（R61 + 四期四线 R85 三态）：UI 预检分流——legacy 登录态
+   *  文件拒发引导重录 / 缺 baseUrl 拒发 / 登录态行开携带对话框（勾选面）
+   *  / 普通行直发（通道调用与二线零 diff）；成功 toast 后失效列表——
+   *  centralId 已由主进程回填，行即转只读缓存形态 */
+  function handlePublish() {
     const blocked = publishBlockKey(row);
     if (blocked !== null) {
       toast.error(t(blocked));
+      return;
+    }
+    if (row.credentialId !== null) {
+      // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
+      setPublishOpen(true);
       return;
     }
     if (teamConnId === null) {
       toast.error(t("uitest:list.publishNoConnection"));
       return;
     }
+    void doPublish(undefined);
+  }
+
+  /** 通道调用收口（普通行直发 opts=undefined——载荷恰 {caseId, connId}
+   *  二线零 diff；携带路径带 carryCredential/teamCredentialName） */
+  async function doPublish(opts?: {
+    carryCredential: boolean;
+    teamCredentialName?: string;
+  }) {
+    if (teamConnId === null) {
+      toast.error(t("uitest:list.publishNoConnection"));
+      return;
+    }
     setPublishing(true);
     try {
-      await UitestApi.casePublishToTeam(row.id, teamConnId);
+      await (opts === undefined
+        ? UitestApi.casePublishToTeam(row.id, teamConnId)
+        : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
       toast.success(t("uitest:list.publishOk"));
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "cases"],
@@ -196,6 +335,9 @@ function CaseRow({
       const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
       if (result.detached) {
         toast.info(t("uitest:list.toastDetached"));
+      } else if (result.credentialSkipped === true) {
+        // R83：中心凭据软删跳过对齐——本地保留副本，用例照常可用
+        toast.warning(t("uitest:team.credentialSkippedToast"));
       } else {
         toast.success(t("uitest:list.toastSynced"));
       }
@@ -367,6 +509,14 @@ function CaseRow({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* 登录态用例发布携带对话框（四期四线 T4——勾选默认开+缺省名） */}
+      <PublishCarryDialog
+        row={row}
+        open={publishOpen}
+        onOpenChange={setPublishOpen}
+        onPublish={(opts) => void doPublish(opts)}
+      />
     </div>
   );
 }

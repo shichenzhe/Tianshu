@@ -414,7 +414,9 @@ export default function NodeRunDialog({
           {!full &&
             nodeRows !== undefined &&
             entry &&
-            drillableOccurrenceCount(trace, entry.id) > 1 && (
+            drillableOccurrenceCount(trace, entry.id) > 1 &&
+            // 挂起 occurrence 无轮次（occurrenceRound=0），不渲染轮次注记
+            occurrenceRound(trace, occurrence) > 0 && (
               <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
                 {t("chat:runSession.detail.occurrenceNote", {
                   n: occurrenceRound(trace, occurrence),

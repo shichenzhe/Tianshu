@@ -4,7 +4,7 @@
  * 本地单机千级，automation-stats computeStats 同构、skill-stats 决策 4
  * 同判词）。口径：成功率 = done/(done+denied+error)（denied 进分母，
  * 与自动化成功率「skipped 不进分母」不同：工具被拒是可观测结果）；
- * byModel 跳过 modelId=null（graph 场景，今日/趋势已含其 token）；
+ * byModel 跳过 modelId=null（C2 per-step 前遗留行，今日/趋势已含其 token）；
  * 趋势 7 天含空日补零（旧→新）；avgDurationMs 仅非 null 参与均值。
  * mcpByServer（skills-tools-mcp §6 项 8）：mcp__ 前缀行按 server 段另聚
  * （成功率/延迟/次数），tools 榜单口径不变——协议字段可选（旧端增量兼容）。
@@ -221,7 +221,7 @@ export function computeMonitorStats(
     }
   }
   const today = trend[TREND_DAYS - 1];
-  // —— byModel：null modelId（graph 场景）跳过，今日/趋势已含其 token ——
+  // —— byModel：null modelId（C2 per-step 前遗留行）跳过，今日/趋势已含其 token ——
   const names = new Map(
     models.map((m) => [m.id, m.name ?? m.modelId ?? `#${m.id}`]),
   );

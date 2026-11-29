@@ -114,113 +114,110 @@ const columnNames = (table: string): string[] =>
     .all()
     .map((row) => (row as { name: string }).name);
 
-describe.skipIf(!Database)(
-  "ensureMonitorTables（图三关联键幂等补列）",
-  () => {
-    beforeAll(async () => {
-      await fs.mkdir(path.dirname(dbFile), { recursive: true });
-      realDb.current = new Database(dbFile);
-      realDb.current.exec(LEGACY_LLM_CALL_EVENT_DDL);
-      realDb.current.exec(LEGACY_TOOL_CALL_EVENT_DDL);
-    });
+describe.skipIf(!Database)("ensureMonitorTables（图三关联键幂等补列）", () => {
+  beforeAll(async () => {
+    await fs.mkdir(path.dirname(dbFile), { recursive: true });
+    realDb.current = new Database(dbFile);
+    realDb.current.exec(LEGACY_LLM_CALL_EVENT_DDL);
+    realDb.current.exec(LEGACY_TOOL_CALL_EVENT_DDL);
+  });
 
-    it("旧库前置自检：两事件表均无图三键列", () => {
-      for (const table of ["llmCallEvent", "toolCallEvent"]) {
-        const names = columnNames(table);
-        for (const col of GRAPH_KEY_COLUMNS) {
-          expect(names).not.toContain(col);
-        }
+  it("旧库前置自检：两事件表均无图三键列", () => {
+    for (const table of ["llmCallEvent", "toolCallEvent"]) {
+      const names = columnNames(table);
+      for (const col of GRAPH_KEY_COLUMNS) {
+        expect(names).not.toContain(col);
       }
-    });
+    }
+  });
 
-    it("补列后两表图三键在场且可写（带键落行含值）", async () => {
-      await ensureMonitorTables();
-      for (const table of ["llmCallEvent", "toolCallEvent"]) {
-        const names = columnNames(table);
-        for (const col of GRAPH_KEY_COLUMNS) {
-          expect(names).toContain(col);
-        }
+  it("补列后两表图三键在场且可写（带键落行含值）", async () => {
+    await ensureMonitorTables();
+    for (const table of ["llmCallEvent", "toolCallEvent"]) {
+      const names = columnNames(table);
+      for (const col of GRAPH_KEY_COLUMNS) {
+        expect(names).toContain(col);
       }
-      realDb.current
-        .prepare(
-          "INSERT INTO llmCallEvent (scene, inputTokens, outputTokens, graphRunId, graphNodeId, nodeRound, createdAt) VALUES ('graph', 10, 2, 7, 'node-1', 2, CURRENT_TIMESTAMP)",
-        )
-        .run();
-      const llmRow = realDb.current
-        .prepare(
-          "SELECT graphRunId, graphNodeId, nodeRound FROM llmCallEvent WHERE scene = 'graph'",
-        )
-        .get() as {
-        graphRunId: number;
-        graphNodeId: string;
-        nodeRound: number;
-      };
-      expect(llmRow.graphRunId).toBe(7);
-      expect(llmRow.graphNodeId).toBe("node-1");
-      expect(llmRow.nodeRound).toBe(2);
-      realDb.current
-        .prepare(
-          "INSERT INTO toolCallEvent (scene, toolName, state, graphRunId, graphNodeId, nodeRound, createdAt) VALUES ('graph', 'web_search', 'done', 7, 'node-1', 2, CURRENT_TIMESTAMP)",
-        )
-        .run();
-      const toolRow = realDb.current
-        .prepare(
-          "SELECT graphRunId, graphNodeId, nodeRound FROM toolCallEvent WHERE scene = 'graph'",
-        )
-        .get() as {
-        graphRunId: number;
-        graphNodeId: string;
-        nodeRound: number;
-      };
-      expect(toolRow.graphRunId).toBe(7);
-      expect(toolRow.graphNodeId).toBe("node-1");
-      expect(toolRow.nodeRound).toBe(2);
-    });
+    }
+    realDb.current
+      .prepare(
+        "INSERT INTO llmCallEvent (scene, inputTokens, outputTokens, graphRunId, graphNodeId, nodeRound, createdAt) VALUES ('graph', 10, 2, 7, 'node-1', 2, CURRENT_TIMESTAMP)",
+      )
+      .run();
+    const llmRow = realDb.current
+      .prepare(
+        "SELECT graphRunId, graphNodeId, nodeRound FROM llmCallEvent WHERE scene = 'graph'",
+      )
+      .get() as {
+      graphRunId: number;
+      graphNodeId: string;
+      nodeRound: number;
+    };
+    expect(llmRow.graphRunId).toBe(7);
+    expect(llmRow.graphNodeId).toBe("node-1");
+    expect(llmRow.nodeRound).toBe(2);
+    realDb.current
+      .prepare(
+        "INSERT INTO toolCallEvent (scene, toolName, state, graphRunId, graphNodeId, nodeRound, createdAt) VALUES ('graph', 'web_search', 'done', 7, 'node-1', 2, CURRENT_TIMESTAMP)",
+      )
+      .run();
+    const toolRow = realDb.current
+      .prepare(
+        "SELECT graphRunId, graphNodeId, nodeRound FROM toolCallEvent WHERE scene = 'graph'",
+      )
+      .get() as {
+      graphRunId: number;
+      graphNodeId: string;
+      nodeRound: number;
+    };
+    expect(toolRow.graphRunId).toBe(7);
+    expect(toolRow.graphNodeId).toBe("node-1");
+    expect(toolRow.nodeRound).toBe(2);
+  });
 
-    it("缺席三键落行三列 NULL（chat 面现状零变化）", () => {
-      realDb.current
-        .prepare(
-          "INSERT INTO llmCallEvent (scene, inputTokens, outputTokens, createdAt) VALUES ('chat', 100, 5, CURRENT_TIMESTAMP)",
-        )
-        .run();
-      realDb.current
-        .prepare(
-          "INSERT INTO toolCallEvent (scene, toolName, state, createdAt) VALUES ('chat', 'dispatch', 'done', CURRENT_TIMESTAMP)",
-        )
-        .run();
-      const llmRow = realDb.current
-        .prepare(
-          "SELECT graphRunId, graphNodeId, nodeRound FROM llmCallEvent WHERE scene = 'chat'",
-        )
-        .get() as {
-        graphRunId: number | null;
-        graphNodeId: string | null;
-        nodeRound: number | null;
-      };
-      expect(llmRow.graphRunId).toBeNull();
-      expect(llmRow.graphNodeId).toBeNull();
-      expect(llmRow.nodeRound).toBeNull();
-      const toolRow = realDb.current
-        .prepare(
-          "SELECT graphRunId, graphNodeId, nodeRound FROM toolCallEvent WHERE scene = 'chat'",
-        )
-        .get() as {
-        graphRunId: number | null;
-        graphNodeId: string | null;
-        nodeRound: number | null;
-      };
-      expect(toolRow.graphRunId).toBeNull();
-      expect(toolRow.graphNodeId).toBeNull();
-      expect(toolRow.nodeRound).toBeNull();
-    });
+  it("缺席三键落行三列 NULL（chat 面现状零变化）", () => {
+    realDb.current
+      .prepare(
+        "INSERT INTO llmCallEvent (scene, inputTokens, outputTokens, createdAt) VALUES ('chat', 100, 5, CURRENT_TIMESTAMP)",
+      )
+      .run();
+    realDb.current
+      .prepare(
+        "INSERT INTO toolCallEvent (scene, toolName, state, createdAt) VALUES ('chat', 'dispatch', 'done', CURRENT_TIMESTAMP)",
+      )
+      .run();
+    const llmRow = realDb.current
+      .prepare(
+        "SELECT graphRunId, graphNodeId, nodeRound FROM llmCallEvent WHERE scene = 'chat'",
+      )
+      .get() as {
+      graphRunId: number | null;
+      graphNodeId: string | null;
+      nodeRound: number | null;
+    };
+    expect(llmRow.graphRunId).toBeNull();
+    expect(llmRow.graphNodeId).toBeNull();
+    expect(llmRow.nodeRound).toBeNull();
+    const toolRow = realDb.current
+      .prepare(
+        "SELECT graphRunId, graphNodeId, nodeRound FROM toolCallEvent WHERE scene = 'chat'",
+      )
+      .get() as {
+      graphRunId: number | null;
+      graphNodeId: string | null;
+      nodeRound: number | null;
+    };
+    expect(toolRow.graphRunId).toBeNull();
+    expect(toolRow.graphNodeId).toBeNull();
+    expect(toolRow.nodeRound).toBeNull();
+  });
 
-    it("幂等：二跑零异常、结构不变", async () => {
-      await ensureMonitorTables();
-      const llmBefore = columnNames("llmCallEvent");
-      const toolBefore = columnNames("toolCallEvent");
-      await expect(ensureMonitorTables()).resolves.toBeUndefined();
-      expect(columnNames("llmCallEvent")).toEqual(llmBefore);
-      expect(columnNames("toolCallEvent")).toEqual(toolBefore);
-    });
-  },
-);
+  it("幂等：二跑零异常、结构不变", async () => {
+    await ensureMonitorTables();
+    const llmBefore = columnNames("llmCallEvent");
+    const toolBefore = columnNames("toolCallEvent");
+    await expect(ensureMonitorTables()).resolves.toBeUndefined();
+    expect(columnNames("llmCallEvent")).toEqual(llmBefore);
+    expect(columnNames("toolCallEvent")).toEqual(toolBefore);
+  });
+});

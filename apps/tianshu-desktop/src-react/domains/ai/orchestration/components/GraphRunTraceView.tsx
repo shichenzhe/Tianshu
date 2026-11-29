@@ -131,7 +131,9 @@ export default function GraphRunTraceView({
   return (
     <div className="flex flex-col gap-1">
       {/* 导出 trace 工具栏（C2 批 Task 4）：runId 在场即显（运行历史弹窗
-          与任务运行历史两消费面同享）；即席场景（无 runId）不渲染 */}
+          与任务运行历史两消费面同享）；即席场景（无 runId）不渲染。
+          trace 空态走上方 length===0 早返回整表不含工具栏——无条目即无
+          可导出内容，按钮随之缺席 */}
       {runId !== undefined && <ExportTraceButton runId={runId} />}
       <ol className="flex flex-col divide-y divide-border/30">
         {trace.map((entry, index) => (
@@ -541,8 +543,9 @@ function NodeStepList({ steps }: { steps: GraphNodeStepRecord[] }) {
         className="flex items-center gap-1.5 text-xs text-muted-foreground"
       >
         <span className="text-foreground/80">
-          {step.modelName ??
-            (step.modelId != null ? `#${step.modelId}` : null) ??
+          {/* || 而非 ??：modelName 空串同未命中（回落 #id/未知模型） */}
+          {step.modelName ||
+            (step.modelId != null ? `#${step.modelId}` : null) ||
             t("chat:orchestration.trace.unknownModel")}
         </span>
         <span>
@@ -579,9 +582,10 @@ function NodeStepList({ steps }: { steps: GraphNodeStepRecord[] }) {
         {t("chat:orchestration.trace.agentSteps")}
       </p>
       {groups.length > 1
-        ? groups.map((group) => (
+        ? groups.map((group, gi) => (
             <div
-              key={group.round}
+              // 组序号键（同轮非相邻分组防御——round 作键会同轮重复）
+              key={`round-${gi}`}
               className="ml-2 flex flex-col gap-0.5 border-l border-border/50 pl-2"
             >
               <p className="text-xs font-medium text-muted-foreground">

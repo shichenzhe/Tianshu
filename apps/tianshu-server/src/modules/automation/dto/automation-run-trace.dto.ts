@@ -41,7 +41,11 @@ export class AutomationRunTraceDto implements OtelSpan {
     description:
       '属性（节点 nodeId/name/status/durationMs/tokens/round；llm 步 modelId/tokens；tool 步 toolName/ok/durationMs）',
     type: 'object',
-    additionalProperties: { type: 'string' },
+    // 值域对齐 TS 类型（durationMs/ok/modelId 非字符串值——裸 string
+    // 声明会误导契约生成面，GraphRunDto anyOf 先例）
+    additionalProperties: {
+      anyOf: [{ type: 'string' }, { type: 'number' }, { type: 'boolean' }],
+    },
   })
   attributes: Record<string, string | number | boolean>;
 

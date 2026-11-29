@@ -511,7 +511,7 @@ model llmCallEvent {
   id           Int      @id @default(autoincrement())
   userId       Int? // v12 多用户隔离
   scene        String // chat | graph | automation
-  modelId      Int? // chat/automation 有；graph 场景恒 null（trace 无 modelId）
+  modelId      Int? // chat/automation 有；graph 场景 C2 per-step 起有值（null 仅遗留行）
   sessionId    Int? // chat/automation 会话
   graphId      Int? // graph 场景
   inputTokens  Int

@@ -9217,7 +9217,17 @@
             "type": "object",
             "description": "属性（节点 nodeId/name/status/durationMs/tokens/round；llm 步 modelId/tokens；tool 步 toolName/ok/durationMs）",
             "additionalProperties": {
-              "type": "string"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
             }
           },
           "status": {

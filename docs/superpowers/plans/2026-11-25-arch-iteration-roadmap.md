@@ -6,6 +6,7 @@
 ## 执行结构
 
 - **主线串行**（A 系文件强耦合 + 依赖链，一项做完才做下一项）：C1 → A3(+C3) → A1 → A2 → B4 → B2 → C2
+  ——**七批主线已全收官（2026-11-29，批 6 C2 勾选）**，后续架构迭代转各批收尾 deferred 台账消化（新批不再随开，卫生/缺陷修复按台账条目零散立项）
 - **支线并行**（文件面与主线及彼此互不重叠，可开 git worktree 同批推进）：B1、B3；C4 规模小并主线顺路
 - 每完成一项：更新本文档勾选状态并提交
 
@@ -28,7 +29,7 @@
 | 批 3 | A2 完整 subagent | L | 主线 | ✅ |
 | 批 4 | B4 prompt caching + 精确 token 计数 | M | 主线 | ✅ |
 | 批 5 | B2 工具面动态化（视 langgraph 演进裁剪） | M | 主线 | ✅ |
-| 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ☐ |
+| 批 6 | C2 trace 粒度提升（span 导出） | M | 主线 | ✅ |
 
 ---
 
@@ -107,6 +108,8 @@
 
 ## C2 · trace 粒度提升（M，批 6）
 
+> **完成摘要（2026-11-29）**：图面事件链 per-step 化（T2，core `makeStepRecorder`——LangChain 回调逐轮 `recordLlmStep`/每工具步 `recordToolStep`，`graphRunId`/`graphNodeId`/`nodeRound` 三键 + `modelId` + 逐轮 usage/轮耗时；run 尾派生录制 `recordGraphMonitorEvents`/`buildGraphMonitorEvents` 整链退役防双计；monitor 图面聚合口径迁移逐事件求和，顺修「只计末消息 usage」低估缺陷）+ 监控事件三关联键列（T1）+ runNodes 每轮行放开——早期轮独立钻取（T3，`(nodeId, round)` 精确命中 + 单行遗留末次回落 + 注释单源 `node-run-round`）+ OTel span 导出器与运行 trace 导出入口（T4，`traces/{runId}.json` 文件导出形态，确定性 id 派生 + T4 切界归属挂行规则与展示单源）+ TraceView 节点内 agent 步骤展开（T5，多 agent 轮分组/单轮平铺）。验收锚：core/desktop/server 三层 per-step 集成断言（双变异验证锚判别力）+ 既有 monitor 聚合/钻取测试绿；精度近似与导出面遗留见批 6 收尾台账。
+
 - **现状**：图 trace 节点级（状态/耗时/token 合计/200 字预览），llm tools 节点内部 agent 多步仅工具调用摘要；无 span 级观测导出。
 - **目标**：`agent-chunk-emitter` 事件流导出为 span 结构（OTel/Langfuse 兼容形态优先，避免自研方言）；GraphRunTraceView 支持展开节点内 agent 步骤；llmCallEvent/toolCallEvent 与 span 关联。
 - **验收**：一次 graph run 可导出完整 span 树（含节点内 agent 步骤）；既有 monitor 聚合不回归。
@@ -128,7 +131,7 @@
 
 - **→ 批 2 A1 消化**：①A3 core 清理——defaultDeps 条件透传 + 装配层 2 处 `as` 类型桥 retire（ports execute 类型放宽）；②run-assets 外置文件清理路径（挂在 A1 的 run 生命周期/删除面）
 - **→ 批 4 B4 消化**：C4 catalog vision/tools 字段零消费（模型能力元数据与 token 计数/缓存天然同批）
-- **→ 批 6 C2 消化**：①node-run-dialog.tsx:50 过时唯一性注释勘误；②多轮节点早期 trace 钻取取末轮全文的粒度语义（trace 钻取粒度本就是 C2 主题）
+- **→ 批 6 C2 消化**：①node-run-dialog.tsx:50 过时唯一性注释勘误；②多轮节点早期 trace 钻取取末轮全文的粒度语义（trace 钻取粒度本就是 C2 主题）——**已随批 6 消化**（T3 每轮行放开 + 注释单源收编 `automation/lib/node-run-round.ts`）
 - **Drop（验证无害/无需动作）**：server eager db-client import（better-sqlite3 12 首次 new 才加载原生绑定，实证无害）、T5 三处顺带格式化、B1 statuses 冗余 guard、B1 rename 丢 oauthToken（update() 不含该列，实证非问题）、B1 降级明文姿态（桌面 OAuth by design）、B1 same-tick 残留（窗口收窄数个量级+失败安全）、B3 并发 upsert 影子竞态（下次检索自愈）、B3 完整打包复验（T7 已完成验证）
 
 ## 批 2 收尾 deferred 台账（A1 批 Task 6 汇总自 ledger，2026-11-26）
@@ -185,3 +188,16 @@
 - **C4 tools 路由 UI 提示触发条件**（spec 设计决定 3 备案）：静态表几乎全 `tools: true`，路由短期不触发（防呆性质）；catalog overlay 接入后若高频触发再立 UI 面（warn 日志已在装配四面就位）
 - **T1/T6 minors 收口状态**：T1 uitest-ipc 陈旧注释已随 T6 顺带修（`90567140`）；T6 M-1 openai 负锚分层遮蔽（设计非缺陷）、M-2 server 原始口径本地锚缺席（core 单点守护背书）、M-3 锚测试不复位 EMA（无害）、M-4 computeUsageBreakdown 参数面（仅单测消费）——均备案不动
 - **graph-executor.test.ts 2 失败归类（T5 定向复核，T3 ⚠️-2 闭环）**：**新立基线条目**（非 Windows 路径/tar 五族、非 exceljs flake；非本批引入——T3 基线 worktree 23da73ce 对照同挂 + T5 HEAD 复跑 `2 failed | 17 passed` 同签名）。根因链：desktop 测试 `vi.mock("@langchain/langgraph/prebuilt")` 对 @tianshu/core（alias 内联 src）执行器模块的同名 import 不拦截（仅测试文件自身 import 生效）→ 两个失败恰为文件内仅有的两个 `tools: true` 用例（tools+branch 组合 / agent 工具步超时），走真 createReactAgent → langgraph 1.6.0 校验 llm `bindTools` 须为类方法（`dist/prebuilt/react_agent_executor.js` `_simpleBindTools` 兜底 throw `llm ${llm} must define bindTools method.`，错误串逐字吻合）→ 测试 `modelMock` 纯对象（仅 invoke）不达；17 个 `tools: false` 用例（runPlainNode 直调 invoke）全绿。修复方向（另批，不动产品代码）：测试 model mock 复用 T3 `ToolPathModel` 真 BaseChatModel 复刻，或 `@langchain/langgraph` 入 vitest alias 恢复 mock 拦截
+
+## 批 6 收尾 deferred 台账（C2 批 Task 6 汇总自 ledger，2026-11-29；主线收官批——后续转台账消化）
+
+- **adapter start 事件面精确计时**：工具步 `durationMs` 为近似继承（onToolCall 完成回调点跨度近似，非工具执行精确 wall-clock）——精确化需 adapter 层 start/end 事件对面（工具执行窗口起止埋点），随观测卫生批落
+- **Langfuse 双格式导出**：OTel span 树导出已就位（T4），Langfuse ingestion 原生格式导出按需另加（两者数据模型同构，转换层薄）
+- **OTel collector 直推/实时上报**：现为文件导出形态（`traces/{runId}.json` 手动触发落本机数据根）——OTLP collector 直推与实时流式上报（运行中推送）未做，接后端观测平台时立项
+- **chat 面会话 span**：本批 span 导出仅覆盖 graph run 面——chat 会话级 trace（回合 → 工具 span 树）未接，会话导出诉求出现时随批扩
+- **导出文件管理策略**：`traces/` 目录无清理策略（无保留期/上限，桌面监控事件表有 90 天裁剪先例可循）——文件堆积风险低频（手动触发），随数据根治理批统一
+- **mobile 全轮行 duplicate-key 告警适配 + 展开联动**：C2 批 T3 runNodes 全轮行放开后 mobile 侧若有同 nodeId 多轮行渲染路径，React key 线索为装饰性 skew（重复键告警非功能缺陷）；mobile 面未在 C2 批文件面内，展开联动（桌面 GraphRunTraceView 同款每轮钻取）随 mobile 观测批
+- **T4 归属近似边界**：前实例末轮 < 后实例首批记录轮时切界不触发（步骤事件并入前实例）——span 树结构闭合不受影响（仅归属轮次近似），精确切界需 per-instance 事件流隔离（观测卫生批候选）
+- **T4 F3 swagger additionalProperties**：**已随收尾代清**（attributes 值域声明放宽 string|number|boolean anyOf，openapi.json 重导出，收尾 commit 同载）——无遗留
+- **graph-executor 2 基线条目**：langgraph bindTools 类方法校验 × mock 拦截边失效（tools:true 两用例基线挂）——**卫生批优先**，完整根因链与修复方向见批 5 收尾台账末条（勿重记）
+- **server automation prompt 面三缺口**：tools gate 旁路 + cacheControl 缺席 + calibrationModel 缺席——B2 批收尾台账已录（批 5 台账第 2 条，孪生缺口随后续批统一收口），此处仅引用不重记

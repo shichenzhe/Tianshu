@@ -2058,10 +2058,9 @@ function makeStepRecorder(node: LlmNode, ctx: NodeContext) {
   return {
     /** LangChain 回调处理器（agent.invoke / model.invoke config 传播） */
     handler,
-    /** 当前 LLM 轮次（工具事件归属轮——LLM 响应完成即轮次就位，工具
-     * 执行先于下一轮 LLM 开始，时序单调） */
-    currentRound: () => round,
-    /** 工具步事件（onToolCall 完成回调点调用；durationMs 为近似值） */
+    /** 工具步事件（onToolCall 完成回调点调用；durationMs 为近似值）。
+     * 归属轮=请求该工具的 LLM 响应轮——响应完成即轮次就位（round 在
+     * handleLLMEnd 自增），工具执行先于下一轮 LLM 开始，时序单调 */
     recordToolStep(call: { name: string; ok: boolean }, durationMs: number) {
       if (ctx.runId === null) {
         return;

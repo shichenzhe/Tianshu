@@ -54,11 +54,11 @@ LangChain 流（usage_metadata 多轮记账，agent-chunk-emitter）
 | `id` | Int 自增 | 主键 |
 | `userId` | Int? | 多用户隔离（v12 起业务表统一带 userId；IPC 层经 token 解出，前端不传用户 id） |
 | `scene` | String | `chat` / `graph` / `automation` 三值 |
-| `modelId` | Int? | chat/automation 场景有值；**graph 场景恒 null**（trace 无模型归属） |
+| `modelId` | Int? | chat/automation 场景有值；graph 场景 C2 per-step 起有值（llm 步事件挂节点 `modelId`）；null 仅 per-step 前遗留行 |
 | `sessionId` | Int? | chat/automation 会话；graph 去会话化（2026-10-28）后不写 |
 | `graphId` | Int? | 仅 graph 场景 |
 | `inputTokens` / `outputTokens` | Int（NOT NULL） | 该事件的输入/输出 token 数 |
-| `durationMs` | Int? | 耗时：chat/automation 为整轮 wall-clock（含工具执行时间）；graph 为节点级 |
+| `durationMs` | Int? | 耗时：chat/automation 为整轮 wall-clock（含工具执行时间）；graph per-step 为逐轮 LLM 耗时（llm 回调 start→end）/工具步执行近似耗时 |
 | `createdAt` | DateTime | 落库时间，聚合主查询键 |
 
 索引：`@@index([userId, createdAt])`——7 天窗口聚合的主查询路径。
@@ -105,7 +105,7 @@ LangChain 流（usage_metadata 多轮记账，agent-chunk-emitter）
 
 最终 `runChatStream`（`packages/tianshu-core/src/run-chat-stream.ts:398`）把总额写进 blocks：`blocks.push({ type: "usage", input, output })`。
 
-graph 场景不走流式 accumulator：`graph-executor.ts:1523` 的 `extractTokenUsage(raw)` 直接读节点调用的 AIMessage——`usage_metadata.input_tokens/output_tokens` 优先，OpenAI 兼容协议读 `response_metadata.usage`（`prompt_tokens`/`completion_tokens`）兜底，均缺席则省略（不硬造）。token 随节点结果存进 `TraceEntry.tokens = { promptTokens, completionTokens }`。
+graph 场景不走流式 accumulator：`extractTokenUsage(raw)` 直接读节点调用的 AIMessage——`usage_metadata.input_tokens/output_tokens` 优先，OpenAI 兼容协议读 `response_metadata.usage`（`prompt_tokens`/`completion_tokens`）兜底，均缺席则省略（不硬造）。token 随节点结果存进 `TraceEntry.tokens = { promptTokens, completionTokens }`。C2 批 per-step 起（core `graph-executor/executor.ts` 的 `makeStepRecorder`）同一提取口径经 LangChain 回调逐轮落 `llmCallEvent`（`graphRunId`/`graphNodeId`/`nodeRound` 三键 + `modelId` + 轮耗时），`TraceEntry.tokens` 仍为节点末消息汇总、run 行总额并行记账。
 
 ### 3.2 三处埋点（桌面端，函数与行号实测）
 
@@ -116,7 +116,7 @@ graph 场景不走流式 accumulator：`graph-executor.ts:1523` 的 `extractToke
 
 **automation**（`electron/domains/ai/automation/automation-runner.ts`）：prompt 任务跑完 `extractUsage(result.blocks)`（449 行，本地同款 usage 块提取的私有实现）→ `recordLlmCall`（451 行，`modelId: task.modelId`，durationMs 整轮）；工具经同款 `toolStats`（440 行，scene `automation`）。
 
-**graph**（`electron/domains/ai/orchestration/graph-executor.ts`）：不走 usage 块，改由 run 收尾统一转换——`finishRun`（1852 行，成功/失败同径）调 `recordGraphMonitorEvents(prisma, { graphId, userId, sessionId: null, trace })`（1858 行）。`buildGraphMonitorEvents`（core `monitor-events.ts:97`，纯函数）遍历 `TraceEntry`：带 `tokens` 的节点逐个产出 llm 事件（`modelId` 恒 null），`toolCalls` 数组逐条产出工具事件（`state: call.ok ? "done" : "error"`），`Promise.all` 一次性写入。同一份 trace 同时也把总额落进 `automationRun` 行的 `promptTokens`/`completionTokens` 列（`sumTokens`），监控表与 run 行是并行记账而非派生。
+**graph**（C2 批 Task 2 per-step 化：core `graph-executor/executor.ts` 的 `makeStepRecorder` + 双端装配层直写）：不走 usage 块，也**不再有 run 尾派生录制**——原 `finishRun` → `recordGraphMonitorEvents`（trace 摘要派生：每节点一条、modelId 恒 null、tokens 只取末消息 usage）整链退役（spec 设计决定 3，保留即与 per-step 双计）。现链路：LangChain 回调 `handleLLMEnd` 逐轮 `extractTokenUsage` → `recordLlmStep`（`graphRunId`/`graphNodeId`/`nodeRound` 三键 + `modelId` + 逐轮 usage + 轮耗时；usage 缺席轮次不硬造不落）；每工具步 `recordToolStep`（归属轮 = 请求该工具的 LLM 响应轮，`durationMs` 近似）；`runPlainNode` 单轮节点同链落一条。ports 两方法可选注入（缺席即跳过——旧装配面/测试 mock 零改动兼容），双端装配层成对直写 `recordLlmCall`/`recordToolCall` 事件表。同一份 trace 仍把总额落进 `automationRun` 行的 `promptTokens`/`completionTokens` 列（`sumTokens`），监控表与 run 行是并行记账而非派生。
 
 **写入策略四特征**：
 
@@ -143,7 +143,7 @@ graph 场景不走流式 accumulator：`graph-executor.ts:1523` 的 `extractToke
 聚合口径细节（core `monitor-stats.ts` 头注释即文档）：
 
 - 工具成功率 = `done/(done+denied+error)`——**denied 进分母**（与自动化成功率「skipped 不进分母」刻意不同：工具被拒是可观测结果）；
-- `byModel` 跳过 `modelId = null` 的行（graph 场景——今日/趋势已含其 token，模型分布不重复计）；
+- `byModel` 跳过 `modelId = null` 的行（C2 per-step 前遗留行——今日/趋势已含其 token，模型分布不重复计）；per-step 起 graph 事件带 `modelId` 进 byModel，图面聚合口径同步迁移为逐事件求和（修「只计末消息 usage」低估）；
 - 趋势 7 天含空日补零（旧→新），日键 `localDateKey` 取设备本地时区 `yyyy-MM-dd`；
 - `avgDurationMs` 仅非 null 行参与均值；`byModel` 按 inputTokens 降序、`tools` 按 total 降序。
 
@@ -166,12 +166,12 @@ server 三处埋点与桌面逐字同位（MO 批对称移植，埋点函数同�
 
 - **chat**：`apps/tianshu-server/src/core/chat-runner.service.ts`——`usageFromBlocks` 后 `void recordLlmCall(this.prisma, {...})`（994 行，scene `chat`、`modelId: ctx.modelRow.id`）；agent 装配 `toolStats` 回调（1168 行）转发 `recordToolCall`；
 - **automation**：`src/modules/automation/automation-runner.ts`——`toolStats`（441 行）与 `extractUsage` 后 `recordLlmCall`（467 行），Prisma 句柄经 `graphExecutorRuntime().db` 取（server 无独立 monitor 域，运行时注入面复用 graph 的）；
-- **graph**：executor 进程级运行时 `src/core/graph/executor-runtime.ts` 定义 `recordMonitorEvents?` 注入面（`GraphMonitorEventsParams` 与桌面 `recordGraphMonitorEvents` 入参同形），`src/modules/graph/graph.module.ts:88` 装配为 `void recordGraphMonitorEvents(prisma, params)`（授权面 5/7 头注释即此）。
+- **graph**：原 executor 进程级运行时 `recordMonitorEvents?` 注入面（run 尾派生录制 `recordGraphMonitorEvents`）已退役（C2 批 Task 2，保留即双计）——现为 executor per-step 直落：core ports `recordLlmStep`/`recordToolStep`（可选注入，缺席即跳过）由 `src/core/graph/graph-executor.ts` 装配为直写 db 事件表（`recordLlmCall`/`recordToolCall`，scene `graph`、三键 + modelId），Prisma 句柄经 `graphExecutorRuntime().db` 取（server 无独立 monitor 域）。
 
 ### 3.7 测试覆盖
 
 - `tests/ai/monitor-table.test.ts`：`ensureMonitorTables` 建表/幂等；
-- `tests/ai/monitor-events.test.ts`：`usageFromBlocks` / `buildGraphMonitorEvents` / record 函数吞错与 PrismaLike 缺席跳过；
+- `tests/ai/monitor-events.test.ts`：`usageFromBlocks` / `recordLlmCall`/`recordToolCall` 直写与吞错、PrismaLike 缺席跳过（per-step sink 断言另见 `tests/ai/graph-executor-steps.test.ts`）；
 - `tests/ai/monitor-stats.test.ts`：`computeMonitorStats` 聚合口径（成功率分母、空日补零、null modelId 跳过等）；
 - `tests/ai/monitor-emit-chat.test.ts`：chat 链路端到端落库（真替身 prisma）；
 - `tests/ai/monitor-store.test.ts` / `monitor-view.test.tsx`：前端 store 与视图渲染。
@@ -183,7 +183,7 @@ server 三处埋点与桌面逐字同位（MO 批对称移植，埋点函数同�
 | 端 | 埋点落库（写面） | 读面 |
 | --- | --- | --- |
 | 桌面本地 | chat.service / automation-runner / graph-executor 三处 → `~/.tianshu/<分组>/database/local.db` | IPC `monitor:stats` → `/module/ai/monitor` MonitorView |
-| 无头端 server | 对称三处：`src/core/chat-runner.service.ts`（994 行 recordLlmCall / 1168 行 toolStats-recordToolCall）、`src/modules/automation/automation-runner.ts`（441/467 行，经 `graphExecutorRuntime().db` 取 Prisma 句柄）、graph 经 `executor-runtime` 注入 `recordMonitorEvents`（`src/modules/graph/graph.module.ts:88`，授权面 5/7） | `POST /monitor/stats`（`src/modules/monitor/monitor.controller.ts`）：`@Public` 豁免 JWT、`TIANSHU_TOKEN` 静态 token 守卫照常；`MonitorService.getStats(COMPANION_USER_ID, scene)`（`monitor.service.ts`，与桌面 repo 逐字同构，compute 引 core dist） |
+| 无头端 server | 对称三处：`src/core/chat-runner.service.ts`（994 行 recordLlmCall / 1168 行 toolStats-recordToolCall）、`src/modules/automation/automation-runner.ts`（441/467 行，经 `graphExecutorRuntime().db` 取 Prisma 句柄）、graph per-step 直落（C2 批 Task 2 起：`src/core/graph/graph-executor.ts` 装配 ports `recordLlmStep`/`recordToolStep` → `recordLlmCall`/`recordToolCall`；原 `executor-runtime` 的 `recordMonitorEvents` 注入面已退役） | `POST /monitor/stats`（`src/modules/monitor/monitor.controller.ts`）：`@Public` 豁免 JWT、`TIANSHU_TOKEN` 静态 token 守卫照常；`MonitorService.getStats(COMPANION_USER_ID, scene)`（`monitor.service.ts`，与桌面 repo 逐字同构，compute 引 core dist） |
 | 桌面被控面（server-face） | 不另落库——直接复用本地 MonitorRepository | `electron/domains/server-face/routes.ts` 的 `handleMonitorStats`（359 行）：scene 白名单（`SCENE_LIST`）→ `faceDeps().monitor.stats(userId, scene)` → `MonitorRepository.getStats`；路由表注册 `"POST monitor/stats"`（2506 行）；deps 装配在 `server-face/ipc.ts:564`（monitorRepo 由 Application 注入，缺席报 bizError 5000「monitor 面未装配」） |
 | 移动控制端 | 无 | `apps/tianshu-mobile/src/app/monitor.tsx` + `src/store/monitor.store.ts`：`transport.request("POST", ENDPOINTS.monitor.stats, { scene })`，`activeTransport()`（`connections.store.ts:327`）抽象直连/relay 两形态；信封解包查 `body.success === true`；`loadSeq` 序号守卫防迟到响应覆盖新场景；入口由 capability 门控（`app/(tabs)/settings.tsx:329` `capabilities?.includes("monitor")`）；趋势柱高纯函数 `src/logic/monitor-trend.ts`（与桌面不同：整个窗口共用一个 token 峰值） |
 
@@ -266,8 +266,8 @@ OTel 语义约定的 GenAI 专卷（GenAI SIG 2024-04 成立，现已迁至 OTel
      常见模型单价）> 未知 null）——三端共用一次改动三端生效，旧消费面（移动端）
      增量兼容不炸（mcpByServer 先例同款）；
    - 呈现面：监控页 KPI 行增「累计成本」卡 + byModel 表增「成本」列，null 显
-     「未知价」（≠ 免费）；边界兑现：graph 场景 modelId 恒 null 不进 byModel，
-     其 token 无法计价由 totalCost 的部分计价语义吸收（KPI 标题即窗口累计，
+     「未知价」（≠ 免费）；边界兑现：modelId=null 行（C2 per-step 前遗留）
+     不进 byModel，其 token 无法计价由 totalCost 的部分计价语义吸收（KPI 标题即窗口累计，
      全未知时整卡显未知价）；cache token 单独计价位仍留（未折价）。
 
 4. **会话级 trace 下钻**：聚合页点击模型/工具行 → 按 sessionId 分组的事件明细（分页列表，事件表已有 sessionId 列无需改表）；graph 场景直接复用 `automationRun.graphTrace` 的既有节点树（运行历史已渲染该数据）；达成业界「聚合 → 下钻到会话/树」的标准动线。

@@ -49,6 +49,7 @@ import { normalizeWorkspacePath } from '../../core/tools/workspace-path';
 import {
   classifyError,
   isRememberedPermission,
+  modelSupportsTools,
   recordLlmCall,
   recordToolCall,
   serializeBlocks,
@@ -392,6 +393,17 @@ async function streamAndRecord(
     },
   });
   const skills = resolution.skills;
+  // C4 tools 路由（B2 批 Task 3 谓词，卫生批 T1 mirror desktop B2 T6 第五面
+  // gate）：catalog 显式 tools === false → 零注入（collectTools 短路空集——
+  // 模型收不到 tools，纯聊天跑）+ Logger.warn 一次/task run（streamAndRecord
+  // 每次 run 恰执行一次，形态对齐 T3 各面）；undefined（已收录未声明）/
+  // 未收录零拦截零变化——谓词单源 @tianshu/core modelSupportsTools
+  const supportsTools = modelSupportsTools(ctx.modelSdkId);
+  if (!supportsTools) {
+    logger.warn(
+      `模型 ${ctx.modelSdkId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
+    );
+  }
   const result = await runChatStream({
     // T3-3 换栈：模型构造收口 createChatModel（采样参数随构造注入）
     model: createChatModel(
@@ -412,12 +424,26 @@ async function streamAndRecord(
       },
     ],
     params: { temperature: task.temperature ?? undefined },
+    // Anthropic 前缀缓存断点（B4 批 Task 4 mirror 补装，卫生批 T1——
+    // chat-runner 装配面同形态同位置，严格 provider.type 门控——
+    // openai-compatible 网关跑 claude 不标）：system 尾块覆盖 tools+system
+    // + conversation 最后 user turn 断点 + 旧轮工具输出瘦身豁免（core 侧
+    // isAnthropicFamily 引擎二次门控）。非 anthropic 族不传——cacheControl
+    // 缺席 = 现状逐字节等价
+    ...(ctx.providerType === 'anthropic'
+      ? { cacheControl: { kind: 'anthropic' } as const }
+      : {}),
     abortSignal: opts.abort,
-    toolDefinitions: await collectTools(
-      ctx.workspacePath,
-      skills,
-      opts.disabledTools,
-    ),
+    // 校准模型引用（B4 批 Task 5 I-2 路由，卫生批 T1——chat-runner 装配面
+    // 同形态）：截断预算/预留计数乘该族 EMA 比率（3 样本前恒 1 = 现状；
+    // 同输入同截断不被破坏），缺席 = 原始基线口径——本面恒传族引用
+    calibrationModel: {
+      providerType: ctx.providerType,
+      modelName: ctx.modelSdkId,
+    },
+    toolDefinitions: supportsTools
+      ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
+      : [],
     agent: {
       sessionId: ctx.sessionId,
       workspacePath: ctx.workspacePath,

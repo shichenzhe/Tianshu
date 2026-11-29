@@ -12,8 +12,11 @@
  * 经 orchestration:runNodes 拉该 run 的 graphRunNode 节点详情行,命中同
  * nodeId 行则输入/输出区展示完整文本(输入块置于输出区上方);老 run 无
  * 节点行回落 outputPreview 预览。runId 不传(单节点测试等即席场景)维持
- * 纯预览渲染,不发起查询。环图轮次(C3-b,A3 批 Task 5):后端同 nodeId
- * 多轮行收敛为最大 round 行,round>1 行头显 ×N 徽标(纯符号无文案)。
+ * 纯预览渲染,不发起查询。环图轮次(C3-b 存储,C2 批 Task 3 消费):
+ * runNodes 全轮行——每完成态 occurrence 按 (nodeId,round) 命中自己的
+ * 轮次行独立钻取(早轮不再黑箱,单行遗留仅末次回落,见
+ * automation/lib/node-run-round);×N 徽标=同 nodeId 行数(轮数提示,
+ * 纯符号无文案);展开态按 occurrence 下标独立(同 id 多行各自展开)。
  * 挂起审批(A1 批 Task 4):interrupted 条目（approve 节点挂起）展开显
  * 挂起说明（interrupt.summary）；runId 在场且该条目为挂起态时行尾置
  * 「通过/拒绝」决议按钮——决议经 GraphApi.resumeRun(runId, true|false)
@@ -29,6 +32,11 @@ import {
   formatDateTime,
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
+import {
+  matchNodeRunRow,
+  nodeRoundCount,
+  occurrenceRound,
+} from "@/domains/ai/automation/lib/node-run-round";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import { GraphApi, type GraphRunNodeRow } from "../api/orchestration.api";
@@ -99,7 +107,9 @@ export default function GraphRunTraceView({
   runId?: number;
 }) {
   const { t } = useTranslation(["chat"]);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  // 展开态按 occurrence 下标（C2 批 Task 3）：同 id 多轮行各自独立展开
+  // （旧按 entry.id 共享展开态——多轮同展同收，与每轮独立钻取相悖）
+  const [expandedIndex, setExpandedIndex] = useState<number | null>(null);
   if (trace.length === 0) {
     return (
       <p className="text-xs text-muted-foreground">
@@ -109,14 +119,16 @@ export default function GraphRunTraceView({
   }
   return (
     <ol className="flex flex-col divide-y divide-border/30">
-      {trace.map((entry) => (
+      {trace.map((entry, index) => (
         <TraceRow
-          key={entry.id}
+          key={`${entry.id}-${index}`}
           entry={entry}
+          index={index}
+          trace={trace}
           runId={runId}
-          expanded={expandedId === entry.id}
+          expanded={expandedIndex === index}
           onToggle={() =>
-            setExpandedId(expandedId === entry.id ? null : entry.id)
+            setExpandedIndex(expandedIndex === index ? null : index)
           }
         />
       ))}
@@ -126,11 +138,16 @@ export default function GraphRunTraceView({
 
 function TraceRow({
   entry,
+  index,
+  trace,
   runId,
   expanded,
   onToggle,
 }: {
   entry: TraceEntry;
+  /** occurrence 下标（同 id 多轮的轮次定位） */
+  index: number;
+  trace: TraceEntry[];
   runId?: number;
   expanded: boolean;
   onToggle: () => void;
@@ -146,10 +163,11 @@ function TraceRow({
     enabled: runId !== undefined,
     staleTime: Infinity,
   });
-  // C3-b 环图轮次：后端已收敛为同 nodeId 最大 round 行——find 唯一命中；
-  // round>1 显 ×N 徽标（纯符号无文案，不走 i18n）
-  const full = nodeRows?.find((row) => row.nodeId === entry.id);
-  const rounds = full?.round ?? 1;
+  // C2 批 Task 3 全轮行：本 occurrence 按 (nodeId, round) 命中自己的
+  // 轮次行（早轮独立钻取；单行遗留仅末次回落，见 node-run-round）；
+  // ×N 徽标=同 nodeId 行数（轮数提示，纯符号无文案，不走 i18n）
+  const full = matchNodeRunRow(nodeRows, trace, index);
+  const totalRounds = nodeRoundCount(nodeRows, entry.id);
   const failed = entry.status === "failed";
   // success 有输出预览、failed 有错误详情、interrupted 有挂起说明，都可
   // 下钻；skipped 无内容
@@ -169,8 +187,8 @@ function TraceRow({
             {t("chat:orchestration.trace.awaitApproval")}
           </span>
         )}
-        {rounds > 1 && (
-          <span className="text-xs text-muted-foreground">{`×${rounds}`}</span>
+        {totalRounds > 1 && (
+          <span className="text-xs text-muted-foreground">{`×${totalRounds}`}</span>
         )}
         <span className="text-xs text-muted-foreground">
           {formatDuration(entry.durationMs)}
@@ -199,7 +217,14 @@ function TraceRow({
           <DecisionButtons runId={runId} />
         )}
       </div>
-      {expandable && expanded && <TraceDetail entry={entry} full={full} />}
+      {expandable && expanded && (
+        <TraceDetail
+          entry={entry}
+          full={full}
+          round={occurrenceRound(trace, index)}
+          total={totalRounds}
+        />
+      )}
     </li>
   );
 }
@@ -260,16 +285,23 @@ function DecisionButtons({ runId }: { runId: number }) {
   );
 }
 
-/** 行展开详情：开始时间 + 输出（graphRunNode 全文优先，老 run 无节点行
- * 回落 200 字预览；failed 另含错误码与消息）；full.input 有值时输出区
- * 上方追加「输入」块；两类共用 toolCalls 摘要 */
+/** 行展开详情：开始时间 + 轮次标签（多轮节点）+ 输出（graphRunNode
+ * 全文优先，老 run 无节点行回落 200 字预览；failed 另含错误码与消息）；
+ * full.input 有值时输出区上方追加「输入」块；两类共用 toolCalls 摘要 */
 function TraceDetail({
   entry,
   full,
+  round,
+  total,
 }: {
   entry: TraceEntry;
-  /** graphRunNode 命中行（同 nodeId）；老 run/查询未及 → undefined 走预览 */
+  /** graphRunNode 命中行（本 occurrence 自己的轮次行）；老 run/查询
+   * 未及 → undefined 走预览 */
   full?: GraphRunNodeRow;
+  /** 本 occurrence 的轮次序数（完成态口径，非完成态 0） */
+  round: number;
+  /** 同 nodeId 轮数（行数） */
+  total: number;
 }) {
   const { t } = useTranslation(["chat"]);
   const failed = entry.status === "failed";
@@ -287,6 +319,11 @@ function TraceDetail({
       <p className="text-xs text-muted-foreground">
         {formatDateTime(entry.startedAt)}
       </p>
+      {total > 1 && full && round > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("chat:orchestration.trace.roundLabel", { current: round, total })}
+        </p>
+      )}
       {entry.interrupt && (
         <div className="flex flex-col gap-0.5 rounded-md bg-primary-subtle p-1.5">
           <p className="text-xs font-medium text-primary">

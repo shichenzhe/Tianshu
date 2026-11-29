@@ -144,19 +144,20 @@ describe("orchestration:runNodes", () => {
     });
   });
 
-  it("环图多轮行（C3-b）：同 nodeId 收敛为最大 round 行（位置保持首次出现序），round 随行透出", async () => {
+  it("环图多轮行（C2 Task 3 全轮行放开）：3 轮 fixture 全行透出各带 round，同 nodeId 首行=最大 round（旧 find() 语义保留）", async () => {
     vi.mocked(prisma.automationRun.findFirst).mockResolvedValue({
       graphId: 5,
     } as never);
     vi.mocked(prisma.graphDefinition.findUnique).mockResolvedValue({
       userId: 7,
     } as never);
-    // id 升序行集（库内真实形态）：loop 两轮各一行，round 2 末位
+    // id 升序行集（库内真实形态）：loop 三轮各一行 + 单轮节点
     vi.mocked(prisma.graphRunNode.findMany).mockResolvedValue([
       { ...NODE_ROW, id: 31, nodeId: "intro", output: "开场白" },
       { ...NODE_ROW, id: 32, nodeId: "loop", output: "go" },
       { ...NODE_ROW, id: 33, nodeId: "back", output: "补充材料" },
-      { ...NODE_ROW, id: 34, nodeId: "loop", round: 2, output: "stop" },
+      { ...NODE_ROW, id: 34, nodeId: "loop", round: 2, output: "again" },
+      { ...NODE_ROW, id: 35, nodeId: "loop", round: 3, output: "stop" },
     ] as never);
 
     const rows = (await (
@@ -167,13 +168,32 @@ describe("orchestration:runNodes", () => {
       round?: number;
       output: string;
     }>;
-    // 同 nodeId 取末行（= 最大 round）：loop 只回 round 2 行，位置仍在
-    // 首次出现处；单轮节点原样透传（旧 wire 形态不变）
-    expect(rows.map((r) => r.nodeId)).toEqual(["intro", "loop", "back"]);
-    expect(rows.find((r) => r.nodeId === "loop")).toMatchObject({
+    // 全轮行放开：5 行俱在（loop 3 行各带 round，不收敛丢弃）
+    expect(rows).toHaveLength(5);
+    expect(rows.map((r) => r.nodeId)).toEqual([
+      "intro",
+      "loop",
+      "back",
+      "loop",
+      "loop",
+    ]);
+    // 排序保证（Review Focus 4）：同 nodeId 首行=最大 round（round 3），
+    // 头行位置保持首次出现序；早轮行按输入序尾随（round 1、round 2）
+    expect(rows[1]).toMatchObject({ nodeId: "loop", round: 3, output: "stop" });
+    expect(rows[3]).toMatchObject({ nodeId: "loop", round: 1, output: "go" });
+    expect(rows[4]).toMatchObject({
+      nodeId: "loop",
       round: 2,
+      output: "again",
+    });
+    // 旧消费方 find() 语义直证：首轮即末轮（relay 远端版本 skew 降级消除）
+    expect(rows.find((r) => r.nodeId === "loop")).toMatchObject({
+      round: 3,
       output: "stop",
     });
+    // 单轮节点原样透传（旧 wire 形态不变）
+    expect(rows[0]).toMatchObject({ nodeId: "intro", round: 1 });
+    expect(rows[2]).toMatchObject({ nodeId: "back", round: 1 });
   });
 
   it("非 owner 或 prompt 型 run（graphId null/查无 run）→ 空数组，不触节点表", async () => {

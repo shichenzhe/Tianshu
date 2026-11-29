@@ -863,7 +863,7 @@
       "snapshotMissing": "未保存当次图结构快照，仅提供步骤视图",
       "viewTopology": "拓扑",
       "viewSteps": "步骤",
-      "occurrenceNote": "该节点多次执行，此处为第 {{n}} 次；完整输入/输出仅保留最后一次"
+      "occurrenceNote": "该节点多次执行，此处为第 {{n}} 次；该轮的完整输入/输出未保留"
     },
     "node": {
       "tabs": {
@@ -943,6 +943,7 @@
     },
     "trace": {
       "empty": "暂无节点轨迹",
+      "roundLabel": "第 {{current}}/{{total}} 轮",
       "toolCalls": "工具调用",
       "output": "输出",
       "outputFull": "完整输出",

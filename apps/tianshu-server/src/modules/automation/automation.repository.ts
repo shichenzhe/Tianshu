@@ -23,9 +23,9 @@
 import { Injectable, Logger, Optional, Inject } from '@nestjs/common';
 import { AutomationRun, AutomationTask, Prisma } from '@prisma/client';
 import {
+  allRoundsLatestFirst,
   computeNextRun,
   eventJsonSchema,
-  latestRoundRows,
   runOwnerOf,
   scheduleSchema,
   type EventTriggerConfig,
@@ -908,9 +908,11 @@ export class AutomationRepository {
    *  视为可查」系桌面历史行宽容的误移植，executor subflow 亦为精确
    *  匹配）；不符/不存在/老 run 无节点行一律空集（列表语义不暴露存在
    *  性）；行原样透传（input/output 全文库内已截 64KB）。C3-b（A3 批
-   *  Task 5）环图轮次保真：同 nodeId 多轮行收敛为最大 round 行（单轮
-   *  run 旧 wire 形态不变），round 随行透出（mirror listRunNodes 同源，
-   *  latestRoundRows 单份在 @tianshu/core） */
+   *  Task 5）环图轮次行存储；C2 批 Task 3（2026-11-29）读侧收敛放开：
+   *  全轮行透出（每轮全文可独立钻取），排序保证同 nodeId 最大 round 行
+   *  组内居首——旧 find() 消费仍命中末轮；单轮 run 旧 wire 形态不变，
+   *  round 随行透出（mirror listRunNodes 同源，allRoundsLatestFirst
+   *  单份在 @tianshu/core） */
   async listRunNodes(
     runId: number,
     userId: number,
@@ -929,13 +931,14 @@ export class AutomationRepository {
     if (!graph || graph.userId !== userId) {
       return [];
     }
-    // id 升序 = 执行序：latestRoundRows 同 nodeId 取末行（最大 round），
-    // 位置保持首次出现序（core 单份，mirror graph.repo 同源）
+    // id 升序 = 执行序：allRoundsLatestFirst 全轮行放开——每 nodeId 最大
+    // round 行组内居首（旧 find() 语义保留），头行位置保持首次出现序，
+    // 早轮行尾随透出（core 单份，mirror graph.repo 同源）
     const rows = await this.prisma.graphRunNode.findMany({
       where: { runId },
       orderBy: { id: 'asc' },
     });
-    return latestRoundRows(rows);
+    return allRoundsLatestFirst(rows);
   }
 
   /** 健康度总览原始行集（automation/library 路由化批 2026-11-10）：

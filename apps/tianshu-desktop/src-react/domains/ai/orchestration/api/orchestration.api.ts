@@ -73,14 +73,15 @@ export interface GraphRunPage {
 }
 
 /** graphRunNode 节点详情行（去会话化 2026-10-28；后端原样透传，时间字段
- * 为 ISO 字符串；老 run 无行——前端回落 trace 预览）。C3-b 环图轮次：
- * 后端同 nodeId 多轮行收敛为最大 round 行，round 可选透出（旧远端/
- * 单轮缺省 1），UI 以 round>1 显 ×N 徽标 */
+ * 为 ISO 字符串；老 run 无行——前端回落 trace 预览）。C3-b 环图轮次行
+ * 存储；C2 批 Task 3 读通道全轮行放开：同 nodeId 各轮行俱在、组内最大
+ * round 行居首（旧 find() 消费仍命中末轮），round 可选透出（旧远端/
+ * 单轮缺省 1），前端按 (nodeId, round) 每轮独立钻取 */
 export interface GraphRunNodeRow {
   id: number;
   runId: number;
   nodeId: string;
-  /** 环图重入轮次（C3-b）：即该节点执行轮数 */
+  /** 环图重入轮次（C3-b）：首轮 1，重入逐轮 +1 */
   round?: number;
   nodeName: string | null;
   status: string;

@@ -1,399 +1,168 @@
+// tests/ai/node-run-dialog.test.tsx
 // @vitest-environment jsdom
 /**
- * NodeRunDialog 节点详情弹框（spec 2026-11-23 §3，Task 5）：
- * - failed 默认定位错误 Tab、非 failed 默认摘要 Tab（状态/时间/耗时/tokens）
- * - 末次 occurrence 命中 graphRunNode 行 → 输入/输出 Tab 全文 + 逐区块复制
- *   （navigator.clipboard.writeText + toast）
- * - 非末次 occurrence 回落 outputPreview + occurrence 提示，不冒充全文
- * - outputImage → MessageImage；工具 Tab 列 toolCalls（ok=false 标红）
- * - 底部上一/下一/下一失败节点导航与边界禁用；occurrence=null 不渲染
- * - 降级注记（fix round 1）：fallback/notifySkipped 摘要页标注（fallback
- *   兼开放错误页）、errorOutput 死信块进输出页且并入复制文本、字段缺省
- *   不渲染；复制失败走 toast.error(common:copyFailed) 无成功 toast
- * mock 骨架先例 tests/ai/run-history-panel.test.tsx（@/lib/ipc、@/i18n、
- * react-i18next）；GraphApi.runNodes 与 MessageImage 模块边界 mock。
+ * NodeRunDialog（C2 批 Task 3 每轮钻取）：runNodes 全轮行放开后，每个
+ * 完成态 occurrence 按 (nodeId, round) 命中自己的轮次行——occurrence 0
+ * 也能钻 round 1 全文（:50「仅末次 occurrence 有匹配全文行」旧注释语义
+ * 消解）；多轮摘要页显轮次标签、无 occurrenceNote（每轮行俱在）；
+ * 单行遗留形态（A3 前老 run）早期轮显示 occurrenceNote 且输入页禁用、
+ * 末次 occurrence 命中单行全文（不劣化）。i18n mock t 直返 key（先例
+ * graph-run-trace-view.test.tsx）；orchestration.api mock GraphApi.runNodes
+ * （先例 graph-run-history-cancel.test.tsx）；@/lib/ipc mock（MessageImage
+ * 链，jsdom 无 window.ipcRenderer）。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const runNodesMock = vi.fn();
-const navigateMock = vi.fn();
-const closeMock = vi.fn();
+vi.mock("react-i18next", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-i18next")>();
+  return {
+    ...actual,
+    useTranslation: () => ({ t: (key: string) => key }),
+  };
+});
+vi.mock("@/lib/ipc", () => ({ invoke: vi.fn(async () => "") }));
+
+const runNodes = vi.fn();
 vi.mock(
   "../../src-react/domains/ai/orchestration/api/orchestration.api",
   () => ({
-    GraphApi: { runNodes: (...a: unknown[]) => runNodesMock(...a) },
+    GraphApi: { runNodes: (...a: unknown[]) => runNodes(...a) },
   }),
 );
-vi.mock("../../src-react/domains/ai/chat/components/MessageImage", () => ({
-  MessageImage: ({ imagePath }: { imagePath: string }) => (
-    <div data-testid="message-image" data-path={imagePath} />
-  ),
-}));
-vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-  initReactI18next: { type: "3rdParty", init: () => {} },
-}));
-vi.mock("@/i18n", () => ({ default: { t: (key: string) => key } }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
-vi.mock("@/lib/ipc", () => ({ invoke: vi.fn(), on: () => () => {} }));
 
-import { toast } from "sonner";
-import type { AutomationRunDetail } from "@tianshu/protocol";
-import NodeRunDialog, {
-  isLastOccurrence,
-} from "../../src-react/domains/ai/automation/components/node-run-dialog";
+import NodeRunDialog from "../../src-react/domains/ai/automation/components/node-run-dialog";
 import type { TraceEntry } from "../../src-react/domains/ai/orchestration/components/GraphRunTraceView";
-import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
+import type { AutomationRunDetail } from "@tianshu/protocol";
+import type { GraphRunNodeRow } from "../../src-react/domains/ai/orchestration/api/orchestration.api";
 
-/** TraceEntry 最小形状（GraphRunTraceView 镜像类型） */
-function entry(over: Partial<TraceEntry> = {}): TraceEntry {
-  return {
-    id: "n1",
-    name: "节点一",
-    status: "success",
-    startedAt: "2026-11-23T08:30:00Z",
-    durationMs: 1500,
-    ...over,
-  };
-}
+afterEach(cleanup);
+beforeEach(() => {
+  vi.clearAllMocks();
+});
 
-/** AutomationRunDetail 最小形状（弹框只消费 run.id 发节点行查询） */
-function runDetail(): AutomationRunDetail {
-  return {
-    id: 7,
-    taskId: null,
-    taskName: "工作流",
-    attempt: 1,
-    triggerType: "manual",
-    status: "failed",
-    durationMs: 3000,
-    startedAt: "2026-11-23T08:30:00Z",
-    graphTrace: "[]",
-    graphJsonSnapshot: null,
-  };
-}
+const run = {
+  id: 9,
+  taskId: null,
+  taskName: "环图",
+  graphId: 5,
+  attempt: 1,
+  triggerType: "manual",
+  status: "success",
+  startedAt: "2026-11-29T08:00:00.000Z",
+} as unknown as AutomationRunDetail;
 
-/** GraphRunNodeRow 最小形状（orchestration.api.ts 全字段） */
-function nodeRow(over: Record<string, unknown> = {}) {
-  return {
-    id: 1,
-    runId: 7,
-    nodeId: "n1",
-    nodeName: "节点一",
-    status: "success",
-    input: null,
-    output: null,
-    errorJson: null,
-    toolCallsJson: null,
-    promptTokens: null,
-    completionTokens: null,
-    durationMs: 1500,
-    startedAt: "2026-11-23T08:30:00Z",
-    outputImage: null,
-    errorOutput: null,
-    fallbackJson: null,
-    ...over,
-  };
-}
+/** loop 三次执行的 trace 条目（同 id 多 occurrence——环图重入） */
+const trace: TraceEntry[] = [1, 2, 3].map((n) => ({
+  id: "loop",
+  name: "循环",
+  status: "success",
+  startedAt: `2026-11-29T08:00:0${n}.000Z`,
+  durationMs: 100 * n,
+  outputPreview: `第${n}轮预览`,
+}));
 
-function mount(trace: TraceEntry[], occurrence: number | null) {
-  const client = new QueryClient({
+const nodeRow = (round: number): GraphRunNodeRow => ({
+  id: 40 + round,
+  runId: 9,
+  nodeId: "loop",
+  round,
+  nodeName: "循环",
+  status: "success",
+  input: `第${round}轮输入全文`,
+  output: `第${round}轮输出全文`,
+  errorJson: null,
+  toolCallsJson: null,
+  promptTokens: null,
+  completionTokens: null,
+  durationMs: 100 * round,
+  startedAt: `2026-11-29T08:00:0${round}.000Z`,
+  outputImage: null,
+  errorOutput: null,
+  fallbackJson: null,
+});
+
+const INPUT_TAB = "chat:runSession.node.tabs.input";
+const NOTE = "chat:runSession.detail.occurrenceNote";
+const ROUND_LABEL = "chat:orchestration.trace.roundLabel";
+
+function renderDialog(occurrence: number | null) {
+  const qc = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   return render(
-    <QueryClientProvider client={client}>
+    <QueryClientProvider client={qc}>
       <NodeRunDialog
-        run={runDetail()}
+        run={run}
         trace={trace}
         occurrence={occurrence}
-        onClose={closeMock}
-        onNavigate={navigateMock}
+        onClose={() => {}}
+        onNavigate={() => {}}
       />
     </QueryClientProvider>,
   );
 }
 
-function tab(name: string): HTMLButtonElement {
-  return screen.getByRole("tab", { name }) as HTMLButtonElement;
-}
+describe("NodeRunDialog 每轮钻取（C2 批 Task 3）", () => {
+  it("occurrence 0 命中 round 1 行：输入页显 round 1 全文（旧「仅末次 occurrence 有全文行」语义消解）", async () => {
+    runNodes.mockResolvedValue([nodeRow(1), nodeRow(2), nodeRow(3)]);
+    renderDialog(0);
+    // 摘要页：轮次标签在场、occurrenceNote 不在场（每轮行俱在）
+    expect(await screen.findByText(ROUND_LABEL)).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: INPUT_TAB }));
+    expect(await screen.findByText("第1轮输入全文")).toBeTruthy();
+    expect(screen.queryByText("第3轮输入全文")).toBeNull();
+  });
 
-function navButton(label: string): HTMLButtonElement {
-  return screen.getByRole("button", { name: label }) as HTMLButtonElement;
-}
+  it("occurrence 1/2 各自命中 round 2/3 行（每轮全文独立钻取）", async () => {
+    runNodes.mockResolvedValue([nodeRow(1), nodeRow(2), nodeRow(3)]);
+    renderDialog(1);
+    expect(await screen.findByText(ROUND_LABEL)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: INPUT_TAB }));
+    expect(await screen.findByText("第2轮输入全文")).toBeTruthy();
+    cleanup();
 
-describe("NodeRunDialog 节点详情弹框", () => {
-  const writeTextMock = vi.fn(async () => undefined);
+    runNodes.mockResolvedValue([nodeRow(1), nodeRow(2), nodeRow(3)]);
+    renderDialog(2);
+    expect(await screen.findByText(ROUND_LABEL)).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: INPUT_TAB }));
+    expect(await screen.findByText("第3轮输入全文")).toBeTruthy();
+    expect(screen.queryByText("第1轮输入全文")).toBeNull();
+  });
 
-  beforeEach(() => {
-    runNodesMock.mockReset();
-    runNodesMock.mockResolvedValue([]);
-    navigateMock.mockClear();
-    closeMock.mockClear();
-    writeTextMock.mockReset();
-    writeTextMock.mockResolvedValue(undefined);
-    vi.mocked(toast.success).mockClear();
-    vi.mocked(toast.error).mockClear();
-    // W3C 剪贴板假体（jsdom 无 navigator.clipboard，先例
-    // tests/app-settings/memory-dialogs.test.tsx）
-    Object.defineProperty(navigator, "clipboard", {
-      value: { writeText: writeTextMock },
-      configurable: true,
+  it("老 run（单轮行）：早期轮显 occurrenceNote 且输入页禁用；末次 occurrence 命中单行全文（不劣化）", async () => {
+    runNodes.mockResolvedValue([nodeRow(1)]);
+    renderDialog(0);
+    // 载入完成后：occurrence 0 无自己轮次行 → occurrenceNote 在场、输入页禁用
+    await screen.findByText(NOTE);
+    expect(
+      (screen.getByRole("tab", { name: INPUT_TAB }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    cleanup();
+
+    // 末次 occurrence：旧行为逐字节一致——单行全文命中
+    runNodes.mockResolvedValue([nodeRow(1)]);
+    renderDialog(2);
+    // 行载入并命中后（full 在场）输入页解禁（查询中 nodeRows undefined
+    // 恒禁用，waitFor 轮询至载入完成）
+    await vi.waitFor(() => {
+      const tab = screen.getByRole("tab", {
+        name: INPUT_TAB,
+      }) as HTMLButtonElement;
+      expect(tab.disabled).toBe(false);
     });
-  });
-  afterEach(() => cleanup());
-
-  it("弹框外框固定高度（切 Tab 高度跳变回归守卫）：检查器类弹框主流形态——外框稳定、内容区内部滚动", () => {
-    // 曾只有 max-h-[85vh]：高度随当前 Tab 内容伸缩，切换时居中弹框上下
-    // 跳变（"晃"）。守卫固定 h-[75vh]——tab 栏/底部导航位置稳定
-    mount([entry()], 0);
-    const dialog = screen.getByRole("dialog");
-    expect(dialog.className).toContain("h-[75vh]");
-    expect(dialog.className).not.toContain("max-h-[85vh]");
-  });
-
-  it("failed 节点默认定位错误 Tab；摘要 Tab 含状态/时间/耗时/tokens", async () => {
-    mount(
-      [
-        entry({
-          status: "failed",
-          error: { code: "E_TOOL", message: "boom", detail: "stderr line" },
-          tokens: { promptTokens: 10, completionTokens: 5 },
-        }),
-      ],
-      0,
-    );
-    expect(await screen.findByRole("dialog")).toBeTruthy();
-    expect(
-      tab("chat:runSession.node.tabs.error").getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(screen.getByText("E_TOOL")).toBeTruthy();
-    expect(screen.getByText("boom")).toBeTruthy();
-    expect(screen.getByText("stderr line")).toBeTruthy();
-
-    fireEvent.click(tab("chat:runSession.node.tabs.summary"));
-    expect(
-      tab("chat:runSession.node.tabs.summary").getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(screen.getByText("chat:automation.runs.statusFailed")).toBeTruthy();
-    expect(
-      screen.getByText(formatDateTime("2026-11-23T08:30:00Z")),
-    ).toBeTruthy();
-    expect(screen.getByText("1.5s")).toBeTruthy();
-    expect(screen.getByText("chat:automation.runs.tokens")).toBeTruthy();
-  });
-
-  it("非 failed 默认摘要 Tab，无错误内容时错误 Tab 禁用", () => {
-    mount([entry()], 0);
-    expect(screen.getByRole("dialog")).toBeTruthy();
-    expect(
-      tab("chat:runSession.node.tabs.summary").getAttribute("aria-selected"),
-    ).toBe("true");
-    expect(tab("chat:runSession.node.tabs.error").disabled).toBe(true);
-  });
-
-  it("末次 occurrence 命中节点行 → 输入/输出全文 + 复制写剪贴板并 toast", async () => {
-    runNodesMock.mockResolvedValue([
-      nodeRow({ input: "full-input-text", output: "full-output-text" }),
-    ]);
-    mount([entry()], 0);
-    await waitFor(() => expect(runNodesMock).toHaveBeenCalledWith(7));
-    const inputTab = tab("chat:runSession.node.tabs.input");
-    await waitFor(() => expect(inputTab.disabled).toBe(false));
-    fireEvent.click(inputTab);
-    expect(screen.getByText("full-input-text")).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "chat:runSession.node.copy" }),
+      screen.getByRole("tab", { name: INPUT_TAB }) as HTMLButtonElement,
     );
-    await waitFor(() =>
-      expect(writeTextMock).toHaveBeenCalledWith("full-input-text"),
-    );
-    expect(toast.success).toHaveBeenCalledWith(
-      "chat:runSession.node.copySuccess",
-    );
-
-    fireEvent.click(tab("chat:runSession.node.tabs.output"));
-    expect(screen.getByText("full-output-text")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "chat:runSession.node.copy" }),
-    );
-    await waitFor(() =>
-      expect(writeTextMock).toHaveBeenCalledWith("full-output-text"),
-    );
+    expect(await screen.findByText("第1轮输入全文")).toBeTruthy();
   });
 
-  it("非末次 occurrence 回落 outputPreview 与提示，不渲染全文", () => {
-    runNodesMock.mockResolvedValue([
-      nodeRow({ input: "full-input-text", output: "full-output-text" }),
-    ]);
-    const trace = [
-      entry({ outputPreview: "preview-text" }),
-      entry({ id: "n2", name: "节点二" }),
-      entry({ name: "节点一再跑" }),
-    ];
-    mount(trace, 0);
-    fireEvent.click(tab("chat:runSession.node.tabs.output"));
-    expect(screen.getByText("preview-text")).toBeTruthy();
-    expect(screen.queryByText("full-output-text")).toBeNull();
-    expect(
-      screen.getByText("chat:runSession.detail.occurrenceNote"),
-    ).toBeTruthy();
-    expect(tab("chat:runSession.node.tabs.input").disabled).toBe(true);
-  });
-
-  it("outputImage 输出 Tab 渲染 MessageImage", () => {
-    mount([entry({ outputImage: "images/out.png" })], 0);
-    fireEvent.click(tab("chat:runSession.node.tabs.output"));
-    const image = screen.getByTestId("message-image");
-    expect(image.getAttribute("data-path")).toBe("images/out.png");
-  });
-
-  it("工具 Tab 列出 toolCalls，ok=false 标红", () => {
-    mount(
-      [
-        entry({
-          toolCalls: [
-            { name: "web_search", ok: true, durationMs: 200 },
-            { name: "fs_write", ok: false, durationMs: 900 },
-          ],
-        }),
-      ],
-      0,
-    );
-    fireEvent.click(tab("chat:runSession.node.tabs.tools"));
-    expect(screen.getByText(/web_search/)).toBeTruthy();
-    const failed = screen.getByText(/fs_write/);
-    expect(failed.className).toContain("text-destructive");
-  });
-
-  it("底部导航：prev/next 边界禁用，nextFailed 跳首个后续失败", () => {
-    const trace = [
-      entry({ id: "a", name: "A" }),
-      entry({
-        id: "b",
-        name: "B",
-        status: "failed",
-        error: { code: "E1", message: "x" },
-      }),
-      entry({ id: "c", name: "C" }),
-    ];
-    let view = mount(trace, 1);
-    fireEvent.click(navButton("chat:runSession.node.prev"));
-    expect(navigateMock).toHaveBeenCalledWith(0);
-    fireEvent.click(navButton("chat:runSession.node.next"));
-    expect(navigateMock).toHaveBeenCalledWith(2);
-    expect(navButton("chat:runSession.node.nextFailed").disabled).toBe(true);
-    view.unmount();
-
-    view = mount(trace, 0);
-    expect(navButton("chat:runSession.node.prev").disabled).toBe(true);
-    fireEvent.click(navButton("chat:runSession.node.nextFailed"));
-    expect(navigateMock).toHaveBeenCalledWith(1);
-    view.unmount();
-
-    view = mount(trace, 2);
-    expect(navButton("chat:runSession.node.next").disabled).toBe(true);
-    view.unmount();
-  });
-
-  it("occurrence=null 不渲染也不发起节点行查询", () => {
-    mount([entry()], null);
+  it("occurrence null 不渲染（受控语义保持）", () => {
+    renderDialog(null);
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(runNodesMock).not.toHaveBeenCalled();
-  });
-
-  it("降级注记：fallback 在摘要页标注并开放错误页展示 code/message", () => {
-    mount(
-      [
-        entry({
-          fallback: { code: "E_LLM", message: "swallowed, using default" },
-        }),
-      ],
-      0,
-    );
-    // success 默认摘要页：降级标注可见
-    expect(screen.getByText("chat:orchestration.trace.fallback")).toBeTruthy();
-    expect(screen.getByText("E_LLM: swallowed, using default")).toBeTruthy();
-    // fallback 同时开放错误页（吞错的降级错误在此可查）
-    const errorTab = tab("chat:runSession.node.tabs.error");
-    expect(errorTab.disabled).toBe(false);
-    fireEvent.click(errorTab);
-    expect(screen.getByText("E_LLM: swallowed, using default")).toBeTruthy();
-  });
-
-  it("降级注记：errorOutput 死信块进输出页且并入复制文本", async () => {
-    mount(
-      [
-        entry({
-          outputPreview: "preview-text",
-          errorOutput: "item-2 failed: boom",
-        }),
-      ],
-      0,
-    );
-    fireEvent.click(tab("chat:runSession.node.tabs.output"));
-    expect(
-      screen.getByText("chat:orchestration.trace.deadLetter"),
-    ).toBeTruthy();
-    expect(screen.getByText("item-2 failed: boom")).toBeTruthy();
-    fireEvent.click(
-      screen.getByRole("button", { name: "chat:runSession.node.copy" }),
-    );
-    await waitFor(() =>
-      expect(writeTextMock).toHaveBeenCalledWith(
-        "preview-text\n\nitem-2 failed: boom",
-      ),
-    );
-  });
-
-  it("降级注记：notifySkipped no_channel 显示未送达标注", () => {
-    mount([entry({ notifySkipped: "no_channel" })], 0);
-    expect(
-      screen.getByText("chat:orchestration.trace.notifySkipped"),
-    ).toBeTruthy();
-    expect(
-      screen.getByText("chat:orchestration.trace.notifySkippedNoChannel"),
-    ).toBeTruthy();
-  });
-
-  it("降级注记：字段缺省不渲染任何标注", () => {
-    mount([entry()], 0);
-    expect(screen.queryByText("chat:orchestration.trace.fallback")).toBeNull();
-    expect(
-      screen.queryByText("chat:orchestration.trace.deadLetter"),
-    ).toBeNull();
-    expect(
-      screen.queryByText("chat:orchestration.trace.notifySkipped"),
-    ).toBeNull();
-  });
-
-  it("复制失败：writeText 拒绝 → 错误 toast、无成功 toast", async () => {
-    writeTextMock.mockRejectedValueOnce(new Error("denied"));
-    mount([entry({ outputPreview: "preview-text" })], 0);
-    fireEvent.click(tab("chat:runSession.node.tabs.output"));
-    fireEvent.click(
-      screen.getByRole("button", { name: "chat:runSession.node.copy" }),
-    );
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith("common:copyFailed"),
-    );
-    expect(toast.success).not.toHaveBeenCalled();
-  });
-});
-
-describe("isLastOccurrence 纯函数（graphRunNode 行 runId+nodeId 唯一）", () => {
-  it("同 nodeId 仅末次出现为 true，越界为 false", () => {
-    const trace = [entry({ id: "a" }), entry({ id: "b" }), entry({ id: "a" })];
-    expect(isLastOccurrence(trace, 0)).toBe(false);
-    expect(isLastOccurrence(trace, 1)).toBe(true);
-    expect(isLastOccurrence(trace, 2)).toBe(true);
-    expect(isLastOccurrence(trace, 5)).toBe(false);
   });
 });

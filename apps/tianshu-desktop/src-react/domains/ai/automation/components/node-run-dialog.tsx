@@ -2,10 +2,14 @@
 /**
  * 节点运行详情弹框（spec 2026-11-23 §3，Task 5）：拓扑/步骤视图点击节点
  * 打开的居中大检查器——摘要/输入/输出/工具调用/错误五页（空内容页禁用，
- * failed 默认定位错误页）；全文优先 graphRunNode 完整 input/output——行按
- * runId+nodeId 唯一，仅该节点末次 occurrence 有匹配行，较早 occurrence
- * 回落 trace 预览并显示 occurrence 提示，不冒充末次全文（设计者裁定
- * 2026-11-23）；逐区块复制走 W3C 剪贴板 + sonner toast（失败 toast.error
+ * failed 默认定位错误页）；全文优先 graphRunNode 完整 input/output——
+ * runNodes 全轮行放开后（C2 批 Task 3，2026-11-29）每完成态 occurrence
+ * 按 (nodeId, round) 命中自己的轮次行（匹配面单份
+ * automation/lib/node-run-round），各轮全文独立可查；仅单行遗留形态
+ * （A3 前老 run 单行承载末次执行）末次 occurrence 回落同 nodeId 行、
+ * 早期轮回落 trace 预览并显示 occurrence 提示，不冒充末轮全文（设计者
+ * 裁定 2026-11-23 延续）；多轮节点摘要页显轮次标签；逐区块复制走 W3C
+ * 剪贴板 + sonner toast（失败 toast.error
  * common:copyFailed，不留未处理拒绝）；降级注记（fix round 1）——
  * fallback/notifySkipped 摘要页标注（fallback 兼开放错误页展示吞错的
  * code/message），errorOutput 死信块进输出页且并入复制文本，键全复用
@@ -32,6 +36,12 @@ import {
 } from "@/components/ui/dialog";
 import { MessageImage } from "@/domains/ai/chat/components/MessageImage";
 import type { TraceEntry } from "@/domains/ai/orchestration/components/GraphRunTraceView";
+import {
+  drillableOccurrenceCount,
+  matchNodeRunRow,
+  nodeRoundCount,
+  occurrenceRound,
+} from "../lib/node-run-round";
 import { GraphApi } from "@/domains/ai/orchestration/api/orchestration.api";
 import { RunStatusBadge } from "./RunSelector";
 import { formatDateTime, formatDuration } from "../lib/run-display";
@@ -47,33 +57,6 @@ const TAB_KEYS: Record<NodeTab, string> = {
   tools: "chat:runSession.node.tabs.tools",
   error: "chat:runSession.node.tabs.error",
 };
-
-/** 该 nodeId 在 trace 中最后一次出现的下标是否等于 index（graphRunNode
- * 行按 runId+nodeId 唯一，仅末次 occurrence 有匹配全文行） */
-export function isLastOccurrence(trace: TraceEntry[], index: number): boolean {
-  const id = trace[index]?.id;
-  if (id === undefined) {
-    return false;
-  }
-  for (let i = trace.length - 1; i > index; i -= 1) {
-    if (trace[i].id === id) {
-      return false;
-    }
-  }
-  return true;
-}
-
-/** 同 nodeId 已出现次数（含当前下标）——occurrence 提示序号 */
-function occurrenceOrdinal(trace: TraceEntry[], index: number): number {
-  const id = trace[index]?.id ?? "";
-  let ordinal = 0;
-  for (let i = 0; i <= index; i += 1) {
-    if (trace[i].id === id) {
-      ordinal += 1;
-    }
-  }
-  return ordinal;
-}
 
 /** 向后首个 failed occurrence 下标；无则 null（下一失败节点禁用口径） */
 function nextFailedIndex(trace: TraceEntry[], from: number): number | null {
@@ -183,9 +166,18 @@ function DeadLetterBlock({ text }: { text: string }) {
   );
 }
 
-/** 摘要页：状态徽标 + 开始时间 + 耗时 + tokens（有则显示）；降级注记
- * （fallback/notifySkipped）追加标注——成功节点也可能带降级信息 */
-function SummaryPanel({ entry }: { entry: TraceEntry }) {
+/** 摘要页：状态徽标 + 开始时间 + 耗时 + tokens（有则显示）+ 轮次标签
+ * （多轮节点）；降级注记（fallback/notifySkipped）追加标注——成功节点
+ * 也可能带降级信息 */
+function SummaryPanel({
+  entry,
+  round,
+  total,
+}: {
+  entry: TraceEntry;
+  round: number;
+  total: number;
+}) {
   const { t } = useTranslation(["chat"]);
   return (
     <div className="flex flex-col gap-3">
@@ -206,6 +198,11 @@ function SummaryPanel({ entry }: { entry: TraceEntry }) {
           </span>
         )}
       </div>
+      {total > 1 && round > 0 && (
+        <p className="text-xs text-muted-foreground">
+          {t("chat:orchestration.trace.roundLabel", { current: round, total })}
+        </p>
+      )}
       {entry.fallback && <FallbackBlock fallback={entry.fallback} />}
       {entry.notifySkipped && (
         <NotifySkippedBlock reason={entry.notifySkipped} />
@@ -331,12 +328,12 @@ export default function NodeRunDialog({
     enabled: occurrence !== null,
     staleTime: Infinity,
   });
-  const last =
-    occurrence !== null && !!entry && isLastOccurrence(trace, occurrence);
-  // 非末次 occurrence 不读节点行（不冒充末次全文，设计者裁定）
-  const full = last
-    ? nodeRows?.find((row) => row.nodeId === entry?.id)
-    : undefined;
+  // C2 批 Task 3 全轮行：本 occurrence 按 (nodeId, round) 命中自己的
+  // 轮次行（每轮全文独立可查；单行遗留仅末次回落，见 node-run-round）
+  const full =
+    occurrence !== null && entry
+      ? matchNodeRunRow(nodeRows, trace, occurrence)
+      : undefined;
   const hasError = entry?.status === "failed" && !!entry.error;
   const tabEnabled: Record<NodeTab, boolean> = {
     summary: true,
@@ -414,14 +411,23 @@ export default function NodeRunDialog({
           role="tabpanel"
           className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
         >
-          {!last && (
-            <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
-              {t("chat:runSession.detail.occurrenceNote", {
-                n: occurrenceOrdinal(trace, occurrence),
-              })}
-            </p>
+          {!full &&
+            nodeRows !== undefined &&
+            entry &&
+            drillableOccurrenceCount(trace, entry.id) > 1 && (
+              <p className="mb-3 rounded-md bg-muted/50 px-3 py-2 text-xs text-muted-foreground">
+                {t("chat:runSession.detail.occurrenceNote", {
+                  n: occurrenceRound(trace, occurrence),
+                })}
+              </p>
+            )}
+          {tabState.tab === "summary" && (
+            <SummaryPanel
+              entry={entry}
+              round={occurrenceRound(trace, occurrence)}
+              total={nodeRoundCount(nodeRows, entry.id)}
+            />
           )}
-          {tabState.tab === "summary" && <SummaryPanel entry={entry} />}
           {tabState.tab === "input" && full?.input && (
             <TextBlock text={full.input} />
           )}

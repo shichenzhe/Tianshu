@@ -1,27 +1,40 @@
 /**
- * graphRunNode 读侧轮次收敛（C3-b，A3 批 Task 5，2026-11-25）：环图
- * 重入同 (runId, nodeId) 逐轮落新行（round 1..N）后，按 run 取节点行
- * 的既有读方（desktop graph.repo listRunNodes ↔ server
- * automation.repository listRunNodes，跨对落位的 mirror 实现）需收敛
- * 为「同 nodeId 取末行」以维持单轮 run 的旧 wire 形态——单轮恒等
- * （一行进一行出），多轮取最大 round（id 升序输入下末行即最大 round，
- * 与旧「upsert 覆盖末轮为准」的展示语义一致），并在行上透出 round
- * 供 UI ×N 徽标消费。单份居 core，双端 repo 共用（DRY）。
+ * graphRunNode 读侧轮次排序（C3-b/A3 批 Task 5 落每轮行存储；C2 批
+ * Task 3，2026-11-29 收敛放开）：环图重入同 (runId, nodeId) 逐轮落新行
+ * （round 1..N）后，按 run 取节点行通道（desktop graph.repo listRunNodes
+ * ↔ server automation.repository listRunNodes，跨对落位的 mirror 实现）
+ * 不再收敛为「同 nodeId 取末行」——全轮行透出（每轮全文可独立钻取），
+ * 仅保证排序：每 nodeId 的最大 round 行组内居首（旧消费方 find() 仍命中
+ * 末轮，relay 远端版本 skew 降级消除——同 nodeId 首行恒末轮）；各节点
+ * 头行位置保持首次出现序（单轮 run 与旧 wire 形态逐字节一致），早轮行
+ * 按输入序尾随。单份居 core，双端 repo 共用（DRY）。
  */
 
 /**
- * 同 nodeId 取最后一行（输入须按 id 升序——轮次行按执行序自增，末行
- * 即最大 round）；输出保持各节点首次出现序（单轮 run 与旧行为逐字节
- * 一致）。纯函数零依赖。
+ * 全轮行排序：输入须按 id 升序（轮次行按执行序自增）。每 nodeId 取
+ * 最大 round 行（round 缺席视为未知——同 nodeId 末位输入行胜，id 升序
+ * 下即末轮）置于该节点首次出现的位置，其余轮次行按输入序尾随。
+ * 纯函数零依赖。
  */
-export function latestRoundRows<T extends { nodeId: string }>(rows: T[]): T[] {
+export function allRoundsLatestFirst<
+  T extends { nodeId: string; round?: number },
+>(rows: T[]): T[] {
   const order: string[] = [];
-  const latest = new Map<string, T>();
+  const head = new Map<string, T>();
+  const headRows = new Set<T>();
   for (const row of rows) {
-    if (!latest.has(row.nodeId)) {
+    const current = head.get(row.nodeId);
+    if (current === undefined) {
       order.push(row.nodeId);
+      head.set(row.nodeId, row);
+      headRows.add(row);
+    } else if ((row.round ?? -Infinity) >= (current.round ?? -Infinity)) {
+      head.set(row.nodeId, row);
+      headRows.delete(current);
+      headRows.add(row);
     }
-    latest.set(row.nodeId, row);
   }
-  return order.map((nodeId) => latest.get(nodeId)!);
+  const heads = order.map((nodeId) => head.get(nodeId)!);
+  const tails = rows.filter((row) => !headRows.has(row));
+  return [...heads, ...tails];
 }

@@ -863,7 +863,7 @@
       "snapshotMissing": "No graph snapshot was saved for this run; step view only",
       "viewTopology": "Topology",
       "viewSteps": "Steps",
-      "occurrenceNote": "This node ran multiple times; showing run #{{n}}. Full input/output is kept for the last run only."
+      "occurrenceNote": "This node ran multiple times; showing run #{{n}}. Full input/output was not kept for this round."
     },
     "node": {
       "tabs": {
@@ -943,6 +943,7 @@
     },
     "trace": {
       "empty": "No node trace",
+      "roundLabel": "Round {{current}}/{{total}}",
       "toolCalls": "Tool calls",
       "output": "Output",
       "outputFull": "Full output",

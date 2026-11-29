@@ -14,7 +14,8 @@
  * 行展开下钻全文(去会话化 2026-10-28):TraceRow 起 useQuery——所有渲染
  * 须包 QueryClientProvider(renderView 助手);runNodes 按 invoke 通道名
  * 分流 mock;runId 在场即拉/老 run 回落预览/无 runId 纯预览三态钉住
- * (C3-b 起 runId 在场即拉——折叠态行头显 ×N 轮次徽标)。
+ * (C3-b 起 runId 在场即拉;C2 批 Task 3 全轮行放开——每完成态 occurrence
+ * 按 (nodeId,round) 命中自己的轮次行独立钻取,×N 徽标=同 nodeId 行数)。
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -289,17 +290,88 @@ describe("GraphRunTraceView", () => {
     expect(screen.queryByText("chat:orchestration.trace.input")).toBeNull();
   });
 
-  it("环图多轮（C3-b）：节点行 round>1 → 行头显 ×N 徽标（纯符号无文案）", async () => {
+  // —— 每轮独立钻取（C2 批 Task 3：runNodes 全轮行放开）——
+
+  /** loop 三次执行的 trace 条目（同 id 多 occurrence——环图重入） */
+  const loopTrace: TraceEntry[] = [1, 2, 3].map((n) => ({
+    id: "loop",
+    name: "循环",
+    status: "success",
+    startedAt: `2026-11-29T08:00:0${n}.000Z`,
+    durationMs: 100 * n,
+    outputPreview: `第${n}轮预览`,
+  }));
+  const loopRow = (round: number, output: string) => ({
+    ...nodeRow,
+    id: 40 + round,
+    nodeId: "loop",
+    round,
+    output,
+  });
+
+  it("每轮独立钻取：round 1/2/3 各自展开自己的全文行（早轮不再黑箱）；×3 徽标=轮数提示折叠态即显", async () => {
     vi.mocked(invoke).mockClear();
     vi.mocked(invoke).mockImplementation(async (channel: string) =>
       channel === "orchestration:runNodes"
-        ? [{ ...nodeRow, round: 2 }]
+        ? [loopRow(1, "go"), loopRow(2, "again"), loopRow(3, "stop")]
         : "data:image/png;base64,AAA",
     );
-    renderView(<GraphRunTraceView trace={entries} runId={9} />);
-    // 折叠态即显（不依赖展开）；round=2 → ×2
-    expect(await screen.findByText("×2")).toBeTruthy();
+    renderView(<GraphRunTraceView trace={loopTrace} runId={9} />);
+    // ×N 徽标=同 nodeId 行数（轮数提示）：三个 occurrence 行头折叠态即显
+    expect(await screen.findAllByText("×3")).toHaveLength(3);
+    const names = await screen.findAllByText("循环");
+    // occurrence 1 → round 1 全文 + 轮次标签，预览被覆盖
+    fireEvent.click(names[0]!);
+    expect(await screen.findByText("go")).toBeTruthy();
+    expect(
+      screen.getByText("chat:orchestration.trace.roundLabel"),
+    ).toBeTruthy();
+    expect(screen.queryByText("第1轮预览")).toBeNull();
+    expect(screen.queryByText("chat:orchestration.trace.output")).toBeNull();
+    // occurrence 2 → round 2 全文（round 1 不冒充）
+    fireEvent.click(names[0]!);
+    fireEvent.click(names[1]!);
+    expect(await screen.findByText("again")).toBeTruthy();
+    expect(screen.queryByText("go")).toBeNull();
+    // occurrence 3 → round 3 全文
+    fireEvent.click(names[1]!);
+    fireEvent.click(names[2]!);
+    expect(await screen.findByText("stop")).toBeTruthy();
+    expect(screen.queryByText("again")).toBeNull();
+  });
+
+  it("老 run（单轮行）钻取不劣化：单行仅末次 occurrence 命中全文，早期轮回落预览（不冒充末轮全文）；单行无轮数徽标", async () => {
+    vi.mocked(invoke).mockClear();
+    vi.mocked(invoke).mockImplementation(async (channel: string) =>
+      channel === "orchestration:runNodes"
+        ? [loopRow(1, "末轮全文")]
+        : "data:image/png;base64,AAA",
+    );
+    renderView(<GraphRunTraceView trace={loopTrace} runId={9} />);
+    // 单行 → 行数=1 → 无 ×N 徽标（与旧展示一致）
+    expect(await screen.findAllByText("循环")).toHaveLength(3);
     expect(screen.queryByText("×1")).toBeNull();
+    const names = screen.getAllByText("循环");
+    // occurrence 1：无自己轮次行 → 回落预览（不冒充单行全文）
+    fireEvent.click(names[0]!);
+    expect(await screen.findByText("第1轮预览")).toBeTruthy();
+    expect(screen.getByText("chat:orchestration.trace.output")).toBeTruthy();
+    expect(screen.queryByText("末轮全文")).toBeNull();
+    expect(
+      screen.queryByText("chat:orchestration.trace.outputFull"),
+    ).toBeNull();
+    fireEvent.click(names[0]!);
+    // occurrence 2：同样回落预览
+    fireEvent.click(names[1]!);
+    expect(await screen.findByText("第2轮预览")).toBeTruthy();
+    expect(screen.queryByText("末轮全文")).toBeNull();
+    fireEvent.click(names[1]!);
+    // occurrence 3（末次）：旧行为逐字节一致——单行全文命中（标签 outputFull）
+    fireEvent.click(names[2]!);
+    expect(await screen.findByText("末轮全文")).toBeTruthy();
+    expect(
+      screen.getByText("chat:orchestration.trace.outputFull"),
+    ).toBeTruthy();
   });
 
   it("不传 runId（单节点测试等即席）→ 展开纯预览，不发起 runNodes 查询", () => {

@@ -14,7 +14,7 @@ import Log from "../../../commons/Log";
 import { handleUser } from "../../../commons/ipc-user";
 import { workflowAssetsDir } from "../../../commons/paths";
 import type { AutomationRunNodeRecord } from "@tianshu/protocol";
-import { latestRoundRows, resumeGraphJsonOf } from "@tianshu/core";
+import { allRoundsLatestFirst, resumeGraphJsonOf } from "@tianshu/core";
 import {
   graphNodeSchema,
   normalizeGraph,
@@ -882,9 +882,11 @@ export default class GraphRepository {
    *  null 直拒），再查图 userId 精确匹配（终审收紧：null-userId 图在
    *  图列表/runPage 均不可见，节点详情不得倒置可读；原 null 宽容系
    *  误移植——executor subflow 归属亦为精确匹配）；老 run 无节点行
-   *  返回空集，前端回落预览。C3-b 环图轮次保真（A3 批 Task 5）：同
-   *  nodeId 多轮行收敛为最大 round 行（单轮 run 与旧 wire 形态逐字节
-   *  一致），行透出 round 供 UI ×N 徽标 */
+   *  返回空集，前端回落预览。C3-b（A3 批 Task 5）环图轮次行存储；C2 批
+   *  Task 3（2026-11-29）读侧收敛放开：全轮行透出（每轮全文可独立
+   *  钻取），排序保证同 nodeId 最大 round 行组内居首——旧 find() 消费
+   *  仍命中末轮（relay 远端版本 skew 降级消除）；单轮 run 与旧 wire
+   *  形态逐字节一致，行透出 round 供 UI 轮次消费 */
   async listRunNodes(
     runId: number,
     userId: number,
@@ -903,13 +905,14 @@ export default class GraphRepository {
     if (!graph || graph.userId !== userId) {
       return [];
     }
-    // id 升序 = 执行序：latestRoundRows 同 nodeId 取末行（最大 round），
-    // 位置保持首次出现序（core 单份，server automation.repository 同源）
+    // id 升序 = 执行序：allRoundsLatestFirst 全轮行放开——每 nodeId 最大
+    // round 行组内居首（旧 find() 语义保留），头行位置保持首次出现序，
+    // 早轮行尾随透出（core 单份，server automation.repository 同源）
     const rows = await prisma.graphRunNode.findMany({
       where: { runId },
       orderBy: { id: "asc" },
     });
-    return latestRoundRows(rows);
+    return allRoundsLatestFirst(rows);
   }
 
   /** 试运行（spec §5 手动触发）：无任务上下文，workspace 行须自查归属

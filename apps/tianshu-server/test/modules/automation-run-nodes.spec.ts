@@ -55,7 +55,10 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
       data: { name: '无主图', graphJson: '{}', userId: null },
     });
     const mkRun = (
-      data: Omit<Prisma.AutomationRunUncheckedCreateInput, 'startedAt' | 'triggerType'>,
+      data: Omit<
+        Prisma.AutomationRunUncheckedCreateInput,
+        'startedAt' | 'triggerType'
+      >,
     ) =>
       db.prisma.automationRun
         .create({
@@ -96,18 +99,14 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
       durationMs: 3400,
     });
     await mkNode('tool-2', { nodeName: '工具', output: 'ok 输出' });
-    // 环图多轮 run（C3-b 读侧收敛直证）：loop 两轮 + back 单轮——读通道
-    // 须收敛为 loop 最大 round 行并透出 round
+    // 环图多轮 run（C2 Task 3 全轮行放开直证）：loop 两轮 + back 单轮——
+    // 读通道全行透出，同 nodeId 最大 round 行组内居首
     cyclicRunId = await mkRun({
       taskId: null,
       graphId: graph.id,
       status: 'success',
     });
-    const mkRoundNode = (
-      nodeId: string,
-      round: number,
-      output: string,
-    ) =>
+    const mkRoundNode = (nodeId: string, round: number, output: string) =>
       db.prisma.graphRunNode.create({
         data: {
           runId: cyclicRunId,
@@ -168,7 +167,9 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
     expect(first?.status).toBe('failed');
     expect(first?.input).toBe('完整输入'.repeat(100));
     expect(first?.output).toBe('失败全貌文本');
-    expect(first?.errorJson).toBe('{"code":"llm_error","message":"boom","detail":"d"}');
+    expect(first?.errorJson).toBe(
+      '{"code":"llm_error","message":"boom","detail":"d"}',
+    );
     expect(first?.toolCallsJson).toBe(
       '[{"name":"read_skill","ok":true,"durationMs":120}]',
     );
@@ -179,13 +180,28 @@ describe('automation/runNodes 运行节点详情（移动端执行详情批）',
     expect(first?.runId).toBe(graphRunId);
   });
 
-  it('环图多轮（C3-b）：同 nodeId 收敛为最大 round 行（位置保持首次出现序），round 随行透出', async () => {
+  it('环图多轮（C2 Task 3 全轮行放开）：全轮行各带 round，同 nodeId 最大 round 行组内居首（旧 find() 语义保留）', async () => {
     const nodes = await service.runNodes(cyclicRunId);
-    // loop 两轮收敛为一行（round 2 即末轮），位置仍在首次出现处；
-    // back 单轮原样（旧 wire 形态不变）
-    expect(nodes.map((n) => n.nodeId)).toEqual(['loop', 'back']);
-    expect(nodes[0]).toMatchObject({ nodeId: 'loop', round: 2, output: 'stop' });
-    expect(nodes[1]).toMatchObject({ nodeId: 'back', round: 1, output: '补充材料' });
+    // loop 两轮全行透出：round 2 行居组内首位（find(nodeId) 仍命中末轮，
+    // relay 远端 skew 降级消除），round 1 早轮行尾随；back 单轮原样
+    // （旧 wire 形态不变）
+    expect(nodes.map((n) => n.nodeId)).toEqual(['loop', 'back', 'loop']);
+    expect(nodes[0]).toMatchObject({
+      nodeId: 'loop',
+      round: 2,
+      output: 'stop',
+    });
+    expect(nodes[1]).toMatchObject({
+      nodeId: 'back',
+      round: 1,
+      output: '补充材料',
+    });
+    expect(nodes[2]).toMatchObject({ nodeId: 'loop', round: 1, output: 'go' });
+    // 旧消费方 find() 语义直证：首轮即末轮
+    expect(nodes.find((n) => n.nodeId === 'loop')).toMatchObject({
+      round: 2,
+      output: 'stop',
+    });
   });
 
   it('prompt run（graphId null）：空集', async () => {

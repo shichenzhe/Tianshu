@@ -288,11 +288,13 @@ model AutomationTask {
   lastRunAt    DateTime?
   nextRunAt    DateTime?
   templateSlug String?
-  targetKind   String    @default("prompt") // prompt | graph
+  targetKind   String    @default("prompt") // prompt | graph | uitest（四期三线）
   graphId      Int?      // targetKind=graph 时必填；引用 graphDefinition.id
   eventJson    String?   // 事件触发配置，与 scheduleJson 可并存
   projectId    Int?      // NULL = 全局任务（子系统 E）
   userId       Int?      // 多用户隔离
+  uitestTargetJson String? // targetKind=uitest 批目标（{centralCaseIds: string[]} 序列化）
+  createdByMemberId String? // 团队调度创建者（R98 权限判定与列表显示数据源；非空=团队面建行，userId=null 对 REST automation 面不可见）
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
 
@@ -316,6 +318,7 @@ model AutomationRun {
   graphId          Int?   // 图运行（试运行 taskId=null）
   graphTrace       String? // 节点级轨迹 JSON
   graphJsonSnapshot String? // 执行时 graphJson 快照（批1C 改进项 3：图改后历史轨迹/节点行可对照当时结构；截 64KB）
+  uitestResultJson  String? // uitest 批聚合结果（targetKind=uitest 批跑——镜像桌面 automationRun.uitestResultJson v3）
   error            String?
   startedAt        DateTime  @default(now())
   finishedAt       DateTime?
@@ -671,4 +674,54 @@ model TeamCredentialVersion {
   modifiedAt         DateTime @default(now())
 
   @@index([credentialId, version])
+}
+
+// ===== 四期三线 server 执行（spec 2026-11-29，R88/R95/R98）：run 台账
+// 镜像表（迁移 15_——13_/14_ 属并行审批批占用）。台账只收 server run
+// （R88——桌面本地台账不动）；TestRun 行由执行器在浏览器锁获取后才落
+// （R97——排队不进台账防僵尸 running 行）；进程重启扫行 failStaleRunning
+// 把 running 残行置 error（照桌面 automation recoverInterruptedRuns 语义，
+// Review Focus 3 数据面）。中心用例/run 删除均不级联台账（历史留痕）；
+// 截图/diff 相对路径落数据根 uitest/runs/<runId>/ 子树（R90，runArtifact
+// 白名单前缀）；表名即模型名无 @@map，relationMode=prisma 无外键、关联
+// 在 service 层维护 =====
+
+// UI 测试运行台账主行：triggerType manual（caseRun 手动单跑）| schedule
+// （automation 批成员）；stepsSnapshotJson 执行时步骤快照（照桌面
+// testRun 语义——用例后续改动不覆盖历史）；automationRunId 批跑关联
+// （schedule 批聚合经 automationRun.uitestResultJson）；终态由
+// finishRun 写（passed/failed/error），running 仅执行窗口在续
+model TestRun {
+  id                  String    @id @default(uuid())
+  centralCaseId       String // → CentralTestCase.id
+  triggerType         String // manual | schedule
+  status              String // running | passed | failed | error
+  stepTotal           Int       @default(0)
+  stepPassed          Int       @default(0)
+  stepFailed          Int       @default(0)
+  stepsSnapshotJson   String
+  triggeredByMemberId String
+  automationRunId     Int? // → automationRun.id（schedule 批跑关联）
+  startedAt           DateTime  @default(now())
+  finishedAt          DateTime?
+  errorText           String?
+
+  @@index([centralCaseId, startedAt])
+}
+
+// 步骤级结果行：append-only 逐步落行（appendStep）；screenshotRelPath/
+// diffImageRelPath 相对数据根 uitest/runs/<runId>/ 子树（R90）
+model TestStepResult {
+  id                String   @id @default(uuid())
+  runId             String // → TestRun.id
+  stepIndex         Int
+  stepTitle         String
+  status            String // passed | failed | error | skipped
+  errorClass        String?
+  errorText         String?
+  screenshotRelPath String?
+  diffImageRelPath  String?
+  durationMs        Int?
+
+  @@index([runId])
 }

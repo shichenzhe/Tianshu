@@ -10,7 +10,14 @@
  */
 import { format } from "date-fns";
 import { Notification } from "electron";
-import { isRememberedPermission, modelSupportsTools } from "@tianshu/core";
+import {
+  effectiveContextWindow,
+  isRememberedPermission,
+  modelFamilyKey,
+  modelSupportsTools,
+  recordUsageSample,
+  requestBaselineTokens,
+} from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import { runChatStream, type ChatDataSafety } from "../chat/chat.service";
@@ -57,13 +64,29 @@ export function replaceVariables(prompt: string, now: Date): string {
     .replaceAll("{{time}}", format(now, "HH:mm"));
 }
 
-/** assistant blocks 的 usage 块 → run 记录 token 数 */
-export function extractUsage(
-  blocks: MessageBlock[],
-): { promptTokens: number; completionTokens: number } | undefined {
+/** assistant blocks 的 usage 块 → run 记录 token 数（B4 批 Task 5：缓存
+ *  计量字段透传——可选，旧块/非缓存族缺席 undefined 不产生键；automation
+ *  parity 批 Task 1 成对同构，server 副本随行） */
+export function extractUsage(blocks: MessageBlock[]):
+  | {
+      promptTokens: number;
+      completionTokens: number;
+      cacheReadTokens?: number;
+      cacheCreationTokens?: number;
+    }
+  | undefined {
   const usage = blocks.find((b) => b.type === "usage");
   return usage && usage.type === "usage"
-    ? { promptTokens: usage.input, completionTokens: usage.output }
+    ? {
+        promptTokens: usage.input,
+        completionTokens: usage.output,
+        ...(usage.cacheReadTokens !== undefined
+          ? { cacheReadTokens: usage.cacheReadTokens }
+          : {}),
+        ...(usage.cacheCreationTokens !== undefined
+          ? { cacheCreationTokens: usage.cacheCreationTokens }
+          : {}),
+      }
     : undefined;
 }
 
@@ -257,6 +280,14 @@ export async function executeTask(
     sessionId = await createSession(task);
     // 凭证列解密（批1A 收口）：密文行解密后再喂 createChatModel
     const providerSecrets = await openProviderSecrets(providerRow);
+    // 上下文窗口（chat 面 effectiveContextWindow 同款四层链——model 行 >
+    // 内置目录 > provider 级 > 全局兜底；baseline 预算输入，automation
+    // 单轮几乎不触发截断）
+    const contextWindow = effectiveContextWindow(
+      modelRow.modelId,
+      modelRow.contextWindow,
+      providerRow.contextWindow,
+    );
     return await streamAndRecord(task, opts, {
       runId,
       sessionId,
@@ -266,6 +297,7 @@ export async function executeTask(
       apiKey: providerSecrets.apiKey ?? null,
       extraHeaders: providerSecrets.extraHeaders ?? null,
       modelSdkId: modelRow.modelId,
+      contextWindow,
       workspacePath: workspace.directoryPath?.trim()
         ? normalizeWorkspacePath(workspace.directoryPath)
         : undefined,
@@ -466,6 +498,8 @@ interface StreamContext {
   apiKey: string | null;
   extraHeaders: string | null;
   modelSdkId: string;
+  /** 生效上下文窗口（四层链，executeTask 算定）——baseline 预算输入 */
+  contextWindow: number;
   workspacePath?: string;
   workspaceId: number;
   /** 项目指令（trim 后非空；子系统 E），作 buildSystemPrompt base */
@@ -515,6 +549,40 @@ async function streamAndRecord(
       `模型 ${ctx.modelSdkId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
     );
   }
+  // B4 批 Task 2 接线前挂（automation parity 批 Task 1，chat.service send
+  // 同款装配形态）：system/tools/history 三件单次装配双消费——同时喂
+  // requestBaselineTokens 与 runChatStream（基线与实际 payload 同源同值）
+  const system = buildSystemPrompt(ctx.projectPrompt, skills);
+  const history = [
+    {
+      role: "user" as const,
+      blocks: serializeBlocks([{ type: "text", text: userText }]),
+    },
+  ];
+  const toolDefs = supportsTools
+    ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
+    : [];
+  // B4 批 Task 5（I-2 路由）：calibration 只影响 keptMessages 截断
+  // 选择（与 runChatStream calibrationModel 同值——比率影响「留哪些」，
+  // baseline 求和恒原始口径，EMA 配对契约不变）
+  const calibrationModel = {
+    providerType: ctx.providerType,
+    modelName: ctx.modelSdkId,
+  };
+  // B4 批 Task 2（T2 预埋补全，automation parity 批 Task 1）：发送前对
+  // 同一 payload 的原始基线计数（未乘校准比率——回灌已校准数会令 EMA
+  // 自指收敛到 1，token-count.recordUsageSample 契约 baseline 侧）。
+  // anthropic 族瘦身豁免同口径（B4 批 Task 4：trim 跳过按全文计，
+  // baseline 与 runChatStream 实际回喂一致）；maxTokens 缺省不传
+  // （automation 无此配置，core 按兜底预留计）
+  const { baseline: calibrationBaseline } = requestBaselineTokens({
+    system,
+    toolDefinitions: toolDefs,
+    history,
+    contextWindow: ctx.contextWindow,
+    skipForCache: ctx.providerType === "anthropic",
+    calibration: calibrationModel,
+  });
   const result = await runChatStream({
     // T3-3 换栈：模型构造收口 createChatModel（采样参数随构造注入）
     model: createChatModel(
@@ -527,18 +595,22 @@ async function streamAndRecord(
       ctx.modelSdkId,
       { temperature: task.temperature ?? undefined },
     ),
-    system: buildSystemPrompt(ctx.projectPrompt, skills),
-    history: [
-      {
-        role: "user",
-        blocks: serializeBlocks([{ type: "text", text: userText }]),
-      },
-    ],
+    system,
+    history,
     params: { temperature: task.temperature ?? undefined },
+    // Anthropic 前缀缓存断点（B4 批 Task 4，严格 provider.type 门控）：
+    // system 尾块覆盖 tools+system + conversation 最后 user turn 断点
+    // + 旧轮工具输出瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
+    // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
+    ...(ctx.providerType === "anthropic"
+      ? { cacheControl: { kind: "anthropic" } as const }
+      : {}),
+    // B4 批 Task 5（I-2 路由）：截断预算/预留计数乘该族 EMA 比率
+    //（3 样本前恒 1 = 现状；同输入同截断不变量不被破坏——比率
+    // 只在响应后经 recordUsageSample 更新）
+    calibrationModel,
     abortSignal: opts.abort,
-    toolDefinitions: supportsTools
-      ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
-      : [],
+    toolDefinitions: toolDefs,
     agent: {
       sessionId: ctx.sessionId,
       workspacePath: ctx.workspacePath,
@@ -587,6 +659,20 @@ async function streamAndRecord(
   });
   const usage = extractUsage(result.blocks);
   if (usage) {
+    // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 1）：usage
+    // 回读校准样本——baseline = requestBaselineTokens 的原始计数；
+    // actual = **uncached 总和口径** input + cacheRead + cacheCreation
+    // （缓存命中时裸 input 系统性偏小，直接除会拉低比率——
+    // token-count.recordUsageSample 契约）；错误轮 usage 块缺席自然
+    // 不进（chat 面同款），automation 无 fallback 故无 fallbackUsed
+    // 排除面
+    recordUsageSample(
+      modelFamilyKey(ctx.providerType, ctx.modelSdkId),
+      calibrationBaseline,
+      usage.promptTokens +
+        (usage.cacheReadTokens ?? 0) +
+        (usage.cacheCreationTokens ?? 0),
+    );
     // 监控埋点（spec §4.1 #2）：automation prompt 任务落库时提取
     void recordLlmCall(prisma, {
       userId: task.userId ?? undefined,
@@ -595,6 +681,9 @@ async function streamAndRecord(
       sessionId: ctx.sessionId,
       inputTokens: usage.promptTokens,
       outputTokens: usage.completionTokens,
+      // B4 批 Task 5：缓存计量两列（可选字段缺席不落）
+      cacheReadTokens: usage.cacheReadTokens,
+      cacheCreationTokens: usage.cacheCreationTokens,
       durationMs: Date.now() - ctx.startedAt,
     });
   }

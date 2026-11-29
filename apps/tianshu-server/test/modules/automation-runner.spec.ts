@@ -21,7 +21,10 @@ jest.mock('src/core/provider/model-factory', () => ({
 import { createChatModel } from 'src/core/provider/model-factory';
 import * as chatRunner from 'src/core/chat-runner.service';
 import type { ChatStreamOptions } from 'src/core/chat-runner.service';
-import { executeTask } from 'src/modules/automation/automation-runner';
+import {
+  executeTask,
+  extractUsage,
+} from 'src/modules/automation/automation-runner';
 import {
   installGraphExecutorRuntime,
   resetGraphExecutorRuntime,
@@ -280,4 +283,35 @@ describe('server automation prompt 面三缺口收口（卫生批 T1）', () => 
       modelName: 'gpt-cali',
     });
   }, 15000);
+});
+
+// automation parity 批 Task 1（2026-11-30）：extractUsage 缓存列提取
+// 成对锚（desktop tests/ai/automation-runner.test.ts ⑤ 同款断言——
+// drift 对子成对同构纪律，usage 块缓存字段透传/缺席不产生键）
+describe('extractUsage 缓存列提取（automation parity 批 Task 1 成对锚）', () => {
+  it('usage 块含缓存字段时透传；缺席/无块同既有语义', () => {
+    expect(
+      extractUsage([
+        { type: 'text', text: 'hi' },
+        {
+          type: 'usage',
+          input: 12,
+          output: 34,
+          cacheReadTokens: 7,
+          cacheCreationTokens: 9,
+        },
+      ] as never),
+    ).toEqual({
+      promptTokens: 12,
+      completionTokens: 34,
+      cacheReadTokens: 7,
+      cacheCreationTokens: 9,
+    });
+    expect(
+      extractUsage([{ type: 'usage', input: 1, output: 2 } as never]),
+    ).toEqual({ promptTokens: 1, completionTokens: 2 });
+    expect(
+      extractUsage([{ type: 'text', text: 'hi' }] as never),
+    ).toBeUndefined();
+  });
 });

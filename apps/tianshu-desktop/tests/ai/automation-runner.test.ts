@@ -1,5 +1,5 @@
 // tests/ai/automation-runner.test.ts
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
 // 传递依赖 resolve-attachments 的 skillsRootDir 惰性读 app.getPath
@@ -20,6 +20,8 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     message: { create: vi.fn() },
     automationRun: { create: vi.fn(), update: vi.fn() },
     automationTask: { update: vi.fn() },
+    // 监控埋点（automation parity 批 Task 1）：recordLlmCall 消费面
+    llmCallEvent: { create: vi.fn(async () => ({})) },
     // targetKind=graph 分流：图存在性查询
     graphDefinition: { findUnique: vi.fn() },
   },
@@ -77,9 +79,13 @@ import Log from "../../electron/commons/Log";
 import { runChatStream } from "../../electron/domains/ai/chat/chat.service";
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
 import {
+  calibrationRatio,
   clearCatalogOverlay,
   encryptField,
+  modelFamilyKey,
+  recordUsageSample,
   registerCatalogOverlay,
+  resetTokenCountingForTests,
 } from "@tianshu/core";
 import { loadSkills } from "../../electron/domains/ai/agent/skill-loader";
 import { buildSystemPrompt } from "../../electron/domains/ai/agent/skill-prompt";
@@ -115,6 +121,30 @@ describe("extractUsage", () => {
     expect(
       extractUsage([{ type: "text", text: "hi" }] as never),
     ).toBeUndefined();
+  });
+
+  // automation parity 批 Task 1（⑤）：usage 块缓存计量字段透传（可选——
+  // 旧块/非缓存族缺席不产生键），双端同构（server spec 同款锚）
+  it("usage 块含缓存字段时透传；缺席时不产生缓存键", () => {
+    expect(
+      extractUsage([
+        {
+          type: "usage",
+          input: 12,
+          output: 34,
+          cacheReadTokens: 7,
+          cacheCreationTokens: 9,
+        },
+      ] as never),
+    ).toEqual({
+      promptTokens: 12,
+      completionTokens: 34,
+      cacheReadTokens: 7,
+      cacheCreationTokens: 9,
+    });
+    expect(
+      extractUsage([{ type: "usage", input: 1, output: 2 }] as never),
+    ).toEqual({ promptTokens: 1, completionTokens: 2 });
   });
 });
 
@@ -980,5 +1010,181 @@ describe("executeTask tools 能力路由（B2 T6 第五面 gate）", () => {
           String(call.join(" ")).includes("工具调用"),
         ),
     ).toHaveLength(0);
+  });
+});
+
+// —— automation parity 批 Task 1（2026-11-30）：desktop automation prompt
+//    面四子面对齐 chat 面（chat.service.ts send 已审形态 mirror）——
+//    ①anthropic 任务断点注入锚（runChatStream 收到 cacheControl）+
+//    calibrationModel 族引用；②非 anthropic 现状锚（cacheControl 缺席
+//    = 逐字节等价）；③校准配对回写锚（recordUsageSample：baseline>0
+//    原始口径 + actual=uncached 总和，EMA clamp 可辨构造——chat.service
+//    .test B4 T2 段同款）；④recordLlmCall 缓存计量两列透传锚；⑤负锚
+//    （无 usage 块错误轮不写样本——chat 面同款自然不进）。
+describe("executeTask B4 缓存断点与校准回写（automation parity 批 Task 1）", () => {
+  const FAMILY_KEY = modelFamilyKey("openai-compatible", "gpt-test");
+
+  beforeEach(() => {
+    // EMA 表复位（校准接线面必须从干净态观测样本写入；计数编码态随
+    // 复位回退——本组断言经 clamp 吸收 baseline，与计数口径无关；
+    // chat.service.test B4 T2 段同款前置）
+    resetTokenCountingForTests();
+    vi.mocked(runChatStream).mockClear();
+    vi.mocked(prisma.llmCallEvent.create).mockClear();
+  });
+
+  /** parity 锚共用前置 stub（provider 族/模型 sdk id 参数化——
+   * stubOnceHappyPath 的参数化扩展） */
+  async function stubParityHappyPath(providerType: string, modelSdkId: string) {
+    const { executeTask } =
+      await import("../../electron/domains/ai/automation/automation-runner");
+    vi.mocked(prisma.automationRun.create).mockResolvedValue({
+      id: 1,
+    } as never);
+    vi.mocked(prisma.workspace.findUnique).mockResolvedValue({
+      id: 9,
+      directoryPath: null,
+    } as never);
+    vi.mocked(prisma.model.findUnique).mockResolvedValue({
+      id: 1,
+      providerId: 2,
+      modelId: modelSdkId,
+    } as never);
+    vi.mocked(prisma.provider.findUnique).mockResolvedValue({
+      type: providerType,
+      baseUrl: "https://api.test/v1",
+      apiKey: "k",
+      extraHeaders: null,
+    } as never);
+    vi.mocked(prisma.session.create).mockResolvedValue({ id: 99 } as never);
+    vi.mocked(prisma.automationTask.update).mockClear();
+    return executeTask;
+  }
+
+  /** 可辨性 usage 构造（chat.service.test B4 T5 同款）：裸 input 10 除以
+   * 有界 baseline（单轮 system+tools+一 turn，远小于 33 万）≤ 0.3 → 越
+   * clamp 下界 EMA 0.79；uncached 总和 10+1e6 恒越上界 3 → EMA 1.6——
+   * 「裸 input」与「总和」两口径结果可辨 */
+  const CACHE_USAGE_BLOCKS = [
+    { type: "text", text: "ok" },
+    {
+      type: "usage",
+      input: 10,
+      output: 5,
+      cacheReadTokens: 1_000_000,
+      cacheCreationTokens: 0,
+    },
+  ];
+
+  it("① anthropic 任务断点注入：runChatStream 收到 cacheControl {kind:anthropic} + 校准族引用", async () => {
+    const executeTask = await stubParityHappyPath("anthropic", "claude-x");
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [{ type: "text", text: "ok" }],
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    const call = vi.mocked(runChatStream).mock.calls.at(-1)![0]!;
+    expect(call.cacheControl).toEqual({ kind: "anthropic" });
+    expect(call.calibrationModel).toEqual({
+      providerType: "anthropic",
+      modelName: "claude-x",
+    });
+  });
+
+  it("② 非 anthropic 现状锚：cacheControl 缺席（逐字节等价），校准族引用照传", async () => {
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [{ type: "text", text: "ok" }],
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    const call = vi.mocked(runChatStream).mock.calls.at(-1)![0]!;
+    expect(call.cacheControl).toBeUndefined();
+    expect(call.calibrationModel).toEqual({
+      providerType: "openai-compatible",
+      modelName: "gpt-test",
+    });
+  });
+
+  it("③ 校准配对回写：baseline>0 原始口径 + actual=uncached 总和（EMA 1.6 可辨）", async () => {
+    // 预置 3 样本使比率激活于 1（第 4 样本起 EMA 可观测移动）
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: CACHE_USAGE_BLOCKS,
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    // actual=10+1e6 → 样本比率恒越 clamp 上界 3 → EMA 1×0.7+3×0.3=1.6；
+    // 若 actual 误用裸 input=10（比率≤0.3 → EMA 0.79）或 baseline 非正
+    // （样本被拒收比率保持 1）均不成立——配对契约与 baseline>0 同时钉住
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
+  });
+
+  it("④ recordLlmCall 缓存计量两列透传（usage 块 → llmCallEvent）", async () => {
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: CACHE_USAGE_BLOCKS,
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(prisma.llmCallEvent.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          userId: 7,
+          scene: "automation",
+          modelId: 1,
+          sessionId: 99,
+          inputTokens: 10,
+          outputTokens: 5,
+          cacheReadTokens: 1_000_000,
+          cacheCreationTokens: 0,
+        }),
+      }),
+    );
+  });
+
+  it("⑤ 无 usage 块（错误轮）不写样本：比率保持预置值", async () => {
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [{ type: "text", text: "半截" }],
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    expect(prisma.llmCallEvent.create).not.toHaveBeenCalled();
   });
 });

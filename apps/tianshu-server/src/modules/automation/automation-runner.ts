@@ -124,13 +124,29 @@ export function replaceVariables(prompt: string, now: Date): string {
     .replaceAll('{{time}}', format(now, 'HH:mm'));
 }
 
-/** assistant blocks 的 usage 块 → run 记录 token 数 */
-export function extractUsage(
-  blocks: MessageBlock[],
-): { promptTokens: number; completionTokens: number } | undefined {
+/** assistant blocks 的 usage 块 → run 记录 token 数（B4 批 Task 5：缓存
+ *  计量字段透传——可选，旧块/非缓存族缺席 undefined 不产生键；automation
+ *  parity 批 Task 1 成对同构，desktop mirror 随行） */
+export function extractUsage(blocks: MessageBlock[]):
+  | {
+      promptTokens: number;
+      completionTokens: number;
+      cacheReadTokens?: number;
+      cacheCreationTokens?: number;
+    }
+  | undefined {
   const usage = blocks.find((b) => b.type === 'usage');
   return usage && usage.type === 'usage'
-    ? { promptTokens: usage.input, completionTokens: usage.output }
+    ? {
+        promptTokens: usage.input,
+        completionTokens: usage.output,
+        ...(usage.cacheReadTokens !== undefined
+          ? { cacheReadTokens: usage.cacheReadTokens }
+          : {}),
+        ...(usage.cacheCreationTokens !== undefined
+          ? { cacheCreationTokens: usage.cacheCreationTokens }
+          : {}),
+      }
     : undefined;
 }
 

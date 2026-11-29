@@ -245,8 +245,9 @@ export interface RestoredApprovalItem {
  * session/status 响应（A2 批 Task 6，A1 deferred 清偿）：被控面待审清单
  * 透出——远程端可查重启恢复的挂起审批（决议走既有 session/approve）；
  * 活流挂起仍由 approval-request chunk 推送渲染，两源不重叠
- * （chat:status.pendingApprovals 同口径）。无头端不实现（恢复面 defer，
- * A1 裁定）——旧被控端无此端点按接口不存在 4040，控制端按空清单降级
+ * （chat:status.pendingApprovals 同口径）。无头端自审批消费批 Task 3
+ * （2026-11-29）起实现同形端点（归属门先行，恢复行 wire 同三字段）——
+ * 旧被控端无此端点按接口不存在 4040/404，控制端按空清单降级
  */
 export interface SessionStatusResult {
   sessionId: number;

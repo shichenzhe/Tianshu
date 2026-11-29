@@ -283,6 +283,10 @@ describe("stream store", () => {
     const readResolvers: Array<(v: unknown) => void> = [];
     transport.request.mockImplementation(async (_m: string, path: string) => {
       if (path === ENDPOINTS.session.getById) return ok(detail(persisted));
+      // 审批消费批 Task 4：status 补队端点直回（空恢复行），不混入 read 挂起面
+      if (path === ENDPOINTS.session.status) {
+        return ok({ sessionId: 7, pendingApprovals: [] });
+      }
       return new Promise((res) => readResolvers.push(res)); // read 挂起手动放行
     });
     await useStreamStore.getState().loadHistory(7); // read(2) 在途
@@ -890,5 +894,148 @@ describe("stream store", () => {
       argSummary: "echo hi",
     });
     expect(notifyMock.notifyLocal).toHaveBeenCalledTimes(1);
+  });
+
+  // —— session/status 补队（审批消费批 Task 4：断线/冷启动拉取恢复行合流） ——
+
+  /** session/status 响应帧 */
+  function statusOk(
+    rows: Array<{ toolCallId: string; toolName: string; argSummary: string }>,
+  ) {
+    return ok({ sessionId: 7, pendingApprovals: rows });
+  }
+
+  it("loadHistory 成功后拉 session/status 补队：恢复行合流 approvals（冷启动/重连统一入口）", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : path === ENDPOINTS.session.status
+          ? statusOk([
+              {
+                toolCallId: "r1",
+                toolName: "write",
+                argSummary: "write → a.txt",
+              },
+            ])
+          : ok(null),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await flush(); // 补队 fire-and-forget，冲刷等合流应用
+
+    expect(transport.request).toHaveBeenCalledWith(
+      "POST",
+      ENDPOINTS.session.status,
+      { sessionId: 7 },
+    );
+    expect(useStreamStore.getState().bySession[7]?.live.approvals).toEqual([
+      { toolCallId: "r1", toolName: "write", argSummary: "write → a.txt" },
+    ]);
+    // 补队不扰动 history/loadHistory 定稿态
+    expect(useStreamStore.getState().bySession[7]?.history).toHaveLength(2);
+    expect(useStreamStore.getState().bySession[7]?.loading).toBe(false);
+  });
+
+  it("合流去重（Review Focus 1）：活流 chunk 已入队的同 toolCallId 项不因 status 补队双计", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : path === ENDPOINTS.session.status
+          ? statusOk([
+              {
+                toolCallId: "w1",
+                toolName: "write",
+                argSummary: "写 a",
+              },
+              {
+                toolCallId: "r9",
+                toolName: "write",
+                argSummary: "恢复行",
+              },
+            ])
+          : ok({ accepted: true }, 202),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await flush();
+    // 开流 + chunk 源入队 w1（断线重连拉取窗口内活流 chunk 也在场的竞态面）
+    await useStreamStore.getState().startSend(7, "hi");
+    useStreamStore.getState().applyChunk(7, {
+      type: "approval-request",
+      toolCallId: "w1",
+      toolName: "write",
+      argSummary: "写 a",
+    });
+    // sending 中 loadHistory（挂载期竞态守卫：live 保留）→ 补队再拉
+    await useStreamStore.getState().loadHistory(7);
+    await flush();
+
+    const approvals =
+      useStreamStore.getState().bySession[7]?.live.approvals ?? [];
+    expect(approvals.map((a) => a.toolCallId)).toEqual(["w1", "r9"]);
+    // w1 仅一份（chunk 源为准，不双计）
+    expect(
+      approvals.filter((a) => a.toolCallId === "w1"),
+    ).toHaveLength(1);
+  });
+
+  it("status 业务错/网络失败：静默降级空清单，history 照常成功", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : biz("老被控端无此端点"),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await flush();
+    expect(useStreamStore.getState().bySession[7]?.history).toHaveLength(2);
+    expect(useStreamStore.getState().bySession[7]?.live.approvals).toEqual([]);
+  });
+
+  it("status 恢复行畸形字段过滤：非法行丢弃不炸队列", async () => {
+    transport.request.mockImplementation(async (_m: string, path: string) =>
+      path === ENDPOINTS.session.getById
+        ? ok(detail(historyMsgs))
+        : path === ENDPOINTS.session.status
+          ? ok({
+              sessionId: 7,
+              pendingApprovals: [
+                {
+                  toolCallId: "r1",
+                  toolName: "write",
+                  argSummary: "合法行",
+                },
+                { toolCallId: 3, toolName: "write", argSummary: "id 非串" },
+                { toolName: "write", argSummary: "缺 id" },
+                { toolCallId: "r3", argSummary: "缺 toolName" },
+                { toolCallId: "r4", toolName: "write" }, // argSummary 缺省容错
+                "garbage",
+              ],
+            })
+          : ok(null),
+    );
+    await useStreamStore.getState().loadHistory(7);
+    await flush();
+    expect(useStreamStore.getState().bySession[7]?.live.approvals).toEqual([
+      { toolCallId: "r1", toolName: "write", argSummary: "合法行" },
+      { toolCallId: "r4", toolName: "write", argSummary: "" },
+    ]);
+  });
+
+  it("clear 后迟到的 status 补队响应不复活条目", async () => {
+    let resolveStatus!: (v: unknown) => void;
+    transport.request.mockImplementation(async (_m: string, path: string) => {
+      if (path === ENDPOINTS.session.getById) return ok(detail(historyMsgs));
+      if (path === ENDPOINTS.session.status) {
+        return new Promise((res) => {
+          resolveStatus = res;
+        });
+      }
+      return ok(null);
+    });
+    await useStreamStore.getState().loadHistory(7); // status 在途
+    useStreamStore.getState().clear(7); // 卸载清理
+    resolveStatus(
+      statusOk([{ toolCallId: "r1", toolName: "write", argSummary: "s" }]),
+    );
+    await flush();
+    expect(useStreamStore.getState().bySession[7]).toBeUndefined();
   });
 });

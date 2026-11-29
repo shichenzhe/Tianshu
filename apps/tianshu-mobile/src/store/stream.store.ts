@@ -17,9 +17,11 @@ import {
   applyRemoteChunk,
   failRemoteStream,
   idleRemoteStream,
+  mergeRestoredApprovals,
   startRemoteStream,
   type RemoteStreamState,
 } from "../logic/remote-stream";
+import type { RestoredApprovalItem } from "@tianshu/protocol";
 import type { TransportRequestResult } from "../transport/types";
 
 /**
@@ -236,6 +238,51 @@ function bumpSeq(sessionId: number): number {
   return token;
 }
 
+/**
+ * session/status 补队（审批消费批 Task 4）：重启恢复的挂起审批行拉回并
+ * 合流进 approvals（挂载 loadHistory / 断线重连 server.connected→loadHistory /
+ * 定稿重拉统一入口）。fire-and-forget 不阻塞 history 定稿；失败静默——
+ * 老被控端无端点（接口不存在 404）按协议空清单降级。恢复行 wire 恰三字段
+ * （toolCallId/toolName/argSummary），畸形行丢弃；去重合流见
+ * mergeRestoredApprovals（键 toolCallId）。条目已被 clear（卸载）时迟到
+ * 响应不复活。
+ */
+async function refreshRestoredApprovals(sessionId: number): Promise<void> {
+  const r = await request(ENDPOINTS.session.status, { sessionId });
+  if (!r.ok) return;
+  const d = (r.data ?? {}) as { pendingApprovals?: unknown } | null;
+  const raw = d?.pendingApprovals;
+  const rows: RestoredApprovalItem[] = [];
+  if (Array.isArray(raw)) {
+    for (const row of raw) {
+      if (typeof row !== "object" || row === null) continue;
+      const c = row as Partial<RestoredApprovalItem>;
+      if (typeof c.toolCallId !== "string" || c.toolCallId === "") continue;
+      if (typeof c.toolName !== "string") continue;
+      rows.push({
+        toolCallId: c.toolCallId,
+        toolName: c.toolName,
+        argSummary: typeof c.argSummary === "string" ? c.argSummary : "",
+      });
+    }
+  }
+  const entry = useStreamStore.getState().bySession[sessionId];
+  if (!entry) return; // 已卸载清理：不复活条目
+  useStreamStore.setState((s) => {
+    const cur = s.bySession[sessionId];
+    if (!cur) return s;
+    return {
+      bySession: {
+        ...s.bySession,
+        [sessionId]: {
+          ...cur,
+          live: mergeRestoredApprovals(cur.live, rows),
+        },
+      },
+    };
+  });
+}
+
 export const useStreamStore = create<StreamState>((set, get) => {
   /** 局部覆写单会话条目（entry 缺席按 blank 起底） */
   function patch(sessionId: number, part: Partial<SessionStreamState>): void {
@@ -309,6 +356,9 @@ export const useStreamStore = create<StreamState>((set, get) => {
       if (maxRealId > 0) {
         void reportSessionRead(sessionId, maxRealId);
       }
+      // 审批消费批 Task 4：补拉重启恢复的挂起审批行（时序令牌校验后
+      // 才发起——被丢弃的旧响应不产生补队请求；fire-and-forget 不阻塞）
+      void refreshRestoredApprovals(sessionId);
     },
 
     startSend: async (

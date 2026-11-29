@@ -22,6 +22,7 @@ const serverApi = vi.hoisted(() => ({
   sessionAbort: vi.fn(),
   sessionUsage: vi.fn(),
   sessionAccessMode: vi.fn(),
+  sessionStatus: vi.fn(),
   approveSession: vi.fn(),
   filesUploadImage: vi.fn(),
   sessionCompact: vi.fn(),
@@ -218,15 +219,23 @@ describe("ChatApi 远程主机（适配器映射）", () => {
     await expect(ChatApi.usage(10)).resolves.toBeNull();
   });
 
-  it("status：远程恒非流式态（accessMode 查询对齐，流态由订阅表达）", async () => {
+  it("status：远程接真 sessionStatus——恢复行透出（审批消费批 Task 4，恒空 P1 简化退役）", async () => {
     useHostStore.getState().switchHost({ kind: "remote", connId: "c5" });
     serverApi.sessionAccessMode.mockResolvedValue({ mode: "full" });
+    serverApi.sessionStatus.mockResolvedValue({
+      sessionId: 9,
+      pendingApprovals: [
+        { toolCallId: "r1", toolName: "write", argSummary: "write → a.txt" },
+      ],
+    });
 
     await expect(ChatApi.status(9)).resolves.toEqual({
       streaming: false,
       accessMode: "full",
-      // A1 批 Task 5：status 透出恢复行清单（远程恒空——挂起行为本地态）
-      pendingApprovals: [],
+      // A1 批 Task 5 wire 契约三字段（toolCallId/toolName/argSummary）原样透传
+      pendingApprovals: [
+        { toolCallId: "r1", toolName: "write", argSummary: "write → a.txt" },
+      ],
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
@@ -236,7 +245,25 @@ describe("ChatApi 远程主机（适配器映射）", () => {
       undefined,
       "c5",
     );
+    expect(serverApi.sessionStatus).toHaveBeenCalledWith(9, "c5");
     expect(invoke).not.toHaveBeenCalled();
+  });
+
+  it("status：老被控端无 session/status 端点（sessionStatus 拒绝）→ 空清单降级，accessMode 照常", async () => {
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c5" });
+    serverApi.sessionAccessMode.mockResolvedValue({ mode: "default" });
+    serverApi.sessionStatus.mockRejectedValue(
+      new Error("被控端响应不符合协议"),
+    );
+
+    await expect(ChatApi.status(9)).resolves.toEqual({
+      streaming: false,
+      accessMode: "default",
+      pendingApprovals: [],
+      text: "",
+      thinking: "",
+      tools: { order: [], map: {} },
+    });
   });
 
   it("permission get/set：sessionAccessMode get/set 合一端点映射", async () => {

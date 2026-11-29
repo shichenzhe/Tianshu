@@ -181,6 +181,12 @@ export function registerServerIpc(
     "server:sessionApprove",
     remoteHandler(registry, ENDPOINTS.session.approve),
   );
+  // 会话待审清单（审批消费批 Task 4）：session/status 透传——重启恢复的
+  // 挂起审批行（SessionStatusResult；决议走既有 server:sessionApprove）
+  ipcMain.handle(
+    "server:sessionStatus",
+    remoteHandler(registry, ENDPOINTS.session.status),
+  );
   // —— 模型面（会话指定模型配套）：provider 查/存透传——headless 有
   // save 端点（upsert 数组语义，密钥脱敏回显），desktop 被控面 provider
   // 只读（无 save 路由，调用将 404——UI 按 headless 判定隐藏编辑表单） ——

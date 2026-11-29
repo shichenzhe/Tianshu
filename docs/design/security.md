@@ -196,7 +196,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 
 - **ApprovalCoordinator**（`ai/agent/approval.ts`）：request/respond/voidAll（会话收尾作废全部未决）/pendingCount；**`APPROVAL_TIMEOUT_MS = 10 分钟`** 超时自动 deny（防远控应答方不在线挂死）。
 - **chunk 推送**：ChatService.emit（chat.service.ts 1091–1105 行）每 chunk 先经 emitChatChunk（server-face tap，被控面 SSE 订阅），再对**全部窗口** `chat:stream:<sessionId>` 广播（2026-10-30 修复：被控面发起的会话无渲染层 sender，单窗推送会使横幅永不消失）。
-- **渲染层组件链**：`chat/hooks/use-chat-send.ts`（approval-request 补 argSummary 进 store）→ `MessageList.tsx` 442–466 行（state=awaiting-approval 时渲染 ApprovalBanner，置于面板外不埋折叠区）→ `ApprovalBanner.tsx` 三钮（允许 / 允许并记住 / 拒绝）。远程桥审批卡 `server/components/BridgeApprovalCard.tsx` + `server/lib/approval-queue.ts`（pendingApprovals/unrespondedApprovals 派生队列）。
+- **渲染层组件链**：`chat/hooks/use-chat-send.ts`（approval-request 补 argSummary 进 store）→ `MessageList.tsx` 442–466 行（state=awaiting-approval 时渲染 ApprovalBanner，置于面板外不埋折叠区）→ `ApprovalBanner.tsx` 三钮（允许 / 允许并记住 / 拒绝）。远程桥审批卡 `server/components/BridgeApprovalCard.tsx`（ServerApi.bridgeDecision 直答——原并列记载的 `server/lib/approval-queue.ts` 派生队列为 T17 零消费方孤儿，审批消费批 Task 4 随批删除 2026-11-29）。
 - **confirm_form 确认卡**：`agent:confirmRespond`（确认卡决议，切片 B 2026-10-29）与审批横幅并行的一类挂起。
 
 #### 3.2.5 无人值守与工具面收窄

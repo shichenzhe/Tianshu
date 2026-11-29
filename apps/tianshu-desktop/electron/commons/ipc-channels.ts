@@ -406,6 +406,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // 远程审批应答（T17，移动端 spec §4.2「顺带补」）：POST session/approve
   // 透传——被控端 4040 = 该审批已被处理或已失效（双端竞速先到/超时自动拒）
   "server:sessionApprove",
+  // 会话待审清单（审批消费批 Task 4）：session/status 透传——重启恢复的
+  // 挂起审批行（SessionStatusResult；老被控端无端点 → 渲染层空清单降级）
+  "server:sessionStatus",
   // 控制端模型面：provider/query 全量查（headless+desktop 被控端均有）；
   // provider/save 仅无头端有此端点（desktop 被控面 provider 只读——模型
   // 配置在其本地 AI 模块页管理），UI 按 headless 判定（capabilities 含

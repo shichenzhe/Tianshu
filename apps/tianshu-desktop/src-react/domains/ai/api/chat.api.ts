@@ -75,29 +75,29 @@ export interface ChatStatusResult {
 
 export default class ChatApi {
   /**
-   * 查询会话流状态（切回会话恢复 UI，spec §4）；远程主机 P1 简化（spec
-   * §4 风险 3）：无同步 status 端点，恒返回非流式态——活跃流由 UI stream
-   * 订阅态表达，断连残留竞态由 server.connected 重连全量刷新兜底。
+   * 查询会话流状态（切回会话恢复 UI，spec §4）；活跃流由 UI stream 订阅态
+   * 表达，断连残留竞态由 server.connected 重连全量刷新兜底。
+   * 远程分支（审批消费批 Task 4 接真）：pendingApprovals 走 session/status
+   * ——重启恢复的待审行可见（决议走既有 approveSession 通道，ApprovalBanner
+   * 决议链零改动）；老被控端无端点 → 空清单降级（恒空 P1 简化退役）。
+   * resumableTurn 远程缺席现状维持（resumeTurn 不远程化——spec 裁定）。
    * accessMode 远程走 sessionAccessMode 查询对齐本地快照语义。
    */
   static async status(sessionId: number): Promise<ChatStatusResult> {
     return routeInvoke(
       { ch: "chat:status", args: [sessionId] },
       async (connId) => {
-        const { mode } = await ServerApi.sessionAccessMode(
-          sessionId,
-          undefined,
-          connId,
-        );
+        const [mode, status] = await Promise.all([
+          ServerApi.sessionAccessMode(sessionId, undefined, connId),
+          ServerApi.sessionStatus(sessionId, connId).catch(() => null),
+        ]);
         return {
           streaming: false,
-          accessMode: mode,
+          accessMode: mode.mode,
           text: "",
           thinking: "",
           tools: { order: [], map: {} },
-          // A1 批 Task 5：远程无同步 status 端点（本分支 P1 简化口径）——
-          // 重启恢复待审卡为本地主进程面，远程恒空
-          pendingApprovals: [],
+          pendingApprovals: status?.pendingApprovals ?? [],
         };
       },
     );

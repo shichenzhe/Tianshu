@@ -331,8 +331,9 @@ export const ENDPOINTS = {
     usage: "session/usage",
     approve: "session/approve",
     // A2 批 Task 6（A1 deferred 清偿）：被控面待审清单透出——重启恢复的
-    // 挂起审批行（响应 SessionStatusResult；桌面被控端专属，无头端恢复面
-    // defer 不实现不报——旧端按接口不存在 4040，控制端空清单降级）
+    // 挂起审批行（响应 SessionStatusResult）。无头端自审批消费批 Task 3
+    // （2026-11-29）起实现同形端点（desktop server-face 专属口径随之退役
+    // ——旧端按接口不存在 404，控制端空清单降级）
     status: "session/status",
     // P1 未读角标批：已读游标单调推进（响应 SessionReadResult）
     read: "session/read",

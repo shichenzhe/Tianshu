@@ -4,6 +4,7 @@ import {
   failRemoteStream,
   idleRemoteStream,
   liveBlocks,
+  mergeRestoredApprovals,
   startRemoteStream,
 } from "./remote-stream";
 
@@ -194,6 +195,87 @@ describe("approvals 审批队列（T15 ApprovalBanner 数据源）", () => {
       argSummary: "s",
     });
     expect(failRemoteStream(state, "断线").approvals).toEqual([]);
+  });
+});
+
+describe("mergeRestoredApprovals status 补队合流（审批消费批 Task 4）", () => {
+  const restored = (toolCallId: string, argSummary: string) => ({
+    toolCallId,
+    toolName: "write",
+    argSummary,
+  });
+
+  it("恢复行追加进 approvals（chunk 队列在前）；同 toolCallId 在场跳过——双源同项只渲染一份（Review Focus 1 键去重钉）", () => {
+    // chunk 源已入队 w1（活流），status 补队拉回 [w1, w2] → 仅 w2 追加
+    let state = startRemoteStream();
+    state = applyRemoteChunk(state, {
+      type: "approval-request",
+      toolCallId: "w1",
+      toolName: "write",
+      argSummary: "写 a",
+    });
+    state = mergeRestoredApprovals(state, [
+      restored("w1", "写 a"),
+      restored("w2", "写 b"),
+    ]);
+    expect(state.approvals).toEqual([
+      { toolCallId: "w1", toolName: "write", argSummary: "写 a" },
+      { toolCallId: "w2", toolName: "write", argSummary: "写 b" },
+    ]);
+  });
+
+  it("空恢复清单/重复补队幂等：同清单两次合流不双计", () => {
+    let state = mergeRestoredApprovals(idleRemoteStream(), []);
+    expect(state.approvals).toEqual([]);
+    state = mergeRestoredApprovals(state, [restored("r1", "s")]);
+    state = mergeRestoredApprovals(state, [restored("r1", "s")]);
+    expect(state.approvals).toEqual([{ toolCallId: "r1", toolName: "write", argSummary: "s" }]);
+  });
+
+  it("合流后活流 chunk 同 id 到达：enqueueApproval 去重不双计（反向竞态面）", () => {
+    let state = mergeRestoredApprovals(startRemoteStream(), [
+      restored("r1", "s"),
+    ]);
+    state = applyRemoteChunk(state, {
+      type: "approval-request",
+      toolCallId: "r1",
+      toolName: "write",
+      argSummary: "s（chunk 刷新）",
+    });
+    expect(state.approvals).toEqual([
+      { toolCallId: "r1", toolName: "write", argSummary: "s（chunk 刷新）" },
+    ]);
+  });
+
+  it("流收尾后恢复行的 tool-update 出队（决议链收口——队列维护无视 active 门）", () => {
+    let state = mergeRestoredApprovals(idleRemoteStream(), [
+      restored("r1", "s"),
+      restored("r2", "s"),
+    ]);
+    // 他端/恢复续跑已应答（running）→ 该项出队，其余保留
+    state = applyRemoteChunk(state, {
+      type: "tool-update",
+      toolCallId: "r1",
+      toolName: "write",
+      state: "running",
+    });
+    expect(state.approvals.map((a) => a.toolCallId)).toEqual(["r2"]);
+
+    // awaiting-approval 重发不误出队；无关 id 不动队列
+    state = applyRemoteChunk(state, {
+      type: "tool-update",
+      toolCallId: "r2",
+      toolName: "write",
+      state: "awaiting-approval",
+    });
+    expect(state.approvals.map((a) => a.toolCallId)).toEqual(["r2"]);
+    state = applyRemoteChunk(state, {
+      type: "tool-update",
+      toolCallId: "zz",
+      toolName: "bash",
+      state: "done",
+    });
+    expect(state.approvals.map((a) => a.toolCallId)).toEqual(["r2"]);
   });
 });
 

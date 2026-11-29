@@ -66,6 +66,35 @@ describe("session 写面 wire 形状（两端被控端契约锁定）", () => {
     );
   });
 
+  it("status 发 {sessionId}——session/status 透传（审批消费批 Task 4），data 段 SessionStatusResult 解包；通道在 invoke 白名单", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: {
+          sessionId: 9,
+          pendingApprovals: [
+            { toolCallId: "r1", toolName: "write", argSummary: "write → a" },
+          ],
+        },
+        message: "success",
+      },
+    });
+    await expect(ServerApi.sessionStatus(9, "c1")).resolves.toEqual({
+      sessionId: 9,
+      pendingApprovals: [
+        { toolCallId: "r1", toolName: "write", argSummary: "write → a" },
+      ],
+    });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:sessionStatus",
+      { sessionId: 9 },
+      "c1",
+    );
+    expect(IPC_INVOKE_ALLOWLIST).toContain("server:sessionStatus");
+  });
+
   it("workspace 写面：create/update 载荷直传、delete 发 {id}（对齐 face parseWorkspaceSavePayload）", async () => {
     const brief = {
       id: 3,

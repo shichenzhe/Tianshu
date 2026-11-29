@@ -10,7 +10,13 @@
  * toolCallId 离开 awaiting-approval 即出队（含 running——本端/他端已应答
  * 与终态 done/denied/error 一并覆盖）；finish/error/fail 清空（流已收场，
  * 挂起审批不可再应答）。UI（ApprovalBanner）直接消费队列首项。
+ * 审批消费批 Task 4：session/status 补队合流——mergeRestoredApprovals 把
+ * 重启恢复行并入 approvals（去重键 toolCallId 一级优先：wire 恰三字段
+ * toolCallId/toolName/argSummary，spec 设计期「toolName+argsDigest」占位
+ * 无 argsDigest 不可用）；流收尾（active=false）后的 tool-update 仍维护
+ * 队列（恢复行决议链的出队收口——applyRemoteChunk 其余处理维持 active 门）。
  */
+import type { RestoredApprovalItem } from "@tianshu/protocol";
 import type { ChatStreamChunk } from "@tianshu/protocol";
 
 export interface RemoteToolState {
@@ -88,6 +94,36 @@ function dequeueApproval(
   return approvals.filter((a) => a.toolCallId !== toolCallId);
 }
 
+/**
+ * status 补队合流（审批消费批 Task 4）：session/status 拉回的重启恢复行
+ * 并入 approvals 队尾（chunk 队列在前——活流挂起优先展示）；去重键
+ * toolCallId（wire 三字段无 argsDigest，toolName+argsDigest 二级键不可用
+ * ——实况裁定，协议 SessionStatusResult 单源）。在场跳过不双计、不覆盖
+ * 摘要（chunk 源 argSummary 更新鲜）；幂等纯函数——同一清单重复合流零变化。
+ * 调用方（stream.store）在 loadHistory 定稿后补拉（活流两源不重叠，纯防御）。
+ */
+export function mergeRestoredApprovals(
+  state: RemoteStreamState,
+  rows: RestoredApprovalItem[],
+): RemoteStreamState {
+  if (rows.length === 0) return state;
+  const appended: RemoteApproval[] = [];
+  for (const row of rows) {
+    const exists =
+      appended.some((a) => a.toolCallId === row.toolCallId) ||
+      state.approvals.some((a) => a.toolCallId === row.toolCallId);
+    if (!exists) {
+      appended.push({
+        toolCallId: row.toolCallId,
+        toolName: row.toolName,
+        argSummary: row.argSummary,
+      });
+    }
+  }
+  if (appended.length === 0) return state;
+  return { ...state, approvals: [...state.approvals, ...appended] };
+}
+
 /** 单 chunk 归并（幂等纯函数；finish 后再到的迟到 chunk 忽略） */
 export function applyRemoteChunk(
   state: RemoteStreamState,
@@ -101,7 +137,19 @@ export function applyRemoteChunk(
       if (!state.active) return state;
       return { ...state, thinking: state.thinking + chunk.text };
     case "tool-update": {
-      if (!state.active) return state;
+      // 审批消费批 Task 4：队列维护面无视 active 门——流收尾后（恢复行
+      // 已补队在列）决议链的 tool-update（running/denied/终态）同样出队；
+      // awaiting-approval 重发不误出。其余处理维持 active 门
+      if (!state.active) {
+        const approvals = dequeueApproval(
+          state.approvals,
+          chunk.toolCallId,
+          chunk.state,
+        );
+        return approvals.length === state.approvals.length
+          ? state
+          : { ...state, approvals };
+      }
       const tools = { ...state.tools };
       const order = [...state.toolOrder];
       if (!tools[chunk.toolCallId]) {

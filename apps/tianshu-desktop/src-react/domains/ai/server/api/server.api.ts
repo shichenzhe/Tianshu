@@ -20,6 +20,7 @@ import type {
   SessionPolishParams,
   SessionPolishResult,
   SessionReadResult,
+  SessionStatusResult,
   SessionUsageBreakdown,
   ToolRequestPayload,
 } from "@tianshu/protocol";
@@ -593,6 +594,21 @@ export default class ServerApi {
     return requestRemote<SessionReadResult>(
       "server:sessionRead",
       { sessionId, messageId },
+      connId,
+    );
+  }
+
+  /** 会话待审清单（审批消费批 Task 4）：session/status 透传——重启恢复的
+   *  挂起审批行（SessionStatusResult，wire 恰三字段 toolCallId/toolName/
+   *  argSummary；活流挂起由 chunk 推送，两源不重叠），决议走既有
+   *  approveSession。老被控端无此端点按接口不存在 404——调用方降级空清单 */
+  static async sessionStatus(
+    sessionId: number,
+    connId: string,
+  ): Promise<SessionStatusResult> {
+    return requestRemote<SessionStatusResult>(
+      "server:sessionStatus",
+      { sessionId },
       connId,
     );
   }

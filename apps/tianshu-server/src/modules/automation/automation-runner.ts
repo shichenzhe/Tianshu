@@ -48,10 +48,18 @@ import { runChatStream } from '../../core/chat-runner.service';
 import { normalizeWorkspacePath } from '../../core/tools/workspace-path';
 import {
   classifyError,
+  // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 2）：生效上下文
+  // 窗口四层兜底（chat-runner :1604 同款 alias 导入——baseline 预算输入）
+  effectiveContextWindow as effectiveContextWindowOf,
   isRememberedPermission,
+  modelFamilyKey,
   modelSupportsTools,
   recordLlmCall,
   recordToolCall,
+  // B4 批 Task 2 接线（automation parity 批 Task 2，chat-runner 同款
+  // import 面——发送前基线计数与响应后 usage 配对样本）
+  recordUsageSample,
+  requestBaselineTokens,
   serializeBlocks,
 } from '@tianshu/core';
 import type { MessageBlock } from '@tianshu/protocol';
@@ -268,6 +276,15 @@ export async function executeTask(
     const projectPrompt = projectRow?.systemPrompt?.trim() || undefined;
     runId = (await createRunningRun(task, opts, now)).id;
     sessionId = await createSession(task);
+    // 上下文窗口（chat 面 effectiveContextWindow 同款四层链——model 行 >
+    // 内置目录 > provider 级 > 全局兜底；server Provider 表无 contextWindow
+    // 列，provider 层恒缺席——chat-runner :1604 同款 null 传参。baseline
+    // 预算输入，automation 单轮几乎不触发截断）
+    const contextWindow = effectiveContextWindowOf(
+      modelRow.modelId,
+      modelRow.contextWindow,
+      null,
+    );
     return await streamAndRecord(task, opts, {
       runId,
       sessionId,
@@ -277,6 +294,7 @@ export async function executeTask(
       apiKey: providerRow.apiKey,
       extraHeaders: providerRow.extraHeaders,
       modelSdkId: modelRow.modelId,
+      contextWindow,
       workspacePath: workspace.directoryPath?.trim()
         ? normalizeWorkspacePath(workspace.directoryPath)
         : undefined,
@@ -377,6 +395,9 @@ interface StreamContext {
   apiKey: string | null;
   extraHeaders: string | null;
   modelSdkId: string;
+  /** 生效上下文窗口（四层链，executeTask 算定）——baseline 预算输入
+   * （server Provider 表无 contextWindow 列，provider 层恒 null） */
+  contextWindow: number;
   workspacePath?: string;
   workspaceId: number;
   /** 项目指令（trim 后非空；子系统 E），作 buildSystemPrompt base */
@@ -433,6 +454,43 @@ async function streamAndRecord(
       `模型 ${ctx.modelSdkId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
     );
   }
+  // B4 批 Task 2 接线前挂（automation parity 批 Task 2，chat-runner
+  // streamAndPersist 同款装配形态）：system/tools/history 三件单次装配双
+  // 消费——同时喂 requestBaselineTokens 与 runChatStream（基线与实际
+  // payload 同源同值）
+  const system = buildSystemPrompt(ctx.projectPrompt, skills);
+  const history = [
+    {
+      role: 'user' as const,
+      blocks: serializeBlocks([{ type: 'text', text: userText }]),
+    },
+  ];
+  const toolDefs = supportsTools
+    ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
+    : [];
+  // B4 批 Task 5（I-2 路由）：calibration 只影响 keptMessages 截断选择
+  //（与 runChatStream calibrationModel 同值——比率影响「留哪些」，baseline
+  // 求和恒原始口径，EMA 配对契约不变）
+  const calibrationModel = {
+    providerType: ctx.providerType,
+    modelName: ctx.modelSdkId,
+  };
+  // B4 批 Task 2（automation parity 批 Task 2，chat-runner :1156-1173 已审
+  // 形态 mirror）：发送前对同一 payload 的原始基线计数（未乘校准比率——
+  // 回灌已校准数会令 EMA 自指收敛到 1，token-count.recordUsageSample
+  // 契约 baseline 侧）。anthropic 族瘦身豁免同口径（cacheControl 在座时
+  // 引擎实际回喂跳过旧轮工具输出瘦身，baseline 与 payload 不错位）；
+  // maxTokens 缺省不传（automation 无此配置面——chat 面 merged.maxTokens
+  // 为 assistant 层合并产物，本面 params 只消费 temperature，core 按兜底
+  // 预留计）
+  const { baseline: calibrationBaseline } = requestBaselineTokens({
+    system,
+    toolDefinitions: toolDefs,
+    history,
+    contextWindow: ctx.contextWindow,
+    skipForCache: ctx.providerType === 'anthropic',
+    calibration: calibrationModel,
+  });
   const result = await runChatStream({
     // T3-3 换栈：模型构造收口 createChatModel（采样参数随构造注入）
     model: createChatModel(
@@ -445,13 +503,8 @@ async function streamAndRecord(
       ctx.modelSdkId,
       { temperature: task.temperature ?? undefined },
     ),
-    system: buildSystemPrompt(ctx.projectPrompt, skills),
-    history: [
-      {
-        role: 'user',
-        blocks: serializeBlocks([{ type: 'text', text: userText }]),
-      },
-    ],
+    system,
+    history,
     params: { temperature: task.temperature ?? undefined },
     // Anthropic 前缀缓存断点（B4 批 Task 4 mirror 补装，卫生批 T1——
     // chat-runner 装配面同形态同位置，严格 provider.type 门控——
@@ -466,13 +519,8 @@ async function streamAndRecord(
     // 校准模型引用（B4 批 Task 5 I-2 路由，卫生批 T1——chat-runner 装配面
     // 同形态）：截断预算/预留计数乘该族 EMA 比率（3 样本前恒 1 = 现状；
     // 同输入同截断不被破坏），缺席 = 原始基线口径——本面恒传族引用
-    calibrationModel: {
-      providerType: ctx.providerType,
-      modelName: ctx.modelSdkId,
-    },
-    toolDefinitions: supportsTools
-      ? await collectTools(ctx.workspacePath, skills, opts.disabledTools)
-      : [],
+    calibrationModel,
+    toolDefinitions: toolDefs,
     agent: {
       sessionId: ctx.sessionId,
       workspacePath: ctx.workspacePath,
@@ -520,9 +568,23 @@ async function streamAndRecord(
   // 路径解析出两份名义 MessageBlock 身份，tsc 判等而 typed-lint 误报
 
   const usage = extractUsage(result.blocks);
-  // 监控埋点（MO 批；mirror 同位）：automation prompt 任务 usage 提取后
-  // fire-and-forget（recordLlmCall 自吞错）
   if (usage) {
+    // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 2，chat-runner
+    // :1284-1300 已审形态 mirror）：usage 回读校准样本——baseline =
+    // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**
+    // input + cacheRead + cacheCreation（缓存命中时裸 input 系统性偏小，
+    // 直接除会拉低比率——token-count.recordUsageSample 契约）；错误轮
+    // usage 块缺席自然不进（chat 面同款），automation 无 fallback 故无
+    // fallbackUsed 排除面
+    recordUsageSample(
+      modelFamilyKey(ctx.providerType, ctx.modelSdkId),
+      calibrationBaseline,
+      usage.promptTokens +
+        (usage.cacheReadTokens ?? 0) +
+        (usage.cacheCreationTokens ?? 0),
+    );
+    // 监控埋点（MO 批；mirror 同位）：automation prompt 任务落库时提取
+    // （recordLlmCall 自吞错）。B4 批 Task 5：缓存计量两列透传
     void recordLlmCall(graphExecutorRuntime().db, {
       userId: task.userId ?? undefined,
       scene: 'automation',
@@ -530,6 +592,10 @@ async function streamAndRecord(
       sessionId: ctx.sessionId,
       inputTokens: usage.promptTokens,
       outputTokens: usage.completionTokens,
+      // 缓存计量两列（B4 批 Task 5，chat-runner :1299 同款——可选字段
+      // 缺席不落 null）
+      cacheReadTokens: usage.cacheReadTokens,
+      cacheCreationTokens: usage.cacheCreationTokens,
       durationMs: Date.now() - ctx.startedAt,
     });
   }

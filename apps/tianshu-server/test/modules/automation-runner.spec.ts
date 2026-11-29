@@ -11,8 +11,16 @@
 // 唯一 IO 缝）；gate 锚选项断言用 mocked runChatStream 收口（desktop 锚
 // 同款），cache/calibration 锚用 call-through spy（真实引擎照常执行）。
 import { Logger } from '@nestjs/common';
-import { clearCatalogOverlay, registerCatalogOverlay } from '@tianshu/core';
+import {
+  calibrationRatio,
+  clearCatalogOverlay,
+  modelFamilyKey,
+  recordUsageSample,
+  registerCatalogOverlay,
+  resetTokenCountingForTests,
+} from '@tianshu/core';
 import { ScriptedChatModel } from '../helpers/scripted-chat-model';
+import type { StepScript } from '../helpers/scripted-chat-model';
 
 jest.mock('src/core/provider/model-factory', () => ({
   createChatModel: jest.fn(),
@@ -43,8 +51,63 @@ const INTERVAL_5MIN = JSON.stringify({
 /** 纯聊天成功结果（mocked runChatStream 收口——gate 锚不进真引擎） */
 const MOCK_RESULT = { blocks: [{ type: 'text', text: 'ok' }] };
 
+/** 测试库（两 describe 各自建各自清理——beforeAll/afterAll describe 自治） */
+let db: TestDb;
+
+/** fixture：provider+model+workspace+task 四行（按族/模型 sdk id 覆写；
+ * workspace.directoryPath 非空 → collectTools 全量注入分支。序号后缀防
+ * 同 (userId,name) 唯一约束跨用例撞行——同名族多锚共用） */
+let seedSeq = 0;
+async function seedFixture(
+  providerType: string,
+  modelSdkId: string,
+  overrides: Record<string, unknown> = {},
+) {
+  const seq = ++seedSeq;
+  const provider = await db.prisma.provider.create({
+    data: {
+      name: `p-${providerType}-${modelSdkId}-${seq}`,
+      type: providerType,
+      baseUrl: 'http://localhost:9',
+      apiKey: 'k',
+      userId: 1,
+    },
+  });
+  const modelRow = await db.prisma.model.create({
+    data: { providerId: provider.id, modelId: modelSdkId },
+  });
+  const ws = await db.prisma.workspace.create({
+    data: {
+      name: `ws-${providerType}-${modelSdkId}-${seq}`,
+      directoryPath: '/ws-probe',
+      userId: 1,
+    },
+  });
+  return db.prisma.automationTask.create({
+    data: {
+      name: 't',
+      prompt: '试跑',
+      workspaceId: ws.id,
+      modelId: modelRow.id,
+      scheduleJson: INTERVAL_5MIN,
+      scheduleText: '每 5 分钟',
+      missedPolicy: 'skip',
+      accessMode: 'default',
+      enabled: true,
+      status: 'active',
+      targetKind: 'prompt',
+      userId: 1,
+      ...overrides,
+    },
+  });
+}
+
+/** scripted 假模型注入（runner 的 createChatModel 消费面） */
+function useModel(model: ScriptedChatModel): void {
+  createChatModelMock.mockImplementation(() => model);
+}
+
 describe('server automation prompt 面三缺口收口（卫生批 T1）', () => {
-  let db: TestDb;
   let runSpy: jest.SpyInstance;
   let warnSpy: jest.SpyInstance;
 
@@ -77,56 +140,6 @@ describe('server automation prompt 面三缺口收口（卫生批 T1）', () => 
     jest.restoreAllMocks();
     clearCatalogOverlay();
   });
-
-  /** fixture：provider+model+workspace+task 四行（按族/模型 sdk id 覆写；
-   * workspace.directoryPath 非空 → collectTools 全量注入分支） */
-  async function seedFixture(
-    providerType: string,
-    modelSdkId: string,
-    overrides: Record<string, unknown> = {},
-  ) {
-    const provider = await db.prisma.provider.create({
-      data: {
-        name: `p-${providerType}-${modelSdkId}`,
-        type: providerType,
-        baseUrl: 'http://localhost:9',
-        apiKey: 'k',
-        userId: 1,
-      },
-    });
-    const modelRow = await db.prisma.model.create({
-      data: { providerId: provider.id, modelId: modelSdkId },
-    });
-    const ws = await db.prisma.workspace.create({
-      data: {
-        name: `ws-${providerType}-${modelSdkId}`,
-        directoryPath: '/ws-probe',
-        userId: 1,
-      },
-    });
-    return db.prisma.automationTask.create({
-      data: {
-        name: 't',
-        prompt: '试跑',
-        workspaceId: ws.id,
-        modelId: modelRow.id,
-        scheduleJson: INTERVAL_5MIN,
-        scheduleText: '每 5 分钟',
-        missedPolicy: 'skip',
-        accessMode: 'default',
-        enabled: true,
-        status: 'active',
-        targetKind: 'prompt',
-        userId: 1,
-        ...overrides,
-      },
-    });
-  }
-
-  /** scripted 假模型注入（runner 的 createChatModel 消费面） */
-  function useModel(model: ScriptedChatModel): void {
-    createChatModelMock.mockImplementation(() => model);
-  }
 
   /** 选项边界捕获（call-through spy 的 mock.calls 类型化读出） */
   function runOpts(): ChatStreamOptions | undefined {
@@ -315,3 +328,116 @@ describe('extractUsage 缓存列提取（automation parity 批 Task 1 成对锚�
     ).toBeUndefined();
   });
 });
+
+// automation parity 批 Task 2（2026-11-30）：server automation prompt 面
+// 后两子面补齐（chat-runner.service streamAndPersist 已审形态 mirror）——
+// ①校准配对回写锚（recordUsageSample：key=modelFamilyKey(providerType,
+// modelSdkId)、baseline>0 原始口径、actual=uncached 总和——EMA clamp 可辨
+// 构造，desktop automation-runner.test ③ 同款）；②recordLlmCall 缓存计量
+// 两列透传锚（usage 块 → llmCallEvent 行）；③非 anthropic 现状锚
+// （cacheControl/calibrationModel 已在座——既有 ③④ 锚不回归即覆盖）。
+describe('server automation 校准回写与缓存计量（automation parity 批 Task 2）', () => {
+  const FAMILY_KEY = modelFamilyKey('openai-compatible', 'gpt-test');
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    installGraphExecutorRuntime({
+      db: db.prisma,
+      // prompt 分支不触 run 落库原语（graph 分流专用）——最小 stub 即可
+      runs: {
+        createRun: jest.fn(),
+        finishRun: jest.fn(),
+      },
+    });
+  }, 120_000);
+
+  afterAll(async () => {
+    resetGraphExecutorRuntime();
+    await db.cleanup();
+  });
+
+  beforeEach(() => {
+    createChatModelMock.mockReset();
+    // EMA 表复位（校准接线面必须从干净态观测样本写入；编码缓存随复位
+    // 回退 len/2 口径——基线仍恒正，desktop B4 T2 段同款前置）
+    resetTokenCountingForTests();
+  });
+
+  /** 可辨性 usage 构造（desktop automation-runner.test ③ 同款）：裸
+   * input 10 除以有界 baseline（单轮 system+tools+一 turn）≤ 0.3 → 越
+   * clamp 下界 EMA 0.79；uncached 总和 10+1e6 恒越上界 3 → EMA 1.6——
+   * 「裸 input」与「总和」两口径结果可辨 */
+  const CACHE_USAGE_SCRIPT: StepScript = {
+    steps: [{ kind: 'text', delta: '答' }],
+    usage: { input: 10, output: 5, cacheRead: 1_000_000, cacheCreation: 0 },
+  };
+
+  it('① 校准配对回写：baseline>0 原始口径 + actual=uncached 总和（EMA 1.6 可辨）', async () => {
+    // 预置 3 样本使比率激活于 1（第 4 样本起 EMA 可观测移动）
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    const task = await seedFixture('openai-compatible', 'gpt-test');
+    useModel(new ScriptedChatModel([CACHE_USAGE_SCRIPT]));
+    const outcome = await executeTask(task, {
+      triggerType: 'manual',
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(outcome).toBe('success');
+    // actual=10+1e6 → 样本比率恒越 clamp 上界 3 → EMA 1×0.7+3×0.3=1.6；
+    // 若 actual 误用裸 input=10（比率≤0.3 → EMA 0.79）或 baseline 非正
+    // （样本被拒收比率保持 1）均不成立——配对契约与 baseline>0 同时钉住
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
+  }, 15000);
+
+  it('② recordLlmCall 缓存计量两列透传（usage 块 → llmCallEvent 行）', async () => {
+    const task = await seedFixture('openai-compatible', 'gpt-test');
+    useModel(new ScriptedChatModel([CACHE_USAGE_SCRIPT]));
+    const outcome = await executeTask(task, {
+      triggerType: 'manual',
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(outcome).toBe('success');
+    // recordLlmCall fire-and-forget（void 不 await）：轮询等行落库
+    //（chat-cache-usage.spec 同款轮询形态）
+    const sessionId = await ctxSessionIdOf(task);
+    let row: {
+      inputTokens: number;
+      outputTokens: number;
+      cacheReadTokens: number | null;
+      cacheCreationTokens: number | null;
+    } | null = null;
+    for (let i = 0; i < 200 && !row; i++) {
+      row = await db.prisma.llmCallEvent.findFirst({
+        where: { sessionId },
+        orderBy: { id: 'desc' },
+      });
+      if (!row) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    expect(row).toMatchObject({
+      scene: 'automation',
+      modelId: task.modelId,
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 1_000_000,
+      cacheCreationTokens: 0,
+    });
+  }, 30000);
+});
+
+/** 会话 id 读出（fire-and-forget 埋点行的 where 锚——executeTask 内建会话） */
+async function ctxSessionIdOf(task: { id: number }): Promise<number> {
+  const latest = await db.prisma.sessionRecord.findFirst({
+    where: { automationTaskId: task.id },
+    orderBy: { id: 'desc' },
+  });
+  if (!latest) {
+    throw new Error(`task ${task.id} session not found`);
+  }
+  return latest.id;
+}

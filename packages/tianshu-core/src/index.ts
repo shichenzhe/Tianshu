@@ -25,8 +25,9 @@ export * from "./monitor-stats";
 // exportTrace 通道与 server automation/exportTrace 端点同源消费
 export * from "./otel-export";
 // C2 批 Task 5（trace 粒度 2026-11-29）：runNodes 展示侧步骤直挂纯函数——
-// 两事件表批查行按 T4 切界归属规则挂 graphRunNode 行（groupByInstance
-// 复用单源）；desktop orchestration:runNodes 与 server automation/runNodes
+// 两事件表批查行按 T4 切界归属规则挂 graphRunNode 行（segmentNodeEvents
+// 切界单源直用；纯工具节点零 llm 锚才退化 groupByInstance 兜底）；
+// desktop orchestration:runNodes 与 server automation/runNodes
 // 同源消费
 export * from "./node-step-rows";
 export * from "./workspace-files-scan";

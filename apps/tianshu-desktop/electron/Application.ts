@@ -54,6 +54,7 @@ import {
 import { installSandboxRunner } from "./domains/security/sandbox/runner";
 import { installFileGate, makeFileDecider } from "./domains/security/file-gate";
 import { tianshuRoot, fileHistoryDir, appDataHome } from "./commons/paths";
+import { sweepStaleTraces } from "./commons/traces-cleanup";
 import { FileHistoryService } from "./domains/security/file-history";
 import FileWriteIpc from "./domains/ai/file-window/file-write-ipc";
 import { isPathGrantedSync } from "./domains/ai/file-window/granted-paths";
@@ -162,6 +163,17 @@ export default class Application {
     void ensureMonitorTables()
       .then(() => ensureEventStatMaintenance())
       .catch((e) => console.error("埋点/监控事件表维护失败:", e));
+    // traces/ 90 天保留期清扫（卫生批 Task 4）：exportTrace 落盘的
+    // {runId}.json 按文件 mtime 过期删——循事件表 90 天裁剪先例
+    // （ensureEventStatMaintenance）同构落文件面；fire-and-forget
+    // 失败仅日志不阻塞启动（sweepStaleTempStorageStates 同语义）
+    void sweepStaleTraces()
+      .then((count) => {
+        if (count > 0) {
+          Log.info(`traces 启动清扫：${count} 个过期 trace 导出已删除`);
+        }
+      })
+      .catch((e) => Log.error("traces 清扫失败", e));
     void ensureGraphRunNodeTable()
       .then(() => cleanupGraphRunSessions())
       .catch((e) => console.error("图运行节点表/存量会话清理失败:", e));

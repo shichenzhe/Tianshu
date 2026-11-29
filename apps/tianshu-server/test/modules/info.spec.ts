@@ -103,7 +103,9 @@ describe('InfoController (e2e)', () => {
       // 增 files（远程文件三端点，spec 2026-10-20 §3.1）；library 批增
       // library（资料库十七端点管理面，spec 2026-10-26）；MO 批增
       // monitor（用量统计只读聚合面，spec 2026-10-27）；RA 批增
-      // runSessions（运行伴随会话，spec 2026-11-16）
+      // runSessions（运行伴随会话，spec 2026-11-16）；一线团队批增
+      // team + uitest 四期二线批增 caseLibrary（2026-11-28）；uitest 四期
+      // 四线批增 teamVault（团队凭据 vault/*，2026-11-29）
       expect(body.data.capabilities).toEqual([
         'chat',
         'provider',
@@ -112,6 +114,9 @@ describe('InfoController (e2e)', () => {
         'files',
         'library',
         'monitor',
+        'team',
+        'caseLibrary',
+        'teamVault',
       ]);
       // UD-T1：ui-drive 为桌面被控端专属能力（DESKTOP_CAPABILITIES），无头
       // 端不报——防协议包常量扩充后 capability 泄漏回归（ui/* 三端点本端

@@ -5,9 +5,12 @@
  *
  * - 执行语义（runOnce）：getCase → parseSteps（快照内容坏上抛，不落行，
  *   照桌面 replayCase 先例）→ 凭据（credentialRef 有则 VaultService.get
- *   解封注入 storageState；解封/JSON 校验失败匿名降级照跑不阻断，明文
- *   只在内存流转不入日志/台账/错误响应——R91/Review Focus 4）→ chromium
- *   launch（browser-supply 解析：env > cached > downloaded > channel）→
+ *   解封注入 storageState；解封/JSON 校验失败**硬失败不落行上抛**——评审
+ *   I1：无人值守匿名降级把基建故障伪装成登录墙测试失败污染团队回归台账；
+ *   明文只在内存流转不入日志/台账/错误响应——R91/Review Focus 4）→
+ *   chromium launch（browser-supply 解析：env > cached > downloaded >
+ *   channel；downloaded/channel 降级档记 warn 带实际路径/channel——评审
+ *   I2/桌面 T6 review 点名项：视觉基线绑定浏览器，静默漂移污染比对）→
  *   makePlaywrightDriver → core runTestSteps（视觉上下文：基线
  *   uitest/baselines/<centralCaseId>/step-<n>.png、diff/截图落
  *   uitest/runs/<runId>/，数据根 uitest/ 子树按 centralId 键控——R90）→
@@ -47,6 +50,7 @@ import type {
   VisualContext,
 } from '@tianshu/core';
 import { isSsrfHost } from 'src/core/tools/ssrf-hosts';
+import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { CentralCaseService } from './central-case.service';
 import {
   resolveBrowserSupply,
@@ -54,7 +58,7 @@ import {
   type BrowserResolution,
 } from './uitest-browser-supply';
 import { UitestRunRepository } from './uitest-run.repository';
-import { VaultService } from './vault.service';
+import { VaultService, VaultKeyMismatchError } from './vault.service';
 
 /** 执行请求（R100：caseRun=manual 单跑；调度批成员=schedule 带批跑关联） */
 export interface ExecuteRequest {
@@ -287,10 +291,22 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     const kase = await this.centralCases.getCase(req.centralCaseId);
     // 2) 步骤快照解析（内容坏上抛不落行——照桌面 replayCase 先例）
     const steps = parseSteps(kase.stepsJson);
-    // 3) 凭据解封（明文只在内存；失败匿名降级照跑不阻断）
+    // 3) 凭据解封（明文只在内存；失败硬失败不落行——评审 I1）
     const storageState = await this.resolveCredential(kase.credential?.ref);
-    // 4) 浏览器会话（锁获取面：env/解析链供给 + storageState 注入）
+    // 4) 浏览器会话（锁获取面：env/解析链供给 + storageState 注入）。
+    //    降级档 warn（评审 I2/桌面 T6 review 点名项）：视觉基线绑定浏览器，
+    //    downloaded（首用下载）与 channel（系统浏览器降级）都记 warn 带实际
+    //    路径/channel；env/cached 首选档静默不刷屏
     const resolution = await this.deps.resolveBinary();
+    if (resolution.source === 'channel') {
+      this.logger.warn(
+        `uitest chromium 不可用（首启下载失败或本地未装），已降级系统浏览器 channel=${resolution.channel}——视觉基线绑定浏览器，降级漂移或污染比对`,
+      );
+    } else if (resolution.source === 'downloaded') {
+      this.logger.warn(
+        `uitest chromium 首用下载完成（cached 未命中），本次以下载二进制执行 binary=${resolution.executablePath}`,
+      );
+    }
     const session = await this.deps.launch({
       ...(resolution.executablePath
         ? { executablePath: resolution.executablePath }
@@ -371,9 +387,13 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
   /**
    * 凭据解封（R91 明文不出进程）：credentialRef 有则 vault.get 取当前版
    * 明文并 JSON 健全校验（playwright storageState 形态），串透传 launch
-   * 喂 context；失败（缺失/软删/钥不匹配/非合法 JSON）→ 匿名降级照跑
-   * 不阻断（照桌面 resolveStorageState 语义）——告警只带 ref 与类别，
-   * 不带原因原文（JSON.parse 报错文本自带输入片段，透传即回显明文）。
+   * 喂 context。失败（缺失/软删/钥不匹配/非合法 JSON）→ **硬失败不落
+   * run 行上抛**（评审 I1：无人值守宿主匿名降级把基建故障伪装成登录墙
+   * 测试失败污染团队回归台账——与「中心用例不存在」同一上抛面，批语义
+   * 全缺硬停判定消费同一异常面）。告警/异常文案只带类别（VaultKeyMismatch
+   * → 密钥不匹配；BusinessException → 凭据不存在或已删除；其余 → 解封
+   * 失败）与 ref，不带原因原文（JSON.parse 报错文本自带输入片段，透传即
+   * 回显明文）。
    */
   private async resolveCredential(
     ref: string | null | undefined,
@@ -381,13 +401,21 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     if (!ref) return undefined;
     try {
       const { plaintext } = await this.vault.get(ref);
-      JSON.parse(plaintext); // 健全校验：非合法 JSON 同样走匿名降级
+      JSON.parse(plaintext); // 健全校验：非合法 JSON 同样硬失败
       return plaintext;
-    } catch {
+    } catch (cause) {
+      const kind =
+        cause instanceof VaultKeyMismatchError
+          ? '密钥不匹配，凭据需重录'
+          : cause instanceof BusinessException
+            ? '凭据不存在或已删除'
+            : '解封失败';
       this.logger.warn(
-        `uitest 凭据解封失败（credentialRef=${ref}），本次 run 匿名照跑`,
+        `uitest 凭据不可用（credentialRef=${ref}，${kind}），run 不落行中止`,
       );
-      return undefined;
+      throw new Error(
+        `uitest 凭据不可用（credentialRef=${ref}，${kind}），run 不落行中止`,
+      );
     }
   }
 

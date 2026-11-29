@@ -4,10 +4,11 @@
 // R97）/FIFO 串行（前 run 收尾后下个 run 才进 getCase）+ queueDepth 观测/
 // enqueue 同任务 in-flight 去重（含排队中；跨 triggerType 不互斥）/凭据注入
 // （vault.get 被调 + storageState 入 launch；日志/台账/错误路径无明文——
-// Review Focus 4；解封失败匿名降级照跑）/视觉三态（first-run 捕获=passed+
-// 基线落盘按 centralId 键控；size mismatch=failed；截图失败=step error 且基
-// 线不写——Review Focus 2）/中心用例不存在不落行上抛/onModuleInit
-// failStaleRunning 启动扫行（"进程重启中断"）。fake page 替身照
+// Review Focus 4；解封失败硬失败不落行上抛+类别标注——评审 I1）/视觉三态
+// （first-run 捕获=passed+基线落盘按 centralId 键控；size mismatch=failed；
+// 截图失败=step error 且基线不写——Review Focus 2）/降级路径 warn 日志
+// （channel 降级/首用下载记 warn——评审 I2）/中心用例不存在不落行上抛/
+// onModuleInit failStaleRunning 启动扫行（"进程重启中断"）。fake page 替身照
 // @tianshu/core runner.test.ts / playwright-driver.test.ts 先例（结构化 mock，
 // 不起真浏览器——真浏览器面留 T5 E2E）；browser-supply 解析链（env 命中/
 // cached 真实 fs 命中/下载失败降级 channel）随文件尾 describe 钉住。
@@ -29,8 +30,10 @@ import { UitestExecutorService } from 'src/modules/team/uitest-executor.service'
 import {
   resolveBrowserSupply,
   type BrowserLaunchOptions,
+  type BrowserResolution,
 } from 'src/modules/team/uitest-browser-supply';
 import type { VaultService } from 'src/modules/team/vault.service';
+import { VaultKeyMismatchError } from 'src/modules/team/vault.service';
 import type { PlaywrightPageLike } from '@tianshu/core';
 import { createTestDb, type TestDb } from '../support/test-db';
 
@@ -108,7 +111,8 @@ function makeMockPage(behavior: PageBehavior) {
 
 type MockPageBundle = ReturnType<typeof makeMockPage>;
 
-/** 轮询等待（真实 timers，队列循环/异步收尾无 fake-timer 干扰） */
+/** 轮询等待（真实 timers，队列循环/异步收尾无 fake-timer 干扰；25ms 节拍
+ *  防 DB 断言轮询对引擎的突发压力） */
 async function waitFor(
   assertion: () => boolean | Promise<boolean>,
   timeoutMs = 3000,
@@ -117,7 +121,7 @@ async function waitFor(
   for (;;) {
     if (await assertion()) return;
     if (Date.now() - start > timeoutMs) throw new Error('waitFor 超时');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await new Promise((resolve) => setTimeout(resolve, 25));
   }
 }
 
@@ -221,13 +225,15 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
   }
 
   /** 装配执行器（launch/resolveBinary 走 fake；vaultGet 可按用例覆写）。
-   *  overrides.launch 缺省=即时开 fake 会话并记录。 */
+   *  overrides.launch 缺省=即时开 fake 会话并记录；resolveBinaryImpl
+   *  缺省=cached 档（executor 不触真供给链）。 */
   function buildService(
     overrides: {
       launch?: (
         opts: BrowserLaunchOptions,
       ) => Promise<{ page: PlaywrightPageLike; close(): Promise<void> }>;
       vaultGetImpl?: jest.Mock;
+      resolveBinaryImpl?: () => Promise<BrowserResolution>;
     } = {},
   ): UitestExecutorService {
     launchCalls = [];
@@ -250,11 +256,13 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       });
     vault = { get: vaultGet } as unknown as VaultService;
     return new UitestExecutorService(repo, centralCases, vault, dataRoot, {
-      resolveBinary: async () => ({
-        executablePath: '/fake/chrome',
-        channel: null,
-        source: 'cached',
-      }),
+      resolveBinary:
+        overrides.resolveBinaryImpl ??
+        (async () => ({
+          executablePath: '/fake/chrome',
+          channel: null,
+          source: 'cached',
+        })),
       launch,
     });
   }
@@ -400,7 +408,8 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
         return { page: mock.page, close };
       },
     });
-    // 事件序表（经真实服务透传记录）
+    // 事件序表（经真实服务透传记录；事件先记后委托——引擎瞬态不打断
+    // 事件面；runId→caseId 由 createRun 捕获映射，spy 内零 DB 读）
     const events: string[] = [];
     const origGetCase = centralCases.getCase.bind(centralCases);
     const getCaseSpy = jest
@@ -409,12 +418,19 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
         events.push(`getCase:${id}`);
         return origGetCase(id);
       });
+    const runCaseById = new Map<string, string>();
+    const origCreate = repo.createRun.bind(repo);
+    jest.spyOn(repo, 'createRun').mockImplementation(async (input) => {
+      const created = await origCreate(input);
+      runCaseById.set(created.id, input.centralCaseId);
+      events.push(`createRun:${input.centralCaseId}`);
+      return created;
+    });
     const origFinish = repo.finishRun.bind(repo);
     const finishSpy = jest
       .spyOn(repo, 'finishRun')
       .mockImplementation(async (id, result) => {
-        const row = await db.prisma.testRun.findUnique({ where: { id } });
-        events.push(`finishRun:${row?.centralCaseId}`);
+        events.push(`finishRun:${runCaseById.get(id) ?? id}`);
         return origFinish(id, result);
       });
 
@@ -562,14 +578,77 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(allText).not.toContain('cookies');
   });
 
-  it('凭据解封失败匿名降级：launch 无 storageState，run 照常 passed', async () => {
+  it('凭据解封失败硬失败（评审 I1）：不落行+上抛+类别标注；VaultKeyMismatch 与其他错误分档', async () => {
     const caseId = await insertCase({
       credentialId: 'cred-ref-missing',
       stepsJson: happyStepsJson(),
     });
+    // 档一：密钥不匹配（VaultKeyMismatchError）→ 类别入文案
     service = buildService({
       vaultGetImpl: jest.fn(async () => {
-        throw new Error('团队密钥不匹配，凭据需重录');
+        throw new VaultKeyMismatchError();
+      }),
+    });
+    const logMessages: string[] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, m).mockImplementation(function (
+        ...args: unknown[]
+      ) {
+        logMessages.push(args.map((a) => String(a)).join(' '));
+        return undefined;
+      });
+    }
+    const createSpy = jest.spyOn(repo, 'createRun');
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/凭据不可用.*密钥不匹配/);
+    expect(createSpy).not.toHaveBeenCalled();
+    expect(launchCalls).toHaveLength(0); // 硬失败在 launch 前（不触供给/浏览器）
+    expect(await repo.listRuns(caseId)).toEqual([]); // 不落行
+    expect(logMessages.join('\n')).toContain('凭据不可用');
+
+    // 档二：其他错误（内部原因原文）→ 类别「解封失败」，原文不透传
+    // （错误文案/日志只带类别+ref——JSON.parse/解密报错文本可能自带输入
+    // 片段，透传即回显凭据内容）
+    logMessages.length = 0;
+    const service2 = buildService({
+      vaultGetImpl: jest.fn(async () => {
+        throw new Error('内部解密细节泄露风险片段');
+      }),
+    });
+    await expect(
+      service2.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/凭据不可用.*解封失败/);
+    // 错误文案与日志只有类别+ref——原因原文（伪造的内部细节）不透传
+    expect(logMessages.join('\n')).not.toContain('内部解密细节泄露风险片段');
+    service2.onModuleDestroy();
+  });
+
+  it('降级路径 warn 日志（评审 I2）：channel 降级带 channel 名、首用下载带二进制路径；首选档静默', async () => {
+    const caseId = await insertCase();
+    const logMessages: string[] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, m).mockImplementation(function (
+        ...args: unknown[]
+      ) {
+        logMessages.push(args.map((a) => String(a)).join(' '));
+        return undefined;
+      });
+    }
+    // channel 降级档：warn 含实际 channel
+    service = buildService({
+      resolveBinaryImpl: async () => ({
+        executablePath: null,
+        channel: 'msedge',
+        source: 'channel',
       }),
     });
     await service.runOnce({
@@ -577,11 +656,36 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       triggeredByMemberId: 'member-1',
       triggerType: 'manual',
     });
-    expect(launchCalls[0].storageState).toBeUndefined();
-    const rows = await db.prisma.testRun.findMany({
-      where: { centralCaseId: caseId },
+    expect(logMessages.join('\n')).toContain('channel=msedge');
+
+    // downloaded 档：warn 含二进制路径
+    logMessages.length = 0;
+    const service2 = buildService({
+      resolveBinaryImpl: async () => ({
+        executablePath: '/opt/dl/chromium-1234/chrome',
+        channel: null,
+        source: 'downloaded',
+      }),
     });
-    expect(rows[0]).toMatchObject({ status: 'passed' });
+    await service2.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(logMessages.join('\n')).toContain('chromium-1234');
+    service2.onModuleDestroy();
+
+    // 首选档（cached）：静默——无降级/下载 warn
+    logMessages.length = 0;
+    const service3 = buildService(); // 缺省 cached fake
+    await service3.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(logMessages.join('\n')).not.toContain('降级');
+    expect(logMessages.join('\n')).not.toContain('首用下载');
+    service3.onModuleDestroy();
   });
 
   // —— 视觉三态 ——

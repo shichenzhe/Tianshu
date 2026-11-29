@@ -8,11 +8,18 @@
 // 未知 id 404 真状态码（编排层判「中心已删」）/ CAPABILITIES 含 caseLibrary
 // （protocol 单源三上报点自动生效）。真装配照 team-controller.spec harness
 // （真实守卫链 + 拦截器 + 过滤器 + 临时库）。
+// 四期四线团队凭据 vault（spec 2026-11-29）Task 2 扩：publish 带
+// credentialRef → 中心行 credentialId 落值；get/list 出参 credential 元数据
+// 块（R83 对齐链数据源——ref/version/lastRefreshedAt）；悬空引用 credential
+// =null 不炸 get；update credentialRef 置 null 解除关联、挂新 ref 随写更新
+// （凭据引用是当前行属性不进版本快照）。
 import { INestApplication } from '@nestjs/common';
 import * as http from 'node:http';
+import { randomUUID } from 'node:crypto';
 import request from 'supertest';
 import { CAPABILITIES } from '@tianshu/protocol';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { VaultService } from 'src/modules/team/vault.service';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
@@ -28,6 +35,7 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
   // 身份夹具（claim/join 用例捕获）：owner 任意删、member 甲乙对写冲突面
   let ownerAk = '';
   let jiaAk = '';
+  let jiaMemberId = '';
   let yiAk = '';
   const JIA_NAME = '成员甲';
 
@@ -82,6 +90,7 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         JIA_NAME,
       )
     ).ak;
+    jiaMemberId = (await svc.resolveByAk(jiaAk))!.memberId;
     yiAk = (
       await svc.joinByInvite(
         (await svc.createInviteCode({})).inviteCode,
@@ -422,6 +431,135 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .expect(200);
       expect(envelope.body.success).toBe(false);
       expect(envelope.body.code).toBe('4040');
+    });
+  });
+
+  describe('凭据引用面（四期四线团队凭据 vault——credentialRef 挂接/元数据透出）', () => {
+    it('publish 带 credentialRef → 中心行 credentialId 落值（audit 不变走 casePublish）', async () => {
+      const vault = app.get(VaultService);
+      const cred = await vault.upload(
+        { name: '引用面凭据甲', plaintext: 'ref-secret-1' },
+        { memberId: jiaMemberId, role: 'member' },
+      );
+      const created = await publishCase(jiaAk, '携带凭据用例', {
+        credentialRef: cred.id,
+      });
+      const row = await db.prisma.centralTestCase.findUnique({
+        where: { id: created.id },
+      });
+      expect(row!.credentialId).toBe(cred.id);
+      // 版本快照不含凭据引用（R79——当前行属性不进快照）
+      const snap = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: created.id, version: 1 },
+      });
+      expect('credentialId' in (snap as object)).toBe(false);
+    });
+
+    it('get/list 出参 credential 元数据块（ref/version/lastRefreshedAt——R83 对齐链数据源）', async () => {
+      const vault = app.get(VaultService);
+      const cred = await vault.upload(
+        { name: '引用面凭据乙', plaintext: 'ref-secret-2' },
+        { memberId: jiaMemberId, role: 'member' },
+      );
+      const caseId = (
+        await publishCase(jiaAk, '元数据透出用例', { credentialRef: cred.id })
+      ).id;
+      const got = await request(server)
+        .get('/case-library/get')
+        .query({ id: caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(got.body.data.credential).toEqual({
+        ref: cred.id,
+        version: 1,
+        lastRefreshedAt: expect.any(String),
+      });
+      // 凭据追版后 version 前进（当前版对齐判定面）
+      await vault.upload(
+        { name: '引用面凭据乙', plaintext: 'ref-secret-3' },
+        { memberId: jiaMemberId, role: 'member' },
+      );
+      const after = await request(server)
+        .get('/case-library/get')
+        .query({ id: caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(after.body.data.credential).toMatchObject({ version: 2 });
+      // list 同附元数据块（列表面——R83 同步对齐数据源）
+      const list = await request(server)
+        .get('/case-library/list')
+        .set(asMember(yiAk))
+        .expect(200);
+      const listed = (list.body.data as Array<Record<string, unknown>>).find(
+        (r) => r.id === caseId,
+      );
+      expect(listed!.credential).toMatchObject({ ref: cred.id, version: 2 });
+    });
+
+    it('悬空引用（凭据行不存在）→ credential=null 不炸 get', async () => {
+      const caseId = (await publishCase(jiaAk, '悬空引用用例')).id;
+      await db.prisma.centralTestCase.update({
+        where: { id: caseId },
+        data: { credentialId: randomUUID() },
+      });
+      const got = await request(server)
+        .get('/case-library/get')
+        .query({ id: caseId })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(got.body.data.credential).toBeNull();
+    });
+
+    it('update credentialRef 置 null → 解除关联；挂新 ref → 行内引用随写更新（不进版本快照）', async () => {
+      const vault = app.get(VaultService);
+      const credA = await vault.upload(
+        { name: '引用面凭据丙', plaintext: 'ref-a' },
+        { memberId: jiaMemberId, role: 'member' },
+      );
+      const credB = await vault.upload(
+        { name: '引用面凭据丁', plaintext: 'ref-b' },
+        { memberId: jiaMemberId, role: 'member' },
+      );
+      const caseId = (
+        await publishCase(jiaAk, '引用切换用例', { credentialRef: credA.id })
+      ).id;
+      // 挂新 ref（写面直接更新当前行引用）
+      const switchRes = await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({
+          id: caseId,
+          expectedVersion: 1,
+          patch: { credentialRef: credB.id },
+        })
+        .expect(200);
+      expect(switchRes.body.data).toEqual({ version: 2 });
+      const rowB = await db.prisma.centralTestCase.findUnique({
+        where: { id: caseId },
+      });
+      expect(rowB!.credentialId).toBe(credB.id);
+      // 置 null → 解除关联
+      const unlinkRes = await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({
+          id: caseId,
+          expectedVersion: 2,
+          patch: { credentialRef: null },
+        })
+        .expect(200);
+      expect(unlinkRes.body.data).toEqual({ version: 3 });
+      const rowN = await db.prisma.centralTestCase.findUnique({
+        where: { id: caseId },
+      });
+      expect(rowN!.credentialId).toBeNull();
+      // 快照链不动凭据引用：versions 三版，每版均无 credentialId 键
+      const snapshots = await db.prisma.centralTestCaseVersion.findMany({
+        where: { caseId },
+      });
+      for (const snap of snapshots) {
+        expect('credentialId' in (snap as object)).toBe(false);
+      }
     });
   });
 

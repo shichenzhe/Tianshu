@@ -211,7 +211,9 @@ export interface GraphChangedPayload {
  * revoke/rename 写径），控制端据此渲染团队管理面；uitest 四期二线
  * 中心用例库批（2026-11-28）增 caseLibrary——中心共享用例库
  * case-library/* 通道全集（发布/拉取/团队 CRUD/版本回滚/软租约），
- * 控制端据此渲染用例库页「团队」tab */
+ * 控制端据此渲染用例库页「团队」tab；uitest 四期四线团队凭据 vault 批
+ * （2026-11-29）增 teamVault——团队凭据 vault/* 通道全集（元数据五直通
+ * + blob 二编排直调），控制端据此渲染凭据管理区（R76） */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -230,6 +232,11 @@ export const CAPABILITIES = [
   // （R61–R71）——发布/拉取/团队 CRUD（乐观锁）/版本回滚/软租约，三上报
   // 点 [...] 单源自动携带
   "caseLibrary",
+  // uitest 四期四线团队凭据 vault 批（2026-11-29）：vault/* 通道全集
+  // （R74–R85）——元数据五直通（list/rollback/restore/delete/rename）+
+  // blob 二服务端点（upload/get——desktop 仅主进程编排 transport 直调，
+  // R77/R82），三上报点 [...] 单源自动携带
+  "teamVault",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
@@ -614,6 +621,22 @@ export const ENDPOINTS = {
     lease: "case-library/lease",
     leaseHeartbeat: "case-library/lease/heartbeat",
     leaseRelease: "case-library/lease/release",
+  },
+  // uitest 四期四线团队凭据 vault 批（2026-11-29 T2）：vault/* 七段（无头
+  // 端专属团队凭据库——桌面被控面无此概念不实现不报；控制端 T3 wire 消费，
+  // 键漂移编译期红）。路径以 tianshu-server vault.controller 实际路由为准；
+  // GET 读面二段（list/get）+ 写面 POST 五段。upload/get 为 blob 面服务
+  // 端点（R77/R82）——desktop 仅主进程编排 transport 直调，不注册渲染层
+  // 通道（T3 wire 反断言钉）；delete=软删（restore 恢复），键名照
+  // ENDPOINTS.caseLibrary.delete 先例（service 面 softDelete）
+  vault: {
+    list: "vault/list",
+    upload: "vault/upload",
+    get: "vault/get",
+    rollback: "vault/rollback",
+    restore: "vault/restore",
+    delete: "vault/delete",
+    rename: "vault/rename",
   },
 } as const;
 

@@ -8,6 +8,7 @@ import {
   CentralCaseForbiddenError,
   type MemberActor,
 } from './central-case.service';
+import { REMOVED_MEMBER_NAME, fetchDisplayNameMap } from './member-display';
 import { TeamMemberService } from './team-member.service';
 import { getTeamMasterKey } from './vault-key';
 
@@ -16,10 +17,6 @@ const STALE_AFTER_MS = 14 * 24 * 60 * 60 * 1000;
 
 /** 版本保留上限（R80）：追加后只留最新 5 版，deleteMany 截最旧 */
 const KEEP_VERSIONS = 5;
-
-/** displayName 兜底：成员硬删（R55）后用例行仍存 memberId（central-case
- *  同款常量——名字无从取回时列表不破相） */
-const REMOVED_MEMBER_NAME = '（已移除成员）';
 
 /**
  * seal/open AAD 字段单点真相（desktop uitest-storage-state CREDENTIAL_FIELD
@@ -211,7 +208,7 @@ export class VaultService {
       bucket.push(v);
       byCred.set(v.credentialId, bucket);
     }
-    const names = await this.displayNameMap([
+    const names = await fetchDisplayNameMap(this.prisma, [
       ...creds.flatMap((c) => [c.createdByMemberId, c.lastModifiedByMemberId]),
       ...versions.map((v) => v.modifiedByMemberId),
     ]);
@@ -243,8 +240,10 @@ export class VaultService {
 
   /** 版本回滚（R80）：以目标版密文原样为新版追加（不解封——密文拷贝，
    *  换钥后旧版仍可回滚成新版、读时才暴露解封失败）；目标版不存在（含
-   *  被截）拒 NOT_FOUND；不动 lastRefreshedAt（新鲜度=登录态录制时间，
-   *  回滚旧内容不虚新鲜，R78）；追版后截版维持上限。 */
+   *  被截）拒 NOT_FOUND；**软删行拒回滚**（恢复面不设回滚入口——T1 评审
+   *  裁定③，引导先 restore，回滚即追版会令软删态下版本链前进）；不动
+   *  lastRefreshedAt（新鲜度=登录态录制时间，回滚旧内容不虚标新鲜，R78）；
+   *  追版后截版维持上限。 */
   async rollback(
     id: string,
     targetVersion: number,
@@ -254,6 +253,7 @@ export class VaultService {
     const version = await this.prisma.$transaction(async (tx) => {
       const current = await tx.teamCredential.findUnique({ where: { id } });
       if (!current) throw this.notFound();
+      if (current.deletedAt) throw this.notFound(); // 软删行拒（引导先 restore）
       const target = await tx.teamCredentialVersion.findFirst({
         where: { credentialId: id, version: targetVersion },
       });
@@ -382,19 +382,6 @@ export class VaultService {
         '无权操作该凭据（仅创建者本人或 owner）',
       );
     }
-  }
-
-  /** displayName 批量取回（一次 where id in 防 N+1）；重复/空 memberId 收敛 */
-  private async displayNameMap(
-    memberIds: string[],
-  ): Promise<Map<string, string>> {
-    const unique = [...new Set(memberIds.filter(Boolean))];
-    if (unique.length === 0) return new Map();
-    const rows = await this.prisma.teamMember.findMany({
-      where: { id: { in: unique } },
-      select: { id: true, displayName: true },
-    });
-    return new Map(rows.map((r) => [r.id, r.displayName]));
   }
 
   private notFound(): BusinessException {

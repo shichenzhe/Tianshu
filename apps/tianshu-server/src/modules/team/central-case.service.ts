@@ -3,18 +3,25 @@ import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
+import { REMOVED_MEMBER_NAME, fetchDisplayNameMap } from './member-display';
 import { TeamMemberService } from './team-member.service';
 
 /** 软锁租约 TTL（R63）：90s 心跳续期、惰性过期——无定时器，读写路径按
  *  editingSince 与 now 比对判定（heartbeatLease 以条件更新兜同语义） */
 const LEASE_TTL_MS = 90_000;
 
-/** displayName 兜底：成员硬删（R55）后用例行仍存 memberId——名字无从取回时
- *  的显示面（审计链 detail 里另有旧名可溯，此处仅为列表不破相） */
-const REMOVED_MEMBER_NAME = '（已移除成员）';
+/** 团队凭据元数据块（四期四线 R83 对齐链 wire 数据源——T3 拉取/同步编排
+ *  据此做版本比对与 vaultGet 决策；ref=TeamCredential.id） */
+export interface CaseCredentialMeta {
+  ref: string;
+  version: number;
+  lastRefreshedAt: Date;
+}
 
 /** 用例摘要（列表/详情公共形状）：createdBy/lastModifiedBy 为 displayName
- *  （经 TeamMember 表批量取回）；editing 仅租约有效（90s 惰性判定）时非 null */
+ *  （经 TeamMember 表批量取回）；editing 仅租约有效（90s 惰性判定）时非 null；
+ *  credential 无关联/引用悬空（凭据行不存在）恒 null（不炸读面）——软删
+ *  凭据行照常透出（对齐链 vaultGet 404 分支据此走「跳过保留」路径，R83） */
 export interface CentralCaseSummary {
   id: string;
   name: string;
@@ -26,6 +33,7 @@ export interface CentralCaseSummary {
   lastModifiedBy: string;
   lastModifiedAt: Date;
   editing: { displayName: string; since: Date } | null;
+  credential: CaseCredentialMeta | null;
 }
 
 /** 乐观锁冲突（通道层 T2 映射 409 body {version, lastModifiedBy}）：携现值
@@ -60,13 +68,17 @@ export type CreateCaseAuditAction = 'casePublish' | 'caseCreate';
 
 /**
  * 中心共享用例库域服务（四期二线 spec 2026-11-28，Task 1 纯逻辑层——通道/
- * capability 归 T2）。乐观锁=version 条件更新恰一行（updateMany where 带卫
+ * capability 归 T2；四期四线团队凭据 vault 扩：createCase/updateCase 挂
+ * credentialRef 当前引用 + getCase/listCases 透出 credential 元数据块 R79/
+ * R83——引用是当前行属性不进版本快照）。乐观锁=version 条件更新恰一行
+ * （updateMany where 带卫
  * 条件，joinByInvite 原子扣减先例），count=0 查现值抛 VersionConflictError
  * 按 displayName 归因；主写径（建行/升版+快照、删行+版本级联）事务一体；
  * 审计经 TeamMemberService.logAction（通道层同源白名单入活动流 R60）；
  * 软锁租约三操作走裸 UPDATE 条件语句（R50 touchLastSeen 先例——防 @updatedAt
  * 连带，guard 全部编码在 WHERE 里竞态安全）。displayName 经 TeamMember 表
- * 批量取回（一次 where id in，防 N+1）。业务错误一律 BusinessException。
+ * 批量取回（一次 where id in，防 N+1，member-display 单源）。业务错误一律
+ * BusinessException。
  */
 @Injectable()
 export class CentralCaseService {
@@ -76,8 +88,9 @@ export class CentralCaseService {
   ) {}
 
   /** 建中心用例（casePublish 发布流/caseCreate 团队区新建同用）：主行
-   *  version=1 + 首版快照同事务；审计按通道指定动作落行（detail 记
-   *  caseId+version）。 */
+   *  version=1 + 首版快照同事务；credentialRef 为团队凭据引用挂当前行
+   *  （R79——凭据引用是当前行属性**不进版本快照**）；审计按通道指定动作
+   *  落行（detail 记 caseId+version）。 */
   async createCase(
     input: {
       name: string;
@@ -85,6 +98,7 @@ export class CentralCaseService {
       description?: string | null;
       stepsJson: string;
       tagsJson?: string | null;
+      credentialRef?: string | null;
     },
     by: MemberActor,
     auditAction: CreateCaseAuditAction = 'casePublish',
@@ -98,6 +112,7 @@ export class CentralCaseService {
           description: input.description ?? null,
           stepsJson: input.stepsJson,
           tagsJson: input.tagsJson ?? null,
+          credentialId: input.credentialRef ?? null,
           version: 1,
           createdByMemberId: by.memberId,
           lastModifiedByMemberId: by.memberId,
@@ -129,7 +144,8 @@ export class CentralCaseService {
    *  VersionConflictError（currentVersion+displayName 归因，版本链不虚增、
    *  败者不落快照不落审计）；成功=version+1+合并后内容新快照+审计。patch
    *  缺省字段不连带；description/tagsJson 显式 null 即清空（Prisma undefined
-   *  语义=不动）。 */
+   *  语义=不动）；credentialRef 显式 null 解除凭据关联、字符串挂新引用
+   *  （R79——快照逻辑不动 credentialId，回滚/历史版本不携带凭据引用）。 */
   async updateCase(
     id: string,
     expectedVersion: number,
@@ -139,6 +155,7 @@ export class CentralCaseService {
       description?: string | null;
       stepsJson?: string;
       tagsJson?: string | null;
+      credentialRef?: string | null;
     },
     by: MemberActor,
   ): Promise<{ version: number }> {
@@ -157,6 +174,9 @@ export class CentralCaseService {
           }),
           ...(patch.stepsJson !== undefined && { stepsJson: patch.stepsJson }),
           ...(patch.tagsJson !== undefined && { tagsJson: patch.tagsJson }),
+          ...(patch.credentialRef !== undefined && {
+            credentialId: patch.credentialRef,
+          }),
           version: bumped,
           lastModifiedByMemberId: by.memberId,
           lastModifiedAt: now,
@@ -186,17 +206,19 @@ export class CentralCaseService {
     return { version };
   }
 
-  /** 详情全量（casePull 拉取/caseGet 的 server 面）：摘要 + stepsJson。 */
+  /** 详情全量（casePull 拉取/caseGet 的 server 面）：摘要 + stepsJson +
+   *  credential 元数据块（R83 对齐链数据源）。 */
   async getCase(
     id: string,
   ): Promise<CentralCaseSummary & { stepsJson: string }> {
     const row = await this.prisma.centralTestCase.findUnique({ where: { id } });
     if (!row) throw this.notFound();
-    const names = await this.displayNameMap([
+    const names = await fetchDisplayNameMap(this.prisma, [
       row.createdByMemberId,
       row.lastModifiedByMemberId,
       ...(row.editingMemberId ? [row.editingMemberId] : []),
     ]);
+    const credMeta = await this.credentialMetaMap([row.credentialId]);
     return {
       id: row.id,
       name: row.name,
@@ -210,21 +232,29 @@ export class CentralCaseService {
         names.get(row.lastModifiedByMemberId) ?? REMOVED_MEMBER_NAME,
       lastModifiedAt: row.lastModifiedAt,
       editing: this.leaseView(row, names),
+      credential: row.credentialId
+        ? (credMeta.get(row.credentialId) ?? null)
+        : null,
     };
   }
 
   /** 列表（lastModifiedAt 倒序，索引即序）：不含 stepsJson（列表面瘦身），
-   *  editing 惰性判定同 getCase。 */
+   *  editing 惰性判定同 getCase；credential 元数据批量取回（R83 同步对齐
+   *  数据源）。 */
   async listCases(): Promise<CentralCaseSummary[]> {
     const rows = await this.prisma.centralTestCase.findMany({
       orderBy: { lastModifiedAt: 'desc' },
     });
-    const names = await this.displayNameMap(
+    const names = await fetchDisplayNameMap(
+      this.prisma,
       rows.flatMap((row) => [
         row.createdByMemberId,
         row.lastModifiedByMemberId,
         ...(row.editingMemberId ? [row.editingMemberId] : []),
       ]),
+    );
+    const credMeta = await this.credentialMetaMap(
+      rows.map((row) => row.credentialId),
     );
     return rows.map((row) => ({
       id: row.id,
@@ -238,6 +268,9 @@ export class CentralCaseService {
         names.get(row.lastModifiedByMemberId) ?? REMOVED_MEMBER_NAME,
       lastModifiedAt: row.lastModifiedAt,
       editing: this.leaseView(row, names),
+      credential: row.credentialId
+        ? (credMeta.get(row.credentialId) ?? null)
+        : null,
     }));
   }
 
@@ -282,7 +315,8 @@ export class CentralCaseService {
       where: { caseId: id },
       orderBy: { version: 'desc' },
     });
-    const names = await this.displayNameMap(
+    const names = await fetchDisplayNameMap(
+      this.prisma,
       versions.map((v) => v.modifiedByMemberId),
     );
     return versions.map((v) => ({
@@ -430,17 +464,25 @@ export class CentralCaseService {
     };
   }
 
-  /** displayName 批量取回（一次 where id in 防 N+1）；重复/空 memberId 收敛 */
-  private async displayNameMap(
-    memberIds: string[],
-  ): Promise<Map<string, string>> {
-    const unique = [...new Set(memberIds.filter(Boolean))];
+  /** 团队凭据元数据批量取回（四期四线 R83）：一次 where id in 防引用行
+   *  N+1；行存在即透出当前版（**软删行照常透出**——对齐链 vaultGet 404
+   *  分支据此走「跳过保留」路径，R83/R80）；悬空/无引用 → map 无键 →
+   *  读面 credential=null（引用悬空不炸 get）。 */
+  private async credentialMetaMap(
+    ids: Array<string | null>,
+  ): Promise<Map<string, CaseCredentialMeta>> {
+    const unique = [...new Set(ids.filter((id): id is string => !!id))];
     if (unique.length === 0) return new Map();
-    const rows = await this.prisma.teamMember.findMany({
+    const rows = await this.prisma.teamCredential.findMany({
       where: { id: { in: unique } },
-      select: { id: true, displayName: true },
+      select: { id: true, version: true, lastRefreshedAt: true },
     });
-    return new Map(rows.map((r) => [r.id, r.displayName]));
+    return new Map(
+      rows.map((r) => [
+        r.id,
+        { ref: r.id, version: r.version, lastRefreshedAt: r.lastRefreshedAt },
+      ]),
+    );
   }
 
   /** 单成员 displayName（409 归因面） */

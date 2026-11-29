@@ -50,6 +50,11 @@ const SENSITIVE_VALUE_KEYS = new Set([
   'newpassword',
   'confirmpassword',
   'passwordhash',
+  // 四期四线团队凭据 vault（spec 2026-11-29，R81）：vault/upload 请求体
+  // plaintext 与 vault/get 包装响应 data.plaintext 为登录态 blob 明文——
+  // 「明文不落按日轮转日志」不变量（clienttoken/aksecret 先例同款镜像，
+  // 请求体与响应体双面递归打码覆盖）
+  'plaintext',
 ]);
 /** 敏感值打码占位符（url/query 面共用口径已抽 url-sanitize.util） */
 /** 递归打码深度上限（防畸形深嵌套；超出层原样保留） */

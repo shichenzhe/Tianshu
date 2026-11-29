@@ -40,8 +40,10 @@ import {
 
 /** 发布/新建入参（R61/R62 载荷面）：stepsJson 非空 JSON 文本；description/
  *  tagsJson 可缺省（@IsOptional 对 null 同样放行——update patch 显式 null
- *  即清空的语义在 service，发布面 null 与缺省等价）。凭据/登录态字段永不
- *  出现在本 DTO（R62/R73：发布载荷恰五字段，拒发前置在桌面编排层）。 */
+ *  即清空的语义在 service，发布面 null 与缺省等价）。credentialRef 为四期
+ *  四线解禁面（R79）：团队凭据 vault 引用挂中心行——desktop 编排在上传
+ *  blob 后随发布载荷携带（载荷顺序 vaultUpload→publish，明文不经本通道），
+ *  缺省/null=不挂。 */
 export class CaseUpsertDto {
   @ApiProperty({ description: '用例名（非空）' })
   @IsString()
@@ -70,10 +72,19 @@ export class CaseUpsertDto {
   @IsOptional()
   @IsString()
   tagsJson?: string | null;
+
+  @ApiProperty({
+    description: '团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  credentialRef?: string | null;
 }
 
 /** 局部更新 patch（缺省字段不连带；description/tagsJson 显式 null 即清空
- *  ——service 的 Prisma undefined 语义=不动该列） */
+ *  ——service 的 Prisma undefined 语义=不动该列；credentialRef 显式 null
+ *  解除凭据关联，字符串挂新引用——引用是当前行属性不进版本快照） */
 export class CasePatchDto {
   @IsOptional()
   @IsString()
@@ -94,6 +105,10 @@ export class CasePatchDto {
   @IsOptional()
   @IsString()
   tagsJson?: string | null;
+
+  @IsOptional()
+  @IsString()
+  credentialRef?: string | null;
 }
 
 /** 更新入参（乐观锁）：expectedVersion 为写者所持现值版本——不匹配 409
@@ -261,6 +276,16 @@ export class CaseLibraryController {
             since: { type: 'string', format: 'date-time' },
           },
         },
+        credential: {
+          type: 'object',
+          nullable: true,
+          description: '团队凭据元数据（无关联/悬空 null——R83 对齐链）',
+          properties: {
+            ref: { type: 'string', format: 'uuid' },
+            version: { type: 'number' },
+            lastRefreshedAt: { type: 'string', format: 'date-time' },
+          },
+        },
       },
     },
   })
@@ -296,6 +321,16 @@ export class CaseLibraryController {
         properties: {
           displayName: { type: 'string' },
           since: { type: 'string', format: 'date-time' },
+        },
+      },
+      credential: {
+        type: 'object',
+        nullable: true,
+        description: '团队凭据元数据（无关联/悬空 null——R83 对齐链）',
+        properties: {
+          ref: { type: 'string', format: 'uuid' },
+          version: { type: 'number' },
+          lastRefreshedAt: { type: 'string', format: 'date-time' },
         },
       },
     },

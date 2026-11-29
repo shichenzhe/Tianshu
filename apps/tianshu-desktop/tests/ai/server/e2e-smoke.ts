@@ -18,6 +18,16 @@
  *   （旧 expectedVersion 409 / 正确 expectedVersion 成功→内容还原+版本链
  *   3,2,1）→ 软租约占用者可见（非排他不抢占）→ 删除后 get 404；复用
  *   ①② 成员装配（owner 签第二张邀请码让成员 B 入队）
+ * - ⑤ 团队凭据 vault 全链（uitest 四期四线批 T5）：成员 A（②的
+ *   e2e-member）vault/upload 密封上传 v1 → case-library/publish 携
+ *   credentialRef（R62/R79 解禁面）→ B get（credential 元数据块在）→
+ *   B vault/get 解封回读明文 → A 同名追版 v2 → B get 元数据 version
+ *   前进（R83 对齐「version 变化→vaultGet 刷新」触发锚）→ A 软删（创建
+ *   者本人）→ B get 凭据块仍在（软删行照常透出——跳过保留数据源）+ B
+ *   vault/get HTTP 404（desktop 对齐链 alignTeamCredential 恰按此分支
+ *   走「跳过保留」，R83）→ 审计行集恰 vaultUpload×2/vaultPull×2/
+ *   vaultDelete 且 detail 无 plaintext + 请求日志 url/掩码体锚在而 blob
+ *   明文全文不出现（R81 钉测）；/info capabilities 携 teamVault（R76）
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -368,6 +378,105 @@ async function waitForRow(
   }
 }
 
+/** vault 审计行集聚合读（⑤ R81 钉测）：按 credentialId 锚全量取行，行集
+ *  恰期望动作多重集才放行（服务层 upload/delete 的审计 await 落行后响应、
+ *  vaultPull 由控制器 get 端点 await 补记——轮询窗只兜库写锁短促占用，
+ *  waitForRow 单行版同源）。返回行集供明文泄漏断言。 */
+async function waitForVaultAuditRows(
+  label: string,
+  dbPath: string,
+  credentialId: string,
+  expectedActions: string[],
+): Promise<Array<{ action: string; detail: unknown }>> {
+  const deadline = Date.now() + AUDIT_POLL_MS;
+  let lastRows: Array<{ action: string; detail: unknown }> = [];
+  for (;;) {
+    try {
+      const db = new DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const rows = db
+          .prepare(
+            "SELECT action, detail FROM MemberActionLog WHERE detail LIKE ? ORDER BY createdAt",
+          )
+          .all(`%credentialId=${credentialId}%`) as Array<{
+          action: string;
+          detail: unknown;
+        }>;
+        const got = rows
+          .map((r) => r.action)
+          .sort()
+          .join(",");
+        const expected = [...expectedActions].sort().join(",");
+        if (got === expected) return rows;
+        lastRows = rows;
+      } finally {
+        db.close();
+      }
+    } catch {
+      /* 库写锁短促占用——轮询窗重试 */
+    }
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `期望审计行集 [${[...expectedActions].sort().join(",")}] 实为 ${JSON.stringify(lastRows)}`,
+      );
+    }
+    await delay(200);
+  }
+}
+
+/** 请求日志面钉测（⑤ R81）：winston DailyRotateFile 落 SERVER_DIR/logs
+ *  （config.yml log.dir 相对 cwd=SERVER_DIR；文件名 tianshu-server-info/
+ *  error.log.<date>，zippedArchive 旧日 .gz 不读）。先等 vault 请求锚行落盘
+ *  （GET url 携 id + 掩码体 `"plaintext":"***"`——证明本链路请求/响应日志行
+ *  已 flush），再全量拼接断言 blob 明文标记全文不出现。 */
+async function waitForLogPin(
+  label: string,
+  credentialId: string,
+  marker: string,
+): Promise<number> {
+  const logsDir = path.join(SERVER_DIR, "logs");
+  const readLogs = (): string => {
+    if (!fs.existsSync(logsDir)) return "";
+    return fs
+      .readdirSync(logsDir)
+      .filter(
+        (f) =>
+          /^tianshu-server-(info|error)\.log/.test(f) && !f.endsWith(".gz"),
+      )
+      .map((f) => fs.readFileSync(path.join(logsDir, f), "utf8"))
+      .join("\n");
+  };
+  const deadline = Date.now() + AUDIT_POLL_MS;
+  let content: string;
+  for (;;) {
+    content = readLogs();
+    if (
+      content.includes(`vault/get?id=${credentialId}`) &&
+      content.includes('"plaintext":"***"')
+    ) {
+      break;
+    }
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `${AUDIT_POLL_MS}ms 内请求日志未出现 vault 锚（url=vault/get?id=${credentialId} + 掩码体）——flush 未达或落点漂移`,
+      );
+    }
+    await delay(200);
+  }
+  if (content.includes(marker)) {
+    fail(
+      label,
+      `请求日志出现 blob 明文标记（R81 失守）：…${content.slice(
+        Math.max(0, content.indexOf(marker) - 80),
+        content.indexOf(marker) + 80,
+      )}…`,
+    );
+  }
+  return content.length;
+}
+
 /** 乐观锁败者 409 断言（R63/R71 wire 契约）：TeamStatusFilter 直出真实
  *  状态码 + body 恰三键 {success:false, version, lastModifiedBy}——update
  *  败者与 rollback 竞态败者共用（version=现值、lastModifiedBy=最近修改人
@@ -399,8 +508,9 @@ function assertConflict409(
   }
 }
 
-/** case-library/get 详情全量（含 stepsJson；lastModifiedAt/editing.since
- *  JSON 序列化为 ISO 字符串） */
+/** case-library/get 详情全量（含 stepsJson；lastModifiedAt/editing.since/
+ *  credential.lastRefreshedAt JSON 序列化为 ISO 字符串；credential 为四期
+ *  四线凭据元数据块——R83 对齐链 wire 数据源） */
 interface CentralCaseDetail {
   id: string;
   name: string;
@@ -413,6 +523,11 @@ interface CentralCaseDetail {
   lastModifiedBy: string;
   lastModifiedAt: string;
   editing: { displayName: string; since: string } | null;
+  credential: {
+    ref: string;
+    version: number;
+    lastRefreshedAt: string;
+  } | null;
 }
 
 /** 团队鉴权三链路（直连/中继两链路共用断言面——中继链路的成员身份走
@@ -431,6 +546,10 @@ interface CentralCaseDetail {
  *     update 双写（同 expectedVersion）恰一胜 409 → rollback（旧
  *     expectedVersion 409 / 正确 expectedVersion 成功）→ 软租约占用者
  *     可见 → 删除后 get 404
+ *  ⑤ 团队凭据 vault 全链（uitest 四期四线批 T5）：A 上传 v1 → 发布携带
+ *     credentialRef → B get 凭据块在 → B vault/get 解封回读 → A 追版 v2
+ *     → B get version 前进 → A 软删 → B get 凭据块仍在 + B vault/get 404
+ *     → 审计行集/请求日志无 plaintext（R81 钉测）；capabilities 含 teamVault
  */
 async function runTeamChains(
   label: string,
@@ -1012,6 +1131,204 @@ async function runTeamChains(
   pass(
     `${label} ④ 软租约与删除`,
     "A 租→B get 可见→B 再租回 occupant（非排他不抢占）→A 释→不可见；A 删自建 → B get HTTP 404",
+  );
+
+  // —— ⑤ 团队凭据 vault 全链（uitest 四期四线批 T5）：成员 A（②的
+  //    e2e-member）上传 → 发布携带 → B 元数据块 → B 解封回读 → 追版 →
+  //    元数据 version 前进 → 软删 → 404 分支 → 审计/日志无 plaintext
+
+  // capabilities 携 teamVault（R76 门控数据源——CAPABILITIES 单源三上报点
+  // 自动携带；无 AK 静态 token 面即可读）
+  const infoV = await control.request("GET", "info");
+  const infoVData = (infoV.body as Envelope).data as
+    { capabilities?: string[] } | undefined;
+  if (infoV.status !== 200 || !infoVData?.capabilities?.includes("teamVault")) {
+    fail(
+      `${label} ⑤ /info capabilities`,
+      `期望 capabilities 含 teamVault，实为 HTTP ${infoV.status} ${JSON.stringify(infoV.body).slice(0, 200)}`,
+    );
+  }
+  // blob 明文钉测标记（每次链路唯一——日志/审计面全文检索锚；R81）
+  const vaultMarker = `e2e-vault-${Date.now().toString(36)}-${Math.random()
+    .toString(36)
+    .slice(2, 8)}`;
+  const plaintextV1 = `{"cookies":{"session":"${vaultMarker}-v1"}}`;
+  const plaintextV2 = `{"cookies":{"session":"${vaultMarker}-v2"}}`;
+
+  // A vault/upload v1（blob 面服务端点——desktop 编排 vaultUploadFromLocal
+  // 的远端侧，R77/R82；明文仅内存流转，R81）
+  const vaultName = "e2e-团队凭据";
+  const uploaded = (await call(
+    memberRequest,
+    `${label} ⑤ A vault/upload v1`,
+    "vault/upload",
+    { name: vaultName, plaintext: plaintextV1 },
+  )) as { id: string; version: number; restored: boolean };
+  if (!uploaded?.id || uploaded.version !== 1 || uploaded.restored !== false) {
+    fail(
+      `${label} ⑤ A vault/upload v1`,
+      `期望 {id,version:1,restored:false}，实为 ${JSON.stringify(uploaded).slice(0, 200)}`,
+    );
+  }
+  const credId = uploaded.id;
+
+  // A 发布携带凭据（R62/R79 解禁面）：载荷六字段（基础五 + credentialRef）
+  // ——desktop 编排顺序 vaultUpload→publish 的 wire 实证
+  const credCaseName = "e2e-凭据用例";
+  const publishedWithCred = (await call(
+    memberRequest,
+    `${label} ⑤ A 发布携带凭据`,
+    "case-library/publish",
+    {
+      name: credCaseName,
+      baseUrl: "https://e2e.example.com",
+      description: "e2e 携带凭据",
+      stepsJson: JSON.stringify([
+        { type: "goto", url: "https://e2e.example.com/app" },
+      ]),
+      tagsJson: JSON.stringify(["e2e"]),
+      credentialRef: credId,
+    },
+  )) as { id: string; version: number };
+  if (!publishedWithCred?.id || publishedWithCred.version !== 1) {
+    fail(
+      `${label} ⑤ A 发布携带凭据`,
+      `期望 {id,version:1}，实为 ${JSON.stringify(publishedWithCred).slice(0, 200)}`,
+    );
+  }
+  const credCaseId = publishedWithCred.id;
+  // case get 详情闭包（凭据元数据块断言两用）
+  const pullCredCase = (): Promise<CentralCaseDetail> =>
+    call(
+      memberBRequest,
+      `${label} ⑤ B get 凭据块`,
+      `case-library/get?id=${encodeURIComponent(credCaseId)}`,
+      undefined,
+      "GET",
+    ) as Promise<CentralCaseDetail>;
+
+  // B get（=pull 源）：凭据元数据块在（ref/version——R83 对齐链数据源）
+  const credCaseV1 = await pullCredCase();
+  if (
+    credCaseV1.credential?.ref !== credId ||
+    credCaseV1.credential.version !== 1
+  ) {
+    fail(
+      `${label} ⑤ B get 凭据块`,
+      `期望 credential={ref:${credId.slice(0, 8)}…,version:1}，实为 ${JSON.stringify(credCaseV1.credential).slice(0, 200)}`,
+    );
+  }
+
+  // B vault/get 解封回读：明文可得（团队钥密封→解封往返；vaultPull 审计）
+  const pulledV1 = (await call(
+    memberBRequest,
+    `${label} ⑤ B vault/get v1`,
+    `vault/get?id=${encodeURIComponent(credId)}`,
+    undefined,
+    "GET",
+  )) as { plaintext: string; version: number; lastRefreshedAt: string };
+  if (pulledV1.plaintext !== plaintextV1 || pulledV1.version !== 1) {
+    fail(
+      `${label} ⑤ B vault/get v1`,
+      `解封回读不符（期望 v1 明文往返一致），实为 ${JSON.stringify({ ...pulledV1, plaintext: `${pulledV1.plaintext.slice(0, 20)}…` }).slice(0, 200)}`,
+    );
+  }
+
+  // A 同名追版 v2（按名 upsert——撞名即追版，R84）
+  const bumped = (await call(
+    memberRequest,
+    `${label} ⑤ A upload 追版 v2`,
+    "vault/upload",
+    { name: vaultName, plaintext: plaintextV2 },
+  )) as { id: string; version: number; restored: boolean };
+  if (
+    bumped?.id !== credId ||
+    bumped.version !== 2 ||
+    bumped.restored !== false
+  ) {
+    fail(
+      `${label} ⑤ A upload 追版 v2`,
+      `期望 {id 同行,version:2,restored:false}，实为 ${JSON.stringify(bumped).slice(0, 200)}`,
+    );
+  }
+  // B get 元数据 version 前进（R83 对齐链「version 变化→vaultGet 刷新」
+  // 触发锚）+ B 解封回读 v2 明文
+  const credCaseV2 = await pullCredCase();
+  if (credCaseV2.credential?.version !== 2) {
+    fail(
+      `${label} ⑤ B get version 前进`,
+      `期望 credential.version=2，实为 ${JSON.stringify(credCaseV2.credential).slice(0, 200)}`,
+    );
+  }
+  const pulledV2 = (await call(
+    memberBRequest,
+    `${label} ⑤ B vault/get v2`,
+    `vault/get?id=${encodeURIComponent(credId)}`,
+    undefined,
+    "GET",
+  )) as { plaintext: string; version: number };
+  if (pulledV2.plaintext !== plaintextV2 || pulledV2.version !== 2) {
+    fail(
+      `${label} ⑤ B vault/get v2`,
+      `解封回读不符（期望 v2 明文往返一致），实为 version=${pulledV2.version}`,
+    );
+  }
+  pass(
+    `${label} ⑤ 上传与携带发布`,
+    "A upload v1→v2（同行追版）；publish 携 credentialRef；B get 凭据块 ref 在且 version 1→2 前进；B vault/get 解封两轮明文一致",
+  );
+
+  // A 软删（R75 创建者本人放行）→ B 侧双证：case get 凭据块仍在（软删行
+  // 照常透出——对齐链「跳过保留」数据源，R83）+ vault/get HTTP 404
+  // （desktop alignTeamCredential 恰按 status===404 分支走跳过保留，R80/R83）
+  await call(memberRequest, `${label} ⑤ A 软删凭据`, "vault/delete", {
+    id: credId,
+  });
+  const credCaseDeleted = await pullCredCase();
+  if (credCaseDeleted.credential?.ref !== credId) {
+    fail(
+      `${label} ⑤ 软删后凭据块透出`,
+      `软删行应照常透出（R83 数据源），实为 credential=${JSON.stringify(credCaseDeleted.credential).slice(0, 200)}`,
+    );
+  }
+  const gone404 = await memberBRequest(
+    "GET",
+    `vault/get?id=${encodeURIComponent(credId)}`,
+  );
+  if (gone404.status !== 404 || (gone404.body as Envelope)?.success !== false) {
+    fail(
+      `${label} ⑤ 软删后 vault/get 404`,
+      `期望 HTTP 404 + success:false（对齐链跳过保留分支锚点），实为 HTTP ${gone404.status} ${JSON.stringify(gone404.body).slice(0, 200)}`,
+    );
+  }
+  pass(
+    `${label} ⑤ 软删与 404 分支`,
+    "A 软删 → B case get 凭据块仍在（软删行透出）+ B vault/get HTTP 404（对齐链跳过保留分支锚点，R83）",
+  );
+
+  // 审计行面钉测（R81）：行集恰 vaultUpload×2/vaultPull×2/vaultDelete 且
+  // detail 无 plaintext（404 读不落 vaultPull——logAction 在成功读之后）
+  const vaultAuditRows = await waitForVaultAuditRows(
+    `${label} ⑤ vault 审计行集`,
+    dbPath,
+    credId,
+    ["vaultUpload", "vaultUpload", "vaultPull", "vaultPull", "vaultDelete"],
+  );
+  if (
+    vaultAuditRows.some((r) => String(r.detail ?? "").includes(vaultMarker))
+  ) {
+    fail(
+      `${label} ⑤ vault 审计行集`,
+      `审计 detail 出现 blob 明文标记（R81 失守）：${JSON.stringify(vaultAuditRows).slice(0, 300)}`,
+    );
+  }
+
+  // 请求日志面钉测（R81）：url/掩码体锚在（本链路日志行已 flush）而
+  // blob 明文全文不出现
+  await waitForLogPin(`${label} ⑤ 请求日志钉测`, credId, vaultMarker);
+  pass(
+    `${label} ⑤ 明文不落盘（R81）`,
+    "审计行集恰 5 行（upload×2/pull×2/delete）detail 仅 id+version；请求日志 url+掩码体锚在、明文标记全文不出现",
   );
 }
 

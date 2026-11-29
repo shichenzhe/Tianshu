@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -61,6 +61,8 @@ describe("@tianshu/protocol 协议包", () => {
       "team", // 一线团队鉴权批（2026-11-28）：team/* 通道全集
       // uitest 四期二线中心用例库批（2026-11-28）：case-library/* 通道全集
       "caseLibrary",
+      // uitest 四期四线团队凭据 vault 批（2026-11-29）：vault/* 通道全集
+      "teamVault",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",
@@ -343,6 +345,17 @@ describe("@tianshu/protocol 协议包", () => {
         lease: "case-library/lease",
         leaseHeartbeat: "case-library/lease/heartbeat",
         leaseRelease: "case-library/lease/release",
+      },
+      // uitest 四期四线团队凭据 vault 批（2026-11-29 T2）：vault/* 七段
+      // （无头端专属团队凭据；元数据五直通 + blob 二编排直调，R77/R82）
+      vault: {
+        list: "vault/list",
+        upload: "vault/upload",
+        get: "vault/get",
+        rollback: "vault/rollback",
+        restore: "vault/restore",
+        delete: "vault/delete",
+        rename: "vault/rename",
       },
     });
   });

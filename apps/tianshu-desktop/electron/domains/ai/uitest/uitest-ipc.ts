@@ -344,7 +344,10 @@ async function alignTeamCredential(
   fallbackName: string,
 ): Promise<{ localCredentialId: number | null; skipped: boolean }> {
   const local = await UitestRepo.getCredentialByTeamId(userId, meta.ref);
-  if (local && alignedTeamVersions.get(`${userId}:${meta.ref}`) === meta.version) {
+  if (
+    local &&
+    alignedTeamVersions.get(`${userId}:${meta.ref}`) === meta.version
+  ) {
     return { localCredentialId: local.id, skipped: false };
   }
   const envelope = await registry.request(

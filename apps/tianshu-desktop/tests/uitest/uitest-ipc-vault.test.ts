@@ -726,15 +726,35 @@ describe("uitest:casePullFromTeam 凭据对齐四分支（R83）", () => {
     // → U4 再拉（已持有已最新——零 vaultGet）
     const credDetail = () =>
       centralDetail({
-        credential: { ref: "tv-U1", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" },
+        credential: {
+          ref: "tv-U1",
+          version: 1,
+          lastRefreshedAt: "2026-11-29T08:00:00.000Z",
+        },
       });
     remoteRequest
       .mockResolvedValueOnce(OK_ENVELOPE(credDetail()))
-      .mockResolvedValueOnce(OK_ENVELOPE({ plaintext: "PLAIN", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" }))
-      .mockResolvedValueOnce(OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]))
+      .mockResolvedValueOnce(
+        OK_ENVELOPE({
+          plaintext: "PLAIN",
+          version: 1,
+          lastRefreshedAt: "2026-11-29T08:00:00.000Z",
+        }),
+      )
+      .mockResolvedValueOnce(
+        OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]),
+      )
       .mockResolvedValueOnce(OK_ENVELOPE(credDetail()))
-      .mockResolvedValueOnce(OK_ENVELOPE({ plaintext: "PLAIN", version: 1, lastRefreshedAt: "2026-11-29T08:00:00.000Z" }))
-      .mockResolvedValueOnce(OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]))
+      .mockResolvedValueOnce(
+        OK_ENVELOPE({
+          plaintext: "PLAIN",
+          version: 1,
+          lastRefreshedAt: "2026-11-29T08:00:00.000Z",
+        }),
+      )
+      .mockResolvedValueOnce(
+        OK_ENVELOPE([vaultItem({ id: "tv-U1", name: "U凭据" })]),
+      )
       .mockResolvedValueOnce(OK_ENVELOPE(credDetail()));
     prismaStub.credentialRecord.findFirst
       .mockResolvedValueOnce(null) // U3 对齐查：未持有

@@ -55,19 +55,50 @@ vi.mock(
     createChatModel: vi.fn(() => modelMock),
   }),
 );
-// tools 节点走 prebuilt react agent（本组用例无 tools 节点，mock 防真实依赖）。
-// ToolNode 同模块导出须一并 mock（run-chat-stream 的 AliasToolNode 引用）
-vi.mock("@langchain/langgraph/prebuilt", () => ({
-  createReactAgent: vi.fn(() => ({
-    invoke: async () => ({
-      content: "agent-done",
-      usage_metadata: { input_tokens: 3, output_tokens: 5 },
-    }),
-  })),
-  ToolNode: class MockToolNode {
-    tools: unknown[] = [];
-  },
-}));
+import { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import type { BaseMessage } from "@langchain/core/messages";
+import { AIMessageChunk } from "@langchain/core/messages";
+import { ChatGenerationChunk } from "@langchain/core/outputs";
+
+/** tools 节点 agent 循环的受控 fake model：langgraph 1.6.0 真
+ * createReactAgent 校验 llm.bindTools 在 BaseChatModel 类上（plain
+ * object 替身不达——core executor-steps.test 的 StepScriptedModel 先例），
+ * bindTools 返回 this；_generate 按脚本弹终局 content，"hang" 档永不
+ * 落定（agent 模型调用链的 raceWithSignal 随节点超时信号 reject 外层
+ * invoke——挂起锚点与等待时长解耦）。经 createChatModel port 注入，
+ * 仅 tools 节点消费；plain 节点仍走 modelMock */
+class AgentStubModel extends BaseChatModel {
+  /** 每轮收到的末条消息（branch 提示词断言捕获点） */
+  seenPrompts: string[] = [];
+  private rounds = 0;
+  constructor(private readonly script: Array<string | "hang">) {
+    super({});
+  }
+  _llmType(): string {
+    return "agent-stub";
+  }
+  bindTools(): AgentStubModel {
+    return this;
+  }
+  async _generate(
+    messages: BaseMessage[],
+  ): Promise<{ generations: ChatGenerationChunk[] }> {
+    this.seenPrompts.push(String(messages.at(-1)?.content ?? ""));
+    const step = this.script[this.rounds];
+    this.rounds += 1;
+    if (step === "hang") {
+      return new Promise(() => {}) as never;
+    }
+    return {
+      generations: [
+        new ChatGenerationChunk({
+          text: step ?? "",
+          message: new AIMessageChunk(step ?? ""),
+        }),
+      ],
+    };
+  }
+}
 
 import prisma from "../../electron/commons/prisma-client";
 import {
@@ -76,7 +107,6 @@ import {
 } from "../../electron/domains/ai/orchestration/graph-executor";
 import { createChatModel } from "../../electron/domains/ai/orchestration/langchain-model-factory";
 import { compileStateGraph } from "../../electron/domains/ai/orchestration/graph-compiler";
-import { createReactAgent } from "@langchain/langgraph/prebuilt";
 
 const graph = {
   id: 5,
@@ -339,14 +369,11 @@ describe("executeGraphRun", () => {
   });
   it("tools+branch 组合：agent 终局消息解出标签写 route，走命中分支", async () => {
     // agent 终局 content 为 JSON 串（真实模型形态）；捕获入参消息断言
-    // branch 提示词已追加（tools 节点此前完全忽略 branch——静默走 fallback）
-    let agentPrompt = "";
-    vi.mocked(createReactAgent).mockImplementationOnce((() => ({
-      invoke: async (input: { messages: Array<{ content: string }> }) => {
-        agentPrompt = input.messages.at(-1)?.content ?? "";
-        return { messages: [{ content: '{"branch":"go"}' }] };
-      },
-    })) as never);
+    // branch 提示词已追加（tools 节点此前完全忽略 branch——静默走 fallback）。
+    // 真 createReactAgent + AgentStubModel：终局消息经真实 agent 循环产出，
+    // stub 收到的消息即 branch 提示词到达 LLM 的捕获点
+    const stub = new AgentStubModel(['{"branch":"go"}']);
+    vi.mocked(createChatModel).mockReturnValueOnce(stub as never);
     modelMock.invoke.mockResolvedValueOnce({ content: "最终报告" }); // report
     const out = await executeGraphRun(runToolsParams({ topic: "AI" }), {
       createChatModel,
@@ -354,7 +381,9 @@ describe("executeGraphRun", () => {
       compileStateGraph,
     });
     expect(out).toBe("success");
-    expect(agentPrompt).toContain('请只输出一个 JSON 对象 {"branch"');
+    expect(stub.seenPrompts.at(-1) ?? "").toContain(
+      '请只输出一个 JSON 对象 {"branch"',
+    );
     const update = vi.mocked(prisma.automationRun.update).mock.calls.at(-1)![0];
     const trace = JSON.parse(update.data.graphTrace as string);
     expect(trace).toHaveLength(2); // collect + report，route=go 命中 collect→report
@@ -545,18 +574,11 @@ describe("llm 节点异常处理（超时/重试/降级）", () => {
       ) as never,
       compileStateGraph,
     };
-    // agent 挂起直至超时信号（工具节点不走 modelMock.invoke，挂起锚点
-    // 在 agent.invoke 的 signal——节点超时归一 llm_timeout 的既有路径）
-    vi.mocked(createReactAgent).mockImplementationOnce((() => ({
-      invoke: (_input: unknown, opts?: { signal?: AbortSignal }) =>
-        new Promise((_resolve, reject) => {
-          opts?.signal?.addEventListener(
-            "abort",
-            () => reject(new Error("This operation was aborted")),
-            { once: true },
-          );
-        }),
-    })) as never);
+    // agent 挂起锚点在 stub 模型（工具节点不走 modelMock.invoke）；真
+    // createReactAgent 的模型调用链随节点超时信号 race 中断——节点超时
+    // 归一 llm_timeout 的既有路径
+    const stub = new AgentStubModel(["hang"]);
+    vi.mocked(createChatModel).mockReturnValueOnce(stub as never);
     const pending = executeGraphRun(
       llmGraph({ tools: true, timeoutMs: 1_000 }),
       deps,

@@ -564,6 +564,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:uitestRunRunList",
   "server:uitestRunRunGet",
   "server:uitestRunRunArtifact",
+  // 关注两直通（uitest 四期五线 T3，spec 2026-11-30 §3）：followToggle 写
+  // 面 POST + followList 读面 GET 透传（capability 沿 uitestRun 不新开
+  // R105）；门禁在被控端直出真状态码，控制端原样透传
+  "server:uitestRunFollowToggle",
+  "server:uitestRunFollowList",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

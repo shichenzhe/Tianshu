@@ -604,3 +604,79 @@ describe("UitestRunApi wire 形状（server:uitestRun* 九直通）", () => {
     }
   });
 });
+
+/** follow 两直通 wire 形状（uitest 四期五线 T3，spec 2026-11-30 §3）：
+ *  UitestRunApi.followToggle/followList → server:uitestRunFollowToggle/
+ *  FollowList 两通道（connId 末位参，照九直通形状；ENDPOINTS.uitestRun
+ *  followToggle/followList 两键——capability 沿 uitestRun 不新开 R105）。
+ *  followToggle 出参 {following}（R106 幂等切换）；followList 出参关注行[]
+ *  （白名单三字段——UI following 态合并判定数据源）。 */
+describe("follow 两直通 wire 形状（server:uitestRunFollow*）", () => {
+  it("followToggle：POST {targetType, targetId} + connId 末位，出参 {following} 拆封", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { following: true },
+        message: "success",
+      },
+    });
+    await expect(
+      UitestRunApi.followToggle(
+        { targetType: "schedule", targetId: "5" },
+        "c1",
+      ),
+    ).resolves.toEqual({ following: true });
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunFollowToggle",
+      { targetType: "schedule", targetId: "5" },
+      "c1",
+    );
+
+    await UitestRunApi.followToggle(
+      { targetType: "case", targetId: "cc-1" },
+      "c1",
+    );
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunFollowToggle",
+      { targetType: "case", targetId: "cc-1" },
+      "c1",
+    );
+  });
+
+  it("followList：GET {} + connId 末位，关注行[] 拆封", async () => {
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: [
+          {
+            targetType: "case",
+            targetId: "cc-1",
+            createdAt: "2026-11-30T00:00:00.000Z",
+          },
+        ],
+        message: "success",
+      },
+    });
+    await expect(UitestRunApi.followList("c1")).resolves.toEqual([
+      {
+        targetType: "case",
+        targetId: "cc-1",
+        createdAt: "2026-11-30T00:00:00.000Z",
+      },
+    ]);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:uitestRunFollowList",
+      {},
+      "c1",
+    );
+  });
+
+  it("两通道在 invoke 白名单（preload 放行面）", () => {
+    expect(IPC_INVOKE_ALLOWLIST).toContain("server:uitestRunFollowToggle");
+    expect(IPC_INVOKE_ALLOWLIST).toContain("server:uitestRunFollowList");
+  });
+});

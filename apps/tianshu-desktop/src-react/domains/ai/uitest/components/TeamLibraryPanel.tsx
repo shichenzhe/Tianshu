@@ -28,13 +28,19 @@
  * - 调度/运行两区（四期三线 T5，spec 2026-11-29 §6）：registered 相位内嵌
  *   TeamRunPanel，uitestRun 能力键（运行时上报值）无则整区隐藏零报错；
  *   用例列表行「运行」按钮（caseRun 受理）随同能力门收口
+ * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：用例行 case 粒度 + 调度行
+ *   schedule 粒度（行在 TeamRunPanel，乐观态经 props 下传共用）铃铛——
+ *   following 态= followList 行集与列表行合并判定（不逐行拉取）；乐观更新
+ *   +失败回滚 toast（useFollowBell）；能力门随 uitestRun（R105 不新开键）
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   ArrowLeft,
+  Bell,
+  BellOff,
   CircleAlert,
   Download,
   History,
@@ -64,7 +70,7 @@ import ServerApi, {
 } from "@/domains/ai/server/api/server.api";
 import TeamApi from "@/domains/ai/server/api/team.api";
 import { UitestApi } from "../api/uitest.api";
-import UitestRunApi from "../api/uitest-run.api";
+import UitestRunApi, { type FollowTargetType } from "../api/uitest-run.api";
 import CaseLibraryApi, {
   type CentralCaseDetail,
   type CentralCaseSummary,
@@ -96,16 +102,88 @@ type TeamPhase =
   | "invalid-identity"
   | "registered";
 
+/** 铃铛乐观态 hook（四期五线 T3，spec 2026-11-30 §3）：following 态=
+ *  followList 行集（服务端真相）∪ 本地乐观覆盖；toggle 即翻转覆盖 +
+ *  followToggle {targetType, targetId}，成功失效 followList（真相收敛）+
+ *  toast、失败清覆盖（回滚）+ 错误 toast（铃铛回到翻转前态）。同 key
+ *  in-flight 钳制（重复点击零请求）。用例行/调度行共用本 hook 的
+ *  following/toggle——两粒度（case/schedule）同面（R106）。 */
+function useFollowBell(
+  connId: string,
+  followingKeys: Set<string>,
+): {
+  following: (targetType: FollowTargetType, targetId: string) => boolean;
+  toggle: (targetType: FollowTargetType, targetId: string) => void;
+} {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const [overrides, setOverrides] = useState<Record<string, boolean>>({});
+  const pendingRef = useRef<Set<string>>(new Set());
+
+  const clearOverride = useCallback((key: string) => {
+    setOverrides((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
+
+  const following = useCallback(
+    (targetType: FollowTargetType, targetId: string) =>
+      overrides[`${targetType}:${targetId}`] ??
+      followingKeys.has(`${targetType}:${targetId}`),
+    [overrides, followingKeys],
+  );
+
+  const toggle = useCallback(
+    (targetType: FollowTargetType, targetId: string) => {
+      const key = `${targetType}:${targetId}`;
+      if (pendingRef.current.has(key)) return;
+      const next = !(overrides[key] ?? followingKeys.has(key));
+      pendingRef.current.add(key);
+      // 乐观翻转先行
+      setOverrides((prev) => ({ ...prev, [key]: next }));
+      void UitestRunApi.followToggle({ targetType, targetId }, connId)
+        .then(async () => {
+          toast.success(
+            next ? t("uitest:team.followOk") : t("uitest:team.unfollowOk"),
+          );
+          await queryClient.invalidateQueries({
+            queryKey: ["uitest", "teamFollows", connId],
+          });
+          clearOverride(key);
+        })
+        .catch((e: unknown) => {
+          // 失败回滚：清覆盖即回到翻转前态（服务端真相未变，列表不重拉）
+          clearOverride(key);
+          toast.error(
+            t("uitest:team.followFailed", { message: mapIpcError(e) }),
+          );
+        })
+        .finally(() => {
+          pendingRef.current.delete(key);
+        });
+    },
+    [connId, overrides, followingKeys, t, queryClient, clearOverride],
+  );
+
+  return { following, toggle };
+}
+
 /** 已注册团队用例行（名/版本/修改人/软锁徽标；行点击开详情）。行内
  *  「拉取到本地」（R68 UI 入口，终审 I1）：调 uitest:casePullFromTeam
  *  编排通道——workspaceId 取 workspaces 首个（CaseListView 同款口径）；
  *  R68 幂等双用途：本地无该 centralId 行新建缓存行 / 有则刷新五字段，
- *  created 分流两文案（不承诺新建） */
+ *  created 分流两文案（不承诺新建）。行内关注铃铛（四期五线 T3，case
+ *  粒度）：乐观更新+失败回滚，能力门随 runCapable（通知是执行面伴生
+ *  R105——capability 沿 uitestRun 不新开） */
 function CentralCaseRow({
   row,
   connId,
   workspaceId,
   runCapable,
+  following,
+  onToggleFollow,
   onOpen,
 }: {
   row: CentralCaseSummary;
@@ -113,6 +191,10 @@ function CentralCaseRow({
   workspaceId: number | undefined;
   /** 「运行」按钮门（uitestRun 能力——caseRun 受理面，R100） */
   runCapable: boolean;
+  /** 关注态（followList+行合并判定经 useFollowBell）；
+   *  undefined=未接铃铛（能力门外）即不渲染 */
+  following?: boolean;
+  onToggleFollow?: () => void;
   onOpen: () => void;
 }) {
   const { t } = useTranslation(["uitest"]);
@@ -193,6 +275,30 @@ function CentralCaseRow({
           <span>{formatDateTime(row.lastModifiedAt)}</span>
         </p>
       </div>
+      {/* 关注铃铛（四期五线 T3，case 粒度；能力门随 runCapable R105） */}
+      {runCapable && onToggleFollow !== undefined && (
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid={`team-case-follow-${row.id}`}
+          className="h-7 w-7 shrink-0 p-0 hover:bg-primary-subtle hover:text-primary"
+          aria-label={
+            following
+              ? t("uitest:team.followingButton")
+              : t("uitest:team.followButton")
+          }
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFollow();
+          }}
+        >
+          {following ? (
+            <Bell className="h-3.5 w-3.5 text-primary" />
+          ) : (
+            <BellOff className="h-3.5 w-3.5" />
+          )}
+        </Button>
+      )}
       {/* 运行按钮（R100 单用例立即跑——uitestRun 能力门在父面收口） */}
       {runCapable && (
         <Button
@@ -687,6 +793,25 @@ export default function TeamLibraryPanel({
             ? "invalid-identity"
             : "registered";
 
+  // —— 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：followList 读面 +
+  //    useFollowBell 乐观态。能力门随 runCapable（通知是执行面伴生 R105
+  //    ——capability 沿 uitestRun 不新开）；未注册相位查询禁用零请求。
+  //    following 态= 关注行集与列表行合并判定（不逐行拉取）——键形如
+  //    "case:<centralCaseId>"/"schedule:<taskId>"，两粒度共用一套乐观态
+  const followsQuery = useQuery({
+    queryKey: ["uitest", "teamFollows", selectedConnId],
+    queryFn: () => UitestRunApi.followList(selectedConnId as string),
+    enabled: phase === "registered" && runCapable,
+  });
+  const followingKeys = useMemo(
+    () =>
+      new Set(
+        (followsQuery.data ?? []).map((r) => `${r.targetType}:${r.targetId}`),
+      ),
+    [followsQuery.data],
+  );
+  const followBell = useFollowBell(selectedConnId ?? "", followingKeys);
+
   const listQuery = useQuery({
     queryKey: ["uitest", "centralCases", selectedConnId],
     queryFn: () => CaseLibraryApi.list(selectedConnId as string),
@@ -862,6 +987,12 @@ export default function TeamLibraryPanel({
                 connId={selectedConnId}
                 workspaceId={workspaceId}
                 runCapable={runCapable}
+                following={followBell.following("case", row.id)}
+                onToggleFollow={
+                  runCapable
+                    ? () => followBell.toggle("case", row.id)
+                    : undefined
+                }
                 onOpen={() => setOpenCaseId(row.id)}
               />
             ))
@@ -870,7 +1001,12 @@ export default function TeamLibraryPanel({
               能力判定处——无键整区隐藏零报错，团队用例面照旧；role 为
               registered 相位 teamInfo 已证值（undefined 守卫仅类型收口） */}
           {runCapable && teamRole !== undefined && (
-            <TeamRunPanel connId={selectedConnId} role={teamRole} />
+            <TeamRunPanel
+              connId={selectedConnId}
+              role={teamRole}
+              followingKeys={followingKeys}
+              onToggleFollow={followBell.toggle}
+            />
           )}
           {/* 凭据管理区（四期四线 T4）：teamVault 能力门在能力判定处——
               无键整区隐藏零报错，团队用例面照旧 */}

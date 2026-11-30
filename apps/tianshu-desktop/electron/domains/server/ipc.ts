@@ -23,7 +23,7 @@
 import { BrowserWindow, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
-import { ENDPOINTS } from "@tianshu/protocol";
+import { ENDPOINTS, type UitestRunFinishedPayload } from "@tianshu/protocol";
 import {
   localServerStatus,
   serverConnections,
@@ -36,6 +36,11 @@ import {
   destroyBridgeWindow,
   handleBridgeToolRequest,
 } from "./bridge-executor";
+import {
+  getSelfMemberId,
+  handleUitestRunFinished,
+  invalidateSelfMemberId,
+} from "../ai/uitest/uitest-notify";
 import { isExternalReadAllowed } from "../ai/chat/external-file-gate";
 
 function broadcast(channel: string, payload: unknown): void {
@@ -92,6 +97,21 @@ function remoteGetHandler(
   };
 }
 
+/** 主进程通知消费链（uitest 四期五线 T3）：memberId（按 connId 缓存，
+ *  R104）→ 命中过滤弹系统通知（R105）。fire-and-forget（事件流不等待；
+ *  探活失败归 null 静默不通知——通知尽力而为）。request 经最小适配器
+ *  注入（uitest-notify 不背注册表依赖） */
+async function consumeUitestRunFinished(
+  registry: ConnectionRegistry,
+  connId: string,
+  payload: UitestRunFinishedPayload,
+): Promise<void> {
+  const selfMemberId = await getSelfMemberId(connId, (c, m, p) =>
+    registry.request(c, m, p),
+  );
+  handleUitestRunFinished(connId, payload, selfMemberId);
+}
+
 /** Application 构造期装配（幂等由 ipcMain "second handler" 报错保障，
  * server-face/ipc 同款口径）；测试可注入独立注册表实例 */
 export function registerServerIpc(
@@ -111,6 +131,22 @@ export function registerServerIpc(
       handleBridgeToolRequest(registry, connId, event.payload);
       return;
     }
+    // —— run 终态通知消费（uitest 四期五线 T3，spec 2026-11-30 §3）：
+    //    uitestRun.finished 双消费——白名单广播（渲染层运行区刷新信号，
+    //    graph.changed 同款「刷新非状态镜像」）+ 主进程命中过滤弹系统通知
+    //    （受众 server 侧筛好随载荷下发 R103；memberId 缓存自 GET
+    //    team/info R104，连接删除/配置变更/重连三挂点清）。fire-and-forget
+    //    不阻塞事件流，通知尽力而为——
+    if (event.type === "uitestRun.finished") {
+      broadcast(`server:event:${connId}`, event);
+      void consumeUitestRunFinished(registry, connId, event.payload);
+      return;
+    }
+    // 重连全量刷新信号点顺带清 memberId 缓存（断连期间成员身份可能已变
+    // ——吊销重邀换新 id 场景；缓存键=connId，重探一次 team/info 代价可忽略）
+    if (event.type === "server.connected") {
+      invalidateSelfMemberId(connId);
+    }
     if (
       event.type === "session.updated" ||
       event.type === "session.error" ||
@@ -129,17 +165,28 @@ export function registerServerIpc(
     }
   });
   ipcMain.handle("server:connectionList", () => registry.list());
-  ipcMain.handle("server:connectionSave", (_event, raw) =>
-    registry.saveConnection(raw),
-  );
+  // 保存（配置变更）即清 memberId 缓存（uitest 四期五线 T3，R104 失效
+  // 挂点——AK 换绑随保存生效；备份申领写回同走 saveConnection，多清一次
+  // 缓存无害）；下一次通知消费重探 team/info
+  ipcMain.handle("server:connectionSave", async (_event, raw) => {
+    const result = await registry.saveConnection(raw);
+    const savedId = (raw as { id?: unknown } | null)?.id;
+    if (typeof savedId === "string" && savedId !== "") {
+      invalidateSelfMemberId(savedId);
+    }
+    return result;
+  });
   // 切换即连（2026-11-10）：HostSwitcher 对 idle 连接触发建链（activate
   // 持久化 activeConnId + fire-and-forget 建链；渲染层轮询 connected 再切）
   ipcMain.handle("server:connectionActivate", (_event, id: string) =>
     registry.activate(id),
   );
-  ipcMain.handle("server:connectionDelete", (_event, raw) =>
-    registry.deleteConnection(String(raw ?? "")),
-  );
+  ipcMain.handle("server:connectionDelete", async (_event, raw) => {
+    const result = await registry.deleteConnection(String(raw ?? ""));
+    // 删除即清 memberId 缓存（R104 失效挂点——连接不复存在）
+    invalidateSelfMemberId(String(raw ?? ""));
+    return result;
+  });
   // TOFU 指纹用户确认（P0-1 确认仪式）：协商指纹钉扎 + confirmedAt 落档，
   // 重建 transport 转 expectedFingerprint 强制校验
   ipcMain.handle("server:connectionConfirmFingerprint", (_event, raw) =>
@@ -829,6 +876,18 @@ export function registerServerIpc(
   ipcMain.handle(
     "server:uitestRunRunArtifact",
     remoteGetHandler(registry, ENDPOINTS.uitestRun.runArtifact),
+  );
+  // —— 关注两直通（uitest 四期五线 T3，spec 2026-11-30 §3）：followToggle
+  //    写面 POST（R106 幂等切换，member 可）+ followList 读面 GET（本人
+  //    关注行——UI following 态合并判定数据源）；capability 沿 uitestRun
+  //    不新开（R105），门禁在被控端直出真状态码，控制端原样透传 ——
+  ipcMain.handle(
+    "server:uitestRunFollowToggle",
+    remoteHandler(registry, ENDPOINTS.uitestRun.followToggle),
+  );
+  ipcMain.handle(
+    "server:uitestRunFollowList",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.followList),
   );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——

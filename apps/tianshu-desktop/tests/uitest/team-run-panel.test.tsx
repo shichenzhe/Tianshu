@@ -14,9 +14,15 @@
  *   data:<mime>;base64,<payload> 形状）
  * - 用例列表行「运行」按钮：caseRun {centralCaseId} → 受理 toast
  *   「已提交，运行列表稍后可见」
- * mock：UitestRunApi 九方法 / ServerApi.listConnections / TeamApi.teamInfo /
- * CaseLibraryApi / UitestApi.casePullFromTeam / WorkspaceApi.list / sonner
- * ——真实 i18n（zh-CN）据文案断言。
+ * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：following 态=
+ *   followList+列表行合并判定；未关注点击载荷（followToggle {targetType,
+ *   targetId}）+ 乐观翻转 / 已关注再点取消 / 失败回滚 toast；调度行铃铛
+ *   同款（schedule 粒度）；server:event:<connId> uitestRun.finished →
+ *   runList 失效刷新（10s 轮询双保险）
+ * mock：UitestRunApi 九方法+follow 两法 / ServerApi.listConnections /
+ * TeamApi.teamInfo / CaseLibraryApi / UitestApi.casePullFromTeam /
+ * WorkspaceApi.list / sonner / ipcRenderer 全局桩——真实 i18n（zh-CN）据
+ * 文案断言。
  */
 import {
   cleanup,
@@ -130,6 +136,8 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest-run.api", () => ({
     runList: vi.fn(),
     runGet: vi.fn(),
     runArtifact: vi.fn(),
+    followToggle: vi.fn(),
+    followList: vi.fn(),
   },
 }));
 
@@ -140,6 +148,31 @@ vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
 vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
+
+// —— ipc 事件桩（case-detail-view.test 先例）：TeamRunPanel 订阅
+//    server:event:<connId>，emit 驱动 runList 刷新断言 ——
+type Handler = (event: unknown, ...args: unknown[]) => void;
+const listeners = new Map<string, Handler[]>();
+vi.stubGlobal("ipcRenderer", {
+  on: (channel: string, handler: Handler) => {
+    const arr = listeners.get(channel) ?? [];
+    arr.push(handler);
+    listeners.set(channel, arr);
+    return () => {
+      listeners.set(
+        channel,
+        (listeners.get(channel) ?? []).filter((h) => h !== handler),
+      );
+    };
+  },
+});
+
+/** 触发主进程事件广播（payload 取 args[0]） */
+function emit(channel: string, payload: unknown) {
+  for (const handler of [...(listeners.get(channel) ?? [])]) {
+    handler({}, payload);
+  }
+}
 
 // —— 文案锚（真实 zh-CN 资源；实现侧 i18n key 与此一一对应） ——
 const COPY = {
@@ -165,6 +198,12 @@ const COPY = {
   runTriggeredBy: "触发者 张三",
   caseRunButton: "运行",
   caseRunSubmitted: "已提交，运行列表稍后可见",
+  followButton: "关注",
+  followingButton: "已关注",
+  followOk: "已关注，运行终态将通知本机",
+  unfollowOk: "已取消关注",
+  // 插值定值：mock 拒绝消息「请求失败」→ mapIpcError 原文内插
+  followFailed: "关注操作失败：请求失败",
 };
 
 function conn(over: Partial<ConnectionView> = {}): ConnectionView {
@@ -344,6 +383,11 @@ beforeEach(() => {
   vi.mocked(UitestRunApi.runArtifact)
     .mockReset()
     .mockResolvedValue({ mime: "image/png", dataBase64: "abc123" });
+  vi.mocked(UitestRunApi.followToggle)
+    .mockReset()
+    .mockResolvedValue({ following: true });
+  vi.mocked(UitestRunApi.followList).mockReset().mockResolvedValue([]);
+  listeners.clear();
 });
 
 afterEach(() => {
@@ -632,6 +676,150 @@ describe("用例列表行「运行」按钮（caseRun）", () => {
       expect(
         vi.mocked(UitestRunApi.runList).mock.calls.length,
       ).toBeGreaterThanOrEqual(2),
+    );
+  });
+});
+
+describe("关注铃铛（follow 面，四期五线 T3）", () => {
+  it("未关注点击：乐观翻转（aria 关注→已关注）+ followToggle {targetType:case, targetId} 载荷 + 成功 toast", async () => {
+    // followList 序列：首次 []（未关注初态）→ toggle 成功失效重拉回带行
+    // （服务端真相收敛——覆盖清后仍已关注）
+    vi.mocked(UitestRunApi.followList)
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([
+        {
+          targetType: "case",
+          targetId: "cc-1",
+          createdAt: "2026-11-30T00:00:00.000Z",
+        },
+      ]);
+    renderPanel();
+    // followList 缺省未关注态（BellOff + aria「关注」；铃铛以 testid 定位
+    // ——用例/调度两行铃铛同 aria 名，role 查询歧义）
+    const bell = await screen.findByTestId("team-case-follow-cc-1");
+    expect(bell.getAttribute("aria-label")).toBe(COPY.followButton);
+    fireEvent.click(bell);
+    await waitFor(() =>
+      expect(UitestRunApi.followToggle).toHaveBeenCalledWith(
+        { targetType: "case", targetId: "cc-1" },
+        "c1",
+      ),
+    );
+    // 乐观态：未等服务端回包 aria 已翻转（翻转到「已关注」即成功路径）
+    await waitFor(() =>
+      expect(bell.getAttribute("aria-label")).toBe(COPY.followingButton),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.followOk),
+    );
+    // 成功后失效 followList（服务端真相收敛）
+    await waitFor(() =>
+      expect(
+        vi.mocked(UitestRunApi.followList).mock.calls.length,
+      ).toBeGreaterThanOrEqual(2),
+    );
+    // 失效重拉后真相态稳定已关注（行集已含该用例）
+    await waitFor(() =>
+      expect(bell.getAttribute("aria-label")).toBe(COPY.followingButton),
+    );
+  });
+
+  it("已关注再点取消：followList 行合并判定初态（已关注）→ 点击 followToggle + 翻回未关注 + toast", async () => {
+    vi.mocked(UitestRunApi.followList)
+      .mockResolvedValueOnce([
+        {
+          targetType: "case",
+          targetId: "cc-1",
+          createdAt: "2026-11-30T00:00:00.000Z",
+        },
+      ])
+      .mockResolvedValue([]);
+    vi.mocked(UitestRunApi.followToggle)
+      .mockReset()
+      .mockResolvedValue({ following: false });
+    renderPanel();
+    // following 态= followList 与列表行合并判定：行在场即已关注
+    const bell = await screen.findByTestId("team-case-follow-cc-1");
+    await waitFor(() =>
+      expect(bell.getAttribute("aria-label")).toBe(COPY.followingButton),
+    );
+    fireEvent.click(bell);
+    await waitFor(() =>
+      expect(UitestRunApi.followToggle).toHaveBeenCalledWith(
+        { targetType: "case", targetId: "cc-1" },
+        "c1",
+      ),
+    );
+    await waitFor(() =>
+      expect(bell.getAttribute("aria-label")).toBe(COPY.followButton),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.unfollowOk),
+    );
+  });
+
+  it("失败回滚：followToggle reject → 铃铛回未关注态 + 错误 toast + followList 不失效", async () => {
+    vi.mocked(UitestRunApi.followToggle)
+      .mockReset()
+      .mockRejectedValue(new Error("请求失败"));
+    renderPanel();
+    const bell = await screen.findByTestId("team-case-follow-cc-1");
+    fireEvent.click(bell);
+    // 乐观翻转先现，失败后回滚到未关注态
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.followFailed),
+    );
+    await waitFor(() =>
+      expect(bell.getAttribute("aria-label")).toBe(COPY.followButton),
+    );
+    // 回滚路径不失效 followList（失败即服务端态未变，列表无需重拉）
+    expect(vi.mocked(UitestRunApi.followList).mock.calls.length).toBe(1);
+  });
+
+  it("调度行铃铛：followList schedule 粒度行合并判定 + 点击 {targetType:schedule, targetId} 载荷", async () => {
+    vi.mocked(UitestRunApi.followList)
+      .mockResolvedValueOnce([
+        {
+          targetType: "schedule",
+          targetId: "5",
+          createdAt: "2026-11-30T00:00:00.000Z",
+        },
+      ])
+      .mockResolvedValue([]);
+    renderPanel();
+    // 调度行已关注初态（合并判定不逐行拉取）；用例行未关注（行集不相交）
+    const caseBell = await screen.findByTestId("team-case-follow-cc-1");
+    const scheduleBell = await screen.findByTestId("team-schedule-follow-5");
+    await waitFor(() =>
+      expect(scheduleBell.getAttribute("aria-label")).toBe(
+        COPY.followingButton,
+      ),
+    );
+    expect(caseBell.getAttribute("aria-label")).toBe(COPY.followButton);
+    fireEvent.click(scheduleBell);
+    await waitFor(() =>
+      expect(UitestRunApi.followToggle).toHaveBeenCalledWith(
+        { targetType: "schedule", targetId: "5" },
+        "c1",
+      ),
+    );
+    await waitFor(() =>
+      expect(scheduleBell.getAttribute("aria-label")).toBe(COPY.followButton),
+    );
+  });
+
+  it("server:event:<connId> uitestRun.finished → runList 失效刷新（10s 轮询双保险）", async () => {
+    renderPanel();
+    await screen.findByTestId("team-run-row-run-1");
+    const callsBefore = vi.mocked(UitestRunApi.runList).mock.calls.length;
+    emit("server:event:c1", {
+      type: "uitestRun.finished",
+      payload: { runId: "run-x" },
+    });
+    await waitFor(() =>
+      expect(vi.mocked(UitestRunApi.runList).mock.calls.length).toBeGreaterThan(
+        callsBefore,
+      ),
     );
   });
 });

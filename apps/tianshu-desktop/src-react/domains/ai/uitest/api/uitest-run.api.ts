@@ -1,9 +1,12 @@
 /**
  * 团队 uitest 运行面遥控 API（uitest 四期三线 T5，spec 2026-11-29 §4/§6）：
- * uitest-run/* 九段端点的 server:uitestRun* 通道封装——读面 GET 四通道
+ * uitest-run/* 九段端点 + follow 两直通（四期五线 T3）的 server:uitestRun*
+ * 通道封装——读面 GET 四通道
  * （server:uitestRunScheduleList/RunList/RunGet/RunArtifact，主进程
  * remoteGetHandler query 串化）+ 写面 POST 五通道（scheduleCreate/
- * scheduleDelete/scheduleToggle/scheduleRunNow/caseRun）。权限分层在被控
+ * scheduleDelete/scheduleToggle/scheduleRunNow/caseRun）+ 关注两通道
+ * （server:uitestRunFollowToggle 写面 POST / FollowList 读面 GET——
+ * capability 沿 uitestRun 不新开，R105）。权限分层在被控
  * 端（scheduleCreate/caseRun=member、scheduleDelete/Toggle/RunNow=创建者
  * 或 owner——越权 403+forbidden 审计；runArtifact 数据根相对路径白名单
  * R94——逃逸 400；读面 404/runNow 撞在途 409 直出真状态码），控制端原样
@@ -93,6 +96,18 @@ export interface TeamRunDetail extends TeamRunRow {
 export interface TeamRunArtifact {
   mime: string;
   dataBase64: string;
+}
+
+/** 关注目标粒度（follow-toggle 入参：case=中心用例 / schedule=回归调度，
+ *  targetId=centralCaseId 或 automationTask.id 字符串化） */
+export type FollowTargetType = "case" | "schedule";
+
+/** 本人关注行（followList 出参；服务端 FollowView 白名单三字段同构——
+ *  memberId 由入参定位不回传；createdAt 经 JSON 传输为 string） */
+export interface TeamFollowRow {
+  targetType: FollowTargetType;
+  targetId: string;
+  createdAt: string;
 }
 
 /** 信封拆封（requestRemote 判错语义；无 409 冲突分支——本面无乐观锁）。
@@ -205,5 +220,20 @@ export default class UitestRunApi {
     connId: string,
   ): Promise<TeamRunArtifact> {
     return requestUitestRun("server:uitestRunRunArtifact", { relPath }, connId);
+  }
+
+  /** 关注切换（uitest 四期五线 T3，R106 member 可，幂等切换——无则建
+   *  following:true / 有则删 following:false；targetId 不存在静默落关注） */
+  static async followToggle(
+    input: { targetType: FollowTargetType; targetId: string },
+    connId: string,
+  ): Promise<{ following: boolean }> {
+    return requestUitestRun("server:uitestRunFollowToggle", input, connId);
+  }
+
+  /** 本人关注行列表（读面；UI following 态= 与列表行合并判定——不逐行
+   *  拉取，列表行集 ∩ 关注行集即行内铃铛初态） */
+  static async followList(connId: string): Promise<TeamFollowRow[]> {
+    return requestUitestRun("server:uitestRunFollowList", {}, connId);
   }
 }

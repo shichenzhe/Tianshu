@@ -18,12 +18,22 @@
  *   详情（步骤行 + 截图/diff 内嵌图——runArtifact 流读图拼 data URL，
  *   library readImage 消费先例同款）
  * - 用例列表行「运行」按钮（caseRun 受理）在父面 CentralCaseRow
+ * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：调度行 schedule 粒度
+ *   铃铛（following/onToggleFollow 父面下传——乐观态与用例行铃铛共用）；
+ *   运行区订阅 uitestRun.finished 事件失效 runList（10s 轮询双保险）
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { CalendarClock, Loader2, PlayCircle, Plus } from "lucide-react";
+import {
+  Bell,
+  BellOff,
+  CalendarClock,
+  Loader2,
+  PlayCircle,
+  Plus,
+} from "lucide-react";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -61,10 +71,12 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { on } from "@/lib/ipc";
 import CaseLibraryApi, {
   type CentralCaseSummary,
 } from "../api/case-library.api";
 import UitestRunApi, {
+  type FollowTargetType,
   type TeamRunRow,
   type TeamScheduleRow,
 } from "../api/uitest-run.api";
@@ -227,15 +239,22 @@ function ScheduleCreateDialog({
 
 /** 调度行：名称/调度文案/下次运行/目标用例数/创建者 + 启用态徽标；
  *  可管理侧（owner 或 mine 行）三操作（立即运行/暂停恢复/删除——删除带
- *  确认弹层），其余显「仅创建者或 owner」徽标（权限显示门见头注释） */
+ *  确认弹层），其余显「仅创建者或 owner」徽标（权限显示门见头注释）。
+ *  关注铃铛（四期五线 T3，schedule 粒度）：following/onToggleFollow 由
+ *  父面 useFollowBell 下传（乐观态与用例行铃铛共用一套），点击
+ *  {targetType:schedule, targetId:taskId 字符串化} */
 function ScheduleRow({
   row,
   connId,
   canManage,
+  following,
+  onToggleFollow,
 }: {
   row: TeamScheduleRow;
   connId: string;
   canManage: boolean;
+  following: boolean;
+  onToggleFollow: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
@@ -304,6 +323,25 @@ function ScheduleRow({
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
           {row.name}
         </p>
+        {/* 关注铃铛（四期五线 T3，schedule 粒度） */}
+        <Button
+          variant="ghost"
+          size="sm"
+          data-testid={`team-schedule-follow-${row.taskId}`}
+          className="h-7 w-7 shrink-0 p-0 hover:bg-primary-subtle hover:text-primary"
+          aria-label={
+            following
+              ? t("uitest:team.followingButton")
+              : t("uitest:team.followButton")
+          }
+          onClick={() => onToggleFollow()}
+        >
+          {following ? (
+            <Bell className="h-3.5 w-3.5 text-primary" />
+          ) : (
+            <BellOff className="h-3.5 w-3.5" />
+          )}
+        </Button>
         {!row.enabled && (
           <Badge
             data-testid="team-schedule-paused-badge"
@@ -637,16 +675,27 @@ function RunRow({
 }
 
 /** 团队「调度」「运行」两区主体（父面已过 uitestRun 能力门 + registered
- *  相位）：调度列表/新建对话框 + 运行列表/筛选/详情展开 */
+ *  相位）：调度列表/新建对话框 + 运行列表/筛选/详情展开。关注铃铛（四期
+ *  五线 T3，schedule 粒度）经 followingKeys+onToggleFollow 下传（乐观态
+ *  在父面 useFollowBell——与用例行铃铛共用一套）；运行区订阅
+ *  server:event:<connId> 的 uitestRun.finished 失效 runList（10s 轮询
+ *  双保险——事件到达即刷新，轮询兜底） */
 export default function TeamRunPanel({
   connId,
   role,
+  followingKeys,
+  onToggleFollow,
 }: {
   connId: string;
   /** 本机成员角色（父面 teamInfo 探活结果——registered 相位恒有值） */
   role: "owner" | "member";
+  /** 关注行键集（父面 followList 行 + 乐观覆盖合并后的判定源） */
+  followingKeys: Set<string>;
+  /** 关注切换（父面 useFollowBell.toggle——乐观更新+失败回滚在彼处） */
+  onToggleFollow: (targetType: FollowTargetType, targetId: string) => void;
 }) {
   const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const [runsFilter, setRunsFilter] = useState<string | null>(null);
   const [openRunId, setOpenRunId] = useState<string | null>(null);
@@ -662,6 +711,19 @@ export default function TeamRunPanel({
     // 「稍后可见」承诺（fix F2——受理失效 + 到期重拉双路，防滞旧列表）
     refetchInterval: 10_000,
   });
+  // run 终态事件刷新（四期五线 T3）：主进程白名单广播 uitestRun.finished
+  // → 失效本连接 runList（前缀键——筛选变体一并刷新）；10s 轮询双保险
+  useEffect(() => {
+    const off = on(`server:event:${connId}`, (_event, frame) => {
+      const type = (frame as { type?: string } | null)?.type;
+      if (type === "uitestRun.finished") {
+        void queryClient.invalidateQueries({
+          queryKey: ["uitest", "teamRuns", connId],
+        });
+      }
+    });
+    return off;
+  }, [connId, queryClient]);
   // 中心用例列表（与父面 TeamLibraryPanel 同键同源——缓存共享零重复请求；
   // 新建对话框候选与运行筛选行名解析共用）
   const casesQuery = useQuery({
@@ -725,6 +787,10 @@ export default function TeamRunPanel({
               // 自管理恢复；其余成员 fail-closed 显徽标（M4：本人行不再
               // 显「仅创建者或 owner」噪声）
               canManage={role === "owner" || row.mine}
+              following={followingKeys.has(`schedule:${String(row.taskId)}`)}
+              onToggleFollow={() =>
+                onToggleFollow("schedule", String(row.taskId))
+              }
             />
           ))
         )}

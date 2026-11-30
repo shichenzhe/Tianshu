@@ -81,6 +81,11 @@ import type {
   RestoredApprovalItem,
 } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
+import {
+  loadCalibrationStateFromDb,
+  saveCalibrationState,
+  usagePairingInput,
+} from './calibration-store';
 import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
 import {
   createChatModel,
@@ -882,6 +887,14 @@ export class ChatRunnerService implements OnModuleInit {
   /** 重启恢复入口（A1 批 Task 5）：PrismaService onModuleInit 建表之后 */
   async onModuleInit(): Promise<void> {
     await this.restorePendingApprovals();
+    // 校准 EMA 状态重启回灌（校准持久化批 Task 3）：llmCalibration 表由
+    // PrismaService onModuleInit 的 ensureLlmCalibrationTable 先建（Nest
+    // init 依赖序——approvalPending 先例同款时序）；fire-and-forget 失败
+    // 仅日志不阻断启动（desktop Application 启动链同款），回灌缺席只是
+    // 重启首会话校准从零收敛（下轮采样即写恢复）
+    void loadCalibrationStateFromDb(this.prisma).catch((e) =>
+      this.logger.warn(`校准状态回灌失败（不影响主链路）: ${String(e)}`),
+    );
   }
 
   /** 扫 approvalPending 未决行重建内存表（失败仅记日志不阻断启动） */
@@ -1277,17 +1290,29 @@ export class ChatRunnerService implements OnModuleInit {
       // （错误轮次/中止无 usage 块不写）；recordLlmCall 自吞错。
       // B4 批 Task 5：usage 回读校准样本——uncached 总和口径（input +
       // cacheRead + cacheCreation；缓存命中时裸 input 系统性偏小会拉低
-      // 比率）；fallback 轮 usage 属备选模型不作样本（mirror 同款守卫）
+      // 比率）；fallback 轮 usage 属备选模型不作样本（mirror 同款守卫）。
+      // 校准持久化批 F-2（首步配对）：actual 取值经 usagePairingInput
+      // 首步配对（首步=与 baseline 同 payload 的请求；工具循环 N≥2 步时
+      // 回合累计会把比率抬高 N 倍，usage 块 firstRun*Tokens 字段在场取
+      // 首步三值、缺席回退总量三值——单轮语义等价零变化）
       const usage = usageFromBlocks(result.blocks);
       if (usage) {
         if (!result.fallbackUsed) {
-          recordUsageSample(
-            modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
-            calibrationBaseline,
-            usage.input +
-              (usage.cacheReadTokens ?? 0) +
-              (usage.cacheCreationTokens ?? 0),
-          );
+          const pairingInput = usagePairingInput(result.blocks);
+          if (pairingInput !== null) {
+            recordUsageSample(
+              modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
+              calibrationBaseline,
+              pairingInput,
+            );
+            // 即写（校准持久化批 Task 3 mirror）：EMA 状态族行 upsert，
+            // 重启回灌存续（fire-and-forget 自吞错，失败不影响采样主链路）
+            saveCalibrationState(
+              this.prisma,
+              ctx.providerRow.type,
+              ctx.modelRow.modelId,
+            );
+          }
         }
         void recordLlmCall(this.prisma, {
           userId,

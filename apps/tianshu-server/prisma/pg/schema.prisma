@@ -747,3 +747,24 @@ model TeamFollow {
 
   @@unique([memberId, targetType, targetId])
 }
+
+// 校准 EMA 状态表（校准持久化批 Task 3，spec 2026-11-30 §3 决定 3——
+// desktop T2 schema 模型 mirror，server 迁移成对面 17_llm_calibration）：
+// 每模型族一行 EMA 状态（familyKey = providerType + "/" + modelName，
+// token-count.modelFamilyKey 直拼形态），重启回灌存续——无头端长期任务
+// 样本跨重启不再丢失。行 = EMA 状态而非样本流水（无存量迁移面：内存态
+// 重启即丢，持久化首启表空自然从头积累）；ratio 应用恒在内存
+// （calibrationRatio 读侧，回灌经 loadCalibrationState 状态恢复直写、
+// 绝不走 recordUsageSample 防自指收敛）。实际建表由 ensureLlmCalibrationTable
+// 启动幂等补建（graphRunNode 先例——SQLite 存量升级库快路径不跑迁移；
+// PG 态早退，DDL 单源交给派生 schema migrate deploy）+ 17_ 增量迁移
+// （老库升级/新装路径）
+model llmCalibration {
+  id           Int      @id @default(autoincrement())
+  familyKey    String   @unique // 模型族键（每族恰一行，upsert 幂等）
+  providerType String // 冗余列（familyKey 拆出，行自解释可读）
+  modelName    String // 冗余列（同上）
+  samples      Int // EMA 样本数（≥3 比率生效门槛在 core 读侧）
+  ratio        Float // EMA 比率（clamp 域 [0.3,3]）
+  updatedAt    DateTime @updatedAt // 即写 upsert 刷新（每采样一次，低频）
+}

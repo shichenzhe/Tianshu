@@ -64,6 +64,10 @@ import {
 } from '@tianshu/core';
 import type { MessageBlock } from '@tianshu/protocol';
 import { createChatModel } from '../../core/provider/model-factory';
+import {
+  saveCalibrationState,
+  usagePairingInput,
+} from '../../core/calibration-store';
 import { buildSystemPrompt } from '../../core/skill-prompt';
 import { commandGate } from '../../core/security/command-gate';
 import { fileGate } from '../../core/security/file-gate';
@@ -571,18 +575,27 @@ async function streamAndRecord(
   if (usage) {
     // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 2，chat-runner
     // :1284-1300 已审形态 mirror）：usage 回读校准样本——baseline =
-    // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**
-    // input + cacheRead + cacheCreation（缓存命中时裸 input 系统性偏小，
-    // 直接除会拉低比率——token-count.recordUsageSample 契约）；错误轮
-    // usage 块缺席自然不进（chat 面同款），automation 无 fallback 故无
-    // fallbackUsed 排除面
-    recordUsageSample(
-      modelFamilyKey(ctx.providerType, ctx.modelSdkId),
-      calibrationBaseline,
-      usage.promptTokens +
-        (usage.cacheReadTokens ?? 0) +
-        (usage.cacheCreationTokens ?? 0),
-    );
+    // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**，
+    // 取值经 usagePairingInput 首步配对（首步=与 baseline 同 payload 的
+    // 请求；工具循环多轮时回合累计会把比率抬高 N 倍，usage 块 firstRun*
+    // Tokens 字段在场取首步三值、缺席回退总量三值——单轮语义等价零变化，
+    // token-count.recordUsageSample 契约）；错误轮 usage 块缺席自然不进
+    // （chat 面同款），automation 无 fallback 故无 fallbackUsed 排除面
+    const pairingInput = usagePairingInput(result.blocks);
+    if (pairingInput !== null) {
+      recordUsageSample(
+        modelFamilyKey(ctx.providerType, ctx.modelSdkId),
+        calibrationBaseline,
+        pairingInput,
+      );
+      // 即写（校准持久化批 Task 3 mirror）：EMA 状态族行 upsert，重启回灌存续
+      //（fire-and-forget 自吞错，失败不影响采样主链路）
+      saveCalibrationState(
+        graphExecutorRuntime().db,
+        ctx.providerType,
+        ctx.modelSdkId,
+      );
+    }
     // 监控埋点（MO 批；mirror 同位）：automation prompt 任务落库时提取
     // （recordLlmCall 自吞错）。B4 批 Task 5：缓存计量两列透传
     void recordLlmCall(graphExecutorRuntime().db, {

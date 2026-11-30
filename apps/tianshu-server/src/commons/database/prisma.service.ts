@@ -9,6 +9,7 @@ import {
 } from './db-url';
 import { ensureGraphRunNodeTable } from './ensure-graph-run-node-table';
 import { ensureApprovalPendingTable } from './ensure-approval-pending-table';
+import { ensureLlmCalibrationTable } from './ensure-llm-calibration-table';
 import { ensureAutomationRunGraphSnapshotColumn } from './ensure-automation-run-snapshot';
 import { ensureAutomationTaskCatchUpLimitColumn } from './ensure-automation-task-catch-up-limit';
 import { ensureModelCapabilityColumns } from './ensure-model-capability-columns';
@@ -104,6 +105,10 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
     // 补建——先于 ChatRunnerService onModuleInit 的恢复扫描（否则 no such
     // table）
     await ensureApprovalPendingTable(this, this.dbEngine);
+    // 校准 EMA 状态表建表（校准持久化批 Task 3，migration 17）：SQLite
+    // 存量升级库幂等补建——先于 ChatRunnerService onModuleInit 的校准回灌
+    //（否则 findMany no such table；approvalPending 先例同款时序）
+    await ensureLlmCalibrationTable(this, this.dbEngine);
   }
 
   async onModuleDestroy() {

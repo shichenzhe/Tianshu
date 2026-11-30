@@ -154,4 +154,140 @@ describe('ChatRunnerService usage 缓存计量（B4 T5）', () => {
     // fallbackUsed 分支守卫：主族比率不动
     expect(calibrationRatio(FAMILY)).toBe(1);
   }, 30000);
+
+  // 校准持久化批 Task 3（F-2 首步配对 + EMA 持久化，desktop T2
+  // chat.service.test 首步配对/等价/即写/失败自吞四锚 server 桩形态）：
+  // 工具循环经 write 工具真执行（chat-runner.spec write 直执行先例——
+  // 默认模式免审，工具结果回喂驱动第二轮模型调用）。可辨性构造同款：
+  // 首步 input 10（/有界 baseline ≤0.3 → clamp 下界 → EMA 0.79）；回合
+  // 累计 200010（/baseline ≥3 → clamp 上界 → EMA 1.6）——配对与累计两
+  // 口径可辨；变异验证：usagePairingInput 改回累计口径两锚各自红。
+  it('首步配对锚（校准持久化批 F-2）：N=2 步工具循环 actual=首步三值（EMA 0.79），非回合累计（1.6）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, model } = makeRunner(db, dirs, [
+      {
+        steps: [
+          {
+            kind: 'tool',
+            toolCallId: 't1',
+            toolName: 'write',
+            input: { path: 'a.txt', content: 'hi' },
+          },
+        ],
+        usage: { input: 10, output: 3 },
+      },
+      {
+        steps: [{ kind: 'text', delta: '写好了' }],
+        usage: { input: 200_000, output: 9 },
+      },
+    ]);
+    // 预置 3 样本使比率激活于 1（第 4 样本起 EMA 可观测移动）
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY)).toBe(1);
+    await runner.run({ sessionId: session.id, content: '写个文件' });
+    // N=2 步工具循环成真（write 直执行回喂驱动第二轮模型调用）
+    expect(model.calls).toBe(2);
+    expect(calibrationRatio(FAMILY)).toBeCloseTo(0.79, 5);
+  }, 30000);
+
+  it('单轮等价锚（校准持久化批 F-2）：usage 块无首步字段——actual=总量三值和（缓存字段并入可辨）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner } = makeRunner(db, dirs, [
+      {
+        steps: [{ kind: 'text', delta: '回答' }],
+        usage: { input: 10, output: 5, cacheRead: 200_000 },
+      },
+    ]);
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY, 100, 100);
+    }
+    await runner.run({ sessionId: session.id, content: '问一句' });
+    // 回退面：首步字段缺席 → 总量三值和 10+2e5=200010 → ≥3 clamp 上界
+    // → EMA 1.6（现状口径——单轮首步=总量语义等价）；若回退面误丢总量
+    // 缓存字段（actual=10 → 0.79 红）
+    expect(calibrationRatio(FAMILY)).toBeCloseTo(1.6, 5);
+  }, 30000);
+
+  it('即写锚（校准持久化批）：采样后 llmCalibration 族行 upsert——真库行与内存 EMA 同源', async () => {
+    // 行断言面从干净库观测（同 describe 前序用例也会触发即写落行）
+    await db.prisma.llmCalibration.deleteMany();
+    const { session } = await seedSession(db, dirs);
+    const { runner } = makeRunner(db, dirs, [
+      {
+        steps: [{ kind: 'text', delta: '回答' }],
+        usage: { input: 100, output: 5 },
+      },
+    ]);
+    // 预置 2 样本 → 发送第 3 样本入 EMA → 行 samples=3（3 样本门槛达线，
+    // 比率重启回灌后立即生效的存续口径）
+    for (let i = 0; i < 2; i++) {
+      recordUsageSample(FAMILY, 100, 100);
+    }
+    await runner.run({ sessionId: session.id, content: '问一句' });
+    // saveCalibrationState fire-and-forget（void 不 await）：轮询等行落库
+    //（llmCallEvent 同款轮询形态）
+    let row: {
+      familyKey: string;
+      providerType: string;
+      modelName: string;
+      samples: number;
+      ratio: number;
+    } | null = null;
+    for (let i = 0; i < 200 && !row; i++) {
+      row = await db.prisma.llmCalibration.findFirst({
+        where: { familyKey: FAMILY },
+      });
+      if (!row) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    expect(row).toMatchObject({
+      familyKey: FAMILY,
+      providerType: 'openai-compatible',
+      modelName: 'test-model',
+      samples: 3,
+    });
+    // 行 ratio = 内存 EMA 当前值（即写读侧 calibrationStateSnapshot 同源）
+    expect(row!.ratio).toBeCloseTo(calibrationRatio(FAMILY), 10);
+  }, 30000);
+
+  it('即写失败自吞锚（校准持久化批）：upsert 拒绝不影响主链路——run 完成、样本照常入 EMA', async () => {
+    const { session } = await seedSession(db, dirs);
+    // llmCalibration.upsert 拒绝的 prisma 替身（其余面透传真库——主链路
+    // 消息落库照常）
+    const failPrisma = new Proxy(db.prisma, {
+      get(target, prop): unknown {
+        if (prop === 'llmCalibration') {
+          return {
+            upsert: () => Promise.reject(new Error('即写炸点')),
+          };
+        }
+        return Reflect.get(target, prop);
+      },
+    });
+    const model = new ScriptedChatModel([
+      {
+        steps: [{ kind: 'text', delta: '回答' }],
+        usage: { input: 1_000_000, output: 5 },
+      },
+    ]);
+    const runner = new ChatRunnerService(failPrisma, {
+      modelFactory: () => model,
+      config: () => ({
+        dataRoot: dirs.dataRoot,
+        allowDangerousTools: false,
+        deleteProtection: true,
+        accessMode: 'default',
+      }),
+    });
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY, 100, 100);
+    }
+    await runner.run({ sessionId: session.id, content: '问一句' });
+    // 主链路不受即写失败影响：样本照常入 EMA（actual=1e6 → ≥3 clamp 上界
+    // → EMA 1.6 可辨构造）
+    expect(calibrationRatio(FAMILY)).toBeCloseTo(1.6, 5);
+  }, 30000);
 });

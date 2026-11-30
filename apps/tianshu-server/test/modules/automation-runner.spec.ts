@@ -363,6 +363,12 @@ describe('server automation 校准回写与缓存计量（automation parity 批 
     resetTokenCountingForTests();
   });
 
+  // 首步配对锚 ③ 的 runChatStream 收口 spy 事后还原（跨用例不泄漏；
+  // createChatModelMock 是模块工厂 jest.fn，restoreAllMocks 不触）
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
   /** 可辨性 usage 构造（desktop automation-runner.test ③ 同款）：裸
    * input 10 除以有界 baseline（单轮 system+tools+一 turn）≤ 0.3 → 越
    * clamp 下界 EMA 0.79；uncached 总和 10+1e6 恒越上界 3 → EMA 1.6——
@@ -427,6 +433,94 @@ describe('server automation 校准回写与缓存计量（automation parity 批 
       cacheReadTokens: 1_000_000,
       cacheCreationTokens: 0,
     });
+  }, 30000);
+
+  // 校准持久化批 Task 3（F-2 首步配对 + EMA 持久化，desktop T2
+  // automation-runner.test ⑥⑦ 两锚 server 桩形态）：
+  // ③ wire 块形态（desktop 同款 = core runChatStream 多轮真实产物，
+  //    golden B2 同款）：firstRun 三字段在场 → actual=首步和（EMA 0.79
+  //    可辨构造），非回合累计（1.6）；变异验证：usagePairingInput 改回
+  //    累计口径本锚红。
+  // ④ 即写锚：采样后 llmCalibration 族行 upsert 真库落行（familyKey 唯一
+  //    + 行与内存 EMA 同源）——异族模型防同 describe 前序用例遗留行串扰。
+  it('③ 首步配对锚（校准持久化批 F-2）：usage 块 firstRun 三字段在场 → actual=首步和（EMA 0.79），非回合累计（1.6）', async () => {
+    // 预置 3 样本使比率激活于 1（第 4 样本起 EMA 可观测移动）
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    const task = await seedFixture('openai-compatible', 'gpt-test');
+    useModel(
+      new ScriptedChatModel([{ steps: [{ kind: 'text', delta: '答' }] }]),
+    );
+    // wire 块：首步 input 10（/有界 baseline ≤0.3 → clamp 下界 → 0.79）；
+    // 回合累计 200010（/baseline ≥3 → clamp 上界 → 1.6）——配对与累计两
+    // 口径可辨
+    const runSpy = jest
+      .spyOn(chatRunner, 'runChatStream')
+      .mockImplementation(() =>
+        Promise.resolve({
+          blocks: [
+            { type: 'text', text: 'ok' },
+            {
+              type: 'usage',
+              input: 200_010,
+              output: 5,
+              firstRunInputTokens: 10,
+              firstRunCacheReadTokens: 0,
+              firstRunCacheCreationTokens: 0,
+            },
+          ],
+        } as never),
+      );
+    const outcome = await executeTask(task, {
+      triggerType: 'manual',
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(outcome).toBe('success');
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(0.79, 5);
+    runSpy.mockRestore();
+  }, 15000);
+
+  it('④ 即写锚（校准持久化批）：采样后 llmCalibration 族行 upsert——真库行与内存 EMA 同源', async () => {
+    const WRITE_FAMILY = modelFamilyKey('openai-compatible', 'gpt-write');
+    // 预置 2 样本 → 运行第 3 样本入 EMA → 行 samples=3
+    recordUsageSample(WRITE_FAMILY, 100, 100);
+    recordUsageSample(WRITE_FAMILY, 100, 100);
+    const task = await seedFixture('openai-compatible', 'gpt-write');
+    useModel(new ScriptedChatModel([CACHE_USAGE_SCRIPT]));
+    const outcome = await executeTask(task, {
+      triggerType: 'manual',
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(outcome).toBe('success');
+    // saveCalibrationState fire-and-forget（void 不 await）：轮询等行落库
+    //（llmCallEvent 同款轮询形态）
+    let row: {
+      familyKey: string;
+      providerType: string;
+      modelName: string;
+      samples: number;
+      ratio: number;
+    } | null = null;
+    for (let i = 0; i < 200 && !row; i++) {
+      row = await db.prisma.llmCalibration.findFirst({
+        where: { familyKey: WRITE_FAMILY },
+      });
+      if (!row) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+    expect(row).toMatchObject({
+      familyKey: WRITE_FAMILY,
+      providerType: 'openai-compatible',
+      modelName: 'gpt-write',
+      samples: 3,
+    });
+    // 行 ratio = 内存 EMA 当前值（即写读侧 calibrationStateSnapshot 同源）
+    expect(row!.ratio).toBeCloseTo(calibrationRatio(WRITE_FAMILY), 10);
   }, 30000);
 });
 

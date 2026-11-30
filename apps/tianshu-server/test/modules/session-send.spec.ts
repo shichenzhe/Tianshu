@@ -15,6 +15,7 @@ import { SessionModule } from 'src/modules/session/session.module';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { ServerEvent } from '@tianshu/protocol';
+import { CAPABILITIES } from '@tianshu/protocol';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp, WrappedBody } from '../support/test-app';
 import { waitFor } from '../support/wait-for';
@@ -602,16 +603,12 @@ describe('session/send + abort + SSE (e2e)', () => {
       );
       expect(typeof first.data.instanceId).toBe('string');
       // GA-T6：无头端能力域增 graph（spec §4.2）；FA-T1 增 files；
-      // library 批增 library（spec 2026-10-26）；MO 批增 monitor（2026-10-27）
-      expect(first.data.capabilities).toEqual([
-        'chat',
-        'provider',
-        'graph',
-        'runSessions',
-        'files',
-        'library',
-        'monitor',
-      ]);
+      // library 批增 library（spec 2026-10-26）；MO 批增 monitor
+      // （2026-10-27）；uitest 四期增 caseLibrary/teamVault/uitestRun。
+      // 常量源断言（卫生批 T5 info.spec 同病根修先例）：字面清单三次
+      // 陈旧转红实证——SSE 首帧上报面即 CAPABILITIES 单源，逐一列出
+      // 只会随下次能力增量再转红，改常量源防复发
+      expect(first.data.capabilities).toEqual([...CAPABILITIES]);
 
       // 触发一轮真实事件流，断言 message.chunk 帧在线到达
       const { session } = await seedSession(db, makeDirs());

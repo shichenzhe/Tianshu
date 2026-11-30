@@ -726,3 +726,24 @@ model TestStepResult {
 
   @@index([runId])
 }
+
+// ===== 四期五线通知分发与关注（spec 2026-11-30，R101/R104）：关注制通知
+// 订阅行。targetType "case"|"schedule"，targetId=centralCaseId 或
+// automationTask.id 字符串化；唯一 (memberId, targetType, targetId) 直接
+// 建 DB 层唯一索引（无软删/共享名语义——与 TeamCredential 名字唯一性
+// 有意不同，R104）；关注存 server（团队共享语义：同 memberAk 任何桌面同
+// 关注集）；成员吊销（硬删）/用例删除不级联关注行（无外键
+// relationMode=prisma——受众查询按具体 targetId 定位，幽灵目标行不命中）；
+// 表名即模型名无 @@map，TeamMember 域三表同构 =====
+
+// 关注订阅行：toggle 幂等切换维护（无则建/有则删，R106）；受众计算
+// （R101/R102）按 targetType+targetId 取关注者集合
+model TeamFollow {
+  id         String   @id @default(uuid())
+  memberId   String // → TeamMember.id（吊销硬删后遗留行成幽灵 id，受众自然不命中在线成员）
+  targetType String // "case" | "schedule"
+  targetId   String // centralCaseId 或 automationTask.id 字符串化
+  createdAt  DateTime @default(now())
+
+  @@unique([memberId, targetType, targetId])
+}

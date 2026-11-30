@@ -700,7 +700,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
 // 空才可），主 describe 装配已有成员行不可回退空表，照 member-guard.spec
 // C1 先例自建干净库装配验证未认领态。info 不标 @TeamFace（未认领部署无
 // 成员无 AK，标了会把状态机探活 401——MemberGuard 对无标记路由放行且不
-// 挂 memberContext，AK 可选解析在端点内自做）。
+// 挂 memberContext，AK 可选解析在端点内自做）。四期五线（spec 2026-11-30
+// R104）additive：memberId 随 role 同面携带——AK 有效成员身份在场才回
+// （桌面自识别），未认领/AK 缺失或无效面不携带。
 describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空表起点）', () => {
   let db: TestDb;
   let app: INestApplication;
@@ -736,7 +738,7 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
     }
   });
 
-  it('未认领（空表）→ 200 claimed:false 且无 role 键', async () => {
+  it('未认领（空表）→ 200 claimed:false 且无 role/memberId 键（R104 未认领面不携带）', async () => {
     const res = await request(server)
       .get('/team/info')
       .set(bearer())
@@ -744,24 +746,29 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
     expect(res.body.success).toBe(true);
     expect(res.body.data).toEqual({ claimed: false });
     expect('role' in res.body.data).toBe(false);
+    expect('memberId' in res.body.data).toBe(false);
   });
 
-  it('已认领 + owner 本 AK → claimed:true + role owner', async () => {
+  it('已认领 + owner 本 AK → claimed:true + role owner + memberId（R104 自识别）', async () => {
     const res = await request(server)
       .post('/team/claim-owner')
       .set(bearer())
       .send({ displayName: '信息站长' })
       .expect(200);
-    const { ak } = res.body.data;
+    const { memberId, ak } = res.body.data;
     const info = await request(server)
       .get('/team/info')
       .set(bearer())
       .set('X-Tianshu-Member', ak)
       .expect(200);
-    expect(info.body.data).toEqual({ claimed: true, role: 'owner' });
+    expect(info.body.data).toEqual({
+      claimed: true,
+      role: 'owner',
+      memberId,
+    });
   });
 
-  it('已认领 + member AK → claimed:true + role member（R52 本 AK 角色读面）', async () => {
+  it('已认领 + member AK → claimed:true + role member + memberId（R52/R104）', async () => {
     const { inviteCode } = await svc.createInviteCode({});
     const issued = await svc.joinByInvite(inviteCode, '信息成员');
     const info = await request(server)
@@ -769,21 +776,27 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
       .set(bearer())
       .set('X-Tianshu-Member', issued.ak)
       .expect(200);
-    expect(info.body.data).toEqual({ claimed: true, role: 'member' });
+    expect(info.body.data).toEqual({
+      claimed: true,
+      role: 'member',
+      memberId: issued.memberId,
+    });
   });
 
-  it('已认领 + AK 缺失/无效 → claimed:true 无 role（join 提示态）', async () => {
+  it('已认领 + AK 缺失/无效 → claimed:true 无 role 无 memberId（join 提示态，R104 无身份面不携带）', async () => {
     const missing = await request(server)
       .get('/team/info')
       .set(bearer())
       .expect(200);
     expect(missing.body.data).toEqual({ claimed: true });
     expect('role' in missing.body.data).toBe(false);
+    expect('memberId' in missing.body.data).toBe(false);
     const invalid = await request(server)
       .get('/team/info')
       .set(bearer())
       .set('X-Tianshu-Member', `tsm-${'f'.repeat(64)}`)
       .expect(200);
     expect(invalid.body.data).toEqual({ claimed: true });
+    expect('memberId' in invalid.body.data).toBe(false);
   });
 });

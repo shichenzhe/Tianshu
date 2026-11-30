@@ -120,12 +120,15 @@ interface TeamInfoRequest {
   headers: { 'x-tianshu-member'?: string | string[] };
 }
 
-/** GET /team/info 结果（tab 状态机驱动面）：claimed=false 恒无 role 键
- *  （claim 窗口开）；claimed=true 时 role 仅在请求携有效成员 AK 时携带
- *  （AK 缺失/无效 → 无 role 的 join 提示态） */
+/** GET /team/info 结果（tab 状态机驱动面）：claimed=false 恒无 role/memberId
+ *  键（claim 窗口开）；claimed=true 时 role 与 memberId 仅在请求携有效成员
+ *  AK 时携带（AK 缺失/无效 → 无 role 无 memberId 的 join 提示态）。四期五线
+ *  R104 additive：memberId=AK 有效成员身份自识别（桌面主进程按连接
+ *  memberAk 自取缓存消费）。 */
 export interface TeamInfoResult {
   claimed: boolean;
   role?: 'owner' | 'member';
+  memberId?: string;
 }
 
 /**
@@ -211,8 +214,9 @@ export class TeamController {
 
   /**
    * 团队状态面（tab 状态机驱动，spec §3 teamInfo）：一端点三态——未认领
-   * （claimed:false 无 role，claim 窗口开）/ 已认领+本 AK 有效（claimed
-   * +role）/ 已认领+AK 缺失或无效（claimed:true 无 role——join 提示态）。
+   * （claimed:false 无 role/memberId，claim 窗口开）/ 已认领+本 AK 有效
+   * （claimed +role +memberId——R104 身份自识别）/ 已认领+AK 缺失或无效
+   * （claimed:true 无 role/memberId——join 提示态）。
    * 不标 @TeamFace：MemberGuard 对无标记路由零回归放行（未认领部署无成员
    * 无 AK，标了会把状态机探活 401），且守卫对无标记路由不挂 memberContext
    * （R57 契约面不动）——AK 可选解析在本端点内自做（resolveByAk；无效 AK
@@ -230,6 +234,12 @@ export class TeamController {
         nullable: true,
         description: '仅已认领且请求携有效成员 AK 时携带',
       },
+      memberId: {
+        type: 'string',
+        format: 'uuid',
+        description:
+          '仅已认领且请求携有效成员 AK 时携带（R104 成员身份自识别）',
+      },
     },
     required: ['claimed'],
   })
@@ -244,6 +254,7 @@ export class TeamController {
     return {
       claimed: true,
       role: resolved.role === 'owner' ? 'owner' : 'member',
+      memberId: resolved.memberId,
     };
   }
 

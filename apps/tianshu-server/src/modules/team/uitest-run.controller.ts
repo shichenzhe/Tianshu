@@ -55,8 +55,9 @@ import { UitestExecutorService } from './uitest-executor.service';
 /** 团队 uitest 调度行（scheduleList 读面）：centralCaseIds 为目标快照解析
  *  面（快照坏兜底空数组不炸列表）；createdBy 为 displayName（硬删兜底
  *  REMOVED_MEMBER_NAME——member-display 单源）。mine 为行归属自证
- *  （createdByMemberId === 本机 memberId——创建者自管理显示面，控制端
- *  team/info 只回 role 无 memberId，靠此标志在 UI 侧放行创建者三操作）。 */
+ *  （createdByMemberId === 本机 memberId——创建者自管理显示面，@MemberAuth
+ *  守卫面解 memberId 比对，四期五线起 team/info 亦回 memberId（R104），
+ *  靠此标志在 UI 侧放行创建者三操作）。 */
 interface ScheduleView {
   taskId: number;
   name: string;

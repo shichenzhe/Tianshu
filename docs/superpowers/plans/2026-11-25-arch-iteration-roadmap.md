@@ -249,6 +249,8 @@
 
 - **server 独有守卫分叉：graph 运行时未装静默降级（T1 Minor-3）**：checkpoint-store chat 面探测/清理族（chatStoreReady/deleteChatThread/deleteChatThreadsBySession/latestPendingChatTurn）在 executor-runtime 未安装时静默降级（chatStoreReady catch → null 全静默，清理/探测随之 no-op——desktop 无此中介层分叉，desktop 版直连本库无运行时装配概念）。生产装配路径恒安装（chat-runner 经 GraphModule 装配注入），不可达但属「配置错误静默降级」类：无显式报错面，排障仅 warn 日志可循（ABI 降级臂 warn-once sticky 在座，运行时未装臂全静默）。收紧方向=graph 域启动装配校验显式 fail-fast（启动校验族先例）或 chat 面降级 warn 提及连带面
 - **session.error 渲染消费窗边界备案**：消费端挂在会话流订阅生命周期（chat-stream onChatStream，pane 挂载期有效）——pane 未挂载期间到达的错误帧不可见，与本地 error chunk 消费窗同口径（本地同窗不可见）；切回会话由 status 快照/streaming 恢复自愈
+- **【final review I-1】desktop 被控面（server-face）恢复面双缺**：`electron/domains/server-face/routes.ts:747-763` status 恒三字段（无 resumableTurn）、全域无 session/resumeTurn 路由——**desktop→desktop HD 拓扑轮次恢复双断层重演**（server-face 是 desktop 被控面，与 apps/tianshu-server 无头端对称但本批 spec Goals 字面 scope 仅 apps/tianshu-server）；修法方向=server-face status 面接 desktop checkpoint-store chat 函数族（本地面已在座）+ resumeTurn 路由经 desktop ChatService 直调（本地 IPC 面复用）——后续批，触发条件=desktop→desktop 远程恢复诉求
+- 【final review M-1/M-2/M-5 hygiene 三小项】chat-resume-degrade.spec A 组头注陈旧（「装配不注 saver」「端点无 resumableTurn」被本批推翻）；chat.api.ts:45-49 ResumableTurnInfo 本地重复定义（悖离 RestoredApprovalItem protocol re-export 先例）；checkpoint-store 对子登记 drift manifest（server 锚套件守护替代，文本级 mirror 无自动守护）——后续 hygiene 批消化
 
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 

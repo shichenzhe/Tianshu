@@ -282,6 +282,30 @@ export async function ensureApprovalPendingTable(): Promise<void> {
   );
 }
 
+/**
+ * 校准 EMA 状态表建表（校准持久化批 Task 2，spec 2026-11-30 §3）：启动
+ * 幂等补建，不走 v1 快照（指纹变化会触发旧库 drop 重建，monitor/审批
+ * 先例）。DDL 与 script/v7/upgrade-table.sql 同款（v7 建表全 IF NOT
+ * EXISTS 无 ALTER，两创建者任意先后幂等共存）。须在 initDatabase 之后、
+ * 校准回灌（loadCalibrationStateFromDb）之前调用。
+ */
+export async function ensureLlmCalibrationTable(): Promise<void> {
+  await prisma.$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS llmCalibration (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      familyKey TEXT NOT NULL,
+      providerType TEXT NOT NULL,
+      modelName TEXT NOT NULL,
+      samples INTEGER NOT NULL,
+      ratio REAL NOT NULL,
+      updatedAt DATETIME NOT NULL
+    )
+  `);
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS llmCalibration_familyKey_key ON llmCalibration (familyKey)",
+  );
+}
+
 const LEGACY_RUN_LINK_BATCH_SIZE = 500;
 
 /**

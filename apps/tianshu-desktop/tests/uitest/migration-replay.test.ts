@@ -182,3 +182,64 @@ describe("v6 团队派生行唯一约束真 SQLite 语义（评审 F-2）", () =
     ).toEqual({ n: 2 });
   });
 });
+
+describe("v7 llmCalibration 校准 EMA 状态表（校准持久化批 Task 2）", () => {
+  it("llmCalibration 七列全就位（列名序列/familyKey 与 ratio 非空）", () => {
+    const db = replayV1ToCurrent();
+    const cols = columnsOf(db, "llmCalibration");
+    expect(cols.map((c) => c.name)).toEqual([
+      "id",
+      "familyKey",
+      "providerType",
+      "modelName",
+      "samples",
+      "ratio",
+      "updatedAt",
+    ]);
+    const familyKey = cols.find((c) => c.name === "familyKey");
+    expect(familyKey?.notnull).toBe(1);
+    const ratio = cols.find((c) => c.name === "ratio");
+    expect(ratio?.notnull).toBe(1);
+    const updatedAt = cols.find((c) => c.name === "updatedAt");
+    expect(updatedAt?.notnull).toBe(1);
+  });
+
+  it("familyKey 唯一索引在场：EMA 状态行可插入（REAL 比率），同键双插炸唯一约束", () => {
+    const db = replayV1ToCurrent();
+    const indexes = (
+      db.prepare("PRAGMA index_list(llmCalibration)").all() as Array<{
+        name: string;
+      }>
+    ).map((i) => i.name);
+    expect(indexes).toContain("llmCalibration_familyKey_key");
+    const insert = db.prepare(
+      "INSERT INTO llmCalibration (familyKey, providerType, modelName, samples, ratio, updatedAt) " +
+        "VALUES (?, ?, ?, ?, ?, ?)",
+    );
+    insert.run(
+      "openai-compatible/gpt-4o",
+      "openai-compatible",
+      "gpt-4o",
+      3,
+      1.35,
+      "2026-11-30T00:00:00.000Z",
+    );
+    expect(
+      db
+        .prepare(
+          "SELECT samples, ratio FROM llmCalibration WHERE familyKey = 'openai-compatible/gpt-4o'",
+        )
+        .get(),
+    ).toEqual({ samples: 3, ratio: 1.35 });
+    expect(() =>
+      insert.run(
+        "openai-compatible/gpt-4o",
+        "openai-compatible",
+        "gpt-4o",
+        4,
+        1.4,
+        "2026-11-30T00:00:00.000Z",
+      ),
+    ).toThrow();
+  });
+});

@@ -71,11 +71,13 @@ import prisma, {
   ensureArtifactTable,
   ensureEventStatMaintenance,
   ensureGraphRunNodeTable,
+  ensureLlmCalibrationTable,
   ensureMcpColumns,
   ensureMonitorTables,
   ensureProviderColumns,
   ensureRunSessionColumns,
 } from "./commons/prisma-client";
+import { loadCalibrationStateFromDb } from "./domains/ai/calibration-store";
 import { Constants } from "./Constants";
 import { setPolicyHook } from "./domains/app-settings/proxy-dispatcher";
 import { buildExemptDomains } from "./domains/security/domain-policy";
@@ -193,6 +195,12 @@ export default class Application {
     void ensureTokenCounting().catch((e) =>
       console.error("token counting init failed:", e),
     );
+    // 校准 EMA 状态表建表 + 重启回灌（校准持久化批 Task 2）：串行链
+    //（回灌查询依赖表在场）——fire-and-forget 失败仅日志不阻塞启动，
+    // 回灌缺席只是重启首会话校准从零收敛（下轮采样即写恢复）
+    void ensureLlmCalibrationTable()
+      .then(() => loadCalibrationStateFromDb())
+      .catch((e) => console.error("校准状态表建表/回灌失败:", e));
     // 审批挂起表建表（A1 批 Task 5）：阻塞式（ensureMcpColumns 同理由）——
     // ChatService 构造即装配 prisma 适配器，恢复扫描与 request 落行均查询
     // 本表，旧库缺表时 no such table；须先于 registerServices 落表

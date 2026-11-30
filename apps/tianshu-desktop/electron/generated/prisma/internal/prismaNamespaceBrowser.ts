@@ -88,7 +88,8 @@ export const ModelName = {
   testCase: 'testCase',
   testRun: 'testRun',
   testStepResult: 'testStepResult',
-  credentialRecord: 'credentialRecord'
+  credentialRecord: 'credentialRecord',
+  llmCalibration: 'llmCalibration'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -738,6 +739,19 @@ export const CredentialRecordScalarFieldEnum = {
 } as const
 
 export type CredentialRecordScalarFieldEnum = (typeof CredentialRecordScalarFieldEnum)[keyof typeof CredentialRecordScalarFieldEnum]
+
+
+export const LlmCalibrationScalarFieldEnum = {
+  id: 'id',
+  familyKey: 'familyKey',
+  providerType: 'providerType',
+  modelName: 'modelName',
+  samples: 'samples',
+  ratio: 'ratio',
+  updatedAt: 'updatedAt'
+} as const
+
+export type LlmCalibrationScalarFieldEnum = (typeof LlmCalibrationScalarFieldEnum)[keyof typeof LlmCalibrationScalarFieldEnum]
 
 
 export const SortOrder = {

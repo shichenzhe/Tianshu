@@ -231,3 +231,8 @@ export type testStepResult = Prisma.testStepResultModel
  * 
  */
 export type credentialRecord = Prisma.credentialRecordModel
+/**
+ * Model llmCalibration
+ * 
+ */
+export type llmCalibration = Prisma.llmCalibrationModel

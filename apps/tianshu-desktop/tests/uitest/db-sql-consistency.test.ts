@@ -58,13 +58,21 @@ const v6SqlText = readFileSync(
   ),
   "utf8",
 );
+const v7SqlText = readFileSync(
+  path.resolve(
+    __dirname,
+    "../../electron/infrastructure/script/v7/upgrade-table.sql",
+  ),
+  "utf8",
+);
 
-/** prisma 标量类型 → v2 SQL 列类型（v2 文件实际方言） */
+/** prisma 标量类型 → v2 SQL 列类型（v2 文件实际方言；v7 ratio Float → REAL） */
 const SQL_TYPE_BY_PRISMA: Record<string, string> = {
   Int: "INTEGER",
   String: "TEXT",
   Boolean: "BOOLEAN",
   DateTime: "DATETIME",
+  Float: "REAL",
 };
 
 /** SQL 列行可匹配的类型枚举（与 SQL_TYPE_BY_PRISMA 值域一致） */
@@ -363,5 +371,19 @@ describe("prisma schema ↔ v6 upgrade-table.sql teamCredentialId 增量（四�
     const indexPos = v6SqlText.indexOf("CREATE UNIQUE INDEX");
     expect(deletePos).toBeGreaterThan(-1);
     expect(indexPos).toBeGreaterThan(deletePos);
+  });
+});
+
+describe("prisma schema ↔ v7 upgrade-table.sql llmCalibration 建表（校准持久化批 Task 2）", () => {
+  it("llmCalibration：建表全列逐列一致（列名序列/类型/可空性/默认值/自增）", () => {
+    expectColumnsAligned("llmCalibration", v7SqlText);
+  });
+
+  it("族键唯一索引对齐：familyKey @unique ↔ CREATE UNIQUE INDEX（prisma 默认名 <table>_<列>_key）", () => {
+    expect(
+      v7SqlText.includes(
+        "CREATE UNIQUE INDEX IF NOT EXISTS llmCalibration_familyKey_key ON llmCalibration (familyKey)",
+      ),
+    ).toBe(true);
   });
 });

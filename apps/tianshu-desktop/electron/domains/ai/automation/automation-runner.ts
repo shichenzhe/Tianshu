@@ -20,6 +20,7 @@ import {
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
+import { saveCalibrationState, usagePairingInput } from "../calibration-store";
 import { runChatStream, type ChatDataSafety } from "../chat/chat.service";
 import { normalizeWorkspacePath } from "../agent/workspace-path";
 import { serializeBlocks, type MessageBlock } from "../chat/blocks";
@@ -659,20 +660,25 @@ async function streamAndRecord(
   });
   const usage = extractUsage(result.blocks);
   if (usage) {
-    // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 1）：usage
-    // 回读校准样本——baseline = requestBaselineTokens 的原始计数；
-    // actual = **uncached 总和口径** input + cacheRead + cacheCreation
-    // （缓存命中时裸 input 系统性偏小，直接除会拉低比率——
-    // token-count.recordUsageSample 契约）；错误轮 usage 块缺席自然
-    // 不进（chat 面同款），automation 无 fallback 故无 fallbackUsed
-    // 排除面
-    recordUsageSample(
-      modelFamilyKey(ctx.providerType, ctx.modelSdkId),
-      calibrationBaseline,
-      usage.promptTokens +
-        (usage.cacheReadTokens ?? 0) +
-        (usage.cacheCreationTokens ?? 0),
-    );
+    // B4 批 Task 5（T2 预埋补全，automation parity 批 Task 1）+ 校准持久化
+    // 批 F-2（首步配对）：usage 回读校准样本——baseline =
+    // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**，
+    // 取值经 usagePairingInput 首步配对（首步=与 baseline 同 payload 的
+    // 请求；工具循环多轮时回合累计会把比率抬高 N 倍，usage 块 firstRun*
+    // Tokens 字段在场取首步三值、缺席回退总量三值——单轮语义等价零变化，
+    // token-count.recordUsageSample 契约）；错误轮 usage 块缺席自然不进
+    // （chat 面同款），automation 无 fallback 故无 fallbackUsed 排除面
+    const pairingInput = usagePairingInput(result.blocks);
+    if (pairingInput !== null) {
+      recordUsageSample(
+        modelFamilyKey(ctx.providerType, ctx.modelSdkId),
+        calibrationBaseline,
+        pairingInput,
+      );
+      // 即写（校准持久化批 Task 2）：EMA 状态族行 upsert，重启回灌存续
+      //（fire-and-forget 自吞错，失败不影响采样主链路）
+      saveCalibrationState(ctx.providerType, ctx.modelSdkId);
+    }
     // 监控埋点（spec §4.1 #2）：automation prompt 任务落库时提取
     void recordLlmCall(prisma, {
       userId: task.userId ?? undefined,

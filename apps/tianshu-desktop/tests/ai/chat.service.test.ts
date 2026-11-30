@@ -147,6 +147,13 @@ const prismaStub = {
   toolPermissionDeleteMany: vi.fn(async () => ({
     count: prismaStub.toolPermissions.length,
   })),
+  /** llmCalibration.create 捕获（校准持久化批 Task 2）：即写 upsert
+   *  载荷断言面（族行：familyKey 唯一） */
+  llmCalibrationUpserts: [] as Array<Record<string, unknown>>,
+  llmCalibrationUpsert: vi.fn(async (args: Record<string, unknown>) => {
+    prismaStub.llmCalibrationUpserts.push(args);
+    return null;
+  }),
   workspaceFindMany: vi.fn(async () =>
     prismaStub.ownedWorkspaceIds.map((id) => ({ id })),
   ),
@@ -218,6 +225,11 @@ vi.mock("../../electron/commons/prisma-client", () => ({
       findMany: (args?: unknown) => prismaStub.llmCallEventFindMany(args),
       create: (args: { data: Record<string, unknown> }) =>
         prismaStub.llmCallEventCreate(args),
+    },
+    // 校准 EMA 状态即写（校准持久化批 Task 2）：saveCalibrationState 消费面
+    llmCalibration: {
+      upsert: (args: Record<string, unknown>) =>
+        prismaStub.llmCalibrationUpsert(args),
     },
     message: {
       findMany: (args?: MessageFindManyArgs) =>
@@ -3936,6 +3948,7 @@ import {
   clearCatalogOverlay,
   lookupModelCatalog,
 } from "@tianshu/core";
+import { z } from "zod";
 import Log from "../../electron/commons/Log";
 
 /** T2 套件 provider 行（openai-compatible 网关形态，与 autoCompact 套件同形） */
@@ -4004,6 +4017,7 @@ describe("ChatService usage 回读校准接线（B4 T2 预埋）", () => {
     // 复位回退——本组断言经 clamp 吸收 baseline，与计数口径无关）
     resetTokenCountingForTests();
     prismaStub.llmCallEventCreates = [];
+    prismaStub.llmCalibrationUpserts = [];
     prismaStub.messages = [
       {
         id: 1,
@@ -4157,6 +4171,121 @@ describe("ChatService usage 回读校准接线（B4 T2 预埋）", () => {
     await service.send({ sessionId: 1, content: "用户问题" }, 1);
     // fallbackUsed 分支守卫：主族比率不动（备选 usage 不入样本）
     expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+  });
+
+  it("首步配对（校准持久化批 F-2）：工具循环两轮 usage 首步≠总量——actual=首步和（EMA 0.79），非回合累计（1.6）", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    // echo 工具注册进真 registry（mcp 伪工具同款惯例）：模型工具调用回喂
+    // 驱动第二次模型调用（N=2 步工具循环——首步配对锚的现场）
+    const echo: ToolDefinition<{ text: string }> = {
+      name: "echo",
+      description: "测试回显工具",
+      parameters: z.object({ text: z.string() }),
+      kind: "read",
+      execute: vi.fn(async (_ctx, args) => `echo: ${args.text}`),
+    };
+    registerTools([echo]);
+    try {
+      // 可辨性构造：首步 input 10（/有界 baseline ≤0.3 → clamp 下界 → EMA
+      // 0.79）；末轮 input 2e5 → 回合累计 200010（/baseline ≥3 → clamp 上界
+      // → EMA 1.6）——首步配对与累计口径两结果可辨；变异验证：actual 改回
+      // 累计口径本锚红（报告 RED-GREEN 证据）
+      const { model } = scriptedChatModel([
+        {
+          steps: [
+            {
+              kind: "tool",
+              toolCallId: "t1",
+              toolName: "echo",
+              input: { text: "ping" },
+            },
+          ],
+          usage: { input: 10, output: 3 },
+        },
+        {
+          steps: [{ kind: "text", delta: "pong" }],
+          usage: { input: 200_000, output: 9 },
+        },
+      ]);
+      createChatModelMock.mockImplementation(() => model);
+      await service.send({ sessionId: 1, content: "用户问题" }, 1);
+      // N=2 步工具循环成真（工具结果回喂驱动第二次模型调用）
+      expect(model.calls).toBe(2);
+      expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(0.79, 5);
+    } finally {
+      unregisterTools("echo");
+    }
+  });
+
+  it("单轮等价锚（校准持久化批 F-2）：usage 块无首步字段——actual=总量三值和（缓存字段并入可辨）", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    // 可辨性构造：裸 input 10 → 若回退面误丢总量缓存字段（actual=10 →
+    // 0.79 红）；总量三值和 10+2e5=200010 → ≥3 clamp 上界 → EMA 1.6
+    //（现状口径——单轮首步=总量语义等价，字段缺席回退总量）
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        usage: { input: 10, output: 5, cacheRead: 200_000 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
+  });
+
+  it("即写锚（校准持久化批）：采样后 llmCalibration 族行 upsert——familyKey 唯一 + 行与内存 EMA 同源", async () => {
+    const service = makeT2Service();
+    // 预置 2 样本 → 发送第 3 样本入 EMA → 行 samples=3（3 样本门槛达线，
+    // 比率重启回灌后立即生效的存续口径）
+    recordUsageSample(FAMILY_KEY, 100, 100);
+    recordUsageSample(FAMILY_KEY, 100, 100);
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        usage: { input: 100, output: 5 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    expect(prismaStub.llmCalibrationUpserts).toHaveLength(1);
+    const upsert = prismaStub.llmCalibrationUpserts[0] as {
+      where: { familyKey: string };
+      create: Record<string, unknown>;
+    };
+    expect(upsert.where).toEqual({ familyKey: FAMILY_KEY });
+    expect(upsert.create).toMatchObject({
+      familyKey: FAMILY_KEY,
+      providerType: "openai-compatible",
+      modelName: "m",
+      samples: 3,
+    });
+    // 行 ratio = 内存 EMA 当前值（即写读侧 calibrationStateSnapshot 同源）
+    expect(upsert.create.ratio).toBeCloseTo(calibrationRatio(FAMILY_KEY), 10);
+  });
+
+  it("即写失败自吞（校准持久化批）：upsert 拒绝不影响主链路——send 完成、样本照常入 EMA", async () => {
+    const service = makeT2Service();
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    prismaStub.llmCalibrationUpsert.mockRejectedValueOnce(new Error("db gone"));
+    const { model } = scriptedChatModel([
+      {
+        steps: [{ kind: "text", delta: "回答" }],
+        usage: { input: 1_000_000, output: 5 },
+      },
+    ]);
+    createChatModelMock.mockImplementation(() => model);
+    await service.send({ sessionId: 1, content: "用户问题" }, 1);
+    // 主链路不受即写失败影响：样本照常入 EMA（1.6 可辨构造）
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(1.6, 5);
   });
 });
 

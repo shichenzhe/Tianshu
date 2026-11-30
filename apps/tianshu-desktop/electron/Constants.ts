@@ -31,5 +31,9 @@ export class Constants {
   // v6 = uitest 四期四线团队凭据 vault（spec 2026-11-29 §3：credentialRecord
   // teamCredentialId 一 ALTER + 并发防重唯一索引（清重后 CREATE UNIQUE
   // INDEX）——非空=团队派生凭据行，拉取/同步对齐链按此查持有）
-  static readonly DATABASE_VERSION: number = 6;
+  // v7 = 校准 EMA 状态表（校准持久化批 Task 2，spec 2026-11-30 §3：
+  // llmCalibration 建表——每模型族一行 EMA 状态，familyKey 唯一索引，
+  // 重启回灌存续；建表全 IF NOT EXISTS 无 ALTER，ensureLlmCalibrationTable
+  // 启动幂等补建同款 DDL 双轨）
+  static readonly DATABASE_VERSION: number = 7;
 }

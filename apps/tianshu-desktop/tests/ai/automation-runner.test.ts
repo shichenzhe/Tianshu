@@ -22,6 +22,8 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     automationTask: { update: vi.fn() },
     // 监控埋点（automation parity 批 Task 1）：recordLlmCall 消费面
     llmCallEvent: { create: vi.fn(async () => ({})) },
+    // 校准 EMA 状态即写（校准持久化批 Task 2）：saveCalibrationState 消费面
+    llmCalibration: { upsert: vi.fn(async () => ({})) },
     // targetKind=graph 分流：图存在性查询
     graphDefinition: { findUnique: vi.fn() },
   },
@@ -1031,6 +1033,9 @@ describe("executeTask B4 缓存断点与校准回写（automation parity 批 Tas
     resetTokenCountingForTests();
     vi.mocked(runChatStream).mockClear();
     vi.mocked(prisma.llmCallEvent.create).mockClear();
+    // 即写捕获清零（校准持久化批）：同文件前序用例的采样也会 upsert，
+    // 计数断言面（⑦）必须从干净态观测
+    vi.mocked(prisma.llmCalibration.upsert).mockClear();
   });
 
   /** parity 锚共用前置 stub（provider 族/模型 sdk id 参数化——
@@ -1186,5 +1191,77 @@ describe("executeTask B4 缓存断点与校准回写（automation parity 批 Tas
     });
     expect(calibrationRatio(FAMILY_KEY)).toBe(1);
     expect(prisma.llmCallEvent.create).not.toHaveBeenCalled();
+  });
+
+  it("⑥ 首步配对（校准持久化批 F-2）：firstRun 三字段在场 → actual=首步和（EMA 0.79），非回合累计（1.6）", async () => {
+    for (let i = 0; i < 3; i++) {
+      recordUsageSample(FAMILY_KEY, 100, 100);
+    }
+    expect(calibrationRatio(FAMILY_KEY)).toBe(1);
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    // 可辨性构造（wire 块形态 = core runChatStream 多轮真实产物，golden B2
+    // 同款）：首步 input 10（/有界 baseline ≤0.3 → clamp 下界 → EMA 0.79）；
+    // 回合累计 200010（/baseline ≥3 → clamp 上界 → EMA 1.6）——配对与累计
+    // 两口径可辨；变异验证：actual 改回累计口径本锚红
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [
+        { type: "text", text: "ok" },
+        {
+          type: "usage",
+          input: 200_010,
+          output: 5,
+          firstRunInputTokens: 10,
+          firstRunCacheReadTokens: 0,
+          firstRunCacheCreationTokens: 0,
+        },
+      ],
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(calibrationRatio(FAMILY_KEY)).toBeCloseTo(0.79, 5);
+  });
+
+  it("⑦ 即写锚（校准持久化批）：采样后 llmCalibration 族行 upsert——familyKey 唯一 + 行与内存 EMA 同源", async () => {
+    // 预置 2 样本 → 运行第 3 样本入 EMA → 行 samples=3
+    recordUsageSample(FAMILY_KEY, 100, 100);
+    recordUsageSample(FAMILY_KEY, 100, 100);
+    const executeTask = await stubParityHappyPath(
+      "openai-compatible",
+      "gpt-test",
+    );
+    vi.mocked(runChatStream).mockResolvedValue({
+      blocks: [
+        { type: "text", text: "ok" },
+        { type: "usage", input: 100, output: 5 },
+      ],
+    } as never);
+    await executeTask(taskRow as never, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    expect(prisma.llmCalibration.upsert).toHaveBeenCalledTimes(1);
+    expect(prisma.llmCalibration.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { familyKey: FAMILY_KEY },
+        create: expect.objectContaining({
+          familyKey: FAMILY_KEY,
+          providerType: "openai-compatible",
+          modelName: "gpt-test",
+          samples: 3,
+        }),
+      }),
+    );
+    const arg = vi.mocked(prisma.llmCalibration.upsert).mock.calls[0]![0]! as {
+      create: { ratio: number };
+    };
+    // 行 ratio = 内存 EMA 当前值（即写读侧 calibrationStateSnapshot 同源）
+    expect(arg.create.ratio).toBeCloseTo(calibrationRatio(FAMILY_KEY), 10);
   });
 });

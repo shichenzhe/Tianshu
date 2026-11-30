@@ -30,6 +30,7 @@ import {
   type ChatStreamResult,
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
+import { saveCalibrationState, usagePairingInput } from "../calibration-store";
 import {
   skillsDir,
   attachmentsDir,
@@ -2584,19 +2585,25 @@ export default class ChatService {
       // 错误轮次/中止无 usage 块不写）；成员补全另有 meta 行（onMemberCall）
       const usage = usageFromBlocks(finalBlocks);
       if (usage) {
-        // B4 批 Task 5（T2 预埋补全）：usage 回读校准样本——baseline =
-        // requestBaselineTokens 的原始计数；actual = **uncached 总和口径**
-        // input + cacheRead + cacheCreation（缓存命中时裸 input 系统性
-        // 偏小，直接除会拉低比率——token-count.recordUsageSample 契约）；
-        // fallback 轮 usage 属备选模型，不作主模型样本
+        // B4 批 Task 5（T2 预埋补全）+ 校准持久化批 F-2（首步配对）：usage
+        // 回读校准样本——baseline = requestBaselineTokens 的原始计数；
+        // actual = **uncached 总和口径**，取值经 usagePairingInput 首步配对
+        // （首步=与 baseline 同 payload 的请求；工具循环 N≥2 步时回合累计
+        // 会把比率抬高 N 倍，usage 块 firstRun*Tokens 字段在场取首步三值、
+        // 缺席回退总量三值——单轮语义等价零变化）；fallback 轮 usage 属
+        // 备选模型，不作主模型样本
         if (!result.fallbackUsed) {
-          recordUsageSample(
-            modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
-            calibrationBaseline,
-            usage.input +
-              (usage.cacheReadTokens ?? 0) +
-              (usage.cacheCreationTokens ?? 0),
-          );
+          const pairingInput = usagePairingInput(finalBlocks);
+          if (pairingInput !== null) {
+            recordUsageSample(
+              modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
+              calibrationBaseline,
+              pairingInput,
+            );
+            // 即写（校准持久化批 Task 2）：EMA 状态族行 upsert，重启回灌
+            // 存续（fire-and-forget 自吞错，失败不影响采样主链路）
+            saveCalibrationState(ctx.providerRow.type, ctx.modelRow.modelId);
+          }
         }
         void recordLlmCall(prisma, {
           userId,

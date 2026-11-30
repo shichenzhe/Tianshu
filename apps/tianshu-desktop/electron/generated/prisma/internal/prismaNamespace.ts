@@ -434,7 +434,8 @@ export const ModelName = {
   testCase: 'testCase',
   testRun: 'testRun',
   testStepResult: 'testStepResult',
-  credentialRecord: 'credentialRecord'
+  credentialRecord: 'credentialRecord',
+  llmCalibration: 'llmCalibration'
 } as const
 
 export type ModelName = (typeof ModelName)[keyof typeof ModelName]
@@ -450,7 +451,7 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
     omit: GlobalOmitOptions
   }
   meta: {
-    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord"
+    modelProps: "user" | "db_version" | "option" | "provider" | "model" | "assistant" | "workspace" | "session" | "message" | "mcpServer" | "toolPermission" | "skillRecord" | "skillStat" | "automationTask" | "automationRun" | "graphRunNode" | "automationStat" | "artifact" | "project" | "projectMember" | "projectBinding" | "planItem" | "planView" | "planItemAttachment" | "securityAuditLog" | "libraryItem" | "artifactFavorite" | "graphDefinition" | "vectorChunk" | "llmCallEvent" | "toolCallEvent" | "approvalPending" | "dataSourceConfig" | "appDefinition" | "testCase" | "testRun" | "testStepResult" | "credentialRecord" | "llmCalibration"
     txIsolationLevel: TransactionIsolationLevel
   }
   model: {
@@ -3266,6 +3267,80 @@ export type TypeMap<ExtArgs extends runtime.Types.Extensions.InternalArgs = runt
         }
       }
     }
+    llmCalibration: {
+      payload: Prisma.$llmCalibrationPayload<ExtArgs>
+      fields: Prisma.llmCalibrationFieldRefs
+      operations: {
+        findUnique: {
+          args: Prisma.llmCalibrationFindUniqueArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload> | null
+        }
+        findUniqueOrThrow: {
+          args: Prisma.llmCalibrationFindUniqueOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        findFirst: {
+          args: Prisma.llmCalibrationFindFirstArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload> | null
+        }
+        findFirstOrThrow: {
+          args: Prisma.llmCalibrationFindFirstOrThrowArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        findMany: {
+          args: Prisma.llmCalibrationFindManyArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>[]
+        }
+        create: {
+          args: Prisma.llmCalibrationCreateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        createMany: {
+          args: Prisma.llmCalibrationCreateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        createManyAndReturn: {
+          args: Prisma.llmCalibrationCreateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>[]
+        }
+        delete: {
+          args: Prisma.llmCalibrationDeleteArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        update: {
+          args: Prisma.llmCalibrationUpdateArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        deleteMany: {
+          args: Prisma.llmCalibrationDeleteManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateMany: {
+          args: Prisma.llmCalibrationUpdateManyArgs<ExtArgs>
+          result: BatchPayload
+        }
+        updateManyAndReturn: {
+          args: Prisma.llmCalibrationUpdateManyAndReturnArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>[]
+        }
+        upsert: {
+          args: Prisma.llmCalibrationUpsertArgs<ExtArgs>
+          result: runtime.Types.Utils.PayloadToResult<Prisma.$llmCalibrationPayload>
+        }
+        aggregate: {
+          args: Prisma.LlmCalibrationAggregateArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.AggregateLlmCalibration>
+        }
+        groupBy: {
+          args: Prisma.llmCalibrationGroupByArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LlmCalibrationGroupByOutputType>[]
+        }
+        count: {
+          args: Prisma.llmCalibrationCountArgs<ExtArgs>
+          result: runtime.Types.Utils.Optional<Prisma.LlmCalibrationCountAggregateOutputType> | number
+        }
+      }
+    }
   }
 } & {
   other: {
@@ -3938,6 +4013,19 @@ export const CredentialRecordScalarFieldEnum = {
 export type CredentialRecordScalarFieldEnum = (typeof CredentialRecordScalarFieldEnum)[keyof typeof CredentialRecordScalarFieldEnum]
 
 
+export const LlmCalibrationScalarFieldEnum = {
+  id: 'id',
+  familyKey: 'familyKey',
+  providerType: 'providerType',
+  modelName: 'modelName',
+  samples: 'samples',
+  ratio: 'ratio',
+  updatedAt: 'updatedAt'
+} as const
+
+export type LlmCalibrationScalarFieldEnum = (typeof LlmCalibrationScalarFieldEnum)[keyof typeof LlmCalibrationScalarFieldEnum]
+
+
 export const SortOrder = {
   asc: 'asc',
   desc: 'desc'
@@ -4183,6 +4271,7 @@ export type GlobalOmitConfig = {
   testRun?: Prisma.testRunOmit
   testStepResult?: Prisma.testStepResultOmit
   credentialRecord?: Prisma.credentialRecordOmit
+  llmCalibration?: Prisma.llmCalibrationOmit
 }
 
 /* Types for Logging */

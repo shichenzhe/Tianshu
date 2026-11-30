@@ -217,7 +217,7 @@
 
 ## 审批消费批收尾 deferred 台账（批 Task 5 汇总自 ledger，2026-11-29；A2 deferred P1 清偿批）
 
-- **resumeTurn 远程化**：server status 端点仅透出恢复行，远程 resumeTurn（断点续跑轮次）未做——checkpoint 状态远程语义面大，用户拍板留后续批（spec 设计拍板 1：仅 status 透出）
+- **resumeTurn 远程化**：server status 端点仅透出恢复行，远程 resumeTurn（断点续跑轮次）未做——checkpoint 状态远程语义面大，用户拍板留后续批（spec 设计拍板 1：仅 status 透出）——**已随 resumeTurn 远程化批清偿（2026-11-30，commits 322ef7a6/6235a6fe/6a972fba/T4 收尾）**：server chat checkpoint 函数族 mirror+装配注入 → findResumableTurn 等价探测 + status 扩形 resumableTurn（老端 wire 缺席回退 null 逐字节等价）→ POST session/resumeTurn 端点（归属门+archivedAt 门先行 4040，早期失败 session.error 事件帧必达不静默吞，chunk 经 EventBus 透传）→ desktop 路由化接线 + 渲染层 session.error 消费端（T4，本批台账段见下）
 - **F1 mobile 恢复行横幅回滚四路径不补回**：startSend/regenerate/editAndResend 回滚 + applySessionError 清队后恢复行不补回，横幅短暂消失——下次挂载/断线重连/finish 定稿重拉补回（自愈窗口内有界）
 - **F2 desktop ChatApi.status 远程分支 catch 降级吞瞬时网络错**：`sessionStatus.catch(()=>null)` 降级空清单吞瞬时错——至下次挂载/重连自愈；老端无端点 404 与瞬时网络错同径，细分需错误分类接入
 - **断线未重启场景活流挂起不可由 status 补回**：server listRestored 只含恢复行、活流挂起仅 chunk 推送——两源不重叠设计固有面（桌面控制端同口径）；断线重连即恢复（活流 chunk 重订阅）
@@ -241,13 +241,22 @@
 >
 > **零 deferred**——本批无新增留项（T1 W-1 退化流首步边缘经 T2 知悉消费闭环；T2/T3 各 2M 均为可接受边界备案非欠账；drift 残差随 rebase 消化）。
 
+## resumeTurn 远程化批收尾台账（2026-11-30；审批消费批 deferred 清偿批——BASE `540230a5`，T1 `322ef7a6` / T2 `6235a6fe` / T3 `6a972fba` / T4 `b340c426`+收尾）
+
+> **完成摘要**：server chat checkpoint 面（T1）——checkpoint-store chat 函数族逐行同构 mirror（GLOB `chat-{sessionId}-turn-*` 前缀与 graph run thread 共库隔离）+ chat-runner 装配注入（checkpointer/threadId/resume 分流，desktop streamAndPersist 形态照抄）；探测面+端点+扩形（T2）——findResumableTurn 等价（aborts 门+GLOB 扫+幽灵缝时间窗+就地清扫）+ SessionStatusResult.resumableTurn 可选加形（老端 wire 缺席回退 null 逐字节等价）+ POST session/resumeTurn（归属门+archivedAt 门先行 4040 不触达流面；RESUME_THREAD_LOST 等早期失败 session.error 事件帧必达不静默吞；chunk 经 EventBus message.chunk 透传）+ openapi/sdk 同步；desktop 路由化（T3）——status 远程分支 resumableTurn 拉回（wire 缺席回退 null）+ sessionResumeTurn 适配器；渲染层消费端接线（T4 `b340c426`，T3 review Ruling 条件性强制项）——chat-stream 远程分支兼订 server:event 合并通道，session.error 帧按 sessionId 过滤合成 error chunk，use-chat-send 既有 error chunk 消费端零改动收口（code 映射 toast+流态清口+invalidate+恢复标记重拉；远程 send/regenerate/editResend/resumeTurn 早期失败同缝一并补齐）+ `chat:errors.RESUME_THREAD_LOST` 双语键 + mapIpcError 码表（本地 resumeTurn 裸码 toast 一并收口）+ session-send.spec capabilities 常量源断言根修（T2 移交顺带项——字面清单缺 uitest 三域基线红，卫生批 T5 info.spec 同病先例 `toEqual([...CAPABILITIES])` 常量源根修防复发）。
+>
+> **drift 事实注记**：checkpoint-store 不在 drift manifest 对子清单（巡检 55 对零 checkpoint 对）——plan「checkpoint-store 对子新增 chat 函数族应同构持平」期望不适用；mirror 同构纪律由 server 侧锚套件守护（chat-checkpoint/chat-resume/chat-resume-degrade/session-resume/session-status 隔离跑），本批 drift 全量 0 ALERT（automation-repository 874/873 容差内预存态同前批口径）。
+
+- **server 独有守卫分叉：graph 运行时未装静默降级（T1 Minor-3）**：checkpoint-store chat 面探测/清理族（chatStoreReady/deleteChatThread/deleteChatThreadsBySession/latestPendingChatTurn）在 executor-runtime 未安装时静默降级（chatStoreReady catch → null 全静默，清理/探测随之 no-op——desktop 无此中介层分叉，desktop 版直连本库无运行时装配概念）。生产装配路径恒安装（chat-runner 经 GraphModule 装配注入），不可达但属「配置错误静默降级」类：无显式报错面，排障仅 warn 日志可循（ABI 降级臂 warn-once sticky 在座，运行时未装臂全静默）。收紧方向=graph 域启动装配校验显式 fail-fast（启动校验族先例）或 chat 面降级 warn 提及连带面
+- **session.error 渲染消费窗边界备案**：消费端挂在会话流订阅生命周期（chat-stream onChatStream，pane 挂载期有效）——pane 未挂载期间到达的错误帧不可见，与本地 error chunk 消费窗同口径（本地同窗不可见）；切回会话由 status 快照/streaming 恢复自愈
+
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 
 已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段）；校准持久化批（2026-11-30）消化 P1「校准持久化 + F-2 配对口径劈叉」行（清偿注记见批 4 台账段两行）——P2 现余 run 行 tokens 一件：
 
 | 优先 | 台账项 | 出处 | 触发条件/时机 |
 |---|---|---|---|
-| P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
+| P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等——resumeTurn 项已随同名著批清偿 2026-11-30，余项见审批消费批台账段） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
 | P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |
 | P3 | C4 tools 路由 UI 提示（批 5）/ Langfuse 双格式导出、OTel collector 直推与实时上报、chat 面会话 span、mobile 全轮行 duplicate-key 适配（批 6）——各自触发条件见原条目 | 批 5/6 | 各自诉求出现时 |

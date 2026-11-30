@@ -53,6 +53,17 @@ describe("mapIpcError", () => {
     expect(enChat.errors.PATH_OUTSIDE_WORKSPACE).toBeTruthy();
   });
 
+  // resumeTurn 远程化批 Task 4：中断恢复点丢失（本地 invoke 拒绝裸码
+  // RESUME_THREAD_LOST → ChatPane toast 曾直显原码；远程 session.error
+  // 帧走 use-chat-send 码映射 toast 同键）双面收口
+  it("RESUME_THREAD_LOST（中断恢复点丢失）映射且有双语键", () => {
+    expect(mapIpcError(new Error("RESUME_THREAD_LOST"))).toBe(
+      "mapped:chat:errors.RESUME_THREAD_LOST",
+    );
+    expect(zhChat.errors.RESUME_THREAD_LOST).toBeTruthy();
+    expect(enChat.errors.RESUME_THREAD_LOST).toBeTruthy();
+  });
+
   it("聊天输出导出批错误码：exact 码直接映射，带尾参码（CODE: detail）前缀命中", () => {
     expect(mapIpcError(new Error("IMAGE_DATAURL_INVALID"))).toBe(
       "mapped:chat:errors.IMAGE_DATAURL_INVALID",

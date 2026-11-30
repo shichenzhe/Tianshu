@@ -283,7 +283,8 @@
     "RUN_DECISION_REQUIRED": "An interrupted run needs an approval decision (approve/reject) before resuming",
     "RUN_NOT_INTERRUPTED": "Only interrupted (awaiting-approval) runs accept an approval decision",
     "RUN_DECISION_INVALID": "Invalid approval decision (must be an approve/reject boolean)",
-    "TASK_ALREADY_RUNNING": "The task is still running; wait for it to finish before retrying"
+    "TASK_ALREADY_RUNNING": "The task is still running; wait for it to finish before retrying",
+    "RESUME_THREAD_LOST": "Resume point lost; the interrupted turn cannot be continued (send a new message instead)"
   },
   "settings": {
     "skills": "Open Skills Folder",

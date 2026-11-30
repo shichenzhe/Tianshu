@@ -200,8 +200,9 @@ export default class ChatApi {
    * （RESUME_THREAD_LOST 等早期失败 invoke 拒绝——ChatPane toast 兜底，
    * 本地语义零变化）；远程 ServerApi.sessionResumeTurn 202 受理，恢复轮
    * chunk 经 server:chunk:* 回传（send 同通道），早期失败走 session.error
-   * 事件帧必达（code 原样保留）——消费形态对齐既有 server:event 合并
-   * 通道 session.error 消费链，不另开通道
+   * 事件帧必达（code 原样保留）——消费端在 chat-stream 远程分支（本批
+   * Task 4 接线：session.error 帧按 sessionId 过滤合成 error chunk，
+   * use-chat-send 既有 error chunk 消费端零改动收口），不另开通道
    */
   static async resumeTurn(sessionId: number, turnKey: string): Promise<void> {
     return routeInvoke(

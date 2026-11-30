@@ -41,6 +41,7 @@ import {
   remoteConnId,
 } from "../../../src-react/domains/ai/data-source/host-route";
 import { onChatStream } from "../../../src-react/domains/ai/data-source/chat-stream";
+import type { ChatStreamChunk } from "@tianshu/protocol";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -136,5 +137,69 @@ describe("onChatStream", () => {
     arr?.[0](undefined, { type: "text-delta", text: "hi" });
     expect(seen).toEqual([{ type: "text-delta", text: "hi" }]);
     off();
+  });
+
+  // resumeTurn 远程化批 Task 4（T3 review Ruling 消费端接线）：远程分支
+  // 兼订 server:event:<connId>，session.error 事件帧（202 受理后早期失败
+  // 必达面——RESUME_THREAD_LOST/NO_MODEL 等）按 sessionId 过滤后合成
+  // ChatStreamChunk error 帧转发——use-chat-send 既有 error chunk 消费端
+  // （endStream 清流态 + invalidate + 恢复标记重拉 + 码映射 toast）零改动
+  // 收口，远程 send/regenerate/editResend/resumeTurn 早期失败同缝一并修复
+  it("远程 session.error 帧按 sessionId 过滤合成 error chunk；off 双通道齐退订", () => {
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c4" });
+    const seen: ChatStreamChunk[] = [];
+    const off = onChatStream(9, (chunk) => seen.push(chunk));
+    // 双通道在座：chunk 通道 + 合并事件通道
+    expect(listeners.get("server:chunk:c4:9")).toHaveLength(1);
+    expect(listeners.get("server:event:c4")).toHaveLength(1);
+    const emitEvent = (frame: unknown) =>
+      listeners.get("server:event:c4")?.[0]?.(undefined, frame);
+
+    // 本会话 session.error 帧 → 合成 error chunk（code→errorCode 原样）
+    emitEvent({
+      type: "session.error",
+      payload: {
+        sessionId: 9,
+        code: "RESUME_THREAD_LOST",
+        message: "恢复点已丢失，原轮次无法继续",
+      },
+    });
+    expect(seen).toEqual([
+      {
+        type: "error",
+        errorCode: "RESUME_THREAD_LOST",
+        message: "恢复点已丢失，原轮次无法继续",
+      },
+    ]);
+
+    // 他会话的 session.error 帧不透（sessionId 过滤）
+    seen.length = 0;
+    emitEvent({
+      type: "session.error",
+      payload: { sessionId: 8, code: "NO_MODEL", message: "x" },
+    });
+    expect(seen).toEqual([]);
+
+    // 非 session.error 帧型（session.updated/server.connected）不透
+    emitEvent({
+      type: "session.updated",
+      payload: {
+        id: 9,
+        title: null,
+        updatedAt: "",
+        unreadCount: 0,
+        lastMessage: null,
+      },
+    });
+    emitEvent({
+      type: "server.connected",
+      payload: { instanceId: "i", capabilities: [] },
+    });
+    expect(seen).toEqual([]);
+
+    // 卸载双通道齐退订
+    off();
+    expect(listeners.get("server:event:c4")).toHaveLength(0);
+    expect(listeners.get("server:chunk:c4:9")).toHaveLength(0);
   });
 });

@@ -41,6 +41,10 @@ const ERROR_CODES = [
   // mermaid SVG → PNG 导出（mermaid-export，渲染层同码直 throw）
   "MERMAID_PNG_RENDER_FAILED",
   "MERMAID_PNG_CANVAS_UNAVAILABLE",
+  // 中断恢复点丢失（resumeTurn 远程化批 Task 4）：本地 resumeTurn invoke
+  // 拒绝裸码（ChatPane toast 曾直显原码）；远程 session.error 帧经
+  // chat-stream 合成 error chunk 走 use-chat-send 同键映射
+  "RESUME_THREAD_LOST",
 ] as const;
 
 /** 带尾参的错误码（消息形如 CODE: detail，exact 匹配不到——前缀命中即映射，

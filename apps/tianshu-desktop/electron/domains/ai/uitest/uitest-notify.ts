@@ -3,7 +3,7 @@
 // 桌面主进程只做三件事——
 // 1. 命中过滤：自身 memberId ∈ audienceMemberIds（memberId 经 R104
 //    teamInfo 身份自识别，按 connId 缓存，失效挂点在 server/ipc.ts）；
-// 2. runId LRU 去重（同连接重复终态帧不重复弹——relay 重连重放等防御）；
+// 2. runId FIFO 去重（同连接重复终态帧不重复弹——relay 重连重放等防御）；
 // 3. Electron 系统通知（标题=用例名，正文=状态+步骤统计+触发方式，
 //    triggerType 显示级区分 manual/schedule R110——照 automation-runner
 //    defaultUitestNotify 注入先例：notify 函数可测 + 构造/show 抛错吞掉，
@@ -36,8 +36,8 @@ export function resetUitestRunNotifyForTest(): void {
   notify = defaultUitestRunNotify;
 }
 
-/** runId 去重 LRU 容量（uuid 空间远超此界——只防短窗重放风暴） */
-const NOTIFIED_RUN_LRU_LIMIT = 200;
+/** runId 去重 FIFO 容量（uuid 空间远超此界——只防短窗重放风暴） */
+const NOTIFIED_RUN_FIFO_LIMIT = 200;
 
 /** 已通知 runId 集（key=<connId>:<runId>——R105「同连接去重」口径；Map 保
  *  插入序超限逐最旧淘汰） */
@@ -46,7 +46,7 @@ const notifiedRunKeys = new Map<string, true>();
 function seenRunKey(key: string): boolean {
   if (notifiedRunKeys.has(key)) return true;
   notifiedRunKeys.set(key, true);
-  if (notifiedRunKeys.size > NOTIFIED_RUN_LRU_LIMIT) {
+  if (notifiedRunKeys.size > NOTIFIED_RUN_FIFO_LIMIT) {
     const oldest = notifiedRunKeys.keys().next().value;
     if (oldest !== undefined) notifiedRunKeys.delete(oldest);
   }

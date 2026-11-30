@@ -20,7 +20,7 @@ export interface AudienceInput {
   triggerType: 'manual' | 'schedule';
   triggeredByMemberId: string; // 可为空串（legacy 调度任务 createdByMemberId 空）
   scheduleTaskId?: number | null;
-  scheduleCreatedByMemberId?: string | null; // schedule 时必有（可为空串 legacy）
+  scheduleCreatedByMemberId?: string | null; // 当前生产路径不传（schedule 路径触发者即创建者——三线 enqueue 恒传 createdByMemberId，executor 反查即可达）；预留消费，空值兼容照 legacy 处理
   status: 'passed' | 'failed' | 'error';
 }
 

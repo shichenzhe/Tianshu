@@ -409,6 +409,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // 会话待审清单（审批消费批 Task 4）：session/status 透传——重启恢复的
   // 挂起审批行（SessionStatusResult；老被控端无端点 → 渲染层空清单降级）
   "server:sessionStatus",
+  // 中断轮恢复（resumeTurn 远程化批 Task 3）：session/resumeTurn 透传
+  // ——202 受理，恢复轮 chunk 经 server:chunk:* 回传；归属门先行 4040
+  "server:sessionResumeTurn",
   // 控制端模型面：provider/query 全量查（headless+desktop 被控端均有）；
   // provider/save 仅无头端有此端点（desktop 被控面 provider 只读——模型
   // 配置在其本地 AI 模块页管理），UI 按 headless 判定（capabilities 含

@@ -234,6 +234,13 @@ export function registerServerIpc(
     "server:sessionStatus",
     remoteHandler(registry, ENDPOINTS.session.status),
   );
+  // 中断轮恢复（resumeTurn 远程化批 Task 3）：session/resumeTurn 透传
+  // ——202 受理，恢复轮 chunk 经事件桥 server:chunk:* 回传（send 先例
+  // 同通道）；RESUME_THREAD_LOST 等早期失败经 session.error 事件帧必达
+  ipcMain.handle(
+    "server:sessionResumeTurn",
+    remoteHandler(registry, ENDPOINTS.session.resumeTurn),
+  );
   // —— 模型面（会话指定模型配套）：provider 查/存透传——headless 有
   // save 端点（upsert 数组语义，密钥脱敏回显），desktop 被控面 provider
   // 只读（无 save 路由，调用将 404——UI 按 headless 判定隐藏编辑表单） ——

@@ -472,6 +472,24 @@ export default class ServerApi {
     await requestRemote("server:sessionAbort", { sessionId }, connId);
   }
 
+  /** 中断轮恢复（resumeTurn 远程化批 Task 3）：session/resumeTurn 透传
+   *  ——202 受理即返回，恢复轮 chunk 经 server:chunk:* 回传（send 先例
+   *  同通道）；RESUME_THREAD_LOST 等早期失败走 session.error 事件帧必达
+   *  （code 原样保留+可读文案——不静默吞）。归属门+archivedAt 门先行
+   *  4040（RemoteRequestError）。turnKey 来自 session/status 扩形
+   *  resumableTurn 拉回，控制端原样回传（无头端 ResumeTurnDto 同名字段） */
+  static async sessionResumeTurn(
+    sessionId: number,
+    turnKey: string,
+    connId: string,
+  ): Promise<void> {
+    await requestRemote(
+      "server:sessionResumeTurn",
+      { sessionId, turnKey },
+      connId,
+    );
+  }
+
   static async sessionCreate(
     params: { title?: string; workspaceId?: number },
     connId: string,

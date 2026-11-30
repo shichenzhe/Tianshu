@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ipc", () => ({
   invoke: invokeMock,
-  on: vi.fn(),
+  on: vi.fn(() => () => {}),
 }));
 
 import { IPC_INVOKE_ALLOWLIST } from "../../../electron/commons/ipc-channels";
@@ -94,6 +94,60 @@ describe("session 写面 wire 形状（两端被控端契约锁定）", () => {
       "c1",
     );
     expect(IPC_INVOKE_ALLOWLIST).toContain("server:sessionStatus");
+  });
+
+  it("resumeTurn 发 {sessionId, turnKey}——session/resumeTurn 透传（resumeTurn 远程化批 Task 3），202 受理即回；通道在 invoke 白名单", async () => {
+    // wire 形状对齐无头端 ResumeTurnDto（sessionId/turnKey 同名字段——
+    // turnKey 来自 session/status 扩形 resumableTurn 拉回，控制端原样回传）
+    invokeMock.mockResolvedValue({
+      status: 202,
+      body: {
+        code: "2000",
+        success: true,
+        data: { accepted: true },
+        message: "accepted",
+      },
+    });
+    await expect(
+      ServerApi.sessionResumeTurn(9, "chat-9-turn-t2", "c1"),
+    ).resolves.toBeUndefined();
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:sessionResumeTurn",
+      { sessionId: 9, turnKey: "chat-9-turn-t2" },
+      "c1",
+    );
+    expect(IPC_INVOKE_ALLOWLIST).toContain("server:sessionResumeTurn");
+  });
+
+  it("resumeTurn 错误事件面：RESUME_THREAD_LOST 经既有 session.error 事件帧消费（合并通道透传——code 原样保留+可读文案，不静默吞）", async () => {
+    // resumeTurn 远程化批 Task 3 anchor ④ 错误面：远程 resumeTurn 早期
+    // 失败（checkpoint 缺失/幽灵）不换新通道——对齐 server:event 合并
+    // 通道既有 session.error 消费链（onRemoteEvent 透传 {sessionId, code,
+    // message}），消费端按 code 分流（desktop i18n chat:errors.* 同码面）
+    const { on } = await import("@/lib/ipc");
+    const { onRemoteEvent } =
+      await import("../../../src-react/domains/ai/server/api/server.api");
+    const received: unknown[] = [];
+    const off = onRemoteEvent("c1", (event) => received.push(event));
+
+    const frame = {
+      type: "session.error",
+      payload: {
+        sessionId: 9,
+        code: "RESUME_THREAD_LOST",
+        message: "恢复点已丢失，原轮次无法继续",
+      },
+    };
+    // 主进程事件桥原样广播（electron/domains/server/ipc.ts event sink——
+    // session.error 白名单成员）；on 二参载荷形状 {type, payload}
+    const onListener = (on as ReturnType<typeof vi.fn>).mock.calls.find(
+      ([channel]) => channel === "server:event:c1",
+    )?.[1] as (event: unknown, frame: unknown) => void;
+    expect(onListener).toBeDefined();
+    onListener(undefined, frame);
+
+    expect(received).toEqual([frame]);
+    off();
   });
 
   it("workspace 写面：create/update 载荷直传、delete 发 {id}（对齐 face parseWorkspaceSavePayload）", async () => {

@@ -39,8 +39,9 @@ export type {
 export type PolishStyle = "professional" | "concise" | "translate-en";
 
 /** 中断可恢复轮（A2 批 Task 4）：chat:status.resumableTurn 载荷——渲染层
- *  据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）。远程主机无
- *  恢复通道（P1 简化口径），恒缺席 */
+ *  据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）。与
+ *  @tianshu/protocol ResumableTurnInfo 同形（wire 单份，resumeTurn 远程化
+ *  批 Task 2 收编）；本地判定/远程 session/status 拉回两源均透出 */
 export interface ResumableTurnInfo {
   turnKey: string;
   /** 最新 checkpoint 时间 ISO（尽力估计）；解析失败 null */
@@ -80,8 +81,10 @@ export default class ChatApi {
    * 远程分支（审批消费批 Task 4 接真）：pendingApprovals 走 session/status
    * ——重启恢复的待审行可见（决议走既有 approveSession 通道，ApprovalBanner
    * 决议链零改动）；老被控端无端点 → 空清单降级（恒空 P1 简化退役）。
-   * resumableTurn 远程缺席现状维持（resumeTurn 不远程化——spec 裁定）。
-   * accessMode 远程走 sessionAccessMode 查询对齐本地快照语义。
+   * resumableTurn 远程拉回（resumeTurn 远程化批 Task 3）：wire 缺席/老端
+   * 无端点回退 null——本地版语义 resumableTurn: null 等价（逐字节等价纪律，
+   * 按钮存在性判定两主机同源）。accessMode 远程走 sessionAccessMode 查询
+   * 对齐本地快照语义。
    */
   static async status(sessionId: number): Promise<ChatStatusResult> {
     return routeInvoke(
@@ -98,6 +101,8 @@ export default class ChatApi {
           thinking: "",
           tools: { order: [], map: {} },
           pendingApprovals: status?.pendingApprovals ?? [],
+          // 恢复标记拉回：wire 缺席（老端）/端点 404 均 null 降级
+          resumableTurn: status?.resumableTurn ?? null,
         };
       },
     );
@@ -191,11 +196,18 @@ export default class ChatApi {
 
   /**
    * 中断恢复·手动继续（A2 批 Task 4）：resume 原流（checkpoint 重放）。
-   * 本地专属通道——远程主机无恢复端点且 status 恒不透 resumableTurn
-   * （按钮不出现即无入口）
+   * resumeTurn 远程化批 Task 3 主机路由化：本地 invoke 原通道参数逐字
+   * （RESUME_THREAD_LOST 等早期失败 invoke 拒绝——ChatPane toast 兜底，
+   * 本地语义零变化）；远程 ServerApi.sessionResumeTurn 202 受理，恢复轮
+   * chunk 经 server:chunk:* 回传（send 同通道），早期失败走 session.error
+   * 事件帧必达（code 原样保留）——消费形态对齐既有 server:event 合并
+   * 通道 session.error 消费链，不另开通道
    */
   static async resumeTurn(sessionId: number, turnKey: string): Promise<void> {
-    return invoke<void>("chat:resumeTurn", sessionId, turnKey);
+    return routeInvoke(
+      { ch: "chat:resumeTurn", args: [sessionId, turnKey] },
+      (connId) => ServerApi.sessionResumeTurn(sessionId, turnKey, connId),
+    );
   }
 
   /** 上下文用量五类拆解（本地 ContextUsageBreakdown 与远程

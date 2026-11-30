@@ -23,6 +23,8 @@ const serverApi = vi.hoisted(() => ({
   sessionUsage: vi.fn(),
   sessionAccessMode: vi.fn(),
   sessionStatus: vi.fn(),
+  // resumeTurn 远程化批 Task 3：中断轮恢复直通通道
+  sessionResumeTurn: vi.fn(),
   approveSession: vi.fn(),
   filesUploadImage: vi.fn(),
   sessionCompact: vi.fn(),
@@ -108,6 +110,13 @@ describe("ChatApi 本地主机（零行为变化）", () => {
     expect(invoke).toHaveBeenCalledWith("permission:get", 7);
     await ChatApi.setPermission(7, "full");
     expect(invoke).toHaveBeenLastCalledWith("permission:set", 7, "full");
+
+    // resumeTurn（resumeTurn 远程化批 Task 3）：本地 invoke 原通道参数逐字
+    // （零变化锚——routeInvoke 本地分支与既往直 invoke 同形）
+    invoke.mockResolvedValue(undefined);
+    await ChatApi.resumeTurn(7, "chat-7-turn-t1");
+    expect(invoke).toHaveBeenCalledWith("chat:resumeTurn", 7, "chat-7-turn-t1");
+    expect(serverApi.sessionResumeTurn).not.toHaveBeenCalled();
     expect(serverApi.sessionSend).not.toHaveBeenCalled();
   });
 
@@ -227,6 +236,8 @@ describe("ChatApi 远程主机（适配器映射）", () => {
       pendingApprovals: [
         { toolCallId: "r1", toolName: "write", argSummary: "write → a.txt" },
       ],
+      // 新端含可恢复轮标记（resumeTurn 远程化批 Task 2 wire 扩形）
+      resumableTurn: { turnKey: "chat-9-turn-t2", interruptedAt: null },
     });
 
     await expect(ChatApi.status(9)).resolves.toEqual({
@@ -236,6 +247,8 @@ describe("ChatApi 远程主机（适配器映射）", () => {
       pendingApprovals: [
         { toolCallId: "r1", toolName: "write", argSummary: "write → a.txt" },
       ],
+      // resumableTurn 远程拉回（resumeTurn 远程化批 Task 3）：wire 值原样回传
+      resumableTurn: { turnKey: "chat-9-turn-t2", interruptedAt: null },
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
@@ -260,10 +273,50 @@ describe("ChatApi 远程主机（适配器映射）", () => {
       streaming: false,
       accessMode: "default",
       pendingApprovals: [],
+      // 老端无端点 → 无恢复标记（null——本地版语义等价）
+      resumableTurn: null,
       text: "",
       thinking: "",
       tools: { order: [], map: {} },
     });
+  });
+
+  it("status：wire 缺 resumableTurn 字段（老端）→ 回退 null（逐字节等价）", async () => {
+    // resumeTurn 远程化批 Task 3 anchor ③：老端 status wire 恰
+    // sessionId/pendingApprovals 两字段行，客户端不得透 undefined——
+    // null 与本地版「无恢复标记」语义逐字节等价
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c8" });
+    serverApi.sessionAccessMode.mockResolvedValue({ mode: "default" });
+    serverApi.sessionStatus.mockResolvedValue({
+      sessionId: 9,
+      pendingApprovals: [],
+    });
+
+    await expect(ChatApi.status(9)).resolves.toEqual({
+      streaming: false,
+      accessMode: "default",
+      pendingApprovals: [],
+      resumableTurn: null,
+      text: "",
+      thinking: "",
+      tools: { order: [], map: {} },
+    });
+    expect(serverApi.sessionResumeTurn).not.toHaveBeenCalled();
+  });
+
+  it("resumeTurn：远程 sessionResumeTurn 映射（sessionId/turnKey 原样回传——resumeTurn 远程化批 Task 3）", async () => {
+    // anchor ④：恢复入口按钮路径达——turnKey 来自 status 拉回，控制端
+    // 原样回传被控端（server ResumeTurnDto.sessionId/turnKey 同名字段）
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c7" });
+    serverApi.sessionResumeTurn.mockResolvedValue(undefined);
+
+    await ChatApi.resumeTurn(9, "chat-9-turn-t2");
+    expect(serverApi.sessionResumeTurn).toHaveBeenCalledWith(
+      9,
+      "chat-9-turn-t2",
+      "c7",
+    );
+    expect(invoke).not.toHaveBeenCalled();
   });
 
   it("permission get/set：sessionAccessMode get/set 合一端点映射", async () => {

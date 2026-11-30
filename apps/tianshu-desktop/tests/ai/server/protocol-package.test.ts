@@ -97,6 +97,9 @@ describe("@tianshu/protocol 协议包", () => {
         send: "session/send",
         // A2-T6 被控面待审清单透出：session/status（两源清单拉取）
         status: "session/status",
+        // resumeTurn 远程化批 Task 2：中断轮恢复公开面（202 受理，
+        // chunk 经 message.chunk 透传，错误走 session.error 事件面）
+        resumeTurn: "session/resumeTurn",
         abort: "session/abort",
         accessMode: "session/accessMode",
         usage: "session/usage",

@@ -427,8 +427,10 @@ describe('session/send + abort + SSE (e2e)', () => {
           true,
         ),
       );
-      const err = events.find((event) => event.type === 'session.error') as
-        Extract<ServerEvent, { type: 'session.error' }> | undefined;
+      const err = events.find(
+        (event): event is Extract<ServerEvent, { type: 'session.error' }> =>
+          event.type === 'session.error',
+      );
       expect(err?.payload.code).toBe('MESSAGE_NOT_FOUND');
     }, 20000);
   });

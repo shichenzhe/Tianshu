@@ -19,6 +19,9 @@ import type {
   ChatStreamChunk,
   // A2 批 Task 6：待审行 wire 契约收编单份（session/status 响应复用）
   RestoredApprovalItem,
+  // resumeTurn 远程化批 Task 2：中断可恢复轮 wire 契约收编单份
+  //（session/status resumableTurn 载荷）
+  ResumableTurnInfo,
   SessionUsageBreakdown,
 } from "@tianshu/protocol";
 import { routeInvoke } from "@/domains/ai/data-source/host-route";
@@ -34,19 +37,12 @@ export type {
   // A2 批 Task 6：待审行 wire 契约收编 @tianshu/protocol（session/status
   // 响应复用同型）——本文件不再本地定义
   RestoredApprovalItem,
+  // resumeTurn 远程化批 Task 2 收编 @tianshu/protocol（同文件先例形态）——
+  // 本文件不再本地定义
+  ResumableTurnInfo,
 };
 
 export type PolishStyle = "professional" | "concise" | "translate-en";
-
-/** 中断可恢复轮（A2 批 Task 4）：chat:status.resumableTurn 载荷——渲染层
- *  据此渲染「从中断处继续」（resume 原流 = checkpoint 重放）。与
- *  @tianshu/protocol ResumableTurnInfo 同形（wire 单份，resumeTurn 远程化
- *  批 Task 2 收编）；本地判定/远程 session/status 拉回两源均透出 */
-export interface ResumableTurnInfo {
-  turnKey: string;
-  /** 最新 checkpoint 时间 ISO（尽力估计）；解析失败 null */
-  interruptedAt: string | null;
-}
 
 export interface ChatStatusResult {
   streaming: boolean;

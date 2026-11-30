@@ -423,11 +423,14 @@ describe("runMemberAgent 成员 agent 循环装配", () => {
 
     // 审批挂起（决议 promise 永不 resolve，等待 abort 了结）
     await vi.waitFor(() => expect(approvals.pendingCount).toBe(1));
-    // argSummary 成员名前缀（设计裁定 3：审批行归属成员标注）
+    // argSummary 成员名前缀（设计裁定 3：审批行归属成员标注）；
+    // 第 3/4 参 toolName/args 原样透传（审批消费批 d83c5e61——落行摘要
+    // argsDigest 跨成员包装稳定的前提，成员包装只改 argSummary 展示）
     expect(requestApproval).toHaveBeenCalledWith(
       "t1",
       expect.stringContaining("顾大局"),
       "read",
+      { path: "secret.txt" },
     );
 
     abort.abort();

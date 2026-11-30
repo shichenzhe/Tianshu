@@ -307,6 +307,14 @@
       "note": "docExtract 节点（executor 闭包随行件，Ruling 5；pdf/mammoth 懒加载未装）"
     },
     {
+      "id": "graph-checkpoint-store",
+      "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/orchestration/checkpoint-store.ts",
+      "serverPath": "src/core/graph/checkpoint-store.ts",
+      "baselineDiff": true,
+      "baselineLines": 131,
+      "note": "checkpoints.db 独立库装配层（A1 批 Task 2 mirror；批 13 final review M-5 入册）：thread 双命名空间（graph run + chat 轮）与探测/清理函数族（chatThreadId/latestPendingChatTurn/chatThreadLastCheckpointAt/deleteChatThread/deleteChatThreadsBySession）逐行同构；有意分叉=server ABI 面（better-sqlite3/SqliteSaver 函数内懒 require + 构造器 ERR_DLOPEN_FAILED sticky 降级 saverUnavailable）与 graph 运行时中介守卫（graphExecutorRuntime 未装 chatStoreReady 静默不可用——desktop 直连无此层）+ Log→Nest Logger。基线取登记时实况（批 13 T1 chat 面 mirror 后）"
+    },
+    {
       "id": "automation-runner",
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/automation/automation-runner.ts",
       "serverPath": "src/modules/automation/automation-runner.ts",

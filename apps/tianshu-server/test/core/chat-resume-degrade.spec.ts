@@ -6,17 +6,20 @@
 // desktop-only，server 只保共享面——本 spec 两组锚：
 //
 // A. 恢复通道降级 + 注入口行为（经 src/core/chat-runner.service 薄包装）。
-//    server 聊天装配不注 saver（无独立 chat checkpoint 面——checkpoint-store
-//    为 graph 域），故 A1 的「resumeThread 意图在场而 checkpointer 缺席」
-//    即 server 装配在 saverUnavailable 降级态下的等价形态：core nullReentry
-//    三件齐备门（resumeThread && checkpointer && threadId）使恢复通道优雅
-//    退化为普通形态（输入形态不变、零异常、流式照常）。「探测不可用即不
-//    透出 resumable 标记」在 server 为结构性满足（无 chat status/
-//    resumableTurn 面——desktop-only IPC，session 端点无此字段），论证记
-//    task 报告不设行为测试。A2/A3 以真 SqliteSaver 断言注入口行为与恢复
-//    通道全语义（saver 在座形态）——better-sqlite3 经 jest moduleNameMapper
-//    指桌面 .native-node node-ABI 副本（graph-checkpoint-store.spec 同策略）。
-//    A4 钉 eventTags 注入口经薄包装行为零变化。
+//    server 聊天装配自 resumeTurn 远程化批 Task 1（2026-11-30）起注入 chat
+//    面 checkpointer（graph 域 checkpoint-store getCheckpointSaver，graph
+//    运行时未装注 undefined 的降级守卫）；A1 的「resumeThread 意图在场而
+//    checkpointer 缺席」即降级守卫命中态的等价形态：core nullReentry 三件
+//    齐备门（resumeThread && checkpointer && threadId）使恢复通道优雅退化
+//    为普通形态（输入形态不变、零异常、流式照常）。「探测不可用即不透出
+//    resumable 标记」原为无探测面下的结构性满足——resumeTurn 远程化批后
+//    server 有真探测/恢复面（findResumableTurn + session/status
+//    resumableTurn + resumeTurn 端点，行为锚另册：chat-resume.spec 与
+//    session-resume.spec），本 spec A 组只钉降级形态与注入口行为。A2/A3
+//    以真 SqliteSaver 断言注入口行为与恢复通道全语义（saver 在座形态）
+//    ——better-sqlite3 经 jest moduleNameMapper 指桌面 .native-node
+//    node-ABI 副本（graph-checkpoint-store.spec 同策略）。A4 钉
+//    eventTags 注入口经薄包装行为零变化。
 //
 // B. dormant preseed 面行为（T4 review C4 残差收口）：server approval.ts 的
 //    preseedDecision 为 drift 同构镜像（生产无调用方——恢复面 defer，决议
@@ -120,8 +123,9 @@ describe('A. chat 恢复通道降级与注入口（server 共享面）', () => {
       model,
       history: userHistory('hi'),
       params: {},
-      // server 装配降级形态：恢复意图在场，saver 缺席（saverUnavailable
-      // 降级注 undefined 的等价形态——server 聊天装配本就不注 saver）
+      // 装配降级形态：恢复意图在场，saver 缺席（server 装配自 resumeTurn
+      // 远程化批 Task 1 起注 chat 面 saver，graph 运行时未装/ABI 降级时
+      // 注 undefined——本用例钉该缺席形态下的优雅退化）
       threadId: 'chat-11-turn-degrade',
       resumeThread: true,
       onChunk: (chunk) => chunks.push(chunk),

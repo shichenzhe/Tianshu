@@ -37,6 +37,7 @@ import {
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
+import { randomUUID } from 'node:crypto';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 import { SystemMessage, HumanMessage } from '@langchain/core/messages';
 import type { AutomationRun } from '@prisma/client';
@@ -87,6 +88,16 @@ import {
   usagePairingInput,
 } from './calibration-store';
 import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
+// 聊天面 checkpoint 面（resumeTurn 远程化批 Task 1，desktop streamAndPersist
+// mirror）：thread 命名/探测/清理六符号取自 graph 域 checkpoint-store（共库
+// 隔离——chat-{sessionId}-turn- 前缀 GLOB，graph run thread 不受波及）
+import {
+  chatThreadId,
+  deleteChatThread,
+  deleteChatThreadsBySession,
+  getCheckpointSaver,
+} from './graph/checkpoint-store';
+import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import {
   createChatModel,
   type ModelCallOptions,
@@ -925,16 +936,17 @@ export class ChatRunnerService implements OnModuleInit {
 
   /**
    * 恢复行决议续跑（审批消费批 T3 resume-first；mirror chat.service 同构）：
-   * server chat 无 checkpoint 面（装配不注 saver——checkpoint-store 为 graph
-   * 域，见 chat-resume-degrade.spec A 组头注），无 resumeTurn/
-   * RESUME_THREAD_LOST 等价面——降级链即唯一形态（mirror 差异披露）：
-   * 决议先 preseedDecision 预注入（一级+二级键）再续新流——流内工具重触发
-   * 审批即直通（同签名成员重跑的新 toolCallId 走二级命中，决议跨中断传递；
-   * 异参异摘要不命中照常挂起），未消费残留由流收尾 voidAll 清（防跨轮泄漏）。
-   * 指令明示模型按决议继续（批准时如仍需该操作由模型重新发起——预注入后
-   * 同签名重触发直通，语义即决议本意）。会话已删/归档：行已在决议时删除，
-   * 静默放弃续跑；chunk 经 onContinuationChunk 发布（在线控制端可见续跑
-   * 新流）；run 失败（并发流等）APPROVAL_RESUME_FAILED error chunk 回传
+   * 决议续跑走消息级重建新流（resumeRestoredApproval 不接原流 null 重入
+   * ——审批挂起的原流在 server 无 sender 面挂起形态，轮次恢复执行面由 T2
+   * resumeTurn 端点承接；checkpoint 面 resumeTurn 远程化批 Task 1 起在座
+   * ——装配注入见 streamAndPersist）：决议先 preseedDecision 预注入（一级
+   * +二级键）再续新流——流内工具重触发审批即直通（同签名成员重跑的新
+   * toolCallId 走二级命中，决议跨中断传递；异参异摘要不命中照常挂起），
+   * 未消费残留由流收尾 voidAll 清（防跨轮泄漏）。指令明示模型按决议继续
+   * （批准时如仍需该操作由模型重新发起——预注入后同签名重触发直通，语义
+   * 即决议本意）。会话已删/归档：行已在决议时删除，静默放弃续跑；chunk
+   * 经 onContinuationChunk 发布（在线控制端可见续跑新流）；run 失败（并发
+   * 流等）APPROVAL_RESUME_FAILED error chunk 回传
    */
   private async resumeRestoredApproval(
     meta: {
@@ -1149,17 +1161,68 @@ export class ChatRunnerService implements OnModuleInit {
     this.permissions.set(sessionId, mode);
   }
 
+  /** chat 面 checkpointer 解析（resumeTurn 远程化批 Task 1）：desktop
+   *  streamAndPersist :2505 getCheckpointSaver() 直注同款——server 侧增
+   *  运行时在座守卫（desktop 无此分叉，差异披露 task-1-report）：graph 域
+   *  运行时未装（graphExecutorRuntime 未安装即抛——测试直构 runner 等 chat
+   *  独立形态）注 undefined，runChatStream 缺席路径零变化；ABI 降级由
+   *  checkpoint-store 内部 sticky 降级 undefined 同承接。warn 一次防刷屏 */
+  private chatCheckpointerWarned = false;
+
+  private resolveChatCheckpointer(): SqliteSaver | undefined {
+    try {
+      return getCheckpointSaver();
+    } catch (e) {
+      if (!this.chatCheckpointerWarned) {
+        this.chatCheckpointerWarned = true;
+        this.logger.warn(
+          `chat checkpoint 面未接（graph executor 运行时未装配——恢复面停用）: ${
+            e instanceof Error ? e.message : String(e)
+          }`,
+        );
+      }
+      return undefined;
+    }
+  }
+
   /**
    * 通用编排（mirror streamAndPersist 无头版）：解析模型/助手 → 合并参数 →
-   * 截断历史 → agent 流式执行 → 持久化（finally 清理注册并作废未决审批）
+   * 截断历史 → agent 流式执行 → 持久化（finally 清理注册并作废未决审批）。
+   * resume（resumeTurn 远程化批 Task 1，desktop A2 批 Task 4 mirror）：中断
+   * 轮 null 重入——thread/turnKey 复用探测出的 pending 轮（不重分配、不批
+   * 清、输入 null 重入），收尾照常终态清理
    */
   private async streamAndPersist(
     sessionId: number,
     userId: number,
     abort: AbortController,
     options: ChatRunnerRunOptions,
+    resume?: { threadId: string; turnKey: string },
   ): Promise<void> {
     const startedAt = Date.now();
+    // 每轮 thread（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 发送时分配
+    // uuid——assistant 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话
+    // 批清均按 chat-{sessionId}-turn- 前缀可枚举，uuid 无需落映射表。每轮
+    // 独立 thread + 全量历史输入（thread 复用会因 add_messages 累积把历史
+    // 双份回喂）
+    const turnKey = resume?.turnKey ?? randomUUID();
+    const threadId = resume?.threadId ?? chatThreadId(sessionId, turnKey);
+    // pending 接管（desktop 裁定 3 mirror）：新轮启动即作废本会话残留
+    // pending thread（未续的意外中断轮 + 批清失败孤儿），最新 pending 至多
+    // 一个活口。resume 轮不扫（目标即残留本身）；运行时未装时静默无操作
+    if (!resume) {
+      await deleteChatThreadsBySession(sessionId);
+    }
+    // 终态闸（desktop 裁定 3 mirror）：try 体走完才算终态（正常完/主动停止
+    // /审批超时拒绝——超时即 deny，流照常收敛，均在 try 内走完）；异常逃逸
+    // （意外中断，含 assistant 落库失败等不落终态形态）保持 false → thread
+    // 保留供恢复探测
+    let turnConcluded = false;
+    /** 终态 chunk（desktop A2 批 Task 4 时序裁定 mirror）：try 内算定，
+     *  finally 清 thread 后再推——finish/error 后控制端 status 重拉刷新
+     *  恢复标记时不得见到「终态已判、thread 未删」的残留窗口；异常逃逸
+     *  路径无终态 chunk */
+    let terminalChunk: ChatStreamChunk | null = null;
     const ctx = await this.assembleContext(sessionId, userId);
     // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
     // ——desktop 同款装配形态；ask 模式空集）
@@ -1249,6 +1312,14 @@ export class ChatRunnerService implements OnModuleInit {
         calibrationModel,
         toolDefinitions,
         agent: ctx.agent,
+        // 聊天面 checkpointer（resumeTurn 远程化批 Task 1；desktop
+        // streamAndPersist :2505 同款）：每轮独立 thread 落 checkpoints.db
+        // ——意外中断可恢复的地基；终态清理见 finally。resume 轮 null 重入
+        // 既有 thread（desktop A2 Task 4 裁定 2/3：checkpoint 重放，已完成
+        // 节点不重执行）。graph 运行时未装时注 undefined——缺席路径零变化
+        checkpointer: this.resolveChatCheckpointer(),
+        threadId,
+        ...(resume ? { resumeThread: true } : {}),
         onChunk: options.onChunk,
         // 历史图片块回喂：config 数据根读盘转 dataUrl（与 files.service
         // 落盘同口径读写闭环；读不到由 core 降级占位）
@@ -1328,7 +1399,7 @@ export class ChatRunnerService implements OnModuleInit {
         });
       }
       if (result.errorCode) {
-        options.onChunk?.({
+        terminalChunk = {
           type: 'error',
           errorCode: result.errorCode,
           // fallback 全灭标注（批5，mirror 同款）：上游原文尾缀 ASCII 稳定
@@ -1336,15 +1407,37 @@ export class ChatRunnerService implements OnModuleInit {
           message: result.fallbackUsed
             ? `${result.errorMessage ?? ''} [fallback retried]`
             : (result.errorMessage ?? ''),
-        });
+        };
       } else {
-        options.onChunk?.({ type: 'finish' });
+        terminalChunk = { type: 'finish' };
       }
+      // 终态落定（desktop A2 批 Task 3 裁定 3 mirror）：流收尾 + 落库 +
+      // 埋点 + 终态 chunk 算定全部走完——finally 据此清本轮 thread 后推
+      // 终态（异常路径保持 false 保留 thread，无终态 chunk）
+      turnConcluded = true;
     } finally {
       this.aborts.delete(sessionId);
       // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的
       // execute；会话维度隔离——他会话并发流的挂起审批不受影响
       this.approvals.voidAll(sessionId);
+      // 终态清理 + 终态 chunk 后推（desktop A2 批 Task 4 时序裁定 mirror）：
+      // 正常完/主动停止/审批超时拒绝 → 先删本轮 thread 再推 finish/error
+      // （控制端 endStream 的 status 重拉刷新「从中断处继续」标记时不再有
+      // 残留窗口）；意外中断（异常逃逸）不删不推——留供恢复探测。吞错记
+      // warn：清理失败不炸发送主链（会话删除面兜底批清）
+      if (turnConcluded) {
+        try {
+          await deleteChatThread(threadId);
+        } catch (e) {
+          this.logger.warn(
+            `chat thread 终态清理失败 (session ${sessionId})`,
+            e instanceof Error ? e.stack : String(e),
+          );
+        }
+        if (terminalChunk) {
+          options.onChunk?.(terminalChunk);
+        }
+      }
     }
   }
 

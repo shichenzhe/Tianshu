@@ -17,7 +17,17 @@
  *
  * 生命周期：懒建单例 + 复用 + 进程退出关闭（GraphModule onModuleDestroy，
  * close 幂等）；saver 首次使用幂等建 checkpoints/writes 两表并开 WAL。
- * thread_id 沿 executor invoke 既有映射 graph-{graphId}-run-{runId}。
+ * thread_id 双命名空间共库隔离：graph run 沿 executor invoke 既有映射
+ * graph-{graphId}-run-{runId}；chat 面每轮独立 thread（resumeTurn 远程化批
+ * Task 1，desktop electron/domains/ai/orchestration/checkpoint-store.ts 同名
+ * 函数族逐行同构 mirror——A2 批 Task 3 裁定 1）：chat-{sessionId}-turn-
+ * {turnKey}（turnKey 为发送路径分配的 uuid）——deleteChatThread 供发送路径
+ * 终态清理（裁定 3：正常完/主动停止/审批超时拒绝即终态删 thread，意外中断
+ * 保留供恢复探测），deleteChatThreadsBySession 供会话删除面前缀批清（裁定
+ * 1/6：会话全量 thread 一次清，graph 命名空间不受波及），
+ * latestPendingChatTurn/chatThreadLastCheckpointAt 供恢复探测（T2 探测面/
+ * resumeTurn 端点消费）。chat 面探测/清理增 graph 运行时未装守卫（desktop
+ * 无此分叉，见 chatStoreReady 头注释）。
  *
  * 清理联动（批 1 deferred ② 收口）：purgeRunExternals 供 run 删除面
  * （automation-retention / deleteTasks / deleteGraph）在 DB 行删除事务
@@ -52,6 +62,140 @@ const logger = new Logger('checkpoint-store');
 /** run 级 thread_id（executor invoke 注入形态单源；可反解） */
 export function threadIdOfRun(graphId: number, runId: number): string {
   return `graph-${graphId}-run-${runId}`;
+}
+
+/** 聊天每轮 thread_id（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 为
+ *  发送路径分配的 uuid（assistant 行落库在流收尾后，行 id 无法先行承载；
+ *  恢复探测与会话批清均按 chat-{sessionId}-turn- 前缀可枚举，无需映射表） */
+export function chatThreadId(sessionId: number, turnKey: string): string {
+  return `chat-${sessionId}-turn-${turnKey}`;
+}
+
+/** 中断可恢复轮探测载荷（desktop A2 批 Task 4 裁定 3 mirror）：turnKey
+ *  回填 resumeTurn 端点（T2）；interruptedAt 为最新 checkpoint 时间
+ *  （ISO，尽力估计——uuid v6 时间戳） */
+export interface PendingChatTurn {
+  threadId: string;
+  turnKey: string;
+  interruptedAt: string | null;
+}
+
+/** uuid v6 时间戳（checkpoint_id 形态，RFC 9562：time_high<<28|time_mid<<12
+ *  |time_low，60 bit × 100ns，格里高利 1582-10-15 历元）→ Unix 毫秒；
+ *  非 uuid 形态/解析失败返回 null。本机标定实测与 Date.now() 同毫秒级一致 */
+function checkpointIdToUnixMs(id: string): number | null {
+  const hex = id.replace(/-/g, '');
+  if (hex.length !== 32) {
+    return null;
+  }
+  try {
+    const ticks =
+      (BigInt(`0x${hex.slice(0, 8)}`) << 28n) |
+      (BigInt(`0x${hex.slice(8, 12)}`) << 12n) |
+      BigInt(`0x${hex.slice(13, 16)}`);
+    const ms = Number(ticks / 10000n) - 12219292800000;
+    return Number.isFinite(ms) ? ms : null;
+  } catch {
+    return null;
+  }
+}
+
+/** checkpoint_id（uuid v6 字典序 = 时序）→ ISO 时间（解析失败 null） */
+function checkpointIdToIso(id: string): string | null {
+  const ms = checkpointIdToUnixMs(id);
+  return ms === null ? null : new Date(ms).toISOString();
+}
+
+/** chat 面就绪探测（desktop probeReady 同语义位，server 适配形）：库文件
+ *  未物化（存量安装从未跑过带 saver 的流）或表未建时不为此建空库（F-4
+ *  裁定）；ABI 降级（saverUnavailable sticky）与 graph 域运行时未装
+ *  （graphExecutorRuntime() 未安装即抛——测试直构 runner 等 chat 独立
+ *  形态）静默不可用（desktop 无运行时中介层此分叉，差异披露 task-1-report）。
+ *  返回 null = 不可探测/无操作 */
+function chatStoreReady(): CheckpointStore | null {
+  if (store) {
+    // 既有连接在座：仅表缺席（从未跑过带 saver 的流）不可探测
+    return checkpointsTableExists(store.db) ? store : null;
+  }
+  try {
+    if (!existsSync(graphExecutorRuntime().checkpointsDbPath())) {
+      return null;
+    }
+  } catch {
+    // 运行时未装（executor-runtime 未安装即抛）→ 静默不可用
+    return null;
+  }
+  const saver = getCheckpointSaver();
+  // getCheckpointSaver 成功即 store 已物化（saver 自 store.saver 取）——
+  // as 重放宽早返回分支留下的 null 收窄
+  const reloaded = store as CheckpointStore | null;
+  if (!saver || !reloaded || !checkpointsTableExists(reloaded.db)) {
+    return null;
+  }
+  return reloaded;
+}
+
+/** 该会话最新 pending 聊天轮探测（desktop A2 批 Task 4 裁定 3 恢复语义
+ *  mirror）。形态 = 前缀 GLOB 扫 + checkpoint 时间序：thread_id GLOB
+ *  chat-{sessionId}-turn-* 命中该会话全部轮（段边界精确），按
+ *  MAX(checkpoint_id)（uuid v6 字典序 = 时序）取最新轮。「非清理态」无须
+ *  额外标记——终态轮在 streamAndPersist finally 已删，存在即 pending。全程
+ *  吞错记 warn（探测挂在 status 面不炸） */
+export function latestPendingChatTurn(
+  sessionId: number,
+): PendingChatTurn | null {
+  try {
+    const current = chatStoreReady();
+    if (!current) {
+      return null;
+    }
+    const prefix = chatThreadId(sessionId, '');
+    const row = current.db
+      .prepare(
+        'SELECT thread_id AS tid, MAX(checkpoint_id) AS cid FROM checkpoints WHERE thread_id GLOB ? GROUP BY thread_id ORDER BY cid DESC LIMIT 1',
+      )
+      .get(`${prefix}*`) as { tid: string; cid: string } | undefined;
+    if (!row) {
+      return null;
+    }
+    return {
+      threadId: row.tid,
+      turnKey: row.tid.slice(prefix.length),
+      interruptedAt: checkpointIdToIso(row.cid),
+    };
+  } catch (e) {
+    logger.warn(`chat pending 轮探测失败 (session ${sessionId})`, e);
+    return null;
+  }
+}
+
+/** 单 thread 最新 checkpoint 时间（ISO；thread 缺席/库未物化/解析失败
+ *  null）——resumeTurn 幽灵缝过滤（thread 时间早于会话行 = id 复用孤儿）
+ *  用；与 latestPendingChatTurn 同源时间语义。（async 签名为 desktop 同名
+ *  族逐行同构 mirror——T2 消费面 await 形态保持；本函数体全同步无 await，
+ *  require-await 豁免即 mirror 纪律代价） */
+// eslint-disable-next-line @typescript-eslint/require-await
+export async function chatThreadLastCheckpointAt(
+  threadId: string,
+): Promise<string | null> {
+  try {
+    const current = chatStoreReady();
+    if (!current) {
+      return null;
+    }
+    const row = current.db
+      .prepare(
+        'SELECT MAX(checkpoint_id) AS cid FROM checkpoints WHERE thread_id = ?',
+      )
+      .get(threadId) as { cid: string } | undefined;
+    if (!row?.cid) {
+      return null;
+    }
+    return checkpointIdToIso(row.cid);
+  } catch (e) {
+    logger.warn(`chat thread checkpoint 时间探测失败 (${threadId})`, e);
+    return null;
+  }
 }
 
 interface CheckpointStore {
@@ -150,6 +294,55 @@ export async function deleteThreadByRun(
     return;
   }
   await current.deleteThread(threadIdOfRun(graphId, runId));
+}
+
+/** 删单轮聊天 thread（desktop A2 批 Task 3 裁定 3 mirror）：发送路径终态
+ *  清理面——正常完/主动停止/审批超时拒绝为终态（chat-runner streamAndPersist
+ *  finally），意外中断不调用本函数，thread 保留供恢复探测；表未建/库未物化
+ *  /运行时未装时静默无操作（deleteThreadByRun 同款惰性，不为此物化空库） */
+export async function deleteChatThread(threadId: string): Promise<void> {
+  const current = chatStoreReady();
+  if (!current) {
+    return;
+  }
+  await current.saver.deleteThread(threadId);
+}
+
+/** 会话删除面批清（desktop 裁定 1/6 mirror）：该会话全部聊天 thread 一次
+ *  清。形态为 list——checkpoints 表 SELECT DISTINCT thread_id（前缀
+ *  chat-{sessionId}-turn- 命中，段边界精确：chat-12-turn- 不误伤
+ *  chat-123-turn-）后逐 thread 走包内 deleteThread（checkpoints/writes 两表
+ *  清理单源在包）。全程吞错记 warn（挂删除主链——purgeRunExternals 同语义：
+ *  路径解析/库访问等任何失败绝不炸会话删除），graph 命名空间与他会话
+ *  thread 不受波及 */
+export async function deleteChatThreadsBySession(
+  sessionId: number,
+): Promise<void> {
+  try {
+    const current = chatStoreReady();
+    if (!current) {
+      return;
+    }
+    const rows = current.db
+      .prepare(
+        // GLOB 而非 LIKE（desktop T3 review M-1 同款）：thread_id 含小写
+        // 字母时 LIKE 不触发 SQLite 前缀优化（EXPLAIN 实证 covering index
+        // 全扫），GLOB 走索引范围；thread_id 全小写/数字/连字符，大小写
+        // 敏感无语义差。段边界精确性同 LIKE（chat-12-turn-* 不误伤
+        // chat-123-turn-*）
+        'SELECT DISTINCT thread_id AS tid FROM checkpoints WHERE thread_id GLOB ?',
+      )
+      .all(`${chatThreadId(sessionId, '')}*`) as Array<{ tid: string }>;
+    for (const row of rows) {
+      try {
+        await current.saver.deleteThread(row.tid);
+      } catch (e) {
+        logger.warn(`chat thread 批清失败 (session ${sessionId})`, e);
+      }
+    }
+  } catch (e) {
+    logger.warn(`chat thread 批清失败 (session ${sessionId})`, e);
+  }
 }
 
 /** 删 run-assets/{runId} 外置目录（超长 IO 外置产物，A3 T4）；目录缺席

@@ -100,6 +100,40 @@ function describeError(cause: unknown): string {
 }
 
 /**
+ * SSRF 云 metadata 内网清单（uitest goto 安检面）：与
+ * electron/domains/security/ssrf-hosts.ts、tianshu-server
+ * src/core/tools/ssrf-hosts.ts 及 graph-http-guard.ts METADATA_HOSTS
+ * 三份同步（core 不反向依赖 electron/server，注释锚定）。
+ */
+const SSRF_METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.azure.com",
+]);
+
+/**
+ * URL 安检（协议白名单 + SSRF 云 metadata 内网清单）：uitest 域 goto
+ * 导航前统一安检面——执行核单份（R 系），server executor 二次复制已收编
+ * 至本导出（桌面 electron/domains/security/assert-url.ts 同构先例；
+ * web-tools 域语义另一套不收编）。判定序与拒绝文案照 server 副本逐字。
+ */
+export function assertUrl(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return "无效 URL";
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return "仅支持 http/https";
+  }
+  if (SSRF_METADATA_HOSTS.has(parsed.hostname.toLowerCase())) {
+    return "禁止访问云 metadata 内网地址";
+  }
+  return null;
+}
+
+/**
  * 视觉 detail 百分比文案（0.25 → "25%"、0.023 → "2.3%"）：一位小数
  * 四舍五入后去尾零——spec 示例「diff 2.3% > 阈 2%」同款，且规避
  * ratio*100 的浮点尾差（0.29*100 = 28.999…）。

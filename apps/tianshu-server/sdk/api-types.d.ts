@@ -3814,6 +3814,20 @@ export interface components {
             /** @description 中心用例 id（uuid） */
             centralCaseId: string;
         };
+        FollowView: {
+            /**
+             * @description 关注目标粒度（case=中心用例 / schedule=回归调度）
+             * @enum {string}
+             */
+            targetType: "case" | "schedule";
+            /** @description 目标 id（centralCaseId 或 automationTask.id 字符串化） */
+            targetId: string;
+            /**
+             * Format: date-time
+             * @description 关注时间
+             */
+            createdAt: string;
+        };
         FollowToggleDto: {
             /**
              * @description 关注目标粒度（case=中心用例 / schedule=回归调度）
@@ -7794,7 +7808,7 @@ export interface operations {
                         code?: string;
                         /** @example true */
                         success?: boolean;
-                        data?: Record<string, never>[];
+                        data?: components["schemas"]["FollowView"][];
                         /** @example success */
                         message?: string;
                     };

@@ -6209,7 +6209,7 @@
                     "data": {
                       "type": "array",
                       "items": {
-                        "type": "object"
+                        "$ref": "#/components/schemas/FollowView"
                       }
                     },
                     "message": {
@@ -11408,6 +11408,33 @@
         },
         "required": [
           "centralCaseId"
+        ]
+      },
+      "FollowView": {
+        "type": "object",
+        "properties": {
+          "targetType": {
+            "type": "string",
+            "description": "关注目标粒度（case=中心用例 / schedule=回归调度）",
+            "enum": [
+              "case",
+              "schedule"
+            ]
+          },
+          "targetId": {
+            "type": "string",
+            "description": "目标 id（centralCaseId 或 automationTask.id 字符串化）"
+          },
+          "createdAt": {
+            "type": "string",
+            "description": "关注时间",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "targetType",
+          "targetId",
+          "createdAt"
         ]
       },
       "FollowToggleDto": {

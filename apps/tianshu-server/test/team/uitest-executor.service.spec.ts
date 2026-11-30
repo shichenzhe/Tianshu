@@ -990,6 +990,47 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(row.status).toBe('passed');
   });
 
+  it('schedule passed 全链（真实调度形状）：automationRunId 入队→反查→受众全链走通，passed 照样零 publish（R102 端到端钉）', async () => {
+    const caseId = await insertCase();
+    await insertFollow('member-2', 'case', caseId);
+    // taskId 5151 与兄弟例 4242 异号——同文件共享 TestDb，唯一三元组避撞
+    await insertFollow('member-3', 'schedule', '5151'); // 双粒度关注者在场——R102 筛后仍空
+    const autoRun = await db.prisma.automationRun.create({
+      data: { taskId: 5151, triggerType: 'schedule', status: 'running' },
+    });
+    service = buildService();
+    // 全链实证（区分既有「直调面」例）：反查与受众计算被真实触达——
+    // automationRunId 在场即走 findScheduleTaskId 反查→computeAudience 全量，
+    // R102 passed 筛（仅 manual 触发者保留）把受众清空 → 零 publish
+    const findSpy = jest.spyOn(repo, 'findScheduleTaskId');
+    const audienceSpy = jest.spyOn(follows, 'computeAudience');
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'schedule',
+      automationRunId: autoRun.id,
+    });
+    expect(findSpy).toHaveBeenCalledWith(autoRun.id);
+    expect(audienceSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        centralCaseId: caseId,
+        triggerType: 'schedule',
+        triggeredByMemberId: 'member-1',
+        scheduleTaskId: 5151,
+        status: 'passed',
+      }),
+    );
+    expect(publishSpy).not.toHaveBeenCalled();
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row).toMatchObject({
+      status: 'passed',
+      triggerType: 'schedule',
+      automationRunId: autoRun.id,
+    });
+  });
+
   it('publish 抛错 run 照常落账（Review Focus 2）：finishRun 先已发生、恰一次收口、runOnce 正常返回', async () => {
     const caseId = await insertCase();
     behavior.actError = '元素不可点击';

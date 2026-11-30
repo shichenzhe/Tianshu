@@ -7,14 +7,20 @@ import {
   Post,
   UseFilters,
 } from '@nestjs/common';
-import { ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
+import {
+  ApiExtraModels,
+  ApiOperation,
+  ApiProperty,
+  ApiTags,
+  getSchemaPath,
+} from '@nestjs/swagger';
 import { IsIn, IsNotEmpty, IsString } from 'class-validator';
 import { ApiWrappedOk } from 'src/commons/swagger/wrapped-response';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { TeamFace } from 'src/commons/auth/decorator/team-face.decorator';
 import { MemberAuth } from 'src/commons/auth/decorator/member-auth.decorator';
 import type { MemberContext } from 'src/commons/auth/guard/member.guard';
-import { TeamFollowService, type FollowView } from './team-follow.service';
+import { TeamFollowService, FollowView } from './team-follow.service';
 import { TeamMemberService } from './team-member.service';
 import { TeamStatusFilter } from './team-status.filter';
 
@@ -53,6 +59,7 @@ export class FollowToggleDto {
  */
 @ApiTags('团队-关注')
 @Public()
+@ApiExtraModels(FollowView)
 @UseFilters(TeamStatusFilter)
 @Controller('uitest-run')
 export class FollowController {
@@ -95,11 +102,15 @@ export class FollowController {
   }
 
   /** 本人关注行列表（读面，无审计）：service 白名单三字段（memberId 由
-   *  入参定位不回传），createdAt 升序（关注先后稳定序）。 */
+   *  入参定位不回传），createdAt 升序（关注先后稳定序）。出参 $ref 具名
+   *  FollowView schema（class 承载 @ApiProperty 元数据）。 */
   @Get('follow-list')
   @TeamFace()
   @ApiOperation({ summary: '本人关注行列表（白名单三字段，createdAt 升序）' })
-  @ApiWrappedOk({ type: 'array', items: { type: 'object' } })
+  @ApiWrappedOk({
+    type: 'array',
+    items: { $ref: getSchemaPath(FollowView) },
+  })
   async followList(@MemberAuth() actor: MemberContext): Promise<FollowView[]> {
     return this.follows.listMine(actor.memberId);
   }

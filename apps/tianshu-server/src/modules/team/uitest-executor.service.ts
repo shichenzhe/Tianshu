@@ -46,14 +46,18 @@ import {
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium } from 'playwright-core';
-import { makePlaywrightDriver, parseSteps, runTestSteps } from '@tianshu/core';
+import {
+  assertUrl,
+  makePlaywrightDriver,
+  parseSteps,
+  runTestSteps,
+} from '@tianshu/core';
 import type {
   PlaywrightPageLike,
   StepOutcome,
   UitestStep,
   VisualContext,
 } from '@tianshu/core';
-import { isSsrfHost } from 'src/core/tools/ssrf-hosts';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import type { UitestRunFinishedPayload } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
@@ -97,27 +101,6 @@ function inflightKey(req: ExecuteRequest): string {
 /** 未知异常转可读文案 */
 function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
-}
-
-/**
- * URL 安检（协议 + SSRF 云 metadata 内网清单）：server web-tools.ts 内嵌
- * assertUrl 同语义提取（照桌面 assert-url.ts 单份抽取先例，源头注明）；
- * core runner goto 导航前先过检，拒绝即该步 failed。
- */
-function assertUrl(url: string): string | null {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return '无效 URL';
-  }
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    return '仅支持 http/https';
-  }
-  if (isSsrfHost(parsed.hostname)) {
-    return '禁止访问云 metadata 内网地址';
-  }
-  return null;
 }
 
 /** 步骤标题合成（stepTitle 列读面）：act 带动作、expect 带 matcher，

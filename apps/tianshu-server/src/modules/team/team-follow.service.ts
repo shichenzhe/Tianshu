@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { ApiProperty } from '@nestjs/swagger';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from 'src/commons/database/prisma.service';
 
@@ -6,10 +7,25 @@ import { PrismaService } from 'src/commons/database/prisma.service';
  *  调度（targetId=automationTask.id 字符串化） */
 export type FollowTargetType = 'case' | 'schedule';
 
-/** 关注行读面（listMine 出参）：白名单三字段（memberId 由入参定位不回传） */
-export interface FollowView {
+/**
+ * 关注行读面（listMine 出参）：白名单三字段（memberId 由入参定位不回传）。
+ * class 形态承载 @ApiProperty 元数据供 Nest Swagger 反射形状（interface
+ * 反射不出——openapi follow-list 出参曾退化为裸 object；字段与原 interface
+ * 完全同型，service 仍回 plain object——零运行时语义变化）。
+ */
+export class FollowView {
+  @ApiProperty({
+    description: '关注目标粒度（case=中心用例 / schedule=回归调度）',
+    enum: ['case', 'schedule'],
+  })
   targetType: FollowTargetType;
+
+  @ApiProperty({
+    description: '目标 id（centralCaseId 或 automationTask.id 字符串化）',
+  })
   targetId: string;
+
+  @ApiProperty({ description: '关注时间', type: 'string', format: 'date-time' })
   createdAt: Date;
 }
 

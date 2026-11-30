@@ -14,7 +14,7 @@ import { PNG } from "pngjs";
 
 import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
-import { DEFAULT_MAX_DIFF_RATIO, runTestSteps } from "./runner";
+import { DEFAULT_MAX_DIFF_RATIO, assertUrl, runTestSteps } from "./runner";
 import type { StepOutcome } from "./runner";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
@@ -580,5 +580,28 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     expect(result.outcomes[0].status).toBe("failed");
     expect(result.outcomes[0].detail).toContain("maxDiffRatio");
     expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+  });
+});
+
+// assertUrl 直测锚（收编批 Minor 1）：判定序三段（无效 URL / 非 http(s)
+// 协议 / SSRF 云 metadata 清单命中）与放行面——直测导出实现本体，
+// 非 runTestSteps opts 注入 mock（判定序与拒绝文案的逐字守卫）。
+describe("assertUrl", () => {
+  it("无效 URL 拒绝", () => {
+    expect(assertUrl("not-a-url")).toBe("无效 URL");
+  });
+
+  it("非 http(s) 协议拒绝", () => {
+    expect(assertUrl("ftp://example.com")).toBe("仅支持 http/https");
+  });
+
+  it("SSRF 云 metadata 主机命中拒绝", () => {
+    expect(assertUrl("http://169.254.169.254/latest/meta-data/")).toBe(
+      "禁止访问云 metadata 内网地址",
+    );
+  });
+
+  it("正常 https 放行", () => {
+    expect(assertUrl("https://example.com/login")).toBeNull();
   });
 });

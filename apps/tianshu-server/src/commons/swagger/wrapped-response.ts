@@ -176,8 +176,10 @@ export const inlineSchemas = {
     },
     required: ['sessionId', 'lastReadMessageId', 'unreadCount'],
   },
-  /** session/status：重启恢复挂起审批清单（协议 SessionStatusResult 同形
-   *  ——行 wire 形三字段，userId/messageId/argsDigest 不透出） */
+  /** session/status：重启恢复挂起审批清单 + 中断可恢复轮（协议
+   *  SessionStatusResult 同形——行 wire 形三字段，userId/messageId/
+   *  argsDigest 不透出；resumableTurn 可选——老端无字段控制端回退 null，
+   *  不进 required；resumeTurn 远程化批 Task 2 扩形） */
   sessionStatus: {
     type: 'object',
     properties: {
@@ -193,6 +195,15 @@ export const inlineSchemas = {
           },
           required: ['toolCallId', 'toolName', 'argSummary'],
         },
+      },
+      resumableTurn: {
+        type: 'object',
+        nullable: true,
+        properties: {
+          turnKey: { type: 'string' },
+          interruptedAt: { type: 'string', nullable: true },
+        },
+        required: ['turnKey'],
       },
     },
     required: ['sessionId', 'pendingApprovals'],

@@ -79,6 +79,7 @@ import type {
   AutomationRunDetail,
   ChatStreamChunk,
   MessageBlock,
+  ResumableTurnInfo,
   RestoredApprovalItem,
 } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
@@ -93,9 +94,11 @@ import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
 // 隔离——chat-{sessionId}-turn- 前缀 GLOB，graph run thread 不受波及）
 import {
   chatThreadId,
+  chatThreadLastCheckpointAt,
   deleteChatThread,
   deleteChatThreadsBySession,
   getCheckpointSaver,
+  latestPendingChatTurn,
 } from './graph/checkpoint-store';
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import {
@@ -872,6 +875,127 @@ export class ChatRunnerService implements OnModuleInit {
     }
     abort.abort();
     return true;
+  }
+
+  /**
+   * 会话可恢复轮判定（resumeTurn 远程化批 Task 2，desktop chat.service.ts
+   * :3124 findResumableTurn 形态照抄）：在飞轮非恢复态（aborts 门——流式
+   * 中不渲染按钮）；最新 pending 轮存在且 thread 时间晚于会话行 createdAt
+   * 才可恢复——早于即孤儿（会话删除批清失败后 id 复用的幽灵 thread），
+   * 探测面就地清扫后按不可恢复处理。session/status 扩形 resumableTurn
+   * 的数据源（探测失败由调用面自吞降级 null——desktop status 同口径）
+   */
+  async findResumableTurn(session: {
+    id: number;
+    createdAt?: Date | string | null;
+  }): Promise<ResumableTurnInfo | null> {
+    if (this.aborts.has(session.id)) {
+      return null;
+    }
+    const turn = latestPendingChatTurn(session.id);
+    if (!turn) {
+      return null;
+    }
+    const turnMs = turn.interruptedAt
+      ? new Date(turn.interruptedAt).getTime()
+      : NaN;
+    const createdMs = session.createdAt
+      ? new Date(session.createdAt).getTime()
+      : NaN;
+    if (
+      !Number.isNaN(turnMs) &&
+      !Number.isNaN(createdMs) &&
+      turnMs < createdMs
+    ) {
+      try {
+        await deleteChatThread(turn.threadId);
+      } catch (e) {
+        this.logger.warn(
+          `chat 孤儿 thread 清扫失败 (session ${session.id})`,
+          e instanceof Error ? e.stack : String(e),
+        );
+      }
+      return null;
+    }
+    return { turnKey: turn.turnKey, interruptedAt: turn.interruptedAt };
+  }
+
+  /**
+   * 中断恢复·手动继续公开面（resumeTurn 远程化批 Task 2，desktop
+   * chat.service.ts :1376 resumeTurn 形态照抄）：resume 原流——对探测出的
+   * pending thread 做引擎 null 重入（checkpoint 重放：已完成节点不重执行、
+   * 已生成内容不重喂），续跑产出经 onChunk 透传（端点侧即 EventBus
+   * message.chunk）+ 落单条 assistant 消息行（M-3）。守卫：并发流/会话
+   * 归属/归档；checkpoint 缺失或幽灵（I-2：thread 早于会话行）抛
+   * RESUME_THREAD_LOST。与 desktop 的语义差（HTTP 面）：错误以 Error code
+   * 抛出由调用面（session/resumeTurn 端点）转 session.error 事件帧必达
+   * 客户端——desktop 为 IPC invoke 拒绝 + 渲染层 toast，错误码同源
+   */
+  async resumeTurn(
+    sessionId: number,
+    turnKey: string,
+    userId: number,
+    onChunk?: (chunk: ChatStreamChunk) => void,
+  ): Promise<void> {
+    if (this.aborts.has(sessionId)) {
+      throw new Error('CONCURRENT_REQUEST');
+    }
+    const abort = new AbortController();
+    this.aborts.set(sessionId, abort);
+    try {
+      const session = await this.prisma.sessionRecord.findFirst({
+        where: { id: sessionId, userId },
+      });
+      if (!session) {
+        throw new Error('SESSION_NOT_FOUND');
+      }
+      // 归档会话只读（send 同口径）
+      if (session.archivedAt) {
+        throw new Error('ARCHIVED_SESSION');
+      }
+      const threadId = chatThreadId(sessionId, turnKey);
+      const lastAt = await chatThreadLastCheckpointAt(threadId);
+      if (
+        lastAt === null ||
+        // I-2 幽灵缝（探测通道同过滤）：thread 早于会话行 = id 复用孤儿，
+        // 清扫后按丢失处理
+        (() => {
+          const createdMs = session.createdAt
+            ? new Date(session.createdAt).getTime()
+            : NaN;
+          const turnMs = new Date(lastAt).getTime();
+          return (
+            !Number.isNaN(createdMs) &&
+            !Number.isNaN(turnMs) &&
+            turnMs < createdMs
+          );
+        })()
+      ) {
+        if (lastAt !== null) {
+          try {
+            await deleteChatThread(threadId);
+          } catch (e) {
+            this.logger.warn(
+              `chat 孤儿 thread 清扫失败 (session ${sessionId})`,
+              e instanceof Error ? e.stack : String(e),
+            );
+          }
+        }
+        throw new Error('RESUME_THREAD_LOST');
+      }
+      await this.streamAndPersist(
+        sessionId,
+        userId,
+        abort,
+        { sessionId, content: '', onChunk },
+        { threadId, turnKey },
+      );
+    } catch (error) {
+      // 早期失败清理注册（run 同口径）；streamAndPersist 的 finally 已清
+      // 理时此处为幂等空操作
+      this.aborts.delete(sessionId);
+      throw error;
+    }
   }
 
   /** A10 审批记忆批：当前 full 授权会话 id 列表（permission/listFullGrants

@@ -253,6 +253,19 @@ export interface RestoredApprovalItem {
 }
 
 /**
+ * 中断可恢复轮标记（resumeTurn 远程化批 Task 2，2026-11-30；desktop
+ * electron/domains/ai/chat/chat.service.ts ResumableTurnInfo 同形 wire
+ * 收编单份——字段集逐字段对齐 desktop 实况：turnKey + interruptedAt）：
+ * session/status.resumableTurn 载荷——渲染层据此渲染「从中断处继续」
+ * （resume 原流 = checkpoint 重放）
+ */
+export interface ResumableTurnInfo {
+  turnKey: string;
+  /** 最新 checkpoint 时间 ISO（尽力估计，uuid v6 时间戳）；解析失败 null */
+  interruptedAt: string | null;
+}
+
+/**
  * session/status 响应（A2 批 Task 6，A1 deferred 清偿）：被控面待审清单
  * 透出——远程端可查重启恢复的挂起审批（决议走既有 session/approve）；
  * 活流挂起仍由 approval-request chunk 推送渲染，两源不重叠
@@ -264,6 +277,11 @@ export interface SessionStatusResult {
   sessionId: number;
   /** 重启恢复的待审行（消息级重建待审卡渲染源；活流挂起不进本清单） */
   pendingApprovals: RestoredApprovalItem[];
+  /** 中断可恢复轮标记（resumeTurn 远程化批 Task 2）：最新 pending 聊天轮
+   *  （「从中断处继续」渲染源；在飞轮/孤儿幽灵不透）。可选形——老端无
+   *  字段时控制端回退 null（逐字节等价纪律，anti-goal：wire 加形破坏
+   *  旧端兼容） */
+  resumableTurn?: ResumableTurnInfo | null;
 }
 
 /** 图片读取响应（移动端 spec §4.2）：base64 单一形态，direct/relay 同构 */

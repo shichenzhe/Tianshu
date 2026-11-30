@@ -42,7 +42,12 @@ export async function seedSession(
   dirs: TestDirs,
   sessionOverrides: Record<string, unknown> = {},
 ): Promise<{
-  session: { id: number; currentModelId: number | null };
+  /** createdAt 供恢复探测幽灵缝窗消费（resumeTurn 远程化批 T2 起） */
+  session: {
+    id: number;
+    currentModelId: number | null;
+    createdAt: Date;
+  };
   model: { id: number };
 }> {
   const provider = await db.prisma.provider.create({

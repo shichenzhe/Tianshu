@@ -44,6 +44,10 @@ const SEND_ERROR_MESSAGES: Record<string, string> = {
   CONCURRENT_REQUEST: '会话已有进行中的请求',
   MESSAGE_NOT_FOUND: '消息不存在或不是助手消息',
   NOTHING_TO_REGENERATE: '没有可重新生成的回复',
+  // 中断轮恢复（resumeTurn 远程化批 Task 2）：恢复点缺失/幽灵（desktop
+  // resumeTurn RESUME_THREAD_LOST toast 同码语义——错误码原样在 code 字段，
+  // 文案供移动端等无 i18n 映射的消费者直显）
+  RESUME_THREAD_LOST: '恢复点已丢失，原轮次无法继续',
 };
 
 /** runner 异常 → session.error 载荷（未知错误原码透传便于排查） */
@@ -173,7 +177,10 @@ export class SessionService {
    * 会话状态待审清单（审批消费批 Task 3，session/status）：重启恢复的
    * 挂起审批行透出——归属门先行（4040 不触达清单源，desktop server-face
    * 同口径）；活流挂起由 approval-request chunk 流态推送不进本清单
-   * （两源不重叠）。决议走既有 session/approve
+   * （两源不重叠）。决议走既有 session/approve。
+   * resumableTurn 扩形（resumeTurn 远程化批 Task 2）：中断可恢复轮探测
+   * 拉回（探测失败自吞降级 null——desktop status 同口径；探测数据源
+   * chatRunner.findResumableTurn desktop :3124 mirror）
    */
   async status(sessionId: number): Promise<SessionStatusResult> {
     const session = await this.sessionRepository.findById(
@@ -183,10 +190,69 @@ export class SessionService {
     if (!session) {
       throw new BusinessException('会话不存在', ErrorCodeEnum.NOT_FOUND);
     }
+    // 可恢复轮探测（失败不阻塞 status 主体——探测面自吞，恒 null 降级）
+    let resumableTurn: SessionStatusResult['resumableTurn'] = null;
+    try {
+      resumableTurn = await this.chatRunner.findResumableTurn({
+        id: session.id,
+        createdAt: session.createdAt,
+      });
+    } catch {
+      // 探测失败：无恢复标记
+    }
     return {
       sessionId,
       pendingApprovals: this.chatRunner.listPendingApprovals(sessionId),
+      resumableTurn,
     };
+  }
+
+  /**
+   * 中断轮恢复（resumeTurn 远程化批 Task 2，session/resumeTurn 端点）：
+   * 202 受理即返回，恢复轮 chunk 经 EventBus message.chunk 透传（send
+   * 先例同通道）。归属门+archivedAt 门先行 4040（与 send 的有意分歧面：
+   * send 归档错经事件流回传，resumeTurn 恢复入口按钮可见性由 status
+   * 驱动——同步拒更早暴露归档/不存在态）；RESUME_THREAD_LOST 等流面
+   * 错误走 session.error 事件帧必达客户端（不静默吞）
+   */
+  async resumeTurn(dto: {
+    sessionId: number;
+    turnKey: string;
+  }): Promise<{ accepted: true }> {
+    const session = await this.sessionRepository.findById(
+      dto.sessionId,
+      COMPANION_USER_ID,
+    );
+    if (!session) {
+      throw new BusinessException('会话不存在', ErrorCodeEnum.NOT_FOUND);
+    }
+    if (session.archivedAt) {
+      throw new BusinessException('会话已归档', ErrorCodeEnum.NOT_FOUND);
+    }
+    setImmediate(() => void this.dispatchResumeTurn(dto).catch(() => {}));
+    return { accepted: true };
+  }
+
+  /** resumeTurn 异步执行载荷（dispatchRound 同构：run→resumeTurn） */
+  private async dispatchResumeTurn(dto: {
+    sessionId: number;
+    turnKey: string;
+  }): Promise<void> {
+    try {
+      await this.chatRunner.resumeTurn(
+        dto.sessionId,
+        dto.turnKey,
+        COMPANION_USER_ID,
+        (chunk) => this.publishChunk(dto.sessionId, chunk),
+      );
+      await this.publishSessionUpdated(dto.sessionId);
+    } catch (error) {
+      const described = describeSendError(error);
+      this.bus.publish({
+        type: 'session.error',
+        payload: { sessionId: dto.sessionId, ...described },
+      });
+    }
   }
 
   /**

@@ -1012,6 +1012,22 @@
                               "argSummary"
                             ]
                           }
+                        },
+                        "resumableTurn": {
+                          "type": "object",
+                          "nullable": true,
+                          "properties": {
+                            "turnKey": {
+                              "type": "string"
+                            },
+                            "interruptedAt": {
+                              "type": "string",
+                              "nullable": true
+                            }
+                          },
+                          "required": [
+                            "turnKey"
+                          ]
                         }
                       },
                       "required": [
@@ -1029,7 +1045,65 @@
             }
           }
         },
-        "summary": "会话待审清单（重启恢复挂起审批透出）",
+        "summary": "会话待审清单（重启恢复挂起审批 + 中断可恢复轮透出）",
+        "tags": [
+          "会话"
+        ]
+      }
+    },
+    "/session/resumeTurn": {
+      "post": {
+        "operationId": "SessionController_resumeTurn",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeTurnDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "accepted": {
+                          "type": "boolean",
+                          "example": true
+                        }
+                      },
+                      "required": [
+                        "accepted"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "中断轮恢复（202 受理，checkpoint 重放续跑流经事件通道）",
         "tags": [
           "会话"
         ]
@@ -8841,6 +8915,23 @@
         },
         "required": [
           "sessionId"
+        ]
+      },
+      "ResumeTurnDto": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "number",
+            "description": "会话标识"
+          },
+          "turnKey": {
+            "type": "string",
+            "description": "恢复轮键（status.resumableTurn 拉回值）"
+          }
+        },
+        "required": [
+          "sessionId",
+          "turnKey"
         ]
       },
       "SessionUpdateDto": {

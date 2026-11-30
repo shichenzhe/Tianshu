@@ -384,6 +384,10 @@ export const ENDPOINTS = {
     status: "session/status",
     // P1 未读角标批：已读游标单调推进（响应 SessionReadResult）
     read: "session/read",
+    // 中断轮恢复公开面（resumeTurn 远程化批 Task 2，2026-11-30）：SSE 续跑
+    // 流——对齐 session/send 形态（202 受理，chunk 经 message.chunk 透传，
+    // 错误走 session.error 事件面）；归属门+archivedAt 门先行 4040
+    resumeTurn: "session/resumeTurn",
     // A9 会话内工具批：compact 异步语义（202 受理后台执行，完成后
     // session.updated 事件刷新）；polish 同步 30s 超时（桌面 chat:polish
     // 同款 AbortSignal.timeout(30_000)）

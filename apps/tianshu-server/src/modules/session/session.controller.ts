@@ -11,8 +11,6 @@ import { SessionRecord } from '@prisma/client';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { QueryResult } from 'src/commons/query/query-result';
 import { SessionSummaryRecord } from './session.repository';
-import { BusinessException } from 'src/commons/exception/bussiness-exception';
-import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
 import { ChatRunnerService } from 'src/core/chat-runner.service';
 import type { SessionReadResult, SessionStatusResult } from '@tianshu/protocol';
 import { SessionService } from './session.service';
@@ -20,7 +18,7 @@ import { SessionCreateDto } from './dto/session-create.dto';
 import { SessionQueryDto } from './dto/session-query.dto';
 import { SessionIdDto } from './dto/session-id.dto';
 import { SessionDetailDto } from './dto/session-detail.dto';
-import { SessionSummaryWireDto, SessionWireDto } from './dto/session-wire.dto';
+import { SessionSummaryWireDto } from './dto/session-wire.dto';
 import { SessionSendDto } from './dto/session-send.dto';
 import { SessionAbortDto } from './dto/session-abort.dto';
 import { SessionApproveDto } from './dto/session-approve.dto';
@@ -32,6 +30,7 @@ import { SessionAccessModeDto } from './dto/session-access-mode.dto';
 import { SessionReadDto } from './dto/session-read.dto';
 import { SessionCompactDto } from './dto/session-compact.dto';
 import { SessionPolishDto } from './dto/session-polish.dto';
+import { ResumeTurnDto } from './dto/resume-turn.dto';
 
 /**
  * 会话控制器：天枢控制协议 CRUD + chat 执行入口。
@@ -123,14 +122,34 @@ export class SessionController {
    * 会话状态待审清单（审批消费批 Task 3）：重启恢复的挂起审批行透出——
    * 远程端可查重启前的待审（决议走既有 session/approve）；活流挂起由
    * approval-request chunk 推送（两源不重叠）。desktop server-face
-   * session/status 同形（协议 SessionStatusResult 单源）
+   * session/status 同形（协议 SessionStatusResult 单源）。
+   * resumableTurn 扩形（resumeTurn 远程化批 Task 2）：中断可恢复轮探测
+   * 透出——「从中断处继续」入口可见性数据源；老端无字段控制端回退 null
    */
   @Post('status')
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: '会话待审清单（重启恢复挂起审批透出）' })
+  @ApiOperation({
+    summary: '会话待审清单（重启恢复挂起审批 + 中断可恢复轮透出）',
+  })
   @ApiWrappedOk(inlineSchemas.sessionStatus)
   async status(@Body() params: SessionStatusDto): Promise<SessionStatusResult> {
     return await this.sessionService.status(params.sessionId);
+  }
+
+  /**
+   * 中断轮恢复（resumeTurn 远程化批 Task 2）：202 受理即返回，恢复轮
+   * chunk 经 /event SSE 事件回传（message.chunk → finish 后 session.updated /
+   * RESUME_THREAD_LOST 等错误 session.error 事件帧必达客户端）；归属门
+   * +archivedAt 门先行 4040
+   */
+  @Post('resumeTurn')
+  @HttpCode(HttpStatus.ACCEPTED)
+  @ApiOperation({
+    summary: '中断轮恢复（202 受理，checkpoint 重放续跑流经事件通道）',
+  })
+  @ApiWrappedAccepted(inlineSchemas.accepted)
+  async resumeTurn(@Body() dto: ResumeTurnDto): Promise<{ accepted: true }> {
+    return await this.sessionService.resumeTurn(dto);
   }
 
   /**

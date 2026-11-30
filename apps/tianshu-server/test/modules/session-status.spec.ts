@@ -66,6 +66,7 @@ describe('POST /session/status (e2e)', () => {
     const body = res.body as WrappedBody<{
       sessionId: number;
       pendingApprovals: Array<Record<string, string>>;
+      resumableTurn: unknown;
     }>;
     expect(body.code).toBe('2000');
     expect(body.success).toBe(true);
@@ -74,6 +75,9 @@ describe('POST /session/status (e2e)', () => {
       pendingApprovals: [
         { toolCallId: 'r1', toolName: 'write', argSummary: 'write → a.txt' },
       ],
+      // resumeTurn 远程化批 Task 2 扩形：探测面替身在座（ChatRunnerService
+      // override 无 findResumableTurn——service 侧 try/catch 自吞降级 null）
+      resumableTurn: null,
     });
     expect(listStub).toHaveBeenCalledWith(1);
   });
@@ -92,9 +96,14 @@ describe('POST /session/status (e2e)', () => {
     const body = res.body as WrappedBody<{
       sessionId: number;
       pendingApprovals: unknown[];
+      resumableTurn: unknown;
     }>;
     expect(body.code).toBe('2000');
-    expect(body.data).toEqual({ sessionId: 2, pendingApprovals: [] });
+    expect(body.data).toEqual({
+      sessionId: 2,
+      pendingApprovals: [],
+      resumableTurn: null,
+    });
   });
 
   it('缺 sessionId：DTO 校验错（统一包装体 success:false）', async () => {

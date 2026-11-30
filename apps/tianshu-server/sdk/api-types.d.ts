@@ -456,8 +456,25 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 会话待审清单（重启恢复挂起审批透出） */
+        /** 会话待审清单（重启恢复挂起审批 + 中断可恢复轮透出） */
         post: operations["SessionController_status"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/session/resumeTurn": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 中断轮恢复（202 受理，checkpoint 重放续跑流经事件通道） */
+        post: operations["SessionController_resumeTurn"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2868,6 +2885,12 @@ export interface components {
             /** @description 会话标识 */
             sessionId: number;
         };
+        ResumeTurnDto: {
+            /** @description 会话标识 */
+            sessionId: number;
+            /** @description 恢复轮键（status.resumableTurn 拉回值） */
+            turnKey: string;
+        };
         SessionUpdateDto: {
             /** @description 会话标识 */
             sessionId: number;
@@ -4751,6 +4774,44 @@ export interface operations {
                                 toolName: string;
                                 argSummary: string;
                             }[];
+                            resumableTurn?: {
+                                turnKey: string;
+                                interruptedAt?: string | null;
+                            } | null;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    SessionController_resumeTurn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResumeTurnDto"];
+            };
+        };
+        responses: {
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            /** @example true */
+                            accepted: boolean;
                         };
                         /** @example success */
                         message?: string;

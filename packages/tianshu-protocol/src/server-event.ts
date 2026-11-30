@@ -33,6 +33,12 @@
  * TB-T3 增 BridgeToolResult（spec §2.2）：respond 端点 result 载荷——
  * 双仓（mirror bridge-executor / server bridge-registry+tool DTO）原先
  * 本地同形定义，上提单份（ruling 4）。
+ *
+ * uitest 四期五线通知关注批（spec 2026-11-30）：增 uitestRun.finished
+ * （run 终态通知事件——与 graph.run.updated 同侧无头端专属发布，不进
+ * mirror 桌面端被控面事件总线（FaceEvent 不含它）；旧桌面接收器白名单
+ * 丢弃未知类型零危害）；ENDPOINTS.uitestRun 扩 followToggle/followList
+ * 两键（关注两通道，capability 沿 uitestRun 不新开）。
  */
 import type { ChatStreamChunk } from "./chat-contract";
 import type { BackupProgressPayload } from "./backup-contract";
@@ -62,8 +68,8 @@ export interface SessionReadResult {
 }
 
 /** 被控端事件总线事件（server.connected 除外——其为连接级合成帧；
- * graph.run.updated/automation.changed/tool.request 仅无头端发布，不进
- * mirror 桌面端被控面事件总线） */
+ * graph.run.updated/automation.changed/tool.request/uitestRun.finished
+ * 仅无头端发布，不进 mirror 桌面端被控面事件总线） */
 export type FaceEvent =
   | {
       type: "session.updated";
@@ -159,6 +165,37 @@ export interface ToolRequestPayload {
   args: Record<string, unknown>;
 }
 
+/** uitestRun.finished 事件载荷（uitest 四期五线通知关注 spec 2026-11-30
+ * §3）：run 终态（passed/failed/error）通知帧——无头端 executor 在
+ * finishRun 后 publish（仅真实执行路径两挂点；failStaleRunning 重启扫行
+ * 不发布，R108）。受众已在 server 侧按 R101 并集 + R102 打扰规则筛好随
+ * 载荷下发（audienceMemberIds，R103——桌面无 AK→memberId 反解面），筛后
+ * 空受众不发布；桌面主进程按自身 memberId 命中过滤后弹系统通知（R105）。
+ * 无日期字段（通知标题/正文取 caseName/计数/triggerType，wire 无 ISO 归一
+ * 面）；不加 creatorMemberId（R110——triggerType 显示级区分，调度触发时
+ * 触发者即创建者，语义无信息增量）。 */
+export interface UitestRunFinishedPayload {
+  /** TestRun 台账行 id（uuid 字符串——桌面 runId 去重键，R105） */
+  runId: string;
+  centralCaseId: string;
+  /** 中心用例名（通知标题数据源，R105） */
+  caseName: string;
+  status: "passed" | "failed" | "error";
+  stepTotal: number;
+  stepPassed: number;
+  stepFailed: number;
+  triggerType: "manual" | "schedule";
+  /** 触发者 memberId（调度触发时=调度创建者，R110） */
+  triggeredByMemberId: string;
+  /** schedule 触发时=回归调度（automationTask.id）——schedule 粒度关注
+   *  的匹配键；manual 不携带 */
+  scheduleTaskId?: number;
+  /** server 侧算好的受众成员 id 集（触发者 ∪ 调度创建者 ∪ 双粒度关注者
+   *  去重并按 R102 筛；吊销成员遗留关注行的幽灵 id 不滤——广播+self-match
+   *  语义下自然不命中在线成员） */
+  audienceMemberIds: string[];
+}
+
 /**
  * 桥工具执行结果（TB-T3 上提单份，spec §2.2）：控制端桌面执行完经
  * POST tool/respond 回传的 result 载荷（请求侧对应 ToolRequestPayload——
@@ -172,7 +209,7 @@ export type BridgeToolResult =
   { ok: true; output: string } | { ok: false; error: string };
 
 /** 控制端事件全量（= FaceEvent ∪ 连接级合成 server.connected ∪ 无头端
- * 编排/桥事件） */
+ * 编排/桥/uitest 通知事件） */
 export type ServerEvent =
   | {
       type: "server.connected";
@@ -187,7 +224,8 @@ export type ServerEvent =
   | { type: "graph.run.updated"; payload: GraphRunUpdatedPayload }
   | { type: "automation.changed"; payload: AutomationChangedPayload }
   | { type: "graph.changed"; payload: GraphChangedPayload }
-  | { type: "tool.request"; payload: ToolRequestPayload };
+  | { type: "tool.request"; payload: ToolRequestPayload }
+  | { type: "uitestRun.finished"; payload: UitestRunFinishedPayload };
 
 /** graph.changed 事件载荷（orchestration 路由化批 2026-11-10）：图定义
  * 级变更信号——无头端写面（graph 模块端点 + workflow_write 对话工具）
@@ -655,7 +693,10 @@ export const ENDPOINTS = {
   // runArtifact 数据根相对路径白名单 R94）+ 写面 POST 五段。scheduleCreate
   // member 可建（R89）；scheduleDelete/scheduleToggle/scheduleRunNow=
   // 创建者或 owner；caseRun member 可（受理 202 语义——单用例立即跑，
-  // R100）
+  // R100）。四期五线通知关注批（2026-11-30 T2）扩 follow 两段：followToggle
+  // member 可（幂等切换 R106）/followList 本人行读面——控制器在
+  // follow.controller.ts（同 uitest-run 前缀异路由），capability 沿
+  // uitestRun 不新开（通知是执行面伴生，R105）
   uitestRun: {
     scheduleCreate: "uitest-run/schedule-create",
     scheduleList: "uitest-run/schedule-list",
@@ -666,6 +707,8 @@ export const ENDPOINTS = {
     runList: "uitest-run/run-list",
     runGet: "uitest-run/run-get",
     runArtifact: "uitest-run/run-artifact",
+    followToggle: "uitest-run/follow-toggle",
+    followList: "uitest-run/follow-list",
   },
 } as const;
 

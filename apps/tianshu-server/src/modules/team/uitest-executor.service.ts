@@ -30,6 +30,10 @@
  *   fullPage 存证（取图失败仅缺 relPath 不拦当步）、screenshot 步产物归
  *   档——存证在 persist 阶段故会话收口放其后（失败步截图依赖 page 仍活）；
  *   createRun 后任一环中断 best-effort 把 run 收口 error（防悬挂 running）。
+ * - 终态通知（四期五线通知关注 spec 2026-11-30）：成功/捕获两挂点在
+ *   finishRun 后经 notifyFinished 发布 uitestRun.finished（受众
+ *   computeAudience 单源、空受众不发、publish 异常吞掉+warn；启动扫行
+ *   failStaleRunning 不发布——R108 运维事件非测试信号）。
  * launch/resolveBinary 经 deps 注入可测（fake browser page 不起真浏览器
  * ——真浏览器面留 T5 E2E）；session/page 面与 core PlaywrightPageLike 对齐。
  */
@@ -50,6 +54,8 @@ import type {
   VisualContext,
 } from '@tianshu/core';
 import { isSsrfHost } from 'src/core/tools/ssrf-hosts';
+import { EventBusService } from 'src/commons/event-bus/event-bus.service';
+import type { UitestRunFinishedPayload } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import type { UitestReplaySummary } from '../automation/uitest-batch';
 import { CentralCaseService } from './central-case.service';
@@ -58,6 +64,7 @@ import {
   type BrowserLaunchOptions,
   type BrowserResolution,
 } from './uitest-browser-supply';
+import { TeamFollowService } from './team-follow.service';
 import { UitestRunRepository } from './uitest-run.repository';
 import { VaultService, VaultKeyMismatchError } from './vault.service';
 
@@ -237,6 +244,8 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     private readonly repo: UitestRunRepository,
     private readonly centralCases: CentralCaseService,
     private readonly vault: VaultService,
+    private readonly follows: TeamFollowService,
+    private readonly bus: EventBusService,
     private readonly dataRoot: string,
     deps?: UitestExecutorDeps,
   ) {
@@ -386,6 +395,14 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
         stepFailed,
         ...(results.error !== undefined ? { errorText: results.error } : {}),
       });
+      // 通知挂点一·成功路径（四期五线 R108：finishRun 后发布；非抛出——
+      // 见 notifyFinished 头注释，吞尽异常不打断 runOnce 返回面）
+      await this.notifyFinished(req, id, kase.name, {
+        status: results.status,
+        stepTotal: results.outcomes.length,
+        stepPassed,
+        stepFailed,
+      });
       // 重放摘要（批聚合项数据源，T3）：id/终态/步数 + runOnce 墙钟
       return {
         id,
@@ -408,11 +425,80 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
             errorText: `重放中断: ${describeCause(cause)}`,
           })
           .catch(() => {});
+        // 通知挂点二·捕获路径（R108：error 终态同发布；error 收口后、
+        // 原因上抛前——非抛出设计不会替换原始 cause）
+        await this.notifyFinished(req, runId, kase.name, {
+          status: 'error',
+          stepTotal: 0,
+          stepPassed: 0,
+          stepFailed: 0,
+        });
       }
       throw cause;
     } finally {
       // 会话无论成败必收口（吞错——清理失败不掩执行结论）
       await session.close().catch(() => {});
+    }
+  }
+
+  /**
+   * run 终态通知挂点（四期五线通知关注 spec 2026-11-30 §3，R101/R102/
+   * R103/R108）：finishRun 后算受众并 publish uitestRun.finished——受众
+   * R101 并集 + R102 打扰规则筛由 TeamFollowService.computeAudience 单源
+   * （passed 仅 manual 触发者、failed/error 全集）；筛后空受众（schedule
+   * passed 静默/无身份面 legacy）不发；scheduleTaskId 经 automationRun
+   * 反查还原（TestRun 只挂 run 级 id——见 repo.findScheduleTaskId）。
+   * **非抛出设计**（fire-and-forget 从属面，R103「发布不阻塞 run 落账」）：
+   * 反查/受众计算/publish 任一环抛错吞掉+warn——run 落账（finishRun 已先
+   * 于本方法）与 runOnce 返回面不受阻；成功路径若上抛会被外层 catch 误当
+   * 执行中断（再 best-effort 收口+原因上抛），故必须吞尽全部异常。
+   */
+  private async notifyFinished(
+    req: ExecuteRequest,
+    runId: string,
+    caseName: string,
+    counts: {
+      status: 'passed' | 'failed' | 'error';
+      stepTotal: number;
+      stepPassed: number;
+      stepFailed: number;
+    },
+  ): Promise<void> {
+    try {
+      const scheduleTaskId =
+        req.triggerType === 'schedule' && req.automationRunId !== undefined
+          ? await this.repo.findScheduleTaskId(req.automationRunId)
+          : null;
+      // 吊销成员幽灵 memberId 不滤——广播+self-match 语义，滤除成本>0 收益
+      // ≈0（T1 评审遗留裁定，照办）：TeamFollow 行不级联成员吊销（硬删无
+      // 外键），遗留行产出的幽灵 id 随 audienceMemberIds 下发后自然不命中
+      // 任何在线成员（桌面主进程按自身缓存 memberId 过滤，R105）
+      const audience = await this.follows.computeAudience({
+        centralCaseId: req.centralCaseId,
+        triggerType: req.triggerType,
+        triggeredByMemberId: req.triggeredByMemberId,
+        scheduleTaskId,
+        status: counts.status,
+      });
+      if (audience.length === 0) return;
+      const payload: UitestRunFinishedPayload = {
+        runId,
+        centralCaseId: req.centralCaseId,
+        caseName,
+        status: counts.status,
+        stepTotal: counts.stepTotal,
+        stepPassed: counts.stepPassed,
+        stepFailed: counts.stepFailed,
+        triggerType: req.triggerType,
+        triggeredByMemberId: req.triggeredByMemberId,
+        ...(scheduleTaskId !== null ? { scheduleTaskId } : {}),
+        audienceMemberIds: audience,
+      };
+      this.bus.publish({ type: 'uitestRun.finished', payload });
+    } catch (cause) {
+      this.logger.warn(
+        `uitest run 终态通知失败（runId=${runId}）: ${describeCause(cause)}`,
+      );
     }
   }
 

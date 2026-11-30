@@ -8,7 +8,12 @@
 // （first-run 捕获=passed+基线落盘按 centralId 键控；size mismatch=failed；
 // 截图失败=step error 且基线不写——Review Focus 2）/降级路径 warn 日志
 // （channel 降级/首用下载记 warn——评审 I2）/中心用例不存在不落行上抛/
-// onModuleInit failStaleRunning 启动扫行（"进程重启中断"）。fake page 替身照
+// onModuleInit failStaleRunning 启动扫行（"进程重启中断"）；五线通知关注（spec 2026-11-30）
+// run 终态通知：两挂点 publish（passed/failed 载荷全字段+受众组成 R101/R102
+// +scheduleTaskId 经 automationRun 反查）/publish 抛错 run 照常落账
+// （finishRun 先于 publish、行终态、runOnce 正常返回）/computeAudience 抛错
+// 同面吞掉+warn/schedule passed 不 publish（R102 静默）/failStaleRunning
+// 零 publish（spy 钉 R108）。fake page 替身照
 // @tianshu/core runner.test.ts / playwright-driver.test.ts 先例（结构化 mock，
 // 不起真浏览器——真浏览器面留 T5 E2E）；browser-supply 解析链（env 命中/
 // cached 真实 fs 命中/下载失败降级 channel）随文件尾 describe 钉住。
@@ -24,9 +29,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PNG } from 'pngjs';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { TeamFollowService } from 'src/modules/team/team-follow.service';
 import { CentralCaseService } from 'src/modules/team/central-case.service';
 import { UitestRunRepository } from 'src/modules/team/uitest-run.repository';
 import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
+import type { EventBusService } from 'src/commons/event-bus/event-bus.service';
+import type { ServerEvent, UitestRunFinishedPayload } from '@tianshu/protocol';
 import {
   resolveBrowserSupply,
   type BrowserLaunchOptions,
@@ -189,6 +197,10 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
   /** 凭据 get 替身 */
   let vaultGet: jest.Mock;
   let vault: VaultService;
+  /** 受众计算真服务（真库——通知测试真装配，不入桩） */
+  let follows: TeamFollowService;
+  /** 事件总线 publish 替身（通知测试断言面） */
+  let publishSpy: jest.Mock;
   let service: UitestExecutorService;
 
   /** 直插中心用例行并回 id（credentialId 给定时连带直插凭据行——getCase
@@ -234,11 +246,18 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       ) => Promise<{ page: PlaywrightPageLike; close(): Promise<void> }>;
       vaultGetImpl?: jest.Mock;
       resolveBinaryImpl?: () => Promise<BrowserResolution>;
+      /** EventBus.publish 替身实现（缺省记录调用——抛错面按用例注入） */
+      publishImpl?: (...args: unknown[]) => unknown;
     } = {},
   ): UitestExecutorService {
     launchCalls = [];
     sessions = [];
     closeFns = [];
+    follows = new TeamFollowService(db.prisma);
+    publishSpy = jest.fn(
+      overrides.publishImpl as (...args: unknown[]) => unknown,
+    );
+    const bus = { publish: publishSpy } as unknown as EventBusService;
     const launch =
       overrides.launch ??
       (async (opts: BrowserLaunchOptions) => {
@@ -255,16 +274,24 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
         throw new Error('凭据不存在');
       });
     vault = { get: vaultGet } as unknown as VaultService;
-    return new UitestExecutorService(repo, centralCases, vault, dataRoot, {
-      resolveBinary:
-        overrides.resolveBinaryImpl ??
-        (async () => ({
-          executablePath: '/fake/chrome',
-          channel: null,
-          source: 'cached',
-        })),
-      launch,
-    });
+    return new UitestExecutorService(
+      repo,
+      centralCases,
+      vault,
+      follows,
+      bus,
+      dataRoot,
+      {
+        resolveBinary:
+          overrides.resolveBinaryImpl ??
+          (async () => ({
+            executablePath: '/fake/chrome',
+            channel: null,
+            source: 'cached',
+          })),
+        launch,
+      },
+    );
   }
 
   beforeEach(() => {
@@ -822,6 +849,275 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     ).rejects.toMatchObject({ message: '用例不存在' });
     expect(createSpy).not.toHaveBeenCalled();
     expect(await repo.listRuns('missing-case')).toEqual([]);
+  });
+
+  // —— run 终态通知（四期五线通知关注 spec 2026-11-30，R101/R102/R103/R108） ——
+
+  /** 直插关注行（受众面只关心订阅集本身——toggle 面已在 service spec 钉） */
+  async function insertFollow(
+    memberId: string,
+    targetType: 'case' | 'schedule',
+    targetId: string,
+  ): Promise<void> {
+    await db.prisma.teamFollow.create({
+      data: { memberId, targetType, targetId },
+    });
+  }
+
+  /** 取 publish 替身首帧的载荷（通知测试断言面——帧形状单面） */
+  function firstPublishedPayload(): UitestRunFinishedPayload {
+    expect(publishSpy).toHaveBeenCalled();
+    const event = publishSpy.mock.calls[0][0] as ServerEvent;
+    expect(event.type).toBe('uitestRun.finished');
+    return event.payload as UitestRunFinishedPayload;
+  }
+
+  it('manual passed：publish 载荷全字段且受众=触发者（R102 case 关注者 passed 不收），publish 在 finishRun 之后', async () => {
+    const caseId = await insertCase();
+    await insertFollow('member-2', 'case', caseId); // 关注者对 passed 静默
+    service = buildService();
+    const finishSpy = jest.spyOn(repo, 'finishRun');
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(publishSpy).toHaveBeenCalledTimes(1);
+    const payload = firstPublishedPayload();
+    expect(payload).toEqual({
+      runId: expect.any(String),
+      centralCaseId: caseId,
+      caseName: '团队用例',
+      status: 'passed',
+      stepTotal: 4,
+      stepPassed: 4,
+      stepFailed: 0,
+      triggerType: 'manual',
+      triggeredByMemberId: 'member-1',
+      audienceMemberIds: ['member-1'],
+    });
+    // manual 不携 scheduleTaskId（载荷可选键缺席——非 null 占位）
+    expect('scheduleTaskId' in payload).toBe(false);
+    expect(payload.runId).toBe(
+      (
+        await db.prisma.testRun.findFirstOrThrow({
+          where: { centralCaseId: caseId },
+        })
+      ).id,
+    );
+    // R108 挂点序：finishRun 先于 publish
+    expect(publishSpy.mock.invocationCallOrder[0]).toBeGreaterThan(
+      finishSpy.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('manual failed：受众=触发者∪case 关注者（R102 failed 全集），载荷计数与台账一致', async () => {
+    const caseId = await insertCase();
+    await insertFollow('member-2', 'case', caseId);
+    await insertFollow('member-3', 'case', caseId);
+    behavior.actError = '元素不可点击';
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(publishSpy).toHaveBeenCalledTimes(1);
+    const payload = firstPublishedPayload();
+    expect(payload).toMatchObject({
+      centralCaseId: caseId,
+      status: 'failed',
+      triggerType: 'manual',
+      triggeredByMemberId: 'member-1',
+    });
+    expect([...payload.audienceMemberIds].sort()).toEqual(
+      ['member-1', 'member-2', 'member-3'].sort(),
+    );
+    // 载荷计数与台账行一致（同源数据面）
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(payload).toMatchObject({
+      runId: row.id,
+      stepTotal: row.stepTotal,
+      stepPassed: row.stepPassed,
+      stepFailed: row.stepFailed,
+    });
+    expect(payload.stepFailed).toBeGreaterThan(0);
+  });
+
+  it('schedule failed：受众=创建者∪双粒度关注者去重（R101），scheduleTaskId 经 automationRun 反查携带', async () => {
+    const caseId = await insertCase();
+    await insertFollow('member-2', 'case', caseId);
+    await insertFollow('member-3', 'schedule', '4242');
+    await insertFollow('member-2', 'schedule', '4242'); // 双粒度重复成员——去重
+    const autoRun = await db.prisma.automationRun.create({
+      data: { taskId: 4242, triggerType: 'schedule', status: 'running' },
+    });
+    behavior.actError = '元素不可点击'; // 必败步——run failed（failed 全集保留）
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1', // 调度创建者即触发者（R110）
+      triggerType: 'schedule',
+      automationRunId: autoRun.id,
+    });
+    expect(publishSpy).toHaveBeenCalledTimes(1);
+    const payload = firstPublishedPayload();
+    expect(payload.scheduleTaskId).toBe(4242);
+    expect(payload.triggerType).toBe('schedule');
+    expect([...payload.audienceMemberIds].sort()).toEqual(
+      ['member-1', 'member-2', 'member-3'].sort(),
+    );
+    expect(new Set(payload.audienceMemberIds).size).toBe(
+      payload.audienceMemberIds.length,
+    );
+  });
+
+  it('schedule passed：不 publish（R102 调度 passed 静默——受众筛后空），run 照常落账', async () => {
+    const caseId = await insertCase();
+    await insertFollow('member-2', 'case', caseId); // 关注者不收 passed
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'schedule',
+    }); // 无 automationRunId（直调面）——反查短路，受众 passed 恒空
+    expect(publishSpy).not.toHaveBeenCalled();
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row.status).toBe('passed');
+  });
+
+  it('publish 抛错 run 照常落账（Review Focus 2）：finishRun 先已发生、恰一次收口、runOnce 正常返回', async () => {
+    const caseId = await insertCase();
+    behavior.actError = '元素不可点击';
+    service = buildService({
+      publishImpl: () => {
+        throw new Error('订阅者异常风暴');
+      },
+    });
+    const finishSpy = jest.spyOn(repo, 'finishRun');
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).resolves.toMatchObject({ status: 'failed' });
+    // finishRun 先于 publish（落账在通知前——Review Focus 2 断言面）
+    expect(publishSpy).toHaveBeenCalledTimes(1);
+    expect(publishSpy.mock.invocationCallOrder[0]).toBeGreaterThan(
+      finishSpy.mock.invocationCallOrder[0],
+    );
+    // 恰一次 finishRun（publish 抛错未误触捕获路径二次收口——终态守卫虽
+    // 兜住行不动，runOnce 返回面不被打断才算吞干净）
+    expect(finishSpy).toHaveBeenCalledTimes(1);
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row.status).toBe('failed');
+  });
+
+  it('computeAudience 抛错同面吞掉+warn（fire-and-forget 全链）：run 照常落账、零 publish', async () => {
+    const caseId = await insertCase();
+    service = buildService();
+    const logMessages: string[] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, m).mockImplementation(function (
+        ...args: unknown[]
+      ) {
+        logMessages.push(args.map((a) => String(a)).join(' '));
+        return undefined;
+      });
+    }
+    const audienceSpy = jest
+      .spyOn(follows, 'computeAudience')
+      .mockRejectedValue(new Error('受众库断连'));
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).resolves.toMatchObject({ status: 'passed' });
+    expect(audienceSpy).toHaveBeenCalled();
+    expect(publishSpy).not.toHaveBeenCalled();
+    expect(logMessages.join('\n')).toContain('终态通知');
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row.status).toBe('passed');
+  });
+
+  it('捕获路径挂点（R108 挂点二）：执行中断 error 收口后同发布（status=error 计数 0/0/0，finishRun 后）', async () => {
+    const caseId = await insertCase();
+    service = buildService();
+    // 首次 finishRun 抛错（模拟收口面中断）→ catch 路径二次收口 error +
+    // 挂点二发布；mock 首调抛错、次调委托真库（收口面真实落行）
+    const origFinish = repo.finishRun.bind(repo);
+    let finishCalls = 0;
+    const finishSpy = jest
+      .spyOn(repo, 'finishRun')
+      .mockImplementation(async (id, result) => {
+        finishCalls += 1;
+        if (finishCalls === 1) throw new Error('收口面中断');
+        return origFinish(id, result);
+      });
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/收口面中断/);
+    expect(publishSpy).toHaveBeenCalledTimes(1);
+    const payload = firstPublishedPayload();
+    expect(payload).toEqual({
+      runId: expect.any(String),
+      centralCaseId: caseId,
+      caseName: '团队用例',
+      status: 'error',
+      stepTotal: 0,
+      stepPassed: 0,
+      stepFailed: 0,
+      triggerType: 'manual',
+      triggeredByMemberId: 'member-1',
+      audienceMemberIds: ['member-1'],
+    });
+    // 挂点二序：二次 finishRun（error 收口）先于 publish
+    expect(publishSpy.mock.invocationCallOrder[0]).toBeGreaterThan(
+      finishSpy.mock.invocationCallOrder[1],
+    );
+    // 行已收口 error（best-effort 收口真实落行——防悬挂 running）
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row).toMatchObject({
+      status: 'error',
+      errorText: '重放中断: 收口面中断',
+    });
+  });
+
+  it('failStaleRunning 零 publish（Review Focus 3）：重启扫行不发布（R108 运维事件非测试信号）', async () => {
+    const caseId = await insertCase();
+    await db.prisma.testRun.create({
+      data: {
+        centralCaseId: caseId,
+        triggerType: 'schedule',
+        status: 'running',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: 'member-1',
+      },
+    });
+    service = buildService();
+    await service.onModuleInit();
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row.status).toBe('error');
+    expect(publishSpy).not.toHaveBeenCalled();
   });
 
   // —— 启动扫行 ——

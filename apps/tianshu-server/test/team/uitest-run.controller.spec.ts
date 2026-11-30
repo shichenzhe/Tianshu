@@ -640,7 +640,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
   });
 
   describe('capability 与 activity 流', () => {
-    it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 九键全路径串', () => {
+    it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 全键全路径串（三线九段+五线 follow 两段）', () => {
       expect(CAPABILITIES).toContain('uitestRun');
       expect(ENDPOINTS.uitestRun).toEqual({
         scheduleCreate: 'uitest-run/schedule-create',
@@ -652,6 +652,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         runList: 'uitest-run/run-list',
         runGet: 'uitest-run/run-get',
         runArtifact: 'uitest-run/run-artifact',
+        // 四期五线通知关注（2026-11-30 T2）扩两键：控制器在 follow.controller.ts
+        followToggle: 'uitest-run/follow-toggle',
+        followList: 'uitest-run/follow-list',
       });
     });
 

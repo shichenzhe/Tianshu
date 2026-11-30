@@ -194,6 +194,20 @@ export class UitestRunRepository {
     return claimed.count;
   }
 
+  /** automationRun.taskId 反查（四期五线通知关注 spec 2026-11-30 T2）：
+   *  schedule 批成员的 TestRun 只挂 automationRunId（R97——run 级关联），
+   *  通知载荷/受众的 scheduleTaskId（R101 schedule 粒度关注匹配键，关注行
+   *  targetId=automationTask.id 字符串化）经本反查还原；PK 精确点查，
+   *  null=行已删/试运行 taskId 缺（关注匹配自然落空）。executor 通知挂点
+   *  消费（runOnce 成功/捕获两终态）。 */
+  async findScheduleTaskId(automationRunId: number): Promise<number | null> {
+    const row = await this.prisma.automationRun.findUnique({
+      where: { id: automationRunId },
+      select: { taskId: true },
+    });
+    return row?.taskId ?? null;
+  }
+
   /** 行 → 摘要视图（displayName 硬删兜底 REMOVED_MEMBER_NAME） */
   private toSummary(
     row: {

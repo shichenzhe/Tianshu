@@ -211,7 +211,7 @@
 > ⑦ **desktop vitest Windows 基线 ~115 注记 + 七族归族表**（T4，memory 双文件）；
 > ⑧ **core index.ts segmentNodeEvents 注释勘误**（T4）。
 >
-> 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
+> 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）——**已随 automation parity 批清偿（2026-11-30）**（desktop 四子面 T1 `98133bba` + server 后两子面 T2 `b0f45ae7` + T3 收尾 drift rebase，重排表 P2 行已撤）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
 
 - **并行 vault 会话桌面面欠账（卫生批 final review I-1）**：desktop protocol-package.test 2 红（CAPABILITIES 缺 teamVault + ENDPOINTS 缺 vault 段——其 commit `7360eba5` 未同步字面清单，info.spec 同病第三实例，建议同款 `toEqual([...CAPABILITIES])` 常量源根修）+ 其文件 6 个 prettier 项（root lint exit 1 系于此）——归属并行会话，其收口后核销
 
@@ -227,15 +227,20 @@
 - **M-1 mobile refreshRestoredApprovals 迟到响应窗口无独立时序令牌**（final review 2026-11-29）：断线重连拉取的迟到响应可能与新一轮 live 流交错——当前合流安全性靠幂等+toolCallId 去重+服务端真值行的构造性质兜底（行为无缺陷，final review 判真 deferral）——下一 mobile 批一行顺带补显式时序令牌门
 - 卫生批台账既有条目（desktop automation 反向缺口等）不动，仅增本段
 
+## automation parity 批收尾 deferred 台账（2026-11-30；卫生批 P2 清偿批——BASE `46a068e0`，T1 `98133bba` / T2 `b0f45ae7` / T3 收尾）
+
+> **完成摘要**：desktop automation 四子面（runChatStream 增 cacheControl 门控与 calibrationModel 族引用、请求前 requestBaselineTokens 原始基线构造、响应后 recordUsageSample 回写、recordLlmCall 增缓存两列，T1 `98133bba`）+ server 后两子面（baseline 构造 + recordUsageSample 回写 + recordLlmCall 两列，T2 `b0f45ae7`）+ extractUsage 双端成对扩缓存列；drift automation-runner 对镜像完全对称后 rebase 275→338 过账（T2 review 逐行 LCS 证实残留全为已登记改造点+2 行键序差——镜像完全对称后的补装稳态）；重排表 P2「desktop automation 反向缺口」行撤（清偿注记见卫生批台账段）。
+>
+> **零 deferred**——本批无新增留项（键序差随 rebase 归零；T1/T2 偏差披露均为文档级注记非欠账：maxTokens 缺省不传走 core 兜底预留、server contextWindow provider 层恒 null 无列等已在实现注释写明）。
+
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 
-已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文：
+已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段，P2 现余 run 行 tokens 一件）：
 
 | 优先 | 台账项 | 出处 | 触发条件/时机 |
 |---|---|---|---|
 | P1 | 校准持久化 + F-2 配对口径劈叉（拆步配对或回合级口径同批落） | 批 4 | 有效果实测依据时立项（「无依据不预做」Ruling 维持） |
 | P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
-| P2 | desktop automation 反向缺口：automation-runner 不传 cacheControl/calibrationModel（desktop 二者只在 ChatService.send 面）——server automation 经 T1 后领先 desktop | 卫生批 T1 | 下一跨端 prompt 面批 mirror 收口 |
 | P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |
 | P3 | C4 tools 路由 UI 提示（批 5）/ Langfuse 双格式导出、OTel collector 直推与实时上报、chat 面会话 span、mobile 全轮行 duplicate-key 适配（批 6）——各自触发条件见原条目 | 批 5/6 | 各自诉求出现时 |

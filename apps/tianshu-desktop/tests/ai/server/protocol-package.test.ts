@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault；server 执行批增 uitestRun），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -63,6 +63,8 @@ describe("@tianshu/protocol 协议包", () => {
       "caseLibrary",
       // uitest 四期四线团队凭据 vault 批（2026-11-29）：vault/* 通道全集
       "teamVault",
+      // uitest 四期三线 server 执行批（2026-11-29）：uitest-run/* 通道全集
+      "uitestRun",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",
@@ -81,7 +83,7 @@ describe("@tianshu/protocol 协议包", () => {
     expect(FACE_CAPABILITIES).toBe(DESKTOP_CAPABILITIES);
   });
 
-  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段；无前导斜杠，handleRoute 归一口径）", () => {
+  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十一段；无前导斜杠，handleRoute 归一口径）", () => {
     expect(ENDPOINTS).toEqual({
       info: "info",
       session: {
@@ -356,6 +358,23 @@ describe("@tianshu/protocol 协议包", () => {
         restore: "vault/restore",
         delete: "vault/delete",
         rename: "vault/rename",
+      },
+      // uitest 四期三线 server 执行批（2026-11-29）+ 五线通知关注批
+      //（2026-11-30 T2）扩 follow 两段：uitest-run/* 十一段（GET 读面四段
+      // + POST 写面七段；scheduleRunNow=创建者或 owner，caseRun/followToggle
+      // member 可；capability 沿 uitestRun 不新开，R105）
+      uitestRun: {
+        scheduleCreate: "uitest-run/schedule-create",
+        scheduleList: "uitest-run/schedule-list",
+        scheduleDelete: "uitest-run/schedule-delete",
+        scheduleToggle: "uitest-run/schedule-toggle",
+        scheduleRunNow: "uitest-run/schedule-run-now",
+        caseRun: "uitest-run/case-run",
+        runList: "uitest-run/run-list",
+        runGet: "uitest-run/run-get",
+        runArtifact: "uitest-run/run-artifact",
+        followToggle: "uitest-run/follow-toggle",
+        followList: "uitest-run/follow-list",
       },
     });
   });

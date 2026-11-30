@@ -1,6 +1,5 @@
 import * as winston from 'winston';
 import { ClsService } from 'nestjs-cls';
-import { BusinessException } from '../exception/bussiness-exception';
 
 /**
  * 日志服务类
@@ -38,17 +37,23 @@ export class Logger {
   /**
    * 记录错误级别日志
    * 支持变量替换，如: error('Database error: {errorMessage}', { errorMessage: 'Connection failed' }, error)
+   * 第二参收 unknown（unsafe 类型化批 T1）：调用面传 catch 捕获值（运行时
+   * unknown），Error 实例照原样取 message/stack/name；非 Error 真值从
+   * 原行为「取 undefined 三属性落 {message:undefined,...} 空壳」收敛为
+   * 不落 error 元——实际调用面（metrics 族 catch 透传）恒为 Error 实例，
+   * 运行时无差
    */
-  error(message: string, error?: Error | BusinessException): void {
+  error(message: string, error?: unknown): void {
     this.logger.error(message, {
       traceId: this.clsService.getId(),
-      error: error
-        ? {
-            message: error.message,
-            stack: error.stack,
-            name: error.name,
-          }
-        : undefined,
+      error:
+        error instanceof Error
+          ? {
+              message: error.message,
+              stack: error.stack,
+              name: error.name,
+            }
+          : undefined,
     });
   }
 

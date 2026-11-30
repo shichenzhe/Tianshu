@@ -18,17 +18,25 @@ import { ensureRunSessionAggregation } from './ensure-run-session-aggregation';
 
 type PrismaClientOptions = ConstructorParameters<typeof PrismaClient>[0];
 
-type AnyClient = any;
+/** 双引擎 client 构造器统一类型面（SQLite 本尊与 PG 生成物同构——TS 类型面
+ * 统一用 SQLite 端，业务代码零改动） */
+type PrismaClientCtor = new (options?: PrismaClientOptions) => PrismaClient;
 
 /** 按 engine 装载 client 类：postgres → 派生 PG 生成物（prisma:generate:pg
  * 产出，CJS 同步 require——构建期产物，git-ignored）；sqlite → @prisma/client
  * 本尊。TS 类型面统一用 SQLite 端——两端 schema 同构（表体逐字节钉死，
- * derive-pg.mjs），业务代码零改动。 */
-function loadClientClass(
-  engine: 'sqlite' | 'postgres',
-): new (options?: PrismaClientOptions) => AnyClient {
+ * derive-pg.mjs），业务代码零改动。
+ *
+ * require 形态裁定（unsafe 类型化批 T1）：此处必须保持动态 require、不得改
+ * 静态 import——prisma-pg 是 git-ignored 生成物（fresh clone 缺席），静态
+ * import 在生成缺席时 tsc 编译即失败（TS2307），条件加载「生成缺席降级」
+ * 语义依赖 require 的编译期不解析；类型面以精确单跳结构断言收窄（仅声明
+ * 本文件消费的 PrismaClient 导出面），不引入 any 链。 */
+function loadClientClass(engine: 'sqlite' | 'postgres'): PrismaClientCtor {
   if (engine === 'postgres') {
-    const pg = require('../../generated/prisma-pg');
+    const pg = require('../../generated/prisma-pg') as {
+      PrismaClient: PrismaClientCtor;
+    };
     return pg.PrismaClient;
   }
   return PrismaClient;
@@ -36,7 +44,7 @@ function loadClientClass(
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
-  private readonly engineClient: AnyClient;
+  private readonly engineClient: PrismaClient;
   /** 装载引擎（构造期判定）——onModuleInit 传给 ensureGraphRunNodeTable
    * 做 PG 跳过判定；实例自有字段，与 engineClient 同入 get-trap 放行清单 */
   private readonly dbEngine: DbEngine;
@@ -48,7 +56,9 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
   // 真实连接/查询全走 engineClient）。
   constructor(@Optional() options?: PrismaClientOptions) {
     super(options ?? dbUrlOptions());
-    const url = (options as any)?.datasources?.db?.url ?? overriddenDbUrl();
+    // PrismaClientOptions['datasources'] = { db?: { url?: string } }（Prisma 6
+    // 生成类型）——test-db/dbUrlOptions 注入即此形状，直取无需 any
+    const url = options?.datasources?.db?.url ?? overriddenDbUrl();
     this.dbEngine = engineOf(url);
     const ClientClass = loadClientClass(this.dbEngine);
     this.engineClient = new ClientClass(options ?? dbUrlOptions());
@@ -68,12 +78,23 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
           prop === '__proto__' ||
           Object.prototype.hasOwnProperty.call(PrismaService.prototype, prop)
         ) {
-          return Reflect.get(target, prop, receiver);
+          const own: unknown = Reflect.get(target, prop, receiver);
+          return own;
         }
-        const value = target.engineClient[prop];
-        return typeof value === 'function'
-          ? value.bind(target.engineClient)
-          : value;
+        // 动态面（model 代理/$transaction/raw 事务同面等运行时键）unknown
+        // 收窄：引擎 client 的 Prisma 面静态类型已由 extends PrismaClient
+        // 供出，转发仅保运行时语义；函数值以精确单跳断言绑定 thisArg
+        //（行为同 value.bind，零 any 泄漏）
+        const value: unknown = Reflect.get(target.engineClient, prop);
+        if (typeof value !== 'function') {
+          return value;
+        }
+        // 函数值转发：strictBindCallApply=false 下原生 bind 宽签名恒返回
+        // any——按消费面形状以精确 bind 签名单跳收窄，运行时同 value.bind
+        const bindable = value as {
+          bind: (thisArg: object) => (...args: unknown[]) => unknown;
+        };
+        return bindable.bind(target.engineClient);
       },
     });
   }

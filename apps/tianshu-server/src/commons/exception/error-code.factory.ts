@@ -22,7 +22,11 @@ export class ErrorCodeFactory {
     [UnsupportedMediaTypeException, ErrorCodeEnum.UNSUPPORTED_MEDIA_TYPE],
   ]);
 
-  static get(exception: Error): ErrorCodeEnum {
+  // 入参 unknown（unsafe 类型化批 T1）：异常过滤器的抛出值本质是运行时
+  // unknown（catch 面无类型保证），本方法全 instanceof 判定——非对象入参
+  // instanceof 恒 false 落默认码，与原 Error 约束下 any 旁路传入的运行时
+  // 行为逐位一致（参数放宽，调用面零变化）
+  static get(exception: unknown): ErrorCodeEnum {
     // 查找精确匹配的异常类型
     for (const [ExceptionType, errorCode] of this.SimpleExceptionErrorCodeMap) {
       if (exception instanceof ExceptionType) {

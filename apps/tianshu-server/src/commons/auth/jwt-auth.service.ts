@@ -16,7 +16,7 @@ export class JwtAuthService {
    * @param map
    * @returns
    */
-  private createToken(map: any): string {
+  private createToken(map: IJwtPayload): string {
     const authConfig = this.configService.get<IAuthConfig>('auth');
 
     if (!authConfig?.jwt?.secret || !authConfig?.jwt?.expiresIn) {
@@ -34,7 +34,7 @@ export class JwtAuthService {
    * @param map
    * @returns
    */
-  private createRefreshToken(map: any): string {
+  private createRefreshToken(map: IJwtPayload): string {
     const authConfig = this.configService.get<IAuthConfig>('auth');
 
     if (!authConfig?.jwt?.secret || !authConfig?.jwt?.refreshExpiresIn) {

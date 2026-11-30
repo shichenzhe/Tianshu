@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-call */
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import {
   Injectable,
   NestInterceptor,
@@ -139,16 +137,27 @@ export class MetricsInterceptor implements NestInterceptor {
 
   /**
    * 从错误对象获取HTTP状态码
+   * 入参 unknown（unsafe 类型化批 T1）：按消费面形状单跳断言做鸭子判定
+   *（getStatus 函数 → status → statusCode → 500 兜底，判定顺序与真值
+   * 语义同原 any 实现）
    */
-  private getErrorStatusCode(error: any): number {
-    if (error && typeof error.getStatus === 'function') {
-      return error.getStatus() as number;
+  private getErrorStatusCode(error: unknown): number {
+    if (typeof error !== 'object' || error === null) {
+      return 500; // 默认内部服务器错误
     }
-    if (error && error.status) {
-      return error.status as number;
+    const candidate = error as {
+      getStatus?: () => number;
+      status?: number;
+      statusCode?: number;
+    };
+    if (typeof candidate.getStatus === 'function') {
+      return candidate.getStatus();
     }
-    if (error && error.statusCode) {
-      return error.statusCode as number;
+    if (candidate.status) {
+      return candidate.status;
+    }
+    if (candidate.statusCode) {
+      return candidate.statusCode;
     }
     return 500; // 默认内部服务器错误
   }

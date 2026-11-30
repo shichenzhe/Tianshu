@@ -11,7 +11,9 @@ import type { MemberContext } from '../guard/member.guard';
  */
 export const MemberAuth = createParamDecorator(
   (_data: unknown, ctx: ExecutionContext): MemberContext | undefined => {
-    const request = ctx.switchToHttp().getRequest();
-    return (request as { memberContext?: MemberContext }).memberContext;
+    const request = ctx.switchToHttp().getRequest<{
+      memberContext?: MemberContext;
+    }>();
+    return request.memberContext;
   },
 );

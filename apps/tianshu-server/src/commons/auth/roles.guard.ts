@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { ROLES_KEY } from './roles.decorator';
+import { OperateContext } from '../entity/operate-context.entity';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
@@ -21,7 +22,11 @@ export class RolesGuard implements CanActivate {
       return true;
     }
 
-    const { operateContext } = context.switchToHttp().getRequest();
+    // operateContext 经 JwtAuthGuard handleRequest 挂载（request 命名空间
+    // 类型面此处窄化到消费形状——守卫仅做在场判定）
+    const { operateContext } = context.switchToHttp().getRequest<{
+      operateContext?: OperateContext;
+    }>();
     if (!operateContext) {
       throw new ForbiddenException('用户信息缺失');
     }

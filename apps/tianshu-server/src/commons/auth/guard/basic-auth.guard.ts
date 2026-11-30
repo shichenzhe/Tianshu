@@ -10,6 +10,7 @@ import { Observable } from 'rxjs';
 import { IS_PUBLIC_KEY } from '../decorator/public.decorator';
 import { AUTH_KEY_JWT } from '../decorator/jwt-auth.decorator';
 import { OperateContext } from 'src/commons/entity/operate-context.entity';
+import { IJwtPayload } from '../interface/auth.interface';
 
 /**
  * basic auth认证守卫
@@ -63,7 +64,12 @@ export class BasicAuthGuard
    * @param context 执行上下文
    * @returns 用户信息
    */
-  handleRequest(err: any, user: any): any {
+  // user 形状与 JwtAuthGuard.handleRequest 同款契约（OperateContext 构造
+  // 消费 IJwtPayload）；注：basic 策略 validate 实际返回 IAuthUser（无
+  // sub/name）——OperateContext.operator.id/name 在 basic 路径运行时为
+  // undefined（既有脚手架潜在缺口，@BasicAuth() 无路由消费未显性化，
+  // 本批零行为变化不改写——见 T1 报告披露）
+  handleRequest(err: any, user: IJwtPayload): any {
     // 如果有错误或用户不存在，抛出未授权异常
     if (err || !user) {
       throw err || new UnauthorizedException('认证失败');

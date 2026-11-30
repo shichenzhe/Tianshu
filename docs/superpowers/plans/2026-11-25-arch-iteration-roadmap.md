@@ -169,7 +169,7 @@
 
 - **真实 provider cache_read>0 集成验证未完成**：本机 anthropic key 走代理网关，端点不支持 prompt caching——payload 携标记已由 stub 快照三路径实证（T4 报告）；后续有直连端点时补验
 - **真实 provider 流式 additional_kwargs.usage 逐 chunk 增量形态未实证**：若实为累计值会系统性多计缓存计量（clamp 有界）——T5 M-3，后续批做 T4 式探针
-- **校准比率持久化**：本批内存级，重启回退基线；spec Non-goal，视效果另批
+- **校准比率持久化**：本批内存级，重启回退基线；spec Non-goal，视效果另批——**已随校准持久化批清偿（2026-11-30）**：llmCalibration 专门表双端成对（desktop DB 6→7 script/v7+ensureTable 幂等 + server 迁移 17_llm_calibration 双库成对）+ 即写 saveCalibrationState/启动回灌 loadCalibrationState（状态恢复非样本重放），EMA 跨重启存续
 - **openai-compatible 网关 opt-in 开关**：跑 claude 的网关目前不标 cache_control，不享受但不 400；后续按 provider 开关支持
 - **C4 tools 字段消费路由留 B2 批**：本批只做了 vision 字段计数口径层
 - **成员循环（member-loop）直调点未接 cacheControl**：现状字节等价，后续批统一接——automation-runner 面：server 侧已随卫生批 T1 消化（`87c8663d`），desktop automation 缺口另立（卫生批重排表 P2）
@@ -178,7 +178,7 @@
 - **T4: conversation 断点 payload 级断言未达 committed 层**（LangChain 升级风险锚）；三族零污染为消息对象级断言；probeSendCost skipForCache 无专项测试
 - **T5: T2 组④锚补 calibration 在座变体**（守护盲区，生产形态有 desktop 锚钉）；addStreamReport 早退丢纯缓存 chunk（现实影响趋零）；recordLlmCall 吞错为既有行为 + server 部署 prisma:generate 运维注意
 - **server session-send.spec 全量超时未跑**（Windows 临时库开销，定向 202 用例已实证穿过全部新接线）——Task 6 全量跑复现同性质（518s 套级超时族，非新失败形态）
-- **校准样本配对口径劈叉（final review F-2）**——recordUsageSample 的 baseline 为单发请求基线而 actual 为 N 步工具循环回合总量（chat.service.ts:2546、server chat-runner.service.ts:1233）→ 工具密集会话比率被抬高，N≥3 步即 clamp 到 3 上界，截断/autoCompact 预算 ~3× 高估过早收紧；随校准持久化批（拆步配对或回合级口径）落
+- **校准样本配对口径劈叉（final review F-2）**——recordUsageSample 的 baseline 为单发请求基线而 actual 为 N 步工具循环回合总量（chat.service.ts:2546、server chat-runner.service.ts:1233）→ 工具密集会话比率被抬高，N≥3 步即 clamp 到 3 上界，截断/autoCompact 预算 ~3× 高估过早收紧；随校准持久化批（拆步配对或回合级口径）落——**已随校准持久化批清偿（2026-11-30，commits ae2ae4df/c42af4ad/68e7cf5b/881479e8）**：F-2=首步配对（actual=回合首个 settled run 的 input+cacheRead+cacheCreation 三值，工具循环比率不再 N× 抬高；usage 块 firstRun*Tokens 条件携带——仅多轮首步≠总量入块，单轮场景逐字节等价）；同批落校准 EMA 状态持久化（llmCalibration 双端 + 即写/回灌，见上一条清偿注记）
 - **闭环补录（B2 批 Task 5）**：server 面 cache_control 缺口与 context-usage 比率缺口已于 B2 批 Task 6 修复（`90567140`）——B2 批间发现，drift ALERT 显形归因
 
 ## 批 5 收尾 deferred 台账（B2 批 Task 5 汇总自 ledger，2026-11-28）
@@ -233,13 +233,20 @@
 >
 > **零 deferred**——本批无新增留项（键序差随 rebase 归零；T1/T2 偏差披露均为文档级注记非欠账：maxTokens 缺省不传走 core 兜底预留、server contextWindow provider 层恒 null 无列等已在实现注释写明）。
 
+## 校准持久化批收尾 deferred 台账（2026-11-30；重排表 P1「校准持久化 + F-2」清偿批——BASE `84f8e466`，T1 `ae2ae4df`+fix1 `c42af4ad` / T2 `68e7cf5b` / T3 `881479e8` / T4 收尾）
+
+> **完成摘要**：F-2 首步配对（core usage 块 firstRun*Tokens 条件携带 + 装配面四调用点 actual 改首步三值——工具循环比率不再 N× 抬高，单轮场景逐字节等价）+ 校准 EMA 状态持久化（llmCalibration 专门表双端成对：desktop DB 6→7 script/v7+ensureTable 幂等 + server 迁移 17_llm_calibration 双库成对；即写 saveCalibrationState helper 单份 + 启动回灌 loadCalibrationState——状态恢复非样本重放，EMA 跨重启存续）。
+>
+> **drift rebase 归因注记（T3 review 移交，T4 过账）**：automation-runner 对子 338→344 过账——残差主成分=server 授权面 db 首参注入多行 printWidth 折行形态差（saveCalibrationState(graphExecutorRuntime().db, …) 5 行 vs desktop 裸 2 行，与 graph-vector-store 在册授权分叉同类），配对/即写段本体近对称（T3 review 逐段 LCS 核实）；rebase 波及的 automation-repository 873→874 容差内预存态识别为非本批账手工回退（parity 批收尾同款裁定）——复跑 0 ALERT exit 0。
+>
+> **零 deferred**——本批无新增留项（T1 W-1 退化流首步边缘经 T2 知悉消费闭环；T2/T3 各 2M 均为可接受边界备案非欠账；drift 残差随 rebase 消化）。
+
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 
-已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段，P2 现余 run 行 tokens 一件）：
+已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段）；校准持久化批（2026-11-30）消化 P1「校准持久化 + F-2 配对口径劈叉」行（清偿注记见批 4 台账段两行）——P2 现余 run 行 tokens 一件：
 
 | 优先 | 台账项 | 出处 | 触发条件/时机 |
 |---|---|---|---|
-| P1 | 校准持久化 + F-2 配对口径劈叉（拆步配对或回合级口径同批落） | 批 4 | 有效果实测依据时立项（「无依据不预做」Ruling 维持） |
 | P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
 | P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |

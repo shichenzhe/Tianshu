@@ -90,21 +90,25 @@ describe('TeamFollowService（四期五线通知关注 spec 2026-11-30）', () =
       expect(left!.targetType).toBe('schedule');
     });
 
-    it('唯一冲突重查：并发败者幂等收敛 following:true（重查转已有，不删胜者行）', async () => {
+    it('唯一冲突重查：并发败者转取消关注（重查命中删胜者行，following:false）', async () => {
       const target = nextTarget('case-race');
-      // 并发胜者行已落库（真实 DB）；stub 首删空（模拟并发前态）
-      // → 走建行 → create 撞唯一键抛 P2002 → 重查命中胜者行 → 幂等吸收
-      // 为已关注（取消本次重复建行意图——双请求同表「关注」意图，收敛
-      // 已关注才保意图；不回删胜者行）。重查落空（同成员双端反向竞态）
-      // 回抛原错，照 session.repository retryAfterUniqueViolation 先例。
+      // 两次并发 toggle 可线性化为两次串行（建→删，净效果未关注；「幂等
+      // 取消/再点取消」R106 语义线）：并发胜者行已落库（真实 DB），败者
+      // stub 首删空（模拟并发前态）→ 走建行 → create 撞唯一键抛 P2002 →
+      // 重查命中胜者行 → 删行取消关注回 following:false（与串行第二次
+      // toggle 响应一致，线性化序成立）。
       await db.prisma.teamFollow.create({
         data: { memberId: T, targetType: 'case', targetId: target },
       });
+      let deleteCalls = 0;
       const raceSvc = new TeamFollowService({
         teamFollow: {
-          // 首删空（并发前态——走建行）；同步 throw/resolve 在 await 下同样
-          // 走 Promise 拒绝/兑现路径，无需 async 包装
-          deleteMany: () => Promise.resolve({ count: 0 }),
+          // 首删空（并发前态——走建行）；冲突删放行真库（删掉胜者行）
+          deleteMany: (args: unknown) => {
+            deleteCalls += 1;
+            if (deleteCalls === 1) return Promise.resolve({ count: 0 });
+            return db.prisma.teamFollow.deleteMany(args as never);
+          },
           findUnique: (args: unknown) =>
             db.prisma.teamFollow.findUnique(args as never), // 重查直通真库命中胜者行
           create: () => {
@@ -113,13 +117,12 @@ describe('TeamFollowService（四期五线通知关注 spec 2026-11-30）', () =
               { code: 'P2002', clientVersion: 'test' },
             );
           },
-          delete: (args: unknown) => db.prisma.teamFollow.delete(args as never),
         },
       } as unknown as PrismaService);
       const res = await raceSvc.toggle(T, 'case', target);
-      expect(res).toEqual({ following: true });
-      // 胜者行保留且无重复行（败者未删未重复建）
-      expect(await db.prisma.teamFollow.count()).toBe(1);
+      expect(res).toEqual({ following: false }); // 与串行第二次 toggle 等价
+      // 胜者行已被败者的取消删除净掉——净效果未关注（两次串行等价）
+      expect(await db.prisma.teamFollow.count()).toBe(0);
     });
   });
 

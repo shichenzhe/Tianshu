@@ -44,10 +44,11 @@ export class TeamFollowService {
   /** 关注切换（R106 幂等）：无则建（following:true）／有则删（取消关注
    *  following:false）。无行判定走 deleteMany 计数（无 TOCTOU 删面）；建行
    *  撞唯一索引（同成员同目标并发双击——同 memberAk 双桌面共享关注集语义
-   *  下可达）败者重查转已有：幂等吸收为已关注（两请求同表「关注」意图，
-   *  收敛已关注才保意图，不回删并发胜者行）；重查落空（胜者行已被反向
-   *  toggle 撤走）回抛原错——照 session.repository
-   *  retryAfterUniqueViolation 回抛先例。 */
+   *  下可达）败者重查转已有→删行取消关注：两次并发 toggle 可线性化为两次
+   *  串行（建→删），净效果与响应序（true→false）一致——「幂等取消/再点
+   *  取消」（R106）语义线；删行走 deleteMany 按三元组（重查与删行间隙胜者
+   *  行被三方竞态撤走时不炸 P2025，照旧幂等收 false）。重查落空（胜者行
+   *  已被反向 toggle 撤走）回抛原错——竞态不可归因面从窄。 */
   async toggle(
     memberId: string,
     targetType: FollowTargetType,
@@ -69,14 +70,17 @@ export class TeamFollowService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2002'
       ) {
-        // 并发败者：重查转已有——幂等吸收为已关注
+        // 并发败者：重查转已有——按「再点取消」语义删并发胜者行
         const winner = await this.prisma.teamFollow.findUnique({
           where: {
             memberId_targetType_targetId: { memberId, targetType, targetId },
           },
         });
         if (winner) {
-          return { following: true };
+          await this.prisma.teamFollow.deleteMany({
+            where: { memberId, targetType, targetId },
+          });
+          return { following: false };
         }
       }
       throw error;

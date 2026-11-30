@@ -3995,6 +3995,11 @@
                           ],
                           "nullable": true,
                           "description": "仅已认领且请求携有效成员 AK 时携带"
+                        },
+                        "memberId": {
+                          "type": "string",
+                          "format": "uuid",
+                          "description": "仅已认领且请求携有效成员 AK 时携带（R104 成员身份自识别）"
                         }
                       },
                       "required": [
@@ -5653,7 +5658,7 @@
             }
           }
         },
-        "summary": "团队回归调度列表（含 createdBy 显示名/nextRunAt）",
+        "summary": "团队回归调度列表（含 createdBy 显示名/nextRunAt/mine 归属）",
         "tags": [
           "团队-UI 测试运行"
         ]
@@ -6047,6 +6052,105 @@
         "summary": "run 产物图像读（数据根相对路径白名单，逃逸 400）",
         "tags": [
           "团队-UI 测试运行"
+        ]
+      }
+    },
+    "/uitest-run/follow-toggle": {
+      "post": {
+        "operationId": "FollowController_followToggle",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FollowToggleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object",
+                      "properties": {
+                        "following": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "following"
+                      ]
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "关注切换（member 可，幂等切换，followToggle 审计）",
+        "tags": [
+          "团队-关注"
+        ]
+      }
+    },
+    "/uitest-run/follow-list": {
+      "get": {
+        "operationId": "FollowController_followList",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "type": "object"
+                      }
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "本人关注行列表（白名单三字段，createdAt 升序）",
+        "tags": [
+          "团队-关注"
         ]
       }
     },
@@ -11213,6 +11317,27 @@
         },
         "required": [
           "centralCaseId"
+        ]
+      },
+      "FollowToggleDto": {
+        "type": "object",
+        "properties": {
+          "targetType": {
+            "type": "string",
+            "description": "关注目标粒度（case=中心用例 / schedule=回归调度）",
+            "enum": [
+              "case",
+              "schedule"
+            ]
+          },
+          "targetId": {
+            "type": "string",
+            "description": "目标 id（centralCaseId 或 automationTask.id 字符串化）"
+          }
+        },
+        "required": [
+          "targetType",
+          "targetId"
         ]
       },
       "PermissionRememberedWireDto": {

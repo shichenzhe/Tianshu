@@ -37,6 +37,16 @@
  *   + PNG 魔数，R94 白名单）→ caseRun 单跑 → runList 新行（manual 触发）
  *   ；未持有用例 scheduleRunNow → 批 error（全缺硬停：任务 error+
  *   enabled=false+statusNote=case_missing_all + uitestHardStop 审计）
+ * - ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：成员 C 入队
+ *   （第三张邀请码）→ 路径一：B 建必败中心用例+回归调度（创建者=B，步骤
+ *   含必败断言——expect text 永不命中 + timeoutMs=3s 短窗收敛）→ A
+ *   followToggle(schedule) → B scheduleRunNow → 批 failed → capture 帧
+ *   uitestRun.finished，audienceMemberIds 恰 {创建者B ∪ 关注者A}（R101
+ *   并集 + R110 调度触发者即创建者）；路径二：B followToggle(case) → C
+ *   caseRun 同用例 failed → 帧 audience 恰 {触发者C ∪ 关注者B}（manual 无
+ *   scheduleTaskId，schedule 粒度关注不参与 manual 受众）；正向腿：A
+ *   caseRun 通过用例 passed → audienceMemberIds 恰 [触发者A]（R102 passed
+ *   静默正向）；followToggle 审计行 + followList 回读在
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -583,6 +593,24 @@ interface UitestScheduleWire {
   mine: boolean;
 }
 
+/** uitestRun.finished 事件帧载荷（@tianshu/protocol UitestRunFinishedPayload
+ *  wire 面——四期五线 T2 契约：无日期字段，audienceMemberIds 为 server 侧
+ *  按受众并集+打扰规则筛好的成员 id 集） */
+interface UitestRunFinishedWire {
+  runId: string;
+  centralCaseId: string;
+  caseName: string;
+  status: "passed" | "failed" | "error";
+  stepTotal: number;
+  stepPassed: number;
+  stepFailed: number;
+  triggerType: "manual" | "schedule";
+  triggeredByMemberId: string;
+  /** schedule 触发时=回归调度（automationTask.id）；manual 不携带 */
+  scheduleTaskId?: number;
+  audienceMemberIds: string[];
+}
+
 /** 团队鉴权三链路（直连/中继两链路共用断言面——中继链路的成员身份走
  *  req 帧 memberAk 字段，被控端真 relay-client 形状门重建第二头）：
  *
@@ -608,6 +636,12 @@ interface UitestScheduleWire {
  *     终态 passed（真浏览器跑真 HTTP 目标）→ runGet 步骤齐 → runArtifact
  *     图像可读 → caseRun 单跑 → runList 新行；未持有用例 scheduleRunNow
  *     → 批 error（全缺硬停 + uitestHardStop 审计）
+ *  ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：成员 C 入队
+ *     → 路径一：B 建必败用例+调度 → A followToggle(schedule) → B RunNow
+ *     → 批 failed → capture 帧 audience 恰 {创建者∪A}；路径二：B
+ *     followToggle(case) → C caseRun 同用例 failed → 帧 audience 恰
+ *     {触发者∪关注者}；正向腿：A caseRun passed 用例 → audience 恰
+ *     [触发者]（R102 passed 静默正向）
  */
 async function runTeamChains(
   label: string,
@@ -615,6 +649,11 @@ async function runTeamChains(
   dbPath: string,
   /** R49 来源标记分腿口径：直连 false（审计记 ip=）/ 中继 true（via=relay） */
   viaRelay: boolean,
+  /** ⑦ 事件帧捕获专用连接（直连=第二 SSE / 中继=第二 client ws——server
+   *  侧 res/event 广播同帧至全部已配对 client，registry.forwardToClients）：
+   *  其 server.connected 与无关帧随排空丢弃，不扰主控制连接队列——
+   *  runSmokeFlow 直连「SSE 首帧 server.connected」断言不受影响 */
+  capture: ControlSession,
 ): Promise<void> {
   // R49 分腿断言锚：审计 detail 的来源端记法必须与链路一致——直连腿 ip=
   // 且禁 via=relay；中继腿 via=relay 且禁 ip=（否则等于用 E2E 把 spec
@@ -1712,6 +1751,372 @@ async function runTeamChains(
       }
     });
   }
+
+  // —— ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：帧捕获
+  //    走 capture 专用连接（直连=第二 SSE / 中继=第二 client ws——server
+  //    侧 res/event 广播同帧至全部已配对 client，主控制连接事件队列不受
+  //    扰，runSmokeFlow 直连「SSE 首帧」断言无涉）
+
+  // 成员 C 入队（照 ④ 成员 B 先例——owner 第三张邀请码）
+  const inviteC = (await call(
+    ownerRequest,
+    `${label} ⑦ owner 签第三张邀请码`,
+    "team/invites",
+    { maxUses: 1, ttlHours: 1 },
+  )) as { inviteId: string; inviteCode: string };
+  if (!inviteC.inviteId || !INVITE_CODE_RE.test(inviteC.inviteCode ?? "")) {
+    fail(
+      `${label} ⑦ owner 签第三张邀请码`,
+      `邀请码形态异常：${JSON.stringify(inviteC).slice(0, 200)}`,
+    );
+  }
+  const memberC = (await call(
+    control.request.bind(control),
+    `${label} ⑦ 成员 C join`,
+    "team/join",
+    { inviteCode: inviteC.inviteCode, displayName: "e2e-member-c" },
+  )) as { memberId: string; ak: string };
+  if (!memberC.memberId || !MEMBER_AK_RE.test(memberC.ak ?? "")) {
+    fail(
+      `${label} ⑦ 成员 C join`,
+      `join 出 AK 形态异常：${JSON.stringify(memberC).slice(0, 200)}`,
+    );
+  }
+  const memberCRequest = asMember(memberC.ak);
+
+  // ⑦ 目标页（本机 node:http 同 ⑥ 口径——127.0.0.1 不在 SSRF 封锁清单；
+  //    ⑥ 目标页已随其 finally 关闭，⑦ 自起自收）
+  const httpTarget7 = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      "<html><body><h1>Tianshu E2E Target</h1>" +
+        "<p>uitest 通知关注链路冒烟目标页</p></body></html>",
+    );
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpTarget7.once("error", reject);
+      httpTarget7.listen(0, "127.0.0.1", resolve);
+    });
+    const baseUrl7 = `http://127.0.0.1:${
+      (httpTarget7.address() as { port: number }).port
+    }`;
+
+    // B 建两中心用例（创建者=B——路径一创建者与关注者分人才能钉并集）：
+    // 必败用例（expect text 永不命中，timeoutMs=3s 短窗收敛免吃 30s 步
+    // 限时）+ 通过用例（同目标页正断言——R102 passed 正向腿）
+    const failSteps7 = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "h1" }],
+        args: { text: "绝不存在的文本 e2e-must-fail-07" },
+        timeoutMs: 3000,
+      },
+    ]);
+    const passSteps7 = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "h1" }],
+        args: { text: "Tianshu E2E Target" },
+      },
+    ]);
+    const publishedFail7 = (await call(
+      memberBRequest,
+      `${label} ⑦ B 建必败用例`,
+      "case-library/publish",
+      {
+        name: "e2e-必败用例",
+        baseUrl: baseUrl7,
+        description: "e2e 通知关注",
+        stepsJson: failSteps7,
+        tagsJson: JSON.stringify(["e2e"]),
+      },
+    )) as { id: string; version: number };
+    if (!publishedFail7?.id || publishedFail7.version !== 1) {
+      fail(
+        `${label} ⑦ B 建必败用例`,
+        `期望 {id,version:1}，实为 ${JSON.stringify(publishedFail7).slice(0, 200)}`,
+      );
+    }
+    const failCaseId7 = publishedFail7.id;
+    const publishedPass7 = (await call(
+      memberBRequest,
+      `${label} ⑦ B 建通过用例`,
+      "case-library/publish",
+      {
+        name: "e2e-通过用例",
+        baseUrl: baseUrl7,
+        description: "e2e 通知关注",
+        stepsJson: passSteps7,
+        tagsJson: JSON.stringify(["e2e"]),
+      },
+    )) as { id: string; version: number };
+    if (!publishedPass7?.id || publishedPass7.version !== 1) {
+      fail(
+        `${label} ⑦ B 建通过用例`,
+        `期望 {id,version:1}，实为 ${JSON.stringify(publishedPass7).slice(0, 200)}`,
+      );
+    }
+    const passCaseId7 = publishedPass7.id;
+
+    // B 建回归调度（daily 03:00 首点在次日——E2E 窗口内调度器不自发
+    // tick，照 ⑥ 口径）
+    const schedule7 = (await call(
+      memberBRequest,
+      `${label} ⑦ B scheduleCreate`,
+      "uitest-run/schedule-create",
+      {
+        name: "e2e-必败调度",
+        scheduleJson: JSON.stringify({
+          mode: "periodic",
+          kind: "daily",
+          time: "03:00",
+        }),
+        centralCaseIds: [failCaseId7],
+      },
+    )) as { taskId: number };
+    if (!schedule7?.taskId) {
+      fail(
+        `${label} ⑦ B scheduleCreate`,
+        `期望 {taskId}，实为 ${JSON.stringify(schedule7).slice(0, 200)}`,
+      );
+    }
+
+    // —— 路径一：A followToggle(schedule) → B（创建者，R89）RunNow 触发
+    //    failed → 帧 audienceMemberIds 恰 {创建者B ∪ 关注者A}——R101 并集
+    //    + R110 调度触发者即创建者（triggeredByMemberId=B，无独立 creator
+    //    字段，R110）
+    const follow1 = (await call(
+      memberRequest,
+      `${label} ⑦ A followToggle(schedule)`,
+      "uitest-run/follow-toggle",
+      { targetType: "schedule", targetId: String(schedule7.taskId) },
+    )) as { following: boolean };
+    if (follow1?.following !== true) {
+      fail(
+        `${label} ⑦ A followToggle(schedule)`,
+        `期望 {following:true}，实为 ${JSON.stringify(follow1).slice(0, 200)}`,
+      );
+    }
+    // followToggle 审计行（写面 await 落行——照 uitest-run 通道先例）
+    await waitForRow(
+      `${label} ⑦ followToggle 审计行`,
+      dbPath,
+      "SELECT detail FROM MemberActionLog WHERE action = 'followToggle' AND detail LIKE ? AND detail LIKE ?",
+      ["%targetType=schedule%", `%targetId=${schedule7.taskId}%`],
+    );
+    // followList 回读（白名单三字段：targetType/targetId/createdAt）
+    const followList1 = (await call(
+      memberRequest,
+      `${label} ⑦ A followList`,
+      "uitest-run/follow-list",
+      undefined,
+      "GET",
+    )) as Array<{ targetType: string; targetId: string; createdAt: string }>;
+    if (
+      !Array.isArray(followList1) ||
+      followList1.length !== 1 ||
+      followList1[0]?.targetType !== "schedule" ||
+      followList1[0]?.targetId !== String(schedule7.taskId) ||
+      !followList1[0]?.createdAt
+    ) {
+      fail(
+        `${label} ⑦ A followList`,
+        `期望恰 1 行 schedule/${schedule7.taskId} 三字段，实为 ${JSON.stringify(followList1).slice(0, 200)}`,
+      );
+    }
+    pass(
+      `${label} ⑦ 关注落行（follow 两通道）`,
+      `A 关注调度 taskId=${schedule7.taskId}（following:true）；followToggle 审计行 detail 锚 targetType/targetId；followList 白名单三字段回读`,
+    );
+
+    const runNow7 = (await call(
+      memberBRequest,
+      `${label} ⑦ B scheduleRunNow`,
+      "uitest-run/schedule-run-now",
+      { taskId: schedule7.taskId },
+    )) as { accepted: boolean };
+    if (runNow7?.accepted !== true) {
+      fail(
+        `${label} ⑦ B scheduleRunNow`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(runNow7).slice(0, 200)}`,
+      );
+    }
+    const batchRun7 = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑦ 路径一 runList 轮询`,
+      failCaseId7,
+      "schedule",
+    );
+    if (
+      batchRun7.status !== "failed" ||
+      batchRun7.stepTotal !== 2 ||
+      batchRun7.stepPassed !== 1 ||
+      batchRun7.stepFailed !== 1 ||
+      batchRun7.triggeredBy !== "e2e-member-b"
+    ) {
+      fail(
+        `${label} ⑦ 路径一 runList 轮询`,
+        `期望 schedule 行 failed 1/2（triggeredBy=e2e-member-b），实为 ${JSON.stringify(batchRun7).slice(0, 300)}`,
+      );
+    }
+    const frame1 = await waitForFinishedFrame(
+      capture,
+      `${label} ⑦ 路径一 finished 帧`,
+      batchRun7.id,
+    );
+    if (
+      frame1.status !== "failed" ||
+      frame1.triggerType !== "schedule" ||
+      frame1.triggeredByMemberId !== memberB.memberId ||
+      frame1.scheduleTaskId !== schedule7.taskId ||
+      frame1.audienceMemberIds.length !== 2 ||
+      !frame1.audienceMemberIds.includes(memberB.memberId) ||
+      !frame1.audienceMemberIds.includes(member.memberId)
+    ) {
+      fail(
+        `${label} ⑦ 路径一 finished 帧`,
+        `期望 schedule/failed/触发者=创建者B/scheduleTaskId=${schedule7.taskId}/audience 恰 {创建者B∪关注者A}，实为 ${JSON.stringify(frame1).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑦ 路径一（schedule 关注 failed）`,
+      `runId=${batchRun7.id.slice(0, 8)}… 批 failed 1/2；帧 audienceMemberIds 恰 [创建者B∪关注者A]（R101 并集+R110 触发者即创建者+R102 failed 全集保留）`,
+    );
+
+    // —— 路径二：B followToggle(case) → C caseRun 同用例 failed → 帧
+    //    audienceMemberIds 恰 {触发者C ∪ 关注者B}——manual 受众只并 case
+    //    粒度关注者（schedule 粒度关注 A 不参与），无 scheduleTaskId
+    const follow2 = (await call(
+      memberBRequest,
+      `${label} ⑦ B followToggle(case)`,
+      "uitest-run/follow-toggle",
+      { targetType: "case", targetId: failCaseId7 },
+    )) as { following: boolean };
+    if (follow2?.following !== true) {
+      fail(
+        `${label} ⑦ B followToggle(case)`,
+        `期望 {following:true}，实为 ${JSON.stringify(follow2).slice(0, 200)}`,
+      );
+    }
+    const caseRunC = (await call(
+      memberCRequest,
+      `${label} ⑦ C caseRun 同用例`,
+      "uitest-run/case-run",
+      { centralCaseId: failCaseId7 },
+    )) as { accepted: boolean };
+    if (caseRunC?.accepted !== true) {
+      fail(
+        `${label} ⑦ C caseRun 同用例`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(caseRunC).slice(0, 200)}`,
+      );
+    }
+    const manualRunC = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑦ 路径二 runList 轮询`,
+      failCaseId7,
+      "manual",
+    );
+    if (
+      manualRunC.status !== "failed" ||
+      manualRunC.triggeredBy !== "e2e-member-c" ||
+      manualRunC.automationRunId !== null
+    ) {
+      fail(
+        `${label} ⑦ 路径二 runList 轮询`,
+        `期望 manual 新行 failed（triggeredBy=e2e-member-c），实为 ${JSON.stringify(manualRunC).slice(0, 300)}`,
+      );
+    }
+    const frame2 = await waitForFinishedFrame(
+      capture,
+      `${label} ⑦ 路径二 finished 帧`,
+      manualRunC.id,
+    );
+    if (
+      frame2.status !== "failed" ||
+      frame2.triggerType !== "manual" ||
+      frame2.triggeredByMemberId !== memberC.memberId ||
+      "scheduleTaskId" in frame2 ||
+      frame2.audienceMemberIds.length !== 2 ||
+      !frame2.audienceMemberIds.includes(memberC.memberId) ||
+      !frame2.audienceMemberIds.includes(memberB.memberId)
+    ) {
+      fail(
+        `${label} ⑦ 路径二 finished 帧`,
+        `期望 manual/failed/触发者=C/无 scheduleTaskId/audience 恰 {触发者C∪关注者B}，实为 ${JSON.stringify(frame2).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑦ 路径二（case 关注 failed）`,
+      `runId=${manualRunC.id.slice(0, 8)}… C 单跑 failed；帧 audienceMemberIds 恰 [触发者C∪关注者B]（manual 无 scheduleTaskId，schedule 粒度关注不参与）`,
+    );
+
+    // —— 正向腿：A caseRun 通过用例 passed → 帧 audienceMemberIds 恰
+    //    [触发者A]（R102 passed 静默正向——关注者/调度创建者全静默，仅
+    //    manual 触发者保留）
+    const caseRunPass = (await call(
+      memberRequest,
+      `${label} ⑦ A caseRun 通过用例`,
+      "uitest-run/case-run",
+      { centralCaseId: passCaseId7 },
+    )) as { accepted: boolean };
+    if (caseRunPass?.accepted !== true) {
+      fail(
+        `${label} ⑦ A caseRun 通过用例`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(caseRunPass).slice(0, 200)}`,
+      );
+    }
+    const manualRunPass = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑦ 正向腿 runList 轮询`,
+      passCaseId7,
+      "manual",
+    );
+    if (
+      manualRunPass.status !== "passed" ||
+      manualRunPass.triggeredBy !== "e2e-member"
+    ) {
+      fail(
+        `${label} ⑦ 正向腿 runList 轮询`,
+        `期望 manual 新行 passed（triggeredBy=e2e-member），实为 ${JSON.stringify(manualRunPass).slice(0, 300)}`,
+      );
+    }
+    const frame3 = await waitForFinishedFrame(
+      capture,
+      `${label} ⑦ 正向腿 finished 帧`,
+      manualRunPass.id,
+    );
+    if (
+      frame3.status !== "passed" ||
+      frame3.triggerType !== "manual" ||
+      frame3.triggeredByMemberId !== member.memberId ||
+      frame3.audienceMemberIds.length !== 1 ||
+      frame3.audienceMemberIds[0] !== member.memberId
+    ) {
+      fail(
+        `${label} ⑦ 正向腿 finished 帧`,
+        `期望 manual/passed/audience 恰 [触发者A]（R102 passed 静默正向），实为 ${JSON.stringify(frame3).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑦ 正向腿（passed 静默）`,
+      `runId=${manualRunPass.id.slice(0, 8)}… manual passed；帧 audienceMemberIds 恰 [触发者A]——关注者 passed 不打扰（R102 正向腿）`,
+    );
+  } finally {
+    // close 在未成功 listen 的异常路径上会同步抛 ERR_SERVER_NOT_RUNNING
+    // ——吞掉防掩原始失败（⑥ finally 同口径）
+    await new Promise<void>((resolve) => {
+      try {
+        httpTarget7.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
 }
 
 /** run 台账终态轮询（⑥）：真浏览器墙钟（chromium 下载/启动/导航——首次
@@ -1783,6 +2188,33 @@ async function waitForScheduleRow(
       );
     }
     await delay(500);
+  }
+}
+
+/** ⑦ 事件帧捕获（capture 专用连接）：逐帧排空至 uitestRun.finished 且
+ *  runId 命中——无关帧（capture 连接自身 server.connected、⑥ 遗留帧等）
+ *  一并丢弃不回灌（两控制连接队列互不相通，主连接 runSmokeFlow 首帧
+ *  断言不受扰）。发布挂点在 finishRun 之后（notifyFinished await 于
+ *  runOnce 内），runList 轮询见终态后帧已在途/在队——窗口沿用
+ *  STREAM_TIMEOUT_MS 兜批墙钟（必败步 timeoutMs=3s 短窗收敛）。 */
+async function waitForFinishedFrame(
+  capture: ControlSession,
+  label: string,
+  runId: string,
+): Promise<UitestRunFinishedWire> {
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  for (;;) {
+    const event = await nextEventIn(
+      capture,
+      Math.max(1, deadline - Date.now()),
+      label,
+    );
+    if (
+      event.type === "uitestRun.finished" &&
+      (event.payload as { runId?: string }).runId === runId
+    ) {
+      return event.payload as unknown as UitestRunFinishedWire;
+    }
   }
 }
 
@@ -2048,6 +2480,7 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
   );
   let child: ChildProcess | null = null;
   const control: { current: DirectControl | null } = { current: null };
+  let capture: DirectControl | null = null;
   try {
     const port = await getFreePort();
     fs.writeFileSync(
@@ -2088,6 +2521,10 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
 
     const direct = new DirectControl(info.port, info.token);
     control.current = direct;
+    // ⑦ 事件帧捕获专用连接（第二 SSE——与主连接同 Bearer，帧广播同源；
+    //    runTeamChains 内排空丢弃，主连接 server.connected 首帧留存给
+    //    runSmokeFlow 断言）
+    capture = new DirectControl(info.port, info.token);
     // 团队鉴权三链路先行（零模型依赖 fail-fast；其后既有链路即「无 AK
     // 既有面回归」的照常实证——已认领部署非团队面零回归）
     await runTeamChains(
@@ -2095,6 +2532,7 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
       direct,
       path.join(dataRoot, "database", "local.db"),
       false,
+      capture,
     );
     if (model) {
       await runSmokeFlow(label, direct, model, true);
@@ -2105,6 +2543,7 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
     }
   } finally {
     control.current?.close();
+    capture?.close();
     await stopChild(child);
     fs.rmSync(dataRoot, { recursive: true, force: true });
   }
@@ -2116,6 +2555,7 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
   let relayChild: ChildProcess | null = null;
   let serverChild: ChildProcess | null = null;
   let control: RelayControl | null = null;
+  let capture: RelayControl | null = null;
   const dataRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tianshu-e2e-relay-"));
   try {
     const relay = await spawnScan(
@@ -2177,6 +2617,10 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
     pass(`${label} relay 注册`, registeredLine.trim().slice(0, 80));
 
     control = new RelayControl(relayUrl, relayToken, info.instanceId);
+    // ⑦ 事件帧捕获专用连接（第二 client ws——registry clients Set 多端
+    //    配对，res/event 帧广播同至全部 client；其 res 无 pending 静默，
+    //    event 帧供 ⑦ 排空）
+    capture = new RelayControl(relayUrl, relayToken, info.instanceId);
     // 团队鉴权三链路（中继形态）：成员身份走 req 帧 memberAk 字段——
     // 被控端真 relay-client 形状门重建 x-tianshu-member 头（R56，T4 承载
     // 端到端实证）；其后既有链路同 runDirect 口径
@@ -2185,6 +2629,7 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
       control,
       path.join(dataRoot, "database", "local.db"),
       true,
+      capture,
     );
     if (model) {
       await runSmokeFlow(label, control, model, false);
@@ -2195,6 +2640,7 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
     }
   } finally {
     control?.close();
+    capture?.close();
     await stopChild(serverChild);
     await stopChild(relayChild);
     fs.rmSync(dataRoot, { recursive: true, force: true });

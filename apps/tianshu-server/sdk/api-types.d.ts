@@ -1831,7 +1831,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** 团队回归调度列表（含 createdBy 显示名/nextRunAt） */
+        /** 团队回归调度列表（含 createdBy 显示名/nextRunAt/mine 归属） */
         get: operations["UitestRunController_scheduleList"];
         put?: never;
         post?: never;
@@ -1952,6 +1952,40 @@ export interface paths {
         };
         /** run 产物图像读（数据根相对路径白名单，逃逸 400） */
         get: operations["UitestRunController_runArtifact"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/follow-toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 关注切换（member 可，幂等切换，followToggle 审计） */
+        post: operations["FollowController_followToggle"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/uitest-run/follow-list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 本人关注行列表（白名单三字段，createdAt 升序） */
+        get: operations["FollowController_followList"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3756,6 +3790,15 @@ export interface components {
         CaseRunDto: {
             /** @description 中心用例 id（uuid） */
             centralCaseId: string;
+        };
+        FollowToggleDto: {
+            /**
+             * @description 关注目标粒度（case=中心用例 / schedule=回归调度）
+             * @enum {string}
+             */
+            targetType: "case" | "schedule";
+            /** @description 目标 id（centralCaseId 或 automationTask.id 字符串化） */
+            targetId: string;
         };
         PermissionRememberedWireDto: {
             /** @description 记忆行标识 */
@@ -6470,6 +6513,11 @@ export interface operations {
                              * @enum {string|null}
                              */
                             role?: "owner" | "member" | null;
+                            /**
+                             * Format: uuid
+                             * @description 仅已认领且请求携有效成员 AK 时携带（R104 成员身份自识别）
+                             */
+                            memberId?: string;
                         };
                         /** @example success */
                         message?: string;
@@ -7626,6 +7674,66 @@ export interface operations {
                             mime: string;
                             dataBase64: string;
                         };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    FollowController_followToggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FollowToggleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            following: boolean;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    FollowController_followList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>[];
                         /** @example success */
                         message?: string;
                     };

@@ -107,7 +107,9 @@ type TeamPhase =
  *  followToggle {targetType, targetId}，成功失效 followList（真相收敛）+
  *  toast、失败清覆盖（回滚）+ 错误 toast（铃铛回到翻转前态）。同 key
  *  in-flight 钳制（重复点击零请求）。用例行/调度行共用本 hook 的
- *  following/toggle——两粒度（case/schedule）同面（R106）。 */
+ *  following/toggle——两粒度（case/schedule）同面（R106）。乐观覆盖键
+ *  含 connId（五线终审记账核销）：连接切换瞬间旧连接的 in-flight 覆盖
+ *  不再错染新连接同 id 行（查询键/失效键本就含 connId，此处对齐）。 */
 function useFollowBell(
   connId: string,
   followingKeys: Set<string>,
@@ -130,17 +132,22 @@ function useFollowBell(
 
   const following = useCallback(
     (targetType: FollowTargetType, targetId: string) =>
-      overrides[`${targetType}:${targetId}`] ??
+      overrides[`${connId}:${targetType}:${targetId}`] ??
       followingKeys.has(`${targetType}:${targetId}`),
-    [overrides, followingKeys],
+    [connId, overrides, followingKeys],
   );
 
   const toggle = useCallback(
     (targetType: FollowTargetType, targetId: string) => {
-      const key = `${targetType}:${targetId}`;
-      if (pendingRef.current.has(key)) return;
-      const next = !(overrides[key] ?? followingKeys.has(key));
-      pendingRef.current.add(key);
+      // 覆盖键含 connId（连接切换旧连接 in-flight 覆盖不错染新连接同
+      // id 行——五线终审记账核销）；followingKeys 判定键保持行键形
+      // （行集本身经 queryKey connId 域内）；in-flight 钳制键保持连接
+      // 无关（保守去重，语义不变）
+      const key = `${connId}:${targetType}:${targetId}`;
+      const rowKey = `${targetType}:${targetId}`;
+      if (pendingRef.current.has(rowKey)) return;
+      const next = !(overrides[key] ?? followingKeys.has(rowKey));
+      pendingRef.current.add(rowKey);
       // 乐观翻转先行
       setOverrides((prev) => ({ ...prev, [key]: next }));
       void UitestRunApi.followToggle({ targetType, targetId }, connId)
@@ -161,7 +168,7 @@ function useFollowBell(
           );
         })
         .finally(() => {
-          pendingRef.current.delete(key);
+          pendingRef.current.delete(rowKey);
         });
     },
     [connId, overrides, followingKeys, t, queryClient, clearOverride],
@@ -798,6 +805,7 @@ export default function TeamLibraryPanel({
   //    ——capability 沿 uitestRun 不新开）；未注册相位查询禁用零请求。
   //    following 态= 关注行集与列表行合并判定（不逐行拉取）——键形如
   //    "case:<centralCaseId>"/"schedule:<taskId>"，两粒度共用一套乐观态
+  //    （覆盖键含 connId——连接切换旧连接 in-flight 覆盖不错染新连接）
   const followsQuery = useQuery({
     queryKey: ["uitest", "teamFollows", selectedConnId],
     queryFn: () => UitestRunApi.followList(selectedConnId as string),

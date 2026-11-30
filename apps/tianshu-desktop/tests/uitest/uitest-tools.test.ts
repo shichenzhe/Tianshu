@@ -1033,13 +1033,15 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(repo.createCredential.mock.calls[0][1]).toBe("共享登录");
   });
 
-  it("更新模式用例已有 credentialId → 就地刷新 blob id 不变，不新铸（R41 一处重录多用例生效）", async () => {
+  it("更新模式用例已有 credentialId → 就地刷新 blob id 不变，不新铸（R41 一处重录多用例生效）且 patch 清 relPath 残留（杂项收尾批核销 5df5bf99 边界说明预留项）", async () => {
     const repo = makeRepoMock();
     repo.getCase.mockResolvedValue({
       id: 12,
       name: "旧名",
       credentialId: 88,
-      storageStateRelPath: null,
+      // legacy 双非空行：vault 引用与 relPath 残留并存——就地刷新落位后
+      // 残留应被清空（发布前置不再被残留 relPath 永久拒发）
+      storageStateRelPath: "uitest/storage-states/legacy.json",
     });
     const { byName, hostMock } = makeHarness({ repo });
     hostMock.exportSessionStorageState.mockResolvedValue(STATE);
@@ -1056,10 +1058,9 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     expect(repo.createCredential).not.toHaveBeenCalled();
     // updateCase patch 不带 credentialId（引用不变无需回写）
     expect(repo.updateCase.mock.calls[0][2].credentialId).toBeUndefined();
-    // 就地刷新不写 relPath 键（清 relPath 只挂新铸——行 relPath 恒不增写）
-    expect("storageStateRelPath" in repo.updateCase.mock.calls[0][2]).toBe(
-      false,
-    );
+    // 就地刷新同款清 legacy relPath 残留（与新铸落点同口径——vault 引用
+    // 就位后 relPath 无读用途，清空=迁移完成）
+    expect(repo.updateCase.mock.calls[0][2].storageStateRelPath).toBeNull();
   });
 
   it("更新模式用例无 credentialId → 新铸回写 credentialId 并清 relPath 残留（终审 I1：legacy 用例重录后 R85 引导可达）", async () => {

@@ -27,8 +27,9 @@
  *   （exportSessionStorageState）——空态跳过不铸；非空 sealSecret 入库，
  *   首存新铸（缺省名「<用例名>-<月日>」credentialName 可覆写）/更新
  *   模式已有 credentialId 就地刷新（id 不变，共享凭据一处重录多用例
- *   生效）；新铸落位即清 relPath（终审 I1 迁移完成语义——credentialId
- *   与 relPath 不双非空，R85 拒发「重录铸凭据再发布」引导可达）；
+ *   生效）；铸凭据落位即清 relPath（终审 I1 迁移完成语义——credentialId
+ *   与 relPath 不双非空，R85 拒发「重录铸凭据再发布」引导可达；就地刷
+ *   新分支同款并入 null——杂项收尾批核销）；
  * - 验证重放读侧（三期 R40）：与 replayCase 同语义（resolveStorageState
  *   单份）按保存后用例行 credentialId ?? relPath 解析登录态喂临时
  *   context——后续 replayCase 行为预演；
@@ -673,8 +674,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           const last = await repo.lastRunOfCase(args.caseId);
           if (last?.status === "failed") triggerType = "heal";
           // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
-          // 新铸回写 credentialId 并清 relPath 残留（终审 I1，清空只挂
-          // 新铸落位）；空登录态跳过不铸、既有绑定保留
+          // 新铸回写 credentialId，两分支落位均清 relPath 残留（终审 I1
+          // 清空语义=迁移完成；就地刷新同款并入 null——杂项收尾批核销
+          // 5df5bf99 边界说明预留项）；空登录态跳过不铸、既有绑定保留
           let mintedCredentialId: number | undefined;
           if (exportedState !== null) {
             const sealed = await sealSecret(CREDENTIAL_FIELD, exportedState);
@@ -710,7 +712,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
                   // 前置不再被残留 relPath 永久拒发（R85 引导可达）
                   storageStateRelPath: null,
                 }
-              : {}),
+              : exportedState !== null
+                ? {
+                    // 就地刷新分支同款清残留（杂项收尾批核销 5df5bf99 边界
+                    // 说明预留的一行改动）：已铸凭据重录落位=迁移完成态，
+                    // 与新铸落点同口径；credentialId 不回写（引用不变）
+                    storageStateRelPath: null,
+                  }
+                : {}),
           });
           caseId = args.caseId;
         } else {

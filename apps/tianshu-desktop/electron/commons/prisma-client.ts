@@ -261,7 +261,7 @@ export async function ensureApprovalPendingTable(): Promise<void> {
   `);
   // 旧库补列（ensureMonitorTables 先例）：CREATE TABLE IF NOT EXISTS 不补
   // 列，pragma 判缺席后 ALTER——argsDigest（审批消费批 T1，server 侧迁移
-  // 13_ 成对）
+  // 7a_ 成对）
   const approvalColumns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
     "SELECT name FROM pragma_table_info('approvalPending')",
   );

@@ -21,7 +21,8 @@
  *   text-delta；blocks = tool_call(done) + text + usage；模型恰被调用 2 次
  * - B2 多轮 usage 累加（终审修复新增，A–C 原断言零改动）：两轮各带
  *   usage → blocks usage = 两者之和（usage 按 run_id 去重每轮恰计一次、
- *   跨轮累加，对齐旧 AI SDK totalUsage 全步累加语义）
+ *   跨轮累加，对齐旧 AI SDK totalUsage 全步累加语义）；校准持久化批
+ *   F-2 起多轮另携带 firstRun*Tokens = 第一轮三值（单轮无字段等价不变）
  * - B3 usage 仅 end 聚合上报（终审遗留 T9c-b 回补）：流式 chunk 不带
  *   usage（usageOnEndOnly 替身形态）→ blocks usage 仍按 end 聚合结算
  * - C 中止：用户中止不是错误——无 error chunk/errorCode，已生成内容保留，
@@ -234,7 +235,10 @@ describe("runChatStream golden 事件序列基线（换引擎行为契约）", (
     });
 
     expect(modelCallCount()).toBe(2);
-    // 中间轮（工具轮）usage 不再被末轮覆盖：两轮相加 = 15/12
+    // 中间轮（工具轮）usage 不再被末轮覆盖：两轮相加 = 15/12；
+    // 首步三值条件携带（校准持久化批 F-2）：多轮与总量不一致 → 入块
+    // = 第一轮三值（input 10 ≠ 总量 15；cacheRead/CacheCreation 首轮
+    // 无源恒 0，合法值），单轮场景（锚 A/B/B3）无字段逐字节等价不变
     expect(result.blocks).toEqual([
       {
         type: "tool_call",
@@ -245,7 +249,14 @@ describe("runChatStream golden 事件序列基线（换引擎行为契约）", (
         output: "echo: ping",
       },
       { type: "text", text: "pong" },
-      { type: "usage", input: 15, output: 12 },
+      {
+        type: "usage",
+        input: 15,
+        output: 12,
+        firstRunInputTokens: 10,
+        firstRunCacheReadTokens: 0,
+        firstRunCacheCreationTokens: 0,
+      },
     ]);
     expect(result.errorCode).toBeUndefined();
   });

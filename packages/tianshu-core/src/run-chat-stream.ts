@@ -607,11 +607,6 @@ export async function runChatStream<
       // 首步三值（校准持久化批 F-2 首步配对）：仅与总量不一致（工具循环
       // 多轮）才携带——单轮/纯聊天场景首步=总量，字段缺席即回退总量口径
       // （消费方零变化），旧块形状逐字节等价
-      const firstRunDiffers =
-        usage.firstRun !== undefined &&
-        (usage.firstRun.input !== usage.input ||
-          usage.firstRun.cacheRead !== usage.cacheRead ||
-          usage.firstRun.cacheCreation !== usage.cacheCreation);
       blocks.push({
         type: "usage",
         input: usage.input,
@@ -622,7 +617,10 @@ export async function runChatStream<
               cacheCreationTokens: usage.cacheCreation,
             }
           : {}),
-        ...(firstRunDiffers && usage.firstRun
+        ...(usage.firstRun &&
+        (usage.firstRun.input !== usage.input ||
+          usage.firstRun.cacheRead !== usage.cacheRead ||
+          usage.firstRun.cacheCreation !== usage.cacheCreation)
           ? {
               firstRunInputTokens: usage.firstRun.input,
               firstRunCacheReadTokens: usage.firstRun.cacheRead,

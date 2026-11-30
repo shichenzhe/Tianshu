@@ -118,6 +118,17 @@ export interface UsageBlock {
   cacheReadTokens?: number;
   /** 缓存写 token（anthropic cache_creation_input_tokens 等价面） */
   cacheCreationTokens?: number;
+  /**
+   * 首步 usage 三值（校准持久化批 F-2 首步配对）：回合**首个 LLM 调用**
+   * 的 input/cacheRead/cacheCreation——与请求前 baseline 同 payload 的
+   * 请求只有首步（工具循环 N≥2 步时总量是回合累计，配对面取总量会把
+   * 比率抬高 N 倍）。可选字段仅在首步与总量不一致（工具循环多轮）时
+   * 携带——单轮/纯聊天场景旧块形状逐字节等价（协议向后兼容同 B4 T5
+   * 先例），缺席时消费方回退总量口径（首步=总量，语义零变化）
+   */
+  firstRunInputTokens?: number;
+  firstRunCacheReadTokens?: number;
+  firstRunCacheCreationTokens?: number;
 }
 
 export interface ToolCallBlock {

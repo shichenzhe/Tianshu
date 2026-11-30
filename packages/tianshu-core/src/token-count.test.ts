@@ -7,9 +7,11 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   calibrationRatio,
+  calibrationStateSnapshot,
   countTextTokens,
   encodingForModel,
   ensureTokenCounting,
+  loadCalibrationState,
   modelFamilyKey,
   recordUsageSample,
   resetTokenCountingForTests,
@@ -385,5 +387,96 @@ describe("T2 消费面换用（校准计数 + trim token 阈值）", () => {
         }),
       ).not.toThrow();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 校准持久化批 Task 1（2026-11-30）：snapshot/load 数据面（brief Step 1
+// 锚③④⑤）。纯 EMA 态用例——不依赖编码 init（reset 后未 init 不影响
+// 断言面），beforeEach 全量复位隔离。
+// ---------------------------------------------------------------------------
+
+describe("校准状态快照/回灌（校准持久化批 Task 1）", () => {
+  beforeEach(resetTokenCountingForTests);
+
+  it("③ snapshot/load 往返：写入→reset（模拟重启）→load→calibrationRatio 存续", () => {
+    const key = modelFamilyKey("anthropic", "claude-sonnet-4-5");
+    for (let i = 0; i < 4; i++) {
+      recordUsageSample(key, 100, 150); // 比率稳定 1.5，samples=4
+    }
+    const snap = calibrationStateSnapshot();
+    expect(snap).toHaveLength(1);
+    expect(snap[0].familyKey).toBe(key);
+    expect(snap[0].samples).toBe(4);
+    expect(snap[0].ratio).toBeCloseTo(1.5, 10);
+    // 模拟重启：全量复位后比率回退基线（3 样本态丢失）
+    resetTokenCountingForTests();
+    expect(calibrationRatio(key)).toBe(1);
+    // 回灌：EMA 状态直写，samples≥3 比率立即生效（存续锚）
+    loadCalibrationState(snap);
+    expect(calibrationRatio(key)).toBeCloseTo(1.5, 10);
+  });
+
+  it("③b 回灌 samples<3 仍恒 1（3 样本门槛口径不变），续采满 3 后回灌比率参与 EMA", () => {
+    loadCalibrationState([{ familyKey: "warm/f2", samples: 2, ratio: 1.8 }]);
+    expect(calibrationRatio("warm/f2")).toBe(1);
+    recordUsageSample("warm/f2", 100, 120); // samples 2→3，样本比率 1.2
+    // 直写状态续接：比率 = 回灌值×0.7 + 新样本×0.3（非按 1.2 重学首样本）
+    expect(calibrationRatio("warm/f2")).toBeCloseTo(1.8 * 0.7 + 1.2 * 0.3, 10);
+  });
+
+  it("④ load 直写不经 recordUsageSample：load 后样本计数续接（load 值+1）非重置", () => {
+    const key = "persist/direct";
+    loadCalibrationState([{ familyKey: key, samples: 7, ratio: 1.2 }]);
+    recordUsageSample(key, 100, 200); // 新样本比率 2.0
+    const snap = calibrationStateSnapshot();
+    expect(snap).toHaveLength(1);
+    expect(snap[0].samples).toBe(8); // 7+1（samples 重置则为 1；经 recordUsageSample 回灌则 9）
+    expect(snap[0].ratio).toBeCloseTo(1.44, 10); // 1.2×0.7 + 2×0.3
+  });
+
+  it("⑤ 无效 entries 拒收：负值/非有限数/越界 ratio/非整数 samples/空族键跳过不炸", () => {
+    expect(() =>
+      loadCalibrationState([
+        { familyKey: "ok/1", samples: 5, ratio: 1.3 },
+        { familyKey: "", samples: 5, ratio: 1.3 },
+        { familyKey: "neg/samples", samples: -2, ratio: 1.3 },
+        { familyKey: "zero/samples", samples: 0, ratio: 1.3 },
+        { familyKey: "frac/samples", samples: 2.5, ratio: 1.3 },
+        { familyKey: "nan/samples", samples: Number.NaN, ratio: 1.3 },
+        {
+          familyKey: "inf/samples",
+          samples: Number.POSITIVE_INFINITY,
+          ratio: 1.3,
+        },
+        { familyKey: "nan/ratio", samples: 5, ratio: Number.NaN },
+        {
+          familyKey: "inf/ratio",
+          samples: 5,
+          ratio: Number.POSITIVE_INFINITY,
+        },
+        { familyKey: "neg/ratio", samples: 5, ratio: -1 },
+        { familyKey: "zero/ratio", samples: 5, ratio: 0 },
+        { familyKey: "oob-high/ratio", samples: 5, ratio: 3.1 },
+        { familyKey: "oob-low/ratio", samples: 5, ratio: 0.29 },
+        null as never,
+        undefined as never,
+      ]),
+    ).not.toThrow();
+    expect(calibrationStateSnapshot()).toEqual([
+      { familyKey: "ok/1", samples: 5, ratio: 1.3 },
+    ]);
+    // 空数组/undefined 入参 no-op 不炸（持久化首启表空自然从头积累）
+    expect(() => loadCalibrationState([])).not.toThrow();
+    expect(() => loadCalibrationState(undefined)).not.toThrow();
+  });
+
+  it("⑤b 边界 ratio 恰在 clamp 域 [0.3, 3] 可回灌（EMA 产物全域合法）", () => {
+    loadCalibrationState([
+      { familyKey: "edge/high", samples: 9, ratio: 3 },
+      { familyKey: "edge/low", samples: 9, ratio: 0.3 },
+    ]);
+    expect(calibrationRatio("edge/high")).toBe(3);
+    expect(calibrationRatio("edge/low")).toBe(0.3);
   });
 });

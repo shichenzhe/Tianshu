@@ -7,8 +7,9 @@
  * （Task 2 换用四消费面：截断/compact/surface-budget/tool-output-trim）。
  *
  * 数据源裁定（spec 设计决定 3）：校准样本 = 发送前基线计数 vs 响应后
- * usage 的现场配对，进程内存 EMA（Map），会话内有效、重启回退基线；
- * llmCallEvent 落库只是旁证，非数据源。
+ * usage 的现场配对，进程内存 EMA（Map）；校准持久化批（2026-11-30）起
+ * EMA 状态经 calibrationStateSnapshot/loadCalibrationState 出入装配面
+ * 落专门表（重启回灌存续），llmCallEvent 落库只是旁证，非数据源。
  *
  * 同步契约（spec 设计决定 4）：ensureTokenCounting() 异步 init 一次
  * （desktop 主进程启动 / server chat-core module init / vitest setup），
@@ -362,7 +363,8 @@ const RATIO_MAX = 3;
 /** 校准生效最小样本数（3 样本前 calibrationRatio 恒 1） */
 const MIN_CALIBRATION_SAMPLES = 3;
 
-/** EMA 状态（进程内存，会话内有效；重启回退基线——spec Non-goals） */
+/** EMA 状态（进程内存；持久化面经 calibrationStateSnapshot/
+ * loadCalibrationState 出入——落库/回灌在装配面，core 零存储依赖） */
 const calibrationMap = new Map<string, { samples: number; ratio: number }>();
 
 /**
@@ -417,6 +419,58 @@ export function calibrationRatio(familyKey: string): number {
     return 1;
   }
   return state.ratio;
+}
+
+// ---------------------------------------------------------------------------
+// 校准状态快照/回灌（校准持久化批 Task 1：EMA 状态落库的数据面单源——
+// 持久化在装配面（core 零存储依赖纪律），本模块只导出状态的序列化形态
+// 与恢复入口）
+// ---------------------------------------------------------------------------
+
+/** 校准状态条目（llmCalibration 表行的 core 侧形状：EMA 状态而非样本流水） */
+export interface CalibrationStateEntry {
+  familyKey: string;
+  samples: number;
+  ratio: number;
+}
+
+/**
+ * 导出当前 EMA 状态全量快照（持久化面每采样即写的读侧；顺序=Map 插入
+ * 序，仅信息性——消费方按 familyKey upsert）。
+ */
+export function calibrationStateSnapshot(): CalibrationStateEntry[] {
+  return Array.from(calibrationMap.entries(), ([familyKey, state]) => ({
+    familyKey,
+    samples: state.samples,
+    ratio: state.ratio,
+  }));
+}
+
+/**
+ * 回灌 EMA 状态（装配面 init 时 load 一次；**状态恢复语义，绝不走
+ * recordUsageSample**——回灌值直写 calibrationMap，samples 原样续接、
+ * 不经 clamp/EMA 折算，防「回灌已校准数」的自指收敛与样本计数错位）。
+ * - 无效条目静默跳过不炸：familyKey 非非空字符串、samples 非整数/负值/
+ *   零/非有限数、ratio 非有限数或越出 clamp 域 [0.3, 3]（EMA 产物恒在
+ *   域内，越界即脏数据）——均拒绝；
+ * - 同族重复出现以后者为准（直写 upsert）；空数组/undefined 入参为
+ *   no-op（持久化首启表空自然从头积累）；
+ * - 回灌后 samples<3 仍恒 1（3 样本门槛在 calibrationRatio 读侧，口径
+ *   不变）；samples≥3 的比率**立即生效**。
+ */
+export function loadCalibrationState(
+  entries: readonly CalibrationStateEntry[] | undefined,
+): void {
+  for (const entry of entries ?? []) {
+    if (!entry || typeof entry !== "object") continue;
+    const { familyKey, samples, ratio } = entry;
+    if (typeof familyKey !== "string" || !familyKey) continue;
+    if (!Number.isInteger(samples) || samples < 1) continue;
+    if (!Number.isFinite(ratio) || ratio < RATIO_MIN || ratio > RATIO_MAX) {
+      continue;
+    }
+    calibrationMap.set(familyKey, { samples, ratio });
+  }
 }
 
 // ---------------------------------------------------------------------------

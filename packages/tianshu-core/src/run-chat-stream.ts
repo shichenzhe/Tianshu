@@ -604,6 +604,14 @@ export async function runChatStream<
     if (usage) {
       // 缓存计量面（B4 T5）：任一缓存字段 > 0 才携带新可选字段——旧块
       // 形状（无字段）在非缓存族/零命中轮保持逐字节等价（协议向后兼容）
+      // 首步三值（校准持久化批 F-2 首步配对）：仅与总量不一致（工具循环
+      // 多轮）才携带——单轮/纯聊天场景首步=总量，字段缺席即回退总量口径
+      // （消费方零变化），旧块形状逐字节等价
+      const firstRunDiffers =
+        usage.firstRun !== undefined &&
+        (usage.firstRun.input !== usage.input ||
+          usage.firstRun.cacheRead !== usage.cacheRead ||
+          usage.firstRun.cacheCreation !== usage.cacheCreation);
       blocks.push({
         type: "usage",
         input: usage.input,
@@ -612,6 +620,13 @@ export async function runChatStream<
           ? {
               cacheReadTokens: usage.cacheRead,
               cacheCreationTokens: usage.cacheCreation,
+            }
+          : {}),
+        ...(firstRunDiffers && usage.firstRun
+          ? {
+              firstRunInputTokens: usage.firstRun.input,
+              firstRunCacheReadTokens: usage.firstRun.cacheRead,
+              firstRunCacheCreationTokens: usage.firstRun.cacheCreation,
             }
           : {}),
       });

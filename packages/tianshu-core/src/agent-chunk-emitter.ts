@@ -87,6 +87,23 @@ export interface EmitterUsage {
   output: number;
   cacheRead: number;
   cacheCreation: number;
+  /**
+   * 首步 usage 三值（校准持久化批 F-2 首步配对）：**首个 settled run**
+   * （回合首个 LLM 调用）的 input/cacheRead/cacheCreation——工具循环 N≥2
+   * 步时总量（input 等）是回合累计，与请求前 baseline 同 payload 的请求
+   * 只有首步，配对面（recordUsageSample actual 侧）应取本字段；单轮场景
+   * 首步=总账三值。加形可选兼容（B4 T5 先例）：旧消费方按 input/output
+   * 读不受影响；任一轮 usage 结算后必在座（与 total 同生命周期）
+   */
+  firstRun?: EmitterFirstRunUsage;
+}
+
+/** 首步 usage 三值（uncached 总和口径，与 recordUsageSample 契约的
+ * actual 侧同构——cacheRead/cacheCreation 缺席恒 0 语义不变） */
+export interface EmitterFirstRunUsage {
+  input: number;
+  cacheRead: number;
+  cacheCreation: number;
 }
 
 /** 工具输出归一的截断上限（非字符串载荷 JSON 序列化后；对齐计划口径 500 字符） */
@@ -342,11 +359,21 @@ function makeUsageAccumulator(): {
   finish(): EmitterUsage | undefined;
 } {
   let total: EmitterUsage | undefined;
+  // 首步快照（F-2 首步配对）：首个被结算入总账的 run 三值——记录点在
+  // absorb（settleRun 与 finish 余额兜底两路径统一覆盖，谁先结算谁入照）
+  let firstRun: EmitterFirstRunUsage | undefined;
   const runUsage = new Map<string, EmitterUsage>();
   const settledRuns = new Set<string>();
   const hasTokens = (usage: UsageMetadataShape): boolean =>
     Boolean(usage.input_tokens || usage.output_tokens);
   const absorb = (run: EmitterUsage): void => {
+    if (!firstRun) {
+      firstRun = {
+        input: run.input,
+        cacheRead: run.cacheRead,
+        cacheCreation: run.cacheCreation,
+      };
+    }
     total = {
       input: (total?.input ?? 0) + run.input,
       output: (total?.output ?? 0) + run.output,
@@ -392,7 +419,7 @@ function makeUsageAccumulator(): {
     finish() {
       for (const run of runUsage.values()) absorb(run);
       runUsage.clear();
-      return total;
+      return total ? { ...total, firstRun } : undefined;
     },
   };
 }

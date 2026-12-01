@@ -213,6 +213,8 @@
 >
 > ⑨ **unsafe-* 归档段追记（unsafe 类型化批 2026-12-01 收口，T4）**：⑥ 归档的 unsafe-* warn 族 src 面 93 条已全数真类型化清偿（零强转；T1 `6082b42f` commons 27→0 / T2 `89f82c21` querydecoder+repository 查询面 49→0 / T3 `d2246752` 散点收官 / T4 main.ts 处置——脚手架期裸 `/* eslint-disable */` 摘除，auth 段读取真类型化 `JwtSecretConfigShape['auth']`，全 src `npx eslint src` unsafe-* 0 复现）；GA-T4 豁免 3 文件追认列名：`core/graph/checkpoint-store.ts`、`core/graph/db-client.ts`、`core/graph/doc-extract.ts`（规则级定向 disable 在座——prisma 产物/外部库动态面语义豁免，main.ts 第 4 处已随 T4 真类型化处置无豁免）；test 面 unsafe-* 留台账（立项口径 478，收口实测 466——触发=下批顺带）已随 test 类型化批清偿（2026-12-01：466→0，`npx eslint test` unsafe 0 复现——见剩余台账重排表 ✅ 行）+ file-policy 混合分隔符硬化缺口新台账项（T3 review [Info]：os.homedir 路径 Windows 混合分隔符可绕过 blocklist 匹配，潜在安全硬化面）——两件均入剩余台账重排表。
 >
+> ⑩ **归档类全量清偿追记（lint 清尾批/批 18，2026-12-01 收官）**：⑥ 归档余项全量清偿——test 面 133 条（T1 `2cf8d7ad`）+ src 面 63 条（T2 `99a60735` 行为敏感 9 条真修对 / `c564f6d6` 机械批 54 条+归零锚 / `71b69c30` drift 基线同步），`npx eslint src test` 零输出 exit 0 收官锚复现（2026-12-01）；⑥「余项归档…均语义性」历史归档段就此闭环——server eslint src+test 全面归零；剩余台账重排表无 require-await/归档类行（撤行不适用，注记即达成）。
+>
 > 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）——**已随 automation parity 批清偿（2026-11-30）**（desktop 四子面 T1 `98133bba` + server 后两子面 T2 `b0f45ae7` + T3 收尾 drift rebase，重排表 P2 行已撤）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
 
 - **并行 vault 会话桌面面欠账（卫生批 final review I-1）**：desktop protocol-package.test 2 红（CAPABILITIES 缺 teamVault + ENDPOINTS 缺 vault 段——其 commit `7360eba5` 未同步字面清单，info.spec 同病第三实例，建议同款 `toEqual([...CAPABILITIES])` 常量源根修）+ 其文件 6 个 prettier 项（root lint exit 1 系于此）——归属并行会话，其收口后核销

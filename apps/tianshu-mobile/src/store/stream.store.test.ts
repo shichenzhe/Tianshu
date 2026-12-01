@@ -1038,4 +1038,47 @@ describe("stream store", () => {
     await flush();
     expect(useStreamStore.getState().bySession[7]).toBeUndefined();
   });
+
+  it("status 补队迟到响应（旧轮次令牌过期）丢弃：新轮合流不误伤（M-1）", async () => {
+    const getByIdResolvers: Array<(v: unknown) => void> = [];
+    const statusResolvers: Array<(v: unknown) => void> = [];
+    transport.request.mockImplementation(async (_m: string, path: string) => {
+      if (path === ENDPOINTS.session.getById) {
+        return new Promise((res) => getByIdResolvers.push(res));
+      }
+      if (path === ENDPOINTS.session.status) {
+        return new Promise((res) => statusResolvers.push(res));
+      }
+      return ok(null);
+    });
+
+    // 轮 1：拉取成功 → 补拉 #1 在途
+    const p1 = useStreamStore.getState().loadHistory(7);
+    getByIdResolvers[0](ok(detail(historyMsgs)));
+    await p1;
+    await flush();
+    // 轮 2：断线重连重拉 → 补拉 #2 在途（新一轮 live 流窗口）
+    const p2 = useStreamStore.getState().loadHistory(7);
+    getByIdResolvers[1](ok(detail(historyMsgs)));
+    await p2;
+    expect(statusResolvers).toHaveLength(2);
+
+    // 新轮 status 先达：恢复行正常合流（令牌门不得误伤当前轮响应）
+    statusResolvers[1](
+      statusOk([{ toolCallId: "r2", toolName: "write", argSummary: "新轮" }]),
+    );
+    await flush();
+    expect(useStreamStore.getState().bySession[7]?.live.approvals).toEqual([
+      { toolCallId: "r2", toolName: "write", argSummary: "新轮" },
+    ]);
+
+    // 旧轮 status 迟到：令牌过期 → 丢弃，零合流（r1 不复活、不与新轮流交错）
+    statusResolvers[0](
+      statusOk([{ toolCallId: "r1", toolName: "write", argSummary: "旧轮" }]),
+    );
+    await flush();
+    expect(useStreamStore.getState().bySession[7]?.live.approvals).toEqual([
+      { toolCallId: "r2", toolName: "write", argSummary: "新轮" },
+    ]);
+  });
 });

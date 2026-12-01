@@ -245,10 +245,16 @@ function bumpSeq(sessionId: number): number {
  * 老被控端无端点（接口不存在 404）按协议空清单降级。恢复行 wire 恰三字段
  * （toolCallId/toolName/argSummary），畸形行丢弃；去重合流见
  * mergeRestoredApprovals（键 toolCallId）。条目已被 clear（卸载）时迟到
- * 响应不复活。
+ * 响应不复活；在途期间开启新一轮 loadHistory（重连/定稿重拉）时旧轮
+ * 响应经时序令牌门丢弃（M-1 核销，2026-12-01）。
  */
 async function refreshRestoredApprovals(sessionId: number): Promise<void> {
+  // M-1 时序令牌门：发起时快照 loadHistory 轮次（historySeq，本函数唯一
+  // 发起点即其成功路径），响应到达校验仍是当前轮——断线重连窗口的迟到
+  // 旧轮响应丢弃，不与新轮流交错合流（幂等+toolCallId 去重面不动）
+  const token = historySeq.get(sessionId) ?? 0;
   const r = await request(ENDPOINTS.session.status, { sessionId });
+  if ((historySeq.get(sessionId) ?? 0) !== token) return;
   if (!r.ok) return;
   const d = (r.data ?? {}) as { pendingApprovals?: unknown } | null;
   const raw = d?.pendingApprovals;

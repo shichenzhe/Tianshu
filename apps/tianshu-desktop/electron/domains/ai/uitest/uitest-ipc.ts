@@ -85,20 +85,26 @@ const nodeRequire = createRequire(import.meta.url);
  *  拒绝——渲染层 mapIpcError 映射友好文案） */
 export const SPEC_EXPORT_MAX_LENGTH = 10 * 1024 * 1024;
 
-/** browsers.json 的 chromium revision（binary-resolver 判定本地已装依据）。
- *  require.resolve("playwright-core/package.json") 后拼同名 browsers.json
+/** browsers.json 的 chromium 条目（binary-resolver 判定本地已装依据：
+ *  revision 定安装目录名 + browserVersion 定 CFT 下载 URL）。require.
+ *  resolve("playwright-core/package.json") 后拼同名 browsers.json
  *  ——playwright-core 1.65.1 的 exports map 不含该子路径，直接 resolve
  *  子路径会失败（T6 交接实测）。 */
-export function readChromiumRevision(): string {
+export function readChromiumRevision(): {
+  revision: string;
+  browserVersion: string;
+} {
   const dir = path.dirname(nodeRequire.resolve("playwright-core/package.json"));
   const browsers = JSON.parse(
     readFileSync(path.join(dir, "browsers.json"), "utf8"),
-  ) as { browsers: Array<{ name: string; revision: string }> };
+  ) as {
+    browsers: Array<{ name: string; revision: string; browserVersion: string }>;
+  };
   const entry = browsers.browsers.find((b) => b.name === "chromium");
   if (!entry) {
     throw new Error("playwright-core browsers.json 缺 chromium 条目");
   }
-  return entry.revision;
+  return { revision: entry.revision, browserVersion: entry.browserVersion };
 }
 
 /** chromium 解析闭包（UitestHost.resolveBinary 注入）：cached/downloaded 直
@@ -106,7 +112,7 @@ export function readChromiumRevision(): string {
  *  导出供单测钉住 warn 分支（vector-index toUnpackedIfPresent 先例）。 */
 export async function resolveBinaryForHost(): Promise<BinaryResolution> {
   const resolution = await resolveChromiumBinary({
-    browsersJson: { revision: readChromiumRevision() },
+    browsersJson: readChromiumRevision(),
     platform: process.platform,
     installDir: uitestBrowserDir(),
     fetchImpl: async (url) => {

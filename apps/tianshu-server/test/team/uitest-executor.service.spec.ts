@@ -1231,7 +1231,10 @@ describe('uitest-browser-supply', () => {
     writeFileSync(join(dir, 'INSTALLATION_COMPLETE'), '');
     const r = await resolveBrowserSupply({
       dataRoot: tmpRoot,
-      readRevision: () => '9999',
+      readRevision: () => ({
+        revision: '9999',
+        browserVersion: '159.0.8154.6',
+      }),
       fetchImpl: async () => {
         throw new Error('不应触网');
       },
@@ -1245,7 +1248,7 @@ describe('uitest-browser-supply', () => {
     delete process.env[ENV_KEY];
     const r = await resolveBrowserSupply({
       dataRoot: tmpRoot,
-      readRevision: () => '1',
+      readRevision: () => ({ revision: '1', browserVersion: '159.0.8154.6' }),
       fetchImpl: async () => {
         throw new Error('CDN 不通');
       },

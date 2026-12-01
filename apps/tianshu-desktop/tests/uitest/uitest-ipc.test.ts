@@ -920,10 +920,13 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
 });
 
 describe("chromium 二进制解析装配", () => {
-  it("readChromiumRevision 经 playwright-core browsers.json 读实值 1255", () => {
+  it("readChromiumRevision 经 playwright-core browsers.json 读实值 1255/159.0.8154.6", () => {
     // ruling 2：require.resolve("playwright-core/package.json") 的 dirname 拼
     // browsers.json（exports map 不含子路径）；当前装订 1.65.1 的 chromium 实值
-    expect(readChromiumRevision()).toBe("1255");
+    expect(readChromiumRevision()).toEqual({
+      revision: "1255",
+      browserVersion: "159.0.8154.6",
+    });
   });
 
   it("resolveBinaryForHost：channel 降级记 warn 并透传结果（T6 点名）", async () => {
@@ -952,7 +955,7 @@ describe("chromium 二进制解析装配", () => {
     expect(logMock.warn).not.toHaveBeenCalled();
     expect(resolveChromiumBinaryMock).toHaveBeenCalledWith(
       expect.objectContaining({
-        browsersJson: { revision: "1255" },
+        browsersJson: { revision: "1255", browserVersion: "159.0.8154.6" },
         platform: process.platform,
       }),
     );

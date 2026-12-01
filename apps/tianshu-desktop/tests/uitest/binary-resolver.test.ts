@@ -315,6 +315,8 @@ describe("resolveChromiumBinary 任一步失败 → channel 降级", () => {
       channel: "msedge",
       source: "channel",
     });
+    // exe 校验落空不得预写标记——「先写标记后找 exe」写序回归在此变红
+    expect(existsSync(markerPath())).toBe(false);
   });
 });
 

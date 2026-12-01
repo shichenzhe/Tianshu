@@ -111,9 +111,13 @@ export class OperationLogInterceptor implements NestInterceptor {
   /**
    * 获取用户ID
    */
-  private getUserId(request: FastifyRequest): string | null {
-    // 从JWT token中获取用户ID
-    const user = (request as any).operateContext as OperateContext;
+  private getUserId(
+    request: FastifyRequest & { operateContext?: OperateContext },
+  ): string | null {
+    // 从JWT token中获取用户ID（jwt-auth.guard handleRequest 经 passport
+    // property 挂 request.operateContext——roles.guard getRequest 泛型
+    // 同款结构取面；FastifyRequest 可赋给本参数交面：附加属性全可选）
+    const user = request.operateContext;
     return user?.operator.code || null;
   }
 

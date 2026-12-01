@@ -2,14 +2,13 @@
 // 豁免）：本文件为 mirror 逐行摘取副本——@tianshu/core（file: 包）类型在
 // eslint projectService 下不可解析（GA-T3 graph.repository 同况，tsc 正常）
 // 与未安装驱动的 vendor-decls 环境声明面（exceljs/nodemailer 等 any）触发
-// typed-lint 噪音；require-await 系 mirror 原文即有的 async 无 await 形态
-// （逐行保持优先）。规则豁免不改变运行时行为。
+// typed-lint 噪音（no-base-to-string/require-await 豁免行经实跑核销为
+// 未命中已撤——余四行 no-unsafe 系实命中在册豁免）。规则豁免不改变运行
+// 时行为。
 /* eslint-disable @typescript-eslint/no-unsafe-call */
 /* eslint-disable @typescript-eslint/no-unsafe-member-access */
 /* eslint-disable @typescript-eslint/no-unsafe-assignment */
 /* eslint-disable @typescript-eslint/no-unsafe-return */
-/* eslint-disable @typescript-eslint/no-base-to-string */
-/* eslint-disable @typescript-eslint/require-await */
 // electron/domains/ai/orchestration/doc-extract.ts
 /**
  * 自 mirror electron/domains/ai/orchestration/doc-extract.ts 直摘（GA-T4

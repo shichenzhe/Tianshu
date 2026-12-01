@@ -43,8 +43,9 @@ export class ResponseInterceptor<T> implements NestInterceptor<
     );
 
     if (shouldExclude) {
-      // eslint-disable-next-line @typescript-eslint/no-unsafe-return
-      return next.handle();
+      // 透传面单跳断言：排除路径不做统一包装、原样透传数据流——与成功
+      // 分支 `data: data as T` 同款断言形态（CallHandler any 契约面收窄）
+      return next.handle().pipe(map((data) => data as ResponseDto<T>));
     }
 
     return next.handle().pipe(

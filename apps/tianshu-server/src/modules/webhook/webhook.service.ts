@@ -134,8 +134,10 @@ function createBoundedMap<K, V>(max: number): BoundedMap<K, V> {
     set(key, value) {
       map.set(key, value);
       if (map.size > max) {
-        const oldest = map.keys().next().value;
-        if (oldest !== undefined) map.delete(oldest);
+        // IteratorResult done 守卫收窄（键面 K 恒非 undefined——jobResults
+        // 键为 number，与原 `.value !== undefined` 判定逐位等价）
+        const oldest = map.keys().next();
+        if (!oldest.done) map.delete(oldest.value);
       }
     },
     get size() {

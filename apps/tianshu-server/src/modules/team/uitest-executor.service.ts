@@ -45,7 +45,7 @@ import {
 } from '@nestjs/common';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from 'playwright-core';
+import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
   assertUrl,
   makePlaywrightDriver,
@@ -136,7 +136,13 @@ async function defaultLaunch(
   });
   const context = await browser.newContext({
     ...(opts.storageState !== undefined
-      ? { storageState: JSON.parse(opts.storageState) }
+      ? {
+          // as 单跳断言：解封登录态 JSON 串解析面收窄到 playwright
+          // storageState 契约形状（坏档由 playwright 运行时校验拒绝）
+          storageState: JSON.parse(opts.storageState) as NonNullable<
+            BrowserContextOptions['storageState']
+          >,
+        }
       : {}),
     viewport: CONTEXT_VIEWPORT,
   });

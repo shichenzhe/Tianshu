@@ -124,10 +124,7 @@ function parseGraphJson(graphJson: string): string {
   const validated = validateGraph(parsed);
   if (!validated.ok) {
     // 码列表（mirror 渲染端按 chat:orchestration.validation.<code> 本地化；
-    // 前端保存前已内联校验，此为后端兜底）。GraphIssue 经 @tianshu/protocol
-    // （file: 依赖）的类型引用在 eslint projectService 下不可解析——
-    // tsc 正常，先例 response.interceptor 定点 disable
-    // eslint-disable-next-line @typescript-eslint/no-unsafe-return
+    // 前端保存前已内联校验，此为后端兜底）
     throw new Error(validated.issues.map((issue) => issue.code).join('; '));
   }
   return JSON.stringify(normalizeGraph(validated.value));

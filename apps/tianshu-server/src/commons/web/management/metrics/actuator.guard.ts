@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
 import {
   Injectable,
   CanActivate,
@@ -187,7 +186,7 @@ export class ActuatorGuard implements CanActivate {
       }
 
       return users.some(
-        (user: any) => user.username === username && user.password === password,
+        (user) => user.username === username && user.password === password,
       );
     } catch {
       return false;

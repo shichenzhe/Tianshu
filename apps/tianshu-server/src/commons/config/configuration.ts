@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { readFileSync, existsSync } from 'fs';
 import * as yaml from 'js-yaml';
 import { join } from 'path';
@@ -16,13 +15,28 @@ const envfilePath = join(
   `config/config.${process.env.NODE_ENV || 'development'}.yml`,
 );
 
+/** configuration 对象的消费面结构（YAML 动态面单跳断言）：本文件仅消费
+ * database.url（DATABASE_URL env 挂载）、auth 段（JWT 密钥链）与 log 段
+ * （日志目录外移）三处；其余段由 ConfigService.get<T> 泛型消费侧自兜底，
+ * 本层不宣称全量形状。database 为脚手架 config.yml 必备段（loader 对基础
+ * 配置isRequired 强制），缺段时与原 any 实现同态运行时 TypeError */
+interface LoadedConfig {
+  database: { url?: string };
+  auth?: { jwt?: { secret?: string } };
+  log?: { dir?: string; level?: string };
+  [key: string]: unknown;
+}
+
 /**
  * 安全加载YAML配置文件
  * @param configPath 配置文件路径
  * @param isRequired 是否为必需文件
  * @returns 解析后的配置对象，如果文件不存在且非必需则返回空对象
  */
-function loadConfigSafely(configPath: string, isRequired: boolean = true): any {
+function loadConfigSafely(
+  configPath: string,
+  isRequired: boolean = true,
+): Record<string, unknown> {
   if (!existsSync(configPath)) {
     if (isRequired) {
       throw new Error(`必需的配置文件不存在: ${configPath}`);
@@ -32,9 +46,18 @@ function loadConfigSafely(configPath: string, isRequired: boolean = true): any {
   }
 
   try {
-    return yaml.load(readFileSync(configPath, 'utf8'));
+    // as 单跳断言：yaml.load 返回 any——config.yml 均为 mapping 文档，
+    // 断言到记录面（段级形状由各段实体 getDefault/resolve* 消费侧自兜底）
+    return yaml.load(readFileSync(configPath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
   } catch (error) {
-    throw new Error(`配置文件解析失败: ${configPath}, 错误: ${error.message}`);
+    throw new Error(
+      `配置文件解析失败: ${configPath}, 错误: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
   }
 }
 
@@ -44,8 +67,8 @@ const commonConfig = loadConfigSafely(filePath, true);
 // 加载环境配置（可选，如果不存在则使用空对象）
 const envConfig = loadConfigSafely(envfilePath, false);
 
-// 合并配置
-const configuration = _.merge(commonConfig, envConfig);
+// 合并配置（merge 结果消费面结构单跳断言，见 LoadedConfig 注释）
+const configuration = _.merge(commonConfig, envConfig) as LoadedConfig;
 
 /**
  * 日志目录外移（PK 终审 F1）：config.yml 的 log.dir 缺省 ./logs 相对 cwd——

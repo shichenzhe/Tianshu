@@ -704,7 +704,7 @@ async function requestAccess(
     throw new Error(`token 端点不可达（${config.adminUrl}）: ${String(error)}`);
   }
   if (response.status === 401) {
-    const payload = await response.json().catch(() => null);
+    const payload: unknown = await response.json().catch(() => null);
     if (isAkInvalid401(payload)) {
       console.error(
         '[relay-client] AK 凭证失效（disabled/expired/bad-secret），需运营方恢复或换发',

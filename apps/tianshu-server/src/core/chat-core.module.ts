@@ -22,6 +22,7 @@ import {
   ChatRunnerService,
   CHAT_RUNNER_DEPS,
   resolveDataRoot,
+  type ChatRunnerDeps,
 } from './chat-runner.service';
 import {
   installCommandGate,
@@ -109,7 +110,13 @@ class SecurityGateInstaller implements OnModuleInit {
     {
       provide: CHAT_RUNNER_DEPS,
       inject: [ConfigService, EventBusService],
-      useFactory: (configService: ConfigService, bus: EventBusService) => ({
+      // 显式返回 ChatRunnerDeps：provide 为 symbol token，工厂返回面无
+      // 上下文类型——不标注则 onContinuationChunk 回调参数隐式 any（unsafe
+      // 命中源），标注后整面经契约类型传导 typed
+      useFactory: (
+        configService: ConfigService,
+        bus: EventBusService,
+      ): ChatRunnerDeps => ({
         config: () => {
           const tianshu = configService.get<TianshuConfig>(
             'tianshu',

@@ -12,6 +12,7 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthService } from '../../commons/auth/jwt-auth.service';
+import { IJwtPayload } from '../../commons/auth/interface/auth.interface';
 import { TokenRefreshDto } from './dto/token-refresh.dto';
 import { TokenDto } from '../../commons/auth/token.dto';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
@@ -67,7 +68,7 @@ export class AuthController {
   async refreshToken(
     @Body() refreshTokenDto: TokenRefreshDto,
   ): Promise<TokenDto> {
-    let payload;
+    let payload: IJwtPayload;
     try {
       // 验证刷新令牌
       payload = this.jwtAuthService.verifyToken(refreshTokenDto.refreshToken);

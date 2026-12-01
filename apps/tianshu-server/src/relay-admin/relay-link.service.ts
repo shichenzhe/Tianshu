@@ -100,7 +100,10 @@ export class RelayLinkService implements OnModuleInit {
       );
       return null;
     }
-    return { tenants };
+    // as 单跳断言：tenants 数组臂已守卫（Array.isArray），元素形状系
+    // relay /internal/stats Task 5 契约面——逐元素运行时校验前后皆无，
+    // 坏载荷穿透行为不变，仅声明面收窄到 RelayOnlineStats 契约
+    return { tenants: tenants as RelayOnlineStats['tenants'] };
   }
 
   /** 共享传输层：配置齐备 → fetch（3s 超时，Bearer internalSecret）→

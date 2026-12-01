@@ -172,7 +172,9 @@ export class BackupService {
     // 循环；createReadStream 增量喂 hash 分片消化
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(part)) {
-      hash.update(chunk);
+      // as Buffer：ReadStream async iterator 判 any（无编码流产出 Buffer）
+      // ——单跳收窄到 update(BinaryLike) 的实际运行时形状
+      hash.update(chunk as Buffer);
     }
     const digest = hash.digest('hex');
     if (digest !== meta.sha256) {

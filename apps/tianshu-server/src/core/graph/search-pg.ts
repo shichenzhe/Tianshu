@@ -162,10 +162,13 @@ let pgPool: PgPool | null = null;
 /** Pool 单例：动态 import 隔离 pg 依赖（未配 PG 的部署不加载） */
 async function getPool(): Promise<PgPool> {
   if (!pgPool) {
-    const { Pool } = await import('pg');
     // as PgPool：动态导入在 ts-jest 下为 any（不窄化联合），tsc 下与
-    // pg.Pool 结构兼容——两世界同码通过
-    pgPool = new Pool({ connectionString: searchDbTarget()! }) as PgPool;
+    // pg.Pool 结构兼容——两世界同码通过。断言面仅声明本文件消费的 Pool
+    // 构造面（不宣称整个 pg namespace 同构），new 面经构造签名 typed
+    const { Pool } = (await import('pg')) as {
+      Pool: new (options?: { connectionString?: string }) => PgPool;
+    };
+    pgPool = new Pool({ connectionString: searchDbTarget()! });
   }
   return pgPool;
 }

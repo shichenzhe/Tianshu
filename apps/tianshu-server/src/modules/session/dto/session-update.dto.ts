@@ -44,7 +44,7 @@ export class SessionUpdateDto {
   pinned?: boolean;
 
   @ApiProperty({ description: '绑定专家（null=不使用助手）', required: false })
-  @ValidateIf((o) => o.assistantId !== null)
+  @ValidateIf((o: SessionUpdateDto) => o.assistantId !== null)
   @IsOptional()
   @IsInt({ message: '专家标识必须是整数' })
   assistantId?: number | null;
@@ -53,7 +53,7 @@ export class SessionUpdateDto {
     description: '会话当前模型（null=清除走回退链）',
     required: false,
   })
-  @ValidateIf((o) => o.currentModelId !== null)
+  @ValidateIf((o: SessionUpdateDto) => o.currentModelId !== null)
   @IsOptional()
   @IsInt({ message: '模型行标识必须是整数' })
   currentModelId?: number | null;

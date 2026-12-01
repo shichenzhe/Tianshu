@@ -62,7 +62,9 @@ function randomInviteCode(): string {
 function parseRows<T>(raw: string | undefined, optionName: string): T[] {
   if (raw === undefined) return []; // 无行=新装空账，非异常不告警
   try {
-    const parsed = JSON.parse(raw);
+    // JSON.parse 返回 any——显式 unknown 落点，Array.isArray 守卫收窄后
+    // 才断言元素类型（坏档防护路径不变）
+    const parsed: unknown = JSON.parse(raw);
     if (Array.isArray(parsed)) return parsed as T[];
     logger.warn(
       `option ${optionName} 值非 JSON 数组，回落空数组（下次写回将覆盖既有值，长度 ${raw.length}）：${raw.slice(0, 80)}`,

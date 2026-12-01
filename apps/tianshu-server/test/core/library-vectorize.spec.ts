@@ -197,7 +197,7 @@ describe('vectorizeLibraryContent 编排', () => {
     expect(params.chunks.length).toBeGreaterThan(1);
     expect(params.chunks[0]).toEqual({
       seq: 0,
-      text: expect.any(String),
+      text: expect.any(String) as string,
       vector: [1, 0.5],
     });
     expect(params.chunks.map((c) => c.seq)).toEqual(

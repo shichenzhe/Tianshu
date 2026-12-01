@@ -407,7 +407,7 @@ describe('runChatStream agent loop', () => {
     // 拒绝文案回喂，循环继续至终文本；块为 denied 终态
     expect(fedToolResult(calls)).toMatchObject({
       toolCallId: 't1',
-      value: expect.stringContaining('allowDangerousTools'),
+      value: expect.stringContaining('allowDangerousTools') as string,
     });
     expect(result.blocks).toEqual([
       {
@@ -416,7 +416,7 @@ describe('runChatStream agent loop', () => {
         toolName: 'bash',
         args: { command: 'echo hi' },
         state: 'denied',
-        output: expect.stringContaining('allowDangerousTools'),
+        output: expect.stringContaining('allowDangerousTools') as string,
       },
       { type: 'text', text: '命令不可用，我改用别的方式' },
       { type: 'usage', input: 1, output: 2 },

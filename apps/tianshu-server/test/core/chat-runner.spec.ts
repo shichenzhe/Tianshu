@@ -380,7 +380,7 @@ describe('ChatRunnerService run', () => {
         toolName: 'bash',
         args: { command: 'echo hi' },
         state: 'denied',
-        output: expect.stringContaining('allowDangerousTools'),
+        output: expect.stringContaining('allowDangerousTools') as string,
       },
     ]);
   }, 15000);
@@ -481,7 +481,7 @@ describe('ChatRunnerService run', () => {
         toolName: 'write',
         args: { path: 'a.txt', content: 'hi' },
         state: 'done',
-        output: expect.stringContaining('已写入'),
+        output: expect.stringContaining('已写入') as string,
       },
       { type: 'text', text: '写好了' },
     ]);

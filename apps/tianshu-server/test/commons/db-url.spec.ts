@@ -18,7 +18,8 @@ jest.mock('node:fs', () => {
   return {
     ...actual,
     existsSync: (path: unknown): boolean => Boolean(mockExists(path)),
-    statSync: (path: unknown): { size: number } => mockStat(path),
+    statSync: (path: unknown): { size: number } =>
+      mockStat(path) as { size: number },
     mkdirSync: mockMkdir,
     readFileSync: mockRead,
     writeFileSync: mockWrite,

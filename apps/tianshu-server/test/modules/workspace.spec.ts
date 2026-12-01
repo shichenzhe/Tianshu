@@ -66,13 +66,13 @@ describe('WorkspaceController (e2e)', () => {
     // 仅伴生用户（userId=1）行；概要四字段；writeApprovedAt/projectId 不外露
     expect(body.data).toEqual([
       {
-        id: expect.any(Number),
+        id: expect.any(Number) as number,
         name: 'default',
         directoryPath: '/data/workspace',
         defaultModelId: null,
       },
       {
-        id: expect.any(Number),
+        id: expect.any(Number) as number,
         name: 'second',
         directoryPath: null,
         defaultModelId: 3,
@@ -92,7 +92,7 @@ describe('WorkspaceController (e2e)', () => {
     ).body as WrappedBody<WorkspaceBrief>;
     expect(created.success).toBe(true);
     expect(created.data).toEqual({
-      id: expect.any(Number),
+      id: expect.any(Number) as number,
       name: '新空间',
       directoryPath: null,
       defaultModelId: 3,

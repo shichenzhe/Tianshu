@@ -256,16 +256,15 @@ describe('relay-client AK 凭证通道', () => {
     expect(auth.role).toBe('server');
     // T12 消费契约：POST {adminUrl}/relay-admin/token + Basic base64(akId:akSecret)
     expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock.mock.calls[0][0]).toBe(
-      'http://127.0.0.1:8412/relay-admin/token',
+    const [tokenUrl, tokenInit] = fetchMock.mock.calls[0] as [
+      string,
+      RequestInit,
+    ];
+    expect(tokenUrl).toBe('http://127.0.0.1:8412/relay-admin/token');
+    expect(tokenInit).toEqual(expect.objectContaining({ method: 'POST' }));
+    expect((tokenInit.headers as Record<string, string>).authorization).toBe(
+      expectedBasicHeader(AK),
     );
-    expect(fetchMock.mock.calls[0][1]).toEqual(
-      expect.objectContaining({ method: 'POST' }),
-    );
-    expect(
-      (fetchMock.mock.calls[0][1].headers as Record<string, string>)
-        .authorization,
-    ).toBe(expectedBasicHeader(AK));
     await relay.close();
   });
 

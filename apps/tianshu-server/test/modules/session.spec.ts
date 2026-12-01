@@ -582,7 +582,7 @@ describe('SessionController (e2e)', () => {
         sessionId: id,
         title: '',
       }).expect(200);
-      expect(empty.body.code).toBe('5000');
+      expect((empty.body as WrappedBody<unknown>).code).toBe('5000');
 
       // 混合字段空标题（曾漏拦：title:"  " 与 mode 同交时静默清空标题）
       const mixed = await post('/session/update', {
@@ -590,7 +590,7 @@ describe('SessionController (e2e)', () => {
         title: '   ',
         mode: 'ask',
       }).expect(200);
-      expect(mixed.body.code).toBe('5000');
+      expect((mixed.body as WrappedBody<unknown>).code).toBe('5000');
       const after = (
         (await post('/session/getById', { id }).expect(200))
           .body as WrappedBody<{ session: SessionRow }>
@@ -601,7 +601,7 @@ describe('SessionController (e2e)', () => {
         sessionId: 424242,
         title: 'x',
       }).expect(200);
-      expect(foreign.body.code).toBe('4040');
+      expect((foreign.body as WrappedBody<unknown>).code).toBe('4040');
     });
   });
 

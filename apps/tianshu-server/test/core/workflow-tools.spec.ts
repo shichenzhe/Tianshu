@@ -185,7 +185,7 @@ describe('工作流四件（F1 六件坍缩对齐 mirror，2026-11-01 审查批�
     expect(result).toContain('未写 description');
     expect(result).toContain('输入变量 [amount、category、note]');
     expect(deps.prisma.graphDefinition.create).toHaveBeenCalledWith({
-      data: expect.objectContaining({ userId: 1 }),
+      data: expect.objectContaining({ userId: 1 }) as object,
     });
     // create 描述含 E2 cookbook（照猫画虎引导）
     expect(create.description).toContain('【照猫画虎】');

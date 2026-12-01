@@ -5,15 +5,31 @@ import { Logger } from '@nestjs/common';
 import { BackupRegistry } from 'src/modules/backup/backup-registry';
 
 const optionRows = new Map<string, string>(); // key: `${type}/${name}` → value(JSON 字符串)
+/** option 行复合键（type+name 唯一定位）——stub 参数面最小形状 */
+interface OptionKey {
+  type: string;
+  name: string;
+}
+/** findUnique where：兼容 Prisma 复合键 type_name 与扁平形 */
+interface OptionFindArgs {
+  where: { type_name?: OptionKey; type?: string; name?: string };
+}
+/** upsert 参数：复合键定位 + update/create（Prisma upsert 两者必传——
+ *  stub 实现体 `update ?? create` 兜底语义不变） */
+interface OptionUpsertArgs {
+  where: { type_name: OptionKey };
+  update: { value: string };
+  create: { value: string };
+}
 const prismaStub = {
   option: {
     // where 兼收 prisma 复合键 type_name 与扁平形（upsert 同款复合键）
-    findUnique: jest.fn(async ({ where }: any) => {
-      const w = where.type_name ?? where;
+    findUnique: jest.fn(async ({ where }: OptionFindArgs) => {
+      const w = (where.type_name ?? where) as OptionKey;
       const v = optionRows.get(`${w.type}/${w.name}`);
       return v === undefined ? null : { type: w.type, name: w.name, value: v };
     }),
-    upsert: jest.fn(async ({ where, update, create }: any) => {
+    upsert: jest.fn(async ({ where, update, create }: OptionUpsertArgs) => {
       const key = `${where.type_name.type}/${where.type_name.name}`;
       optionRows.set(key, (update ?? create).value);
       return { type: where.type_name.type, name: where.type_name.name };
@@ -77,7 +93,8 @@ describe('BackupRegistry', () => {
     const bad = results.filter((r) => r.status === 'rejected');
     expect(ok).toHaveLength(1);
     expect(bad).toHaveLength(2);
-    for (const r of bad) expect(r.reason.code).toBe('BACKUP_INVITE_INVALID');
+    for (const r of bad)
+      expect((r.reason as { code: string }).code).toBe('BACKUP_INVITE_INVALID');
   });
 
   it('claim：设备名已注册拒绝 BACKUP_CLIENT_NAME_TAKEN', async () => {

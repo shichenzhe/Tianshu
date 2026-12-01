@@ -179,7 +179,7 @@ describe('RunSessionService.ensureRunSession', () => {
     const recoveryCrash = new Error('recovery-crashed');
     const findRun = db.prisma.automationRun.findUnique.bind(
       db.prisma.automationRun,
-    );
+    ) as typeof db.prisma.automationRun.findUnique;
     const findSpy = jest
       .spyOn(db.prisma.automationRun, 'findUnique')
       .mockImplementationOnce(findRun)
@@ -239,8 +239,9 @@ describe('RunSessionService.ensureRunSession', () => {
   it('returns RUN_NOT_FOUND once when the run is deleted before claim', async () => {
     const graph = await createGraph(db, 'deleted-before-claim');
     const run = await createRun(db, { graphId: graph.id, workspaceId });
-    const getWorkspace: SessionRepository['getWorkspaceById'] =
-      sessions.getWorkspaceById.bind(sessions);
+    const getWorkspace = sessions.getWorkspaceById.bind(
+      sessions,
+    ) as SessionRepository['getWorkspaceById'];
     const targetSpy = jest
       .spyOn(sessions, 'getWorkspaceById')
       .mockImplementationOnce(async (id: number, targetUserId: number) => {
@@ -279,8 +280,9 @@ describe('RunSessionService.ensureRunSession', () => {
       },
     });
     const run = await createRun(db, { graphId: graph.id, workspaceId });
-    const getWorkspace: SessionRepository['getWorkspaceById'] =
-      sessions.getWorkspaceById.bind(sessions);
+    const getWorkspace = sessions.getWorkspaceById.bind(
+      sessions,
+    ) as SessionRepository['getWorkspaceById'];
     const targetSpy = jest
       .spyOn(sessions, 'getWorkspaceById')
       .mockImplementationOnce(async (id: number, targetUserId: number) => {

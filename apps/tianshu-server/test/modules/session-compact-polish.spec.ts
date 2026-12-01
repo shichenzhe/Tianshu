@@ -9,6 +9,7 @@ import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
 import { ChatCoreModule } from 'src/core/chat-core.module';
 import { CHAT_RUNNER_DEPS } from 'src/core/chat-runner.service';
+import type { ProviderRuntimeInfo } from 'src/core/provider/model-factory';
 import { EventModule } from 'src/modules/event/event.module';
 import { SessionModule } from 'src/modules/session/session.module';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
@@ -68,7 +69,7 @@ describe('session/compact + session/polish (A9 会话内工具批)', () => {
       [EventBusModule, SessionModule, ChatCoreModule, EventModule],
       (builder) =>
         builder.overrideProvider(CHAT_RUNNER_DEPS).useValue({
-          modelFactory: (_provider, modelId) => {
+          modelFactory: (_provider: ProviderRuntimeInfo, modelId: string) => {
             factoryModelIds.push(modelId);
             return activeModel;
           },

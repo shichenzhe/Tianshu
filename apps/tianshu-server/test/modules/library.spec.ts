@@ -149,7 +149,7 @@ function expectNoPathLeak(value: unknown) {
 async function expectBiz(promise: Promise<unknown>, code: string) {
   const error = await promise.then(
     () => null,
-    (e) => e,
+    (e: unknown) => e,
   );
   expect(error).toBeInstanceOf(BusinessException);
   expect((error as BusinessException).code).toBe(code);

@@ -31,6 +31,7 @@ import {
 } from 'src/modules/webhook/webhook.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp, type WrappedBody } from '../support/test-app';
+import { asApiBody } from '../helpers/api-body';
 
 jest.mock('src/core/provider/model-factory', () => ({
   createChatModel: jest.fn(),
@@ -261,10 +262,13 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .post(`/webhook/${reg.token}`)
       .send({ q: 'go' })
       .expect(202);
-    const jobId = res.body.jobId as number;
+    const { jobId, statusUrl } = res.body as {
+      jobId: number;
+      statusUrl: string;
+    };
     expect(typeof jobId).toBe('number');
     // statusUrl 基址取请求自身（origin+路径）——对调用端即达
-    expect(res.body.statusUrl).toContain(`/webhook/${reg.token}/jobs/${jobId}`);
+    expect(statusUrl).toContain(`/webhook/${reg.token}/jobs/${jobId}`);
     // run 行已落（202 受理即存在）
     const run = await db.prisma.automationRun.findFirstOrThrow({
       where: { graphId: asyncGraphId, triggerType: 'webhook' },
@@ -306,7 +310,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .send({ q: 'hang' })
       .expect(200);
     expect(Date.now() - startedAt).toBeLessThan(5_000);
-    expect(res.body.status).toBe('failed');
+    expect((res.body as { status: string }).status).toBe('failed');
     const run = await db.prisma.automationRun.findFirstOrThrow({
       where: { graphId: hangGraphId, triggerType: 'webhook' },
     });
@@ -334,7 +338,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     expect(second.body).toEqual({ error: 'graph_inflight' });
     // 首个请求同步模式挂起至 150ms 强杀 → failed 终态
     expect(first.status).toBe(200);
-    expect(first.body.status).toBe('failed');
+    expect((first.body as { status: string }).status).toBe('failed');
     // 互斥位随收尾释放：再次触发照常
     createChatModelMock.mockImplementation(
       () => new FakeInvokeModel([{ content: 'ok' }]),
@@ -402,7 +406,7 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .post(`/webhook/${reg.token}`)
       .send({ q: 'fb' })
       .expect(200);
-    expect(res.body.status).toBe('success');
+    expect((res.body as { status: string }).status).toBe('success');
     const run = await db.prisma.automationRun.findFirstOrThrow({
       where: { graphId: asyncGraphId, triggerType: 'webhook' },
       orderBy: { id: 'desc' },
@@ -431,13 +435,13 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .post('/graph/webhook/enable')
       .send({ graphId: manageGraphId, statusCode: 201, fullAccess: true })
       .expect(200);
-    const data = res.body.data as {
+    const data = asApiBody<{
       enabled: boolean;
       url: string;
       statusCode: number;
       async: boolean;
       fullAccess: boolean;
-    };
+    }>(res).data;
     expect(data.enabled).toBe(true);
     // url 相对路径（无头端部署 host 不定，控制端拼 base——适配点 6）
     expect(data.url).toMatch(/^\/webhook\/[0-9a-f]+$/);
@@ -466,14 +470,12 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       () => new FakeInvokeModel([{ content: '重开输出' }]),
     );
     const enable = async () =>
-      (
-        (
-          await request(server)
-            .post('/graph/webhook/enable')
-            .send({ graphId: manageGraphId })
-            .expect(200)
-        ).body.data as { url: string }
-      ).url;
+      asApiBody<{ url: string }>(
+        await request(server)
+          .post('/graph/webhook/enable')
+          .send({ graphId: manageGraphId })
+          .expect(200),
+      ).data.url;
     const first = await enable();
     const second = await enable();
     expect(second).not.toBe(first);
@@ -507,12 +509,12 @@ describe('webhook 端点（GA-T7 e2e）', () => {
         fullAccess: true,
       })
       .expect(200);
-    const on = (
+    const on = asApiBody<Record<string, unknown>>(
       await request(server)
         .post('/graph/webhook/status')
         .send({ graphId: manageGraphId })
-        .expect(200)
-    ).body.data as Record<string, unknown>;
+        .expect(200),
+    ).data;
     expect(on.enabled).toBe(true);
     expect(on.responseTemplate).toBe('T={{nodes.x.output}}');
     expect(on.statusCode).toBe(202);
@@ -525,12 +527,12 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       .post('/graph/webhook/disable')
       .send({ graphId: manageGraphId })
       .expect(200);
-    const off = (
+    const off = asApiBody<{ enabled: boolean; url: string }>(
       await request(server)
         .post('/graph/webhook/status')
         .send({ graphId: manageGraphId })
-        .expect(200)
-    ).body.data as { enabled: boolean; url: string };
+        .expect(200),
+    ).data;
     expect(off).toEqual({ enabled: false, url: '' });
     await request(server)
       .post('/graph/webhook/disable')
@@ -539,18 +541,18 @@ describe('webhook 端点（GA-T7 e2e）', () => {
   });
 
   it('管理面 disable：注销清行 + 旧 token 404 + 未注册幂等', async () => {
-    const enable = (
+    const enable = asApiBody<{ url: string }>(
       await request(server)
         .post('/graph/webhook/enable')
         .send({ graphId: manageGraphId })
-        .expect(200)
-    ).body.data as { url: string };
-    const off = (
+        .expect(200),
+    ).data;
+    const off = asApiBody<{ enabled: boolean; url: string }>(
       await request(server)
         .post('/graph/webhook/disable')
         .send({ graphId: manageGraphId })
-        .expect(200)
-    ).body.data as { enabled: boolean; url: string };
+        .expect(200),
+    ).data;
     expect(off).toEqual({ enabled: false, url: '' });
     // option 行已清 + 旧 token 404
     const row = await db.prisma.option.findFirst({
@@ -559,12 +561,12 @@ describe('webhook 端点（GA-T7 e2e）', () => {
     expect(row).toBeNull();
     await request(server).post(enable.url).send({ q: 'x' }).expect(404);
     // 幂等：未注册图再 disable 同样回 disabled
-    const again = (
+    const again = asApiBody<{ enabled: boolean }>(
       await request(server)
         .post('/graph/webhook/disable')
         .send({ graphId: manageGraphId })
-        .expect(200)
-    ).body.data as { enabled: boolean };
+        .expect(200),
+    ).data;
     expect(again.enabled).toBe(false);
   });
 
@@ -609,13 +611,13 @@ describe('webhook 端点（GA-T7 e2e）', () => {
       // 守卫豁免 contextPath/webhook/ 前缀（ruling 16）。legacytoken123
       // 已被前序用例的 enable 重开轮换失效（WH 批修复后旧 token 即时
       // 失效），免鉴权语义改用当前有效 token 验证
-      const enable = (
+      const enable = asApiBody<{ url: string }>(
         await request(server)
           .post('/graph/webhook/enable')
           .set('Authorization', 'Bearer final-f1-secret')
           .send({ graphId })
-          .expect(200)
-      ).body.data as { url: string };
+          .expect(200),
+      ).data;
       const res = await request(server)
         .post(enable.url)
         .send({ q: 'ext' })

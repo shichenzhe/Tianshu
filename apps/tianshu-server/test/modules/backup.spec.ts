@@ -446,7 +446,7 @@ describe('BackupService owner 隔离', () => {
     // 落盘 meta 同口径：自报 owner 值不透传落盘
     const onDisk = JSON.parse(
       readFileSync(path.join(backupRoot, id, 'meta.json'), 'utf8'),
-    );
+    ) as Record<string, unknown>;
     expect(onDisk.owner).toBe('client-a');
   });
 
@@ -538,9 +538,14 @@ describe('BackupService owner 隔离', () => {
     const clientView = await service.list(IDENTITY_A);
     expect(clientView.backups.find((b) => b.id === legacyId)).toBeUndefined();
     // 读取期兜底不回写——盘上 meta 仍无 owner 字段
-    expect(JSON.parse(readFileSync(legacyMetaPath, 'utf8')).owner).toBe(
-      undefined,
-    );
+    expect(
+      (
+        JSON.parse(readFileSync(legacyMetaPath, 'utf8')) as Record<
+          string,
+          unknown
+        >
+      ).owner,
+    ).toBe(undefined);
   });
 
   it('保留策略按 owner 分组：A 满额被裁不影响 B 的档', async () => {

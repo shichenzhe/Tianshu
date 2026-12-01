@@ -201,21 +201,21 @@ describe('run session persistence and queries', () => {
         latestRun: expect.objectContaining({
           id: promptRun.id,
           workspaceId,
-        }),
+        }) as object,
       }),
     );
     expect(groups).toContainEqual(
       expect.objectContaining({
         kind: 'task',
         ownerId: graphTask.id,
-        latestRun: expect.objectContaining({ id: graphTaskRun.id }),
+        latestRun: expect.objectContaining({ id: graphTaskRun.id }) as object,
       }),
     );
     expect(groups).toContainEqual(
       expect.objectContaining({
         kind: 'graph',
         ownerId: topGraph.id,
-        latestRun: expect.objectContaining({ id: topRun.id }),
+        latestRun: expect.objectContaining({ id: topRun.id }) as object,
       }),
     );
     expect(groups).toContainEqual(
@@ -281,7 +281,7 @@ describe('run session persistence and queries', () => {
     const otherUsersRun = await createRun(db, { taskId: otherTask.id });
     await expect(
       service.runById({ runId: otherUsersRun.id }),
-    ).rejects.toMatchObject({ code: expect.any(String) });
+    ).rejects.toMatchObject({ code: expect.any(String) as string });
   });
 
   it('runById 返回 graphJsonSnapshot（执行时图结构快照，仅详情面）', async () => {

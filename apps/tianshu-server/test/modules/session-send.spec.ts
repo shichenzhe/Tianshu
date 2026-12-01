@@ -9,6 +9,7 @@ import path from 'node:path';
 import { INestApplication } from '@nestjs/common';
 import { ChatCoreModule } from 'src/core/chat-core.module';
 import { CHAT_RUNNER_DEPS } from 'src/core/chat-runner.service';
+import type { ProviderRuntimeInfo } from 'src/core/provider/model-factory';
 import { EventModule } from 'src/modules/event/event.module';
 import { encodeSseFrame } from 'src/modules/event/event.controller';
 import { SessionModule } from 'src/modules/session/session.module';
@@ -69,7 +70,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       [EventBusModule, SessionModule, ChatCoreModule, EventModule],
       (builder) =>
         builder.overrideProvider(CHAT_RUNNER_DEPS).useValue({
-          modelFactory: (_provider, modelId) => {
+          modelFactory: (_provider: ProviderRuntimeInfo, modelId: string) => {
             factoryModelIds.push(modelId);
             return activeModel;
           },
@@ -324,7 +325,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect(after[0].id).toBe(before[0].id);
       expect(after[0].role).toBe('user');
       expect(after[1].id).toBeGreaterThan(before[1].id);
-      expect(JSON.parse(after[1].blocks)[0]).toEqual({
+      expect((JSON.parse(after[1].blocks) as unknown[])[0]).toEqual({
         type: 'text',
         text: '第二版回复',
       });
@@ -411,7 +412,7 @@ describe('session/send + abort + SSE (e2e)', () => {
         orderBy: { id: 'asc' },
       });
       expect(truncated).toHaveLength(2);
-      expect(JSON.parse(truncated[1].blocks)[0]).toEqual({
+      expect((JSON.parse(truncated[1].blocks) as unknown[])[0]).toEqual({
         type: 'text',
         text: '重写第1轮',
       });
@@ -483,7 +484,7 @@ describe('session/send + abort + SSE (e2e)', () => {
       expect(JSON.parse(after[0].blocks)).toEqual([
         { type: 'text', text: '改写后的问题' },
       ]);
-      expect(JSON.parse(after[1].blocks)[0]).toEqual({
+      expect((JSON.parse(after[1].blocks) as unknown[])[0]).toEqual({
         type: 'text',
         text: '新回复',
       });

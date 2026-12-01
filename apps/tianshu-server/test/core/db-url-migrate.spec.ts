@@ -17,7 +17,9 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 jest.mock('node:child_process', () => ({
-  ...jest.requireActual('node:child_process'),
+  ...jest.requireActual<typeof import('node:child_process')>(
+    'node:child_process',
+  ),
   spawnSync: jest.fn(),
 }));
 
@@ -28,7 +30,9 @@ import {
   needsBaselineResolve,
 } from '../../src/commons/database/db-url';
 
-const spawnSync = require('node:child_process').spawnSync as jest.Mock;
+const spawnSync = (
+  require('node:child_process') as typeof import('node:child_process')
+).spawnSync as jest.Mock;
 const PG_URL = 'postgres://u:p@127.0.0.1:5432/d';
 /** spec 相对真仓根（apps/tianshu-server）——真 schema/CLI 落点断言用 */
 const ROOT = join(__dirname, '..', '..');
@@ -249,7 +253,7 @@ describe('ensureDatabase（sqlite 缺库自愈 → migrate deploy）', () => {
         stderr: 'Error: SQLite database error\nmalformed JSON',
       })
       .mockReturnValue(ok);
-    const fs = require('node:fs');
+    const fs = require('node:fs') as typeof import('node:fs');
     const writeSpy = jest.spyOn(fs, 'writeFileSync');
     const cpSpy = jest.spyOn(fs, 'cpSync');
     try {
@@ -278,8 +282,8 @@ describe('ensureDatabase（sqlite 缺库自愈 → migrate deploy）', () => {
       expect(deployOptions.env?.[DB_URL_ENV]).toBe(`file:${dbPath}`);
 
       // 临时 schema 内容 = 字面量改写 env 引用（Prisma 6 字面量 url 对 env 不生效）
-      const schemaWrite = writeSpy.mock.calls.find(([path]: [string]) =>
-        /schema\.prisma$/.test(path),
+      const schemaWrite = (writeSpy.mock.calls as [string, string][]).find(
+        ([path]) => /schema\.prisma$/.test(path),
       ) as [string, string];
       expect(schemaWrite[1]).toContain(`url = env("${DB_URL_ENV}")`);
       expect(schemaWrite[1]).not.toContain('file:./local.db');

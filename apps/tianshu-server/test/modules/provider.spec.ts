@@ -524,17 +524,23 @@ describe('ProviderController (e2e)', () => {
         modelIds: [m2],
       }).expect(200);
       expect(
-        afterModel.body.data.models.map((m: ModelRow) => m.modelId).sort(),
+        (afterModel.body as WrappedBody<ProviderBundle>).data.models
+          .map((m: ModelRow) => m.modelId)
+          .sort(),
       ).toEqual(['m1', 'm3']);
       // 级联删 p1（m1 随之消失）+ 归属外 id 静默
       const afterProvider = await post('/provider/delete', {
         providerIds: [p1, 99999],
       }).expect(200);
       expect(
-        afterProvider.body.data.providers.map((p: ProviderRow) => p.name),
+        (afterProvider.body as WrappedBody<ProviderBundle>).data.providers.map(
+          (p: ProviderRow) => p.name,
+        ),
       ).toEqual(['p2']);
       expect(
-        afterProvider.body.data.models.map((m: ModelRow) => m.modelId),
+        (afterProvider.body as WrappedBody<ProviderBundle>).data.models.map(
+          (m: ModelRow) => m.modelId,
+        ),
       ).toEqual(['m3']);
     });
   });
@@ -579,7 +585,12 @@ describe('ProviderController (e2e)', () => {
       ]);
       // 鉴权头随请求携带
       expect(
-        (global.fetch as jest.Mock).mock.calls[0][1].headers.Authorization,
+        (
+          (global.fetch as jest.Mock).mock.calls[0] as [
+            unknown,
+            { headers: { Authorization: string } },
+          ]
+        )[1].headers.Authorization,
       ).toBe('Bearer sk-1');
 
       (global as { fetch: unknown }).fetch = jest
@@ -653,7 +664,10 @@ describe('ProviderController (e2e)', () => {
         json: async () => ({ data: [] }),
       });
       expect(
-        (await post('/provider/test', { providerId }).expect(200)).body.data,
+        (
+          (await post('/provider/test', { providerId }).expect(200))
+            .body as WrappedBody<{ ok: boolean }>
+        ).data,
       ).toMatchObject({ ok: true });
 
       (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
@@ -662,7 +676,10 @@ describe('ProviderController (e2e)', () => {
         json: async () => ({}),
       });
       expect(
-        (await post('/provider/test', { providerId }).expect(200)).body.data,
+        (
+          (await post('/provider/test', { providerId }).expect(200))
+            .body as WrappedBody<{ ok: boolean }>
+        ).data,
       ).toMatchObject({ ok: false });
     });
 
@@ -671,7 +688,7 @@ describe('ProviderController (e2e)', () => {
       const notFound = await post('/provider/fetchModels', {
         providerId: 424242,
       }).expect(200);
-      expect(notFound.body.success).toBe(false);
+      expect((notFound.body as WrappedBody<unknown>).success).toBe(false);
     });
   });
 });

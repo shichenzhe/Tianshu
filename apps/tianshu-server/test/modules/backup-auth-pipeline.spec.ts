@@ -164,7 +164,9 @@ describe('backup 鉴权管线（终审 C1：@Public 三层贯通）', () => {
     expect(body.data.clientToken).toMatch(/^[0-9a-f]{32}$/);
     // 核销留痕：两账本均经 upsert 落盘（clients 新增 + invites 置 usedAt）
     expect(prismaStub.option.upsert).toHaveBeenCalled();
-    const invites = JSON.parse(rows.get('backupInvites')!);
+    const invites = JSON.parse(rows.get('backupInvites')!) as Array<
+      Record<string, unknown>
+    >;
     expect(invites[0].usedBy).toBe('reimac');
   });
 

@@ -32,6 +32,10 @@ jest.mock(
 
 import { PrismaService } from '../../src/commons/database/prisma.service';
 
+/** Proxy 门面的动态引擎面：__engine 由 mock client 经 get-trap 转发——
+ *  实例静态类型（extends PrismaClient）不带此键，交集断言补动态面 */
+type EngineView = PrismaService & { __engine: string };
+
 describe('PrismaService 双引擎门面', () => {
   const OLD = process.env.TIANSHU_DB_URL;
   // 原值未设时须 delete 复原：`env.X = undefined` 会落字符串 "undefined"
@@ -46,12 +50,12 @@ describe('PrismaService 双引擎门面', () => {
 
   it('未设 env → SQLite client（现状）', () => {
     delete process.env.TIANSHU_DB_URL;
-    const svc = new PrismaService() as any;
+    const svc = new PrismaService() as EngineView;
     expect(svc.__engine).toBe('sqlite');
   });
   it('postgres env → PG client，属性转发（model 代理/raw 事务同面）', () => {
     process.env.TIANSHU_DB_URL = 'postgres://u:p@h:5432/d';
-    const svc = new PrismaService() as any;
+    const svc = new PrismaService() as EngineView;
     expect(svc.__engine).toBe('postgres');
   });
   it('非法 scheme → 人话报错', () => {
@@ -62,7 +66,7 @@ describe('PrismaService 双引擎门面', () => {
     process.env.TIANSHU_DB_URL = 'postgres://u:p@h:5432/d';
     const svc = new PrismaService({
       datasources: { db: { url: 'file:/tmp/test.db' } },
-    }) as any;
+    }) as EngineView;
     expect(svc.__engine).toBe('sqlite');
   });
 });

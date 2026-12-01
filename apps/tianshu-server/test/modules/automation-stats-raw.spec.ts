@@ -117,7 +117,7 @@ describe('automation/stats 原始行集（挂账收口批）', () => {
     const result = await repo.statsRaw(since, 1);
     expect(result.errorTasks).toEqual([
       {
-        id: expect.any(Number),
+        id: expect.any(Number) as number,
         name: '异常任务',
         statusNote: '执行失败',
       },

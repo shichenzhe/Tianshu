@@ -98,11 +98,11 @@ describe('OperationLogInterceptor 配置驱动开关', () => {
 
   it('operationLog.enabled: false：直通不落表（业务响应不受影响）', async () => {
     const harness = buildHarness({ config: { enabled: false } });
-    const data = await firstValueFrom(
+    const data = (await firstValueFrom(
       harness.interceptor.intercept(buildContext(authedRequest()), {
         handle: () => of({ ok: 1 }),
       }),
-    );
+    )) as { ok: number };
     expect(data).toEqual({ ok: 1 });
     expect(harness.captured).toHaveLength(0);
   });

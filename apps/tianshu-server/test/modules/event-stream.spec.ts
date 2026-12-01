@@ -108,8 +108,8 @@ describe('EventController /event (e2e)', () => {
       .find((line) => line.startsWith('data: '));
     expect(dataLine).toBeDefined();
     expect(JSON.parse(dataLine!.slice('data: '.length))).toMatchObject({
-      instanceId: expect.any(String),
-      capabilities: expect.any(Array),
+      instanceId: expect.any(String) as string,
+      capabilities: expect.any(Array) as string[],
       protocolVersion: PROTOCOL_VERSION,
     });
   }, 15000);

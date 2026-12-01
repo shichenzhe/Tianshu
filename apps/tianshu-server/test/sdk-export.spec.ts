@@ -15,6 +15,16 @@ import { createTestDb, type TestDb } from './support/test-db';
 
 /** 核心端点断言面：method + 请求体 schema $ref（webhook 触发体为外部
  * 系统自由 JSON（@Body() unknown，无 DTO 面板）——只断言路径与 operationId） */
+/** OpenAPI operation 断言面（仅声明本 spec 消费的键——@nestjs/swagger
+ * OpenAPIObject.paths 值面为 Record<string, any>，此处以结构形状收编） */
+interface OpenApiOperation {
+  operationId?: string;
+  parameters?: unknown[];
+  requestBody?: {
+    content?: Record<string, { schema?: { $ref?: string } }>;
+  };
+}
+
 const corePaths: Record<
   string,
   { method: 'post' | 'get'; schemaRef?: string }
@@ -47,7 +57,7 @@ describe('buildOpenApiDocument（SK-1 导出契约）', () => {
   let app: INestApplication;
   let db: TestDb;
   let document: ReturnType<typeof buildOpenApiDocument>;
-  let paths: Record<string, Record<string, any>>;
+  let paths: Record<string, Record<string, OpenApiOperation>>;
 
   beforeAll(async () => {
     db = await createTestDb();
@@ -59,7 +69,7 @@ describe('buildOpenApiDocument（SK-1 导出契约）', () => {
     ]);
     app = built.app;
     document = buildOpenApiDocument(app);
-    paths = document.paths as Record<string, Record<string, any>>;
+    paths = document.paths as Record<string, Record<string, OpenApiOperation>>;
   }, 120_000);
 
   afterAll(async () => {

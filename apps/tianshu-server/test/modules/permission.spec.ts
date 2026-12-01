@@ -82,7 +82,7 @@ describe('PermissionController (e2e)', () => {
     // 审批批：pattern/lastUsedAt 增量可选段随行透出（null = 整工具/从未命中）
     expect(body.data).toEqual([
       {
-        id: expect.any(Number),
+        id: expect.any(Number) as number,
         workspaceName: '空间B',
         toolName: 'bash',
         createdAt: '2026-10-25T08:00:00.000Z',
@@ -90,7 +90,7 @@ describe('PermissionController (e2e)', () => {
         lastUsedAt: null,
       },
       {
-        id: expect.any(Number),
+        id: expect.any(Number) as number,
         workspaceName: '空间A',
         toolName: 'write',
         createdAt: '2026-10-20T08:00:00.000Z',

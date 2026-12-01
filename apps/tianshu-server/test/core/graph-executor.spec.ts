@@ -568,7 +568,7 @@ describe('graph-executor 副本（GA-T4）', () => {
 
     const first = await runOnce(pyGraphJson({}));
     expect(first.outcome).toBe('failed');
-    expect(gate.mock.calls.at(-1)![0]).toBe('python');
+    expect((gate.mock.calls.at(-1) as [string])[0]).toBe('python');
     const runA = await db.prisma.automationRun.findUniqueOrThrow({
       where: { id: first.runId },
     });
@@ -576,6 +576,6 @@ describe('graph-executor 副本（GA-T4）', () => {
 
     const second = await runOnce(pyGraphJson({ pythonCommand: 'python3' }));
     expect(second.outcome).toBe('failed');
-    expect(gate.mock.calls.at(-1)![0]).toBe('python3');
+    expect((gate.mock.calls.at(-1) as [string])[0]).toBe('python3');
   }, 10000);
 });

@@ -126,7 +126,9 @@ describe('maybeRollupAutomationStats（server 副本）', () => {
     await maybeRollupAutomationStats(grow);
     expect(grow.automationStat.update).toHaveBeenCalledWith({
       where: { id: 99 },
-      data: { detail: expect.stringContaining('"failed":1') },
+      data: {
+        detail: expect.stringContaining('"failed":1') as string,
+      },
     });
   });
 

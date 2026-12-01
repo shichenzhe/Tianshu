@@ -9,7 +9,9 @@ jest.mock('src/core/provider/model-factory', () => ({
   createChatModel: jest.fn(),
 }));
 jest.mock('src/modules/automation/automation-runner', () => {
-  const actual = jest.requireActual('src/modules/automation/automation-runner');
+  const actual = jest.requireActual<
+    typeof import('src/modules/automation/automation-runner')
+  >('src/modules/automation/automation-runner');
   return { ...actual, executeTask: jest.fn() };
 });
 
@@ -148,7 +150,7 @@ describe('automation-event-bus publishAutomationEvent 行为', () => {
           triggerType: 'event',
           status: 'skipped',
           error: 'chain_depth_exceeded',
-        }),
+        }) as object,
       }),
     );
     expect(executeTaskMock).not.toHaveBeenCalled();
@@ -165,7 +167,7 @@ describe('automation-event-bus publishAutomationEvent 行为', () => {
           triggerType: 'event',
           status: 'skipped',
           error: 'event_skipped_running',
-        }),
+        }) as object,
       }),
     );
     expect(executeTaskMock).not.toHaveBeenCalled();

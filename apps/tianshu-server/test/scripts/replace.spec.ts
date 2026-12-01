@@ -77,7 +77,7 @@ describe('replace 引擎', () => {
     });
     const saved = JSON.parse(
       await readFile(join(dir, 'shu-init.json'), 'utf8'),
-    );
+    ) as Record<string, unknown>;
     expect(saved.APP_NAME).toBe('x');
   });
 });

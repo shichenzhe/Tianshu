@@ -14,8 +14,13 @@ export class Constants {
   ];
   // Playwright CDN 下载域（uitest T9）：chromium 首启下载走
   // cdn.playwright.dev 的 CFT 构建路径（binary-resolver CDN_BASE），
+  // 307 重定向落点 storage.googleapis.com/chrome-for-testing-public
+  // 同入豁免（门禁逐 hop 判定，落点不在豁免域则窄配置下被拦），
   // 网络安全门豁免域用（UPGRADE_HOSTS 先例）
-  static readonly PLAYWRIGHT_CDN_HOSTS: string[] = ["cdn.playwright.dev"];
+  static readonly PLAYWRIGHT_CDN_HOSTS: string[] = [
+    "cdn.playwright.dev",
+    "storage.googleapis.com",
+  ];
   // SkillHub 市场 API Key（env 覆盖优先；默认占位符 = 不发送，真实值由 npm run init 写入）
   static readonly SKILLHUB_API_KEY: string =
     process.env.SKILLHUB_API_KEY ?? "skh-your-api-key";

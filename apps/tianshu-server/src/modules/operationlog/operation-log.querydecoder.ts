@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { QueryDecoder } from 'src/commons/query/query-decoder.interface';
 import { QueryFilter, QuerySort } from 'src/commons/query/query-filter';
 import { OperationLogQueryFilter } from './dto/operation-log-query-filter.dto';
@@ -22,8 +23,14 @@ export class OperationLogQueryDecoder implements QueryDecoder {
   /**
    * 构造排序条件
    */
-  sort(params: QueryFilter): any {
-    const orderBy: any = {};
+  sort(params: QueryFilter): Prisma.OperationLogOrderByWithRelationInput {
+    // 动态排序键真类型化：字段名来自客户端 QuerySort.field（string，
+    // 不预设白名单——未知字段仍透传 Prisma 由其校验拒绝，语义同前），
+    // 故累加器为动态键记录；值面收窄到 Prisma 排序序型（可空字段支持
+    // SortOrderInput nulls 排布）。记录形可赋给精确 OrderBy 输入面，
+    // repository 调用侧零改动即得类型传导。
+    const orderBy: Record<string, Prisma.SortOrder | Prisma.SortOrderInput> =
+      {};
 
     if (params.sorts) {
       params.sorts.forEach((sort: QuerySort) => {
@@ -40,8 +47,8 @@ export class OperationLogQueryDecoder implements QueryDecoder {
   /**
    * 构造查询条件
    */
-  condition(params: OperationLogQueryFilter): any {
-    const where: any = {};
+  condition(params: OperationLogQueryFilter): Prisma.OperationLogWhereInput {
+    const where: Prisma.OperationLogWhereInput = {};
 
     // 用户ID过滤
     if (params.userId) {

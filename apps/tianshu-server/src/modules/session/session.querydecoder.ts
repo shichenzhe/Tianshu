@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { QueryDecoder } from 'src/commons/query/query-decoder.interface';
 import { QueryFilter, QuerySort } from 'src/commons/query/query-filter';
 import { SessionQueryDto } from './dto/session-query.dto';
@@ -17,8 +18,18 @@ export class SessionQueryDecoder implements QueryDecoder {
     return SessionQueryDecoder.instance;
   }
 
-  sort(params: QueryFilter): any {
-    const orderBy: any = {};
+  sort(
+    params: QueryFilter,
+  ):
+    | Prisma.SessionRecordOrderByWithRelationInput
+    | Prisma.SessionRecordOrderByWithRelationInput[] {
+    // 动态排序键真类型化：字段名来自客户端 QuerySort.field（string，
+    // 不预设白名单——未知字段仍透传 Prisma 由其校验拒绝，语义同前），
+    // 故累加器为动态键记录；值面收窄到 Prisma 排序序型（可空字段支持
+    // SortOrderInput nulls 排布）。记录形可赋给精确 OrderBy 输入面，
+    // repository 调用侧零改动即得类型传导。
+    const orderBy: Record<string, Prisma.SortOrder | Prisma.SortOrderInput> =
+      {};
 
     if (params.sorts) {
       params.sorts.forEach((sort: QuerySort) => {
@@ -33,8 +44,8 @@ export class SessionQueryDecoder implements QueryDecoder {
     return orderBy;
   }
 
-  condition(params: SessionQueryDto): any {
-    const where: any = {};
+  condition(params: SessionQueryDto): Prisma.SessionRecordWhereInput {
+    const where: Prisma.SessionRecordWhereInput = {};
 
     if (params.workspaceId) {
       where.workspaceId = params.workspaceId;

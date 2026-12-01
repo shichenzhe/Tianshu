@@ -81,9 +81,11 @@ export class PermissionService {
     };
   }
 
-  /** 一键收回全部 full 会话（收紧无泄露面），返回实际收回条数 */
-  async revokeAllFull(): Promise<PermissionRevokeResult> {
-    return { revoked: this.chatRunner.revokeAllFullGrants() };
+  /** 一键收回全部 full 会话（收紧无泄露面），返回实际收回条数。删 async
+   *  （require-await 真修）——revokeAllFullGrants 纯同步返回数，体无异步
+   *  面，Promise.resolve 收口保留返回面（controller await 零变化） */
+  revokeAllFull(): Promise<PermissionRevokeResult> {
+    return Promise.resolve({ revoked: this.chatRunner.revokeAllFullGrants() });
   }
 
   /** 入参语义守卫：非正整数 → PERMISSION_INVALID（稳定码经 message 信封，

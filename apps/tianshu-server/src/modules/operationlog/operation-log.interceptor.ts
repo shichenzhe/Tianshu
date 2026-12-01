@@ -71,9 +71,10 @@ export class OperationLogInterceptor implements NestInterceptor {
 
     return next.handle().pipe(
       tap(() => {
-        // 成功响应时记录日志
+        // 成功响应时记录日志（fire-and-forget：recordLog 全程自吞错恒兑现
+        // ——日志面不阻塞响应流，void 为意图标注非行为变更）
         const executionTime = Date.now() - startTime;
-        this.recordLog({
+        void this.recordLog({
           userId,
           operation,
           request,
@@ -83,9 +84,10 @@ export class OperationLogInterceptor implements NestInterceptor {
         });
       }),
       catchError((error) => {
-        // 错误响应时记录日志
+        // 错误响应时记录日志（fire-and-forget 同上——日志失败不吞业务错误，
+        // error 照常 rethrow）
         const executionTime = Date.now() - startTime;
-        this.recordLog({
+        void this.recordLog({
           userId,
           operation,
           request,

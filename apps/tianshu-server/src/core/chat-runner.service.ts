@@ -333,12 +333,17 @@ function aiMessageContentToText(content: unknown): string {
         typeof part === 'object' &&
         part !== null &&
         (part as { type?: unknown }).type === 'text'
-          ? String((part as { text?: unknown }).text ?? '')
+          ? // text 块契约 text:string——单跳原语面收窄（运行时 String 语义
+            // 零变化，no-base-to-string 清偿）
+            String((part as { text?: string | number | boolean }).text ?? '')
           : '',
       )
       .join('');
   }
-  return String(content ?? '');
+  // 非 string/数组余面（nullish→''、原始值按 String 语义）：unknown 单跳
+  // 原语面收窄（局部显式标注收口），运行时 String 语义零变化
+  const primitive = content as string | number | boolean | null | undefined;
+  return String(primitive ?? '');
 }
 
 /** run 行转共享摘要输入；轨迹解析与裁剪只由 core 构建器负责。 */

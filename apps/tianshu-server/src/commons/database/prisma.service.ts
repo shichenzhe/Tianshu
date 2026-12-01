@@ -34,6 +34,12 @@ type PrismaClientCtor = new (options?: PrismaClientOptions) => PrismaClient;
  * 本文件消费的 PrismaClient 导出面），不引入 any 链。 */
 function loadClientClass(engine: 'sqlite' | 'postgres'): PrismaClientCtor {
   if (engine === 'postgres') {
+    // no-require-imports 豁免备案（spec 批 18 / GA-T4 commonjs require 同族）：
+    // 此处必须保持动态 require——prisma-pg 是 git-ignored 生成物（fresh clone
+    // 缺席），改静态 import 在生成缺席时 tsc 编译即失败（TS2307），条件加载
+    // 「生成缺席降级」语义依赖 require 的编译期不解析（批 15 根修面裁定，
+    // 详见上方 loadClientClass 头注释）
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const pg = require('../../generated/prisma-pg') as {
       PrismaClient: PrismaClientCtor;
     };

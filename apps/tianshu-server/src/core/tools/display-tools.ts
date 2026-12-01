@@ -83,8 +83,10 @@ export function makeDisplayTools(): ToolDefinition[] {
       '在消息流渲染数据表格卡。run_workflow 查询拿到行集结果后调用本工具（勿用 Markdown 表格替代）：columns 声明列（key=行内字段名），rows 每行单元格仅传标量值',
     parameters: showTableArgsSchema,
     kind: 'read',
-    execute: async (_ctx, args) =>
-      `已渲染表格${args.title ? `「${args.title}」` : ''}（${args.columns.length} 列 × ${args.rows.length} 行，用户可在消息流中查看）。`,
+    execute: (_ctx, args) =>
+      Promise.resolve(
+        `已渲染表格${args.title ? `「${args.title}」` : ''}（${args.columns.length} 列 × ${args.rows.length} 行，用户可在消息流中查看）。`,
+      ),
   };
   const summary: ToolDefinition<z.infer<typeof showSummaryArgsSchema>> = {
     name: 'show_summary',
@@ -92,8 +94,10 @@ export function makeDisplayTools(): ToolDefinition[] {
       '在消息流渲染摘要卡（键值指标清单）。工作流聚合结果（总计/笔数/分类占比等）用本工具呈现：每项 label+value，补充说明放 hint',
     parameters: showSummaryArgsSchema,
     kind: 'read',
-    execute: async (_ctx, args) =>
-      `已渲染摘要${args.title ? `「${args.title}」` : ''}（${args.items.length} 项指标，用户可在消息流中查看）。`,
+    execute: (_ctx, args) =>
+      Promise.resolve(
+        `已渲染摘要${args.title ? `「${args.title}」` : ''}（${args.items.length} 项指标，用户可在消息流中查看）。`,
+      ),
   };
   const chart: ToolDefinition<z.infer<typeof showChartArgsSchema>> = {
     name: 'show_chart',
@@ -101,8 +105,10 @@ export function makeDisplayTools(): ToolDefinition[] {
       '在消息流渲染图表卡。line 表趋势（月度走势等随序变化）、bar 表量级对比（分类金额等）；工作流聚合出的趋势/对比数据用本工具呈现，labels 为横轴标签、每个系列 values 与 labels 等长',
     parameters: showChartArgsSchema,
     kind: 'read',
-    execute: async (_ctx, args) =>
-      `已渲染${args.chartType === 'line' ? '折线' : '柱状'}图${args.title ? `「${args.title}」` : ''}（${args.series.length} 个系列 × ${args.labels.length} 个刻度，用户可在消息流中查看）。`,
+    execute: (_ctx, args) =>
+      Promise.resolve(
+        `已渲染${args.chartType === 'line' ? '折线' : '柱状'}图${args.title ? `「${args.title}」` : ''}（${args.series.length} 个系列 × ${args.labels.length} 个刻度，用户可在消息流中查看）。`,
+      ),
   };
   return [table, summary, chart];
 }

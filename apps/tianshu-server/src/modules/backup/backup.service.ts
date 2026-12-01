@@ -87,6 +87,11 @@ export class BackupService {
 
   /** 建档：uuid 服务端生成恒新档，客户端仅持返回 id 引用（同设备断点
    *  续传=同 meta 再 create 新 id，旧 uploading 档由保留策略/手动清） */
+  // async 纯 Promise 包装（无 await，体全同步）：删 async = 校验面
+  // BusinessException 改同步抛——rejection 语义被 jest .rejects（backup.spec
+  // :117/:141/:182/:227 族）与 Nest 异常过滤器钉死，require-await 豁免即
+  // 调用面纪律代价（checkpoint-store :177 同款备案）
+  // eslint-disable-next-line @typescript-eslint/require-await
   async create(
     req: BackupCreateRequest,
     identity: BackupIdentity,
@@ -123,6 +128,9 @@ export class BackupService {
     return { id };
   }
 
+  // async 纯 Promise 包装（同 create 备案：删 async = 同步抛，.rejects
+  // 断言族炸——backup.spec :117/:141/:282/:295/:316/:340/:366）
+  // eslint-disable-next-line @typescript-eslint/require-await
   async putChunk(
     req: BackupChunkRequest,
     identity: BackupIdentity,
@@ -188,7 +196,10 @@ export class BackupService {
     return { fileSize: ready.fileSize, sha256: ready.sha256 };
   }
 
-  async list(identity: BackupIdentity): Promise<BackupListResult> {
+  /** 删 async（require-await 真修）——体全同步、Promise.resolve 收口：
+   *  Promise 返回面保留故 await/.resolves 消费面零变化（无 IO 异步面且
+   *  不外抛，坏 meta 跳过） */
+  list(identity: BackupIdentity): Promise<BackupListResult> {
     const root = resolveBackupRoot(this.dataRoot);
     const ids = existsSync(root)
       ? readdirSync(root).filter((d) => existsSync(this.metaPath(d)))
@@ -212,7 +223,7 @@ export class BackupService {
       identity.kind === 'client'
         ? { kind: 'client', clientId: identity.clientId }
         : { kind: 'admin' };
-    return { backups, viewer };
+    return Promise.resolve({ backups, viewer });
   }
 
   async download(
@@ -240,6 +251,9 @@ export class BackupService {
     };
   }
 
+  // async 纯 Promise 包装（同 create 备案：删 async = 同步抛，.rejects
+  // 断言族炸——backup.spec :227/:470/:471）
+  // eslint-disable-next-line @typescript-eslint/require-await
   async remove(
     id: string,
     identity: BackupIdentity,

@@ -89,4 +89,7 @@ async function bootstrap() {
   process.once('SIGINT', () => void shutdown('SIGINT'));
   process.once('SIGBREAK', () => void shutdown('SIGBREAK'));
 }
-bootstrap();
+// void 意图标注（no-floating-promises 清偿）：顶层 CJS 入口不可 await，
+// 原 bootstrap() 同样不 await——运行时语义零变化（主应用 main.ts :219
+// 同款形态）
+void bootstrap();

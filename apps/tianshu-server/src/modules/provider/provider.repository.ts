@@ -310,7 +310,14 @@ export class ProviderRepository {
         };
       }
       const body = (await res.json()) as {
-        data?: Array<Record<string, unknown>>;
+        // id/name 线格式原语面声明（OpenAI 兼容 /models 契约；余键走索引
+        // 签名）——String() 类型面收窄，运行时语义零变化
+        data?: Array<
+          {
+            id?: string | number | boolean | null;
+            name?: string | number | boolean | null;
+          } & Record<string, unknown>
+        >;
         models?: Array<{ name: string; model?: string }>;
       };
       const remote: Array<{

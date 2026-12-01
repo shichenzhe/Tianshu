@@ -50,13 +50,20 @@ import { LibraryService } from './library.service';
       ) =>
         new LibraryService(repo, {
           db: prisma,
-          onSkip: (reason, detail) =>
+          onSkip: (reason, detail) => {
+            // 对象面 JSON 序列化；余面（实况恒 undefined——core skip 缺省）
+            // String() 原语义保留：单跳原语收窄仅类型面，运行时零变化
+            if (typeof detail === 'object') {
+              logFactory.create('LibraryVectorize').warn(reason, {
+                detail: JSON.stringify(detail),
+              });
+              return;
+            }
+            const primitive = detail as string | number | boolean | undefined;
             logFactory.create('LibraryVectorize').warn(reason, {
-              detail:
-                typeof detail === 'object'
-                  ? JSON.stringify(detail)
-                  : String(detail),
-            }),
+              detail: String(primitive),
+            });
+          },
         }),
       inject: [LibraryDiskRepository, PrismaService, LoggerFactory],
     },

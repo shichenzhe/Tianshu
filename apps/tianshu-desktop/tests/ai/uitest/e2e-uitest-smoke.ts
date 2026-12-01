@@ -77,7 +77,8 @@
  *
  * chromium 二进制：真 resolveChromiumBinary 接线（browsers.json 经
  * createRequire resolve playwright-core/package.json 拼 browsers.json 取
- * revision → CDN 真下载解压 → INSTALLATION_COMPLETE 标记后 cached）。
+ * revision+browserVersion 双参（CFT URL 构造两段都在 browsers.json）→
+ * CDN 真下载解压 → INSTALLATION_COMPLETE 标记后 cached）。
  * 安装目录固定 os.tmpdir()/tianshu-uitest-e2e-chromium——重跑命中 cached
  * 且不污染数据根；路径 D 的 replayCase 浏览器定位（uitestBrowserDir 数据
  * 树）经 junction 复用同一缓存目录，免二次下载。source 三态（downloaded/
@@ -185,6 +186,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     String(import.meta.resolve("pixelmatch")),
   );
   const pngjsUrl = JSON.stringify(String(import.meta.resolve("pngjs")));
+  const protocolUrl = JSON.stringify(
+    String(import.meta.resolve("@tianshu/protocol")),
+  );
   const copyCoreFile = (
     rel: string,
     rewrites: Array<[string, string]>,
@@ -222,6 +226,34 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     ['from "date-fns"', `from ${dateFnsUrl}`],
     ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
   ]);
+  // —— 校准/模型目录家族（校准持久化批起 automation-runner/calibration-
+  // store 采样点把 token-count/model-catalog 家族拖入 bare import 面；
+  // token-count 的 js-tiktoken 为动态懒加载，路径 D 零 LLM 不触发）——
+  copyCoreFile("token-estimate.ts", []);
+  copyCoreFile("param-merge.ts", []);
+  copyCoreFile("model-catalog.ts", [
+    ['from "./param-merge"', 'from "./param-merge.ts"'],
+  ]);
+  copyCoreFile("token-count.ts", [
+    ['from "./token-estimate"', 'from "./token-estimate.ts"'],
+  ]);
+  copyCoreFile("tool-output-trim.ts", [
+    ['from "./blocks"', 'from "./blocks.ts"'],
+    ['from "./token-count"', 'from "./token-count.ts"'],
+  ]);
+  copyCoreFile("history-truncate.ts", [
+    ['from "./blocks"', 'from "./blocks.ts"'],
+    ['from "./token-count"', 'from "./token-count.ts"'],
+    ['from "./tool-output-trim"', 'from "./tool-output-trim.ts"'],
+    ['from "./token-estimate"', 'from "./token-estimate.ts"'],
+  ]);
+  // —— relay E2E 加密家族（uitest-ipc → server/connections → relay-
+  // transport/relay-ak 拖入；E2E wire 常量自协议包 re-export，拷贝件的
+  // bare 协议说明符经绝对 URL 改写保链）——
+  copyCoreFile("relay-credential.ts", []);
+  copyCoreFile("e2e-crypto.ts", [
+    ['from "@tianshu/protocol"', `from ${protocolUrl}`],
+  ]);
   // —— 路径 D 链所需 core 子路径模块（"@tianshu/core/<sub>" 单独映射）——
   copyCoreFile("graph-schema.ts", [['from "zod"', `from ${zodUrl}`]]);
   copyCoreFile("graph-inputs.ts", [
@@ -243,8 +275,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     path.join(hooksDir, "core-shim.mjs"),
     [
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + 路径",
-      "// D 链纯函数拷贝件）——绕开 src/index.ts 全量图（不拖 langchain 图",
-      "// 执行面，不依赖 dist 时序）",
+      "// D 链纯函数 + 校准/模型目录 + relay E2E 加密家族拷贝件）——绕开",
+      "// src/index.ts 全量图（不拖 langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
       'export * from "./aria.ts";',
@@ -258,6 +290,14 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./monitor-events.ts";',
       'export * from "./error-classify.ts";',
       'export * from "./schedule.ts";',
+      'export * from "./token-estimate.ts";',
+      'export * from "./param-merge.ts";',
+      'export * from "./model-catalog.ts";',
+      'export * from "./token-count.ts";',
+      'export * from "./tool-output-trim.ts";',
+      'export * from "./history-truncate.ts";',
+      'export * from "./relay-credential.ts";',
+      'export * from "./e2e-crypto.ts";',
       "",
     ].join("\n"),
   );
@@ -269,6 +309,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// shell（file-tools）/app（paths/prisma 数据根装配，userData 指向",
       "// TIANSHU_E2E_USER_DATA 隔离目录）/ipcMain（ipc-user 注册面，仅声明",
       "// 不触达）/BrowserWindow（uitest-ipc/change-bus 广播面，无窗静默）/",
+      "// dialog（uitest-ipc save 规格通道 import 面，取消形态兜底）/",
       "// Notification（runner 缺省通知闭包，路径 D 注入 mock 不真弹）/",
       "// safeStorage（master-key）；类型位值导入（IpcMainInvokeEvent 等）",
       "// node strip-types 不擦除非 import type 命名——给空类占位",
@@ -294,6 +335,12 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "  };",
       "})();",
       "export const BrowserWindow = { getAllWindows: () => [] };",
+      "export const dialog = {",
+      "  // 路径 D 起 uitest-ipc 图拉入（save 规格通道 import 面）；冒烟路径",
+      "  // 不触发真弹窗，stub 取消形态兜底",
+      "  showSaveDialog: async () => ({ canceled: true }),",
+      "  showOpenDialog: async () => ({ canceled: true }),",
+      "};",
       "export class Notification {",
       "  constructor(options) {",
       "    this.options = options ?? {};",
@@ -1390,19 +1437,29 @@ async function resolveChromium(): Promise<{
   const pkgPath = require.resolve("playwright-core/package.json");
   const browsersJson = JSON.parse(
     readFileSync(path.join(path.dirname(pkgPath), "browsers.json"), "utf8"),
-  ) as { browsers: Array<{ name: string; revision: string }> };
+  ) as {
+    browsers: Array<{
+      name: string;
+      revision: string;
+      browserVersion: string;
+    }>;
+  };
   const entry = browsersJson.browsers.find((b) => b.name === "chromium");
   if (!entry) fail("browsers.json", "缺 chromium 条目");
   const { resolveChromiumBinary } =
     await import("../../../electron/domains/ai/uitest/binary-resolver.ts");
   const startedAt = Date.now();
   const resolution = await resolveChromiumBinary({
-    browsersJson: { revision: entry.revision },
+    browsersJson: {
+      revision: entry.revision,
+      browserVersion: entry.browserVersion,
+    },
     platform: process.platform,
     installDir: CHROMIUM_CACHE_DIR,
     fetchImpl: async (url) => {
-      // 下载给足时间（10min；无网时较快失败 → channel 降级）
-      const resp = await fetch(url, { signal: AbortSignal.timeout(600_000) });
+      // 下载给足时间（30min——慢网直连实测 ~31KB/s 时 600s 只够半截包；
+      // 200MB 按 ≥110KB/s 预算；无网时较快失败 → channel 降级）
+      const resp = await fetch(url, { signal: AbortSignal.timeout(1_800_000) });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       return await resp.arrayBuffer();
     },
@@ -1417,6 +1474,34 @@ async function resolveChromium(): Promise<{
   );
   if (!resolution.executablePath && !resolution.channel) {
     fail("chromium 解析", "executablePath 与 channel 皆空");
+  }
+  // 证据钉（浏览器下载档批 Task 2）：downloaded/cached 档产物+标记真盘
+  // 断言（fail 即红非跳过）——downloaded 档 happy path 首跑实证 + 重跑
+  // cached 命中同守；channel 档（无网/下载失败降级 Edge）不适用，跳过
+  if (resolution.source !== "channel") {
+    const markerPath = path.join(
+      CHROMIUM_CACHE_DIR,
+      `chromium-${entry.revision}`,
+      "INSTALLATION_COMPLETE",
+    );
+    if (!resolution.executablePath) {
+      fail(
+        "chromium 产物证据",
+        `source=${resolution.source} 但 executablePath 为空`,
+      );
+    }
+    if (!existsSync(resolution.executablePath)) {
+      fail("chromium 产物证据", `可执行不存在：${resolution.executablePath}`);
+    }
+    if (!existsSync(markerPath)) {
+      fail(
+        "chromium 产物证据",
+        `INSTALLATION_COMPLETE 标记缺失：${markerPath}`,
+      );
+    }
+    log(
+      `chromium 产物实证（${resolution.source} 档）：exe=${resolution.executablePath} 标记=${markerPath}`,
+    );
   }
   return resolution;
 }

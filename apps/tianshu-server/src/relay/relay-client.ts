@@ -654,9 +654,8 @@ const AK_INVALID_401_REASONS = new Set(['disabled', 'expired', 'bad-secret']);
 /** 401 信封 → 粘滞凭证失效判定（data.reason ∈ 粘滞集；无 body/未知
  * reason → false 按瞬态） */
 function isAkInvalid401(payload: unknown): boolean {
-  const reason = (
-    payload as { data?: { reason?: unknown } } | null
-  )?.data?.reason;
+  const reason = (payload as { data?: { reason?: unknown } } | null)?.data
+    ?.reason;
   return typeof reason === 'string' && AK_INVALID_401_REASONS.has(reason);
 }
 
@@ -664,7 +663,9 @@ function isAkInvalid401(payload: unknown): boolean {
  * 不进退避重试（启动侧干净失败、续期侧断连不重连） */
 class AkCredentialInvalidError extends Error {
   constructor() {
-    super('AK 凭证失效（disabled/expired/bad-secret），relay 客户端未启动或已断开');
+    super(
+      'AK 凭证失效（disabled/expired/bad-secret），relay 客户端未启动或已断开',
+    );
   }
 }
 
@@ -684,9 +685,7 @@ function akRetryDelayMs(attempt: number): number {
  * 粘滞终局（告警日志单点在此发出）；not-found（库重建窗口/akId 漂移
  * 中间态）与 body 缺失/不可解析（代理质询、中间盒 401）按瞬态抛 Error
  * 退避；网络/超时/非 401 异常状态/信封畸形同样瞬态 */
-async function requestAccess(
-  config: RelayAkCredentials,
-): Promise<AkAccess> {
+async function requestAccess(config: RelayAkCredentials): Promise<AkAccess> {
   const authorization = `Basic ${Buffer.from(
     `${config.akId}:${config.akSecret}`,
   ).toString('base64')}`;
@@ -756,7 +755,10 @@ async function ensureAccess(): Promise<void> {
       if (error instanceof AkCredentialInvalidError) throw error;
       attempt += 1;
       const delay = akRetryDelayMs(attempt);
-      console.warn(`[relay-client] 换取 access 失败，${delay}ms 后重试:`, error);
+      console.warn(
+        `[relay-client] 换取 access 失败，${delay}ms 后重试:`,
+        error,
+      );
       await sleep(delay);
     }
   }

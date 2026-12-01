@@ -188,7 +188,12 @@ export function decideTick(
 export function pickRetryTaskIds(
   latestRunByTask: Map<
     number,
-    { status: string; attempt: number; finishedAt?: Date; error?: string | null }
+    {
+      status: string;
+      attempt: number;
+      finishedAt?: Date;
+      error?: string | null;
+    }
   >,
   now: Date,
   delayMs?: number,
@@ -578,10 +583,7 @@ export class AutomationScheduler
         run.triggerType === 'catchUp' &&
         run.startedAt >= this.processStartTime
       ) {
-        catchUpCounts.set(
-          run.taskId,
-          (catchUpCounts.get(run.taskId) ?? 0) + 1,
-        );
+        catchUpCounts.set(run.taskId, (catchUpCounts.get(run.taskId) ?? 0) + 1);
       }
     }
     return { latestByTask: latest, latestGraphRun, catchUpCounts };
@@ -592,7 +594,12 @@ export class AutomationScheduler
   private async scanRetries(
     latestRun: Map<
       number,
-      { status: string; attempt: number; finishedAt?: Date; error?: string | null }
+      {
+        status: string;
+        attempt: number;
+        finishedAt?: Date;
+        error?: string | null;
+      }
     >,
   ): Promise<void> {
     const retryIds = pickRetryTaskIds(latestRun, new Date());

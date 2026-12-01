@@ -167,7 +167,13 @@ export class BackupRegistry {
   /** 列表永不返回 tokenHash（敏感面收口，findClientByToken 内部专用） */
   async listClients(): Promise<BackupClientRecord[]> {
     const clients = await this.readClients();
-    return clients.map(({ tokenHash: _tokenHash, ...record }) => record);
+    // spread+delete 等价形态替代 rest-omit 占位绑定（no-unused-vars 清偿）
+    // ——运行时附加键 tokenHash 不出列表面（协议形状无此字段）
+    return clients.map((row) => {
+      const record = { ...row } as BackupClientRecord & { tokenHash?: string };
+      delete record.tokenHash;
+      return record;
+    });
   }
 
   async removeClient(clientId: string): Promise<{ removed: true }> {

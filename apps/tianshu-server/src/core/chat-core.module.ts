@@ -11,7 +11,6 @@
  */
 import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { join } from 'node:path';
 import { ensureTokenCounting } from '@tianshu/core';
 import { PrismaModule } from 'src/commons/database/prisma.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';

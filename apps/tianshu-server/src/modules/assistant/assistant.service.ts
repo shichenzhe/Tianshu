@@ -8,7 +8,6 @@ import {
   dedupeName,
   parseExpertJson,
   serializeExpert,
-  type ExpertRowLike,
 } from 'src/core/expert-io';
 
 /**

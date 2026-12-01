@@ -79,7 +79,7 @@ export function locateSkillRoot(
       .map((e) => e.slice(0, e.indexOf('/'))),
   );
   if (topDirs.size === 1) {
-    const only = [...topDirs][0]!;
+    const only = [...topDirs][0];
     if (hasSkillMd(`${only}/`)) {
       return { ok: true, root: only };
     }

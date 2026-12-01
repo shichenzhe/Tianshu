@@ -469,8 +469,7 @@ async function listFilesUnder(root: string): Promise<string[]> {
  *  兜底走 env 链（TIANSHU_DATA_ROOT > ~/.tianshu-server）——独立调用/测试面 */
 export function trashRootOf(ctx: ToolContext): string {
   return (
-    ctx.trashRoot ??
-    path.join(resolveDataRoot('~/.tianshu-server'), 'trash')
+    ctx.trashRoot ?? path.join(resolveDataRoot('~/.tianshu-server'), 'trash')
   );
 }
 
@@ -584,8 +583,7 @@ export const FILE_TOOLS: ToolDefinition[] = [
 
 /** 按名取内置文件工具 */
 export function makeFileTool(
-  name:
-    'read' | 'write' | 'ls' | 'grep' | 'rm',
+  name: 'read' | 'write' | 'ls' | 'grep' | 'rm',
 ): ToolDefinition<never> {
   const tool = FILE_TOOLS.find((t) => t.name === name);
   if (!tool) throw new Error(`未知文件工具: ${name}`);

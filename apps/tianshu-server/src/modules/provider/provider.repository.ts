@@ -335,8 +335,13 @@ export class ProviderRepository {
               ...pickContextWindow(m),
             }));
       registerCatalogOverlay(catalogOverlayFromRemoteModels(remote));
-      // wire 形状不扩（协议零变更）：contextWindow 仅进程内目录消费
-      const models = remote.map(({ contextWindow: _c, ...m }) => m);
+      // contextWindow 仅进程内目录消费（wire 形状不扩）——spread+delete
+      // 等价形态替代 rest-omit 占位绑定（no-unused-vars 清偿）
+      const models = remote.map((m) => {
+        const wire = { ...m };
+        delete wire.contextWindow;
+        return wire;
+      });
       return { success: true, message: '', models };
     } catch (e) {
       return {

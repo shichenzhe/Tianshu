@@ -260,11 +260,13 @@ export class WebhookService implements OnModuleInit, OnModuleDestroy {
       create: {
         type: WEBHOOK_OPTION_TYPE,
         name,
-        value: sealSecret('webhook.config', JSON.stringify(full)) ??
+        value:
+          sealSecret('webhook.config', JSON.stringify(full)) ??
           JSON.stringify(full),
       },
       update: {
-        value: sealSecret('webhook.config', JSON.stringify(full)) ??
+        value:
+          sealSecret('webhook.config', JSON.stringify(full)) ??
           JSON.stringify(full),
       },
     });

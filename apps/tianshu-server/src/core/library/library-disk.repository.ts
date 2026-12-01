@@ -93,8 +93,8 @@ function toClientItem(row: LibraryRowInput, libraryRoot: string): LibraryItem {
   const isFile = row.kind === 'file';
   return {
     id: row.id,
-    parentId: (row.parentId as number | null) ?? null,
-    name: row.name as string,
+    parentId: row.parentId ?? null,
+    name: row.name,
     kind: row.kind as 'folder' | 'file' | 'link',
     fileType: (row.fileType as string | null) ?? null,
     mimeType: (row.mimeType as string | null) ?? null,
@@ -108,7 +108,7 @@ function toClientItem(row: LibraryRowInput, libraryRoot: string): LibraryItem {
         : (row.lastViewedAt ?? null),
     location: [],
     storagePath: isFile
-      ? path.join(libraryRoot, String(row.id), row.name as string)
+      ? path.join(libraryRoot, String(row.id), row.name)
       : null,
     createdAt: (row.createdAt as Date).toISOString(),
     updatedAt: (row.updatedAt as Date).toISOString(),

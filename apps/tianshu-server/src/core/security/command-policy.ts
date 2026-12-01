@@ -15,7 +15,7 @@ export interface CmdRule {
   prefix: string[];
 }
 
-export type CommandDecision = "block" | "ask" | "allow" | "default";
+export type CommandDecision = 'block' | 'ask' | 'allow' | 'default';
 
 export interface CommandRules {
   programBlacklist: string[];
@@ -29,34 +29,34 @@ export interface CommandRules {
  * （-x/--long）与包装器自身的参数值（如 env 的 VAR=1）跳过。
  */
 const WRAPPERS = new Set([
-  "bash",
-  "sh",
-  "zsh",
-  "dash",
-  "ksh",
-  "env",
-  "nohup",
-  "time",
-  "xargs",
-  "setsid",
-  "stdbuf",
-  "exec",
-  "sudo",
-  "nice",
-  "command",
+  'bash',
+  'sh',
+  'zsh',
+  'dash',
+  'ksh',
+  'env',
+  'nohup',
+  'time',
+  'xargs',
+  'setsid',
+  'stdbuf',
+  'exec',
+  'sudo',
+  'nice',
+  'command',
 ]);
 
 /** 简化 shell 词法：按空白分割、剥离首尾成对引号、剔除空 token */
 export function tokenizeCommand(command: string): string[] {
   return command
     .split(/\s+/)
-    .map((raw) => raw.replace(/^["']+|["']+$/g, ""))
-    .filter((token) => token !== "");
+    .map((raw) => raw.replace(/^["']+|["']+$/g, ''))
+    .filter((token) => token !== '');
 }
 
 /** 路径基名：posix/win32 分隔符统一后取末段（"/usr/bin/rm" → "rm"） */
 export function programBasename(token: string): string {
-  const segments = token.replace(/\\/g, "/").split("/");
+  const segments = token.replace(/\\/g, '/').split('/');
   return segments[segments.length - 1] ?? token;
 }
 
@@ -69,7 +69,7 @@ export function programBasename(token: string): string {
 export function commandPositions(tokens: string[]): string[] {
   const positions: string[] = [];
   for (const token of tokens.slice(0, 8)) {
-    if (token.startsWith("-")) continue; // 选项
+    if (token.startsWith('-')) continue; // 选项
     const base = programBasename(token);
     if (positions.length > 0 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(token)) {
       continue; // env 的 VAR=value 赋值
@@ -95,13 +95,13 @@ export function decideCommand(
   rules: CommandRules,
 ): CommandDecision {
   const tokens = tokenizeCommand(command);
-  if (tokens.length === 0) return "default";
+  if (tokens.length === 0) return 'default';
   // 安全批 S4：黑名单比对全部命令位（包装器透传后的真身同样拦）
   const blacklist = new Set(rules.programBlacklist);
   if (commandPositions(tokens).some((base) => blacklist.has(base))) {
-    return "block";
+    return 'block';
   }
-  if (matchesPrefix(tokens, rules.cmdAsk)) return "ask";
-  if (matchesPrefix(tokens, rules.cmdAllow)) return "allow";
-  return "default";
+  if (matchesPrefix(tokens, rules.cmdAsk)) return 'ask';
+  if (matchesPrefix(tokens, rules.cmdAllow)) return 'allow';
+  return 'default';
 }

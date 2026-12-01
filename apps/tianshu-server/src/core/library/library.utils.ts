@@ -201,7 +201,10 @@ const FILE_TYPE_BY_EXT: Record<string, string> = {
   iso: 'archive',
 };
 
-export type LibraryFileType = keyof typeof FILE_TYPE_BY_EXT | 'other';
+/** FILE_TYPE_BY_EXT 为 Record<string, string>——keyof 已是 string，'other'
+ *  字面量在 union 中冗余（no-redundant-type-constituents 清偿，类型恒等
+ *  string）；'other' 仍是 classifyFileType 的运行时回落值 */
+export type LibraryFileType = keyof typeof FILE_TYPE_BY_EXT;
 
 /** 扩展名小写分类；未命中归 other */
 export function classifyFileType(fileName: string): string {

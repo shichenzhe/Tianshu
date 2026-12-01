@@ -31,8 +31,10 @@
  * - ⑥ server 执行全链（uitest 四期三线批 T6）：成员 A 建中心用例（真
  *   HTTP 目标步骤——本机 node:http 目标页，127.0.0.1 不在 SSRF 封锁清单）
  *   → scheduleCreate → scheduleRunNow → 轮询 runList 至终态 passed（dev
- *   态解析链真浏览器跑真 HTTP 目标；首次 chromium 下载耗时已裁接受，
- *   轮询窗沿用 harness 既有缺省 STREAM_TIMEOUT_MS）→ runGet 步骤齐（快照
+ *   态解析链真浏览器跑真 HTTP 目标；直连链首用下载耗时已裁接受，轮询
+ *   窗沿用 harness 既有缺省 STREAM_TIMEOUT_MS；直连链产物经运行级暂存
+ *   移交中继链 UITEST_BROWSER_PATH 复用——四期杂项收尾批 T4，每轮仅
+ *   直连链一次下载，跨轮首轮仍下载=数据根隔离不动）→ runGet 步骤齐（快照
  *   逐字 + 步骤行全 passed）→ runArtifact 图像可读（HTTP 200 + image/png
  *   + PNG 魔数，R94 白名单）→ caseRun 单跑 → runList 新行（manual 触发）
  *   ；未持有用例 scheduleRunNow → 批 error（全缺硬停：任务 error+
@@ -1561,7 +1563,9 @@ async function runTeamChains(
         `期望 {accepted:true}，实为 ${JSON.stringify(runNow6).slice(0, 200)}`,
       );
     }
-    // 轮询 runList 至终态（真浏览器墙钟——chromium 下载/启动/导航）
+    // 轮询 runList 至终态（真浏览器墙钟——直连链含首用下载、中继链 env
+    // 复用免下载，批墙钟写进断言明细供两链下载耗时对比取证）
+    const batchStart6 = Date.now();
     const batchRun = await waitForRunFinal(
       memberRequest,
       `${label} ⑥ 批 runList 轮询`,
@@ -1584,7 +1588,7 @@ async function runTeamChains(
     }
     pass(
       `${label} ⑥ 批跑至终态 passed`,
-      `runId=${batchRun.id.slice(0, 8)}… schedule 触发 3/3 步，automationRunId=${batchRun.automationRunId}（批关联）`,
+      `runId=${batchRun.id.slice(0, 8)}… schedule 触发 3/3 步，automationRunId=${batchRun.automationRunId}（批关联），批墙钟 ${((Date.now() - batchStart6) / 1000).toFixed(1)}s`,
     );
 
     // runGet 步骤齐：执行时步骤快照逐字 + 步骤结果行 0..2 升序全 passed
@@ -2471,9 +2475,89 @@ async function runSmokeFlow(
   }
 }
 
+// —— ⑥⑦ 浏览器产物链内复用（四期杂项收尾批 T4）：直连链 server supply
+//    首用下载落在数据根 uitest/browser 子树，runDirect 清场前整体 rename
+//    迁入运行级暂存目录（同卷元数据级快），扫描出可执行路径经 spawn env
+//    UITEST_BROWSER_PATH（supply 既有 env 优先档——resolver/supply 链零
+//    改动）移交中继链直用，每轮 E2E 从双下载收敛为单下载 ——
+
+/** chromium 可执行文件名优先序（supply EXECUTABLE_NAMES 同构直摘） */
+const CHROMIUM_EXECUTABLE_NAMES: readonly string[] = [
+  "chrome.exe",
+  "chrome",
+  "Chromium",
+  "chromium",
+];
+
+/** 暂存目录内已装 chromium 的可执行路径：递归扫描、名字精确匹配、文件
+ *  名优先序 + 同级路径字典序保确定性（supply collectExecutableCandidates
+ *  同构直摘）；无候选/目录不可读返回 null——中继链回落自身解析链 */
+function findChromiumExecutable(browserDir: string): string | null {
+  const hits: string[] = [];
+  const targets = new Set<string>(CHROMIUM_EXECUTABLE_NAMES);
+  const walk = (dir: string): void => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return; // 目录缺失/不可读按无候选计（supply 同语义）
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.isFile() && targets.has(entry.name)) hits.push(full);
+    }
+  };
+  walk(browserDir);
+  if (hits.length === 0) return null;
+  const priority = (p: string): number =>
+    CHROMIUM_EXECUTABLE_NAMES.indexOf(path.basename(p));
+  hits.sort((a, b) => priority(a) - priority(b) || a.localeCompare(b));
+  return hits[0];
+}
+
+/** uitest/browser 子树是否带 INSTALLATION_COMPLETE 标记（chromium-<rev>/
+ *  任一子目录有标记才算已装——supply cached 判定同源：半截解压残留不
+ *  外传，防坏目录被当中继链可用产物） */
+function hasInstallMarker(browserDir: string): boolean {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(browserDir, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  return entries.some(
+    (e) =>
+      e.isDirectory() &&
+      e.name.startsWith("chromium-") &&
+      fs.existsSync(path.join(browserDir, e.name, "INSTALLATION_COMPLETE")),
+  );
+}
+
+/** runDirect 清场前把直连链浏览器产物整体迁入运行级暂存；产物不在/
+ *  半截/迁移失败均回落（中继链照旧走 supply 解析链——行为等价改动前，
+ *  不冒复用失败为断言失败） */
+function stageBrowserForReuse(dataRoot: string, stageRoot: string): void {
+  const browserDir = path.join(dataRoot, "uitest", "browser");
+  if (!fs.existsSync(browserDir) || !hasInstallMarker(browserDir)) return;
+  try {
+    fs.renameSync(browserDir, path.join(stageRoot, "browser"));
+    log("直连链 chromium 产物已迁入暂存（待中继链 env 复用）");
+  } catch (e) {
+    log(
+      `直连链 chromium 产物暂存失败（中继链照旧走自身解析链）：${
+        e instanceof Error ? e.message : e
+      }`,
+    );
+  }
+}
+
 // —— 链路装配 ——
 
-async function runDirect(model: ModelChoice | null): Promise<void> {
+async function runDirect(
+  model: ModelChoice | null,
+  stageRoot: string,
+): Promise<void> {
   const label = "直连链路";
   const dataRoot = fs.mkdtempSync(
     path.join(os.tmpdir(), "tianshu-e2e-direct-"),
@@ -2545,11 +2629,17 @@ async function runDirect(model: ModelChoice | null): Promise<void> {
     control.current?.close();
     capture?.close();
     await stopChild(child);
+    // 产物链内复用：dataRoot 清场前先把 uitest/browser 子树迁入运行级
+    // 暂存（⑥ 首用下载仅此一次，中继链经 env 免下载）
+    stageBrowserForReuse(dataRoot, stageRoot);
     fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 }
 
-async function runRelay(model: ModelChoice | null): Promise<void> {
+async function runRelay(
+  model: ModelChoice | null,
+  browserPath: string | null,
+): Promise<void> {
   const label = "中继链路";
   const relayToken = `relay-e2e-${Date.now().toString(36)}`;
   let relayChild: ChildProcess | null = null;
@@ -2599,6 +2689,9 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
         TIANSHU_DB_URL: path.join(dataRoot, "database", "local.db"),
         TIANSHU_RELAY_URL: relayUrl,
         TIANSHU_RELAY_TOKEN: relayToken,
+        // ⑥⑦ 产物链内复用：supply env 优先档直用直连链下载产物（键缺席
+        // 时中继链照旧走 cached→downloaded→channel 解析链）
+        ...(browserPath ? { UITEST_BROWSER_PATH: browserPath } : {}),
       },
     );
     serverChild = server.child;
@@ -2607,6 +2700,11 @@ async function runRelay(model: ModelChoice | null): Promise<void> {
       `${label} 被控端握手`,
       `port=${info.port} instanceId=${info.instanceId}`,
     );
+    if (browserPath) {
+      log(
+        `${label} 注入 UITEST_BROWSER_PATH（⑥⑦ 免下载直用直连链产物）：${browserPath}`,
+      );
+    }
 
     // headless relay 客户端注册确认（connectionId = instanceId）
     const registeredLine = await Promise.race([
@@ -2690,19 +2788,39 @@ async function main(): Promise<number> {
     }
   }
 
+  // ⑥⑦ 浏览器产物链内复用（四期杂项收尾批 T4）：运行级暂存目录收直连链
+  // 下载产物，扫描出可执行路径后经 spawn env 传中继链直用——每轮 E2E
+  // 从双下载收敛为单下载（跨轮首轮仍下载：数据根隔离不动）
+  const stageRoot = fs.mkdtempSync(
+    path.join(os.tmpdir(), "tianshu-e2e-browser-"),
+  );
   try {
-    await runDirect(model);
-  } catch (e) {
-    console.error(`[e2e] 直连链路失败：${e instanceof Error ? e.message : e}`);
-  }
-  try {
-    await runRelay(model);
-  } catch (e) {
-    console.error(`[e2e] 中继链路失败：${e instanceof Error ? e.message : e}`);
-  }
+    try {
+      await runDirect(model, stageRoot);
+    } catch (e) {
+      console.error(
+        `[e2e] 直连链路失败：${e instanceof Error ? e.message : e}`,
+      );
+    }
+    const browserPath = findChromiumExecutable(path.join(stageRoot, "browser"));
+    log(
+      browserPath
+        ? `浏览器产物链内复用：中继链 spawn env UITEST_BROWSER_PATH 直用直连链产物——${browserPath}`
+        : "直连链无可移交浏览器产物（中继链照旧走 supply 解析链）",
+    );
+    try {
+      await runRelay(model, browserPath);
+    } catch (e) {
+      console.error(
+        `[e2e] 中继链路失败：${e instanceof Error ? e.message : e}`,
+      );
+    }
 
-  fs.rmSync(E2E_CONFIG, { force: true });
-  return printSummary() > 0 ? 1 : 0;
+    fs.rmSync(E2E_CONFIG, { force: true });
+    return printSummary() > 0 ? 1 : 0;
+  } finally {
+    fs.rmSync(stageRoot, { recursive: true, force: true });
+  }
 }
 
 main()

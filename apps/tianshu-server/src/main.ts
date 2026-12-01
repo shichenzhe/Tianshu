@@ -1,4 +1,3 @@
-/* eslint-disable */
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import {
@@ -20,7 +19,10 @@ import {
 import { TianshuConfig } from './commons/config/tianshu-config.entity';
 import { AppConfig } from './commons/config/app-config.entity';
 import { SwaggerConfig } from './commons/config/swagger-config.entity';
-import { jwtSecretSource } from './commons/config/env-secret';
+import {
+  jwtSecretSource,
+  JwtSecretConfigShape,
+} from './commons/config/env-secret';
 import {
   emitListenSecurityWarnings,
   emitNonLoopbackTlsWarning,
@@ -57,7 +59,9 @@ async function bootstrap() {
   // JWT 密钥缺配/仍为模板默认值时给出告警（spec §13 项 6：密钥外移 .env 的
   // JWT_SECRET）。source 非 env = 未走 .env（fallback 随机垫底或 yml 遗留值
   // 建议迁移）；占位符字面量用拼接构造，避免被 init 的全文替换波及本文件
-  const authConfig = configService.get<any>('auth');
+  // auth 段形状复用 JwtSecretConfigShape['auth']（applyJwtSecretEnv 密钥
+  // 挂载点段类型）——ConfigService.get 取段值，泛型对齐段形状
+  const authConfig = configService.get<JwtSecretConfigShape['auth']>('auth');
   const jwtSecretPlaceholder = '{{' + 'JWT_SECRET' + '}}';
   const jwtSecret = authConfig?.jwt?.secret;
   if (
@@ -157,9 +161,8 @@ async function bootstrap() {
       // 收敛：移动端已接 e2e，拒明文业务帧为默认姿态；E2E-T2）
       e2eMode: tianshuConfig.relay?.e2e ?? 'required',
     }).catch((error: unknown) => {
-        console.error('[relay-client] 启动失败（HTTP 面不受影响）:', error);
-      },
-    );
+      console.error('[relay-client] 启动失败（HTTP 面不受影响）:', error);
+    });
     // 信号收口统一在 gracefullShutdown（main 顶部已注册）：停 relay
     // 前置进关闭流程——先于 app.close()（relay 连接清理完再走 Nest
     // 生命周期与退出）
@@ -213,4 +216,4 @@ function gracefullShutdown(app: NestFastifyApplication) {
   // Windows 下的关闭信号
   process.once('SIGBREAK', () => void shutdown('SIGBREAK'));
 }
-bootstrap();
+void bootstrap();

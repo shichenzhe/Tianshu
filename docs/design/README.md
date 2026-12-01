@@ -61,6 +61,13 @@
 
 ### 📋 挂账（需单独立项或用户裁定）
 
+> **快照提示（2026-12-02 注）**：本节冻结于 2026-11-05 调研基线，其后演进以
+> `docs/superpowers/plans/2026-11-25-arch-iteration-roadmap.md` 台账为准（双账本以 roadmap 为权威）。
+> 已由 roadmap 后续批次落地：工作流 checkpointer/断点恢复 + HITL（批 2/3）、
+> sqlite-vec 真向量索引（批 1 B3）、成员受限 subagent（批 3 A2）、
+> 会话级 trace 下钻（批 6 C2）、重试/退避与统计 rollup（落地批当日收）。
+> 本节其余条目状态未复核，立项前先对照 roadmap 核销。
+
 **大工程类（建议独立 spec 立项）**：
 - 工作流 checkpointer/断点恢复 + HITL/interrupt（需审中心支撑）｜#3
 - sqlite-vec 真向量索引（双 ABI 链纳入 setup:native）｜#6

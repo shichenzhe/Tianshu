@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 天枢（Tianshu）——Electron + Prisma + TypeScript + React 跨平台桌面应用（北斗第一星，意为"核心枢纽"；基于 shu-electron-starter 脚手架模板）。
 
-**monorepo（三端 apps/* 对称）**：`apps/tianshu-desktop`（桌面端）/ `apps/tianshu-server`（NestJS 无头服务端）/ `apps/tianshu-mobile`（Expo/RN 移动控制端）三端对称布局——server 与 mobile 经 git subtree 并入（完整历史保留，`git log --graph` 可溯）；根目录为纯 workspace 壳（workspaces + overrides + allowScripts + postinstall + 委托脚本 + 工具链 devDeps），npm workspaces 管理（根 package.json `workspaces: ["apps/*", "packages/*"]`），三端共享 `packages/*` 协议与核心逻辑包。
+**monorepo（三端 apps/\* 对称）**：`apps/tianshu-desktop`（桌面端）/ `apps/tianshu-server`（NestJS 无头服务端）/ `apps/tianshu-mobile`（Expo/RN 移动控制端）三端对称布局——server 与 mobile 的 subtree 并入发生在 squash 前史（现仓库为单根历史 `53632244`，前史不可溯，勿按 `git log --graph` 索骥）；根目录为纯 workspace 壳（workspaces + overrides + allowScripts + postinstall + 委托脚本 + 工具链 devDeps），npm workspaces 管理（根 package.json `workspaces: ["apps/*", "packages/*"]`），三端共享 `packages/*` 协议与核心逻辑包。
 
 ## 开发命令
 

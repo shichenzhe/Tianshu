@@ -350,9 +350,9 @@
       "id": "automation-inline-tokens",
       "mirrorPath": "apps/tianshu-desktop/src-react/domains/ai/chat/lib/inline-tokens.ts",
       "serverPath": "src/modules/automation/inline-tokens.ts",
-      "baselineDiff": true,
-      "baselineLines": 14,
-      "note": "行内 token 解析（resolveAttachments 依赖闭包随行件，Ruling 9；纯函数零依赖，期望 diff 趋零）"
+      "baselineDiff": false,
+      "baselineLines": 0,
+      "note": "行内 token 解析（resolveAttachments 依赖闭包随行件，Ruling 9；纯函数零依赖）。2026-12-02 收编归零：CJK 批（2026-11-11 中文名 token）同步 server 侧，修复 automation 任务引用中文名文件/技能解析缺失；归一化零差异守护（漂移即警）"
     },
     {
       "id": "automation-resolve-attachments",

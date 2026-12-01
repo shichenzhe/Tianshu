@@ -266,5 +266,6 @@
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |
 | P3 | file-policy 混合分隔符硬化：os.homedir 等用户路径 Windows 混合分隔符可绕过 blocklist 匹配（先归一化再匹配——潜在安全硬化面，非现行缺陷实证） | unsafe 类型化批 T3 review [Info] | 安全硬化批次顺带 |
 | P3 | @BasicAuth basic 策略 operator.id/name 运行时 undefined 缺口休眠披露——条件限定（auth.defaultStrategy=jwt 休眠前提，auth-config.entity.ts:56 实证）未落耐久层（在码注释+roadmap 零记载），下次触碰 auth 面时在码补注一行 | unsafe 批 final review [Minor] | 下次触碰 auth 面顺带 |
+| P3 | relay-admin 5 套件 test 类型化批（批 16）CI 首跑核验——本机 config.yml 缺失 import 期基线失败零运行时验证（变更面 runtime 恒等+mock 零变更+team 同 pattern 220 绿三支论证成立，CI 为指定验证器）；首跑红即回头修 | test 类型化批 final review [Minor] | 下次 CI 首跑 |
 | P3 | C4 tools 路由 UI 提示（批 5）/ Langfuse 双格式导出、OTel collector 直推与实时上报、chat 面会话 span、mobile 全轮行 duplicate-key 适配（批 6）——各自触发条件见原条目 | 批 5/6 | 各自诉求出现时 |
 | P3 | B2/B4 及 A1/A2 各 M 级散项与备案：成员循环分层重开（三触发条件）、真实 provider cache_read 直连补验、流式 usage 增量形态探针、openai-compatible opt-in 开关、member-loop 直调点 cacheControl、F-3~F-6/NF-6/NF-11/M-4 等备案 minors | 批 2-6 | 近距离批次顺路消化 |

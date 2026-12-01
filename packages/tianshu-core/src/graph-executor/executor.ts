@@ -629,6 +629,24 @@ function degradeResumeInputs(
   return result.inputs;
 }
 
+/** 全新执行入口归一（automation/webhook 通道修复，与通道层归一同源
+ *  normalizeGraphInputs）：非必填缺值 default 填充、required 缺失抛
+ *  inputs_invalid（runGraphToResult catch 收尾 failed run，结构化可读
+ *  报错取代模板渲染期「模板变量未定义」）；空声明直通语义不变 */
+function normalizeFreshInputs(
+  json: GraphJson,
+  raw: Record<string, GraphInputValue>,
+): Record<string, GraphInputValue> {
+  const result = normalizeGraphInputs(parseInputSchema(json.inputSchema), raw);
+  if (!result.ok) {
+    throw new GraphRunFailure(
+      "inputs_invalid",
+      `输入参数无效: ${result.issues.map((issue) => issue.message).join("; ")}`,
+    );
+  }
+  return result.inputs;
+}
+
 /** 断点续跑目标 graphJson（A1 批 Task 3，通道层消费）：run 行快照可解
  * （validateGraph 过）即用快照——checkpoint 状态由快照结构产生，图改后
  * 按现行版本续跑会结构错位；截断坏 JSON（>64KB snapshot 裸截断）/校验
@@ -729,13 +747,21 @@ async function runGraph(
   if (resumeThreadId !== null && resume) {
     ctx.trace.push(...resume.inheritedTrace);
   }
-  // 降级全新执行的输入归一（review I-1）：仅 resume 降级分支做 default/
-  // 类型归一（非 resume 全新路径行为零变化——通道各自负责）；required
-  // 缺失在此抛 resume_inputs_invalid（下方 catch 兜底收尾 failed run 行）
+  // 全新执行入口统一归一（automation/webhook 通道修复）：按图 inputSchema
+  // 做 default 填充 + required 校验 + 类型归一。归一职责此前按「通道各自
+  // 负责」裁定分散——runTest/run_workflow 通道在通道层归一，automation
+  // （inputs 恒 {}）与 webhook（body 直通）漏归一：非必填变量的 default
+  // 不填充，模板渲染期炸「模板变量未定义」（default 形同虚设）。此处
+  // 兜底归一对已归一通道幂等（值类型正确二次归一同值，未声明键首次已
+  // 丢弃）；required 缺失抛 inputs_invalid（runGraphToResult catch 兜底
+  // 收尾 failed run 行，错误可读）。重入路径不归一——invokeInput 为
+  // Command/null，params.inputs 不消费（输入事实源在 checkpoint 态）
   const degrade = resume !== null && resumeThreadId === null;
   const invokeInputs = degrade
     ? degradeResumeInputs(json, params.inputs)
-    : params.inputs;
+    : resumeThreadId === null
+      ? normalizeFreshInputs(json, params.inputs)
+      : params.inputs;
   const handlers = Object.fromEntries(
     json.nodes.map((node) => {
       const inner = makeNodeHandler(node, ctx);

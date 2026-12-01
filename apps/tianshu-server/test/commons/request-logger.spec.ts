@@ -17,6 +17,24 @@ interface CapturedLog {
   message: string;
 }
 
+/** 请求行日志回解形状（拦截器 JSON.stringify 产物，仅标注断言面所触字段） */
+interface RequestLogLine<B = Record<string, unknown>> {
+  url: string;
+  queryParams: Record<string, unknown>;
+  headers: Record<string, unknown>;
+  body: B;
+}
+
+/** 响应行日志回解形状：response 为 sanitize 后 JSON 字符串（超长截断 4096） */
+interface ResponseLogLine {
+  response: unknown;
+}
+
+/** 响应体回解形状：断言面只触 data 载荷（包裹 code/success/message 不入断言） */
+interface ResponseBody<D> {
+  data: D;
+}
+
 function buildInterceptor() {
   const logs: CapturedLog[] = [];
   const fakeLogger = {
@@ -43,11 +61,18 @@ function buildContext(
   } as unknown as ExecutionContext;
 }
 
-/** 跑一轮拦截：返回 {请求行 JSON, 响应行 JSON, 响应体对象}（各取首条 info） */
-async function runOnce(
+/** 跑一轮拦截：返回 {请求行 JSON, 响应行 JSON, 响应体对象}（各取首条 info）。
+ *  JSON.parse any 链在解析咽喉点单跳收窄（日志行形状由拦截器序列化逻辑决定，
+ *  断言面字段逐一入注解——形状漂移由下游 expect red 兜底）；D=响应体 data
+ *  载荷形状、B=请求体形状，需字段访问处传入，默认 unknown/Record。 */
+async function runOnce<D = unknown, B = Record<string, unknown>>(
   request: Partial<FastifyRequest>,
   responseData: unknown,
-) {
+): Promise<{
+  requestLog: RequestLogLine<B>;
+  responseLog: ResponseLogLine;
+  responseBody: ResponseBody<D> | undefined;
+}> {
   const { interceptor, logs } = buildInterceptor();
   await firstValueFrom(
     interceptor.intercept(buildContext(request), {
@@ -56,15 +81,15 @@ async function runOnce(
   );
   const requestLog = JSON.parse(
     logs.find((l) => l.message.includes('url'))!.message,
-  );
+  ) as RequestLogLine<B>;
   const responseLog = JSON.parse(
     logs.filter((l) => l.message.includes('response'))[0].message,
-  );
+  ) as ResponseLogLine;
   // response 字段为 sanitize 后的 JSON 字符串（未截断时可回解）
   const responseBody =
     typeof responseLog.response === 'string' &&
     responseLog.response.length < 4096
-      ? JSON.parse(responseLog.response)
+      ? (JSON.parse(responseLog.response) as ResponseBody<D>)
       : undefined;
   return { requestLog, responseLog, responseBody };
 }
@@ -118,7 +143,10 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
   });
 
   it('响应体 provider/query 形状：records[].apiKey 递归打码，非敏感字段保留', async () => {
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      records: { apiKey: string | null; name: string }[];
+      total: number;
+    }>(
       { method: 'POST', url: '/provider/query', headers: {} },
       {
         code: '2000',
@@ -141,7 +169,9 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
   });
 
   it('响应体嵌套（data.records 一层）与 accessToken/refreshToken 键打码', async () => {
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      nested: { keep: string };
+    }>(
       { method: 'POST', url: '/auth/login', headers: {} },
       {
         data: {
@@ -161,7 +191,10 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
     // backup/claim 响应经 ResponseInterceptor 包装后 tap 侧看到的形状——
     // clientToken 为长期设备凭据（spec 2026-10-28「明文仅 claim 回显一次」
     // 不变量：日志面也不得落盘）
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      clientId: string;
+      clientToken: string;
+    }>(
       { method: 'POST', url: '/backup/claim', headers: {} },
       {
         code: '2000',
@@ -180,7 +213,10 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
     // 仅签发/轮换回显一次」不变量：按日轮转日志面同样不得落盘，
     // clientToken 2026-10-28 批同款镜像）
     const plain = 'a'.repeat(64);
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      akId: string;
+      akSecret: string;
+    }>(
       { method: 'POST', url: '/relay-admin/aks', headers: {} },
       {
         code: '2000',
@@ -200,7 +236,11 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
     // 看到的形状——accessToken 为 30d access JWT（spec §5.3），凭证不落
     // 按日轮转日志（脱敏键白名单小写比较，'accesstoken' 覆盖 camelCase 键）
     const plain = 'eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.cGF5bG9hZA.signature';
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      accessToken: string;
+      expiresAt: number;
+      maxAgeSec: number;
+    }>(
       { method: 'POST', url: '/relay-admin/token', headers: {} },
       {
         code: '2000',
@@ -219,7 +259,10 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
   });
 
   it('请求体 apiKey 打码（provider/save upsert 携带明文密钥）', async () => {
-    const { requestLog } = await runOnce(
+    const { requestLog } = await runOnce<
+      unknown,
+      { providers: { apiKey: string; baseUrl: string }[] }
+    >(
       {
         method: 'POST',
         url: '/provider/save',
@@ -263,7 +306,9 @@ describe('RequestLoggerInterceptor 凭据脱敏', () => {
     expect(requestLog.body.username).toBe('admin');
 
     // user query 响应 records[].passwordHash（bcrypt 摘要）
-    const { responseLog, responseBody } = await runOnce(
+    const { responseLog, responseBody } = await runOnce<{
+      records: { passwordHash: string; username: string }[];
+    }>(
       { method: 'POST', url: '/user/query', headers: {} },
       {
         data: {

@@ -299,12 +299,12 @@ describe('library 检索链（PL-2）', () => {
       const wheres: { name?: unknown }[] = [];
       const stub: LibraryPrismaLike = {
         libraryItem: {
-          findMany: jest.fn(async (args) => {
+          findMany: jest.fn((args) => {
             wheres.push(args.where);
-            return [] as LibraryItemRow[];
+            return Promise.resolve([] as LibraryItemRow[]);
           }),
           // search 面不触 findFirst（getById 才用）——接口要求在场即可
-          findFirst: jest.fn(async () => null),
+          findFirst: jest.fn(() => Promise.resolve(null)),
         },
       };
       try {

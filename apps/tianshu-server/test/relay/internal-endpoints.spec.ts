@@ -29,7 +29,7 @@ jest.setTimeout(15_000);
 class FakeSocket {
   sent: string[] = [];
   closeCode: number | undefined;
-  send(data: string, cb?: (err?: Error) => void): void {
+  send(data: string): void {
     this.sent.push(data);
   }
   close(code?: number): void {

@@ -23,7 +23,6 @@ import {
 } from 'src/modules/automation/automation-event-bus';
 import { executeTask } from 'src/modules/automation/automation-runner';
 import { inflight } from 'src/modules/automation/automation-inflight';
-import type { AutomationChangedPayload } from '@tianshu/protocol';
 
 const executeTaskMock = executeTask as jest.Mock;
 
@@ -116,8 +115,8 @@ describe('automation-event-bus publishAutomationEvent 行为', () => {
   let safetyCalls: unknown[];
 
   beforeEach(() => {
-    findMany = jest.fn(async () => [] as unknown[]);
-    runCreate = jest.fn(async () => ({ id: 1 }));
+    findMany = jest.fn(() => Promise.resolve([] as unknown[]));
+    runCreate = jest.fn(() => Promise.resolve({ id: 1 }));
     changed = jest.fn();
     safetyCalls = [];
     publish = createAutomationEventBus({

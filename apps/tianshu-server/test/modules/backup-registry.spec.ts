@@ -24,15 +24,20 @@ interface OptionUpsertArgs {
 const prismaStub = {
   option: {
     // where 兼收 prisma 复合键 type_name 与扁平形（upsert 同款复合键）
-    findUnique: jest.fn(async ({ where }: OptionFindArgs) => {
+    findUnique: jest.fn(({ where }: OptionFindArgs) => {
       const w = (where.type_name ?? where) as OptionKey;
       const v = optionRows.get(`${w.type}/${w.name}`);
-      return v === undefined ? null : { type: w.type, name: w.name, value: v };
+      return Promise.resolve(
+        v === undefined ? null : { type: w.type, name: w.name, value: v },
+      );
     }),
-    upsert: jest.fn(async ({ where, update, create }: OptionUpsertArgs) => {
+    upsert: jest.fn(({ where, update, create }: OptionUpsertArgs) => {
       const key = `${where.type_name.type}/${where.type_name.name}`;
       optionRows.set(key, (update ?? create).value);
-      return { type: where.type_name.type, name: where.type_name.name };
+      return Promise.resolve({
+        type: where.type_name.type,
+        name: where.type_name.name,
+      });
     }),
   },
 };

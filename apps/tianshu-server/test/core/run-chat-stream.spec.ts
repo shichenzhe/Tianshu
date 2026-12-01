@@ -450,15 +450,17 @@ function fakeGateBinder(
         name: def.name,
         description: def.description,
         schema: def.parameters,
-        func: async (
+        func: (
           _input: unknown,
           _runManager?: unknown,
           config?: RunnableConfig & { toolCall?: { id?: unknown } },
         ) => {
           const id = config?.toolCall?.id;
-          return onExecute(
-            typeof id === 'string' && id ? id : def.name,
-            opts.finalStates ?? new Map<string, ToolCallBlock['state']>(),
+          return Promise.resolve(
+            onExecute(
+              typeof id === 'string' && id ? id : def.name,
+              opts.finalStates ?? new Map<string, ToolCallBlock['state']>(),
+            ),
           );
         },
       });

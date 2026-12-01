@@ -113,7 +113,7 @@ describe('expert-io（A2 尾）', () => {
 
   it('dedupeName 命中递增至不冲突', async () => {
     const taken = new Set(['名', '名-2']);
-    const name = await dedupeName('名', async (c) => taken.has(c));
+    const name = await dedupeName('名', (c) => Promise.resolve(taken.has(c)));
     expect(name).toBe('名-3');
   });
 });

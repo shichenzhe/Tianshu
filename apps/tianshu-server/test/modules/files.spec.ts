@@ -11,7 +11,6 @@ import {
 import os from 'node:os';
 import path from 'node:path';
 import { FilesService } from 'src/modules/files/files.service';
-import { PrismaService } from 'src/commons/database/prisma.service';
 
 const prismaStub = {
   workspace: { findFirst: jest.fn() },

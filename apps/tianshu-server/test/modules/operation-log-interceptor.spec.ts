@@ -3,10 +3,7 @@ import { of, firstValueFrom } from 'rxjs';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { Reflector } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
-import {
-  OperationLogInterceptor,
-  SKIP_OPERATION_LOG,
-} from 'src/modules/operationlog/operation-log.interceptor';
+import { OperationLogInterceptor } from 'src/modules/operationlog/operation-log.interceptor';
 import { OperationLogService } from 'src/modules/operationlog/operation-log.service';
 import { OperationLog } from 'src/modules/operationlog/operation-log.entity';
 
@@ -30,9 +27,9 @@ function buildHarness(options?: {
 }) {
   const captured: CapturedLog[] = [];
   const service = {
-    create: async (entity: OperationLog) => {
+    create: (entity: OperationLog) => {
       captured.push({ entity });
-      return entity;
+      return Promise.resolve(entity);
     },
   } as unknown as OperationLogService;
   const reflector = {

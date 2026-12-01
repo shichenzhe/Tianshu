@@ -54,7 +54,7 @@ describe('graph.changed 事件与 enabled 写面（orchestration 路由化批）
     );
     expect(events).toEqual([{ graphId: created.id }]);
 
-    const updated = await graphs.updateGraph(
+    await graphs.updateGraph(
       created.id,
       { name: '事件图改', graphJson: validGraphJson, version: created.version },
       UID,

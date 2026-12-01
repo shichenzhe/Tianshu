@@ -9,12 +9,14 @@ import { ensureGraphRunNodeTable } from 'src/commons/database/ensure-graph-run-n
 
 const executeRawCalls: string[] = [];
 const db = {
-  $executeRawUnsafe: jest.fn(async (sql: string) => {
+  $executeRawUnsafe: jest.fn((sql: string): Promise<number> => {
     executeRawCalls.push(sql);
-    return 0;
+    return Promise.resolve(0);
   }),
   // 列探测桩：缺省空列集（= 无 round 旧库 → 补列分支必发）
-  $queryRawUnsafe: jest.fn(async () => [] as Array<{ name: string }>),
+  $queryRawUnsafe: jest.fn((): Promise<Array<{ name: string }>> =>
+    Promise.resolve([]),
+  ),
 };
 
 describe('ensureGraphRunNodeTable（存量库幂等补建）', () => {

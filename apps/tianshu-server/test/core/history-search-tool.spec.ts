@@ -43,15 +43,15 @@ function makeFakeDb(
   };
   const db: HistorySearchPrisma = {
     sessionRecord: {
-      findMany: async (args: unknown) => {
+      findMany: (args: unknown) => {
         calls.session = args;
-        return sessions;
+        return Promise.resolve(sessions);
       },
     },
     messageRecord: {
-      findMany: async (args: unknown) => {
+      findMany: (args: unknown) => {
         calls.message = args;
-        return messages;
+        return Promise.resolve(messages);
       },
     },
   };

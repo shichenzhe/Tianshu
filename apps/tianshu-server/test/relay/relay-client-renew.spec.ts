@@ -92,7 +92,7 @@ async function startFakeRelay(onConnect?: () => void): Promise<FakeRelay> {
     connections.push(conn);
     ws.on('message', (raw) => {
       try {
-        conn.frames.push(JSON.parse(String(raw)) as TestFrame);
+        conn.frames.push(JSON.parse((raw as Buffer).toString()) as TestFrame);
       } catch {
         /* 坏帧不记 */
       }
@@ -126,7 +126,8 @@ async function startFakeRelay(onConnect?: () => void): Promise<FakeRelay> {
 /** inject/get 最小 app 面（本 spec 不触业务派发——EventBus 订阅桩即可） */
 function fakeApp(): HeadlessRelayApp {
   return {
-    inject: async () => ({ statusCode: 200, json: () => null, body: null }),
+    inject: () =>
+      Promise.resolve({ statusCode: 200, json: () => null, body: null }),
     get: () => ({ subscribe: () => () => undefined }),
   };
 }
@@ -136,12 +137,13 @@ function tokenOk(accessToken: string, expiresAt: number): Response {
   return {
     status: 200,
     ok: true,
-    json: async () => ({
-      code: '2000',
-      success: true,
-      message: '成功',
-      data: { accessToken, expiresAt, maxAgeSec: MAX_AGE_SEC },
-    }),
+    json: () =>
+      Promise.resolve({
+        code: '2000',
+        success: true,
+        message: '成功',
+        data: { accessToken, expiresAt, maxAgeSec: MAX_AGE_SEC },
+      }),
   } as unknown as Response;
 }
 
@@ -150,12 +152,13 @@ function tokenUnauthorized(): Response {
   return {
     status: 401,
     ok: false,
-    json: async () => ({
-      code: '4010',
-      success: false,
-      data: { reason: 'disabled' },
-      message: 'AK 已被禁用（或所属用户已被禁用）',
-    }),
+    json: () =>
+      Promise.resolve({
+        code: '4010',
+        success: false,
+        data: { reason: 'disabled' },
+        message: 'AK 已被禁用（或所属用户已被禁用）',
+      }),
   } as unknown as Response;
 }
 
@@ -164,9 +167,7 @@ function tokenUnauthorizedBodyless(): Response {
   return {
     status: 401,
     ok: false,
-    json: async () => {
-      throw new SyntaxError('Unexpected end of JSON input');
-    },
+    json: () => Promise.reject(new SyntaxError('Unexpected end of JSON input')),
   } as unknown as Response;
 }
 
@@ -175,12 +176,13 @@ function tokenUnauthorizedReason(reason: string): Response {
   return {
     status: 401,
     ok: false,
-    json: async () => ({
-      code: '4010',
-      success: false,
-      data: { reason },
-      message: `stub reason: ${reason}`,
-    }),
+    json: () =>
+      Promise.resolve({
+        code: '4010',
+        success: false,
+        data: { reason },
+        message: `stub reason: ${reason}`,
+      }),
   } as unknown as Response;
 }
 

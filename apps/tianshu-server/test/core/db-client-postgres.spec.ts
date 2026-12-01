@@ -56,7 +56,7 @@ function pgParams(overrides: Partial<DbQueryParams> = {}): DbQueryParams {
 describe('runDatabaseQuery postgres 引擎', () => {
   let pg: PgMock;
   beforeEach(() => {
-    pg = require('pg') as PgMock;
+    pg = jest.requireMock<PgMock>('pg');
     pg.__connect.mockReset().mockResolvedValue(undefined);
     pg.__query
       .mockReset()

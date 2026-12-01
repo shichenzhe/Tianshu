@@ -568,9 +568,10 @@ describe('ProviderController (e2e)', () => {
       (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => ({
-          data: [{ id: 'gpt-x', name: 'GPT X' }, { id: 'gpt-y' }],
-        }),
+        json: () =>
+          Promise.resolve({
+            data: [{ id: 'gpt-x', name: 'GPT X' }, { id: 'gpt-y' }],
+          }),
       });
       const okBody = (
         await post('/provider/fetchModels', { providerId }).expect(200)
@@ -619,12 +620,13 @@ describe('ProviderController (e2e)', () => {
       (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => ({
-          data: [
-            { id: 'server-model-x', context_length: 777_777 },
-            { id: 'server-bare' },
-          ],
-        }),
+        json: () =>
+          Promise.resolve({
+            data: [
+              { id: 'server-model-x', context_length: 777_777 },
+              { id: 'server-bare' },
+            ],
+          }),
       });
       await post('/provider/fetchModels', { providerId }).expect(200);
       // 拉取成功 → 目录覆盖层可见（未收录 id 得真实窗口；裸 id 存在性条目）
@@ -661,7 +663,7 @@ describe('ProviderController (e2e)', () => {
       (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
         ok: true,
         status: 200,
-        json: async () => ({ data: [] }),
+        json: () => Promise.resolve({ data: [] }),
       });
       expect(
         (
@@ -673,7 +675,7 @@ describe('ProviderController (e2e)', () => {
       (global as { fetch: unknown }).fetch = jest.fn().mockResolvedValue({
         ok: false,
         status: 401,
-        json: async () => ({}),
+        json: () => Promise.resolve({}),
       });
       expect(
         (
@@ -684,7 +686,9 @@ describe('ProviderController (e2e)', () => {
     });
 
     it('归属外 providerId → 业务错 4040', async () => {
-      (await post('/provider/test', { providerId: 424242 }).expect(200)).body;
+      expect(
+        (await post('/provider/test', { providerId: 424242 }).expect(200)).body,
+      ).toBeDefined();
       const notFound = await post('/provider/fetchModels', {
         providerId: 424242,
       }).expect(200);

@@ -18,20 +18,26 @@ describe('resolveAutomationPermissions + toolPermission 查表（F3）', () => {
 
   it('注入查表：default 档按表判定（命中 true / 未命中 false），full 不受影响', async () => {
     const remembered = new Set(['run_workflow', 'create_workflow']);
-    const def = resolveAutomationPermissions('default', async (toolName) =>
-      remembered.has(toolName),
+    const def = resolveAutomationPermissions('default', (toolName) =>
+      Promise.resolve(remembered.has(toolName)),
     );
     await expect(def.isToolAllowed('run_workflow')).resolves.toBe(true);
     await expect(def.isToolAllowed('delete_file')).resolves.toBe(false);
     // full 档带查表也保持恒 true（完全访问语义不被记忆表收窄）
-    const full = resolveAutomationPermissions('full', async () => false);
+    const full = resolveAutomationPermissions('full', () =>
+      Promise.resolve(false),
+    );
     await expect(full.isToolAllowed('delete_file')).resolves.toBe(true);
   });
 
   it('requestApproval 恒按档位（full true / default false）不受查表影响', async () => {
-    const def = resolveAutomationPermissions('default', async () => true);
+    const def = resolveAutomationPermissions('default', () =>
+      Promise.resolve(true),
+    );
     await expect(def.requestApproval()).resolves.toBe(false);
-    const full = resolveAutomationPermissions('full', async () => true);
+    const full = resolveAutomationPermissions('full', () =>
+      Promise.resolve(true),
+    );
     await expect(full.requestApproval()).resolves.toBe(true);
   });
 });

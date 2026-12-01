@@ -38,9 +38,9 @@ function makeAgent(
     sessionId: 5,
     fullAccess: () => false,
     isToolAllowed: () => Promise.resolve(false),
-    requestApproval: async (id: string) => {
+    requestApproval: (id: string) => {
       approvals.push(id);
-      return true;
+      return Promise.resolve(true);
     },
     onSecurityEvent: (e) => events.push(e),
     // 危险工具前置门放行（本组用例验的是放行后的判定链）
@@ -58,7 +58,7 @@ const runCommandDef: ToolDefinition = {
   description: 'stub',
   parameters: {},
   kind: 'write',
-  execute: async () => 'ok',
+  execute: () => Promise.resolve('ok'),
 };
 
 /** AUTO_EXEMPT/网络域免审面验证的最小 write stub（name 由用例覆写） */
@@ -67,7 +67,7 @@ const writeDefBase: ToolDefinition = {
   description: 'stub',
   parameters: {},
   kind: 'write',
-  execute: async () => 'ok',
+  execute: () => Promise.resolve('ok'),
 };
 
 /** denied 终态 chunk 计数（autoDeny 断言用） */

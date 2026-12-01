@@ -284,7 +284,8 @@ describe('ChatRunnerService run', () => {
         images: ['../secrets/x.png'],
         onChunk: () => {},
       })
-      .catch((e: { code?: string }) => e.code ?? String(e));
+      // fallback 文本形态显式化（不进断言路径——code 分支由下行钉死）
+      .catch((e: { code?: string }) => e.code ?? JSON.stringify(e));
     expect(escape).toBe('FILES_IMAGE_PATH_INVALID');
   }, 15000);
 

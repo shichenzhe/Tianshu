@@ -99,7 +99,7 @@ import { VectorStoreError } from '../../src/core/graph/vector-store';
 jest.mock('pg', () => {
   const query = jest.fn();
   const release = jest.fn();
-  const connect = jest.fn(async () => ({ query, release }));
+  const connect = jest.fn(() => Promise.resolve({ query, release }));
   return {
     Pool: jest.fn(() => ({ query, connect, end: jest.fn() })),
     __query: query,
@@ -135,7 +135,7 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
   it('ensureSearchPg 顺序执行 DDL；扩展失败转 search_pg_no_vector_ext', async () => {
     const { ensureSearchPg, PG_DDL } =
       await import('../../src/core/graph/search-pg');
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset().mockResolvedValue({ rows: [] });
     process.env.SEARCH_DB_URL = 'postgres://u:p@h:5432/d';
     await ensureSearchPg();
@@ -148,7 +148,7 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('searchFtsPg：空词元短路不发查询；命中行 map FusedHit（rank 从 1）', async () => {
     const { searchFtsPg } = await import('../../src/core/graph/search-pg');
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset();
     expect(
       await searchFtsPg({
@@ -184,7 +184,7 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('searchFtsPg：词元全被 metachar 过滤后短路不发查询（to_tsquery 空串非法）', async () => {
     const { searchFtsPg } = await import('../../src/core/graph/search-pg');
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset();
     expect(
       await searchFtsPg({
@@ -200,11 +200,11 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
   it('upsertChunksPg：建库前置→先删后插、分词进 to_tsvector 参数、事务包裹', async () => {
     const { upsertChunksPg, PG_DDL } =
       await import('../../src/core/graph/search-pg');
-    const pg = require('pg') as {
+    const pg = jest.requireMock<{
       __query: jest.Mock<Promise<{ rows: unknown[] }>, [string, unknown[]?]>;
       __connect: jest.Mock;
       __release: jest.Mock<void, [unknown?]>;
-    };
+    }>('pg');
     // pool 与 client 共用同一 query 桩：DDL 与事务语句进同一调用日志，
     // 跨 pool/client 边界的执行顺序可断言（release 同理共用）
     pg.__query.mockReset();
@@ -239,11 +239,11 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
   it('upsertChunksPg：fresh-PG 首跑前置幂等建库——DDL 全部先于事务 BEGIN', async () => {
     const { upsertChunksPg, PG_DDL } =
       await import('../../src/core/graph/search-pg');
-    const pg = require('pg') as {
+    const pg = jest.requireMock<{
       __query: jest.Mock<Promise<{ rows: unknown[] }>, [string, unknown[]?]>;
       __connect: jest.Mock;
       __release: jest.Mock<void, [unknown?]>;
-    };
+    }>('pg');
     pg.__query.mockReset();
     pg.__connect
       .mockReset()
@@ -265,17 +265,19 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('upsertChunksPg：事务失败 ROLLBACK 后 release(err) 废弃坏连接', async () => {
     const { upsertChunksPg } = await import('../../src/core/graph/search-pg');
-    const pg = require('pg') as {
+    const pg = jest.requireMock<{
       __query: jest.Mock<Promise<{ rows: unknown[] }>, [string, unknown[]?]>;
       __connect: jest.Mock;
       __release: jest.Mock<void, [unknown?]>;
-    };
+    }>('pg');
     // INSERT 失败触发事务 catch；DDL/BEGIN/DELETE/ROLLBACK 走成功桩
-    pg.__query.mockReset().mockImplementation(async (sql: string) => {
+    pg.__query.mockReset().mockImplementation((sql: string) => {
       if (String(sql).includes('INSERT')) {
-        throw new Error('duplicate key value violates unique constraint');
+        return Promise.reject(
+          new Error('duplicate key value violates unique constraint'),
+        );
       }
-      return { rows: [] };
+      return Promise.resolve({ rows: [] });
     });
     pg.__release.mockReset();
     pg.__connect
@@ -300,11 +302,11 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('upsertChunksPg：成功路径 release 不带 err（连接回池复用）', async () => {
     const { upsertChunksPg } = await import('../../src/core/graph/search-pg');
-    const pg = require('pg') as {
+    const pg = jest.requireMock<{
       __query: jest.Mock<Promise<{ rows: unknown[] }>, [string, unknown[]?]>;
       __connect: jest.Mock;
       __release: jest.Mock<void, [unknown?]>;
-    };
+    }>('pg');
     pg.__query.mockReset().mockResolvedValue({ rows: [] });
     pg.__release.mockReset();
     pg.__connect
@@ -323,7 +325,7 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('upsertChunksPg：connect 失败转 search_pg_unavailable 人话错误', async () => {
     const { upsertChunksPg } = await import('../../src/core/graph/search-pg');
-    const { __connect } = require('pg') as { __connect: jest.Mock };
+    const { __connect } = jest.requireMock<{ __connect: jest.Mock }>('pg');
     __connect.mockReset().mockRejectedValue(
       Object.assign(new Error('connect ECONNREFUSED'), {
         code: 'ECONNREFUSED',
@@ -342,7 +344,7 @@ describe('PG 运行时（mock pg.Pool.query）', () => {
 
   it('连接失败转 search_pg_unavailable 人话错误', async () => {
     const { searchFtsPg } = await import('../../src/core/graph/search-pg');
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset().mockRejectedValue(
       Object.assign(new Error('connect ECONNREFUSED'), {
         code: 'ECONNREFUSED',
@@ -363,7 +365,7 @@ describe('vector-store 检索路由', () => {
 
   it('SEARCH_DB_URL 空：searchFts 走本地（不触 pg Pool）', async () => {
     delete process.env.SEARCH_DB_URL;
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockClear();
     // 本地路径依赖 graphExecutorRuntime——本用例仅断言未走 PG 分支：
     // 触发本地实现需 mock runtime，超出本任务面；用「未配置时 import 不炸 +
@@ -377,7 +379,7 @@ describe('vector-store 检索路由', () => {
   it('SEARCH_DB_URL 非空：searchFts 分派到 PG 实现', async () => {
     process.env.SEARCH_DB_URL = 'postgres://u:p@h:5432/d';
     jest.resetModules();
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset().mockResolvedValue({
       rows: [
         { id: 1, collection: 'c', source_name: 's', text: '原文', score: 0.5 },
@@ -397,11 +399,11 @@ describe('vector-store 检索路由', () => {
   it('SEARCH_DB_URL 非空：upsertChunks 分派到 PG 实现（本地 prisma 路径不触）', async () => {
     process.env.SEARCH_DB_URL = 'postgres://u:p@h:5432/d';
     jest.resetModules();
-    const pg = require('pg') as {
+    const pg = jest.requireMock<{
       __query: jest.Mock<Promise<{ rows: unknown[] }>, [string, unknown[]?]>;
       __connect: jest.Mock;
       __release: jest.Mock<void, [unknown?]>;
-    };
+    }>('pg');
     pg.__query.mockReset().mockResolvedValue({ rows: [] });
     pg.__release.mockReset();
     pg.__connect
@@ -429,7 +431,7 @@ describe('vector-store 检索路由', () => {
   it('SEARCH_DB_URL 非空：searchChunks 分派到 PG 实现（余弦距离查询）', async () => {
     process.env.SEARCH_DB_URL = 'postgres://u:p@h:5432/d';
     jest.resetModules();
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset().mockResolvedValue({
       rows: [
         { id: 5, collection: 'c', source_name: 's', text: '原文', score: 0.9 },
@@ -453,7 +455,7 @@ describe('vector-store 检索路由', () => {
   it('SEARCH_DB_URL 非空：countCollection 分派到 PG 实现（COUNT 查询）', async () => {
     process.env.SEARCH_DB_URL = 'postgres://u:p@h:5432/d';
     jest.resetModules();
-    const { __query } = require('pg') as { __query: jest.Mock };
+    const { __query } = jest.requireMock<{ __query: jest.Mock }>('pg');
     __query.mockReset().mockResolvedValue({ rows: [{ n: 7 }] });
     const { countCollection } =
       await import('../../src/core/graph/vector-store');

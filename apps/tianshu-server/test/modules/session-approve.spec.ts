@@ -30,16 +30,21 @@ describe('POST /session/approve (e2e)', () => {
       data: { id: 1, workspaceId: 1, userId: 1 },
     });
     approveStub = jest.fn(
-      async (
+      (
         _sessionId: number,
         toolCallId: string,
         approved: boolean,
         remember: boolean,
         toolName: string | null,
       ) =>
-        toolCallId === 'tc-x'
-          ? { hit: true, remembered: remember && approved && toolName != null }
-          : { hit: false, remembered: false },
+        Promise.resolve(
+          toolCallId === 'tc-x'
+            ? {
+                hit: true,
+                remembered: remember && approved && toolName != null,
+              }
+            : { hit: false, remembered: false },
+        ),
     );
     const built = await createTestApp(
       db.prisma,

@@ -18,7 +18,7 @@ const makeDef = (name: string): ToolDefinition => ({
   description: '快照化契约测试工具',
   parameters: { type: 'object' },
   kind: 'read',
-  execute: async () => 'ok',
+  execute: () => Promise.resolve('ok'),
 });
 
 /** 本套件注册过的全部工具名（server 注销按精确名） */

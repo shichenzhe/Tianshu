@@ -36,13 +36,16 @@ const TYPED_GRAPH = {
 };
 
 function makeDeps() {
-  const runGraph = jest.fn(
-    async (_dto: {
-      graphId: number;
-      inputs?: Record<string, string | number | boolean>;
-      workspaceId?: number;
-    }) => ({ runId: 33 }),
-  );
+  const runGraph = jest.fn<
+    Promise<{ runId: number }>,
+    [
+      {
+        graphId: number;
+        inputs?: Record<string, string | number | boolean>;
+        workspaceId?: number;
+      },
+    ]
+  >(() => Promise.resolve({ runId: 33 }));
   const rows: Array<Record<string, unknown>> = [
     {
       id: 1,
@@ -54,39 +57,47 @@ function makeDeps() {
   ];
   const prisma = {
     graphDefinition: {
-      create: jest.fn(async ({ data }: { data: { name: string } }) => ({
-        id: 9,
-        name: data.name,
-      })),
-      findMany: jest.fn(async () => rows),
-      findFirst: jest.fn(
-        async ({ where }: { where: { id: number } }) =>
+      create: jest.fn(({ data }: { data: { name: string } }) =>
+        Promise.resolve({ id: 9, name: data.name }),
+      ),
+      findMany: jest.fn(() => Promise.resolve(rows)),
+      findFirst: jest.fn(({ where }: { where: { id: number } }) =>
+        Promise.resolve(
           (rows as never[]).find(
             (row) => (row as { id: number }).id === where.id,
           ) ?? null,
+        ),
       ),
-      updateMany: jest.fn(async () => ({ count: 1 })),
+      updateMany: jest.fn(() => Promise.resolve({ count: 1 })),
     },
     automationRun: {
-      findFirst: jest.fn(async () => ({
-        id: 33,
-        status: 'success',
-        error: null,
-        graphTrace: JSON.stringify([
-          { id: 'insert', status: 'success', outputPreview: '{"affectedRows"' },
-        ]),
-        startedAt: new Date('2026-10-29T08:00:00Z'),
-        durationMs: 900,
-      })),
+      findFirst: jest.fn(() =>
+        Promise.resolve({
+          id: 33,
+          status: 'success',
+          error: null,
+          graphTrace: JSON.stringify([
+            {
+              id: 'insert',
+              status: 'success',
+              outputPreview: '{"affectedRows"',
+            },
+          ]),
+          startedAt: new Date('2026-10-29T08:00:00Z'),
+          durationMs: 900,
+        }),
+      ),
     },
     graphRunNode: {
-      findMany: jest.fn(async () => [
-        {
-          nodeId: 'insert',
-          status: 'success',
-          output: '{"affectedRows":1}',
-        },
-      ]),
+      findMany: jest.fn(() =>
+        Promise.resolve([
+          {
+            nodeId: 'insert',
+            status: 'success',
+            output: '{"affectedRows":1}',
+          },
+        ]),
+      ),
     },
   };
   return { prisma, runGraph, rows };

@@ -17,14 +17,14 @@ import type { EmbedTexts } from 'src/core/library/library-tools';
 function makeDb(model: { id: number } | null): LibraryVectorizePrisma {
   return {
     model: {
-      findFirst: async () => model,
+      findFirst: () => Promise.resolve(model),
     },
   };
 }
 
 /** 定长向量 fake embed（每 chunk [1, 0.5]） */
-const fakeEmbed: EmbedTexts = async (_modelId, texts) =>
-  texts.map(() => [1, 0.5]);
+const fakeEmbed: EmbedTexts = (_modelId, texts) =>
+  Promise.resolve(texts.map(() => [1, 0.5]));
 
 /** upsert spy（deps 注入面） */
 type UpsertParams = {
@@ -37,8 +37,9 @@ type UpsertParams = {
 function makeUpsertSpy() {
   const calls: UpsertParams[] = [];
   const deps: LibraryVectorizeDeps = {
-    upsert: async (params) => {
+    upsert: (params) => {
       calls.push(params);
+      return Promise.resolve();
     },
   };
   return { deps, calls };
@@ -134,9 +135,7 @@ describe('vectorizeLibraryContent 编排', () => {
     const out = await vectorizeLibraryContent(
       {
         db: makeDb({ id: 9 }),
-        embed: async () => {
-          throw new Error('boom');
-        },
+        embed: () => Promise.reject(new Error('boom')),
         onSkip: (r) => skips.push(r),
       },
       {
@@ -155,7 +154,7 @@ describe('vectorizeLibraryContent 编排', () => {
     const out = await vectorizeLibraryContent(
       {
         db: makeDb({ id: 9 }),
-        embed: async () => [[1]], // 单向量应对多块
+        embed: () => Promise.resolve([[1]]), // 单向量应对多块
         onSkip: (r) => skips.push(r),
       },
       {

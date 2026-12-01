@@ -19,8 +19,7 @@ const ctx = (authorization?: string, url = '/api/backup/list') => {
   } as unknown as ExecutionContext;
 };
 const identityOf = (c: ExecutionContext) =>
-  (c.switchToHttp().getRequest() as { backupIdentity?: unknown })
-    .backupIdentity;
+  c.switchToHttp().getRequest<{ backupIdentity?: unknown }>().backupIdentity;
 
 describe('BackupGuard 双身份', () => {
   const ORIG_BACKUP = process.env.TIANSHU_BACKUP_TOKEN;
@@ -84,7 +83,7 @@ describe('BackupGuard 双身份', () => {
       new BackupGuard(registryStub as never).canActivate(ctx(undefined)),
     ).rejects.toThrow(UnauthorizedException);
   });
-  it('claim 路径豁免（不设 identity——单要素一次性邀请码自鉴权，不持二层 token）', async () => {
+  it('claim 路径豁免（不设 identity——单要素一次性邀请码自鉴权，不持二层 token）', () => {
     registryStub.findClientByToken.mockResolvedValue(undefined);
     const c = ctx(undefined, '/api/backup/claim');
     expect(new BackupGuard(registryStub as never).canActivate(c)).toBe(true);

@@ -15,6 +15,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { spawnSync as nodeSpawnSync } from 'node:child_process';
 
 jest.mock('node:child_process', () => ({
   ...jest.requireActual<typeof import('node:child_process')>(
@@ -30,9 +31,7 @@ import {
   needsBaselineResolve,
 } from '../../src/commons/database/db-url';
 
-const spawnSync = (
-  require('node:child_process') as typeof import('node:child_process')
-).spawnSync as jest.Mock;
+const spawnSync = nodeSpawnSync as jest.Mock;
 const PG_URL = 'postgres://u:p@127.0.0.1:5432/d';
 /** spec 相对真仓根（apps/tianshu-server）——真 schema/CLI 落点断言用 */
 const ROOT = join(__dirname, '..', '..');
@@ -253,7 +252,9 @@ describe('ensureDatabase（sqlite 缺库自愈 → migrate deploy）', () => {
         stderr: 'Error: SQLite database error\nmalformed JSON',
       })
       .mockReturnValue(ok);
-    const fs = require('node:fs') as typeof import('node:fs');
+    // 真模块对象直取（requireActual=未 mock 的 node:fs 本体——spyOn 须与
+    // 被测源码访问的是同一模块对象，importStar 拷贝面不共享属性写入）
+    const fs = jest.requireActual<typeof import('node:fs')>('node:fs');
     const writeSpy = jest.spyOn(fs, 'writeFileSync');
     const cpSpy = jest.spyOn(fs, 'cpSync');
     try {

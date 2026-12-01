@@ -824,8 +824,9 @@ describe('SessionController (e2e)', () => {
           messageId: a2.id,
         }).expect(200);
         const updated = got.find(
-          (event) => event.type === 'session.updated',
-        ) as Extract<ServerEvent, { type: 'session.updated' }> | undefined;
+          (event): event is Extract<ServerEvent, { type: 'session.updated' }> =>
+            event.type === 'session.updated',
+        );
         expect(updated).toBeDefined();
         expect(updated?.payload.id).toBe(session.id);
         expect(updated?.payload.unreadCount).toBe(0);

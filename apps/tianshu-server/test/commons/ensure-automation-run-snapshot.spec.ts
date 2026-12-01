@@ -9,11 +9,13 @@ import { ensureAutomationRunGraphSnapshotColumn } from 'src/commons/database/ens
 const executeRawCalls: string[] = [];
 let columns: Array<{ name: string }>;
 const db = {
-  $executeRawUnsafe: jest.fn(async (sql: string) => {
+  $executeRawUnsafe: jest.fn((sql: string): Promise<number> => {
     executeRawCalls.push(sql);
-    return 0;
+    return Promise.resolve(0);
   }),
-  $queryRawUnsafe: jest.fn(async () => columns),
+  $queryRawUnsafe: jest.fn((): Promise<Array<{ name: string }>> =>
+    Promise.resolve(columns),
+  ),
 };
 
 describe('ensureAutomationRunGraphSnapshotColumn（存量库幂等补列）', () => {

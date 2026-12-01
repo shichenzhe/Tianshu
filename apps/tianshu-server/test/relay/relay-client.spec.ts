@@ -355,8 +355,9 @@ describe('shutdownAndExit（统一信号收口，main.ts gracefullShutdown 消�
   it('前置钩子先于 close → app.close() → process.exit(0)；close 异常也保证退出', async () => {
     const calls: string[] = [];
     const beforeClose = () => calls.push('before');
-    const close = jest.fn(async () => {
+    const close = jest.fn(() => {
       calls.push('close');
+      return Promise.resolve();
     });
     await shutdownAndExit({ close }, beforeClose);
     expect(close).toHaveBeenCalledTimes(1);

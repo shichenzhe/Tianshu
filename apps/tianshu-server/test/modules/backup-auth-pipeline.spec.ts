@@ -34,11 +34,6 @@ class JwtProbeModule {}
 
 /** option 表内存替身（registry 两账本 + service maxKeep 全走 findUnique/
  *  upsert；key=option.name，值=JSON 字符串） */
-interface OptionRow {
-  type: string;
-  name: string;
-  value: string;
-}
 const rows = new Map<string, string>();
 const prismaStub = {
   option: {

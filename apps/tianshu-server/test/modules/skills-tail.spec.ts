@@ -20,59 +20,62 @@ function makePrismaDouble() {
   const statRows: Array<Record<string, unknown>> = [];
   const prisma = {
     skillRecord: {
-      findFirst: jest.fn(
-        async (args: { where: { name: string } }) =>
+      findFirst: jest.fn((args: { where: { name: string } }) =>
+        Promise.resolve(
           skillRows.find((row) => row.name === args.where.name) ?? null,
+        ),
       ),
       upsert: jest.fn(
-        async (args: {
+        (args: {
           where: { name: string };
           create: Record<string, unknown>;
         }) => {
           const hit = skillRows.find((row) => row.name === args.where.name);
-          if (hit) return hit;
+          if (hit) return Promise.resolve(hit);
           const row = { id: skillRows.length + 1, ...args.create };
           skillRows.push(row);
-          return row;
+          return Promise.resolve(row);
         },
       ),
     },
     skillStat: {
-      create: jest.fn(async (args: { data: Record<string, unknown> }) => {
+      create: jest.fn((args: { data: Record<string, unknown> }) => {
         statRows.push({ id: statRows.length + 1, ...args.data });
-        return {};
+        return Promise.resolve({});
       }),
-      groupBy: jest.fn(async () =>
-        statRows.reduce(
-          (
-            groups: Array<{
-              __key: string;
-              name: unknown;
-              event: unknown;
-              _count: { _all: number };
-              _max: { createdAt: unknown };
-            }>,
-            row,
-          ) => {
-            const key = `${row.name}:${row.event}`;
-            const group = groups.find((g) => g.__key === key);
-            if (group) {
-              group._count._all += 1;
-              if ((row.createdAt as Date) > (group._max.createdAt as Date)) {
-                group._max.createdAt = row.createdAt;
+      groupBy: jest.fn(() =>
+        Promise.resolve(
+          statRows.reduce(
+            (
+              groups: Array<{
+                __key: string;
+                name: unknown;
+                event: unknown;
+                _count: { _all: number };
+                _max: { createdAt: unknown };
+              }>,
+              row,
+            ) => {
+              const key = `${String(row.name)}:${String(row.event)}`;
+              const group = groups.find((g) => g.__key === key);
+              if (group) {
+                group._count._all += 1;
+                if ((row.createdAt as Date) > (group._max.createdAt as Date)) {
+                  group._max.createdAt = row.createdAt;
+                }
+              } else {
+                groups.push({
+                  __key: key,
+                  name: row.name,
+                  event: row.event,
+                  _count: { _all: 1 },
+                  _max: { createdAt: row.createdAt },
+                });
               }
-            } else {
-              groups.push({
-                __key: key,
-                name: row.name,
-                event: row.event,
-                _count: { _all: 1 },
-                _max: { createdAt: row.createdAt },
-              });
-            }
-            return groups;
-          },
-          [],
+              return groups;
+            },
+            [],
+          ),
         ),
       ),
     },
@@ -137,7 +140,7 @@ describe('SkillsService.installUpload（A3 尾）', () => {
   });
 
   it('目录/记录已存在返回 conflict（不落盘不覆盖）', async () => {
-    const { prisma, skillRows, statRows } = makePrismaDouble();
+    const { prisma, statRows } = makePrismaDouble();
     const service = makeService(prisma);
     await service.installUpload({
       name: 'a.zip',

@@ -35,22 +35,30 @@ function makePrisma(
 ) {
   return {
     automationRun: {
-      findMany: jest.fn(
-        async (): Promise<RollupRunRow[]> => overrides.runs ?? [],
+      findMany: jest.fn((): Promise<RollupRunRow[]> =>
+        Promise.resolve(overrides.runs ?? []),
       ),
     },
     automationTask: {
-      findMany: jest.fn(async (): Promise<OwnerRow[]> => overrides.tasks ?? []),
+      findMany: jest.fn((): Promise<OwnerRow[]> =>
+        Promise.resolve(overrides.tasks ?? []),
+      ),
     },
     graphDefinition: {
-      findMany: jest.fn(
-        async (): Promise<OwnerRow[]> => overrides.graphs ?? [],
+      findMany: jest.fn((): Promise<OwnerRow[]> =>
+        Promise.resolve(overrides.graphs ?? []),
       ),
     },
     automationStat: {
-      findMany: jest.fn(async (): Promise<StatRow[]> => overrides.stats ?? []),
-      create: jest.fn(async (_args: StatCreateArgs) => ({})),
-      update: jest.fn(async (_args: StatUpdateArgs) => ({})),
+      findMany: jest.fn((): Promise<StatRow[]> =>
+        Promise.resolve(overrides.stats ?? []),
+      ),
+      create: jest.fn<Promise<unknown>, [StatCreateArgs]>(() =>
+        Promise.resolve({}),
+      ),
+      update: jest.fn<Promise<unknown>, [StatUpdateArgs]>(() =>
+        Promise.resolve({}),
+      ),
     },
   };
 }
@@ -139,10 +147,8 @@ describe('maybeRollupAutomationStats（server 副本）', () => {
     await maybeRollupAutomationStats(prisma);
     expect(prisma.automationRun.findMany).toHaveBeenCalledTimes(calls);
     const broken = makePrisma();
-    broken.automationRun.findMany = jest.fn(
-      async (): Promise<RollupRunRow[]> => {
-        throw new Error('db down');
-      },
+    broken.automationRun.findMany = jest.fn((): Promise<RollupRunRow[]> =>
+      Promise.reject(new Error('db down')),
     );
     await expect(maybeRollupAutomationStats(broken)).resolves.toBeUndefined();
     await expect(

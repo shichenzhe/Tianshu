@@ -76,15 +76,13 @@ function makePrismaDouble() {
   let nextId = 1;
   const prisma = {
     libraryItem: {
-      findMany: jest.fn(
-        async (args: { where?: Record<string, unknown> }) =>
-          rows.filter((row) => matches(row, args.where)) as Row[],
+      findMany: jest.fn((args: { where?: Record<string, unknown> }) =>
+        Promise.resolve(rows.filter((row) => matches(row, args.where))),
       ),
-      findFirst: jest.fn(
-        async (args: { where?: Record<string, unknown> }) =>
-          rows.find((row) => matches(row, args.where)) ?? null,
+      findFirst: jest.fn((args: { where?: Record<string, unknown> }) =>
+        Promise.resolve(rows.find((row) => matches(row, args.where)) ?? null),
       ),
-      create: jest.fn(async (args: { data: Record<string, unknown> }) => {
+      create: jest.fn((args: { data: Record<string, unknown> }) => {
         const now = new Date();
         const row = {
           id: nextId++,
@@ -101,25 +99,22 @@ function makePrismaDouble() {
           ...args.data,
         } as unknown as Row;
         rows.push(row);
-        return row;
+        return Promise.resolve(row);
       }),
       update: jest.fn(
-        async (args: {
-          where: { id: number };
-          data: Record<string, unknown>;
-        }) => {
+        (args: { where: { id: number }; data: Record<string, unknown> }) => {
           const row = rows.find((r) => r.id === args.where.id) as Row;
           Object.assign(row, args.data, { updatedAt: new Date() });
-          return row;
+          return Promise.resolve(row);
         },
       ),
-      deleteMany: jest.fn(async (args: { where: { id: { in: number[] } } }) => {
+      deleteMany: jest.fn((args: { where: { id: { in: number[] } } }) => {
         const ids = new Set(args.where.id.in);
         const before = rows.length;
         for (let i = rows.length - 1; i >= 0; i--) {
           if (ids.has(rows[i].id)) rows.splice(i, 1);
         }
-        return { count: before - rows.length };
+        return Promise.resolve({ count: before - rows.length });
       }),
     },
   };
@@ -681,24 +676,26 @@ describe('LibraryDiskRepository 磁盘原语', () => {
 describe('LibraryController 十八端点委托', () => {
   function makeController() {
     const service = {
-      list: jest.fn(async () => ({ items: [], breadcrumbs: [] })),
-      tree: jest.fn(async () => []),
-      search: jest.fn(async () => []),
-      listRecent: jest.fn(async () => []),
-      listFavorites: jest.fn(async () => []),
-      createFolder: jest.fn(async () => ({})),
-      createFile: jest.fn(async () => ({})),
-      addLink: jest.fn(async () => ({})),
-      rename: jest.fn(async () => ({})),
-      move: jest.fn(async () => null),
-      delete: jest.fn(async () => null),
-      subtreeCount: jest.fn(async () => 0),
-      toggleFavorite: jest.fn(async () => ({})),
-      markViewed: jest.fn(async () => ({})),
-      read: jest.fn(async () => ({ kind: 'text', content: '' })),
-      readImage: jest.fn(async () => ({ mime: 'image/png', dataBase64: '' })),
-      writeContent: jest.fn(async () => ({})),
-      uploadFile: jest.fn(async () => ({})),
+      list: jest.fn(() => Promise.resolve({ items: [], breadcrumbs: [] })),
+      tree: jest.fn(() => Promise.resolve([])),
+      search: jest.fn(() => Promise.resolve([])),
+      listRecent: jest.fn(() => Promise.resolve([])),
+      listFavorites: jest.fn(() => Promise.resolve([])),
+      createFolder: jest.fn(() => Promise.resolve({})),
+      createFile: jest.fn(() => Promise.resolve({})),
+      addLink: jest.fn(() => Promise.resolve({})),
+      rename: jest.fn(() => Promise.resolve({})),
+      move: jest.fn(() => Promise.resolve(null)),
+      delete: jest.fn(() => Promise.resolve(null)),
+      subtreeCount: jest.fn(() => Promise.resolve(0)),
+      toggleFavorite: jest.fn(() => Promise.resolve({})),
+      markViewed: jest.fn(() => Promise.resolve({})),
+      read: jest.fn(() => Promise.resolve({ kind: 'text', content: '' })),
+      readImage: jest.fn(() =>
+        Promise.resolve({ mime: 'image/png', dataBase64: '' }),
+      ),
+      writeContent: jest.fn(() => Promise.resolve({})),
+      uploadFile: jest.fn(() => Promise.resolve({})),
     };
     const controller = new LibraryController(service as never);
     return { controller, service };
@@ -827,18 +824,20 @@ describe('向量化入库接线（spec 2026-11-02-library-vectorize-server-desig
     const upserts: string[] = [];
     const deletedSources: string[] = [];
     const deps = {
-      db: { model: { findFirst: async () => ({ id: 9 }) } },
-      embed: async (_modelId: number, texts: string[]) =>
-        texts.map(() => [1, 0.5]),
-      upsert: async (params: { sourceName: string }) => {
+      db: { model: { findFirst: () => Promise.resolve({ id: 9 }) } },
+      embed: (_modelId: number, texts: string[]) =>
+        Promise.resolve(texts.map(() => [1, 0.5])),
+      upsert: (params: { sourceName: string }) => {
         upserts.push(params.sourceName);
+        return Promise.resolve();
       },
-      deleteSource: async (
+      deleteSource: (
         _userId: number,
         _collection: string,
         sourceName: string,
       ) => {
         deletedSources.push(sourceName);
+        return Promise.resolve();
       },
     } as ConstructorParameters<typeof LibraryService>[1];
     return { deps, upserts, deletedSources };

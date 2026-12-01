@@ -23,10 +23,12 @@ function makeConfigDouble() {
 function makePrismaDouble(rows: Array<Record<string, unknown>>) {
   return {
     skillRecord: {
-      findMany: jest.fn(async (args?: { where?: { enabled?: boolean } }) =>
-        args?.where?.enabled === false
-          ? rows.filter((row) => row.enabled === false)
-          : rows,
+      findMany: jest.fn((args?: { where?: { enabled?: boolean } }) =>
+        Promise.resolve(
+          args?.where?.enabled === false
+            ? rows.filter((row) => row.enabled === false)
+            : rows,
+        ),
       ),
     },
   } as unknown as ConstructorParameters<typeof SkillsService>[0];

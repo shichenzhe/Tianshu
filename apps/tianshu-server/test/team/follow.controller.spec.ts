@@ -29,7 +29,6 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
   let jiaAk = '';
   let jiaMemberId = '';
   let yiAk = '';
-  let yiMemberId = '';
 
   const bearer = () => ({ Authorization: `Bearer ${STATIC_TOKEN}` });
 
@@ -68,7 +67,6 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
         '成员乙',
       )
     ).ak;
-    yiMemberId = (await svc.resolveByAk(yiAk))!.memberId;
   }, 120_000);
 
   afterAll(async () => {

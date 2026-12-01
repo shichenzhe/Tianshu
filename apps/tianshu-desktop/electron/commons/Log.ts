@@ -1,6 +1,6 @@
 import winston from "winston";
 import "winston-daily-rotate-file";
-import { ipcMain, app } from "electron";
+import { app } from "electron";
 import path from "node:path";
 import { Constants } from "../Constants";
 import { logsDir } from "./paths";
@@ -42,10 +42,6 @@ const logger = winston.createLogger({
 });
 
 export default class Log {
-  constructor() {
-    this.registerHandlers();
-  }
-
   /**
    * 单参归一：Error 取 name/message/stack——其 message/stack 为不可枚举
    * 属性，直接 JSON.stringify 只会得到 {}（失败原因丢失）；普通对象输出
@@ -75,30 +71,5 @@ export default class Log {
 
   static warn(...args: unknown[]): void {
     logger.warn(args.map(Log.format).join(" "));
-  }
-
-  /**
-   * 注册IPC处理程序
-   */
-  private registerHandlers() {
-    const isDevelopment = process.env.NODE_ENV === "development";
-    // 监听渲染进程发送的日志信息
-    ipcMain.handle("log:info", (event, message) => {
-      if (!isDevelopment) {
-        logger.info(message);
-      }
-    });
-
-    ipcMain.handle("log:warn", (event, message) => {
-      if (!isDevelopment) {
-        logger.warn(message);
-      }
-    });
-
-    ipcMain.handle("log:error", (event, message) => {
-      if (!isDevelopment) {
-        logger.error(message);
-      }
-    });
   }
 }

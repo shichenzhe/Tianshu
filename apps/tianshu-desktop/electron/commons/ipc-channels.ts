@@ -320,18 +320,12 @@ export const IPC_INVOKE_ALLOWLIST = [
   "settings:testNotification",
   // 应用信息
   "app:getInfo",
-  "app:getVersion",
-  "app:getName",
   // 窗口控制（快捷键分发 + Windows 自绘标题栏）
   "window:toggleFullScreen",
   "window:getState",
   "window:minimize",
   "window:toggleMaximize",
   "window:close",
-  // 日志
-  "log:info",
-  "log:warn",
-  "log:error",
   // 安全中心（SP1）
   "security:getConfig",
   "security:setConfig",
@@ -347,7 +341,6 @@ export const IPC_INVOKE_ALLOWLIST = [
   "security:osSandboxStatus",
   // 更新日志
   "update-log:getContent",
-  "update-log:getConfig",
   // 终端域（DetailPanel 终端 tab）：create/probe/replay 走 invoke（鉴权；
   // probe 探活挂起重挂的 pty 是否仍存活，replay 拉回放缓冲——重挂续连不
   // 空白），高频 write/resize/kill 走 send

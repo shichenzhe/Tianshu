@@ -26,14 +26,6 @@ export default class AppInfoService {
     ipcMain.handle("app:getInfo", async () => {
       return this.getAppInfo();
     });
-
-    ipcMain.handle("app:getVersion", async () => {
-      return this.getAppVersion();
-    });
-
-    ipcMain.handle("app:getName", async () => {
-      return this.getAppName();
-    });
   }
 
   /**
@@ -50,23 +42,5 @@ export default class AppInfoService {
       version: packageJson.version,
       productName: app.getName() || packageJson.name,
     };
-  }
-
-  /**
-   * 获取应用版本
-   * @returns 应用版本号
-   */
-  private getAppVersion(): string {
-    const appInfo = this.getAppInfo();
-    return appInfo.version;
-  }
-
-  /**
-   * 获取应用名称
-   * @returns 应用名称
-   */
-  private getAppName(): string {
-    const appInfo = this.getAppInfo();
-    return appInfo.name;
   }
 }

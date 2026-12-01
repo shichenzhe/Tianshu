@@ -91,12 +91,6 @@ export function isE2eActive(): boolean {
   return e2eSession !== null && isRelayConnected();
 }
 
-/** role=server 握手 URL（安全批 I：凭证出 query——鉴权走首帧 auth，
- *  URL 只承载路径；query 凭证双轨受理是 relay 侧的老客户端兼容窗） */
-function buildHandshakeUrl(url: string): string {
-  return url;
-}
-
 function sendFrame(target: WebSocket, frame: WireFrame): void {
   try {
     target.send(JSON.stringify(frame));
@@ -340,7 +334,8 @@ function connectOnce(): Promise<void> {
     const epoch = ++wsEpoch;
     let settled = false;
     let opened = false;
-    const ws = new WebSocket(buildHandshakeUrl(relayUrl));
+    // 握手 URL 只承载路径——鉴权走首帧 auth（安全批 I 起凭证出 query）
+    const ws = new WebSocket(relayUrl);
     ws.addEventListener("open", () => {
       if (stopped) {
         ws.close(1000, "client-stop");

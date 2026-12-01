@@ -739,7 +739,6 @@ export default class Application {
       .startupConnectAll()
       .catch((e) => Log.error("MCP 启动连接失败", e));
     // 基础设施
-    new Log();
     new AppInfoService();
     new UpdateLogService({
       logFilePath: path.join(path.join(__dirname, "docs"), "update-log.md"),

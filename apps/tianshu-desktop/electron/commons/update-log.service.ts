@@ -26,12 +26,6 @@ export default class UpdateLogService {
     ipcMain.handle("update-log:getContent", async () => {
       return this.getUpdateLogContent();
     });
-
-    ipcMain.handle("update-log:getConfig", async () => {
-      return {
-        logFilePath: this.config.logFilePath,
-      };
-    });
   }
 
   /**

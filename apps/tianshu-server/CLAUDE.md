@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 项目概述
 
-shu-nestjs-starter——NestJS + Fastify + Prisma + TypeScript 服务端脚手架模板（从生产业务项目抽取）。
+天枢无头服务端（tianshu-server）——NestJS + Fastify + Prisma + TypeScript，monorepo 三端之一（`apps/tianshu-server`）。脚手架出身 shu-nestjs-starter（commons 分层沿用模板）；`@tianshu/protocol` / `@tianshu/core` 经根 npm workspaces 链接（消费 dist 产物，改共享包源码后 `npm run sync:core` 重建）。
 
 ## 开发命令
 
@@ -95,6 +95,8 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
 - 新表实体继承 StandardEntity（含审计字段 creator/updator/时间戳）
 
 ## 脚手架专有
+
+> 模板遗产节（2026-12-02 注）：以下为 scripts/init.mjs 的模板占位符机制说明；本仓占位符已于建仓时消费（name/author 定型）。monorepo 根 `npm run init` 仅作用于桌面端（委托 `-w apps/tianshu-desktop`），本节仅供模板溯源。
 
 本仓库是脚手架模板，源码中内置 3 个占位符，由 `npm run init` 交互式替换（幂等，可重复运行，记录写入 `shu-init.json`，已 gitignore）：
 

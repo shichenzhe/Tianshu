@@ -1,6 +1,7 @@
 # tianshu-mobile
 
-天枢移动端：Expo (React Native) 客户端，远控无头端 tianshu-server / 桌面端 mirror 的会话与审批。
-三仓伴生：mirror（桌面端 + 协议/核心包）、tianshu-server（无头服务端）、tianshu-mobile（本仓）。
-依赖 file: symlink 引 mirror 的 @tianshu/protocol，改协议包源码后须先重建其 dist。
-启动：`npm install && npm run start`（iOS/Android 模拟器或 Expo Go）。
+天枢移动端：Expo (React Native) 客户端，远控无头端 tianshu-server / 桌面端被控面（server-face）的会话与审批（纯遥控，不做编辑器——2026-10-27 裁定）。
+
+monorepo 三端之一（`apps/tianshu-mobile`）：`@tianshu/protocol` / `@tianshu/core` 经根 npm workspaces 链接（根 `npm install` 维护链接，消费 dist 产物——改共享包源码后先 `npm --prefix packages/tianshu-core run build` 或 server 侧 `npm run sync:core` 重建）。
+
+启动：仓库根 `npm run start -w apps/tianshu-mobile`（iOS/Android 模拟器或 Expo Go）；测试与类型检查同名 `test` / `typecheck`。

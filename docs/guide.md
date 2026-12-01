@@ -14,7 +14,7 @@ model note {
 }
 ```
 
-2. 当前 `DATABASE_VERSION` 为 1，新建 `electron/infrastructure/script/v2/`：
+2. 当前 `DATABASE_VERSION` 见 `electron/Constants.ts`（v1 为发布前全量建表脚本，已并入原 v2–v14 变更；发布后每改一次 schema 逐版新增），新建下一版 `electron/infrastructure/script/v<N+1>/`：
 
 ```sql
 -- upgrade-table.sql
@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS note (
 );
 ```
 
-3. `electron/Constants.ts` 的 `DATABASE_VERSION` 改为 `2`。
+3. `electron/Constants.ts` 的 `DATABASE_VERSION` 改为 `N+1`。
 4. 执行 `npx prisma generate`（重新生成含 note 的客户端）。
 
 启动时 Application 会自动逐版本执行未跑过的 `script/vN`。脚本语法：`--/p 描述`、

@@ -100,9 +100,6 @@ export interface ConnectionListResult {
   connections: ConnectionView[];
 }
 
-/** 本地无头端固定连接 id（localStart upsert 复用，主进程同款） */
-export const LOCAL_CONNECTION_ID = "local";
-
 export type TestConnectionResult =
   | {
       ok: true;
@@ -116,13 +113,6 @@ export type TestConnectionResult =
       reason: "invalid-config" | "invalid-token" | "unreachable" | "timeout";
       message: string;
     };
-
-export interface LocalServerStatus {
-  running: boolean;
-  state: "stopped" | "starting" | "running" | "error";
-  port: number | null;
-  instanceId: string | null;
-}
 
 /** relay E2E 模式（E2E-T2；主进程同款三值） */
 export type FaceE2eMode = "auto" | "required" | "off";
@@ -382,23 +372,6 @@ export default class ServerApi {
     config: ConnectionConfig,
   ): Promise<TestConnectionResult> {
     return invoke<TestConnectionResult>("server:testConnection", config);
-  }
-
-  static async localStart(
-    projectDir: string,
-  ): Promise<{ port: number; token: string; instanceId: string }> {
-    return invoke<{ port: number; token: string; instanceId: string }>(
-      "server:localStart",
-      projectDir,
-    );
-  }
-
-  static async localStop(): Promise<void> {
-    return invoke<void>("server:localStop");
-  }
-
-  static async localStatus(): Promise<LocalServerStatus> {
-    return invoke<LocalServerStatus>("server:localStatus");
   }
 
   // —— 本机被控面（spec §13 项 1 设置 UI） ——

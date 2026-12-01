@@ -211,7 +211,7 @@
 > ⑦ **desktop vitest Windows 基线 ~115 注记 + 七族归族表**（T4，memory 双文件）；
 > ⑧ **core index.ts segmentNodeEvents 注释勘误**（T4）。
 >
-> ⑨ **unsafe-* 归档段追记（unsafe 类型化批 2026-12-01 收口，T4）**：⑥ 归档的 unsafe-* warn 族 src 面 93 条已全数真类型化清偿（零强转；T1 `6082b42f` commons 27→0 / T2 `89f82c21` querydecoder+repository 查询面 49→0 / T3 `d2246752` 散点收官 / T4 main.ts 处置——脚手架期裸 `/* eslint-disable */` 摘除，auth 段读取真类型化 `JwtSecretConfigShape['auth']`，全 src `npx eslint src` unsafe-* 0 复现）；GA-T4 豁免 3 文件追认列名：`core/graph/checkpoint-store.ts`、`core/graph/db-client.ts`、`core/graph/doc-extract.ts`（规则级定向 disable 在座——prisma 产物/外部库动态面语义豁免，main.ts 第 4 处已随 T4 真类型化处置无豁免）；test 面 unsafe-* 留台账（立项口径 478，收口实测 466——触发=下批顺带）+ file-policy 混合分隔符硬化缺口新台账项（T3 review [Info]：os.homedir 路径 Windows 混合分隔符可绕过 blocklist 匹配，潜在安全硬化面）——两件均入剩余台账重排表。
+> ⑨ **unsafe-* 归档段追记（unsafe 类型化批 2026-12-01 收口，T4）**：⑥ 归档的 unsafe-* warn 族 src 面 93 条已全数真类型化清偿（零强转；T1 `6082b42f` commons 27→0 / T2 `89f82c21` querydecoder+repository 查询面 49→0 / T3 `d2246752` 散点收官 / T4 main.ts 处置——脚手架期裸 `/* eslint-disable */` 摘除，auth 段读取真类型化 `JwtSecretConfigShape['auth']`，全 src `npx eslint src` unsafe-* 0 复现）；GA-T4 豁免 3 文件追认列名：`core/graph/checkpoint-store.ts`、`core/graph/db-client.ts`、`core/graph/doc-extract.ts`（规则级定向 disable 在座——prisma 产物/外部库动态面语义豁免，main.ts 第 4 处已随 T4 真类型化处置无豁免）；test 面 unsafe-* 留台账（立项口径 478，收口实测 466——触发=下批顺带）已随 test 类型化批清偿（2026-12-01：466→0，`npx eslint test` unsafe 0 复现——见剩余台账重排表 ✅ 行）+ file-policy 混合分隔符硬化缺口新台账项（T3 review [Info]：os.homedir 路径 Windows 混合分隔符可绕过 blocklist 匹配，潜在安全硬化面）——两件均入剩余台账重排表。
 >
 > 批间新发现入账三件（见下重排表 P2/P3）：desktop automation 反向缺口（T1）——**已随 automation parity 批清偿（2026-11-30）**（desktop 四子面 T1 `98133bba` + server 后两子面 T2 `b0f45ae7` + T3 收尾 drift rebase，重排表 P2 行已撤）、run 行 tokens 未扩缓存求和（T3 语义边界）、cacheTokensOf 第二副本 DRY（T3 M）。
 
@@ -256,13 +256,13 @@
 
 ## 剩余台账重排（卫生批 T5 收口视角，2026-11-29）
 
-已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段）；校准持久化批（2026-11-30）消化 P1「校准持久化 + F-2 配对口径劈叉」行（清偿注记见批 4 台账段两行）——P2 现余 run 行 tokens 一件；unsafe 类型化批（2026-12-01）收口新增 test 面 unsafe 类型化与 file-policy 混合分隔符硬化两行（src 93 立项面已清偿归档，见卫生批台账段 ⑨ 追记）：
+已消化条目自批 4/5/6 台账节撤出（含批 6 两纯引用桩）；存留条目按优先级重排如下，详情仍在各批台账节原文——automation parity 批（2026-11-30）再消化 P2「desktop automation 反向缺口」行（清偿注记见卫生批台账段）；校准持久化批（2026-11-30）消化 P1「校准持久化 + F-2 配对口径劈叉」行（清偿注记见批 4 台账段两行）——P2 现余 run 行 tokens 一件；unsafe 类型化批（2026-12-01）收口新增 test 面 unsafe 类型化与 file-policy 混合分隔符硬化两行，其中 test 面行已随 test 类型化批（批 16，2026-12-01）清偿（表内 ✅）——余 file-policy 混合分隔符硬化一行（src 93 立项面已清偿归档，见卫生批台账段 ⑨ 追记）：
 
 | 优先 | 台账项 | 出处 | 触发条件/时机 |
 |---|---|---|---|
 | P1 | ✅ **已清偿——审批消费批（2026-11-29，commits 6973d95c..76296d41 + T5 收尾）**：server-face 待审行清单透出 + mobile APPROVAL_RESUME_FAILED 错误码映射 + mobile UI 消费 session/status + desktop 远程分支接线（I-3 双源订阅为设计输入）+ 成员审批决议跨中断传递（成员级稳定键次级查表）——T1 argsDigest 列（d83c5e61）/T2 二级键（49b1f7cd）/T3 server resume-first + session/status 端点（38c0c7d2）/T4 mobile 双源消费 + desktop 远程接线 + 孤儿清理（76296d41），review 全 clean；留项入批台账段（resumeTurn 远程化等——resumeTurn 项已随同名著批清偿 2026-11-30，余项见审批消费批台账段） | 批 2/3 | ~~mobile/远程审批消费诉求出现时成批~~ 已成批交付 |
 | P2 | run 行 tokens（sumTokens）未扩缓存求和——仍 prompt/completion 口径（anthropic 裸 input_tokens 不含缓存部分同族） | 卫生批 T3 | monitor 缓存口径扩展批同收 |
-| P2 | server test 面 unsafe-* 类型化（unsafe 类型化批立项口径 478，收口实测 466——src 93 已清偿后余量；warn 族语义性非阻塞） | unsafe 类型化批 T4 | 下批顺带 |
+| P2 | ✅ **已清偿——test 类型化批（批 16，2026-12-01，commits ae8dc72f / 0b68a8ed / 5ee7dfdf + T4 收尾）**：server test 面 unsafe-* 466→0（立项口径 478→收口实测 466；helper 根修/大面套用/散点收官三 task；`npx eslint test` unsafe 0 + 非 unsafe 133 基线同态复核） | unsafe 类型化批 T4 | ~~下批顺带~~ 已随本批清偿 |
 | P3 | cacheTokensOf 第二副本 DRY 收编（executor 姊妹函数 vs emitter 原版——输入形状不同：缺席省略 vs 恒 0） | 卫生批 T3 | 两副本形状趋同时 |
 | P3 | file-policy 混合分隔符硬化：os.homedir 等用户路径 Windows 混合分隔符可绕过 blocklist 匹配（先归一化再匹配——潜在安全硬化面，非现行缺陷实证） | unsafe 类型化批 T3 review [Info] | 安全硬化批次顺带 |
 | P3 | @BasicAuth basic 策略 operator.id/name 运行时 undefined 缺口休眠披露——条件限定（auth.defaultStrategy=jwt 休眠前提，auth-config.entity.ts:56 实证）未落耐久层（在码注释+roadmap 零记载），下次触碰 auth 面时在码补注一行 | unsafe 批 final review [Minor] | 下次触碰 auth 面顺带 |

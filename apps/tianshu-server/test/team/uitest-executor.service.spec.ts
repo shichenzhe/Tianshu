@@ -17,9 +17,9 @@
 // @tianshu/core runner.test.ts / playwright-driver.test.ts 先例（结构化 mock，
 // 不起真浏览器——真浏览器面留 T5 E2E）；browser-supply 解析链（env 命中/
 // cached 真实 fs 命中/下载失败降级 channel）随文件尾 describe 钉住。
-// 运行时桩（fake page/launch/fetch）窄面结构类型引出 require-await 与
-// unsafe-return/call——照 test/core/graph-checkpoint-store.spec.ts 先例
-// 文件级熄灭（本仓既有告警姿态：no-unsafe-assignment 仍留 warn）。
+// 运行时桩（fake page/launch/fetch）窄面结构类型引出 require-await——
+// 照 test/core/graph-checkpoint-store.spec.ts 先例文件级熄灭
+//（unsafe-return/call 系已随 test 类型化批源头真类型化，不再熄灭）。
 /* eslint-disable @typescript-eslint/require-await */
 
 import { Logger } from '@nestjs/common';

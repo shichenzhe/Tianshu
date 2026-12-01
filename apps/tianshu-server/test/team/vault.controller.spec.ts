@@ -32,6 +32,7 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', () => {
   let db: TestDb;
@@ -68,7 +69,8 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
       .set(asMember(ak))
       .send({ name, plaintext, ...overrides })
       .expect(200);
-    return res.body.data as { id: string; version: number; restored: boolean };
+    return asApiBody<{ id: string; version: number; restored: boolean }>(res)
+      .data;
   };
 
   /** 轮询读取 logDir 下全部日志文件直至出现 marker（或超时）——winston
@@ -112,7 +114,7 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
       .set(bearer())
       .send({ displayName: '站长' })
       .expect(200);
-    ownerAk = claimed.body.data.ak;
+    ownerAk = asApiBody<{ ak: string }>(claimed).data.ak;
     jiaAk = (
       await svc.joinByInvite(
         (await svc.createInviteCode({})).inviteCode,
@@ -194,8 +196,8 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
         .get('/vault/list')
         .set(asMember(yiAk))
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const rows = res.body.data as Array<Record<string, unknown>>;
+      expect(asApiBody(res).success).toBe(true);
+      const rows = asApiBody<Array<Record<string, unknown>>>(res).data;
       expect(rows.some((r) => r.id === fresh.id)).toBe(true);
       // 软删行在列表（deletedAt 非 null——UI 恢复面）
       const staleRow = rows.find((r) => r.id === stale.id);
@@ -220,9 +222,14 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
         .query({ id: created.id })
         .set(asMember(yiAk))
         .expect(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data).toMatchObject({ plaintext, version: 1 });
-      expect(res.body.data.lastRefreshedAt).toBeTruthy();
+      const body = asApiBody<{
+        plaintext: string;
+        version: number;
+        lastRefreshedAt: unknown;
+      }>(res);
+      expect(body.success).toBe(true);
+      expect(body.data).toMatchObject({ plaintext, version: 1 });
+      expect(body.data.lastRefreshedAt).toBeTruthy();
       const log = await db.prisma.memberActionLog.findFirst({
         where: { action: 'vaultPull' },
         orderBy: { createdAt: 'desc' },
@@ -261,13 +268,15 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
         .set(asMember(yiAk))
         .send({ id: created.id, targetVersion: 1 })
         .expect(200);
-      expect(rolled.body.data).toEqual({ version: 3 });
+      expect(asApiBody<{ version: number }>(rolled).data).toEqual({
+        version: 3,
+      });
       const got = await request(server)
         .get('/vault/get')
         .query({ id: created.id })
         .set(asMember(yiAk))
         .expect(200);
-      expect(got.body.data.plaintext).toBe('r1');
+      expect(asApiBody<{ plaintext: string }>(got).data.plaintext).toBe('r1');
       // 目标版本不存在（未知版/被截）→ 404
       await request(server)
         .post('/vault/rollback')
@@ -330,7 +339,9 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
         .query({ id: created.id })
         .set(asMember(yiAk))
         .expect(200);
-      expect(got.body.data.plaintext).toBe('res-secret');
+      expect(asApiBody<{ plaintext: string }>(got).data.plaintext).toBe(
+        'res-secret',
+      );
     });
   });
 
@@ -457,7 +468,7 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
         success: false,
         code: '5000',
       });
-      expect(res.body.message).toContain('团队密钥不匹配');
+      expect(asApiBody(res).message).toContain('团队密钥不匹配');
       expect(JSON.stringify(res.body)).not.toContain(plaintext);
     });
   });

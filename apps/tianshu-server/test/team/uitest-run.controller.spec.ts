@@ -37,6 +37,7 @@ import {
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 /** 轮询等待（schedule-run-now 背景批收尾无同步完成面——run 行终态轮询） */
 async function waitFor(
@@ -96,7 +97,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         ...overrides,
       })
       .expect(200);
-    return res.body.data as { taskId: number };
+    return asApiBody<{ taskId: number }>(res).data;
   };
 
   beforeAll(async () => {
@@ -127,7 +128,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
       .set(bearer())
       .send({ displayName: '站长' })
       .expect(200);
-    ownerAk = claimed.body.data.ak;
+    ownerAk = asApiBody<{ ak: string }>(claimed).data.ak;
     jiaAk = (
       await svc.joinByInvite(
         (await svc.createInviteCode({})).inviteCode,
@@ -209,7 +210,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
           .get('/uitest-run/schedule-list')
           .set(asMember(ak))
           .expect(200);
-        const row = (res.body.data as Array<Record<string, unknown>>).find(
+        const row = asApiBody<Array<Record<string, unknown>>>(res).data.find(
           (t) => t.taskId === created.taskId,
         );
         expect(row).toBeTruthy();
@@ -239,19 +240,19 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .set(asMember(yiAk))
         .send({ taskId })
         .expect(403);
-      expect(del.body.success).toBe(false);
+      expect(asApiBody(del).success).toBe(false);
       const tog = await request(server)
         .post('/uitest-run/schedule-toggle')
         .set(asMember(yiAk))
         .send({ taskId, enabled: false })
         .expect(403);
-      expect(tog.body.success).toBe(false);
+      expect(asApiBody(tog).success).toBe(false);
       const now = await request(server)
         .post('/uitest-run/schedule-run-now')
         .set(asMember(yiAk))
         .send({ taskId })
         .expect(403);
-      expect(now.body.success).toBe(false);
+      expect(asApiBody(now).success).toBe(false);
       const forbids = await db.prisma.memberActionLog.findMany({
         where: { action: 'forbidden' },
       });
@@ -269,7 +270,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .set(asMember(ownerAk))
         .send({ taskId, enabled: false })
         .expect(200);
-      expect(tog.body.success).toBe(true);
+      expect(asApiBody(tog).success).toBe(true);
       const togLog = await db.prisma.memberActionLog.findFirst({
         where: { action: 'scheduleToggle' },
       });
@@ -326,7 +327,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .set(asMember(jiaAk))
         .send({ taskId: runNowTaskId })
         .expect(202);
-      expect(res.body.data).toEqual({ accepted: true });
+      expect(asApiBody<{ accepted: boolean }>(res).data).toEqual({
+        accepted: true,
+      });
       await waitFor(async () => {
         const run = await db.prisma.automationRun.findFirst({
           where: { taskId: runNowTaskId },
@@ -379,7 +382,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .expect(200)
         .expect((res) => {
           // 统一包装 code 4040（团队写面不存在——NotFoundException 不在此翻译）
-          expect(res.body.code).toBe('4040');
+          expect(asApiBody(res).code).toBe('4040');
         });
       expect(
         await db.prisma.automationTask.findUnique({
@@ -447,7 +450,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .set(asMember(jiaAk))
         .send({ centralCaseId: caseId })
         .expect(202);
-      expect(res.body.data).toEqual({ accepted: true });
+      expect(asApiBody<{ accepted: boolean }>(res).data).toEqual({
+        accepted: true,
+      });
       expect(executorEnqueue).toHaveBeenCalledWith({
         centralCaseId: caseId,
         triggeredByMemberId: jiaMemberId,
@@ -467,7 +472,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .send({ centralCaseId: 'no-such-case' })
         .expect(200)
         .expect((res) => {
-          expect(res.body.code).toBe('4040');
+          expect(asApiBody(res).code).toBe('4040');
         });
       expect(executorEnqueue).not.toHaveBeenCalledWith({
         centralCaseId: 'no-such-case',
@@ -498,7 +503,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
           .query({ centralCaseId: caseId })
           .set(asMember(ak))
           .expect(200);
-        const rows = res.body.data as Array<Record<string, unknown>>;
+        const rows = asApiBody<Array<Record<string, unknown>>>(res).data;
         expect(rows).toHaveLength(3);
         expect(rows[0]).toMatchObject({
           centralCaseId: caseId,
@@ -512,13 +517,17 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .query({ centralCaseId: caseId, limit: 2 })
         .set(asMember(yiAk))
         .expect(200);
-      expect(limited.body.data).toHaveLength(2);
+      expect(
+        asApiBody<Array<Record<string, unknown>>>(limited).data,
+      ).toHaveLength(2);
       const clamped = await request(server)
         .get('/uitest-run/run-list')
         .query({ centralCaseId: caseId, limit: 999 })
         .set(asMember(yiAk))
         .expect(200);
-      expect(clamped.body.data).toHaveLength(3);
+      expect(
+        asApiBody<Array<Record<string, unknown>>>(clamped).data,
+      ).toHaveLength(3);
     });
 
     it('run-get：详情含步骤快照与步骤行；未知 id 404（real status）', async () => {
@@ -545,7 +554,7 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .query({ runId: id })
         .set(asMember(yiAk))
         .expect(200);
-      const detail = res.body.data as Record<string, unknown>;
+      const detail = asApiBody<Record<string, unknown>>(res).data;
       expect(detail).toMatchObject({ id, status: 'passed', stepTotal: 1 });
       expect(detail.stepsSnapshotJson).toContain('goto');
       expect(detail.steps).toHaveLength(1);
@@ -585,7 +594,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .query({ relPath: 'uitest/runs/run-9/step-1.png' })
         .set(asMember(yiAk))
         .expect(200);
-      expect(okRuns.body.data).toEqual({
+      expect(
+        asApiBody<{ mime: string; dataBase64: string }>(okRuns).data,
+      ).toEqual({
         mime: 'image/png',
         dataBase64: png.toString('base64'),
       });
@@ -594,7 +605,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .query({ relPath: 'uitest/baselines/case-x/step-2.png' })
         .set(asMember(yiAk))
         .expect(200);
-      expect(okBaselines.body.data.mime).toBe('image/png');
+      expect(asApiBody<{ mime: string }>(okBaselines).data.mime).toBe(
+        'image/png',
+      );
 
       // ../ 逃逸（前缀合法但 resolve 出数据根）→ 400
       await request(server)

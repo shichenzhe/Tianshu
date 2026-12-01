@@ -19,6 +19,7 @@ import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 /** sha256 hex 摘要（库存形态锚点断言用，与 service 内部实现同算法） */
 function sha256Hex(input: string): string {
@@ -107,7 +108,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .post('/team/claim-owner')
         .send({ displayName: '站长' })
         .expect(409);
-      expect(res.body.success).toBe(false);
+      expect(asApiBody(res).success).toBe(false);
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
       expect(await db.prisma.memberActionLog.count()).toBe(logsBefore);
     });
@@ -119,8 +120,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .send({ displayName: '站长' })
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const { memberId, ak } = res.body.data;
+      const body = asApiBody<{ memberId: string; ak: string }>(res);
+      expect(body.success).toBe(true);
+      const { memberId, ak } = body.data;
       ownerAk = ak;
       ownerMemberId = memberId;
       expect(ak).toMatch(/^tsm-[0-9a-f]{64}$/);
@@ -143,7 +145,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .send({ displayName: '第二人' })
         .expect(409);
-      expect(res.body.success).toBe(false);
+      expect(asApiBody(res).success).toBe(false);
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
     });
 
@@ -175,8 +177,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer()) // 仅静态 token——R59 无需成员 AK
         .send({ inviteCode, displayName: '乙' })
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const { memberId, ak } = res.body.data;
+      const body = asApiBody<{ memberId: string; ak: string }>(res);
+      expect(body.success).toBe(true);
+      const { memberId, ak } = body.data;
       expect(ak).toMatch(/^tsm-[0-9a-f]{64}$/);
       const row = await db.prisma.teamMember.findUnique({
         where: { id: memberId },
@@ -201,8 +204,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .send({ inviteCode: `tsi-${'9'.repeat(64)}`, displayName: '路人' })
         .expect(200); // 业务错走 starter 统一包装（HTTP 200 + code）
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4040');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4040');
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
     });
 
@@ -212,12 +216,12 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .post('/team/join')
         .set(bearer())
         .send({ inviteCode: 'not-an-invite', displayName: '甲' });
-      expect(badFormat.body.success).toBe(false);
+      expect(asApiBody(badFormat).success).toBe(false);
       const emptyName = await request(server)
         .post('/team/join')
         .set(bearer())
         .send({ inviteCode: `tsi-${'a'.repeat(64)}`, displayName: '' });
-      expect(emptyName.body.success).toBe(false);
+      expect(asApiBody(emptyName).success).toBe(false);
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
     });
   });
@@ -245,8 +249,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', memberAk)
         .send({})
         .expect(403);
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4030');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4030');
       // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
       // （照 member-guard.spec 403 用例先例）
       await yieldForAudit();
@@ -275,8 +280,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({})
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const { inviteId, inviteCode } = res.body.data;
+      const body = asApiBody<{ inviteId: string; inviteCode: string }>(res);
+      expect(body.success).toBe(true);
+      const { inviteId, inviteCode } = body.data;
       expect(inviteId).toBeTruthy();
       expect(inviteCode).toMatch(/^tsi-[0-9a-f]{64}$/);
       const row = await db.prisma.teamInvite.findUnique({
@@ -315,7 +321,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({})
         .expect(200);
-      const { inviteCode } = res.body.data;
+      const { inviteCode } = asApiBody<{ inviteCode: string }>(res).data;
       expect(inviteCode).toMatch(/^tsi-[0-9a-f]{64}$/); // 响应键即 inviteCode（wire 形状钉）
       const logs = await readLogsUntil('/team/invites');
       expect(logs).toContain('/team/invites'); // 轮询确已落盘
@@ -331,7 +337,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ maxUses: 3, ttlHours: 2 })
         .expect(200);
-      const { inviteId } = res.body.data;
+      const { inviteId } = asApiBody<{ inviteId: string }>(res).data;
       const row = await db.prisma.teamInvite.findUnique({
         where: { id: inviteId },
       });
@@ -350,13 +356,13 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .send({ maxUses: 0 });
-      expect(zeroUses.body.success).toBe(false);
+      expect(asApiBody(zeroUses).success).toBe(false);
       const negativeTtl = await request(server)
         .post('/team/invites')
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .send({ ttlHours: -1 });
-      expect(negativeTtl.body.success).toBe(false);
+      expect(asApiBody(negativeTtl).success).toBe(false);
       expect(await db.prisma.teamInvite.count()).toBe(invitesBefore);
     });
   });
@@ -373,7 +379,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ inviteId })
         .expect(200);
-      expect(res.body.success).toBe(true);
+      expect(asApiBody(res).success).toBe(true);
       const row = await db.prisma.teamInvite.findUnique({
         where: { id: inviteId },
       });
@@ -405,8 +411,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ inviteId: '00000000-0000-0000-0000-000000000000' })
         .expect(200); // 业务错走统一包装（HTTP 200 + code）
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4040');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4040');
     });
 
     it('member 吊销 → 403 + forbidden 审计（fire-and-forget 让出）且未吊销', async () => {
@@ -421,8 +428,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', issued.ak)
         .send({ inviteId })
         .expect(403);
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4030');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4030');
       await yieldForAudit();
       expect(
         await db.prisma.memberActionLog.count({
@@ -444,12 +452,11 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', issued.ak)
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const rows = res.body.data as Array<{
-        id: string;
-        displayName: string;
-        role: string;
-      }>;
+      expect(asApiBody(res).success).toBe(true);
+      const rows =
+        asApiBody<Array<{ id: string; displayName: string; role: string }>>(
+          res,
+        ).data;
       expect(Array.isArray(rows)).toBe(true);
       const me = rows.find((r) => r.id === issued.memberId);
       expect(me).toMatchObject({ displayName: '丁', role: 'member' });
@@ -477,7 +484,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: ownerMemberId })
         .expect(409);
-      expect(res.body.success).toBe(false);
+      expect(asApiBody(res).success).toBe(false);
       expect(await db.prisma.teamMember.count()).toBe(membersBefore);
       expect(
         await db.prisma.memberActionLog.count({ where: { action: 'revoke' } }),
@@ -495,7 +502,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: issued.memberId })
         .expect(200);
-      expect(res.body.success).toBe(true);
+      expect(asApiBody(res).success).toBe(true);
       expect(
         await db.prisma.teamMember.findUnique({
           where: { id: issued.memberId },
@@ -523,8 +530,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', actor.ak)
         .send({ memberId: target.memberId })
         .expect(403);
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4030');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4030');
       await yieldForAudit();
       expect(
         await db.prisma.memberActionLog.count({
@@ -545,8 +553,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: '00000000-0000-0000-0000-000000000000' })
         .expect(200);
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4040');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4040');
     });
   });
 
@@ -562,7 +571,7 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: issued.memberId, displayName: '辛二' })
         .expect(200);
-      expect(res.body.success).toBe(true);
+      expect(asApiBody(res).success).toBe(true);
       const row = await db.prisma.teamMember.findUnique({
         where: { id: issued.memberId },
       });
@@ -590,8 +599,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set('X-Tianshu-Member', actor.ak)
         .send({ memberId: target.memberId, displayName: '篡改' })
         .expect(403);
-      expect(res.body.success).toBe(false);
-      expect(res.body.code).toBe('4030');
+      const body = asApiBody(res);
+      expect(body.success).toBe(false);
+      expect(body.code).toBe('4030');
       await yieldForAudit();
       expect(
         await db.prisma.memberActionLog.count({
@@ -611,13 +621,13 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: issued.memberId, displayName: '' });
-      expect(empty.body.success).toBe(false);
+      expect(asApiBody(empty).success).toBe(false);
       const tooLong = await request(server)
         .post('/team/members/rename')
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .send({ memberId: issued.memberId, displayName: 'x'.repeat(65) });
-      expect(tooLong.body.success).toBe(false);
+      expect(asApiBody(tooLong).success).toBe(false);
       expect(
         (await db.prisma.teamMember.findUnique({
           where: { id: issued.memberId },
@@ -647,12 +657,13 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const rows = res.body.data;
+      const body = asApiBody<Array<{ createdAt: string }>>(res);
+      expect(body.success).toBe(true);
+      const rows = body.data;
       expect(rows).toHaveLength(20);
       for (let i = 1; i < rows.length; i++) {
         expect(
-          (rows[i - 1].createdAt as string).localeCompare(rows[i].createdAt),
+          rows[i - 1].createdAt.localeCompare(rows[i].createdAt),
         ).toBeGreaterThanOrEqual(0);
       }
     });
@@ -664,7 +675,8 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .expect(200);
-      expect(res.body.data).toHaveLength(100);
+      const body = asApiBody<Array<{ createdAt: string }>>(res);
+      expect(body.data).toHaveLength(100);
     });
 
     it('limit=-5 → 缺省 20 行（负 limit 钳制）', async () => {
@@ -674,7 +686,8 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', ownerAk)
         .expect(200);
-      expect(res.body.data).toHaveLength(20);
+      const body = asApiBody<Array<{ createdAt: string }>>(res);
+      expect(body.data).toHaveLength(20);
     });
 
     it('member AK 可读（R60 全员可读）', async () => {
@@ -684,8 +697,9 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
         .set(bearer())
         .set('X-Tianshu-Member', issued.ak)
         .expect(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data.length).toBeGreaterThan(0);
+      const body = asApiBody<Array<{ createdAt: string }>>(res);
+      expect(body.success).toBe(true);
+      expect(body.data.length).toBeGreaterThan(0);
     });
   });
 
@@ -703,6 +717,10 @@ describe('TeamController（一线团队鉴权 spec 2026-11-28）', () => {
 // 挂 memberContext，AK 可选解析在端点内自做）。四期五线（spec 2026-11-30
 // R104）additive：memberId 随 role 同面携带——AK 有效成员身份在场才回
 // （桌面自识别），未认领/AK 缺失或无效面不携带。
+
+/** /team/info data 面（两态：claimed 恒在；role/memberId 随身份可选携带） */
+type InfoData = { claimed: boolean; role?: string; memberId?: string };
+
 describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空表起点）', () => {
   let db: TestDb;
   let app: INestApplication;
@@ -743,10 +761,11 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
       .get('/team/info')
       .set(bearer())
       .expect(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data).toEqual({ claimed: false });
-    expect('role' in res.body.data).toBe(false);
-    expect('memberId' in res.body.data).toBe(false);
+    const body = asApiBody<InfoData>(res);
+    expect(body.success).toBe(true);
+    expect(body.data).toEqual({ claimed: false });
+    expect('role' in body.data).toBe(false);
+    expect('memberId' in body.data).toBe(false);
   });
 
   it('已认领 + owner 本 AK → claimed:true + role owner + memberId（R104 自识别）', async () => {
@@ -755,13 +774,15 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
       .set(bearer())
       .send({ displayName: '信息站长' })
       .expect(200);
-    const { memberId, ak } = res.body.data;
+    const { memberId, ak } = asApiBody<{ memberId: string; ak: string }>(
+      res,
+    ).data;
     const info = await request(server)
       .get('/team/info')
       .set(bearer())
       .set('X-Tianshu-Member', ak)
       .expect(200);
-    expect(info.body.data).toEqual({
+    expect(asApiBody<InfoData>(info).data).toEqual({
       claimed: true,
       role: 'owner',
       memberId,
@@ -776,7 +797,7 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
       .set(bearer())
       .set('X-Tianshu-Member', issued.ak)
       .expect(200);
-    expect(info.body.data).toEqual({
+    expect(asApiBody<InfoData>(info).data).toEqual({
       claimed: true,
       role: 'member',
       memberId: issued.memberId,
@@ -788,15 +809,15 @@ describe('GET /team/info 两态（fresh 装配——claim 一次性窗口需空�
       .get('/team/info')
       .set(bearer())
       .expect(200);
-    expect(missing.body.data).toEqual({ claimed: true });
-    expect('role' in missing.body.data).toBe(false);
-    expect('memberId' in missing.body.data).toBe(false);
+    expect(asApiBody<InfoData>(missing).data).toEqual({ claimed: true });
+    expect('role' in asApiBody<InfoData>(missing).data).toBe(false);
+    expect('memberId' in asApiBody<InfoData>(missing).data).toBe(false);
     const invalid = await request(server)
       .get('/team/info')
       .set(bearer())
       .set('X-Tianshu-Member', `tsm-${'f'.repeat(64)}`)
       .expect(200);
-    expect(invalid.body.data).toEqual({ claimed: true });
-    expect('memberId' in invalid.body.data).toBe(false);
+    expect(asApiBody<InfoData>(invalid).data).toEqual({ claimed: true });
+    expect('memberId' in asApiBody<InfoData>(invalid).data).toBe(false);
   });
 });

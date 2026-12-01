@@ -15,6 +15,7 @@ import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 describe('FollowController（四期五线通知关注 spec 2026-11-30）', () => {
   let db: TestDb;
@@ -53,7 +54,7 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
       .set(bearer())
       .send({ displayName: '站长' })
       .expect(200);
-    ownerAk = claimed.body.data.ak;
+    ownerAk = asApiBody<{ ak: string }>(claimed).data.ak;
     jiaAk = (
       await svc.joinByInvite(
         (await svc.createInviteCode({})).inviteCode,
@@ -90,7 +91,9 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
         .set(asMember(jiaAk))
         .send({ targetType: 'case', targetId: CASE_TARGET })
         .expect(200);
-      expect(res.body.data).toEqual({ following: true });
+      expect(asApiBody<{ following: boolean }>(res).data).toEqual({
+        following: true,
+      });
       const row = await db.prisma.teamFollow.findUnique({
         where: {
           memberId_targetType_targetId: {
@@ -116,7 +119,9 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
         .set(asMember(jiaAk))
         .send({ targetType: 'case', targetId: CASE_TARGET })
         .expect(200);
-      expect(res.body.data).toEqual({ following: false });
+      expect(asApiBody<{ following: boolean }>(res).data).toEqual({
+        following: false,
+      });
       expect(
         await db.prisma.teamFollow.findUnique({
           where: {
@@ -188,11 +193,10 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
         .get('/uitest-run/follow-list')
         .set(asMember(jiaAk))
         .expect(200);
-      const rows = mine.body.data as Array<{
-        targetType: string;
-        targetId: string;
-        createdAt: string;
-      }>;
+      const rows =
+        asApiBody<
+          Array<{ targetType: string; targetId: string; createdAt: string }>
+        >(mine).data;
       expect(rows).toHaveLength(2);
       for (const row of rows) {
         expect(Object.keys(row).sort()).toEqual([
@@ -212,16 +216,16 @@ describe('FollowController（四期五线通知关注 spec 2026-11-30）', () =>
         .set(asMember(yiAk))
         .expect(200);
       expect(
-        (
-          theirs.body.data as Array<{ targetType: string; targetId: string }>
-        ).map((r) => `${r.targetType}:${r.targetId}`),
+        asApiBody<Array<{ targetType: string; targetId: string }>>(
+          theirs,
+        ).data.map((r) => `${r.targetType}:${r.targetId}`),
       ).toEqual(['case:shared-case', 'schedule:43']);
       // owner 同读面（member 可——无 owner 门）
       const owners = await request(server)
         .get('/uitest-run/follow-list')
         .set(asMember(ownerAk))
         .expect(200);
-      expect(owners.body.data).toEqual([]);
+      expect(asApiBody<unknown[]>(owners).data).toEqual([]);
     });
 
     it('无成员头 → 401（@TeamFace 强制）', async () => {

@@ -404,7 +404,7 @@ describe('UitestRunRepository（四期三线 server 执行 spec 2026-11-29）', 
         stepPassed: 1,
         stepFailed: 1,
         triggeredBy: '李茜',
-        finishedAt: expect.any(Date),
+        finishedAt: expect.any(Date) as Date,
       });
       expect(detail!.stepsSnapshotJson).toBe(
         JSON.stringify([{ act: 'goto', url: '/' }]),

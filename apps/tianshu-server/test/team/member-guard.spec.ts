@@ -21,6 +21,7 @@ import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 /** sha256 hex 摘要（guard 审计 hash 前缀锚点断言用，与实现同算法） */
 function sha256Hex(input: string): string {
@@ -99,14 +100,14 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
 
   it('非团队面放行（R46 Review Focus 4：无第二头连接零回归）', async () => {
     const res = await request(server).get('/probe/open').expect(200);
-    expect(res.body.success).toBe(true);
-    expect(res.body.data).toEqual({ ok: true });
+    expect(asApiBody(res).success).toBe(true);
+    expect(asApiBody<{ ok: boolean }>(res).data).toEqual({ ok: true });
   });
 
   it('团队面无第二头 → 401 + authFail 审计行（memberId 空串锚，R54 未鉴权面）', async () => {
     const before = await db.prisma.memberActionLog.count();
     const res = await request(server).get('/probe/team').expect(401);
-    expect(res.body.success).toBe(false);
+    expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
@@ -124,7 +125,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Member', badAk)
       .expect(401);
-    expect(res.body.success).toBe(false);
+    expect(asApiBody(res).success).toBe(false);
     // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
@@ -143,11 +144,12 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Member', issued.ak)
       .expect(200);
-    expect(res.body.success).toBe(true);
-    expect(Object.keys(res.body.data.member).sort()).toEqual(
+    const body = asApiBody<{ member: Record<string, unknown> }>(res);
+    expect(body.success).toBe(true);
+    expect(Object.keys(body.data.member).sort()).toEqual(
       ['displayName', 'memberId', 'role'].sort(),
     );
-    expect(res.body.data.member).toEqual({
+    expect(body.data.member).toEqual({
       memberId: issued.memberId,
       role: 'member',
       displayName: '契约者',
@@ -208,8 +210,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/owner')
       .set('X-Tianshu-Member', issued.ak)
       .expect(403);
-    expect(res.body.success).toBe(false);
-    expect(res.body.code).toBe('4030');
+    const body = asApiBody(res);
+    expect(body.success).toBe(false);
+    expect(body.code).toBe('4030');
     // I1 起审计 fire-and-forget（fail-open）——让出事件循环后行应已落库
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
@@ -246,7 +249,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/team')
       .set('X-Tianshu-Via', 'relay')
       .expect(401);
-    expect(res.body.success).toBe(false);
+    expect(asApiBody(res).success).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 100));
     expect(await db.prisma.memberActionLog.count()).toBe(before + 1);
     const log = await db.prisma.memberActionLog.findFirst({
@@ -279,7 +282,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/owner')
       .set('X-Tianshu-Member', issued.ak)
       .expect(403);
-    expect(res.body.code).toBe('4030');
+    expect(asApiBody(res).code).toBe('4030');
     await new Promise((resolve) => setTimeout(resolve, 100));
     const log = await db.prisma.memberActionLog.findFirst({
       orderBy: { createdAt: 'desc' },
@@ -296,7 +299,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .set('X-Tianshu-Member', issued.ak)
       .set('X-Tianshu-Via', 'relay')
       .expect(403);
-    expect(res.body.code).toBe('4030');
+    expect(asApiBody(res).code).toBe('4030');
     await new Promise((resolve) => setTimeout(resolve, 100));
     const log = await db.prisma.memberActionLog.findFirst({
       orderBy: { createdAt: 'desc' },
@@ -321,7 +324,7 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
       .get('/probe/owner')
       .set('X-Tianshu-Member', plain)
       .expect(200);
-    expect(res.body.data.member).toMatchObject({
+    expect(asApiBody<{ member: unknown }>(res).data.member).toMatchObject({
       memberId: owner.id,
       role: 'owner',
       displayName: '站长',
@@ -357,8 +360,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
         .mockRejectedValueOnce(new Error('审计库瞬断'));
       try {
         const res = await request(server).get('/probe/team').expect(401);
-        expect(res.body.success).toBe(false);
-        expect(res.body.message).not.toContain('审计库瞬断');
+        const body = asApiBody(res);
+        expect(body.success).toBe(false);
+        expect(body.message).not.toContain('审计库瞬断');
       } finally {
         spy.mockRestore();
       }
@@ -374,8 +378,9 @@ describe('MemberGuard（一线团队鉴权 spec 2026-11-28）', () => {
           .get('/probe/owner')
           .set('X-Tianshu-Member', issued.ak)
           .expect(403);
-        expect(res.body.code).toBe('4030');
-        expect(res.body.message).not.toContain('审计库瞬断');
+        const body = asApiBody(res);
+        expect(body.code).toBe('4030');
+        expect(body.message).not.toContain('审计库瞬断');
       } finally {
         spy.mockRestore();
       }

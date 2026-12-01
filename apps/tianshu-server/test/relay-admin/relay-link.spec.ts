@@ -24,6 +24,7 @@ import { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { AksService } from 'src/relay-admin/aks/aks.service';
 import { RelayLinkService } from 'src/relay-admin/relay-link.service';
+import { asApiBody } from '../helpers/api-body';
 
 /** stub relay 与 relay-admin 共享的测试 internal secret（kick/stats 鉴权面） */
 const TEST_INTERNAL_SECRET = 'ra-link-test-internal-secret';
@@ -129,7 +130,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       .post(`/relay-admin/aks/${issued.akId}/disable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(disable.status).toBe(200);
-    expect(disable.body.code).toBe('2000');
+    expect(asApiBody(disable).code).toBe('2000');
 
     // relay 收到一次 kick，载荷恰为该 ak（tenantId 不串维度）
     const fresh = stub.kicks.slice(kicksBefore);
@@ -171,7 +172,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       .post(`/relay-admin/users/${user.userId}/disable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(disable.status).toBe(200);
-    expect(disable.body.code).toBe('2000');
+    expect(asApiBody(disable).code).toBe('2000');
 
     // 恰一次 kick，载荷为租户维度（tenantId 覆盖该租户全部连接，无需逐 AK）
     const fresh = stub.kicks.slice(kicksBefore);
@@ -204,8 +205,9 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       .post(`/relay-admin/aks/${issued.akId}/rotate-secret`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(rotate.status).toBe(200);
-    expect(rotate.body.code).toBe('2000');
-    const second = rotate.body.data as { akId: string; akSecret: string };
+    const rotateBody = asApiBody<{ akId: string; akSecret: string }>(rotate);
+    expect(rotateBody.code).toBe('2000');
+    const second = rotateBody.data;
 
     const fresh = stub.kicks.slice(kicksBefore);
     expect(fresh).toHaveLength(1);
@@ -237,7 +239,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
           Date.now() + 400 * 24 * 60 * 60 * 1000,
         ).toISOString(),
       });
-    expect(extend.body.code).toBe('2000');
+    expect(asApiBody(extend).code).toBe('2000');
 
     // disable → enable（恢复）→ 零增量 kick
     await request(server)
@@ -249,7 +251,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
     const enable = await request(server)
       .post(`/relay-admin/aks/${issued.akId}/enable`)
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(enable.body.code).toBe('2000');
+    expect(asApiBody(enable).code).toBe('2000');
     expect(stub.kicks.length).toBe(afterDisable); // enable 无 kick
 
     // users.enable 同样不 kick
@@ -270,7 +272,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
         .post(`/relay-admin/aks/${issued.akId}/disable`)
         .set('Authorization', `Bearer ${adminToken}`);
       expect(disable.status).toBe(200);
-      expect(disable.body.code).toBe('2000');
+      expect(asApiBody(disable).code).toBe('2000');
 
       // 禁用照常落库 + 审计行在（kick 失败不回滚）
       const row = await ra.raPrisma.raAccessKey.findUniqueOrThrow({
@@ -313,7 +315,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       const elapsed = Date.now() - startedAt;
 
       expect(disable.status).toBe(200);
-      expect(disable.body.code).toBe('2000');
+      expect(asApiBody(disable).code).toBe('2000');
       // 真走了超时路径（下界断言——只能更久不会更短）
       expect(elapsed).toBeGreaterThanOrEqual(2900);
 
@@ -344,11 +346,14 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       .get('/relay-admin/stats/online')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(view.status).toBe(200);
-    expect(view.body.code).toBe('2000');
+    const viewBody = asApiBody<{ relayStats: unknown; fetchedAt: string }>(
+      view,
+    );
+    expect(viewBody.code).toBe('2000');
     expect(stub.statsRequests).toBe(statsBefore + 1);
-    expect(view.body.data.relayStats).toEqual(stub.statsPayload);
+    expect(viewBody.data.relayStats).toEqual(stub.statsPayload);
     // fetchedAt 是紧邻当前的合法 ISO 时间串
-    const fetchedAt = Date.parse(view.body.data.fetchedAt as string);
+    const fetchedAt = Date.parse(viewBody.data.fetchedAt);
     expect(Number.isNaN(fetchedAt)).toBe(false);
     expect(Math.abs(fetchedAt - Date.now())).toBeLessThan(60_000);
 
@@ -364,9 +369,12 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
         .get('/relay-admin/stats/online')
         .set('Authorization', `Bearer ${adminToken}`);
       expect(view.status).toBe(200); // 观测端点不因 relay 不可达而 5xx
-      expect(view.body.code).toBe('2000');
-      expect(view.body.data.relayStats).toEqual({ error: 'unreachable' });
-      expect(typeof view.body.data.fetchedAt).toBe('string');
+      const viewBody = asApiBody<{ relayStats: unknown; fetchedAt: unknown }>(
+        view,
+      );
+      expect(viewBody.code).toBe('2000');
+      expect(viewBody.data.relayStats).toEqual({ error: 'unreachable' });
+      expect(typeof viewBody.data.fetchedAt).toBe('string');
     } finally {
       warnSpy.mockRestore();
     }
@@ -384,7 +392,7 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
         .post(`/relay-admin/aks/${issued.akId}/disable`)
         .set('Authorization', `Bearer ${adminToken}`);
       expect(disable.status).toBe(200);
-      expect(disable.body.code).toBe('2000');
+      expect(asApiBody(disable).code).toBe('2000');
       const row = await ra.raPrisma.raAccessKey.findUniqueOrThrow({
         where: { id: issued.akId },
       });
@@ -396,7 +404,9 @@ describe('relay-admin 吊销 kick 联动 + 在线视图（Task 13）', () => {
       const view = await request(server)
         .get('/relay-admin/stats/online')
         .set('Authorization', `Bearer ${adminToken}`);
-      expect(view.body.data.relayStats).toEqual({ error: 'unreachable' });
+      expect(asApiBody<{ relayStats: unknown }>(view).data.relayStats).toEqual({
+        error: 'unreachable',
+      });
     } finally {
       if (savedBase === undefined) delete process.env.RA_RELAY_BASE_URL;
       else process.env.RA_RELAY_BASE_URL = savedBase;

@@ -23,6 +23,7 @@ import { VaultService } from 'src/modules/team/vault.service';
 import { LoggerFactory } from 'src/commons/log/logger-factory';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTeamTestApp } from './team-test-app';
+import { asApiBody } from '../helpers/api-body';
 
 describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）', () => {
   let db: TestDb;
@@ -65,7 +66,7 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         ...overrides,
       })
       .expect(200);
-    return res.body.data as { id: string; version: number };
+    return asApiBody<{ id: string; version: number }>(res).data;
   };
 
   beforeAll(async () => {
@@ -83,7 +84,7 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
       .set(bearer())
       .send({ displayName: '站长' })
       .expect(200);
-    ownerAk = claimed.body.data.ak;
+    ownerAk = asApiBody<{ ak: string }>(claimed).data.ak;
     jiaAk = (
       await svc.joinByInvite(
         (await svc.createInviteCode({})).inviteCode,
@@ -138,12 +139,13 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
           stepsJson: '[]',
         })
         .expect(200);
-      expect(created.body.data).toMatchObject({ version: 1 });
+      const createdBody = asApiBody<{ id: string; version: number }>(created);
+      expect(createdBody.data).toMatchObject({ version: 1 });
       const log = await db.prisma.memberActionLog.findFirst({
         where: { action: 'caseCreate' },
       });
       expect(log).toBeTruthy();
-      expect(log!.detail).toContain(`caseId=${created.body.data.id}`);
+      expect(log!.detail).toContain(`caseId=${createdBody.data.id}`);
     });
   });
 
@@ -158,8 +160,8 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .get('/case-library/list')
         .set(asMember(yiAk))
         .expect(200);
-      expect(res.body.success).toBe(true);
-      const rows = res.body.data as Array<Record<string, unknown>>;
+      expect(asApiBody(res).success).toBe(true);
+      const rows = asApiBody<Array<Record<string, unknown>>>(res).data;
       expect(Array.isArray(rows)).toBe(true);
       const mine = rows.find((r) => r.id === caseId);
       expect(mine).toMatchObject({ name: '形状检查用例', version: 1 });
@@ -172,13 +174,18 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .query({ id: caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data).toMatchObject({
+      const body = asApiBody<{
+        stepsJson: string;
+        version: number;
+        name: string;
+      }>(res);
+      expect(body.success).toBe(true);
+      expect(body.data).toMatchObject({
         id: caseId,
         name: '形状检查用例',
         version: 1,
       });
-      expect(res.body.data.stepsJson).toBe(
+      expect(body.data.stepsJson).toBe(
         JSON.stringify([{ act: 'goto', url: '/login' }]),
       );
       const log = await db.prisma.memberActionLog.findFirst({
@@ -211,7 +218,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .set(asMember(jiaAk))
         .send({ id: caseId, expectedVersion: 1, patch: { name: '甲改名' } })
         .expect(200);
-      expect(first.body.data).toEqual({ version: 2 });
+      expect(asApiBody<{ version: number }>(first).data).toEqual({
+        version: 2,
+      });
       // 乙持同 expectedVersion=1 后写 → 败者 409，body 恰三键
       const stale = await request(server)
         .post('/case-library/update')
@@ -223,18 +232,18 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         version: 2,
         lastModifiedBy: JIA_NAME,
       });
-      expect(Object.keys(stale.body).sort()).toEqual([
-        'lastModifiedBy',
-        'success',
-        'version',
-      ]);
+      expect(Object.keys(stale.body as Record<string, unknown>).sort()).toEqual(
+        ['lastModifiedBy', 'success', 'version'],
+      );
       // 版本链不虚增（败者不落快照）+ 胜者恰一条 caseUpdate 审计
       const versions = await request(server)
         .get('/case-library/versions')
         .query({ caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(versions.body.data).toHaveLength(2);
+      expect(asApiBody<Array<{ version: number }>>(versions).data).toHaveLength(
+        2,
+      );
       expect(
         await db.prisma.memberActionLog.count({
           where: { action: 'caseUpdate' },
@@ -277,14 +286,21 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .set(asMember(jiaAk))
         .send({ caseId, targetVersion: 1, expectedVersion: 2 })
         .expect(200);
-      expect(okRb.body.data).toEqual({ version: 3 });
+      expect(asApiBody<{ version: number }>(okRb).data).toEqual({
+        version: 3,
+      });
       const full = await request(server)
         .get('/case-library/get')
         .query({ id: caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(full.body.data).toMatchObject({ version: 3, name: '回滚用例' });
-      expect(full.body.data.stepsJson).toBe(
+      const fullBody = asApiBody<{
+        version: number;
+        name: string;
+        stepsJson: string;
+      }>(full);
+      expect(fullBody.data).toMatchObject({ version: 3, name: '回滚用例' });
+      expect(fullBody.data.stepsJson).toBe(
         JSON.stringify([{ act: 'goto', url: '/login' }]),
       );
       // 版本链 v3,v2,v1 倒序 + caseRollback 审计恰一条
@@ -293,7 +309,7 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .query({ caseId })
         .set(asMember(yiAk))
         .expect(200);
-      const versionRows = versions.body.data as Array<{ version: number }>;
+      const versionRows = asApiBody<Array<{ version: number }>>(versions).data;
       expect(versionRows.map((v) => v.version)).toEqual([3, 2, 1]);
       expect(
         await db.prisma.memberActionLog.count({
@@ -374,17 +390,22 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .set(asMember(jiaAk))
         .send({ caseId })
         .expect(200);
-      expect(first.body.data).toEqual({ occupant: null });
+      expect(asApiBody<{ occupant: null }>(first).data).toEqual({
+        occupant: null,
+      });
       // 乙不抢占 → occupant 携甲 displayName
       const second = await request(server)
         .post('/case-library/lease')
         .set(asMember(yiAk))
         .send({ caseId })
         .expect(200);
-      expect(second.body.data.occupant).toMatchObject({
+      const secondBody = asApiBody<{
+        occupant: null | { since: unknown; displayName: string };
+      }>(second);
+      expect(secondBody.data.occupant).toMatchObject({
         displayName: JIA_NAME,
       });
-      expect(second.body.data.occupant.since).toBeTruthy();
+      expect(secondBody.data.occupant!.since).toBeTruthy();
       // 甲心跳续期 → 静默 200
       await request(server)
         .post('/case-library/lease/heartbeat')
@@ -402,7 +423,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .set(asMember(yiAk))
         .send({ caseId })
         .expect(200);
-      expect(afterRelease.body.data).toEqual({ occupant: null });
+      expect(asApiBody<{ occupant: null }>(afterRelease).data).toEqual({
+        occupant: null,
+      });
     });
   });
 
@@ -429,8 +452,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
           patch: { name: 'x' },
         })
         .expect(200);
-      expect(envelope.body.success).toBe(false);
-      expect(envelope.body.code).toBe('4040');
+      const envelopeBody = asApiBody(envelope);
+      expect(envelopeBody.success).toBe(false);
+      expect(envelopeBody.code).toBe('4040');
     });
   });
 
@@ -469,10 +493,10 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .query({ id: caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(got.body.data.credential).toEqual({
+      expect(asApiBody<{ credential: unknown }>(got).data.credential).toEqual({
         ref: cred.id,
         version: 1,
-        lastRefreshedAt: expect.any(String),
+        lastRefreshedAt: expect.any(String) as string,
       });
       // 凭据追版后 version 前进（当前版对齐判定面）
       await vault.upload(
@@ -484,13 +508,15 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .query({ id: caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(after.body.data.credential).toMatchObject({ version: 2 });
+      expect(
+        asApiBody<{ credential: unknown }>(after).data.credential,
+      ).toMatchObject({ version: 2 });
       // list 同附元数据块（列表面——R83 同步对齐数据源）
       const list = await request(server)
         .get('/case-library/list')
         .set(asMember(yiAk))
         .expect(200);
-      const listed = (list.body.data as Array<Record<string, unknown>>).find(
+      const listed = asApiBody<Array<Record<string, unknown>>>(list).data.find(
         (r) => r.id === caseId,
       );
       expect(listed!.credential).toMatchObject({ ref: cred.id, version: 2 });
@@ -507,7 +533,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
         .query({ id: caseId })
         .set(asMember(yiAk))
         .expect(200);
-      expect(got.body.data.credential).toBeNull();
+      expect(
+        asApiBody<{ credential: unknown }>(got).data.credential,
+      ).toBeNull();
     });
 
     it('update credentialRef 置 null → 解除关联；挂新 ref → 行内引用随写更新（不进版本快照）', async () => {
@@ -533,7 +561,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
           patch: { credentialRef: credB.id },
         })
         .expect(200);
-      expect(switchRes.body.data).toEqual({ version: 2 });
+      expect(asApiBody<{ version: number }>(switchRes).data).toEqual({
+        version: 2,
+      });
       const rowB = await db.prisma.centralTestCase.findUnique({
         where: { id: caseId },
       });
@@ -548,7 +578,9 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
           patch: { credentialRef: null },
         })
         .expect(200);
-      expect(unlinkRes.body.data).toEqual({ version: 3 });
+      expect(asApiBody<{ version: number }>(unlinkRes).data).toEqual({
+        version: 3,
+      });
       const rowN = await db.prisma.centralTestCase.findUnique({
         where: { id: caseId },
       });

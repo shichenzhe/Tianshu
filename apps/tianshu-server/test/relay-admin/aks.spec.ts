@@ -21,6 +21,7 @@ import * as http from 'node:http';
 import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { AksService } from 'src/relay-admin/aks/aks.service';
+import { asApiBody } from '../helpers/api-body';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -181,7 +182,7 @@ describe('relay-admin aks API（Task 11）', () => {
       .post(`/relay-admin/aks/${issued.akId}/disable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(disable.status).toBe(200);
-    expect(disable.body.code).toBe('2000');
+    expect(asApiBody(disable).code).toBe('2000');
     expect(await aksService.isAkUsable(issued.akId, issued.akSecret)).toEqual({
       ok: false,
       reason: 'disabled',
@@ -196,7 +197,7 @@ describe('relay-admin aks API（Task 11）', () => {
       .post(`/relay-admin/aks/${issued.akId}/enable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(enable.status).toBe(200);
-    expect(enable.body.code).toBe('2000');
+    expect(asApiBody(enable).code).toBe('2000');
     expect(await aksService.isAkUsable(issued.akId, issued.akSecret)).toEqual({
       ok: true,
       userId: user.userId,
@@ -218,8 +219,9 @@ describe('relay-admin aks API（Task 11）', () => {
       .post(`/relay-admin/aks/${first.akId}/rotate-secret`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(rotate.status).toBe(200);
-    expect(rotate.body.code).toBe('2000');
-    const second = rotate.body.data as { akId: string; akSecret: string };
+    const rotateBody = asApiBody<{ akId: string; akSecret: string }>(rotate);
+    expect(rotateBody.code).toBe('2000');
+    const second = rotateBody.data;
     expect(second.akId).toBe(first.akId);
     expect(second.akSecret).toMatch(/^[0-9a-f]{64}$/);
     expect(second.akSecret).not.toBe(first.akSecret);
@@ -272,7 +274,7 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ expireAt: laterIso });
     expect(extend.status).toBe(200);
-    expect(extend.body.code).toBe('2000');
+    expect(asApiBody(extend).code).toBe('2000');
     const extended = await ra.raPrisma.raAccessKey.findUniqueOrThrow({
       where: { id: issued.akId },
     });
@@ -292,9 +294,10 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ expireAt: earlierIso });
     expect(reject.status).toBe(200); // BusinessException 风格：HTTP 200 + success:false
-    expect(reject.body.success).toBe(false);
-    expect(reject.body.data).toBeNull();
-    expect(reject.body.message).toContain('只能延后');
+    const rejectBody = asApiBody(reject);
+    expect(rejectBody.success).toBe(false);
+    expect(rejectBody.data).toBeNull();
+    expect(rejectBody.message).toContain('只能延后');
     const afterReject = await ra.raPrisma.raAccessKey.findUniqueOrThrow({
       where: { id: issued.akId },
     });
@@ -307,10 +310,11 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ userId: '00000000-0000-4000-8000-000000000000', role: 'server' });
     expect(ghost.status).toBe(200);
-    expect(ghost.body.code).toBe('4040');
-    expect(ghost.body.success).toBe(false);
-    expect(ghost.body.data).toBeNull();
-    expect(ghost.body.message).toBe('用户不存在');
+    const ghostBody = asApiBody(ghost);
+    expect(ghostBody.code).toBe('4040');
+    expect(ghostBody.success).toBe(false);
+    expect(ghostBody.data).toBeNull();
+    expect(ghostBody.message).toBe('用户不存在');
 
     const user = await createUserViaApi(server, adminToken, 'frozen-owner');
     await request(server)
@@ -321,9 +325,10 @@ describe('relay-admin aks API（Task 11）', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ userId: user.userId, role: 'client' });
     expect(frozen.status).toBe(200);
-    expect(frozen.body.success).toBe(false);
-    expect(frozen.body.data).toBeNull();
-    expect(frozen.body.message).toContain('禁用');
+    const frozenBody = asApiBody(frozen);
+    expect(frozenBody.success).toBe(false);
+    expect(frozenBody.data).toBeNull();
+    expect(frozenBody.message).toContain('禁用');
 
     // 库中无 AK 落行（拒绝路径零写入）
     expect(
@@ -344,8 +349,9 @@ describe('relay-admin aks API（Task 11）', () => {
       .get(`/relay-admin/aks?userId=${owner.userId}`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(response.status).toBe(200);
-    expect(response.body.code).toBe('2000');
-    const list = response.body.data as Array<Record<string, unknown>>;
+    const listBody = asApiBody<Array<Record<string, unknown>>>(response);
+    expect(listBody.code).toBe('2000');
+    const list = listBody.data;
     expect(list).toHaveLength(2);
     const ids = list.map((item) => item.akId);
     expect(ids).toContain(serverAk.akId);
@@ -368,7 +374,7 @@ describe('relay-admin aks API（Task 11）', () => {
     const missing = await request(server)
       .get('/relay-admin/aks')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(missing.body.success).toBe(false);
+    expect(asApiBody(missing).success).toBe(false);
   });
 
   it('DTO 校验：非法 role / 非法 expireAt → 校验失败信封（success:false）', async () => {
@@ -378,8 +384,9 @@ describe('relay-admin aks API（Task 11）', () => {
       .post('/relay-admin/aks')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ userId: user.userId, role: 'admin' });
-    expect(badRole.body.success).toBe(false);
-    expect(badRole.body.message).toContain('角色必须是 server/client 之一');
+    const badRoleBody = asApiBody(badRole);
+    expect(badRoleBody.success).toBe(false);
+    expect(badRoleBody.message).toContain('角色必须是 server/client 之一');
 
     const badExpire = await request(server)
       .post('/relay-admin/aks')
@@ -389,8 +396,9 @@ describe('relay-admin aks API（Task 11）', () => {
         role: 'server',
         expireAt: 'not-a-date',
       });
-    expect(badExpire.body.success).toBe(false);
-    expect(badExpire.body.message).toContain('合法日期');
+    const badExpireBody = asApiBody(badExpire);
+    expect(badExpireBody.success).toBe(false);
+    expect(badExpireBody.message).toContain('合法日期');
   });
 
   it('disable/enable/rotate/extend 幽灵 akId → BusinessException（code 4040）', async () => {
@@ -408,9 +416,10 @@ describe('relay-admin aks API（Task 11）', () => {
           action === 'extend' ? { expireAt: new Date().toISOString() } : {},
         );
       expect(response.status).toBe(200);
-      expect(response.body.code).toBe('4040');
-      expect(response.body.success).toBe(false);
-      expect(response.body.message).toBe('AK 不存在');
+      const ghostActionBody = asApiBody(response);
+      expect(ghostActionBody.code).toBe('4040');
+      expect(ghostActionBody.success).toBe(false);
+      expect(ghostActionBody.message).toBe('AK 不存在');
     }
   });
 

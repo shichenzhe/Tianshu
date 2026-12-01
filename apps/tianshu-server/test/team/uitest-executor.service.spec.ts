@@ -21,7 +21,7 @@
 // unsafe-return/call——照 test/core/graph-checkpoint-store.spec.ts 先例
 // 文件级熄灭（本仓既有告警姿态：no-unsafe-assignment 仍留 warn）。
 /* eslint-disable @typescript-eslint/require-await */
-/* eslint-disable @typescript-eslint/no-unsafe-return, @typescript-eslint/no-unsafe-call */
+
 import { Logger } from '@nestjs/common';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -200,7 +200,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
   /** 受众计算真服务（真库——通知测试真装配，不入桩） */
   let follows: TeamFollowService;
   /** 事件总线 publish 替身（通知测试断言面） */
-  let publishSpy: jest.Mock;
+  let publishSpy: jest.MockedFunction<(...args: unknown[]) => unknown>;
   let service: UitestExecutorService;
 
   /** 直插中心用例行并回 id（credentialId 给定时连带直插凭据行——getCase
@@ -341,7 +341,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       stepFailed: 0,
       triggeredByMemberId: 'member-1',
       automationRunId: null,
-      finishedAt: expect.any(Date),
+      finishedAt: expect.any(Date) as Date,
       errorText: null,
     });
     // 执行时步骤快照 = 用例当前版 stepsJson 逐字
@@ -373,7 +373,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     // 以 options 对象透传——driver 面 page.goto(url, { timeout })）
     expect(sessions[0].raw.goto).toHaveBeenCalledWith(
       'https://example.com/login',
-      { timeout: expect.any(Number) },
+      { timeout: expect.any(Number) as number },
     );
     // 会话收口（执行完 close 闭包被调）
     expect(closeFns[0]).toHaveBeenCalledTimes(1);
@@ -438,7 +438,9 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     // 事件序表（经真实服务透传记录；事件先记后委托——引擎瞬态不打断
     // 事件面；runId→caseId 由 createRun 捕获映射，spy 内零 DB 读）
     const events: string[] = [];
-    const origGetCase = centralCases.getCase.bind(centralCases);
+    const origGetCase = centralCases.getCase.bind(
+      centralCases,
+    ) as typeof centralCases.getCase;
     const getCaseSpy = jest
       .spyOn(centralCases, 'getCase')
       .mockImplementation(async (id: string) => {
@@ -446,14 +448,14 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
         return origGetCase(id);
       });
     const runCaseById = new Map<string, string>();
-    const origCreate = repo.createRun.bind(repo);
+    const origCreate = repo.createRun.bind(repo) as typeof repo.createRun;
     jest.spyOn(repo, 'createRun').mockImplementation(async (input) => {
       const created = await origCreate(input);
       runCaseById.set(created.id, input.centralCaseId);
       events.push(`createRun:${input.centralCaseId}`);
       return created;
     });
-    const origFinish = repo.finishRun.bind(repo);
+    const origFinish = repo.finishRun.bind(repo) as typeof repo.finishRun;
     const finishSpy = jest
       .spyOn(repo, 'finishRun')
       .mockImplementation(async (id, result) => {
@@ -885,7 +887,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(publishSpy).toHaveBeenCalledTimes(1);
     const payload = firstPublishedPayload();
     expect(payload).toEqual({
-      runId: expect.any(String),
+      runId: expect.any(String) as string,
       centralCaseId: caseId,
       caseName: '团队用例',
       status: 'passed',
@@ -1097,7 +1099,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     service = buildService();
     // 首次 finishRun 抛错（模拟收口面中断）→ catch 路径二次收口 error +
     // 挂点二发布；mock 首调抛错、次调委托真库（收口面真实落行）
-    const origFinish = repo.finishRun.bind(repo);
+    const origFinish = repo.finishRun.bind(repo) as typeof repo.finishRun;
     let finishCalls = 0;
     const finishSpy = jest
       .spyOn(repo, 'finishRun')
@@ -1116,7 +1118,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(publishSpy).toHaveBeenCalledTimes(1);
     const payload = firstPublishedPayload();
     expect(payload).toEqual({
-      runId: expect.any(String),
+      runId: expect.any(String) as string,
       centralCaseId: caseId,
       caseName: '团队用例',
       status: 'error',
@@ -1182,7 +1184,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(row).toMatchObject({
       status: 'error',
       errorText: '进程重启中断',
-      finishedAt: expect.any(Date),
+      finishedAt: expect.any(Date) as Date,
     });
     // 扫行后队列循环已就位（空队 idle 不炸）——enqueue 可正常处理
     service.enqueue({

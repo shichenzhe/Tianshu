@@ -14,6 +14,7 @@ import {
 
 import request from 'supertest';
 import { JwtAuthService } from 'src/commons/auth/jwt-auth.service';
+import { asApiBody } from '../helpers/api-body';
 
 describe('relay-admin bootstrap（Task 9：鉴权/统一包装/health）', () => {
   let ra: RaTestApp;
@@ -39,10 +40,13 @@ describe('relay-admin bootstrap（Task 9：鉴权/统一包装/health）', () =>
       .post('/relay-admin/auth/login')
       .send({ username: 'admin', password: RA_TEST_ADMIN_PASSWORD });
     expect(login.status).toBe(200);
-    expect(login.body.code).toBe('2000');
-    const accessToken: string | undefined = login.body.data?.accessToken;
+    const loginBody = asApiBody<{ accessToken: string; refreshToken: string }>(
+      login,
+    );
+    expect(loginBody.code).toBe('2000');
+    const accessToken = loginBody.data.accessToken;
     expect(typeof accessToken).toBe('string');
-    expect(typeof login.body.data?.refreshToken).toBe('string');
+    expect(typeof loginBody.data.refreshToken).toBe('string');
 
     // Task 10 起探针由真实路由顶替：空库列表返回 data: []
     const list = await request(ra.server)
@@ -62,7 +66,7 @@ describe('relay-admin bootstrap（Task 9：鉴权/统一包装/health）', () =>
       .post('/relay-admin/auth/login')
       .send({ username: 'admin', password: 'wrong-password' });
     expect(response.status).toBe(401);
-    expect(response.body.data).toBeNull();
+    expect(asApiBody(response).data).toBeNull();
   });
 
   it('载荷 sub 非 ra_admin_user 行（幻影/跨域 token）→ users 列表 401', async () => {
@@ -97,10 +101,15 @@ describe('relay-admin bootstrap（Task 9：鉴权/统一包装/health）', () =>
 
     const json = await request(ra.server).get('/api-docs-json');
     expect(json.status).toBe(200);
-    expect(json.body.openapi).toBeDefined();
+    // 直出 OpenAPI 文档（非统一包裹）——协议形状单跳收窄
+    const jsonBody = json.body as {
+      openapi: string;
+      paths: Record<string, unknown>;
+    };
+    expect(jsonBody.openapi).toBeDefined();
     // 路由已入文档（@ApiTags 分组）——抽 users/token/revocations 三面代表
-    expect(json.body.paths['/relay-admin/users']).toBeDefined();
-    expect(json.body.paths['/relay-admin/token']).toBeDefined();
-    expect(json.body.paths['/relay-admin/revocations']).toBeDefined();
+    expect(jsonBody.paths['/relay-admin/users']).toBeDefined();
+    expect(jsonBody.paths['/relay-admin/token']).toBeDefined();
+    expect(jsonBody.paths['/relay-admin/revocations']).toBeDefined();
   });
 });

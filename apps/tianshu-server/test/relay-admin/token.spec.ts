@@ -24,10 +24,18 @@ import { createHash } from 'node:crypto';
 import request from 'supertest';
 import { verifyAccessJwt } from 'src/relay/jwt-eddsa';
 import { KeypairService } from 'src/relay-admin/keys/keypair.service';
+import { asApiBody } from '../helpers/api-body';
 
 const INTERNAL_SECRET = 'ra-token-test-internal-secret';
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ACCESS_TTL_SEC = 30 * 24 * 60 * 60; // 2592000（spec §5.3 30d）
+
+/** /relay-admin/revocations 协议直出面（协议端点非统一包裹——单跳收窄） */
+interface RevocationsBody {
+  epoch: number;
+  revokedAk: string[];
+  revokedTenant: string[];
+}
 
 /** Basic 凭证头（akId 作用户名、akSecret 作密码——spec §5.2） */
 function basic(akId: string, akSecret: string): string {
@@ -72,13 +80,14 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .post('/relay-admin/token')
       .set('Authorization', basic(issued.akId, issued.akSecret));
     expect(response.status).toBe(200);
-    expect(response.body.code).toBe('2000');
-    expect(response.body.success).toBe(true);
-    const data = response.body.data as {
+    const body = asApiBody<{
       accessToken: string;
       expiresAt: number;
       maxAgeSec: number;
-    };
+    }>(response);
+    expect(body.code).toBe('2000');
+    expect(body.success).toBe(true);
+    const data = body.data;
     expect(data.accessToken.split('.')).toHaveLength(3);
     expect(data.maxAgeSec).toBe(2592000);
     expect(typeof data.expiresAt).toBe('number');
@@ -130,7 +139,7 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .set('Authorization', basic(issued.akId, issued.akSecret));
     expect(response.status).toBe(200);
     const claims = verifyAccessJwt(
-      response.body.data.accessToken,
+      asApiBody<{ accessToken: string }>(response).data.accessToken,
       keypair.getPublicKeyPem(),
     );
     expect(claims!.role).toBe('client');
@@ -146,17 +155,19 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .post('/relay-admin/token')
       .set('Authorization', basic(issued.akId, 'f'.repeat(64)));
     expect(wrongSecret.status).toBe(401);
-    expect(wrongSecret.body.code).toBe('4010');
-    expect(wrongSecret.body.success).toBe(false);
-    expect(wrongSecret.body.data).toEqual({ reason: 'bad-secret' });
-    expect(wrongSecret.body.message).toEqual(expect.any(String));
+    const wrongBody = asApiBody<{ reason: string }>(wrongSecret);
+    expect(wrongBody.code).toBe('4010');
+    expect(wrongBody.success).toBe(false);
+    expect(wrongBody.data).toEqual({ reason: 'bad-secret' });
+    expect(wrongBody.message).toEqual(expect.any(String));
 
     // not-found：幽灵 akId
     const ghost = await request(server)
       .post('/relay-admin/token')
       .set('Authorization', basic('00000000-0000-4000-8000-000000000000', 'x'));
     expect(ghost.status).toBe(401);
-    expect(ghost.body.data).toEqual({ reason: 'not-found' });
+    const ghostBody = asApiBody<{ reason: string }>(ghost);
+    expect(ghostBody.data).toEqual({ reason: 'not-found' });
 
     // disabled：禁用后正确 secret 也不可用
     await request(server)
@@ -166,7 +177,8 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .post('/relay-admin/token')
       .set('Authorization', basic(issued.akId, issued.akSecret));
     expect(disabled.status).toBe(401);
-    expect(disabled.body.data).toEqual({ reason: 'disabled' });
+    const disabledBody = asApiBody<{ reason: string }>(disabled);
+    expect(disabledBody.data).toEqual({ reason: 'disabled' });
 
     // expired：种子过期行 + 正确 secret
     const expiredSecret = 'e'.repeat(64);
@@ -183,7 +195,8 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .post('/relay-admin/token')
       .set('Authorization', basic(expiredAk.id, expiredSecret));
     expect(expired.status).toBe(401);
-    expect(expired.body.data).toEqual({ reason: 'expired' });
+    const expiredBody = asApiBody<{ reason: string }>(expired);
+    expect(expiredBody.data).toEqual({ reason: 'expired' });
   });
 
   it('属主用户被禁用而 AK 仍 active（直插库绕过级联）→ 401 disabled（纵深）', async () => {
@@ -206,7 +219,8 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .post('/relay-admin/token')
       .set('Authorization', basic(issued.akId, issued.akSecret));
     expect(response.status).toBe(401);
-    expect(response.body.data).toEqual({ reason: 'disabled' });
+    const response401Body = asApiBody<{ reason: string }>(response);
+    expect(response401Body.data).toEqual({ reason: 'disabled' });
   });
 
   it('Basic 头缺失/非 Basic/无冒号 → 401（不进入凭证判定）', async () => {
@@ -225,7 +239,8 @@ describe('relay-admin token + revocations（Task 12）', () => {
         `Basic ${Buffer.from('no-separator-here').toString('base64')}`,
       );
     expect(noColon.status).toBe(401);
-    expect(noColon.body.data).toEqual({ reason: 'bad-secret' });
+    const noColonBody = asApiBody<{ reason: string }>(noColon);
+    expect(noColonBody.data).toEqual({ reason: 'bad-secret' });
   });
 
   it('换 token 不落审计（renew 高频不记——spec §6）', async () => {
@@ -253,9 +268,10 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .get('/relay-admin/revocations')
       .set('Authorization', `Bearer ${INTERNAL_SECRET}`);
     expect(before.status).toBe(200);
-    expect(typeof before.body.epoch).toBe('number');
-    expect(before.body.revokedAk).not.toContain(issued.akId);
-    expect(before.body.revokedTenant).not.toContain(akUser.tenantId);
+    const beforeBody = before.body as RevocationsBody;
+    expect(typeof beforeBody.epoch).toBe('number');
+    expect(beforeBody.revokedAk).not.toContain(issued.akId);
+    expect(beforeBody.revokedTenant).not.toContain(akUser.tenantId);
 
     await request(server)
       .post(`/relay-admin/aks/${issued.akId}/disable`)
@@ -265,10 +281,11 @@ describe('relay-admin token + revocations（Task 12）', () => {
       .get('/relay-admin/revocations')
       .set('Authorization', `Bearer ${INTERNAL_SECRET}`);
     expect(after.status).toBe(200);
-    expect(after.body.revokedAk).toContain(issued.akId);
-    expect(after.body.epoch).toBeGreaterThan(before.body.epoch);
+    const afterBody = after.body as RevocationsBody;
+    expect(afterBody.revokedAk).toContain(issued.akId);
+    expect(afterBody.epoch).toBeGreaterThan(beforeBody.epoch);
     // 仅禁 AK：租户不入名单（用户仍 active）
-    expect(after.body.revokedTenant).not.toContain(akUser.tenantId);
+    expect(afterBody.revokedTenant).not.toContain(akUser.tenantId);
 
     // 租户维度：禁用用户（级联 AK）→ tenantId 与级联 AK 双入名单
     const tenantUser = await createUserViaApi(
@@ -283,9 +300,10 @@ describe('relay-admin token + revocations（Task 12）', () => {
     const afterUser = await request(server)
       .get('/relay-admin/revocations')
       .set('Authorization', `Bearer ${INTERNAL_SECRET}`);
-    expect(afterUser.body.revokedTenant).toContain(tenantUser.tenantId);
-    expect(afterUser.body.revokedAk).toContain(tenantAk.akId);
-    expect(afterUser.body.epoch).toBeGreaterThan(after.body.epoch);
+    const afterUserBody = afterUser.body as RevocationsBody;
+    expect(afterUserBody.revokedTenant).toContain(tenantUser.tenantId);
+    expect(afterUserBody.revokedAk).toContain(tenantAk.akId);
+    expect(afterUserBody.epoch).toBeGreaterThan(afterBody.epoch);
   });
 
   it('revocations 鉴权：internal secret 错/缺/管理员 JWT 均不通行 → 401；未配置 RA_INTERNAL_SECRET → 503 fail-closed', async () => {
@@ -311,8 +329,9 @@ describe('relay-admin token + revocations（Task 12）', () => {
         .get('/relay-admin/revocations')
         .set('Authorization', `Bearer ${INTERNAL_SECRET}`);
       expect(unconfigured.status).toBe(503);
-      expect(unconfigured.body.message).toContain('RA_INTERNAL_SECRET');
-      expect(unconfigured.body.data).toBeNull();
+      const unconfiguredBody = asApiBody(unconfigured);
+      expect(unconfiguredBody.message).toContain('RA_INTERNAL_SECRET');
+      expect(unconfiguredBody.data).toBeNull();
     } finally {
       process.env.RA_INTERNAL_SECRET = saved;
     }

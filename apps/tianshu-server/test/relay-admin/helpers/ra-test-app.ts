@@ -20,6 +20,7 @@ import { RaAppModule } from 'src/relay-admin/app.module';
 import { setupRaSwagger } from 'src/relay-admin/swagger';
 import { PrismaClient } from 'src/relay-admin/generated/prisma';
 import { RaPrismaService } from 'src/relay-admin/prisma.service';
+import { asApiBody } from '../../helpers/api-body';
 
 // @fastify/static 在 jest 沙箱内不可加载：@nestjs/swagger v11 挂载 UI 资产
 // 经 FastifyAdapter.useStaticAssets 惰性 require 该包，其嵌套依赖
@@ -161,8 +162,9 @@ export async function loginAdmin(server: http.Server): Promise<string> {
     password: RA_TEST_ADMIN_PASSWORD,
   });
   expect(login.status).toBe(200);
-  expect(login.body.code).toBe('2000');
-  return login.body.data.accessToken as string;
+  const loginBody = asApiBody<{ accessToken: string }>(login);
+  expect(loginBody.code).toBe('2000');
+  return loginBody.data.accessToken;
 }
 
 /** 经 API 建户（返回 {userId, tenantId}） */
@@ -176,8 +178,9 @@ export async function createUserViaApi(
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ name });
   expect(response.status).toBe(200);
-  expect(response.body.code).toBe('2000');
-  return response.body.data;
+  const body = asApiBody<{ userId: string; tenantId: string }>(response);
+  expect(body.code).toBe('2000');
+  return body.data;
 }
 
 /** 经 API 签发 AK（body 可指定 role/expireAt），返回响应体 data */
@@ -192,8 +195,9 @@ export async function issueAkViaApi(
     .set('Authorization', `Bearer ${adminToken}`)
     .send({ userId, role: 'server', ...body });
   expect(response.status).toBe(200);
-  expect(response.body.code).toBe('2000');
-  return response.body.data;
+  const resBody = asApiBody<{ akId: string; akSecret: string }>(response);
+  expect(resBody.code).toBe('2000');
+  return resBody.data;
 }
 
 /** 还原 env：登记时 undefined 的键删除（不留空串伪值） */

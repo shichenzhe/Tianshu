@@ -14,6 +14,7 @@ import {
 
 import * as http from 'node:http';
 import request from 'supertest';
+import { asApiBody } from '../helpers/api-body';
 
 describe('relay-admin users API（Task 10）', () => {
   let ra: RaTestApp;
@@ -73,8 +74,9 @@ describe('relay-admin users API（Task 10）', () => {
       .get('/relay-admin/users')
       .set('Authorization', `Bearer ${adminToken}`);
     expect(response.status).toBe(200);
-    expect(response.body.code).toBe('2000');
-    const list = response.body.data as Array<Record<string, unknown>>;
+    const listBody = asApiBody<Array<Record<string, unknown>>>(response);
+    expect(listBody.code).toBe('2000');
+    const list = listBody.data;
     const self = list.find((item) => item.userId === created.userId);
     expect(self).toEqual(
       expect.objectContaining({
@@ -126,7 +128,7 @@ describe('relay-admin users API（Task 10）', () => {
       .post(`/relay-admin/users/${target.userId}/disable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(response.status).toBe(200);
-    expect(response.body.code).toBe('2000');
+    expect(asApiBody(response).code).toBe('2000');
 
     // 用户态 + 目标 AK 全部级联（含先前已 disabled 的）
     const userRow = await ra.raPrisma.raUser.findUniqueOrThrow({
@@ -182,7 +184,7 @@ describe('relay-admin users API（Task 10）', () => {
       .post(`/relay-admin/users/${target.userId}/enable`)
       .set('Authorization', `Bearer ${adminToken}`);
     expect(response.status).toBe(200);
-    expect(response.body.code).toBe('2000');
+    expect(asApiBody(response).code).toBe('2000');
 
     const userRow = await ra.raPrisma.raUser.findUniqueOrThrow({
       where: { id: target.userId },
@@ -206,15 +208,17 @@ describe('relay-admin users API（Task 10）', () => {
       .post('/relay-admin/users')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ plan: 'beta' });
-    expect(missingName.body.success).toBe(false);
-    expect(missingName.body.message).toContain('用户名不能为空');
+    const missingNameBody = asApiBody(missingName);
+    expect(missingNameBody.success).toBe(false);
+    expect(missingNameBody.message).toContain('用户名不能为空');
 
     const badPlan = await request(server)
       .post('/relay-admin/users')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ name: 'frank', plan: 'pro' });
-    expect(badPlan.body.success).toBe(false);
-    expect(badPlan.body.message).toContain('套餐必须是 beta 之一');
+    const badPlanBody = asApiBody(badPlan);
+    expect(badPlanBody.success).toBe(false);
+    expect(badPlanBody.message).toContain('套餐必须是 beta 之一');
   });
 
   it('disable/enable 不存在的用户 → BusinessException（code 4040）', async () => {
@@ -225,10 +229,11 @@ describe('relay-admin users API（Task 10）', () => {
         .set('Authorization', `Bearer ${adminToken}`);
       // BusinessException 风格：HTTP 200 + {code:'4040',success:false,data:null}
       expect(response.status).toBe(200);
-      expect(response.body.code).toBe('4040');
-      expect(response.body.success).toBe(false);
-      expect(response.body.data).toBeNull();
-      expect(response.body.message).toBe('用户不存在');
+      const ghostBody = asApiBody(response);
+      expect(ghostBody.code).toBe('4040');
+      expect(ghostBody.success).toBe(false);
+      expect(ghostBody.data).toBeNull();
+      expect(ghostBody.message).toBe('用户不存在');
     }
   });
 

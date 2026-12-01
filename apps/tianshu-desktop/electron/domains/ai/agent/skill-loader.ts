@@ -67,7 +67,7 @@ export function parseFrontmatter(raw: string): {
   const fields: Record<string, string> = {};
   for (let i = 1; i < end; i++) {
     const match = FIELD_RE.exec(lines[i] ?? "");
-    if (match) fields[match[1]!] = match[2]!.trim();
+    if (match) fields[match[1]] = match[2].trim();
   }
   return {
     name: fields.name,

@@ -54,9 +54,9 @@
       "id": "agent-skill-loader",
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/agent/skill-loader.ts",
       "serverPath": "src/core/tools/skill-loader.ts",
-      "baselineDiff": true,
-      "baselineLines": 6,
-      "note": "SKILL.md frontmatter 扫描"
+      "baselineDiff": false,
+      "baselineLines": 0,
+      "note": "SKILL.md frontmatter 扫描。2026-12-02 收编归零：差异仅剩 match[1]!/match[2]! 非空断言风格漂移（两端 tsconfig 均无 noUncheckedIndexedAccess，断言冗余但合法），server 侧补齐对齐 mirror；归一化零差异守护（漂移即警）"
     },
     {
       "id": "agent-skill-prompt",
@@ -80,7 +80,7 @@
       "serverPath": "src/core/tools/tool-registry.ts",
       "baselineDiff": true,
       "baselineLines": 9,
-      "note": "工具注册表"
+      "note": "工具注册表。有意分叉（2026-12-02 定性）：注册集两端不同——desktop=文件五件+bash+web+browser_use（guest 注册表解析操控右栏 tab）+mcp__ 动态注册；server=无头集（browser 桥版 BROWSER_BRIDGE_TOOLS 离线即拒、library_search/history_search 常驻、工作流六件+展示三件由 GraphModule 装配），平台差异 by design，勿归零"
     },
     {
       "id": "agent-workspace-path",
@@ -96,7 +96,7 @@
       "serverPath": "src/core/tools/create-skill.ts",
       "baselineDiff": true,
       "baselineLines": 23,
-      "note": "create_skill 工具"
+      "note": "create_skill 工具。有意分叉（2026-12-02 定性）：server 侧去 skillStat 埋点链（recordSkillEvent/SkillStatPrismaLike import 面，README 移植来源表在案）+ helper import 收敛（validateSkillMd/isInsideDir 同模块合并）；核心写入/校验逻辑同构，勿归零"
     },
     {
       "id": "agent-approval",
@@ -200,7 +200,7 @@
       "serverPath": "src/core/tools/langchain-tool-adapter.ts",
       "baselineDiff": true,
       "baselineLines": 5,
-      "note": "LangChain DynamicTool 适配器"
+      "note": "LangChain DynamicTool 适配器。结构性分叉（2026-12-02 定性）：相对 import 路径两端目录布局不同（tool-gate/blocks 位置）+ 头注详略（desktop 存 T3-3 接线考证）；适配逻辑与安全红线（执行必经 runToolCall）双端一致，勿归零"
     },
     {
       "id": "langchain-model-factory",
@@ -224,7 +224,7 @@
       "serverPath": "src/core/expert-catalog.ts",
       "baselineDiff": true,
       "baselineLines": 6,
-      "note": "专家目录"
+      "note": "专家目录。有意分叉（2026-12-02 定性，README 移植来源表三处收敛在案）：SkillInfo→SkillSummary 最小结构、RECOMMEND_TOOL_NAME 常量内联（本仓唯一来源）、渲染层 ExpertMarketItem→ExpertCatalogItem 四字段；目录逻辑同构，勿归零"
     },
     {
       "id": "chat-blocks",

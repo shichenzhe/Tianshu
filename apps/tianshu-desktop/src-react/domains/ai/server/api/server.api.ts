@@ -295,6 +295,10 @@ export interface RemoteModel {
 export interface RemoteProviderBundle {
   providers: RemoteProvider[];
   models: RemoteModel[];
+  /** save 响应专有（P2-4）：本次保存行 id 集（query/delete 缺省）——
+   * 新建后免「保存前后 bundle diff」编舞定位新行 */
+  savedProviderIds?: number[];
+  savedModelIds?: number[];
 }
 
 /** provider/save 上行项（upsert 数组：带 id 更新/不带新建） */

@@ -605,6 +605,10 @@ export const ENDPOINTS = {
     // 协议曾缺席）：OTel span 树 JSON 下载，与 desktop 本地通道
     // orchestration:exportTrace 同源（@tianshu/core otel-export）
     exportTrace: "automation/exportTrace",
+    // 任务启停（2026-12-02 P2-4 补端点——graph/toggle 同构；取代控制端
+    // 「拉全量列表→翻转 enabled→save 全量回传」三跳编舞；重新启用含
+    // 恢复语义：status 回 active + 清 statusNote）
+    toggle: "automation/toggle",
   },
   tool: {
     respond: "tool/respond",

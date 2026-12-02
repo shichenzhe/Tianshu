@@ -12,6 +12,12 @@ import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
 import { ModelItemDto, ProviderItemDto } from './dto/provider-save.dto';
 
+/** save 落库结果：本次保存的行 id 集（按载荷顺序；新建/更新均有值） */
+export interface SaveOutcome {
+  savedProviderIds: number[];
+  savedModelIds: number[];
+}
+
 /**
  * 模型配置仓库（provider/model 两表，relationMode=prisma 无外键，
  * model 无 userId 冗余列，归属经所属 provider 链路校验——mirror 同款语义）。
@@ -49,27 +55,33 @@ export class ProviderRepository {
   }
 
   /**
-   * 保存模型配置（upsert 数组，事务内逐项校验归属后落库）
+   * 保存模型配置（upsert 数组，事务内逐项校验归属后落库）。
+   * 2026-12-02 P2-4：返回保存行 id 集（控制端新建后免「保存前后
+   * bundle diff」编舞定位新行）；item 字段差量化——新建必填项缺失
+   * 抛业务异常，更新 undefined 键保留现值（prisma 跳过语义）
    */
   async save(
     dto: { providers?: ProviderItemDto[]; models?: ModelItemDto[] },
     userId: number,
-  ): Promise<void> {
+  ): Promise<SaveOutcome> {
+    const savedProviderIds: number[] = [];
+    const savedModelIds: number[] = [];
     await this.prisma.$transaction(async (tx) => {
       for (const item of dto.providers ?? []) {
-        await this.upsertProvider(tx, item, userId);
+        savedProviderIds.push(await this.upsertProvider(tx, item, userId));
       }
       for (const item of dto.models ?? []) {
-        await this.upsertModel(tx, item, userId);
+        savedModelIds.push(await this.upsertModel(tx, item, userId));
       }
     });
+    return { savedProviderIds, savedModelIds };
   }
 
   private async upsertProvider(
     tx: Prisma.TransactionClient,
     item: ProviderItemDto,
     userId: number,
-  ): Promise<void> {
+  ): Promise<number> {
     // 掩码回写防御（M5，与 provider/query 脱敏配套）：控制端把脱敏响应
     // 原样 save 回传时——apiKey 整串即掩码、extraHeaders 为含掩码值的
     // JSON（或整串掩码）——按未传处理（更新保持现值、新建落空值），
@@ -90,6 +102,7 @@ export class ProviderRepository {
       await tx.provider.update({
         where: { id: item.id },
         data: {
+          // 差量：undefined 键 prisma 自动跳过（保留现值）
           name: item.name,
           type: item.type,
           baseUrl: item.baseUrl,
@@ -105,9 +118,20 @@ export class ProviderRepository {
           enabled: item.enabled ?? existing.enabled,
         },
       });
-      return;
+      return item.id;
     }
-    await tx.provider.create({
+    // 新建：name/type/baseUrl 必填（差量化后由仓储兜底校验）
+    if (
+      item.name === undefined ||
+      item.type === undefined ||
+      item.baseUrl === undefined
+    ) {
+      throw new BusinessException(
+        '新建服务商须携带 name/type/baseUrl',
+        'PROVIDER_CREATE_MISSING_FIELDS',
+      );
+    }
+    const created = await tx.provider.create({
       data: {
         name: item.name,
         type: item.type,
@@ -118,37 +142,64 @@ export class ProviderRepository {
         userId,
       },
     });
+    return created.id;
   }
 
+  /** upsert 单模型（差量化：更新 undefined 键保留现值；归属经行自身
+   * providerId 反查——model 无 userId 列；载荷携 providerId 须与行现值
+   * 对账，杜绝跨服务商改挂；新建 providerId/modelId 必填），返回行 id */
   private async upsertModel(
     tx: Prisma.TransactionClient,
     item: ModelItemDto,
     userId: number,
-  ): Promise<void> {
-    // 归属校验：目标 provider 必须属于该用户（model 自身无 userId 列）
+  ): Promise<number> {
+    if (item.id != null) {
+      const existing = await tx.model.findFirst({
+        where: { id: item.id },
+      });
+      if (!existing) {
+        throw new BusinessException('模型不存在', ErrorCodeEnum.NOT_FOUND);
+      }
+      // 对账：载荷携 providerId 时须与行现值一致（差量缺省跳过）
+      if (item.providerId != null && item.providerId !== existing.providerId) {
+        throw new BusinessException('模型不存在', ErrorCodeEnum.NOT_FOUND);
+      }
+      // 归属校验（行自身 providerId 反查，与差量化前同效）
+      const owner = await tx.provider.findFirst({
+        where: { id: existing.providerId, userId },
+        select: { id: true },
+      });
+      if (!owner) {
+        throw new BusinessException('服务商不存在', ErrorCodeEnum.NOT_FOUND);
+      }
+      await tx.model.update({
+        where: { id: item.id },
+        data: this.toModelData(item, existing),
+      });
+      return item.id;
+    }
+    // 新建：providerId/modelId 必填 + 归属校验
+    if (item.providerId === undefined || item.modelId === undefined) {
+      throw new BusinessException(
+        '新建模型须携带 providerId/modelId',
+        'MODEL_CREATE_MISSING_FIELDS',
+      );
+    }
     const provider = await tx.provider.findFirst({
       where: { id: item.providerId, userId },
     });
     if (!provider) {
       throw new BusinessException('服务商不存在', ErrorCodeEnum.NOT_FOUND);
     }
-
-    if (item.id != null) {
-      const existing = await tx.model.findFirst({
-        where: { id: item.id, providerId: item.providerId },
-      });
-      if (!existing) {
-        throw new BusinessException('模型不存在', ErrorCodeEnum.NOT_FOUND);
-      }
-      await tx.model.update({
-        where: { id: item.id },
-        data: this.toModelData(item, existing),
-      });
-      return;
-    }
-    await tx.model.create({
-      data: this.toModelData(item),
+    const created = await tx.model.create({
+      // 前置校验后显式覆盖必填键（toModelData 差量化后为可选形）
+      data: {
+        ...this.toModelData(item),
+        providerId: item.providerId,
+        modelId: item.modelId,
+      },
     });
+    return created.id;
   }
 
   /** 组装 model 落库字段：undefined 保留现值，null 显式清除（A1 终审 F3） */

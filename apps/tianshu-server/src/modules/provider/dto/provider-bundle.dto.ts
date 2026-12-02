@@ -13,6 +13,21 @@ export class ProviderBundleDto {
   @ApiProperty({ description: '模型列表', type: [ModelWireDto] })
   models: ModelWireDto[];
 
+  @ApiProperty({
+    description:
+      '本次保存的服务商行 id 集（save 响应专有，query/delete 缺省；按载荷顺序）',
+    required: false,
+    type: [Number],
+  })
+  savedProviderIds?: number[];
+
+  @ApiProperty({
+    description: '本次保存的模型行 id 集（save 响应专有；按载荷顺序）',
+    required: false,
+    type: [Number],
+  })
+  savedModelIds?: number[];
+
   constructor(partial: Partial<ProviderBundleDto>) {
     Object.assign(this, partial);
   }

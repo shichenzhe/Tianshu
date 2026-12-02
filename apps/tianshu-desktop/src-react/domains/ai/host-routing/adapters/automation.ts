@@ -14,10 +14,7 @@ import {
   TaskCreateParams,
   TaskRecord,
 } from "../../automation/api/automation.api";
-import {
-  toTaskSaveParams,
-  type RemoteTaskSaveParams,
-} from "../../server/api/graph.api";
+import type { RemoteTaskSaveParams } from "../../server/api/graph.api";
 
 /** RemoteTaskRecord → TaskRecord（同构直转；catchUpLimit server toDto
  * 兜 1 不可缺） */
@@ -92,22 +89,15 @@ export async function remoteAutomationSave(
   return toTaskRecord(row);
 }
 
-/** 启停：无 toggle 端点——查行后 save 全量携翻转 enabled（Ruling 12） */
+/** 启停：server automation/toggle 端点直调（P2-4 补端点；原「拉全量
+ * 列表→find→save 全量回传翻转」三跳编舞已删） */
 export async function remoteAutomationToggle(
   id: number,
   enabled: boolean,
   connId: string,
 ): Promise<TaskRecord> {
-  const tasks = await remoteAutomationList(connId);
-  const row = tasks.find((t) => t.id === id);
-  if (!row) {
-    throw new Error("AUTOMATION_NOT_FOUND");
-  }
-  const saved = await RemoteGraphApi.automationSave(
-    toTaskSaveParams(row, enabled),
-    connId,
-  );
-  return toTaskRecord(saved);
+  const row = await RemoteGraphApi.automationToggle(id, enabled, connId);
+  return toTaskRecord(row);
 }
 
 export async function remoteAutomationDelete(

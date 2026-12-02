@@ -579,10 +579,11 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
       expect(automationSave.required).toContain('schedule');
     });
 
-    it('响应 schema 齐：核心编排域 41 + assistant/skills/library/permission 31 = 72 段（wrapper {code,success,data,message} + data $ref/inline）', () => {
-      // 72 段 = 核心编排域 41（session 15 + provider 5 + graph 6——
+    it('响应 schema 齐：核心编排域 42 + assistant/skills/library/permission 31 = 73 段（wrapper {code,success,data,message} + data $ref/inline）', () => {
+      // 73 段 = 核心编排域 42（session 15 + provider 5 + graph 6——
       // runResume 202 段 A1 批 Task 3 增 +
-      // automation 4 + webhook 管理 3 + workspace 4 + files 3 + tool 1）+
+      // automation 5——toggle 2026-12-02 P2-4 补端点增 +
+      // webhook 管理 3 + workspace 4 + files 3 + tool 1）+
       // 其余天枢域 31（assistant 3——detail/save/delete/marketList/
       // marketDetail 为桌面被控面专属本仓不实现，仅 query/export/import；
       // skills 5——setScenarios/uninstall 同前；library 18；permission 5）；
@@ -619,6 +620,8 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
         ['automation/save', '200'],
         ['automation/delete', '200'],
         ['automation/runNow', '202'],
+        // 任务启停（P2-4 2026-12-02 补端点——graph/toggle 同构）
+        ['automation/toggle', '200'],
         ['graph/webhook/enable', '200'],
         ['graph/webhook/disable', '200'],
         ['graph/webhook/status', '200'],
@@ -650,7 +653,7 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
         ['permission/listFullGrants', '200'],
         ['permission/revokeAllFull', '200'],
       ];
-      expect(expected).toHaveLength(72);
+      expect(expected).toHaveLength(73);
       for (const [logical, status] of expected) {
         const op = openapi.paths['/' + logical]?.post;
         expect(op).toBeTruthy();

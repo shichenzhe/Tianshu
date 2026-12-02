@@ -66,10 +66,16 @@ export class ProviderService {
 
   /**
    * 保存模型配置（upsert 数组语义），返回保存后全量状态（同口径脱敏）
+   * + 本次保存行 id 集（P2-4：控制端新建免 bundle diff 编舞定位新行）
    */
   async save(dto: ProviderSaveDto): Promise<ProviderBundleDto> {
-    await this.providerRepository.save(dto, COMPANION_USER_ID);
-    return await this.query();
+    const outcome = await this.providerRepository.save(dto, COMPANION_USER_ID);
+    const bundle = await this.query();
+    return {
+      ...bundle,
+      savedProviderIds: outcome.savedProviderIds,
+      savedModelIds: outcome.savedModelIds,
+    };
   }
 
   /**

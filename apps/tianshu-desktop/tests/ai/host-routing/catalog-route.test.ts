@@ -391,21 +391,8 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
     expect(serverApi.providerSave).not.toHaveBeenCalled();
   });
 
-  it("远程：provider create/update → providerSave upsert（create 经 bundle diff 取新行）", async () => {
+  it("远程：provider create/update → providerSave upsert（create 经 savedProviderIds 取新行；update 差量直传）", async () => {
     useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
-    serverApi.providerBundle.mockResolvedValueOnce({
-      providers: [
-        {
-          id: 1,
-          name: "旧",
-          type: "openai-compatible",
-          baseUrl: "u",
-          apiKey: null,
-          enabled: true,
-        },
-      ],
-      models: [],
-    });
     const savedBundle = {
       providers: [
         {
@@ -426,6 +413,7 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
         },
       ],
       models: [],
+      savedProviderIds: [9],
     };
     serverApi.providerSave.mockResolvedValue(savedBundle);
 
@@ -434,7 +422,9 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
       type: "anthropic",
       baseUrl: "https://a",
     });
-    // upsert 数组语义（不带 id 新建）；返回经 save 后 bundle diff 的新行
+    // upsert 数组语义（不带 id 新建）；P2-4 后免「保存前后 bundle diff」
+    // 编舞——save 回传 savedProviderIds 直接定位新行，bundle 不预拉
+    expect(serverApi.providerBundle).not.toHaveBeenCalled();
     expect(serverApi.providerSave).toHaveBeenCalledWith(
       {
         providers: [
@@ -446,24 +436,29 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
     expect(created).toMatchObject({ id: 9, name: "新服务商" });
     expect(created.apiKey).toBe("REDACTED_SECRET");
 
-    // 更新：无头端 save DTO 必填 type/baseUrl——bundle 现值补全差量为全量
-    // （undefined 键不覆盖；apiKey 基线不含掩码=不改）
-    serverApi.providerBundle.mockResolvedValueOnce(savedBundle);
-    await ProviderApi.update({ id: 9, name: "改名" });
+    // 更新：P2-4 后差量直传（未携键保留远端现值，无 bundle 现值补全）
+    serverApi.providerSave.mockResolvedValueOnce({
+      providers: [
+        savedBundle.providers[0],
+        {
+          id: 9,
+          name: "改名",
+          type: "anthropic",
+          baseUrl: "https://a",
+          apiKey: "REDACTED_SECRET",
+          enabled: true,
+        },
+      ],
+      models: [],
+      savedProviderIds: [9],
+    });
+    const updated = await ProviderApi.update({ id: 9, name: "改名" });
+    expect(serverApi.providerBundle).not.toHaveBeenCalled();
     expect(serverApi.providerSave).toHaveBeenLastCalledWith(
-      {
-        providers: [
-          {
-            id: 9,
-            name: "改名",
-            type: "anthropic",
-            baseUrl: "https://a",
-            enabled: true,
-          },
-        ],
-      },
+      { providers: [{ id: 9, name: "改名" }] },
       "c1",
     );
+    expect(updated).toMatchObject({ id: 9, name: "改名" });
   });
 
   it("远程：delete → providerDelete（providerIds/modelIds 单删）", async () => {
@@ -481,21 +476,8 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
     );
   });
 
-  it("远程：model create/update → providerSave models upsert；listRemote → providerFetchModels", async () => {
+  it("远程：model create/update → providerSave models upsert（savedModelIds 定位新行 + 差量直传）；listRemote → providerFetchModels", async () => {
     useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
-    serverApi.providerBundle.mockResolvedValueOnce({
-      providers: [],
-      models: [
-        {
-          id: 1,
-          providerId: 2,
-          modelId: "old",
-          name: null,
-          type: "llm",
-          enabled: true,
-        },
-      ],
-    });
     serverApi.providerSave.mockResolvedValue({
       providers: [],
       models: [
@@ -516,47 +498,42 @@ describe("provider/model 写面主机路由化（HD-P3a：单 UI 模型页远程
           enabled: true,
         },
       ],
+      savedModelIds: [11],
     });
     const created = await ModelApi.create({
       providerId: 2,
       modelId: "qwen-x",
       type: "llm",
     });
+    expect(serverApi.providerBundle).not.toHaveBeenCalled();
     expect(serverApi.providerSave).toHaveBeenCalledWith(
       { models: [{ providerId: 2, modelId: "qwen-x", type: "llm" }] },
       "c1",
     );
     expect(created).toMatchObject({ id: 11, modelId: "qwen-x" });
 
-    // 更新：同 provider 款 bundle 现值补全（providerId/modelId/type 必填）
-    serverApi.providerBundle.mockResolvedValueOnce({
+    // 更新：P2-4 后差量直传（未携键保留远端现值）
+    serverApi.providerSave.mockResolvedValueOnce({
       providers: [],
       models: [
         {
           id: 11,
           providerId: 2,
-          modelId: "qwen-x",
+          modelId: "qwen-2",
           name: null,
           type: "llm",
           enabled: true,
         },
       ],
+      savedModelIds: [11],
     });
-    await ModelApi.update({ id: 11, modelId: "qwen-2" });
+    const updated = await ModelApi.update({ id: 11, modelId: "qwen-2" });
+    expect(serverApi.providerBundle).not.toHaveBeenCalled();
     expect(serverApi.providerSave).toHaveBeenLastCalledWith(
-      {
-        models: [
-          {
-            id: 11,
-            providerId: 2,
-            modelId: "qwen-2",
-            type: "llm",
-            enabled: true,
-          },
-        ],
-      },
+      { models: [{ id: 11, modelId: "qwen-2" }] },
       "c1",
     );
+    expect(updated).toMatchObject({ id: 11, modelId: "qwen-2" });
 
     serverApi.providerFetchModels.mockResolvedValue({
       success: true,

@@ -3533,6 +3533,55 @@
         ]
       }
     },
+    "/automation/toggle": {
+      "post": {
+        "operationId": "AutomationController_toggle",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutomationToggleDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "$ref": "#/components/schemas/TaskRecordDto"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "启停任务（无乐观锁轻量 update）",
+        "tags": [
+          "自动化"
+        ]
+      }
+    },
     "/automation/runPage": {
       "post": {
         "operationId": "AutomationController_runPage",
@@ -9213,6 +9262,20 @@
             "items": {
               "$ref": "#/components/schemas/ModelWireDto"
             }
+          },
+          "savedProviderIds": {
+            "description": "本次保存的服务商行 id 集（save 响应专有，query/delete 缺省；按载荷顺序）",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "savedModelIds": {
+            "description": "本次保存的模型行 id 集（save 响应专有；按载荷顺序）",
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
           }
         },
         "required": [
@@ -9229,15 +9292,15 @@
           },
           "name": {
             "type": "string",
-            "description": "服务商名称"
+            "description": "服务商名称（新建必填；更新缺省保留现值）"
           },
           "type": {
             "type": "string",
-            "description": "服务商类型（openai-compatible/ollama 等）"
+            "description": "服务商类型（openai-compatible/ollama 等；新建必填，更新缺省保留）"
           },
           "baseUrl": {
             "type": "string",
-            "description": "基础地址"
+            "description": "基础地址（新建必填；更新缺省保留现值）"
           },
           "apiKey": {
             "type": "string",
@@ -9253,12 +9316,7 @@
             "type": "boolean",
             "description": "是否启用；新建缺省 true"
           }
-        },
-        "required": [
-          "name",
-          "type",
-          "baseUrl"
-        ]
+        }
       },
       "ModelItemDto": {
         "type": "object",
@@ -9269,11 +9327,11 @@
           },
           "providerId": {
             "type": "number",
-            "description": "所属服务商"
+            "description": "所属服务商（新建必填；更新缺省保留现值，携带时对账）"
           },
           "modelId": {
             "type": "string",
-            "description": "模型标识（上游模型名）"
+            "description": "模型标识（上游模型名；新建必填，更新缺省保留）"
           },
           "name": {
             "type": "string",
@@ -9328,11 +9386,7 @@
             "description": "备用模型行 id（主模型失败时切换重试；批5 fallback）",
             "nullable": true
           }
-        },
-        "required": [
-          "providerId",
-          "modelId"
-        ]
+        }
       },
       "ProviderSaveDto": {
         "type": "object",
@@ -11011,6 +11065,23 @@
         },
         "required": [
           "taskId"
+        ]
+      },
+      "AutomationToggleDto": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "number",
+            "description": "任务标识"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "目标启停态"
+          }
+        },
+        "required": [
+          "id",
+          "enabled"
         ]
       },
       "AutomationRunQueryDto": {

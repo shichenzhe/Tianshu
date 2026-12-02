@@ -416,6 +416,12 @@ export function registerServerIpc(
     "server:automationRunNow",
     remoteHandler(registry, ENDPOINTS.automation.runNow),
   );
+  // —— 任务启停（P2-4 2026-12-02 补端点）：取代渲染层「拉全量列表→
+  //    翻转 enabled→save 全量回传」三跳编舞，graph/toggle 同构 ——
+  ipcMain.handle(
+    "server:automationToggle",
+    remoteHandler(registry, ENDPOINTS.automation.toggle),
+  );
   ipcMain.handle(
     "server:automationRunGroups",
     remoteHandler(registry, ENDPOINTS.automation.runGroups),

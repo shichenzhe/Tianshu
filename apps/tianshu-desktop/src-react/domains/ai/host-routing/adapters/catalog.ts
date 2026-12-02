@@ -226,64 +226,39 @@ export async function remoteAssistantList(
   }));
 }
 
-// —— provider/model 写面（HD-P3a：单 UI 模型页远程可编辑，upsert 语义） ——
+// —— provider/model 写面（HD-P3a：单 UI 模型页远程可编辑，upsert 语义；
+// P2-4 后 save 差量化 + 回传 savedIds——create/update 均直传免编舞） ——
 
-/** 差量合并：undefined 键不覆盖基线（显式 null 清空保留） */
-function mergeDefined<T extends object>(base: T, patch: Partial<T>): T {
-  const out = { ...base };
-  for (const [key, value] of Object.entries(patch)) {
-    if (value !== undefined) {
-      out[key as keyof T] = value as T[keyof T];
-    }
-  }
-  return out;
-}
-
-/** 新建 provider：upsert（不带 id）后自 save 返回 bundle 与保存前 diff
- * 取新行（save 端点不指明新建行；create 非高频，多一次 bundle 拉取可容） */
+/** 新建 provider：save 回传 savedProviderIds 定位新行（P2-4 前为
+ * 保存前后 bundle diff 编舞） */
 export async function remoteProviderCreate(
   params: ProviderCreateParams,
   connId: string,
 ): Promise<ProviderRecord> {
-  const before = await ServerApi.providerBundle(connId);
-  const beforeIds = new Set(before.providers.map((p) => p.id));
   const bundle = await ServerApi.providerSave({ providers: [params] }, connId);
+  const savedId = bundle.savedProviderIds?.[0];
   const row =
-    bundle.providers.find((p) => !beforeIds.has(p.id)) ??
-    bundle.providers.at(-1)!;
+    savedId != null
+      ? bundle.providers.find((p) => p.id === savedId)
+      : undefined;
+  if (!row) {
+    throw new Error("远程主机未返回新建服务商行");
+  }
   return toProviderRecord(row);
 }
 
-/** 更新 provider：带 id upsert。无头端 save DTO 必填 type/baseUrl（差量
- * 项拒 5000——ProviderPanel 全量表单同语义），先拉 bundle 现值补全差量
- * 为全量；undefined 键不覆盖，null 清空如实透传；apiKey 基线不含掩码
- * （未填新 key 时无该键 = 远端不改） */
+/** 更新 provider：带 id 差量直传（P2-4 后 server DTO 可选化——未携键
+ * 保留现值；apiKey/extraHeaders 未填=远端不改，掩码回传=按未传处理） */
 export async function remoteProviderUpdate(
   params: ProviderUpdateParams,
   connId: string,
 ): Promise<ProviderRecord> {
-  const bundle = await ServerApi.providerBundle(connId);
-  const row = bundle.providers.find((p) => p.id === params.id);
+  const saved = await ServerApi.providerSave({ providers: [params] }, connId);
+  const row = saved.providers.find((p) => p.id === params.id);
   if (!row) {
     throw new Error("远程主机不存在该服务商（列表已过期，请刷新后重试）");
   }
-  const saved = await ServerApi.providerSave(
-    {
-      providers: [
-        mergeDefined(
-          {
-            name: row.name,
-            type: row.type,
-            baseUrl: row.baseUrl,
-            enabled: row.enabled,
-          },
-          params,
-        ),
-      ],
-    },
-    connId,
-  );
-  return toProviderRecord(saved.providers.find((p) => p.id === params.id)!);
+  return toProviderRecord(row);
 }
 
 export async function remoteProviderDelete(
@@ -293,7 +268,7 @@ export async function remoteProviderDelete(
   await ServerApi.providerDelete({ providerIds: [id] }, connId);
 }
 
-/** 新建 model：同 provider 款 bundle diff 取新行。capabilities 在本地 API
+/** 新建 model：save 回传 savedModelIds 定位新行。capabilities 在本地 API
  *  形为对象（批5），server save DTO 为 JSON 字符串——发送前序列化 */
 type ModelSaveWire = Omit<ModelUpdateParams, "capabilities"> & {
   capabilities?: string | null;
@@ -319,14 +294,16 @@ export async function remoteModelCreate(
   params: ModelCreateParams,
   connId: string,
 ): Promise<ModelRecord> {
-  const before = await ServerApi.providerBundle(connId);
-  const beforeIds = new Set(before.models.map((m) => m.id));
   const bundle = await ServerApi.providerSave(
     { models: [toModelSaveWire(params)] },
     connId,
   );
+  const savedId = bundle.savedModelIds?.[0];
   const row =
-    bundle.models.find((m) => !beforeIds.has(m.id)) ?? bundle.models.at(-1)!;
+    savedId != null ? bundle.models.find((m) => m.id === savedId) : undefined;
+  if (!row) {
+    throw new Error("远程主机未返回新建模型行");
+  }
   return toModelRecord(row);
 }
 
@@ -334,29 +311,16 @@ export async function remoteModelUpdate(
   params: ModelUpdateParams,
   connId: string,
 ): Promise<ModelRecord> {
-  // 同 provider 款：DTO 必填项经 bundle 现值补全（差量 → 全量）
-  const bundle = await ServerApi.providerBundle(connId);
-  const row = bundle.models.find((m) => m.id === params.id);
+  // 同 provider 款：P2-4 后差量直传（未携键保留现值）
+  const saved = await ServerApi.providerSave(
+    { models: [toModelSaveWire(params)] },
+    connId,
+  );
+  const row = saved.models.find((m) => m.id === params.id);
   if (!row) {
     throw new Error("远程主机不存在该模型（列表已过期，请刷新后重试）");
   }
-  const saved = await ServerApi.providerSave(
-    {
-      models: [
-        mergeDefined(
-          {
-            providerId: row.providerId,
-            modelId: row.modelId,
-            type: row.type,
-            enabled: row.enabled,
-          },
-          toModelSaveWire(params),
-        ),
-      ],
-    },
-    connId,
-  );
-  return toModelRecord(saved.models.find((m) => m.id === params.id)!);
+  return toModelRecord(row);
 }
 
 export async function remoteModelDelete(

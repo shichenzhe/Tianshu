@@ -468,6 +468,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:automationSave",
   "server:automationDelete",
   "server:automationRunNow",
+  "server:automationToggle",
   "server:automationRunGroups",
   "server:automationRunById",
   "server:automationEnsureRunSession",

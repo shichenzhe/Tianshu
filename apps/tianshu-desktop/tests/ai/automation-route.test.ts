@@ -3,7 +3,8 @@
 // - 本地主机：AutomationApi 数据面 invoke 原通道参数逐字（零行为变化）
 // - 远程主机：list/create/update/remove/toggle/runNow/runs 七面经
 //   remote-catalog 适配器 → 无头端 automation 端点（GraphApi mock 为边界）
-// - toggle：无专端点——查行 save 全量携翻转 enabled（Ruling 12）
+// - toggle：automation/toggle 端点直调（P2-4 2026-12-02 补端点——原
+//   「查行 save 全量携翻转 enabled」Ruling 12 编舞已删）
 // - stat 埋点远程态静默丢弃；stats 聚合远程态显式拒绝
 // - templates 本地静态清单远程态直接复用
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -17,6 +18,7 @@ vi.mock("@/lib/ipc", () => ({
 const remoteGraphApi = vi.hoisted(() => ({
   automationList: vi.fn(),
   automationSave: vi.fn(),
+  automationToggle: vi.fn(),
   automationDelete: vi.fn(),
   automationRunNow: vi.fn(),
   automationRuns: vi.fn(),
@@ -27,16 +29,6 @@ const remoteGraphApi = vi.hoisted(() => ({
 }));
 vi.mock("../../src-react/domains/ai/server/api/graph.api", () => ({
   default: remoteGraphApi,
-  // toTaskSaveParams 为真实现的浅 stub（scheduleJson 反序列化 + enabled
-  // 回填——toggle 用例断言依据），避免 mock 工厂缺命名导出成 undefined
-  toTaskSaveParams: (
-    task: { id: number; scheduleJson: string },
-    enabled: boolean,
-  ) => ({
-    id: task.id,
-    schedule: JSON.parse(task.scheduleJson),
-    enabled,
-  }),
 }));
 
 vi.mock("../../src-react/domains/ai/server/api/server.api", () => ({
@@ -215,24 +207,19 @@ describe("自动化任务页远程主机（适配器映射）", () => {
     expect(remoteGraphApi.automationRunNow).toHaveBeenCalledWith(3, "conn-x");
   });
 
-  it("toggle：查行 save 全量携翻转 enabled（Ruling 12）", async () => {
-    remoteGraphApi.automationList.mockResolvedValue({
-      total: 1,
-      records: [REMOTE_ROW],
-    });
-    remoteGraphApi.automationSave.mockResolvedValue({
+  it("toggle：automation/toggle 端点直调（P2-4，免拉全量编舞）", async () => {
+    remoteGraphApi.automationToggle.mockResolvedValue({
       ...REMOTE_ROW,
       enabled: false,
     });
     const row = await AutomationApi.toggle(3, false);
-    expect(remoteGraphApi.automationSave).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 3,
-        schedule: { type: "daily" },
-        enabled: false,
-      }),
+    expect(remoteGraphApi.automationToggle).toHaveBeenCalledWith(
+      3,
+      false,
       "conn-x",
     );
+    expect(remoteGraphApi.automationList).not.toHaveBeenCalled();
+    expect(remoteGraphApi.automationSave).not.toHaveBeenCalled();
     expect(row.enabled).toBe(false);
   });
 

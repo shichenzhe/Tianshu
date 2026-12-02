@@ -199,7 +199,7 @@ describe("remote model imports", () => {
       rows,
       new Set(["a", "b", "c", "existing"]),
       async (item) => {
-        firstAttempts.push(item.modelId);
+        firstAttempts.push(item.modelId!);
         return item.modelId !== "b";
       },
     );
@@ -216,7 +216,7 @@ describe("remote model imports", () => {
       rows,
       first.failed,
       async (item) => {
-        retryAttempts.push(item.modelId);
+        retryAttempts.push(item.modelId!);
         return true;
       },
     );

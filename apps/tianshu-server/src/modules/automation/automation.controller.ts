@@ -29,6 +29,7 @@ import type { TaskRecord } from './automation.repository';
 import { AutomationQueryDto } from './dto/automation-query.dto';
 import { AutomationSaveDto } from './dto/automation-save.dto';
 import { AutomationDeleteDto } from './dto/automation-delete.dto';
+import { AutomationToggleDto } from './dto/automation-toggle.dto';
 import { TaskIdDto } from './dto/task-id.dto';
 import { RunIdDto } from './dto/run-id.dto';
 import { AutomationRunQueryDto } from './dto/automation-run-query.dto';
@@ -104,6 +105,18 @@ export class AutomationController {
   @ApiWrappedAccepted(inlineSchemas.accepted)
   async runNow(@Body() dto: TaskIdDto): Promise<{ accepted: true }> {
     return await this.automationService.runNow(dto.taskId);
+  }
+
+  /**
+   * 任务启停（2026-12-02 P2-4：graph/toggle 同构；重新启用含恢复语义——
+   * status 回 active + 清 statusNote）
+   */
+  @Post('toggle')
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '启停任务（无乐观锁轻量 update）' })
+  @ApiWrappedOk(TaskRecordDto)
+  async toggle(@Body() dto: AutomationToggleDto): Promise<TaskRecord> {
+    return await this.automationService.toggle(dto.id, dto.enabled);
   }
 
   /**

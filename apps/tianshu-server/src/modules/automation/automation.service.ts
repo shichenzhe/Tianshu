@@ -51,11 +51,12 @@ export class AutomationService {
   }
 
   /** 全量 upsert：带 id 更新，否则创建（创建埋点 stat + 发变更事件）。
-   * GA-T9/Ruling 14：载荷显式携 enabled 时写入任务开关（控制端启停走
-   * save 全量、无 toggle 端点——Ruling 12）；缺省不碰开关（repo
-   * buildTaskData「编辑不重置用户开关」默认路径原样）。写入复用 repo
-   * toggleTask 启停原语（重新启用含恢复语义：status 回 active +
-   * 清 statusNote），与当前值一致时跳过冗余写 */
+   * GA-T9/Ruling 14：载荷显式携 enabled 时写入任务开关，缺省不碰开关
+   * （repo buildTaskData「编辑不重置用户开关」默认路径原样）。写入复用
+   * repo toggleTask 启停原语（重新启用含恢复语义：status 回 active +
+   * 清 statusNote），与当前值一致时跳过冗余写。注：Ruling 12「无
+   * toggle 端点」已被 2026-12-02 P2-4 取代——toggle 端点补齐（graph/
+   * toggle 同构），save 携 enabled 语义保留供全量保存面复用 */
   async save(dto: AutomationSaveDto): Promise<TaskRecord> {
     const { id, enabled, ...params } = dto;
     const creating = id == null;
@@ -92,6 +93,24 @@ export class AutomationService {
     for (const taskId of deleted) {
       this.bus.publish({ type: 'automation.changed', payload: { taskId } });
     }
+  }
+
+  /**
+   * 任务启停（2026-12-02 P2-4 补端点删客户端编舞；mirror 桌面
+   * automation:toggle 通道同语义）：repo toggleTask 原语薄层（重新启用
+   * 含恢复语义），发 automation.changed（启停影响调度下拍）
+   */
+  async toggle(id: number, enabled: boolean): Promise<TaskRecord> {
+    const record = await this.repository.toggleTask(
+      id,
+      enabled,
+      COMPANION_USER_ID,
+    );
+    this.bus.publish({
+      type: 'automation.changed',
+      payload: { taskId: record.id, nextRunAt: record.nextRunAt ?? null },
+    });
+    return record;
   }
 
   /**

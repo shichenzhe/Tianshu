@@ -100,7 +100,7 @@ export interface RemoteTaskPage {
   records: RemoteTaskRecord[];
 }
 
-/** automation/save 全量载荷（AutomationSaveDto 字段面 + enabled，Ruling 12） */
+/** automation/save 全量载荷（AutomationSaveDto 字段面 + enabled） */
 export interface RemoteTaskSaveParams {
   id?: number;
   name: string;
@@ -123,41 +123,6 @@ export interface RemoteTaskSaveParams {
   templateSlug?: string;
   projectId?: number | null;
   enabled: boolean;
-}
-
-/** 查询行 → save 全量载荷（enabled 翻转由调用方决定；无编辑器，其余
- * 字段原样回传保持「全量」语义） */
-export function toTaskSaveParams(
-  task: RemoteTaskRecord,
-  enabled: boolean,
-): RemoteTaskSaveParams {
-  let schedule: Record<string, unknown>;
-  try {
-    schedule = JSON.parse(task.scheduleJson) as Record<string, unknown>;
-  } catch {
-    schedule = {};
-  }
-  return {
-    id: task.id,
-    name: task.name,
-    prompt: task.prompt,
-    workspaceId: task.workspaceId,
-    modelId: task.modelId,
-    temperature: task.temperature,
-    targetKind: task.targetKind,
-    graphId: task.graphId ?? undefined,
-    eventJson: task.eventJson ?? undefined,
-    schedule,
-    scheduleText: task.scheduleText,
-    startAt: task.startAt,
-    endAt: task.endAt,
-    missedPolicy: task.missedPolicy,
-    catchUpLimit: task.catchUpLimit,
-    accessMode: task.accessMode,
-    templateSlug: task.templateSlug,
-    projectId: task.projectId,
-    enabled,
-  };
 }
 
 /** run 状态展示态（wire 投影枚举 + 客户端初始 idle） */
@@ -407,6 +372,19 @@ export default class GraphApi {
     return requestRemote<RemoteTaskRecord>(
       "server:automationSave",
       task,
+      connId,
+    );
+  }
+
+  /** 任务启停（P2-4 补端点直调；重新启用含恢复语义，返回更新后行） */
+  static async automationToggle(
+    id: number,
+    enabled: boolean,
+    connId: string,
+  ): Promise<RemoteTaskRecord> {
+    return requestRemote<RemoteTaskRecord>(
+      "server:automationToggle",
+      { id, enabled },
       connId,
     );
   }

@@ -91,6 +91,14 @@ export function createProvidersFace(deps: {
               userId,
             );
           } else {
+            // 差量化（P2-4 对齐 server）：新建必填项兜底校验
+            if (
+              item.name === undefined ||
+              item.type === undefined ||
+              item.baseUrl === undefined
+            ) {
+              throw new Error("新建服务商须携带 name/type/baseUrl");
+            }
             await deps.providerRepo.create(
               {
                 name: item.name,
@@ -105,7 +113,7 @@ export function createProvidersFace(deps: {
           }
         } catch (e) {
           throw new Error(
-            `服务商「${item.name}」保存失败：${e instanceof Error ? e.message : String(e)}`,
+            `服务商「${item.name ?? item.id ?? "?"}」保存失败：${e instanceof Error ? e.message : String(e)}`,
             { cause: e },
           );
         }
@@ -128,6 +136,10 @@ export function createProvidersFace(deps: {
               userId,
             );
           } else {
+            // 差量化（P2-4 对齐 server）：新建必填项兜底校验
+            if (item.providerId === undefined || item.modelId === undefined) {
+              throw new Error("新建模型须携带 providerId/modelId");
+            }
             const created = await deps.modelRepo.create(
               {
                 providerId: item.providerId,
@@ -150,7 +162,7 @@ export function createProvidersFace(deps: {
           }
         } catch (e) {
           throw new Error(
-            `模型「${item.modelId}」保存失败：${e instanceof Error ? e.message : String(e)}`,
+            `模型「${item.modelId ?? item.id ?? "?"}」保存失败：${e instanceof Error ? e.message : String(e)}`,
             { cause: e },
           );
         }

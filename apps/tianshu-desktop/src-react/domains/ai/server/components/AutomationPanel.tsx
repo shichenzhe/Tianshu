@@ -1,8 +1,8 @@
 /**
  * 自动化任务遥控面板（GA-T8）：无头端 automation/query 列表（名称/schedule
  * 摘要/下次运行时间）+ 启停开关 + 立即运行（runNow 202 受理）。
- * 启停语义（Ruling 12）：无 toggle 端点——automation/save 全量携翻转后的
- * enabled（toTaskSaveParams 还原 schedule 对象，其余字段原样回传）。
+ * 启停（P2-4 2026-12-02）：automation/toggle 端点直调——原 Ruling 12 时代
+ * 「save 全量携翻转 enabled」编舞已删。
  * automation.changed 是刷新信号不是状态镜像（协议头注释口径）——收即重拉
  * 列表；server.connected 重连同拉（spec §13 项 2）。
  * 时间一律按 ISO 字符串原样展示（wire 口径，勿 new Date 假设时区）。
@@ -26,7 +26,6 @@ import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import GraphApi, {
   onRemoteGraphEvent,
-  toTaskSaveParams,
   type RemoteTaskRecord,
 } from "../api/graph.api";
 import { describeError } from "../lib/describe-error";
@@ -70,7 +69,7 @@ export default function AutomationPanel({ connId }: AutomationPanelProps) {
 
   const handleToggle = async (task: RemoteTaskRecord, next: boolean) => {
     try {
-      await GraphApi.automationSave(toTaskSaveParams(task, next), connId);
+      await GraphApi.automationToggle(task.id, next, connId);
       await queryClient.invalidateQueries({
         queryKey: AUTOMATION_QUERY_KEY(connId),
       });

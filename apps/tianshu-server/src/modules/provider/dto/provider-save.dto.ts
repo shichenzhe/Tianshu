@@ -21,20 +21,33 @@ export class ProviderItemDto {
   @IsInt({ message: '服务商标识必须是整数' })
   id?: number;
 
-  @ApiProperty({ description: '服务商名称' })
+  @ApiProperty({
+    description: '服务商名称（新建必填；更新缺省保留现值）',
+    required: false,
+  })
+  @IsOptional()
   @IsNotEmpty({ message: '服务商名称不能为空' })
   @IsString({ message: '服务商名称必须是字符串' })
-  name: string;
+  name?: string;
 
-  @ApiProperty({ description: '服务商类型（openai-compatible/ollama 等）' })
+  @ApiProperty({
+    description:
+      '服务商类型（openai-compatible/ollama 等；新建必填，更新缺省保留）',
+    required: false,
+  })
+  @IsOptional()
   @IsNotEmpty({ message: '服务商类型不能为空' })
   @IsString({ message: '服务商类型必须是字符串' })
-  type: string;
+  type?: string;
 
-  @ApiProperty({ description: '基础地址' })
+  @ApiProperty({
+    description: '基础地址（新建必填；更新缺省保留现值）',
+    required: false,
+  })
+  @IsOptional()
   @IsNotEmpty({ message: '基础地址不能为空' })
   @IsString({ message: '基础地址必须是字符串' })
-  baseUrl: string;
+  baseUrl?: string;
 
   @ApiProperty({
     description: 'API 密钥（未配置为 null）',
@@ -74,16 +87,24 @@ export class ModelItemDto {
   @IsInt({ message: '模型行标识必须是整数' })
   id?: number;
 
-  @ApiProperty({ description: '所属服务商' })
+  @ApiProperty({
+    description: '所属服务商（新建必填；更新缺省保留现值，携带时对账）',
+    required: false,
+  })
+  @IsOptional()
   @IsNotEmpty({ message: '所属服务商不能为空' })
   @IsInt({ message: '所属服务商必须是整数' })
-  providerId: number;
+  providerId?: number;
 
-  @ApiProperty({ description: '模型标识（上游模型名）' })
+  @ApiProperty({
+    description: '模型标识（上游模型名；新建必填，更新缺省保留）',
+    required: false,
+  })
+  @IsOptional()
   @IsNotEmpty({ message: '模型标识不能为空' })
   @IsString({ message: '模型标识必须是字符串' })
   @MaxLength(255, { message: '模型标识长度不能超过255位' })
-  modelId: string;
+  modelId?: string;
 
   @ApiProperty({
     description: '展示名',

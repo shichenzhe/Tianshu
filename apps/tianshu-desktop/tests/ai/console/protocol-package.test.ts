@@ -277,6 +277,9 @@ describe("@tianshu/protocol 协议包", () => {
         stats: "automation/stats",
         // trace 导出（2026-12-02 补收编——server 端点 C2 批早已在，协议曾缺席）
         exportTrace: "automation/exportTrace",
+        // 任务启停（2026-12-02 P2-4 补端点——graph/toggle 同构，删客户端
+        // 「拉全量→翻转→save 全量回传」三跳编舞）
+        toggle: "automation/toggle",
       },
       // tool 一段（TB，终审补录）：无头端工具桥应答回传入口——server
       // tool.controller @Controller('tool') + @Post('respond') 实际路由

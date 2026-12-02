@@ -32,6 +32,9 @@ interface ModelRow {
 interface ProviderBundle {
   providers: ProviderRow[];
   models: ModelRow[];
+  /** save 响应专有（P2-4）：本次保存行 id 集（按载荷顺序） */
+  savedProviderIds?: number[];
+  savedModelIds?: number[];
 }
 
 /**
@@ -402,6 +405,78 @@ describe('ProviderController (e2e)', () => {
         false,
       );
       expect(after.models.length).toBe(before.models.length);
+    });
+
+    it('save 回传 savedProviderIds/savedModelIds（P2-4：新建免 bundle diff 编舞）', async () => {
+      const body = await save({
+        providers: [
+          { name: 'sid-a', type: 'openai-compatible', baseUrl: 'http://a' },
+          { name: 'sid-b', type: 'ollama', baseUrl: 'http://b' },
+        ],
+      });
+      expect(body.data.savedProviderIds).toHaveLength(2);
+      const names = body.data.savedProviderIds!.map(
+        (id) => body.data.providers.find((p) => p.id === id)!.name,
+      );
+      expect(names).toEqual(['sid-a', 'sid-b']);
+
+      // 更新路径同样回传（带 id 项 id 原样入集）
+      const pid = body.data.savedProviderIds![0];
+      const again = await save({
+        providers: [{ id: pid, name: 'sid-a改' }],
+      });
+      expect(again.data.savedProviderIds).toEqual([pid]);
+    });
+
+    it('差量更新（P2-4）：不带 type/baseUrl 保留现值，仅改携带键', async () => {
+      const created = await save({
+        providers: [
+          { name: 'diff-p', type: 'ollama', baseUrl: 'http://keep' },
+        ],
+      });
+      const pid = created.data.savedProviderIds![0];
+      const updated = await save({
+        providers: [{ id: pid, name: 'diff-p改' }],
+      });
+      const row = updated.data.providers.find((p) => p.id === pid)!;
+      expect(row.name).toBe('diff-p改');
+      expect(row.type).toBe('ollama');
+      expect(row.baseUrl).toBe('http://keep');
+    });
+
+    it('model 差量更新不带 modelId 保留现值；新建缺必填拒（P2-4）', async () => {
+      const host = await save({
+        providers: [
+          { name: 'diff-m-host', type: 'openai-compatible', baseUrl: 'http://m' },
+        ],
+      });
+      const pid = host.data.savedProviderIds![0];
+      const m1 = await save({
+        models: [{ providerId: pid, modelId: 'qwen:7b', name: '原名' }],
+      });
+      const mid = m1.data.savedModelIds![0];
+      const updated = await save({
+        models: [{ id: mid, name: '新名' }],
+      });
+      const row = updated.data.models.find((m) => m.id === mid)!;
+      expect(row.name).toBe('新名');
+      expect(row.modelId).toBe('qwen:7b');
+      expect(row.providerId).toBe(pid);
+
+      // 新建缺 providerId/modelId → 业务错误（整批回滚）
+      const countBefore = await db.prisma.model.count();
+      const bad = await save({ models: [{ name: '孤儿' }] });
+      expect(bad.success).toBe(false);
+      expect(bad.code).toBe('MODEL_CREATE_MISSING_FIELDS');
+      expect(await db.prisma.model.count()).toBe(countBefore);
+    });
+
+    it('provider 新建缺 name/type/baseUrl 拒（P2-4 差量化兜底校验）', async () => {
+      const countBefore = await db.prisma.provider.count();
+      const bad = await save({ providers: [{ name: '只有名' }] });
+      expect(bad.success).toBe(false);
+      expect(bad.code).toBe('PROVIDER_CREATE_MISSING_FIELDS');
+      expect(await db.prisma.provider.count()).toBe(countBefore);
     });
 
     it('model 引用不属于伴生用户的 provider：业务错误 4040', async () => {

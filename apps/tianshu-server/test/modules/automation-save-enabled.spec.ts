@@ -1,6 +1,9 @@
-// GA-T9/Ruling 14：automation/save 显式写入 enabled（控制端启停走 save
-// 全量、无 toggle 端点——Ruling 12；server 静默丢弃该字段是契约缺口）。
-// 服务级 + 调度器联动直证（e2e 契约面见 graph-api.spec 同批用例）：
+// GA-T9/Ruling 14：automation/save 显式写入 enabled（enabled 缺省不碰
+// 开关——repo buildTaskData「编辑不重置用户开关」忠实语义的默认路径不变）。
+// 2026-12-02 P2-4：toggle 端点补齐（graph/toggle 同构）——Ruling 12「无
+// toggle 端点、控制端启停走 save 全量」已被取代，save 携 enabled 语义
+// 保留供全量保存面复用。服务级 + 调度器联动直证（e2e 契约面见
+// graph-api.spec 同批用例）：
 // 1. save enabled=false → 任务行 enabled=false + 到期不再被调度
 //    （tick 轰多轮：零 run 行、nextRunAt 不推进）
 // 2. enabled 缺省不碰开关：已停任务全量保存开关保持 false（repo
@@ -283,6 +286,45 @@ describe('automation/save enabled 显式写入（GA-T9/Ruling 14）', () => {
         missedPolicy: 'catchUpOnce',
       });
       expect(created.catchUpLimit).toBe(1);
+    });
+  });
+
+  describe('toggle 端点（P2-4 2026-12-02 补——删控制端三跳编舞）', () => {
+    it('停用→enabled=false；重启用→恢复语义 status 回 active + 清 statusNote；两向均发 automation.changed', async () => {
+      const created = await service.save(saveParams(wsId, modelId));
+      // 造异常态：status=error + statusNote（恢复语义的验证前置）
+      await db.prisma.automationTask.update({
+        where: { id: created.id },
+        data: { status: 'error', statusNote: '上次失败' },
+      });
+
+      const disabled = await service.toggle(created.id, false);
+      expect(disabled.enabled).toBe(false);
+      const stopped = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: created.id },
+      });
+      expect(stopped.enabled).toBe(false);
+      // 停用不清异常态（恢复路径在重启用向）
+      expect(stopped.status).toBe('error');
+
+      const reenabled = await service.toggle(created.id, true);
+      expect(reenabled.enabled).toBe(true);
+      expect(reenabled.status).toBe('active');
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: created.id },
+      });
+      expect(row.status).toBe('active');
+      expect(row.statusNote).toBeNull();
+
+      // 两向 toggle 各发一次变更事件（taskId 携带）
+      const events = changedEvents.filter((e) => e.taskId === created.id);
+      expect(events).toHaveLength(3); // save 建任务 1 + toggle 两向 2
+    });
+
+    it('不存在/非伴生任务：抛错（repo assertTaskOwned 存量形态——普通 Error 经全局 filter 兜底）', async () => {
+      await expect(service.toggle(999999, true)).rejects.toThrow(
+        'automation task 999999 not found',
+      );
     });
   });
 });

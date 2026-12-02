@@ -176,6 +176,62 @@ export type NodeKind =
   | "merge"
   | "approve";
 
+/**
+ * 节点 kind 全集常量——与上方 NodeKind union 双向互检：
+ * satisfies 保证常量只含合法 kind；下方 _NodeKindsComplete 保证 union
+ * 无遗漏（新增 kind 忘登记即编译错）。四处手抄清单（两组件下拉数组 +
+ * 两组件 SelectItem 渲染）均已改为消费本常量，勿再新增手抄副本。
+ */
+export const NODE_KINDS = [
+  "start",
+  "llm",
+  "code",
+  "http",
+  "fileRead",
+  "notify",
+  "subflow",
+  "iterate",
+  "librarySearch",
+  "jsonParse",
+  "jsonStringify",
+  "condition",
+  "intent",
+  "fileWrite",
+  "docExtract",
+  "imageGen",
+  "delay",
+  "vectorize",
+  "vectorSearch",
+  "hybridSearch",
+  "rerank",
+  "database",
+  "excelRead",
+  "excelWrite",
+  "csvRead",
+  "csvWrite",
+  "variable",
+  "aggregate",
+  "email",
+  "merge",
+  "approve",
+] as const satisfies readonly NodeKind[];
+type _NodeKindsComplete =
+  Exclude<NodeKind, (typeof NODE_KINDS)[number]> extends never ? true : never;
+
+/**
+ * 可经下拉切换的 kind：全集排除 start（图级唯一入口，不可转入/转出）
+ * 与 intent（意图识别为系统内部节点，不由用户手动创建/切换）。
+ */
+export const SWITCHABLE_NODE_KINDS: readonly NodeKind[] = NODE_KINDS.filter(
+  (kind): kind is Exclude<NodeKind, "start" | "intent"> =>
+    kind !== "start" && kind !== "intent",
+);
+
+/** kind → 编辑器下拉 label 的 i18n key（chat:orchestration.editor.kindXxx） */
+export function nodeKindLabelKey(kind: NodeKind): string {
+  return `chat:orchestration.editor.kind${kind.charAt(0).toUpperCase()}${kind.slice(1)}`;
+}
+
 /** HTTP 节点默认：GET、空 URL/头参、无鉴权、无 body、不重试、120s 超时 */
 export function newHttpNode(id: string): HttpNode {
   return {

@@ -36,6 +36,8 @@ import {
 import { edgeIdToRef } from "../lib/graph-canvas-model";
 import {
   NODE_ID_PATTERN,
+  SWITCHABLE_NODE_KINDS,
+  nodeKindLabelKey,
   type GraphNodePatch,
   type NodeKind,
 } from "../lib/graph-editor-model";
@@ -213,43 +215,15 @@ function NodeBranch({
           {node.id}
         </Badge>
         {/* start 不可切换为其它 kind（图级唯一入口，编辑变量而非转型；
-            选项表本就不含 start——不可从其它 kind 切成 start */}
+            选项表本就不含 start——不可从其它 kind 切成 start。清单单源
+            SWITCHABLE_NODE_KINDS：此处旧手抄数组漏 intent 但 SelectItem
+            又渲染了 intent（选中即静默变 llm 的存量 bug），已一并收敛 */}
         <Select
           value={node.kind}
           disabled={node.kind === "start"}
           onValueChange={(value) =>
             onSwitchKind(
-              [
-                "llm",
-                "code",
-                "http",
-                "fileRead",
-                "notify",
-                "subflow",
-                "iterate",
-                "librarySearch",
-                "jsonParse",
-                "jsonStringify",
-                "condition",
-                "fileWrite",
-                "docExtract",
-                "imageGen",
-                "delay",
-                "vectorize",
-                "vectorSearch",
-                "hybridSearch",
-                "rerank",
-                "database",
-                "excelRead",
-                "excelWrite",
-                "csvRead",
-                "csvWrite",
-                "variable",
-                "aggregate",
-                "email",
-                "merge",
-                "approve",
-              ].includes(value)
+              SWITCHABLE_NODE_KINDS.includes(value as NodeKind)
                 ? (value as NodeKind)
                 : "llm",
             )
@@ -259,96 +233,11 @@ function NodeBranch({
             <SelectValue />
           </SelectTrigger>
           <SelectContent className="rounded-lg border border-border/50 shadow-lg">
-            <SelectItem value="llm">
-              {t("chat:orchestration.editor.kindLlm")}
-            </SelectItem>
-            <SelectItem value="code">
-              {t("chat:orchestration.editor.kindCode")}
-            </SelectItem>
-            <SelectItem value="http">
-              {t("chat:orchestration.editor.kindHttp")}
-            </SelectItem>
-            <SelectItem value="fileRead">
-              {t("chat:orchestration.editor.kindFileRead")}
-            </SelectItem>
-            <SelectItem value="notify">
-              {t("chat:orchestration.editor.kindNotify")}
-            </SelectItem>
-            <SelectItem value="subflow">
-              {t("chat:orchestration.editor.kindSubflow")}
-            </SelectItem>
-            <SelectItem value="iterate">
-              {t("chat:orchestration.editor.kindIterate")}
-            </SelectItem>
-            <SelectItem value="librarySearch">
-              {t("chat:orchestration.editor.kindLibrarySearch")}
-            </SelectItem>
-            <SelectItem value="jsonParse">
-              {t("chat:orchestration.editor.kindJsonParse")}
-            </SelectItem>
-            <SelectItem value="jsonStringify">
-              {t("chat:orchestration.editor.kindJsonStringify")}
-            </SelectItem>
-            <SelectItem value="condition">
-              {t("chat:orchestration.editor.kindCondition")}
-            </SelectItem>
-            <SelectItem value="intent">
-              {t("chat:orchestration.editor.kindIntent")}
-            </SelectItem>
-            <SelectItem value="fileWrite">
-              {t("chat:orchestration.editor.kindFileWrite")}
-            </SelectItem>
-            <SelectItem value="docExtract">
-              {t("chat:orchestration.editor.kindDocExtract")}
-            </SelectItem>
-            <SelectItem value="imageGen">
-              {t("chat:orchestration.editor.kindImageGen")}
-            </SelectItem>
-            <SelectItem value="delay">
-              {t("chat:orchestration.editor.kindDelay")}
-            </SelectItem>
-            <SelectItem value="approve">
-              {t("chat:orchestration.editor.kindApprove")}
-            </SelectItem>
-            <SelectItem value="vectorize">
-              {t("chat:orchestration.editor.kindVectorize")}
-            </SelectItem>
-            <SelectItem value="vectorSearch">
-              {t("chat:orchestration.editor.kindVectorSearch")}
-            </SelectItem>
-            <SelectItem value="hybridSearch">
-              {t("chat:orchestration.editor.kindHybridSearch")}
-            </SelectItem>
-            <SelectItem value="rerank">
-              {t("chat:orchestration.editor.kindRerank")}
-            </SelectItem>
-            <SelectItem value="database">
-              {t("chat:orchestration.editor.kindDatabase")}
-            </SelectItem>
-            <SelectItem value="excelRead">
-              {t("chat:orchestration.editor.kindExcelRead")}
-            </SelectItem>
-            <SelectItem value="excelWrite">
-              {t("chat:orchestration.editor.kindExcelWrite")}
-            </SelectItem>
-            <SelectItem value="csvRead">
-              {t("chat:orchestration.editor.kindCsvRead")}
-            </SelectItem>
-            <SelectItem value="csvWrite">
-              {t("chat:orchestration.editor.kindCsvWrite")}
-            </SelectItem>
-            <SelectItem value="variable">
-              {t("chat:orchestration.editor.kindVariable")}
-            </SelectItem>
-            <SelectItem value="aggregate">
-              {t("chat:orchestration.editor.kindAggregate")}
-            </SelectItem>
-            <SelectItem value="email">
-              {t("chat:orchestration.editor.kindEmail")}
-            </SelectItem>
-            <SelectItem value="merge">
-              {t("chat:orchestration.editor.kindMerge")}
-            </SelectItem>
+            {SWITCHABLE_NODE_KINDS.map((kind) => (
+              <SelectItem key={kind} value={kind}>
+                {t(nodeKindLabelKey(kind))}
+              </SelectItem>
+            ))}
           </SelectContent>
         </Select>
         <IconTooltip label={t("chat:orchestration.editor.removeNode")}>

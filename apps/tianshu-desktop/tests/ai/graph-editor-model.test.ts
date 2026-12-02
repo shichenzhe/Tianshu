@@ -18,11 +18,14 @@ import {
   newImageGenNode,
   newNode,
   nextNodeId,
+  NODE_KINDS,
   patchInputSchema,
   patchStartVariables,
   readTemplatePrefill,
   suggestHttpBodyType,
+  SWITCHABLE_NODE_KINDS,
   switchNodeKind,
+  nodeKindLabelKey,
   parseOrKeep,
   removeNode,
   renameNode,
@@ -38,6 +41,7 @@ import type {
   GraphJson,
   GraphNode,
 } from "@/domains/ai/orchestration/api/graph.schema";
+import zhChat from "@/i18n/locales/zh-CN/chat.json";
 
 const validJson: GraphJson = {
   version: 1,
@@ -694,5 +698,44 @@ describe("newImageGenNode", () => {
     expect(node.randomizeSeed).toBe(true);
     expect(node.timeoutMs).toBe(300_000);
     expect(node.size).toBe("1024x1024");
+  });
+});
+
+describe("kind 清单单源（NODE_KINDS/SWITCHABLE_NODE_KINDS 守护）", () => {
+  /** 曾有四处手抄清单（两组件下拉数组 + 两组件 SelectItem 渲染）各自
+   * 漂移——主编辑卡漏 5 种 kind、属性面板菜单渲染 intent 但数组不含
+   * （选中即静默变 llm 的存量 bug）。2026-12-02 收敛单源，以此固化。 */
+  it("全集 31 种无重复，start 与 intent 在内", () => {
+    expect(NODE_KINDS).toHaveLength(31);
+    expect(new Set(NODE_KINDS).size).toBe(31);
+    expect(NODE_KINDS).toContain("start");
+    expect(NODE_KINDS).toContain("intent");
+  });
+
+  it("可切换清单排除 start（图级唯一入口）与 intent（系统内部节点）", () => {
+    expect(SWITCHABLE_NODE_KINDS).toHaveLength(29);
+    expect(SWITCHABLE_NODE_KINDS).not.toContain("start");
+    expect(SWITCHABLE_NODE_KINDS).not.toContain("intent");
+  });
+
+  it("每个 kind 的 labelKey 在 zh-CN i18n 资源中存在", () => {
+    const editorKeys = Object.keys(
+      (zhChat as { orchestration: { editor: Record<string, string> } })
+        .orchestration.editor,
+    );
+    for (const kind of NODE_KINDS) {
+      const key = nodeKindLabelKey(kind).replace(
+        "chat:orchestration.editor.",
+        "",
+      );
+      expect(editorKeys, `kind ${kind} 的 i18n key ${key} 缺失`).toContain(key);
+    }
+  });
+
+  it("labelKey 首段大写派生正确", () => {
+    expect(nodeKindLabelKey("fileRead")).toBe(
+      "chat:orchestration.editor.kindFileRead",
+    );
+    expect(nodeKindLabelKey("llm")).toBe("chat:orchestration.editor.kindLlm");
   });
 });

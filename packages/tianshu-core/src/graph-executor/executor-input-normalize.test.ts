@@ -111,9 +111,7 @@ function makePorts(model: EchoPromptModel) {
 }
 
 /** start → llm 双节点图：prompt 引用 {{input.topic}}（模板渲染必经） */
-function graphOf(
-  inputSchema: Record<string, unknown>,
-): GraphRow {
+function graphOf(inputSchema: Record<string, unknown>): GraphRow {
   return {
     id: 5,
     userId: 1,
@@ -159,7 +157,9 @@ describe("全新执行入口统一归一（automation/webhook 兜底）", () => 
     installGraphExecutor(ports);
     const status = await executeGraphRun(
       runParams(
-        graphOf({ topic: { type: "string", required: false, default: "默认主题" } }),
+        graphOf({
+          topic: { type: "string", required: false, default: "默认主题" },
+        }),
         {},
       ),
     );

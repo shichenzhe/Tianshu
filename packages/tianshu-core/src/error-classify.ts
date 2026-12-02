@@ -1,14 +1,11 @@
 /**
- * 上游错误码（渲染层按 chat:errors.<code> 映射 i18n 文案）
+ * 上游错误码——词表单源 @tianshu/protocol CHAT_UPSTREAM_ERROR_CODES
+ * （2026-12-02 收敛，此前本文件手写 union；渲染层按 chat:errors.<code>
+ * 映射 i18n 文案，守护测试双向校验覆盖）
  */
-export type ChatErrorCode =
-  | "AUTH_FAILED"
-  | "RATE_LIMITED"
-  | "MODEL_NOT_FOUND"
-  | "IMAGE_UNSUPPORTED"
-  | "TIMEOUT"
-  | "NETWORK"
-  | "UNKNOWN";
+import type { ChatUpstreamErrorCode } from "@tianshu/protocol";
+
+export type ChatErrorCode = ChatUpstreamErrorCode;
 
 /**
  * 按 HTTP 状态码分类，其余按 message 关键字兜底。

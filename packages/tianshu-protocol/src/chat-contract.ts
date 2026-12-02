@@ -297,3 +297,86 @@ export interface ImagePayload {
  * 服务端按未传处理保持现值，勿当真实密钥回写。
  */
 export const REDACTED_SECRET = "__REDACTED__";
+
+/* ── chat 域错误码词表（2026-12-02 单源化）──────────────────────────
+ * 此前三套词表各自手抄、无同步机制（渲染层 mapIpcError 白名单两组 +
+ * core classifyError 上游 7 码 + 流式 chunk 专属码），全部落到 i18n
+ * chat:errors.* 命名空间——新增错误码须人肉改三处。现收敛三组常量，
+ * 消费方一律派生；守护测试双向断言 i18n 资源覆盖（desktop
+ * tests/ai/chat-error-codes.test.ts）。
+ */
+
+/**
+ * 上游 provider 错误分类码——@tianshu/core classifyError 产出，流式
+ * error chunk 的 errorCode 承载；渲染层按 chat:errors.<code> 映射文案
+ */
+export const CHAT_UPSTREAM_ERROR_CODES = [
+  "AUTH_FAILED",
+  "RATE_LIMITED",
+  "MODEL_NOT_FOUND",
+  "IMAGE_UNSUPPORTED",
+  "TIMEOUT",
+  "NETWORK",
+  "UNKNOWN",
+] as const;
+export type ChatUpstreamErrorCode = (typeof CHAT_UPSTREAM_ERROR_CODES)[number];
+
+/**
+ * IPC 业务错误码——主进程约定业务错误 throw new Error(CODE)（Electron
+ * invoke 拒绝仅保留 message），渲染层 mapIpcError 以本表为白名单精确
+ * 匹配；含流式通道专属码（如 APPROVAL_RESUME_FAILED——chunk errorCode
+ * 直构不经 throw，同表维护防词表再分裂）
+ */
+export const CHAT_BIZ_ERROR_CODES = [
+  "CONCURRENT_REQUEST",
+  "SESSION_NOT_FOUND",
+  "MESSAGE_NOT_FOUND",
+  "NO_MODEL",
+  "MODEL_OR_PROVIDER_MISSING",
+  "NOTHING_TO_REGENERATE",
+  "MODEL_MISSING",
+  "PROVIDER_MISSING",
+  "ASSISTANT_BUILTIN",
+  "GRAPH_NOT_RUNNING",
+  // 失败 run 断点续跑：非失败终态拒绝（A1 批 Task 3）
+  "RUN_NOT_RESUMABLE",
+  // 挂起 run 审批恢复（A1 批 Task 4）：interrupted 缺决议 / failed 带决议
+  "RUN_DECISION_REQUIRED",
+  "RUN_NOT_INTERRUPTED",
+  // 决议类型硬化：IPC 乱值非布尔拒绝
+  "RUN_DECISION_INVALID",
+  // 恢复通道任务在途互斥：同任务 run 在途时决议/续跑拒绝（runNow 同码同判）
+  "TASK_ALREADY_RUNNING",
+  "ARCHIVED_SESSION",
+  // workspace:listDir 沙箱越界（外指 symlink 展开出界等），DetailPanel 文件树
+  "PATH_OUTSIDE_WORKSPACE",
+  // workspace:writeFile 新建语义撞名（+ 菜单换名重试后仍冲突）
+  "FILE_EXISTS",
+  // 远程链图片无法随行上传（无 base64 读取通道，如资料库图片 pill）——
+  // 阻断发送而非静默剔图（裁定 2026-10-21）
+  "REMOTE_IMAGE_UNAVAILABLE",
+  // 聊天输出导出批：dataUrl 图片另存（media-export）与 widget 截图
+  "IMAGE_DATAURL_INVALID",
+  "WIDGET_CAPTURE_RECT_INVALID",
+  // mermaid SVG → PNG 导出（mermaid-export，渲染层同码直 throw）
+  "MERMAID_PNG_RENDER_FAILED",
+  "MERMAID_PNG_CANVAS_UNAVAILABLE",
+  // 中断恢复点丢失（resumeTurn 远程化批）：本地 invoke 拒绝裸码；
+  // 远程 session.error 帧经 chat-stream 合成 error chunk 同键映射
+  "RESUME_THREAD_LOST",
+  // 流式 error chunk 专属（审批挂起重启恢复失败，chunk errorCode 直构）
+  "APPROVAL_RESUME_FAILED",
+] as const;
+export type ChatBizErrorCode = (typeof CHAT_BIZ_ERROR_CODES)[number];
+
+/**
+ * 前缀式错误码——消息形如 "CODE: detail"（尾参细节对用户无意义：mime
+ * 名/字节数等），精确匹配不到时按前缀命中映射
+ */
+export const CHAT_BIZ_PREFIXED_ERROR_CODES = [
+  "IMAGE_DATAURL_MIME_REJECTED",
+  "IMAGE_DATAURL_TOO_LARGE",
+  "SPEC_EXPORT_TOO_LARGE",
+] as const;
+export type ChatBizPrefixedErrorCode =
+  (typeof CHAT_BIZ_PREFIXED_ERROR_CODES)[number];

@@ -53,7 +53,7 @@ vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
 
 import WorkspacePickerMenu from "../../src-react/domains/ai/new-task/components/WorkspacePickerMenu";
 import WorkspacePathChip from "../../src-react/domains/ai/chat/components/WorkspacePathChip";
-import { useHostStore } from "../../src-react/domains/ai/data-source/host.store";
+import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
 
 const BOUND_WORKSPACE = {
   id: 3,

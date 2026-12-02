@@ -44,7 +44,7 @@ import {
 import AssistantApi, { type AssistantRecord } from "../../api/assistant.api";
 import SessionApi from "../../api/session.api";
 import { WorkspaceApi } from "../../api/workspace.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { mapIpcError } from "../../chat/lib/error-message";
 import { useCreateSkillPromptStore } from "../../skills/store/create-skill.store";
 import AssistantDialog from "../../assistant/components/AssistantDialog";

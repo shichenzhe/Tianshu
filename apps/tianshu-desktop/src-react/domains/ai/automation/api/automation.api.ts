@@ -13,7 +13,7 @@
  * 显式拒绝，AutomationStatsPanel 感知主机态渲染占位（挂账：远端聚合端点）。
  */
 import { invoke } from "@/lib/ipc";
-import { routeInvoke, remoteConnId } from "@/domains/ai/data-source/host-route";
+import { routeInvoke, remoteConnId } from "@/domains/ai/host-routing/host-route";
 import {
   remoteAutomationDelete,
   remoteAutomationEnsureRunSession,
@@ -25,7 +25,7 @@ import {
   remoteAutomationSave,
   remoteAutomationStats,
   remoteAutomationToggle,
-} from "@/domains/ai/data-source/remote-catalog";
+} from "@/domains/ai/host-routing/remote-catalog";
 // 健康度总览 wire 类型（core 单源 re-export——2026-11-10 收编：主进程
 // IPC 聚合与远程态适配器（automation/stats 原始行端点）同源同口径）
 import type {

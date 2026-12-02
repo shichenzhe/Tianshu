@@ -36,7 +36,7 @@ import {
 import { AutomationApi, type TemplateRecord } from "../api/automation.api";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { useGraphs } from "@/domains/ai/orchestration/views/GraphListView";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import { withClearedCaseIds, type EventTriggerDraft } from "../lib/task-form";
 import { useTaskForm } from "../lib/use-task-form";
 import { SchedulePicker } from "./SchedulePicker";

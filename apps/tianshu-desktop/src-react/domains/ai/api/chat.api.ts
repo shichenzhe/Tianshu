@@ -24,9 +24,9 @@ import type {
   ResumableTurnInfo,
   SessionUsageBreakdown,
 } from "@tianshu/protocol";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
-import { onChatStream as routeOnChatStream } from "@/domains/ai/data-source/chat-stream";
-import * as remoteFiles from "@/domains/ai/data-source/remote-files";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import { onChatStream as routeOnChatStream } from "@/domains/ai/host-routing/chat-stream";
+import * as remoteFiles from "@/domains/ai/host-routing/remote-files";
 import ServerApi from "@/domains/ai/server/api/server.api";
 
 export type {

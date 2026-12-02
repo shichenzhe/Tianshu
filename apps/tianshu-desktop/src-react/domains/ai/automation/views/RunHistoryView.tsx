@@ -21,7 +21,7 @@ import {
 } from "../lib/run-display";
 import { runOwnerOf } from "@tianshu/core/run-session";
 import { runSessionPath } from "../lib/run-session-route";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 
 type StatusFilter = "all" | "success" | "failed" | "skipped";
 const FILTERS: StatusFilter[] = ["all", "success", "failed", "skipped"];

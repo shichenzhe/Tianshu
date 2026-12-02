@@ -31,7 +31,7 @@ import SessionSearchBox from "../../layout/components/SessionSearchBox";
 import { ArtifactsPanelToggle } from "../components/artifacts/ArtifactsPanel";
 import DetailPanel from "../components/detail-panel/DetailPanel";
 import { useAiUiStore } from "../../store/ai-ui.store";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { useDetailPanelBridge } from "../hooks/use-detail-panel-bridge";
 import RunSessionView from "../../automation/views/RunSessionView";
 import { canonicalRunSessionPath } from "../../automation/lib/run-session-route";

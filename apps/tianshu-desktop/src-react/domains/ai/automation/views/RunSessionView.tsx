@@ -32,7 +32,7 @@ import RunBoard from "../components/run-board";
 import GraphRunDetail from "../components/graph-run-detail";
 import NodeRunDialog from "../components/node-run-dialog";
 import RunWorkspaceDialog from "../components/RunWorkspaceDialog";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 
 interface RunSessionViewProps {
   owner: RunOwner;

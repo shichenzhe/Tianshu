@@ -25,12 +25,12 @@ import { Button } from "@/components/ui/button";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { useWebviewGuard } from "@/domains/ai/chat/lib/use-webview-guard";
 import { invoke } from "@/lib/ipc";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import {
   remoteLibraryImage,
   remoteLibraryStreamUrl,
   remoteLibraryText,
-} from "@/domains/ai/data-source/remote-catalog";
+} from "@/domains/ai/host-routing/remote-catalog";
 import type { LibraryItem } from "../api/library.api";
 import {
   fileUrlOf,

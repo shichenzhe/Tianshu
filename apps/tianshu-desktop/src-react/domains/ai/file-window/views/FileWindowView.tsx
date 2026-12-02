@@ -54,7 +54,7 @@ import { pushRecent } from "../lib/recent-files";
 import { pushSession, recentSessionOf } from "../lib/session-map";
 import { recycleIfEmpty } from "../lib/session-recycle";
 import { markFileWindowScope } from "../lib/window-scope";
-import { initFileWindowHostSync } from "@/domains/ai/data-source/host-window-sync";
+import { initFileWindowHostSync } from "@/domains/ai/host-routing/host-window-sync";
 import FileWindowTabBar from "../components/FileWindowTabBar";
 import FileTabContent from "../components/FileTabContent";
 import FileChatPanel from "../components/FileChatPanel";

@@ -12,7 +12,7 @@ import {
 import {
   LOCAL_HOST_CAPS,
   capsOfCapabilities,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 
 function session(overrides: Partial<SessionRecord>): SessionRecord {
   return {

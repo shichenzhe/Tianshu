@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/tooltip";
 import { invoke } from "@/lib/ipc";
 import SessionApi, { type SessionMode } from "../../api/session.api";
-import { useHostCaps } from "../../data-source/host.store";
+import { useHostCaps } from "../../host-routing/host.store";
 import LibraryPickerDialog, {
   type PickedLibraryFile,
 } from "../../library/components/LibraryPickerDialog";

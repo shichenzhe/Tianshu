@@ -9,7 +9,7 @@ import {
   useHostCaps,
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../../src-react/domains/ai/data-source/host.store";
+} from "../../../src-react/domains/ai/host-routing/host.store";
 
 afterEach(() => {
   cleanup();

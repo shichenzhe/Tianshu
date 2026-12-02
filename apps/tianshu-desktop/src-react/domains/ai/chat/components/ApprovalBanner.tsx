@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { suggestRememberPattern } from "@tianshu/core/permission-pattern";
 import ChatApi from "../../api/chat.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { mapIpcError } from "../lib/error-message";
 
 interface ApprovalBannerProps {

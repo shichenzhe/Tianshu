@@ -52,8 +52,8 @@ import SkillSubMenu from "../../chat/components/skill-sub-menu";
 import { useLocalFileAttach } from "../hooks/use-local-file-attach";
 import { useWorkspaceFiles } from "../hooks/use-workspace-files";
 import { useNewTaskStore } from "../store/new-task-store";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
-import { remoteLibraryText } from "@/domains/ai/data-source/remote-catalog";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
+import { remoteLibraryText } from "@/domains/ai/host-routing/remote-catalog";
 import { isImagePath } from "../../chat/lib/image-file";
 
 const MCP_ROUTE = "/module/ai/experts?tab=connectors";

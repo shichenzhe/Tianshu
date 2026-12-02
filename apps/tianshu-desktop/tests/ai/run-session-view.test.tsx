@@ -187,7 +187,7 @@ import { usePageHeaderStore } from "../../src-react/components/layout/page-heade
 import {
   capsOfCapabilities,
   useHostStore,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 
 const TASK_OWNER: RunOwner = { kind: "task", ownerId: 4 };
 const GRAPH_OWNER: RunOwner = { kind: "graph", ownerId: 3 };

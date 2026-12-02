@@ -95,7 +95,7 @@ import {
   spaceGroupKey,
   useSidebarExpand,
 } from "../hooks/use-sidebar-expand";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { useChatStore } from "../../chat/store/chat.store";
 import { useAiUiStore } from "../../store/ai-ui.store";
 import { sessionResourceIndex } from "../../file-window/lib/session-map";

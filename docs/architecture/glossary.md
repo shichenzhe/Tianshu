@@ -45,12 +45,16 @@
 
 旧路径 `/module/ai/automation/graphs/:id` 重定向到 `/module/ai/graphs/:id`（历史包袱）。
 
-## 四、"data-source" 一词的四个所指
+## 四、"data-source" 的所指（2026-12-02 改名后撞名已消除）
 
-1. `src-react/domains/ai/data-source/` —— **主机路由层**（单 UI 多主机的双通道路由，与"数据源"无关；HD 批命名遗留）
+历史上 "data-source" 一词曾四义并存（主机路由层/图配置 UI/repo/IPC 通道），grep 必然四中。P2 批已将最混淆的一义改名：
+
+1. `src-react/domains/ai/host-routing/` —— **主机路由层**（单 UI 多主机的双通道路由；原名 data-source，与"数据源"无关的 HD 批命名遗留，2026-12-02 改名）
 2. `src-react/domains/ai/data-sources/`（复数）—— 图 database 节点的连接配置 UI
 3. `electron/domains/ai/data-source/` —— `dataSourceConfig` 表的 repo（这个名字的正当主人）
 4. `dataSource:*` IPC 五通道 —— 同 3
+
+现在 grep "data-source" 只会命中 2/3/4（真数据源语境）；主机路由相关请搜 host-routing。
 
 ## 五、核心实体在各层的名字对照
 

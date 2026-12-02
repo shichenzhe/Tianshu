@@ -13,11 +13,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import {
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../../src-react/domains/ai/data-source/host.store";
+} from "../../../src-react/domains/ai/host-routing/host.store";
 import {
   hostQueryToken,
   hostScopedQueryHash,
-} from "../../../src-react/domains/ai/data-source/host-query";
+} from "../../../src-react/domains/ai/host-routing/host-query";
 
 /** 与 main.tsx 同款装配（主机隔离的 app 接线面） */
 function scopedClient(): QueryClient {

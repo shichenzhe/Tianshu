@@ -3,7 +3,7 @@ import { ProviderApi } from "../../api/provider.api";
 import { ModelApi } from "../../api/model.api";
 import type { SessionRecord } from "../../api/session.api";
 import { WorkspaceApi, type WorkspaceRecord } from "../../api/workspace.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 
 interface SessionPaneDataOptions {
   /** 普通聊天无选中会话时沿用第一空间；运行视图禁止此隐式回退。 */

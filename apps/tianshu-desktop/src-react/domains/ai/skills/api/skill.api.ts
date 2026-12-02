@@ -6,8 +6,8 @@
  * 文件选择/统计）为文件系统面，本地专属——管理页远程态整页门控。
  */
 import { invoke } from "@/lib/ipc";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
-import * as remote from "@/domains/ai/data-source/remote-catalog";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import * as remote from "@/domains/ai/host-routing/remote-catalog";
 import ServerApi from "@/domains/ai/server/api/server.api";
 import type { InstallResult, InspectResult } from "./skillhub-types";
 

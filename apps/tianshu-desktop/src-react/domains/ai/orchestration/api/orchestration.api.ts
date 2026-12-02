@@ -17,7 +17,7 @@
  * templates 为静态预填清单（无数据面），本地清单远程态直接复用。
  */
 import { invoke } from "@/lib/ipc";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
 import {
   remoteGraphCancelTestRun,
   remoteGraphDelete,
@@ -29,9 +29,9 @@ import {
   remoteGraphSave,
   remoteGraphToggle,
   remoteGraphWebhook,
-} from "@/domains/ai/data-source/remote-catalog";
+} from "@/domains/ai/host-routing/remote-catalog";
 import type { RunRecord } from "@/domains/ai/automation/api/automation.api";
-import { remoteConnId } from "@/domains/ai/data-source/host-route";
+import { remoteConnId } from "@/domains/ai/host-routing/host-route";
 
 /** 远程态深水功能门控（统一文案出口——i18n 由 toast 层消费 Error message） */
 function rejectOnRemote(feature: string): void {

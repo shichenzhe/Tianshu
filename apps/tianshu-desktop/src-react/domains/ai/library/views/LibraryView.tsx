@@ -63,7 +63,7 @@ import LibraryDetailPanel from "../components/LibraryDetailPanel";
 import LibraryCommandDialog from "../components/LibraryCommandDialog";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { invoke } from "@/lib/ipc";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 
 const TYPE_FILTERS = ["all", ...Object.keys(TYPE_LABEL_KEY)];
 

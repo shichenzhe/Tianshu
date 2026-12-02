@@ -5,8 +5,8 @@
  */
 
 import { invoke } from "@/lib/ipc";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
-import * as remote from "@/domains/ai/data-source/remote-catalog";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import * as remote from "@/domains/ai/host-routing/remote-catalog";
 
 /** 模型能力矩阵（批5 provider-model §6 项 5）：capabilities 列的 JSON 形状 */
 export interface ModelCapabilities {

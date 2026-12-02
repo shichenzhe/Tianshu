@@ -7,8 +7,8 @@
  */
 
 import { invoke } from "@/lib/ipc";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
-import * as remote from "@/domains/ai/data-source/remote-catalog";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import * as remote from "@/domains/ai/host-routing/remote-catalog";
 
 export interface WorkspaceRecord {
   id: number;

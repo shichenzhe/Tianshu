@@ -124,7 +124,7 @@ import { usePageHeaderStore } from "../../src-react/components/layout/page-heade
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import type { WorkspaceRecord } from "@/domains/ai/api/workspace.api";
-import { useHostStore } from "../../src-react/domains/ai/data-source/host.store";
+import { useHostStore } from "../../src-react/domains/ai/host-routing/host.store";
 import {
   buildInitialValues,
   buildTaskParams,

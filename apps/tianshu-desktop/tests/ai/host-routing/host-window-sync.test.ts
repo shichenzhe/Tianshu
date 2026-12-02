@@ -40,12 +40,12 @@ vi.mock("../../../src-react/domains/ai/server/api/server.api", () => ({
 import {
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../../src-react/domains/ai/data-source/host.store";
-import { switchToHost } from "../../../src-react/domains/ai/data-source/switch-host";
+} from "../../../src-react/domains/ai/host-routing/host.store";
+import { switchToHost } from "../../../src-react/domains/ai/host-routing/switch-host";
 import {
   dispatchHostStorageForTest,
   initFileWindowHostSync,
-} from "../../../src-react/domains/ai/data-source/host-window-sync";
+} from "../../../src-react/domains/ai/host-routing/host-window-sync";
 
 const CONNECTIONS = {
   activeConnId: null,

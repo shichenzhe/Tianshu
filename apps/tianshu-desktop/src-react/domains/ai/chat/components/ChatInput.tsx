@@ -57,13 +57,13 @@ import {
 } from "@/lib/keybindings/dispatcher";
 import type { ChatModelParams } from "../../api/chat.api";
 import type { SessionMode } from "../../api/session.api";
-import { useHostCaps } from "../../data-source/host.store";
-import { routeInvoke, remoteConnId } from "../../data-source/host-route";
+import { useHostCaps } from "../../host-routing/host.store";
+import { routeInvoke, remoteConnId } from "../../host-routing/host-route";
 import {
   remoteLibraryImage,
   remoteLibraryText,
-} from "../../data-source/remote-catalog";
-import * as remoteFiles from "../../data-source/remote-files";
+} from "../../host-routing/remote-catalog";
+import * as remoteFiles from "../../host-routing/remote-files";
 
 /** 远程图片上限（FA-T3）：3MB——relay 单帧 4MiB 余量（与被控端
  *  files/uploadImage 的 IMAGE_MAX_BYTES 同值；本地链 10MB 保持） */

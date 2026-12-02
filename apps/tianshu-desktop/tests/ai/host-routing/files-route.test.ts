@@ -21,12 +21,12 @@ vi.mock("../../../src-react/domains/ai/server/api/server.api", () => ({
   newConnectionId: vi.fn(() => "conn-x"),
 }));
 
-import { capsOfCapabilities } from "../../../src-react/domains/ai/data-source/host.store";
-import * as remoteFiles from "../../../src-react/domains/ai/data-source/remote-files";
+import { capsOfCapabilities } from "../../../src-react/domains/ai/host-routing/host.store";
+import * as remoteFiles from "../../../src-react/domains/ai/host-routing/remote-files";
 import {
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../../src-react/domains/ai/data-source/host.store";
+} from "../../../src-react/domains/ai/host-routing/host.store";
 
 beforeEach(() => {
   vi.clearAllMocks();

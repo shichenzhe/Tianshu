@@ -25,7 +25,7 @@ import { GRAPH_CHANGED_EVENT } from "../../src-react/domains/ai/orchestration/ap
 import {
   LOCAL_HOST_CAPS,
   useHostStore,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 
 const RUN_SESSION_KEYS = [
   ["automation", "runGroups"],

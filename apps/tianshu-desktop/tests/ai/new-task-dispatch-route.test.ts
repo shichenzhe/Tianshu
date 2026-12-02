@@ -11,7 +11,7 @@ const remoteCatalog = vi.hoisted(() => ({
   remoteLibraryText: vi.fn(),
   remoteLibraryImage: vi.fn(),
 }));
-vi.mock("../../src-react/domains/ai/data-source/remote-catalog", () => ({
+vi.mock("../../src-react/domains/ai/host-routing/remote-catalog", () => ({
   ...remoteCatalog,
 }));
 // host-route 不 mock：remoteConnId 真实现读 host.store（setState 驱动）
@@ -21,7 +21,7 @@ vi.mock("@/lib/ipc", () => ({ invoke: vi.fn(), on: () => () => {} }));
 import {
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 import { readPendingRef } from "../../src-react/domains/ai/new-task/lib/dispatch";
 
 beforeEach(() => {

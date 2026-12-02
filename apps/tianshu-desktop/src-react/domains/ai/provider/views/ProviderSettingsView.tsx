@@ -40,7 +40,7 @@ import RemoteModelImportDialog from "../components/RemoteModelImportDialog";
 import ProviderList from "../components/ProviderList";
 import ProviderDetail from "../components/ProviderDetail";
 import { mapIpcError } from "../../chat/lib/error-message";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { SecurityApi } from "@/domains/security/api/security.api";
 
 const PROVIDERS_KEY = ["providers"] as const;

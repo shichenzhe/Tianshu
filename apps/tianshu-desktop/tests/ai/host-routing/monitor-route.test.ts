@@ -20,7 +20,7 @@ vi.mock("../../../src-react/domains/ai/server/api/server.api", () => ({
   newConnectionId: vi.fn(() => "conn-x"),
 }));
 
-import { useHostStore } from "../../../src-react/domains/ai/data-source/host.store";
+import { useHostStore } from "../../../src-react/domains/ai/host-routing/host.store";
 import { MonitorApi } from "../../../src-react/domains/ai/monitor/api/monitor.api";
 
 beforeEach(() => {

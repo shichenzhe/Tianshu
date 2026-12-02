@@ -33,7 +33,7 @@ import RunHistoryPanel from "../../src-react/domains/ai/automation/components/Ru
 import {
   LOCAL_HOST_CAPS,
   useHostStore,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 import type { RunRecord } from "../../src-react/domains/ai/automation/api/automation.api";
 
 /** RunRecord 最小形状 + uitest 聚合列 */

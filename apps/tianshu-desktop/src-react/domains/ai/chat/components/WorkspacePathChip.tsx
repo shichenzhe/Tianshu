@@ -16,7 +16,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { WorkspaceRecord } from "../../api/workspace.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { mapIpcError } from "../lib/error-message";
 import { shortenPath } from "../lib/shorten-path";
 import { bindWorkspaceDirectory } from "../lib/workspace-actions";

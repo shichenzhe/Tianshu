@@ -20,7 +20,7 @@ import ProjectApi from "@/domains/project/api/project.api";
 import { useUserStore } from "@/domains/user/store/user.store";
 import { mapIpcError } from "../../chat/lib/error-message";
 import { useAiUiStore } from "../../store/ai-ui.store";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { canonicalRunSessionPath } from "../../automation/lib/run-session-route";
 
 const SEARCH_DEBOUNCE_MS = 300;

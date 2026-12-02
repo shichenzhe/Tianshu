@@ -41,8 +41,8 @@ import {
 } from "@/components/ui/tooltip";
 import ServerApi, { onRemoteEvent } from "../../server/api/server.api";
 import { CONNECTIONS_QUERY_KEY } from "../../server/components/ConnectionDialog";
-import { useHostStore, type ActiveHost } from "../../data-source/host.store";
-import { switchToHost } from "../../data-source/switch-host";
+import { useHostStore, type ActiveHost } from "../../host-routing/host.store";
+import { switchToHost } from "../../host-routing/switch-host";
 
 /** 连接状态点色（语义状态色非主题色）：绿=已连/黄=连着中/灰=其余 */
 function stateDotClass(state: string): string {

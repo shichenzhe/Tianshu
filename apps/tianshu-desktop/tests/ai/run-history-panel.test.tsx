@@ -49,7 +49,7 @@ import RunHistoryView from "../../src-react/domains/ai/automation/views/RunHisto
 import {
   LOCAL_HOST_CAPS,
   useHostStore,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 
 /** RunRecord 最小形状（automation.api.ts：taskId/taskName/attempt 必填） */
 function run(over: Record<string, unknown>) {

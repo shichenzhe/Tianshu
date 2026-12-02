@@ -36,7 +36,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import WorkspaceApi from "../../api/workspace.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { mapIpcError } from "../../chat/lib/error-message";
 import { cn } from "@/lib/utils";
 import { useNewTaskStore } from "../store/new-task-store";

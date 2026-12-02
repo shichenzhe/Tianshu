@@ -38,7 +38,7 @@ import GraphRunHistoryDialog from "@/domains/ai/orchestration/components/GraphRu
 import { runOwnerOf } from "@tianshu/core/run-session";
 import { runSessionPath } from "../lib/run-session-route";
 import { UitestRunAggregate } from "./UitestRunAggregate";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 
 type StatusFilter = "all" | RunStatus;
 const PAGE_SIZE = 20;

@@ -53,7 +53,7 @@ import {
   useHostStore,
   LOCAL_HOST_CAPS,
   capsOfCapabilities,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 import { AutomationApi } from "../../src-react/domains/ai/automation/api/automation.api";
 import { CAPABILITIES } from "@tianshu/protocol";
 

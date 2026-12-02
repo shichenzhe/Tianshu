@@ -13,7 +13,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { mapIpcError } from "../../chat/lib/error-message";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import AssistantApi from "../../api/assistant.api";
 import SessionApi from "../../api/session.api";
 import { WorkspaceApi } from "../../api/workspace.api";

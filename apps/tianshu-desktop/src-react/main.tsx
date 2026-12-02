@@ -14,7 +14,7 @@ import { initFontScale } from "@/domains/app-settings/model/font-scale";
 import { registerMainWindowNavigate } from "@/domains/ai/file-window/lib/main-window-navigate";
 import { initUiDriveListener } from "@/domains/ai/server/lib/ui-drive-listener";
 import { registerQueryInvalidation } from "@/lib/query-invalidate-events";
-import { hostScopedQueryHash } from "@/domains/ai/data-source/host-query";
+import { hostScopedQueryHash } from "@/domains/ai/host-routing/host-query";
 import "./i18n";
 import { initLocale } from "./i18n";
 import "./styles/globals.css";

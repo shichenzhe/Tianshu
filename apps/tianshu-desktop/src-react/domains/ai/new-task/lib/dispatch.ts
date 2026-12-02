@@ -23,11 +23,11 @@ import { type PendingFile, splitImageFiles } from "../../chat/lib/pending-file";
 import { isImagePath } from "../../chat/lib/image-file";
 import { readExternalFile } from "./attach";
 import { checkSensitive } from "./sensitive-check";
-import { remoteConnId } from "../../data-source/host-route";
+import { remoteConnId } from "../../host-routing/host-route";
 import {
   remoteLibraryImage,
   remoteLibraryText,
-} from "../../data-source/remote-catalog";
+} from "../../host-routing/remote-catalog";
 import type { PendingRef } from "../store/new-task-store";
 import { useNewTaskStore } from "../store/new-task-store";
 

@@ -123,7 +123,7 @@ import {
   LOCAL_HOST_CAPS,
   capsOfCapabilities,
   useHostStore,
-} from "../../src-react/domains/ai/data-source/host.store";
+} from "../../src-react/domains/ai/host-routing/host.store";
 import { useNewTaskStore } from "../../src-react/domains/ai/new-task/store/new-task-store";
 import { useAiUiStore } from "../../src-react/domains/ai/store/ai-ui.store";
 import type { RunGroupRecord } from "@tianshu/protocol";

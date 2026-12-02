@@ -4,8 +4,8 @@ import type { SessionLastMessage, SessionReadResult } from "@tianshu/protocol";
  */
 
 import { invoke } from "@/lib/ipc";
-import { routeInvoke } from "@/domains/ai/data-source/host-route";
-import * as remote from "@/domains/ai/data-source/remote-session";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import * as remote from "@/domains/ai/host-routing/remote-session";
 import ServerApi from "@/domains/ai/server/api/server.api";
 
 /** 会话模式（P3）：agent 默认 / ask 仅问答 / plan 计划 */

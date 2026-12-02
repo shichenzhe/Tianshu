@@ -41,12 +41,12 @@ import { cmLanguageOfPath } from "../lib/cm-language";
 import { libraryItemOf } from "../lib/library-item";
 import { registerTabFlush, unregisterTabFlush } from "../lib/tab-save-flush";
 import { useFileWindowStore } from "../store/file-window.store";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 import {
   remoteLibraryImage,
   remoteLibraryStreamUrl,
   remoteLibraryText,
-} from "@/domains/ai/data-source/remote-catalog";
+} from "@/domains/ai/host-routing/remote-catalog";
 import FileWindowApi from "../api/file-window.api";
 import FileTabHeader from "./FileTabHeader";
 import FileWindowEditor from "./FileWindowEditor";

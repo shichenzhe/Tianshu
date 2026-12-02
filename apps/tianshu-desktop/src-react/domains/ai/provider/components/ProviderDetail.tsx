@@ -15,7 +15,7 @@ import { Switch } from "@/components/ui/switch";
 import ProviderApi, { type ProviderRecord } from "../../api/provider.api";
 import type { ModelBenchMetrics, ModelRecord } from "../../api/model.api";
 import { mapIpcError } from "../../chat/lib/error-message";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import ModelList, { type ModelSortMode } from "./ModelList";
 
 export default function ProviderDetail({

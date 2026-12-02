@@ -76,8 +76,8 @@ import HostSwitcher from "../../../src-react/domains/ai/layout/components/HostSw
 import {
   useHostStore,
   LOCAL_HOST_CAPS,
-} from "../../../src-react/domains/ai/data-source/host.store";
-import { hostScopedQueryHash } from "../../../src-react/domains/ai/data-source/host-query";
+} from "../../../src-react/domains/ai/host-routing/host.store";
+import { hostScopedQueryHash } from "../../../src-react/domains/ai/host-routing/host-query";
 
 /** 位置探针：主机配置入口导航断言 */
 function LocationProbe() {

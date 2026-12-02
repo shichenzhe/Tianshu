@@ -31,7 +31,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { invoke } from "@/lib/ipc";
 import SkillApi from "../api/skill.api";
-import { useHostStore } from "../../data-source/host.store";
+import { useHostStore } from "../../host-routing/host.store";
 import { filterSkillRecords, partitionSkillRecords } from "../lib/skill-filter";
 import { mapIpcError } from "../../chat/lib/error-message";
 import SkillCard from "../components/SkillCard";

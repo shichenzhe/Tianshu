@@ -22,7 +22,7 @@ import { GRAPH_CHANGED_EVENT } from "@/domains/ai/orchestration/api/orchestratio
 import { WORKSPACE_CHANGED_EVENT } from "@/domains/ai/api/workspace.api";
 import { SESSION_CHANGED_EVENT } from "@/domains/ai/api/session.api";
 import { PROJECT_CHANGED_EVENT } from "@/domains/project/api/project.api";
-import { useHostStore } from "@/domains/ai/data-source/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 
 export function registerQueryInvalidation(client: QueryClient): void {
   const invalidateRunSessions = (): void => {

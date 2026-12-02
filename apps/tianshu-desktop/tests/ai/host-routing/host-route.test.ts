@@ -35,12 +35,12 @@ import {
   useHostStore,
   LOCAL_HOST_CAPS,
   capsOfCapabilities,
-} from "../../../src-react/domains/ai/data-source/host.store";
+} from "../../../src-react/domains/ai/host-routing/host.store";
 import {
   routeInvoke,
   remoteConnId,
-} from "../../../src-react/domains/ai/data-source/host-route";
-import { onChatStream } from "../../../src-react/domains/ai/data-source/chat-stream";
+} from "../../../src-react/domains/ai/host-routing/host-route";
+import { onChatStream } from "../../../src-react/domains/ai/host-routing/chat-stream";
 import type { ChatStreamChunk } from "@tianshu/protocol";
 
 beforeEach(() => {

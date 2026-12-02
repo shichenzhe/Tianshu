@@ -288,13 +288,16 @@ const headlessEndpointExpectations = [
   { logical: ENDPOINTS.skills.setEnabled, method: 'post' as const },
   { logical: ENDPOINTS.skills.installUpload, method: 'post' as const },
   { logical: ENDPOINTS.skills.stats, method: 'post' as const },
-  // library 批（spec 2026-10-26）：library 不在自动覆盖组——十八段显式入册
-  // （list/tree/search/listRecent/listFavorites/createFolder/createFile/
+  // library 批（spec 2026-10-26）：library 不在自动覆盖组——十九段显式
+  // 入册（list/tree/search/listRecent/listFavorites/createFolder/createFile/
   //  addLink/rename/move/delete/subtreeCount/toggleFavorite/markViewed/
-  //  read/readImage/writeContent/uploadFile）
+  //  read/readImage/writeContent/uploadFile；stream 为 GET SSE 直出——
+  //  2026-12-02 补收编，此前协议缺席）
   ...Object.values(ENDPOINTS.library).map((logical) => ({
     logical,
-    method: 'post' as const,
+    method: logical === ENDPOINTS.library.stream
+      ? ('get' as const)
+      : ('post' as const),
   })),
 ];
 
@@ -467,6 +470,44 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
       expect(openapi.paths['/ui/notify']).toBeUndefined();
       expect(openapi.paths['/ui/openRoute']).toBeUndefined();
     });
+
+    it('反向对照：openapi 业务端点全部在协议 ENDPOINTS 表内（防 server 新增路由漏收编，2026-12-02）', () => {
+      // 上方 it.each 是正向（协议→openapi）；本条封反向缺口——NestJS
+      // 装饰器字面量新增路由而协议包不收编时，此处红（既有案例：
+      // automation/exportTrace 与 library/stream 曾双双缺席，靠本条
+      // 补齐收编）。豁免仅限三类，新增豁免须附裁定出处：
+      const EXEMPT: Array<{ re: RegExp; note: string }> = [
+        // starter 脚手架面（user/auth/operationLogs/actuator）——非天枢
+        // 业务端点，协议包不管辖
+        { re: /^(user|auth|operationLogs|actuator)\//, note: 'starter 面' },
+        // 连接级端点：info（capabilities 协商）/ event（SSE 事件流）——
+        // 控制端连接生命周期合成面，ENDPOINTS 不承载
+        { re: /^(info|event)$/, note: '连接级合成面' },
+        // 备份存储服务面（BACKUP_TOKEN 守卫）——协议 server-event.ts
+        // backup 组头注释裁定不进表，消费方 backup-client.ts 直连
+        { re: /^backup\//, note: '备份存储服务面（裁定豁免）' },
+      ];
+      // 递归展平 ENDPOINTS 全部逻辑端点（组可嵌套，如 webhook 组混
+      // trigger/:token 与 graph/webhook/* 两前缀——按值展平不按组名）
+      const flat = new Set<string>();
+      const walk = (value: unknown): void => {
+        if (typeof value === 'string') {
+          flat.add(value);
+        } else if (value && typeof value === 'object') {
+          Object.values(value).forEach(walk);
+        }
+      };
+      walk(ENDPOINTS);
+
+      const missing = Object.keys(openapi.paths)
+        .map((p) => p.slice(1).replace(/\{([A-Za-z0-9_]+)\}/g, ':$1'))
+        .filter((logical) => !EXEMPT.some(({ re }) => re.test(logical)))
+        .filter((logical) => !flat.has(logical));
+
+      // 失败清单语义：server 已实现而协议 ENDPOINTS 未收编的端点——
+      // 新增端点须同步补协议包，或在豁免清单附裁定出处
+      expect(missing).toEqual([]);
+    });
   });
 
   describe('核心端点请求面：字段存在 + requiredness', () => {
@@ -598,10 +639,11 @@ describeSdk('SDK 生成契约 ↔ @tianshu/protocol 手写契约（SK-2）', () 
         ['skills/setEnabled', '200'],
         ['skills/installUpload', '200'],
         ['skills/stats', '200'],
-        // library 十八段（端点名 = 协议 ENDPOINTS.library 值）
-        ...Object.values(ENDPOINTS.library).map(
-          (e) => [e, '200'] as [string, string],
-        ),
+        // library 十八段（端点名 = 协议 ENDPOINTS.library 值；stream 为
+        // GET SSE 直出无 wrapper，不入本断言）
+        ...Object.values(ENDPOINTS.library)
+          .filter((e) => e !== ENDPOINTS.library.stream)
+          .map((e) => [e, '200'] as [string, string]),
         ['permission/listRemembered', '200'],
         ['permission/revokeRemembered', '200'],
         ['permission/revokeAllRemembered', '200'],

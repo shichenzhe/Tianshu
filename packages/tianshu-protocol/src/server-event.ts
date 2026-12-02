@@ -495,6 +495,9 @@ export const ENDPOINTS = {
     // ≤3MB（skills installUpload 口径，relay 单帧 4MiB 余量）；落盘
     // {libraryDir}/{id}/{name}，fileType/mime 经扩展名分类表推断
     uploadFile: "library/uploadFile",
+    // 流式读（2026-12-02 补收编——server 端点早已在，协议曾缺席致遥控
+    // 侧消费方手写字符串）：SSE 分块直读，下载大文件不经 JSON base64
+    stream: "library/stream",
   },
   image: "image",
   // A10 审批记忆批：记忆管理五段双端同批（remembered=toolPermission 表
@@ -598,6 +601,10 @@ export const ENDPOINTS = {
     // 设备时区，聚合在客户端 computeStats（@tianshu/core 单源）完成，
     // 端点不做时区假设
     stats: "automation/stats",
+    // trace 导出（2026-12-02 补收编——server 端点 C2 批 Task 4 落地，
+    // 协议曾缺席）：OTel span 树 JSON 下载，与 desktop 本地通道
+    // orchestration:exportTrace 同源（@tianshu/core otel-export）
+    exportTrace: "automation/exportTrace",
   },
   tool: {
     respond: "tool/respond",
@@ -618,7 +625,9 @@ export const ENDPOINTS = {
   },
   // 备份面批（2026-10-27）：桌面被控面专属三端点——遥控桌面备份客户端
   // （打包上传它所配 direct 连接的无头端）；恢复不做；无头端自身的
-  // /backup/* 六端点是存储服务面（BACKUP_TOKEN 守卫），不进本表
+  // /backup/* 托管面（claim/clients/invites/chunk/commit/download 等，随
+  // 备份存储批增量）是存储服务面（BACKUP_TOKEN 守卫），按裁定不进本表
+  // ——消费方 backup-client.ts 直连，sdk-contract 反向对照以豁免清单对齐
   backup: {
     list: "backup/list",
     create: "backup/create",

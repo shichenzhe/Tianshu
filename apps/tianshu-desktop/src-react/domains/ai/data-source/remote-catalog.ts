@@ -27,6 +27,7 @@ import type { SkillRecord } from "../skills/api/skill.api";
 import type { WorkspaceRecord } from "../api/workspace.api";
 import ServerApi from "../server/api/server.api";
 import type { RemoteModel, RemoteProvider } from "../server/api/server.api";
+import { ENDPOINTS } from "@tianshu/protocol";
 import type { RemoteWorkspaceBrief } from "@tianshu/protocol";
 // orchestration 域适配器（路由化批 2026-11-10）——编排页数据面形状与
 // 远端编排 API（server/api/graph.api.ts，GA-T8 + 本批三端点）
@@ -1032,5 +1033,7 @@ export async function remoteLibraryStreamUrl(
     return null;
   }
   const base = conn.baseUrl.replace(/\/+$/, "");
-  return `${base}/library/stream?id=${id}&token=${encodeURIComponent(conn.token)}`;
+  // 端点常量（2026-12-02 补收编，此前手写字符串）
+  const endpoint = ENDPOINTS.library.stream;
+  return `${base}/${endpoint}?id=${id}&token=${encodeURIComponent(conn.token)}`;
 }

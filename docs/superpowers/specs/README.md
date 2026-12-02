@@ -1,0 +1,70 @@
+# specs 目录导读与代号索引
+
+代码注释与 CLAUDE.md 大量引用本目录中的 spec 文档与内部代号。本 README 是唯一的代号解码入口——读注释遇到看不懂的编号时，从这里查。
+
+## 目录约定
+
+- `YYYY-MM-DD-<主题>-design.md` —— 设计文档（含裁定/Ruling 记录，多数有 `§N` 章节）
+- `YYYY-MM-DD-<主题>.md` —— 同主题的执行文档（Task 拆分与实施记录）
+- `../plans/` —— 执行计划（较早期的批用 plans，后期并入 specs 同名文档）
+- 前史说明：本仓库为单根历史（首个 commit `53632244`），git log 无法考古更早的双仓时代；本目录文档是唯一历史来源。
+
+## 注释代号体系
+
+| 形态 | 含义 | 如何定位 |
+|---|---|---|
+| `R\d+`（如 R62） | 需求/裁定编号 | 见下方「R 编号分段索引」；**注意早期 spec 各自从 R1 编号**，需结合注释上下文主题消歧 |
+| `T\d+`（如 T15） | **spec 局部 Task 号**，无全局意义 | 先定位所属 spec（看注释上下文/文件主题），再在该 spec 的执行文档中查 Task 清单 |
+| 两字母前缀（HD/GA/TB/RC/FA/UD/WH/PL/AL/CU/LT…） | 批次/专题缩写，可带 `-T\d+` 任务号 | 见「批次前缀 → 主 spec」表 |
+| `A\d+ 批`（如 A2 批） | 批次任务号 | 主要属 mobile-desktop-gap（10-25）与 unify-langchain（10-15），二义警示见文末 |
+| `spec §N` | 某份 spec 的第 N 节 | 通常注释邻近处已给出 spec 主题/日期；按主题在目录中检索文件名 |
+| `Ruling N` / `裁定 N` | 设计过程中的决策记录 | 在对应 spec 的 design 文档中搜 `Ruling` 或 `裁定` |
+| `mirror` | **改名前的本项目**（现 Tianshu；桌面端仓旧名） | 注释中 "mirror X" = 旧名时代的同路径文件；"mirror 面/域" = 桌面端被控面（server-face）的对应实现 |
+| `四期N线` / `一期`~`三期` | uitest 域的阶段-战线划分 | 见 11-26 起的 uitest 系列 spec |
+
+## 批次前缀 → 主 spec
+
+| 前缀 | 主题 | 主 spec |
+|---|---|---|
+| HD | 单 UI 多主机架构（host-datasource，含 HD-T 任务号） | 10-19-host-datasource-design |
+| HD-A2 / HD-P3 | HD 批的 A/P 系列任务 | 10-20-mobile-align-design |
+| GA | graph/automation 域融合批（GA-T3 运行保留、GA-T4 executor 投影、GA-T6/T8 编排遥控） | 10-17-tool-bridge-design、10-27-webhook-console-ui-batch |
+| TB | tool bridge（无头端回调桌面工具） | 10-17-tool-bridge(-design) |
+| RC | 共享 core 收编重构（RC-T1 协议单份、RC-T3 物理搬入） | 11-04-desktop-apps-migration |
+| FA | remote files（远程文件面） | 10-20-remote-files(-design) |
+| UD | ui drive（UI 遥控） | 10-17-ui-drive(-design) |
+| WH | webhook console | 10-27-webhook-console-ui-batch |
+| PL | 个性化库（pers-lib） | 10-18-pers-lib(-design) |
+| AL / CU | HD 批内任务前缀 | 10-19-host-datasource-design |
+| LT | mobile render align | 10-23-mobile-render-align-design |
+| A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
+
+## R 编号分段索引
+
+2026-11-26 起 uitest 系列批将 R 号跨批连续使用（R24→R110）；更早的 spec 各自从 R1 编号。
+
+| 段 | 主 spec（省略 `2026-` 前缀与 `.md`） |
+|---|---|
+| R1-R8 | 09-05-ai-p3-input-permissions(-design)（另被 11-26-uitest 引用） |
+| R9-R16 | 11-26-uitest(-design)（R11-R16 另见 10-13-changes-tab） |
+| R14-R23 | 10-14-browser-use(-design) 与 11-27-uitest-scheduled-regression(-design) 重叠段 |
+| R17-R18 | 11-27-uitest-scheduled-regression(-design) |
+| R24-R41 | 11-27-uitest-visual-vault(-design)（三期：视觉基线 + 凭据 vault） |
+| R42-R58 | 11-28-uitest-server-team-auth(-design)（四期一线：团队鉴权） |
+| R59 | 11-28-uitest-server-team-auth(-design) |
+| R60-R73 | 11-28-uitest-central-case-library(-design)（四期二线：中心用例库） |
+| R74 | 11-29-uitest-server-execution-design（四期三线：server 执行） |
+| R75-R84 | 11-29-uitest-team-credential-vault(-design)（四期四线：团队凭据 vault） |
+| R85-R100 | 11-29-uitest-server-execution(-design)（部分见 11-30-uitest-team-notification） |
+| R101-R110 | 11-30-uitest-team-notification(-design)（四期五线：通知关注） |
+
+## 已知二义性警示
+
+- **A2**：unify-langchain 批（10-15）与 mobile-desktop-gap 批（10-25）都用 A2；executor.ts 等核心文件的 "A2 批" 多指前者（agent 循环改造）。
+- **P0/P1**：至少四个来源——ai-module 阶段（09-03/09-04）、wechat-ui-p0 的任务号（P0-T1..T12）、host-datasource 的任务号（P1-T1..T5）、design-docs-improvements（P0-1/P1-3）。必须靠注释上下文主题判断。
+- **T 编号**：每份 spec 自己的 Task 1..N；"T15" 在不同 spec 中指不同任务，**永远不要脱离 spec 单独检索 T 号**。
+- **早期 R 号重叠**：R11-R23 段 changes-tab / browser-use / scheduled-regression 三家撞号。
+
+## 维护约定
+
+新批次 spec 落地时：若是新前缀，在「批次前缀 → 主 spec」表加一行；若延续 R 连续编号，在「R 编号分段索引」扩展段落。代号在代码注释中首次引入时，应给出主题词（如 "R62（team vault 凭据发布）"），便于本表反查。

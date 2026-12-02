@@ -6,6 +6,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 天枢（Tianshu）——Electron + Prisma + TypeScript + React 跨平台桌面应用（北斗第一星，意为"核心枢纽"；基于 shu-electron-starter 脚手架模板）。
 
+**新人入口**：[术语总表 docs/architecture/glossary.md](docs/architecture/glossary.md)（一词多义/一物多名收口，先查再问）；[spec 代号索引 docs/superpowers/specs/README.md](docs/superpowers/specs/README.md)（代码注释中 R/T/批次代号的解码表）。
+
 **monorepo（三端 apps/\* 对称）**：`apps/tianshu-desktop`（桌面端）/ `apps/tianshu-server`（NestJS 无头服务端）/ `apps/tianshu-mobile`（Expo/RN 移动控制端）三端对称布局——server 与 mobile 的 subtree 并入发生在 squash 前史（现仓库为单根历史 `53632244`，前史不可溯，勿按 `git log --graph` 索骥）；根目录为纯 workspace 壳（workspaces + overrides + allowScripts + postinstall + 委托脚本 + 工具链 devDeps），npm workspaces 管理（根 package.json `workspaces: ["apps/*", "packages/*"]`），三端共享 `packages/*` 协议与核心逻辑包。
 
 ## 开发命令
@@ -151,7 +153,7 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 
 - 配置入口：`src-react/i18n/index.ts`
 - 翻译文件目录：`src-react/i18n/locales/{zh-CN,en-US}/`
-- 命名空间：`common`、`layout`、`user`、`ai`、`chat`、`newTask`、`project`、`security`、`settings`
+- 命名空间：`common`、`layout`、`user`、`ai`、`chat`、`newTask`、`project`、`security`、`settings`、`uitest`
 - 语言持久化：localStorage key `tianshu-locale`（由 `npm run init` 一并替换）
 - 语言切换入口：用户菜单（`src-react/components/layout/UserMenu.tsx`，全局侧边栏底部）的「语言」子菜单
 

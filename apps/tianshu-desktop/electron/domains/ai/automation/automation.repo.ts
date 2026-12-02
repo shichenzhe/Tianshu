@@ -2,6 +2,9 @@
  * 自动化任务仓储 + IPC(spec §6)。
  * 不实例化 SessionRepository(其构造注册 IPC 有副作用);删除走
  * prisma.$transaction 连带删 run(应用层级联,SQLite 无外键)。
+ * server twin: apps/tianshu-server/src/modules/automation/automation.repository.ts
+ * （drift 守护对 automation-repository——改本文件前后跑 `npm run check:drift`，
+ * 语义改动须双侧同构或显式过账基线）。
  */
 import { ipcMain } from "electron";
 import prisma from "../../../commons/prisma-client";

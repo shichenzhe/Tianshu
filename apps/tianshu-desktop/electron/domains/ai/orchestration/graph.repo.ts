@@ -5,6 +5,9 @@
  * graphTestInflight，fire-and-forget 收尾推 graphs-changed 并发布
  * taskFinished(targetType=graph) 事件（T10 留的图试运行发布点）；
  * cancelTestRun 手工中断在途试运行（executor 侧归一 user_aborted）。
+ * server twin: apps/tianshu-server/src/modules/graph/graph.repository.ts
+ * （drift 守护对 graph-repository——改本文件前后跑 `npm run check:drift`，
+ * 语义改动须双侧同构或显式过账基线）。
  */
 import { BrowserWindow, dialog, ipcMain } from "electron";
 import fs from "node:fs/promises";

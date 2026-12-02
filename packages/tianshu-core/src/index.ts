@@ -16,7 +16,10 @@
 // estimateTokens 退化口径单源在 token-estimate，经 history-truncate
 // re-export——两路径不同名导出，无 barrel 星导冲突）
 export * from "./token-count";
+// blocks 纯解析（零 LangChain）与 LangChain 回喂转换分模——渲染层/mobile
+// 深路径只引前者；barrel 星导两者合计与拆分前导出面不变
 export * from "./blocks";
+export * from "./blocks-to-messages";
 export * from "./monitor-events";
 export * from "./monitor-stats";
 // C2 批 Task 4（trace 粒度 2026-11-29）：OTel span 树导出器纯函数——

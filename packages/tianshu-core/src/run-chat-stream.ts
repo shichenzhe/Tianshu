@@ -37,7 +37,7 @@ import {
   blocksToModelMessages,
   type ImageDataUrlLoader,
   type SkillBodyLoader,
-} from "./blocks";
+} from "./blocks-to-messages";
 import { estimateReserveTokens, truncateHistory } from "./history-truncate";
 import type { TokenModelRef } from "./token-count";
 import { trimHistoryToolOutputs } from "./tool-output-trim";

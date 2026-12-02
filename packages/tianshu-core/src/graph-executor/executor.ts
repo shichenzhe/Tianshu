@@ -36,8 +36,6 @@ import { anthropicSystemBreakpoint } from "../cache-breakpoint";
 import { modelSupportsTools } from "../model-catalog";
 import {
   validateGraph,
-  isLlmNode,
-  isHttpNode,
   isComfyUIImageGen,
   type CodeNode,
   type FileReadNode,
@@ -1049,102 +1047,68 @@ function loadRunSkills(workspacePath?: string): SkillInfo[] {
   return graphExecutor().loadSkills(dirs);
 }
 
-/** 节点执行器（spec §4 步骤3）：kind 分流——llm 渲染→模型/agent；
- * code 门禁→临时脚本→spawn 收 stdout；http 模板替换→fetch 收响应体。
- * 三类都节点详情落 graphRunNode + trace */
+/**
+ * 节点执行器分发注册表（P1-6 注册表化 2026-12-02）：以 GraphNode 判别
+ * 联合 kind 为键的映射类型——编译期强制穷尽（新增 kind 不登记即编译红），
+ * 取代此前 29 连 if 字符串比较链 + code 隐式兜底（漏分支的新 kind 曾
+ * 静默落入 code handler 在运行时炸）。各 maker 为 function 声明（提升），
+ * 注册表模块初始化期引用安全。
+ */
+const NODE_HANDLER_MAKERS: {
+  [K in GraphNode["kind"]]: (
+    node: Extract<GraphNode, { kind: K }>,
+    ctx: NodeContext,
+  ) => NodeHandler;
+} = {
+  // start 无执行语义：直通（不写 state.nodes，引用其 output 的
+  // 模板会抛未定义——正确引导从 input 取值）
+  start: () => async () => ({ nodes: {} }),
+  llm: makeLlmNodeHandler,
+  code: makeCodeNodeHandler,
+  http: makeHttpNodeHandler,
+  fileRead: makeFileReadNodeHandler,
+  notify: makeNotifyNodeHandler,
+  subflow: makeSubflowNodeHandler,
+  iterate: makeIterateNodeHandler,
+  librarySearch: makeLibrarySearchNodeHandler,
+  jsonParse: makeJsonParseNodeHandler,
+  jsonStringify: makeJsonStringifyNodeHandler,
+  condition: makeConditionNodeHandler,
+  approve: makeApproveNodeHandler,
+  intent: makeIntentNodeHandler,
+  fileWrite: makeFileWriteNodeHandler,
+  docExtract: makeDocExtractNodeHandler,
+  delay: makeDelayNodeHandler,
+  imageGen: makeImageGenNodeHandler,
+  vectorize: makeVectorizeNodeHandler,
+  vectorSearch: makeVectorSearchNodeHandler,
+  hybridSearch: makeHybridSearchNodeHandler,
+  rerank: makeRerankNodeHandler,
+  database: makeDatabaseNodeHandler,
+  excelRead: makeExcelReadNodeHandler,
+  excelWrite: makeExcelWriteNodeHandler,
+  csvRead: makeCsvReadNodeHandler,
+  csvWrite: makeCsvWriteNodeHandler,
+  variable: makeVariableNodeHandler,
+  aggregate: makeAggregateNodeHandler,
+  email: makeEmailNodeHandler,
+  merge: makeMergeNodeHandler,
+};
+
+/** 节点执行器（spec §4 步骤3）：kind 查表分发（穷尽性由上方映射类型
+ * 保证）；as 断言安全——注册表键与 node.kind 同源判别，运行时必然窄匹配 */
 function makeNodeHandler(node: GraphNode, ctx: NodeContext): NodeHandler {
-  if (node.kind === "start") {
-    // start 无执行语义：直通（不写 state.nodes，引用其 output 的
-    // 模板会抛未定义——正确引导从 input 取值）
-    return async () => ({ nodes: {} });
-  }
-  if (isHttpNode(node)) {
-    return makeHttpNodeHandler(node, ctx);
-  }
-  if (node.kind === "fileRead") {
-    return makeFileReadNodeHandler(node, ctx);
-  }
-  if (node.kind === "notify") {
-    return makeNotifyNodeHandler(node, ctx);
-  }
-  if (node.kind === "subflow") {
-    return makeSubflowNodeHandler(node, ctx);
-  }
-  if (node.kind === "iterate") {
-    return makeIterateNodeHandler(node, ctx);
-  }
-  if (node.kind === "librarySearch") {
-    return makeLibrarySearchNodeHandler(node, ctx);
-  }
-  if (node.kind === "jsonParse") {
-    return makeJsonParseNodeHandler(node, ctx);
-  }
-  if (node.kind === "jsonStringify") {
-    return makeJsonStringifyNodeHandler(node, ctx);
-  }
-  if (node.kind === "condition") {
-    return makeConditionNodeHandler(node, ctx);
-  }
-  if (node.kind === "approve") {
-    return makeApproveNodeHandler(node, ctx);
-  }
-  if (node.kind === "intent") {
-    return makeIntentNodeHandler(node, ctx);
-  }
-  if (node.kind === "fileWrite") {
-    return makeFileWriteNodeHandler(node, ctx);
-  }
-  if (node.kind === "docExtract") {
-    return makeDocExtractNodeHandler(node, ctx);
-  }
-  if (node.kind === "delay") {
-    return makeDelayNodeHandler(node, ctx);
-  }
-  if (node.kind === "imageGen") {
-    return makeImageGenNodeHandler(node, ctx);
-  }
-  if (node.kind === "vectorize") {
-    return makeVectorizeNodeHandler(node, ctx);
-  }
-  if (node.kind === "vectorSearch") {
-    return makeVectorSearchNodeHandler(node, ctx);
-  }
-  if (node.kind === "hybridSearch") {
-    return makeHybridSearchNodeHandler(node, ctx);
-  }
-  if (node.kind === "rerank") {
-    return makeRerankNodeHandler(node, ctx);
-  }
-  if (node.kind === "database") {
-    return makeDatabaseNodeHandler(node, ctx);
-  }
-  if (node.kind === "excelRead") {
-    return makeExcelReadNodeHandler(node, ctx);
-  }
-  if (node.kind === "excelWrite") {
-    return makeExcelWriteNodeHandler(node, ctx);
-  }
-  if (node.kind === "csvRead") {
-    return makeCsvReadNodeHandler(node, ctx);
-  }
-  if (node.kind === "csvWrite") {
-    return makeCsvWriteNodeHandler(node, ctx);
-  }
-  if (node.kind === "variable") {
-    return makeVariableNodeHandler(node, ctx);
-  }
-  if (node.kind === "aggregate") {
-    return makeAggregateNodeHandler(node, ctx);
-  }
-  if (node.kind === "email") {
-    return makeEmailNodeHandler(node, ctx);
-  }
-  if (node.kind === "merge") {
-    return makeMergeNodeHandler(node, ctx);
-  }
-  if (!isLlmNode(node)) {
-    return makeCodeNodeHandler(node, ctx);
-  }
+  const make = NODE_HANDLER_MAKERS[node.kind] as (
+    n: GraphNode,
+    c: NodeContext,
+  ) => NodeHandler;
+  return make(node, ctx);
+}
+
+/** llm 节点包装层：渲染 → runNodeWithRetry（超时/重试执行层）→ 节点
+ * 详情落 graphRunNode + trace；onError=defaultValue 降级与
+ * GraphInterrupt 穿透（A1 批 Task 4）语义在此 */
+function makeLlmNodeHandler(node: LlmNode, ctx: NodeContext): NodeHandler {
   return async (state) => {
     const startedAt = Date.now();
     let prompt = node.prompt;

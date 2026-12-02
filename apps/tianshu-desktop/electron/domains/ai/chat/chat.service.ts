@@ -1,4 +1,4 @@
-import { BrowserWindow, ipcMain, type WebContents } from "electron";
+import { BrowserWindow, type WebContents } from "electron";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
@@ -33,6 +33,14 @@ import { handleUser } from "../../../commons/ipc-user";
 import { registerEnvIpc } from "./chat-env-ipc";
 import { isExternalReadAllowed } from "./external-file-gate";
 import { registerWorkspaceIpc } from "./chat-workspace-ipc";
+import {
+  ChatPermissionCenter,
+  type FullSessionGrant,
+  type RememberedToolGrant,
+} from "./chat-permission-center";
+
+// 类型 re-export 保老 import 链（载荷类型随实现迁 chat-permission-center）
+export type { FullSessionGrant, RememberedToolGrant };
 import { buildPersonalizedSystem } from "../personalization/personalization.prompt";
 import { loadPersonalization } from "../personalization/personalization.repo";
 import { aiMessageContentToText } from "./ai-content";
@@ -145,7 +153,6 @@ import {
   approvalResumeDirective,
 } from "../agent/approval";
 import { createPrismaApprovalStore } from "../agent/approval-store";
-import { PermissionStore } from "../agent/permission-mode";
 import {
   BULK_DELETE_THRESHOLD_DEFAULT,
   type AgentStreamOptions,
@@ -381,25 +388,8 @@ function isolateProjectTools(
   };
 }
 
-/** SP6 系统授权卡：完全访问会话行（permission:listFullGrants 载荷，spec §4.1） */
-export interface FullSessionGrant {
-  sessionId: number;
-  title: string;
-}
-
-/** SP6 系统授权卡：工具记忆行（permission:listRemembered 载荷，spec §4.2）。
- *  参数级审批批（security P1-3）：pattern/lastUsedAt 增量可选段——
- *  与 @tianshu/protocol PermissionRememberedItem 同形（server-face 桥透传） */
-export interface RememberedToolGrant {
-  id: number;
-  workspaceName: string;
-  toolName: string;
-  createdAt: string;
-  /** 参数级 pattern（null = 整工具记忆） */
-  pattern?: string | null;
-  /** 最近一次命中 ISO（null = 落行后从未命中） */
-  lastUsedAt?: string | null;
-}
+/** SP6 系统授权卡载荷类型已随实现迁 chat-permission-center.ts
+ *  （P1-7 第二刀 2026-12-02）——FullSessionGrant/RememberedToolGrant */
 
 /**
  * 中断可恢复轮标记（A2 批 Task 4 裁定 3）：chat:status.resumableTurn 透出
@@ -470,8 +460,18 @@ export default class ChatService {
     respond: (toolCallId, approved) =>
       this.approvals.respond(toolCallId, approved),
   });
-  /** P3：会话工具权限模式（内存态，spec §8：无会话校验静默收） */
-  private permissions = new PermissionStore();
+  /** P3：会话工具权限中心（运行态 + 工具记忆持久面 + permission:* IPC；
+   *  P1-7 第二刀迁出，实现单份 chat-permission-center.ts——deps 经箭头
+   *  闭包延迟绑定，运行时调用时构造器参数属性已就绪） */
+  private readonly permissionCenter = new ChatPermissionCenter({
+    assertSessionOwned: (sessionId, userId) =>
+      this.sessions.assertSessionOwned(sessionId, userId),
+    assertWorkspaceOwned: (workspaceId, userId) =>
+      this.sessions.assertWorkspaceOwned(workspaceId, userId),
+    getSession: (sessionId) => this.sessions.getSession(sessionId),
+    getWorkspace: (workspaceId) => this.sessions.getWorkspace(workspaceId),
+    audit: (event) => this.auditSink?.(event),
+  });
   /**
    * 会话级工作流意图（spec §20 项 B 第三信号）：read_skill 读过
    * workflow-creator 的会话自此开门——「使用即意图」。进程内存态
@@ -484,7 +484,7 @@ export default class ChatService {
     userId: number,
   ): Promise<"default" | "full"> {
     await this.sessions.assertSessionOwned(sessionId, userId);
-    return this.permissions.get(sessionId);
+    return this.permissionCenter.get(sessionId);
   }
 
   async setAccessMode(
@@ -493,7 +493,7 @@ export default class ChatService {
     userId: number,
   ): Promise<void> {
     await this.sessions.assertSessionOwned(sessionId, userId);
-    this.permissions.set(sessionId, mode);
+    this.permissionCenter.set(sessionId, mode);
   }
   /**
    * 自动压缩冷却基线（spec §18 项 2）：sessionId → 上次自动压缩完成后的
@@ -607,6 +607,8 @@ export default class ChatService {
       createWorkspace: (params, userId) =>
         this.sessions.createWorkspace(params, userId),
     });
+    // permission:* 十通道（P1-7 第二刀迁出，实现单份 chat-permission-center）
+    this.permissionCenter.registerIpc();
   }
 
   private registerHandlers() {
@@ -693,86 +695,8 @@ export default class ChatService {
             : { action: "cancel" },
         ),
     );
-    // P3 会话工具权限：default 询问 / full 放行（spec §8：无会话校验静默收）
-    handleUser("permission:get", async (_, userId, sessionId: number) => {
-      await this.sessions.assertSessionOwned(sessionId, userId);
-      return this.permissions.get(sessionId);
-    });
-    handleUser(
-      "permission:set",
-      async (_, userId, sessionId: number, mode: "default" | "full") => {
-        await this.sessions.assertSessionOwned(sessionId, userId);
-        return this.permissions.set(sessionId, mode);
-      },
-    );
-    // P4 工作空间级工具记忆（参照 Claude Code allowed-tools）：
-    // 「允许并记住」写表 → 该工具在本工作空间后续免审。
-    // 参数级审批批（security P1-3）：pattern 可选（审批横幅下拉的参数
-    // 前缀选项——bash `git *` / write `src/**`；缺席 = 整工具记忆）
-    handleUser(
-      "permission:rememberTool",
-      async (
-        _,
-        userId,
-        workspaceId: number,
-        toolName: string,
-        pattern?: string | null,
-      ): Promise<void> => {
-        await this.rememberTool(workspaceId, toolName, userId, pattern);
-      },
-    );
-    handleUser(
-      "permission:listAllowedTools",
-      async (_, userId, workspaceId: number): Promise<string[]> => {
-        await this.sessions.assertWorkspaceOwned(workspaceId, userId);
-        // 参数级审批批：同工具可有多行（pattern 各异/整工具行）——
-        // 该面语义为「工具名清单」，按名去重
-        return prisma.toolPermission
-          .findMany({
-            where: { workspaceId },
-            orderBy: { createdAt: "desc" },
-            select: { toolName: true },
-          })
-          .then((rows) => [...new Set(rows.map((row) => row.toolName))]);
-      },
-    );
-    handleUser(
-      "permission:forgetTool",
-      async (
-        _,
-        userId,
-        workspaceId: number,
-        toolName: string,
-      ): Promise<void> => {
-        await this.sessions.assertWorkspaceOwned(workspaceId, userId);
-        await prisma.toolPermission.deleteMany({
-          where: { workspaceId, toolName },
-        });
-      },
-    );
-    // SP6 系统授权卡：full 会话总览与一键收回（spec §4.1）。
-    // 运行态内存表（主进程单实例），收回属收紧权限无泄露面，维持全局通道
-    ipcMain.handle(
-      "permission:listFullGrants",
-      (): Promise<FullSessionGrant[]> => this.listFullGrants(),
-    );
-    ipcMain.handle("permission:revokeAllFull", (): number =>
-      this.revokeAllFull(),
-    );
-    // SP6 工具记忆管理（spec §4.2）：撤销后该工具回到逐次审批流
-    handleUser(
-      "permission:listRemembered",
-      (_, userId): Promise<RememberedToolGrant[]> =>
-        this.listRemembered(userId),
-    );
-    handleUser(
-      "permission:revokeRemembered",
-      (_, userId, id: number): Promise<void> =>
-        this.revokeRemembered(id, userId),
-    );
-    handleUser("permission:revokeAllRemembered", (_, userId): Promise<number> =>
-      this.revokeAllRemembered(userId),
-    );
+    // permission:* 十通道已迁 chat-permission-center.registerIpc
+    // （P1-7 第二刀 2026-12-02）——构造器尾部接线
   }
 
   /** 粘贴截图落盘根（与资料库 library/ 平级的数据根子目录） */
@@ -809,123 +733,33 @@ export default class ChatService {
     );
   }
 
-  /** full 会话总览（SP6 spec §4.1）：标题查询失败行回落「会话 #id」不整表失败（spec §8）；A10 批提 public——server-face permission 面桥消费（全局运行态，与 IPC 同口径） */
+  /* ── permission 面（P1-7 第二刀）：实现已迁 chat-permission-center，
+   *     此处保留 public 薄委托——server-face permission 面桥（结构子集
+   *     消费）与 respondApprovalRemember 调用面零改动 ── */
+
+  /** full 会话总览（server-face permission 面桥消费，与 IPC 同口径） */
   async listFullGrants(): Promise<FullSessionGrant[]> {
-    return Promise.all(
-      this.permissions.listFull().map(async (sessionId) => ({
-        sessionId,
-        title: (await this.sessionTitleOf(sessionId)) ?? `会话 #${sessionId}`,
-      })),
-    );
+    return this.permissionCenter.listFullGrants();
   }
 
-  /** 一键收回 full 会话（SP6 spec §4.1）：空集 no-op 不审计（spec §8）；
-   *  A10 批返回收回条数——IPC 面忽略返回值，server-face permission 面回
-   *  {revoked}（被控面增强，spec §1.1） */
+  /** 一键收回 full 会话（返回收回条数——server-face 面回 {revoked}） */
   revokeAllFull(): number {
-    const ids = this.permissions.listFull();
-    for (const id of ids) {
-      this.permissions.set(id, "default");
-    }
-    if (ids.length === 0) {
-      return 0;
-    }
-    this.auditSink?.({
-      eventType: "permission.full-revoked",
-      decision: "info",
-      detail: { count: ids.length },
-    });
-    return ids.length;
+    return this.permissionCenter.revokeAllFull();
   }
 
-  /** 工具记忆列表（SP6 spec §4.2）：空间名 join 失败行回落 #workspaceId（spec §8）；v12 限定本人空间；A10 批提 public——server-face permission 面桥消费。
-   *  参数级审批批（security P1-3）：透出 pattern/lastUsedAt（增量可选段——
-   *  旧端不识别不炸；lastUsedAt null = 落行后从未命中） */
+  /** 工具记忆列表（v12 限定本人空间；server-face 面桥消费） */
   async listRemembered(userId: number): Promise<RememberedToolGrant[]> {
-    const ownedWorkspaceIds = await this.ownedWorkspaceIds(userId);
-    const rows = await prisma.toolPermission.findMany({
-      where: { workspaceId: { in: ownedWorkspaceIds } },
-      orderBy: { createdAt: "desc" },
-    });
-    return Promise.all(
-      rows.map(async (row) => ({
-        id: row.id,
-        workspaceName:
-          (await this.workspaceNameOf(row.workspaceId)) ??
-          `#${row.workspaceId}`,
-        toolName: row.toolName,
-        createdAt: row.createdAt.toISOString(),
-        pattern: row.pattern,
-        lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
-      })),
-    );
+    return this.permissionCenter.listRemembered(userId);
   }
 
-  /** 撤销单条工具记忆（SP6 spec §4.2）：不存在/非本人空间幂等 no-op 不审计（spec §8）；A10 批提 public——server-face permission 面桥消费 */
+  /** 撤销单条工具记忆（不存在/非本人空间幂等 no-op） */
   async revokeRemembered(id: number, userId: number): Promise<void> {
-    const ownedWorkspaceIds = await this.ownedWorkspaceIds(userId);
-    const row = await prisma.toolPermission.findFirst({
-      where: { id, workspaceId: { in: ownedWorkspaceIds } },
-    });
-    if (!row) {
-      return;
-    }
-    await prisma.toolPermission.delete({ where: { id } });
-    this.auditSink?.({
-      eventType: "permission.remembered-revoked",
-      decision: "info",
-      detail: {
-        tool: row.toolName,
-        workspace:
-          (await this.workspaceNameOf(row.workspaceId)) ??
-          `#${row.workspaceId}`,
-      },
-    });
+    return this.permissionCenter.revokeRemembered(id, userId);
   }
 
-  /** 全部撤销工具记忆（SP6 spec §4.2）：空集 no-op 不审计（spec §8）；v12 限定本人空间；A10 批提 public 且返回撤销条数——IPC 面忽略返回值，server-face permission 面回 {revoked}（被控面增强，spec §1.1） */
+  /** 全部撤销工具记忆（返回撤销条数） */
   async revokeAllRemembered(userId: number): Promise<number> {
-    const ownedWorkspaceIds = await this.ownedWorkspaceIds(userId);
-    const { count } = await prisma.toolPermission.deleteMany({
-      where: { workspaceId: { in: ownedWorkspaceIds } },
-    });
-    if (count === 0) {
-      return 0;
-    }
-    this.auditSink?.({
-      eventType: "permission.remembered-revoked-all",
-      decision: "info",
-      detail: { count },
-    });
-    return count;
-  }
-
-  /** 会话标题查询：失败/缺行返回 null（调用方走回落文案），不冒泡整表失败 */
-  private async sessionTitleOf(sessionId: number): Promise<string | null> {
-    try {
-      return (await this.sessions.getSession(sessionId))?.title ?? null;
-    } catch {
-      return null;
-    }
-  }
-
-  /** 本人全部工作空间 id（工具记忆按空间过滤数据源；toolPermission 为裸列无 relation） */
-  private async ownedWorkspaceIds(userId: number): Promise<number[]> {
-    return (
-      await prisma.workspace.findMany({
-        where: { userId },
-        select: { id: true },
-      })
-    ).map((row) => row.id);
-  }
-
-  /** 工作空间名查询：失败/缺行返回 null（调用方走 #id 回落文案） */
-  private async workspaceNameOf(workspaceId: number): Promise<string | null> {
-    try {
-      return (await this.sessions.getWorkspace(workspaceId))?.name ?? null;
-    } catch {
-      return null;
-    }
+    return this.permissionCenter.revokeAllRemembered(userId);
   }
 
   private emit(sessionId: number, chunk: ChatStreamChunk) {
@@ -1572,7 +1406,7 @@ export default class ChatService {
       modelId,
       workspacePath: workspaceDir ?? undefined,
       projectId: session.projectId ?? null,
-      fullAccess: () => this.permissions.get(sessionId) === "full",
+      fullAccess: () => this.permissionCenter.get(sessionId) === "full",
       isToolAllowed: async (toolName: string, input?: unknown) =>
         // 参数级审批批（security P1-3）：查表/匹配/lastUsedAt 回写单源
         // @tianshu/core isRememberedPermission（pattern 行参数级匹配，
@@ -2770,7 +2604,7 @@ export default class ChatService {
     }
     return {
       streaming: this.aborts.has(sessionId),
-      accessMode: this.permissions.get(sessionId),
+      accessMode: this.permissionCenter.get(sessionId),
       text: snap?.text ?? "",
       thinking: snap?.thinking ?? "",
       tools: snap?.tools ?? { order: [], map: {} },
@@ -3149,43 +2983,21 @@ export default class ChatService {
     return this.approvals.respond(toolCallId, approved);
   }
 
-  /** 工作空间级工具记忆写（P4 语义上提——IPC 与远控 remember 共用）：
-   *  归属校验 + 幂等落行 + remembered 审计。参数级审批批（security
-   *  P1-3）：pattern 可选——bash 命令前缀（`git *`）/ write·rm 路径
-   *  glob（`src/**`），同 pattern 行幂等（findFirst+create——SQLite
-   *  NULL 互异使 null 行不可用复合唯一 upsert，单进程写路径无竞态） */
+  /** 工作空间级工具记忆写（薄委托 chat-permission-center——P1-7 第二刀
+   *  迁出；IPC 与远控 remember 共用语义/幂等/审计见实现侧注释，
+   *  respondApprovalRemember 调用面签名不变） */
   async rememberTool(
     workspaceId: number,
     toolName: string,
     userId: number,
     pattern?: string | null,
   ): Promise<void> {
-    await this.sessions.assertWorkspaceOwned(workspaceId, userId);
-    const normalizedPattern =
-      typeof pattern === "string" && pattern.trim() !== ""
-        ? pattern.trim()
-        : null;
-    const existing = await prisma.toolPermission.findFirst({
-      where: { workspaceId, toolName, pattern: normalizedPattern },
-      select: { id: true },
-    });
-    if (!existing) {
-      await prisma.toolPermission.create({
-        data: {
-          workspaceId,
-          toolName,
-          ...(normalizedPattern != null ? { pattern: normalizedPattern } : {}),
-        },
-      });
-    }
-    // remembered 审计（SP1 终审归档补齐项，SP2 接入）
-    this.auditSink?.({
-      eventType: `${
-        toolName === "bash" ? "command-safety" : "file-safety"
-      }.remembered`,
-      decision: "info",
-      detail: { tool: toolName, workspaceId, pattern: normalizedPattern },
-    });
+    return this.permissionCenter.rememberTool(
+      workspaceId,
+      toolName,
+      userId,
+      pattern,
+    );
   }
 
   /** 远控审批应答（可选记住——审批记住批）：approve+remember 且控制端

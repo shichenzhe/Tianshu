@@ -71,7 +71,7 @@ import {
   notifyLibraryFileWritten,
 } from "../file-window/file-write-ipc";
 import { grantedPathsOf, grantedSyncOf } from "../file-window/granted-paths";
-import { emitChatChunk } from "../../server-face/chat-tap";
+import { emitChatChunk } from "../../face/chat-tap";
 import { createChatModel } from "../orchestration/langchain-model-factory";
 import {
   chatThreadId,

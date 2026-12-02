@@ -57,7 +57,7 @@ const handleUserMock = vi.hoisted(() => vi.fn());
 /** 连接注册表替身：编排通道只消费 registry.request（connId, method,
  *  wirePath, body）→ {status, body} 信封 */
 const remoteRequest = vi.hoisted(() => vi.fn());
-vi.mock("../../electron/domains/server/connections", () => ({
+vi.mock("../../electron/domains/console/connections", () => ({
   serverConnections: { request: remoteRequest },
 }));
 

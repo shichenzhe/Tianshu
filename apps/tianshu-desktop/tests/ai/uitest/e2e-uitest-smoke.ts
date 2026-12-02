@@ -42,7 +42,7 @@
  *   清空（凭据内容不驻盘）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
- * vitest 常规集）。与 server e2e-smoke（tests/ai/server/e2e-smoke.ts）的
+ * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
  * 结构与断言风格对齐（createE2eReporter 复用）。
  *
  * 为何需要模块钩子与 transform-types 自重启：本脚本直接 import 桌面
@@ -100,7 +100,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { createE2eReporter } from "../server/e2e-helpers.ts";
+import { createE2eReporter } from "../console/e2e-helpers.ts";
 
 import type { Browser } from "playwright-core";
 import type { UitestStep } from "@tianshu/core";

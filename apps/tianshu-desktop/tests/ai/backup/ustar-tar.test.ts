@@ -1,5 +1,5 @@
 // ustar 手写打包/解包器单测：GNU/bsdtar 互验（标准格式权威对拍）+ 边界。
-// import 相对路径形态照 tests/ai/ 嵌套子目录既有用例（如 tests/ai/server/*）
+// import 相对路径形态照 tests/ai/ 嵌套子目录既有用例（如 tests/ai/console/*）
 // ——子目录再深一层，须 ../../../electron。
 // 注：brief 用例 2 原值（120+120 分段）在 ustar 下不可表达（name 段 126>100），
 // 调整为 100+50 分段——仍 >100 需 prefix、prefix 151 逼近 155 上限，意图不变。

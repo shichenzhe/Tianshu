@@ -55,9 +55,9 @@ import {
   resetUitestRunNotifyForTest,
   setUitestRunNotify,
 } from "../../electron/domains/ai/uitest/uitest-notify";
-import { registerServerIpc } from "../../electron/domains/server/ipc";
+import { registerServerIpc } from "../../electron/domains/console/ipc";
 import { ipcMain } from "electron";
-import type { ConnectionRegistry } from "../../electron/domains/server/connections";
+import type { ConnectionRegistry } from "../../electron/domains/console/connections";
 import { ENDPOINTS } from "@tianshu/protocol";
 
 function payload(

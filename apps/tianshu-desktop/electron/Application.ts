@@ -98,18 +98,18 @@ import { LocalConnectProxy } from "./domains/security/local-proxy";
 import {
   attachServerFace,
   shutdownServerFace,
-} from "./domains/server-face/ipc";
-import { registerServerIpc, shutdownServerConsole } from "./domains/server/ipc";
-import { createMemoryFace } from "./domains/server-face/memory-tap";
+} from "./domains/face/ipc";
+import { registerServerIpc, shutdownServerConsole } from "./domains/console/ipc";
+import { createMemoryFace } from "./domains/face/memory-tap";
 import { loadPersonalization } from "./domains/ai/personalization/personalization.repo";
 import {
   serverConnections,
   restoreActiveConnection,
-} from "./domains/server/connections";
-import { RelayTransport } from "./domains/server/relay-transport";
+} from "./domains/console/connections";
+import { RelayTransport } from "./domains/console/relay-transport";
 import { installTerminalAuditSink } from "./domains/ai/terminal/terminal-ipc";
 import { registerBackupIpc, type BackupIpcDeps } from "./domains/backup/ipc";
-import { createBackupFace } from "./domains/server-face/backup-tap";
+import { createBackupFace } from "./domains/face/backup-tap";
 import {
   installUitestTools,
   registerUitestIpc,

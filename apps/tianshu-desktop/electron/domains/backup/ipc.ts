@@ -32,7 +32,7 @@ import {
   encryptBackupArchive,
   isEncryptedBackupArchive,
 } from "@tianshu/core";
-import { publishFaceEvent } from "../server-face/face-events";
+import { publishFaceEvent } from "../face/face-events";
 import { BackupClient } from "./backup-client";
 import { verifyTarGzIntegrity } from "./ustar-tar";
 import {

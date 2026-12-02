@@ -55,7 +55,7 @@ import {
 import {
   serverConnections,
   type ConnectionRegistry,
-} from "../../server/connections";
+} from "../../console/connections";
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";

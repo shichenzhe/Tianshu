@@ -116,7 +116,7 @@ import {
 import { installCommandGate } from "../../electron/domains/security/command-gate";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
-import { onChatChunk } from "../../electron/domains/server-face/chat-tap";
+import { onChatChunk } from "../../electron/domains/face/chat-tap";
 
 // ---------- mock 模型：脚本化多步，捕获每步收到的消息（tools/system/user） ----------
 

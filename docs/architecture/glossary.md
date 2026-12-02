@@ -12,18 +12,18 @@
 |---|---|---|
 | **桌面端**（控制端 UI） | `apps/tianshu-desktop` | Electron 桌面应用，单 UI 可切换本地/远程主机 |
 | **无头端**（被控端 A） | `apps/tianshu-server` | NestJS 服务端，独立部署，接受遥控执行 chat/graph |
-| **桌面被控面**（被控端 B） | 桌面端内 `electron/domains/server-face/` | 桌面端开出的 HTTP/WS 面，供**另一台**桌面/移动端遥控本机 |
+| **桌面被控面**（被控端 B） | 桌面端内 `electron/domains/face/` | 桌面端开出的 HTTP/WS 面，供**另一台**桌面/移动端遥控本机 |
 | **中继**（relay） | `apps/tianshu-server/src/relay/` + `relay-admin` | WS 中继服务（8411）与运营控制平面（8412），多租户 |
 
-**方向口诀**：`electron/domains/server/` 是**控制端**（它不是 server，是 console——遥控器）；`server-face/` 是**被控端**（face = 本机被看的脸）。`apps/tianshu-server` 只是被控端的一种；server 域可遥控任意被控端，靠 capabilities 区分。
+**方向口诀**：`electron/domains/console/` 是**控制端**（2026-12-02 前叫 `domains/server`——名不副实已改名）；`electron/domains/face/`（原 `server-face`）是**被控端**（face = 本机被看的脸）。`apps/tianshu-server` 只是被控端的一种；console 域可遥控任意被控端，靠 capabilities 区分。IPC 通道前缀 `server:`（125 个）为历史名，语义="访问远程主机的通道"，通道改名三拆（remote/localHeadless/bridge）另行批次。
 
 ## 二、"server" 一词的七个所指
 
 遇到 `server` 字样先问自己指哪个：
 
 1. `apps/tianshu-server` —— 无头服务端（被控端 A）
-2. `electron/domains/server/` —— 桌面**控制端**域（连接注册表/Transport/Supervisor/团队 AK）
-3. `electron/domains/server-face/` —— 桌面**被控端**域（⚠️ 名字以 server 开头但方向相反）
+2. `electron/domains/console/` —— 桌面**控制端**域（连接注册表/Transport/Supervisor/团队 AK）
+3. `electron/domains/face/` —— 桌面**被控端**域（原名 server-face——名字曾以 server 开头但方向相反，2026-12-02 改名）
 4. `src-react/domains/ai/server/` —— 前端「主机」页（目录名沿用旧称，页面已叫主机页）
 5. `webhook-server.ts` —— 编排域的本地 HTTP 监听（127.0.0.1:27400，与远控无关）
 6. E2E/WS `role=server` —— **被控端**角色值（`role=client` 才是控制端，直觉相反）

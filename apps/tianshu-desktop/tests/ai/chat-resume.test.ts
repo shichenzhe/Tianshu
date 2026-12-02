@@ -227,7 +227,7 @@ import { runChatStream as runChatStreamCore } from "@tianshu/core";
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 import { installCommandGate } from "../../electron/domains/security/command-gate";
-import { onChatChunk } from "../../electron/domains/server-face/chat-tap";
+import { onChatChunk } from "../../electron/domains/face/chat-tap";
 import {
   registerTools,
   unregisterTools,

@@ -1147,12 +1147,17 @@ describe('ChatRunnerService 审批挂起持久化（A1 批 Task 5）', () => {
     expect(runner.approve('r-resume', true)).toBe(true);
     const deadline = Date.now() + 10_000;
     let rows: Array<{ role: string; blocks: string }> = [];
+    // 轮询退出条件含 finish chunk（CI 慢 runner 竞态修复 2026-12-03）：
+    // 实现侧 assistant 落库在 try 段、终态 chunk 在 finally 后推（先删
+    // thread 再推 finish——A2 批 Task 4 时序裁定），慢机上清理耗时拉长
+    // 两事件间隔——只等落库就断言 finish 会先于 finish 推送执行而红
+    const finishArrived = () => chunks.some((chunk) => chunk.type === 'finish');
     for (;;) {
       rows = await db.prisma.messageRecord.findMany({
         where: { sessionId: session.id },
         orderBy: { id: 'asc' },
       });
-      if (rows.length >= 2 || Date.now() > deadline) {
+      if ((rows.length >= 2 && finishArrived()) || Date.now() > deadline) {
         break;
       }
       await new Promise((resolve) => setTimeout(resolve, 50));

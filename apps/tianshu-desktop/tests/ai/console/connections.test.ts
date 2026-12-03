@@ -846,7 +846,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("122 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("123 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点、P2-4 +automationToggle；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -871,6 +871,7 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:automationRuns",
         "server:automationSave",
         "server:automationStats",
+        "server:automationToggle",
         "server:bridgeDecision",
         "server:caseLibraryCreate",
         "server:caseLibraryDelete",

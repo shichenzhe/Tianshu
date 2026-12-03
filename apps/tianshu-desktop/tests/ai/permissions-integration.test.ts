@@ -213,9 +213,13 @@ const captureSender = (chunks: ChatStreamChunk[]) => {
   return undefined as unknown as WebContents;
 };
 
-/** service 私有成员直达：权限 store 与审批协调器（P3 判定点） */
+/** service 私有成员直达：权限 store 与审批协调器（P3 判定点）。
+ * P1-7 拆分后 store 随 permission 域迁入 ChatPermissionCenter
+ * （chat.service.ts private permissionCenter.store）——直达链跟进 */
 type ServiceInternals = {
-  permissions: { set(id: number, mode: "default" | "full"): void };
+  permissionCenter: {
+    store: { set(id: number, mode: "default" | "full"): void };
+  };
   approvals: {
     respond(toolCallId: string, approved: boolean): boolean;
     readonly pendingCount: number;
@@ -315,7 +319,7 @@ describe("两级审批判定（send 级集成）", () => {
     ]);
     mockFactory.current = () => model;
     const service = new ChatService(sessionsStub(ws));
-    internals(service).permissions.set(1, "full");
+    internals(service).permissionCenter.store.set(1, "full");
     const chunks: ChatStreamChunk[] = [];
 
     try {
@@ -392,7 +396,7 @@ describe("两级审批判定（send 级集成）", () => {
     ]);
     mockFactory.current = () => model;
     const service = new ChatService(sessionsStub(null));
-    internals(service).permissions.set(1, "full");
+    internals(service).permissionCenter.store.set(1, "full");
     const chunks: ChatStreamChunk[] = [];
     await service.send(
       { sessionId: 1, content: "hi" },

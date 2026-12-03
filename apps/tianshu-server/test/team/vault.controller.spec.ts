@@ -512,31 +512,38 @@ describe('VaultController（四期四线团队凭据 vault spec 2026-11-29）', 
 // 主 describe 装配已占缓存，独立小节自建模块验证坏 env 在装配期即拒（惰性
 // throw 会把配置错掩盖到首个 vault 操作）。
 describe('TeamModule OnModuleInit 预热（R74 启动 throw——T1 评审 F1）', () => {
-  it('TIANSHU_TEAM_KEY 格式非法 → 模块初始化即拒（不静默换钥）', async () => {
-    const db = await createTestDb();
-    const originalEnv = process.env[TEAM_KEY_ENV];
-    process.env[TEAM_KEY_ENV] = 'not-hex-at-all';
-    resetTeamMasterKeyCacheForTest();
-    try {
-      const moduleRef = await Test.createTestingModule({
-        imports: [TeamModule],
-      })
-        .overrideProvider(PrismaService)
-        .useValue(db.prisma)
-        .compile();
-      // Fastify 适配器（server 不装 platform-express——team-test-app 同款）
-      const app = moduleRef.createNestApplication(new FastifyAdapter());
-      await expect(app.init()).rejects.toThrow(/格式非法/);
-      // init 半途失败也要收口（close 幂等容错）——防 worker 打开句柄泄漏
-      await app.close().catch(() => undefined);
-    } finally {
-      if (originalEnv === undefined) {
-        delete process.env[TEAM_KEY_ENV];
-      } else {
-        process.env[TEAM_KEY_ENV] = originalEnv;
-      }
+  // 显式超时 45s：自建测试库 + 裸 TeamModule 双装配（compile + init）在
+  // 慢环境（CI 免费 runner/Windows 本机）超默认 5s——2026-12-03 CI server
+  // job 红的第一处实锤（60s 限制下绿、5s 挂）
+  it(
+    'TIANSHU_TEAM_KEY 格式非法 → 模块初始化即拒（不静默换钥）',
+    async () => {
+      const db = await createTestDb();
+      const originalEnv = process.env[TEAM_KEY_ENV];
+      process.env[TEAM_KEY_ENV] = 'not-hex-at-all';
       resetTeamMasterKeyCacheForTest();
-      await db.cleanup();
-    }
-  });
+      try {
+        const moduleRef = await Test.createTestingModule({
+          imports: [TeamModule],
+        })
+          .overrideProvider(PrismaService)
+          .useValue(db.prisma)
+          .compile();
+        // Fastify 适配器（server 不装 platform-express——team-test-app 同款）
+        const app = moduleRef.createNestApplication(new FastifyAdapter());
+        await expect(app.init()).rejects.toThrow(/格式非法/);
+        // init 半途失败也要收口（close 幂等容错）——防 worker 打开句柄泄漏
+        await app.close().catch(() => undefined);
+      } finally {
+        if (originalEnv === undefined) {
+          delete process.env[TEAM_KEY_ENV];
+        } else {
+          process.env[TEAM_KEY_ENV] = originalEnv;
+        }
+        resetTeamMasterKeyCacheForTest();
+        await db.cleanup();
+      }
+    },
+    45_000,
+  );
 });

@@ -2561,8 +2561,13 @@ describe("ChatService 系统授权 IPC（SP6 spec §4）", () => {
     );
     return {
       auditEvents,
-      permissions: (service as unknown as { permissions: PermissionStore })
-        .permissions,
+      // P1-7 拆分后 store 随 permission 域迁入 ChatPermissionCenter
+      // （chat.service.ts private permissionCenter.store）——直达链跟进
+      permissions: (
+        service as unknown as {
+          permissionCenter: { store: PermissionStore };
+        }
+      ).permissionCenter.store,
     };
   };
 

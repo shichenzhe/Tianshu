@@ -7,7 +7,7 @@
 //   按钮出现）→ server:graphRunAbort 携 runId
 // - graph.run.updated 事件到达 → 行内状态徽标流式更新（succeeded/failed）
 // - automation 列表渲染（名称/scheduleText/下次运行时间）
-// - 启停走 automation/save 全量 enabled 翻转（Ruling 12，无 toggle 端点）
+// - 启停走 automation/toggle 端点直调（P2-4 2026-12-02 补端点，删编舞）
 // - 立即运行 server:automationRunNow 透传；automation.changed 事件重拉列表
 // - 能力门控（Ruling 11）：连接运行时上报 capabilities 含 graph 才渲染编排
 //   区（桌面被控端 chat+provider 不渲染）；含 graph 时经「编排」tab 进入
@@ -468,13 +468,13 @@ describe("AutomationPanel 任务遥控", () => {
     );
   });
 
-  it("启停走 automation/save 全量 enabled 翻转（Ruling 12，无 toggle 通道）", async () => {
+  it("启停走 automation/toggle 端点直调（P2-4 补端点——原 save 全量翻转编舞已删）", async () => {
     renderTree(<AutomationPanel connId={CONN} />);
     await screen.findByTestId("automation-row-3");
     fireEvent.click(screen.getByTestId("automation-toggle-3"));
     await waitFor(() => {
       const call = invoke.mock.calls.find(
-        (c) => c[0] === "server:automationSave",
+        (c) => c[0] === "server:automationToggle",
       );
       expect(call).toBeTruthy();
       const [, payload, connId] = call as [
@@ -483,18 +483,11 @@ describe("AutomationPanel 任务遥控", () => {
         string,
       ];
       expect(connId).toBe(CONN);
-      expect(payload).toMatchObject({
-        id: 3,
-        name: "每日简报",
-        enabled: false,
-        missedPolicy: "skip",
-        schedule: { mode: "daily", time: "09:00" },
-        scheduleText: "每天 09:00",
-      });
+      expect(payload).toMatchObject({ id: 3, enabled: false });
     });
-    // 无 toggle 端点面被触碰
+    // 编舞面不被触碰（无拉全量、无 save 全量回传）
     expect(
-      invoke.mock.calls.some((c) => c[0] === "server:automationToggle"),
+      invoke.mock.calls.some((c) => c[0] === "server:automationSave"),
     ).toBe(false);
   });
 

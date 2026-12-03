@@ -2407,7 +2407,12 @@ describe("library 十八端点（A5 资料库批 + 上传批）", () => {
       content: "x",
       base64: "QUJD",
     };
+    // 豁免 library/stream（server 专属 GET SSE 端点——无头端直出、桌面
+    // 被控面无对应实现，face ROUTES 不注册；2026-12-02 P1-11 协议补
+    // 收编该键后本遍历撞 4040——对齐 sdk-contract 豁免裁定先例）
+    const FACE_UNIMPLEMENTED = new Set([ENDPOINTS.library.stream]);
     for (const path of Object.values(ENDPOINTS.library)) {
+      if (FACE_UNIMPLEMENTED.has(path)) continue;
       const result = await handleRoute("POST", path, body);
       expect(result.body).toMatchObject({
         code: "5000",

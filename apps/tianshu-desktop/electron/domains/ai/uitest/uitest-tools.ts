@@ -345,8 +345,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (bad) return fail(bad);
       let storageStatePath: string | undefined;
       if (args.storageState !== undefined) {
-        // 仅文件名：拒绝任何路径形态（防穿越到数据根外任意文件）
-        if (args.storageState !== path.basename(args.storageState)) {
+        // 仅文件名：拒绝任何路径形态（防穿越到数据根外任意文件）。
+        // 双分隔符判定（2026-12-03 CI Linux 实锤）：path.basename 按平台
+        // sep 解析——`..\\sec.json` 在 Linux 是合法文件名恒等原串而放行，
+        // 该值流转到 Windows 消费侧即真穿越；`/`/`\` 任一出现即拒，
+        // 两平台口径一致（不含分隔符的串 basename 恒等自身，basename
+        // 复检保留为冗余防线）
+        if (
+          args.storageState.includes("/") ||
+          args.storageState.includes("\\") ||
+          args.storageState !== path.basename(args.storageState)
+        ) {
           return fail("storageState 仅接受文件名（不允许路径）");
         }
         storageStatePath = path.join(

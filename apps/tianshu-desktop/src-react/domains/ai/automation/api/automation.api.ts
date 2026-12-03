@@ -13,7 +13,10 @@
  * 显式拒绝，AutomationStatsPanel 感知主机态渲染占位（挂账：远端聚合端点）。
  */
 import { invoke } from "@/lib/ipc";
-import { routeInvoke, remoteConnId } from "@/domains/ai/host-routing/host-route";
+import {
+  routeInvoke,
+  remoteConnId,
+} from "@/domains/ai/host-routing/host-route";
 import {
   remoteAutomationDelete,
   remoteAutomationEnsureRunSession,

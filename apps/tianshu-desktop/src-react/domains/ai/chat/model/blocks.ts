@@ -19,7 +19,4 @@ export type {
   UsageBlock,
 } from "@tianshu/protocol";
 
-export {
-  parseBlocks,
-  serializeBlocks,
-} from "@tianshu/core/blocks";
+export { parseBlocks, serializeBlocks } from "@tianshu/core/blocks";

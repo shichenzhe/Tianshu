@@ -14,7 +14,10 @@
  * browser:openExternal（行内已有 url，无需回库）。
  */
 import { invoke } from "@/lib/ipc";
-import { routeInvoke, remoteConnId } from "@/domains/ai/host-routing/host-route";
+import {
+  routeInvoke,
+  remoteConnId,
+} from "@/domains/ai/host-routing/host-route";
 import {
   remoteLibraryAddFiles,
   remoteLibraryAddLink,

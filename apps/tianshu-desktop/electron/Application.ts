@@ -95,11 +95,11 @@ import {
 import { registerBrowserActionsIpc } from "./domains/ai/browser/browser-actions-ipc";
 import { installGuestRegistry } from "./domains/ai/browser/guest-registry-ipc";
 import { LocalConnectProxy } from "./domains/security/local-proxy";
+import { attachServerFace, shutdownServerFace } from "./domains/face/ipc";
 import {
-  attachServerFace,
-  shutdownServerFace,
-} from "./domains/face/ipc";
-import { registerServerIpc, shutdownServerConsole } from "./domains/console/ipc";
+  registerServerIpc,
+  shutdownServerConsole,
+} from "./domains/console/ipc";
 import { createMemoryFace } from "./domains/face/memory-tap";
 import { loadPersonalization } from "./domains/ai/personalization/personalization.repo";
 import {

@@ -9,7 +9,13 @@
  * （维持现有名单）为缺省——控制平面停机不影响存量连接与（access 未
  * 过期的）离线验签重连；可配 fail-close（连续 N 次失败后 isNewConnDenied
  * 返回 true，relay-main 据此在 admit 时拒**新**连接）——只拒新、永不拆
- * 存量：鉴权是连接建立时的一次性裁决，本 store 只在 admit 时被消费。
+ * 存量：鉴权是连接建立时的一次性裁决，本 store 在 admit 时消费。
+ *
+ * 存量复查（P2-1，AR 批 2026-12-05）：onRevocationsApplied 回调在名单
+ * **成功应用**后触发（失败路径不触发，停机语义不动）——relay-main 接线
+ * 对存量连接按新名单命中复查拆除，补偿 kick 丢失窗口（relay 重启/网络
+ * 分区下名单自愈）。这是「成功路径的补偿面」，与 fail-static 的「失败
+ * 路径不动存量」为互补边界，非语义冲突。
  */
 
 /** CRL store：名单查询 + 拉取生命周期。isNewConnDenied 为 fail-close
@@ -33,6 +39,10 @@ export function createCrlStore(opts: {
   intervalMs?: number;
   /** 连续失败阈值（缺省 0=fail-static；>0 触发后拒新连接） */
   failCloseAfter?: number;
+  /** 名单成功应用回调（P2-1，kick 丢失补偿面）：每次成功替换名单后
+   *  触发（拉取失败路径不触发——fail-static 停机语义不动）；调用方
+   *  据此对存量连接做命中复查（relay-main 接线 registry.kickTenant） */
+  onRevocationsApplied?: (revokedAk: string[], revokedTenant: string[]) => void;
 }): CrlStore {
   const intervalMs = opts.intervalMs ?? DEFAULT_INTERVAL_MS;
   const failCloseAfter = opts.failCloseAfter ?? 0;
@@ -61,6 +71,7 @@ export function createCrlStore(opts: {
       revokedAk = new Set(list.revokedAk);
       revokedTenant = new Set(list.revokedTenant);
       consecutiveFailures = 0;
+      opts.onRevocationsApplied?.(list.revokedAk, list.revokedTenant);
     } catch {
       consecutiveFailures += 1;
       // 恰在触发点告警一次（此后持续失败不再刷屏；恢复无需报喜）

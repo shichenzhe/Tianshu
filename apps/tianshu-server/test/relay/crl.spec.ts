@@ -201,6 +201,41 @@ describe('CrlStore（stub 控制平面）', () => {
       await stub.stop();
     }
   });
+
+  it('onRevocationsApplied：成功应用触发（携带双维名单快照）；拉取失败不触发（P2-1 存量复查回调契约）', async () => {
+    const stub = await startStubAdmin(LIST);
+    const applied: Array<{ ak: string[]; tenant: string[] }> = [];
+    const store = createCrlStore({
+      adminUrl: stub.url,
+      internalSecret: 's',
+      intervalMs: 40,
+      onRevocationsApplied: (ak, tenant) =>
+        applied.push({ ak: [...ak], tenant: [...tenant] }),
+    });
+    try {
+      store.start();
+      await waitFor(() => stub.requests >= 2);
+      expect(applied.length).toBeGreaterThanOrEqual(1);
+      expect(applied[0]).toEqual({ ak: ['ak1'], tenant: ['t9'] });
+      // 失败路径：fail-static 不触发回调（停机语义不动存量）
+      stub.fail();
+      const beforeFail = stub.requests;
+      await waitFor(() => stub.requests >= beforeFail + 1);
+      const appliedAtFail = applied.length;
+      await sleep(80);
+      expect(applied.length).toBe(appliedAtFail);
+      // 恢复成功：携带全量替换后的新名单快照
+      stub.respond({ epoch: 2, revokedAk: ['ak2'], revokedTenant: ['t7'] });
+      await waitFor(() => applied.length > appliedAtFail);
+      expect(applied[applied.length - 1]).toEqual({
+        ak: ['ak2'],
+        tenant: ['t7'],
+      });
+    } finally {
+      store.stop();
+      await stub.stop();
+    }
+  });
 });
 
 describe('relay-main CRL 接线（jwt 模式真实 ws）', () => {
@@ -285,6 +320,60 @@ describe('relay-main CRL 接线（jwt 模式真实 ws）', () => {
       await relay.close();
       await sleep(120);
       expect(stub.requests).toBe(frozen);
+      relayClosed = true;
+    } finally {
+      if (!relayClosed) await relay.close();
+      await stub.stop();
+    }
+  });
+
+  it('P2-1 存量复查：名单应用后命中存量的 server 连接被拆除（kick 补偿路径），名单外连接不受影响', async () => {
+    const stub = await startStubAdmin({
+      epoch: 1,
+      revokedAk: [],
+      revokedTenant: [],
+    });
+    const relay = await startRelay({
+      port: 0,
+      token: '',
+      authPubkeyFile: writePubkeyFile(),
+      internalSecret: 'crl-secret',
+      crlAdminUrl: stub.url,
+      crlIntervalMs: 40,
+      authWindowMs: 150,
+    });
+    let relayClosed = false;
+    try {
+      await waitFor(() => stub.requests >= 2); // 空名单已应用
+      // 空名单期注册的 server（register 即记 ak——kick 反查面）
+      const doomed = await openSocketOn(relay.port);
+      sendAuth(doomed, sign(claimsFor('server', 'ak1', 'jti-doomed')), {
+        role: 'server',
+        connectionId: 's-doomed',
+      });
+      doomed.send(
+        JSON.stringify({ kind: 'register', instanceId: 's-doomed', capabilities: [] }),
+      );
+      const keeper = await openSocketOn(relay.port);
+      sendAuth(keeper, sign(claimsFor('server', 'ak-ok', 'jti-keeper')), {
+        role: 'server',
+        connectionId: 's-keeper',
+      });
+      keeper.send(
+        JSON.stringify({ kind: 'register', instanceId: 's-keeper', capabilities: [] }),
+      );
+      await sleep(80);
+      expect(doomed.readyState).toBe(WebSocket.OPEN);
+      expect(keeper.readyState).toBe(WebSocket.OPEN);
+      const doomedClosed = closeCodeOf(doomed);
+      // 名单加入 ak1 → 下一周期应用 → 存量复查拆除（terminate 立断，
+      // 无 close 帧握手 → 1006 异常关闭，与 /internal/kick 同语义）
+      stub.respond({ epoch: 2, revokedAk: ['ak1'], revokedTenant: [] });
+      expect(await doomedClosed).toBe(1006);
+      await sleep(80);
+      expect(keeper.readyState).toBe(WebSocket.OPEN); // 名单外不受影响
+      keeper.terminate();
+      await relay.close();
       relayClosed = true;
     } finally {
       if (!relayClosed) await relay.close();

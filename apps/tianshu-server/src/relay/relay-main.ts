@@ -96,6 +96,12 @@ function resolveAuthMode(options: RelayOptions): 'static' | 'jwt' {
  *  拒绝启动（吊销面静默失效是安全错配，不得无声降级为「配而不查」） */
 function createCrlStoreIfConfigured(
   options: RelayOptions,
+  hooks?: {
+    onRevocationsApplied?: (
+      revokedAk: string[],
+      revokedTenant: string[],
+    ) => void;
+  },
 ): CrlStore | undefined {
   if (resolveAuthMode(options) !== 'jwt' || !options.crlAdminUrl)
     return undefined;
@@ -106,6 +112,7 @@ function createCrlStoreIfConfigured(
     internalSecret: options.internalSecret,
     intervalMs: options.crlIntervalMs,
     failCloseAfter: options.crlFailCloseAfter,
+    onRevocationsApplied: hooks?.onRevocationsApplied,
   });
 }
 
@@ -230,7 +237,31 @@ export async function startRelay(options: RelayOptions): Promise<RelayHandle> {
   }
   // CRL 先于鉴权器构造（jwt 分支注入 isRevoked）；坏配置（配了
   // adminUrl 缺 secret）在监听前拒绝启动，不留半启动态
-  const crlStore = createCrlStoreIfConfigured(options);
+  const crlStore = createCrlStoreIfConfigured(options, {
+    // P2-1 存量复查（AR 批 2026-12-05）：CRL 成功应用后对存量连接按新
+    // 名单命中复查拆除（kick 丢失补偿——relay 重启/网络分区下名单自愈）；
+    // 拉取失败路径不触发（fail-static 停机语义不动）。闭包引用下方
+    // registry：回调最早在 start() 首拉的微任务后触发，届时已就绪。
+    // 拆除语义与 /internal/kick 同款（terminate 立断——吊销不给告别握手）
+    onRevocationsApplied: (revokedAk, revokedTenant) => {
+      let kicked = 0;
+      for (const ak of revokedAk) {
+        kicked += registry.kickTenant({ ak }, (ws) =>
+          (ws as WebSocket).terminate(),
+        );
+      }
+      for (const tenantId of revokedTenant) {
+        kicked += registry.kickTenant({ tenantId }, (ws) =>
+          (ws as WebSocket).terminate(),
+        );
+      }
+      if (kicked > 0) {
+        console.warn(
+          `[crl] 存量复查拆除 ${kicked} 连接（名单命中，kick 补偿路径）`,
+        );
+      }
+    },
+  });
   const authenticator = createAuthenticator(options, crlStore);
   if ((options.certFile !== undefined) !== (options.keyFile !== undefined)) {
     throw new Error('relay 拒绝启动：--cert 与 --key 必须成对提供');

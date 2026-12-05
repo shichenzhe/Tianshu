@@ -86,13 +86,16 @@ export type { ConnectionE2eState };
 /** 注册表对外视图：配置 + 运行态 + 协商到的能力清单 + E2E 承载态
  * （relay 会话加密徽标数据；direct 恒 unsupported、idle 无值）
  * + 协议版本（批3B：低于 PROTOCOL_VERSION 给「建议升级」徽标）
- * + 协商指纹（P0-1：当前连接实际核对到的指纹——确认卡数据源） */
+ * + 协商指纹（P0-1：当前连接实际核对到的指纹——确认卡数据源）
+ * + 团队密钥降级态（AR-T4：degraded=true 时主机页常驻警示条；缺省 =
+ *   老被控端/探测失败不告警） */
 export interface ConnectionView extends ConnectionConfig {
   state: ConnectionRuntimeState;
   e2e?: ConnectionE2eState;
   capabilities: string[];
   protocolVersion?: number;
   e2eFingerprint?: string;
+  teamVaultKey?: { source: string; degraded: boolean };
 }
 
 export interface ConnectionListResult {
@@ -107,6 +110,8 @@ export type TestConnectionResult =
       capabilities: string[];
       /** 协议版本（批3B）：/info 透传；缺省 = 老被控端未上报（不告警） */
       protocolVersion?: number;
+      /** 团队密钥降级态（AR-T4）：/info 透传；缺省同上不告警 */
+      teamVaultKey?: { source: string; degraded: boolean };
     }
   | {
       ok: false;

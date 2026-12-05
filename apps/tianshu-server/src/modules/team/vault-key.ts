@@ -108,3 +108,44 @@ export function resetTeamMasterKeyCacheForTest(): void {
   cached = null;
   inflight = null;
 }
+
+/** 密钥状态来源（AR-T4，spec 2026-12-05-audit-remediation §4）——五形态
+ * 镜像 resolveKey 分支，供 UI 警示条区分语境（tooltip 细分，banner 只看
+ * degraded）：env=唯一真保护；env-invalid/stored-corrupt=配置损坏（启动
+ * 预热已 throw，此处兜底口径）；stored/unconfigured=明文降级形态 */
+export type TeamVaultKeySource =
+  'env' | 'env-invalid' | 'stored' | 'stored-corrupt' | 'unconfigured';
+
+/** 密钥状态快照：degraded=true 即「库文件外流不在防护内」（仅 env 命中
+ * 为 false）——desktop 主机页常驻警示条数据源（/info 与 /event 首帧透出） */
+export interface TeamVaultKeyStatus {
+  source: TeamVaultKeySource;
+  degraded: boolean;
+}
+
+/** 无副作用状态探测（AR-T4）：peek env + option 行——不触发生成、不写
+ * 库、不抛错（探测失败返回 null，载荷省略字段 = 老被控端未上报口径）。
+ * 与 getTeamMasterKey 的关键差异：后者首调可能生成落库（写副作用），
+ * 状态探测必须零副作用——unconfigured 即「首用将生成」的预警口径 */
+export async function peekTeamKeyStatus(
+  prisma: Pick<PrismaService, 'option'>,
+): Promise<TeamVaultKeyStatus | null> {
+  try {
+    const envHex = process.env[TEAM_KEY_ENV];
+    if (envHex !== undefined && envHex !== '') {
+      return masterKeyFromHex(envHex.trim())
+        ? { source: 'env', degraded: false }
+        : { source: 'env-invalid', degraded: true };
+    }
+    const row = await prisma.option.findUnique({
+      where: { type_name: { type: 'app', name: TEAM_KEY_OPTION_NAME } },
+      select: { value: true },
+    });
+    if (!row) return { source: 'unconfigured', degraded: true };
+    return parseStoredKey(row.value)
+      ? { source: 'stored', degraded: true }
+      : { source: 'stored-corrupt', degraded: true };
+  } catch {
+    return null;
+  }
+}

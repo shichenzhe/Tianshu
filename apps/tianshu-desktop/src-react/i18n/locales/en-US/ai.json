@@ -281,6 +281,11 @@
   },
   "server": {
     "pageTitle": "Hosts",
+    "teamVault": {
+      "degradedTitle": "Team credential protection degraded",
+      "degradedBody": "The server has no TIANSHU_TEAM_KEY configured; team credentials are stored in plaintext and are not protected against database file leaks. Configure the environment variable on the server.",
+      "sourceTitle": "Key status source: {{source}} (env = protected via environment variable; stored/unconfigured = plaintext degraded; env-invalid/stored-corrupt = broken configuration)"
+    },
     "connection": {
       "title": "Connections",
       "add": "Add Connection",

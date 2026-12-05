@@ -8,7 +8,9 @@ import {
   PROTOCOL_VERSION,
   type ServerEvent,
 } from '@tianshu/protocol';
+import { PrismaService } from 'src/commons/database/prisma.service';
 import { instanceId } from 'src/modules/info/info.controller';
+import { peekTeamKeyStatus } from 'src/modules/team/vault-key';
 
 /** SSE 心跳间隔：注释行防中间层（代理/网关）空闲超时断连 */
 const HEARTBEAT_INTERVAL_MS = 25_000;
@@ -39,11 +41,14 @@ export function encodeSseFrame(event: ServerEvent): string {
 export class EventController {
   private readonly logger = new Logger(EventController.name);
 
-  constructor(private readonly bus: EventBusService) {}
+  constructor(
+    private readonly bus: EventBusService,
+    private readonly prisma: PrismaService,
+  ) {}
 
   @Get('/event')
   @ApiOperation({ summary: 'SSE 协议事件流（首帧 server.connected）' })
-  stream(@Res() reply: FastifyReply): void {
+  async stream(@Res() reply: FastifyReply): Promise<void> {
     reply.hijack();
     const raw = reply.raw;
     // 响应头经 setHeader 预置而非 writeHead 内联：压缩中间件（compression，
@@ -57,6 +62,26 @@ export class EventController {
     // 禁 nginx 等反代的响应缓冲（SSE 逐帧直达）
     raw.setHeader('X-Accel-Buffering', 'no');
     raw.writeHead(200);
+
+    // 首帧：进程实例标识 + 能力清单（/info 同源，连接即知服务身份）；
+    // protocolVersion 协议协商（批3B，与 /info 同源）；teamVaultKey 密钥
+    // 降级态（AR-T4，与 /info 同源）。await 在订阅之前——首帧仍保证先于
+    // 任何总线事件帧（首帧语义不破；原序 subscribe→write 反存在事件抢跑
+    // 首帧的理论竞态，此序严格更优）。探测失败省略字段（老端口径）
+    const teamVaultKey = await peekTeamKeyStatus(this.prisma);
+    if (!raw.destroyed && !raw.writableEnded) {
+      raw.write(
+        encodeSseFrame({
+          type: 'server.connected',
+          payload: {
+            instanceId,
+            capabilities: [...CAPABILITIES],
+            protocolVersion: PROTOCOL_VERSION,
+            ...(teamVaultKey ? { teamVaultKey } : {}),
+          },
+        }),
+      );
+    }
 
     let closed = false;
     let unsubscribe: () => void = () => undefined;
@@ -90,18 +115,5 @@ export class EventController {
     });
     raw.on('close', cleanup);
     raw.on('error', cleanup);
-
-    // 首帧：进程实例标识 + 能力清单（/info 同源，连接即知服务身份）；
-    // protocolVersion 协议协商（批3B，与 /info 同源）
-    raw.write(
-      encodeSseFrame({
-        type: 'server.connected',
-        payload: {
-          instanceId,
-          capabilities: [...CAPABILITIES],
-          protocolVersion: PROTOCOL_VERSION,
-        },
-      }),
-    );
   }
 }

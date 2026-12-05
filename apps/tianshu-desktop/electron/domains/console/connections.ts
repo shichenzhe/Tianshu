@@ -28,6 +28,10 @@ import {
   resolveRelayAccessToken,
 } from "./relay-ak";
 import { openSecretFields, sealSecretFields } from "../security/option-secrets";
+import {
+  isTeamVaultKeyStatus,
+  type TeamVaultKeyStatusWire,
+} from "./team-vault-key";
 import type { ServerEvent } from "./protocol";
 import {
   TransportBase,
@@ -98,13 +102,16 @@ export type ConnectionRuntimeState =
  * + 协议版本（批3B：server.connected 上报，控制端低于 PROTOCOL_VERSION
  * 给「建议升级」）
  * + 协商指纹（P0-1：当前连接实际核对到的被控端指纹——pending-confirm
- *   确认卡与 mitm-suspect 期望 vs 实际对照的数据源；idle 无值） */
+ *   确认卡与 mitm-suspect 期望 vs 实际对照的数据源；idle 无值）
+ * + 团队密钥降级态（AR-T4：server.connected 上报，degraded=true 时主机页
+ *   常驻警示条；缺省 = 老被控端/探测失败不告警） */
 export interface ConnectionView extends ConnectionConfig {
   state: ConnectionRuntimeState;
   e2e?: TransportE2eState;
   capabilities: string[];
   protocolVersion?: number;
   e2eFingerprint?: string;
+  teamVaultKey?: TeamVaultKeyStatusWire;
 }
 
 export interface PersistedShape {
@@ -119,6 +126,8 @@ export type TestConnectionResult =
       capabilities: string[];
       /** 协议版本（批3B）：/info 透传；缺省 = 老被控端未上报（不告警） */
       protocolVersion?: number;
+      /** 团队密钥降级态（AR-T4）：/info 透传；缺省同上不告警 */
+      teamVaultKey?: TeamVaultKeyStatusWire;
     }
   | {
       ok: false;
@@ -146,6 +155,8 @@ interface TransportEntry {
   capabilities: string[];
   /** 协议版本（批3B）：server.connected 上报；undefined=老被控端 */
   protocolVersion?: number;
+  /** 团队密钥降级态（AR-T4）：server.connected 上报；undefined=老被控端 */
+  teamVaultKey?: TeamVaultKeyStatusWire;
   /** 当前协商指纹（P0-1）：transport onE2eState 上报值（自算）——
    * pending-confirm 待确认 / mitm-suspect 实际值的显示数据源 */
   e2eFingerprint?: string;
@@ -457,6 +468,7 @@ export class ConnectionRegistry {
           capabilities: entry?.capabilities ?? [],
           protocolVersion: entry?.protocolVersion,
           e2eFingerprint: entry?.e2eFingerprint,
+          teamVaultKey: entry?.teamVaultKey,
         };
       }),
     };
@@ -587,6 +599,7 @@ export class ConnectionRegistry {
           instanceId?: unknown;
           capabilities?: unknown;
           protocolVersion?: unknown;
+          teamVaultKey?: unknown;
         };
       } | null;
       const instanceId = body?.data?.instanceId;
@@ -600,6 +613,10 @@ export class ConnectionRegistry {
           // 协议版本（批3B）：/info 透传（老被控端缺省不告警）
           ...(typeof body.data?.protocolVersion === "number"
             ? { protocolVersion: body.data.protocolVersion }
+            : {}),
+          // 团队密钥降级态（AR-T4）：/info 透传（形状复核防未知被控端）
+          ...(isTeamVaultKeyStatus(body.data?.teamVaultKey)
+            ? { teamVaultKey: body.data.teamVaultKey }
             : {}),
         };
       }
@@ -810,6 +827,12 @@ export class ConnectionRegistry {
           typeof event.payload.protocolVersion === "number"
             ? event.payload.protocolVersion
             : undefined;
+        // 团队密钥降级态（AR-T4）：同款直接覆盖（重连自愈不留陈旧值）
+        const teamVaultWire = (event.payload as { teamVaultKey?: unknown })
+          .teamVaultKey;
+        entry.teamVaultKey = isTeamVaultKeyStatus(teamVaultWire)
+          ? teamVaultWire
+          : undefined;
         // 不 return：连接态就地更新后继续下发 sink（§13 项 2）
       }
       this.eventSink?.(id, event);

@@ -3,6 +3,8 @@ import { ApiOperation, ApiTags } from '@nestjs/swagger';
 import { randomUUID } from 'node:crypto';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
+import { PrismaService } from 'src/commons/database/prisma.service';
+import { peekTeamKeyStatus } from 'src/modules/team/vault-key';
 import { version } from '../../../package.json';
 
 /**
@@ -23,13 +25,17 @@ export const instanceId = randomUUID();
 @Public()
 @Controller()
 export class InfoController {
+  constructor(private readonly prisma: PrismaService) {}
+
   @Get('/info')
   @ApiOperation({
     summary: '服务信息与 capability 协商',
     description:
-      '返回服务名、版本、实例标识、能力列表、协议版本与伴生用户名（starter 统一包装）',
+      '返回服务名、版本、实例标识、能力列表、协议版本、团队密钥降级态与伴生用户名（starter 统一包装）',
   })
-  getInfo() {
+  async getInfo() {
+    // AR-T4：密钥降级态透出（探测失败省略字段——老被控端未上报口径）
+    const teamVaultKey = await peekTeamKeyStatus(this.prisma);
     return {
       name: 'tianshu-server',
       version,
@@ -37,6 +43,7 @@ export class InfoController {
       capabilities: [...CAPABILITIES],
       // 批3B：协议版本协商——控制端低于基线给「建议升级」（缺省=老端不告警）
       protocolVersion: PROTOCOL_VERSION,
+      ...(teamVaultKey ? { teamVaultKey } : {}),
       username: null,
     };
   }

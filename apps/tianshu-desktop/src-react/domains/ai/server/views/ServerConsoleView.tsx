@@ -24,6 +24,7 @@ import E2eFingerprintCard from "../components/E2eFingerprintCard";
 import GraphPanel from "../components/GraphPanel";
 import AutomationPanel from "../components/AutomationPanel";
 import TeamPanel from "../components/TeamPanel";
+import TeamVaultKeyBanner from "../components/TeamVaultKeyBanner";
 import BridgeApprovalCard from "../components/BridgeApprovalCard";
 import MonitorSummaryCard from "../components/MonitorSummaryCard";
 import { usePageHeader } from "@/components/layout/page-header.store";
@@ -90,6 +91,11 @@ export default function ServerConsoleView() {
       {/* 桥审批卡（TB-T2，spec §4.2）：无头端 write 桥调用在本机执行前的
           人工门——广播事件无连接定向，置顶常挂（无待办时零渲染） */}
       <BridgeApprovalCard />
+      {/* 团队密钥降级警示条（AR-T4）：选中连接上报 degraded=true 时常驻
+          （env 缺省明文形态——库文件外流不在防护内）；缺省零渲染 */}
+      {selectedConnection ? (
+        <TeamVaultKeyBanner connection={selectedConnection} />
+      ) : null}
       <div className="flex min-h-0 flex-1">
         {graphCapable && selectedConnId ? (
           <>

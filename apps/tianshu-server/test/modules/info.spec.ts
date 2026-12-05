@@ -9,8 +9,10 @@ import request from 'supertest'; // esModuleInterop 开启后 export= 不可命�
 import { AuthModule } from 'src/commons/auth/auth.module';
 import { StaticTokenGuard } from 'src/commons/auth/guard/token.guard';
 import { ResponseInterceptor } from 'src/commons/web/interceptor/response.interceptor';
+import { PrismaService } from 'src/commons/database/prisma.service';
 import { InfoModule } from 'src/modules/info/info.module';
 import { instanceId } from 'src/modules/info/info.controller';
+import { TEAM_KEY_ENV } from 'src/modules/team/vault-key';
 import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
 
 /** /info 经 starter 统一包装后的响应体形状 */
@@ -22,6 +24,8 @@ interface InfoResponseBody {
     instanceId: string;
     capabilities: string[];
     protocolVersion?: number;
+    /** AR-T4：密钥降级态（探测失败时字段缺席） */
+    teamVaultKey?: { source: string; degraded: boolean };
   };
 }
 
@@ -46,6 +50,8 @@ describe('InfoController (e2e)', () => {
     // dev 模式：无 TIANSHU_TOKEN 时静态 token 守卫放行
     originalToken = process.env[TOKEN_KEY];
     delete process.env[TOKEN_KEY];
+    // AR-T4：密钥状态与 env 相关——测试态强制清场（防宿主机 env 渗入）
+    delete process.env[TEAM_KEY_ENV];
 
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -66,6 +72,14 @@ describe('InfoController (e2e)', () => {
         InfoModule,
       ],
       providers: [
+        // AR-T4：InfoController 注入 PrismaService（仅密钥状态探测用）——
+        // 本链路刻意不拉真 Prisma（见类注释），给 option.findUnique stub
+        {
+          provide: PrismaService,
+          useValue: {
+            option: { findUnique: () => Promise.resolve(null) },
+          },
+        },
         { provide: APP_GUARD, useClass: StaticTokenGuard },
         { provide: APP_INTERCEPTOR, useClass: ResponseInterceptor },
       ],
@@ -114,6 +128,12 @@ describe('InfoController (e2e)', () => {
       // 批3B：协议版本协商——/info 上报协议包单源常量（控制端低于基线
       // 给「建议升级」；老被控端缺省不告警的兼容语义由控制端承载）
       expect(body.data.protocolVersion).toBe(PROTOCOL_VERSION);
+      // AR-T4：密钥降级态透出（stub 无行 → unconfigured 预警口径；深层
+      // 五形态逻辑由 test/team/vault-key-status.spec 分守）
+      expect(body.data.teamVaultKey).toEqual({
+        source: 'unconfigured',
+        degraded: true,
+      });
     });
 
     it('instanceId 为进程级单例：与导出常量一致、两次请求相同、UUID 格式', async () => {

@@ -28,6 +28,7 @@
 | P1-4 | ensure* 散点迁移（21 个）未收编单点 runner | AR-T2 spec | 独立批 S1→S2→S3 |
 | P1-5 | chat.service.ts 3035 行未拆分 | AR-T5 spec | 独立批三刀（session-ipc/stream-orchestrator/usage） |
 | P1-6 | prettier 默认尾逗号与 CLAUDE.md「无尾随逗号」矛盾 | memory 挂账 | 待裁定：改 .prettierrc 或改 CLAUDE.md（仓内实况=trailingComma 默认 all） |
+| P1-7 | @tianshu/protocol ServerEvent 类型面缺 teamVaultKey 字段（AR-T4 wire 已上线，类型同步滞后——消费侧 as ServerEvent 透传 + 形状复核补偿） | AR-T4 | 下次动 protocol 包的批次同步（server-event.ts server.connected payload + InfoPayload） |
 
 ## 维护纪律
 

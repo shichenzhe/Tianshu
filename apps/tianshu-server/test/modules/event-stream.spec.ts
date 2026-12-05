@@ -8,6 +8,8 @@ import compression from 'compression';
 import { AuthModule } from 'src/commons/auth/auth.module';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventModule } from 'src/modules/event/event.module';
+import { PrismaService } from 'src/commons/database/prisma.service';
+import { TEAM_KEY_ENV } from 'src/modules/team/vault-key';
 import { PROTOCOL_VERSION } from '@tianshu/protocol';
 
 /**
@@ -26,6 +28,8 @@ describe('EventController /event (e2e)', () => {
   let server: http.Server;
 
   beforeAll(async () => {
+    // AR-T4：密钥状态与 env 相关——测试态强制清场（防宿主机 env 渗入）
+    delete process.env[TEAM_KEY_ENV];
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
@@ -43,6 +47,16 @@ describe('EventController /event (e2e)', () => {
         AuthModule.forRoot({ global: true }),
         EventBusModule,
         EventModule,
+      ],
+      providers: [
+        // AR-T4：EventController 注入 PrismaService（仅首帧密钥状态探测用）
+        // ——给 option.findUnique stub（本链路不拉真 Prisma）
+        {
+          provide: PrismaService,
+          useValue: {
+            option: { findUnique: () => Promise.resolve(null) },
+          },
+        },
       ],
     }).compile();
 
@@ -111,6 +125,17 @@ describe('EventController /event (e2e)', () => {
       instanceId: expect.any(String) as string,
       capabilities: expect.any(Array) as string[],
       protocolVersion: PROTOCOL_VERSION,
+    });
+  }, 15000);
+
+  it('AR-T4：首帧携带 teamVaultKey 密钥降级态（stub 无行 → unconfigured；探测失败时字段缺席由 peek 单测分守）', async () => {
+    const { chunk } = await readFirstChunk({});
+    const dataLine = chunk
+      .split('\n')
+      .find((line) => line.startsWith('data: '));
+    expect(dataLine).toBeDefined();
+    expect(JSON.parse(dataLine!.slice('data: '.length))).toMatchObject({
+      teamVaultKey: { source: 'unconfigured', degraded: true },
     });
   }, 15000);
 });

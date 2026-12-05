@@ -281,6 +281,11 @@
   },
   "server": {
     "pageTitle": "主机",
+    "teamVault": {
+      "degradedTitle": "团队凭据保护已降级",
+      "degradedBody": "被控端未配置 TIANSHU_TEAM_KEY，团队凭据以明文形态存储——数据库文件外流时不在防护内。建议在服务端配置该环境变量。",
+      "sourceTitle": "密钥状态来源：{{source}}（env=环境变量真保护；stored/unconfigured=明文降级；env-invalid/stored-corrupt=配置损坏）"
+    },
     "connection": {
       "title": "连接",
       "add": "添加连接",

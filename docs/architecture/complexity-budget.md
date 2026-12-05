@@ -13,9 +13,9 @@
 
 | # | 欠账 | 来源 | 清偿路径 |
 |---|---|---|---|
-| P0-1 | relay 仅首帧 auth（连接期校验后不再验） | 2026-11-02 安全审查遗留 | relay 侧每帧/定期验签或 CRL 短周期复查 |
-| P0-2 | TOFU 无 UI（首次主机指纹信任无用户确认面） | 2026-11-05 design-docs 审查 | 主机页连接时指纹确认对话框 |
-| P0-3 | openSecret 未收口 | 2026-11-05 design-docs 审查 | 逐使用点审计替换 |
+| P0-1 | ~~relay 仅首帧 auth（连接期校验后不再验）~~ **主体已清偿（relay 多租户批 Task 5/6，AR 批核实划线）**：kick 即时拆存量（/internal/kick + registry 按 ak 反查断连）+ CRL 45s 周期补偿面（fail-static/fail-close 停机语义为 spec §5.3/§5.4 显式裁定——只拒新、永不拆存量）。登记于 2026-11-02（多租户批之前）——第三条台账假账。残余降级 P2-1 | 2026-11-02 安全审查遗留（多租户批已清偿主体） | ✅（残余见 P2-1） |
+| P0-2 | ~~TOFU 无 UI（首次主机指纹信任无用户确认面）~~ **已清偿（2026-11-05 `4e644049`，AR 批核实划线）**：TOFU 确认仪式全链在座（connections.confirmFingerprint 钉扎+confirmedAt+重建 transport 强校验 / console IPC / ServerApi / E2eFingerprintCard pending-confirm 确认卡）。**台账教训**：AR-T7 初始台账（2026-12-05）从 2026-11-05 design-docs 审查报告抄录时未对照现状——该项审查当日即被清偿，登记时已是假账。台账抄录须逐项对照现状（与 T1 假红同理：账面信号可信度） | 2026-11-05 design-docs 审查（当日已清偿） | ✅ |
+| P0-3 | ~~openSecret 未收口~~ **已清偿（批1A 凭证收口批，AR 批核实划线）**：原指控「chat.service 四处直读 provider 行未走 openSecret」——现状四读取点（chat-context-assembly/原 assembleContext、chat-aux-completions/原 polishText、chat.service loadFallbackModel、handover-summary）全部经 openProviderSecrets 解密后喂 createChatModel（AUTH_FAILED 风险不存在）。同 P0-2 教训：审查快照「需核实」项后来核实收口，台账抄录未对照现状 | 2026-11-05 design-docs 审查（批1A 已收口） | ✅ |
 | P0-4 | ~~打包态快照指纹不匹配「记日志带伤启动」~~ **已清偿（2026-12-05，AR-T2 S3）**：阻断+对话框落地（Ruling 2），schema-mismatch.test 四形态守护 | v0.1.1 事故模式（红队审查攻击 3） | ✅ |
 
 ## P1（显式续期管理）
@@ -29,6 +29,12 @@
 | P1-5 | chat.service.ts 拆分：3035→2230 行（AR-T5 四刀 2026-12-05 落地——assembleContext/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator 四模块迁出，每刀全量绿逐刀提交）；原 <800 目标未达 | AR-T5 spec | **续期登记（AR-T5 收官）**：残余 2230 行为 IPC 注册面/会话 CRUD/collectToolDefinitions/入口编排等装配与门面职责，chat-session-ipc 刀另批 |
 | P1-6 | prettier 默认尾逗号与 CLAUDE.md「无尾随逗号」矛盾 | memory 挂账 | 待裁定：改 .prettierrc 或改 CLAUDE.md（仓内实况=trailingComma 默认 all） |
 | P1-7 | @tianshu/protocol ServerEvent 类型面缺 teamVaultKey 字段（AR-T4 wire 已上线，类型同步滞后——消费侧 as ServerEvent 透传 + 形状复核补偿） | AR-T4 | 下次动 protocol 包的批次同步（server-event.ts server.connected payload + InfoPayload） |
+
+## P2（残余小口，不冻结新战线）
+
+| # | 欠账 | 来源 | 清偿路径 |
+|---|---|---|---|
+| P2-1 | CRL 刷新成功后不拆存量命中连接（kick 丢失 + 吊销发生的双故障窗口内，被吊销 AK 的活连接存活至自然断连） | AR 批核实 P0-1 残余（2026-12-05） | CRL refresh 成功回调 + registry 按 ak/tenant 反查拆存量（复用 kick 断连机制；注意不触碰 fail-static 停机语义——那是拉取**失败**路径的裁定） |
 
 ## 维护纪律
 

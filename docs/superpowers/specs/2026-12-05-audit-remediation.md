@@ -28,7 +28,7 @@
 - [x] T4-1 server `peekTeamKeyStatus()` 无副作用探测 + 单测（五形态 + 异常 null + 零副作用断言）
 - [x] T4-2 挂接 /info + /event SSE 首帧（await 前置于订阅——首帧语义严格更优）+ info/event-stream spec 扩展
 - [x] T4-3 desktop 主机页警示条（zh/en i18n + source tooltip）+ 条件渲染测试
-- [x] T4-4 验证：server 三 spec 绿 + 全量复核 + desktop console 域绿 + typecheck 绿
+- [x] T4-4 验证：server 三 spec 绿 + relay-admin 五套 42 例绿（本地生成客户端后）+ session-resume 单跑绿（全量并发争抢假红实证）；desktop typecheck 绿 + console 域 192 例绿 + banner 测试绿 + 全量 587/592 文件绿（残 4 文件 6-7 例为本机环境敏感 flaky——binary-resolver 探测本机 channel 浏览器/grep 子进程输出吞没/Radix 弹框时序，两轮集合漂移且与 AR 改动面零交集，主树终端复跑 + CI 仲裁）
 
 ## AR-T5 chat.service 拆分（spec-only，独立批执行）
 
@@ -49,7 +49,7 @@
 
 - T1（2026-12-05）：四件落地。验证：根裸跑 vitest/jest 均 Startup/config Error 带指引文案；`test:packages` 39 文件 477 用例全绿（显式 config 旁路）；wire-git-hooks 登记 core.hooksPath=.githooks；post-merge 无差异分支静默、有 packages 变更分支实际重建 protocol→core dist（worktree 内产物落盘确认）。根 eslint 新文件零问题。附：.githooks 被用户级 gitignore `.*` 规则命中，仓级 .gitignore 反白名单压回。
 - T3+T6（2026-12-05）：策略层+manifest 过账+CI 两步。附带修复：归一化器只认单行 export-from 再导出——mobile-blocks 对 2026-12-02 收敛批的 prettier 多行折行（`@tianshu/core/dist/blocks` 深路径）漏剥致假 ALERT（main 现状 check:drift 本就红）；补多行试探缓冲（闭合带 from 整段丢弃、闭合无 from 本地导出回放不误吞）。fixture 五形态（到期/永久/无据永久/继承/坏日期）全对；真实巡检 57 对 告警 0/错误 0/永久 13/到期 0；三 WARN（chat-blocks 66→51、mobile-blocks 2→0、personalization-config-parse 45→35）人工复核为收敛批+归一化修复所致，--rebase 过账。
-- T4（2026-12-05）：server 三点（vault-key peek 五形态 / /info / /event 首帧——await 前置于订阅修掉既有「事件抢跑首帧」理论竞态）+ desktop 五点（wire 契约小模块/连接注册表捕获与透传/relay 合成帧/api 类型/警示条组件）+ i18n 双语 + 三份测试。协议包 ServerEvent 类型滞后一个字段→台账 P1-7（消费侧形状复核补偿，direct 帧解析同款先例）。
+- T4（2026-12-05）：server 三点（vault-key peek 五形态 / /info / /event 首帧——await 前置于订阅修掉既有「事件抢跑首帧」理论竞态）+ desktop 五点（wire 契约小模块/连接注册表捕获与透传/relay 合成帧/api 类型/警示条组件）+ i18n 双语 + 三份测试。协议包 ServerEvent 类型滞后一个字段→台账 P1-7（消费侧形状复核补偿，direct 帧解析同款先例）。**终态验证：server 全量 149 suite / 1555 例全绿（退出码 0 日志实证）；desktop 全量 587/592 文件绿。**
   - **环境取证（主树行动项）**：worktree 跑 server jest 暴露**主树两处陈旧**——① 主树 `packages/tianshu-core/dist` 落后源码（缺 run-session-context 整模块，即 AR-T1 post-merge 钩子所防陷阱的现存实例）；② 主树 server `@prisma/client` 生成物落后 schema（automationRun.workspaceId 列缺失——CI 每次 prisma:generate 故绿，本地陈旧）。worktree 侧以「server node_modules 真目录 + @tianshu 指回 worktree 包 + 本地 prisma generate（须用 server 本地 prisma 6 CLI——根 npx 给 desktop 的 prisma 7，对 v6 schema 报 P1012）+ relay-admin 客户端本地生成」隔离解决；**主树需 `npm --prefix packages/tianshu-core run build` + `npm run prisma:generate -w apps/tianshu-server` 刷新**（由用户在主树执行）。
   - **worktree 桌面全量双 React 身份坑**：根 node_modules 整体软链主树时组件/react-dom 两路径身份 → useState null 大面积红（~176 文件；scoped 目录跑同批 jsdom 测试却绿，勿被误导）——desktop node_modules 改真目录 + react/react-dom/@testing-library 叶级软链钉主树 realpath 归一后全绿。另 prisma generate 会自动抬 server package.json 的 @prisma/client 声明区间（^6.9→^6.19.3）——越界改动已回退，不随本批夹带。
   - 假绿教训实录：`cmd | tail` 管道使后台任务退出码恒 0（曾误报「server 全量绿」）；两套全量并发跑产生争抢假红（session-resume 单跑即绿）——全量验证一律 `> log 2>&1` 直写 + 显式回显退出码 + 串行跑。

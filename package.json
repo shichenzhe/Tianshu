@@ -30,7 +30,7 @@
     "init": "npm run init -w apps/tianshu-desktop",
     "setup:native-node": "node apps/tianshu-desktop/scripts/setup-native-node.mjs",
     "setup:native": "node apps/tianshu-desktop/scripts/setup-native-all.mjs",
-    "postinstall": "npm run rebuild:native -w apps/tianshu-desktop && node apps/tianshu-desktop/scripts/setup-native-all.mjs || echo '[warn] 原生自愈未全成——跑 npm run setup:native 看分级报告'"
+    "postinstall": "npm run rebuild:native -w apps/tianshu-desktop && node apps/tianshu-desktop/scripts/setup-native-all.mjs || echo '[warn] 原生自愈未全成——跑 npm run setup:native 看分级报告' && node scripts/wire-git-hooks.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

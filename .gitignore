@@ -38,3 +38,7 @@ apps/config/
 
 # superpowers skill 会话过程产物（brainstorm/sdd 状态、截图、日志）
 .superpowers/
+
+# AR-T1（2026-12-05）：.githooks 需入库——用户级 gitignore 的 .* 规则会忽略它，仓级反白名单压回（仓级优先于 global excludesFile）
+!.githooks/
+!.githooks/**

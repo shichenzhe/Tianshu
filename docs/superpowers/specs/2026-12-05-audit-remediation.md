@@ -4,11 +4,11 @@
 
 ## AR-T1 假红根除
 
-- [ ] T1-1 根 `vitest.config.ts` throw 守卫（指引：npm run test / test:packages）
-- [ ] T1-2 根 `jest.config.cjs` throw 守卫（指引：npm run test -w apps/tianshu-server）
-- [ ] T1-3 `.githooks/post-merge`（packages 变更 → 重建共享包 dist，advisory）+ chmod +x
-- [ ] T1-4 根 `scripts/wire-git-hooks.mjs` + postinstall 尾段挂接
-- [ ] T1-5 验证：根裸跑 vitest/jest fail-fast；test:packages 不受影响；hook 两分支模拟
+- [x] T1-1 根 `vitest.config.ts` throw 守卫（指引：npm run test / test:packages）
+- [x] T1-2 根 `jest.config.cjs` throw 守卫（指引：npm run test -w apps/tianshu-server）
+- [x] T1-3 `.githooks/post-merge`（packages 变更 → 重建共享包 dist，advisory）+ chmod +x
+- [x] T1-4 根 `scripts/wire-git-hooks.mjs` + postinstall 尾段挂接
+- [x] T1-5 验证：根裸跑 vitest/jest fail-fast；test:packages 不受影响；hook 两分支模拟
 
 ## AR-T2 迁移器收敛（spec-only，独立批实施）
 
@@ -47,4 +47,4 @@
 
 ## 实施记录
 
-（随实施更新）
+- T1（2026-12-05）：四件落地。验证：根裸跑 vitest/jest 均 Startup/config Error 带指引文案；`test:packages` 39 文件 477 用例全绿（显式 config 旁路）；wire-git-hooks 登记 core.hooksPath=.githooks；post-merge 无差异分支静默、有 packages 变更分支实际重建 protocol→core dist（worktree 内产物落盘确认）。根 eslint 新文件零问题。

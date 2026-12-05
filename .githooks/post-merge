@@ -1,0 +1,18 @@
+#!/bin/sh
+# AR-T1（spec 2026-12-05-audit-remediation §1）：packages/ 变更合并后自动
+# 刷新共享包 dist——主树 dist 滞后会使 server/mobile 消费旧产物，jest/
+# TS2307 假红（合并含 packages 变更的分支后必须重建 dist 的 prose 纪律
+# 在此工具化）。advisory 语义：构建失败大声留痕，不阻断 merge 体验。
+changed=$(git diff --name-only ORIG_HEAD HEAD -- packages/ 2>/dev/null | head -1)
+[ -n "$changed" ] || exit 0
+if [ ! -d node_modules ]; then
+  echo "[post-merge] node_modules 缺失——先 npm install；本次跳过共享包 dist 刷新"
+  exit 0
+fi
+echo "[post-merge] 检测到 packages/ 变更，重建共享包 dist（protocol→core 链式）…"
+if npm --prefix packages/tianshu-core run build; then
+  echo "[post-merge] 共享包 dist 已刷新"
+else
+  echo "[post-merge][WARN] dist 刷新失败——请手动执行：npm --prefix packages/tianshu-core run build"
+fi
+exit 0

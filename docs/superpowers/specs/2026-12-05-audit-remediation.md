@@ -34,7 +34,7 @@
 ## AR-T5 chat.service 拆分（独立批执行；刀口序按结构实勘修正，见实施记录）
 
 - [x] T5-1 首刀：assembleContext → chat-context-assembly.ts（deps 显式注入，`66603dcf`）
-- [ ] T5-2 标题/润色/handover 刀（~250 行）
+- [x] T5-2 第二刀：标题/润色/handover → chat-aux-completions.ts（`f30567a5`）
 - [ ] T5-3 审批恢复面刀（~250 行，需回调倒置）
 - [ ] T5-4 streamAndPersist 刀（~330 行，最难；目标 chat.service.ts <800 行）
 
@@ -49,6 +49,7 @@
 
 ## 实施记录
 
+- T5 第二刀（2026-12-05 续篇三，`f30567a5`）：辅助补全面（titleModelText/generateTitleIfFirstExchange/polishText/handoverSummary + STYLE_PROMPTS）迁 chat-aux-completions.ts（249 行）；chat.service 2717→2603。**测试覆写契约保真是本刀要点**：titleModelText 是测试实例覆写点（`svc.titleModelText = fn` 后直调私有 generateTitleIfFirstExchange）——服务保留公开方法委托默认实现，generateChatTitle 经 `deps.titleModel → this.titleModelText` 调用期分发，覆写后生效（runGuard 群实证）。polish 公开包装（server-face 桥）与 handoverModelText 构造注入点原位不动。验证：typecheck/eslint 绿 + 相关五套件 255/255 + 桌面全量 6317/6324（残 7 全落已知环境敏感四文件集，与首刀全量同总数同池漂移，chat 域零失败）。
 - T5 首刀（2026-12-05 续篇二，`66603dcf`）：assembleContext（~270 行）整体迁 chat-context-assembly.ts——ChatAssemblyDeps 十二成员显式注入面（getSession/getEffectiveModelId/getRunFollowupContext?/resolveAgentOptions/resolveWorkflowCreatorEnabled/collectEnabledSkills/collectSkills/getProjectPromptContext/runtimeFilter?/effectiveContextWindow/memberChatModel/respondApproval），薄委托保留四调用点签名；三纯函数（buildModeSystem/isolateProjectTools）+ 两常量随迁；chat.service 2960→2717 行（累计 3035→2717）。**可选链语义保真实录**：首版包装无条件调用 getRunFollowupContext，被 chat-checkpoint/chat-cache-control 等套件当场抓出（测试窄 stub sessions 不带该成员——原 `?.` 可选调用容忍缺席），改条件透传（方法在场才给箭头）。验证：typecheck 绿 + chat 域七套件 163/163 绿 + 桌面全量 6317/6324（残 7 全落已知 node26 环境敏感四文件集：binary-resolver×2/file-tools×3 具名 + e2e-crypto/run-session-view 并发偶发 2，定向复跑四文件 46/51 收口确认，与本刀零交集）+ 两文件 eslint 清零。
 - T2（2026-12-05 续篇，计划 plans/2026-12-05-ar-t2-migration-runner.md）：S1 注册表（v1..v7 脚本步骤，双形态 scriptBase 探测——打包态 `dist-electron/script` / 源码态 `infrastructure/script`，计划勘误：原「Application 同款 __dirname 锚」对源码态不成立）+ runner（逐步落账/失败中止/幂等重放；spec §2 事务语义勘误同步补记）+ Application 接线（VersionRepository.update 死代码移除）；S2 十 ensure 收编 v8..v17（事件裁剪拆 `pruneExpiredEventStats` 运行时维护；v16 cleanup 在 runner 测试以同 id stub 替身——其语义由专属测试分守）+ Constants 17 + 阶梯拆除（迁移失败从「记日志继续」改为中止启动——Ruling 2 方向对 v8..v16 同样生效，属设计内变更）+ 十个测试文件重指向/契约迁移（registry↔Constants 联动自 migration-replay 迁入；7→17 升级路径真库实证含 oauthToken 落列抽查）；S3 schema-mismatch 阻断决策四形态测试 + Application 打包态 dialog 接线。全量 590/595（残 4=本机 node26 环境 flaky，CI node22 仲裁）。
 - T5 待续注（本续篇结构实勘）：审批恢复面残余多为薄委托（前两刀已迁肉）——真正肥肉是流式核心（send/sendRound/streamAndPersist/assembleContext ≈1500 行）；下批刀口按实况重排：assembleContext（~275 行，纯度高）→ 标题/润色/handover（~250 行）→ 审批恢复面（~250 行，需回调倒置）→ streamAndPersist（~330 行，最难）。spec §5 原刀口名按此修正。

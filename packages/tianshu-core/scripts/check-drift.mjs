@@ -264,7 +264,9 @@ function main() {
         errorCount += 1;
       } else {
         permanentCount += 1;
-        console.log(`[PERM]  ${pair.id}（permanent：${pair.note.slice(0, 40)}…）`);
+        console.log(
+          `[PERM]  ${pair.id}（permanent：${pair.note.slice(0, 40)}…）`,
+        );
       }
     } else {
       const retireBy = pair.retireBy ?? defaultRetireBy;

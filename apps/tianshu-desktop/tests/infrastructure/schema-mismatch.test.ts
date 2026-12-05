@@ -25,8 +25,9 @@ describe("describeSchemaMismatch（AR-T2 S3 打包态阻断）", () => {
   });
 
   it("三 reason 的 message 互不相同（解释面可区分）", () => {
-    const messages = (["inversion", "snapshotMismatch", "unreadableOption"] as const)
-      .map((r) => describeSchemaMismatch(r, true)!.message.split("。")[0]);
+    const messages = (
+      ["inversion", "snapshotMismatch", "unreadableOption"] as const
+    ).map((r) => describeSchemaMismatch(r, true)!.message.split("。")[0]);
     expect(new Set(messages).size).toBe(3);
   });
 

@@ -36,7 +36,7 @@ function scriptDirs(): string[] {
   return readdirSync(SCRIPT_DIR, { withFileTypes: true })
     .filter((e) => e.isDirectory() && /^v\d+$/.test(e.name))
     .map((e) => e.name)
-    .sort((a, b) => Number(a.slice(1)) - Number(a.slice(1)));
+    .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
 }
 
 /** 去注释行后按分号拆分（模拟 sql-file-executor 最小语义，v1 全量测试同款） */

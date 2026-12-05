@@ -5,7 +5,7 @@
  * 绑定真库——db_version 表由 runner 的 initTable 落，与 v1 快照职责
  * 分界一致）。
  */
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -69,12 +69,10 @@ vi.mock("../../electron/generated/prisma/client", () => ({
   },
 }));
 
-const { runMigrations } = await import(
-  "../../electron/infrastructure/migrations/runner"
-);
-const { MIGRATIONS } = await import(
-  "../../electron/infrastructure/migrations/registry"
-);
+const { runMigrations } =
+  await import("../../electron/infrastructure/migrations/runner");
+const { MIGRATIONS } =
+  await import("../../electron/infrastructure/migrations/registry");
 import type { Migration } from "../../electron/infrastructure/migrations/registry";
 
 const FINAL = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -97,9 +95,7 @@ const RUNNABLE: readonly Migration[] = MIGRATIONS.map((m) =>
 const tableExists = (name: string): boolean =>
   (
     realDb.current
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name = ?",
-      )
+      .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name = ?")
       .all(name) as Array<{ name: string }>
   ).length > 0;
 
@@ -131,7 +127,9 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     const rows = realDb.current
       .prepare("SELECT version FROM db_version ORDER BY id")
       .all() as Array<{ version: number }>;
-    expect(rows.map((r) => r.version)).toEqual(MIGRATIONS.map((m) => m.version));
+    expect(rows.map((r) => r.version)).toEqual(
+      MIGRATIONS.map((m) => m.version),
+    );
   });
 
   it("幂等重跑：已达终版再跑零步骤零副作用", async () => {

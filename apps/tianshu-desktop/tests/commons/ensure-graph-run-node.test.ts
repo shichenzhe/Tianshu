@@ -121,12 +121,10 @@ describe("ensureGraphRunNodeTable", () => {
     executeRawCalls.length = 0;
     // AR-T2 S2：函数自 steps 导入、prisma 单例自 prisma-client 导入
     // （steps 无默认导出——迁移函数与单例装配分家后的新布局）
-    const { ensureGraphRunNodeTable } = await import(
-      "../../electron/infrastructure/migrations/steps"
-    );
-    const { default: prisma } = await import(
-      "../../electron/commons/prisma-client"
-    );
+    const { ensureGraphRunNodeTable } =
+      await import("../../electron/infrastructure/migrations/steps");
+    const { default: prisma } =
+      await import("../../electron/commons/prisma-client");
     // 列探测动态改写：列清单含 round → 补列分支短路（幂等重跑不发 ALTER）
     const client = prisma as unknown as {
       $queryRawUnsafe: ReturnType<typeof vi.fn>;

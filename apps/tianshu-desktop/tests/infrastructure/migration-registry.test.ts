@@ -54,9 +54,8 @@ vi.mock("../../electron/generated/prisma/client", () => ({
   },
 }));
 
-const { MIGRATIONS } = await import(
-  "../../electron/infrastructure/migrations/registry"
-);
+const { MIGRATIONS } =
+  await import("../../electron/infrastructure/migrations/registry");
 import { Constants } from "../../electron/Constants";
 
 describe.skipIf(!Database)("AR-T2 迁移注册表结构不变量", () => {

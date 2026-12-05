@@ -68,7 +68,11 @@ export const MIGRATIONS: readonly Migration[] = [
   //  索引(17)——索引依赖表在场。事件表 90 天裁剪是运行时维护非迁移，
   //  在 prisma-client.pruneExpiredEventStats。
   { version: 8, id: "artifact-table", up: steps.ensureArtifactTable },
-  { version: 9, id: "provider-context-window", up: steps.ensureProviderColumns },
+  {
+    version: 9,
+    id: "provider-context-window",
+    up: steps.ensureProviderColumns,
+  },
   { version: 10, id: "mcp-oauth-column", up: steps.ensureMcpColumns },
   { version: 11, id: "monitor-tables", up: steps.ensureMonitorTables },
   { version: 12, id: "graph-run-node", up: steps.ensureGraphRunNodeTable },

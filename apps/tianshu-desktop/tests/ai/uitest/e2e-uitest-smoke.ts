@@ -897,9 +897,8 @@ async function runPathD(
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
     .default;
   const { Constants } = await import("../../../electron/Constants.ts");
-  const { runMigrations } = await import(
-    "../../../electron/infrastructure/migrations/runner.ts"
-  );
+  const { runMigrations } =
+    await import("../../../electron/infrastructure/migrations/runner.ts");
   const { default: UitestRepo } =
     await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
   const { default: AutomationRepository } =
@@ -912,9 +911,8 @@ async function runPathD(
   // 真实迁移链（AR-T2 起 = Application.initDatabase 同一 runner 单点：
   // v1..v17 含 ensure 收编步骤；快照指纹仅防旧库漂移，临时单次库不复跑
   // ——跳过指纹记录）
-  const { default: VersionRepository } = await import(
-    "../../../electron/infrastructure/version/version.repo.ts"
-  );
+  const { default: VersionRepository } =
+    await import("../../../electron/infrastructure/version/version.repo.ts");
   const before = await VersionRepository.getCurrent();
   const result = await runMigrations(Constants.DATABASE_VERSION);
   log(

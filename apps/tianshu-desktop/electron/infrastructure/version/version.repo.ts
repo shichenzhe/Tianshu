@@ -33,25 +33,6 @@ export default class VersionRepository {
     return result?.version ?? 0;
   }
 
-  // 检查并更新数据库版本
-  static async update(
-    currentVersion: number,
-    targetVersion: number,
-  ): Promise<void> {
-    console.info(
-      `Updating database from db_version ${currentVersion} to ${targetVersion}`,
-    );
-
-    if (currentVersion === targetVersion) {
-      return;
-    }
-
-    // 更新数据库版本记录
-    await prisma.db_version.create({
-      data: {
-        version: targetVersion,
-      },
-    });
-    console.info(`Database updated to version ${targetVersion}`);
-  }
+  // 检查并更新数据库版本：update 已随 AR-T2 S1 收编进 runner 的逐步落账
+  // （prisma.db_version.create per step）——此处不再保留终值单写形态
 }

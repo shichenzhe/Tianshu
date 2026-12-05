@@ -59,7 +59,7 @@ import { FileHistoryService } from "./domains/security/file-history";
 import FileWriteIpc from "./domains/ai/file-window/file-write-ipc";
 import { isPathGrantedSync } from "./domains/ai/file-window/granted-paths";
 import { registerGrantedPathsIpc } from "./domains/ai/file-window/granted-paths-ipc";
-import SqlFileExecutor from "./commons/sql-file-executor";
+import { runMigrations } from "./infrastructure/migrations/runner";
 import { fileURLToPath } from "node:url";
 import Log from "./commons/Log";
 import AppInfoService from "./commons/app-info.service";
@@ -294,25 +294,13 @@ export default class Application {
       }
 
       if (currentVersion < this.databaseVerson) {
-        const sqlFileExecutor = new SqlFileExecutor();
-        for (let i = currentVersion + 1; i <= this.databaseVerson; i++) {
-          const sqlPath = path.join(path.join(__dirname, "script"), "v" + i);
-          Log.info(`执行升级脚本: ${sqlPath}`);
-
-          await sqlFileExecutor.executeFile(
-            path.join(sqlPath, "upgrade-table.sql"),
-          );
-          try {
-            await sqlFileExecutor.executeFile(
-              path.join(sqlPath, "upgrade-data.sql"),
-            );
-          } catch (e) {
-            Log.error("upgrade data error", e);
-          }
-          Log.info(`upgrade database to v${i}`);
-        }
-
-        await VersionRepository.update(currentVersion, this.databaseVerson);
+        // AR-T2 S1：升级循环收敛为单点 runner（逐步落账/失败中止/幂等重放
+        // ——语义见 runner.ts 头注释；v1..v7 脚本步骤与既有 for-loop 等价）
+        const result = await runMigrations(this.databaseVerson);
+        Log.info(
+          `迁移执行完成: v${result.from} → v${result.to}`,
+          result.applied,
+        );
         await recordSnapshotHash(prisma.option, snapshotHash);
       }
 

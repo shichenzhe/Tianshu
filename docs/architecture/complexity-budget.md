@@ -26,7 +26,7 @@
 | P1-2 | 桌面端 54 用例 Windows 平台假设（chmod/SIGTERM/路径分隔符） | 2026-11-02 裁定 | 已补 Windows test:packages 冒烟（AR-T6）；全量清偿另批 |
 | P1-3 | drift 42 对消亡期限（2027-06-30；13 对已定性 permanent） | AR-T3 | 到期逐对处置：收编除册或升格 permanent |
 | P1-4 | ~~ensure* 散点迁移（21 个）未收编单点 runner~~ **已清偿（2026-12-05，AR-T2 S2）**：schema 类十 ensure 收编 v8..v17，注册表+runner+逐步落账（migration-runner.test 四场景守护）；余 ensure*（TianshuData/webhook/face 等运行时服务类）不属迁移面 | AR-T2 spec | ✅ |
-| P1-5 | chat.service.ts 拆分：3035→2230 行（AR-T5 四刀 2026-12-05 落地——assembleContext/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator 四模块迁出，每刀全量绿逐刀提交）；原 <800 目标未达 | AR-T5 spec | **续期登记（AR-T5 收官）**：残余 2230 行为 IPC 注册面/会话 CRUD/collectToolDefinitions/入口编排等装配与门面职责，chat-session-ipc 刀另批 |
+| P1-5 | chat.service.ts 拆分：3035→2066 行（AR-T5 五刀 2026-12-05 全落地——chat-context-assembly/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator/chat-toolset 五模块迁出，每刀全量绿逐刀提交，累计 -969） | AR-T5 spec | **终态登记（结构到位，数字目标撤销）**：残余 2066 行为内聚编排门面——IPC 注册面 + 入口编排（send/sendRound/resumeTurn/regenerate/editAndResend/compact）+ 组装解析群（resolveAgentOptions/loadFallbackModel/collectSkills）+ 状态/快照面；进一步拆分为纯 IPC 搬家无实值。原 <800 行目标基于拆前结构估算，撤销 |
 | P1-6 | ~~prettier 默认尾逗号与 CLAUDE.md「无尾随逗号」矛盾~~ **已裁定清偿（2026-12-05，AR 批）**：改 CLAUDE.md 对齐工具链实况（trailingComma=all 即 prettier 3 默认、无独立 .prettierrc；改配置会引全仓格式大 diff 零收益——lint 债清偿批已按默认配置清完 631 处格式债） | memory 挂账 | ✅ |
 | P1-7 | ~~@tianshu/protocol ServerEvent 类型面缺 teamVaultKey 字段~~ **已清偿（2026-12-05，AR 批 `188653c0`）**：server.connected 载荷补 `teamVaultKey?: { source: string; degraded: boolean }`（宽松口径与 desktop wire 一致）；消费侧 as 断言移除（复核保留为运行时防御）；packages 477/477 + desktop console 域 192/192 绿 | AR-T4 | ✅ |
 

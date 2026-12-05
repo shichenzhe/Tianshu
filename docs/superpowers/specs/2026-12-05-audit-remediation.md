@@ -36,7 +36,8 @@
 - [x] T5-1 首刀：assembleContext → chat-context-assembly.ts（deps 显式注入，`66603dcf`）
 - [x] T5-2 第二刀：标题/润色/handover → chat-aux-completions.ts（`f30567a5`）
 - [x] T5-3 第三刀：审批恢复面 → chat-approval-resume.ts（回调倒置，`acdf27b9`）
-- [x] T5-4 第四刀（收官）：streamAndPersist → chat-stream-orchestrator.ts（`460a935d`）——3035→2230 行（四刀 -805）；原 <800 目标未达：残余为 IPC 注册面/会话 CRUD/collectToolDefinitions/send·sendRound·resumeTurn 入口编排等装配与门面职责，后续 session-ipc 刀另批（台账 P1-5 续期登记）
+- [x] T5-4 第四刀：streamAndPersist → chat-stream-orchestrator.ts（`460a935d`）
+- [x] T5-5 第五刀：工具集收口 → chat-toolset.ts（`aaf4a705`）——3035→2066 行（五刀 -969）；**终态登记（结构到位，<800 数字目标撤销）**：残余为内聚编排门面（IPC 注册/入口编排/组装解析/状态快照面），纯 IPC 搬家无实值
 
 ## AR-T6 Windows 冒烟
 

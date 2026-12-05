@@ -45,6 +45,13 @@ import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
 import { assembleChatContext } from "./chat-context-assembly";
 import {
+  lastUserMessageId,
+  respondApprovalRemember as respondApprovalRememberImpl,
+  restorePendingApprovals as restorePendingApprovalsImpl,
+  restoredApprovalItemOf,
+  resumeRestoredApproval as resumeRestoredApprovalImpl,
+} from "./chat-approval-resume";
+import {
   chatHandoverSummary,
   generateChatTitle,
   polishChatText,
@@ -143,7 +150,7 @@ import { filterDisabledSkills } from "../skill/skill-sync";
 import type { ToolDefinition } from "../agent/file-tools";
 import {
   ApprovalCoordinator,
-  approvalResumeDirective,
+  type ApprovalPendingMeta,
 } from "../agent/approval";
 import { createPrismaApprovalStore } from "../agent/approval-store";
 import {
@@ -1323,7 +1330,7 @@ export default class ChatService {
       // 会话最后一条 user 消息，锚定消息历史）；lastUserMessageId 自吞错
       // 降级 null（落行是尽力而为的持久化面，不挡审批链）
       requestApproval: (toolCallId, argSummary, toolName, args) =>
-        this.lastUserMessageId(sessionId).then((messageId) =>
+        lastUserMessageId(sessionId).then((messageId) =>
           this.approvals.request(sessionId, toolCallId, argSummary, undefined, {
             userId: session.userId ?? null,
             toolName: toolName ?? "",
@@ -2245,22 +2252,6 @@ export default class ChatService {
   }
 
   /**
-   * 挂起行 → 待审卡渲染载荷（A2 批 Task 6 提取单份：chat:status 与
-   * server-face session/status 清单同源同形）
-   */
-  private static restoredApprovalItemOf(meta: {
-    toolCallId: string;
-    toolName: string;
-    argSummary: string;
-  }): RestoredApprovalItem {
-    return {
-      toolCallId: meta.toolCallId,
-      toolName: meta.toolName,
-      argSummary: meta.argSummary,
-    };
-  }
-
-  /**
    * 查询会话流状态（切回会话时恢复 UI 用，spec §4；P1 增含 tools 态，
    * P3 增含 accessMode 供权限胶囊恢复）。A1 批 Task 5：增 pendingApprovals
    * ——重启恢复的待审行（消息级重建待审卡渲染源；活流挂起横幅仍由 tools
@@ -2287,7 +2278,7 @@ export default class ChatService {
       tools: snap?.tools ?? { order: [], map: {} },
       pendingApprovals: this.approvals
         .listRestored(sessionId)
-        .map(ChatService.restoredApprovalItemOf),
+        .map(restoredApprovalItemOf),
       resumableTurn,
     };
   }
@@ -2299,9 +2290,7 @@ export default class ChatService {
    * 渲染不进本清单）。归属校验在路由层（会话 owner 门），行级不滤
    */
   listPendingApprovals(sessionId: number): RestoredApprovalItem[] {
-    return this.approvals
-      .listRestored(sessionId)
-      .map(ChatService.restoredApprovalItemOf);
+    return this.approvals.listRestored(sessionId).map(restoredApprovalItemOf);
   }
 
   /**
@@ -2427,119 +2416,48 @@ export default class ChatService {
     );
   }
 
-  /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */
-  private async lastUserMessageId(sessionId: number): Promise<number | null> {
-    try {
-      const row = await prisma.message.findFirst({
-        where: { sessionId, role: "user" },
-        orderBy: { id: "desc" },
-        select: { id: true },
-      });
-      return row?.id ?? null;
-    } catch {
-      return null;
-    }
-  }
-
   /**
    * 重启恢复入口（A1 批 Task 5）：Application 启动时扫 approvalPending
    * 未决行重建内存表（ensureApprovalPendingTable 之后调用——建表先行，
    * 否则 list 查询 no such table）。恢复行无活流等待者，待审卡经
-   * chat:status.pendingApprovals 透出渲染
+   * chat:status.pendingApprovals 透出渲染。AR-T5 第三刀：实现迁
+   * chat-approval-resume.restorePendingApprovals
    */
   async restorePendingApprovals(): Promise<void> {
-    try {
-      const restored = await this.approvals.restore();
-      if (restored.length > 0) {
-        Log.info(`审批挂起恢复 ${restored.length} 行（消息级重建待审）`);
-      }
-    } catch (e) {
-      Log.warn("审批挂起恢复失败", e instanceof Error ? e.message : e);
-    }
+    return restorePendingApprovalsImpl({
+      restore: () => this.approvals.restore(),
+    });
   }
 
   /**
-   * 恢复行决议续跑（A2 批 Task 4 切换：决议即 resume 原流）。原路径 = 消息
-   * 级重建续新流（T5）——本路径**先试 resume**：会话存在可恢复轮时决议值
-   * 预注入协调器，resumeTurn 对 pending thread null 重入，重放的工具节点
-   * 重触发审批命中预注入立即放行（工具以决议结果继续）；checkpoint 丢失
-   * （RESUME_THREAD_LOST）降级续新流（T5 既有路径，指令明示模型按决议
-   * 继续——批准时如仍需该操作由模型重新发起，重新过审批门，语义诚实不越
-   * 权）。会话已删/归档/归属不可解：行已在决议时删除，静默放弃续跑；
-   * send/resume 失败（并发流等）toast 级错误 chunk 回传本会话视图
+   * 恢复行决议续跑（A2 批 Task 4 切换：决议即 resume 原流；先试 resume、
+   * RESUME_THREAD_LOST 降级续新流——语义详见实现侧注释）。AR-T5 第三刀：
+   * 实现迁 chat-approval-resume.resumeRestoredApproval——回调倒置面，
+   * send/resumeTurn/findResumableTurn/emit 经 deps 注入下行
    */
   private async resumeRestoredApproval(
-    meta: {
-      toolCallId: string;
-      sessionId: number;
-      userId: number | null;
-      toolName: string;
-      argSummary: string;
-      /** T1 落行摘要（审批消费批 T2 二级键兜底注册用；旧行 null 仅一级） */
-      argsDigest: string | null;
-    },
+    meta: ApprovalPendingMeta,
     approved: boolean,
   ): Promise<void> {
-    try {
-      const session = await this.sessions.getSession(meta.sessionId);
-      if (!session || session.archivedAt) {
-        return;
-      }
-      const userId = session.userId ?? meta.userId;
-      if (userId == null) {
-        Log.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
-        return;
-      }
-      // 先试 resume 原流：预注入 + null 重入（T5 行消费已由 respond→settle
-      // 完成，预注入只登记重放直通值；未消费残留由轮收尾 voidAll 清）。
-      // 二级键同注册（审批消费批 T2）：成员循环不在主 checkpoint 内——resume
-      // 重跑成员重新生成新 toolCallId，一级 miss 时按 (sessionId, toolName,
-      // argsDigest) 二级命中直通，决议跨中断传递
-      const turn = await this.findResumableTurn(session);
-      if (turn) {
-        this.approvals.preseedDecision(
-          meta.toolCallId,
-          approved,
-          meta.sessionId,
-          { toolName: meta.toolName, argsDigest: meta.argsDigest },
-        );
-        try {
-          await this.resumeTurn(meta.sessionId, turn.turnKey, userId);
-          return;
-        } catch (e) {
-          // checkpoint 丢失（探测到 resume 间的窄竞态）→ 降级续新流；
-          // 其余错误上抛走既有 APPROVAL_RESUME_FAILED 面
-          if (
-            (e instanceof Error ? e.message : String(e)) !==
-            "RESUME_THREAD_LOST"
-          ) {
-            throw e;
-          }
-          Log.warn(
-            `审批恢复 resume 降级续新流 sessionId=${meta.sessionId}`,
-            e instanceof Error ? e.message : e,
-          );
-        }
-      }
-      // 降级链：checkpoint 丢失/无可恢复轮 → 续新流（T5 既有路径）
-      await this.send(
-        {
-          sessionId: meta.sessionId,
-          content: approvalResumeDirective(meta, approved),
-        },
-        userId,
-      );
-    } catch (e) {
-      Log.warn(
-        `审批恢复续跑失败 sessionId=${meta.sessionId}`,
-        e instanceof Error ? e.message : e,
-      );
-      this.emit(meta.sessionId, {
-        type: "error",
-        errorCode: "APPROVAL_RESUME_FAILED",
-        message: e instanceof Error ? e.message : String(e),
-      });
-    }
+    return resumeRestoredApprovalImpl(
+      {
+        getSession: (id) => this.sessions.getSession(id),
+        findResumableTurn: (session) => this.findResumableTurn(session),
+        preseedDecision: (toolCallId, approvedFlag, sessionId, secondary) =>
+          this.approvals.preseedDecision(
+            toolCallId,
+            approvedFlag,
+            sessionId,
+            secondary,
+          ),
+        resumeTurn: (sessionId, turnKey, userId) =>
+          this.resumeTurn(sessionId, turnKey, userId),
+        send: (params, userId) => this.send(params, userId),
+        emit: (sessionId, chunk) => this.emit(sessionId, chunk),
+      },
+      meta,
+      approved,
+    );
   }
 
   stop(sessionId: number): void {
@@ -2568,12 +2486,8 @@ export default class ChatService {
     );
   }
 
-  /** 远控审批应答（可选记住——审批记住批）：approve+remember 且控制端
-   *  上送 toolName 时，先落工作空间工具记忆（会话归属校验同 IPC 口径；
-   *  记忆先落防竞速——本次放行后同工具再触发即命中直执行），后 respond；
-   *  toolName 未上送 / 会话无工作空间时 remembered=false 只应答。
-   *  pattern（参数级审批批）：控制端审批横幅「始终允许」下拉的参数前缀
-   *  选项上送——落 pattern 行（session/approve 契约 ApproveParams.pattern） */
+  /** 远控审批应答（可选记住——审批记住批；语义详见实现侧注释）。
+   *  AR-T5 第三刀：实现迁 chat-approval-resume.respondApprovalRemember */
   async respondApprovalRemember(
     sessionId: number,
     toolCallId: string,
@@ -2583,21 +2497,24 @@ export default class ChatService {
     toolName: string | null,
     pattern?: string | null,
   ): Promise<{ hit: boolean; remembered: boolean }> {
-    let remembered = false;
-    if (remember && approved && toolName != null && toolName !== "") {
-      await this.sessions.assertSessionOwned(sessionId, userId);
-      const session = await this.sessions.getSession(sessionId);
-      if (session?.workspaceId != null) {
-        await this.rememberTool(
-          session.workspaceId,
-          toolName,
-          userId,
-          pattern ?? null,
-        );
-        remembered = true;
-      }
-    }
-    const hit = this.approvals.respond(toolCallId, approved);
-    return { hit, remembered };
+    return respondApprovalRememberImpl(
+      {
+        assertSessionOwned: (id, uid) =>
+          this.sessions.assertSessionOwned(id, uid),
+        getSession: (id) => this.sessions.getSession(id),
+        rememberTool: (workspaceId, name, uid, pat) =>
+          this.rememberTool(workspaceId, name, uid, pat),
+        respond: (callId, flag) => this.approvals.respond(callId, flag),
+      },
+      {
+        sessionId,
+        toolCallId,
+        approved,
+        userId,
+        remember,
+        toolName,
+        pattern,
+      },
+    );
   }
 }

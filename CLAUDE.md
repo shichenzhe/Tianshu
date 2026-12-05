@@ -222,7 +222,7 @@ npm run typecheck -w apps/tianshu-mobile   # tsc
 
 ### 代码风格
 
-- Prettier：双引号、分号、tabWidth=2、printWidth=80、无尾随逗号
+- Prettier：双引号、分号、tabWidth=2、printWidth=80、trailingComma=all（prettier 3 默认——无独立 .prettierrc，eslint-plugin-prettier 走默认配置；2026-12-05 P1-6 裁定：原「无尾随逗号」表述与工具链实况矛盾，对齐实况而非改配置引全仓格式 diff）
 - ESLint：生产环境禁用 `console` 和 `debugger`
 - 路径别名：`@/*` → `src-react/*`
 

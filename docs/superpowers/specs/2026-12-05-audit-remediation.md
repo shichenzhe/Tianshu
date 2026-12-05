@@ -42,8 +42,8 @@
 
 ## AR-T7 复杂度预算台账
 
-- [ ] T7-1 `docs/architecture/complexity-budget.md`（P0/P1 台账 + 冻结规则 Ruling 5）
-- [ ] T7-2 CLAUDE.md 新人入口加一行链接
+- [x] T7-1 `docs/architecture/complexity-budget.md`（P0/P1 台账 + 冻结规则 Ruling 5）
+- [x] T7-2 CLAUDE.md 新人入口加一行链接
 
 ## 实施记录
 

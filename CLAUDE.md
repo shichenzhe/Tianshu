@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 天枢（Tianshu）——Electron + Prisma + TypeScript + React 跨平台桌面应用（北斗第一星，意为"核心枢纽"；基于 shu-electron-starter 脚手架模板）。
 
-**新人入口**：[术语总表 docs/architecture/glossary.md](docs/architecture/glossary.md)（一词多义/一物多名收口，先查再问）；[spec 代号索引 docs/superpowers/specs/README.md](docs/superpowers/specs/README.md)（代码注释中 R/T/批次代号的解码表）。
+**新人入口**：[术语总表 docs/architecture/glossary.md](docs/architecture/glossary.md)（一词多义/一物多名收口，先查再问）；[spec 代号索引 docs/superpowers/specs/README.md](docs/superpowers/specs/README.md)（代码注释中 R/T/批次代号的解码表）；[复杂度预算台账 docs/architecture/complexity-budget.md](docs/architecture/complexity-budget.md)（未清偿欠账清单——新战线开批前 P0 须清零，见冻结规则）。
 
 **monorepo（三端 apps/\* 对称）**：`apps/tianshu-desktop`（桌面端）/ `apps/tianshu-server`（NestJS 无头服务端）/ `apps/tianshu-mobile`（Expo/RN 移动控制端）三端对称布局——server 与 mobile 的 subtree 并入发生在 squash 前史（现仓库为单根历史 `53632244`，前史不可溯，勿按 `git log --graph` 索骥）；根目录为纯 workspace 壳（workspaces + overrides + allowScripts + postinstall + 委托脚本 + 工具链 devDeps），npm workspaces 管理（根 package.json `workspaces: ["apps/*", "packages/*"]`），三端共享 `packages/*` 协议与核心逻辑包。
 

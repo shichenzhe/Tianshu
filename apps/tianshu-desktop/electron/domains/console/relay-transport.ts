@@ -523,9 +523,6 @@ export class RelayTransport extends TransportBase {
       } | null;
       const instanceId = body?.data?.instanceId;
       if (body?.code === "2000" && typeof instanceId === "string") {
-        // as ServerEvent：teamVaultKey 为 AR-T4 新增 wire 字段，协议包
-        // ServerEvent 类型面滞后一个同步批次（台账 P1-7）——direct 帧解析
-        // 同款透传先例；消费侧（connections）读时形状复核
         this.emitEvent({
           type: "server.connected",
           payload: {
@@ -537,12 +534,13 @@ export class RelayTransport extends TransportBase {
             ...(typeof body.data?.protocolVersion === "number"
               ? { protocolVersion: body.data.protocolVersion }
               : {}),
-            // 团队密钥降级态（AR-T4）：/info 透传（形状复核防未知被控端）
+            // 团队密钥降级态（AR-T4）：/info 透传（形状复核防未知被控端；
+            // 协议类型面已同步——P1-7 清偿）
             ...(isTeamVaultKeyStatus(body.data?.teamVaultKey)
               ? { teamVaultKey: body.data.teamVaultKey }
               : {}),
           },
-        } as ServerEvent);
+        });
       }
     } catch (e) {
       Log.warn("relay transport 合成 server.connected 失败", e);

@@ -827,9 +827,9 @@ export class ConnectionRegistry {
           typeof event.payload.protocolVersion === "number"
             ? event.payload.protocolVersion
             : undefined;
-        // 团队密钥降级态（AR-T4）：同款直接覆盖（重连自愈不留陈旧值）
-        const teamVaultWire = (event.payload as { teamVaultKey?: unknown })
-          .teamVaultKey;
+        // 团队密钥降级态（AR-T4）：同款直接覆盖（重连自愈不留陈旧值）；
+        // 协议类型面已同步（P1-7 清偿）——复核保留为运行时防御
+        const teamVaultWire = event.payload.teamVaultKey;
         entry.teamVaultKey = isTeamVaultKeyStatus(teamVaultWire)
           ? teamVaultWire
           : undefined;

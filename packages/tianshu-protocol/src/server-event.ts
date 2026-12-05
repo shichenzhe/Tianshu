@@ -218,6 +218,12 @@ export type ServerEvent =
         capabilities: string[];
         /** 协议版本（批3B）：与 /info 同源；缺省 = 老被控端（不告警） */
         protocolVersion?: number;
+        /** 团队密钥降级态（AR-T4）：与 /info 同源；缺省 = 老被控端未上报
+         *  或探测失败（不告警——与 protocolVersion 缺省口径同）。source
+         *  五形态语义单源在 server vault-key（env/env-invalid/stored/
+         *  stored-corrupt/unconfigured），此处宽松 string（跨端演进不
+         *  炸）；消费面只看 degraded（UI 警示条开关） */
+        teamVaultKey?: { source: string; degraded: boolean };
       };
     }
   | FaceEvent

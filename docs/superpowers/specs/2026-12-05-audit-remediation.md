@@ -31,11 +31,12 @@
 - [x] T4-3 desktop 主机页警示条（zh/en i18n + source tooltip）+ 条件渲染测试
 - [x] T4-4 验证：server 三 spec 绿 + relay-admin 五套 42 例绿（本地生成客户端后）+ session-resume 单跑绿（全量并发争抢假红实证）；desktop typecheck 绿 + console 域 192 例绿 + banner 测试绿 + 全量 587/592 文件绿（残 4 文件 6-7 例为本机环境敏感 flaky——binary-resolver 探测本机 channel 浏览器/grep 子进程输出吞没/Radix 弹框时序，两轮集合漂移且与 AR 改动面零交集，主树终端复跑 + CI 仲裁）
 
-## AR-T5 chat.service 拆分（spec-only，独立批执行）
+## AR-T5 chat.service 拆分（独立批执行；刀口序按结构实勘修正，见实施记录）
 
-- [ ] T5-1 独立批：chat-session-ipc 刀
-- [ ] T5-2 独立批：chat-stream-orchestrator 刀
-- [ ] T5-3 独立批：chat-usage 刀（目标 chat.service.ts <800 行）
+- [x] T5-1 首刀：assembleContext → chat-context-assembly.ts（deps 显式注入，`66603dcf`）
+- [ ] T5-2 标题/润色/handover 刀（~250 行）
+- [ ] T5-3 审批恢复面刀（~250 行，需回调倒置）
+- [ ] T5-4 streamAndPersist 刀（~330 行，最难；目标 chat.service.ts <800 行）
 
 ## AR-T6 Windows 冒烟
 
@@ -48,6 +49,7 @@
 
 ## 实施记录
 
+- T5 首刀（2026-12-05 续篇二，`66603dcf`）：assembleContext（~270 行）整体迁 chat-context-assembly.ts——ChatAssemblyDeps 十二成员显式注入面（getSession/getEffectiveModelId/getRunFollowupContext?/resolveAgentOptions/resolveWorkflowCreatorEnabled/collectEnabledSkills/collectSkills/getProjectPromptContext/runtimeFilter?/effectiveContextWindow/memberChatModel/respondApproval），薄委托保留四调用点签名；三纯函数（buildModeSystem/isolateProjectTools）+ 两常量随迁；chat.service 2960→2717 行（累计 3035→2717）。**可选链语义保真实录**：首版包装无条件调用 getRunFollowupContext，被 chat-checkpoint/chat-cache-control 等套件当场抓出（测试窄 stub sessions 不带该成员——原 `?.` 可选调用容忍缺席），改条件透传（方法在场才给箭头）。验证：typecheck 绿 + chat 域七套件 163/163 绿 + 桌面全量 6317/6324（残 7 全落已知 node26 环境敏感四文件集：binary-resolver×2/file-tools×3 具名 + e2e-crypto/run-session-view 并发偶发 2，定向复跑四文件 46/51 收口确认，与本刀零交集）+ 两文件 eslint 清零。
 - T2（2026-12-05 续篇，计划 plans/2026-12-05-ar-t2-migration-runner.md）：S1 注册表（v1..v7 脚本步骤，双形态 scriptBase 探测——打包态 `dist-electron/script` / 源码态 `infrastructure/script`，计划勘误：原「Application 同款 __dirname 锚」对源码态不成立）+ runner（逐步落账/失败中止/幂等重放；spec §2 事务语义勘误同步补记）+ Application 接线（VersionRepository.update 死代码移除）；S2 十 ensure 收编 v8..v17（事件裁剪拆 `pruneExpiredEventStats` 运行时维护；v16 cleanup 在 runner 测试以同 id stub 替身——其语义由专属测试分守）+ Constants 17 + 阶梯拆除（迁移失败从「记日志继续」改为中止启动——Ruling 2 方向对 v8..v16 同样生效，属设计内变更）+ 十个测试文件重指向/契约迁移（registry↔Constants 联动自 migration-replay 迁入；7→17 升级路径真库实证含 oauthToken 落列抽查）；S3 schema-mismatch 阻断决策四形态测试 + Application 打包态 dialog 接线。全量 590/595（残 4=本机 node26 环境 flaky，CI node22 仲裁）。
 - T5 待续注（本续篇结构实勘）：审批恢复面残余多为薄委托（前两刀已迁肉）——真正肥肉是流式核心（send/sendRound/streamAndPersist/assembleContext ≈1500 行）；下批刀口按实况重排：assembleContext（~275 行，纯度高）→ 标题/润色/handover（~250 行）→ 审批恢复面（~250 行，需回调倒置）→ streamAndPersist（~330 行，最难）。spec §5 原刀口名按此修正。
 

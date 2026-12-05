@@ -26,7 +26,7 @@
 | P1-2 | 桌面端 54 用例 Windows 平台假设（chmod/SIGTERM/路径分隔符） | 2026-11-02 裁定 | 已补 Windows test:packages 冒烟（AR-T6）；全量清偿另批 |
 | P1-3 | drift 42 对消亡期限（2027-06-30；13 对已定性 permanent） | AR-T3 | 到期逐对处置：收编除册或升格 permanent |
 | P1-4 | ~~ensure* 散点迁移（21 个）未收编单点 runner~~ **已清偿（2026-12-05，AR-T2 S2）**：schema 类十 ensure 收编 v8..v17，注册表+runner+逐步落账（migration-runner.test 四场景守护）；余 ensure*（TianshuData/webhook/face 等运行时服务类）不属迁移面 | AR-T2 spec | ✅ |
-| P1-5 | chat.service.ts 3035 行未拆分 | AR-T5 spec | 独立批三刀（session-ipc/stream-orchestrator/usage） |
+| P1-5 | chat.service.ts 拆分：3035→2230 行（AR-T5 四刀 2026-12-05 落地——assembleContext/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator 四模块迁出，每刀全量绿逐刀提交）；原 <800 目标未达 | AR-T5 spec | **续期登记（AR-T5 收官）**：残余 2230 行为 IPC 注册面/会话 CRUD/collectToolDefinitions/入口编排等装配与门面职责，chat-session-ipc 刀另批 |
 | P1-6 | prettier 默认尾逗号与 CLAUDE.md「无尾随逗号」矛盾 | memory 挂账 | 待裁定：改 .prettierrc 或改 CLAUDE.md（仓内实况=trailingComma 默认 all） |
 | P1-7 | @tianshu/protocol ServerEvent 类型面缺 teamVaultKey 字段（AR-T4 wire 已上线，类型同步滞后——消费侧 as ServerEvent 透传 + 形状复核补偿） | AR-T4 | 下次动 protocol 包的批次同步（server-event.ts server.connected payload + InfoPayload） |
 

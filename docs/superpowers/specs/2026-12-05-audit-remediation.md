@@ -36,7 +36,7 @@
 - [x] T5-1 首刀：assembleContext → chat-context-assembly.ts（deps 显式注入，`66603dcf`）
 - [x] T5-2 第二刀：标题/润色/handover → chat-aux-completions.ts（`f30567a5`）
 - [x] T5-3 第三刀：审批恢复面 → chat-approval-resume.ts（回调倒置，`acdf27b9`）
-- [ ] T5-4 streamAndPersist 刀（~330 行，最难；目标 chat.service.ts <800 行）
+- [x] T5-4 第四刀（收官）：streamAndPersist → chat-stream-orchestrator.ts（`460a935d`）——3035→2230 行（四刀 -805）；原 <800 目标未达：残余为 IPC 注册面/会话 CRUD/collectToolDefinitions/send·sendRound·resumeTurn 入口编排等装配与门面职责，后续 session-ipc 刀另批（台账 P1-5 续期登记）
 
 ## AR-T6 Windows 冒烟
 
@@ -49,6 +49,7 @@
 
 ## 实施记录
 
+- T5 第四刀（2026-12-05 续篇五收官，`460a935d`）：streamAndPersist（~322 行，四刀中最深耦合——13+2 项 this 依赖）迁 chat-stream-orchestrator.ts（442 行）；chat.service 2521→2230（四刀累计 3035→2230，-805）。**类型收口实录**：deps.agentRunner 用 protocol 宽接口 AgentRunner 丢 ChatStreamOptions 泛型上下文（loadImage/loadSkill 参数 implicit any、result.blocks 退化为 unknown[]）——改 `ReturnType<typeof createLangChainAgentRunner>` 具体返回型恢复；loadFallbackPlan.calibrationModel 用 TokenModelRef 结构类型（{providerType, modelName}）。**<800 目标未达的构成**：残余 2230 行 = IPC 注册面（send/stop/status/usage/polish/approve 等 ~25 通道）+ 会话 CRUD/列表 + collectToolDefinitions（~130 行工具集收口）+ send/sendRound/resumeTurn 入口编排 + 薄委托群——均属「装配与领域门面」职责，进一步拆分即原 spec 的 chat-session-ipc 刀，另批执行。验证：typecheck/eslint 绿 + 流式面七套件 161/161（cache-control 校准链/checkpoint 续跑/approval/secret-decrypt）+ 桌面全量 6317/6324（失败清单与二/三刀逐条一致，全落已知环境敏感集，chat 域零失败——四刀全量基线逐刀一致）。
 - T5 第三刀（2026-12-05 续篇四，`acdf27b9`）：审批恢复面（restorePendingApprovals/resumeRestoredApproval/respondApprovalRemember + restoredApprovalItemOf/lastUserMessageId）迁 chat-approval-resume.ts（232 行）；chat.service 2603→2521。**回调倒置**：续跑依赖服务核心流方法（send/resumeTurn/findResumableTurn/emit）经 ResumeDeps 注入下行，模块不反向依赖服务（构造器 onRestoredDecision → 服务薄委托 → 模块，箭头单向）；meta 内联类型收编协调器 ApprovalPendingMeta；静态方法 restoredApprovalItemOf 拆除改模块函数（三消费点）。验证：typecheck/eslint 绿 + 审批面五套件 250/250（chat-resume 决议链/approval 协调器/face 通道）+ 桌面全量 6317/6324（失败清单与第二刀逐条一致，全落已知环境敏感集，chat 域零失败）。
 - T5 第二刀（2026-12-05 续篇三，`f30567a5`）：辅助补全面（titleModelText/generateTitleIfFirstExchange/polishText/handoverSummary + STYLE_PROMPTS）迁 chat-aux-completions.ts（249 行）；chat.service 2717→2603。**测试覆写契约保真是本刀要点**：titleModelText 是测试实例覆写点（`svc.titleModelText = fn` 后直调私有 generateTitleIfFirstExchange）——服务保留公开方法委托默认实现，generateChatTitle 经 `deps.titleModel → this.titleModelText` 调用期分发，覆写后生效（runGuard 群实证）。polish 公开包装（server-face 桥）与 handoverModelText 构造注入点原位不动。验证：typecheck/eslint 绿 + 相关五套件 255/255 + 桌面全量 6317/6324（残 7 全落已知环境敏感四文件集，与首刀全量同总数同池漂移，chat 域零失败）。
 - T5 首刀（2026-12-05 续篇二，`66603dcf`）：assembleContext（~270 行）整体迁 chat-context-assembly.ts——ChatAssemblyDeps 十二成员显式注入面（getSession/getEffectiveModelId/getRunFollowupContext?/resolveAgentOptions/resolveWorkflowCreatorEnabled/collectEnabledSkills/collectSkills/getProjectPromptContext/runtimeFilter?/effectiveContextWindow/memberChatModel/respondApproval），薄委托保留四调用点签名；三纯函数（buildModeSystem/isolateProjectTools）+ 两常量随迁；chat.service 2960→2717 行（累计 3035→2717）。**可选链语义保真实录**：首版包装无条件调用 getRunFollowupContext，被 chat-checkpoint/chat-cache-control 等套件当场抓出（测试窄 stub sessions 不带该成员——原 `?.` 可选调用容忍缺席），改条件透传（方法在场才给箭头）。验证：typecheck 绿 + chat 域七套件 163/163 绿 + 桌面全量 6317/6324（残 7 全落已知 node26 环境敏感四文件集：binary-resolver×2/file-tools×3 具名 + e2e-crypto/run-session-view 并发偶发 2，定向复跑四文件 46/51 收口确认，与本刀零交集）+ 两文件 eslint 清零。

@@ -41,5 +41,7 @@ export class Constants {
   // llmCalibration 建表——每模型族一行 EMA 状态，familyKey 唯一索引，
   // 重启回灌存续；建表全 IF NOT EXISTS 无 ALTER，ensureLlmCalibrationTable
   // 启动幂等补建同款 DDL 双轨）
-  static readonly DATABASE_VERSION: number = 7;
+  // AR-T2 S2（2026-12-05）：迁移注册表 v1..v17（v8+ 为原 ensure* 收编）；
+  // 存量库 db_version=7 升级路径由 runner 从 v8 幂等补跑
+  static readonly DATABASE_VERSION: number = 17;
 }

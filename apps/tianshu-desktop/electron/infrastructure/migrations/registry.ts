@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import SqlFileExecutor from "../../commons/sql-file-executor";
+import * as steps from "./steps";
 
 export interface Migration {
   version: number;
@@ -60,4 +61,24 @@ export const MIGRATIONS: readonly Migration[] = [
   { version: 5, id: "v5-uitest-central-id", up: runScriptDir("v5") },
   { version: 6, id: "v6-uitest-team-credential", up: runScriptDir("v6") },
   { version: 7, id: "v7-llm-calibration", up: runScriptDir("v7") },
+  // —— S2 收编（AR-T2，2026-12-05）：原散点 ensure* 迁为版本步骤。存量库
+  //  db_version=7 → 从 v8 起补跑（幂等 SQL 对已应用效果 no-op）；全新库
+  //  v1..v17 全量重放。顺序钉死既有阶梯约束：runSessionColumns(15) 先于
+  //  legacy 清理(16)——cleanup 的 where 引用新列；monitor(11) 先于事件
+  //  索引(17)——索引依赖表在场。事件表 90 天裁剪是运行时维护非迁移，
+  //  在 prisma-client.pruneExpiredEventStats。
+  { version: 8, id: "artifact-table", up: steps.ensureArtifactTable },
+  { version: 9, id: "provider-context-window", up: steps.ensureProviderColumns },
+  { version: 10, id: "mcp-oauth-column", up: steps.ensureMcpColumns },
+  { version: 11, id: "monitor-tables", up: steps.ensureMonitorTables },
+  { version: 12, id: "graph-run-node", up: steps.ensureGraphRunNodeTable },
+  { version: 13, id: "approval-pending", up: steps.ensureApprovalPendingTable },
+  { version: 14, id: "llm-calibration", up: steps.ensureLlmCalibrationTable },
+  { version: 15, id: "run-session-columns", up: steps.ensureRunSessionColumns },
+  {
+    version: 16,
+    id: "legacy-graph-run-sessions",
+    up: steps.cleanupGraphRunSessions,
+  },
+  { version: 17, id: "event-stat-indexes", up: steps.ensureEventStatIndexes },
 ];

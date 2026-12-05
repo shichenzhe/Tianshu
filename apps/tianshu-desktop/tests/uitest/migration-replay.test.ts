@@ -1,8 +1,8 @@
 /**
- * v1→CURRENT 迁移链真 SQLite 顺序重放（三期 T7 rider，T3 scratch 实证方法学
+ * v1→当前 迁移链真 SQLite 顺序重放（三期 T7 rider，T3 scratch 实证方法学
  * 收编常驻回归）：漂移测试（db-sql-consistency）只文本正则解析不执行
  * SQL——本文件补执行面：node:sqlite（:memory:，plain node ABI 无涉，
- * v1-fullschema.test.ts 先例）按版本顺序重放 v1..CURRENT 全部
+ * v1-fullschema.test.ts 先例）按版本顺序重放 SQL 脚本步骤的全部
  * upgrade-table.sql 语句，PRAGMA 断言三期增量真实成库——credentialRecord
  * 八列全就位（kind 默认 'storageState'、lastUsedAt 可空）、userId 索引在
  * 场、testCase.credentialId / testStepResult.diffImageRelPath 两 ALTER 落
@@ -10,9 +10,12 @@
  * 点版本，增量脚本语句集相同）。ALTER ADD COLUMN 无 IF NOT EXISTS，重复
  * 执行会炸——幂等由 db_version 一次性推进保证（Application.initDatabase
  * 语义），此处不重放两次。
- * 版本联动（followup T7 minor①）：版本号 import Constants.DATABASE_VERSION
- * 不再硬编码——v5 落地后重放自动覆盖新版本；目录断言钉「版本号与脚本目录
- * 同步推进」（只改 Constants 不建 vN 目录即显式失败），防静默停止覆盖。
+ * AR-T2（2026-12-05）后口径：迁移分两种形态——SQL 脚本步骤（script/vN
+ * 目录，本测试重放面）与代码步骤（migrations/steps.ts，由
+ * migration-runner.test.ts 真库重放验证）。本测试的目录契约收窄为「脚本
+ * 目录从 v1 起连续且不越 Constants.DATABASE_VERSION」；注册表 ↔
+ * DATABASE_VERSION 的联动断言在 migration-registry.test.ts（那边有
+ * electron mock harness 可 import registry）。
  */
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
@@ -28,6 +31,14 @@ const SCRIPT_DIR = path.resolve(
 // 纯常量；Constants.ts 零 electron 依赖，vitest 直引安全）
 const CURRENT_VERSION = Constants.DATABASE_VERSION;
 
+/** 脚本目录清单（vN 升序） */
+function scriptDirs(): string[] {
+  return readdirSync(SCRIPT_DIR, { withFileTypes: true })
+    .filter((e) => e.isDirectory() && /^v\d+$/.test(e.name))
+    .map((e) => e.name)
+    .sort((a, b) => Number(a.slice(1)) - Number(a.slice(1)));
+}
+
 /** 去注释行后按分号拆分（模拟 sql-file-executor 最小语义，v1 全量测试同款） */
 function statements(sql: string): string[] {
   return sql
@@ -39,12 +50,12 @@ function statements(sql: string): string[] {
     .filter(Boolean);
 }
 
-/** v1 起逐版本顺序重放全部增量脚本 → 内存库（新装路径同构） */
-function replayV1ToCurrent(): DatabaseSync {
+/** v1 起逐版本顺序重放全部脚本步骤 → 内存库（新装路径同构） */
+function replayScriptSteps(): DatabaseSync {
   const db = new DatabaseSync(":memory:");
-  for (let v = 1; v <= CURRENT_VERSION; v++) {
+  for (const dir of scriptDirs()) {
     const sql = readFileSync(
-      path.join(SCRIPT_DIR, `v${v}`, "upgrade-table.sql"),
+      path.join(SCRIPT_DIR, dir, "upgrade-table.sql"),
       "utf8",
     );
     for (const stmt of statements(sql)) {
@@ -65,20 +76,15 @@ function columnsOf(db: DatabaseSync, table: string): ColumnInfo[] {
 }
 
 describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增量 PRAGMA 断言）`, () => {
-  const db = replayV1ToCurrent();
+  const db = replayScriptSteps();
 
-  it("重放 SQL 目录列表 == v1..Constants.DATABASE_VERSION（版本号与脚本目录联动）", () => {
-    const dirs = readdirSync(SCRIPT_DIR, { withFileTypes: true })
-      .filter((e) => e.isDirectory() && /^v\d+$/.test(e.name))
-      .map((e) => e.name)
-      .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-    const expected = Array.from(
-      { length: CURRENT_VERSION },
-      (_, i) => `v${i + 1}`,
-    );
-    // v5 落地：只改 DATABASE_VERSION 不建目录 → 此断言 + 重放 readFileSync
-    // 双失败显式提醒；反向（先建目录不推进版本号）亦失败不静默
-    expect(dirs).toEqual(expected);
+  it("脚本目录从 v1 起连续且不越 Constants.DATABASE_VERSION（AR-T2 后收窄契约：无脚本目录的版本为代码步骤）", () => {
+    const versions = scriptDirs().map((d) => Number(d.slice(1)));
+    // 连续无空洞（v1 起严格 +1）
+    expect(versions).toEqual(versions.map((_, i) => i + 1));
+    // 不越总版本号（v8+ 代码步骤在 registry/steps.ts，不在目录面——
+    // 其覆盖由 migration-runner.test.ts 真库重放验证）
+    expect(Math.max(...versions)).toBeLessThanOrEqual(CURRENT_VERSION);
   });
 
   it("credentialRecord 九列全就位（列名序列/kind 默认/lastUsedAt 可空；v6 +teamCredentialId 可空）", () => {
@@ -149,7 +155,7 @@ describe(`v1→v${CURRENT_VERSION} 迁移链真 SQLite 顺序重放（三期增�
 
 describe("v6 团队派生行唯一约束真 SQLite 语义（评审 F-2）", () => {
   it("并发双 upsert 防重：(userId, teamCredentialId) 重复插入炸唯一索引——恰一行", () => {
-    const db = replayV1ToCurrent();
+    const db = replayScriptSteps();
     const insert = db.prepare(
       "INSERT INTO credentialRecord (userId, name, sealedBlob, updatedAt, teamCredentialId) " +
         "VALUES (8, '团队登录态', 'enc:v1:fake', '2026-11-29 00:00:00', 'tv-1')",
@@ -166,7 +172,7 @@ describe("v6 团队派生行唯一约束真 SQLite 语义（评审 F-2）", () =
   });
 
   it("NULL teamCredentialId 不参与唯一冲突：本地私有凭据行多行合法（SQLite 唯一索引 NULL 语义）", () => {
-    const db = replayV1ToCurrent();
+    const db = replayScriptSteps();
     const insert = db.prepare(
       "INSERT INTO credentialRecord (userId, name, sealedBlob, updatedAt) " +
         "VALUES (9, '私有凭据', 'enc:v1:fake', '2026-11-29 00:00:00')",
@@ -185,7 +191,7 @@ describe("v6 团队派生行唯一约束真 SQLite 语义（评审 F-2）", () =
 
 describe("v7 llmCalibration 校准 EMA 状态表（校准持久化批 Task 2）", () => {
   it("llmCalibration 七列全就位（列名序列/familyKey 与 ratio 非空）", () => {
-    const db = replayV1ToCurrent();
+    const db = replayScriptSteps();
     const cols = columnsOf(db, "llmCalibration");
     expect(cols.map((c) => c.name)).toEqual([
       "id",
@@ -205,7 +211,7 @@ describe("v7 llmCalibration 校准 EMA 状态表（校准持久化批 Task 2）"
   });
 
   it("familyKey 唯一索引在场：EMA 状态行可插入（REAL 比率），同键双插炸唯一约束", () => {
-    const db = replayV1ToCurrent();
+    const db = replayScriptSteps();
     const indexes = (
       db.prepare("PRAGMA index_list(llmCalibration)").all() as Array<{
         name: string;

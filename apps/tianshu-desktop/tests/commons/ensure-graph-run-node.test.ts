@@ -52,7 +52,7 @@ beforeEach(() => {
 describe("ensureGraphRunNodeTable", () => {
   it("幂等建表：两跑均成功，各发建表 + 补列探测 + 唯一键三列化 + runId 索引 DDL", async () => {
     const { ensureGraphRunNodeTable } =
-      await import("../../electron/commons/prisma-client");
+      await import("../../electron/infrastructure/migrations/steps");
     // 两跑均不抛（幂等语义由 IF NOT EXISTS / pragma 判缺承担）
     await expect(ensureGraphRunNodeTable()).resolves.toBeUndefined();
     await expect(ensureGraphRunNodeTable()).resolves.toBeUndefined();
@@ -119,8 +119,14 @@ describe("ensureGraphRunNodeTable", () => {
 
   it("列探测命中 round（新结构库/已补列库）：不发 ALTER ADD COLUMN", async () => {
     executeRawCalls.length = 0;
-    const { default: prisma, ensureGraphRunNodeTable } =
-      await import("../../electron/commons/prisma-client");
+    // AR-T2 S2：函数自 steps 导入、prisma 单例自 prisma-client 导入
+    // （steps 无默认导出——迁移函数与单例装配分家后的新布局）
+    const { ensureGraphRunNodeTable } = await import(
+      "../../electron/infrastructure/migrations/steps"
+    );
+    const { default: prisma } = await import(
+      "../../electron/commons/prisma-client"
+    );
     // 列探测动态改写：列清单含 round → 补列分支短路（幂等重跑不发 ALTER）
     const client = prisma as unknown as {
       $queryRawUnsafe: ReturnType<typeof vi.fn>;

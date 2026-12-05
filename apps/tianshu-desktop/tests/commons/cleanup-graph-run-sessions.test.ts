@@ -48,7 +48,7 @@ vi.mock("../../electron/generated/prisma/client", () => ({
   },
 }));
 
-import { cleanupGraphRunSessions } from "../../electron/commons/prisma-client";
+import { cleanupGraphRunSessions } from "../../electron/infrastructure/migrations/steps";
 
 describe("cleanupGraphRunSessions", () => {
   beforeEach(() => vi.clearAllMocks());

@@ -65,18 +65,7 @@ import Log from "./commons/Log";
 import AppInfoService from "./commons/app-info.service";
 import UpdateLogService from "./commons/update-log.service";
 import { setAppOption } from "./domains/app-settings/option-store";
-import prisma, {
-  cleanupGraphRunSessions,
-  ensureApprovalPendingTable,
-  ensureArtifactTable,
-  ensureEventStatMaintenance,
-  ensureGraphRunNodeTable,
-  ensureLlmCalibrationTable,
-  ensureMcpColumns,
-  ensureMonitorTables,
-  ensureProviderColumns,
-  ensureRunSessionColumns,
-} from "./commons/prisma-client";
+import prisma, { pruneExpiredEventStats } from "./commons/prisma-client";
 import { loadCalibrationStateFromDb } from "./domains/ai/calibration-store";
 import { Constants } from "./Constants";
 import { setPolicyHook } from "./domains/app-settings/proxy-dispatcher";
@@ -146,29 +135,29 @@ export default class Application {
    * 执行应用程序
    */
   async execute() {
+    // AR-T2 S2（2026-12-05）：迁移性建表/补列/回填（原 ensure 阶梯十项）
+    // 已收编 initDatabase 内的迁移 runner（v8..v17 逐步落账）——对
+    // registerServices 的先序约束由 initDatabase 先于本方法后续语句天然
+    // 满足；失败即中止启动（数据层错误不带伤进业务面）。
     await this.initDatabase();
-    // v0.1.1 缺列事故修复（2026-11-24）：0.1.1 误走 v1 快照加列，打包态
-    // 旧库不补列致会话/工作流列表全空。阻塞式补列（毫秒级）：必须先于
-    // cleanupGraphRunSessions（where 引用新列）与 registerServices 后的
-    // 业务查询；失败仅记日志不阻断启动（与下方各 ensure 同语义）
-    await ensureRunSessionColumns().catch((e) =>
-      console.error("运行会话归属列补建失败:", e),
+    // 运行时维护项（非迁移——AR-T2 S2 拆分）：裁剪与回灌 fire-and-forget
+    // 失败仅日志不阻塞启动
+    void pruneExpiredEventStats().catch((e) =>
+      console.error("事件表保留期裁剪失败:", e),
     );
-    // 埋点表索引补建与保留期裁剪（M12）+ 产物表建表（H7a）+ 监控事件表
-    // 建表 + 图运行节点详情表建表与存量图运行会话清理（去会话化
-    // 2026-10-28）：均失败仅记日志不阻塞启动；
-    // ensureEventStatMaintenance 会对新表 deleteMany，须待 ensureMonitorTables
-    // 建表成功后再跑（串行，避免微任务交错下 no such table）
-    void ensureArtifactTable().catch((e) =>
-      console.error("产物表建表失败:", e),
+    // 校准 token 计数 init（B4 批 Task 2，幂等不抛不阻塞）：js-tiktoken
+    // 编码懒加载就绪前计数面自动回退 len/2 口径
+    void ensureTokenCounting().catch((e) =>
+      console.error("token counting init failed:", e),
     );
-    void ensureMonitorTables()
-      .then(() => ensureEventStatMaintenance())
-      .catch((e) => console.error("埋点/监控事件表维护失败:", e));
+    // 校准 EMA 状态回灌（校准持久化批 Task 2）：表已由迁移 v14 落地；
+    // 回灌缺席只是重启首会话校准从零收敛（下轮采样即写恢复）
+    void loadCalibrationStateFromDb().catch((e) =>
+      console.error("校准状态回灌失败:", e),
+    );
     // traces/ 90 天保留期清扫（卫生批 Task 4）：exportTrace 落盘的
     // {runId}.json 按文件 mtime 过期删——循事件表 90 天裁剪先例
-    // （ensureEventStatMaintenance）同构落文件面；fire-and-forget
-    // 失败仅日志不阻塞启动（sweepStaleTempStorageStates 同语义）
+    // （pruneExpiredEventStats）同构落文件面
     void sweepStaleTraces()
       .then((count) => {
         if (count > 0) {
@@ -176,37 +165,6 @@ export default class Application {
         }
       })
       .catch((e) => Log.error("traces 清扫失败", e));
-    void ensureGraphRunNodeTable()
-      .then(() => cleanupGraphRunSessions())
-      .catch((e) => console.error("图运行节点表/存量会话清理失败:", e));
-    // provider 表加列（服务商级默认上下文窗口，2026-11-01）：幂等补建
-    void ensureProviderColumns().catch((e) =>
-      console.error("provider 表加列失败:", e),
-    );
-    // mcpServer 表加列（B1 MCP OAuth：oauthToken 密封授权态）：幂等补建。
-    // 阻塞式（ensureRunSessionColumns 同理由）：再生的 Prisma client 显式列
-    // 清单含 oauthToken，旧库缺列时任何 mcpServer 查询即 no such column
-    //（v0.1.1 事故形态）——必须先于 registerServices 后的业务查询落列
-    await ensureMcpColumns().catch((e) =>
-      console.error("mcpServer 表加列失败:", e),
-    );
-    // 校准 token 计数 init（B4 批 Task 2，幂等不抛不阻塞）：js-tiktoken
-    // 编码懒加载就绪前计数面自动回退 len/2 口径
-    void ensureTokenCounting().catch((e) =>
-      console.error("token counting init failed:", e),
-    );
-    // 校准 EMA 状态表建表 + 重启回灌（校准持久化批 Task 2）：串行链
-    //（回灌查询依赖表在场）——fire-and-forget 失败仅日志不阻塞启动，
-    // 回灌缺席只是重启首会话校准从零收敛（下轮采样即写恢复）
-    void ensureLlmCalibrationTable()
-      .then(() => loadCalibrationStateFromDb())
-      .catch((e) => console.error("校准状态表建表/回灌失败:", e));
-    // 审批挂起表建表（A1 批 Task 5）：阻塞式（ensureMcpColumns 同理由）——
-    // ChatService 构造即装配 prisma 适配器，恢复扫描与 request 落行均查询
-    // 本表，旧库缺表时 no such table；须先于 registerServices 落表
-    await ensureApprovalPendingTable().catch((e) =>
-      console.error("审批挂起表建表失败:", e),
-    );
     await this.registerServices();
     // 审批挂起重启恢复（A1 批 Task 5）：扫未决行重建内存表——恢复行无活流
     // 等待者，待审卡经 chat:status 透出，决议以新输入续跑（消息级重建）

@@ -79,6 +79,21 @@ import type { Migration } from "../../electron/infrastructure/migrations/registr
 
 const FINAL = MIGRATIONS[MIGRATIONS.length - 1]!.version;
 
+/** 可真跑注册表：v16（cleanupGraphRunSessions）走 prisma 模型面（本 mock
+ *  仅 raw 面 + db_version），以同 id no-op 替身——其语义由
+ *  tests/commons/cleanup-graph-run-sessions.test.ts 专属分守；其余步骤
+ *  （raw SQL 的 ensure 收编面）全部真跑。 */
+const RUNNABLE: readonly Migration[] = MIGRATIONS.map((m) =>
+  m.version === 16
+    ? {
+        ...m,
+        up: async () => {
+          /* stub：模型面步骤，见上注 */
+        },
+      }
+    : m,
+);
+
 const tableExists = (name: string): boolean =>
   (
     realDb.current
@@ -104,7 +119,7 @@ const openFreshDb = async (suffix: string): Promise<void> => {
 describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
   it("全新库：0 → 终版全量重放，逐步落账、v2 产物在场", async () => {
     await openFreshDb("app");
-    const result = await runMigrations(FINAL);
+    const result = await runMigrations(FINAL, RUNNABLE);
     expect(result.from).toBe(0);
     expect(result.to).toBe(FINAL);
     expect(result.applied).toEqual(MIGRATIONS.map((m) => m.id));
@@ -120,11 +135,27 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
   });
 
   it("幂等重跑：已达终版再跑零步骤零副作用", async () => {
-    const again = await runMigrations(FINAL);
+    const again = await runMigrations(FINAL, RUNNABLE);
     expect(again.applied).toEqual([]);
     expect(again.from).toBe(FINAL);
     expect(again.to).toBe(FINAL);
     expect(currentVersion()).toBe(FINAL);
+  });
+
+  it("存量库升级路径（AR-T2 S2 核心）：先跑 v1..v7 模拟 db_version=7 存量库 → v8..v17 幂等补跑无伤到达", async () => {
+    await openFreshDb("app-3");
+    await runMigrations(7, RUNNABLE);
+    expect(currentVersion()).toBe(7);
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+    expect(upgraded.from).toBe(7);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(7).map((m) => m.id));
+    expect(currentVersion()).toBe(FINAL);
+    // ensure 收编步骤对存量库真实生效抽查：v10 mcpServer.oauthToken 落列
+    const cols = realDb.current
+      .prepare("SELECT name FROM pragma_table_info('mcpServer')")
+      .all()
+      .map((r) => (r as { name: string }).name);
+    expect(cols).toContain("oauthToken");
   });
 
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {
@@ -143,7 +174,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     // v1/v2 已落账、坏步 v3 未落账——断点即失败前一步
     expect(currentVersion()).toBe(2);
     // 干净 registry 续跑：v3..终版补齐（幂等重放安全性）
-    const resumed = await runMigrations(FINAL);
+    const resumed = await runMigrations(FINAL, RUNNABLE);
     expect(resumed.from).toBe(2);
     expect(resumed.to).toBe(FINAL);
     expect(resumed.applied).toEqual(MIGRATIONS.slice(2).map((m) => m.id));

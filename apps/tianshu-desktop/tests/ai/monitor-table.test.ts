@@ -62,7 +62,7 @@ beforeEach(() => {
 describe("ensureMonitorTables", () => {
   it("建两张表 + 三条索引，全部幂等 IF NOT EXISTS", async () => {
     const { ensureMonitorTables } =
-      await import("../../electron/commons/prisma-client");
+      await import("../../electron/infrastructure/migrations/steps");
     await ensureMonitorTables();
     const sqls = executeRawCalls.map((s: unknown) => String(s));
     expect(
@@ -89,7 +89,7 @@ describe("ensureMonitorTables", () => {
   it("meta 列已在（旧库已补建过）：ALTER 不再执行（幂等）", async () => {
     pragmaRows.rows = [{ name: "meta" }];
     const { ensureMonitorTables } =
-      await import("../../electron/commons/prisma-client");
+      await import("../../electron/infrastructure/migrations/steps");
     await ensureMonitorTables();
     const sqls = executeRawCalls.map((s: unknown) => String(s));
     expect(
@@ -98,11 +98,11 @@ describe("ensureMonitorTables", () => {
   });
 });
 
-describe("ensureEventStatMaintenance 保留期裁剪", () => {
+describe("pruneExpiredEventStats 保留期裁剪（AR-T2 S2 自 ensureEventStatMaintenance 拆出——索引段归迁移 v17）", () => {
   it("四张事件表各裁剪一次，cutoff ≈ 90 天前", async () => {
-    const { ensureEventStatMaintenance } =
+    const { pruneExpiredEventStats } =
       await import("../../electron/commons/prisma-client");
-    await ensureEventStatMaintenance();
+    await pruneExpiredEventStats();
     const expected = expect.objectContaining({
       where: { createdAt: { lt: expect.any(Date) } },
     });

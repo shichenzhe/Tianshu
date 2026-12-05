@@ -44,7 +44,7 @@ beforeEach(() => {
 describe("ensureApprovalPendingTable", () => {
   it("建表 + 会话索引 + toolCallId 唯一约束，全部幂等 IF NOT EXISTS", async () => {
     const { ensureApprovalPendingTable } =
-      await import("../../electron/commons/prisma-client");
+      await import("../../electron/infrastructure/migrations/steps");
     await ensureApprovalPendingTable();
     const sqls = executeRawCalls.map((s: unknown) => String(s));
     const createTable = sqls.filter((s) =>

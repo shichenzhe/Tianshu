@@ -896,11 +896,10 @@ async function runPathD(
     await import("../../../electron/domains/ai/automation/automation-runner.ts");
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
     .default;
-  const { default: VersionRepository } =
-    await import("../../../electron/infrastructure/version/version.repo.ts");
-  const { default: SqlFileExecutor } =
-    await import("../../../electron/commons/sql-file-executor.ts");
   const { Constants } = await import("../../../electron/Constants.ts");
+  const { runMigrations } = await import(
+    "../../../electron/infrastructure/migrations/runner.ts"
+  );
   const { default: UitestRepo } =
     await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
   const { default: AutomationRepository } =
@@ -910,27 +909,16 @@ async function runPathD(
   prismaRef = prisma;
   uitestHostRef = uitestHost();
 
-  // 真实迁移链（Application.initDatabase 同序；快照指纹仅防旧库漂移，
-  // 临时单次库不复跑——跳过指纹记录）
-  const currentVersion = await VersionRepository.getCurrent();
-  if (currentVersion === 0) {
-    await VersionRepository.initTable();
-  }
-  const executor = new SqlFileExecutor();
-  const scriptDir = path.join(
-    DESKTOP_ROOT,
-    "electron",
-    "infrastructure",
-    "script",
+  // 真实迁移链（AR-T2 起 = Application.initDatabase 同一 runner 单点：
+  // v1..v17 含 ensure 收编步骤；快照指纹仅防旧库漂移，临时单次库不复跑
+  // ——跳过指纹记录）
+  const { default: VersionRepository } = await import(
+    "../../../electron/infrastructure/version/version.repo.ts"
   );
-  for (let v = currentVersion + 1; v <= Constants.DATABASE_VERSION; v++) {
-    await executor.executeFile(
-      path.join(scriptDir, `v${v}`, "upgrade-table.sql"),
-    );
-  }
-  await VersionRepository.update(currentVersion, Constants.DATABASE_VERSION);
+  const before = await VersionRepository.getCurrent();
+  const result = await runMigrations(Constants.DATABASE_VERSION);
   log(
-    `路径D 数据根迁移 v${currentVersion}→v${Constants.DATABASE_VERSION} 完成`,
+    `路径D 数据根迁移 v${before}→v${result.to} 完成（${result.applied.length} 步）`,
   );
 
   // 种子归属（user/workspace；任务与用例归属校验依赖）。user 显式 id=

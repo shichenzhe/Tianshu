@@ -57,6 +57,7 @@ vi.mock("../../electron/generated/prisma/client", () => ({
 const { MIGRATIONS } = await import(
   "../../electron/infrastructure/migrations/registry"
 );
+import { Constants } from "../../electron/Constants";
 
 describe.skipIf(!Database)("AR-T2 迁移注册表结构不变量", () => {
   beforeAll(async () => {
@@ -68,6 +69,12 @@ describe.skipIf(!Database)("AR-T2 迁移注册表结构不变量", () => {
   it("版本号从 1 起严格连续递增、无空洞无重复", () => {
     expect(MIGRATIONS.map((m) => m.version)).toEqual(
       MIGRATIONS.map((_, i) => i + 1),
+    );
+  });
+
+  it("注册表终版 == Constants.DATABASE_VERSION（联动契约——AR-T2 自 migration-replay.test.ts 迁入：只改 Constants 不扩 registry 即显式失败）", () => {
+    expect(MIGRATIONS[MIGRATIONS.length - 1]!.version).toBe(
+      Constants.DATABASE_VERSION,
     );
   });
 

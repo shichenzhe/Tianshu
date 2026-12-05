@@ -64,7 +64,7 @@ vi.mock("../../electron/generated/prisma/client", () => ({
 
 // 动态 import（静态会被提升到 env 赋值前触发 prisma-client 顶层连库副作用）
 const { ensureMcpColumns } =
-  await import("../../electron/commons/prisma-client");
+  await import("../../electron/infrastructure/migrations/steps");
 
 const dbFile = path.join(dataRoot, "app", "database", "local.db");
 

@@ -97,7 +97,7 @@ export const MIGRATIONS: readonly Migration[] = [
 ];
 ```
 
-注：`__dirname` 在 ESM 源码（ Rolldown 打包）下沿用既有 initDatabase 同款口径（`path.join(__dirname, "script", ...)` 在 Application.ts:265/299 已实证可用——注册表在主进程 bundle 内同为 CJS 语义）。
+注：script 目录双形态——打包态随 bundle 复制到 `dist-electron/script`（vite.config.ts syncElectronAssets；Application 的 `path.join(__dirname, "script")` 之所以可用是它**恒**跑在 bundle 内），源码态（vitest）在 `electron/infrastructure/script`。注册表以**双候选探测**一次解析：`path.join(__dirname, "script")`（打包态命中）→ `path.join(__dirname, "..", "script")`（源码态命中）→ 双缺则首步执行时清晰抛错。
 
 - [ ] **Step 4: 跑测试通过**
 - [ ] **Step 5: Commit** `feat(migrations): AR-T2 S1 注册表与 v1..v7 脚本步骤——行为等价收编`

@@ -3,7 +3,6 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import {
   DEFAULT_MAX_STEPS,
   effectiveContextWindow as effectiveContextWindowOf,
@@ -40,12 +39,19 @@ import {
 
 // 类型 re-export 保老 import 链（载荷类型随实现迁 chat-permission-center）
 export type { FullSessionGrant, RememberedToolGrant };
-import { aiMessageContentToText } from "./ai-content";
 import { createLangChainAgentRunner } from "./agent-runner";
 import { parseBlocks, serializeBlocks, type ImageBlock } from "./blocks";
 import type { MessageBlock, SkillRefBlock } from "@tianshu/protocol";
 import { mergeParams, type ChatModelParams } from "./param-merge";
 import { assembleChatContext } from "./chat-context-assembly";
+import {
+  chatHandoverSummary,
+  generateChatTitle,
+  polishChatText,
+  titleCompletionText,
+  type SessionModelCtx,
+  type TitleCompletionCtx,
+} from "./chat-aux-completions";
 import { appendRequestContext } from "./request-context";
 import {
   estimateMessageTokens,
@@ -80,10 +86,7 @@ import {
 } from "../orchestration/checkpoint-store";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { toLangChainTools } from "../orchestration/langchain-tool-adapter";
-import {
-  runHandoverSummary,
-  type HandoverModelTextFn,
-} from "./handover-summary";
+import type { HandoverModelTextFn } from "./handover-summary";
 import { SessionRepository, type AppendMessageParams } from "./session.repo";
 import {
   registry,
@@ -224,14 +227,6 @@ const isCompactDirective = (content: string): boolean =>
 const AUTO_COMPACT_TRIGGER_RATIO = 0.8;
 /** 自动压缩冷却带：上次压缩后成本需再涨 20% 才可再压（防每轮连压） */
 const AUTO_COMPACT_COOLDOWN_GROWTH = 1.2;
-
-/** 落地页润色补全指令（新建任务 spec §4.3）：给模型看，不进 i18n */
-const STYLE_PROMPTS: Record<string, string> = {
-  professional:
-    "请将以下文本改写得更专业、正式，保留原意与结构，直接输出改写结果：",
-  concise: "请将以下文本精简压缩，保留关键信息，直接输出精简结果：",
-  "translate-en": "请将以下中文文本翻译成英文，直接输出译文：",
-};
 
 /** assistant blocks JSON → 纯文本(text 块拼接;解析失败返回空串) */
 function extractAssistantText(blocksJson: string): string {
@@ -2348,101 +2343,42 @@ export default class ChatService {
   }
 
   /**
-   * 标题模型调用（独立可注入点，测试覆写；默认真实调用当前会话模型）
+   * 标题模型调用（独立可注入点，测试覆写；默认真实调用当前会话模型）——
+   * AR-T5 第二刀：默认实现迁 chat-aux-completions.titleCompletionText，
+   * 本方法保留公开签名与实例覆写契约（generateChatTitle 经调用期分发）
    */
-  async titleModelText(ctx: {
-    type: string;
-    baseUrl: string;
-    apiKey?: string;
-    extraHeaders?: string | null;
-    modelId: string;
-    userText: string;
-    assistantText: string;
-  }): Promise<string> {
-    const chat = createChatModel(ctx, ctx.modelId);
-    const aiMessage = await chat.invoke(
-      [
-        new SystemMessage(
-          "你是对话标题生成器。为以下对话生成一个不超过 12 字的中文标题，只输出标题本身。",
-        ),
-        new HumanMessage(`用户：${ctx.userText}\n助手：${ctx.assistantText}`),
-      ],
-      // M7：非流式补全必须带超时（标题失败可静默降级，不得永久挂起）
-      { signal: AbortSignal.timeout(30_000) },
-    );
-    return aiMessageContentToText(aiMessage.content);
+  async titleModelText(ctx: TitleCompletionCtx): Promise<string> {
+    return titleCompletionText(ctx);
   }
 
   /**
-   * 首轮问答完成后 AI 起标题（fire-and-forget；失败静默降级仅记日志，spec §6）
+   * 首轮问答完成后 AI 起标题（fire-and-forget；失败静默降级仅记日志，spec
+   * §6）——AR-T5 第二刀：实现迁 chat-aux-completions.generateChatTitle
    */
   private async generateTitleIfFirstExchange(
     sessionId: number,
     userId: number,
     sender: WebContents | undefined,
-    ctx: {
-      type: string;
-      baseUrl: string;
-      apiKey?: string;
-      extraHeaders?: string | null;
-      modelId: string;
-    },
+    ctx: SessionModelCtx,
   ): Promise<void> {
-    try {
-      // 首轮判定下推 SQL：过滤 system/error 行并限量（take 3 中第 3 条仅
-      // 用于区分"恰好 2"与"≥3"），select 限定 blocks——该守卫每次发送都
-      // 触发，整会话全量读回 blocks 对长会话是纯浪费
-      const visible = (await prisma.message.findMany({
-        where: { sessionId, role: { not: "system" }, error: null },
-        orderBy: { id: "asc" },
-        take: 3,
-        select: { blocks: true },
-      })) as Array<{ blocks: string }>;
-      if (visible.length !== 2) {
-        return;
-      }
-      const session = await this.sessions.getSession(sessionId);
-      if (!session || session.userId !== userId) {
-        return;
-      }
-      const truncate = (blocksJson: string) => {
-        const text = parseBlocks(blocksJson)
-          .filter((block) => block.type === "text")
-          .map((block) => (block.type === "text" ? block.text : ""))
-          .join("\n");
-        return text.slice(0, 200);
-      };
-      // P0 的 autotitleIfDefault 在流式开始前已把默认标题改写为首条消息前 20 字，
-      // 故两个哨兵态（默认标题 / autotitle 截断态）都视为未命名；手动改名两者皆不匹配 → 保护
-      const firstUserTitle = truncate(visible[0].blocks).slice(0, 20);
-      if (session.title !== "新会话" && session.title !== firstUserTitle) {
-        return;
-      }
-      const title = (
-        await this.titleModelText({
-          ...ctx,
-          userText: truncate(visible[0].blocks),
-          assistantText: truncate(visible[1].blocks),
-        })
-      )
-        .trim()
-        .slice(0, 20);
-      if (!title) {
-        return;
-      }
-      await this.sessions.renameSession(sessionId, title, userId);
-      this.emit(sessionId, { type: "title-updated", title });
-    } catch (e) {
-      // 标题失败静默降级（对用户无感知）：仅记录日志保留可观测性
-      Log.warn("AI 标题生成失败", e instanceof Error ? e.message : e);
-    }
+    return generateChatTitle(
+      {
+        titleModel: (c) => this.titleModelText(c),
+        getSession: (id) => this.sessions.getSession(id),
+        renameSession: (id, title, uid) =>
+          this.sessions.renameSession(id, title, uid),
+        emit: (id, chunk) => this.emit(id, chunk),
+      },
+      sessionId,
+      userId,
+      ctx,
+    );
   }
 
   /**
-   * 落地页润色：一次性非流式补全，不落库不建 session（新建任务 spec §4.3）。
-   * 模型解析与 assembleContext 同口径：workspace.defaultModelId 优先，
-   * 回退任意启用 provider 首个启用模型（model 与 provider 无 Prisma
-   * relation，启用集需先取 provider id 再筛模型）
+   * 落地页润色：一次性非流式补全，不落库不建 session（新建任务 spec §4.3
+   * ——模型解析与 assembleContext 同口径）。AR-T5 第二刀：实现迁
+   * chat-aux-completions.polishChatText
    */
   private async polishText(
     p: {
@@ -2452,61 +2388,11 @@ export default class ChatService {
     },
     userId: number,
   ): Promise<{ text: string }> {
-    const workspace = await this.sessions.getWorkspace(p.workspaceId);
-    if (!workspace || workspace.userId !== userId) {
-      throw new Error("WORKSPACE_NOT_FOUND");
-    }
-    const enabledProviderIds = (
-      await prisma.provider.findMany({
-        where: { enabled: true, userId },
-        select: { id: true },
-      })
-    ).map((row) => row.id);
-    const modelRow = workspace?.defaultModelId
-      ? await prisma.model.findUnique({
-          where: { id: workspace.defaultModelId },
-        })
-      : await prisma.model.findFirst({
-          where: {
-            enabled: true,
-            providerId: { in: enabledProviderIds },
-          },
-          orderBy: { id: "asc" },
-        });
-    const providerRow = modelRow
-      ? await prisma.provider.findUnique({
-          where: { id: modelRow.providerId },
-        })
-      : null;
-    if (!modelRow || !providerRow) {
-      throw new Error("未配置可用模型，请先在服务商设置中配置");
-    }
-    // 凭证列解密（批1A 收口，assembleContext 同款）：密文行必须解密后再
-    // 喂 createChatModel，密文当 Bearer 会致 AUTH_FAILED
-    const providerRuntimeRow: typeof providerRow = {
-      ...providerRow,
-      ...(await openProviderSecrets(providerRow)),
-    };
-    // 一次性补全（titleModelText 同款 LangChain invoke 先例，system 承载
-    // 改写指令、prompt 为原文；润色无标题类 token 上限约束）
-    const chat = createChatModel(
-      {
-        type: providerRuntimeRow.type,
-        baseUrl: providerRuntimeRow.baseUrl,
-        apiKey: providerRuntimeRow.apiKey ?? undefined,
-        extraHeaders: providerRuntimeRow.extraHeaders,
-      },
-      modelRow.modelId,
+    return polishChatText(
+      { getWorkspace: (id) => this.sessions.getWorkspace(id) },
+      p,
+      userId,
     );
-    const aiMessage = await chat.invoke(
-      [
-        new SystemMessage(STYLE_PROMPTS[p.style] ?? STYLE_PROMPTS.professional),
-        new HumanMessage(p.text),
-      ],
-      // M7：非流式补全必须带超时——半开连接时 IPC 永久挂起
-      { signal: AbortSignal.timeout(30_000) },
-    );
-    return { text: aiMessageContentToText(aiMessage.content) };
   }
 
   /**
@@ -2525,20 +2411,20 @@ export default class ChatService {
    * 会话转办交接摘要（批 12）：归属校验 → 读会话消息生成五段式 markdown
    * （模型=会话当前模型，回落默认候选序，见 handover-summary.ts）。
    * 公开方法（与 send/status 同口径）：无消息/无模型/调用失败抛中文错误，
-   * 前端 toast 直显
+   * 前端 toast 直显。AR-T5 第二刀：实现迁 chat-aux-completions
+   * .chatHandoverSummary
    */
   async handoverSummary(sessionId: number, userId: number): Promise<string> {
-    await this.sessions.assertSessionOwned(sessionId, userId);
-    const session = await this.sessions.getSession(sessionId);
-    if (!session) {
-      throw new Error("SESSION_NOT_FOUND");
-    }
-    return runHandoverSummary({
-      prismaLike: prisma,
+    return chatHandoverSummary(
+      {
+        assertSessionOwned: (id, uid) =>
+          this.sessions.assertSessionOwned(id, uid),
+        getSession: (id) => this.sessions.getSession(id),
+        modelText: this.handoverModelText,
+      },
       sessionId,
-      currentModelId: session.currentModelId,
-      modelText: this.handoverModelText,
-    });
+      userId,
+    );
   }
 
   /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */

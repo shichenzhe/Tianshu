@@ -8,7 +8,8 @@
       "serverPath": "src/core/tools/file-tools.ts",
       "baselineDiff": true,
       "baselineLines": 78,
-      "note": "工具集五件文件工具本体；server 为无头摘取版（emitPanel/commandWatchBlacklist 不移植）——有意分叉，基线守护。2026-11-01 dataRoot 收敛批（server 单侧）：trashRootOf 兜底改 env 感知 resolveDataRoot（mirror 侧无此函数，os.homedir 直拼保留）——基线 74→77 过账，分叉方向：本批改 server 侧"
+      "note": "工具集五件文件工具本体；server 为无头摘取版（emitPanel/commandWatchBlacklist 不移植）——有意分叉，基线守护。2026-11-01 dataRoot 收敛批（server 单侧）：trashRootOf 兜底改 env 感知 resolveDataRoot（mirror 侧无此函数，os.homedir 直拼保留）——基线 74→77 过账，分叉方向：本批改 server 侧",
+      "fork": "permanent"
     },
     {
       "id": "agent-display-tools",
@@ -24,7 +25,8 @@
       "serverPath": "src/core/tools/command-tool.ts",
       "baselineDiff": true,
       "baselineLines": 149,
-      "note": "run_command 工具；server 无 electron child-monitor 监控——有意分叉"
+      "note": "run_command 工具；server 无 electron child-monitor 监控——有意分叉",
+      "fork": "permanent"
     },
     {
       "id": "automation-event-bus",
@@ -80,7 +82,8 @@
       "serverPath": "src/core/tools/tool-registry.ts",
       "baselineDiff": true,
       "baselineLines": 9,
-      "note": "工具注册表。有意分叉（2026-12-02 定性）：注册集两端不同——desktop=文件五件+bash+web+browser_use（guest 注册表解析操控右栏 tab）+mcp__ 动态注册；server=无头集（browser 桥版 BROWSER_BRIDGE_TOOLS 离线即拒、library_search/history_search 常驻、工作流六件+展示三件由 GraphModule 装配），平台差异 by design，勿归零"
+      "note": "工具注册表。有意分叉（2026-12-02 定性）：注册集两端不同——desktop=文件五件+bash+web+browser_use（guest 注册表解析操控右栏 tab）+mcp__ 动态注册；server=无头集（browser 桥版 BROWSER_BRIDGE_TOOLS 离线即拒、library_search/history_search 常驻、工作流六件+展示三件由 GraphModule 装配），平台差异 by design，勿归零",
+      "fork": "permanent"
     },
     {
       "id": "agent-workspace-path",
@@ -96,7 +99,8 @@
       "serverPath": "src/core/tools/create-skill.ts",
       "baselineDiff": true,
       "baselineLines": 23,
-      "note": "create_skill 工具。有意分叉（2026-12-02 定性）：server 侧去 skillStat 埋点链（recordSkillEvent/SkillStatPrismaLike import 面，README 移植来源表在案）+ helper import 收敛（validateSkillMd/isInsideDir 同模块合并）；核心写入/校验逻辑同构，勿归零"
+      "note": "create_skill 工具。有意分叉（2026-12-02 定性）：server 侧去 skillStat 埋点链（recordSkillEvent/SkillStatPrismaLike import 面，README 移植来源表在案）+ helper import 收敛（validateSkillMd/isInsideDir 同模块合并）；核心写入/校验逻辑同构，勿归零",
+      "fork": "permanent"
     },
     {
       "id": "agent-approval",
@@ -104,7 +108,8 @@
       "serverPath": "src/core/tools/approval.ts",
       "baselineDiff": true,
       "baselineLines": 10,
-      "note": "审批决议类型+审批协调器；2026-10 并行批后有意分叉：mirror 缺省 10min 超时（7e22f5f，桌面远控台受益）vs server 5min+config approvalTimeoutMs 覆盖（dbe8eb5 移动端 spec）——GA-T9 入册时基线重置固化登记该分叉；2026-10-31 会话隔离修复（request/voidAll 带 sessionId）双侧同步落地，基线 6→10 过账：余差=超时/注释语境语义分叉 + unref/continue 单行 vs 块的 prettier 风格分叉，零逻辑漂移（逐行复核）"
+      "note": "审批决议类型+审批协调器；2026-10 并行批后有意分叉：mirror 缺省 10min 超时（7e22f5f，桌面远控台受益）vs server 5min+config approvalTimeoutMs 覆盖（dbe8eb5 移动端 spec）——GA-T9 入册时基线重置固化登记该分叉；2026-10-31 会话隔离修复（request/voidAll 带 sessionId）双侧同步落地，基线 6→10 过账：余差=超时/注释语境语义分叉 + unref/continue 单行 vs 块的 prettier 风格分叉，零逻辑漂移（逐行复核）",
+      "fork": "permanent"
     },
     {
       "id": "agent-permission-mode",
@@ -200,7 +205,8 @@
       "serverPath": "src/core/tools/langchain-tool-adapter.ts",
       "baselineDiff": true,
       "baselineLines": 5,
-      "note": "LangChain DynamicTool 适配器。结构性分叉（2026-12-02 定性）：相对 import 路径两端目录布局不同（tool-gate/blocks 位置）+ 头注详略（desktop 存 T3-3 接线考证）；适配逻辑与安全红线（执行必经 runToolCall）双端一致，勿归零"
+      "note": "LangChain DynamicTool 适配器。结构性分叉（2026-12-02 定性）：相对 import 路径两端目录布局不同（tool-gate/blocks 位置）+ 头注详略（desktop 存 T3-3 接线考证）；适配逻辑与安全红线（执行必经 runToolCall）双端一致，勿归零",
+      "fork": "permanent"
     },
     {
       "id": "langchain-model-factory",
@@ -224,14 +230,15 @@
       "serverPath": "src/core/expert-catalog.ts",
       "baselineDiff": true,
       "baselineLines": 6,
-      "note": "专家目录。有意分叉（2026-12-02 定性，README 移植来源表三处收敛在案）：SkillInfo→SkillSummary 最小结构、RECOMMEND_TOOL_NAME 常量内联（本仓唯一来源）、渲染层 ExpertMarketItem→ExpertCatalogItem 四字段；目录逻辑同构，勿归零"
+      "note": "专家目录。有意分叉（2026-12-02 定性，README 移植来源表三处收敛在案）：SkillInfo→SkillSummary 最小结构、RECOMMEND_TOOL_NAME 常量内联（本仓唯一来源）、渲染层 ExpertMarketItem→ExpertCatalogItem 四字段；目录逻辑同构，勿归零",
+      "fork": "permanent"
     },
     {
       "id": "chat-blocks",
       "mirrorPath": "apps/tianshu-desktop/src-react/domains/ai/chat/model/blocks.ts",
       "serverPath": "../../packages/tianshu-core/src/blocks.ts",
       "baselineDiff": true,
-      "baselineLines": 66,
+      "baselineLines": 51,
       "tolerance": 0,
       "note": "渲染端 blocks 三件套（serializeBlocks/isValidBlock/parseBlocks）与 core 包同名实现逐字同构——新块型必须双改 isValidBlock；core 侧另有 blocksToModelMessages 主进程专属段。mirror 仓内对：serverPath 经 ../../packages/ 相对 serverRoot（apps/tianshu-server）指回本仓 packages/（monorepo 三仓合一后路径约定）。守护强度：tolerance=0，任何单侧改动（含小 case 漏改）即告警。基线 84 源于 core 侧 blocksToModelMessages 专属段——两侧同步修改同构内容时 diff 回落基线不告警（正确语义）。2026-11-01 skill_ref 批：isValidBlock 双改遵守（skill_ref 分支两份同步，双实现 describe.each 测试钉），diff 增长全部来自 core 侧 blocksToModelMessages 专属段的 skill_ref 展开 + SkillBodyLoader 扩展——基线 84→99 过账。2026-11-02 file_ref 批：isValidBlock 双改遵守（file_ref 分支两份同步），增长全部来自 core 侧 blocksToModelMessages 专属段 file_ref 展开块（内容随块直取，无 loader）——基线 99→105 过账。2026-11-05 memberReport 批：isValidBlock 双改遵守（memberReport 分支 core/渲染端/移动端三份同步，mobile-blocks 对 0 差异佐证），增长 1 行来自渲染端 re-export 清单的 MemberReportBlock（多行 re-export 不入剥除规则）——基线 105→106 过账"
     },
@@ -239,10 +246,10 @@
       "id": "mobile-blocks",
       "mirrorPath": "apps/tianshu-desktop/src-react/domains/ai/chat/model/blocks.ts",
       "serverPath": "../../apps/tianshu-mobile/src/logic/blocks.ts",
-      "baselineLines": 2,
+      "baselineLines": 0,
       "note": "mobile 渲染端 blocks 三件套与 src-react model/blocks.ts 逐字同构双份（mobile 脱离 @tianshu/core 经 protocol 类型本地实现——langChain peer 不进 metro bundle 的既有分叉）。2026-11-01 审查架构债：blocks 实为三份拷贝（core 单源+渲染双份）且 mobile 份零守护，新块型靠注释纪律三改（skill_ref 批已实践）——入册 tolerance=0 单侧改动即告警（chat-blocks 对同款强度）；serverPath 相对 serverRoot 跨 app 指回（../../apps/ 同 chat-blocks 的 ../../packages/ 先例）",
       "tolerance": 0,
-      "baselineDiff": true
+      "baselineDiff": false
     },
     {
       "id": "mobile-ported-logic",
@@ -288,7 +295,8 @@
       "serverPath": "src/core/graph/vector-store.ts",
       "baselineDiff": true,
       "baselineLines": 184,
-      "note": "向量存取（GA-T4；仅 prisma→运行时句柄改造点）。2026-10-30 hybridSearch 批基线 10→12：新增 searchFts（内存 BM25，FTS5 否决后 pivot）——findMany 行 prisma→graphExecutorRuntime().db 授权差异再现（同 countCollection 形态，单行不成对 ±2）。2026-10-31 server-pg-search 批基线 12→24：SEARCH_DB_URL 路由分派——四函数头部各一组 if/return/}（归一化后 4×3=12 行；import 块与注释被归一化剥离不计），server 有意分叉，PG 实现全落单份 search-pg.ts 不入守护面，本地实现零改动（diff 纯增量）。2026-11-02 资料库向量化批基线 24→36：新增 deleteSourceChunks（条目级块清理——library delete/rename 清孤儿块）同款路由分派 + deleteMany 4 行，server 单侧合理演进（PG 实现在 search-pg.ts 单份）。2026-11-05 批2 桌面写侧向量化：desktop 补齐 deleteSourceChunks（无 PG 路由分派——桌面无 PG 后端，deleteMany 行对齐）基线 36→29；chunkText 双侧收编 @tianshu/core 递归切分再导出（归一化对称剥离，diff 中性）。2026-11-25 B3 桌面向量检索升级：desktop searchChunks 切 vec0 KNN（影子索引 + 降级 JS 余弦 + id-in 回读）与 upsert/delete 影子同步挂钩为桌面单侧演进（server 无 sqlite-vec 面，PG 实现单份 search-pg.ts 不动）基线 29→172"
+      "note": "向量存取（GA-T4；仅 prisma→运行时句柄改造点）。2026-10-30 hybridSearch 批基线 10→12：新增 searchFts（内存 BM25，FTS5 否决后 pivot）——findMany 行 prisma→graphExecutorRuntime().db 授权差异再现（同 countCollection 形态，单行不成对 ±2）。2026-10-31 server-pg-search 批基线 12→24：SEARCH_DB_URL 路由分派——四函数头部各一组 if/return/}（归一化后 4×3=12 行；import 块与注释被归一化剥离不计），server 有意分叉，PG 实现全落单份 search-pg.ts 不入守护面，本地实现零改动（diff 纯增量）。2026-11-02 资料库向量化批基线 24→36：新增 deleteSourceChunks（条目级块清理——library delete/rename 清孤儿块）同款路由分派 + deleteMany 4 行，server 单侧合理演进（PG 实现在 search-pg.ts 单份）。2026-11-05 批2 桌面写侧向量化：desktop 补齐 deleteSourceChunks（无 PG 路由分派——桌面无 PG 后端，deleteMany 行对齐）基线 36→29；chunkText 双侧收编 @tianshu/core 递归切分再导出（归一化对称剥离，diff 中性）。2026-11-25 B3 桌面向量检索升级：desktop searchChunks 切 vec0 KNN（影子索引 + 降级 JS 余弦 + id-in 回读）与 upsert/delete 影子同步挂钩为桌面单侧演进（server 无 sqlite-vec 面，PG 实现单份 search-pg.ts 不动）基线 29→172",
+      "fork": "permanent"
     },
     {
       "id": "graph-acs3-sign",
@@ -312,7 +320,8 @@
       "serverPath": "src/core/graph/checkpoint-store.ts",
       "baselineDiff": true,
       "baselineLines": 131,
-      "note": "checkpoints.db 独立库装配层（A1 批 Task 2 mirror；批 13 final review M-5 入册）：thread 双命名空间（graph run + chat 轮）与探测/清理函数族（chatThreadId/latestPendingChatTurn/chatThreadLastCheckpointAt/deleteChatThread/deleteChatThreadsBySession）逐行同构；有意分叉=server ABI 面（better-sqlite3/SqliteSaver 函数内懒 require + 构造器 ERR_DLOPEN_FAILED sticky 降级 saverUnavailable）与 graph 运行时中介守卫（graphExecutorRuntime 未装 chatStoreReady 静默不可用——desktop 直连无此层）+ Log→Nest Logger。基线取登记时实况（批 13 T1 chat 面 mirror 后）"
+      "note": "checkpoints.db 独立库装配层（A1 批 Task 2 mirror；批 13 final review M-5 入册）：thread 双命名空间（graph run + chat 轮）与探测/清理函数族（chatThreadId/latestPendingChatTurn/chatThreadLastCheckpointAt/deleteChatThread/deleteChatThreadsBySession）逐行同构；有意分叉=server ABI 面（better-sqlite3/SqliteSaver 函数内懒 require + 构造器 ERR_DLOPEN_FAILED sticky 降级 saverUnavailable）与 graph 运行时中介守卫（graphExecutorRuntime 未装 chatStoreReady 静默不可用——desktop 直连无此层）+ Log→Nest Logger。基线取登记时实况（批 13 T1 chat 面 mirror 后）",
+      "fork": "permanent"
     },
     {
       "id": "automation-runner",
@@ -392,14 +401,15 @@
       "serverPath": "src/core/personalization.ts",
       "baselineDiff": true,
       "baselineLines": 133,
-      "note": "个性化读段（PL-1，一多对拆两条之一·读段）：loadPersonalization 现查不缓存/异常回退全默认语义逐字——mirror getAppOptionMap+Log.warn vs server db.findMany+Nest Logger 适配；server 文件另含解析段（同 serverPath 与 config 对共比整文件，读段本条基线必然大）。批9（2026-11-05）mirror 单侧增 userId 隔离读（per-user key 优先 + 旧全局行首读迁移搬入）——server 无头端单租户无用户面保持全局读，有意分叉过账：基线 106→133"
+      "note": "个性化读段（PL-1，一多对拆两条之一·读段）：loadPersonalization 现查不缓存/异常回退全默认语义逐字——mirror getAppOptionMap+Log.warn vs server db.findMany+Nest Logger 适配；server 文件另含解析段（同 serverPath 与 config 对共比整文件，读段本条基线必然大）。批9（2026-11-05）mirror 单侧增 userId 隔离读（per-user key 优先 + 旧全局行首读迁移搬入）——server 无头端单租户无用户面保持全局读，有意分叉过账：基线 106→133",
+      "fork": "permanent"
     },
     {
       "id": "personalization-config-parse",
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/personalization/personalization.config.ts",
       "serverPath": "src/core/personalization.ts",
       "baselineDiff": true,
-      "baselineLines": 45,
+      "baselineLines": 35,
       "note": "fromAppOptions 解析段（PL-1，一多对拆两条之二·解析段）：option 行→配置逐字段同构（RESPONSE_STYLES/parseStyle/textValue/fromAppOptions；KEYS/LIMITS/default 经 @tianshu/core 双仓单份）——server 将 mirror import 的 parseBoolOption 内联为本地同语义函数（解析段自包含）。批9（2026-11-05）mirror 单侧扩 re-export 面（PERSONALIZATION_USER_FIELDS/memoryProfileKeyFor 等 per-user key 单源转发，解析函数本体零改动）——server 直连 @tianshu/core 不需转发，有意分叉过账：基线 40→45"
     },
     {
@@ -440,7 +450,8 @@
       "serverPath": "src/core/library/library-disk.repository.ts",
       "baselineDiff": true,
       "baselineLines": 223,
-      "note": "资料库磁盘管理仓储（library 批）：mirror library.repo.ts 业务逻辑逐行对齐（addFiles 复制入库/递归导入跳隐藏软链/move/delete 级联/subtreeCount/rename/move 撞名磁盘双写+断裂补偿）；有意分叉留档头注释——无 IPC handler 注册、openLink/revealItem（shell 专属）不移植、Log.warn→可注入 onWarn、libraryRoot 构造注入、AddFilesResult 内联本文件；检索面摘取在 library-repository-search 对。2026-11-05 批2 桌面写侧向量化：同 library-repository-search 对（vectorizeWrittenFile 三写面 + delete/rename 清块为 mirror 侧新增，server disk repo 无向量化——接线在 service 层）基线 153→217 过账。批 18 lint 清尾（2026-12-01）server 侧 no-unnecessary-type-assertion 清偿：toClientItem 三处冗余断言删除——基线 217→223 过账，有意分叉方向：本批改 server 侧"
+      "note": "资料库磁盘管理仓储（library 批）：mirror library.repo.ts 业务逻辑逐行对齐（addFiles 复制入库/递归导入跳隐藏软链/move/delete 级联/subtreeCount/rename/move 撞名磁盘双写+断裂补偿）；有意分叉留档头注释——无 IPC handler 注册、openLink/revealItem（shell 专属）不移植、Log.warn→可注入 onWarn、libraryRoot 构造注入、AddFilesResult 内联本文件；检索面摘取在 library-repository-search 对。2026-11-05 批2 桌面写侧向量化：同 library-repository-search 对（vectorizeWrittenFile 三写面 + delete/rename 清块为 mirror 侧新增，server disk repo 无向量化——接线在 service 层）基线 153→217 过账。批 18 lint 清尾（2026-12-01）server 侧 no-unnecessary-type-assertion 清偿：toClientItem 三处冗余断言删除——基线 217→223 过账，有意分叉方向：本批改 server 侧",
+      "fork": "permanent"
     },
     {
       "id": "relay-client",
@@ -448,7 +459,8 @@
       "serverPath": "src/relay/relay-client.ts",
       "baselineDiff": true,
       "baselineLines": 627,
-      "note": "relay 被控端接入件同构对偶（桌面被控面 vs 无头服务端）：活性 ping/pong、指数退避重连、e2e 握手/信封、AK 凭证通道四段同构（历史协调同改先例 ec280855/4d3d26fd「四端同构」）；有意分叉=Nest DI（EventBus 事件外推/Prisma option 表存静态对）vs 桌面模块（face-events/e2e-keys/renewable-credential）、fastify.inject 派发 vs handleRoute 进程内路由。2026-11-28 团队批（T4）入册：计划误判本对「双份守护」（从未登记——preflight 假设与 manifest 实情不符），T4 改 server 侧（R56 唯一重建点=req 帧 memberAk → inject x-tianshu-member 头）而 desktop server-face 走 handleRoute 无 HTTP inject、无成员消费面不随改——登记固化基线防继续无告警漂移，后续单侧改动即警。T4 review fix（13c170ac）server 侧增形状门 memberAkHeaderValue + MEMBER_AK_PATTERN（~3 行净增）定向过账 627→630"
+      "note": "relay 被控端接入件同构对偶（桌面被控面 vs 无头服务端）：活性 ping/pong、指数退避重连、e2e 握手/信封、AK 凭证通道四段同构（历史协调同改先例 ec280855/4d3d26fd「四端同构」）；有意分叉=Nest DI（EventBus 事件外推/Prisma option 表存静态对）vs 桌面模块（face-events/e2e-keys/renewable-credential）、fastify.inject 派发 vs handleRoute 进程内路由。2026-11-28 团队批（T4）入册：计划误判本对「双份守护」（从未登记——preflight 假设与 manifest 实情不符），T4 改 server 侧（R56 唯一重建点=req 帧 memberAk → inject x-tianshu-member 头）而 desktop server-face 走 handleRoute 无 HTTP inject、无成员消费面不随改——登记固化基线防继续无告警漂移，后续单侧改动即警。T4 review fix（13c170ac）server 侧增形状门 memberAkHeaderValue + MEMBER_AK_PATTERN（~3 行净增）定向过账 627→630",
+      "fork": "permanent"
     },
     {
       "id": "uitest-browser-supply",
@@ -456,7 +468,9 @@
       "serverPath": "src/modules/team/uitest-browser-supply.ts",
       "baselineDiff": true,
       "baselineLines": 61,
-      "note": "uitest chromium 下载链（browser-supply 批 17 登记先例 relay-client）：resolveChromiumBinary 逐行同源（server 头注自证 desktop 直摘）——CFT URL/cftPlatform 映射/归位 rename/INSTALLATION_COMPLETE 标记/cached 判定五段必须双端同改；有意分叉=server 尾段供给入口（BrowserSupplyOptions.readRevision 注入/readChromiumRevision/resolveBrowserSupply env 档/defaultFetch——desktop 对应装配在 uitest-ipc.ts 不在本文件）+ Log 语义缺省。基线取登记时实况（2026-12-01 浏览器下载档批 Task 1 双端 CFT 同修后）"
+      "note": "uitest chromium 下载链（browser-supply 批 17 登记先例 relay-client）：resolveChromiumBinary 逐行同源（server 头注自证 desktop 直摘）——CFT URL/cftPlatform 映射/归位 rename/INSTALLATION_COMPLETE 标记/cached 判定五段必须双端同改；有意分叉=server 尾段供给入口（BrowserSupplyOptions.readRevision 注入/readChromiumRevision/resolveBrowserSupply env 档/defaultFetch——desktop 对应装配在 uitest-ipc.ts 不在本文件）+ Log 语义缺省。基线取登记时实况（2026-12-01 浏览器下载档批 Task 1 双端 CFT 同修后）",
+      "fork": "permanent"
     }
-  ]
+  ],
+  "defaultRetireBy": "2027-06-30"
 }

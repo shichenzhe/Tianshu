@@ -34,6 +34,17 @@ jobs:
       - name: Test
         if: matrix.os != 'windows-latest'
         run: npm run test
+      # AR-T6（2026-12-05）：Windows 从零运行时信号升到共享核心有信号——
+      # tianshu-core/protocol 纯 TS 零原生依赖，Windows 安全；桌面端 54 用例
+      # 平台假设清偿另批（维持 2026-11-02 裁定）
+      - name: Test (packages smoke)
+        if: matrix.os == 'windows-latest'
+        run: npm run test:packages
+      # AR-T3（2026-12-05）：drift ratchet 此前仅本机手动跑——不进 CI 等于
+      # 没有闸门。OS 无关跑一次（ubuntu）即可
+      - name: Drift check
+        if: matrix.os == 'ubuntu-latest'
+        run: npm run check:drift
       - name: Build (renderer + main)
         run: npx vite build
         working-directory: apps/tianshu-desktop

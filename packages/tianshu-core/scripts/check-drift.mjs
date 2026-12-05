@@ -19,6 +19,14 @@
  *   current < baseline → WARN（exit 0——减少可能是收编机会，提示人工复核）
  *   其余 OK。serverRoot 可经环境变量 TIANSHU_SERVER_ROOT 覆盖
  *   （默认取 manifest.serverRoot，相对 mirror 仓根解析）。
+ *
+ * 消亡期限（AR-T3，spec 2026-12-05-audit-remediation §3）：
+ *   「暂保留」不设期限即默认永久——本机制强制每对二选一：retireBy（ISO
+ *   日期，缺省继承 manifest.defaultRetireBy）到期未收编 → EXPIRED exit 1
+ *   （处置：完成收编除册，或显式升格 permanent 补论证）；fork:
+ *   "permanent" 豁免期限（必须带 note 论证，仍参与基线漂移守护）。skip
+ *   条目（纯登记，无比对面）不适用。manifest 路径可经环境变量
+ *   TIANSHU_DRIFT_MANIFEST 覆盖（fixture 可测性，先例 TIANSHU_SERVER_ROOT）。
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -27,8 +35,11 @@ import { fileURLToPath } from "node:url";
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const mirrorRoot = path.resolve(scriptDir, "..", "..", "..");
-const manifestPath = path.join(scriptDir, "drift-manifest.json");
+const manifestPath = process.env.TIANSHU_DRIFT_MANIFEST
+  ? path.resolve(process.env.TIANSHU_DRIFT_MANIFEST)
+  : path.join(scriptDir, "drift-manifest.json");
 const DEFAULT_TOLERANCE = 2;
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const rebase = process.argv.includes("--rebase");
 
 /* ---------- 归一化 ---------- */
@@ -72,6 +83,13 @@ function normalizeSource(source) {
   const lines = [];
   let inBlockComment = false;
   let skippingImport = false;
+  // 多行 export-from 试探缓冲（AR-T3 附带修复）：归一化原先只认单行
+  // `export {…} from` 再导出——prettier 对长模块路径折行的多行形态
+  // （mobile-blocks 2026-12-02 收敛批 `@tianshu/core/dist/blocks`）漏剥，
+  // 标识符行被计入 diff 造成假 ALERT。整段试探：闭合行带 from 即整段
+  // 丢弃（路径必不同，与单行对称）；闭合无 from 是本地导出，缓冲回放
+  // 不误吞（本地导出名是真实代码面，必须保留比对）
+  let exportBuffer = null;
   for (const rawLine of source.split(/\r?\n/)) {
     // 1) 去注释（块注释状态跨行；字符串内的 // 与 /* 不误伤）
     let stripped = "";
@@ -139,6 +157,23 @@ function normalizeSource(source) {
     ) {
       continue;
     }
+    // 多行 export-from：行首 export {（无同行闭包）进入试探缓冲
+    if (/^export\s+(?:type\s+)?\{\s*$/.test(line)) {
+      exportBuffer = [line];
+      continue;
+    }
+    if (exportBuffer) {
+      exportBuffer.push(line);
+      if (/^\}\s*from\s/.test(line)) {
+        // 闭合行带 from——完整再导出块，整段丢弃（与单行同规则）
+        exportBuffer = null;
+      } else if (/^\}/.test(line)) {
+        // 闭合无 from——本地多行导出，缓冲回放保留比对
+        lines.push(...exportBuffer);
+        exportBuffer = null;
+      }
+      continue;
+    }
     // 4) 空行丢弃 + 行尾分号剥离
     line = line.replace(/;+$/, "").trim();
     if (line) lines.push(line);
@@ -190,21 +225,63 @@ function main() {
     );
     process.exit(1);
   }
+  const today = new Date().toISOString().slice(0, 10);
+  const defaultRetireBy = manifest.defaultRetireBy;
+  if (defaultRetireBy != null && !ISO_DATE_RE.test(defaultRetireBy)) {
+    console.error(
+      `[FATAL] manifest.defaultRetireBy 非 ISO 日期：${defaultRetireBy}`,
+    );
+    process.exit(1);
+  }
+  // 注：defaultRetireBy 过期不 FATAL——继承它的对子逐条走 [EXPIRED] 可处置
+  // 输出（收编除册或升格 permanent），整体拦死反而掩盖单对处置路径
 
   let manifestDirty = false;
   let alertCount = 0;
   let errorCount = 0;
+  let permanentCount = 0;
+  let expiredCount = 0;
   console.log(
     `双仓漂移巡检：mirror=${mirrorRoot}\n              server=${serverRoot}` +
-      (rebase ? "\n模式：--rebase（重置基线）" : ""),
+      (rebase ? "\n模式：--rebase（重置基线）" : "") +
+      (defaultRetireBy ? `\n消亡期限：默认 ${defaultRetireBy}（AR-T3）` : ""),
   );
 
   for (const pair of manifest.pairs) {
     // skip 判定前置：skip 条目可无 mirrorPath/serverPath（纯登记），
-    // 路径 join 对 undefined 会崩（mobile-ported-logic 条目实测）
+    // 路径 join 对 undefined 会崩（mobile-ported-logic 条目实测）；
+    // 纯登记无比对面，消亡期限不适用
     if (pair.skip) {
       console.log(`[SKIP]  ${pair.id}（${pair.note || "skip"}）`);
       continue;
+    }
+    // —— 消亡期限（AR-T3）：先于路径/基线检查（策略缺失比文件缺失更优先暴露）
+    if (pair.fork === "permanent") {
+      if (!pair.note) {
+        console.error(
+          `[ERROR] ${pair.id} fork:"permanent" 必须带 note 论证——无据永久分叉即「暂保留=默认永久」回流`,
+        );
+        errorCount += 1;
+      } else {
+        permanentCount += 1;
+        console.log(`[PERM]  ${pair.id}（permanent：${pair.note.slice(0, 40)}…）`);
+      }
+    } else {
+      const retireBy = pair.retireBy ?? defaultRetireBy;
+      if (retireBy == null) {
+        console.error(
+          `[ERROR] ${pair.id} 无消亡策略——需 retireBy（或 manifest.defaultRetireBy）或 fork:"permanent"+note`,
+        );
+        errorCount += 1;
+      } else if (!ISO_DATE_RE.test(retireBy)) {
+        console.error(`[ERROR] ${pair.id} retireBy 非 ISO 日期：${retireBy}`);
+        errorCount += 1;
+      } else if (retireBy < today) {
+        expiredCount += 1;
+        console.error(
+          `[EXPIRED] ${pair.id} 消亡期限已到（${retireBy}）——处置二选一：完成收编除册，或显式升格 fork:"permanent" 补 note 论证`,
+        );
+      }
     }
     const mirrorAbs = path.join(mirrorRoot, pair.mirrorPath);
     const serverAbs = path.join(serverRoot, pair.serverPath);
@@ -266,7 +343,7 @@ function main() {
 
   const total = manifest.pairs.length;
   console.log(
-    `巡检完成：${total} 对（告警 ${alertCount} / 错误 ${errorCount}）` +
+    `巡检完成：${total} 对（告警 ${alertCount} / 错误 ${errorCount} / 永久 ${permanentCount} / 到期 ${expiredCount}）` +
       (alertCount || errorCount ? "——漂移即警不自动同步，处置决策归人" : ""),
   );
   if (alertCount || errorCount) process.exit(1);

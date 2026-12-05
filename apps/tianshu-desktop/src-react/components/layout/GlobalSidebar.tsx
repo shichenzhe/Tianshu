@@ -16,7 +16,6 @@ import {
   FileText,
   FlaskConical,
   FolderKanban,
-  Globe,
   MessageSquare,
   Workflow,
 } from "lucide-react";
@@ -107,12 +106,6 @@ export default function GlobalSidebar() {
       label: t("chat:sidebar.library"),
       onClick: () => navigate("/module/ai/library"),
       active: location.pathname.startsWith("/module/ai/library"),
-    },
-    {
-      icon: <Globe size={16} />,
-      label: t("chat:sidebar.browser"),
-      onClick: () => navigate("/module/ai/browser"),
-      active: location.pathname.startsWith("/module/ai/browser"),
     },
   ];
 

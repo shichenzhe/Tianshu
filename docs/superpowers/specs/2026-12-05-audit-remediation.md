@@ -1,0 +1,50 @@
+# 2026-12-05 红队审查整改批（AR）执行
+
+设计文档：[2026-12-05-audit-remediation-design.md](./2026-12-05-audit-remediation-design.md)。本文件是任务拆分与实施记录（AR-T 局部任务号，无全局意义）。
+
+## AR-T1 假红根除
+
+- [ ] T1-1 根 `vitest.config.ts` throw 守卫（指引：npm run test / test:packages）
+- [ ] T1-2 根 `jest.config.cjs` throw 守卫（指引：npm run test -w apps/tianshu-server）
+- [ ] T1-3 `.githooks/post-merge`（packages 变更 → 重建共享包 dist，advisory）+ chmod +x
+- [ ] T1-4 根 `scripts/wire-git-hooks.mjs` + postinstall 尾段挂接
+- [ ] T1-5 验证：根裸跑 vitest/jest fail-fast；test:packages 不受影响；hook 两分支模拟
+
+## AR-T2 迁移器收敛（spec-only，独立批实施）
+
+- [ ] T2-1 独立批：migrations 注册表 + runner（S1，行为等价 + 全套单测）
+- [ ] T2-2 独立批：ensure* 逐个收编（S2，每步单测逐个提交）
+- [ ] T2-3 独立批：打包态阻断对话框（S3，Ruling 2）
+
+## AR-T3 drift 消亡令
+
+- [ ] T3-1 check-drift.mjs：defaultRetireBy / pair.retireBy / fork:permanent / [EXPIRED] exit 1 / TIANSHU_DRIFT_MANIFEST env
+- [ ] T3-2 manifest 过账：defaultRetireBy=2027-06-30 + 13 对 permanent（design §3 清单）
+- [ ] T3-3 ci.yml ci job（ubuntu）补 check:drift 步骤
+- [ ] T3-4 验证：fixture 三形态（到期/永久/继承）+ 真实 manifest 巡检绿
+
+## AR-T4 team key 降级可见化
+
+- [ ] T4-1 server `getTeamKeyStatus()` 无副作用探测 + 单测（env/stored/unconfigured 三形态）
+- [ ] T4-2 挂接 capabilities/注册上报载荷 + 契约测试
+- [ ] T4-3 desktop 主机页警示条（zh/en i18n）+ 条件渲染测试
+- [ ] T4-4 验证：server jest + desktop vitest 绿
+
+## AR-T5 chat.service 拆分（spec-only，独立批执行）
+
+- [ ] T5-1 独立批：chat-session-ipc 刀
+- [ ] T5-2 独立批：chat-stream-orchestrator 刀
+- [ ] T5-3 独立批：chat-usage 刀（目标 chat.service.ts <800 行）
+
+## AR-T6 Windows 冒烟
+
+- [ ] T6-1 ci.yml windows 矩阵补 `npm run test:packages`（CI 首跑观察）
+
+## AR-T7 复杂度预算台账
+
+- [ ] T7-1 `docs/architecture/complexity-budget.md`（P0/P1 台账 + 冻结规则 Ruling 5）
+- [ ] T7-2 CLAUDE.md 新人入口加一行链接
+
+## 实施记录
+
+（随实施更新）

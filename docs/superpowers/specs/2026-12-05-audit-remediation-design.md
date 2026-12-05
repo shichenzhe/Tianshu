@@ -28,6 +28,8 @@
 
 **兼容**：既有库 db_version=7 → runner 从 v8 起补跑（ensure* 已应用效果由幂等 SQL 天然兼容）；全新库全量重放 v1..vN；开发态 drop-rebuild 语义不变。
 
+**实施勘误（2026-12-05，落地时补记）**：「每步单事务，失败回滚该步」修正为「**步骤幂等 + 每步落账 + 失败中止**」——ensure 步骤含 findMany 业务逻辑且消费模块级 prisma 单例，无法干净包进 $transaction；幂等性本身正是 ensure 惯例存在的理由，失败不落账、下次启动重放即恢复（migration-runner.test 失败/续跑场景实证）。
+
 **Ruling 2（用户 2026-12-05 裁定）**：打包态 snapshot-guard 命中 mismatch/inversion 从「记错误日志继续跑」升级为**阻断+对话框**——启动期检测到结构不匹配即弹窗说明原因与修复指引（重装/导出数据/联系支持），拒绝进入业务界面。理由：错误一次说清，优于运行期随机 `no such column` 散落（v0.1.1 式症状）。开发态（allowReset=true）行为不变。
 
 **为何不用 prisma migrate**：schema engine CLI 二进制与 shadow database 依赖不适合 Electron 打包分发；server 侧另有 PG 派生 schema（`prisma/pg/`），双 schema 下 migrate 状态分叉复杂度高于自建 ~200 行 runner；better-sqlite3 直连执行 SQL 与既有 script/vN 机制同构，迁移是形态收敛而非范式更换。

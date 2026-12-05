@@ -1,4 +1,4 @@
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import path from "path";
 // B4 批 Task 2：校准 token 计数 init 三点之一（desktop 主进程启动）——
 // js-tiktoken 懒加载预热，fire-and-forget 不阻塞启动（计数面未就绪前
@@ -11,6 +11,7 @@ import {
   recordSnapshotHash,
   resolveResetDecision,
 } from "./infrastructure/version/snapshot-guard";
+import { describeSchemaMismatch } from "./infrastructure/version/schema-mismatch";
 import UserRepository from "./domains/user/user.repo";
 import OptionRepository from "./domains/option/option.repo";
 import { ProviderRepository } from "./domains/ai/provider/provider.repo";
@@ -245,6 +246,26 @@ export default class Application {
         await VersionRepository.initTable();
         currentVersion = 0;
       } else if (resetDecision.reason) {
+        // AR-T2 S3（Ruling 2，2026-12-05）：打包态从「记日志带伤启动」升级
+        // 为阻断+对话框——启动期一次说清（reason 解释 + 备份/重装/联系支持
+        // 指引），优于运行期随机 no such column 散落（v0.1.1 事故形态）；
+        // 开发态保持 drop 重建自愈路径不变
+        const mismatch = describeSchemaMismatch(
+          resetDecision.reason,
+          app.isPackaged,
+        );
+        if (mismatch?.block) {
+          dialog.showMessageBoxSync({
+            type: "error",
+            title: mismatch.title,
+            message: mismatch.message,
+            buttons: ["退出"],
+          });
+          app.quit();
+          throw new Error(
+            `schema mismatch（${resetDecision.reason}）——阻断启动`,
+          );
+        }
         Log.error(
           `数据库结构与 v1 全量快照不一致（${resetDecision.reason}），` +
             "稳定版不重置用户数据，以现有结构继续启动",

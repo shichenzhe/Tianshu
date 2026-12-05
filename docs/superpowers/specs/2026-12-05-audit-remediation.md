@@ -10,11 +10,12 @@
 - [x] T1-4 根 `scripts/wire-git-hooks.mjs` + postinstall 尾段挂接
 - [x] T1-5 验证：根裸跑 vitest/jest fail-fast；test:packages 不受影响；hook 两分支模拟
 
-## AR-T2 迁移器收敛（spec-only，独立批实施）
+## AR-T2 迁移器收敛（实施计划：plans/2026-12-05-ar-t2-migration-runner.md）
 
-- [ ] T2-1 独立批：migrations 注册表 + runner（S1，行为等价 + 全套单测）
-- [ ] T2-2 独立批：ensure* 逐个收编（S2，每步单测逐个提交）
-- [ ] T2-3 独立批：打包态阻断对话框（S3，Ruling 2）
+- [x] T2-1 S1：migrations/registry.ts（v1..v7 脚本步骤，双形态 scriptBase 探测）+ runner.ts（逐步落账/失败中止/幂等重放）+ Application 接线 + 三场景真库测试（`da1d9c8e`/`4bf0abd3`/`fe93b0f4`）
+- [x] T2-2 S2：steps.ts 收编十 ensure 为 v8..v17 + ensureEventStatIndexes 拆分（裁剪留 pruneExpiredEventStats 运行时维护）+ 阶梯拆除 + Constants 7→17 + 七测试文件重指向 + 7→17 升级路径测试 + migration-replay 契约收窄（目录连续性）+ registry↔Constants 联动断言迁入 + e2e-uitest-smoke 换 runner
+- [x] T2-3 S3：schema-mismatch.ts 阻断决策（四形态测试）+ Application 打包态分支接线（Ruling 2）
+- [x] T2-4 收官核对：桌面全量 590/595 文件绿（残 4 = 本会话 node26 环境敏感 flaky 集：e2e-crypto 低阶点/file-tools 子进程/binary-resolver channel 探测/run-session-view 弹框时序——源码零改动、CI node22 全绿仲裁）+ check:drift 全绿（57 对 告警 0/永久 13/到期 0）+ typecheck 绿 + 台账 P0-4/P1-4 双划线
 
 ## AR-T3 drift 消亡令
 
@@ -46,6 +47,9 @@
 - [x] T7-2 CLAUDE.md 新人入口加一行链接
 
 ## 实施记录
+
+- T2（2026-12-05 续篇，计划 plans/2026-12-05-ar-t2-migration-runner.md）：S1 注册表（v1..v7 脚本步骤，双形态 scriptBase 探测——打包态 `dist-electron/script` / 源码态 `infrastructure/script`，计划勘误：原「Application 同款 __dirname 锚」对源码态不成立）+ runner（逐步落账/失败中止/幂等重放；spec §2 事务语义勘误同步补记）+ Application 接线（VersionRepository.update 死代码移除）；S2 十 ensure 收编 v8..v17（事件裁剪拆 `pruneExpiredEventStats` 运行时维护；v16 cleanup 在 runner 测试以同 id stub 替身——其语义由专属测试分守）+ Constants 17 + 阶梯拆除（迁移失败从「记日志继续」改为中止启动——Ruling 2 方向对 v8..v16 同样生效，属设计内变更）+ 十个测试文件重指向/契约迁移（registry↔Constants 联动自 migration-replay 迁入；7→17 升级路径真库实证含 oauthToken 落列抽查）；S3 schema-mismatch 阻断决策四形态测试 + Application 打包态 dialog 接线。全量 590/595（残 4=本机 node26 环境 flaky，CI node22 仲裁）。
+- T5 待续注（本续篇结构实勘）：审批恢复面残余多为薄委托（前两刀已迁肉）——真正肥肉是流式核心（send/sendRound/streamAndPersist/assembleContext ≈1500 行）；下批刀口按实况重排：assembleContext（~275 行，纯度高）→ 标题/润色/handover（~250 行）→ 审批恢复面（~250 行，需回调倒置）→ streamAndPersist（~330 行，最难）。spec §5 原刀口名按此修正。
 
 - T1（2026-12-05）：四件落地。验证：根裸跑 vitest/jest 均 Startup/config Error 带指引文案；`test:packages` 39 文件 477 用例全绿（显式 config 旁路）；wire-git-hooks 登记 core.hooksPath=.githooks；post-merge 无差异分支静默、有 packages 变更分支实际重建 protocol→core dist（worktree 内产物落盘确认）。根 eslint 新文件零问题。附：.githooks 被用户级 gitignore `.*` 规则命中，仓级 .gitignore 反白名单压回。
 - T3+T6（2026-12-05）：策略层+manifest 过账+CI 两步。附带修复：归一化器只认单行 export-from 再导出——mobile-blocks 对 2026-12-02 收敛批的 prettier 多行折行（`@tianshu/core/dist/blocks` 深路径）漏剥致假 ALERT（main 现状 check:drift 本就红）；补多行试探缓冲（闭合带 from 整段丢弃、闭合无 from 本地导出回放不误吞）。fixture 五形态（到期/永久/无据永久/继承/坏日期）全对；真实巡检 57 对 告警 0/错误 0/永久 13/到期 0；三 WARN（chat-blocks 66→51、mobile-blocks 2→0、personalization-config-parse 45→35）人工复核为收敛批+归一化修复所致，--rebase 过账。

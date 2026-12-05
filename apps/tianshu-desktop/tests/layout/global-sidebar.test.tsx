@@ -145,3 +145,22 @@ describe("GlobalSidebar Logo 行主机切换器（macOS 挪位批）", () => {
     expect(screen.queryByTestId("host-switcher")).toBeNull();
   });
 });
+
+describe("GlobalSidebar 底部菜单项集合", () => {
+  // 2026-12-05 裁定：浏览器入口移出左侧菜单（路由保留，直链可达）——
+  // 本用例钉住菜单集合形态，防后续误回归/误删
+  it("不含浏览器入口；用量/服务商/专家/资料库等既有项在场", () => {
+    window.platform = "darwin";
+    renderSidebar();
+    expect(screen.queryByText("chat:sidebar.browser")).toBeNull();
+    for (const label of [
+      "chat:sidebar.experts",
+      "chat:sidebar.automation",
+      "chat:sidebar.monitor",
+      "chat:sidebar.workflows",
+      "chat:sidebar.library",
+    ]) {
+      expect(screen.getByText(label)).toBeTruthy();
+    }
+  });
+});

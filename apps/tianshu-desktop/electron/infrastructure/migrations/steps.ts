@@ -421,7 +421,9 @@ export async function ensureEventStatIndexes(): Promise<void> {
  * （ensureRunSessionColumns 先例）。建索引前清重（同先例）：本防线落地前
  * 的同键并发双行（竞态存量）保留 updatedAt 最新一行（中心内容行，陈旧
  * 行即审计所述「永久陈旧列表重复」病灶，下次拉取/同步即刷新幸存行）；
- * 索引在场则整段短路（幂等重放零 DELETE 副作用）。
+ * 清重前先收口被删行的 testRun 悬挂引用（改挂同键幸存行——caseId NOT
+ * NULL 不可置空，见函数内 Ruling 注）；索引在场则整段短路（幂等重放
+ * 零 DELETE 零 UPDATE 副作用）。
  */
 export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
   const indexes = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
@@ -434,6 +436,45 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
   ) {
     return;
   }
+  // 清重子行悬挂引用收口（第三批 Task 3 补排，先于清重本刀——被删集
+  // 仍可查询）：被删行是同键组的陈旧副本，其 testRun 先改挂组内幸存
+  // 行。Ruling：任务书原设「置 null」，现场核实 testRun.caseId 为
+  // NOT NULL（schema 与 v2 DDL 双证）不可置空——同 intent 的可行机制
+  // 取改挂（保运行史不丢 + 指针仍真：幸存/被删同 centralId 同内容谱
+  // 系，运行史归并幸存行与用户感知一致；deleteCase 的硬删语义不适用
+  //——用户没有删用例，维护迁移不灭史）。受「引用在被删行集合」限定：
+  // 幸存行/私有行/别组的 run 原位不动
+  await prisma.$executeRawUnsafe(`
+    WITH doomed AS (
+      SELECT t.id, t.userId, t.workspaceId, t.centralId
+      FROM testCase t
+      WHERE t.centralId IS NOT NULL
+        AND t.id NOT IN (
+          SELECT t2.id FROM testCase t2
+          WHERE t2.centralId IS NOT NULL
+            AND t2.id = (
+              SELECT t3.id FROM testCase t3
+              WHERE t3.userId = t2.userId
+                AND t3.workspaceId = t2.workspaceId
+                AND t3.centralId = t2.centralId
+              ORDER BY t3.updatedAt DESC, t3.id DESC
+              LIMIT 1
+            )
+        )
+    )
+    UPDATE testRun
+    SET caseId = (
+      SELECT keeper.id
+      FROM testCase keeper
+      JOIN doomed ON keeper.userId = doomed.userId
+        AND keeper.workspaceId = doomed.workspaceId
+        AND keeper.centralId = doomed.centralId
+      WHERE doomed.id = testRun.caseId
+      ORDER BY keeper.updatedAt DESC, keeper.id DESC
+      LIMIT 1
+    )
+    WHERE caseId IN (SELECT id FROM doomed)
+  `);
   await prisma.$executeRawUnsafe(`
     DELETE FROM testCase
     WHERE centralId IS NOT NULL

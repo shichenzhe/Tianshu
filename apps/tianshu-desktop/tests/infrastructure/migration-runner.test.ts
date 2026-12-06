@@ -164,11 +164,31 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     const insert = realDb.current.prepare(
       "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt, centralId) VALUES (?, ?, ?, '[]', ?, ?)",
     );
-    insert.run(3, 7, "stale", "2026-12-01 00:00:00", "ct-9");
-    insert.run(3, 7, "fresh", "2026-12-05 00:00:00", "ct-9");
+    const staleId = Number(
+      insert.run(3, 7, "stale", "2026-12-01 00:00:00", "ct-9").lastInsertRowid,
+    );
+    const freshId = Number(
+      insert.run(3, 7, "fresh", "2026-12-05 00:00:00", "ct-9").lastInsertRowid,
+    );
     insert.run(3, 8, "cross-ws", "2026-12-02 00:00:00", "ct-9");
-    insert.run(3, 7, "private-1", "2026-12-01 00:00:00", null);
+    const privateId = Number(
+      insert.run(3, 7, "private-1", "2026-12-01 00:00:00", null)
+        .lastInsertRowid,
+    );
     insert.run(3, 7, "private-2", "2026-12-01 00:00:00", null);
+    // 被删陈旧行的运行史（第三批 Task 3 补排）：run + 步骤结果各一，
+    // 另备幸存行/私有行引用对照（不得被误动）
+    const insertRun = realDb.current.prepare(
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson) VALUES (?, 'replay', 'passed', '[]')",
+    );
+    const staleRunId = Number(insertRun.run(staleId).lastInsertRowid);
+    const freshRunId = Number(insertRun.run(freshId).lastInsertRowid);
+    const privateRunId = Number(insertRun.run(privateId).lastInsertRowid);
+    realDb.current
+      .prepare(
+        "INSERT INTO testStepResult (runId, stepIndex, stepKind, status) VALUES (?, 0, 'goto', 'passed')",
+      )
+      .run(staleRunId);
     // 升级到 v18：清重（保 updatedAt 最新）→ 唯一索引落库
     const upgraded = await runMigrations(FINAL, RUNNABLE);
     expect(upgraded.applied).toEqual(MIGRATIONS.slice(17).map((m) => m.id));
@@ -185,6 +205,21 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         .prepare("SELECT COUNT(*) AS n FROM testCase WHERE centralId IS NULL")
         .get(),
     ).toEqual({ n: 2 });
+    // 悬挂引用收口（Ruling：caseId NOT NULL → 改挂同键幸存行，不丢运行
+    // 史；幸存/私有行引用原位不动）
+    const runCaseIds = realDb.current
+      .prepare("SELECT id, caseId FROM testRun ORDER BY id")
+      .all() as Array<{ id: number; caseId: number }>;
+    expect(runCaseIds).toEqual([
+      { id: staleRunId, caseId: freshId },
+      { id: freshRunId, caseId: freshId },
+      { id: privateRunId, caseId: privateId },
+    ]);
+    expect(
+      realDb.current
+        .prepare("SELECT COUNT(*) AS n FROM testStepResult")
+        .get(),
+    ).toEqual({ n: 1 });
     const indexes = (
       realDb.current.prepare("PRAGMA index_list(testCase)").all() as Array<{
         name: string;

@@ -11,7 +11,10 @@
  * - 工具条：+添加步骤（DropdownMenu 六 kind：KIND_ICON 图标 + kind 文案；
  *   插入位 = 最近展开卡之后 / 末尾）/撤销/重做/表单⇄JSON 切换——JSON
  *   模式 = Textarea + parseStepsError 实时校验，内部编辑不进 history 栈，
- *   切回表单解析成功才 commit，非法则 toast 阻断；
+ *   合法文本即时 onChange 上抛父层（终审 #3：父层保存按钮两态可用，
+ *   不上抛则 JSON 态保存落库旧 steps + 假成功），切回表单解析成功才
+ *   commit，非法则 toast 阻断；JSON 态撤销/重做按钮 disabled（终审
+ *   #4：history 回退与 jsonText 脱同步会静默逆转）；
  * - 卡片：折叠摘要（序号 + kind 图标/文案 + stepSummaryText + 不完整
  *   原因尾缀）/点击卡片头展开折叠（selected = 最近展开/插入的卡，兼作
  *   插入锚点）/展开态内嵌 StepForm 分派表单/上移/下移/复制/删除；
@@ -213,7 +216,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
           type="button"
           variant="ghost"
           size="sm"
-          disabled={history.past.length === 0}
+          disabled={mode === "json" || history.past.length === 0}
           onClick={undo}
         >
           <Undo2 className="h-3.5 w-3.5" />
@@ -223,7 +226,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
           type="button"
           variant="ghost"
           size="sm"
-          disabled={history.future.length === 0}
+          disabled={mode === "json" || history.future.length === 0}
           onClick={redo}
         >
           <Redo2 className="h-3.5 w-3.5" />
@@ -259,7 +262,16 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
             data-testid="steps-json"
             value={jsonText}
             className="min-h-64 font-mono text-xs"
-            onChange={(event) => setJsonText(event.target.value)}
+            onChange={(event) => {
+              const text = event.target.value;
+              setJsonText(text);
+              // 终审 #3：合法文本即时上抛父层——父层保存按钮两态可用，
+              // 不上抛则 JSON 态直接保存落库旧 steps + 假成功；不入
+              // history 栈（R4「JSON 编辑不进栈」保持），等值回流由外部
+              // 重置深等守卫消化；非法文本不上抛（父层保持最近合法值）
+              const parsed = parseStepsOrError(text);
+              if (parsed.steps !== null) onChange(parsed.steps);
+            }}
           />
           {jsonError !== null && (
             <p data-testid="json-error" className="text-sm text-destructive">

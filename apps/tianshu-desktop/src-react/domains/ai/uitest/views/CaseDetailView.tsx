@@ -10,7 +10,8 @@
  *   （编辑器一批 Task 7，spec R6/R8/R9）——信息卡变元数据表单（名称/
  *   入口地址/描述/标签/登录态凭据下拉，credentialList 数据源）+ 步骤区
  *   变 StepsEditor + 底部保存/取消条；一次保存一次乐观锁（caseUpdate
- *   全量 patch 含 expectedUpdatedAt，冲突 toast 且保持编辑态由用户决
+ *   patch 含 expectedUpdatedAt——baseUrl/description 恒发空串可清空、
+ *   stepsJson 仅 steps 深不等才发防误清基线，冲突 toast 且保持编辑态由用户决
  *   定）；编辑草稿 useCaseDraft（dirty 防抖落 localStorage，恢复提示条
  *   以 persisted && draft===null 门控）；useBlocker 脏守卫（data router
  *   前提）；centralId 非空（团队只读行，R69）零编辑/删除入口；
@@ -386,10 +387,15 @@ export default function CaseDetailView() {
 
   // 统一编辑态保存（元数据/凭据/步骤一次保存一次乐观锁，spec R8/R9）：
   // 前置完整度闸（stepIncompleteReason 单源，首个不完整步 toast 拦截）→
-  // caseUpdate 全量 patch 含 expectedUpdatedAt → clearPersisted+cancelEdit
-  // → invalidateCase；冲突（CaseStaleConflictError）不 cancelEdit——保持
+  // caseUpdate patch 含 expectedUpdatedAt → clearPersisted+cancelEdit →
+  // invalidateCase；冲突（CaseStaleConflictError）不 cancelEdit——保持
   // 编辑态由用户决定，toast + invalidateCase 拉新行（重试即用新
-  // updatedAt，无需重进编辑）
+  // updatedAt，无需重进编辑）。字段语义（终审 #1/#2）：baseUrl/
+  // description 恒发（空串=清空——条件展开「不传键不更新」≠「清空」；
+  // IPC caseUpdate 收 string、DB 列空串可存）；stepsJson 仅 steps 深不等
+  // 才发——repo 以文本不等判清视觉基线，库内可能是带排版原文
+  // （CreateCaseDialog 原样透传），恒发 compact 序列化会误清基线（含
+  // 「改了又改回」假阳性）；tagsJson 维持恒发（"[]" 即清标签）
   async function handleSaveEdit() {
     if (draft === null || caseRow === null) return;
     const incomplete = draft.steps
@@ -408,11 +414,15 @@ export default function CaseDetailView() {
     try {
       await UitestApi.caseUpdate(caseId, {
         name: draft.name.trim(),
-        ...(draft.baseUrl.trim() ? { baseUrl: draft.baseUrl.trim() } : {}),
-        ...(draft.description.trim() ? { description: draft.description } : {}),
+        baseUrl: draft.baseUrl.trim(),
+        description: draft.description,
         tagsJson: JSON.stringify(tagsToArray(draft.tags)),
         credentialId: draft.credentialId,
-        stepsJson: serializeSteps(draft.steps),
+        // 仅 steps 深不等才发键（savedDraft 理论非空——null 时
+        // JSON.stringify(undefined) 恒不等字符串，保守发键）
+        ...(JSON.stringify(draft.steps) !== JSON.stringify(savedDraft?.steps)
+          ? { stepsJson: serializeSteps(draft.steps) }
+          : {}),
         expectedUpdatedAt: caseRow.updatedAt,
       });
       draftState.clearPersisted();

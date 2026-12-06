@@ -339,3 +339,84 @@ describe("StepsEditor 表单⇄JSON 双模式", () => {
     ]);
   });
 });
+
+/** 终审 #3/#4：JSON 模式父层保存链路与 undo/redo 禁用——jsonText 原仅
+ *  内部 state，父层保存按钮两态可用 → JSON 态直接保存落库旧 steps +
+ *  假成功；且 JSON 态点撤销会静默逆转（history 回退 jsonText 滞留） */
+describe("StepsEditor JSON 模式父层保存链路（终审 #3/#4）", () => {
+  /** 父层保存链路 harness：onChange 回写 state（CaseDetailView 同语义，
+   *  draftState.update({steps})）+ 保存按钮序列化当前 state
+   *  （handleSaveEdit serializeSteps(draft.steps) 同构替身） */
+  function renderControlledWithSave(initial: UitestStep[]) {
+    const onChange = vi.fn();
+    const saved: string[] = [];
+    function Harness() {
+      const [steps, setSteps] = useState(initial);
+      const handleChange = (next: UitestStep[]) => {
+        onChange(next);
+        setSteps(next);
+      };
+      return (
+        <div>
+          <StepsEditor steps={steps} onChange={handleChange} />
+          <button
+            type="button"
+            onClick={() => {
+              saved.push(JSON.stringify(steps));
+            }}
+          >
+            保存
+          </button>
+        </div>
+      );
+    }
+    render(<Harness />);
+    return { onChange, saved };
+  }
+
+  it("JSON 态改文本（合法）→ onChange 即上抛新 steps；不切回直接保存落库新内容", async () => {
+    const { onChange, saved } = renderControlledWithSave([GOTO_A]);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: {
+        value: JSON.stringify([{ kind: "goto", url: "/json-edit" }]),
+      },
+    });
+    // 合法文本即时上抛（不入 history 栈，R4 保持）：父层 state 即新 steps
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        { kind: "goto", url: "/json-edit" },
+      ]),
+    );
+    // JSON 态不切回表单直接点保存：序列化落库的即新内容（旧缺陷=旧 steps）
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    expect(saved).toEqual([
+      JSON.stringify([{ kind: "goto", url: "/json-edit" }]),
+    ]);
+    // 非法文本不上抛（父层保持最近合法值，编辑中不落半成品）
+    const callsBefore = onChange.mock.calls.length;
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: "[{bad" },
+    });
+    expect(onChange.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("JSON 模式：撤销/重做按钮 disabled（history 与 jsonText 脱同步防静默逆转）", () => {
+    render(<StepsEditor steps={[GOTO_A, GOTO_B]} onChange={vi.fn()} />);
+    // 表单态先制造可撤销 + 可重做历史
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    expect(redoButton.disabled).toBe(false);
+    // 切 JSON：两按钮均 disabled
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    expect(undoButton.disabled).toBe(true);
+    expect(redoButton.disabled).toBe(true);
+  });
+});

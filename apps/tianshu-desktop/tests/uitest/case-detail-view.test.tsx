@@ -144,6 +144,14 @@ const CASE_ROW: UitestCaseRow = {
   lastRunAt: null,
 };
 
+/** 带排版原文的 stepsJson（CreateCaseDialog 原样透传形状）——与
+ *  serializeSteps compact 文本不等但结构等，终审 #2 误清基线钉 */
+const PRETTY_STEPS_JSON = JSON.stringify(
+  [{ kind: "goto", url: "/login" }],
+  null,
+  2,
+);
+
 /** 凭据下拉两行（Task 7 元数据表单数据源） */
 const CREDENTIALS: UitestCredentialRow[] = [
   {
@@ -513,17 +521,21 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
     await waitFor(() =>
       expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
     );
-    // 全量 patch：元数据 + 凭据 + 步骤 + tagsJson + 乐观锁 expectedUpdatedAt
+    // 全量 patch：元数据（baseUrl/description 恒发，终审 #1）+ 凭据 +
+    // tagsJson + 乐观锁 expectedUpdatedAt；steps 未动 → stepsJson 键不发
+    // （终审 #2：repo 文本不等判清基线，深等不触发）
     expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
       12,
       expect.objectContaining({
         name: "登录冒烟2",
         credentialId: 9,
-        stepsJson: "[]",
         tagsJson: "[]",
         expectedUpdatedAt: "2026-11-26T00:00:00.000Z",
       }),
     );
+    expect(
+      "stepsJson" in vi.mocked(UitestApi.caseUpdate).mock.calls[0][1],
+    ).toBe(false);
     // 保存成功退出编辑态（表单消失）+ 草稿残留已清
     await waitFor(() =>
       expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
@@ -653,5 +665,92 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
     expect(screen.queryByRole("button", { name: "编辑信息" })).toBeNull();
     expect(screen.queryByRole("button", { name: "编辑步骤" })).toBeNull();
     expect(screen.queryByRole("button", { name: "删除用例" })).toBeNull();
+  });
+
+  /** 终审 #1：baseUrl/description 条件展开 =「不传键不更新」≠「清空」——
+   *  清空字段保存须落空串（IPC caseUpdate 收 string，DB 列空串可存） */
+  it('编辑清空 baseUrl/描述 → 保存 → caseUpdate 收 baseUrl:""/description:""（键存在空串）', async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({
+        ...CASE_ROW,
+        description: "旧描述",
+        baseUrl: "https://a.test",
+      });
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue({
+      ...CASE_ROW,
+      baseUrl: "",
+      description: "",
+    });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*入口地址/), {
+      target: { value: "" },
+    });
+    fireEvent.change(screen.getByLabelText(/编辑.*描述/), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 键存在且为空串（undefined = 条件展开漏发；恒发才可清空）
+    const patch = vi.mocked(UitestApi.caseUpdate).mock.calls[0][1];
+    expect(patch.baseUrl).toBe("");
+    expect(patch.description).toBe("");
+    expect("baseUrl" in patch).toBe(true);
+    expect("description" in patch).toBe(true);
+    // 保存成功退出编辑态
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+  });
+
+  /** 终审 #2：恒发 compact serializeSteps 与库内带排版原文文本不等 →
+   *  repo 误清视觉基线；仅 steps 深不等才发 stepsJson 键 */
+  it("仅改 name（steps 结构不动，库内带排版原文）→ patch 不含 stepsJson 键（防误清基线）", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, stepsJson: PRETTY_STEPS_JSON });
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue({
+      ...CASE_ROW,
+      name: "改名",
+    });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 库内 stepsJson 为带排版原文（compact 序列化文本不等）但结构未动
+    // → 键不发送：repo 文本不等判清基线不被触发
+    expect(
+      "stepsJson" in vi.mocked(UitestApi.caseUpdate).mock.calls[0][1],
+    ).toBe(false);
+  });
+
+  /** 终审 #2 正向面：steps 深变（删步）→ stepsJson 键仍发（清基线语义保持） */
+  it("steps 深变（删步）→ patch 含 stepsJson 键（结构变则清基线仍生效）", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, stepsJson: PRETTY_STEPS_JSON });
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(CASE_ROW);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ stepsJson: "[]" }),
+    );
   });
 });

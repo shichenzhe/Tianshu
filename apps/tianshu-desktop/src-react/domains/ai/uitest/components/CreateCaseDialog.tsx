@@ -1,10 +1,12 @@
 // src-react/domains/ai/uitest/components/CreateCaseDialog.tsx
 /**
  * 新建用例弹窗（T11，CreateTaskDialog 先例风格）：name + baseUrl +
- * stepsJson JSON 文本框。stepsJson 前端经 @tianshu/core parseSteps 即时
- * 校验——失败显示带原因文案且不放行（后端 caseCreate 只收 name/baseUrl/
- * stepsJson 等用例字段，不掺步骤之外杂字段）；通过后原样文本落库
- * （保留用户排版，parseSteps 往返零改写）。
+ * description + tags + stepsJson JSON 文本框。stepsJson 可留空（编辑器
+ * 一批 R10：空壳用例合法，创建后进详情页编辑器补步骤），填了才经
+ * @tianshu/core parseSteps 即时校验——失败显示带原因文案且不放行；
+ * 通过后原样文本落库（保留用户排版，parseSteps 往返零改写）。空字段
+ * 不传键（undefined 键不出现——条件展开）；tags 逗号分隔 trim 去空转
+ * tagsJson 数组 JSON，空数组不传。
  */
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,31 +43,43 @@ export function CreateCaseDialog({
   const queryClient = useQueryClient();
   const [name, setName] = useState("");
   const [baseUrl, setBaseUrl] = useState("");
+  const [description, setDescription] = useState("");
+  const [tags, setTags] = useState("");
   const [stepsJson, setStepsJson] = useState("");
   const [saving, setSaving] = useState(false);
 
-  /** parseSteps 即时校验：空文本不标错（未填态），填了才校验 */
+  /** parseSteps 即时校验：空文本不标错（可留空合法态），填了才校验 */
   function stepsError(text: string): string | null {
     if (text.trim().length === 0) return null;
     return parseStepsError(text);
   }
 
   const stepsErr = stepsError(stepsJson);
-  const canSubmit =
-    !saving &&
-    name.trim().length > 0 &&
-    stepsJson.trim().length > 0 &&
-    stepsErr === null;
+  const canSubmit = !saving && name.trim().length > 0 && stepsErr === null;
+
+  /** 空字段不传键（undefined 键不出现——条件展开）；tags 空数组不传 */
+  function tagsToJson(text: string): string | undefined {
+    const list = text
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return list.length > 0 ? JSON.stringify(list) : undefined;
+  }
 
   async function handleSubmit() {
     if (!canSubmit) return;
     setSaving(true);
     try {
+      const tagsJson = tagsToJson(tags);
       await UitestApi.caseCreate({
         workspaceId,
         name: name.trim(),
         ...(baseUrl.trim().length > 0 ? { baseUrl: baseUrl.trim() } : {}),
-        stepsJson,
+        ...(description.trim().length > 0
+          ? { description: description.trim() }
+          : {}),
+        ...(tagsJson !== undefined ? { tagsJson } : {}),
+        ...(stepsJson.trim().length > 0 ? { stepsJson } : {}),
       });
       toast.success(t("uitest:create.created"));
       await queryClient.invalidateQueries({
@@ -74,6 +88,8 @@ export function CreateCaseDialog({
       onOpenChange(false);
       setName("");
       setBaseUrl("");
+      setDescription("");
+      setTags("");
       setStepsJson("");
     } catch (e) {
       toast.error(mapIpcError(e));
@@ -103,6 +119,23 @@ export function CreateCaseDialog({
               value={baseUrl}
               placeholder={t("uitest:create.baseUrlPlaceholder")}
               onChange={(e) => setBaseUrl(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t("uitest:create.description")}</Label>
+            <Textarea
+              value={description}
+              placeholder={t("uitest:create.description")}
+              className="min-h-16"
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <Label>{t("uitest:create.tags")}</Label>
+            <Input
+              value={tags}
+              placeholder={t("uitest:create.tags")}
+              onChange={(e) => setTags(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">

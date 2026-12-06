@@ -66,8 +66,10 @@
     "baseUrl": "入口地址",
     "baseUrlPlaceholder": "如：https://example.com（goto 相对地址的基准）",
     "steps": "步骤 JSON",
-    "stepsPlaceholder": "[{\"kind\":\"goto\",\"url\":\"/login\"}]",
+    "stepsPlaceholder": "步骤 JSON（可留空，创建后进详情页编辑）",
     "stepsInvalid": "步骤 JSON 校验未通过：{{message}}",
+    "description": "描述",
+    "tags": "标签（逗号分隔）",
     "created": "用例已创建"
   },
   "detail": {

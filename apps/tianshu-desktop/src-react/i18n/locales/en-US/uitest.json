@@ -66,8 +66,10 @@
     "baseUrl": "Base URL",
     "baseUrlPlaceholder": "e.g. https://example.com (base for relative goto urls)",
     "steps": "Steps JSON",
-    "stepsPlaceholder": "[{\"kind\":\"goto\",\"url\":\"/login\"}]",
+    "stepsPlaceholder": "Steps JSON (optional — edit in the detail page after creation)",
     "stepsInvalid": "Steps JSON validation failed: {{message}}",
+    "description": "Description",
+    "tags": "Tags (comma separated)",
     "created": "Case created"
   },
   "detail": {

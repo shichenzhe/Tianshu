@@ -13,7 +13,15 @@
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import "../../src-react/i18n";
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { UitestCaseRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
@@ -92,9 +100,14 @@ describe("CreateCaseDialog 放宽（spec R10）", () => {
     vi.mocked(UitestApi.caseCreate).mockResolvedValue(createdRow());
     renderDialog();
     fillName("空壳用例");
-    fireEvent.change(screen.getByPlaceholderText("如：https://example.com（goto 相对地址的基准）"), {
-      target: { value: "https://a.test" },
-    });
+    fireEvent.change(
+      screen.getByPlaceholderText(
+        "如：https://example.com（goto 相对地址的基准）",
+      ),
+      {
+        target: { value: "https://a.test" },
+      },
+    );
     fireEvent.change(screen.getByPlaceholderText("描述"), {
       target: { value: "冒烟覆盖" },
     });

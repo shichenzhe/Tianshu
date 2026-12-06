@@ -265,6 +265,56 @@ describe("RecorderHost 装配与生命周期", () => {
       "stopped",
     ]);
   });
+
+  it("start 并发重入：共享同一次启动（launch 恰一次、goto 恰一次、started 不双发、会话存活）", async () => {
+    let releaseGoto!: () => void;
+    const page = {
+      on: vi.fn(),
+      exposeBinding: vi.fn(async () => {}),
+      addInitScript: vi.fn(async () => {}),
+      evaluate: vi.fn(async () => undefined),
+      goto: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            releaseGoto = resolve;
+          }),
+      ),
+      close: vi.fn(async () => {}),
+    };
+    const browser = {
+      newContext: vi.fn(async () => ({
+        newPage: vi.fn(async () => page),
+        close: vi.fn(async () => {}),
+      })),
+      close: vi.fn(async () => {}),
+    };
+    const launch = vi.fn(
+      async () => browser as unknown as PlaywrightBrowserLike,
+    );
+    const onStatus = vi.fn();
+    const host = new RecorderHost({
+      launch,
+      onStatus,
+      onStep: vi.fn(),
+      onPickResult: vi.fn(),
+    });
+
+    const first = host.start({ startUrl: "https://first.example/" });
+    // 等首个启动推进到 goto（此后再发第二个才是真正的重入窗口）
+    await vi.waitFor(() => expect(page.goto).toHaveBeenCalledTimes(1));
+    const second = host.start({ startUrl: "https://second.example/" });
+
+    releaseGoto();
+    await Promise.all([first, second]);
+
+    expect(launch).toHaveBeenCalledTimes(1);
+    expect(page.goto).toHaveBeenCalledTimes(1);
+    // 后到调用的 opts 被共享启动吞并（备忘录语义）
+    expect(page.goto).toHaveBeenCalledWith("https://first.example/");
+    expect(onStatus.mock.calls.map((c) => c[0])).toEqual(["started"]);
+    // 共享启动的会话正常存活（拾取可达）
+    await expect(host.startPick("locator")).resolves.toBeUndefined();
+  });
 });
 
 describe("RecorderHost 事件折叠流（增量 diff 重放，引 Task 1 语义）", () => {
@@ -482,6 +532,52 @@ describe("RecorderHost 拾取（startPick/cancelPick/pick 载荷分拣）", () =
     const { host } = makeHarness();
 
     expect(() => host.cancelPick()).not.toThrow();
+  });
+
+  it("startPick 在途时 cancelPick：世代比对防窗口重开悬挂（后续事件不丢）", async () => {
+    const pendingEvaluate: Array<() => void> = [];
+    const page = {
+      on: vi.fn(),
+      exposeBinding: vi.fn(async () => {}),
+      addInitScript: vi.fn(async () => {}),
+      evaluate: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            pendingEvaluate.push(resolve);
+          }),
+      ),
+      goto: vi.fn(async () => {}),
+      close: vi.fn(async () => {}),
+    };
+    const browser = {
+      newContext: vi.fn(async () => ({
+        newPage: vi.fn(async () => page),
+        close: vi.fn(async () => {}),
+      })),
+      close: vi.fn(async () => {}),
+    };
+    const onStep = vi.fn();
+    const host = new RecorderHost({
+      launch: vi.fn(async () => browser as unknown as PlaywrightBrowserLike),
+      onStep,
+      onStatus: vi.fn(),
+      onPickResult: vi.fn(),
+    });
+
+    await host.start({});
+    const send = binderOf(page);
+
+    const picking = host.startPick("locator");
+    await vi.waitFor(() => expect(page.evaluate).toHaveBeenCalledTimes(1));
+    // startPick 的 evaluate 在途期间取消（cancelPick 自身的 pickCancel
+    // evaluate 排在其后，同样挂起不干扰断言）
+    host.cancelPick();
+    pendingEvaluate.shift()?.();
+    await expect(picking).resolves.toBeUndefined();
+
+    // 拾取窗未重开：后续事件照常入流派发
+    send({ type: "click", chain: CHAIN_SUBMIT, ts: 1 });
+    expect(onStep).toHaveBeenCalledTimes(1);
   });
 });
 

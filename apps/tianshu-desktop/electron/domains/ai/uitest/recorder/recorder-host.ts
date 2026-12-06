@@ -14,7 +14,8 @@
  *   channel 二选一透传；newContext 显式 1280x720（CONTEXT_VIEWPORT 单源
  *   引用——录制/重放同视口，基线确定性）；storageStatePath 只透传
  *   newContext（resolve 与 tmp 清扫归调用方 Task 4——host 不管凭据文件
- *   生命周期）；
+ *   生命周期）；并发重入共享同一次启动（startPromise 备忘录——重开
+ *   覆盖只对已完结会话生效，防重叠 start 各自 launch 致进程泄漏）；
  * - 装配硬契约（Task 2）：exposeBinding("__tianshuRec") 必须先于
  *   addInitScript(CAPTURE_SCRIPT)——脚本求值时把 window.__tianshuRec 捕获
  *   为 send，顺序颠倒则 binding 覆盖脚本命名空间；binding 载荷按 type
@@ -29,7 +30,8 @@
  * - 拾取：startPick 无会话 throw（IPC 层须先 recordStart）；拾取活跃窗内
  *   （startPick 成功至 pick 载荷到达/cancelPick）丢弃非 pick 事件（Task 2
  *   审查消化项——脚本侧 keydown/input 未按 pickMode 门控，Enter 会漏入
- *   录制流）；cancelPick 吞错（页面导航中/已关，拾取随会话终结消失）；
+ *   录制流）；cancelPick 与在途 startPick 的交错经拾取世代计数作废（窗口
+ *   不重开悬挂）；cancelPick 吞错（页面导航中/已关，拾取随会话终结消失）；
  * - stop 幂等（无会话 no-op）：冲刷未终结段 → page/context/browser 各吞错
  *   关闭 → onStatus("stopped")；page.on("close")（用户手关浏览器窗）视为
  *   stop（清内部态 + 冲刷 + onStatus("stopped")，不发其他事件——广播是
@@ -128,23 +130,47 @@ export class RecorderHost {
    *  再派发步骤；早于 session 挂上的合法早事件（goto 期间重定向 navigate）
    *  不受影响 */
   private accepting = false;
+  /** 启动备忘录（并发重入守卫）：重叠 start 共享同一次启动——重入门
+   *  await stop() 只能收口已挂上的 session，而 session 要 goto 解析后才
+   *  赋值，无守卫时两个重叠 start（双击 recordStart）各自 launch headed
+   *  browser，后者覆盖 session 致前者进程泄漏、其 binding 仍路由进共享
+   *  ingest 且 page-close 身份守卫把它永久锁在外面（UitestHost.
+   *  launchPromise 去重先例）；启动完结/失败即清空，其后的新 start 走
+   *  全新重开覆盖 */
+  private startPromise: Promise<void> | null = null;
+  /** 拾取世代计数：cancelPick/会话终结/新会话均使其自增——在途 startPick
+   *  的 evaluate 返回后比对世代，未变才置活跃标记（防 cancel 与 startPick
+   *  在途交错时窗口重开悬挂、录制事件被静默丢弃） */
+  private pickGeneration = 0;
 
   constructor(private readonly deps: RecorderHostDeps) {}
 
   /**
-   * 启动录制会话：重开覆盖（先 stop 旧会话）→ startUrl 安检（先验后
-   * launch）→ launch（恒 headless:false + resolveBinary 二选一透传）→
-   * newContext（storageStatePath 透传 + 显式视口）→ newPage →
-   * exposeBinding → addInitScript → goto。任一环失败清理已开资源并
-   * onStatus("failed") 后原样上抛。
+   * 启动录制会话：并发重入共享同一次启动（startPromise 备忘录——后到
+   * 调用的 opts 被首次启动吞并）；已完结会话的重开覆盖（先 stop 旧会
+   * 话）→ startUrl 安检（先验后 launch）→ launch（恒 headless:false +
+   * resolveBinary 二选一透传）→ newContext（storageStatePath 透传 + 显式
+   * 视口）→ newPage → exposeBinding → addInitScript → goto。任一环失败
+   * 清理已开资源并 onStatus("failed") 后原样上抛。
    */
-  async start(
+  start(
     o: { startUrl?: string; storageStatePath?: string } = {},
   ): Promise<void> {
+    this.startPromise ??= this.startSession(o).finally(() => {
+      this.startPromise = null;
+    });
+    return this.startPromise;
+  }
+
+  private async startSession(o: {
+    startUrl?: string;
+    storageStatePath?: string;
+  }): Promise<void> {
     await this.stop();
     this.events = [];
     this.dispatchedSteps = 0;
     this.pickActive = false;
+    this.pickGeneration += 1;
     this.accepting = false;
 
     const startUrl = o.startUrl || "about:blank";
@@ -199,6 +225,7 @@ export class RecorderHost {
     if (!session) return;
     this.session = null;
     this.pickActive = false;
+    this.pickGeneration += 1;
     this.accepting = false;
     this.flushPendingSteps();
     await closeAllQuietly(session.page, session.context, session.browser);
@@ -206,18 +233,23 @@ export class RecorderHost {
   }
 
   /** 进入拾取模式：无会话 throw（IPC 层须先 recordStart）；evaluate 成功
-   *  后才置活跃标记（evaluate 失败上抛，窗不开——防标记悬挂吞事件） */
+   *  且世代未变（在途期间未被 cancelPick/会话终结）才置活跃标记——
+   *  evaluate 失败上抛，窗不开（防标记悬挂吞事件） */
   async startPick(kind: PickKind): Promise<void> {
     const session = this.session;
     if (!session) throw new Error("录制会话未启动，无法开始拾取");
+    const generation = this.pickGeneration;
     await session.page.evaluate(
       `window.__tianshuRec && window.__tianshuRec.pick(${JSON.stringify(kind)})`,
     );
+    if (generation !== this.pickGeneration) return;
     this.pickActive = true;
   }
 
-  /** 取消拾取（同步、吞错）：复位活跃标记 + 页面侧退出拾取态 */
+  /** 取消拾取（同步、吞错）：作废在途 startPick + 复位活跃标记 + 页面侧
+   *  退出拾取态 */
   cancelPick(): void {
+    this.pickGeneration += 1;
     this.pickActive = false;
     const page = this.session?.page;
     if (!page) return;
@@ -291,6 +323,7 @@ export class RecorderHost {
     if (this.session?.page !== page) return;
     this.session = null;
     this.pickActive = false;
+    this.pickGeneration += 1;
     this.accepting = false;
     this.flushPendingSteps();
     this.deps.onStatus("stopped");

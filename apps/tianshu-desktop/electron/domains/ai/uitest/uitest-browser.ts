@@ -39,8 +39,9 @@ export type PlaywrightContextLike = Pick<
 >;
 
 /** context 显式视口（三期 R28 截图确定性：视觉基线绑定本机 1280x720，
- *  尺寸漂移即过期重捕获——显式传入防 Playwright 默认值变化） */
-const CONTEXT_VIEWPORT = { width: 1280, height: 720 } as const;
+ *  尺寸漂移即过期重捕获——显式传入防 Playwright 默认值变化）。导出供
+ *  recorder host 同值引用（第二批 Task 3：录制与重放同视口，单源防漂移） */
+export const CONTEXT_VIEWPORT = { width: 1280, height: 720 } as const;
 
 /** 宿主内部 page 面：core PlaywrightPageLike（T8 driver 消费）+ close */
 type HostPageLike = PlaywrightPageLike & Pick<Page, "close">;

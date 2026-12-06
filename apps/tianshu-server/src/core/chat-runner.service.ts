@@ -128,6 +128,11 @@ import { toLangChainTools } from './tools/langchain-tool-adapter';
 import { ApprovalCoordinator, approvalResumeDirective } from './tools/approval';
 import { createPrismaApprovalStore } from './tools/approval-store';
 import { PermissionStore, type AccessMode } from './tools/permission-mode';
+import {
+  assembleChatContext,
+  type AssembledContext,
+  type ChatContextAssemblyDeps,
+} from './chat/chat-context-assembly';
 import { loadPersonalization } from './personalization';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
 
@@ -283,9 +288,6 @@ export async function runChatStream(
   });
 }
 
-/** P3 计划模式指令段（设计 spec §4 逐字；原 run-chat-stream.ts 副本迁入） */
-const PLAN_MODE_INSTRUCTION =
-  '当前处于计划模式：请先分析任务并输出完整可执行的计划（步骤/涉及文件/命令），在我明确确认之前不要调用任何工具执行操作。';
 
 /**
  * /compact 摘要指令（A9 批自 mirror chat.service.ts COMPACT_DIRECTIVE 移植，
@@ -371,26 +373,6 @@ function runFollowupDetail(
   };
 }
 
-/**
- * 按会话模式组装 system（P3 spec R5）：ask 仅助手原文（技能清单不注入）；
- * plan 在技能组装结果之后以空行追加计划指令段；agent 现状
- */
-function buildModeSystem(
-  mode: 'agent' | 'ask' | 'plan',
-  base: string | undefined,
-  skills: SkillSummary[],
-): string | undefined {
-  if (mode === 'ask') {
-    return base;
-  }
-  const withSkills = buildSystemPrompt(base, skills);
-  if (mode !== 'plan') {
-    return withSkills;
-  }
-  return withSkills
-    ? `${withSkills}\n\n${PLAN_MODE_INSTRUCTION}`
-    : PLAN_MODE_INSTRUCTION;
-}
 
 /** ~ 展开（config.yml dataRoot 支持 ~ 前缀） */
 function expandHome(p: string): string {
@@ -408,37 +390,6 @@ export function resolveDataRoot(configured: string): string {
     : expandHome(configured);
 }
 
-/** 上下文组装结果（assembleContext 产物，streamAndPersist 消费） */
-interface AssembledContext {
-  /** 模型行（modelId 字符串 = 供 SDK 的模型标识；id = 落库列；
-   *  fallbackModelId = 备用模型行引用，批5 fallback 消费） */
-  modelRow: { id: number; modelId: string; fallbackModelId: number | null };
-  /** 会话当前助手 id（落库列；请求级覆盖已写回会话行） */
-  assistantId: number | null;
-  /** 助手行（修复环 Round 1：fallback 备选参数的 assistant 上层来源） */
-  assistantRow: {
-    temperature: number | null;
-    topP: number | null;
-    maxTokens: number | null;
-  } | null;
-  providerRow: {
-    type: string;
-    baseUrl: string;
-    apiKey?: string | null;
-    extraHeaders?: string | null;
-  };
-  merged: ReturnType<typeof mergeParams>;
-  contextWindow: number | undefined;
-  history: Array<{ role: 'user' | 'assistant'; blocks: string }>;
-  systemWithSummary: string | undefined;
-  agent: AgentStreamOptions;
-  mode: 'agent' | 'ask' | 'plan';
-  skills: SkillInfo[];
-  isProjectSession: boolean;
-  /** 发起场景（F1 门控消费：automation/coding 带工作流工具面——mirror
-   *  tool-groups filterToolsBySession 的轻量复刻位） */
-  scenario: string | null;
-}
 
 @Injectable()
 export class ChatRunnerService implements OnModuleInit {
@@ -1713,241 +1664,29 @@ export class ChatRunnerService implements OnModuleInit {
    * 上下文组装（mirror assembleContext 无头版）：会话/模型/助手 → 参数
    * 合并 → 压缩态过滤历史（+时间行注入）→ agent/模式/技能 → system
    */
-  private async assembleContext(
+  private assembleContext(
     sessionId: number,
     userId: number,
   ): Promise<AssembledContext> {
-    const session = await this.prisma.sessionRecord.findFirst({
-      where: { id: sessionId, userId },
-    });
-    if (!session) {
-      throw new Error('SESSION_NOT_FOUND');
-    }
-    const workspace = await this.prisma.workspace.findUnique({
-      where: { id: session.workspaceId },
-    });
-    let modelId = session.currentModelId ?? workspace?.defaultModelId ?? null;
-    if (!modelId) {
-      // P1 双空兜底：远控空建会话 + fresh 库首用，取首个可用 llm 模型
-      modelId = await this.firstEnabledLlmModelId(userId);
-      if (!modelId) {
-        throw new Error('NO_MODEL');
-      }
-    }
-    const modelRow = await this.prisma.model.findUnique({
-      where: { id: modelId },
-    });
-    const providerRow = modelRow
-      ? await this.prisma.provider.findUnique({
-          where: { id: modelRow.providerId },
-        })
-      : null;
-    if (!modelRow || !providerRow) {
-      throw new Error('MODEL_OR_PROVIDER_MISSING');
-    }
-    const assistantRow = session.assistantId
-      ? await this.prisma.assistant.findUnique({
-          where: { id: session.assistantId },
-        })
-      : null;
+    return assembleChatContext(sessionId, userId, this.assemblyDeps());
+  }
 
-    const merged = mergeParams([
-      {
-        temperature: modelRow.temperature ?? undefined,
-        topP: modelRow.topP ?? undefined,
-        maxTokens: modelRow.maxTokens ?? undefined,
-      },
-      {
-        temperature: assistantRow?.temperature ?? undefined,
-        topP: assistantRow?.topP ?? undefined,
-        maxTokens: assistantRow?.maxTokens ?? undefined,
-      },
-    ]);
-
-    // /compact 压缩态：历史只取压缩点之后（摘要经 system 注入替代旧消息）；
-    // 宽松判空与 mirror 同口径
-    const compacted =
-      session.compactedUpToId != null && session.summary != null;
-    const history = (
-      await this.prisma.messageRecord.findMany({
-        where: {
-          sessionId,
-          ...(compacted ? { id: { gt: session.compactedUpToId ?? 0 } } : {}),
-        },
-        orderBy: { id: 'asc' },
-        select: { role: true, blocks: true, error: true },
-      })
-    )
-      .filter((row) => row.role !== 'system' && !row.error)
-      .map((row) => ({
-        role: row.role as 'user' | 'assistant',
-        blocks: row.blocks,
-      }));
-    // 时间行注入（time-context）：最后一条 user 消息 blocks 头部——每次请求
-    // 重拼随请求刷新；放这里而非 system 是为前缀缓存
-    for (let i = history.length - 1; i >= 0; i--) {
-      if (history[i].role === 'user') {
-        history[i] = {
-          ...history[i],
-          blocks: withTimeBlock(history[i].blocks, new Date()),
-        };
-        break;
-      }
-    }
-
-    // 模式归一（P3 spec R5）：DB null/未识别值归一 agent；ask 零工具零技能
-    const mode: 'agent' | 'ask' | 'plan' =
-      session.mode === 'ask' || session.mode === 'plan'
-        ? session.mode
-        : 'agent';
-    // 模式为 plan 的属地依据：会话关联项目即视为项目会话（plan_* 注入判定）
-    const isProjectSession = session.projectId != null;
-
-    const workspaceDir = workspace?.directoryPath?.trim()
-      ? normalizeWorkspacePath(workspace.directoryPath)
-      : null;
-    const skills =
-      mode === 'ask' ? [] : await this.collectSkills(workspaceDir ?? undefined);
-
-    const modeSystem = buildModeSystem(
-      mode,
-      assistantRow?.systemPrompt,
-      skills,
-    );
-    // 个性化段注入（PL-1，mirror chat.service assembleContext 同构）：
-    // persona 前置 + 行为段（风格/身份/记忆/画像/指令）后置包裹 modeSystem，
-    // 场景段仍居末；全默认（无头端 Profile 初始为空）时逐字节还原 modeSystem
-    // （D8），行为与 mirror 未配置一致。每轮现查 option 不缓存
-    const personalization = await loadPersonalization(this.prisma.option);
-    const personalized = buildPersonalizedSystem(personalization, modeSystem);
-    const baseSystem = buildScenarioSystem(session.scenario, personalized);
-    const runContext = await this.runFollowupContext(sessionId, userId);
-    const systemWithRun = runContext
-      ? [baseSystem, runContext].filter(Boolean).join('\n\n')
-      : baseSystem;
-    const systemWithSummary =
-      compacted && session.summary
-        ? `${systemWithRun ? `${systemWithRun}\n\n` : ''}【此前对话摘要】\n${session.summary}`
-        : systemWithRun;
-
-    const config = this.config();
+  /** 首刀（OM-S4b）依赖面：回调倒置——迁出模块经此窄面访问服务运行态 */
+  private assemblyDeps(): ChatContextAssemblyDeps {
     return {
-      modelRow,
-      assistantId: session.assistantId,
-      assistantRow,
-      // 安全批 C4：凭证密文源头解密（ctx 消费点直接得明文）
-      providerRow: {
-        ...providerRow,
-        apiKey: openSecret('provider.apiKey', providerRow.apiKey),
-        extraHeaders: openSecret(
-          'provider.extraHeaders',
-          providerRow.extraHeaders,
-        ),
-      },
-      merged,
-      // 四层兜底（批5 目录层）：model 显式 > 内置目录 > DEFAULT（server
-      // Provider 表无 contextWindow 列，provider 层缺席）——截断与 usage
-      // 拆解两消费同源生效值
-      contextWindow: effectiveContextWindowOf(
-        modelRow.modelId,
-        modelRow.contextWindow,
-        null,
-      ),
-      history,
-      systemWithSummary,
-      agent: {
-        sessionId,
-        userId: session.userId ?? undefined,
-        modelId,
-        workspacePath: workspaceDir ?? undefined,
-        projectId: session.projectId ?? null,
-        allowDangerousTools: config.allowDangerousTools,
-        // 监控埋点（MO 批；mirror 同位）：终态工具事件 fire-and-forget
-        toolStats: (e) =>
-          void recordToolCall(this.prisma, {
-            ...e,
-            scene: 'chat',
-            userId: session.userId ?? null,
-            sessionId,
-          }),
-        // auto-approve 配置等价会话 full 模式（mirror 语义），撤回配置即收回
-        fullAccess: () =>
-          this.permissions.get(sessionId) === 'full' ||
-          config.accessMode === 'auto-approve',
-        // 工作空间工具记忆查表（审批记忆批）：session/approve remember
-        // 写入——同空间同工具 write 免审；未记忆恒审批（原安全侧语义）。
-        // 参数级审批批（批7 security P1-3）：查表/匹配/lastUsedAt 回写单源
-        // @tianshu/core isRememberedPermission（pattern 行参数级匹配，
-        // 无 pattern 行旧全等语义；mirror chat.service 同批同源）
-        isToolAllowed: async (toolName: string, input?: unknown) =>
-          isRememberedPermission(
-            this.prisma,
-            session.workspaceId,
-            toolName,
-            input,
-          ),
-        // manual 模式挂起等远程应答（session/approve），超时自动 deny。
-        // A1 批 Task 5：落行上下文齐备（userId/toolName/messageId——挂起时
-        // 会话最后一条 user 消息，锚定消息历史；lastUserMessageId 自吞错
-        // 降级 null，不挡审批链）
-        requestApproval: (toolCallId, argSummary, toolName, args) =>
-          config.accessMode === 'auto-approve'
-            ? Promise.resolve(true)
-            : config.accessMode === 'manual'
-              ? this.lastUserMessageId(sessionId).then((messageId) =>
-                  this.approvals.request(
-                    sessionId,
-                    toolCallId,
-                    argSummary,
-                    config.approvalTimeoutMs ?? 300_000,
-                    {
-                      userId: session.userId ?? null,
-                      toolName: toolName ?? '',
-                      messageId,
-                      args,
-                    },
-                  ),
-                )
-              : Promise.resolve(false),
-        autoDenyApprovals: !(
-          config.accessMode === 'auto-approve' || config.accessMode === 'manual'
-        ),
-        deleteProtection: config.deleteProtection,
-        trashRoot: this.trashRoot(),
-      },
-      mode,
-      skills,
-      isProjectSession,
-      scenario: session.scenario ?? null,
+      prisma: this.prisma,
+      config: () => this.config(),
+      skillsDir: () => this.skillsDir(),
+      trashRoot: () => this.trashRoot(),
+      permissions: this.permissions,
+      approvals: this.approvals,
+      lastUserMessageId: (sessionId) => this.lastUserMessageId(sessionId),
+      runFollowupContext: (sessionId, userId) =>
+        this.runFollowupContext(sessionId, userId),
     };
   }
 
-  /**
-   * 模型末位兜底（P1）：currentModelId 与 defaultModelId 双空时取首个启用的
-   * llm 模型——type="llm" 且 model.enabled，随 provider.enabled。model 与
-   * provider 无 Prisma relation（schema：关联列普通列、service 层维护），
-   * 启用集先取 provider id 再筛模型（mirror polishText 同款两步查）。
-   * 再无可用模型返回 null（调用方维持 NO_MODEL，文案已含配置指引）
-   */
-  private async firstEnabledLlmModelId(userId: number): Promise<number | null> {
-    const providers = await this.prisma.provider.findMany({
-      where: { enabled: true, userId },
-      select: { id: true },
-    });
-    if (providers.length === 0) {
-      return null;
-    }
-    const model = await this.prisma.model.findFirst({
-      where: {
-        type: 'llm',
-        enabled: true,
-        providerId: { in: providers.map((row) => row.id) },
-      },
-      orderBy: { id: 'asc' },
-      select: { id: true },
-    });
-    return model?.id ?? null;
-  }
+
 
   /**
    * 注入工具集（mirror collectToolDefinitions 无头版）：read_skill 常驻
@@ -2058,34 +1797,6 @@ export class ChatRunnerService implements OnModuleInit {
     return getWorkflowToolbox().filter((def) => names.has(def.name));
   }
 
-  /**
-   * 技能清单即时扫描（设计 spec §2）：每次 run 现算、无缓存——增删技能免
-   * 重启生效；用户级目录始终加载，工作空间级仅在绑定目录时追加。
-   * T6 复审 M2 / spec §13 项 4：目录扫描后按 skillRecord.enabled 过滤——
-   * 禁用即时生效，禁用对模型=不存在（system 清单与 read_skill 同步剔除）；
-   * 仅用户级受管（mirror filterDisabledSkills 同构：工作空间级项目本地
-   * 技能不经全局启用开关）
-   */
-  private async collectSkills(workspaceDir?: string): Promise<SkillInfo[]> {
-    const dirs: Array<{ dir: string; source: 'user' | 'workspace' }> = [
-      { dir: this.skillsDir(), source: 'user' },
-    ];
-    if (workspaceDir) {
-      dirs.push({
-        dir: path.join(workspaceDir, '.tianshu', 'skills'),
-        source: 'workspace',
-      });
-    }
-    const scanned = loadSkills(dirs);
-    const disabled = await this.prisma.skillRecord.findMany({
-      where: { enabled: false },
-      select: { name: true },
-    });
-    const disabledNames = new Set(disabled.map((row) => row.name));
-    return scanned.filter(
-      (skill) => !(skill.source === 'user' && disabledNames.has(skill.name)),
-    );
-  }
 
   /**
    * 会话标题 heuristic 兜底（2026-11-02，mirror SessionRepository

@@ -166,8 +166,10 @@ export function foldRecordedSteps(
       case "navigate": {
         // 同 page 同 URL/间隔才去抖（第三批 per-page 分桶）：判据比较
         // 对象均为该 page 桶内前一声，异 page 事件不触发也不重置本桶
-        const bucket =
-          navBuckets.get(event.page) ?? { gotoUrl: null, navTs: null };
+        const bucket = navBuckets.get(event.page) ?? {
+          gotoUrl: null,
+          navTs: null,
+        };
         const duplicate =
           bucket.gotoUrl === event.url ||
           (bucket.navTs !== null && event.ts - bucket.navTs < linkNavMs);

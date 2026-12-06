@@ -462,10 +462,13 @@ export class UitestApi {
 
   /** 开始录制（独立有头实例）：startUrl 仅绝对 http(s) 才传（渲染层判定，
    *  相对地址 about:blank 起步——主进程 assertUrl 拒相对）；credentialId
-   *  恒不传 null——无凭据不传键（主进程解封失败拒录，受控错误透传） */
+   *  恒不传 null——无凭据不传键（主进程解封失败拒录，受控错误透传）；
+   *  caseId 编辑面录制传本例 id（第三批 spec §3-5——广播 recordStep/
+   *  recordStatus 载荷附带，消费端按本例过滤；空白拾取会话不传） */
   static async recordStart(input: {
     startUrl?: string;
     credentialId?: number;
+    caseId?: number;
   }): Promise<void> {
     return invoke<void>("uitest:recordStart", input);
   }

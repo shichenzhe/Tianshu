@@ -74,10 +74,7 @@ import { foldRecordedSteps, type RecorderEvent } from "./recorder-fold";
 
 /** 拾取目标形态（R17 断言工具栏四入口：定位链选取 + 三定向断言） */
 export type PickKind =
-  | "locator"
-  | "assertVisible"
-  | "assertText"
-  | "assertValue";
+  "locator" | "assertVisible" | "assertText" | "assertValue";
 
 /** 拾取结果（原始要素——断言草案组装归渲染层/IPC 层，host 不组装 step） */
 export interface PickResult {

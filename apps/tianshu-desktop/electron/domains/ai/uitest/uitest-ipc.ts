@@ -167,7 +167,8 @@ export function uitestHost(): UitestHost {
  *  不阻断其余）。第二批 Task 4 起录制三名事件（uitest:recordStep/
  *  recordStatus/pickResult）复用本函数面——裁定沿用不改名，channel 联合
  *  与 payload 联合同步扩（渲染层契约载荷逐字：{step}/{status, error?}/
- *  {result}） */
+ *  {result}）；第三批 spec §3-5 起 recordStep/recordStatus 增可选 caseId
+ *  （「有则带」——渲染层按本例过滤防多详情页串写） */
 function sendScreencastFrame(
   channel:
     | "uitest:screencastFrame"
@@ -180,8 +181,8 @@ function sendScreencastFrame(
     | { sessionId?: number; runId?: number; jpegBase64: string }
     | { runId: number; caseId: number }
     | { runId: number; caseId: number; status: "passed" | "failed" | "error" }
-    | { step: UitestStep }
-    | { status: RecorderStatus; error?: string }
+    | { step: UitestStep; caseId?: number }
+    | { status: RecorderStatus; error?: string; caseId?: number }
     | { result: PickResult },
 ): void {
   try {
@@ -234,6 +235,14 @@ function runRecordOp(run: () => Promise<void>): Promise<void> {
  *  会话由 host 内部保证——R19） */
 let recorderSingleton: RecorderHost | null = null;
 
+/** 录制广播附带的会话 caseId（第三批 spec §3-5）：host 会话记忆，
+ *  「有则带」——空白拾取会话与已终结会话（stopped/failed 广播时点
+ *  session 已摘除）不带键 */
+function broadcastCaseId(): { caseId?: number } {
+  const caseId = recorderSingleton?.currentCaseId();
+  return caseId !== undefined ? { caseId } : {};
+}
+
 export function recorderHost(): RecorderHost {
   recorderSingleton ??= new RecorderHost({
     launch: (opts) =>
@@ -245,7 +254,11 @@ export function recorderHost(): RecorderHost {
         headless: opts.headless,
       }),
     resolveBinary: resolveBinaryForHost,
-    onStep: (step) => sendScreencastFrame("uitest:recordStep", { step }),
+    onStep: (step) =>
+      sendScreencastFrame("uitest:recordStep", {
+        step,
+        ...broadcastCaseId(),
+      }),
     onStatus: (status, error) => {
       // tmp 清扫吞错（final 顺手 #11）：Windows EBUSY 等清理失败不应
       // 拒绝 onStatus 后续广播（.catch 显式未处理拒绝面）
@@ -253,6 +266,7 @@ export function recorderHost(): RecorderHost {
       sendScreencastFrame("uitest:recordStatus", {
         status,
         ...(error !== undefined ? { error } : {}),
+        ...broadcastCaseId(),
       });
     },
     onPickResult: (result) =>
@@ -1293,7 +1307,11 @@ export function registerUitestIpc(
     async (
       _event,
       userId,
-      input: { startUrl?: unknown; credentialId?: unknown },
+      input: {
+        startUrl?: unknown;
+        credentialId?: unknown;
+        caseId?: unknown;
+      },
     ) => {
       const startUrl = optionalString(input?.startUrl, "startUrl");
       let credentialId: number | undefined;
@@ -1303,6 +1321,15 @@ export function registerUitestIpc(
         }
         // Number.isInteger 不收窄 unknown（caseUpdate 先例同款 cast）
         credentialId = input.credentialId as number;
+      }
+      // 可选 caseId（第三批 spec §3-5）：编辑面录制传本例 id，host 会话
+      // 记忆并随 recordStep/recordStatus 广播附带（空白拾取会话缺省不带）
+      let caseId: number | undefined;
+      if (input?.caseId !== undefined) {
+        if (!Number.isInteger(input.caseId)) {
+          throw new Error("caseId 必须为整数");
+        }
+        caseId = input.caseId as number;
       }
       return runRecordOp(async () => {
         // 解析先于任何停启动作：拒录时旧会话与旧 storage 均不受影响
@@ -1321,6 +1348,7 @@ export function registerUitestIpc(
         await recorderHost().start({
           ...(startUrl !== undefined ? { startUrl } : {}),
           ...(storage ? { storageStatePath: storage.path } : {}),
+          ...(caseId !== undefined ? { caseId } : {}),
         });
       });
     },

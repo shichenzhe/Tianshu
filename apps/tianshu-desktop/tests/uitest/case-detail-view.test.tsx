@@ -813,7 +813,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
   }
 
-  it("录制启动参数：绝对 baseUrl + 绑定凭据 → recordStart({startUrl, credentialId})", async () => {
+  it("录制启动参数：绝对 baseUrl + 绑定凭据 → recordStart({startUrl, credentialId, caseId 本例})（第三批 spec §3-5）", async () => {
     await enterEdit({ credentialId: 9 });
     fireEvent.click(screen.getByRole("button", { name: "录制" }));
     await waitFor(() =>
@@ -822,16 +822,19 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
       startUrl: "https://a.test",
       credentialId: 9,
+      caseId: 12,
     });
   });
 
-  it("录制启动参数：相对 baseUrl 不传 startUrl（about:blank 起步）；无凭据不传键", async () => {
+  it("录制启动参数：相对 baseUrl 不传 startUrl（about:blank 起步）；无凭据不传键；caseId 恒带", async () => {
     await enterEdit({ baseUrl: "/relative", credentialId: null });
     fireEvent.click(screen.getByRole("button", { name: "录制" }));
     await waitFor(() =>
       expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
     );
-    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
+      caseId: 12,
+    });
     const input = vi.mocked(UitestApi.recordStart).mock.calls[0][0];
     expect("startUrl" in input).toBe(false);
     expect("credentialId" in input).toBe(false);
@@ -907,6 +910,41 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
     const cards = screen.getAllByTestId("step-card");
     expect(cards[2].textContent).toContain("/rec");
+  });
+
+  // —— recordStep/recordStatus 载荷 caseId 过滤（第三批 spec §3-5：多详情
+  //    页同开防串写——caseId 非空且≠本例忽略；缺席=空白拾取会话现状行为）
+
+  it("recordStep 载荷 caseId≠本例 → 忽略（步骤不插入）；recordStatus 同滤（按钮态不翻转）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/other-case" },
+        caseId: 999,
+      }),
+    );
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    // 异例 status 不驱动本视图按钮态（started 也不翻转「停止录制」）
+    act(() => emit("uitest:recordStatus", { status: "started", caseId: 999 }));
+    expect(screen.getByRole("button", { name: "录制" })).toBeTruthy();
+    // 异例 stopped 同样不释放（会话不属本例）
+    act(() => emit("uitest:recordStatus", { status: "stopped", caseId: 999 }));
+    expect(screen.getByRole("button", { name: "录制" })).toBeTruthy();
+  });
+
+  it("recordStep 载荷 caseId=本例 → 照常插入（过滤只拦异例）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:recordStep", {
+        step: { kind: "goto", url: "/rec" },
+        caseId: 12,
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[1].textContent).toContain("/rec");
   });
 
   it("JSON 模式下 recordStep → draft.steps 更新 + jsonText 同步（不自动切模式，R22）", async () => {

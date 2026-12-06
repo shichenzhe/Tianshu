@@ -439,16 +439,26 @@ export default function CaseDetailView() {
     };
     const onRecordStep = (_event: unknown, ...args: unknown[]) => {
       if (recordingOwnedRef.current !== true) return;
-      const payload = args[0] as { step?: UitestStep } | undefined;
+      const payload = args[0] as
+        { step?: UitestStep; caseId?: number } | undefined;
       if (payload?.step === undefined) return;
+      // 串写守卫（第三批 spec §3-5）：载荷 caseId 非空且≠本例 → 他例
+      // 编辑面的会话事件，忽略；缺席（空白拾取会话/旧主进程）= 现状行为
+      if (payload.caseId !== undefined && payload.caseId !== caseId) return;
       insertStep(payload.step);
     };
     const onRecordStatus = (_event: unknown, ...args: unknown[]) => {
       if (recordingOwnedRef.current !== true) return;
       const payload = args[0] as
-        | { status?: "started" | "stopped" | "failed"; error?: string }
+        | {
+            status?: "started" | "stopped" | "failed";
+            error?: string;
+            caseId?: number;
+          }
         | undefined;
       if (payload?.status === undefined) return;
+      // 同款串写守卫：异例会话的 status 不驱动本视图按钮态
+      if (payload.caseId !== undefined && payload.caseId !== caseId) return;
       if (payload.status === "started") {
         setRecording(true);
       } else {
@@ -491,18 +501,25 @@ export default function CaseDetailView() {
       window.ipcRenderer?.on("uitest:pickResult", onPickResult),
     ];
     return () => offs.forEach((off) => off?.());
-  }, [t, updateDraft]);
+  }, [t, updateDraft, caseId]);
 
   // 录制启动参数（裁定 3）：baseUrl 仅绝对 http(s) 才传（相对地址主进程
   // assertUrl 拒——渲染层判过后 about:blank 起步）；credentialId 非 null
-  // 才传键（主进程对 null 硬拒，无凭据=不传键）
-  function recordStartInputOf(): { startUrl?: string; credentialId?: number } {
+  // 才传键（主进程对 null 硬拒，无凭据=不传键）；caseId 恒传本例 id
+  // （第三批 spec §3-5——编辑面录制绑定本例，广播回来按其过滤防串写；
+  // 拾取空白会话的 recordStart({}) 不走本函数，保持不带 caseId）
+  function recordStartInputOf(): {
+    startUrl?: string;
+    credentialId?: number;
+    caseId?: number;
+  } {
     const url = caseRow?.baseUrl ?? null;
     return {
       ...(url !== null && /^https?:\/\//i.test(url) ? { startUrl: url } : {}),
       ...(draft?.credentialId != null
         ? { credentialId: draft.credentialId }
         : {}),
+      caseId,
     };
   }
 

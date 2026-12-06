@@ -156,12 +156,17 @@ const recorderMock = vi.hoisted(() => {
   const instance = {
     start: vi.fn(
       async (
-        _o: { startUrl?: string; storageStatePath?: string } = {},
+        _o: {
+          startUrl?: string;
+          storageStatePath?: string;
+          caseId?: number;
+        } = {},
       ): Promise<void> => {},
     ),
     stop: vi.fn(async (): Promise<void> => {}),
     startPick: vi.fn(async (_kind: string): Promise<void> => {}),
     cancelPick: vi.fn((): void => {}),
+    currentCaseId: vi.fn((): number | undefined => undefined),
   };
   const deps: { current: RecorderDepsShape | null } = { current: null };
   const RecorderHost = vi.fn(function RecorderHostFake(d: unknown) {
@@ -1903,5 +1908,64 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
     ).rejects.toThrow("startUrl 必须为字符串");
     expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
     expect(recorderMock.instance.start).not.toHaveBeenCalled();
+  });
+
+  // —— recordStart caseId 面（第三批 spec §3-5）——————————————————————
+
+  it("recordStart caseId：整数透传 host.start（编辑面录制绑定本例）", async () => {
+    await handler("uitest:recordStart")(undefined, UID, {
+      startUrl: "https://example.test",
+      caseId: 12,
+    });
+    expect(recorderMock.instance.start).toHaveBeenCalledWith({
+      startUrl: "https://example.test",
+      caseId: 12,
+    });
+  });
+
+  it("recordStart caseId 非整数拒绝（不触凭据查询与 host）；缺省不带键", async () => {
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, { caseId: "12" }),
+    ).rejects.toThrow("caseId 必须为整数");
+    expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
+    expect(recorderMock.instance.start).not.toHaveBeenCalled();
+
+    await handler("uitest:recordStart")(undefined, UID, {});
+    expect(recorderMock.instance.start).toHaveBeenLastCalledWith({});
+    const opts = recorderMock.instance.start.mock.calls.at(-1)?.[0];
+    expect(opts).not.toHaveProperty("caseId");
+  });
+
+  it("recordStep/recordStatus 广播附带会话 caseId（host 会话记忆「有则带」；空白/已终结会话不带键）", () => {
+    const sends = captureBroadcast();
+    const d = deps();
+    const step = { kind: "goto", url: "https://example.test" } as const;
+
+    // 空白拾取会话（currentCaseId undefined）：载荷不带 caseId 键
+    d.onStep(step);
+    d.onStatus("started");
+    expect(sends).toEqual([
+      { channel: "uitest:recordStep", payload: { step } },
+      { channel: "uitest:recordStatus", payload: { status: "started" } },
+    ]);
+
+    // 编辑面录制会话（currentCaseId 12）：step 与 status 两路附带
+    recorderMock.instance.currentCaseId.mockReturnValue(12);
+    sends.length = 0;
+    d.onStep(step);
+    d.onStatus("started");
+    d.onStatus("failed", "boom");
+    expect(sends).toEqual([
+      { channel: "uitest:recordStep", payload: { step, caseId: 12 } },
+      {
+        channel: "uitest:recordStatus",
+        payload: { status: "started", caseId: 12 },
+      },
+      {
+        channel: "uitest:recordStatus",
+        payload: { status: "failed", error: "boom", caseId: 12 },
+      },
+    ]);
+    recorderMock.instance.currentCaseId.mockReturnValue(undefined);
   });
 });

@@ -125,7 +125,9 @@ function makeHarness(
 /** 取 context 上已注册的 __tianshuRec binding 回调（exposeBinding 第二
  *  参），以脚本同形载荷驱动 host；source.page 可指定发送页（缺省 {} ——
  *  事件不带 page 维度，归 undefined 桶，等价旧单页行为） */
-function binderOf(context: ContextMock): (payload: unknown, page?: unknown) => void {
+function binderOf(
+  context: ContextMock,
+): (payload: unknown, page?: unknown) => void {
   const call = context.exposeBinding.mock.calls.find(
     ([name]) => name === "__tianshuRec",
   );
@@ -503,7 +505,7 @@ describe("RecorderHost 拾取（startPick/cancelPick/pick 载荷分拣）", () =
   });
 
   it("拾取活跃窗：非 pick 事件（含 keydown Enter/input/click）整段丢弃；pick 载荷转 onPickResult 且窗关闭", async () => {
-    const { host, contexts, pages, onStep, onPickResult } = makeHarness();
+    const { host, contexts, onStep, onPickResult } = makeHarness();
     await host.start({});
     const send = binderOf(contexts[0]);
 
@@ -919,6 +921,53 @@ describe("RecorderHost 启动失败", () => {
     expect(contextClose).toHaveBeenCalledTimes(1);
     expect(browserClose).toHaveBeenCalledTimes(1);
     expect(onStatus).toHaveBeenCalledWith("failed", "newPage 失败");
+  });
+});
+
+describe("RecorderHost caseId 会话记忆（第三批 spec §3-5）", () => {
+  it("start 携带 caseId 入会话；stop 后 undefined；空白会话（缺省）undefined", async () => {
+    const { host } = makeHarness();
+    expect(host.currentCaseId()).toBeUndefined();
+
+    await host.start({ caseId: 7 });
+    expect(host.currentCaseId()).toBe(7);
+
+    await host.stop();
+    expect(host.currentCaseId()).toBeUndefined();
+
+    await host.start({});
+    expect(host.currentCaseId()).toBeUndefined();
+  });
+
+  it("stop 冲刷先于 session 摘除：flush 的 onStep 回调内 currentCaseId 仍可读（广播附带顺序契约）", async () => {
+    const caseIdAtStep: Array<number | undefined> = [];
+    const onStep = vi.fn(() => {
+      // host 构造先于赋值——以闭包外变量取（currentCaseId 经 host 引用）
+      caseIdAtStep.push(hostRef.current?.currentCaseId());
+    });
+    const hostRef: { current: RecorderHost | null } = { current: null };
+    const harness = makeHarness();
+    hostRef.current = new RecorderHost({
+      launch: harness.launch,
+      onStep,
+      onStatus: vi.fn(),
+      onPickResult: vi.fn(),
+    });
+
+    await hostRef.current.start({ caseId: 7 });
+    binderOf(harness.contexts[0])({
+      type: "input",
+      chain: CHAIN_NAME,
+      value: "draft",
+      ts: 1,
+    });
+    expect(onStep).not.toHaveBeenCalled();
+
+    await hostRef.current.stop();
+
+    // 冲刷步派发时会话尚未摘除——caseId 可读（IPC 闭包据此附带，防他例
+    // 乐观所有权视图吞掉本会话末段步骤）
+    expect(caseIdAtStep).toEqual([7]);
   });
 });
 

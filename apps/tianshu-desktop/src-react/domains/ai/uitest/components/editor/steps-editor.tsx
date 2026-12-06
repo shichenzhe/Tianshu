@@ -12,7 +12,10 @@
  *   插入位 = 最近展开卡之后 / 末尾）/录制启停（第二批 Task 5：编辑器不
  *   自持录制态——recording/onToggleRecord 由 CaseDetailView 编排注入，
  *   CircleDot/Square 图标 + 文案切换）/「添加断言」下拉三项（onPickAssert
- *   分派，spec R17）/撤销/重做/表单⇄JSON 切换——JSON 模式 = Textarea +
+ *   分派，spec R17）——录制/断言两控件在对应 props 未传时整体不渲染
+ *   （终审修复波：团队版 CentralCaseEditor 无编排态，照 locator-chain-
+ *   editor onPick 先例隐藏优于置灰，不留可点击 no-op 死按钮）/撤销/
+ *   重做/表单⇄JSON 切换——JSON 模式 = Textarea +
  *   parseStepsError 实时校验，内部编辑不进 history 栈，合法文本即时
  *   onChange 上抛父层（终审 #3：父层保存按钮两态可用，不上抛则 JSON
  *   态保存落库旧 steps + 假成功），切回表单解析成功才 commit，非法则
@@ -309,50 +312,59 @@ export default function StepsEditor({
             })}
           </DropdownMenuContent>
         </DropdownMenu>
-        {/* 录制启停（第二批 Task 5，spec R15）：态由父层注入——点击仅上抛 */}
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          data-testid="record-toggle"
-          className={`hover:bg-primary-subtle hover:text-primary hover:border-primary/30 ${
-            recording ? "border-destructive/40 text-destructive" : ""
-          }`}
-          onClick={() => onToggleRecord?.()}
-        >
-          {recording ? (
-            <Square className="h-3.5 w-3.5" />
-          ) : (
-            <CircleDot className="h-3.5 w-3.5" />
-          )}
-          {recording
-            ? t("uitest:recorder.stopRecording")
-            : t("uitest:recorder.record")}
-        </Button>
-        {/* 添加断言（spec R17：断言工具栏在渲染层编辑器侧，三定向拾取） */}
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-            >
-              <CircleCheck className="h-3.5 w-3.5" />
-              {t("uitest:recorder.assertMenu")}
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent>
-            {ASSERT_KINDS.map((kind) => (
-              <DropdownMenuItem
-                key={kind}
-                onSelect={() => onPickAssert?.(kind)}
+        {/* 录制启停（第二批 Task 5，spec R15）：态由父层注入——点击仅上抛；
+            未传 onToggleRecord 整体不渲染（终审修复波：团队版
+            CentralCaseEditor 无编排态，照 locator-chain-editor onPick
+            「未传不渲染」先例隐藏优于置灰；recording 态只在有回调时
+            可达，联动天然自洽） */}
+        {onToggleRecord !== undefined && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            data-testid="record-toggle"
+            className={`hover:bg-primary-subtle hover:text-primary hover:border-primary/30 ${
+              recording ? "border-destructive/40 text-destructive" : ""
+            }`}
+            onClick={onToggleRecord}
+          >
+            {recording ? (
+              <Square className="h-3.5 w-3.5" />
+            ) : (
+              <CircleDot className="h-3.5 w-3.5" />
+            )}
+            {recording
+              ? t("uitest:recorder.stopRecording")
+              : t("uitest:recorder.record")}
+          </Button>
+        )}
+        {/* 添加断言（spec R17：断言工具栏在渲染层编辑器侧，三定向拾取）；
+            未传 onPickAssert 整组不渲染（终审修复波：三项断言入口同隐） */}
+        {onPickAssert !== undefined && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
               >
-                {t(`uitest:recorder.${kind}`)}
-              </DropdownMenuItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
+                <CircleCheck className="h-3.5 w-3.5" />
+                {t("uitest:recorder.assertMenu")}
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent>
+              {ASSERT_KINDS.map((kind) => (
+                <DropdownMenuItem
+                  key={kind}
+                  onSelect={() => onPickAssert(kind)}
+                >
+                  {t(`uitest:recorder.${kind}`)}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
         <Button
           type="button"
           variant="ghost"

@@ -463,6 +463,16 @@ describe("TeamLibraryPanel 编辑器换装 StepsEditor（第三批 Task 2，spec
     expect(screen.getByRole("button", { name: "JSON 模式" })).toBeTruthy();
   });
 
+  // 终审修复波：团队版不传录制相关 props（无编排态）——StepsEditor 死按钮
+  // 门控后 CentralCaseEditor 内录制/断言控件整体缺席（不再是可点击 no-op）
+  it("CentralCaseEditor 渲染时无录制/断言控件（死按钮门控）", async () => {
+    await enterEditMode();
+    expect(screen.queryByTestId("record-toggle")).toBeNull();
+    expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止录制" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "添加断言" })).toBeNull();
+  });
+
   it("表单模式改步骤 → 保存 patch stepsJson=序列化草稿（形状不变）+ 成功退出编辑", async () => {
     await enterEditMode();
     fireEvent.click(screen.getByTestId("step-card-toggle"));

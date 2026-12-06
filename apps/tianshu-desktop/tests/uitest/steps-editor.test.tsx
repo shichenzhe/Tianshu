@@ -479,6 +479,26 @@ describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
     expect(screen.queryAllByTestId("locator-pick")).toHaveLength(0);
   });
 
+  // 终审修复波：团队版 CentralCaseEditor 不传录制/断言 props——控件照常
+  // 渲染为可点击 no-op 死按钮（点击零反馈）；照 locator-chain-editor
+  // onPick「未传不渲染」先例整体隐藏（隐藏优于置灰——团队面板本就不该
+  // 出现编排态入口）
+  it("未传 onToggleRecord：录制按钮整体不渲染（团队版无编排态，非置灰）", () => {
+    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    expect(screen.queryByTestId("record-toggle")).toBeNull();
+    expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "停止录制" })).toBeNull();
+  });
+
+  it("未传 onPickAssert：「添加断言」下拉整组不渲染（三项断言入口同隐）", () => {
+    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    expect(screen.queryByRole("button", { name: "添加断言" })).toBeNull();
+    // 整组隐藏：三项断言菜单项不可达（未开下拉本就不渲染，触发器缺席即证）
+    expect(screen.queryByRole("menuitem", { name: "断言可见" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "断言文本" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "断言值" })).toBeNull();
+  });
+
   it("JSON 模式外部 steps 变化（录制追加）：jsonText 同步刷新、不自动切模式（R22）", () => {
     const { rerender } = render(
       <StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />,

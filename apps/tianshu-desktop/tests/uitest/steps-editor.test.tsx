@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+/**
+ * StepsEditor 卡片式结构化编辑主体回归（编辑器第一批 Task 6，spec
+ * R1-R5）：
+ * - arrayMove 纯函数（DnD/上下移共用）：常规移动/同位返回原引用/
+ *   越界 clamp 后移动/不就地改写；
+ * - 组件主干：渲染 N 卡片（摘要/不完整 destructive 边框与原因尾缀）、
+ *   +添加步骤经 DropdownMenu 六 kind 插入默认步（无选中落末尾、
+ *   展开卡后落 selected+1）、删除/复制/上移下移 onChange 不可变断言、
+ *   undo/redo 与 history 联动（恢复态经 onChange 上抛）、表单⇄JSON
+ *   双模式互转（进入回填序列化文本/非法切回 toast 阻断/合法切回提交）。
+ * DnD 原生拖拽不入 jsdom 组件测试（arrayMove 纯函数已钉语义）；真实
+ * i18n（zh-CN）照 step-forms.test 先例据文案断言；Radix Select jsdom 桩
+ * 同先例（展开卡内 StepForm 含 Select）；sonner mock 照 run-detail.test
+ * 先例断言 toast.error。harness 不回写 onChange 产出（steps prop 引用
+ * 保持稳定）——外部引用变化重置栈是裁定语义（保存后父层刷新场景），
+ * undo 用例依赖稳定引用不被重置。
+ * brief 勘误：arrayMove(["a","b"], -5, 9) 在 clamp 实现下为 ["b","a"]
+ * （from clamp 到 0、to clamp 到 1），brief 用例期望 ["a","b"] 与其自身
+ * clamp 实现矛盾——按 controller「越界 clamp」裁定取实现侧。
+ */
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import "../../src-react/i18n";
+import { toast } from "sonner";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { arrayMove } from "../../src-react/domains/ai/uitest/lib/array-move";
+import { makeDefaultStep } from "../../src-react/domains/ai/uitest/components/editor/step-forms";
+import StepsEditor from "../../src-react/domains/ai/uitest/components/editor/steps-editor";
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+// Radix Select 在 jsdom 的最小桩（step-forms.test 先例）：展开卡内的
+// StepForm 含 Select（act/expect/wait）
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => {};
+});
+
+afterEach(() => {
+  cleanup();
+  vi.mocked(toast.error).mockReset();
+});
+
+const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
+const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
+const EXPECT_VISIBLE: UitestStep = {
+  kind: "expect",
+  matcher: "visible",
+  locators: [{ by: "css", selector: ".x" }],
+  args: {},
+};
+
+/** 开「+ 添加步骤」下拉并点指定 kind 菜单项（plus-menu-filter.test 先例：
+ *  pointerDown(主键)+click 开根 → click 菜单项） */
+async function addStepViaMenu(kindName: string): Promise<void> {
+  const trigger = screen.getByRole("button", { name: "添加步骤" });
+  fireEvent.pointerDown(trigger, { button: 0 });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("menuitem", { name: kindName }));
+}
+
+describe("arrayMove 纯函数（DnD/上下移共用）", () => {
+  it("常规移动：首元素移到末尾", () => {
+    expect(arrayMove(["a", "b", "c"], 0, 2)).toEqual(["b", "c", "a"]);
+  });
+
+  it("同位：返回原数组引用（零改写）", () => {
+    const same = ["a", "b"];
+    expect(arrayMove(same, 1, 1)).toBe(same);
+  });
+
+  it("越界 clamp：from/to 收敛到 [0, n-1] 后移动（-5→0、9→1）", () => {
+    expect(arrayMove(["a", "b"], -5, 9)).toEqual(["b", "a"]);
+    expect(arrayMove(["a", "b", "c"], 0, 99)).toEqual(["b", "c", "a"]);
+    expect(arrayMove(["a", "b", "c"], -1, 1)).toEqual(["b", "a", "c"]);
+  });
+
+  it("不可变：原数组不被就地改写", () => {
+    const items = ["a", "b", "c"];
+    const next = arrayMove(items, 2, 0);
+    expect(next).toEqual(["c", "a", "b"]);
+    expect(items).toEqual(["a", "b", "c"]);
+    expect(next).not.toBe(items);
+  });
+});
+
+describe("StepsEditor 卡片渲染", () => {
+  it("渲染 N 卡片：摘要可见；不完整卡 destructive 边框 + 原因尾缀", () => {
+    render(
+      <StepsEditor
+        steps={[GOTO_A, EXPECT_VISIBLE, { kind: "goto", url: "" }]}
+        onChange={vi.fn()}
+      />,
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards).toHaveLength(3);
+    expect(screen.getByText("/a")).toBeTruthy();
+    expect(screen.getByText("visible css:.x")).toBeTruthy();
+    // 不完整卡（goto 空 url）：border-destructive/50 + 折叠态原因文案
+    expect(cards[2].className).toContain("border-destructive/50");
+    expect(screen.getByText("缺少目标地址")).toBeTruthy();
+    // 完整卡不带 destructive 边框
+    expect(cards[0].className).not.toContain("destructive");
+    expect(cards[1].className).not.toContain("destructive");
+  });
+});
+
+describe("StepsEditor +添加步骤（DropdownMenu 六 kind）", () => {
+  it("无选中卡：默认步追加到末尾（onChange 收到不可变新数组）", async () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
+    await addStepViaMenu("截图");
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        GOTO_A,
+        makeDefaultStep("screenshot"),
+      ]),
+    );
+  });
+
+  it("展开第 0 卡后添加：插入到 selected+1 位", async () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A, GOTO_B]} onChange={onChange} />);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    await addStepViaMenu("等待");
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        GOTO_A,
+        makeDefaultStep("wait"),
+        GOTO_B,
+      ]),
+    );
+  });
+});
+
+describe("StepsEditor 卡片操作（删除/复制/上移下移）", () => {
+  it("删除：onChange 收到剔除后的新数组，原 steps 不被就地改写", () => {
+    const onChange = vi.fn();
+    const initial = [GOTO_A, GOTO_B];
+    render(<StepsEditor steps={initial} onChange={onChange} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenCalledWith([GOTO_B]);
+    expect(initial).toEqual([GOTO_A, GOTO_B]);
+  });
+
+  it("复制：同内容副本（新对象）插入紧随位", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A, GOTO_B]} onChange={onChange} />);
+    fireEvent.click(screen.getAllByRole("button", { name: "复制此步" })[0]);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_A, GOTO_A, GOTO_B]);
+    const next = onChange.mock.calls[0][0] as UitestStep[];
+    expect(next[1]).not.toBe(GOTO_A);
+  });
+
+  it("下移/上移：arrayMove 语义换位", () => {
+    const onChange = vi.fn();
+    render(
+      <StepsEditor
+        steps={[GOTO_A, GOTO_B, EXPECT_VISIBLE]}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.click(screen.getAllByRole("button", { name: "下移" })[0]);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B, GOTO_A, EXPECT_VISIBLE]);
+    // 内部 present 已换位（vi.fn 不回写，prop 稳定）：末卡上移一位
+    fireEvent.click(screen.getAllByRole("button", { name: "上移" })[2]);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B, EXPECT_VISIBLE, GOTO_A]);
+  });
+
+  it("首卡上移/末卡下移按钮禁用", () => {
+    render(<StepsEditor steps={[GOTO_A, GOTO_B]} onChange={vi.fn()} />);
+    const upButtons = screen.getAllByRole("button", {
+      name: "上移",
+    }) as HTMLButtonElement[];
+    const downButtons = screen.getAllByRole("button", {
+      name: "下移",
+    }) as HTMLButtonElement[];
+    expect(upButtons[0].disabled).toBe(true);
+    expect(upButtons[1].disabled).toBe(false);
+    expect(downButtons[0].disabled).toBe(false);
+    expect(downButtons[1].disabled).toBe(true);
+  });
+});
+
+describe("StepsEditor 撤销/重做（history 联动）", () => {
+  it("初始不可撤销；删除后撤销 → onChange 收回原数组；重做 → 再收到删除后数组", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A, GOTO_B]} onChange={onChange} />);
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
+    expect(undoButton.disabled).toBe(true);
+    expect(redoButton.disabled).toBe(true);
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B]);
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_A, GOTO_B]);
+    expect(redoButton.disabled).toBe(false);
+    fireEvent.click(redoButton);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B]);
+  });
+
+  it("展开卡表单编辑入栈：改 url → 撤销 → onChange 收回编辑前数组", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.change(screen.getByLabelText("目标地址"), {
+      target: { value: "/changed" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: "goto", url: "/changed" },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_A]);
+  });
+});
+
+describe("StepsEditor 表单⇄JSON 双模式", () => {
+  it("进入 JSON 模式：回填当前 steps 序列化文本，卡片切换为文本域", () => {
+    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    expect(textarea.value).toBe(JSON.stringify([GOTO_A]));
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+  });
+
+  it("非法 JSON：实时校验错误可见，切回表单被 toast 阻断（仍处 JSON 模式）", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: "[{bad" },
+    });
+    expect(screen.getByTestId("json-error")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(toast.error).toHaveBeenCalledWith("JSON 有误，修正后再切回表单模式");
+    expect(screen.getByTestId("steps-json")).toBeTruthy();
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("合法 JSON：切回表单提交解析结果（onChange + 卡片重渲）", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: JSON.stringify([{ kind: "goto", url: "/json-only" }]) },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: "goto", url: "/json-only" },
+    ]);
+  });
+});

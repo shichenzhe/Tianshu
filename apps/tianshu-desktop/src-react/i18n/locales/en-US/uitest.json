@@ -276,6 +276,18 @@
     "reasonName": "Missing extract name",
     "reasonSchemaHint": "Missing schema hint",
     "reasonArg": "Missing assertion parameter",
-    "reasonWait": "Missing wait condition"
+    "reasonWait": "Missing wait condition",
+    "addStep": "Add step",
+    "undo": "Undo",
+    "redo": "Redo",
+    "formMode": "Form mode",
+    "jsonMode": "JSON mode",
+    "duplicate": "Duplicate step",
+    "deleteStep": "Delete step",
+    "moveUp": "Move up",
+    "moveDown": "Move down",
+    "dragHandle": "Drag to reorder",
+    "jsonBlocked": "JSON is invalid — fix it before switching back to form mode",
+    "stepsInvalid": "Step validation failed: {{message}}"
   }
 }

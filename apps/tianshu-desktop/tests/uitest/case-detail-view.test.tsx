@@ -1132,6 +1132,35 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
   });
 
+  it("重开覆盖时序：会话存活再点录制 → 中间态 stopped 不释放所有权，started 消费 + 后续 recordStep 不丢（fix round 2）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    // 模拟 host 重开语义（vi.fn 无重开面是测试盲区根因）：会话存活时主
+    // 进程 recordStart 先 recorderHost().stop() 善后旧会话——stopped 广
+    // 播有意不抑制（uitest-ipc.ts 注释），随后 started 再 resolve。事件
+    // 在 recordStart 在途窗口内依序派发
+    vi.mocked(UitestApi.recordStart).mockImplementation(async () => {
+      emit("uitest:recordStatus", { status: "stopped" });
+      emit("uitest:recordStatus", { status: "started" });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    // recording 态最终 true：中间态 stopped 若释放所有权，紧随的 started
+    // 被守卫忽略——按钮不翻转、本会话 recordStep/pickResult 全静默丢弃
+    // （每次重试重演同环）
+    expect(
+      await screen.findByRole("button", { name: "停止录制" }),
+    ).toBeTruthy();
+    // 所有权存活：后续 recordStep 仍被消费
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+  });
+
   it("卸载 off：三录制事件监听器移除", async () => {
     const { unmount } = renderCaseView();
     await screen.findByText("登录冒烟");

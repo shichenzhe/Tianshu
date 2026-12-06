@@ -28,10 +28,11 @@
  *   函数式更新防背靠背丢步（fix #2）；recordStatus 三态驱动按钮态，
  *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
  *   assert 三分支渲染层组装 expect 草案 append）；三消费前置会话所
- *   有权守卫——他视图发起的会话事件不消费（fix #4）；退出编辑（取消/
- *   保存成功）录制中自动停录（fix #3）；无会话的拾取先开空白会话
- *   （R19）；启动参数 startUrl 仅绝对 http(s)、credentialId 非 null
- *   才传键；
+ *   有权守卫——他视图发起的会话事件不消费（fix #4），重开覆盖的中间
+ *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
+ *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
+ *   先开空白会话（R19）；启动参数 startUrl 仅绝对 http(s)、credentialId
+ *   非 null 才传键；
  * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -339,6 +340,12 @@ export default function CaseDetailView() {
   // 或本视图停录时清 false。他视图（其他用例编辑器）发起的会话事件
   // 一律不消费（按钮不翻转、步骤不串流）
   const recordingOwnedRef = useRef(false);
+  // recordStart 在途（fix round 2 重开覆盖死锁）：会话存活时再启动，
+  // 主进程 recordStart 先 recorderHost().stop() 善后旧会话——该 stopped
+  // 是全窗口广播（有意不抑制）但语义属「旧会话善后」而非「用户停录」，
+  // stopped 处理器见在途即不释放所有权/不翻转态，紧随的 started 由
+  // 本视图正常消费；真实停录路径（stopOwnedRecording）无 start 在途
+  const startInFlightRef = useRef(false);
   // 外部锚点推进下发（fix #1：录制插入后 selectedRef 推进——视觉选中
   // 经 StepsEditor externalSelect 同步跟随，nonce 区分同 index 复用）
   const [externalSelect, setExternalSelect] = useState<{
@@ -440,6 +447,13 @@ export default function CaseDetailView() {
       if (payload.status === "started") {
         setRecording(true);
       } else {
+        if (payload.status === "stopped" && startInFlightRef.current) {
+          // 重开覆盖的中间态 stopped（fix round 2）：recordStart 在途时
+          // host 先 stop() 善后旧会话再 start()——不释放所有权、不翻转
+          // recording，紧随的 started 由本视图消费；started/failed 分支
+          // 不变（failed 仍释放——真失败，recordStart 亦将 reject）
+          return;
+        }
         // 会话终结（stopped/failed）：所有权释放
         recordingOwnedRef.current = false;
         setRecording(false);
@@ -502,8 +516,11 @@ export default function CaseDetailView() {
       return;
     }
     // 所有权先行（乐观）：host started 广播可能先于 invoke 应答到达，
-    // 成功后置位会丢 started（按钮不翻转）；启动失败即释放
+    // 成功后置位会丢 started（按钮不翻转）；启动失败即释放。在途标记
+    // finally 清——重开覆盖的中间态 stopped 在途窗口内不释放所有权
+    // （fix round 2）
     recordingOwnedRef.current = true;
+    startInFlightRef.current = true;
     try {
       await UitestApi.recordStart(recordStartInputOf());
     } catch (e) {
@@ -512,6 +529,8 @@ export default function CaseDetailView() {
       toast.error(
         t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
       );
+    } finally {
+      startInFlightRef.current = false;
     }
   }
 
@@ -521,6 +540,7 @@ export default function CaseDetailView() {
   async function runPick(kind: AssertPickKind | "locator"): Promise<void> {
     if (!recording) {
       recordingOwnedRef.current = true;
+      startInFlightRef.current = true;
       try {
         await UitestApi.recordStart({});
       } catch (e) {
@@ -529,6 +549,8 @@ export default function CaseDetailView() {
           t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
         );
         return;
+      } finally {
+        startInFlightRef.current = false;
       }
     }
     try {

@@ -316,7 +316,6 @@
     "assertVisible": "Assert visible",
     "assertText": "Assert text",
     "assertValue": "Assert value",
-    "recordedAdded": "Recorded step added",
     "pickNoStep": "Expand a step first",
     "recordStartFailed": "Recording failed to start: {{message}}",
     "recordStoppedUnexpected": "Recording stopped: {{message}}"

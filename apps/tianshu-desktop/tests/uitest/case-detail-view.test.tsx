@@ -1161,6 +1161,62 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
   });
 
+  it("停录冲刷：点停止 → flush 的 recordStep 先于 stopped 到达仍被消费（final #1）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    fireEvent.click(screen.getByRole("button", { name: "停止录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    // 「输完最后字段→点停止录制」收尾流：host.stop() 冲刷缓发合并段
+    // fill（末值）经 recordStep 广播回来——所有权延迟到 stopped 释放，
+    // 该步不被守卫丢弃
+    act(() =>
+      emit("uitest:recordStep", {
+        step: {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: ".name" }],
+          value: "末值",
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    // stopped 终结：所有权随 stopped 释放，其后 recordStep 不再消费
+    act(() => emit("uitest:recordStatus", { status: "stopped" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/late" } }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+  });
+
+  it("录制中卸载（路由离开）→ 自动 recordStop（final #2：不留孤儿 headed 会话）", async () => {
+    const { unmount } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    // draft 干净可直接导航离开（useBlocker 只拦 dirty）——卸载即停录
+    // （冲刷无处落地=放弃，语义正确）
+    unmount();
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
   it("卸载 off：三录制事件监听器移除", async () => {
     const { unmount } = renderCaseView();
     await screen.findByText("登录冒烟");

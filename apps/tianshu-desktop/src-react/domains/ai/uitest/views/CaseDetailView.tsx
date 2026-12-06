@@ -346,6 +346,11 @@ export default function CaseDetailView() {
   // stopped 处理器见在途即不释放所有权/不翻转态，紧随的 started 由
   // 本视图正常消费；真实停录路径（stopOwnedRecording）无 start 在途
   const startInFlightRef = useRef(false);
+  // recordStop 在途（final #1 停录冲刷）：所有权延迟到 stopped 分支释放
+  // ——host.stop() 冲刷缓发合并段 fill（末值）经 recordStep 广播回来时
+  // 所有权仍在，不被守卫丢弃（「输完最后字段→点停止录制」收尾流）；
+  // IPC 失败由 .catch 兜底释放；卸载路径不走此面（冲刷无处落地=放弃）
+  const stopInFlightRef = useRef(false);
   // 外部锚点推进下发（fix #1：录制插入后 selectedRef 推进——视觉选中
   // 经 StepsEditor externalSelect 同步跟随，nonce 区分同 index 复用）
   const [externalSelect, setExternalSelect] = useState<{
@@ -454,8 +459,11 @@ export default function CaseDetailView() {
           // 不变（failed 仍释放——真失败，recordStart 亦将 reject）
           return;
         }
-        // 会话终结（stopped/failed）：所有权释放
+        // 会话终结（stopped/failed）：所有权释放（final #1：停录冲刷窗
+        // 后移到此处——stopOwnedRecording 不再同步释放，stopped 到达前
+        // 的 flush recordStep 仍被消费）
         recordingOwnedRef.current = false;
+        stopInFlightRef.current = false;
         setRecording(false);
         if (payload.status === "failed") {
           toast.error(
@@ -498,17 +506,34 @@ export default function CaseDetailView() {
     };
   }
 
-  /** 本视图发起停录（按钮/退出编辑，fix #3）：所有权即释放——后续
-   *  stopped 事件被守卫忽略，按钮态就地复位（不等事件）；IPC 失败仅
-   *  toast（会话由主进程 host 生命周期兜底） */
+  /** 本视图发起停录（按钮/退出编辑，fix #3；final #1 修订）：只置按钮
+   *  态与 stopInFlight——所有权延迟到 onRecordStatus 的 stopped 分支
+   *  释放：host.stop() 冲刷的末段 fill 步（recordStep 广播）在 stopped
+   *  前到达时所有权仍在、不被守卫丢弃；IPC 失败（无 stopped 可期）
+   *  .catch 兜底释放 */
   function stopOwnedRecording() {
     if (!recordingOwnedRef.current) return;
-    recordingOwnedRef.current = false;
+    stopInFlightRef.current = true;
     setRecording(false);
     void UitestApi.recordStop().catch((e) => {
+      recordingOwnedRef.current = false;
+      stopInFlightRef.current = false;
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     });
   }
+
+  // 卸载停录（final #2）：录制中路由离开（draft 干净 useBlocker 不拦）
+  // 不留孤儿 headed 会话（浏览器滞留、广播无消费者、tmp 登录态不回
+  // 收）。不走 stopOwnedRecording——冲刷无处落地=放弃（语义正确），
+  // 错误静默（卸载面无 toast 落点）
+  useEffect(
+    () => () => {
+      if (recordingOwnedRef.current) {
+        void UitestApi.recordStop().catch(() => {});
+      }
+    },
+    [],
+  );
 
   async function handleToggleRecord() {
     if (recording) {

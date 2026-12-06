@@ -316,7 +316,6 @@
     "assertVisible": "断言可见",
     "assertText": "断言文本",
     "assertValue": "断言值",
-    "recordedAdded": "录制步骤已添加",
     "pickNoStep": "先展开要编辑的步骤",
     "recordStartFailed": "录制启动失败：{{message}}",
     "recordStoppedUnexpected": "录制已中止：{{message}}"

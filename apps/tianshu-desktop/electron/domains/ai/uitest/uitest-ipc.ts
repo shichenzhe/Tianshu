@@ -247,7 +247,9 @@ export function recorderHost(): RecorderHost {
     resolveBinary: resolveBinaryForHost,
     onStep: (step) => sendScreencastFrame("uitest:recordStep", { step }),
     onStatus: (status, error) => {
-      void maybeCleanupStorage();
+      // tmp 清扫吞错（final 顺手 #11）：Windows EBUSY 等清理失败不应
+      // 拒绝 onStatus 后续广播（.catch 显式未处理拒绝面）
+      void maybeCleanupStorage().catch(() => {});
       sendScreencastFrame("uitest:recordStatus", {
         status,
         ...(error !== undefined ? { error } : {}),

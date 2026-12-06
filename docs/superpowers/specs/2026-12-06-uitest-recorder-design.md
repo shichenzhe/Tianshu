@@ -15,6 +15,8 @@
 - 团队区 CentralCaseEditor 换装 StepsEditor（第三批顺带项）
 - 浏览器内录制浮层 UI（断言工具栏放渲染层编辑器侧，主题一致）
 - iframe/shadow DOM 穿透录制（注入脚本 best-effort，不保证）
+- 多标签页（target=_blank/window.open）不捕获——context 级装配（addInitScript/exposeBinding 挂 context 而非 page）归第三批
+- 表单提交/服务端重定向导航不产 goto 步（重放侧动作触发自然导航，产物缺 goto 属已知边界）
 - 移动端
 
 ### 反目标

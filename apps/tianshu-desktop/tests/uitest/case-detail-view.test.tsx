@@ -1149,6 +1149,47 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(texts[3]).toContain("/s2");
   });
 
+  it("录制插入跨 undo 栈（第三批 spec §3-6 销账核实）：undo 可回到插入前态、redo 可恢复（外部变化并入历史不重置）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    // 先做一次手工编辑垫栈（undo 语义跨录制不整体失效的观察点）
+    fireEvent.click(screen.getAllByRole("button", { name: "复制此步" })[0]);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() => emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    // undo ×1：撤掉录制插入步（回到插入前 3 步态）
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    // redo：恢复录制插入步（锚点 null → 插入落末位）
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
+    expect(redoButton.disabled).toBe(false);
+    fireEvent.click(redoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    expect(screen.getAllByTestId("step-card")[3].textContent).toContain("/rec");
+    // undo 仍可继续回退手工编辑（栈未因录制插入清空）
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    fireEvent.click(undoButton);
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+  });
+
   it("录制中取消编辑 → 自动 recordStop（fix #3：退出编辑即放弃本条落点）", async () => {
     await startRecording();
     act(() => emit("uitest:recordStatus", { status: "started" }));

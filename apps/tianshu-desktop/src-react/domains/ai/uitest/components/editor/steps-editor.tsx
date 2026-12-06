@@ -4,10 +4,10 @@
  * 撤销重做 + 表单⇄JSON 双模式。
  * - 内部自持 editor-history（commit = push + onChange 上抛最新 steps；
  *   undo/redo 恢复态同样经 onChange 上抛）；外部 steps 引用变化且与当前
- *   present 深不等时重置栈（保存后父层刷新/草稿恢复）——深等守卫：受控
- *   用法下 commit → onChange → 父层 setState 回流的等值新引用不清栈
- *   （否则每次编辑后 undo 栈即被清空）；JSON.stringify 等值足够（200 步
- *   上限、编辑事件低频，开销可忽略）；
+ *   present 深不等时表单模式并入历史（录制插入可 undo 回退）/JSON 模式
+ *   重置栈——深等守卫：受控用法下 commit → onChange → 父层 setState
+ *   回流的等值新引用不清栈（否则每次编辑后 undo 栈即被清空）；
+ *   JSON.stringify 等值足够（200 步上限、编辑事件低频，开销可忽略）；
  * - 工具条：+添加步骤（DropdownMenu 六 kind：KIND_ICON 图标 + kind 文案；
  *   插入位 = 最近展开卡之后 / 末尾）/录制启停（第二批 Task 5：编辑器不
  *   自持录制态——recording/onToggleRecord 由 CaseDetailView 编排注入，
@@ -137,17 +137,22 @@ export default function StepsEditor({
   // 或用户合法编辑解析出的 steps；用户非法中间态文本置 null（外部权威
   // 变化到达时以新 steps 重写显示）
   const jsonReflectedRef = useRef<UitestStep[] | null>(null);
-  // 外部 steps 引用变化（保存后父层刷新/草稿恢复）重置栈——深等守卫：
-  // 与当前 present 等值的新引用（受控回流）原样保留不清栈。比较经
-  // setHistory 函数式更新读最新态（deps 仅 [steps]——含 present 会在
-  // 内部 commit 后重触发，非受控用法会被误重置）
+  // 外部 steps 引用变化（录制 recordStep 插入/拾取回填——编辑器存活期
+  // 唯一的深不等外部源；保存与草稿恢复均先卸载编辑器）分模式并入/重置
+  // ——深等守卫：与当前 present 等值的新引用（受控回流）原样保留不清
+  // 栈。表单模式并入历史（第三批 spec §3-6：外部权威变化视同一次 commit
+  // ——undo 可回到变化前、redo 被新变化清空，标准编辑器语义；原实现重
+  // 置栈致录制每步都清空 undo）；JSON 模式维持重置（R4「JSON 编辑不进
+  // 栈」——合法编辑与录制追加同经外部面到达，无法区分，且 JSON 态
+  // undo/redo 按钮 disabled，切回表单时 switchToForm 的 commit 重建栈）
   useEffect(() => {
-    setHistory((h) =>
-      JSON.stringify(steps) === JSON.stringify(h.present)
-        ? h
-        : createHistory(steps),
-    );
-  }, [steps]);
+    setHistory((h) => {
+      if (JSON.stringify(steps) === JSON.stringify(h.present)) {
+        return h;
+      }
+      return mode === "form" ? pushToHistory(h, steps) : createHistory(steps);
+    });
+  }, [steps, mode]);
 
   // R22 最终裁定：JSON 模式下外部 steps 变化（录制 recordStep 追加）自行
   // 同步 jsonText 显示、不自动切模式。深等守卫：与 jsonReflectedRef 等值

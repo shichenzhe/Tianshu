@@ -280,22 +280,48 @@ describe("StepsEditor 受控回流深等守卫（undo 栈不被等值回流清�
     expect(screen.getAllByTestId("step-card")).toHaveLength(1);
   });
 
-  it("外部权威刷新（深不等新引用）：栈重置（undo 回到不可用）", () => {
+  it("外部权威变化（深不等新引用）分模式（第三批 spec §3-6）：表单模式并入历史（undo 可回到变化前、redo 清空），JSON 模式重置栈", () => {
+    // 表单模式：录制插入/拾取回填等外部变化视同一次 commit
     const { rerender } = render(
       <StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />,
     );
     const undoButton = screen.getByRole("button", {
       name: "撤销",
     }) as HTMLButtonElement;
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
     fireEvent.click(screen.getAllByRole("button", { name: "复制此步" })[0]);
     expect(undoButton.disabled).toBe(false);
-    // 保存后 refetch / 草稿恢复：内容不同的新引用 → 重置
+    // 外部深不等新引用（录制插入）→ 并入历史而非重置；新变化清空 redo
     rerender(
       <StepsEditor
         steps={[{ kind: "goto", url: "/external" }, { kind: "screenshot" }]}
         onChange={vi.fn()}
       />,
     );
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    expect(redoButton.disabled).toBe(true);
+    // undo 可回到变化前（复制后的两步态，内容是 /a 而非 /external）
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    expect(screen.getAllByTestId("step-card")[0].textContent).toContain("/a");
+
+    // JSON 模式：合法编辑（R4 不进栈）与录制追加同经外部面到达——重置
+    rerender(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    rerender(
+      <StepsEditor
+        steps={[{ kind: "goto", url: "/external" }, { kind: "screenshot" }]}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    // 栈已被重置：唯一可 undo 的是 switchToForm 的等值 commit——一次
+    // undo 内容不变，且 pre-JSON 历史（/a 态）不可达
+    fireEvent.click(undoButton);
     expect(screen.getAllByTestId("step-card")).toHaveLength(2);
     expect(undoButton.disabled).toBe(true);
   });

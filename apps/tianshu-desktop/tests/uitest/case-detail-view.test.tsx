@@ -13,8 +13,14 @@
  * observe 场景运行列表行徽标滞留 running；不匹配忽略；卸载 off。
  * 此前缺口：「打开用例页 → 点重放」全程无展开行，runStarted/帧广播零
  * 消费者，实时观察在主路径不可见。
- * api mock：UitestApi（caseGet/runList/runGet/caseUpdate/runCase 等）；
- * MemoryRouter + Routes 注 useParams caseId；ipc 事件桩照 run-detail.test
+ * 编辑器一批 Task 7 编辑面集成：元数据/凭据表单 + StepsEditor + 乐观锁
+ * （caseUpdate 全量 patch 含 expectedUpdatedAt，冲突 toast 且保持编辑
+ * 态）+ 草稿恢复提示条（persisted && draft===null 门控）+ useBlocker
+ * 脏守卫 + 删除入口（centralId 非空团队只读行零编辑/删除入口）。
+ * 路由壳：createMemoryRouter + RouterProvider（data router——useBlocker
+ * 要求 DataRouterContext，MemoryRouter+Routes 不提供）；api mock：
+ * UitestApi（含 credentialList）+ CaseStaleConflictError 同 mock 命名
+ * 空间单实例（视图 instanceof 判别成立）；ipc 事件桩照 run-detail.test
  * （window.ipcRenderer on/off 数组注册表）；真实 i18n（zh-CN）。
  */
 import {
@@ -26,29 +32,66 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { toast } from "sonner";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import "../../src-react/i18n";
 import type {
   UitestCaseRow,
+  UitestCredentialRow,
   UitestRunDetail,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
-vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
-  UitestApi: {
-    caseList: vi.fn(),
-    caseCreate: vi.fn(),
-    caseUpdate: vi.fn(),
-    caseDelete: vi.fn(),
-    caseGet: vi.fn(),
-    runCase: vi.fn(),
-    runList: vi.fn(),
-    runGet: vi.fn(),
-    readScreenshot: vi.fn(),
-  },
-}));
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
+  // R8 冲突判别类：mock 命名空间单实例——视图与本测试导入同源，instanceof 成立
+  class CaseStaleConflictError extends Error {}
+  return {
+    CaseStaleConflictError,
+    UitestApi: {
+      caseList: vi.fn(),
+      caseCreate: vi.fn(),
+      caseUpdate: vi.fn(),
+      caseDelete: vi.fn(),
+      caseGet: vi.fn(),
+      runCase: vi.fn(),
+      runList: vi.fn(),
+      runGet: vi.fn(),
+      readScreenshot: vi.fn(),
+      credentialList: vi.fn(),
+    },
+  };
+});
 
-import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  UitestApi,
+  CaseStaleConflictError,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
+
+// localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下
+// 裸 localStorage 全局为 undefined（Node 26 原生面另打实验警告），而
+// useCaseDraft/i18n 语言检测读裸全局——先以内存 stub 供全文件共用
+vi.hoisted(() => {
+  const memory = new Map<string, string>();
+  const stub = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => void memory.set(key, value),
+    removeItem: (key: string) => void memory.delete(key),
+    clear: () => memory.clear(),
+  };
+  Object.defineProperty(globalThis, "localStorage", {
+    value: stub,
+    configurable: true,
+    writable: true,
+  });
+});
 import { useUitestStore } from "../../src-react/domains/ai/uitest/store/uitest.store";
 import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
 import CaseDetailView from "../../src-react/domains/ai/uitest/views/CaseDetailView";
@@ -93,11 +136,37 @@ const CASE_ROW: UitestCaseRow = {
   tagsJson: null,
   enabled: true,
   storageStateRelPath: null,
+  credentialId: null,
+  centralId: null,
   createdBySessionId: null,
   createdAt: "2026-11-26T00:00:00.000Z",
   updatedAt: "2026-11-26T00:00:00.000Z",
   lastRunAt: null,
 };
+
+/** 凭据下拉两行（Task 7 元数据表单数据源） */
+const CREDENTIALS: UitestCredentialRow[] = [
+  {
+    id: 9,
+    name: "生产账号",
+    kind: "storageState",
+    encrypted: true,
+    byteSize: 512,
+    updatedAt: "2026-11-26T00:00:00.000Z",
+    lastUsedAt: null,
+    refCount: 0,
+  },
+  {
+    id: 11,
+    name: "测试账号",
+    kind: "storageState",
+    encrypted: true,
+    byteSize: 256,
+    updatedAt: "2026-11-26T00:00:00.000Z",
+    lastUsedAt: null,
+    refCount: 1,
+  },
+];
 
 const RUN_ROW_BASE = {
   caseId: 12,
@@ -150,36 +219,78 @@ const ERROR_DETAIL: UitestRunDetail = {
   steps: [],
 };
 
-/** 页头宿主替身：渲染 usePageHeaderStore 槽位（重放按钮注册在顶栏，
+/** 页头宿主替身：渲染 usePageHeaderStore 槽位（重放/删除按钮注册在顶栏，
  *  不在 CaseDetailView 自身 DOM——真实由 TopBar PageHeaderHost 渲染） */
 function HeaderHost() {
   const slot = usePageHeaderStore((s) => s.slot);
-  return <>{slot?.trailing}</>;
+  return (
+    <>
+      {slot?.leading}
+      {slot?.trailing}
+    </>
+  );
 }
 
+/** 路由壳（data router）：useBlocker 要求 DataRouterContext，须
+ *  createMemoryRouter + RouterProvider（MemoryRouter+Routes 不提供）；
+ *  列表路由替身供删除/脏守卫放行后的落点断言 */
 function renderCaseView() {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/module/ai/uitest/case/:id",
+        element: <CaseDetailView />,
+      },
+      {
+        path: "/module/ai/uitest",
+        element: <div data-testid="uitest-list-stub" />,
+      },
+    ],
+    { initialEntries: ["/module/ai/uitest/case/12"] },
+  );
   return render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter initialEntries={["/module/ai/uitest/case/12"]}>
-        <Routes>
-          <Route
-            path="/module/ai/uitest/case/:id"
-            element={<CaseDetailView />}
-          />
-        </Routes>
-        <HeaderHost />
-      </MemoryRouter>
+      <RouterProvider router={router} />
+      <HeaderHost />
     </QueryClientProvider>,
   );
 }
 
+/** Radix Select 选项切换（编辑面凭据下拉；step-forms.test 先例） */
+async function selectOption(trigger: HTMLElement, optionName: string) {
+  fireEvent.pointerDown(trigger, {
+    button: 0,
+    ctrlKey: false,
+    pointerType: "mouse",
+  });
+  fireEvent.click(await screen.findByRole("option", { name: optionName }));
+}
+
+// Radix Select 在 jsdom 的最小桩（plan-item-dialog.test 先例）
+beforeAll(() => {
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  window.HTMLElement.prototype.hasPointerCapture = () => false;
+  window.HTMLElement.prototype.releasePointerCapture = () => {};
+});
+
 beforeEach(() => {
   listeners.clear();
   offSpies.length = 0;
+  // 草稿 localStorage 残留跨用例隔离（useCaseDraft 落盘 key 按 caseId）
+  localStorage.clear();
+  toast.dismiss();
   useUitestStore.getState().reset();
   vi.mocked(UitestApi.caseGet).mockReset().mockResolvedValue(CASE_ROW);
   vi.mocked(UitestApi.runList)
@@ -200,6 +311,10 @@ beforeEach(() => {
     );
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.runCase).mockReset();
+  vi.mocked(UitestApi.caseDelete).mockReset().mockResolvedValue(1);
+  vi.mocked(UitestApi.credentialList)
+    .mockReset()
+    .mockResolvedValue(CREDENTIALS);
 });
 
 afterEach(cleanup);
@@ -373,5 +488,170 @@ describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () 
     expect(listeners.get("uitest:runFinished")).toHaveLength(1);
     unmount();
     expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
+  });
+});
+
+/** 编辑器一批 Task 7 编辑面集成：元数据/凭据表单 + StepsEditor 挂载 +
+ *  乐观锁（R8）+ 草稿恢复（R6）+ useBlocker 脏守卫 + 删除入口（R69
+ *  centralId 非空团队只读行零编辑/删除入口）。fireEvent 驱动（user-event
+ *  未入依赖）；Radix Select 交互照 step-forms.test 先例。 */
+describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
+  it("编辑信息：改名称与凭据 → caseUpdate 全量 patch 含 expectedUpdatedAt；保存后退出编辑态", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue({
+      ...CASE_ROW,
+      name: "登录冒烟2",
+      credentialId: 9,
+    });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "登录冒烟2" },
+    });
+    await selectOption(screen.getByLabelText(/编辑.*凭据/), "生产账号");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    // 全量 patch：元数据 + 凭据 + 步骤 + tagsJson + 乐观锁 expectedUpdatedAt
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        name: "登录冒烟2",
+        credentialId: 9,
+        stepsJson: "[]",
+        tagsJson: "[]",
+        expectedUpdatedAt: "2026-11-26T00:00:00.000Z",
+      }),
+    );
+    // 保存成功退出编辑态（表单消失）+ 草稿残留已清
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+    expect(localStorage.getItem("uitest-case-draft-12")).toBeNull();
+  });
+
+  it("保存前置完整度闸：含不完整步 → toast 拦截且不调 caseUpdate", async () => {
+    // goto url 空：schema 合法（z.string()）但 stepIncompleteReason 判不完整
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({
+        ...CASE_ROW,
+        stepsJson: '[{"kind":"goto","url":""}]',
+      });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t.title ?? "").includes("不完整")),
+      ).toBe(true),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
+    // 编辑态保持（拦截不退出）
+    expect(screen.getByLabelText(/编辑.*名称/)).toBeTruthy();
+  });
+
+  it("保存冲突（CaseStaleConflictError）→ toast staleConflict 且保持编辑态（不 cancelEdit）", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockRejectedValue(
+      new CaseStaleConflictError("已被更新"),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t.title ?? "").includes("已被其他窗口")),
+      ).toBe(true),
+    );
+    // 编辑态保持：表单仍在且保留用户输入（由用户决定去留）
+    expect(
+      (screen.getByLabelText(/编辑.*名称/) as HTMLInputElement).value,
+    ).toBe("改名");
+    // invalidateCase 拉新行（初始 1 次 + 冲突失效 1 次）
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseGet)).toHaveBeenCalledTimes(2),
+    );
+  });
+
+  it("草稿恢复提示：localStorage 有残留草稿 → 提示条出现；点恢复进编辑态显示草稿名、横幅消失", async () => {
+    localStorage.setItem(
+      "uitest-case-draft-12",
+      JSON.stringify({
+        name: "草稿名",
+        baseUrl: "https://a.test",
+        description: "",
+        tags: "",
+        credentialId: null,
+        steps: [{ kind: "goto", url: "/login" }],
+      }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByText("检测到未保存的草稿")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    expect(
+      (screen.getByLabelText(/编辑.*名称/) as HTMLInputElement).value,
+    ).toBe("草稿名");
+    // 恢复后 draft !== null → 横幅按门控消失（persisted 仍 true 不滞留）
+    expect(screen.queryByText("检测到未保存的草稿")).toBeNull();
+  });
+
+  it("脏编辑路由拦截：confirm 拒绝留在编辑态；确认后放行回列表", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    // reset 留页：编辑态仍在
+    expect(screen.getByLabelText(/编辑.*名称/)).toBeTruthy();
+    confirmSpy.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+    confirmSpy.mockRestore();
+  });
+
+  it("删除入口：confirm 确认 → caseDelete + toast + 回列表", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.stringContaining("登录冒烟"),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseDelete)).toHaveBeenCalledWith(12),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(toast.getToasts().some((t) => t.title === "用例已删除")).toBe(
+        true,
+      ),
+    );
+    confirmSpy.mockRestore();
+  });
+
+  it("centralId 非空（团队只读行）：编辑/删除入口均不渲染（R69）", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, centralId: "c-1" });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByRole("button", { name: "编辑信息" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑步骤" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "删除用例" })).toBeNull();
   });
 });

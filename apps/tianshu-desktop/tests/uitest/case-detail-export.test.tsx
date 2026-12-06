@@ -6,8 +6,10 @@
  *   保存对话框 + 写盘通道），成功 toast；
  * - 步骤 JSON 非法 → 生成器 error 面 toast，不调 exportSpec；
  * - 用户取消保存对话框（resolve null）→ 无成功 toast（静默返回）。
- * api mock：UitestApi（case-detail-view.test 先例）；MemoryRouter +
- * Routes 注 useParams caseId；真实 i18n（zh-CN）；视图内 ipc 订阅经
+ * api mock：UitestApi（case-detail-view.test 先例，含 credentialList 与
+ * CaseStaleConflictError——编辑面集成后视图导入）；路由壳
+ * createMemoryRouter + RouterProvider（data router——useBlocker 要求，
+ * 编辑器一批 Task 7 迁移）；真实 i18n（zh-CN）；视图内 ipc 订阅经
  * window.ipcRenderer 可选链天然安全（jsdom 未桩不挂）。
  */
 import {
@@ -18,32 +20,54 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
 import { SPEC_HEADER_NOTE } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import type { UitestCaseRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
-vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
-  UitestApi: {
-    caseList: vi.fn(),
-    caseCreate: vi.fn(),
-    caseUpdate: vi.fn(),
-    caseDelete: vi.fn(),
-    caseGet: vi.fn(),
-    runCase: vi.fn(),
-    runList: vi.fn(),
-    runGet: vi.fn(),
-    readScreenshot: vi.fn(),
-    exportSpec: vi.fn(),
-  },
-}));
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
+  class CaseStaleConflictError extends Error {}
+  return {
+    CaseStaleConflictError,
+    UitestApi: {
+      caseList: vi.fn(),
+      caseCreate: vi.fn(),
+      caseUpdate: vi.fn(),
+      caseDelete: vi.fn(),
+      caseGet: vi.fn(),
+      runCase: vi.fn(),
+      runList: vi.fn(),
+      runGet: vi.fn(),
+      readScreenshot: vi.fn(),
+      credentialList: vi.fn(),
+      exportSpec: vi.fn(),
+    },
+  };
+});
 
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { useUitestStore } from "../../src-react/domains/ai/uitest/store/uitest.store";
 import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
 import CaseDetailView from "../../src-react/domains/ai/uitest/views/CaseDetailView";
+
+// localStorage stub（case-detail-view.test 同款）：useCaseDraft 挂载即读
+// 裸 localStorage 全局（本仓 vitest jsdom 下为 undefined）
+vi.hoisted(() => {
+  const memory = new Map<string, string>();
+  const stub = {
+    getItem: (key: string) => memory.get(key) ?? null,
+    setItem: (key: string, value: string) => void memory.set(key, value),
+    removeItem: (key: string) => void memory.delete(key),
+    clear: () => memory.clear(),
+  };
+  Object.defineProperty(globalThis, "localStorage", {
+    value: stub,
+    configurable: true,
+    writable: true,
+  });
+});
 
 const CASE_ROW: UitestCaseRow = {
   id: 12,
@@ -57,6 +81,8 @@ const CASE_ROW: UitestCaseRow = {
   tagsJson: null,
   enabled: true,
   storageStateRelPath: null,
+  credentialId: null,
+  centralId: null,
   createdBySessionId: null,
   createdAt: "2026-11-26T00:00:00.000Z",
   updatedAt: "2026-11-26T00:00:00.000Z",
@@ -77,21 +103,27 @@ function HeaderHost() {
 }
 
 function renderCaseView(id: number) {
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/module/ai/uitest/case/:id",
+        element: <CaseDetailView />,
+      },
+      {
+        path: "/module/ai/uitest",
+        element: <div data-testid="uitest-list-stub" />,
+      },
+    ],
+    { initialEntries: [`/module/ai/uitest/case/${id}`] },
+  );
   return render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
       }
     >
-      <MemoryRouter initialEntries={[`/module/ai/uitest/case/${id}`]}>
-        <Routes>
-          <Route
-            path="/module/ai/uitest/case/:id"
-            element={<CaseDetailView />}
-          />
-        </Routes>
-        <HeaderHost />
-      </MemoryRouter>
+      <RouterProvider router={router} />
+      <HeaderHost />
     </QueryClientProvider>,
   );
 }
@@ -99,11 +131,13 @@ function renderCaseView(id: number) {
 beforeEach(() => {
   useUitestStore.getState().reset();
   toast.dismiss();
+  localStorage.clear();
   vi.mocked(UitestApi.caseGet).mockReset().mockResolvedValue(CASE_ROW);
   vi.mocked(UitestApi.runList).mockReset().mockResolvedValue([]);
   vi.mocked(UitestApi.runGet).mockReset().mockResolvedValue(null);
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.runCase).mockReset();
+  vi.mocked(UitestApi.credentialList).mockReset().mockResolvedValue([]);
   vi.mocked(UitestApi.exportSpec)
     .mockReset()
     .mockResolvedValue("D:/out/x.spec.ts");

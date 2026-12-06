@@ -1,12 +1,19 @@
 // src-react/domains/ai/uitest/views/CaseDetailView.tsx
 /**
  * 用例详情页（T11，automation TaskDetailView 先例风格；T12 运行详情
- * 完整版接入）：
- * - 顶栏（page-header）：返回 + 用例名 + 重放（runCase → 刷新运行历史并
- *   展开新 run 详情态）；
+ * 完整版接入；编辑器一批 Task 7 编辑面集成）：
+ * - 顶栏（page-header）：返回 + 用例名 + 删除（confirm → caseDelete →
+ *   回列表）/ 导出 spec / 重放（runCase → 刷新运行历史并展开新 run
+ *   详情态）；
  * - 左栏：信息行（名称/入口地址/启停开关 caseUpdate enabled）+ 步骤区
- *   （只读 StepTimeline；编辑入口一期从简——JSON 文本框 + parseSteps
- *   校验 + caseUpdate stepsJson）；
+ *   （只读 StepTimeline）；「编辑信息」/「编辑步骤」进入统一编辑态
+ *   （编辑器一批 Task 7，spec R6/R8/R9）——信息卡变元数据表单（名称/
+ *   入口地址/描述/标签/登录态凭据下拉，credentialList 数据源）+ 步骤区
+ *   变 StepsEditor + 底部保存/取消条；一次保存一次乐观锁（caseUpdate
+ *   全量 patch 含 expectedUpdatedAt，冲突 toast 且保持编辑态由用户决
+ *   定）；编辑草稿 useCaseDraft（dirty 防抖落 localStorage，恢复提示条
+ *   以 persisted && draft===null 门控）；useBlocker 脏守卫（data router
+ *   前提）；centralId 非空（团队只读行，R69）零编辑/删除入口；
  * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
  *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
  *   失败截图预览/「让 AI 修复」入口）；
@@ -18,7 +25,7 @@
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useNavigate, useParams } from "react-router-dom";
+import { useBlocker, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -28,11 +35,21 @@ import {
   History,
   Loader2,
   Play,
+  Trash2,
 } from "lucide-react";
+import { serializeSteps } from "@tianshu/core/uitest/schema";
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { usePageHeader } from "@/components/layout/page-header.store";
@@ -43,13 +60,15 @@ import {
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
+  CaseStaleConflictError,
   type UitestCaseRow,
   type UitestRunRow,
 } from "../api/uitest.api";
 import { useUitestStore } from "../store/uitest.store";
 import {
   countSteps,
-  parseStepsError,
+  parseCaseTags,
+  parseStepsOrEmpty,
   runStatusKey,
   triggerTypeKey,
 } from "../lib/display";
@@ -57,6 +76,20 @@ import { buildSpecSource } from "../lib/spec-export";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
+import StepsEditor from "../components/editor/steps-editor";
+import { stepIncompleteReason } from "../components/editor/step-forms";
+import {
+  useCaseDraft,
+  type CaseEditDraft,
+} from "../components/editor/use-case-draft";
+
+/** 逗号分隔标签输入 → 去空数组（保存时转 tagsJson；不去重） */
+function tagsToArray(tags: string): string[] {
+  return tags
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
 
 /** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
 function RunDetailSection({
@@ -153,9 +186,7 @@ export default function CaseDetailView() {
   const setCurrentCaseError = useUitestStore((s) => s.setCurrentCaseError);
   const setCurrentCaseRuns = useUitestStore((s) => s.setCurrentCaseRuns);
   const [running, setRunning] = useState(false);
-  const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [draft, setDraft] = useState("");
   const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
   const notFoundRef = useRef(false);
   // 最近一次 runStarted 的 runId（中断路径失效单数详情键用——handleReplay
@@ -225,6 +256,46 @@ export default function CaseDetailView() {
   });
   const runs = useMemo(() => runsQuery.data ?? [], [runsQuery.data]);
   const stepCount = caseRow !== null ? countSteps(caseRow.stepsJson) : 0;
+
+  // 编辑草稿基准（编辑器一批 Task 7）：caseRow → CaseEditDraft（tags 逗号
+  // 分隔原始输入、steps 结构化）；caseRow 未就绪时 null——beginEdit 落
+  // null 由调用方保证 caseRow 就绪后才可进编辑（编辑入口均渲染于
+  // caseRow 非空分支）
+  const savedDraft: CaseEditDraft | null =
+    caseRow === null
+      ? null
+      : {
+          name: caseRow.name,
+          baseUrl: caseRow.baseUrl ?? "",
+          description: caseRow.description ?? "",
+          tags: parseCaseTags(caseRow.tagsJson).join(", "),
+          credentialId: caseRow.credentialId,
+          steps: parseStepsOrEmpty(caseRow.stepsJson),
+        };
+  const draftState = useCaseDraft(caseId, savedDraft);
+  const draft = draftState.draft;
+
+  // 凭据下拉数据源（R9）：仅编辑态拉取（CredentialPanel 同查询键）
+  const credentialsQuery = useQuery({
+    queryKey: ["uitest", "credentials"],
+    queryFn: () => UitestApi.credentialList(),
+    enabled: draft !== null,
+  });
+  const credentials = useMemo(
+    () => credentialsQuery.data ?? [],
+    [credentialsQuery.data],
+  );
+
+  // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：
+  // dirty 时拦截离开，confirm 决定 proceed/reset（离开保留草稿可恢复）
+  const blocker = useBlocker(draftState.dirty);
+  useEffect(() => {
+    if (blocker.state === "blocked") {
+      const leave = window.confirm(t("uitest:detail.leaveDirtyBody"));
+      if (leave) blocker.proceed();
+      else blocker.reset();
+    }
+  }, [blocker, t]);
 
   // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
   // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位，
@@ -313,18 +384,67 @@ export default function CaseDetailView() {
     }
   }
 
-  async function handleSaveSteps() {
-    if (parseStepsError(draft) !== null) return;
+  // 统一编辑态保存（元数据/凭据/步骤一次保存一次乐观锁，spec R8/R9）：
+  // 前置完整度闸（stepIncompleteReason 单源，首个不完整步 toast 拦截）→
+  // caseUpdate 全量 patch 含 expectedUpdatedAt → clearPersisted+cancelEdit
+  // → invalidateCase；冲突（CaseStaleConflictError）不 cancelEdit——保持
+  // 编辑态由用户决定，toast + invalidateCase 拉新行（重试即用新
+  // updatedAt，无需重进编辑）
+  async function handleSaveEdit() {
+    if (draft === null || caseRow === null) return;
+    const incomplete = draft.steps
+      .map((step, index) => ({ index, reason: stepIncompleteReason(step) }))
+      .find((x) => x.reason !== null);
+    if (incomplete !== undefined) {
+      toast.error(
+        t("uitest:editor.incomplete", {
+          index: incomplete.index + 1,
+          reason: t(`uitest:editor.${incomplete.reason}`),
+        }),
+      );
+      return;
+    }
     setSaving(true);
     try {
-      await UitestApi.caseUpdate(caseId, { stepsJson: draft });
+      await UitestApi.caseUpdate(caseId, {
+        name: draft.name.trim(),
+        ...(draft.baseUrl.trim() ? { baseUrl: draft.baseUrl.trim() } : {}),
+        ...(draft.description.trim() ? { description: draft.description } : {}),
+        tagsJson: JSON.stringify(tagsToArray(draft.tags)),
+        credentialId: draft.credentialId,
+        stepsJson: serializeSteps(draft.steps),
+        expectedUpdatedAt: caseRow.updatedAt,
+      });
+      draftState.clearPersisted();
+      draftState.cancelEdit();
       await invalidateCase();
       toast.success(t("uitest:detail.stepsSaved"));
-      setEditing(false);
     } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      if (e instanceof CaseStaleConflictError) {
+        toast.error(t("uitest:detail.staleConflict"));
+        await invalidateCase();
+      } else {
+        toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      }
     } finally {
       setSaving(false);
+    }
+  }
+
+  // 删除入口（confirm 二次确认 → caseDelete 应用层级联清运行与截图 →
+  // toast + 回列表）；centralId 非空团队只读行不渲染入口（R69）
+  async function handleDelete() {
+    if (caseRow === null) return;
+    const confirmed = window.confirm(
+      t("uitest:detail.deleteConfirmBody", { name: caseRow.name }),
+    );
+    if (!confirmed) return;
+    try {
+      await UitestApi.caseDelete(caseId);
+      toast.success(t("uitest:detail.caseDeleted"));
+      navigate("/module/ai/uitest");
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     }
   }
 
@@ -352,9 +472,7 @@ export default function CaseDetailView() {
     }
   }
 
-  const draftErr = parseStepsError(draft);
-
-  // 顶栏：返回 + 用例名 + 重放（AI 修复入口挂在失败 run 详情内）
+  // 顶栏：返回 + 用例名 + 删除/导出 spec/重放（AI 修复入口挂在失败 run 详情内）
   usePageHeader(
     caseRow
       ? {
@@ -378,6 +496,17 @@ export default function CaseDetailView() {
           ),
           trailing: (
             <div className="flex items-center gap-2">
+              {caseRow.centralId === null && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                  onClick={() => void handleDelete()}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  {t("uitest:detail.deleteCase")}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"
@@ -438,89 +567,231 @@ export default function CaseDetailView() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex flex-1 overflow-hidden">
-        {/* 左栏：信息行 + 步骤区 */}
+        {/* 左栏：信息行 + 步骤区（编辑态：元数据表单 + StepsEditor + 保存条） */}
         <div className="w-[62%] space-y-4 overflow-y-auto p-4">
-          <div className="space-y-1.5 rounded-lg border border-border/50 p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div className="min-w-0">
-                <h3 className="truncate text-sm font-semibold text-foreground">
-                  {caseRow.name}
-                </h3>
-                <p className="truncate text-xs text-muted-foreground">
-                  {t("uitest:detail.baseUrl")}：{caseRow.baseUrl ?? "-"}
-                </p>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Label className="text-xs text-muted-foreground">
-                  {t("uitest:detail.enabled")}
-                </Label>
-                <Switch
-                  checked={caseRow.enabled}
-                  onCheckedChange={(next) => void handleToggle(next)}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-medium text-foreground">
-                {t("uitest:detail.stepsTitle")}
-                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
-                  {t("uitest:detail.stepsCount", { count: stepCount })}
-                </span>
-              </h3>
-              {!editing && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                  onClick={() => {
-                    setDraft(caseRow.stepsJson);
-                    setEditing(true);
-                  }}
-                >
-                  {t("uitest:detail.editSteps")}
-                </Button>
+          {draft === null ? (
+            <>
+              {/* 草稿恢复提示条（R6 消费方契约）：persisted 且未在编辑才
+                  显示——restorePersisted 后 persisted 仍 true，仅凭
+                  persisted 门控会横幅滞留 */}
+              {draftState.persisted && (
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2">
+                  <span className="text-sm text-foreground">
+                    {t("uitest:detail.draftFound")}
+                  </span>
+                  <div className="flex shrink-0 gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                      onClick={() => draftState.restorePersisted()}
+                    >
+                      {t("uitest:detail.restoreDraft")}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 hover:bg-primary-subtle hover:text-primary"
+                      onClick={() => draftState.clearPersisted()}
+                    >
+                      {t("uitest:detail.discardDraft")}
+                    </Button>
+                  </div>
+                </div>
               )}
-            </div>
-            {editing ? (
+              <div className="space-y-1.5 rounded-lg border border-border/50 p-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-sm font-semibold text-foreground">
+                      {caseRow.name}
+                    </h3>
+                    <p className="truncate text-xs text-muted-foreground">
+                      {t("uitest:detail.baseUrl")}：{caseRow.baseUrl ?? "-"}
+                    </p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {caseRow.centralId === null && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                        onClick={() => draftState.beginEdit()}
+                      >
+                        {t("uitest:detail.editCase")}
+                      </Button>
+                    )}
+                    <Label className="text-xs text-muted-foreground">
+                      {t("uitest:detail.enabled")}
+                    </Label>
+                    <Switch
+                      checked={caseRow.enabled}
+                      onCheckedChange={(next) => void handleToggle(next)}
+                    />
+                  </div>
+                </div>
+              </div>
+
               <div className="space-y-2">
-                <Textarea
-                  value={draft}
-                  className="min-h-64 font-mono text-xs"
-                  onChange={(e) => setDraft(e.target.value)}
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-medium text-foreground">
+                    {t("uitest:detail.stepsTitle")}
+                    <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                      {t("uitest:detail.stepsCount", { count: stepCount })}
+                    </span>
+                  </h3>
+                  {caseRow.centralId === null && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                      onClick={() => draftState.beginEdit()}
+                    >
+                      {t("uitest:detail.editSteps")}
+                    </Button>
+                  )}
+                </div>
+                <StepTimeline stepsJson={caseRow.stepsJson} />
+              </div>
+            </>
+          ) : (
+            <>
+              {/* 元数据表单（名称/入口地址/描述/标签/登录态凭据，R9）；
+                  sr-only 前缀作无障碍名（编辑模式上下文 + 字段名） */}
+              <div className="space-y-3 rounded-lg border border-border/50 p-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="case-edit-name">
+                    <span className="sr-only">
+                      {t("uitest:detail.editCase")}{" "}
+                    </span>
+                    {t("uitest:create.name")}
+                  </Label>
+                  <Input
+                    id="case-edit-name"
+                    value={draft.name}
+                    onChange={(e) =>
+                      draftState.update({ name: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="case-edit-base-url">
+                    <span className="sr-only">
+                      {t("uitest:detail.editCase")}{" "}
+                    </span>
+                    {t("uitest:detail.baseUrl")}
+                  </Label>
+                  <Input
+                    id="case-edit-base-url"
+                    value={draft.baseUrl}
+                    onChange={(e) =>
+                      draftState.update({ baseUrl: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="case-edit-description">
+                    <span className="sr-only">
+                      {t("uitest:detail.editCase")}{" "}
+                    </span>
+                    {t("uitest:detail.description")}
+                  </Label>
+                  <Textarea
+                    id="case-edit-description"
+                    value={draft.description}
+                    className="min-h-16"
+                    onChange={(e) =>
+                      draftState.update({ description: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="case-edit-tags">
+                    <span className="sr-only">
+                      {t("uitest:detail.editCase")}{" "}
+                    </span>
+                    {t("uitest:detail.tags")}
+                  </Label>
+                  <Input
+                    id="case-edit-tags"
+                    value={draft.tags}
+                    onChange={(e) =>
+                      draftState.update({ tags: e.target.value })
+                    }
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="case-edit-credential">
+                    <span className="sr-only">
+                      {t("uitest:detail.editCase")}{" "}
+                    </span>
+                    {t("uitest:detail.credential")}
+                  </Label>
+                  <Select
+                    value={
+                      draft.credentialId === null
+                        ? "none"
+                        : String(draft.credentialId)
+                    }
+                    onValueChange={(value) =>
+                      draftState.update({
+                        credentialId: value === "none" ? null : Number(value),
+                      })
+                    }
+                  >
+                    <SelectTrigger id="case-edit-credential" className="h-8">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">
+                        {t("uitest:detail.credentialNone")}
+                      </SelectItem>
+                      {credentials.map((credential) => (
+                        <SelectItem
+                          key={credential.id}
+                          value={String(credential.id)}
+                        >
+                          {credential.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+
+              {/* 步骤编辑（StepsEditor 受控挂载，Task 6）+ 底部保存/取消条 */}
+              <div className="space-y-2">
+                <h3 className="text-sm font-medium text-foreground">
+                  {t("uitest:detail.stepsTitle")}
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                    {t("uitest:detail.stepsCount", {
+                      count: draft.steps.length,
+                    })}
+                  </span>
+                </h3>
+                <StepsEditor
+                  steps={draft.steps}
+                  onChange={(next) => draftState.update({ steps: next })}
                 />
-                {draftErr !== null && (
-                  <p className="text-sm text-destructive">
-                    {t("uitest:create.stepsInvalid", { message: draftErr })}
-                  </p>
-                )}
                 <div className="flex justify-end gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => setEditing(false)}
+                    onClick={() => draftState.cancelEdit()}
                   >
                     {t("common:cancel")}
                   </Button>
                   <Button
                     size="sm"
-                    disabled={draftErr !== null || saving}
-                    onClick={() => void handleSaveSteps()}
+                    disabled={saving}
+                    onClick={() => void handleSaveEdit()}
                   >
-                    {saving ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      t("uitest:detail.save")
-                    )}
+                    {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+                    {t("uitest:detail.save")}
                   </Button>
                 </div>
               </div>
-            ) : (
-              <StepTimeline stepsJson={caseRow.stepsJson} />
-            )}
-          </div>
+            </>
+          )}
         </div>
 
         {/* 右栏：运行历史 */}

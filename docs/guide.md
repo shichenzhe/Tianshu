@@ -76,7 +76,7 @@ export default class NoteRepository {
 ## 第 6 步：路由 + 侧边栏
 
 - `src-react/routes/index.tsx`：lazy import + `/module` children 加 `{ path: "note", element: ... }`
-- `src-react/components/layout/Sidebar.tsx`：navItems 加一项（icon + label + path）
+- `src-react/components/layout/GlobalSidebar.tsx`：navItems 加一项（icon + label + path）
 
 ## 第 7 步：i18n（zh-CN 与 en-US 同步加）
 

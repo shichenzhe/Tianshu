@@ -133,6 +133,13 @@ import {
   type AssembledContext,
   type ChatContextAssemblyDeps,
 } from './chat/chat-context-assembly';
+import {
+  autotitleChatSession,
+  chatRunFollowupContext,
+  polishChatText,
+  usageBreakdown,
+  type ChatAuxDeps,
+} from './chat/chat-aux-completions';
 import { loadPersonalization } from './personalization';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
 
@@ -297,14 +304,6 @@ export async function runChatStream(
 const COMPACT_DIRECTIVE =
   '请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。';
 
-/** 润色补全指令（A9 批自 mirror chat.service.ts STYLE_PROMPTS 移植；给模型
- *  看，不进 i18n；未知 style 回退 professional 与桌面缺省口径一致） */
-const STYLE_PROMPTS: Record<string, string> = {
-  professional:
-    '请将以下文本改写得更专业、正式，保留原意与结构，直接输出改写结果：',
-  concise: '请将以下文本精简压缩，保留关键信息，直接输出精简结果：',
-  'translate-en': '请将以下中文文本翻译成英文，直接输出译文：',
-};
 
 /** assistant blocks JSON → 纯文本（text 块拼接；解析失败返回空串——
  *  mirror chat.service extractAssistantText 无头版，compact 摘要回填用） */
@@ -323,55 +322,7 @@ function extractAssistantText(blocksJson: string): string {
   }
 }
 
-/** LangChain AIMessage.content → 纯文本（string 直取；content block 数组拼
- *  text 块——mirror ai-content.ts aiMessageContentToText 无头版，polish 用） */
-function aiMessageContentToText(content: unknown): string {
-  if (typeof content === 'string') {
-    return content;
-  }
-  if (Array.isArray(content)) {
-    return content
-      .map((part) =>
-        typeof part === 'object' &&
-        part !== null &&
-        (part as { type?: unknown }).type === 'text'
-          ? // text 块契约 text:string——单跳原语面收窄（运行时 String 语义
-            // 零变化，no-base-to-string 清偿）
-            String((part as { text?: string | number | boolean }).text ?? '')
-          : '',
-      )
-      .join('');
-  }
-  // 非 string/数组余面（nullish→''、原始值按 String 语义）：unknown 单跳
-  // 原语面收窄（局部显式标注收口），运行时 String 语义零变化
-  const primitive = content as string | number | boolean | null | undefined;
-  return String(primitive ?? '');
-}
 
-/** run 行转共享摘要输入；轨迹解析与裁剪只由 core 构建器负责。 */
-function runFollowupDetail(
-  row: AutomationRun,
-  taskName: string,
-): AutomationRunDetail {
-  return {
-    id: row.id,
-    taskId: row.taskId,
-    taskName,
-    graphId: row.graphId ?? undefined,
-    workspaceId: row.workspaceId ?? undefined,
-    graphTrace: row.graphTrace ?? undefined,
-    sessionId: row.sessionId,
-    attempt: row.attempt,
-    triggerType: row.triggerType as AutomationRunDetail['triggerType'],
-    status: row.status as AutomationRunDetail['status'],
-    durationMs: row.durationMs ?? undefined,
-    promptTokens: row.promptTokens ?? undefined,
-    completionTokens: row.completionTokens ?? undefined,
-    error: row.error ?? undefined,
-    startedAt: row.startedAt.toISOString(),
-    finishedAt: row.finishedAt?.toISOString(),
-  };
-}
 
 
 /** ~ 展开（config.yml dataRoot 支持 ~ 前缀） */
@@ -521,7 +472,7 @@ export class ChatRunnerService implements OnModuleInit {
         ]),
         assistantId: options.assistantId ?? session.assistantId ?? undefined,
       });
-      await this.autotitleIfDefault(options.sessionId, options.content);
+      await autotitleChatSession(options.sessionId, options.content, this.auxDeps());
       await this.streamAndPersist(options.sessionId, userId, abort, options);
     } catch (error) {
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
@@ -743,85 +694,33 @@ export class ChatRunnerService implements OnModuleInit {
     }
   }
 
-  /**
-   * 落地页润色（A9 批，mirror ChatService.polishText 无头版，行为逐行
-   * 对齐桌面 golden）：一次性非流式补全，不落库不建会话。模型解析与
-   * assembleContext 同口径：workspace.defaultModelId 优先，回退首个启用
-   * provider 的 id 最小启用模型（model 与 provider 无 Prisma relation，
-   * 启用集先取 provider id 再筛模型）；30s 超时（mirror M7：非流式补全
-   * 必须带超时——半开连接时 HTTP 永久挂起）
-   */
   async polish(options: {
     workspaceId?: number;
     text: string;
     style: string;
     userId?: number;
   }): Promise<{ text: string }> {
-    const userId = options.userId ?? COMPANION_USER_ID;
-    // workspaceId 缺省挂伴生用户最近空间（session.service resolveWorkspaceId
-    // 同款口径；无空间不报错——按无默认模型走回退链）
-    let workspace: { id: number; defaultModelId: number | null } | null = null;
-    if (options.workspaceId != null) {
-      workspace = await this.prisma.workspace.findFirst({
-        where: { id: options.workspaceId, userId },
-      });
-      if (!workspace) {
-        throw new Error('WORKSPACE_NOT_FOUND');
-      }
-    } else {
-      workspace = await this.prisma.workspace.findFirst({
-        where: { userId },
-        orderBy: { id: 'desc' },
-      });
-    }
-    const enabledProviderIds = (
-      await this.prisma.provider.findMany({
-        where: { enabled: true, userId },
-        select: { id: true },
-      })
-    ).map((row) => row.id);
-    const modelRow = workspace?.defaultModelId
-      ? await this.prisma.model.findUnique({
-          where: { id: workspace.defaultModelId },
-        })
-      : await this.prisma.model.findFirst({
-          where: {
-            enabled: true,
-            providerId: { in: enabledProviderIds },
-          },
-          orderBy: { id: 'asc' },
-        });
-    const providerRow = modelRow
-      ? await this.prisma.provider.findUnique({
-          where: { id: modelRow.providerId },
-        })
-      : null;
-    if (!modelRow || !providerRow) {
-      throw new Error('NO_MODEL');
-    }
-    const chat = this.deps.modelFactory(
-      {
-        type: providerRow.type,
-        baseUrl: providerRow.baseUrl,
-        // 安全批 C4：凭证密文透明解密
-        apiKey: openSecret('provider.apiKey', providerRow.apiKey) ?? undefined,
-        extraHeaders:
-          openSecret('provider.extraHeaders', providerRow.extraHeaders) ??
-          undefined,
-      },
-      modelRow.modelId,
-    );
-    const aiMessage = await chat.invoke(
-      [
-        new SystemMessage(
-          STYLE_PROMPTS[options.style] ?? STYLE_PROMPTS.professional,
-        ),
-        new HumanMessage(options.text),
-      ],
-      { signal: AbortSignal.timeout(30_000) },
-    );
-    return { text: aiMessageContentToText(aiMessage.content) };
+    return polishChatText(options, this.auxDeps());
   }
+
+  async getUsageBreakdown(
+    sessionId: number,
+    userId?: number,
+  ): Promise<Awaited<ReturnType<typeof usageBreakdown>>> {
+    return usageBreakdown(sessionId, userId, this.auxDeps());
+  }
+
+  /** 二刀（OM-S4c）依赖面：迁出模块经此窄面访问服务组装与工具集 */
+  private auxDeps(): ChatAuxDeps {
+    return {
+      prisma: this.prisma,
+      modelFactory: this.deps.modelFactory,
+      assembleContext: (sessionId, userId) =>
+        this.assembleContext(sessionId, userId),
+      collectToolDefinitions: (ctx) => this.collectToolDefinitions(ctx),
+    };
+  }
+
 
   /** 中止会话当前流（未决审批一并作废），返回是否存在进行中的流 */
   stop(sessionId: number): boolean {
@@ -1153,89 +1052,6 @@ export class ChatRunnerService implements OnModuleInit {
     return this.permissions.get(sessionId);
   }
 
-  /**
-   * 上下文用量拆解（session/usage；AL 批）：与下次请求同口径组装按类
-   * 估算——mirror getUsageBreakdown 简化同构（技能清单段并入 system、
-   * 无 MCP 工具面恒 0；estimate 函数 core 同源）
-   */
-  async getUsageBreakdown(
-    sessionId: number,
-    userId?: number,
-  ): Promise<{
-    system: number;
-    tools: number;
-    messages: number;
-    mcp: number;
-    skills: number;
-    total: number;
-    contextWindow: number | null;
-    /** 截断丢失提示（chat-core §6 项 5，2026-11-05）：session/usage 透出 */
-    truncated: boolean;
-    truncatedMessages: number;
-  } | null> {
-    try {
-      const uid = userId ?? COMPANION_USER_ID;
-      const ctx = await this.assembleContext(sessionId, uid);
-      // B4 批 Task 5：计数乘该族 EMA 比率（mirror getUsageBreakdown 同款
-      // 校准口径——面板展示与截断判定同源）；3 样本前比率恒 1 = 现状
-      const calibration = {
-        providerType: ctx.providerRow.type,
-        modelName: ctx.modelRow.modelId,
-      };
-      const ratio = calibrationRatio(
-        modelFamilyKey(calibration.providerType, calibration.modelName),
-      );
-      const toolDefinitions =
-        ctx.mode === 'ask' ? [] : this.collectToolDefinitions(ctx);
-      const system = ctx.systemWithSummary
-        ? Math.round(countTextTokens(ctx.systemWithSummary) * ratio)
-        : 0;
-      const tools =
-        ctx.mode === 'ask'
-          ? 0
-          : Math.round(
-              countTextTokens(JSON.stringify(toolDefinitions)) * ratio,
-            );
-      // messages 经截断+工具输出瘦身（2026-11-01 审查批补齐，与
-      // computeUsageBreakdown/mirror 同口径——此前原样求和可超窗，与
-      // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；
-      // 截断丢失提示（2026-11-05）：kept 少于 trimmed 的条数即被裁消息数。
-      // B2 批 Task 6（B4 批间发现补装）：anthropic 族瘦身豁免同口径
-      // （skipForCache——与下次请求实际回喂一致，豁免在座按全文计）
-      const trimmed = trimHistoryToolOutputs(ctx.history, {
-        skipForCache: ctx.providerRow.type === 'anthropic',
-      });
-      const kept = truncateHistory(trimmed, ctx.contextWindow ?? undefined, {
-        reserveTokens: estimateReserveTokens(
-          ctx.merged.maxTokens,
-          ctx.systemWithSummary,
-          toolDefinitions,
-          calibration,
-        ),
-        calibration,
-      });
-      const truncatedMessages = trimmed.length - kept.length;
-      const messages = Math.round(
-        kept.reduce(
-          (sum, row) => sum + estimateMessageTokens(row.blocks, calibration),
-          0,
-        ),
-      );
-      return {
-        system,
-        tools,
-        messages,
-        mcp: 0,
-        skills: 0,
-        total: system + tools + messages,
-        contextWindow: ctx.contextWindow ?? null,
-        truncated: truncatedMessages > 0,
-        truncatedMessages,
-      };
-    } catch {
-      return null;
-    }
-  }
 
   setAccessMode(sessionId: number, mode: AccessMode): void {
     this.permissions.set(sessionId, mode);
@@ -1622,43 +1438,6 @@ export class ChatRunnerService implements OnModuleInit {
 
   /** 采样参数经构造注入（终审 T9c 口径：不随请求下发模型） */
 
-  /** 用户聊天发送链专用：只读取当前会话引用的那一次运行。 */
-  private async runFollowupContext(
-    sessionId: number,
-    userId: number,
-  ): Promise<string | null> {
-    const run = await this.prisma.automationRun.findUnique({
-      where: { sessionId },
-    });
-    if (!run) return null;
-    const owner = runOwnerOf({
-      taskId: run.taskId,
-      graphId: run.graphId ?? undefined,
-    });
-    if (!owner) return null;
-    const name = await this.runOwnerName(owner.kind, owner.ownerId, userId);
-    return name === null
-      ? null
-      : buildRunFollowupContext(runFollowupDetail(run, name));
-  }
-
-  private async runOwnerName(
-    kind: 'task' | 'graph',
-    ownerId: number,
-    userId: number,
-  ): Promise<string | null> {
-    const row =
-      kind === 'task'
-        ? await this.prisma.automationTask.findFirst({
-            where: { id: ownerId, userId },
-            select: { name: true },
-          })
-        : await this.prisma.graphDefinition.findFirst({
-            where: { id: ownerId, userId },
-            select: { name: true },
-          });
-    return row?.name ?? null;
-  }
 
   /**
    * 上下文组装（mirror assembleContext 无头版）：会话/模型/助手 → 参数
@@ -1682,7 +1461,7 @@ export class ChatRunnerService implements OnModuleInit {
       approvals: this.approvals,
       lastUserMessageId: (sessionId) => this.lastUserMessageId(sessionId),
       runFollowupContext: (sessionId, userId) =>
-        this.runFollowupContext(sessionId, userId),
+        chatRunFollowupContext(sessionId, userId, this.auxDeps()),
     };
   }
 
@@ -1798,29 +1577,6 @@ export class ChatRunnerService implements OnModuleInit {
   }
 
 
-  /**
-   * 会话标题 heuristic 兜底（2026-11-02，mirror SessionRepository
-   * .autotitleIfDefault 同构）：无头端不移植 AI 标题生成，默认标题时以
-   * 首条 user 消息前 20 字改写；非默认标题（手动改名）不动——哨兵即
-   * 保护（mirror 双哨兵因有 AI 精修层，本仓单层单哨兵）。title-updated
-   * 类 chunk 不发（ChatStreamChunk 无 title 事件，协议不为此扩型——
-   * 控制端经 session 列表拉取见新标题）
-   */
-  private async autotitleIfDefault(
-    sessionId: number,
-    content: string,
-  ): Promise<void> {
-    const session = await this.prisma.sessionRecord.findUnique({
-      where: { id: sessionId },
-      select: { title: true },
-    });
-    if (session?.title === '新会话') {
-      await this.prisma.sessionRecord.update({
-        where: { id: sessionId },
-        data: { title: content.slice(0, 20) },
-      });
-    }
-  }
 
   /** 追加消息并刷新会话时间戳（mirror SessionRepository.appendMessage 同构） */ private async appendMessage(message: {
     sessionId: number;

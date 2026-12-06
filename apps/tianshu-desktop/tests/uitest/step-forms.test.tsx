@@ -23,6 +23,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
 import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
 import {
+  firstIncompleteStep,
   makeDefaultStep,
   stepIncompleteReason,
   StepForm,
@@ -222,6 +223,28 @@ describe("stepIncompleteReason 完整度单源（spec §5）", () => {
       }),
     ).toBeNull();
     expect(stepIncompleteReason({ kind: "screenshot" })).toBeNull();
+  });
+});
+
+describe("firstIncompleteStep 首个不完整步检索（保存闸共用单源，第三批 Task 2）", () => {
+  it("全完整 → null（含空数组）", () => {
+    expect(firstIncompleteStep([])).toBeNull();
+    expect(
+      firstIncompleteStep([
+        { kind: "goto", url: "/a" },
+        { kind: "screenshot" },
+      ]),
+    ).toBeNull();
+  });
+
+  it("含不完整步 → 首个（0 基 index + reason 为 i18n key）", () => {
+    expect(
+      firstIncompleteStep([
+        { kind: "goto", url: "/a" },
+        { kind: "goto", url: "" },
+        { kind: "act", action: "click", locators: [] },
+      ]),
+    ).toEqual({ index: 1, reason: "reasonUrl" });
   });
 });
 

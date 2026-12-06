@@ -125,6 +125,22 @@ export function stepIncompleteReason(step: UitestStep): string | null {
   }
 }
 
+/**
+ * 首个不完整步检索（保存闸共用单源，第三批 Task 2 抽取）：返回 0 基
+ * index 与 stepIncompleteReason 的 i18n key（`uitest:editor.<reason>` 消费）；
+ * 全完整（含空序列）null。CaseDetailView 与团队区 CentralCaseEditor 保存
+ * 前完整度闸共用——toast 文案「第 index+1 步不完整：<原因>」。
+ */
+export function firstIncompleteStep(
+  steps: UitestStep[],
+): { index: number; reason: string } | null {
+  for (let index = 0; index < steps.length; index += 1) {
+    const reason = stepIncompleteReason(steps[index]);
+    if (reason !== null) return { index, reason };
+  }
+  return null;
+}
+
 /** 数值输入解析：空/非有限数 → undefined（可选键剔除语义） */
 function numberOrUndefined(text: string): number | undefined {
   if (text.trim() === "") return undefined;

@@ -95,7 +95,7 @@ import { RunStatusBadge } from "../components/RunStatusBadge";
 import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
 import StepsEditor from "../components/editor/steps-editor";
-import { stepIncompleteReason } from "../components/editor/step-forms";
+import { firstIncompleteStep } from "../components/editor/step-forms";
 import {
   useCaseDraft,
   type CaseEditDraft,
@@ -728,22 +728,20 @@ export default function CaseDetailView() {
   }
 
   // 统一编辑态保存（元数据/凭据/步骤一次保存一次乐观锁，spec R8/R9）：
-  // 前置完整度闸（stepIncompleteReason 单源，首个不完整步 toast 拦截）→
-  // caseUpdate patch 含 expectedUpdatedAt → clearPersisted+cancelEdit →
-  // invalidateCase；冲突（CaseStaleConflictError）不 cancelEdit——保持
-  // 编辑态由用户决定，toast + invalidateCase 拉新行（重试即用新
-  // updatedAt，无需重进编辑）。字段语义（终审 #1/#2）：baseUrl/
-  // description 恒发（空串=清空——条件展开「不传键不更新」≠「清空」；
+  // 前置完整度闸（firstIncompleteStep 单源——团队区 CentralCaseEditor 共用，
+  // 首个不完整步 toast 拦截）→ caseUpdate patch 含 expectedUpdatedAt →
+  // clearPersisted+cancelEdit → invalidateCase；冲突（CaseStaleConflictError）
+  // 不 cancelEdit——保持编辑态由用户决定，toast + invalidateCase 拉新行
+  // （重试即用新 updatedAt，无需重进编辑）。字段语义（终审 #1/#2）：
+  // baseUrl/description 恒发（空串=清空——条件展开「不传键不更新」≠「清空」；
   // IPC caseUpdate 收 string、DB 列空串可存）；stepsJson 仅 steps 深不等
   // 才发——repo 以文本不等判清视觉基线，库内可能是带排版原文
   // （CreateCaseDialog 原样透传），恒发 compact 序列化会误清基线（含
   // 「改了又改回」假阳性）；tagsJson 维持恒发（"[]" 即清标签）
   async function handleSaveEdit() {
     if (draft === null || caseRow === null) return;
-    const incomplete = draft.steps
-      .map((step, index) => ({ index, reason: stepIncompleteReason(step) }))
-      .find((x) => x.reason !== null);
-    if (incomplete !== undefined) {
+    const incomplete = firstIncompleteStep(draft.steps);
+    if (incomplete !== null) {
       toast.error(
         t("uitest:editor.incomplete", {
           index: incomplete.index + 1,

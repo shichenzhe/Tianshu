@@ -36,10 +36,10 @@
 | 面 | 结果 |
 |---|---|
 | packages 477 例 | ✅ 全绿 |
-| desktop vitest | ✅ 6318 过 + 7 环境红（4 文件：binary-resolver×2/file-tools×3/e2e-crypto/run-session-view——**基线对照实锤非本批引入**：checkout ec5f623c 无我改动跑同样红，worktree 环境差异；主树 12-05 AR 收官全绿） |
+| desktop vitest | ✅ 6323 过 + 7 环境红（4 文件：binary-resolver×2/file-tools×3/e2e-crypto/run-session-view——**非本批引入双证据**：①基线对照——checkout ec5f623c 无我任何改动跑同样 7 红；②主树合并后同样 7 红（非 worktree 差异）。属 AR 批已归因的「残 4 flaky 文件」族在当前机器态的既有红（OpenSSL 低阶点行为/unzip/symlink/组件时序），主树行动项） |
 | server jest | ✅ 149/1557 全绿（每刀+终态） |
 | server lint | ✅ 0 错（P1-1 清偿） |
-| e2e:server | ①-⑤ 段全 PASS（含 chat 双链路/团队鉴权/用例库/vault）；⑥ server Playwright 批超时——worktree 缺浏览器二进制（与 desktop binary-resolver 环境红同族），主树终验裁决 |
+| e2e:server | ①-⑤ 段全 PASS（chat 双链路/团队鉴权/用例库/vault 明文不落盘）；⑥ server Playwright 批超时——**主树同样超时**（非 worktree 差异），与 desktop binary-resolver 红同族：本机 chromium/OpenSSL 环境态既有问题，登记主树行动项（非本批引入，基线对照成立） |
 | drift | 本批不动双份文件，check:drift 不受影响 |
 
 ## 偏差与裁定实录

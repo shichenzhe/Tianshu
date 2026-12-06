@@ -1,10 +1,8 @@
-# 枢 · shu-nestjs-starter
+# 天枢无头服务端（tianshu-server）
 
-> 枢者，门轴也——门之开合，皆系于枢。一切服务端应用，由此开启。
+天枢 monorepo 三端之一：**NestJS 无头被控端**——桌面端主机页（单 UI 多主机）经控制协议遥控本服务执行 chat/graph；亦可独立部署（Docker/compose）。三端角色与术语见根 [docs/architecture/glossary.md](../../docs/architecture/glossary.md)，新人上手见 [docs/onboarding.md](../../docs/onboarding.md)。
 
-开箱即用的 **NestJS + Fastify + Prisma** 服务端脚手架：登录认证、统一响应、
-接口文档、监控指标、操作日志，一个模板全都有。与桌面端模板
-[shu-electron-starter](../shu-electron-starter) 同源同规范，组成"枢"双件套。
+脚手架出身 `shu-nestjs-starter`（commons 分层沿用模板，模板占位符机制见本仓 CLAUDE.md「脚手架专有」节）；双仓时期溯源见文末「移植来源（mirror）」。
 
 ## 特性
 
@@ -14,7 +12,6 @@
 - **管理端点**：actuator 风格 `/actuator/health`（磁盘/内存检查）、`/actuator/prometheus`（Prometheus 抓取用，text/plain）与 `/actuator/metrics`（JSON 包裹的指标查看）
 - **通用查询**：query-filter 声明式列表过滤（分页/关键字/字段过滤）
 - **数据库**：Prisma + SQLite 默认（零依赖启动），附 PostgreSQL 切换支持
-- **操作日志**：拦截器框架就绪（用户/IP/耗时/状态），源工程以开关方式禁用，按需开启
 - **日志**：Winston 按日轮转，trace_id 关联请求
 - **部署**：多阶段 Dockerfile、gzip 压缩
 
@@ -23,36 +20,21 @@
 NestJS 11 · Fastify 5 · TypeScript · Prisma + SQLite/PostgreSQL ·
 class-validator · passport-jwt · Swagger · Winston · prom-client · Jest
 
-## 快速开始
+## 快速开始（monorepo 内）
 
 ```bash
-# 1. 用本模板创建仓库（GitHub "Use this template" 或）
-npx degit <your-fork>/shu-nestjs-starter my-service
-cd my-service
-
-# 2. 安装依赖（package.json name 为占位符时的警告无害）
-npm install
-
-# 3. 初始化（应用名 / JWT 密钥 / 作者 / 仓库地址，可重复运行；
-#    JWT 密钥自动生成并写入 .env——不入库）
-npm run init
-
-# 4. 建库并写入初始 admin 账号（admin / 123456）
-npm run prisma:reset
-
-# 5. 启动开发
-npm run start:dev
+# 仓库根执行（-w 作用于本 workspace）
+npm install                                  # 根 postinstall 装齐三端依赖
+npm run start:dev -w apps/tianshu-server     # NestJS watch 开发启动
 ```
 
 启动后：
 
 - Swagger 文档：http://localhost:3000/api-docs
 - 健康检查：http://localhost:3000/actuator/health
-- Prometheus 抓取端点（text/plain）：http://localhost:3000/actuator/prometheus
-- 指标查看（JSON 包裹 prometheus 文本）：http://localhost:3000/actuator/metrics
-- 登录：`POST /auth/login`（`{"username":"admin","password":"123456"}`）
+- 登录：`POST /auth/login`（seed 初始账号 admin / 123456——`npm run prisma:reset -w apps/tianshu-server` 重建）
 
-**添加你的第一个业务模块** → [docs/guide.md](docs/guide.md)
+**添加业务模块七步** → [docs/guide.md](docs/guide.md)（本仓 docs/ 下另有 server 侧版本）
 
 ## 天枢控制端协议与 E2E 冒烟
 

@@ -405,10 +405,13 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
       // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
       // 原因文案不触凭据明文——解封面已隔离）——照桌面 replayCase catch 面
       if (runId !== undefined) {
+        // stepTotal 用 steps.length（P2-6 口径收口）：与已落库 N 行步骤结果
+        // 一致（persistOutcomes 中途失败时已落行数 ≤ steps.length），桌面
+        // replayCase 同路径同口径——0 会与步骤快照行数矛盾
         await this.repo
           .finishRun(runId, {
             status: 'error',
-            stepTotal: 0,
+            stepTotal: steps.length,
             stepPassed: 0,
             stepFailed: 0,
             errorText: `重放中断: ${describeCause(cause)}`,
@@ -418,7 +421,7 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
         // 原因上抛前——非抛出设计不会替换原始 cause）
         await this.notifyFinished(req, runId, kase.name, {
           status: 'error',
-          stepTotal: 0,
+          stepTotal: steps.length,
           stepPassed: 0,
           stepFailed: 0,
         });

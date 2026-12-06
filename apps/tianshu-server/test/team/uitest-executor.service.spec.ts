@@ -1094,7 +1094,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(row.status).toBe('passed');
   });
 
-  it('捕获路径挂点（R108 挂点二）：执行中断 error 收口后同发布（status=error 计数 0/0/0，finishRun 后）', async () => {
+  it('捕获路径挂点（R108 挂点二）：执行中断 error 收口后同发布（status=error 计数 4/0/0，finishRun 后）', async () => {
     const caseId = await insertCase();
     service = buildService();
     // 首次 finishRun 抛错（模拟收口面中断）→ catch 路径二次收口 error +
@@ -1122,7 +1122,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       centralCaseId: caseId,
       caseName: '团队用例',
       status: 'error',
-      stepTotal: 0,
+      stepTotal: 4,
       stepPassed: 0,
       stepFailed: 0,
       triggerType: 'manual',
@@ -1141,6 +1141,33 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       status: 'error',
       errorText: '重放中断: 收口面中断',
     });
+  });
+
+  it('中断收口 stepTotal 口径（P2-6）：catch 路径 finishRun 落 steps.length 非零（与已解析步骤数一致）', async () => {
+    const caseId = await insertCase();
+    service = buildService();
+    // 照既有中断用例形态：首次 finishRun 抛错 → catch 路径二次收口——
+    // stepTotal 必须是 steps.length（happyStepsJson 四步）非 0，与桌面
+    // replayCase 同路径口径一致
+    const origFinish = repo.finishRun.bind(repo) as typeof repo.finishRun;
+    let finishCalls = 0;
+    jest.spyOn(repo, 'finishRun').mockImplementation(async (id, result) => {
+      finishCalls += 1;
+      if (finishCalls === 1) throw new Error('收口面中断');
+      return origFinish(id, result);
+    });
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/收口面中断/);
+    const row = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    expect(row.stepTotal).toBe(4);
+    expect(firstPublishedPayload().stepTotal).toBe(4);
   });
 
   it('failStaleRunning 零 publish（Review Focus 3）：重启扫行不发布（R108 运维事件非测试信号）', async () => {

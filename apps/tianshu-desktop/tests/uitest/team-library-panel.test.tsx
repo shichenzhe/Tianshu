@@ -16,6 +16,11 @@
  *   UitestApi.casePullFromTeam {centralCaseId, connId, workspaceId}
  *   （workspaceId=workspaces 首个，CaseListView 同款）；created 分流两
  *   成功文案（幂等=刷新不承诺新建），失败走 team.actionFailed
+ * - 编辑器换装 StepsEditor（第三批 Task 2，spec §2）：内核=StepsEditor
+ *   表单⇄JSON 双模式（语义对齐 CaseDetailView——合法文本即时上抛/非法
+ *   文本不上抛切回阻断）；保存前置完整度门（firstIncompleteStep 单源）
+ *   + patch { stepsJson: serializeSteps(草稿) } 形状不变；软锁/乐观锁/
+ *   occupant 外壳零改动（既有例全绿即证）
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -436,6 +441,117 @@ describe("TeamLibraryPanel 详情与编辑", () => {
     ]);
     renderPanel();
     expect(await screen.findByText(COPY.editingBadge)).toBeTruthy();
+  });
+});
+
+describe("TeamLibraryPanel 编辑器换装 StepsEditor（第三批 Task 2，spec §2）", () => {
+  /** 进编辑态共用前置：开详情 → 点「编辑步骤」→ StepsEditor 挂载 */
+  async function enterEditMode() {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("steps-editor");
+  }
+
+  it("换装渲染：表单模式默认挂卡片列表 + 双模式切换在场；编辑面外壳 testid 保持", async () => {
+    await enterEditMode();
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
+    // 结构化卡片承载解析后的步骤（DEFAULT_DETAIL 单 goto 步）
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "表单模式" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "JSON 模式" })).toBeTruthy();
+  });
+
+  it("表单模式改步骤 → 保存 patch stepsJson=序列化草稿（形状不变）+ 成功退出编辑", async () => {
+    await enterEditMode();
+    fireEvent.click(screen.getByTestId("step-card-toggle"));
+    fireEvent.change(screen.getByLabelText("目标地址"), {
+      target: { value: "/home" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+        {
+          id: "cc-1",
+          expectedVersion: 3,
+          patch: { stepsJson: '[{"kind":"goto","url":"/home"}]' },
+        },
+        "c1",
+      ),
+    );
+    expect(toast.success).toHaveBeenCalledWith("团队用例已保存");
+    // 保存成功退出编辑：编辑器卸载、只读时间线回归
+    await waitFor(() =>
+      expect(screen.queryByTestId("team-case-editor")).toBeNull(),
+    );
+    expect(screen.getByTestId("step-row")).toBeTruthy();
+  });
+
+  it("JSON 模式合法编辑 → 保存落新内容（合法文本即时上抛，语义对齐本地面）", async () => {
+    await enterEditMode();
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    // 进入 JSON 态回填当前草稿序列化文本
+    expect(textarea.value).toBe('[{"kind":"goto","url":"/login"}]');
+    fireEvent.change(textarea, {
+      target: { value: '[{"kind":"goto","url":"/json"}]' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+        {
+          id: "cc-1",
+          expectedVersion: 3,
+          patch: { stepsJson: '[{"kind":"goto","url":"/json"}]' },
+        },
+        "c1",
+      ),
+    );
+  });
+
+  it("JSON 模式非法文本：切回表单 toast 阻断；保存落最近合法值（非法文本不落库）", async () => {
+    await enterEditMode();
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: "[{bad" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "表单模式" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "JSON 有误，修正后再切回表单模式",
+      ),
+    );
+    // 仍滞留 JSON 模式（切回被阻断，卡片不回）
+    expect(screen.getByTestId("steps-json")).toBeTruthy();
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+    // 保存：非法文本不上抛——落库的是最近合法草稿（StepsEditor 终审 #3 语义）
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+        {
+          id: "cc-1",
+          expectedVersion: 3,
+          patch: { stepsJson: '[{"kind":"goto","url":"/login"}]' },
+        },
+        "c1",
+      ),
+    );
+  });
+
+  it("完整度门：不完整步保存 → toast 拦截且不调 update（CaseDetailView 同款闸）", async () => {
+    await enterEditMode();
+    fireEvent.click(screen.getByTestId("step-card-toggle"));
+    fireEvent.change(screen.getByLabelText("目标地址"), {
+      target: { value: "" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("第 1 步不完整：缺少目标地址"),
+    );
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+    // 编辑态保持（拦截不退出）
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
   });
 });
 

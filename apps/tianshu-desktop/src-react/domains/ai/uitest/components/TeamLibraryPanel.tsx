@@ -12,12 +12,13 @@
  *   终审 I1：调 uitest:casePullFromTeam 编排通道，workspaceId=workspaces
  *   首个；幂等双用途——本地无该 centralId 行新建缓存行 / 有则刷新五字段，
  *   created 分流两文案）
- * - 详情=复用既有展示件（StepTimeline 只读时间线 + parseStepsError 校验
- *   + Textarea 编辑，CaseDetailView 同款 primitives）对中心行 CRUD：保存走
- *   update {id, expectedVersion: 当前 version}，409（CaseVersionConflictError）
- *   → toast「已被 <lastModifiedBy> 更新为 v<version>」+ 失效详情刷新重试
- *   （乐观锁 R63/R71）；版本历史=列表+回滚按钮（带当前 version 作
- *   expectedVersion，R66/R71）
+ * - 详情=复用既有展示件（StepTimeline 只读时间线；编辑器第三批 Task 2
+ *   换装 StepsEditor 表单⇄JSON 双模式——CaseDetailView 同款内核组件，
+ *   保存 patch { stepsJson: serializeSteps(草稿) } 形状不变）对中心行
+ *   CRUD：保存走 update {id, expectedVersion: 当前 version}，409
+ *   （CaseVersionConflictError）→ toast「已被 <lastModifiedBy> 更新为
+ *   v<version>」+ 失效详情刷新重试（乐观锁 R63/R71）；版本历史=列表+
+ *   回滚按钮（带当前 version 作 expectedVersion，R66/R71）
  * - 软锁生命周期：进编辑面 lease acquire → 心跳（45s≤60s，租约 TTL 90s）
  *   → 卸载 release（退出编辑/换详情/面板卸载）；lease 返回他人 occupant →
  *   「<显示名> 正在编辑」徽标，非排他不阻断
@@ -37,6 +38,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import {
   ArrowLeft,
   Bell,
@@ -54,7 +56,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
 import {
   Select,
   SelectContent,
@@ -76,8 +77,10 @@ import CaseLibraryApi, {
   type CentralCaseSummary,
   CaseVersionConflictError,
 } from "../api/case-library.api";
-import { countSteps, parseStepsError } from "../lib/display";
+import { countSteps, parseStepsOrEmpty } from "../lib/display";
 import StepTimeline from "./StepTimeline";
+import StepsEditor from "./editor/steps-editor";
+import { firstIncompleteStep } from "./editor/step-forms";
 import TeamRunPanel from "./TeamRunPanel";
 import TeamVaultPanel from "./TeamVaultPanel";
 
@@ -349,10 +352,16 @@ function CentralCaseRow({
   );
 }
 
-/** 步骤编辑器（CaseDetailView 同款 primitives：Textarea + parseStepsError
- *  即时校验；保存走 update 带当前 version 作 expectedVersion）。软锁生命
- *  周期挂本组件：进面 acquire（他人占用 → occupant 徽标，非排他不阻断）
- *  → 心跳续租 → 卸载 release */
+/** 步骤编辑器（第三批 Task 2 换装，spec §2）：内核=StepsEditor 表单⇄JSON
+ *  双模式（双模式同步/切换校验/undo 栈单份在 StepsEditor 组件内，语义
+ *  对齐 CaseDetailView——本面零复制）；草稿源=detail.stepsJson 解析出的
+ *  steps（保存时 serializeSteps 回写，patch { stepsJson } 形状不变），
+ *  保存前置完整度门（firstIncompleteStep 单源，本地面同款 toast 拦截）。
+ *  软锁生命周期挂本组件：进面 acquire（他人占用 → occupant 徽标，非排他
+ *  不阻断）→ 心跳续租 → 卸载 release。录制相关 props（onToggleRecord/
+ *  onPickAssert/recording）团队版不传（可选 props，无编排态）；草稿随
+ *  组件卸载重置（换页/退出编辑全新挂载），冲突刷新 detail 不重置——
+ *  保持用户编辑以新 expectedVersion 重试（与旧 Textarea 草稿同语义） */
 function CentralCaseEditor({
   connId,
   detail,
@@ -367,7 +376,10 @@ function CentralCaseEditor({
   onCancel: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
-  const [draft, setDraft] = useState(detail.stepsJson);
+  // 结构化草稿（惰性初始化：detail 引用刷新不重置草稿——冲突重试保持）
+  const [draftSteps, setDraftSteps] = useState<UitestStep[]>(() =>
+    parseStepsOrEmpty(detail.stepsJson),
+  );
   const [saving, setSaving] = useState(false);
   const [occupant, setOccupant] = useState<{
     displayName: string;
@@ -392,14 +404,24 @@ function CentralCaseEditor({
   }, [detail.id, connId]);
 
   async function handleSave() {
-    if (parseStepsError(draft) !== null) return;
+    // 完整度门（firstIncompleteStep 单源——CaseDetailView 保存闸共用）
+    const incomplete = firstIncompleteStep(draftSteps);
+    if (incomplete !== null) {
+      toast.error(
+        t("uitest:editor.incomplete", {
+          index: incomplete.index + 1,
+          reason: t(`uitest:editor.${incomplete.reason}`),
+        }),
+      );
+      return;
+    }
     setSaving(true);
     try {
       await CaseLibraryApi.update(
         {
           id: detail.id,
           expectedVersion: detail.version,
-          patch: { stepsJson: draft },
+          patch: { stepsJson: serializeSteps(draftSteps) },
         },
         connId,
       );
@@ -422,7 +444,6 @@ function CentralCaseEditor({
     }
   }
 
-  const draftErr = parseStepsError(draft);
   return (
     <div data-testid="team-case-editor" className="space-y-2">
       {occupant !== null && (
@@ -434,26 +455,14 @@ function CentralCaseEditor({
           {t("uitest:team.editingBadge", { name: occupant.displayName })}
         </Badge>
       )}
-      <Textarea
-        value={draft}
-        aria-label={t("uitest:detail.editSteps")}
-        className="min-h-64 font-mono text-xs"
-        onChange={(e) => setDraft(e.target.value)}
-      />
-      {draftErr !== null && (
-        <p className="text-sm text-destructive">
-          {t("uitest:create.stepsInvalid", { message: draftErr })}
-        </p>
-      )}
+      {/* JSON 模式非法文本不上抛（父层持最近合法草稿，StepsEditor 终审
+          #3 语义）——保存禁用条件仅 saving，双模式保存语义与本地面一致 */}
+      <StepsEditor steps={draftSteps} onChange={setDraftSteps} />
       <div className="flex justify-end gap-2">
         <Button variant="ghost" size="sm" onClick={onCancel}>
           {t("common:cancel")}
         </Button>
-        <Button
-          size="sm"
-          disabled={draftErr !== null || saving}
-          onClick={() => void handleSave()}
-        >
+        <Button size="sm" disabled={saving} onClick={() => void handleSave()}>
           {saving ? (
             <Loader2 className="h-4 w-4 animate-spin" />
           ) : (

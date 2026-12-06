@@ -73,6 +73,7 @@ const { runMigrations } =
   await import("../../electron/infrastructure/migrations/runner");
 const { MIGRATIONS } =
   await import("../../electron/infrastructure/migrations/registry");
+import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "../../electron/infrastructure/migrations/constants";
 import type { Migration } from "../../electron/infrastructure/migrations/registry";
 
 const FINAL = MIGRATIONS[MIGRATIONS.length - 1]!.version;
@@ -225,7 +226,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         name: string;
       }>
     ).map((i) => i.name);
-    expect(indexes).toContain("testCase_userId_workspaceId_centralId_key");
+    expect(indexes).toContain(TESTCASE_CENTRAL_UNIQUE_INDEX);
     // 同键重复插入炸（upsertCentralCache 的 P2002 防线地基）
     expect(() =>
       insert.run(3, 7, "dup", "2026-12-06 00:00:00", "ct-9"),

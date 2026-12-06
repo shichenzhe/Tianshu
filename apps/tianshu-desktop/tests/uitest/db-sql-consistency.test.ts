@@ -18,6 +18,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "../../electron/infrastructure/migrations/constants";
 
 const schemaText = readFileSync(
   path.resolve(__dirname, "../../prisma/schema.prisma"),
@@ -407,21 +408,31 @@ describe("prisma schema ↔ v7 upgrade-table.sql llmCalibration 建表（校准�
 
 describe("prisma schema ↔ v18 代码步骤 testCase 中心缓存并发防重唯一索引（uitest P2 清账批 P2-2）", () => {
   it("@@unique([userId, workspaceId, centralId]) ↔ steps.ts ensureTestCaseCentralUniqueIndex 的 CREATE UNIQUE INDEX（prisma 默认名 <table>_<列>_key；三列含 workspaceId——评审 I1 查径三键 + I2 跨 workspace 副本合法）", () => {
-    expect(schemaUniqueColumns("testCase")).toEqual([
-      ["userId", "workspaceId", "centralId"],
-    ]);
+    const uniqueCols = schemaUniqueColumns("testCase");
+    expect(uniqueCols).toEqual([["userId", "workspaceId", "centralId"]]);
+    // 索引名单源互钉（第三批 Task 3 补排）：常量值 = prisma @@unique 默认
+    // 名推导（<table>_<列串>_key）——schema 改列则此处红，常量改名则
+    // migration-runner/steps.ts 联动红
+    expect(TESTCASE_CENTRAL_UNIQUE_INDEX).toBe(
+      `testCase_${uniqueCols[0]!.join("_")}_key`,
+    );
     expect(
       stepsText.includes(
-        "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key ON testCase (userId, workspaceId, centralId)",
+        `CREATE UNIQUE INDEX IF NOT EXISTS \${TESTCASE_CENTRAL_UNIQUE_INDEX} ON testCase (userId, workspaceId, centralId)`,
       ),
       "steps.ts v18 缺唯一索引 DDL（与 schema @@unique 漂移）",
     ).toBe(true);
+    // 单源互钉：steps.ts 三处引常量（import + 在场检查 + DDL）——任一
+    // 退回字面量即此处红
+    expect(stepsText.match(/TESTCASE_CENTRAL_UNIQUE_INDEX/g)?.length ?? 0).toBe(
+      3,
+    );
   });
 
   it("建索引前清重先于索引（ensureRunSessionColumns 先例——存量竞态双行会让 CREATE UNIQUE INDEX 直接炸）", () => {
     const deletePos = stepsText.indexOf("DELETE FROM testCase");
     const indexPos = stepsText.indexOf(
-      "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key",
+      "CREATE UNIQUE INDEX IF NOT EXISTS ${TESTCASE_CENTRAL_UNIQUE_INDEX}",
     );
     expect(deletePos).toBeGreaterThan(-1);
     expect(indexPos).toBeGreaterThan(deletePos);

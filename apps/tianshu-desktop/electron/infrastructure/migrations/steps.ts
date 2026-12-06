@@ -7,6 +7,7 @@
 // 裁剪）不属迁移，留在 prisma-client.ts 的 pruneExpiredEventStats。
 import prisma from "../../commons/prisma-client";
 import { backfillRunSessionOwners } from "../../domains/ai/automation/run-session-owner";
+import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "./constants";
 
 /**
  * 产物表建表（H7a）：启动幂等补建（与事件表索引同理，不走 v1 快照避免
@@ -429,11 +430,7 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
   const indexes = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
     "SELECT name FROM pragma_index_list('testCase')",
   );
-  if (
-    indexes.some(
-      (idx) => idx.name === "testCase_userId_workspaceId_centralId_key",
-    )
-  ) {
+  if (indexes.some((idx) => idx.name === TESTCASE_CENTRAL_UNIQUE_INDEX)) {
     return;
   }
   // 清重子行悬挂引用收口（第三批 Task 3 补排，先于清重本刀——被删集
@@ -492,6 +489,6 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
       )
   `);
   await prisma.$executeRawUnsafe(
-    "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key ON testCase (userId, workspaceId, centralId)",
+    `CREATE UNIQUE INDEX IF NOT EXISTS ${TESTCASE_CENTRAL_UNIQUE_INDEX} ON testCase (userId, workspaceId, centralId)`,
   );
 }

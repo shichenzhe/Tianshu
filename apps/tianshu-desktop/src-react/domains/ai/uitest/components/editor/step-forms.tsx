@@ -316,7 +316,15 @@ function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   );
 }
 
-function ActForm({ step, onChange }: { step: ActStep; onChange: StepSink }) {
+function ActForm({
+  step,
+  onChange,
+  onPick,
+}: {
+  step: ActStep;
+  onChange: StepSink;
+  onPick?: (hintIndex: number) => void;
+}) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
   return (
@@ -362,6 +370,7 @@ function ActForm({ step, onChange }: { step: ActStep; onChange: StepSink }) {
       <LocatorChainEditor
         chain={step.locators}
         onChange={(locators) => onChange({ ...step, locators })}
+        {...(onPick !== undefined ? { onPick } : {})}
       />
       <AdvancedRow>
         <TimeoutField
@@ -378,9 +387,11 @@ function ActForm({ step, onChange }: { step: ActStep; onChange: StepSink }) {
 function ExtractForm({
   step,
   onChange,
+  onPick,
 }: {
   step: ExtractStep;
   onChange: StepSink;
+  onPick?: (hintIndex: number) => void;
 }) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
@@ -409,6 +420,7 @@ function ExtractForm({
       <LocatorChainEditor
         chain={step.locators ?? []}
         onChange={(locators) => onChange({ ...step, locators })}
+        {...(onPick !== undefined ? { onPick } : {})}
       />
     </>
   );
@@ -417,9 +429,11 @@ function ExtractForm({
 function ExpectForm({
   step,
   onChange,
+  onPick,
 }: {
   step: ExpectStep;
   onChange: StepSink;
+  onPick?: (hintIndex: number) => void;
 }) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
@@ -477,6 +491,7 @@ function ExpectForm({
         <LocatorChainEditor
           chain={step.locators ?? []}
           onChange={(locators) => onChange({ ...step, locators })}
+          {...(onPick !== undefined ? { onPick } : {})}
         />
       )}
       <AdvancedRow>
@@ -503,7 +518,15 @@ function ExpectForm({
   );
 }
 
-function WaitForm({ step, onChange }: { step: WaitStep; onChange: StepSink }) {
+function WaitForm({
+  step,
+  onChange,
+  onPick,
+}: {
+  step: WaitStep;
+  onChange: StepSink;
+  onPick?: (hintIndex: number) => void;
+}) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
   return (
@@ -568,6 +591,7 @@ function WaitForm({ step, onChange }: { step: WaitStep; onChange: StepSink }) {
         <LocatorChainEditor
           chain={step.locators ?? []}
           onChange={(locators) => onChange({ ...step, locators })}
+          {...(onPick !== undefined ? { onPick } : {})}
         />
       )}
       <AdvancedRow>
@@ -614,33 +638,65 @@ function ScreenshotForm({
 function StepFormBody({
   step,
   onChange,
+  onPick,
 }: {
   step: UitestStep;
   onChange: StepSink;
+  onPick?: (hintIndex: number) => void;
 }) {
   switch (step.kind) {
     case "goto":
       return <GotoForm step={step} onChange={onChange} />;
     case "act":
-      return <ActForm step={step} onChange={onChange} />;
+      return (
+        <ActForm
+          step={step}
+          onChange={onChange}
+          {...(onPick !== undefined ? { onPick } : {})}
+        />
+      );
     case "extract":
-      return <ExtractForm step={step} onChange={onChange} />;
+      return (
+        <ExtractForm
+          step={step}
+          onChange={onChange}
+          {...(onPick !== undefined ? { onPick } : {})}
+        />
+      );
     case "expect":
-      return <ExpectForm step={step} onChange={onChange} />;
+      return (
+        <ExpectForm
+          step={step}
+          onChange={onChange}
+          {...(onPick !== undefined ? { onPick } : {})}
+        />
+      );
     case "wait":
-      return <WaitForm step={step} onChange={onChange} />;
+      return (
+        <WaitForm
+          step={step}
+          onChange={onChange}
+          {...(onPick !== undefined ? { onPick } : {})}
+        />
+      );
     case "screenshot":
       return <ScreenshotForm step={step} onChange={onChange} />;
   }
 }
 
+/** 定位链行「选取元素」上提签名（hintIndex；第二批 Task 5 经
+ *  LocatorChainEditor 透传） */
+export type PickHintHandler = (hintIndex: number) => void;
+
 export interface StepFormProps {
   step: UitestStep;
   onChange: (next: UitestStep) => void;
+  /** 定位链行「选取元素」（仅含定位链的 kind 透传；未传不渲染按钮） */
+  onPick?: PickHintHandler;
 }
 
 /** 六 kind 结构化表单（受控：输入变更即 onChange 整步新对象） */
-export function StepForm({ step, onChange }: StepFormProps) {
+export function StepForm({ step, onChange, onPick }: StepFormProps) {
   const { t } = useTranslation(["uitest"]);
   const Icon = KIND_ICON[step.kind];
   return (
@@ -649,7 +705,11 @@ export function StepForm({ step, onChange }: StepFormProps) {
         <Icon className="h-3.5 w-3.5" />
         {t(kindLabelKey(step.kind))}
       </p>
-      <StepFormBody step={step} onChange={onChange} />
+      <StepFormBody
+        step={step}
+        onChange={onChange}
+        {...(onPick !== undefined ? { onPick } : {})}
+      />
     </div>
   );
 }

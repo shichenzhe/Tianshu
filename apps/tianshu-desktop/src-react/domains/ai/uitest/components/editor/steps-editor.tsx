@@ -9,15 +9,24 @@
  *   （否则每次编辑后 undo 栈即被清空）；JSON.stringify 等值足够（200 步
  *   上限、编辑事件低频，开销可忽略）；
  * - 工具条：+添加步骤（DropdownMenu 六 kind：KIND_ICON 图标 + kind 文案；
- *   插入位 = 最近展开卡之后 / 末尾）/撤销/重做/表单⇄JSON 切换——JSON
- *   模式 = Textarea + parseStepsError 实时校验，内部编辑不进 history 栈，
- *   合法文本即时 onChange 上抛父层（终审 #3：父层保存按钮两态可用，
- *   不上抛则 JSON 态保存落库旧 steps + 假成功），切回表单解析成功才
- *   commit，非法则 toast 阻断；JSON 态撤销/重做按钮 disabled（终审
- *   #4：history 回退与 jsonText 脱同步会静默逆转）；
+ *   插入位 = 最近展开卡之后 / 末尾）/录制启停（第二批 Task 5：编辑器不
+ *   自持录制态——recording/onToggleRecord 由 CaseDetailView 编排注入，
+ *   CircleDot/Square 图标 + 文案切换）/「添加断言」下拉三项（onPickAssert
+ *   分派，spec R17）/撤销/重做/表单⇄JSON 切换——JSON 模式 = Textarea +
+ *   parseStepsError 实时校验，内部编辑不进 history 栈，合法文本即时
+ *   onChange 上抛父层（终审 #3：父层保存按钮两态可用，不上抛则 JSON
+ *   态保存落库旧 steps + 假成功），切回表单解析成功才 commit，非法则
+ *   toast 阻断；JSON 态撤销/重做按钮 disabled（终审 #4：history 回退与
+ *   jsonText 脱同步会静默逆转）；JSON 态外部 steps 变化（录制 recordStep
+ *   追加等）自行同步 jsonText 显示、不自动切模式（R22 最终裁定：去
+ *   toast，同步文本即达意）——深等守卫复用：jsonText 派生基准与回流
+ *   steps 等值（用户排版）不重置；
  * - 卡片：折叠摘要（序号 + kind 图标/文案 + stepSummaryText + 不完整
  *   原因尾缀）/点击卡片头展开折叠（selected = 最近展开/插入的卡，兼作
- *   插入锚点）/展开态内嵌 StepForm 分派表单/上移/下移/复制/删除；
+ *   插入锚点；变化经 onSelectedChange 上报——父层 CaseDetailView 持
+ *   selectedRef 供录制步骤插入位 R20，挂载即报 null 清父层重进编辑的
+ *   陈旧值）/展开态内嵌 StepForm 分派表单（onPick 经其透传定位链行
+ *   「选取元素」）/上移/下移/复制/删除；
  * - 原生 DnD：手柄 draggable，dragStart 记 index 到 ref（读取侧不依赖
  *   dataTransfer——jsdom/浏览器兼容；setData 仅为 Firefox 能启动拖拽），
  *   卡体 onDragOver preventDefault 允许落点、onDrop 经 arrayMove 提交；
@@ -29,10 +38,13 @@ import { toast } from "sonner";
 import {
   ChevronDown,
   ChevronUp,
+  CircleCheck,
+  CircleDot,
   Copy,
   GripVertical,
   Plus,
   Redo2,
+  Square,
   Trash2,
   Undo2,
 } from "lucide-react";
@@ -59,7 +71,13 @@ import {
   redoHistory,
   undoHistory,
 } from "../../lib/editor-history";
-import { makeDefaultStep, stepIncompleteReason, StepForm } from "./step-forms";
+import {
+  makeDefaultStep,
+  stepIncompleteReason,
+  StepForm,
+  type PickHintHandler,
+} from "./step-forms";
+import type { AssertPickKind } from "../../api/uitest.api";
 
 /** 步骤 kind 全集（+添加菜单项序，与 schema 判别联合一致） */
 const STEP_KINDS: UitestStep["kind"][] = [
@@ -71,18 +89,49 @@ const STEP_KINDS: UitestStep["kind"][] = [
   "screenshot",
 ];
 
+/** 「添加断言」下拉三项（值面 = pickStart 断言 kind，spec R17） */
+const ASSERT_KINDS: AssertPickKind[] = [
+  "assertVisible",
+  "assertText",
+  "assertValue",
+];
+
 export interface StepsEditorProps {
   steps: UitestStep[];
   onChange: (next: UitestStep[]) => void;
+  /** 录制中态（第二批 Task 5）：编辑器不自持——CaseDetailView 由
+   *  uitest:recordStatus 事件驱动后注入（false 缺省） */
+  recording?: boolean;
+  /** 录制启停按钮回调（录制 → recordStart；停止录制 → recordStop） */
+  onToggleRecord?: () => void;
+  /** 「添加断言」下拉分派（三定向断言拾取） */
+  onPickAssert?: (kind: AssertPickKind) => void;
+  /** 选中卡上报（插入位依据 R20：selected 非 null 录制步骤插 selected+1
+   *  否则尾——父层存 ref；挂载即报 null 清重进编辑的陈旧值） */
+  onSelectedChange?: (index: number | null) => void;
+  /** 定位链行「选取元素」上提（hintIndex；经展开卡 StepForm 透传） */
+  onPick?: PickHintHandler;
 }
 
-export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
+export default function StepsEditor({
+  steps,
+  onChange,
+  recording = false,
+  onToggleRecord,
+  onPickAssert,
+  onSelectedChange,
+  onPick,
+}: StepsEditorProps) {
   const { t } = useTranslation(["uitest"]);
   const [history, setHistory] = useState(() => createHistory(steps));
   // 最近展开/插入的卡（插入锚点；null = 全折叠，插入落末尾）
   const [selected, setSelected] = useState<number | null>(null);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [jsonText, setJsonText] = useState("");
+  // jsonText 派生基准（R22 JSON 同步深等守卫）：最近一次序列化进文本域
+  // 或用户合法编辑解析出的 steps；用户非法中间态文本置 null（外部权威
+  // 变化到达时以新 steps 重写显示）
+  const jsonReflectedRef = useRef<UitestStep[] | null>(null);
   // 外部 steps 引用变化（保存后父层刷新/草稿恢复）重置栈——深等守卫：
   // 与当前 present 等值的新引用（受控回流）原样保留不清栈。比较经
   // setHistory 函数式更新读最新态（deps 仅 [steps]——含 present 会在
@@ -94,6 +143,36 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
         : createHistory(steps),
     );
   }, [steps]);
+
+  // R22 最终裁定：JSON 模式下外部 steps 变化（录制 recordStep 追加）自行
+  // 同步 jsonText 显示、不自动切模式。深等守卫：与 jsonReflectedRef 等值
+  // 的新引用（用户合法编辑经 onChange 回流）不动文本（排版不抖）。deps
+  // 无 jsonText——用户输入不触发本 effect，非法中间态文本不被自身重置
+  useEffect(() => {
+    if (mode !== "json") return;
+    if (JSON.stringify(steps) === JSON.stringify(jsonReflectedRef.current)) {
+      return;
+    }
+    jsonReflectedRef.current = steps;
+    setJsonText(serializeSteps(steps));
+  }, [steps, mode]);
+
+  // 选中卡上报（R20 插入位）：挂载归零（父层重进编辑时 selectedRef 的
+  // 陈旧值清账——编辑器卸载重挂后内部 selected 恒 null）。仅挂载执行
+  // 一次（deps 空：onSelectedChange 为父层内联箭头时逐渲染新引用，入
+  // deps 会在每次渲染后误报 null 抹掉已上报的选中态；后续变化经
+  // applySelected 即时上报）
+  useEffect(() => {
+    onSelectedChange?.(null);
+  }, []);
+
+  const applySelected = useCallback(
+    (next: number | null) => {
+      setSelected(next);
+      onSelectedChange?.(next);
+    },
+    [onSelectedChange],
+  );
 
   const commit = useCallback(
     (next: UitestStep[]) => {
@@ -130,6 +209,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
   }
 
   function switchToJson() {
+    jsonReflectedRef.current = history.present;
     setJsonText(serializeSteps(history.present));
     setMode("json");
   }
@@ -144,7 +224,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
       makeDefaultStep(kind),
       ...history.present.slice(at),
     ]);
-    setSelected(at);
+    applySelected(at);
   }
 
   function updateAt(index: number, next: UitestStep) {
@@ -154,11 +234,9 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
   function removeAt(index: number) {
     commit(history.present.filter((_step, i) => i !== index));
     // 展开锚点随删除校正：删的是本卡收起，其后卡锚点前移
-    setSelected((cur) => {
-      if (cur === null || cur < index) return cur;
-      if (cur === index) return null;
-      return cur - 1;
-    });
+    if (selected === null || selected < index) applySelected(selected);
+    else if (selected === index) applySelected(null);
+    else applySelected(selected - 1);
   }
 
   function duplicateAt(index: number) {
@@ -186,7 +264,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
   const present = history.present;
   return (
     <div data-testid="steps-editor" className="space-y-2">
-      {/* 工具条：+添加 / 撤销 / 重做 / 表单⇄JSON 切换 */}
+      {/* 工具条：+添加 / 录制启停 / 添加断言 / 撤销 / 重做 / 表单⇄JSON 切换 */}
       <div className="flex flex-wrap items-center gap-2">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
@@ -210,6 +288,50 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
                 </DropdownMenuItem>
               );
             })}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        {/* 录制启停（第二批 Task 5，spec R15）：态由父层注入——点击仅上抛 */}
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          data-testid="record-toggle"
+          className={`hover:bg-primary-subtle hover:text-primary hover:border-primary/30 ${
+            recording ? "border-destructive/40 text-destructive" : ""
+          }`}
+          onClick={() => onToggleRecord?.()}
+        >
+          {recording ? (
+            <Square className="h-3.5 w-3.5" />
+          ) : (
+            <CircleDot className="h-3.5 w-3.5" />
+          )}
+          {recording
+            ? t("uitest:recorder.stopRecording")
+            : t("uitest:recorder.record")}
+        </Button>
+        {/* 添加断言（spec R17：断言工具栏在渲染层编辑器侧，三定向拾取） */}
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+            >
+              <CircleCheck className="h-3.5 w-3.5" />
+              {t("uitest:recorder.assertMenu")}
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent>
+            {ASSERT_KINDS.map((kind) => (
+              <DropdownMenuItem
+                key={kind}
+                onSelect={() => onPickAssert?.(kind)}
+              >
+                {t(`uitest:recorder.${kind}`)}
+              </DropdownMenuItem>
+            ))}
           </DropdownMenuContent>
         </DropdownMenu>
         <Button
@@ -265,11 +387,14 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
             onChange={(event) => {
               const text = event.target.value;
               setJsonText(text);
+              // 派生基准随合法文本更新（R22 同步深等守卫的回流面）；
+              // 非法中间态置 null——外部权威变化到达时重写显示
+              const parsed = parseStepsOrError(text);
+              jsonReflectedRef.current = parsed.steps;
               // 终审 #3：合法文本即时上抛父层——父层保存按钮两态可用，
               // 不上抛则 JSON 态直接保存落库旧 steps + 假成功；不入
               // history 栈（R4「JSON 编辑不进栈」保持），等值回流由外部
               // 重置深等守卫消化；非法文本不上抛（父层保持最近合法值）
-              const parsed = parseStepsOrError(text);
               if (parsed.steps !== null) onChange(parsed.steps);
             }}
           />
@@ -321,7 +446,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
                     type="button"
                     data-testid="step-card-toggle"
                     className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                    onClick={() => setSelected(expanded ? null : index)}
+                    onClick={() => applySelected(expanded ? null : index)}
                   >
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {index + 1}.
@@ -394,6 +519,7 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
                     <StepForm
                       step={step}
                       onChange={(next) => updateAt(index, next)}
+                      {...(onPick !== undefined ? { onPick } : {})}
                     />
                   </div>
                 )}

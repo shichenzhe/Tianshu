@@ -22,6 +22,12 @@
  *   run 详情单数键 + 运行历史复数键（followup T1 minor①）refetch——
  *   automation observe 完成面统一收口（幂等补充，与既有 handleReplay
  *   失效并存）；
+ * - 录制编排（第二批 Task 5）：recordStart/recordStop/pickStart IPC +
+ *   三事件消费（recordStep 经 insertStep 插入——selected 非 null 插
+ *   selected+1 否则尾，R20；recordStatus 三态驱动按钮态，failed 附
+ *   toast；pickResult locator 替换选中步骤指定 hint 行 / assert 三分支
+ *   渲染层组装 expect 草案 append）；无会话的拾取先开空白会话（R19）；
+ *   启动参数 startUrl 仅绝对 http(s)、credentialId 非 null 才传键；
  * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
  */
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,7 +44,11 @@ import {
   Play,
   Trash2,
 } from "lucide-react";
-import { serializeSteps } from "@tianshu/core/uitest/schema";
+import {
+  serializeSteps,
+  type LocatorChain,
+  type UitestStep,
+} from "@tianshu/core/uitest/schema";
 import IconTooltip from "@/components/common/icon-tooltip";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,6 +72,8 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
   CaseStaleConflictError,
+  type AssertPickKind,
+  type PickResult,
   type UitestCaseRow,
   type UitestRunRow,
 } from "../api/uitest.api";
@@ -90,6 +102,37 @@ function tagsToArray(tags: string): string[] {
     .split(",")
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+/** 拾取产物的断言步草案组装（第二批 Task 5 裁定 1：渲染层组装——host
+ *  传原始要素不组装 step）：三分支对应 expect 三 matcher；text/value 缺
+ *  省空串（schema 必键不缺省，完整度闸对空串可拦截）。default 收拢
+ *  assertVisible（locator 分支调用方已分拣——PickResult 非判别联合，
+ *  属性窄化不覆盖穷举） */
+function assertStepOf(result: PickResult): UitestStep {
+  switch (result.kind) {
+    case "assertText":
+      return {
+        kind: "expect",
+        matcher: "text",
+        locators: result.chain,
+        args: { text: result.text ?? "" },
+      };
+    case "assertValue":
+      return {
+        kind: "expect",
+        matcher: "value",
+        locators: result.chain,
+        args: { value: result.value ?? "" },
+      };
+    default:
+      return {
+        kind: "expect",
+        matcher: "visible",
+        locators: result.chain,
+        args: {},
+      };
+  }
 }
 
 /** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
@@ -275,6 +318,182 @@ export default function CaseDetailView() {
         };
   const draftState = useCaseDraft(caseId, savedDraft);
   const draft = draftState.draft;
+  const updateDraft = draftState.update;
+
+  // —— 录制编排（第二批 Task 5，spec R15/R17/R19/R20/R21/R22）——————————
+  // 编辑器不自持录制态：本视图持 recording（recordStatus 三态驱动）与
+  // 拾取/插入两个定位 ref，经 props 注入 StepsEditor
+  const [recording, setRecording] = useState(false);
+  // StepsEditor 选中卡（onSelectedChange 上报）：录制步骤插入位（R20——
+  // 非 null 插 selected+1 否则尾）与拾取回填的目标步骤定位
+  const selectedStepRef = useRef<number | null>(null);
+  // 拾取回填目标行（locator 拾取点击时的 hintIndex；assert 拾取不用）
+  const pickHintRef = useRef<number | null>(null);
+  // 事件回调闭包免重订阅的最新 draft（录制事件随时到达，订阅不随 draft
+  // 变化重建；ref 经 effect 同步——RunDetail targetRef 先例）
+  const draftRef = useRef(draft);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+
+  // 录制三事件消费（照 runStarted/runFinished 先例：载荷取 args[0]、
+  // 卸载 off）：recordStep → insertStep；recordStatus 三态 → recording
+  // 复位（failed 附带中止 toast）；pickResult → locator 替换选中步骤
+  // 指定 hint / assert 三分支组装 expect 草案 append
+  useEffect(() => {
+    const insertStep = (step: UitestStep) => {
+      const steps = draftRef.current?.steps;
+      if (steps === undefined) return; // 非编辑态忽略（录制会话照常，步骤丢弃）
+      const at =
+        selectedStepRef.current !== null
+          ? Math.min(selectedStepRef.current + 1, steps.length)
+          : steps.length;
+      updateDraft({
+        steps: [...steps.slice(0, at), step, ...steps.slice(at)],
+      });
+    };
+    const applyPickedLocator = (chain: LocatorChain) => {
+      const hintIndex = pickHintRef.current;
+      const stepIndex = selectedStepRef.current;
+      const steps = draftRef.current?.steps;
+      // 拾取进行中折叠了卡（selected → null）：无可回填目标，提示后丢弃
+      if (stepIndex === null) {
+        toast.error(t("uitest:recorder.pickNoStep"));
+        return;
+      }
+      if (
+        hintIndex === null ||
+        steps === undefined ||
+        steps[stepIndex] === undefined
+      ) {
+        return;
+      }
+      const step = steps[stepIndex];
+      // 仅含定位链的 kind 可回填（点击入口本身在定位链行内，此处防御
+      // 拾取期间步骤被改写/换类的边角）；chain splice 展开替换该 hint
+      const locators = "locators" in step ? step.locators : undefined;
+      if (
+        !Array.isArray(locators) ||
+        hintIndex < 0 ||
+        hintIndex >= locators.length
+      ) {
+        return;
+      }
+      const nextLocators = [
+        ...locators.slice(0, hintIndex),
+        ...chain,
+        ...locators.slice(hintIndex + 1),
+      ];
+      updateDraft({
+        steps: steps.map((s, i) =>
+          i === stepIndex
+            ? ({ ...s, locators: nextLocators } as UitestStep)
+            : s,
+        ),
+      });
+    };
+    const onRecordStep = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as { step?: UitestStep } | undefined;
+      if (payload?.step === undefined) return;
+      insertStep(payload.step);
+    };
+    const onRecordStatus = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as
+        | { status?: "started" | "stopped" | "failed"; error?: string }
+        | undefined;
+      if (payload?.status === undefined) return;
+      if (payload.status === "started") {
+        setRecording(true);
+      } else {
+        setRecording(false);
+        if (payload.status === "failed") {
+          toast.error(
+            t("uitest:recorder.recordStoppedUnexpected", {
+              message: payload.error ?? "",
+            }),
+          );
+        }
+      }
+    };
+    const onPickResult = (_event: unknown, ...args: unknown[]) => {
+      const payload = args[0] as { result?: PickResult } | undefined;
+      if (payload?.result === undefined) return;
+      if (payload.result.kind === "locator") {
+        applyPickedLocator(payload.result.chain);
+      } else {
+        insertStep(assertStepOf(payload.result));
+      }
+    };
+    // listener 签名 (event, ...args)（同 runStarted 口径）
+    const offs = [
+      window.ipcRenderer?.on("uitest:recordStep", onRecordStep),
+      window.ipcRenderer?.on("uitest:recordStatus", onRecordStatus),
+      window.ipcRenderer?.on("uitest:pickResult", onPickResult),
+    ];
+    return () => offs.forEach((off) => off?.());
+  }, [t, updateDraft]);
+
+  // 录制启动参数（裁定 3）：baseUrl 仅绝对 http(s) 才传（相对地址主进程
+  // assertUrl 拒——渲染层判过后 about:blank 起步）；credentialId 非 null
+  // 才传键（主进程对 null 硬拒，无凭据=不传键）
+  function recordStartInputOf(): { startUrl?: string; credentialId?: number } {
+    const url = caseRow?.baseUrl ?? null;
+    return {
+      ...(url !== null && /^https?:\/\//i.test(url) ? { startUrl: url } : {}),
+      ...(draft?.credentialId != null
+        ? { credentialId: draft.credentialId }
+        : {}),
+    };
+  }
+
+  async function handleToggleRecord() {
+    if (recording) {
+      // stopped 广播由主进程承担（通道自身不广播）——按钮态经事件复位
+      try {
+        await UitestApi.recordStop();
+      } catch (e) {
+        toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      }
+      return;
+    }
+    try {
+      await UitestApi.recordStart(recordStartInputOf());
+    } catch (e) {
+      // 凭据解封失败等拒录（此路径主进程未起 host、无 failed 广播）
+      toast.error(
+        t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
+      );
+    }
+  }
+
+  /** 拾取入口共用（定位行选取/断言下拉）：无录制会话先开空白会话承载
+   *  拾取（R19——拾取完不自动停，用户继续用或手动停） */
+  async function runPick(kind: AssertPickKind | "locator"): Promise<void> {
+    if (!recording) {
+      try {
+        await UitestApi.recordStart({});
+      } catch (e) {
+        toast.error(
+          t("uitest:recorder.recordStartFailed", { message: mapIpcError(e) }),
+        );
+        return;
+      }
+    }
+    try {
+      await UitestApi.pickStart(kind);
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    }
+  }
+
+  function handlePickLocator(hintIndex: number) {
+    pickHintRef.current = hintIndex;
+    void runPick("locator");
+  }
+
+  function handlePickAssert(kind: AssertPickKind) {
+    void runPick(kind);
+  }
 
   // 凭据下拉数据源（R9）：仅编辑态拉取（CredentialPanel 同查询键）
   const credentialsQuery = useQuery({
@@ -781,6 +1000,13 @@ export default function CaseDetailView() {
                 <StepsEditor
                   steps={draft.steps}
                   onChange={(next) => draftState.update({ steps: next })}
+                  recording={recording}
+                  onToggleRecord={() => void handleToggleRecord()}
+                  onPickAssert={handlePickAssert}
+                  onSelectedChange={(index) => {
+                    selectedStepRef.current = index;
+                  }}
+                  onPick={handlePickLocator}
                 />
                 <div className="flex justify-end gap-2">
                   <Button

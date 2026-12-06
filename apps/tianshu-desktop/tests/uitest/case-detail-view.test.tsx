@@ -66,6 +66,10 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
       runGet: vi.fn(),
       readScreenshot: vi.fn(),
       credentialList: vi.fn(),
+      recordStart: vi.fn(),
+      recordStop: vi.fn(),
+      pickStart: vi.fn(),
+      pickCancel: vi.fn(),
     },
   };
 });
@@ -74,6 +78,7 @@ import {
   UitestApi,
   CaseStaleConflictError,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 
 // localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下
 // 裸 localStorage 全局为 undefined（Node 26 原生面另打实验警告），而
@@ -323,6 +328,10 @@ beforeEach(() => {
   vi.mocked(UitestApi.credentialList)
     .mockReset()
     .mockResolvedValue(CREDENTIALS);
+  vi.mocked(UitestApi.recordStart).mockReset();
+  vi.mocked(UitestApi.recordStop).mockReset();
+  vi.mocked(UitestApi.pickStart).mockReset();
+  vi.mocked(UitestApi.pickCancel).mockReset();
 });
 
 afterEach(cleanup);
@@ -365,10 +374,12 @@ describe("CaseDetailView runStarted 自动展开（重放观察主路径）", ()
     unmount();
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
     expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
-    // 两订阅各一个 off（runStarted + runFinished）
-    expect(offSpies).toHaveLength(2);
-    expect(offSpies[0]).toHaveBeenCalled();
-    expect(offSpies[1]).toHaveBeenCalled();
+    // 五订阅各一个 off（runStarted + runFinished + 第二批 Task 5 三录制
+    // 事件订阅——recordStep/recordStatus/pickResult），且全部已调用
+    expect(offSpies).toHaveLength(5);
+    for (const spy of offSpies) {
+      expect(spy).toHaveBeenCalled();
+    }
   });
 });
 
@@ -752,5 +763,279 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
       12,
       expect.objectContaining({ stepsJson: "[]" }),
     );
+  });
+});
+
+/** 录制接线（第二批 Task 5，spec R17/R19/R20/R21/R22）：CaseDetailView
+ *  编排——录制按钮态由 recordStatus 三态驱动；recordStep 经 insertStep 插
+ *  入（selected 非 null 插 selected+1 否则尾，R20）；pickResult locator
+ *  替换选中步骤指定 hint 行（chain splice 展开）；assert 三分支渲染层组
+ *  装 expect 步草案 append；无录制会话的拾取先开空白会话（R19）；录制启
+ *  动参数 startUrl 仅绝对 http(s) 才传（相对地址 about:blank 起步）、
+ *  credentialId 非 null 才传键（主进程硬拒 null）；JSON 模式录制步骤同
+ *  steps prop 变化由 StepsEditor 同步 jsonText（不自动切模式） */
+describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
+  const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
+  const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
+  const ACT_TWO_LOCATORS: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [
+      { by: "css", selector: ".one" },
+      { by: "css", selector: ".two" },
+    ],
+  };
+  const PICK_CHAIN = [{ by: "css", selector: ".picked" }];
+
+  /** 进编辑态（录制入口均挂 StepsEditor 工具条——仅编辑态渲染）；
+   *  rowOverride 先于渲染重设 caseGet 行（相对地址/凭据/步骤等场景） */
+  async function enterEdit(rowOverride?: Partial<UitestCaseRow>) {
+    if (rowOverride !== undefined) {
+      vi.mocked(UitestApi.caseGet)
+        .mockReset()
+        .mockResolvedValue({ ...CASE_ROW, ...rowOverride });
+    }
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("steps-editor");
+  }
+
+  it("录制启动参数：绝对 baseUrl + 绑定凭据 → recordStart({startUrl, credentialId})", async () => {
+    await enterEdit({ credentialId: 9 });
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({
+      startUrl: "https://a.test",
+      credentialId: 9,
+    });
+  });
+
+  it("录制启动参数：相对 baseUrl 不传 startUrl（about:blank 起步）；无凭据不传键", async () => {
+    await enterEdit({ baseUrl: "/relative", credentialId: null });
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+    const input = vi.mocked(UitestApi.recordStart).mock.calls[0][0];
+    expect("startUrl" in input).toBe(false);
+    expect("credentialId" in input).toBe(false);
+  });
+
+  it("recordStart 拒绝（凭据解封失败等）→ toast 录制启动失败", async () => {
+    vi.mocked(UitestApi.recordStart).mockRejectedValue(new Error("凭据不可用"));
+    await enterEdit();
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((x) => (x.title ?? "").includes("录制启动失败")),
+      ).toBe(true),
+    );
+  });
+
+  it("recordStatus 三态：started → 「停止录制」；stopped → 复位「录制」", async () => {
+    await enterEdit();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    expect(
+      await screen.findByRole("button", { name: "停止录制" }),
+    ).toBeTruthy();
+    act(() => emit("uitest:recordStatus", { status: "stopped" }));
+    expect(await screen.findByRole("button", { name: "录制" })).toBeTruthy();
+  });
+
+  it("recordStatus failed → toast 录制已中止（含原因）+ 按钮态复位", async () => {
+    await enterEdit();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    act(() =>
+      emit("uitest:recordStatus", { status: "failed", error: "浏览器退出" }),
+    );
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((x) => (x.title ?? "").includes("录制已中止")),
+      ).toBe(true),
+    );
+    expect(await screen.findByRole("button", { name: "录制" })).toBeTruthy();
+  });
+
+  it("录制中点「停止录制」→ recordStop IPC", async () => {
+    await enterEdit();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    fireEvent.click(await screen.findByRole("button", { name: "停止录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("recordStep 事件 → 步骤插入选中卡之后（selected 场景，R20）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[0].textContent).toContain("/a");
+    expect(cards[1].textContent).toContain("/rec");
+    expect(cards[2].textContent).toContain("/b");
+  });
+
+  it("recordStep 事件 → 无选中卡追加尾部（尾场景，R20）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[2].textContent).toContain("/rec");
+  });
+
+  it("JSON 模式下 recordStep → draft.steps 更新 + jsonText 同步（不自动切模式，R22）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
+    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    await waitFor(() =>
+      expect(textarea.value).toBe(
+        JSON.stringify([GOTO_A, { kind: "goto", url: "/rec" }]),
+      ),
+    );
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+  });
+
+  it("拾取回填：点定位行「选取元素」→ 先开空白会话再 pickStart(locator)（R19）；pickResult 替换指定 hint（chain splice 展开）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    // 无会话自动开空白会话：recordStart({}) 先于 pickStart
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+    const startOrder = vi.mocked(UitestApi.recordStart).mock
+      .invocationCallOrder[0];
+    const pickOrder = vi.mocked(UitestApi.pickStart).mock
+      .invocationCallOrder[0];
+    expect(startOrder).toBeLessThan(pickOrder);
+    // 回填：hint 1（.two）被拾取 chain 替换（splice 展开），.one 保留
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [
+            { by: "role", role: "button", name: "提交" },
+            { by: "css", selector: ".fallback" },
+          ],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("locator-hint-row")).toHaveLength(3),
+    );
+    expect((screen.getByLabelText("角色名") as HTMLInputElement).value).toBe(
+      "button",
+    );
+    expect(
+      (screen.getByLabelText("可访问名（可选）") as HTMLInputElement).value,
+    ).toBe("提交");
+    const cssInputs = screen.getAllByLabelText(
+      "CSS 选择器",
+    ) as HTMLInputElement[];
+    expect(cssInputs.map((input) => input.value)).toEqual([
+      ".one",
+      ".fallback",
+    ]);
+  });
+
+  it("拾取回填无选中卡（拾取中折叠）→ toast 先展开要编辑的步骤", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledTimes(1),
+    );
+    // 拾取进行中折叠卡（selected → null）后回填
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        toast
+          .getToasts()
+          .some((x) => (x.title ?? "").includes("先展开要编辑的步骤")),
+      ).toBe(true),
+    );
+    // 步骤不被改写（折叠摘要仍显原定位链）
+    expect(screen.getAllByTestId("step-card")[0].textContent).toContain(
+      "click css:.one >> css:.two",
+    );
+  });
+
+  it("pickResult 断言三分支 → 渲染层组装 expect 步草案 append（尾部）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertVisible", chain: PICK_CHAIN },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertText", chain: PICK_CHAIN, text: "你好" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "assertValue", chain: PICK_CHAIN, value: "v1" },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[1].textContent).toContain("visible css:.picked");
+    expect(cards[2].textContent).toContain('text css:.picked "你好"');
+    expect(cards[3].textContent).toContain("value css:.picked value=v1");
+  });
+
+  it("「添加断言」下拉 → 无会话自动开空白会话 + pickStart(kind)", async () => {
+    await enterEdit();
+    const trigger = screen.getByRole("button", { name: "添加断言" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
+    );
+    expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+  });
+
+  it("卸载 off：三录制事件监听器移除", async () => {
+    const { unmount } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(listeners.get("uitest:recordStep")).toHaveLength(1);
+    expect(listeners.get("uitest:recordStatus")).toHaveLength(1);
+    expect(listeners.get("uitest:pickResult")).toHaveLength(1);
+    unmount();
+    expect((listeners.get("uitest:recordStep") ?? []).length).toBe(0);
+    expect((listeners.get("uitest:recordStatus") ?? []).length).toBe(0);
+    expect((listeners.get("uitest:pickResult") ?? []).length).toBe(0);
   });
 });

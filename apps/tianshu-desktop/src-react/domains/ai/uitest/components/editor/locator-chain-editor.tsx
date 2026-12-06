@@ -11,7 +11,7 @@
  */
 import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import { Plus, Trash2 } from "lucide-react";
+import { Crosshair, Plus, Trash2 } from "lucide-react";
 import type { LocatorChain, LocatorHint } from "@tianshu/core/uitest/schema";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -123,10 +123,12 @@ interface HintRowProps {
   idPrefix: string;
   onChange: (next: LocatorHint) => void;
   onRemove: () => void;
+  /** 行「选取元素」（第二批 Task 5）：进入拾取模式回填本行（未传不渲染） */
+  onPick?: () => void;
 }
 
-/** 单条 hint 编辑行：by 下拉 + 条件值输入（role 加可选名）+ 删行 */
-function HintRow({ hint, idPrefix, onChange, onRemove }: HintRowProps) {
+/** 单条 hint 编辑行：by 下拉 + 条件值输入（role 加可选名）+ 选取 + 删行 */
+function HintRow({ hint, idPrefix, onChange, onRemove, onPick }: HintRowProps) {
   const { t } = useTranslation(["uitest"]);
   const valueId = `${idPrefix}-value`;
   return (
@@ -173,6 +175,20 @@ function HintRow({ hint, idPrefix, onChange, onRemove }: HintRowProps) {
           />
         </div>
       )}
+      {onPick !== undefined && (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon"
+          className="shrink-0 hover:bg-primary-subtle hover:text-primary"
+          aria-label={t("uitest:recorder.pickElement")}
+          title={t("uitest:recorder.pickElement")}
+          data-testid="locator-pick"
+          onClick={onPick}
+        >
+          <Crosshair className="h-4 w-4" />
+        </Button>
+      )}
       <Button
         type="button"
         variant="ghost"
@@ -190,12 +206,16 @@ function HintRow({ hint, idPrefix, onChange, onRemove }: HintRowProps) {
 export interface LocatorChainEditorProps {
   chain: LocatorChain;
   onChange: (next: LocatorChain) => void;
+  /** 行「选取元素」上提（hintIndex；第二批 Task 5——CaseDetailView 编排
+   *  拾取会话与回填目标，未传不渲染按钮） */
+  onPick?: (hintIndex: number) => void;
 }
 
 /** 定位链受控编辑器（空链态仅「添加定位」+ 回退链说明，不静默空白） */
 export function LocatorChainEditor({
   chain,
   onChange,
+  onPick,
 }: LocatorChainEditorProps) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
@@ -214,6 +234,7 @@ export function LocatorChainEditor({
           idPrefix={`${uid}-${index}`}
           onChange={(next) => updateAt(index, next)}
           onRemove={() => removeAt(index)}
+          {...(onPick !== undefined ? { onPick: () => onPick(index) } : {})}
         />
       ))}
       <div className="flex flex-wrap items-center justify-between gap-2">

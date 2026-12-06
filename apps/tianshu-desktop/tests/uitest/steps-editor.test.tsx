@@ -340,6 +340,153 @@ describe("StepsEditor 表单⇄JSON 双模式", () => {
   });
 });
 
+/** 录制工具条接线（第二批 Task 5，spec R17/R20/R22）：编辑器不自持录制
+ *  态——recording/onToggleRecord/onPickAssert 由 CaseDetailView 编排注入；
+ *  onSelectedChange 上报选中卡（插入位依据 R20——父层存 ref）；onPick
+ *  上提定位链行「选取元素」（经 StepForm 透传 LocatorChainEditor）；JSON
+ *  模式下外部 steps 变化（录制 recordStep 追加）自行同步 jsonText 显示，
+ *  不自动切模式（R22 最终裁定：去 toast，同步文本即达意） */
+describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
+  it("录制按钮：recording=false 显「录制」点击回调 onToggleRecord；recording=true 显「停止录制」", () => {
+    const onToggleRecord = vi.fn();
+    const { rerender } = render(
+      <StepsEditor
+        steps={[GOTO_A]}
+        onChange={vi.fn()}
+        recording={false}
+        onToggleRecord={onToggleRecord}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    expect(onToggleRecord).toHaveBeenCalledTimes(1);
+    rerender(
+      <StepsEditor
+        steps={[GOTO_A]}
+        onChange={vi.fn()}
+        recording={true}
+        onToggleRecord={onToggleRecord}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "停止录制" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "录制" })).toBeNull();
+  });
+
+  it.each([
+    ["断言可见", "assertVisible"],
+    ["断言文本", "assertText"],
+    ["断言值", "assertValue"],
+  ] as const)(
+    "「添加断言」下拉点「%s」→ onPickAssert 分派 %s",
+    async (label, kind) => {
+      const onPickAssert = vi.fn();
+      render(
+        <StepsEditor
+          steps={[GOTO_A]}
+          onChange={vi.fn()}
+          onPickAssert={onPickAssert}
+        />,
+      );
+      const trigger = screen.getByRole("button", { name: "添加断言" });
+      fireEvent.pointerDown(trigger, { button: 0 });
+      fireEvent.click(trigger);
+      fireEvent.click(await screen.findByRole("menuitem", { name: label }));
+      expect(onPickAssert).toHaveBeenCalledWith(kind);
+    },
+  );
+
+  it("onSelectedChange 上报：挂载归零报 null（父层重进编辑清陈旧 ref）；展开报 index、折叠报 null", () => {
+    const onSelectedChange = vi.fn();
+    render(
+      <StepsEditor
+        steps={[GOTO_A, GOTO_B]}
+        onChange={vi.fn()}
+        onSelectedChange={onSelectedChange}
+      />,
+    );
+    expect(onSelectedChange).toHaveBeenCalledWith(null);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    expect(onSelectedChange).toHaveBeenLastCalledWith(1);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    expect(onSelectedChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("定位链行「选取元素」：展开 act 卡点第 2 行准星 → onPick(1)", () => {
+    const onPick = vi.fn();
+    render(
+      <StepsEditor
+        steps={[
+          {
+            kind: "act",
+            action: "click",
+            locators: [
+              { by: "css", selector: ".one" },
+              { by: "css", selector: ".two" },
+            ],
+          },
+        ]}
+        onChange={vi.fn()}
+        onPick={onPick}
+      />,
+    );
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    const pickButtons = screen.getAllByTestId("locator-pick");
+    expect(pickButtons).toHaveLength(2);
+    fireEvent.click(pickButtons[1]);
+    expect(onPick).toHaveBeenCalledWith(1);
+    expect(screen.getAllByRole("button", { name: "移除" })).toHaveLength(2);
+  });
+
+  it("未传 onPick：定位行不渲染「选取元素」按钮（仅编排态可达）", () => {
+    render(
+      <StepsEditor
+        steps={[
+          {
+            kind: "act",
+            action: "click",
+            locators: [{ by: "css", selector: ".one" }],
+          },
+        ]}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    expect(screen.queryAllByTestId("locator-pick")).toHaveLength(0);
+  });
+
+  it("JSON 模式外部 steps 变化（录制追加）：jsonText 同步刷新、不自动切模式（R22）", () => {
+    const { rerender } = render(
+      <StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const recorded: UitestStep = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: ".rec" }],
+    };
+    rerender(<StepsEditor steps={[GOTO_A, recorded]} onChange={vi.fn()} />);
+    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    expect(textarea.value).toBe(JSON.stringify([GOTO_A, recorded]));
+    // 不自动切回表单（仍在 JSON 文本域）
+    expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+  });
+
+  it("JSON 模式用户编辑回流（等值新引用）：文本排版不被重置", () => {
+    function Harness() {
+      const [steps, setSteps] = useState([GOTO_A]);
+      return <StepsEditor steps={steps} onChange={(next) => setSteps(next)} />;
+    }
+    render(<Harness />);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const pretty = JSON.stringify([GOTO_A], null, 2);
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: pretty },
+    });
+    expect(
+      (screen.getByTestId("steps-json") as HTMLTextAreaElement).value,
+    ).toBe(pretty);
+  });
+});
+
 /** 终审 #3/#4：JSON 模式父层保存链路与 undo/redo 禁用——jsonText 原仅
  *  内部 state，父层保存按钮两态可用 → JSON 态直接保存落库旧 steps +
  *  假成功；且 JSON 态点撤销会静默逆转（history 回退 jsonText 滞留） */

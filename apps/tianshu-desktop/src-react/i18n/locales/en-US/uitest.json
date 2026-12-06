@@ -307,5 +307,18 @@
     "dragHandle": "Drag to reorder",
     "jsonBlocked": "JSON is invalid — fix it before switching back to form mode",
     "stepsInvalid": "Step validation failed: {{message}}"
+  },
+  "recorder": {
+    "record": "Record",
+    "stopRecording": "Stop recording",
+    "pickElement": "Pick element",
+    "assertMenu": "Add assertion",
+    "assertVisible": "Assert visible",
+    "assertText": "Assert text",
+    "assertValue": "Assert value",
+    "recordedAdded": "Recorded step added",
+    "pickNoStep": "Expand a step first",
+    "recordStartFailed": "Recording failed to start: {{message}}",
+    "recordStoppedUnexpected": "Recording stopped: {{message}}"
   }
 }

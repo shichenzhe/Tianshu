@@ -17,6 +17,19 @@ import { invoke } from "@/lib/ipc";
 // export type 编译期擦除，不把主进程模块拉进渲染层）
 export type { ScreencastFramePayload } from "../../../../../electron/domains/ai/uitest/uitest-screencast";
 
+// 录制拾取/状态类型单份透出（单源 electron recorder-host.ts，第二批
+// Task 4 契约；同上 re-export 先例）。PickKind 另行 import 供本文件
+// pickStart 签名与 AssertPickKind 派生使用（re-export 不引入局部名）
+import type { PickKind } from "../../../../../electron/domains/ai/uitest/recorder/recorder-host";
+export type {
+  PickKind,
+  PickResult,
+  RecorderStatus,
+} from "../../../../../electron/domains/ai/uitest/recorder/recorder-host";
+
+/** 断言拾取三分支（「添加断言」下拉值面——PickKind 去 locator） */
+export type AssertPickKind = Exclude<PickKind, "locator">;
+
 /** 运行终态（schema testRun.status 注释口径；running 为执行中初态） */
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
 /** 运行触发来源（schema testRun.triggerType 注释口径） */
@@ -441,5 +454,34 @@ export class UitestApi {
     connId: string;
   }): Promise<{ id: string; version: number; restored: boolean }> {
     return invoke("uitest:vaultUploadFromLocal", input);
+  }
+
+  // —— 录制四通道（第二批 Task 4 主进程契约，Task 5 前端消费；spec
+  //    R15-R22）———————————————————————————————————————————
+
+  /** 开始录制（独立有头实例）：startUrl 仅绝对 http(s) 才传（渲染层判定，
+   *  相对地址 about:blank 起步——主进程 assertUrl 拒相对）；credentialId
+   *  恒不传 null——无凭据不传键（主进程解封失败拒录，受控错误透传） */
+  static async recordStart(input: {
+    startUrl?: string;
+    credentialId?: number;
+  }): Promise<void> {
+    return invoke<void>("uitest:recordStart", input);
+  }
+
+  /** 停止录制（幂等；stopped 广播由主进程 host onStatus 回调承担——通道
+   *  自身不广播，UI 态经 uitest:recordStatus 事件复位） */
+  static async recordStop(): Promise<void> {
+    return invoke<void>("uitest:recordStop");
+  }
+
+  /** 进入拾取模式（四 kind）；无录制会话主进程抛错（调用方先确保会话） */
+  static async pickStart(kind: PickKind): Promise<void> {
+    return invoke<void>("uitest:pickStart", kind);
+  }
+
+  /** 取消拾取模式 */
+  static async pickCancel(): Promise<void> {
+    return invoke<void>("uitest:pickCancel");
   }
 }

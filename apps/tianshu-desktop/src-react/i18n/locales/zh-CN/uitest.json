@@ -307,5 +307,18 @@
     "dragHandle": "拖拽排序",
     "jsonBlocked": "JSON 有误，修正后再切回表单模式",
     "stepsInvalid": "步骤校验失败：{{message}}"
+  },
+  "recorder": {
+    "record": "录制",
+    "stopRecording": "停止录制",
+    "pickElement": "选取元素",
+    "assertMenu": "添加断言",
+    "assertVisible": "断言可见",
+    "assertText": "断言文本",
+    "assertValue": "断言值",
+    "recordedAdded": "录制步骤已添加",
+    "pickNoStep": "先展开要编辑的步骤",
+    "recordStartFailed": "录制启动失败：{{message}}",
+    "recordStoppedUnexpected": "录制已中止：{{message}}"
   }
 }

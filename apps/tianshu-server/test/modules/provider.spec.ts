@@ -430,9 +430,7 @@ describe('ProviderController (e2e)', () => {
 
     it('差量更新（P2-4）：不带 type/baseUrl 保留现值，仅改携带键', async () => {
       const created = await save({
-        providers: [
-          { name: 'diff-p', type: 'ollama', baseUrl: 'http://keep' },
-        ],
+        providers: [{ name: 'diff-p', type: 'ollama', baseUrl: 'http://keep' }],
       });
       const pid = created.data.savedProviderIds![0];
       const updated = await save({
@@ -447,7 +445,11 @@ describe('ProviderController (e2e)', () => {
     it('model 差量更新不带 modelId 保留现值；新建缺必填拒（P2-4）', async () => {
       const host = await save({
         providers: [
-          { name: 'diff-m-host', type: 'openai-compatible', baseUrl: 'http://m' },
+          {
+            name: 'diff-m-host',
+            type: 'openai-compatible',
+            baseUrl: 'http://m',
+          },
         ],
       });
       const pid = host.data.savedProviderIds![0];

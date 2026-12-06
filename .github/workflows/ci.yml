@@ -66,9 +66,14 @@ jobs:
         run: npm run build -w packages/tianshu-core
       - name: Prisma generate
         run: npm run prisma:generate -w apps/tianshu-server
-      # 不跑 server lint：上游 lint 债 ~190 errors（require-await/unsafe-* 语义性，
-      # eslint.config.mjs 为 subtree 上游自带），根仓修会成 subtree 冲突面——
-      # 上游清偿后可恢复此步；typecheck+test 已覆盖集成回归
+      # OM-S3（2026-12-06）：lint 债清偿后恢复此步——实况 34 个 prettier 格式错
+      # 已 --fix 清零（「~190 语义性错误」为过时数字；「subtree 上游冲突面」在
+      # 单根历史下不成立）。另 353 条 eslint-disable 压制消息入册 P2-2 另批清偿。
+      # 注意：type-aware 规则依赖 prisma generate 先跑（generated 未入库）——
+      # 缺失时 no-unsafe-* 会假红 1800+（worktree 实证），故本步必须在 generate 后
+      - name: Lint
+        run: npx eslint "{src,test}/**/*.ts"
+        working-directory: apps/tianshu-server
       - name: Typecheck
         run: npx tsc -p apps/tianshu-server --noEmit
       - name: Test

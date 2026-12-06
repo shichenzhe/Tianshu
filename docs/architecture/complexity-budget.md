@@ -22,7 +22,7 @@
 
 | # | 欠账 | 来源 | 状态 |
 |---|---|---|---|
-| P1-1 | server lint ~190 errors（subtree 上游债，根仓修会成冲突面） | ci.yml 注释 | 上游清偿后恢复 CI lint 步 |
+| P1-1 | ~~server lint ~190 errors（subtree 上游债，根仓修会成冲突面）~~ **已清偿（2026-12-06，OM-S3）**：实况复核仅 34 个 prettier 格式错（`--fix` 清零，diff 纯格式无语义改动）——「~190 语义性错误」为过时数字，「subtree 冲突面」在单根历史下不成立（无上游）。CI server job lint 步已恢复（须在 prisma generate 后跑：generated 未入库，缺失时 type-aware 规则假红 1800+，worktree 实证）。残余 353 条 eslint-disable 压制消息降级 P2-2 | ci.yml 注释 | ✅（残余见 P2-2） |
 | P1-2 | 桌面端 54 用例 Windows 平台假设（chmod/SIGTERM/路径分隔符） | 2026-11-02 裁定 | 已补 Windows test:packages 冒烟（AR-T6）；全量清偿另批 |
 | P1-3 | drift 42 对消亡期限（2027-06-30；13 对已定性 permanent） | AR-T3 | 到期逐对处置：收编除册或升格 permanent |
 | P1-4 | ~~ensure* 散点迁移（21 个）未收编单点 runner~~ **已清偿（2026-12-05，AR-T2 S2）**：schema 类十 ensure 收编 v8..v17，注册表+runner+逐步落账（migration-runner.test 四场景守护）；余 ensure*（TianshuData/webhook/face 等运行时服务类）不属迁移面 | AR-T2 spec | ✅ |
@@ -35,6 +35,7 @@
 | # | 欠账 | 来源 | 清偿路径 |
 |---|---|---|---|
 | P2-1 | ~~CRL 刷新成功后不拆存量命中连接~~ **已清偿（2026-12-05，AR 批 `984f2aad`）**：onRevocationsApplied 回调 + registry.kickTenant 接线（成功路径补偿面；fail-static 失败路径语义不动）；单元+集成双用例守护，与既有「fail-close 只拒新不拆存量」互补成边界对 | AR 批核实 P0-1 残余（2026-12-05） | ✅ |
+| P2-2 | server 353 条 eslint-disable 压制消息（no-unsafe-member-access 122/no-unsafe-call 105/no-unsafe-assignment 65/require-await 52 等；热点 db-client.ts 173/checkpoint-store.ts 29 及 test/ 下）——已完成批次的主动压制，非新债 | OM-S3（2026-12-06 入册） | 清偿另批（spec 2026-12-06-om §5-H7） |
 
 ## 维护纪律
 

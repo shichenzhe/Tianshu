@@ -352,7 +352,11 @@ describe('relay-main CRL 接线（jwt 模式真实 ws）', () => {
         connectionId: 's-doomed',
       });
       doomed.send(
-        JSON.stringify({ kind: 'register', instanceId: 's-doomed', capabilities: [] }),
+        JSON.stringify({
+          kind: 'register',
+          instanceId: 's-doomed',
+          capabilities: [],
+        }),
       );
       const keeper = await openSocketOn(relay.port);
       sendAuth(keeper, sign(claimsFor('server', 'ak-ok', 'jti-keeper')), {
@@ -360,7 +364,11 @@ describe('relay-main CRL 接线（jwt 模式真实 ws）', () => {
         connectionId: 's-keeper',
       });
       keeper.send(
-        JSON.stringify({ kind: 'register', instanceId: 's-keeper', capabilities: [] }),
+        JSON.stringify({
+          kind: 'register',
+          instanceId: 's-keeper',
+          capabilities: [],
+        }),
       );
       await sleep(80);
       expect(doomed.readyState).toBe(WebSocket.OPEN);

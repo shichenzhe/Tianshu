@@ -295,9 +295,10 @@ const headlessEndpointExpectations = [
   //  2026-12-02 补收编，此前协议缺席）
   ...Object.values(ENDPOINTS.library).map((logical) => ({
     logical,
-    method: logical === ENDPOINTS.library.stream
-      ? ('get' as const)
-      : ('post' as const),
+    method:
+      logical === ENDPOINTS.library.stream
+        ? ('get' as const)
+        : ('post' as const),
   })),
 ];
 

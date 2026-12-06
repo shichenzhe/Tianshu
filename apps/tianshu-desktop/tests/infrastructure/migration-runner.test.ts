@@ -217,9 +217,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
       { id: privateRunId, caseId: privateId },
     ]);
     expect(
-      realDb.current
-        .prepare("SELECT COUNT(*) AS n FROM testStepResult")
-        .get(),
+      realDb.current.prepare("SELECT COUNT(*) AS n FROM testStepResult").get(),
     ).toEqual({ n: 1 });
     const indexes = (
       realDb.current.prepare("PRAGMA index_list(testCase)").all() as Array<{

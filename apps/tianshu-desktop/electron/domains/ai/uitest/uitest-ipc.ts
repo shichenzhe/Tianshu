@@ -1114,6 +1114,7 @@ export function registerUitestIpc(
         );
         throw new Error(
           `发布成功但本地关联失败（centralId=${published.id} 已在团队库）——重试发布将产生重复，请以该 centralId 拉取对齐或联系管理员清理`,
+          { cause: e },
         );
       }
       return { centralId: published.id, version: published.version };

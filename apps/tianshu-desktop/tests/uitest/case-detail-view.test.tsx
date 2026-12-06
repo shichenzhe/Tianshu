@@ -1092,9 +1092,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
       expect(vi.mocked(UitestApi.pickCancel)).toHaveBeenCalledTimes(1),
     );
     // 消失链路是本地复位（cancelPick 主进程无事件回流）
-    await waitFor(() =>
-      expect(screen.queryByTestId("pick-hint")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByTestId("pick-hint")).toBeNull());
 
     // 再发起拾取 → pickResult 到达同样收起
     fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
@@ -1106,9 +1104,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
         result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
       }),
     );
-    await waitFor(() =>
-      expect(screen.queryByTestId("pick-hint")).toBeNull(),
-    );
+    await waitFor(() => expect(screen.queryByTestId("pick-hint")).toBeNull());
   });
 
   it("选中卡下连发 recordStep：锚点随插推进，依次落 selected+1 链不逆序（fix #1）", async () => {
@@ -1156,7 +1152,9 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     await waitFor(() =>
       expect(screen.getAllByTestId("step-card")).toHaveLength(3),
     );
-    act(() => emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }));
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
+    );
     await waitFor(() =>
       expect(screen.getAllByTestId("step-card")).toHaveLength(4),
     );

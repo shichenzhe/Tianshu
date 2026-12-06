@@ -418,7 +418,7 @@ describe("prisma schema ↔ v18 代码步骤 testCase 中心缓存并发防重�
     );
     expect(
       stepsText.includes(
-        `CREATE UNIQUE INDEX IF NOT EXISTS \${TESTCASE_CENTRAL_UNIQUE_INDEX} ON testCase (userId, workspaceId, centralId)`,
+        "CREATE UNIQUE INDEX IF NOT EXISTS ${TESTCASE_CENTRAL_UNIQUE_INDEX} ON testCase (userId, workspaceId, centralId)",
       ),
       "steps.ts v18 缺唯一索引 DDL（与 schema @@unique 漂移）",
     ).toBe(true);

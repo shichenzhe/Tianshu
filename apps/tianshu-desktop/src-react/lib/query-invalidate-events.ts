@@ -53,6 +53,13 @@ export function registerQueryInvalidation(client: QueryClient): void {
   on(PROJECT_CHANGED_EVENT, () => {
     void client.invalidateQueries({ queryKey: ["projects"] });
   });
+  // uitest 运行完成（P2-5 跨域缓存失效缺口）：主进程 finishRun 后广播
+  // uitest:runFinished（automation 批/AI 重放两触发面）——前缀失效覆盖
+  // ["uitest", ...] 全子键（列表/lastRun/runs/团队缓存），payload 不区分
+  // caseId（全前缀标脏成本可忽略）
+  on("uitest:runFinished", () => {
+    void client.invalidateQueries({ queryKey: ["uitest"] });
+  });
 
   // —— 远程 graph.changed / automation.changed 桥（见头注释）——
   let unsubscribeRemote: (() => void) | null = null;

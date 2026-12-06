@@ -112,3 +112,39 @@ describe("registerQueryInvalidation run sessions", () => {
     expectRunSessionQueriesInvalidated(client);
   });
 });
+
+describe("registerQueryInvalidation uitest 跨域失效（P2-5）", () => {
+  beforeEach(() => {
+    listeners.clear();
+    useHostStore.setState({
+      activeHost: { kind: "local" },
+      caps: LOCAL_HOST_CAPS,
+    });
+  });
+
+  it("uitest:runFinished → 前缀失效 uitest 全子键（payload 不区分 caseId）", () => {
+    const client = new QueryClient();
+    registerQueryInvalidation(client);
+    // 前缀失效覆盖面：列表/详情/lastRun/runs/团队缓存等 ["uitest", ...] 子键
+    const uitestKeys = [
+      ["uitest"],
+      ["uitest", "cases", 7],
+      ["uitest", "lastRun", 1],
+      ["uitest", "runs", 1, {}],
+      ["uitest", "centralCases", "c1"],
+    ] as const;
+    for (const key of uitestKeys) {
+      client.setQueryData([...key], { stale: false });
+    }
+
+    emit("uitest:runFinished", {
+      runId: 99,
+      caseId: 1,
+      status: "passed",
+    });
+
+    for (const key of uitestKeys) {
+      expect(client.getQueryState([...key])?.isInvalidated).toBe(true);
+    }
+  });
+});

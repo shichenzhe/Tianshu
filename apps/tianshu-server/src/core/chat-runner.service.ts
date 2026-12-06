@@ -140,6 +140,17 @@ import {
   usageBreakdown,
   type ChatAuxDeps,
 } from './chat/chat-aux-completions';
+import {
+  approveApproval,
+  approveRemember,
+  lastUserMessageId as lastUserMessageIdOf,
+  listFullGrantSessionIds,
+  listPendingApprovals,
+  restorePendingApprovals,
+  revokeAllFullGrants,
+  resumeRestoredApproval,
+  type ChatApprovalResumeDeps,
+} from './chat/chat-approval-resume';
 import { loadPersonalization } from './personalization';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
 
@@ -381,7 +392,7 @@ export class ChatRunnerService implements OnModuleInit {
     this.approvals = new ApprovalCoordinator({
       persistence: createPrismaApprovalStore(this.prisma),
       onRestoredDecision: (meta, approved) =>
-        void this.resumeRestoredApproval(meta, approved),
+        void resumeRestoredApproval(meta, approved, this.approvalDeps()),
     });
   }
 
@@ -853,26 +864,59 @@ export class ChatRunnerService implements OnModuleInit {
     }
   }
 
-  /** A10 审批记忆批：当前 full 授权会话 id 列表（permission/listFullGrants
-   *  数据源——运行态内存表，全局语义与桌面被控面同口径） */
   listFullGrantSessionIds(): number[] {
-    return this.permissions.listFull();
+    return listFullGrantSessionIds(this.approvalDeps());
   }
 
-  /** A10 审批记忆批：一键收回全部 full 会话（收紧权限无泄露面），返回
-   *  实际收回条数（permission/revokeAllFull 回 {revoked}）；空集 0 */
   revokeAllFullGrants(): number {
-    const ids = this.permissions.listFull();
-    for (const id of ids) {
-      this.permissions.set(id, 'default');
-    }
-    return ids.length;
+    return revokeAllFullGrants(this.approvalDeps());
   }
 
-  /** 审批决议（T7 relay 转发控制端应答）；未知 id 返回 false */
   approve(toolCallId: string, approved: boolean): boolean {
-    return this.approvals.respond(toolCallId, approved);
+    return approveApproval(toolCallId, approved, this.approvalDeps());
   }
+
+  async restorePendingApprovals(): Promise<void> {
+    return restorePendingApprovals(this.approvalDeps());
+  }
+
+  listPendingApprovals(sessionId: number): RestoredApprovalItem[] {
+    return listPendingApprovals(sessionId, this.approvalDeps());
+  }
+
+  async approveRemember(
+    sessionId: number,
+    toolCallId: string,
+    approved: boolean,
+    remember: boolean,
+    toolName: string | null,
+    pattern?: string | null,
+  ): Promise<{ hit: boolean; remembered: boolean }> {
+    return approveRemember(
+      sessionId,
+      toolCallId,
+      approved,
+      remember,
+      toolName,
+      pattern,
+      this.approvalDeps(),
+    );
+  }
+
+  /** 三刀（OM-S4d）依赖面：运行态窄面 + this.run 续跑回调 */
+  private approvalDeps(): ChatApprovalResumeDeps {
+    return {
+      prisma: this.prisma,
+      logger: this.logger,
+      permissions: this.permissions,
+      approvals: this.approvals,
+      run: (params) => this.run(params),
+      onContinuationChunk: (sessionId, chunk) =>
+        this.deps.onContinuationChunk?.(sessionId, chunk),
+    };
+  }
+
+
 
   /** 重启恢复入口（A1 批 Task 5）：PrismaService onModuleInit 建表之后 */
   async onModuleInit(): Promise<void> {
@@ -887,164 +931,10 @@ export class ChatRunnerService implements OnModuleInit {
     );
   }
 
-  /** 扫 approvalPending 未决行重建内存表（失败仅记日志不阻断启动） */
-  async restorePendingApprovals(): Promise<void> {
-    try {
-      const restored = await this.approvals.restore();
-      if (restored.length > 0) {
-        this.logger.log(`审批挂起恢复 ${restored.length} 行（消息级重建待审）`);
-      }
-    } catch (e) {
-      this.logger.warn(`审批挂起恢复失败: ${String(e)}`);
-    }
-  }
 
-  /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */
-  private async lastUserMessageId(sessionId: number): Promise<number | null> {
-    try {
-      const row = await this.prisma.messageRecord.findFirst({
-        where: { sessionId, role: 'user' },
-        orderBy: { id: 'desc' },
-        select: { id: true },
-      });
-      return row?.id ?? null;
-    } catch {
-      return null;
-    }
-  }
 
-  /**
-   * 恢复行决议续跑（审批消费批 T3 resume-first；mirror chat.service 同构）：
-   * 决议续跑走消息级重建新流（resumeRestoredApproval 不接原流 null 重入
-   * ——审批挂起的原流在 server 无 sender 面挂起形态，轮次恢复执行面由 T2
-   * resumeTurn 端点承接；checkpoint 面 resumeTurn 远程化批 Task 1 起在座
-   * ——装配注入见 streamAndPersist）：决议先 preseedDecision 预注入（一级
-   * +二级键）再续新流——流内工具重触发审批即直通（同签名成员重跑的新
-   * toolCallId 走二级命中，决议跨中断传递；异参异摘要不命中照常挂起），
-   * 未消费残留由流收尾 voidAll 清（防跨轮泄漏）。指令明示模型按决议继续
-   * （批准时如仍需该操作由模型重新发起——预注入后同签名重触发直通，语义
-   * 即决议本意）。会话已删/归档：行已在决议时删除，静默放弃续跑；chunk
-   * 经 onContinuationChunk 发布（在线控制端可见续跑新流）；run 失败（并发
-   * 流等）APPROVAL_RESUME_FAILED error chunk 回传
-   */
-  private async resumeRestoredApproval(
-    meta: {
-      toolCallId: string;
-      sessionId: number;
-      userId: number | null;
-      toolName: string;
-      argSummary: string;
-      /** T1 落行摘要（审批消费批 T3 二级键兜底注册用；旧行 null 仅一级） */
-      argsDigest: string | null;
-    },
-    approved: boolean,
-  ): Promise<void> {
-    try {
-      const session = await this.prisma.sessionRecord.findFirst({
-        where: { id: meta.sessionId },
-        select: { archivedAt: true, userId: true },
-      });
-      if (!session || session.archivedAt) {
-        return;
-      }
-      const userId = session.userId ?? meta.userId;
-      if (userId == null) {
-        this.logger.warn(`审批恢复续跑放弃：会话 ${meta.sessionId} 无归属用户`);
-        return;
-      }
-      // 预注入先行（审批消费批 T3）：一级（toolCallId）+二级（签名）双注册
-      // ——续流内同签名重触发直通，决议跨中断传递
-      this.approvals.preseedDecision(
-        meta.toolCallId,
-        approved,
-        meta.sessionId,
-        { toolName: meta.toolName, argsDigest: meta.argsDigest },
-      );
-      await this.run({
-        sessionId: meta.sessionId,
-        content: approvalResumeDirective(meta, approved),
-        userId,
-        onChunk: (chunk) =>
-          this.deps.onContinuationChunk?.(meta.sessionId, chunk),
-      });
-    } catch (e) {
-      this.logger.warn(
-        `审批恢复续跑失败 sessionId=${meta.sessionId}: ${String(e)}`,
-      );
-      this.deps.onContinuationChunk?.(meta.sessionId, {
-        type: 'error',
-        errorCode: 'APPROVAL_RESUME_FAILED',
-        message: e instanceof Error ? e.message : String(e),
-      });
-    }
-  }
 
-  /**
-   * 被控面待审清单数据源（审批消费批 T3，session/status 端点桥）：重启
-   * 恢复的挂起行列表（core listRestored 从零调用方接线；desktop
-   * server-face session/status 同形）——活流挂起由 approval-request chunk
-   * 流态推送不进本清单（两源不重叠）。归属校验在路由层（会话 owner 门），
-   * 行级不滤
-   */
-  listPendingApprovals(sessionId: number): RestoredApprovalItem[] {
-    return this.approvals.listRestored(sessionId).map((meta) => ({
-      toolCallId: meta.toolCallId,
-      toolName: meta.toolName,
-      argSummary: meta.argSummary,
-    }));
-  }
 
-  /** 审批决议（可选记住——审批记忆批）：remember 且批准且上送 toolName
-   *  时，经会话行取 workspaceId 后先落 toolPermission 记忆（findFirst+
-   *  create 幂等——复合唯一含可空 pattern，SQLite/PG NULL 互异不可用
-   *  upsert；先落防竞速——本次放行后同工具再触发即命中免审），后 respond；
-   *  会话归属校验由调用方（session.service approve）收口。
-   *  pattern（参数级审批批批7）：控制端审批横幅下拉的参数前缀选项上送
-   *  ——落参数级记忆行（ApproveParams.pattern）；缺席 = 整工具记忆 */
-  async approveRemember(
-    sessionId: number,
-    toolCallId: string,
-    approved: boolean,
-    remember: boolean,
-    toolName: string | null,
-    pattern?: string | null,
-  ): Promise<{ hit: boolean; remembered: boolean }> {
-    let remembered = false;
-    if (remember && approved && toolName != null && toolName !== '') {
-      const session = await this.prisma.sessionRecord.findFirst({
-        where: { id: sessionId },
-        select: { workspaceId: true },
-      });
-      if (session != null) {
-        const normalizedPattern =
-          typeof pattern === 'string' && pattern.trim() !== ''
-            ? pattern.trim()
-            : null;
-        const existing = await this.prisma.toolPermission.findFirst({
-          where: {
-            workspaceId: session.workspaceId,
-            toolName,
-            pattern: normalizedPattern,
-          },
-          select: { id: true },
-        });
-        if (!existing) {
-          await this.prisma.toolPermission.create({
-            data: {
-              workspaceId: session.workspaceId,
-              toolName,
-              ...(normalizedPattern != null
-                ? { pattern: normalizedPattern }
-                : {}),
-            },
-          });
-        }
-        remembered = true;
-      }
-    }
-    const hit = this.approvals.respond(toolCallId, approved);
-    return { hit, remembered };
-  }
 
   /** 会话工具权限模式（full=静默放行 write）；未设置缺省 default */
   /** 会话当前权限模式（session/accessMode 查询面；未设缺省 default） */
@@ -1459,7 +1349,8 @@ export class ChatRunnerService implements OnModuleInit {
       trashRoot: () => this.trashRoot(),
       permissions: this.permissions,
       approvals: this.approvals,
-      lastUserMessageId: (sessionId) => this.lastUserMessageId(sessionId),
+      lastUserMessageId: (sessionId) =>
+        lastUserMessageIdOf(sessionId, { prisma: this.prisma }),
       runFollowupContext: (sessionId, userId) =>
         chatRunFollowupContext(sessionId, userId, this.auxDeps()),
     };

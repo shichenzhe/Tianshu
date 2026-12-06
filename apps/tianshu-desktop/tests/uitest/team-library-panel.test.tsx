@@ -143,6 +143,8 @@ const COPY = {
   editingBadge: "「王五」正在编辑",
   conflict: "已被 王五 更新为 v3",
   rollbackButton: "回滚到此版本",
+  rollbackOk: "已回滚到 v4",
+  rollbackDraftDropped: "已回滚，未保存的编辑草稿已丢弃",
   pullButton: "拉取到本地",
   pullOk: "已拉取到本地",
   pullRefreshed: "本地已有该用例，已同步为团队最新版本",
@@ -273,6 +275,11 @@ beforeEach(() => {
     .mockResolvedValue({ occupant: null });
   vi.mocked(CaseLibraryApi.leaseHeartbeat).mockReset().mockResolvedValue();
   vi.mocked(CaseLibraryApi.leaseRelease).mockReset().mockResolvedValue();
+  // toast mock 工厂单例跨用例累积调用史——逐用例清（not.toHaveBeenCalled
+  // 断言依赖干净史）
+  for (const m of [toast.success, toast.error, toast.warning, toast.info]) {
+    vi.mocked(m).mockClear();
+  }
 });
 
 afterEach(() => {
@@ -454,6 +461,82 @@ describe("TeamLibraryPanel 版本历史与回滚", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("已回滚到 v4"),
     );
+  });
+});
+
+describe("TeamLibraryPanel 连接选择器滞留（P2-7）", () => {
+  it("所选连接失格（memberAk 移除）→ 自动切列表第一条；全空 → 置 null 回未连接态", async () => {
+    let conns = [conn({ id: "c1" }), conn({ id: "c2", name: "二连" })];
+    vi.mocked(ServerApi.listConnections).mockImplementation(async () => ({
+      activeConnId: null,
+      connections: conns,
+    }));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <TeamLibraryPanel />
+      </QueryClientProvider>,
+    );
+    await selectOption(await screen.findByRole("combobox"), "二连");
+    await waitFor(() => expect(TeamApi.teamInfo).toHaveBeenCalledWith("c2"));
+    // c2 的成员 AK 被移除 → 候选列表只剩 c1 → 自动切第一条（不滞留 c2）
+    conns = [conn({ id: "c1" })];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["server", "connections"] });
+    });
+    await waitFor(() => expect(TeamApi.teamInfo).toHaveBeenCalledWith("c1"));
+    // 候选全空 → 置 null → 未连接态
+    conns = [];
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ["server", "connections"] });
+    });
+    expect(await screen.findByText(COPY.disconnected)).toBeTruthy();
+  });
+});
+
+describe("TeamLibraryPanel 回滚与编辑器竞争（P2-7）", () => {
+  it("回滚成功时编辑态激活 → 丢弃草稿复位只读时间线 + toast 提示", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("team-case-editor");
+    await screen.findByText("v1");
+    fireEvent.click(
+      within(screen.getByTestId("team-version-row-1")).getByRole("button", {
+        name: COPY.rollbackButton,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.rollbackOk),
+    );
+    // 编辑器草稿丢弃：复位只读时间线 + 弃稿提示（防旧草稿以新
+    // expectedVersion 提交覆盖回滚）
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(COPY.rollbackDraftDropped),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("team-case-editor")).toBeNull(),
+    );
+    expect(screen.getByTestId("step-row")).toBeTruthy();
+  });
+
+  it("回滚成功时未在编辑 → 仅成功 toast，不弹弃稿提示", async () => {
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    await screen.findByText("v1");
+    fireEvent.click(
+      within(screen.getByTestId("team-version-row-1")).getByRole("button", {
+        name: COPY.rollbackButton,
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.rollbackOk),
+    );
+    expect(toast.warning).not.toHaveBeenCalled();
   });
 });
 

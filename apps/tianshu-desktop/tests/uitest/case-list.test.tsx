@@ -177,3 +177,20 @@ describe("CaseListView 行内重放省流（R18，review Important 2）", () => 
     );
   });
 });
+
+describe("CaseListView 空态刷新（P2-7）", () => {
+  it("空列表态渲染「刷新」按钮 → 点击再拉 caseList（不在工具栏缺席空转）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([]);
+    renderList();
+    expect(
+      await screen.findByText("暂无用例，可在对话中让成员录制生成"),
+    ).toBeTruthy();
+    const before = vi.mocked(UitestApi.caseList).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseList).mock.calls.length).toBeGreaterThan(
+        before,
+      ),
+    );
+  });
+});

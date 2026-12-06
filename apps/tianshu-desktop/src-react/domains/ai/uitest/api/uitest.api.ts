@@ -32,8 +32,9 @@ export type AssertPickKind = Exclude<PickKind, "locator">;
 
 /** 运行终态（schema testRun.status 注释口径；running 为执行中初态） */
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
-/** 运行触发来源（schema testRun.triggerType 注释口径） */
-export type UitestTriggerType = "replay" | "ai" | "heal";
+/** 运行触发来源（schema testRun.triggerType 注释口径；schedule 为定时
+ *  回归批写入——automation uitest-batch replayCase 触发参数化） */
+export type UitestTriggerType = "replay" | "ai" | "heal" | "schedule";
 /**
  * 步骤结果状态（schema testStepResult.status 注释口径 + error）：
  * error 为异常中断步（core runner StepOutcome.status 同口径——基础设施

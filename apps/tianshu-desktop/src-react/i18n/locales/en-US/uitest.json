@@ -177,6 +177,7 @@
     "versionsLoadFailed": "Failed to load version history: {{message}}",
     "rollbackButton": "Roll back to this version",
     "rollbackOk": "Rolled back to v{{version}}",
+    "rollbackDraftDropped": "Rolled back — unsaved edit draft discarded",
     "pullButton": "Pull to local",
     "pullOk": "Pulled to local workspace",
     "pullRefreshed": "Case already exists locally — synced to the latest team version",

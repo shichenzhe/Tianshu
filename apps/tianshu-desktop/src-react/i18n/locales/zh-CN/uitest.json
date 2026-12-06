@@ -177,6 +177,7 @@
     "versionsLoadFailed": "版本历史加载失败：{{message}}",
     "rollbackButton": "回滚到此版本",
     "rollbackOk": "已回滚到 v{{version}}",
+    "rollbackDraftDropped": "已回滚，未保存的编辑草稿已丢弃",
     "pullButton": "拉取到本地",
     "pullOk": "已拉取到本地",
     "pullRefreshed": "本地已有该用例，已同步为团队最新版本",

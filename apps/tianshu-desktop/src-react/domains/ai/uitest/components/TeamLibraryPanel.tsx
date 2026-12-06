@@ -468,15 +468,18 @@ function CentralCaseEditor({
 /** 版本历史（versions 倒序快照链）：列表 + 行内回滚（目标版快照为新
  *  version 追加，乐观锁同 update——expectedVersion 带当前 version）。
  *  回滚只还原版本表列集（name/baseUrl/stepsJson），按钮文案不含「还原
- *  全部字段」语义 */
+ *  全部字段」语义。onRollbackApplied：回滚成功回调（编辑器竞争收口
+ *  P2-7——详情段用于丢弃激活中的编辑草稿） */
 function VersionHistorySection({
   connId,
   caseId,
   currentVersion,
+  onRollbackApplied,
 }: {
   connId: string;
   caseId: string;
   currentVersion: number;
+  onRollbackApplied?: () => void;
 }) {
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
@@ -494,6 +497,7 @@ function VersionHistorySection({
         connId,
       );
       toast.success(t("uitest:team.rollbackOk", { version: next.version }));
+      onRollbackApplied?.();
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "centralCaseVersions", connId, caseId],
       });
@@ -728,6 +732,14 @@ function CentralCaseDetailSection({
         connId={connId}
         caseId={detail.id}
         currentVersion={detail.version}
+        onRollbackApplied={() => {
+          // 编辑器与回滚竞争收口（P2-7）：回滚刷新 detail 但编辑器草稿
+          // 保留——旧草稿随后以新 expectedVersion 提交可覆盖回滚；编辑
+          // 态激活即弃稿复位 + 提示
+          if (!editing) return;
+          setEditing(false);
+          toast.warning(t("uitest:team.rollbackDraftDropped"));
+        }}
       />
     </div>
   );
@@ -755,8 +767,17 @@ export default function TeamLibraryPanel({
       ),
     [connsQuery.data],
   );
-  // 恰一条自动选中并隐藏选择器（R72）；多条/零条等显式交互
+  // 恰一条自动选中并隐藏选择器（R72）；多条/零条等显式交互。滞留修复
+  // （P2-7）：所选连接已不在候选列表（成员 AK 被移除/连接删除）→ 自动
+  // 切第一条（列表空置 null 回未连接态）——不再滞留失格选择
   useEffect(() => {
+    if (
+      selectedConnId !== null &&
+      !teamConns.some((c) => c.id === selectedConnId)
+    ) {
+      setSelectedConnId(teamConns.length > 0 ? teamConns[0].id : null);
+      return;
+    }
     if (selectedConnId === null && teamConns.length === 1) {
       setSelectedConnId(teamConns[0].id);
     }

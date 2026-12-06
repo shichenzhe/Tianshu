@@ -99,6 +99,9 @@ function mountBody(html: string): void {
 
 beforeEach(() => {
   vi.useFakeTimers();
+  // 测试钩子预置门（第三批 spec §3-4）：哨兵预置后 __emitForTest 才挂
+  //（负例用例内自行 delete）
+  windowObj().__TIANSHU_UITEST_TEST__ = true;
   mountBody("");
   for (const id of [STYLE_ID, BAR_ID, OVERLAY_ID]) {
     document.getElementById(id)?.remove();
@@ -165,6 +168,17 @@ describe("computeChain（脚本命名空间，jsdom 求值）", () => {
     expect(typeof ns.pickCancel).toBe("function");
     expect(typeof ns.computeChain).toBe("function");
     expect(typeof ns.__emitForTest).toBe("function");
+    expect(ns.__installed).toBe(true);
+  });
+
+  it("测试钩子预置门（第三批 spec §3-4）：无哨兵 __TIANSHU_UITEST_TEST__ → __emitForTest 不挂（生产页面零暴露），其余面照常", () => {
+    mountBody("<button>ok</button>");
+    delete windowObj().__TIANSHU_UITEST_TEST__;
+    const ns = boot();
+    expect("__emitForTest" in ns).toBe(false);
+    expect(typeof ns.pick).toBe("function");
+    expect(typeof ns.pickCancel).toBe("function");
+    expect(typeof ns.computeChain).toBe("function");
     expect(ns.__installed).toBe(true);
   });
 

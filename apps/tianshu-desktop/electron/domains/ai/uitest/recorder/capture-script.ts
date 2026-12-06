@@ -75,7 +75,8 @@ export function getRoleOf(el: Element): string | null {
 
 /**
  * 注入脚本源（addInitScript 字符串）：内部挂 window.__tianshuRec 命名空间
- * （pick/pickCancel/computeChain/__emitForTest/__events）。
+ * （pick/pickCancel/computeChain/__events；__emitForTest 仅测试环境预置
+ * 页面哨兵 __TIANSHU_UITEST_TEST__ 时挂——第三批 spec §3-4 预置门）。
  */
 export const CAPTURE_SCRIPT = `
 (() => {
@@ -377,8 +378,13 @@ export const CAPTURE_SCRIPT = `
     pick: pick,
     pickCancel: exitPick,
     computeChain: computeChain,
-    __emitForTest: dispatchForTest,
     __events: events,
   };
+  // 测试钩子预置门（第三批 spec §3-4）：仅测试环境预置页面哨兵
+  // window.__TIANSHU_UITEST_TEST__ 时挂 __emitForTest——生产页面不暴露
+  //（宿主不受影响：受信事件分派走上方局部闭包，不经命名空间）
+  if (window.__TIANSHU_UITEST_TEST__) {
+    window.__tianshuRec.__emitForTest = dispatchForTest;
+  }
 })();
 `;

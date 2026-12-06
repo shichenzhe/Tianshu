@@ -20,13 +20,15 @@
 
 ## P1（显式续期管理）
 
+> OM 批（2026-12-06）收官：P1 全部清偿或终态登记（P1-1 lint 清偿、P1-4 迁移收编、P1-5 双端终态；P1-2/P1-3 维持既定清偿路径）。
+
 | # | 欠账 | 来源 | 状态 |
 |---|---|---|---|
 | P1-1 | ~~server lint ~190 errors（subtree 上游债，根仓修会成冲突面）~~ **已清偿（2026-12-06，OM-S3）**：实况复核仅 34 个 prettier 格式错（`--fix` 清零，diff 纯格式无语义改动）——「~190 语义性错误」为过时数字，「subtree 冲突面」在单根历史下不成立（无上游）。CI server job lint 步已恢复（须在 prisma generate 后跑：generated 未入库，缺失时 type-aware 规则假红 1800+，worktree 实证）。残余 353 条 eslint-disable 压制消息降级 P2-2 | ci.yml 注释 | ✅（残余见 P2-2） |
 | P1-2 | 桌面端 54 用例 Windows 平台假设（chmod/SIGTERM/路径分隔符） | 2026-11-02 裁定 | 已补 Windows test:packages 冒烟（AR-T6）；全量清偿另批 |
 | P1-3 | drift 42 对消亡期限（2027-06-30；13 对已定性 permanent） | AR-T3 | 到期逐对处置：收编除册或升格 permanent |
 | P1-4 | ~~ensure* 散点迁移（21 个）未收编单点 runner~~ **已清偿（2026-12-05，AR-T2 S2）**：schema 类十 ensure 收编 v8..v17，注册表+runner+逐步落账（migration-runner.test 四场景守护）；余 ensure*（TianshuData/webhook/face 等运行时服务类）不属迁移面 | AR-T2 spec | ✅ |
-| P1-5 | chat.service.ts 拆分：3035→2066 行（AR-T5 五刀 2026-12-05 全落地——chat-context-assembly/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator/chat-toolset 五模块迁出，每刀全量绿逐刀提交，累计 -969） | AR-T5 spec | **终态登记（结构到位，数字目标撤销）**：残余 2066 行为内聚编排门面——IPC 注册面 + 入口编排（send/sendRound/resumeTurn/regenerate/editAndResend/compact）+ 组装解析群（resolveAgentOptions/loadFallbackModel/collectSkills）+ 状态/快照面；进一步拆分为纯 IPC 搬家无实值。原 <800 行目标基于拆前结构估算，撤销 |
+| P1-5 | chat.service.ts 拆分：3035→2066 行（AR-T5 五刀 2026-12-05 全落地——chat-context-assembly/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator/chat-toolset 五模块迁出，每刀全量绿逐刀提交，累计 -969） | AR-T5 spec | **终态登记（结构到位，数字目标撤销）**：残余 2066 行为内聚编排门面——IPC 注册面 + 入口编排（send/sendRound/resumeTurn/regenerate/editAndResend/compact）+ 组装解析群（resolveAgentOptions/loadFallbackModel/collectSkills）+ 状态/快照面；进一步拆分为纯 IPC 搬家无实值。原 <800 行目标基于拆前结构估算，撤销。**server 侧同构五刀 OM 批 S4 已落地**（chat-runner.service.ts 2151→964 行，src/core/chat/ 五模块与桌面端同名对照，2026-12-06） |
 | P1-6 | ~~prettier 默认尾逗号与 CLAUDE.md「无尾随逗号」矛盾~~ **已裁定清偿（2026-12-05，AR 批）**：改 CLAUDE.md 对齐工具链实况（trailingComma=all 即 prettier 3 默认、无独立 .prettierrc；改配置会引全仓格式大 diff 零收益——lint 债清偿批已按默认配置清完 631 处格式债） | memory 挂账 | ✅ |
 | P1-7 | ~~@tianshu/protocol ServerEvent 类型面缺 teamVaultKey 字段~~ **已清偿（2026-12-05，AR 批 `188653c0`）**：server.connected 载荷补 `teamVaultKey?: { source: string; degraded: boolean }`（宽松口径与 desktop wire 一致）；消费侧 as 断言移除（复核保留为运行时防御）；packages 477/477 + desktop console 域 192/192 绿 | AR-T4 | ✅ |
 

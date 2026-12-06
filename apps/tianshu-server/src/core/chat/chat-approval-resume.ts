@@ -24,16 +24,14 @@ export interface ChatApprovalResumeDeps {
     userId: number;
     onChunk?: (chunk: ChatStreamChunk) => void;
   }): Promise<unknown>;
-  onContinuationChunk?(
-    sessionId: number,
-    chunk: ChatStreamChunk,
-  ): void;
+  onContinuationChunk?(sessionId: number, chunk: ChatStreamChunk): void;
 }
-
 
 /** A10 审批记忆批：当前 full 授权会话 id 列表（permission/listFullGrants
  *  数据源——运行态内存表，全局语义与桌面被控面同口径） */
-export function listFullGrantSessionIds(deps: ChatApprovalResumeDeps): number[] {
+export function listFullGrantSessionIds(
+  deps: ChatApprovalResumeDeps,
+): number[] {
   return deps.permissions.listFull();
 }
 
@@ -48,12 +46,18 @@ export function revokeAllFullGrants(deps: ChatApprovalResumeDeps): number {
 }
 
 /** 审批决议（T7 relay 转发控制端应答）；未知 id 返回 false */
-export function approveApproval(toolCallId: string, approved: boolean, deps: ChatApprovalResumeDeps): boolean {
+export function approveApproval(
+  toolCallId: string,
+  approved: boolean,
+  deps: ChatApprovalResumeDeps,
+): boolean {
   return deps.approvals.respond(toolCallId, approved);
 }
 
 /** 扫 approvalPending 未决行重建内存表（失败仅记日志不阻断启动） */
-export async function restorePendingApprovals(deps: ChatApprovalResumeDeps): Promise<void> {
+export async function restorePendingApprovals(
+  deps: ChatApprovalResumeDeps,
+): Promise<void> {
   try {
     const restored = await deps.approvals.restore();
     if (restored.length > 0) {
@@ -65,7 +69,10 @@ export async function restorePendingApprovals(deps: ChatApprovalResumeDeps): Pro
 }
 
 /** 会话最后一条 user 消息 id（审批挂起行锚定消息历史用）；查询失败 null */
-export async function lastUserMessageId(sessionId: number, deps: Pick<ChatApprovalResumeDeps, 'prisma'>): Promise<number | null> {
+export async function lastUserMessageId(
+  sessionId: number,
+  deps: Pick<ChatApprovalResumeDeps, 'prisma'>,
+): Promise<number | null> {
   try {
     const row = await deps.prisma.messageRecord.findFirst({
       where: { sessionId, role: 'user' },
@@ -103,7 +110,7 @@ export async function resumeRestoredApproval(
     argsDigest: string | null;
   },
   approved: boolean,
-    deps: ChatApprovalResumeDeps,
+  deps: ChatApprovalResumeDeps,
 ): Promise<void> {
   try {
     const session = await deps.prisma.sessionRecord.findFirst({
@@ -120,18 +127,15 @@ export async function resumeRestoredApproval(
     }
     // 预注入先行（审批消费批 T3）：一级（toolCallId）+二级（签名）双注册
     // ——续流内同签名重触发直通，决议跨中断传递
-    deps.approvals.preseedDecision(
-      meta.toolCallId,
-      approved,
-      meta.sessionId,
-      { toolName: meta.toolName, argsDigest: meta.argsDigest },
-    );
+    deps.approvals.preseedDecision(meta.toolCallId, approved, meta.sessionId, {
+      toolName: meta.toolName,
+      argsDigest: meta.argsDigest,
+    });
     await deps.run({
       sessionId: meta.sessionId,
       content: approvalResumeDirective(meta, approved),
       userId,
-      onChunk: (chunk) =>
-        deps.onContinuationChunk?.(meta.sessionId, chunk),
+      onChunk: (chunk) => deps.onContinuationChunk?.(meta.sessionId, chunk),
     });
   } catch (e) {
     deps.logger.warn(
@@ -152,7 +156,10 @@ export async function resumeRestoredApproval(
  * 流态推送不进本清单（两源不重叠）。归属校验在路由层（会话 owner 门），
  * 行级不滤
  */
-export function listPendingApprovals(sessionId: number, deps: Pick<ChatApprovalResumeDeps, 'approvals'>): RestoredApprovalItem[] {
+export function listPendingApprovals(
+  sessionId: number,
+  deps: Pick<ChatApprovalResumeDeps, 'approvals'>,
+): RestoredApprovalItem[] {
   return deps.approvals.listRestored(sessionId).map((meta) => ({
     toolCallId: meta.toolCallId,
     toolName: meta.toolName,

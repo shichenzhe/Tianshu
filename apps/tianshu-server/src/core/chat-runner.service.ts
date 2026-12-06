@@ -1,31 +1,28 @@
 /**
- * 会话编排服务（自 mirror electron/domains/ai/chat/chat.service.ts 的
- * send/sendRound/streamAndPersist/assembleContext/resolveAgentOptions/
- * collectToolDefinitions 链路移植为无头版，DB 读写走本仓 Prisma
- * SessionRecord/MessageRecord）。
- * RC-T5：chat 纯逻辑（blocks/截断/参数合并/错误分类/时间行/场景 prompt/
- * runChatStream/consumeAgentStream）改经 @tianshu/core 包消费，本地副本已删
- * （context-usage/expert-catalog/skill-prompt 保留，见同目录）；本文件迁自
- * src/core/chat/ 并持有 runChatStream 薄包装（固定注入 toLangChainTools）。
+ * 会话编排服务（OM 批 S4 五刀拆分后 967 行编排门面——mirror desktop
+ * chat.service.ts AR-T5 同构五模块在 src/core/chat/ 同名对照）。
  *
- * 无头端裁剪（详见 README 来源表）：
- * - 自动压缩（T32 autoCompact/compactRound/handover-summary）不移植——
- *   超窗兜底仍由 truncateHistory 硬截；压缩态**读取**（compactedUpToId/
- *   summary 过滤 + system 摘要段注入）保留，桌面端写入的压缩态可正确消费
- * - 标题自动生成 /
- *   专家目录与专家团（recommend_expert/dispatch）/ 项目上下文
- *   prompt（project-prompt）/ 监控埋点（recordLlmCall/recordToolCall）不移植
- * - 个性化 prompt 注入 PL-1 起移植：读侧 src/core/personalization.ts（option
- *   现查+异常回退默认），system 组装经 buildPersonalizedSystem 包裹
- *   modeSystem（persona 前置+行为段后置）；无头端 Profile 初始为空 =
- *   mirror 未配置时行为一致
- * - toolPermission 工作空间工具记忆表已移植（审批记忆批）：approve
- *   remember 写入 + isToolAllowed 查表免审；记忆查看/撤销端点不透出
- *   （远端记忆管理留桌面安全中心）
- * - 审批裁定（T7 起）：default 模式需审批操作经 tool-gate
- *   autoDenyApprovals 门自动拒绝（denied chunk + config 放行文案，不挂起）；
- *   auto-approve 模式等价 mirror full 模式静默放行；manual 模式挂起等
- *   session/approve 端点的远程应答（超时自动 deny，移动端 spec §4.3）
+ * 职责地图（门面持有）：
+ *  ① 回合编排主循环——run/regenerate/editAndResend/compact/stop/resumeTurn
+ *    /findResumableTurn（aborts 表与 checkpointer 解析在此）
+ *  ② 运行态持有——aborts Map / ApprovalCoordinator / PermissionStore
+ *  ③ IPC/端点面——polish/getUsageBreakdown/approve 族公有薄委托
+ *  ④ ChatRunnerDeps 注入（modelFactory/config/onContinuationChunk）
+ *
+ * 五模块委托（OM-S4b..f，deps 显式注入+回调倒置，模块不反向 import 本服务）：
+ *  - 上下文组装   → chat/chat-context-assembly.ts（assembleChatContext）
+ *  - 辅助补全     → chat/chat-aux-completions.ts（polish/标题/运行摘要/用量）
+ *  - 审批恢复     → chat/chat-approval-resume.ts（restore/resume/决议/记忆）
+ *  - 流式落库     → chat/chat-stream-orchestrator.ts（streamAndPersist/
+ *    loadFallbackModel/runChatStream 包装——服务 re-export 保 API 面）
+ *  - 工具集       → chat/chat-toolset.ts（collectChatToolDefinitions）
+ *
+ * 历史注记：本文件自 mirror chat.service.ts 移植为无头版（DB 走本仓
+ * Prisma SessionRecord/MessageRecord）；RC-T5 起 chat 纯逻辑经 @tianshu/core
+ * 消费。无头端裁剪明细见 README 移植来源表：自动压缩/标题 AI 生成/专家团
+ * 推荐/项目上下文 prompt 不移植（truncateHistory 硬截兜底、压缩态读取
+ * 保留）；个性化注入 PL-1 起在座；toolPermission 工作空间记忆在座。
+ *
  */
 import {
   Injectable,
@@ -37,58 +34,22 @@ import {
 import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
-import { randomUUID } from 'node:crypto';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
-import { SystemMessage, HumanMessage } from '@langchain/core/messages';
-import type { AutomationRun } from '@prisma/client';
 // 值导入（非 import type）：Nest DI 按 emitDecoratorMetadata 解析构造参数，
 // type-only 导入会退化为 Function 导致 ChatCoreModule 装配失败
-import { openSecret } from 'src/commons/security/secret-field';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 // 纯逻辑实现自 @tianshu/core 包消费（RC-T5 接入，mirror 为准——原
 // src/core/chat/ 本地副本已删）；块类型契约在 @tianshu/protocol
-import {
-  buildPersonalizedSystem,
-  buildRunFollowupContext,
-  buildScenarioSystem,
-  effectiveContextWindow as effectiveContextWindowOf,
-  countTextTokens,
-  estimateMessageTokens,
-  estimateReserveTokens,
-  isRememberedPermission,
-  truncateHistory,
-  trimHistoryToolOutputs,
-  mergeParams,
-  runChatStream as runChatStreamCore,
-  runOwnerOf,
-  serializeBlocks,
-  type ChatStreamOptions as ChatStreamOptionsCore,
-  type ChatStreamResult,
-  withTimeBlock,
-  recordLlmCall,
-  recordToolCall,
-  usageFromBlocks,
-  requestBaselineTokens,
-  recordUsageSample,
-  modelFamilyKey,
-  calibrationRatio,
-  modelSupportsTools,
-} from '@tianshu/core';
+import { serializeBlocks } from '@tianshu/core';
 import type {
-  AutomationRunDetail,
   ChatStreamChunk,
   MessageBlock,
   ResumableTurnInfo,
   RestoredApprovalItem,
 } from '@tianshu/protocol';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
-import {
-  loadCalibrationStateFromDb,
-  saveCalibrationState,
-  usagePairingInput,
-} from './calibration-store';
-import { buildSystemPrompt, type SkillSummary } from './skill-prompt';
+import { loadCalibrationStateFromDb } from './calibration-store';
 // 聊天面 checkpoint 面（resumeTurn 远程化批 Task 1，desktop streamAndPersist
 // mirror）：thread 命名/探测/清理六符号取自 graph 域 checkpoint-store（共库
 // 隔离——chat-{sessionId}-turn- 前缀 GLOB，graph run thread 不受波及）
@@ -96,7 +57,6 @@ import {
   chatThreadId,
   chatThreadLastCheckpointAt,
   deleteChatThread,
-  deleteChatThreadsBySession,
   getCheckpointSaver,
   latestPendingChatTurn,
 } from './graph/checkpoint-store';
@@ -106,26 +66,10 @@ import {
   type ModelCallOptions,
   type ProviderRuntimeInfo,
 } from './provider/model-factory';
-import { loadSkills, type SkillInfo } from './tools/skill-loader';
-import { makeReadSkillTool } from './tools/read-skill';
-import { makeCreateSkillTool } from './tools/create-skill';
-import { makePlanTools, PLAN_TOOL_NAMES } from './tools/plan-tools';
-import { makeWebTools } from './tools/web-tools';
-import { makeRunCommandTool } from './tools/command-tool';
-import { FILE_TOOLS } from './tools/file-tools';
-import { BROWSER_BRIDGE_TOOLS } from './tools/bridge/browser-bridge-tools';
-import { makeLibrarySearchTool } from './library/library-tools';
-import { makeHistorySearchTool } from './tools/history-search-tool';
-import { normalizeWorkspacePath } from './tools/workspace-path';
 import type { ToolDefinition } from './tools/tool-definition';
-import { WORKFLOW_TOOL_NAMES } from './tools/workflow-tools';
-import { DISPLAY_TOOL_NAMES } from './tools/display-tools';
 // 工具实例经零依赖 toolbox 取用——chat-runner 顶部直接 import registry
 // 会补全既有静态环②（见 workflow-toolbox 头注释），registry 不在此引
-import { getWorkflowToolbox } from './tools/workflow-toolbox';
-import type { AgentStreamOptions } from './tools/tool-gate';
-import { toLangChainTools } from './tools/langchain-tool-adapter';
-import { ApprovalCoordinator, approvalResumeDirective } from './tools/approval';
+import { ApprovalCoordinator } from './tools/approval';
 import { createPrismaApprovalStore } from './tools/approval-store';
 import { PermissionStore, type AccessMode } from './tools/permission-mode';
 import {
@@ -151,7 +95,11 @@ import {
   resumeRestoredApproval,
   type ChatApprovalResumeDeps,
 } from './chat/chat-approval-resume';
-export { runChatStream, type ChatStreamOptions } from './chat/chat-stream-orchestrator';
+export {
+  runChatStream,
+  type ChatStreamOptions,
+} from './chat/chat-stream-orchestrator';
+import { collectChatToolDefinitions } from './chat/chat-toolset';
 export type { ChatStreamResult } from './chat/chat-stream-orchestrator';
 import {
   IMAGE_MIME_OF,
@@ -159,7 +107,6 @@ import {
   streamAndPersist,
   type ChatStreamDeps,
 } from './chat/chat-stream-orchestrator';
-import { loadPersonalization } from './personalization';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
 
 /** run 入参（T7 send 端点调用面） */
@@ -187,7 +134,6 @@ export interface ChatRunnerRunOptions {
   onChunk?: (chunk: ChatStreamChunk) => void;
 }
 
-
 /** images → ImageBlock 数组（FA-T1）：attachments/ 前缀校验 + mime 派生 */
 function imageBlocksOf(images: string[]): MessageBlock[] {
   return images.map((imagePath) => {
@@ -207,7 +153,6 @@ function imageBlocksOf(images: string[]): MessageBlock[] {
     } satisfies MessageBlock;
   });
 }
-
 
 /** 运行配置（config.yml tianshu 段的最小消费集） */
 export interface ChatRunnerConfig {
@@ -243,8 +188,6 @@ export interface ChatRunnerDeps {
 /** Nest 注入 token（缺席时构造缺省依赖，直连单测无需装配） */
 export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
 
-
-
 /**
  * /compact 摘要指令（A9 批自 mirror chat.service.ts COMPACT_DIRECTIVE 移植，
  * 逐字对齐——两仓模型可见指令同源；压缩轮即以该指令走一次普通 send
@@ -252,7 +195,6 @@ export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
  */
 const COMPACT_DIRECTIVE =
   '请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。';
-
 
 /** assistant blocks JSON → 纯文本（text 块拼接；解析失败返回空串——
  *  mirror chat.service extractAssistantText 无头版，compact 摘要回填用） */
@@ -271,9 +213,6 @@ function extractAssistantText(blocksJson: string): string {
   }
 }
 
-
-
-
 /** ~ 展开（config.yml dataRoot 支持 ~ 前缀） */
 function expandHome(p: string): string {
   if (p === '~') return os.homedir();
@@ -289,7 +228,6 @@ export function resolveDataRoot(configured: string): string {
     ? process.env.TIANSHU_DATA_ROOT
     : expandHome(configured);
 }
-
 
 @Injectable()
 export class ChatRunnerService implements OnModuleInit {
@@ -421,7 +359,11 @@ export class ChatRunnerService implements OnModuleInit {
         ]),
         assistantId: options.assistantId ?? session.assistantId ?? undefined,
       });
-      await autotitleChatSession(options.sessionId, options.content, this.auxDeps());
+      await autotitleChatSession(
+        options.sessionId,
+        options.content,
+        this.auxDeps(),
+      );
       await this.streamAndPersist(options.sessionId, userId, abort, options);
     } catch (error) {
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
@@ -670,7 +612,6 @@ export class ChatRunnerService implements OnModuleInit {
     };
   }
 
-
   /** 中止会话当前流（未决审批一并作废），返回是否存在进行中的流 */
   stop(sessionId: number): boolean {
     const abort = this.aborts.get(sessionId);
@@ -854,8 +795,6 @@ export class ChatRunnerService implements OnModuleInit {
     };
   }
 
-
-
   /** 重启恢复入口（A1 批 Task 5）：PrismaService onModuleInit 建表之后 */
   async onModuleInit(): Promise<void> {
     await this.restorePendingApprovals();
@@ -869,17 +808,11 @@ export class ChatRunnerService implements OnModuleInit {
     );
   }
 
-
-
-
-
-
   /** 会话工具权限模式（full=静默放行 write）；未设置缺省 default */
   /** 会话当前权限模式（session/accessMode 查询面；未设缺省 default） */
   getAccessMode(sessionId: number): AccessMode {
     return this.permissions.get(sessionId);
   }
-
 
   setAccessMode(sessionId: number, mode: AccessMode): void {
     this.permissions.set(sessionId, mode);
@@ -903,7 +836,6 @@ export class ChatRunnerService implements OnModuleInit {
   ) {
     return loadFallbackModel(modelRow, userId, upperLayers, this.streamDeps());
   }
-
 
   private resolveChatCheckpointer(): SqliteSaver | undefined {
     try {
@@ -955,10 +887,7 @@ export class ChatRunnerService implements OnModuleInit {
     };
   }
 
-
-
   /** 采样参数经构造注入（终审 T9c 口径：不随请求下发模型） */
-
 
   /**
    * 上下文组装（mirror assembleContext 无头版）：会话/模型/助手 → 参数
@@ -987,118 +916,13 @@ export class ChatRunnerService implements OnModuleInit {
     };
   }
 
-
-
-  /**
-   * 注入工具集（mirror collectToolDefinitions 无头版）：read_skill 常驻
-   * （未绑定目录也注入）；create_skill 落盘用户技能目录不依赖工作空间，
-   * 同样常驻；plan_* 项目专属（仅项目会话注入）；文件五件与 fetch
-   * 依赖工作空间路径，仅绑定目录后注入；bash 例外——未绑定目录
-   * 也注入（cwd 锚点落家目录；allowDangerousTools=false 时在门层整体拒绝）；
-   * browser 四件桥版（TB-T2/R3 缺口 1，spec §2.3）常驻注入——执行体发
-   * tool.request 转控制端桌面执行，不依赖本机工作空间；library_search
-   * （PL-2，spec §2.2）同样常驻——用户级资料库语义检索，不依赖工作空间。
-   */
-  /**
-   * 不支持工具模型已告警会话集（B2 批 Task 3，C4 catalog tools 消费——
-   * 计数口径层，mirror desktop toolsWarnedSessions 同款）：每会话只告警
-   * 一次；内存态（重启丢失仅是可能再告警一次，可接受）
-   */
-  private toolsWarnedSessions = new Set<number>();
-
-  /** 不支持工具模型告警（计数口径层）：catalog 判定在装配入口已过，本方法只管一次/会话去重 */
-  private warnIfToolsToUnsupportedModel(
-    sessionId: number | null,
-    modelId: string,
-  ): void {
-    if (sessionId === null || this.toolsWarnedSessions.has(sessionId)) {
-      return;
-    }
-    this.toolsWarnedSessions.add(sessionId);
-    this.logger.warn(
-      `模型 ${modelId} 目录声明不支持工具调用（catalog tools: false），本轮不注入工具组——按纯聊天执行（B2 C4 tools 路由）`,
-    );
-  }
-
   private collectToolDefinitions(ctx: AssembledContext): ToolDefinition[] {
-    // C4 tools 路由（B2 批 Task 3，mirror desktop collectToolDefinitions
-    // 同款）：catalog 显式 tools === false → 零注入（工具数组空——模型收
-    // 不到 tools，纯聊天跑）+ warn 一次/会话（键 sessionId，形态对齐
-    // desktop visionWarnedSessions 先例）；undefined（已收录未声明）/未
-    // 收录零拦截零变化——谓词单源 @tianshu/core modelSupportsTools
-    if (!modelSupportsTools(ctx.modelRow.modelId)) {
-      this.warnIfToolsToUnsupportedModel(
-        ctx.agent.sessionId,
-        ctx.modelRow.modelId,
-      );
-      return [];
-    }
-    const baseTools: ToolDefinition[] = [
-      ...FILE_TOOLS,
-      makeRunCommandTool(),
-      ...makeWebTools(),
-      makeCreateSkillTool({
-        skillsRoot: this.skillsDir(),
-        prisma: this.prisma.skillRecord,
-      }),
-    ];
-    const workspaceScoped = ctx.agent.workspacePath
-      ? baseTools
-      : baseTools.filter(
-          (def) => def.name === 'bash' || def.name === 'create_skill',
-        );
-    const injected = ctx.isProjectSession
-      ? workspaceScoped
-      : // plan 组项目专属：非项目会话剔除（显式名集——2026-10-29 改名
-        // 批次 todo_* 坍缩后原 plan_ 前缀过滤失效，mirror 同款修正）
-        workspaceScoped.filter((def) => !PLAN_TOOL_NAMES.includes(def.name));
-    const planTools = ctx.isProjectSession
-      ? makePlanTools({ prisma: this.prisma })
-      : [];
-    return [
-      makeReadSkillTool(ctx.skills),
-      ...planTools,
-      ...injected,
-      ...BROWSER_BRIDGE_TOOLS,
-      // PL-2：library_search 资料库语义检索常驻（用户级资料库不依赖工作
-      // 空间；显式注入本仓 prisma，不经 graph 运行时解析）
-      makeLibrarySearchTool({ db: this.prisma }),
-      // search_history（spec 2026-11-02 移植批）：历史会话检索常驻（用户
-      // 级能力不依赖工作空间；三级裁剪兜底回捞，mirror 同批落地）
-      makeHistorySearchTool({ db: this.prisma }),
-      // F1/F2（2026-10-29）：工作流六件 + 展示三件——mirror
-      // filterToolsBySession 展示组/工作流组同门轻量复刻（automation/
-      // coding 场景，或安装了 workflow-creator 技能）；实例自聚合 registry
-      // 取（装配在 GraphModule 启动工厂，run 闭包走 GraphService.run——
-      // registry 缺席即测试态未挂 GraphModule，自然不注入）
-      ...this.workflowTools(ctx),
-    ];
+    return collectChatToolDefinitions(ctx, {
+      prisma: this.prisma,
+      logger: this.logger,
+      skillsDir: () => this.skillsDir(),
+    });
   }
-
-  /** 工作流+展示工具门控（mirror tool-groups 轻量复刻；场景值域
-   *  daily/coding/design/automation 按值判定）。per-skill 工具声明批
-   *  （skills-tools-mcp §6-1）：挂载技能 frontmatter `tools: workflow`
-   *  声明同样开门（mirror skillDeclaredGroups 同语义轻量复刻） */
-  private workflowTools(ctx: AssembledContext): ToolDefinition[] {
-    const capable =
-      ctx.scenario === 'automation' ||
-      ctx.scenario === 'coding' ||
-      ctx.skills.some(
-        (skill) =>
-          skill.name === 'workflow-creator' ||
-          (skill.tools ?? []).includes('workflow'),
-      );
-    if (!capable) {
-      return [];
-    }
-    const names = new Set<string>([
-      ...WORKFLOW_TOOL_NAMES,
-      ...DISPLAY_TOOL_NAMES,
-    ]);
-    return getWorkflowToolbox().filter((def) => names.has(def.name));
-  }
-
-
 
   /** 追加消息并刷新会话时间戳（mirror SessionRepository.appendMessage 同构） */ private async appendMessage(message: {
     sessionId: number;

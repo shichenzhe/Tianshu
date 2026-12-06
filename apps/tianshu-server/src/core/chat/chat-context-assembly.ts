@@ -45,7 +45,6 @@ export interface ChatContextAssemblyDeps {
   runFollowupContext(sessionId: number, userId: number): Promise<string | null>;
 }
 
-
 /** P3 计划模式指令段（设计 spec §4 逐字；原 run-chat-stream.ts 副本迁入） */
 const PLAN_MODE_INSTRUCTION =
   '当前处于计划模式：请先分析任务并输出完整可执行的计划（步骤/涉及文件/命令），在我明确确认之前不要调用任何工具执行操作。';
@@ -219,8 +218,7 @@ export async function assembleChatContext(
 
   // /compact 压缩态：历史只取压缩点之后（摘要经 system 注入替代旧消息）；
   // 宽松判空与 mirror 同口径
-  const compacted =
-    session.compactedUpToId != null && session.summary != null;
+  const compacted = session.compactedUpToId != null && session.summary != null;
   const history = (
     await deps.prisma.messageRecord.findMany({
       where: {
@@ -250,9 +248,7 @@ export async function assembleChatContext(
 
   // 模式归一（P3 spec R5）：DB null/未识别值归一 agent；ask 零工具零技能
   const mode: 'agent' | 'ask' | 'plan' =
-    session.mode === 'ask' || session.mode === 'plan'
-      ? session.mode
-      : 'agent';
+    session.mode === 'ask' || session.mode === 'plan' ? session.mode : 'agent';
   // 模式为 plan 的属地依据：会话关联项目即视为项目会话（plan_* 注入判定）
   const isProjectSession = session.projectId != null;
 
@@ -260,13 +256,11 @@ export async function assembleChatContext(
     ? normalizeWorkspacePath(workspace.directoryPath)
     : null;
   const skills =
-    mode === 'ask' ? [] : await collectChatSkills(workspaceDir ?? undefined, deps);
+    mode === 'ask'
+      ? []
+      : await collectChatSkills(workspaceDir ?? undefined, deps);
 
-  const modeSystem = buildModeSystem(
-    mode,
-    assistantRow?.systemPrompt,
-    skills,
-  );
+  const modeSystem = buildModeSystem(mode, assistantRow?.systemPrompt, skills);
   // 个性化段注入（PL-1，mirror chat.service assembleContext 同构）：
   // persona 前置 + 行为段（风格/身份/记忆/画像/指令）后置包裹 modeSystem，
   // 场景段仍居末；全默认（无头端 Profile 初始为空）时逐字节还原 modeSystem

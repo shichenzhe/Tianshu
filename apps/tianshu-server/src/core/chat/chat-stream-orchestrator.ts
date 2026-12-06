@@ -26,7 +26,7 @@ import {
   type ChatStreamResult,
   mergeParams,
 } from '@tianshu/core';
-import type { ChatStreamChunk, MessageBlock } from '@tianshu/protocol';
+import type { ChatStreamChunk } from '@tianshu/protocol';
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import { createChatModel } from '../provider/model-factory';
 import { toLangChainTools } from '../tools/langchain-tool-adapter';
@@ -84,7 +84,6 @@ export interface ChatStreamDeps {
   /** 作废本会话未决审批（voidAll）——finally 收尾 */
   voidApprovals(sessionId: number): void;
 }
-
 
 /** ImageBlock mime 按扩展名（mirror workspace-files IMAGE_MIME 同口径） */
 export const IMAGE_MIME_OF: Record<string, string> = {
@@ -190,8 +189,7 @@ export async function loadFallbackModel(
         type: fbProvider.type,
         baseUrl: fbProvider.baseUrl,
         apiKey:
-          openSecret('provider.apiKey', fbProvider.apiKey ?? null) ??
-          undefined,
+          openSecret('provider.apiKey', fbProvider.apiKey ?? null) ?? undefined,
         extraHeaders:
           openSecret(
             'provider.extraHeaders',
@@ -298,13 +296,18 @@ export async function streamAndPersist(
   // 行参数构造 + 自身窗口截断；未配置/不可用为 undefined，主链路行为
   // 与既有完全一致。上层参数层与主链 mergeParams 同序（assistant——
   // server 无单次请求 overrides 层），模型基层换备选行
-  const fallbackPlan = await loadFallbackModel(ctx.modelRow, userId, [
-    {
-      temperature: ctx.assistantRow?.temperature ?? undefined,
-      topP: ctx.assistantRow?.topP ?? undefined,
-      maxTokens: ctx.assistantRow?.maxTokens ?? undefined,
-    },
-  ], deps);
+  const fallbackPlan = await loadFallbackModel(
+    ctx.modelRow,
+    userId,
+    [
+      {
+        temperature: ctx.assistantRow?.temperature ?? undefined,
+        topP: ctx.assistantRow?.topP ?? undefined,
+        maxTokens: ctx.assistantRow?.maxTokens ?? undefined,
+      },
+    ],
+    deps,
+  );
   try {
     const result = await runChatStream({
       model: deps.modelFactory(

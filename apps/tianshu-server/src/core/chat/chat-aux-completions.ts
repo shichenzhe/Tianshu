@@ -34,7 +34,6 @@ export interface ChatAuxDeps {
   collectToolDefinitions(ctx: AssembledContext): ToolDefinition[];
 }
 
-
 /** 润色补全指令（A9 批自 mirror chat.service.ts STYLE_PROMPTS 移植；给模型
  *  看，不进 i18n；未知 style 回退 professional 与桌面缺省口径一致） */
 const STYLE_PROMPTS: Record<string, string> = {
@@ -283,9 +282,7 @@ export async function usageBreakdown(
     const tools =
       ctx.mode === 'ask'
         ? 0
-        : Math.round(
-            countTextTokens(JSON.stringify(toolDefinitions)) * ratio,
-          );
+        : Math.round(countTextTokens(JSON.stringify(toolDefinitions)) * ratio);
     // messages 经截断+工具输出瘦身（2026-11-01 审查批补齐，与
     // computeUsageBreakdown/mirror 同口径——此前原样求和可超窗，与
     // 自家 core/context-usage.ts 的「下次请求实际占用」语义相悖）；

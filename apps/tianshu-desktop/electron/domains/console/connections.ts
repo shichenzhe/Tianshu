@@ -1,19 +1,14 @@
-// 控制端连接注册表（T16）：ConnectionConfig CRUD（option 表持久化——
-// type="app" name="serverConnections" JSON {connections,activeConnId}）+
-// 每连接 Transport 惰性建链（direct=fetch+SSE / relay=ws role=client，
-// T13/T14 产物零改动复用）+ invalid-token 判别（T13/T14 契约注记：请求
-// 401 / body.code==='4010' → 连接态 invalid-token，与 lost/断线区分——
-// 配置纠正后 save 重建 transport 自愈）+ 本地无头端启停（Supervisor，
-// spawn 解析 resolveLocalServerCommand——dev=<dir>/dist/src/main.js 真
-// node；打包态不内嵌，startLocalServer 前置拒绝）。
-// relay AK 凭证（T17 多租户）：连接配置增 adminUrl/akId/akSecret（与
-// relayToken 并存 static 优先）；建连前 relay-ak.resolveRelayAccessToken
-// 短连接换发（首帧 auth token=换发 access）；401/无存量+换新失败 →
-// invalid-token 粘滞（复用既有凭证失效呈现面）。建链收口自此 async——
-// 换发 await 窗口内配置被 save/delete 顶替（epoch 前移）即放弃迟到结果
-// （T15 fix-round 顶替竞态教训）。
-// 活动连接（activeConnId）：注册表维护并持久化；session 类 IPC 既可显式
-// 携带 connId（透传+切换活动连接，粘性），也可省略走当前活动连接。
+// 控制端连接注册表：ConnectionConfig CRUD（option 表持久化，经
+// openSecretFields/sealSecretFields 加密）+ 每连接 Transport 惰性建链
+// （direct=fetch+SSE / relay=ws role=client）+ invalid-token 判别与
+// 粘滞呈现 + 本地无头端启停（Supervisor；打包态 startLocalServer 前置
+// 拒绝）+ relay AK 换发（akId/akSecret → 短效 access，建链 async 收口，
+// 换发窗口内配置被顶替即放弃迟到结果）+ 活动连接（activeConnId）维护。
+//
+// 历史任务 T13-T17 的完整演进记录见 docs/superpowers/specs/ 对应
+// console 批执行文档；invalid-token 判别契约（401 / body.code==='4010'）
+// 与凭证失效语义详见各 Transport 实现。术语（控制端/被控端/face/console）
+// 见 docs/architecture/glossary.md。
 import { app } from "electron";
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";

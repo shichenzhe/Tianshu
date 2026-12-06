@@ -1,3 +1,25 @@
+/**
+ * 桌面端聊天编排门面（AR-T5 五刀拆分后 2066 行，P1-5 终态裁定不再拆——
+ * 见 docs/architecture/complexity-budget.md P1-5 与 docs/design/chat-core.md）。
+ *
+ * 职责地图（六块）：
+ *  ① IPC 注册——registerHandlers() 注册 chat:* 通道（send/regenerate/resume/compact…）
+ *  ② 回合编排——send/sendRound/regenerate/editAndResend/resumeTurn 主循环
+ *  ③ 压缩——compact/autoCompactIfBudgeted
+ *  ④ 成本探测——probeSendCost
+ *  ⑤ 模型解析——resolveAgentOptions/loadFallbackModel（生效模型兜底链）
+ *  ⑥ 权限授予面——全量授权会话清单/撤销
+ *
+ * 五模块委托（AR-T5 迁出，本文件保留薄委托方法）：
+ *  - 上下文组装   → chat-context-assembly.ts（assembleChatContext）
+ *  - 辅助补全     → chat-aux-completions.ts（标题/润色/handover 摘要）
+ *  - 审批恢复     → chat-approval-resume.ts（回调倒置，箭头单向下行）
+ *  - 流式落库     → chat-stream-orchestrator.ts（streamAndPersist）
+ *  - 工具集       → chat-toolset.ts（collectChatToolDefinitions）
+ *
+ * 注意：streamAndPersist 薄委托处手工组装 13 项 StreamDeps 回调——增改流式
+ * 能力时服务与本模块两处要对齐。新链路导读见 docs/onboarding.md §5。
+ */
 import { BrowserWindow, type WebContents } from "electron";
 import path from "node:path";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";

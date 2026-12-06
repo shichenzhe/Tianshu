@@ -1,3 +1,9 @@
+/**
+ * 会话仓储（1517 行）：session 表 CRUD/列表/重命名/归档/导出。
+ *
+ * ⚠️ 已知债（OM 批 §5-H1 挂账）：本文件混入 dialog/shell UI 交互与文件
+ * 导出副作用——「repo」名不副实。新增代码勿再扩大 UI 面积；剥离另批裁定。
+ */
 import { dialog, shell } from "electron";
 import prisma from "../../../commons/prisma-client";
 import type { Prisma } from "../../../generated/prisma/client";

@@ -1,7 +1,7 @@
 /**
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
- * 三期 T7 增路径 E/F）：真浏览器端到端验证——单进程跑完六条路径，退出码
- * 即结果：
+ * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G）：真浏览器端到端验证
+ * ——单进程跑完七条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -39,7 +39,18 @@
  *   分支：有「e2e_auth=1」渲染「登录态：已登录」，否则游客）——文本
  *   断言「已登录」passed 即登录态生效 + credentialRecord.lastUsedAt
  *   非空（touchCredentialUsed）+ uitest/tmp 临时明文文件随重放收口
- *   清空（凭据内容不驻盘）。
+ *   清空（凭据内容不驻盘）；
+ * - 路径 G 录制回路（录制第二批 Task 6，spec R15/R16/R20/R21）：直接
+ *   new RecorderHost（host 面驱动不走 IPC——主进程侧先例同路径 C/D）
+ *   → start(startUrl) 拉起独立 headed chromium → Playwright 真事件驱动
+ *   （page.click/page.fill 的 CDP 输入 isTrusted=true，注入脚本信任门
+ *   放行）→ 断言 onStep 收到 click+fill 步骤（chain 非空 + role 语义
+ *   链居首——R16 优先级真浏览器锚）→ startPick("locator")+pick 态真
+ *   click → 断言 onPickResult（原样链，pick click 不漏入步骤流）→
+ *   stop 冲刷未终结 fill 合并段 → 产物经 parseSteps(JSON.stringify(...))
+ *   往返闭环校验（deepStrictEqual 零改写）；无显示环境（CI 容器
+ *   headed 启动失败，消息含 headless/display/Xvfb 类）记 SKIP 跳过
+ *   本链不红（exit 0）——本机有显示应真跑。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -86,6 +97,7 @@
  * 且系统无 Edge，如 CI 无网）→ 打印 SKIP 退出 0，不阻塞常规测试。
  */
 import { spawnSync } from "node:child_process";
+import { deepStrictEqual } from "node:assert";
 import fs, {
   existsSync,
   mkdtempSync,
@@ -102,13 +114,19 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createE2eReporter } from "../console/e2e-helpers.ts";
 
-import type { Browser } from "playwright-core";
+import type { Browser, BrowserType } from "playwright-core";
 import type { UitestStep } from "@tianshu/core";
 import type {
   ToolContext,
   ToolDefinition,
 } from "../../../electron/domains/ai/agent/file-tools.ts";
 import type UitestRepo from "../../../electron/domains/ai/uitest/uitest.repo.ts";
+import type { BinaryResolution } from "../../../electron/domains/ai/uitest/binary-resolver.ts";
+import type {
+  PickResult,
+  RecorderLaunchOpts,
+  RecorderStatus,
+} from "../../../electron/domains/ai/uitest/recorder/recorder-host.ts";
 
 /** core 命名空间类型（动态 import 经 tsconfig paths 解析到 src） */
 type CoreModule = typeof import("@tianshu/core");
@@ -219,6 +237,11 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("blocks.ts", [
     ['from "@langchain/core/messages"', `from ${langchainMessagesUrl}`],
   ]);
+  // blocks→LangChain 转换（2026-12-02 自 blocks.ts 拆出）：chat/blocks.ts
+  // re-export 面（automation-runner 链拖入）——type-only 协议导入 strip 擦除
+  copyCoreFile("blocks-to-messages.ts", [
+    ['from "@langchain/core/messages"', `from ${langchainMessagesUrl}`],
+  ]);
   copyCoreFile("automation-rollup.ts", []);
   copyCoreFile("monitor-events.ts", []);
   copyCoreFile("error-classify.ts", []);
@@ -268,9 +291,6 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   const electronStubUrl = hookFileUrl("electron-stub.mjs");
   const coreShimUrl = hookFileUrl("core-shim.mjs");
   const jwtAdapterUrl = hookFileUrl("jwt-adapter.mjs");
-  const nativeSqliteUrl = pathToFileURL(
-    path.join(NATIVE_SQLITE_DIR, "lib", "index.js"),
-  ).href;
   writeFileSync(
     path.join(hooksDir, "core-shim.mjs"),
     [
@@ -286,6 +306,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./permission-pattern.ts";',
       'export * from "./crypto-envelope.ts";',
       'export * from "./blocks.ts";',
+      'export * from "./blocks-to-messages.ts";',
       'export * from "./automation-rollup.ts";',
       'export * from "./monitor-events.ts";',
       'export * from "./error-classify.ts";',
@@ -418,6 +439,53 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "",
     ].join("\n"),
   );
+  // better-sqlite3 ESM 壳（录制第二批 Task 6 补）：resolve 钩子短路到 CJS
+  // 文件 URL 的 ESM interop 在 node ≤ 24 破损（default 恒空对象、namespace
+  // 出现字面 module.exports 键——@prisma/adapter-better-sqlite3 静态
+  // import Database 即拿空壳，connect 报「Database is not a constructor」；
+  // node 26 起才修复，但 26 已无 transform-types 旗标跑不了本脚本）——壳
+  // 改经 createRequire 锚定 .native-node 副本内走 CJS 加载链（与
+  // Module._resolveFilename 补丁同缓存实例），default 即 Database 构造器
+  writeFileSync(
+    path.join(hooksDir, "better-sqlite3-shim.mjs"),
+    [
+      "// e2e-uitest-smoke 生成：better-sqlite3 ESM 壳（CJS 经 require 链取）",
+      'import { createRequire } from "node:module";',
+      `const require = createRequire(${JSON.stringify(path.join(NATIVE_SQLITE_DIR, "package.json"))});`,
+      'const mod = require("better-sqlite3");',
+      "export default mod;",
+      "export const SqliteError = mod.SqliteError;",
+      "",
+    ].join("\n"),
+  );
+  // AR-T2 迁移注册表拷贝件（路径 D 前置）：registry.ts 以 __dirname 锚定
+  // script 目录，但 __dirname 在 ESM .ts（transform-types 直跑）下不可靠
+  // ——实测被注入成链上前一个 CJS 模块的目录（prisma generated），两候选
+  // 全落空即抛「script 目录不可达」；拷贝件把 __dirname 字面量钉死为真实
+  // migrations 目录，两个相对导入改绝对 URL（拷贝件居 hooksDir，相对解析
+  // 会逃逸）。仅 .ts 直跑形态消费——vitest（vite 供 __dirname）与打包态
+  // （rolldown bundle 内锚成立）不走此拷贝
+  {
+    const migrationsDir = path.join(
+      DESKTOP_ROOT,
+      "electron/infrastructure/migrations",
+    );
+    const registryText = readFileSync(
+      path.join(migrationsDir, "registry.ts"),
+      "utf8",
+    )
+      .split('from "./steps"')
+      .join(
+        `from ${JSON.stringify(pathToFileURL(path.join(migrationsDir, "steps.ts")).href)}`,
+      )
+      .split('from "../../commons/sql-file-executor"')
+      .join(
+        `from ${JSON.stringify(pathToFileURL(path.join(DESKTOP_ROOT, "electron/commons/sql-file-executor.ts")).href)}`,
+      )
+      .split("__dirname")
+      .join(JSON.stringify(migrationsDir));
+    writeFileSync(path.join(hooksDir, "registry-copy.ts"), registryText);
+  }
   const redirects = {
     [desktopFileUrl("electron/domains/ai/chat/chat.service.ts")]:
       hookFileUrl("chat-stub.mjs"),
@@ -439,6 +507,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     [desktopFileUrl("electron/commons/sqlite-stmt-cache.ts")]: hookFileUrl(
       "sqlite-stmt-cache-stub.mjs",
     ),
+    [desktopFileUrl("electron/infrastructure/migrations/registry.ts")]:
+      hookFileUrl("registry-copy.ts"),
   };
   const coreSubpaths = {
     "@tianshu/core/graph-schema": hookFileUrl("graph-schema.ts"),
@@ -454,7 +524,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       `const ELECTRON_STUB_URL = ${JSON.stringify(electronStubUrl)};`,
       `const CORE_SHIM_URL = ${JSON.stringify(coreShimUrl)};`,
       `const JWT_ADAPTER_URL = ${JSON.stringify(jwtAdapterUrl)};`,
-      `const NATIVE_SQLITE_URL = ${JSON.stringify(nativeSqliteUrl)};`,
+      `const BSQLITE_SHIM_URL = ${JSON.stringify(hookFileUrl("better-sqlite3-shim.mjs"))};`,
       `const CORE_SUBPATHS = ${JSON.stringify(coreSubpaths)};`,
       `const REDIRECTS = ${JSON.stringify(redirects)};`,
       "const RELATIVE = /^\\.\\.?\\//;",
@@ -479,7 +549,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "    return { url: ELECTRON_STUB_URL, shortCircuit: true };",
       "  }",
       '  if (specifier === "better-sqlite3") {',
-      "    return { url: NATIVE_SQLITE_URL, shortCircuit: true };",
+      "    // ESM 消费面（adapter 静态 import 等）走生成壳：直跳 CJS 文件",
+      "    // URL 的 interop 在 node ≤ 24 破损（见壳文件头注释）",
+      "    return { url: BSQLITE_SHIM_URL, shortCircuit: true };",
       "  }",
       '  if (specifier === "@tianshu/core") {',
       "    return { url: CORE_SHIM_URL, shortCircuit: true };",
@@ -1147,7 +1219,7 @@ function visualPageHtml(version: 1 | 2): string {
  * failed（diff 图落盘 + diffImageRelPath 入库 + detail「视觉基线不一致」）
  * → uitest:setBaseline 经真 IPC handler 覆盖基线 → 三跑 passed。
  */
-async function runPathE(hooksDir: string, workspaceId: number): Promise<void> {
+async function runPathE(workspaceId: number): Promise<void> {
   const { replayCase, registerUitestIpc } =
     await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
   const { default: prisma } =
@@ -1242,9 +1314,11 @@ async function runPathE(hooksDir: string, workspaceId: number): Promise<void> {
     // stub 的 handlers map；generateUserToken 真签发，verifyUserId 解
     // userId + 回查 user 表——token 校验层完整触达）
     registerUitestIpc();
-    const electronStub = (await import(
-      pathToFileURL(path.join(hooksDir, "electron-stub.mjs")).href
-    )) as {
+    // stub 取用走裸说明符（与全部桌面源码同一 resolve 链）：node ≥ 22 的
+    // module.register 存在 loader realm 分叉——钩子短路加载的模块与直连
+    // file URL import 的同路径文件是两个实例（实测 __handlers 互不可见），
+    // 直连取 stub 拿到的是空 map
+    const electronStub = (await import("electron")) as unknown as {
       ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
     };
     const setBaseline =
@@ -1412,6 +1486,226 @@ async function runPathF(workspaceId: number): Promise<void> {
   }
 }
 
+// —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
+
+/** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
+interface RecorderSink {
+  steps: UitestStep[];
+  statuses: RecorderStatus[];
+  picks: PickResult[];
+}
+
+/** 无显示环境启发式（CI/headless 容器里 headed 启动失败的报错关键词） */
+const DISPLAYLESS_ENV_HINTS = ["headless", "display", "xvfb", "x server"];
+
+function isDisplaylessEnvError(message: string): boolean {
+  const lower = message.toLowerCase();
+  return DISPLAYLESS_ENV_HINTS.some((hint) => lower.includes(hint));
+}
+
+/** 限时轮询（binding 回环异步：事件到达经 exposeBinding 微任务链） */
+async function waitForCondition(
+  cond: () => boolean,
+  timeoutMs: number,
+  label: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (!cond()) {
+    if (Date.now() > deadline) {
+      fail("路径G 录制事件等待", `${label}（${timeoutMs}ms 内未达成）`);
+    }
+    await new Promise((tick) => setTimeout(tick, 25));
+  }
+}
+
+/** act 步窄类型（联合按 kind 判别后的 action 细分由谓词运行时保证） */
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+
+/** act 步窄取（action 细分经类型谓词携带——返回值直取 locators/value） */
+function findActStep(
+  steps: UitestStep[],
+  action: "click" | "fill",
+): ActStep | undefined {
+  return steps.find(
+    (s): s is ActStep => s.kind === "act" && s.action === action,
+  );
+}
+
+/**
+ * 路径 G 主体：直接 new RecorderHost（host 面驱动，不走 IPC——主进程侧
+ * 先例同路径 C/D）→ headed 启动（无显示环境记 SKIP）→ Playwright 真事件
+ * 驱动录制页（click/fill 的 CDP 输入 isTrusted=true，CAPTURE_SCRIPT 信任门
+ * 放行）→ onStep/onPickResult/parseSteps 往返闭环断言 → stop 收口。
+ */
+async function runPathG(
+  chromium: BrowserType,
+  pageUrl: string,
+  resolution: {
+    executablePath: string | null;
+    channel: string | null;
+    source: "cached" | "downloaded" | "channel";
+  },
+  core: CoreModule,
+): Promise<void> {
+  const { RecorderHost } =
+    await import("../../../electron/domains/ai/uitest/recorder/recorder-host.ts");
+  const sink: RecorderSink = { steps: [], statuses: [], picks: [] };
+  let recBrowser: Browser | null = null;
+  const host = new RecorderHost({
+    launch: async (opts: RecorderLaunchOpts) => {
+      const browser = await chromium.launch(opts);
+      recBrowser = browser;
+      return browser;
+    },
+    // resolveChromium 的 channel 面比 BinaryResolution 宽（string）——
+    // 失败分支保证 executablePath/channel 至少一非空，channel 值唯 msedge
+    resolveBinary: async () => ({
+      executablePath: resolution.executablePath,
+      channel: (resolution.channel ?? "msedge") as BinaryResolution["channel"],
+      source: resolution.source,
+    }),
+    onStep: (step) => sink.steps.push(step),
+    onStatus: (status) => sink.statuses.push(status),
+    onPickResult: (result) => sink.picks.push(result),
+  });
+
+  try {
+    // headed 铁律（R15）：无显示环境（CI 容器）launch 即败——报错关键词
+    // 命中记 SKIP 跳过本链（exit 0 不硬凑不假绿）；其余失败照红
+    try {
+      await host.start({ startUrl: pageUrl });
+    } catch (cause) {
+      const reason = cause instanceof Error ? cause.message : String(cause);
+      if (!isDisplaylessEnvError(reason)) {
+        fail("路径G 录制启动", reason);
+      }
+      log(
+        `路径G SKIP：无显示环境（headed 录制窗不可用）——${reason.slice(0, 160)}`,
+      );
+      return;
+    }
+
+    // 闭包内赋值 TS 控制流看不到（直读恒窄化 null）——经取值函数还原宽类型
+    const readBrowser = (): Browser | null => recBrowser;
+    const browser = readBrowser();
+    const recPage = browser?.contexts()[0]?.pages()[0] ?? null;
+    if (!recPage) {
+      fail("路径G 录制页", "launch 闭包未捕获 browser/context/page");
+    }
+    // 注入脚本实证：录制指示条挂载（addInitScript 全量求值 + UI 装配）
+    await recPage.waitForSelector("#__tianshu-rec-bar", { timeout: 5_000 });
+    if (sink.statuses[0] !== "started") {
+      fail(
+        "路径G 状态流",
+        `首个状态期望 started 实为 ${sink.statuses[0] ?? "无"}`,
+      );
+    }
+
+    // 真事件驱动：click 即派发（非 input 不缓发）——chain 非空 + role
+    // 语义链居首（R16 优先级真浏览器锚：role button + name 点我加一）
+    await recPage.click("#inc");
+    await waitForCondition(
+      () => findActStep(sink.steps, "click") !== undefined,
+      5_000,
+      "click 步未上浮",
+    );
+    const clickStep = findActStep(sink.steps, "click");
+    if (!clickStep || clickStep.locators.length === 0) {
+      fail(
+        "路径G click 步",
+        `chain 空或缺步：${JSON.stringify(clickStep ?? null)}`,
+      );
+    }
+    const clickHint = clickStep.locators[0];
+    if (
+      clickHint.by !== "role" ||
+      clickHint.role !== "button" ||
+      clickHint.name !== "点我加一"
+    ) {
+      fail(
+        "路径G click 语义链",
+        `首 hint 期望 role button「点我加一」实为 ${JSON.stringify(clickHint)}`,
+      );
+    }
+    // fill：input 事件开合并段（末事件为 input 当步缓发——stop 冲刷）
+    await recPage.fill("#name", "天枢录制");
+
+    // 拾取：startPick("locator") + pick 态真 click → onPickResult（原样链，
+    // pick click 经脚本 preventDefault 短路不漏入步骤流）
+    const stepsBeforePick = sink.steps.length;
+    await host.startPick("locator");
+    await recPage.click("#inc");
+    await waitForCondition(
+      () => sink.picks.length >= 1,
+      5_000,
+      "pick 结果未上浮",
+    );
+    const pick = sink.picks[0];
+    if (
+      pick.kind !== "locator" ||
+      pick.chain.length === 0 ||
+      pick.chain[0].by !== "role"
+    ) {
+      fail(
+        "路径G 拾取结果",
+        `期望 locator+chain 首级 role 实为 ${JSON.stringify(pick)}`,
+      );
+    }
+    // pick 事件隔离（此刻断——click 类步骤即时派发，pick click 若漏入
+    // 已可见；fill 合并段仍持有未派发，steps 应保持 click 一步）
+    if (sink.steps.length !== stepsBeforePick) {
+      fail(
+        "路径G pick 事件隔离",
+        `pick click 漏入步骤流：${JSON.stringify(sink.steps)}`,
+      );
+    }
+
+    // stop 收口：冲刷未终结 fill 合并段 → click+fill 两步齐 + stopped
+    await host.stop();
+    const fillStep = findActStep(sink.steps, "fill");
+    if (
+      !fillStep ||
+      fillStep.locators.length === 0 ||
+      fillStep.value !== "天枢录制"
+    ) {
+      fail(
+        "路径G fill 步",
+        `期望 fill value=天枢录制 chain 非空实为 ${JSON.stringify(fillStep ?? null)}`,
+      );
+    }
+    if (sink.steps.length !== 2 || sink.steps[0] !== clickStep) {
+      fail(
+        "路径G 步骤序列",
+        `期望 [click, fill] 实为 ${JSON.stringify(sink.steps)}`,
+      );
+    }
+    if (
+      !sink.statuses.includes("stopped") ||
+      sink.statuses.includes("failed") ||
+      sink.statuses[sink.statuses.length - 1] !== "stopped"
+    ) {
+      fail("路径G 状态流收口", `statuses=${JSON.stringify(sink.statuses)}`);
+    }
+    // 往返闭环钉：录制产物 JSON → parseSteps 校验合法 + 零改写
+    const parsed = core.parseSteps(JSON.stringify(sink.steps));
+    try {
+      deepStrictEqual(parsed, sink.steps);
+    } catch {
+      fail(
+        "路径G 往返闭环",
+        `parseSteps 产物与录制步骤深不等：${JSON.stringify(parsed)}`,
+      );
+    }
+    pass(
+      "路径G 录制回路",
+      `headed 真事件录制：click（role button「点我加一」居首）+ fill（天枢录制，stop 冲刷合并段）两步上浮，pick locator 原样链不漏步，parseSteps 往返零改写，statuses=${sink.statuses.join("→")}`,
+    );
+  } finally {
+    // 断言中途炸也收口（幂等：已 stop 后 no-op）——无遗留 headed 窗
+    await host.stop().catch(() => {});
+  }
+}
+
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
 
 async function resolveChromium(): Promise<{
@@ -1495,7 +1789,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器六路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器七路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -1668,10 +1962,13 @@ async function main(): Promise<number> {
     const pathD = await runPathD(pageUrl, resolution.executablePath ?? null);
 
     // ⑦ 路径 E：视觉基线链（捕获 → 换版 diff → setBaseline → 绿）
-    await runPathE(hooksDir, pathD.workspaceId);
+    await runPathE(pathD.workspaceId);
 
     // ⑧ 路径 F：凭据 vault 链（登录态重放 + touchCredentialUsed）
     await runPathF(pathD.workspaceId);
+
+    // ⑨ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
+    await runPathG(chromium, pageUrl, resolution, core);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

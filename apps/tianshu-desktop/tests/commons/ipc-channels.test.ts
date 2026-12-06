@@ -141,9 +141,14 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:credentialList",
     "uitest:credentialRename",
     "uitest:credentialDelete",
+    // 录制四通道（第二批 Task 4，R20/R21）
+    "uitest:recordStart",
+    "uitest:recordStop",
+    "uitest:pickStart",
+    "uitest:pickCancel",
   ] as const;
 
-  it("invoke 放行 uitest 十二通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + 凭据三）", () => {
+  it("invoke 放行 uitest 十六通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + 凭据三 + 录制四）", () => {
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);
@@ -153,6 +158,17 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
   it("事件放行 uitest:screencastFrame（观察帧流，preload 拒听非白名单事件）", () => {
     expect(IPC_EVENT_ALLOWLIST).toContain("uitest:screencastFrame");
     expect(isEventAllowed("uitest:screencastFrame")).toBe(true);
+  });
+
+  it("事件放行录制三通道（第二批 Task 4：recordStep/recordStatus/pickResult）", () => {
+    for (const ch of [
+      "uitest:recordStep",
+      "uitest:recordStatus",
+      "uitest:pickResult",
+    ] as const) {
+      expect(IPC_EVENT_ALLOWLIST).toContain(ch);
+      expect(isEventAllowed(ch)).toBe(true);
+    }
   });
 
   it("invoke 拒绝未注册的 uitest:* 变体（防拼写绕过）", () => {

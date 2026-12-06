@@ -27,6 +27,12 @@
  *   best-effort error 收口
  *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
  *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
+ * - 录制四通道（第二批 Task 4，spec R20/R21）：RecorderHost 单例装配
+ *   （独立 headed 实例，launch 闭包透传 opts.headless + 注入
+ *   resolveBinaryForHost）+ 三回调转事件广播（recordStep/recordStatus/
+ *   pickResult 复用 sendScreencastFrame 面）；recordStart 凭据登录态复用
+ *   单份 resolveStorageState（解封失败拒录——透传 throw 不 start），tmp
+ *   清扫挂会话终结/替换；record 通道 FIFO 串行链（stop 撞在途 start 收口）。
  */
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -77,6 +83,12 @@ import {
   resolveChromiumBinary,
   type BinaryResolution,
 } from "./binary-resolver";
+import {
+  RecorderHost,
+  type PickKind,
+  type PickResult,
+  type RecorderStatus,
+} from "./recorder/recorder-host";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -152,14 +164,25 @@ export function uitestHost(): UitestHost {
 
 /** screencast 帧与 runStarted/runFinished 事件推渲染层：主窗
  *  webContents.send（file-write-ipc 广播先例，isDestroyed 守卫 + 单窗失败
- *  不阻断其余） */
+ *  不阻断其余）。第二批 Task 4 起录制三名事件（uitest:recordStep/
+ *  recordStatus/pickResult）复用本函数面——裁定沿用不改名，channel 联合
+ *  与 payload 联合同步扩（渲染层契约载荷逐字：{step}/{status, error?}/
+ *  {result}） */
 function sendScreencastFrame(
   channel:
-    "uitest:screencastFrame" | "uitest:runStarted" | "uitest:runFinished",
+    | "uitest:screencastFrame"
+    | "uitest:runStarted"
+    | "uitest:runFinished"
+    | "uitest:recordStep"
+    | "uitest:recordStatus"
+    | "uitest:pickResult",
   payload:
     | { sessionId?: number; runId?: number; jpegBase64: string }
     | { runId: number; caseId: number }
-    | { runId: number; caseId: number; status: "passed" | "failed" | "error" },
+    | { runId: number; caseId: number; status: "passed" | "failed" | "error" }
+    | { step: UitestStep }
+    | { status: RecorderStatus; error?: string }
+    | { result: PickResult },
 ): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -173,6 +196,67 @@ function sendScreencastFrame(
   } catch {
     // 无窗可播（如测试环境未提供 BrowserWindow）：静默
   }
+}
+
+// —— 录制宿主装配（第二批 Task 4，spec R15/R19/R20/R21）——————————————
+// 与执行宿主 hostSingleton 完全隔离的独立 headed 实例（R15）：launch 闭包
+// 为执行宿主形态的反写——headless 不硬编码，透传 host 给的 opts.headless
+// （RecorderHost 恒传 false，R15 headed 铁律）；resolveBinary 注入同一
+// resolveBinaryForHost（cached/downloaded/系统 Edge 降级同链）；三回调转
+// sendScreencastFrame 广播（渲染层 Task 5 消费契约）。onStatus 先 void
+// maybeCleanupStorage()：会话终结（stopped/failed）即回收当前登录态临时
+// 文件（started 时 newContext 已消费 storageState，回收无副作用——tmp
+// 明文不驻盘长存，R21 登录态清扫）
+
+/** IPC 层持有的当前录制会话登录态（tmp 清扫账本）：recordStart 解析产物，
+ *  会话终结（recordStop / host stopped/failed 回调）或替换会话时回收 */
+let currentStorage: ResolvedStorageState | null = null;
+
+async function maybeCleanupStorage(): Promise<void> {
+  const storage = currentStorage;
+  currentStorage = null;
+  await storage?.cleanup();
+}
+
+/** record 通道 FIFO 串行链（server executor promise 链锁先例的桌面迷你
+ *  形态）：recordStart/recordStop 排队执行——收口 stop 撞在途 start 的
+ *  「停丢」窄窗（stop 抢先返回、start 随后完成重开致停不掉）；链吞前序
+ *  失败（then(run, run)），reject 只回传给当次调用方 */
+let recordOpChain: Promise<void> = Promise.resolve();
+
+function runRecordOp(run: () => Promise<void>): Promise<void> {
+  const op = recordOpChain.then(run, run);
+  recordOpChain = op.catch(() => {});
+  return op;
+}
+
+/** 录制宿主单例（模块级，与 hostSingleton 并列；同一时刻至多一个录制
+ *  会话由 host 内部保证——R19） */
+let recorderSingleton: RecorderHost | null = null;
+
+export function recorderHost(): RecorderHost {
+  recorderSingleton ??= new RecorderHost({
+    launch: (opts) =>
+      chromium.launch({
+        ...(opts.executablePath !== undefined
+          ? { executablePath: opts.executablePath }
+          : {}),
+        ...(opts.channel !== undefined ? { channel: opts.channel } : {}),
+        headless: opts.headless,
+      }),
+    resolveBinary: resolveBinaryForHost,
+    onStep: (step) => sendScreencastFrame("uitest:recordStep", { step }),
+    onStatus: (status, error) => {
+      void maybeCleanupStorage();
+      sendScreencastFrame("uitest:recordStatus", {
+        status,
+        ...(error !== undefined ? { error } : {}),
+      });
+    },
+    onPickResult: (result) =>
+      sendScreencastFrame("uitest:pickResult", { result }),
+  });
+  return recorderSingleton;
 }
 
 /** CDP 会话薄壳：host 吐出的 page 即完整 playwright Page（core 裁剪面无
@@ -574,9 +658,10 @@ export async function replayCase(
   }
 }
 
-/** 十七通道注册（Application 装配调一次，browser-actions-ipc 先例；
+/** 二十二通道注册（Application 装配调一次，browser-actions-ipc 先例；
  *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
- *  注独立替身，registerServerIpc(registry) 同款口径） */
+ *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
+ *  录制四通道 recordStart/recordStop/pickStart/pickCancel） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1181,4 +1266,83 @@ export function registerUitestIpc(
       );
     },
   );
+
+  // —— 录制四通道（第二批 Task 4，spec R20/R21）————————————————————
+  // recordStart/recordStop 经 runRecordOp FIFO 串行（stop 撞在途 start 的
+  // 「停丢」窄窗收口）；recordStart：credentialId 非空先经 resolveStorageState
+  // 解登录态（解封失败拒录——受控错误原样透传不 catch 不 start；行形状恰
+  // {credentialId, storageStateRelPath:null}，录制只走 vault 源）→ 幂等
+  // stop（无会话 no-op 不回调；已录 → stopped→started 时序由 host 回调
+  // 自发，IPC 不合成）→ 回收旧 storage（替换会话先清旧 tmp）→ start；
+  // start 失败 host 已广播 failed 再 rethrow——此处无 catch，不重复广播
+
+  /** 拾取目标枚举（PickKind 的值面单源；渲染层断言工具栏四入口 R17） */
+  const PICK_KINDS: readonly PickKind[] = [
+    "locator",
+    "assertVisible",
+    "assertText",
+    "assertValue",
+  ];
+  const isPickKind = (value: string): value is PickKind =>
+    (PICK_KINDS as readonly string[]).includes(value);
+
+  handleUser(
+    "uitest:recordStart",
+    async (
+      _event,
+      userId,
+      input: { startUrl?: unknown; credentialId?: unknown },
+    ) => {
+      const startUrl = optionalString(input?.startUrl, "startUrl");
+      let credentialId: number | undefined;
+      if (input?.credentialId !== undefined) {
+        if (!Number.isInteger(input.credentialId)) {
+          throw new Error("credentialId 必须为整数");
+        }
+        // Number.isInteger 不收窄 unknown（caseUpdate 先例同款 cast）
+        credentialId = input.credentialId as number;
+      }
+      return runRecordOp(async () => {
+        // 解析先于任何停启动作：拒录时旧会话与旧 storage 均不受影响
+        let storage: ResolvedStorageState | null = null;
+        if (credentialId !== undefined) {
+          storage = await resolveStorageState(
+            userId,
+            { credentialId, storageStateRelPath: null },
+            { dataRoot: appDataHome(), repo: UitestRepo },
+          );
+        }
+        await recorderHost().stop();
+        await maybeCleanupStorage();
+        // 先挂账再 start：start 失败经 host failed 回调回收新 tmp（无泄漏窗）
+        currentStorage = storage;
+        await recorderHost().start({
+          ...(startUrl !== undefined ? { startUrl } : {}),
+          ...(storage ? { storageStatePath: storage.path } : {}),
+        });
+      });
+    },
+  );
+
+  handleUser("uitest:recordStop", async () => {
+    // stopped 广播由 host onStatus 回调承担（幂等：无会话 no-op 不回调）
+    // ——通道自身不广播
+    return runRecordOp(async () => {
+      await recorderHost().stop();
+    });
+  });
+
+  handleUser("uitest:pickStart", async (_event, _userId, kind: unknown) => {
+    if (typeof kind !== "string" || !isPickKind(kind)) {
+      throw new Error(
+        "kind 必须为 locator | assertVisible | assertText | assertValue 之一",
+      );
+    }
+    // 无会话 host throw 原样透传（IPC 层须先 recordStart）
+    await recorderHost().startPick(kind);
+  });
+
+  handleUser("uitest:pickCancel", async () => {
+    recorderHost().cancelPick();
+  });
 }

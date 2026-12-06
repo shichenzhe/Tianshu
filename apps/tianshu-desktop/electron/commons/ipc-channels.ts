@@ -229,6 +229,13 @@ export const IPC_INVOKE_ALLOWLIST = [
   // vault——blob 明文只在主进程内存（解封→transport 直调），invoke 返回值
   // 无明文；vault/upload/get 无渲染层直通（blob 面仅主进程编排直调）
   "uitest:vaultUploadFromLocal",
+  // 录制四通道（uitest 第二批 Task 4，spec R20/R21）：会话启停（recordStart
+  // 带 credentialId 解登录态 + recordStop）与拾取启停（pickStart/pickCancel
+  // ——kind 枚举主进程校验）；步骤/状态/拾取结果事件见 EVENT 白名单
+  "uitest:recordStart",
+  "uitest:recordStop",
+  "uitest:pickStart",
+  "uitest:pickCancel",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -661,6 +668,14 @@ export const IPC_EVENT_ALLOWLIST = [
   "uitest:screencastFrame",
   "uitest:runStarted",
   "uitest:runFinished",
+  // 录制事件三通道（uitest 第二批 Task 4，spec R20/R21）：录制步骤流
+  // （recordStep {step}——RecorderHost onStep 经 fold 增量派发）/ 状态流
+  // （recordStatus {status, error?}——started/stopped/failed，关窗即
+  // stopped）/ 拾取结果（pickResult {result}——语义定位链 + 断言要素，
+  // 渲染层组装断言草案）
+  "uitest:recordStep",
+  "uitest:recordStatus",
+  "uitest:pickResult",
 ] as const;
 
 /** 动态事件通道前缀（chat:stream:<sessionId>、terminal:data:<ptyId>、terminal:exit:<ptyId>、

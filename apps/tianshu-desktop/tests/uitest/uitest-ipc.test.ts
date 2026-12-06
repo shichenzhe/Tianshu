@@ -9,6 +9,12 @@
  * 三期 Task 6（视觉）：replayCase 视觉 ctx 全链（捕获→基线落盘 / diff 超阈
  * →failed+diff 落盘+diffImageRelPath 入库）、screenshotRead baselines 域
  * 扩展（绑当 run 所属用例）、setBaseline（复制覆盖/非视觉步拒绝/跨用户拒绝）。
+ * 第二批 Task 4（录制 IPC，spec R20/R21）：RecorderHost 整模块 mock——
+ * 装配断言（launch headless 透传链经 mock chromium 层 + resolveBinaryForHost
+ * 同引用）、三回调→事件广播接线、credentialId 解封失败拒录（真实
+ * resolveStorageState + openSecret null 桩）、recordStop 广播由 host 回调
+ * 承担（通道自身不广播）、pickStart 枚举校验/无会话透传、record 通道 FIFO
+ * 串行链（stop 撞在途 start 排队执行）。
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
  */
@@ -129,8 +135,58 @@ vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
   resolveChromiumBinary: resolveChromiumBinaryMock,
 }));
 
+/** 录制宿主装配 deps 形状（RecorderHostDeps 的测试侧投影——参数宽化，
+ *  直调驱动回调→广播接线断言） */
+interface RecorderDepsShape {
+  launch: (opts: {
+    executablePath?: string;
+    channel?: string;
+    headless: boolean;
+  }) => Promise<unknown>;
+  resolveBinary?: () => Promise<unknown>;
+  onStep: (step: unknown) => void;
+  onStatus: (status: string, error?: string) => void;
+  onPickResult: (result: unknown) => void;
+}
+
+/** 录制宿主替身（第二批 Task 4）：构造捕获装配 deps，实例方法共享 vi.fn
+ *  ——回调→事件广播接线由测试直调 deps.onStatus 等驱动（真实生命周期与
+ *  binding 分拣行为契约在 recorder-host.test，此处只测 IPC 装配与通道面） */
+const recorderMock = vi.hoisted(() => {
+  const instance = {
+    start: vi.fn(
+      async (
+        _o: { startUrl?: string; storageStatePath?: string } = {},
+      ): Promise<void> => {},
+    ),
+    stop: vi.fn(async (): Promise<void> => {}),
+    startPick: vi.fn(async (_kind: string): Promise<void> => {}),
+    cancelPick: vi.fn((): void => {}),
+  };
+  const deps: { current: RecorderDepsShape | null } = { current: null };
+  const RecorderHost = vi.fn(function RecorderHostFake(d: unknown) {
+    deps.current = d as RecorderDepsShape;
+    return instance;
+  });
+  return { instance, deps, RecorderHost };
+});
+vi.mock("../../electron/domains/ai/uitest/recorder/recorder-host", () => ({
+  RecorderHost: recorderMock.RecorderHost,
+}));
+
+/** playwright chromium 层替身：uitest-ipc 录制 launch 闭包消费——装配断言
+ *  经直调 deps.launch 验证 headless 透传链（不真启浏览器；本文件依赖图中
+ *  playwright-core 仅 uitest-ipc 一处运行时值引用 chromium） */
+const chromiumLaunchMock = vi.hoisted(() =>
+  vi.fn(async () => ({ marked: "fake-recorder-browser" })),
+);
+vi.mock("playwright-core", () => ({
+  chromium: { launch: chromiumLaunchMock },
+}));
+
 import {
   readChromiumRevision,
+  recorderHost,
   registerUitestIpc,
   replayCase,
   resolveBinaryForHost,
@@ -223,7 +279,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("十八通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排）", () => {
+  it("二十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -247,9 +303,13 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:casePullFromTeam",
         "uitest:caseSyncFromTeam",
         "uitest:vaultUploadFromLocal",
+        "uitest:recordStart",
+        "uitest:recordStop",
+        "uitest:pickStart",
+        "uitest:pickCancel",
       ]),
     );
-    expect(channels).toHaveLength(18);
+    expect(channels).toHaveLength(22);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -1586,5 +1646,262 @@ describe("caseUpdate 扩展（编辑器第一批 spec R8/R9）", () => {
         data: expect.objectContaining({ stepsJson: "[]" }),
       }),
     );
+  });
+});
+
+/** 录制 IPC 四通道两事件流（第二批 Task 4，spec R20/R21）：RecorderHost
+ *  单例装配（launch 闭包 headless 透传链——mock chromium 层断言；注入
+ *  resolveBinaryForHost 同一引用）与三回调→事件广播接线（recordStep/
+ *  recordStatus/pickResult 复用 sendScreencastFrame 面，载荷逐字）；recordStart
+ *  凭据登录态解析复用单份 resolveStorageState（credentialId 行形状
+ *  {credentialId, storageStateRelPath:null}——解封失败拒录：透传 throw 不
+ *  start、IPC 不合成 failed 广播；tmp 清扫挂会话终结/替换）；recordStop
+ *  通道自身不广播（stopped 由 host onStatus 回调承担）；pickStart 枚举
+ *  校验与无会话 throw 透传；record 通道 FIFO 串行链（stop 撞在途 start
+ *  排队执行——「停丢」窄窗收口）。 */
+describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）", () => {
+  /** 走一拍宏任务：runRecordOp 链与 handler 内 await 面收敛 */
+  const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+  function deps(): RecorderDepsShape {
+    if (!recorderMock.deps.current) throw new Error("RecorderHost 未构造");
+    return recorderMock.deps.current;
+  }
+
+  it("recorderHost 单例装配：launch 闭包 headless 透传链（executablePath/channel 二选一 + opts.headless）、resolveBinaryForHost 同引用、单例恒等", async () => {
+    const first = recorderHost();
+    expect(recorderHost()).toBe(first);
+    expect(recorderMock.RecorderHost).toHaveBeenCalledTimes(1);
+    const d = deps();
+    expect(d.resolveBinary).toBe(resolveBinaryForHost);
+    await d.launch({ headless: false, executablePath: "/tmp/chromium" });
+    expect(chromiumLaunchMock).toHaveBeenLastCalledWith({
+      executablePath: "/tmp/chromium",
+      headless: false,
+    });
+    await d.launch({ headless: false, channel: "msedge" });
+    expect(chromiumLaunchMock).toHaveBeenLastCalledWith({
+      channel: "msedge",
+      headless: false,
+    });
+    await d.launch({ headless: false });
+    expect(chromiumLaunchMock).toHaveBeenLastCalledWith({ headless: false });
+  });
+
+  it("recordStart 无凭据：先幂等 stop 再 start（restart 语义），start 恰收 startUrl 无 storageStatePath", async () => {
+    await handler("uitest:recordStart")(undefined, UID, {
+      startUrl: "https://example.test",
+    });
+    expect(recorderMock.instance.stop).toHaveBeenCalledTimes(1);
+    expect(recorderMock.instance.start).toHaveBeenCalledTimes(1);
+    expect(recorderMock.instance.start).toHaveBeenCalledWith({
+      startUrl: "https://example.test",
+    });
+    expect(recorderMock.instance.stop.mock.invocationCallOrder[0]).toBeLessThan(
+      recorderMock.instance.start.mock.invocationCallOrder[0],
+    );
+  });
+
+  it("recordStart credentialId 命中：解封→tmp 文件喂 host.start→会话终结（onStatus stopped）回收删除→touch", async () => {
+    const stateJson = JSON.stringify({
+      cookies: [{ name: "sid", value: "abc" }],
+      origins: [],
+    });
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(stateJson);
+    await handler("uitest:recordStart")(undefined, UID, {
+      startUrl: "https://example.test",
+      credentialId: 66,
+    });
+    const opts = recorderMock.instance.start.mock.calls[0][0];
+    expect(opts.startUrl).toBe("https://example.test");
+    expect(opts.storageStatePath).toBeDefined();
+    const used = opts.storageStatePath as string;
+    expect(used.startsWith(path.join(appDataHome(), "uitest", "tmp"))).toBe(
+      true,
+    );
+    expect(used.endsWith(".json")).toBe(true);
+    expect(readFileSync(used, "utf8")).toBe(stateJson);
+    expect(secretFieldMock.openSecret).toHaveBeenCalledWith(
+      CREDENTIAL_FIELD,
+      "enc:v1:SEALED",
+    );
+    // 会话终结（host onStatus 回调）→ IPC 层 currentStorage 清扫
+    deps().onStatus("stopped");
+    await vi.waitFor(() => expect(existsSync(used)).toBe(false));
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE credentialRecord SET lastUsedAt = ? WHERE id = ? AND userId = ?",
+      expect.any(Date),
+      66,
+      UID,
+    );
+  });
+
+  it("recordStart 替换会话：新 start 前先回收旧 storage（裁定 2）——stop→cleanup→新 start 顺序", async () => {
+    const stateA = JSON.stringify({
+      cookies: [{ name: "a", value: "1" }],
+      origins: [],
+    });
+    const stateB = JSON.stringify({
+      cookies: [{ name: "b", value: "2" }],
+      origins: [],
+    });
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret
+      .mockResolvedValueOnce(stateA)
+      .mockResolvedValueOnce(stateB);
+    await handler("uitest:recordStart")(undefined, UID, { credentialId: 66 });
+    const fileA = recorderMock.instance.start.mock.calls[0][0]
+      .storageStatePath as string;
+    expect(existsSync(fileA)).toBe(true);
+    await handler("uitest:recordStart")(undefined, UID, { credentialId: 66 });
+    const fileB = recorderMock.instance.start.mock.calls[1][0]
+      .storageStatePath as string;
+    expect(fileB).not.toBe(fileA);
+    // 旧 storage 已在第二次 start 前回收（替换会话不泄漏 tmp 明文）
+    expect(existsSync(fileA)).toBe(false);
+    expect(existsSync(fileB)).toBe(true);
+    expect(recorderMock.instance.stop.mock.invocationCallOrder[1]).toBeLessThan(
+      recorderMock.instance.start.mock.invocationCallOrder[1],
+    );
+    // 收尾：终结第二会话清 fileB（不污染后续测试的模块级 currentStorage）
+    deps().onStatus("stopped");
+    await vi.waitFor(() => expect(existsSync(fileB)).toBe(false));
+  });
+
+  it("recordStart credentialId 解封失败拒录：透传 throw、不 start、不广播 failed（IPC 不合成）", async () => {
+    const sends = captureBroadcast();
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      sealedBlob: "enc:v1:SEALED",
+    });
+    secretFieldMock.openSecret.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, { credentialId: 66 }),
+    ).rejects.toThrow("凭据不可用");
+    expect(recorderMock.instance.start).not.toHaveBeenCalled();
+    expect(sends).toEqual([]);
+  });
+
+  it("recordStart credentialId 指向缺失凭据 → 同款拒录（凭据不可用）", async () => {
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, { credentialId: 77 }),
+    ).rejects.toThrow("凭据不可用");
+    expect(recorderMock.instance.start).not.toHaveBeenCalled();
+  });
+
+  it("recordStart host.start 失败：host 已广播 failed 后 rethrow——IPC 不重复广播（catch 只透传渲染层）", async () => {
+    const sends = captureBroadcast();
+    recorderMock.instance.start.mockImplementationOnce(async () => {
+      deps().onStatus("failed", "启动失败");
+      throw new Error("启动失败");
+    });
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, {}),
+    ).rejects.toThrow("启动失败");
+    expect(sends).toEqual([
+      {
+        channel: "uitest:recordStatus",
+        payload: { status: "failed", error: "启动失败" },
+      },
+    ]);
+  });
+
+  it("recordStop：host.stop 承担（通道自身不广播 stopped——host 回调才广播）", async () => {
+    const sends = captureBroadcast();
+    await handler("uitest:recordStop")(undefined, UID);
+    expect(recorderMock.instance.stop).toHaveBeenCalledTimes(1);
+    expect(sends).toEqual([]);
+    deps().onStatus("stopped");
+    expect(sends).toEqual([
+      { channel: "uitest:recordStatus", payload: { status: "stopped" } },
+    ]);
+  });
+
+  it("三事件广播接线：onStep/onStatus（含 error 分支与省略分支）/onPickResult → recordStep/recordStatus/pickResult 载荷逐字", () => {
+    const sends = captureBroadcast();
+    const d = deps();
+    const step = { kind: "goto", url: "https://example.test" };
+    const result = {
+      kind: "assertText",
+      chain: [{ by: "role", role: "button", name: "Submit" }],
+    };
+    d.onStep(step);
+    d.onStatus("started");
+    d.onStatus("failed", "boom");
+    d.onPickResult(result);
+    expect(sends).toEqual([
+      { channel: "uitest:recordStep", payload: { step } },
+      { channel: "uitest:recordStatus", payload: { status: "started" } },
+      {
+        channel: "uitest:recordStatus",
+        payload: { status: "failed", error: "boom" },
+      },
+      { channel: "uitest:pickResult", payload: { result } },
+    ]);
+  });
+
+  it("pickStart 枚举校验：非四值拒绝（不触 host）；合法值透传 startPick", async () => {
+    await expect(
+      handler("uitest:pickStart")(undefined, UID, "bogus"),
+    ).rejects.toThrow("kind");
+    expect(recorderMock.instance.startPick).not.toHaveBeenCalled();
+    await handler("uitest:pickStart")(undefined, UID, "assertText");
+    expect(recorderMock.instance.startPick).toHaveBeenCalledWith("assertText");
+  });
+
+  it("pickStart 无会话：host throw 原样透传", async () => {
+    recorderMock.instance.startPick.mockRejectedValueOnce(
+      new Error("录制会话未启动，无法开始拾取"),
+    );
+    await expect(
+      handler("uitest:pickStart")(undefined, UID, "locator"),
+    ).rejects.toThrow("录制会话未启动");
+  });
+
+  it("pickCancel：透传 host.cancelPick", async () => {
+    await handler("uitest:pickCancel")(undefined, UID);
+    expect(recorderMock.instance.cancelPick).toHaveBeenCalledTimes(1);
+  });
+
+  it("串行化链：start 在途时 recordStop 排队执行（「停丢」窄窗收口——两操作顺序断言）", async () => {
+    let release!: () => void;
+    recorderMock.instance.start.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const startOp = handler("uitest:recordStart")(undefined, UID, {});
+    await flush();
+    expect(recorderMock.instance.start).toHaveBeenCalledTimes(1);
+    // recordStart 内部前置 stop 已发生；recordStop 通道的 stop 尚未执行
+    const preStopCount = recorderMock.instance.stop.mock.calls.length;
+    const stopOp = handler("uitest:recordStop")(undefined, UID);
+    await flush();
+    expect(recorderMock.instance.stop).toHaveBeenCalledTimes(preStopCount);
+    release();
+    await Promise.all([startOp, stopOp]);
+    expect(recorderMock.instance.stop).toHaveBeenCalledTimes(preStopCount + 1);
+    expect(
+      recorderMock.instance.start.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      recorderMock.instance.stop.mock.invocationCallOrder[preStopCount],
+    );
+  });
+
+  it("参数校验：credentialId 非整数拒绝、startUrl 非字符串拒绝（不触凭据查询与 host）", async () => {
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, { credentialId: "9" }),
+    ).rejects.toThrow("credentialId 必须为整数");
+    await expect(
+      handler("uitest:recordStart")(undefined, UID, { startUrl: 123 }),
+    ).rejects.toThrow("startUrl 必须为字符串");
+    expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
+    expect(recorderMock.instance.start).not.toHaveBeenCalled();
   });
 });

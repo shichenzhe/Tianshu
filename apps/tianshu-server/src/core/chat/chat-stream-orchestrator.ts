@@ -1,0 +1,489 @@
+/**
+ * 流式编排（OM-S4e 四刀，自 chat-runner.service.ts 迁出——mirror
+ * desktop chat-stream-orchestrator.ts 同构）：streamAndPersist（thread/turnKey
+ * 管理 → 组装 → 引擎执行 → 落库/埋点/校准采样 → finally 终态清理与
+ * chunk 后推）与备用模型解析（loadFallbackModel）、runChatStream 薄包装
+ * （toLangChainTools 固定注入——服务 re-export 保持既有 import 面）。
+ * 运行态（aborts 表/approvals）经 deps 回调下行；resolveChatCheckpointer
+ * 的 warn-once 态留服务。
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
+import { openSecret } from 'src/commons/security/secret-field';
+import type { PrismaService } from 'src/commons/database/prisma.service';
+import {
+  effectiveContextWindow as effectiveContextWindowOf,
+  modelFamilyKey,
+  recordLlmCall,
+  requestBaselineTokens,
+  recordUsageSample,
+  runChatStream as runChatStreamCore,
+  serializeBlocks,
+  usageFromBlocks,
+  type ChatStreamOptions as ChatStreamOptionsCore,
+  type ChatStreamResult,
+  mergeParams,
+} from '@tianshu/core';
+import type { ChatStreamChunk, MessageBlock } from '@tianshu/protocol';
+import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
+import { createChatModel } from '../provider/model-factory';
+import { toLangChainTools } from '../tools/langchain-tool-adapter';
+import type { ToolDefinition } from '../tools/tool-definition';
+import type { AgentStreamOptions } from '../tools/tool-gate';
+import {
+  chatThreadId,
+  deleteChatThread,
+  deleteChatThreadsBySession,
+} from '../graph/checkpoint-store';
+import { saveCalibrationState, usagePairingInput } from '../calibration-store';
+import type { AssembledContext } from './chat-context-assembly';
+// 边界例外（type-only 回引）：run 入口类型定义在服务——类型面回引无运行时
+// 循环；后续批次可把 ChatRunnerRunOptions 下沉独立小模块
+import type { ChatRunnerRunOptions } from '../chat-runner.service';
+
+/** 流式执行入参/出参契约（server 域真身收窄，隐藏 toTools 注入点） */
+export type ChatStreamOptions = Omit<
+  ChatStreamOptionsCore<ToolDefinition, AgentStreamOptions>,
+  'toTools'
+>;
+
+export type { ChatStreamResult };
+
+/** 流式核心薄包装：固定注入 toLangChainTools（安全门/审批/审计链闭包） */
+export async function runChatStream(
+  options: ChatStreamOptions,
+): Promise<ChatStreamResult> {
+  return runChatStreamCore({
+    ...options,
+    toTools: toLangChainTools,
+  });
+}
+
+/** 四刀依赖注入面：数据访问 + 组装/工具集/落库回调 + 运行态窄面 */
+export interface ChatStreamDeps {
+  prisma: PrismaService;
+  logger: Pick<Console, 'warn'>;
+  modelFactory: typeof createChatModel;
+  config(): { dataRoot: string };
+  assembleContext(sessionId: number, userId: number): Promise<AssembledContext>;
+  collectToolDefinitions(ctx: AssembledContext): ToolDefinition[];
+  appendMessage(params: {
+    sessionId: number;
+    role: 'user' | 'assistant';
+    blocks: string;
+    modelId?: number;
+    assistantId?: number;
+    error?: string;
+    durationMs?: number;
+  }): Promise<void>;
+  resolveChatCheckpointer(): SqliteSaver | undefined;
+  /** 在飞轮删除（aborts 表）——finally 收尾 */
+  onStreamEnd(sessionId: number): void;
+  /** 作废本会话未决审批（voidAll）——finally 收尾 */
+  voidApprovals(sessionId: number): void;
+}
+
+
+/** ImageBlock mime 按扩展名（mirror workspace-files IMAGE_MIME 同口径） */
+export const IMAGE_MIME_OF: Record<string, string> = {
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.webp': 'image/webp',
+  '.svg': 'image/svg+xml',
+};
+
+/** 图片回喂读取上限 10MB（mirror workspace-files IMAGE_READ_LIMIT 同口径） */
+const IMAGE_READ_LIMIT = 10 * 1024 * 1024;
+
+/**
+ * imagePath（数据根相对）→ dataUrl：历史 ImageBlock 模型回喂读取通道
+ * （mirror workspace-files.readImageAsDataUrl 纯 Node 同构）。越出数据根
+ * （防 ../ 穿越）、未收录格式、超 10MB、读失败一律返回 null（core 侧
+ * 降级占位文本，不抛错）。root 由调用方传 config().dataRoot——与
+ * files.service uploadImage 落盘同口径（config tianshu.dataRoot 经
+ * TIANSHU_DATA_ROOT 可覆盖）读写闭环
+ */
+async function readImageAsDataUrl(
+  root: string,
+  imagePath: string,
+): Promise<string | null> {
+  const abs = path.resolve(path.resolve(root), imagePath);
+  if (!abs.startsWith(path.resolve(root) + path.sep)) {
+    return null;
+  }
+  const mime = IMAGE_MIME_OF[path.extname(abs).toLowerCase()];
+  if (!mime) {
+    return null;
+  }
+  try {
+    const stat = await fs.promises.stat(abs);
+    if (!stat.isFile() || stat.size > IMAGE_READ_LIMIT) {
+      return null;
+    }
+    const buf = await fs.promises.readFile(abs);
+    return `data:${mime};base64,${buf.toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 解析备用模型运行时（批5 provider-model §6 项 3；修复环 Round 1 返回
+ * 完整 plan，mirror loadFallbackModel 同构）：fallbackModelId 有值时加载
+ * 该模型行与所属 provider 行（归属同用户校验 + 只认 llm），**按备选自身
+ * 行参数**经注入的 modelFactory 构造（模型基层换备选行，assistant 上层
+ * 保留）并给出备选自己的 effectiveContextWindow（备选 attempt 截断
+ * 预算）。任一环节缺失或构造抛错（comfyui 备选 provider 等——备选不可
+ * 用不毁主路径）返回 undefined（无 fallback）
+ */
+export async function loadFallbackModel(
+  modelRow: { fallbackModelId: number | null },
+  userId: number,
+  /** 模型行之上的参数层（assistant，与主链 mergeParams 同序） */
+  upperLayers: Array<
+    { temperature?: number; topP?: number; maxTokens?: number } | undefined
+  >,
+  deps: ChatStreamDeps,
+): Promise<
+  | {
+      chatModel: BaseChatModel;
+      contextWindow: number;
+      params: { temperature?: number; topP?: number; maxTokens?: number };
+      /** 备选族校准引用（B4 T5）：备选 attempt 截断按备选族校准 */
+      calibrationModel: { providerType: string; modelName: string };
+    }
+  | undefined
+> {
+  if (modelRow.fallbackModelId == null) {
+    return undefined;
+  }
+  const fbModel = await deps.prisma.model.findUnique({
+    where: { id: modelRow.fallbackModelId },
+  });
+  // 备选不可用面：不存在/非 llm（embedding 等不可兜底对话）
+  if (!fbModel || fbModel.type !== 'llm') {
+    return undefined;
+  }
+  const fbProvider = await deps.prisma.provider.findUnique({
+    where: { id: fbModel.providerId },
+  });
+  // 归属校验：跨用户备选拒绝，缺失同拒
+  if (!fbProvider || fbProvider.userId !== userId) {
+    return undefined;
+  }
+  // 备选自身采样参数：备选行为基层 + 主链同款上层（assistant）
+  const params = mergeParams([
+    {
+      temperature: fbModel.temperature ?? undefined,
+      topP: fbModel.topP ?? undefined,
+      maxTokens: fbModel.maxTokens ?? undefined,
+    },
+    ...upperLayers,
+  ]);
+  try {
+    const chatModel = deps.modelFactory(
+      {
+        type: fbProvider.type,
+        baseUrl: fbProvider.baseUrl,
+        apiKey:
+          openSecret('provider.apiKey', fbProvider.apiKey ?? null) ??
+          undefined,
+        extraHeaders:
+          openSecret(
+            'provider.extraHeaders',
+            fbProvider.extraHeaders ?? null,
+          ) ?? undefined,
+      },
+      fbModel.modelId,
+      {
+        temperature: params.temperature,
+        topP: params.topP,
+        maxTokens: params.maxTokens,
+      },
+    );
+    return {
+      chatModel,
+      params,
+      // 备选自己的窗口（server Provider 表无 contextWindow 列，provider 层缺席）
+      contextWindow: effectiveContextWindowOf(
+        fbModel.modelId,
+        fbModel.contextWindow,
+        null,
+      ),
+      calibrationModel: {
+        providerType: fbProvider.type,
+        modelName: fbModel.modelId,
+      },
+    };
+  } catch (e) {
+    // 修复环 Minor 2：备选构造抛错（comfyui 备选 provider →
+    // COMFYUI_NOT_CHAT 等）降级为「无 fallback」——不毁主路径错误报告
+    deps.logger.warn(
+      `fallback 备选构造失败，降级为无备选（modelId=${fbModel.modelId}）: ${
+        e instanceof Error ? e.message : String(e)
+      }`,
+    );
+    return undefined;
+  }
+}
+
+/**
+ * 通用编排（mirror streamAndPersist 无头版）：解析模型/助手 → 合并参数 →
+ * 截断历史 → agent 流式执行 → 持久化（finally 清理注册并作废未决审批）。
+ * resume（resumeTurn 远程化批 Task 1，desktop A2 批 Task 4 mirror）：中断
+ * 轮 null 重入——thread/turnKey 复用探测出的 pending 轮（不重分配、不批
+ * 清、输入 null 重入），收尾照常终态清理
+ */
+export async function streamAndPersist(
+  sessionId: number,
+  userId: number,
+  abort: AbortController,
+  options: ChatRunnerRunOptions,
+  resume: { threadId: string; turnKey: string } | undefined,
+  deps: ChatStreamDeps,
+): Promise<void> {
+  const startedAt = Date.now();
+  // 每轮 thread（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 发送时分配
+  // uuid——assistant 行落库在流收尾后、行 id 无法先行承载；恢复探测与会话
+  // 批清均按 chat-{sessionId}-turn- 前缀可枚举，uuid 无需落映射表。每轮
+  // 独立 thread + 全量历史输入（thread 复用会因 add_messages 累积把历史
+  // 双份回喂）
+  const turnKey = resume?.turnKey ?? randomUUID();
+  const threadId = resume?.threadId ?? chatThreadId(sessionId, turnKey);
+  // pending 接管（desktop 裁定 3 mirror）：新轮启动即作废本会话残留
+  // pending thread（未续的意外中断轮 + 批清失败孤儿），最新 pending 至多
+  // 一个活口。resume 轮不扫（目标即残留本身）；运行时未装时静默无操作
+  if (!resume) {
+    await deleteChatThreadsBySession(sessionId);
+  }
+  // 终态闸（desktop 裁定 3 mirror）：try 体走完才算终态（正常完/主动停止
+  // /审批超时拒绝——超时即 deny，流照常收敛，均在 try 内走完）；异常逃逸
+  // （意外中断，含 assistant 落库失败等不落终态形态）保持 false → thread
+  // 保留供恢复探测
+  let turnConcluded = false;
+  /** 终态 chunk（desktop A2 批 Task 4 时序裁定 mirror）：try 内算定，
+   *  finally 清 thread 后再推——finish/error 后控制端 status 重拉刷新
+   *  恢复标记时不得见到「终态已判、thread 未删」的残留窗口；异常逃逸
+   *  路径无终态 chunk */
+  let terminalChunk: ChatStreamChunk | null = null;
+  const ctx = await deps.assembleContext(sessionId, userId);
+  // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
+  // ——desktop 同款装配形态；ask 模式空集）
+  const toolDefinitions =
+    ctx.mode === 'ask' ? [] : deps.collectToolDefinitions(ctx);
+  // B4 批 Task 5（T2 ⚠️ 路由补全）：发送前原始基线计数（EMA baseline
+  // 侧；求和恒原始口径——回灌已校准数自指收敛，recordUsageSample 契约）
+  // + calibration 只影响截断选择（与 runChatStream calibrationModel 同值，
+  // 比率影响「留哪些」）。B2 批 Task 6（B4 批间发现补装）：anthropic 族
+  // 基线计数带瘦身豁免（skipForCache）——与 cacheControl 在座时引擎实际
+  // 回喂同口径，baseline/actual 配对不因在座旧轮工具输出瘦身而错位
+  const calibrationModel = {
+    providerType: ctx.providerRow.type,
+    modelName: ctx.modelRow.modelId,
+  };
+  const { baseline: calibrationBaseline } = requestBaselineTokens({
+    system: ctx.systemWithSummary,
+    toolDefinitions,
+    history: ctx.history,
+    contextWindow: ctx.contextWindow,
+    maxTokens: ctx.merged.maxTokens,
+    skipForCache: ctx.providerRow.type === 'anthropic',
+    calibration: calibrationModel,
+  });
+  // 备用模型解析（批5 fallback；修复环 Round 1 完整 plan）：备选按自身
+  // 行参数构造 + 自身窗口截断；未配置/不可用为 undefined，主链路行为
+  // 与既有完全一致。上层参数层与主链 mergeParams 同序（assistant——
+  // server 无单次请求 overrides 层），模型基层换备选行
+  const fallbackPlan = await loadFallbackModel(ctx.modelRow, userId, [
+    {
+      temperature: ctx.assistantRow?.temperature ?? undefined,
+      topP: ctx.assistantRow?.topP ?? undefined,
+      maxTokens: ctx.assistantRow?.maxTokens ?? undefined,
+    },
+  ], deps);
+  try {
+    const result = await runChatStream({
+      model: deps.modelFactory(
+        {
+          type: ctx.providerRow.type,
+          baseUrl: ctx.providerRow.baseUrl,
+          // 安全批 C4：凭证密文透明解密
+          apiKey:
+            openSecret('provider.apiKey', ctx.providerRow.apiKey ?? null) ??
+            undefined,
+          extraHeaders:
+            openSecret(
+              'provider.extraHeaders',
+              ctx.providerRow.extraHeaders ?? null,
+            ) ?? undefined,
+        },
+        ctx.modelRow.modelId,
+        {
+          temperature: ctx.merged.temperature,
+          topP: ctx.merged.topP,
+          maxTokens: ctx.merged.maxTokens,
+        },
+      ),
+      // 修复环 Round 1：完整 plan——备选 attempt 截断预算与采样/预留
+      // 参数按备选自身行计算（core 侧重算备选 messages）。
+      // B4 批 Task 5：备选族校准引用随 plan 携带（跨族备选按备选族校准）
+      ...(fallbackPlan
+        ? {
+            fallbackModel: {
+              chatModel: fallbackPlan.chatModel,
+              contextWindow: fallbackPlan.contextWindow,
+              params: fallbackPlan.params,
+              calibrationModel: fallbackPlan.calibrationModel,
+            },
+          }
+        : {}),
+      system: ctx.systemWithSummary,
+      history: ctx.history,
+      contextWindow: ctx.contextWindow,
+      params: ctx.merged,
+      // Anthropic 前缀缓存断点（B4 批 Task 4 mirror 补装，B2 批 Task 6
+      // 批间发现修复，严格 provider.type 门控）：system 尾块覆盖
+      // tools+system + conversation 最后 user turn 断点 + 旧轮工具输出
+      // 瘦身豁免（core 侧 isAnthropicFamily 引擎二次门控）。
+      // 非 anthropic 族不传——cacheControl 缺席 = 现状逐字节等价
+      ...(ctx.providerRow.type === 'anthropic'
+        ? { cacheControl: { kind: 'anthropic' } as const }
+        : {}),
+      abortSignal: abort.signal,
+      // B4 批 Task 5（I-2 路由）：截断预算/预留计数乘该族 EMA 比率
+      //（3 样本前比率恒 1 = 现状；同输入同截断不被破坏）
+      calibrationModel,
+      toolDefinitions,
+      agent: ctx.agent,
+      // 聊天面 checkpointer（resumeTurn 远程化批 Task 1；desktop
+      // streamAndPersist :2505 同款）：每轮独立 thread 落 checkpoints.db
+      // ——意外中断可恢复的地基；终态清理见 finally。resume 轮 null 重入
+      // 既有 thread（desktop A2 Task 4 裁定 2/3：checkpoint 重放，已完成
+      // 节点不重执行）。graph 运行时未装时注 undefined——缺席路径零变化
+      checkpointer: deps.resolveChatCheckpointer(),
+      threadId,
+      ...(resume ? { resumeThread: true } : {}),
+      onChunk: options.onChunk,
+      // 历史图片块回喂：config 数据根读盘转 dataUrl（与 files.service
+      // 落盘同口径读写闭环；读不到由 core 降级占位）
+      loadImage: (imagePath) =>
+        readImageAsDataUrl(deps.config().dataRoot, imagePath),
+      // skill_ref 块展开（skill_ref 批）：ctx.skills 精确匹配读正文——
+      // 护栏对齐 read_skill 工具口径（2026-11-01 审查批补齐：NUL 二进制
+      // 拒读 + 字节级 256K 截断，与 mirror 同款；此前按字符截断且无 NUL
+      // 防护，注释却自称对齐）；查不到/读失败返回 null 由 core 降级行
+      // 注入，不阻断流
+      loadSkill: async (name) => {
+        const skill = ctx.skills.find((s) => s.name === name);
+        if (!skill) return null;
+        try {
+          const buf = await fs.promises.readFile(skill.bodyPath);
+          if (buf.includes(0)) return null;
+          return buf.byteLength > 256 * 1024
+            ? `${buf.subarray(0, 256 * 1024).toString('utf8')}\n…（已截断）`
+            : buf.toString('utf8');
+        } catch {
+          return null;
+        }
+      },
+    });
+
+    // 持久化 assistant 消息（中断也保留已生成部分）
+    if (result.blocks.length > 0 || result.errorCode) {
+      await deps.appendMessage({
+        sessionId,
+        role: 'assistant',
+        blocks: serializeBlocks(result.blocks),
+        modelId: ctx.modelRow.id,
+        assistantId: options.assistantId ?? ctx.assistantId ?? undefined,
+        error: result.errorMessage,
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    // 监控埋点（MO 批；mirror chat.service 同位）：落库时提取 usage
+    // （错误轮次/中止无 usage 块不写）；recordLlmCall 自吞错。
+    // B4 批 Task 5：usage 回读校准样本——uncached 总和口径（input +
+    // cacheRead + cacheCreation；缓存命中时裸 input 系统性偏小会拉低
+    // 比率）；fallback 轮 usage 属备选模型不作样本（mirror 同款守卫）。
+    // 校准持久化批 F-2（首步配对）：actual 取值经 usagePairingInput
+    // 首步配对（首步=与 baseline 同 payload 的请求；工具循环 N≥2 步时
+    // 回合累计会把比率抬高 N 倍，usage 块 firstRun*Tokens 字段在场取
+    // 首步三值、缺席回退总量三值——单轮语义等价零变化）
+    const usage = usageFromBlocks(result.blocks);
+    if (usage) {
+      if (!result.fallbackUsed) {
+        const pairingInput = usagePairingInput(result.blocks);
+        if (pairingInput !== null) {
+          recordUsageSample(
+            modelFamilyKey(ctx.providerRow.type, ctx.modelRow.modelId),
+            calibrationBaseline,
+            pairingInput,
+          );
+          // 即写（校准持久化批 Task 3 mirror）：EMA 状态族行 upsert，
+          // 重启回灌存续（fire-and-forget 自吞错，失败不影响采样主链路）
+          saveCalibrationState(
+            deps.prisma,
+            ctx.providerRow.type,
+            ctx.modelRow.modelId,
+          );
+        }
+      }
+      void recordLlmCall(deps.prisma, {
+        userId,
+        scene: 'chat',
+        modelId: ctx.modelRow.id,
+        sessionId,
+        inputTokens: usage.input,
+        outputTokens: usage.output,
+        // 缓存计量两列（B4 T5，迁移 9_llm_call_cache_tokens 成对）
+        cacheReadTokens: usage.cacheReadTokens,
+        cacheCreationTokens: usage.cacheCreationTokens,
+        durationMs: Date.now() - startedAt,
+      });
+    }
+    if (result.errorCode) {
+      terminalChunk = {
+        type: 'error',
+        errorCode: result.errorCode,
+        // fallback 全灭标注（批5，mirror 同款）：上游原文尾缀 ASCII 稳定
+        // 标记（relay/SSE 透传零改动）
+        message: result.fallbackUsed
+          ? `${result.errorMessage ?? ''} [fallback retried]`
+          : (result.errorMessage ?? ''),
+      };
+    } else {
+      terminalChunk = { type: 'finish' };
+    }
+    // 终态落定（desktop A2 批 Task 3 裁定 3 mirror）：流收尾 + 落库 +
+    // 埋点 + 终态 chunk 算定全部走完——finally 据此清本轮 thread 后推
+    // 终态（异常路径保持 false 保留 thread，无终态 chunk）
+    turnConcluded = true;
+  } finally {
+    deps.onStreamEnd(sessionId);
+    // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的
+    // execute；会话维度隔离——他会话并发流的挂起审批不受影响
+    deps.voidApprovals(sessionId);
+    // 终态清理 + 终态 chunk 后推（desktop A2 批 Task 4 时序裁定 mirror）：
+    // 正常完/主动停止/审批超时拒绝 → 先删本轮 thread 再推 finish/error
+    // （控制端 endStream 的 status 重拉刷新「从中断处继续」标记时不再有
+    // 残留窗口）；意外中断（异常逃逸）不删不推——留供恢复探测。吞错记
+    // warn：清理失败不炸发送主链（会话删除面兜底批清）
+    if (turnConcluded) {
+      try {
+        await deleteChatThread(threadId);
+      } catch (e) {
+        deps.logger.warn(
+          `chat thread 终态清理失败 (session ${sessionId})`,
+          e instanceof Error ? e.stack : String(e),
+        );
+      }
+      if (terminalChunk) {
+        options.onChunk?.(terminalChunk);
+      }
+    }
+  }
+}

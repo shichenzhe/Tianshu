@@ -198,3 +198,88 @@ describe("foldRecordedSteps", () => {
     ]);
   });
 });
+
+describe("foldRecordedSteps per-page 分桶（第三批多标签捕获）", () => {
+  it("跨 page 同链 input 不合并（各自产 fill）；同 page 连续仍合并", () => {
+    const steps = foldRecordedSteps([
+      { type: "input", chain: CHAIN_INPUT, value: "a", ts: 0, page: 0 },
+      { type: "input", chain: CHAIN_INPUT, value: "ab", ts: 10, page: 1 },
+      { type: "input", chain: CHAIN_INPUT, value: "ab!", ts: 20, page: 1 },
+      { type: "click", chain: CHAIN_BUTTON, ts: 30, page: 1 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "a" },
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "ab!" },
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("跨 page 同 URL navigate 不去抖（各自产 goto）；同 page 去抖照旧", () => {
+    const steps = foldRecordedSteps([
+      { type: "navigate", url: "https://x.test/a", ts: 0, page: 0 },
+      { type: "navigate", url: "https://x.test/a", ts: 10, page: 1 },
+      { type: "navigate", url: "https://x.test/a", ts: 20, page: 0 },
+      { type: "navigate", url: "https://x.test/a", ts: 30, page: 1 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "goto", url: "https://x.test/a" },
+      { kind: "goto", url: "https://x.test/a" },
+    ]);
+  });
+
+  it("同 page 间隔 <linkNavMs 的异 URL 重复丢弃；异 page 同间隔不去抖", () => {
+    const steps = foldRecordedSteps([
+      { type: "navigate", url: "https://x.test/a", ts: 0, page: 0 },
+      { type: "navigate", url: "https://x.test/b", ts: 100, page: 1 },
+      { type: "navigate", url: "https://x.test/c", ts: 200, page: 0 },
+    ]);
+    // b 异 page 不受 a 的间隔窗牵连（去抖若不分桶：100<500 会丢）；
+    // c 回到 page 0：与同桶 a 间隔 200<500 异 URL → 丢弃
+    expect(steps).toEqual([
+      { kind: "goto", url: "https://x.test/a" },
+      { kind: "goto", url: "https://x.test/b" },
+    ]);
+  });
+
+  it("时序交错：步骤产出顺序仍为事件时间序（分桶只影响合并/去抖判定）", () => {
+    const steps = foldRecordedSteps([
+      { type: "click", chain: CHAIN_BUTTON, ts: 0, page: 0 },
+      { type: "input", chain: CHAIN_INPUT, value: "a", ts: 10, page: 1 },
+      { type: "input", chain: CHAIN_INPUT, value: "b", ts: 20, page: 0 },
+      { type: "navigate", url: "https://x.test/1", ts: 30, page: 1 },
+      { type: "input", chain: CHAIN_INPUT, value: "bb", ts: 40, page: 0 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "a" },
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "b" },
+      { kind: "goto", url: "https://x.test/1" },
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "bb" },
+    ]);
+  });
+
+  it("无 page 旧事件归同一桶：同链连续 input 仍合并（既有例零破坏）", () => {
+    const steps = foldRecordedSteps([
+      { type: "input", chain: CHAIN_INPUT, value: "h", ts: 0 },
+      { type: "input", chain: CHAIN_INPUT, value: "hello", ts: 100 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "hello" },
+    ]);
+  });
+
+  it("无 page 旧事件与带 page 事件互为异桶（同链不合并、同 URL 不去抖）", () => {
+    const steps = foldRecordedSteps([
+      { type: "input", chain: CHAIN_INPUT, value: "old", ts: 0 },
+      { type: "input", chain: CHAIN_INPUT, value: "new", ts: 10, page: 0 },
+      { type: "navigate", url: "https://x.test/a", ts: 20 },
+      { type: "navigate", url: "https://x.test/a", ts: 30, page: 0 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "old" },
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "new" },
+      { kind: "goto", url: "https://x.test/a" },
+      { kind: "goto", url: "https://x.test/a" },
+    ]);
+  });
+});

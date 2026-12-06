@@ -1,5 +1,12 @@
 # 记忆管理（个性化）技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基准：main 分支 995bf652（2026-11-05）。所有路径相对仓库根，`electron/`、`src-react/` 等桌面端路径省略 `apps/tianshu-desktop/` 前缀处均已写全。引用的函数/常量/表名均来自真实代码。
 
 ## 1. 模块定位与总览
@@ -14,7 +21,7 @@
 
 设计裁定（spec `docs/superpowers/specs/2026-09-09-memory-evolution-design.md` D8）：**不新建 Prisma 表、不升 DB 版本**，记忆正文存 option 表单个 key 的 markdown 文本——因此 31 张业务表中没有记忆专属表。
 
-职责分布：**桌面端是数据与调度的唯一宿主**（option 表 + 每夜整理调度器都在桌面主进程）；无头服务端只有「读侧注入」；移动端经桌面被控面（server-face）五端点遥控，自身零存储。
+职责分布：**桌面端是数据与调度的唯一宿主**（option 表 + 每夜整理调度器都在桌面主进程）；无头服务端只有「读侧注入」；移动端经桌面被控面（face）五端点遥控，自身零存储。
 
 关键文件一览：
 
@@ -24,7 +31,7 @@
 - 会话上下文纯函数：`packages/tianshu-core/src/history-truncate.ts`、`tool-output-trim.ts`、`time-context.ts`、`scenario-prompt.ts`、`run-chat-stream.ts`
 - 前端设置页：`apps/tianshu-desktop/src-react/domains/app-settings/components/MemoryGroup.tsx`（含 `memory/ImportMemoryDialog.tsx`、`memory/ResetMemoryDialog.tsx`、`memory/MemoryMarkdown.tsx`）
 - 移动端：`apps/tianshu-mobile/src/app/memory.tsx`、`src/store/memory.store.ts`、`src/transport/memory-api.ts`
-- 桌面被控面：`apps/tianshu-desktop/electron/domains/server-face/memory-tap.ts`
+- 桌面被控面：`apps/tianshu-desktop/electron/domains/face/memory-tap.ts`
 - 服务端读侧：`apps/tianshu-server/src/core/personalization.ts`、`src/core/chat-runner.service.ts`
 
 ## 2. 数据模型
@@ -184,7 +191,7 @@ persona（前置） → baseSystem → 【回复风格】 → 【身份】 → �
 
 - **桌面设置页** `MemoryGroup.tsx`（设置面板「记忆与进化」）：开关（乐观更新+失败回滚）、整理模型选择（ModelPicker 同源数据）、四板块只读 markdown 渲染（正文永远只读，修订 B）、「编辑」进入 AI 指令模式（底部指令框→主进程直接应用落库→失效 `["personalization"]` 缓存刷新）、重置（ResetMemoryDialog 二次确认，清 profile 不动开关/时间戳）、导入（ImportMemoryDialog 两步：复制预置提示词到外部 AI 生成四分类画像→粘贴合并追加）、手动整理按钮、状态行（上次整理时间/失败原因）。IPC 经 `src-react/domains/app-settings/api/memory.api.ts`（`personalization:applyMemoryInstruction` / `personalization:compileMemory` / `personalization:resolveMemorySources`——批9 起 token→userId）。**批9（2026-11-05）增**：画像随登录用户命名空间读写（前端 `parsePersonalizationOptions(items, userId)` per-user 行优先、写 `memoryProfileKeyFor(userId)`）；条目行 hover 逐条删除（`removeMemoryEntryLine`）与来源会话跳转（`resolveMemorySources` msgId→会话，关闭面板直达 `/module/ai?session=`，归属校验在主进程）；导出/导入 JSON 本地文件面（blob 下载 + `<input type=file>` 导入，画像走 mergeMemoryMarkdown 合并追加、手动记忆换行追加）；
 - **消息级「存入记忆」入口（批9 P7）**：user 消息 hover 操作栏「存入记忆」按钮（MessageItem UserActionBar，Brain 图标）→ `applyInstruction`（管线现成只缺 UI 面；消息正文截 1800 字入指令；错误码经 `chat:memoryError.*` 映射 i18n）。未采用输入框 `/remember` 快捷指令方案——命令管线需特设「命令后文本改道记忆不发消息」的载荷语义，成本高于自包含的消息级按钮，且按钮与编辑/复制同区可发现性不弱；
-- **移动端**（记忆进化批 2026-10-27，spec `docs/superpowers/specs/2026-10-27-mobile-memory-batch.md`）：`src/app/memory.tsx` 页（「我的」页入口，`capabilities?.includes("memory")` 门禁——`DESKTOP_CAPABILITIES` 含 `"memory"`，`packages/tianshu-protocol/src/server-event.ts:220`）；五端点 wire（`src/transport/memory-api.ts` → `ENDPOINTS.memory` 组）→ 桌面 `server-face/memory-tap.ts`（`createMemoryFace`：get 聚合读/saveConfig 显式携带才写/saveProfile 全量覆写空串=重置/applyInstruction+compile 转 MemoryService 公开方法——IPC 与被控面同源）；store（`src/store/memory.store.ts`）busy 单槽 + load 独立序号防迟到（资源隔离铁律）；错码五值 i18n 映射（`src/logic/memory-error.ts`）。不做：整段编辑、导入合并（留档）。
+- **移动端**（记忆进化批 2026-10-27，spec `docs/superpowers/specs/2026-10-27-mobile-memory-batch.md`）：`src/app/memory.tsx` 页（「我的」页入口，`capabilities?.includes("memory")` 门禁——`DESKTOP_CAPABILITIES` 含 `"memory"`，`packages/tianshu-protocol/src/server-event.ts:220`）；五端点 wire（`src/transport/memory-api.ts` → `ENDPOINTS.memory` 组）→ 桌面 `face/memory-tap.ts`（`createMemoryFace`：get 聚合读/saveConfig 显式携带才写/saveProfile 全量覆写空串=重置/applyInstruction+compile 转 MemoryService 公开方法——IPC 与被控面同源）；store（`src/store/memory.store.ts`）busy 单槽 + load 独立序号防迟到（资源隔离铁律）；错码五值 i18n 映射（`src/logic/memory-error.ts`）。不做：整段编辑、导入合并（留档）。
 
 ## 4. 三端布局（对称情况）
 
@@ -271,7 +278,7 @@ persona（前置） → baseSystem → 【回复风格】 → 【身份】 → �
 两个既成事实需要收敛：
 
 1. **多用户隔离缺口——✅ 已落地（批9）**：画像三键按 `personalization.<userId>.<field>` 命名空间拆行（`memoryProfileKeyFor` 单源；读侧 per-user 优先 + 旧全局行首读迁移搬入，升级不断忆；scheduler 逐用户迭代、素材按用户会话过滤；被控面五端点挂 withUserId），A 的画像不再进 B 的对话。挂账：scheduler 兜底模型池保持 `listAllEnabledAnyUser`（「每用户独立候选池」语义待定）；手动记忆/人设/指令等其余键仍本机全局；迁移后新建用户经回落读可见升级前的旧全局快照（见 §3.5 边界注）。
-2. **单 UI 多主机不同源——未落地**：聊天切远程无头端时注入的是无头端自己（通常为空）的 option 表（§4 不对称事实 1），用户感知为「换主机 AI 就失忆」。方案 A：把个性化读写面挂进 `src-react/domains/ai/data-source/` 主机路由层（host-route 双通道：本地 invoke / 远程适配器），设置页读写当前主机；方案 B：聊天载荷携带桌面画像（受 token 与隐私约束，仅适合小画像）；方案 C：被控面透出个性化同步端点（server 已有 memory-tap 先例可反向做）。
+2. **单 UI 多主机不同源——未落地**：聊天切远程无头端时注入的是无头端自己（通常为空）的 option 表（§4 不对称事实 1），用户感知为「换主机 AI 就失忆」。方案 A：把个性化读写面挂进 `src-react/domains/ai/host-routing/` 主机路由层（host-route 双通道：本地 invoke / 远程适配器），设置页读写当前主机；方案 B：聊天载荷携带桌面画像（受 token 与隐私约束，仅适合小画像）；方案 C：被控面透出个性化同步端点（server 已有 memory-tap 先例可反向做）。
 
 ### P3 记忆生成的即时性（事件驱动触发）——未落地
 
@@ -311,5 +318,5 @@ persona（前置） → baseSystem → 【回复风格】 → 【身份】 → �
 - apps/tianshu-server/src/core/personalization.ts / chat-runner.service.ts / library/library-vectorize.ts
 - apps/tianshu-desktop/src-react/domains/app-settings/components/MemoryGroup.tsx / model/memory-markdown.ts
 - apps/tianshu-mobile/src/app/memory.tsx / src/store/memory.store.ts / src/transport/memory-api.ts
-- apps/tianshu-desktop/electron/domains/server-face/memory-tap.ts / ipc.ts
+- apps/tianshu-desktop/electron/domains/face/memory-tap.ts / ipc.ts
 - apps/tianshu-desktop/electron/domains/ai/agent/history-search-tool.ts / library-search-tool.ts

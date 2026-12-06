@@ -1,5 +1,12 @@
 # 单 UI 多主机与无头端/中继架构技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 995bf652（2026-11-05）。路径基准：桌面端路径相对 `apps/tianshu-desktop/`，server 端相对 `apps/tianshu-server/`，共享包相对 `packages/`。所有路径/函数名/字段名均来自当前代码实测，未实现项如实标注。
 
 ## 1. 总览
@@ -17,10 +24,10 @@
         chat:* IPC 通道                server:* IPC 通道（57 个）
                │                              │
 ┌──────────────▼─────────┐   ┌───────────────▼────────────────┐
-│ 本地主进程（Electron）   │   │ electron/domains/server/       │
+│ 本地主进程（Electron）   │   │ electron/domains/console/       │
 │ electron/domains/ai/*   │   │ ConnectionRegistry（连接注册表）│
 │                         │   │  ├ DirectTransport（fetch+SSE）│
-│ server-face 被控面      │   │  └ RelayTransport（ws role=client）
+│ face 被控面      │   │  └ RelayTransport（ws role=client）
 │ （HTTP/WS + relay 客户端）│   └───────┬──────────────┬───────┘
 └───────────┬─────────────┘           │              │
             │ 出站 WS role=server      │ 直连 HTTP    │ ws + e2e-secure 信封
@@ -38,7 +45,7 @@
 三类角色：
 
 - **控制端**：桌面 UI（移动端亦可作控制端，经同一协议契约）——发起请求、订阅事件、展示审批卡与编排遥控面板；
-- **被控端**：无头端（`apps/tianshu-server`，编排/自动化/webhook 能力独占）或桌面端自身被控面（`electron/domains/server-face/`——本机数据根、MCP、项目、技能市场、备份、记忆等桌面专属能力）；
+- **被控端**：无头端（`apps/tianshu-server`，编排/自动化/webhook 能力独占）或桌面端自身被控面（`electron/domains/face/`——本机数据根、MCP、项目、技能市场、备份、记忆等桌面专属能力）；
 - **中继**：`src/relay/relay-main.ts` 独立进程（`start:relay` 入口）——纯转发面不解释业务负载，负责配对、鉴权、多租户闸门；配套运营控制平面 `relay-admin`（独立入口 8412 / 独立库）。
 
 三个设计要点：
@@ -51,11 +58,11 @@
 
 | 层 | 位置 | 职责 |
 |---|---|---|
-| 数据源路由层 | `src-react/domains/ai/data-source/`（host-route/host.store/switch-host/host-query/remote-catalog/remote-session/remote-files/chat-stream） | api 模块内双通道路由 + 远程形状转换 + 主机全局态与 caps + queryKey 主机隔离（host-query 的 queryKeyHashFn，批3B） |
-| 连接管理层 | `electron/domains/server/`（connections/ipc/transport/direct-transport/relay-transport/supervisor/relay-ak/bridge-executor/protocol） | 连接注册表持久化、Transport 抽象与两承载、Supervisor 本地无头端启停、57 个 `server:*` IPC、AK 换发、控制端桥执行面 |
-| 被控面层 | `electron/domains/server-face/`（server-face/routes/relay-client/deps/face-events/face-info/e2e-keys/ws-liveness/各 *-tap） | 桌面端 HTTP/WS 被控服务 + relay 出站客户端 + 各域 tap 桥接 |
+| 数据源路由层 | `src-react/domains/ai/host-routing/`（host-route/host.store/switch-host/host-query/remote-catalog/remote-session/remote-files/chat-stream） | api 模块内双通道路由 + 远程形状转换 + 主机全局态与 caps + queryKey 主机隔离（host-query 的 queryKeyHashFn，批3B） |
+| 连接管理层 | `electron/domains/console/`（connections/ipc/transport/direct-transport/relay-transport/supervisor/relay-ak/bridge-executor/protocol） | 连接注册表持久化、Transport 抽象与两承载、Supervisor 本地无头端启停、57 个 `server:*` IPC、AK 换发、控制端桥执行面 |
+| 被控面层 | `electron/domains/face/`（face/routes/relay-client/deps/face-events/face-info/e2e-keys/ws-liveness/各 *-tap） | 桌面端 HTTP/WS 被控服务 + relay 出站客户端 + 各域 tap 桥接 |
 | 无头端层 | `apps/tianshu-server/src/{modules,core,commons}` | NestJS 二十余模块业务面 + `core/` 桌面 golden 移植（chat-runner/tools/graph…） |
-| 传输层 | DirectTransport / RelayTransport / server-face relay-client（双侧）+ ws-liveness（双侧） | 两承载同一 `Transport` 接口；应用层 ping/pong 活性；E2E 信封 |
+| 传输层 | DirectTransport / RelayTransport / face relay-client（双侧）+ ws-liveness（双侧） | 两承载同一 `Transport` 接口；应用层 ping/pong 活性；E2E 信封 |
 | 协议层 | `packages/tianshu-protocol`（relay-frames/server-event/各 contract） | 中继帧、E2E 握手帧、事件与能力常量、逻辑端点表——三端 wire 单源 |
 | 密码学层 | `packages/tianshu-core/src/e2e-crypto.ts`、`crypto-envelope.ts`、`relay-credential.ts`、server 侧 `jwt-eddsa.ts`/`auth.ts`/`crl.ts` | E2E 密钥协商与信封、access 换发与续期判定、EdDSA access JWT、吊销名单 |
 
@@ -63,7 +70,7 @@
 
 ### 3.1 host-route 双通道路由（HD 批核心）
 
-**`src-react/domains/ai/data-source/host-route.ts`**（spec §2.2）：
+**`src-react/domains/ai/host-routing/host-route.ts`**（spec §2.2）：
 
 ```ts
 export function routeInvoke<T>(
@@ -94,7 +101,7 @@ UI 组件对路由完全透明——改造发生在 api 方法内部，本地分
 | `api/workspace.api.ts` | workspace 列表（HD-A2 侧栏树数据源） |
 | `skills/api/skill.api.ts` | HD-P2b：list/readSkill/setEnabled（远程技能管理） |
 | `chat/components/ChatInput.tsx` | 附件/文件联想等 caps.files 面 |
-| `data-source/chat-stream.ts` | 流式事件统一订阅面 |
+| `host-routing/chat-stream.ts` | 流式事件统一订阅面 |
 
 流式订阅 `onChatStream(sessionId, cb)`：本地 `chat:stream:<sessionId>` vs 远程 `server:chunk:<connId>:<sessionId>`（载荷同为 `ChatStreamChunk`，on 回调统一跳过 event 取 chunk）。
 
@@ -114,15 +121,15 @@ ChatInput 提交 → ChatApi.send(text, images, skillRefs)
   → onChatStream → 前端 onChunk 协议（与本地 chat:stream 同构）→ UI 增量渲染
 ```
 
-**形状转换**（`remote-catalog.ts` / `remote-session.ts`）：`toModelRecord`（type 五值收窄防远程新类型炸本地枚举）、`toProviderRecord`（apiKey 脱敏掩码原样直传——只读展示语义，编辑保存由 providerSave 掩码回传约定承载）、`toWorkspaceRecord`（null→undefined 走 UI 缺省分支；时间戳远端不透出缺省空串）、`toSessionRecord`（mode 三值收窄；summary/compactedUptoId/unreadCount/lastMessage A9/P1 批起透传）。不映射字段缺省——远程编辑/详情面由 caps 门控或走专通道，本地 UI 对缺省走既有分支。**适配器模式的关键收益：形状转换收敛在 data-source 层一处，UI 组件零感知。**
+**形状转换**（`remote-catalog.ts` / `remote-session.ts`）：`toModelRecord`（type 五值收窄防远程新类型炸本地枚举）、`toProviderRecord`（apiKey 脱敏掩码原样直传——只读展示语义，编辑保存由 providerSave 掩码回传约定承载）、`toWorkspaceRecord`（null→undefined 走 UI 缺省分支；时间戳远端不透出缺省空串）、`toSessionRecord`（mode 三值收窄；summary/compactedUptoId/unreadCount/lastMessage A9/P1 批起透传）。不映射字段缺省——远程编辑/详情面由 caps 门控或走专通道，本地 UI 对缺省走既有分支。**适配器模式的关键收益：形状转换收敛在 host-routing 层一处，UI 组件零感知。**
 
 **HostSwitcher**（`src-react/domains/ai/layout/components/HostSwitcher.tsx`，HD-T4 常驻化）：DropdownMenu 列本机 + 已连接主机（状态点色：绿=已连/黄=连接中/灰=其余；**非 connected 禁用**——数据面拉不动，防切过去全灰误判故障）；`refetchInterval: 5_000` 轮询连接列表；`onRemoteEvent` 订阅三事件——`server.connected` 失效 sessions/messages 缓存重取（断流漏事件兜底，HD-P2c 随壳承接）、`workspace.changed`/`project.changed` 失效侧栏分组树（批③：远端被他端——移动端/另一控制端——写入时即时失效）；菜单底部「主机配置」常驻入口导航 `/module/ai/server`（无连接也可达）。
 
 **主机页**（`src-react/domains/ai/server/views/ServerConsoleView.tsx`）：连接管理列表为主体（HD-P3 收敛：无编排能力时居中独占）；选中连接 `(selectedConnection?.capabilities ?? []).includes("graph")` 才展开右栏编排遥控 `GraphPanel.tsx` + `AutomationPanel.tsx`（Ruling 11 门控，**运行时上报值判定**，graph/automation 遥控经 `server:graph*`/`server:automation*` 通道）。配套 `ConnectionDialog.tsx`（连接编辑：mode/baseUrl/token/relayUrl/relayToken/AK 三要素/E2E 模式）、`ConnectionList.tsx`、`LocalFaceCard.tsx`（本机被控面开关卡）、`BridgeApprovalCard.tsx`（桥工具审批卡）。
 
-### 3.2 server-face 被控面（桌面端被控）
+### 3.2 face 被控面（桌面端被控）
 
-**HTTP/WS 控制面**（`electron/domains/server-face/server-face.ts`，spec §6.1/T12）：node:http 承载直连控制端——`GET /info`（身份/能力）、`GET /event`（SSE 事件流，`encodeSseFrame`）、`POST session/*` 等业务路由经 `routes.ts`（97.9K）的 `handleRoute` 路由表分发。配置存 option 表 `type="app" name="serverFace"` JSON `{enabled, port, token, host, relayUrl, relayToken, akId, akSecret, adminUrl}`（经 `openSecretFields/sealSecretFields` 加密）；缺省端口 `DEFAULT_FACE_PORT = 18411`、host `0.0.0.0`（被控面消费者是远程控制端，本机进程走 IPC 不经 HTTP 面；与 server 端 `DEFAULT_LISTEN_HOSTNAME` 同口径）；**token 未配置即拒绝启动（不裸奔）**；鉴权 `authorized()` Bearer 与 `?token=` 双口径（EventSource 不能带 header），`tokenMatches` 用 `timingSafeEqual` 防时序侧信道。
+**HTTP/WS 控制面**（`electron/domains/face/server-face.ts`，spec §6.1/T12）：node:http 承载直连控制端——`GET /info`（身份/能力）、`GET /event`（SSE 事件流，`encodeSseFrame`）、`POST session/*` 等业务路由经 `routes.ts`（97.9K）的 `handleRoute` 路由表分发。配置存 option 表 `type="app" name="serverFace"` JSON `{enabled, port, token, host, relayUrl, relayToken, akId, akSecret, adminUrl}`（经 `openSecretFields/sealSecretFields` 加密）；缺省端口 `DEFAULT_FACE_PORT = 18411`、host `0.0.0.0`（被控面消费者是远程控制端，本机进程走 IPC 不经 HTTP 面；与 server 端 `DEFAULT_LISTEN_HOSTNAME` 同口径）；**token 未配置即拒绝启动（不裸奔）**；鉴权 `authorized()` Bearer 与 `?token=` 双口径（EventSource 不能带 header），`tokenMatches` 用 `timingSafeEqual` 防时序侧信道。
 
 **各域 tap**（连接 Application 构造期单实例，`deps.ts`（30.9K）`setServerFaceDeps` 注入面，**严禁 face 侧二次构造**）——tap 清单与对应能力：
 
@@ -136,15 +143,15 @@ ChatInput 提交 → ChatApi.send(text, images, skillRefs)
 
 `face-events.ts ensureTapBridge` 聚合各域事件驱动 event 帧；`active-user.ts` 解析被控数据面实际归属用户（user 表最新用户——token 是实例级非用户级）。身份与能力：`face-info.ts` `FACE_INSTANCE_ID = randomUUID()`（进程级）、`FACE_CAPABILITIES = DESKTOP_CAPABILITIES`（协议包单源 RC-T1 收编）、`FACE_NAME = "tianshu-desktop"`。
 
-**relay 客户端**（`server-face/relay-client.ts`，spec §6.2/T12）：出站 WS `role=server` 连 relay（**NAT 友好——被控端无公网监听**）；连上即发 `register` 元数据帧（instanceId/capabilities/name）；req 帧经 `handleRoute` 回 res 帧（`relay-protocol.ts isReqFrame` 校验——与直连 HTTP 同构 envelope）；face 事件总线驱动 event 帧（仅当前已连接时发送，断线窗口事件**丢弃**——控制端重连后全量刷新当前会话兜底）。重连指数退避 1s 起封顶 30s；重连成功重新 register（同 instanceId 顶掉 relay 侧旧连接，重注册不丢配对——F1 修复承诺）。活性（T14）：undici 全局 WebSocket 无协议层 ping → 应用层 `{kind:'ping'}` 25s 定发、收 ping 回 pong、60s 无任何入站帧判死强制重连（`ws-liveness.ts`，双侧同款）。E2E 角色为 server（3.4 节）；恒明文帧面：register/ping/pong/open/close。
+**relay 客户端**（`face/relay-client.ts`，spec §6.2/T12）：出站 WS `role=server` 连 relay（**NAT 友好——被控端无公网监听**）；连上即发 `register` 元数据帧（instanceId/capabilities/name）；req 帧经 `handleRoute` 回 res 帧（`relay-protocol.ts isReqFrame` 校验——与直连 HTTP 同构 envelope）；face 事件总线驱动 event 帧（仅当前已连接时发送，断线窗口事件**丢弃**——控制端重连后全量刷新当前会话兜底）。重连指数退避 1s 起封顶 30s；重连成功重新 register（同 instanceId 顶掉 relay 侧旧连接，重注册不丢配对——F1 修复承诺）。活性（T14）：undici 全局 WebSocket 无协议层 ping → 应用层 `{kind:'ping'}` 25s 定发、收 ping 回 pong、60s 无任何入站帧判死强制重连（`ws-liveness.ts`，双侧同款）。E2E 角色为 server（3.4 节）；恒明文帧面：register/ping/pong/open/close。
 
-**AK 凭证通道**（`server-face/renewable-credential.ts`，Task 15 被控端常驻）：static token 缺席而 `adminUrl/akId/akSecret` 三要素齐备时走 AK 模式——启动 Basic 换 access（401=AK 失效：干净启动失败/续期粘滞断连不重连；网络失败 30s 起退避封顶 10min），内存三元组 + 10min 巡检续期；auth 首帧发帧时读当前 access（续期后重连即用新 token）；static token 在场则 AK 机制整体旁路（零漂移）。`e2e-keys.ts ensureE2eStaticPair` 持久化被控端静态身份密钥对。
+**AK 凭证通道**（`face/renewable-credential.ts`，Task 15 被控端常驻）：static token 缺席而 `adminUrl/akId/akSecret` 三要素齐备时走 AK 模式——启动 Basic 换 access（401=AK 失效：干净启动失败/续期粘滞断连不重连；网络失败 30s 起退避封顶 10min），内存三元组 + 10min 巡检续期；auth 首帧发帧时读当前 access（续期后重连即用新 token）；static token 在场则 AK 机制整体旁路（零漂移）。`e2e-keys.ts ensureE2eStaticPair` 持久化被控端静态身份密钥对。
 
 **HD-A1 workspace 数据面**：`files-tap.ts createFilesFace` 实现 `files/list|read|uploadImage` 三端点——清单/守卫读取经 `@tianshu/core workspace-files-scan.ts` 共享纯函数：`listWorkspaceFiles`（排除 node_modules/.git/dist 与点开头目录、2000 条上限、相对路径 / 分隔）、`readTextFileGuarded`（512KB 上限 + NUL 二进制判定），与桌面本地 `file:listWorkspaceFiles`、无头端 files 端点**三处同口径单源**（逻辑逐字迁自 mirror chat.service，收编 core 防双份漂移）；`uploadImage` 落本机数据根 attachments/ 返回相对 appDataHome 路径（sessionSend images/ImageBlock.imagePath 同值消费，本机 loadImage 回喂零适配）；workspace 归属校验对齐 face 既有桥（userId 比对）。
 
 ### 3.3 Direct/Relay 传输与 Supervisor
 
-**Transport 抽象**（`electron/domains/server/transport.ts`，T13）：`Transport` 接口 = `state`（connecting/connected/reconnecting/closed）+ `e2eState`（unsupported/plaintext/encrypted/mitm-suspect/required-failed）+ `request(method, path, body)` + `onEvent/onState/onE2eState` 订阅 + `close`；`TransportBase` 抽象类持共用状态机与订阅扇出（订阅者异常隔离）。`E2eStatusChange {state, fingerprint?}`——fingerprint 为本次协商确认的被控端指纹，**控制端自算不信任 wire 回显**，是 TOFU 回填持久化的数据源。两承载对照：
+**Transport 抽象**（`electron/domains/console/transport.ts`，T13）：`Transport` 接口 = `state`（connecting/connected/reconnecting/closed）+ `e2eState`（unsupported/plaintext/encrypted/mitm-suspect/required-failed）+ `request(method, path, body)` + `onEvent/onState/onE2eState` 订阅 + `close`；`TransportBase` 抽象类持共用状态机与订阅扇出（订阅者异常隔离）。`E2eStatusChange {state, fingerprint?}`——fingerprint 为本次协商确认的被控端指纹，**控制端自算不信任 wire 回显**，是 TOFU 回填持久化的数据源。两承载对照：
 
 | 维度 | DirectTransport | RelayTransport |
 |---|---|---|
@@ -185,7 +192,7 @@ capabilities：connected 时经 register/info 上报存 ConnectionView；
   HostSwitcher 5s 轮询 connectionList 即取此运行时值（非静态配置）
 ```
 
-**IPC 面**（`electron/domains/server/ipc.ts`）：57 个 `server:*` 通道，`remoteHandler(registry, ENDPOINTS.xxx)` 工厂统一装配（端点路径全引协议包 ENDPOINTS 常量——2026-11-01 审查架构债收敛，防通道与端点双份漂移）。分组：connection 管理 7（connectionList/Save/Delete/testConnection/localStart/localStop/localStatus）、session 十九（List/Get/Send/Abort/Create/Delete/Update/Regenerate/EditResend/AccessMode/Usage/Approve/Read/Compact/Polish…）、provider 六（Query/Save/Delete/Test/FetchModels）、graph 五（Query/Save/Delete/Run/RunAbort）、automation 四、webhook 三、files 三（List/Read/UploadImage）、skills 三（Query/Read/SetEnabled）、ui-drive 三（OpenSession/Notify/OpenRoute）、workspaceList、bridgeDecision（桥审批决议）。无头端 `tool.request` 事件经 `bridge-executor.ts`（TB-T2 控制端桥执行面）：隐藏 BrowserWindow 单例（GuestControl）复用桌面 browser 四工具，read+navigate 直执行、write 推 `server:bridgeApproval` 审批卡等渲染层 `server:bridgeDecision`（30s 上限，拒绝为默认安全态），结果 POST `tool/respond` 回传——**无头端会话里也能「借用」控制端桌面浏览器**，这是「桌面控制端既是 UI 又是执行资源」的关键设计。
+**IPC 面**（`electron/domains/console/ipc.ts`）：57 个 `server:*` 通道，`remoteHandler(registry, ENDPOINTS.xxx)` 工厂统一装配（端点路径全引协议包 ENDPOINTS 常量——2026-11-01 审查架构债收敛，防通道与端点双份漂移）。分组：connection 管理 7（connectionList/Save/Delete/testConnection/localStart/localStop/localStatus）、session 十九（List/Get/Send/Abort/Create/Delete/Update/Regenerate/EditResend/AccessMode/Usage/Approve/Read/Compact/Polish…）、provider 六（Query/Save/Delete/Test/FetchModels）、graph 五（Query/Save/Delete/Run/RunAbort）、automation 四、webhook 三、files 三（List/Read/UploadImage）、skills 三（Query/Read/SetEnabled）、ui-drive 三（OpenSession/Notify/OpenRoute）、workspaceList、bridgeDecision（桥审批决议）。无头端 `tool.request` 事件经 `bridge-executor.ts`（TB-T2 控制端桥执行面）：隐藏 BrowserWindow 单例（GuestControl）复用桌面 browser 四工具，read+navigate 直执行、write 推 `server:bridgeApproval` 审批卡等渲染层 `server:bridgeDecision`（30s 上限，拒绝为默认安全态），结果 POST `tool/respond` 回传——**无头端会话里也能「借用」控制端桌面浏览器**，这是「桌面控制端既是 UI 又是执行资源」的关键设计。
 
 ### 3.4 relay 中继与多租户控制平面
 
@@ -224,7 +231,7 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 
 **relay 主服务**（`src/relay/relay-main.ts` `startRelay(options)`，`start:relay` 独立入口，`DEFAULT_RELAY_PORT = 8411`，Dockerfile.relay 零业务代码）：static/jwt 双鉴权模式（`auth.ts createStaticAuthenticator/createJwtAuthenticator`）；首帧鉴权等待窗 `DEFAULT_AUTH_WINDOW_MS = 5s`（窗口内无凭证即拒）；心跳 30s/超时 60s；内部端点（internal secret 保护）`/internal/stats`（按租户聚合在线数，tenants 按 tenantId 字典序稳定输出）与 `/internal/kick`（按 tenantId 或 ak 拆连接——relay-admin 联动入口）。`registry.ts RelayRegistry`：connectionId → server ws + 已配对 client ws 集合；**内嵌租户簿记**（顶号归属 + server/client 分计配额闸），relay-main 只消费三校验点返回值不感知簿记细节，tenantId 缺省（static 模式）时三校验全旁路（与单租户现状逐字节一致）；有界缓冲 `DEFAULT_MAX_BUFFER_FRAMES = 200` 拆慢消费者防内存膨胀；**relay 为透传面不解释业务负载**，转发逻辑不依赖 kind 白名单（register 兜底之外原样转发）。
 
-**E2E 加密**（`packages/tianshu-core/src/e2e-crypto.ts`，纯 node:crypto 零第三方依赖；三方消费：mirror RelayTransport 控制端 / server-face relay-client 被控端 / headless relay-client 经 dist）：
+**E2E 加密**（`packages/tianshu-core/src/e2e-crypto.ts`，纯 node:crypto 零第三方依赖；三方消费：mirror RelayTransport 控制端 / face relay-client 被控端 / headless relay-client 经 dist）：
 
 - 密钥协商 X25519：被控端静态身份对持久化（`parseStaticPair`/`ensureE2eStaticPair`）+ 控制端每连接临时对；
 - HKDF-SHA256 派生**双向会话密钥**（info 绑定 connectionId + 两公钥 + 方向标签——双向密钥不同，跨方向密文互不可解）；
@@ -315,7 +322,7 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 | `chat-contract.ts` | chunk（`ChatStreamChunk`）/blocks（`MessageBlock` 联合）/send（`ChatSendParams`）契约——三端消息形态单源 |
 | `agent-runner.ts` / `artifact-contract.ts` / `backup-contract.ts` / `expert-contract.ts` / `graph-contract.ts` / `library-contract.ts` / `mcp-contract.ts` / `memory-contract.ts` / `monitor-contract.ts` / `permission-contract.ts` / `project-contract.ts` / `provider-save-contract.ts` / `skill-contract.ts` / `ui-contract.ts` / `workspace-contract.ts` | 各域载荷与稳定错误码（provider-save 含 apiKey 掩码回传约定；skill 含 SkillHub 市场契约） |
 
-`@tianshu/core` 的 e2e-crypto/relay-credential 监护 wire 常量 re-export 自 protocol（安全批 H 上收——移动端接入 e2e 需消费契约但不能引 core）。server 侧原 `src/protocol/server-event.ts`、mirror 侧 `electron/domains/server/protocol.ts`、server-face `face-events.ts` 三处同构双写已收编单份（RC-T1）。
+`@tianshu/core` 的 e2e-crypto/relay-credential 监护 wire 常量 re-export 自 protocol（安全批 H 上收——移动端接入 e2e 需消费契约但不能引 core）。server 侧原 `src/protocol/server-event.ts`、mirror 侧 `electron/domains/console/protocol.ts`、face `face-events.ts` 三处同构双写已收编单份（RC-T1）。
 
 **共享包消费方式**（与 CLAUDE.md 口径一致）：desktop（apps/tianshu-desktop）经 vite/tsconfig/vitest alias 直引 `packages/*/src` 源码（主进程与渲染进程各自登记）；apps/tianshu-server 与 apps/tianshu-mobile 经 workspace 依赖消费 `dist` 产物——改协议/核心包源码后须重建 dist（server 侧 `npm run sync:core`，或根 `npm --prefix packages/tianshu-core run build`），链接直读、重启即生效；worktree 内构建不回写主树，合并后主树需手动刷新 dist，否则 server jest 的 `@tianshu/core` 解析失败。
 
@@ -341,12 +348,12 @@ RELAY_CLOSE_CODES = {QUOTA_EXCEEDED:4005, ID_CONFLICT:4006, TENANT_FORBIDDEN:400
 
 ## 5. 改进空间
 
-1. **queryKey 主机维度化**：~~当前隔离靠切换时 `queryClient.clear()` 全清~~ ✅ 已落地（批3B，2026-11-05）：activeHost 归一进 react-query 的 `queryKeyHashFn`（`data-source/host-query.ts` 的 `hostScopedQueryHash`——主机令牌 `local` / `conn:<connId>` 前缀 + 稳定序列化），`main.tsx` 装配 client 默认层一处收口；同 key 跨主机落不同 queryHash，缓存按主机自然隔离。落地口径与原案（逐处给 queryKey 加前缀，约十处）不同：实测全仓 queryKey 内联构造 283 处（115 文件），逐处替换漏一处即跨主机污染，hash 收口单点生效零遗漏（失效按 key 前缀匹配仍主机无关——跨主机同名 key 一并标脏无害；exact 匹配经 `query.options.queryKeyHashFn` 同口径不受影响）。切换踢面为切 store 前 `resetQueries({type:"active"})`（`switch-host.ts` kickQueries）：活动条目 data 置空必达 re-render（tracked props 语义下 invalidate 的 fetchStatus 通知会被吞）、旧条目 refetch 同步起步锁定旧主机（刷新正确归位旧条目——若 kick 晚于切 store 会以新主机取数写入旧条目=跨主机污染，时序勿动）、非活动条目缓存原样保留=回切秒开；同主机幂等切换直 return（消灭仍拉 listConnections 回填 caps 的重复请求）。
+1. **queryKey 主机维度化**：~~当前隔离靠切换时 `queryClient.clear()` 全清~~ ✅ 已落地（批3B，2026-11-05）：activeHost 归一进 react-query 的 `queryKeyHashFn`（`host-routing/host-query.ts` 的 `hostScopedQueryHash`——主机令牌 `local` / `conn:<connId>` 前缀 + 稳定序列化），`main.tsx` 装配 client 默认层一处收口；同 key 跨主机落不同 queryHash，缓存按主机自然隔离。落地口径与原案（逐处给 queryKey 加前缀，约十处）不同：实测全仓 queryKey 内联构造 283 处（115 文件），逐处替换漏一处即跨主机污染，hash 收口单点生效零遗漏（失效按 key 前缀匹配仍主机无关——跨主机同名 key 一并标脏无害；exact 匹配经 `query.options.queryKeyHashFn` 同口径不受影响）。切换踢面为切 store 前 `resetQueries({type:"active"})`（`switch-host.ts` kickQueries）：活动条目 data 置空必达 re-render（tracked props 语义下 invalidate 的 fetchStatus 通知会被吞）、旧条目 refetch 同步起步锁定旧主机（刷新正确归位旧条目——若 kick 晚于切 store 会以新主机取数写入旧条目=跨主机污染，时序勿动）、非活动条目缓存原样保留=回切秒开；同主机幂等切换直 return（消灭仍拉 listConnections 回填 caps 的重复请求）。
 2. **多主机并发会话**（HD spec 遗留）：activeHost 全局单值意味着同时只能操作一台主机；可在 store 层引入 per-host 会话视图（chat 面板绑定 connId 而非全局 activeHost），对齐「多 headless 会话共享工作区」的既有协作纪律。改动面大（api 路由层签名需带显式 host 参数、缓存与流式订阅联动），宜分批：先消息查看后发送、后审批/操作。
 3. **caps 变更事件化**：caps 只在切换时回填一次，被控端能力热变化（server 升级新增 graph/重启换 instanceId）要重连才可见；可在 register/info 差异检测时经注册表推 caps 更新事件（复用 server.connected 同通道语义），HostSwitcher/store 消费刷新——对齐 K8s watch 的「事实变化即推送」而非「查询时点快照」。
 4. **E2E 会话密钥前向保密增强**：现会话密钥连接生命周期恒定；可引入密钥演进（每 N 帧或每分钟 HKDF ratchet 派生下一把，接收端同步窗口宽限），把单帧密文泄露的影响窗从「整连接」收敛到「窗口内」——Signal 双棘轮的最小子集。改动集中在 `e2e-crypto.ts` `E2ESession`（seal/open 内部维护代际）+ 双端同步窗口，wire 契约不变（信封形态不动）。
 5. **TOFU 指纹核对的 UI 显式化**：~~指纹目前 TOFU 首连自动回填，之后仅 mitm 时报警（红色徽标）；可在连接详情卡常显当前指纹（`ConnectionConfig.fingerprint` 字段已有），并提供「核对后确认」动作（显式 pin + 确认时间戳）~~ ✅ 已落地（批4A，2026-11-05）：TOFU 首连不再自动回填——`relay-transport.ts` 落 `pending-confirm`（加密会话可用、通信不阻断），主机页 `E2eFingerprintCard` 按选中 relay 连接常显当前指纹（协商值 `ConnectionView.e2eFingerprint` 优先、钉扎值次之），pending-confirm 态呈 mitm-suspect 同款 destructive 警示 + 连接名 + 16hex 指纹 +「核对后确认」动作（`server:connectionConfirmFingerprint` → 钉扎 + `confirmedAt` 落档 + 重建握手强制校验），mitm-suspect 态呈期望 vs 实际对照；存量已钉扎连接经 load 迁移视为已确认（升级首见时刻代替行级 createdAt——option 表 JSON 无此列），状态值域单源 `@tianshu/protocol` `connection-contract.ts`。对齐 Signal safety number 的人工核对仪式——「静默信任首连」升级为「可审计的信任决策」。
 6. **relay 多副本/水平扩展**：RelayRegistry 是单进程内存态（配对/租户计数/CRL stub），单点且重启丢配对（被控端重注册自愈、client 侧重连，但 admin 在线视图断档）；多副本需 sticky（同 connectionId 的 server/client 同副本）或注册表外置（Redis）+ internal 端点鉴权改造。Dockerfile.relay 已零业务代码具备多副本部署基础，缺的是状态外置方案——短期可先做 relay 无状态化评估（CRL 已是 stub 控制平面，配对表外置是主要工程量）。
-7. **DirectTransport 与 server-face 的传输安全强化**：直连模式鉴权是静态 Bearer token，明文 HTTP 时 token 即凭证且业务面明文；局域网外直连应要求 HTTPS——自签证书 + 指纹钉扎（复用 E2E 指纹基础设施）仍未做。✅ 已落地首步（批3B，2026-11-05）：`http://` 非局域网地址（保守白名单：回环/10/8、172.16/12、192.168/16、169.254/16、fe80::/10、fc00::/7 及 v4 映射之外，非 IP 主机名与解析失败一律按公网）的直连在连接行给橙色警示徽标（`connection-safety.ts` `isPlainHttpRemote`，复用 relay plaintext 徽标视觉语言），连接对话框 baseUrl 下方同步内联警示；https/wss 恒安全态不警示。
+7. **DirectTransport 与 face 的传输安全强化**：直连模式鉴权是静态 Bearer token，明文 HTTP 时 token 即凭证且业务面明文；局域网外直连应要求 HTTPS——自签证书 + 指纹钉扎（复用 E2E 指纹基础设施）仍未做。✅ 已落地首步（批3B，2026-11-05）：`http://` 非局域网地址（保守白名单：回环/10/8、172.16/12、192.168/16、169.254/16、fe80::/10、fc00::/7 及 v4 映射之外，非 IP 主机名与解析失败一律按公网）的直连在连接行给橙色警示徽标（`connection-safety.ts` `isPlainHttpRemote`，复用 relay plaintext 徽标视觉语言），连接对话框 baseUrl 下方同步内联警示；https/wss 恒安全态不警示。
 8. **编排遥控的实时性**：GraphPanel/AutomationPanel 走请求-响应式轮询；`graphRunNode` 节点级执行详情表已存在（`ensureGraphRunNodeTable`），可透出为 face 事件流（先例：message.chunk/graph.run.updated），图运行监控页实时滚动、减少轮询空转——协议面只需增一种 ServerEvent 载荷（增量兼容）。
 9. **无头端 capabilities 的版本协商**：~~capabilities 是布尔清单无版本号~~ ✅ 已落地（批3B，2026-11-05）：协议包增 `PROTOCOL_VERSION` 常量（单源，语义变更时 +1；纯新增能力仍走 capabilities 数组），`RemoteInstanceInfo` 与 `server.connected` 载荷均增可选 `protocolVersion` 列；双侧被控端（无头端 `/info` 与 SSE 首帧、桌面 face `/info` 与 SSE 首帧）上报同源值，relay 承载经 RelayTransport 合成 `server.connected` 自 GET info 透传；控制端注册表 `ConnectionView.protocolVersion`（direct 自 SSE 首帧、relay 自合成事件）+ testConnection 结果均携带，连接行对低于基线给「建议升级」徽标、测试连通 toast 同步提示（`connection-safety.ts` `isProtocolOutdated`）；缺省 = 老被控端未上报，不告警（增量兼容）。relay register 帧不带版本（relay 侧不消费，控制端两路数据面已覆盖）。

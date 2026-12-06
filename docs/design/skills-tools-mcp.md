@@ -1,5 +1,12 @@
 # 技能与工具/MCP 系统技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 995bf652（2026-11-05）。路径基准：桌面端路径相对 `apps/tianshu-desktop/`，server 端相对 `apps/tianshu-server/`，共享包相对 `packages/`。本文所有路径/函数名/字段名均来自当前代码实测，未实现项如实标注。
 
 ## 1. 总览
@@ -12,7 +19,7 @@
 
 三层共用**一套执行侧门禁**：`agent/tool-gate.ts` 的 `runToolCall` 包装每个工具的 `execute`——命令危险分级、文件门、批量删除预估门、审批挂起、`toolPermission` 记忆直执行。注入层过滤（禁用=对模型不存在）与执行侧门禁（block/ask/allow）是**两层独立机制**：业界所谓「执行侧 block 而非仅 prompt 注入过滤」，在天枢的对应实现即 `runToolCall`——权限语义不依赖模型「看不见」工具，模型发出的任何 tool_call（含 MCP、含老名别名归一后）都会经过执行侧硬门。反过来说，注入层过滤不是安全边界而是 token 经济学与产品语义（`tool-groups.ts` 头注释明示「场景门控是产品/token 语义而非安全语义」）。
 
-无头端（`apps/tianshu-server`）经 `src/core/tools/` 移植桌面 golden 实现（逐字移植 + deps 注入面 + 单源别名层），`modules/tool` 另持有控制端桥回传端点；桌面被控面（`electron/domains/server-face/mcp-tap.ts`）把 MCP 管理面透出给远程控制端（capability `mcp`）。
+无头端（`apps/tianshu-server`）经 `src/core/tools/` 移植桌面 golden 实现（逐字移植 + deps 注入面 + 单源别名层），`modules/tool` 另持有控制端桥回传端点；桌面被控面（`electron/domains/face/mcp-tap.ts`）把 MCP 管理面透出给远程控制端（capability `mcp`）。
 
 ```
 模型 ←工具 schema 绑定面← AliasToolNode(新名集，46 工具双列不可见)
@@ -301,8 +308,8 @@ list_workflows / get_workflow: "workflow_read",
 - **`src/core/tools/`**：桌面 golden 的移植副本——`tool-registry.ts` 头注释「自 mirror electron/domains/ai/agent/tool-registry.ts 移植」，无头集 = 文件五件 + bash + fetch + **browser 四件桥版**（`bridge/browser-bridge-tools.ts`，TB-T1：桥工具默认注册、无静态 capability 变化，运行时可用性由「有无活跃控制端连接」决定，离线即拒「桌面控制端不在线」）+ library_search + history_search；plan 双件与 create_skill 按会话装配注册（`ChatRunnerService`）；工作流四件 + 展示组由 GraphModule 启动工厂注册（deps 闭包 `GraphService.run`）——graph LLM 节点 `tools:true` 经 registry 获得。`tool-gate.ts`（23.5K）/`file-tools.ts`/`command-tool.ts`/`skill-loader.ts`/`skill-installer.ts`/`skill-archive.ts`/`read-skill.ts`/`create-skill.ts` 均为逐字移植 + deps 注入面（server jest partial-mock interop 坑的标准对策）。widget/mcp__/dispatch 等渲染层/编排专属工具无头端不注册。
 - **`src/modules/skills/`**：`skills.controller.ts`（`@Controller('skills')`）五 POST 端点——`query`（清单/联想候选）、`read`（读全文）、`setEnabled`（启停，upsert skillRecord）、`installUpload`（base64 zip ≤3MB 直装，冲突返回 `{status:"conflict"}` + overwrite 二次确认）、`stats`（事件聚合）；`skills.service.ts` 的 `listSkills()` 动态 import `src/core/tools/skill-loader`，`skillsDir()` 解析 `tianshu.dataRoot` 配置（`TIANSHU_DATA_ROOT` 覆盖）下 `skills/`；DTO（`dto/skill-wire.dto.ts`）class implements 协议类型做编译期绑定。技能扫描对账语义与桌面同构（扫描态无记录视为 enabled=true）。
 - **`src/modules/tool/`**（`tool.controller.ts`）：工具桥回传入口 `POST tool/respond`——控制端桌面执行结果（`ToolRespondDto {requestId, result}`，requestId 一次性，重复/未知/超时收敛 4005）经 `core/tools/bridge/bridge-registry.ts respondBridgeTool` 唤醒挂起的桥工具 promise；直连 HTTP 与 relay req 帧同达本路由。`@Public` 豁免 JWT 守卫；静态 token 守卫（TIANSHU_TOKEN）仍生效。
-- **控制端桥执行面**（`electron/domains/server/bridge-executor.ts`，TB-T2）：无头端 `tool.request` 事件（广播给全部活跃控制端连接，多控制端并发首个 respond 生效）→ 本机隐藏 BrowserWindow 单例（GuestControl：executeJavaScript/loadURL）复用桌面 browser 四工具；read（snapshot）+ navigate（工具内 SSRF 已守）直执行，write（click/type）推 `server:bridgeApproval` 审批卡等渲染层 `server:bridgeDecision`（`BridgeApprovalCard.tsx`；本地 30s 上限 `BRIDGE_APPROVAL_TIMEOUT_MS`，拒绝为默认安全态，`BRIDGE_DENIED_ERROR = "denied by user"`）；结果 POST `tool/respond` 回传。
-- **被控面 MCP 透出**（`electron/domains/server-face/mcp-tap.ts`）：`mcp/query|setEnabled` 两端点（capability `mcp`，仅桌面被控端——mcpServer 表在此，无头端无 MCP 概念不实现不报）；移动端/远程端只读摘要 + 启停，增删改引导回桌面端。
+- **控制端桥执行面**（`electron/domains/console/bridge-executor.ts`，TB-T2）：无头端 `tool.request` 事件（广播给全部活跃控制端连接，多控制端并发首个 respond 生效）→ 本机隐藏 BrowserWindow 单例（GuestControl：executeJavaScript/loadURL）复用桌面 browser 四工具；read（snapshot）+ navigate（工具内 SSRF 已守）直执行，write（click/type）推 `server:bridgeApproval` 审批卡等渲染层 `server:bridgeDecision`（`BridgeApprovalCard.tsx`；本地 30s 上限 `BRIDGE_APPROVAL_TIMEOUT_MS`，拒绝为默认安全态，`BRIDGE_DENIED_ERROR = "denied by user"`）；结果 POST `tool/respond` 回传。
+- **被控面 MCP 透出**（`electron/domains/face/mcp-tap.ts`）：`mcp/query|setEnabled` 两端点（capability `mcp`，仅桌面被控端——mcpServer 表在此，无头端无 MCP 概念不实现不报）；移动端/远程端只读摘要 + 启停，增删改引导回桌面端。
 - **别名单源双侧**：`canonicalToolName` 自 `@tianshu/core` 单源——desktop 主进程经 alias 直引源码，tianshu-server 经 workspace dist 消费，双侧归一杜绝工具名双份漂移（2026-11-01 审查架构债项的收敛成果）。
 
 ## 4. 三端布局

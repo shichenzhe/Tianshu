@@ -1,5 +1,12 @@
 # 自动化与定时任务技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 分支 995bf652（2026-11-05）。
 > 桌面端路径基准 `apps/tianshu-desktop/`（`electron/` 主进程、`src-react/` 渲染进程），server 端基准 `apps/tianshu-server/`。
 > 调度纯函数与配置 schema 已物理收编 `packages/tianshu-core`（GA-T2 批），协议类型单源 `packages/tianshu-protocol`。
@@ -282,7 +289,7 @@ prompt 运行直接复用 `run.sessionId` 对应的原始会话；graph 运行�
 - 页面：`src/app/automation/new.tsx`（**prompt/graph 双模式表单**——targetKind 切换，graph 模式选图）、`history.tsx` / `history/[id].tsx`（运行历史 + 节点级详情消费 automation/runNodes）
 - 调度纯函数层 `src/logic/automation-schedule.ts`：**七 kind 全集**（once/daily/weekly/biweekly/monthly/yearly/interval，@tianshu/core ScheduleConfig 同源）；表单值 ↔ wire ScheduleConfig 双向转换 + 校验 + 人读文案 + 编辑载荷组装；**透传纪律**：UI 不暴露的字段（eventJson/templateSlug/projectId/temperature/interval weekdays）原样回传，防全量 save 丢配置
 - transport `src/transport/graph-api.ts`：九端点封装（automation 面 + graph 面）；判错统一 wireRequest（HTTP 200 亦可能业务错 4xxx 查 body.success，runNow 的 202 受理同 success）；行级必填门禁防畸形 wire 行（坏行丢弃不抛错）
-- 连桌面端也可用：`DESKTOP_CAPABILITIES`（protocol server-event.ts）含 `automation`（2026-10-27 移动端 CRUD 批增）——桌面被控面 `electron/domains/server-face/automation-tap.ts` 消费本地 AutomationRepository/GraphRepository 单源，透出五段 + `graph/query` 只读选图面，变更经 automation-change-bus → face 桥扇出
+- 连桌面端也可用：`DESKTOP_CAPABILITIES`（protocol server-event.ts）含 `automation`（2026-10-27 移动端 CRUD 批增）——桌面被控面 `electron/domains/face/automation-tap.ts` 消费本地 AutomationRepository/GraphRepository 单源，透出五段 + `graph/query` 只读选图面，变更经 automation-change-bus → face 桥扇出
 
 ### 4.4（补）webhook 触发（图专属，两端口径）
 

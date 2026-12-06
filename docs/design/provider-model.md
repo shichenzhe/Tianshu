@@ -1,5 +1,12 @@
 # AI 服务商与模型管理技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main @ 995bf652（2026-11-05）。文中路径均相对仓库根；桌面端代码位于
 > `apps/tianshu-desktop/`，服务端 `apps/tianshu-server/`，移动端 `apps/tianshu-mobile/`，
 > 共享包 `packages/tianshu-protocol`、`packages/tianshu-core`。所有函数名/字段名/常量
@@ -217,11 +224,11 @@ rolldown `external` 白名单列其中 5 项走 Node 原生 require（CJS 互操
 
 ### 3.5 providerSave 写面路由化（HD 单 UI 多主机）
 
-- **双通道路由**：`src-react/domains/ai/data-source/host-route.ts` `routeInvoke()`——
+- **双通道路由**：`src-react/domains/ai/host-routing/host-route.ts` `routeInvoke()`——
   本地走 `invoke(local.ch, ...)` 原通道零行为变化；远程走调用方适配器闭包。
   `api/provider.api.ts` 与 `api/model.api.ts` 的 list/create/update/delete/test/
   listRemote 全部路由化（`provider:list` ↔ `remoteProviderList` 等）。
-- **远程适配**：`data-source/remote-catalog.ts`——`remoteProviderCreate/Update/
+- **远程适配**：`host-routing/remote-catalog.ts`——`remoteProviderCreate/Update/
   Delete`、`remoteModelCreate/Update/Delete/Test/ListRemote`。难点两处：
   (a) server `provider/save` 为 **upsert 数组语义**（带 id 更新/不带新建）且 save
   DTO 必填 `type/baseUrl`——远程更新先拉 `providerBundle` 现值经 `mergeDefined()`

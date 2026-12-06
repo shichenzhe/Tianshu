@@ -1,5 +1,12 @@
 # 项目模块技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 分支（2026-11-05）。桌面端路径基准 `apps/tianshu-desktop/`（`electron/` 主进程、`src-react/` 渲染进程）。
 > 项目模块经多批演进落地：一期（项目 + 能力挂载 + 动态流会话）→ 二期（资产空间）→ 三期（计划/任务/AI 工具组/附件/自定义字段）→ A7 批（三端协议化 + 移动端页面）。
 
@@ -243,7 +250,7 @@ IPC 通道 8 条（`registerHandlers`，全部经 `handleUser` 包裹——userI
 - `WorkspaceService.query/create/update/delete` 四方法，透出 `WorkspaceBrief` 概要四字段（id/name/directoryPath/defaultModelId）——**projectId 字段刻意不外露**（服务头注释明示"icon/审计字段/writeApprovedAt/projectId 不外露"）。
 - `COMPANION_USER_ID` 单用户读写自有行；重名收口稳定码 `WORKSPACE_NAME_DUPLICATE`/`WORKSPACE_INVALID`；delete 事务化硬级联 message→session→workspace 行 + 清 toolPermission 记忆行，不删磁盘；写后 `workspace.changed` 事件刷新（EventBusService）。
 
-即：桌面端项目资产空间虽是带 projectId 的 workspace 行，但远程透出时被过滤掉（不进 workspace 分组树）；项目数据远程化改走 A7 专用通道。桌面被控面 `electron/domains/server-face/` 四个 tap 桥接（复用主进程 repo 单实例——Application 注入，严禁 face 侧二次构造，构造函数会重复注册 IPC handler）：
+即：桌面端项目资产空间虽是带 projectId 的 workspace 行，但远程透出时被过滤掉（不进 workspace 分组树）；项目数据远程化改走 A7 专用通道。桌面被控面 `electron/domains/face/` 四个 tap 桥接（复用主进程 repo 单实例——Application 注入，严禁 face 侧二次构造，构造函数会重复注册 IPC handler）：
 
 - `project-tap.ts`：`createProjectFace` 六端点（query/getDetail/create/update/remove/listMembers）；getDetail 只回 `sessionId` 不泄完整 SessionRecord（聊天形状不耦合）；repo 稳定码转 `FaceProjectError`（routes 侧 bizError 信封，控制端按码提示）。
 - `plan-item-tap.ts`：`createPlanItemFace` 十端点桥（repo 自带 userId 校验/枚举校验/成员资格校验，tap 只做 userId 前置序适配）。

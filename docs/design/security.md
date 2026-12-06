@@ -1,5 +1,12 @@
 # 安全机制技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 分支（2026-11-05）。桌面端路径基准 `apps/tianshu-desktop/`（`electron/` 主进程、`src-react/` 渲染进程）；服务端 `apps/tianshu-server/`；共享包 `packages/tianshu-core`、`packages/tianshu-protocol`。
 > 现状佐证：`docs/security-audit-2026-11-02.md`（三路并行安全审查，五批 25 项修复 + 批 G/H/I 收口）。
 
@@ -112,7 +119,7 @@ id / name / transport("stdio"|"http") / command? / args?(JSON) / env?(JSON)
 url? / headers?(JSON) / enabled / userId
 ```
 
-MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（用户自装自担）；**远程遥控写面**对 stdio 一律拒绝（`server-face/mcp-tap.ts`：`MCP_STDIO_FORBIDDEN`——被控宿主机进程执行面不向远端开放）；headers/env 经 REDACTED_SECRET 三态掩码。详见 §3.7 末。
+MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（用户自装自担）；**远程遥控写面**对 stdio 一律拒绝（`face/mcp-tap.ts`：`MCP_STDIO_FORBIDDEN`——被控宿主机进程执行面不向远端开放）；headers/env 经 REDACTED_SECRET 三态掩码。详见 §3.7 末。
 
 ### 2.5 workspace.writeApprovedAt（105 行）与 automationTask.accessMode（222 行）
 
@@ -153,7 +160,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 
 **relay-admin 管理面**：`relay-admin/auth/ra-auth.service.ts`——凭据只认 `ra_admin_user`（不触业务 user 表）；bcrypt.compare + 等时垫背哈希 TIMING_PAD_HASH（用户名枚举时延拉平，控制面暴露面更敏感故加）；签发复用 commons JwtAuthService（roles=['ra-admin']）。
 
-**被控面（server-face）**：`electron/domains/server-face/server-face.ts`——本机 HTTP 控制面，**token 未配置即拒绝启动**（不裸奔）；Bearer 与 `?token=` 双口径（EventSource 限制同上）；tokenMatches 走 timingSafeEqual；请求体上限 16MB。
+**被控面（face）**：`electron/domains/face/server-face.ts`——本机 HTTP 控制面，**token 未配置即拒绝启动**（不裸奔）；Bearer 与 `?token=` 双口径（EventSource 限制同上）；tokenMatches 走 timingSafeEqual；请求体上限 16MB。
 
 ### 3.2 工具权限与审批门禁
 
@@ -195,7 +202,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 #### 3.2.4 审批协调与渲染层链路
 
 - **ApprovalCoordinator**（`ai/agent/approval.ts`）：request/respond/voidAll（会话收尾作废全部未决）/pendingCount；**`APPROVAL_TIMEOUT_MS = 10 分钟`** 超时自动 deny（防远控应答方不在线挂死）。
-- **chunk 推送**：ChatService.emit（chat.service.ts 1091–1105 行）每 chunk 先经 emitChatChunk（server-face tap，被控面 SSE 订阅），再对**全部窗口** `chat:stream:<sessionId>` 广播（2026-10-30 修复：被控面发起的会话无渲染层 sender，单窗推送会使横幅永不消失）。
+- **chunk 推送**：ChatService.emit（chat.service.ts 1091–1105 行）每 chunk 先经 emitChatChunk（face tap，被控面 SSE 订阅），再对**全部窗口** `chat:stream:<sessionId>` 广播（2026-10-30 修复：被控面发起的会话无渲染层 sender，单窗推送会使横幅永不消失）。
 - **渲染层组件链**：`chat/hooks/use-chat-send.ts`（approval-request 补 argSummary 进 store）→ `MessageList.tsx` 442–466 行（state=awaiting-approval 时渲染 ApprovalBanner，置于面板外不埋折叠区）→ `ApprovalBanner.tsx` 三钮（允许 / 允许并记住 / 拒绝）。远程桥审批卡 `server/components/BridgeApprovalCard.tsx`（ServerApi.bridgeDecision 直答——原并列记载的 `server/lib/approval-queue.ts` 派生队列为 T17 零消费方孤儿，审批消费批 Task 4 随批删除 2026-11-29）。
 - **confirm_form 确认卡**：`agent:confirmRespond`（确认卡决议，切片 B 2026-10-29）与审批横幅并行的一类挂起。
 
@@ -264,7 +271,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 - 指纹：`fingerprintOf` = 静态公钥 SHA-256 前 16 hex，TOFU 带外核对。
 - wire 契约（帧 kind 常量、E2E_REPLAY_WINDOW、信封形状）单源在 `packages/tianshu-protocol/src/relay-frames.ts`（批 H 上收，三端单源）。
 
-**握手状态机**（控制端 `electron/domains/server/relay-transport.ts`；被控端 `server-face` 对称实现）：
+**握手状态机**（控制端 `electron/domains/console/relay-transport.ts`；被控端 `face` 对称实现）：
 
 - ws open → 发 e2e-hello（临时对+已存指纹）→ 等 e2e-ack（默认 2s 超时）：指纹匹配（**自算 fingerprintOf，不信任 wire 回显**）→ deriveSessionKeys + createE2ESession，此后 req/res/event 全走信封（状态 encrypted）；TOFU（首连无存档指纹）→ 加密会话可用 + 状态 `pending-confirm`——ack 指纹上报注册表（`ConnectionView.e2eFingerprint`）供确认卡核对，**不自动回填**：用户在主机页指纹核对卡（连接名 + 16hex + mitm-suspect 同款警示）比对被控端设置卡后经 `server:connectionConfirmFingerprint` 显式确认，才钉扎指纹 + `confirmedAt` 落档（P0-1 确认仪式批，2026-11-05）；不匹配 → 断开 + mitm-suspect 态不再重连（用户须核对指纹重配）。连接 E2E 状态值域单源 `packages/tianshu-protocol/src/connection-contract.ts`（六值含 pending-confirm，主进程/渲染层同源）；存量已钉扎连接经 load 迁移视为已确认（补 confirmedAt——option 表 JSON 无行级 createdAt，以升级首见时刻代替，避免升级后全员弹确认卡）。
 - 降级语义：auto（缺省）握手超时重试一次明文兼容旧被控端，**降级入审计链**（relay.e2e-degraded，安全批 S2——曾有 2s 超时静默降级明文的审查发现）；required 超时**不降级直接断开**（required-failed，不再重连——堵中继攻击者恒强制降级的缺口）。
@@ -278,7 +285,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 - relay 侧鉴权策略可插拔：`relay/auth.ts` createStaticAuthenticator（共享 token 单租户）/ createJwtAuthenticator（EdDSA 验签 + tid fail-closed + 吊销回调 + 角色白名单——角色取已签名 claims 而非首帧自报）。
 - 三租户闸门（relay-main.ts，jwt 模式）：quota 防御闸（tid 在场而 quota 畸形→4001，verify 类型还原不作 wire 保证）→ 配额闸（租户 server/client 连接达 maxServers/maxClients → 4005/4006）→ 顶号闸（同租户重复注册 → 4007）。
 - 吊销双路：即时路 `/internal/kick`（RA_INTERNAL_SECRET Bearer，{tenantId?|ak?} 拆匹配在线连接，terminate 立断）；补偿路 CRL 周期拉取（`relay/crl.ts`，45s 缺省，fail-static 缺省/可配 fail-close 只拒新连接永不拆存量）。AK disable/rotate/user-disable 均联动 kick + CRL 落库审计（`relay-admin/relay-link.service.ts`，3s 超时 warn-degrade）。
-- 客户端接入（三端四类）：AK 续期阈值单源 `core/relay-credential.ts` shouldRenew（剩 <50% 寿命换发，严格小于：恰 50% 不续）；桌面控制端 `server/relay-ak.ts`（短连接语义——无常驻续期循环，每次建连前 resolveRelayAccessToken 收口：存量新鲜直用零请求/换绑换平面必换/瞬态失败降级存量/401 按 data.reason 分支——disabled·expired·bad-secret 为失败面置 invalid-token 粘滞态，not-found 与不可解析 body 按瞬态；access 内存态不落盘）；被控端 `server-face/renewable-credential.ts`（常驻续期循环）；server 被控端 `relay/relay-client.ts`（env 三要素 TIANSHU_RELAY_ADMIN_URL/AK_ID/AK_SECRET）；移动端双份移植 `apps/tianshu-mobile/src/transport/relay-ak.ts`（core 不进 metro bundle，测试对源码交叉锁定）。
+- 客户端接入（三端四类）：AK 续期阈值单源 `core/relay-credential.ts` shouldRenew（剩 <50% 寿命换发，严格小于：恰 50% 不续）；桌面控制端 `server/relay-ak.ts`（短连接语义——无常驻续期循环，每次建连前 resolveRelayAccessToken 收口：存量新鲜直用零请求/换绑换平面必换/瞬态失败降级存量/401 按 data.reason 分支——disabled·expired·bad-secret 为失败面置 invalid-token 粘滞态，not-found 与不可解析 body 按瞬态；access 内存态不落盘）；被控端 `face/renewable-credential.ts`（常驻续期循环）；server 被控端 `relay/relay-client.ts`（env 三要素 TIANSHU_RELAY_ADMIN_URL/AK_ID/AK_SECRET）；移动端双份移植 `apps/tianshu-mobile/src/transport/relay-ak.ts`（core 不进 metro bundle，测试对源码交叉锁定）。
 - **AK 生命周期**（`relay-admin/aks/aks.service.ts`）：签发（akId=randomUUID、akSecret=randomBytes(32) hex、expireAt 缺省 365d、前置校验属主 active）/ 轮换 rotate-secret（新 secret 仅本次响应返回，CRL 按 akId 命中不依赖旧值）/ 续期 extend（expireAt 只能延后，等值亦拒——无操作写）/ 禁用 disable·enable（用户级联禁用 ak.cascade-disable 词汇）；全写操作伴行 RaAuditLog。plan→quota 映射单源（beta 档 maxServers=5/maxClients=10，未配置档位 fail-closed 大声失败不静默放行）。
 
 **relay 本体接入安全**（批 I/J 现状）：
@@ -330,7 +337,7 @@ MCP 服务器注册表。stdio 行在**本地**可执行任意 command+args（�
 - 两级判定：`graphHttpUrlError`（字面级，同步）——协议白名单（仅 http/https）+ 云 metadata 主机 + localhost + 字面/编码 IP（十进制 2130706433、十六进制 0x… 形态）分类（环回/链路本地/私网 A/B/C/CGNAT/保留段、IPv6 ULA/环回/v4 映射）；`graphHttpUrlErrorDns`（DNS 解析级，尾批 F）——域名解析到内网 IP 即拒（防 internal.corp→10.0.0.5 与 DNS rebinding 基础面；解析失败放行，多记录任一命中即拒）。
 - 逃生口（2026-11-04 用户裁定）：`GraphHttpUrlPolicy{allowPrivateNetwork, allowlist}`——桌面端=用户本人机器内网全权，执行器恒传 `allowPrivateNetwork: true`（`electron/.../graph-executor.ts` 1163–1166 行）；server 部署态缺省严拦，经 config.yml `tianshu.graph` 段显式登记（`commons/config/tianshu-config.entity.ts`，allowlist 支持精确 IP/域名/IPv4 CIDR；缺省 allowPrivateNetwork=false）。**硬边界不随 policy 变化**（白名单也不豁免）：协议白名单、metadata 三元组、链路本地段（169.254/16 与 IPv6 fe8-eb——云桌面场景防偷凭证）。
 
-**MCP 接入安全**（`electron/domains/ai/agent/mcp-manager.ts` + `ai/mcp/mcp.repo.ts` + `server-face/mcp-tap.ts`）：
+**MCP 接入安全**（`electron/domains/ai/agent/mcp-manager.ts` + `ai/mcp/mcp.repo.ts` + `face/mcp-tap.ts`）：
 
 - 传输双模：stdio（本地 command/args/env 子进程）/ http（StreamableHTTP）；HTTP 连接前过 NetworkGate judgeUrl（mcp 审计源），stdio 子进程注入代理 env——MCP 网络面纳入四层拦截。
 - 工具面预算折叠：单 server 工具面超 4000 token 折叠为 list_tools/call_tool 两聚合工具（langgraph 静态绑定不支持动态挂载，defer 必须在注册层完成）。

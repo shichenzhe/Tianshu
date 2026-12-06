@@ -1,5 +1,12 @@
 # 用量监控技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研日期：2026-11-05。范围：桌面端（apps/tianshu-desktop）用量监控模块现状 + 无头端（apps/tianshu-server）对称实现 + 移动控制端消费面，并对照业界 LLM 可观测性主流做法给出改进空间。
 > 现状基线：监控本体由 MO 批（2026-10-27）落地，被控面读面由 A6 批落地，聚合纯函数与协议类型已收编共享包单源。本文除 §5 业界对比外全部基于仓库实测代码。
 
@@ -184,7 +191,7 @@ server 三处埋点与桌面逐字同位（MO 批对称移植，埋点函数同�
 | --- | --- | --- |
 | 桌面本地 | chat.service / automation-runner / graph-executor 三处 → `~/.tianshu/<分组>/database/local.db` | IPC `monitor:stats` → `/module/ai/monitor` MonitorView |
 | 无头端 server | 对称三处：`src/core/chat-runner.service.ts`（994 行 recordLlmCall / 1168 行 toolStats-recordToolCall）、`src/modules/automation/automation-runner.ts`（441/467 行，经 `graphExecutorRuntime().db` 取 Prisma 句柄）、graph per-step 直落（C2 批 Task 2 起：`src/core/graph/graph-executor.ts` 装配 ports `recordLlmStep`/`recordToolStep` → `recordLlmCall`/`recordToolCall`；原 `executor-runtime` 的 `recordMonitorEvents` 注入面已退役） | `POST /monitor/stats`（`src/modules/monitor/monitor.controller.ts`）：`@Public` 豁免 JWT、`TIANSHU_TOKEN` 静态 token 守卫照常；`MonitorService.getStats(COMPANION_USER_ID, scene)`（`monitor.service.ts`，与桌面 repo 逐字同构，compute 引 core dist） |
-| 桌面被控面（server-face） | 不另落库——直接复用本地 MonitorRepository | `electron/domains/server-face/routes.ts` 的 `handleMonitorStats`（359 行）：scene 白名单（`SCENE_LIST`）→ `faceDeps().monitor.stats(userId, scene)` → `MonitorRepository.getStats`；路由表注册 `"POST monitor/stats"`（2506 行）；deps 装配在 `server-face/ipc.ts:564`（monitorRepo 由 Application 注入，缺席报 bizError 5000「monitor 面未装配」） |
+| 桌面被控面（face） | 不另落库——直接复用本地 MonitorRepository | `electron/domains/face/routes.ts` 的 `handleMonitorStats`（359 行）：scene 白名单（`SCENE_LIST`）→ `faceDeps().monitor.stats(userId, scene)` → `MonitorRepository.getStats`；路由表注册 `"POST monitor/stats"`（2506 行）；deps 装配在 `face/ipc.ts:564`（monitorRepo 由 Application 注入，缺席报 bizError 5000「monitor 面未装配」） |
 | 移动控制端 | 无 | `apps/tianshu-mobile/src/app/monitor.tsx` + `src/store/monitor.store.ts`：`transport.request("POST", ENDPOINTS.monitor.stats, { scene })`，`activeTransport()`（`connections.store.ts:327`）抽象直连/relay 两形态；信封解包查 `body.success === true`；`loadSeq` 序号守卫防迟到响应覆盖新场景；入口由 capability 门控（`app/(tabs)/settings.tsx:329` `capabilities?.includes("monitor")`）；趋势柱高纯函数 `src/logic/monitor-trend.ts`（与桌面不同：整个窗口共用一个 token 峰值） |
 
 能力协商（`packages/tianshu-protocol/src/server-event.ts`）：无头端 `CAPABILITIES` 与桌面被控端 `DESKTOP_CAPABILITIES` 均含 `"monitor"`（无头端是 MO 批、桌面是 A6 监控读面）；端点常量 `ENDPOINTS.monitor.stats = "monitor/stats"`。relay 链路下移动端请求与其他远端端点同走 relay transport（E2E 加密信道），无监控专属通道。
@@ -249,7 +256,7 @@ OTel 语义约定的 GenAI 专卷（GenAI SIG 2024-04 成立，现已迁至 OTel
 
 1. ✅ **监控页主机路由化**（P0 批 2026-11-05 落地）：
 
-   - 改造点：`src-react/domains/ai/monitor/api/monitor.api.ts` 已按 `host-route.ts` 的 `routeInvoke` 模式双通道化——本地分支 `invoke("monitor:stats", scene)` 原样；远程分支走 `ServerApi.monitorStats(scene, connId)`（`server:monitorStats` IPC 通道注册于 `electron/domains/server/ipc.ts`，`requestRemote` 信封解包）；
+   - 改造点：`src-react/domains/ai/monitor/api/monitor.api.ts` 已按 `host-route.ts` 的 `routeInvoke` 模式双通道化——本地分支 `invoke("monitor:stats", scene)` 原样；远程分支走 `ServerApi.monitorStats(scene, connId)`（`server:monitorStats` IPC 通道注册于 `electron/domains/console/ipc.ts`，`requestRemote` 信封解包）；
    - 载荷形状与移动端同款（`{}` / `{ scene }`）；主机页（/module/ai/server）已加用量摘要卡 `MonitorSummaryCard`（选中连接 capabilities 含 monitor 才挂，今日 token/调用数四 KPI）；「远程主机的用量桌面遥看」即补齐。
 
 2. ✅ **server 端保留期裁剪**（P0 批 2026-11-05 落地）：无头端已补齐 90 天裁剪（`MonitorService.pruneMonitorEvents`，对齐桌面 `ensureEventStatMaintenance` 的 cutoff 语义）；server 长驻进程 `setInterval` 每日跑（`MONITOR_PRUNE_INTERVAL_MS`）+ 启动即跑一次；桌面同款改造为周期任务仍属待办（现只在启动时裁一次）。
@@ -305,8 +312,8 @@ OTel 语义约定的 GenAI 专卷（GenAI SIG 2024-04 成立，现已迁至 OTel
 
 - 协议与共享包：`packages/tianshu-protocol/src/monitor-contract.ts`、`packages/tianshu-core/src/monitor-events.ts`、`packages/tianshu-core/src/monitor-stats.ts`、`packages/tianshu-core/src/agent-chunk-emitter.ts`、`packages/tianshu-core/src/run-chat-stream.ts`
 - 桌面后端：`electron/domains/ai/monitor/monitor.repo.ts`、`electron/domains/ai/chat/chat.service.ts`、`electron/domains/ai/automation/automation-runner.ts`、`electron/domains/ai/orchestration/graph-executor.ts`、`electron/domains/ai/agent/tool-gate.ts`、`electron/commons/prisma-client.ts`、`electron/Application.ts`
-- 桌面前端：`src-react/domains/ai/monitor/`（api/store/views/components/lib 五件）、`src-react/domains/ai/data-source/host-route.ts`、`src-react/routes/index.tsx`
+- 桌面前端：`src-react/domains/ai/monitor/`（api/store/views/components/lib 五件）、`src-react/domains/ai/host-routing/host-route.ts`、`src-react/routes/index.tsx`
 - server：`src/modules/monitor/monitor.{controller,service,module}.ts`、`src/core/chat-runner.service.ts`、`src/core/graph/executor-runtime.ts`、`src/modules/graph/graph.module.ts`、`src/modules/automation/automation-runner.ts`、`src/modules/operationlog/`
-- 被控面与移动端：`electron/domains/server-face/routes.ts`、`electron/domains/server-face/ipc.ts`、`apps/tianshu-mobile/src/app/monitor.tsx`、`apps/tianshu-mobile/src/store/monitor.store.ts`、`apps/tianshu-mobile/src/logic/monitor-trend.ts`
+- 被控面与移动端：`electron/domains/face/routes.ts`、`electron/domains/face/ipc.ts`、`apps/tianshu-mobile/src/app/monitor.tsx`、`apps/tianshu-mobile/src/store/monitor.store.ts`、`apps/tianshu-mobile/src/logic/monitor-trend.ts`
 
 （路径前缀：桌面端相对 `apps/tianshu-desktop/`，server 相对 `apps/tianshu-server/`，移动端相对 `apps/tianshu-mobile/`。）

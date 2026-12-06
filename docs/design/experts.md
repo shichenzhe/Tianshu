@@ -1,5 +1,12 @@
 # 专家与专家团技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 995bf652（2026-11-05）。路径约定：桌面端路径相对 `apps/tianshu-desktop/`，server 端相对 `apps/tianshu-server/`，共享包相对 `packages/`。
 
 ## 1. 模块定位与总览
@@ -274,8 +281,8 @@ model mcpServer {
 - **技能面**：`skills/views/SkillsView.tsx` 分发 `SkillDiscoverView`（技能中枢市场，`skillhub.api.ts`）与 `SkillManagerView`（已装管理：启停/批量/卸载/统计/场景打标）；API 层 `skills/api/skill.api.ts`。
 - **连接器面**：`mcp/views/ConnectorMarketView.tsx` + `components/McpManageDialog.tsx`/`ConnectorCard.tsx`。
 - **消费面**：新建任务（new-task 域专家草稿 + AttachMenu）；会话内（`expert-sub-menu` 切换、`ExpertPromptChips` 提示词胶囊、`ExpertRecommendCard` 推荐卡、`skill-sub-menu` 技能引用）。
-- **被控面**：`electron/domains/server-face/routes.ts` 透出 WS 通道 `assistant/query|detail|save|delete|marketList|marketDetail|export|import`（detail 归属校验后全量透出含 members；save 单条 upsert 三态；marketList/marketDetail 数据源 `@tianshu/core/expert-market`）供远程端遥控。
-- **单 UI 多主机**：`api/assistant.api.ts` 的 `list` 经 `routeInvoke` 主机路由化（本地 invoke 原通道零变化；远程走 `data-source/remote-catalog` 的 `remoteAssistantList` 形状转换）；写方法仍本地 IPC。
+- **被控面**：`electron/domains/face/routes.ts` 透出 WS 通道 `assistant/query|detail|save|delete|marketList|marketDetail|export|import`（detail 归属校验后全量透出含 members；save 单条 upsert 三态；marketList/marketDetail 数据源 `@tianshu/core/expert-market`）供远程端遥控。
+- **单 UI 多主机**：`api/assistant.api.ts` 的 `list` 经 `routeInvoke` 主机路由化（本地 invoke 原通道零变化；远程走 `host-routing/remote-catalog` 的 `remoteAssistantList` 形状转换）；写方法仍本地 IPC。
 
 ### 4.2 无头服务端（apps/tianshu-server）——管理面 + 裁剪消费面
 
@@ -378,5 +385,5 @@ model mcpServer {
 | `ExpertTeamMemberDto/AssistantSavePayload` | `packages/tianshu-protocol/src/expert-contract.ts` | 三端契约 |
 | `AssistantService.query/export/import` | `apps/tianshu-server/src/modules/assistant/assistant.service.ts` | 无头端专家 HTTP 面 |
 | `SkillsService`（query/read/installUpload/stats） | `apps/tianshu-server/src/modules/skills/skills.service.ts` | 无头端技能 HTTP 面 |
-| 被控面 assistant 八通道 | `apps/tianshu-desktop/electron/domains/server-face/routes.ts` | WS 遥控（marketList/marketDetail 等） |
+| 被控面 assistant 八通道 | `apps/tianshu-desktop/electron/domains/face/routes.ts` | WS 遥控（marketList/marketDetail 等） |
 | `applyTeamFields/buildPayload` | `apps/tianshu-mobile/src/logic/expert-team.ts` | 移动端成员编辑纯逻辑 |

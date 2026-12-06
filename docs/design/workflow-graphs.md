@@ -1,5 +1,12 @@
 # 工作流（流程编排）技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main 分支 995bf652（2026-11-05）。
 > 桌面端路径基准 `apps/tianshu-desktop/`（`electron/` 主进程、`src-react/` 渲染进程），server 端基准 `apps/tianshu-server/`。
 > 模块代码名 orchestration/graph，产品名「工作流」。DSL 校验与 LangGraph 编译器已物理收编 `packages/tianshu-core`（GA-T2 批），协议类型单源 `packages/tianshu-protocol`。
@@ -250,7 +257,7 @@ server 摘取了 graph CRUD + run 行写入原语（createRun/finishRun 自 mirr
 ### 4.2 能力协商与遥控面板
 
 - `CAPABILITIES`（无头端上报，protocol server-event.ts 190 行）：`chat/provider/graph/files/library/monitor`——graph 能力**仅无头端**报
-- `DESKTOP_CAPABILITIES`（桌面被控面，220 行）：`chat/provider/ui-drive/files/mcp/monitor/library/project/skillhub/automation`——**无 graph**（GA-T6 裁定「远程编排属无头端专属」）；但 2026-10-27 移动端 CRUD 批增了 `automation` 半边（桌面 face 透出 automation 五段 + `graph/query` **只读**选图面，`electron/domains/server-face/automation-tap.ts`）
+- `DESKTOP_CAPABILITIES`（桌面被控面，220 行）：`chat/provider/ui-drive/files/mcp/monitor/library/project/skillhub/automation`——**无 graph**（GA-T6 裁定「远程编排属无头端专属」）；但 2026-10-27 移动端 CRUD 批增了 `automation` 半边（桌面 face 透出 automation 五段 + `graph/query` **只读**选图面，`electron/domains/face/automation-tap.ts`）
 - 桌面主机页遥控：`src-react/domains/ai/server/components/GraphPanel.tsx`（GA-T8）——无头端 graph/query 列表（名称/节点数/run 状态徽标）+ run 触发（202 受理回 runId 行内转运行中）+ 中止 + webhook 管理 Popover；**run 状态是客户端投影**：初值 idle、受理即 running、graph.run.updated 事件流式更新（payload.graphId 定位行）、server.connected 重连复位 idle（断流期间终局事件已失无从补查）
 - 伴生面板 `src-react/domains/ai/server/components/AutomationPanel.tsx`：无头端自动化任务遥控（列表+runNow+启停），与 GraphPanel 同挂在主机页右栏（选中连接 capabilities 含 graph 才展开）；两面板均不做编辑——图定义的创建与编辑在无头端本地完成（或经对话），控制端只遥控
 - `onRemoteGraphEvent`（graph.api.ts）：远程事件流订阅封装，GraphPanel 消费 graph.run.updated 更新行内状态；`/module/ai/server` 路由的编排区即由这两面板组成

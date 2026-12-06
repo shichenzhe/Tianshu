@@ -1,5 +1,12 @@
 # OS 级沙箱技术方案（security 子篇）
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 立项基线：2026-11-14，由 `security.md` §6 P1-2 挂账展开（原文预埋方向：macOS sandbox-exec / Linux Landlock / win32 诚实声明 / bash 工具 execute 处包启动器）。
 > 关联篇：[security.md](security.md) §3.2（tool-gate 判定链）、§3.3（命令门禁分级）。本文只覆盖 bash 工具的 OS 级执行隔离，不动应用层既有防线。
 > **状态：已落地（2026-11-15 首批，`worktree-os-sandbox` 分支 4f9258dc）**。实施批平台实测发现两处与本文初稿的偏差，已勘误并入：①§4.2 模板必带 `(allow default)` 头且 subpath 须 realpath 归一；②§4.5 exec 丢弃 detached，须 spawn 适配层。详见各节「2026-11-15 勘误」标注。

@@ -1,5 +1,12 @@
 # 聊天核心链路技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main @ 995bf652（2026-11-05）。文中路径均相对仓库根；桌面端代码位于
 > `apps/tianshu-desktop/`，服务端 `apps/tianshu-server/`，移动端 `apps/tianshu-mobile/`，
 > 共享包 `packages/tianshu-protocol`、`packages/tianshu-core`。所有函数名/字段名/常量
@@ -14,13 +21,13 @@
    （`lib/optimistic-user-message.ts`），再 `invoke("chat:send", params)`。`ChatSendParams`
    定义在 `packages/tianshu-protocol/src/chat-contract.ts`：`{ sessionId, content, modelId?,
    overrides?, images?, skillRefs?, contentRefs? }`。
-2. **落库用户消息**（主进程）：`electron/domains/ai/chat/chat.service.ts`（2645 行的
+2. **落库用户消息**（主进程）：`electron/domains/ai/chat/chat.service.ts`（AR-T5 五刀拆分后 2066 行编排门面——上下文组装/辅助补全/审批恢复/流式落库/工具集在 chat-context-assembly/chat-aux-completions/chat-approval-resume/chat-stream-orchestrator/chat-toolset 五模块；写作时
    `ChatService`）`send()` 首行做并发检查（`aborts` Map 命中即抛 `CONCURRENT_REQUEST`，
    AbortController 在首个 await 前注册消除 TOCTOU），随后可选触发自动压缩
    `autoCompactIfBudgeted()`，进入 `sendRound()`：会话校验 → 请求级模型写回
    （`sessionRepo.setSessionModel`）→ 图片附件转块 → `appendMessage` 落库 user 消息 →
    `autotitleIfDefault`（首条消息截前 20 字作初始标题）。
-3. **上下文组装**：`assembleContext()`（chat.service.ts L2084）解析生效模型
+3. **上下文组装**：`assembleContext()`（现为 chat-context-assembly.ts，写作时在 chat.service.ts L2084）解析生效模型
    （`getEffectiveModelId` 三级链：`session.currentModelId` > `workspace.defaultModelId`
    > `firstEnabledLlmModelId` 兜底）、合并采样参数（`mergeParams` 三级覆盖：
    model 默认 < assistant < 单次 overrides）、按压缩态过滤历史
@@ -34,7 +41,7 @@
    `consumeAgentStream`（`packages/tianshu-core/src/agent-chunk-emitter.ts`）归一为
    `onChunk` 协议回调。
 5. **流式回传**：每个 chunk 双路扇出——`ChatService.emit()` 先调
-   `emitChatChunk()`（`electron/domains/server-face/chat-tap.ts`，进程级 EventEmitter
+   `emitChatChunk()`（`electron/domains/face/chat-tap.ts`，进程级 EventEmitter
    tap 点，供被控面 SSE/relay 无头订阅），再向全部 `BrowserWindow.webContents`
    推 `chat:stream:{sessionId}`（按通道自滤；审批横幅卡死修复后改全窗广播，
    已销毁窗口跳过）。渲染层 `use-chat-send.ts` 消费 chunk：text/reasoning delta 经
@@ -49,7 +56,7 @@
 
 ### 1.1 IPC 通道面（主进程 handleUser 注册，v12 多用户隔离）
 
-`ChatService.registerHandlers()`（chat.service.ts L484）注册的通道全集：
+`ChatService.registerHandlers()`（chat.service.ts 注册面，写作时 L484）注册的通道全集：
 
 | 通道 | 方法 | 说明 |
 |---|---|---|
@@ -148,7 +155,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   plan_* 仅项目会话，workflow 组经 `tool-gate` 场景门控，专家目录推荐工具仅未绑专家的
   agent 会话；ask 模式恒空集（纯对话）。是否并行由模型决定（LangChain 单次响应多
   tool_calls 时 `ToolNode` 并发执行），执行序在 chunk 层按 `toolCallId` 保序呈现。
-  静态注册面（chat.service.ts 模块加载段 L172-198 `registerTools()`）：plan_*
+  静态注册面（静态注册面 `registerTools()`，写作时 chat.service.ts 模块加载段 L172-198）：plan_*
   三件（项目专属）、`show_widget`、`library_search`、`search_history`、
   `show_table/show_summary/show_chart`（工作流查询结果渲染卡，同门展示组）、
   `confirm_form`（写类工作流执行前人确认卡）；运行时按会话注入 `web` 工具组、
@@ -274,7 +281,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
   imagePath)`（workspace-files.ts L152）读盘转 dataUrl——resolve 防穿越 + realpath
   双检（symlink 逃逸）+ mime 白名单 + ≤10MB；读不到（文件被删）降级占位文本
   `[图片 xxx 已失效]`，不阻断整条流；assistant 消息不支持图片块同降级。
-- **远程展示**：server-face image 端点 `readImageWithinRoot()` 返回
+- **远程展示**：face image 端点 `readImageWithinRoot()` 返回
   `{ mime, dataBase64 }`（`ImagePayload` 单一形态，direct/relay 同构；svg 不在远程
   白名单——不回传可含脚本的矢量图）。
 - **错误路径**：非视觉模型收到 image part 时 OpenAI 兼容端点普遍 400，
@@ -303,7 +310,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
 | 共享包 | `packages/tianshu-core/src/`：run-chat-stream/agent-chunk-emitter/blocks/history-truncate/tool-output-trim/param-merge/error-classify/time-context/scenario-prompt/last-message/monitor-events | chat 纯函数全量（RC-T3/T4 自 mirror 剥出入包；桌面原位改 re-export）；协议类型在 `packages/tianshu-protocol/src/chat-contract.ts` |
 | 无头服务端 | `apps/tianshu-server/src/core/chat-runner.service.ts`（53.5K）+ `modules/session/`（controller/service/repository） | 同一 `@tianshu/core` 引擎的无头版：裁剪自动压缩/标题生成/专家团/项目 prompt/监控埋点；审批三模式（default 自动拒/auto-approve/manual 挂起等远程应答）；HTTP+SSE 出口 |
 | 移动端 | `apps/tianshu-mobile/src/app/session/[id].tsx` + `src/transport/`（direct-transport/relay-transport/sse-parser） | 纯消费端：同构 chunk 协议经 SSE（direct）或 relay 加密帧（`packages/tianshu-core/src/e2e-crypto.ts`）接收；审批应答 `ApproveParams{sessionId,toolCallId,approved,remember?,toolName?}`；provider/model 配置遥控走 `providerSave` 通道 |
-| 被控面 | `electron/domains/server-face/chat-tap.ts` | `emitChatChunk` 进程级 tap：桌面 ChatService.emit 的旁路广播，SSE/relay 订阅者异常隔离（逐订阅者 try/catch），渲染层零改动 |
+| 被控面 | `electron/domains/face/chat-tap.ts` | `emitChatChunk` 进程级 tap：桌面 ChatService.emit 的旁路广播，SSE/relay 订阅者异常隔离（逐订阅者 try/catch），渲染层零改动 |
 
 **监控埋点**：`packages/tianshu-core/src/monitor-events.ts`（桌面
 `electron/domains/ai/monitor/monitor-events.ts` re-export）——`usageFromBlocks()` 从
@@ -372,5 +379,7 @@ union（对齐 Vercel AI SDK UIMessage 形态的设计取向）：
 8. **chat.service 巨石文件**：2645 行单文件承载编排/IPC/审批/权限/压缩/标题/润色
    六域职责，与「函数只做一件事」的项目规范冲突；AgentRunner 接缝已就位，可按
    编排（streamAndPersist）/门控（permission/审批）/辅助补全（title/polish/handover）
+   （✅ **2026-12-05 AR-T5 五刀已拆**：3035→2066 行编排门面 + 五模块，终态裁定见
+   complexity-budget P1-5——下述「进一步拆法」以此为准已完成主体）
    三块拆分。server 仓 chat-runner.service.ts（53.5K）同构移植意味着这块债务被
    双份复制——drift 容差守护的不是设计而是重复本身。

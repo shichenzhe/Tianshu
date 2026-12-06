@@ -1,5 +1,12 @@
 # 资料库（Library + RAG）技术方案
 
+
+
+> **基线快照**：本文冻结于 2026-11-05 调研基线。此后目录改名（server→console、
+> server-face→face、主机路由层 data-source→host-routing）与 chat.service 五模块拆分
+> 已同步替换正文路径；**文件级结构与行数以代码实况为准**，术语对照见
+> [glossary](../architecture/glossary.md)，欠账与终态见
+> [complexity-budget](../architecture/complexity-budget.md)。
 > 调研基线：main @ 995bf652（2026-11-05）。文中路径均相对仓库根；桌面端代码位于
 > `apps/tianshu-desktop/`，服务端 `apps/tianshu-server/`，移动端 `apps/tianshu-mobile/`，
 > 共享包 `packages/tianshu-protocol`、`packages/tianshu-core`。所有函数名/字段名/常量
@@ -234,7 +241,7 @@ sourceName，不丢命中）。注入：`chat-runner.service.ts` L1283 常驻
   `@prisma/adapter-better-sqlite3`，`PrismaBetterSqlite3`），原生 SQLite 引擎理论上可用
   FTS5，但检索层已按三端同源裁掉 FTS5；
 - `LibraryRepository`（library.repo.ts）在 `electron/Application.ts` L278 构造单实例
-  （构造函数即注册全部 IPC handler），并被被控面 `server-face/library-tap.ts` 复用
+  （构造函数即注册全部 IPC handler），并被被控面 `face/library-tap.ts` 复用
   （十六端点桥，严禁 face 侧二次构造）；DTO 显式剔除 `storagePath/originalPath`
   （本机绝对路径不作远程读取凭证）；
 - **写侧向量化挂载（批2，P0-1 闭合）**：repo 三写面（addFiles/
@@ -454,7 +461,7 @@ cosine_ops)` 需固定维度列（`vector(1024)` 类）——与"维度随模型
 | server 检索工具 | apps/tianshu-server/src/core/library/library-tools.ts |
 | server 写侧向量化接线壳 | apps/tianshu-server/src/core/library/library-vectorize.ts（编排本体已收编 @tianshu/core） |
 | PG 检索后端 | apps/tianshu-server/src/core/graph/search-pg.ts |
-| 被控面桥 | apps/tianshu-desktop/electron/domains/server-face/library-tap.ts |
+| 被控面桥 | apps/tianshu-desktop/electron/domains/face/library-tap.ts |
 | 前端视图 | apps/tianshu-desktop/src-react/domains/ai/library/views/LibraryView.tsx |
 | 前端 API | apps/tianshu-desktop/src-react/domains/ai/library/api/library.api.ts |
 | 移动端页 | apps/tianshu-mobile/src/app/library.tsx |

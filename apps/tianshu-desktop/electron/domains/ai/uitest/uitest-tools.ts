@@ -680,6 +680,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           if (!existing) {
             throw new Error(`uitest case ${args.caseId} not found`);
           }
+          // R69 只读守卫前置（P1 写序修复）：centralId 非空（团队发布/拉取
+          // 行）必须在 vault 写之前拦截——旧序凭据写（就地刷新/新铸）先于
+          // updateCase 的 repo 层拦截执行，本机会话登录态会覆写团队派生
+          // 凭据行（且对齐账本只比 version 永不重拉，陈旧 blob 长期驻留）
+          if (existing.centralId) {
+            throw new Error("已发布用例请在团队区编辑");
+          }
           const last = await repo.lastRunOfCase(args.caseId);
           if (last?.status === "failed") triggerType = "heal";
           // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
@@ -802,9 +809,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         );
       } catch (cause) {
         await storage?.cleanup();
+        // 文案不预判原因（openEphemeral 失败与 resolveStorageState 凭据
+        // 不可用——四期 I1 对齐后新增的拒绝面——共用此 catch）
         return fail(
           `用例已保存（id ${caseId}），但验证重放未能执行` +
-            `（临时浏览器上下文打开失败: ${describeCause(cause)}）`,
+            `（${describeCause(cause)}）`,
         );
       }
       // runId 提升出 try：落库中断时 catch 侧可收口 run——防悬挂 running

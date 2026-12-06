@@ -8,8 +8,10 @@
  *   解封 → 写数据根下临时文件 uitest/tmp/<uuid>.json（凭据内容不驻盘
  *   长存，调用方 finally 必调 cleanup 删）→ 命中即 touchCredentialUsed
  *   （best-effort，lastUsedAt 仅面板展示语义）；解封失败（null）或凭据
- *   缺失/他人 → 返回 null = 跳过登录态匿名照跑（不阻断重放，Review
- *   Focus 4）；
+ *   缺失/他人 → **抛受控错误拒绝匿名照跑**（四期裁定对齐 server 评审
+ *   I1，撤销三期 Review Focus 4 匿名降级——凭据不可用属基建故障，匿名
+ *   降级会把登录墙步骤跑成 failed，污染回归台账并误触发 heal 链；调用
+ *   方 replayCase catch 收口 run=error，save_case 验证重放同语义）；
  * - relPath（一期通道回落）：数据根 join 直读，无临时文件（cleanup
  *   no-op）；文件缺失由 openEphemeral 预检抛受控错误、重放收口 error
  *   ——不静默匿名（口径同 uitest_open，宁可显式失败不吞登录态缺口）；
@@ -44,8 +46,9 @@ export interface ResolvedStorageState {
  * namespace.field 先例）。field 参与 crypto-envelope AES-GCM 的 AAD
  * 附加数据——写侧（uitest-tools sealSecret）与读侧（本模块 openSecret）
  * 必须同源常量：两处漂移即 decryptField 因 AAD 不匹配返回 null → 全部
- * vault 用例静默匿名重放无报错。两调用侧的测试各自钉住实参等于本常量
- * （uitest-tools.test 首存新铸例 / uitest-ipc.test credentialId 命中例）。
+ * vault 用例重放收口 error「密钥不匹配，凭据需重录」（显式失败非静默
+ * 匿名——四期 I1 对齐后的暴露形态）。两调用侧的测试各自钉住实参等于
+ * 本常量（uitest-tools.test 首存新铸例 / uitest-ipc.test credentialId 命中例）。
  */
 export const CREDENTIAL_FIELD = "uitest.credential";
 
@@ -60,9 +63,19 @@ export async function resolveStorageState(
 ): Promise<ResolvedStorageState | null> {
   if (row.credentialId !== null) {
     const cred = await deps.repo.getCredential(userId, row.credentialId);
-    if (!cred) return null;
+    // 凭据缺失/他人：数据异常态（用例声称绑定但取不到行）——与解封失败
+    // 同面拒绝匿名照跑（server I1 三类分诊中的「凭据不存在或已删除」）
+    if (!cred) {
+      throw new Error(
+        `uitest 凭据不可用（凭据不存在或已删除，credentialId=${row.credentialId}）`,
+      );
+    }
     const opened = await openSecret(CREDENTIAL_FIELD, cred.sealedBlob);
-    if (opened === null) return null;
+    // 解封失败：换钥/密文损坏（AAD 漂移同此面）——server I1「密钥不匹配，
+    // 凭据需重录」同款文案，不落原因原文（不回显密文片段）
+    if (opened === null) {
+      throw new Error("uitest 凭据不可用（密钥不匹配，凭据需重录）");
+    }
     const dir = tempDirOf(deps.dataRoot);
     await mkdir(dir, { recursive: true });
     const p = path.join(dir, `${randomUUID()}.json`);

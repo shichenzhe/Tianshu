@@ -423,8 +423,10 @@ async function teamCredentialName(
  *  三期 Task 4 读侧登录态（R40 一期欠账补建）：开临时 context 前按用例行
  *  credentialId ?? storageStateRelPath 解析（resolveStorageState 单份，
  *  save_case 验证重放同语义）——vault 命中解封落临时文件喂 context、
- *  finally 回收；解封失败匿名照跑不阻断。automation schedule 触发同函数
- *  零分支自动继承。 */
+ *  finally 回收；解封失败/凭据缺失抛受控错误 → 本函数 catch 收口
+ *  run=error（四期对齐 server 评审 I1，撤销三期匿名降级——基建故障
+ *  不伪装登录墙 failed 污染台账/误触发 heal）。automation schedule
+ *  触发同函数零分支自动继承。 */
 export async function replayCase(
   userId: number,
   caseId: number,

@@ -116,6 +116,7 @@ function makeRepoMock() {
     getCase: vi.fn(async () => ({
       id: 12,
       name: "旧名",
+      centralId: null,
       credentialId: null,
       storageStateRelPath: null,
     })),
@@ -1031,6 +1032,38 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     });
 
     expect(repo.createCredential.mock.calls[0][1]).toBe("共享登录");
+  });
+
+  it("更新模式团队拉取只读用例（centralId 非空）→ R69 守卫前置到 vault 写之前：不刷新/不新铸凭据、不 updateCase（本机登录态不得覆写团队派生凭据）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: "central-abc",
+      // 团队拉取常态：挂团队派生凭据——旧写序（凭据写先于 updateCase
+      // 拦截）会把本机会话登录态就地覆写进派生凭据行，且对齐账本只比
+      // version 永不重拉，陈旧登录态长期驻留（P1 写序修复钉）
+      credentialId: 88,
+      storageStateRelPath: null,
+    });
+    const { byName, hostMock } = makeHarness({ repo });
+    // 有登录态才触发 vault 写面——拦截必须先于该面
+    hostMock.exportSessionStorageState.mockResolvedValue(STATE);
+    secretFieldMock.sealSecret.mockResolvedValueOnce("enc:v1:NEW");
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "更新",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    // fail 文案与 updateCase 的 R69 口径一致
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("已发布用例请在团队区编辑");
+    // 拦截先于一切写副作用：派生凭据 blob 不被本机登录态覆盖、不产孤儿凭据
+    expect(repo.updateCredentialBlob).not.toHaveBeenCalled();
+    expect(repo.createCredential).not.toHaveBeenCalled();
+    expect(repo.updateCase).not.toHaveBeenCalled();
   });
 
   it("更新模式用例已有 credentialId → 就地刷新 blob id 不变，不新铸（R41 一处重录多用例生效）且 patch 清 relPath 残留（杂项收尾批核销 5df5bf99 边界说明预留项）", async () => {

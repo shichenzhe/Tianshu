@@ -717,7 +717,9 @@ describe("replayCase 参数化 triggerType（automation 复用）", () => {
 
 /** 重放读侧登录态（三期 T4，R40 一期欠账补建）：用例行 credentialId ??
  *  storageStateRelPath 两源回落——vault 解封→数据根临时文件→finally 删
- *  →touch；解封失败匿名照跑（Review Focus 4）；relPath 直读；automation
+ *  →touch；解封失败/凭据缺失 → run 收口 error 拒绝匿名照跑（四期对齐
+ *  server 评审 I1，撤销三期 Review Focus 4 匿名降级——基建故障不得
+ *  伪装登录墙失败污染台账/误触发 heal）；relPath 直读；automation
  *  schedule 触发同链零分支自动继承。 */
 describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
   /** openEphemeral 消费点桩：记录临时文件在消费瞬间的存在性与内容 */
@@ -789,9 +791,9 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     );
   });
 
-  it("解封失败（openSecret null）→ 跳过登录态匿名照跑不阻断（Review Focus 4），不 touch", async () => {
+  it("解封失败（openSecret null）→ run 收口 error 拒绝匿名照跑（对齐 server 评审 I1：基建故障不伪装登录墙失败污染台账），不 touch 不 openEphemeral", async () => {
     // 先 happy 桩后覆写行（stubHappyPath 内部默认行会覆盖先前 mock）
-    const { close, page } = stubHappyPath();
+    stubHappyPath();
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ credentialId: 66 }),
     );
@@ -799,27 +801,45 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
       sealedBlob: "enc:v1:SEALED",
     });
     secretFieldMock.openSecret.mockResolvedValueOnce(null);
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
 
-    const summary = await replayCase(UID, 5);
+    // 上抛受控错误（replayCase catch 收口 error 后 rethrow——原语义
+    // Review Focus 4 匿名降级已于四期对齐 server I1 撤销：凭据不可用
+    // 必须显式失败，登录墙步骤 failed 会污染回归台账并误触发 heal 链）
+    await expect(replayCase(UID, 5)).rejects.toThrow("凭据不可用");
 
-    expect(summary.status).toBe("passed");
-    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(page.__cdp.send).not.toHaveBeenCalled();
+    // run 落行收口 error（不悬挂 running），error 文案带凭据类别
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 9 },
+        data: expect.objectContaining({ status: "error" }),
+      }),
+    );
+    const finishCall = prismaStub.testRun.update.mock.calls.find(
+      (c) => (c[0] as { where?: { id?: number } }).where?.id === 9,
+    );
+    expect(
+      (finishCall?.[0] as { data?: { error?: string | null } } | undefined)
+        ?.data?.error,
+    ).toContain("凭据不可用");
+    // 解析失败先于浏览器启动——匿名照跑面彻底关闭
+    expect(hostMock.openEphemeral).not.toHaveBeenCalled();
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it("credentialId 指向他人/缺失凭据（repo null）→ 同款匿名照跑", async () => {
+  it("credentialId 指向他人/缺失凭据（repo null）→ 同款 error 收口拒绝匿名照跑", async () => {
     stubHappyPath();
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ credentialId: 77 }),
     );
     prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
 
-    const summary = await replayCase(UID, 5);
+    await expect(replayCase(UID, 5)).rejects.toThrow("凭据不可用");
 
-    expect(summary.status).toBe("passed");
-    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
+    expect(hostMock.openEphemeral).not.toHaveBeenCalled();
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 

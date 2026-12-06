@@ -422,6 +422,44 @@ describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
       "tagsJson",
     ]);
   });
+
+  it("publish 成功后 attachCentral 失败（P2-4 廉价缓解）：错误文案带 centralId 指引自救 + Log.warn 记 caseId/centralId/错误，前置段零重放", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(makeCaseRow({ credentialId: 66 })) // getCase
+      // attachCentral 归属查径：行已挂其他 centralId → throw（竞态/重发窗口）
+      .mockResolvedValueOnce({ id: 5, centralId: "ct-other" });
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      name: "后台登录态",
+      sealedBlob: "enc:v1:OLD",
+    });
+    secretFieldMock.openSecret.mockResolvedValue("PLAIN");
+    remoteRequest
+      .mockResolvedValueOnce(
+        OK_ENVELOPE({ id: "tv-9", version: 1, restored: false }),
+      )
+      .mockResolvedValueOnce(OK_ENVELOPE({ id: "ct-9", version: 3 }));
+
+    await expect(
+      handler("uitest:casePublishToTeam")(undefined, UID, {
+        caseId: 5,
+        connId: "c1",
+      }),
+    ).rejects.toThrow(
+      "发布成功但本地关联失败（centralId=ct-9 已在团队库）——重试发布将产生重复，请以该 centralId 拉取对齐或联系管理员清理",
+    );
+    // 前置段零重放：upload/publish 各恰一次、凭据解封与取名各恰一次
+    //（失败不自动重跑全链——重跑会再传一份凭据/再发一份用例）
+    expect(remoteCallsByPath("vault/upload")).toHaveLength(1);
+    expect(remoteCallsByPath("case-library/publish")).toHaveLength(1);
+    expect(prismaStub.credentialRecord.findFirst).toHaveBeenCalledTimes(2);
+    // 事故可诊断：warn 带 caseId 与 centralId（进程日志侧留痕）
+    const warnMsg = vi
+      .mocked(logMock.warn)
+      .mock.calls.map((args) => args.join(" "))
+      .join("\n");
+    expect(warnMsg).toContain("case 5");
+    expect(warnMsg).toContain("ct-9");
+  });
 });
 
 describe("uitest:casePullFromTeam 凭据对齐四分支（R83）", () => {

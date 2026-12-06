@@ -1100,7 +1100,22 @@ export function registerUitestIpc(
         }),
         "发布",
       );
-      await UitestRepo.attachCentral(caseId, userId, published.id);
+      // attachCentral 失败缓解（P2-4 廉价方案，spec 第三批 §3-2）：此刻
+      // 中心行已落（publish 成功），本地行却未回填 centralId——原样透传会
+      // 让用户重试发布，在中心库再产出一份重复行。改抛带 centralId 的自
+      // 救文案（拉取对齐即恢复关联）；进程日志侧留痕（warn 带 caseId/
+      // centralId/底层错误）。协议级补偿（publish 幂等键）记账远期
+      try {
+        await UitestRepo.attachCentral(caseId, userId, published.id);
+      } catch (e) {
+        Log.warn(
+          `uitest 发布回填失败 (case ${caseId}, centralId ${published.id})`,
+          e,
+        );
+        throw new Error(
+          `发布成功但本地关联失败（centralId=${published.id} 已在团队库）——重试发布将产生重复，请以该 centralId 拉取对齐或联系管理员清理`,
+        );
+      }
       return { centralId: published.id, version: published.version };
     },
   );

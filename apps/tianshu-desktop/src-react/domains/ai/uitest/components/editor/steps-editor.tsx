@@ -3,8 +3,11 @@
  * 步骤编辑主体（编辑器第一批 Task 6，spec R1-R5）：卡片列表 + 拖拽 +
  * 撤销重做 + 表单⇄JSON 双模式。
  * - 内部自持 editor-history（commit = push + onChange 上抛最新 steps；
- *   undo/redo 恢复态同样经 onChange 上抛）；外部 steps 引用变化重置栈
- *   （保存后父层 setState 新数组属预期重置——裁定语义，不额外防抖）；
+ *   undo/redo 恢复态同样经 onChange 上抛）；外部 steps 引用变化且与当前
+ *   present 深不等时重置栈（保存后父层刷新/草稿恢复）——深等守卫：受控
+ *   用法下 commit → onChange → 父层 setState 回流的等值新引用不清栈
+ *   （否则每次编辑后 undo 栈即被清空）；JSON.stringify 等值足够（200 步
+ *   上限、编辑事件低频，开销可忽略）；
  * - 工具条：+添加步骤（DropdownMenu 六 kind：KIND_ICON 图标 + kind 文案；
  *   插入位 = 最近展开卡之后 / 末尾）/撤销/重做/表单⇄JSON 切换——JSON
  *   模式 = Textarea + parseStepsError 实时校验，内部编辑不进 history 栈，
@@ -77,9 +80,16 @@ export default function StepsEditor({ steps, onChange }: StepsEditorProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [jsonText, setJsonText] = useState("");
-  // 外部 steps 引用变化（保存后父层刷新）重置栈
+  // 外部 steps 引用变化（保存后父层刷新/草稿恢复）重置栈——深等守卫：
+  // 与当前 present 等值的新引用（受控回流）原样保留不清栈。比较经
+  // setHistory 函数式更新读最新态（deps 仅 [steps]——含 present 会在
+  // 内部 commit 后重触发，非受控用法会被误重置）
   useEffect(() => {
-    setHistory(createHistory(steps));
+    setHistory((h) =>
+      JSON.stringify(steps) === JSON.stringify(h.present)
+        ? h
+        : createHistory(steps),
+    );
   }, [steps]);
 
   const commit = useCallback(

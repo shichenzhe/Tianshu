@@ -12,9 +12,10 @@
  * DnD 原生拖拽不入 jsdom 组件测试（arrayMove 纯函数已钉语义）；真实
  * i18n（zh-CN）照 step-forms.test 先例据文案断言；Radix Select jsdom 桩
  * 同先例（展开卡内 StepForm 含 Select）；sonner mock 照 run-detail.test
- * 先例断言 toast.error。harness 不回写 onChange 产出（steps prop 引用
- * 保持稳定）——外部引用变化重置栈是裁定语义（保存后父层刷新场景），
- * undo 用例依赖稳定引用不被重置。
+ * 先例断言 toast.error。多数用例 steps prop 引用保持稳定（非受控）；
+ * 另设受控 harness（onChange 回写 state 重渲染）钉深等守卫：commit →
+ * onChange → 父层回流的等值新引用不清 undo 栈（否则每次编辑后撤销
+ * 整体失效），深不等的外部权威刷新（保存后 refetch/草稿恢复）仍重置。
  * brief 勘误：arrayMove(["a","b"], -5, 9) 在 clamp 实现下为 ["b","a"]
  * （from clamp 到 0、to clamp 到 1），brief 用例期望 ["a","b"] 与其自身
  * clamp 实现矛盾——按 controller「越界 clamp」裁定取实现侧。
@@ -26,6 +27,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
 import { toast } from "sonner";
@@ -235,6 +237,67 @@ describe("StepsEditor 撤销/重做（history 联动）", () => {
     ]);
     fireEvent.click(screen.getByRole("button", { name: "撤销" }));
     expect(onChange).toHaveBeenLastCalledWith([GOTO_A]);
+  });
+});
+
+/** 受控 harness：onChange 回写 state 重渲染（与真实父层同语义——每次
+ *  编辑回流全新数组引用，裁定修复的回归锚点场景） */
+function renderControlled(initial: UitestStep[]) {
+  const onChange = vi.fn();
+  function Harness() {
+    const [steps, setSteps] = useState(initial);
+    const handleChange = (next: UitestStep[]) => {
+      onChange(next);
+      setSteps(next);
+    };
+    return <StepsEditor steps={steps} onChange={handleChange} />;
+  }
+  render(<Harness />);
+  return { onChange };
+}
+
+describe("StepsEditor 受控回流深等守卫（undo 栈不被等值回流清空）", () => {
+  it("受控用法：编辑 → 回流新引用 → undo 仍回退、redo 仍前滚（卡片随回流重渲）", () => {
+    const { onChange } = renderControlled([GOTO_A, GOTO_B]);
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    const redoButton = screen.getByRole("button", {
+      name: "重做",
+    }) as HTMLButtonElement;
+    fireEvent.click(screen.getAllByRole("button", { name: "删除此步" })[0]);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B]);
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    // 等值新引用回流不清栈：undo 回退且父层收回到原数组、卡片恢复 2 张
+    expect(undoButton.disabled).toBe(false);
+    fireEvent.click(undoButton);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_A, GOTO_B]);
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    // undo 的回流同样不清 future：redo 前滚
+    expect(redoButton.disabled).toBe(false);
+    fireEvent.click(redoButton);
+    expect(onChange).toHaveBeenLastCalledWith([GOTO_B]);
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+  });
+
+  it("外部权威刷新（深不等新引用）：栈重置（undo 回到不可用）", () => {
+    const { rerender } = render(
+      <StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />,
+    );
+    const undoButton = screen.getByRole("button", {
+      name: "撤销",
+    }) as HTMLButtonElement;
+    fireEvent.click(screen.getAllByRole("button", { name: "复制此步" })[0]);
+    expect(undoButton.disabled).toBe(false);
+    // 保存后 refetch / 草稿恢复：内容不同的新引用 → 重置
+    rerender(
+      <StepsEditor
+        steps={[{ kind: "goto", url: "/external" }, { kind: "screenshot" }]}
+        onChange={vi.fn()}
+      />,
+    );
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    expect(undoButton.disabled).toBe(true);
   });
 });
 

@@ -1,5 +1,7 @@
 # 如何添加业务域
 
+> **路径基准**：本文所有桌面端路径相对 `apps/tianshu-desktop/`（monorepo 迁移后基准，与 CLAUDE.md 一致）。
+
 以模板自带的 **user 域**为参照，新增一个业务域共七步。假设新域叫 `note`（一张表、一个列表页）。
 
 ## 第 1 步：建表（Prisma + 版本化迁移）
@@ -14,7 +16,7 @@ model note {
 }
 ```
 
-2. 当前 `DATABASE_VERSION` 见 `electron/Constants.ts`（v1 为发布前全量建表脚本，已并入原 v2–v14 变更；发布后每改一次 schema 逐版新增），新建下一版 `electron/infrastructure/script/v<N+1>/`：
+2. 当前数据库版本见 `electron/Constants.ts`（AR-T2 后为迁移注册表形态：`electron/infrastructure/migrations/` 的 `MIGRATIONS` 有序数组，v1..v17，v1 为发布前全量建表脚本、v8+ 为原 ensure* 收编的代码步骤；发布后每改一次 schema 新增一个带版本 step）。在 `migrations/steps.ts` 追加新版本 step（幂等 up：失败不落账、下次启动重放），例如：
 
 ```sql
 -- upgrade-table.sql
@@ -26,11 +28,10 @@ CREATE TABLE IF NOT EXISTS note (
 );
 ```
 
-3. `electron/Constants.ts` 的 `DATABASE_VERSION` 改为 `N+1`。
+3. `electron/Constants.ts` 的版本常量改为 `N+1`（当前 17）。
 4. 执行 `npx prisma generate`（重新生成含 note 的客户端）。
 
-启动时 Application 会自动逐版本执行未跑过的 `script/vN`。脚本语法：`--/p 描述`、
-`--/ignore`（失败忽略）、以 `;` 结尾逐句执行。
+启动时 initDatabase 经 `runMigrations` 单调用顺序补跑未应用版本——每步幂等、逐步落账、失败中止（下次启动重放恢复）。SQL 脚本语法：`--/p 描述`、`--/ignore`（失败忽略）、以 `;` 结尾逐句执行。
 
 ## 第 2 步：后端 entity
 
@@ -151,7 +152,7 @@ AI 是可选模块，分四个子域：`provider/`（服务商与模型管理）
 支持两种裁剪粒度：整体移除，或只保留 provider 层。每步做完建议跑 `npm run typecheck`
 和 `npm run test` 验证无残留引用。
 注意：本分支把 AI 建表并入 v1 脚本（只对全新库执行），已有开发数据库不会自动补建，
-升级后请删除旧库文件（开发环境为仓库下 `database/local.db`）重启应用重新生成。
+升级后请删除旧库文件（开发态在数据根 `~/.tianshu/dev/database/local.db`）重启应用重新生成。
 
 ### 完整移除
 
@@ -161,16 +162,17 @@ AI 是可选模块，分四个子域：`provider/`（服务商与模型管理）
    `McpManager`/`McpRepository` 接线块与 `startupConnectAll()` 调用，均含注释）与对应 import。
 3. `src-react/routes/index.tsx`：删除 `ai`、`ai/providers`、`ai/assistants`、`ai/mcp` 四条路由
    及对应的 lazy import。
-4. `src-react/components/layout/Sidebar.tsx`：删除 `AI 模型配置` 项（`layout:sidebar.ai`）。
+4. `src-react/components/layout/GlobalSidebar.tsx`：删除 `AI 模型配置` 项（`layout:sidebar.ai`）。
 5. i18n：删除 `src-react/i18n/locales/{zh-CN,en-US}/ai.json` 与 `chat.json`，并移除
    `src-react/i18n/index.ts` 中的注册（import、`resources`、`ns` 数组）。
 6. `src-react/lib/ipc.ts`：删除 `IPCChannel` 联合类型中的 `// AI 模块（可选）` 段。
 7. `prisma/schema.prisma`：删除 7 个 model——`provider`、`model`、`assistant`、`workspace`、
    `session`、`message`、`mcpServer`，然后执行 `npx prisma generate` 重新生成客户端。
-8. `electron/infrastructure/script/v1/upgrade-table.sql`：删除从「新建服务商表（AI 模块）」到
-   文件末尾的建表段。只影响新数据库；老库里多出的表不读写、不影响运行。同时删除
-   `electron/infrastructure/script/v2/`（P1 工作空间授权列）与 `v3/`（P3 会话模式列）两个
-   目录，并把 `electron/Constants.ts` 的 `DATABASE_VERSION` 回到 `1`。
+8. 迁移注册表（`electron/infrastructure/migrations/steps.ts`）：v1 script 步骤对应的全量建表
+   SQL（`script/v1/upgrade-table.sql`）中删除从「新建服务商表（AI 模块）」到文件末尾的建表段——
+   只影响新数据库；老库里多出的表不读写、不影响运行。同时移除注册表中 AI 相关的后续步骤，
+   并把 `electron/Constants.ts` 的版本常量对应下调（**仅开发态可这么做**——打包态永不重置、
+   不动用户数据；快照 sha256 指纹守卫会识别「同版本但快照已变」）。
 9. 删除 `tests/ai/`（22 个测试文件全部属于 AI 模块，`scripts/` 下的脚手架测试不受影响）。
 10. `package.json`：删除 dependencies 中的 `@modelcontextprotocol/sdk`（P2 MCP SDK，唯一新增
     运行时依赖），重新 `npm install`。
@@ -191,7 +193,7 @@ AI 是可选模块，分四个子域：`provider/`（服务商与模型管理）
 3. `electron/Application.ts`：AI 接线块只保留 `ProviderRepository`/`ModelRepository` 两行
    （P2 的 `McpManager`/`McpRepository` 块与 `startupConnectAll()` 调用一并删除）。
 4. `src-react/routes/index.tsx`：删除 `ai`（ChatView）、`ai/assistants`、`ai/mcp` 三条路由；
-   `src-react/components/layout/Sidebar.tsx` 的 AI 项改指 `/module/ai/providers`。
+   `src-react/components/layout/GlobalSidebar.tsx` 的 AI 项改指 `/module/ai/providers`。
 5. i18n：移除 `chat` namespace（`chat.json` 与 `index.ts` 注册）；`ai.json` 的 `assistant.*`
    与 `mcp.*` 键随之不再使用，可一并删除。
 6. 同步删除 `tests/ai/` 下的 `chat.service`、`blocks`、`param-merge`、`history-truncate`、

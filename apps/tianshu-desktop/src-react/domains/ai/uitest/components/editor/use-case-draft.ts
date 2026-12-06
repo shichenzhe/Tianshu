@@ -3,6 +3,9 @@
  * 800ms 落 localStorage（key uitest-case-draft-<id>，draft 空态/干净态
  * 不落盘）；persisted=盘上有未恢复草稿（详情页提示条消费）；路由离开
  * 拦截不在本 hook（CaseDetailView useBlocker 消费 dirty）。
+ * update 兼收函数补丁（录制回路 fix #2，照 React setState 函数式语义）：
+ * 补丁基于最新 draft 计算——背靠背事件（recordStep 连发）在渲染回流
+ * 前先后到达时，对象补丁会以陈旧 base 整组覆盖丢前发。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
@@ -37,9 +40,20 @@ export function useCaseDraft(caseId: number, saved: CaseEditDraft | null) {
 
   const dirty = draft !== null && saved !== null && !deepEqual(draft, saved);
 
-  const update = useCallback((patch: Partial<CaseEditDraft>) => {
-    setDraft((prev) => (prev === null ? prev : { ...prev, ...patch }));
-  }, []);
+  const update = useCallback(
+    (
+      patch:
+        | Partial<CaseEditDraft>
+        | ((prev: CaseEditDraft) => Partial<CaseEditDraft>),
+    ) => {
+      setDraft((prev) =>
+        prev === null
+          ? prev
+          : { ...prev, ...(typeof patch === "function" ? patch(prev) : patch) },
+      );
+    },
+    [],
+  );
 
   // 防抖落盘（dirty 才写；干净态清残留）
   useEffect(() => {

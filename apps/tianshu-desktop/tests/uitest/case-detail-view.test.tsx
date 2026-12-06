@@ -329,7 +329,9 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue(CREDENTIALS);
   vi.mocked(UitestApi.recordStart).mockReset();
-  vi.mocked(UitestApi.recordStop).mockReset();
+  // recordStop 返回 Promise（stopOwnedRecording 链 .catch——裸 undefined
+  // 会同步抛中断点击处理）
+  vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(undefined);
   vi.mocked(UitestApi.pickStart).mockReset();
   vi.mocked(UitestApi.pickCancel).mockReset();
 });
@@ -801,6 +803,16 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     await screen.findByTestId("steps-editor");
   }
 
+  /** 进编辑态并点「录制」——本视图持有会话所有权（#4 事件消费守卫的
+   *  正向路径：三录制事件仅所有权方消费） */
+  async function startRecording(rowOverride?: Partial<UitestCaseRow>) {
+    await enterEdit(rowOverride);
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+  }
+
   it("录制启动参数：绝对 baseUrl + 绑定凭据 → recordStart({startUrl, credentialId})", async () => {
     await enterEdit({ credentialId: 9 });
     fireEvent.click(screen.getByRole("button", { name: "录制" }));
@@ -837,7 +849,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("recordStatus 三态：started → 「停止录制」；stopped → 复位「录制」", async () => {
-    await enterEdit();
+    await startRecording();
     act(() => emit("uitest:recordStatus", { status: "started" }));
     expect(
       await screen.findByRole("button", { name: "停止录制" }),
@@ -847,7 +859,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("recordStatus failed → toast 录制已中止（含原因）+ 按钮态复位", async () => {
-    await enterEdit();
+    await startRecording();
     act(() => emit("uitest:recordStatus", { status: "started" }));
     await screen.findByRole("button", { name: "停止录制" });
     act(() =>
@@ -862,7 +874,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("录制中点「停止录制」→ recordStop IPC", async () => {
-    await enterEdit();
+    await startRecording();
     act(() => emit("uitest:recordStatus", { status: "started" }));
     fireEvent.click(await screen.findByRole("button", { name: "停止录制" }));
     await waitFor(() =>
@@ -871,7 +883,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("recordStep 事件 → 步骤插入选中卡之后（selected 场景，R20）", async () => {
-    await enterEdit({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
     fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
     act(() =>
       emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
@@ -886,7 +898,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("recordStep 事件 → 无选中卡追加尾部（尾场景，R20）", async () => {
-    await enterEdit({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
     act(() =>
       emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
     );
@@ -898,7 +910,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("JSON 模式下 recordStep → draft.steps 更新 + jsonText 同步（不自动切模式，R22）", async () => {
-    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
     act(() =>
       emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
@@ -984,7 +996,7 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 
   it("pickResult 断言三分支 → 渲染层组装 expect 步草案 append（尾部）", async () => {
-    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
     act(() =>
       emit("uitest:pickResult", {
         result: { kind: "assertVisible", chain: PICK_CHAIN },
@@ -1025,6 +1037,99 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
       expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
     );
     expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
+  });
+
+  it("选中卡下连发 recordStep：锚点随插推进，依次落 selected+1 链不逆序（fix #1）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    act(() => {
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s1" } });
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s2" } });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const cards = screen.getAllByTestId("step-card");
+    expect(cards[0].textContent).toContain("/a");
+    expect(cards[1].textContent).toContain("/s1");
+    expect(cards[2].textContent).toContain("/s2");
+    expect(cards[3].textContent).toContain("/b");
+    // 视觉选中随最后插入步推进（照编辑器 addStep 的 applySelected 模式
+    // ——拾取目标 ref 与展开卡不脱节）
+    const forms = screen.getAllByTestId("step-form-goto");
+    expect(forms).toHaveLength(1);
+    expect(cards[2].contains(forms[0])).toBe(true);
+  });
+
+  it("背靠背 recordStep 同步双发：两步都在（fix #2 函数式更新丢步回归）", async () => {
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
+    act(() => {
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s1" } });
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/s2" } });
+    });
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    const texts = screen
+      .getAllByTestId("step-card")
+      .map((card) => card.textContent);
+    expect(texts[2]).toContain("/s1");
+    expect(texts[3]).toContain("/s2");
+  });
+
+  it("录制中取消编辑 → 自动 recordStop（fix #3：退出编辑即放弃本条落点）", async () => {
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    await screen.findByRole("button", { name: "停止录制" });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+    // 退出编辑态（StepsEditor 卸载、停止面随编辑器消失）
+    await waitFor(() =>
+      expect(screen.queryByTestId("steps-editor")).toBeNull(),
+    );
+  });
+
+  it("录制中保存成功 → 自动 recordStop（fix #3）", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(CASE_ROW);
+    await startRecording();
+    act(() => emit("uitest:recordStatus", { status: "started" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStop)).toHaveBeenCalledTimes(1),
+    );
+  });
+
+  it("他视图启动的录制事件不被本视图消费（fix #4 所有权守卫）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([GOTO_A]) });
+    // 未持有会话所有权：started/recordStep/pickResult 全部忽略
+    act(() => {
+      emit("uitest:recordStatus", { status: "started" });
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/foreign" } });
+      emit("uitest:pickResult", {
+        result: { kind: "assertVisible", chain: PICK_CHAIN },
+      });
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByRole("button", { name: "停止录制" })).toBeNull();
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    // 本视图启动后恢复消费
+    fireEvent.click(screen.getByRole("button", { name: "录制" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledTimes(1),
+    );
+    act(() =>
+      emit("uitest:recordStep", { step: { kind: "goto", url: "/own" } }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
   });
 
   it("卸载 off：三录制事件监听器移除", async () => {

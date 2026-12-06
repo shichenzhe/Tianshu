@@ -111,6 +111,10 @@ export interface StepsEditorProps {
   onSelectedChange?: (index: number | null) => void;
   /** 定位链行「选取元素」上提（hintIndex；经展开卡 StepForm 透传） */
   onPick?: PickHintHandler;
+  /** 外部插入锚点推进（fix #1：录制 recordStep 插入后父层 selectedRef
+   *  推进到新卡——视觉选中同步跟随 applySelected 同路回报，保持拾取
+   *  目标与展开卡一致；nonce 区分同 index 的先后两次推进） */
+  externalSelect?: { index: number; nonce: number } | null;
 }
 
 export default function StepsEditor({
@@ -121,6 +125,7 @@ export default function StepsEditor({
   onPickAssert,
   onSelectedChange,
   onPick,
+  externalSelect,
 }: StepsEditorProps) {
   const { t } = useTranslation(["uitest"]);
   const [history, setHistory] = useState(() => createHistory(steps));
@@ -173,6 +178,15 @@ export default function StepsEditor({
     },
     [onSelectedChange],
   );
+
+  // 外部锚点推进（fix #1）：录制插入后父层推进 selectedRef——视觉选中
+  // 同步跟随，否则拾取目标 ref 与展开卡脱节（用户在展开卡点「选取」会
+  // 回填到错位步骤）。deps 无 applySelected：onSelectedChange 为父层内联
+  // 箭头逐渲染新引用，且重放幂等（同值 setSelected React 自即敛）
+  useEffect(() => {
+    if (externalSelect === null || externalSelect === undefined) return;
+    applySelected(externalSelect.index);
+  }, [externalSelect]);
 
   const commit = useCallback(
     (next: UitestStep[]) => {

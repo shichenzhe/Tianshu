@@ -69,6 +69,30 @@ describe("useCaseDraft 草稿（spec R6）", () => {
     expect(result.current.dirty).toBe(false);
   });
 
+  it("update 函数式重载（fix #2）：补丁基于最新 draft 计算，连发不以后发覆盖先发；对象补丁兼容面不变", () => {
+    const { result } = renderHook(() => useCaseDraft(5, SAVED));
+    act(() => result.current.beginEdit());
+    // 两次同步 update 都读 prev（函数式 setState 语义）——录制背靠背
+    // recordStep 的丢步面：对象补丁以陈旧 base 整组覆盖会丢第一次
+    act(() => {
+      result.current.update((prev) => ({
+        steps: [...prev.steps, { kind: "goto", url: "/s1" }],
+      }));
+      result.current.update((prev) => ({
+        steps: [...prev.steps, { kind: "goto", url: "/s2" }],
+      }));
+    });
+    expect(result.current.draft?.steps).toEqual([
+      { kind: "goto", url: "/login" },
+      { kind: "goto", url: "/s1" },
+      { kind: "goto", url: "/s2" },
+    ]);
+    // 对象补丁照旧（浅合并，不动其余键）
+    act(() => result.current.update({ name: "改名" }));
+    expect(result.current.draft?.name).toBe("改名");
+    expect(result.current.draft?.steps).toHaveLength(3);
+  });
+
   it("cancelEdit 丢弃；clearPersisted 清残留", () => {
     const { result } = renderHook(() => useCaseDraft(5, SAVED));
     act(() => result.current.beginEdit());

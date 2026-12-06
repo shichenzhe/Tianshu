@@ -119,6 +119,36 @@ function locatorsSummary(locators: LocatorChain): string {
   return locators.map(hintSummary).join(" >> ");
 }
 
+/** expect 参数摘要（spec R7）：matcher 对应的期望值进摘要——text 带引号
+ * （文本语义），其余 k=v；text 超 40 字符截断；无参数 matcher（visible/
+ * screenshot 无必须键）不输出；screenshot 的 maxDiffRatio 特例透出 */
+function expectArgSummary(
+  matcher: Extract<UitestStep, { kind: "expect" }>["matcher"],
+  args: Record<string, string | number>,
+): string {
+  if (matcher === "screenshot") {
+    return args.maxDiffRatio !== undefined
+      ? `maxDiffRatio=${args.maxDiffRatio}`
+      : "";
+  }
+  const key =
+    matcher === "text"
+      ? "text"
+      : matcher === "url"
+        ? "contains"
+        : matcher === "value"
+          ? "value"
+          : matcher === "count"
+            ? "expected"
+            : null;
+  if (key === null || args[key] === undefined) return "";
+  if (matcher === "text") {
+    const text = String(args[key]);
+    return `"${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
+  }
+  return `${key}=${args[key]}`;
+}
+
 function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
   const value = step.value !== undefined ? ` "${step.value}"` : "";
   return `${step.action} ${locatorsSummary(step.locators)}${value}`;
@@ -139,10 +169,16 @@ export function stepSummaryText(step: UitestStep): string {
       return step.url;
     case "act":
       return actSummary(step);
-    case "expect":
-      return [step.matcher, step.locators ? locatorsSummary(step.locators) : ""]
+    case "expect": {
+      const argText = expectArgSummary(step.matcher, step.args);
+      return [
+        step.matcher,
+        step.locators ? locatorsSummary(step.locators) : "",
+        argText,
+      ]
         .filter(Boolean)
         .join(" ");
+    }
     case "extract":
       return `${step.name} · ${step.schemaHint}`;
     case "wait":

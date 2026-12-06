@@ -86,6 +86,20 @@
 | `caps.graph` | 被复用为"对方是否无头端"的探测器（仅无头端上报 graph 能力） |
 | chunk / delta / part | 同一族流式增量在三层的三种叫法（onTextDelta 回调 / `text-delta` chunk 类型 / `handleToolCallPart` 内部） |
 | 乐观锁 | graphs 域叫 `VERSION_CONFLICT`，中心用例库叫 409 `VersionConflictError`——同概念两名 |
+| host/主机 | **本地/远程主机的切换单位**（HostSwitcher 切换、`host-routing` 主机路由层、「主机页」词根）；≠ relay 租户，≠被控端本身——host 是控制端视角的「对端」抽象（本地 host=桌面自己） |
+
+## 九、核心概念速查（非易混，新人必识）
+
+| 概念 | 一句话 |
+|---|---|
+| workspace（工作空间） | 会话的绑定目录单元；skills/library 等资产按它落点；**概念不跨主机**（HD 批裁定）——桌面本地与被控端各持 |
+| option 表 | 全局配置 KV 表；桌面与被控端各持一份；`db.v1SnapshotHash`、team key degraded 标记等系统态也走它 |
+| blocks | 消息持久化块格式（现八型：text/thinking/usage/tool_call/image/skill_ref/file_ref/memberReport）；**单源**：类型在 `@tianshu/protocol`、解析/序列化在 core `blocks.ts`（三端各处 blocks.ts 均为薄壳 re-export）；新块型改这两处，mobile 侧记得深路径可导 |
+| TOFU | 首连主机指纹信任（Trust On First Use）；connections.confirmFingerprint 确认仪式 + confirmedAt 钉扎，重建 transport 强校验 |
+| 专家团/主理人 | assistant 表 expertType=team 的聚合专家（成员动态增删）；UI 双态编辑器（我的+市场） |
+| uitest 执行轨道 | Playwright 真浏览器用例域（录制/确定性重放/视觉基线/凭据 vault/中心用例库/server 执行）；四期五战线见 specs 索引 |
+| Supervisor | console 域的本地无头端启停器（dev 态 spawn 兄弟仓产物；打包态前置拒绝） |
+| artifact | 消息产出物（生成的代码/文档等）+ artifactFavorite 收藏；存数据根相对路径 |
 | 双份文件 | desktop 与 server 各一份的仓储（`automation.repo.ts` ↔ `automation.repository.ts` 等 57 对），由 `npm run check:drift` 守护；**改动任一侧前先跑它** |
 
 ---

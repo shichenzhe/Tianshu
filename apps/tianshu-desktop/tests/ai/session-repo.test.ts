@@ -20,6 +20,8 @@ const prismaStub = vi.hoisted(() => ({
     findFirst: vi.fn(async () => ({})),
     // getEffectiveModelId 三级解析（P1 双空兜底）用
     findUnique: vi.fn(),
+    // deleteWorkspace 事务末删空间行
+    delete: vi.fn(),
   },
   session: {
     findMany: vi.fn(),
@@ -30,6 +32,8 @@ const prismaStub = vi.hoisted(() => ({
     // P1 未读角标批：markSessionRead 单调条件写
     updateMany: vi.fn(),
     delete: vi.fn(),
+    // deleteWorkspace 事务内批量删会话（P2-3 第三处批清用例观察面）
+    deleteMany: vi.fn(),
     // face 全表扫描优化批：querySessions 非 keyword 路径 count 总条数
     count: vi.fn(),
   },
@@ -228,6 +232,34 @@ describe("SessionRepository v5 扩展", () => {
     expect(prismaStub.session.delete).toHaveBeenLastCalledWith({
       where: { id: 8 },
     });
+  });
+
+  it("deleteWorkspace 批清每会话 uitest context（P2-3 同款第三处）：每会话 closeSession 被调且回收失败不阻删除", async () => {
+    const closeSession = vi.fn(async () => {});
+    uitestIpcMock.uitestHost.mockReturnValue({ closeSession });
+    // deleteWorkspace 前置查会话清单（id+userId 两列）
+    prismaStub.session.findMany.mockResolvedValue([
+      makeRow({ id: 21, userId: UID }),
+      makeRow({ id: 22, userId: UID }),
+    ]);
+
+    await repo.deleteWorkspace(5, UID);
+
+    // 空间内两会话逐个回收，session id 与清单一致
+    expect(closeSession).toHaveBeenCalledTimes(2);
+    expect(closeSession).toHaveBeenNthCalledWith(1, 21);
+    expect(closeSession).toHaveBeenNthCalledWith(2, 22);
+    expect(prismaStub.session.deleteMany).toHaveBeenCalledWith({
+      where: { workspaceId: 5 },
+    });
+
+    // 回收 reject（浏览器收口崩溃）→ best-effort 吞错记 warn，删除主流程仍成功
+    const closeReject = vi.fn(async () => {
+      throw new Error("context close failed");
+    });
+    uitestIpcMock.uitestHost.mockReturnValue({ closeSession: closeReject });
+    await expect(repo.deleteWorkspace(5, UID)).resolves.toBeUndefined();
+    expect(closeReject).toHaveBeenCalledTimes(2);
   });
 
   it("createSession 带 planItemId：已有会话绑定该事项 → 直接复用不新建不报错", async () => {

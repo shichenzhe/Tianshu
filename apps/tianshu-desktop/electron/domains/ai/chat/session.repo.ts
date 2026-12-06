@@ -475,6 +475,15 @@ export class SessionRepository {
     for (const s of sessions) {
       await deleteChatThreadsBySession(s.id);
     }
+    // uitest 浏览器 context 随空间删除批清（P2-3 同款第三处收口）：
+    // 本空间全部会话逐个 best-effort 回收，吞错记 warn 不阻删除主流程
+    for (const s of sessions) {
+      await uitestHost()
+        .closeSession(s.id)
+        .catch((e: unknown) => {
+          Log.warn(`uitest context 回收失败 (session ${s.id})`, e);
+        });
+    }
     emitWorkspaceChanged();
   }
 

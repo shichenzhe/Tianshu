@@ -673,6 +673,121 @@ describe("清基线单点（三期 R25/R29）", () => {
   });
 });
 
+/** 编辑器第一批 repo 面（spec R8/R9）：updateCase 乐观锁条件更新
+ *  （expectedUpdatedAt——仅人工编辑写径携带，AI save_case 不传）与
+ *  credentialId 值校验（R9 防悬空引用；null=解绑不校验）。mock 层不走
+ *  where 过滤：乐观锁「未命中」以 Once 队列返 null 表达（P-2 裁定
+ *  口径），复查存在性第二次 findFirst 表达「行仍存在」。 */
+describe("updateCase 扩展（编辑器第一批 R8/R9）", () => {
+  const SAVED_AT = "2026-12-06T00:00:00.000Z";
+
+  it("expectedUpdatedAt 提供：归属查询附 updatedAt 等值条件（条件更新），命中后正常落库", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ updatedAt: new Date(SAVED_AT) }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await UitestRepo.updateCase(
+      1,
+      UID,
+      { name: "改名" },
+      { expectedUpdatedAt: SAVED_AT },
+    );
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: UID, updatedAt: new Date(SAVED_AT) },
+      select: { id: true, stepsJson: true, centralId: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { name: "改名" },
+    });
+  });
+
+  it("乐观锁未命中行仍存在 → UITEST_CASE_STALE；未带锁写径 where 恰两键（AI save_case 零 diff）", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({ id: 1 });
+    await expect(
+      UitestRepo.updateCase(
+        1,
+        UID,
+        { name: "x" },
+        { expectedUpdatedAt: SAVED_AT },
+      ),
+    ).rejects.toThrow("UITEST_CASE_STALE");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+
+    // 未带锁（AI save_case / 既有写径）：where 无 updatedAt 键，行为零 diff
+    prismaStub.testCase.findFirst.mockReset();
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ stepsJson: "[]" }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await UitestRepo.updateCase(1, UID, { name: "y" });
+    expect(prismaStub.testCase.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 1, userId: UID },
+      select: { id: true, stepsJson: true, centralId: true },
+    });
+  });
+
+  it("乐观锁未命中行亦不存在 → not found（同口径不泄露存在性）", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null);
+    await expect(
+      UitestRepo.updateCase(
+        2,
+        UID,
+        { name: "x" },
+        { expectedUpdatedAt: SAVED_AT },
+      ),
+    ).rejects.toThrow("uitest case 2 not found");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("credentialId 指向非本人/不存在凭据 → 拒绝且不落库、不清基线（值校验先于清基线）", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ stepsJson: "[]" }),
+      );
+      prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+      await expect(
+        UitestRepo.updateCase(1, UID, {
+          stepsJson: '[{"kind":"goto","url":"/v2"}]',
+          credentialId: 42,
+        }),
+      ).rejects.toThrow("凭据不存在或无权访问");
+      expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+      // 值校验先于清基线：patch 携带变更的 stepsJson 仍不清目录
+      expect(existsSync(dir)).toBe(true);
+    });
+  });
+
+  it("credentialId null=解绑：跳过值校验直接透传（不查凭据）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ credentialId: 9 }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await UitestRepo.updateCase(1, UID, { credentialId: null });
+    expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { credentialId: null },
+    });
+  });
+
+  it("credentialId 校验在 centralId 只读拦截之后：已发布行带 credentialId → 先拒只读", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ centralId: "ct-9" }),
+    );
+    await expect(
+      UitestRepo.updateCase(1, UID, { credentialId: 9 }),
+    ).rejects.toThrow("已发布用例请在团队区编辑");
+    expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+});
+
 describe("凭据 vault CRUD（三期 §4.1，均带 userId 隔离）", () => {
   it("createCredential：sealedBlob 落库只回 id", async () => {
     prismaStub.credentialRecord.create.mockResolvedValue({ id: 5 });

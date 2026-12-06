@@ -1474,3 +1474,117 @@ describe("uitest:exportSpec 入参大小上限（T8 minor，file:saveDataUrl 10M
     expect(dialogMock.showSaveDialog).toHaveBeenCalledTimes(1);
   });
 });
+
+/** 编辑器第一批 IPC 面（spec R8/R9/R10）：caseUpdate 扩 credentialId
+ *  （R9——值校验防悬空，null=解绑）与 expectedUpdatedAt（R8 本地乐观锁，
+ *  仅人工编辑写径携带）；caseCreate stepsJson 可选缺省 "[]"（R10 空壳
+ *  用例）。乐观锁未命中 mock 序列经 P-2 裁定：真实现 where 含 updatedAt
+ *  等值条件不匹配时返 null（mock 层不走 where 过滤）→ 实现进入存在性
+ *  复查分支 → 第二次 findFirst 命中 → stale。 */
+describe("caseUpdate 扩展（编辑器第一批 spec R8/R9）", () => {
+  beforeEach(() => {
+    prismaStub.testCase.findFirst.mockReset();
+    prismaStub.testCase.update.mockReset();
+    prismaStub.credentialRecord.findFirst.mockReset();
+  });
+
+  it("credentialId patch：透传 repo（null=解绑）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.credentialRecord.findFirst.mockResolvedValue({
+      name: "x",
+      sealedBlob: "enc:v1:S",
+    });
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ credentialId: 9 }),
+    );
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, { credentialId: 9 });
+
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 5 },
+        data: expect.objectContaining({ credentialId: 9 }),
+      }),
+    );
+  });
+
+  it("credentialId 指向不存在/他人凭据 → 拒绝且不落库", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, { credentialId: 42 }),
+    ).rejects.toThrow("凭据不存在或无权访问");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("credentialId 非整数非 null → IPC 层防御拒绝（未知值不透传 repo）", async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, { credentialId: "9" }),
+    ).rejects.toThrow("credentialId 必须为整数或 null");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("expectedUpdatedAt 命中 → 正常更新；未命中 → UITEST_CASE_STALE 前缀拒绝", async () => {
+    const savedAt = new Date("2026-12-06T00:00:00.000Z");
+    prismaStub.credentialRecord.findFirst.mockResolvedValue(null);
+    // 命中：findFirst（updateCase 乐观锁查询）匹配到行
+    prismaStub.testCase.findFirst.mockResolvedValueOnce({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+      updatedAt: savedAt,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await handler("uitest:caseUpdate")(undefined, UID, 5, {
+      name: "新名",
+      expectedUpdatedAt: savedAt.toISOString(),
+    });
+    expect(prismaStub.testCase.update).toHaveBeenCalled();
+
+    // 未命中（P-2 裁定 mock 序列）：乐观锁查询 where 含 updatedAt 等值
+    // 条件，真实现不匹配返 null → 实现复查存在性（第二次 findFirst）命中
+    // → stale
+    prismaStub.testCase.findFirst.mockResolvedValueOnce(null);
+    prismaStub.testCase.findFirst.mockResolvedValueOnce({ id: 5 });
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        name: "又改",
+        expectedUpdatedAt: savedAt.toISOString(),
+      }),
+    ).rejects.toThrow("UITEST_CASE_STALE");
+  });
+
+  it("expectedUpdatedAt 非字符串 → IPC 层防御拒绝（不触 repo）", async () => {
+    await expect(
+      handler("uitest:caseUpdate")(undefined, UID, 5, {
+        name: "x",
+        expectedUpdatedAt: 123,
+      }),
+    ).rejects.toThrow("expectedUpdatedAt 必须为 ISO 字符串");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('caseCreate stepsJson 缺省 → 落库 "[]"（空壳用例 R10）', async () => {
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
+    await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 1,
+      name: "空壳",
+    });
+    expect(prismaStub.testCase.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ stepsJson: "[]" }),
+      }),
+    );
+  });
+});

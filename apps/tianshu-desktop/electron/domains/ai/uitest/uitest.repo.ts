@@ -102,8 +102,14 @@ export default class UitestRepo {
    *  库——save_case（uitest-tools）与 uitest:caseUpdate（uitest-ipc）两
    *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
    *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获）。
-   *  credentialId（三期）：save_case 更新模式新铸凭据后回写引用（IPC
-   *  caseUpdate 白名单不含此键——凭据引用只经 vault 写侧变更）。
+   *  credentialId（三期→编辑器一批 R9）：save_case 更新模式新铸凭据后回
+   *  写引用；编辑器第一批起 IPC caseUpdate 白名单含此键（详情页凭据下
+   *  拉绑定/解绑），R9 值校验防悬空——须为本人 credentialRecord 行，
+   *  null=解绑不校验；凭据引用变更只经本面 + save_case。
+   *  expectedUpdatedAt（R8 乐观锁，编辑器一批）：仅人工编辑写径携带
+   *  （AI save_case 不传——最后写入胜）；提供时归属查询附 updatedAt 等
+   *  值条件，未命中先无锁复查存在性——存在抛 UITEST_CASE_STALE、不存
+   *  在仍报 not found（同口径不泄露存在性）。
    *  storageStateRelPath（终审 I1）：仅 save_case 新铸凭据时落 null 清
    *  legacy 残留（清空=迁移完成，R85 拒发引导可达；patch 类型只放行
    *  null——写侧不可能经此径写入非空 relPath；IPC caseUpdate 白名单
@@ -118,19 +124,45 @@ export default class UitestRepo {
       stepsJson?: string;
       tagsJson?: string;
       enabled?: boolean;
-      credentialId?: number;
+      credentialId?: number | null;
       storageStateRelPath?: null;
     },
+    opts: { expectedUpdatedAt?: string } = {},
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({
-      where: { id, userId },
+      where: {
+        id,
+        userId,
+        ...(opts.expectedUpdatedAt !== undefined
+          ? { updatedAt: new Date(opts.expectedUpdatedAt) }
+          : {}),
+      },
       select: { id: true, stepsJson: true, centralId: true },
     });
     if (!owned) {
+      // 乐观锁未命中与不存在区分：先无锁复查存在性（同口径不泄露）
+      if (opts.expectedUpdatedAt !== undefined) {
+        const exists = await prisma.testCase.findFirst({
+          where: { id, userId },
+          select: { id: true },
+        });
+        if (exists) {
+          throw new Error(
+            "UITEST_CASE_STALE: 用例已被其他窗口或 AI 更新，请刷新后重试",
+          );
+        }
+      }
       throw new Error(`uitest case ${id} not found`);
     }
     if (owned.centralId) {
       throw new Error("已发布用例请在团队区编辑");
+    }
+    if (patch.credentialId !== undefined && patch.credentialId !== null) {
+      const cred = await prisma.credentialRecord.findFirst({
+        where: { id: patch.credentialId, userId },
+        select: { id: true },
+      });
+      if (!cred) throw new Error("凭据不存在或无权访问");
     }
     if (patch.stepsJson !== undefined && owned.stepsJson !== patch.stepsJson) {
       await UitestRepo.clearBaselines(id);

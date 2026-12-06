@@ -56,17 +56,21 @@ export interface UitestCaseRow {
   lastRunAt: string | null;
 }
 
-/** 用例创建参数（主进程 caseCreate 校验：name 非空 + stepsJson 字符串） */
+/** 用例创建参数（主进程 caseCreate 校验：name 非空；stepsJson 可选缺省
+ *  "[]"——空壳用例合法，编辑器一批 R10 建后进编辑器补步骤） */
 export interface UitestCaseCreateParams {
   workspaceId: number;
   name: string;
   description?: string;
   baseUrl?: string;
-  stepsJson: string;
+  stepsJson?: string;
   tagsJson?: string;
 }
 
-/** 用例 patch（未给出的键主进程不更新） */
+/** 用例 patch（未给出的键主进程不更新）；credentialId（编辑器一批 R9
+ *  凭据绑定/解绑——null=解绑，主进程值校验防悬空）；expectedUpdatedAt
+ *  （R8 本地乐观锁——携带时主进程条件更新，冲突转抛
+ *  CaseStaleConflictError；仅人工编辑写径使用） */
 export interface UitestCasePatch {
   name?: string;
   description?: string;
@@ -74,6 +78,17 @@ export interface UitestCasePatch {
   stepsJson?: string;
   tagsJson?: string;
   enabled?: boolean;
+  credentialId?: number | null;
+  expectedUpdatedAt?: string;
+}
+
+/** 本地乐观锁冲突（编辑器第一批 R8）：caseUpdate 携带 expectedUpdatedAt
+ *  未命中（行已被其他窗口/AI 改写）——UI 据此提示刷新，不自动合并 */
+export class CaseStaleConflictError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CaseStaleConflictError";
+  }
 }
 
 /** 运行行（testRun 表全列；自增 id 即时间序） */
@@ -241,7 +256,20 @@ export class UitestApi {
     id: number,
     patch: UitestCasePatch,
   ): Promise<UitestCaseRow> {
-    return toCaseRow(await invoke<CaseWireRow>("uitest:caseUpdate", id, patch));
+    try {
+      return toCaseRow(
+        await invoke<CaseWireRow>("uitest:caseUpdate", id, patch),
+      );
+    } catch (e) {
+      // R8 乐观锁冲突识别：仅 UITEST_CASE_STALE 前缀命中时剥前缀转抛，
+      // 其余错误原样上抛
+      if (e instanceof Error && e.message.startsWith("UITEST_CASE_STALE")) {
+        throw new CaseStaleConflictError(
+          e.message.slice("UITEST_CASE_STALE: ".length),
+        );
+      }
+      throw e;
+    }
   }
 
   /** 删用例（应用层级联清运行与步骤结果）；返回 1 已删 / 0 不存在或非本人 */

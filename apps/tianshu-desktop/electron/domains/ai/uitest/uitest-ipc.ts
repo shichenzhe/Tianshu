@@ -607,16 +607,22 @@ export function registerUitestIpc(
       if (typeof input?.name !== "string" || input.name.length === 0) {
         throw new Error("name 必须为非空字符串");
       }
-      if (typeof input?.stepsJson !== "string") {
+      if (
+        input?.stepsJson !== undefined &&
+        typeof input.stepsJson !== "string"
+      ) {
         throw new Error("stepsJson 必须为字符串");
       }
+      // R10 空壳用例：stepsJson 可选，缺省 "[]"（建后进编辑器补步骤）
+      const stepsJson =
+        typeof input?.stepsJson === "string" ? input.stepsJson : "[]";
       return UitestRepo.createCase({
         userId,
         workspaceId: requireIntId(input.workspaceId, "workspaceId"),
         name: input.name,
         description: optionalString(input.description, "description"),
         baseUrl: optionalString(input.baseUrl, "baseUrl"),
-        stepsJson: input.stepsJson,
+        stepsJson,
         tagsJson: optionalString(input.tagsJson, "tagsJson"),
       });
     },
@@ -635,6 +641,8 @@ export function registerUitestIpc(
         stepsJson?: unknown;
         tagsJson?: unknown;
         enabled?: unknown;
+        credentialId?: unknown;
+        expectedUpdatedAt?: unknown;
       },
     ) => {
       const caseId = requireIntId(id, "caseId");
@@ -645,6 +653,7 @@ export function registerUitestIpc(
         stepsJson?: string;
         tagsJson?: string;
         enabled?: boolean;
+        credentialId?: number | null;
       } = {};
       for (const key of [
         "name",
@@ -665,7 +674,32 @@ export function registerUitestIpc(
         }
         clean.enabled = patch.enabled;
       }
-      return UitestRepo.updateCase(caseId, userId, clean);
+      // 编辑器一批 R9：credentialId 绑定/解绑（null=解绑）——repo 侧值
+      // 校验防悬空（本人 credentialRecord 行存在）
+      if (patch?.credentialId !== undefined) {
+        if (
+          patch.credentialId !== null &&
+          !Number.isInteger(patch.credentialId)
+        ) {
+          throw new Error("credentialId 必须为整数或 null");
+        }
+        clean.credentialId = patch.credentialId as number | null;
+      }
+      // 编辑器一批 R8：本地乐观锁——仅人工编辑写径携带（AI save_case
+      // 直调 repo 不经此，最后写入胜）
+      const expectedUpdatedAt =
+        typeof patch?.expectedUpdatedAt === "string"
+          ? patch.expectedUpdatedAt
+          : undefined;
+      if (
+        patch?.expectedUpdatedAt !== undefined &&
+        expectedUpdatedAt === undefined
+      ) {
+        throw new Error("expectedUpdatedAt 必须为 ISO 字符串");
+      }
+      return UitestRepo.updateCase(caseId, userId, clean, {
+        ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
+      });
     },
   );
 

@@ -43,5 +43,8 @@ export class Constants {
   // 启动幂等补建同款 DDL 双轨）
   // AR-T2 S2（2026-12-05）：迁移注册表 v1..v17（v8+ 为原 ensure* 收编）；
   // 存量库 db_version=7 升级路径由 runner 从 v8 幂等补跑
-  static readonly DATABASE_VERSION: number = 17;
+  // v18 = uitest P2 清账批 P2-2（2026-12-06：testCase 中心缓存并发防重
+  // 唯一索引 (userId, workspaceId, centralId)，建前清重——代码步骤
+  // steps.ensureTestCaseCentralUniqueIndex，非 script/vN 目录）
+  static readonly DATABASE_VERSION: number = 18;
 }

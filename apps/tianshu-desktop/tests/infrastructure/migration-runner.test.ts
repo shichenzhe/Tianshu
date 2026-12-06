@@ -140,7 +140,7 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
-  it("存量库升级路径（AR-T2 S2 核心）：先跑 v1..v7 模拟 db_version=7 存量库 → v8..v17 幂等补跑无伤到达", async () => {
+  it("存量库升级路径（AR-T2 S2 核心）：先跑 v1..v7 模拟 db_version=7 存量库 → v8+ 幂等补跑无伤到达", async () => {
     await openFreshDb("app-3");
     await runMigrations(7, RUNNABLE);
     expect(currentVersion()).toBe(7);
@@ -154,6 +154,51 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
       .all()
       .map((r) => (r as { name: string }).name);
     expect(cols).toContain("oauthToken");
+  });
+
+  it("v18 testCase 中心缓存唯一索引（P2-2）：存量竞态双行升级清重保新 + 同键重复插入炸 + NULL centralId 多行合法（SQLite 唯一索引 NULL 语义）", async () => {
+    await openFreshDb("app-v18");
+    // v17 库 + 竞态存量：同 (userId, workspaceId, centralId) 双行（陈旧/新）
+    // + 跨 workspace 副本（评审 I2 合法形态，不得被清）+ 私有行 NULL
+    await runMigrations(17, RUNNABLE);
+    const insert = realDb.current.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt, centralId) VALUES (?, ?, ?, '[]', ?, ?)",
+    );
+    insert.run(3, 7, "stale", "2026-12-01 00:00:00", "ct-9");
+    insert.run(3, 7, "fresh", "2026-12-05 00:00:00", "ct-9");
+    insert.run(3, 8, "cross-ws", "2026-12-02 00:00:00", "ct-9");
+    insert.run(3, 7, "private-1", "2026-12-01 00:00:00", null);
+    insert.run(3, 7, "private-2", "2026-12-01 00:00:00", null);
+    // 升级到 v18：清重（保 updatedAt 最新）→ 唯一索引落库
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(17).map((m) => m.id));
+    const survivors = realDb.current
+      .prepare(
+        "SELECT name FROM testCase WHERE centralId = 'ct-9' ORDER BY workspaceId",
+      )
+      .all()
+      .map((r) => (r as { name: string }).name);
+    // 陈旧行被清、新行与跨 workspace 副本保留；私有行不动
+    expect(survivors).toEqual(["fresh", "cross-ws"]);
+    expect(
+      realDb.current
+        .prepare("SELECT COUNT(*) AS n FROM testCase WHERE centralId IS NULL")
+        .get(),
+    ).toEqual({ n: 2 });
+    const indexes = (
+      realDb.current.prepare("PRAGMA index_list(testCase)").all() as Array<{
+        name: string;
+      }>
+    ).map((i) => i.name);
+    expect(indexes).toContain("testCase_userId_workspaceId_centralId_key");
+    // 同键重复插入炸（upsertCentralCache 的 P2002 防线地基）
+    expect(() =>
+      insert.run(3, 7, "dup", "2026-12-06 00:00:00", "ct-9"),
+    ).toThrow();
+    // NULL centralId 不参与唯一冲突：私有行多行合法
+    expect(() =>
+      insert.run(3, 7, "private-3", "2026-12-06 00:00:00", null),
+    ).not.toThrow();
   });
 
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {

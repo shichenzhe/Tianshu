@@ -627,6 +627,7 @@ model testCase {
   lastRunAt           DateTime?
 
   @@index([userId, workspaceId])
+  @@unique([userId, workspaceId, centralId]) // P2-2 并发防重（v18 唯一索引）：同键并发拉取双 create 竞态防线——SQLite 唯一索引 NULL 多行合法，私有行 centralId=null 不受影响；含 workspaceId（评审 I2：同 userId 跨 workspace 各持副本合法）
 }
 
 model testRun {

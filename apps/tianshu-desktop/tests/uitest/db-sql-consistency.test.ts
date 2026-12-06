@@ -65,6 +65,12 @@ const v7SqlText = readFileSync(
   ),
   "utf8",
 );
+// v18 起带版本代码步骤（migrations/steps.ts）的 SQL 也入对照——索引不在
+// script/vN 文件面，读 steps.ts 源文本断言（P2-2 v18 唯一索引）
+const stepsText = readFileSync(
+  path.resolve(__dirname, "../../electron/infrastructure/migrations/steps.ts"),
+  "utf8",
+);
 
 /** prisma 标量类型 → v2 SQL 列类型（v2 文件实际方言；v7 ratio Float → REAL） */
 const SQL_TYPE_BY_PRISMA: Record<string, string> = {
@@ -128,6 +134,17 @@ function schemaIndexColumns(model: string): string[][] {
   const out: string[][] = [];
   for (const rawLine of modelBlock(model).split("\n")) {
     const m = rawLine.trim().match(/^@@index\(\[(\w+(?:,\s*\w+)*)\]\)$/);
+    if (m) out.push(m[1].split(",").map((col) => col.trim()));
+  }
+  return out;
+}
+
+/** schema 模型 @@unique 的列组列表（行内 // 注释先剥——testCase P2-2 行带） */
+function schemaUniqueColumns(model: string): string[][] {
+  const out: string[][] = [];
+  for (const rawLine of modelBlock(model).split("\n")) {
+    const line = rawLine.replace(/\/\/.*$/, "").trim();
+    const m = line.match(/^@@unique\(\[(\w+(?:,\s*\w+)*)\]\)$/);
     if (m) out.push(m[1].split(",").map((col) => col.trim()));
   }
   return out;
@@ -385,5 +402,28 @@ describe("prisma schema ↔ v7 upgrade-table.sql llmCalibration 建表（校准�
         "CREATE UNIQUE INDEX IF NOT EXISTS llmCalibration_familyKey_key ON llmCalibration (familyKey)",
       ),
     ).toBe(true);
+  });
+});
+
+describe("prisma schema ↔ v18 代码步骤 testCase 中心缓存并发防重唯一索引（uitest P2 清账批 P2-2）", () => {
+  it("@@unique([userId, workspaceId, centralId]) ↔ steps.ts ensureTestCaseCentralUniqueIndex 的 CREATE UNIQUE INDEX（prisma 默认名 <table>_<列>_key；三列含 workspaceId——评审 I1 查径三键 + I2 跨 workspace 副本合法）", () => {
+    expect(schemaUniqueColumns("testCase")).toEqual([
+      ["userId", "workspaceId", "centralId"],
+    ]);
+    expect(
+      stepsText.includes(
+        "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key ON testCase (userId, workspaceId, centralId)",
+      ),
+      "steps.ts v18 缺唯一索引 DDL（与 schema @@unique 漂移）",
+    ).toBe(true);
+  });
+
+  it("建索引前清重先于索引（ensureRunSessionColumns 先例——存量竞态双行会让 CREATE UNIQUE INDEX 直接炸）", () => {
+    const deletePos = stepsText.indexOf("DELETE FROM testCase");
+    const indexPos = stepsText.indexOf(
+      "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key",
+    );
+    expect(deletePos).toBeGreaterThan(-1);
+    expect(indexPos).toBeGreaterThan(deletePos);
   });
 });

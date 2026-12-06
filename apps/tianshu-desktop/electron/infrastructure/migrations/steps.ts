@@ -1,8 +1,9 @@
 // 迁移步骤（AR-T2 S2，spec 2026-12-05-audit-remediation §2）：原散点于
 // commons/prisma-client.ts 的 schema 类 ensure 函数原样迁入（doc 注释随行
 // 保留——历史沿革与裁定记录是这些幂等 SQL 的语义组成部分），由 registry
-// 编为 v8..v17 版本步骤。存量库 db_version=7 → 从 v8 起补跑（幂等 SQL 对
-// 已应用效果 no-op）；全新库 v1..v17 全量重放。运行时维护项（事件表 90 天
+// 编为 v8..v17 版本步骤（v18+ 为发布后新增的带版本 step）。存量库
+// db_version=7 → 从 v8 起补跑（幂等 SQL 对已应用效果 no-op）；全新库
+// v1..终版全量重放。运行时维护项（事件表 90 天
 // 裁剪）不属迁移，留在 prisma-client.ts 的 pruneExpiredEventStats。
 import prisma from "../../commons/prisma-client";
 import { backfillRunSessionOwners } from "../../domains/ai/automation/run-session-owner";
@@ -407,5 +408,49 @@ export async function ensureEventStatIndexes(): Promise<void> {
   );
   await prisma.$executeRawUnsafe(
     "CREATE INDEX IF NOT EXISTS automationStat_createdAt_idx ON automationStat (createdAt)",
+  );
+}
+
+/**
+ * testCase 中心缓存并发防重唯一索引（uitest P2 清账批 P2-2，v18）：三列
+ * (userId, workspaceId, centralId)——与 upsertCentralCache 查径同键（评审
+ * I1 三键收窄；含 workspaceId：同 userId 跨 workspace 各持副本合法，评审
+ * I2——两列索引会误伤该语义且 repo 的 P2002 重查三键查不中冲突行）。
+ * SQLite 唯一索引 NULL 多行合法：私有行 centralId=null 不受影响。索引不
+ * 走 v1 建表脚本（快照 sha256 变化触发旧库 drop 重建），幂等 ensure 形态
+ * （ensureRunSessionColumns 先例）。建索引前清重（同先例）：本防线落地前
+ * 的同键并发双行（竞态存量）保留 updatedAt 最新一行（中心内容行，陈旧
+ * 行即审计所述「永久陈旧列表重复」病灶，下次拉取/同步即刷新幸存行）；
+ * 索引在场则整段短路（幂等重放零 DELETE 副作用）。
+ */
+export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
+  const indexes = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_index_list('testCase')",
+  );
+  if (
+    indexes.some(
+      (idx) => idx.name === "testCase_userId_workspaceId_centralId_key",
+    )
+  ) {
+    return;
+  }
+  await prisma.$executeRawUnsafe(`
+    DELETE FROM testCase
+    WHERE centralId IS NOT NULL
+      AND id NOT IN (
+        SELECT t.id FROM testCase t
+        WHERE t.centralId IS NOT NULL
+          AND t.id = (
+            SELECT t2.id FROM testCase t2
+            WHERE t2.userId = t.userId
+              AND t2.workspaceId = t.workspaceId
+              AND t2.centralId = t.centralId
+            ORDER BY t2.updatedAt DESC, t2.id DESC
+            LIMIT 1
+          )
+      )
+  `);
+  await prisma.$executeRawUnsafe(
+    "CREATE UNIQUE INDEX IF NOT EXISTS testCase_userId_workspaceId_centralId_key ON testCase (userId, workspaceId, centralId)",
   );
 }

@@ -636,15 +636,23 @@ export default class UitestRepo {
    *  等本地字段不动。直写不经 updateCase（R69 会自拦）；清基线照
    *  updateCase R29 同一单点惯例（同轮评审 Important I1）：刷新 stepsJson
    *  值变更时先清该用例基线目录再落库——中心同步步骤重排/增删后旧基线
-   *  stepIndex 对位失义，不清则视觉比对幻影失败/假通过 */
+   *  stepIndex 对位失义，不清则视觉比对幻影失败/假通过。
+   *  并发兜底（P2-2，v18 唯一索引 (userId, workspaceId, centralId)）：
+   *  同键并发拉取双 create 的竞态由 P2002 唯一冲突捕获转重查（同键
+   *  findExisting 必命中冲突行——冲突三列全等非空）——后到方转就地刷新，
+   *  恰一行（upsertCredentialFromTeam 评审 F-2 同构防线）；索引含
+   *  workspaceId：同 userId 跨 workspace 各持副本合法（评审 I2），两键
+   *  索引会误伤该语义且重查三键查不中冲突行 */
   static async upsertCentralCache(
     userId: number,
     workspaceId: number,
     input: CentralCacheInput,
   ): Promise<{ caseId: number; created: boolean }> {
-    const existing = await prisma.testCase.findFirst({
-      where: { userId, workspaceId, centralId: input.centralId },
-    });
+    const findExisting = () =>
+      prisma.testCase.findFirst({
+        where: { userId, workspaceId, centralId: input.centralId },
+      });
+    let existing = await findExisting();
     const fiveFields = {
       name: input.name,
       baseUrl: input.baseUrl,
@@ -653,19 +661,27 @@ export default class UitestRepo {
       tagsJson: input.tagsJson ?? null,
     };
     if (!existing) {
-      const row = await prisma.testCase.create({
-        data: {
-          userId,
-          workspaceId,
-          ...fiveFields,
-          enabled: true,
-          credentialId: null,
-          storageStateRelPath: null,
-          centralId: input.centralId,
-        },
-        select: { id: true },
-      });
-      return { caseId: row.id, created: true };
+      try {
+        const row = await prisma.testCase.create({
+          data: {
+            userId,
+            workspaceId,
+            ...fiveFields,
+            enabled: true,
+            credentialId: null,
+            storageStateRelPath: null,
+            centralId: input.centralId,
+          },
+          select: { id: true },
+        });
+        return { caseId: row.id, created: true };
+      } catch (cause) {
+        if ((cause as { code?: string } | null)?.code !== "P2002") {
+          throw cause;
+        }
+        existing = await findExisting();
+        if (!existing) throw cause;
+      }
     }
     if (existing.stepsJson !== input.stepsJson) {
       await UitestRepo.clearBaselines(existing.id);

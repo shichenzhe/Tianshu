@@ -1246,6 +1246,54 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     expect(prismaStub.testCase.update).toHaveBeenCalled();
   });
 
+  it("upsertCentralCache：并发唯一冲突（P2002）→ 重查对手方行转就地刷新（恰一行不重复建行，created=false；P2-2 v18 唯一索引防线）", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(null) // 首查未持有（并发双拉输家窗口）
+      .mockResolvedValueOnce(
+        makeCaseRow({ id: 42, centralId: "ct-race", stepsJson: "[]" }),
+      ); // 冲突后重查命中赢家行
+    prismaStub.testCase.create.mockRejectedValueOnce(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 42 }));
+    await expect(
+      UitestRepo.upsertCentralCache(UID, 7, {
+        centralId: "ct-race",
+        name: "下单链路",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+      }),
+    ).resolves.toEqual({ caseId: 42, created: false });
+    // 恰一次 create（不重复建行）——重查命中后转 update 就地刷新
+    expect(prismaStub.testCase.create).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 42 },
+      data: {
+        name: "下单链路",
+        baseUrl: "https://shop.example.com",
+        description: null,
+        stepsJson: "[]",
+        tagsJson: null,
+      },
+    });
+  });
+
+  it("upsertCentralCache：唯一冲突后重查仍无行（异常态）→ 原冲突错误上抛", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    prismaStub.testCase.create.mockRejectedValue(
+      Object.assign(new Error("Unique constraint failed"), { code: "P2002" }),
+    );
+    await expect(
+      UitestRepo.upsertCentralCache(UID, 7, {
+        centralId: "ct-race2",
+        name: "下单链路",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+      }),
+    ).rejects.toThrow("Unique constraint failed");
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
   it("detachCentral：centralId 置 null（行内容保留），置空后行恢复可编辑（updateCase 不再拦）", async () => {
     prismaStub.testCase.findFirst
       .mockResolvedValueOnce({ id: 1, centralId: "ct-1" }) // detachCentral 归属校验

@@ -343,6 +343,7 @@ export type testCaseOrderByWithRelationInput = {
 
 export type testCaseWhereUniqueInput = Prisma.AtLeast<{
   id?: number
+  userId_workspaceId_centralId?: Prisma.testCaseUserIdWorkspaceIdCentralIdCompoundUniqueInput
   AND?: Prisma.testCaseWhereInput | Prisma.testCaseWhereInput[]
   OR?: Prisma.testCaseWhereInput[]
   NOT?: Prisma.testCaseWhereInput | Prisma.testCaseWhereInput[]
@@ -361,7 +362,7 @@ export type testCaseWhereUniqueInput = Prisma.AtLeast<{
   createdAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   updatedAt?: Prisma.DateTimeFilter<"testCase"> | Date | string
   lastRunAt?: Prisma.DateTimeNullableFilter<"testCase"> | Date | string | null
-}, "id">
+}, "id" | "userId_workspaceId_centralId">
 
 export type testCaseOrderByWithAggregationInput = {
   id?: Prisma.SortOrder
@@ -537,6 +538,12 @@ export type testCaseUncheckedUpdateManyInput = {
   createdAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   updatedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   lastRunAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+}
+
+export type testCaseUserIdWorkspaceIdCentralIdCompoundUniqueInput = {
+  userId: number
+  workspaceId: number
+  centralId: string
 }
 
 export type testCaseCountOrderByAggregateInput = {

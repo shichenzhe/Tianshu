@@ -1,0 +1,512 @@
+// tests/uitest/capture-script.test.ts
+/**
+ * capture-script 注入脚本单测（第二批 Task 2，spec R16/R17 前置）：
+ * 脚本为字符串常量——`new Function("window", "document", CAPTURE_SCRIPT)`
+ * 在 jsdom 求值驱动（host 装配等价：exposeBinding 先注入 send 函数，
+ * addInitScript 后注入脚本本体——boot() 以 window.__tianshuRec 预置 mock
+ * send 模拟之）。
+ * - TAG_ROLE_MAP / getRoleOf：表驱动 + ARIA 属性优先 + input type 变体；
+ * - computeChain：各优先级例（testId / role+name 三源 / 裸 role /
+ *   placeholder / label / text / css #id 唯一 / css :nth-child path /
+ *   产物裁 4 级）——name 截 80 字；
+ * - 事件捕获：click/input/change/keydown(Enter) 载荷形态、isTrusted 信任门
+ *   （jsdom 真实派发被拦，经 __emitForTest 钩子绕过）、无 send 时事件缓存；
+ * - 链接 P-4 裁定：`<a href>` 同源 click 只发 navigate 不发 click（跨域 /
+ *   javascript: 伪协议仍 click）；
+ * - 导航检测：setInterval(300ms) 轮询 location.href（pushState 驱动）+
+ *   pagehide 即时比对；
+ * - 拾取模式：pick 拦截（preventDefault + stopPropagation +
+ *   stopImmediatePropagation）并发 pick 结果、pickCancel 退出、mousemove
+ *   高亮 + overlay 显示 chain 首 hint 文本；
+ * - 指示条与样式注入；防重入（二次求值幂等）。
+ */
+// @vitest-environment jsdom
+import type { LocatorChain } from "@tianshu/core/uitest/schema";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  CAPTURE_SCRIPT,
+  getRoleOf,
+  TAG_ROLE_MAP,
+} from "../../electron/domains/ai/uitest/recorder/capture-script";
+
+/** 脚本挂载的 window.__tianshuRec 命名空间（测试消费面） */
+interface RecNamespace {
+  pick: (mode: string) => void;
+  pickCancel: () => void;
+  computeChain: (el: Element) => LocatorChain;
+  __emitForTest: (ev: Event) => void;
+  __events: Array<Record<string, unknown>>;
+  __installed: boolean;
+}
+
+const STYLE_ID = "__tianshu-rec-style";
+const BAR_ID = "__tianshu-rec-bar";
+const OVERLAY_ID = "__tianshu-rec-overlay";
+const HOVER_CLASS = "__tianshu-rec-hover";
+
+function windowObj(): Record<string, unknown> {
+  return window as unknown as Record<string, unknown>;
+}
+
+/** 求值脚本（host 装配等价：send 已由 exposeBinding 预置时先捕获再替换；
+ * 先清残留命名空间，支持单测内重挂 DOM 后二次 boot） */
+function boot(opts?: { send?: (event: unknown) => void }): RecNamespace {
+  const w = windowObj();
+  delete w.__tianshuRec;
+  if (opts?.send) w.__tianshuRec = opts.send;
+  new Function("window", "document", CAPTURE_SCRIPT)(window, document);
+  return w.__tianshuRec as RecNamespace;
+}
+
+/** 真实派发（置 target，isTrusted=false 被信任门拦下）后返回事件对象 */
+function dispatched(el: Element, ev: Event): Event {
+  el.dispatchEvent(ev);
+  return ev;
+}
+
+function clickEvent(): MouseEvent {
+  return new MouseEvent("click", { bubbles: true, cancelable: true });
+}
+
+/** 真实事件经测试钩子上抛（派发置 target，信任门由 __emitForTest 绕过） */
+function emitClick(ns: RecNamespace, el: Element): void {
+  ns.__emitForTest(dispatched(el, clickEvent()));
+}
+
+/** 拦截调用记录桩事件（jsdom 的 isTrusted 为不可重定义自有属性，无法
+ * 伪造成受信任事件——以桩直录 preventDefault/stopPropagation/
+ * stopImmediatePropagation 三调用断言拦截语义） */
+function stubClick(el: Element, calls: string[]): Event {
+  return {
+    type: "click",
+    target: el,
+    preventDefault() {
+      calls.push("preventDefault");
+    },
+    stopPropagation() {
+      calls.push("stopPropagation");
+    },
+    stopImmediatePropagation() {
+      calls.push("stopImmediatePropagation");
+    },
+  } as unknown as Event;
+}
+
+function mountBody(html: string): void {
+  document.body.innerHTML = html;
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  mountBody("");
+  for (const id of [STYLE_ID, BAR_ID, OVERLAY_ID]) {
+    document.getElementById(id)?.remove();
+  }
+  delete windowObj().__tianshuRec;
+});
+
+afterEach(() => {
+  window.history.pushState(null, "", "/");
+  vi.useRealTimers();
+});
+
+describe("TAG_ROLE_MAP / getRoleOf（导出纯面）", () => {
+  it("表驱动：常见 tagName → ARIA role，条目 ≥ 15", () => {
+    expect(TAG_ROLE_MAP["a"]).toBe("link");
+    expect(TAG_ROLE_MAP["button"]).toBe("button");
+    expect(TAG_ROLE_MAP["input"]).toBe("textbox");
+    expect(TAG_ROLE_MAP["input@checkbox"]).toBe("checkbox");
+    expect(TAG_ROLE_MAP["input@radio"]).toBe("radio");
+    expect(TAG_ROLE_MAP["textarea"]).toBe("textbox");
+    expect(TAG_ROLE_MAP["select"]).toBe("combobox");
+    expect(Object.keys(TAG_ROLE_MAP).length).toBeGreaterThanOrEqual(15);
+  });
+
+  it("ARIA role 属性优先于 tag 表（含空白修剪）", () => {
+    const el = document.createElement("div");
+    el.setAttribute("role", " switch ");
+    expect(getRoleOf(el)).toBe("switch");
+  });
+
+  it("tag 查表：a → link、textarea → textbox", () => {
+    expect(getRoleOf(document.createElement("a"))).toBe("link");
+    expect(getRoleOf(document.createElement("textarea"))).toBe("textbox");
+  });
+
+  it("input type 变体：checkbox/radio/submit；缺省与未登记变体回退 textbox", () => {
+    const mk = (type?: string) => {
+      const el = document.createElement("input");
+      if (type) el.setAttribute("type", type);
+      return el;
+    };
+    expect(getRoleOf(mk("checkbox"))).toBe("checkbox");
+    expect(getRoleOf(mk("radio"))).toBe("radio");
+    expect(getRoleOf(mk("submit"))).toBe("button");
+    expect(getRoleOf(mk())).toBe("textbox");
+    expect(getRoleOf(mk("email"))).toBe("textbox");
+  });
+
+  it("未知元素与空 role 属性 → null", () => {
+    expect(getRoleOf(document.createElement("span"))).toBeNull();
+    const empty = document.createElement("span");
+    empty.setAttribute("role", "");
+    expect(getRoleOf(empty)).toBeNull();
+  });
+});
+
+describe("computeChain（脚本命名空间，jsdom 求值）", () => {
+  const bys = (chain: LocatorChain) => chain.map((h) => h.by);
+
+  it("命名空间形状：pick/pickCancel/computeChain/__emitForTest 均为函数", () => {
+    mountBody("<button>ok</button>");
+    const ns = boot();
+    expect(typeof ns.pick).toBe("function");
+    expect(typeof ns.pickCancel).toBe("function");
+    expect(typeof ns.computeChain).toBe("function");
+    expect(typeof ns.__emitForTest).toBe("function");
+    expect(ns.__installed).toBe(true);
+  });
+
+  it("优先级 1：[data-testid] 非空 → testId hint 居首", () => {
+    mountBody('<button data-testid="save">保存</button>');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("button")!);
+    expect(bys(chain)).toEqual(["testId", "role", "text", "css"]);
+    expect(chain[0]).toEqual({ by: "testId", id: "save" });
+  });
+
+  it("优先级 2：role 属性 + aria-label 名（无 tag 表命中亦可）", () => {
+    mountBody('<div role="button" aria-label="保存">x</div>');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("div")!);
+    expect(bys(chain)).toEqual(["role", "text", "css"]);
+    expect(chain[0]).toEqual({ by: "role", role: "button", name: "保存" });
+  });
+
+  it("优先级 2：tag 表 role + label[for] 反查名", () => {
+    mountBody('<label for="city">城市</label><input id="city" />');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("input")!);
+    expect(chain[0]).toEqual({ by: "role", role: "textbox", name: "城市" });
+  });
+
+  it("优先级 2：label[control] 反查名（包裹 label）", () => {
+    mountBody('<label>关键字<input id="kw" /></label>');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("input")!);
+    expect(chain[0]).toEqual({ by: "role", role: "textbox", name: "关键字" });
+  });
+
+  it("优先级 2：name 兜底 innerText 且截 80 字；name 空 → 裸 role（无 name 键）", () => {
+    mountBody(
+      `<button>${"长".repeat(120)}</button><button id="bare"></button>`,
+    );
+    const ns = boot();
+    const [longBtn, bareBtn] = document.querySelectorAll("button");
+    const longChain = ns.computeChain(longBtn);
+    expect(longChain[0]).toEqual({
+      by: "role",
+      role: "button",
+      name: "长".repeat(80),
+    });
+    expect(longChain[1]).toEqual({ by: "text", text: "长".repeat(80) });
+    const bareChain = ns.computeChain(bareBtn);
+    expect(bys(bareChain)).toEqual(["role", "css"]);
+    expect(bareChain[0]).toEqual({ by: "role", role: "button" });
+  });
+
+  it("优先级 3：placeholder 属性非空 → placeholder hint（居裸 role 之后）", () => {
+    mountBody('<input placeholder="搜索关键词" />');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("input")!);
+    expect(bys(chain)).toEqual(["role", "placeholder", "css"]);
+    expect(chain[1]).toEqual({ by: "placeholder", text: "搜索关键词" });
+  });
+
+  it("优先级 4：无 role 元素的 label 关联文本 → label hint", () => {
+    mountBody('<label for="hint">提示</label><span id="hint">内容</span>');
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("span")!);
+    expect(bys(chain)).toEqual(["label", "text", "css"]);
+    expect(chain[0]).toEqual({ by: "label", label: "提示" });
+  });
+
+  it("优先级 5：非空 innerText → text hint 居首（无 role/testId 元素）", () => {
+    mountBody("<span>你好世界</span>");
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("span")!);
+    expect(bys(chain)).toEqual(["text", "css"]);
+    expect(chain[0]).toEqual({ by: "text", text: "你好世界" });
+  });
+
+  it("优先级 6：id 唯一 → #id；id 重复 → 逐级 :nth-child path", () => {
+    mountBody('<div id="solo"></div>');
+    const ns = boot();
+    expect(ns.computeChain(document.querySelector("#solo")!)).toEqual([
+      { by: "css", selector: "#solo" },
+    ]);
+    mountBody('<div id="dup"></div><div id="dup"></div>');
+    const ns2 = boot();
+    expect(ns2.computeChain(document.querySelector("#dup")!)).toEqual([
+      { by: "css", selector: "body > div:nth-child(1)" },
+    ]);
+  });
+
+  it("产物裁至多 4 级：testId/role/placeholder/label 之外 css 兜底被裁", () => {
+    mountBody(
+      '<input id="cap1" data-testid="cap-tid" aria-label="名字" placeholder="输入名"/>' +
+        '<label for="cap1">名字标签</label>',
+    );
+    const ns = boot();
+    const chain = ns.computeChain(document.querySelector("input")!);
+    expect(bys(chain)).toEqual(["testId", "role", "placeholder", "label"]);
+    expect(chain[0]).toEqual({ by: "testId", id: "cap-tid" });
+    expect(chain[1]).toEqual({ by: "role", role: "textbox", name: "名字" });
+  });
+});
+
+describe("事件捕获（send 通道）", () => {
+  it("click：send 收到 { type, chain, ts }，chain 与 computeChain 一致", () => {
+    mountBody('<button data-testid="b1">提交</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const btn = document.querySelector("button")!;
+    ns.__emitForTest(dispatched(btn, clickEvent()));
+    expect(send).toHaveBeenCalledTimes(1);
+    const payload = send.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.type).toBe("click");
+    expect(payload.chain).toEqual(ns.computeChain(btn));
+    expect(typeof payload.ts).toBe("number");
+  });
+
+  it("isTrusted 信任门：真实派发（isTrusted=false）不产事件", () => {
+    mountBody('<button id="gb">go</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    let seen = 0;
+    document.addEventListener("click", () => seen++, true);
+    document.getElementById("gb")!.dispatchEvent(clickEvent());
+    expect(seen).toBe(1); // 事件确实到达 document 捕获监听
+    expect(send).not.toHaveBeenCalled();
+    expect(ns.__events).toHaveLength(0);
+  });
+
+  it("input / change：带 value 的载荷形态", () => {
+    mountBody('<input id="q" placeholder="搜索" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const input = document.querySelector("input")!;
+    (input as HTMLInputElement).value = "hello";
+    ns.__emitForTest(dispatched(input, new Event("input", { bubbles: true })));
+    const inputPayload = send.mock.calls[0][0] as Record<string, unknown>;
+    expect(inputPayload.type).toBe("input");
+    expect(inputPayload.value).toBe("hello");
+    expect(inputPayload.chain).toEqual(ns.computeChain(input));
+
+    mountBody(
+      '<select id="s"><option value="a">A</option><option value="b">B</option></select>',
+    );
+    const send2 = vi.fn();
+    const ns2 = boot({ send: send2 });
+    const select = document.querySelector("select")!;
+    (select as HTMLSelectElement).value = "b";
+    ns2.__emitForTest(
+      dispatched(select, new Event("change", { bubbles: true })),
+    );
+    const changePayload = send2.mock.calls[0][0] as Record<string, unknown>;
+    expect(changePayload.type).toBe("change");
+    expect(changePayload.value).toBe("b");
+    expect(changePayload.chain).toEqual(ns2.computeChain(select));
+  });
+
+  it("keydown：只上抛 Enter，其他键不发", () => {
+    mountBody('<input id="q2" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const input = document.querySelector("input")!;
+    ns.__emitForTest(
+      dispatched(
+        input,
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
+      ),
+    );
+    ns.__emitForTest(
+      dispatched(
+        input,
+        new KeyboardEvent("keydown", { key: "a", bubbles: true }),
+      ),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const payload = send.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload.type).toBe("keydown");
+    expect(payload.key).toBe("Enter");
+  });
+
+  it("无 send（jsdom 求值环境）时事件缓存在 __events 数组供断言", () => {
+    mountBody("<button>缓存</button>");
+    const ns = boot();
+    ns.__emitForTest(
+      dispatched(document.querySelector("button")!, clickEvent()),
+    );
+    expect(ns.__events).toHaveLength(1);
+    expect((ns.__events[0] as { type: string }).type).toBe("click");
+  });
+});
+
+describe("链接同源裁定（P-4）", () => {
+  it("同源 <a href> click 只发 navigate 不发 click", () => {
+    mountBody('<a href="/next">下一步</a>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.__emitForTest(dispatched(document.querySelector("a")!, clickEvent()));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      type: "navigate",
+      url: "http://localhost:3000/next",
+    });
+  });
+
+  it("跨域链接与 javascript: 伪协议链接仍发 click（无 navigate）", () => {
+    mountBody(
+      '<a id="ext" href="https://other.example.com/x">外部</a>' +
+        '<a id="js" href="javascript:void(0)">伪协议</a>',
+    );
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.__emitForTest(dispatched(document.getElementById("ext")!, clickEvent()));
+    ns.__emitForTest(dispatched(document.getElementById("js")!, clickEvent()));
+    expect(send).toHaveBeenCalledTimes(2);
+    for (const call of send.mock.calls) {
+      expect((call[0] as { type: string }).type).toBe("click");
+    }
+  });
+});
+
+describe("导航检测", () => {
+  it("setInterval(300ms) 轮询：pushState 变更 location.href 后发 navigate，无变化不发", () => {
+    mountBody("<button>x</button>");
+    const send = vi.fn();
+    boot({ send });
+    window.history.pushState({}, "", "/spa-page");
+    vi.advanceTimersByTime(299);
+    expect(send).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      type: "navigate",
+      url: "http://localhost:3000/spa-page",
+    });
+    vi.advanceTimersByTime(300);
+    expect(send).toHaveBeenCalledTimes(1); // 无变化不重复发
+  });
+
+  it("pagehide：即时比对 location.href 发 navigate（不依赖轮询）", () => {
+    mountBody("<button>x</button>");
+    const send = vi.fn();
+    boot({ send });
+    window.history.pushState({}, "", "/pagehide-page");
+    window.dispatchEvent(new Event("pagehide"));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      type: "navigate",
+      url: "http://localhost:3000/pagehide-page",
+    });
+  });
+});
+
+describe("拾取模式", () => {
+  it("pick 态 click 拦截（preventDefault/stopPropagation/stopImmediatePropagation）并发 pick 结果后退出", () => {
+    mountBody('<button id="pb">确定</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const btn = document.getElementById("pb")!;
+    ns.pick("locator");
+    expect(document.getElementById(OVERLAY_ID)!.style.display).toBe("block");
+    const calls: string[] = [];
+    ns.__emitForTest(stubClick(btn, calls));
+    expect(calls).toEqual([
+      "preventDefault",
+      "stopPropagation",
+      "stopImmediatePropagation",
+    ]);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      type: "pick",
+      mode: "locator",
+    });
+    expect((send.mock.calls[0][0] as { chain: LocatorChain }).chain).toEqual(
+      ns.computeChain(btn),
+    );
+    expect(document.getElementById(OVERLAY_ID)!.style.display).toBe("none");
+    // 拾取完成自动退出：后续 click 恢复正常录制（且不被拦截——cancelable
+    // 事件 defaultPrevented 保持 false）
+    const ev = clickEvent();
+    btn.dispatchEvent(ev);
+    ns.__emitForTest(ev);
+    expect(ev.defaultPrevented).toBe(false);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect((send.mock.calls[1][0] as { type: string }).type).toBe("click");
+  });
+
+  it("pickCancel：退出拾取态，click 不再拦截", () => {
+    mountBody('<button id="pc">取消</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.pick("locator");
+    ns.pickCancel();
+    emitClick(ns, document.getElementById("pc")!);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((send.mock.calls[0][0] as { type: string }).type).toBe("click");
+  });
+
+  it("拾取态 mousemove：hover 类高亮 + overlay 显示 chain 首 hint 文本", () => {
+    mountBody('<span id="hi">你好</span>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.pick("locator");
+    const span = document.getElementById("hi")!;
+    span.dispatchEvent(new MouseEvent("mousemove", { bubbles: true }));
+    expect(span.classList.contains(HOVER_CLASS)).toBe(true);
+    const overlay = document.getElementById(OVERLAY_ID)!;
+    expect(overlay.style.display).toBe("block");
+    expect(overlay.textContent).toBe("text 你好");
+    ns.pickCancel();
+    expect(span.classList.contains(HOVER_CLASS)).toBe(false);
+    expect(overlay.style.display).toBe("none");
+  });
+});
+
+describe("指示条与样式注入", () => {
+  it("boot 即注入 style#__tianshu-rec-style 与页顶录制指示条", () => {
+    mountBody("<p>x</p>");
+    boot();
+    const style = document.getElementById(STYLE_ID)!;
+    expect(style.parentElement).toBe(document.head);
+    expect(style.textContent).toContain("#3b82f6");
+    expect(style.textContent).toContain("pointer-events: none");
+    expect(style.textContent).toContain(`#${BAR_ID}`);
+    expect(style.textContent).toContain("position: fixed");
+    expect(style.textContent).toContain("height: 24px");
+    const bar = document.getElementById(BAR_ID)!;
+    expect(bar.textContent).toBe("录制中 · Recording");
+    const overlay = document.getElementById(OVERLAY_ID)!;
+    expect(overlay.style.display).toBe("none");
+  });
+});
+
+describe("防重入", () => {
+  it("二次求值幂等：指示条不重复、监听器不翻倍", () => {
+    mountBody("<button>幂等</button>");
+    const send = vi.fn();
+    boot({ send });
+    new Function("window", "document", CAPTURE_SCRIPT)(window, document);
+    expect(document.querySelectorAll(`#${BAR_ID}`)).toHaveLength(1);
+    expect(document.querySelectorAll(`#${OVERLAY_ID}`)).toHaveLength(1);
+    const btn = document.querySelector("button")!;
+    (windowObj().__tianshuRec as RecNamespace).__emitForTest(
+      dispatched(btn, clickEvent()),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});

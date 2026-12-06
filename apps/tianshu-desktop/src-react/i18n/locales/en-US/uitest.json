@@ -318,6 +318,7 @@
     "assertText": "Assert text",
     "assertValue": "Assert value",
     "pickNoStep": "Expand a step first",
+    "cancelPick": "Cancel picking",
     "recordStartFailed": "Recording failed to start: {{message}}",
     "recordStoppedUnexpected": "Recording stopped: {{message}}"
   }

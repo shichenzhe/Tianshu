@@ -329,6 +329,12 @@ export default function CaseDetailView() {
   // 编辑器不自持录制态：本视图持 recording（recordStatus 三态驱动）与
   // 拾取/插入两个定位 ref，经 props 注入 StepsEditor
   const [recording, setRecording] = useState(false);
+  // 拾取进行中（第三批 spec §3-3）：pickStart 成功置位（带 kind 供提示
+  // 文案），pickResult 到达/取消拾取/会话终结复位——cancelPick 主进程
+  // 吞错无事件回流，取消走本地复位
+  const [pickingKind, setPickingKind] = useState<
+    AssertPickKind | "locator" | null
+  >(null);
   // StepsEditor 选中卡（onSelectedChange 上报）：录制步骤插入位（R20——
   // 非 null 插 selected+1 否则尾）与拾取回填的目标步骤定位
   const selectedStepRef = useRef<number | null>(null);
@@ -471,10 +477,11 @@ export default function CaseDetailView() {
         }
         // 会话终结（stopped/failed）：所有权释放（final #1：停录冲刷窗
         // 后移到此处——stopOwnedRecording 不再同步释放，stopped 到达前
-        // 的 flush recordStep 仍被消费）
+        // 的 flush recordStep 仍被消费）；拾取随会话终结一并复位
         recordingOwnedRef.current = false;
         stopInFlightRef.current = false;
         setRecording(false);
+        setPickingKind(null);
         if (payload.status === "failed") {
           toast.error(
             t("uitest:recorder.recordStoppedUnexpected", {
@@ -488,6 +495,8 @@ export default function CaseDetailView() {
       if (recordingOwnedRef.current !== true) return;
       const payload = args[0] as { result?: PickResult } | undefined;
       if (payload?.result === undefined) return;
+      // 拾取闭环：提示条收起（随后回填/组装）
+      setPickingKind(null);
       if (payload.result.kind === "locator") {
         applyPickedLocator(payload.result.chain);
       } else {
@@ -597,9 +606,19 @@ export default function CaseDetailView() {
     }
     try {
       await UitestApi.pickStart(kind);
+      // 拾取模式已进入：提示条出现（失败不置位——模式未开不该挂提示）
+      setPickingKind(kind);
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     }
+  }
+
+  /** 取消拾取（第三批 spec §3-3）：本地先复位提示条 + 调 pickCancel——
+   *  主进程 cancelPick 同步吞错（无活页静默、无事件回流），失败也不
+   *  留悬挂提示（用户可再发起拾取覆盖） */
+  function handleCancelPick() {
+    setPickingKind(null);
+    void UitestApi.pickCancel().catch(() => {});
   }
 
   function handlePickLocator(hintIndex: number) {
@@ -1121,6 +1140,32 @@ export default function CaseDetailView() {
                     })}
                   </span>
                 </h3>
+                {/* 拾取进行中提示条（第三批 spec §3-3）：取消入口同区——
+                    现状拾取指示只在注入页内，渲染层此前无任何取消通道 */}
+                {pickingKind !== null && (
+                  <div
+                    data-testid="pick-hint"
+                    className="flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary-subtle px-3 py-2"
+                  >
+                    <span className="text-sm text-foreground">
+                      {t(
+                        pickingKind === "locator"
+                          ? "uitest:recorder.pickElement"
+                          : `uitest:recorder.${pickingKind}`,
+                      )}
+                      …
+                    </span>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="h-7 shrink-0 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                      data-testid="pick-cancel"
+                      onClick={handleCancelPick}
+                    >
+                      {t("uitest:recorder.cancelPick")}
+                    </Button>
+                  </div>
+                )}
                 <StepsEditor
                   steps={draft.steps}
                   onChange={(next) => draftState.update({ steps: next })}

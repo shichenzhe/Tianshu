@@ -318,6 +318,7 @@
     "assertText": "断言文本",
     "assertValue": "断言值",
     "pickNoStep": "先展开要编辑的步骤",
+    "cancelPick": "取消拾取",
     "recordStartFailed": "录制启动失败：{{message}}",
     "recordStoppedUnexpected": "录制已中止：{{message}}"
   }

@@ -1077,6 +1077,40 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(vi.mocked(UitestApi.recordStart)).toHaveBeenCalledWith({});
   });
 
+  it("拾取进行中提示条：「取消拾取」→ pickCancel IPC 被调 + 提示本地消失；pickResult 到达同样收起（第三批 spec §3-3）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledTimes(1),
+    );
+    // 拾取提示条出现（取消入口同区）
+    expect(await screen.findByTestId("pick-hint")).toBeTruthy();
+    expect(screen.getByTestId("pick-hint").textContent).toContain("选取元素");
+    fireEvent.click(screen.getByRole("button", { name: "取消拾取" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickCancel)).toHaveBeenCalledTimes(1),
+    );
+    // 消失链路是本地复位（cancelPick 主进程无事件回流）
+    await waitFor(() =>
+      expect(screen.queryByTestId("pick-hint")).toBeNull(),
+    );
+
+    // 再发起拾取 → pickResult 到达同样收起
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(screen.queryByTestId("pick-hint")).not.toBeNull(),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("pick-hint")).toBeNull(),
+    );
+  });
+
   it("选中卡下连发 recordStep：锚点随插推进，依次落 selected+1 链不逆序（fix #1）", async () => {
     await startRecording({ stepsJson: JSON.stringify([GOTO_A, GOTO_B]) });
     fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);

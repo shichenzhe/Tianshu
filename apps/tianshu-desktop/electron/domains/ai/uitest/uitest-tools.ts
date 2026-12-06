@@ -149,12 +149,13 @@ function makeCaptureVisual(
   baselinesDir: string,
 ): VisualContext & { flush(): Promise<void> } {
   const stash = new Map<number, Buffer>();
+  // 基线路径单源（P2 终审 minor）：read/write 同一处拼 <caseId>/step-<n>.png
   const baselinePath = (stepIndex: number): string =>
     path.join(baselinesDir, String(caseId), `step-${stepIndex}.png`);
   const write = (stepIndex: number, png: Buffer): void => {
-    const dir = path.join(baselinesDir, String(caseId));
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, `step-${stepIndex}.png`), png);
+    const file = baselinePath(stepIndex);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, png);
   };
   return {
     loadBaseline: async (stepIndex) => {

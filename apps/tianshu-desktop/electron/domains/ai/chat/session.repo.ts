@@ -1269,11 +1269,13 @@ export class SessionRepository {
     await deleteChatThreadsBySession(id);
     // uitest 浏览器 context 随会话删除回收（P2-3）：原全仓唯一回收入口是
     // uitest_close 工具——删会话后 BrowserContext/宿主 Map 项滞留至应用
-    // 退出（每条数十 MB）。best-effort 吞错：回收失败不阻断删除主流程
-    // （无活跃测试会话时 closeSession 幂等 no-op）
+    // 退出（每条数十 MB）。best-effort 吞错记 warn：回收失败不阻断删除主
+    // 流程（无活跃测试会话时 closeSession 幂等 no-op）
     await uitestHost()
       .closeSession(id)
-      .catch(() => {});
+      .catch((e: unknown) => {
+        Log.warn(`uitest context 回收失败 (session ${id})`, e);
+      });
     emitSessionChanged();
   }
 

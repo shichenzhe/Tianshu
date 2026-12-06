@@ -20,6 +20,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { isToolError, toolResultText } from "@tianshu/core";
+import { PNG } from "pngjs";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import { makeUitestTools } from "../../electron/domains/ai/uitest/uitest-tools";
 import { CREDENTIAL_FIELD } from "../../electron/domains/ai/uitest/uitest-storage-state";
@@ -1219,11 +1220,12 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
   });
 });
 
-/** 台账裁定（T2 评审 Ruling，T4 落实）：save_case 同步验证注入捕获模式
- *  visual ctx——loadBaseline 恒 null（首跑捕获语义）；update 模式写真基线
- *  目录 write-through（repo.updateCase 已清基线=重录重捕获语义顺）；create
- *  模式内存 stash 待保存完成后 flush（detail「已捕获基线」保真）；
- *  saveDiff no-op（捕获模式无比对）。 */
+/** 台账裁定（T2 评审 Ruling，T4 落实）+ P2-1 修：save_case 同步验证
+ *  注入捕获模式 visual ctx——loadBaseline 读真基线目录：update 模式基线
+ *  在（stepsJson 未变，repo R29 不清）走比对（heal 不再静默 bless 漂移），
+ *  不在走捕获 + 真基线目录 write-through（repo.updateCase 已清基线=
+ *  重录重捕获语义顺）；create 模式恒 null + 内存 stash 待保存完成后
+ *  flush（detail「已捕获基线」保真）；saveDiff no-op。 */
 describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () => {
   /** 双视觉步：第二个 screenshot 步截图瞬间检查 step-1.png 是否已在盘上
    *  ——write-through（已有）与 stash（未有）的唯一可观测分野 */
@@ -1288,6 +1290,53 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     expect(watch.during).toBe(true);
     expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(true);
     expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(true);
+  });
+
+  /** 黑底合成 png + 左上角 bw×bh 白色实心块（alpha 恒 255）：P2-1 比对
+   *  模式用例的基线/实际图（实色块避 pixelmatch AA 判定——与
+   *  uitest-ipc.test canvasPng 同口径，测试件各自内联不进 src 源） */
+  function solidPng(w: number, h: number, bw = 0, bh = 0): Buffer {
+    const png = new PNG({ width: w, height: h });
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const p = (y * w + x) * 4;
+        const white = x < bw && y < bh;
+        png.data[p] = white ? 255 : 0;
+        png.data[p + 1] = white ? 255 : 0;
+        png.data[p + 2] = white ? 255 : 0;
+        png.data[p + 3] = 255;
+      }
+    }
+    return PNG.sync.write(png);
+  }
+
+  it("update 模式基线在盘（stepsJson 未变，repo R29 不清）→ 视觉步走比对而非捕获，基线不被 heal 覆写（P2-1）", async () => {
+    const repo = makeRepoMock();
+    const { byName, ephemeralPage } = makeHarness({ repo });
+    const caseDir = path.join(tmpRoot, "baselines", "12");
+    mkdirSync(caseDir, { recursive: true });
+    // 预置真基线（纯黑 4×4）；视口截图返回同尺寸全白 → diff 100% 超阈，
+    // 比对失败是可观测的比对语义信号
+    const baselinePng = solidPng(4, 4);
+    writeFileSync(path.join(caseDir, "step-1.png"), baselinePng);
+    ephemeralPage.screenshot.mockImplementation(async () =>
+      solidPng(4, 4, 4, 4),
+    );
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "视觉更新",
+      caseId: 12,
+      steps: VISUAL_STEPS,
+    });
+
+    expect(isToolError(out)).toBe(false);
+    // 比对语义：首失败 detail 为「视觉基线不一致」，而非捕获语义「已捕获基线」
+    expect(toolResultText(out)).toContain("视觉基线不一致");
+    expect(toolResultText(out)).not.toContain("已捕获基线");
+    // heal 未 bless：预置基线逐字节未变（当前 UI 截图没有铸成新基线）；
+    // 后续步随失败 skipped，step-2 也不捕获
+    expect(readFileSync(path.join(caseDir, "step-1.png"))).toEqual(baselinePng);
+    expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(false);
   });
 
   it("无 screenshot 步 → 不建基线目录（visual ctx 无副作用）", async () => {

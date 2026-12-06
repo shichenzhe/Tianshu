@@ -34,14 +34,14 @@
  *   单份）按保存后用例行 credentialId ?? relPath 解析登录态喂临时
  *   context——后续 replayCase 行为预演；
  * - 验证重放捕获模式视觉 ctx（台账裁定 T2 Ruling 注入）：loadBaseline
- *   恒 null（首跑捕获语义），update 模式写真基线目录 write-through
- *   （repo.updateCase 已清基线=重录重捕获语义顺），create 模式内存
- *   stash 待保存完成后 flush（detail「已捕获基线」保真），saveDiff
- *   no-op（捕获模式无比对）；
+ *   读真基线目录（P2-1）——update 模式基线在（stepsJson 未变，repo R29
+ *   不清）走比对语义（heal 不再静默 bless 漂移），不在（stepsJson 变 →
+ *   repo 已清）走重捕获；create 模式恒 null（首跑捕获），内存 stash 待
+ *   保存完成后 flush（detail「已捕获基线」保真），saveDiff no-op；
  * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -132,12 +132,16 @@ function monthDay(): string {
 
 /**
  * 捕获模式视觉 ctx（台账裁定 T2 Ruling，save_case 同步验证重放注入）：
- * loadBaseline 恒 null——遇 screenshot matcher 步一律走首跑捕获分支
- * （R26，验证重放即重捕获）；saveBaseline 双态落点——update 模式写真
- * 基线目录 write-through（repo.updateCase 已清基线=重录重捕获语义顺），
+ * loadBaseline 读真基线文件（P2-1 修）——update 模式文件在（stepsJson 未
+ * 变，repo R29 不清基线）返回 Buffer 走**比对**语义（heal 重存相同
+ * stepsJson 不再把当前 UI 截图静默铸成新基线）；文件不在（stepsJson 已
+ * 变 → repo clearBaselines 已清）返回 null 走首跑捕获重录；create 模式
+ * 恒 null（caseId 落库前盘上无基线）。saveBaseline 双态落点——update
+ * 模式写真基线目录 write-through（仅捕获分支触达＝重录重捕获语义顺），
  * create 模式进内存 stash（caseId 落库前不触盘），flush 在保存完成路径
  * 显式调用（detail「已捕获基线」回喂保真——落盘失败不打断保存，附注
- * 说明）；saveDiff no-op（捕获模式无比对，永不触达，防御性空实现）。
+ * 说明）；saveDiff no-op（捕获面无比对，比对面 diff 图归 runs 域由
+ * persist 面另行消费，此处不落）。
  */
 function makeCaptureVisual(
   caseId: number,
@@ -145,13 +149,19 @@ function makeCaptureVisual(
   baselinesDir: string,
 ): VisualContext & { flush(): Promise<void> } {
   const stash = new Map<number, Buffer>();
+  const baselinePath = (stepIndex: number): string =>
+    path.join(baselinesDir, String(caseId), `step-${stepIndex}.png`);
   const write = (stepIndex: number, png: Buffer): void => {
     const dir = path.join(baselinesDir, String(caseId));
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, `step-${stepIndex}.png`), png);
   };
   return {
-    loadBaseline: async () => null,
+    loadBaseline: async (stepIndex) => {
+      if (mode !== "update") return null;
+      const file = baselinePath(stepIndex);
+      return existsSync(file) ? readFileSync(file) : null;
+    },
     saveBaseline: async (stepIndex, png) => {
       if (mode === "update") {
         write(stepIndex, png);
@@ -781,9 +791,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           : triggerType === "heal"
             ? "更新（自愈 heal）"
             : "更新";
-      // 捕获模式视觉 ctx（台账裁定 T2 Ruling）：update 模式写真基线目录
-      // write-through（repo.updateCase 已清基线=重录重捕获语义顺），
-      // create 模式 stash 待保存完成 flush（detail「已捕获基线」保真）
+      // 捕获模式视觉 ctx（台账裁定 T2 Ruling）：loadBaseline 读真基线
+      // 目录（P2-1）——update 模式基线在走比对（heal 不 bless 漂移），
+      // 不在走捕获 write-through（repo.updateCase 已清基线=重录重捕获
+      // 语义顺），create 模式 stash 待保存完成 flush（detail「已捕获
+      // 基线」保真）
       const visual = makeCaptureVisual(
         caseId,
         args.caseId === undefined ? "create" : "update",

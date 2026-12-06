@@ -603,6 +603,12 @@ function CentralCaseDetailSection({
   const { t } = useTranslation(["uitest", "common"]);
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState(false);
+  // 编辑态 ref 镜像（P2 终审修 3）：onRollbackApplied 若闭包捕获渲染代
+  // editing，在途回滚窗口（点击回滚后、回调前用户点「编辑步骤」）持旧
+  // 闭包 editing=false 不弃稿——新草稿以回滚前 stepsJson 起草却以回滚后
+  // expectedVersion 提交可覆盖回滚；render 时同步 ref，回调改读当前值
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
   const detailQuery = useQuery({
     queryKey: ["uitest", "centralCase", connId, caseId],
     queryFn: () => CaseLibraryApi.get(caseId, connId),
@@ -735,8 +741,9 @@ function CentralCaseDetailSection({
         onRollbackApplied={() => {
           // 编辑器与回滚竞争收口（P2-7）：回滚刷新 detail 但编辑器草稿
           // 保留——旧草稿随后以新 expectedVersion 提交可覆盖回滚；编辑
-          // 态激活即弃稿复位 + 提示
-          if (!editing) return;
+          // 态激活即弃稿复位 + 提示（读 editingRef——在途回滚窗口闭包
+          // 不持过期 editing）；失败路径不触本回调（草稿不丢）
+          if (!editingRef.current) return;
           setEditing(false);
           toast.warning(t("uitest:team.rollbackDraftDropped"));
         }}
@@ -769,13 +776,16 @@ export default function TeamLibraryPanel({
   );
   // 恰一条自动选中并隐藏选择器（R72）；多条/零条等显式交互。滞留修复
   // （P2-7）：所选连接已不在候选列表（成员 AK 被移除/连接删除）→ 自动
-  // 切第一条（列表空置 null 回未连接态）——不再滞留失格选择
+  // 切第一条（列表空置 null 回未连接态）——不再滞留失格选择；openCaseId
+  // 同步复位（P2 终审修 1）：否则详情区以新 connId 查旧连接的 caseId →
+  // 404（手动切换选择器同款收口）
   useEffect(() => {
     if (
       selectedConnId !== null &&
       !teamConns.some((c) => c.id === selectedConnId)
     ) {
       setSelectedConnId(teamConns.length > 0 ? teamConns[0].id : null);
+      setOpenCaseId(null);
       return;
     }
     if (selectedConnId === null && teamConns.length === 1) {

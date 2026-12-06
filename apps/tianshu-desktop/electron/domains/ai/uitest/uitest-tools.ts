@@ -73,7 +73,7 @@ import {
 } from "./uitest-storage-state";
 import type {
   CdpSessionLike,
-  ScreencastDeps,
+  ScreencastFramePayload,
   ScreencastHandle,
   startScreencast,
 } from "./uitest-screencast";
@@ -87,6 +87,17 @@ const NO_SESSION =
   "当前会话没有活跃的测试浏览器页——先调用 uitest_open 打开页面";
 /** 快照回喂截断（16KB 字符；aria 表按全文解析，截断只影响回喂） */
 const SNAPSHOT_FEED_MAX_CHARS = 16 * 1024;
+
+/** IPC 广播面（T9 薄壳注入 sendScreencastFrame；测试注入 mock）：screencast
+ *  帧通道之外扩 run 完成事件（P2 终审修 4）——save_case 验证重放落 run 行
+ *  后广播，先例 uitest-ipc replayCase 同事件同载荷（30s staleTime 内列表
+ *  徽标不再陈旧）；载荷联合与 sendScreencastFrame 面逐字对齐 */
+export type UitestBroadcastFn = (
+  channel: "uitest:screencastFrame" | "uitest:runFinished",
+  payload:
+    | ScreencastFramePayload
+    | { runId: number; caseId: number; status: "passed" | "failed" | "error" },
+) => void;
 
 export interface UitestToolsDeps {
   host: UitestHost;
@@ -102,10 +113,11 @@ export interface UitestToolsDeps {
    *  内部自拼 <caseId>/step-<n>.png） */
   baselinesDir: () => string;
   /** observe:true 观察流装配（T9 薄壳注入真实 CDP/IPC send；测试注入
-   *  mock）——三者须齐备才启动，缺省 observe 静默跳过 */
+   *  mock）——三者须齐备才启动，缺省 observe 静默跳过；sendFrame 兼作
+   *  run 完成事件广播面（P2 终审修 4，类型 UitestBroadcastFn） */
   startScreencastFn?: typeof startScreencast;
   newCdp?: (page: PlaywrightPageLike) => Promise<CdpSessionLike>;
-  sendFrame?: ScreencastDeps["send"];
+  sendFrame?: UitestBroadcastFn;
 }
 
 /** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
@@ -881,6 +893,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ),
           ...(results.error !== undefined ? { error: results.error } : {}),
         });
+        // 完成事件广播（P2 终审修 4）：照 replayCase 先例（uitest-ipc）
+        // finishRun 落库后、返回前广播 {runId, caseId, status}——status
+        // 与落库同源；装配未注入广播面（缺省）跳过零行为变化
+        deps.sendFrame?.("uitest:runFinished", {
+          runId: run.id,
+          caseId,
+          status: results.status,
+        });
         const pct =
           steps.length > 0
             ? Math.round((passedSteps / steps.length) * 100)
@@ -919,6 +939,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               error: `落库中断: ${describeCause(cause)}`,
             })
             .catch(() => {});
+          // 中断面同推（P2 终审修 4，先例同款：通知面不分成败路径；
+          // createRun 未落行则 runId undefined 不推——无行可指）
+          deps.sendFrame?.("uitest:runFinished", {
+            runId,
+            caseId,
+            status: "error",
+          });
         }
         return fail(
           `同步验证重放异常: ${describeCause(cause)}（用例已保存 id ${caseId}）`,

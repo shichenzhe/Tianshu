@@ -193,4 +193,24 @@ describe("CaseListView 空态刷新（P2-7）", () => {
       ),
     );
   });
+
+  it("刷新在途 fetching 反馈：按钮图标 animate-spin（TeamLibraryPanel 先例同款，P2 终审修 2）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([]);
+    renderList();
+    await screen.findByText("暂无用例，可在对话中让成员录制生成");
+    // 再拉挂起（不 resolve）：isFetching 置位窗口被钉住便于断言
+    vi.mocked(UitestApi.caseList).mockImplementation(
+      () => new Promise<UitestCaseRow[]>(() => {}),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    // svg 的 className 是 SVGAnimatedString（非字符串）——经 class 属性断言
+    await waitFor(() =>
+      expect(
+        screen
+          .getByRole("button", { name: "刷新" })
+          .querySelector("svg")
+          ?.getAttribute("class"),
+      ).toContain("animate-spin"),
+    );
+  });
 });

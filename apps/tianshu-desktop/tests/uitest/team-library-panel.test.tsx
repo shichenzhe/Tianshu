@@ -481,12 +481,19 @@ describe("TeamLibraryPanel 连接选择器滞留（P2-7）", () => {
     );
     await selectOption(await screen.findByRole("combobox"), "二连");
     await waitFor(() => expect(TeamApi.teamInfo).toHaveBeenCalledWith("c2"));
+    // 开一个详情（openCaseId 置位）——失格自愈须同步复位（P2 终审修 1）：
+    // 否则详情区以新 connId 查旧连接的 caseId → 404
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
     // c2 的成员 AK 被移除 → 候选列表只剩 c1 → 自动切第一条（不滞留 c2）
     conns = [conn({ id: "c1" })];
     await act(async () => {
       await client.refetchQueries({ queryKey: ["server", "connections"] });
     });
     await waitFor(() => expect(TeamApi.teamInfo).toHaveBeenCalledWith("c1"));
+    // openCaseId 已随自愈复位：列表回来（新连接域重拉）、详情区关闭
+    expect(await screen.findByTestId("team-case-row-cc-1")).toBeTruthy();
+    expect(screen.queryByTestId("team-case-detail")).toBeNull();
     // 候选全空 → 置 null → 未连接态
     conns = [];
     await act(async () => {
@@ -537,6 +544,42 @@ describe("TeamLibraryPanel 回滚与编辑器竞争（P2-7）", () => {
       expect(toast.success).toHaveBeenCalledWith(COPY.rollbackOk),
     );
     expect(toast.warning).not.toHaveBeenCalled();
+  });
+
+  it("在途回滚窗口进编辑（闭包过期，P2 终审修 3）→ 回调读当前编辑态仍弃稿", async () => {
+    // 可控延迟的回滚 promise：制造「点击回滚（editing=false 闭包定档）→
+    // 在途期间点编辑步骤（editing=true 新渲染代）→ 冲刷回调」的过期窗口
+    let resolveRollback!: (v: { version: number }) => void;
+    vi.mocked(CaseLibraryApi.rollback).mockImplementation(
+      () =>
+        new Promise<{ version: number }>((res) => {
+          resolveRollback = res;
+        }),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    await screen.findByText("v1");
+    fireEvent.click(
+      within(screen.getByTestId("team-version-row-1")).getByRole("button", {
+        name: COPY.rollbackButton,
+      }),
+    );
+    // 回滚在途：用户点「编辑步骤」起草（editing=true）——旧闭包窗口靶点
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("team-case-editor");
+    await act(async () => {
+      resolveRollback({ version: 4 });
+    });
+    // 回调读 ref（当前编辑态）→ 弃稿复位 + 提示；旧闭包 editing=false
+    // 不弃稿的草稿会以回滚前 stepsJson 起草、回滚后 expectedVersion 提交
+    await waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(COPY.rollbackDraftDropped),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId("team-case-editor")).toBeNull(),
+    );
+    expect(screen.getByTestId("step-row")).toBeTruthy();
   });
 });
 

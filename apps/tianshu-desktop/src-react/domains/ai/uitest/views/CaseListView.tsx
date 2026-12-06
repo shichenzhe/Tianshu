@@ -617,14 +617,17 @@ export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
             {t("uitest:list.empty")}
           </p>
           {/* 空态也留刷新入口（P2-7）：工具栏随列表缺席，否则远程/他处
-              新建的用例在本页无手动重拉手段（30s staleTime 内不会自刷） */}
+              新建的用例在本页无手动重拉手段（30s staleTime 内不会自刷）；
+              在途 spin 反馈照团队面板刷新按钮先例（P2 终审修 2） */}
           <div className="flex gap-2">
             <Button
               variant="outline"
               className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
               onClick={() => void casesQuery.refetch()}
             >
-              <RefreshCw className="mr-1 h-4 w-4" />
+              <RefreshCw
+                className={`mr-1 h-4 w-4 ${casesQuery.isFetching ? "animate-spin" : ""}`}
+              />
               {t("uitest:list.refreshButton")}
             </Button>
             <Button

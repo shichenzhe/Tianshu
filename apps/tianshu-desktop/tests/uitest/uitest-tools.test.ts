@@ -935,6 +935,35 @@ describe("uitest_save_case", () => {
     expect(repo.recordStepResult).not.toHaveBeenCalled();
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
   });
+
+  it("验证重放完成广播 uitest:runFinished（P2 终审修 4）：成功面 finishRun 后同事件同载荷；中断面 error 同推", async () => {
+    // 先例 uitest-ipc replayCase（三期 Task 1）：finishRun 落库后、返回前
+    // 广播 {runId, caseId, status}——status 与落库同源；与 observe 解耦
+    const sc = makeScreencastMocks();
+    const harness = makeHarness({ screencast: sc });
+    await runTypicalSession(harness);
+    await harness.byName("uitest_save_case").execute(CTX, { name: "登录冒烟" });
+    expect(sc.sendFrame).toHaveBeenCalledWith("uitest:runFinished", {
+      runId: 77,
+      caseId: 41,
+      status: "passed",
+    });
+    // 中断面（createRun 已落行后时序中断）：error 收口后同推（通知面
+    // 不分成败路径，先例同款）
+    const repo = makeRepoMock();
+    repo.recordStepResult.mockRejectedValue(new Error("db locked"));
+    const sc2 = makeScreencastMocks();
+    const harness2 = makeHarness({ repo, screencast: sc2 });
+    await harness2
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness2.byName("uitest_save_case").execute(CTX, { name: "t" });
+    expect(sc2.sendFrame).toHaveBeenCalledWith("uitest:runFinished", {
+      runId: 77,
+      caseId: 41,
+      status: "error",
+    });
+  });
 });
 
 describe("uitest_close", () => {

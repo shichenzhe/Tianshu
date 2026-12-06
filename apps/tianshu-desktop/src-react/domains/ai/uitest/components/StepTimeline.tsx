@@ -40,7 +40,8 @@ export interface StepTimelineProps {
   results?: UitestStepRow[];
 }
 
-const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
+// 编辑器第一批 Task 5 导出化：step-forms 表单头复用同一映射（单源）
+export const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
   goto: Globe,
   act: MousePointerClick,
   extract: ScanText,

@@ -34,6 +34,7 @@ import { toRunRecord } from "../automation/automation.repo";
 import type { SessionLastMessage, SessionReadResult } from "@tianshu/protocol";
 import { revokeSession } from "../file-window/granted-paths";
 import { deleteChatThreadsBySession } from "../orchestration/checkpoint-store";
+import { uitestHost } from "../uitest/uitest-ipc";
 import { emitWorkspaceChanged } from "./workspace-change-bus";
 import { emitSessionChanged } from "./session-change-bus";
 import type { ArtifactListItem } from "../../../../src-react/domains/ai/api/artifact.api";
@@ -1266,6 +1267,13 @@ export class SessionRepository {
     // 聊天 checkpoint thread 批清（A2 批 Task 3 裁定 1/6）：审批挂起行同款
     // 会话删除面联动——事务成功后尽力清理（内部逐项吞错记 warn）
     await deleteChatThreadsBySession(id);
+    // uitest 浏览器 context 随会话删除回收（P2-3）：原全仓唯一回收入口是
+    // uitest_close 工具——删会话后 BrowserContext/宿主 Map 项滞留至应用
+    // 退出（每条数十 MB）。best-effort 吞错：回收失败不阻断删除主流程
+    // （无活跃测试会话时 closeSession 幂等 no-op）
+    await uitestHost()
+      .closeSession(id)
+      .catch(() => {});
     emitSessionChanged();
   }
 

@@ -60,6 +60,12 @@ vi.mock("electron", () => ({
   // 结构性写面埋点（2026-11-06）经 session-change-bus 全窗扇出——空窗集
   BrowserWindow: { getAllWindows: () => [] },
 }));
+// P2-3：session 删除联动回收 uitest 浏览器 context——mock uitest-ipc 的
+// host 单例出口（真实模块拉 playwright-core 全链，与 repo 单测面无关）
+const uitestIpcMock = vi.hoisted(() => ({
+  uitestHost: vi.fn(),
+}));
+vi.mock("../../electron/domains/ai/uitest/uitest-ipc", () => uitestIpcMock);
 // session.repo 引 commons/Log（Winston，模块加载即建 transport）——mock 掉避免测试写日志
 vi.mock("../../electron/commons/Log", () => ({
   default: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -99,6 +105,11 @@ describe("SessionRepository v5 扩展", () => {
     prismaStub.workspace.count.mockResolvedValue(1);
     prismaStub.workspace.findFirst.mockResolvedValue({ id: 2, userId: UID });
     prismaStub.session.findFirst.mockResolvedValue({ id: 1, userId: UID });
+    // P2-3：deleteSession 联动回收的缺省替身（幂等 no-op——用例各自覆写
+    // 观察调用/拒绝路径）
+    uitestIpcMock.uitestHost.mockReturnValue({
+      closeSession: vi.fn(async () => {}),
+    });
     repo = new SessionRepository();
   });
 
@@ -192,6 +203,30 @@ describe("SessionRepository v5 扩展", () => {
     });
     expect(prismaStub.session.delete).toHaveBeenCalledWith({
       where: { id: 7 },
+    });
+  });
+
+  it("deleteSession 联动回收 uitest 浏览器 context（P2-3）：closeSession(sessionId) 被调且回收失败不阻断删除", async () => {
+    const closeSession = vi.fn(async () => {});
+    uitestIpcMock.uitestHost.mockReturnValue({ closeSession });
+
+    await repo.deleteSession(7, UID);
+
+    // 删除编排处回收：sessionId 与被删会话一致
+    expect(closeSession).toHaveBeenCalledWith(7);
+    expect(prismaStub.session.delete).toHaveBeenCalledWith({
+      where: { id: 7 },
+    });
+
+    // 回收 reject（浏览器收口崩溃）→ best-effort 吞错，删除主流程仍成功
+    const closeReject = vi.fn(async () => {
+      throw new Error("context close failed");
+    });
+    uitestIpcMock.uitestHost.mockReturnValue({ closeSession: closeReject });
+    await expect(repo.deleteSession(8, UID)).resolves.toBeUndefined();
+    expect(closeReject).toHaveBeenCalledWith(8);
+    expect(prismaStub.session.delete).toHaveBeenLastCalledWith({
+      where: { id: 8 },
     });
   });
 

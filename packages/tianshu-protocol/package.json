@@ -1,5 +1,6 @@
 {
   "name": "@tianshu/protocol",
+  "description": "Shared protocol types & constants for Tianshu tri-platform (pure types, zero runtime deps)",
   "version": "0.1.2",
   "type": "commonjs",
   "main": "dist/index.js",
@@ -7,5 +8,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json"
   },
-  "files": ["dist"]
+  "files": [
+    "dist"
+  ]
 }

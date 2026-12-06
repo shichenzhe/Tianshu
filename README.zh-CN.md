@@ -127,6 +127,17 @@ npm run build       # 打包
 npm run check:drift # 双仓漂移巡检（与 tianshu-server 仍双份文件的基线守护）
 ```
 
+E2E 冒烟套件（完整清单见 `package.json`）：
+
+```bash
+npm run test:e2e:server    # 无头服务端通道冒烟
+npm run test:e2e:graph     # graph 通道冒烟
+npm run test:e2e:bridge    # 工具桥通道冒烟
+npm run test:e2e:ui        # 真浏览器 UI 冒烟
+npm run test:e2e:uitest    # uitest 域真浏览器冒烟
+npm run test:e2e:relayE2E  # relay 链路端到端加密抓帧（本机真 relay 子进程）
+```
+
 > 想基于天枢改造成自己的应用（改名 / appId / 更新源）？运行 `npm run init`（幂等）。
 
 ## 🧱 架构
@@ -141,7 +152,8 @@ npm run check:drift # 双仓漂移巡检（与 tianshu-server 仍双份文件的
 │   │   │   ├── commons/              # 日志 / Prisma / IPC 工具
 │   │   │   ├── infrastructure/       # 版本化 SQL 迁移脚本
 │   │   │   └── domains/              # 业务域：ai / project / option / user / app-settings /
-│   │   │                             #       security / server / server-face（entity + repo）
+│   │   │                             #       security / console / face（entity + repo；2026-12-02 由
+#       server / server-face 改名）
 │   │   ├── src-react/                # 渲染进程
 │   │   │   ├── components/           # shadcn/ui 公共组件
 │   │   │   ├── domains/              # 业务域前端（api / views / components / store）
@@ -174,6 +186,8 @@ npm run check:drift # 双仓漂移巡检（与 tianshu-server 仍双份文件的
 
 ## 📖 文档
 
+- [新人上手指南](docs/onboarding.md) —— 从 clone 到改出第一个 bug 的最短路径
+- [docs 目录导读](docs/README.md) —— 文档树地图
 - [如何添加业务域 & AI 模块演进（P1–P3）](docs/guide.md)
 - [自建更新服务器](docs/update-server.md)
 

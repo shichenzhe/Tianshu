@@ -127,6 +127,17 @@ npm run build       # Package for release
 npm run check:drift # Drift patrol for files still duplicated with tianshu-server
 ```
 
+E2E smoke suites (see `package.json` for the full list):
+
+```bash
+npm run test:e2e:server    # Headless-server channel smoke
+npm run test:e2e:graph     # Graph channel smoke
+npm run test:e2e:bridge    # Tool-bridge channel smoke
+npm run test:e2e:ui        # Real-browser UI smoke
+npm run test:e2e:uitest    # uitest-domain real-browser smoke
+npm run test:e2e:relayE2E  # Relay path with frame capture (spawns a real relay)
+```
+
 > Want to fork Tianshu into your own app (name / appId / update feed)? Run `npm run init` (idempotent).
 
 ## 🧱 Architecture
@@ -141,7 +152,8 @@ Three apps sit symmetrically under `apps/*` (desktop / headless server / mobile)
 │   │   │   ├── commons/              # Logging, Prisma, IPC utils
 │   │   │   ├── infrastructure/       # Versioned SQL migrations
 │   │   │   └── domains/              # Domains: ai / project / option / user / app-settings /
-│   │   │                             #       security / server / server-face (entity + repo)
+│   │   │                             #       security / console / face (entity + repo; renamed
+│   │   │                             #       from server / server-face on 2026-12-02)
 │   │   ├── src-react/                # Renderer process
 │   │   │   ├── components/           # Shared UI components (shadcn/ui)
 │   │   │   ├── domains/              # Frontend domains (api / views / components / store)
@@ -174,6 +186,8 @@ Dev & build for the three apps and shared packages (run from the repo root; `-w`
 
 ## 📖 Docs
 
+- [Onboarding guide](docs/onboarding.md) — from clone to your first fix (in Chinese)
+- [Docs index](docs/README.md) — map of the docs tree (in Chinese)
 - [Adding a domain & the AI module evolution (P1–P3)](docs/guide.md) (in Chinese)
 - [Self-hosted update server](docs/update-server.md)
 

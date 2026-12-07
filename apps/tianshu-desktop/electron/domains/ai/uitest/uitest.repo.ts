@@ -37,7 +37,9 @@ export type TestRunSlimRow = Omit<TestRunRow, "stepsSnapshotJson">;
 export type TestStepResultRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testStepResult.findFirst>>
 >;
-/** 中心用例载荷（四期 T4 casePull/caseSync 下行全量五字段；凭据引用不在此列） */
+/** 中心用例载荷（四期 T4 casePull/caseSync 下行全量六字段；凭据引用不在此
+ *  列）。configJson（EN1 工程版批 1）：旧 server 载荷缺席——upsert 侧
+ *  归一 null（全缺省，Task 0 兼容定案「字段缺席容 null」） */
 export interface CentralCacheInput {
   centralId: string;
   name: string;
@@ -45,6 +47,7 @@ export interface CentralCacheInput {
   description?: string | null;
   stepsJson: string;
   tagsJson?: string | null;
+  configJson?: string | null;
 }
 
 export default class UitestRepo {
@@ -71,6 +74,7 @@ export default class UitestRepo {
     description?: string;
     baseUrl?: string;
     stepsJson: string;
+    configJson?: string;
     tagsJson?: string;
     credentialId?: number;
     storageStateRelPath?: null;
@@ -83,6 +87,7 @@ export default class UitestRepo {
         description: input.description ?? null,
         baseUrl: input.baseUrl ?? null,
         stepsJson: input.stepsJson,
+        configJson: input.configJson ?? null,
         tagsJson: input.tagsJson ?? null,
         ...(input.credentialId !== undefined
           ? { credentialId: input.credentialId }
@@ -102,6 +107,9 @@ export default class UitestRepo {
    *  库——save_case（uitest-tools）与 uitest:caseUpdate（uitest-ipc）两
    *  写径共用本方法，步骤结构变则 stepIndex 对位失义，不清则视觉比对
    *  幻影失败；未变更/未提供不清（改名等编辑不触发重捕获）。
+   *  configJson（EN1 工程版批 1）透传同规则：基线绑定步骤结构，
+   *  vars 类配置变更不清基线（null=清配置回全缺省，credentialId 解绑
+   *  同款键语义）。
    *  credentialId（三期→编辑器一批 R9）：save_case 更新模式新铸凭据后回
    *  写引用；编辑器第一批起 IPC caseUpdate 白名单含此键（详情页凭据下
    *  拉绑定/解绑），R9 值校验防悬空——须为本人 credentialRecord 行，
@@ -122,6 +130,7 @@ export default class UitestRepo {
       description?: string;
       baseUrl?: string;
       stepsJson?: string;
+      configJson?: string | null;
       tagsJson?: string;
       enabled?: boolean;
       credentialId?: number | null;
@@ -164,6 +173,7 @@ export default class UitestRepo {
       });
       if (!cred) throw new Error("凭据不存在或无权访问");
     }
+    // 清基线仅看 stepsJson（基线绑定步骤结构，vars 类配置变更不清——EN1）
     if (patch.stepsJson !== undefined && owned.stepsJson !== patch.stepsJson) {
       await UitestRepo.clearBaselines(id);
     }
@@ -631,12 +641,15 @@ export default class UitestRepo {
    *  I1 轮 2026-11-29：两键查径会跨工作空间命中不可见行静默刷新）——
    *  无则新建本地只读缓存行（enabled=true、credentialId=null、
    *  storageStateRelPath=null、centralId 挂接、挂当前 workspace）；有则
-   *  仅刷新中心权威五字段 name/baseUrl/description/stepsJson/tagsJson——
-   *  id（引用稳定）、enabled/credentialId/storageStateRelPath/centralId
-   *  等本地字段不动。直写不经 updateCase（R69 会自拦）；清基线照
-   *  updateCase R29 同一单点惯例（同轮评审 Important I1）：刷新 stepsJson
-   *  值变更时先清该用例基线目录再落库——中心同步步骤重排/增删后旧基线
-   *  stepIndex 对位失义，不清则视觉比对幻影失败/假通过。
+   *  仅刷新中心权威六字段 name/baseUrl/description/stepsJson/tagsJson/
+   *  configJson（EN1 工程版批 1 入权威集——载荷缺席归一 null=全缺省，
+   *  Task 0 兼容定案）——id（引用稳定）、enabled/credentialId/
+   *  storageStateRelPath/centralId 等本地字段不动。直写不经 updateCase
+   *  （R69 会自拦）；清基线照 updateCase R29 同一单点惯例（同轮评审
+   *  Important I1）：刷新 stepsJson 值变更时先清该用例基线目录再落库——
+   *  中心同步步骤重排/增删后旧基线 stepIndex 对位失义，不清则视觉比对
+   *  幻影失败/假通过；configJson 变更不清（基线绑定步骤结构，vars 类
+   *  配置变更不清——EN1）。
    *  并发兜底（P2-2，v18 唯一索引 (userId, workspaceId, centralId)）：
    *  同键并发拉取双 create 的竞态由 P2002 唯一冲突捕获转重查（同键
    *  findExisting 必命中冲突行——冲突三列全等非空）——后到方转就地刷新，
@@ -653,12 +666,13 @@ export default class UitestRepo {
         where: { userId, workspaceId, centralId: input.centralId },
       });
     let existing = await findExisting();
-    const fiveFields = {
+    const sixFields = {
       name: input.name,
       baseUrl: input.baseUrl,
       description: input.description ?? null,
       stepsJson: input.stepsJson,
       tagsJson: input.tagsJson ?? null,
+      configJson: input.configJson ?? null,
     };
     if (!existing) {
       try {
@@ -666,7 +680,7 @@ export default class UitestRepo {
           data: {
             userId,
             workspaceId,
-            ...fiveFields,
+            ...sixFields,
             enabled: true,
             credentialId: null,
             storageStateRelPath: null,
@@ -683,12 +697,13 @@ export default class UitestRepo {
         if (!existing) throw cause;
       }
     }
+    // 清基线仅看 stepsJson（基线绑定步骤结构，vars 类配置变更不清——EN1）
     if (existing.stepsJson !== input.stepsJson) {
       await UitestRepo.clearBaselines(existing.id);
     }
     await prisma.testCase.update({
       where: { id: existing.id },
-      data: fiveFields,
+      data: sixFields,
     });
     return { caseId: existing.id, created: false };
   }
@@ -739,20 +754,27 @@ export default class UitestRepo {
   }
 
   /** 失败步/screenshot 步产物：写 <root>/uitest/runs/<runId>/step-<n>.png，
-   * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库 */
+   * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库。
+   * occurrence（EN3 平铺落表，Task 6）：同 index 第几次出现（0 基）——
+   * loop/branch 子步 outcome 与父步同 index，重复 index 的截图按
+   * step-<n>-<k>.png 加后缀防同名覆盖；缺省 0 文件名与既有
+   * step-<n>.png 逐字节一致（无重复 index 的历史行为零变化） */
   static async saveStepScreenshot(
     runId: number,
     stepIndex: number,
     data: Buffer,
     rootDir?: string,
+    occurrence = 0,
   ): Promise<string> {
-    const rel = `uitest/runs/${runId}/step-${stepIndex}.png`;
+    const fileName = `step-${stepIndex}${
+      occurrence > 0 ? `-${occurrence}` : ""
+    }.png`;
     UitestRepo.writeShot(
       path.join(rootDir ?? appDataHome(), "uitest", "runs", String(runId)),
-      `step-${stepIndex}.png`,
+      fileName,
       data,
     );
-    return rel;
+    return `uitest/runs/${runId}/${fileName}`;
   }
 
   /** 清该用例视觉基线目录（三期 R25/R29：uitest/baselines/<caseId>/，

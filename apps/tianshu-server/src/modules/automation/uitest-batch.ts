@@ -7,7 +7,8 @@
  * 函数语义：聚合 uitestResultJson/全缺硬停/零 LLM；差异点（中心库形状
  * 决定）：键控 centralCaseId（字符串）非本地 caseId、无 enabled 停用态
  * （中心用例无停用列——无 skipped 项）、无 failFast/observe 目标参数
- * （v1 快照仅 centralCaseIds——schema 注释契约）、无 notifyBody（R93
+ * （v1 快照仅 centralCaseIds；工程版批 1 EN2 起同扩可选 varsOverride
+ * 覆盖层）、无 notifyBody（R93
  * 通知留 ⑤，本线 run 状态变化只落台账）。语义逐字（R20 镜像）：已删
  * （中心不存在）=case_missing 项（不中断批、不进批 status）；全缺/空集=
  * failed+case_missing_all+hardStop（executeUitestTask 据此照 graph_missing
@@ -21,9 +22,15 @@
 import { z } from 'zod';
 
 /** 目标快照（automationTask.uitestTargetJson；{centralCaseIds: string[]}
- * 序列化——schema.prisma 列注释契约） */
+ * 序列化——schema.prisma 列注释契约）。varsOverride（工程版批 1 EN2，
+ * 桌面 uitest-batch.ts 镜像位）：调度触发面变量覆盖层——值域只开 string
+ * （与桌面 replayCase opts/IPC 通道面同口径；数组值属 configJson.vars
+ * 静态层，loop.over 消费，触发覆盖面不开放），透传链 UitestBatchDeps
+ * .replay opts → ExecuteRequest.varsOverride → runTestSteps vars 最上层
+ * （后层胜）；可选位零缺省：缺席键不带（无覆盖时逐行为零变化）。 */
 export interface UitestTarget {
   centralCaseIds: string[];
+  varsOverride?: Record<string, string>;
 }
 
 /** 聚合项（automationRun.uitestResultJson 数组元素；runId 仅执行项有值
@@ -46,7 +53,10 @@ export interface UitestBatchOutcome {
 }
 
 /** 单用例重放摘要（T2 executor.runOnce 返回面——finishRun 终态计数 +
- *  TestRun id；durationMs 为 runOnce 执行墙钟） */
+ *  TestRun id；durationMs 为 runOnce 执行墙钟。error（工程版批 1 EN6，
+ *  桌面 ReplayRunSummary.error 同构位）：可选——executor 每 attempt 填
+ *  results.error ?? null，retry 轮次前缀「[retry 第N次]」落此面；真实
+ *  留痕=每 attempt 一行 TestRun（前缀仅返回摘要面，批聚合项不消费） */
 export interface UitestReplaySummary {
   id: string;
   status: string;
@@ -54,6 +64,7 @@ export interface UitestReplaySummary {
   failedSteps: number;
   totalSteps: number;
   durationMs?: number | null;
+  error?: string | null;
 }
 
 export interface UitestBatchDeps {
@@ -63,16 +74,22 @@ export interface UitestBatchDeps {
     centralCaseId: string,
   ) => Promise<{ id: string; name: string } | null>;
   /** 单用例重放（真实接线=UitestExecutorService.runOnce——批成员恒
-   *  schedule 语义触发并挂 automationRunId，R97/spec §4） */
+   *  schedule 语义触发并挂 automationRunId，R97/spec §4；varsOverride=
+   *  EN2 调度触发面覆盖层透传） */
   replay: (
     memberId: string,
     centralCaseId: string,
-    opts: { automationRunId?: number },
+    opts: {
+      automationRunId?: number;
+      varsOverride?: Record<string, string>;
+    },
   ) => Promise<UitestReplaySummary>;
 }
 
 const uitestTargetSchema = z.object({
   centralCaseIds: z.array(z.string().min(1)).min(1),
+  // EN2 触发面覆盖层（可选不带缺省值——缺席即键缺席，非空对象占位）
+  varsOverride: z.record(z.string(), z.string()).optional(),
 });
 
 /** 目标快照解析：null/非法 JSON/结构不合（centralCaseIds 空/含非串）一律
@@ -133,7 +150,13 @@ export async function runUitestBatch(
       const summary = await deps.replay(
         input.triggeredByMemberId,
         centralCaseId,
-        { automationRunId: input.automationRunId },
+        {
+          automationRunId: input.automationRunId,
+          // EN2 覆盖层条件展开：缺席不带键（既有调用形状零变化）
+          ...(input.target.varsOverride !== undefined
+            ? { varsOverride: input.target.varsOverride }
+            : {}),
+        },
       );
       items.push({
         centralCaseId,

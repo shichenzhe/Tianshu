@@ -20,7 +20,7 @@ import {
   assertUrl,
   runTestSteps,
 } from "./runner";
-import type { StepOutcome } from "./runner";
+import type { StepOutcome, UitestDriver } from "./runner";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
 function makeFakeDriver() {
@@ -640,5 +640,500 @@ describe("assertUrl", () => {
 
   it("正常 https 放行", () => {
     expect(assertUrl("https://example.com/login")).toBeNull();
+  });
+});
+
+// EN2（工程版批 1 Task 5）：vars 运行时数据流——extract 产出注入运行时
+// 池供后续步消费、未定义变量该步 failed 指名且不触达 driver（插值先于
+// runStep）、opts.vars 作初始池（extract 名可插值：${prefix} 先解析再
+// 落池）。无 goto 步不涉稳定窗，真定时器直跑（每步 race 限时器随步结
+// 算即清）；brief 给定的 driver 内联字面量带 UitestDriver 注解——string
+// extract 产出与 makeFakeDriver 的对象产出类型不同，直注免 cast。
+describe("runTestSteps vars 数据流（EN2）", () => {
+  it("extract 产出注入后续步消费", async () => {
+    const seen: string[] = [];
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async (step) => {
+        seen.push(String((step as { value?: string }).value));
+      },
+      extract: async () => "tok_123",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    const result = await runTestSteps(
+      driver,
+      [
+        { kind: "extract", name: "token", schemaHint: "x" },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${token}",
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["tok_123"]);
+  });
+
+  it("未定义变量该步 failed 并指名，不触达 driver", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${ghost}",
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("ghost");
+    expect(driver.act).not.toHaveBeenCalled();
+  });
+
+  it("opts.vars 作初始池：extract 名可插值，产出落池供后续步消费", async () => {
+    // brief 原块 act 值写作 ${prefix_1}（另一变量名，未定义必 failed），
+    // 与其自注意图「产变量名 tok_1，后续步消费」矛盾——消费端对齐意图
+    // 改 ${tok_1}（插值后的 extract.name）
+    const seen: string[] = [];
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async (step) => {
+        seen.push(String((step as { value?: string }).value));
+      },
+      extract: async () => "v1",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    const result = await runTestSteps(
+      driver,
+      [
+        { kind: "extract", name: "${prefix}_1", schemaHint: "x" },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${tok_1}",
+        },
+      ],
+      { assertUrl: () => null, vars: { prefix: "tok" } },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["v1"]);
+  });
+});
+
+// EN3（工程版批 1 Task 6）：loop/branch 块执行——over（数组变量）/count
+// （轮次序号）驱动轮次、as 注入运行时池、子步 outcome 平铺（index=父步
+// index，detail 前缀 [as=值]）、子步失败停块且后续主步 skipped、branch
+// 条件四 op（exists 按变量定义判定不插值——空串也算已定义）。无 goto 步
+// 不涉稳定窗，真定时器直跑（同上方 EN2 describe 口径）。
+/** EN3 fake 基座：全方法即席成功，act/screenshot 行为按用例覆写 */
+function fakeDriverWith(
+  overrides: Partial<Pick<UitestDriver, "act" | "screenshot">> = {},
+): UitestDriver {
+  return {
+    goto: async () => {},
+    act: overrides.act ?? (async () => {}),
+    extract: async () => "",
+    expect: async () => ({ passed: true, diff: "" }),
+    wait: async () => {},
+    screenshot: overrides.screenshot ?? (async () => Buffer.alloc(0)),
+    viewportScreenshot: async () => Buffer.alloc(0),
+  };
+}
+
+/** fake：act 记录插值后的 value（loop as 注入的行为观测面） */
+function fakeDriverWithActCapture(seen: string[]): UitestDriver {
+  return fakeDriverWith({
+    act: async (step) => {
+      seen.push(step.value ?? "");
+    },
+  });
+}
+
+/** fake：act value 命中给定值时抛错（子步失败停块观测面） */
+function fakeDriverFailingOnValue(failValue: string): UitestDriver {
+  return fakeDriverWith({
+    act: async (step) => {
+      if (step.value === failValue) {
+        throw new Error(`元素不可点击：${String(step.value)}`);
+      }
+    },
+  });
+}
+
+/** fake：screenshot 步记录 note（branch 分流观测面） */
+function fakeDriverMarkingKind(ran: string[]): UitestDriver {
+  return fakeDriverWith({
+    screenshot: async (note?: string) => {
+      ran.push(note ?? "");
+      return Buffer.alloc(0);
+    },
+  });
+}
+
+describe("runTestSteps loop/branch 执行（EN3）", () => {
+  it("loop count 循环执行子步，as 缺省 item 注入", async () => {
+    const seen: string[] = [];
+    const driver = fakeDriverWithActCapture(seen); // act 记录 value
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          count: 2,
+          as: "cur",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${cur}",
+            },
+          ],
+        },
+      ],
+      { assertUrl: () => null, vars: {} },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["0", "1"]); // count 模式 as 注入轮次序号字符串
+  });
+
+  it("loop over 数组逐元素注入", async () => {
+    const seen: string[] = [];
+    await runTestSteps(
+      fakeDriverWithActCapture(seen),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+      ],
+      { assertUrl: () => null, vars: { users: ["alice", "bob"] } },
+    );
+    expect(seen).toEqual(["alice", "bob"]);
+  });
+
+  it("loop 子步失败停块、run failed、后续主步 skipped", async () => {
+    const driver = fakeDriverFailingOnValue("bob"); // act value=bob 时抛错
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot" },
+      ],
+      {
+        assertUrl: () => null,
+        vars: { users: ["alice", "bob", "carol"] },
+      },
+    );
+    expect(result.status).toBe("failed");
+    // 子步平铺：alice passed、bob failed、carol 无；screenshot skipped
+    const statuses = result.outcomes.map((o) => o.status);
+    expect(statuses).toEqual(["passed", "failed", "skipped"]);
+    expect(result.outcomes[1].detail).toContain("bob"); // detail 前缀带元素值
+  });
+
+  it("branch eq 命中走 then", async () => {
+    const ran: string[] = [];
+    const driver = fakeDriverMarkingKind(ran); // screenshot 步记录 note
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "branch",
+          condition: { left: "${env}", op: "eq", right: "staging" },
+          then: [{ kind: "screenshot", note: "in-then" }],
+          else: [{ kind: "screenshot", note: "in-else" }],
+        },
+      ],
+      { assertUrl: () => null, vars: { env: "staging" } },
+    );
+    expect(result.status).toBe("passed");
+    expect(ran).toEqual(["in-then"]);
+  });
+
+  it("branch exists 按变量定义判定（不插值）", async () => {
+    const ran: string[] = [];
+    await runTestSteps(
+      fakeDriverMarkingKind(ran),
+      [
+        {
+          kind: "branch",
+          condition: { left: "${maybe}", op: "exists" },
+          then: [{ kind: "screenshot", note: "yes" }],
+          else: [{ kind: "screenshot", note: "no" }],
+        },
+      ],
+      { assertUrl: () => null, vars: { maybe: "" } }, // 空串也算已定义
+    );
+    expect(ran).toEqual(["yes"]);
+  });
+
+  it("branch eq 不二次展开：变量值含字面 ${} 原样参与比较（终审 Minor 1）", async () => {
+    // 两变量值同为含字面 ${name} 的串（name 未定义）——上游单遍插值后
+    // left/right 均为字面「user=${name}」：eq 命中走 then；若 runBranch
+    // 内再插值一次会按未定义变量 name 误报 failed（then 不跑）
+    const ran: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverMarkingKind(ran),
+      [
+        {
+          kind: "branch",
+          condition: { left: "${tpl}", op: "eq", right: "${expected}" },
+          then: [{ kind: "screenshot", note: "in-then" }],
+          else: [{ kind: "screenshot", note: "in-else" }],
+        },
+      ],
+      {
+        assertUrl: () => null,
+        vars: { tpl: "user=${name}", expected: "user=${name}" },
+      },
+    );
+    expect(result.status).toBe("passed");
+    expect(ran).toEqual(["in-then"]);
+  });
+
+  it("loop over 池值为 JSON 串（extract 注入形态）→ parse 回数组逐元素（终审 Minor 2）", async () => {
+    const seen: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverWithActCapture(seen),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+      ],
+      // 非 string[] 的串值以 JSON 串形态入池（extract 产出 JSON.stringify
+      // 注入的路径）——over 解析按裁定 parse 回 string[] 消费
+      { assertUrl: () => null, vars: { users: '["alice","bob"]' } },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["alice", "bob"]);
+  });
+
+  it("loop over 池值非数组非 JSON 串 → 该步 failed 指名变量，余步 skipped（终审 Minor 2）", async () => {
+    // makeFakeDriver（vi.fn 面）：断言 act 零触达需 spy——over 解析失败
+    // 先于任何子步执行
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot" },
+      ],
+      // 非 JSON 串（parse 抛错）与「parse 成功但非 string[]」（如数字串
+      // "42"）同归失败文案——over 源必须是数组变量
+      { assertUrl: () => null, vars: { users: "not-json" } },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("users"); // 指名变量
+    expect(result.outcomes[1].status).toBe("skipped");
+    expect(driver.act).not.toHaveBeenCalled();
+  });
+});
+
+// EN1（工程版批 1 Task 7）：stopOnFailure——缺省失败即停（现状回归）/
+// false 时 failed 步继续收集全部失败 / false 时 error 步仍停（基建故障
+// 无继续意义）。无 goto 步不涉稳定窗，真定时器直跑（同 EN2/EN3 describe
+// 口径）。brief 首例原文 [screenshotSteps3] 多包一层数组与末例裸用矛盾
+// 且类型不过（UitestStep[] 无嵌套数组步型），按意图对齐为裸用（同 Task 5
+// 「${prefix_1}」brief 矛盾对齐意图先例）。
+/** EN1 步序样本：三连 screenshot（failed 定位与续跑观测面） */
+const screenshotSteps3: UitestStep[] = [
+  { kind: "screenshot" },
+  { kind: "screenshot" },
+  { kind: "screenshot" },
+];
+
+/** EN1 error 样本：视觉步（无 visual ctx 即步 error，先于 driver 触达）
+ * 后随 screenshot——error 恒停观测面 */
+const visualThenScreenshot: UitestStep[] = [
+  { kind: "expect", matcher: "screenshot", args: {} },
+  { kind: "screenshot" },
+];
+
+/** fake：第 N 次（0 起）screenshot 调用起恒抛错、之前成功（失败定位面
+ * ——false 续跑用例里后续步同样失败，验证「收集全部失败」而非误绿） */
+function fakeDriverFailAt(failIndex: number): UitestDriver {
+  let called = 0;
+  return fakeDriverWith({
+    screenshot: async () => {
+      if (called++ >= failIndex) {
+        throw new Error(`screenshot 第 ${failIndex + 1} 次调用起失败`);
+      }
+      return Buffer.alloc(0);
+    },
+  });
+}
+
+/** fake：视觉步 error 场景基座（error 产自缺 visual ctx，不触 driver） */
+function fakeDriverErrorAtVisualStep(): UitestDriver {
+  return fakeDriverWith();
+}
+
+describe("stopOnFailure（EN1）", () => {
+  it("缺省失败即停（现状回归）", async () => {
+    const result = await runTestSteps(fakeDriverFailAt(1), screenshotSteps3, {
+      assertUrl: () => null,
+    });
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "skipped",
+    ]);
+  });
+
+  it("false 时 failed 继续、收集全部失败", async () => {
+    const result = await runTestSteps(fakeDriverFailAt(1), screenshotSteps3, {
+      assertUrl: () => null,
+      stopOnFailure: false,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "failed",
+    ]);
+  });
+
+  it("false 时 error 仍停（基建故障无继续意义）", async () => {
+    const result = await runTestSteps(
+      fakeDriverErrorAtVisualStep(),
+      visualThenScreenshot,
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("error");
+    expect(result.outcomes[1].status).toBe("skipped");
+  });
+
+  it("false 时插值失败步继续且 act outcome 带 action（Task 5 评审形态对称收口）", async () => {
+    const seen: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverWithActCapture(seen),
+      [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${ghost}",
+        },
+        { kind: "act", action: "click", locators: [{ by: "testId", id: "b" }] },
+      ],
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("ghost");
+    expect(result.outcomes[0].action).toBe("fill");
+    expect(result.outcomes[1].status).toBe("passed"); // failed 续跑
+    expect(result.outcomes[1].action).toBe("click"); // 第二条是 click 步本体
+    // outcomes 与 steps 等长对齐（评审 P0 回归锚：插值失败步不得
+    // fall-through 以未插值原步再执行——曾产 index=0 双条目）
+    expect(result.outcomes).toHaveLength(2);
+    // 插值失败步不触达 driver（对齐既有「不触达」口径）：seen 只含
+    // click 步产出（value 缺省空串），无 ${ghost} 字面量、无双执行
+    expect(seen).toEqual([""]);
+  });
+
+  it("false 时块内 failed 停块（后续轮不跑）、外层主步继续", async () => {
+    const result = await runTestSteps(
+      fakeDriverFailingOnValue("bob"),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot", note: "after-loop" },
+      ],
+      {
+        assertUrl: () => null,
+        stopOnFailure: false,
+        vars: { users: ["alice", "bob", "carol"] },
+      },
+    );
+    expect(result.status).toBe("failed");
+    // 块内既有语义不变：bob failed 停块（carol 无 outcome）；外层续跑
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "passed",
+    ]);
+  });
+
+  it("false 时块内 error 仍停（外层主步 skipped，恒停语义穿透块）", async () => {
+    const result = await runTestSteps(
+      fakeDriverWith(),
+      [
+        {
+          kind: "loop",
+          count: 1,
+          steps: [{ kind: "expect", matcher: "screenshot", args: {} }],
+        },
+        { kind: "screenshot" },
+      ],
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("error");
+    expect(result.outcomes.map((o) => o.status)).toEqual(["error", "skipped"]);
   });
 });

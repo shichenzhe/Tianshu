@@ -488,6 +488,93 @@ describe('CentralCaseService（四期二线中心用例库 spec 2026-11-28）', 
     });
   });
 
+  describe('configJson（EN1 工程版批 1 Task 12a：vars/datasets/viewport 等执行配置）', () => {
+    const CFG_A = JSON.stringify({ vars: { user: 'admin' }, retryCount: 1 });
+    const CFG_B = JSON.stringify({ stopOnFailure: false, datasets: [] });
+
+    it('createCase：主行与首版快照均落 configJson；缺省 null 全链路等值', async () => {
+      const { id } = await svc.createCase(
+        { ...CASE_BASE, configJson: CFG_A },
+        jia,
+      );
+      const row = await db.prisma.centralTestCase.findUnique({
+        where: { id },
+      });
+      expect(row!.configJson).toBe(CFG_A);
+      const snapshot = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: id, version: 1 },
+      });
+      expect(snapshot!.configJson).toBe(CFG_A);
+      // 缺省（旧客户端 publish 不带字段）→ null（严格向后兼容）
+      const bare = await svc.createCase({ ...CASE_BASE }, jia);
+      const bareRow = await db.prisma.centralTestCase.findUnique({
+        where: { id: bare.id },
+      });
+      expect(bareRow!.configJson).toBeNull();
+    });
+
+    it('updateCase：patch 换值主行+快照同步；显式 null 清空且快照不回填旧值；缺省不动', async () => {
+      const { id } = await svc.createCase(
+        { ...CASE_BASE, configJson: CFG_A },
+        jia,
+      );
+      // 换值
+      await svc.updateCase(id, 1, { configJson: CFG_B }, yi);
+      let row = await db.prisma.centralTestCase.findUnique({ where: { id } });
+      expect(row!.configJson).toBe(CFG_B);
+      const v2 = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: id, version: 2 },
+      });
+      expect(v2!.configJson).toBe(CFG_B);
+      // 显式 null 清空：主行 null、快照也 null（合并后状态——?? 回填旧值即错）
+      await svc.updateCase(id, 2, { configJson: null }, yi);
+      row = await db.prisma.centralTestCase.findUnique({ where: { id } });
+      expect(row!.configJson).toBeNull();
+      const v3 = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: id, version: 3 },
+      });
+      expect(v3!.configJson).toBeNull();
+      // 缺省不动
+      await svc.updateCase(id, 3, { name: '只改名' }, yi);
+      row = await db.prisma.centralTestCase.findUnique({ where: { id } });
+      expect(row!.configJson).toBeNull();
+      const v4 = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: id, version: 4 },
+      });
+      expect(v4!.configJson).toBeNull();
+    });
+
+    it('rollbackCase：从版本快照还原 configJson（R66 快照列缺则回滚丢配置）', async () => {
+      const { id } = await svc.createCase(
+        { ...CASE_BASE, configJson: CFG_A },
+        jia,
+      ); // v1: CFG_A
+      await svc.updateCase(id, 1, { configJson: CFG_B, name: '二版' }, yi); // v2: CFG_B
+      await svc.updateCase(id, 2, { name: '三版' }, jia); // v3: 未动 configJson（CFG_B）
+      // 回滚到 v1：主行 configJson 回 CFG_A，新 v4 快照也携 CFG_A
+      const rolled = await svc.rollbackCase(id, 1, 3, jia);
+      expect(rolled.version).toBe(4);
+      const row = await db.prisma.centralTestCase.findUnique({
+        where: { id },
+      });
+      expect(row!.configJson).toBe(CFG_A);
+      const v4 = await db.prisma.centralTestCaseVersion.findFirst({
+        where: { caseId: id, version: 4 },
+      });
+      expect(v4!.configJson).toBe(CFG_A);
+    });
+
+    it('getCase：configJson 随详情全量透出（缺省 null）', async () => {
+      const withCfg = await svc.createCase(
+        { ...CASE_BASE, configJson: CFG_A },
+        jia,
+      );
+      expect((await svc.getCase(withCfg.id)).configJson).toBe(CFG_A);
+      const bare = await svc.createCase({ ...CASE_BASE }, jia);
+      expect((await svc.getCase(bare.id)).configJson).toBeNull();
+    });
+  });
+
   describe('versionList（倒序、不含 stepsJson）', () => {
     it('版本链倒序返回、modifiedBy 为 displayName', async () => {
       const { id } = await svc.createCase({ ...CASE_BASE }, jia); // v1 甲

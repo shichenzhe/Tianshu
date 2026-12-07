@@ -19,10 +19,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isToolError, toolResultText } from "@tianshu/core";
+import { isToolError, toolResultText, type UitestDriver } from "@tianshu/core";
 import { PNG } from "pngjs";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
-import { makeUitestTools } from "../../electron/domains/ai/uitest/uitest-tools";
+import {
+  makeUitestTools,
+  persistUitestOutcomes,
+} from "../../electron/domains/ai/uitest/uitest-tools";
 import { CREDENTIAL_FIELD } from "../../electron/domains/ai/uitest/uitest-storage-state";
 import type {
   ToolContext,
@@ -776,12 +779,13 @@ describe("uitest_save_case", () => {
         totalSteps: 4,
       }),
     );
-    // screenshot 步产物落 runs 域
+    // screenshot 步产物落 runs 域（occurrence 0——无重复 index 无后缀）
     expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
       3,
       expect.any(Buffer),
       tmpRoot,
+      0,
     );
     expect(ephemeralCloses).toHaveLength(1);
     expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
@@ -828,12 +832,13 @@ describe("uitest_save_case", () => {
         totalSteps: 3,
       }),
     );
-    // 失败步（index 1）强制截图落 runs 域
+    // 失败步（index 1）强制截图落 runs 域（occurrence 0——无重复 index）
     expect(harness.repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
       1,
       expect.any(Buffer),
       tmpRoot,
+      0,
     );
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
   });
@@ -1501,5 +1506,170 @@ describe("R42 工具面钉（会话内无基线语义）", () => {
     expect(desc).toContain("screenshot");
     expect(desc).toContain("基线");
     expect(desc).toContain("credentialName");
+  });
+});
+
+/** 工程版批 1 Task 11：save_case 验证重放消费 configJson（更新模式保留的
+ *  用例级配置）——vars/stopOnFailure 与 replayCase executeOnce 同模式
+ *  （datasets/retry 不展开：验证重放是保存后行为预演的单 run 面）。 */
+describe("save_case 验证重放消费 configJson（工程版批 1 Task 11）", () => {
+  it("configJson vars → 验证 run goto 收插值实参", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({ vars: { env: "staging" } }),
+    });
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "环境用例",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/${env}" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(harness.ephemeralPage.goto.mock.calls[0][0]).toBe(
+      "https://example.com/staging",
+    );
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed", passedSteps: 1 }),
+    );
+  });
+
+  it("configJson stopOnFailure:false → 验证 run 续跑收集（后续步照执行）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({ stopOnFailure: false }),
+    });
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "续跑用例",
+      caseId: 12,
+      steps: [
+        { kind: "goto", url: "https://example.com/${missing}" },
+        { kind: "goto", url: "https://example.com/ok" },
+      ],
+    });
+
+    // 第一步插值失败（缺变量）+ stopOnFailure:false → 第二步照跑通过
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "failed", passedSteps: 1 }),
+    );
+  });
+
+  it("无 configJson → 验证 run 行为不变（失败即停，passedSteps 0）", async () => {
+    const repo = makeRepoMock();
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "缺省用例",
+      caseId: 12,
+      steps: [
+        { kind: "goto", url: "https://example.com/${missing}" },
+        { kind: "goto", url: "https://example.com/ok" },
+      ],
+    });
+
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "failed", passedSteps: 0 }),
+    );
+  });
+});
+
+// EN3 平铺落表（Task 6 终审 Minor 3）：loop/branch 子步 outcome 与父步同
+// index——persistUitestOutcomes 按「同 index 第几次出现」给 saveStepScreenshot
+// 传 occurrence（k=0 省略后缀），是 loop 多轮截图防同名覆盖的唯一机制。
+// repo 侧文件名后缀另由 uitest-repo.test.ts 锚定；此处锚计数接线。
+describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => {
+  it("同 index 两次 screenshot 产物 → 依次 k=0/k=1，异 index 重置 k=0", async () => {
+    const repo = makeRepoMock();
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async () => {},
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    // 模拟 loop 两轮 screenshot 子步（index 均 0）+ 后续主步（index 1）
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 0,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("round-1"),
+        },
+        {
+          index: 0,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("round-2"),
+        },
+        {
+          index: 1,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("next"),
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenCalledTimes(3);
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      1,
+      77,
+      0,
+      Buffer.from("round-1"),
+      "/tmp/shots",
+      0,
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      2,
+      77,
+      0,
+      Buffer.from("round-2"),
+      "/tmp/shots",
+      1,
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      3,
+      77,
+      1,
+      Buffer.from("next"),
+      "/tmp/shots",
+      0,
+    );
+    // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
+    expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
   });
 });

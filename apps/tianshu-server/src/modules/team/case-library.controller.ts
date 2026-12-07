@@ -39,8 +39,10 @@ import {
 } from './central-case.service';
 
 /** 发布/新建入参（R61/R62 载荷面）：stepsJson 非空 JSON 文本；description/
- *  tagsJson 可缺省（@IsOptional 对 null 同样放行——update patch 显式 null
- *  即清空的语义在 service，发布面 null 与缺省等价）。credentialRef 为四期
+ *  tagsJson/configJson 可缺省（@IsOptional 对 null 同样放行——update patch
+ *  显式 null 即清空的语义在 service，发布面 null 与缺省等价）。configJson
+ *  为 EN1 工程版批 1 执行配置（vars/datasets/viewport 等，透传存储不解析
+ *  ——消费在执行链 12b）。credentialRef 为四期
  *  四线解禁面（R79）：团队凭据 vault 引用挂中心行——desktop 编排在上传
  *  blob 后随发布载荷携带（载荷顺序 vaultUpload→publish，明文不经本通道），
  *  缺省/null=不挂。 */
@@ -74,6 +76,16 @@ export class CaseUpsertDto {
   tagsJson?: string | null;
 
   @ApiProperty({
+    description:
+      '用例级配置 JSON 文本（EN1 工程版批 1：vars/datasets/viewport 等，' +
+      '可缺省/null=全缺省——旧客户端发布不带字段静默等价）',
+    required: false,
+  })
+  @IsOptional()
+  @IsString()
+  configJson?: string | null;
+
+  @ApiProperty({
     description: '团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）',
     required: false,
   })
@@ -105,6 +117,10 @@ export class CasePatchDto {
   @IsOptional()
   @IsString()
   tagsJson?: string | null;
+
+  @IsOptional()
+  @IsString()
+  configJson?: string | null;
 
   @IsOptional()
   @IsString()
@@ -312,6 +328,11 @@ export class CaseLibraryController {
       tagsJson: { type: 'string', nullable: true },
       version: { type: 'number' },
       stepsJson: { type: 'string' },
+      configJson: {
+        type: 'string',
+        nullable: true,
+        description: '用例级配置 JSON 文本（EN1 工程版批 1，null=全缺省）',
+      },
       createdBy: { type: 'string' },
       lastModifiedBy: { type: 'string' },
       lastModifiedAt: { type: 'string', format: 'date-time' },
@@ -339,7 +360,9 @@ export class CaseLibraryController {
   async get(
     @MemberAuth() actor: MemberContext,
     @Query() dto: CaseGetDto,
-  ): Promise<CentralCaseSummary & { stepsJson: string }> {
+  ): Promise<
+    CentralCaseSummary & { stepsJson: string; configJson: string | null }
+  > {
     try {
       const full = await this.centralCases.getCase(dto.id);
       await this.teamMembers.logAction(

@@ -564,3 +564,42 @@ describe("UitestHost 二进制解析接线", () => {
     expect(launch).toHaveBeenCalledWith({});
   });
 });
+
+/** 工程版批 1 Task 11（EN6）：openEphemeral 增可选 viewport/timezone——
+ *  configJson 用例级环境注入面（viewport 覆盖缺省 1280x720；timezone 透传
+ *  playwright 的 timezoneId）。openSession 不扩（会话面无 config 来源）。 */
+describe("UitestHost openEphemeral viewport/timezone（工程版批 1 Task 11，EN6）", () => {
+  it("viewport 注入覆盖缺省 + timezone 透传 timezoneId", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral({
+      viewport: { width: 390, height: 844 },
+      timezone: "Asia/Tokyo",
+    });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      viewport: { width: 390, height: 844 },
+      timezoneId: "Asia/Tokyo",
+    });
+  });
+
+  it("缺省不落键：viewport 回落 CONTEXT_VIEWPORT、timezone 不传（既有行为保持）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral();
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("空串 timezone 不落键（Playwright 拒空 tz——locale 空串同款先例）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral({ timezone: "" });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+});

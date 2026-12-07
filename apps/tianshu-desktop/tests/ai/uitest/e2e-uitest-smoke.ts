@@ -1,7 +1,7 @@
 /**
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
- * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G）：真浏览器端到端验证
- * ——单进程跑完七条路径，退出码即结果：
+ * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
+ * 增路径 H）：真浏览器端到端验证——单进程跑完八条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -50,7 +50,22 @@
  *   stop 冲刷未终结 fill 合并段 → 产物经 parseSteps(JSON.stringify(...))
  *   往返闭环校验（deepStrictEqual 零改写）；无显示环境（CI 容器
  *   headed 启动失败，消息含 headless/display/Xvfb 类）记 SKIP 跳过
- *   本链不红（exit 0）——本机有显示应真跑。
+ *   本链不红（exit 0）——本机有显示应真跑；
+ * - 路径 H 批 1 工程版六场景（工程版批 1 Task 13 收口门，spec
+ *   2026-12-07 EN1-EN6）：真 Chromium 验证批 1 全链（schema→执行核→
+ *   宿主）——①vars+extract 数据流（configJson vars 静态层 + extract
+ *   页面文本注入运行时池 → fill ${token} 消费 + expect ${expected} 插
+ *   值，经真 replayCase）；②loop count=3（三次子步 outcome 平铺
+ *   index=父步 + 「共 3 轮」摘要 outcome）；③branch eq（vars 驱动命中
+ *   then——计数 2 为判别性证据，else 单击得 1）；④matcher attr/enabled
+ *   （真页面 data-kind/href 属性断言 + 禁用态 not 反转）；⑤datasets 两
+ *   行（每行独立 run 落库、聚合摘要取首个）；⑥retryCount=1 瞬态失败页
+ *   （server 按 /h6 请求计数换版：首载缺 #ready 首跑 failed、次载就绪
+ *   重试 passed——留痕断言按裁定断两行 testRun 状态序列 failed→passed，
+ *   禁断摘要 error 前缀：failed→passed 终态无 error 字段，前缀仅
+ *   failed→error 终态存在）。②③④直跑 runTestSteps（路径 A 同形状），
+ *   ①⑤⑥走真 replayCase（configJson 落库→宿主参数化→执行核→真浏览器
+ *   →testRun 落库全链）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -222,6 +237,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     ['from "./schema"', 'from "./schema.ts"'],
     ['from "./visual"', 'from "./visual.ts"'],
   ]);
+  // EN2 插值纯函数（工程版批 1）：runner 相对导入 "./interpolate"——拷贝件
+  // 同目录落地即被钩子补 .ts 命中（其 ./schema 是 import type，transform
+  // 擦除无需改写）
+  copyCoreFile(path.join("uitest", "interpolate.ts"), []);
   copyCoreFile(path.join("uitest", "aria.ts"), []);
   copyCoreFile(path.join("uitest", "playwright-driver.ts"), [
     ['from "./schema"', 'from "./schema.ts"'],
@@ -294,14 +313,16 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   writeFileSync(
     path.join(hooksDir, "core-shim.mjs"),
     [
-      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + 路径",
-      "// D 链纯函数 + 校准/模型目录 + relay E2E 加密家族拷贝件）——绕开",
-      "// src/index.ts 全量图（不拖 langchain 图执行面，不依赖 dist 时序）",
+      "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
+      "// 插值纯函数 + 路径 D 链纯函数 + 校准/模型目录 + relay E2E 加密家族",
+      "// 拷贝件）——绕开 src/index.ts 全量图（不拖 langchain 图执行面，",
+      "// 不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
       'export * from "./aria.ts";',
       'export * from "./playwright-driver.ts";',
       'export * from "./visual.ts";',
+      'export * from "./interpolate.ts";',
       'export * from "./tool-result.ts";',
       'export * from "./permission-pattern.ts";',
       'export * from "./crypto-envelope.ts";',
@@ -341,6 +362,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "  isPackaged: false,",
       "  getPath: () => process.env.TIANSHU_E2E_USER_DATA ?? os.tmpdir(),",
       "  getAppPath: () => process.cwd(),",
+      // 批 1 起 replayCase/recordStart 开 context 前经 currentUitestLocale
+      // 读 app.getLocale()（option 行 auto 缺省回落系统）——stub 给固定值
+      '  getLocale: () => "zh-CN",',
       "  on: noop,",
       "};",
       "export const ipcMain = (() => {",
@@ -669,13 +693,17 @@ interface TestPageServer {
   close(): Promise<void>;
 }
 
-/** 页面 server 工厂：HTML 经 getter 供给——闭包换值即「被测页变更」
- *  （路径 E 视觉基线的换版二重放靠此实现，A/B/C/D 固定页传常量） */
-function startPageServer(getHtml: () => string): Promise<TestPageServer> {
+/** 页面 server 工厂：HTML 经 getter 供给（入参 = 请求路径——favicon 等
+ *  杂路径可分辨）——闭包换值即「被测页变更」（路径 E 视觉基线的换版
+ *  二重放、路径 H 瞬态失败页按请求计数换版靠此实现；A/B/C/D/F/G 固定
+ *  页传常量忽略 url） */
+function startPageServer(
+  getHtml: (url: string) => string,
+): Promise<TestPageServer> {
   return new Promise<TestPageServer>((resolve, reject) => {
-    const server = http.createServer((_req, res) => {
+    const server = http.createServer((req, res) => {
       res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
-      res.end(getHtml());
+      res.end(getHtml(req.url ?? "/"));
     });
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
@@ -1486,6 +1514,428 @@ async function runPathF(workspaceId: number): Promise<void> {
   }
 }
 
+// —— 路径 H：批 1 工程版六场景（工程版批 1 Task 13，EN1-EN6 收口门） ——
+
+/** 批 1 被测页（常量版）：token 供 extract、mirror/user 回显输入、inc
+ *  计数器（loop/branch 的判别性证据）、link 带 data-kind 自定义属性、
+ *  locked 禁用输入（matcher attr/enabled 真页面锚） */
+const BATCH1_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批1工程版测试页</title></head><body>",
+  "<main>",
+  "  <h1>批1 工程版测试页</h1>",
+  '  <span id="token">TK-9F42</span>',
+  '  <input id="mirror" placeholder="回显" />',
+  '  <input id="user" placeholder="用户" />',
+  '  <button id="inc">加一</button>',
+  '  <span id="count">计数：0</span>',
+  '  <a id="link" href="#detail" data-kind="primary">详情</a>',
+  '  <input id="locked" disabled placeholder="锁定" />',
+  "</main>",
+  "<script>",
+  "  var n = 0;",
+  "  document.getElementById('inc').addEventListener('click', function () {",
+  "    n += 1;",
+  "    document.getElementById('count').textContent = '计数：' + n;",
+  "  });",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** 场景 6 瞬态失败页：ready=false 缺 #ready（wait selector 超时 → 首跑
+ *  failed）且文案「未就绪」；ready=true 就绪态（重试跑 passed）。server
+ *  按 /h6 请求计数换版——两 attempt 各一次 goto 即首败次成 */
+function h6PageHtml(ready: boolean): string {
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<title>uitest e2e 批1瞬态失败页</title></head><body>",
+    "<main>",
+    ...(ready ? ['  <span id="ready">OK</span>'] : []),
+    `  <p id="state">${ready ? "就绪" : "未就绪"}</p>`,
+    "</main>",
+    "</body></html>",
+  ].join("\n");
+}
+
+/**
+ * 路径 H 主体：批 1 工程版六场景真 Chromium 收口——场景 1/5/6 走真
+ * replayCase（configJson 落库→宿主参数化（vars 合并/datasets 展开/retry
+ * 循环）→执行核→真浏览器→testRun 落库全链），场景 2/3/4 直跑
+ * runTestSteps（路径 A 同形状，outcome 平铺/块摘要可直接断言）。六场景
+ * 各一条 pass；任一断言不成立即红。
+ */
+async function runPathH(
+  browser: Browser,
+  workspaceId: number,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const { replayCase } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+
+  // 场景 6 的瞬态换版：按 /h6 请求计数（query 剥离；favicon 等杂路径走
+  // 常量页分支不计入）——首载失败页、其后就绪页
+  let h6Loads = 0;
+  const batch1Server = await startPageServer((url) => {
+    if (url.split("?")[0] === "/h6") {
+      h6Loads += 1;
+      return h6PageHtml(h6Loads > 1);
+    }
+    return BATCH1_PAGE_HTML;
+  });
+  const batch1Url = `http://127.0.0.1:${batch1Server.port}/`;
+  const h6Url = `http://127.0.0.1:${batch1Server.port}/h6`;
+  try {
+    // —— 场景 1：vars+extract 数据流（真 replayCase + configJson vars）——
+    // extract 取 #token 页面文本注入运行时池 → fill ${token} 消费 →
+    // expect ${expected}（configJson vars 静态层插值）——mirror 初值空，
+    // 4/4 passed 即数据流真贯通（插值断链任一步都会 failed）
+    const case1 = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-vars数据流",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: batch1Url },
+        {
+          kind: "extract",
+          name: "token",
+          schemaHint: "string",
+          locators: [{ by: "css", selector: "#token" }],
+        },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#mirror" }],
+          value: "${token}",
+        },
+        {
+          kind: "expect",
+          matcher: "value",
+          locators: [{ by: "css", selector: "#mirror" }],
+          args: { value: "${expected}" },
+        },
+      ] satisfies UitestStep[]),
+      configJson: JSON.stringify({ vars: { expected: "TK-9F42" } }),
+    });
+    const run1 = await replayCase(PATH_D_UID, case1.id);
+    if (
+      run1.status !== "passed" ||
+      run1.passedSteps !== 4 ||
+      run1.totalSteps !== 4 ||
+      run1.error !== null
+    ) {
+      fail(
+        "路径H vars 数据流",
+        `期望 passed 4/4 无 error 实为 ${run1.status} ${run1.passedSteps}/${run1.totalSteps}（error=${run1.error ?? "-"}）`,
+      );
+    }
+    pass(
+      "路径H 场景1 vars+extract 数据流",
+      "extract #token「TK-9F42」入运行时池 → fill ${token} 消费 → expect ${expected}（configJson vars）插值断言，真 replayCase 4/4 passed",
+    );
+
+    // —— 场景 2/3/4：直跑 runTestSteps（路径 A 同形状） ——
+    const context = await browser.newContext();
+    const page = await context.newPage();
+    try {
+      const driver = core.makePlaywrightDriver(page);
+
+      // 场景 2：loop count=3——三次子步 outcome 平铺（index=父步 1）+
+      // 「共 3 轮」摘要 outcome；终态文本「计数：3」即三轮真执行
+      const steps2: UitestStep[] = [
+        { kind: "goto", url: batch1Url },
+        {
+          kind: "loop",
+          count: 3,
+          as: "i",
+          steps: [
+            {
+              kind: "act",
+              action: "click",
+              locators: [{ by: "css", selector: "#inc" }],
+            },
+          ],
+        },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#count" }],
+          args: { text: "计数：3" },
+        },
+      ];
+      const result2 = await core.runTestSteps(driver, steps2, { assertUrl });
+      if (result2.status !== "passed") {
+        fail(
+          "路径H loop",
+          `期望 passed 实为 ${result2.status}：${JSON.stringify(result2.outcomes.map((o) => [o.index, o.kind, o.status, o.detail]))}`,
+        );
+      }
+      const loopClicks = result2.outcomes.filter(
+        (o) => o.kind === "act" && o.action === "click",
+      );
+      if (
+        loopClicks.length !== 3 ||
+        !loopClicks.every((o) => o.status === "passed" && o.index === 1)
+      ) {
+        fail(
+          "路径H loop 平铺",
+          `期望 3 子步全 passed 且 index=父步 1 实为：${JSON.stringify(loopClicks.map((o) => [o.index, o.status]))}`,
+        );
+      }
+      const loopSummary = result2.outcomes.find((o) => o.kind === "loop");
+      if (
+        loopSummary?.status !== "passed" ||
+        loopSummary.index !== 1 ||
+        loopSummary.detail !== "共 3 轮"
+      ) {
+        fail(
+          "路径H loop 摘要",
+          `期望 index=1 passed「共 3 轮」实为 ${JSON.stringify(loopSummary ?? null)}`,
+        );
+      }
+      pass(
+        "路径H 场景2 loop count=3",
+        `三轮子步 outcome 平铺（3×click index=1）+ 块摘要「${loopSummary?.detail}」；终态「计数：3」passed（outcomes 共 ${result2.outcomes.length} 项）`,
+      );
+
+      // 场景 3：branch eq——vars 驱动命中 then（then 两击 vs else 单击，
+      // 「计数：2」为判别性证据：命中 else 会得 计数：1 而 failed）
+      const steps3: UitestStep[] = [
+        { kind: "goto", url: batch1Url },
+        {
+          kind: "branch",
+          condition: { left: "${env}", op: "eq", right: "prod" },
+          then: [
+            {
+              kind: "act",
+              action: "click",
+              locators: [{ by: "css", selector: "#inc" }],
+            },
+            {
+              kind: "act",
+              action: "click",
+              locators: [{ by: "css", selector: "#inc" }],
+            },
+          ],
+          else: [
+            {
+              kind: "act",
+              action: "click",
+              locators: [{ by: "css", selector: "#inc" }],
+            },
+          ],
+        },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#count" }],
+          args: { text: "计数：2" },
+        },
+      ];
+      const result3 = await core.runTestSteps(driver, steps3, {
+        assertUrl,
+        vars: { env: "prod" },
+      });
+      if (result3.status !== "passed") {
+        fail(
+          "路径H branch",
+          `期望 passed 实为 ${result3.status}：${JSON.stringify(result3.outcomes.map((o) => [o.index, o.kind, o.status, o.detail]))}`,
+        );
+      }
+      const branchSummary = result3.outcomes.find((o) => o.kind === "branch");
+      if (
+        branchSummary?.status !== "passed" ||
+        branchSummary.detail !== "命中 then 分支"
+      ) {
+        fail(
+          "路径H branch 摘要",
+          `期望 passed「命中 then 分支」实为 ${JSON.stringify(branchSummary ?? null)}`,
+        );
+      }
+      const branchClicks = result3.outcomes.filter((o) => o.kind === "act");
+      if (
+        branchClicks.length !== 2 ||
+        !branchClicks.every((o) => o.status === "passed" && o.index === 1)
+      ) {
+        fail(
+          "路径H branch 子步",
+          `期望 then 2 子步平铺 index=1 实为：${JSON.stringify(branchClicks.map((o) => [o.index, o.status]))}`,
+        );
+      }
+      pass(
+        "路径H 场景3 branch eq",
+        `vars{env:prod} 驱动条件 \${env}==prod → 命中 then 分支（摘要「${branchSummary?.detail}」，2×click index=1 平铺）；终态「计数：2」passed`,
+      );
+
+      // 场景 4：matcher attr/enabled——真页面属性（href/data-kind）与
+      // 禁用态（enabled not 反转断 disabled input）
+      const steps4: UitestStep[] = [
+        { kind: "goto", url: batch1Url },
+        {
+          kind: "expect",
+          matcher: "attr",
+          locators: [{ by: "css", selector: "#link" }],
+          args: { name: "data-kind", value: "primary" },
+        },
+        {
+          kind: "expect",
+          matcher: "attr",
+          locators: [{ by: "css", selector: "#link" }],
+          args: { name: "href", value: "#detail" },
+        },
+        {
+          kind: "expect",
+          matcher: "enabled",
+          locators: [{ by: "css", selector: "#inc" }],
+          args: {},
+        },
+        {
+          kind: "expect",
+          matcher: "enabled",
+          locators: [{ by: "css", selector: "#locked" }],
+          args: {},
+          not: true,
+        },
+      ];
+      const result4 = await core.runTestSteps(driver, steps4, { assertUrl });
+      const notPassed4 = result4.outcomes.filter((o) => o.status !== "passed");
+      if (result4.status !== "passed" || notPassed4.length > 0) {
+        fail(
+          "路径H matcher attr/enabled",
+          `非全 passed：${JSON.stringify(notPassed4.map((o) => [o.index, o.status, o.detail]))}`,
+        );
+      }
+      pass(
+        "路径H 场景4 matcher attr/enabled",
+        "attr data-kind=primary + href=#detail 真属性断言、enabled #inc 正向、enabled #locked not 反转（禁用态）全 passed",
+      );
+    } finally {
+      await context.close().catch(() => {});
+    }
+
+    // —— 场景 5：datasets 两行（每行独立 run 落库，聚合摘要取首个）——
+    const case5 = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-datasets两行",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: batch1Url },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#user" }],
+          value: "${user}",
+        },
+        {
+          kind: "expect",
+          matcher: "value",
+          locators: [{ by: "css", selector: "#user" }],
+          args: { value: "${user}" },
+        },
+      ] satisfies UitestStep[]),
+      configJson: JSON.stringify({
+        datasets: [{ user: "alice" }, { user: "bob" }],
+      }),
+    });
+    const run5 = await replayCase(PATH_D_UID, case5.id);
+    if (run5.status !== "passed" || run5.error !== null) {
+      fail(
+        "路径H datasets 聚合",
+        `期望聚合 passed 实为 ${run5.status}（error=${run5.error ?? "-"}）`,
+      );
+    }
+    const runs5 = await prisma.testRun.findMany({
+      where: { caseId: case5.id },
+      orderBy: { id: "asc" },
+    });
+    if (runs5.length !== 2 || runs5.some((r) => r.status !== "passed")) {
+      fail(
+        "路径H datasets run 落库",
+        `期望 2 行全 passed 实为：${JSON.stringify(runs5.map((r) => [r.id, r.status]))}`,
+      );
+    }
+    if (run5.id !== runs5[0].id) {
+      fail(
+        "路径H datasets 摘要选优",
+        `全过摘要应取首个 run（${runs5[0].id}）实为 ${run5.id}`,
+      );
+    }
+    pass(
+      "路径H 场景5 datasets 两行",
+      `dataset alice/bob 各一 run 落库（${runs5.map((r) => `${r.id}:${r.status}`).join("、")}），聚合 status=passed 摘要取首个（id=${run5.id}）`,
+    );
+
+    // —— 场景 6：retryCount=1 瞬态失败页 —— 重试留痕断言裁定（Task 13）：
+    // 断 run 行数/状态序列（failed→passed 两行 testRun）；禁断摘要 error
+    // 字段前缀——failed→passed 终态无 error 字段（前缀仅 failed→error 终
+    // 态存在），error===null 是该终态语义可断
+    const case6 = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-retry瞬态",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: h6Url },
+        {
+          kind: "wait",
+          for: "selector",
+          locators: [{ by: "css", selector: "#ready" }],
+          timeoutMs: 800,
+        },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "就绪" },
+        },
+      ] satisfies UitestStep[]),
+      configJson: JSON.stringify({ retryCount: 1 }),
+    });
+    const run6 = await replayCase(PATH_D_UID, case6.id);
+    if (run6.status !== "passed" || run6.error !== null) {
+      fail(
+        "路径H retry 摘要",
+        `期望重试成功 passed 无 error 实为 ${run6.status}（error=${run6.error ?? "-"}）`,
+      );
+    }
+    const runs6 = await prisma.testRun.findMany({
+      where: { caseId: case6.id },
+      orderBy: { id: "asc" },
+    });
+    if (
+      runs6.length !== 2 ||
+      runs6[0].status !== "failed" ||
+      runs6[1].status !== "passed"
+    ) {
+      fail(
+        "路径H retry 留痕",
+        `期望两行 testRun 状态序列 failed→passed 实为：${JSON.stringify(runs6.map((r) => [r.id, r.status]))}`,
+      );
+    }
+    if (run6.id !== runs6[1].id) {
+      fail(
+        "路径H retry 摘要选优",
+        `重试成功摘要应取次跑 run（${runs6[1].id}）实为 ${run6.id}`,
+      );
+    }
+    if (h6Loads !== 2) {
+      fail(
+        "路径H retry 瞬态页",
+        `/h6 请求期望恰 2 次（首败次成）实为 ${h6Loads}`,
+      );
+    }
+    pass(
+      "路径H 场景6 retryCount=1 瞬态失败页",
+      `首跑 wait #ready 超时 failed → 重试就绪页 passed（两行 testRun ${runs6.map((r) => `${r.id}:${r.status}`).join("→")}），摘要=重试成功 run（id=${run6.id}），瞬态页恰换版一次`,
+    );
+  } finally {
+    await batch1Server.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -1789,7 +2239,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器七路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器八路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -1967,7 +2417,11 @@ async function main(): Promise<number> {
     // ⑧ 路径 F：凭据 vault 链（登录态重放 + touchCredentialUsed）
     await runPathF(pathD.workspaceId);
 
-    // ⑨ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
+    // ⑨ 路径 H：批 1 工程版六场景（vars 数据流/loop/branch/matcher
+    // 扩充/datasets/retry——工程版批 1 Task 13 收口门）
+    await runPathH(browser, pathD.workspaceId, core, assertUrl);
+
+    // ⑩ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
     await runPathG(chromium, pageUrl, resolution, core);
   } finally {
     if (host) await host.dispose().catch(() => {});

@@ -46,5 +46,9 @@ export class Constants {
   // v18 = uitest P2 清账批 P2-2（2026-12-06：testCase 中心缓存并发防重
   // 唯一索引 (userId, workspaceId, centralId)，建前清重——代码步骤
   // steps.ensureTestCaseCentralUniqueIndex，非 script/vN 目录）
-  static readonly DATABASE_VERSION: number = 18;
+  // v19 = uitest 工程版批 1 EN1（2026-12-07：testCase.configJson 用例级
+  // 配置列——vars/datasets/netMocks/viewport/locale/timezone/
+  // stopOnFailure/retryCount/harReplay 序列化文本，null=全缺省；代码步骤
+  // steps.ensureTestCaseConfigColumn 幂等补列）
+  static readonly DATABASE_VERSION: number = 19;
 }

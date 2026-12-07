@@ -114,7 +114,9 @@
     "kindExtract": "Extract",
     "kindExpect": "Expect",
     "kindWait": "Wait",
-    "kindScreenshot": "Screenshot"
+    "kindScreenshot": "Screenshot",
+    "kindLoop": "Loop",
+    "kindBranch": "Branch"
   },
   "timeline": {
     "invalid": "Failed to parse steps",
@@ -283,6 +285,8 @@
     "fieldArgValue": "Expected value",
     "fieldArgExpected": "Expected count",
     "fieldArgMaxDiffRatio": "Pixel diff threshold (0-1)",
+    "fieldArgAttrName": "Attribute name",
+    "fieldArgAttrValue": "Attribute value",
     "fieldExtractName": "Extract name",
     "fieldSchemaHint": "Schema hint",
     "fieldWaitFor": "Wait type",
@@ -296,6 +300,10 @@
     "reasonSchemaHint": "Missing schema hint",
     "reasonArg": "Missing assertion parameter",
     "reasonWait": "Missing wait condition",
+    "reasonLoopSource": "Missing loop source (exactly one of over/count)",
+    "reasonBranchCondition": "Missing branch condition",
+    "reasonBlockSteps": "Block has no steps",
+    "blockStepFormNote": "Structured editing for loop/branch steps arrives in a later version — use JSON mode for now",
     "addStep": "Add step",
     "undo": "Undo",
     "redo": "Redo",

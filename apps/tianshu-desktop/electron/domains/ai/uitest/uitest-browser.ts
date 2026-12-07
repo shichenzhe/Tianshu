@@ -18,6 +18,8 @@
  *   storageStatePath（与 openSession 同款预检+透传，重放登录态链）；
  *   locale 功能批：两入口增可选 locale（照 storageStatePath 先例由调用
  *   方现读现传，host 不读 option；空串不落键——Playwright 拒空 locale）；
+ *   工程版批 1（EN6）：openEphemeral 增可选 viewport/timezone（configJson
+ *   用例级环境注入，viewport 覆盖缺省视口、timezone 透传 timezoneId）；
  * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新
  *   拉起；
  * - exportSessionStorageState（三期 R41 写侧捕获源）：活会话 context
@@ -147,11 +149,19 @@ export class UitestHost {
   /** 开临时上下文（T8 裁定增补）：独立于会话槽位——save_case 同步验证
    *  重放用，避免冲掉会话活 context；三期 R40 增可选 storageStatePath
    *  （与 openSession 同款预检+透传，重放登录态链）；locale 功能批增
-   *  可选 locale（同款 opts 透传）；close 收口 page+
+   *  可选 locale（同款 opts 透传）；工程版批 1（EN6）增可选 viewport/
+   *  timezone——configJson 用例级环境注入面（viewport 覆盖缺省
+   *  CONTEXT_VIEWPORT；timezone 透传 playwright 的 timezoneId，空串不
+   *  落键——locale 空串同款先例）；close 收口 page+
    *  context（不动 browser）。newPage 失败回收新 context 后原样抛错
    *  （防泄漏）。 */
   async openEphemeral(
-    o: { storageStatePath?: string; locale?: string } = {},
+    o: {
+      storageStatePath?: string;
+      locale?: string;
+      viewport?: { width: number; height: number };
+      timezone?: string;
+    } = {},
   ): Promise<{
     page: PlaywrightPageLike;
     close(): Promise<void>;
@@ -163,7 +173,8 @@ export class UitestHost {
     const context = await browser.newContext({
       ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
       ...(o.locale ? { locale: o.locale } : {}),
-      viewport: CONTEXT_VIEWPORT,
+      viewport: o.viewport ?? CONTEXT_VIEWPORT,
+      ...(o.timezone ? { timezoneId: o.timezone } : {}),
     });
     let page: HostPageLike;
     try {

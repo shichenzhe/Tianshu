@@ -50,6 +50,7 @@ export type TestCaseMinAggregateOutputType = {
   description: string | null
   baseUrl: string | null
   stepsJson: string | null
+  configJson: string | null
   tagsJson: string | null
   enabled: boolean | null
   storageStateRelPath: string | null
@@ -69,6 +70,7 @@ export type TestCaseMaxAggregateOutputType = {
   description: string | null
   baseUrl: string | null
   stepsJson: string | null
+  configJson: string | null
   tagsJson: string | null
   enabled: boolean | null
   storageStateRelPath: string | null
@@ -88,6 +90,7 @@ export type TestCaseCountAggregateOutputType = {
   description: number
   baseUrl: number
   stepsJson: number
+  configJson: number
   tagsJson: number
   enabled: number
   storageStateRelPath: number
@@ -125,6 +128,7 @@ export type TestCaseMinAggregateInputType = {
   description?: true
   baseUrl?: true
   stepsJson?: true
+  configJson?: true
   tagsJson?: true
   enabled?: true
   storageStateRelPath?: true
@@ -144,6 +148,7 @@ export type TestCaseMaxAggregateInputType = {
   description?: true
   baseUrl?: true
   stepsJson?: true
+  configJson?: true
   tagsJson?: true
   enabled?: true
   storageStateRelPath?: true
@@ -163,6 +168,7 @@ export type TestCaseCountAggregateInputType = {
   description?: true
   baseUrl?: true
   stepsJson?: true
+  configJson?: true
   tagsJson?: true
   enabled?: true
   storageStateRelPath?: true
@@ -269,6 +275,7 @@ export type TestCaseGroupByOutputType = {
   description: string | null
   baseUrl: string | null
   stepsJson: string
+  configJson: string | null
   tagsJson: string | null
   enabled: boolean
   storageStateRelPath: string | null
@@ -311,6 +318,7 @@ export type testCaseWhereInput = {
   description?: Prisma.StringNullableFilter<"testCase"> | string | null
   baseUrl?: Prisma.StringNullableFilter<"testCase"> | string | null
   stepsJson?: Prisma.StringFilter<"testCase"> | string
+  configJson?: Prisma.StringNullableFilter<"testCase"> | string | null
   tagsJson?: Prisma.StringNullableFilter<"testCase"> | string | null
   enabled?: Prisma.BoolFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableFilter<"testCase"> | string | null
@@ -330,6 +338,7 @@ export type testCaseOrderByWithRelationInput = {
   description?: Prisma.SortOrderInput | Prisma.SortOrder
   baseUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   stepsJson?: Prisma.SortOrder
+  configJson?: Prisma.SortOrderInput | Prisma.SortOrder
   tagsJson?: Prisma.SortOrderInput | Prisma.SortOrder
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -353,6 +362,7 @@ export type testCaseWhereUniqueInput = Prisma.AtLeast<{
   description?: Prisma.StringNullableFilter<"testCase"> | string | null
   baseUrl?: Prisma.StringNullableFilter<"testCase"> | string | null
   stepsJson?: Prisma.StringFilter<"testCase"> | string
+  configJson?: Prisma.StringNullableFilter<"testCase"> | string | null
   tagsJson?: Prisma.StringNullableFilter<"testCase"> | string | null
   enabled?: Prisma.BoolFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableFilter<"testCase"> | string | null
@@ -372,6 +382,7 @@ export type testCaseOrderByWithAggregationInput = {
   description?: Prisma.SortOrderInput | Prisma.SortOrder
   baseUrl?: Prisma.SortOrderInput | Prisma.SortOrder
   stepsJson?: Prisma.SortOrder
+  configJson?: Prisma.SortOrderInput | Prisma.SortOrder
   tagsJson?: Prisma.SortOrderInput | Prisma.SortOrder
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrderInput | Prisma.SortOrder
@@ -399,6 +410,7 @@ export type testCaseScalarWhereWithAggregatesInput = {
   description?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   baseUrl?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   stepsJson?: Prisma.StringWithAggregatesFilter<"testCase"> | string
+  configJson?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   tagsJson?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
   enabled?: Prisma.BoolWithAggregatesFilter<"testCase"> | boolean
   storageStateRelPath?: Prisma.StringNullableWithAggregatesFilter<"testCase"> | string | null
@@ -417,6 +429,7 @@ export type testCaseCreateInput = {
   description?: string | null
   baseUrl?: string | null
   stepsJson: string
+  configJson?: string | null
   tagsJson?: string | null
   enabled?: boolean
   storageStateRelPath?: string | null
@@ -436,6 +449,7 @@ export type testCaseUncheckedCreateInput = {
   description?: string | null
   baseUrl?: string | null
   stepsJson: string
+  configJson?: string | null
   tagsJson?: string | null
   enabled?: boolean
   storageStateRelPath?: string | null
@@ -454,6 +468,7 @@ export type testCaseUpdateInput = {
   description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   stepsJson?: Prisma.StringFieldUpdateOperationsInput | string
+  configJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tagsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -473,6 +488,7 @@ export type testCaseUncheckedUpdateInput = {
   description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   stepsJson?: Prisma.StringFieldUpdateOperationsInput | string
+  configJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tagsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -492,6 +508,7 @@ export type testCaseCreateManyInput = {
   description?: string | null
   baseUrl?: string | null
   stepsJson: string
+  configJson?: string | null
   tagsJson?: string | null
   enabled?: boolean
   storageStateRelPath?: string | null
@@ -510,6 +527,7 @@ export type testCaseUpdateManyMutationInput = {
   description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   stepsJson?: Prisma.StringFieldUpdateOperationsInput | string
+  configJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tagsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -529,6 +547,7 @@ export type testCaseUncheckedUpdateManyInput = {
   description?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   baseUrl?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   stepsJson?: Prisma.StringFieldUpdateOperationsInput | string
+  configJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   tagsJson?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   enabled?: Prisma.BoolFieldUpdateOperationsInput | boolean
   storageStateRelPath?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
@@ -554,6 +573,7 @@ export type testCaseCountOrderByAggregateInput = {
   description?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   stepsJson?: Prisma.SortOrder
+  configJson?: Prisma.SortOrder
   tagsJson?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
@@ -581,6 +601,7 @@ export type testCaseMaxOrderByAggregateInput = {
   description?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   stepsJson?: Prisma.SortOrder
+  configJson?: Prisma.SortOrder
   tagsJson?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
@@ -600,6 +621,7 @@ export type testCaseMinOrderByAggregateInput = {
   description?: Prisma.SortOrder
   baseUrl?: Prisma.SortOrder
   stepsJson?: Prisma.SortOrder
+  configJson?: Prisma.SortOrder
   tagsJson?: Prisma.SortOrder
   enabled?: Prisma.SortOrder
   storageStateRelPath?: Prisma.SortOrder
@@ -629,6 +651,7 @@ export type testCaseSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs
   description?: boolean
   baseUrl?: boolean
   stepsJson?: boolean
+  configJson?: boolean
   tagsJson?: boolean
   enabled?: boolean
   storageStateRelPath?: boolean
@@ -648,6 +671,7 @@ export type testCaseSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exte
   description?: boolean
   baseUrl?: boolean
   stepsJson?: boolean
+  configJson?: boolean
   tagsJson?: boolean
   enabled?: boolean
   storageStateRelPath?: boolean
@@ -667,6 +691,7 @@ export type testCaseSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exte
   description?: boolean
   baseUrl?: boolean
   stepsJson?: boolean
+  configJson?: boolean
   tagsJson?: boolean
   enabled?: boolean
   storageStateRelPath?: boolean
@@ -686,6 +711,7 @@ export type testCaseSelectScalar = {
   description?: boolean
   baseUrl?: boolean
   stepsJson?: boolean
+  configJson?: boolean
   tagsJson?: boolean
   enabled?: boolean
   storageStateRelPath?: boolean
@@ -697,7 +723,7 @@ export type testCaseSelectScalar = {
   lastRunAt?: boolean
 }
 
-export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "centralId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt", ExtArgs["result"]["testCase"]>
+export type testCaseOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "userId" | "workspaceId" | "name" | "description" | "baseUrl" | "stepsJson" | "configJson" | "tagsJson" | "enabled" | "storageStateRelPath" | "credentialId" | "centralId" | "createdBySessionId" | "createdAt" | "updatedAt" | "lastRunAt", ExtArgs["result"]["testCase"]>
 
 export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "testCase"
@@ -710,6 +736,7 @@ export type $testCasePayload<ExtArgs extends runtime.Types.Extensions.InternalAr
     description: string | null
     baseUrl: string | null
     stepsJson: string
+    configJson: string | null
     tagsJson: string | null
     enabled: boolean
     storageStateRelPath: string | null
@@ -1149,6 +1176,7 @@ export interface testCaseFieldRefs {
   readonly description: Prisma.FieldRef<"testCase", 'String'>
   readonly baseUrl: Prisma.FieldRef<"testCase", 'String'>
   readonly stepsJson: Prisma.FieldRef<"testCase", 'String'>
+  readonly configJson: Prisma.FieldRef<"testCase", 'String'>
   readonly tagsJson: Prisma.FieldRef<"testCase", 'String'>
   readonly enabled: Prisma.FieldRef<"testCase", 'Boolean'>
   readonly storageStateRelPath: Prisma.FieldRef<"testCase", 'String'>

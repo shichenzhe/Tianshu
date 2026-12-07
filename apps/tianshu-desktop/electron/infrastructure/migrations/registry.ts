@@ -92,4 +92,10 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "uitest-central-unique-index",
     up: steps.ensureTestCaseCentralUniqueIndex,
   },
+  // v19（uitest 工程版批 1，EN1 2026-12-07）：testCase 用例级配置列
+  {
+    version: 19,
+    id: "uitest-case-config",
+    up: steps.ensureTestCaseConfigColumn,
+  },
 ];

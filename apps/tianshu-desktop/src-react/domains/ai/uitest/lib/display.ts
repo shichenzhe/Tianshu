@@ -185,5 +185,17 @@ export function stepSummaryText(step: UitestStep): string {
       return waitSummary(step);
     case "screenshot":
       return step.note ?? "";
+    // EN3（工程版批 1）：块 kind 摘要——loop 透出循环源与 as，branch 透出
+    // 条件三要素（left op right）
+    case "loop":
+      return step.over !== undefined
+        ? `over ${step.over}${
+            step.as !== undefined ? ` as ${step.as}` : ""
+          } × ${step.steps.length} 子步`
+        : `count ${step.count ?? 0} × ${step.steps.length} 子步`;
+    case "branch":
+      return `${step.condition.left} ${step.condition.op}${
+        step.condition.right !== undefined ? ` ${step.condition.right}` : ""
+      }`;
   }
 }

@@ -47,7 +47,9 @@ import { z } from "zod";
 import {
   ariaToLocatorChain,
   makePlaywrightDriver,
+  mergeVars,
   parseAriaSnapshot,
+  parseCaseConfig,
   parseSteps,
   runTestSteps,
   serializeSteps,
@@ -56,6 +58,7 @@ import {
   type LocatorChain,
   type PlaywrightPageLike,
   type StepOutcome,
+  type UitestCaseConfig,
   type UitestDriver,
   type UitestStep,
   type VisualContext,
@@ -217,6 +220,13 @@ function makeCaptureVisual(
  * 三期 R27 扩参（步行持久化面透传）：diffImageRelPathByStep 由
  * replayCase 视觉 ctx（T6 接线）在 saveDiff 落盘后按步收集，缺省
  * undefined 行为逐字不变（无 diff 图步 diffImageRelPath 落 null）。
+ * EN3 平铺落表（工程版批 1 Task 6）：loop/branch 子步 outcome 与父步
+ * 同 index——testStepResult 无 (runId, stepIndex) 唯一约束可重复落行；
+ * 唯一冲突面是截图文件名 step-<n>.png 同名覆盖，按「同 index 第几次
+ * 出现」（0 基 occurrence）传 saveStepScreenshot 加 -<k> 后缀（k=0 省
+ * 略——无重复 index 时文件名与现状逐字节一致）。已知边界：视觉 diff
+ * 的 diffImageRelPathByStep Map 同 index 覆盖，UI 显示最后一张（可接
+ * 受降级——同 index 多视觉步在块内属罕见形态，批 7 编辑面再议）。
  */
 export async function persistUitestOutcomes(
   repo: typeof UitestRepo,
@@ -229,7 +239,11 @@ export async function persistUitestOutcomes(
     diffImageRelPathByStep?: ReadonlyMap<number, string>;
   },
 ): Promise<void> {
+  // 同 index 出现计数（EN3 平铺）：截图文件名 occurrence 后缀的依据
+  const indexOccurrence = new Map<number, number>();
   for (const outcome of outcomes) {
+    const occurrence = indexOccurrence.get(outcome.index) ?? 0;
+    indexOccurrence.set(outcome.index, occurrence + 1);
     let screenshotPath: string | undefined;
     if (outcome.kind === "expect" && outcome.screenshot) {
       // 视觉 expect 步（三期 T2 语义）：outcome.screenshot=比对用视口图，
@@ -240,6 +254,7 @@ export async function persistUitestOutcomes(
         outcome.index,
         outcome.screenshot,
         shotsRootDir,
+        occurrence,
       );
     } else if (outcome.status === "failed") {
       const data = await driver.screenshot().catch(() => null);
@@ -249,6 +264,7 @@ export async function persistUitestOutcomes(
           outcome.index,
           data,
           shotsRootDir,
+          occurrence,
         );
       }
     } else if (outcome.kind === "screenshot" && outcome.screenshot) {
@@ -257,6 +273,7 @@ export async function persistUitestOutcomes(
         outcome.index,
         outcome.screenshot,
         shotsRootDir,
+        occurrence,
       );
     }
     const diffImageRelPath = opts?.diffImageRelPathByStep?.get(outcome.index);
@@ -840,10 +857,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // context）。读侧登录态（R40）：与 replayCase 同语义（单份
       // resolveStorageState）按保存后用例行解析——后续 replayCase 行为
       // 预演；解析提升出内层 try：storage 的 cleanup 在成功 finally 与
-      // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）
+      // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）。
+      // configJson（工程版批 1 Task 11）：更新模式保留的用例级配置同样
+      // 消费 vars/stopOnFailure（同 replayCase executeOnce 模式——datasets/
+      // retry 不展开，验证重放是保存后行为预演的单 run 面）；解析失败随
+      // 本 try 收口 fail（不回显内容）
       let storage: ResolvedStorageState | null = null;
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       const locale = await resolveLocaleQuietly(deps);
+      let caseCfg: UitestCaseConfig | null = null;
       try {
         const savedRow = await repo.getCase(caseId, ctx.userId);
         storage = savedRow
@@ -852,6 +874,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               repo,
             })
           : null;
+        if (savedRow) {
+          // ?? null：mock 替身行可缺 configJson 键（undefined 归一 null=全缺省）
+          caseCfg = parseCaseConfig(savedRow.configJson ?? null);
+        }
         ephemeral = await host.openEphemeral({
           ...(storage ? { storageStatePath: storage.path } : {}),
           ...(locale !== undefined ? { locale } : {}),
@@ -875,6 +901,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ...(args.baseUrl !== undefined ? { baseUrl: args.baseUrl } : {}),
           assertUrl,
           visual,
+          vars: mergeVars(caseCfg?.vars),
+          ...(caseCfg?.stopOnFailure !== undefined
+            ? { stopOnFailure: caseCfg.stopOnFailure }
+            : {}),
         });
         // create 模式 stash flush（台账裁定）：run 步全落定后一次性落盘
         // ——「已捕获基线」detail 回喂保真；落盘失败不打断保存（附注说明）

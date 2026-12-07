@@ -492,3 +492,21 @@ export async function ensureTestCaseCentralUniqueIndex(): Promise<void> {
     `CREATE UNIQUE INDEX IF NOT EXISTS ${TESTCASE_CENTRAL_UNIQUE_INDEX} ON testCase (userId, workspaceId, centralId)`,
   );
 }
+
+/**
+ * testCase 表加列（uitest 工程版批 1，EN1 2026-12-07）：用例级配置
+ * configJson（vars/datasets/netMocks/viewport/locale/timezone/
+ * stopOnFailure/retryCount/harReplay）。启动幂等补建
+ * （ensureProviderColumns 先例——SQLite ALTER ADD COLUMN 无 IF NOT
+ * EXISTS 形态，先查 pragma_table_info 判列存在再补；不走 v1 快照避免
+ * 指纹变化触发旧库 drop 重建）。
+ */
+export async function ensureTestCaseConfigColumn(): Promise<void> {
+  const columns = await prisma.$queryRawUnsafe<Array<{ name: string }>>(
+    "SELECT name FROM pragma_table_info('testCase')",
+  );
+  if (columns.some((col) => col.name === "configJson")) return;
+  await prisma.$executeRawUnsafe(
+    "ALTER TABLE testCase ADD COLUMN configJson TEXT",
+  );
+}

@@ -24,6 +24,7 @@ import {
   IsBoolean,
   IsInt,
   IsNotEmpty,
+  IsObject,
   IsOptional,
   IsString,
   Min,
@@ -45,6 +46,10 @@ import { tianshuDataRoot } from 'src/commons/config/tianshu-data-root';
 import { resolveDataRoot } from 'src/commons/util/path.util';
 import { executeTask } from 'src/modules/automation/automation-runner';
 import { inflight } from 'src/modules/automation/automation-inflight';
+import {
+  parseUitestTarget,
+  type UitestTarget,
+} from 'src/modules/automation/uitest-batch';
 import { REMOVED_MEMBER_NAME, fetchDisplayNameMap } from './member-display';
 import { TeamMemberService } from './team-member.service';
 import { TeamStatusFilter } from './team-status.filter';
@@ -82,7 +87,9 @@ interface RunArtifactResult {
 
 /** 建调度入参（R89 member 可建）：scheduleJson 为 ScheduleConfig JSON
  *  串（保存期 zod 深校验+规范化重序列化）；centralCaseIds 目标快照（
- *  建面不验中心存在性——批语义 case_missing 兜运行时删除，照桌面 R20） */
+ *  建面不验中心存在性——批语义 case_missing 兜运行时删除，照桌面 R20）；
+ *  varsOverride（工程版批 1 EN2）=调度触发面变量覆盖层（值域与执行面
+ *  uitestTargetSchema 同源深校验——非字符串值 400） */
 export class ScheduleCreateDto {
   @ApiProperty({ description: '调度名（非空）' })
   @IsString()
@@ -99,6 +106,15 @@ export class ScheduleCreateDto {
   @ArrayNotEmpty()
   @IsString({ each: true })
   centralCaseIds: string[];
+
+  @ApiProperty({
+    description:
+      '变量覆盖（可选，EN2：调度触发面注入 configJson.vars 之上的调用级变量，字符串键值）',
+    required: false,
+  })
+  @IsOptional()
+  @IsObject()
+  varsOverride?: Record<string, string>;
 }
 
 /** 团队调度 taskId 入参（delete/toggle/run-now 公共；仅命中
@@ -219,6 +235,28 @@ function parseTargetIds(json: string | null): string[] {
   } catch {
     return [];
   }
+}
+
+/** 目标快照组装+深校验（工程版批 1 EN2）：与执行面 parseUitestTarget
+ *  同源 zod——varsOverride 值域（字符串键值）在建面即拒（非法 400 直出，
+ *  照 parseScheduleJson 先例），规范化重序列化落库（centralCaseIds 已有
+ *  class-validator 浅校验，此处双保险兜非 HTTP 来源） */
+function buildUitestTargetJson(
+  centralCaseIds: string[],
+  varsOverride: Record<string, string> | undefined,
+): string {
+  let target: UitestTarget;
+  try {
+    target = parseUitestTarget(
+      JSON.stringify({
+        centralCaseIds,
+        ...(varsOverride !== undefined ? { varsOverride } : {}),
+      }),
+    );
+  } catch {
+    throw new BadRequestException('调度目标参数不合法');
+  }
+  return JSON.stringify(target);
 }
 
 /** run-artifact 白名单（R94/Review Focus 1 + 终审 I1 收口）：relPath 必须
@@ -349,9 +387,10 @@ export class UitestRunController {
         enabled: true,
         status: 'active',
         targetKind: 'uitest',
-        uitestTargetJson: JSON.stringify({
-          centralCaseIds: dto.centralCaseIds,
-        }),
+        uitestTargetJson: buildUitestTargetJson(
+          dto.centralCaseIds,
+          dto.varsOverride,
+        ),
         createdByMemberId: actor.memberId,
         userId: null,
         nextRunAt: computeNextRun(schedule, new Date()),

@@ -136,6 +136,7 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     description: null,
     baseUrl: "http://example.com",
     stepsJson: '[{"kind":"goto","url":"/"}]',
+    configJson: null,
     tagsJson: null,
     enabled: true,
     credentialId: null,
@@ -214,7 +215,7 @@ beforeEach(() => {
 });
 
 describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
-  it("缺省携带（不传 carryCredential = true）：vault/upload 上传 → publish 载荷恰五字段+credentialRef → attachCentral → {centralId, version}", async () => {
+  it("缺省携带（不传 carryCredential = true）：vault/upload 上传 → publish 载荷恰六字段+credentialRef → attachCentral → {centralId, version}", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ credentialId: 66 }),
     );
@@ -252,13 +253,15 @@ describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
       name: "后台登录态",
       plaintext: '{"cookies":[],"origins":[]}',
     });
-    // publish：五字段 + credentialRef 恰六键（凭据/登录态本地字段仍不外发）
+    // publish：六字段 + credentialRef 恰七键（configJson nullable 直传
+    // ——EN1 工程版批 1；凭据/登录态本地字段仍不外发）
     const [, pubMethod, pubPath, pubPayload] =
       vi.mocked(remoteRequest).mock.calls[1];
     expect(pubMethod).toBe("POST");
     expect(pubPath).toBe("case-library/publish");
     expect(Object.keys(pubPayload as object).sort()).toEqual([
       "baseUrl",
+      "configJson",
       "credentialRef",
       "description",
       "name",
@@ -405,7 +408,7 @@ describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
-  it("无凭据用例维持二线行为：载荷恰五字段、无 credentialRef 键（零 vault 调用）", async () => {
+  it("无凭据用例维持二线行为：载荷恰六字段（含 configJson）、无 credentialRef 键（零 vault 调用）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
     remoteRequest.mockResolvedValue(OK_ENVELOPE({ id: "ct-1", version: 1 }));
     await handler("uitest:casePublishToTeam")(undefined, UID, {
@@ -416,6 +419,7 @@ describe("uitest:casePublishToTeam 发布携带三态（R61/R62/R85）", () => {
     const payload = vi.mocked(remoteRequest).mock.calls[0][3] as object;
     expect(Object.keys(payload).sort()).toEqual([
       "baseUrl",
+      "configJson",
       "description",
       "name",
       "stepsJson",
@@ -971,7 +975,8 @@ describe("uitest:caseSyncFromTeam 凭据对齐（与拉取同径）", () => {
       detached: false,
       credentialSkipped: true,
     });
-    // case 五字段照常刷新（凭据跳过不中断同步主流程）
+    // case 六字段照常刷新（凭据跳过不中断同步主流程；configJson 编排
+    // 暂未携带 → repo 归一 null）
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 6 },
       data: {
@@ -980,9 +985,10 @@ describe("uitest:caseSyncFromTeam 凭据对齐（与拉取同径）", () => {
         description: "团队用例",
         stepsJson: '[{"kind":"goto","url":"/central"}]',
         tagsJson: null,
+        configJson: null,
       },
     });
-    // 凭据不挂接不清引用（testCase.update 仅五字段刷新一次）
+    // 凭据不挂接不清引用（testCase.update 仅六字段刷新一次）
     expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
   });
 });

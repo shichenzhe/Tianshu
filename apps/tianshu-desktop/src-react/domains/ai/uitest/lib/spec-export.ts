@@ -18,7 +18,10 @@
  * 方法、scroll→page.mouse.wheel；expect text/visible/url/value/count→
  * toContainText/toBeVisible/toHaveURL/toHaveValue/toHaveCount；wait selector/
  * url/timeout→locator.waitFor/page.waitForURL/page.waitForTimeout；
- * screenshot 步→page.screenshot(fullPage)。必需参数缺失（driver
+ * screenshot 步→page.screenshot(fullPage)。EN3/EN4（工程版批 1）新枚举
+ * （expect attr/title/enabled/editable/checked、wait netMock/networkidle、
+ * loop/branch 块 kind）暂无导出模板——一律注释占位（块语义与网络桩属
+ * 平台内执行面，无逐字模板对应）。必需参数缺失（driver
  * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
  * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
  */
@@ -242,6 +245,17 @@ function expectLines(step: ExpectStep, index: number): string[] {
       const expected = Number.isFinite(raw) ? raw : 0;
       return [`await expect(${loc})${dot}toHaveCount(${expected}${opt});`];
     }
+    // EN4 五属性态（工程版批 1 编译闭合）：执行面批 2 落地后若成模板
+    // （toHaveAttribute/toHaveTitle/toBeEnabled/toBeEditable/toBeChecked）
+    // 再扩真映射，本批注释占位
+    case "attr":
+      return unmappedLines(step, index, "attr 属性断言暂无导出模板");
+    case "title":
+      return unmappedLines(step, index, "title 标题断言暂无导出模板");
+    case "enabled":
+    case "editable":
+    case "checked":
+      return unmappedLines(step, index, `${step.matcher} 属性断言暂无导出模板`);
   }
 }
 
@@ -273,6 +287,15 @@ function waitLines(step: WaitStep, index: number): string[] {
     }
     case "timeout":
       return [`await page.waitForTimeout(${step.ms ?? 0});`];
+    // EN4 两新态（工程版批 1 编译闭合）：netMock 属平台内网络桩执行面、
+    // networkidle 在导出环境不可控——均注释占位
+    case "netMock":
+    case "networkidle":
+      return unmappedLines(
+        step,
+        index,
+        `wait ${step.for} 暂无导出模板（平台内执行面语义）`,
+      );
   }
 }
 
@@ -306,6 +329,12 @@ function renderStep(
       return waitLines(step, index);
     case "screenshot":
       return screenshotLines(step, index);
+    // EN3 块 kind（工程版批 1 编译闭合）：loop/branch 块语义依赖平台内
+    // 变量池与执行面，无逐字模板对应——注释占位
+    case "loop":
+      return unmappedLines(step, index, "loop 块循环语义属平台内执行面");
+    case "branch":
+      return unmappedLines(step, index, "branch 条件分支语义属平台内执行面");
   }
 }
 

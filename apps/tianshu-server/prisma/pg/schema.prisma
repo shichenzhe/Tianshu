@@ -606,6 +606,7 @@ model CentralTestCase {
   baseUrl                String
   description            String?
   stepsJson              String
+  configJson             String? // 用例级配置（@tianshu-core parseCaseConfig：vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/retryCount/harReplay——EN1 工程版批1，null=全缺省；与桌面 testCase.configJson 同构）
   tagsJson               String?
   credentialId           String? // 团队凭据引用（四期四线 vault）：当前行属性不进版本快照（回滚不动凭据关联，防悬空引用，R79）
   version                Int      @default(1)
@@ -630,6 +631,7 @@ model CentralTestCaseVersion {
   name               String
   baseUrl            String
   stepsJson          String
+  configJson         String? // R66 全量快照含配置（EN1 工程版批1）——快照列缺则回滚丢配置（vars 类执行配置静默回落全缺省）
   modifiedByMemberId String
   modifiedAt         DateTime @default(now())
 

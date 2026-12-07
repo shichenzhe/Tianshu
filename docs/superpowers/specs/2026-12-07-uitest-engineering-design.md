@@ -54,7 +54,7 @@ export interface UitestCaseConfig {
 }
 ```
 
-导出 `parseCaseConfig(json: string | null): UitestCaseConfig | null`（容 null/空，非法抛错）、`serializeCaseConfig`。desktop `uitest.repo.ts`、server 侧同构 repo、`@tianshu/protocol` 用例载荷类型三方同步加可选 `configJson`。
+导出 `parseCaseConfig(json: string | null): UitestCaseConfig | null`（容 null/空，非法抛错）、`serializeCaseConfig`。desktop `uitest.repo.ts` 与 server 侧 DTO/service 两侧显式类型面同步加可选 `configJson`（批 0 契约核查定案：`@tianshu/protocol` 无用例载荷类型面，零改动——见 §9）。server `CentralTestCaseVersion` 同列 `configJson`（版本快照含配置，回滚全量恢复——不加则回滚丢 vars/netMocks）。
 
 ### EN2 vars 两层 + 调用级覆盖
 
@@ -63,7 +63,7 @@ export interface UitestCaseConfig {
 - 插值时机：`runStep` 入口对当前步骤逐步插值（extract 之后的运行时变量才存在），插值纯函数 `interpolateStep(step, vars)` 落 core
 - 插值面：goto.url、act.value、各 hint 的 text/label/placeholder/name/id/selector、expect args、wait.url——`${name}` 语法；引用未定义变量该步 failed 并指名，不做转义机制（字面 `${` 场景报错即发现）
 - **extract 产出注入运行时 vars**（打通 extract → 后续 fill 数据流，参数化核心价值）；extract 的 name 即变量名
-- **varsOverride**：replayCase 入参扩展可选字段；schedule 触发与手动重放通道同步透传（automation schedule-schema 加可选位，批 1 核查挂点）
+- **varsOverride**：replayCase 入参扩展可选字段；schedule 触发与手动重放通道同步透传（挂点＝`uitestTargetJson` 目标快照加可选位——批 0 已核实，schedule-schema 是纯时间语义零参数位，见 §9）
 
 ### EN3 loop / branch 两个受控新 kind
 
@@ -165,12 +165,14 @@ export interface UitestNetMock {
 
 - 聚合项加可选 `failureHint`（复用 `error-classify.ts` 归类）；通知文案按类聚合计数（「27 条疑因接口 500」），零 LLM
 
-## 9. 中心用例库与协议兼容（批 0 契约核查清单）
+## 9. 中心用例库与协议兼容（批 0 契约核查清单——2026-12-07 Task 0 全项已核实）
 
-1. case-library publish/pull 载荷：configJson 随载荷透传（JSON 列透传自动兼容）或结构化列需两端协议可选字段——批 0 实读定案
-2. `@tianshu/protocol` 用例类型面加 `configJson?: string` 可选字段；旧端忽略新字段
-3. server 侧 prisma schema 与桌面 schema.prisma 的 testCase 列同步（双端同构确认）
-4. automation schedule-schema 的 varsOverride 挂点核查
+1. **publish/pull 载荷＝显式类型面（非整包透传）**——已核实：桌面发布组装为显式字段对象字面量（`uitest-ipc.ts` publish 编排 :1115，五字段 name/baseUrl/description/stepsJson/tagsJson + 可选 credentialRef），拉取消费走 `CentralCacheInput` 五字段白名单（`uitest.repo.ts:41`）与 `upsertCentralCache` fiveFields（`uitest.repo.ts:656`）；server 面 `CaseUpsertDto`/`CasePatchDto` 显式 class-validator DTO（`case-library.controller.ts:47-112`）。故 configJson 须在桌面组装/拉取白名单与 server DTO/service 显式加位，不存在「JSON 列透传自动兼容」路径。兼容行为实证：server ValidationPipe（`main.ts:48`，transform 开、无 whitelist/forbidNonWhitelisted）对未知字段不拒收不剥离、service 不读即静默丢——旧 server 收新端 publish 带 configJson＝发布成功但配置丢弃（无错误面）；新端拉旧 server＝字段缺席容 null 全缺省。互通降级已知、零炸点。
+2. **`@tianshu/protocol` 零改动**——已核实：协议包无用例载荷类型面（全包零 stepsJson/用例字段类型；`server-event.ts:683` ENDPOINTS.caseLibrary 仅 11 路径字符串常量，transport.request body 形参 unknown）。原「protocol 用例类型面加 configJson?: string」假设不成立；Task 10 定案＝protocol 不动，类型面改动全落 desktop/server 两端。
+3. **server prisma 列同步**——已核实：`CentralTestCase`（server schema.prisma:602，现无 configJson）加列与桌面 testCase 同构（桌面走 `migrations/steps.ts` 新版本 step、server 走本仓 prisma 迁移纪律）；**`CentralTestCaseVersion` 快照表（:625，现仅 name/baseUrl/stepsJson）须同加 configJson**——createCase 快照写入（`central-case.service.ts:122-132`）与 rollbackCase 回填（:352-376，注释自证「快照只含三字段故仅还原三字段」）同步扩面，否则回滚丢 vars/netMocks（§2 EN1 补遗）。
+4. **varsOverride 挂点＝uitestTargetJson 目标快照（非 schedule-schema）**——已核实：`schedule-schema.ts`（core）为纯时间语义——z.discriminatedUnion("mode")：periodic 六 kind（once/daily/weekly/biweekly/monthly/yearly）+ interval，**零 target 参数位**；触发参数真身是 `automationTask.uitestTargetJson` 的 zod schema：桌面 `electron/domains/ai/automation/uitest-batch.ts:73`（{caseIds, failFast/observe 均 .default(false)}——可选字段带缺省的向后兼容先例已在）、server `modules/automation/uitest-batch.ts:74`（{centralCaseIds}）。透传链四处连带：两份 `UitestBatchDeps.replay` opts、桌面 replayCase opts（`uitest-ipc.ts:554`）、server `ExecuteRequest`（`uitest-executor.service.ts:76`）、server scheduleCreate 写入点（`uitest-run.controller.ts:352`）。EN2 原表述「schedule-schema 加可选位」据此修正为「uitestTargetJson 加可选位」。附注：双份 uitest-batch.ts **不在 drift manifest**（仅 binary-resolver/browser-supply 对在册）——镜像纪律人工保障。
+5. **旧端对新 kind（loop/branch）明确拒收**——已核实（主树 dist node 实证）：`uitestStepSchema` 为 z.discriminatedUnion("kind") 六 literal（`core uitest/schema.ts:87-128`），未知 kind safeParse 必败 → parseSteps 抛「uitest 步骤校验失败：0.kind: Invalid discriminator value. Expected 'goto' | 'act' | 'extract' | 'expect' | 'wait' | 'screenshot'」。拒收面四处：桌面重放（`uitest-ipc.ts:567`）/自愈快照（:929）/save_case（`uitest-tools.ts:690`）/server runOnce（`uitest-executor.service.ts:314`，快照坏不落行上抛）；透传面：中心库 publish/get 的 stepsJson 为纯字符串（DTO 只 @IsString 不解析）＋桌面拉取 upsertCentralCache 直写不校验——含新 kind 用例可在旧端落库（列表可见），但重放/保存/自愈第一步即明确报错，不会静默错乱 runner；已知 kind 对照组解析不受影响。
+6. **E2E 冒烟与 save_case 接线面**——已核实：E2E 单文件 `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（npm `test:e2e:uitest` → `node tests/ai/uitest/e2e-uitest-smoke.ts`，package.json:18；brief 预期的 `tests/e2e/` 目录不存在）；save_case 同步验证重放在 `uitest-tools.ts:839-896`（openEphemeral :855 → `runTestSteps(driver, steps, {baseUrl?, assertUrl, visual})` :874 → `persistUitestOutcomes` :896），save_case args 现无 config 位——Task 11 接线须覆盖：save_case 参数面加 config、验证重放注入 vars、core `RunTestStepsOptions`（`runner.ts:89`，现 baseUrl/assertUrl/onStep/onDispose/visual 五面）扩 vars/netMocks 位。server 执行链定案：单用例重放＝`UitestExecutorService.runOnce`（`uitest-executor.service.ts:293` 公共入口 / `runOnceLocked` :307，parseSteps :314）；调度批＝`executeUitestTask`（`automation-runner.ts:708`，:722 parseUitestTarget → :723 runUitestBatch）。
 
 ## 10. 非目标与边界
 

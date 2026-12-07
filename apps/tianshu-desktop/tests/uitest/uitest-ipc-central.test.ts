@@ -143,7 +143,8 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
 }
 
 /** 中心 get/publish 端点全量行（tianshu-server case-library.controller
- *  get 出参同构） */
+ *  get 出参同构；configJson——EN1 工程版批 1 Task 12a 起 server 全量透出，
+ *  旧 server 载荷缺席 → 编排侧 ?? null 归一） */
 function centralDetail(overrides: Record<string, unknown> = {}) {
   return {
     id: "ct-1",
@@ -153,6 +154,7 @@ function centralDetail(overrides: Record<string, unknown> = {}) {
     tagsJson: null,
     version: 2,
     stepsJson: '[{"kind":"goto","url":"/central"}]',
+    configJson: null,
     createdBy: "张三",
     lastModifiedBy: "李四",
     lastModifiedAt: "2026-11-28T10:00:00.000Z",
@@ -172,14 +174,15 @@ const FAIL_ENVELOPE = (status: number, message: string) => ({
 
 /** 本地行挂 centralId 后的中心权威六字段刷新载荷（upsertCentralCache
  *  刷新分支落库形状——评审 Important I1 只刷权威字段语义；configJson
- *  EN1 工程版批 1 入集——拉取编排暂未携带 → repo 归一 null） */
+ *  EN1 工程版批 1 Task 12a 入集——编排转发 detail.configJson，缺席/旧
+ *  server 归一 null=全缺省） */
 const REFRESH_SIX_FIELDS = (detail: ReturnType<typeof centralDetail>) => ({
   name: detail.name,
   baseUrl: detail.baseUrl,
   description: detail.description,
   stepsJson: detail.stepsJson,
   tagsJson: detail.tagsJson,
-  configJson: null,
+  configJson: detail.configJson ?? null,
 });
 
 beforeEach(() => {
@@ -372,6 +375,42 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
     });
   });
 
+  it("configJson 转发（EN1 工程版批 1 Task 12a）：server 详情含配置 → 建行携带；载荷缺席（旧 server）→ 归一 null 不炸", async () => {
+    const CFG = '{"vars":{"user":"admin"},"retryCount":1}';
+    // server 透出配置 → 建行落库携带（否则 publish→pull 往返丢配置）
+    remoteRequest.mockResolvedValue(
+      OK_ENVELOPE(centralDetail({ configJson: CFG })),
+    );
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    prismaStub.testCase.create.mockResolvedValue({ id: 43 });
+    await handler("uitest:casePullFromTeam")(undefined, UID, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    expect(prismaStub.testCase.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ configJson: CFG, centralId: "ct-1" }),
+      select: { id: true },
+    });
+    // 旧 server 载荷缺席（字段 undefined）→ ?? null 归一（全缺省等值）
+    remoteRequest.mockResolvedValue(
+      OK_ENVELOPE(centralDetail({ configJson: undefined })),
+    );
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 5, centralId: "ct-1" }),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    await handler("uitest:casePullFromTeam")(undefined, UID, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 5 },
+      data: expect.objectContaining({ configJson: null }),
+    });
+  });
+
   it("remote 失败 → 错误透传且本地不动（不建行不刷新）", async () => {
     remoteRequest.mockResolvedValue(FAIL_ENVELOPE(403, "需要成员身份"));
     await expect(
@@ -434,6 +473,29 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 5 },
       data: REFRESH_SIX_FIELDS(centralDetail()),
+    });
+  });
+
+  it("configJson 转发（EN1 工程版批 1 Task 12a）：server 配置变更 → 刷新落库携带（否则 publish→sync 往返把本地配置覆 null）", async () => {
+    const CFG = '{"vars":{"user":"admin"},"retryCount":1}';
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(
+        makeCaseRow({ centralId: "ct-1", configJson: null }),
+      ) // getCase
+      .mockResolvedValueOnce(makeCaseRow({ id: 5, centralId: "ct-1" })); // upsert 查径
+    remoteRequest.mockResolvedValue(
+      OK_ENVELOPE(centralDetail({ configJson: CFG })),
+    );
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+
+    await handler("uitest:caseSyncFromTeam")(undefined, UID, {
+      caseId: 5,
+      connId: "c1",
+    });
+
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 5 },
+      data: expect.objectContaining({ configJson: CFG }),
     });
   });
 

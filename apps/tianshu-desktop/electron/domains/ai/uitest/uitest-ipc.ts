@@ -1269,10 +1269,11 @@ export function registerUitestIpc(
   );
 
   /** 拉取（R68 幂等双用途 + R83 凭据对齐）：remote get 全量 → 凭据对齐
-   *  （vaultGet 失败窗口本地零写——对齐先于落库）→ upsertCentralCache 五
-   *  字段建行/刷新 → 对齐产物挂接（credentialId 补挂，upsertCentralCache
-   *  不动本地字段）；凭据软删 404 → credentialSkipped:true（用例照常落库，
-   *  不挂接不清引用） */
+   *  （vaultGet 失败窗口本地零写——对齐先于落库）→ upsertCentralCache 六
+   *  字段建行/刷新（configJson 转发 detail 值——EN1 工程版批 1 Task 12a，
+   *  旧 server 载荷缺席归一 null）→ 对齐产物挂接（credentialId 补挂，
+   *  upsertCentralCache 不动本地字段）；凭据软删 404 → credentialSkipped:
+   *  true（用例照常落库，不挂接不清引用） */
   handleUser(
     "uitest:casePullFromTeam",
     async (
@@ -1297,6 +1298,7 @@ export function registerUitestIpc(
         description?: string | null;
         stepsJson: string;
         tagsJson?: string | null;
+        configJson?: string | null;
         credential?: TeamCredentialMeta | null;
       }>(
         await registry.request(connId, "GET", centralGetPath(centralCaseId)),
@@ -1322,6 +1324,7 @@ export function registerUitestIpc(
         description: detail.description ?? null,
         stepsJson: detail.stepsJson,
         tagsJson: detail.tagsJson ?? null,
+        configJson: detail.configJson ?? null,
       });
       if (aligned && !aligned.skipped && aligned.localCredentialId !== null) {
         await UitestRepo.attachCaseCredential(
@@ -1367,6 +1370,7 @@ export function registerUitestIpc(
         description?: string | null;
         stepsJson: string;
         tagsJson?: string | null;
+        configJson?: string | null;
         credential?: TeamCredentialMeta | null;
       }>(envelope, "同步");
       let aligned: {
@@ -1389,6 +1393,7 @@ export function registerUitestIpc(
         description: detail.description ?? null,
         stepsJson: detail.stepsJson,
         tagsJson: detail.tagsJson ?? null,
+        configJson: detail.configJson ?? null,
       });
       if (aligned && !aligned.skipped && aligned.localCredentialId !== null) {
         await UitestRepo.attachCaseCredential(

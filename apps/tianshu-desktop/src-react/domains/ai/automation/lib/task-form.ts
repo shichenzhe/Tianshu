@@ -60,6 +60,10 @@ export const uitestTargetDraftSchema = z.object({
   caseIds: z.array(z.number().int()).min(1),
   failFast: z.boolean().default(false),
   observe: z.boolean().default(false),
+  // EN2 调度覆盖层（工程版批 1）：编辑 UI 产生面后置（批 7），但外部来源
+  // 落的 varsOverride 经编辑往返不得被 zod strip 剥键——可选位与 electron
+  // uitestTargetSchema 同口径（缺席不带键）
+  varsOverride: z.record(z.string(), z.string()).optional(),
 });
 
 /** uitest 目标空草稿（新建初值/回填非法兜底——空选由校验拦截提交） */

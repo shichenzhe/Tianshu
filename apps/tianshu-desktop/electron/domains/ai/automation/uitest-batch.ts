@@ -15,11 +15,17 @@
  */
 import { z } from "zod";
 
-/** 目标快照（automationTask.uitestTargetJson；R15 显式 caseIds 快照） */
+/** 目标快照（automationTask.uitestTargetJson；R15 显式 caseIds 快照）。
+ *  varsOverride（工程版批 1 EN2）：调度触发面变量覆盖层——值域只开
+ *  string（与 replayCase opts/IPC 通道面同口径；数组值属 configJson.vars
+ *  静态层，loop.over 消费，触发覆盖面不开放），透传链 UitestBatchDeps
+ *  .replay opts → replayCase opts → runTestSteps vars 最上层（后层胜）。
+ *  可选位零缺省：缺席键不带（无 configJson/无覆盖时逐行为零变化）。 */
 export interface UitestTarget {
   caseIds: number[];
   failFast: boolean;
   observe: boolean;
+  varsOverride?: Record<string, string>;
 }
 
 /** 聚合项（automationRun.uitestResultJson 数组元素；R23 状态枚举，runId 仅
@@ -62,11 +68,16 @@ export interface UitestBatchDeps {
     enabled: boolean;
     stepsJson: string;
   } | null>;
-  /** 单用例重放（真实接线=replayCase；恒 schedule 触发，R22 heal 联动依据） */
+  /** 单用例重放（真实接线=replayCase；恒 schedule 触发，R22 heal 联动依据；
+   *  varsOverride=EN2 调度触发面覆盖层透传） */
   replay: (
     userId: number,
     caseId: number,
-    opts: { triggerType: "schedule"; observe: boolean },
+    opts: {
+      triggerType: "schedule";
+      observe: boolean;
+      varsOverride?: Record<string, string>;
+    },
   ) => Promise<UitestReplaySummary>;
 }
 
@@ -74,6 +85,8 @@ const uitestTargetSchema = z.object({
   caseIds: z.array(z.number().int()).min(1),
   failFast: z.boolean().default(false),
   observe: z.boolean().default(false),
+  // EN2 触发面覆盖层（可选不带缺省值——缺席即键缺席，非空对象占位）
+  varsOverride: z.record(z.string(), z.string()).optional(),
 });
 
 /** 目标快照解析：null/非法 JSON/结构不合（caseIds 空/含非整数）一律抛错——
@@ -182,6 +195,10 @@ export async function runUitestBatch(
       const summary = await deps.replay(input.userId, caseId, {
         triggerType: "schedule",
         observe,
+        // EN2 覆盖层条件展开：缺席不带键（既有调用形状零变化）
+        ...(input.target.varsOverride !== undefined
+          ? { varsOverride: input.target.varsOverride }
+          : {}),
       });
       items.push({
         caseId,

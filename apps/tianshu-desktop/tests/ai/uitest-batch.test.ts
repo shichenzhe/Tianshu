@@ -373,3 +373,51 @@ describe("runUitestBatch 批语义（R17/R20/R22/R23）", () => {
     expect(items[0]).not.toHaveProperty("durationMs");
   });
 });
+
+describe("EN2 varsOverride 调度透传（工程版批 1 Task 12b）", () => {
+  it("parseUitestTarget：合法字符串键值透传；缺席不带键；数组/数值值拒收（触发覆盖面只开 string——数组值属 configJson.vars 静态层）", () => {
+    expect(
+      parseUitestTarget('{"caseIds":[1],"varsOverride":{"env":"prod"}}'),
+    ).toEqual({
+      caseIds: [1],
+      failFast: false,
+      observe: false,
+      varsOverride: { env: "prod" },
+    });
+    expect(parseUitestTarget('{"caseIds":[1]}').varsOverride).toBeUndefined();
+    expect(() =>
+      parseUitestTarget('{"caseIds":[1],"varsOverride":{"a":["x"]}}'),
+    ).toThrow();
+    expect(() =>
+      parseUitestTarget('{"caseIds":[1],"varsOverride":{"a":1}}'),
+    ).toThrow();
+  });
+
+  it("runUitestBatch：target.varsOverride 进 replay opts；缺席不带键（零回归）", async () => {
+    const withVars = stubDeps({ 11: {} });
+    await runUitestBatch(withVars, {
+      userId: 7,
+      target: {
+        caseIds: [11],
+        failFast: false,
+        observe: false,
+        varsOverride: { env: "staging" },
+      },
+    });
+    expect(withVars.replay).toHaveBeenCalledWith(7, 11, {
+      triggerType: "schedule",
+      observe: false,
+      varsOverride: { env: "staging" },
+    });
+
+    const noVars = stubDeps({ 11: {} });
+    await runUitestBatch(noVars, {
+      userId: 7,
+      target: { caseIds: [11], failFast: false, observe: false },
+    });
+    expect(noVars.replay).toHaveBeenCalledWith(7, 11, {
+      triggerType: "schedule",
+      observe: false,
+    });
+  });
+});

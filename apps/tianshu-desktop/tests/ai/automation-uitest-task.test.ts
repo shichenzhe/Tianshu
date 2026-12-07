@@ -243,6 +243,22 @@ describe("executeTask targetKind=uitest 分流", () => {
       observe: true,
     });
   });
+
+  it("EN2 varsOverride 调度透传（工程版批 1）：uitestTargetJson 携 varsOverride → replayCase opts 最上层覆盖层", async () => {
+    stubUitestChain({ 11: {} });
+    await executeTask(
+      makeUitestTask({
+        uitestTargetJson: '{"caseIds":[11],"varsOverride":{"env":"prod"}}',
+      }) as never,
+      scheduleOpts,
+    );
+    expect(replayCase).toHaveBeenCalledTimes(1);
+    expect(replayCase).toHaveBeenCalledWith(UID, 11, {
+      triggerType: "schedule",
+      observe: false,
+      varsOverride: { env: "prod" },
+    });
+  });
 });
 
 describe("通知（注入面 + 缺省 Notification 闭包）", () => {

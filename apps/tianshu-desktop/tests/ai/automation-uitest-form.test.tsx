@@ -478,6 +478,33 @@ describe("CreateTaskDialog 用例多选固化 caseIds", () => {
       observe: false,
     });
   });
+
+  it("task-form：uitestTargetJson 携 varsOverride 编辑回填保留（EN2 调度覆盖层不因编辑静默丢失——zod strip 面钉住）", () => {
+    // 编辑 UI 产生面后置（批 7），但外部来源（未来 UI/AI 产）落的
+    // varsOverride 经编辑往返不得被前端 draft schema 剥键
+    const values = buildInitialValues(
+      {
+        task: {
+          ...UITEST_TASK,
+          uitestTargetJson: '{"caseIds":[3,1],"varsOverride":{"env":"prod"}}',
+        },
+      },
+      (k) => k,
+    );
+    expect(values.uitestTarget).toEqual({
+      caseIds: [3, 1],
+      failFast: false,
+      observe: false,
+      varsOverride: { env: "prod" },
+    });
+    const params = buildTaskParams(values, (k) => k);
+    expect(JSON.parse(params.uitestTargetJson ?? "")).toEqual({
+      caseIds: [3, 1],
+      failFast: false,
+      observe: false,
+      varsOverride: { env: "prod" },
+    });
+  });
 });
 
 describe("工作空间切换清空用例草稿（Review Important 1）", () => {

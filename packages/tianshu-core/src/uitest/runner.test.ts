@@ -813,7 +813,7 @@ describe("runTestSteps loop/branch 执行（EN3）", () => {
 
   it("loop over 数组逐元素注入", async () => {
     const seen: string[] = [];
-    const result = await runTestSteps(
+    await runTestSteps(
       fakeDriverWithActCapture(seen),
       [
         {
@@ -886,7 +886,7 @@ describe("runTestSteps loop/branch 执行（EN3）", () => {
 
   it("branch exists 按变量定义判定（不插值）", async () => {
     const ran: string[] = [];
-    const result = await runTestSteps(
+    await runTestSteps(
       fakeDriverMarkingKind(ran),
       [
         {

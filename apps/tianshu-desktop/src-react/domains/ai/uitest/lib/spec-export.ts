@@ -255,11 +255,7 @@ function expectLines(step: ExpectStep, index: number): string[] {
     case "enabled":
     case "editable":
     case "checked":
-      return unmappedLines(
-        step,
-        index,
-        `${step.matcher} 属性断言暂无导出模板`,
-      );
+      return unmappedLines(step, index, `${step.matcher} 属性断言暂无导出模板`);
   }
 }
 

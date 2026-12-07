@@ -550,9 +550,7 @@ async function executeSteps(
       iterations = items;
     } else {
       // over/count 二选一由 schema refine 守卫；防御缺 count → 0 轮直通
-      iterations = Array.from({ length: step.count ?? 0 }, (_, n) =>
-        String(n),
-      );
+      iterations = Array.from({ length: step.count ?? 0 }, (_, n) => String(n));
     }
     const asName = step.as ?? "item";
     for (let n = 0; n < iterations.length; n++) {
@@ -601,9 +599,7 @@ async function executeSteps(
         // 留时原样返回），保留求值面以兜底直构块（嵌套 branch 子步）
         const left = interpolateString(c.left, runtimeVars);
         const right =
-          c.right !== undefined
-            ? interpolateString(c.right, runtimeVars)
-            : "";
+          c.right !== undefined ? interpolateString(c.right, runtimeVars) : "";
         hit =
           c.op === "eq"
             ? left === right
@@ -671,7 +667,9 @@ async function executeSteps(
         });
         return true;
       }
-      let target: UitestStep = sub;
+      // 初值无谓赋值（no-useless-assignment）：catch 恒 return，try 首
+      // 语句无条件赋值——TS 定赋分析可通过，target 不会被读未赋值
+      let target: UitestStep;
       try {
         target = interpolateStep(sub, runtimeVars);
       } catch (cause) {

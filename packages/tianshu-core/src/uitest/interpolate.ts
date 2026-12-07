@@ -20,7 +20,11 @@ const VAR_RE = /\$\{(\w+)\}/g;
 export function interpolateString(input: string, vars: InterpVars): string {
   return input.replace(VAR_RE, (raw, name: string) => {
     const value = vars[name];
-    if (value === undefined) throw new UitestVarError(name);
+    // own-property 判定（Task 4 评审遗留）：vars 为 {} 时 ${toString}
+    // 等原型链键会经原型链误命中，须一并按未定义变量拒绝
+    if (!Object.hasOwn(vars, name) || value === undefined) {
+      throw new UitestVarError(name);
+    }
     return Array.isArray(value) ? value.join(",") : value;
   });
 }

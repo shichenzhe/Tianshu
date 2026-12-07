@@ -18,6 +18,9 @@ describe("interpolateString", () => {
       expect((e as UitestVarError).variable).toBe("nope");
     }
   });
+  it("原型链键不命中：vars 为 {} 时 ${toString} 抛 UitestVarError", () => {
+    expect(() => interpolateString("${toString}", {})).toThrow(UitestVarError);
+  });
   it("数组变量 join 逗号", () => {
     expect(interpolateString("${ids}", { ids: ["a", "b"] })).toBe("a,b");
   });

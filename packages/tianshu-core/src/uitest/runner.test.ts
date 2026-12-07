@@ -901,3 +901,149 @@ describe("runTestSteps loop/branch 执行（EN3）", () => {
     expect(ran).toEqual(["yes"]);
   });
 });
+
+// EN1（工程版批 1 Task 7）：stopOnFailure——缺省失败即停（现状回归）/
+// false 时 failed 步继续收集全部失败 / false 时 error 步仍停（基建故障
+// 无继续意义）。无 goto 步不涉稳定窗，真定时器直跑（同 EN2/EN3 describe
+// 口径）。brief 首例原文 [screenshotSteps3] 多包一层数组与末例裸用矛盾
+// 且类型不过（UitestStep[] 无嵌套数组步型），按意图对齐为裸用（同 Task 5
+// 「${prefix_1}」brief 矛盾对齐意图先例）。
+/** EN1 步序样本：三连 screenshot（failed 定位与续跑观测面） */
+const screenshotSteps3: UitestStep[] = [
+  { kind: "screenshot" },
+  { kind: "screenshot" },
+  { kind: "screenshot" },
+];
+
+/** EN1 error 样本：视觉步（无 visual ctx 即步 error，先于 driver 触达）
+ * 后随 screenshot——error 恒停观测面 */
+const visualThenScreenshot: UitestStep[] = [
+  { kind: "expect", matcher: "screenshot", args: {} },
+  { kind: "screenshot" },
+];
+
+/** fake：第 N 次（0 起）screenshot 调用起恒抛错、之前成功（失败定位面
+ * ——false 续跑用例里后续步同样失败，验证「收集全部失败」而非误绿） */
+function fakeDriverFailAt(failIndex: number): UitestDriver {
+  let called = 0;
+  return fakeDriverWith({
+    screenshot: async () => {
+      if (called++ >= failIndex) {
+        throw new Error(`screenshot 第 ${failIndex + 1} 次调用起失败`);
+      }
+      return Buffer.alloc(0);
+    },
+  });
+}
+
+/** fake：视觉步 error 场景基座（error 产自缺 visual ctx，不触 driver） */
+function fakeDriverErrorAtVisualStep(): UitestDriver {
+  return fakeDriverWith();
+}
+
+describe("stopOnFailure（EN1）", () => {
+  it("缺省失败即停（现状回归）", async () => {
+    const result = await runTestSteps(fakeDriverFailAt(1), screenshotSteps3, {
+      assertUrl: () => null,
+    });
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "skipped",
+    ]);
+  });
+
+  it("false 时 failed 继续、收集全部失败", async () => {
+    const result = await runTestSteps(fakeDriverFailAt(1), screenshotSteps3, {
+      assertUrl: () => null,
+      stopOnFailure: false,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "failed",
+    ]);
+  });
+
+  it("false 时 error 仍停（基建故障无继续意义）", async () => {
+    const result = await runTestSteps(
+      fakeDriverErrorAtVisualStep(),
+      visualThenScreenshot,
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("error");
+    expect(result.outcomes[1].status).toBe("skipped");
+  });
+
+  it("false 时插值失败步继续且 act outcome 带 action（Task 5 评审形态对称收口）", async () => {
+    const result = await runTestSteps(
+      fakeDriverWith(),
+      [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${ghost}",
+        },
+        { kind: "act", action: "click", locators: [{ by: "testId", id: "b" }] },
+      ],
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("ghost");
+    expect(result.outcomes[0].action).toBe("fill");
+    expect(result.outcomes[1].status).toBe("passed"); // failed 续跑
+  });
+
+  it("false 时块内 failed 停块（后续轮不跑）、外层主步继续", async () => {
+    const result = await runTestSteps(
+      fakeDriverFailingOnValue("bob"),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot", note: "after-loop" },
+      ],
+      {
+        assertUrl: () => null,
+        stopOnFailure: false,
+        vars: { users: ["alice", "bob", "carol"] },
+      },
+    );
+    expect(result.status).toBe("failed");
+    // 块内既有语义不变：bob failed 停块（carol 无 outcome）；外层续跑
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "passed",
+    ]);
+  });
+
+  it("false 时块内 error 仍停（外层主步 skipped，恒停语义穿透块）", async () => {
+    const result = await runTestSteps(
+      fakeDriverWith(),
+      [
+        {
+          kind: "loop",
+          count: 1,
+          steps: [{ kind: "expect", matcher: "screenshot", args: {} }],
+        },
+        { kind: "screenshot" },
+      ],
+      { assertUrl: () => null, stopOnFailure: false },
+    );
+    expect(result.status).toBe("error");
+    expect(result.outcomes.map((o) => o.status)).toEqual(["error", "skipped"]);
+  });
+});

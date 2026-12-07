@@ -37,6 +37,11 @@
  * Task 7）。loop over 池值解析（Task 5 评审传导裁定）：值本身是
  * string[] 直用；字符串 JSON.parse 得 string[] 亦用（extract 注入的
  * 数组以 JSON 串形态入池）；否则该步 failed 指名变量。
+ * stopOnFailure（EN1 工程版批 1 2026-12-07）：opts.stopOnFailure 缺省
+ * true 失败即停不变；false 时 failed 步（driver 失败/插值失败/块内子步
+ * 失败）继续执行后续步收集全部失败；error 步与预算断路恒停——基建故
+ * 障无继续意义。块内停块语义不变（子步失败停整块），外层主步序列按
+ * stopOnFailure 续停。
  */
 import {
   interpolateStep,
@@ -123,6 +128,13 @@ export interface RunTestStepsOptions {
   /** EN2 运行时变量池初始值（宿主 mergeVars(静态, datasetRow, override)
    * 后传入）；extract 产出在 executeSteps 内注入本池供后续步消费 */
   vars?: InterpVars;
+  /**
+   * EN1 失败续停开关：缺省 true 保持失败即停；false 时 failed 步
+   * （driver 失败/插值失败/块内子步失败）继续执行后续步收集全部失败
+   * （run 仍以 failed 收口）；error 步与预算断路恒停——基建故障/超
+   * 预算无继续意义
+   */
+  stopOnFailure?: boolean;
 }
 
 /** 未知异常转可读文案 */
@@ -458,16 +470,25 @@ async function runStep(
 }
 
 /**
+ * EN3 块执行结论（EN1 stopOnFailure 判定面）："failed"/"error" 时
+ * failed/runError 已在块内就地置位；"error"（含块内预算断路）恒停，
+ * "failed" 由主循环按 opts.stopOnFailure 决定续停。
+ */
+type BlockVerdict = "ok" | "failed" | "error";
+
+/**
  * 顺序执行步骤数组（主体，由 runTestSteps 包裹）：
- * - 失败即停：failed 步之后全部标 skipped，status:"failed"；
+ * - 失败续停（EN1 stopOnFailure）：缺省 true 失败即停——failed 步之后
+ *   全部标 skipped，status:"failed"；false 时 failed 步（含插值失败/
+ *   块内子步失败）继续收集全部失败；error 步与预算断路恒停；
  * - vars 数据流（EN2）：每步先 interpolateStep 以运行时变量池插值，
- *   插值失败（UitestVarError 指名等）当步 failed 即停且不触达 driver；
+ *   插值失败（UitestVarError 指名等）当步 failed 且不触达 driver；
  *   extract passed 产出注入池供后续步消费（变量名 = 插值后的 name）；
  * - 块执行（EN3）：loop/branch 在插值后分流进块执行闭包（不经
  *   runStep），子步 outcome 平铺（index=父步 index，detail 前缀块标
- *   签），块全过补 passed 摘要；子步 failed/error 恒停块且余步按主
- *   循环既有 failed/error 语义续停（块失败不补块级失败 outcome——失
- *   败子步已在表）；
+ *   签），块全过补 passed 摘要；子步 failed/error 恒停块（块内语义
+ *   不变，块失败不补块级失败 outcome——失败子步已在表），外层主步序
+ *   列按块结论收口：error 恒停，failed 按 stopOnFailure 续停；
  * - 预算双闸：每步之前查总时长，超 RUN_BUDGET_MS → 余步 skipped +
  *   status:"error"（error 带原因文案）；每步有效限时钳到预算余量——
  *   单步最晚在预算边界被超时叫停（failed，detail 标「预算耗尽」），
@@ -491,6 +512,8 @@ async function executeSteps(
   let executedEnd = 0; // 已产出 outcome 的步数（含失败/超时步）
   let failed = false;
   let runError: string | undefined;
+  // EN1：显式开关缺省 true——undefined 等均按即停（!== false 判定）
+  const stopOnFailure = opts.stopOnFailure !== false;
   // EN2 运行时变量池：opts.vars 作初始值（浅拷贝隔离宿主入参——池内
   // extract 注入不得回流宿主层）
   const runtimeVars: InterpVars = { ...(opts.vars ?? {}) };
@@ -505,15 +528,15 @@ async function executeSteps(
    *  string[] 亦用——extract 注入的数组以 JSON 串形态入池，Task 5 评审
    *  传导裁定）或 count 驱动轮次；as 缺省 item（count 模式注入轮次序号
    *  字符串，over 模式注入元素值）。子步失败/error 恒停块（块语义），
-   *  外层续停由主循环按既有 failed/error 语义处理（stopOnFailure 交互
-   *  见 Task 7）。返回 false = 块内失败/error（failed/runError 已就地
-   *  置位）；块全过补一条 passed 摘要 outcome（「共 N 轮」，durationMs
-   *  以块首起算）。
+   *  外层续停由主循环按块结论收口（EN1：error 恒停，failed 按
+   *  stopOnFailure 续停）。返回 BlockVerdict——"failed"/"error" 时
+   *  failed/runError 已就地置位；块全过补一条 passed 摘要 outcome
+   * （「共 N 轮」，durationMs 以块首起算）。
    */
   const runLoop = async (
     step: Extract<UitestStep, { kind: "loop" }>,
     stepIndex: number,
-  ): Promise<boolean> => {
+  ): Promise<BlockVerdict> => {
     const blockStart = Date.now();
     let iterations: string[];
     if (step.over !== undefined) {
@@ -545,7 +568,7 @@ async function executeSteps(
           durationMs: 0,
         });
         failed = true;
-        return false;
+        return "failed";
       }
       iterations = items;
     } else {
@@ -555,12 +578,12 @@ async function executeSteps(
     const asName = step.as ?? "item";
     for (let n = 0; n < iterations.length; n++) {
       runtimeVars[asName] = iterations[n];
-      const stopped = await runBlockSteps(
+      const verdict = await runBlockSteps(
         step.steps,
         stepIndex,
         `${asName}=${iterations[n]}`,
       );
-      if (stopped) return false;
+      if (verdict !== "ok") return verdict;
     }
     emit({
       index: stepIndex,
@@ -569,21 +592,22 @@ async function executeSteps(
       detail: `共 ${iterations.length} 轮`,
       durationMs: Date.now() - blockStart,
     });
-    return true;
+    return "ok";
   };
 
   /**
    * EN3 branch 执行：condition 四 op——exists 按变量定义判定（left 为
    *  ${var} 整体形态且不插值——空串值也算已定义，与 interpolateStep 的
    *  exists 臂不插值口径对齐）；eq/neq/contains 对插值后的 left/right
-   *  比较。命中走 then、未命中走 else（缺省空块=直通）。返回 false =
-   *  块内失败/error（含条件插值失败——同主循环插值失败当步 failed 口
-   *  径）；全过补 passed 摘要（「命中 then/else 分支」）。
+   *  比较。命中走 then、未命中走 else（缺省空块=直通）。返回
+   *  BlockVerdict = "failed"/"error"（含条件插值失败——同主循环插值失
+   *  败当步 failed 口径）；"ok" 全过补 passed 摘要（「命中 then/else
+   *  分支」）。
    */
   const runBranch = async (
     step: Extract<UitestStep, { kind: "branch" }>,
     stepIndex: number,
-  ): Promise<boolean> => {
+  ): Promise<BlockVerdict> => {
     const blockStart = Date.now();
     const c = step.condition;
     let hit: boolean;
@@ -620,14 +644,14 @@ async function executeSteps(
         durationMs: 0,
       });
       failed = true;
-      return false;
+      return "failed";
     }
-    const stopped = await runBlockSteps(
+    const verdict = await runBlockSteps(
       hit ? step.then : (step.else ?? []),
       stepIndex,
       `branch:${c.op}`,
     );
-    if (stopped) return false;
+    if (verdict !== "ok") return verdict;
     emit({
       index: stepIndex,
       kind: "branch",
@@ -635,7 +659,7 @@ async function executeSteps(
       detail: `命中 ${hit ? "then" : "else"} 分支`,
       durationMs: Date.now() - blockStart,
     });
-    return true;
+    return "ok";
   };
 
   /**
@@ -643,14 +667,15 @@ async function executeSteps(
    * →插值→分流（原子步 runStep；嵌套 loop/branch 递归块执行——
    * schemaDepth ≤2 守卫下的合法形态），子步 outcome 平铺（index=父步
    * index，detail 前缀 `[label] `——passed 无 detail 不加前缀）。返回
-   * true = 块已停（子步 failed/error 或预算断路——failed/runError 已
-   * 就地置位，调用方只须停块）。
+   * BlockVerdict："failed"/"error" = 块已停（子步 failed/error 或预算
+   * 断路——failed/runError 已就地置位，调用方只须停块；外层按 EN1 收
+   * 口——error 恒停，failed 按 stopOnFailure 续停）；"ok" = 块全过。
    */
   const runBlockSteps = async (
     block: UitestStep[],
     stepIndex: number,
     label: string,
-  ): Promise<boolean> => {
+  ): Promise<BlockVerdict> => {
     for (const sub of block) {
       const elapsed = Date.now() - startedAt;
       if (elapsed > RUN_BUDGET_MS) {
@@ -665,7 +690,7 @@ async function executeSteps(
           status: "skipped",
           durationMs: 0,
         });
-        return true;
+        return "error";
       }
       // 初值无谓赋值（no-useless-assignment）：catch 恒 return，try 首
       // 语句无条件赋值——TS 定赋分析可通过，target 不会被读未赋值
@@ -686,14 +711,14 @@ async function executeSteps(
           durationMs: 0,
         });
         failed = true;
-        return true;
+        return "failed";
       }
       if (target.kind === "loop" || target.kind === "branch") {
-        const nestedOk =
+        const nestedVerdict =
           target.kind === "loop"
             ? await runLoop(target, stepIndex)
             : await runBranch(target, stepIndex);
-        if (!nestedOk) return true;
+        if (nestedVerdict !== "ok") return nestedVerdict;
         continue;
       }
       const outcome = await runStep(
@@ -723,14 +748,14 @@ async function executeSteps(
       // 口且文案 = 子步 detail（含块标签前缀）——与主步 error 语义对齐
       if (outcome.status === "error") {
         runError = labeled.detail ?? "步骤 error 未提供文案";
-        return true;
+        return "error";
       }
       if (outcome.status === "failed") {
         failed = true;
-        return true;
+        return "failed";
       }
     }
-    return false;
+    return "ok";
   };
 
   try {
@@ -741,9 +766,8 @@ async function executeSteps(
         break;
       }
       // EN2 逐步插值：插值失败当步 failed 非 error（引用错误属用例面
-      // 缺陷，不触达 driver、不进 heal 误标面）；stopOnFailure 判定归
-      // Task 7 统一收口——当前与既有 failed 分支同语义：失败即停，余步
-      // 补 skipped
+      // 缺陷，不触达 driver、不进 heal 误标面）；EN1：stopOnFailure=
+      // false 时续跑后续步（failed 面统一，error 恒停语义不涉此分支）
       let current = steps[i];
       try {
         current = interpolateStep(current, runtimeVars);
@@ -752,18 +776,19 @@ async function executeSteps(
           cause instanceof UitestVarError
             ? cause.message
             : `步骤插值失败：${describeError(cause)}`;
-        const outcome: StepOutcome = {
+        // act 步补 action（Task 5 评审传导：与 runStep finish/skipped
+        // 补标两处 act outcome 形态对称）
+        emit({
           index: i,
           kind: current.kind,
+          ...(current.kind === "act" ? { action: current.action } : {}),
           status: "failed",
           detail,
           durationMs: 0,
-        };
-        outcomes.push(outcome);
+        });
         executedEnd = i + 1;
-        opts.onStep?.(outcome);
         failed = true;
-        break;
+        if (stopOnFailure) break;
       }
       // EN3 块 kind 分流：loop/branch 不进 runStep（单步语义面），块执
       // 行闭包复用同池 runtimeVars；executedEnd 先行更新——块内子步
@@ -771,14 +796,15 @@ async function executeSteps(
       // 父步重复标记
       if (current.kind === "loop" || current.kind === "branch") {
         executedEnd = i + 1;
-        const ok =
+        const verdict =
           current.kind === "loop"
             ? await runLoop(current, i)
             : await runBranch(current, i);
-        // 块内 failed/error 已由块执行置位（当前语义失败即停；块失败
-        // 不补块级失败 outcome——失败子步 outcome 已在表，stopOnFailure
-        // 交互见 Task 7）
-        if (!ok) break;
+        // 块内 failed/error 已由块执行就地置位（块失败不补块级失败
+        // outcome——失败子步 outcome 已在表）；error（含块内预算断路）
+        // 恒停，failed 按 stopOnFailure 续停（块内停块语义不变）
+        if (verdict === "error") break;
+        if (verdict === "failed" && stopOnFailure) break;
         continue;
       }
       const outcome = await runStep(
@@ -804,9 +830,10 @@ async function executeSteps(
       // onStep 抛错按运行级 error 处理（executedEnd 先行更新，避免该步
       // 被重复补标为 skipped）
       opts.onStep?.(outcome);
-      // error 步（基建/宿主设施类）与 failed 同停，但 run 以 error 收口
-      // 且 error 文案 = 步 detail 逐字（spec §3.1）——不进 heal 链；
-      // detail 缺失走兜底文案（防 run.error 塌缩 undefined → status 判
+      // error 步（基建/宿主设施类）恒停（EN1：failed 可按 stopOnFailure
+      // 续跑收集全部失败，error 不然——基建故障无继续意义），run 以
+      // error 收口且 error 文案 = 步 detail 逐字（spec §3.1）——不进 heal
+      // 链；detail 缺失走兜底文案（防 run.error 塌缩 undefined → status 判
       // passed，台账 T2 复审②——当前唯一 error 产源恒带 detail，兜底
       // 为未来 error 产源守住语义）
       if (outcome.status === "error") {
@@ -815,7 +842,7 @@ async function executeSteps(
       }
       if (outcome.status === "failed") {
         failed = true;
-        break;
+        if (stopOnFailure) break;
       }
     }
   } catch (cause) {

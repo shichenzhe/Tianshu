@@ -30,7 +30,11 @@
     "webhookPortHint": "All workflow webhooks share this port; changes take effect immediately. URLs of enabled webhooks change their port — external callers must update",
     "webhookPortInvalid": "Port must be an integer between 1 and 65535",
     "webhookPortSaved": "Webhook port updated",
-    "webhookPortFailed": "Failed to set port: {{message}}"
+    "webhookPortFailed": "Failed to set port: {{message}}",
+    "jaJP": "日本語",
+    "uitestLocale": "UI Test Browser Language",
+    "uitestLocaleAuto": "Follow System",
+    "uitestLocaleHint": "Applies to newly opened UI test browser sessions (no restart needed); after switching, existing visual baselines and text assertions may become stale and need recapture or re-recording"
   },
   "appearance": {
     "title": "Appearance",

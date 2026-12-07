@@ -30,7 +30,11 @@
     "webhookPortHint": "所有工作流的入站 webhook 共用此端口；修改后立即生效，已开启 webhook 的 URL 端口会变化，外部调用方需更新",
     "webhookPortInvalid": "端口须为 1-65535 的整数",
     "webhookPortSaved": "Webhook 端口已更新",
-    "webhookPortFailed": "端口设置失败：{{message}}"
+    "webhookPortFailed": "端口设置失败：{{message}}",
+    "jaJP": "日本語",
+    "uitestLocale": "UI 测试浏览器语言",
+    "uitestLocaleAuto": "自动跟随系统",
+    "uitestLocaleHint": "UI 测试新开的浏览器会话即生效（无需重启）；切换后已有视觉基线与文本断言可能过期，需重捕获或重录制"
   },
   "appearance": {
     "title": "外观",

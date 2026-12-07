@@ -202,6 +202,71 @@ describe('CaseLibraryController（四期二线中心用例库 spec 2026-11-28）
     });
   });
 
+  describe('configJson（EN1 工程版批 1 Task 12a：DTO 容缺 + CRUD 全链）', () => {
+    const CFG_A = JSON.stringify({ vars: { user: 'admin' }, retryCount: 1 });
+    const CFG_B = JSON.stringify({ stopOnFailure: false });
+
+    it('publish 带 configJson → 中心行落值；get 出参透出；不带 → null 等值', async () => {
+      const created = await publishCase(jiaAk, '配置用例', {
+        configJson: CFG_A,
+      });
+      const row = await db.prisma.centralTestCase.findUnique({
+        where: { id: created.id },
+      });
+      expect(row!.configJson).toBe(CFG_A);
+      const got = await request(server)
+        .get('/case-library/get')
+        .query({ id: created.id })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(
+        asApiBody<{ configJson: string | null }>(got).data.configJson,
+      ).toBe(CFG_A);
+      // 旧客户端 publish 不带字段（@IsOptional 容缺）→ null
+      const bare = await publishCase(jiaAk, '无配置用例');
+      const bareRow = await db.prisma.centralTestCase.findUnique({
+        where: { id: bare.id },
+      });
+      expect(bareRow!.configJson).toBeNull();
+    });
+
+    it('update patch 换值/null 清空；rollback 从快照还原（R66 快照含配置）', async () => {
+      const caseId = (
+        await publishCase(jiaAk, '配置回滚用例', { configJson: CFG_A })
+      ).id;
+      // patch 换值
+      await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({ id: caseId, expectedVersion: 1, patch: { configJson: CFG_B } })
+        .expect(200);
+      let row = await db.prisma.centralTestCase.findUnique({
+        where: { id: caseId },
+      });
+      expect(row!.configJson).toBe(CFG_B);
+      // patch 显式 null 清空
+      await request(server)
+        .post('/case-library/update')
+        .set(asMember(jiaAk))
+        .send({ id: caseId, expectedVersion: 2, patch: { configJson: null } })
+        .expect(200);
+      row = await db.prisma.centralTestCase.findUnique({
+        where: { id: caseId },
+      });
+      expect(row!.configJson).toBeNull();
+      // 回滚到 v1（CFG_A）——快照列还原
+      await request(server)
+        .post('/case-library/rollback')
+        .set(asMember(jiaAk))
+        .send({ caseId, targetVersion: 1, expectedVersion: 3 })
+        .expect(200);
+      row = await db.prisma.centralTestCase.findUnique({
+        where: { id: caseId },
+      });
+      expect(row!.configJson).toBe(CFG_A);
+    });
+  });
+
   describe('POST /case-library/update（乐观锁 409——Review Focus 1 通道面）', () => {
     let caseId = '';
     beforeAll(async () => {

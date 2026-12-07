@@ -98,6 +98,7 @@ export class CentralCaseService {
       description?: string | null;
       stepsJson: string;
       tagsJson?: string | null;
+      configJson?: string | null;
       credentialRef?: string | null;
     },
     by: MemberActor,
@@ -112,6 +113,7 @@ export class CentralCaseService {
           description: input.description ?? null,
           stepsJson: input.stepsJson,
           tagsJson: input.tagsJson ?? null,
+          configJson: input.configJson ?? null,
           credentialId: input.credentialRef ?? null,
           version: 1,
           createdByMemberId: by.memberId,
@@ -126,6 +128,7 @@ export class CentralCaseService {
           name: input.name,
           baseUrl: input.baseUrl,
           stepsJson: input.stepsJson,
+          configJson: input.configJson ?? null,
           modifiedByMemberId: by.memberId,
           modifiedAt: now,
         },
@@ -143,9 +146,11 @@ export class CentralCaseService {
   /** 更新（乐观锁）：version 条件更新恰一行——count=0 查现值抛
    *  VersionConflictError（currentVersion+displayName 归因，版本链不虚增、
    *  败者不落快照不落审计）；成功=version+1+合并后内容新快照+审计。patch
-   *  缺省字段不连带；description/tagsJson 显式 null 即清空（Prisma undefined
-   *  语义=不动）；credentialRef 显式 null 解除凭据关联、字符串挂新引用
-   *  （R79——快照逻辑不动 credentialId，回滚/历史版本不携带凭据引用）。 */
+   *  缺省字段不连带；description/tagsJson/configJson 显式 null 即清空
+   *  （Prisma undefined 语义=不动；configJson 清空=回全缺省——EN1）；快照
+   *  取合并后状态（显式 null 不回填旧值）；credentialRef 显式 null 解除
+   *  凭据关联、字符串挂新引用（R79——快照逻辑不动 credentialId，回滚/历史
+   *  版本不携带凭据引用）。 */
   async updateCase(
     id: string,
     expectedVersion: number,
@@ -155,6 +160,7 @@ export class CentralCaseService {
       description?: string | null;
       stepsJson?: string;
       tagsJson?: string | null;
+      configJson?: string | null;
       credentialRef?: string | null;
     },
     by: MemberActor,
@@ -174,6 +180,9 @@ export class CentralCaseService {
           }),
           ...(patch.stepsJson !== undefined && { stepsJson: patch.stepsJson }),
           ...(patch.tagsJson !== undefined && { tagsJson: patch.tagsJson }),
+          ...(patch.configJson !== undefined && {
+            configJson: patch.configJson,
+          }),
           ...(patch.credentialRef !== undefined && {
             credentialId: patch.credentialRef,
           }),
@@ -192,6 +201,10 @@ export class CentralCaseService {
           name: patch.name ?? current.name,
           baseUrl: patch.baseUrl ?? current.baseUrl,
           stepsJson: patch.stepsJson ?? current.stepsJson,
+          configJson:
+            patch.configJson !== undefined
+              ? patch.configJson
+              : current.configJson,
           modifiedByMemberId: by.memberId,
           modifiedAt: now,
         },
@@ -207,10 +220,13 @@ export class CentralCaseService {
   }
 
   /** 详情全量（casePull 拉取/caseGet 的 server 面）：摘要 + stepsJson +
+   *  configJson（EN1 执行配置透出——旧端拉取字段缺席即 null 全缺省）+
    *  credential 元数据块（R83 对齐链数据源）。 */
   async getCase(
     id: string,
-  ): Promise<CentralCaseSummary & { stepsJson: string }> {
+  ): Promise<
+    CentralCaseSummary & { stepsJson: string; configJson: string | null }
+  > {
     const row = await this.prisma.centralTestCase.findUnique({ where: { id } });
     if (!row) throw this.notFound();
     const names = await fetchDisplayNameMap(this.prisma, [
@@ -227,6 +243,7 @@ export class CentralCaseService {
       tagsJson: row.tagsJson,
       version: row.version,
       stepsJson: row.stepsJson,
+      configJson: row.configJson,
       createdBy: names.get(row.createdByMemberId) ?? REMOVED_MEMBER_NAME,
       lastModifiedBy:
         names.get(row.lastModifiedByMemberId) ?? REMOVED_MEMBER_NAME,
@@ -330,8 +347,9 @@ export class CentralCaseService {
 
   /** 回滚（R66/R71）：以目标版快照内容为 新 version 追加（历史只增不改），
    *  乐观锁与 update 同语义（expectedVersion 条件更新恰一行，竞态败者 409
-   *  归因）；目标版不存在拒 NOT_FOUND。快照只含 name/baseUrl/stepsJson
-   *  （描述/标签不在版本化面），故仅还原这三字段。 */
+   *  归因）；目标版不存在拒 NOT_FOUND。快照含 name/baseUrl/stepsJson/
+   *  configJson 四字段（描述/标签不在版本化面；configJson 入快照列——
+   *  EN1 工程版批 1，缺则回滚丢配置），故还原这四字段。 */
   async rollbackCase(
     id: string,
     targetVersion: number,
@@ -355,6 +373,7 @@ export class CentralCaseService {
           name: target.name,
           baseUrl: target.baseUrl,
           stepsJson: target.stepsJson,
+          configJson: target.configJson,
           version: bumped,
           lastModifiedByMemberId: by.memberId,
           lastModifiedAt: now,
@@ -370,6 +389,7 @@ export class CentralCaseService {
           name: target.name,
           baseUrl: target.baseUrl,
           stepsJson: target.stepsJson,
+          configJson: target.configJson,
           modifiedByMemberId: by.memberId,
           modifiedAt: now,
         },

@@ -16,6 +16,8 @@
  *   默认值漂移）；
  * - openEphemeral 独立于会话槽位（T8 裁定增补），三期 R40 增可选
  *   storageStatePath（与 openSession 同款预检+透传，重放登录态链）；
+ *   locale 功能批：两入口增可选 locale（照 storageStatePath 先例由调用
+ *   方现读现传，host 不读 option；空串不落键——Playwright 拒空 locale）；
  * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新
  *   拉起；
  * - exportSessionStorageState（三期 R41 写侧捕获源）：活会话 context
@@ -107,10 +109,12 @@ export class UitestHost {
   /** 开会话：storageState 预检 → browser → 新 context/page → 覆盖旧会话。
    *  newPage 失败回收新 context 后原样抛错（openEphemeral 同款防泄漏，
    *  终审 I2）；旧 context 回收挪到新 page 就绪之后（新 context 建成/
-   *  newPage 期间旧会话仍完整——并发交错窗口收窄到替换一瞬）。 */
+   *  newPage 期间旧会话仍完整——并发交错窗口收窄到替换一瞬）。locale
+   *  （locale 功能批）照 storageStatePath 先例由调用方现读现传，host 不
+   *  读 option——空串不落键（Playwright 拒空 locale，缺省 en-US 兜底）。 */
   async openSession(
     sessionId: number,
-    o: { storageStatePath?: string } = {},
+    o: { storageStatePath?: string; locale?: string } = {},
   ): Promise<{ page: PlaywrightPageLike }> {
     if (o.storageStatePath) {
       await UitestHost.assertStorageStateUsable(o.storageStatePath);
@@ -119,6 +123,7 @@ export class UitestHost {
     const previous = this.sessions.get(sessionId);
     const context = await browser.newContext({
       ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+      ...(o.locale ? { locale: o.locale } : {}),
       viewport: CONTEXT_VIEWPORT,
     });
     let page: HostPageLike;
@@ -141,10 +146,13 @@ export class UitestHost {
 
   /** 开临时上下文（T8 裁定增补）：独立于会话槽位——save_case 同步验证
    *  重放用，避免冲掉会话活 context；三期 R40 增可选 storageStatePath
-   *  （与 openSession 同款预检+透传，重放登录态链）；close 收口 page+
+   *  （与 openSession 同款预检+透传，重放登录态链）；locale 功能批增
+   *  可选 locale（同款 opts 透传）；close 收口 page+
    *  context（不动 browser）。newPage 失败回收新 context 后原样抛错
    *  （防泄漏）。 */
-  async openEphemeral(o: { storageStatePath?: string } = {}): Promise<{
+  async openEphemeral(
+    o: { storageStatePath?: string; locale?: string } = {},
+  ): Promise<{
     page: PlaywrightPageLike;
     close(): Promise<void>;
   }> {
@@ -154,6 +162,7 @@ export class UitestHost {
     const browser = await this.obtainBrowser();
     const context = await browser.newContext({
       ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+      ...(o.locale ? { locale: o.locale } : {}),
       viewport: CONTEXT_VIEWPORT,
     });
     let page: HostPageLike;

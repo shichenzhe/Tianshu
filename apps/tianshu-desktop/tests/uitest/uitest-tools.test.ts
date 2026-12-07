@@ -162,6 +162,7 @@ function makeHarness(
     ephemeralPage?: PageMock;
     repo?: RepoMock;
     screencast?: ReturnType<typeof makeScreencastMocks>;
+    resolveLocale?: () => Promise<string>;
   } = {},
 ) {
   const page =
@@ -200,6 +201,9 @@ function makeHarness(
           newCdp: overrides.screencast.newCdp,
           sendFrame: overrides.screencast.sendFrame,
         }
+      : {}),
+    ...(overrides.resolveLocale
+      ? { resolveLocale: overrides.resolveLocale }
       : {}),
   });
   const byName = (name: string) =>
@@ -963,6 +967,72 @@ describe("uitest_save_case", () => {
       caseId: 41,
       status: "error",
     });
+  });
+});
+
+describe("locale 注入（locale 功能批：resolveLocale deps 现读现传）", () => {
+  it("resolveLocale 注入 → uitest_open openSession 收 locale", async () => {
+    const resolveLocale = vi.fn(async () => "zh-CN");
+    const { byName, hostMock } = makeHarness({ resolveLocale });
+
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+
+    expect(resolveLocale).toHaveBeenCalledTimes(1);
+    expect(hostMock.openSession).toHaveBeenCalledWith(5, {
+      storageStatePath: undefined,
+      locale: "zh-CN",
+    });
+  });
+
+  it("resolveLocale 注入 → save_case 验证重放 openEphemeral 收 locale", async () => {
+    const resolveLocale = vi.fn(async () => "ja-JP");
+    const harness = makeHarness({ resolveLocale });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+
+    await harness.byName("uitest_save_case").execute(CTX, { name: "登录冒烟" });
+
+    expect(harness.hostMock.openEphemeral).toHaveBeenCalledWith({
+      locale: "ja-JP",
+    });
+  });
+
+  it("resolveLocale 缺省 → openSession 不带 locale 键（既有行为保持）", async () => {
+    const { byName, hostMock } = makeHarness();
+
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+
+    const opts = hostMock.openSession.mock.calls[0][1] as Record<
+      string,
+      unknown
+    >;
+    expect(opts).toEqual({ storageStatePath: undefined });
+    expect("locale" in opts).toBe(false);
+  });
+
+  it("resolveLocale 抛错 → 降级不带 locale 不阻断开浏览器（读库失败面收口）", async () => {
+    const resolveLocale = vi.fn(async () => {
+      throw new Error("locale source unavailable");
+    });
+    const { byName, hostMock, page } = makeHarness({ resolveLocale });
+
+    const out = await byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+
+    expect(isToolError(out)).toBe(false);
+    const opts = hostMock.openSession.mock.calls[0][1] as Record<
+      string,
+      unknown
+    >;
+    expect("locale" in opts).toBe(false);
+    expect(page.goto).toHaveBeenCalledWith("https://example.com/");
   });
 });
 

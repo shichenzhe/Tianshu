@@ -118,6 +118,10 @@ export interface UitestToolsDeps {
   startScreencastFn?: typeof startScreencast;
   newCdp?: (page: PlaywrightPageLike) => Promise<CdpSessionLike>;
   sendFrame?: UitestBroadcastFn;
+  /** 测试浏览器 locale 现读面（locale 功能批）：每次开 context 前由装配
+   *  层现读（option 改动无需重启）；缺省/抛错 → 不带 locale 键（Playwright
+   *  缺省 en-US，既有行为保持） */
+  resolveLocale?: () => Promise<string>;
 }
 
 /** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
@@ -128,6 +132,19 @@ interface AriaSnapshotFace {
 
 function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** locale 现读（locale 功能批）：deps 面缺省/抛错 → undefined（newContext
+ *  不带 locale 键，Playwright 缺省 en-US——locale 源失败不阻断开测试浏览器） */
+async function resolveLocaleQuietly(
+  deps: UitestToolsDeps,
+): Promise<string | undefined> {
+  if (!deps.resolveLocale) return undefined;
+  try {
+    return await deps.resolveLocale();
+  } catch {
+    return undefined;
+  }
 }
 
 // vault 密封字段命名：单点真相在 uitest-storage-state（CREDENTIAL_FIELD
@@ -387,9 +404,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         );
       }
       let page: PlaywrightPageLike;
+      const locale = await resolveLocaleQuietly(deps);
       try {
-        page = (await host.openSession(ctx.sessionId, { storageStatePath }))
-          .page;
+        page = (
+          await host.openSession(ctx.sessionId, {
+            storageStatePath,
+            ...(locale !== undefined ? { locale } : {}),
+          })
+        ).page;
       } catch (cause) {
         // 宿主受控报错（storageState 预检/浏览器启动），文案不含文件内容
         return fail(`打开测试会话失败: ${describeCause(cause)}`);
@@ -821,6 +843,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）
       let storage: ResolvedStorageState | null = null;
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
+      const locale = await resolveLocaleQuietly(deps);
       try {
         const savedRow = await repo.getCase(caseId, ctx.userId);
         storage = savedRow
@@ -829,9 +852,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               repo,
             })
           : null;
-        ephemeral = await host.openEphemeral(
-          storage ? { storageStatePath: storage.path } : {},
-        );
+        ephemeral = await host.openEphemeral({
+          ...(storage ? { storageStatePath: storage.path } : {}),
+          ...(locale !== undefined ? { locale } : {}),
+        });
       } catch (cause) {
         await storage?.cleanup();
         // 文案不预判原因（openEphemeral 失败与 resolveStorageState 凭据

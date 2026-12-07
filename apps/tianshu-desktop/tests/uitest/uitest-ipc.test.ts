@@ -58,6 +58,11 @@ const prismaStub = vi.hoisted(() => ({
     update: vi.fn(),
     deleteMany: vi.fn(),
   },
+  option: {
+    // locale 功能批：uitest.locale option 行读取面（缺省空 → auto 跟随
+    // appLocale）；per-test mockResolvedValue 配置具体值
+    findMany: vi.fn(async (): Array<{ name: string; value: string }> => []),
+  },
   $transaction: vi.fn(),
   $executeRawUnsafe: vi.fn(),
 }));
@@ -100,10 +105,15 @@ const hostMock = vi.hoisted(() => ({
   dispose: vi.fn(),
 }));
 
+/** Electron app.getLocale 替身（locale 功能批装配面）：缺省 en-US，
+ *  per-test 覆写驱动 auto 路径断言 */
+const appGetLocaleMock = vi.hoisted(() => vi.fn((): string => "en-US"));
+
 vi.mock("electron", () => ({
   app: {
     getPath: vi.fn((key: string) => `/tmp/tianshu-uitest-ipc/${key}`),
     isPackaged: false,
+    getLocale: appGetLocaleMock,
   },
   BrowserWindow: browserWindowMock,
   ipcMain: { handle: vi.fn() },
@@ -920,6 +930,7 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     await replayCase(UID, 5);
 
     expect(hostMock.openEphemeral).toHaveBeenCalledWith({
+      locale: "en-US",
       storageStatePath: path.join(
         appDataHome(),
         "uitest",
@@ -932,12 +943,12 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("两源皆无 → openEphemeral({}) 匿名重放（一期行为保持）", async () => {
+  it("两源皆无 → openEphemeral({locale}) 匿名重放（一期行为保持 + locale 跟随 appLocale）", async () => {
     stubHappyPath();
 
     await replayCase(UID, 5);
 
-    expect(hostMock.openEphemeral).toHaveBeenCalledWith({});
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
     expect(prismaStub.credentialRecord.findFirst).not.toHaveBeenCalled();
   });
 
@@ -1703,6 +1714,7 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
     expect(recorderMock.instance.start).toHaveBeenCalledTimes(1);
     expect(recorderMock.instance.start).toHaveBeenCalledWith({
       startUrl: "https://example.test",
+      locale: "en-US",
     });
     expect(recorderMock.instance.stop.mock.invocationCallOrder[0]).toBeLessThan(
       recorderMock.instance.start.mock.invocationCallOrder[0],
@@ -1922,6 +1934,7 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
     expect(recorderMock.instance.start).toHaveBeenCalledWith({
       startUrl: "https://example.test",
       caseId: 12,
+      locale: "en-US",
     });
   });
 
@@ -1933,7 +1946,9 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
     expect(recorderMock.instance.start).not.toHaveBeenCalled();
 
     await handler("uitest:recordStart")(undefined, UID, {});
-    expect(recorderMock.instance.start).toHaveBeenLastCalledWith({});
+    expect(recorderMock.instance.start).toHaveBeenLastCalledWith({
+      locale: "en-US",
+    });
     const opts = recorderMock.instance.start.mock.calls.at(-1)?.[0];
     expect(opts).not.toHaveProperty("caseId");
   });
@@ -1969,5 +1984,70 @@ describe("录制 IPC 四通道与事件流（第二批 Task 4，spec R20/R21）"
       },
     ]);
     recorderMock.instance.currentCaseId.mockReturnValue(undefined);
+  });
+});
+
+/** locale 装配（locale 功能批）：uitest.locale option 行由装配层在每次开
+ *  context 前现读现解析（auto/非法 → app.getLocale()；具体值直通）——
+ *  option 改动无需重启 host 单例。replayCase（openEphemeral）与
+ *  recordStart（host.start）两装配面同源；uitest_open/save_case 的工具面
+ *  接线在 uitest-tools.test（resolveLocale deps 注入断言），installUitestTools
+ *  处一行 deps 传递由 typecheck 把关。置尾：recordStart 用例先构造
+ *  recorderSingleton，不抢「单例装配」用例的首次构造断言。 */
+describe("locale 装配（locale 功能批：uitest.locale option 行现读现传）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现——本 describe 内覆写前先还原缺省
+    prismaStub.option.findMany.mockResolvedValue([]);
+    appGetLocaleMock.mockReturnValue("en-US");
+  });
+
+  it("option 行具体值 → replayCase openEphemeral 收该 locale（新会话现读，改 option 即生效）", async () => {
+    stubHappyPath();
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitest.locale", value: "zh-CN" },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(prismaStub.option.findMany).toHaveBeenCalledWith({
+      where: { type: "app", name: { in: ["uitest.locale"] } },
+      select: { name: true, value: true },
+    });
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "zh-CN" });
+  });
+
+  it("option 行 auto / 无行 → 跟随 app.getLocale()（auto 路径）", async () => {
+    stubHappyPath();
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitest.locale", value: "auto" },
+    ]);
+    appGetLocaleMock.mockReturnValue("ja-JP");
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "ja-JP" });
+  });
+
+  it("option 行非法值 → 回落 appLocale（库内垃圾不透传 newContext）", async () => {
+    stubHappyPath();
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitest.locale", value: "not a locale!" },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
+  });
+
+  it("recordStart → host.start 收现读 locale（录制与重放同源）", async () => {
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitest.locale", value: "zh-CN" },
+    ]);
+
+    await handler("uitest:recordStart")(undefined, UID, {});
+
+    expect(recorderMock.instance.start).toHaveBeenCalledWith({
+      locale: "zh-CN",
+    });
   });
 });

@@ -406,6 +406,54 @@ describe("UitestHost 临时上下文（openEphemeral，T8 裁定增补）", () =
   });
 });
 
+describe("UitestHost locale 透传（locale 功能批）", () => {
+  it("openSession locale → newContext 透传（storageStatePath 同款 opts 注入，host 不读 option）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openSession(1, { locale: "zh-CN" });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      locale: "zh-CN",
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("openEphemeral locale → newContext 透传", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral({ locale: "ja-JP" });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      locale: "ja-JP",
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("locale 与 storageStatePath 并传（登录态 + locale 共存）", async () => {
+    const { host, browser } = makeHarness();
+    const statePath = path.join(workDir, "state-loc.json");
+    writeFileSync(statePath, JSON.stringify({ cookies: [], origins: [] }));
+
+    await host.openSession(2, { storageStatePath: statePath, locale: "en-US" });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      storageState: statePath,
+      locale: "en-US",
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("locale 空串 → newContext 不带 locale 键（守卫：Playwright 拒空 locale，缺省行为兜底）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openSession(1, { locale: "" });
+
+    const opts = browser.newContext.mock.calls[0][0] as Record<string, unknown>;
+    expect(opts).toEqual({ viewport: { width: 1280, height: 720 } });
+    expect("locale" in opts).toBe(false);
+  });
+});
+
 describe("UitestHost exportSessionStorageState（三期 T4，R41 写侧捕获源）", () => {
   it("无会话/已关闭会话 → null", async () => {
     const { host } = makeHarness();

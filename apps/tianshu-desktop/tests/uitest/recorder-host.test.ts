@@ -210,6 +210,39 @@ describe("RecorderHost 装配与生命周期", () => {
     });
   });
 
+  it("locale → newContext 透传（locale 功能批：opts 注入同 storageStatePath 先例，host 不读 option）", async () => {
+    const { host, browsers } = makeHarness();
+
+    await host.start({ locale: "zh-CN" });
+
+    expect(browsers[0].newContext).toHaveBeenCalledWith({
+      locale: "zh-CN",
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+
+  it("locale 与 storageStatePath 并传（录制登录态 + locale 共存）；locale 空串不落键", async () => {
+    const { host, browsers } = makeHarness();
+
+    await host.start({
+      storageStatePath: "/tmp/rec-state-43.json",
+      locale: "ja-JP",
+    });
+    await host.start({ locale: "" });
+
+    expect(browsers[0].newContext).toHaveBeenCalledWith({
+      storageState: "/tmp/rec-state-43.json",
+      locale: "ja-JP",
+      viewport: { width: 1280, height: 720 },
+    });
+    const secondOpts = browsers[1].newContext.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
+    expect(secondOpts).toEqual({ viewport: { width: 1280, height: 720 } });
+    expect("locale" in secondOpts).toBe(false);
+  });
+
   it("resolveBinary 给 executablePath → launch 二选一透传（headless 恒 false）", async () => {
     const { host, launch } = makeHarness({
       resolveBinary: async () => ({

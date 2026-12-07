@@ -186,12 +186,17 @@ export class RecorderHost {
    * 调用的 opts 被首次启动吞并）；已完结会话的重开覆盖（先 stop 旧会
    * 话）→ startUrl 安检（先验后 launch）→ launch（恒 headless:false +
    * resolveBinary 二选一透传）→ newContext（storageStatePath 透传 + 显式
-   * 视口）→ newPage → context.exposeBinding → context.addInitScript →
-   * goto（仍走首 page）。任一环失败清理已开资源并 onStatus("failed")
-   * 后原样上抛。
+   * 视口；locale 功能批：locale 同款 opts 透传，空串不落键）→ newPage →
+   * context.exposeBinding → context.addInitScript → goto（仍走首 page）。
+   * 任一环失败清理已开资源并 onStatus("failed") 后原样上抛。
    */
   start(
-    o: { startUrl?: string; storageStatePath?: string; caseId?: number } = {},
+    o: {
+      startUrl?: string;
+      storageStatePath?: string;
+      caseId?: number;
+      locale?: string;
+    } = {},
   ): Promise<void> {
     this.startPromise ??= this.startSession(o).finally(() => {
       this.startPromise = null;
@@ -203,6 +208,7 @@ export class RecorderHost {
     startUrl?: string;
     storageStatePath?: string;
     caseId?: number;
+    locale?: string;
   }): Promise<void> {
     await this.stop();
     this.events = [];
@@ -230,6 +236,7 @@ export class RecorderHost {
       ));
       const ctx = (context = await launched.newContext({
         ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+        ...(o.locale ? { locale: o.locale } : {}),
         viewport: CONTEXT_VIEWPORT,
       }));
       const opened = await ctx.newPage();

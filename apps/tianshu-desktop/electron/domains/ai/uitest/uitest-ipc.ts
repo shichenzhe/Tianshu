@@ -32,13 +32,17 @@
  *   resolveBinaryForHost）+ 三回调转事件广播（recordStep/recordStatus/
  *   pickResult 复用 sendScreencastFrame 面）；recordStart 凭据登录态复用
  *   单份 resolveStorageState（解封失败拒录——透传 throw 不 start），tmp
- *   清扫挂会话终结/替换；record 通道 FIFO 串行链（stop 撞在途 start 收口）。
+ *   清扫挂会话终结/替换；record 通道 FIFO 串行链（stop 撞在途 start 收口）；
+ * - locale 装配（locale 功能批）：uitest.locale option 行（auto 缺省/具体
+ *   BCP-47）经 currentUitestLocale 在每次开 context 前现读现解析（读库
+ *   异常降级 app.getLocale()），replayCase/recordStart/installUitestTools
+ *   三装配面同源透传 host——option 改动后下一次开 context 即生效。
  */
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { BrowserWindow, dialog } from "electron";
+import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
   makePlaywrightDriver,
@@ -51,6 +55,7 @@ import {
 import { ENDPOINTS } from "@tianshu/protocol";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
+import prisma from "../../../commons/prisma-client";
 import {
   appDataHome,
   uitestBaselinesDir,
@@ -89,6 +94,7 @@ import {
   type PickResult,
   type RecorderStatus,
 } from "./recorder/recorder-host";
+import { readUitestLocale } from "./uitest-locale";
 
 const nodeRequire = createRequire(import.meta.url);
 
@@ -147,6 +153,15 @@ export async function resolveBinaryForHost(): Promise<BinaryResolution> {
 
 /** 宿主单例：会话 context 与重放临时 context 共享同一 browser 进程 */
 let hostSingleton: UitestHost | null = null;
+
+/** 测试浏览器 locale 现读（locale 功能批）：每次开 context 前由调用方
+ *  现读现解析（option 行 uitest.locale：auto/非法 → app.getLocale()，
+ *  具体值直通——readUitestLocale 单份收口，读库异常降级跟随系统）——
+ *  host 是长生命周期单例，option 改动后下一次 openSession/openEphemeral/
+ *  recordStart 即生效，无需重启。 */
+function currentUitestLocale(): Promise<string> {
+  return readUitestLocale(prisma.option, app.getLocale());
+}
 
 export function uitestHost(): UitestHost {
   hostSingleton ??= new UitestHost({
@@ -303,6 +318,9 @@ export function installUitestTools(): void {
       startScreencastFn: startScreencast,
       newCdp,
       sendFrame: sendScreencastFrame,
+      // locale 现读面（locale 功能批）：uitest_open/save_case 开 context 前
+      // 现读现传（同 replayCase/recordStart 一源）
+      resolveLocale: currentUitestLocale,
     }),
   );
 }
@@ -569,9 +587,10 @@ export async function replayCase(
       dataRoot: appDataHome(),
       repo: UitestRepo,
     });
-    const ephemeral = await uitestHost().openEphemeral(
-      storage ? { storageStatePath: storage.path } : {},
-    );
+    const ephemeral = await uitestHost().openEphemeral({
+      ...(storage ? { storageStatePath: storage.path } : {}),
+      locale: await currentUitestLocale(),
+    });
     // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
     let screencast: ScreencastHandle | null = null;
     if (observe) {
@@ -1368,6 +1387,7 @@ export function registerUitestIpc(
           ...(startUrl !== undefined ? { startUrl } : {}),
           ...(storage ? { storageStatePath: storage.path } : {}),
           ...(caseId !== undefined ? { caseId } : {}),
+          locale: await currentUitestLocale(),
         });
       });
     },

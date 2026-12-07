@@ -38,7 +38,22 @@ jobs:
       # 缺陷；lint/typecheck/build 的 Windows 覆盖保留
       - name: Test
         if: matrix.os != 'windows-latest'
-        run: npm run test
+        run: |
+          set -o pipefail
+          npm run test 2>&1 | tee /tmp/test-output.log
+        shell: bash
+      # CI 红自助取证（2026-12-07）：无 gh/token 时日志不可下载——失败时把
+      # 测试失败行打进 annotations（匿名 check-runs API 可读，每步上限 10
+      # 条），免盲猜根因
+      - name: Test failure digest (annotations)
+        if: failure() && matrix.os != 'windows-latest'
+        run: |
+          grep -E "FAIL |✕|AssertionError|Error: " /tmp/test-output.log \
+            | grep -vE "^\s*at " | sort -u | head -10 \
+            | while IFS= read -r line; do
+                echo "::error::${line:0:240}"
+              done
+        shell: bash
       # AR-T6（2026-12-05）：Windows 从零运行时信号升到共享核心有信号——
       # tianshu-core/protocol 纯 TS 零原生依赖，Windows 安全；桌面端 54 用例
       # 平台假设清偿另批（维持 2026-11-02 裁定）
@@ -87,7 +102,20 @@ jobs:
       - name: Typecheck
         run: npx tsc -p apps/tianshu-server --noEmit
       - name: Test
-        run: npm run test -w apps/tianshu-server
+        run: |
+          set -o pipefail
+          npm run test -w apps/tianshu-server 2>&1 | tee /tmp/test-output.log
+        shell: bash
+      # CI 红自助取证（2026-12-07）：同 desktop Test 步的 annotation 摘要
+      - name: Test failure digest (annotations)
+        if: failure()
+        run: |
+          grep -E "FAIL |✕|●|AssertionError|Error: " /tmp/test-output.log \
+            | grep -vE "^\s*at " | sort -u | head -10 \
+            | while IFS= read -r line; do
+                echo "::error::${line:0:240}"
+              done
+        shell: bash
 
   # apps/tianshu-mobile：typecheck + vitest 两步（2026-10-28 本机实测绿后纳入；
   # expo lint 未实测不纳入；真机/expo 出包不进 CI）

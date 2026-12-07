@@ -275,7 +275,33 @@ function defaultInvoke(channel: string, ...args: unknown[]): unknown {
     case "automation:run:ensureSession":
       return ensureRunSessionMock(...args);
     case "orchestration:runNodes":
-      return [];
+      // run 9：node-a 的 occurrence 1（末次）遗留单行——C2 批「runNodes
+      // 每轮行放开」（628a35a1）后的契约：末次 occurrence 命中 full 行
+      // （提示消失/回落摘要页），occurrence 0 无行保持插值提示。当时漏更
+      // 本文件 fixture（return [] 与新门控自相矛盾），2026-12-07 补齐
+      // （行形状照抄 node-run-dialog.test.tsx 的 nodeRow）
+      return args[0] === 9
+        ? [
+            {
+              id: 41,
+              runId: 9,
+              nodeId: "node-a",
+              round: 1,
+              nodeName: "Retry node",
+              status: "success",
+              input: "occurrence-1-input",
+              output: "occurrence-1-output",
+              errorJson: null,
+              toolCallsJson: null,
+              promptTokens: null,
+              completionTokens: null,
+              durationMs: 40,
+              startedAt: "2026-11-20T09:00:02.000Z",
+              outputImage: null,
+              errorOutput: null,
+            },
+          ]
+        : [];
     default:
       return [];
   }
@@ -700,9 +726,9 @@ describe("RunSessionView 图运行详情与按次草稿", () => {
         .getByRole("tab", { name: "chat:runSession.node.tabs.error" })
         .getAttribute("aria-selected"),
     ).toBe("true");
-    expect(
-      screen.getByText("chat:runSession.detail.occurrenceNote·1"),
-    ).toBeTruthy();
+    // runNodes 数据经 react-query 异步送达——note「迟到」非「缺席」，
+    // 须等查询解析（C2 门控依赖 nodeRows !== undefined）
+    await screen.findByText("chat:runSession.detail.occurrenceNote·1");
 
     fireEvent.click(
       within(dialog).getByRole("button", { name: "chat:runSession.node.next" }),

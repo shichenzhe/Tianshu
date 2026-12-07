@@ -69,7 +69,10 @@ describe("resolveSafePath 逃逸矩阵", () => {
       path: "escdir/evil.txt",
       content: "x",
     });
-    expect(out).toContain("路径超出工作空间范围");
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toContain("路径超出工作空间范围");
+    }
     expect(existsSync(path.join(os.tmpdir(), "evil.txt"))).toBe(false);
   });
 });
@@ -215,7 +218,10 @@ describe("grep", () => {
       pattern: "(a+)*b",
       output_mode: "files_with_matches",
     });
-    expect(out).toContain("灾难性回溯");
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toContain("灾难性回溯");
+    }
   });
   it("有界量词组不受误伤（(\\w{2})+、(\\d+)、(a|b)*）放行", async () => {
     writeFileSync(path.join(ws, "quant.txt"), "ab\n");
@@ -232,7 +238,10 @@ describe("grep", () => {
       pattern: "a".repeat(201),
       output_mode: "files_with_matches",
     });
-    expect(out).toContain("正则过长");
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toContain("正则过长");
+    }
   });
   it("超长行截断后仍可匹配前缀", async () => {
     writeFileSync(path.join(ws, "long.txt"), "x".repeat(3000) + "target");

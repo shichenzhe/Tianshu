@@ -193,6 +193,19 @@ export function fingerprintOf(publicKey: Buffer | string): string {
 const X25519_ZERO_SHARED_SECRET = Buffer.alloc(X25519_RAW_LENGTH);
 
 /**
+ * X25519 低阶点防线：共享秘密为全零（RFC 7748 小因子子群/恒等点产物）
+ * 时显式拒绝。提取为导出纯函数以便测试直测——真实运行时新版 OpenSSL
+ * 已在 ECDH 层前置拒绝全零产物（error:1C8000A4），不经注入无法到达本
+ * 分支（测试侧 vitest 4 对 root 外源码的 builtin mock 不传播，见
+ * e2e-crypto.test.ts 低阶用例注记）。
+ */
+export function assertNonZeroSharedSecret(sharedSecret: Buffer): void {
+  if (sharedSecret.equals(X25519_ZERO_SHARED_SECRET)) {
+    throw new Error("E2E: 低阶公钥拒绝（无效对端密钥）");
+  }
+}
+
+/**
  * X25519 ECDH → HKDF-SHA256 派生双向会话密钥。
  *
  * - ECDH 半区二选一：被控端（临时公钥+静态私钥）与控制端（临时私钥+
@@ -231,9 +244,7 @@ export function deriveSessionKeys(
           privateKey: rawToPrivateKeyObject(keys.ephemeralPrivateKey),
           publicKey: rawToPublicKeyObject(staticPublic),
         });
-  if (sharedSecret.equals(X25519_ZERO_SHARED_SECRET)) {
-    throw new Error("E2E: 低阶公钥拒绝（无效对端密钥）");
-  }
+  assertNonZeroSharedSecret(sharedSecret);
 
   const salt = createHash("sha256")
     .update(Buffer.concat([ephemeralPublic, staticPublic]))

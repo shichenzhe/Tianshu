@@ -4,8 +4,10 @@
 // 指纹稳定/HKDF 双向不同/低阶公钥拒/静态序列化往返。
 // 经 "@tianshu/core" 聚合入口 import——顺带钉住 vitest alias 与
 // packages/tianshu-core/src/index.ts 收编（对齐 core-package.test.ts 先例）。
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
 import {
+  assertNonZeroSharedSecret,
   createE2ESession,
   deriveSessionKeys,
   E2E_HANDSHAKE_ACK,
@@ -19,28 +21,6 @@ import {
   type E2ESecureEnvelope,
   type E2ESession,
 } from "@tianshu/core";
-
-// 模拟「低阶点静默产出全零共享秘密」的旧版 OpenSSL/Node 运行时：标记
-// 对端公钥（32B 0xAB）走 diffieHellman 时强制返回全零，其余调用透传
-// 真实现——用于钉住 deriveSessionKeys 的显式低阶拒绝分支（新版
-// OpenSSL 已在 ECDH 层前置拒绝，不经 mock 无法到达该分支）。
-vi.mock("node:crypto", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("node:crypto")>();
-  const LOW_ORDER_MARKER = Buffer.alloc(32, 0xab);
-  return {
-    ...actual,
-    diffieHellman: (...args: Parameters<typeof actual.diffieHellman>) => {
-      const peerDer = args[0].publicKey.export({
-        type: "spki",
-        format: "der",
-      }) as Buffer;
-      if (peerDer.subarray(peerDer.length - 32).equals(LOW_ORDER_MARKER)) {
-        return Buffer.alloc(32);
-      }
-      return actual.diffieHellman(...args);
-    },
-  };
-});
 
 /** 组装一次完整协商：静态对（被控端）+ 临时对（控制端）+ 双端会话 */
 function setupHandshake(connectionId = "conn-test") {
@@ -199,21 +179,16 @@ describe("E2E 加密核心", () => {
     });
 
     it("低阶点静默全零（旧版 OpenSSL 行为）→ 显式拒并给出低阶错误", () => {
-      // 32B 0xAB 为 mock 标记：diffieHellman 强制返回全零共享秘密
-      expect(() =>
-        deriveSessionKeys({
-          ephemeralPublicKey: Buffer.alloc(32, 0xab),
-          staticPrivateKey: generateStaticPair().privateKey,
-          connectionId: "conn-test",
-        }),
-      ).toThrow("E2E: 低阶公钥拒绝（无效对端密钥）");
-      expect(() =>
-        deriveSessionKeys({
-          ephemeralPrivateKey: generateEphemeralPair().privateKey,
-          staticPublicKey: Buffer.alloc(32, 0xab),
-          connectionId: "conn-test",
-        }),
-      ).toThrow("E2E: 低阶公钥拒绝（无效对端密钥）");
+      // 真实运行时新版 OpenSSL 已在 ECDH 层前置拒（1C8000A4）；且
+      // vitest 4 下 vi.mock("node:crypto") 不传播进 root 外的
+      // packages/*/src 源码（经 alias 消费，实测 inline/noExternal/双
+      // key/相对路径均救不回）——防线提取为 assertNonZeroSharedSecret
+      // 导出纯函数直测（CI 红 2026-12-07 排查定案改写）
+      expect(() => assertNonZeroSharedSecret(Buffer.alloc(32))).toThrow(
+        "E2E: 低阶公钥拒绝（无效对端密钥）",
+      );
+      // 正常共享秘密（全零概率 2^-256 视为不可能）不误伤
+      expect(() => assertNonZeroSharedSecret(randomBytes(32))).not.toThrow();
     });
   });
 

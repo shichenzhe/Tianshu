@@ -69,6 +69,7 @@ function makeFakeDeps(
     memberId: string;
     centralCaseId: string;
     automationRunId?: number;
+    varsOverride?: Record<string, string>;
   }> = [];
   const deps = {
     loadCase: jest.fn(async (id: string) =>
@@ -78,7 +79,10 @@ function makeFakeDeps(
       async (
         memberId: string,
         centralCaseId: string,
-        opts: { automationRunId?: number },
+        opts: {
+          automationRunId?: number;
+          varsOverride?: Record<string, string>;
+        },
       ) => {
         replayCalls.push({ memberId, centralCaseId, ...opts });
         const entry = replays[centralCaseId];
@@ -152,6 +156,23 @@ describe('parseUitestTarget（zod 快照解析）', () => {
 
   it('非数组抛错', () => {
     expect(() => parseUitestTarget('{"centralCaseIds":"a"}')).toThrow();
+  });
+
+  it('varsOverride（EN2 工程版批 1）：合法字符串键值透传；缺席不带键；数组/数值值拒收（触发覆盖面只开 string——数组值属 configJson.vars 静态层）', () => {
+    expect(
+      parseUitestTarget(
+        '{"centralCaseIds":["a"],"varsOverride":{"env":"prod"}}',
+      ),
+    ).toEqual({ centralCaseIds: ['a'], varsOverride: { env: 'prod' } });
+    expect(
+      parseUitestTarget('{"centralCaseIds":["a"]}').varsOverride,
+    ).toBeUndefined();
+    expect(() =>
+      parseUitestTarget('{"centralCaseIds":["a"],"varsOverride":{"a":["x"]}}'),
+    ).toThrow();
+    expect(() =>
+      parseUitestTarget('{"centralCaseIds":["a"],"varsOverride":{"a":1}}'),
+    ).toThrow();
   });
 });
 
@@ -290,6 +311,31 @@ describe('runUitestBatch 批语义纯函数（镜像 desktop 用例面）', () =
     expect(replayCalls.every((c) => c.automationRunId === undefined)).toBe(
       true,
     );
+  });
+
+  it('EN2 varsOverride 透传：target.varsOverride 进 replay opts；缺席不带键（零回归）', async () => {
+    const withVars = makeFakeDeps({ c1: { name: '登录流程' } });
+    await runUitestBatch(withVars.deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'], varsOverride: { env: 'staging' } },
+    });
+    expect(withVars.replayCalls).toStrictEqual([
+      {
+        memberId: 'member-a',
+        centralCaseId: 'c1',
+        automationRunId: undefined,
+        varsOverride: { env: 'staging' },
+      },
+    ]);
+
+    const noVars = makeFakeDeps({ c1: { name: '登录流程' } });
+    await runUitestBatch(noVars.deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'] },
+    });
+    expect(noVars.replayCalls).toStrictEqual([
+      { memberId: 'member-a', centralCaseId: 'c1', automationRunId: undefined },
+    ]);
   });
 });
 
@@ -472,6 +518,35 @@ describe('executeUitestTask 接线（真实 automationRun 落库）', () => {
     expect(row.lastRunAt).not.toBeNull();
     expect(row.status).toBe('active');
     expect(auditCalls).toHaveLength(0);
+  }, 15000);
+
+  it('EN2 varsOverride 调度透传：uitestTargetJson 携覆盖层 → 批成员 replay opts 透传', async () => {
+    const { replayCalls } = useRuntime({ c1: { name: '登录流程' } });
+    const task = await createUitestTask(db, {
+      uitestTargetJson: JSON.stringify({
+        centralCaseIds: ['c1'],
+        varsOverride: { env: 'prod' },
+      }),
+    });
+    const outcome = await executeUitestTask(
+      task,
+      {
+        triggerType: 'schedule',
+        attempt: 1,
+        abort: new AbortController().signal,
+      },
+      Date.now(),
+    );
+    expect(outcome).toBe('success');
+    expect(replayCalls).toHaveLength(1);
+    expect(replayCalls[0].varsOverride).toEqual({ env: 'prod' });
+    expect(replayCalls[0].automationRunId).toEqual(
+      (
+        await db.prisma.automationRun.findFirstOrThrow({
+          where: { taskId: task.id },
+        })
+      ).id,
+    );
   }, 15000);
 
   it('目标坏（uitestTargetJson 缺失）→ uitest_batch_error 批整体异常路径', async () => {

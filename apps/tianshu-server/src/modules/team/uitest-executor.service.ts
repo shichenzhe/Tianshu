@@ -4,18 +4,23 @@
  * 通道/capability 归 T3（本服务由 T3 装配进 module）。
  *
  * - 执行语义（runOnce）：getCase → parseSteps（快照内容坏上抛，不落行，
- *   照桌面 replayCase 先例）→ 凭据（credentialRef 有则 VaultService.get
+ *   照桌面 replayCase 先例）→ parseCaseConfig（工程版批 1 EN1：configJson
+ *   坏同口径先于 run 行上抛）→ 凭据（credentialRef 有则 VaultService.get
  *   解封注入 storageState；解封/JSON 校验失败**硬失败不落行上抛**——评审
  *   I1：无人值守匿名降级把基建故障伪装成登录墙测试失败污染团队回归台账；
  *   明文只在内存流转不入日志/台账/错误响应——R91/Review Focus 4）→
  *   chromium launch（browser-supply 解析：env > cached > downloaded >
  *   channel；downloaded/channel 降级档记 warn 带实际路径/channel——评审
  *   I2/桌面 T6 review 点名项：视觉基线绑定浏览器，静默漂移污染比对）→
- *   makePlaywrightDriver → core runTestSteps（视觉上下文：基线
+ *   makePlaywrightDriver → core runTestSteps（EN2 vars 三层合并注入 +
+ *   EN1 stopOnFailure 透传——桌面 replayCase Task 11 同构；视觉上下文：
+ *   基线
  *   uitest/baselines/<centralCaseId>/step-<n>.png、diff/截图落
  *   uitest/runs/<runId>/，数据根 uitest/ 子树按 centralId 键控——R90）→
  *   逐步 appendStep + finishRun；中心用例不存在（404 语义）→ 不落 run
- *   行直接上抛（批语义全缺硬停判定用）；
+ *   行直接上抛（批语义全缺硬停判定用）；EN5 datasets 每行/EN6 retry 每
+ *   attempt 各自独立 run 行与浏览器会话（runOnceLocked 外围组装，桌面
+ *   逐字对齐）；
  * - R97 并发：v1 全局单浏览器 FIFO 排队——enqueue 撞锁入队不拒绝；同
  *   centralCaseId+triggerType in-flight（含排队中）去重跳过；TestRun 行
  *   锁获取后（浏览器会话在手）才落（排队不进台账，防僵尸 running 行）；
@@ -49,12 +54,15 @@ import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
   assertUrl,
   makePlaywrightDriver,
+  mergeVars,
+  parseCaseConfig,
   parseSteps,
   runTestSteps,
 } from '@tianshu/core';
 import type {
   PlaywrightPageLike,
   StepOutcome,
+  UitestCaseConfig,
   UitestStep,
   VisualContext,
 } from '@tianshu/core';
@@ -72,12 +80,16 @@ import { TeamFollowService } from './team-follow.service';
 import { UitestRunRepository } from './uitest-run.repository';
 import { VaultService, VaultKeyMismatchError } from './vault.service';
 
-/** 执行请求（R100：caseRun=manual 单跑；调度批成员=schedule 带批跑关联） */
+/** 执行请求（R100：caseRun=manual 单跑；调度批成员=schedule 带批跑关联；
+ *  varsOverride（工程版批 1 EN2）=触发面变量覆盖层——调度批透传
+ *  （uitestTargetJson → batch replay opts → 此处），runTestSteps vars
+ *  最上层（后层胜）） */
 export interface ExecuteRequest {
   centralCaseId: string;
   triggeredByMemberId: string;
   triggerType: 'manual' | 'schedule';
   automationRunId?: number;
+  varsOverride?: Record<string, string>;
 }
 
 /** 浏览器会话面：page（core driver 消费）+ 收口（page/context/browser） */
@@ -304,20 +316,42 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     return run;
   }
 
+  /**
+   * runOnce 真身（锁内；执行链/上抛面/摘要契约见 runOnce 头注释）。
+   * 工程版批 1（Task 12b，EN1/EN2/EN5/EN6 同构消费——与桌面 replayCase
+   * Task 11 逐字对齐）：configJson 驱动三层参数化——
+   * - vars（EN2）：runTestSteps 收 mergeVars(cfg.vars, datasetRow,
+   *   req.varsOverride)（后层胜；varsOverride 为调度触发面入参）；
+   * - datasets（EN5）：非空数组每行展开一条独立 run（各 run 独立
+   *   createRun/finishRun/浏览器会话，聚合不合并——摘要取首个失败 run，
+   *   无失败取首个）；
+   * - retryCount（EN6）：单 run 执行函数外围重试循环——仅 failed 重试、
+   *   error 不重试（基建故障重试烧资源，heal 链依赖 error/failed 区分）、
+   *   上限 2（schema 面 zod 钳制）；真实留痕=每 attempt 一行 TestRun，
+   *   重试轮次经返回摘要 error 前缀「[retry 第N次]」；
+   * - stopOnFailure（EN1）：!== undefined 才落键透传（core 缺省 true）。
+   * 无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
+   * 重试、无注入键）。server 无 screencast/observe 面（桌面 observe 分支
+   * 不对应）；viewport/timezone/locale（EN6）不随本批开放——server
+   * launch 恒 headless 固定视口（CONTEXT_VIEWPORT 基线绑定），需要时再
+   * 扩 BrowserLaunchOptions。
+   */
   private async runOnceLocked(
     req: ExecuteRequest,
   ): Promise<UitestReplaySummary> {
-    const startedAtMs = Date.now();
     // 1) 中心用例 404 语义：不落 run 行，上抛（批语义全缺硬停判定用）
     const kase = await this.centralCases.getCase(req.centralCaseId);
     // 2) 步骤快照解析（内容坏上抛不落行——照桌面 replayCase 先例）
     const steps = parseSteps(kase.stepsJson);
-    // 3) 凭据解封（明文只在内存；失败硬失败不落行——评审 I1）
+    // 3) EN1 configJson 解析（步骤快照同口径）：非法即受控报错——先于
+    //    任何 run 行（不落残缺行）；null/空串 → null = 全缺省
+    const cfg: UitestCaseConfig | null = parseCaseConfig(kase.configJson);
+    // 4) 凭据解封（明文只在内存；失败硬失败不落行——评审 I1，早于浏览器
+    //    供给链：不触 resolveBinary/launch）
     const storageState = await this.resolveCredential(kase.credential?.ref);
-    // 4) 浏览器会话（锁获取面：env/解析链供给 + storageState 注入）。
-    //    降级档 warn（评审 I2/桌面 T6 review 点名项）：视觉基线绑定浏览器，
-    //    downloaded（首用下载）与 channel（系统浏览器降级）都记 warn 带实际
-    //    路径/channel；env/cached 首选档静默不刷屏
+    // 5) 浏览器二进制解析（降级档 warn 每次 runOnce 一次——不随
+    //    dataset/retry attempt 刷屏）：env/解析链供给，storageState 注入
+    //    在每 attempt 的 launch（会话按 attempt 全新开）。
     const resolution = await this.deps.resolveBinary();
     if (resolution.source === 'channel') {
       this.logger.warn(
@@ -328,109 +362,163 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
         `uitest chromium 首用下载完成（cached 未命中），本次以下载二进制执行 binary=${resolution.executablePath}`,
       );
     }
-    const session = await this.deps.launch({
-      ...(resolution.executablePath
-        ? { executablePath: resolution.executablePath }
-        : {}),
-      ...(resolution.channel ? { channel: resolution.channel } : {}),
-      ...(storageState !== undefined ? { storageState } : {}),
-    });
-    // 5) 锁内落 run 行（执行时步骤快照逐字）
-    let runId: string | undefined;
-    try {
-      const { id } = await this.repo.createRun({
-        centralCaseId: req.centralCaseId,
-        triggerType: req.triggerType,
-        stepsSnapshotJson: kase.stepsJson,
-        triggeredByMemberId: req.triggeredByMemberId,
-        ...(req.automationRunId !== undefined
-          ? { automationRunId: req.automationRunId }
+    /** 单 run 执行单元（照桌面 executeOnce）：datasets 每行与 retry 每
+     *  attempt 各调一次——全新浏览器会话 + 全新 run 行（状态不跨 run 串
+     *  味）；基建面异常（launch/落库/persist 中断）best-effort 把当次 run
+     *  收口 error 后原样上抛——由外层循环传播出 runOnce（后续 dataset 行
+     *  不再执行，桌面同构） */
+    const executeOnce = async (
+      datasetRow?: Record<string, string>,
+    ): Promise<UitestReplaySummary> => {
+      const startedAtMs = Date.now();
+      const session = await this.deps.launch({
+        ...(resolution.executablePath
+          ? { executablePath: resolution.executablePath }
           : {}),
+        ...(resolution.channel ? { channel: resolution.channel } : {}),
+        ...(storageState !== undefined ? { storageState } : {}),
       });
-      runId = id;
-      // 6) 执行核（core 单份）：视觉 ctx 注入数据根 uitest/ 子树
-      const driver = makePlaywrightDriver(session.page);
-      const visual = makeServerVisualContext(
-        this.dataRoot,
-        req.centralCaseId,
-        id,
-      );
-      const results = await runTestSteps(driver, steps, {
-        ...(kase.baseUrl !== undefined && kase.baseUrl !== ''
-          ? { baseUrl: kase.baseUrl }
-          : {}),
-        assertUrl,
-        visual,
-      });
-      // 7) persist（存证截图依赖 page 仍活——收口放 persist 后）
-      await this.persistOutcomes(
-        id,
-        steps,
-        results.outcomes,
-        driver,
-        visual.diffByStep,
-      );
-      // 8) finishRun（终态 + 计数；failed 无 run 级 errorText）
-      const stepPassed = results.outcomes.filter(
-        (o) => o.status === 'passed',
-      ).length;
-      const stepFailed = results.outcomes.filter(
-        (o) => o.status === 'failed',
-      ).length;
-      await this.repo.finishRun(id, {
-        status: results.status,
-        stepTotal: results.outcomes.length,
-        stepPassed,
-        stepFailed,
-        ...(results.error !== undefined ? { errorText: results.error } : {}),
-      });
-      // 通知挂点一·成功路径（四期五线 R108：finishRun 后发布；非抛出——
-      // 见 notifyFinished 头注释，吞尽异常不打断 runOnce 返回面）
-      await this.notifyFinished(req, id, kase.name, {
-        status: results.status,
-        stepTotal: results.outcomes.length,
-        stepPassed,
-        stepFailed,
-      });
-      // 重放摘要（批聚合项数据源，T3）：id/终态/步数 + runOnce 墙钟
-      return {
-        id,
-        status: results.status,
-        passedSteps: stepPassed,
-        failedSteps: stepFailed,
-        totalSteps: results.outcomes.length,
-        durationMs: Date.now() - startedAtMs,
-      };
-    } catch (cause) {
-      // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
-      // 原因文案不触凭据明文——解封面已隔离）——照桌面 replayCase catch 面
-      if (runId !== undefined) {
-        // stepTotal 用 steps.length（P2-6 口径收口）：与已落库 N 行步骤结果
-        // 一致（persistOutcomes 中途失败时已落行数 ≤ steps.length），桌面
-        // replayCase 同路径同口径——0 会与步骤快照行数矛盾
-        await this.repo
-          .finishRun(runId, {
+      // 锁内落 run 行（执行时步骤快照逐字）
+      let runId: string | undefined;
+      try {
+        const { id } = await this.repo.createRun({
+          centralCaseId: req.centralCaseId,
+          triggerType: req.triggerType,
+          stepsSnapshotJson: kase.stepsJson,
+          triggeredByMemberId: req.triggeredByMemberId,
+          ...(req.automationRunId !== undefined
+            ? { automationRunId: req.automationRunId }
+            : {}),
+        });
+        runId = id;
+        // 执行核（core 单份）：视觉 ctx 注入数据根 uitest/ 子树
+        const driver = makePlaywrightDriver(session.page);
+        const visual = makeServerVisualContext(
+          this.dataRoot,
+          req.centralCaseId,
+          id,
+        );
+        const results = await runTestSteps(driver, steps, {
+          ...(kase.baseUrl !== undefined && kase.baseUrl !== ''
+            ? { baseUrl: kase.baseUrl }
+            : {}),
+          assertUrl,
+          visual,
+          // EN2 三层变量池：静态 vars < dataset 行 < 触发面 varsOverride
+          // （mergeVars 后层胜；全 undefined 时为空池 = 既有行为）
+          vars: mergeVars(cfg?.vars, datasetRow, req.varsOverride),
+          ...(cfg?.stopOnFailure !== undefined
+            ? { stopOnFailure: cfg.stopOnFailure }
+            : {}),
+        });
+        // persist（存证截图依赖 page 仍活——收口放 persist 后）
+        await this.persistOutcomes(
+          id,
+          steps,
+          results.outcomes,
+          driver,
+          visual.diffByStep,
+        );
+        // finishRun（终态 + 计数；failed 无 run 级 errorText）
+        const stepPassed = results.outcomes.filter(
+          (o) => o.status === 'passed',
+        ).length;
+        const stepFailed = results.outcomes.filter(
+          (o) => o.status === 'failed',
+        ).length;
+        await this.repo.finishRun(id, {
+          status: results.status,
+          stepTotal: results.outcomes.length,
+          stepPassed,
+          stepFailed,
+          ...(results.error !== undefined ? { errorText: results.error } : {}),
+        });
+        // 通知挂点一·成功路径（四期五线 R108：finishRun 后发布；非抛出）
+        await this.notifyFinished(req, id, kase.name, {
+          status: results.status,
+          stepTotal: results.outcomes.length,
+          stepPassed,
+          stepFailed,
+        });
+        // 重放摘要（批聚合项数据源，T3）：id/终态/步数 + 本 attempt 墙钟；
+        // error=EN6 retry 前缀留痕面（真实留痕=每 attempt 一行 TestRun）
+        return {
+          id,
+          status: results.status,
+          passedSteps: stepPassed,
+          failedSteps: stepFailed,
+          totalSteps: results.outcomes.length,
+          durationMs: Date.now() - startedAtMs,
+          error: results.error ?? null,
+        };
+      } catch (cause) {
+        // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
+        // 原因文案不触凭据明文——解封面已隔离）——照桌面 replayCase catch 面
+        if (runId !== undefined) {
+          // stepTotal 用 steps.length（P2-6 口径收口）：与已落库 N 行步骤结果
+          // 一致（persistOutcomes 中途失败时已落行数 ≤ steps.length），桌面
+          // replayCase 同路径同口径——0 会与步骤快照行数矛盾
+          await this.repo
+            .finishRun(runId, {
+              status: 'error',
+              stepTotal: steps.length,
+              stepPassed: 0,
+              stepFailed: 0,
+              errorText: `重放中断: ${describeCause(cause)}`,
+            })
+            .catch(() => {});
+          // 通知挂点二·捕获路径（R108：error 终态同发布；error 收口后、
+          // 原因上抛前——非抛出设计不会替换原始 cause）
+          await this.notifyFinished(req, runId, kase.name, {
             status: 'error',
             stepTotal: steps.length,
             stepPassed: 0,
             stepFailed: 0,
-            errorText: `重放中断: ${describeCause(cause)}`,
-          })
-          .catch(() => {});
-        // 通知挂点二·捕获路径（R108：error 终态同发布；error 收口后、
-        // 原因上抛前——非抛出设计不会替换原始 cause）
-        await this.notifyFinished(req, runId, kase.name, {
-          status: 'error',
-          stepTotal: steps.length,
-          stepPassed: 0,
-          stepFailed: 0,
-        });
+          });
+        }
+        throw cause;
+      } finally {
+        // 会话无论成败必收口（吞错——清理失败不掩执行结论）
+        await session.close().catch(() => {});
       }
-      throw cause;
-    } finally {
-      // 会话无论成败必收口（吞错——清理失败不掩执行结论）
-      await session.close().catch(() => {});
+    };
+    // EN5 外围组装（桌面 replayCase 逐字同构）：datasets 每行一 run（空/
+    // 缺席 = 单 run 无 dataset 行）；retry 仅 failed 触发（error/基建上抛
+    // 不重试）；返回摘要取首个失败 run，无失败取首个（spec EN5 定案）。
+    // best! 安全：rows 至少一项、attempt 至少执行一次，datasetResult 必非
+    // null（基建异常路径已在上抛面短路，到达此处必有过至少一次返回）
+    const rows =
+      cfg?.datasets !== undefined && cfg.datasets.length > 0
+        ? cfg.datasets
+        : [undefined];
+    const retry = cfg?.retryCount ?? 0;
+    let best: UitestReplaySummary | null = null;
+    for (const datasetRow of rows) {
+      let datasetResult: UitestReplaySummary | null = null;
+      for (let attempt = 0; attempt <= retry; attempt++) {
+        const r = await executeOnce(datasetRow);
+        if (attempt > 0 && r.error != null) {
+          r.error = `[retry 第${attempt + 1}次] ${r.error}`;
+        }
+        if (datasetResult === null) datasetResult = r;
+        if (r.status === 'failed' && attempt < retry) {
+          continue; // failed 重试（error 不进此支）
+        }
+        if (r.status !== 'failed' && datasetResult.status === 'failed') {
+          datasetResult = r; // 重试成功覆盖首跑
+        }
+        break; // 成功 / error（不重试）/ failed 重试耗尽——任一终态收口本 dataset
+      }
+      if (best === null) best = datasetResult;
+      else if (
+        datasetResult !== null &&
+        datasetResult.status === 'failed' &&
+        best.status !== 'error'
+      ) {
+        best = datasetResult; // 返回摘要取首个失败 run，无失败取首个（spec EN5 定案）
+      }
     }
+    return best!;
   }
 
   /**

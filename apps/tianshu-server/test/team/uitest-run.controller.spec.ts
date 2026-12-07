@@ -198,6 +198,35 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         .expect(400);
     });
 
+    it('varsOverride（EN2 工程版批 1）：合法字符串键值入目标快照；非字符串值 400（real status）', async () => {
+      const created = await createSchedule(jiaAk, {
+        name: '覆盖层批',
+        varsOverride: { env: 'prod' },
+      });
+      const row = await db.prisma.automationTask.findUniqueOrThrow({
+        where: { id: created.taskId },
+      });
+      expect(JSON.parse(row.uitestTargetJson ?? '{}')).toEqual({
+        centralCaseIds: ['case-1', 'case-2'],
+        varsOverride: { env: 'prod' },
+      });
+      // 非法值域（数组/数值）→ 400（与执行面 uitestTargetSchema 同源校验）
+      await request(server)
+        .post('/uitest-run/schedule-create')
+        .set(asMember(jiaAk))
+        .send({
+          name: '坏覆盖层',
+          scheduleJson: JSON.stringify({
+            mode: 'interval',
+            value: 30,
+            unit: 'minute',
+          }),
+          centralCaseIds: ['case-1'],
+          varsOverride: { env: ['prod'] },
+        })
+        .expect(400);
+    });
+
     it('list 含 createdBy 显示名/nextRunAt/enabled/centralCaseIds；owner 与 member 同读；行级 mine 两态（本人行 true/他人行 false——T5 fix F1 创建者自管理显示面）', async () => {
       const created = await createSchedule(jiaAk, { name: '列表批' });
       // 甲=创建者本人行 → mine=true；owner/乙=他人行 → mine=false

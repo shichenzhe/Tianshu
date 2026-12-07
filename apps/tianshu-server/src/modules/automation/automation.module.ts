@@ -114,6 +114,10 @@ export const UITEST_BATCH_RUNTIME = Symbol('UITEST_BATCH_RUNTIME');
               ...(opts.automationRunId !== undefined
                 ? { automationRunId: opts.automationRunId }
                 : {}),
+              // EN2 调度触发面变量覆盖层（工程版批 1）——条件展开缺席不带键
+              ...(opts.varsOverride !== undefined
+                ? { varsOverride: opts.varsOverride }
+                : {}),
             }),
           audit: (memberId, action, detail) =>
             teamMembers.logAction(memberId, action, detail),

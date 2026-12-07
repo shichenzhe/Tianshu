@@ -204,12 +204,14 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
   let service: UitestExecutorService;
 
   /** 直插中心用例行并回 id（credentialId 给定时连带直插凭据行——getCase
-   *  的 credential 元数据块需 teamCredential 行在场才透出 ref） */
+   *  的 credential 元数据块需 teamCredential 行在场才透出 ref；configJson
+   *  =工程版批 1 EN1 执行配置列） */
   async function insertCase(
     overrides: {
       stepsJson?: string;
       baseUrl?: string;
       credentialId?: string | null;
+      configJson?: string | null;
     } = {},
   ): Promise<string> {
     const row = await db.prisma.centralTestCase.create({
@@ -217,6 +219,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
         name: '团队用例',
         baseUrl: overrides.baseUrl ?? 'https://example.com',
         stepsJson: overrides.stepsJson ?? happyStepsJson(),
+        configJson: overrides.configJson ?? null,
         credentialId: overrides.credentialId ?? null,
         createdByMemberId: 'member-1',
         lastModifiedByMemberId: 'member-1',
@@ -1220,6 +1223,271 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       triggerType: 'manual',
     });
     await waitFor(async () => (await repo.listRuns(caseId)).length === 2);
+  });
+
+  // —— 工程版批 1 Task 12b（EN1/EN2/EN5/EN6 executor 同构消费——语义与
+  //     桌面 replayCase Task 11 逐字对齐：重试留痕=每 attempt 一行 TestRun、
+  //     dataset 摘要取首个失败无失败取首个；server 无 observe/screencast 面） ——
+
+  it('configJson=null 回归：单 run 无重试无注入（无配置逐行为零变化）', async () => {
+    const caseId = await insertCase();
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary).toMatchObject({
+      status: 'passed',
+      totalSteps: 4,
+      passedSteps: 4,
+    });
+    expect(
+      await db.prisma.testRun.count({ where: { centralCaseId: caseId } }),
+    ).toBe(1);
+    expect(launchCalls).toHaveLength(1);
+  });
+
+  it('configJson 非法：先于 run 行受控上抛（不落残缺行、不触浏览器——照桌面口径）', async () => {
+    const caseId = await insertCase({ configJson: '{"vars":1}' });
+    service = buildService();
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/configJson/);
+    expect(launchCalls).toHaveLength(0);
+    expect(
+      await db.prisma.testRun.count({ where: { centralCaseId: caseId } }),
+    ).toBe(0);
+  });
+
+  it('EN2 vars 三层合并后层胜：静态 vars < dataset 行 < ExecuteRequest.varsOverride（goto 收插值实参）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login?env=${env}&user=${user}' },
+      ]),
+      configJson: JSON.stringify({
+        vars: { env: 'dev', user: 'static' },
+        datasets: [{ user: 'row-user' }],
+      }),
+    });
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+      varsOverride: { env: 'staging' },
+    });
+    expect(sessions[0].raw.goto).toHaveBeenCalledWith(
+      'https://example.com/login?env=staging&user=row-user',
+      { timeout: expect.any(Number) as number },
+    );
+  });
+
+  it('EN2 varsOverride 单独生效（无 configJson）：ExecuteRequest 直调面注入插值', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/x?env=${env}' }]),
+    });
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+      varsOverride: { env: 'qa' },
+    });
+    expect(sessions[0].raw.goto).toHaveBeenCalledWith(
+      'https://example.com/x?env=qa',
+      { timeout: expect.any(Number) as number },
+    );
+  });
+
+  it('EN5/EN6 retryCount=1 首跑 failed：重试一次成功——两行 TestRun（failed+passed）、每 attempt 全新会话、返回摘要=重试成功 run', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'act',
+          action: 'click',
+          locators: [{ by: 'testId', id: 'btn' }],
+        },
+      ]),
+      configJson: JSON.stringify({ retryCount: 1 }),
+    });
+    behavior.actError = '元素不可点击';
+    service = buildService({
+      // 第二次 launch 起放行（首跑 failed → retry 全新会话转绿）
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        if (launchCalls.length > 1) behavior.actError = undefined;
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary).toMatchObject({ status: 'passed', error: null });
+    // 每 attempt 全新浏览器会话（桌面 executeOnce 同构——状态不跨 run 串味）
+    expect(launchCalls).toHaveLength(2);
+    expect(closeFns).toHaveLength(2);
+    expect(closeFns.every((c) => c.mock.calls.length === 1)).toBe(true);
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows.map((r) => r.status).sort()).toEqual(['failed', 'passed']);
+    expect(rows.some((r) => r.id === summary.id && r.status === 'passed')).toBe(
+      true,
+    );
+  });
+
+  it('EN6 error 不重试：截图失败步=error 终态，retryCount=1 也只一行一 attempt', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        { kind: 'expect', matcher: 'screenshot', args: {} },
+      ]),
+      configJson: JSON.stringify({ retryCount: 1 }),
+    });
+    behavior.screenshot = async () => {
+      throw new Error('CDP 瞬断');
+    };
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('error');
+    expect(launchCalls).toHaveLength(1);
+    expect(
+      await db.prisma.testRun.count({ where: { centralCaseId: caseId } }),
+    ).toBe(1);
+  });
+
+  it('EN5 datasets 两行两 run：每行独立 TestRun 各自插值、全新会话；全 passed 摘要取首个', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login?user=${user}' }]),
+      configJson: JSON.stringify({
+        datasets: [{ user: 'alice' }, { user: 'bob' }],
+      }),
+    });
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    expect(
+      await db.prisma.testRun.count({ where: { centralCaseId: caseId } }),
+    ).toBe(2);
+    expect(sessions).toHaveLength(2);
+    // dataset 行序=launch 序（批内顺序执行）：行 alice/bob 各自插值导航
+    expect(sessions[0].raw.goto).toHaveBeenCalledWith(
+      'https://example.com/login?user=alice',
+      { timeout: expect.any(Number) as number },
+    );
+    expect(sessions[1].raw.goto).toHaveBeenCalledWith(
+      'https://example.com/login?user=bob',
+      { timeout: expect.any(Number) as number },
+    );
+    // 摘要=实落 run 行之一（全 passed 无失败取首个——不断行序防时间戳并列）
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows.some((r) => r.id === summary.id)).toBe(true);
+  });
+
+  it('EN5 dataset 摘要规则：行 2 失败 → 返回摘要取首个失败 run（无失败取首个，桌面逐字对齐）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'expect',
+          matcher: 'text',
+          locators: [{ by: 'text', text: '${user}' }],
+          args: { text: '${user}' },
+          // 失败步轮询到步限时才结算——测试面给短限时防默认 30s 拖超时
+          timeoutMs: 1000,
+        },
+      ]),
+      configJson: JSON.stringify({
+        datasets: [{ user: 'alice' }, { user: 'bob' }],
+      }),
+    });
+    service = buildService({
+      // 会话页文案固定 alice：行 user=alice 过、行 user=bob 的 text 期望步败
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        const mock = makeMockPage(behavior);
+        for (const locator of Object.values(mock.loc)) {
+          locator.innerText.mockImplementation(async () => '欢迎 alice');
+        }
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary).toMatchObject({ status: 'failed', failedSteps: 1 });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows.map((r) => r.status).sort()).toEqual(['failed', 'passed']);
+    // 摘要=首个失败 run（bob 行），非首个执行 run（alice 行）
+    expect(rows.some((r) => r.id === summary.id && r.status === 'failed')).toBe(
+      true,
+    );
+  });
+
+  it('EN1 stopOnFailure=false 透传：failed 步后续步照跑（收集全部失败非 skipped）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'act',
+          action: 'click',
+          locators: [{ by: 'testId', id: 'a' }],
+        },
+        {
+          kind: 'act',
+          action: 'click',
+          locators: [{ by: 'testId', id: 'b' }],
+        },
+      ]),
+      configJson: JSON.stringify({ stopOnFailure: false }),
+    });
+    behavior.actError = '元素不可点击';
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('failed');
+    const run = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: run.id },
+      orderBy: { stepIndex: 'asc' },
+    });
+    // stopOnFailure=false：两个 act 均执行均 failed（缺省 true 时第二行为
+    // skipped——本例钉住透传面）
+    expect(steps.map((s) => s.status)).toEqual(['passed', 'failed', 'failed']);
   });
 });
 

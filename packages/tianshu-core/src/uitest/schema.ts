@@ -9,7 +9,9 @@
  * - 工程版批 1（2026-12-07）：EN1 用例级配置 UitestCaseConfig
  *   （testCase.configJson 单列）+ EN7 网络桩 UitestNetMock schema 面
  *   + EN3 loop/branch 受控 kind（z.lazy 递归 schema + schemaDepth
- *   嵌套深度 ≤2 守卫 + loop over/count 二选一）。
+ *   嵌套深度 ≤2 守卫 + loop over/count 二选一）+ EN4 expect matcher
+ *   五属性态（attr/title/enabled/editable/checked）与 wait
+ *   netMock/networkidle 两态（urlPattern/times 透传，执行面批 2）。
  */
 import { z } from "zod";
 
@@ -59,11 +61,25 @@ export type UitestStep =
   | {
       kind: "expect";
       /**
-       * 五定向断言（text/visible/url/value/count）+ 三期视觉断言
-       * screenshot（R24：全视口基线比对，locators 不适用；args 可带
-       * maxDiffRatio——0–1 数值，缺省 0.02 语义在 runner）。
+       * 五定向断言（text/visible/url/value/count）+ EN4 五属性态
+       * （attr/title/enabled/editable/checked；attr 经 args.name 指定
+       * 属性名）+ 三期视觉断言 screenshot（R24：全视口基线比对，
+       * locators 不适用；args 可带 maxDiffRatio——0–1 数值，缺省 0.02
+       * 语义在 runner）。新 matcher 的执行面拒收语义归 Task 8/9
+       * （driver 显式文案），schema 只透传。
        */
-      matcher: "text" | "visible" | "url" | "value" | "count" | "screenshot";
+      matcher:
+        | "text"
+        | "visible"
+        | "url"
+        | "value"
+        | "count"
+        | "attr"
+        | "title"
+        | "enabled"
+        | "editable"
+        | "checked"
+        | "screenshot";
       locators?: LocatorChain;
       args: Record<string, string | number>;
       not?: boolean;
@@ -71,10 +87,15 @@ export type UitestStep =
     }
   | {
       kind: "wait";
-      for: "selector" | "url" | "timeout";
+      /** EN4 两新态——netMock 消费 urlPattern/times（执行面批 2），
+       * networkidle 等网络空闲；schema 只透传。 */
+      for: "selector" | "url" | "timeout" | "netMock" | "networkidle";
       locators?: LocatorChain;
       url?: string;
       ms?: number;
+      /** netMock 态：目标请求 glob（min1）与命中次数（≥1） */
+      urlPattern?: string;
+      times?: number;
       timeoutMs?: number;
     }
   | { kind: "screenshot"; note?: string }
@@ -166,13 +187,21 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
     z.object({
       kind: z.literal("expect"),
       // screenshot（三期 R24）：全视口视觉断言，args.maxDiffRatio 数值可选
-      // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）
+      // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）；
+      // attr/title/enabled/editable/checked（EN4）五属性态——attr 经
+      // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
+      // 文案），schema 只透传
       matcher: z.enum([
         "text",
         "visible",
         "url",
         "value",
         "count",
+        "attr",
+        "title",
+        "enabled",
+        "editable",
+        "checked",
         "screenshot",
       ]),
       locators: z.array(locatorHintSchema).optional(),
@@ -182,10 +211,14 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
     }),
     z.object({
       kind: z.literal("wait"),
-      for: z.enum(["selector", "url", "timeout"]),
+      // EN4 两新态：netMock（urlPattern/times 供批 2 执行面等桩命中，
+      // schema 只透传）与 networkidle（等网络空闲）
+      for: z.enum(["selector", "url", "timeout", "netMock", "networkidle"]),
       locators: z.array(locatorHintSchema).optional(),
       url: z.string().optional(),
       ms: z.number().optional(),
+      urlPattern: z.string().min(1).optional(),
+      times: z.number().int().min(1).optional(),
       timeoutMs: z.number().optional(),
     }),
     z.object({

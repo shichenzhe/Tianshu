@@ -10,6 +10,9 @@
 // 工程版批 1 Task 2 追加：loop/branch 受控 kind（EN3）——count/over 二
 // 形态合法往返、over/count 二选一与 count 越界拒收、branch then/else 与
 // 非法 op、嵌套 2 层合法/3 层拒收（parseSteps 内 schemaDepth 深度守卫）。
+// 工程版批 1 Task 3 追加：matcher/wait 扩充（EN4）——五属性 matcher
+// （attr/title/enabled/editable/checked）合法样例、wait netMock/
+// networkidle 两新态（netMock urlPattern/times 透传，执行面批 2）。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -280,5 +283,37 @@ describe("parseCaseConfig", () => {
       JSON.stringify({ futureKey: 1, vars: { a: "b" } }),
     );
     expect(out).toEqual({ vars: { a: "b" } });
+  });
+});
+
+describe("matcher/wait 扩充（EN4）", () => {
+  it.each(["attr", "title", "enabled", "editable", "checked"] as const)(
+    "matcher %s 合法",
+    (matcher) => {
+      const steps = [
+        {
+          kind: "expect",
+          matcher,
+          args: matcher === "attr" ? { name: "data-x" } : {},
+        },
+      ];
+      expect(() => parseSteps(JSON.stringify(steps))).not.toThrow();
+    },
+  );
+  it("wait for=networkidle 合法", () => {
+    expect(() =>
+      parseSteps(JSON.stringify([{ kind: "wait", for: "networkidle" }])),
+    ).not.toThrow();
+  });
+  it("wait for=netMock 带 urlPattern/times 合法", () => {
+    const steps = [
+      {
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "https://api/**/save",
+        times: 2,
+      },
+    ];
+    expect(() => parseSteps(JSON.stringify(steps))).not.toThrow();
   });
 });

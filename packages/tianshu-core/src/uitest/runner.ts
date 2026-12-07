@@ -43,11 +43,7 @@
  * 障无继续意义。块内停块语义不变（子步失败停整块），外层主步序列按
  * stopOnFailure 续停。
  */
-import {
-  interpolateStep,
-  interpolateString,
-  UitestVarError,
-} from "./interpolate";
+import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
@@ -598,11 +594,13 @@ async function executeSteps(
   /**
    * EN3 branch 执行：condition 四 op——exists 按变量定义判定（left 为
    *  ${var} 整体形态且不插值——空串值也算已定义，与 interpolateStep 的
-   *  exists 臂不插值口径对齐）；eq/neq/contains 对插值后的 left/right
-   *  比较。命中走 then、未命中走 else（缺省空块=直通）。返回
-   *  BlockVerdict = "failed"/"error"（含条件插值失败——同主循环插值失
-   *  败当步 failed 口径）；"ok" 全过补 passed 摘要（「命中 then/else
-   *  分支」）。
+   *  exists 臂不插值口径对齐）；eq/neq/contains 直接比较**已插值**的
+   *  left/right（插值单遍发生在上游——主循环/块内分流前的
+   *  interpolateStep；此处不二次展开：变量值含字面 ${} 时原样参与比较，
+   *  与 goto/act/expect/wait 单遍插值语义一致；条件引用未定义变量的
+   *  failed 指名也在上游插值面统一收口）。命中走 then、未命中走 else
+   *  （缺省空块=直通）。返回 BlockVerdict；"ok" 全过补 passed 摘要
+   *  （「命中 then/else 分支」）。
    */
   const runBranch = async (
     step: Extract<UitestStep, { kind: "branch" }>,
@@ -611,40 +609,21 @@ async function executeSteps(
     const blockStart = Date.now();
     const c = step.condition;
     let hit: boolean;
-    try {
-      if (c.op === "exists") {
-        const m = /^\$\{(\w+)\}$/.exec(c.left);
-        hit =
-          m !== null &&
-          Object.hasOwn(runtimeVars, m[1]) &&
-          runtimeVars[m[1]] !== undefined;
-      } else {
-        // 主循环已对 branch 条件插值过一次，此处再插值幂等（无 ${} 残
-        // 留时原样返回），保留求值面以兜底直构块（嵌套 branch 子步）
-        const left = interpolateString(c.left, runtimeVars);
-        const right =
-          c.right !== undefined ? interpolateString(c.right, runtimeVars) : "";
-        hit =
-          c.op === "eq"
-            ? left === right
-            : c.op === "neq"
-              ? left !== right
-              : left.includes(right);
-      }
-    } catch (cause) {
-      const detail =
-        cause instanceof UitestVarError
-          ? cause.message
-          : `branch 条件求值失败：${describeError(cause)}`;
-      emit({
-        index: stepIndex,
-        kind: "branch",
-        status: "failed",
-        detail,
-        durationMs: 0,
-      });
-      failed = true;
-      return "failed";
+    if (c.op === "exists") {
+      const m = /^\$\{(\w+)\}$/.exec(c.left);
+      hit =
+        m !== null &&
+        Object.hasOwn(runtimeVars, m[1]) &&
+        runtimeVars[m[1]] !== undefined;
+    } else {
+      const left = c.left;
+      const right = c.right ?? "";
+      hit =
+        c.op === "eq"
+          ? left === right
+          : c.op === "neq"
+            ? left !== right
+            : left.includes(right);
     }
     const verdict = await runBlockSteps(
       hit ? step.then : (step.else ?? []),

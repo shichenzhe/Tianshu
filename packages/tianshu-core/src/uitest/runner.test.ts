@@ -900,6 +900,88 @@ describe("runTestSteps loop/branch 执行（EN3）", () => {
     );
     expect(ran).toEqual(["yes"]);
   });
+
+  it("branch eq 不二次展开：变量值含字面 ${} 原样参与比较（终审 Minor 1）", async () => {
+    // 两变量值同为含字面 ${name} 的串（name 未定义）——上游单遍插值后
+    // left/right 均为字面「user=${name}」：eq 命中走 then；若 runBranch
+    // 内再插值一次会按未定义变量 name 误报 failed（then 不跑）
+    const ran: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverMarkingKind(ran),
+      [
+        {
+          kind: "branch",
+          condition: { left: "${tpl}", op: "eq", right: "${expected}" },
+          then: [{ kind: "screenshot", note: "in-then" }],
+          else: [{ kind: "screenshot", note: "in-else" }],
+        },
+      ],
+      {
+        assertUrl: () => null,
+        vars: { tpl: "user=${name}", expected: "user=${name}" },
+      },
+    );
+    expect(result.status).toBe("passed");
+    expect(ran).toEqual(["in-then"]);
+  });
+
+  it("loop over 池值为 JSON 串（extract 注入形态）→ parse 回数组逐元素（终审 Minor 2）", async () => {
+    const seen: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverWithActCapture(seen),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+      ],
+      // 非 string[] 的串值以 JSON 串形态入池（extract 产出 JSON.stringify
+      // 注入的路径）——over 解析按裁定 parse 回 string[] 消费
+      { assertUrl: () => null, vars: { users: '["alice","bob"]' } },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["alice", "bob"]);
+  });
+
+  it("loop over 池值非数组非 JSON 串 → 该步 failed 指名变量，余步 skipped（终审 Minor 2）", async () => {
+    // makeFakeDriver（vi.fn 面）：断言 act 零触达需 spy——over 解析失败
+    // 先于任何子步执行
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot" },
+      ],
+      // 非 JSON 串（parse 抛错）与「parse 成功但非 string[]」（如数字串
+      // "42"）同归失败文案——over 源必须是数组变量
+      { assertUrl: () => null, vars: { users: "not-json" } },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("users"); // 指名变量
+    expect(result.outcomes[1].status).toBe("skipped");
+    expect(driver.act).not.toHaveBeenCalled();
+  });
 });
 
 // EN1（工程版批 1 Task 7）：stopOnFailure——缺省失败即停（现状回归）/

@@ -333,7 +333,10 @@ beforeEach(() => {
   // 会同步抛中断点击处理）
   vi.mocked(UitestApi.recordStop).mockReset().mockResolvedValue(undefined);
   vi.mocked(UitestApi.pickStart).mockReset();
-  vi.mocked(UitestApi.pickCancel).mockReset();
+  // pickCancel 同 recordStop 先例：handleCancelPick 链 .catch——裸 undefined
+  // 会同步抛 unhandled TypeError（vitest 对 unhandled error exit 1，CI Test
+  // 红的构成之一，2026-12-07 annotations 取证定案）
+  vi.mocked(UitestApi.pickCancel).mockReset().mockResolvedValue(undefined);
 });
 
 afterEach(cleanup);

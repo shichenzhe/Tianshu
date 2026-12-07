@@ -86,3 +86,26 @@ export async function createTestDb(): Promise<TestDb> {
     },
   };
 }
+
+/**
+ * 缺省库 env 隔离（CI 红 2026-12-07 定案）：spec 里 stub PrismaService
+ * （useValue）只盖 token 注入面——模块图里 PrismaModule 的真实例仍会被
+ * Nest init，其 onModuleInit 连 `TIANSHU_DB_URL`/字面量缺省库。开发机
+ * prisma/local.db 存量老库缺新表时 ensure 链 ALTER 炸 no such table
+ * （本地 flaky、CI 恒红的根）。本 helper 把缺省库指到临时路径：真身
+ * ensureDatabase 对无库路径走首启全量建表（migrate deploy），ensure 链
+ * 对全量表探测即过。返回还原函数（afterAll 调用）。
+ */
+export function isolateDefaultDbEnv(): () => void {
+  const original = process.env.TIANSHU_DB_URL;
+  const tmp = mkdtempSync(join(tmpdir(), 'tianshu-spec-envdb-'));
+  process.env.TIANSHU_DB_URL = `file:${join(tmp, 'spec.db')}`;
+  return () => {
+    if (original === undefined) {
+      delete process.env.TIANSHU_DB_URL;
+    } else {
+      process.env.TIANSHU_DB_URL = original;
+    }
+    rmSync(tmp, { recursive: true, force: true });
+  };
+}

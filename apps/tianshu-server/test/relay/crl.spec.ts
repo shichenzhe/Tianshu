@@ -315,11 +315,15 @@ describe('relay-main CRL 接线（jwt 模式真实 ws）', () => {
         role: 'client',
       });
       expect(await closeCodeOf(bad)).toBe(4001);
-      // relay close → store stop：关闭后不再拉取
-      const frozen = stub.requests;
+      // relay close → store stop：关闭充分生效后请求数稳定（不再拉取）。
+      // 不可在读 frozen 后立刻断言——close 是异步链，40ms 拉取周期在 stop
+      // 生效前仍可能多拉一次（慢机/高负载必现，CI 恒红族 2026-12-07 定案）；
+      // 改为等数个周期后取基线，再观察一个周期无增长
       await relay.close();
+      await sleep(200);
+      const settled = stub.requests;
       await sleep(120);
-      expect(stub.requests).toBe(frozen);
+      expect(stub.requests).toBe(settled);
       relayClosed = true;
     } finally {
       if (!relayClosed) await relay.close();

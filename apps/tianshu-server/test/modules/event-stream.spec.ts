@@ -10,6 +10,7 @@ import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventModule } from 'src/modules/event/event.module';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { TEAM_KEY_ENV } from 'src/modules/team/vault-key';
+import { isolateDefaultDbEnv } from '../support/test-db';
 import { PROTOCOL_VERSION } from '@tianshu/protocol';
 
 /**
@@ -26,10 +27,14 @@ describe('EventController /event (e2e)', () => {
   let app: INestApplication;
   let port: number;
   let server: http.Server;
+  let restoreDbEnv: () => void;
 
   beforeAll(async () => {
     // AR-T4：密钥状态与 env 相关——测试态强制清场（防宿主机 env 渗入）
     delete process.env[TEAM_KEY_ENV];
+    // 缺省库隔离（CI 红 2026-12-07 定案）：模块图里 PrismaModule 真实例
+    // init 连缺省库——开发机存量老库缺新表时 ensure 链炸 no such table
+    restoreDbEnv = isolateDefaultDbEnv();
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({
@@ -71,6 +76,7 @@ describe('EventController /event (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+    restoreDbEnv();
   });
 
   /** 裸 http GET /event 读首个数据块（超时 reject——被压缩缓冲时即此形态） */

@@ -13,6 +13,7 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { InfoModule } from 'src/modules/info/info.module';
 import { instanceId } from 'src/modules/info/info.controller';
 import { TEAM_KEY_ENV } from 'src/modules/team/vault-key';
+import { isolateDefaultDbEnv } from '../support/test-db';
 import { CAPABILITIES, PROTOCOL_VERSION } from '@tianshu/protocol';
 
 /** /info 经 starter 统一包装后的响应体形状 */
@@ -39,6 +40,7 @@ describe('InfoController (e2e)', () => {
   let server: http.Server;
   const TOKEN_KEY = 'TIANSHU_TOKEN';
   let originalToken: string | undefined;
+  let restoreDbEnv: () => void;
 
   /** 发起一次 GET /info，返回统一包装后的 data 段 */
   const getInfo = async () => {
@@ -52,6 +54,9 @@ describe('InfoController (e2e)', () => {
     delete process.env[TOKEN_KEY];
     // AR-T4：密钥状态与 env 相关——测试态强制清场（防宿主机 env 渗入）
     delete process.env[TEAM_KEY_ENV];
+    // 缺省库隔离（CI 红 2026-12-07 定案）：模块图里 PrismaModule 真实例
+    // init 连缺省库——开发机存量老库缺新表时 ensure 链炸 no such table
+    restoreDbEnv = isolateDefaultDbEnv();
 
     const moduleRef = await Test.createTestingModule({
       imports: [
@@ -96,6 +101,7 @@ describe('InfoController (e2e)', () => {
 
   afterAll(async () => {
     await app.close();
+    restoreDbEnv();
     if (originalToken === undefined) {
       delete process.env[TOKEN_KEY];
     } else {

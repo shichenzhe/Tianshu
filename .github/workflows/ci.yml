@@ -48,7 +48,7 @@ jobs:
       - name: Test failure digest (annotations)
         if: failure() && matrix.os != 'windows-latest'
         run: |
-          grep -E "FAIL |✕|AssertionError|Error: " /tmp/test-output.log \
+          grep -E "^FAIL |Tests:.*[1-9][0-9]* failed|AssertionError" /tmp/test-output.log \
             | grep -vE "^\s*at " | sort -u | head -10 \
             | while IFS= read -r line; do
                 echo "::error::${line:0:240}"
@@ -110,8 +110,8 @@ jobs:
       - name: Test failure digest (annotations)
         if: failure()
         run: |
-          grep -E "FAIL |✕|●|AssertionError|Error: " /tmp/test-output.log \
-            | grep -vE "^\s*at " | sort -u | head -10 \
+          grep -E "^FAIL |Tests:.*[1-9][0-9]* failed|●|AssertionError" /tmp/test-output.log \
+            | grep -vE "^\s*at |\[Nest\]" | sort -u | head -10 \
             | while IFS= read -r line; do
                 echo "::error::${line:0:240}"
               done

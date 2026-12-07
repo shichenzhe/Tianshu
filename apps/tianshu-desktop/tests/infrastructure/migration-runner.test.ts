@@ -235,6 +235,57 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     ).not.toThrow();
   });
 
+  it("v19 testCase.configJson 用例级配置列（EN1 工程版批 1）：v18 存量库升级恰一步补列（TEXT 可空无默认）+ 列可写 + ensure 幂等重跑 no-op（pragma 判列短路）", async () => {
+    await openFreshDb("app-v19");
+    await runMigrations(18, RUNNABLE);
+    // v18 库无 configJson 列（v19 起引入——EN1 存储地基）
+    expect(
+      realDb.current
+        .prepare("SELECT name FROM pragma_table_info('testCase')")
+        .all()
+        .map((r) => (r as { name: string }).name),
+    ).not.toContain("configJson");
+    // 升级到终版：恰 v19 一步
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(18).map((m) => m.id));
+    const col = (
+      realDb.current.prepare("PRAGMA table_info(testCase)").all() as Array<{
+        name: string;
+        notnull: number;
+        dflt_value: unknown;
+      }>
+    ).find((c) => c.name === "configJson");
+    expect(col, "v19 重放后 testCase 缺 configJson 列").toBeDefined();
+    // 可空无默认（null=全缺省与现状等值——schema 注释口径）
+    expect(col?.notnull).toBe(0);
+    expect(col?.dflt_value).toBeNull();
+    // 列可写可读：配置串透传 + 缺省 NULL
+    const insert = realDb.current.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt, configJson) VALUES (3, 7, '带配置', '[]', '2026-12-07 00:00:00', ?)",
+    );
+    const withCfg = Number(insert.run('{"vars":{"u":"a"}}').lastInsertRowid);
+    expect(
+      realDb.current
+        .prepare("SELECT configJson FROM testCase WHERE id = ?")
+        .get(withCfg),
+    ).toEqual({ configJson: '{"vars":{"u":"a"}}' });
+    const plain = Number(
+      realDb.current
+        .prepare(
+          "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt) VALUES (3, 7, '无配置', '[]', '2026-12-07 00:00:00')",
+        )
+        .run().lastInsertRowid,
+    );
+    expect(
+      realDb.current
+        .prepare("SELECT configJson FROM testCase WHERE id = ?")
+        .get(plain),
+    ).toEqual({ configJson: null });
+    // 幂等：ensure 直跑第二遍（pragma 判列在场短路，ALTER 不重放不炸）
+    await expect(MIGRATIONS[18]!.up()).resolves.toBeUndefined();
+    expect(currentVersion()).toBe(FINAL);
+  });
+
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {
     await openFreshDb("app-2");
     const bad: readonly Migration[] = [

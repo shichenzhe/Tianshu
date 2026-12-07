@@ -616,6 +616,7 @@ model testCase {
   description         String?
   baseUrl             String? // 被测系统入口，goto 步骤相对地址的基准
   stepsJson           String // 步骤数组（@tianshu-core zod schema 序列化）
+  configJson          String? // 用例级配置（@tianshu-core parseCaseConfig：vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/retryCount/harReplay——EN1 工程版批1，null=全缺省）
   tagsJson            String?
   enabled             Boolean   @default(true)
   storageStateRelPath String? // 登录态文件相对路径（数据根 uitest/ 下；内容不落库）

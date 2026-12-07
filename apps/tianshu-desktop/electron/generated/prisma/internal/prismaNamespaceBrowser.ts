@@ -676,6 +676,7 @@ export const TestCaseScalarFieldEnum = {
   description: 'description',
   baseUrl: 'baseUrl',
   stepsJson: 'stepsJson',
+  configJson: 'configJson',
   tagsJson: 'tagsJson',
   enabled: 'enabled',
   storageStateRelPath: 'storageStateRelPath',

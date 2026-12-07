@@ -244,7 +244,7 @@ function expectIndexesAligned(table: string, text: string): void {
  * 单独对照：v4 两列 + v5 一列）
  */
 const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
-  testCase: ["credentialId", "centralId"],
+  testCase: ["credentialId", "centralId", "configJson"],
   testStepResult: ["diffImageRelPath"],
 };
 
@@ -436,5 +436,25 @@ describe("prisma schema ↔ v18 代码步骤 testCase 中心缓存并发防重�
     );
     expect(deletePos).toBeGreaterThan(-1);
     expect(indexPos).toBeGreaterThan(deletePos);
+  });
+});
+
+describe("prisma schema ↔ v19 代码步骤 testCase.configJson 用例级配置列（uitest 工程版批 1 EN1）", () => {
+  it("schema configJson String?（可空无默认）↔ steps.ts ensureTestCaseConfigColumn 的 ALTER ADD COLUMN TEXT（代码步骤不走 script/vN 文件面，读 steps.ts 源文本断言——v18 先例）", () => {
+    const field = schemaFields("testCase").find((f) => f.name === "configJson");
+    expect(field, "schema.prisma model testCase 缺 configJson").toBeDefined();
+    expect(field!.type, "configJson 类型应为 String").toBe("String");
+    expect(field!.nullable, "configJson 应可空（null=全缺省）").toBe(true);
+    expect(field!.attrs.includes("@default(")).toBe(false);
+    expect(
+      stepsText.includes("ALTER TABLE testCase ADD COLUMN configJson TEXT"),
+      "steps.ts v19 缺 configJson 补列 DDL（与 schema 漂移）",
+    ).toBe(true);
+    // 补列守卫单源互钉：pragma 判列在场短路（幂等重放安全——SQLite ALTER
+    // ADD COLUMN 无 IF NOT EXISTS，裸重放会炸）
+    expect(
+      stepsText.includes("SELECT name FROM pragma_table_info('testCase')"),
+      "steps.ts v19 缺 pragma 列存在性守卫",
+    ).toBe(true);
   });
 });

@@ -1051,10 +1051,11 @@ export function registerUitestIpc(
    *  credentialId 用例 carry=false 维持 R62 拒发；空 baseUrl → R62）→
    *  携带流（缺省 carry=true）：getCredentialPlaintext 解封 → vault/upload
    *  上传（名字=teamCredentialName ?? 本地凭据名——按名 upsert 团队侧）
-   *  → publish 载荷 +credentialRef；无凭据用例载荷恰五字段（二线行为零
-   *  diff）→ attachCentral 回填 centralId（回填不经 updateCase——patch
-   *  白名单无此键且 R69 方向相反）。blob 明文只在主进程内存（R77——不落
-   *  渲染层返回值/日志） */
+   *  → publish 载荷 +credentialRef；无凭据用例载荷恰六字段（configJson
+   *  为 EN1 工程版批 1 第六字段，nullable 直传——旧 server 无 whitelist
+   *  静默忽略不拒收，Task 0 兼容定案）→ attachCentral 回填 centralId
+   *  （回填不经 updateCase——patch 白名单无此键且 R69 方向相反）。
+   *  blob 明文只在主进程内存（R77——不落渲染层返回值/日志） */
   handleUser(
     "uitest:casePublishToTeam",
     async (
@@ -1118,6 +1119,7 @@ export function registerUitestIpc(
           description: row.description,
           stepsJson: row.stepsJson,
           tagsJson: row.tagsJson,
+          configJson: row.configJson,
           ...(credentialRef !== undefined ? { credentialRef } : {}),
         }),
         "发布",

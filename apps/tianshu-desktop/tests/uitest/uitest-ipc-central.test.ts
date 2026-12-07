@@ -2,8 +2,9 @@
  * 中心用例库编排三通道单测（四期 T4，spec 2026-11-28 §3）：发布/拉取/同步
  * 的主进程编排语义——
  * - 发布（R61/R62/R73）：前置拒发全在主进程（登录态两源任一在场/空
- *   baseUrl → 拒且 remote 未被调），载荷恰五字段（凭据/登录态字段永不
- *   外发），remote 失败本地不动（先远端后本地，半写窗口为零），成功后
+ *   baseUrl → 拒且 remote 未被调），载荷恰六字段（configJson nullable
+ *   直传——EN1 工程版批 1；凭据/登录态字段永不外发），remote 失败本地
+ *   不动（先远端后本地，半写窗口为零），成功后
  *   attachCentral 回填 centralId；
  * - 拉取（R68 幂等双用途）：remote get 全量 → upsertCentralCache 新建/
  *   刷新两分支（真装配：真 repo + mock prisma，断言落库入参）；
@@ -131,6 +132,7 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     description: null,
     baseUrl: "http://example.com",
     stepsJson: '[{"kind":"goto","url":"/"}]',
+    configJson: null,
     tagsJson: null,
     enabled: true,
     credentialId: null,
@@ -168,14 +170,16 @@ const FAIL_ENVELOPE = (status: number, message: string) => ({
   body: { code: "4000", success: false, data: null, message },
 });
 
-/** 本地行挂 centralId 后的不可变五字段刷新载荷（upsertCentralCache 刷新
- *  分支落库形状——评审 Important I1 的只刷五字段语义） */
-const REFRESH_FIVE_FIELDS = (detail: ReturnType<typeof centralDetail>) => ({
+/** 本地行挂 centralId 后的中心权威六字段刷新载荷（upsertCentralCache
+ *  刷新分支落库形状——评审 Important I1 只刷权威字段语义；configJson
+ *  EN1 工程版批 1 入集——拉取编排暂未携带 → repo 归一 null） */
+const REFRESH_SIX_FIELDS = (detail: ReturnType<typeof centralDetail>) => ({
   name: detail.name,
   baseUrl: detail.baseUrl,
   description: detail.description,
   stepsJson: detail.stepsJson,
   tagsJson: detail.tagsJson,
+  configJson: null,
 });
 
 beforeEach(() => {
@@ -184,7 +188,7 @@ beforeEach(() => {
 });
 
 describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
-  it("happy path：前置通过 → remote POST publish 载荷恰五字段 → attachCentral 回填 centralId → {centralId, version}", async () => {
+  it("happy path：前置通过 → remote POST publish 载荷恰六字段（含 configJson——EN1）→ attachCentral 回填 centralId → {centralId, version}", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
     prismaStub.testCase.update.mockResolvedValue(
       makeCaseRow({ centralId: "ct-1" }),
@@ -197,8 +201,9 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     })) as { centralId: string; version: number };
 
     expect(result).toEqual({ centralId: "ct-1", version: 1 });
-    // 载荷恰五字段（Review Focus 4 深度断言 Object.keys）：凭据/登录态
-    // 字段（credentialId/storageStateRelPath/centralId/enabled/...）永不外发
+    // 载荷恰六字段（Review Focus 4 深度断言 Object.keys；configJson
+    // nullable 直传——EN1 工程版批 1）：凭据/登录态字段（credentialId/
+    // storageStateRelPath/centralId/enabled/...）永不外发
     expect(remoteRequest).toHaveBeenCalledTimes(1);
     const [connId, method, wirePath, payload] =
       vi.mocked(remoteRequest).mock.calls[0];
@@ -207,6 +212,7 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
     expect(wirePath).toBe("case-library/publish");
     expect(Object.keys(payload as object).sort()).toEqual([
       "baseUrl",
+      "configJson",
       "description",
       "name",
       "stepsJson",
@@ -218,6 +224,7 @@ describe("uitest:casePublishToTeam 发布编排（R61/R62/R73）", () => {
       description: null,
       stepsJson: '[{"kind":"goto","url":"/"}]',
       tagsJson: null,
+      configJson: null,
     });
     // 回填：attachCentral 直写 centralId（不经 updateCase——R69 语义是拦
     // 编辑，且其 patch 白名单无 centralId）
@@ -315,8 +322,9 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
       "GET",
       "case-library/get?id=ct-1",
     );
-    // upsertCentralCache 入参断言（经真 repo 落库形状）——五字段直写 +
-    // 本地字段收口（凭据引用不随拉取建行）
+    // upsertCentralCache 入参断言（经真 repo 落库形状）——六字段直写
+    //（configJson 编排暂未携带 → repo 归一 null）+ 本地字段收口（凭据
+    // 引用不随拉取建行）
     expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
       where: { userId: UID, workspaceId: 7, centralId: "ct-1" },
     });
@@ -329,6 +337,7 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
         description: "团队用例",
         stepsJson: '[{"kind":"goto","url":"/central"}]',
         tagsJson: null,
+        configJson: null,
         enabled: true,
         credentialId: null,
         storageStateRelPath: null,
@@ -338,7 +347,7 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
     });
   });
 
-  it("刷新分支：已有 centralId 行 → 仅刷五字段（id 稳定、本地字段不入 data）→ {caseId, created:false}", async () => {
+  it("刷新分支：已有 centralId 行 → 仅刷六字段（id 稳定、本地字段不入 data）→ {caseId, created:false}", async () => {
     remoteRequest.mockResolvedValue(OK_ENVELOPE(centralDetail()));
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({
@@ -359,7 +368,7 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
     expect(prismaStub.testCase.create).not.toHaveBeenCalled();
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 5 },
-      data: REFRESH_FIVE_FIELDS(centralDetail()),
+      data: REFRESH_SIX_FIELDS(centralDetail()),
     });
   });
 
@@ -403,7 +412,7 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
     });
   });
 
-  it("成功 → upsertCentralCache 刷新五字段 → {synced:true, detached:false}", async () => {
+  it("成功 → upsertCentralCache 刷新六字段 → {synced:true, detached:false}", async () => {
     prismaStub.testCase.findFirst
       .mockResolvedValueOnce(makeCaseRow({ centralId: "ct-1" })) // getCase
       .mockResolvedValueOnce(
@@ -424,7 +433,7 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
     });
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 5 },
-      data: REFRESH_FIVE_FIELDS(centralDetail()),
+      data: REFRESH_SIX_FIELDS(centralDetail()),
     });
   });
 

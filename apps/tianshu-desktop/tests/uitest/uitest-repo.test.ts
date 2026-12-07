@@ -102,6 +102,7 @@ function makeCaseRow(overrides: Partial<TestCaseRow> = {}): TestCaseRow {
     baseUrl: null,
     stepsJson: "[]",
     tagsJson: null,
+    configJson: null,
     enabled: true,
     storageStateRelPath: null,
     credentialId: null,
@@ -209,6 +210,32 @@ describe("用例 CRUD", () => {
         baseUrl: null,
         stepsJson: "[]",
         tagsJson: null,
+        configJson: null,
+      },
+    });
+    expect(created).toBe(row);
+  });
+
+  it("createCase：configJson 透传落库（用例级配置 EN1 工程版批 1——vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/retryCount/harReplay 序列化文本）", async () => {
+    const row = makeCaseRow({ configJson: '{"vars":{"u":"alice"}}' });
+    prismaStub.testCase.create.mockResolvedValue(row);
+    const created = await UitestRepo.createCase({
+      userId: UID,
+      workspaceId: 7,
+      name: "带配置用例",
+      stepsJson: "[]",
+      configJson: '{"vars":{"u":"alice"}}',
+    });
+    expect(prismaStub.testCase.create).toHaveBeenCalledWith({
+      data: {
+        userId: UID,
+        workspaceId: 7,
+        name: "带配置用例",
+        description: null,
+        baseUrl: null,
+        stepsJson: "[]",
+        tagsJson: null,
+        configJson: '{"vars":{"u":"alice"}}',
       },
     });
     expect(created).toBe(row);
@@ -656,6 +683,32 @@ describe("清基线单点（三期 R25/R29）", () => {
       prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
       prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
       await UitestRepo.updateCase(1, UID, { name: "改名" });
+      expect(existsSync(dir)).toBe(true);
+    });
+  });
+
+  it("updateCase：configJson 透传且变更不清基线（EN1——基线绑定步骤结构，vars 类配置变更不清）；null=清配置回全缺省", async () => {
+    await withTmpDataRoot(async (root) => {
+      const dir = seedBaselineDir(root, 1);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({ stepsJson: "[]" }),
+      );
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+      await UitestRepo.updateCase(1, UID, {
+        configJson: '{"stopOnFailure":false}',
+      });
+      expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+        where: { id: 1 },
+        data: { configJson: '{"stopOnFailure":false}' },
+      });
+      // stepsJson 未动 → 基线目录保留
+      expect(existsSync(dir)).toBe(true);
+      // null 透传=清配置（回全缺省）——credentialId 解绑同款键语义
+      await UitestRepo.updateCase(1, UID, { configJson: null });
+      expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+        where: { id: 1 },
+        data: { configJson: null },
+      });
       expect(existsSync(dir)).toBe(true);
     });
   });
@@ -1124,6 +1177,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
         description: null,
         stepsJson: '[{"kind":"goto","url":"/"}]',
         tagsJson: null,
+        configJson: null,
         enabled: true,
         credentialId: null,
         storageStateRelPath: null,
@@ -1134,7 +1188,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
   });
 
-  it("upsertCentralCache：已有 centralId 行 → 仅刷新五字段（id 稳定、enabled/credentialId/storageStateRelPath/centralId 不入 data）+ stepsJson 变更先清基线目录（R29 同一单点，评审 I1），created=false", async () => {
+  it("upsertCentralCache：已有 centralId 行 → 仅刷新六字段（id 稳定、enabled/credentialId/storageStateRelPath/centralId 不入 data）+ stepsJson 变更先清基线目录（R29 同一单点，评审 I1），created=false", async () => {
     await withTmpDataRoot(async (root) => {
       const dir = seedBaselineDir(root, 42);
       prismaStub.testCase.findFirst.mockResolvedValue(
@@ -1165,6 +1219,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
           description: "中心同步",
           stepsJson: '[{"kind":"goto","url":"/v2"}]',
           tagsJson: '["冒烟"]',
+          configJson: null,
         },
       });
       expect(prismaStub.testCase.create).not.toHaveBeenCalled();
@@ -1172,7 +1227,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
     });
   });
 
-  it("upsertCentralCache：刷新 stepsJson 未变 → 基线目录保留、五字段照刷（评审 I1 反向）", async () => {
+  it("upsertCentralCache：刷新 stepsJson 未变 → 基线目录保留、六字段照刷（评审 I1 反向）", async () => {
     await withTmpDataRoot(async (root) => {
       const dir = seedBaselineDir(root, 42);
       prismaStub.testCase.findFirst.mockResolvedValue(
@@ -1190,6 +1245,65 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
         where: { id: 42 },
         data: expect.objectContaining({ name: "改名不动步骤" }),
       });
+    });
+  });
+
+  it("upsertCentralCache：configJson 入六字段（新建透传/刷新覆写、未携带归一 null——description/tagsJson 同款）且变更不清基线（EN1——基线绑定步骤结构，vars 类配置变更不清）", async () => {
+    await withTmpDataRoot(async (root) => {
+      // 新建分支：configJson 透传落新行
+      prismaStub.testCase.findFirst.mockResolvedValueOnce(null);
+      prismaStub.testCase.create.mockResolvedValue({ id: 43 });
+      await UitestRepo.upsertCentralCache(UID, 7, {
+        centralId: "ct-cfg",
+        name: "带配置中心用例",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+        configJson: '{"vars":{"u":"alice"}}',
+      });
+      expect(prismaStub.testCase.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          centralId: "ct-cfg",
+          configJson: '{"vars":{"u":"alice"}}',
+        }),
+        select: { id: true },
+      });
+      // 刷新分支：stepsJson 不变、仅 configJson 变 → 覆写但基线保留
+      const dir = seedBaselineDir(root, 42);
+      prismaStub.testCase.findFirst.mockResolvedValue(
+        makeCaseRow({
+          id: 42,
+          centralId: "ct-9",
+          stepsJson: "[]",
+          configJson: '{"retryCount":1}',
+        }),
+      );
+      prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 42 }));
+      await UitestRepo.upsertCentralCache(UID, 7, {
+        centralId: "ct-9",
+        name: "改配置不动步骤",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+        configJson: '{"stopOnFailure":false}',
+      });
+      expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+        where: { id: 42 },
+        data: expect.objectContaining({
+          configJson: '{"stopOnFailure":false}',
+        }),
+      });
+      expect(existsSync(dir)).toBe(true);
+      // 未携带 configJson 的载荷 → 归一 null 覆写（中心权威字段集语义）
+      await UitestRepo.upsertCentralCache(UID, 7, {
+        centralId: "ct-9",
+        name: "旧载荷",
+        baseUrl: "https://shop.example.com",
+        stepsJson: "[]",
+      });
+      expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+        where: { id: 42 },
+        data: expect.objectContaining({ configJson: null }),
+      });
+      expect(existsSync(dir)).toBe(true);
     });
   });
 
@@ -1274,6 +1388,7 @@ describe("中心用例库缓存行与只读强制（四期 R61/R67/R68/R69）", 
         description: null,
         stepsJson: "[]",
         tagsJson: null,
+        configJson: null,
       },
     });
   });

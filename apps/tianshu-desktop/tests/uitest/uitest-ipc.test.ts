@@ -279,6 +279,7 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     description: null,
     baseUrl: "http://example.com",
     stepsJson: '[{"kind":"goto","url":"/"}]',
+    configJson: null,
     tagsJson: null,
     enabled: true,
     credentialId: null,
@@ -361,6 +362,7 @@ describe("registerUitestIpc 通道注册", () => {
         description: null,
         baseUrl: null,
         stepsJson: "[]",
+        configJson: null,
         tagsJson: null,
       },
     });

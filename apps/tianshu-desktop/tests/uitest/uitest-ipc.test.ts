@@ -1042,6 +1042,8 @@ describe("chromium 二进制解析装配", () => {
       expect.objectContaining({
         browsersJson: { revision: "1255", browserVersion: "159.0.8154.6" },
         platform: process.platform,
+        // 下载超时兜底必传（2026-12-07 事故：fetch 无超时挂死面）
+        downloadTimeoutMs: 120_000,
       }),
     );
   });

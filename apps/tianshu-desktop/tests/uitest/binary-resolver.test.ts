@@ -6,8 +6,10 @@
  * defineProperty 临时改写 process.arch（descriptor configurable 保真还原）。
  * 缺省 unzip 路径用 adm-zip 在测试内构造真 zip（CFT 顶层 chrome-<cft>/）——
  * 验证真实解压+归位行为；注入 unzip 的假产位同样按 CFT 顶层布局。
- * cached 判定含 INSTALLATION_COMPLETE 标记要件：半截解压残留（有 exe
- * 无标记）不得当 cached，须重下载自愈；标记只在解压后可执行校验通过时写。
+ * cached 判定（2026-12-07 事故修订）：有 INSTALLATION_COMPLETE 标记且可
+ * 执行齐全直用；无标记但可执行齐全 → chmod 恢复执行位+补标记自愈收编
+ * 为 cached（零下载）；无可执行才重下载（relocate 清场清走残留）；
+ * 标记只在解压后可执行校验+权限恢复通过时写。
  */
 import AdmZip from "adm-zip";
 import {
@@ -15,6 +17,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +25,23 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { resolveChromiumBinary } from "../../electron/domains/ai/uitest/binary-resolver";
+
+// chmod 错误路径注入（file-history.test.ts 先例：ESM 命名空间不可
+// spyOn，须模块级包装转发）：缺省透传真 chmod，错误路径用例翻转
+// chmodGate.fail 置换为抛错——真 fs 无法跨平台确定性造 chmod EPERM
+const chmodGate = vi.hoisted(() => ({ fail: false }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  const wrapped = (async (...args: Parameters<typeof actual.chmod>) => {
+    if (chmodGate.fail) throw new Error("EPERM mock");
+    return actual.chmod(...args);
+  }) as typeof actual.chmod;
+  return {
+    ...actual,
+    chmod: wrapped,
+    default: { ...actual.default, chmod: wrapped },
+  };
+});
 
 const REVISION = "1255";
 const BROWSER_VERSION = "159.0.8154.6";
@@ -64,6 +84,7 @@ function resolveWith(overrides: {
   fetchImpl: (url: string) => Promise<ArrayBuffer>;
   existsImpl?: (p: string) => Promise<boolean>;
   unzipImpl?: (zip: ArrayBuffer, dir: string) => Promise<void>;
+  downloadTimeoutMs?: number;
 }) {
   return resolveChromiumBinary({
     browsersJson: { revision: REVISION, browserVersion: BROWSER_VERSION },
@@ -72,7 +93,13 @@ function resolveWith(overrides: {
     fetchImpl: overrides.fetchImpl,
     existsImpl: overrides.existsImpl ?? (async () => true),
     unzipImpl: overrides.unzipImpl,
+    downloadTimeoutMs: overrides.downloadTimeoutMs,
   });
+}
+
+/** 文件权限位（低 9 位）——执行位恢复断言用 */
+function modeOf(p: string): number {
+  return statSync(p).mode & 0o777;
 }
 
 beforeEach(() => {
@@ -388,31 +415,26 @@ describe("CFT 下载 URL / 平台映射", () => {
 });
 
 describe("安装完成标记（防半截解压残留污染缓存）", () => {
-  it("残留目录有 exe 无标记 → 不当 cached，重下载自愈（清残留+归位）并补写标记", async () => {
-    // 解压中途死亡的残留：可执行已写入但标记缺失（旧布局遗留）
-    plantExecutable("chrome-win64", "chrome.exe");
-    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
-    const unzipImpl = vi.fn(async () => {
-      // 重下载的 CFT zip 顶层 chrome-<cft>/
-      plantCftExecutable("win64", "chrome.exe");
+  it("残留目录有 exe 无标记 → 自愈收编为 cached（零下载）并补写标记", async () => {
+    // 2026-12-07 事故语义修订：原「无标记即重下载」在 zip 归位成功但
+    // 标记未写（权限丢失致校验链断）的残留上，会退化为每次重放重新连
+    // CDN 下载+挂死——改为自愈收编：补权限+补标记+零下载
+    const exe = plantExecutable("chrome-win64", "chrome.exe");
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("自愈收编不应下载");
     });
 
-    const first = await resolveWith({
-      platform: "win32",
-      fetchImpl,
-      unzipImpl,
-    });
+    const first = await resolveWith({ platform: "win32", fetchImpl });
 
-    const healed = path.join(installDir, `chromium-${REVISION}`, "chrome.exe");
     expect(first).toEqual({
-      executablePath: healed,
+      executablePath: exe,
       channel: null,
-      source: "downloaded",
+      source: "cached",
     });
-    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).not.toHaveBeenCalled();
     expect(existsSync(markerPath())).toBe(true);
 
-    // 自愈后再解析 → cached 命中且不再下载
+    // 自愈补标记后再解析 → 依然 cached 命中同一可执行且不下载
     const second = await resolveWith({
       platform: "win32",
       fetchImpl: vi.fn(async () => {
@@ -420,11 +442,81 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
       }),
     });
     expect(second).toEqual({
-      executablePath: healed,
+      executablePath: exe,
       channel: null,
       source: "cached",
     });
+  });
+
+  it("无标记+无可执行残留 → 清残留后走下载（fetchImpl 被调）", async () => {
+    // 无可执行残留（如解压只落了 resources 就死亡）：自愈收编盖不到——
+    // 直接钉 relocate 清场清走残留、再归位新下载的「重下载自愈」面
+    const residual = path.join(
+      installDir,
+      `chromium-${REVISION}`,
+      "resources",
+      "placeholder",
+    );
+    mkdirSync(path.dirname(residual), { recursive: true });
+    writeFileSync(residual, "half-installed");
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = vi.fn(async () => {
+      plantCftExecutable("win64", "chrome.exe");
+    });
+
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+    });
+
+    expect(result.source).toBe("downloaded");
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(existsSync(markerPath())).toBe(true);
+    // 清残留：归位前 rm force 清场，旧 chromium-<rev>/ 内残留不复存在
+    expect(existsSync(residual)).toBe(false);
+    expect(
+      existsSync(path.join(installDir, `chromium-${REVISION}`, "chrome.exe")),
+    ).toBe(true);
+  });
+
+  it("无标记+mac 布局可执行齐全 → 自愈顺带补执行位（含 helpers）", async () => {
+    // 事故完整形态：zip 归位成功但权限丢失+标记未写——自愈一次收编：
+    // 零下载 + 补 0o755（主二进制与 helpers）+ 补标记 + 返回 cached
+    const main = plantExecutable(
+      "chrome-mac",
+      "Chromium.app",
+      "Contents",
+      "MacOS",
+      "Chromium",
+    );
+    const helper = plantExecutable(
+      "chrome-mac",
+      "Chromium.app",
+      "Contents",
+      "Frameworks",
+      "Chromium Framework.framework",
+      "Helpers",
+      "crashpad.app",
+      "Contents",
+      "MacOS",
+      "crashpad",
+    );
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("自愈收编不应下载");
+    });
+
+    const result = await resolveWith({ platform: "darwin", fetchImpl });
+
+    expect(result).toEqual({
+      executablePath: main,
+      channel: null,
+      source: "cached",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(existsSync(markerPath())).toBe(true);
+    expect(modeOf(main)).toBe(0o755);
+    expect(modeOf(helper)).toBe(0o755);
   });
 
   it("归位 rename 失败（zip 顶层缺 chrome-<cft>/）→ 降级且无标记", async () => {
@@ -442,5 +534,179 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
     });
     // exe 校验未达（归位先于复找）不得预写标记——否则坏目录会被下次 resolve 当 cached
     expect(existsSync(markerPath())).toBe(false);
+  });
+});
+
+describe("归位恢复执行权限（zip 解压不恢复 unix 权限事故面）", () => {
+  /** 归位后 chromium-<rev>/ 下的绝对路径拼装 */
+  function relocated(...segments: string[]): string {
+    return path.join(installDir, `chromium-${REVISION}`, ...segments);
+  }
+
+  it("mac 布局：主二进制与 Frameworks helpers 均补 0o755，非可执行不误伤", async () => {
+    const fetchImpl = vi.fn(async () => new ArrayBuffer(8));
+    const unzipImpl = vi.fn(async () => {
+      // 假解压产 CFT 顶层 chrome-mac-arm64/（writeFileSync 缺省无 x 位——
+      // 事故形态：macOS zip 解压不恢复 unix 权限位）
+      plantCftExecutable(
+        "mac-arm64",
+        "Chromium.app",
+        "Contents",
+        "MacOS",
+        "Chromium",
+      );
+      // Contents/Frameworks/**/Helpers 的 MacOS 二进制（helpers 缺 x 位
+      // 会让 chromium 半死——事故中 run 27 的「browser closed」即此类）
+      plantCftExecutable(
+        "mac-arm64",
+        "Chromium.app",
+        "Contents",
+        "Frameworks",
+        "Chromium Framework.framework",
+        "Helpers",
+        "chrome_crashpad_handler.app",
+        "Contents",
+        "MacOS",
+        "chrome_crashpad_handler",
+      );
+      // 非可执行资源文件：不应被误加执行位
+      plantCftExecutable("mac-arm64", "Chromium.app", "Contents", "Info.plist");
+    });
+
+    const result = await withArch("arm64", () =>
+      resolveWith({ platform: "darwin", fetchImpl, unzipImpl }),
+    );
+
+    expect(result.source).toBe("downloaded");
+    expect(
+      modeOf(relocated("Chromium.app", "Contents", "MacOS", "Chromium")),
+    ).toBe(0o755);
+    expect(
+      modeOf(
+        relocated(
+          "Chromium.app",
+          "Contents",
+          "Frameworks",
+          "Chromium Framework.framework",
+          "Helpers",
+          "chrome_crashpad_handler.app",
+          "Contents",
+          "MacOS",
+          "chrome_crashpad_handler",
+        ),
+      ),
+    ).toBe(0o755);
+    // Info.plist 等资源文件保持无执行位
+    const infoPlistMode = modeOf(
+      relocated("Chromium.app", "Contents", "Info.plist"),
+    );
+    expect(infoPlistMode & 0o111).toBe(0);
+  });
+
+  it("linux 布局：顶层 chrome（EXECUTABLE_NAMES 命中）补 0o755", async () => {
+    const unzipImpl = vi.fn(async () => {
+      plantCftExecutable("linux64", "chrome");
+    });
+
+    const result = await withArch("x64", () =>
+      resolveWith({
+        platform: "linux",
+        fetchImpl: async () => new ArrayBuffer(8),
+        unzipImpl,
+      }),
+    );
+
+    expect(result.source).toBe("downloaded");
+    expect(modeOf(relocated("chrome"))).toBe(0o755);
+  });
+
+  it("win32 权限位无语义：整体跳过 chmod，归位后不添执行位", async () => {
+    const unzipImpl = vi.fn(async () => {
+      plantCftExecutable("win64", "chrome.exe");
+    });
+
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl: async () => new ArrayBuffer(8),
+      unzipImpl,
+    });
+
+    expect(result.source).toBe("downloaded");
+    expect(modeOf(relocated("chrome.exe")) & 0o111).toBe(0);
+  });
+
+  it("chmod 抛错 → 降级 channel 且不写标记（防坏目录变 cached）", async () => {
+    // 事故语义收口：权限恢复失败与下载失败同面——上抛进既有 catch 降级
+    // Edge，标记不落盘（写标记在 chmod 之后）
+    chmodGate.fail = true;
+    try {
+      const unzipImpl = vi.fn(async () => {
+        plantCftExecutable(
+          "mac-arm64",
+          "Chromium.app",
+          "Contents",
+          "MacOS",
+          "Chromium",
+        );
+      });
+
+      const result = await withArch("arm64", () =>
+        resolveWith({
+          platform: "darwin",
+          fetchImpl: async () => new ArrayBuffer(8),
+          unzipImpl,
+        }),
+      );
+
+      expect(result).toEqual({
+        executablePath: null,
+        channel: "msedge",
+        source: "channel",
+      });
+      expect(existsSync(markerPath())).toBe(false);
+    } finally {
+      chmodGate.fail = false;
+    }
+  });
+});
+
+describe("下载超时（downloadTimeoutMs）", () => {
+  it("fetchImpl 永不 resolve + 超时窗到 → 降级 channel 不挂死", async () => {
+    // 2026-12-07 事故形态复刻：网络对 CDN 挂死 + fetch 无超时 = 重放
+    // 永久卡死在 launch 前无报错——超时兜底进既有 catch 降级 Edge。
+    // 红态本例即挂死（vitest 默认超时打断），绿态 50ms 快速返回
+    const fetchImpl = vi.fn(() => new Promise<ArrayBuffer>(() => {}));
+    const unzipImpl = vi.fn(async () => {});
+
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl,
+      unzipImpl,
+      downloadTimeoutMs: 50,
+    });
+
+    expect(result).toEqual({
+      executablePath: null,
+      channel: "msedge",
+      source: "channel",
+    });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(unzipImpl).not.toHaveBeenCalled();
+  });
+
+  it("超时窗内正常返回不受影响（downloaded 语义保持）", async () => {
+    const unzipImpl = vi.fn(async () => {
+      plantCftExecutable("win64", "chrome.exe");
+    });
+
+    const result = await resolveWith({
+      platform: "win32",
+      fetchImpl: async () => new ArrayBuffer(8),
+      unzipImpl,
+      downloadTimeoutMs: 10_000,
+    });
+
+    expect(result.source).toBe("downloaded");
+    expect(unzipImpl).toHaveBeenCalledTimes(1);
   });
 });

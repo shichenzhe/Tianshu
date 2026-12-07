@@ -133,6 +133,9 @@ export async function resolveBinaryForHost(): Promise<BinaryResolution> {
       return res.arrayBuffer();
     },
     existsImpl: async (p) => existsSync(p),
+    // 下载超时兜底（2026-12-07 事故：网络对 CDN 挂死 + fetch 无超时 =
+    // 重放永久卡死）——超时进 binary-resolver 既有 catch 降级 Edge
+    downloadTimeoutMs: 120_000,
   });
   if (resolution.source === "channel") {
     Log.warn(

@@ -1,19 +1,28 @@
 /**
  * UI 测试（uitest）chromium 二进制解析（T6，spec §4）：按注入的
  * playwright-core browsers.json chromium revision + browserVersion 判定
- * 本地已装（installDir/chromium-<rev>/ 下有 INSTALLATION_COMPLETE 标记且
- * 递归找到可执行文件——标记防半截解压残留被当 cached，playwright 官方
- * 注册表先例）→ 未装则从 CDN（Chrome for Testing 官方路径，单 URL 无
- * 镜像——dbazure 不镜像 cft）下载 zip 解压到 installDir 归位
- * （chrome-<cftPlatform>/ rename 为 chromium-<revision>/，官方 Install
- * location 布局对齐）再找 → 任一步失败降级系统 Edge（channel）。纯逻辑
- * 零 electron（skill-installer 先例：node fs + adm-zip 直接引），fetch/
- * exists/unzip 经 deps 注入可测；browsers.json 由调用方（T9 薄壳）读取
- * 后仅传 {revision, browserVersion}——本模块不读文件不锁版本。
+ * 本地已装（installDir/chromium-<rev>/ 下递归找到可执行文件——有
+ * INSTALLATION_COMPLETE 标记直用，无标记但可执行齐全则自愈收编：
+ * 补执行位+补标记，playwright 官方注册表标记先例）→ 未装则从 CDN
+ * （Chrome for Testing 官方路径，单 URL 无镜像——dbazure 不镜像 cft）
+ * 下载 zip 解压到 installDir 归位（chrome-<cftPlatform>/ rename 为
+ * chromium-<revision>/，官方 Install location 布局对齐）+ 恢复执行
+ * 权限位再找 → 任一步失败降级系统 Edge（channel）。纯逻辑零 electron
+ * （skill-installer 先例：node fs + adm-zip 直接引），fetch/exists/unzip
+ * 经 deps 注入可测；browsers.json 由调用方（T9 薄壳）读取后仅传
+ * {revision, browserVersion}——本模块不读文件不锁版本。
  * 降级是结果而非异常：source 供上层提示首启下载失败原因的展示口径。
  */
 import AdmZip from "adm-zip";
-import { mkdir, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  readdir,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 
 export interface BinaryResolution {
@@ -28,8 +37,8 @@ export interface BinaryResolution {
 const CDN_BASE = "https://cdn.playwright.dev/builds/cft";
 
 /** 安装完成标记文件名（playwright 官方注册表先例）：解压完整且可执行
- * 校验通过后才写入；cached 判定必须标记与可执行同时存在——解压中途
- * 死亡（磁盘满/进程被杀）的残留目录无标记，下次 resolve 重下载自愈 */
+ * 校验+权限恢复通过后才写入；解压中途死亡（磁盘满/进程被杀）的残留
+ * 目录无标记——可执行仍在则自愈收编（补标记），可执行缺失才重下载 */
 const INSTALLATION_COMPLETE = "INSTALLATION_COMPLETE";
 
 /** 可执行文件名优先序（win → linux → mac 三布局全覆盖） */
@@ -54,22 +63,36 @@ export async function resolveChromiumBinary(deps: {
   fetchImpl: (url: string) => Promise<ArrayBuffer>;
   existsImpl: (p: string) => Promise<boolean>;
   unzipImpl?: (zip: ArrayBuffer, dir: string) => Promise<void>;
+  /** 下载超时兜底毫秒数（可选；2026-12-07 事故：网络对 CDN 挂死 +
+   *  fetch 无超时 = 重放永久卡死）。超时 throw 进既有 catch 降级 Edge */
+  downloadTimeoutMs?: number;
 }): Promise<BinaryResolution> {
   const { revision, browserVersion } = deps.browsersJson;
   const installSubdir = path.join(deps.installDir, `chromium-${revision}`);
 
-  // cached 判定先看标记（真实 fs，与递归扫描同源）：无标记即半截残留，
-  // 直接走重下载路径，不把残留可执行当已装
-  if (await installationComplete(installSubdir)) {
-    const cached = await findExecutable(installSubdir, deps.existsImpl);
-    if (cached) {
-      return { executablePath: cached, channel: null, source: "cached" };
-    }
+  // cached 判定（真实 fs，与递归扫描同源）：标记在且可执行齐全 → 直用。
+  // 无标记但可执行齐全视为可收编残留——自愈（补权限+补标记）防每次
+  // 重放重复下载+挂死（2026-12-07 真实事故：zip 归位后权限位丢失致
+  // 校验链断、标记未写，此后每次重放重新连 CDN 下载，网络挂死+无超时
+  // =重放永久卡死）；真半截（可执行在但 resources 缺）可能被收编，风
+  // 险接受（对照现状每次重下+无超时挂死更糟）
+  const hasMarker = await installationComplete(installSubdir);
+  const cached = await findExecutable(installSubdir, deps.existsImpl);
+  if (cached && hasMarker) {
+    return { executablePath: cached, channel: null, source: "cached" };
   }
 
   try {
-    const zip = await deps.fetchImpl(
-      chromiumDownloadUrl(browserVersion, deps.platform),
+    if (cached) {
+      // 自愈收编（不下载）：补执行位 + 补标记，返回 cached；任一失败按
+      // 坏目录降级 channel（标记不落盘，防半自愈状态冒充 cached）
+      await ensureExecutableBits(installSubdir, deps.platform);
+      await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), "");
+      return { executablePath: cached, channel: null, source: "cached" };
+    }
+    const zip = await fetchWithTimeout(
+      deps.fetchImpl(chromiumDownloadUrl(browserVersion, deps.platform)),
+      deps.downloadTimeoutMs,
     );
     const unzip = deps.unzipImpl ?? unzipWithAdmZip;
     await unzip(zip, deps.installDir);
@@ -82,6 +105,10 @@ export async function resolveChromiumBinary(deps: {
     );
     const executablePath = await findExecutable(installSubdir, deps.existsImpl);
     if (!executablePath) return CHANNEL_FALLBACK;
+    // 归位后恢复执行权限位（2026-12-07 真实事故：macOS zip 解压不恢复
+    // unix 权限，主二进制与 helpers 均无 x 位 → 校验链断/标记不落 →
+    // cached 判定否决重复下载）。失败上抛走既有 catch 降级（不写标记）
+    await ensureExecutableBits(installSubdir, deps.platform);
     // 可执行校验通过后才写标记（写在前面会把校验失败的坏目录变 cached）
     await writeFile(path.join(installSubdir, INSTALLATION_COMPLETE), "");
     return { executablePath, channel: null, source: "downloaded" };
@@ -119,11 +146,38 @@ function chromiumDownloadUrl(
 }
 
 /**
+ * fetch 包一层超时（2026-12-07 事故：用户网络对 Google CDN 挂死 +
+ * fetch 无超时 → 重放永久卡在 launch 前无报错）。超时 throw 进既有
+ * catch 降级 CHANNEL_FALLBACK；未配 downloadTimeoutMs 行为不变。挂起
+ * 的 fetch 在超时后若异步 reject，先挂 catch 消费防 unhandled
+ * rejection（race 结束后无人再监听它）。
+ */
+async function fetchWithTimeout(
+  fetchPromise: Promise<ArrayBuffer>,
+  timeoutMs: number | undefined,
+): Promise<ArrayBuffer> {
+  if (timeoutMs === undefined) return fetchPromise;
+  fetchPromise.catch(() => {});
+  let timer: NodeJS.Timeout | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`浏览器下载超时(${timeoutMs}ms)`)),
+      timeoutMs,
+    );
+  });
+  try {
+    return await Promise.race([fetchPromise, timeout]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * CFT zip 顶层 chrome-<cftPlatform>/ 归位为 chromium-<revision>/（rename
- * 移动非复制，归位后旧顶层不复存在）。目标目录先清场（rm force：无标记
- * 的半截残留才会走到下载路径——保 INSTALLATION_COMPLETE「重下载自愈」
- * 语义，rename 在 Windows 下目标已存在即失败）；清场/改名任一失败抛错
- * 走 resolveChromiumBinary 既有 catch 降级 Edge——不引入新错误面。
+ * 移动非复制，归位后旧顶层不复存在）。目标目录先清场（rm force：无可
+ * 执行的半截残留才会走到下载路径——自愈收编盖不到的「重下载自愈」面，
+ * rename 在 Windows 下目标已存在即失败）；清场/改名任一失败抛错走
+ * resolveChromiumBinary 既有 catch 降级 Edge——不引入新错误面。
  */
 async function relocateCftTopLevel(
   installDir: string,
@@ -174,10 +228,47 @@ async function collectExecutableCandidates(dir: string): Promise<string[]> {
 
 /** 缺省解压：adm-zip 全量解压到 installDir（CFT zip 顶层自带
  * chrome-<cftPlatform>/ 目录，归位由 relocateCftTopLevel 落
- * chromium-<rev>/），overwrite=true 让重下载覆盖半截残留里的同名旧文件——
- * 残留识别本身靠 INSTALLATION_COMPLETE 标记（无标记即走重下载），
- * overwrite 不承担该职责；目录先递归建齐 */
+ * chromium-<rev>/），overwrite=true 让重下载覆盖无可执行半截残留里的
+ * 同名旧文件——残留识别靠可执行文件在否（无标记但可执行在会被自愈
+ * 收编，不走重下载），overwrite 不承担该职责；目录先递归建齐 */
 async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
   await mkdir(dir, { recursive: true });
   await new AdmZip(Buffer.from(zip)).extractAllToAsync(dir, true);
+}
+
+/**
+ * 归位后恢复可执行权限位（2026-12-07 真实事故面：macOS zip 解压不恢复
+ * unix 权限位，CFT zip 归位后主二进制与 helpers 均无 x 位）。递归 walk
+ * installSubdir，对常规文件中满足任一者 chmod 0o755：
+ * - 路径含 MacOS/ 目录段（mac .app 布局：主二进制 +
+ *   Contents/Frameworks 下各 Helpers 的 MacOS 二进制——helpers 缺 x 位
+ *   会让 chromium 半死，事故中 run 27 的「browser closed」即此类）
+ * - 文件名命中 EXECUTABLE_NAMES（linux 布局 chrome 等顶层二进制）
+ * win32 整体跳过（权限位无语义）。chmod 抛错上抛走调用方 catch 降级
+ * CHANNEL_FALLBACK——不写标记，防把坏目录变 cached。
+ */
+async function ensureExecutableBits(
+  installSubdir: string,
+  platform: NodeJS.Platform,
+): Promise<void> {
+  if (platform === "win32") return;
+  const queue = [installSubdir];
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (current === undefined) break;
+    const entries = await readdir(current, { withFileTypes: true }).catch(
+      () => [],
+    );
+    for (const entry of entries) {
+      const full = path.join(current, entry.name);
+      if (entry.isDirectory()) queue.push(full);
+      else if (
+        entry.isFile() &&
+        (EXECUTABLE_NAMES.includes(entry.name) ||
+          full.split(path.sep).includes("MacOS"))
+      ) {
+        await chmod(full, 0o755);
+      }
+    }
+  }
 }

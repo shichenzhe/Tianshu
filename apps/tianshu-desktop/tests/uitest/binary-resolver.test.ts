@@ -83,6 +83,23 @@ afterEach(() => {
   rmSync(installDir, { recursive: true, force: true });
 });
 
+/** process.arch 临时改写（descriptor configurable 保真还原）——下载归位
+ * 与 URL 映射用例必须显式钉 arch：cftPlatformName 读真实 process.arch，
+ * linux 场景假解压的 chrome-linux64 只在 arch=x64 下命中（ARM 机器上裸跑
+ * 会取 linux-arm64 而归位落空降级 channel——2026-12-07 CI 红定案） */
+const archDescriptor = Object.getOwnPropertyDescriptor(process, "arch");
+
+function withArch<T>(arch: string, run: () => Promise<T>): Promise<T> {
+  Object.defineProperty(process, "arch", {
+    value: arch,
+    configurable: true,
+    enumerable: true,
+  });
+  return run().finally(() => {
+    Object.defineProperty(process, "arch", archDescriptor!);
+  });
+}
+
 describe("resolveChromiumBinary cached", () => {
   it("已装（win 布局 chrome.exe）→ 命中且不发起下载", async () => {
     plantInstallationMarker();
@@ -146,12 +163,14 @@ describe("resolveChromiumBinary cached", () => {
       plantCftExecutable("linux64", "chrome");
     });
 
-    const result = await resolveWith({
-      platform: "linux",
-      fetchImpl,
-      existsImpl,
-      unzipImpl,
-    });
+    const result = await withArch("x64", () =>
+      resolveWith({
+        platform: "linux",
+        fetchImpl,
+        existsImpl,
+        unzipImpl,
+      }),
+    );
 
     // 文件未变，但首轮 exists 否决后走了下载通道
     expect(result.source).toBe("downloaded");
@@ -170,11 +189,13 @@ describe("resolveChromiumBinary miss → download", () => {
       plantCftExecutable("linux64", "chrome");
     });
 
-    const result = await resolveWith({
-      platform: "linux",
-      fetchImpl,
-      unzipImpl,
-    });
+    const result = await withArch("x64", () =>
+      resolveWith({
+        platform: "linux",
+        fetchImpl,
+        unzipImpl,
+      }),
+    );
 
     // 归位后 zip 顶层 chrome-<cft>/ 整体变为 chromium-<rev>/，可执行随之落
     // chromium-<rev>/chrome-linux64 → chromium-<rev>/chrome（归位断言）
@@ -321,19 +342,6 @@ describe("resolveChromiumBinary 任一步失败 → channel 降级", () => {
 });
 
 describe("CFT 下载 URL / 平台映射", () => {
-  const archDescriptor = Object.getOwnPropertyDescriptor(process, "arch");
-
-  function withArch<T>(arch: string, run: () => Promise<T>): Promise<T> {
-    Object.defineProperty(process, "arch", {
-      value: arch,
-      configurable: true,
-      enumerable: true,
-    });
-    return run().finally(() => {
-      Object.defineProperty(process, "arch", archDescriptor!);
-    });
-  }
-
   it.each([
     {
       platform: "win32" as NodeJS.Platform,

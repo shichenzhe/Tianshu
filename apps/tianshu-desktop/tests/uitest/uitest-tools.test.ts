@@ -19,10 +19,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isToolError, toolResultText } from "@tianshu/core";
+import { isToolError, toolResultText, type UitestDriver } from "@tianshu/core";
 import { PNG } from "pngjs";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
-import { makeUitestTools } from "../../electron/domains/ai/uitest/uitest-tools";
+import {
+  makeUitestTools,
+  persistUitestOutcomes,
+} from "../../electron/domains/ai/uitest/uitest-tools";
 import { CREDENTIAL_FIELD } from "../../electron/domains/ai/uitest/uitest-storage-state";
 import type {
   ToolContext,
@@ -1592,5 +1595,81 @@ describe("save_case 验证重放消费 configJson（工程版批 1 Task 11）", 
       77,
       expect.objectContaining({ status: "failed", passedSteps: 0 }),
     );
+  });
+});
+
+// EN3 平铺落表（Task 6 终审 Minor 3）：loop/branch 子步 outcome 与父步同
+// index——persistUitestOutcomes 按「同 index 第几次出现」给 saveStepScreenshot
+// 传 occurrence（k=0 省略后缀），是 loop 多轮截图防同名覆盖的唯一机制。
+// repo 侧文件名后缀另由 uitest-repo.test.ts 锚定；此处锚计数接线。
+describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => {
+  it("同 index 两次 screenshot 产物 → 依次 k=0/k=1，异 index 重置 k=0", async () => {
+    const repo = makeRepoMock();
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async () => {},
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    // 模拟 loop 两轮 screenshot 子步（index 均 0）+ 后续主步（index 1）
+    await persistUitestOutcomes(
+      repo,
+      77,
+      [
+        {
+          index: 0,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("round-1"),
+        },
+        {
+          index: 0,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("round-2"),
+        },
+        {
+          index: 1,
+          kind: "screenshot",
+          status: "passed",
+          durationMs: 1,
+          screenshot: Buffer.from("next"),
+        },
+      ],
+      driver,
+      "/tmp/shots",
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenCalledTimes(3);
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      1,
+      77,
+      0,
+      Buffer.from("round-1"),
+      "/tmp/shots",
+      0,
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      2,
+      77,
+      0,
+      Buffer.from("round-2"),
+      "/tmp/shots",
+      1,
+    );
+    expect(repo.saveStepScreenshot).toHaveBeenNthCalledWith(
+      3,
+      77,
+      1,
+      Buffer.from("next"),
+      "/tmp/shots",
+      0,
+    );
+    // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
+    expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
   });
 });

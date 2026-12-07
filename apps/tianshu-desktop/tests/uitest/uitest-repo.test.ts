@@ -584,6 +584,25 @@ describe("截图落盘（rootDir 注入）", () => {
     expect(readFileSync(abs)).toEqual(data);
   });
 
+  it("saveStepScreenshot occurrence：同 index 第二次出现加 -<k> 后缀，k=0 文件名与现状逐字节一致（EN3 平铺防同名覆盖，终审 Minor 3）", async () => {
+    const root = makeTmpRoot();
+    const first = Buffer.from("round-1");
+    const second = Buffer.from("round-2");
+    // k=0：缺省不传（既有调用方零改动面）——后缀省略，文件名与旧格式一致
+    const rel0 = await UitestRepo.saveStepScreenshot(12, 3, first, root);
+    // k=1：同 index 第二次出现（loop 两轮截图/失败步+子步同 index 形态）
+    const rel1 = await UitestRepo.saveStepScreenshot(12, 3, second, root, 1);
+    expect(rel0).toBe("uitest/runs/12/step-3.png");
+    expect(rel1).toBe("uitest/runs/12/step-3-1.png");
+    // 两文件并存互不覆盖，内容各自完整（同名覆盖即证据丢失）
+    expect(
+      readFileSync(path.join(root, "uitest", "runs", "12", "step-3.png")),
+    ).toEqual(first);
+    expect(
+      readFileSync(path.join(root, "uitest", "runs", "12", "step-3-1.png")),
+    ).toEqual(second);
+  });
+
   it("saveSessionScreenshot：写 <root>/uitest/session/<id>/shot-<ts>.png（ts 毫秒时间戳）", async () => {
     const root = makeTmpRoot();
     const data = Buffer.from("shot");

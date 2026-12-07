@@ -41,12 +41,18 @@ const CDN_BASE = "https://cdn.playwright.dev/builds/cft";
  * 目录无标记——可执行仍在则自愈收编（补标记），可执行缺失才重下载 */
 const INSTALLATION_COMPLETE = "INSTALLATION_COMPLETE";
 
-/** 可执行文件名优先序（win → linux → mac 三布局全覆盖） */
+/** 可执行文件名优先序（win → linux → mac 三布局全覆盖）。mac CFT 真名
+ * 「Google Chrome for Testing」垫底（2026-12-07 事故批 2：mac 上 CFT 下
+ * 载归位后主二进制即此名，旧 builds 布局才是 Chromium——漏列致
+ * findExecutable 永不命中、cached 永 miss、每次重放 120s 下载超时后才降
+ * 级 Edge）；collectExecutableCandidates 按文件名等值匹配，.app 目录名
+ * 与 Helper 后缀名均不会误命中 */
 const EXECUTABLE_NAMES: readonly string[] = [
   "chrome.exe",
   "chrome",
   "Chromium",
   "chromium",
+  "Google Chrome for Testing",
 ];
 
 /** 下载/解压/复找任一环失败的统一降级结果（系统 Edge channel） */
@@ -243,7 +249,8 @@ async function unzipWithAdmZip(zip: ArrayBuffer, dir: string): Promise<void> {
  * - 路径含 MacOS/ 目录段（mac .app 布局：主二进制 +
  *   Contents/Frameworks 下各 Helpers 的 MacOS 二进制——helpers 缺 x 位
  *   会让 chromium 半死，事故中 run 27 的「browser closed」即此类）
- * - 文件名命中 EXECUTABLE_NAMES（linux 布局 chrome 等顶层二进制）
+ * - 文件名命中 EXECUTABLE_NAMES（linux 布局 chrome-linux64/chrome 等
+ *   顶层二进制；mac CFT 主二进制双保险——名集与 MacOS 段两规则皆中）
  * win32 整体跳过（权限位无语义）。chmod 抛错上抛走调用方 catch 降级
  * CHANNEL_FALLBACK——不写标记，防把坏目录变 cached。
  */

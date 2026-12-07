@@ -519,6 +519,35 @@ describe("安装完成标记（防半截解压残留污染缓存）", () => {
     expect(modeOf(helper)).toBe(0o755);
   });
 
+  it("无标记+mac CFT 真名主二进制 → 自愈收编命中（真名路径造例）", async () => {
+    // 2026-12-07 事故批 2：mac 上 Playwright CFT 下载归位后主二进制名为
+    // 「Google Chrome for Testing」（旧 builds 布局才是 Chromium）——
+    // EXECUTABLE_NAMES 漏该名致 findExecutable 永不命中、cached 永 miss、
+    // 每次重放都进下载路径 120s 超时后才降级 Edge。用真名文件路径造例，
+    // 杜绝同类假名漏测再犯
+    const exe = plantExecutable(
+      "Google Chrome for Testing.app",
+      "Contents",
+      "MacOS",
+      "Google Chrome for Testing",
+    );
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("自愈收编不应下载");
+    });
+
+    const result = await resolveWith({ platform: "darwin", fetchImpl });
+
+    expect(result).toEqual({
+      executablePath: exe,
+      channel: null,
+      source: "cached",
+    });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(existsSync(markerPath())).toBe(true);
+    // 主二进制走 MacOS 目录段规则补 0o755（真名亦入名集，双保险）
+    expect(modeOf(exe)).toBe(0o755);
+  });
+
   it("归位 rename 失败（zip 顶层缺 chrome-<cft>/）→ 降级且无标记", async () => {
     // unzipImpl 产不出 CFT 顶层目录 → rename ENOENT → 既有 catch 收口 channel
     const result = await resolveWith({

@@ -2053,3 +2053,356 @@ describe("locale 装配（locale 功能批：uitest.locale option 行现读现�
     });
   });
 });
+
+/** 工程版批 1 Task 11（EN2/EN5/EN6 宿主接线）：replayCase varsOverride
+ *  入参、configJson datasets 展开（每行一 run，聚合不合并）、retryCount
+ *  宿主层重试（仅 failed 重试 / error 不重试 / 上限 2）、stopOnFailure 透传、
+ *  viewport/timezone 注入。驱动面全 mock（真实 runTestSteps 经 fake page：
+ *  vars 走 ${} 插值断言 goto 实参；failed 用 goto reject 或缺变量插值失败；
+ *  error 用 expect:screenshot 步 + fake page 无截图设施——视觉步截图失败
+ *  判步 error）。 */
+describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry/EN6 viewport）", () => {
+  // clearAllMocks 只清 calls 不清实现——本 describe 涉及 option 行覆写，
+  // 每用例先还原缺省空行（auto → appLocale），防跨用例残留
+  beforeEach(() => {
+    prismaStub.option.findMany.mockResolvedValue([]);
+  });
+
+  /** 参数化多 run 桩：按 runs 顺序逐 run 配置（id + goto 是否拒绝）——
+   *  datasets/retry 展开的多 run 断言面（createRun/openEphemeral 逐次
+   *  mockResolvedValueOnce）。mockReset 先清 Once 队列：校验拒绝类用例
+   *  排队后不消费，残留 Onces 会窜位吞掉后续用例的首个 run（clearAllMocks
+   *  只清 calls 不清实现/队列——stubHappyPath 注释同款坑）；清后再挂
+   *  健康缺省（多消费的 run 回落新 fake page 不悬挂） */
+  function stubRuns(
+    caseRow: Record<string, unknown>,
+    runs: Array<{ id: number; gotoRejects?: boolean }>,
+  ) {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow(caseRow));
+    prismaStub.testRun.create.mockReset().mockResolvedValue({ id: 99 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    hostMock.openEphemeral.mockReset().mockImplementation(async () => ({
+      page: makeFakePage(),
+      close: vi.fn(async () => {}),
+    }));
+    const pages = runs.map((r) => {
+      const page = makeFakePage();
+      if (r.gotoRejects) {
+        page.goto.mockRejectedValue(new Error("net error"));
+      }
+      return page;
+    });
+    runs.forEach((r, i) => {
+      prismaStub.testRun.create.mockResolvedValueOnce({ id: r.id });
+      hostMock.openEphemeral.mockImplementationOnce(async () => ({
+        page: pages[i],
+        close: vi.fn(async () => {}),
+      }));
+    });
+    return { pages };
+  }
+
+  it("vars 三层合并后层胜：静态 vars < dataset 行 < varsOverride（goto 收插值实参）", async () => {
+    const { pages } = stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${a}-${b}-${c}"}]',
+        configJson: JSON.stringify({
+          vars: { a: "static", b: "static", c: "static" },
+          datasets: [{ b: "row" }],
+        }),
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5, {
+      varsOverride: { c: "override" },
+    });
+
+    expect(summary.status).toBe("passed");
+    expect(pages[0].goto.mock.calls[0][0]).toBe(
+      "http://example.com/static-row-override",
+    );
+  });
+
+  it("varsOverride 单独生效（无 configJson）：直调与通道面同语义", async () => {
+    const { pages } = stubRuns(
+      { stepsJson: '[{"kind":"goto","url":"/${env}"}]' },
+      [{ id: 9 }],
+    );
+
+    await replayCase(UID, 5, { varsOverride: { env: "staging" } });
+
+    expect(pages[0].goto.mock.calls[0][0]).toBe("http://example.com/staging");
+  });
+
+  it("datasets 展开：每行一 run（三次 createRun/openEphemeral/close），全过摘要取首个", async () => {
+    const { pages } = stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${u}"}]',
+        configJson: JSON.stringify({
+          datasets: [{ u: "alice" }, { u: "bob" }, { u: "carol" }],
+        }),
+      },
+      [{ id: 9 }, { id: 10 }, { id: 11 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary).toEqual({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(3);
+    expect(hostMock.openEphemeral).toHaveBeenCalledTimes(3);
+    // 每行各自收口 context（close 各一次——pages[i] 的 close 在 openEphemeral
+    // 闭包里，间接以 createRun 次数与 goto 实参证逐 run 独立执行）
+    expect(pages[0].goto.mock.calls[0][0]).toBe("http://example.com/alice");
+    expect(pages[1].goto.mock.calls[0][0]).toBe("http://example.com/bob");
+    expect(pages[2].goto.mock.calls[0][0]).toBe("http://example.com/carol");
+  });
+
+  it("datasets 含失败行：摘要取首个失败 run（后续行照跑不中断）", async () => {
+    stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${u}"}]',
+        configJson: JSON.stringify({
+          datasets: [{ u: "alice" }, { v: "缺-u-插值失败" }, { u: "carol" }],
+        }),
+      },
+      [{ id: 9 }, { id: 10 }, { id: 11 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    // 行 2 缺变量 u → 插值失败判 failed；行 3 仍执行（createRun ×3）
+    expect(summary.id).toBe(10);
+    expect(summary.status).toBe("failed");
+    expect(summary.failedSteps).toBe(1);
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(3);
+  });
+
+  it("retryCount：failed 重试成功覆盖首跑（摘要=重试成功的 run）", async () => {
+    stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/"}]',
+        configJson: JSON.stringify({ retryCount: 2 }),
+      },
+      [{ id: 9, gotoRejects: true }, { id: 10 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary).toEqual({
+      id: 10,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(2);
+  });
+
+  it("retryCount 耗尽：全 failed 摘要取首跑 run，三次尝试各自收口", async () => {
+    stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/"}]',
+        configJson: JSON.stringify({ retryCount: 2 }),
+      },
+      [
+        { id: 9, gotoRejects: true },
+        { id: 10, gotoRejects: true },
+        { id: 11, gotoRejects: true },
+      ],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.id).toBe(9);
+    expect(summary.status).toBe("failed");
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(3);
+    // 每个 attempt 的 run 行都 finishRun 收口（无悬挂 running）
+    expect(prismaStub.testRun.update).toHaveBeenCalledTimes(3);
+  });
+
+  it("error 状态不重试（视觉设施故障=error：单次尝试即收口）", async () => {
+    stubRuns(
+      {
+        stepsJson:
+          '[{"kind":"goto","url":"/"},{"kind":"expect","matcher":"screenshot","args":{}}]',
+        configJson: JSON.stringify({ retryCount: 2 }),
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    // fake page 无 screenshot 方法 → 视觉步截图失败判步 error → run error
+    expect(summary.status).toBe("error");
+    expect(summary.error).toContain("视觉步截图失败");
+    expect(prismaStub.testRun.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("重试轮次留痕：failed 首跑后重试遇 error → 摘要 error 前缀 [retry 第2次]", async () => {
+    stubRuns(
+      {
+        stepsJson:
+          '[{"kind":"goto","url":"/"},{"kind":"expect","matcher":"screenshot","args":{}}]',
+        configJson: JSON.stringify({ retryCount: 2 }),
+      },
+      [{ id: 9, gotoRejects: true }, { id: 10 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.id).toBe(10);
+    expect(summary.status).toBe("error");
+    expect(summary.error).toMatch(/^\[retry 第2次\]/);
+  });
+
+  it("stopOnFailure:false 透传：插值失败步后续照跑收集（passedSteps 1）", async () => {
+    stubRuns(
+      {
+        stepsJson:
+          '[{"kind":"goto","url":"/${missing}"},{"kind":"goto","url":"/ok"}]',
+        configJson: JSON.stringify({ stopOnFailure: false }),
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("failed");
+    expect(summary.passedSteps).toBe(1);
+    expect(summary.failedSteps).toBe(1);
+  });
+
+  it("stopOnFailure 缺省 true：失败即停（后续步 skipped，passedSteps 0）", async () => {
+    stubRuns(
+      {
+        stepsJson:
+          '[{"kind":"goto","url":"/${missing}"},{"kind":"goto","url":"/ok"}]',
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("failed");
+    expect(summary.passedSteps).toBe(0);
+    expect(summary.failedSteps).toBe(1);
+  });
+
+  it("configJson viewport/timezone → openEphemeral 注入；locale 优先 configJson（option 行仅兜底）", async () => {
+    stubRuns(
+      {
+        configJson: JSON.stringify({
+          viewport: { width: 390, height: 844 },
+          timezone: "Asia/Tokyo",
+          locale: "ja-JP",
+        }),
+      },
+      [{ id: 9 }],
+    );
+    prismaStub.option.findMany.mockResolvedValue([
+      { name: "uitest.locale", value: "zh-CN" },
+    ]);
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({
+      locale: "ja-JP",
+      viewport: { width: 390, height: 844 },
+      timezone: "Asia/Tokyo",
+    });
+  });
+
+  it("无 configJson → openEphemeral 不带 viewport/timezone 键（既有行为保持）", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await replayCase(UID, 5);
+
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
+  });
+
+  it("configJson 非法 → 受控报错且不建 run（与步骤快照解析失败同口径）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ configJson: "{not-json" }),
+    );
+
+    await expect(replayCase(UID, 5)).rejects.toThrow("用例配置解析失败");
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("configJson 结构非法（retryCount 越界）→ 同款受控报错", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ configJson: JSON.stringify({ retryCount: 5 }) }),
+    );
+
+    await expect(replayCase(UID, 5)).rejects.toThrow("用例配置解析失败");
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("runCase 通道 varsOverride：合法字符串键值对象转发（goto 收插值实参）", async () => {
+    const { pages } = stubRuns(
+      { stepsJson: '[{"kind":"goto","url":"/${env}"}]' },
+      [{ id: 9 }],
+    );
+
+    await handler("uitest:runCase")(undefined, UID, 5, false, {
+      env: "staging",
+    });
+
+    expect(pages[0].goto.mock.calls[0][0]).toBe("http://example.com/staging");
+  });
+
+  it("runCase 通道 varsOverride 非法：非对象/数组/非字符串值一律拒收且不建 run", async () => {
+    stubRuns({}, [{ id: 9 }]);
+
+    await expect(
+      handler("uitest:runCase")(undefined, UID, 5, false, "bad"),
+    ).rejects.toThrow("varsOverride 必须为字符串键值对象");
+    await expect(
+      handler("uitest:runCase")(undefined, UID, 5, false, [{ env: "x" }]),
+    ).rejects.toThrow("varsOverride 必须为字符串键值对象");
+    await expect(
+      handler("uitest:runCase")(undefined, UID, 5, false, { env: 1 }),
+    ).rejects.toThrow("varsOverride.env 必须为字符串");
+
+    expect(prismaStub.testRun.create).not.toHaveBeenCalled();
+  });
+
+  it("observe 多 run：screencast 只挂首个 run（后续 run 照发帧不开 CDP 流）", async () => {
+    const sends = captureBroadcast();
+    const { pages } = stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${u}"}]',
+        configJson: JSON.stringify({ datasets: [{ u: "a" }, { u: "b" }] }),
+      },
+      [{ id: 9 }, { id: 10 }],
+    );
+
+    await replayCase(UID, 5, { observe: true });
+
+    expect(pages[0].newCDPSession).toHaveBeenCalledTimes(1);
+    expect(pages[1].newCDPSession).not.toHaveBeenCalled();
+    expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 9, caseId: 5, status: "passed" },
+      },
+      { channel: "uitest:runStarted", payload: { runId: 10, caseId: 5 } },
+      {
+        channel: "uitest:runFinished",
+        payload: { runId: 10, caseId: 5, status: "passed" },
+      },
+    ]);
+  });
+});

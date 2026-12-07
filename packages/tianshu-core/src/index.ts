@@ -134,6 +134,10 @@ export * from "./uitest/runner";
 // uitest 批 Task 3：ariaSnapshot 文本解析 + 语义定位链折算（spec R4，
 // 产物零 ref/idx）——T8 save_case 轨迹折算消费
 export * from "./uitest/aria";
+// uitest 工程版批 1（2026-12-07，EN2）：变量插值纯函数（interpolateStep/
+// interpolateString + mergeVars 多层变量池合并——后层胜）——桌面 replayCase
+// 宿主接线的 vars 静态层/dataset 行/varsOverride 三层合并消费面
+export * from "./uitest/interpolate";
 // uitest 批 Task 4：Playwright driver 适配（makePlaywrightDriver/
 // resolveLocator + Page/Locator 最小结构面）——T8 工具组/T9 重放接线消费
 export * from "./uitest/playwright-driver";

@@ -1491,3 +1491,92 @@ describe("R42 工具面钉（会话内无基线语义）", () => {
     expect(desc).toContain("credentialName");
   });
 });
+
+/** 工程版批 1 Task 11：save_case 验证重放消费 configJson（更新模式保留的
+ *  用例级配置）——vars/stopOnFailure 与 replayCase executeOnce 同模式
+ *  （datasets/retry 不展开：验证重放是保存后行为预演的单 run 面）。 */
+describe("save_case 验证重放消费 configJson（工程版批 1 Task 11）", () => {
+  it("configJson vars → 验证 run goto 收插值实参", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({ vars: { env: "staging" } }),
+    });
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "环境用例",
+      caseId: 12,
+      steps: [{ kind: "goto", url: "https://example.com/${env}" }],
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(harness.ephemeralPage.goto.mock.calls[0][0]).toBe(
+      "https://example.com/staging",
+    );
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed", passedSteps: 1 }),
+    );
+  });
+
+  it("configJson stopOnFailure:false → 验证 run 续跑收集（后续步照执行）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({ stopOnFailure: false }),
+    });
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "续跑用例",
+      caseId: 12,
+      steps: [
+        { kind: "goto", url: "https://example.com/${missing}" },
+        { kind: "goto", url: "https://example.com/ok" },
+      ],
+    });
+
+    // 第一步插值失败（缺变量）+ stopOnFailure:false → 第二步照跑通过
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "failed", passedSteps: 1 }),
+    );
+  });
+
+  it("无 configJson → 验证 run 行为不变（失败即停，passedSteps 0）", async () => {
+    const repo = makeRepoMock();
+    const harness = makeHarness({ repo });
+
+    await harness.byName("uitest_open").execute(CTX, {
+      url: "https://example.com/",
+    });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "缺省用例",
+      caseId: 12,
+      steps: [
+        { kind: "goto", url: "https://example.com/${missing}" },
+        { kind: "goto", url: "https://example.com/ok" },
+      ],
+    });
+
+    expect(repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "failed", passedSteps: 0 }),
+    );
+  });
+});

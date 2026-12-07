@@ -46,9 +46,12 @@ import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
   makePlaywrightDriver,
+  mergeVars,
+  parseCaseConfig,
   parseSteps,
   runTestSteps,
   type PlaywrightPageLike,
+  type UitestCaseConfig,
   type UitestStep,
   type VisualContext,
 } from "@tianshu/core";
@@ -527,6 +530,17 @@ async function teamCredentialName(
   );
 }
 
+/** 单 run 重放摘要（replayCase 返回面；工程版批 1 EN5 的 datasets/retry
+ *  外围循环在多 run 间选优——见 replayCase 组装注释） */
+interface ReplayRunSummary {
+  id: number;
+  status: "passed" | "failed" | "error";
+  passedSteps: number;
+  failedSteps: number;
+  totalSteps: number;
+  error: string | null;
+}
+
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
  *  replay) → 独立临时 context 跑 runTestSteps → 逐步落库（失败步截图）→
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
@@ -547,19 +561,32 @@ async function teamCredentialName(
  *  finally 回收；解封失败/凭据缺失抛受控错误 → 本函数 catch 收口
  *  run=error（四期对齐 server 评审 I1，撤销三期匿名降级——基建故障
  *  不伪装登录墙 failed 污染台账/误触发 heal）。automation schedule
- *  触发同函数零分支自动继承。 */
+ *  触发同函数零分支自动继承。
+ *  工程版批 1（Task 11，EN2/EN5/EN6 宿主接线）：configJson（EN1）驱动
+ *  三层参数化——
+ *  - vars（EN2）：runTestSteps 收 mergeVars(cfg.vars, datasetRow,
+ *    opts.varsOverride)（后层胜；varsOverride 为 IPC/调度触发面入参）；
+ *  - datasets（EN5）：非空数组每行展开一条独立 run（聚合不合并——各 run
+ *    独立 createRun/finishRun，摘要取首个失败 run，无失败取首个）；
+ *  - retryCount（EN5）：单 run 执行函数外围重试循环——仅 failed 重试、
+ *    error 不重试（基建故障重试无益）、上限 2（schema 面 zod 钳制），
+ *    重试轮次经返回摘要 error 前缀「[retry 第N次]」留痕；每 attempt 全新
+ *    run 行与 RUN_BUDGET_MS 预算；
+ *  - viewport/timezone/locale（EN6）：openEphemeral 注入（locale 优先
+ *    configJson，缺省回落 option 行现读值）；
+ *  - stopOnFailure（EN1）：!== undefined 才落键透传（core 缺省 true）。
+ *  无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
+ *  重试、无注入键）。observe 面只对首个 run startScreencast——后续 run
+ *  照发 runStarted/runFinished 帧不开 CDP 流（帧流绑 run 生命周期）。 */
 export async function replayCase(
   userId: number,
   caseId: number,
-  opts: { triggerType?: "replay" | "schedule"; observe?: boolean } = {},
-): Promise<{
-  id: number;
-  status: "passed" | "failed" | "error";
-  passedSteps: number;
-  failedSteps: number;
-  totalSteps: number;
-  error: string | null;
-}> {
+  opts: {
+    triggerType?: "replay" | "schedule";
+    observe?: boolean;
+    varsOverride?: Record<string, string>;
+  } = {},
+): Promise<ReplayRunSummary> {
   const row = await UitestRepo.getCase(caseId, userId);
   if (!row) throw new Error("用例不存在或无权访问");
   let steps: UitestStep[];
@@ -568,132 +595,200 @@ export async function replayCase(
   } catch (cause) {
     throw new Error(`步骤快照解析失败: ${describeCause(cause)}`, { cause });
   }
-  const run = await UitestRepo.createRun({
-    caseId,
-    triggerType: opts.triggerType ?? "replay",
-    stepsSnapshotJson: row.stepsJson,
-  });
-  const runId = run.id;
-  const observe = opts.observe === true;
-  if (observe) {
-    sendScreencastFrame("uitest:runStarted", { runId, caseId });
-  }
-  // 登录态解析提升到 try 外层：storage 在内层 finally（成功窗口）与
-  // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
-  // 两处重叠无害
-  let storage: ResolvedStorageState | null = null;
+  // EN1 configJson 解析（步骤快照同口径）：非法即受控报错——先于 createRun
+  // （不落残缺 run 行）；null/空串 → null = 全缺省
+  let cfg: UitestCaseConfig | null;
   try {
-    storage = await resolveStorageState(userId, row, {
-      dataRoot: appDataHome(),
-      repo: UitestRepo,
+    cfg = parseCaseConfig(row.configJson);
+  } catch (cause) {
+    throw new Error(`用例配置解析失败: ${describeCause(cause)}`, { cause });
+  }
+  const observe = opts.observe === true;
+  // screencast 只挂首个 run：首 run 的 executeOnce 消费置 false，后续 run
+  // 只发 runStarted/runFinished 帧不开 CDP 流
+  let screencastPending = observe;
+  /** 单 run 执行单元（createRun → 登录态/浏览器 → runTestSteps → 落库 →
+   *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
+   *  一次（全新 run 行 + 全新 RUN_BUDGET_MS 预算）；基建面异常（登录态
+   *  解析/openEphemeral/落库中断）best-effort 把当次 run 收口 error 后
+   *  原样上抛——由 replayCase 整体传播（与既有单 run 语义一致） */
+  const executeOnce = async (
+    datasetRow?: Record<string, string>,
+  ): Promise<ReplayRunSummary> => {
+    const run = await UitestRepo.createRun({
+      caseId,
+      triggerType: opts.triggerType ?? "replay",
+      stepsSnapshotJson: row.stepsJson,
     });
-    const ephemeral = await uitestHost().openEphemeral({
-      ...(storage ? { storageStatePath: storage.path } : {}),
-      locale: await currentUitestLocale(),
-    });
-    // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
-    let screencast: ScreencastHandle | null = null;
+    const runId = run.id;
     if (observe) {
-      // newCdp 闭包记录已开会话：start 中途失败兜底 detach（T7 deferred，
-      // 照 T8 launchScreencast 口径）
-      let opened: CdpSessionLike | null = null;
-      try {
-        screencast = await startScreencast({
-          newCdp: async () => {
-            opened = await newCdp(ephemeral.page);
-            return opened;
-          },
-          runId,
-          send: sendScreencastFrame,
-        });
-      } catch (cause) {
-        // 启动失败不拖垮重放（观察是辅助面）
-        const leaked = opened as CdpSessionLike | null;
-        await leaked?.detach().catch(() => {});
-        Log.warn(
-          `uitest 重放观察流启动失败（runId ${runId}，重放不受影响）: ${describeCause(cause)}`,
-        );
-      }
+      sendScreencastFrame("uitest:runStarted", { runId, caseId });
     }
+    // 登录态解析提升到 try 外层：storage 在内层 finally（成功窗口）与
+    // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
+    // 两处重叠无害
+    let storage: ResolvedStorageState | null = null;
     try {
-      const driver = makePlaywrightDriver(ephemeral.page);
-      // 视觉 ctx（三期 Task 6）：baselines/diff 真实文件 IO——无基线捕获
-      // /超阈 diff 落盘语义在 core runner，此处只供宿主 IO 面；save_case
-      // 同步验证走 T4 捕获模式 ctx（uitest-tools），重放走比对模式本 ctx
-      const visual = makeReplayVisual(caseId, runId);
-      const results = await runTestSteps(driver, steps, {
-        ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
-        assertUrl,
-        visual,
+      storage = await resolveStorageState(userId, row, {
+        dataRoot: appDataHome(),
+        repo: UitestRepo,
       });
-      await persistUitestOutcomes(
-        UitestRepo,
-        runId,
-        results.outcomes,
-        driver,
-        appDataHome(),
-        { diffImageRelPathByStep: visual.diffByStep },
-      );
-      const passedSteps = results.outcomes.filter(
-        (o) => o.status === "passed",
-      ).length;
-      const failedSteps = results.outcomes.filter(
-        (o) => o.status === "failed",
-      ).length;
+      const ephemeral = await uitestHost().openEphemeral({
+        ...(storage ? { storageStatePath: storage.path } : {}),
+        // EN6 locale 优先级：configJson.locale ?? option 行现读值（空串/
+        // 缺席回落——Playwright 拒空 locale）
+        locale: cfg?.locale ? cfg.locale : await currentUitestLocale(),
+        ...(cfg?.viewport !== undefined ? { viewport: cfg.viewport } : {}),
+        ...(cfg?.timezone ? { timezone: cfg.timezone } : {}),
+      });
+      // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
+      let screencast: ScreencastHandle | null = null;
+      if (screencastPending) {
+        screencastPending = false;
+        // newCdp 闭包记录已开会话：start 中途失败兜底 detach（T7 deferred，
+        // 照 T8 launchScreencast 口径）
+        let opened: CdpSessionLike | null = null;
+        try {
+          screencast = await startScreencast({
+            newCdp: async () => {
+              opened = await newCdp(ephemeral.page);
+              return opened;
+            },
+            runId,
+            send: sendScreencastFrame,
+          });
+        } catch (cause) {
+          // 启动失败不拖垮重放（观察是辅助面）
+          const leaked = opened as CdpSessionLike | null;
+          await leaked?.detach().catch(() => {});
+          Log.warn(
+            `uitest 重放观察流启动失败（runId ${runId}，重放不受影响）: ${describeCause(cause)}`,
+          );
+        }
+      }
+      try {
+        const driver = makePlaywrightDriver(ephemeral.page);
+        // 视觉 ctx（三期 Task 6）：baselines/diff 真实文件 IO——无基线捕获
+        // /超阈 diff 落盘语义在 core runner，此处只供宿主 IO 面；save_case
+        // 同步验证走 T4 捕获模式 ctx（uitest-tools），重放走比对模式本 ctx
+        const visual = makeReplayVisual(caseId, runId);
+        const results = await runTestSteps(driver, steps, {
+          ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
+          assertUrl,
+          visual,
+          // EN2 三层变量池：静态 vars < dataset 行 < 触发面 varsOverride
+          //（mergeVars 后层胜；全 undefined 时为空池 = 既有行为）
+          vars: mergeVars(cfg?.vars, datasetRow, opts.varsOverride),
+          ...(cfg?.stopOnFailure !== undefined
+            ? { stopOnFailure: cfg.stopOnFailure }
+            : {}),
+        });
+        await persistUitestOutcomes(
+          UitestRepo,
+          runId,
+          results.outcomes,
+          driver,
+          appDataHome(),
+          { diffImageRelPathByStep: visual.diffByStep },
+        );
+        const passedSteps = results.outcomes.filter(
+          (o) => o.status === "passed",
+        ).length;
+        const failedSteps = results.outcomes.filter(
+          (o) => o.status === "failed",
+        ).length;
+        await UitestRepo.finishRun(runId, {
+          status: results.status,
+          passedSteps,
+          failedSteps,
+          totalSteps: steps.length,
+          durationMs: results.outcomes.reduce(
+            (sum, o) => sum + o.durationMs,
+            0,
+          ),
+          ...(results.error !== undefined ? { error: results.error } : {}),
+        });
+        // 完成事件（三期 Task 1）：finishRun 落库后、返回前广播——status 与
+        // 落库/返回值同源；与 observe 解耦（observe=false 也推）
+        sendScreencastFrame("uitest:runFinished", {
+          runId,
+          caseId,
+          status: results.status,
+        });
+        return {
+          id: runId,
+          status: results.status,
+          passedSteps,
+          failedSteps,
+          totalSteps: steps.length,
+          error: results.error ?? null,
+        };
+      } finally {
+        // 观察流随 run 收口（R21：执行完 stop）——先断 CDP 帧流再关 context
+        await screencast?.stop().catch(() => {});
+        // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
+        // runTestSteps 之后——失败步截图依赖 page 仍活）
+        await ephemeral.close().catch(() => {});
+        // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
+        // storage 为 null 跳过）
+        await storage?.cleanup();
+      }
+    } catch (cause) {
+      // openEphemeral 失败窗口的临时文件回收（rm force 幂等，与 finally
+      // 内回收可重叠）
+      await storage?.cleanup();
       await UitestRepo.finishRun(runId, {
-        status: results.status,
-        passedSteps,
-        failedSteps,
+        status: "error",
+        passedSteps: 0,
+        failedSteps: 0,
         totalSteps: steps.length,
-        durationMs: results.outcomes.reduce((sum, o) => sum + o.durationMs, 0),
-        ...(results.error !== undefined ? { error: results.error } : {}),
-      });
-      // 完成事件（三期 Task 1）：finishRun 落库后、返回前广播——status 与
-      // 落库/返回值同源；与 observe 解耦（observe=false 也推）
+        durationMs: 0,
+        error: `重放中断: ${describeCause(cause)}`,
+      }).catch(() => {});
+      // 完成事件 error 面（三期 Task 1）：中断收口后同样广播（收口本身
+      // best-effort 已吞错），通知面不区分成败路径
       sendScreencastFrame("uitest:runFinished", {
         runId,
         caseId,
-        status: results.status,
+        status: "error",
       });
-      return {
-        id: runId,
-        status: results.status,
-        passedSteps,
-        failedSteps,
-        totalSteps: steps.length,
-        error: results.error ?? null,
-      };
-    } finally {
-      // 观察流随 run 收口（R21：执行完 stop）——先断 CDP 帧流再关 context
-      await screencast?.stop().catch(() => {});
-      // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
-      // runTestSteps 之后——失败步截图依赖 page 仍活）
-      await ephemeral.close().catch(() => {});
-      // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
-      // storage 为 null 跳过）
-      await storage?.cleanup();
+      throw cause;
     }
-  } catch (cause) {
-    // openEphemeral 失败窗口的临时文件回收（rm force 幂等，与 finally
-    // 内回收可重叠）
-    await storage?.cleanup();
-    await UitestRepo.finishRun(runId, {
-      status: "error",
-      passedSteps: 0,
-      failedSteps: 0,
-      totalSteps: steps.length,
-      durationMs: 0,
-      error: `重放中断: ${describeCause(cause)}`,
-    }).catch(() => {});
-    // 完成事件 error 面（三期 Task 1）：中断收口后同样广播（收口本身
-    // best-effort 已吞错），通知面不区分成败路径
-    sendScreencastFrame("uitest:runFinished", {
-      runId,
-      caseId,
-      status: "error",
-    });
-    throw cause;
+  };
+  // EN5 外围组装：datasets 每行一 run（空/缺席 = 单 run 无 dataset 行）；
+  // retry 仅 failed 触发（error/基建上抛不重试）；返回摘要取首个失败 run，
+  // 无失败取首个（spec EN5 定案）。best! 安全：rows 至少一项、attempt 至少
+  // 执行一次，datasetResult 必非 null
+  const rows =
+    cfg?.datasets !== undefined && cfg.datasets.length > 0
+      ? cfg.datasets
+      : [undefined];
+  const retry = cfg?.retryCount ?? 0;
+  let best: ReplayRunSummary | null = null;
+  for (const datasetRow of rows) {
+    let datasetResult: ReplayRunSummary | null = null;
+    for (let attempt = 0; attempt <= retry; attempt++) {
+      const r = await executeOnce(datasetRow);
+      if (attempt > 0 && r.error !== null) {
+        r.error = `[retry 第${attempt + 1}次] ${r.error}`;
+      }
+      if (datasetResult === null) datasetResult = r;
+      if (r.status === "failed" && attempt < retry) continue; // failed 重试（error 不进此支）
+      if (r.status !== "failed" && datasetResult.status === "failed") {
+        datasetResult = r; // 重试成功覆盖首跑
+      }
+      break; // 成功 / error（不重试）/ failed 重试耗尽——任一终态收口本 dataset
+    }
+    if (best === null) best = datasetResult;
+    else if (
+      datasetResult !== null &&
+      datasetResult.status === "failed" &&
+      best.status !== "error"
+    ) {
+      best = datasetResult; // 返回摘要取首个失败 run，无失败取首个（spec EN5 定案）
+    }
   }
+  return best!;
 }
 
 /** 二十二通道注册（Application 装配调一次，browser-actions-ipc 先例；
@@ -836,15 +931,43 @@ export function registerUitestIpc(
 
   handleUser(
     "uitest:runCase",
-    async (_event, userId, caseId: unknown, observe: unknown) => {
+    async (
+      _event,
+      userId,
+      caseId: unknown,
+      observe: unknown,
+      varsOverride: unknown,
+    ) => {
       // observe 可选（R21：手动重放用户在场，缺省 true 开实时观察流）；
       // automation 定时批不经此通道（executeUitestTask 直调 replayCase，
       // observe 照任务快照，缺省 false 省流）
       if (observe !== undefined && typeof observe !== "boolean") {
         throw new Error("observe 必须为布尔值");
       }
+      // varsOverride 可选（工程版批 1 EN2：触发面变量覆盖层——configJson
+      // 静态 vars 与 dataset 行之后最优先）：仅收 Record<string,string>
+      // 字符串键值，非对象/数组/非字符串值一律拒收（automation schedule
+      // 参数化走 uitestTargetJson，不经此通道）
+      let vars: Record<string, string> | undefined;
+      if (varsOverride !== undefined) {
+        if (
+          typeof varsOverride !== "object" ||
+          varsOverride === null ||
+          Array.isArray(varsOverride)
+        ) {
+          throw new Error("varsOverride 必须为字符串键值对象");
+        }
+        vars = {};
+        for (const [key, value] of Object.entries(varsOverride)) {
+          if (typeof value !== "string") {
+            throw new Error(`varsOverride.${key} 必须为字符串`);
+          }
+          vars[key] = value;
+        }
+      }
       return replayCase(userId, requireIntId(caseId, "caseId"), {
         observe: observe !== false,
+        ...(vars !== undefined ? { varsOverride: vars } : {}),
       });
     },
   );

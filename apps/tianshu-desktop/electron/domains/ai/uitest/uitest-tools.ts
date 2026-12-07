@@ -47,7 +47,9 @@ import { z } from "zod";
 import {
   ariaToLocatorChain,
   makePlaywrightDriver,
+  mergeVars,
   parseAriaSnapshot,
+  parseCaseConfig,
   parseSteps,
   runTestSteps,
   serializeSteps,
@@ -56,6 +58,7 @@ import {
   type LocatorChain,
   type PlaywrightPageLike,
   type StepOutcome,
+  type UitestCaseConfig,
   type UitestDriver,
   type UitestStep,
   type VisualContext,
@@ -854,10 +857,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // context）。读侧登录态（R40）：与 replayCase 同语义（单份
       // resolveStorageState）按保存后用例行解析——后续 replayCase 行为
       // 预演；解析提升出内层 try：storage 的 cleanup 在成功 finally 与
-      // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）
+      // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）。
+      // configJson（工程版批 1 Task 11）：更新模式保留的用例级配置同样
+      // 消费 vars/stopOnFailure（同 replayCase executeOnce 模式——datasets/
+      // retry 不展开，验证重放是保存后行为预演的单 run 面）；解析失败随
+      // 本 try 收口 fail（不回显内容）
       let storage: ResolvedStorageState | null = null;
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       const locale = await resolveLocaleQuietly(deps);
+      let caseCfg: UitestCaseConfig | null = null;
       try {
         const savedRow = await repo.getCase(caseId, ctx.userId);
         storage = savedRow
@@ -866,6 +874,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               repo,
             })
           : null;
+        if (savedRow) {
+          // ?? null：mock 替身行可缺 configJson 键（undefined 归一 null=全缺省）
+          caseCfg = parseCaseConfig(savedRow.configJson ?? null);
+        }
         ephemeral = await host.openEphemeral({
           ...(storage ? { storageStatePath: storage.path } : {}),
           ...(locale !== undefined ? { locale } : {}),
@@ -889,6 +901,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ...(args.baseUrl !== undefined ? { baseUrl: args.baseUrl } : {}),
           assertUrl,
           visual,
+          vars: mergeVars(caseCfg?.vars),
+          ...(caseCfg?.stopOnFailure !== undefined
+            ? { stopOnFailure: caseCfg.stopOnFailure }
+            : {}),
         });
         // create 模式 stash flush（台账裁定）：run 步全落定后一次性落盘
         // ——「已捕获基线」detail 回喂保真；落盘失败不打断保存（附注说明）

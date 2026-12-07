@@ -739,20 +739,27 @@ export default class UitestRepo {
   }
 
   /** 失败步/screenshot 步产物：写 <root>/uitest/runs/<runId>/step-<n>.png，
-   * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库 */
+   * 返回相对路径（正斜杠）供 testStepResult.screenshotPath 落库。
+   * occurrence（EN3 平铺落表，Task 6）：同 index 第几次出现（0 基）——
+   * loop/branch 子步 outcome 与父步同 index，重复 index 的截图按
+   * step-<n>-<k>.png 加后缀防同名覆盖；缺省 0 文件名与既有
+   * step-<n>.png 逐字节一致（无重复 index 的历史行为零变化） */
   static async saveStepScreenshot(
     runId: number,
     stepIndex: number,
     data: Buffer,
     rootDir?: string,
+    occurrence = 0,
   ): Promise<string> {
-    const rel = `uitest/runs/${runId}/step-${stepIndex}.png`;
+    const fileName = `step-${stepIndex}${
+      occurrence > 0 ? `-${occurrence}` : ""
+    }.png`;
     UitestRepo.writeShot(
       path.join(rootDir ?? appDataHome(), "uitest", "runs", String(runId)),
-      `step-${stepIndex}.png`,
+      fileName,
       data,
     );
-    return rel;
+    return `uitest/runs/${runId}/${fileName}`;
   }
 
   /** 清该用例视觉基线目录（三期 R25/R29：uitest/baselines/<caseId>/，

@@ -217,6 +217,13 @@ function makeCaptureVisual(
  * 三期 R27 扩参（步行持久化面透传）：diffImageRelPathByStep 由
  * replayCase 视觉 ctx（T6 接线）在 saveDiff 落盘后按步收集，缺省
  * undefined 行为逐字不变（无 diff 图步 diffImageRelPath 落 null）。
+ * EN3 平铺落表（工程版批 1 Task 6）：loop/branch 子步 outcome 与父步
+ * 同 index——testStepResult 无 (runId, stepIndex) 唯一约束可重复落行；
+ * 唯一冲突面是截图文件名 step-<n>.png 同名覆盖，按「同 index 第几次
+ * 出现」（0 基 occurrence）传 saveStepScreenshot 加 -<k> 后缀（k=0 省
+ * 略——无重复 index 时文件名与现状逐字节一致）。已知边界：视觉 diff
+ * 的 diffImageRelPathByStep Map 同 index 覆盖，UI 显示最后一张（可接
+ * 受降级——同 index 多视觉步在块内属罕见形态，批 7 编辑面再议）。
  */
 export async function persistUitestOutcomes(
   repo: typeof UitestRepo,
@@ -229,7 +236,11 @@ export async function persistUitestOutcomes(
     diffImageRelPathByStep?: ReadonlyMap<number, string>;
   },
 ): Promise<void> {
+  // 同 index 出现计数（EN3 平铺）：截图文件名 occurrence 后缀的依据
+  const indexOccurrence = new Map<number, number>();
   for (const outcome of outcomes) {
+    const occurrence = indexOccurrence.get(outcome.index) ?? 0;
+    indexOccurrence.set(outcome.index, occurrence + 1);
     let screenshotPath: string | undefined;
     if (outcome.kind === "expect" && outcome.screenshot) {
       // 视觉 expect 步（三期 T2 语义）：outcome.screenshot=比对用视口图，
@@ -240,6 +251,7 @@ export async function persistUitestOutcomes(
         outcome.index,
         outcome.screenshot,
         shotsRootDir,
+        occurrence,
       );
     } else if (outcome.status === "failed") {
       const data = await driver.screenshot().catch(() => null);
@@ -249,6 +261,7 @@ export async function persistUitestOutcomes(
           outcome.index,
           data,
           shotsRootDir,
+          occurrence,
         );
       }
     } else if (outcome.kind === "screenshot" && outcome.screenshot) {
@@ -257,6 +270,7 @@ export async function persistUitestOutcomes(
         outcome.index,
         outcome.screenshot,
         shotsRootDir,
+        occurrence,
       );
     }
     const diffImageRelPath = opts?.diffImageRelPathByStep?.get(outcome.index);

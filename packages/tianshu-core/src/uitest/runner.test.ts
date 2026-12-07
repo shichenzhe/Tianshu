@@ -733,3 +733,171 @@ describe("runTestSteps vars 数据流（EN2）", () => {
     expect(seen).toEqual(["v1"]);
   });
 });
+
+// EN3（工程版批 1 Task 6）：loop/branch 块执行——over（数组变量）/count
+// （轮次序号）驱动轮次、as 注入运行时池、子步 outcome 平铺（index=父步
+// index，detail 前缀 [as=值]）、子步失败停块且后续主步 skipped、branch
+// 条件四 op（exists 按变量定义判定不插值——空串也算已定义）。无 goto 步
+// 不涉稳定窗，真定时器直跑（同上方 EN2 describe 口径）。
+/** EN3 fake 基座：全方法即席成功，act/screenshot 行为按用例覆写 */
+function fakeDriverWith(
+  overrides: Partial<Pick<UitestDriver, "act" | "screenshot">> = {},
+): UitestDriver {
+  return {
+    goto: async () => {},
+    act: overrides.act ?? (async () => {}),
+    extract: async () => "",
+    expect: async () => ({ passed: true, diff: "" }),
+    wait: async () => {},
+    screenshot: overrides.screenshot ?? (async () => Buffer.alloc(0)),
+    viewportScreenshot: async () => Buffer.alloc(0),
+  };
+}
+
+/** fake：act 记录插值后的 value（loop as 注入的行为观测面） */
+function fakeDriverWithActCapture(seen: string[]): UitestDriver {
+  return fakeDriverWith({
+    act: async (step) => {
+      seen.push(step.value ?? "");
+    },
+  });
+}
+
+/** fake：act value 命中给定值时抛错（子步失败停块观测面） */
+function fakeDriverFailingOnValue(failValue: string): UitestDriver {
+  return fakeDriverWith({
+    act: async (step) => {
+      if (step.value === failValue) {
+        throw new Error(`元素不可点击：${String(step.value)}`);
+      }
+    },
+  });
+}
+
+/** fake：screenshot 步记录 note（branch 分流观测面） */
+function fakeDriverMarkingKind(ran: string[]): UitestDriver {
+  return fakeDriverWith({
+    screenshot: async (note?: string) => {
+      ran.push(note ?? "");
+      return Buffer.alloc(0);
+    },
+  });
+}
+
+describe("runTestSteps loop/branch 执行（EN3）", () => {
+  it("loop count 循环执行子步，as 缺省 item 注入", async () => {
+    const seen: string[] = [];
+    const driver = fakeDriverWithActCapture(seen); // act 记录 value
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          count: 2,
+          as: "cur",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${cur}",
+            },
+          ],
+        },
+      ],
+      { assertUrl: () => null, vars: {} },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["0", "1"]); // count 模式 as 注入轮次序号字符串
+  });
+
+  it("loop over 数组逐元素注入", async () => {
+    const seen: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverWithActCapture(seen),
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+      ],
+      { assertUrl: () => null, vars: { users: ["alice", "bob"] } },
+    );
+    expect(seen).toEqual(["alice", "bob"]);
+  });
+
+  it("loop 子步失败停块、run failed、后续主步 skipped", async () => {
+    const driver = fakeDriverFailingOnValue("bob"); // act value=bob 时抛错
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "loop",
+          over: "users",
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "${item}",
+            },
+          ],
+        },
+        { kind: "screenshot" },
+      ],
+      {
+        assertUrl: () => null,
+        vars: { users: ["alice", "bob", "carol"] },
+      },
+    );
+    expect(result.status).toBe("failed");
+    // 子步平铺：alice passed、bob failed、carol 无；screenshot skipped
+    const statuses = result.outcomes.map((o) => o.status);
+    expect(statuses).toEqual(["passed", "failed", "skipped"]);
+    expect(result.outcomes[1].detail).toContain("bob"); // detail 前缀带元素值
+  });
+
+  it("branch eq 命中走 then", async () => {
+    const ran: string[] = [];
+    const driver = fakeDriverMarkingKind(ran); // screenshot 步记录 note
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "branch",
+          condition: { left: "${env}", op: "eq", right: "staging" },
+          then: [{ kind: "screenshot", note: "in-then" }],
+          else: [{ kind: "screenshot", note: "in-else" }],
+        },
+      ],
+      { assertUrl: () => null, vars: { env: "staging" } },
+    );
+    expect(result.status).toBe("passed");
+    expect(ran).toEqual(["in-then"]);
+  });
+
+  it("branch exists 按变量定义判定（不插值）", async () => {
+    const ran: string[] = [];
+    const result = await runTestSteps(
+      fakeDriverMarkingKind(ran),
+      [
+        {
+          kind: "branch",
+          condition: { left: "${maybe}", op: "exists" },
+          then: [{ kind: "screenshot", note: "yes" }],
+          else: [{ kind: "screenshot", note: "no" }],
+        },
+      ],
+      { assertUrl: () => null, vars: { maybe: "" } }, // 空串也算已定义
+    );
+    expect(ran).toEqual(["yes"]);
+  });
+});

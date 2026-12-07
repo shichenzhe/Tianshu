@@ -27,8 +27,22 @@
  * 插值——UitestVarError（未定义变量指名）当步 failed 非 error 且不触
  * 达 driver；extract passed 产出注入池供后续步消费（变量名 = 插值后的
  * extract.name）。
+ * loop/branch 块执行（EN3 工程版批 1 2026-12-07）：两 kind 在
+ * executeSteps 主循环 interpolateStep 后分流（runStep 保持单步语义，
+ * 参数面收窄为原子 kind——块 kind 编译期不可达 driver）；子步 outcome
+ * 平铺（index=父步 index，detail 前缀 [as=值] / [branch:op]），块全过
+ * 补一条 passed 摘要 outcome（「共 N 轮」/「命中 then/else 分支」，
+ * durationMs 以块首起算）；子步 failed/error 恒停块（块语义），外层
+ * 续停由主循环既有 failed/error 语义收口（stopOnFailure 交互见
+ * Task 7）。loop over 池值解析（Task 5 评审传导裁定）：值本身是
+ * string[] 直用；字符串 JSON.parse 得 string[] 亦用（extract 注入的
+ * 数组以 JSON 串形态入池）；否则该步 failed 指名变量。
  */
-import { interpolateStep, UitestVarError } from "./interpolate";
+import {
+  interpolateStep,
+  interpolateString,
+  UitestVarError,
+} from "./interpolate";
 import type { InterpVars } from "./interpolate";
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
@@ -331,13 +345,21 @@ function resolveGotoUrl(url: string, baseUrl: string | undefined): ResolvedUrl {
 }
 
 /**
+ * EN3 原子步骤面：loop/branch 块 kind 在 executeSteps 主循环/块执行内
+ * 分流，不经 runStep（单步语义面——driver 六方法不含块 kind）；参数面
+ * 收窄为原子 kind 使块 kind 编译期不可达，runStep 的 switch 保持对原子
+ * kind 穷举。
+ */
+type AtomicStep = Exclude<UitestStep, { kind: "loop" } | { kind: "branch" }>;
+
+/**
  * 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案）。有效
  * 限时 = min(步骤自报 timeoutMs，预算余量)——schema 对 timeoutMs 无上
  * 约束（spec 许可覆写），不钳制则单步可无界突破 RUN_BUDGET_MS。
  */
 async function runStep(
   driver: UitestDriver,
-  step: UitestStep,
+  step: AtomicStep,
   index: number,
   opts: RunTestStepsOptions,
   budgetRemaining: number,
@@ -441,6 +463,11 @@ async function runStep(
  * - vars 数据流（EN2）：每步先 interpolateStep 以运行时变量池插值，
  *   插值失败（UitestVarError 指名等）当步 failed 即停且不触达 driver；
  *   extract passed 产出注入池供后续步消费（变量名 = 插值后的 name）；
+ * - 块执行（EN3）：loop/branch 在插值后分流进块执行闭包（不经
+ *   runStep），子步 outcome 平铺（index=父步 index，detail 前缀块标
+ *   签），块全过补 passed 摘要；子步 failed/error 恒停块且余步按主
+ *   循环既有 failed/error 语义续停（块失败不补块级失败 outcome——失
+ *   败子步已在表）；
  * - 预算双闸：每步之前查总时长，超 RUN_BUDGET_MS → 余步 skipped +
  *   status:"error"（error 带原因文案）；每步有效限时钳到预算余量——
  *   单步最晚在预算边界被超时叫停（failed，detail 标「预算耗尽」），
@@ -467,6 +494,247 @@ async function executeSteps(
   // EN2 运行时变量池：opts.vars 作初始值（浅拷贝隔离宿主入参——池内
   // extract 注入不得回流宿主层）
   const runtimeVars: InterpVars = { ...(opts.vars ?? {}) };
+  /** outcome 落表 + onStep 回调单点（主步/块子步/块摘要共用） */
+  const emit = (outcome: StepOutcome): void => {
+    outcomes.push(outcome);
+    opts.onStep?.(outcome);
+  };
+
+  /**
+   * EN3 loop 执行：over（池中 string[] 直用；字符串 JSON.parse 得
+   *  string[] 亦用——extract 注入的数组以 JSON 串形态入池，Task 5 评审
+   *  传导裁定）或 count 驱动轮次；as 缺省 item（count 模式注入轮次序号
+   *  字符串，over 模式注入元素值）。子步失败/error 恒停块（块语义），
+   *  外层续停由主循环按既有 failed/error 语义处理（stopOnFailure 交互
+   *  见 Task 7）。返回 false = 块内失败/error（failed/runError 已就地
+   *  置位）；块全过补一条 passed 摘要 outcome（「共 N 轮」，durationMs
+   *  以块首起算）。
+   */
+  const runLoop = async (
+    step: Extract<UitestStep, { kind: "loop" }>,
+    stepIndex: number,
+  ): Promise<boolean> => {
+    const blockStart = Date.now();
+    let iterations: string[];
+    if (step.over !== undefined) {
+      const v = Object.hasOwn(runtimeVars, step.over)
+        ? runtimeVars[step.over]
+        : undefined;
+      let items: string[] | undefined;
+      if (Array.isArray(v)) {
+        items = v;
+      } else if (typeof v === "string") {
+        try {
+          const parsed: unknown = JSON.parse(v);
+          if (
+            Array.isArray(parsed) &&
+            parsed.every((item) => typeof item === "string")
+          ) {
+            items = parsed;
+          }
+        } catch {
+          // 非 JSON 串 → 按非数组值统一走下方失败文案
+        }
+      }
+      if (items === undefined) {
+        emit({
+          index: stepIndex,
+          kind: "loop",
+          status: "failed",
+          detail: `loop over「${step.over}」不是已定义的字符串数组`,
+          durationMs: 0,
+        });
+        failed = true;
+        return false;
+      }
+      iterations = items;
+    } else {
+      // over/count 二选一由 schema refine 守卫；防御缺 count → 0 轮直通
+      iterations = Array.from({ length: step.count ?? 0 }, (_, n) =>
+        String(n),
+      );
+    }
+    const asName = step.as ?? "item";
+    for (let n = 0; n < iterations.length; n++) {
+      runtimeVars[asName] = iterations[n];
+      const stopped = await runBlockSteps(
+        step.steps,
+        stepIndex,
+        `${asName}=${iterations[n]}`,
+      );
+      if (stopped) return false;
+    }
+    emit({
+      index: stepIndex,
+      kind: "loop",
+      status: "passed",
+      detail: `共 ${iterations.length} 轮`,
+      durationMs: Date.now() - blockStart,
+    });
+    return true;
+  };
+
+  /**
+   * EN3 branch 执行：condition 四 op——exists 按变量定义判定（left 为
+   *  ${var} 整体形态且不插值——空串值也算已定义，与 interpolateStep 的
+   *  exists 臂不插值口径对齐）；eq/neq/contains 对插值后的 left/right
+   *  比较。命中走 then、未命中走 else（缺省空块=直通）。返回 false =
+   *  块内失败/error（含条件插值失败——同主循环插值失败当步 failed 口
+   *  径）；全过补 passed 摘要（「命中 then/else 分支」）。
+   */
+  const runBranch = async (
+    step: Extract<UitestStep, { kind: "branch" }>,
+    stepIndex: number,
+  ): Promise<boolean> => {
+    const blockStart = Date.now();
+    const c = step.condition;
+    let hit: boolean;
+    try {
+      if (c.op === "exists") {
+        const m = /^\$\{(\w+)\}$/.exec(c.left);
+        hit =
+          m !== null &&
+          Object.hasOwn(runtimeVars, m[1]) &&
+          runtimeVars[m[1]] !== undefined;
+      } else {
+        // 主循环已对 branch 条件插值过一次，此处再插值幂等（无 ${} 残
+        // 留时原样返回），保留求值面以兜底直构块（嵌套 branch 子步）
+        const left = interpolateString(c.left, runtimeVars);
+        const right =
+          c.right !== undefined
+            ? interpolateString(c.right, runtimeVars)
+            : "";
+        hit =
+          c.op === "eq"
+            ? left === right
+            : c.op === "neq"
+              ? left !== right
+              : left.includes(right);
+      }
+    } catch (cause) {
+      const detail =
+        cause instanceof UitestVarError
+          ? cause.message
+          : `branch 条件求值失败：${describeError(cause)}`;
+      emit({
+        index: stepIndex,
+        kind: "branch",
+        status: "failed",
+        detail,
+        durationMs: 0,
+      });
+      failed = true;
+      return false;
+    }
+    const stopped = await runBlockSteps(
+      hit ? step.then : (step.else ?? []),
+      stepIndex,
+      `branch:${c.op}`,
+    );
+    if (stopped) return false;
+    emit({
+      index: stepIndex,
+      kind: "branch",
+      status: "passed",
+      detail: `命中 ${hit ? "then" : "else"} 分支`,
+      durationMs: Date.now() - blockStart,
+    });
+    return true;
+  };
+
+  /**
+   * EN3 块内子步执行（loop 体 / branch then/else 共用）：逐子步预算闸
+   * →插值→分流（原子步 runStep；嵌套 loop/branch 递归块执行——
+   * schemaDepth ≤2 守卫下的合法形态），子步 outcome 平铺（index=父步
+   * index，detail 前缀 `[label] `——passed 无 detail 不加前缀）。返回
+   * true = 块已停（子步 failed/error 或预算断路——failed/runError 已
+   * 就地置位，调用方只须停块）。
+   */
+  const runBlockSteps = async (
+    block: UitestStep[],
+    stepIndex: number,
+    label: string,
+  ): Promise<boolean> => {
+    for (const sub of block) {
+      const elapsed = Date.now() - startedAt;
+      if (elapsed > RUN_BUDGET_MS) {
+        // 同主循环预算断路：runError 置位（run 以 error 收口），该子步
+        // skipped 占位；余下子步无 outcome（与子步失败停块同口径），未
+        // 执行的主步由外层补标循环收口
+        runError = `运行超预算：已耗时 ${elapsed}ms，超过 RUN_BUDGET_MS 上限 ${RUN_BUDGET_MS}ms`;
+        emit({
+          index: stepIndex,
+          kind: sub.kind,
+          ...(sub.kind === "act" ? { action: sub.action } : {}),
+          status: "skipped",
+          durationMs: 0,
+        });
+        return true;
+      }
+      let target: UitestStep = sub;
+      try {
+        target = interpolateStep(sub, runtimeVars);
+      } catch (cause) {
+        const detail =
+          cause instanceof UitestVarError
+            ? cause.message
+            : `步骤插值失败：${describeError(cause)}`;
+        emit({
+          index: stepIndex,
+          kind: sub.kind,
+          ...(sub.kind === "act" ? { action: sub.action } : {}),
+          status: "failed",
+          detail: `[${label}] ${detail}`,
+          durationMs: 0,
+        });
+        failed = true;
+        return true;
+      }
+      if (target.kind === "loop" || target.kind === "branch") {
+        const nestedOk =
+          target.kind === "loop"
+            ? await runLoop(target, stepIndex)
+            : await runBranch(target, stepIndex);
+        if (!nestedOk) return true;
+        continue;
+      }
+      const outcome = await runStep(
+        driver,
+        target,
+        stepIndex,
+        opts,
+        RUN_BUDGET_MS - elapsed,
+      );
+      // extract 数据流注入（EN2 同语义下沉块内）：子步 extract 产出同
+      // 样入池，供同块后续子步与后续主步消费（变量名 = 插值后 name）
+      if (
+        outcome.status === "passed" &&
+        target.kind === "extract" &&
+        outcome.extractValue !== undefined
+      ) {
+        const v = outcome.extractValue;
+        runtimeVars[target.name] =
+          typeof v === "string" ? v : JSON.stringify(v);
+      }
+      const labeled: StepOutcome =
+        outcome.detail !== undefined
+          ? { ...outcome, detail: `[${label}] ${outcome.detail}` }
+          : outcome;
+      emit(labeled);
+      // error 子步（基建/宿主设施类）与 failed 同停块，run 以 error 收
+      // 口且文案 = 子步 detail（含块标签前缀）——与主步 error 语义对齐
+      if (outcome.status === "error") {
+        runError = labeled.detail ?? "步骤 error 未提供文案";
+        return true;
+      }
+      if (outcome.status === "failed") {
+        failed = true;
+        return true;
+      }
+    }
+    return false;
+  };
+
   try {
     for (let i = 0; i < steps.length; i++) {
       const elapsed = Date.now() - startedAt;
@@ -498,6 +766,22 @@ async function executeSteps(
         opts.onStep?.(outcome);
         failed = true;
         break;
+      }
+      // EN3 块 kind 分流：loop/branch 不进 runStep（单步语义面），块执
+      // 行闭包复用同池 runtimeVars；executedEnd 先行更新——块内子步
+      // outcome 逐个落表，onStep 抛错走运行级 error 时不被补标循环对
+      // 父步重复标记
+      if (current.kind === "loop" || current.kind === "branch") {
+        executedEnd = i + 1;
+        const ok =
+          current.kind === "loop"
+            ? await runLoop(current, i)
+            : await runBranch(current, i);
+        // 块内 failed/error 已由块执行置位（当前语义失败即停；块失败
+        // 不补块级失败 outcome——失败子步 outcome 已在表，stopOnFailure
+        // 交互见 Task 7）
+        if (!ok) break;
+        continue;
       }
       const outcome = await runStep(
         driver,

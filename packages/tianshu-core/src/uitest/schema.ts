@@ -1,12 +1,15 @@
 /**
  * uitest 域步骤 schema（2026-11-26 uitest spec Task 1）：UI 自动化步骤
- * 判别联合（六 kind）+ 定位链 zod 校验，三端单源——后续执行核/driver/
- * 工具组全部消费本模块类型与常量。
+ * 判别联合（八 kind——六原子 + EN3 loop/branch 两受控复合）+ 定位链
+ * zod 校验，三端单源——后续执行核/driver/工具组全部消费本模块类型与
+ * 常量。
  * - timeoutMs 等「不填默认」字段 schema 只透传不补齐，默认值由 runner
  *   消费（往返零改写，parse 输出与输入逐键等值）；
  * - MAX_STEPS 同为 parseSteps 硬上限（zod .max），超限抛带原因 Error；
  * - 工程版批 1（2026-12-07）：EN1 用例级配置 UitestCaseConfig
- *   （testCase.configJson 单列）+ EN7 网络桩 UitestNetMock schema 面。
+ *   （testCase.configJson 单列）+ EN7 网络桩 UitestNetMock schema 面
+ *   + EN3 loop/branch 受控 kind（z.lazy 递归 schema + schemaDepth
+ *   嵌套深度 ≤2 守卫 + loop over/count 二选一）。
  */
 import { z } from "zod";
 
@@ -32,6 +35,12 @@ export type LocatorHint =
   | { by: "testId"; id: string }
   | { by: "css"; selector: string };
 export type LocatorChain = LocatorHint[];
+/** EN3（工程版批 1 2026-12-07）：branch 条件——op=exists 时 right 不填 */
+export interface BranchCondition {
+  left: string;
+  op: "eq" | "neq" | "contains" | "exists";
+  right?: string;
+}
 export type UitestStep =
   | { kind: "goto"; url: string; timeoutMs?: number }
   | {
@@ -68,7 +77,22 @@ export type UitestStep =
       ms?: number;
       timeoutMs?: number;
     }
-  | { kind: "screenshot"; note?: string };
+  | { kind: "screenshot"; note?: string }
+  | {
+      kind: "loop";
+      /** over 与 count 二选一（refine 守卫）——over=数据源变量名，count=固定次数 */
+      over?: string;
+      count?: number;
+      /** over 形态的循环变量名（变量注入语义在 runner，批 2 接线） */
+      as?: string;
+      steps: UitestStep[];
+    }
+  | {
+      kind: "branch";
+      condition: BranchCondition;
+      then: UitestStep[];
+      else?: UitestStep[];
+    };
 
 // 定位链：六 by 判别的 LocatorHint 数组（act 臂空链拒收——无定位的操作
 // 必是误配；其余 kind 的 locators 可选、缺省语义由 runner 定）
@@ -85,53 +109,122 @@ const locatorHintSchema: z.ZodType<LocatorHint> = z.discriminatedUnion("by", [
   z.object({ by: z.literal("css"), selector: z.string() }),
 ]);
 
+// EN3 loop/branch 两受控复合臂：steps/then/else 经 z.lazy 引用
+// uitestStepSchema 自身（递归定义，回调到 parse 时才求值，TDZ 无虞）；
+// loop 的 over/count 二选一由 refine 守卫（显式括号比较，返回 boolean）。
+const branchConditionSchema = z.object({
+  left: z.string(),
+  op: z.enum(["eq", "neq", "contains", "exists"]),
+  right: z.string().optional(),
+});
+
+const loopArm = z.object({
+  kind: z.literal("loop"),
+  over: z.string().optional(),
+  count: z.number().int().min(1).max(100).optional(),
+  as: z.string().optional(),
+  steps: z.array(z.lazy(() => uitestStepSchema)).max(MAX_STEPS),
+});
+const branchArm = z.object({
+  kind: z.literal("branch"),
+  condition: branchConditionSchema,
+  then: z.array(z.lazy(() => uitestStepSchema)).max(MAX_STEPS),
+  else: z
+    .array(z.lazy(() => uitestStepSchema))
+    .max(MAX_STEPS)
+    .optional(),
+});
+const loopBranchSchema = z
+  .discriminatedUnion("kind", [loopArm, branchArm])
+  .refine(
+    (s) =>
+      s.kind !== "loop" || (s.over !== undefined) !== (s.count !== undefined),
+    { message: "loop 的 over 与 count 必须二选一" },
+  );
+
 // 注解 z.ZodType<UitestStep>：schema 与上方显式类型单向锁定（漂移即编译红）
-const uitestStepSchema: z.ZodType<UitestStep> = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("goto"),
-    url: z.string(),
-    timeoutMs: z.number().optional(),
-  }),
-  z.object({
-    kind: z.literal("act"),
-    action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
-    locators: z.array(locatorHintSchema).min(1),
-    value: z.string().optional(),
-    timeoutMs: z.number().optional(),
-  }),
-  z.object({
-    kind: z.literal("extract"),
-    name: z.string(),
-    schemaHint: z.string(),
-    locators: z.array(locatorHintSchema).optional(),
-  }),
-  z.object({
-    kind: z.literal("expect"),
-    // screenshot（三期 R24）：全视口视觉断言，args.maxDiffRatio 数值可选
-    // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）
-    matcher: z.enum(["text", "visible", "url", "value", "count", "screenshot"]),
-    locators: z.array(locatorHintSchema).optional(),
-    args: z.record(z.string(), z.union([z.string(), z.number()])),
-    not: z.boolean().optional(),
-    timeoutMs: z.number().optional(),
-  }),
-  z.object({
-    kind: z.literal("wait"),
-    for: z.enum(["selector", "url", "timeout"]),
-    locators: z.array(locatorHintSchema).optional(),
-    url: z.string().optional(),
-    ms: z.number().optional(),
-    timeoutMs: z.number().optional(),
-  }),
-  z.object({
-    kind: z.literal("screenshot"),
-    note: z.string().optional(),
-  }),
-]);
+const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
+  z.discriminatedUnion("kind", [
+    z.object({
+      kind: z.literal("goto"),
+      url: z.string(),
+      timeoutMs: z.number().optional(),
+    }),
+    z.object({
+      kind: z.literal("act"),
+      action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
+      locators: z.array(locatorHintSchema).min(1),
+      value: z.string().optional(),
+      timeoutMs: z.number().optional(),
+    }),
+    z.object({
+      kind: z.literal("extract"),
+      name: z.string(),
+      schemaHint: z.string(),
+      locators: z.array(locatorHintSchema).optional(),
+    }),
+    z.object({
+      kind: z.literal("expect"),
+      // screenshot（三期 R24）：全视口视觉断言，args.maxDiffRatio 数值可选
+      // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）
+      matcher: z.enum([
+        "text",
+        "visible",
+        "url",
+        "value",
+        "count",
+        "screenshot",
+      ]),
+      locators: z.array(locatorHintSchema).optional(),
+      args: z.record(z.string(), z.union([z.string(), z.number()])),
+      not: z.boolean().optional(),
+      timeoutMs: z.number().optional(),
+    }),
+    z.object({
+      kind: z.literal("wait"),
+      for: z.enum(["selector", "url", "timeout"]),
+      locators: z.array(locatorHintSchema).optional(),
+      url: z.string().optional(),
+      ms: z.number().optional(),
+      timeoutMs: z.number().optional(),
+    }),
+    z.object({
+      kind: z.literal("screenshot"),
+      note: z.string().optional(),
+    }),
+    loopBranchSchema,
+  ]),
+) as unknown as z.ZodType<UitestStep>;
 
 const stepsSchema: z.ZodType<UitestStep[]> = z
   .array(uitestStepSchema)
   .max(MAX_STEPS);
+
+/** EN3 嵌套深度守卫：loop/branch 体算一层，顶层 steps 数组为第 0 层，
+ * 最深 ≤2。独立于 zod（z.lazy 递归 schema 不便表达跨节点深度累计）。 */
+export function schemaDepth(steps: UitestStep[]): number {
+  let maxDepth = 0;
+  const walk = (list: UitestStep[], depth: number): void => {
+    for (const step of list) {
+      if (step.kind === "loop" || step.kind === "branch") {
+        const inner = depth + 1;
+        if (inner > 2) {
+          throw new Error("loop/branch 嵌套超限（最多 2 层）");
+        }
+        const children =
+          step.kind === "loop"
+            ? step.steps
+            : step.else !== undefined
+              ? [...step.then, ...step.else]
+              : step.then;
+        walk(children, inner);
+      }
+    }
+    maxDepth = Math.max(maxDepth, depth);
+  };
+  walk(steps, 0);
+  return maxDepth;
+}
 
 /** zod issue 转可读原因（`路径: 消息`，空路径标 `(root)`） */
 function formatIssues(error: z.ZodError): string {
@@ -142,7 +235,8 @@ function formatIssues(error: z.ZodError): string {
 
 /**
  * JSON 文本 → 步骤数组：zod 校验（未知 kind/非法字段/act 空 locators/
- * 超 MAX_STEPS 上限均拒收），失败抛带原因 Error（issue 路径+消息拼接）。
+ * 超 MAX_STEPS 上限均拒收）+ EN3 嵌套深度守卫（loop/branch 最深 2 层），
+ * 失败抛带原因 Error（issue 路径+消息拼接）。
  */
 export function parseSteps(json: string): UitestStep[] {
   let raw: unknown;
@@ -160,6 +254,8 @@ export function parseSteps(json: string): UitestStep[] {
   if (!result.success) {
     throw new Error(`uitest 步骤校验失败：${formatIssues(result.error)}`);
   }
+  // EN3 深度守卫（纯校验，返回值不用——zod 层表达不了跨节点深度累计）
+  schemaDepth(result.data);
   return result.data;
 }
 

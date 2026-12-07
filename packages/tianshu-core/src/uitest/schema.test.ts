@@ -7,6 +7,9 @@
 // 工程版批 1 Task 1 追加：parseCaseConfig/serializeCaseConfig 单测
 // （EN1 用例级配置 + EN7 网络桩 schema 面——null/空串、全字段往返、
 // respond/abort 二选一 refine、retryCount 越界、非法 JSON、未知键剥离）。
+// 工程版批 1 Task 2 追加：loop/branch 受控 kind（EN3）——count/over 二
+// 形态合法往返、over/count 二选一与 count 越界拒收、branch then/else 与
+// 非法 op、嵌套 2 层合法/3 层拒收（parseSteps 内 schemaDepth 深度守卫）。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -147,6 +150,76 @@ describe("expect 的 args 允许空对象", () => {
       { kind: "expect", matcher: "visible", args: {} },
     ];
     expect(parseSteps(serializeSteps(steps))).toEqual(steps);
+  });
+});
+
+describe("loop/branch schema（EN3）", () => {
+  it("loop count 形态合法", () => {
+    const steps = [{ kind: "loop", count: 3, steps: [{ kind: "screenshot" }] }];
+    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
+  });
+  it("loop over 形态合法（as 透传）", () => {
+    const steps = [
+      { kind: "loop", over: "ids", as: "cur", steps: [{ kind: "screenshot" }] },
+    ];
+    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
+  });
+  it("over 与 count 同时存在拒收", () => {
+    const steps = [{ kind: "loop", over: "ids", count: 2, steps: [] }];
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow(/二选一/);
+  });
+  it("count 越界拒收（1-100）", () => {
+    const steps = [{ kind: "loop", count: 101, steps: [] }];
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow();
+  });
+  it("branch then/else 合法", () => {
+    const steps = [
+      {
+        kind: "branch",
+        condition: { left: "${env}", op: "eq", right: "staging" },
+        then: [{ kind: "screenshot" }],
+        else: [{ kind: "screenshot" }],
+      },
+    ];
+    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
+  });
+  it("branch 非法 op 拒收", () => {
+    const steps = [
+      {
+        kind: "branch",
+        condition: { left: "a", op: "gt", right: "b" },
+        then: [],
+      },
+    ];
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow();
+  });
+  it("嵌套 2 层合法", () => {
+    const steps = [
+      {
+        kind: "loop",
+        count: 2,
+        steps: [{ kind: "loop", count: 2, steps: [{ kind: "screenshot" }] }],
+      },
+    ];
+    expect(() => parseSteps(JSON.stringify(steps))).not.toThrow();
+  });
+  it("嵌套 3 层拒收", () => {
+    const steps = [
+      {
+        kind: "loop",
+        count: 2,
+        steps: [
+          {
+            kind: "loop",
+            count: 2,
+            steps: [
+              { kind: "loop", count: 2, steps: [{ kind: "screenshot" }] },
+            ],
+          },
+        ],
+      },
+    ];
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow(/嵌套超限/);
   });
 });
 

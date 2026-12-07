@@ -20,7 +20,7 @@ import {
   assertUrl,
   runTestSteps,
 } from "./runner";
-import type { StepOutcome } from "./runner";
+import type { StepOutcome, UitestDriver } from "./runner";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
 function makeFakeDriver() {
@@ -640,5 +640,96 @@ describe("assertUrl", () => {
 
   it("正常 https 放行", () => {
     expect(assertUrl("https://example.com/login")).toBeNull();
+  });
+});
+
+// EN2（工程版批 1 Task 5）：vars 运行时数据流——extract 产出注入运行时
+// 池供后续步消费、未定义变量该步 failed 指名且不触达 driver（插值先于
+// runStep）、opts.vars 作初始池（extract 名可插值：${prefix} 先解析再
+// 落池）。无 goto 步不涉稳定窗，真定时器直跑（每步 race 限时器随步结
+// 算即清）；brief 给定的 driver 内联字面量带 UitestDriver 注解——string
+// extract 产出与 makeFakeDriver 的对象产出类型不同，直注免 cast。
+describe("runTestSteps vars 数据流（EN2）", () => {
+  it("extract 产出注入后续步消费", async () => {
+    const seen: string[] = [];
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async (step) => {
+        seen.push(String((step as { value?: string }).value));
+      },
+      extract: async () => "tok_123",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    const result = await runTestSteps(
+      driver,
+      [
+        { kind: "extract", name: "token", schemaHint: "x" },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${token}",
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["tok_123"]);
+  });
+
+  it("未定义变量该步 failed 并指名，不触达 driver", async () => {
+    const driver = makeFakeDriver();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${ghost}",
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("ghost");
+    expect(driver.act).not.toHaveBeenCalled();
+  });
+
+  it("opts.vars 作初始池：extract 名可插值，产出落池供后续步消费", async () => {
+    // brief 原块 act 值写作 ${prefix_1}（另一变量名，未定义必 failed），
+    // 与其自注意图「产变量名 tok_1，后续步消费」矛盾——消费端对齐意图
+    // 改 ${tok_1}（插值后的 extract.name）
+    const seen: string[] = [];
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async (step) => {
+        seen.push(String((step as { value?: string }).value));
+      },
+      extract: async () => "v1",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    const result = await runTestSteps(
+      driver,
+      [
+        { kind: "extract", name: "${prefix}_1", schemaHint: "x" },
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "testId", id: "f" }],
+          value: "${tok_1}",
+        },
+      ],
+      { assertUrl: () => null, vars: { prefix: "tok" } },
+    );
+    expect(result.status).toBe("passed");
+    expect(seen).toEqual(["v1"]);
   });
 });

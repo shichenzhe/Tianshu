@@ -22,7 +22,14 @@
  * 视口 png 到 outcome screenshot（既有 screenshotPath 通道，「设为新基
  * 线」数据源 R29①；取图失败步除外——error 且无图，persist 面不落
  * fullPage 兜底防基线污染）。
+ * vars 数据流（EN2 工程版批 1 2026-12-07）：opts.vars 作运行时变量池
+ * 初始值（宿主 mergeVars 后传入），executeSteps 逐步 interpolateStep
+ * 插值——UitestVarError（未定义变量指名）当步 failed 非 error 且不触
+ * 达 driver；extract passed 产出注入池供后续步消费（变量名 = 插值后的
+ * extract.name）。
  */
+import { interpolateStep, UitestVarError } from "./interpolate";
+import type { InterpVars } from "./interpolate";
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
 import { compareVisual } from "./visual";
@@ -99,6 +106,9 @@ export interface RunTestStepsOptions {
    * 宿主注入；基建缺口判 error 不进 heal 链）
    */
   visual?: VisualContext;
+  /** EN2 运行时变量池初始值（宿主 mergeVars(静态, datasetRow, override)
+   * 后传入）；extract 产出在 executeSteps 内注入本池供后续步消费 */
+  vars?: InterpVars;
 }
 
 /** 未知异常转可读文案 */
@@ -428,6 +438,9 @@ async function runStep(
 /**
  * 顺序执行步骤数组（主体，由 runTestSteps 包裹）：
  * - 失败即停：failed 步之后全部标 skipped，status:"failed"；
+ * - vars 数据流（EN2）：每步先 interpolateStep 以运行时变量池插值，
+ *   插值失败（UitestVarError 指名等）当步 failed 即停且不触达 driver；
+ *   extract passed 产出注入池供后续步消费（变量名 = 插值后的 name）；
  * - 预算双闸：每步之前查总时长，超 RUN_BUDGET_MS → 余步 skipped +
  *   status:"error"（error 带原因文案）；每步有效限时钳到预算余量——
  *   单步最晚在预算边界被超时叫停（failed，detail 标「预算耗尽」），
@@ -451,6 +464,9 @@ async function executeSteps(
   let executedEnd = 0; // 已产出 outcome 的步数（含失败/超时步）
   let failed = false;
   let runError: string | undefined;
+  // EN2 运行时变量池：opts.vars 作初始值（浅拷贝隔离宿主入参——池内
+  // extract 注入不得回流宿主层）
+  const runtimeVars: InterpVars = { ...(opts.vars ?? {}) };
   try {
     for (let i = 0; i < steps.length; i++) {
       const elapsed = Date.now() - startedAt;
@@ -458,13 +474,49 @@ async function executeSteps(
         runError = `运行超预算：已耗时 ${elapsed}ms，超过 RUN_BUDGET_MS 上限 ${RUN_BUDGET_MS}ms`;
         break;
       }
+      // EN2 逐步插值：插值失败当步 failed 非 error（引用错误属用例面
+      // 缺陷，不触达 driver、不进 heal 误标面）；stopOnFailure 判定归
+      // Task 7 统一收口——当前与既有 failed 分支同语义：失败即停，余步
+      // 补 skipped
+      let current = steps[i];
+      try {
+        current = interpolateStep(current, runtimeVars);
+      } catch (cause) {
+        const detail =
+          cause instanceof UitestVarError
+            ? cause.message
+            : `步骤插值失败：${describeError(cause)}`;
+        const outcome: StepOutcome = {
+          index: i,
+          kind: current.kind,
+          status: "failed",
+          detail,
+          durationMs: 0,
+        };
+        outcomes.push(outcome);
+        executedEnd = i + 1;
+        opts.onStep?.(outcome);
+        failed = true;
+        break;
+      }
       const outcome = await runStep(
         driver,
-        steps[i],
+        current,
         i,
         opts,
         RUN_BUDGET_MS - elapsed,
       );
+      // extract 数据流注入（EN2）：passed 且产出非 undefined → 变量池
+      // （变量名 = 插值后的 extract.name；非字符串产出 JSON 序列化）
+      if (
+        outcome.status === "passed" &&
+        current.kind === "extract" &&
+        outcome.extractValue !== undefined
+      ) {
+        const v = outcome.extractValue;
+        runtimeVars[current.name] =
+          typeof v === "string" ? v : JSON.stringify(v);
+      }
       outcomes.push(outcome);
       executedEnd = i + 1;
       // onStep 抛错按运行级 error 处理（executedEnd 先行更新，避免该步

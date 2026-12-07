@@ -4,7 +4,9 @@
  * 工具组全部消费本模块类型与常量。
  * - timeoutMs 等「不填默认」字段 schema 只透传不补齐，默认值由 runner
  *   消费（往返零改写，parse 输出与输入逐键等值）；
- * - MAX_STEPS 同为 parseSteps 硬上限（zod .max），超限抛带原因 Error。
+ * - MAX_STEPS 同为 parseSteps 硬上限（zod .max），超限抛带原因 Error；
+ * - 工程版批 1（2026-12-07）：EN1 用例级配置 UitestCaseConfig
+ *   （testCase.configJson 单列）+ EN7 网络桩 UitestNetMock schema 面。
  */
 import { z } from "zod";
 
@@ -164,4 +166,115 @@ export function parseSteps(json: string): UitestStep[] {
 /** 步骤数组 → JSON 文本（parseSteps 的逆，往返零改写） */
 export function serializeSteps(steps: UitestStep[]): string {
   return JSON.stringify(steps);
+}
+
+/** EN7（工程版批 1 2026-12-07）：网络桩规则——执行面在批 2（driver
+ * page.route 注册），本批只落 schema 定义供 configJson 校验。respond/
+ * abort 二选一（refine）；body ≤1MB；times 命中 N 次后失效。 */
+export interface UitestNetMock {
+  urlPattern: string;
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
+  respond?: {
+    status: number;
+    headers?: Record<string, string>;
+    body?: string;
+    bodyBase64?: boolean;
+    delayMs?: number;
+  };
+  abort?: "connectionrefused" | "connectionreset" | "notfound" | "timeout";
+  times?: number;
+}
+
+const NETMOCK_METHODS = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+] as const;
+const NETMOCK_ABORTS = [
+  "connectionrefused",
+  "connectionreset",
+  "notfound",
+  "timeout",
+] as const;
+
+const netMockSchema: z.ZodType<UitestNetMock> = z
+  .object({
+    urlPattern: z.string().min(1),
+    method: z.enum(NETMOCK_METHODS).optional(),
+    respond: z
+      .object({
+        status: z.number().int().min(100).max(599),
+        headers: z.record(z.string(), z.string()).optional(),
+        body: z.string().max(1_000_000).optional(),
+        bodyBase64: z.boolean().optional(),
+        delayMs: z.number().int().min(0).optional(),
+      })
+      .optional(),
+    abort: z.enum(NETMOCK_ABORTS).optional(),
+    times: z.number().int().min(1).optional(),
+  })
+  // respond 与 abort 恰好给一个（显式括号比较，refine 返回 boolean）
+  .refine((m) => (m.respond !== undefined) !== (m.abort !== undefined), {
+    message: "netMock 的 respond 与 abort 必须二选一",
+  });
+
+/** EN1（工程版批 1 2026-12-07）：用例级配置（testCase.configJson 单列，
+ * null=全缺省与现状等值）。zod object 默认 strip 未知键——旧端收到未来
+ * 配置键优雅剥离。configJson 不承诺往返零改写（该不变式属 parseSteps）。 */
+export interface UitestCaseConfig {
+  vars?: Record<string, string | string[]>;
+  datasets?: Record<string, string>[];
+  netMocks?: UitestNetMock[];
+  viewport?: { width: number; height: number };
+  locale?: string;
+  timezone?: string;
+  stopOnFailure?: boolean;
+  retryCount?: number;
+  harReplay?: boolean;
+}
+
+const caseConfigSchema: z.ZodType<UitestCaseConfig> = z.object({
+  vars: z
+    .record(z.string(), z.union([z.string(), z.array(z.string())]))
+    .optional(),
+  datasets: z.array(z.record(z.string(), z.string())).optional(),
+  netMocks: z.array(netMockSchema).optional(),
+  viewport: z
+    .object({ width: z.number().int().min(1), height: z.number().int().min(1) })
+    .optional(),
+  locale: z.string().optional(),
+  timezone: z.string().optional(),
+  stopOnFailure: z.boolean().optional(),
+  retryCount: z.number().int().min(0).max(2).optional(),
+  harReplay: z.boolean().optional(),
+});
+
+/** configJson 文本 → 配置对象：null/空串返回 null（全缺省）；非法抛带原因 Error */
+export function parseCaseConfig(json: string | null): UitestCaseConfig | null {
+  if (json === null || json === "") return null;
+  let raw: unknown;
+  try {
+    raw = JSON.parse(json);
+  } catch (cause) {
+    throw new Error(
+      `configJson 解析失败：非合法 JSON——${
+        cause instanceof Error ? cause.message : String(cause)
+      }`,
+      { cause },
+    );
+  }
+  const result = caseConfigSchema.safeParse(raw);
+  if (!result.success) {
+    throw new Error(`configJson 校验失败：${formatIssues(result.error)}`);
+  }
+  return result.data;
+}
+
+/** 配置对象 → configJson 文本（parseCaseConfig 的逆） */
+export function serializeCaseConfig(config: UitestCaseConfig): string {
+  return JSON.stringify(config);
 }

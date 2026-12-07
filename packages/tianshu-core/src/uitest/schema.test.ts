@@ -4,16 +4,21 @@
 // expect 的 args 允许空对象（Record 语义）。样例显式注解 UitestStep：
 // 字面量会拓宽 kind/action/matcher 为 string（严格 tsc 口径下 TS2345，
 // 包 tsconfig 排除 *.test.ts 不拦——兄弟测试同口径均严格类型干净）。
+// 工程版批 1 Task 1 追加：parseCaseConfig/serializeCaseConfig 单测
+// （EN1 用例级配置 + EN7 网络桩 schema 面——null/空串、全字段往返、
+// respond/abort 二选一 refine、retryCount 越界、非法 JSON、未知键剥离）。
 import { describe, expect, it } from "vitest";
 
 import {
   MAX_STEPS,
   RUN_BUDGET_MS,
   STEP_TIMEOUT_MS,
+  parseCaseConfig,
   parseSteps,
+  serializeCaseConfig,
   serializeSteps,
 } from "./schema";
-import type { UitestStep } from "./schema";
+import type { UitestCaseConfig, UitestStep } from "./schema";
 
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
@@ -142,5 +147,54 @@ describe("expect 的 args 允许空对象", () => {
       { kind: "expect", matcher: "visible", args: {} },
     ];
     expect(parseSteps(serializeSteps(steps))).toEqual(steps);
+  });
+});
+
+describe("parseCaseConfig", () => {
+  it("null 与空串返回 null", () => {
+    expect(parseCaseConfig(null)).toBeNull();
+    expect(parseCaseConfig("")).toBeNull();
+  });
+  it("全字段往返等值", () => {
+    const cfg: UitestCaseConfig = {
+      vars: { env: "staging", ids: ["a", "b"] },
+      datasets: [{ user: "u1", pass: "p1" }],
+      netMocks: [
+        {
+          urlPattern: "https://api.example.com/**/list",
+          method: "GET",
+          respond: { status: 200, body: "{}" },
+          times: 3,
+        },
+        { urlPattern: "https://api.example.com/flaky", abort: "timeout" },
+      ],
+      viewport: { width: 1440, height: 900 },
+      locale: "en-US",
+      timezone: "Asia/Shanghai",
+      stopOnFailure: false,
+      retryCount: 2,
+      harReplay: true,
+    };
+    expect(parseCaseConfig(serializeCaseConfig(cfg))).toEqual(cfg);
+  });
+  it("respond 与 abort 同时存在拒收", () => {
+    const bad = JSON.stringify({
+      netMocks: [
+        { urlPattern: "/x", respond: { status: 200 }, abort: "timeout" },
+      ],
+    });
+    expect(() => parseCaseConfig(bad)).toThrow(/二选一/);
+  });
+  it("retryCount 越界拒收（0-2）", () => {
+    expect(() => parseCaseConfig(JSON.stringify({ retryCount: 3 }))).toThrow();
+  });
+  it("非法 JSON 抛带原因 Error", () => {
+    expect(() => parseCaseConfig("{oops")).toThrow(/非合法 JSON/);
+  });
+  it("未知键剥离（优雅降级）", () => {
+    const out = parseCaseConfig(
+      JSON.stringify({ futureKey: 1, vars: { a: "b" } }),
+    );
+    expect(out).toEqual({ vars: { a: "b" } });
   });
 });

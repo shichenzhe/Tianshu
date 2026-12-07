@@ -301,6 +301,8 @@
     "redo": "Redo",
     "formMode": "Form mode",
     "jsonMode": "JSON mode",
+    "editJson": "Edit JSON",
+    "doneEditing": "Done editing",
     "duplicate": "Duplicate step",
     "deleteStep": "Delete step",
     "moveUp": "Move up",

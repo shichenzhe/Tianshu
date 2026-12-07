@@ -301,6 +301,8 @@
     "redo": "重做",
     "formMode": "表单模式",
     "jsonMode": "JSON 模式",
+    "editJson": "编辑 JSON",
+    "doneEditing": "完成编辑",
     "duplicate": "复制此步",
     "deleteStep": "删除此步",
     "moveUp": "上移",

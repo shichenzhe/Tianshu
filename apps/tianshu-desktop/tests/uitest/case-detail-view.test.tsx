@@ -950,16 +950,16 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(cards[1].textContent).toContain("/rec");
   });
 
-  it("JSON 模式下 recordStep → draft.steps 更新 + jsonText 同步（不自动切模式，R22）", async () => {
+  it("JSON 模式下 recordStep → draft.steps 更新 + 查看态显示同步（不自动切模式，R22）", async () => {
     await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
     act(() =>
       emit("uitest:recordStep", { step: { kind: "goto", url: "/rec" } }),
     );
-    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    // 查看态（进入 JSON 模式默认）pretty 回显追加后的步骤
     await waitFor(() =>
-      expect(textarea.value).toBe(
-        JSON.stringify([GOTO_A, { kind: "goto", url: "/rec" }]),
+      expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+        JSON.stringify([GOTO_A, { kind: "goto", url: "/rec" }], null, 2),
       ),
     );
     expect(screen.queryAllByTestId("step-card")).toHaveLength(0);

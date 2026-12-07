@@ -501,9 +501,12 @@ describe("TeamLibraryPanel 编辑器换装 StepsEditor（第三批 Task 2，spec
   it("JSON 模式合法编辑 → 保存落新内容（合法文本即时上抛，语义对齐本地面）", async () => {
     await enterEditMode();
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
-    // 进入 JSON 态回填当前草稿序列化文本
-    expect(textarea.value).toBe('[{"kind":"goto","url":"/login"}]');
+    // 进入 JSON 态查看面 pretty 回显当前草稿（缩进 2）
+    expect(textarea.value).toBe(
+      JSON.stringify([{ kind: "goto", url: "/login" }], null, 2),
+    );
     fireEvent.change(textarea, {
       target: { value: '[{"kind":"goto","url":"/json"}]' },
     });
@@ -523,6 +526,7 @@ describe("TeamLibraryPanel 编辑器换装 StepsEditor（第三批 Task 2，spec
   it("JSON 模式非法文本：切回表单 toast 阻断；保存落最近合法值（非法文本不落库）", async () => {
     await enterEditMode();
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     fireEvent.change(screen.getByTestId("steps-json"), {
       target: { value: "[{bad" },
     });

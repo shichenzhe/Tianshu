@@ -8,7 +8,9 @@
  *   +添加步骤经 DropdownMenu 六 kind 插入默认步（无选中落末尾、
  *   展开卡后落 selected+1）、删除/复制/上移下移 onChange 不可变断言、
  *   undo/redo 与 history 联动（恢复态经 onChange 上抛）、表单⇄JSON
- *   双模式互转（进入回填序列化文本/非法切回 toast 阻断/合法切回提交）。
+ *   双模式互转（进入默认查看态 pretty+着色/编辑态改文本/非法切回 toast
+ *   阻断/合法切回提交——格式化+高亮批起 JSON 模式两态化，详见文末
+ *   「JSON 查看态/编辑态两态」describe）。
  * DnD 原生拖拽不入 jsdom 组件测试（arrayMove 纯函数已钉语义）；真实
  * i18n（zh-CN）照 step-forms.test 先例据文案断言；Radix Select jsdom 桩
  * 同先例（展开卡内 StepForm 含 Select）；sonner mock 照 run-detail.test
@@ -328,18 +330,34 @@ describe("StepsEditor 受控回流深等守卫（undo 栈不被等值回流清�
 });
 
 describe("StepsEditor 表单⇄JSON 双模式", () => {
-  it("进入 JSON 模式：回填当前 steps 序列化文本，卡片切换为文本域", () => {
-    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+  it("进入 JSON 模式：默认查看态——pretty 文本（缩进 2）+ 着色 span，卡片隐藏", () => {
+    const steps: UitestStep[] = [
+      GOTO_A,
+      { kind: "wait", for: "timeout", ms: 100 },
+    ];
+    render(<StepsEditor steps={steps} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
-    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
-    expect(textarea.value).toBe(JSON.stringify([GOTO_A]));
+    // 查看态：只读高亮 pre 在场，编辑文本域缺席
+    const view = screen.getByTestId("json-highlight-view");
+    expect(view.textContent).toBe(JSON.stringify(steps, null, 2));
+    // 格式化断言：换行 + 两格缩进（非紧凑单行）
+    expect(view.textContent).toContain("\n  ");
+    expect(screen.queryByTestId("steps-json")).toBeNull();
     expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
+    // 高亮 span：key/string/number 各至少一个 span，class 走主题语义 token
+    const spans = Array.from(view.querySelectorAll("span"));
+    const classOf = (text: string) =>
+      spans.find((span) => span.textContent === text)?.className;
+    expect(classOf('"kind"')).toBe("text-primary");
+    expect(classOf('"/a"')).toBe("text-muted-foreground");
+    expect(classOf("100")).toBe("font-medium text-primary-active");
   });
 
   it("非法 JSON：实时校验错误可见，切回表单被 toast 阻断（仍处 JSON 模式）", () => {
     const onChange = vi.fn();
     render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     fireEvent.change(screen.getByTestId("steps-json"), {
       target: { value: "[{bad" },
     });
@@ -355,6 +373,7 @@ describe("StepsEditor 表单⇄JSON 双模式", () => {
     const onChange = vi.fn();
     render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     fireEvent.change(screen.getByTestId("steps-json"), {
       target: { value: JSON.stringify([{ kind: "goto", url: "/json-only" }]) },
     });
@@ -499,7 +518,7 @@ describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
     expect(screen.queryByRole("menuitem", { name: "断言值" })).toBeNull();
   });
 
-  it("JSON 模式外部 steps 变化（录制追加）：jsonText 同步刷新、不自动切模式（R22）", () => {
+  it("JSON 模式外部 steps 变化（录制追加）：查看态显示同步刷新为 pretty、不自动切模式（R22）", () => {
     const { rerender } = render(
       <StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />,
     );
@@ -510,9 +529,10 @@ describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
       locators: [{ by: "css", selector: ".rec" }],
     };
     rerender(<StepsEditor steps={[GOTO_A, recorded]} onChange={vi.fn()} />);
-    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
-    expect(textarea.value).toBe(JSON.stringify([GOTO_A, recorded]));
-    // 不自动切回表单（仍在 JSON 文本域）
+    expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+      JSON.stringify([GOTO_A, recorded], null, 2),
+    );
+    // 不自动切回表单（仍在 JSON 查看态，卡片不回）
     expect(screen.queryAllByTestId("step-card")).toHaveLength(0);
   });
 
@@ -523,6 +543,7 @@ describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
     }
     render(<Harness />);
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     const pretty = JSON.stringify([GOTO_A], null, 2);
     fireEvent.change(screen.getByTestId("steps-json"), {
       target: { value: pretty },
@@ -533,43 +554,45 @@ describe("StepsEditor 录制工具条（第二批 Task 5）", () => {
   });
 });
 
+/** 父层保存链路 harness：onChange 回写 state（CaseDetailView 同语义，
+ *  draftState.update({steps})）+ 保存按钮序列化当前 state
+ *  （handleSaveEdit serializeSteps(draft.steps) 同构替身）——父层保存
+ *  链路（终审 #3）与查看/编辑两态的紧凑落库断言共用 */
+function renderControlledWithSave(initial: UitestStep[]) {
+  const onChange = vi.fn();
+  const saved: string[] = [];
+  function Harness() {
+    const [steps, setSteps] = useState(initial);
+    const handleChange = (next: UitestStep[]) => {
+      onChange(next);
+      setSteps(next);
+    };
+    return (
+      <div>
+        <StepsEditor steps={steps} onChange={handleChange} />
+        <button
+          type="button"
+          onClick={() => {
+            saved.push(JSON.stringify(steps));
+          }}
+        >
+          保存
+        </button>
+      </div>
+    );
+  }
+  render(<Harness />);
+  return { onChange, saved };
+}
+
 /** 终审 #3/#4：JSON 模式父层保存链路与 undo/redo 禁用——jsonText 原仅
  *  内部 state，父层保存按钮两态可用 → JSON 态直接保存落库旧 steps +
  *  假成功；且 JSON 态点撤销会静默逆转（history 回退 jsonText 滞留） */
 describe("StepsEditor JSON 模式父层保存链路（终审 #3/#4）", () => {
-  /** 父层保存链路 harness：onChange 回写 state（CaseDetailView 同语义，
-   *  draftState.update({steps})）+ 保存按钮序列化当前 state
-   *  （handleSaveEdit serializeSteps(draft.steps) 同构替身） */
-  function renderControlledWithSave(initial: UitestStep[]) {
-    const onChange = vi.fn();
-    const saved: string[] = [];
-    function Harness() {
-      const [steps, setSteps] = useState(initial);
-      const handleChange = (next: UitestStep[]) => {
-        onChange(next);
-        setSteps(next);
-      };
-      return (
-        <div>
-          <StepsEditor steps={steps} onChange={handleChange} />
-          <button
-            type="button"
-            onClick={() => {
-              saved.push(JSON.stringify(steps));
-            }}
-          >
-            保存
-          </button>
-        </div>
-      );
-    }
-    render(<Harness />);
-    return { onChange, saved };
-  }
-
   it("JSON 态改文本（合法）→ onChange 即上抛新 steps；不切回直接保存落库新内容", async () => {
     const { onChange, saved } = renderControlledWithSave([GOTO_A]);
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
     fireEvent.change(screen.getByTestId("steps-json"), {
       target: {
         value: JSON.stringify([{ kind: "goto", url: "/json-edit" }]),
@@ -611,5 +634,87 @@ describe("StepsEditor JSON 模式父层保存链路（终审 #3/#4）", () => {
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
     expect(undoButton.disabled).toBe(true);
     expect(redoButton.disabled).toBe(true);
+  });
+});
+
+/** JSON 模式查看态/编辑态两态（格式化+高亮批，controller 裁定）：进入
+ *  JSON 模式默认查看态（pretty 文本经 tokenizer 着色只读 pre），「编辑
+ *  JSON」进编辑态（现状 Textarea 行为原样保留），「完成编辑」或 blur 且
+ *  文本合法回查看态（回看重新 pretty），非法文本滞留编辑态不硬切；
+ *  查看/编辑切换不动 history 栈（R4 JSON 态不进栈不变）；保存/patch 的
+ *  stepsJson 序列化口径仍紧凑 serializeSteps——格式化仅作用显示面，
+ *  防排版 diff 产生无谓版本行 */
+describe("StepsEditor JSON 查看态/编辑态两态", () => {
+  /** 进入 JSON 模式并切编辑态（两态用例共用前置） */
+  function enterJsonEditMode() {
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
+  }
+
+  it("「编辑 JSON」→ Textarea 出现可打字；合法后「完成编辑」→ 回查看态且重新格式化", () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[GOTO_A]} onChange={onChange} />);
+    enterJsonEditMode();
+    const textarea = screen.getByTestId("steps-json") as HTMLTextAreaElement;
+    expect(screen.queryByTestId("json-highlight-view")).toBeNull();
+    // 可打字：用户排版自由（紧凑合法文本照常 onChange 上抛）
+    fireEvent.change(textarea, {
+      target: { value: '[{"kind":"goto","url":"/compact"}]' },
+    });
+    expect(textarea.value).toBe('[{"kind":"goto","url":"/compact"}]');
+    expect(onChange).toHaveBeenLastCalledWith([
+      { kind: "goto", url: "/compact" },
+    ]);
+    // 完成编辑：回查看态，文本重新 pretty（缩进 2）
+    fireEvent.click(screen.getByRole("button", { name: "完成编辑" }));
+    expect(screen.queryByTestId("steps-json")).toBeNull();
+    expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+      JSON.stringify([{ kind: "goto", url: "/compact" }], null, 2),
+    );
+  });
+
+  it("非法文本滞留编辑态：「完成编辑」不硬切（pre 不回归）；blur 亦不切", () => {
+    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    enterJsonEditMode();
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: "[{bad" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "完成编辑" }));
+    expect(screen.getByTestId("steps-json")).toBeTruthy();
+    expect(screen.queryByTestId("json-highlight-view")).toBeNull();
+    expect(screen.getByTestId("json-error")).toBeTruthy();
+    // blur 且非法：同样滞留编辑态
+    fireEvent.blur(screen.getByTestId("steps-json"));
+    expect(screen.getByTestId("steps-json")).toBeTruthy();
+    expect(screen.queryByTestId("json-highlight-view")).toBeNull();
+  });
+
+  it("blur 且当前文本合法 → 回查看态", () => {
+    render(<StepsEditor steps={[GOTO_A]} onChange={vi.fn()} />);
+    enterJsonEditMode();
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: '[{"kind":"goto","url":"/blur"}]' },
+    });
+    fireEvent.blur(screen.getByTestId("steps-json"));
+    expect(screen.queryByTestId("steps-json")).toBeNull();
+    expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+      JSON.stringify([{ kind: "goto", url: "/blur" }], null, 2),
+    );
+  });
+
+  it("保存序列化口径仍紧凑：查看态 pretty 显示与落库紧凑并行不悖（防排版进版本行）", () => {
+    const { saved } = renderControlledWithSave([GOTO_A]);
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    // 查看态显示是 pretty……
+    expect(screen.getByTestId("json-highlight-view").textContent).toBe(
+      JSON.stringify([GOTO_A], null, 2),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "编辑 JSON" }));
+    fireEvent.change(screen.getByTestId("steps-json"), {
+      target: { value: '[{"kind":"goto","url":"/json-edit"}]' },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    // ……落库仍是紧凑（serializeSteps 同构替身，pretty 排版不进版本行）
+    expect(saved).toEqual(['[{"kind":"goto","url":"/json-edit"}]']);
   });
 });

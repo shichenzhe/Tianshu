@@ -15,15 +15,19 @@
  *   分派，spec R17）——录制/断言两控件在对应 props 未传时整体不渲染
  *   （终审修复波：团队版 CentralCaseEditor 无编排态，照 locator-chain-
  *   editor onPick 先例隐藏优于置灰，不留可点击 no-op 死按钮）/撤销/
- *   重做/表单⇄JSON 切换——JSON 模式 = Textarea +
- *   parseStepsError 实时校验，内部编辑不进 history 栈，合法文本即时
+ *   重做/表单⇄JSON 切换——JSON 模式两态化（格式化+高亮批）：进入默认
+ *   查看态（文本以缩进 2 pretty 呈现，经 tokenizeJson 着色只读 pre），「编辑
+ *   JSON」切编辑态 = 现状 Textarea + parseStepsError 实时校验，「完成编辑」
+ *   或 blur 且文本合法回查看态（回看重新 pretty），非法滞留编辑态不硬切；
+ *   内部编辑不进 history 栈，合法文本即时
  *   onChange 上抛父层（终审 #3：父层保存按钮两态可用，不上抛则 JSON
  *   态保存落库旧 steps + 假成功），切回表单解析成功才 commit，非法则
  *   toast 阻断；JSON 态撤销/重做按钮 disabled（终审 #4：history 回退与
  *   jsonText 脱同步会静默逆转）；JSON 态外部 steps 变化（录制 recordStep
  *   追加等）自行同步 jsonText 显示、不自动切模式（R22 最终裁定：去
  *   toast，同步文本即达意）——深等守卫复用：jsonText 派生基准与回流
- *   steps 等值（用户排版）不重置；
+ *   steps 等值（用户排版）不重置；pretty 仅作用显示面，保存/patch 的
+ *   stepsJson 仍紧凑 serializeSteps（防排版 diff 产生无谓版本行）；
  * - 卡片：折叠摘要（序号 + kind 图标/文案 + stepSummaryText + 不完整
  *   原因尾缀）/点击卡片头展开折叠（selected = 最近展开/插入的卡，兼作
  *   插入锚点；变化经 onSelectedChange 上报——父层 CaseDetailView 持
@@ -35,23 +39,25 @@
  *   卡体 onDragOver preventDefault 允许落点、onDrop 经 arrayMove 提交；
  * - 不完整步（stepIncompleteReason 非空）卡片 border-destructive/50。
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   CircleCheck,
   CircleDot,
   Copy,
   GripVertical,
+  Pencil,
   Plus,
   Redo2,
   Square,
   Trash2,
   Undo2,
 } from "lucide-react";
-import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
+import { type UitestStep } from "@tianshu/core/uitest/schema";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -68,6 +74,7 @@ import {
   stepSummaryText,
 } from "../../lib/display";
 import { arrayMove } from "../../lib/array-move";
+import { tokenizeJson, type JsonTokenKind } from "../../lib/json-highlight";
 import {
   createHistory,
   pushToHistory,
@@ -98,6 +105,23 @@ const ASSERT_KINDS: AssertPickKind[] = [
   "assertText",
   "assertValue",
 ];
+
+/** JSON 查看态着色走主题语义 token（照 orchestration HighlightTextarea
+ *  先例——明暗/四色主题切换均跟随，禁硬编码色） */
+const JSON_KIND_CLASS: Record<JsonTokenKind, string> = {
+  key: "text-primary",
+  string: "text-muted-foreground",
+  number: "font-medium text-primary-active",
+  boolean: "font-medium text-primary/80",
+  null: "italic text-muted-foreground/70",
+  punct: "",
+};
+
+/** JSON 模式显示面格式化（缩进 2）——仅作用显示：保存/patch 的 stepsJson
+ *  序列化口径不变（仍紧凑 serializeSteps，防排版 diff 产生无谓版本行） */
+function prettyPrintSteps(steps: UitestStep[]): string {
+  return JSON.stringify(steps, null, 2);
+}
 
 export interface StepsEditorProps {
   steps: UitestStep[];
@@ -136,6 +160,9 @@ export default function StepsEditor({
   const [selected, setSelected] = useState<number | null>(null);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [jsonText, setJsonText] = useState("");
+  // JSON 模式两态（格式化+高亮批）：false = 查看态（pretty + 着色只读
+  // pre，进入 JSON 模式默认），true = 编辑态（现状 Textarea 纯文本）
+  const [jsonEditing, setJsonEditing] = useState(false);
   // jsonText 派生基准（R22 JSON 同步深等守卫）：最近一次序列化进文本域
   // 或用户合法编辑解析出的 steps；用户非法中间态文本置 null（外部权威
   // 变化到达时以新 steps 重写显示）
@@ -158,16 +185,18 @@ export default function StepsEditor({
   }, [steps, mode]);
 
   // R22 最终裁定：JSON 模式下外部 steps 变化（录制 recordStep 追加）自行
-  // 同步 jsonText 显示、不自动切模式。深等守卫：与 jsonReflectedRef 等值
-  // 的新引用（用户合法编辑经 onChange 回流）不动文本（排版不抖）。deps
-  // 无 jsonText——用户输入不触发本 effect，非法中间态文本不被自身重置
+  // 同步 jsonText 显示、不自动切模式（显示面 pretty；编辑子态不打扰——用
+  // 户仍处编辑态时仅重写文本，照旧覆写语义）。深等守卫：与
+  // jsonReflectedRef 等值的新引用（用户合法编辑经 onChange 回流）不动文本
+  // （排版不抖）。deps 无 jsonText——用户输入不触发本 effect，非法中间态
+  // 文本不被自身重置
   useEffect(() => {
     if (mode !== "json") return;
     if (JSON.stringify(steps) === JSON.stringify(jsonReflectedRef.current)) {
       return;
     }
     jsonReflectedRef.current = steps;
-    setJsonText(serializeSteps(steps));
+    setJsonText(prettyPrintSteps(steps));
   }, [steps, mode]);
 
   // 选中卡上报（R20 插入位）：挂载归零（父层重进编辑时 selectedRef 的
@@ -219,6 +248,9 @@ export default function StepsEditor({
   }, [history, onChange]);
 
   const jsonError = mode === "json" ? parseStepsError(jsonText) : null;
+  // 查看态着色分段（jsonText 变化才重算；查看态文本恒合法，tokenizer 对
+  // 任何输入不抛——防御面留给异常态渲染）
+  const jsonTokens = useMemo(() => tokenizeJson(jsonText), [jsonText]);
 
   function switchToForm() {
     if (parseStepsError(jsonText) !== null) {
@@ -232,8 +264,21 @@ export default function StepsEditor({
 
   function switchToJson() {
     jsonReflectedRef.current = history.present;
-    setJsonText(serializeSteps(history.present));
+    // 显示面 pretty（缩进 2）；进入 JSON 模式默认查看态
+    setJsonText(prettyPrintSteps(history.present));
+    setJsonEditing(false);
     setMode("json");
+  }
+
+  /** 「完成编辑」/blur 且文本合法 → 回查看态：文本重新 pretty（查看态
+   *  契约）；非法滞留编辑态不硬切（错误文案实时可见，不额外 toast） */
+  function finishJsonEditing() {
+    const parsed = parseStepsOrError(jsonText);
+    if (parsed.steps === null) return;
+    // jsonReflectedRef 已随合法编辑同步（textarea onChange 路径），重新
+    // pretty 只改排版不改内容——深等守卫不受扰
+    setJsonText(prettyPrintSteps(parsed.steps));
+    setJsonEditing(false);
   }
 
   function addStep(kind: UitestStep["kind"]) {
@@ -411,24 +456,67 @@ export default function StepsEditor({
 
       {mode === "json" ? (
         <div className="space-y-2">
-          <Textarea
-            data-testid="steps-json"
-            value={jsonText}
-            className="min-h-64 font-mono text-xs"
-            onChange={(event) => {
-              const text = event.target.value;
-              setJsonText(text);
-              // 派生基准随合法文本更新（R22 同步深等守卫的回流面）；
-              // 非法中间态置 null——外部权威变化到达时重写显示
-              const parsed = parseStepsOrError(text);
-              jsonReflectedRef.current = parsed.steps;
-              // 终审 #3：合法文本即时上抛父层——父层保存按钮两态可用，
-              // 不上抛则 JSON 态直接保存落库旧 steps + 假成功；不入
-              // history 栈（R4「JSON 编辑不进栈」保持），等值回流由外部
-              // 重置深等守卫消化；非法文本不上抛（父层保持最近合法值）
-              if (parsed.steps !== null) onChange(parsed.steps);
-            }}
-          />
+          {jsonEditing ? (
+            <Textarea
+              data-testid="steps-json"
+              value={jsonText}
+              className="min-h-64 font-mono text-xs"
+              onBlur={() => {
+                // blur 且当前文本合法 → 回查看态；非法滞留编辑态（不硬切）
+                if (parseStepsError(jsonText) === null) finishJsonEditing();
+              }}
+              onChange={(event) => {
+                const text = event.target.value;
+                setJsonText(text);
+                // 派生基准随合法文本更新（R22 同步深等守卫的回流面）；
+                // 非法中间态置 null——外部权威变化到达时重写显示
+                const parsed = parseStepsOrError(text);
+                jsonReflectedRef.current = parsed.steps;
+                // 终审 #3：合法文本即时上抛父层——父层保存按钮两态可用，
+                // 不上抛则 JSON 态直接保存落库旧 steps + 假成功；不入
+                // history 栈（R4「JSON 编辑不进栈」保持），等值回流由外部
+                // 重置深等守卫消化；非法文本不上抛（父层保持最近合法值）
+                if (parsed.steps !== null) onChange(parsed.steps);
+              }}
+            />
+          ) : (
+            <pre
+              data-testid="json-highlight-view"
+              className="min-h-64 whitespace-pre-wrap break-all rounded-md border border-input bg-transparent px-3 py-2 font-mono text-xs leading-5"
+            >
+              {jsonTokens.map((token, index) => (
+                <span key={index} className={JSON_KIND_CLASS[token.kind]}>
+                  {token.text}
+                </span>
+              ))}
+            </pre>
+          )}
+          <div>
+            {jsonEditing ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={jsonError !== null}
+                onClick={finishJsonEditing}
+                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              >
+                <Check className="h-3.5 w-3.5" />
+                {t("uitest:editor.doneEditing")}
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setJsonEditing(true)}
+                className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              >
+                <Pencil className="h-3.5 w-3.5" />
+                {t("uitest:editor.editJson")}
+              </Button>
+            )}
+          </div>
           {jsonError !== null && (
             <p data-testid="json-error" className="text-sm text-destructive">
               {t("uitest:editor.stepsInvalid", { message: jsonError })}

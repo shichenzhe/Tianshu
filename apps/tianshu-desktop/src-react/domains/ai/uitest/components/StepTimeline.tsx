@@ -15,9 +15,11 @@ import {
   Check,
   CircleAlert,
   CircleX,
+  GitBranch,
   Globe,
   MinusCircle,
   MousePointerClick,
+  Repeat,
   ScanText,
   SearchCheck,
   Timer,
@@ -40,7 +42,9 @@ export interface StepTimelineProps {
   results?: UitestStepRow[];
 }
 
-// 编辑器第一批 Task 5 导出化：step-forms 表单头复用同一映射（单源）
+// 编辑器第一批 Task 5 导出化：step-forms 表单头复用同一映射（单源）。
+// EN3（工程版批 1）：loop/branch 两键编译闭合（Repeat/GitBranch）——
+// 块 kind 的完整编辑 UI 后置批 7，此处只保时间线可渲染
 export const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
   goto: Globe,
   act: MousePointerClick,
@@ -48,6 +52,8 @@ export const KIND_ICON: Record<UitestStep["kind"], LucideIcon> = {
   expect: SearchCheck,
   wait: Timer,
   screenshot: Camera,
+  loop: Repeat,
+  branch: GitBranch,
 };
 
 const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {

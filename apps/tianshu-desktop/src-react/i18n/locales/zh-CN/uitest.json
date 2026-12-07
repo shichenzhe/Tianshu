@@ -114,7 +114,9 @@
     "kindExtract": "抽取",
     "kindExpect": "断言",
     "kindWait": "等待",
-    "kindScreenshot": "截图"
+    "kindScreenshot": "截图",
+    "kindLoop": "循环",
+    "kindBranch": "分支"
   },
   "timeline": {
     "invalid": "步骤解析失败",
@@ -283,6 +285,8 @@
     "fieldArgValue": "期望值",
     "fieldArgExpected": "期望数量",
     "fieldArgMaxDiffRatio": "像素差异阈值（0-1）",
+    "fieldArgAttrName": "属性名",
+    "fieldArgAttrValue": "属性值",
     "fieldExtractName": "抽取名",
     "fieldSchemaHint": "结构提示",
     "fieldWaitFor": "等待类型",
@@ -296,6 +300,10 @@
     "reasonSchemaHint": "缺少结构提示",
     "reasonArg": "缺少断言参数",
     "reasonWait": "缺少等待条件",
+    "reasonLoopSource": "缺少循环源（over 与 count 二选一）",
+    "reasonBranchCondition": "缺少分支条件",
+    "reasonBlockSteps": "块内步骤为空",
+    "blockStepFormNote": "循环/分支步骤的结构化编辑将在后续版本提供——当前请经 JSON 模式编辑",
     "addStep": "添加步骤",
     "undo": "撤销",
     "redo": "重做",

@@ -767,12 +767,13 @@ describe("uitest_save_case", () => {
         totalSteps: 4,
       }),
     );
-    // screenshot 步产物落 runs 域
+    // screenshot 步产物落 runs 域（occurrence 0——无重复 index 无后缀）
     expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
       3,
       expect.any(Buffer),
       tmpRoot,
+      0,
     );
     expect(ephemeralCloses).toHaveLength(1);
     expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
@@ -814,12 +815,13 @@ describe("uitest_save_case", () => {
         totalSteps: 3,
       }),
     );
-    // 失败步（index 1）强制截图落 runs 域
+    // 失败步（index 1）强制截图落 runs 域（occurrence 0——无重复 index）
     expect(harness.repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
       1,
       expect.any(Buffer),
       tmpRoot,
+      0,
     );
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
   });

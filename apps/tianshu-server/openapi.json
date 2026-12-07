@@ -584,7 +584,7 @@
     },
     "/info": {
       "get": {
-        "description": "返回服务名、版本、实例标识、能力列表、协议版本与伴生用户名（starter 统一包装）",
+        "description": "返回服务名、版本、实例标识、能力列表、协议版本、团队密钥降级态与伴生用户名（starter 统一包装）",
         "operationId": "InfoController_getInfo",
         "parameters": [],
         "responses": {
@@ -4795,6 +4795,11 @@
                         },
                         "stepsJson": {
                           "type": "string"
+                        },
+                        "configJson": {
+                          "type": "string",
+                          "nullable": true,
+                          "description": "用例级配置 JSON 文本（EN1 工程版批 1，null=全缺省）"
                         },
                         "createdBy": {
                           "type": "string"
@@ -11265,6 +11270,10 @@
             "type": "object",
             "description": "标签 JSON 文本（可缺省/null）"
           },
+          "configJson": {
+            "type": "object",
+            "description": "用例级配置 JSON 文本（EN1 工程版批 1：vars/datasets/viewport 等，可缺省/null=全缺省——旧客户端发布不带字段静默等价）"
+          },
           "credentialRef": {
             "type": "object",
             "description": "团队凭据引用（TeamCredential.id，可缺省——四期四线 R79）"
@@ -11432,6 +11441,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "varsOverride": {
+            "type": "object",
+            "description": "变量覆盖（可选，EN2：调度触发面注入 configJson.vars 之上的调用级变量，字符串键值）"
           }
         },
         "required": [

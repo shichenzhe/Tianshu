@@ -317,7 +317,7 @@ export interface paths {
         };
         /**
          * 服务信息与 capability 协商
-         * @description 返回服务名、版本、实例标识、能力列表、协议版本与伴生用户名（starter 统一包装）
+         * @description 返回服务名、版本、实例标识、能力列表、协议版本、团队密钥降级态与伴生用户名（starter 统一包装）
          */
         get: operations["InfoController_getInfo"];
         put?: never;
@@ -1240,6 +1240,23 @@ export interface paths {
         put?: never;
         /** 手动触发任务（202 受理，不消耗调度字段） */
         post: operations["AutomationController_runNow"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/automation/toggle": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 启停任务（无乐观锁轻量 update） */
+        post: operations["AutomationController_toggle"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2998,16 +3015,20 @@ export interface components {
             providers: components["schemas"]["ProviderWireDto"][];
             /** @description 模型列表 */
             models: components["schemas"]["ModelWireDto"][];
+            /** @description 本次保存的服务商行 id 集（save 响应专有，query/delete 缺省；按载荷顺序） */
+            savedProviderIds?: number[];
+            /** @description 本次保存的模型行 id 集（save 响应专有；按载荷顺序） */
+            savedModelIds?: number[];
         };
         ProviderItemDto: {
             /** @description 服务商标识；缺省新建 */
             id?: number;
-            /** @description 服务商名称 */
-            name: string;
-            /** @description 服务商类型（openai-compatible/ollama 等） */
-            type: string;
-            /** @description 基础地址 */
-            baseUrl: string;
+            /** @description 服务商名称（新建必填；更新缺省保留现值） */
+            name?: string;
+            /** @description 服务商类型（openai-compatible/ollama 等；新建必填，更新缺省保留） */
+            type?: string;
+            /** @description 基础地址（新建必填；更新缺省保留现值） */
+            baseUrl?: string;
             /** @description API 密钥（未配置为 null） */
             apiKey?: string | null;
             /** @description 额外请求头 JSON 字符串（形如 {"X-Key":"v"}；未配置为 null） */
@@ -3018,10 +3039,10 @@ export interface components {
         ModelItemDto: {
             /** @description 模型标识（库内行标识）；缺省新建 */
             id?: number;
-            /** @description 所属服务商 */
-            providerId: number;
-            /** @description 模型标识（上游模型名） */
-            modelId: string;
+            /** @description 所属服务商（新建必填；更新缺省保留现值，携带时对账） */
+            providerId?: number;
+            /** @description 模型标识（上游模型名；新建必填，更新缺省保留） */
+            modelId?: string;
             /** @description 展示名 */
             name?: string | null;
             /** @description 类型 llm|embedding|tts|reranker|asr；缺省 llm */
@@ -3672,6 +3693,12 @@ export interface components {
             /** @description 任务标识 */
             taskId: number;
         };
+        AutomationToggleDto: {
+            /** @description 任务标识 */
+            id: number;
+            /** @description 目标启停态 */
+            enabled: boolean;
+        };
         AutomationRunQueryDto: {
             /** @description 页码（1 起） */
             page: number;
@@ -3742,6 +3769,8 @@ export interface components {
             stepsJson: string;
             /** @description 标签 JSON 文本（可缺省/null） */
             tagsJson?: Record<string, never>;
+            /** @description 用例级配置 JSON 文本（EN1 工程版批 1：vars/datasets/viewport 等，可缺省/null=全缺省——旧客户端发布不带字段静默等价） */
+            configJson?: Record<string, never>;
             /** @description 团队凭据引用（TeamCredential.id，可缺省——四期四线 R79） */
             credentialRef?: Record<string, never>;
         };
@@ -3799,6 +3828,8 @@ export interface components {
             scheduleJson: string;
             /** @description 中心用例 id 列表（非空） */
             centralCaseIds: string[];
+            /** @description 变量覆盖（可选，EN2：调度触发面注入 configJson.vars 之上的调用级变量，字符串键值） */
+            varsOverride?: Record<string, never>;
         };
         UitestTaskIdDto: {
             /** @description 团队调度任务 id */
@@ -6270,6 +6301,37 @@ export interface operations {
             };
         };
     };
+    AutomationController_toggle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AutomationToggleDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: components["schemas"]["TaskRecordDto"];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
     AutomationController_runPage: {
         parameters: {
             query?: never;
@@ -6964,6 +7026,8 @@ export interface operations {
                             tagsJson?: string | null;
                             version: number;
                             stepsJson: string;
+                            /** @description 用例级配置 JSON 文本（EN1 工程版批 1，null=全缺省） */
+                            configJson?: string | null;
                             createdBy?: string;
                             lastModifiedBy?: string;
                             /** Format: date-time */

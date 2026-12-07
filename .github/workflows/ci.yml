@@ -21,7 +21,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # 2026-12-07 裁定 22→26（active LTS，对齐开发态）：22 下原生模块
+          # （better-sqlite3 双 ABI 副本/sqlite-vec）按 node 26 构建的二进制
+          # 加载即炸，checkpoint/vector/graph 族 255 例 node-22-only 红——
+          # 本机 26 全绿掩盖近一周（CI 12-01 首红）。生产兼容由 Docker 镜像
+          # （node 20 builder）冒烟另保，CI 与开发态同版本消除假红面
+          node-version: 26
       - name: Install
         run: npm install
       - name: Lint
@@ -57,7 +62,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # 2026-12-07 裁定 22→26（active LTS，对齐开发态）：22 下原生模块
+          # （better-sqlite3 双 ABI 副本/sqlite-vec）按 node 26 构建的二进制
+          # 加载即炸，checkpoint/vector/graph 族 255 例 node-22-only 红——
+          # 本机 26 全绿掩盖近一周（CI 12-01 首红）。生产兼容由 Docker 镜像
+          # （node 20 builder）冒烟另保，CI 与开发态同版本消除假红面
+          node-version: 26
       - name: Install
         run: npm install
       # 共享包 dist 未入库——mobile/server 经 workspace 链接消费 dist 产物，
@@ -87,7 +97,12 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          # 2026-12-07 裁定 22→26（active LTS，对齐开发态）：22 下原生模块
+          # （better-sqlite3 双 ABI 副本/sqlite-vec）按 node 26 构建的二进制
+          # 加载即炸，checkpoint/vector/graph 族 255 例 node-22-only 红——
+          # 本机 26 全绿掩盖近一周（CI 12-01 首红）。生产兼容由 Docker 镜像
+          # （node 20 builder）冒烟另保，CI 与开发态同版本消除假红面
+          node-version: 26
       - name: Install
         run: npm install
       - name: Build shared packages

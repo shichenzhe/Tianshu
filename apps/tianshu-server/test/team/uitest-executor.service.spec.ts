@@ -1372,6 +1372,57 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     ).toBe(1);
   });
 
+  it('EN6 重试轮次留痕：failed 首跑后重试遇 error → 摘要 error 前缀 [retry 第2次]（真实留痕=两行 TestRun；耗尽 failed 无 error 字段不前缀——桌面 uitest-ipc.test 同构）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'act',
+          action: 'click',
+          locators: [{ by: 'testId', id: 'btn' }],
+        },
+        { kind: 'expect', matcher: 'screenshot', args: {} },
+      ]),
+      configJson: JSON.stringify({ retryCount: 2 }),
+    });
+    behavior.actError = '元素不可点击';
+    service = buildService({
+      // 第二次 launch 起：click 放行、截图改抛——重试 attempt 转 error
+      // 终态（首跑 failed：click 败即停，截图步 skipped 不触达）
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        if (launchCalls.length > 1) {
+          behavior.actError = undefined;
+          behavior.screenshot = async () => {
+            throw new Error('CDP 瞬断');
+          };
+        }
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    // 重试后终态 error（带 errorText）→ 摘要=该 run 且前缀留痕
+    expect(summary.status).toBe('error');
+    expect(summary.error).toMatch(/^\[retry 第2次\]/);
+    expect(summary.error).toContain('视觉步截图失败');
+    // 真实留痕=每 attempt 一行 TestRun（首 failed + 重试 error）
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows.map((r) => r.status).sort()).toEqual(['error', 'failed']);
+    expect(rows.some((r) => r.id === summary.id && r.status === 'error')).toBe(
+      true,
+    );
+  });
+
   it('EN5 datasets 两行两 run：每行独立 TestRun 各自插值、全新会话；全 passed 摘要取首个', async () => {
     const caseId = await insertCase({
       stepsJson: JSON.stringify([{ kind: 'goto', url: '/login?user=${user}' }]),

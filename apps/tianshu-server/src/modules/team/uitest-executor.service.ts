@@ -364,9 +364,11 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     }
     /** 单 run 执行单元（照桌面 executeOnce）：datasets 每行与 retry 每
      *  attempt 各调一次——全新浏览器会话 + 全新 run 行（状态不跨 run 串
-     *  味）；基建面异常（launch/落库/persist 中断）best-effort 把当次 run
-     *  收口 error 后原样上抛——由外层循环传播出 runOnce（后续 dataset 行
-     *  不再执行，桌面同构） */
+     *  味）。中断收口按窗口分两段：launch 失败在 createRun 之前——无行
+     *  可收口，直接上抛（catch 的 runId 守卫跳过收口段）；createRun 后
+     *  任一环中断（runTestSteps/persist/finishRun）best-effort 把当次
+     *  run 收口 error 后原样上抛。两者均由外层循环传播出 runOnce（后续
+     *  dataset 行不再执行，桌面同构） */
     const executeOnce = async (
       datasetRow?: Record<string, string>,
     ): Promise<UitestReplaySummary> => {

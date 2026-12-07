@@ -14,7 +14,12 @@ import { PNG } from "pngjs";
 
 import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
-import { DEFAULT_MAX_DIFF_RATIO, assertUrl, runTestSteps } from "./runner";
+import {
+  DEFAULT_MAX_DIFF_RATIO,
+  GOTO_SETTLE_MS,
+  assertUrl,
+  runTestSteps,
+} from "./runner";
 import type { StepOutcome } from "./runner";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
@@ -93,10 +98,13 @@ describe("runTestSteps", () => {
       { kind: "screenshot", note: "首页" },
     ];
     const onDispose = vi.fn(async () => {});
-    const result = await runTestSteps(driver, steps, {
+    const running = runTestSteps(driver, steps, {
       assertUrl: () => null,
       onDispose,
     });
+    // goto 稳定窗（GOTO_SETTLE_MS）需推进 fake 时钟放行后续步
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS);
+    const result = await running;
     expect(result.status).toBe("passed");
     expect(result.outcomes).toHaveLength(6);
     expect(result.outcomes.map((o) => o.status)).toEqual(
@@ -114,10 +122,12 @@ describe("runTestSteps", () => {
   it("goto 相对 url 以 baseUrl 解析为绝对地址，未填 timeoutMs 取默认值", async () => {
     const driver = makeFakeDriver();
     const steps: UitestStep[] = [{ kind: "goto", url: "/login" }];
-    const result = await runTestSteps(driver, steps, {
+    const running = runTestSteps(driver, steps, {
       baseUrl: "https://example.com",
       assertUrl: () => null,
     });
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS);
+    const result = await running;
     expect(result.status).toBe("passed");
     expect(driver.goto).toHaveBeenCalledWith(
       "https://example.com/login",
@@ -155,6 +165,27 @@ describe("runTestSteps", () => {
     expect(driver.goto).not.toHaveBeenCalled();
   });
 
+  it("goto 后稳定窗：goto 返回后 500ms 内后续步不启动，settle 计入步时长（h6 竞态热修）", async () => {
+    const driver = makeFakeDriver();
+    const steps: UitestStep[] = [
+      { kind: "goto", url: "https://example.com" },
+      { kind: "act", action: "click", locators: [{ by: "testId", id: "btn" }] },
+    ];
+    const running = runTestSteps(driver, steps, { assertUrl: () => null });
+    // goto 已返回（微任务随 advance 结算）但稳定窗未满：后续 act 不得启动
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS - 1);
+    expect(driver.goto).toHaveBeenCalledTimes(1);
+    expect(driver.act).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await running;
+    expect(result.status).toBe("passed");
+    expect(driver.act).toHaveBeenCalledTimes(1);
+    // 诚实计时：settle 计入 goto 步 durationMs（与总预算口径一致）
+    expect(result.outcomes[0].durationMs).toBeGreaterThanOrEqual(
+      GOTO_SETTLE_MS,
+    );
+  });
+
   it("失败即停：第 2 步 driver 抛错 → 该步 failed，第 3+ 步全 skipped，onStep 按序回调", async () => {
     const driver = makeFakeDriver();
     driver.act.mockRejectedValueOnce(new Error("元素不可点击"));
@@ -166,13 +197,15 @@ describe("runTestSteps", () => {
     ];
     const seen: StepOutcome[] = [];
     const onDispose = vi.fn(async () => {});
-    const result = await runTestSteps(driver, steps, {
+    const running = runTestSteps(driver, steps, {
       assertUrl: () => null,
       onStep: (outcome: StepOutcome) => {
         seen.push(outcome);
       },
       onDispose,
     });
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS);
+    const result = await running;
     expect(result.status).toBe("failed");
     expect(result.error).toBeUndefined();
     expect(result.outcomes[0].status).toBe("passed");
@@ -350,9 +383,13 @@ describe("runTestSteps", () => {
       { kind: "screenshot" },
       { kind: "screenshot" },
     ];
-    const result = await runTestSteps(driver, steps, {
+    const running = runTestSteps(driver, steps, {
       assertUrl: () => null,
     });
+    // goto 稳定窗时钟放行（setSystemTime 只移表不触发定时器——settle
+    // 定时器仍需 advance 触发，goto 步才收口 passed）
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS);
+    const result = await running;
     expect(result.status).toBe("error");
     expect(result.error).toContain("预算");
     expect(result.error).toContain(String(RUN_BUDGET_MS));

@@ -62,6 +62,13 @@ export interface VisualContext {
  */
 export const DEFAULT_MAX_DIFF_RATIO = 0.02;
 
+/**
+ * goto 后稳定窗（ms）：goto 返回即后续 act 与 SPA 框架异步挂载竞态
+ * （click 落在未挂监听的控件上=静默无效）；h6 案例实证 0ms 失败/
+ * 300ms 稳定（2026-12-07），500 留余量。
+ */
+export const GOTO_SETTLE_MS = 500;
+
 /** 单步结果（skipped 也占位——outcomes 与 steps 等长对齐） */
 export interface StepOutcome {
   index: number;
@@ -97,6 +104,11 @@ export interface RunTestStepsOptions {
 /** 未知异常转可读文案 */
 function describeError(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** 稳定窗等待（模块内无既有 sleep 工具——同 playwright-driver.ts 私有实现口径） */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 /**
@@ -356,6 +368,10 @@ async function runStep(
       if (denied !== null) return finish("failed", denied);
       try {
         await limit(driver.goto(target, timeoutMs));
+        // 稳定窗：goto 返回 ≠ 页面可交互，等 GOTO_SETTLE_MS 再放行后续步
+        // （仅 goto 分支——act/expect/wait 语义不变；固定时长有界，不入
+        // 单步 race，settle 计入步 durationMs 与总预算口径）
+        await sleep(GOTO_SETTLE_MS);
         return finish("passed");
       } catch (cause) {
         return finish("failed", describeError(cause));

@@ -15,7 +15,9 @@
  *   inputValue），无 locators 按整页 body 取文，统一截断
  *   EXTRACT_TEXT_MAX_CHARS（结构化解析留消费方，本层返回纯文本）；
  * - wait：selector→轮询定位链至命中；url→轮询 page.url() 包含目标；
- *   timeout→直睡 ms；前两态超时抛错（runner 转该步 failed）；
+ *   timeout→直睡 ms；networkidle→转发 page.waitForLoadState（替身未
+ *   实现显式抛错）；netMock→显式拒收（执行面批 2，防静默假通过）；
+ *   前两态超时抛错（runner 转该步 failed）；
  * - screenshot：page.screenshot({ fullPage: true }) 返回 Buffer。
  * - viewportScreenshot（三期视觉比对，R24/R28）：page.screenshot 复用
  *   通道取视口图（fullPage: false）——尺寸确定性由宿主 context 显式
@@ -60,6 +62,14 @@ export interface PlaywrightPageLike {
   getByTestId(id: string): PlaywrightLocatorLike;
   url(): string;
   title(): Promise<string>;
+  /**
+   * EN4 networkidle 等待面（可选——真身 Playwright Page 有，结构化替身
+   * 可不实现；未实现时 wait for=networkidle 步 failed 带明确文案）
+   */
+  waitForLoadState?(
+    state: "networkidle",
+    options?: { timeout?: number },
+  ): Promise<void>;
   goto(url: string, options?: { timeout?: number }): Promise<unknown>;
   screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
@@ -479,9 +489,12 @@ async function extractStep(
 }
 
 /**
- * wait 三态：selector→轮询定位链至命中（resolveLocator 未命中/读取异常
+ * wait 五态：selector→轮询定位链至命中（resolveLocator 未命中/读取异常
  * 均按未见计）；url→轮询 page.url() 包含目标；timeout→直睡 ms（ms 本即
- * 目标时长，不受 timeoutMs 轮询约束）。前两态超时抛错带实际态。
+ * 目标时长，不受 timeoutMs 轮询约束）；networkidle→转发 waitForLoadState
+ * （替身未实现属驱动能力缺失，快速抛错不进轮询）；netMock→显式拒收
+ * （执行面批 2 落地，防 exhaustive switch 静默 undefined→假通过）。
+ * 前两态超时抛错带实际态。
  */
 async function waitStep(
   page: PlaywrightPageLike,
@@ -518,6 +531,19 @@ async function waitStep(
       }
       return;
     }
+    case "networkidle": {
+      if (page.waitForLoadState === undefined) {
+        throw new Error(
+          "当前驱动不支持 networkidle 等待（需真实 Playwright 页面）",
+        );
+      }
+      await page.waitForLoadState("networkidle", { timeout: timeoutMs });
+      return;
+    }
+    case "netMock":
+      throw new Error(
+        "wait for=netMock 属网络执行面（uitest 批 2 落地），当前版本未支持",
+      );
   }
 }
 

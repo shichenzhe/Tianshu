@@ -6,7 +6,9 @@
 // 抛错、无 locators 走 body；EN4 五属性态探测与 url re: 正则——非法
 // 表达式前置预编译快速抛错）；screenshot fullPage Buffer；extract 定向
 // innerText 与 inputValue 回退、8KB 截断、无 locators 整页 body；wait 三态
-// （selector 轮询至命中/超时抛错、url 轮询、timeout 直睡）。
+// （selector 轮询至命中/超时抛错、url 轮询、timeout 直睡）；wait EN4 两态
+// （networkidle 转发 waitForLoadState——替身未实现显式抛错、netMock 批 2
+// 前显式拒收防静默通过）。
 // fake timers 控轮询节拍（advanceTimersByTimeAsync 驱动 sleep 与 Date.now）；
 // 末条编译期见证：真实 playwright Page/Locator 结构可赋值最小面（临时
 // tsconfig 严格自查时生效——运行时仅空对象占位断言）。
@@ -23,6 +25,9 @@ import type { UitestDriver } from "./runner";
 
 /** driver.expect 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
 type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
+
+/** driver.wait 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
+type DriverWaitStep = Parameters<UitestDriver["wait"]>[0];
 
 /** 全方法 vi.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
 function makeMockLocator() {
@@ -724,5 +729,58 @@ describe("matcher 扩充探测（EN4）", () => {
     ).rejects.toThrow(/非法/);
     await rejection;
     expect(page.url).not.toHaveBeenCalled();
+  });
+});
+
+/** EN4 wait 扩展用：无 waitForLoadState 的基础 mock page（可选方法替身
+ * 不实现是合法态——真身 Playwright Page 有，缺省即走不支持路径） */
+function mockPageBasic() {
+  return makeMockPage().page;
+}
+
+/** EN4 wait 扩展用：mock page 加 waitForLoadState（networkidle 消费面） */
+function mockPageWithWaitForLoadState(
+  impl: (state: "networkidle", opts?: { timeout?: number }) => Promise<void>,
+) {
+  const page: PlaywrightPageLike = mockPageBasic();
+  page.waitForLoadState = vi.fn(impl);
+  return page;
+}
+
+/** 单发 wait：直调即落定（新两态不轮询——networkidle 直转发，两拒绝态
+ * 构造即抛，无需 fake timers 走表；同步挂断言无未处理拒绝窗口） */
+function waitStepOnce(page: PlaywrightPageLike, step: DriverWaitStep) {
+  return makePlaywrightDriver(page).wait(step);
+}
+
+describe("wait 扩展（EN4）", () => {
+  it("networkidle 转发 waitForLoadState", async () => {
+    // opts 注解随接口可选形（driver 恒传 timeout，断言 toEqual 见证）
+    const calls: Array<[string, { timeout?: number }]> = [];
+    const page = mockPageWithWaitForLoadState(async (state, opts) => {
+      calls.push([state, opts!]);
+    });
+    await waitStepOnce(page, {
+      kind: "wait",
+      for: "networkidle",
+      timeoutMs: 5000,
+    });
+    expect(calls).toEqual([["networkidle", { timeout: 5000 }]]);
+  });
+  it("驱动不支持 networkidle → 明确抛错", async () => {
+    const page = mockPageBasic(); // 无 waitForLoadState
+    await expect(
+      waitStepOnce(page, { kind: "wait", for: "networkidle" }),
+    ).rejects.toThrow(/不支持 networkidle/);
+  });
+  it("netMock 态快速抛错（批2 前显式拒收）", async () => {
+    const page = mockPageBasic();
+    await expect(
+      waitStepOnce(page, {
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "https://x/**",
+      }),
+    ).rejects.toThrow(/批 2/);
   });
 });

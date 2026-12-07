@@ -1540,6 +1540,65 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     // skipped——本例钉住透传面）
     expect(steps.map((s) => s.status)).toEqual(['passed', 'failed', 'failed']);
   });
+
+  it('EN3 平铺截图 occurrence：loop 两轮 screenshot 子步两文件（k=0/k=1 后缀）+ 异 index 重置 k=0（桌面 persistUitestOutcomes 同构）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        {
+          kind: 'loop',
+          count: 2,
+          steps: [{ kind: 'screenshot', note: '轮内取证' }],
+        },
+        { kind: 'screenshot', note: '收尾取证' },
+      ]),
+    });
+    // 产物内容按序可区分——证明先写文件未被后写覆盖（同名覆盖缺陷即
+    // step-0.png 内容被 shot-2 覆盖且 DB 首行 relPath 指向被覆盖文件）
+    let shotSeq = 0;
+    behavior.screenshot = async () => Buffer.from(`shot-${++shotSeq}`);
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    const run = await db.prisma.testRun.findFirstOrThrow({
+      where: { centralCaseId: caseId },
+    });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: run.id },
+    });
+    // 平铺四行（uuid 主键无插入序——按产物/index 分组断言；子步行标题
+    // 沿 stepTitleOf 快照 index 推导为父步「loop」，不以 title 区分）：
+    // loop 两轮 screenshot 子步（index 0 同 index）+ 块通过摘要（无截图）+
+    // 收尾主步（index 1）
+    expect(steps).toHaveLength(4);
+    // 同 index 两产物 k=0/k=1 两文件名（后缀防同名覆盖）；异 index 重置 k=0
+    expect(
+      steps
+        .filter((s) => s.stepIndex === 0 && s.screenshotRelPath !== null)
+        .map((s) => s.screenshotRelPath)
+        .sort(),
+    ).toEqual([
+      `uitest/runs/${run.id}/step-0-1.png`,
+      `uitest/runs/${run.id}/step-0.png`,
+    ]);
+    // 块通过摘要行照常落表（无截图产物）
+    const loopSummary = steps.find(
+      (s) => s.stepIndex === 0 && s.screenshotRelPath === null,
+    );
+    expect(loopSummary?.status).toBe('passed');
+    expect(
+      steps.filter((s) => s.stepIndex === 1).map((s) => s.screenshotRelPath),
+    ).toEqual([`uitest/runs/${run.id}/step-1.png`]);
+    const runsDir = join(dataRoot, 'uitest', 'runs', run.id);
+    expect(readFileSync(join(runsDir, 'step-0.png')).toString()).toBe('shot-1');
+    expect(readFileSync(join(runsDir, 'step-0-1.png')).toString()).toBe(
+      'shot-2',
+    );
+    expect(readFileSync(join(runsDir, 'step-1.png')).toString()).toBe('shot-3');
+  });
 });
 
 // —— browser-supply 解析链 ——

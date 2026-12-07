@@ -625,6 +625,13 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
    * 存证（取图失败仅缺 relPath 不拦当步）、screenshot 步产物归档 runs
    * 域；逐步 appendStep（error/skipped 步无存证——error 步的 fullPage
    * 兜底不触达防存证图铸成基线，终审 Important-1 污染链）。
+   * EN3 平铺落表（工程版批 1，桌面 Task 6 同构）：loop/branch 子步
+   * outcome 与父步同 index——重复 index 的截图按「同 index 第几次出现」
+   * （0 基 occurrence）加 -<k> 后缀防同名覆盖（k=0 文件名与既有
+   * step-<n>.png 逐字节一致——无重复 index 的历史行为零变化）。已知
+   * 边界（桌面同款可接受降级）：视觉 diff 的 diffByStep Map 同 index
+   * 覆盖，UI 显示最后一张；appendStep 平铺行照常逐条落库（无
+   * (runId, stepIndex) 唯一约束）。
    */
   private async persistOutcomes(
     runId: string,
@@ -633,7 +640,13 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     driver: ReturnType<typeof makePlaywrightDriver>,
     diffByStep: ReadonlyMap<number, string>,
   ): Promise<void> {
+    // 同 index 出现计数（EN3 平铺）：截图文件名 occurrence 后缀的依据
+    // ——计数按 outcome 行递增（含无截图行，与桌面 persistUitestOutcomes
+    // 同口径），非按实际落盘张数
+    const indexOccurrence = new Map<number, number>();
     for (const outcome of outcomes) {
+      const occurrence = indexOccurrence.get(outcome.index) ?? 0;
+      indexOccurrence.set(outcome.index, occurrence + 1);
       let screenshotRelPath: string | null = null;
       if (outcome.kind === 'expect' && outcome.screenshot) {
         // 视觉 expect 步：outcome.screenshot=比对用视口图，成败均归档
@@ -641,17 +654,24 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
           runId,
           outcome.index,
           outcome.screenshot,
+          occurrence,
         );
       } else if (outcome.status === 'failed') {
         // 失败步强制存证（fullPage）；取图失败仅缺 relPath 不拦当步
         const data = await driver.screenshot().catch(() => null);
         if (data)
-          screenshotRelPath = await this.saveShot(runId, outcome.index, data);
+          screenshotRelPath = await this.saveShot(
+            runId,
+            outcome.index,
+            data,
+            occurrence,
+          );
       } else if (outcome.kind === 'screenshot' && outcome.screenshot) {
         screenshotRelPath = await this.saveShot(
           runId,
           outcome.index,
           outcome.screenshot,
+          occurrence,
         );
       }
       await this.repo.appendStep(runId, {
@@ -667,17 +687,25 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** 失败/截图步产物：写 <dataRoot>/uitest/runs/<runId>/step-<n>.png，
-   *  返回相对路径（正斜杠）供 screenshotRelPath 落库（照桌面 saveStepScreenshot
-   *  形状；runId 为 uuid 字符串） */
+   *  返回相对路径（正斜杠）供 screenshotRelPath 落库（照桌面
+   *  saveStepScreenshot 形状；runId 为 uuid 字符串）。occurrence（EN3
+   *  平铺，桌面 Task 6 同构）：同 index 第几次出现（0 基）——loop/branch
+   *  子步与父步同 index，重复 index 的截图按 step-<n>-<k>.png 加后缀防
+   *  同名覆盖；缺省 0 文件名与既有 step-<n>.png 逐字节一致（无重复
+   *  index 的历史行为零变化） */
   private async saveShot(
     runId: string,
     stepIndex: number,
     data: Buffer,
+    occurrence = 0,
   ): Promise<string> {
-    const rel = `uitest/runs/${runId}/step-${stepIndex}.png`;
+    const fileName = `step-${stepIndex}${
+      occurrence > 0 ? `-${occurrence}` : ''
+    }.png`;
+    const rel = `uitest/runs/${runId}/${fileName}`;
     const dir = path.join(this.dataRoot, 'uitest', 'runs', runId);
     await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, `step-${stepIndex}.png`), data);
+    await writeFile(path.join(dir, fileName), data);
     return rel;
   }
 

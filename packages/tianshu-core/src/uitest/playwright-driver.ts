@@ -7,7 +7,7 @@
  *   press(value 当键名)/hover 直调 locator 方法；scroll 走 page.mouse.wheel
  *   (0, value 数值化缺省 400)（像素量；locator 仍先解析，随动作一并校验
  *   定位链有效）；
- * - expect：五 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
+ * - expect：十 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
  *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
  *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
  *   缺必需 args 键属结构配置错误，快速抛错不进轮询；
@@ -44,6 +44,10 @@ export type PlaywrightLocatorLike = Pick<
   | "hover"
   | "innerText"
   | "inputValue"
+  | "getAttribute"
+  | "isEnabled"
+  | "isEditable"
+  | "isChecked"
 >;
 
 /** playwright Page 裁剪的最小页面面（真实 Page / 结构化 mock 同位注入） */
@@ -55,6 +59,7 @@ export interface PlaywrightPageLike {
   getByPlaceholder(text: string): PlaywrightLocatorLike;
   getByTestId(id: string): PlaywrightLocatorLike;
   url(): string;
+  title(): Promise<string>;
   goto(url: string, options?: { timeout?: number }): Promise<unknown>;
   screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
@@ -245,15 +250,44 @@ async function probeVisible(
   }
 }
 
-/** url：page.url() 包含 args.contains（不触达 locator） */
+/**
+ * url 的 re: 表达式编译：非法返回 undefined（两处消费同源——expectStep
+ * 前置段快速抛错、probeUrl 轮询内防御兜底，避免重复 try/catch）。
+ */
+function tryCompileUrlRegex(source: string): RegExp | undefined {
+  try {
+    return new RegExp(source);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * url：page.url() 包含 args.contains（不触达 locator）；值以 re: 开头转
+ * RegExp test（正则预编译在 expectStep 前置段——非法属结构错误不进轮询，
+ * 此处 try/catch 为防御兜底）。
+ */
 function probeUrl(page: PlaywrightPageLike, step: ExpectStep): CheckResult {
-  const expected = String(step.args.contains);
+  const raw = String(step.args.contains);
+  if (raw.startsWith("re:")) {
+    const re = tryCompileUrlRegex(raw.slice(3));
+    if (re === undefined) {
+      return { passed: false, diff: `re: 表达式非法：${raw.slice(3)}` };
+    }
+    const actual = page.url();
+    return re.test(actual)
+      ? ok()
+      : {
+          passed: false,
+          diff: `url 期望匹配 /${raw.slice(3)}/，实际「${actual}」`,
+        };
+  }
   const actual = page.url();
-  return actual.includes(expected)
+  return actual.includes(raw)
     ? ok()
     : {
         passed: false,
-        diff: `期望 url 包含「${expected}」，实际「${actual}」`,
+        diff: `期望 url 包含「${raw}」，实际「${actual}」`,
       };
 }
 
@@ -289,9 +323,9 @@ async function probeCount(
 }
 
 /**
- * 五定向 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
+ * 十定向 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
  * Exclude screenshot：视觉 matcher 由 runner 视觉分支截流（R24/R42），
- * driver expect 只见五定向探测。
+ * driver expect 只见十定向探测（五定向 + EN4 五属性态，2026-12-07）。
  */
 type DirectedMatcher = Exclude<ExpectStep["matcher"], "screenshot">;
 const EXPECT_PROBES: Record<
@@ -306,15 +340,70 @@ const EXPECT_PROBES: Record<
   url: probeUrl,
   value: probeValue,
   count: probeCount,
+  attr: async (page, step) => {
+    const name = String(step.args.name);
+    const expected =
+      step.args.value !== undefined ? String(step.args.value) : undefined;
+    return withLocator(page, step.locators, async (locator) => {
+      const actual = await locator.getAttribute(name);
+      if (expected === undefined) {
+        return actual !== null
+          ? ok()
+          : { passed: false, diff: `属性「${name}」不存在` };
+      }
+      return actual === expected
+        ? ok()
+        : {
+            passed: false,
+            diff: `属性「${name}」期望「${expected}」，实际「${actual}」`,
+          };
+    });
+  },
+  title: async (page, step) => {
+    const expected = String(step.args.text);
+    const actual = await page.title();
+    return actual.includes(expected)
+      ? ok()
+      : {
+          passed: false,
+          diff: `title 期望含「${expected}」，实际「${actual}」`,
+        };
+  },
+  enabled: async (page, step) =>
+    withLocator(page, step.locators, async (locator) =>
+      (await locator.isEnabled())
+        ? ok()
+        : { passed: false, diff: "期望元素可用，实际禁用" },
+    ),
+  editable: async (page, step) =>
+    withLocator(page, step.locators, async (locator) =>
+      (await locator.isEditable())
+        ? ok()
+        : { passed: false, diff: "期望元素可编辑，实际只读" },
+    ),
+  checked: async (page, step) =>
+    withLocator(page, step.locators, async (locator) =>
+      (await locator.isChecked())
+        ? ok()
+        : { passed: false, diff: "期望元素已勾选，实际未选" },
+    ),
 };
 
-/** matcher → 必需 args 键（visible 无参；缺键属结构配置错误） */
+/**
+ * matcher → 必需 args 键（visible/enabled/editable/checked 无参；attr 的
+ * value 可选——缺省只验属性存在性；缺键属结构配置错误）
+ */
 const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   text: "text",
   visible: undefined,
   url: "contains",
   value: "value",
   count: "expected",
+  attr: "name",
+  title: "text",
+  enabled: undefined,
+  editable: undefined,
+  checked: undefined,
 };
 
 /**
@@ -333,13 +422,24 @@ async function expectStep(
       "screenshot matcher 应由 runner 视觉分支处理，不进 driver expect",
     );
   }
-  // 截流守卫后收窄为五定向 matcher（闭包内窄化失效，取局部快照）
+  // 截流守卫后收窄为十定向 matcher（闭包内窄化失效，取局部快照）
   const matcher: DirectedMatcher = step.matcher;
   const argKey = REQUIRED_ARG_KEY[matcher];
   if (argKey !== undefined && step.args[argKey] === undefined) {
     throw new Error(
       `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
     );
+  }
+  // url matcher 的 re: 正则前置预编译：非法属结构配置错误，快速抛错
+  // 不进轮询（轮询内恒 false 会烧满 timeoutMs——与缺 args 键同层）
+  if (matcher === "url") {
+    const raw = String(step.args.contains);
+    if (
+      raw.startsWith("re:") &&
+      tryCompileUrlRegex(raw.slice(3)) === undefined
+    ) {
+      throw new Error(`re: 表达式非法：${raw.slice(3)}`);
+    }
   }
   let lastDiff = "断言失败（未取到检查结果）";
   const met = await pollUntil(step.timeoutMs ?? STEP_TIMEOUT_MS, async () => {

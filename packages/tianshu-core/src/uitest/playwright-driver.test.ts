@@ -1,9 +1,10 @@
 // uitest 批 Task 4：core Playwright driver 单测——page/locator 全结构化
 // mock（vi.fn 注入，不起真浏览器）：resolveLocator 六 hint 构造映射（role
 // 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 六动作映射
-// （scroll 像素量与缺省 400/非数值兜底）；expect 五 matcher 正向匹配与轮询
+// （scroll 像素量与缺省 400/非数值兜底）；expect 十 matcher 正向匹配与轮询
 // 重试（首查即中不轮询/延迟命中/超时 diff 实际 vs 预期、缺 args 键快速
-// 抛错、无 locators 走 body）；screenshot fullPage Buffer；extract 定向
+// 抛错、无 locators 走 body；EN4 五属性态探测与 url re: 正则——非法
+// 表达式前置预编译快速抛错）；screenshot fullPage Buffer；extract 定向
 // innerText 与 inputValue 回退、8KB 截断、无 locators 整页 body；wait 三态
 // （selector 轮询至命中/超时抛错、url 轮询、timeout 直睡）。
 // fake timers 控轮询节拍（advanceTimersByTimeAsync 驱动 sleep 与 Date.now）；
@@ -18,6 +19,10 @@ import type {
   PlaywrightLocatorLike,
   PlaywrightPageLike,
 } from "./playwright-driver";
+import type { UitestDriver } from "./runner";
+
+/** driver.expect 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
+type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
 
 /** 全方法 vi.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
 function makeMockLocator() {
@@ -31,6 +36,11 @@ function makeMockLocator() {
     hover: vi.fn(async () => {}),
     innerText: vi.fn(async () => ""),
     inputValue: vi.fn(async () => ""),
+    // EN4 属性态探测面（缺省：无属性、三布尔可用态——按用例覆写）
+    getAttribute: vi.fn(async (_name: string) => null),
+    isEnabled: vi.fn(async () => true),
+    isEditable: vi.fn(async () => true),
+    isChecked: vi.fn(async () => true),
   };
 }
 
@@ -60,6 +70,7 @@ function makeMockPage() {
       selector === "body" ? loc.body : loc.css,
     ),
     url: vi.fn((): string => "https://example.com/"),
+    title: vi.fn(async (): Promise<string> => ""),
     goto: vi.fn(async (_url: string, _options?: { timeout?: number }) => null),
     screenshot: vi.fn(async () => Buffer.from("fake-png")),
     mouse: { wheel: vi.fn(async () => {}) },
@@ -573,5 +584,145 @@ describe("makePlaywrightDriver", () => {
     const locatorLike: PlaywrightLocatorLike = {} as unknown as Locator;
     expect(pageLike.url).toBeUndefined();
     expect(locatorLike.count).toBeUndefined();
+  });
+});
+
+/** EN4 探测用：全 locator 槽位覆写同名方法（链路无关——resolveLocator
+ *  命中任一槽位均取到覆写行为） */
+function mockPageWithLocator(
+  overrides: Partial<
+    Pick<
+      PlaywrightLocatorLike,
+      "getAttribute" | "isEnabled" | "isEditable" | "isChecked"
+    >
+  >,
+) {
+  const { page, loc } = makeMockPage();
+  for (const locator of Object.values(loc)) {
+    Object.assign(locator, overrides);
+  }
+  return page;
+}
+
+/** EN4 探测用：page.title 覆写（title matcher 消费面） */
+function mockPageWithTitle(title: string) {
+  const { page } = makeMockPage();
+  page.title.mockResolvedValue(title);
+  return page;
+}
+
+/** EN4 探测用：page.url 覆写（url re: 消费面） */
+function mockPageWithUrl(url: string) {
+  const { page } = makeMockPage();
+  page.url.mockReturnValue(url);
+  return page;
+}
+
+/** 组装最小 expect 步（无 locators——按 body 回退） */
+function mkExpect(
+  matcher: DriverExpectStep["matcher"],
+  args: DriverExpectStep["args"],
+) {
+  return { kind: "expect" as const, matcher, args };
+}
+
+/** 单发 expect：缺省补小 timeoutMs（负路径轮询快速走完不拖真实时间），
+ * 走表后 advance 驱动 fake timers 落定（首查即中的用例不受影响） */
+async function expectStepOnce(
+  page: PlaywrightPageLike,
+  step: DriverExpectStep,
+) {
+  const running = makePlaywrightDriver(page).expect({
+    ...step,
+    timeoutMs: step.timeoutMs ?? 200,
+  });
+  await vi.advanceTimersByTimeAsync(300);
+  return running;
+}
+
+describe("matcher 扩充探测（EN4）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("attr 按属性名取值比对", async () => {
+    const page = mockPageWithLocator({ getAttribute: async () => "x-1" });
+    const r = await expectStepOnce(page, {
+      kind: "expect",
+      matcher: "attr",
+      locators: [{ by: "testId", id: "a" }],
+      args: { name: "data-id", value: "x-1" },
+    });
+    expect(r.passed).toBe(true);
+  });
+
+  it("attr 缺 value 时只验存在性", async () => {
+    const page = mockPageWithLocator({ getAttribute: async () => null });
+    const r = await expectStepOnce(page, {
+      kind: "expect",
+      matcher: "attr",
+      locators: [{ by: "css", selector: "#a" }],
+      args: { name: "data-x" },
+    });
+    expect(r.passed).toBe(false);
+  });
+
+  it("enabled/editable/checked 布尔探测", async () => {
+    const page = mockPageWithLocator({
+      isEnabled: async () => true,
+      isEditable: async () => false,
+      isChecked: async () => true,
+    });
+    expect((await expectStepOnce(page, mkExpect("enabled", {}))).passed).toBe(
+      true,
+    );
+    expect((await expectStepOnce(page, mkExpect("editable", {}))).passed).toBe(
+      false,
+    );
+    expect((await expectStepOnce(page, mkExpect("checked", {}))).passed).toBe(
+      true,
+    );
+  });
+
+  it("title 探测 page.title 含期望", async () => {
+    const page = mockPageWithTitle("控制台 - 天枢");
+    expect(
+      (
+        await expectStepOnce(page, {
+          kind: "expect",
+          matcher: "title",
+          args: { text: "天枢" },
+        })
+      ).passed,
+    ).toBe(true);
+  });
+
+  it("url re: 前缀正则", async () => {
+    const page = mockPageWithUrl("https://x.app/module/ai/graphs/42");
+    const r = await expectStepOnce(page, {
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "re:graphs/\\d+" },
+    });
+    expect(r.passed).toBe(true);
+  });
+
+  it("url re: 非法表达式 → 前置预编译快速抛错（不进轮询）", async () => {
+    const page = mockPageWithUrl("https://example.com/");
+    // 断言先挂再走表——拒绝即时发生，迟挂会成未处理拒绝
+    const rejection = expect(
+      makePlaywrightDriver(page).expect({
+        kind: "expect",
+        matcher: "url",
+        args: { contains: "re:([unclosed" },
+        timeoutMs: 200,
+      }),
+    ).rejects.toThrow(/非法/);
+    await rejection;
+    expect(page.url).not.toHaveBeenCalled();
   });
 });

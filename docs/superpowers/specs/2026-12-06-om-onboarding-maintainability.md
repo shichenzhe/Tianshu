@@ -36,7 +36,7 @@
 | 面 | 结果 |
 |---|---|
 | packages 477 例 | ✅ 全绿 |
-| desktop vitest | ✅ 6323 过 + 7 环境红（4 文件：binary-resolver×2/file-tools×3/e2e-crypto/run-session-view——**非本批引入双证据**：①基线对照——checkout ec5f623c 无我任何改动跑同样 7 红；②主树合并后同样 7 红（非 worktree 差异）。属 AR 批已归因的「残 4 flaky 文件」族在当前机器态的既有红（OpenSSL 低阶点行为/unzip/symlink/组件时序），主树行动项） |
+| desktop vitest | ✅ 6323 过 + 7 红（**非本批引入双证据**：①基线对照——checkout ec5f623c 无我任何改动跑同样 7 红；②主树合并后同样 7 红（非 worktree 差异））。**2026-12-07 终局定性**（ci-red-triage 批 `9ae5a594`，推翻本表初版「环境红」归因）：file-tools×3 = C1 批 `fe8e88a6`（11-25）漏迁 ToolResult 结构化断言（错误臂已变 `{error,message,code}`，实现防护全部正常）；run-session-view×1 = C2 批 `628a35a1`（11-29）漏更 fixture（`return []` 与新门控自相矛盾）与 react-query 异步等待——**4 个实为陈旧测试非环境红**，已修复；e2e-crypto×1 = 真环境红（vitest 4 对 root 外 packages/*/src 源码的 builtin mock 不传播——root 内 electron/ 正常，root 内外是唯一分野；低阶防线提取 assertNonZeroSharedSecret 导出纯函数直测），已修复；仅 binary-resolver×2 维持环境红定性（缺浏览器二进制，AR 批已挂账） |
 | server jest | ✅ 149/1557 全绿（每刀+终态） |
 | server lint | ✅ 0 错（P1-1 清偿） |
 | e2e:server | ①-⑤ 段全 PASS（chat 双链路/团队鉴权/用例库/vault 明文不落盘）；⑥ server Playwright 批超时——**主树同样超时**（非 worktree 差异），与 desktop binary-resolver 红同族：本机 chromium/OpenSSL 环境态既有问题，登记主树行动项（非本批引入，基线对照成立） |

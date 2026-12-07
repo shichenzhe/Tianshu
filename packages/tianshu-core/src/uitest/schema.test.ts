@@ -168,6 +168,11 @@ describe("loop/branch schema（EN3）", () => {
     const steps = [{ kind: "loop", over: "ids", count: 2, steps: [] }];
     expect(() => parseSteps(JSON.stringify(steps))).toThrow(/二选一/);
   });
+  it("over 与 count 都缺拒收", () => {
+    expect(() =>
+      parseSteps(JSON.stringify([{ kind: "loop", steps: [] }])),
+    ).toThrow(/二选一/);
+  });
   it("count 越界拒收（1-100）", () => {
     const steps = [{ kind: "loop", count: 101, steps: [] }];
     expect(() => parseSteps(JSON.stringify(steps))).toThrow();
@@ -192,6 +197,12 @@ describe("loop/branch schema（EN3）", () => {
       },
     ];
     expect(() => parseSteps(JSON.stringify(steps))).toThrow();
+  });
+  it("branch 缺 then 拒收", () => {
+    const steps = [
+      { kind: "branch", condition: { left: "x", op: "eq", right: "y" } },
+    ];
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow(/then/);
   });
   it("嵌套 2 层合法", () => {
     const steps = [

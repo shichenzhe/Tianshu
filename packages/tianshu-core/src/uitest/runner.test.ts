@@ -977,8 +977,9 @@ describe("stopOnFailure（EN1）", () => {
   });
 
   it("false 时插值失败步继续且 act outcome 带 action（Task 5 评审形态对称收口）", async () => {
+    const seen: string[] = [];
     const result = await runTestSteps(
-      fakeDriverWith(),
+      fakeDriverWithActCapture(seen),
       [
         {
           kind: "act",
@@ -995,6 +996,13 @@ describe("stopOnFailure（EN1）", () => {
     expect(result.outcomes[0].detail).toContain("ghost");
     expect(result.outcomes[0].action).toBe("fill");
     expect(result.outcomes[1].status).toBe("passed"); // failed 续跑
+    expect(result.outcomes[1].action).toBe("click"); // 第二条是 click 步本体
+    // outcomes 与 steps 等长对齐（评审 P0 回归锚：插值失败步不得
+    // fall-through 以未插值原步再执行——曾产 index=0 双条目）
+    expect(result.outcomes).toHaveLength(2);
+    // 插值失败步不触达 driver（对齐既有「不触达」口径）：seen 只含
+    // click 步产出（value 缺省空串），无 ${ghost} 字面量、无双执行
+    expect(seen).toEqual([""]);
   });
 
   it("false 时块内 failed 停块（后续轮不跑）、外层主步继续", async () => {

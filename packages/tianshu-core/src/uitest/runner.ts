@@ -788,7 +788,12 @@ async function executeSteps(
         });
         executedEnd = i + 1;
         failed = true;
+        // 开关两态都不得再执行原步：outcome 已产出，fall-through 会以未
+        // 插值原步进 runStep（driver 收到 ${var} 字面量 + index=该步的
+        // 重复 outcome，破坏 outcomes 与 steps 等长对齐不变式）——false
+        // 续跑的是后续步（continue），true 随 break 收口
         if (stopOnFailure) break;
+        continue;
       }
       // EN3 块 kind 分流：loop/branch 不进 runStep（单步语义面），块执
       // 行闭包复用同池 runtimeVars；executedEnd 先行更新——块内子步

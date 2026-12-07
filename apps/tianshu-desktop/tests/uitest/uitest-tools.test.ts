@@ -533,7 +533,11 @@ describe("uitest_act", () => {
     const out = await byName("uitest_act").execute(CTX, {
       action: "click",
       ref: "e5",
+      // 短轮询窗（core 2026-12-07 起 act 定位解析纳入 timeout 轮询窗——
+      // 元素异步渲染未到按中间态轮询，窗尽才判「定位链未命中」）
+      timeoutMs: 100,
     });
+    expect(toolResultText(out)).toContain("定位链未命中");
     expect(toolResultText(out)).toMatch(
       /重新.*uitest_snapshot|uitest_snapshot.*重新/,
     );
@@ -546,7 +550,12 @@ describe("uitest_act", () => {
       roleCount: 0,
     });
     const { byName, repo } = await prepared(page);
-    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    // 同上：短轮询窗让窗尽失败快速结算
+    await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+      timeoutMs: 100,
+    });
     await byName("uitest_save_case").execute(CTX, { name: "t" });
     const steps = JSON.parse(
       repo.createCase.mock.calls[0][0].stepsJson,
@@ -779,11 +788,16 @@ describe("uitest_save_case", () => {
   });
 
   it("验证失败：通过率/首失败 detail 回喂；失败步强制截图；run 收口 failed", async () => {
-    // 临时页元素消失（roleCount 0）→ 重放 act 快速失败（避开 expect 轮询
-    // 与 runner race 的同界竞态——core T4 已文档化的先到先停边界）
-    const harness = makeHarness({
-      ephemeralPage: makePage({ bodyText: "登录成功", roleCount: 0 }),
-    });
+    // 临时页动作即拒（click reject）→ 重放 act 快速失败：不依赖定位链
+    // 窗尽路径（core 2026-12-07 起 act 定位解析纳入 timeout 轮询窗，窗尽
+    // 才判「定位链未命中」，默认 10s 窗会让本用例跑满窗）；即时拒绝同
+    // 避开 expect 轮询与 runner race 的同界竞态（core T4 已文档化的
+    // 先到先停边界）
+    const ephemeralPage = makePage({ bodyText: "登录成功" });
+    ephemeralPage.roleLocator.click.mockRejectedValue(
+      new Error("元素不可点击"),
+    );
+    const harness = makeHarness({ ephemeralPage });
     await harness
       .byName("uitest_open")
       .execute(CTX, { url: "https://example.com/" });
@@ -805,7 +819,7 @@ describe("uitest_save_case", () => {
     expect(text).toContain("failed");
     expect(text).toContain("步骤 2");
     expect(text).toContain("act");
-    expect(text).toContain("定位链未命中");
+    expect(text).toContain("元素不可点击");
     expect(harness.repo.finishRun).toHaveBeenCalledWith(
       77,
       expect.objectContaining({

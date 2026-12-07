@@ -1,7 +1,9 @@
 // uitest 批 Task 4：core Playwright driver 单测——page/locator 全结构化
 // mock（vi.fn 注入，不起真浏览器）：resolveLocator 六 hint 构造映射（role
 // 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 六动作映射
-// （scroll 像素量与缺省 400/非数值兜底）；expect 五 matcher 正向匹配与轮询
+// （scroll 像素量与缺省 400/非数值兜底）与定位解析轮询窗（元素窗内延迟
+// 出现照常执行/窗尽抛恰「定位链未命中」/timeoutMs 短窗早抛与缺省
+// ACT_LOCATOR_TIMEOUT_MS——h6 2026-12-07 goto 后 AJAX 加载竞态）；expect 五 matcher 正向匹配与轮询
 // 重试（首查即中不轮询/延迟命中/超时 diff 实际 vs 预期、缺 args 键快速
 // 抛错、无 locators 走 body）；screenshot fullPage Buffer；extract 定向
 // innerText 与 inputValue 回退、8KB 截断、无 locators 整页 body；wait 三态
@@ -12,7 +14,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Locator, Page } from "playwright-core";
 
-import { EXTRACT_TEXT_MAX_CHARS } from "./playwright-driver";
+import {
+  ACT_LOCATOR_TIMEOUT_MS,
+  EXTRACT_TEXT_MAX_CHARS,
+} from "./playwright-driver";
 import { makePlaywrightDriver, resolveLocator } from "./playwright-driver";
 import type {
   PlaywrightLocatorLike,
@@ -232,6 +237,77 @@ describe("makePlaywrightDriver", () => {
       value: "abc",
     });
     expect(page.mouse.wheel).toHaveBeenLastCalledWith(0, 400);
+  });
+
+  it("act 定位轮询窗：元素窗内延迟出现——前几轮 count=0 后出现，click 照常执行", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "testId", id: "btn" }],
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(loc.testId.click).toHaveBeenCalledTimes(1);
+    expect(loc.testId.count.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("act 定位轮询窗：scroll 分支同经轮询窗——延迟出现后滚动执行", async () => {
+    const { page, loc } = makeMockPage();
+    loc.css.count.mockResolvedValueOnce(0).mockResolvedValue(1);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: ".list" }],
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(150);
+    await running;
+    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 400);
+    expect(loc.css.count.mock.calls.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("act 定位轮询窗：窗尽未命中 → 抛恰「定位链未命中」，timeoutMs 短窗早抛", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "testId", id: "btn" }],
+      timeoutMs: 300,
+    });
+    // 断言先挂再走表——拒绝发生在 advance 窗口内，迟挂会成未处理拒绝；
+    // 正则锚定全文——文案与 resolveLocator 直抛逐字一致（错误分类依赖）
+    const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(400);
+    await rejection;
+    expect(loc.testId.click).not.toHaveBeenCalled();
+  });
+
+  it("act 定位轮询窗：缺省取 ACT_LOCATOR_TIMEOUT_MS——窗内持续轮询，窗尽抛错", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "testId", id: "btn" }],
+    });
+    const rejection = expect(running).rejects.toThrow("定位链未命中");
+    // 缺省窗内（10s）不早抛——持续以 100ms 节拍探测（即时判定只剩 1 次）
+    await vi.advanceTimersByTimeAsync(ACT_LOCATOR_TIMEOUT_MS - 1_000);
+    expect(loc.testId.count.mock.calls.length).toBeGreaterThan(50);
+    // 窗尽后结算拒绝
+    await vi.advanceTimersByTimeAsync(1_100);
+    await rejection;
   });
 
   it("expect text：首查即中不进轮询，diff 为空", async () => {

@@ -3,10 +3,13 @@
  * 把 PlaywrightPageLike 适配为 UitestDriver（Task 2 执行核注入面），六 kind
  * 行为契约：
  * - goto：page.goto(url, { timeout })——timeout 为 runner 预算钳后透传值；
- * - act：resolveLocator 定位后按六动作映射——click/fill(value)/select(value)/
- *   press(value 当键名)/hover 直调 locator 方法；scroll 走 page.mouse.wheel
- *   (0, value 数值化缺省 400)（像素量；locator 仍先解析，随动作一并校验
- *   定位链有效）；
+ * - act：resolveLocator 纳入 pollUntil 轮询窗（step.timeoutMs，缺省
+ *   ACT_LOCATOR_TIMEOUT_MS——元素异步渲染未到是轮询正常中间态，窗尽
+ *   才判定位链未命中）后按六动作映射——click/fill(value)/select(value)/
+ *   press(value 当键名)/hover 直调 locator 方法（命中后仍走 Playwright
+ *   actionable auto-wait，本层不另传 timeout）；scroll 走 page.mouse.wheel
+ *   (0, value 数值化缺省 400)（像素量；locator 仍先经同一轮询窗解析，
+ *   随动作一并校验定位链有效）；
  * - expect：五 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
  *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
  *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
@@ -66,6 +69,14 @@ const POLL_INTERVAL_MS = 100;
 export const EXTRACT_TEXT_MAX_CHARS = 8 * 1024;
 /** diff 用实际值预览长度（长文本截断保可读） */
 const DIFF_PREVIEW_CHARS = 200;
+/**
+ * act 定位解析轮询窗缺省（ms）——元素异步渲染未到是轮询正常中间态：
+ * act 定位解析与 expect 同语义等待，窗尽才判定位链未命中（h6 案例
+ * 2026-12-07 组织列表 AJAX 加载竞态——goto 后页面刚导航、列表还在
+ * 加载，即时判定把 Playwright 原生 auto-wait 短路成「定位链未命中」
+ * 误报）。
+ */
+export const ACT_LOCATOR_TIMEOUT_MS = 10_000;
 
 type ActStep = Extract<UitestStep, { kind: "act" }>;
 type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
@@ -161,9 +172,33 @@ function preview(text: string): string {
     : text;
 }
 
-/** act 六动作映射（定位先行：链有效性随动作一并校验） */
+/**
+ * act 六动作映射（定位先行）：定位解析纳入 pollUntil 轮询窗——窗长
+ * step.timeoutMs（缺省 ACT_LOCATOR_TIMEOUT_MS），元素异步渲染未到按
+ * 本轮未命中计继续轮询，窗尽才判「定位链未命中」（文案与
+ * resolveLocator 直抛逐字一致——既有测试/错误分类依赖）。窗内命中后
+ * click/fill 等动作仍走 Playwright actionable auto-wait（本层不向
+ * locator 动作另传 timeout，避免双重限时语义）；scroll 分支同经轮询窗
+ * （统一语义：动作前定位链必须有效）。
+ */
 async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
-  const locator = await resolveLocator(page, step.locators);
+  let resolved: PlaywrightLocatorLike | undefined;
+  const met = await pollUntil(
+    step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS,
+    async () => {
+      try {
+        resolved = await resolveLocator(page, step.locators);
+        return true;
+      } catch {
+        return false;
+      }
+    },
+  );
+  if (!met || resolved === undefined) {
+    // 窗尽未命中（met=true 必已赋值 resolved，undefined 只剩窗尽一路）
+    throw new Error("定位链未命中");
+  }
+  const locator = resolved;
   const value = step.value ?? "";
   switch (step.action) {
     case "click":

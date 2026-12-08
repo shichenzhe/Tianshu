@@ -319,7 +319,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("二十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道）", () => {
+  it("二十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -334,6 +334,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runList",
         "uitest:runGet",
         "uitest:screenshotRead",
+        "uitest:traceRead",
         "uitest:setBaseline",
         "uitest:credentialList",
         "uitest:credentialRename",
@@ -349,7 +350,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:pickCancel",
       ]),
     );
-    expect(channels).toHaveLength(22);
+    expect(channels).toHaveLength(23);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -2891,5 +2892,218 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
       handler("uitest:runCase")(undefined, UID, 5, false, undefined, 42),
     ).rejects.toThrow("harReplayPath 必须为字符串");
     expect(prismaStub.testRun.create.mock.calls.length).toBe(created);
+  });
+});
+
+/** 工程版批 5（EN13 trace 轻量版 Task 2）：replayCase run 终态
+ *  runs/<runId>/trace.json 落盘（buildUitestTrace 组装单源 core，宿主只
+ *  IO——network 缓冲取自 driver.network()，目录 mkdir 自带：纯非视觉 run
+ *  无 saveDiff 触点）+ uitest:traceRead 归属读通道（照 runGet 形态：
+ *  getRunWithSteps 验归属，非本人与不存在同报 {trace:null} 不泄露存在性
+ *  ——盘上有档也拒；ENOENT/档损坏宽容 null）；落盘失败吞错记日志不掩
+ *  run 结论（照 saveDiff/HAR 可观测口径）。归属区间语义（含首不含尾）
+ *  的穷举在 core runner.test buildUitestTrace describe——此处只证宿主
+ *  接线：缓冲经真实 makePlaywrightDriver 装配（page.on 挂事件 registry）
+ *  流入 trace。 */
+describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", () => {
+  /** runs/<runId>/trace.json 盘上路径 */
+  function tracePath(runId: number): string {
+    return path.join(
+      appDataHome(),
+      "uitest",
+      "runs",
+      String(runId),
+      "trace.json",
+    );
+  }
+
+  /** getRunWithSteps 归属链桩（run 9 存在且归 UID） */
+  function stubOwnedRun() {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+  }
+
+  /** runs/9 子树逐用例清场（断言失败也不漏产物到后续用例——inline
+   *  rmSync 在 throw 路径会跳过） */
+  afterEach(() => {
+    rmSync(path.dirname(tracePath(9)), { recursive: true, force: true });
+  });
+
+  it("replayCase 后盘上 trace.json：version:1、steps 长度=步数、network 为数组（替身 page 无 on → 空数组）", async () => {
+    stubHappyPath();
+
+    await replayCase(UID, 5);
+
+    expect(existsSync(tracePath(9))).toBe(true);
+    const trace = JSON.parse(readFileSync(tracePath(9), "utf-8"));
+    expect(trace.version).toBe(1);
+    expect(trace.runId).toBe(9);
+    expect(trace.caseId).toBe(5);
+    expect(typeof trace.finishedAt).toBe("number");
+    expect(trace.steps).toHaveLength(1); // makeCaseRow 缺省单 goto 步
+    expect(trace.steps[0]).toMatchObject({
+      index: 0,
+      kind: "goto",
+      status: "passed",
+      durationMs: expect.any(Number),
+    });
+    expect(Array.isArray(trace.network)).toBe(true);
+    expect(trace.network).toEqual([]);
+    expect(trace.networkBuffered).toBe(0);
+  });
+
+  it("driver.network 缓冲 → trace.steps[].network 区间归属正确（步执行中派发 request 事件，构造已知 ts/startedAt）", async () => {
+    // 带 page.on 的 fake page（driver.network 装配条件——替身无 on 时
+    // network 键不落）：goto 步执行中派发当步 request 事件（ts 落当步
+    // [startedAt, startedAt+durationMs)——dispatch 后 15ms 睡眠撑开区间
+    // 宽度，保严格右开归属确定性）
+    const listeners = new Map<string, ((arg: unknown) => void)[]>();
+    const page = {
+      ...makeFakePage(),
+      on: (event: string, handler: (arg: unknown) => void) => {
+        const list = listeners.get(event) ?? [];
+        list.push(handler);
+        listeners.set(event, list);
+      },
+      goto: vi.fn(async (url: string) => {
+        for (const h of listeners.get("request") ?? []) {
+          h({ url: () => `net:${url}`, method: () => "GET" });
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+        return null;
+      }),
+    };
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        stepsJson: '[{"kind":"goto","url":"/a"},{"kind":"goto","url":"/b"}]',
+      }),
+    );
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    hostMock.openEphemeral.mockResolvedValue({
+      page,
+      close: vi.fn(async () => {}),
+    });
+
+    await replayCase(UID, 5);
+
+    const trace = JSON.parse(readFileSync(tracePath(9), "utf-8"));
+    expect(trace.steps).toHaveLength(2);
+    // 每步恰收当步区间内条目（不窜位）；ts 与 startedAt/durationMs 均
+    // 真值驱动（Task 1 startedAt 落 outcome），断言区间自洽
+    expect(trace.steps[0].network.map((e: { url: string }) => e.url)).toEqual([
+      "net:http://example.com/a",
+    ]);
+    expect(trace.steps[1].network.map((e: { url: string }) => e.url)).toEqual([
+      "net:http://example.com/b",
+    ]);
+    for (const step of trace.steps) {
+      expect(step.startedAt).toBeLessThanOrEqual(step.network[0].ts);
+      expect(step.network[0].ts).toBeLessThan(
+        step.startedAt + step.durationMs,
+      );
+    }
+    // 顶层全量快照（ts 升序）+ 计数
+    expect(trace.network.map((e: { url: string }) => e.url)).toEqual([
+      "net:http://example.com/a",
+      "net:http://example.com/b",
+    ]);
+    expect(trace.networkBuffered).toBe(2);
+  });
+
+  it("traceRead：归属 run + 盘上 trace.json → 返回 trace 对象", async () => {
+    stubOwnedRun();
+    const onDisk = {
+      version: 1,
+      runId: 9,
+      caseId: 5,
+      finishedAt: 123,
+      steps: [
+        {
+          index: 0,
+          kind: "goto",
+          status: "passed",
+          durationMs: 2,
+          network: [],
+        },
+      ],
+      network: [],
+      networkBuffered: 0,
+    };
+    mkdirSync(path.dirname(tracePath(9)), { recursive: true });
+    writeFileSync(tracePath(9), JSON.stringify(onDisk));
+
+    const result = (await handler("uitest:traceRead")(
+      undefined,
+      UID,
+      9,
+    )) as { trace: unknown };
+
+    expect(result).toEqual({ trace: onDisk });
+  });
+
+  it("traceRead：旧 run 无 trace 文件 / 档损坏 → { trace: null }（宽容）；runId 非整数拒绝", async () => {
+    stubOwnedRun();
+    // 批 5 前旧 run：runs/9/ 目录整个不存在（ENOENT）
+    await expect(
+      handler("uitest:traceRead")(undefined, UID, 9),
+    ).resolves.toEqual({ trace: null });
+    // 档损坏（非法 JSON）同样宽容 null——前端段隐藏
+    mkdirSync(path.dirname(tracePath(9)), { recursive: true });
+    writeFileSync(tracePath(9), "{not-json");
+    await expect(
+      handler("uitest:traceRead")(undefined, UID, 9),
+    ).resolves.toEqual({ trace: null });
+    // 入参口径照 runGet 族（requireIntId）
+    await expect(
+      handler("uitest:traceRead")(undefined, UID, "9"),
+    ).rejects.toThrow("runId 必须为整数");
+  });
+
+  it("traceRead：他人 runId → 归属拒绝（getRunWithSteps null 同报 { trace:null }，盘上有档也拒、不泄露存在性）", async () => {
+    // run 行在（id 9 存在）但归属链 userId 不匹配 → findFirst null
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    mkdirSync(path.dirname(tracePath(9)), { recursive: true });
+    writeFileSync(tracePath(9), JSON.stringify({ version: 1 }));
+
+    await expect(
+      handler("uitest:traceRead")(undefined, UID, 9),
+    ).resolves.toEqual({ trace: null });
+    expect(prismaStub.testRun.findUnique).toHaveBeenCalledWith({
+      where: { id: 9 },
+    });
+  });
+
+  it("trace 落盘失败 → 吞错 warn 留痕不掩 run 结论（照 saveDiff/HAR 可观测口径）", async () => {
+    stubHappyPath();
+    // 落盘失败替身：trace.json 位置预置目录（writeFileSync 必 EISDIR——
+    // 比 chmod 只读更确定性，不依赖非 root 运行）
+    mkdirSync(tracePath(9), { recursive: true });
+
+    const summary = await replayCase(UID, 5);
+
+    // run 结论照常收口（不被吞错改写成 error）
+    expect(summary).toEqual({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "passed" }),
+      select: { caseId: true },
+    });
+    expect(
+      logMock.warn.mock.calls.some((c) =>
+        String(c[0]).includes("uitest trace 落盘失败"),
+      ),
+    ).toBe(true);
   });
 });

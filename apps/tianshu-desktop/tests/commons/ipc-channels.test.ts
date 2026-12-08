@@ -137,6 +137,8 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:runList",
     "uitest:runGet",
     "uitest:screenshotRead",
+    // trace 读（工程版批 5 EN13）：run 终态 trace.json 归属读
+    "uitest:traceRead",
     // 凭据 vault 三通道（三期 Task 5，R35/R36）
     "uitest:credentialList",
     "uitest:credentialRename",
@@ -148,7 +150,7 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:pickCancel",
   ] as const;
 
-  it("invoke 放行 uitest 十六通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + 凭据三 + 录制四）", () => {
+  it("invoke 放行 uitest 十七通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 凭据三 + 录制四）", () => {
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

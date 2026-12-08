@@ -12,7 +12,10 @@
  *   （source==="channel"）记 Winston warn；
  * - IPC 十四通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
- *   getRunWithSteps（归属内含）；screenshotRead 先 runGet 验归属 + 截图
+ *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
+ *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
+ *   buildUitestTrace 组装落盘——落盘失败吞错记日志不掩 run 结论；旧
+ *   run 无档/损坏宽容 {trace:null}）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
  *   前缀校验，防 ../ 穿越与跨 run 越权读取；三期 R27 扩基线域
  *   uitest/baselines/<run.caseId>/——C1 同款绑定）；runCase 重放（无会话
@@ -53,6 +56,7 @@ import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
   baselineFileName,
+  buildUitestTrace,
   harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
@@ -63,6 +67,7 @@ import {
   type UitestCaseConfig,
   type UitestNetMock,
   type UitestStep,
+  type UitestTrace,
   type VisualContext,
 } from "@tianshu/core";
 import { ENDPOINTS } from "@tianshu/protocol";
@@ -794,6 +799,34 @@ export async function replayCase(
             ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
         });
+        // EN13 trace 轻量版（批 5 裁定 6）：run 终态组装落盘——aria 经
+        // 返回 outcomes 按引用可见（裁定 1，不经 onStep）；network 缓冲
+        // 此处现取（Task 0 C3：finally ephemeral.close() 收口前）；
+        // 落盘失败吞错记日志不掩 run 结论（照 saveDiff 口径）
+        try {
+          const trace = buildUitestTrace(
+            runId,
+            caseId,
+            results.outcomes,
+            driver.network?.() ?? [],
+            Date.now(),
+          );
+          // Task 0 C2：runs/<runId>/ 目录 mkdir 只由视觉步 saveDiff 触发
+          // ——trace 落盘自带 mkdirSync
+          mkdirSync(path.join(uitestRunsDir(), String(runId)), {
+            recursive: true,
+          });
+          writeFileSync(
+            path.join(uitestRunsDir(), String(runId), "trace.json"),
+            JSON.stringify(trace),
+          );
+        } catch (cause) {
+          // Task 0 D2：本文件 Log 形态为单参模板串（Winston printf 只取
+          // message，第二对象参会丢）——照既有 describeCause 形
+          Log.warn(
+            `uitest trace 落盘失败（不影响 run 结论）: ${describeCause(cause)}`,
+          );
+        }
         await persistUitestOutcomes(
           UitestRepo,
           runId,
@@ -1123,6 +1156,31 @@ export function registerUitestIpc(
     // 归属内含（run → case → userId；非本人与不存在同报 null 不泄露存在性）
     return UitestRepo.getRunWithSteps(requireIntId(runId, "runId"), userId);
   });
+
+  // EN13 trace 轻量版（批 5）：run 终态 trace.json 归属读——照 runGet
+  // 形态验归属（非本人与不存在同报 {trace:null} 不泄露存在性）；旧 run
+  // 无文件（批 5 前无 trace）/ 档损坏宽容 null（前端段隐藏，不报错）
+  handleUser(
+    "uitest:traceRead",
+    async (_event, userId, runId: unknown) => {
+      const id = requireIntId(runId, "runId");
+      const owned = await UitestRepo.getRunWithSteps(id, userId);
+      if (!owned) return { trace: null };
+      try {
+        return {
+          trace: JSON.parse(
+            readFileSync(
+              path.join(uitestRunsDir(), String(id), "trace.json"),
+              "utf-8",
+            ),
+          ) as UitestTrace,
+        };
+      } catch {
+        // 旧 run 无 trace 或档损坏——宽容 null（前端段隐藏）
+        return { trace: null };
+      }
+    },
+  );
 
   handleUser(
     "uitest:screenshotRead",

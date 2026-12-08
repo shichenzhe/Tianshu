@@ -213,6 +213,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:runList",
   "uitest:runGet",
   "uitest:screenshotRead",
+  // traceRead（工程版批 5 EN13）：run 终态 trace.json 归属读——
+  // {trace: UitestTrace | null}（旧 run 无档宽容 null）
+  "uitest:traceRead",
   "uitest:setBaseline",
   "uitest:credentialList",
   "uitest:credentialRename",

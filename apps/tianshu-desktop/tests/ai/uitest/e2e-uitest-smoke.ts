@@ -1,8 +1,8 @@
 /**
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
- * 增路径 H；工程版批 2 Task 7 增路径 I）：真浏览器端到端验证——单进程
- * 跑完九条路径，退出码即结果：
+ * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J）：
+ * 真浏览器端到端验证——单进程跑完十条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -81,6 +81,21 @@
  *   /api/data → 服务端翻转响应后以该文件走 replayCase harReplayPath
  *   重放 passed——渲染出自 HAR 桩、真穿透即红）。①③走真 replayCase，
  *   ②直跑 runTestSteps（路径 A 同形状）。
+ * - 路径 J 批 3 save_case configJson 全链（工程版批 3 Task 6 收口门，
+ *   EN10/EN11 贯通）：真 UitestHost 工具直调（路径 C 先例）+ 内存仓 repo
+ *   变体（裁定 10：createCase/updateCase 落内存 Map、getCase 回带保存行
+ *   含 configJson——save_case 验证重放读的是保存后重读的行非 args，既有
+ *   makeRepoStub 的 getCase null 语义被路径 C 依赖不动）——三场景：
+ *   ①configJson 产生→落库→重读消费闭环（netMocks 桩草案 + vars 同行
+ *   落库；验证重放从重读行解出 vars 插值 ${apiLabel} 2/2 步 passed——
+ *   重读消费真贯通，getCase 回 null 即 UitestVarError 红；实况申报：
+ *   netMocks 落库但 save_case 验证重放不注册桩（EN10 spec「人审后生
+ *   效」——拦截面在 replayCase，路径 I 场景 1 已锚），页面渲染真实响应
+ *   api:real-j 非 fixture）；②对照：不带 configJson 同页重放（真实响应
+ *   穿透在场 + 行 configJson 归一 null——桩规则泄漏进本腿即红）；③自愈
+ *   回喂段（EN11）：必败 expect → 回喂含「失败步 aria 快照（自愈上下
+ *   文）：」+「本次重放网络请求」段标题（真 chrome ariaSnapshot/网络记
+ *   录面真走到）+ finishRun(failed) 收口。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -151,6 +166,7 @@ import type {
   ToolDefinition,
 } from "../../../electron/domains/ai/agent/file-tools.ts";
 import type UitestRepo from "../../../electron/domains/ai/uitest/uitest.repo.ts";
+import type { UitestHost } from "../../../electron/domains/ai/uitest/uitest-browser.ts";
 import type { BinaryResolution } from "../../../electron/domains/ai/uitest/binary-resolver.ts";
 import type {
   PickResult,
@@ -2269,6 +2285,336 @@ async function runPathI(
   }
 }
 
+// —— 路径 J：批 3 save_case configJson 全链（工程版批 3 Task 6 收口门） ——
+
+/** 批 3 路径 J 被测页：#api-state 随 /japi/data 响应渲染（save_case 验证
+ *  重放 openEphemeral 独立 context 真穿透渲染 real-j）；r.json() 不校验
+ *  content-type（fetch 语义），startPageServer 零扩展定案沿用（路径 I 同款） */
+const J_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批3 configJson 测试页</title></head><body>",
+  "<main>",
+  "  <h1>批3 configJson 测试页</h1>",
+  '  <span id="api-state">api:pending</span>',
+  "</main>",
+  "<script>",
+  "  fetch('/japi/data').then(function (r) { return r.json(); }).then(function (j) {",
+  "    document.getElementById('api-state').textContent = 'api:' + j.v;",
+  "  });",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** 内存仓行形状（TestCaseRow 的 save_case 消费面裁剪：configJson 重读 +
+ *  登录态两源 null——resolveStorageState 两源皆无走匿名重放） */
+interface RepoStoreRow {
+  id: number;
+  userId: number;
+  workspaceId: number;
+  name: string;
+  description: string | null;
+  baseUrl: string | null;
+  stepsJson: string;
+  configJson: string | null;
+  credentialId: number | null;
+  centralId: string | null;
+  storageStateRelPath: string | null;
+}
+
+/** 路径 J 内存仓 repo stub 变体（批 3 裁定 10）：createCase/updateCase
+ *  落内存 Map、getCase 回带保存行（含 configJson）——save_case 验证重放
+ *  读的是保存后重读的行（repo.getCase → parseCaseConfig）而非 args；既有
+ *  makeRepoStub 的 getCase null 语义被路径 C 依赖，不动它另造本变体。
+ *  run 面照 makeRepoStub 形状记录进 calls；凭据面兜底 noop（被测页无
+ *  cookie/localStorage——exportSessionStorageState 空态 null 不触铸） */
+function makeRepoStoreStub(calls: RepoStubCalls): {
+  repo: typeof UitestRepo;
+  rows: Map<number, RepoStoreRow>;
+} {
+  const rows = new Map<number, RepoStoreRow>();
+  let nextId = 51;
+  const repo = {
+    createCase: async (input: {
+      userId: number;
+      workspaceId: number;
+      name: string;
+      description?: string;
+      baseUrl?: string;
+      stepsJson: string;
+      configJson?: string;
+    }) => {
+      const id = nextId++;
+      rows.set(id, {
+        id,
+        userId: input.userId,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        description: input.description ?? null,
+        baseUrl: input.baseUrl ?? null,
+        stepsJson: input.stepsJson,
+        configJson: input.configJson ?? null,
+        credentialId: null,
+        centralId: null,
+        storageStateRelPath: null,
+      });
+      return { id };
+    },
+    updateCase: async (
+      caseId: number,
+      _userId: number,
+      patch: Record<string, unknown>,
+    ) => {
+      const row = rows.get(caseId);
+      if (row) Object.assign(row, patch);
+      return { id: caseId };
+    },
+    getCase: async (caseId: number, _userId: number) =>
+      rows.get(caseId) ?? null,
+    deleteCase: async () => 0,
+    listCases: async () => [],
+    lastRunOfCase: async () => null,
+    listRuns: async () => [],
+    getRunWithSteps: async () => null,
+    markOrphanRunsError: async () => 0,
+    createRun: async (input: Record<string, unknown>) => {
+      calls.createRun.push({ ...input });
+      return { id: 1 };
+    },
+    recordStepResult: async (runId: number, o: Record<string, unknown>) => {
+      calls.recordStepResult.push({ runId, ...o });
+    },
+    finishRun: async (runId: number, o: Record<string, unknown>) => {
+      calls.finishRun.push({ runId, ...o });
+    },
+    saveStepScreenshot: async (
+      runId: number,
+      stepIndex: number,
+      data: Buffer,
+    ) => {
+      calls.saveStepScreenshot.push({ runId, stepIndex, bytes: data.length });
+      return `uitest/runs/${runId}/step-${stepIndex}.png`;
+    },
+    saveSessionScreenshot: async (sessionId: number, data: Buffer) => {
+      calls.saveSessionScreenshot.push({ sessionId, bytes: data.length });
+      return `uitest/session/${sessionId}/shot-e2e.png`;
+    },
+    createCredential: async () => ({ id: 88 }),
+    updateCredentialBlob: async () => {},
+    getCredential: async () => null,
+    touchCredentialUsed: async () => {},
+  } as unknown as typeof UitestRepo;
+  return { repo, rows };
+}
+
+/**
+ * 路径 J 主体：批 3 save_case configJson 全链真 Chromium 收口（EN10 产生
+ * →落库→重读消费 + EN11 自愈回喂）——复用路径 C 的真 UitestHost（launch/
+ * resolveBinary 已接线），repo 换内存仓变体（裁定 10）。三场景各一条 pass；
+ * 任一断言不成立即红。
+ *
+ * 实况申报（与 plan Task 6 场景 1 措辞的差异）：save_case 验证重放只消
+ * 费重读行的 vars/stopOnFailure（uitest-tools.ts runTestSteps 调用面），
+ * netMocks 落库但验证重放不注册桩——EN10 spec「人审后生效」的拦截面在
+ * replayCase（路径 I 场景 1 已锚拦截命中）。故场景 1 的重读消费断言经
+ * vars 插值承载（getCase 回 null 即 UitestVarError 步 failed 即红，判别
+ * 力等价），页面渲染真实响应 api:real-j（桩若泄漏注册反而本腿红——双向
+ * 判别）；netMocks 落库锚直接断内存仓归一行。
+ */
+async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
+  const { makeUitestTools } =
+    await import("../../../electron/domains/ai/uitest/uitest-tools.ts");
+  const jServer = await startPageServer((url) => {
+    const p = url.split("?")[0];
+    if (p === "/japi/data") return JSON.stringify({ v: "real-j" });
+    return J_PAGE_HTML;
+  });
+  const jUrl = `http://127.0.0.1:${jServer.port}/`;
+  const calls: RepoStubCalls = {
+    createRun: [],
+    recordStepResult: [],
+    finishRun: [],
+    saveStepScreenshot: [],
+    saveSessionScreenshot: [],
+  };
+  const { repo, rows } = makeRepoStoreStub(calls);
+  const tools = makeUitestTools({
+    host,
+    repo,
+    shotsRootDir: () => workDir,
+    storageStatesDir: () => workDir,
+    baselinesDir: () => workDir,
+    harDir: () => workDir,
+  });
+  const ctx: ToolContext = {
+    workspacePath: workDir,
+    sessionId: 11,
+    userId: 1,
+    workspaceId: 1,
+  };
+  const runTool = makeToolRunner(tools as ToolDefinition<never>[], ctx);
+  try {
+    await runTool("uitest_open", { url: jUrl });
+
+    // —— 场景 1：configJson 产生→落库→重读消费闭环 ——
+    // netMocks 桩草案（EN10 产生物）+ vars 同行：验证重放从重读行解出
+    // vars 插值 ${apiLabel}——expect 文本插值后=「api:real-j」（页面真实
+    // 穿透渲染）；重读不发生（getCase null）即 UitestVarError 步 failed，
+    // 桩若被（错误地）注册则渲染 fixture 同样 failed——两向皆红，判别力
+    // 承载在「状态 passed」本身
+    const saveMsg = await runTool("uitest_save_case", {
+      name: "e2e 批3-configJson闭环",
+      steps: [
+        { kind: "goto", url: jUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "${apiLabel}" },
+        },
+      ],
+      configJson: JSON.stringify({
+        netMocks: [
+          {
+            urlPattern: "**/japi/data",
+            respond: {
+              status: 200,
+              body: JSON.stringify({ v: "fixture-j" }),
+              headers: { "content-type": "application/json" },
+            },
+          },
+        ],
+        vars: { apiLabel: "api:real-j" },
+      }),
+    });
+    if (
+      !saveMsg.includes("用例已保存") ||
+      !saveMsg.includes("2/2 步通过") ||
+      !saveMsg.includes("状态 passed")
+    ) {
+      fail(
+        "路径J configJson 闭环",
+        `回喂缺保存/2/2 通过/passed 文案：${saveMsg.slice(0, 300)}`,
+      );
+    }
+    const savedRow = [...rows.values()].find(
+      (r) => r.name === "e2e 批3-configJson闭环",
+    );
+    if (!savedRow) fail("路径J configJson 落库", "内存仓无保存行");
+    const savedCfg = JSON.parse(savedRow.configJson ?? "null") as {
+      netMocks?: Array<{ urlPattern?: string; respond?: { body?: string } }>;
+      vars?: Record<string, string>;
+    };
+    if (
+      savedCfg.netMocks?.[0]?.urlPattern !== "**/japi/data" ||
+      !(savedCfg.netMocks?.[0]?.respond?.body ?? "").includes("fixture-j") ||
+      savedCfg.vars?.apiLabel !== "api:real-j"
+    ) {
+      fail(
+        "路径J configJson 落库",
+        `归一行缺 netMocks/vars：${savedRow.configJson}`,
+      );
+    }
+    pass(
+      "路径J 场景1 configJson 产生→落库→重读消费闭环",
+      "save_case configJson（netMocks 桩草案+vars）→ 内存仓归一行 netMocks[0].urlPattern=**/japi/data+vars.apiLabel 落库；验证重放从重读行解出 vars 插值 ${apiLabel} 2/2 步 passed——重读消费真贯通（getCase 回 null 即 UitestVarError 红）；页面渲染 api:real-j 真实穿透（netMocks 落库但验证重放不注册桩——拦截面属 replayCase，路径 I 场景1 已锚；桩若泄漏注册本腿即红）",
+    );
+
+    // —— 场景 2：对照（不带 configJson → 真实响应穿透渲染；泄漏判别）——
+    const controlMsg = await runTool("uitest_save_case", {
+      name: "e2e 批3-configJson对照",
+      steps: [
+        { kind: "goto", url: jUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:real-j" },
+        },
+      ],
+    });
+    if (
+      !controlMsg.includes("2/2 步通过") ||
+      !controlMsg.includes("状态 passed")
+    ) {
+      fail(
+        "路径J 对照组",
+        `无 config 用例期望真实响应 2/2 passed：${controlMsg.slice(0, 300)}`,
+      );
+    }
+    const controlRow = [...rows.values()].find(
+      (r) => r.name === "e2e 批3-configJson对照",
+    );
+    if (!controlRow || controlRow.configJson !== null) {
+      fail(
+        "路径J 对照落库",
+        `configJson 期望归一 null 实为 ${JSON.stringify(controlRow?.configJson ?? "行缺失")}`,
+      );
+    }
+    pass(
+      "路径J 场景2 对照：不带 configJson 真实穿透",
+      "无 config 用例验证重放 2/2 步 passed（#api-state=api:real-j 真实响应文案在场——场景 1 桩规则若泄漏进本腿即红）；行 configJson 归一 null（缺省不落键）",
+    );
+
+    // —— 场景 3：自愈回喂段（EN11 贯通——失败步 aria/网络摘要真 chrome 链）——
+    const failMsg = await runTool("uitest_save_case", {
+      name: "e2e 批3-自愈回喂",
+      steps: [
+        { kind: "goto", url: jUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:never-exists" },
+        },
+      ],
+    });
+    if (!failMsg.includes("状态 failed")) {
+      fail("路径J 自愈回喂", `必败步期望 run failed：${failMsg.slice(0, 300)}`);
+    }
+    const ariaIdx = failMsg.indexOf("失败步 aria 快照（自愈上下文）：");
+    if (ariaIdx < 0) {
+      fail(
+        "路径J 失败步 aria 快照段",
+        `回喂缺段标题：${failMsg.slice(0, 400)}`,
+      );
+    }
+    const ariaBlock = failMsg.slice(ariaIdx);
+    if (!ariaBlock.includes("api:")) {
+      fail(
+        "路径J 失败步 aria 内容",
+        `快照缺 #api-state 文本锚（api:）：${ariaBlock.slice(0, 200)}`,
+      );
+    }
+    if (!failMsg.includes("本次重放网络请求（")) {
+      fail(
+        "路径J 网络请求段",
+        `回喂缺「本次重放网络请求」段标题：${failMsg.slice(0, 400)}`,
+      );
+    }
+    if (!failMsg.includes("/japi/data")) {
+      fail(
+        "路径J 网络请求条目",
+        `网络摘要缺 /japi/data 条目：${failMsg.slice(0, 400)}`,
+      );
+    }
+    const failFinish = calls.finishRun.at(-1);
+    if (failFinish?.status !== "failed") {
+      fail(
+        "路径J 失败收口",
+        `finishRun 期望 failed：${JSON.stringify(failFinish)}`,
+      );
+    }
+    pass(
+      "路径J 场景3 自愈回喂段（EN11 贯通）",
+      "必败 expect → 回喂含「失败步 aria 快照（自愈上下文）：」段（真 chrome ariaSnapshot，#api-state 的 api: 文本锚在场）+「本次重放网络请求」段（/japi/data 条目在场）+ finishRun(status=failed) 收口",
+    );
+
+    await runTool("uitest_close", {});
+  } finally {
+    await jServer.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -2763,6 +3109,11 @@ async function main(): Promise<number> {
 
     // ⑪ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
     await runPathG(chromium, pageUrl, resolution, core);
+
+    // ⑫ 路径 J：批 3 save_case configJson 全链（产生→落库→重读消费 +
+    // 对照 + 自愈回喂——工程版批 3 Task 6 收口门；复用路径 C 真 UitestHost，
+    // repo 换内存仓变体承载 getCase 重读语义）
+    await runPathJ(host, workDir);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

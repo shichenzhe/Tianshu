@@ -21,6 +21,7 @@ import {
   runTestSteps,
 } from "./runner";
 import type { StepOutcome, UitestDriver } from "./runner";
+import type { MaskRect } from "./visual";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
 function makeFakeDriver() {
@@ -62,6 +63,36 @@ function canvasPng(w: number, h: number, bw = 0, bh = 0): Buffer {
       png.data[p] = white ? 255 : 0;
       png.data[p + 1] = white ? 255 : 0;
       png.data[p + 2] = white ? 255 : 0;
+      png.data[p + 3] = 255;
+    }
+  }
+  return PNG.sync.write(png);
+}
+
+/**
+ * EN12 mask 用例图（批 4）：bg 底色整幅 + rect 处 rgb 实心块（alpha 恒
+ * 255）——rect 色值按调用注入，模拟时间戳/轮播等每次变化的动态区域
+ */
+function blockPng(
+  w: number,
+  h: number,
+  rect: { x: number; y: number; width: number; height: number },
+  rgb: [number, number, number],
+  bg: [number, number, number] = [255, 255, 255],
+): Buffer {
+  const png = new PNG({ width: w, height: h });
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4;
+      const inside =
+        x >= rect.x &&
+        x < rect.x + rect.width &&
+        y >= rect.y &&
+        y < rect.y + rect.height;
+      const c = inside ? rgb : bg;
+      png.data[p] = c[0];
+      png.data[p + 1] = c[1];
+      png.data[p + 2] = c[2];
       png.data[p + 3] = 255;
     }
   }
@@ -616,6 +647,280 @@ describe("runTestSteps 视觉分支（expect matcher screenshot）", () => {
     expect(result.status).toBe("failed");
     expect(result.outcomes[0].status).toBe("failed");
     expect(result.outcomes[0].detail).toContain("maxDiffRatio");
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+  });
+});
+
+// EN12（工程版批 4 Task 2）：视觉增强执行面——元素级截图（expect
+// screenshot 带 locators 走 driver.locatorScreenshot，缺面 failed 指名
+// 不静默回退视口图）与 mask 涂色（maskLocators 先经 driver.locatorRects
+// 取页面坐标矩形——前置段独立 try，失败 failed 非 error（裁定 5，进
+// heal 链）；截图后 maskRegions 涂黑再比对/落基线，基线即涂色图；元素
+// 级坐标系按 elRect 平移换算——裁定 4）。替身 driver 照视觉段先例
+// （makeFakeDriver + vi.fn 面），新可选成员缺省不炸（? 豁免）、用到时
+// 指名。fake timers 口径同视觉分支 describe。
+describe("runTestSteps 视觉增强（EN12 批 4）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("元素级：expect screenshot 带 locators 走 locatorScreenshot 捕获与比对，viewportScreenshot 零触达", async () => {
+    const el = canvasPng(40, 30, 40, 30); // 40×30 全白元素图
+    const driver = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> => el),
+    };
+    // 首跑：基线 null → saveBaseline 收元素图 + passed「已捕获基线」
+    const visual = makeFakeVisual();
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [{ by: "css", selector: "#card" }],
+      args: {},
+    };
+    const first = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(first.status).toBe("passed");
+    expect(first.outcomes[0].detail).toBe("已捕获基线");
+    // 落基线的是元素图（解码 40×30——非视口 fake-viewport-png）；无
+    // mask 时原 Buffer 直传（identity 见证零涂色）
+    expect(visual.saveBaseline.mock.calls[0]![1]).toBe(el);
+    const decoded = PNG.sync.read(visual.saveBaseline.mock.calls[0]![1]);
+    expect(decoded.width).toBe(40);
+    expect(decoded.height).toBe(30);
+    expect(driver.locatorScreenshot).toHaveBeenCalledWith([
+      { by: "css", selector: "#card" },
+    ]);
+    // 二跑：基线同图 → pass（screenshot 通道落元素图）
+    const visual2 = makeFakeVisual();
+    visual2.loadBaseline.mockResolvedValueOnce(el);
+    const second = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual: visual2,
+    });
+    expect(second.status).toBe("passed");
+    expect(second.outcomes[0].screenshot).toBe(el);
+    // 三跑：异色元素图 + maxDiffRatio 0 → failed「视觉基线不一致」
+    const visual3 = makeFakeVisual();
+    visual3.loadBaseline.mockResolvedValueOnce(el);
+    driver.locatorScreenshot = vi.fn(
+      async (): Promise<Buffer> => canvasPng(40, 30), // 全黑——100% diff
+    );
+    const third = await runTestSteps(
+      driver,
+      [{ ...step, args: { maxDiffRatio: 0 } }],
+      { assertUrl: () => null, visual: visual3 },
+    );
+    expect(third.status).toBe("failed");
+    expect(third.outcomes[0].detail).toContain("视觉基线不一致");
+    // 元素级分支全程：视口截图零触达（无静默回退）
+    expect(driver.viewportScreenshot).toHaveBeenCalledTimes(0);
+  });
+
+  it("driver 缺 locatorScreenshot → failed 指名文案，不静默回退视口图", async () => {
+    const driver = makeFakeDriver(); // 无 locatorScreenshot 面（替身豁免）
+    const visual = makeFakeVisual();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "expect",
+          matcher: "screenshot",
+          locators: [{ by: "css", selector: "#card" }],
+          args: {},
+        },
+      ],
+      { assertUrl: () => null, visual },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("元素级截图");
+    // 假绿防线：视口图零触达、无基线捕获（回退视口图=断言语义偷换）
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+    expect(visual.saveBaseline).not.toHaveBeenCalled();
+  });
+
+  it("mask：maskRegions 涂色后比对（基线与 actual 均涂色），动态色块被 mask 吞掉", async () => {
+    const rect = { x: 60, y: 60, width: 30, height: 30 };
+    const red = blockPng(100, 100, rect, [255, 0, 0]);
+    const green = blockPng(100, 100, rect, [0, 255, 0]);
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      maskLocators: [[{ by: "css", selector: ".clock" }]],
+      args: {},
+    };
+    // 首跑：捕获基线 = 涂色后图（mask 块纯黑）
+    const driver = {
+      ...makeFakeDriver(),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => [rect]),
+    };
+    driver.viewportScreenshot.mockResolvedValueOnce(red);
+    const visual = makeFakeVisual();
+    const first = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(first.status).toBe("passed");
+    // locatorRects 收到 mask 链数组（无元素链——视口步）
+    expect(driver.locatorRects).toHaveBeenCalledWith([
+      [{ by: "css", selector: ".clock" }],
+    ]);
+    // 落基线的是涂色图：rect 内像素纯黑（非红）
+    const saved = visual.saveBaseline.mock.calls[0]![1];
+    const savedImg = PNG.sync.read(saved);
+    const idx = (100 * 75 + 75) * 4; // rect 中心 (75,75)
+    expect(Array.from(savedImg.data.subarray(idx, idx + 3))).toEqual([0, 0, 0]);
+    // 二跑：色块变色（红→绿）→ 涂黑后无差异仍 pass
+    const driver2 = {
+      ...makeFakeDriver(),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => [rect]),
+    };
+    driver2.viewportScreenshot.mockResolvedValueOnce(green);
+    const visual2 = makeFakeVisual();
+    visual2.loadBaseline.mockResolvedValueOnce(saved);
+    const second = await runTestSteps(driver2, [step], {
+      assertUrl: () => null,
+      visual: visual2,
+    });
+    expect(second.status).toBe("passed");
+    // 对照组：同动态色块无 maskLocators → 二跑 failed diff（9% > 缺省 2%）
+    const driver3 = makeFakeDriver();
+    driver3.viewportScreenshot.mockResolvedValueOnce(green);
+    const visual3 = makeFakeVisual();
+    visual3.loadBaseline.mockResolvedValueOnce(red);
+    const control = await runTestSteps(
+      driver3,
+      [{ kind: "expect", matcher: "screenshot", args: {} }],
+      { assertUrl: () => null, visual: visual3 },
+    );
+    expect(control.status).toBe("failed");
+    expect(control.outcomes[0].detail).toContain("视觉基线不一致");
+  });
+
+  it("mask rects 取值失败 → failed（非 error——heal 链语义），截图面零触达", async () => {
+    const driver = {
+      ...makeFakeDriver(),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => {
+        throw new Error("定位链未命中");
+      }),
+    };
+    const visual = makeFakeVisual();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "expect",
+          matcher: "screenshot",
+          maskLocators: [[{ by: "css", selector: ".clock" }]],
+          args: {},
+        },
+      ],
+      { assertUrl: () => null, visual },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("mask");
+    expect(result.outcomes[0].detail).toContain("定位链未命中");
+    // 前置段先行失败：未截图、无基线/diff 产物
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+    expect(visual.saveBaseline).not.toHaveBeenCalled();
+  });
+
+  it("driver 缺 locatorRects（maskLocators 非空）→ failed 指名文案", async () => {
+    const driver = makeFakeDriver(); // 无 locatorRects 面（替身豁免）
+    const visual = makeFakeVisual();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "expect",
+          matcher: "screenshot",
+          maskLocators: [[{ by: "css", selector: ".clock" }]],
+          args: {},
+        },
+      ],
+      { assertUrl: () => null, visual },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("mask 定位");
+    expect(driver.viewportScreenshot).not.toHaveBeenCalled();
+    expect(visual.saveBaseline).not.toHaveBeenCalled();
+  });
+
+  it("viewportScreenshot 抛错维持 error（基建面现款不动——EN12 改造回归守卫）", async () => {
+    const driver = makeFakeDriver();
+    driver.viewportScreenshot.mockRejectedValueOnce(new Error("CDP 瞬断"));
+    const result = await runTestSteps(
+      driver,
+      [{ kind: "expect", matcher: "screenshot", args: {} }],
+      { assertUrl: () => null, visual: makeFakeVisual() },
+    );
+    expect(result.status).toBe("error");
+    expect(result.error).toBe("视觉步截图失败：CDP 瞬断");
+  });
+
+  it("元素级 + mask：mask 矩形按 elRect 平移换算到元素坐标系后涂色（裁定 4）", async () => {
+    // 元素框与 mask 块均页面坐标：mask 落元素内局部坐标 (40,30)
+    const elRect = { x: 50, y: 40, width: 120, height: 90 };
+    const maskPage = { x: 90, y: 70, width: 30, height: 30 };
+    const local = { x: 40, y: 30, width: 30, height: 30 };
+    const elRed = blockPng(120, 90, local, [255, 0, 0]);
+    const elGreen = blockPng(120, 90, local, [0, 255, 0]);
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [{ by: "css", selector: "#card" }],
+      maskLocators: [[{ by: "css", selector: ".clock" }]],
+      args: {},
+    };
+    const driver = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> => elRed),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => [elRect, maskPage]),
+    };
+    const visual = makeFakeVisual();
+    const first = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual,
+    });
+    expect(first.status).toBe("passed");
+    // locatorRects 收到 [元素链, ...mask 链]（元素框在前——平移换算源）
+    expect(driver.locatorRects).toHaveBeenCalledWith([
+      [{ by: "css", selector: "#card" }],
+      [{ by: "css", selector: ".clock" }],
+    ]);
+    // 基线 = 平移涂色图：局部块内 (50,40) 纯黑；块外页面坐标区
+    // (100,75)（不平移时会被误涂）保持白——双向钉死平移换算
+    const saved = visual.saveBaseline.mock.calls[0]![1];
+    const savedImg = PNG.sync.read(saved);
+    const inBlock = (90 * 40 + 50) * 4;
+    expect(Array.from(savedImg.data.subarray(inBlock, inBlock + 3))).toEqual([
+      0, 0, 0,
+    ]);
+    const outBlock = (90 * 75 + 100) * 4;
+    expect(Array.from(savedImg.data.subarray(outBlock, outBlock + 3))).toEqual([
+      255, 255, 255,
+    ]);
+    // 二跑：色块变色 → 平移涂黑后无差异仍 pass（不平移则 8.3% diff 失败）
+    const driver2 = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> => elGreen),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => [elRect, maskPage]),
+    };
+    const visual2 = makeFakeVisual();
+    visual2.loadBaseline.mockResolvedValueOnce(saved);
+    const second = await runTestSteps(driver2, [step], {
+      assertUrl: () => null,
+      visual: visual2,
+    });
+    expect(second.status).toBe("passed");
     expect(driver.viewportScreenshot).not.toHaveBeenCalled();
   });
 });

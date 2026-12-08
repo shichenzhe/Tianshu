@@ -1260,3 +1260,61 @@ describe("ariaSnapshot 接线（EN11）", () => {
     expect(bare.ariaSnapshot).toBeUndefined();
   });
 });
+
+// EN12（工程版批 4 Task 2）：元素级截图与 mask 定位框两 driver 面——
+// locatorScreenshot（resolveLocator 命中后 locator.screenshot 无参调用；
+// 替身 locator 无此面指名 throw——可选成员缺省合法态）/ locatorRects
+// （逐链 boundingBox 页面坐标按序返回；null 框=不可见或未挂载指名
+// throw，无 boundingBox 面同指名——涂色语义不容含糊）。两方法恒在
+// （照 applyNetMocks「能力缺失内层快速抛错」先例），无轮询无定时器，
+// 真定时器直跑（同 ariaSnapshot describe 口径）。
+describe("locatorScreenshot/locatorRects 接线（EN12 批 4）", () => {
+  it("locatorScreenshot：resolveLocator 命中后 locator.screenshot() 无参调用返回 Buffer", async () => {
+    const { page, loc } = makeMockPage();
+    const shot = vi.fn(async () => Buffer.from("el-png"));
+    Object.assign(loc.testId, { screenshot: shot });
+    const driver = makePlaywrightDriver(page);
+    const buf = await driver.locatorScreenshot!([{ by: "testId", id: "card" }]);
+    expect(buf).toEqual(Buffer.from("el-png"));
+    expect(shot).toHaveBeenCalledWith(); // 无参调用（options 缺省）
+  });
+
+  it("locatorScreenshot：locator 无 screenshot 面 → throw 指名", async () => {
+    const { page } = makeMockPage(); // locator 替身不带 screenshot（缺省合法）
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.locatorScreenshot!([{ by: "testId", id: "card" }]),
+    ).rejects.toThrow(/元素级截图/);
+  });
+
+  it("locatorRects：逐链 boundingBox 页面坐标按序返回", async () => {
+    const { page, loc } = makeMockPage();
+    const boxA = { x: 10, y: 20, width: 100, height: 50 };
+    const boxB = { x: 0, y: 5, width: 1280, height: 720 };
+    Object.assign(loc.testId, { boundingBox: vi.fn(async () => boxA) });
+    Object.assign(loc.css, { boundingBox: vi.fn(async () => boxB) });
+    const driver = makePlaywrightDriver(page);
+    const rects = await driver.locatorRects!([
+      [{ by: "testId", id: "card" }],
+      [{ by: "css", selector: ".wide" }],
+    ]);
+    expect(rects).toEqual([boxA, boxB]);
+  });
+
+  it("locatorRects：boundingBox null（不可见/未挂载）→ throw 指名", async () => {
+    const { page, loc } = makeMockPage();
+    Object.assign(loc.testId, { boundingBox: vi.fn(async () => null) });
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.locatorRects!([[{ by: "testId", id: "ghost" }]]),
+    ).rejects.toThrow(/不可见或未挂载/);
+  });
+
+  it("locatorRects：locator 无 boundingBox 面 → throw 指名（能力缺失）", async () => {
+    const { page } = makeMockPage(); // locator 替身不带 boundingBox（缺省合法）
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.locatorRects!([[{ by: "testId", id: "card" }]]),
+    ).rejects.toThrow(/不支持定位框/);
+  });
+});

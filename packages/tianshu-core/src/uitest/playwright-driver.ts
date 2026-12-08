@@ -27,6 +27,11 @@
  * - viewportScreenshot（三期视觉比对，R24/R28）：page.screenshot 复用
  *   通道取视口图（fullPage: false）——尺寸确定性由宿主 context 显式
  *   viewport 保证，基线比对不吃 fullPage 存证图。
+ * - locatorScreenshot/locatorRects（EN12 批 4）：元素级截图
+ *   （resolveLocator 命中后 locator.screenshot，真身自带 scrollIntoView）
+ *   与 mask 定位框（逐链 boundingBox 页面坐标；null 框=不可见/未挂载
+ *   指名 throw）——两方法恒在，替身 locator 缺面（可选成员）调用即
+ *   指名抛错（照 applyNetMocks 先例）。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
@@ -41,8 +46,13 @@ import type { LocatorChain, UitestStep } from "./schema";
 import { NETWORK_BUFFER_MAX } from "./runner";
 import type { NetworkEntry, UitestDriver } from "./runner";
 import { globToRegExp } from "./netmock";
+import type { MaskRect } from "./visual";
 
-/** playwright Locator 裁剪的最小定位器面（driver 消费的方法集） */
+/** playwright Locator 裁剪的最小定位器面（driver 消费的方法集）。
+ *  EN12 扩容（批 4）：交叉式追加可选 screenshot/boundingBox（真身
+ *  Locator 有，结构化替身可缺省）——联合式写法上单侧独有成员消费处
+ *  TS2339 编译红（Task 0 核查点 4），消费面 undefined 指名 throw
+ *  （照 ariaSnapshot? 先例） */
 export type PlaywrightLocatorLike = Pick<
   Locator,
   | "count"
@@ -57,7 +67,8 @@ export type PlaywrightLocatorLike = Pick<
   | "isEnabled"
   | "isEditable"
   | "isChecked"
->;
+> &
+  Partial<Pick<Locator, "screenshot" | "boundingBox">>;
 
 /** playwright Page 裁剪的最小页面面（真实 Page / 结构化 mock 同位注入） */
 export interface PlaywrightPageLike {
@@ -742,6 +753,34 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // page.screenshot，仅 fullPage 差异——视口图（R28 尺寸确定性依赖
     // context 显式 viewport 1280×720）
     viewportScreenshot: async () => page.screenshot({ fullPage: false }),
+    // EN12 元素级截图（批 4）：resolveLocator 命中后 locator.screenshot
+    // （真身自带 scrollIntoView）；替身 locator 无此面指名 throw——
+    // 方法恒在（照 applyNetMocks「能力缺失内层快速抛错」先例，UitestDriver
+    // 接口的 ? 是给替身 driver 的豁免，非本装配的条件键）
+    locatorScreenshot: async (chain) => {
+      const locator = await resolveLocator(page, chain);
+      if (locator.screenshot === undefined) {
+        throw new Error("当前驱动不支持元素级截图");
+      }
+      return locator.screenshot();
+    },
+    // EN12 mask 定位框（批 4）：逐链 boundingBox 页面坐标；不可见/未挂载
+    // 指名 throw（null 框比 silent 空矩形安全——涂色语义不容含糊）
+    locatorRects: async (chains) => {
+      const rects: MaskRect[] = [];
+      for (const chain of chains) {
+        const locator = await resolveLocator(page, chain);
+        if (locator.boundingBox === undefined) {
+          throw new Error("当前驱动不支持定位框");
+        }
+        const box = await locator.boundingBox();
+        if (box === null) {
+          throw new Error("定位元素不可见或未挂载（boundingBox null）");
+        }
+        rects.push(box);
+      }
+      return rects;
+    },
     ...(network !== undefined ? { network } : {}),
     // EN7 网络桩注册面：方法恒在（照 networkidle「能力缺失快速抛错」
     // 先例——替身 page 无 route 面时调用即指名，不静默）；语义：

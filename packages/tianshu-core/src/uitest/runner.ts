@@ -47,12 +47,22 @@
  * 旧实现）抛错拒绝执行——mock 未生效=断言假绿（裁定 2），宿主 catch
  * 转 run error 非步级 failed 不进 heal 链；缺省/空数组零调用零行为
  * （向后兼容）。
+ * 视觉增强（EN12 工程版批 4 2026-12-08）：expect screenshot 带 locators
+ * 走元素级截图（driver.locatorScreenshot 可选面——缺失时该步 failed
+ * 指名，不静默回退视口图）；maskLocators 非空先经 driver.locatorRects
+ * 取页面坐标矩形（比对前置段独立 try，取值失败 failed 非 error——
+ * 裁定 5，配置/页面面缺陷进 heal 链），截图后 maskRegions 涂黑再比对/
+ * 落基线（基线即涂色图——捕获与比对两侧同语义），元素级时 mask 矩形
+ * 按 elRect 平移换算到截图坐标系（裁定 4）；取图失败分类（裁定 5）：
+ * 元素级截图失败 failed（自愈上下文有 aria 可修定位链），视口截图失败
+ * 维持 error（基建面现款不动）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
-import type { UitestNetMock, UitestStep } from "./schema";
-import { compareVisual } from "./visual";
+import type { LocatorChain, UitestNetMock, UitestStep } from "./schema";
+import { compareVisual, maskRegions } from "./visual";
+import type { MaskRect } from "./visual";
 
 /**
  * EN9 网络记录条目（spec §4 原文形状）：status 缺省缺席 = 请求失败
@@ -71,8 +81,9 @@ export interface NetworkEntry {
 export const NETWORK_BUFFER_MAX = 500;
 
 /** 浏览器驱动注入面：七必选方法（六 kind 各对应一方法 + 视觉面
- *  viewportScreenshot）+ 三个可选能力面（network / applyNetMocks /
- *  ariaSnapshot——替身缺省不落键零行为变化；T4 playwright 实现） */
+ *  viewportScreenshot）+ 五个可选能力面（network / applyNetMocks /
+ *  ariaSnapshot / locatorScreenshot / locatorRects——替身缺省不落键
+ *  零行为变化；T4 playwright 实现） */
 export interface UitestDriver {
   goto(url: string, timeoutMs: number): Promise<void>;
   act(step: Extract<UitestStep, { kind: "act" }>): Promise<void>;
@@ -87,6 +98,18 @@ export interface UitestDriver {
    * viewport；与 screenshot 步的 fullPage 存证图区分）
    */
   viewportScreenshot(): Promise<Buffer>;
+  /**
+   * EN12 元素级截图（工程版批 4，可选面）：定位链解析后对元素截图
+   * （scrollIntoView 真身自带）——expect screenshot 带 locators 时视觉
+   * 分支消费；缺失时视觉步 failed 指名（照 ariaSnapshot? 先例）
+   */
+  locatorScreenshot?(chain: LocatorChain): Promise<Buffer>;
+  /**
+   * EN12 mask 定位框（工程版批 4，可选面）：逐链页面坐标矩形（链未命中
+   * /元素不可见 throw）——maskLocators 涂色矩形源；缺失时 mask 步 failed
+   * 指名
+   */
+  locatorRects?(chains: LocatorChain[]): Promise<MaskRect[]>;
   /** EN9 网络记录读取面：缺省 undefined = 驱动无记录面（wait netMock
    *  步 failed 指名——照 networkidle 替身先例） */
   network?: () => NetworkEntry[];
@@ -257,12 +280,21 @@ type StepFinish = (
 
 /**
  * expect screenshot 分支（R24/R26/R28/R31）：视口截图 → 基线比对。
+ * - 元素级（EN12 批 4）：step.locators 非空走 driver.locatorScreenshot
+ *   元素图（缺面 failed 指名——不静默回退视口图，元素断言语义不容偷换）；
+ * - mask（EN12 批 4）：step.maskLocators 非空先经 driver.locatorRects
+ *   取页面坐标矩形（前置段独立 try，取值失败/缺面 failed 非 error——
+ *   裁定 5，配置/页面面缺陷进 heal 链），截图后 maskRegions 涂黑再进
+ *   比对/落基线（基线即涂色图），元素级时矩形按 elRect 平移到截图
+ *   坐标系（裁定 4）；
  * - 无 visualCtx → 步 error「宿主未提供视觉基线设施」（spec §3.1 逐字；
  *   基建缺口判 error 非 failed，不触达 driver，余步随停补 skipped）；
  * - 视口截图失败（抛错/竞速超时）→ 步 error「视觉步截图失败：<原因>」
  *   （基建面故障非视觉差异，不进 heal 链；无 outcome screenshot——
  *   persist 面 failed 分支的 fullPage 存证兜底不触达，防存证图经「设
- *   为新基线」铸成基线，终审 Important-1 污染链）；
+ *   为新基线」铸成基线，终审 Important-1 污染链）；元素级截图失败
+ *   同文案但判 failed（裁定 5：定位面缺陷，自愈上下文有 aria 可修
+ *   定位链）；
  * - loadBaseline null → 捕获即基线（saveBaseline）+ passed + detail
  *   「已捕获基线」（R26 无人值守首跑不误报）；
  * - size_mismatch → failed「基线尺寸过期：<w×h>→<w×h>」（R28，基线
@@ -295,9 +327,61 @@ async function runVisualExpect(
       `maxDiffRatio 配置非法：${String(step.args.maxDiffRatio)}（需 0–1 数值）`,
     );
   }
+  const elChain =
+    step.locators !== undefined && step.locators.length > 0
+      ? step.locators
+      : undefined;
+  const maskChains = step.maskLocators ?? [];
+  // mask 矩形前置段（裁定 5：配置/页面面失败 failed 不 error——比对前置
+  // 面独立 try，不进大 catch 的基建分类）
+  let maskRects: MaskRect[] = [];
+  let elRect: MaskRect | undefined;
+  if (maskChains.length > 0) {
+    if (driver.locatorRects === undefined) {
+      return finish("failed", "driver 未提供 mask 定位框能力（locatorRects）");
+    }
+    try {
+      // 元素链在前（其矩形即平移换算源 elRect），mask 链随后
+      const allRects = await limit(
+        driver.locatorRects([
+          ...(elChain !== undefined ? [elChain] : []),
+          ...maskChains,
+        ]),
+      );
+      elRect = elChain !== undefined ? allRects[0] : undefined;
+      maskRects = allRects.slice(elChain !== undefined ? 1 : 0);
+    } catch (cause) {
+      return finish("failed", `mask 定位失败: ${describeError(cause)}`);
+    }
+  }
+  let viaLocator = false;
   let actual: Buffer | undefined;
   try {
-    actual = await limit(driver.viewportScreenshot());
+    if (elChain !== undefined) {
+      if (driver.locatorScreenshot === undefined) {
+        return finish(
+          "failed",
+          "driver 未提供元素级截图能力（locatorScreenshot）",
+        );
+      }
+      viaLocator = true;
+      actual = await limit(driver.locatorScreenshot(elChain));
+    } else {
+      actual = await limit(driver.viewportScreenshot());
+    }
+    if (maskRects.length > 0) {
+      // 元素级坐标系平移换算（裁定 4）：mask 矩形按截图坐标系解析
+      const shifted =
+        elRect !== undefined
+          ? maskRects.map((r) => ({
+              x: r.x - elRect.x,
+              y: r.y - elRect.y,
+              width: r.width,
+              height: r.height,
+            }))
+          : maskRects;
+      actual = maskRegions(actual, shifted);
+    }
     const baseline = await visual.loadBaseline(index);
     if (baseline === null) {
       await visual.saveBaseline(index, actual);
@@ -325,14 +409,17 @@ async function runVisualExpect(
     );
   } catch (cause) {
     if (actual === undefined) {
-      // 取图失败（抛错/竞速超时）= 基建面故障判步 error：非视觉差异不
-      // 进 heal 链；且无 outcome screenshot——persist 面 failed 分支的
-      // fullPage 存证兜底不触达，「设为新基线」门不开，防存证图铸成
-      // 基线（终审 Important-1 基线污染链）
-      return finish("error", `视觉步截图失败：${describeError(cause)}`);
+      // 取图失败分类（裁定 5）：元素定位面 failed（进 heal——自愈上下文
+      // 有 aria 可修定位链）；视口截图面 error（基建，现款不动——无
+      // outcome screenshot，persist 面 fullPage 存证兜底不触达，防存证
+      // 图经「设为新基线」铸成基线，终审 Important-1 污染链）
+      return finish(
+        viaLocator ? "failed" : "error",
+        `视觉步截图失败：${describeError(cause)}`,
+      );
     }
-    // 比对后段（基线 IO/解码）异常转 failed——截图已取且为真视口图，
-    // 随 outcome 落 screenshot 通道（「设为新基线」数据源合规）
+    // 比对后段（基线 IO/解码/涂色）异常转 failed——截图已取且为真比对
+    // 图，随 outcome 落 screenshot 通道（「设为新基线」数据源合规）
     return finish("failed", describeError(cause), { screenshot: actual });
   }
 }

@@ -250,6 +250,7 @@ it("目录/文件不存在 → fail 指名", async () => {});
 ```ts
       // HAR 录制目录（工程版批 3 EN10）：uitest_har 工具列/读批 2 录制产物
       harDir: uitestHarDir,
+```
 
 - [ ] **Step 5: 确认通过**（单文件 + 全量桌面 + typecheck + lint）→ **Step 6: Commit** `feat(uitest): uitest_har 侦察工具——HAR 清单/摘要回喂（EN10 情报侧）`
 

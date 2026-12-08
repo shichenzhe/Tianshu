@@ -37,14 +37,16 @@
 
 ## 批内设计裁定（Task 0 复核后仍成立则照此实施）
 
-1. **configJson 工具参数语义**：save_case 加 `configJson?: Record<string, unknown> | null`——undefined（键缺席）=不动既有 configJson（更新模式保留原值/新建模式不落键）；显式 null=清除（updateCase patch 传 null）；对象=经 `caseConfigSchema.safeParse` 校验后 `serializeCaseConfig` 落文本。校验失败 fail 指名（含 zod issue 首条 message）
+1. **configJson 工具参数语义**（Task 0 §2 修正——路径 A）：save_case 加 `configJson?: string | null`——收 **JSON 字符串**（`caseConfigSchema` 未具名导出，schema.ts:369 模块私有；`parseCaseConfig(json: string|null)` 已导出经 barrel 透出且非法输入抛带原因 Error——零 core 改动）。undefined（键缺席）=不动既有 configJson（更新模式保留原值/新建模式不落键）；显式 null=清除（updateCase patch 传 null）；字符串=经 `parseCaseConfig` 校验后 `serializeCaseConfig(parsed)` 归一落文本（顺带收敛格式/剥离未知键）。校验失败 fail 指名（Error message 含 zod issue 格式化）
 2. **heal 判定 failed∧error**：:753 改 `last?.status === "failed" && last.error == null`——error 非空（stopOnFailure=false 先步 failed 后 run error 的基建故障）LLM 改 steps 修不了，不误标 heal（fallback=triggerType=ai 更新模式，行为同普通更新）；`last.error == null` 用 `== null` 兼 null/undefined 双缺省形态
-3. **失败步 aria 捕获落 core 单点**：UitestDriver 加可选 `ariaSnapshot?(): Promise<string>`（**方法签名语法**——批 2 教训）；makePlaywrightDriver 接线真身（page.ariaSnapshot 截 16KB）；runner executeSteps 步循环**单点**补捕（outcome.status==="failed" ∧ driver.ariaSnapshot 在场 → await snapshot 截 16KB 挂 outcome.ariaSnapshot）——不改各 kind 的 finish 收口点；替身无面跳过零行为变化。PlaywrightPageLike 同步加 `ariaSnapshot?`（真身 page.ariaSnapshot() 1.65 存在——Task 0 核实签名与截图参数面）
+3. **失败步 aria 捕获落 core（Task 0 §5 修正——双点就地）**：UitestDriver 加可选 `ariaSnapshot?(): Promise<string>`（**方法签名语法**——批 2 教训）；makePlaywrightDriver 接线真身（**显式传 `{ timeout: 5000 }`**——真身 options.timeout 缺省 0 无超时，失败步补捕不得挂死；page 替身无此面→方法缺席，照 network/applyNetMocks 两档先例）；runner **主循环 :867-870（push :852 之后）+ 块子步 :772-774 双点就地补捕**（outcome 以引用在表，就地补字段即回写；失败瞬间的页面状态——收口后扫表方案 B 在 stopOnFailure=false 时页面已被后续步导航走，aria 失真，弃）；outcome 每步新建（finish 工厂 :432-440）无冻结，无需拷贝；补捕 catch 吞错防反噬运行结论。PlaywrightPageLike 加 `ariaSnapshot?(options?: {timeout?: number}): Promise<string>`（真身签名 types.d.ts:2101-2139，options 整体可选）
 4. **自愈网络上下文=全量摘要**：回喂该 run 的 driver.network() 全量条目摘要（≤20 条、超限截断计数）而非失败步窗口过滤——StepOutcome 无绝对 ts，窗口对齐成本高收益小；LLM 自行关联。格式单行 `#N method url → status|pending`
 5. **HAR 清扫不做**：无用户痛感不做自动删；uitest_har 列清单时带每文件大小（KB）供人决策。批 3 回收点中「har 目录清扫」就此关闭（不再挂账）
 6. **wait detail 双形态不修**：自愈面不受影响（两形态均含超时语义可归因），挂批 5+ trace 面
 7. **EN10 人审面**：spec「人审后生效」= 会话内人审（工具回喂草案 + save_case 前人可见），不扩用例库 UI；configJson 展示若用例库已有则复用（Task 0 核查，无则不做）
 8. **uitest_har 参数面**：`{caseId: number, fileName?: string}`——缺 fileName 列 `<harDir>/<caseId>/` 下 .har 清单（名/大小 KB/mtime 序）；给 fileName 读单文件摘要（entries≤20 全量、>20 截断计数；每条 `#i method url → status (mime, NKB)`；无 entries 返回空清单文案）。目录/文件不存在 fail 指名
+9. **单测工具形状断言必改**（Task 0 §6 发现）：uitest-tools.test.ts:239-248「8 工具名/kind 照表」toEqual 八元组——加第 9 工具 uitest_har 后必改（Task 2 记账）
+10. **验证重读语义**（Task 0 §6 发现）：save_case 验证重放读的是保存后重读的 `savedRow.configJson`（:869-880 repo.getCase → parseCaseConfig）而非 args——E2E/单测 stub 的 `getCase` 必须回带 configJson 行，否则 netMocks 不进验证重放（Task 4/6 测试记账）
 
 ---
 
@@ -82,49 +84,55 @@
 - Consumes: `parseCaseConfig`/`serializeCaseConfig`（core barrel）；`UitestRepo.createCase/updateCase` configJson 形参（repo 已就绪）
 - Produces: save_case `configJson` 参数（undefined=不动/null=清除/对象=校验落文本）——Task 2 草案写入通道、Task 6 E2E 消费
 
-- [ ] **Step 1: 写失败测试**（uitest-tools.test.ts save_case describe 追加 4 用例，照既有 save_case 测试形状——host/repo 替身 Task 0 §6 先例）：
+- [ ] **Step 1: 写失败测试**（uitest-tools.test.ts save_case describe 追加 4 用例，照既有 save_case 测试形状——host/repo 替身 Task 0 §6 先例 makeHarness :162-224）：
 
 ```ts
-it("configJson 对象 → 校验落文本 createCase（createCase spy 收 configJson 字符串）", async () => {});
-it("configJson 非法对象 → fail 指名（zod issue 首条 message）且不落库", async () => {});
+it("configJson 合法 JSON 字符串 → parseCaseConfig 校验落文本（createCase/updateCase spy 收 configJson）", async () => {});
+it("configJson 非法 JSON/非法结构 → fail 指名（parseCaseConfig Error message）且不落库", async () => {});
 it("更新模式 configJson 缺席 → updateCase patch 无 configJson 键（保留既有）", async () => {});
 it("更新模式 configJson 显式 null → updateCase patch configJson=null（清除）", async () => {});
 ```
 
 - [ ] **Step 2: 确认失败**（rtk proxy npx vitest run tests/uitest/uitest-tools.test.ts，cwd=apps/tianshu-desktop，node 22 PATH）
 
-- [ ] **Step 3: 实现**——parameters 加：
+- [ ] **Step 3: 实现**——parameters 加（裁定 1 路径 A——收 JSON 字符串，parseCaseConfig 校验）：
 
 ```ts
       configJson: z
-        .union([z.record(z.string(), z.unknown()), z.null()])
-        .optional()
+        .string()
+        .nullish()
         .describe(
-          "用例级配置（netMocks/wait 等工程版配置——结构经 core schema 校验）；" +
-            "缺省=不动既有配置，null=清除",
+          "用例级配置 JSON 字符串（netMocks/wait 等工程版配置，结构经 core " +
+            "parseCaseConfig 校验后归一落库）；缺省=不动既有配置，null=清除",
         ),
 ```
 
 execute 内 steps 处理段之后（:718 附近）加：
 
 ```ts
-      // EN10 configJson 产生面（裁定 1）：undefined=不动既有（更新模式
-      // 保留原值/新建不落键）；null=清除；对象=core schema 校验后落文本
+      // EN10 configJson 产生面（裁定 1 路径 A）：undefined=不动既有
+      //（更新模式保留原值/新建不落键）；null=清除；字符串=parseCaseConfig
+      // 校验（非法抛带原因 Error）+ serializeCaseConfig 归一落文本
       let configJsonPatch: string | null | undefined;
       if (args.configJson !== undefined && args.configJson !== null) {
-        const parsed = caseConfigSchema.safeParse(args.configJson);
-        if (!parsed.success) {
+        let parsed: UitestCaseConfig | null;
+        try {
+          parsed = parseCaseConfig(args.configJson);
+        } catch (e) {
           return fail(
-            `configJson 校验失败: ${parsed.error.issues[0]?.message ?? "未知问题"}`,
+            `configJson 校验失败: ${e instanceof Error ? e.message : String(e)}`,
           );
         }
-        configJsonPatch = serializeCaseConfig(parsed.data as UitestCaseConfig);
+        if (parsed === null) {
+          return fail("configJson 校验失败: 内容为空");
+        }
+        configJsonPatch = serializeCaseConfig(parsed);
       } else if (args.configJson === null) {
         configJsonPatch = null;
       }
 ```
 
-（`caseConfigSchema` 具名导出以 Task 0 §2 裁定为准——未导出则改 `parseCaseConfig(JSON.stringify(args.configJson))` 后判 null+异常面。）
+（import 加 `parseCaseConfig`/`serializeCaseConfig`/`UitestCaseConfig`——均经 @tianshu/core barrel 透出，uitest-tools.ts 现有 core import 处追加。）
 
 createCase 调用（:819-834）加 `...(configJsonPatch !== undefined ? { configJson: configJsonPatch } : {})`；updateCase patch（:779-801）同款加位（注意 patch 是条件展开——`configJsonPatch !== undefined` 才落键，null 值本身要透传——展开条件须区分「键缺席」与「值为 null」）：
 
@@ -149,7 +157,7 @@ createCase 调用（:819-834）加 `...(configJsonPatch !== undefined ? { config
 - Consumes: `uitestHarDir`（paths.ts）经 deps 注入；批 2 HAR 产物目录形 `<harDir>/<caseId>/<ts>.har`
 - Produces: 工具 `uitest_har`（列清单/读摘要）——会话 LLM 提炼 netMocks 草案的数据源
 
-- [ ] **Step 1: 写失败测试**（3 用例）：
+- [ ] **Step 1: 写失败测试**（3 用例 + 1 处记账——裁定 9）：uitest-tools.test.ts:239-248「8 工具名/kind 照表」toEqual 八元组**加第 9 工具 uitest_har**（name: "uitest_har", kind: "read"）；另加：
 
 ```ts
 it("uitest_har 缺 fileName → 列目录清单（名/大小 KB）", async () => {});
@@ -237,7 +245,11 @@ it("目录/文件不存在 → fail 指名", async () => {});
   };
 ```
 
-- [ ] **Step 4: 装配侧 harDir 传点**（uitest-ipc.ts deps 构造——`harDir: uitestHarDir`，import 加 paths.ts 具名函数）
+- [ ] **Step 4: 装配侧 harDir 传点**（Task 0 §3 锚点：uitest-ipc.ts:315-330 `makeUitestTools({...})` deps 对象内 baselinesDir 行后加一行——`uitestHarDir` **已在 import 面 :68，零新 import**）：
+
+```ts
+      // HAR 录制目录（工程版批 3 EN10）：uitest_har 工具列/读批 2 录制产物
+      harDir: uitestHarDir,
 
 - [ ] **Step 5: 确认通过**（单文件 + 全量桌面 + typecheck + lint）→ **Step 6: Commit** `feat(uitest): uitest_har 侦察工具——HAR 清单/摘要回喂（EN10 情报侧）`
 
@@ -264,51 +276,51 @@ it("makePlaywrightDriver 接线真身 page.ariaSnapshot（截 16KB 超长输入�
 
 - [ ] **Step 2: 确认失败 → Step 3: 实现**——
 
-runner.ts UitestDriver（:53-67 注释同步「现 10 成员」）加：
+runner.ts UitestDriver（:74-100 头注释同步现成员数）加：
 
 ```ts
   /** EN11 失败步 aria 摘要捕获面（可缺——替身宿主零行为变化）；
-   *  实现方负责截断（core runner 只消费不截） */
+   *  实现方负责截断与超时（core runner 只消费不截） */
   ariaSnapshot?: () => Promise<string>;
 ```
 
-StepOutcome 类型加 `ariaSnapshot?: string`（注释：EN11 失败步填充——persist 白名单外不落库，仅回喂消费）。
+StepOutcome（:128-142，照 screenshot? 先例）加 `ariaSnapshot?: string`（注释：EN11 失败步填充——persist 白名单外不落库，仅回喂消费）。
 
-executeSteps 步循环单点补捕（循环体内 outcome 收集处——Task 0 §5 精确行号）：
+executeSteps 失败补捕——**双点就地**（裁定 3，Task 0 §5：outcome 每步新建 :432-440 无冻结、以引用 push，就地补字段即回写；方案 B 收口扫表在 stopOnFailure=false 时页面已被后续步导航走 aria 失真，弃）：
+
+主循环 failed 置位处 :867-870（push :852 之后、break/continue 之前）：
 
 ```ts
-        // EN11 失败步 aria 补捕（裁定 3 单点）：不改各 kind 收口；替身
-        // 无面跳过；捕获失败降级 undefined（不掩盖原失败语义）
-        if (outcome.status === "failed" && driver.ariaSnapshot !== undefined) {
+        // EN11 失败步 aria 补捕（裁定 3 双点之一）：失败瞬间的页面
+        // 状态；替身无面跳过；捕获失败降级 undefined（不掩盖原失败
+        // 语义）；截断/超时在 driver 实现内
+        if (driver.ariaSnapshot !== undefined) {
           outcome.ariaSnapshot = await driver
             .ariaSnapshot()
-            .then((s) => (s.length > 16384 ? `${s.slice(0, 16384)}\n…（截断）` : s))
             .catch(() => undefined);
         }
 ```
 
-（若 outcome 对象被冻结/复用则改收口时浅拷贝——Task 0 核实循环内 outcome 是否直接 push 同一引用。）
+块子步 failed 置位处 :772-774 对称同款。
 
-playwright-driver.ts：PlaywrightPageLike 加（**方法签名语法**）：
+playwright-driver.ts：PlaywrightPageLike 加（**方法签名语法**——批 2 教训；真身签名 types.d.ts:2101-2139）：
 
 ```ts
   ariaSnapshot?(options?: { timeout?: number }): Promise<string>;
 ```
 
-makePlaywrightDriver 加：
+makePlaywrightDriver 加（照 network :720-721 两档先例——替身 page 无此面则方法缺席；**显式 timeout 5000ms**——真身 options.timeout 缺省 0 无超时，失败步补捕不得挂死；截断 16KB 与会话 snapshot 工具先例一致）：
 
 ```ts
     ...(page.ariaSnapshot !== undefined
       ? {
           ariaSnapshot: async () => {
-            const raw = await page.ariaSnapshot!();
+            const raw = await page.ariaSnapshot!({ timeout: 5000 });
             return raw.length > 16384 ? `${raw.slice(0, 16384)}\n…（截断）` : raw;
           },
         }
       : {}),
 ```
-
-（截断常量 16KB 与会话 snapshot 工具先例一致；Task 0 §1 若核实 ariaSnapshot 有内置 timeout/截断参数则对齐真身面。）
 
 - [ ] **Step 4: 确认通过**（core 单文件 → build → test:packages 全量 → lint）→ **Step 5: Commit** `feat(core): EN11 失败步 aria 捕获——UitestDriver.ariaSnapshot? 可选面 + StepOutcome.ariaSnapshot`
 
@@ -375,24 +387,29 @@ heal 判定（:753，裁定 2）：
 ### Task 5: 批 2 回收点打包
 
 **Files:**
-- Modify: `apps/tianshu-server/src/modules/team/uitest-executor.service.ts`（HAR 未落盘 warn 镜像）
+- Modify: `apps/tianshu-server/src/modules/team/uitest-executor.service.ts`（HAR 未落盘 warn 镜像——Task 0 §8 路径修正）
 - Modify: `packages/tianshu-core/src/uitest/runner.ts`（UitestDriver 头注释勘正）
 - Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（:2088 附近注释措辞）
 - Test: `apps/tianshu-server/test/team/uitest-executor.service.spec.ts`（warn 锚 1 用例）
 
-**Interfaces:** 消费批 2 既定挂点（server executeOnce finally :538-541 镜像桌面 :784）
+**Interfaces:** 消费批 2 既定挂点（server executeOnce finally :538-541；harPath 声明 :412-420 前置 mkdir :421-423、recordHarPath :430）
 
-- [ ] **Step 1: server HAR warn 镜像**（executor.service.ts executeOnce finally 内 session close 后，照桌面 Task 5 形状）：
+- [ ] **Step 1: server HAR warn 镜像**（executor.service.ts executeOnce finally 内 session close :540 之后，照桌面 Task 5 形状）：
 
 ```ts
       // EN8 落盘可观测（批 2 挂账 P3-1 收口）：close 链吞错——HAR 未
       // 落盘静默会误导后续推导；仅告警不改 run 结论
-      if (harPath !== undefined && !(await fs.access(harPath).then(() => true, () => false))) {
+      if (
+        harPath !== undefined &&
+        !(await fs.promises
+          .access(harPath)
+          .then(() => true, () => false))
+      ) {
         this.logger.warn(`HAR 录制文件未落盘（录制可能失败）: ${harPath}`);
       }
 ```
 
-（harPath 作用域若有差以 grep 实况为准——server harPath 声明位 Task 0 顺带核。jest 锚：run 收口后伪造 launch 不落盘 → logger.warn 被调；落盘 → 无 warn。）
+warn 锚测试（照 Task 0 附加 B 既有替身形状）：`insertCase({ configJson: JSON.stringify({ harReplay: true }) })` 驱动 harPath 分支 → `await service.runOnce({...})` happy path → logger.warn **未被调**（正常落盘）；再加一用例：launch 替身不给真落盘（closeFns 只 close 不写文件）→ warn 被调。两用例均直调 `service.runOnce` 触发（:361 先例）。
 
 - [ ] **Step 2: 两处注释勘正**：runner.ts UitestDriver 头注释「六 kind 各对应一方法」→ 「方法面=九必选/可选成员（批 2 network?/applyNetMocks? + 批 3 ariaSnapshot?）」以实况为准；e2e-uitest-smoke.ts :2088 附近「复用页会残留前腿条目」→「同页新装配得空缓冲（每 driver 独立 buf），独立 context 是隔离页级状态的更稳选择」措辞。
 
@@ -405,10 +422,11 @@ heal 判定（:753，裁定 2）：
 
 **Interfaces:** 消费 Task 1-5 全链；core-shim 若 core 新增值导入面文件须补 copyCoreFile（本批 core 仅改 runner.ts/playwright-driver.ts 已在 shim 清单——Task 0 核验 netmock.ts 已补态）
 
-- [ ] **Step 1: 新增场景（路径 J，照批 2 路径 I 形状）**——「save_case configJson 全链」：
-  1. startPageServer mock 页 → 会话式 act 轨迹（或显式 steps）→ save_case 带 `configJson: {netMocks: [respond 规则]}` → 断言回喂含「用例已保存」且验证重放页面渲染 mocked（桩生效——configJson 产生→消费闭环）
+- [ ] **Step 1: 新增场景（路径 J，照批 2 路径 I 形状）**——「save_case configJson 全链」。直调装配照 Task 0 §6 路径 C 先例（真 UitestHost + makeRepoStub(calls) + makeUitestTools + ToolContext :2637-2740），**两处必改**（裁定 10）：`getCase: async () => null` 须改为回带保存行的内存仓（save_case 后 getCase 返回含 configJson 的行——验证重放读的是重读行非 args）；repo stub 的 createCase/updateCase 落内存行支撑重读。场景三段：
+
+  1. startPageServer mock 页 → 会话式 act 轨迹（或显式 steps）→ save_case 带 configJson 字符串（形状照附加 A——`{"netMocks":[{"urlPattern":"<mock 页数据接口>","respond":{"status":200,"body":"<fixture>","headers":{"content-type":"application/json"}}}]}`）→ 断言回喂含「用例已保存」且验证重放页面渲染 mocked（桩生效——configJson 产生→消费闭环；mock 页数据接口与 urlPattern 的匹配关系用 glob 精确串最稳）
   2. 对照：save_case 不带 configJson（重放真实响应）——mock 泄漏判别
-  3. run failed 场景（断言必败步）→ 回喂断言含「失败步 aria 快照」或「网络请求」段（EN11 回喂面真贯通——直核 makePlaywrightDriver+runTestSteps 场景走 aria 断言更稳，照路径 I 场景 2 直核先例）
+  3. run failed 场景（断言必败步）→ 回喂断言含「失败步 aria 快照」或「网络请求」段（EN11 回喂面真贯通——照路径 I 场景 2 直核先例；aria 断言对真身 chrome 生效，断言段标题中文文案「失败步 aria 快照」与「本次重放网络请求」回喂前缀）
 
 - [ ] **Step 2: 全量验证**：
 

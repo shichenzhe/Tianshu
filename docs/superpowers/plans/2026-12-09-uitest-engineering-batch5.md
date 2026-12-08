@@ -29,8 +29,8 @@
    ```ts
    interface UitestTrace {
      version: 1;
-     runId: number;
-     caseId: number;
+     runId: string | number;      // 桌面自增数字、server uuid 字符串（Task 0 D1）
+     caseId: string | number;     // 桌面数字、server centralCaseId 字符串
      finishedAt: number;          // 组装时 Date.now()
      steps: UitestTraceStep[];    // 按 outcomes 序（含 skipped）
      network: NetworkEntry[];     // 全量缓冲快照（driver.network() 缺失→[]）
@@ -46,7 +46,7 @@
    ```
    双份（顶层全量 + 步归属子集）体积换读侧零计算（500 条 × ~200B ≈ 100KB 内，轻量版可接受）
 4. **aria 截断**：`TRACE_ARIA_MAX = 8192`（driver 内 16KB 基础上 trace 组装侧再截半）；超限尾部追加 `…（截断）`；ariaSnapshot undefined 步字段不落键
-5. **组装单源 core**：`buildUitestTrace(runId, caseId, outcomes, networkEntries): UitestTrace` 纯函数（归属/截断/结构全在 core，可单测）；宿主只做 `driver.network?.() ?? []` 取缓冲 + writeFileSync + traceRead 读通道
+5. **组装单源 core**：`buildUitestTrace(runId: string | number, caseId: string | number, outcomes: StepOutcome[], networkEntries: NetworkEntry[], finishedAt: number): UitestTrace` 纯函数（归属/截断/结构全在 core，可单测；id 收宽双端同构——Task 0 D1）；宿主只做 `driver.network?.() ?? []` 取缓冲 + 落盘 + traceRead 读通道
 6. **落 trace 宿主面**：桌面 replayCase executeOnce（uitest-ipc.ts :780 runTestSteps 返回后、persistUitestOutcomes 同段落盘——runId/caseId 已在作用域）+ server executor runOnce（:447-478 区对应段）；save_case 验证重放**不落**（无 runId/run 台账域——capture 视觉 ctx 同理）；调度批走 replayCase 同链自动获得
 7. **traceRead 通道**：桌面 `uitest:traceRead`（handleUser——照 :1124 runGet 归属形态：getRunWithSteps 验归属 + readFileSync `<runsDir>/<runId>/trace.json`，ENOENT→`{ trace: null }`，JSON.parse 失败→`{ trace: null }` 宽容旧档）；server `uitest-run.controller` 加 runTraceRead 端点（照 runArtifact 图像读端点 R94 形态——runs 域固定文件名零路径参数免白名单）+ console/ipc.ts :890 区加直通注册 + sdk:export 重跑
 8. **前端消费**：桌面 RunDetail.tsx 步骤选中详情扩「网络/DOM」段（React Query traceRead——null 隐藏段；网络=NetworkEntry 列表 url/method/status/durationMs；DOM=ariaSnapshot 折叠 `<pre>`）；server 侧 TeamRunPanel.tsx 同构接线（api 层加 traceRead 调用）。StepTimeline.tsx 既有时间轴不动（trace 的 steps 序即时间轴序）
@@ -85,14 +85,14 @@
 - Consumes: StepOutcome/NetworkEntry（既有）；executeSteps 现款 durationMs 计算链
 - Produces（Task 2/3/4 依赖，签名逐字）:
   - `StepOutcome` 新可选字段 `startedAt?: number`
-  - `interface UitestTraceStep` / `interface UitestTrace` / `const TRACE_ARIA_MAX = 8192`（结构照裁定 3）
-  - `function buildUitestTrace(runId: number, caseId: number, outcomes: StepOutcome[], networkEntries: NetworkEntry[]): UitestTrace`
+  - `interface UitestTraceStep` / `interface UitestTrace` / `const TRACE_ARIA_MAX = 8192`（结构照裁定 3——UitestTrace.runId/caseId 均 `string | number`）
+  - `function buildUitestTrace(runId: string | number, caseId: string | number, outcomes: StepOutcome[], networkEntries: NetworkEntry[], finishedAt: number): UitestTrace`
 
 - [ ] **Step 1: 写失败测试（runner.test.ts 新 describe）**
 
 断言要点（每条一个用例）：
 1. 归属：三步 startedAt/ts 构造——步 1 区间 [100,300) 内 ts=150/299 两条归步 1、ts=300 归步 2（含首不含尾）、步 3 无 startedAt 归属空
-2. startedAt 记录：替身 driver 慢步（goto sleep 10ms）——outcome.startedAt 数字且 startedAt+durationMs≥结束时刻（单调性）；skipped 步无 startedAt 键
+2. startedAt 记录：替身 driver 慢步（goto sleep 10ms）——outcome.startedAt 数字且 startedAt+durationMs≥结束时刻（单调性）；skipped 步无 startedAt 键；durationMs:0 快速路径步无 startedAt 键（Task 0 项 8 实况——三条快速路径 finish 直返不计时）
 3. aria 截断：ariaSnapshot 8KB+ → 截到 8192+「…（截断）」；undefined 不落键；8KB 内原样
 4. 结构：version:1/runId/caseId/finishedAt 数字/steps 按 outcomes 序（含 skipped 的 index/kind/status）/network 全量快照/networkBuffered=条数
 5. 纯函数性：同入参两次调用 deep equal（无 Date.now 抖动——finishedAt 由参数注入？**裁定：buildUitestTrace 签名加第五参 `finishedAt: number`**（纯函数性——宿主传 Date.now()），Produces 签名修正为 `buildUitestTrace(runId, caseId, outcomes, networkEntries, finishedAt)`)
@@ -116,7 +116,7 @@ StepOutcome（:170 区 ariaSnapshot 后）加：
   startedAt?: number;
 ```
 
-executeSteps 主循环步开始处（现款 durationMs 起点——实况 grep `Date.now()` 定位，startedAt 与其同值同点记录）。**注意**：outcomes.push(outcome) 已是引用，startedAt 在步开始时就地写入 outcome 对象（先建对象后执行——实况为准，若 outcome 在步结束后才构造则 startedAt 作为构造入参传入）。
+executeSteps 主循环步开始处（**Task 0 项 8 实况裁定**：outcome 是执行后经 finish 闭包构造的——startedAt 实现为**闭包变量**：主步与块子步的 execute 闭包开头记 `const startedAt = Date.now()`，finish 返回对象加 `startedAt`（durationMs 同源起点）；三条 durationMs:0 快速路径 finish 直返**不带 startedAt**；skipped 路径同不带）。
 
 文件尾（或 StepOutcome 附近）加 UitestTrace 两接口 + TRACE_ARIA_MAX + buildUitestTrace（归属循环：单遍双指针——steps 有序区间、entries 按 ts 升序（Playwright requestfinished 序）——实现时若 entries 无序先 stable sort by ts）。
 
@@ -176,16 +176,23 @@ git commit -m "feat(uitest): 批5 core——StepOutcome.startedAt + buildUitestT
             driver.network?.() ?? [],
             Date.now(),
           );
+          // Task 0 C2：runs/<runId>/ 目录 mkdir 只由视觉步 saveDiff 触发
+          // ——trace 落盘自带 mkdirSync
+          mkdirSync(path.join(uitestRunsDir(), String(runId)), {
+            recursive: true,
+          });
           writeFileSync(
             path.join(uitestRunsDir(), String(runId), "trace.json"),
             JSON.stringify(trace),
           );
         } catch (cause) {
-          log.warn("uitest trace 落盘失败（不影响 run 结论）", { cause });
+          // Task 0 D2：本文件 Log 形态为单参模板串（Winston printf 只取
+          // message，第二对象参会丢）——照既有 describeCause 形
+          Log.warn(`uitest trace 落盘失败（不影响 run 结论）: ${describeCause(cause)}`);
         }
 ```
 
-（log 变量/uitestRunsDir import 照本文件既有形；插入点以 Task 0 核查实况为准——mkdir 复用既有截图目录段，若无则在 writeFileSync 前 `mkdirSync(..., { recursive: true })`。）
+（Log/describeCause/uitestRunsDir import 照本文件既有形；插入点照 Task 0 核查实况——driver.network 取缓冲须在 ephemeral.close() 前（Task 0 C3）。）
 
 traceRead 通道（:1124 runGet 附近）：
 
@@ -241,7 +248,7 @@ git commit -m "feat(uitest): 批5 桌面宿主——replayCase trace 落盘 + ui
 
 - [ ] **Step 2: 跑测试确认失败**
 
-- [ ] **Step 3: 实现**——executor 落盘段照 Task 2 形态（logger.warn 吞错）；controller 端点照 runArtifact 形态（返回 trace 对象或 null——非 404，旧 run null 与桌面 traceRead 同语义）；protocol ENDPOINTS 加键（注释记批 5）；console/ipc.ts 直通注册（照 :890 uitestRunRunArtifact 行形——capability 门控 uitestRun 既有）；`npm --prefix apps/tianshu-server run sdk:export`（脚本名以实况为准——Task 0 核查）
+- [ ] **Step 3: 实现**——executor 落盘段照 Task 2 形态（logger 吞错）；**Task 0 D3：server 无 runsDir 常量**——runs 路径照 saveShot（executor :798 区）内联拼 `path.join(dataRoot, "uitest", "runs", runId)` 形（以 saveShot 实况摘录为准）+ fs/promises `mkdir(..., { recursive: true })`；controller 端点照 runArtifact 形态（返回 trace 对象或 null——非 404，旧 run null 与桌面 traceRead 同语义；**Task 0 C1：run-artifact mime 表仅五图片扩展名，.json 必 400——runTraceRead 必须独立端点不走 runArtifact**）；protocol ENDPOINTS 加键（注释记批 5）；console/ipc.ts 直通注册（照 :890 uitestRunRunArtifact 行形——capability 门控 uitestRun 既有）；`npm --prefix apps/tianshu-server run sdk:export`（脚本名以实况为准——Task 0 核查）
 
 - [ ] **Step 4: 跑测试确认通过 + server build + protocol build**
 
@@ -257,20 +264,20 @@ git commit -m "feat(uitest): 批5 server 同构——executor trace 落盘 + run
 ### Task 4: 前端消费——RunDetail/TeamRunPanel 网络·DOM 段
 
 **Files:**
-- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/RunDetail.tsx`（步骤选中详情扩段）
-- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/api/` 下对应 api 文件（traceRead 调用——本地 invoke + server 直通两形态照既有 api 层实况）
+- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/RunDetail.tsx`（步骤选中态 + trace 扩段）
+- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest-run.api.ts`（traceRead 调用——桌面本地面与 server 面两 api 类各加静态方法；uitest 域不经 host-routing——Task 0 D4）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/TeamRunPanel.tsx`（server run 同构段）
 - Test: 前端组件测试（如有既有形态——无则手验记档）
 
 **Interfaces:**
 - Consumes: Task 2 `uitest:traceRead`（本地）；Task 3 `uitestRunRunTraceRead`（远程直通）；UitestTrace 类型（core export——前端经 @tianshu/core import type）
-- Produces: 步骤选中详情「网络/DOM」段——trace null（旧 run/无 driver.network）整段隐藏；网络列表（url/method/status/durationMs）；DOM=ariaSnapshot 折叠 `<pre>`（8KB 内）
+- Produces: 步骤行点击选中态（**Task 0 D4：两面板现款均无选中态**——新建 `selectedStepIndex` local state，平铺行加 onClick 高亮）→ 选中步下方展「网络/DOM」段——trace null（旧 run/无 driver.network）整段隐藏；网络列表（url/method/status/durationMs）；DOM=ariaSnapshot 折叠 `<pre>`（8KB 内）
 
-- [ ] **Step 1: api 层加 traceRead**（照既有 uitestRunRunGet 调用形态——host-routing 双通道：本地 invoke `uitest:traceRead`、远程 `uitestRunRunTraceRead` 直通——**host-routing 注册面照既有 uitestRun* 调用先例**，Task 0 核查锚点）
+- [ ] **Step 1: api 层加 traceRead**（**Task 0 D4 修正：uitest 域不经 host-routing——照抄模板是 `src-react/domains/ai/uitest/api/uitest-run.api.ts` 静态方法**（requestUitestRun 通道形，runGet/runArtifact 照抄——Task 0 报告 8c 有完整摘录）；team.api.ts 不存在勿寻；桌面本地面与 server 面是两份 api 类各加一静态方法）
 
-- [ ] **Step 2: RunDetail.tsx 扩段**（React Query traceRead——run 详情可用时拉；`trace === null` → 不渲染段。i18n：新文案 zh-CN/en-US 双份同批加（uitest 命名空间）；主题色用变量禁硬编码——网络状态码着色照项目规范）
+- [ ] **Step 2: RunDetail.tsx 扩段**（**D4：新建步骤行点击选中态**（selectedStepIndex state + 高亮样式）→ 选中步下方渲染 trace 段；React Query traceRead——run 详情可用时拉；`trace === null` → 不渲染段。i18n：新文案 zh-CN/en-US 双份同批加（uitest 命名空间）；主题色用变量禁硬编码——网络状态码着色照项目规范）
 
-- [ ] **Step 3: TeamRunPanel.tsx 同构段**（server run 详情选中步同款）
+- [ ] **Step 3: TeamRunPanel.tsx 同构段**（server run 详情同款——**同样新建选中态**（D4）；**Files 清单修正：TeamRunPanel 路径以实况为准**——`src-react/domains/ai/server/components/TeamRunPanel.tsx` 或 uitest 域下（Task 0 核查锚点为准），api 调用走 uitest-run.api.ts server 面方法）
 
 - [ ] **Step 4: 全门验证**（desktop typecheck + lint + 触面测试；手验记档：dev 态起本地 run 看 trace 段——**不启动长驻服务，验证走既有 E2E/单测**，UI 手验挂账给用户）
 
@@ -311,6 +318,6 @@ git commit -m "feat(uitest): 批5 server 同构——executor trace 落盘 + run
 
 **2. Placeholder 扫描**：Task 0 八项核查锚定后各任务落位行号「以实况为准」——有精确语义与先例锚点（runGet/runArtifact/persistUitestOutcomes 形态），非 placeholder；Task 4 前端无组件测试先例时手验记档已标注。
 
-**3. 类型一致性**：`buildUitestTrace(runId, caseId, outcomes, networkEntries, finishedAt)`（裁定 3 修正后五参）Task 1 Produces = Task 2/3 Consumes ✓；`UitestTrace`/`UitestTraceStep` core 导出 → 前端 import type ✓；`uitest:traceRead` 返回 `{ trace: UitestTrace | null }` 桌面通道 = api 层 = 组件消费 ✓；`uitestRunRunTraceRead` protocol 键名 Task 3 两侧一致 ✓。
+**3. 类型一致性**：`buildUitestTrace(runId: string | number, caseId: string | number, outcomes, networkEntries, finishedAt)`（裁定 3 修正后五参 + Task 0 D1 id 收宽）Task 1 Produces = Task 2/3 Consumes ✓；`UitestTrace`/`UitestTraceStep` core 导出 → 前端 import type ✓；`uitest:traceRead` 返回 `{ trace: UitestTrace | null }` 桌面通道 = api 层 = 组件消费 ✓；`uitestRunRunTraceRead` protocol 键名 Task 3 两侧一致 ✓。
 
 **4. 风险点自查**：trace 落盘失败吞错不掩 run 结论（Task 2 断言要点 4）；startedAt 与 durationMs 记录点同源（Task 1 Step 3 注意事项）；server sdk:export 漏跑会炸直通解析（Global Constraints 点名）；环形缓冲 500 上限轻量版边界（裁定 9 头注释）；E2E aria 断言依赖真浏览器 ariaSnapshot 面（批 3 沉淀 timeout 显式传——driver 内既有 5000ms）。

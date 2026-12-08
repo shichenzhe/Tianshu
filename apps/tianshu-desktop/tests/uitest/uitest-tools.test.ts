@@ -1078,6 +1078,23 @@ describe("uitest_save_case", () => {
     const patch = repo.updateCase.mock.calls[0][2];
     expect(patch.configJson).toBe(null);
   });
+
+  /** fix r1 P2：create 模式显式 null ≡ 缺席（新建无「既有配置」可清，
+   *  repo createCase :90 本就 ?? null 归一）——createCase 入参不落键 */
+  it("新建模式 configJson 显式 null → createCase 入参无 configJson 键（null-on-create ≡ 不落键）", async () => {
+    const harness = makeHarness();
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "空配置",
+      configJson: null,
+    });
+    expect(isToolError(out)).toBe(false);
+    expect(harness.repo.createCase).toHaveBeenCalledTimes(1);
+    const input = harness.repo.createCase.mock.calls[0][0];
+    expect("configJson" in input).toBe(false);
+  });
 });
 
 describe("locale 注入（locale 功能批：resolveLocale deps 现读现传）", () => {

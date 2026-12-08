@@ -855,7 +855,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
-            ...(configJsonPatch !== undefined
+            // fix r1 P0（裁定 a 最小修）：create 模式显式 null ≡ 缺席——新建
+            // 无「既有配置」可清，repo createCase :90 本就 ?? null 归一；
+            // 只展开字符串（repo 形参 configJson?: string，null 透传 TS2345）
+            ...(typeof configJsonPatch === "string"
               ? { configJson: configJsonPatch }
               : {}),
             ...(credentialId !== undefined

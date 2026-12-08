@@ -517,12 +517,14 @@ function TeamRunDetailSection({
     retry: false,
   });
   // run 终态 trace（EN13）：详情成功拉到后才拉（runId 必已知——未知 id
-  // 404 语义已在 runGet 直出，此处理论不触）；旧 run {trace:null} 段隐藏
+  // 404 语义已在 runGet 直出，此处理论不触）；旧 run {trace:null} 段隐藏。
+  // running 门（fix r1，照本地 RunDetail 同构）：运行中不拉不缓存——
+  // runFinished 事件失效详情（下方订阅）→ status 翻终态 → 门放行重拉
   const traceQuery = useQuery({
     queryKey: ["uitest", "teamRunTrace", connId, runId],
     queryFn: () => UitestRunApi.runTraceRead(runId, connId),
     retry: false,
-    enabled: detailQuery.isSuccess,
+    enabled: detailQuery.isSuccess && detailQuery.data?.status !== "running",
   });
   const trace = traceQuery.data?.trace ?? null;
   const traceState: TraceLoadState = traceQuery.isError
@@ -759,13 +761,21 @@ export default function TeamRunPanel({
     refetchInterval: 10_000,
   });
   // run 终态事件刷新（四期五线 T3）：主进程白名单广播 uitestRun.finished
-  // → 失效本连接 runList（前缀键——筛选变体一并刷新）；10s 轮询双保险
+  // → 失效本连接 runList（前缀键——筛选变体一并刷新）；10s 轮询双保险。
+  // 展开中 run 详情/trace 键同批失效（EN13 fix r1）：详情翻终态后
+  // traceQuery 的 running 门放行重拉真 trace（详情陈旧徽标随之收敛）
   useEffect(() => {
     const off = on(`server:event:${connId}`, (_event, frame) => {
       const type = (frame as { type?: string } | null)?.type;
       if (type === "uitestRun.finished") {
         void queryClient.invalidateQueries({
           queryKey: ["uitest", "teamRuns", connId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["uitest", "teamRunDetail", connId],
+        });
+        void queryClient.invalidateQueries({
+          queryKey: ["uitest", "teamRunTrace", connId],
         });
       }
     });

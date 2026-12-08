@@ -494,11 +494,18 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
   useEffect(() => {
     setSelectedStepRowId(null);
   }, [run.id]);
-  // run 终态 trace（EN13）：旧 run 无档 {trace:null}——选中步段隐藏
+  // run 终态 trace（EN13）：旧 run 无档 {trace:null}——选中步段隐藏。
+  // enabled 门（fix r1）：运行中不拉不缓存——重放实时观察流在 runStarted
+  // 时刻即挂载本组件（运行中展开详情同理），无门会在运行中拉得
+  // {trace:null} 落缓存；runFinished 只失效 run 详情/列表键（trace 键
+  // 无人失效）+ 全局 staleTime 30s / 关窗焦 refetch——终态后段将持续
+  // 陈旧且不可分辨于「旧 run 无档」。runFinished 失效 detail → status
+  // 翻终态 → enabled 翻真 → 重拉真 trace。
   const traceQuery = useQuery({
     queryKey: ["uitest", "trace", run.id],
     queryFn: () => UitestApi.readTrace(run.id),
     retry: false,
+    enabled: run.status !== "running",
   });
   const trace = traceQuery.data?.trace ?? null;
   const traceState: TraceLoadState = traceQuery.isError

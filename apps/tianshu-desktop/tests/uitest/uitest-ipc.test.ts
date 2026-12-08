@@ -23,6 +23,7 @@ import {
   mkdirSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -632,6 +633,92 @@ describe("uitest:runGet / screenshotRead", () => {
       "baseline-png",
     );
     rmSync(path.dirname(baselinePath), { recursive: true, force: true });
+  });
+
+  it("screenshotRead 旧名基线 miss → 回退命中同目录 step-<n>@*.png（批 4 fix r1 P1-2：前端拼旧名 relPath，新基线落新名仍可预览）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const caseDir = path.join(appDataHome(), "uitest", "baselines", "5");
+    mkdirSync(caseDir, { recursive: true });
+    // 盘上只有新名文件（批 4 写侧一律落新名——旧名恒 miss）
+    writeFileSync(
+      path.join(caseDir, "step-1@1280x720.png"),
+      Buffer.from("new-name-baseline"),
+    );
+    const base64 = await handler("uitest:screenshotRead")(
+      undefined,
+      UID,
+      9,
+      "uitest/baselines/5/step-1.png",
+    );
+    expect(Buffer.from(base64 as string, "base64").toString()).toBe(
+      "new-name-baseline",
+    );
+    rmSync(caseDir, { recursive: true, force: true });
+  });
+
+  it("screenshotRead 旧名 miss 多新名并存 → 取 mtime 最新（预览近似语义，批 4 fix r1 P1-2）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const caseDir = path.join(appDataHome(), "uitest", "baselines", "5");
+    mkdirSync(caseDir, { recursive: true });
+    const older = path.join(caseDir, "step-1@1280x720.png");
+    const newer = path.join(caseDir, "step-1@375x667.png");
+    writeFileSync(older, Buffer.from("older-viewport"));
+    writeFileSync(newer, Buffer.from("newer-viewport"));
+    const t = Date.now() / 1000;
+    utimesSync(older, t - 3600, t - 3600);
+    utimesSync(newer, t, t);
+    const base64 = await handler("uitest:screenshotRead")(
+      undefined,
+      UID,
+      9,
+      "uitest/baselines/5/step-1.png",
+    );
+    expect(Buffer.from(base64 as string, "base64").toString()).toBe(
+      "newer-viewport",
+    );
+    rmSync(caseDir, { recursive: true, force: true });
+  });
+
+  it("screenshotRead 旧名 miss 无同号 @ 候选 → 维持「截图读取失败」（步号锚定，批 4 fix r1 P1-2）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const caseDir = path.join(appDataHome(), "uitest", "baselines", "5");
+    mkdirSync(caseDir, { recursive: true });
+    // 只有 step-2 的新名文件——step-1 旧名 miss 时不得错配他步候选
+    writeFileSync(
+      path.join(caseDir, "step-2@1280x720.png"),
+      Buffer.from("step-two"),
+    );
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/baselines/5/step-1.png",
+      ),
+    ).rejects.toThrow("截图读取失败");
+    rmSync(caseDir, { recursive: true, force: true });
+  });
+
+  it("screenshotRead 旧名 miss 在 runs 域 → 不回退维持「截图读取失败」（回退仅 baselines 域，批 4 fix r1 P1-2）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    // runs 域 step-<n>.png 是 actual 视口图归档（无 @ 变体语义）——
+    // miss 即真缺图，不适用基线回退
+    await expect(
+      handler("uitest:screenshotRead")(
+        undefined,
+        UID,
+        9,
+        "uitest/runs/9/step-0.png",
+      ),
+    ).rejects.toThrow("截图读取失败");
   });
 
   it("screenshotRead baselines 域绑定当 run 所属用例：他用例基线借 relPath 拒绝（C1 同款绑定）", async () => {
@@ -1497,8 +1584,11 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     return path.join(appDataHome(), "uitest", "runs", "9", "step-1.png");
   }
 
-  /** 基线绝对路径（批 4 EN12：setBaseline 落新名 step-<n>@<w>x<h>.png，
-   *  尺寸取 actual PNG 的 IHDR 实际宽高——裁定 7） */
+  /** 基线绝对路径（批 4 EN12 裁定 7 机制修订：setBaseline 落「未来重放
+   *  读的名」step-<n>@<viewport>x<viewport>.png——viewport 取 case
+   *  configJson ?? CONTEXT_VIEWPORT，与 loadBaseline 读侧名同源同规则；
+   *  PNG 实际尺寸不参与命名（元素级步 actual=元素图，按尺寸命名会落
+   *  读侧永查不到的孤儿名） */
   function baselineAbs(file: string): string {
     return path.join(appDataHome(), "uitest", "baselines", "5", file);
   }
@@ -1514,7 +1604,7 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     });
   }
 
-  it("视觉步 + 有 actual：复制视口图覆盖基线 → {ok:true}（批 4：落新名按 PNG 实际尺寸 100×60，旧名文件不删零破坏）", async () => {
+  it("视觉步 + 有 actual：复制视口图覆盖基线 → {ok:true}（fix r1：落名按缺省视口 1280×720——PNG 尺寸 100×60 不参与命名，旧名文件不删零破坏）", async () => {
     stubRun(VISUAL_SNAPSHOT_JSON);
     const actual = canvasPng(100, 60);
     mkdirSync(path.dirname(actualAbs()), { recursive: true });
@@ -1524,8 +1614,10 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     try {
       const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
       expect(result).toEqual({ ok: true });
-      // 新名 = actual PNG 实际尺寸（非 1280×720 → 尺寸来自图而非配置）
-      expect(readFileSync(baselineAbs("step-1@100x60.png"))).toEqual(actual);
+      // 落名 = 未来重放读的名（case 无 configJson → 缺省视口名），PNG
+      // 实际尺寸不落名（元素级步防孤儿名——裁定 7 机制修订）
+      expect(readFileSync(baselineAbs("step-1@1280x720.png"))).toEqual(actual);
+      expect(existsSync(baselineAbs("step-1@100x60.png"))).toBe(false);
       // 旧名不删（零破坏——老 viewport 回退语义不被污染也不被清除）
       expect(readFileSync(baselineAbs("step-1.png")).toString()).toBe(
         "old-baseline",
@@ -1535,7 +1627,7 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     }
   });
 
-  it("首建基线（目录不存在）→ 自建目录落盘 {ok:true}（批 4：新名按 PNG 实际尺寸 64×48）", async () => {
+  it("首建基线（目录不存在）→ 自建目录落盘 {ok:true}（fix r1：缺省视口名 1280×720）", async () => {
     stubRun(VISUAL_SNAPSHOT_JSON);
     const actual = canvasPng(64, 48);
     mkdirSync(path.dirname(actualAbs()), { recursive: true });
@@ -1543,9 +1635,56 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     try {
       const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
       expect(result).toEqual({ ok: true });
-      expect(readFileSync(baselineAbs("step-1@64x48.png"))).toEqual(actual);
+      expect(readFileSync(baselineAbs("step-1@1280x720.png"))).toEqual(actual);
+      expect(existsSync(baselineAbs("step-1@64x48.png"))).toBe(false);
     } finally {
       cleanup();
+    }
+  });
+
+  it("case configJson viewport=375×667 → bless 落 step-1@375x667.png（元素级 actual 200×100 不落孤儿名，fix r1 P1-1）", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON);
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      configJson: JSON.stringify({
+        viewport: { width: 375, height: 667 },
+      }),
+    });
+    // 元素级步 actual=元素图（200×100 元素框）——按图尺寸命名会落
+    // 读侧永查不到的 @200x100 孤儿名（评审 P1-1 失败场景）
+    const actual = canvasPng(200, 100);
+    mkdirSync(path.dirname(actualAbs()), { recursive: true });
+    writeFileSync(actualAbs(), actual);
+    try {
+      const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(baselineAbs("step-1@375x667.png"))).toEqual(actual);
+      expect(existsSync(baselineAbs("step-1@200x100.png"))).toBe(false);
+    } finally {
+      cleanup();
+    }
+  });
+
+  it("case 行缺席（getCase null）→ caseCfg null 落缺省视口名（fix r1 P1-1 null 臂）", async () => {
+    stubRun(VISUAL_SNAPSHOT_JSON);
+    // Once 链：首次 findFirst（getRunWithSteps 归属）返行，二次（getCase
+    // 解析 configJson）返 null——caseRow null → caseCfg null → 缺省名
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce({ id: 5 })
+      .mockResolvedValueOnce(null);
+    const actual = canvasPng(64, 48);
+    mkdirSync(path.dirname(actualAbs()), { recursive: true });
+    writeFileSync(actualAbs(), actual);
+    try {
+      const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
+      expect(result).toEqual({ ok: true });
+      expect(readFileSync(baselineAbs("step-1@1280x720.png"))).toEqual(actual);
+    } finally {
+      cleanup();
+      // Once 队列残留防泄漏（clearAllMocks 只清 calls 不清实现/Once——
+      // 本文件 stubHappyPath 注释同款陷阱）：重置并还原健康桩
+      prismaStub.testCase.findFirst.mockReset();
+      prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
     }
   });
 

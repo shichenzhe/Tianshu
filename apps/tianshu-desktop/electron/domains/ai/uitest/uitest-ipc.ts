@@ -40,7 +40,14 @@
  */
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { access, mkdir, readFile, writeFile } from "node:fs/promises";
+import {
+  access,
+  mkdir,
+  readFile,
+  readdir,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import path from "node:path";
 import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
@@ -51,7 +58,6 @@ import {
   mergeVars,
   parseCaseConfig,
   parseSteps,
-  readPngSize,
   runTestSteps,
   type PlaywrightPageLike,
   type UitestCaseConfig,
@@ -349,6 +355,34 @@ function requireIntId(value: unknown, label: string): number {
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */
 function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/** 旧名基线 miss 时的预览回退（EN12 批 4，Task 3 review P1-2）：叶名须
+ *  为严格旧名形状 step-<n>.png（锚定叶名与步号，防通配越权/错配他步），
+ *  同目录取 step-<n>@<w>x<h>.png 中 mtime 最新者返回；无候选返回 null
+ *  （调用侧回落原读取错误）。多 viewport 并存取最新=预览近似语义——
+ *  仅 screenshotRead 展示面消费，执行面比对走 loadBaseline 读侧回退
+ *  不经此处。内部任何 IO 异常吞回 null（回退失败回落原错误口径）。 */
+async function newestViewportBaseline(
+  legacyAbs: string,
+): Promise<Buffer | null> {
+  const matched = /^step-(\d+)\.png$/.exec(path.basename(legacyAbs));
+  if (!matched) return null;
+  const dir = path.dirname(legacyAbs);
+  const viewportShape = new RegExp(`^step-${matched[1]}@\\d+x\\d+\\.png$`);
+  try {
+    let newest: { file: string; mtimeMs: number } | null = null;
+    for (const entry of await readdir(dir)) {
+      if (!viewportShape.test(entry)) continue;
+      const st = await stat(path.join(dir, entry));
+      if (newest === null || st.mtimeMs > newest.mtimeMs) {
+        newest = { file: path.join(dir, entry), mtimeMs: st.mtimeMs };
+      }
+    }
+    return newest === null ? null : await readFile(newest.file);
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -1125,6 +1159,15 @@ export function registerUitestIpc(
         const data = await readFile(abs);
         return data.toString("base64");
       } catch (cause) {
+        // EN12 批 4（Task 3 review P1-2）：前端 RunDetail 基线图仍拼旧名
+        // relPath（step-<n>.png），批 4 写侧一律落新名后旧名恒 miss——
+        // baselines 域旧名形状 ENOENT 时回退同目录 step-<n>@*.png 取
+        // mtime 最新（多 viewport 并存取最新=预览近似语义；runs 域与
+        // 新名形状直读不回退；无候选回落原错误）
+        if (isEnoent(cause) && abs.startsWith(baselineRoot + path.sep)) {
+          const fallback = await newestViewportBaseline(abs);
+          if (fallback !== null) return fallback.toString("base64");
+        }
         throw new Error(`截图读取失败: ${describeCause(cause)}`, { cause });
       }
     },
@@ -1178,11 +1221,20 @@ export function registerUitestIpc(
         const png = await readFile(actualAbs);
         const dir = path.join(uitestBaselinesDir(), String(owned.run.caseId));
         mkdirSync(dir, { recursive: true });
-        // EN12 批 4（裁定 7）：落新名按 PNG 实际尺寸（IHDR 零解码）——
-        // 旧名无 viewport 归属，B viewport 的 bless 会污染 A viewport 回
-        // 退语义；旧名文件不删（零破坏）
+        // EN12 批 4（裁定 7 机制修订，Task 3 review P1-1）：落「未来重放
+        // 读的名」——case configJson viewport ?? CONTEXT_VIEWPORT，与
+        // loadBaseline 读侧名同源同规则（初版按 PNG 实际尺寸命名在元素级
+        // 步落孤儿名：元素图尺寸≠viewport，读侧永查不到，bless 静默无效）；
+        // 旧名文件不删（零破坏）
+        const caseRow = await UitestRepo.getCase(owned.run.caseId, userId);
+        const caseCfg = caseRow
+          ? parseCaseConfig(caseRow.configJson ?? null)
+          : null;
         writeFileSync(
-          path.join(dir, baselineFileName(stepNo, readPngSize(png))),
+          path.join(
+            dir,
+            baselineFileName(stepNo, caseCfg?.viewport ?? CONTEXT_VIEWPORT),
+          ),
           png,
         );
         return { ok: true as const };

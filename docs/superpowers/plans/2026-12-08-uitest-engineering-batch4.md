@@ -171,7 +171,7 @@ it("expect 臂 maskLocators 结构化数组透传（EN12 批 4）", () => {
 });
 ```
 
-（锚定 schema.test.ts 既有 import 形态与 describe 归组，implementer 以实况为准。）
+（锚定 schema.test.ts 既有 import 形态与 describe 归组，implementer 以实况为准。**注意（Task 0 核查点 10）**：`uitestStepSchema` 是 schema.ts :167 **模块私有 const（未 export）**——测试须经既有 `parseSteps(JSON.stringify(step))` 形态校验（schema.test.ts 既有用法），不得直接 import。）
 
 - [ ] **Step 3: 跑测试确认失败**
 
@@ -459,13 +459,28 @@ runVisualExpect 改造——取图段（`actual = await limit(driver.viewportScr
 
 - [ ] **Step 5: 实现——playwright-driver.ts**
 
-PlaywrightLocatorLike 加可选成员（Pick 尾部）：
+PlaywrightLocatorLike 扩容（**交叉式非联合式——Task 0 核查点 4：联合式上单侧独有成员 TS2339 编译红**；实况 :45-60）：
 
 ```ts
-  | Partial<Pick<Locator, "screenshot" | "boundingBox">>
+export type PlaywrightLocatorLike = Pick<
+  Locator,
+  | "count"
+  | "click"
+  | "fill"
+  | "selectOption"
+  | "press"
+  | "hover"
+  | "innerText"
+  | "inputValue"
+  | "getAttribute"
+  | "isEnabled"
+  | "isEditable"
+  | "isChecked"
+> &
+  // EN12 元素级/mask 面（批 4）——真身 Locator 有，替身可缺省；消费面
+  // undefined 指名 throw（照 ariaSnapshot? 先例）
+  Partial<Pick<Locator, "screenshot" | "boundingBox">>;
 ```
-
-（Partial Pick 注记注释：`EN12 元素级/mask 面（批 4）——真身 Locator 有，替身可缺省；消费面 undefined 指名 throw（照 ariaSnapshot? 先例）`。）
 
 makePlaywrightDriver 返回对象加（viewportScreenshot 后）：
 
@@ -497,7 +512,7 @@ makePlaywrightDriver 返回对象加（viewportScreenshot 后）：
     },
 ```
 
-（import 区加 `MaskRect` from "./visual"。**注意**：这两个实现是恒在成员（非条件 spread）——driver 能力缺失由内层 throw 指名，与 applyNetMocks「方法恒在内层快速抛错」先例同构；UitestDriver 接口的 `?` 是给替身 driver 的豁免。）
+（import 区加 `MaskRect` from "./visual"——**用 `import type`**（Task 0 额外发现 C：playwright-driver 拷贝件 shim 改写规则无 `./visual` 值条目；type-only import 被 transform 擦除零改写，shim 面零影响）。**注意**：这两个实现是恒在成员（非条件 spread）——driver 能力缺失由内层 throw 指名，与 applyNetMocks「方法恒在内层快速抛错」先例同构；UitestDriver 接口的 `?` 是给替身 driver 的豁免。）
 
 - [ ] **Step 6: 跑测试确认通过 + core build**
 
@@ -606,11 +621,13 @@ setBaseline（:1155 区）：
         writeFileSync(path.join(dir, baselineFileName(stepNo, size)), png);
 ```
 
+（**Task 0 额外发现 A**：既有 setBaseline 测试 :1433-1461 的替身图**非真 PNG**——readPngSize 会 throw；该测试替身图须换真 PNG Buffer（visual.test.ts 的 makePng 助手同款构造或最小手工 PNG），属于测试替身适配非接口退让。）
+
 - [ ] **Step 4: 实现——uitest-tools.ts**
 
-makeCaptureVisual（:178）签名加第四参 `viewport: { width: number; height: number }`；基线路径单源（:197）换 `baselineFileName(stepIndex, viewport)`，loadBaseline 双段回退（同 Step 3 形态），saveBaseline 落新名。头注释补批 4 记录。
+makeCaptureVisual（:189-224）签名加第四参 `viewport: { width: number; height: number }`；基线路径单源（:197 附近）换 `baselineFileName(stepIndex, viewport)`，loadBaseline 双段回退（同 Step 3 形态——**Task 0 额外发现 F：现款 loadBaseline 是 existsSync 形态，改 readFileSync+isEnoent 双段时保持与 makeReplayVisual 同构**），saveBaseline 落新名。头注释补批 4 记录。
 
-调用点装配顺序调整（裁定 9）：caseCfg 解析（现款 :1040-1042 `caseCfg = parseCaseConfig(savedRow.configJson ?? null)`）**提前到视觉 ctx 装配（:1016-1020）之前**；makeCaptureVisual 第四参传 `caseCfg?.viewport ?? CONTEXT_VIEWPORT`。
+调用点装配顺序调整（裁定 9 + **Task 0 核查点 7 等价替代**）：**把 makeCaptureVisual 装配挪至 caseCfg 解析之后**（caseCfg 解析实况 :1043-1046 区；不移动 `repo.getCase` IO 与其 try 块——异常路径现走受控 fail 不变）；makeCaptureVisual 第四参传 `caseCfg?.viewport ?? CONTEXT_VIEWPORT`。
 
 save_case 验证重放 openEphemeral（:1047-1049）加：
 
@@ -725,7 +742,7 @@ git commit -m "chore(uitest): 批4 挂账顺手收——save_case 网络摘要�
 ### Task 6: E2E 真浏览器三路径 + 全量收口
 
 **Files:**
-- Modify: `apps/tianshu-desktop/scripts/e2e-uitest-smoke.ts`（新增三场景）
+- Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（新增三场景——Task 0 额外发现 B：实况路径在 tests/ 下非 scripts/）
 - Test: `npm run test:e2e:uitest`（node 22）
 
 **Interfaces:**
@@ -764,7 +781,7 @@ Expected: 全绿（core 数 + desktop 数 + server 数；flaky 单跑复核记�
 - [ ] **Step 5: Commit**
 
 ```bash
-git add apps/tianshu-desktop/scripts/e2e-uitest-smoke.ts
+git add apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts
 git commit -m "test(uitest): 批4 E2E——元素级/mask/多 viewport 回退三路径真浏览器场景"
 ```
 

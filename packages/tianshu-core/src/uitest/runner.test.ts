@@ -1813,6 +1813,9 @@ describe("buildUitestTrace（EN13 批 5）", () => {
     ]);
     expect(numeric.network).toEqual(entries);
     expect(numeric.networkBuffered).toBe(2);
+    // P3-1（批 5 Task 5 顺手收）：无 startedAt 的 skipped 步归属空数组
+    // ——闭死「skipped 步吸收区间外剩余条目」的假想实现（y 条目只留顶层）
+    expect(numeric.steps[1].network).toEqual([]);
     // server 形 id（uuid 字符串）同构透传（Task 0 D1：桌面 number、
     // server uuid string，JSON 落盘天然同形）
     const stringId = buildUitestTrace("run-uuid", "case-uuid", outcomes, [], 1);

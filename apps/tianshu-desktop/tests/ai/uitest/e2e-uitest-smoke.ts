@@ -2,8 +2,8 @@
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
  * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J；
- * 工程版批 4 Task 6 增路径 K）：真浏览器端到端验证——单进程跑完十一条
- * 路径，退出码即结果：
+ * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L）：真浏览器
+ * 端到端验证——单进程跑完十二条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -116,6 +116,22 @@
  *   捕获基线」+ 新名不回写双向钉死回退命中非 miss 重捕获）。①③
  *   save_case 腿走内存仓工具直调，②③replayCase 腿走真 DB（路径 E
  *   同形）。
+ * - 路径 L 批 5 trace 轻量版四场景（工程版批 5 Task 5 收口门，spec
+ *   2026-12-09 EN13）：真 replayCase 双跑收口 trace.json 全链——
+ *   ①绿 run 两步（goto+expect）盘上 trace.json：version:1 + runId/
+ *   caseId 回填 + steps 两行 startedAt 在场且串行单调（步 2 记点 ≥
+ *   步 1 区间右端）+ passed 步无 ariaSnapshot 键；②网络归属：800ms
+ *   迟到 fetch 强制 expect 步轮询跨请求时刻——文档请求恰归 goto 步
+ *   区间、/api/lx 恰归 expect 步区间（互不窜位 + 每步全条目区间自洽
+ *   + status=200 配对补写 + 顶层 network 全量快照 ts 升序 +
+ *   networkBuffered=快照条数）；③失败 run 三步：失败 expect 步
+ *   ariaSnapshot 在场（真浏览器 ariaSnapshot 面含页面 h1 文案）且
+ *   ≤TRACE_ARIA_MAX 8192 + detail 带期望文本 + 后续 act 步 skipped
+ *   （durationMs:0 无 startedAt 键、归属 network 空数组）；④
+ *   traceRead 通道三态：真 IPC handler（handleUser token 校验链全触
+ *   达）命中=盘上对象 deep equal / 他人 userId 归属拒绝（档在场仍
+ *   {trace:null}）/ 手工删档宽容 {trace:null}。全场景走真 DB
+ *   replayCase（路径 E 同形），④经 stub handlers map 真 IPC 直调。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -180,7 +196,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createE2eReporter } from "../console/e2e-helpers.ts";
 
 import type { Browser, BrowserType } from "playwright-core";
-import type { UitestStep } from "@tianshu/core";
+import type { UitestStep, UitestTrace } from "@tianshu/core";
 import type {
   ToolContext,
   ToolDefinition,
@@ -3108,6 +3124,367 @@ async function runPathK(
   }
 }
 
+// —— 路径 L：批 5 trace 轻量版（工程版批 5 Task 5，EN13 收口门） ——
+
+/** 批 5 路径 L 被测页：800ms 后 fetch /api/lx（网络归属锚——请求 ts 落
+ *  expect 步轮询区间内、goto 步早已收口）；#count/#inc 供失败步 aria 与
+ *  skipped 锚（fetch 对 content-type 不校验，startPageServer 零扩展定案
+ *  沿用——路径 I/J 同款） */
+const L_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批5 trace 测试页</title></head><body>",
+  "<main>",
+  "  <h1>批5 trace 测试页</h1>",
+  '  <span id="net-state">lx:pending</span>',
+  '  <span id="count">计数：0</span>',
+  '  <button id="inc">点我加一</button>',
+  "</main>",
+  "<script>",
+  "  setTimeout(function () {",
+  "    fetch('/api/lx').then(function (r) { return r.json(); }).then(function (j) {",
+  "      document.getElementById('net-state').textContent = 'lx:' + j.v;",
+  "    });",
+  "  }, 800);",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** 路径 L 场景 4 他人归属腿专用 userId（显式 id 插入——路径 D PATH_D_UID
+ *  先例；verifyUserId 回查 user 表须行在场） */
+const PATH_L_OTHER_UID = 8;
+
+/**
+ * 路径 L 主体：真 replayCase 双跑（绿 run + 失败 run）落 trace.json——
+ * 结构/startedAt 单调、网络区间归属、失败步真浏览器 aria + skipped 形
+ * 状、traceRead 通道三态四断言组收口（断言钉死精确值，禁泛断）。
+ */
+async function runPathL(workspaceId: number): Promise<void> {
+  const { replayCase, registerUitestIpc } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { generateUserToken } =
+    await import("../../../electron/commons/ipc-user.ts");
+  const { uitestRunsDir } = await import("../../../electron/commons/paths.ts");
+
+  const traceServer = await startPageServer((url) => {
+    if (url.split("?")[0] === "/api/lx") return '{"v":"ok"}';
+    return L_PAGE_HTML;
+  });
+  const traceUrl = `http://127.0.0.1:${traceServer.port}/`;
+  try {
+    // —— 场景 1+2：绿 run 两步（goto+expect）→ trace.json 结构 + 归属 ——
+    // 800ms 迟到 fetch 强制 expect 步轮询跨过请求时刻：文档请求 ts 必落
+    // goto 步区间（goto ~100ms 内收口）、/api/lx 请求 ts 必落 expect 步
+    // 区间（expect 轮询至 ~800ms 文本翻转才收口）——归属可钉死精确断言
+    const greenCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批5-trace两步",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: traceUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#net-state" }],
+          args: { text: "lx:ok" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const greenRun = await replayCase(PATH_D_UID, greenCase.id);
+    if (greenRun.status !== "passed" || greenRun.passedSteps !== 2) {
+      fail(
+        "路径L 绿run",
+        `期望 passed 2/2 实为 ${greenRun.status} ${greenRun.passedSteps}/${greenRun.totalSteps}（error=${greenRun.error ?? "-"}）`,
+      );
+    }
+    const tracePath = path.join(
+      uitestRunsDir(),
+      String(greenRun.id),
+      "trace.json",
+    );
+    if (!existsSync(tracePath)) {
+      fail(
+        "路径L trace落盘",
+        `${tracePath} 不存在（replayCase run 终态未写 trace）`,
+      );
+    }
+    const trace = JSON.parse(readFileSync(tracePath, "utf8")) as UitestTrace;
+
+    // 场景 1：结构 + startedAt（探索核对后钉死：两步、可选键缺席不落键）
+    const [gotoStep, expectStep] = trace.steps;
+    if (
+      trace.version !== 1 ||
+      trace.runId !== greenRun.id ||
+      trace.caseId !== greenCase.id ||
+      typeof trace.finishedAt !== "number"
+    ) {
+      fail(
+        "路径L trace顶层结构",
+        `version=${trace.version} runId=${trace.runId}（期望 ${greenRun.id}）caseId=${trace.caseId}（期望 ${greenCase.id}）finishedAt=${typeof trace.finishedAt}`,
+      );
+    }
+    if (
+      trace.steps.length !== 2 ||
+      gotoStep === undefined ||
+      expectStep === undefined
+    ) {
+      fail(
+        "路径L trace步数",
+        `期望 2 步实为 ${trace.steps.length}：${JSON.stringify(trace.steps.map((s) => [s.index, s.kind, s.status]))}`,
+      );
+    }
+    if (
+      gotoStep.index !== 0 ||
+      gotoStep.kind !== "goto" ||
+      gotoStep.status !== "passed" ||
+      typeof gotoStep.startedAt !== "number" ||
+      Object.hasOwn(gotoStep, "action") ||
+      Object.hasOwn(gotoStep, "ariaSnapshot")
+    ) {
+      fail(
+        "路径L goto步形状",
+        `期望 index=0/kind=goto/passed/startedAt 数字/无 action 无 ariaSnapshot 实为：${JSON.stringify(gotoStep)}`,
+      );
+    }
+    if (
+      expectStep.index !== 1 ||
+      expectStep.kind !== "expect" ||
+      expectStep.status !== "passed" ||
+      typeof expectStep.startedAt !== "number" ||
+      Object.hasOwn(expectStep, "ariaSnapshot")
+    ) {
+      fail(
+        "路径L expect步形状",
+        `期望 index=1/kind=expect/passed/startedAt 数字/无 ariaSnapshot 实为：${JSON.stringify(expectStep)}`,
+      );
+    }
+    // 串行单调（强于单调不降：步 2 记点不早于步 1 区间右端——runStep 串行
+    // 记点保证区间不重叠）
+    if (!(expectStep.startedAt >= gotoStep.startedAt + gotoStep.durationMs)) {
+      fail(
+        "路径L startedAt单调",
+        `步2记点 ${expectStep.startedAt} < 步1区间右端 ${gotoStep.startedAt + gotoStep.durationMs}`,
+      );
+    }
+    pass(
+      "路径L 场景1 trace结构与startedAt",
+      `绿 run ${greenRun.id}（case ${greenCase.id}）盘上 trace.json：version=1、runId/caseId 回填、steps 恰 2 行（goto/expect 均 passed、startedAt 在场、passed 步无 ariaSnapshot 键）、步2记点 ${expectStep.startedAt} ≥ 步1区间右端 ${gotoStep.startedAt + gotoStep.durationMs}（串行单调）`,
+    );
+
+    // 场景 2：网络归属（文档请求归 goto 步、迟到 fetch 归 expect 步）
+    const docEntries = gotoStep.network.filter((e) => e.url === traceUrl);
+    const lxEntries = expectStep.network.filter((e) =>
+      e.url.includes("/api/lx"),
+    );
+    if (docEntries.length !== 1 || lxEntries.length !== 1) {
+      fail(
+        "路径L 网络归属",
+        `文档请求 ${docEntries.length} 条（期望恰 1）、/api/lx ${lxEntries.length} 条（期望恰 1）——goto 步 network=${JSON.stringify(gotoStep.network)} expect 步 network=${JSON.stringify(expectStep.network)}`,
+      );
+    }
+    if (
+      gotoStep.network.some((e) => e.url.includes("/api/lx")) ||
+      expectStep.network.some((e) => e.url === traceUrl)
+    ) {
+      fail("路径L 网络窜位", "文档/fetch 条目跨步窜位（检查归属区间）");
+    }
+    // 每步全条目区间自洽（含 favicon 等杂项也须落在所属步 [start, end) 内
+    // ——含首不含尾，归属无跨步泄漏）
+    for (const [step, label] of [
+      [gotoStep, "goto"],
+      [expectStep, "expect"],
+    ] as const) {
+      for (const e of step.network) {
+        if (!(
+          e.ts >= step.startedAt && e.ts < step.startedAt + step.durationMs
+        )) {
+          fail(
+            "路径L 区间自洽",
+            `${label} 步条目 ts=${e.ts} 出区间 [${step.startedAt}, ${step.startedAt + step.durationMs})：${JSON.stringify(e)}`,
+          );
+        }
+      }
+    }
+    if (
+      lxEntries[0].method !== "GET" ||
+      lxEntries[0].status !== 200 ||
+      docEntries[0].status !== 200
+    ) {
+      fail(
+        "路径L 网络配对",
+        `lx 条目 method=${lxEntries[0].method} status=${lxEntries[0].status}；文档条目 status=${docEntries[0].status}（requestfinished 配对应补 200）`,
+      );
+    }
+    const topDoc = trace.network.filter((e) => e.url === traceUrl);
+    const topLx = trace.network.filter((e) => e.url.includes("/api/lx"));
+    for (let i = 1; i < trace.network.length; i++) {
+      if (trace.network[i].ts < trace.network[i - 1].ts) {
+        fail("路径L 顶层排序", `network[${i}].ts 降序于前条（稳定排序锚失效）`);
+      }
+    }
+    if (
+      topDoc.length !== 1 ||
+      topLx.length !== 1 ||
+      trace.networkBuffered !== trace.network.length ||
+      trace.networkBuffered < 2
+    ) {
+      fail(
+        "路径L 顶层快照",
+        `doc=${topDoc.length} lx=${topLx.length} networkBuffered=${trace.networkBuffered} 快照条数=${trace.network.length}`,
+      );
+    }
+    pass(
+      "路径L 场景2 网络归属",
+      `文档请求恰归 goto 步区间、/api/lx 恰归 expect 步区间（互不窜位 + 两步全条目 ts 落各自 [start,end)）；lx 条目 GET 200、文档 200（requestfinished 配对补写）；顶层 network 全量快照 ${trace.network.length} 条 ts 升序、networkBuffered=${trace.networkBuffered}=快照条数`,
+    );
+
+    // —— 场景 3：失败 run 三步 → 失败步 aria + skipped 形状 ——
+    const failCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批5-trace失败步",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: traceUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#count" }],
+          args: { text: "绝不存在的文案" },
+          timeoutMs: 800,
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#inc" }],
+        },
+      ] satisfies UitestStep[]),
+    });
+    const failRun = await replayCase(PATH_D_UID, failCase.id);
+    if (failRun.status !== "failed" || failRun.passedSteps !== 1) {
+      fail(
+        "路径L 失败run",
+        `期望 failed（1 步过）实为 ${failRun.status} ${failRun.passedSteps}/${failRun.totalSteps}（error=${failRun.error ?? "-"}）`,
+      );
+    }
+    const failTracePath = path.join(
+      uitestRunsDir(),
+      String(failRun.id),
+      "trace.json",
+    );
+    if (!existsSync(failTracePath)) {
+      fail(
+        "路径L 失败run trace落盘",
+        `${failTracePath} 不存在（失败 run 终态照写 trace）`,
+      );
+    }
+    const failTrace = JSON.parse(
+      readFileSync(failTracePath, "utf8"),
+    ) as UitestTrace;
+    const [fGoto, fExpect, fAct] = failTrace.steps;
+    if (
+      failTrace.steps.length !== 3 ||
+      fGoto === undefined ||
+      fExpect === undefined ||
+      fAct === undefined
+    ) {
+      fail(
+        "路径L 失败run步数",
+        `期望 3 步（含 skipped）实为 ${failTrace.steps.length}：${JSON.stringify(failTrace.steps.map((s) => [s.index, s.kind, s.status]))}`,
+      );
+    }
+    if (fGoto.status !== "passed" || typeof fGoto.startedAt !== "number") {
+      fail(
+        "路径L 失败run首步",
+        `期望 goto passed 带 startedAt 实为：${JSON.stringify(fGoto)}`,
+      );
+    }
+    if (
+      fExpect.status !== "failed" ||
+      typeof fExpect.startedAt !== "number" ||
+      typeof fExpect.ariaSnapshot !== "string" ||
+      fExpect.ariaSnapshot.length > 8192 ||
+      !fExpect.ariaSnapshot.includes("批5 trace 测试页") ||
+      !(fExpect.detail ?? "").includes("绝不存在的文案")
+    ) {
+      fail(
+        "路径L 失败步aria",
+        `期望 failed/startedAt/ariaSnapshot（string ≤8192 含页面 h1 文案）/detail 带期望文本实为：status=${fExpect.status} startedAt=${typeof fExpect.startedAt} aria=${typeof fExpect.ariaSnapshot}(${fExpect.ariaSnapshot?.length ?? "-"}B) detail=「${fExpect.detail ?? "-"}」ariaHead=「${fExpect.ariaSnapshot?.slice(0, 120) ?? "-"}」`,
+      );
+    }
+    if (
+      fAct.status !== "skipped" ||
+      fAct.action !== "click" ||
+      fAct.durationMs !== 0 ||
+      Object.hasOwn(fAct, "startedAt")
+    ) {
+      fail(
+        "路径L skipped步形状",
+        `期望 skipped/action=click/durationMs=0/无 startedAt 键实为：${JSON.stringify(fAct)}`,
+      );
+    }
+    deepStrictEqual(fAct.network, [], "skipped 步归属 network 应为空数组");
+    pass(
+      "路径L 场景3 失败步aria与skipped",
+      `失败 run ${failRun.id} 三步：goto passed 带 startedAt；expect failed 带 startedAt + ariaSnapshot 在场（真浏览器 ariaSnapshot 面，${fExpect.ariaSnapshot.length}B ≤8192 含「批5 trace 测试页」）+ detail 带期望文本「绝不存在的文案」；后续 act 步 skipped（durationMs=0 无 startedAt 键、归属 network=[]）`,
+    );
+
+    // —— 场景 4：traceRead 通道三态（真 IPC handler + 真 token 校验链）——
+    registerUitestIpc(); // 路径 E 已注册——stub handle 幂等覆盖，重取批 5 新通道
+    // stub 取用走裸说明符（与桌面源码同一 resolve 链，loader realm 同源）
+    // ——路径 E setBaseline 同款注释
+    const electronStub = (await import("electron")) as unknown as {
+      ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
+    };
+    const traceRead = electronStub.ipcMain.__handlers.get("uitest:traceRead");
+    if (!traceRead) {
+      fail("路径L traceRead注册", "registerUitestIpc 后通道未注册进 stub");
+    }
+    const ownerToken = generateUserToken({
+      id: PATH_D_UID,
+      username: "uitest-e2e",
+    });
+    // 态 1 命中：通道返回=盘上对象（deep equal 非重算/非裁剪）
+    const hit = (await traceRead(null, greenRun.id, ownerToken)) as {
+      trace: UitestTrace | null;
+    };
+    if (hit.trace === null) {
+      fail("路径L traceRead命中", "归属 run 且档在场却返回 { trace: null }");
+    }
+    deepStrictEqual(hit.trace, trace, "通道返回应与盘上档 deep equal");
+    // 态 2 他人归属拒绝：盘上档在场仍 { trace: null }（拒绝来自归属校验
+    // 非文件缺失——existsSync 前置钉死）
+    await prisma.user.create({
+      data: {
+        id: PATH_L_OTHER_UID,
+        username: "uitest-e2e-other",
+        password: "-",
+      },
+    });
+    const otherToken = generateUserToken({
+      id: PATH_L_OTHER_UID,
+      username: "uitest-e2e-other",
+    });
+    if (!existsSync(tracePath)) {
+      fail("路径L traceRead拒绝前置", "断言前 trace.json 应在场");
+    }
+    const denied = await traceRead(null, greenRun.id, otherToken);
+    deepStrictEqual(denied, { trace: null }, "他人 userId 应被归属拒绝");
+    // 态 3 删档宽容：手工删 trace.json（批 5 前旧 run 同形）→ { trace: null }
+    rmSync(tracePath);
+    const gone = await traceRead(null, greenRun.id, ownerToken);
+    deepStrictEqual(gone, { trace: null }, "无档旧 run 应宽容 null 非报错");
+    pass(
+      "路径L 场景4 traceRead通道三态",
+      "真 IPC handler（handleUser token 校验链全触达）：命中=盘上对象 deep equal；他人 userId（显式插入 user 8）归属拒绝——档在场仍 {trace:null}；手工删档 → {trace:null}（旧 run 宽容）",
+    );
+  } finally {
+    await traceServer.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -3411,7 +3788,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十一条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十二条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -3612,6 +3989,11 @@ async function main(): Promise<number> {
     // 基线名与旧名回退——工程版批 4 Task 6 收口门；save_case 腿复用
     // UitestHost + 内存仓，replayCase 腿走真 DB）
     await runPathK(host, pathD.workspaceId, workDir, core);
+
+    // ⑭ 路径 L：批 5 trace 轻量版四场景（trace.json 落盘/网络区间归属/
+    // 失败步 aria 与 skipped/traceRead 三态——工程版批 5 Task 5 收口门；
+    // 真 DB replayCase + 真 IPC handler 直调）
+    await runPathL(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

@@ -143,12 +143,18 @@ vi.mock("../../electron/commons/ipc-user", () => ({
   handleUser: (ch: string, fn: (...args: unknown[]) => unknown) =>
     handleUserMock(ch, fn),
 }));
-vi.mock("../../electron/domains/ai/uitest/uitest-browser", () => ({
-  // 普通函数（箭头函数不可 new）：构造返回 hostMock 单例替身
-  UitestHost: vi.fn(function UitestHostFake() {
-    return hostMock;
+vi.mock(
+  "../../electron/domains/ai/uitest/uitest-browser",
+  async (importOriginal) => ({
+    // 批 4（EN12）：真实模块的常量面照载（CONTEXT_VIEWPORT 值引用——
+    // makeReplayVisual 缺省视口单源），仅 UitestHost 换替身
+    ...(await importOriginal<object>()),
+    // 普通函数（箭头函数不可 new）：构造返回 hostMock 单例替身
+    UitestHost: vi.fn(function UitestHostFake() {
+      return hostMock;
+    }),
   }),
-}));
+);
 vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
   resolveChromiumBinary: resolveChromiumBinaryMock,
 }));
@@ -1289,14 +1295,11 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     prismaStub.testStepResult.create.mockResolvedValue(undefined);
   }
 
-  function baselineAbs(stepIndex: number): string {
-    return path.join(
-      appDataHome(),
-      "uitest",
-      "baselines",
-      "5",
-      `step-${stepIndex}.png`,
-    );
+  /** 基线绝对路径（批 4 EN12：文件名带 viewport 归属
+   *  step-<n>@<w>x<h>.png——写侧一律新名；旧名 step-<n>.png 只在读侧
+   *  回退命中，老基线零迁移） */
+  function baselineAbs(file: string): string {
+    return path.join(appDataHome(), "uitest", "baselines", "5", file);
   }
 
   function cleanupVisualArtifacts() {
@@ -1310,7 +1313,7 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     });
   }
 
-  it("无基线 → 捕获即基线：baselines/<caseId>/step-1.png 落盘 + 步 passed「已捕获基线」+ 视口图归档（R26/R29①）", async () => {
+  it("无基线 → 捕获即基线：baselines/<caseId>/step-1@1280x720.png 落盘（cfg.viewport 缺省 CONTEXT_VIEWPORT）+ 步 passed「已捕获基线」+ 视口图归档（R26/R29①，批 4 EN12）", async () => {
     stubVisualRun(VISUAL_STEPS_JSON);
     const actual = canvasPng(100, 100);
     hostMock.openEphemeral.mockResolvedValue({
@@ -1320,9 +1323,10 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     try {
       const summary = await replayCase(UID, 5);
       expect(summary.status).toBe("passed");
-      // 基线文件落盘（png 原样）
-      expect(existsSync(baselineAbs(1))).toBe(true);
-      expect(readFileSync(baselineAbs(1))).toEqual(actual);
+      // 基线文件落新名（png 原样）；旧名不落（写侧一律新名）
+      expect(existsSync(baselineAbs("step-1@1280x720.png"))).toBe(true);
+      expect(readFileSync(baselineAbs("step-1@1280x720.png"))).toEqual(actual);
+      expect(existsSync(baselineAbs("step-1.png"))).toBe(false);
       // 视觉步 outcome：passed + detail「已捕获基线」+ 视口图归档
       // screenshotPath（「设为新基线」数据源）
       expect(prismaStub.testStepResult.create).toHaveBeenCalledWith({
@@ -1345,11 +1349,13 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     }
   });
 
-  it("diff 超阈 → failed + diff 图落盘 + diffImageRelPath 入库（R27）", async () => {
+  it("diff 超阈 → failed + diff 图落盘 + diffImageRelPath 入库（R27；批 4 起旧名基线经读侧回退命中——老基线零迁移）", async () => {
     stubVisualRun(VISUAL_STEPS_JSON);
-    // 基线全黑 100×100 vs 白块 50×50（25% 差异 > 缺省阈 2%）
-    mkdirSync(path.dirname(baselineAbs(1)), { recursive: true });
-    writeFileSync(baselineAbs(1), canvasPng(100, 100));
+    // 基线全黑 100×100 vs 白块 50×50（25% 差异 > 缺省阈 2%）；预置**旧名**
+    // step-1.png（模拟批 4 前捕获的老基线）→ loadBaseline 新名 miss →
+    // 旧名回退命中走比对
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), canvasPng(100, 100));
     const actual = canvasPng(100, 100, 50, 50);
     hostMock.openEphemeral.mockResolvedValue({
       page: makeFakePage({ screenshot: async () => actual }),
@@ -1380,6 +1386,82 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
         }),
       });
       expect(readFileSync(diffAbs).length).toBeGreaterThan(0);
+    } finally {
+      cleanupVisualArtifacts();
+    }
+  });
+
+  it("盘上只有旧名 step-1.png（老基线）→ 回退命中走比对：同图 passed 不重捕获，旧名零迁移、新名不落（批 4 EN12）", async () => {
+    stubVisualRun(VISUAL_STEPS_JSON);
+    const legacy = canvasPng(100, 100);
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), legacy);
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({ screenshot: async () => canvasPng(100, 100) }),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const summary = await replayCase(UID, 5);
+      // 回退命中旧名基线 → 比对同图通过（而非「已捕获基线」重捕获）
+      expect(summary.status).toBe("passed");
+      // 老基线零迁移：旧名逐字节未动；比对语义不写新名
+      expect(readFileSync(baselineAbs("step-1.png"))).toEqual(legacy);
+      expect(existsSync(baselineAbs("step-1@1280x720.png"))).toBe(false);
+    } finally {
+      cleanupVisualArtifacts();
+    }
+  });
+
+  it("新旧并存 → 只读新名：新名命中比对，旧名不再被读（读侧新名优先）", async () => {
+    stubVisualRun(VISUAL_STEPS_JSON);
+    // 旧名=全黑（若被读则 diff 25% 必 failed），新名=白块 50×50 与 actual
+    // 同图 → 只有读新名才 passed
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), canvasPng(100, 100));
+    writeFileSync(
+      baselineAbs("step-1@1280x720.png"),
+      canvasPng(100, 100, 50, 50),
+    );
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({
+        screenshot: async () => canvasPng(100, 100, 50, 50),
+      }),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("passed");
+      // 旧名未被覆写（只读不写）
+      expect(readFileSync(baselineAbs("step-1.png"))).toEqual(
+        canvasPng(100, 100),
+      );
+    } finally {
+      cleanupVisualArtifacts();
+    }
+  });
+
+  it("cfg.viewport=375×667 → 基线文件名 step-1@375x667.png（viewport 归属随 configJson）", async () => {
+    stubVisualRun(VISUAL_STEPS_JSON);
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        stepsJson: VISUAL_STEPS_JSON,
+        configJson: JSON.stringify({
+          viewport: { width: 375, height: 667 },
+        }),
+      }),
+    );
+    const actual = canvasPng(100, 100);
+    hostMock.openEphemeral.mockResolvedValue({
+      page: makeFakePage({ screenshot: async () => actual }),
+      close: vi.fn(async () => {}),
+    });
+    try {
+      const summary = await replayCase(UID, 5);
+      expect(summary.status).toBe("passed");
+      // 捕获落 375×667 归属名；1280×720 名不落
+      expect(existsSync(baselineAbs("step-1@375x667.png"))).toBe(true);
+      expect(readFileSync(baselineAbs("step-1@375x667.png"))).toEqual(actual);
+      expect(existsSync(baselineAbs("step-1@1280x720.png"))).toBe(false);
     } finally {
       cleanupVisualArtifacts();
     }
@@ -1415,8 +1497,10 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     return path.join(appDataHome(), "uitest", "runs", "9", "step-1.png");
   }
 
-  function baselineAbs(): string {
-    return path.join(appDataHome(), "uitest", "baselines", "5", "step-1.png");
+  /** 基线绝对路径（批 4 EN12：setBaseline 落新名 step-<n>@<w>x<h>.png，
+   *  尺寸取 actual PNG 的 IHDR 实际宽高——裁定 7） */
+  function baselineAbs(file: string): string {
+    return path.join(appDataHome(), "uitest", "baselines", "5", file);
   }
 
   function cleanup() {
@@ -1430,31 +1514,36 @@ describe("uitest:setBaseline（三期 Task 6，R29①）", () => {
     });
   }
 
-  it("视觉步 + 有 actual：复制视口图覆盖基线 → {ok:true}（旧基线被覆盖）", async () => {
+  it("视觉步 + 有 actual：复制视口图覆盖基线 → {ok:true}（批 4：落新名按 PNG 实际尺寸 100×60，旧名文件不删零破坏）", async () => {
     stubRun(VISUAL_SNAPSHOT_JSON);
+    const actual = canvasPng(100, 60);
     mkdirSync(path.dirname(actualAbs()), { recursive: true });
-    writeFileSync(actualAbs(), Buffer.from("viewport-actual-new"));
-    mkdirSync(path.dirname(baselineAbs()), { recursive: true });
-    writeFileSync(baselineAbs(), Buffer.from("old-baseline"));
+    writeFileSync(actualAbs(), actual);
+    mkdirSync(path.dirname(baselineAbs("step-1.png")), { recursive: true });
+    writeFileSync(baselineAbs("step-1.png"), Buffer.from("old-baseline"));
     try {
       const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
       expect(result).toEqual({ ok: true });
-      expect(readFileSync(baselineAbs()).toString()).toBe(
-        "viewport-actual-new",
+      // 新名 = actual PNG 实际尺寸（非 1280×720 → 尺寸来自图而非配置）
+      expect(readFileSync(baselineAbs("step-1@100x60.png"))).toEqual(actual);
+      // 旧名不删（零破坏——老 viewport 回退语义不被污染也不被清除）
+      expect(readFileSync(baselineAbs("step-1.png")).toString()).toBe(
+        "old-baseline",
       );
     } finally {
       cleanup();
     }
   });
 
-  it("首建基线（目录不存在）→ 自建目录落盘 {ok:true}", async () => {
+  it("首建基线（目录不存在）→ 自建目录落盘 {ok:true}（批 4：新名按 PNG 实际尺寸 64×48）", async () => {
     stubRun(VISUAL_SNAPSHOT_JSON);
+    const actual = canvasPng(64, 48);
     mkdirSync(path.dirname(actualAbs()), { recursive: true });
-    writeFileSync(actualAbs(), Buffer.from("viewport-actual"));
+    writeFileSync(actualAbs(), actual);
     try {
       const result = await handler("uitest:setBaseline")(undefined, UID, 9, 1);
       expect(result).toEqual({ ok: true });
-      expect(readFileSync(baselineAbs()).toString()).toBe("viewport-actual");
+      expect(readFileSync(baselineAbs("step-1@64x48.png"))).toEqual(actual);
     } finally {
       cleanup();
     }

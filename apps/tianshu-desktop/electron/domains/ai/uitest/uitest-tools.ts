@@ -47,12 +47,13 @@
  * - 一期工具面无 uitest_wait——wait 步仅当 steps 显式提供时存在（其
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
   ariaToLocatorChain,
+  baselineFileName,
   makePlaywrightDriver,
   mergeVars,
   parseAriaSnapshot,
@@ -75,7 +76,7 @@ import { assertUrl } from "../../security/assert-url";
 import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
-import type { UitestHost } from "./uitest-browser";
+import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
 import type UitestRepo from "./uitest.repo";
 import {
   CREDENTIAL_FIELD,
@@ -148,6 +149,12 @@ function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
+/** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞；
+ *  与 uitest-ipc 同款单份各持（两文件互不 import 内部助手）） */
+function isEnoent(cause: unknown): boolean {
+  return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
 /** locale 现读（locale 功能批）：deps 面缺省/抛错 → undefined（newContext
  *  不带 locale 键，Playwright 缺省 en-US——locale 源失败不阻断开测试浏览器） */
 async function resolveLocaleQuietly(
@@ -185,15 +192,27 @@ function monthDay(): string {
  * 显式调用（detail「已捕获基线」回喂保真——落盘失败不打断保存，附注
  * 说明）；saveDiff no-op（捕获面无比对，比对面 diff 图归 runs 域由
  * persist 面另行消费，此处不落）。
+ * 工程版批 4（EN12 多 viewport）：基线文件名带 viewport 归属
+ * （step-<n>@<w>x<h>.png，单源 core baselineFileName）——写侧一律落新名；
+ * 读侧新名 miss → 旧名 step-<n>.png 回退（老基线零迁移，形态与
+ * makeReplayVisual 同构）；viewport 实参来自 caseCfg?.viewport ??
+ * CONTEXT_VIEWPORT（裁定 6/9：装配在 caseCfg 解析之后）。
  */
 function makeCaptureVisual(
   caseId: number,
   mode: "update" | "create",
   baselinesDir: string,
+  viewport: { width: number; height: number },
 ): VisualContext & { flush(): Promise<void> } {
   const stash = new Map<number, Buffer>();
-  // 基线路径单源（P2 终审 minor）：read/write 同一处拼 <caseId>/step-<n>.png
+  // 基线路径单源（P2 终审 minor）：read/write 同一处拼 <caseId>/step-<n>@<w>x<h>.png
   const baselinePath = (stepIndex: number): string =>
+    path.join(
+      baselinesDir,
+      String(caseId),
+      baselineFileName(stepIndex, viewport),
+    );
+  const legacyBaselinePath = (stepIndex: number): string =>
     path.join(baselinesDir, String(caseId), `step-${stepIndex}.png`);
   const write = (stepIndex: number, png: Buffer): void => {
     const file = baselinePath(stepIndex);
@@ -203,8 +222,18 @@ function makeCaptureVisual(
   return {
     loadBaseline: async (stepIndex) => {
       if (mode !== "update") return null;
-      const file = baselinePath(stepIndex);
-      return existsSync(file) ? readFileSync(file) : null;
+      try {
+        return readFileSync(baselinePath(stepIndex));
+      } catch (cause) {
+        if (!isEnoent(cause)) throw cause;
+      }
+      try {
+        // 老基线零迁移回退（EN12）：批 4 前捕获的基线无 viewport 归属
+        return readFileSync(legacyBaselinePath(stepIndex));
+      } catch (cause) {
+        if (isEnoent(cause)) return null;
+        throw cause;
+      }
     },
     saveBaseline: async (stepIndex, png) => {
       if (mode === "update") {
@@ -1008,16 +1037,6 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           : triggerType === "heal"
             ? "更新（自愈 heal）"
             : "更新";
-      // 捕获模式视觉 ctx（台账裁定 T2 Ruling）：loadBaseline 读真基线
-      // 目录（P2-1）——update 模式基线在走比对（heal 不 bless 漂移），
-      // 不在走捕获 write-through（repo.updateCase 已清基线=重录重捕获
-      // 语义顺），create 模式 stash 待保存完成 flush（detail「已捕获
-      // 基线」保真）
-      const visual = makeCaptureVisual(
-        caseId,
-        args.caseId === undefined ? "create" : "update",
-        deps.baselinesDir(),
-      );
       // 同步验证重放（裁定 1：openEphemeral 独立 context，不冲会话活
       // context）。读侧登录态（R40）：与 replayCase 同语义（单份
       // resolveStorageState）按保存后用例行解析——后续 replayCase 行为
@@ -1032,6 +1051,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       const locale = await resolveLocaleQuietly(deps);
       let caseCfg: UitestCaseConfig | null = null;
+      // 捕获模式视觉 ctx（批 4 裁定 9 等价替代：装配在 caseCfg 解析之
+      // 后——第四参 viewport 需 caseCfg；仅建闭包无 IO，try 内安全）。
+      // loadBaseline 读真基线目录（P2-1）——update 模式基线在走比对
+      // （heal 不 bless 漂移），不在走捕获 write-through（repo.updateCase
+      // 已清基线=重录重捕获语义顺），create 模式 stash 待保存完成 flush
+      // （detail「已捕获基线」保真）
+      let visual: VisualContext & { flush(): Promise<void> };
       try {
         const savedRow = await repo.getCase(caseId, ctx.userId);
         storage = savedRow
@@ -1044,9 +1070,24 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           // ?? null：mock 替身行可缺 configJson 键（undefined 归一 null=全缺省）
           caseCfg = parseCaseConfig(savedRow.configJson ?? null);
         }
+        // EN12 裁定 6：基线文件名 viewport 归属 = 实际生效视口
+        //（caseCfg?.viewport ?? CONTEXT_VIEWPORT，与 replayCase 同源同值）
+        visual = makeCaptureVisual(
+          caseId,
+          args.caseId === undefined ? "create" : "update",
+          deps.baselinesDir(),
+          caseCfg?.viewport ?? CONTEXT_VIEWPORT,
+        );
         ephemeral = await host.openEphemeral({
           ...(storage ? { storageStatePath: storage.path } : {}),
           ...(locale !== undefined ? { locale } : {}),
+          // EN12 裁定 8（与 replayCase :684 同构）：验证重放消费重读行
+          // 的 viewport——不透传则 viewport 配置用例保存冒烟恒 1280×720
+          // 跑而 replayCase 按配置视口跑，基线尺寸必然 size_mismatch
+          //（EN6 消费缺口收口）
+          ...(caseCfg?.viewport !== undefined
+            ? { viewport: caseCfg.viewport }
+            : {}),
         });
       } catch (cause) {
         await storage?.cleanup();

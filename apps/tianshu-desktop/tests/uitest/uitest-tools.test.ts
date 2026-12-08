@@ -1350,6 +1350,57 @@ describe("locale 注入（locale 功能批：resolveLocale deps 现读现传）"
   });
 });
 
+/** 批 4（EN12 裁定 8）：save_case 验证重放 openEphemeral 消费重读行的
+ * configJson.viewport——与 replayCase（uitest-ipc :684）同构；不透传则
+ * viewport 配置用例保存冒烟恒 1280×720 跑、replayCase 却按配置视口跑 →
+ * 基线尺寸必然 size_mismatch（EN6 消费缺口收口）。 */
+describe("save_case 验证重放 viewport 透传（批 4 裁定 8）", () => {
+  it("重读行 configJson.viewport=375×667 → openEphemeral 收 viewport 键", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 41,
+      name: "移动视口",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({
+        viewport: { width: 375, height: 667 },
+      }),
+    });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "视口冒烟",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    expect(harness.hostMock.openEphemeral).toHaveBeenCalledWith({
+      viewport: { width: 375, height: 667 },
+    });
+  });
+
+  it("重读行无 configJson → openEphemeral 无 viewport 键（缺省视口在 host 层）", async () => {
+    const harness = makeHarness();
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "无配置",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+
+    const opts = harness.hostMock.openEphemeral.mock.calls[0][0] as Record<
+      string,
+      unknown
+    >;
+    expect("viewport" in opts).toBe(false);
+  });
+});
+
 describe("uitest_close", () => {
   it("closeSession + 文案回喂", async () => {
     const { byName, hostMock } = makeHarness();
@@ -1657,7 +1708,11 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     ephemeralPage.screenshot.mockImplementation(async () => {
       calls += 1;
       if (calls === 2) {
-        fileDuringReplay = existsSync(path.join(caseDir, "step-1.png"));
+        // 批 4（EN12）：基线文件名带 viewport 归属——重读行无 configJson
+        // → CONTEXT_VIEWPORT 1280×720
+        fileDuringReplay = existsSync(
+          path.join(caseDir, "step-1@1280x720.png"),
+        );
       }
       return Buffer.from("viewport-png");
     });
@@ -1668,7 +1723,7 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     };
   }
 
-  it("create 模式：replay 期间不落盘（stash），保存完成 flush 到真目录", async () => {
+  it("create 模式：replay 期间不落盘（stash），保存完成 flush 到真目录（批 4：落新名 step-<n>@1280x720.png）", async () => {
     const { byName, ephemeralPage } = makeHarness();
     const caseDir = path.join(tmpRoot, "baselines", "41");
     const watch = watchBaselineDuringReplay(ephemeralPage, caseDir);
@@ -1681,12 +1736,13 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     expect(isToolError(out)).toBe(false);
     expect(toolResultText(out)).toContain("3/3");
     expect(watch.during).toBe(false);
-    // flush 后两步基线全落盘
-    expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(true);
-    expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(true);
+    // flush 后两步基线全落盘（新名）；旧名不落（写侧一律新名）
+    expect(existsSync(path.join(caseDir, "step-1@1280x720.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-2@1280x720.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(false);
   });
 
-  it("update 模式：真基线目录 write-through（重录重捕获语义顺）", async () => {
+  it("update 模式：真基线目录 write-through（重录重捕获语义顺；批 4 落新名）", async () => {
     const repo = makeRepoMock();
     const { byName, ephemeralPage } = makeHarness({ repo });
     const caseDir = path.join(tmpRoot, "baselines", "12");
@@ -1701,8 +1757,38 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     expect(isToolError(out)).toBe(false);
     expect(toolResultText(out)).toContain("3/3");
     expect(watch.during).toBe(true);
-    expect(existsSync(path.join(caseDir, "step-1.png"))).toBe(true);
-    expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-1@1280x720.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-2@1280x720.png"))).toBe(true);
+  });
+
+  /** 批 4（EN12 裁定 9）：makeCaptureVisual 装配在 caseCfg 解析之后——
+   *  重读行 configJson.viewport 供第四参，基线文件名带该视口归属 */
+  it("update 模式重读行 configJson.viewport=375×667 → 基线落 step-<n>@375x667.png（装配知 caseCfg）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "移动视口更新",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({
+        viewport: { width: 375, height: 667 },
+      }),
+    });
+    const { byName } = makeHarness({ repo });
+    const caseDir = path.join(tmpRoot, "baselines", "12");
+
+    const out = await byName("uitest_save_case").execute(CTX, {
+      name: "视觉更新",
+      caseId: 12,
+      steps: VISUAL_STEPS,
+    });
+
+    expect(isToolError(out)).toBe(false);
+    expect(toolResultText(out)).toContain("3/3");
+    expect(existsSync(path.join(caseDir, "step-1@375x667.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-2@375x667.png"))).toBe(true);
+    expect(existsSync(path.join(caseDir, "step-1@1280x720.png"))).toBe(false);
   });
 
   /** 黑底合成 png + 左上角 bw×bh 白色实心块（alpha 恒 255）：P2-1 比对
@@ -1723,12 +1809,13 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     return PNG.sync.write(png);
   }
 
-  it("update 模式基线在盘（stepsJson 未变，repo R29 不清）→ 视觉步走比对而非捕获，基线不被 heal 覆写（P2-1）", async () => {
+  it("update 模式基线在盘（stepsJson 未变，repo R29 不清）→ 视觉步走比对而非捕获，基线不被 heal 覆写（P2-1；批 4 起旧名基线经读侧回退命中——老基线零迁移）", async () => {
     const repo = makeRepoMock();
     const { byName, ephemeralPage } = makeHarness({ repo });
     const caseDir = path.join(tmpRoot, "baselines", "12");
     mkdirSync(caseDir, { recursive: true });
-    // 预置真基线（纯黑 4×4）；视口截图返回同尺寸全白 → diff 100% 超阈，
+    // 预置真基线（纯黑 4×4，**旧名**——模拟批 4 前捕获的老基线，loadBaseline
+    // 新名 miss → 旧名回退命中）；视口截图返回同尺寸全白 → diff 100% 超阈，
     // 比对失败是可观测的比对语义信号
     const baselinePng = solidPng(4, 4);
     writeFileSync(path.join(caseDir, "step-1.png"), baselinePng);
@@ -1747,9 +1834,10 @@ describe("uitest_save_case 捕获模式视觉 ctx（台账裁定注入）", () =
     expect(toolResultText(out)).toContain("视觉基线不一致");
     expect(toolResultText(out)).not.toContain("已捕获基线");
     // heal 未 bless：预置基线逐字节未变（当前 UI 截图没有铸成新基线）；
-    // 后续步随失败 skipped，step-2 也不捕获
+    // 后续步随失败 skipped，step-2 也不捕获（新旧名均不落）
     expect(readFileSync(path.join(caseDir, "step-1.png"))).toEqual(baselinePng);
     expect(existsSync(path.join(caseDir, "step-2.png"))).toBe(false);
+    expect(existsSync(path.join(caseDir, "step-2@1280x720.png"))).toBe(false);
   });
 
   it("无 screenshot 步 → 不建基线目录（visual ctx 无副作用）", async () => {

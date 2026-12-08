@@ -45,11 +45,13 @@ import path from "node:path";
 import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
+  baselineFileName,
   harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
   parseCaseConfig,
   parseSteps,
+  readPngSize,
   runTestSteps,
   type PlaywrightPageLike,
   type UitestCaseConfig,
@@ -76,7 +78,7 @@ import {
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
-import { UitestHost } from "./uitest-browser";
+import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
 import {
@@ -351,25 +353,43 @@ function isEnoent(cause: unknown): boolean {
 
 /**
  * 重放视觉 ctx（三期 Task 6，R25/R26/R27）：真实文件 IO 实现 core
- * VisualContext——基线落 uitest/baselines/<caseId>/step-<n>.png（存在即
- * 基线），diff 落 uitest/runs/<runId>/step-<n>-diff.png；saveDiff 成功后
- * 按步收集相对路径，persist 面经 diffImageRelPathByStep 落
+ * VisualContext——基线落 uitest/baselines/<caseId>/step-<n>@<w>x<h>.png
+ * （存在即基线），diff 落 uitest/runs/<runId>/step-<n>-diff.png；saveDiff
+ * 成功后按步收集相对路径，persist 面经 diffImageRelPathByStep 落
  * testStepResult.diffImageRelPath（视觉步 actual 视口图归档 screenshotPath
  * 在 persist 侧，R29①「设为新基线」数据源）。loadBaseline：文件不存在 →
  * null（首跑捕获语义 R26）；其余 IO 异常上抛（core 转步 failed——不静默
  * 重捕获覆盖既有基线）。
+ * 工程版批 4（EN12 多 viewport）：基线文件名带 viewport 归属
+ * （step-<n>@<w>x<h>.png，单源 core baselineFileName）——写侧一律落新名；
+ * 读侧新名 miss → 旧名 step-<n>.png 回退（批 4 前捕获的老基线零迁移），
+ * viewport 实参来自 cfg?.viewport ?? CONTEXT_VIEWPORT（与 openEphemeral
+ * 同源同值，裁定 6）。
  */
 function makeReplayVisual(
   caseId: number,
   runId: number,
+  viewport: { width: number; height: number },
 ): VisualContext & { diffByStep: ReadonlyMap<number, string> } {
   const diffByStep = new Map<number, string>();
   const baselinePath = (stepIndex: number): string =>
+    path.join(
+      uitestBaselinesDir(),
+      String(caseId),
+      baselineFileName(stepIndex, viewport),
+    );
+  const legacyBaselinePath = (stepIndex: number): string =>
     path.join(uitestBaselinesDir(), String(caseId), `step-${stepIndex}.png`);
   return {
     loadBaseline: async (stepIndex) => {
       try {
         return readFileSync(baselinePath(stepIndex));
+      } catch (cause) {
+        if (!isEnoent(cause)) throw cause;
+      }
+      try {
+        // 老基线零迁移回退（EN12）：批 4 前捕获的基线无 viewport 归属
+        return readFileSync(legacyBaselinePath(stepIndex));
       } catch (cause) {
         if (isEnoent(cause)) return null;
         throw cause;
@@ -714,8 +734,14 @@ export async function replayCase(
         const driver = makePlaywrightDriver(ephemeral.page);
         // 视觉 ctx（三期 Task 6）：baselines/diff 真实文件 IO——无基线捕获
         // /超阈 diff 落盘语义在 core runner，此处只供宿主 IO 面；save_case
-        // 同步验证走 T4 捕获模式 ctx（uitest-tools），重放走比对模式本 ctx
-        const visual = makeReplayVisual(caseId, runId);
+        // 同步验证走 T4 捕获模式 ctx（uitest-tools），重放走比对模式本 ctx。
+        // 批 4（EN12 裁定 6）：基线文件名 viewport 归属 = 实际生效视口
+        //（cfg?.viewport ?? CONTEXT_VIEWPORT，与 openEphemeral 同源同值）
+        const visual = makeReplayVisual(
+          caseId,
+          runId,
+          cfg?.viewport ?? CONTEXT_VIEWPORT,
+        );
         const results = await runTestSteps(driver, steps, {
           ...(row.baseUrl ? { baseUrl: row.baseUrl } : {}),
           assertUrl,
@@ -1152,7 +1178,13 @@ export function registerUitestIpc(
         const png = await readFile(actualAbs);
         const dir = path.join(uitestBaselinesDir(), String(owned.run.caseId));
         mkdirSync(dir, { recursive: true });
-        writeFileSync(path.join(dir, `step-${stepNo}.png`), png);
+        // EN12 批 4（裁定 7）：落新名按 PNG 实际尺寸（IHDR 零解码）——
+        // 旧名无 viewport 归属，B viewport 的 bless 会污染 A viewport 回
+        // 退语义；旧名文件不删（零破坏）
+        writeFileSync(
+          path.join(dir, baselineFileName(stepNo, readPngSize(png))),
+          png,
+        );
         return { ok: true as const };
       } catch (cause) {
         return {

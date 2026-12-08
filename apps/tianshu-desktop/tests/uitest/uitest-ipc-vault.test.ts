@@ -92,17 +92,22 @@ vi.mock("../../electron/commons/ipc-user", () => ({
   handleUser: (ch: string, fn: (...args: unknown[]) => unknown) =>
     handleUserMock(ch, fn),
 }));
-vi.mock("../../electron/domains/ai/uitest/uitest-browser", () => ({
-  UitestHost: vi.fn(function UitestHostFake() {
-    return {
-      openEphemeral: vi.fn(),
-      openSession: vi.fn(),
-      forSession: vi.fn(() => null),
-      closeSession: vi.fn(),
-      dispose: vi.fn(),
-    };
+vi.mock(
+  "../../electron/domains/ai/uitest/uitest-browser",
+  async (importOriginal) => ({
+    // 批 4（EN12）：真实模块常量面照载（CONTEXT_VIEWPORT——uitest-ipc 值引用）
+    ...(await importOriginal<object>()),
+    UitestHost: vi.fn(function UitestHostFake() {
+      return {
+        openEphemeral: vi.fn(),
+        openSession: vi.fn(),
+        forSession: vi.fn(() => null),
+        closeSession: vi.fn(),
+        dispose: vi.fn(),
+      };
+    }),
   }),
-}));
+);
 const resolveChromiumBinaryMock = vi.hoisted(() => vi.fn());
 vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
   resolveChromiumBinary: resolveChromiumBinaryMock,

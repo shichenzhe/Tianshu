@@ -52,6 +52,7 @@ import {
   parseCaseConfig,
   parseSteps,
   runTestSteps,
+  serializeCaseConfig,
   serializeSteps,
   type AriaElement,
   type LocatorHint,
@@ -671,6 +672,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     caseId?: number;
     steps?: Array<Record<string, unknown>>;
     credentialName?: string;
+    configJson?: string | null;
   }> = {
     name: "uitest_save_case",
     description:
@@ -696,6 +698,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .string()
         .optional()
         .describe("凭据名（缺省「<用例名>-<月日>」；仅会话有登录态时生效）"),
+      configJson: z
+        .string()
+        .nullish()
+        .describe(
+          "用例级配置 JSON 字符串（netMocks/wait 等工程版配置，结构经 core " +
+            "parseCaseConfig 校验后归一落库）；缺省=不动既有配置，null=清除",
+        ),
     }),
     kind: "write",
     execute: async (ctx, args) => {
@@ -715,6 +724,26 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             "会话轨迹为空——先 uitest_open/uitest_act 后再保存，或显式传 steps",
           );
         }
+      }
+      // EN10 configJson 产生面（裁定 1 路径 A）：undefined=不动既有
+      //（更新模式保留原值/新建不落键）；null=清除；字符串=parseCaseConfig
+      // 校验（非法抛带原因 Error）+ serializeCaseConfig 归一落文本
+      let configJsonPatch: string | null | undefined;
+      if (args.configJson !== undefined && args.configJson !== null) {
+        let parsed: UitestCaseConfig | null;
+        try {
+          parsed = parseCaseConfig(args.configJson);
+        } catch (e) {
+          return fail(
+            `configJson 校验失败: ${e instanceof Error ? e.message : String(e)}`,
+          );
+        }
+        if (parsed === null) {
+          return fail("configJson 校验失败: 内容为空");
+        }
+        configJsonPatch = serializeCaseConfig(parsed);
+      } else if (args.configJson === null) {
+        configJsonPatch = null;
       }
       const stepsJson = serializeSteps(steps);
       if (ctx.userId === undefined || ctx.workspaceId === undefined) {
@@ -781,6 +810,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
+            ...(configJsonPatch !== undefined
+              ? { configJson: configJsonPatch }
+              : {}),
             ...(mintedCredentialId !== undefined
               ? {
                   credentialId: mintedCredentialId,
@@ -823,6 +855,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             description: args.description,
             baseUrl: args.baseUrl,
             stepsJson,
+            ...(configJsonPatch !== undefined
+              ? { configJson: configJsonPatch }
+              : {}),
             ...(credentialId !== undefined
               ? {
                   credentialId,

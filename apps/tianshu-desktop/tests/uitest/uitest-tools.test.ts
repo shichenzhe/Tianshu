@@ -987,6 +987,97 @@ describe("uitest_save_case", () => {
       status: "error",
     });
   });
+
+  /** EN10 configJson 产生面（工程版批 3 Task 1，裁定 1 路径 A——收 JSON
+   *  字符串）：undefined=不动既有/新建不落键；null=清除；字符串经
+   *  parseCaseConfig 校验 + serializeCaseConfig 归一落文本 */
+  it("configJson 合法 JSON 字符串 → parseCaseConfig 校验落文本（createCase/updateCase spy 收 configJson）", async () => {
+    // 新建：合法结构归一落文本（未知键剥离——zod strip 归一证据）
+    const harness = makeHarness();
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "带配置",
+      configJson: JSON.stringify({
+        vars: { user: "u1" },
+        stopOnFailure: true,
+        unknownKey: "x",
+      }),
+    });
+    expect(isToolError(out)).toBe(false);
+    const input = harness.repo.createCase.mock.calls[0][0];
+    expect(typeof input.configJson).toBe("string");
+    expect(JSON.parse(input.configJson)).toEqual({
+      vars: { user: "u1" },
+      stopOnFailure: true,
+    });
+    // 更新：同款入 patch
+    const repo = makeRepoMock();
+    const harness2 = makeHarness({ repo });
+    await harness2
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness2.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+      configJson: JSON.stringify({ vars: { user: "u1" } }),
+    });
+    const patch = repo.updateCase.mock.calls[0][2];
+    expect(typeof patch.configJson).toBe("string");
+    expect(JSON.parse(patch.configJson)).toEqual({ vars: { user: "u1" } });
+  });
+
+  it("configJson 非法 JSON/非法结构 → fail 指名（parseCaseConfig Error message）且不落库", async () => {
+    const harness = makeHarness();
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const badJson = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "坏 JSON",
+      configJson: "{not-json",
+    });
+    expect(toolResultText(badJson)).toContain("configJson 校验失败");
+    expect(toolResultText(badJson)).toContain("非合法 JSON");
+    const badShape = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "坏结构",
+      configJson: JSON.stringify({ retryCount: 9 }),
+    });
+    expect(toolResultText(badShape)).toContain("configJson 校验失败");
+    expect(toolResultText(badShape)).toContain("retryCount");
+    expect(harness.repo.createCase).not.toHaveBeenCalled();
+  });
+
+  it("更新模式 configJson 缺席 → updateCase patch 无 configJson 键（保留既有）", async () => {
+    const repo = makeRepoMock();
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+    });
+    expect(repo.updateCase).toHaveBeenCalledTimes(1);
+    const patch = repo.updateCase.mock.calls[0][2];
+    expect("configJson" in patch).toBe(false);
+  });
+
+  it("更新模式 configJson 显式 null → updateCase patch configJson=null（清除）", async () => {
+    const repo = makeRepoMock();
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+      configJson: null,
+    });
+    expect(repo.updateCase).toHaveBeenCalledTimes(1);
+    const patch = repo.updateCase.mock.calls[0][2];
+    expect(patch.configJson).toBe(null);
+  });
 });
 
 describe("locale 注入（locale 功能批：resolveLocale deps 现读现传）", () => {

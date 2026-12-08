@@ -96,6 +96,11 @@ export function uitestRunsDir(): string {
   return path.join(uitestDir(), "runs");
 }
 
+/** uitest HAR 录制目录（工程版批 2 EN8）：uitest/har/<caseId>/<ts>.har */
+export function uitestHarDir(): string {
+  return path.join(uitestDir(), "har");
+}
+
 /** 视觉基线目录（三期 R25：uitest/baselines/<caseId>/step-<n>.png——
  * 存在即基线，元数据不落库；stepsJson 变更经 repo.clearBaselines 整目录清除） */
 export function uitestBaselinesDir(): string {

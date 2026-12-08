@@ -20,6 +20,9 @@
  *   方现读现传，host 不读 option；空串不落键——Playwright 拒空 locale）；
  *   工程版批 1（EN6）：openEphemeral 增可选 viewport/timezone（configJson
  *   用例级环境注入，viewport 覆盖缺省视口、timezone 透传 timezoneId）；
+ *   工程版批 2（EN8）：openEphemeral 增可选 recordHarPath（configJson.
+ *   harReplay 开时 HAR 录制注入面——newContext recordHar.path，context
+ *   close 落盘；写盘目录由调用侧 mkdirp）；
  * - closeSession 关单会话，dispose 全量收口（含 browser），之后可重新
  *   拉起；
  * - exportSessionStorageState（三期 R41 写侧捕获源）：活会话 context
@@ -152,7 +155,10 @@ export class UitestHost {
    *  可选 locale（同款 opts 透传）；工程版批 1（EN6）增可选 viewport/
    *  timezone——configJson 用例级环境注入面（viewport 覆盖缺省
    *  CONTEXT_VIEWPORT；timezone 透传 playwright 的 timezoneId，空串不
-   *  落键——locale 空串同款先例）；close 收口 page+
+   *  落键——locale 空串同款先例）；工程版批 2（EN8）增可选 recordHarPath
+   *  ——HAR 录制面（newContext recordHar.path；Playwright 语义 context
+   *  close 时写 HAR 文件，closeRecord 收口链已覆盖；写盘目录须存在，
+   *  由调用侧 mkdirp）；close 收口 page+
    *  context（不动 browser）。newPage 失败回收新 context 后原样抛错
    *  （防泄漏）。 */
   async openEphemeral(
@@ -161,6 +167,7 @@ export class UitestHost {
       locale?: string;
       viewport?: { width: number; height: number };
       timezone?: string;
+      recordHarPath?: string;
     } = {},
   ): Promise<{
     page: PlaywrightPageLike;
@@ -175,6 +182,9 @@ export class UitestHost {
       ...(o.locale ? { locale: o.locale } : {}),
       viewport: o.viewport ?? CONTEXT_VIEWPORT,
       ...(o.timezone ? { timezoneId: o.timezone } : {}),
+      ...(o.recordHarPath !== undefined
+        ? { recordHar: { path: o.recordHarPath } }
+        : {}),
     });
     let page: HostPageLike;
     try {

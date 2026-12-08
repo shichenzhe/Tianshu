@@ -603,3 +603,32 @@ describe("UitestHost openEphemeral viewport/timezone（工程版批 1 Task 11，
     });
   });
 });
+
+/** 工程版批 2 Task 5（EN8）：openEphemeral 增可选 recordHarPath——HAR
+ *  录制注入面（configJson.harReplay 开时 replayCase 传入
+ *  uitest/har/<caseId>/<ts>.har）。Playwright 语义：context close 时写
+ *  HAR 文件（closeRecord 收口链已覆盖）；写盘目录由调用侧 mkdirp。 */
+describe("UitestHost openEphemeral recordHarPath（工程版批 2 Task 5，EN8）", () => {
+  it("recordHarPath → newContext 透传 recordHar.path", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral({
+      recordHarPath: path.join(workDir, "har", "5", "123.har"),
+    });
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      viewport: { width: 1280, height: 720 },
+      recordHar: { path: path.join(workDir, "har", "5", "123.har") },
+    });
+  });
+
+  it("缺省不落键（既有行为保持）", async () => {
+    const { host, browser } = makeHarness();
+
+    await host.openEphemeral();
+
+    expect(browser.newContext).toHaveBeenCalledWith({
+      viewport: { width: 1280, height: 720 },
+    });
+  });
+});

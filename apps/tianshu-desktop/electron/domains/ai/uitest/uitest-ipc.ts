@@ -40,11 +40,12 @@
  */
 import { createRequire } from "node:module";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { app, BrowserWindow, dialog } from "electron";
 import { chromium, type Page } from "playwright-core";
 import {
+  harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
   parseCaseConfig,
@@ -52,6 +53,7 @@ import {
   runTestSteps,
   type PlaywrightPageLike,
   type UitestCaseConfig,
+  type UitestNetMock,
   type UitestStep,
   type VisualContext,
 } from "@tianshu/core";
@@ -63,6 +65,7 @@ import {
   appDataHome,
   uitestBaselinesDir,
   uitestBrowserDir,
+  uitestHarDir,
   uitestRunsDir,
   uitestStorageStatesDir,
 } from "../../../commons/paths";
@@ -575,6 +578,12 @@ interface ReplayRunSummary {
  *  - viewport/timezone/locale（EN6）：openEphemeral 注入（locale 优先
  *    configJson，缺省回落 option 行现读值）；
  *  - stopOnFailure（EN1）：!== undefined 才落键透传（core 缺省 true）。
+ *  工程版批 2（Task 5，EN7/EN8 宿主接线）：cfg.netMocks 透传
+ *  runTestSteps opts（与可选入参 harReplayPath 的 HAR 转换条目合并——
+ *  cfg 规则在前，HAR 条目不写回用例 configJson，批内裁定 5）；
+ *  cfg.harReplay 开 → openEphemeral 注入 recordHarPath
+ *  （uitest/har/<caseId>/<ts>.har，context close 落盘、写前 mkdirp），
+ *  录制未落盘 Log.warn 留痕（close 链吞错的可观测面，不改 run 结论）。
  *  无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
  *  重试、无注入键）。observe 面只对首个 run startScreencast——后续 run
  *  照发 runStarted/runFinished 帧不开 CDP 流（帧流绑 run 生命周期）。 */
@@ -585,6 +594,10 @@ export async function replayCase(
     triggerType?: "replay" | "schedule";
     observe?: boolean;
     varsOverride?: Record<string, string>;
+    /** EN8 HAR 回放临时注入面（工程版批 2）：HAR 文件路径——读盘经
+     *  harToNetMocks 转 netMocks 并入（不写回用例 configJson）；
+     *  Task 7 E2E 消费 */
+    harReplayPath?: string;
   } = {},
 ): Promise<ReplayRunSummary> {
   const row = await UitestRepo.getCase(caseId, userId);
@@ -602,6 +615,22 @@ export async function replayCase(
     cfg = parseCaseConfig(row.configJson);
   } catch (cause) {
     throw new Error(`用例配置解析失败: ${describeCause(cause)}`, { cause });
+  }
+  // EN8 HAR 回放（批内裁定 5）：可选入参 harReplayPath → harToNetMocks
+  // 临时注入 netMocks 池（不写回用例 configJson）；读盘/解析失败原样上抛
+  // ——位于 createRun 之前不落残缺 run 行（configJson 解析同口径）。
+  // skipped>0 留痕不静默（缺 url/status 或 body 超 1MB 的条目静默丢失
+  // 会误导批 3 推导）
+  let harMocks: UitestNetMock[] = [];
+  if (opts.harReplayPath !== undefined) {
+    const harJson = await readFile(opts.harReplayPath, "utf8");
+    const converted = harToNetMocks(harJson);
+    if (converted.skipped > 0) {
+      Log.warn(
+        `uitest HAR 回放转换跳过 ${converted.skipped} 条目（缺 url/status 或 body 超 1MB）: ${opts.harReplayPath}`,
+      );
+    }
+    harMocks = converted.mocks;
   }
   const observe = opts.observe === true;
   // screencast 只挂首个 run：首 run 的 executeOnce 消费置 false，后续 run
@@ -628,11 +657,23 @@ export async function replayCase(
     // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
     // 两处重叠无害
     let storage: ResolvedStorageState | null = null;
+    // EN8 HAR 录制路径（cfg.harReplay 开）：let 提升到 try 外，供内层
+    // finally 的落盘存在性检查可见（openEphemeral 失败时内层 finally 不
+    // 执行，无空告警）
+    let harPath: string | undefined;
     try {
       storage = await resolveStorageState(userId, row, {
         dataRoot: appDataHome(),
         repo: UitestRepo,
       });
+      // EN8 HAR 录制：cfg.harReplay 开 → uitestHarDir()/<caseId>/<ts>.har
+      //（Playwright 语义 context close 落盘；写盘目录须存在，写前 mkdirp）
+      harPath = cfg?.harReplay
+        ? path.join(uitestHarDir(), String(row.id), `${Date.now()}.har`)
+        : undefined;
+      if (harPath !== undefined) {
+        await mkdir(path.dirname(harPath), { recursive: true });
+      }
       const ephemeral = await uitestHost().openEphemeral({
         ...(storage ? { storageStatePath: storage.path } : {}),
         // EN6 locale 优先级：configJson.locale ?? option 行现读值（空串/
@@ -640,6 +681,7 @@ export async function replayCase(
         locale: cfg?.locale ? cfg.locale : await currentUitestLocale(),
         ...(cfg?.viewport !== undefined ? { viewport: cfg.viewport } : {}),
         ...(cfg?.timezone ? { timezone: cfg.timezone } : {}),
+        ...(cfg?.harReplay ? { recordHarPath: harPath } : {}),
       });
       // 观察流柄提升到外层 try：run 中断时 finally 仍 stop（帧流随 run 收口）
       let screencast: ScreencastHandle | null = null;
@@ -681,6 +723,12 @@ export async function replayCase(
           vars: mergeVars(cfg?.vars, datasetRow, opts.varsOverride),
           ...(cfg?.stopOnFailure !== undefined
             ? { stopOnFailure: cfg.stopOnFailure }
+            : {}),
+          // EN7/EN8：用例级桩规则 + HAR 回放临时条目（不写回用例——
+          // harReplayPath 读文件转 mocks 并入，批内裁定 5）
+          ...((cfg?.netMocks !== undefined && cfg.netMocks.length > 0) ||
+          harMocks.length > 0
+            ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
         });
         await persistUitestOutcomes(
@@ -729,6 +777,17 @@ export async function replayCase(
         // 验证 context 无论成败必收口（截图取证在 persist 阶段，故收口放
         // runTestSteps 之后——失败步截图依赖 page 仍活）
         await ephemeral.close().catch(() => {});
+        // EN8 落盘可观测：close 链吞错（closeRecord allSettled），HAR 未落
+        // 盘（磁盘满等）静默会误导后续 AI 推导——此处仅告警不改动 run 结论
+        if (
+          harPath !== undefined &&
+          !(await access(harPath).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          Log.warn(`HAR 录制文件未落盘（录制可能失败）: ${harPath}`);
+        }
         // vault 临时文件随重放收口删除（凭据内容不驻盘长存；匿名重放
         // storage 为 null 跳过）
         await storage?.cleanup();
@@ -937,6 +996,7 @@ export function registerUitestIpc(
       caseId: unknown,
       observe: unknown,
       varsOverride: unknown,
+      harReplayPath: unknown,
     ) => {
       // observe 可选（R21：手动重放用户在场，缺省 true 开实时观察流）；
       // automation 定时批不经此通道（executeUitestTask 直调 replayCase，
@@ -965,9 +1025,17 @@ export function registerUitestIpc(
           vars[key] = value;
         }
       }
+      // harReplayPath 可选（工程版批 2 EN8：HAR 回放临时注入面——文件
+      // 路径，replayCase 侧读文件转 netMocks 并入，不写回用例 configJson）
+      if (harReplayPath !== undefined && typeof harReplayPath !== "string") {
+        throw new Error("harReplayPath 必须为字符串");
+      }
       return replayCase(userId, requireIntId(caseId, "caseId"), {
         observe: observe !== false,
         ...(vars !== undefined ? { varsOverride: vars } : {}),
+        ...(harReplayPath !== undefined
+          ? { harReplayPath: harReplayPath as string }
+          : {}),
       });
     },
   );

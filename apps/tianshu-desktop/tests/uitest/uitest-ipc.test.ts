@@ -27,7 +27,15 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { PNG } from "pngjs";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  beforeEach,
+  afterEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type Mock,
+} from "vitest";
 
 const prismaStub = vi.hoisted(() => ({
   testCase: {
@@ -233,7 +241,10 @@ function handler(channel: string) {
  *  CDP 会话薄壳（observe screencast 走真实 startScreencast——context()
  *  .newCDPSession 返回记调用的 mock 会话，Page.startScreencast/detach
  *  供断言）；opts.screenshot 注入视口截图实现（三期 Task 6 视觉步消费，
- *  真实 driver 的 viewportScreenshot 复用 page.screenshot fullPage:false） */
+ *  真实 driver 的 viewportScreenshot 复用 page.screenshot fullPage:false）；
+ *  route 注册面常驻（工程版批 2 EN7：netMocks 透传断言锚——replayCase →
+ *  runTestSteps opts → driver.applyNetMocks → page.route 的 pattern 实参；
+ *  不传 netMocks 时 runner 不触 route，既有用例零影响） */
 function makeFakePage(opts: { screenshot?: () => Promise<Buffer> } = {}) {
   const cdp = {
     send: vi.fn(async (_method: string, _params?: unknown) => {}),
@@ -246,6 +257,12 @@ function makeFakePage(opts: { screenshot?: () => Promise<Buffer> } = {}) {
     context: vi.fn(() => ({ newCDPSession })),
     newCDPSession,
     __cdp: cdp,
+    route: vi.fn(
+      async (
+        _pattern: RegExp | string,
+        _handler: (route: unknown) => Promise<void>,
+      ) => {},
+    ),
     ...(opts.screenshot !== undefined
       ? { screenshot: vi.fn(async () => opts.screenshot!()) }
       : {}),
@@ -2054,6 +2071,51 @@ describe("locale 装配（locale 功能批：uitest.locale option 行现读现�
   });
 });
 
+/** 参数化多 run 桩（工程版批 1 Task 11 起、批 2 Task 5 复用）：按 runs
+ *  顺序逐 run 配置（id + goto 是否拒绝 + openEphemeral close 钩子——批 2
+ *  EN8 HAR 落盘模拟面）——datasets/retry 展开的多 run 断言面
+ *  （createRun/openEphemeral 逐次 mockResolvedValueOnce）。mockReset 先清
+ *  Once 队列：校验拒绝类用例排队后不消费，残留 Onces 会窜位吞掉后续用例的
+ *  首个 run（clearAllMocks 只清 calls 不清实现/队列——stubHappyPath 注释
+ *  同款坑）；清后再挂健康缺省（多消费的 run 回落新 fake page 不悬挂） */
+function stubRuns(
+  caseRow: Record<string, unknown>,
+  runs: Array<{
+    id: number;
+    gotoRejects?: boolean;
+    /** openEphemeral 返回的 close 注入（真 Playwright 语义模拟：context
+     *  close 时写 HAR 等）；缺省空实现 */
+    close?: () => Promise<void>;
+  }>,
+) {
+  prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow(caseRow));
+  prismaStub.testRun.create.mockReset().mockResolvedValue({ id: 99 });
+  prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+  prismaStub.testStepResult.create.mockResolvedValue(undefined);
+  hostMock.openEphemeral.mockReset().mockImplementation(async () => ({
+    page: makeFakePage(),
+    close: vi.fn(async () => {}),
+  }));
+  const pages = runs.map((r) => {
+    const page = makeFakePage();
+    if (r.gotoRejects) {
+      page.goto.mockRejectedValue(new Error("net error"));
+    }
+    return page;
+  });
+  runs.forEach((r, i) => {
+    prismaStub.testRun.create.mockResolvedValueOnce({ id: r.id });
+    hostMock.openEphemeral.mockImplementationOnce(async () => ({
+      page: pages[i],
+      close: vi.fn(async () => {
+        await r.close?.();
+      }),
+    }));
+  });
+  return { pages };
+}
+
 /** 工程版批 1 Task 11（EN2/EN5/EN6 宿主接线）：replayCase varsOverride
  *  入参、configJson datasets 展开（每行一 run，聚合不合并）、retryCount
  *  宿主层重试（仅 failed 重试 / error 不重试 / 上限 2）、stopOnFailure 透传、
@@ -2067,42 +2129,6 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
   beforeEach(() => {
     prismaStub.option.findMany.mockResolvedValue([]);
   });
-
-  /** 参数化多 run 桩：按 runs 顺序逐 run 配置（id + goto 是否拒绝）——
-   *  datasets/retry 展开的多 run 断言面（createRun/openEphemeral 逐次
-   *  mockResolvedValueOnce）。mockReset 先清 Once 队列：校验拒绝类用例
-   *  排队后不消费，残留 Onces 会窜位吞掉后续用例的首个 run（clearAllMocks
-   *  只清 calls 不清实现/队列——stubHappyPath 注释同款坑）；清后再挂
-   *  健康缺省（多消费的 run 回落新 fake page 不悬挂） */
-  function stubRuns(
-    caseRow: Record<string, unknown>,
-    runs: Array<{ id: number; gotoRejects?: boolean }>,
-  ) {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow(caseRow));
-    prismaStub.testRun.create.mockReset().mockResolvedValue({ id: 99 });
-    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
-    prismaStub.testStepResult.create.mockResolvedValue(undefined);
-    hostMock.openEphemeral.mockReset().mockImplementation(async () => ({
-      page: makeFakePage(),
-      close: vi.fn(async () => {}),
-    }));
-    const pages = runs.map((r) => {
-      const page = makeFakePage();
-      if (r.gotoRejects) {
-        page.goto.mockRejectedValue(new Error("net error"));
-      }
-      return page;
-    });
-    runs.forEach((r, i) => {
-      prismaStub.testRun.create.mockResolvedValueOnce({ id: r.id });
-      hostMock.openEphemeral.mockImplementationOnce(async () => ({
-        page: pages[i],
-        close: vi.fn(async () => {}),
-      }));
-    });
-    return { pages };
-  }
 
   it("vars 三层合并后层胜：静态 vars < dataset 行 < varsOverride（goto 收插值实参）", async () => {
     const { pages } = stubRuns(
@@ -2404,5 +2430,212 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
         payload: { runId: 10, caseId: 5, status: "passed" },
       },
     ]);
+  });
+});
+
+/** EN8 测试件：最小 HAR 写盘（withOversized=true 时含 body 超 1MB 条目——
+ *  harToNetMocks 跳过锚）；落 appDataHome 测试根下随运行隔离 */
+function writeHarFixture(withOversized: boolean): string {
+  const entries = [
+    {
+      request: { method: "GET", url: "https://cdn.example.com/lib.js" },
+      response: {
+        status: 200,
+        headers: [{ name: "content-type", value: "application/javascript" }],
+        content: { text: "// har-stub-body" },
+      },
+    },
+    ...(withOversized
+      ? [
+          {
+            request: { method: "GET", url: "https://big.example.com/payload" },
+            response: { status: 200, content: { text: "x".repeat(1_000_001) } },
+          },
+        ]
+      : []),
+  ];
+  const fixturePath = path.join(appDataHome(), "uitest", "har-fixture.har");
+  mkdirSync(path.dirname(fixturePath), { recursive: true });
+  writeFileSync(fixturePath, JSON.stringify({ log: { entries } }));
+  return fixturePath;
+}
+
+/** 工程版批 2 Task 5（EN7/EN8 宿主接线）：cfg.netMocks 透传
+ *  runTestSteps（断言面=真实 runner → driver.applyNetMocks → fake page
+ *  route 的 pattern 实参）、cfg.harReplay → openEphemeral recordHarPath
+ *  + 写前 mkdirp、入参 harReplayPath → harToNetMocks 临时并入（不写回
+ *  configJson）、HAR 落盘/转换跳过两条 warn 留痕、runCase 通道第 6 位置
+ *  参数校验。 */
+describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 HAR 录制·回放）", () => {
+  beforeEach(() => {
+    // 还原缺省空行（Task 11 locale 用例覆写残留——clearAllMocks 不清实现）
+    prismaStub.option.findMany.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    rmSync(path.join(appDataHome(), "uitest", "har"), {
+      recursive: true,
+      force: true,
+    });
+    rmSync(path.join(appDataHome(), "uitest", "har-fixture.har"), {
+      force: true,
+    });
+  });
+
+  it("cfg.netMocks 透传 runTestSteps opts：route 注册锚（glob 转换由 driver 承担）", async () => {
+    const { pages } = stubRuns(
+      {
+        configJson: JSON.stringify({
+          netMocks: [
+            {
+              urlPattern: "https://api.example.com/v1/**",
+              respond: { status: 200, body: "ok" },
+            },
+          ],
+        }),
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    const route = pages[0].route as Mock;
+    expect(route).toHaveBeenCalledTimes(1);
+    const pattern = route.mock.calls[0][0] as RegExp;
+    expect(pattern).toBeInstanceOf(RegExp);
+    expect(pattern.test("https://api.example.com/v1/users")).toBe(true);
+    expect(pattern.test("https://api.example.com/v2/users")).toBe(false);
+  });
+
+  it("cfg.harReplay → openEphemeral 收 recordHarPath 且目录创建（close 落盘模拟 → 无 warn）", async () => {
+    stubRuns({ configJson: JSON.stringify({ harReplay: true }) }, [
+      {
+        id: 9,
+        // 模拟真 Playwright 语义：context close 时写 HAR（目录缺失此写即
+        // 炸——顺带锚「写前 mkdirp」）
+        close: async () => {
+          const o = hostMock.openEphemeral.mock.calls[0][0] as {
+            recordHarPath?: string;
+          };
+          writeFileSync(o.recordHarPath!, "{}");
+        },
+      },
+    ]);
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    const opts = hostMock.openEphemeral.mock.calls[0][0] as {
+      recordHarPath?: string;
+    };
+    expect(opts.recordHarPath).toBeDefined();
+    expect(path.dirname(opts.recordHarPath!)).toBe(
+      path.join(appDataHome(), "uitest", "har", "5"),
+    );
+    expect(path.basename(opts.recordHarPath!)).toMatch(/^\d+\.har$/);
+    expect(existsSync(opts.recordHarPath!)).toBe(true);
+    expect(
+      logMock.warn.mock.calls.some((c) => String(c[0]).includes("HAR")),
+    ).toBe(false);
+  });
+
+  it("harReplayPath → harToNetMocks 并入 netMocks（cfg 规则在前）且不写回用例 configJson", async () => {
+    const harPath = writeHarFixture(false);
+    const { pages } = stubRuns(
+      {
+        configJson: JSON.stringify({
+          netMocks: [
+            {
+              urlPattern: "https://api.example.com/v1/**",
+              respond: { status: 200, body: "ok" },
+            },
+          ],
+        }),
+      },
+      [{ id: 9 }],
+    );
+
+    const summary = await replayCase(UID, 5, { harReplayPath: harPath });
+
+    expect(summary.status).toBe("passed");
+    const route = pages[0].route as Mock;
+    expect(route).toHaveBeenCalledTimes(2);
+    const cfgPattern = route.mock.calls[0][0] as RegExp;
+    const harPattern = route.mock.calls[1][0] as RegExp;
+    expect(cfgPattern.test("https://api.example.com/v1/users")).toBe(true);
+    expect(harPattern.test("https://cdn.example.com/lib.js")).toBe(true);
+    // 临时注入不落库（configJson 不写回——finishRun 对用例行的既有更新
+    // 仅 lastRunAt 一项）
+    const caseUpdate = prismaStub.testCase.update.mock.calls[0][0] as {
+      data: Record<string, unknown>;
+    };
+    expect(caseUpdate.data.configJson).toBeUndefined();
+    expect(Object.keys(caseUpdate.data)).toEqual(["lastRunAt"]);
+  });
+
+  it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks 键）", async () => {
+    const { pages } = stubRuns({}, [{ id: 9 }]);
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    // openEphemeral 恰 locale 一键（exact 匹配防多余键混入）
+    expect(hostMock.openEphemeral).toHaveBeenCalledWith({ locale: "en-US" });
+    // netMocks 缺席 → runner 不调 applyNetMocks（route 面在也不触）
+    expect(pages[0].route as Mock).not.toHaveBeenCalled();
+  });
+
+  it("HAR 录制未落盘 → warn 留痕且不改 run 结论（close 链吞错可观测）", async () => {
+    stubRuns({ configJson: JSON.stringify({ harReplay: true }) }, [{ id: 9 }]);
+    // 缺省 close 不写文件（模拟磁盘满/录制失败——close 链吞错不炸 run）
+
+    const summary = await replayCase(UID, 5);
+
+    expect(summary.status).toBe("passed");
+    expect(
+      logMock.warn.mock.calls.some((c) =>
+        String(c[0]).includes("HAR 录制文件未落盘"),
+      ),
+    ).toBe(true);
+  });
+
+  it("HAR 转换 skipped>0 → warn 留痕且仅有效条目注册（body 超 1MB 跳过）", async () => {
+    const harPath = writeHarFixture(true);
+    const { pages } = stubRuns({}, [{ id: 9 }]);
+
+    const summary = await replayCase(UID, 5, { harReplayPath: harPath });
+
+    expect(summary.status).toBe("passed");
+    const route = pages[0].route as Mock;
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(
+      (route.mock.calls[0][0] as RegExp).test("https://cdn.example.com/lib.js"),
+    ).toBe(true);
+    expect(
+      logMock.warn.mock.calls.some((c) => String(c[0]).includes("跳过")),
+    ).toBe(true);
+  });
+
+  it("runCase 通道 harReplayPath：字符串转发生效；非字符串拒收不建 run", async () => {
+    const harPath = writeHarFixture(false);
+    const { pages } = stubRuns({}, [{ id: 9 }]);
+
+    await handler("uitest:runCase")(
+      undefined,
+      UID,
+      5,
+      false,
+      undefined,
+      harPath,
+    );
+
+    expect(pages[0].route as Mock).toHaveBeenCalledTimes(1);
+
+    const created = prismaStub.testRun.create.mock.calls.length;
+    await expect(
+      handler("uitest:runCase")(undefined, UID, 5, false, undefined, 42),
+    ).rejects.toThrow("harReplayPath 必须为字符串");
+    expect(prismaStub.testRun.create.mock.calls.length).toBe(created);
   });
 });

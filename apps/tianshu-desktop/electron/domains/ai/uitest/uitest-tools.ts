@@ -1,6 +1,7 @@
 /**
- * UI 测试（uitest）AI 工具组（T8，spec §5 会话内一期 8 工具）：open/
- * snapshot/act/extract/expect/screenshot/save_case/close。全依赖注入
+ * UI 测试（uitest）AI 工具组（T8，spec §5 会话内一期 8 工具 + 工程版
+ * 批 3 EN10 uitest_har）：open/snapshot/act/extract/expect/screenshot/
+ * uitest_har/save_case/close。全依赖注入
  * （host/repo/screencast 装配/落盘根），零注册副作用——真实接线在 T9
  * tool-registry 装配。行为契约：
  * - 会话门禁：ctx.sessionId null（图执行等无会话面）统一 fail
@@ -16,6 +17,10 @@
  *   为语义定位链（R4：产物零 ref/idx）；
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
+ * - uitest_har（工程版批 3 EN10 情报侧）：列/读批 2 HAR 录制产物
+ *   （<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案——仅
+ *   请求面摘要回喂（≤20 条截断计数，body 不出），提炼结果经 save_case
+ *   的 configJson.netMocks 落库；
  * - save_case：steps 省略汇总轨迹（白名单 goto/act/expect/screenshot
  *   进，snapshot/extract/close 不进——R11 extract 是证据型无重放语义，
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
@@ -42,6 +47,7 @@
  *   for:timeout 的 timeoutMs>ms 须知记于 save_case 参数描述）。
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
@@ -116,6 +122,9 @@ export interface UitestToolsDeps {
   /** 视觉基线目录（三期 R25，save_case 捕获模式 ctx 落基线图的根——
    *  内部自拼 <caseId>/step-<n>.png） */
   baselinesDir: () => string;
+  /** HAR 录制目录（工程版批 3 EN10——uitest_har 工具列/读批 2 录制
+   *  产物；内部自拼 <caseId>/<ts>.har） */
+  harDir: () => string;
   /** observe:true 观察流装配（T9 薄壳注入真实 CDP/IPC send；测试注入
    *  mock）——三者须齐备才启动，缺省 observe 静默跳过；sendFrame 兼作
    *  run 完成事件广播面（P2 终审修 4，类型 UitestBroadcastFn） */
@@ -665,6 +674,94 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     },
   };
 
+  const har: ToolDefinition<{ caseId: number; fileName?: string }> = {
+    name: "uitest_har",
+    description:
+      "查看 HAR 录制（工程版批 2 录制产物）供提炼网络桩草案：缺 fileName 列该用例的录制清单" +
+      "（文件名/大小）；给 fileName 读单文件请求摘要（方法/URL/状态/类型/大小，≤20 条）——" +
+      "提炼结果经 uitest_save_case 的 configJson.netMocks 保存",
+    parameters: z.object({
+      caseId: z.number().int().describe("用例 id（HAR 目录按用例分组）"),
+      fileName: z.string().optional().describe("录制文件名（缺省列清单）"),
+    }),
+    kind: "read",
+    execute: async (ctx, args) => {
+      if (ctx.sessionId === null) return fail(NO_SESSION_ID);
+      const caseDir = path.join(deps.harDir(), String(args.caseId));
+      if (args.fileName === undefined) {
+        let names: string[];
+        try {
+          names = (await fs.readdir(caseDir))
+            .filter((n) => n.endsWith(".har"))
+            .sort();
+        } catch {
+          return fail(`该用例无 HAR 录制目录: ${caseDir}`);
+        }
+        if (names.length === 0) {
+          return fail(
+            "该用例无 HAR 录制文件（replayCase 开 harReplay 后重放即录制）",
+          );
+        }
+        const lines = await Promise.all(
+          names.map(async (n) => {
+            const st = await fs.stat(path.join(caseDir, n)).catch(() => null);
+            return `- ${n}${st ? `（${Math.max(1, Math.round(st.size / 1024))}KB）` : ""}`;
+          }),
+        );
+        return [`HAR 录制清单（用例 ${args.caseId}）：`, ...lines].join("\n");
+      }
+      const filePath = path.join(caseDir, args.fileName);
+      let raw: string;
+      try {
+        raw = await fs.readFile(filePath, "utf8");
+      } catch {
+        return fail(`HAR 文件不存在: ${args.fileName}`);
+      }
+      // EN10 摘要（裁定 4/8）：仅请求面元数据回喂，body 不出（体积与噪
+      // 声）；超 20 条截断计数——LLM 提炼在会话层完成
+      let entries: Array<{
+        request: { method: string; url: string };
+        response?: {
+          status?: number;
+          content?: { mimeType?: string; size?: number };
+        };
+      }> = [];
+      try {
+        entries =
+          (JSON.parse(raw) as { log?: { entries?: typeof entries } }).log
+            ?.entries ?? [];
+      } catch {
+        return fail(`HAR 解析失败（非法 JSON）: ${args.fileName}`);
+      }
+      if (entries.length === 0) {
+        return `HAR 无请求条目: ${args.fileName}`;
+      }
+      const HEAD = 20;
+      const shown = entries.slice(0, HEAD);
+      const lines = shown.map((e, i) => {
+        const st =
+          e.response?.status !== undefined
+            ? `→ ${e.response.status}`
+            : "→ (未完成)";
+        const mime = e.response?.content?.mimeType ?? "?";
+        const kb =
+          e.response?.content?.size !== undefined
+            ? Math.max(1, Math.round(e.response.content.size / 1024))
+            : "?";
+        return `#${i} ${e.request.method} ${e.request.url} ${st} (${mime}, ${kb}KB)`;
+      });
+      if (entries.length > HEAD) {
+        lines.push(
+          `（…其余 ${entries.length - HEAD} 条截断，共 ${entries.length} 条）`,
+        );
+      }
+      return [
+        `HAR 请求摘要（${args.fileName}，${entries.length} 条）：`,
+        ...lines,
+      ].join("\n");
+    },
+  };
+
   const saveCase: ToolDefinition<{
     name: string;
     description?: string;
@@ -1071,5 +1168,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     },
   };
 
-  return [open, snapshot, act, extract, expect, screenshot, saveCase, close];
+  return [
+    open,
+    snapshot,
+    act,
+    extract,
+    expect,
+    screenshot,
+    har,
+    saveCase,
+    close,
+  ];
 }

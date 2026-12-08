@@ -30,12 +30,13 @@ import { collectTools } from "../../electron/domains/ai/automation/automation-ru
 import { installUitestTools } from "../../electron/domains/ai/uitest/uitest-ipc";
 
 describe("uitest 工具组无人值守剔除（R8）", () => {
-  it("installUitestTools 注册 8 个 uitest_ 工具进 registry", () => {
+  it("installUitestTools 注册 9 个 uitest_ 工具进 registry", () => {
     installUitestTools();
     const names = registry.getDefinitions().map((def) => def.name);
     const uitestNames = names.filter((n) => n.startsWith("uitest_"));
-    expect(uitestNames).toHaveLength(8);
+    expect(uitestNames).toHaveLength(9);
     expect(uitestNames).toContain("uitest_open");
+    expect(uitestNames).toContain("uitest_har");
     expect(uitestNames).toContain("uitest_save_case");
     expect(uitestNames).toContain("uitest_close");
   });

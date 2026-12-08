@@ -198,6 +198,8 @@ function makeHarness(
     shotsRootDir: () => tmpRoot,
     storageStatesDir: () => path.join(tmpRoot, "storage-states"),
     baselinesDir: () => path.join(tmpRoot, "baselines"),
+    // 工程版批 3 EN10：uitest_har 列/读批 2 HAR 录制产物（真 tmp 子目录）
+    harDir: () => path.join(tmpRoot, "har"),
     ...(overrides.screencast
       ? {
           startScreencastFn: overrides.screencast.startScreencastFn,
@@ -233,7 +235,7 @@ afterEach(() => {
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
-describe("工具面形状：8 工具名与 kind 逐字（spec §5 表）", () => {
+describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN10）", () => {
   it("名/kind 照表", () => {
     const { tools } = makeHarness();
     expect(tools.map((t) => [t.name, t.kind])).toEqual([
@@ -243,6 +245,7 @@ describe("工具面形状：8 工具名与 kind 逐字（spec §5 表）", () =>
       ["uitest_extract", "read"],
       ["uitest_expect", "read"],
       ["uitest_screenshot", "read"],
+      ["uitest_har", "read"],
       ["uitest_save_case", "write"],
       ["uitest_close", "read"],
     ]);
@@ -1703,6 +1706,100 @@ describe("save_case 验证重放消费 configJson（工程版批 1 Task 11）", 
       77,
       expect.objectContaining({ status: "failed", passedSteps: 0 }),
     );
+  });
+});
+
+/** 工程版批 3 EN10 情报侧：uitest_har 读批 2 HAR 录制产物（<harDir>/
+ *  <caseId>/<ts>.har）——缺 fileName 列清单、给 fileName 回喂请求摘要
+ *  （≤20 条截断计数），供会话 LLM 提炼 netMocks 草案。真 tmp 目录造
+ *  .har 文件（JSON 字符串直写），不 mock fs。 */
+describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
+  function writeHar(caseId: number, fileName: string, entries: unknown[]) {
+    const dir = path.join(tmpRoot, "har", String(caseId));
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      path.join(dir, fileName),
+      JSON.stringify({ log: { entries } }),
+    );
+  }
+
+  it("uitest_har 缺 fileName → 列目录清单（名/大小 KB）", async () => {
+    // 乱序写入验证排序；非 .har 后缀不入清单
+    writeHar(12, "1700000000002.har", []);
+    writeHar(12, "1700000000000.har", []);
+    writeHar(12, "notes.txt", []);
+    writeHar(12, "1700000000001.har", []);
+    const { byName } = makeHarness();
+    const out = await byName("uitest_har").execute(CTX, { caseId: 12 });
+    expect(isToolError(out)).toBe(false);
+    const text = toolResultText(out);
+    expect(text).toContain("HAR 录制清单（用例 12）：");
+    const harLines = text.split("\n").filter((l) => l.includes(".har"));
+    expect(harLines).toHaveLength(3);
+    expect(harLines[0]).toContain("1700000000000.har");
+    expect(harLines[2]).toContain("1700000000002.har");
+    expect(harLines[0]).toMatch(/（\d+KB）$/);
+    expect(text).not.toContain("notes.txt");
+  });
+
+  it("uitest_har 给 fileName → entries 摘要回喂（≤20 全量、超限截断计数）", async () => {
+    const entry = (i: number) => ({
+      request: { method: "GET", url: `https://api.example.com/items/${i}` },
+      response: {
+        status: 200,
+        content: { mimeType: "application/json", size: 2048 },
+      },
+    });
+    writeHar(12, "small.har", [entry(1), entry(2)]);
+    writeHar(
+      12,
+      "big.har",
+      Array.from({ length: 25 }, (_, i) => entry(i)),
+    );
+    const { byName } = makeHarness();
+
+    const small = toolResultText(
+      await byName("uitest_har").execute(CTX, {
+        caseId: 12,
+        fileName: "small.har",
+      }),
+    );
+    expect(small).toContain("HAR 请求摘要（small.har，2 条）：");
+    expect(small).toContain(
+      "#0 GET https://api.example.com/items/1 → 200 (application/json, 2KB)",
+    );
+    expect(small).toContain("#1 GET https://api.example.com/items/2 → 200");
+    expect(small).not.toContain("截断");
+
+    const big = toolResultText(
+      await byName("uitest_har").execute(CTX, {
+        caseId: 12,
+        fileName: "big.har",
+      }),
+    );
+    expect(big).toContain("HAR 请求摘要（big.har，25 条）：");
+    expect(big).toContain("#19 GET https://api.example.com/items/19 → 200");
+    expect(big).not.toContain("#20 ");
+    expect(big).toContain("其余 5 条截断，共 25 条");
+  });
+
+  it("目录/文件不存在 → fail 指名", async () => {
+    const { byName } = makeHarness();
+    const noDir = await byName("uitest_har").execute(CTX, { caseId: 999 });
+    expect(isToolError(noDir)).toBe(true);
+    expect(toolResultText(noDir)).toContain("该用例无 HAR 录制目录");
+
+    // 目录在但文件缺 → fail 指名文件；目录在但无 .har → fail 引导录制
+    mkdirSync(path.join(tmpRoot, "har", "12"), { recursive: true });
+    const noFile = await byName("uitest_har").execute(CTX, {
+      caseId: 12,
+      fileName: "absent.har",
+    });
+    expect(isToolError(noFile)).toBe(true);
+    expect(toolResultText(noFile)).toContain("HAR 文件不存在: absent.har");
+    const empty = await byName("uitest_har").execute(CTX, { caseId: 12 });
+    expect(isToolError(empty)).toBe(true);
+    expect(toolResultText(empty)).toContain("该用例无 HAR 录制文件");
   });
 });
 

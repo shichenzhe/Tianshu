@@ -321,6 +321,8 @@ export function installUitestTools(): void {
       storageStatesDir: uitestStorageStatesDir,
       // 视觉基线目录（三期 R25）：save_case 捕获模式 ctx 落基线图
       baselinesDir: uitestBaselinesDir,
+      // HAR 录制目录（工程版批 3 EN10）：uitest_har 工具列/读批 2 录制产物
+      harDir: uitestHarDir,
       startScreencastFn: startScreencast,
       newCdp,
       sendFrame: sendScreencastFrame,

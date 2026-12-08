@@ -35,7 +35,9 @@
 - server `ExecuteRequest`（:76 附近）批 1 已扩 varsOverride——本批加 harReplayPath
 - E2E `startPageServer(handler: (url) => string)`（e2e-uitest-smoke.ts:700）返回真 http server，四调用先例 :1263/:1430/:1583/:2263
 
-## 批内设计裁定（Task 0 复核后仍成立则照此实施）
+## 批内设计裁定（Task 0 已复核：8 条全成立，复核结论见 task-0-report.md；其中裁定 1 的映射键值、裁定 8 的 async response() 已回写进对应任务代码段）
+
+> **Task 0 行号对表**（.superpowers/sdd/2026-12-08-uitest-engineering-batch2/task-0-report.md 修正项 3，review 已核证可采信）：本节及各任务锚点按报告对表——RunTestStepsOptions **:111-134**（七键）、ExecuteRequest **:87-93**（5 字段）、defaultLaunch **:139-168**、makePlaywrightDriver **:589**、netMock 占位 **:578-581**、UitestDriver 实为 **7 方法**、openEphemeral **:158-187**（opts **4 键**）、replayCase 函数 opts **3 键**（:585-587）、IPC 位置参数 **:932-973**（varsOverride 第 5 参）。
 
 1. **abort:'notfound' 映射**：Playwright abort errorCode 枚举无 `'notfound'`（Task 0 核实）——映射为 `route.fulfill({ status: 404, body: "", contentType: "text/plain" })`（HTTP 语义贴合测试意图）；`connectionrefused`/`connectionreset` → `route.abort(同名)`；`timeout` → `route.abort("timedout")`（Playwright 实枚举值）
 2. **假绿防线（run 级）**：`opts.netMocks` 非空 ∧ `driver.applyNetMocks === undefined` → runTestSteps 抛错（宿主收 run status=error）——mock 未生效会让断言假绿，拒绝执行照 visual「宿主未提供设施」error 语义（非步级 failed）
@@ -398,6 +400,8 @@ describe("网络记录面（EN9）", () => {
     ctx.driver = makePlaywrightDriver(ctx.page as never);
     const buf = ctx.driver.network!();
     ctx.emit("request", fakeRequest("https://a.com/x", "GET")); // {url(),method()}
+    // finished handler 内 await response()（async 配对）——emit 后须
+    // await flush microtask（如 await Promise.resolve() 两次）再断言
     ctx.emit("requestfinished", fakeFinished("https://a.com/x", 200));
     const snap = ctx.driver.network!();
     expect(snap).toHaveLength(1);
@@ -455,15 +459,29 @@ function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
     push({ ts: Date.now(), url: r.url(), method: r.method() });
   });
   page.on("requestfinished", (arg) => {
-    const r = arg as { url(): string; response(): { status(): number } };
-    for (let i = buf.length - 1; i >= 0; i--) {
-      const e = buf[i]!;
-      if (e.url === r.url() && e.status === undefined && e.durationMs === undefined) {
-        e.status = r.response().status();
-        e.durationMs = Date.now() - e.ts;
-        return;
+    // request.response() 是 async（Task 0 实测 :22793）——handler 内
+    // await 后补 status；fulfill(含 404) 走 finished 可配对，abort 走
+    // requestfailed 留 status undefined（Playwright :1165-1170 语义）
+    const r = arg as {
+      url(): string;
+      response(): Promise<{ status(): number } | null>;
+    };
+    void (async () => {
+      const res = await r.response();
+      if (res === null) return;
+      for (let i = buf.length - 1; i >= 0; i--) {
+        const e = buf[i]!;
+        if (
+          e.url === r.url() &&
+          e.status === undefined &&
+          e.durationMs === undefined
+        ) {
+          e.status = res.status();
+          e.durationMs = Date.now() - e.ts;
+          return;
+        }
       }
-    }
+    })();
   });
   page.on("requestfailed", (_arg) => {
     /* status 缺席即失败语义——条目已在 request 时入队，无需补 */
@@ -555,7 +573,7 @@ describe("applyNetMocks（EN7）", () => {
   it("times 命中 N 次后失效（超次 fallback）", async () => {});
   it("delayMs 延迟后 fulfill（耗时断言 ≥delayMs）", async () => {});
   it("abort 四值映射（裁定 1）：connectionrefused/connectionreset→abort 同名；timeout→abort('timedout')；notfound→fulfill 404", async () => {});
-  it("bodyBase64=true → fulfill encoding:'base64'", async () => {});
+  it("bodyBase64=true → fulfill body 为 Buffer 且内容等于解码值（fulfill 无 encoding 键——Task 0 修正）", async () => {});
   it("headers 透传 fulfill", async () => {});
   it("page 无 route 面 → applyNetMocks 抛错指名（真身缺能力）", async () => {});
 });
@@ -572,7 +590,7 @@ route?: (
 ) => Promise<void>;
 ```
 
-`UitestRouteLike`（core 定义，真 page route handler 参数结构子集）：
+`UitestRouteLike`（core 定义，真 page route handler 参数结构子集；**Task 0 实测：playwright-core 1.65.1 的 fulfill 选项无 `encoding` 键，响应体仅 `body: string | Buffer` 一条通道——bodyBase64 在消费端解码为 Buffer 直传**）：
 
 ```ts
 export interface UitestRouteLike {
@@ -581,8 +599,7 @@ export interface UitestRouteLike {
     status?: number;
     headers?: Record<string, string>;
     contentType?: string;
-    body?: string;
-    encoding?: "base64";
+    body?: string | Buffer;
   }): Promise<void>;
   abort(errorCode?: string): Promise<void>;
   fallback(): Promise<void>;
@@ -628,8 +645,15 @@ applyNetMocks: async (mocks) => {
       await route.fulfill({
         status: respond.status,
         ...(respond.headers !== undefined ? { headers: respond.headers } : {}),
-        ...(respond.body !== undefined ? { body: respond.body } : {}),
-        ...(respond.bodyBase64 ? { encoding: "base64" as const } : {}),
+        ...(respond.body !== undefined
+          ? {
+              // fulfill 无 encoding 键（Task 0 实测 1.65.1）——base64 在此
+              // 解码为 Buffer 直传；string 原样
+              body: respond.bodyBase64
+                ? Buffer.from(respond.body, "base64")
+                : respond.body,
+            }
+          : {}),
       });
     });
   }
@@ -720,12 +744,23 @@ runTestSteps 入口（driver 消费前置，vars 池创建之前）：
 - Test: `apps/tianshu-desktop/tests/uitest/`（宿主层既有轨道——uitest-tools.test.ts / uitest-ipc 相关测试文件，Task 0 定确切文件）
 
 **Interfaces:**
-- Consumes: Task 1 harToNetMocks / Task 4 netMocks 位；批 1 openEphemeral 五 opts 先例（:162-196）
-- Produces: openEphemeral `recordHarPath?: string`；replayCase 入参 `harReplayPath?: string`——Task 7 E2E 消费
+- Consumes: Task 1 harToNetMocks / Task 4 netMocks 位；批 1 openEphemeral opts 4 键先例（:158-187）
+- Produces: paths.ts 新增 `uitestHarDir()` 具名函数；openEphemeral `recordHarPath?: string`；replayCase 入参 `harReplayPath?: string`——Task 7 E2E 消费
 
-- [ ] **Step 1: openEphemeral 扩 recordHarPath**（uitest-browser.ts——头注释追记工程版批 2 EN8）
+**Task 0 锚点修正（implementer 照此，勿按 plan 原行号）**：replayCase 函数签名 opts 3 键（triggerType/observe/varsOverride :585-587，**harReplayPath 加 :587 后**）；IPC 通道 `handleUser("uitest:runCase")` :932-973 是**位置参数风格**（varsOverride 第 5 参 :939、严格校验 :951-967、转发 :968-971）——**harReplayPath 加第 6 位置参数 + `typeof !== "string"` 拒收校验**（非必传，undefined 放行）；openEphemeral newContext 装配 :173-178；close 链吞错（closeRecord :249-253 allSettled + :731 二次 catch）。
 
-opts 加 `recordHarPath?: string`；newContext 装配（:173）加：
+- [ ] **Step 1: paths.ts 新增 uitestHarDir() 具名函数**（照 uitestRunsDir :95-97 同款；唯一出口纪律 :39-42——勿散拼，uitest.repo.ts:773 是历史反例勿循）
+
+```ts
+/** uitest HAR 录制目录（工程版批 2 EN8）：uitest/har/<caseId>/<ts>.har */
+export function uitestHarDir(): string {
+  return path.join(uitestDir(), "har");
+}
+```
+
+- [ ] **Step 2: openEphemeral 扩 recordHarPath**（uitest-browser.ts——头注释追记工程版批 2 EN8）
+
+opts 加 `recordHarPath?: string`；newContext 装配（:173-178）加：
 
 ```ts
       ...(o.recordHarPath !== undefined
@@ -737,11 +772,11 @@ opts 加 `recordHarPath?: string`；newContext 装配（:173）加：
 
 - [ ] **Step 2: replayCase 接线**（uitest-ipc.ts——批 1 cfg 消费点 :598-763 同区）
 
-1. 入参类型加可选 `harReplayPath?: string`（Task 0 核实的通道入参定义处；照 varsOverride 批 1 先例——IPC 通道面+宿主编排面同加）
-2. openEphemeral 装配（:633-643）加 recordHarPath：
+1. 入参类型加可选 `harReplayPath?: string`：导出函数 opts :587 后加键（照 varsOverride 先例）+ IPC 通道第 6 位置参数与 typeof 校验（见上方 Task 0 锚点修正）
+2. openEphemeral 装配（:636-643）加 recordHarPath：
 
 ```ts
-        // EN8 HAR 录制：configJson.harReplay 开 → 数据根 uitest/har/<caseId>/<ts>.har
+        // EN8 HAR 录制：configJson.harReplay 开 → uitestHarDir()/<caseId>/<ts>.har
         //（context close 落盘；目录写前 mkdirp）
         ...(cfg?.harReplay ? { recordHarPath: harPath } : {}),
 ```
@@ -750,22 +785,14 @@ harPath 计算（openEphemeral 调用前）：
 
 ```ts
       const harPath = cfg?.harReplay
-        ? path.join(
-            appDataHome(),
-            "uitest",
-            "har",
-            String(row.id),
-            `${Date.now()}.har`,
-          )
+        ? path.join(uitestHarDir(), String(row.id), `${Date.now()}.har`)
         : undefined;
       if (harPath !== undefined) {
         await fs.mkdir(path.dirname(harPath), { recursive: true });
       }
 ```
 
-（`appDataHome` 已 import——:631 附近既有 `dataRoot: appDataHome()` 用例；path/fs 按该文件既有 import 形状。）
-
-3. runTestSteps opts（:683 stopOnFailure 同区）加 netMocks 合并：
+3. runTestSteps opts（:675-685 stopOnFailure 同区）加 netMocks 合并：
 
 ```ts
           // EN7/EN8：用例级桩规则 + HAR 回放临时条目（不写回用例——
@@ -788,6 +815,18 @@ harMocks 计算（parseCaseConfig 之后）：
         harMocks = converted.mocks;
       }
 ```
+
+4. **HAR 落盘可观测（Task 0 CONCERN ① 裁定：补 warn）**——close 链全程吞错（allSettled+二次 catch），录制失败静默会误导批 3 推导；ephemeral.close() 的 finally 之后（或紧随其后同步位置）对 harPath 做存在性检查：
+
+```ts
+      // EN8 落盘可观测：close 链吞错（closeRecord allSettled），HAR 未落
+      // 盘（磁盘满等）静默会误导后续 AI 推导——此处仅告警不改动 run 结论
+      if (harPath !== undefined && !(await fs.access(harPath).then(() => true, () => false))) {
+        logger.warn(`HAR 录制文件未落盘（录制可能失败）: ${harPath}`);
+      }
+```
+
+（harPath 声明须在 try 外以 `let` 提升作用域供 finally 可见；logger 取该文件既有日志面。）
 
 - [ ] **Step 3: 写测试锚**（宿主层——照批 1 Task 11 replayCase 单测形状；Task 0 定确切测试文件与既有 mock 形状）
 
@@ -827,9 +866,11 @@ rtk proxy npx vitest run tests/uitest   # 目录级（worktree .native-node 注�
 - Consumes: Task 1 harToNetMocks / Task 4 netMocks 位；批 1 varsOverride 透传先例（:409-414）
 - Produces: `ExecuteRequest.harReplayPath?: string`——中心调度/直调通道对称桌面
 
-- [ ] **Step 1: defaultLaunch 扩 recordHarPath**（:132-168）
+**Task 0 锚点修正**：`ExecuteRequest` 实际 :87-93（5 字段，centralCaseId :88、varsOverride :92——**harReplayPath 加 :92 后**）；`BrowserLaunchOptions` 类型在 **uitest-browser-supply.ts:30-34**（现 executablePath/channel/storageState 三键）；defaultLaunch :139-168（**recordHar 装配位 = :149-160 的 newContext 选项对象**）；数据根 = 构造器注入 `this.dataRoot`（:250，**勿新增解析点**）；har 目录照 runs 先例 `path.join(this.dataRoot,'uitest','har',centralCaseId,…)`（基线先例 :185-192、runs 先例 :705-706）。
 
-`BrowserLaunchOptions` 类型加 `recordHarPath?: string`；newContext 装配加：
+- [ ] **Step 1: defaultLaunch 扩 recordHarPath**（uitest-browser-supply.ts BrowserLaunchOptions 类型 + executor.service.ts defaultLaunch :139-168）
+
+`BrowserLaunchOptions` 类型加 `recordHarPath?: string`；defaultLaunch 的 newContext 装配加：
 
 ```ts
     ...(opts.recordHarPath !== undefined
@@ -840,7 +881,7 @@ rtk proxy npx vitest run tests/uitest   # 目录级（worktree .native-node 注�
 - [ ] **Step 2: runOnceLocked 消费**（cfg 解析点与 runTestSteps 调用 :397-415 同区）
 
 1. cfg.netMocks + req.harReplayPath → netMocks 合并（照桌面 Task 5 同构——合并形状逐字对齐：`[...(cfg?.netMocks ?? []), ...harMocks]`，非空才落键）
-2. cfg.harReplay → launch opts recordHarPath：路径 `<serverDataRoot>/uitest/har/<centralCaseId>/<ts>.har`（Task 0 核实的数据根 util；mkdir recursive 写前创建）
+2. cfg.harReplay → launch opts recordHarPath：路径 `path.join(this.dataRoot, "uitest", "har", req.centralCaseId, `${Date.now()}.har`)`（mkdir recursive 写前创建——runs 先例 :705-706 同款）
 3. harReplayPath → harToNetMocks（skipped 留 server logger warn——server 日志面照该文件既有 logger 用法）
 
 - [ ] **Step 3: 写 jest 锚**（launch seam 替身链照批 1 既有 spec 形状——launch 收 opts 断言 recordHarPath；driver 替身带 applyNetMocks spy）
@@ -879,7 +920,7 @@ rtk proxy npm run lint   # server 两段 lint 各 0 problem（rtk proxy 取真�
 - Consumes: Task 1-6 全链（core dist 重建 + 桌面 typecheck 绿为前提）
 - Produces: 冒烟批新增三场景全绿 + 既有 15 场景零回归
 
-- [ ] **Step 1: 三场景用例**（照批 1 六场景构造形状；Task 0 核实的 startPageServer 形状为据——若 handler 仅回 HTML body 需扩 JSON 能力时保持既有四调用零变化）
+- [ ] **Step 1: 三场景用例**（照批 1 六场景构造形状：全链走 createCase+configJson+replayCase、直核走 newContext+makePlaywrightDriver+runTestSteps；**startPageServer 零扩展定案**（Task 0 §3.1：mock 请求不达 server、穿透场景 Response.json() 不校验 content-type）——若评审要求严格 JSON 头才做 `string | {body, contentType?}` 联合最小扩展（review 实测：四调用 string 返回仍类型相容零改动，扩展成本低于报告原估））
 
 1. **netMocks respond 拦截命中**：本地页 script `fetch('/api/data')` 渲染响应 → 用例带 netMocks `[{urlPattern: "**/api/data", respond: {status: 200, body: '{"v":"mocked"}', headers: {"content-type": "application/json"}}}]` → 断言页面展示 `mocked`（拦截生效）；对照组（无 mock）展示真实服务响应——同 server 两连跑
 2. **wait netMock + times**：页面 setTimeout 800ms 后 fetch → wait `{for: "netMock", urlPattern: "**/api/slow", timeoutMs: 5000}` 通过；反例 timeoutMs:200 → wait 步 failed（run failed 收口断言）

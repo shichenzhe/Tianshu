@@ -357,12 +357,13 @@ function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
-/** 旧名基线 miss 时的预览回退（EN12 批 4，Task 3 review P1-2）：叶名须
- *  为严格旧名形状 step-<n>.png（锚定叶名与步号，防通配越权/错配他步），
- *  同目录取 step-<n>@<w>x<h>.png 中 mtime 最新者返回；无候选返回 null
- *  （调用侧回落原读取错误）。多 viewport 并存取最新=预览近似语义——
- *  仅 screenshotRead 展示面消费，执行面比对走 loadBaseline 读侧回退
- *  不经此处。内部任何 IO 异常吞回 null（回退失败回落原错误口径）。 */
+/** 旧名形状请求的新名候选探测（EN12 批 4，Task 3 review P1-2 + Task 5
+ *  P2）：叶名须为严格旧名形状 step-<n>.png（锚定叶名与步号，防通配越权/
+ *  错配他步），同目录取 step-<n>@<w>x<h>.png 中 mtime 最新者返回；无候选
+ *  返回 null（调用侧回落旧名直读，miss 时原错误口径）。多 viewport 并存
+ *  取最新=预览近似语义——仅 screenshotRead 展示面消费（新名候选优先→
+ *  无候选旧名直读），执行面比对走 loadBaseline 读侧回退不经此处。内部
+ *  任何 IO 异常吞回 null（回退失败回落原读取错误口径）。 */
 async function newestViewportBaseline(
   legacyAbs: string,
 ): Promise<Buffer | null> {
@@ -1155,19 +1156,25 @@ export function registerUitestIpc(
       ) {
         throw new Error("截图路径越界");
       }
+      // EN12 批 4（Task 3 review P1-2 + Task 5 P2 顺序反转）：前端
+      // RunDetail 基线图仍拼旧名 relPath（step-<n>.png），而批 4 写侧一律
+      // 落新名——baselines 域旧名形状请求「新名候选优先」：同目录
+      // step-<n>@*.png 取 mtime 最新（多 viewport 并存取最新=预览近似
+      // 语义），命中即返回；「旧名文件存在 + bless 落新名」混合并存窗口
+      // 里旧名直读会滞留 bless 前旧图（执行面 loadBaseline 新名优先，
+      // 预览面须同向）。无候选回落旧名直读（批 4 前老基线零迁移；miss
+      // 时原错误口径不变）。注意语义分工：本通道是预览面「最新 bless
+      // 优先」——执行面 loadBaseline 按 viewport 归属（新名→旧名回退），
+      // 两通道语义不同勿混同。runs 域与新名形状（叶名形状守卫恒 null）
+      // 直读不回退。
       try {
+        if (abs.startsWith(baselineRoot + path.sep)) {
+          const blessed = await newestViewportBaseline(abs);
+          if (blessed !== null) return blessed.toString("base64");
+        }
         const data = await readFile(abs);
         return data.toString("base64");
       } catch (cause) {
-        // EN12 批 4（Task 3 review P1-2）：前端 RunDetail 基线图仍拼旧名
-        // relPath（step-<n>.png），批 4 写侧一律落新名后旧名恒 miss——
-        // baselines 域旧名形状 ENOENT 时回退同目录 step-<n>@*.png 取
-        // mtime 最新（多 viewport 并存取最新=预览近似语义；runs 域与
-        // 新名形状直读不回退；无候选回落原错误）
-        if (isEnoent(cause) && abs.startsWith(baselineRoot + path.sep)) {
-          const fallback = await newestViewportBaseline(abs);
-          if (fallback !== null) return fallback.toString("base64");
-        }
         throw new Error(`截图读取失败: ${describeCause(cause)}`, { cause });
       }
     },

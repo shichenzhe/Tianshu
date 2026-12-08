@@ -683,6 +683,32 @@ describe("uitest:runGet / screenshotRead", () => {
     rmSync(caseDir, { recursive: true, force: true });
   });
 
+  it("screenshotRead 旧名新名并存 → 旧名形状请求返回新名内容（Task 5 P2：bless 落新名后预览即时更新，不滞留旧图）", async () => {
+    prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
+    prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });
+    prismaStub.testStepResult.findMany.mockResolvedValue([]);
+    const caseDir = path.join(appDataHome(), "uitest", "baselines", "5");
+    mkdirSync(caseDir, { recursive: true });
+    // 混合并存窗口：旧名文件仍在（批 4 前老基线）+ bless 落新名——旧名
+    // 直读会滞留 bless 前旧图（执行面 loadBaseline 新名优先，预览面须
+    // 同向：新名候选优先，无候选才回落旧名直读）
+    writeFileSync(path.join(caseDir, "step-1.png"), Buffer.from("stale-old"));
+    writeFileSync(
+      path.join(caseDir, "step-1@1280x720.png"),
+      Buffer.from("fresh-blessed"),
+    );
+    const base64 = await handler("uitest:screenshotRead")(
+      undefined,
+      UID,
+      9,
+      "uitest/baselines/5/step-1.png",
+    );
+    expect(Buffer.from(base64 as string, "base64").toString()).toBe(
+      "fresh-blessed",
+    );
+    rmSync(caseDir, { recursive: true, force: true });
+  });
+
   it("screenshotRead 旧名 miss 无同号 @ 候选 → 维持「截图读取失败」（步号锚定，批 4 fix r1 P1-2）", async () => {
     prismaStub.testRun.findUnique.mockResolvedValue({ id: 9, caseId: 5 });
     prismaStub.testCase.findFirst.mockResolvedValue({ id: 5 });

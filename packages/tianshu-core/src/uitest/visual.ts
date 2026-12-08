@@ -92,7 +92,10 @@ export function baselineFileName(
 }
 
 /** PNG IHDR 尺寸读取（零解码）：签名 8B + 长度 4B + "IHDR" 4B 后即宽高
- * （offset 16/20，big-endian uint32）——setBaseline 落新名按实际尺寸消费 */
+ * （offset 16/20，big-endian uint32）——通用导出：当前消费面仅单测锚行
+ * 为（E2E/宿主未来按需面备用），无 setBaseline 消费（裁定 7 机制修订后
+ * setBaseline 按「未来重放读的名」落盘——caseCfg.viewport ?? 缺省视口，
+ * 不再按 PNG 实际尺寸命名，批 4 Task 3 review 记档勘正） */
 export function readPngSize(png: Buffer): { width: number; height: number } {
   if (png.length < 24 || png.readUInt32BE(12) !== 0x49484452) {
     throw new Error("非 PNG 数据（IHDR 缺失）");

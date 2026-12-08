@@ -1193,17 +1193,24 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           // EN11 网络摘要（裁定 4 全量 ≤20 条）：区分「元素没了」vs
           //「接口挂了」——LLM 自行关联；network 是可选键（替身 page 无
           // on 面=无记录面），判空调用、零条目时摘要段省略
-          const netEntries =
-            driver.network !== undefined ? driver.network().slice(0, 20) : [];
+          const allNetEntries =
+            driver.network !== undefined ? driver.network() : [];
+          const netEntries = allNetEntries.slice(0, 20);
           if (netEntries.length > 0) {
+            // P3-6（批 3 final review，Task 5 顺手收）：超限截断须标注
+            // 总数——LLM 不把已列条目误判为全集（照 uitest_har「其余 X
+            // 条截断」先例：头部计数按总数 + 尾部截断标注）
+            const summaryLines = netEntries.map(
+              (e, i) => `#${i} ${e.method} ${e.url} → ${e.status ?? "未完成"}`,
+            );
+            if (allNetEntries.length > netEntries.length) {
+              summaryLines.push(
+                `（…其余 ${allNetEntries.length - netEntries.length} 条截断，共 ${allNetEntries.length} 条）`,
+              );
+            }
             lines.push(
-              `本次重放网络请求（${netEntries.length} 条）：\n` +
-                netEntries
-                  .map(
-                    (e, i) =>
-                      `#${i} ${e.method} ${e.url} → ${e.status ?? "未完成"}`,
-                  )
-                  .join("\n"),
+              `本次重放网络请求（${allNetEntries.length} 条）：\n` +
+                summaryLines.join("\n"),
             );
           }
         }

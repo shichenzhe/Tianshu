@@ -42,6 +42,31 @@ const secretFieldMock = vi.hoisted(() => ({
 }));
 vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
+// —— @tianshu/core runTestSteps spy（批 4 Task 5 P3-5）：save_case 验证
+// 重放 options 捕获（netMocks 键在场性断言）+ 原样透传（runner 全真，无
+// 行为面改动）——照 chat-checkpoint.test.ts 先例 ——
+const runnerCalls = vi.hoisted(() => ({
+  options: [] as Array<Record<string, unknown>>,
+}));
+vi.mock("@tianshu/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tianshu/core")>();
+  return {
+    ...actual,
+    runTestSteps: (
+      driver: unknown,
+      steps: unknown,
+      options: Record<string, unknown>,
+    ) => {
+      runnerCalls.options.push(options);
+      return actual.runTestSteps(
+        driver as never,
+        steps as never,
+        options as never,
+      );
+    },
+  };
+});
+
 /** 宽工具面（按名取用后以宽松 args 调 execute） */
 type AnyTool = ToolDefinition<Record<string, unknown>>;
 
@@ -930,6 +955,90 @@ describe("uitest_save_case", () => {
     expect(text).not.toContain("失败步 aria 快照");
   });
 
+  /** P3-6（批 3 final review 挂账，Task 5 顺手收）：网络摘要超限截断须
+   *  标注总数——照 uitest_har「其余 X 条截断」先例，LLM 不把已列 20 条
+   *  误判为全集（自愈关联「接口挂了」时漏看第 21+ 条） */
+  it("网络条目 >20 → 摘要尾部含「其余 N 条截断」且计数按总数（P3-6）", async () => {
+    const ephemeralPage = makePage({ bodyText: "登录成功" });
+    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
+    Object.assign(ephemeralPage, {
+      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
+        const list = netHandlers.get(ev) ?? [];
+        list.push(handler);
+        netHandlers.set(ev, list);
+      }),
+    });
+    const fakeReq = (url: string, method: string) => ({
+      url: () => url,
+      method: () => method,
+    });
+    // 25 条请求（只 fire request 不配对——status 缺席即「未完成」语义）
+    ephemeralPage.goto.mockImplementation(async () => {
+      for (let i = 0; i < 25; i++) {
+        for (const h of netHandlers.get("request") ?? []) {
+          h(fakeReq(`https://api.example.com/item-${i}`, "GET"));
+        }
+      }
+    });
+    ephemeralPage.cssLocator.click.mockRejectedValue(new Error("元素不可点击"));
+    const harness = makeHarness({ ephemeralPage });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "自愈",
+    });
+    const text = toolResultText(out);
+    // 计数按总数（非已列条数）+ 尾部截断标注（N=总数-20）+ 末条止于 #19
+    expect(text).toContain("本次重放网络请求（25 条）：");
+    expect(text).toContain("#19 GET https://api.example.com/item-19 → 未完成");
+    expect(text).not.toContain("#20 ");
+    expect(text).toContain("（…其余 5 条截断，共 25 条）");
+  });
+
+  it("网络条目 ≤20 → 摘要无截断标注（P3-6 边界臂）", async () => {
+    const ephemeralPage = makePage({ bodyText: "登录成功" });
+    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
+    Object.assign(ephemeralPage, {
+      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
+        const list = netHandlers.get(ev) ?? [];
+        list.push(handler);
+        netHandlers.set(ev, list);
+      }),
+    });
+    const fakeReq = (url: string, method: string) => ({
+      url: () => url,
+      method: () => method,
+    });
+    ephemeralPage.goto.mockImplementation(async () => {
+      for (let i = 0; i < 3; i++) {
+        for (const h of netHandlers.get("request") ?? []) {
+          h(fakeReq(`https://api.example.com/item-${i}`, "GET"));
+        }
+      }
+    });
+    ephemeralPage.cssLocator.click.mockRejectedValue(new Error("元素不可点击"));
+    const harness = makeHarness({ ephemeralPage });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "自愈",
+    });
+    const text = toolResultText(out);
+    expect(text).toContain("本次重放网络请求（3 条）：");
+    expect(text).toContain("#2 GET https://api.example.com/item-2 → 未完成");
+    expect(text).not.toContain("条截断");
+  });
+
   it("更新模式 heal 判定（R10）：caseId 且最近 run failed → heal", async () => {
     const repo = makeRepoMock();
     repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
@@ -1281,6 +1390,37 @@ describe("uitest_save_case", () => {
     expect(toolResultText(out)).toContain("用例已保存 id 41");
     // runTestSteps 在 createRun 之前——透传抛错时 run 行未落，不虚构收尾
     expect(repo.createRun).not.toHaveBeenCalled();
+  });
+
+  /** P3-5（批 3 final review 挂账，Task 5 顺手收）：宿主级 netMocks 空数组
+   *  臂直测——重读行 configJson.netMocks=[]（非 undefined）亦不落键（批 3
+   *  裁定「null/无/空数组三态不落键零兼容面」的边界臂）。runner 侧自带
+   *  .length>0 守卫（runner 级已覆盖，落空数组键也无行为差），宿主透传
+   *  形状（options 键在场性）此前无直测——经文件顶 runTestSteps spy 锚。 */
+  it("重读行 netMocks=[] → 验证重放 runTestSteps 不收 netMocks 键（三态同构不落键，P3-5）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 41,
+      name: "空网络桩",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({ netMocks: [] }),
+    });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    runnerCalls.options.length = 0;
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "空桩冒烟",
+      steps: [{ kind: "goto", url: "https://example.com/" }],
+    });
+    // 空数组臂不触达应用面：重放照常通过（对照非空臂的受控 fail 先例）
+    expect(isToolError(out)).toBe(false);
+    expect(runnerCalls.options).toHaveLength(1);
+    // 键不落（undefined ≠ 落空数组键）——非 undefined 的空数组与缺席同形
+    expect("netMocks" in runnerCalls.options[0]!).toBe(false);
   });
 });
 

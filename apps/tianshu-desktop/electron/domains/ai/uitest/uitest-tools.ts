@@ -17,10 +17,11 @@
  *   为语义定位链（R4：产物零 ref/idx）；
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
- * - uitest_har（工程版批 3 EN10 情报侧）：列/读批 2 HAR 录制产物
- *   （<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案——仅
- *   请求面摘要回喂（≤20 条截断计数，body 不出），提炼结果经 save_case
- *   的 configJson.netMocks 落库；
+ * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
+ *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
+ *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
+ *   ——仅请求面摘要回喂（≤20 条截断计数，body 不出），提炼结果经
+ *   save_case 的 configJson.netMocks 落库；
  * - save_case：steps 省略汇总轨迹（白名单 goto/act/expect/screenshot
  *   进，snapshot/extract/close 不进——R11 extract 是证据型无重放语义，
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
@@ -687,6 +688,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     kind: "read",
     execute: async (ctx, args) => {
       if (ctx.sessionId === null) return fail(NO_SESSION_ID);
+      // P2-1 归属校验（final fix）：不经 getCase(userId) 则同数据根多
+      // 账号下可枚举他账号录制摘要——与 save_case/replayCase 同一隔离面
+      //（先于任何 fs 操作）；userId 类型可选（会话装配恒透传），缺席按
+      // 无归属处置（deny 优先不误放行）
+      const caseRow =
+        ctx.userId === undefined
+          ? null
+          : await deps.repo.getCase(args.caseId, ctx.userId);
+      if (caseRow === null) {
+        return fail(`用例不存在或无权访问: ${args.caseId}`);
+      }
       const caseDir = path.join(deps.harDir(), String(args.caseId));
       if (args.fileName === undefined) {
         let names: string[];

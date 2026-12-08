@@ -2015,6 +2015,23 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
       "HAR 解析失败（非法 JSON）: broken.har",
     );
   });
+
+  /** final review P2-1 归属校验：caseId 经 getCase(userId) 预检——同数据
+   *  根多账号下不经归属面可枚举他账号录制摘要；无归属（getCase null）
+   *  fail 指名且先于任何 fs 操作（红态锚：旧代码落「该用例无 HAR 录制
+   *  目录」且不触 getCase） */
+  it("caseId 无归属（getCase null）→ fail 指名且 getCase 收到 userId（final review P2-1）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue(null);
+    const harness = makeHarness({ repo });
+    const out = await harness
+      .byName("uitest_har")
+      .execute(CTX, { caseId: 444 });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("用例不存在或无权访问: 444");
+    // 归属面以会话 userId 隔离（CTX.userId=3）
+    expect(repo.getCase).toHaveBeenCalledWith(444, 3);
+  });
 });
 
 // EN3 平铺落表（Task 6 终审 Minor 3）：loop/branch 子步 outcome 与父步同

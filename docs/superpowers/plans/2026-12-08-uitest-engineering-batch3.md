@@ -13,6 +13,7 @@
 ## Global Constraints
 
 - **严格向后兼容**（spec §11）：configJson 参数缺省 / driver 无 ariaSnapshot 时，save_case 与验证重放行为与批 2 收口态（merge commit `787c7281`）逐字节等值；老用例零迁移
+  - 例外（final review 核证的有意变更）：heal 判定 failed∧error→ai（裁定 2）与 save_case 验证重放 netMocks 透传（fix r1）——方向正确已测，不属兼容破坏
 - **core 执行核单份**：aria 捕获/截断逻辑全在 `packages/tianshu-core/src/uitest/`，桌面零复制仅装配
 - **schema 零改动**：EN10/EN11 均消费批 1 已落的 configJson schema（`caseConfigSchema`/`netMockSchema`），本批不动 schema.ts
 - **LLM 不内嵌工具**：uitest_har 只做读盘+结构化摘要回喂——LLM 提炼发生在会话层（spec「LLM 提炼 mock 规则草案」由会话模型完成），工具不做 LLM 调用

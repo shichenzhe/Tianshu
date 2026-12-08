@@ -1,7 +1,8 @@
 /**
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
- * 增路径 H）：真浏览器端到端验证——单进程跑完八条路径，退出码即结果：
+ * 增路径 H；工程版批 2 Task 7 增路径 I）：真浏览器端到端验证——单进程
+ * 跑完九条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -65,7 +66,21 @@
  *   禁断摘要 error 前缀：failed→passed 终态无 error 字段，前缀仅
  *   failed→error 终态存在）。②③④直跑 runTestSteps（路径 A 同形状），
  *   ①⑤⑥走真 replayCase（configJson 落库→宿主参数化→执行核→真浏览器
- *   →testRun 落库全链）。
+ *   →testRun 落库全链）；
+ * - 路径 I 批 2 网络面三场景（工程版批 2 Task 7 收口门，spec 2026-12-08
+ *   EN7-EN9）：真 Chromium 验证网络执行面——①netMocks respond 拦截命中
+ *   （configJson netMocks 经真 replayCase：glob 规则拦 /api/data 并
+ *   fulfill '{"v":"mocked"}' 页面渲染「api:mocked」；对照组无 mock 用例同
+ *   server 穿透渲染真实响应——两连跑判别拦截真生效）；②wait netMock
+ *   +times（直核 runTestSteps：页面 800ms 后双 fetch /api/slow，times=2
+ *   按记录面 status 已配对条目计次 wait 5000ms 通过 + DOM「slow:2」；
+ *   反例 timeoutMs=200 wait 步 failed、run failed 收口——注意 wait 步的
+ *   times（记录面计次）与 UitestNetMock.times（桩命中 N 次卸载）是两个
+ *   不同 times，本场景只用前者）；③HAR 录制落盘+回放贯通（configJson
+ *   harReplay=true → uitest/har/<caseId>/<ts>.har 落盘且 entries 含
+ *   /api/data → 服务端翻转响应后以该文件走 replayCase harReplayPath
+ *   重放 passed——渲染出自 HAR 桩、真穿透即红）。①③走真 replayCase，
+ *   ②直跑 runTestSteps（路径 A 同形状）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -241,6 +256,11 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 同目录落地即被钩子补 .ts 命中（其 ./schema 是 import type，transform
   // 擦除无需改写）
   copyCoreFile(path.join("uitest", "interpolate.ts"), []);
+  // EN7/EN8 网络桩纯函数（工程版批 2）：playwright-driver 拷贝件值导入
+  // "./netmock"（globToRegExp）、uitest-ipc 自 @tianshu/core 取
+  // harToNetMocks——同目录拷贝+shim 导出双面补齐（其唯一 import 是
+  // import type，transform 擦除无需改写）
+  copyCoreFile(path.join("uitest", "netmock.ts"), []);
   copyCoreFile(path.join("uitest", "aria.ts"), []);
   copyCoreFile(path.join("uitest", "playwright-driver.ts"), [
     ['from "./schema"', 'from "./schema.ts"'],
@@ -314,15 +334,16 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     path.join(hooksDir, "core-shim.mjs"),
     [
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
-      "// 插值纯函数 + 路径 D 链纯函数 + 校准/模型目录 + relay E2E 加密家族",
-      "// 拷贝件）——绕开 src/index.ts 全量图（不拖 langchain 图执行面，",
-      "// 不依赖 dist 时序）",
+      "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
+      "// + relay E2E 加密家族拷贝件）——绕开 src/index.ts 全量图（不拖",
+      "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
       'export * from "./aria.ts";',
       'export * from "./playwright-driver.ts";',
       'export * from "./visual.ts";',
       'export * from "./interpolate.ts";',
+      'export * from "./netmock.ts";',
       'export * from "./tool-result.ts";',
       'export * from "./permission-pattern.ts";',
       'export * from "./crypto-envelope.ts";',
@@ -1936,6 +1957,316 @@ async function runPathH(
   }
 }
 
+// —— 路径 I：批 2 网络面三场景（工程版批 2 Task 7，EN7-EN9 收口门） ——
+
+/** 批 2 网络被测页：#api-state 随 /api/data 响应渲染——r.json() 不校验
+ *  content-type（fetch 语义），穿透场景服务端以 text/html 头回 JSON 体
+ *  仍可解析（startPageServer 零扩展定案）；800ms 后两次 fetch /api/slow
+ *  并各自落地计数（wait netMock 的迟到目标——times 计次需 status 已配
+ *  对条目） */
+const NET_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批2网络面测试页</title></head><body>",
+  "<main>",
+  "  <h1>批2 网络面测试页</h1>",
+  '  <span id="api-state">api:pending</span>',
+  '  <span id="slow-state">slow:0</span>',
+  "</main>",
+  "<script>",
+  "  fetch('/api/data').then(function (r) { return r.json(); }).then(function (j) {",
+  "    document.getElementById('api-state').textContent = 'api:' + j.v;",
+  "  });",
+  "  var slowHits = 0;",
+  "  setTimeout(function () {",
+  "    var land = function () {",
+  "      slowHits += 1;",
+  "      document.getElementById('slow-state').textContent = 'slow:' + slowHits;",
+  "    };",
+  "    fetch('/api/slow').then(function (r) { return r.json(); }).then(land);",
+  "    fetch('/api/slow').then(function (r) { return r.json(); }).then(land);",
+  "  }, 800);",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/**
+ * 路径 I 主体：批 2 网络执行面三场景真 Chromium 收口——场景 1/3 走真
+ * replayCase（configJson netMocks/harReplay 落库→宿主注入→执行核 route
+ * 注册→真浏览器拦截→testRun 落库全链），场景 2 直跑 runTestSteps（路径
+ * A 同形状，wait netMock 的记录面轮询语义就近断言）。三场景各一条 pass；
+ * 任一断言不成立即红。
+ */
+async function runPathI(
+  browser: Browser,
+  workspaceId: number,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const { replayCase } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { uitestHarDir } = await import("../../../electron/commons/paths.ts");
+
+  // /api/data 响应体可变（场景 3 回放腿翻转判别：录制期 real-record →
+  // 翻转 real-flipped——回放腿页面仍须渲染录制期值才证明出自 HAR 桩）
+  let apiDataBody = JSON.stringify({ v: "real-record" });
+  const netServer = await startPageServer((url) => {
+    const p = url.split("?")[0];
+    if (p === "/api/data") return apiDataBody;
+    if (p === "/api/slow") return '{"ok":true}';
+    return NET_PAGE_HTML;
+  });
+  const netUrl = `http://127.0.0.1:${netServer.port}/`;
+  try {
+    // —— 场景 1：netMocks respond 拦截命中（真 replayCase + configJson）——
+    // mock 用例：**/api/data fulfill '{"v":"mocked"}'——拦截生效则页面
+    // 渲染「api:mocked」；若 route 未注册/未命中则穿透渲染 real-record
+    // （expect 即红），判别性由 expect 文本本身承载
+    const mockSteps = [
+      { kind: "goto", url: netUrl },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#api-state" }],
+        args: { text: "api:mocked" },
+      },
+    ] satisfies UitestStep[];
+    const mockCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批2-netMocks拦截",
+      stepsJson: JSON.stringify(mockSteps),
+      configJson: JSON.stringify({
+        netMocks: [
+          {
+            urlPattern: "**/api/data",
+            respond: {
+              status: 200,
+              body: '{"v":"mocked"}',
+              headers: { "content-type": "application/json" },
+            },
+          },
+        ],
+      }),
+    });
+    const mockRun = await replayCase(PATH_D_UID, mockCase.id);
+    if (mockRun.status !== "passed" || mockRun.error !== null) {
+      fail(
+        "路径I netMocks 拦截",
+        `mock 用例期望 passed 实为 ${mockRun.status}（error=${mockRun.error ?? "-"}）——route 未生效时穿透渲染 real-record，expect 应 failed`,
+      );
+    }
+    // 对照组：无 mock 用例同 server 两连跑——真实服务响应直渲染
+    // （若 mock 规则泄漏进本用例会渲染 mocked 致 expect 红）
+    const controlCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批2-netMocks对照组",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: netUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:real-record" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const controlRun = await replayCase(PATH_D_UID, controlCase.id);
+    if (controlRun.status !== "passed" || controlRun.error !== null) {
+      fail(
+        "路径I netMocks 对照组",
+        `无 mock 用例期望 passed（真实响应穿透）实为 ${controlRun.status}（error=${controlRun.error ?? "-"}）`,
+      );
+    }
+    pass(
+      "路径I 场景1 netMocks respond 拦截命中",
+      "mock 用例真 replayCase passed 2/2（页面渲染「api:mocked」——**/api/data fulfill 拦截生效）；对照组无 mock 同 server passed（「api:real-record」真实穿透）",
+    );
+
+    // —— 场景 2：wait netMock + times（直核 runTestSteps，两腿各开独立
+    // context——网络记录缓冲挂 driver 装配层，复用页会残留前腿条目）——
+    // 正例：800ms 迟到双 fetch，times=2（status 已配对条目计次 ≥2）+
+    // timeoutMs 5000 宽限通过 + DOM「slow:2」双落地锚
+    {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        const driver = core.makePlaywrightDriver(page);
+        const result = await core.runTestSteps(
+          driver,
+          [
+            { kind: "goto", url: netUrl },
+            {
+              kind: "wait",
+              for: "netMock",
+              urlPattern: "**/api/slow",
+              times: 2,
+              timeoutMs: 5_000,
+            },
+            {
+              kind: "expect",
+              matcher: "text",
+              locators: [{ by: "css", selector: "#slow-state" }],
+              args: { text: "slow:2" },
+            },
+          ],
+          { assertUrl },
+        );
+        if (result.status !== "passed") {
+          fail(
+            "路径I wait netMock 正例",
+            `期望 passed 实为 ${result.status}：${JSON.stringify(result.outcomes.map((o) => [o.index, o.kind, o.status, o.detail]))}`,
+          );
+        }
+      } finally {
+        await context.close().catch(() => {});
+      }
+    }
+    // 反例：timeoutMs=200 < 迟到 800ms → wait 步 failed（detail 含 pattern
+    // 与需命中次数）+ run failed 收口（runTestSteps 返回面）
+    let negativeDetail = "";
+    {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      try {
+        const driver = core.makePlaywrightDriver(page);
+        const result = await core.runTestSteps(
+          driver,
+          [
+            { kind: "goto", url: netUrl },
+            {
+              kind: "wait",
+              for: "netMock",
+              urlPattern: "**/api/slow",
+              times: 2,
+              timeoutMs: 200,
+            },
+          ],
+          { assertUrl },
+        );
+        if (result.status !== "failed") {
+          fail(
+            "路径I wait netMock 反例",
+            `期望 run failed 实为 ${result.status}：${JSON.stringify(result.outcomes.map((o) => [o.index, o.kind, o.status]))}`,
+          );
+        }
+        const waitOutcome = result.outcomes.find((o) => o.kind === "wait");
+        negativeDetail = waitOutcome?.detail ?? "";
+        // detail 双形态皆合法：wait 步无 expect 同款 EXPECT_GRACE 宽限，
+        // runner race 定时器与 driver pollUntil deadline 同界竞速——runner
+        // 先到得「步骤超时（200ms）」、driver 先到得「等待网络响应超时
+        // （200ms，pattern=…，需命中 2 次）」；共同锚=超时语义+200ms 界，
+        // 另以 durationMs 有界钉未挂到缺省 30s
+        if (
+          waitOutcome?.status !== "failed" ||
+          !negativeDetail.includes("超时") ||
+          !negativeDetail.includes("200ms") ||
+          (waitOutcome.durationMs ?? 0) > 1_000
+        ) {
+          fail(
+            "路径I wait netMock 反例步",
+            `wait 步期望 failed 且超时 detail 实为：${JSON.stringify(waitOutcome ?? null)}`,
+          );
+        }
+      } finally {
+        await context.close().catch(() => {});
+      }
+    }
+    pass(
+      "路径I 场景2 wait netMock+times",
+      `800ms 迟到双 fetch：times=2/timeoutMs=5000 wait passed（记录面 status 配对计次）+ DOM「slow:2」；反例 timeoutMs=200 wait 步 failed（detail「${negativeDetail.slice(0, 48)}」）run failed 收口`,
+    );
+
+    // —— 场景 3：HAR 录制落盘 + 回放贯通（真 replayCase 两腿）——
+    // 录制腿：configJson harReplay=true → context close 落
+    // uitest/har/<caseId>/<ts>.har（entries 含文档导航+/api/data）
+    const recordCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批2-HAR录制",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: netUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:real-record" },
+        },
+      ] satisfies UitestStep[]),
+      configJson: JSON.stringify({ harReplay: true }),
+    });
+    const recordRun = await replayCase(PATH_D_UID, recordCase.id);
+    if (recordRun.status !== "passed" || recordRun.error !== null) {
+      fail(
+        "路径I HAR 录制腿",
+        `期望 passed 实为 ${recordRun.status}（error=${recordRun.error ?? "-"}）`,
+      );
+    }
+    const harCaseDir = path.join(uitestHarDir(), String(recordCase.id));
+    const harFiles = existsSync(harCaseDir)
+      ? readdirSync(harCaseDir).filter((f) => f.endsWith(".har"))
+      : [];
+    const [harFile] = harFiles;
+    if (harFiles.length !== 1 || harFile === undefined) {
+      fail(
+        "路径I HAR 落盘",
+        `期望恰 1 个 .har 实为 ${harFiles.length}：${harCaseDir}`,
+      );
+    }
+    const harPath = path.join(harCaseDir, harFile);
+    const har = JSON.parse(readFileSync(harPath, "utf8")) as {
+      log?: {
+        entries?: Array<{ request?: { url?: string } }>;
+      };
+    };
+    const harEntries = har.log?.entries ?? [];
+    if (harEntries.length < 2) {
+      fail(
+        "路径I HAR 条目",
+        `entries 期望 ≥2（文档导航+/api/data）实为 ${harEntries.length}`,
+      );
+    }
+    if (!harEntries.some((e) => (e.request?.url ?? "").includes("/api/data"))) {
+      fail("路径I HAR 条目", "无 /api/data 条目（页面 fetch 未入录制）");
+    }
+    // 回放腿：翻转服务端响应（real-flipped）→ 以录制文件走
+    // replayCase harReplayPath 重放——页面须仍渲染「api:real-record」
+    // （出自 HAR 桩；真穿透会得 real-flipped 即红），回放链真贯通
+    apiDataBody = JSON.stringify({ v: "real-flipped" });
+    const harReplayRow = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批2-HAR回放",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: netUrl },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#api-state" }],
+          args: { text: "api:real-record" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const harRun = await replayCase(PATH_D_UID, harReplayRow.id, {
+      harReplayPath: harPath,
+    });
+    if (harRun.status !== "passed" || harRun.error !== null) {
+      fail(
+        "路径I HAR 回放",
+        `期望 passed 实为 ${harRun.status}（error=${harRun.error ?? "-"}）——服务端已翻转 real-flipped，HAR 桩未拦截即 failed`,
+      );
+    }
+    pass(
+      "路径I 场景3 HAR 录制落盘+回放贯通",
+      `cfg.harReplay=true 录制 uitest/har/${recordCase.id}/<ts>.har（${harEntries.length} entries 含 /api/data）→ 服务端翻转 real-flipped 后以该文件走 replayCase harReplayPath 重放 passed（「api:real-record」出自 HAR 桩——真穿透即红）`,
+    );
+  } finally {
+    await netServer.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -2239,7 +2570,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器八路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器九路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -2421,7 +2752,11 @@ async function main(): Promise<number> {
     // 扩充/datasets/retry——工程版批 1 Task 13 收口门）
     await runPathH(browser, pathD.workspaceId, core, assertUrl);
 
-    // ⑩ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
+    // ⑩ 路径 I：批 2 网络面三场景（netMocks 拦截命中/wait netMock 双向/
+    // HAR 录制回放贯通——工程版批 2 Task 7 收口门）
+    await runPathI(browser, pathD.workspaceId, core, assertUrl);
+
+    // ⑪ 路径 G：录制回路（headed 真事件 → fold 产物 → 拾取 → 收口）
     await runPathG(chromium, pageUrl, resolution, core);
   } finally {
     if (host) await host.dispose().catch(() => {});

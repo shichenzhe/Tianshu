@@ -4,8 +4,10 @@
  */
 import type { UitestNetMock } from "./schema";
 
-/** body 上限（EN8：超 1MB 条目跳过） */
-export const HAR_TO_MOCKS_BODY_MAX = 1024 * 1024;
+/** body 上限（EN8：超限条目跳过）。对齐 netMockSchema respond.body
+ * 上限（1e6，schema.ts .max(1_000_000)）——两道闸同宽，防批 3 回写
+ * configJson 时 schema 校验拒收 harToNetMocks 已放行的条目。 */
+export const HAR_TO_MOCKS_BODY_MAX = 1_000_000;
 
 export function globToRegExp(pattern: string): RegExp {
   let re = "";

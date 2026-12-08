@@ -24,6 +24,11 @@ describe("globToRegExp（批内裁定 4）", () => {
     expect(re.test("https://x.com/p$(id).json")).toBe(true);
     expect(re.test("https://x.com/pX(id).json")).toBe(false);
   });
+  it(". 转义负向（a.b 不匹配 aXb）", () => {
+    const re = globToRegExp("a.b");
+    expect(re.test("a.b")).toBe(true);
+    expect(re.test("aXb")).toBe(false);
+  });
 });
 
 describe("harToNetMocks（裁定 5）", () => {
@@ -54,7 +59,7 @@ describe("harToNetMocks（裁定 5）", () => {
       respond: { status: 200, body: '{"v":1}' },
     });
   });
-  it("base64 content 解码为 bodyBase64", () => {
+  it("base64 content 透传（body 原样 + bodyBase64:true）", () => {
     const r = harToNetMocks(
       JSON.stringify({
         log: {
@@ -79,19 +84,20 @@ describe("harToNetMocks（裁定 5）", () => {
       Buffer.from("hi").toString("base64"),
     );
   });
-  it("body > 1MB 跳过计数（EN8 留标注）", () => {
-    const big = "x".repeat(1024 * 1024 + 1);
+  it("body 边界闸（EN8/P3-1 对齐 1e6）：恰 1_000_000 放行、1_000_001 跳过", () => {
+    const edge = "x".repeat(1_000_000);
+    const over = "x".repeat(1_000_001);
     const r = harToNetMocks(
       JSON.stringify({
         log: {
           entries: [
             {
-              request: { method: "GET", url: "https://api.x.com/big" },
-              response: { status: 200, headers: [], content: { text: big } },
+              request: { method: "GET", url: "https://api.x.com/over" },
+              response: { status: 200, headers: [], content: { text: over } },
             },
             {
-              request: { method: "GET", url: "https://api.x.com/ok" },
-              response: { status: 200, headers: [], content: { text: "ok" } },
+              request: { method: "GET", url: "https://api.x.com/edge" },
+              response: { status: 200, headers: [], content: { text: edge } },
             },
           ],
         },
@@ -99,7 +105,7 @@ describe("harToNetMocks（裁定 5）", () => {
     );
     expect(r.skipped).toBe(1);
     expect(r.mocks).toHaveLength(1);
-    expect(r.mocks[0]?.urlPattern).toBe("https://api.x.com/ok");
+    expect(r.mocks[0]?.urlPattern).toBe("https://api.x.com/edge");
   });
   it("无响应条目（status 缺失）跳过", () => {
     const r = harToNetMocks(

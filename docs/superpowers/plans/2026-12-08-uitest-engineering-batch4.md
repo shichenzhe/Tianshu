@@ -32,7 +32,7 @@
 4. **元素级 + mask 组合坐标系**：locatorRects 一次传 `[...(elChain ? [elChain] : []), ...maskChains]` 按序返回；元素级时 maskRect 平移换算（r.x - elRect.x, r.y - elRect.y）再涂——mask 语义按「截图坐标系」解析，全页步用页面坐标、元素步用相对坐标
 5. **错误分类**：mask rects 取值失败 → **failed**（配置/页面面，进 heal——批 3 自愈上下文有 aria 可修定位链）；元素级 locatorScreenshot 抛错 → **failed**（定位面故障非基建）；viewportScreenshot 抛错维持 **error**（基建面，现款不动）。实现面：大 catch 按取图通道分流（viaLocator flag），mask rects 段独立 try 前置
 6. **多 viewport 文件名**：`step-<n>@<w>x<h>.png` 格式单源 core 导出 `baselineFileName(stepIndex, viewport)`；「实际生效 viewport」桌面 = `cfg?.viewport ?? CONTEXT_VIEWPORT`（与 openEphemeral :183 `o.viewport ?? CONTEXT_VIEWPORT` 同源同值）；server 恒 `CONTEXT_VIEWPORT`（server 无 cfg.viewport 通道，executor :136 常量）。元素级与多 viewport 正交：元素级不改变「一步一断言」基线组织（spec :142「基线路径不变」指组织结构），文件名规则统一按本条
-7. **setBaseline 落新名按 PNG 实际尺寸**：现款落旧名 `step-<n>.png`（uitest-ipc.ts:1155）——落旧名会被 B viewport bless 污染 A viewport 语义（旧名无 viewport 归属，回退分支命中）。改为 `readPngSize(png)` 读 PNG IHDR 实际宽高（offset 16/20 big-endian，零解码）落新名；旧名文件不删（零破坏）。server 无 setBaseline 通道（grep 证实）无需对应
+7. **setBaseline 落新名按「未来重放读的名」**（**Task 3 review P1-1 机制修订**——初版按 PNG 实际尺寸命名在元素级步交叉出孤儿名：元素图尺寸=元素框，落 `@<元素宽>x<元素高>` 名读侧永查不到，bless 静默无效；根因是混淆「文件名=viewport 归属键」与「文件内容尺寸」——基线文件名只是归属键，actual 与 baseline 的内容尺寸比对由 compareVisual 的 size_mismatch 语义承担）：落盘名 = `baselineFileName(stepNo, caseCfg?.viewport ?? CONTEXT_VIEWPORT)`（caseCfg 从 run.caseId 经 getCase 解析 configJson；与 loadBaseline 读侧名同源同规则）；旧名文件不删（零破坏）。server 无 setBaseline 通道（grep 证实）无需对应
 8. **save_case 验证重放 viewport 透传**：现款 openEphemeral（uitest-tools.ts:1047）不传 viewport——caseCfg.viewport 配置的用例在保存冒烟恒 1280×720 跑，replayCase 却按 configJson.viewport 跑 → 基线尺寸必然 size_mismatch（EN6 消费缺口，多 viewport 基线放大为必炸）。本批补 `...(caseCfg?.viewport !== undefined ? { viewport: caseCfg.viewport } : {})`，与 replayCase（uitest-ipc.ts:684）同构
 9. **capture 视觉 ctx 装配顺序**：makeCaptureVisual 需要 caseCfg.viewport，而现款 caseCfg 解析（uitest-tools.ts:1040-1042）在视觉 ctx 装配（:1016-1020）之后——实现时将 caseCfg 解析提前到视觉 ctx 装配之前（parseCaseConfig 纯函数无副作用，提前安全）
 10. **「已捕获基线」语义不变**：baseline null → saveBaseline（涂色后图）+ passed；元素级捕获的基线即元素图，重放比对对象同为元素图——R28 尺寸检查与 R29①「设为新基线」链天然自洽，setBaseline 面仅改落盘名（裁定 7），门控逻辑零改动
@@ -544,7 +544,7 @@ git commit -m "feat(uitest): 批4 core 执行面——UitestDriver locatorScreen
 - Produces:
   - makeReplayVisual(caseId, runId, **viewport**)——第三参 `{width,height}`；loadBaseline 新名→旧名回退；saveBaseline 落新名
   - makeCaptureVisual(caseId, mode, baselinesDir, **viewport**)——第四参同形；同回退/落新名规则
-  - setBaseline 落盘名 `baselineFileName(stepNo, readPngSize(png))`
+  - setBaseline 落盘名 `baselineFileName(stepNo, caseCfg?.viewport ?? CONTEXT_VIEWPORT)`（裁定 7 机制修订终态——readPngSize 仍为 Task 1 导出，setBaseline 不再消费）
   - save_case 验证重放 openEphemeral 消费 `caseCfg?.viewport`
 
 - [ ] **Step 1: 写失败测试（以 Task 0 核查的测试文件实况为准——替身形态照既有视觉段先例）**
@@ -608,20 +608,27 @@ saveBaseline 的 writeFileSync 目标换 `baselinePath(stepIndex)`（mkdirSync �
         );
 ```
 
-（import 区加 `CONTEXT_VIEWPORT` from "./uitest-browser"、`baselineFileName`/`readPngSize` from core——core import 路径照本文件既有 @tianshu/core 或 alias 实况。）
+（import 区加 `CONTEXT_VIEWPORT` from "./uitest-browser"、`baselineFileName` from core——core import 路径照本文件既有 @tianshu/core 或 alias 实况。）
 
-setBaseline（:1155 区）：
+setBaseline（:1155 区，**Task 3 review P1-1 勘正后终态**）：
 
 ```ts
         const png = await readFile(actualAbs);
-        // EN12 批 4（裁定 7）：落新名按 PNG 实际尺寸（IHDR 零解码）——
-        // 旧名无 viewport 归属，B viewport 的 bless 会污染 A viewport 回
-        // 退语义；旧名文件不删（零破坏）
-        const size = readPngSize(png);
-        writeFileSync(path.join(dir, baselineFileName(stepNo, size)), png);
+        // EN12 批 4（裁定 7 机制修订）：落「未来重放读的名」——case
+        // configJson viewport ?? CONTEXT_VIEWPORT 与 loadBaseline 读侧
+        // 名同源同规则（初版按 PNG 实际尺寸在元素级步落孤儿名：元素图
+        // 尺寸≠viewport，读侧永查不到）；旧名文件不删（零破坏）
+        const caseRow = await UitestRepo.getCase(owned.run.caseId, userId);
+        const caseCfg = caseRow ? parseCaseConfig(caseRow.configJson ?? null) : null;
+        writeFileSync(
+          path.join(dir, baselineFileName(stepNo, caseCfg?.viewport ?? CONTEXT_VIEWPORT)),
+          png,
+        );
 ```
 
-（**Task 0 额外发现 A**：既有 setBaseline 测试 :1433-1461 的替身图**非真 PNG**——readPngSize 会 throw；该测试替身图须换真 PNG Buffer（visual.test.ts 的 makePng 助手同款构造或最小手工 PNG），属于测试替身适配非接口退让。）
+（既有测试 :1433-1461 替身图换真 PNG 的适配仍需要——readFile 后无 readPngSize，但测试断言落盘名换为新名规则。）
+
+（**Task 3 review P1-2 收口面**：RunDetail.tsx:265 前端旧名硬编码——新基线预览 miss + bless 反馈 key 失效。批内修法（review 建议 A）：主进程 screenshotRead 通道对旧名形状 relPath ENOENT 时，glob 同目录 `step-<n>@*.png` 取最新 mtime 返回（~15 行，零协议改动，两症状同治；多 viewport 并存取最新为预览近似语义——注释记近似口径）。）
 
 - [ ] **Step 4: 实现——uitest-tools.ts**
 

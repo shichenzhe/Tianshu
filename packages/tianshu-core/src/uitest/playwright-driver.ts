@@ -19,8 +19,10 @@
  *   EXTRACT_TEXT_MAX_CHARS（结构化解析留消费方，本层返回纯文本）；
  * - wait：selector→轮询定位链至命中；url→轮询 page.url() 包含目标；
  *   timeout→直睡 ms；networkidle→转发 page.waitForLoadState（替身未
- *   实现显式抛错）；netMock→显式拒收（执行面批 2，防静默假通过）；
- *   前两态超时抛错（runner 转该步 failed）；
+ *   实现显式抛错）；netMock→网络记录面条目轮询（globToRegExp 匹配
+ *   urlPattern，status 已配对条目计次 ≥ times 放行——替身无记录面
+ *   快速抛错指名，超时文案含 pattern 与需命中次数；runner 转该步
+ *   failed）；
  * - screenshot：page.screenshot({ fullPage: true }) 返回 Buffer。
  * - viewportScreenshot（三期视觉比对，R24/R28）：page.screenshot 复用
  *   通道取视口图（fullPage: false）——尺寸确定性由宿主 context 显式
@@ -36,7 +38,9 @@ import type { Locator } from "playwright-core";
 
 import { STEP_TIMEOUT_MS } from "./schema";
 import type { LocatorChain, UitestStep } from "./schema";
-import type { UitestDriver } from "./runner";
+import { NETWORK_BUFFER_MAX } from "./runner";
+import type { NetworkEntry, UitestDriver } from "./runner";
+import { globToRegExp } from "./netmock";
 
 /** playwright Locator 裁剪的最小定位器面（driver 消费的方法集） */
 export type PlaywrightLocatorLike = Pick<
@@ -73,6 +77,15 @@ export interface PlaywrightPageLike {
     state: "networkidle",
     options?: { timeout?: number },
   ): Promise<void>;
+  /**
+   * EN9 网络事件面（可选——真身 Playwright Page 有，结构化替身可不
+   * 实现）：attachNetworkRecording 挂 request/requestfinished/
+   * requestfailed 三事件；handler arg 真型各异（Request），消费侧 as
+   * 结构断言（照 storageState 先例）。方法签名声明（非箭头属性）——
+   * 真 Page.on 是逐事件字面量重载、无 string 全量重载，方法声明比较
+   * 双变（strictFunctionTypes 豁免面）保真实 Page 结构可赋值
+   */
+  on?(event: string, handler: (arg: unknown) => void): void;
   goto(url: string, options?: { timeout?: number }): Promise<unknown>;
   screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
@@ -527,13 +540,16 @@ async function extractStep(
  * wait 五态：selector→轮询定位链至命中（resolveLocator 未命中/读取异常
  * 均按未见计）；url→轮询 page.url() 包含目标；timeout→直睡 ms（ms 本即
  * 目标时长，不受 timeoutMs 轮询约束）；networkidle→转发 waitForLoadState
- * （替身未实现属驱动能力缺失，快速抛错不进轮询）；netMock→显式拒收
- * （执行面批 2 落地，防 exhaustive switch 静默 undefined→假通过）。
+ * （替身未实现属驱动能力缺失，快速抛错不进轮询）；netMock→网络记录面
+ * 条目轮询（EN9：globToRegExp 匹配 urlPattern，status 已配对条目计次
+ * ≥ times 放行——缺 network 面或 urlPattern 属配置/能力缺失，快速抛错；
+ * 超时文案含 pattern 与需命中次数）。
  * 前两态超时抛错带实际态。
  */
 async function waitStep(
   page: PlaywrightPageLike,
   step: WaitStep,
+  network?: () => NetworkEntry[],
 ): Promise<void> {
   const timeoutMs = step.timeoutMs ?? STEP_TIMEOUT_MS;
   switch (step.for) {
@@ -575,11 +591,80 @@ async function waitStep(
       await page.waitForLoadState("networkidle", { timeout: timeoutMs });
       return;
     }
-    case "netMock":
-      throw new Error(
-        "wait for=netMock 属网络执行面（uitest 批 2 落地），当前版本未支持",
-      );
+    case "netMock": {
+      if (network === undefined) {
+        throw new Error("当前驱动不支持 netMock 等待（需网络记录面）");
+      }
+      if (step.urlPattern === undefined) {
+        throw new Error("wait for=netMock 缺少 urlPattern 字段");
+      }
+      const need = step.times ?? 1;
+      const re = globToRegExp(step.urlPattern);
+      const met = await pollUntil(timeoutMs, async () => {
+        const arrived = network().filter(
+          (e) => e.status !== undefined && re.test(e.url),
+        ).length;
+        return arrived >= need;
+      });
+      if (!met) {
+        throw new Error(
+          `等待网络响应超时（${timeoutMs}ms，pattern=${step.urlPattern}，需命中 ${need} 次）`,
+        );
+      }
+      return;
+    }
   }
+}
+
+/**
+ * EN9 网络记录面（裁定 7/8）：page.on 三事件挂环形缓冲（容量
+ * NETWORK_BUFFER_MAX，超出挤掉最旧）；request 入队（ts/url/method），
+ * requestfinished 异步配对补 status 与 durationMs（request.response()
+ * 是 async——Task 0 实测；fulfill 含 404 走 finished 可配对，abort 与
+ * 真网络错误走 requestfailed 留 status undefined——Playwright 语义），
+ * requestfailed 无需补（status 缺席即失败语义）。返回活缓冲引用——
+ * driver.network() 以快照拷贝暴露，内部条目对象可变（配对补写）。
+ */
+function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
+  if (page.on === undefined) return [];
+  const buf: NetworkEntry[] = [];
+  const push = (e: NetworkEntry): void => {
+    if (buf.length >= NETWORK_BUFFER_MAX) buf.shift();
+    buf.push(e);
+  };
+  page.on("request", (arg) => {
+    const r = arg as { url(): string; method(): string };
+    push({ ts: Date.now(), url: r.url(), method: r.method() });
+  });
+  page.on("requestfinished", (arg) => {
+    // request.response() 是 async（Task 0 实测 :22793）——handler 内
+    // await 后补 status；fulfill(含 404) 走 finished 可配对，abort 走
+    // requestfailed 留 status undefined（Playwright :1165-1170 语义）
+    const r = arg as {
+      url(): string;
+      response(): Promise<{ status(): number } | null>;
+    };
+    void (async () => {
+      const res = await r.response();
+      if (res === null) return;
+      for (let i = buf.length - 1; i >= 0; i--) {
+        const e = buf[i]!;
+        if (
+          e.url === r.url() &&
+          e.status === undefined &&
+          e.durationMs === undefined
+        ) {
+          e.status = res.status();
+          e.durationMs = Date.now() - e.ts;
+          return;
+        }
+      }
+    })();
+  });
+  page.on("requestfailed", (_arg) => {
+    /* status 缺席即失败语义——条目已在 request 时入队，无需补 */
+  });
+  return buf;
 }
 
 /**
@@ -587,6 +672,13 @@ async function waitStep(
  * Page 与结构化 mock 同位注入（测试侧全 mock，不起真浏览器）。
  */
 export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
+  // EN9 网络记录面（裁定 7）：缓冲挂 driver 装配层——两端重放均经本装配
+  // （桌面 uitest-ipc / server executor），宿主零改动即得；替身 page 无
+  // on → network 不落键（undefined = 无记录面，wait netMock 步级降级
+  // 指名——裁定 3，照 networkidle 替身先例）
+  const networkBuf = attachNetworkRecording(page);
+  const network =
+    page.on !== undefined ? (): NetworkEntry[] => [...networkBuf] : undefined;
   return {
     goto: async (url, timeoutMs) => {
       await page.goto(url, { timeout: timeoutMs });
@@ -594,11 +686,12 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     act: (step) => actStep(page, step),
     extract: (step) => extractStep(page, step),
     expect: (step) => expectStep(page, step),
-    wait: (step) => waitStep(page, step),
+    wait: (step) => waitStep(page, step, network),
     screenshot: async (_note) => page.screenshot({ fullPage: true }),
     // 视觉比对取图（runner 视觉分支消费）：与 screenshot 步同通道
     // page.screenshot，仅 fullPage 差异——视口图（R28 尺寸确定性依赖
     // context 显式 viewport 1280×720）
     viewportScreenshot: async () => page.screenshot({ fullPage: false }),
+    ...(network !== undefined ? { network } : {}),
   };
 }

@@ -9,8 +9,12 @@
 // 表达式前置预编译快速抛错）；screenshot fullPage Buffer；extract 定向
 // innerText 与 inputValue 回退、8KB 截断、无 locators 整页 body；wait 三态
 // （selector 轮询至命中/超时抛错、url 轮询、timeout 直睡）；wait EN4 两态
-// （networkidle 转发 waitForLoadState——替身未实现显式抛错、netMock 批 2
-// 前显式拒收防静默通过）。
+// （networkidle 转发 waitForLoadState——替身未实现显式抛错、netMock 走
+// 网络记录面轮询——替身无记录面快速抛错指名）；EN9 网络记录面（on 事件
+// registry 挂接——request/finished 异步配对补 status 与 durationMs、
+// requestfailed 留 status 缺席、环形缓冲 500 上限挤出首条、network()
+// 快照副本、wait netMock 窗内到达放行/times=2 单次不放行/超时文案含
+// pattern 与需命中次数）。
 // fake timers 控轮询节拍（advanceTimersByTimeAsync 驱动 sleep 与 Date.now）；
 // 末条编译期见证：真实 playwright Page/Locator 结构可赋值最小面（临时
 // tsconfig 严格自查时生效——运行时仅空对象占位断言）。
@@ -849,14 +853,168 @@ describe("wait 扩展（EN4）", () => {
       waitStepOnce(page, { kind: "wait", for: "networkidle" }),
     ).rejects.toThrow(/不支持 networkidle/);
   });
-  it("netMock 态快速抛错（批2 前显式拒收）", async () => {
-    const page = mockPageBasic();
+  it("netMock 态：替身无网络记录面 → 快速抛错指名（批 2 真执行后降级路径）", async () => {
+    const page = mockPageBasic(); // 无 on —— network 键不落
     await expect(
       waitStepOnce(page, {
         kind: "wait",
         for: "netMock",
         urlPattern: "https://x/**",
       }),
-    ).rejects.toThrow(/批 2/);
+    ).rejects.toThrow(/不支持 netMock 等待（需网络记录面）/);
+  });
+});
+
+/** EN9 网络记录面用：request 事件载（url()/method() 同步面） */
+function fakeRequest(url: string, method: string) {
+  return { url: () => url, method: () => method };
+}
+
+/** EN9 网络记录面用：requestfinished 事件载（response() async 配对面） */
+function fakeFinished(url: string, status: number) {
+  return {
+    url: () => url,
+    response: async () => ({ status: () => status }),
+  };
+}
+
+/** EN9 网络记录面用：mock page 加 on（事件 registry 分发，模拟真 page.on） */
+function pageWithNetworkEvents() {
+  const listeners = new Map<string, ((arg: unknown) => void)[]>();
+  const page: PlaywrightPageLike = mockPageBasic();
+  page.on = (event: string, handler: (arg: unknown) => void) => {
+    const list = listeners.get(event) ?? [];
+    list.push(handler);
+    listeners.set(event, list);
+  };
+  return {
+    page,
+    emit(event: string, arg: unknown) {
+      for (const h of listeners.get(event) ?? []) h(arg);
+    },
+  };
+}
+
+describe("网络记录面（EN9）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("page.on 挂接后 request/finished 配对补 status 与 durationMs", async () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("request", fakeRequest("https://a.com/x", "GET"));
+    // finished handler 内 await response()（async 配对）——emit 后须
+    // await flush microtask 再断言
+    ctx.emit("requestfinished", fakeFinished("https://a.com/x", 200));
+    await Promise.resolve();
+    await Promise.resolve();
+    const snap = driver.network!();
+    expect(snap).toHaveLength(1);
+    expect(snap[0]).toMatchObject({
+      url: "https://a.com/x",
+      method: "GET",
+      status: 200,
+    });
+    expect(snap[0]!.durationMs).toBeGreaterThanOrEqual(0);
+    // network() 每次调用返回快照副本——活缓冲引用不外泄
+    expect(driver.network!()).not.toBe(snap);
+  });
+
+  it("requestfailed 条目 status 缺席（spec status? 语义）", () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("request", fakeRequest("https://a.com/y", "POST"));
+    ctx.emit("requestfailed", { url: () => "https://a.com/y" });
+    const snap = driver.network!();
+    expect(snap).toHaveLength(1);
+    expect(snap[0]).toMatchObject({ url: "https://a.com/y", method: "POST" });
+    expect(snap[0]!.status).toBeUndefined();
+    expect(snap[0]!.durationMs).toBeUndefined();
+  });
+
+  it("环形缓冲 500 上限（501 条时首条被挤出的）", () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    for (let i = 1; i <= 501; i++) {
+      ctx.emit("request", fakeRequest(`https://a.com/n/${i}`, "GET"));
+    }
+    const snap = driver.network!();
+    expect(snap).toHaveLength(500);
+    expect(snap[0]!.url).toBe("https://a.com/n/2");
+    expect(snap[499]!.url).toBe("https://a.com/n/501");
+  });
+
+  it("wait netMock：响应到达达 times 缺省 1 通过", async () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    // 等待途中（150ms）响应才到达——验证轮询窗内捞起，非首查即中
+    setTimeout(() => {
+      ctx.emit("request", fakeRequest("https://a.com/api/x", "GET"));
+      ctx.emit("requestfinished", fakeFinished("https://a.com/api/x", 200));
+    }, 150);
+    const running = driver.wait({
+      kind: "wait",
+      for: "netMock",
+      urlPattern: "https://a.com/api/x",
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(600);
+    await running; // resolve 即通过（不抛）
+  });
+
+  it("wait netMock：超时 failed 指名（timeoutMs 兜底）", async () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    // 无事件 → 窗尽抛超时，文案含 pattern 与需命中次数
+    const rejection = expect(
+      driver.wait({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "https://a.com/api/x",
+        timeoutMs: 200,
+      }),
+    ).rejects.toThrow(
+      "等待网络响应超时（200ms，pattern=https://a.com/api/x，需命中 1 次）",
+    );
+    await vi.advanceTimersByTimeAsync(300);
+    await rejection;
+  });
+
+  it("wait netMock：driver 无 network 面 → 快速 failed 指名（裁定 3）", async () => {
+    const page = mockPageBasic(); // 无 on —— network 键不落（undefined）
+    const driver = makePlaywrightDriver(page);
+    expect(driver.network).toBeUndefined();
+    await expect(
+      driver.wait({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "https://x/**",
+      }),
+    ).rejects.toThrow("当前驱动不支持 netMock 等待（需网络记录面）");
+  });
+
+  it("wait netMock times=2：单次到达不放行", async () => {
+    const ctx = pageWithNetworkEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("request", fakeRequest("https://a.com/api/x", "GET"));
+    ctx.emit("requestfinished", fakeFinished("https://a.com/api/x", 200));
+    await Promise.resolve();
+    await Promise.resolve(); // 配对补 status 落定后再起等待
+    const rejection = expect(
+      driver.wait({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "https://a.com/api/x",
+        times: 2,
+        timeoutMs: 200,
+      }),
+    ).rejects.toThrow("需命中 2 次");
+    await vi.advanceTimersByTimeAsync(300);
+    await rejection;
   });
 });

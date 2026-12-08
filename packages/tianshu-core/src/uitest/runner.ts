@@ -49,6 +49,22 @@ import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
 import type { UitestStep } from "./schema";
 import { compareVisual } from "./visual";
 
+/**
+ * EN9 网络记录条目（spec §4 原文形状）：status 缺省缺席 = 请求失败
+ * （requestfailed）；环形缓冲由 driver 装配层维护，network() 返回快照
+ */
+export interface NetworkEntry {
+  ts: number;
+  url: string;
+  method: string;
+  status?: number;
+  resourceType?: string;
+  durationMs?: number;
+}
+
+/** EN9 网络记录环形缓冲容量（超出挤掉最旧——有界内存） */
+export const NETWORK_BUFFER_MAX = 500;
+
 /** 浏览器驱动注入面：六 kind 各对应一方法（T4 playwright 实现） */
 export interface UitestDriver {
   goto(url: string, timeoutMs: number): Promise<void>;
@@ -64,6 +80,9 @@ export interface UitestDriver {
    * viewport；与 screenshot 步的 fullPage 存证图区分）
    */
   viewportScreenshot(): Promise<Buffer>;
+  /** EN9 网络记录读取面：缺省 undefined = 驱动无记录面（wait netMock
+   *  步 failed 指名——照 networkidle 替身先例） */
+  network?: () => NetworkEntry[];
 }
 
 /**

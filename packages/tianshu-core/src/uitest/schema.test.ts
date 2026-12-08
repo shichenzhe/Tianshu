@@ -272,6 +272,14 @@ describe("parseCaseConfig", () => {
     });
     expect(() => parseCaseConfig(bad)).toThrow(/二选一/);
   });
+  it("netMock respond/abort 双缺拒收（批 1 挂账补锚）", () => {
+    // netMockSchema 未导出——经既有导出面 parseCaseConfig 校验双缺 refine
+    expect(() =>
+      parseCaseConfig(
+        JSON.stringify({ netMocks: [{ urlPattern: "https://x.com/a" }] }),
+      ),
+    ).toThrow(/二选一/);
+  });
   it("retryCount 越界拒收（0-2）", () => {
     expect(() => parseCaseConfig(JSON.stringify({ retryCount: 3 }))).toThrow();
   });

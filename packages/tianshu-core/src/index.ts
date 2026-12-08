@@ -146,3 +146,8 @@ export * from "./uitest/playwright-driver";
 // 0.1 内置）——runner 视觉分支同源消费，桌面 replayCase 视觉接线与
 // server 三期复用（VisualContext 注入面在 uitest/runner 随包导出）
 export * from "./uitest/visual";
+// uitest 工程版批 2（2026-12-08，EN7/EN8）：网络桩纯函数（globToRegExp
+// 零依赖 glob→RegExp + harToNetMocks HAR→netMocks 转换、超 1MB 条目跳过
+// 留计数 + HAR_TO_MOCKS_BODY_MAX 上限常量）——runner 位/双端接线/HAR
+// 落盘消费面（Task 2/3/5/6）
+export * from "./uitest/netmock";

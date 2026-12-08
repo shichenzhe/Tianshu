@@ -102,6 +102,16 @@ export interface PlaywrightPageLike {
     pattern: RegExp | string,
     handler: (route: UitestRouteLike) => Promise<void>,
   ): Promise<unknown>;
+  /**
+   * EN11 aria 快照面（可选——真身 Playwright Page 有，结构化替身可不
+   * 实现）：失败步 aria 补捕消费（makePlaywrightDriver 接线——截断
+   * 16KB + 显式 timeout 5000ms）。方法签名声明（非箭头属性）同
+   * on?/route? 先例——真 Page.ariaSnapshot options 形参结构更宽
+   * （boxes/depth/mode/signal 等，types.d.ts:2101-2139），方法声明比
+   * 较双变保真实 Page 结构可赋值；真身 options.timeout 缺省 0=无超时，
+   * 接线侧显式限时（失败步补捕不得挂死）。
+   */
+  ariaSnapshot?(options?: { timeout?: number }): Promise<string>;
   goto(url: string, options?: { timeout?: number }): Promise<unknown>;
   screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
@@ -795,5 +805,19 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
         });
       }
     },
+    // EN11 失败步 aria 捕获面：照 network 两档先例（:720-721）——替身
+    // page 无此面则方法缺席（runner 判 undefined 跳过，零行为变化）；
+    // 真身 options.timeout 缺省 0=无超时，显式 5000ms（失败步补捕不得
+    // 挂死）；截断 16KB 与会话 snapshot 工具先例一致
+    ...(page.ariaSnapshot !== undefined
+      ? {
+          ariaSnapshot: async () => {
+            const raw = await page.ariaSnapshot!({ timeout: 5000 });
+            return raw.length > 16384
+              ? `${raw.slice(0, 16384)}\n…（截断）`
+              : raw;
+          },
+        }
+      : {}),
   };
 }

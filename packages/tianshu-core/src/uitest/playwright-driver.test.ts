@@ -1231,3 +1231,32 @@ describe("applyNetMocks（EN7）", () => {
     ).rejects.toThrow("当前驱动不支持网络桩（需真实 Playwright 页面）");
   });
 });
+
+// EN11（工程版批 3 Task 3）：ariaSnapshot 接线面——替身 page 有 ariaSnapshot
+// 则 driver 落键（真身 options.timeout 缺省 0=无超时，接线显式 5000ms——
+// 失败步补捕不得挂死；超 16KB 截断加标注尾，与会话 snapshot 工具先例一
+// 致）；替身 page 无此面则 driver 不落键（undefined = 无捕获面，runner
+// 失败步跳过——零行为变化）。无轮询无定时器，真定时器直跑。
+describe("ariaSnapshot 接线（EN11）", () => {
+  it("makePlaywrightDriver 接线真身 page.ariaSnapshot（截 16KB 超长输入）", async () => {
+    const calls: Array<{ timeout?: number } | undefined> = [];
+    const page: PlaywrightPageLike = mockPageBasic();
+    page.ariaSnapshot = async (options?: { timeout?: number }) => {
+      calls.push(options);
+      return "a".repeat(16_384 + 10);
+    };
+    const driver = makePlaywrightDriver(page);
+    // 超长 → 截 16384 + 截断标注尾；透传显式 timeout（真身缺省 0 无超时）
+    const truncated = await driver.ariaSnapshot!();
+    expect(calls).toEqual([{ timeout: 5000 }]);
+    expect(truncated.length).toBe(16_384 + "\n…（截断）".length);
+    expect(truncated.endsWith("\n…（截断）")).toBe(true);
+    expect(truncated.startsWith("a".repeat(100))).toBe(true);
+    // 不超长 → 原样返回不截
+    page.ariaSnapshot = async () => "short";
+    expect(await driver.ariaSnapshot!()).toBe("short");
+    // 替身 page 无 ariaSnapshot 面 → driver 不落键（runner 判 undefined 跳过）
+    const bare = makePlaywrightDriver(mockPageBasic());
+    expect(bare.ariaSnapshot).toBeUndefined();
+  });
+});

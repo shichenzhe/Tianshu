@@ -1209,3 +1209,109 @@ describe("runTestSteps netMocks 入口（EN7）", () => {
     expect(applyNetMocks).not.toHaveBeenCalled();
   });
 });
+
+// EN11（工程版批 3 Task 3）：失败步 aria 补捕——driver 有 ariaSnapshot 面
+// 时失败步 outcome 就地填充（主循环/块子步双点——裁定 3，失败瞬间的页面
+// 状态）；成功 run 与替身无面两态零行为变化（outcome 无新键）。截断/超时
+// 归 driver 实现面（本测只验填充——runner 透传不截，超 16KB 原样过手）。
+// 无 goto 步不涉稳定窗，真定时器直跑（同 EN1/EN3 describe 口径）。
+describe("runTestSteps 失败步 aria 补捕（EN11）", () => {
+  /** EN11 fake：act 恒抛错（失败步产源），aria 传值时挂 ariaSnapshot 面 */
+  function fakeFailingAct(aria?: string): UitestDriver {
+    const driver: UitestDriver = {
+      goto: async () => {},
+      act: async () => {
+        throw new Error("act 失败样本");
+      },
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+    };
+    if (aria !== undefined) driver.ariaSnapshot = async () => aria;
+    return driver;
+  }
+
+  it("失败步 + driver.ariaSnapshot 在场 → outcome.ariaSnapshot 填充（runner 透传不截——16KB 截断在 driver 面）", async () => {
+    const aria = "a".repeat(20_000); // 超 16KB——runner 须原样透传不截
+    const result = await runTestSteps(
+      fakeFailingAct(aria),
+      [
+        { kind: "wait", for: "timeout", ms: 1 },
+        { kind: "act", action: "click", locators: [{ by: "testId", id: "b" }] },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    // 前置成功步不填充（失败步限定）
+    expect(result.outcomes[0].status).toBe("passed");
+    expect(Object.hasOwn(result.outcomes[0], "ariaSnapshot")).toBe(false);
+    // 失败步填充且原样透传（20_000 字符完整——截断不在 runner）
+    expect(result.outcomes[1].status).toBe("failed");
+    expect(result.outcomes[1].ariaSnapshot).toBe(aria);
+  });
+
+  it("成功 run → 各 outcome 无 ariaSnapshot 键（零行为变化）", async () => {
+    const aria = vi.fn(async () => "不应出现");
+    const driver = fakeDriverWith();
+    driver.ariaSnapshot = aria;
+    const result = await runTestSteps(
+      driver,
+      [
+        { kind: "screenshot", note: "a" },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "text", text: "欢迎" }],
+          args: { expected: "欢迎" },
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("passed");
+    for (const o of result.outcomes) {
+      expect(Object.hasOwn(o, "ariaSnapshot")).toBe(false);
+    }
+    expect(aria).not.toHaveBeenCalled(); // 成功 run 不触捕获面
+  });
+
+  it("driver 无 ariaSnapshot 面（替身）→ 失败步 outcome 无 ariaSnapshot 键（零行为变化）", async () => {
+    const result = await runTestSteps(
+      fakeFailingAct(), // 不挂 ariaSnapshot 面
+      [{ kind: "act", action: "click", locators: [{ by: "testId", id: "b" }] }],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(Object.hasOwn(result.outcomes[0], "ariaSnapshot")).toBe(false);
+  });
+
+  it("块内子步 failed → 子步 outcome.ariaSnapshot 填充（双点之二——块路径）", async () => {
+    const aria = '- button "提交"';
+    const result = await runTestSteps(
+      fakeFailingAct(aria),
+      [
+        {
+          kind: "loop",
+          count: 1,
+          steps: [
+            {
+              kind: "act",
+              action: "fill",
+              locators: [{ by: "testId", id: "f" }],
+              value: "x",
+            },
+          ],
+        },
+      ],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    // 子步 outcome（detail 带 [item=0] 前缀副本）就地填充——须写入已
+    // 落表的 labeled 对象而非 runStep 产出的原 outcome
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toContain("[item=0]");
+    expect(result.outcomes[0].ariaSnapshot).toBe(aria);
+  });
+});

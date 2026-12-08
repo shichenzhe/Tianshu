@@ -70,7 +70,9 @@ export interface NetworkEntry {
 /** EN9 网络记录环形缓冲容量（超出挤掉最旧——有界内存） */
 export const NETWORK_BUFFER_MAX = 500;
 
-/** 浏览器驱动注入面：六 kind 各对应一方法（T4 playwright 实现） */
+/** 浏览器驱动注入面：六 kind 各对应一方法 + 三个可选能力面（network /
+ *  applyNetMocks / ariaSnapshot——替身缺省不落键零行为变化；T4
+ *  playwright 实现） */
 export interface UitestDriver {
   goto(url: string, timeoutMs: number): Promise<void>;
   act(step: Extract<UitestStep, { kind: "act" }>): Promise<void>;
@@ -97,6 +99,9 @@ export interface UitestDriver {
    * 不静默跳过）。
    */
   applyNetMocks?(mocks: UitestNetMock[]): Promise<void>;
+  /** EN11 失败步 aria 摘要捕获面（可缺——替身宿主零行为变化）；
+   *  实现方负责截断与超时（core runner 只消费不截） */
+  ariaSnapshot?: () => Promise<string>;
 }
 
 /**
@@ -139,6 +144,9 @@ export interface StepOutcome {
   durationMs: number;
   extractValue?: unknown;
   screenshot?: Buffer;
+  /** EN11 失败步填充（失败瞬间页面 aria 摘要——Task 4 回喂自愈消费）；
+   *  persist 白名单外不落库，仅回喂消费 */
+  ariaSnapshot?: string;
 }
 
 export interface RunTestStepsOptions {
@@ -771,6 +779,15 @@ async function executeSteps(
       }
       if (outcome.status === "failed") {
         failed = true;
+        // EN11 失败步 aria 补捕（裁定 3 双点之二——块内子步）：就地写
+        // 入已落表的 labeled（emit 以引用 push，detail 前缀副本即表内
+        // 对象）；替身无面跳过；捕获失败降级 undefined（不掩盖原失败
+        // 语义）；截断/超时在 driver 实现内
+        if (driver.ariaSnapshot !== undefined) {
+          labeled.ariaSnapshot = await driver
+            .ariaSnapshot()
+            .catch(() => undefined);
+        }
         return "failed";
       }
     }
@@ -866,6 +883,14 @@ async function executeSteps(
       }
       if (outcome.status === "failed") {
         failed = true;
+        // EN11 失败步 aria 补捕（裁定 3 双点之一）：失败瞬间的页面
+        // 状态；替身无面跳过；捕获失败降级 undefined（不掩盖原失败
+        // 语义）；截断/超时在 driver 实现内
+        if (driver.ariaSnapshot !== undefined) {
+          outcome.ariaSnapshot = await driver
+            .ariaSnapshot()
+            .catch(() => undefined);
+        }
         if (stopOnFailure) break;
       }
     }

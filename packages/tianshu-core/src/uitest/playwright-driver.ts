@@ -86,9 +86,45 @@ export interface PlaywrightPageLike {
    * 双变（strictFunctionTypes 豁免面）保真实 Page 结构可赋值
    */
   on?(event: string, handler: (arg: unknown) => void): void;
+  /**
+   * EN7 网络桩注册面（可选——真身 Playwright Page 有，结构化替身可不
+   * 实现）：applyNetMocks 逐 mock 经 globToRegExp 转 RegExp 注册本面。
+   * 方法签名声明（非箭头属性）同 on? 先例——方法声明比较双变保真实
+   * Page 结构可赋值；返回收宽 Promise<unknown>——真 Page.route 返回
+   * Promise&lt;Disposable&gt;（playwright-core 1.65 起），void 泛型参数位
+   * 不接受 Disposable（双变只豁免参数不豁免返回值），本面不消费
+   * disposable 故收宽保真身可赋值。
+   * glob 方言注记（Task 1 备忘）：方言无 `?` 通配（与 Playwright 原生
+   * glob 不同）；query 含字面 `/` 的 pattern 需用 `**` 才能越过路径段
+   * 边界（单 `*` 是 `[^/]*` 不跨段）。
+   */
+  route?(
+    pattern: RegExp | string,
+    handler: (route: UitestRouteLike) => Promise<void>,
+  ): Promise<unknown>;
   goto(url: string, options?: { timeout?: number }): Promise<unknown>;
   screenshot(options?: { fullPage?: boolean }): Promise<Buffer>;
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
+}
+
+/**
+ * playwright Route 裁剪的最小路由面（applyNetMocks handler 消费集，
+ * 测试替身结构参照本类型）：fulfill 选项无 encoding 键
+ * （playwright-core 1.65.1 实测）——响应体仅 body: string | Buffer 一条
+ * 通道，netMock bodyBase64 在 applyNetMocks 消费端解码为 Buffer 直传；
+ * abort 码取 Playwright 语义名（裁定 1：connectionrefused/
+ * connectionreset 同名直映、timeout→timedout、notfound→fulfill 404）。
+ */
+export interface UitestRouteLike {
+  request(): { method(): string; url(): string };
+  fulfill(options: {
+    status?: number;
+    headers?: Record<string, string>;
+    contentType?: string;
+    body?: string | Buffer;
+  }): Promise<void>;
+  abort(errorCode?: string): Promise<void>;
+  fallback(): Promise<void>;
 }
 
 /** expect/wait 轮询节拍（ms） */
@@ -659,7 +695,11 @@ function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
           return;
         }
       }
-    })();
+    })().catch(() => {
+      // browser crash/硬断连时 response() reject——配对失败仅损一条记录的
+      // status，不值得 unhandled rejection crash 整个 run（无人值守定时批
+      // 后果放大）
+    });
   });
   page.on("requestfailed", (_arg) => {
     /* status 缺席即失败语义——条目已在 request 时入队，无需补 */
@@ -693,5 +733,67 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // context 显式 viewport 1280×720）
     viewportScreenshot: async () => page.screenshot({ fullPage: false }),
     ...(network !== undefined ? { network } : {}),
+    // EN7 网络桩注册面：方法恒在（照 networkidle「能力缺失快速抛错」
+    // 先例——替身 page 无 route 面时调用即指名，不静默）；语义：
+    // globToRegExp 转 pattern 逐 mock 注册；method 不匹配/超 times 次数
+    // fallback 放行；abort 四值映射（裁定 1）；delayMs 先睡再 fulfill；
+    // bodyBase64 消费端解码 Buffer 直传（fulfill 无 encoding 键）；
+    // headers 原样透传（含 content-type 时以 headers 为准，勿合并）
+    applyNetMocks: async (mocks) => {
+      if (page.route === undefined) {
+        throw new Error("当前驱动不支持网络桩（需真实 Playwright 页面）");
+      }
+      for (const m of mocks) {
+        const re = globToRegExp(m.urlPattern);
+        let hits = 0;
+        await page.route(re, async (route) => {
+          const req = route.request();
+          // method 过滤先于 times 计次——不匹配的请求不消耗命中额度
+          if (m.method !== undefined && req.method() !== m.method) {
+            await route.fallback();
+            return;
+          }
+          if (m.times !== undefined && hits >= m.times) {
+            await route.fallback();
+            return;
+          }
+          hits++;
+          if (m.abort !== undefined) {
+            if (m.abort === "notfound") {
+              await route.fulfill({
+                status: 404,
+                body: "",
+                contentType: "text/plain",
+              });
+            } else {
+              // connectionrefused/connectionreset 同名直映；timeout→
+              // timedout（Playwright abort 码名）
+              const code = m.abort === "timeout" ? "timedout" : m.abort;
+              await route.abort(code);
+            }
+            return;
+          }
+          const respond = m.respond!;
+          if (respond.delayMs !== undefined && respond.delayMs > 0) {
+            await sleep(respond.delayMs);
+          }
+          await route.fulfill({
+            status: respond.status,
+            ...(respond.headers !== undefined
+              ? { headers: respond.headers }
+              : {}),
+            ...(respond.body !== undefined
+              ? {
+                  // fulfill 无 encoding 键（playwright-core 1.65.1 实测）
+                  // ——bodyBase64 在消费端解码为 Buffer 直传；string 原样
+                  body: respond.bodyBase64
+                    ? Buffer.from(respond.body, "base64")
+                    : respond.body,
+                }
+              : {}),
+          });
+        });
+      }
+    },
   };
 }

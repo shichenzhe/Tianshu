@@ -14,7 +14,12 @@
 // registry 挂接——request/finished 异步配对补 status 与 durationMs、
 // requestfailed 留 status 缺席、环形缓冲 500 上限挤出首条、network()
 // 快照副本、wait netMock 窗内到达放行/times=2 单次不放行/超时文案含
-// pattern 与需命中次数）。
+// pattern 与需命中次数）；EN7 applyNetMocks 应用面（route registry 替身
+// 回放——respond 注册 pattern 经 globToRegExp 且 fulfill 带 status/body、
+// method 不匹配 fallback 放行、times 命中 N 次后超次 fallback、delayMs
+// 延迟后 fulfill 耗时 ≥delayMs、abort 四值映射同名直映/timeout→timedout/
+// notfound→fulfill 404、bodyBase64 解码 Buffer 直传且 fulfill 无 encoding
+// 键、headers 原样透传不合并、替身无 route 面抛错指名）。
 // fake timers 控轮询节拍（advanceTimersByTimeAsync 驱动 sleep 与 Date.now）；
 // 末条编译期见证：真实 playwright Page/Locator 结构可赋值最小面（临时
 // tsconfig 严格自查时生效——运行时仅空对象占位断言）。
@@ -29,8 +34,10 @@ import { makePlaywrightDriver, resolveLocator } from "./playwright-driver";
 import type {
   PlaywrightLocatorLike,
   PlaywrightPageLike,
+  UitestRouteLike,
 } from "./playwright-driver";
 import type { UitestDriver } from "./runner";
+import type { UitestNetMock } from "./schema";
 
 /** driver.expect 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
 type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
@@ -1016,5 +1023,182 @@ describe("网络记录面（EN9）", () => {
     ).rejects.toThrow("需命中 2 次");
     await vi.advanceTimersByTimeAsync(300);
     await rejection;
+  });
+});
+
+/** EN7 applyNetMocks 用：route registry 替身 page——记录注册的 pattern 与
+ * handler，测试侧直调 handler 回放请求（不依赖真 page.route 的 URL 分发） */
+function pageWithRoute() {
+  const routes: {
+    pattern: RegExp | string;
+    handler: (route: UitestRouteLike) => Promise<void>;
+  }[] = [];
+  const page: PlaywrightPageLike = mockPageBasic();
+  (page as { route?: unknown }).route = async (
+    pattern: RegExp | string,
+    handler: (route: UitestRouteLike) => Promise<void>,
+  ) => {
+    routes.push({ pattern, handler });
+  };
+  return { page, routes };
+}
+
+/** EN7 applyNetMocks 用：RouteLike 替身——单请求回放（method/url 可参给），
+ * 记录 fulfill/abort/fallback 调用形状（结构参照 UitestRouteLike） */
+function routeStub(method = "GET", url = "https://a.com/api/x") {
+  type FulfillOpts = Parameters<UitestRouteLike["fulfill"]>[0];
+  const calls: { fulfill?: FulfillOpts; abort?: string; fallback?: true }[] =
+    [];
+  const route: UitestRouteLike = {
+    request: () => ({ method: () => method, url: () => url }),
+    fulfill: async (options) => {
+      calls.push({ fulfill: options });
+    },
+    abort: async (errorCode) => {
+      calls.push({ abort: errorCode });
+    },
+    fallback: async () => {
+      calls.push({ fallback: true });
+    },
+  };
+  return { route, calls };
+}
+
+/** 单发 applyNetMocks：注册即落替身 route registry（真分发由 handler 直调回放） */
+function applyMocksOnce(page: PlaywrightPageLike, mocks: UitestNetMock[]) {
+  return makePlaywrightDriver(page).applyNetMocks!(mocks);
+}
+
+describe("applyNetMocks（EN7）", () => {
+  it("respond：注册 route 且 fulfill 带 status/body", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      { urlPattern: "**/api/x", respond: { status: 200, body: "hi" } },
+    ]);
+    expect(routes).toHaveLength(1);
+    // pattern 经 globToRegExp——RegExp 形态且 ** 跨路径段锚定全匹配
+    expect(routes[0]!.pattern).toBeInstanceOf(RegExp);
+    expect((routes[0]!.pattern as RegExp).test("https://a.com/api/x")).toBe(
+      true,
+    );
+    const stub = routeStub("GET", "https://a.com/api/x");
+    await routes[0]!.handler(stub.route);
+    expect(stub.calls).toEqual([{ fulfill: { status: 200, body: "hi" } }]);
+  });
+
+  it("method 不匹配 fallback 放行", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      {
+        urlPattern: "**/api/x",
+        method: "POST",
+        respond: { status: 200, body: "" },
+      },
+    ]);
+    const stub = routeStub("GET", "https://a.com/api/x");
+    await routes[0]!.handler(stub.route);
+    expect(stub.calls).toEqual([{ fallback: true }]);
+  });
+
+  it("times 命中 N 次后失效（超次 fallback）", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      { urlPattern: "**/api/x", respond: { status: 200, body: "" }, times: 2 },
+    ]);
+    const first = routeStub();
+    const second = routeStub();
+    const third = routeStub();
+    await routes[0]!.handler(first.route);
+    await routes[0]!.handler(second.route);
+    await routes[0]!.handler(third.route);
+    expect(first.calls).toEqual([{ fulfill: { status: 200, body: "" } }]);
+    expect(second.calls).toEqual([{ fulfill: { status: 200, body: "" } }]);
+    expect(third.calls).toEqual([{ fallback: true }]);
+  });
+
+  it("delayMs 延迟后 fulfill（耗时断言 ≥delayMs）", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      {
+        urlPattern: "**/api/x",
+        respond: { status: 200, body: "", delayMs: 50 },
+      },
+    ]);
+    const stub = routeStub();
+    const startedAt = Date.now();
+    await routes[0]!.handler(stub.route);
+    expect(Date.now() - startedAt).toBeGreaterThanOrEqual(50);
+    expect(stub.calls).toEqual([{ fulfill: { status: 200, body: "" } }]);
+  });
+
+  it("abort 四值映射（裁定 1）：connectionrefused/connectionreset→abort 同名；timeout→abort('timedout')；notfound→fulfill 404", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      { urlPattern: "**/a", abort: "connectionrefused" },
+      { urlPattern: "**/b", abort: "connectionreset" },
+      { urlPattern: "**/c", abort: "timeout" },
+      { urlPattern: "**/d", abort: "notfound" },
+    ]);
+    expect(routes).toHaveLength(4);
+    const refused = routeStub("GET", "https://a.com/a");
+    await routes[0]!.handler(refused.route);
+    expect(refused.calls).toEqual([{ abort: "connectionrefused" }]);
+    const reset = routeStub("GET", "https://a.com/b");
+    await routes[1]!.handler(reset.route);
+    expect(reset.calls).toEqual([{ abort: "connectionreset" }]);
+    const timedOut = routeStub("GET", "https://a.com/c");
+    await routes[2]!.handler(timedOut.route);
+    expect(timedOut.calls).toEqual([{ abort: "timedout" }]);
+    const notFound = routeStub("GET", "https://a.com/d");
+    await routes[3]!.handler(notFound.route);
+    expect(notFound.calls).toEqual([
+      { fulfill: { status: 404, body: "", contentType: "text/plain" } },
+    ]);
+  });
+
+  it("bodyBase64=true → fulfill body 为 Buffer 且内容等于解码值（fulfill 无 encoding 键——Task 0 修正）", async () => {
+    const { page, routes } = pageWithRoute();
+    // PNG 魔数八字节——非 UTF-8 文本，逼真走 Buffer 通道
+    const expected = Buffer.from([
+      0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ]);
+    await applyMocksOnce(page, [
+      {
+        urlPattern: "**/api/x",
+        respond: {
+          status: 200,
+          body: expected.toString("base64"),
+          bodyBase64: true,
+        },
+      },
+    ]);
+    const stub = routeStub();
+    await routes[0]!.handler(stub.route);
+    const opts = stub.calls[0]!.fulfill!;
+    // fulfill 选项无 encoding 键（playwright-core 1.65.1 实测——仅 body 通道）
+    expect(Object.hasOwn(opts, "encoding")).toBe(false);
+    expect(Buffer.isBuffer(opts.body)).toBe(true);
+    expect((opts.body as Buffer).equals(expected)).toBe(true);
+  });
+
+  it("headers 透传 fulfill（含 content-type 时原样透传，不做合并）", async () => {
+    const { page, routes } = pageWithRoute();
+    const headers = { "content-type": "application/json", "x-custom": "1" };
+    await applyMocksOnce(page, [
+      { urlPattern: "**/api/x", respond: { status: 200, headers } },
+    ]);
+    const stub = routeStub();
+    await routes[0]!.handler(stub.route);
+    expect(stub.calls).toEqual([{ fulfill: { status: 200, headers } }]);
+  });
+
+  it("page 无 route 面 → applyNetMocks 抛错指名（真身缺能力）", async () => {
+    const page = mockPageBasic(); // 无 route——方法恒在，调用即指名
+    const driver = makePlaywrightDriver(page);
+    await expect(
+      driver.applyNetMocks!([
+        { urlPattern: "**/api/x", respond: { status: 200, body: "" } },
+      ]),
+    ).rejects.toThrow("当前驱动不支持网络桩（需真实 Playwright 页面）");
   });
 });

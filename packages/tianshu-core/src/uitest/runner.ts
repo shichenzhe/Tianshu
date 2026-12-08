@@ -46,7 +46,7 @@
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
 import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
-import type { UitestStep } from "./schema";
+import type { UitestNetMock, UitestStep } from "./schema";
 import { compareVisual } from "./visual";
 
 /**
@@ -83,6 +83,15 @@ export interface UitestDriver {
   /** EN9 网络记录读取面：缺省 undefined = 驱动无记录面（wait netMock
    *  步 failed 指名——照 networkidle 替身先例） */
   network?: () => NetworkEntry[];
+  /**
+   * EN7 网络桩注册面（批 2）：UitestNetMock 数组逐条经 page.route 注册
+   * （globToRegExp 转 pattern；method 过滤/times 失效/delayMs/abort 四值
+   * 映射/bodyBase64 解码语义在 playwright-driver 实现面）。缺省
+   * undefined = 驱动无网络桩能力；用例 configJson 带 netMocks 而驱动缺
+   * 本面的假绿防线由 runner 入口把关（批 2 Task 4——缺面时指名失败，
+   * 不静默跳过）。
+   */
+  applyNetMocks?(mocks: UitestNetMock[]): Promise<void>;
 }
 
 /**

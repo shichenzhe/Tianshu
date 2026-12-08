@@ -1011,10 +1011,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // resolveStorageState）按保存后用例行解析——后续 replayCase 行为
       // 预演；解析提升出内层 try：storage 的 cleanup 在成功 finally 与
       // openEphemeral 失败 catch 两窗口都触达（rm force 幂等可重叠）。
-      // configJson（工程版批 1 Task 11）：更新模式保留的用例级配置同样
-      // 消费 vars/stopOnFailure（同 replayCase executeOnce 模式——datasets/
-      // retry 不展开，验证重放是保存后行为预演的单 run 面）；解析失败随
-      // 本 try 收口 fail（不回显内容）
+      // configJson（工程版批 1 Task 11 + 批 3 fix r1）：更新模式保留的
+      // 用例级配置同样消费 vars/stopOnFailure/netMocks（同 replayCase
+      // executeOnce 模式——datasets/retry 不展开，验证重放是保存后行为
+      // 预演的单 run 面；netMocks 透传 runTestSteps 注册桩，mock 依赖
+      // 场景保存冒烟不假红）；解析失败随本 try 收口 fail（不回显内容）
       let storage: ResolvedStorageState | null = null;
       let ephemeral: Awaited<ReturnType<UitestHost["openEphemeral"]>>;
       const locale = await resolveLocaleQuietly(deps);
@@ -1058,6 +1059,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ...(caseCfg?.stopOnFailure !== undefined
             ? { stopOnFailure: caseCfg.stopOnFailure }
             : {}),
+          // EN10 裁定（批 3 fix r1）：验证重放消费重读行的 netMocks——
+          // 草案保存冒烟唯一面（录制→提炼→保存→验证冒烟→人审→重放消费
+          // 链），不透传则 mock 依赖场景保存验证必假红（真接口不存在），
+          // 人审流程断裂；形状与 replayCase 同构（净透传——save_case 验证
+          // 重放无 HAR 面，无 harMocks 并入）
+          ...(caseCfg?.netMocks?.length ? { netMocks: caseCfg.netMocks } : {}),
         });
         // create 模式 stash flush（台账裁定）：run 步全落定后一次性落盘
         // ——「已捕获基线」detail 回喂保真；落盘失败不打断保存（附注说明）

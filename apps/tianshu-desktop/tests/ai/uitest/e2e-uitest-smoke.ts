@@ -87,12 +87,11 @@
  *   含 configJson——save_case 验证重放读的是保存后重读的行非 args，既有
  *   makeRepoStub 的 getCase null 语义被路径 C 依赖不动）——三场景：
  *   ①configJson 产生→落库→重读消费闭环（netMocks 桩草案 + vars 同行
- *   落库；验证重放从重读行解出 vars 插值 ${apiLabel} 2/2 步 passed——
- *   重读消费真贯通，getCase 回 null 即 UitestVarError 红；实况申报：
- *   netMocks 落库但 save_case 验证重放不注册桩（EN10 spec「人审后生
- *   效」——拦截面在 replayCase，路径 I 场景 1 已锚），页面渲染真实响应
- *   api:real-j 非 fixture）；②对照：不带 configJson 同页重放（真实响应
- *   穿透在场 + 行 configJson 归一 null——桩规则泄漏进本腿即红）；③自愈
+ *   落库；验证重放从重读行解出 vars 插值 ${apiLabel} 且 netMocks 经
+ *   fix r1 透传注册——页面渲染 fixture 数据 2/2 步 passed，双重判别：
+ *   getCase 回 null 即 UitestVarError 红、桩未透传则真实响应 api:real-j
+ *   渲染即红）；②对照：不带 configJson 同页重放（真实响应穿透在场 +
+ *   行 configJson 归一 null——场景 1 桩规则泄漏进本腿即红）；③自愈
  *   回喂段（EN11）：必败 expect → 回喂含「失败步 aria 快照（自愈上下
  *   文）：」+「本次重放网络请求」段标题（真 chrome ariaSnapshot/网络记
  *   录面真走到）+ finishRun(failed) 收口。
@@ -2412,13 +2411,11 @@ function makeRepoStoreStub(calls: RepoStubCalls): {
  * resolveBinary 已接线），repo 换内存仓变体（裁定 10）。三场景各一条 pass；
  * 任一断言不成立即红。
  *
- * 实况申报（与 plan Task 6 场景 1 措辞的差异）：save_case 验证重放只消
- * 费重读行的 vars/stopOnFailure（uitest-tools.ts runTestSteps 调用面），
- * netMocks 落库但验证重放不注册桩——EN10 spec「人审后生效」的拦截面在
- * replayCase（路径 I 场景 1 已锚拦截命中）。故场景 1 的重读消费断言经
- * vars 插值承载（getCase 回 null 即 UitestVarError 步 failed 即红，判别
- * 力等价），页面渲染真实响应 api:real-j（桩若泄漏注册反而本腿红——双向
- * 判别）；netMocks 落库锚直接断内存仓归一行。
+ * 场景 1 断言双判别（批 3 fix r1 后语义）：验证重放从重读行 configJson
+ * 解出 vars 插值 ${apiLabel}（getCase 回 null 即 UitestVarError 步 failed
+ * 即红——重读消费真贯通）+ netMocks 经保存→重读→runTestSteps 注册全链
+ * 生效（页面渲染 fixture 数据；桩未透传/未注册则真实响应 api:real-j 渲染、
+ * expect 即红）。netMocks 落库锚直接断内存仓归一行。
  */
 async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
   const { makeUitestTools } =
@@ -2455,12 +2452,12 @@ async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
   try {
     await runTool("uitest_open", { url: jUrl });
 
-    // —— 场景 1：configJson 产生→落库→重读消费闭环 ——
+    // —— 场景 1：configJson 产生→落库→重读消费闭环（桩真生效）——
     // netMocks 桩草案（EN10 产生物）+ vars 同行：验证重放从重读行解出
-    // vars 插值 ${apiLabel}——expect 文本插值后=「api:real-j」（页面真实
-    // 穿透渲染）；重读不发生（getCase null）即 UitestVarError 步 failed，
-    // 桩若被（错误地）注册则渲染 fixture 同样 failed——两向皆红，判别力
-    // 承载在「状态 passed」本身
+    // vars 插值 ${apiLabel}（插值结果=「api:fixture-j」）且 netMocks 经
+    // fix r1 透传注册——页面渲染 fixture 数据 expect 才 passed。两向判
+    // 别：重读不发生（getCase null）→ UitestVarError 步 failed；桩未透
+    // 传/未注册 → 真实响应 api:real-j 渲染 expect 同样 failed
     const saveMsg = await runTool("uitest_save_case", {
       name: "e2e 批3-configJson闭环",
       steps: [
@@ -2483,7 +2480,7 @@ async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
             },
           },
         ],
-        vars: { apiLabel: "api:real-j" },
+        vars: { apiLabel: "api:fixture-j" },
       }),
     });
     if (
@@ -2507,7 +2504,7 @@ async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
     if (
       savedCfg.netMocks?.[0]?.urlPattern !== "**/japi/data" ||
       !(savedCfg.netMocks?.[0]?.respond?.body ?? "").includes("fixture-j") ||
-      savedCfg.vars?.apiLabel !== "api:real-j"
+      savedCfg.vars?.apiLabel !== "api:fixture-j"
     ) {
       fail(
         "路径J configJson 落库",
@@ -2516,7 +2513,7 @@ async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
     }
     pass(
       "路径J 场景1 configJson 产生→落库→重读消费闭环",
-      "save_case configJson（netMocks 桩草案+vars）→ 内存仓归一行 netMocks[0].urlPattern=**/japi/data+vars.apiLabel 落库；验证重放从重读行解出 vars 插值 ${apiLabel} 2/2 步 passed——重读消费真贯通（getCase 回 null 即 UitestVarError 红）；页面渲染 api:real-j 真实穿透（netMocks 落库但验证重放不注册桩——拦截面属 replayCase，路径 I 场景1 已锚；桩若泄漏注册本腿即红）",
+      "save_case configJson（netMocks 桩草案+vars）→ 内存仓归一行 netMocks[0].urlPattern=**/japi/data+vars.apiLabel 落库；验证重放从重读行解出 vars 插值 ${apiLabel}=api:fixture-j 且 netMocks 经保存→重读→runTestSteps 注册全链生效——页面渲染 fixture 数据 2/2 步 passed（桩未透传则真实响应 api:real-j 渲染即红；getCase 回 null 即 UitestVarError 红——双重判别）",
     );
 
     // —— 场景 2：对照（不带 configJson → 真实响应穿透渲染；泄漏判别）——

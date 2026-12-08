@@ -1235,6 +1235,53 @@ describe("uitest_save_case", () => {
     const input = harness.repo.createCase.mock.calls[0][0];
     expect("configJson" in input).toBe(false);
   });
+
+  /** 批 3 fix r1（裁定：验证重放透传 netMocks）：重读行 configJson 的
+   *  netMocks 经 runTestSteps 应用面——替身 ephemeral page 无 route 面，
+   *  透传即触达 applyNetMocks 受控抛错（「当前驱动不支持网络桩」），
+   *  save_case 收口「同步验证重放异常」fail 且用例已保存；不透传则本
+   *  用例回喂「状态 passed」（红态锚）。真桩生效行为面由 E2E 路径 J
+   *  场景 1 锚（真 chrome fixture 渲染） */
+  it("验证重放透传 netMocks（fix r1）：重读行 netMocks 触达驱动应用面（替身无 route → 受控 fail 指名）", async () => {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 41,
+      name: "带网络桩",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      configJson: JSON.stringify({
+        netMocks: [
+          {
+            urlPattern: "**/api/data",
+            respond: { status: 200, body: '{"v":"mocked"}' },
+          },
+        ],
+      }),
+    });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "mock 冒烟",
+      steps: [
+        { kind: "goto", url: "https://example.com/" },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "body" }],
+          args: { text: "登录成功" },
+        },
+      ],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("同步验证重放异常");
+    expect(toolResultText(out)).toContain("当前驱动不支持网络桩");
+    expect(toolResultText(out)).toContain("用例已保存 id 41");
+    // runTestSteps 在 createRun 之前——透传抛错时 run 行未落，不虚构收尾
+    expect(repo.createRun).not.toHaveBeenCalled();
+  });
 });
 
 describe("locale 注入（locale 功能批：resolveLocale deps 现读现传）", () => {

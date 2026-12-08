@@ -53,6 +53,7 @@ import path from 'node:path';
 import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
   assertUrl,
+  harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
   parseCaseConfig,
@@ -63,6 +64,7 @@ import type {
   PlaywrightPageLike,
   StepOutcome,
   UitestCaseConfig,
+  UitestNetMock,
   UitestStep,
   VisualContext,
 } from '@tianshu/core';
@@ -83,13 +85,16 @@ import { VaultService, VaultKeyMismatchError } from './vault.service';
 /** 执行请求（R100：caseRun=manual 单跑；调度批成员=schedule 带批跑关联；
  *  varsOverride（工程版批 1 EN2）=触发面变量覆盖层——调度批透传
  *  （uitestTargetJson → batch replay opts → 此处），runTestSteps vars
- *  最上层（后层胜）） */
+ *  最上层（后层胜）；harReplayPath（工程版批 2 EN8）=HAR 回放临时注入面
+ *  ——读盘经 harToNetMocks 转 netMocks 并入（不写回中心用例
+ *  configJson），桌面 replayCase 入参对称 */
 export interface ExecuteRequest {
   centralCaseId: string;
   triggeredByMemberId: string;
   triggerType: 'manual' | 'schedule';
   automationRunId?: number;
   varsOverride?: Record<string, string>;
+  harReplayPath?: string;
 }
 
 /** 浏览器会话面：page（core driver 消费）+ 收口（page/context/browser） */
@@ -155,6 +160,11 @@ async function defaultLaunch(
             BrowserContextOptions['storageState']
           >,
         }
+      : {}),
+    // EN8 HAR 录制（工程版批 2）：recordHarPath !== undefined 才落键
+    //（Playwright 语义 context close 落盘——写前 mkdirp 在 executor 侧）
+    ...(opts.recordHarPath !== undefined
+      ? { recordHar: { path: opts.recordHarPath } }
       : {}),
     viewport: CONTEXT_VIEWPORT,
   });
@@ -330,8 +340,14 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
    *   上限 2（schema 面 zod 钳制）；真实留痕=每 attempt 一行 TestRun，
    *   重试轮次经返回摘要 error 前缀「[retry 第N次]」；
    * - stopOnFailure（EN1）：!== undefined 才落键透传（core 缺省 true）。
-   * 无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
-   * 重试、无注入键）。server 无 screencast/observe 面（桌面 observe 分支
+   * 工程版批 2（Task 6，EN7/EN8 server 同构——桌面 replayCase Task 5
+   * 逐字对齐）：cfg.netMocks 透传 runTestSteps opts（与可选入参
+   * req.harReplayPath 的 HAR 转换条目合并——cfg 规则在前，HAR 条目不写回
+   * 中心用例 configJson，批内裁定 5）；cfg.harReplay 开 → launch 注入
+   * recordHarPath（uitest/har/<centralCaseId>/<ts>.har，Playwright 语义
+   * context close 落盘、写前 mkdir recursive——runs 先例同款）。
+   * 无 configJson（null）+ 无 varsOverride/harReplayPath 时逐行为零变化
+   * （单 run、无重试、无注入键）。server 无 screencast/observe 面（桌面 observe 分支
    * 不对应）；viewport/timezone/locale（EN6）不随本批开放——server
    * launch 恒 headless 固定视口（CONTEXT_VIEWPORT 基线绑定），需要时再
    * 扩 BrowserLaunchOptions。
@@ -346,6 +362,22 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     // 3) EN1 configJson 解析（步骤快照同口径）：非法即受控报错——先于
     //    任何 run 行（不落残缺行）；null/空串 → null = 全缺省
     const cfg: UitestCaseConfig | null = parseCaseConfig(kase.configJson);
+    // 3b) EN8 HAR 回放（批内裁定 5，桌面 replayCase 同构）：req.harReplayPath
+    //     → harToNetMocks 临时注入 netMocks 池（不写回中心用例 configJson）；
+    //     读盘/解析失败原样上抛——位于 createRun 之前不落残缺 run 行
+    //     （configJson 解析同口径）。skipped>0 留痕不静默（缺 url/status 或
+    //     body 超 1MB 的条目静默丢失会误导批 3 推导）
+    let harMocks: UitestNetMock[] = [];
+    if (req.harReplayPath !== undefined) {
+      const harJson = await readFile(req.harReplayPath, 'utf8');
+      const converted = harToNetMocks(harJson);
+      if (converted.skipped > 0) {
+        this.logger.warn(
+          `uitest HAR 回放转换跳过 ${converted.skipped} 条目（缺 url/status 或 body 超 1MB）: ${req.harReplayPath}`,
+        );
+      }
+      harMocks = converted.mocks;
+    }
     // 4) 凭据解封（明文只在内存；失败硬失败不落行——评审 I1，早于浏览器
     //    供给链：不触 resolveBinary/launch）
     const storageState = await this.resolveCredential(kase.credential?.ref);
@@ -373,12 +405,29 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
       datasetRow?: Record<string, string>,
     ): Promise<UitestReplaySummary> => {
       const startedAtMs = Date.now();
+      // EN8 HAR 录制路径（cfg.harReplay 开，逐 run 计算——桌面同构）：
+      // <dataRoot>/uitest/har/<centralCaseId>/<ts>.har（Playwright 语义
+      // context close 落盘；写盘目录须存在，写前 mkdir recursive——runs
+      // 先例同款）
+      const harPath = cfg?.harReplay
+        ? path.join(
+            this.dataRoot,
+            'uitest',
+            'har',
+            req.centralCaseId,
+            `${Date.now()}.har`,
+          )
+        : undefined;
+      if (harPath !== undefined) {
+        await mkdir(path.dirname(harPath), { recursive: true });
+      }
       const session = await this.deps.launch({
         ...(resolution.executablePath
           ? { executablePath: resolution.executablePath }
           : {}),
         ...(resolution.channel ? { channel: resolution.channel } : {}),
         ...(storageState !== undefined ? { storageState } : {}),
+        ...(cfg?.harReplay ? { recordHarPath: harPath } : {}),
       });
       // 锁内落 run 行（执行时步骤快照逐字）
       let runId: string | undefined;
@@ -411,6 +460,13 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
           vars: mergeVars(cfg?.vars, datasetRow, req.varsOverride),
           ...(cfg?.stopOnFailure !== undefined
             ? { stopOnFailure: cfg.stopOnFailure }
+            : {}),
+          // EN7/EN8：用例级桩规则 + HAR 回放临时条目（cfg 规则在前、
+          // HAR 条目不写回中心用例——req.harReplayPath 读文件转 mocks
+          // 并入，批内裁定 5；非空才落键——桌面 replayCase 逐字同构）
+          ...((cfg?.netMocks !== undefined && cfg.netMocks.length > 0) ||
+          harMocks.length > 0
+            ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
         });
         // persist（存证截图依赖 page 仍活——收口放 persist 后）

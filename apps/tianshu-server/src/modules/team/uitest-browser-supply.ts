@@ -26,11 +26,14 @@ export interface BrowserResolution {
 }
 
 /** launch 闭包选项（executablePath/channel 二选一 + 登录态；storageState
- *  为 vault 解封的 JSON 明文串——只在内存流转，明文不出进程 R91） */
+ *  为 vault 解封的 JSON 明文串——只在内存流转，明文不出进程 R91）；
+ *  recordHarPath（工程版批 2 EN8）= HAR 录制落盘路径——defaultLaunch 转
+ *  playwright newContext recordHar.path（context close 落盘语义） */
 export interface BrowserLaunchOptions {
   executablePath?: string;
   channel?: string;
   storageState?: string;
+  recordHarPath?: string;
 }
 
 /** CDN（Playwright 官方）Chrome for Testing 构建包地址前缀：单 URL 无

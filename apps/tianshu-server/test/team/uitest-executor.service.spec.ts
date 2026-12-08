@@ -26,7 +26,7 @@ import { Logger } from '@nestjs/common';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { PNG } from 'pngjs';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
 import { TeamFollowService } from 'src/modules/team/team-follow.service';
@@ -53,6 +53,10 @@ interface PageBehavior {
   goto?: (url: string, options?: { timeout?: number }) => Promise<unknown>;
   /** act 动作抛错文案（driver 转该步 failed） */
   actError?: string;
+  /** EN7 route 注册面在场（工程版批 2 Task 6 netMocks 透传断言锚——真实
+   *  runner → driver.applyNetMocks → page.route 的 pattern 实参；缺省
+   *  缺席 = 无 route 面（假绿防线用例消费）） */
+  withRoute?: boolean;
 }
 
 /** 全方法 jest.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
@@ -113,11 +117,40 @@ function makeMockPage(behavior: PageBehavior) {
         (async (): Promise<Buffer> => Buffer.from('fake-shot')),
     ),
     mouse: { wheel: jest.fn(async () => {}) },
+    ...(behavior.withRoute
+      ? {
+          // EN7 注册面替身：只记录（pattern, handler）实参——断言面即
+          // applyNetMocks 收到的规则集合（glob→RegExp 由真实 driver 承担）
+          route: jest.fn(
+            async (
+              _pattern: RegExp | string,
+              _handler: (route: unknown) => Promise<void>,
+            ): Promise<void> => {
+              void _pattern;
+              void _handler;
+            },
+          ),
+        }
+      : {}),
   };
   return { page: page as unknown as PlaywrightPageLike, loc, raw: page };
 }
 
 type MockPageBundle = ReturnType<typeof makeMockPage>;
+
+/** route 注册面替身取回（typed 泛型——mock.calls[n][0] 即 pattern 实参，
+ *  免 unsafe member access 警告；withRoute 缺席时为未调用的 undefined 断言面） */
+function routeOf(
+  bundle: MockPageBundle,
+): jest.Mock<
+  Promise<void>,
+  [RegExp | string, (route: unknown) => Promise<void>]
+> {
+  return bundle.raw.route as jest.Mock<
+    Promise<void>,
+    [RegExp | string, (route: unknown) => Promise<void>]
+  >;
+}
 
 /** 轮询等待（真实 timers，队列循环/异步收尾无 fake-timer 干扰；25ms 节拍
  *  防 DB 断言轮询对引擎的突发压力） */
@@ -1598,6 +1631,166 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       'shot-2',
     );
     expect(readFileSync(join(runsDir, 'step-1.png')).toString()).toBe('shot-3');
+  });
+
+  // —— 工程版批 2 Task 6（EN7/EN8 server 同构，桌面 replayCase Task 5 对齐）——
+  // 断言面 = 真实 runner → driver.applyNetMocks → fake page.route 的 pattern
+  // 实参（launch seam 收 recordHarPath——server 的 context 装配在 defaultLaunch）
+
+  it('EN7 cfg.netMocks 透传 runTestSteps：route 注册锚收到合并数组（glob 转换由真实 driver 承担）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: JSON.stringify({
+        netMocks: [
+          {
+            urlPattern: 'https://cdn.example.com/app.js',
+            respond: { status: 200, body: 'stub' },
+          },
+        ],
+      }),
+    });
+    behavior.withRoute = true;
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    const route = routeOf(sessions[0]);
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(
+      (route.mock.calls[0][0] as RegExp).test('https://cdn.example.com/app.js'),
+    ).toBe(true);
+  });
+
+  it('EN8 cfg.harReplay → launch 收 recordHarPath（uitest/har/<centralCaseId>/<ts>.har，写前 mkdirp）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: JSON.stringify({ harReplay: true }),
+    });
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const recordHarPath = launchCalls[0].recordHarPath;
+    expect(recordHarPath).toBeDefined();
+    expect(dirname(recordHarPath!)).toBe(
+      join(dataRoot, 'uitest', 'har', caseId),
+    );
+    expect(basename(recordHarPath!)).toMatch(/^\d+\.har$/);
+    // 写前 mkdirp：run 收口时 har 目录已在盘（Playwright 语义 context close
+    // 落盘——落盘本体在真实浏览器面，E2E 留真链路）
+    expect(existsSync(join(dataRoot, 'uitest', 'har', caseId))).toBe(true);
+  });
+
+  it('EN8 req.harReplayPath → HAR 转临时 mocks 并入（cfg 规则在前、不写回中心用例 configJson）', async () => {
+    const cfgJson = JSON.stringify({
+      netMocks: [
+        {
+          urlPattern: 'https://cfg.example.com/rule',
+          respond: { status: 204, body: '' },
+        },
+      ],
+    });
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: cfgJson,
+    });
+    // HAR 夹具落独立临时文件夹（真实读盘路径——桌面同构的入参面）
+    const fixtureDir = mkdtempSync(join(tmpdir(), 'uitest-har-replay-'));
+    const harPath = join(fixtureDir, 'replay.har');
+    writeFileSync(
+      harPath,
+      JSON.stringify({
+        log: {
+          entries: [
+            {
+              request: { method: 'GET', url: 'https://har.example.com/user' },
+              response: {
+                status: 200,
+                headers: [{ name: 'content-type', value: 'application/json' }],
+                content: { text: '{"ok":true}' },
+              },
+            },
+          ],
+        },
+      }),
+    );
+    behavior.withRoute = true;
+    service = buildService();
+    try {
+      const summary = await service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+        harReplayPath: harPath,
+      });
+      expect(summary.status).toBe('passed');
+      const route = routeOf(sessions[0]);
+      expect(route).toHaveBeenCalledTimes(2);
+      // 合并形状（批内裁定 5）：cfg 规则在前、HAR 条目在后
+      expect(
+        (route.mock.calls[0][0] as RegExp).test('https://cfg.example.com/rule'),
+      ).toBe(true);
+      expect(
+        (route.mock.calls[1][0] as RegExp).test('https://har.example.com/user'),
+      ).toBe(true);
+      // 临时注入不写回中心用例 configJson
+      const row = await db.prisma.centralTestCase.findFirstOrThrow({
+        where: { id: caseId },
+      });
+      expect(row.configJson).toBe(cfgJson);
+    } finally {
+      rmSync(fixtureDir, { recursive: true, force: true });
+    }
+  });
+
+  it('EN7 假绿防线（server 侧同构）：netMocks 非空 + 替身无 route 面 → run 收口 error 指名（不静默放行）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: JSON.stringify({
+        netMocks: [
+          {
+            urlPattern: 'https://x.example.com/a',
+            respond: { status: 200, body: '' },
+          },
+        ],
+      }),
+    });
+    service = buildService(); // 缺省 mock page 无 route 面
+    await expect(
+      service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).rejects.toThrow(/网络桩/);
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe('error');
+    expect(rows[0].errorText).toContain('网络桩');
+  });
+
+  it('EN7/EN8 无 config/harReplayPath → 零变化：launch 无 recordHarPath 键、runner 不触 route（netMocks 键缺席）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+    });
+    // route 面在场也不触（netMocks 缺席 → runner 不调 applyNetMocks）
+    behavior.withRoute = true;
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    expect('recordHarPath' in launchCalls[0]).toBe(false);
+    expect(routeOf(sessions[0])).not.toHaveBeenCalled();
   });
 });
 

@@ -554,7 +554,7 @@ git commit -m "feat(uitest): 批4 core 执行面——UitestDriver locatorScreen
 2. 旧名回退：盘上只有 `step-<n>.png`（模拟老基线）→ loadBaseline 返回其内容（老基线零迁移）
 3. 新旧并存：新名 miss + 旧名在 → 回退旧名；新名在 + 旧名也在 → 只读新名
 4. cfg.viewport=375×667 → 文件名 `step-<n>@375x667.png`
-5. setBaseline：落盘文件名为 `step-<n>@<实际png尺寸>.png`（用非 1280×720 的 png 断言尺寸来自图而非 config）
+5. setBaseline：落盘文件名为 `step-<n>@<caseCfg.viewport 或缺省视口>.png`（裁定 7 机制修订终态——断言 viewport 归属名而非 PNG 内容尺寸；含 case configJson viewport=375×667 臂与无 configJson 缺省臂）
 6. save_case 验证重放：caseCfg.viewport=375×667 → openEphemeral 收到 viewport 键；caseCfg 无 viewport → 无键（照批 3 netMocks 透传测试形态）
 7. makeCaptureVisual：create/update 两态落新名（现款「update 模式落文件/create stash flush」语义不变，只换文件名）
 

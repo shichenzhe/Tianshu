@@ -1,8 +1,9 @@
 /**
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
- * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J）：
- * 真浏览器端到端验证——单进程跑完十条路径，退出码即结果：
+ * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J；
+ * 工程版批 4 Task 6 增路径 K）：真浏览器端到端验证——单进程跑完十一条
+ * 路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -27,7 +28,8 @@
  * - 路径 E 视觉基线链（三期 Task 7）：可变被测页（server 闭包换 HTML
  *   两版——改标题文案+色块颜色）+ 真 replayCase 三连跑——首跑 expect
  *   matcher:screenshot 无基线走捕获语义（passed + baselines/<caseId>/
- *   step-1.png 落盘 + detail「已捕获基线」）→ 换页面版本二重放 failed
+ *   step-1@1280x720.png 落盘（批 4 起写侧一律 viewport 归属新名）+
+ *   detail「已捕获基线」）→ 换页面版本二重放 failed
  *   （diff 图落 runs/<runId>/step-1-diff.png + testStepResult.
  *   diffImageRelPath 入库 + detail「视觉基线不一致」）→ uitest:setBaseline
  *   经真 IPC handler（electron stub 把 handleUser 注册面记录进 handlers
@@ -95,6 +97,25 @@
  *   回喂段（EN11）：必败 expect → 回喂含「失败步 aria 快照（自愈上下
  *   文）：」+「本次重放网络请求」段标题（真 chrome ariaSnapshot/网络记
  *   录面真走到）+ finishRun(failed) 收口。
+ * - 路径 K 批 4 视觉增强三场景（工程版批 4 Task 6 收口门，spec
+ *   2026-12-08 EN12 元素级/mask/多 viewport）：真 Chromium 验证视觉
+ *   执行面三特性端到端——①元素级：save_case（真 UitestHost + 内存仓，
+ *   路径 J 同形）步骤带 expect screenshot+locators → 验证重放（首跑）
+ *   捕获元素图基线（recordStepResult detail「已捕获基线」+ 盘上
+ *   step-1@1280x720.png 且 PNG 尺寸=元素框 300×150——与视口判别）→
+ *   update 模式二跑比对元素图 vs 元素图 passed；②mask：动态被测页
+ *   （server 按请求计数交替甲/乙两版，#clock 480×360≈视口 18.8% 像素
+ *   蓝/红大跨度）——对照组无 mask 两连跑（首跑捕获、二跑 failed「视觉
+ *   基线不一致」）→ updateCase 加 maskLocators 重录（stepsJson 变更
+ *   repo 清基线 → 重捕获涂色图，基线 #clock 矩形中心像素纯黑实证「基线
+ *   即涂色图」）→ 二跑 passed（动态区域涂黑 diff 归零）；③多 viewport：
+ *   configJson viewport=375×667 双腿——save_case 腿（裁定 8：验证
+ *   重放消费重读行 viewport，捕获落 step-1@375x667.png 且 PNG 尺寸
+ *   375×667）+ replayCase 腿（裁定 6：捕获落新名 → 删新名以旧名副本
+ *   替换 → 重放 loadBaseline 命中旧名走比对 passed——detail 无「已
+ *   捕获基线」+ 新名不回写双向钉死回退命中非 miss 重捕获）。①③
+ *   save_case 腿走内存仓工具直调，②③replayCase 腿走真 DB（路径 E
+ *   同形）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -1309,10 +1330,12 @@ async function runPathE(workspaceId: number): Promise<void> {
       name: "e2e 视觉基线链",
       stepsJson: JSON.stringify(steps),
     });
+    // 批 4（EN12 多 viewport）：基线写侧一律落 viewport 归属新名（无
+    // configJson → CONTEXT_VIEWPORT 1280×720）；setBaseline 覆盖同规则
     const baselinePath = path.join(
       uitestBaselinesDir(),
       String(caseRow.id),
-      "step-1.png",
+      "step-1@1280x720.png",
     );
 
     // 一跑：无基线 → 捕获语义（passed + 基线落盘 + detail「已捕获基线」）
@@ -1420,7 +1443,7 @@ async function runPathE(workspaceId: number): Promise<void> {
     }
     pass(
       "路径E 视觉基线链",
-      `三连跑（case ${caseRow.id}）：首跑捕获基线（detail「已捕获基线」+ baselines step-1.png 落盘）→ 换版二 failed（「${(step2.detail ?? "").slice(0, 34)}」+ diff 图 ${diffRel} 入库）→ setBaseline 经 IPC handler 覆盖基线（字节=run2 actual）→ 三跑 passed`,
+      `三连跑（case ${caseRow.id}）：首跑捕获基线（detail「已捕获基线」+ baselines step-1@1280x720.png 落盘）→ 换版二 failed（「${(step2.detail ?? "").slice(0, 34)}」+ diff 图 ${diffRel} 入库）→ setBaseline 经 IPC handler 覆盖基线（字节=run2 actual）→ 三跑 passed`,
     );
   } finally {
     await visualServer.close().catch(() => {});
@@ -2612,6 +2635,479 @@ async function runPathJ(host: UitestHost, workDir: string): Promise<void> {
   }
 }
 
+// —— 路径 K：批 4 视觉增强三场景（工程版批 4 Task 6，EN12 收口门） ——
+
+/** 路径 K 元素级被测页：静态布局——#box 固定 300×150 纯色块（元素级
+ *  截图的确定性目标：尺寸即元素图基线的尺寸锚，与视口 1280×720 判别） */
+const K_ELEMENT_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批4元素级测试页</title><style>",
+  "body{margin:0;background:#ffffff;font-family:sans-serif}",
+  "#box{width:300px;height:150px;background:#1f6f8b}",
+  "#footer{padding:24px;color:#333333}",
+  "</style></head><body>",
+  '<div id="box"></div>',
+  '<p id="footer">批4 元素级静态页</p>',
+  "</body></html>",
+].join("\n");
+
+/** 路径 K mask 被测页两版（server 按请求计数交替——路径 E 换版/路径 H
+ *  h6 计数同款确定性形态）：#clock 480×360≈视口 18.8% 像素，两版底色
+ *  蓝/红大跨度（per-pixel 差远超 pixelmatch 0.1 阈）+文案甲/乙——无 mask
+ *  两跑必 diff 超阈；页面总高 410px 无滚动条，#clock 外全静态 */
+function kMaskPageHtml(versionA: boolean): string {
+  const bg = versionA ? "#2c5fa8" : "#c0392b";
+  const label = versionA ? "动态块甲" : "动态块乙";
+  return [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<title>uitest e2e 批4 mask 测试页</title><style>",
+    "body{margin:0;background:#ffffff;font-family:sans-serif}",
+    "#clock{width:480px;height:360px;display:flex;align-items:center;",
+    "justify-content:center;color:#ffffff;font-size:44px;font-weight:bold}",
+    "#foot{padding:16px;color:#333333}",
+    "</style></head><body>",
+    `<div id="clock" style="background:${bg}">${label}</div>`,
+    '<p id="foot">批4 mask 静态脚注</p>',
+    "</body></html>",
+  ].join("\n");
+}
+
+/** 路径 K 多 viewport 被测页：静态（375×667 视口渲染稳定，内容不满屏
+ *  无滚动条） */
+const K_VP_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e 批4多viewport测试页</title><style>",
+  "body{margin:0;background:#ffffff;font-family:sans-serif}",
+  "#banner{height:120px;background:#2c5fa8;display:flex;",
+  "align-items:center;padding-left:20px}",
+  "#banner h1{color:#ffffff;font-size:22px;margin:0}",
+  "#body{padding:20px;color:#333333}",
+  "</style></head><body>",
+  '<div id="banner"><h1>批4 多viewport页</h1></div>',
+  '<div id="body">静态内容</div>',
+  "</body></html>",
+].join("\n");
+
+/**
+ * 路径 K 主体：批 4 视觉增强三场景真 Chromium 收口（元素级/mask/多
+ * viewport）——场景 1 与场景 3 的 save_case 腿走内存仓工具直调（路径 J
+ * 同形：真 UitestHost + makeRepoStoreStub，baselinesDir 指向专用临时目
+ * 录可控盘面），场景 2/3 的 replayCase 腿走真 DB（路径 E 同形：
+ * UitestRepo 落库 → replayCase → testStepResult 断言）。三场景各一条
+ * pass；任一断言不成立即红。
+ */
+async function runPathK(
+  host: UitestHost,
+  workspaceId: number,
+  workDir: string,
+  core: CoreModule,
+): Promise<void> {
+  const { replayCase } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { makeUitestTools } =
+    await import("../../../electron/domains/ai/uitest/uitest-tools.ts");
+  const { uitestBaselinesDir } =
+    await import("../../../electron/commons/paths.ts");
+
+  // mask 被测页按请求计数交替两版（run1 甲→run2 乙→run3 甲→run4 乙）
+  let maskLoads = 0;
+  const kServer = await startPageServer((url) => {
+    const p = url.split("?")[0];
+    if (p === "/mask") {
+      maskLoads += 1;
+      return kMaskPageHtml(maskLoads % 2 === 1);
+    }
+    if (p === "/vp") return K_VP_PAGE_HTML;
+    return K_ELEMENT_PAGE_HTML;
+  });
+  const elUrl = `http://127.0.0.1:${kServer.port}/`;
+  const maskUrl = `http://127.0.0.1:${kServer.port}/mask`;
+  const vpUrl = `http://127.0.0.1:${kServer.port}/vp`;
+  try {
+    // 内存仓工具直调装配（路径 J 同形；baselinesDir 专用子目录可控盘面）
+    const kBaselines = path.join(workDir, "k-baselines");
+    const calls: RepoStubCalls = {
+      createRun: [],
+      recordStepResult: [],
+      finishRun: [],
+      saveStepScreenshot: [],
+      saveSessionScreenshot: [],
+    };
+    const { repo, rows } = makeRepoStoreStub(calls);
+    const tools = makeUitestTools({
+      host,
+      repo,
+      shotsRootDir: () => workDir,
+      storageStatesDir: () => workDir,
+      baselinesDir: () => kBaselines,
+      harDir: () => workDir,
+    });
+    const kCtx: ToolContext = {
+      workspacePath: workDir,
+      sessionId: 31,
+      userId: 1,
+      workspaceId: 1,
+    };
+    const runTool = makeToolRunner(tools as ToolDefinition<never>[], kCtx);
+
+    // —— 场景 1：元素级基线（save_case + 验证重放捕获元素图）——
+    // 首跑（create 模式验证重放）：expect screenshot + locators →
+    // driver.locatorScreenshot 元素图 → 捕获基线（stash → flush 落盘）
+    const elementSteps: UitestStep[] = [
+      { kind: "goto", url: elUrl },
+      {
+        kind: "expect",
+        matcher: "screenshot",
+        locators: [{ by: "css", selector: "#box" }],
+        args: {},
+      },
+    ];
+    const elMsg = await runTool("uitest_save_case", {
+      name: "e2e 批4-元素级基线",
+      steps: elementSteps,
+    });
+    if (!elMsg.includes("2/2 步通过") || !elMsg.includes("状态 passed")) {
+      fail(
+        "路径K 元素级首跑",
+        `捕获跑回喂缺 2/2 通过/passed：${elMsg.slice(0, 300)}`,
+      );
+    }
+    const elRow = [...rows.values()].find(
+      (r) => r.name === "e2e 批4-元素级基线",
+    );
+    if (!elRow) fail("路径K 元素级行", "内存仓无保存行");
+    const elBaseline = path.join(
+      kBaselines,
+      String(elRow.id),
+      "step-1@1280x720.png",
+    );
+    if (!existsSync(elBaseline) || !isPng(readFileSync(elBaseline))) {
+      fail(
+        "路径K 元素级基线落盘",
+        `${elBaseline} 不存在或非 PNG（元素级捕获亦落 viewport 归属新名）`,
+      );
+    }
+    // 元素图判别：基线 PNG 尺寸=元素框 300×150（视口图则 1280×720 即红）
+    const elSize = core.readPngSize(readFileSync(elBaseline));
+    if (elSize.width !== 300 || elSize.height !== 150) {
+      fail(
+        "路径K 元素级基线尺寸",
+        `期望元素框 300×150 实为 ${elSize.width}×${elSize.height}（疑为视口图——locatorScreenshot 未生效）`,
+      );
+    }
+    // 首跑捕获语义：视觉步 recordStepResult detail「已捕获基线」
+    const elCapture = calls.recordStepResult.find((r) => r.stepIndex === 1);
+    if (
+      elCapture?.status !== "passed" ||
+      !String(elCapture.detail ?? "").includes("已捕获基线")
+    ) {
+      fail(
+        "路径K 元素级捕获 detail",
+        `视觉步期望 passed「已捕获基线」实为：${JSON.stringify(elCapture ?? null)}`,
+      );
+    }
+    // 二跑（update 模式同 steps）：loadBaseline 读盘命中 → 元素图 vs
+    // 元素图比对 passed（不重捕获）
+    const elMsg2 = await runTool("uitest_save_case", {
+      name: "e2e 批4-元素级基线",
+      caseId: elRow.id,
+      steps: elementSteps,
+    });
+    if (!elMsg2.includes("2/2 步通过") || !elMsg2.includes("状态 passed")) {
+      fail(
+        "路径K 元素级二跑",
+        `比对跑回喂缺 2/2 通过/passed：${elMsg2.slice(0, 300)}`,
+      );
+    }
+    const elCompare = calls.recordStepResult
+      .filter((r) => r.stepIndex === 1)
+      .at(-1);
+    if (
+      elCompare?.status !== "passed" ||
+      String(elCompare.detail ?? "").includes("已捕获基线") ||
+      String(elCompare.detail ?? "").includes("视觉基线不一致")
+    ) {
+      fail(
+        "路径K 元素级二跑步",
+        `期望比对 passed（无捕获/diff 文案）实为：${JSON.stringify(elCompare ?? null)}`,
+      );
+    }
+    pass(
+      "路径K 场景1 元素级基线",
+      `save_case 验证重放捕获元素图：基线 ${elBaseline.replace(workDir, "…")} 落 viewport 新名且 PNG ${elSize.width}×${elSize.height}=元素框（非视口图），detail「已捕获基线」；update 模式二跑元素图 vs 元素图比对 passed`,
+    );
+
+    // —— 场景 2：mask 涂色（真 DB 四连跑：对照组 diff → 重录涂色 → 归零）——
+    // 对照组：无 mask 两 run——server 交替甲/乙两版（run1 甲捕获 → run2 乙
+    // #clock 蓝底→红底 ~18.8% 像素 diff 超阈 failed——页面动态性确定性锚）
+    const maskCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批4-mask涂色",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: maskUrl },
+        { kind: "expect", matcher: "screenshot", args: {} },
+      ] satisfies UitestStep[]),
+    });
+    const maskRun1 = await replayCase(PATH_D_UID, maskCase.id);
+    if (maskRun1.status !== "passed") {
+      fail(
+        "路径K mask 对照首跑",
+        `期望捕获 passed 实为 ${maskRun1.status}（error=${maskRun1.error ?? "-"}）`,
+      );
+    }
+    const maskStep1 = await prisma.testStepResult.findFirst({
+      where: { runId: maskRun1.id, stepIndex: 1 },
+    });
+    if (
+      maskStep1?.status !== "passed" ||
+      !maskStep1.detail?.includes("已捕获基线")
+    ) {
+      fail(
+        "路径K mask 对照首跑",
+        `视觉步期望捕获语义实为：${JSON.stringify(maskStep1 ?? null)}`,
+      );
+    }
+    const maskRun2 = await replayCase(PATH_D_UID, maskCase.id);
+    if (maskRun2.status !== "failed") {
+      fail(
+        "路径K mask 对照二跑",
+        `无 mask 动态页二跑期望 failed（diff 超阈）实为 ${maskRun2.status}（error=${maskRun2.error ?? "-"}）——页面动态性未成立`,
+      );
+    }
+    const maskStep2 = await prisma.testStepResult.findFirst({
+      where: { runId: maskRun2.id, stepIndex: 1 },
+    });
+    if (
+      maskStep2?.status !== "failed" ||
+      !maskStep2.detail?.includes("视觉基线不一致") ||
+      maskStep2.diffImageRelPath !==
+        `uitest/runs/${maskRun2.id}/step-1-diff.png`
+    ) {
+      fail(
+        "路径K mask 对照二跑步",
+        `期望 failed「视觉基线不一致」+ diff 图入库实为：${JSON.stringify(maskStep2 ?? null)}`,
+      );
+    }
+    // 重录：加 maskLocators（双层链数组形态）——updateCase stepsJson 变更
+    // → repo 清基线 → 重放重捕获（基线即涂色图）
+    const maskedStepsJson = JSON.stringify([
+      { kind: "goto", url: maskUrl },
+      {
+        kind: "expect",
+        matcher: "screenshot",
+        maskLocators: [[{ by: "css", selector: "#clock" }]],
+        args: {},
+      },
+    ] satisfies UitestStep[]);
+    await UitestRepo.updateCase(maskCase.id, PATH_D_UID, {
+      stepsJson: maskedStepsJson,
+    });
+    const maskBaselineDir = path.join(
+      uitestBaselinesDir(),
+      String(maskCase.id),
+    );
+    if (
+      existsSync(maskBaselineDir) &&
+      readdirSync(maskBaselineDir).length > 0
+    ) {
+      fail(
+        "路径K mask 重录清基线",
+        `stepsJson 变更后基线目录应已清空：${maskBaselineDir}`,
+      );
+    }
+    const maskRun3 = await replayCase(PATH_D_UID, maskCase.id);
+    if (maskRun3.status !== "passed") {
+      fail(
+        "路径K mask 重录首跑",
+        `期望重捕获 passed 实为 ${maskRun3.status}（error=${maskRun3.error ?? "-"}）`,
+      );
+    }
+    const maskStep3 = await prisma.testStepResult.findFirst({
+      where: { runId: maskRun3.id, stepIndex: 1 },
+    });
+    if (
+      maskStep3?.status !== "passed" ||
+      !maskStep3.detail?.includes("已捕获基线")
+    ) {
+      fail(
+        "路径K mask 重录首跑",
+        `重录期望捕获语义实为：${JSON.stringify(maskStep3 ?? null)}`,
+      );
+    }
+    const maskBaseline = path.join(maskBaselineDir, "step-1@1280x720.png");
+    if (!existsSync(maskBaseline) || !isPng(readFileSync(maskBaseline))) {
+      fail("路径K mask 基线落盘", `${maskBaseline} 不存在或非 PNG`);
+    }
+    // 「基线即涂色图」实证：#clock 矩形（0,0,480,360）中心像素纯黑
+    // ——涂色失效时为蓝/红底或白字，必非 (0,0,0)
+    const { PNG } = await import("pngjs");
+    const maskedPng = PNG.sync.read(readFileSync(maskBaseline));
+    const centerIdx = (maskedPng.width * 180 + 240) << 2;
+    if (
+      maskedPng.data[centerIdx] !== 0 ||
+      maskedPng.data[centerIdx + 1] !== 0 ||
+      maskedPng.data[centerIdx + 2] !== 0
+    ) {
+      fail(
+        "路径K mask 基线涂色",
+        `#clock 中心像素 rgb=(${maskedPng.data[centerIdx]},${maskedPng.data[centerIdx + 1]},${maskedPng.data[centerIdx + 2]}) 非纯黑——基线非涂色图`,
+      );
+    }
+    // 二跑：server 交替回乙版（红底），#clock 区域两侧均涂黑 → diff 归零
+    // passed（判别性由对照组锚：无 mask 时同换版必 failed）
+    const maskRun4 = await replayCase(PATH_D_UID, maskCase.id);
+    if (maskRun4.status !== "passed") {
+      fail(
+        "路径K mask 二跑",
+        `加 mask 后二跑期望 passed（动态区域涂黑 diff 归零）实为 ${maskRun4.status}（error=${maskRun4.error ?? "-"}）`,
+      );
+    }
+    const maskStep4 = await prisma.testStepResult.findFirst({
+      where: { runId: maskRun4.id, stepIndex: 1 },
+    });
+    if (
+      maskStep4?.status !== "passed" ||
+      (maskStep4.detail ?? "").includes("已捕获基线") ||
+      (maskStep4.detail ?? "").includes("视觉基线不一致")
+    ) {
+      fail(
+        "路径K mask 二跑步",
+        `期望比对 passed（无捕获/diff 文案）实为：${JSON.stringify(maskStep4 ?? null)}`,
+      );
+    }
+    if (maskLoads !== 4) {
+      fail(
+        "路径K mask 换版计数",
+        `/mask 请求期望恰 4 次（四连跑各一）实为 ${maskLoads}`,
+      );
+    }
+    pass(
+      "路径K 场景2 mask 涂色",
+      `对照组无 mask：首跑（甲版）捕获→二跑（乙版）failed「${(maskStep2.detail ?? "").slice(0, 30)}」+diff 图入库（页面动态性确定性锚）；加 maskLocators [[#clock]] 重录（repo 清基线）→ 重捕获基线 #clock 中心像素纯黑（基线即涂色图）→ 二跑（乙版）passed（动态区域涂黑归零），/mask 恰 4 载`,
+    );
+
+    // —— 场景 3：多 viewport 基线名 + 旧名回退 ——
+    // 腿 A（save_case 裁定 8）：验证重放消费重读行 viewport——捕获名与
+    // 实拍尺寸双锚（任一 wiring 断即红：不透传 viewport 则名落
+    // @1280x720、图 1280×720）
+    const vpSaveMsg = await runTool("uitest_save_case", {
+      name: "e2e 批4-saveCase视口",
+      steps: [
+        { kind: "goto", url: vpUrl },
+        { kind: "expect", matcher: "screenshot", args: {} },
+      ] satisfies UitestStep[],
+      configJson: JSON.stringify({ viewport: { width: 375, height: 667 } }),
+    });
+    if (
+      !vpSaveMsg.includes("2/2 步通过") ||
+      !vpSaveMsg.includes("状态 passed")
+    ) {
+      fail(
+        "路径K saveCase 视口跑",
+        `回喂缺 2/2 通过/passed：${vpSaveMsg.slice(0, 300)}`,
+      );
+    }
+    const vpRow = [...rows.values()].find(
+      (r) => r.name === "e2e 批4-saveCase视口",
+    );
+    if (!vpRow) fail("路径K saveCase 视口行", "内存仓无保存行");
+    const vpSaveBaseline = path.join(
+      kBaselines,
+      String(vpRow.id),
+      "step-1@375x667.png",
+    );
+    if (!existsSync(vpSaveBaseline) || !isPng(readFileSync(vpSaveBaseline))) {
+      fail(
+        "路径K saveCase 视口捕获名",
+        `期望 step-1@375x667.png 落盘：${vpSaveBaseline}`,
+      );
+    }
+    const vpSaveSize = core.readPngSize(readFileSync(vpSaveBaseline));
+    if (vpSaveSize.width !== 375 || vpSaveSize.height !== 667) {
+      fail(
+        "路径K saveCase 视口实拍",
+        `基线 PNG ${vpSaveSize.width}×${vpSaveSize.height} ≠ 配置视口 375×667（openEphemeral 未消费重读行 viewport）`,
+      );
+    }
+    // 腿 B（replayCase 裁定 6 + 读侧回退）：捕获落新名 → 删新名留旧名
+    // 副本 → 重放命中旧名走比对（passed + 无重捕获 + 新名不回写三向钉）
+    const vpCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批4-多viewport回退",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: vpUrl },
+        { kind: "expect", matcher: "screenshot", args: {} },
+      ] satisfies UitestStep[]),
+      configJson: JSON.stringify({ viewport: { width: 375, height: 667 } }),
+    });
+    const vpRun1 = await replayCase(PATH_D_UID, vpCase.id);
+    if (vpRun1.status !== "passed") {
+      fail(
+        "路径K 多viewport捕获",
+        `期望 passed 实为 ${vpRun1.status}（error=${vpRun1.error ?? "-"}）`,
+      );
+    }
+    const vpBaselineDir = path.join(uitestBaselinesDir(), String(vpCase.id));
+    const vpNewName = path.join(vpBaselineDir, "step-1@375x667.png");
+    if (!existsSync(vpNewName) || !isPng(readFileSync(vpNewName))) {
+      fail(
+        "路径K 多viewport捕获名",
+        `期望 step-1@375x667.png 落盘：${vpNewName}`,
+      );
+    }
+    const vpSize = core.readPngSize(readFileSync(vpNewName));
+    if (vpSize.width !== 375 || vpSize.height !== 667) {
+      fail(
+        "路径K 多viewport实拍",
+        `基线 PNG ${vpSize.width}×${vpSize.height} ≠ 配置视口 375×667`,
+      );
+    }
+    // 回退腿：删新名、旧名副本（同字节）替换 → loadBaseline 新名 miss →
+    // 旧名命中走比对；miss 双名则重捕获（detail「已捕获基线」+ 新名回写）
+    // ——两向均可判别，此处按实际语义精确断言命中旧名
+    const vpBytes = readFileSync(vpNewName);
+    rmSync(vpNewName);
+    writeFileSync(path.join(vpBaselineDir, "step-1.png"), vpBytes);
+    const vpRun2 = await replayCase(PATH_D_UID, vpCase.id);
+    if (vpRun2.status !== "passed") {
+      fail(
+        "路径K 旧名回退重放",
+        `期望比对 passed 实为 ${vpRun2.status}（error=${vpRun2.error ?? "-"}）`,
+      );
+    }
+    const vpStep2 = await prisma.testStepResult.findFirst({
+      where: { runId: vpRun2.id, stepIndex: 1 },
+    });
+    if (
+      vpStep2?.status !== "passed" ||
+      (vpStep2.detail ?? "").includes("已捕获基线")
+    ) {
+      fail(
+        "路径K 旧名回退命中",
+        `期望旧名命中走比对（无捕获语义）实为：${JSON.stringify(vpStep2 ?? null)}`,
+      );
+    }
+    if (existsSync(vpNewName)) {
+      fail(
+        "路径K 旧名回退回写",
+        `${vpNewName} 被回写——回退命中不应触发 saveBaseline（miss 重捕获才会）`,
+      );
+    }
+    pass(
+      "路径K 场景3 多viewport基线名与旧名回退",
+      "save_case 腿（裁定 8）：验证重放消费重读行 viewport，捕获落 step-1@375x667.png 且实拍 375×667；replayCase 腿（裁定 6）：捕获落新名 step-1@375x667.png（实拍同尺寸）→ 删新名留旧名副本 → 重放 loadBaseline 命中旧名走比对 passed（detail 无「已捕获基线」+ 新名不回写——非 miss 重捕获）",
+    );
+  } finally {
+    await kServer.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -2915,7 +3411,7 @@ async function resolveChromium(): Promise<{
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器九路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十一条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -3111,6 +3607,11 @@ async function main(): Promise<number> {
     // 对照 + 自愈回喂——工程版批 3 Task 6 收口门；复用路径 C 真 UitestHost，
     // repo 换内存仓变体承载 getCase 重读语义）
     await runPathJ(host, workDir);
+
+    // ⑬ 路径 K：批 4 视觉增强三场景（元素级基线/mask 涂色/多 viewport
+    // 基线名与旧名回退——工程版批 4 Task 6 收口门；save_case 腿复用
+    // UitestHost + 内存仓，replayCase 腿走真 DB）
+    await runPathK(host, pathD.workspaceId, workDir, core);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

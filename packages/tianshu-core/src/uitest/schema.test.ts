@@ -329,9 +329,26 @@ describe("matcher/wait 扩充（EN4）", () => {
 });
 
 describe("expect maskLocators（EN12 批 4）", () => {
-  it("expect 臂 maskLocators 结构化数组透传（EN12 批 4）", () => {
-    // uitestStepSchema 模块私有未导出（Task 0 核查点 10）——经既有
-    // parseSteps(JSON.stringify(step)) 形态校验透传
+  // uitestStepSchema 模块私有未导出（Task 0 核查点 10）——经既有
+  // parseSteps(JSON.stringify(step)) 形态校验（fix r1：链数组形态对齐
+  // 类型 LocatorChain[] 与 runner 消费面，评审 P1-1——曾单链 zod 使
+  // 两形态一拒一炸）
+  it("链数组形态（LocatorChain[]）parseSteps 透传", () => {
+    const steps = [
+      {
+        kind: "expect",
+        matcher: "screenshot",
+        args: {},
+        maskLocators: [
+          [{ by: "css", selector: ".timestamp" }],
+          [{ by: "testId", id: "clock" }],
+        ],
+      },
+    ];
+    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
+  });
+
+  it("单链形态拒收（Invalid input——非链数组，真身 resolveLocator 收单链不可迭代）", () => {
     const steps = [
       {
         kind: "expect",
@@ -340,6 +357,21 @@ describe("expect maskLocators（EN12 批 4）", () => {
         maskLocators: [{ by: "css", selector: ".timestamp" }],
       },
     ];
-    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
+    expect(() => parseSteps(JSON.stringify(steps))).toThrow(/Invalid input/);
+  });
+
+  it("空外层 [] 与空内层 [[]] 均拒收（min(1) 双层语义）", () => {
+    const emptyOuter = [
+      { kind: "expect", matcher: "screenshot", args: {}, maskLocators: [] },
+    ];
+    expect(() => parseSteps(JSON.stringify(emptyOuter))).toThrow(
+      /maskLocators/,
+    );
+    const emptyInner = [
+      { kind: "expect", matcher: "screenshot", args: {}, maskLocators: [[]] },
+    ];
+    expect(() => parseSteps(JSON.stringify(emptyInner))).toThrow(
+      /maskLocators/,
+    );
   });
 });

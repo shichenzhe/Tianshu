@@ -66,10 +66,11 @@ export type UitestStep =
       /**
        * 五定向断言（text/visible/url/value/count）+ EN4 五属性态
        * （attr/title/enabled/editable/checked；attr 经 args.name 指定
-       * 属性名）+ 三期视觉断言 screenshot（R24：全视口基线比对，
-       * locators 不适用；args 可带 maxDiffRatio——0–1 数值，缺省 0.02
-       * 语义在 runner）。新 matcher 的执行面拒收语义归 Task 8/9
-       * （driver 显式文案），schema 只透传。
+       * 属性名）+ 三期视觉断言 screenshot（R24 全视口基线比对；EN12
+       * 批 4 起带 locators 转元素级截图语义、maskLocators 为涂黑区域
+       * 链数组——执行面消费，schema 只透传；args 可带 maxDiffRatio
+       * ——0–1 数值，缺省 0.02 语义在 runner）。新 matcher 的执行面
+       * 拒收语义归 Task 8/9（driver 显式文案）。
        */
       matcher:
         | "text"
@@ -193,7 +194,8 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
     }),
     z.object({
       kind: z.literal("expect"),
-      // screenshot（三期 R24）：全视口视觉断言，args.maxDiffRatio 数值可选
+      // screenshot（三期 R24 视觉断言）：缺省全视口基线比对，EN12 批 4
+      // 起带 locators 转元素级（执行面语义）；args.maxDiffRatio 数值可选
       // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）；
       // attr/title/enabled/editable/checked（EN4）五属性态——attr 经
       // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
@@ -213,7 +215,14 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         "screenshot",
       ]),
       locators: z.array(locatorHintSchema).optional(),
-      maskLocators: z.array(locatorHintSchema).optional(),
+      // maskLocators（批 4 EN12，fix r1 形态勘正）：涂黑区域定位链数组
+      // （LocatorChain[]——内层单链至少一 hint、外层至少一链，空集早拒；
+      // 曾误写单链 z.array(locatorHintSchema) 致链数组被拒/单链放行
+      // 真身 TypeError 两形态无一可用——评审 P1-1），schema 只透传
+      maskLocators: z
+        .array(z.array(locatorHintSchema).min(1))
+        .min(1)
+        .optional(),
       args: z.record(z.string(), z.union([z.string(), z.number()])),
       not: z.boolean().optional(),
       timeoutMs: z.number().optional(),

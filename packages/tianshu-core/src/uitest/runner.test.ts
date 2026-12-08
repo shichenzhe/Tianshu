@@ -866,6 +866,37 @@ describe("runTestSteps 视觉增强（EN12 批 4）", () => {
     expect(result.error).toBe("视觉步截图失败：CDP 瞬断");
   });
 
+  it("locatorScreenshot 抛错 → failed 非 error（裁定 5 元素定位面，与视口 error 臂分类对照——fix r1 P2）", async () => {
+    const driver = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> =>
+        Buffer.from("never"),
+      ),
+    };
+    driver.locatorScreenshot.mockRejectedValueOnce(new Error("定位链未命中"));
+    const visual = makeFakeVisual();
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "expect",
+          matcher: "screenshot",
+          locators: [{ by: "css", selector: "#card" }],
+          args: {},
+        },
+      ],
+      { assertUrl: () => null, visual },
+    );
+    // 元素定位面失败进 heal 链（failed），非基建 error
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].status).toBe("failed");
+    expect(result.outcomes[0].detail).toBe("视觉步截图失败：定位链未命中");
+    // run 不落 error 文案；outcome 无 screenshot（取图失败不产图）
+    expect(result.error).toBeUndefined();
+    expect(result.outcomes[0].screenshot).toBeUndefined();
+    expect(visual.loadBaseline).not.toHaveBeenCalled();
+  });
+
   it("元素级 + mask：mask 矩形按 elRect 平移换算到元素坐标系后涂色（裁定 4）", async () => {
     // 元素框与 mask 块均页面坐标：mask 落元素内局部坐标 (40,30)
     const elRect = { x: 50, y: 40, width: 120, height: 90 };

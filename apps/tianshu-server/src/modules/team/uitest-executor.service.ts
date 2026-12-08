@@ -15,7 +15,9 @@
  *   makePlaywrightDriver → core runTestSteps（EN2 vars 三层合并注入 +
  *   EN1 stopOnFailure 透传——桌面 replayCase Task 11 同构；视觉上下文：
  *   基线
- *   uitest/baselines/<centralCaseId>/step-<n>.png、diff/截图落
+ *   uitest/baselines/<centralCaseId>/step-<n>@<w>x<h>.png（批 4 EN12：
+ *   viewport 归属恒 CONTEXT_VIEWPORT；读侧旧名 step-<n>.png 回退）、
+ *   diff/截图落
  *   uitest/runs/<runId>/，数据根 uitest/ 子树按 centralId 键控——R90）→
  *   逐步 appendStep + finishRun；中心用例不存在（404 语义）→ 不落 run
  *   行直接上抛（批语义全缺硬停判定用）；EN5 datasets 每行/EN6 retry 每
@@ -53,6 +55,7 @@ import path from 'node:path';
 import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
   assertUrl,
+  baselineFileName,
   harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
@@ -180,19 +183,34 @@ async function defaultLaunch(
 /**
  * 重放视觉上下文（desktop makeReplayVisual 同构，键控换 centralCaseId，
  * R90）：真实文件 IO 实现 core VisualContext——基线落
- * uitest/baselines/<centralCaseId>/step-<n>.png（存在即基线），diff 落
- * uitest/runs/<runId>/step-<n>-diff.png 且 saveDiff 成功后按步收集相对
- * 路径（persist 面 diffImageRelPath）。loadBaseline 文件不存在 → null
+ * uitest/baselines/<centralCaseId>/step-<n>@<w>x<h>.png（存在即基线），
+ * diff 落 uitest/runs/<runId>/step-<n>-diff.png 且 saveDiff 成功后按步收集
+ * 相对路径（persist 面 diffImageRelPath）。loadBaseline 文件不存在 → null
  * （首跑捕获语义）；其余 IO 异常上抛（core 转步 failed——不静默重捕获
  * 覆盖既有基线）。
+ * 工程版批 4（EN12 多 viewport）：基线文件名带 viewport 归属
+ * （step-<n>@<w>x<h>.png，单源 core baselineFileName）——写侧一律落新名；
+ * 读侧新名 miss → 旧名 step-<n>.png 回退（批 4 前捕获的老基线零迁移）。
+ * viewport 实参恒 CONTEXT_VIEWPORT（裁定 6：server 无 cfg.viewport 通道，
+ * 与 desktop cfg?.viewport ?? CONTEXT_VIEWPORT 的差异面仅值来源——格式
+ * 单源同构）。
  */
 function makeServerVisualContext(
   dataRoot: string,
   centralCaseId: string,
   runId: string,
+  viewport: { width: number; height: number },
 ): VisualContext & { diffByStep: ReadonlyMap<number, string> } {
   const diffByStep = new Map<number, string>();
   const baselinePath = (stepIndex: number): string =>
+    path.join(
+      dataRoot,
+      'uitest',
+      'baselines',
+      centralCaseId,
+      baselineFileName(stepIndex, viewport),
+    );
+  const legacyBaselinePath = (stepIndex: number): string =>
     path.join(
       dataRoot,
       'uitest',
@@ -204,6 +222,12 @@ function makeServerVisualContext(
     loadBaseline: async (stepIndex) => {
       try {
         return await readFile(baselinePath(stepIndex));
+      } catch (cause) {
+        if (!isEnoent(cause)) throw cause;
+      }
+      try {
+        // 老基线零迁移回退（EN12）：批 4 前捕获的基线无 viewport 归属
+        return await readFile(legacyBaselinePath(stepIndex));
       } catch (cause) {
         if (isEnoent(cause)) return null;
         throw cause;
@@ -348,9 +372,10 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
    * context close 落盘、写前 mkdir recursive——runs 先例同款）。
    * 无 configJson（null）+ 无 varsOverride/harReplayPath 时逐行为零变化
    * （单 run、无重试、无注入键）。server 无 screencast/observe 面（桌面 observe 分支
-   * 不对应）；viewport/timezone/locale（EN6）不随本批开放——server
-   * launch 恒 headless 固定视口（CONTEXT_VIEWPORT 基线绑定），需要时再
-   * 扩 BrowserLaunchOptions。
+   * 不对应）；工程版批 4（EN12）后 viewport 恒定不开放（裁定 6：server 无
+   * cfg.viewport 通道，基线文件名归属恒 CONTEXT_VIEWPORT 1280×720——本批
+   * 起 makeServerVisualContext 按 viewport 参与命名但值恒定）；timezone/
+   * locale 仍不开放，需要时再扩 BrowserLaunchOptions。
    */
   private async runOnceLocked(
     req: ExecuteRequest,
@@ -448,6 +473,7 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
           this.dataRoot,
           req.centralCaseId,
           id,
+          CONTEXT_VIEWPORT,
         );
         const results = await runTestSteps(driver, steps, {
           ...(kase.baseUrl !== undefined && kase.baseUrl !== ''

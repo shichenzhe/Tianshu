@@ -755,7 +755,7 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
 
   // —— 视觉三态 ——
 
-  it('first-run 捕获=passed+基线落盘（按 centralCaseId 键控）+视口图归档', async () => {
+  it('first-run 捕获=passed+基线落新名 step-1@1280x720.png（centralId 键控）+视口图归档（批 4 EN12：server 恒 CONTEXT_VIEWPORT）', async () => {
     const caseId = await insertCase({ stepsJson: visualStepsJson() });
     const actual = canvasPng(100, 100, 50, 50);
     behavior.screenshot = async () => actual;
@@ -782,27 +782,35 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       errorText: '已捕获基线',
       screenshotRelPath: `uitest/runs/${rows[0].id}/step-1.png`,
     });
-    // 基线落盘（R90 server 独立演进：centralId 键控）+ 字节即视口图
+    // 基线落盘（R90 server 独立演进：centralId 键控；批 4 EN12：文件名带
+    // viewport 归属——server 无 cfg.viewport 通道恒 CONTEXT_VIEWPORT
+    // 1280×720，写侧一律新名）+ 字节即视口图
     const baselinePath = join(
       dataRoot,
       'uitest',
       'baselines',
       caseId,
-      'step-1.png',
+      'step-1@1280x720.png',
     );
     expect(existsSync(baselinePath)).toBe(true);
     expect(readFileSync(baselinePath)).toEqual(actual);
+    // 旧名不落（写侧一律新名——老基线只经读侧回退命中，零迁移）
+    expect(
+      existsSync(join(dataRoot, 'uitest', 'baselines', caseId, 'step-1.png')),
+    ).toBe(false);
     // 视口图归档「设为新基线」数据源（R29① 同构）
     expect(
       existsSync(join(dataRoot, 'uitest', 'runs', rows[0].id, 'step-1.png')),
     ).toBe(true);
   });
 
-  it('size mismatch=failed：基线尺寸过期文案，不落 diff 图', async () => {
+  it('size mismatch=failed：基线尺寸过期文案，不落 diff 图（批 4：预置旧名基线经读侧回退命中）', async () => {
     const caseId = await insertCase({ stepsJson: visualStepsJson() });
     mkdirSync(join(dataRoot, 'uitest', 'baselines', caseId), {
       recursive: true,
     });
+    // 预置**旧名** step-1.png（模拟批 4 前捕获的老基线）→ loadBaseline
+    // 新名 miss → 旧名回退命中走比对
     writeFileSync(
       join(dataRoot, 'uitest', 'baselines', caseId, 'step-1.png'),
       canvasPng(10, 10),
@@ -829,6 +837,62 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       diffImageRelPath: null,
       screenshotRelPath: `uitest/runs/${rows[0].id}/step-1.png`,
     });
+  });
+
+  it('盘上只有旧名 step-1.png（老基线）→ 回退命中走比对：同图 passed 不重捕获，旧名零迁移、新名不落（批 4 EN12）', async () => {
+    const caseId = await insertCase({ stepsJson: visualStepsJson() });
+    const legacy = canvasPng(100, 100);
+    const baselineDir = join(dataRoot, 'uitest', 'baselines', caseId);
+    mkdirSync(baselineDir, { recursive: true });
+    writeFileSync(join(baselineDir, 'step-1.png'), legacy);
+    behavior.screenshot = async () => canvasPng(100, 100);
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({ status: 'passed' });
+    const steps = await db.prisma.testStepResult.findMany({
+      where: { runId: rows[0].id },
+      orderBy: { stepIndex: 'asc' },
+    });
+    // 回退命中旧名基线 → 比对同图通过（而非「已捕获基线」重捕获）
+    expect(steps[1]).toMatchObject({ status: 'passed', errorText: null });
+    // 老基线零迁移：旧名逐字节未动；比对语义不写新名
+    expect(readFileSync(join(baselineDir, 'step-1.png'))).toEqual(legacy);
+    expect(existsSync(join(baselineDir, 'step-1@1280x720.png'))).toBe(false);
+  });
+
+  it('新旧并存 → 只读新名：新名命中比对，旧名不再被读（读侧新名优先，批 4 EN12）', async () => {
+    const caseId = await insertCase({ stepsJson: visualStepsJson() });
+    // 旧名=全黑（若被读则 diff 25% 必 failed），新名=白块 50×50 与 actual
+    // 同图 → 只有读新名才 passed
+    const baselineDir = join(dataRoot, 'uitest', 'baselines', caseId);
+    mkdirSync(baselineDir, { recursive: true });
+    writeFileSync(join(baselineDir, 'step-1.png'), canvasPng(100, 100));
+    writeFileSync(
+      join(baselineDir, 'step-1@1280x720.png'),
+      canvasPng(100, 100, 50, 50),
+    );
+    behavior.screenshot = async () => canvasPng(100, 100, 50, 50);
+    service = buildService();
+    await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    const rows = await db.prisma.testRun.findMany({
+      where: { centralCaseId: caseId },
+    });
+    expect(rows[0]).toMatchObject({ status: 'passed' });
+    // 旧名未被覆写（只读不写）
+    expect(readFileSync(join(baselineDir, 'step-1.png'))).toEqual(
+      canvasPng(100, 100),
+    );
   });
 
   it('截图失败=step error 且基线不写（Review Focus 2）：run error、无存证图、余步 skipped', async () => {
@@ -865,12 +929,10 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       screenshotRelPath: null,
     });
     expect(steps[2].status).toBe('skipped');
-    // 基线不写：目录不存在或零文件（取图失败进不了比对，捕获门不开）
+    // 基线不写：目标名文件不存在（取图失败进不了比对，捕获门不开；
+    // 批 4：基线名=step-<n>@1280x720.png）
     const baselineDir = join(dataRoot, 'uitest', 'baselines', caseId);
-    expect(
-      existsSync(baselineDir) &&
-        readFileSync(join(baselineDir, 'step-1.png')).length > 0,
-    ).toBe(false);
+    expect(existsSync(join(baselineDir, 'step-1@1280x720.png'))).toBe(false);
   });
 
   // —— 404 语义 ——

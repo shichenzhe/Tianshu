@@ -16,7 +16,8 @@
 // 快照副本、wait netMock 窗内到达放行/times=2 单次不放行/超时文案含
 // pattern 与需命中次数）；EN7 applyNetMocks 应用面（route registry 替身
 // 回放——respond 注册 pattern 经 globToRegExp 且 fulfill 带 status/body、
-// method 不匹配 fallback 放行、times 命中 N 次后超次 fallback、delayMs
+// method 不匹配 fallback 放行、times 命中 N 次后超次 fallback、method×times
+// 组合不匹配不消耗额度、delayMs
 // 延迟后 fulfill 耗时 ≥delayMs、abort 四值映射同名直映/timeout→timedout/
 // notfound→fulfill 404、bodyBase64 解码 Buffer 直传且 fulfill 无 encoding
 // 键、headers 原样透传不合并、替身无 route 面抛错指名）。
@@ -1114,6 +1115,34 @@ describe("applyNetMocks（EN7）", () => {
     expect(first.calls).toEqual([{ fulfill: { status: 200, body: "" } }]);
     expect(second.calls).toEqual([{ fulfill: { status: 200, body: "" } }]);
     expect(third.calls).toEqual([{ fallback: true }]);
+  });
+
+  it("method×times 组合：method 不匹配不消耗 times 额度（检查序锚，变异证伪）", async () => {
+    const { page, routes } = pageWithRoute();
+    await applyMocksOnce(page, [
+      {
+        urlPattern: "**/api/x",
+        method: "POST",
+        times: 1,
+        respond: { status: 200, body: "ok" },
+      },
+    ]);
+    // 回放序：GET（不匹配）→ POST（首次命中）→ POST（超 times 次）
+    const mismatch = routeStub("GET", "https://a.com/api/x");
+    await routes[0]!.handler(mismatch.route);
+    const hit = routeStub("POST", "https://a.com/api/x");
+    await routes[0]!.handler(hit.route);
+    const over = routeStub("POST", "https://a.com/api/x");
+    await routes[0]!.handler(over.route);
+    // GET 不匹配 → fallback 且额度未消耗；POST 首次 → fulfill；POST 超次 → fallback
+    expect(mismatch.calls).toEqual([{ fallback: true }]);
+    expect(hit.calls).toEqual([{ fulfill: { status: 200, body: "ok" } }]);
+    expect(over.calls).toEqual([{ fallback: true }]);
+    // 时序汇总：fulfill 恰 1 次、fallback 恰 2 次，顺序 fallback→fulfill→fallback
+    const sequence = [mismatch, hit, over].flatMap((s) =>
+      s.calls.map((c) => (c.fulfill !== undefined ? "fulfill" : "fallback")),
+    );
+    expect(sequence).toEqual(["fallback", "fulfill", "fallback"]);
   });
 
   it("delayMs 延迟后 fulfill（耗时断言 ≥delayMs）", async () => {

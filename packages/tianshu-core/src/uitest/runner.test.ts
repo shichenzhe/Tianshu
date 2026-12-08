@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PNG } from "pngjs";
 
 import { RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
-import type { UitestStep } from "./schema";
+import type { UitestNetMock, UitestStep } from "./schema";
 import {
   DEFAULT_MAX_DIFF_RATIO,
   GOTO_SETTLE_MS,
@@ -1135,5 +1135,77 @@ describe("stopOnFailure（EN1）", () => {
     );
     expect(result.status).toBe("error");
     expect(result.outcomes.map((o) => o.status)).toEqual(["error", "skipped"]);
+  });
+});
+
+// EN7（工程版批 2 Task 4）：netMocks 入口注册——非空规则先于首步/vars 池
+// 经 driver.applyNetMocks 统一注册（同一数组引用直传）；驱动缺 applyNetMocks
+// 面时抛错拒绝执行（裁定 2 假绿防线：mock 未生效=断言假绿，宿主 catch 转
+// run error 非步级 failed 不进 heal 链）——抛错点仍在 runTestSteps 的
+// finally 保障内，onDispose 照常回收；缺省/空数组零调用零行为（向后兼容
+// 锚）。无 goto 步不涉稳定窗，真定时器直跑（同 EN1/EN2/EN3 describe 口径）。
+describe("runTestSteps netMocks 入口（EN7）", () => {
+  it("netMocks 非空 + driver 有 applyNetMocks：入口调用且注册生效（mock respond 被驱动收到）", async () => {
+    const mocks: UitestNetMock[] = [
+      {
+        urlPattern: "https://api.example.com/users",
+        method: "GET",
+        respond: { status: 200, body: '{"ok":true}' },
+      },
+    ];
+    const applyNetMocks = vi.fn(async (_mocks: UitestNetMock[]) => {});
+    const driver = { ...makeFakeDriver(), applyNetMocks };
+    const result = await runTestSteps(
+      driver,
+      [
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "text", text: "欢迎" }],
+          args: { expected: "欢迎" },
+        },
+      ],
+      { assertUrl: () => null, netMocks: mocks },
+    );
+    // 注册恰一次、先于一切步骤驱动消费、同一数组引用直传（宿主侧
+    // identity 不被复制改写）；respond 规则原样被驱动收到
+    expect(applyNetMocks).toHaveBeenCalledTimes(1);
+    expect(applyNetMocks.mock.calls[0][0]).toBe(mocks);
+    expect(applyNetMocks.mock.calls[0][0][0].respond?.body).toBe('{"ok":true}');
+    expect(result.status).toBe("passed");
+  });
+
+  it("netMocks 非空 + driver 无 applyNetMocks → rejects 指名（裁定 2 假绿防线）", async () => {
+    const driver = makeFakeDriver(); // 无 applyNetMocks 面的替身
+    const onDispose = vi.fn(async () => {});
+    await expect(
+      runTestSteps(driver, [{ kind: "screenshot", note: "x" }], {
+        assertUrl: () => null,
+        netMocks: [
+          { urlPattern: "https://api.example.com/x", abort: "notfound" },
+        ],
+        onDispose,
+      }),
+    ).rejects.toThrow(/网络桩/);
+    // 抛错仍在 dispose 保障内——驱动资源照常回收不泄漏；拒绝执行即
+    // 未触达 driver 其余方法（无步骤 outcome 产出）
+    expect(onDispose).toHaveBeenCalledTimes(1);
+    expect(driver.screenshot).not.toHaveBeenCalled();
+  });
+
+  it("netMocks 缺省/空数组 → 行为零变化（不调 applyNetMocks、run passed）", async () => {
+    const applyNetMocks = vi.fn(async (_mocks: UitestNetMock[]) => {});
+    const driver = { ...makeFakeDriver(), applyNetMocks };
+    const steps: UitestStep[] = [{ kind: "screenshot", note: "a" }];
+    const withoutKey = await runTestSteps(driver, steps, {
+      assertUrl: () => null,
+    });
+    const emptyArray = await runTestSteps(driver, steps, {
+      assertUrl: () => null,
+      netMocks: [],
+    });
+    expect(withoutKey.status).toBe("passed");
+    expect(emptyArray.status).toBe("passed");
+    expect(applyNetMocks).not.toHaveBeenCalled();
   });
 });

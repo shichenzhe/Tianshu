@@ -42,6 +42,11 @@
  * 失败）继续执行后续步收集全部失败；error 步与预算断路恒停——基建故
  * 障无继续意义。块内停块语义不变（子步失败停整块），外层主步序列按
  * stopOnFailure 续停。
+ * netMocks（EN7 工程版批 2 2026-12-08）：opts.netMocks 非空时入口先于
+ * 首步/vars 池统一经 driver.applyNetMocks 注册；驱动无应用面（替身或
+ * 旧实现）抛错拒绝执行——mock 未生效=断言假绿（裁定 2），宿主 catch
+ * 转 run error 非步级 failed 不进 heal 链；缺省/空数组零调用零行为
+ * （向后兼容）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -159,6 +164,13 @@ export interface RunTestStepsOptions {
    * 预算无继续意义
    */
   stopOnFailure?: boolean;
+  /**
+   * EN7 用例级网络桩规则（宿主自 configJson.netMocks 解出；可并 HAR
+   * 回放临时条目——EN8）。入口统一注册：规则存在但驱动无应用面时
+   * run error（mock 未生效=断言假绿，拒绝执行——visual 设施缺位同款
+   * error 语义；非步级 failed 不进 heal 链）
+   */
+  netMocks?: UitestNetMock[];
 }
 
 /** 未知异常转可读文案 */
@@ -904,6 +916,17 @@ export async function runTestSteps(
   error?: string;
 }> {
   try {
+    // EN7 网络桩注册（批 2 Task 4）：driver 消费前置、vars 池创建之前；
+    // 抛错点仍在 finally 保障内——onDispose 照常回收，宿主 catch 转
+    // run error（非步级 failed 不进 heal 链）
+    if (opts.netMocks !== undefined && opts.netMocks.length > 0) {
+      if (driver.applyNetMocks === undefined) {
+        throw new Error(
+          "宿主未提供网络桩设施（netMocks 规则未生效将致断言假绿，拒绝执行）",
+        );
+      }
+      await driver.applyNetMocks(opts.netMocks);
+    }
     return await executeSteps(driver, steps, opts);
   } finally {
     if (opts.onDispose) {

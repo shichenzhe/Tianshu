@@ -710,6 +710,19 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         );
         return [`HAR 录制清单（用例 ${args.caseId}）：`, ...lines].join("\n");
       }
+      // P2-1 路径穿越守卫（批 3 传导收口）：fileName 经 path.join 拼
+      // caseDir——`../`/`..\\` 形态可逃出 <harDir>/<caseId>/ 读数据根外
+      // 任意文件；照 storageState 先例（:421-427）双分隔符判定：basename
+      // 按平台 sep 解析，`..\\sec.har` 在 Linux 是合法文件名恒等原串而
+      // 放行、流转 Windows 消费侧即真穿越——`/`/`\` 任一出现即拒，两平台
+      // 口径一致（basename 复检保留为冗余防线）
+      if (
+        args.fileName.includes("/") ||
+        args.fileName.includes("\\") ||
+        args.fileName !== path.basename(args.fileName)
+      ) {
+        return fail("fileName 仅允许文件名（不含路径分隔符）");
+      }
       const filePath = path.join(caseDir, args.fileName);
       let raw: string;
       try {

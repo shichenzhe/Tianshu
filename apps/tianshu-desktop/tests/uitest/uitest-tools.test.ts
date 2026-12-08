@@ -261,7 +261,7 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
 });
 
 describe("会话门禁：sessionId null 统一 fail「uitest 工具仅会话可用」", () => {
-  it("八工具逐一 fail 且不触达 host", async () => {
+  it("九工具逐一 fail 且不触达 host", async () => {
     const { byName, hostMock } = makeHarness();
     const cases: Array<[string, Record<string, unknown>]> = [
       ["uitest_open", { url: "https://example.com/" }],
@@ -270,6 +270,9 @@ describe("会话门禁：sessionId null 统一 fail「uitest 工具仅会话可�
       ["uitest_extract", { description: "正文" }],
       ["uitest_expect", { matcher: "visible", args: {} }],
       ["uitest_screenshot", {}],
+      // 批 3 传导收口 P3①：第 9 工具 uitest_har 补进穷举（无会话臂——
+      // 照表内形状，参数给最小合法面）
+      ["uitest_har", { caseId: 12 }],
       ["uitest_save_case", { name: "用例" }],
       ["uitest_close", {}],
     ];
@@ -366,6 +369,9 @@ describe("uitest_open", () => {
       shotsRootDir: () => tmpRoot,
       storageStatesDir: () => statesDir,
       baselinesDir: () => path.join(tmpRoot, "baselines"),
+      // 批 3 传导收口 P2-2：harDir 必填依赖补传（本用例不触 har 面，
+      // 传 makeHarness 同款 tmp 子目录——deps 契约对齐）
+      harDir: () => path.join(tmpRoot, "har"),
     });
     const open = tools.find((t) => t.name === "uitest_open") as AnyTool;
 
@@ -1931,6 +1937,36 @@ describe("uitest_har（工程版批 3 EN10：HAR 录制情报回喂）", () => {
     const empty = await byName("uitest_har").execute(CTX, { caseId: 12 });
     expect(isToolError(empty)).toBe(true);
     expect(toolResultText(empty)).toContain("该用例无 HAR 录制文件");
+  });
+
+  it("fileName 带路径 → fail 防穿越（仅允许文件名，P2-1）", async () => {
+    const { byName } = makeHarness();
+    // 双分隔符两形态：`../`（Unix/Windows 均）与 `..\\`（Windows 逃逸——
+    // Linux 上 basename 恒等原串，须 `/`/`\` 任一出现即拒，storageState
+    // 先例同款）
+    for (const fileName of ["../outside.har", "..\\sec.har"]) {
+      const out = await byName("uitest_har").execute(CTX, {
+        caseId: 12,
+        fileName,
+      });
+      expect(isToolError(out), fileName).toBe(true);
+      expect(toolResultText(out)).toContain("fileName 仅允许文件名");
+    }
+  });
+
+  it("fileName 指向非 JSON 文件 → fail 指名（非法 JSON）", async () => {
+    const dir = path.join(tmpRoot, "har", "12");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, "broken.har"), "not-json-at-all{{{");
+    const { byName } = makeHarness();
+    const out = await byName("uitest_har").execute(CTX, {
+      caseId: 12,
+      fileName: "broken.har",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      "HAR 解析失败（非法 JSON）: broken.har",
+    );
   });
 });
 

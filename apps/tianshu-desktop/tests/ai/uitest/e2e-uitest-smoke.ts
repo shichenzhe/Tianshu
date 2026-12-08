@@ -2656,6 +2656,9 @@ async function main(): Promise<number> {
       // 三期 T4 起 save_case 依赖必填（捕获模式视觉 ctx 落基线图的根）；
       // 本路径步骤无 screenshot 步不触写盘，传 workDir 占位同真实接线
       baselinesDir: () => workDir,
+      // 批 3 传导收口 P2-2：uitest_har 依赖必填 harDir——路径 C 不触 har
+      // 面，传 workDir 占位同上（deps 契约对齐）
+      harDir: () => workDir,
     });
     const ctx: ToolContext = {
       workspacePath: workDir,

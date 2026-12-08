@@ -1994,6 +1994,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/uitest-run/run-trace-read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** run 终态 trace 读（旧 run 无档 → {trace: null}） */
+        get: operations["UitestRunController_runTraceRead"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/uitest-run/follow-toggle": {
         parameters: {
             query?: never;
@@ -7813,6 +7830,36 @@ export interface operations {
                             mime: string;
                             dataBase64: string;
                         };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_runTraceRead: {
+        parameters: {
+            query: {
+                /** @description run id（uuid） */
+                runId: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>;
                         /** @example success */
                         message?: string;
                     };

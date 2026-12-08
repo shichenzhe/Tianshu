@@ -372,7 +372,9 @@ describe("@tianshu/protocol 协议包", () => {
       // uitest 四期三线 server 执行批（2026-11-29）+ 五线通知关注批
       //（2026-11-30 T2）扩 follow 两段：uitest-run/* 十一段（GET 读面四段
       // + POST 写面七段；scheduleRunNow=创建者或 owner，caseRun/followToggle
-      // member 可；capability 沿 uitestRun 不新开，R105）
+      // member 可；capability 沿 uitestRun 不新开，R105）+ 工程版批 5
+      //（EN13 trace 轻量版）扩 runTraceRead（GET 读面——run 终态
+      // trace.json 读，固定文件名零路径参数，旧 run 无档 {trace:null}）
       uitestRun: {
         scheduleCreate: "uitest-run/schedule-create",
         scheduleList: "uitest-run/schedule-list",
@@ -385,6 +387,7 @@ describe("@tianshu/protocol 协议包", () => {
         runArtifact: "uitest-run/run-artifact",
         followToggle: "uitest-run/follow-toggle",
         followList: "uitest-run/follow-list",
+        runTraceRead: "uitest-run/run-trace-read",
       },
     });
   });

@@ -681,8 +681,72 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
     });
   });
 
+  describe('run-trace-read（批 5 EN13）', () => {
+    it('run 存在且有档 → 200 {trace: 对象}；旧 run 无档 → 200 {trace: null}（非 404，桌面 traceRead 同语义）；未知 runId 404（照 runGet 直出）', async () => {
+      const { id } = await runRepo.createRun({
+        centralCaseId: 'case-trace',
+        triggerType: 'manual',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: jiaMemberId,
+      });
+      // 旧 run 面：行在场但盘上无 trace.json → {trace:null} 不 404
+      const oldRun = await request(server)
+        .get('/uitest-run/run-trace-read')
+        .query({ runId: id })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(asApiBody<{ trace: unknown }>(oldRun).data.trace).toBeNull();
+
+      // 有档面：executor 落盘形 fixture（version/runId/caseId/steps/network）
+      const fixture = {
+        version: 1,
+        runId: id,
+        caseId: 'case-trace',
+        finishedAt: 1765300000000,
+        steps: [
+          {
+            index: 0,
+            kind: 'goto',
+            status: 'passed',
+            durationMs: 42,
+            startedAt: 1765299999000,
+            network: [],
+          },
+        ],
+        network: [],
+        networkBuffered: 0,
+      };
+      const tracePath = join(db.dataRoot, 'uitest', 'runs', id, 'trace.json');
+      mkdirSync(dirname(tracePath), { recursive: true });
+      writeFileSync(tracePath, JSON.stringify(fixture));
+      const ok = await request(server)
+        .get('/uitest-run/run-trace-read')
+        .query({ runId: id })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(asApiBody<{ trace: unknown }>(ok).data.trace).toEqual(fixture);
+
+      // 档损坏（非合法 JSON）→ 宽容 {trace:null}（前端段隐藏不报错）
+      writeFileSync(tracePath, 'not-json{');
+      const damaged = await request(server)
+        .get('/uitest-run/run-trace-read')
+        .query({ runId: id })
+        .set(asMember(yiAk))
+        .expect(200);
+      expect(asApiBody<{ trace: unknown }>(damaged).data.trace).toBeNull();
+
+      // 未知 runId → 404 real status（照 run-get 先例——不落 getRun 即拒，
+      // 亦封死 relPath 形 runId 的路径拼接面）
+      await request(server)
+        .get('/uitest-run/run-trace-read')
+        .query({ runId: 'no-such-run' })
+        .set(asMember(yiAk))
+        .expect(404);
+    });
+  });
+
   describe('capability 与 activity 流', () => {
-    it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 全键全路径串（三线九段+五线 follow 两段）', () => {
+    it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 全键全路径串（三线九段+五线 follow 两段+批 5 runTraceRead）', () => {
       expect(CAPABILITIES).toContain('uitestRun');
       expect(ENDPOINTS.uitestRun).toEqual({
         scheduleCreate: 'uitest-run/schedule-create',
@@ -697,6 +761,8 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         // 四期五线通知关注（2026-11-30 T2）扩两键：控制器在 follow.controller.ts
         followToggle: 'uitest-run/follow-toggle',
         followList: 'uitest-run/follow-list',
+        // 工程版批 5（EN13 trace 轻量版）：run 终态 trace 读面
+        runTraceRead: 'uitest-run/run-trace-read',
       });
     });
 

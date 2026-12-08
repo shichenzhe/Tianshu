@@ -719,7 +719,10 @@ export const ENDPOINTS = {
   // R100）。四期五线通知关注批（2026-11-30 T2）扩 follow 两段：followToggle
   // member 可（幂等切换 R106）/followList 本人行读面——控制器在
   // follow.controller.ts（同 uitest-run 前缀异路由），capability 沿
-  // uitestRun 不新开（通知是执行面伴生，R105）
+  // uitestRun 不新开（通知是执行面伴生，R105）。工程版批 5（2026-12-09
+  // EN13 trace 轻量版）扩 runTraceRead：run 终态 trace.json 读面（固定
+  // 文件名零路径参数——runArtifact mime 表仅五图片扩展名故独立端点；旧
+  // run 无档 {trace:null} 非 404），capability 沿 uitestRun 不新开
   uitestRun: {
     scheduleCreate: "uitest-run/schedule-create",
     scheduleList: "uitest-run/schedule-list",
@@ -732,6 +735,7 @@ export const ENDPOINTS = {
     runArtifact: "uitest-run/run-artifact",
     followToggle: "uitest-run/follow-toggle",
     followList: "uitest-run/follow-list",
+    runTraceRead: "uitest-run/run-trace-read",
   },
 } as const;
 

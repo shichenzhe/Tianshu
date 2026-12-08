@@ -41,6 +41,10 @@
  *   finishRun 后经 notifyFinished 发布 uitestRun.finished（受众
  *   computeAudience 单源、空受众不发、publish 异常吞掉+warn；启动扫行
  *   failStaleRunning 不发布——R108 运维事件非测试信号）。
+ * - EN13 trace 轻量版（工程版批 5）：每执行单元 run 终态经 core
+ *   buildUitestTrace 组装落 uitest/runs/<runId>/trace.json（归属/截断/
+ *   结构单源 core——宿主只做 IO：network 缓冲现取+落盘+独立
+ *   run-trace-read 端点读；落盘失败吞错不掩 run 结论）。
  * launch/resolveBinary 经 deps 注入可测（fake browser page 不起真浏览器
  * ——真浏览器面留 T5 E2E）；session/page 面与 core PlaywrightPageLike 对齐。
  */
@@ -56,6 +60,7 @@ import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
   assertUrl,
   baselineFileName,
+  buildUitestTrace,
   harToNetMocks,
   makePlaywrightDriver,
   mergeVars,
@@ -495,6 +500,33 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
             ? { netMocks: [...(cfg?.netMocks ?? []), ...harMocks] }
             : {}),
         });
+        // EN13 trace 轻量版（批 5 裁定 6）：run 终态组装落盘——aria 经
+        // 返回 outcomes 按引用可见（裁定 1，不经 onStep）；network 缓冲
+        // 此处现取（Task 0 C3：catch/finally 会话收口前，runTestSteps
+        // 返回后立即读）；id 收宽 string|number（Task 0 D1——server 侧
+        // runId=uuid 字符串、centralCaseId=中心库字符串，桌面数字同构）
+        try {
+          const trace = buildUitestTrace(
+            id,
+            req.centralCaseId,
+            results.outcomes,
+            driver.network?.() ?? [],
+            Date.now(),
+          );
+          // Task 0 D3：server 无 runsDir 常量——照 saveShot 内联拼形自带
+          // mkdir（纯非视觉 run 目录可能不存在）
+          const traceDir = path.join(this.dataRoot, 'uitest', 'runs', id);
+          await mkdir(traceDir, { recursive: true });
+          await writeFile(
+            path.join(traceDir, 'trace.json'),
+            JSON.stringify(trace),
+          );
+        } catch (cause) {
+          // 落盘失败吞错记日志不掩 run 结论（照 saveShot/HAR 可观测口径）
+          this.logger.warn(
+            `uitest trace 落盘失败（不影响 run 结论）: ${describeCause(cause)}`,
+          );
+        }
         // persist（存证截图依赖 page 仍活——收口放 persist 后）
         await this.persistOutcomes(
           id,

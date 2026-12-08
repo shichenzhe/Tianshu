@@ -1911,6 +1911,115 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect('recordHarPath' in launchCalls[0]).toBe(false);
     expect(routeOf(sessions[0])).not.toHaveBeenCalled();
   });
+
+  // —— EN13 trace 轻量版（工程版批 5）：executor run 终态 trace 落盘 ——
+
+  it('EN13 trace 落盘：run 终态 runs/<runId>/trace.json——version/runId/caseId 字符串（Task 0 D1）/steps 按 outcomes 含 startedAt/network 空（替身无 on 面）/networkBuffered=0', async () => {
+    const caseId = await insertCase(); // happy path 四步（goto/act/expect/screenshot）
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    const tracePath = join(
+      dataRoot,
+      'uitest',
+      'runs',
+      summary.id,
+      'trace.json',
+    );
+    expect(existsSync(tracePath)).toBe(true);
+    const trace = JSON.parse(readFileSync(tracePath, 'utf8')) as Record<
+      string,
+      unknown
+    >;
+    // 顶层结构（裁定 3）：id 双字段收宽——server runId=uuid 字符串、
+    // caseId=centralCaseId 字符串（与桌面数字 id JSON 落盘双端同形）
+    expect(trace.version).toBe(1);
+    expect(trace.runId).toBe(summary.id);
+    expect(trace.caseId).toBe(caseId);
+    expect(typeof trace.finishedAt).toBe('number');
+    expect(Array.isArray(trace.network)).toBe(true);
+    expect(trace.networkBuffered).toBe(0);
+    // steps 按 outcomes 序（替身 page 无 on → driver.network 缺席 → 每步归属空）
+    const steps = trace.steps as Array<Record<string, unknown>>;
+    expect(steps).toHaveLength(4);
+    expect(steps.map((s) => s.kind)).toEqual([
+      'goto',
+      'act',
+      'expect',
+      'screenshot',
+    ]);
+    expect(steps.map((s) => s.status)).toEqual([
+      'passed',
+      'passed',
+      'passed',
+      'passed',
+    ]);
+    // startedAt 经 runStep finish 闭包记录（Task 1）——server 同构透传
+    for (const s of steps) {
+      expect(typeof s.startedAt).toBe('number');
+      expect(s.network).toEqual([]);
+    }
+    // act 步 action 透传；passed 步无 ariaSnapshot 键（undefined 不落键）
+    expect(steps[1].action).toBe('fill');
+    expect('ariaSnapshot' in steps[0]).toBe(false);
+  });
+
+  it('EN13 trace 落盘失败吞错：uitest 子树占位为文件 → warn 记日志、run 照常 passed 收口（不掩 run 结论——照 saveShot/HAR 可观测口径）', async () => {
+    // 两步纯内存链（goto+expect text——persist 无存证 IO），令 trace 落盘段
+    // 成为唯一触盘环节
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'expect',
+          matcher: 'text',
+          locators: [{ by: 'text', text: '欢迎' }],
+          args: { text: '欢迎' },
+        },
+      ]),
+    });
+    const logMessages: string[] = [];
+    for (const m of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+      jest.spyOn(Logger.prototype, m).mockImplementation(function (
+        ...args: unknown[]
+      ) {
+        logMessages.push(args.map((a) => String(a)).join(' '));
+        return undefined;
+      });
+    }
+    // 占位阻塞：dataRoot/uitest 落为普通文件 → mkdir(recursive) ENOTDIR
+    const uitestDir = join(dataRoot, 'uitest');
+    rmSync(uitestDir, { recursive: true, force: true });
+    writeFileSync(uitestDir, 'blocked');
+    try {
+      service = buildService();
+      const summary = await service.runOnce({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      });
+      // run 结论不被落盘失败掩写（吞错记日志——run 照常 passed 收口）
+      expect(summary.status).toBe('passed');
+      const rows = await db.prisma.testRun.findMany({
+        where: { centralCaseId: caseId },
+      });
+      expect(rows).toHaveLength(1);
+      expect(rows[0].status).toBe('passed');
+      expect(logMessages.join('\n')).toContain('trace 落盘失败');
+      // 台账步骤照常落行（persist 不受 trace 失败牵连）
+      const stepRows = await db.prisma.testStepResult.findMany({
+        where: { runId: rows[0].id },
+      });
+      expect(stepRows).toHaveLength(2);
+    } finally {
+      // 清占位文件（同 describe 共享 dataRoot——后续用例不受牵连）
+      rmSync(uitestDir, { force: true });
+    }
+  });
 });
 
 // —— browser-supply 解析链 ——

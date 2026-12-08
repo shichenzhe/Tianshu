@@ -890,6 +890,14 @@ export function registerServerIpc(
     "server:uitestRunRunArtifact",
     remoteGetHandler(registry, ENDPOINTS.uitestRun.runArtifact),
   );
+  // trace 读直通（工程版批 5 EN13）：run 终态 trace.json 读面 GET——固定
+  // 文件名零路径参数（runArtifact mime 表仅图片故独立端点）；旧 run 无档
+  // {trace:null} 非 404（桌面 uitest:traceRead 同语义）；capability 沿
+  // uitestRun 不新开（照 follow 先例），门禁在被控端直出真状态码
+  ipcMain.handle(
+    "server:uitestRunRunTraceRead",
+    remoteGetHandler(registry, ENDPOINTS.uitestRun.runTraceRead),
+  );
   // —— 关注两直通（uitest 四期五线 T3，spec 2026-11-30 §3）：followToggle
   //    写面 POST（R106 幂等切换，member 可）+ followList 读面 GET（本人
   //    关注行——UI following 态合并判定数据源）；capability 沿 uitestRun

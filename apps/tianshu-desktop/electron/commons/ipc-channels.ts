@@ -571,6 +571,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   "server:uitestRunRunList",
   "server:uitestRunRunGet",
   "server:uitestRunRunArtifact",
+  // trace 读直通（工程版批 5 EN13）：run 终态 trace.json 归属读——
+  // {trace: UitestTrace | null}（旧 run 无档宽容 null 非 404）
+  "server:uitestRunRunTraceRead",
   // 关注两直通（uitest 四期五线 T3，spec 2026-11-30 §3）：followToggle 写
   // 面 POST + followList 读面 GET 透传（capability 沿 uitestRun 不新开
   // R105）；门禁在被控端直出真状态码，控制端原样透传

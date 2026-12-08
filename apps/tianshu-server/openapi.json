@@ -6183,6 +6183,55 @@
         ]
       }
     },
+    "/uitest-run/run-trace-read": {
+      "get": {
+        "operationId": "UitestRunController_runTraceRead",
+        "parameters": [
+          {
+            "name": "runId",
+            "required": true,
+            "in": "query",
+            "description": "run id（uuid）",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "string",
+                      "example": "2000"
+                    },
+                    "success": {
+                      "type": "boolean",
+                      "example": true
+                    },
+                    "data": {
+                      "type": "object"
+                    },
+                    "message": {
+                      "type": "string",
+                      "example": "success"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "summary": "run 终态 trace 读（旧 run 无档 → {trace: null}）",
+        "tags": [
+          "团队-UI 测试运行"
+        ]
+      }
+    },
     "/uitest-run/follow-toggle": {
       "post": {
         "operationId": "FollowController_followToggle",

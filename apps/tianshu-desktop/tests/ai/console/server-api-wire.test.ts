@@ -642,7 +642,7 @@ describe("UitestRunApi wire 形状（server:uitestRun* 九直通）", () => {
     });
   });
 
-  it("九直通全在 invoke 白名单（preload 放行面——缺登记渲染层 invoke 即拒）", () => {
+  it("九直通全在 invoke 白名单（preload 放行面——缺登记渲染层 invoke 即拒；批 5 +runTraceRead）", () => {
     for (const channel of [
       "server:uitestRunScheduleCreate",
       "server:uitestRunScheduleList",
@@ -653,6 +653,8 @@ describe("UitestRunApi wire 形状（server:uitestRun* 九直通）", () => {
       "server:uitestRunRunList",
       "server:uitestRunRunGet",
       "server:uitestRunRunArtifact",
+      // trace 读（工程版批 5 EN13）：run 终态 trace.json 归属读直通
+      "server:uitestRunRunTraceRead",
     ]) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
     }

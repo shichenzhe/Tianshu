@@ -34,6 +34,7 @@ import {
   scheduleSchema,
   type ScheduleConfig,
 } from '@tianshu/core';
+import type { UitestTrace } from '@tianshu/core';
 import { ApiWrappedOk } from 'src/commons/swagger/wrapped-response';
 import { Public } from 'src/commons/auth/decorator/public.decorator';
 import { TeamFace } from 'src/commons/auth/decorator/team-face.decorator';
@@ -631,6 +632,38 @@ export class UitestRunController {
       return { mime, dataBase64: buf.toString('base64') };
     } catch {
       throw new NotFoundException('产物文件不存在');
+    }
+  }
+
+  /** run 终态 trace 读（工程版批 5 EN13，照 runGet/runArtifact 读面形态）：
+   *  runs 域固定文件名 trace.json 零路径参数——不走 runArtifact（其 mime
+   *  表仅五图片扩展名，.json 必 400，Task 0 C1 故独立端点）；先 getRun 验
+   *  run 存在（未知 id 404 直出照 runGet——亦封死 runId 形路径拼接面），
+   *  后读 uitest/runs/<runId>/trace.json：旧 run（批 5 前创建）无档/档
+   *  损坏宽容 {trace: null} 非 404（桌面 uitest:traceRead 同语义——前端
+   *  段隐藏不报错）。 */
+  @Get('run-trace-read')
+  @TeamFace()
+  @ApiOperation({
+    summary: 'run 终态 trace 读（旧 run 无档 → {trace: null}）',
+  })
+  @ApiWrappedOk({ type: 'object' })
+  async runTraceRead(
+    @Query() dto: RunGetDto,
+  ): Promise<{ trace: UitestTrace | null }> {
+    const detail = await this.runRepo.getRun(dto.runId);
+    if (!detail) {
+      throw new NotFoundException('run 不存在');
+    }
+    try {
+      const raw = await fs.readFile(
+        path.join(this.dataRoot, 'uitest', 'runs', dto.runId, 'trace.json'),
+        'utf8',
+      );
+      return { trace: JSON.parse(raw) as UitestTrace };
+    } catch {
+      // 旧 run 无 trace.json 或档损坏——宽容 null（前端段隐藏）
+      return { trace: null };
     }
   }
 

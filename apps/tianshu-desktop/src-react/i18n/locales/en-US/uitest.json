@@ -148,7 +148,12 @@
     "baselineSet": "Baseline updated",
     "baselineSetFailed": "Failed to set baseline: {{message}}",
     "triggerManual": "Manual",
-    "triggerSchedule": "Scheduled"
+    "triggerSchedule": "Scheduled",
+    "traceNetworkTitle": "Network requests ({{count}})",
+    "traceNetworkEmpty": "No network requests attributed to this step",
+    "traceNetworkNoStatus": "no response",
+    "traceDomTitle": "DOM snapshot (aria)",
+    "traceLoadFailed": "Failed to load trace"
   },
   "observe": {
     "running": "Running",

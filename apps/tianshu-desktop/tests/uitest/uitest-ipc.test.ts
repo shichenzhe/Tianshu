@@ -3002,9 +3002,7 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
     ]);
     for (const step of trace.steps) {
       expect(step.startedAt).toBeLessThanOrEqual(step.network[0].ts);
-      expect(step.network[0].ts).toBeLessThan(
-        step.startedAt + step.durationMs,
-      );
+      expect(step.network[0].ts).toBeLessThan(step.startedAt + step.durationMs);
     }
     // 顶层全量快照（ts 升序）+ 计数
     expect(trace.network.map((e: { url: string }) => e.url)).toEqual([
@@ -3036,11 +3034,9 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
     mkdirSync(path.dirname(tracePath(9)), { recursive: true });
     writeFileSync(tracePath(9), JSON.stringify(onDisk));
 
-    const result = (await handler("uitest:traceRead")(
-      undefined,
-      UID,
-      9,
-    )) as { trace: unknown };
+    const result = (await handler("uitest:traceRead")(undefined, UID, 9)) as {
+      trace: unknown;
+    };
 
     expect(result).toEqual({ trace: onDisk });
   });

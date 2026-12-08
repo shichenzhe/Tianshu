@@ -22,6 +22,11 @@
  * run 已 terminal（经既有刷新链路到达）时隐藏实时区防滞留；详情切换
  * run 复位防串页；卸载双 off。
  *
+ * 工程版批 5（EN13）trace 段：步骤行点击选中（selectedStepRowId——行
+ * id 键而非 stepIndex，EN3 平铺 loop/branch 子步与父步同 index）→ 选中
+ * 步下方展「网络/DOM」段（readTrace React Query；trace null=旧 run
+ * 无档整段隐藏；渲染单份在 TraceStepSection——与 TeamRunPanel 同构）。
+ *
  * 步骤摘要/kind 文案与 run 状态 key 复用 lib/display 单份；prompt 组装
  * 与长度策略在 lib/heal-prompt。
  */
@@ -37,6 +42,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type { UitestTraceStep } from "@tianshu/core/uitest/runner";
 import {
   UitestApi,
   type ScreencastFramePayload,
@@ -54,6 +60,11 @@ import {
 } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 import { RunStatusBadge } from "./RunStatusBadge";
+import {
+  StepTraceBlock,
+  traceStepAtRow,
+  type TraceLoadState,
+} from "./TraceStepSection";
 
 /** 重放观察态：帧目标 runId（详情 run 或 runStarted 切换的新 run）、
  *  运行中标记、最新帧 */
@@ -364,7 +375,8 @@ function VisualStepBlock({
 }
 
 /** 单步结果行：色点 + kind/action 摘要 + detail + 耗时 + 状态文案 + 截图
- *  （视觉步走 VisualStepBlock 三图展开——actual 与失败截图同图不重复渲染） */
+ *  （视觉步走 VisualStepBlock 三图展开——actual 与失败截图同图不重复渲染）；
+ *  点击选中（EN13）→ 选中步下方展「网络/DOM」trace 段 */
 function StepResultRow({
   runId,
   runStatus,
@@ -372,6 +384,10 @@ function StepResultRow({
   step,
   index,
   capture,
+  selected,
+  onSelect,
+  traceStep,
+  traceState,
 }: {
   runId: number;
   runStatus: UitestRunDetail["run"]["status"];
@@ -379,6 +395,14 @@ function StepResultRow({
   step: UitestRunDetail["steps"][number];
   index: number;
   capture: UitestStep | undefined;
+  /** 选中态（EN13——父面 selectedStepRowId 命中本行） */
+  selected: boolean;
+  /** 点击行切换选中（行内嵌按钮/折叠器点击不触发——closest 守卫） */
+  onSelect: () => void;
+  /** 本行配对的 trace 步（occurrence 配对见 traceStepAtRow） */
+  traceStep: UitestTraceStep | undefined;
+  /** trace 拉取状态（absent=旧 run 无档——段整段不渲染） */
+  traceState: TraceLoadState;
 }) {
   const { t } = useTranslation(["uitest"]);
   const kindLabel =
@@ -388,7 +412,16 @@ function StepResultRow({
   return (
     <li
       data-testid="run-step-row"
-      className="flex items-start gap-2 rounded-lg border border-border/50 px-3 py-2"
+      className={`flex cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 transition-colors ${
+        selected
+          ? "border-primary/40 bg-primary-subtle"
+          : "border-border/50 hover:border-primary/20"
+      }`}
+      onClick={(e) => {
+        // 行内嵌交互件（设基线按钮/截图放大/DOM 折叠器）不劫持选中
+        if ((e.target as HTMLElement).closest("button, a, details")) return;
+        onSelect();
+      }}
     >
       <span
         data-testid="run-step-dot"
@@ -432,6 +465,7 @@ function StepResultRow({
             <StepScreenshot runId={runId} relPath={step.screenshotPath} />
           )
         )}
+        {selected && <StepTraceBlock state={traceState} step={traceStep} />}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-0.5">
         <span
@@ -452,6 +486,28 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
   const navigate = useNavigate();
   const { run, steps } = detail;
   const observe = useRunObserve(run.id, caseRow.id);
+  // 步骤选中态（EN13）：行 id 键（EN3 平铺 loop/branch 子步与父步同
+  // stepIndex——按 index 选中会双行命中）；详情切 run 复位防串页
+  const [selectedStepRowId, setSelectedStepRowId] = useState<number | null>(
+    null,
+  );
+  useEffect(() => {
+    setSelectedStepRowId(null);
+  }, [run.id]);
+  // run 终态 trace（EN13）：旧 run 无档 {trace:null}——选中步段隐藏
+  const traceQuery = useQuery({
+    queryKey: ["uitest", "trace", run.id],
+    queryFn: () => UitestApi.readTrace(run.id),
+    retry: false,
+  });
+  const trace = traceQuery.data?.trace ?? null;
+  const traceState: TraceLoadState = traceQuery.isError
+    ? "error"
+    : traceQuery.isPending
+      ? "pending"
+      : trace === null
+        ? "absent"
+        : "ready";
   // 实时态守卫（review Minor 3）：runStarted 先于浏览器启动推送，启动失
   // 败时 run 经既有刷新链路落 terminal——此时隐藏实时区（运行中徽标 +
   // 等待帧），防「运行中」无限期滞留；帧图不受守卫（末帧可留观）
@@ -547,15 +603,21 @@ export default function RunDetail({ detail, caseRow }: RunDetailProps) {
         </div>
       )}
       <ol className="space-y-1">
-        {steps.map((step) => (
+        {steps.map((step, pos) => (
           <StepResultRow
-            key={step.stepIndex}
+            key={step.id}
             runId={run.id}
             runStatus={run.status}
             caseId={caseRow.id}
             step={step}
             index={step.stepIndex}
             capture={snapshot[step.stepIndex]}
+            selected={selectedStepRowId === step.id}
+            onSelect={() =>
+              setSelectedStepRowId((id) => (id === step.id ? null : step.id))
+            }
+            traceStep={traceStepAtRow(steps, pos, trace)}
+            traceState={traceState}
           />
         ))}
       </ol>

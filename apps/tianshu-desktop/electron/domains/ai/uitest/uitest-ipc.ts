@@ -1160,27 +1160,24 @@ export function registerUitestIpc(
   // EN13 trace 轻量版（批 5）：run 终态 trace.json 归属读——照 runGet
   // 形态验归属（非本人与不存在同报 {trace:null} 不泄露存在性）；旧 run
   // 无文件（批 5 前无 trace）/ 档损坏宽容 null（前端段隐藏，不报错）
-  handleUser(
-    "uitest:traceRead",
-    async (_event, userId, runId: unknown) => {
-      const id = requireIntId(runId, "runId");
-      const owned = await UitestRepo.getRunWithSteps(id, userId);
-      if (!owned) return { trace: null };
-      try {
-        return {
-          trace: JSON.parse(
-            readFileSync(
-              path.join(uitestRunsDir(), String(id), "trace.json"),
-              "utf-8",
-            ),
-          ) as UitestTrace,
-        };
-      } catch {
-        // 旧 run 无 trace 或档损坏——宽容 null（前端段隐藏）
-        return { trace: null };
-      }
-    },
-  );
+  handleUser("uitest:traceRead", async (_event, userId, runId: unknown) => {
+    const id = requireIntId(runId, "runId");
+    const owned = await UitestRepo.getRunWithSteps(id, userId);
+    if (!owned) return { trace: null };
+    try {
+      return {
+        trace: JSON.parse(
+          readFileSync(
+            path.join(uitestRunsDir(), String(id), "trace.json"),
+            "utf-8",
+          ),
+        ) as UitestTrace,
+      };
+    } catch {
+      // 旧 run 无 trace 或档损坏——宽容 null（前端段隐藏）
+      return { trace: null };
+    }
+  });
 
   handleUser(
     "uitest:screenshotRead",

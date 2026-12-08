@@ -20,6 +20,7 @@
  */
 import { invoke, type IPCChannel } from "@/lib/ipc";
 import { RemoteRequestError } from "@/domains/ai/server/api/server.api";
+import type { UitestTrace } from "@tianshu/core/uitest/runner";
 
 /** 团队调度行（scheduleList 出参；targetKind=uitest 行——REST automation
  *  面不可见 R98；centralCaseIds 为目标快照解析面，快照坏兜底空数组） */
@@ -220,6 +221,16 @@ export default class UitestRunApi {
     connId: string,
   ): Promise<TeamRunArtifact> {
     return requestUitestRun("server:uitestRunRunArtifact", { relPath }, connId);
+  }
+
+  /** run 终态 trace 读（工程版批 5 EN13，读面 GET——runs 域固定文件名零
+   *  路径参数；旧 run 无档/档损坏宽容 {trace:null} 非 404，桌面
+   *  uitest:traceRead 同语义——前端选中步段隐藏不报错） */
+  static async runTraceRead(
+    runId: string,
+    connId: string,
+  ): Promise<{ trace: UitestTrace | null }> {
+    return requestUitestRun("server:uitestRunRunTraceRead", { runId }, connId);
   }
 
   /** 关注切换（uitest 四期五线 T3，R106 member 可，幂等切换——无则建

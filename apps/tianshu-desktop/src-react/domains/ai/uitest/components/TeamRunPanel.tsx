@@ -16,7 +16,8 @@
  * - 运行区（R95 全员可读）：runList 行（用例名/状态/触发来源/时间/触发者/
  *   步骤统计）+ 按中心用例筛选（缺省全员 run 面）+ 行点击展开 runGet
  *   详情（步骤行 + 截图/diff 内嵌图——runArtifact 流读图拼 data URL，
- *   library readImage 消费先例同款）
+ *   library readImage 消费先例同款；步骤行点击选中看「网络/DOM」trace
+ *   段——工程版批 5 EN13 runTraceRead，与本地 RunDetail 同构）
  * - 用例列表行「运行」按钮（caseRun 受理）在父面 CentralCaseRow
  * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：调度行 schedule 粒度
  *   铃铛（following/onToggleFollow 父面下传——乐观态与用例行铃铛共用）；
@@ -82,6 +83,11 @@ import UitestRunApi, {
 } from "../api/uitest-run.api";
 import { stepStatusKey, upperFirst } from "../lib/display";
 import { RunStatusBadge } from "./RunStatusBadge";
+import {
+  StepTraceBlock,
+  traceStepAtRow,
+  type TraceLoadState,
+} from "./TraceStepSection";
 
 /** 新建调度缺省配置（automation task-form DEFAULT_SCHEDULE 同款——daily
  *  09:00 即合法可提交，避免 null 起步的「摘要未完成」死区） */
@@ -490,7 +496,9 @@ function RunArtifactImage({
 }
 
 /** run 详情（runGet 聚合展开）：头部（状态/触发来源/步骤统计/耗时/错误
- *  原文）+ 步骤行（标题/状态/耗时 + 截图与 diff 内嵌图） */
+ *  原文）+ 步骤行（标题/状态/耗时 + 截图与 diff 内嵌图；EN13 点击选中
+ *  → 选中步下方展「网络/DOM」trace 段——runTraceRead，与本地 RunDetail
+ *  同构，渲染单份在 TraceStepSection） */
 function TeamRunDetailSection({
   connId,
   runId,
@@ -499,11 +507,31 @@ function TeamRunDetailSection({
   runId: string;
 }) {
   const { t } = useTranslation(["uitest"]);
+  // 步骤选中态（EN13）：行 id 键（EN3 平铺同 stepIndex 行防双行命中）
+  const [selectedStepRowId, setSelectedStepRowId] = useState<string | null>(
+    null,
+  );
   const detailQuery = useQuery({
     queryKey: ["uitest", "teamRunDetail", connId, runId],
     queryFn: () => UitestRunApi.runGet(runId, connId),
     retry: false,
   });
+  // run 终态 trace（EN13）：详情成功拉到后才拉（runId 必已知——未知 id
+  // 404 语义已在 runGet 直出，此处理论不触）；旧 run {trace:null} 段隐藏
+  const traceQuery = useQuery({
+    queryKey: ["uitest", "teamRunTrace", connId, runId],
+    queryFn: () => UitestRunApi.runTraceRead(runId, connId),
+    retry: false,
+    enabled: detailQuery.isSuccess,
+  });
+  const trace = traceQuery.data?.trace ?? null;
+  const traceState: TraceLoadState = traceQuery.isError
+    ? "error"
+    : traceQuery.isPending
+      ? "pending"
+      : trace === null
+        ? "absent"
+        : "ready";
 
   if (detailQuery.isError) {
     return (
@@ -558,11 +586,24 @@ function TeamRunDetailSection({
         </pre>
       )}
       <ol className="space-y-1">
-        {detail.steps.map((step) => (
+        {detail.steps.map((step, pos) => (
           <li
             key={step.id}
             data-testid="team-run-step-row"
-            className="rounded-lg border border-border/50 px-3 py-2"
+            className={`cursor-pointer rounded-lg border px-3 py-2 transition-colors ${
+              selectedStepRowId === step.id
+                ? "border-primary/40 bg-primary-subtle"
+                : "border-border/50 hover:border-primary/20"
+            }`}
+            onClick={(e) => {
+              // 行内嵌交互件（内嵌图放大/DOM 折叠器）不劫持选中
+              if (
+                (e.target as HTMLElement).closest("button, a, details, img")
+              ) {
+                return;
+              }
+              setSelectedStepRowId((id) => (id === step.id ? null : step.id));
+            }}
           >
             <p className="flex flex-wrap items-center gap-1.5 text-sm">
               <span className="text-xs text-muted-foreground">
@@ -613,6 +654,12 @@ function TeamRunDetailSection({
                   />
                 )}
               </div>
+            )}
+            {selectedStepRowId === step.id && (
+              <StepTraceBlock
+                state={traceState}
+                step={traceStepAtRow(detail.steps, pos, trace)}
+              />
             )}
           </li>
         ))}

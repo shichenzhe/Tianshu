@@ -11,6 +11,7 @@
  * ISO 字符串（automation/orchestration 域同口径，视图层直接 dayjs/格式化）。
  */
 import { invoke } from "@/lib/ipc";
+import type { UitestTrace } from "@tianshu/core/uitest/runner";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -341,6 +342,15 @@ export class UitestApi {
    *  返回 png base64（page.screenshot 默认 PNG），可直接拼 data URL 进 <img> */
   static async readScreenshot(runId: number, relPath: string): Promise<string> {
     return invoke<string>("uitest:screenshotRead", runId, relPath);
+  }
+
+  /** run 终态 trace 读（工程版批 5 EN13）：归属内含（非本人与不存在同报
+   *  {trace:null} 不泄露存在性）；旧 run 无 trace.json/档损坏宽容 null
+   *  ——前端选中步段隐藏不报错 */
+  static async readTrace(
+    runId: number,
+  ): Promise<{ trace: UitestTrace | null }> {
+    return invoke<{ trace: UitestTrace | null }>("uitest:traceRead", runId);
   }
 
   /** 设为新基线（三期 R29①）：复制该步实际视口截图覆盖基线；业务拒绝

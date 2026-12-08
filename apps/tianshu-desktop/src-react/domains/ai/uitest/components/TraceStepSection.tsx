@@ -1,0 +1,147 @@
+// src-react/domains/ai/uitest/components/TraceStepSection.tsx
+/**
+ * run 终态 trace 步渲染段（工程版批 5 EN13，Task 4）：本地 RunDetail 与
+ * 团队 TeamRunPanel 两消费面同构共用（DRY 单份）——选中步下方展
+ * 「网络/DOM」段：
+ * - 网络：该步归属 NetworkEntry 列表（method/status/durationMs/url）；
+ *   status 着色照步骤状态色点先例（2xx 绿 / ≥400 红 / 其余灰）
+ * - DOM：ariaSnapshot 折叠 <pre>（core 组装侧已截 8KB——TRACE_ARIA_MAX）
+ * - 旧 run / 无 trace.json（trace null）整段不渲染；trace 拉取失败给
+ *   一行降级文案（不阻塞步骤行本体）
+ * trace 数据源与选中态在各面板（本地 UitestApi.readTrace / 远程
+ * UitestRunApi.runTraceRead + React Query），本组件只做纯展示。
+ */
+import { useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
+import { formatDuration } from "@/domains/ai/automation/lib/run-display";
+import type { UitestTrace, UitestTraceStep } from "@tianshu/core/uitest/runner";
+
+/** trace 拉取状态（面板侧由 useQuery 派生）：absent=trace null（旧 run
+ *  无档）——整段不渲染 */
+export type TraceLoadState = "pending" | "error" | "ready" | "absent";
+
+/** 网络状态码着色（无 HTTP 着色现款——照 StepResultRow 步骤状态色点
+ *  先例映射：成功绿 / 客户端与服务端错误红 / 无响应与其余灰） */
+function networkStatusClass(status: number | undefined): string {
+  if (status === undefined) return "text-muted-foreground";
+  if (status >= 200 && status < 300) {
+    return "text-emerald-600 dark:text-emerald-400";
+  }
+  if (status >= 400) return "text-destructive";
+  return "text-muted-foreground";
+}
+
+/**
+ * trace 步与展示行配对：行集按 stepIndex 升序（本地 getRunWithSteps
+ * orderBy stepIndex+id / server getRun orderBy stepIndex），trace.steps
+ * 按 outcomes 执行序——loop/branch 块子步与父步同 index（EN3 平铺落
+ * 表）时按「该 index 第几次出现」一一配对（同 server 侧截图文件名
+ * occurrence 先例）。trace null / 行越界 / trace 侧无对应步均返回
+ * undefined（段不渲染）。
+ */
+export function traceStepAtRow(
+  rows: readonly { stepIndex: number }[],
+  rowPosition: number,
+  trace: UitestTrace | null,
+): UitestTraceStep | undefined {
+  if (trace === null) return undefined;
+  const index = rows[rowPosition]?.stepIndex;
+  if (index === undefined) return undefined;
+  const occurrence =
+    rows.slice(0, rowPosition + 1).filter((row) => row.stepIndex === index)
+      .length - 1;
+  return trace.steps.filter((step) => step.index === index)[occurrence];
+}
+
+/** 选中步下方 trace 段（网络/DOM 两节）：网络列表 url/method/status/
+ *  durationMs；DOM=ariaSnapshot 折叠 pre（undefined 步不落键——节隐藏） */
+export function TraceStepSection({ step }: { step: UitestTraceStep }) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid="run-step-trace"
+      className="mt-1.5 space-y-1.5 rounded-md border border-border/50 bg-muted/30 p-2"
+    >
+      <div className="min-w-0">
+        <p className="text-xs font-medium text-foreground">
+          {t("uitest:run.traceNetworkTitle", { count: step.network.length })}
+        </p>
+        {step.network.length === 0 ? (
+          <p
+            data-testid="trace-network-empty"
+            className="text-xs text-muted-foreground"
+          >
+            {t("uitest:run.traceNetworkEmpty")}
+          </p>
+        ) : (
+          <ul
+            data-testid="trace-network-list"
+            className="mt-1 max-h-40 space-y-0.5 overflow-y-auto"
+          >
+            {step.network.map((entry, i) => (
+              <li
+                key={i}
+                className="flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs"
+              >
+                <span className="shrink-0 font-medium text-muted-foreground">
+                  {entry.method}
+                </span>
+                <span
+                  className={`shrink-0 font-medium ${networkStatusClass(entry.status)}`}
+                >
+                  {entry.status ?? t("uitest:run.traceNetworkNoStatus")}
+                </span>
+                {entry.durationMs !== undefined && (
+                  <span className="shrink-0 text-muted-foreground">
+                    {formatDuration(entry.durationMs)}
+                  </span>
+                )}
+                <span className="min-w-0 break-all text-muted-foreground">
+                  {entry.url}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      {step.ariaSnapshot !== undefined && (
+        <details
+          data-testid="trace-dom"
+          className="rounded-md border border-border/50"
+        >
+          <summary className="cursor-pointer select-none px-2 py-1 text-xs font-medium text-foreground hover:bg-primary-subtle">
+            {t("uitest:run.traceDomTitle")}
+          </summary>
+          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all px-2 pb-2 font-mono text-xs text-muted-foreground">
+            {step.ariaSnapshot}
+          </pre>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** trace 段状态包装（选中步下方渲染）：absent 整段不渲染；error 一行
+ *  降级文案；pending 转圈；ready 且配对到 trace 步才出段本体 */
+export function StepTraceBlock({
+  state,
+  step,
+}: {
+  state: TraceLoadState;
+  step: UitestTraceStep | undefined;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  if (state === "absent") return null;
+  if (state === "error") {
+    return (
+      <p className="mt-1.5 text-xs text-muted-foreground">
+        {t("uitest:run.traceLoadFailed")}
+      </p>
+    );
+  }
+  if (state === "pending") {
+    return <Loader2 className="mt-1.5 h-3.5 w-3.5 animate-spin text-primary" />;
+  }
+  if (step === undefined) return null;
+  return <TraceStepSection step={step} />;
+}

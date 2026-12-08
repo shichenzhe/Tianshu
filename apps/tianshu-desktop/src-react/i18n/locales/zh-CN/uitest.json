@@ -148,7 +148,12 @@
     "baselineSet": "已设为新基线",
     "baselineSetFailed": "设置基线失败：{{message}}",
     "triggerManual": "手动",
-    "triggerSchedule": "调度"
+    "triggerSchedule": "调度",
+    "traceNetworkTitle": "网络请求（{{count}}）",
+    "traceNetworkEmpty": "本步无归属网络请求",
+    "traceNetworkNoStatus": "无响应",
+    "traceDomTitle": "DOM 快照（aria）",
+    "traceLoadFailed": "trace 加载失败"
   },
   "observe": {
     "running": "运行中",

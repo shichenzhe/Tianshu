@@ -1686,6 +1686,63 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
     expect(existsSync(join(dataRoot, 'uitest', 'har', caseId))).toBe(true);
   });
 
+  it('EN8 HAR 落盘可观测（批 2 挂账 P3-1）：close 落盘在——零 warn（正常路径零噪音）', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: JSON.stringify({ harReplay: true }),
+    });
+    // 替身在 close 时真写 HAR 文件（Playwright 语义 context close 落盘——
+    // 真落盘是浏览器行为，替身面由 fake close 承担，两用例判定面真实）
+    service = buildService({
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const recordHarPath = opts.recordHarPath;
+        const close = jest.fn(async () => {
+          if (recordHarPath !== undefined) {
+            writeFileSync(recordHarPath, '{}');
+          }
+        });
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn');
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    // HAR 文件真实在盘（close 落盘替身面）+ warn 全程未被调（cached 档
+    // happy path 无降级告警——正常落盘零噪音）
+    expect(existsSync(launchCalls[0].recordHarPath!)).toBe(true);
+    expect(warnSpy).not.toHaveBeenCalled();
+  });
+
+  it('EN8 HAR 未落盘告警：close 后 harPath 缺席——warn 带路径、不改 run 结论', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([{ kind: 'goto', url: '/login' }]),
+      configJson: JSON.stringify({ harReplay: true }),
+    });
+    service = buildService(); // 缺省替身 close 只 close 不落盘（无真浏览器）
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn');
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    // 仅告警不改 run 结论（close 链吞错的落盘可观测面——磁盘满等静默
+    // 失败会误导后续推导）
+    expect(summary.status).toBe('passed');
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy.mock.calls[0].join(' ')).toContain('HAR 录制文件未落盘');
+    expect(warnSpy.mock.calls[0].join(' ')).toContain(
+      launchCalls[0].recordHarPath!,
+    );
+  });
+
   it('EN8 req.harReplayPath → HAR 转临时 mocks 并入（cfg 规则在前、不写回中心用例 configJson）', async () => {
     const cfgJson = JSON.stringify({
       netMocks: [

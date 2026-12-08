@@ -2086,7 +2086,9 @@ async function runPathI(
     );
 
     // —— 场景 2：wait netMock + times（直核 runTestSteps，两腿各开独立
-    // context——网络记录缓冲挂 driver 装配层，复用页会残留前腿条目）——
+    // context——网络记录缓冲挂 driver 装配层、每 driver 独立 buf，同页
+    // 新装配得空缓冲不残留前腿条目；独立 context 是隔离页级状态的更稳
+    // 选择）——
     // 正例：800ms 迟到双 fetch，times=2（status 已配对条目计次 ≥2）+
     // timeoutMs 5000 宽限通过 + DOM「slow:2」双落地锚
     {

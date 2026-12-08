@@ -48,7 +48,7 @@ import {
   type OnModuleDestroy,
   type OnModuleInit,
 } from '@nestjs/common';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, type BrowserContextOptions } from 'playwright-core';
 import {
@@ -538,6 +538,17 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
       } finally {
         // 会话无论成败必收口（吞错——清理失败不掩执行结论）
         await session.close().catch(() => {});
+        // EN8 落盘可观测（批 2 挂账 P3-1 收口）：close 链吞错——HAR 未
+        // 落盘静默会误导后续推导；仅告警不改 run 结论
+        if (
+          harPath !== undefined &&
+          !(await access(harPath).then(
+            () => true,
+            () => false,
+          ))
+        ) {
+          this.logger.warn(`HAR 录制文件未落盘（录制可能失败）: ${harPath}`);
+        }
       }
     };
     // EN5 外围组装（桌面 replayCase 逐字同构）：datasets 每行一 run（空/

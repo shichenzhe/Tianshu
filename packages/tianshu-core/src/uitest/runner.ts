@@ -70,9 +70,9 @@ export interface NetworkEntry {
 /** EN9 网络记录环形缓冲容量（超出挤掉最旧——有界内存） */
 export const NETWORK_BUFFER_MAX = 500;
 
-/** 浏览器驱动注入面：六 kind 各对应一方法 + 三个可选能力面（network /
- *  applyNetMocks / ariaSnapshot——替身缺省不落键零行为变化；T4
- *  playwright 实现） */
+/** 浏览器驱动注入面：七必选方法（六 kind 各对应一方法 + 视觉面
+ *  viewportScreenshot）+ 三个可选能力面（network / applyNetMocks /
+ *  ariaSnapshot——替身缺省不落键零行为变化；T4 playwright 实现） */
 export interface UitestDriver {
   goto(url: string, timeoutMs: number): Promise<void>;
   act(step: Extract<UitestStep, { kind: "act" }>): Promise<void>;

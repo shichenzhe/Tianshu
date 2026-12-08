@@ -252,10 +252,10 @@ export function maskRegions(png: Buffer, rects: MaskRect[]): Buffer {
       maskLocators?: LocatorChain[];
 ```
 
-zod expect 臂（`locators: z.array(locatorHintSchema).optional(),` 后）加：
+zod expect 臂（`locators: z.array(locatorHintSchema).optional(),` 后）加（**Task 2 review P1-1 勘正**：maskLocators 是 `LocatorChain[]` = 链**数组**（LocatorHint[][]，每链一个涂色区域）——双层 z.array，min(1) fail-fast：空数组 ≡ 缺席不落键、空链早拒绝（resolveLocator 空链必 throw），显式配置了 mask 却不生效比忘配更危险）：
 
 ```ts
-      maskLocators: z.array(locatorHintSchema).optional(),
+      maskLocators: z.array(z.array(locatorHintSchema).min(1)).min(1).optional(),
 ```
 
 zod 上的注释已说明 screenshot 三期语义——在其下追加一行：`// maskLocators（批 4 EN12）：涂黑区域定位链，schema 只透传`。

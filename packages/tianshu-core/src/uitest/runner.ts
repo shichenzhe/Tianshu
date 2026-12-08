@@ -56,6 +56,13 @@
  * 按 elRect 平移换算到截图坐标系（裁定 4）；取图失败分类（裁定 5）：
  * 元素级截图失败 failed（自愈上下文有 aria 可修定位链），视口截图失败
  * 维持 error（基建面现款不动）。
+ * EN13 trace 轻量版（工程版批 5 2026-12-09）：StepOutcome 加可选
+ * startedAt（runStep 记点与 durationMs 同源；skipped/插值失败等
+ * durationMs:0 快速路径不填），buildUitestTrace 纯函数组装 trace——
+ * 步区间 [startedAt, startedAt+durationMs) 含首不含尾归属
+ * NetworkEntry、aria 截 TRACE_ARIA_MAX、顶层 network 全量快照 +
+ * networkBuffered 条数；归属/截断/结构单源 core（裁定 5），宿主只做
+ * IO（driver.network() 取缓冲 + 落盘 + traceRead 读通道）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -170,6 +177,9 @@ export interface StepOutcome {
   /** EN11 失败步填充（失败瞬间页面 aria 摘要——Task 4 回喂自愈消费）；
    *  persist 白名单外不落库，仅回喂消费 */
   ariaSnapshot?: string;
+  /** EN13 trace（批 5）：步开始时刻（区间归属 NetworkEntry.ts 用）；
+   *  skipped/中断步可不填 */
+  startedAt?: number;
 }
 
 export interface RunTestStepsOptions {
@@ -531,6 +541,10 @@ async function runStep(
     status,
     detail,
     durationMs: Date.now() - startedAt,
+    // EN13 trace（批 5）：步开始时刻与 durationMs 同源同钟（Task 0 项 8
+    // 实况裁定——finish 闭包直取 runStep 入口记点，主步/块子步/视觉步
+    // 统一获得；durationMs:0 快速路径不经本闭包，无此键）
+    startedAt,
     ...extra,
   });
   switch (step.kind) {
@@ -1049,4 +1063,114 @@ export async function runTestSteps(
       }
     }
   }
+}
+
+/**
+ * EN13 trace 步结构（批 5 裁定 3）：StepOutcome 的 trace 视图——可选
+ * 字段缺席不落键（action 仅 act 步、detail/startedAt/ariaSnapshot 按
+ * outcome 实际携带）；network 为时间区间归属子集的**复制**数组（非引
+ * 用——读侧零计算；条目对象本身共享，落盘 JSON.stringify 无差别）。
+ */
+export interface UitestTraceStep {
+  index: number;
+  kind: string;
+  action?: string;
+  status: string;
+  detail?: string;
+  durationMs: number;
+  startedAt?: number;
+  /** 失败步既有 aria 摘要——组装侧按 TRACE_ARIA_MAX 再截断 */
+  ariaSnapshot?: string;
+  network: NetworkEntry[];
+}
+
+/**
+ * EN13 trace 顶层结构（批 5 裁定 3）：run 终态文件
+ * uitest/runs/<runId>/trace.json 的组装形。runId/caseId 收宽
+ * string | number（Task 0 D1——桌面自增数字、server uuid 字符串，
+ * JSON 落盘双端同形）；network 为全量缓冲快照、networkBuffered 标注
+ * 缓冲条数即全量上限（环形缓冲 NETWORK_BUFFER_MAX=500 有界——被挤掉
+ * 的最旧条目无数据源不标 dropped，轻量版边界，裁定 9）。
+ */
+export interface UitestTrace {
+  version: 1;
+  runId: string | number;
+  caseId: string | number;
+  finishedAt: number;
+  /** 按 outcomes 序（含 skipped 占位） */
+  steps: UitestTraceStep[];
+  network: NetworkEntry[];
+  networkBuffered: number;
+}
+
+/** EN13 aria 摘要 trace 侧截断上限（driver 16KB 捕获基础上再截半——
+ *  批 5 裁定 4） */
+export const TRACE_ARIA_MAX = 8192;
+
+/** aria 超 TRACE_ARIA_MAX 截到上限并尾部标注（恰在上限内原样） */
+function truncateAria(aria: string): string {
+  return aria.length > TRACE_ARIA_MAX
+    ? `${aria.slice(0, TRACE_ARIA_MAX)}…（截断）`
+    : aria;
+}
+
+/**
+ * EN13 trace 组装纯函数（批 5 裁定 5）：归属/截断/结构单源 core，宿主
+ * 只做 IO（driver.network() 取缓冲 + 落盘 + traceRead 读通道）。归属
+ * 语义（裁定 2）：步区间 [startedAt, startedAt + durationMs) 含首不
+ * 含尾，e.ts 落区间归该步；无 startedAt 的步（skipped/插值失败等
+ * durationMs:0 快速路径与块摘要）归属空数组；区间外条目（首步前/步间
+ * 空隙/run 尾）不归任何步但仍在顶层 network 全量快照。entries 先按
+ * ts 稳定排序（Playwright requestfinished 配对序理论上有序——排序兜
+ * 底，入参数组不被就地改写），归属单遍双指针（outcomes 执行序即
+ * startedAt 非降序、区间互不重叠——runStep 串行记点保证）。
+ * finishedAt 由宿主注入 Date.now()（纯函数性——同入参两次调用 deep
+ * equal，无隐藏时钟）。
+ */
+export function buildUitestTrace(
+  runId: string | number,
+  caseId: string | number,
+  outcomes: StepOutcome[],
+  networkEntries: NetworkEntry[],
+  finishedAt: number,
+): UitestTrace {
+  const sorted = [...networkEntries].sort((a, b) => a.ts - b.ts);
+  let cursor = 0;
+  const steps: UitestTraceStep[] = outcomes.map((outcome) => {
+    const step: UitestTraceStep = {
+      index: outcome.index,
+      kind: outcome.kind,
+      ...(outcome.action !== undefined ? { action: outcome.action } : {}),
+      status: outcome.status,
+      ...(outcome.detail !== undefined ? { detail: outcome.detail } : {}),
+      durationMs: outcome.durationMs,
+      ...(outcome.startedAt !== undefined
+        ? { startedAt: outcome.startedAt }
+        : {}),
+      ...(outcome.ariaSnapshot !== undefined
+        ? { ariaSnapshot: truncateAria(outcome.ariaSnapshot) }
+        : {}),
+      network: [],
+    };
+    if (outcome.startedAt === undefined) return step;
+    // 区间前条目（首步前/前序区间右开边界外的空隙）不属本步——跳过
+    while (cursor < sorted.length && sorted[cursor].ts < outcome.startedAt) {
+      cursor++;
+    }
+    const end = outcome.startedAt + outcome.durationMs;
+    while (cursor < sorted.length && sorted[cursor].ts < end) {
+      step.network.push(sorted[cursor]);
+      cursor++;
+    }
+    return step;
+  });
+  return {
+    version: 1,
+    runId,
+    caseId,
+    finishedAt,
+    steps,
+    network: sorted,
+    networkBuffered: sorted.length,
+  };
 }

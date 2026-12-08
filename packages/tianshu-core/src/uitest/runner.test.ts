@@ -17,10 +17,12 @@ import type { UitestNetMock, UitestStep } from "./schema";
 import {
   DEFAULT_MAX_DIFF_RATIO,
   GOTO_SETTLE_MS,
+  TRACE_ARIA_MAX,
   assertUrl,
+  buildUitestTrace,
   runTestSteps,
 } from "./runner";
-import type { StepOutcome, UitestDriver } from "./runner";
+import type { NetworkEntry, StepOutcome, UitestDriver } from "./runner";
 import type { MaskRect } from "./visual";
 
 /** 全绿 fake driver：各方法默认立即成功，行为可按用例 mock 注入 */
@@ -1649,5 +1651,220 @@ describe("runTestSteps 失败步 aria 补捕（EN11）", () => {
     expect(result.outcomes[0].status).toBe("failed");
     expect(result.outcomes[0].detail).toContain("[item=0]");
     expect(result.outcomes[0].ariaSnapshot).toBe(aria);
+  });
+});
+
+// EN13（工程版批 5 Task 1）：StepOutcome.startedAt 记录——runStep finish
+// 闭包统一带出（与 durationMs 同源同钟：区间 [startedAt,
+// startedAt+durationMs) 覆盖驱动可观测窗）；durationMs:0 快速路径（插值
+// 失败 emit / skipped 补标）finish 直返不落键（Task 0 项 8 实况裁定）。
+// fake timers 口径同首 describe（goto 稳定窗需推进放行）。
+describe("runTestSteps startedAt 记录（EN13 批 5）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("慢 goto 步 startedAt 数字且与 durationMs 同钟（≤驱动观测起点、+durationMs≥驱动观测终点）；插值失败/skipped 快速路径不落键", async () => {
+    const driver = makeFakeDriver();
+    let enteredAt = 0;
+    let endedAt = 0;
+    driver.goto.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          enteredAt = Date.now();
+          setTimeout(() => {
+            endedAt = Date.now();
+            resolve();
+          }, 10);
+        }),
+    );
+    const steps: UitestStep[] = [
+      { kind: "goto", url: "https://example.com" },
+      {
+        kind: "act",
+        action: "fill",
+        locators: [{ by: "testId", id: "f" }],
+        value: "${ghost}", // 插值失败：durationMs:0 快速路径 finish 直返
+      },
+      { kind: "screenshot" }, // 随停补标 skipped
+    ];
+    const running = runTestSteps(driver, steps, { assertUrl: () => null });
+    // 慢 goto 10ms + 稳定窗 GOTO_SETTLE_MS 全量放行
+    await vi.advanceTimersByTimeAsync(10 + GOTO_SETTLE_MS);
+    const result = await running;
+    expect(result.status).toBe("failed");
+    expect(result.outcomes.map((o) => o.status)).toEqual([
+      "passed",
+      "failed",
+      "skipped",
+    ]);
+    const [slow, fastPath, skipped] = result.outcomes;
+    // 驱动慢窗真实存在（fake 时钟锚——区间断言的前提）
+    expect(endedAt - enteredAt).toBe(10);
+    // startedAt 数字且与 durationMs 同源同钟：步区间覆盖驱动观测窗
+    expect(typeof slow.startedAt).toBe("number");
+    expect(slow.startedAt).toBeLessThanOrEqual(enteredAt);
+    expect(slow.startedAt + slow.durationMs).toBeGreaterThanOrEqual(endedAt);
+    // durationMs:0 快速路径（插值失败 emit）与 skipped 补标：不落键
+    expect(fastPath.durationMs).toBe(0);
+    expect(Object.hasOwn(fastPath, "startedAt")).toBe(false);
+    expect(Object.hasOwn(skipped, "startedAt")).toBe(false);
+  });
+});
+
+// EN13（工程版批 5 Task 1）：trace 组装纯函数 buildUitestTrace——步区间
+// [startedAt, startedAt+durationMs) 含首不含尾归属 NetworkEntry（无
+// startedAt 步归属空数组；entries 无序先按 ts 稳定排序）/ aria 截断
+// （TRACE_ARIA_MAX=8192，超限尾标「…（截断）」）/ 顶层结构（version:1、
+// runId/caseId 收宽 string|number——Task 0 D1 双端同构、network 全量
+// 快照 + networkBuffered 条数）/ 纯函数性（finishedAt 参数注入，入参
+// 零改动）/ action 透传（非 act 步不落键）。直测导出实现本体——outcome
+// 字面量构造，不经 runTestSteps 驱动链（同 assertUrl 直测先例）。
+describe("buildUitestTrace（EN13 批 5）", () => {
+  /** 样例网络条目（url 单字符即可读锚定归属断言） */
+  function entry(ts: number, url: string): NetworkEntry {
+    return { ts, url, method: "GET", status: 200 };
+  }
+
+  it("归属：区间含首不含尾——[100,300) 收 ts=150/299、ts=300 归下一区间；无 startedAt 步归属空；无序 entries 先按 ts 稳定排序", () => {
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "goto",
+        status: "passed",
+        durationMs: 200,
+        startedAt: 100,
+      },
+      {
+        index: 1,
+        kind: "act",
+        action: "click",
+        status: "passed",
+        durationMs: 100,
+        startedAt: 300,
+      },
+      { index: 2, kind: "screenshot", status: "skipped", durationMs: 0 },
+    ];
+    // 故意乱序输入：组装侧先按 ts 升序（稳定排序）再走归属
+    const entries = [entry(299, "b"), entry(150, "a"), entry(300, "c")];
+    const trace = buildUitestTrace(1, 1, outcomes, entries, 999);
+    expect(trace.steps[0].network.map((e) => e.url)).toEqual(["a", "b"]);
+    // 含首不含尾：ts=300 不归步 1（区间 [100,300) 右开）
+    expect(trace.steps[1].network.map((e) => e.url)).toEqual(["c"]);
+    expect(trace.steps[2].network).toEqual([]); // 无 startedAt 归属空
+  });
+
+  it("aria 截断：超 TRACE_ARIA_MAX 截到 8192+「…（截断）」尾标；恰 8192 原样；undefined 不落键", () => {
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "act",
+        action: "click",
+        status: "failed",
+        durationMs: 5,
+        startedAt: 1,
+        ariaSnapshot: "a".repeat(TRACE_ARIA_MAX + 808),
+      },
+      {
+        index: 1,
+        kind: "act",
+        action: "fill",
+        status: "failed",
+        durationMs: 5,
+        startedAt: 10,
+        ariaSnapshot: "b".repeat(TRACE_ARIA_MAX),
+      },
+      { index: 2, kind: "screenshot", status: "passed", durationMs: 5 },
+    ];
+    const trace = buildUitestTrace(1, 1, outcomes, [], 99);
+    expect(trace.steps[0].ariaSnapshot).toBe(
+      `${"a".repeat(TRACE_ARIA_MAX)}…（截断）`,
+    );
+    // 恰在上限内（含等值边界）原样透传——不含尾标
+    expect(trace.steps[1].ariaSnapshot).toBe("b".repeat(TRACE_ARIA_MAX));
+    expect(Object.hasOwn(trace.steps[2], "ariaSnapshot")).toBe(false);
+  });
+
+  it("结构：version:1、runId/caseId 透传（number 与 string 双形——D1 收宽）、finishedAt 数字、steps 按 outcomes 序含 skipped、network 全量快照、networkBuffered=条数", () => {
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "goto",
+        status: "passed",
+        durationMs: 50,
+        startedAt: 10,
+      },
+      { index: 1, kind: "screenshot", status: "skipped", durationMs: 0 },
+    ];
+    // y 落一切步区间外（无归属）——顶层 network 仍全量收
+    const entries = [entry(20, "x"), entry(70, "y")];
+    const numeric = buildUitestTrace(42, 7, outcomes, entries, 123_456);
+    expect(numeric.version).toBe(1);
+    expect(numeric.runId).toBe(42);
+    expect(numeric.caseId).toBe(7);
+    expect(numeric.finishedAt).toBe(123_456);
+    expect(numeric.steps.map((s) => [s.index, s.kind, s.status])).toEqual([
+      [0, "goto", "passed"],
+      [1, "screenshot", "skipped"],
+    ]);
+    expect(numeric.network).toEqual(entries);
+    expect(numeric.networkBuffered).toBe(2);
+    // server 形 id（uuid 字符串）同构透传（Task 0 D1：桌面 number、
+    // server uuid string，JSON 落盘天然同形）
+    const stringId = buildUitestTrace("run-uuid", "case-uuid", outcomes, [], 1);
+    expect(stringId.runId).toBe("run-uuid");
+    expect(stringId.caseId).toBe("case-uuid");
+  });
+
+  it("纯函数性：同入参两次调用 deep equal（finishedAt 参数注入无 Date.now 抖动）；归属子集复制非引用；入参数组零改动", () => {
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "act",
+        action: "click",
+        status: "failed",
+        durationMs: 30,
+        startedAt: 5,
+        ariaSnapshot: "x".repeat(TRACE_ARIA_MAX + 1),
+      },
+      { index: 1, kind: "wait", status: "skipped", durationMs: 0 },
+    ];
+    const entries = [entry(40, "late"), entry(10, "early")];
+    const first = buildUitestTrace(1, 2, outcomes, entries, 500);
+    const second = buildUitestTrace(1, 2, outcomes, entries, 500);
+    expect(first).toEqual(second); // deep equal——无隐藏时钟
+    expect(first).not.toBe(second); // 每次调用新对象非缓存引用
+    // 归属子集是复制数组非引用（读侧零计算——裁定 3）
+    expect(first.steps[0].network).not.toBe(entries);
+    // 入参零改动：entries 保原序未被就地排序、outcomes 未被补键改写
+    expect(entries.map((e) => e.url)).toEqual(["late", "early"]);
+    expect(Object.hasOwn(outcomes[1], "startedAt")).toBe(false);
+  });
+
+  it("action 透传：act 步 outcome.action 同值；非 act 步不落键", () => {
+    const outcomes: StepOutcome[] = [
+      {
+        index: 0,
+        kind: "act",
+        action: "click",
+        status: "passed",
+        durationMs: 3,
+        startedAt: 1,
+      },
+      {
+        index: 1,
+        kind: "goto",
+        status: "passed",
+        durationMs: 3,
+        startedAt: 10,
+      },
+    ];
+    const trace = buildUitestTrace(1, 1, outcomes, [], 50);
+    expect(trace.steps[0].action).toBe("click");
+    expect(Object.hasOwn(trace.steps[1], "action")).toBe(false);
   });
 });

@@ -1,8 +1,9 @@
 /**
  * uitest-tools 单测（T8，spec §5 八工具）：SSRF 门禁/无会话统一 fail/
  * snapshot 16KB 截断 + aria 表全文缓存/act ref 折算定位链/expect not 反转
- * 回喂/save_case 轨迹白名单汇总、更新模式 heal 判定、同步验证重放回喂
- * （openEphemeral 必 close）/storageState 缺失与非法 fail 不回显文件内容
+ * 回喂/save_case 轨迹白名单汇总、更新模式 heal 判定（EN11 排除基建故
+ * 障）、同步验证重放回喂（EN11 失败步 aria/网络摘要段）/storageState
+ * 缺失与非法 fail 不回显文件内容
  * （Review Focus 4）。host/repo/screencast/driver（mock page 经真实
  * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
  * UitestHost（launch mock）验端到端受控文案。
@@ -846,6 +847,83 @@ describe("uitest_save_case", () => {
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);
   });
 
+  /** EN11（工程版批 3 Task 4）：失败步 aria 快照回喂——ephemeral page 挂
+   *  ariaSnapshot 面即经 makePlaywrightDriver 接线（16KB 截断在 driver
+   *  面），runner 失败步补捕 outcome.ariaSnapshot，save_case 回喂成段 */
+  it("失败步 ariaSnapshot 在 outcome → 回喂含 aria 段（截断标注）；网络条目空 → 无网络段", async () => {
+    const ephemeralPage = makePage({ bodyText: "登录成功" });
+    // >16KB：截断标注由 driver 面追加（16384 + 「…（截断）」）
+    const bigAria = `- button "提交" [ref=e9]\n${"x".repeat(17000)}`;
+    Object.assign(ephemeralPage, {
+      ariaSnapshot: vi.fn(async () => bigAria),
+      // on 面在场但不 fire 事件 → network() 有面零条目 → 摘要段省略
+      on: vi.fn(),
+    });
+    ephemeralPage.cssLocator.click.mockRejectedValue(new Error("元素不可点击"));
+    const harness = makeHarness({ ephemeralPage });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "自愈",
+    });
+    const text = toolResultText(out);
+    expect(text).toContain("失败步 aria 快照（自愈上下文）：");
+    expect(text).toContain('- button "提交" [ref=e9]');
+    expect(text).toContain("…（截断）");
+    // 网络记录面在场但零条目 → 无网络摘要段
+    expect(text).not.toContain("本次重放网络请求");
+  });
+
+  /** EN11（工程版批 3 Task 4，裁定 4）：网络摘要段——EN9 记录面经
+   *  makePlaywrightDriver 的 page.on 三事件接线；goto 步内 fire
+   *  request/requestfinished 配对补 status */
+  it("run failed + 网络条目在 → 回喂含网络摘要段（#N method url → status）", async () => {
+    const ephemeralPage = makePage({ bodyText: "登录成功" });
+    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
+    Object.assign(ephemeralPage, {
+      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
+        const list = netHandlers.get(ev) ?? [];
+        list.push(handler);
+        netHandlers.set(ev, list);
+      }),
+    });
+    const fakeReq = (url: string, method: string) => ({
+      url: () => url,
+      method: () => method,
+      response: async () => ({ status: () => 200 }),
+    });
+    ephemeralPage.goto.mockImplementation(async () => {
+      for (const h of netHandlers.get("request") ?? []) {
+        h(fakeReq("https://api.example.com/login", "GET"));
+      }
+      for (const h of netHandlers.get("requestfinished") ?? []) {
+        h(fakeReq("https://api.example.com/login", "GET"));
+      }
+    });
+    ephemeralPage.cssLocator.click.mockRejectedValue(new Error("元素不可点击"));
+    const harness = makeHarness({ ephemeralPage });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "自愈",
+    });
+    const text = toolResultText(out);
+    expect(text).toContain("本次重放网络请求（1 条）：");
+    expect(text).toContain("#0 GET https://api.example.com/login → 200");
+    // 无 aria 面（page 无 ariaSnapshot 键）→ 无 aria 段
+    expect(text).not.toContain("失败步 aria 快照");
+  });
+
   it("更新模式 heal 判定（R10）：caseId 且最近 run failed → heal", async () => {
     const repo = makeRepoMock();
     repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
@@ -896,6 +974,53 @@ describe("uitest_save_case", () => {
     await fresh.byName("uitest_save_case").execute(CTX, { name: "新" });
     expect(fresh.repo.lastRunOfCase).not.toHaveBeenCalled();
     expect(fresh.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+  });
+
+  /** EN11 裁定 2（工程版批 3 Task 4）：failed∧error——error 非空=基建
+   *  故障（stopOnFailure=false 先步 failed 后 run error），LLM 改 steps
+   *  修不了，不误标 heal；error=null（含 undefined 缺省）仍纯断言失败 */
+  it("heal 判定：last status=failed 且 error=null → triggerType=heal（既有回归）", async () => {
+    const repo = makeRepoMock();
+    repo.lastRunOfCase.mockResolvedValue({
+      id: 9,
+      status: "failed",
+      error: null,
+    });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+    });
+    expect(repo.createRun.mock.calls[0][0]).toMatchObject({
+      caseId: 12,
+      triggerType: "heal",
+    });
+    expect(toolResultText(out)).toContain("triggerType=heal");
+  });
+
+  it("heal 判定：last status=failed 且 error 非空 → triggerType=ai（裁定 2）", async () => {
+    const repo = makeRepoMock();
+    repo.lastRunOfCase.mockResolvedValue({
+      id: 9,
+      status: "failed",
+      error: "运行异常中断: net::ERR_CONNECTION_REFUSED",
+    });
+    const harness = makeHarness({ repo });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "改名",
+      caseId: 12,
+    });
+    expect(repo.createRun.mock.calls[0][0]).toMatchObject({
+      caseId: 12,
+      triggerType: "ai",
+    });
+    expect(toolResultText(out)).toContain("triggerType=ai");
   });
 
   it("显式 steps：合法照跑；非法 kind → fail 步骤校验", async () => {
@@ -1040,7 +1165,9 @@ describe("uitest_save_case", () => {
       name: "坏 JSON",
       configJson: "{not-json",
     });
-    expect(toolResultText(badJson)).toContain("configJson 校验失败");
+    // P3 双前缀收口（批 3 Task 4）：core parseCaseConfig 的 message 单份
+    // 前缀透传（解析/校验各自指名），工具面不再叠「configJson 校验失败: 」
+    expect(toolResultText(badJson)).toContain("configJson 解析失败");
     expect(toolResultText(badJson)).toContain("非合法 JSON");
     const badShape = await harness.byName("uitest_save_case").execute(CTX, {
       name: "坏结构",
@@ -1048,6 +1175,10 @@ describe("uitest_save_case", () => {
     });
     expect(toolResultText(badShape)).toContain("configJson 校验失败");
     expect(toolResultText(badShape)).toContain("retryCount");
+    // 双前缀防线：前缀恰一次（旧工具面包装会叠成两次）
+    expect(toolResultText(badShape).match(/configJson 校验失败/g)).toHaveLength(
+      1,
+    );
     expect(harness.repo.createCase).not.toHaveBeenCalled();
   });
 

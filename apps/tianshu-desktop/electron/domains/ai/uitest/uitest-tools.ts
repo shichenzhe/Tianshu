@@ -831,9 +831,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         try {
           parsed = parseCaseConfig(args.configJson);
         } catch (e) {
-          return fail(
-            `configJson 校验失败: ${e instanceof Error ? e.message : String(e)}`,
-          );
+          // P3 双前缀收口：core parseCaseConfig 抛的 message 本就含
+          // 「configJson 解析/校验失败：」前缀——工具面透传不再叠包
+          return fail(e instanceof Error ? e.message : String(e));
         }
         if (parsed === null) {
           return fail("configJson 校验失败: 内容为空");
@@ -876,7 +876,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             throw new Error("已发布用例请在团队区编辑");
           }
           const last = await repo.lastRunOfCase(args.caseId);
-          if (last?.status === "failed") triggerType = "heal";
+          // failed∧error 裁定（批内裁定 2）：error 非空=基建故障
+          //（stopOnFailure=false 先步 failed 后 run error）——LLM 改
+          // steps 修不了，不误标 heal；== null 兼 null/undefined 双缺省
+          if (last?.status === "failed" && last.error == null) {
+            triggerType = "heal";
+          }
           // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
           // 新铸回写 credentialId，两分支落位均清 relPath 残留（终审 I1
           // 清空语义=迁移完成；就地刷新同款并入 null——杂项收尾批核销
@@ -1105,6 +1110,29 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               firstFail.detail ?? "未提供 detail"
             }`,
           );
+          // EN11 失败步 aria 快照回喂：Task 3 双档语义——捕获失败键在值
+          // undefined / 无面驱动键缺席，统一以 !== undefined 判「有内容」
+          if (firstFail.ariaSnapshot !== undefined) {
+            lines.push(
+              `失败步 aria 快照（自愈上下文）：\n${firstFail.ariaSnapshot}`,
+            );
+          }
+          // EN11 网络摘要（裁定 4 全量 ≤20 条）：区分「元素没了」vs
+          //「接口挂了」——LLM 自行关联；network 是可选键（替身 page 无
+          // on 面=无记录面），判空调用、零条目时摘要段省略
+          const netEntries =
+            driver.network !== undefined ? driver.network().slice(0, 20) : [];
+          if (netEntries.length > 0) {
+            lines.push(
+              `本次重放网络请求（${netEntries.length} 条）：\n` +
+                netEntries
+                  .map(
+                    (e, i) =>
+                      `#${i} ${e.method} ${e.url} → ${e.status ?? "未完成"}`,
+                  )
+                  .join("\n"),
+            );
+          }
         }
         if (results.error !== undefined) {
           lines.push(`运行级异常：${results.error}`);

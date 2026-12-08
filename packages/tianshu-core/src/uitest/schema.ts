@@ -12,6 +12,9 @@
  *   嵌套深度 ≤2 守卫 + loop over/count 二选一）+ EN4 expect matcher
  *   五属性态（attr/title/enabled/editable/checked）与 wait
  *   netMock/networkidle 两态（urlPattern/times 透传，执行面批 2）。
+ * - 工程版批 4（2026-12-08）：EN12 视觉增强 schema 面——expect 臂
+ *   maskLocators 平级字段（比对前涂黑区域的定位链，仅 screenshot
+ *   有语义，schema 只透传）。
  */
 import { z } from "zod";
 
@@ -81,6 +84,10 @@ export type UitestStep =
         | "checked"
         | "screenshot";
       locators?: LocatorChain;
+      /** EN12 mask（工程版批 4）：比对前涂黑区域的定位链——args 装不下
+       * 结构化数组，平级字段落位（plan 裁定 1）；仅 matcher=screenshot
+       * 有语义，其余 matcher 执行面静默忽略（照 locators 宽容先例） */
+      maskLocators?: LocatorChain[];
       args: Record<string, string | number>;
       not?: boolean;
       timeoutMs?: number;
@@ -191,6 +198,7 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
       // attr/title/enabled/editable/checked（EN4）五属性态——attr 经
       // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
       // 文案），schema 只透传
+      // maskLocators（批 4 EN12）：涂黑区域定位链，schema 只透传
       matcher: z.enum([
         "text",
         "visible",
@@ -205,6 +213,7 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         "screenshot",
       ]),
       locators: z.array(locatorHintSchema).optional(),
+      maskLocators: z.array(locatorHintSchema).optional(),
       args: z.record(z.string(), z.union([z.string(), z.number()])),
       not: z.boolean().optional(),
       timeoutMs: z.number().optional(),

@@ -13,6 +13,8 @@
 // 工程版批 1 Task 3 追加：matcher/wait 扩充（EN4）——五属性 matcher
 // （attr/title/enabled/editable/checked）合法样例、wait netMock/
 // networkidle 两新态（netMock urlPattern/times 透传，执行面批 2）。
+// 工程版批 4 追加（EN12）：expect 臂 maskLocators 平级字段透传（涂黑
+// 区域定位链——uitestStepSchema 模块私有未导出，经 parseSteps 校验）。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -323,5 +325,21 @@ describe("matcher/wait 扩充（EN4）", () => {
       },
     ];
     expect(() => parseSteps(JSON.stringify(steps))).not.toThrow();
+  });
+});
+
+describe("expect maskLocators（EN12 批 4）", () => {
+  it("expect 臂 maskLocators 结构化数组透传（EN12 批 4）", () => {
+    // uitestStepSchema 模块私有未导出（Task 0 核查点 10）——经既有
+    // parseSteps(JSON.stringify(step)) 形态校验透传
+    const steps = [
+      {
+        kind: "expect",
+        matcher: "screenshot",
+        args: {},
+        maskLocators: [{ by: "css", selector: ".timestamp" }],
+      },
+    ];
+    expect(parseSteps(JSON.stringify(steps))).toEqual(steps);
   });
 });

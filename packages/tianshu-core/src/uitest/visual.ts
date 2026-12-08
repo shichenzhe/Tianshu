@@ -12,6 +12,9 @@
  *   配置面改动；锁 5.3.0 保 dist require/jest/bundle 三消费面零配置
  *   改动，且 @types/pixelmatch 5.x 直接对齐，比对 API（threshold 选项
  *   + diff 图回填 + Buffer 形参）与 6+ 零差异。pngjs ^7 CJS。
+ * - 工程版批 4（2026-12-08 EN12）：mask 涂色与多 viewport 基线三导出
+ *   ——baselineFileName 基线文件名单源 / readPngSize IHDR 零解码读
+ *   尺寸 / maskRegions 矩形 clip 涂黑（runner 接线在后续任务）。
  */
 import pixelmatch from "pixelmatch";
 import { PNG } from "pngjs";
@@ -67,4 +70,60 @@ export function compareVisual(i: VisualCompareInput): VisualCompareResult {
   const diffRatio = diffPixels / (width * height);
   if (diffRatio <= i.maxDiffRatio) return { kind: "pass" };
   return { kind: "diff", diffRatio, diffPng: PNG.sync.write(diff) };
+}
+
+/** EN12 mask/多 viewport（工程版批 4）：坐标矩形（Playwright boundingBox
+ * 形状；元素级坐标系平移换算在 runner，本函数只按入参涂色） */
+export interface MaskRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 多 viewport 基线文件名单源（EN12）：step-<n>@<w>x<h>.png——宿主四处
+ * （makeReplayVisual/makeCaptureVisual/makeServerVisualContext/setBaseline）
+ * 经此拼接，杜绝格式漂移 */
+export function baselineFileName(
+  stepIndex: number,
+  viewport: { width: number; height: number },
+): string {
+  return `step-${stepIndex}@${viewport.width}x${viewport.height}.png`;
+}
+
+/** PNG IHDR 尺寸读取（零解码）：签名 8B + 长度 4B + "IHDR" 4B 后即宽高
+ * （offset 16/20，big-endian uint32）——setBaseline 落新名按实际尺寸消费 */
+export function readPngSize(png: Buffer): { width: number; height: number } {
+  if (png.length < 24 || png.readUInt32BE(12) !== 0x49484452) {
+    throw new Error("非 PNG 数据（IHDR 缺失）");
+  }
+  return { width: png.readUInt32BE(16), height: png.readUInt32BE(20) };
+}
+
+/** mask 涂色纯黑（裁定 3：最简单可预测） */
+const MASK_RGB = [0, 0, 0] as const;
+
+/**
+ * mask 涂色（EN12，纯函数）：逐矩形与图框求交（clip——负坐标/越界安全
+ * 裁掉）后涂纯黑，alpha 保持原值。返回重编码 Buffer（visual 步低频，
+ * 双编解码损耗接受——不改 compareVisual 接口，捕获与比对两侧同一语义：
+ * 基线即涂色图，重放 actual 亦涂色图）。
+ */
+export function maskRegions(png: Buffer, rects: MaskRect[]): Buffer {
+  const img = PNG.sync.read(png);
+  for (const r of rects) {
+    const x0 = Math.max(0, Math.floor(r.x));
+    const y0 = Math.max(0, Math.floor(r.y));
+    const x1 = Math.min(img.width, Math.ceil(r.x + r.width));
+    const y1 = Math.min(img.height, Math.ceil(r.y + r.height));
+    for (let y = y0; y < y1; y++) {
+      for (let x = x0; x < x1; x++) {
+        const idx = (img.width * y + x) << 2;
+        img.data[idx] = MASK_RGB[0];
+        img.data[idx + 1] = MASK_RGB[1];
+        img.data[idx + 2] = MASK_RGB[2];
+      }
+    }
+  }
+  return PNG.sync.write(img);
 }

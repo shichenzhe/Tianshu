@@ -4,10 +4,18 @@
 // 回传。合成图一律实色块 + alpha 恒 255：pixelmatch 的 AA 判定在实色
 // 均匀区域恒 false，差像素计数即块面积，边界例的等号语义不被计数漂移
 // 打穿。
+// 工程版批 4（EN12）追加：baselineFileName 文件名拼接 / readPngSize
+// IHDR 零解码读尺寸（非 PNG throw）/ maskRegions 矩形 clip 涂黑（矩形
+// 外保持原色、负坐标越界安全、空数组等效图）。
 import { describe, expect, it } from "vitest";
 import { PNG } from "pngjs";
 
-import { compareVisual } from "./visual";
+import {
+  baselineFileName,
+  compareVisual,
+  maskRegions,
+  readPngSize,
+} from "./visual";
 
 type Rgb = [number, number, number];
 
@@ -38,6 +46,18 @@ function canvasWithBlock(
 /** 全画布实色 png */
 function solidPng(w: number, h: number, rgb: Rgb): Buffer {
   return canvasWithBlock(w, h, w, h, rgb, rgb);
+}
+
+/** 全画布实色 png（EN12 批 4 用例助手，与 solidPng 同义——一维直填形态） */
+function makePng(w: number, h: number, rgb: [number, number, number]): Buffer {
+  const img = new PNG({ width: w, height: h });
+  for (let i = 0; i < img.data.length; i += 4) {
+    img.data[i] = rgb[0];
+    img.data[i + 1] = rgb[1];
+    img.data[i + 2] = rgb[2];
+    img.data[i + 3] = 255;
+  }
+  return PNG.sync.write(img);
 }
 
 describe("compareVisual", () => {
@@ -101,5 +121,60 @@ describe("compareVisual", () => {
       baselineSize: { w: 10, h: 10 },
       actualSize: { w: 20, h: 20 },
     });
+  });
+});
+
+describe("baselineFileName", () => {
+  it("按 step-<n>@<w>x<h>.png 拼接", () => {
+    expect(baselineFileName(3, { width: 1280, height: 720 })).toBe(
+      "step-3@1280x720.png",
+    );
+  });
+});
+
+describe("readPngSize", () => {
+  it("读 IHDR 宽高（零解码）", () => {
+    const png = makePng(320, 200, [255, 0, 0]);
+    expect(readPngSize(png)).toEqual({ width: 320, height: 200 });
+  });
+  it("非 PNG 数据 throw", () => {
+    expect(() => readPngSize(Buffer.from("not a png"))).toThrow(/PNG/);
+  });
+});
+
+describe("maskRegions", () => {
+  it("矩形内涂黑，矩形外保持原色", () => {
+    const png = makePng(4, 4, [255, 255, 255]);
+    const out = maskRegions(png, [{ x: 1, y: 1, width: 2, height: 1 }]);
+    const img = PNG.sync.read(out);
+    // (0,0) 保持白
+    expect(img.data[0]).toBe(255);
+    // (1,1) 涂黑
+    const idx = (4 * 1 + 1) << 2;
+    expect(img.data[idx]).toBe(0);
+    expect(img.data[idx + 1]).toBe(0);
+    expect(img.data[idx + 2]).toBe(0);
+    // alpha 不动
+    expect(img.data[idx + 3]).toBe(255);
+  });
+  it("负坐标与越界矩形 clip 安全（不炸不涂出界）", () => {
+    const png = makePng(4, 4, [255, 255, 255]);
+    const out = maskRegions(png, [
+      { x: -2, y: -2, width: 4, height: 4 },
+      { x: 3, y: 3, width: 10, height: 10 },
+    ]);
+    const img = PNG.sync.read(out);
+    // (0,0) 被第一个矩形涂黑（交集部分）
+    expect(img.data[0]).toBe(0);
+    // (3,3) 被第二个矩形涂黑
+    const idx = (4 * 3 + 3) << 2;
+    expect(img.data[idx]).toBe(0);
+  });
+  it("空矩形数组返回等效图（可解码且尺寸不变）", () => {
+    const png = makePng(4, 4, [10, 20, 30]);
+    const img = PNG.sync.read(maskRegions(png, []));
+    expect(img.width).toBe(4);
+    expect(img.height).toBe(4);
+    expect(img.data[0]).toBe(10);
   });
 });

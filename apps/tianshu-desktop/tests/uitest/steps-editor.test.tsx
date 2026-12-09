@@ -718,3 +718,73 @@ describe("StepsEditor JSON 查看态/编辑态两态", () => {
     expect(saved).toEqual(['[{"kind":"goto","url":"/json-edit"}]']);
   });
 });
+
+/** 批7 块结构化编辑（StepListEditor 嵌套内核）：顶层添加菜单补
+ *  loop/branch 两项（八 kind）；块展开体嵌 depth+1 子列表——添加菜单
+ *  滤 loop/branch（深度 ≤2 裁定），子列表 CRUD/表单编辑回写整步经
+ *  顶层 commit 单源入 undo 栈（编排态 props 不下发子列表） */
+describe("StepsEditor 块结构化编辑（批7：StepListEditor 嵌套内核）", () => {
+  const LOOP_WITH_CHILD: UitestStep = {
+    kind: "loop",
+    over: "items",
+    steps: [GOTO_A],
+  };
+
+  it("顶层「添加步骤」菜单含循环/分支（八 kind）", async () => {
+    render(<StepsEditor steps={[]} onChange={vi.fn()} />);
+    const trigger = screen.getByRole("button", { name: "添加步骤" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    expect(await screen.findByRole("menuitem", { name: "循环" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "分支" })).toBeTruthy();
+    expect(screen.getAllByRole("menuitem")).toHaveLength(8);
+  });
+
+  it("展开 loop 块：子列表添加菜单滤循环/分支；块内添加/子步编辑经顶层 commit 入 undo 栈", async () => {
+    const onChange = vi.fn();
+    render(<StepsEditor steps={[LOOP_WITH_CHILD]} onChange={onChange} />);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    // 块展开体子列表在场（子卡 = 块内 goto）
+    expect(screen.getAllByTestId("step-sublist")).toHaveLength(1);
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2);
+    // 子列表「添加步骤」菜单：无循环/分支（深度拦截），原子 kind 可加
+    const subTrigger = screen.getAllByRole("button", { name: "添加步骤" })[1];
+    fireEvent.pointerDown(subTrigger, { button: 0 });
+    fireEvent.click(subTrigger);
+    expect(screen.queryByRole("menuitem", { name: "循环" })).toBeNull();
+    expect(screen.queryByRole("menuitem", { name: "分支" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "截图" }));
+    await waitFor(() =>
+      expect(onChange).toHaveBeenLastCalledWith([
+        {
+          kind: "loop",
+          over: "items",
+          steps: [GOTO_A, makeDefaultStep("screenshot")],
+        },
+      ]),
+    );
+    // 子步表单编辑（展开子卡改 url）同经顶层 commit
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    fireEvent.change(screen.getByLabelText("目标地址"), {
+      target: { value: "/b" },
+    });
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        kind: "loop",
+        over: "items",
+        steps: [{ kind: "goto", url: "/b" }, makeDefaultStep("screenshot")],
+      },
+    ]);
+    // undo 两跳分别回退子步编辑与子步添加（history 单源在顶层）
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onChange).toHaveBeenLastCalledWith([
+      {
+        kind: "loop",
+        over: "items",
+        steps: [GOTO_A, makeDefaultStep("screenshot")],
+      },
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "撤销" }));
+    expect(onChange).toHaveBeenLastCalledWith([LOOP_WITH_CHILD]);
+  });
+});

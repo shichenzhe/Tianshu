@@ -248,6 +248,137 @@ describe("firstIncompleteStep 首个不完整步检索（保存闸共用单源�
   });
 });
 
+/** 批7 块结构化编辑：loop/branch 模板、块级完整度（R3 不递归）与
+ *  firstIncompleteStep 递归化（保存闸定位到块内子步——index=顶层块
+ *  index、reason=块内首个不完整子步键、childIndex 可选精确标注） */
+describe("makeDefaultStep 块 kind 默认模板（批7 R2：保持现款形状）", () => {
+  it("loop = count:2 固定次数源、无 over 键；branch = condition 缺省 eq + 显式 else:[]", () => {
+    expect(makeDefaultStep("loop")).toEqual({
+      kind: "loop",
+      count: 2,
+      steps: [],
+    });
+    expect(makeDefaultStep("branch")).toEqual({
+      kind: "branch",
+      condition: { left: "", op: "eq", right: "" },
+      then: [],
+      else: [],
+    });
+  });
+});
+
+describe("stepIncompleteReason 块级完整度（批7 R3：卡片级不递归子步）", () => {
+  const OK_CHILD: UitestStep = { kind: "goto", url: "/a" };
+
+  it("loop：源缺（over/count 皆无）/ 源空串 / 块空 → 块级原因；子步不完整不归块卡红边", () => {
+    expect(stepIncompleteReason({ kind: "loop", steps: [] })).toBe(
+      "reasonLoopSource",
+    );
+    expect(stepIncompleteReason({ kind: "loop", count: 2, steps: [] })).toBe(
+      "reasonBlockSteps",
+    );
+    expect(
+      stepIncompleteReason({ kind: "loop", over: "", steps: [OK_CHILD] }),
+    ).toBe("reasonLoopSource");
+    // R3：子步缺 url 不影响块卡自身完整度（递归归 firstIncompleteStep）
+    expect(
+      stepIncompleteReason({
+        kind: "loop",
+        over: "items",
+        steps: [{ kind: "goto", url: "" }],
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "loop", over: "items", steps: [OK_CHILD] }),
+    ).toBeNull();
+  });
+
+  it("branch：条件左值空 / then 空 → 块级原因；else 空合法", () => {
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "", op: "eq", right: "x" },
+        then: [OK_CHILD],
+      }),
+    ).toBe("reasonBranchCondition");
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "${flag}", op: "exists" },
+        then: [],
+      }),
+    ).toBe("reasonBlockSteps");
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "a", op: "eq", right: "b" },
+        then: [OK_CHILD],
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "a", op: "eq", right: "b" },
+        then: [OK_CHILD],
+        else: [],
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("firstIncompleteStep 块递归（批7：保存闸定位到块内子步）", () => {
+  it("loop 块内子步不完整 → 顶层块 index + 子步 reason + childIndex", () => {
+    expect(
+      firstIncompleteStep([
+        { kind: "goto", url: "/a" },
+        {
+          kind: "loop",
+          over: "items",
+          steps: [{ kind: "screenshot" }, { kind: "goto", url: "" }],
+        },
+      ]),
+    ).toEqual({ index: 1, reason: "reasonUrl", childIndex: 1 });
+  });
+
+  it("branch 两臂递归：then 完整、else 子步不完整 → 命中 else 子步", () => {
+    expect(
+      firstIncompleteStep([
+        {
+          kind: "branch",
+          condition: { left: "${flag}", op: "exists" },
+          then: [{ kind: "goto", url: "/a" }],
+          else: [{ kind: "act", action: "click", locators: [] }],
+        },
+      ]),
+    ).toEqual({ index: 0, reason: "reasonLocators", childIndex: 0 });
+  });
+
+  it("块自身不完整优先返回（块级 reason、无 childIndex）", () => {
+    expect(
+      firstIncompleteStep([
+        { kind: "loop", steps: [{ kind: "goto", url: "" }] },
+      ]),
+    ).toEqual({ index: 0, reason: "reasonLoopSource" });
+  });
+
+  it("块完整且子步全完整 → null（else 臂缺席亦通过）", () => {
+    expect(
+      firstIncompleteStep([
+        { kind: "loop", count: 2, steps: [{ kind: "goto", url: "/a" }] },
+      ]),
+    ).toBeNull();
+    expect(
+      firstIncompleteStep([
+        {
+          kind: "branch",
+          condition: { left: "a", op: "eq", right: "b" },
+          then: [{ kind: "screenshot" }],
+        },
+      ]),
+    ).toBeNull();
+  });
+});
+
 describe("StepForm goto", () => {
   it("url 输入产出整步新对象；timeout 空=不写键、填数=写数值键（往返零改写）", () => {
     const { last } = renderStepForm(makeDefaultStep("goto"));
@@ -447,6 +578,165 @@ describe("StepForm extract / screenshot", () => {
       target: { value: "" },
     });
     expect(last()).toEqual({ kind: "screenshot" });
+  });
+});
+
+/** 批7 LoopForm：over/count 二选一不变式（切换互斥清对方键——
+ *  withOptionalKey）、as 可选键；块内子列表为 StepListEditor depth+1
+ *  （添加/编辑回写整步对象经 onChange 上抛） */
+describe("StepForm loop（over/count 二选一不变式）", () => {
+  it("默认固定次数：切「遍历变量」清 count 写 over；切回清 over 写 count 缺省 2；次数可改", async () => {
+    const { last } = renderStepForm(makeDefaultStep("loop"));
+    await selectOption(screen.getByLabelText("循环源"), "遍历变量");
+    expect(last()).toEqual({ kind: "loop", over: "", steps: [] });
+    fireEvent.change(screen.getByLabelText("变量名"), {
+      target: { value: "items" },
+    });
+    expect(last()).toEqual({ kind: "loop", over: "items", steps: [] });
+    await selectOption(screen.getByLabelText("循环源"), "固定次数");
+    expect(last()).toEqual({ kind: "loop", count: 2, steps: [] });
+    fireEvent.change(screen.getByLabelText("循环次数"), {
+      target: { value: "5" },
+    });
+    expect(last()).toEqual({ kind: "loop", count: 5, steps: [] });
+  });
+
+  it("as 可选：填写写键、清空删键（缺省 item 占位提示在场）", () => {
+    const { last } = renderStepForm({ kind: "loop", over: "items", steps: [] });
+    expect(screen.getByPlaceholderText("缺省 item")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("元素变量名（可选）"), {
+      target: { value: "row" },
+    });
+    expect(last()).toEqual({
+      kind: "loop",
+      over: "items",
+      as: "row",
+      steps: [],
+    });
+    fireEvent.change(screen.getByLabelText("元素变量名（可选）"), {
+      target: { value: "" },
+    });
+    expect(last()).toEqual({ kind: "loop", over: "items", steps: [] });
+  });
+
+  it("子步列表：块内「添加步骤」入 steps（回写整步对象）", async () => {
+    const { last } = renderStepForm({
+      kind: "loop",
+      over: "items",
+      steps: [{ kind: "goto", url: "/a" }],
+    });
+    // 块内子卡在场（StepForm 直挂无顶层工具条：添加步骤按钮唯一）
+    expect(screen.getAllByTestId("step-card")).toHaveLength(1);
+    const subAdd = screen.getByRole("button", { name: "添加步骤" });
+    fireEvent.pointerDown(subAdd, { button: 0 });
+    fireEvent.click(subAdd);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "截图" }));
+    expect(last()).toEqual({
+      kind: "loop",
+      over: "items",
+      steps: [{ kind: "goto", url: "/a" }, { kind: "screenshot" }],
+    });
+  });
+
+  it("子步表单编辑回写：展开子卡改 url 产出整块新对象", () => {
+    const { last } = renderStepForm({
+      kind: "loop",
+      over: "items",
+      steps: [{ kind: "goto", url: "/a" }],
+    });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.change(screen.getByLabelText("目标地址"), {
+      target: { value: "/b" },
+    });
+    expect(last()).toEqual({
+      kind: "loop",
+      over: "items",
+      steps: [{ kind: "goto", url: "/b" }],
+    });
+  });
+});
+
+/** 批7 BranchForm：条件三要素（op=exists 时 right 隐藏且切走清键、
+ *  左值 ${var} 形态占位提示）、then/else 两臂子列表独立回写（else 清空
+ *  后不写键——withOptionalKey） */
+describe("StepForm branch（条件三要素 + then/else 两臂）", () => {
+  it("left/op 编辑产出 condition；op=exists 时 right 隐藏且键剔除、左值 ${var} 占位提示", async () => {
+    const { last } = renderStepForm(makeDefaultStep("branch"));
+    fireEvent.change(screen.getByLabelText("条件左值"), {
+      target: { value: "${flag}" },
+    });
+    expect(last()).toMatchObject({
+      condition: { left: "${flag}", op: "eq", right: "" },
+    });
+    await selectOption(screen.getByLabelText("比较符"), "exists");
+    // exists：right 输入隐藏 + 键剔除
+    expect(screen.queryByLabelText("条件右值")).toBeNull();
+    expect(last()).toEqual({
+      kind: "branch",
+      condition: { left: "${flag}", op: "exists" },
+      then: [],
+      else: [],
+    });
+    expect(
+      screen.getByPlaceholderText(
+        "exists 判断变量存在：左值用 ${var} 整体形态，不插值",
+      ),
+    ).toBeTruthy();
+    await selectOption(screen.getByLabelText("比较符"), "contains");
+    fireEvent.change(screen.getByLabelText("条件右值"), {
+      target: { value: "admin" },
+    });
+    expect(last()).toMatchObject({
+      condition: { left: "${flag}", op: "contains", right: "admin" },
+    });
+    fireEvent.change(screen.getByLabelText("条件右值"), {
+      target: { value: "" },
+    });
+    const cleared = last();
+    if (cleared.kind !== "branch") throw new Error("expected branch step");
+    expect(cleared.condition).not.toHaveProperty("right");
+    expect(cleared.condition).toEqual({ left: "${flag}", op: "contains" });
+  });
+
+  it("then/else 两臂子列表独立回写；else 清空后不写键（withOptionalKey）", async () => {
+    const initial: UitestStep = {
+      kind: "branch",
+      condition: { left: "a", op: "eq", right: "b" },
+      then: [{ kind: "goto", url: "/a" }],
+      else: [],
+    };
+    const { last } = renderStepForm(initial);
+    // 两臂各持一个「添加步骤」菜单（文档序：then 在前 else 在后）
+    let addButtons = screen.getAllByRole("button", { name: "添加步骤" });
+    expect(addButtons).toHaveLength(2);
+    fireEvent.pointerDown(addButtons[0], { button: 0 });
+    fireEvent.click(addButtons[0]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "截图" }));
+    expect(last()).toEqual({
+      kind: "branch",
+      condition: { left: "a", op: "eq", right: "b" },
+      then: [{ kind: "goto", url: "/a" }, { kind: "screenshot" }],
+      else: [],
+    });
+    addButtons = screen.getAllByRole("button", { name: "添加步骤" });
+    fireEvent.pointerDown(addButtons[1], { button: 0 });
+    fireEvent.click(addButtons[1]);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "等待" }));
+    expect(last()).toEqual({
+      kind: "branch",
+      condition: { left: "a", op: "eq", right: "b" },
+      then: [{ kind: "goto", url: "/a" }, { kind: "screenshot" }],
+      else: [{ kind: "wait", for: "timeout", ms: 1000 }],
+    });
+    // 删 else 内子步 → else 键剔除（空数组不写键；then 臂不受扰）
+    const deleteButtons = screen.getAllByRole("button", { name: "删除此步" });
+    expect(deleteButtons).toHaveLength(3);
+    fireEvent.click(deleteButtons[2]);
+    expect(last()).toEqual({
+      kind: "branch",
+      condition: { left: "a", op: "eq", right: "b" },
+      then: [{ kind: "goto", url: "/a" }, { kind: "screenshot" }],
+    });
   });
 });
 

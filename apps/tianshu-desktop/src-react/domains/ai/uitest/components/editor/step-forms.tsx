@@ -1,23 +1,31 @@
 // src-react/domains/ai/uitest/components/editor/step-forms.tsx
 /**
- * 六 kind 结构化表单分派（编辑器第一批 Task 5，spec R1/R3 与 §5）：
+ * 六 kind 结构化表单分派（编辑器第一批 Task 5，spec R1/R3 与 §5；批7 补
+ * loop/branch 块表单）：
  * - makeDefaultStep：kind → 默认模板步（R3——新增即刻可见可编辑，允许
  *   暂不完整，保存闸拦截在 StepsEditor 层）；
  * - stepIncompleteReason：字段级完整度单源（§5 双层校验的前置层，zod
  *   parseSteps 仍作最终防线）——返回 i18n key（reasonUrl 等），卡片层
- *   `` t(`uitest:editor.${reason}`) `` 渲染；
+ *   `` t(`uitest:editor.${reason}`) `` 渲染；R3 裁定：loop/branch 卡片级
+ *   只查块自身（over/count 恰一、块非空、条件非空）不递归子步——递归
+ *   归 firstIncompleteStep（保存闸），避免子列表编辑中整块恒红；
+ * - firstIncompleteStep（批7 递归化）：进块 steps/then/else 查子步——
+ *   index=顶层块 index、reason=块内首个不完整子步键、childIndex 可选
+ *   精确标注（两消费点 CaseDetailView/TeamLibraryPanel 的
+ *   `` t("uitest:editor.incomplete") `` toast 签名零改动）；
  * - StepForm：受控分派表单——任何输入变更即 onChange 整步新对象（不可
  *   变，不维护内部步骤副本）；可选字段（timeoutMs/not/value/note/ms/
  *   args 条目）空值=不写键（产出对象不含 undefined 值键——往返零改
  *   写）；act.action / expect.matcher / wait.for 用 Select 枚举（原始
  *   枚举值作选项文案，与 display 摘要口径一致），值字段按枚举条件渲染；
  *   expect 参数键约定与 driver 对齐（text/contains/value/expected，
- *   screenshot 另有可选 maxDiffRatio）。
+ *   screenshot 另有可选 maxDiffRatio）；depth 透传（批7）——loop/branch
+ *   块体的子列表挂 StepListEditor depth+1（块内禁再嵌块）。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type { BranchCondition, UitestStep } from "@tianshu/core/uitest/schema";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -31,6 +39,9 @@ import { Switch } from "@/components/ui/switch";
 import { KIND_ICON } from "../StepTimeline";
 import { kindLabelKey } from "../../lib/display";
 import { hintValueOf, LocatorChainEditor } from "./locator-chain-editor";
+// 批7 块表单子列表内核（与 steps-editor 循环 import：双方均函数声明组件，
+// 绑定仅渲染期解引，ESM live binding 安全——见 steps-editor 头注）
+import { StepListEditor } from "./steps-editor";
 
 type GotoStep = Extract<UitestStep, { kind: "goto" }>;
 type ActStep = Extract<UitestStep, { kind: "act" }>;
@@ -38,13 +49,15 @@ type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
 type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
 type WaitStep = Extract<UitestStep, { kind: "wait" }>;
 type ScreenshotStep = Extract<UitestStep, { kind: "screenshot" }>;
+type LoopStep = Extract<UitestStep, { kind: "loop" }>;
+type BranchStep = Extract<UitestStep, { kind: "branch" }>;
 
 /** 表单产出汇（整步新对象上抛） */
 type StepSink = (next: UitestStep) => void;
 
 /** kind → 默认模板步（spec R3；空 selector 等属暂不完整态，§5 保存闸拦截）。
- *  EN3（工程版批 1）：loop/branch 两臂编译闭合——块 kind 的结构化编辑
- *  UI 后置批 7，默认步仅保合法形态（可经 JSON 模式编辑） */
+ *  EN3（工程版批 1）：loop/branch 两臂编译闭合；批7 R2 裁定保持现款模板
+ *  形状——loop 落 count:2 固定次数源（无 over 键）、branch 显式 else:[] */
 export function makeDefaultStep(kind: UitestStep["kind"]): UitestStep {
   switch (kind) {
     case "goto":
@@ -102,7 +115,9 @@ const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
  * 空/hint 值字段空；extract.name/schemaHint 空；expect 按 matcher 键约定
  * 缺 args（visible 等无参 matcher 不查）；wait.url/ms 按分支；screenshot
  * 恒通过。EN3 扩展：loop 查 over/count 恰一与块非空，branch 查条件与
- * then 非空（schema refine 的前置镜像，zod 仍是最终防线）。
+ * then 非空（schema refine 的前置镜像，zod 仍是最终防线）。批7 R3 裁定：
+ * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
+ * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
 export function stepIncompleteReason(step: UitestStep): string | null {
   switch (step.kind) {
@@ -164,17 +179,45 @@ export function stepIncompleteReason(step: UitestStep): string | null {
 }
 
 /**
- * 首个不完整步检索（保存闸共用单源，第三批 Task 2 抽取）：返回 0 基
- * index 与 stepIncompleteReason 的 i18n key（`uitest:editor.<reason>` 消费）；
- * 全完整（含空序列）null。CaseDetailView 与团队区 CentralCaseEditor 保存
- * 前完整度闸共用——toast 文案「第 index+1 步不完整：<原因>」。
+ * 首个不完整步检索（保存闸共用单源，第三批 Task 2 抽取；批7 递归化）：
+ * 返回 0 基 index 与 stepIncompleteReason 的 i18n key
+ * （`uitest:editor.<reason>` 消费）；全完整（含空序列）null。
+ * CaseDetailView 与团队区 CentralCaseEditor 保存前完整度闸共用——toast
+ * 文案「第 index+1 步不完整：<原因>」。递归语义：块（loop/branch）自身
+ * 完整后进块体查子步——index=顶层块 index（toast 定位到块卡，展开即见
+ * 红边子卡）、reason=块内首个不完整子步键、childIndex 可选精确标注
+ * （0 基子列表 index；两消费点签名兼容零改动）。
  */
+export interface IncompleteStepInfo {
+  index: number;
+  reason: string;
+  /** 块内首个不完整子步的 0 基 index（非块步/块自身不完整时缺席） */
+  childIndex?: number;
+}
+
 export function firstIncompleteStep(
   steps: UitestStep[],
-): { index: number; reason: string } | null {
+): IncompleteStepInfo | null {
   for (let index = 0; index < steps.length; index += 1) {
-    const reason = stepIncompleteReason(steps[index]);
+    const step = steps[index];
+    const reason = stepIncompleteReason(step);
     if (reason !== null) return { index, reason };
+    // 块自身完整（R3：over/count 恰一、块非空、条件非空）→ 递归查子步
+    if (step.kind === "loop") {
+      const child = firstIncompleteStep(step.steps);
+      if (child !== null) {
+        return { index, reason: child.reason, childIndex: child.index };
+      }
+    } else if (step.kind === "branch") {
+      const thenChild = firstIncompleteStep(step.then);
+      if (thenChild !== null) {
+        return { index, reason: thenChild.reason, childIndex: thenChild.index };
+      }
+      const elseChild = firstIncompleteStep(step.else ?? []);
+      if (elseChild !== null) {
+        return { index, reason: elseChild.reason, childIndex: elseChild.index };
+      }
+    }
   }
   return null;
 }
@@ -304,6 +347,9 @@ const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "screenshot",
 ];
 const WAIT_TARGETS: WaitStep["for"][] = ["selector", "url", "timeout"];
+
+/** branch 条件 op 枚举（原始枚举值即选项文案——与 display 摘要口径一致） */
+const BRANCH_OPS: BranchCondition["op"][] = ["eq", "neq", "contains", "exists"];
 
 /** act 消费 value 的动作（click/hover 无值；scroll 的 value 为像素量） */
 function actUsesValue(action: ActStep["action"]): boolean {
@@ -722,17 +768,248 @@ function ScreenshotForm({
   );
 }
 
+/** 批7 loop 块表单：循环源二选一（count 固定次数 / over 遍历变量池数组）
+ *  ——切换即互斥清对方键（withOptionalKey，schema refine 恰一守卫的前置
+ *  镜像）；切 over 落空串暂不完整（reasonLoopSource 由保存闸拦截）；as
+ *  可选（runner 缺省 "item"）；块体子列表挂 StepListEditor depth+1（块内
+ *  禁再嵌块——添加菜单滤 loop/branch 在内核） */
+function LoopForm({
+  step,
+  onChange,
+  depth,
+}: {
+  step: LoopStep;
+  onChange: StepSink;
+  depth: number;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  const uid = useId();
+  // 源判定单源：over 键在场 = 遍历变量态（合法数据经 refine 恒恰一）
+  const overMode = step.over !== undefined;
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field id={`${uid}-source`} label={t("uitest:editor.fieldLoopSource")}>
+          <Select
+            value={overMode ? "over" : "count"}
+            onValueChange={(source) => {
+              if (source === "over") {
+                // 切遍历变量：清 count、置 over 空串（保持源态可见可编辑）
+                onChange(
+                  withOptionalKey(
+                    withOptionalKey(step, "count", undefined),
+                    "over",
+                    "",
+                  ),
+                );
+              } else {
+                // 切固定次数：清 over、回 count 缺省 2（makeDefaultStep 同款）
+                onChange(
+                  withOptionalKey(
+                    withOptionalKey(step, "over", undefined),
+                    "count",
+                    2,
+                  ),
+                );
+              }
+            }}
+          >
+            <SelectTrigger id={`${uid}-source`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="count">
+                {t("uitest:editor.loopSourceCount")}
+              </SelectItem>
+              <SelectItem value="over">
+                {t("uitest:editor.loopSourceOver")}
+              </SelectItem>
+            </SelectContent>
+          </Select>
+        </Field>
+        {overMode ? (
+          <Field id={`${uid}-over`} label={t("uitest:editor.fieldLoopOver")}>
+            <Input
+              id={`${uid}-over`}
+              value={step.over ?? ""}
+              placeholder={t("uitest:editor.loopOverPlaceholder")}
+              onChange={(event) =>
+                // 空串保留键（保持遍历变量态可见，暂不完整由闸拦截）
+                onChange(withOptionalKey(step, "over", event.target.value))
+              }
+            />
+          </Field>
+        ) : (
+          <Field id={`${uid}-count`} label={t("uitest:editor.fieldLoopCount")}>
+            <Input
+              id={`${uid}-count`}
+              type="number"
+              value={step.count ?? ""}
+              onChange={(event) =>
+                onChange(
+                  withOptionalKey(
+                    step,
+                    "count",
+                    numberOrUndefined(event.target.value),
+                  ),
+                )
+              }
+            />
+          </Field>
+        )}
+        <Field id={`${uid}-as`} label={t("uitest:editor.fieldLoopAs")}>
+          <Input
+            id={`${uid}-as`}
+            value={step.as ?? ""}
+            placeholder={t("uitest:editor.loopAsPlaceholder")}
+            onChange={(event) =>
+              onChange(
+                withOptionalKey(
+                  step,
+                  "as",
+                  event.target.value === "" ? undefined : event.target.value,
+                ),
+              )
+            }
+          />
+        </Field>
+      </div>
+      <StepListEditor
+        steps={step.steps}
+        onChange={(sub) => onChange({ ...step, steps: sub })}
+        depth={depth + 1}
+      />
+    </>
+  );
+}
+
+/** 批7 branch 块表单：条件三要素（left 输入 / op 四值 Select / right 输入
+ *  ——op=exists 时 right 隐藏且切走即清键，left 占位提示 ${var} 整体形态
+ *  不插值，与 schema 注释同款语义）；then/else 两臂子列表挂
+ *  StepListEditor depth+1——then 必键恒写，else 清空后不写键
+ *  （withOptionalKey；模板缺省 else:[] 合法保留） */
+function BranchForm({
+  step,
+  onChange,
+  depth,
+}: {
+  step: BranchStep;
+  onChange: StepSink;
+  depth: number;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  const uid = useId();
+  const { condition } = step;
+  const existsMode = condition.op === "exists";
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-3">
+        <Field id={`${uid}-left`} label={t("uitest:editor.fieldBranchLeft")}>
+          <Input
+            id={`${uid}-left`}
+            value={condition.left}
+            placeholder={
+              existsMode ? t("uitest:editor.branchOpExists") : undefined
+            }
+            onChange={(event) =>
+              onChange({
+                ...step,
+                condition: { ...condition, left: event.target.value },
+              })
+            }
+          />
+        </Field>
+        <Field id={`${uid}-op`} label={t("uitest:editor.fieldBranchOp")}>
+          <Select
+            value={condition.op}
+            onValueChange={(op) =>
+              onChange({
+                ...step,
+                condition:
+                  op === "exists"
+                    ? // exists 不带右值：整替 condition 剔除 right 键
+                      { left: condition.left, op }
+                    : {
+                        ...condition,
+                        op: op as BranchCondition["op"],
+                      },
+              })
+            }
+          >
+            <SelectTrigger id={`${uid}-op`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {BRANCH_OPS.map((op) => (
+                <SelectItem key={op} value={op}>
+                  {op}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+        {!existsMode && (
+          <Field
+            id={`${uid}-right`}
+            label={t("uitest:editor.fieldBranchRight")}
+          >
+            <Input
+              id={`${uid}-right`}
+              value={condition.right ?? ""}
+              onChange={(event) =>
+                onChange({
+                  ...step,
+                  condition: withOptionalKey(
+                    condition,
+                    "right",
+                    event.target.value === "" ? undefined : event.target.value,
+                  ),
+                })
+              }
+            />
+          </Field>
+        )}
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t("uitest:editor.branchThenLabel")}
+        </p>
+        <StepListEditor
+          steps={step.then}
+          onChange={(sub) => onChange({ ...step, then: sub })}
+          depth={depth + 1}
+        />
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-medium text-muted-foreground">
+          {t("uitest:editor.branchElseLabel")}
+        </p>
+        <StepListEditor
+          steps={step.else ?? []}
+          onChange={(sub) =>
+            onChange(
+              withOptionalKey(step, "else", sub.length === 0 ? undefined : sub),
+            )
+          }
+          depth={depth + 1}
+        />
+      </div>
+    </>
+  );
+}
+
 /** kind 分派表单体（判别联合手写 switch——方案 D 已裁：反射不可控） */
 function StepFormBody({
   step,
   onChange,
   onPick,
+  depth,
 }: {
   step: UitestStep;
   onChange: StepSink;
   onPick?: (hintIndex: number) => void;
+  depth: number;
 }) {
-  const { t } = useTranslation(["uitest"]);
   switch (step.kind) {
     case "goto":
       return <GotoForm step={step} onChange={onChange} />;
@@ -770,16 +1047,11 @@ function StepFormBody({
       );
     case "screenshot":
       return <ScreenshotForm step={step} onChange={onChange} />;
-    // EN3 块 kind：结构化编辑 UI 后置批 7——此处最小占位防展开崩溃
-    // （无 return 时分派函数返回 undefined，React 渲染直接抛错；JSON
-    // 模式可编辑，kind 图标/摘要已在卡片头与时间线渲染）
+    // 批7 块 kind 结构化表单落地（替换 EN3 占位）：块体子列表在两表单内
     case "loop":
+      return <LoopForm step={step} onChange={onChange} depth={depth} />;
     case "branch":
-      return (
-        <p className="text-xs text-muted-foreground">
-          {t("uitest:editor.blockStepFormNote")}
-        </p>
-      );
+      return <BranchForm step={step} onChange={onChange} depth={depth} />;
   }
 }
 
@@ -792,10 +1064,13 @@ export interface StepFormProps {
   onChange: (next: UitestStep) => void;
   /** 定位链行「选取元素」（仅含定位链的 kind 透传；未传不渲染按钮） */
   onPick?: PickHintHandler;
+  /** 所在列表嵌套深度（批7：loop/branch 块体子列表挂 depth+1；块内
+   *  禁再嵌块由子列表添加菜单滤除） */
+  depth?: number;
 }
 
 /** 六 kind 结构化表单（受控：输入变更即 onChange 整步新对象） */
-export function StepForm({ step, onChange, onPick }: StepFormProps) {
+export function StepForm({ step, onChange, onPick, depth = 0 }: StepFormProps) {
   const { t } = useTranslation(["uitest"]);
   const Icon = KIND_ICON[step.kind];
   return (
@@ -807,6 +1082,7 @@ export function StepForm({ step, onChange, onPick }: StepFormProps) {
       <StepFormBody
         step={step}
         onChange={onChange}
+        depth={depth}
         {...(onPick !== undefined ? { onPick } : {})}
       />
     </div>

@@ -324,6 +324,31 @@ describe("stepIncompleteReason 块级完整度（批7 R3：卡片级不递归子
       }),
     ).toBeNull();
   });
+
+  /** fix round R1 P2-1：count 1-100 整数边界镜像（schema zod
+   *  int().min(1).max(100) 的前置闸层镜像——防 serializeSteps 纯
+   *  stringify 落库假绿、重放才拒收） */
+  it("loop count 边界（P2-1）：0 / 500 / 2.5 → reasonLoopCount；1 / 100 合法", () => {
+    expect(
+      stepIncompleteReason({ kind: "loop", count: 0, steps: [OK_CHILD] }),
+    ).toBe("reasonLoopCount");
+    expect(
+      stepIncompleteReason({ kind: "loop", count: 500, steps: [OK_CHILD] }),
+    ).toBe("reasonLoopCount");
+    expect(
+      stepIncompleteReason({ kind: "loop", count: 2.5, steps: [OK_CHILD] }),
+    ).toBe("reasonLoopCount");
+    expect(
+      stepIncompleteReason({ kind: "loop", count: 1, steps: [OK_CHILD] }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "loop", count: 100, steps: [OK_CHILD] }),
+    ).toBeNull();
+    // firstIncompleteStep 复用 stepIncompleteReason——闸层递归链自动生效
+    expect(
+      firstIncompleteStep([{ kind: "loop", count: 500, steps: [OK_CHILD] }]),
+    ).toEqual({ index: 0, reason: "reasonLoopCount" });
+  });
 });
 
 describe("firstIncompleteStep 块递归（批7：保存闸定位到块内子步）", () => {

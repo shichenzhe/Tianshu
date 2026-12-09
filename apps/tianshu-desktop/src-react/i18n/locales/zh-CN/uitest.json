@@ -316,6 +316,7 @@
     "reasonArg": "缺少断言参数",
     "reasonWait": "缺少等待条件",
     "reasonLoopSource": "缺少循环源（over 与 count 二选一）",
+    "reasonLoopCount": "循环次数须为 1-100 的整数",
     "reasonBranchCondition": "缺少分支条件",
     "reasonBlockSteps": "块内步骤为空",
     "fieldLoopSource": "循环源",

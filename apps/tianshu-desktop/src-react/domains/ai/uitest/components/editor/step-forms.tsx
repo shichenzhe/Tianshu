@@ -115,7 +115,9 @@ const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
  * 空/hint 值字段空；extract.name/schemaHint 空；expect 按 matcher 键约定
  * 缺 args（visible 等无参 matcher 不查）；wait.url/ms 按分支；screenshot
  * 恒通过。EN3 扩展：loop 查 over/count 恰一与块非空，branch 查条件与
- * then 非空（schema refine 的前置镜像，zod 仍是最终防线）。批7 R3 裁定：
+ * then 非空（schema refine 的前置镜像，zod 仍是最终防线）；fix round R1
+ * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
+ * 前置镜像）。批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
@@ -170,6 +172,14 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         return "reasonLoopSource";
       if (step.over !== undefined && step.over.trim().length === 0)
         return "reasonLoopSource";
+      // fix round R1 P2-1：count 1-100 整数边界镜像（schema zod
+      // int().min(1).max(100) 前置——防 serializeSteps 纯 stringify 落库
+      // 假绿、重放才拒收；恰一守卫保证此处 count 在场必 over 缺席）
+      if (
+        step.count !== undefined &&
+        (!Number.isInteger(step.count) || step.count < 1 || step.count > 100)
+      )
+        return "reasonLoopCount";
       return step.steps.length === 0 ? "reasonBlockSteps" : null;
     case "branch":
       if (step.condition.left.trim().length === 0)

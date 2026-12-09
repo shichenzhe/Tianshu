@@ -3559,8 +3559,8 @@ interface PathMFlakeRow {
 }
 
 /** 区间重叠判定（D-h：run 行 startedAt/finishedAt 区间比 in-flight 计数
- *  更贴现款取证面）——含端点相交（闭区间语义，串行背靠背不算重叠由
- *  严格小于区分：本函数 only 用于并发正向断言） */
+ *  更贴现款取证面）——开区间交（严格小于：串行背靠背同毫秒端点相触不算
+ *  重叠；本函数 only 用于并发正向断言，方向保守） */
 function intervalsOverlap(
   a: { startedAt: Date; finishedAt: Date },
   b: { startedAt: Date; finishedAt: Date },

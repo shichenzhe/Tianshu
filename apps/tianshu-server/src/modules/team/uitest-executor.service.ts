@@ -367,7 +367,9 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
    * - retryCount（EN6）：单 run 执行函数外围重试循环——仅 failed 重试、
    *   error 不重试（基建故障重试烧资源，heal 链依赖 error/failed 区分）、
    *   上限 2（schema 面 zod 钳制）；真实留痕=每 attempt 一行 TestRun，
-   *   重试轮次经返回摘要 error 前缀「[retry 第N次]」；
+   *   重试轮次经返回摘要 error 前缀「[retry 第N次]」（工程版批 6 D-i 后
+   *   failed 终态摘要 error 携带失败步 detail——前缀链对 failed 重试轮
+   *   同样生效）；
    * - stopOnFailure（EN1）：!== undefined 才落键透传（core 缺省 true）。
    * 工程版批 2（Task 6，EN7/EN8 server 同构——桌面 replayCase Task 5
    * 逐字对齐）：cfg.netMocks 透传 runTestSteps opts（与可选入参
@@ -535,7 +537,8 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
           driver,
           visual.diffByStep,
         );
-        // finishRun（终态 + 计数；failed 无 run 级 errorText）
+        // finishRun（终态 + 计数；failed 取失败步 detail——回退仅进返回
+        // 摘要，run 行 error 列语义不动仍只认 results.error）
         const stepPassed = results.outcomes.filter(
           (o) => o.status === 'passed',
         ).length;
@@ -565,7 +568,17 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
           failedSteps: stepFailed,
           totalSteps: results.outcomes.length,
           durationMs: Date.now() - startedAtMs,
-          error: results.error ?? null,
+          // EN16 批 6（D-i，桌面 replayCase 摘要组装点镜像）：failed 终态
+          // 回退失败步 detail——core runner 仅 error 终态置 runError，
+          // failed（断言失败）文本在 outcomes 首个失败步；run 行 error
+          // 列语义不动（finishRun 仍只在 results.error 有值时落库）。
+          // 批聚合 failureHint 以此文本为分类数据源
+          error:
+            results.error ??
+            (results.status === 'failed'
+              ? (results.outcomes.find((o) => o.status === 'failed')?.detail ??
+                null)
+              : null),
         };
       } catch (cause) {
         // createRun 后任一环中断 best-effort error 收口（防悬挂 running；
@@ -624,6 +637,9 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
       let datasetResult: UitestReplaySummary | null = null;
       for (let attempt = 0; attempt <= retry; attempt++) {
         const r = await executeOnce(datasetRow);
+        // EN16 批 6（D-i 补值后）：failed 重试轮 error 已非空（摘要组装点
+        // 回退失败步 detail），retry 前缀链对 failed 轮同样生效——留痕增强
+        // 非回归（现款仅 error 轮带前缀）
         if (attempt > 0 && r.error != null) {
           r.error = `[retry 第${attempt + 1}次] ${r.error}`;
         }

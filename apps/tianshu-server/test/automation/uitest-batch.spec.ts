@@ -11,6 +11,12 @@
 // （R98 零回归）。批依赖全注入（loadCase/replay/audit fake——纯函数零库；
 // 接线面走真实 automationRun 落库 + graphExecutorRuntime 装配，先例照
 // automation-scheduler.spec）。
+// 工程版批 6（EN14/EN16 Task 3，桌面 Task 2 镜像）追加：并发池行为
+// （concurrency 缺省 1=现顺序行为、输出恒按输入序稳定排列、replay 抛错
+// 不中断批；无 failFast/observe 差异位——执行面 R97 串行注记见
+// uitest-batch.ts 头注释）与 failureHint 聚合（failed 项按摘要 error 经
+// classifyUitestFailure 单源分类；error/passed 项不带——无 notifyBody）。
+// R19「批内顺序」由本批兑现为工作池。
 // 装配面 fake（loadCase/replay/audit 同步表驱动——无 await 表达式）与
 // 结构类型透传引出 require-await——照 test/core/graph-checkpoint-store.spec.ts
 // 先例文件级熄灭（本仓既有告警姿态：unsafe-* 仍留 warn）。
@@ -336,6 +342,164 @@ describe('runUitestBatch 批语义纯函数（镜像 desktop 用例面）', () =
     expect(noVars.replayCalls).toStrictEqual([
       { memberId: 'member-a', centralCaseId: 'c1', automationRunId: undefined },
     ]);
+  });
+});
+
+/** 并发池受控门（EN14 批 6，桌面 gateDeps 同构——键控 centralCaseId）：
+ *  replay 按用例挂起指定毫秒 + 在途计数——maxInFlight 读数供并发窗口
+ *  断言（事件循环单线程，计数读写无竞态；delayMsByCase 缺省统一
+ *  defaultDelayMs） */
+function gateDeps(
+  cases: Record<string, { name: string } | undefined>,
+  replays: Record<string, UitestReplaySummary | Error> = {},
+  delayMsByCase: Record<string, number> = {},
+  defaultDelayMs = 30,
+) {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const deps = {
+    loadCase: jest.fn(async (id: string) =>
+      cases[id] ? { id, name: cases[id].name } : null,
+    ),
+    replay: jest.fn(async (_memberId: string, centralCaseId: string) => {
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((resolve) =>
+        setTimeout(resolve, delayMsByCase[centralCaseId] ?? defaultDelayMs),
+      );
+      inFlight -= 1;
+      const entry = replays[centralCaseId];
+      if (entry instanceof Error) throw entry;
+      return entry
+        ? { ...makeReplay(), ...entry }
+        : makeReplay({ id: `run-${centralCaseId}` });
+    }),
+  };
+  return { deps, maxInFlight: () => maxInFlight };
+}
+
+describe('runUitestBatch 并发池（EN14 批 6，桌面 Task 2 镜像）', () => {
+  it('concurrency=2 并发执行且输出按 centralCaseIds 输入序稳定排列', async () => {
+    const { deps, maxInFlight } = gateDeps({
+      c1: { name: '登录流程' },
+      c2: { name: '下单' },
+      c3: { name: '退款' },
+    });
+    const { items, outcome } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1', 'c2', 'c3'] },
+      concurrency: 2,
+    });
+    // 稳定排序（裁定 1 镜像）：完成顺序无论如何交错，items 恒按输入序
+    expect(items.map((i) => i.centralCaseId)).toEqual(['c1', 'c2', 'c3']);
+    expect(items.every((i) => i.status === 'passed')).toBe(true);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    // 并发窗口：两 worker 同帧在途（30ms 挂起窗口内第二个 replay 必入场）
+    // ——纯函数面语义；真实接线 replay=runOnce 受 R97 单浏览器锁串行（D-f）
+    expect(maxInFlight()).toBeGreaterThanOrEqual(2);
+    expect(outcome).toEqual({ status: 'success', hardStop: false });
+  });
+
+  it('concurrency=1（缺省）为现顺序行为：逐个执行', async () => {
+    const { deps, maxInFlight } = gateDeps({
+      c1: { name: '登录流程' },
+      c2: { name: '下单' },
+      c3: { name: '退款' },
+    });
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1', 'c2', 'c3'] },
+    });
+    expect(items.map((i) => i.centralCaseId)).toEqual(['c1', 'c2', 'c3']);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    // 任意时刻仅 1 个 replay 在途（顺序语义零变化硬约束）
+    expect(maxInFlight()).toBe(1);
+  });
+
+  it('replay 抛错并发下不中断批：error 项落位', async () => {
+    const { deps } = gateDeps(
+      { c1: { name: '登录流程' }, c2: { name: '下单' }, c3: { name: '退款' } },
+      { c2: new Error('browser crash') },
+      { c2: 20 },
+    );
+    const { items, outcome } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1', 'c2', 'c3'] },
+      concurrency: 2,
+    });
+    expect(items.map((i) => i.status)).toEqual(['passed', 'error', 'passed']);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    expect(outcome.status).toBe('failed');
+  });
+});
+
+describe('failureHint 聚合（EN16 批 6，桌面 Task 2 镜像）', () => {
+  it('failed 项带 failureHint（摘要 error 分类——classifyUitestFailure 单源）', async () => {
+    const { deps } = makeFakeDeps(
+      { c1: { name: '登录流程' } },
+      { c1: makeReplay({ status: 'failed', error: 'expect 200 got 500' }) },
+    );
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'] },
+    });
+    expect(items[0].status).toBe('failed');
+    expect(items[0].failureHint).toBe('assertion');
+  });
+
+  it('多类 failed 各归其类（timeout 先于 network 命中——词表终序）', async () => {
+    const { deps } = makeFakeDeps(
+      { c1: { name: '登录流程' }, c2: { name: '下单' } },
+      {
+        c1: makeReplay({ status: 'failed', error: 'Timeout 30000ms exceeded' }),
+        c2: makeReplay({
+          status: 'failed',
+          error: 'net::ERR_CONNECTION_REFUSED',
+        }),
+      },
+    );
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1', 'c2'] },
+    });
+    expect(items[0].failureHint).toBe('timeout');
+    expect(items[1].failureHint).toBe('network');
+  });
+
+  it('failed 但摘要无 error 文本 → 不带 failureHint（裁定 7 镜像：仅带文本才落键）', async () => {
+    const { deps } = makeFakeDeps(
+      { c1: { name: '登录流程' } },
+      { c1: makeReplay({ status: 'failed', error: null }) },
+    );
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'] },
+    });
+    expect(items[0].status).toBe('failed');
+    expect(items[0]).not.toHaveProperty('failureHint');
+  });
+
+  it('error 项不带 failureHint（无文本数据源）', async () => {
+    const { deps } = makeFakeDeps(
+      { c1: { name: '登录流程' } },
+      { c1: new Error('browser crash') },
+    );
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'] },
+    });
+    expect(items[0].status).toBe('error');
+    expect(items[0]).not.toHaveProperty('failureHint');
+  });
+
+  it('passed 项不带 failureHint', async () => {
+    const { deps } = makeFakeDeps({ c1: { name: '登录流程' } });
+    const { items } = await runUitestBatch(deps, {
+      triggeredByMemberId: 'member-a',
+      target: { centralCaseIds: ['c1'] },
+    });
+    expect(items[0].status).toBe('passed');
+    expect(items[0]).not.toHaveProperty('failureHint');
   });
 });
 

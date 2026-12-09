@@ -151,3 +151,9 @@ export * from "./uitest/visual";
 // 留计数 + HAR_TO_MOCKS_BODY_MAX 上限常量）——runner 位/双端接线/HAR
 // 落盘消费面（Task 2/3/5/6）
 export * from "./uitest/netmock";
+// uitest 工程版批 6（2026-12-09，EN15/EN16）：flake 抖动聚合 + 失败聚类
+// 词表纯函数（flakeSummaryOf 近窗 passed/failed 集合判定，error 滤类 +
+// classifyUitestFailure 七类 hint 顺序敏感正则词表）——桌面 uitest.repo
+// 与 server uitest-run.repository 双端聚合/聚类消费面（Task 3/4 接线）
+export * from "./uitest/flake-summary";
+export * from "./uitest/failure-classify";

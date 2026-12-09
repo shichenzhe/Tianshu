@@ -384,7 +384,8 @@ export default class UitestRepo {
    * 裁定 6）。error 行占窗位不进分子分母（flakeSummaryOf 内滤）。
    * 归属由调用方保证（testRun 无 userId 列——IPC 层先经 getCase 归属
    * 过滤后的 ids 才进本方法）；_userId 为契约形状占位（本仓 `_` 前缀
-   * 惯例），与双端同构签名对齐 */
+   * 惯例），语义与 server 侧 flakeSummaries 同构（server 无该参——
+   * 单团队全员可读无归属面） */
   static async flakeSummaries(
     caseIds: number[],
     _userId: number,

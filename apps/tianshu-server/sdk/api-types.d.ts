@@ -3879,6 +3879,10 @@ export interface components {
             /** @description 中心用例 id（uuid） */
             centralCaseId: string;
         };
+        FlakeSummaryDto: {
+            /** @description 中心用例 id 列表（1–200 条） */
+            centralCaseIds: string[];
+        };
         FollowView: {
             /**
              * @description 关注目标粒度（case=中心用例 / schedule=回归调度）
@@ -7891,7 +7895,11 @@ export interface operations {
             path?: never;
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FlakeSummaryDto"];
+            };
+        };
         responses: {
             200: {
                 headers: {

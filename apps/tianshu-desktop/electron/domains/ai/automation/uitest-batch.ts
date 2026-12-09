@@ -18,6 +18,11 @@
  * 函数内钳制 1）、输出恒按 caseIds 输入序稳定排列；failed 项按摘要
  * error 分类携带 failureHint（classifyUitestFailure 单源 @tianshu/core），
  * 通知按类聚合计数段。
+ *
+ * 镜像纪律：本文件与 apps/tianshu-server/src/modules/automation/uitest-batch.ts
+ * 语义镜像但实现分置（R87）——server 侧无 enabled/failFast/observe/
+ * notifyBody 差异位、键控 centralCaseId string、执行面 R97 全局锁串行；
+ * 改并发池/摘要组装须双端同改（双份不在 drift manifest，人工比对）。
  */
 import { classifyUitestFailure } from "@tianshu/core";
 import { z } from "zod";

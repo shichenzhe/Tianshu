@@ -185,6 +185,17 @@ export class RunArtifactDto {
   relPath: string;
 }
 
+/** flake-summary 入参（R95 全员可读；1–200 条钳制在 controller zod——
+ *  DTO 仅供 OpenAPI/sdk 请求 schema 生成，形状照 ScheduleCreateDto
+ *  centralCaseIds 邻位） */
+export class FlakeSummaryDto {
+  @ApiProperty({ description: '中心用例 id 列表（1–200 条）', type: [String] })
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  centralCaseIds: string[];
+}
+
 /** flake-summary 出参行（工程版批 6 EN15）：FlakeSummary（@tianshu/core
  *  单源聚合形状）+ centralCaseId 键控（桌面通道出参同构）+ retryCount 附带
  *  （TeamLibraryPanel 徽章 tooltip 联动数据源——列表面瘦身现款裁定不动
@@ -711,9 +722,9 @@ export class UitestRunController {
   })
   @ApiWrappedOk({ type: 'array', items: { type: 'object' } })
   async flakeSummary(
-    @Body() body: { centralCaseIds: string[] },
+    @Body() dto: FlakeSummaryDto,
   ): Promise<FlakeSummaryRow[]> {
-    const parsed = flakeSummaryQuerySchema.safeParse(body);
+    const parsed = flakeSummaryQuerySchema.safeParse(dto);
     if (!parsed.success) {
       throw new BadRequestException('centralCaseIds 不合法');
     }

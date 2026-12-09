@@ -302,7 +302,11 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     this.deps = {
       resolveBinary:
         deps?.resolveBinary ??
-        (async () => resolveBrowserSupply({ dataRoot: this.dataRoot })),
+        (async () =>
+          resolveBrowserSupply({
+            dataRoot: this.dataRoot,
+            downloadTimeoutMs: 120_000,
+          })),
       launch: deps?.launch ?? defaultLaunch,
     };
   }

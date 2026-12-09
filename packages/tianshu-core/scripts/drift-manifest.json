@@ -467,8 +467,8 @@
       "mirrorPath": "apps/tianshu-desktop/electron/domains/ai/uitest/binary-resolver.ts",
       "serverPath": "src/modules/team/uitest-browser-supply.ts",
       "baselineDiff": true,
-      "baselineLines": 61,
-      "note": "uitest chromium 下载链（browser-supply 批 17 登记先例 relay-client）：resolveChromiumBinary 逐行同源（server 头注自证 desktop 直摘）——CFT URL/cftPlatform 映射/归位 rename/INSTALLATION_COMPLETE 标记/cached 判定五段必须双端同改；有意分叉=server 尾段供给入口（BrowserSupplyOptions.readRevision 注入/readChromiumRevision/resolveBrowserSupply env 档/defaultFetch——desktop 对应装配在 uitest-ipc.ts 不在本文件）+ Log 语义缺省。基线取登记时实况（2026-12-01 浏览器下载档批 Task 1 双端 CFT 同修后）",
+      "baselineLines": 64,
+      "note": "uitest chromium 下载链（browser-supply 批 17 登记先例 relay-client）：resolveChromiumBinary 逐行同源（server 头注自证 desktop 直摘）——CFT URL/cftPlatform 映射/归位 rename/INSTALLATION_COMPLETE 标记/cached 判定五段必须双端同改；有意分叉=server 尾段供给入口（BrowserSupplyOptions.readRevision 注入/readChromiumRevision/resolveBrowserSupply env 档/defaultFetch——desktop 对应装配在 uitest-ipc.ts 不在本文件）+ Log 语义缺省。基线取登记时实况（2026-12-01 浏览器下载档批 Task 1 双端 CFT 同修后）。批 8 Task 1（2026-12-09）双端同源恢复过账：desktop 425e0d8b（EXECUTABLE_NAMES mac CFT 真名）+9c1578f3（归位权限恢复/下载超时/无标记自愈三修）回植 server——shared 段归一化后零 diff（残差逐行判读全在 server 专属尾段与 BinaryResolution/BrowserResolution 类型名 fork），尾段新增 downloadTimeoutMs 字段+resolveBrowserSupply 透传——基线 61→64 过账（+2 新增代码行，+1 LCS 对齐噪声），分叉方向：本批改 server 侧对齐 desktop",
       "fork": "permanent"
     }
   ],

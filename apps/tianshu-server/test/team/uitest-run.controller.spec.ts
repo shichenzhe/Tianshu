@@ -745,6 +745,231 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
     });
   });
 
+  describe('flake-summary（工程版批 6 EN15——zod 校验 + 未知 id 剔除 + retryCount 附带）', () => {
+    let flakyCaseId = '';
+    let zeroCaseId = '';
+    let brokenCfgCaseId = '';
+
+    beforeAll(async () => {
+      const centralCases = app.get(CentralCaseService);
+      flakyCaseId = (
+        await centralCases.createCase(
+          {
+            name: '抖动用例',
+            baseUrl: 'https://example.com',
+            stepsJson: '[]',
+            configJson: JSON.stringify({ retryCount: 2 }),
+          },
+          { memberId: jiaMemberId, role: 'member' },
+        )
+      ).id;
+      zeroCaseId = (
+        await centralCases.createCase(
+          {
+            name: '零跑用例',
+            baseUrl: 'https://example.com',
+            stepsJson: '[]',
+          },
+          { memberId: jiaMemberId, role: 'member' },
+        )
+      ).id;
+      // configJson 损坏行（直插——service 面不产坏档；retryCount 宽容回 0）
+      brokenCfgCaseId = (
+        await db.prisma.centralTestCase.create({
+          data: {
+            name: '坏配置用例',
+            baseUrl: 'https://example.com',
+            stepsJson: '[]',
+            configJson: 'not-json{',
+            createdByMemberId: jiaMemberId,
+            lastModifiedByMemberId: jiaMemberId,
+          },
+        })
+      ).id;
+      // flaky 用例近窗：1 passed + 1 failed（终态混态）
+      for (const status of ['passed', 'failed'] as const) {
+        const { id } = await runRepo.createRun({
+          centralCaseId: flakyCaseId,
+          triggerType: 'manual',
+          stepsSnapshotJson: '[]',
+          triggeredByMemberId: jiaMemberId,
+        });
+        await runRepo.finishRun(id, {
+          status,
+          stepTotal: 1,
+          stepPassed: status === 'passed' ? 1 : 0,
+          stepFailed: status === 'failed' ? 1 : 0,
+        });
+      }
+    });
+
+    it('全员可读（R95）：存在 case 聚合行含 retryCount；零 run → 零值行；未知 id 结果集剔除（不泄露存在性——桌面 getCase 归属剔除同语义）', async () => {
+      const res = await request(server)
+        .post('/uitest-run/flake-summary')
+        .set(asMember(yiAk))
+        .send({
+          centralCaseIds: [
+            flakyCaseId,
+            zeroCaseId,
+            'no-such-case',
+            brokenCfgCaseId,
+          ],
+        })
+        .expect(200);
+      const rows = asApiBody<Array<Record<string, unknown>>>(res).data;
+      // 未知 id 剔除；其余三行按输入序（ FlakeSummary 键控 + centralCaseId 透出）
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toEqual({
+        centralCaseId: flakyCaseId,
+        flaky: true,
+        failedCount: 1,
+        passedCount: 1,
+        total: 2,
+        flakeRate: 0.5,
+        retryCount: 2,
+      });
+      expect(rows[1]).toEqual({
+        centralCaseId: zeroCaseId,
+        flaky: false,
+        failedCount: 0,
+        passedCount: 0,
+        total: 0,
+        flakeRate: null,
+        retryCount: 0,
+      });
+      expect(rows[2]).toMatchObject({
+        centralCaseId: brokenCfgCaseId,
+        retryCount: 0, // 坏档宽容回 0（读面不 500）
+      });
+    });
+
+    it('zod 校验：空数组 / 超 200 / 非数组 / 非字符串项 → 400（real status，varsOverride 同源先例）', async () => {
+      await request(server)
+        .post('/uitest-run/flake-summary')
+        .set(asMember(yiAk))
+        .send({ centralCaseIds: [] })
+        .expect(400);
+      await request(server)
+        .post('/uitest-run/flake-summary')
+        .set(asMember(yiAk))
+        .send({
+          centralCaseIds: Array.from({ length: 201 }, (_, i) => `c-${i}`),
+        })
+        .expect(400);
+      await request(server)
+        .post('/uitest-run/flake-summary')
+        .set(asMember(yiAk))
+        .send({ centralCaseIds: 'not-array' })
+        .expect(400);
+      await request(server)
+        .post('/uitest-run/flake-summary')
+        .set(asMember(yiAk))
+        .send({ centralCaseIds: [flakyCaseId, 42] })
+        .expect(400);
+    });
+  });
+
+  describe('批并发 option 注入（工程版批 6 EN14——uitestBatchConcurrency）', () => {
+    /** 并发在途探针（max in-flight——并发度的可观测面） */
+    function concurrencyProbe() {
+      let inFlight = 0;
+      let maxInFlight = 0;
+      return {
+        replay: async (_memberId: string, centralCaseId: string) => {
+          inFlight++;
+          maxInFlight = Math.max(maxInFlight, inFlight);
+          await new Promise((resolve) => setTimeout(resolve, 25));
+          inFlight--;
+          return {
+            id: `run-${centralCaseId}`,
+            status: 'passed' as const,
+            passedSteps: 1,
+            failedSteps: 0,
+            totalSteps: 1,
+          };
+        },
+        max: () => maxInFlight,
+      };
+    }
+
+    /** 走 schedule-run-now 真链（executeTask → executeUitestTask → 批 runtime）收尾 */
+    async function runBatchToCompletion(taskId: number): Promise<void> {
+      await request(server)
+        .post('/uitest-run/schedule-run-now')
+        .set(asMember(jiaAk))
+        .send({ taskId })
+        .expect(202);
+      await waitFor(async () => {
+        const run = await db.prisma.automationRun.findFirst({
+          where: { taskId },
+        });
+        return run !== null && run.uitestResultJson !== null;
+      });
+    }
+
+    beforeEach(() => {
+      installGraphExecutorRuntime({
+        db: db.prisma,
+        runs: {
+          createRun: jest.fn(async () => 0),
+          finishRun: jest.fn(async () => {}),
+        },
+      });
+    });
+
+    it('option 缺席 → 缺省 2：两用例同时在途；option=1 → 串行（maxInFlight=1）；非法值回缺省 2', async () => {
+      // ① 无 option 行：缺省并发 2（EN14 clamp 1..4 缺省 2）
+      let probe = concurrencyProbe();
+      installUitestBatchRuntime({
+        loadCase: async (id) => ({ id, name: `用例${id}` }),
+        replay: probe.replay,
+        audit: async () => {},
+      });
+      const taskDefault = (await createSchedule(jiaAk, { name: '并发缺省批' }))
+        .taskId;
+      await runBatchToCompletion(taskDefault);
+      expect(probe.max()).toBe(2);
+
+      // ② option=1：串行（领任务侧并发 1——worker 池收缩）
+      await db.prisma.option.create({
+        data: { type: 'app', name: 'uitestBatchConcurrency', value: '1' },
+      });
+      probe = concurrencyProbe();
+      installUitestBatchRuntime({
+        loadCase: async (id) => ({ id, name: `用例${id}` }),
+        replay: probe.replay,
+        audit: async () => {},
+      });
+      const taskSerial = (await createSchedule(jiaAk, { name: '并发串行批' }))
+        .taskId;
+      await runBatchToCompletion(taskSerial);
+      expect(probe.max()).toBe(1);
+
+      // ③ 非法值（非 JSON number）→ 回缺省 2（批不被配置面拖垮）
+      await db.prisma.option.deleteMany({
+        where: { type: 'app', name: 'uitestBatchConcurrency' },
+      });
+      await db.prisma.option.create({
+        data: { type: 'app', name: 'uitestBatchConcurrency', value: '"fast"' },
+      });
+      probe = concurrencyProbe();
+      installUitestBatchRuntime({
+        loadCase: async (id) => ({ id, name: `用例${id}` }),
+        replay: probe.replay,
+        audit: async () => {},
+      });
+      const taskFallback = (
+        await createSchedule(jiaAk, { name: '并发回缺省批' })
+      ).taskId;
+      await runBatchToCompletion(taskFallback);
+      expect(probe.max()).toBe(2);
+
+      await db.prisma.option.deleteMany({
+        where: { type: 'app', name: 'uitestBatchConcurrency' },
+      });
+    }, 30000);
+  });
+
   describe('capability 与 activity 流', () => {
     it('CAPABILITIES 含 uitestRun；ENDPOINTS.uitestRun 全键全路径串（三线九段+五线 follow 两段+批 5 runTraceRead）', () => {
       expect(CAPABILITIES).toContain('uitestRun');
@@ -763,6 +988,8 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         followList: 'uitest-run/follow-list',
         // 工程版批 5（EN13 trace 轻量版）：run 终态 trace 读面
         runTraceRead: 'uitest-run/run-trace-read',
+        // 工程版批 6（EN15）：用例列表抖动率聚合（centralCaseId 键控）
+        flakeSummary: 'uitest-run/flake-summary',
       });
     });
 

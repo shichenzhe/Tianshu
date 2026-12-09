@@ -723,6 +723,10 @@ export const ENDPOINTS = {
   // EN13 trace 轻量版）扩 runTraceRead：run 终态 trace.json 读面（固定
   // 文件名零路径参数——runArtifact mime 表仅五图片扩展名故独立端点；旧
   // run 无档 {trace:null} 非 404），capability 沿 uitestRun 不新开
+  // 工程版批 6（2026-12-09 EN15 flake 聚合）扩 flakeSummary：用例列表
+  // 抖动率聚合读面（POST 带体——centralCaseIds 批量入参超 GET query 舒展
+  // 面；近 10 次终态 flaky/flakeRate，centralCaseId 键控 + retryCount
+  // 附带），capability 沿 uitestRun 不新开（照 runTraceRead 先例）
   uitestRun: {
     scheduleCreate: "uitest-run/schedule-create",
     scheduleList: "uitest-run/schedule-list",
@@ -736,6 +740,7 @@ export const ENDPOINTS = {
     followToggle: "uitest-run/follow-toggle",
     followList: "uitest-run/follow-list",
     runTraceRead: "uitest-run/run-trace-read",
+    flakeSummary: "uitest-run/flake-summary",
   },
 } as const;
 

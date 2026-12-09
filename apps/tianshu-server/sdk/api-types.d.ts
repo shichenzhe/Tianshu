@@ -2011,6 +2011,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/uitest-run/flake-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 用例抖动率聚合（近 10 次终态，centralCaseId 键控 + retryCount） */
+        post: operations["UitestRunController_flakeSummary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/uitest-run/follow-toggle": {
         parameters: {
             query?: never;
@@ -7860,6 +7877,33 @@ export interface operations {
                         /** @example true */
                         success?: boolean;
                         data?: Record<string, never>;
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    UitestRunController_flakeSummary: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>[];
                         /** @example success */
                         message?: string;
                     };

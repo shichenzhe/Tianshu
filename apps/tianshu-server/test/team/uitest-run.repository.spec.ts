@@ -418,6 +418,36 @@ describe('UitestRunRepository（四期三线 server 执行 spec 2026-11-29）', 
       });
       expect(await repo.getRun('no-such-run')).toBeNull();
     });
+
+    it('次锚（裁定 9 顺手收）：同 stepIndex 行按 id 升序（主锚同值时序稳定）', async () => {
+      const caseId = await insertCentralCase('次锚用例');
+      const { id } = await repo.createRun({
+        centralCaseId: caseId,
+        triggerType: 'manual',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: liId,
+      });
+      // 主锚同值两行（uuid 词法序与落行先后无关——次锚收口前顺序未定义）
+      await repo.appendStep(id, {
+        stepIndex: 1,
+        stepTitle: '同锚先落',
+        status: 'passed',
+      });
+      await repo.appendStep(id, {
+        stepIndex: 1,
+        stepTitle: '同锚后落',
+        status: 'failed',
+      });
+      const sameIndex = await db.prisma.testStepResult.findMany({
+        where: { runId: id, stepIndex: 1 },
+        orderBy: { id: 'asc' },
+      });
+      expect(sameIndex).toHaveLength(2);
+      const detail = await repo.getRun(id);
+      expect(detail!.steps.map((s) => s.stepTitle)).toEqual(
+        sameIndex.map((row) => row.stepTitle),
+      );
+    });
   });
 
   describe('failStaleRunning（启动扫行，Review Focus 3 数据面）', () => {
@@ -484,6 +514,102 @@ describe('UitestRunRepository（四期三线 server 执行 spec 2026-11-29）', 
         where: { id: errored.id },
       });
       expect(erroredRow).toMatchObject({ status: 'error', errorText: 'boom' });
+    });
+  });
+
+  describe('flakeSummaries（工程版批 6 EN15——近窗终态聚合，桌面 repo 同构）', () => {
+    /** 落一条终态 run 并钉 startedAt（窗口序确定性锚） */
+    async function seedRun(
+      caseId: string,
+      status: 'passed' | 'failed' | 'error',
+      startedAt: Date,
+    ): Promise<string> {
+      const { id } = await repo.createRun({
+        centralCaseId: caseId,
+        triggerType: 'manual',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: zhangId,
+      });
+      await repo.finishRun(id, {
+        status,
+        stepTotal: 0,
+        stepPassed: 0,
+        stepFailed: 0,
+      });
+      await pinStartedAt(id, startedAt);
+      return id;
+    }
+
+    it('近 FLAKE_WINDOW 终态窗口：混态 flaky、error 只占窗不进分子分母、running 整行排除、窗口外不参与；零 run → 零值行', async () => {
+      const caseA = await insertCentralCase('抖动A');
+      const caseB = await insertCentralCase('抖动B'); // 零 run（零值行锚）
+      // caseA 从旧到新 12 条终态：最旧 2 条（1 passed/1 failed）窗口外；
+      // 最新 10 条窗口内 = 5 passed + 3 failed + 2 error
+      const plan = [
+        'passed',
+        'failed', // —— 窗口外 ——
+        'error',
+        'error',
+        'failed',
+        'failed',
+        'failed',
+        'passed',
+        'passed',
+        'passed',
+        'passed',
+        'passed', // —— 窗口内（新 10 条）——
+      ] as const;
+      const base = Date.now() - 60 * 60 * 1000;
+      for (let i = 0; i < plan.length; i++) {
+        await seedRun(caseA, plan[i], new Date(base + i * 1000));
+      }
+      // running 行（最新——查询面整行排除，不占窗）
+      const running = await repo.createRun({
+        centralCaseId: caseA,
+        triggerType: 'manual',
+        stepsSnapshotJson: '[]',
+        triggeredByMemberId: zhangId,
+      });
+      await pinStartedAt(running.id, new Date(base + 20 * 1000));
+
+      const map = await repo.flakeSummaries([caseA, caseB]);
+      expect(map.get(caseA)).toEqual({
+        flaky: true,
+        failedCount: 3,
+        passedCount: 5,
+        total: 8,
+        flakeRate: 3 / 8,
+      });
+      expect(map.get(caseB)).toEqual({
+        flaky: false,
+        failedCount: 0,
+        passedCount: 0,
+        total: 0,
+        flakeRate: null,
+      });
+    });
+
+    it('请求键全量落 Map（零行 id 亦有零值项——与桌面 forEach set 同构）；全 error 近窗 → flakeRate null（error 不进分母）', async () => {
+      const caseErr = await insertCentralCase('全错用例');
+      const base = Date.now() - 60 * 60 * 1000;
+      await seedRun(caseErr, 'error', new Date(base));
+      await seedRun(caseErr, 'error', new Date(base + 1000));
+      const map = await repo.flakeSummaries([caseErr, 'no-such-case']);
+      expect(map.size).toBe(2);
+      expect(map.get(caseErr)).toEqual({
+        flaky: false,
+        failedCount: 0,
+        passedCount: 0,
+        total: 0,
+        flakeRate: null,
+      });
+      expect(map.get('no-such-case')).toEqual({
+        flaky: false,
+        failedCount: 0,
+        passedCount: 0,
+        total: 0,
+        flakeRate: null,
+      });
     });
   });
 

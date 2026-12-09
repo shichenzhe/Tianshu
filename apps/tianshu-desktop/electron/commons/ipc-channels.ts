@@ -582,6 +582,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // R105）；门禁在被控端直出真状态码，控制端原样透传
   "server:uitestRunFollowToggle",
   "server:uitestRunFollowList",
+  // flake 聚合直通（工程版批 6 EN15）：用例列表抖动率读面 POST 带体
+  // 透传（centralCaseId 键控 + retryCount 附带，Task 6 消费）
+  "server:uitestRunFlakeSummary",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

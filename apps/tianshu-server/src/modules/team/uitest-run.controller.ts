@@ -18,6 +18,7 @@ import { ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { Type } from 'class-transformer';
+import { z } from 'zod';
 import {
   ArrayNotEmpty,
   IsArray,
@@ -31,7 +32,9 @@ import {
 } from 'class-validator';
 import {
   computeNextRun,
+  parseCaseConfig,
   scheduleSchema,
+  type FlakeSummary,
   type ScheduleConfig,
 } from '@tianshu/core';
 import type { UitestTrace } from '@tianshu/core';
@@ -180,6 +183,32 @@ export class RunArtifactDto {
   @IsString()
   @IsNotEmpty()
   relPath: string;
+}
+
+/** flake-summary 出参行（工程版批 6 EN15）：FlakeSummary（@tianshu/core
+ *  单源聚合形状）+ centralCaseId 键控（桌面通道出参同构）+ retryCount 附带
+ *  （TeamLibraryPanel 徽章 tooltip 联动数据源——列表面瘦身现款裁定不动
+ *  case-library list，由本端点随行携带） */
+interface FlakeSummaryRow extends FlakeSummary {
+  centralCaseId: string;
+  retryCount: number;
+}
+
+/** flake-summary 入参 zod（工程版批 6 EN15）：centralCaseIds 为当前列表
+ *  可见行 id（min 1 max 200——列表量级防守；varsOverride 同源 400 直出
+ *  先例，坏入参 BadRequest 由 TeamStatusFilter 直出真实状态码） */
+const flakeSummaryQuerySchema = z.object({
+  centralCaseIds: z.array(z.string()).min(1).max(200),
+});
+
+/** configJson → retryCount（宽容 0：缺席/坏档/超域回 0——聚合读面不为单行
+ *  配置缺陷 500，徽章 tooltip 静默降级） */
+function retryCountOf(configJson: string | null): number {
+  try {
+    return parseCaseConfig(configJson)?.retryCount ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** 调度 JSON 解析（zod 深校验——非法 400 直出：TeamStatusFilter 扩
@@ -665,6 +694,48 @@ export class UitestRunController {
       // 旧 run 无 trace.json 或档损坏——宽容 null（前端段隐藏）
       return { trace: null };
     }
+  }
+
+  /** 用例列表抖动率聚合（工程版批 6 EN15——桌面 uitest:flakeSummary 通道
+   *  同构）：POST 带体读面（centralCaseIds 批量入参——照 schedule-toggle/
+   *  schedule-create 带体邻位形：@HttpCode(OK) + zod 400 直出；GET query
+   *  无 body 不适用）。全员可读（R95）；未知 id 结果集剔除（不泄露存在性
+   *  ——桌面 getCase 归属剔除同语义，server 单团队全员可读故存在性即唯一
+   *  剔除维度）；存在但零 runs → 零值行（flaky:false, total:0,
+   *  flakeRate:null——flakeSummaryOf 空窗零值）。 */
+  @Post('flake-summary')
+  @TeamFace()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary: '用例抖动率聚合（近 10 次终态，centralCaseId 键控 + retryCount）',
+  })
+  @ApiWrappedOk({ type: 'array', items: { type: 'object' } })
+  async flakeSummary(
+    @Body() body: { centralCaseIds: string[] },
+  ): Promise<FlakeSummaryRow[]> {
+    const parsed = flakeSummaryQuerySchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('centralCaseIds 不合法');
+    }
+    // 中心行存在性 + configJson 一次取回（单团队全员可读——无归属过滤面，
+    //  未命中即剔除）
+    const centralRows = await this.prisma.centralTestCase.findMany({
+      where: { id: { in: parsed.data.centralCaseIds } },
+      select: { id: true, configJson: true },
+    });
+    const configById = new Map(
+      centralRows.map((row) => [row.id, row.configJson] as const),
+    );
+    const knownIds = parsed.data.centralCaseIds.filter((id) =>
+      configById.has(id),
+    );
+    const map = await this.runRepo.flakeSummaries(knownIds);
+    // repo 契约：请求键全量落 Map（零行 id 亦有零值项）——get 必中
+    return knownIds.map((centralCaseId) => ({
+      centralCaseId,
+      ...(map.get(centralCaseId) as FlakeSummary),
+      retryCount: retryCountOf(configById.get(centralCaseId) ?? null),
+    }));
   }
 
   /** 团队调度行定位（仅 targetKind=uitest——团队通道不触 prompt/graph

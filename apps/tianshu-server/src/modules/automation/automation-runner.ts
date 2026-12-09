@@ -691,11 +691,37 @@ function uitestResultJsonOf(items: UitestResultItem[]): string {
   return JSON.stringify(items).slice(0, UITEST_RESULT_JSON_LIMIT);
 }
 
+/** uitest 批并发度缺省（工程版批 6 EN14：clamp 1..4 缺省 2——与桌面
+ *  automation-runner 同键名同值域，双端同构行） */
+export const DEFAULT_UITEST_BATCH_CONCURRENCY = 2;
+
+/** option value → 批并发度（工程版批 6 EN14）：照 automation-retention
+ *  parseRunRetention「逐字段 clamp 回退」先例——JSON number 文本 clamp
+ *  1..4；非 JSON/非数/缺席整体回缺省 2（批执行不被配置面拖垮）。 */
+export function parseUitestBatchConcurrency(
+  raw: string | null | undefined,
+): number {
+  if (!raw) {
+    return DEFAULT_UITEST_BATCH_CONCURRENCY;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed === 'number' && Number.isFinite(parsed)) {
+      return Math.max(1, Math.min(Math.floor(parsed), 4));
+    }
+    return DEFAULT_UITEST_BATCH_CONCURRENCY;
+  } catch {
+    return DEFAULT_UITEST_BATCH_CONCURRENCY;
+  }
+}
+
 /**
  * uitest 任务执行（四期三线 spec 2026-11-29，R87——语义镜像桌面
  * executeUitestTask，真实依赖改走 uitest 批运行时安装面）：解析目标快照
- * → runUitestBatch 顺序批（loadCase=中心用例 404 归 null、replay=执行器
- * runOnce schedule 语义并挂 automationRunId、audit=成员审计）→
+ * → runUitestBatch 工作池批（loadCase=中心用例 404 归 null、replay=执行器
+ * runOnce schedule 语义并挂 automationRunId、audit=成员审计）；批并发度经
+ * option 注入（工程版批 6 EN14——type='app' + name=uitestBatchConcurrency，
+ * clamp 1..4 缺省 2，读取失败回缺省不拖垮批）→
  * automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒 null
  * 无会话，零 LLM）→ 全缺硬停（照 graph_missing 先例：任务 error+
  * enabled=false，不推进调度——确定性缺陷重试无益防轰炸）+ uitestHardStop
@@ -719,6 +745,20 @@ export async function executeUitestTask(
     hardStop: false,
   };
   try {
+    // EN14 批 6：全局批并发度（option 行 type='app' + name=
+    // uitestBatchConcurrency，value 为 JSON number 文本——与桌面同键名同
+    // 值域；读面照 automation-retention maybeTrimAutomationRuns 的
+    // findFirst 形）。读取失败回缺省不拖垮批（桌面同款 try 兜底）；执行面
+    // R97 串行注记见 uitest-batch.ts——option 读取与传参照落，不改执行锁
+    let batchConcurrency = DEFAULT_UITEST_BATCH_CONCURRENCY;
+    try {
+      const option = await graphExecutorRuntime().db.option.findFirst({
+        where: { type: 'app', name: 'uitestBatchConcurrency' },
+      });
+      batchConcurrency = parseUitestBatchConcurrency(option?.value);
+    } catch (cause) {
+      logger.warn('uitest 批并发 option 读取失败，回缺省', cause);
+    }
     const target = parseUitestTarget(task.uitestTargetJson);
     const batch = await runUitestBatch(
       {
@@ -730,6 +770,7 @@ export async function executeUitestTask(
         triggeredByMemberId: memberId,
         automationRunId: runId,
         target,
+        concurrency: batchConcurrency,
       },
     );
     items = batch.items;

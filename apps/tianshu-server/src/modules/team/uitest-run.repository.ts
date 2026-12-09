@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { FLAKE_WINDOW, flakeSummaryOf, type FlakeSummary } from '@tianshu/core';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { REMOVED_MEMBER_NAME, fetchDisplayNameMap } from './member-display';
 import { TeamMemberService } from './team-member.service';
@@ -159,8 +160,8 @@ export class UitestRunRepository {
     return rows.map((row) => this.toSummary(row, names));
   }
 
-  /** run 详情聚合：摘要 + 执行时步骤快照 + 步骤结果行（stepIndex 升序）；
-   *  未知 id → null（通道层映射 404）。 */
+  /** run 详情聚合：摘要 + 执行时步骤快照 + 步骤结果行（stepIndex 升序，
+   *  同锚 id 次锚——裁定 9）；未知 id → null（通道层映射 404）。 */
   async getRun(
     id: string,
   ): Promise<
@@ -171,7 +172,9 @@ export class UitestRunRepository {
     if (!row) return null;
     const steps = await this.prisma.testStepResult.findMany({
       where: { runId: id },
-      orderBy: { stepIndex: 'asc' },
+      // 次锚 id asc（裁定 9 顺手收，工程版批 6）：主锚 stepIndex 同值时序
+      // 稳定（append-only 双写/重试路径可落同锚行——uuid 词法序钉死）
+      orderBy: [{ stepIndex: 'asc' }, { id: 'asc' }],
     });
     const names = await fetchDisplayNameMap(this.prisma, [
       row.triggeredByMemberId,
@@ -206,6 +209,32 @@ export class UitestRunRepository {
       select: { taskId: true },
     });
     return row?.taskId ?? null;
+  }
+
+  /** 用例抖动聚合（工程版批 6 EN15——桌面 uitest.repo flakeSummaries 同构）：
+   *  近 FLAKE_WINDOW 次终态 per-case take 精准（centralCaseId 键控 string，
+   *  桌面为本地 caseId number；server 单团队全员可读无归属过滤面，故无
+   *  桌面 _userId 契约占位参）；running 整行排除、error 占窗位不进分子
+   *  分母（flakeSummaryOf 内滤）。请求键全量落 Map——零行 id 亦有零值项
+   *  （桌面 forEach set 同构），中心行存在性剔除在通道层。 */
+  async flakeSummaries(
+    centralCaseIds: string[],
+  ): Promise<Map<string, FlakeSummary>> {
+    const rows = await Promise.all(
+      centralCaseIds.map((centralCaseId) =>
+        this.prisma.testRun.findMany({
+          where: { centralCaseId, status: { not: 'running' } },
+          orderBy: { startedAt: 'desc' },
+          take: FLAKE_WINDOW,
+          select: { status: true },
+        }),
+      ),
+    );
+    const map = new Map<string, FlakeSummary>();
+    centralCaseIds.forEach((centralCaseId, i) => {
+      map.set(centralCaseId, flakeSummaryOf(rows[i].map((row) => row.status)));
+    });
+    return map;
   }
 
   /** 行 → 摘要视图（displayName 硬删兜底 REMOVED_MEMBER_NAME） */

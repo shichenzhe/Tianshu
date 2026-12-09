@@ -910,6 +910,15 @@ export function registerServerIpc(
     "server:uitestRunFollowList",
     remoteGetHandler(registry, ENDPOINTS.uitestRun.followList),
   );
+  // flake 聚合直通（工程版批 6 EN15）：用例列表抖动率读面 POST 带体——
+  // centralCaseIds 批量入参（带 body 故 remoteHandler 非 remoteGetHandler，
+  // 照 followToggle 带体形）；出参 centralCaseId 键控 + retryCount 附带
+  // （TeamLibraryPanel 徽章 tooltip 数据源，Task 6 消费）；capability 沿
+  // uitestRun 不新开（照 runTraceRead 先例），门禁在被控端直出真状态码
+  ipcMain.handle(
+    "server:uitestRunFlakeSummary",
+    remoteHandler(registry, ENDPOINTS.uitestRun.flakeSummary),
+  );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——
   ipcMain.handle("server:bridgeDecision", (_event, raw) => {

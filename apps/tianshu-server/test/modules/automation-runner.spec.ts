@@ -32,6 +32,7 @@ import type { ChatStreamOptions } from 'src/core/chat-runner.service';
 import {
   executeTask,
   extractUsage,
+  parseUitestBatchConcurrency,
 } from 'src/modules/automation/automation-runner';
 import {
   installGraphExecutorRuntime,
@@ -535,3 +536,28 @@ async function ctxSessionIdOf(task: { id: number }): Promise<number> {
   }
   return latest.id;
 }
+
+describe('parseUitestBatchConcurrency（工程版批 6 EN14——option 值解析纯函数）', () => {
+  it('clamp 1..4 缺省 2：合法数钳制、非 JSON/非数/缺席全回缺省', () => {
+    // 合法值域内直通
+    expect(parseUitestBatchConcurrency('2')).toBe(2);
+    expect(parseUitestBatchConcurrency('1')).toBe(1);
+    expect(parseUitestBatchConcurrency('4')).toBe(4);
+    // 越界钳制（下限 1 / 上限 4）+ 小数 floor
+    expect(parseUitestBatchConcurrency('0')).toBe(1);
+    expect(parseUitestBatchConcurrency('-3')).toBe(1);
+    expect(parseUitestBatchConcurrency('9')).toBe(4);
+    expect(parseUitestBatchConcurrency('2.9')).toBe(2);
+    // 缺席/空 → 缺省 2
+    expect(parseUitestBatchConcurrency(null)).toBe(2);
+    expect(parseUitestBatchConcurrency(undefined)).toBe(2);
+    expect(parseUitestBatchConcurrency('')).toBe(2);
+    // 非法：非 JSON / 非数（串/布尔/NaN/Infinity）→ 整体回缺省（逐字段
+    // clamp 回退先例——automation-retention parseRunRetention 同措辞）
+    expect(parseUitestBatchConcurrency('"fast"')).toBe(2);
+    expect(parseUitestBatchConcurrency('true')).toBe(2);
+    expect(parseUitestBatchConcurrency('NaN')).toBe(2);
+    expect(parseUitestBatchConcurrency('Infinity')).toBe(2);
+    expect(parseUitestBatchConcurrency('not-json')).toBe(2);
+  });
+});

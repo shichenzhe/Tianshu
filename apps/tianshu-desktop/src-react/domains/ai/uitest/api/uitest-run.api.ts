@@ -121,7 +121,9 @@ export interface TeamFollowRow {
   createdAt: string;
 }
 
-/** 信封拆封（requestRemote 判错语义；无 409 冲突分支——本面无乐观锁）。
+/** 信封拆封（requestRemote 判错语义；409 在途冲突无独立分支——批 7 起
+ *  caseRun 撞执行中：被控端真 HTTP 409 + 信封 code 4090，与失败信封同走
+ *  RemoteRequestError 透出 code+message，UI catch 面统一 toast）。
  *  本 helper 即唯一信封口，不与 server.api.requestRemote 重复抽取（后者
  *  不透出原始信封） */
 async function requestUitestRun<T>(

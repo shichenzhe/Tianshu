@@ -16,12 +16,15 @@ export type UitestFailureHint =
   | "credential"
   | "unknown";
 
-/** 顺序敏感：先特后泛（timeout 先于 assertion——断言文本可含「超时」
- * 字样；selector 先于 network——locator 等待文本可能含 net 字样） */
+/** 顺序敏感：先特后泛（timeout 居首——selector 等待文本几乎全含
+ * Timeout 字样，超时语义须先命中；selector 次之——waiting for
+ * locator 等 playwright 特有短语特异性高于 dns/enotfound 等通用
+ * 网络词，locator 串内嵌网络 token 时不被 network 抢命中；
+ * assertion 殿后——断言文本可含「超时」等其余类目字样） */
 const HINT_RULES: Array<[UitestFailureHint, RegExp]> = [
   ["timeout", /timed?\s*out|timeout/i],
-  ["network", /net::err|econnrefused|econnreset|fetch failed|network error|getaddrinfo|enotfound|dns/i],
   ["selector", /waiting for locator|locator resolved|strict mode violation|selector|not attached|element not visible/i],
+  ["network", /net::err|econnrefused|econnreset|fetch failed|network error|getaddrinfo|enotfound|dns/i],
   ["navigation", /ns_error|navigation|about:blank|goto failed|导航/i],
   ["credential", /凭据|credential|seal|解封|登录态/i],
   ["assertion", /expect|assert|断言|期望|实际|received|predicted/i],

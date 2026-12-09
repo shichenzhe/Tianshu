@@ -33,6 +33,11 @@ describe("classifyUitestFailure（EN16 批 6）", () => {
     expect(classifyUitestFailure("credential seal parse error")).toBe("credential");
   });
 
+  it("selector 文本含 dns/enotfound 字样 → selector（词表序 selector 先于 network，review P2-1）", () => {
+    expect(classifyUitestFailure("strict mode violation: locator('#dns-records') resolved to 3 elements")).toBe("selector");
+    expect(classifyUitestFailure("waiting for locator('[name=enotfound]') to be visible")).toBe("selector");
+  });
+
   it("空/null/无匹配 → unknown", () => {
     expect(classifyUitestFailure("")).toBe("unknown");
     expect(classifyUitestFailure("某种全新错误形态")).toBe("unknown");

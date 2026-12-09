@@ -577,6 +577,225 @@ describe("StepForm wait 三分支", () => {
   });
 });
 
+/** 批7 Task 2：表单枚举与键约定对齐 schema/driver——EXPECT_MATCHERS 补至
+ *  schema zod 枚举 11 项、WAIT_TARGETS 补至 5 项；attr 必需键收窄 ["name"]
+ *  （R6 裁定=driver REQUIRED_ARG_KEY 同款：value 可选，缺省存在性断言——
+ *  表单 value 可选输入空值保存剔键）；wait netMock 态附加 urlPattern/
+ *  times 两输入（driver urlPattern 缺失快速抛错 → 完整度闸前置镜像；
+ *  times 缺省 1 可选）。 */
+describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
+  it("expect matcher 选项 11 项（schema.ts expect 枚举同序）", async () => {
+    renderStepForm(makeDefaultStep("expect"));
+    fireEvent.pointerDown(screen.getByLabelText("断言类型"), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    for (const matcher of [
+      "text",
+      "visible",
+      "url",
+      "value",
+      "count",
+      "attr",
+      "title",
+      "enabled",
+      "editable",
+      "checked",
+      "screenshot",
+    ]) {
+      expect(await screen.findByRole("option", { name: matcher })).toBeTruthy();
+    }
+  });
+
+  it("wait target 选项 5 项（schema.ts wait 枚举同序）", async () => {
+    renderStepForm(makeDefaultStep("wait"));
+    fireEvent.pointerDown(screen.getByLabelText("等待类型"), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    for (const target of [
+      "selector",
+      "url",
+      "timeout",
+      "netMock",
+      "networkidle",
+    ]) {
+      expect(await screen.findByRole("option", { name: target })).toBeTruthy();
+    }
+  });
+});
+
+describe("expect attr 必需键收窄（批7 R6：driver REQUIRED_ARG_KEY 同款）", () => {
+  it("完整度：args.name 在场即完整（value 缺席=存在性断言）；name 缺 → reasonArg", () => {
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "attr",
+        locators: [{ by: "css", selector: "a.link" }],
+        args: { name: "href" },
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "attr",
+        locators: [{ by: "css", selector: "a.link" }],
+        args: { value: "/x" },
+      }),
+    ).toBe("reasonArg");
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "attr",
+        locators: [{ by: "css", selector: "a.link" }],
+        args: {},
+      }),
+    ).toBe("reasonArg");
+  });
+
+  it("表单：属性名输入产出 args.name；属性值可选（填=写键、空=键剔除）", async () => {
+    const { last } = renderStepForm(makeDefaultStep("expect"));
+    await selectOption(screen.getByLabelText("断言类型"), "attr");
+    fireEvent.change(screen.getByLabelText("属性名"), {
+      target: { value: "data-state" },
+    });
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "attr",
+      locators: [],
+      args: { name: "data-state" },
+    });
+    fireEvent.change(screen.getByLabelText("属性值（可选）"), {
+      target: { value: "active" },
+    });
+    expect(last()).toMatchObject({
+      args: { name: "data-state", value: "active" },
+    });
+    fireEvent.change(screen.getByLabelText("属性值（可选）"), {
+      target: { value: "" },
+    });
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "attr",
+      locators: [],
+      args: { name: "data-state" },
+    });
+  });
+});
+
+describe("expect 新增 matcher 表单（title/enabled/editable/checked）", () => {
+  it("title → 期望文本输入（args.text）且无定位链（页面标题断言豁免定位）", async () => {
+    const { last } = renderStepForm(makeDefaultStep("expect"));
+    await selectOption(screen.getByLabelText("断言类型"), "title");
+    expect(screen.queryByRole("button", { name: "添加定位" })).toBeNull();
+    fireEvent.change(screen.getByLabelText("期望文本"), {
+      target: { value: "控制台" },
+    });
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "title",
+      locators: [],
+      args: { text: "控制台" },
+    });
+  });
+
+  it("enabled/editable/checked → 无参输入、定位链在场（否定态走 not 反转）", async () => {
+    const { last } = renderStepForm(makeDefaultStep("expect"));
+    for (const matcher of ["enabled", "editable", "checked"]) {
+      await selectOption(screen.getByLabelText("断言类型"), matcher);
+      expect(screen.getByRole("button", { name: "添加定位" })).toBeTruthy();
+    }
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "checked",
+      locators: [],
+      args: {},
+    });
+  });
+
+  it("完整度：title 缺 args.text → reasonArg；enabled 无参 + 定位即完整", () => {
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "title", args: {} }),
+    ).toBe("reasonArg");
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "enabled",
+        locators: [{ by: "css", selector: "button" }],
+        args: {},
+      }),
+    ).toBeNull();
+  });
+});
+
+describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地）", () => {
+  it("切 netMock：URL 匹配模式输入产出 urlPattern；命中次数数值可选（空=不写键）", async () => {
+    const { last } = renderStepForm(makeDefaultStep("wait"));
+    await selectOption(screen.getByLabelText("等待类型"), "netMock");
+    fireEvent.change(screen.getByLabelText("URL 匹配模式"), {
+      target: { value: "**/api/items" },
+    });
+    expect(last()).toEqual({
+      kind: "wait",
+      for: "netMock",
+      ms: 1000,
+      urlPattern: "**/api/items",
+    });
+    fireEvent.change(screen.getByLabelText("命中次数（可选）"), {
+      target: { value: "3" },
+    });
+    expect(last()).toEqual({
+      kind: "wait",
+      for: "netMock",
+      ms: 1000,
+      urlPattern: "**/api/items",
+      times: 3,
+    });
+    fireEvent.change(screen.getByLabelText("命中次数（可选）"), {
+      target: { value: "" },
+    });
+    expect(last()).toEqual({
+      kind: "wait",
+      for: "netMock",
+      ms: 1000,
+      urlPattern: "**/api/items",
+    });
+    fireEvent.change(screen.getByLabelText("URL 匹配模式"), {
+      target: { value: "" },
+    });
+    expect(last()).toEqual({ kind: "wait", for: "netMock", ms: 1000 });
+  });
+
+  it("切 networkidle：无 url/ms/urlPattern/times 输入、无定位链编辑", async () => {
+    const { last } = renderStepForm(makeDefaultStep("wait"));
+    await selectOption(screen.getByLabelText("等待类型"), "networkidle");
+    expect(screen.queryByLabelText("目标地址")).toBeNull();
+    expect(screen.queryByLabelText("等待时长（毫秒）")).toBeNull();
+    expect(screen.queryByLabelText("URL 匹配模式")).toBeNull();
+    expect(screen.queryByLabelText("命中次数（可选）")).toBeNull();
+    expect(screen.queryByRole("button", { name: "添加定位" })).toBeNull();
+    expect(last()).toEqual({ kind: "wait", for: "networkidle", ms: 1000 });
+  });
+
+  it("完整度：netMock 缺 urlPattern → reasonWait（driver 快速抛错前置镜像）；networkidle 恒通过", () => {
+    expect(stepIncompleteReason({ kind: "wait", for: "netMock" })).toBe(
+      "reasonWait",
+    );
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api",
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "wait", for: "networkidle" }),
+    ).toBeNull();
+  });
+});
+
 describe("StepForm extract / screenshot", () => {
   it("extract：抽取名与结构提示输入产出", () => {
     const { last } = renderStepForm(makeDefaultStep("extract"));

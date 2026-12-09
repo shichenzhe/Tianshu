@@ -18,8 +18,10 @@
  *   args 条目）空值=不写键（产出对象不含 undefined 值键——往返零改
  *   写）；act.action / expect.matcher / wait.for 用 Select 枚举（原始
  *   枚举值作选项文案，与 display 摘要口径一致），值字段按枚举条件渲染；
- *   expect 参数键约定与 driver 对齐（text/contains/value/expected，
- *   screenshot 另有可选 maxDiffRatio）；depth 透传（批7）——loop/branch
+ *   expect 参数键约定与 driver 对齐（text/contains/value/expected/name，
+ *   attr 的 value 可选=缺省存在性断言，screenshot 另有可选 maxDiffRatio）；
+ *   wait 枚举含 netMock（urlPattern 必填 + times 可选两附加输入）与
+ *   networkidle（批7 枚举对齐 schema 全集）；depth 透传（批7）——loop/branch
  *   块体的子列表挂 StepListEditor depth+1（块内禁再嵌块）。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
@@ -88,9 +90,11 @@ export function makeDefaultStep(kind: UitestStep["kind"]): UitestStep {
   }
 }
 
-/** expect matcher → 必须参数的 args 键（与 driver REQUIRED_ARG_KEY 同约定；
- *  EN4 扩展：title 与 text 同键 args.text，attr 需 args.name+args.value
- *  两键；visible/enabled/editable/checked 无参——否定态走 not 反转） */
+/** expect matcher → 必需参数的 args 键（与 driver REQUIRED_ARG_KEY 同约定；
+ *  批7 枚举对齐：title 与 text 同键 args.text；attr 必需仅 args.name——
+ *  value 可选（缺省只验属性存在性，driver attr probe 同款语义——批 2
+ *  「name+value 两键必填」旧约定已废）；visible/enabled/editable/checked
+ *  无参——否定态走 not 反转） */
 const EXPECT_REQUIRED_KEYS: Partial<
   Record<ExpectStep["matcher"], readonly string[]>
 > = {
@@ -99,7 +103,7 @@ const EXPECT_REQUIRED_KEYS: Partial<
   value: ["value"],
   count: ["expected"],
   title: ["text"],
-  attr: ["name", "value"],
+  attr: ["name"],
 };
 
 /** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=全视口视觉
@@ -113,8 +117,10 @@ const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
 /**
  * 完整度单源（§5）：返回 i18n key（null=完整）。goto.url 空；act.locators
  * 空/hint 值字段空；extract.name/schemaHint 空；expect 按 matcher 键约定
- * 缺 args（visible 等无参 matcher 不查）；wait.url/ms 按分支；screenshot
- * 恒通过。EN3 扩展：loop 查 over/count 恰一与块非空，branch 查条件与
+ * 缺 args（visible 等无参 matcher 不查）；wait.url/ms 按分支（批7 补
+ * netMock 查 urlPattern——driver 缺字段快速抛错的前置镜像、networkidle
+ * 无参恒过）；screenshot 恒通过。EN3 扩展：loop 查 over/count 恰一
+ * 与块非空，branch 查条件与
  * then 非空（schema refine 的前置镜像，zod 仍是最终防线）；fix round R1
  * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
  * 前置镜像）。批7 R3 裁定：
@@ -162,6 +168,14 @@ export function stepIncompleteReason(step: UitestStep): string | null {
           : "reasonWait";
       if (step.for === "timeout")
         return step.ms !== undefined && step.ms > 0 ? null : "reasonWait";
+      // 批7：netMock 必填 urlPattern（driver netMock 分支缺字段快速抛错
+      // ——配置错误前置镜像；times 可选缺省 1 不查）；networkidle 无参恒过
+      if (step.for === "netMock")
+        return step.urlPattern !== undefined &&
+          step.urlPattern.trim().length > 0
+          ? null
+          : "reasonWait";
+      if (step.for === "networkidle") return null;
       return step.locators !== undefined && step.locators.length > 0
         ? null
         : "reasonLocators";
@@ -271,9 +285,10 @@ function withArg(
 }
 
 /** expect 参数输入描述（matcher 条件字段；空数组=无参数输入——visible
- *  及 EN4 无参属性态 enabled/editable/checked，否定语义走 not 反转）。
- *  EN4：title 与 text 同键（args.text）；attr 双字段 name+value（键名与
- *  driver 执行面批 2 约定对齐） */
+ *  及无参属性态 enabled/editable/checked，否定语义走 not 反转）。
+ *  批7 对齐 driver 键约定：title 与 text 同键（args.text）；attr 为
+ *  name 必需 + value 可选双输入（可选输入空值经 withArg 剔除键——
+ *  缺省即存在性断言语义，非批 2 旧「双键必填」约定） */
 function expectArgFields(
   matcher: ExpectStep["matcher"],
 ): { key: string; labelKey: string; numeric: boolean }[] {
@@ -339,7 +354,9 @@ function expectArgFields(
   }
 }
 
-/** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致） */
+/** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致）；
+ *  批7 对齐 schema zod 枚举全集：expect 11 项（含 EN4 五属性态 attr/
+ *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle） */
 const ACT_ACTIONS: ActStep["action"][] = [
   "click",
   "fill",
@@ -354,9 +371,20 @@ const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "url",
   "value",
   "count",
+  "attr",
+  "title",
+  "enabled",
+  "editable",
+  "checked",
   "screenshot",
 ];
-const WAIT_TARGETS: WaitStep["for"][] = ["selector", "url", "timeout"];
+const WAIT_TARGETS: WaitStep["for"][] = [
+  "selector",
+  "url",
+  "timeout",
+  "netMock",
+  "networkidle",
+];
 
 /** branch 条件 op 枚举（原始枚举值即选项文案——与 display 摘要口径一致） */
 const BRANCH_OPS: BranchCondition["op"][] = ["eq", "neq", "contains", "exists"];
@@ -729,6 +757,52 @@ function WaitForm({
               }
             />
           </Field>
+        )}
+        {step.for === "netMock" && (
+          // 批7：netMock 态附加键（schema urlPattern min(1)/times int≥1）
+          // ——urlPattern 必填（空=键剔除，完整度闸拦截）、times 可选（driver
+          // 缺省 1，空/非法数=不写键走缺省）
+          <>
+            <Field
+              id={`${uid}-urlPattern`}
+              label={t("uitest:editor.fieldWaitUrlPattern")}
+            >
+              <Input
+                id={`${uid}-urlPattern`}
+                value={step.urlPattern ?? ""}
+                onChange={(event) =>
+                  onChange(
+                    withOptionalKey(
+                      step,
+                      "urlPattern",
+                      event.target.value === ""
+                        ? undefined
+                        : event.target.value,
+                    ),
+                  )
+                }
+              />
+            </Field>
+            <Field
+              id={`${uid}-times`}
+              label={t("uitest:editor.fieldWaitTimes")}
+            >
+              <Input
+                id={`${uid}-times`}
+                type="number"
+                value={step.times ?? ""}
+                onChange={(event) =>
+                  onChange(
+                    withOptionalKey(
+                      step,
+                      "times",
+                      numberOrUndefined(event.target.value),
+                    ),
+                  )
+                }
+              />
+            </Field>
+          </>
         )}
       </div>
       {step.for === "selector" && (

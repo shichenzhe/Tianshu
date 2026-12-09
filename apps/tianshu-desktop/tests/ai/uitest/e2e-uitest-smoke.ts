@@ -146,6 +146,22 @@
  *   造 flaky 用例（failed→passed 两 run）返回 flaky:true/计数/flakeRate
  *   0.5、零 run 用例返回零值行（total 0 flakeRate:null）、他人归属 id
  *   从结果集剔除。
+ * - 路径 N 批 7 块编辑产物重放两场景（工程版批 7 Task 7 收口门，spec
+ *   2026-12-09 人工编辑 UI 批）：块编辑产物→保存→真浏览器重放端到端——
+ *   编辑产物按 UI 保存同款 serializeSteps 序列化，经真 IPC
+ *   uitest:caseUpdate 写径落库（handleUser token 校验链全触达 + R8 乐观锁
+ *   expectedUpdatedAt，CaseDetailView handleSaveEdit 同款 patch 形）→
+ *   回读行形状保真（serializeSteps 文本等值 + parseSteps 往返 deep
+ *   equal）→ 真 replayCase。①loop over 变量（as 缺省）：子步 fill
+ *   ${item}+click 三轮——终态「计数：3」+#name 末轮残值 gamma（插值断链
+ *   即红）+ run 计数含块子步（passedSteps=平铺 10 项 vs totalSteps=顶层
+ *   4 步）+ 摘要行 stepKind=loop「共 3 轮」；②branch op=eq 条件插值
+ *   （${mode}==edit）：then/else 各一 fill 子步（值判别）→ 命中 then 臂
+ *   （#name=branch-then）+ 摘要行 stepKind=branch「命中 then 分支」+
+ *   else 子步零执行（act 行恰 1）。块编辑纯 UI 面行为（N3 深度拦截/N4
+ *   递归保存闸——E2E 宿主无渲染层驱动面）由 Task 1 vitest 等价覆盖
+ *   （steps-editor.test.tsx 子列表菜单滤循环/分支 + step-forms.test.tsx
+ *   firstIncompleteStep 块递归），裁定见 task-7-report。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -4044,6 +4060,302 @@ async function runPathM(workspaceId: number): Promise<void> {
   }
 }
 
+// —— 路径 N：批 7 块编辑产物重放两场景（工程版批 7 Task 7 收口门） ——
+
+/**
+ * 路径 N 主体：块编辑产物→保存→真浏览器重放端到端（Task 1 块编辑 UI
+ * 落库链路的等价取证——「编辑态添加」以 saveCase 直写带块 stepsJson 等
+ * 价，controller 裁定）。编辑产物（UI 保存同款 serializeSteps 序列化）
+ * 经真 IPC uitest:caseUpdate 写径落库（handleUser token 校验链全触达 +
+ * R8 乐观锁——CaseDetailView handleSaveEdit 同款 patch 形，路径 M
+ * flakeSummary 直调先例）→ 回读行形状保真 → 真 replayCase 真浏览器重放。
+ * 基座用例均为单 goto 种子步（AI 生成/录制产物同形）+ configJson vars
+ * 携变量源，「编辑」= 整组 steps 换块结构（UI 块编辑等价产物）。
+ */
+async function runPathN(
+  workspaceId: number,
+  pageUrl: string,
+  core: CoreModule,
+): Promise<void> {
+  const { replayCase, registerUitestIpc } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { generateUserToken } =
+    await import("../../../electron/commons/ipc-user.ts");
+
+  registerUitestIpc(); // 幂等覆盖重取（路径 E/L/M 先例）
+  const electronStub = (await import("electron")) as unknown as {
+    ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
+  };
+  const caseUpdateHandler =
+    electronStub.ipcMain.__handlers.get("uitest:caseUpdate");
+  if (!caseUpdateHandler) {
+    fail(
+      "路径N 通道注册",
+      "registerUitestIpc 后 uitest:caseUpdate 未注册进 stub",
+    );
+  }
+  const ownerToken = generateUserToken({
+    id: PATH_D_UID,
+    username: "uitest-e2e",
+  });
+
+  /** 块编辑产物保存腿（两场景共用）：真 IPC 写径落库（UI handleSaveEdit
+   * 同款 patch：stepsJson=serializeSteps(draft)+expectedUpdatedAt）→ 回读
+   * 行断言编辑产物形状保真（文本等值 + parseSteps 往返 deep equal） */
+  const saveBlockEdit = async (
+    base: { id: number; updatedAt: Date },
+    draft: UitestStep[],
+  ): Promise<void> => {
+    await caseUpdateHandler(
+      null,
+      base.id,
+      {
+        stepsJson: core.serializeSteps(draft),
+        expectedUpdatedAt: base.updatedAt.toISOString(),
+      },
+      ownerToken,
+    );
+    const row = await prisma.testCase.findUnique({ where: { id: base.id } });
+    if (!row) {
+      fail("路径N 保存回读", `case ${base.id} 保存后回读无行`);
+    }
+    if (row.stepsJson !== core.serializeSteps(draft)) {
+      fail(
+        "路径N 编辑产物保真",
+        `落库 stepsJson 与 serializeSteps 产物不等：${row.stepsJson.slice(0, 200)}`,
+      );
+    }
+    deepStrictEqual(
+      core.parseSteps(row.stepsJson),
+      draft,
+      "路径N parseSteps 往返（编辑产物形状保真）",
+    );
+  };
+
+  // —— 场景 1（N1）：loop 块 over 变量 + ${item} 插值 ——
+  const case1 = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批7-loop块编辑重放",
+    stepsJson: JSON.stringify([
+      { kind: "goto", url: pageUrl },
+    ] satisfies UitestStep[]),
+    configJson: JSON.stringify({
+      vars: { items: ["alpha", "beta", "gamma"] },
+    }),
+  });
+  // 编辑产物（UI 块编辑等价形状）：loop over + as 缺省（runner 注入缺省
+  // 变量名 item），子步 fill ${item}+click——三轮后 #count=计数：3、
+  // #name 残值=末轮元素 gamma（插值断链两 expect 皆红）
+  const draft1: UitestStep[] = [
+    { kind: "goto", url: pageUrl },
+    {
+      kind: "loop",
+      over: "items",
+      steps: [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#name" }],
+          value: "${item}",
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#inc" }],
+        },
+      ],
+    },
+    {
+      kind: "expect",
+      matcher: "text",
+      locators: [{ by: "css", selector: "#count" }],
+      args: { text: "计数：3" },
+    },
+    {
+      kind: "expect",
+      matcher: "value",
+      locators: [{ by: "css", selector: "#name" }],
+      args: { value: "gamma" },
+    },
+  ];
+  await saveBlockEdit(case1, draft1);
+  const run1 = await replayCase(PATH_D_UID, case1.id);
+  if (run1.status !== "passed" || run1.error !== null) {
+    fail(
+      "路径N loop 重放终态",
+      `期望 passed 无 error 实为 ${run1.status}（error=${run1.error ?? "-"}）`,
+    );
+  }
+  // 步骤计数含块子步：totalSteps=顶层 4 步；passedSteps=平铺 outcomes
+  // 10 项（goto 1 + 子步 3×2 + 块摘要 1 + expect 2）——子步未执行/未
+  // 计数即红
+  if (
+    run1.totalSteps !== 4 ||
+    run1.passedSteps !== 10 ||
+    run1.failedSteps !== 0
+  ) {
+    fail(
+      "路径N loop 计数",
+      `期望 10/4 全过（含块子步）实为 ${run1.passedSteps}/${run1.totalSteps}（failed=${run1.failedSteps}）`,
+    );
+  }
+  const rows1 = await prisma.testStepResult.findMany({
+    where: { runId: run1.id },
+    orderBy: { id: "asc" },
+  });
+  if (rows1.length !== 10) {
+    fail(
+      "路径N loop 步行数",
+      `期望 10 行（平铺含块子步+摘要）实为 ${rows1.length}：${JSON.stringify(rows1.map((r) => [r.stepIndex, r.stepKind, r.status]))}`,
+    );
+  }
+  const loopSummary1 = rows1.find((r) => r.stepKind === "loop");
+  if (
+    !loopSummary1 ||
+    loopSummary1.stepIndex !== 1 ||
+    loopSummary1.status !== "passed" ||
+    loopSummary1.detail !== "共 3 轮"
+  ) {
+    fail(
+      "路径N loop 摘要行",
+      `期望 stepIndex=1 passed「共 3 轮」实为 ${JSON.stringify(loopSummary1 ?? null)}`,
+    );
+  }
+  const childFills1 = rows1.filter(
+    (r) => r.stepKind === "act" && r.action === "fill",
+  );
+  const childClicks1 = rows1.filter(
+    (r) => r.stepKind === "act" && r.action === "click",
+  );
+  if (
+    childFills1.length !== 3 ||
+    childClicks1.length !== 3 ||
+    ![...childFills1, ...childClicks1].every(
+      (r) => r.stepIndex === 1 && r.status === "passed",
+    )
+  ) {
+    fail(
+      "路径N loop 子步行",
+      `期望 fill×3+click×3 全 passed 且 stepIndex=1（块内平铺）实为：${JSON.stringify(
+        [...childFills1, ...childClicks1].map((r) => [
+          r.stepIndex,
+          r.action,
+          r.status,
+        ]),
+      )}`,
+    );
+  }
+  pass(
+    "路径N 场景1 loop块编辑+重放",
+    `编辑产物 serializeSteps 经真 IPC caseUpdate 落库回读保真 → 真 replayCase：over=items（as 缺省）三轮子步 fill \${item}+click 平铺（${childFills1.length}×fill+${childClicks1.length}×click 全 passed stepIndex=1）+ 摘要行「${loopSummary1?.detail}」；终态「计数：3」+#name 残值 gamma（\${item} 插值实证）；run 计数 ${run1.passedSteps}/${run1.totalSteps}（passedSteps 含块子步）`,
+  );
+
+  // —— 场景 2（N2）：branch 块 op=eq 条件插值 → 命中臂 ——
+  const case2 = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批7-branch块编辑重放",
+    stepsJson: JSON.stringify([
+      { kind: "goto", url: pageUrl },
+    ] satisfies UitestStep[]),
+    configJson: JSON.stringify({ vars: { mode: "edit" } }),
+  });
+  // 编辑产物：condition left=${mode}（插值）eq edit → 命中 then；两臂各
+  // 一 fill 子步（值判别——命中错臂/插值断链终态 expect 皆红）
+  const draft2: UitestStep[] = [
+    { kind: "goto", url: pageUrl },
+    {
+      kind: "branch",
+      condition: { left: "${mode}", op: "eq", right: "edit" },
+      then: [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#name" }],
+          value: "branch-then",
+        },
+      ],
+      else: [
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#name" }],
+          value: "branch-else",
+        },
+      ],
+    },
+    {
+      kind: "expect",
+      matcher: "value",
+      locators: [{ by: "css", selector: "#name" }],
+      args: { value: "branch-then" },
+    },
+  ];
+  await saveBlockEdit(case2, draft2);
+  const run2 = await replayCase(PATH_D_UID, case2.id);
+  if (run2.status !== "passed" || run2.error !== null) {
+    fail(
+      "路径N branch 重放终态",
+      `期望 passed 无 error 实为 ${run2.status}（error=${run2.error ?? "-"}）`,
+    );
+  }
+  // 计数：goto 1 + then 子步 1 + 块摘要 1 + expect 1 = 平铺 4，顶层 3 步
+  if (
+    run2.totalSteps !== 3 ||
+    run2.passedSteps !== 4 ||
+    run2.failedSteps !== 0
+  ) {
+    fail(
+      "路径N branch 计数",
+      `期望 4/3（goto+then 子步+摘要+expect）实为 ${run2.passedSteps}/${run2.totalSteps}（failed=${run2.failedSteps}）`,
+    );
+  }
+  const rows2 = await prisma.testStepResult.findMany({
+    where: { runId: run2.id },
+    orderBy: { id: "asc" },
+  });
+  if (rows2.length !== 4) {
+    fail(
+      "路径N branch 步行数",
+      `期望 4 行实为 ${rows2.length}：${JSON.stringify(rows2.map((r) => [r.stepIndex, r.stepKind, r.status]))}`,
+    );
+  }
+  const branchSummary2 = rows2.find((r) => r.stepKind === "branch");
+  if (
+    !branchSummary2 ||
+    branchSummary2.stepIndex !== 1 ||
+    branchSummary2.status !== "passed" ||
+    branchSummary2.detail !== "命中 then 分支"
+  ) {
+    fail(
+      "路径N branch 摘要行",
+      `期望 stepIndex=1 passed「命中 then 分支」实为 ${JSON.stringify(branchSummary2 ?? null)}`,
+    );
+  }
+  const armFills2 = rows2.filter(
+    (r) => r.stepKind === "act" && r.action === "fill",
+  );
+  if (
+    armFills2.length !== 1 ||
+    armFills2[0].stepIndex !== 1 ||
+    armFills2[0].status !== "passed"
+  ) {
+    fail(
+      "路径N branch 命中臂",
+      `期望恰 1 条 then 子步行（else 零执行）实为：${JSON.stringify(armFills2.map((r) => [r.stepIndex, r.status]))}`,
+    );
+  }
+  pass(
+    "路径N 场景2 branch块编辑+重放",
+    `condition \${mode}==edit（configJson vars 插值）→ 命中 then 臂：#name=branch-then（else 臂值判别）、act 子步行恰 1（else 零执行）、摘要行 stepKind=branch「${branchSummary2?.detail}」；run 计数 ${run2.passedSteps}/${run2.totalSteps}`,
+  );
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -4555,6 +4867,11 @@ async function main(): Promise<number> {
     // 重叠 + option=1 串行对照 + flakeSummary 通道三态——工程版批 6
     // Task 7 收口门；真 DB + 真 replay 批执行 + 真 IPC handler 直调）
     await runPathM(pathD.workspaceId);
+
+    // ⑯ 路径 N：批 7 块编辑产物重放两场景（loop over ${item} 插值/
+    // branch op=eq 命中臂——工程版批 7 Task 7 收口门；编辑产物
+    // serializeSteps 经真 IPC caseUpdate 写径落库 → 真 replayCase）
+    await runPathN(pathD.workspaceId, pageUrl, core);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

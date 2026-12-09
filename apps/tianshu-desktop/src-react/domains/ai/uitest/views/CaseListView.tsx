@@ -21,12 +21,16 @@
  * 缺省本地凭据名，不勾维持拒发 toast（R62）；legacy 登录态文件行
  * （storageStateRelPath）拒发文案引导重录铸凭据（无勾选面）；同步
  * credentialSkipped →「团队凭据已删除，本地保留副本」toast。
+ * 工程版批 6 扩（EN15）：行挂 FlakeBadge 抖动徽章——面板级批量拉
+ * uitest:flakeSummary（本页 caseIds 排序串 key），retryCount 经行
+ * configJson 解析（tooltip 联动提示数据源）。
  */
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { parseCaseConfig } from "@tianshu/core/uitest/schema";
 import {
   CircleAlert,
   CloudUpload,
@@ -68,11 +72,13 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
   type UitestCaseRow,
+  type UitestFlakeSummaryRow,
   type UitestRunStatus,
 } from "../api/uitest.api";
 import { useUitestStore } from "../store/uitest.store";
 import { parseCaseTags, runStatusKey } from "../lib/display";
 import { CreateCaseDialog } from "../components/CreateCaseDialog";
+import { FlakeBadge } from "../components/FlakeBadge";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 
 /** 最近结果徽标：无运行为灰「未运行」，有 run 复用 RunStatusBadge */
@@ -80,6 +86,17 @@ function LastRunBadge({ status }: { status: UitestRunStatus | null }) {
   const { t } = useTranslation(["uitest"]);
   if (status !== null) return <RunStatusBadge status={status} />;
   return <Badge variant="secondary">{t("uitest:list.noRun")}</Badge>;
+}
+
+/** configJson → retryCount（工程版批 6 EN15 tooltip 联动数据源）：宽容 0
+ *  ——缺席/坏档回 0（徽章提示不为单行配置缺陷炸列表，server 侧
+ *  retryCountOf 同口径） */
+function retryCountOf(configJson: string | null): number {
+  try {
+    return parseCaseConfig(configJson)?.retryCount ?? 0;
+  } catch {
+    return 0;
+  }
 }
 
 /** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
@@ -197,10 +214,13 @@ function PublishCarryDialog({
 
 function CaseRow({
   row,
+  flake,
   teamConnId,
   onOpenInTeam,
 }: {
   row: UitestCaseRow;
+  /** 抖动聚合行（面板级批量查询按 id 命中；undefined=无数据不渲染徽章） */
+  flake: UitestFlakeSummaryRow | undefined;
   teamConnId: string | null;
   onOpenInTeam: (centralId: string) => void;
 }) {
@@ -251,6 +271,10 @@ function CaseRow({
       // 行内 lastRunAt 副行同刷（重放完最近运行时间变化）
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "cases"],
+      });
+      // 抖动聚合随 run 变化同刷（EN15——近窗统计含本次终态）
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "flakeSummary"],
       });
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
@@ -395,6 +419,10 @@ function CaseRow({
         </p>
       </div>
       <LastRunBadge status={lastRuns[0]?.status ?? null} />
+      {/* 抖动徽章（EN15）：状态徽标旁——retryCount 经行 configJson 解析 */}
+      {flake !== undefined && (
+        <FlakeBadge summary={flake} retryCount={retryCountOf(row.configJson)} />
+      )}
       {published ? (
         <>
           {/* 在团队区打开：切团队 tab 并聚焦该中心用例（UitestView 接线） */}
@@ -561,6 +589,24 @@ export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
   });
   const cases = casesQuery.data ?? [];
 
+  // 抖动聚合（EN15）：本页 caseIds 批量拉取——key 带 ids 排序串（列表序
+  // 随最近编辑变化，排序串使 key 与行序无关防陈旧；ids 集不变零重拉）；
+  // 聚合失败主进程回 []（徽标隐藏不炸列表），窗口聚焦等拉取习惯照面板
+  // 现款 query 缺省
+  const flakeIds = useMemo(
+    () => cases.map((row) => row.id).sort((a, b) => a - b),
+    [cases],
+  );
+  const flakeQuery = useQuery({
+    queryKey: ["uitest", "flakeSummary", flakeIds.join(",")],
+    queryFn: () => UitestApi.flakeSummary(flakeIds),
+    enabled: flakeIds.length > 0,
+  });
+  const flakeByCase = useMemo(
+    () => new Map((flakeQuery.data ?? []).map((row) => [row.caseId, row])),
+    [flakeQuery.data],
+  );
+
   // 列表态回填 store（T10 契约：视图层取数、store 承载跨组件态）
   useEffect(() => {
     setCases(cases);
@@ -673,6 +719,7 @@ export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
         <CaseRow
           key={row.id}
           row={row}
+          flake={flakeByCase.get(row.id)}
           teamConnId={teamConnId}
           onOpenInTeam={(centralId) => onOpenInTeam?.(centralId)}
         />

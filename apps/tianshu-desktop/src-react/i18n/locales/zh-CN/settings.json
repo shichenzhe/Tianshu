@@ -34,7 +34,9 @@
     "jaJP": "日本語",
     "uitestLocale": "UI 测试浏览器语言",
     "uitestLocaleAuto": "自动跟随系统",
-    "uitestLocaleHint": "UI 测试新开的浏览器会话即生效（无需重启）；切换后已有视觉基线与文本断言可能过期，需重捕获或重录制"
+    "uitestLocaleHint": "UI 测试新开的浏览器会话即生效（无需重启）；切换后已有视觉基线与文本断言可能过期，需重捕获或重录制",
+    "uitestBatchConcurrency": "UI 测试批并发",
+    "uitestBatchConcurrencyHint": "定时回归批同时执行的用例数（1-4）；保存后下一次批执行生效"
   },
   "appearance": {
     "title": "外观",

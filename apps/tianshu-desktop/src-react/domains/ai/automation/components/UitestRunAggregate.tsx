@@ -7,6 +7,8 @@
  * 「查看用例」跳转 /module/ai/uitest/case/:id。防御性解析（T3 known
  * boundary：64KB 截断可致非法 JSON）——失败显示降级文案不崩；空数组
  * （executeUitestTask 批前异常路径恒写 "[]"）显错误文案不渲染空盒。
+ * 工程版批 6 扩（EN16）：failed 项带 failureHint 时状态徽标旁追加
+ * 疑因小标（七枚举 i18n；值域外类不渲染——白名单判定）。
  */
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -33,6 +35,19 @@ const ITEM_KEYS: Record<UitestResultItem["status"], string> = {
   error: "chat:automation.history.uitestError",
   case_missing: "chat:automation.history.uitestCaseMissing",
   skipped: "chat:automation.history.uitestSkipped",
+};
+
+/** failureHint 七类 → i18n key（工程版批 6 EN16；classifyUitestFailure
+ *  值域 UitestFailureHint）。Record 命中判定即白名单——聚合 JSON 值域外
+ *  类/空串不渲染（防御解析边界同 parseAggregate 口径） */
+const HINT_KEYS: Record<string, string> = {
+  assertion: "uitest:failureHint_assertion",
+  timeout: "uitest:failureHint_timeout",
+  network: "uitest:failureHint_network",
+  navigation: "uitest:failureHint_navigation",
+  selector: "uitest:failureHint_selector",
+  credential: "uitest:failureHint_credential",
+  unknown: "uitest:failureHint_unknown",
 };
 
 /** 聚合列防御解析：缺失/非法 JSON/非数组/项结构残缺一律 null → 降级文案
@@ -126,6 +141,17 @@ export function UitestRunAggregate({ run }: { run: RunRecord }) {
           >
             {t(ITEM_KEYS[item.status])}
           </Badge>
+          {/* 疑因小标（EN16）：仅 failed 且 hint 在七类值域内 */}
+          {item.status === "failed" &&
+            item.failureHint !== undefined &&
+            HINT_KEYS[item.failureHint] !== undefined && (
+              <Badge
+                variant="outline"
+                className="shrink-0 border-0 bg-amber-100 px-1.5 py-0 font-medium text-amber-700 dark:bg-amber-950 dark:text-amber-300"
+              >
+                {t(HINT_KEYS[item.failureHint])}
+              </Badge>
+            )}
           <span className="min-w-0 flex-1 truncate">{item.caseName}</span>
           {item.totalSteps !== undefined && (
             <span className="shrink-0 text-muted-foreground">

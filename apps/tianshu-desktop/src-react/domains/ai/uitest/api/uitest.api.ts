@@ -12,6 +12,11 @@
  */
 import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
+import type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
+
+// 抖动聚合形状单源透出（@tianshu/core flake-summary.ts；工程版批 6 EN15
+// ——FlakeBadge 组件 props 消费，type-only 不引运行时）
+export type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
 
 // screencast 帧载荷单份透出（单源 electron uitest-screencast.ts；照
 // automation.api UitestTarget re-export 先例——electron 相对路径直引源码，
@@ -53,6 +58,11 @@ export interface UitestCaseRow {
   /** 被测系统入口，goto 步骤相对地址的基准 */
   baseUrl: string | null;
   stepsJson: string;
+  /** 用例级配置 JSON（EN1 工程版批 1：@tianshu/core parseCaseConfig 域
+   *  vars/datasets/netMocks/viewport/locale/timezone/stopOnFailure/
+   *  retryCount/harReplay；null=全缺省）。列表抖动徽章 tooltip 联动读
+   *  retryCount（工程版批 6 EN15） */
+  configJson: string | null;
   tagsJson: string | null;
   enabled: boolean;
   /** 登录态文件相对路径（数据根 uitest/ 下，内容不落库） */
@@ -188,6 +198,12 @@ export interface UitestRunSummary {
  *  toast 直显），不抛 IPC 异常 */
 export type UitestSetBaselineResult =
   { ok: true } | { ok: false; error: string };
+
+/** 抖动聚合行（uitest:flakeSummary 出参，工程版批 6 EN15）：FlakeSummary
+ *  聚合形状（@tianshu/core 单源）+ caseId 键控（消费面按行合并进徽章） */
+export interface UitestFlakeSummaryRow extends FlakeSummary {
+  caseId: number;
+}
 
 /** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
 type WireDate = Date | string;
@@ -351,6 +367,15 @@ export class UitestApi {
     runId: number,
   ): Promise<{ trace: UitestTrace | null }> {
     return invoke<{ trace: UitestTrace | null }>("uitest:traceRead", runId);
+  }
+
+  /** 用例抖动率聚合（工程版批 6 EN15）：caseIds 为当前列表可见行 id（主
+   *  进程 zod 钳 1..200 防巨包）；聚合查询失败主进程泛捕回 []（徽标隐藏
+   *  不炸列表——traceRead {trace:null} 宽容同口径），调用方无需自理降级 */
+  static async flakeSummary(
+    caseIds: number[],
+  ): Promise<UitestFlakeSummaryRow[]> {
+    return invoke<UitestFlakeSummaryRow[]>("uitest:flakeSummary", { caseIds });
   }
 
   /** 设为新基线（三期 R29①）：复制该步实际视口截图覆盖基线；业务拒绝

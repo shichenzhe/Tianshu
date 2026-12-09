@@ -33,6 +33,10 @@
  *   schedule 粒度（行在 TeamRunPanel，乐观态经 props 下传共用）铃铛——
  *   following 态= followList 行集与列表行合并判定（不逐行拉取）；乐观更新
  *   +失败回滚 toast（useFollowBell）；能力门随 uitestRun（R105 不新开键）
+ * - 抖动徽章（工程版批 6 EN15）：面板级批量拉 server 面 flake 聚合（key
+ *   带 connId + ids 排序串）；非 200 自理降级回 []（对齐本地通道语义，
+ *   徽章隐藏不炸列表）；retryCount 由端点随行附带（中心 list 行无
+ *   configJson，D-c——行上不解析）
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -71,13 +75,17 @@ import ServerApi, {
 } from "@/domains/ai/server/api/server.api";
 import TeamApi from "@/domains/ai/server/api/team.api";
 import { UitestApi } from "../api/uitest.api";
-import UitestRunApi, { type FollowTargetType } from "../api/uitest-run.api";
+import UitestRunApi, {
+  type FollowTargetType,
+  type TeamFlakeSummaryRow,
+} from "../api/uitest-run.api";
 import CaseLibraryApi, {
   type CentralCaseDetail,
   type CentralCaseSummary,
   CaseVersionConflictError,
 } from "../api/case-library.api";
 import { countSteps, parseStepsOrEmpty } from "../lib/display";
+import { FlakeBadge } from "./FlakeBadge";
 import StepTimeline from "./StepTimeline";
 import StepsEditor from "./editor/steps-editor";
 import { firstIncompleteStep } from "./editor/step-forms";
@@ -189,6 +197,7 @@ function useFollowBell(
  *  R105——capability 沿 uitestRun 不新开） */
 function CentralCaseRow({
   row,
+  flake,
   connId,
   workspaceId,
   runCapable,
@@ -197,6 +206,9 @@ function CentralCaseRow({
   onOpen,
 }: {
   row: CentralCaseSummary;
+  /** 抖动聚合行（面板级批量查询按 centralCaseId 命中；undefined=无数据
+   *  不渲染徽章——retryCount 由端点随行附带） */
+  flake: TeamFlakeSummaryRow | undefined;
   connId: string;
   workspaceId: number | undefined;
   /** 「运行」按钮门（uitestRun 能力——caseRun 受理面，R100） */
@@ -275,6 +287,10 @@ function CentralCaseRow({
                 name: row.editing.displayName,
               })}
             </Badge>
+          )}
+          {/* 抖动徽章（EN15）：retryCount 由 flake-summary 端点随行附带 */}
+          {flake !== undefined && (
+            <FlakeBadge summary={flake} retryCount={flake.retryCount} />
           )}
         </p>
         <p className="flex flex-wrap items-center gap-x-1.5 truncate text-xs text-muted-foreground">
@@ -866,6 +882,29 @@ export default function TeamLibraryPanel({
     enabled: phase === "registered",
   });
 
+  // 抖动聚合（工程版批 6 EN15）：中心 list 行集批量拉 server 面——key 带
+  // connId（连接域缓存，followsQuery 同款）+ ids 排序串（与行序无关防陈
+  // 旧）；非 200（旧 server 无端点/能力缺）自理降级回 []（对齐本地通道
+  // 聚合失败回 [] 语义——徽章隐藏不炸列表）；能力门随 runCapable
+  // （capability 沿 uitestRun 不新开），未注册相位查询禁用零请求
+  const centralIds = useMemo(
+    () => (listQuery.data ?? []).map((row) => row.id).sort(),
+    [listQuery.data],
+  );
+  const flakeQuery = useQuery({
+    queryKey: ["uitest", "teamFlakes", selectedConnId, centralIds.join(",")],
+    queryFn: () =>
+      UitestRunApi.flakeSummary(centralIds, selectedConnId as string).catch(
+        () => [],
+      ),
+    enabled: phase === "registered" && runCapable && centralIds.length > 0,
+  });
+  const flakeByCase = useMemo(
+    () =>
+      new Map((flakeQuery.data ?? []).map((row) => [row.centralCaseId, row])),
+    [flakeQuery.data],
+  );
+
   // 拉取目标工作空间（终审 I1）：workspaces 首个（CaseListView 同款口径
   // ——列表域无会话选中上下文，deriveCurrentWorkspaceId 的无选中分支同口径）
   const workspacesQuery = useQuery({
@@ -1032,6 +1071,7 @@ export default function TeamLibraryPanel({
               <CentralCaseRow
                 key={row.id}
                 row={row}
+                flake={flakeByCase.get(row.id)}
                 connId={selectedConnId}
                 workspaceId={workspaceId}
                 runCapable={runCapable}

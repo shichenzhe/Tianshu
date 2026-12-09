@@ -1,7 +1,7 @@
 /**
  * 团队 uitest 运行面遥控 API（uitest 四期三线 T5，spec 2026-11-29 §4/§6）：
- * uitest-run/* 九段端点 + follow 两直通（四期五线 T3）的 server:uitestRun*
- * 通道封装——读面 GET 四通道
+ * uitest-run/* 九段端点 + follow 两直通（四期五线 T3）+ flake 聚合直通
+ * （工程版批 6 EN15）的 server:uitestRun* 通道封装——读面 GET 四通道
  * （server:uitestRunScheduleList/RunList/RunGet/RunArtifact，主进程
  * remoteGetHandler query 串化）+ 写面 POST 五通道（scheduleCreate/
  * scheduleDelete/scheduleToggle/scheduleRunNow/caseRun）+ 关注两通道
@@ -21,6 +21,7 @@
 import { invoke, type IPCChannel } from "@/lib/ipc";
 import { RemoteRequestError } from "@/domains/ai/server/api/server.api";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
+import type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
 
 /** 团队调度行（scheduleList 出参；targetKind=uitest 行——REST automation
  *  面不可见 R98；centralCaseIds 为目标快照解析面，快照坏兜底空数组） */
@@ -97,6 +98,15 @@ export interface TeamRunDetail extends TeamRunRow {
 export interface TeamRunArtifact {
   mime: string;
   dataBase64: string;
+}
+
+/** 抖动聚合行（flakeSummary 出参，工程版批 6 EN15）：FlakeSummary 聚合
+ *  形状（@tianshu/core 单源）+ centralCaseId 键控 + retryCount 附带
+ *  （D-c：中心 list 行 CentralCaseSummary 不含 configJson——徽章 tooltip
+ *  联动数据源由本端点随行携带，行上不解析） */
+export interface TeamFlakeSummaryRow extends FlakeSummary {
+  centralCaseId: string;
+  retryCount: number;
 }
 
 /** 关注目标粒度（follow-toggle 入参：case=中心用例 / schedule=回归调度，
@@ -231,6 +241,22 @@ export default class UitestRunApi {
     connId: string,
   ): Promise<{ trace: UitestTrace | null }> {
     return requestUitestRun("server:uitestRunRunTraceRead", { runId }, connId);
+  }
+
+  /** 用例抖动率聚合（工程版批 6 EN15，POST 带体——centralCaseIds 为当前
+   *  列表可见行，被控端钳 1..200）：capability 沿 uitestRun 不新开（照
+   *  runTraceRead 先例）；非 200/能力缺经信封拆封抛 RemoteRequestError
+   *  ——消费面（TeamLibraryPanel）自理降级回 []（对齐本地通道聚合失败
+   *  回 [] 语义——徽章隐藏不炸列表） */
+  static async flakeSummary(
+    centralCaseIds: string[],
+    connId: string,
+  ): Promise<TeamFlakeSummaryRow[]> {
+    return requestUitestRun(
+      "server:uitestRunFlakeSummary",
+      { centralCaseIds },
+      connId,
+    );
   }
 
   /** 关注切换（uitest 四期五线 T3，R106 member 可，幂等切换——无则建

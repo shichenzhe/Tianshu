@@ -155,6 +155,16 @@
     "traceDomTitle": "DOM 快照（aria）",
     "traceLoadFailed": "trace 加载失败"
   },
+  "flakeBadge": "抖动 {{failed}}/{{total}}",
+  "flakeTooltip": "近 {{window}} 次运行中 {{failed}} 次失败——通过/失败交替，属不稳定用例",
+  "flakeRetryHint": "该用例未配置失败重试，建议在用例配置中开启重试",
+  "failureHint_assertion": "断言失败",
+  "failureHint_timeout": "超时",
+  "failureHint_network": "网络异常",
+  "failureHint_navigation": "导航失败",
+  "failureHint_selector": "选择器未命中",
+  "failureHint_credential": "凭据故障",
+  "failureHint_unknown": "未知原因",
   "observe": {
     "running": "运行中",
     "waiting": "等待帧…",

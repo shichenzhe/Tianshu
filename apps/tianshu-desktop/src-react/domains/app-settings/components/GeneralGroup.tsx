@@ -1,5 +1,5 @@
 /**
- * 常规组：界面语言 + 字体大小 + UI 测试浏览器语言
+ * 常规组：界面语言 + 字体大小 + UI 测试浏览器语言 + UI 测试批并发
  * - 语言：下拉切换，调 i18n.changeLanguage（持久化由 i18n 初始化的
  *   languageChanged 监听写 localStorage tianshu-locale）
  * - 字体：三档滑条（小/默认/大），html fontSize 14/16/18 即时生效并
@@ -7,6 +7,9 @@
  * - UI 测试浏览器语言（locale 功能批）：option 表 uitest.locale 下拉
  *   （自动跟随系统缺省 + 常用枚举，非封闭集合），保存即写 option——
  *   主进程每次 newContext 现读即生效（重启不要求）
+ * - UI 测试批并发（工程版批 6 EN14）：option 表 uitestBatchConcurrency
+ *   四档下拉（1-4，缺省 2），值持久化 JSON number 文本——主进程
+ *   executeUitestTask 下次批现读生效
  * （Webhook 端口曾置于此，现归「对外服务」页——与本机被控面同类）
  */
 
@@ -64,25 +67,63 @@ const UITEST_LOCALE_VALUES: ReadonlySet<string> = new Set(
   UITEST_LOCALE_OPTIONS.map((option) => option.value),
 );
 
+/** UI 测试批并发 option 键（与主进程 automation-runner executeUitestTask
+ *  现读同名字面量——契约内联不跨层 import electron 文件，uitest.locale
+ *  先例；value 为 JSON number 文本） */
+const UITEST_BATCH_CONCURRENCY_KEY = "uitestBatchConcurrency";
+
+/** 并发四档（工程版批 6 EN14，与主进程读侧 clamp 1..4 同域）；缺省 2 */
+const UITEST_BATCH_CONCURRENCY_OPTIONS = [1, 2, 3, 4] as const;
+const UITEST_BATCH_CONCURRENCY_DEFAULT = 2;
+
+const UITEST_BATCH_CONCURRENCY_VALUES: ReadonlySet<number> = new Set(
+  UITEST_BATCH_CONCURRENCY_OPTIONS,
+);
+
+/** option 原文（JSON number 文本）→ 档位：缺席/畸形/超域回缺省 2（主进程
+ *  读侧 clamp 同口径——展示面不出现垃圾值，option 无行时显示缺省，写入
+ *  才建行 settings:set upsert 语义） */
+function parseBatchConcurrency(raw: string | undefined): number {
+  if (raw === undefined) {
+    return UITEST_BATCH_CONCURRENCY_DEFAULT;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "number" &&
+      UITEST_BATCH_CONCURRENCY_VALUES.has(parsed)
+      ? parsed
+      : UITEST_BATCH_CONCURRENCY_DEFAULT;
+  } catch {
+    return UITEST_BATCH_CONCURRENCY_DEFAULT;
+  }
+}
+
 export default function GeneralGroup() {
   const { t, i18n } = useTranslation(["settings"]);
   const [fontScale, setFontScale] = useState<FontScale>(readFontScale());
   const [uitestLocale, setUitestLocale] = useState<string>("auto");
+  const [batchConcurrency, setBatchConcurrency] = useState<number>(
+    UITEST_BATCH_CONCURRENCY_DEFAULT,
+  );
   const saveOrRevert = useSaveOrRevert();
 
   const currentLanguage =
     LANGUAGES.find((lang) => lang.code === i18n.language) ?? LANGUAGES[0];
 
-  // 初始载入：UI 测试浏览器语言 option 键值（缺失/列表外值 → auto 展示，
-  // 存储不动；读失败静默保持缺省——主进程读侧同款降级口径）
+  // 初始载入：UI 测试浏览器语言 + 批并发 option 键值（缺失/列表外值 →
+  // 缺省展示，存储不动；读失败静默保持缺省——主进程读侧同款降级口径）
   useEffect(() => {
     let active = true;
     SettingsApi.getAll()
       .then((items) => {
         if (!active) return;
-        const raw = toOptionMap(items)[UITEST_LOCALE_KEY];
+        const options = toOptionMap(items);
+        const raw = options[UITEST_LOCALE_KEY];
         setUitestLocale(
           raw !== undefined && UITEST_LOCALE_VALUES.has(raw) ? raw : "auto",
+        );
+        setBatchConcurrency(
+          parseBatchConcurrency(options[UITEST_BATCH_CONCURRENCY_KEY]),
         );
       })
       .catch(() => undefined);
@@ -102,6 +143,18 @@ export default function GeneralGroup() {
     setUitestLocale(next);
     saveOrRevert(SettingsApi.set(UITEST_LOCALE_KEY, next), () =>
       setUitestLocale(previous),
+    );
+  };
+
+  /** 切换即写 option（值 JSON number 文本——主进程 executeUitestTask
+   *  下次批现读生效）；失败回滚展示 */
+  const changeBatchConcurrency = (next: number) => {
+    if (next === batchConcurrency) return;
+    const previous = batchConcurrency;
+    setBatchConcurrency(next);
+    saveOrRevert(
+      SettingsApi.set(UITEST_BATCH_CONCURRENCY_KEY, JSON.stringify(next)),
+      () => setBatchConcurrency(previous),
     );
   };
 
@@ -192,6 +245,47 @@ export default function GeneralGroup() {
         </div>
         <p className="text-xs text-muted-foreground">
           {t("settings:general.uitestLocaleHint")}
+        </p>
+      </div>
+
+      {/* UI 测试批并发（工程版批 6 EN14：定时回归批工作池并发，下次批
+          现读生效；缺省 2——option 无行时显示缺省，写入才建行） */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between gap-4">
+          <Label className="text-sm font-normal">
+            {t("settings:general.uitestBatchConcurrency")}
+          </Label>
+          <DropdownMenu modal={false}>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="outline"
+                className="w-40 justify-between font-normal hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+              >
+                {batchConcurrency}
+                <ChevronDown className="h-4 w-4 opacity-60" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="end"
+              className="w-40 border border-border/50 rounded-lg shadow-lg"
+            >
+              {UITEST_BATCH_CONCURRENCY_OPTIONS.map((value) => (
+                <DropdownMenuItem
+                  key={value}
+                  onClick={() => changeBatchConcurrency(value)}
+                  className="cursor-pointer"
+                >
+                  {value}
+                  {value === batchConcurrency && (
+                    <Check className="ml-auto h-4 w-4 text-primary" />
+                  )}
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {t("settings:general.uitestBatchConcurrencyHint")}
         </p>
       </div>
 

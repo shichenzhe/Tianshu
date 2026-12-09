@@ -155,6 +155,16 @@
     "traceDomTitle": "DOM snapshot (aria)",
     "traceLoadFailed": "Failed to load trace"
   },
+  "flakeBadge": "Flaky {{failed}}/{{total}}",
+  "flakeTooltip": "{{failed}} of the last {{window}} runs failed — alternating pass/fail, this case is unstable",
+  "flakeRetryHint": "No failure retry configured — consider enabling retry in the case config",
+  "failureHint_assertion": "Assertion failure",
+  "failureHint_timeout": "Timeout",
+  "failureHint_network": "Network error",
+  "failureHint_navigation": "Navigation failure",
+  "failureHint_selector": "Selector miss",
+  "failureHint_credential": "Credential failure",
+  "failureHint_unknown": "Unknown cause",
   "observe": {
     "running": "Running",
     "waiting": "Waiting for frames…",

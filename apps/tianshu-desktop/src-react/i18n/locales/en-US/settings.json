@@ -34,7 +34,9 @@
     "jaJP": "日本語",
     "uitestLocale": "UI Test Browser Language",
     "uitestLocaleAuto": "Follow System",
-    "uitestLocaleHint": "Applies to newly opened UI test browser sessions (no restart needed); after switching, existing visual baselines and text assertions may become stale and need recapture or re-recording"
+    "uitestLocaleHint": "Applies to newly opened UI test browser sessions (no restart needed); after switching, existing visual baselines and text assertions may become stale and need recapture or re-recording",
+    "uitestBatchConcurrency": "UI Test Batch Concurrency",
+    "uitestBatchConcurrencyHint": "Number of cases a scheduled regression batch runs in parallel (1-4); takes effect on the next batch run"
   },
   "appearance": {
     "title": "Appearance",

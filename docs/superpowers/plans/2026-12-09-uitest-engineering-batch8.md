@@ -24,7 +24,7 @@
 
 1. **browser-supply 同步=修复移植非 rebase 过账**：116 漂移的主体是 desktop 侧三修未同步 server（git 考古坐实 425e0d8b/9c1578f3 单端落地）——server 侧潜伏同款 bug（mac dev 态解析链 cached 永不命中→重下载+无超时挂死）。移植后 drift rebase 单对过账新基线，勿照旧基线掩盖。
 2. **F3 修法=闸层必填化非回填暂存**：branch condition op≠exists 且 right 空 → stepIncompleteReason 返回新键 reasonBranchRight（runner `right ?? ""` 静默走 else 是真语义坑）；op 切回不回填原值（暂存过度设计，YAGNI）。
-3. **F1 门扩容=witness glob 化**：tsconfig.witness.json 现款 3 手挑文件保留，追加 `tests/uitest/**/*.tsx` glob（该域 34 文件 870 用例整体进门）；发现类型债一并清零（禁 any）。
+3. **F1 门扩容=witness glob 化**：tsconfig.witness.json 现款 3 手挑文件保留，追加 `tests/uitest/**/*.tsx` glob（**13 TSX 进门**——F1 原始发现即 TSX 面「tests/uitest TSX 不在任何 tsc include」；Task 0 实证同加 `**/*.ts` glob 会暴露 21 个后端 .ts 的 187 错 vitest mock 债，四类修法外，**另立台账不入本批**）；TSX 类型债一并清零（禁 any）。
 4. **F4=ConflictException 统一**：scheduleRunNow 与 caseRun 同语义同实现（真 HTTP 409+信封 4090）；桌面消费面经 RemoteRequestError 通用分支（批 7 T3 fix R1 已核实诚实透出），桌面侧零改动除非核查发现特判。
 
 ---
@@ -109,7 +109,7 @@ git commit -m "fix(uitest): 批8 F2/F3——wait target 切换清残留键 + bra
 
 **Interfaces:**
 - Consumes: witness 现款 3 手挑文件 + `src-react/**/*.d.ts` glob（:15-20，**扩容时此 glob 必须保留**）；批 7 tsconfig.e2e.json 先例（d.ts include 形状）
-- Produces: tests/uitest 域（34 文件：13 TSX+21 ts）类型进门；typecheck 三段语义不变
+- Produces: tests/uitest TSX（13 文件）类型进门；typecheck 三段语义不变
 
 - [ ] **Step 1: 探针基线**——Task 0 已探针数债：**23 错/8 文件**（现款 witness 直跑 exit 0 基线先行确认；glob 扩容后 exit 2）：fixture 形状缺字段 9 条（configJson×4/三字段缺×3/diffImageRelPath×2——UitestCaseRow/UitestStepRow 批 3 加列后 fixture 未跟，**修法=fixture 补字段如 `configJson: null`，非 any**）；sonner toast title 联合 10 条（ToastT|ToastToDismiss——修法=断言前 `as ToastT` 收窄）；HTMLElement.disabled 2 条（修法=`as HTMLButtonElement`）；toast.mock 1/refetchInterval 1（vi.mocked 类型面/QueryOptions 泛型收窄）。分布：case-detail-view 7/case-detail-export 5/create-case-dialog 3/credential-panel 3/run-detail 2/case-list-central 1/case-list 1/team-run-panel 1。零债 5 文件：step-forms/step-timeline/steps-editor/team-library-panel/team-vault-panel。实现时复跑确认后逐错清零。
 - [ ] **Step 2: 逐错清零**——按 Step 1 四类修法处理，禁 any 兜底，不改运行时行为（照批 7 T5 修法原则）。

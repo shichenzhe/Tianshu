@@ -7,8 +7,9 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build && electron-builder",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.witness.json --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.witness.json --noEmit && tsc -p tsconfig.e2e.json --noEmit",
     "typecheck:witness": "tsc -p tsconfig.witness.json --noEmit",
+    "typecheck:e2e": "tsc -p tsconfig.e2e.json --noEmit",
     "lint": "eslint .",
     "test": "vitest run",
     "test:e2e:server": "node tests/ai/console/e2e-smoke.ts",

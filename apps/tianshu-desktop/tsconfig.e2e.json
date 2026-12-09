@@ -1,0 +1,20 @@
+{
+  // E2E tsc 门（批7 Task 5）：两个真浏览器 E2E 入口
+  // （uitest 冒烟 / console 冒烟）此前只有运行时牙（npm run
+  // test:e2e:uitest / test:e2e:server 里的链路），编译期类型检查无独立
+  // 出口——批5 遗留约 19 处类型债（隐式 any stub 参数、值当类型用等）
+  // 一直挂在探针里。本配置单独圈这两个入口做 --noEmit 检查，接入
+  // typecheck 第三段；编译器选项整体继承根配置（含 @tianshu/* paths
+  // 别名），import 链拉进的主仓代码由根 typecheck 兜底，这里只保证
+  // E2E 脚本自身类型零债。
+  // include 额外带 src-react/**/*.d.ts：import 链会拉进
+  // src-react/lib/ipc.ts，其 window.ipcRenderer 依赖 vite-env.d.ts
+  // 环境声明（根 include 专门登记了该 glob，extends 不继承 include
+  // 故需在此重申——同 tsconfig.witness.json 先例）
+  "extends": "./tsconfig.json",
+  "include": [
+    "tests/ai/uitest/e2e-uitest-smoke.ts",
+    "tests/ai/console/e2e-smoke.ts",
+    "src-react/**/*.d.ts"
+  ]
+}

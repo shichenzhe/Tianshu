@@ -1008,6 +1008,9 @@ interface RepoStubCalls {
 }
 
 function makeRepoStub(calls: RepoStubCalls): typeof UitestRepo {
+  // 尾部双重断言（as unknown as，私有静态 writeShot 无法对象字面量直
+  // 满足）断开上下文类型推断——参数须显式注解；照抄单一事实源
+  // UitestRepo 静态签名（Parameters<> 提取，签名演进自动跟随）
   return {
     createCase: async () => ({ id: 3 }),
     updateCase: async () => ({ id: 3 }),
@@ -1018,21 +1021,34 @@ function makeRepoStub(calls: RepoStubCalls): typeof UitestRepo {
     listRuns: async () => [],
     getRunWithSteps: async () => null,
     markOrphanRunsError: async () => 0,
-    createRun: async (input) => {
+    createRun: async (input: Parameters<typeof UitestRepo.createRun>[0]) => {
       calls.createRun.push({ ...input });
       return { id: 1 };
     },
-    recordStepResult: async (runId, o) => {
+    recordStepResult: async (
+      runId: Parameters<typeof UitestRepo.recordStepResult>[0],
+      o: Parameters<typeof UitestRepo.recordStepResult>[1],
+    ) => {
       calls.recordStepResult.push({ runId, ...o });
     },
-    finishRun: async (runId, o) => {
+    finishRun: async (
+      runId: Parameters<typeof UitestRepo.finishRun>[0],
+      o: Parameters<typeof UitestRepo.finishRun>[1],
+    ) => {
       calls.finishRun.push({ runId, ...o });
     },
-    saveStepScreenshot: async (runId, stepIndex, data) => {
+    saveStepScreenshot: async (
+      runId: Parameters<typeof UitestRepo.saveStepScreenshot>[0],
+      stepIndex: Parameters<typeof UitestRepo.saveStepScreenshot>[1],
+      data: Parameters<typeof UitestRepo.saveStepScreenshot>[2],
+    ) => {
       calls.saveStepScreenshot.push({ runId, stepIndex, bytes: data.length });
       return `uitest/runs/${runId}/step-${stepIndex}.png`;
     },
-    saveSessionScreenshot: async (sessionId, data) => {
+    saveSessionScreenshot: async (
+      sessionId: Parameters<typeof UitestRepo.saveSessionScreenshot>[0],
+      data: Parameters<typeof UitestRepo.saveSessionScreenshot>[1],
+    ) => {
       calls.saveSessionScreenshot.push({ sessionId, bytes: data.length });
       return `uitest/session/${sessionId}/shot-e2e.png`;
     },
@@ -1182,9 +1198,9 @@ async function runPathD(
   // 建任务（真 createTask 建面；R16：uitest 臂 prompt 由 repo 落
   // 「UI 测试回归：<名>」描述串、modelId=0 哨兵；prototype 直构避开构造
   // 器 IPC 注册副作用）
-  const repo = Object.create(
-    AutomationRepository.prototype,
-  ) as AutomationRepository;
+  const repo = Object.create(AutomationRepository.prototype) as InstanceType<
+    typeof AutomationRepository
+  >;
   const taskRecord = await repo.createTask(
     {
       name: PATH_D_TASK_NAME,
@@ -3321,12 +3337,20 @@ async function runPathL(workspaceId: number): Promise<void> {
       [expectStep, "expect"],
     ] as const) {
       for (const e of step.network) {
-        if (!(
-          e.ts >= step.startedAt && e.ts < step.startedAt + step.durationMs
-        )) {
+        // startedAt 可选（skipped/中断步不落键）：上层守卫已断在场，此处
+        // typeof 判空只为类型收窄（fail 返回 never，其后自然窄化）——
+        // undefined 路径原比较式亦走 fail，行为等价
+        const stepStart = step.startedAt;
+        if (typeof stepStart !== "number") {
           fail(
             "路径L 区间自洽",
-            `${label} 步条目 ts=${e.ts} 出区间 [${step.startedAt}, ${step.startedAt + step.durationMs})：${JSON.stringify(e)}`,
+            `${label} 步 startedAt 缺失：${JSON.stringify(step)}`,
+          );
+        }
+        if (!(e.ts >= stepStart && e.ts < stepStart + step.durationMs)) {
+          fail(
+            "路径L 区间自洽",
+            `${label} 步条目 ts=${e.ts} 出区间 [${stepStart}, ${stepStart + step.durationMs})：${JSON.stringify(e)}`,
           );
         }
       }
@@ -3653,9 +3677,9 @@ async function runPathM(workspaceId: number): Promise<void> {
     const caseIds = [slowCase.id, failCase.id, midCase.id];
 
     // 建任务 helper（路径 D 同形：prototype 直构避开构造器 IPC 注册副作用）
-    const repo = Object.create(
-      AutomationRepository.prototype,
-    ) as AutomationRepository;
+    const repo = Object.create(AutomationRepository.prototype) as InstanceType<
+      typeof AutomationRepository
+    >;
     const makeTask = async (name: string) => {
       const record = await repo.createTask(
         {
@@ -3778,7 +3802,15 @@ async function runPathM(workspaceId: number): Promise<void> {
         `快失败（${failRun.finishedAt.toISOString()}）应先于慢通过（${slowRun.finishedAt.toISOString()}）收口——完成序与输入序未分叉，稳定排序断言失去判别力`,
       );
     }
-    if (!intervalsOverlap(slowRun, failRun)) {
+    // intervalsOverlap 形参收 { startedAt; finishedAt } 窄面：上方守卫的
+    // 属性级收窄不随整对象传递（run 行 finishedAt 列可空），传字面量
+    // 子对象携带收窄——函数仅读这两字段，取值同源行为等价
+    if (
+      !intervalsOverlap(
+        { startedAt: slowRun.startedAt, finishedAt: slowRun.finishedAt },
+        { startedAt: failRun.startedAt, finishedAt: failRun.finishedAt },
+      )
+    ) {
       fail(
         "路径M 场景1 并发重叠",
         `缺省并发 2 下慢/快两 run 区间应重叠：slow=[${slowRun.startedAt.toISOString()}, ${slowRun.finishedAt.toISOString()}] fail=[${failRun.startedAt.toISOString()}, ${failRun.finishedAt.toISOString()}]`,
@@ -3873,10 +3905,12 @@ async function runPathM(workspaceId: number): Promise<void> {
       );
     }
     for (let i = 1; i < serial.length; i++) {
-      if (serial[i].startedAt < serial[i - 1].finishedAt) {
+      // finishedAt 非空断言：上方 run 行守卫走 .some() 回调，TS 无法把
+      // 回调内判空传导到元素类型（守卫已保证全行 finishedAt 在场）
+      if (serial[i].startedAt < serial[i - 1].finishedAt!) {
         fail(
           "路径M 场景2 串行不交",
-          `run ${serial[i].caseId} 起跑（${serial[i].startedAt.toISOString()}）早于前例收口（${serial[i - 1].finishedAt.toISOString()}）——串行下区间不应重叠`,
+          `run ${serial[i].caseId} 起跑（${serial[i].startedAt.toISOString()}）早于前例收口（${serial[i - 1].finishedAt!.toISOString()}）——串行下区间不应重叠`,
         );
       }
     }
@@ -4081,8 +4115,9 @@ async function runPathG(
       recBrowser = browser;
       return browser;
     },
-    // resolveChromium 的 channel 面比 BinaryResolution 宽（string）——
-    // 失败分支保证 executablePath/channel 至少一非空，channel 值唯 msedge
+    // resolveChromium 签名已对齐 BinaryResolution（channel: "msedge" |
+    // null）——?? "msedge" 兜底保留为防御写法（历史签名曾宽化 string；
+    // 失败分支保证 executablePath/channel 至少一非空，channel 值唯 msedge）
     resolveBinary: async () => ({
       executablePath: resolution.executablePath,
       channel: (resolution.channel ?? "msedge") as BinaryResolution["channel"],
@@ -4232,11 +4267,7 @@ async function runPathG(
 
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
 
-async function resolveChromium(): Promise<{
-  executablePath: string | null;
-  channel: string | null;
-  source: "cached" | "downloaded" | "channel";
-}> {
+async function resolveChromium(): Promise<BinaryResolution> {
   const require = createRequire(import.meta.url);
   const pkgPath = require.resolve("playwright-core/package.json");
   const browsersJson = JSON.parse(

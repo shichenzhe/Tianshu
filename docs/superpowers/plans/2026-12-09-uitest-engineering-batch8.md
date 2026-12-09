@@ -118,7 +118,7 @@ git commit -m "fix(uitest): 批8 F2/F3——wait target 切换清残留键 + bra
 
 ```bash
 git add apps/tianshu-desktop/tsconfig.witness.json apps/tianshu-desktop/tests/uitest/
-git commit -m "chore(uitest): 批8 F1——witness 类型门扩容 tests/uitest glob（34 文件进门）+ 类型债清零"
+git commit -m "chore(uitest): 批8 F1——witness 类型门扩容 tests/uitest TSX glob（13 TSX 进门，F1 原始口径）+ 类型债清零"
 ```
 
 ---

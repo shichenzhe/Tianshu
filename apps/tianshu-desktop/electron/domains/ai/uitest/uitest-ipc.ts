@@ -865,7 +865,16 @@ export async function replayCase(
           passedSteps,
           failedSteps,
           totalSteps: steps.length,
-          error: results.error ?? null,
+          // EN16 批 6（D-i）：failed 终态回退失败步 detail——core runner 仅
+          // error 终态置 runError，failed（断言失败）文本在 outcomes 首个
+          // 失败步；run 行 error 列语义不动（finishRun 仍只在 results.error
+          // 有值时落库）
+          error:
+            results.error ??
+            (results.status === "failed"
+              ? (results.outcomes.find((o) => o.status === "failed")?.detail ??
+                null)
+              : null),
         };
       } finally {
         // 观察流随 run 收口（R21：执行完 stop）——先断 CDP 帧流再关 context
@@ -924,6 +933,9 @@ export async function replayCase(
     let datasetResult: ReplayRunSummary | null = null;
     for (let attempt = 0; attempt <= retry; attempt++) {
       const r = await executeOnce(datasetRow);
+      // EN16 批 6（D-i 补值后）：failed 重试轮 error 已非空（摘要组装点
+      // 回退失败步 detail），retry 前缀链对 failed 轮同样生效——留痕增强
+      // 非回归（现款仅 error 轮带前缀）
       if (attempt > 0 && r.error !== null) {
         r.error = `[retry 第${attempt + 1}次] ${r.error}`;
       }

@@ -8,6 +8,9 @@
  * （全绿必 null，error 项同计入通知）、replay 抛错 error 项不中断批、R22
  * schedule/observe 透传（heal 联动入参）。纯函数零依赖：loadCase/replay
  * 全注入（spec §7 测试策略）。
+ * 工程版批 6（EN14/EN16 Task 2）追加：并发池行为（concurrency 缺省 1=
+ * 现顺序行为、observe 钳制、failFast 领任务判定重定义、replay 抛错不中断
+ * 批）与 failureHint 聚合（failed 项按摘要 error 分类、通知按类计数段）。
  */
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -419,5 +422,226 @@ describe("EN2 varsOverride 调度透传（工程版批 1 Task 12b）", () => {
       triggerType: "schedule",
       observe: false,
     });
+  });
+});
+
+/** 并发池受控门（EN14 批 6）：replay 按用例挂起指定毫秒 + 在途计数——
+ *  maxInFlight 读数供并发窗口断言（事件循环单线程，计数读写无竞态；
+ *  delayMsByCase 缺省统一 defaultDelayMs） */
+function gateDeps(
+  cases: Record<number, Record<string, unknown> | undefined>,
+  replays: Record<number, Record<string, unknown> | Error | undefined> = {},
+  delayMsByCase: Record<number, number> = {},
+  defaultDelayMs = 30,
+) {
+  let inFlight = 0;
+  let maxInFlight = 0;
+  const loadCase = vi.fn(async (id: number) => {
+    const entry = cases[id];
+    return entry
+      ? (makeCase(id, entry) as Awaited<ReturnType<typeof loadCase>>)
+      : null;
+  });
+  const replay = vi.fn(async (_uid: number, caseId: number) => {
+    inFlight += 1;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((resolve) =>
+      setTimeout(resolve, delayMsByCase[caseId] ?? defaultDelayMs),
+    );
+    inFlight -= 1;
+    const entry = replays[caseId];
+    if (entry instanceof Error) throw entry;
+    return makeReplay({ id: 1000 + caseId, ...entry }) as Awaited<
+      ReturnType<typeof replay>
+    >;
+  });
+  return { loadCase, replay, maxInFlight: () => maxInFlight };
+}
+
+describe("runUitestBatch 并发池（EN14 批 6）", () => {
+  it("concurrency=2 并发执行且输出按 caseIds 输入序稳定排列", async () => {
+    const deps = gateDeps({ 21: {}, 22: {}, 23: {} });
+    const { items, outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [21, 22, 23], failFast: false, observe: false },
+      concurrency: 2,
+    });
+    // 稳定排序（裁定 1）：完成顺序无论如何交错，items 恒按输入序
+    expect(items.map((i) => i.caseId)).toEqual([21, 22, 23]);
+    expect(items.every((i) => i.status === "passed")).toBe(true);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    // 并发窗口：两 worker 同帧在途（30ms 挂起窗口内第二个 replay 必入场）
+    expect(deps.maxInFlight()).toBeGreaterThanOrEqual(2);
+    expect(outcome).toEqual({
+      status: "success",
+      hardStop: false,
+      notifyBody: null,
+    });
+  });
+
+  it("concurrency=1（缺省）为现顺序行为：逐个执行", async () => {
+    const deps = gateDeps({ 21: {}, 22: {}, 23: {} });
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [21, 22, 23], failFast: false, observe: false },
+    });
+    expect(items.map((i) => i.caseId)).toEqual([21, 22, 23]);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    // 任意时刻仅 1 个 replay 在途（顺序语义零变化硬约束）
+    expect(deps.maxInFlight()).toBe(1);
+  });
+
+  it("failFast 重定义：失败后未启动项 skipped、在途项跑完", async () => {
+    // 31 快速失败（10ms）→ worker 领 33 时 failedSeen 已置 → skipped；
+    // 32 慢（60ms）在途不中断 → passed 正常进聚合
+    const deps = gateDeps(
+      { 31: {}, 32: {}, 33: {} },
+      { 31: { status: "failed", error: "expect 200 got 500" } },
+      { 31: 10, 32: 60 },
+    );
+    const { items, outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [31, 32, 33], failFast: true, observe: false },
+      concurrency: 2,
+    });
+    expect(items.map((i) => i.status)).toEqual(["failed", "passed", "skipped"]);
+    // 33 不再 replay，但名字仍经 loadCase 解析（Review Focus 2 语义保留）
+    expect(deps.replay).toHaveBeenCalledTimes(2);
+    expect(deps.loadCase).toHaveBeenCalledWith(33);
+    expect(outcome.status).toBe("failed");
+  });
+
+  it("case_missing 不触发 failFast", async () => {
+    // 41 已删（快）→ 不置 failedSeen；42 失败慢（50ms）在途；43 由空出
+    // worker 立即领走照常执行（领任务时刻 failedSeen 仍 false）
+    const deps = gateDeps(
+      { 41: undefined, 42: {}, 43: {} },
+      { 42: { status: "failed" } },
+      { 42: 50 },
+    );
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [41, 42, 43], failFast: true, observe: false },
+      concurrency: 2,
+    });
+    expect(items.map((i) => i.status)).toEqual([
+      "case_missing",
+      "failed",
+      "passed",
+    ]);
+    expect(deps.replay).toHaveBeenCalledTimes(2);
+  });
+
+  it("observe=true 钳制 concurrency=1（裁定 3）", async () => {
+    const deps = gateDeps({ 21: {}, 22: {}, 23: {} });
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [21, 22, 23], failFast: false, observe: true },
+      concurrency: 4,
+    });
+    expect(items.map((i) => i.status)).toEqual(["passed", "passed", "passed"]);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    expect(deps.replay).toHaveBeenCalledWith(7, 21, {
+      triggerType: "schedule",
+      observe: true,
+    });
+    // 观察流单路语义：纯函数内钳制（宿主忘钳也保安全）
+    expect(deps.maxInFlight()).toBe(1);
+  });
+
+  it("replay 抛错并发下不中断批：error 项落位", async () => {
+    const deps = gateDeps(
+      { 51: {}, 52: {}, 53: {} },
+      { 52: new Error("browser crash") },
+      { 52: 20 },
+    );
+    const { items, outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [51, 52, 53], failFast: false, observe: false },
+      concurrency: 2,
+    });
+    expect(items.map((i) => i.status)).toEqual(["passed", "error", "passed"]);
+    expect(deps.replay).toHaveBeenCalledTimes(3);
+    expect(outcome.status).toBe("failed");
+    expect(outcome.notifyBody).toBe("通过 2/3，首 error：用例52");
+  });
+});
+
+describe("failureHint 聚合（EN16 批 6）", () => {
+  it("failed 项带 failureHint（摘要 error 分类）", async () => {
+    const deps = stubDeps(
+      { 61: {} },
+      { 61: { status: "failed", error: "expect 200 got 500" } },
+    );
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [61], failFast: false, observe: false },
+    });
+    expect(items[0].status).toBe("failed");
+    expect(items[0].failureHint).toBe("assertion");
+  });
+
+  it("error 项不带 failureHint（无文本数据源）", async () => {
+    const deps = stubDeps({ 62: {} }, { 62: new Error("browser crash") });
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [62], failFast: false, observe: false },
+    });
+    expect(items[0].status).toBe("error");
+    expect(items[0]).not.toHaveProperty("failureHint");
+  });
+
+  it("passed 项不带 failureHint", async () => {
+    const deps = stubDeps({ 63: {} });
+    const { items } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [63], failFast: false, observe: false },
+    });
+    expect(items[0].status).toBe("passed");
+    expect(items[0]).not.toHaveProperty("failureHint");
+  });
+
+  it("buildNotifyBody 按类聚合计数段：多类降序列举", async () => {
+    const deps = stubDeps(
+      { 71: {}, 72: {}, 73: {}, 74: {} },
+      {
+        72: { status: "failed", error: "Timeout 30000ms exceeded" },
+        73: { status: "failed", error: "Navigation timed out" },
+        74: { status: "failed", error: "net::ERR_CONNECTION_REFUSED" },
+      },
+    );
+    const { outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [71, 72, 73, 74], failFast: false, observe: false },
+    });
+    // 聚合段居首失败段之后（裁定 8）：timeout(2) 降序在 network(1) 前
+    expect(outcome.notifyBody).toBe(
+      "通过 1/4，首失败：用例72，2 条疑因超时，1 条疑因网络异常",
+    );
+  });
+
+  it("unknown 照列「疑因未知原因」", async () => {
+    const deps = stubDeps(
+      { 81: {} },
+      { 81: { status: "failed", error: "某种全新错误形态" } },
+    );
+    const { outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [81], failFast: false, observe: false },
+    });
+    expect(outcome.notifyBody).toBe(
+      "通过 0/1，首失败：用例81，1 条疑因未知原因",
+    );
+  });
+
+  it("hardStop 恒 null 不受聚合影响", async () => {
+    const deps = stubDeps({ 91: undefined, 92: undefined });
+    const { outcome } = await runUitestBatch(deps, {
+      userId: 7,
+      target: { caseIds: [91, 92], failFast: false, observe: false },
+      concurrency: 2,
+    });
+    expect(outcome.hardStop).toBe(true);
+    expect(outcome.notifyBody).toBeNull();
   });
 });

@@ -584,14 +584,17 @@ describe("StepForm wait 三分支", () => {
  *  times 两输入（driver urlPattern 缺失快速抛错 → 完整度闸前置镜像；
  *  times 缺省 1 可选）。 */
 describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
-  it("expect matcher 选项 11 项（schema.ts expect 枚举同序）", async () => {
+  it("expect matcher 选项 11 项且 DOM 序 = schema.ts expect 枚举序", async () => {
     renderStepForm(makeDefaultStep("expect"));
     fireEvent.pointerDown(screen.getByLabelText("断言类型"), {
       button: 0,
       ctrlKey: false,
       pointerType: "mouse",
     });
-    for (const matcher of [
+    // fix round R1 P3-1：findAllByRole 取 DOM 序——既证在场全集也证同序
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(11);
+    expect(options.map((option) => option.textContent)).toEqual([
       "text",
       "visible",
       "url",
@@ -603,27 +606,25 @@ describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
       "editable",
       "checked",
       "screenshot",
-    ]) {
-      expect(await screen.findByRole("option", { name: matcher })).toBeTruthy();
-    }
+    ]);
   });
 
-  it("wait target 选项 5 项（schema.ts wait 枚举同序）", async () => {
+  it("wait target 选项 5 项且 DOM 序 = schema.ts wait 枚举序", async () => {
     renderStepForm(makeDefaultStep("wait"));
     fireEvent.pointerDown(screen.getByLabelText("等待类型"), {
       button: 0,
       ctrlKey: false,
       pointerType: "mouse",
     });
-    for (const target of [
+    const options = await screen.findAllByRole("option");
+    expect(options).toHaveLength(5);
+    expect(options.map((option) => option.textContent)).toEqual([
       "selector",
       "url",
       "timeout",
       "netMock",
       "networkidle",
-    ]) {
-      expect(await screen.findByRole("option", { name: target })).toBeTruthy();
-    }
+    ]);
   });
 });
 
@@ -793,6 +794,50 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
     expect(
       stepIncompleteReason({ kind: "wait", for: "networkidle" }),
     ).toBeNull();
+  });
+
+  /** fix round R1 P2：wait netMock times int≥1 边界镜像入闸（schema zod
+   *  int().min(1) 前置——照 Task 1 fix R1 reasonLoopCount 同款模式：防
+   *  serializeSteps 纯 stringify 落库假绿、重放才被 schema 拒收） */
+  it("完整度 times 边界（P2）：0 / 2.5 → reasonWaitTimes；1 / 5 合法；缺席走缺省 1 亦合法", () => {
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api",
+        times: 0,
+      }),
+    ).toBe("reasonWaitTimes");
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api",
+        times: 2.5,
+      }),
+    ).toBe("reasonWaitTimes");
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api",
+        times: 1,
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api",
+        times: 5,
+      }),
+    ).toBeNull();
+    // firstIncompleteStep 复用 stepIncompleteReason——保存闸链路自动生效
+    expect(
+      firstIncompleteStep([
+        { kind: "wait", for: "netMock", urlPattern: "/api", times: 0 },
+      ]),
+    ).toEqual({ index: 0, reason: "reasonWaitTimes" });
   });
 });
 

@@ -317,6 +317,7 @@
     "reasonSchemaHint": "Missing schema hint",
     "reasonArg": "Missing assertion parameter",
     "reasonWait": "Missing wait condition",
+    "reasonWaitTimes": "Hit count must be an integer of at least 1",
     "reasonLoopSource": "Missing loop source (exactly one of over/count)",
     "reasonLoopCount": "Iteration count must be an integer in 1-100",
     "reasonBranchCondition": "Missing branch condition",

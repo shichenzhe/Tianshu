@@ -91,10 +91,10 @@ export function makeDefaultStep(kind: UitestStep["kind"]): UitestStep {
 }
 
 /** expect matcher → 必需参数的 args 键（与 driver REQUIRED_ARG_KEY 同约定；
- *  批7 枚举对齐：title 与 text 同键 args.text；attr 必需仅 args.name——
- *  value 可选（缺省只验属性存在性，driver attr probe 同款语义——批 2
- *  「name+value 两键必填」旧约定已废）；visible/enabled/editable/checked
- *  无参——否定态走 not 反转） */
+ *  EN4 既有：title 与 text 同键 args.text；批7 R6：attr 必需收窄仅
+ *  args.name——value 可选（缺省只验属性存在性，driver attr probe 同款
+ *  语义——批 2「name+value 两键必填」旧约定已废）；visible/enabled/
+ *  editable/checked 无参——否定态走 not 反转） */
 const EXPECT_REQUIRED_KEYS: Partial<
   Record<ExpectStep["matcher"], readonly string[]>
 > = {
@@ -119,8 +119,8 @@ const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
  * 空/hint 值字段空；extract.name/schemaHint 空；expect 按 matcher 键约定
  * 缺 args（visible 等无参 matcher 不查）；wait.url/ms 按分支（批7 补
  * netMock 查 urlPattern——driver 缺字段快速抛错的前置镜像、networkidle
- * 无参恒过）；screenshot 恒通过。EN3 扩展：loop 查 over/count 恰一
- * 与块非空，branch 查条件与
+ * 无参恒过；fix round R1 P2：netMock 另查 times int≥1 边界）；screenshot
+ * 恒通过。EN3 扩展：loop 查 over/count 恰一与块非空，branch 查条件与
  * then 非空（schema refine 的前置镜像，zod 仍是最终防线）；fix round R1
  * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
  * 前置镜像）。批7 R3 裁定：
@@ -169,12 +169,23 @@ export function stepIncompleteReason(step: UitestStep): string | null {
       if (step.for === "timeout")
         return step.ms !== undefined && step.ms > 0 ? null : "reasonWait";
       // 批7：netMock 必填 urlPattern（driver netMock 分支缺字段快速抛错
-      // ——配置错误前置镜像；times 可选缺省 1 不查）；networkidle 无参恒过
-      if (step.for === "netMock")
-        return step.urlPattern !== undefined &&
-          step.urlPattern.trim().length > 0
-          ? null
-          : "reasonWait";
+      // ——配置错误前置镜像）；networkidle 无参恒过
+      if (step.for === "netMock") {
+        if (
+          step.urlPattern === undefined ||
+          step.urlPattern.trim().length === 0
+        )
+          return "reasonWait";
+        // fix round R1 P2：times int≥1 边界镜像（schema zod int().min(1)
+        // 前置——防 serializeSteps 纯 stringify 落库假绿、重放才拒收；
+        // 缺席走 driver 缺省 1 合法，照 Task 1 fix R1 count 同款模式）
+        if (
+          step.times !== undefined &&
+          (!Number.isInteger(step.times) || step.times < 1)
+        )
+          return "reasonWaitTimes";
+        return null;
+      }
       if (step.for === "networkidle") return null;
       return step.locators !== undefined && step.locators.length > 0
         ? null
@@ -286,9 +297,9 @@ function withArg(
 
 /** expect 参数输入描述（matcher 条件字段；空数组=无参数输入——visible
  *  及无参属性态 enabled/editable/checked，否定语义走 not 反转）。
- *  批7 对齐 driver 键约定：title 与 text 同键（args.text）；attr 为
- *  name 必需 + value 可选双输入（可选输入空值经 withArg 剔除键——
- *  缺省即存在性断言语义，非批 2 旧「双键必填」约定） */
+ *  EN4 既有：title 与 text 同键（args.text）；批7 R6：attr 为 name
+ *  必需 + value 可选双输入（可选输入空值经 withArg 剔除键——缺省即
+ *  存在性断言语义，非批 2 旧「双键必填」约定） */
 function expectArgFields(
   matcher: ExpectStep["matcher"],
 ): { key: string; labelKey: string; numeric: boolean }[] {

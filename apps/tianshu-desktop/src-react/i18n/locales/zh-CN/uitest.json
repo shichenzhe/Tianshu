@@ -321,6 +321,7 @@
     "reasonLoopSource": "缺少循环源（over 与 count 二选一）",
     "reasonLoopCount": "循环次数须为 1-100 的整数",
     "reasonBranchCondition": "缺少分支条件",
+    "reasonBranchRight": "缺少分支右值（exists 除外）",
     "reasonBlockSteps": "块内步骤为空",
     "fieldLoopSource": "循环源",
     "loopSourceCount": "固定次数",

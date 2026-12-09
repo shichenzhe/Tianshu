@@ -321,6 +321,7 @@
     "reasonLoopSource": "Missing loop source (exactly one of over/count)",
     "reasonLoopCount": "Iteration count must be an integer in 1-100",
     "reasonBranchCondition": "Missing branch condition",
+    "reasonBranchRight": "Missing branch right value (except exists)",
     "reasonBlockSteps": "Block has no steps",
     "fieldLoopSource": "Loop source",
     "loopSourceCount": "Fixed count",

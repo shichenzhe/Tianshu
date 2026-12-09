@@ -121,7 +121,9 @@ const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
  * netMock 查 urlPattern——driver 缺字段快速抛错的前置镜像、networkidle
  * 无参恒过；fix round R1 P2：netMock 另查 times int≥1 边界）；screenshot
  * 恒通过。EN3 扩展：loop 查 over/count 恰一与块非空，branch 查条件与
- * then 非空（schema refine 的前置镜像，zod 仍是最终防线）；fix round R1
+ * then 非空（schema refine 的前置镜像，zod 仍是最终防线）；批8 F3：
+ * branch 另查 op≠exists 右值非空（runner right ?? "" 静默走 else 的
+ * 前置镜像——exists 不带右值合法）；fix round R1
  * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
  * 前置镜像）。批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
@@ -209,6 +211,14 @@ export function stepIncompleteReason(step: UitestStep): string | null {
     case "branch":
       if (step.condition.left.trim().length === 0)
         return "reasonBranchCondition";
+      // 批8 F3：op≠exists 必填右值——空右值在 runner 被静默走 else
+      // （right ?? ""），闸层前置镜像拦截；exists 不带右值合法
+      if (
+        step.condition.op !== "exists" &&
+        (step.condition.right === undefined ||
+          step.condition.right.trim().length === 0)
+      )
+        return "reasonBranchRight";
       return step.then.length === 0 ? "reasonBlockSteps" : null;
   }
 }
@@ -701,6 +711,37 @@ function ExpectForm({
   );
 }
 
+/** 批8 F2：wait target 切换产物——互斥清旧态附加键再回填本态键（照
+ *  LoopForm 源切换同构模板：嵌套 withOptionalKey，undefined 删键）。
+ *  五分支清键表：selector 留 locators；url 留 url；timeout 留 ms；
+ *  netMock 留 urlPattern+times；networkidle 清全部附加键；切回原态
+ *  键经回填往返保留（timeoutMs 等公共键不动） */
+function switchWaitTarget(step: WaitStep, target: WaitStep["for"]): WaitStep {
+  const stripped = (
+    ["locators", "url", "ms", "urlPattern", "times"] as const
+  ).reduce(
+    (acc, key) => withOptionalKey(acc, key, undefined),
+    step,
+  );
+  const next: WaitStep = { ...stripped, for: target };
+  switch (target) {
+    case "selector":
+      return withOptionalKey(next, "locators", step.locators);
+    case "url":
+      return withOptionalKey(next, "url", step.url);
+    case "timeout":
+      return withOptionalKey(next, "ms", step.ms);
+    case "netMock":
+      return withOptionalKey(
+        withOptionalKey(next, "urlPattern", step.urlPattern),
+        "times",
+        step.times,
+      );
+    case "networkidle":
+      return next;
+  }
+}
+
 function WaitForm({
   step,
   onChange,
@@ -719,7 +760,9 @@ function WaitForm({
           <Select
             value={step.for}
             onValueChange={(target) =>
-              onChange({ ...step, for: target as WaitStep["for"] })
+              // 批8 F2：切换即互斥清旧态附加键（switchWaitTarget 五分支
+              // 清键表）——产物零旧键残留，序列化落库无脏键
+              onChange(switchWaitTarget(step, target as WaitStep["for"]))
             }
           >
             <SelectTrigger id={`${uid}-for`}>

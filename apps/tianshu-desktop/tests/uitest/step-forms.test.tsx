@@ -325,6 +325,42 @@ describe("stepIncompleteReason 块级完整度（批7 R3：卡片级不递归子
     ).toBeNull();
   });
 
+  /** 批8 Task 2 F3：branch op≠exists 右值必填入闸——runner right ?? ""
+   * 空右值静默走 else 的前置镜像（exists 不带右值合法；插在 left 检查
+   * 后、then 检查前——右值缺失优先于块空报告） */
+  it("branch 右值（F3）：op≠exists 空/全空白右值 → reasonBranchRight；有值或 exists → 完整", () => {
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "x", op: "eq", right: "" },
+        then: [OK_CHILD],
+      }),
+    ).toBe("reasonBranchRight");
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "x", op: "eq", right: "y" },
+        then: [OK_CHILD],
+      }),
+    ).toBeNull();
+    // exists 不带右值合法（切 exists 时表单整替剔 right 键）
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "x", op: "exists" },
+        then: [OK_CHILD],
+      }),
+    ).toBeNull();
+    // 全空白串与空串同判（trim 后长度 0）
+    expect(
+      stepIncompleteReason({
+        kind: "branch",
+        condition: { left: "x", op: "eq", right: "   " },
+        then: [OK_CHILD],
+      }),
+    ).toBe("reasonBranchRight");
+  });
+
   /** fix round R1 P2-1：count 1-100 整数边界镜像（schema zod
    *  int().min(1).max(100) 的前置闸层镜像——防 serializeSteps 纯
    *  stringify 落库假绿、重放才拒收） */
@@ -550,7 +586,7 @@ describe("StepForm wait 三分支", () => {
     expect(last()).toEqual({ kind: "wait", for: "timeout", ms: 2500 });
   });
 
-  it("切 url：目标地址输入并产出 url 键（其余键保持）", async () => {
+  it("切 url：目标地址输入并产出 url 键、清 timeout 态 ms 残留（批8 F2）", async () => {
     const { last } = renderStepForm(makeDefaultStep("wait"));
     await selectOption(screen.getByLabelText("等待类型"), "url");
     fireEvent.change(screen.getByLabelText("目标地址"), {
@@ -559,19 +595,17 @@ describe("StepForm wait 三分支", () => {
     expect(last()).toEqual({
       kind: "wait",
       for: "url",
-      ms: 1000,
       url: "/done",
     });
   });
 
-  it("切 selector：定位链编辑出现并可添加", async () => {
+  it("切 selector：定位链编辑出现并可添加、清 timeout 态 ms 残留（批8 F2）", async () => {
     const { last } = renderStepForm(makeDefaultStep("wait"));
     await selectOption(screen.getByLabelText("等待类型"), "selector");
     fireEvent.click(screen.getByRole("button", { name: "添加定位" }));
     expect(last()).toEqual({
       kind: "wait",
       for: "selector",
-      ms: 1000,
       locators: [{ by: "css", selector: "" }],
     });
   });
@@ -732,7 +766,7 @@ describe("expect 新增 matcher 表单（title/enabled/editable/checked）", () 
 });
 
 describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地）", () => {
-  it("切 netMock：URL 匹配模式输入产出 urlPattern；命中次数数值可选（空=不写键）", async () => {
+  it("切 netMock：URL 匹配模式输入产出 urlPattern；命中次数数值可选（空=不写键）；清 timeout 态 ms 残留（批8 F2）", async () => {
     const { last } = renderStepForm(makeDefaultStep("wait"));
     await selectOption(screen.getByLabelText("等待类型"), "netMock");
     fireEvent.change(screen.getByLabelText("URL 匹配模式"), {
@@ -741,7 +775,6 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
     expect(last()).toEqual({
       kind: "wait",
       for: "netMock",
-      ms: 1000,
       urlPattern: "**/api/items",
     });
     fireEvent.change(screen.getByLabelText("命中次数（可选）"), {
@@ -750,7 +783,6 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
     expect(last()).toEqual({
       kind: "wait",
       for: "netMock",
-      ms: 1000,
       urlPattern: "**/api/items",
       times: 3,
     });
@@ -760,13 +792,12 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
     expect(last()).toEqual({
       kind: "wait",
       for: "netMock",
-      ms: 1000,
       urlPattern: "**/api/items",
     });
     fireEvent.change(screen.getByLabelText("URL 匹配模式"), {
       target: { value: "" },
     });
-    expect(last()).toEqual({ kind: "wait", for: "netMock", ms: 1000 });
+    expect(last()).toEqual({ kind: "wait", for: "netMock" });
   });
 
   it("切 networkidle：无 url/ms/urlPattern/times 输入、无定位链编辑", async () => {
@@ -777,7 +808,7 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
     expect(screen.queryByLabelText("URL 匹配模式")).toBeNull();
     expect(screen.queryByLabelText("命中次数（可选）")).toBeNull();
     expect(screen.queryByRole("button", { name: "添加定位" })).toBeNull();
-    expect(last()).toEqual({ kind: "wait", for: "networkidle", ms: 1000 });
+    expect(last()).toEqual({ kind: "wait", for: "networkidle" });
   });
 
   it("完整度：netMock 缺 urlPattern → reasonWait（driver 快速抛错前置镜像）；networkidle 恒通过", () => {
@@ -838,6 +869,36 @@ describe("StepForm wait netMock/networkidle（批7 Task 2：EN4 两新态落地�
         { kind: "wait", for: "netMock", urlPattern: "/api", times: 0 },
       ]),
     ).toEqual({ index: 0, reason: "reasonWaitTimes" });
+  });
+});
+
+/** 批8 Task 2 F2：wait target 切换互斥清旧态附加键（LoopForm 源切换
+ * 同构语义）——切走态的附加键（locators/url/ms/urlPattern/times）不
+ * 残留进产物（编辑器产物即序列化输入——Task 0 D-f 裁定口径，受控
+ * Harness last() 整对象断言 + not.toHaveProperty 逐键钉新语义） */
+describe("StepForm wait target 切换清残留键（批8 F2）", () => {
+  it("timeout(ms) 切 networkidle → 产物无 ms/url/locators/urlPattern/times 任何附加键", async () => {
+    const { last } = renderStepForm({ kind: "wait", for: "timeout", ms: 1000 });
+    await selectOption(screen.getByLabelText("等待类型"), "networkidle");
+    const produced = last();
+    expect(produced).toEqual({ kind: "wait", for: "networkidle" });
+    expect(produced).not.toHaveProperty("ms");
+    expect(produced).not.toHaveProperty("url");
+    expect(produced).not.toHaveProperty("locators");
+    expect(produced).not.toHaveProperty("urlPattern");
+    expect(produced).not.toHaveProperty("times");
+  });
+
+  it("切 netMock 填 urlPattern → 再切 url：无 urlPattern/times 残留", async () => {
+    const { last } = renderStepForm(makeDefaultStep("wait"));
+    await selectOption(screen.getByLabelText("等待类型"), "netMock");
+    fireEvent.change(screen.getByLabelText("URL 匹配模式"), {
+      target: { value: "**/api/items" },
+    });
+    await selectOption(screen.getByLabelText("等待类型"), "url");
+    expect(last()).toEqual({ kind: "wait", for: "url" });
+    expect(last()).not.toHaveProperty("urlPattern");
+    expect(last()).not.toHaveProperty("times");
   });
 });
 

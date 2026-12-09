@@ -900,6 +900,13 @@ describe("StepForm wait target 切换清残留键（批8 F2）", () => {
     expect(last()).not.toHaveProperty("urlPattern");
     expect(last()).not.toHaveProperty("times");
   });
+
+  it("url(填 url) 切回 timeout → 无 url 残留（timeout 目标态回填行覆盖）", async () => {
+    const { last } = renderStepForm({ kind: "wait", for: "url", url: "/done" });
+    await selectOption(screen.getByLabelText("等待类型"), "timeout");
+    expect(last()).toEqual({ kind: "wait", for: "timeout" });
+    expect(last()).not.toHaveProperty("url");
+  });
 });
 
 describe("StepForm extract / screenshot", () => {

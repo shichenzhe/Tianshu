@@ -105,6 +105,9 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
     delete process.env[TOKEN_KEY]; // claim 前置校验逐请求读 env——先删后设
     db = await createTestDb();
     executorEnqueue = jest.fn();
+    // 受理面缺省 true（批 7 boolean 契约——拒面用例以 mockReturnValueOnce
+    // 单次覆写 false；mockClear 只清调用记录不清实现）
+    executorEnqueue.mockReturnValue(true);
     const executorStub = {
       enqueue: executorEnqueue,
       runOnce: jest.fn(async () => {
@@ -508,6 +511,36 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
         triggeredByMemberId: yiMemberId,
         triggerType: 'manual',
       });
+    });
+
+    it('caseRun 在途（enqueue false）→ HTTP 409 + 信封 code 4090（批 7 竞态显式化——ConflictException 经 TeamStatusFilter 直出 real status）', async () => {
+      executorEnqueue.mockClear();
+      executorEnqueue.mockReturnValueOnce(false);
+      const auditBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'caseRun', memberId: jiaMemberId },
+      });
+      const res = await request(server)
+        .post('/uitest-run/case-run')
+        .set(asMember(jiaAk))
+        .send({ centralCaseId: caseId })
+        .expect(409);
+      expect(asApiBody(res)).toMatchObject({
+        code: '4090',
+        success: false,
+        data: null,
+        message: '用例正在执行中，请稍后再试',
+      });
+      expect(executorEnqueue).toHaveBeenCalledWith({
+        centralCaseId: caseId,
+        triggeredByMemberId: jiaMemberId,
+        triggerType: 'manual',
+      });
+      // 拒面不落 caseRun 审计（logAction 在受理之后——拒即短路）
+      expect(
+        await db.prisma.memberActionLog.count({
+          where: { action: 'caseRun', memberId: jiaMemberId },
+        }),
+      ).toBe(auditBefore);
     });
 
     it('run-list：centralCaseId 过滤 + limit 钳制（缺省 50 上限 200——通道层防守）', async () => {

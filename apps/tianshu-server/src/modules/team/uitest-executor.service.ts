@@ -23,8 +23,9 @@
  *   行直接上抛（批语义全缺硬停判定用）；EN5 datasets 每行/EN6 retry 每
  *   attempt 各自独立 run 行与浏览器会话（runOnceLocked 外围组装，桌面
  *   逐字对齐）；
- * - R97 并发：v1 全局单浏览器 FIFO 排队——enqueue 撞锁入队不拒绝；同
- *   centralCaseId+triggerType in-flight（含排队中）去重跳过；TestRun 行
+ * - R97 并发：v1 全局单浏览器 FIFO 排队——enqueue 受理面返回 boolean
+ *   （批 7 竞态修复）：同 centralCaseId+triggerType in-flight（含排队中）
+ *   去重命中返回 false，controller 据此显式 409（不再静默吞）；TestRun 行
  *   锁获取后（浏览器会话在手）才落（排队不进台账，防僵尸 running 行）；
  *   onModuleInit 启动装配：failStaleRunning("进程重启中断")扫行 +
  *   dequeue 循环（onModuleDestroy 置停——队列中未起跑项随进程退出丢弃，
@@ -128,15 +129,23 @@ function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-/** 步骤标题合成（stepTitle 列读面）：act 带动作、expect 带 matcher，
- *  其余 kind 原样——outcomes 与 steps 等长对齐（index 对位取 matcher） */
+/** 步骤标题合成（stepTitle 列读面，批 7 源化）：以 outcome 为源——act 带
+ *  动作、其余 kind 原样；expect 的 matcher 不在 outcome 字段（core
+ *  StepOutcome 无此键），顶层步经 steps[] index 对位取 matcher（对位
+ *  准确），块内 expect 子步对位到块步（EN3 平铺 index=父步 index）降级
+ *  裸 'expect'。旧快照对位法把块子步标题恒推成父块名（「loop 子步恒
+ *  title loop」缺陷根源）；outcome.kind 恒在，step-<n> fallback 不再需要 */
 function stepTitleOf(
   step: UitestStep | undefined,
   outcome: StepOutcome,
 ): string {
-  if (step?.kind === 'act') return `act:${step.action}`;
-  if (step?.kind === 'expect') return `expect:${step.matcher}`;
-  return step?.kind ?? `step-${outcome.index}`;
+  if (outcome.kind === 'act' && outcome.action !== undefined) {
+    return `act:${outcome.action}`;
+  }
+  if (outcome.kind === 'expect') {
+    return step?.kind === 'expect' ? `expect:${step.matcher}` : 'expect';
+  }
+  return outcome.kind;
 }
 
 /** context 显式视口（照桌面三期 R28：基线绑定本机视口尺寸，显式传防
@@ -270,7 +279,8 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
 
   /** FIFO 队列（R97 撞锁入队不拒绝） */
   private readonly queue: ExecuteRequest[] = [];
-  /** in-flight 注册表（enqueue 即登记，runOnce 收尾清——含排队中） */
+  /** in-flight 注册表（enqueue 即登记，runOnce 收尾清——含排队中；受理面
+   *  dedup 命中显式 409——批 7 竞态修复，controller 消费 enqueue false） */
   private readonly inflight = new Set<string>();
   private loopActive = false;
   private stopped = false;
@@ -316,14 +326,16 @@ export class UitestExecutorService implements OnModuleInit, OnModuleDestroy {
     this.wakeUp();
   }
 
-  /** FIFO 入队（R97 撞锁入队不拒绝）；同任务 in-flight（含排队中）去重
-   *  跳过（重触发不算 missed，照 automation inflight 先例）。 */
-  enqueue(req: ExecuteRequest): void {
+  /** FIFO 入队（R97 撞锁入队）；同任务 in-flight（含排队中）去重命中 →
+   *  返回 false（受理面显式 409 消费——批 7 竞态修复，不再静默吞；重触
+   *  发不算 missed，照 automation inflight 先例）；受理成功 → true。 */
+  enqueue(req: ExecuteRequest): boolean {
     const key = inflightKey(req);
-    if (this.inflight.has(key)) return;
+    if (this.inflight.has(key)) return false;
     this.inflight.add(key);
     this.queue.push(req);
     this.wakeUp();
+    return true;
   }
 
   /** 队列深度观测面（测试/通道用——不含执行中项） */

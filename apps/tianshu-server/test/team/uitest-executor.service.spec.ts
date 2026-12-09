@@ -2020,6 +2020,149 @@ describe('UitestExecutorService（四期三线 server 执行 spec 2026-11-29）'
       rmSync(uitestDir, { force: true });
     }
   });
+
+  // —— 工程版批 7 Task 3（受理面显式化 + 摘要/标题锚定） ——
+
+  it('enqueue 受理返回 boolean（批 7 竞态修复）：空闲首触 true；执行中同任务再触 false 且队列不变', async () => {
+    const caseId = await insertCase();
+    let release!: () => void;
+    const gated = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    service = buildService({
+      launch: async (opts) => {
+        launchCalls.push(opts);
+        if (launchCalls.length === 1) await gated;
+        const mock = makeMockPage(behavior);
+        sessions.push(mock);
+        const close = jest.fn(async () => {});
+        closeFns.push(close);
+        return { page: mock.page, close };
+      },
+    });
+    await service.onModuleInit();
+    // 空闲首触：受理 true（入队实证=释放后 run 行落库）
+    expect(
+      service.enqueue({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).toBe(true);
+    await waitFor(() => launchCalls.length === 1);
+    // 执行中（in-flight 窗口）：同任务再触显式 false——受理面不再静默吞
+    expect(
+      service.enqueue({
+        centralCaseId: caseId,
+        triggeredByMemberId: 'member-1',
+        triggerType: 'manual',
+      }),
+    ).toBe(false);
+    expect(service.queueDepth()).toBe(0); // 未入队（队列长度不变）
+    release();
+    await waitFor(async () => {
+      const rows = await db.prisma.testRun.findMany({
+        where: { centralCaseId: caseId },
+      });
+      return rows.length === 1 && rows[0].status !== 'running';
+    });
+  });
+
+  it('D-i 摘要 error 锚定：failed 终态（断言失败）error=首个失败步 detail（批 6 裁定 7 公式 server 测试锚定；run 行 error 列语义不动）', async () => {
+    const caseId = await insertCase();
+    behavior.actError = '元素不可点击';
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('failed');
+    expect(summary.error).toContain('元素不可点击');
+    // 公式锚：摘要 error === outcomes 首个失败步 detail（与步骤行 errorText 同源）
+    const stepRows = await db.prisma.testStepResult.findMany({
+      where: { runId: summary.id, status: 'failed' },
+    });
+    expect(stepRows).toHaveLength(1);
+    expect(summary.error).toBe(stepRows[0].errorText);
+    // run 行 error 列语义不动（finishRun 仍只认 results.error——failed 无）
+    const runRow = await db.prisma.testRun.findFirstOrThrow({
+      where: { id: summary.id },
+    });
+    expect(runRow.errorText).toBeNull();
+  });
+
+  it('D-i 摘要 error 锚定：error 终态 error=results.error（run 行 errorText 同源同值）', async () => {
+    const caseId = await insertCase({ stepsJson: visualStepsJson() });
+    behavior.screenshot = async () => {
+      throw new Error('CDP 瞬断');
+    };
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('error');
+    expect(summary.error).toContain('视觉步截图失败');
+    const runRow = await db.prisma.testRun.findFirstOrThrow({
+      where: { id: summary.id },
+    });
+    expect(runRow.errorText).toBe(summary.error);
+  });
+
+  it('stepTitleOf 以 outcome 为源（批 7 源化）：loop 块 act 子步标题 act:click 不再恒父块名；块内 expect 子步降级裸 expect；顶层 expect 仍 expect:<matcher>', async () => {
+    const caseId = await insertCase({
+      stepsJson: JSON.stringify([
+        { kind: 'goto', url: '/login' },
+        {
+          kind: 'loop',
+          count: 2,
+          steps: [
+            {
+              kind: 'act',
+              action: 'click',
+              locators: [{ by: 'testId', id: 'btn' }],
+            },
+            {
+              kind: 'expect',
+              matcher: 'text',
+              locators: [{ by: 'text', text: '欢迎' }],
+              args: { text: '欢迎' },
+            },
+          ],
+        },
+        {
+          kind: 'expect',
+          matcher: 'text',
+          locators: [{ by: 'text', text: '欢迎' }],
+          args: { text: '欢迎' },
+        },
+      ]),
+    });
+    service = buildService();
+    const summary = await service.runOnce({
+      centralCaseId: caseId,
+      triggeredByMemberId: 'member-1',
+      triggerType: 'manual',
+    });
+    expect(summary.status).toBe('passed');
+    const stepRows = await db.prisma.testStepResult.findMany({
+      where: { runId: summary.id },
+    });
+    // 平铺七行（uuid 主键无插入序保证——multiset 断言）：goto + loop 两轮
+    // 各（act:click + expect）子步 + 块通过摘要 loop + 顶层 expect:text
+    expect(stepRows).toHaveLength(7);
+    expect(stepRows.map((r) => r.stepTitle).sort()).toEqual([
+      'act:click',
+      'act:click',
+      'expect',
+      'expect',
+      'expect:text',
+      'goto',
+      'loop',
+    ]);
+  });
 });
 
 // —— browser-supply 解析链 ——

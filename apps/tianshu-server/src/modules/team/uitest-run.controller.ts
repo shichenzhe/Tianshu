@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ConflictException,
   Controller,
   ForbiddenException,
   Get,
@@ -588,12 +589,14 @@ export class UitestRunController {
 
   /** 单用例立即跑（R100 member 可）：存在性预检（不空受理——中心已删
    *  4040；executor pump 面仍兜并发删除竞态）→ enqueue 受理即返回（202
-   *  语义，R97 撞锁入队不拒绝）+ caseRun 审计。 */
+   *  语义，R97 撞锁入队）+ caseRun 审计；同任务在途（含排队中）受理面
+   *  显式 409（批 7 竞态修复——enqueue 返回 false；ConflictException 经
+   *  TeamStatusFilter 直出真 HTTP 409 + 信封 code 4090，机器可判）。 */
   @Post('case-run')
   @TeamFace()
   @HttpCode(HttpStatus.ACCEPTED)
   @ApiOperation({
-    summary: '单用例立即跑（member 可，202 受理，caseRun 审计）',
+    summary: '单用例立即跑（member 可，202 受理，在途 409，caseRun 审计）',
   })
   @ApiWrappedOk({
     type: 'object',
@@ -605,11 +608,14 @@ export class UitestRunController {
     @Body() dto: CaseRunDto,
   ): Promise<{ accepted: true }> {
     await this.centralCases.getCase(dto.centralCaseId);
-    this.executor.enqueue({
+    const accepted = this.executor.enqueue({
       centralCaseId: dto.centralCaseId,
       triggeredByMemberId: actor.memberId,
       triggerType: 'manual',
     });
+    if (!accepted) {
+      throw new ConflictException('用例正在执行中，请稍后再试');
+    }
     await this.teamMembers.logAction(
       actor.memberId,
       'caseRun',
@@ -721,9 +727,7 @@ export class UitestRunController {
     summary: '用例抖动率聚合（近 10 次终态，centralCaseId 键控 + retryCount）',
   })
   @ApiWrappedOk({ type: 'array', items: { type: 'object' } })
-  async flakeSummary(
-    @Body() dto: FlakeSummaryDto,
-  ): Promise<FlakeSummaryRow[]> {
+  async flakeSummary(@Body() dto: FlakeSummaryDto): Promise<FlakeSummaryRow[]> {
     const parsed = flakeSummaryQuerySchema.safeParse(dto);
     if (!parsed.success) {
       throw new BadRequestException('centralCaseIds 不合法');

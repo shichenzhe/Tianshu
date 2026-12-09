@@ -2373,7 +2373,7 @@ async function runTeamChains(
     }
     pass(
       `${label} ⑧ flake-summary 全链`,
-      `聚合两行：抖动 {flaky:true, 1/1, total 2, flakeRate 0.5, retryCount 0} + 零 run {total 0, flakeRate:null, retryCount 2}；未知 id 剔除；直通桌面侧——ENDPOINTS.uitestRun.flakeSummary === 本链路 wire 路径 + console ipc 注册面文本锚在`,
+      "聚合两行：抖动 {flaky:true, 1/1, total 2, flakeRate 0.5, retryCount 0} + 零 run {total 0, flakeRate:null, retryCount 2}；未知 id 剔除；直通桌面侧——ENDPOINTS.uitestRun.flakeSummary === 本链路 wire 路径 + console ipc 注册面文本锚在",
     );
   } finally {
     await new Promise<void>((resolve) => {
@@ -2426,27 +2426,38 @@ async function waitForRunFinal(
 /** ⑧ case-run 触发至新行终态：先发一次 case-run，轮询排除集外新行；
  *  未见任何新行（含 running）即重发——受理 202 不保证执行：executor 在
  *  途去重键的清位在整轮 runOnce 收尾（finishRun 落行可见后仍有通知/会话
- *  收口尾程），背靠背同用例重触发会被静默吞（⑧ 双跑场景实测竞态——
- *  行为面未见新行才重发，已见新行（任意状态）即停发防多跑污染近窗计
- *  数）。新行 running → 等终态；超窗 fail 带末次行集。 */
+ *  收口尾程），背靠背同用例重触发会被在途拒（⑧ 双跑场景实测竞态）。
+ *  批 7 竞态显式化适配：在途拒从「静默吞」改为 HTTP 409 + 信封 code
+ *  4090（ConflictException 经 TeamStatusFilter 直出）——fire 分诊该态为
+ *  可恢复（等收尾后重发，重发上限仍为超窗 fail），不进 call 包装体（其
+ *  对 success:false 一律 fail）；观察到 409 即补一条行为取证断言（时序
+ *  不可控——机会取证，未观察到不判失败）。新行 running → 等终态；超窗
+ *  fail 带末次行集。 */
 async function fireCaseRunUntilFinal(
   by: RequestFn,
   label: string,
   centralCaseId: string,
   excludeIds: string[],
 ): Promise<UitestRunWire> {
-  const fire = async (): Promise<void> => {
-    const ack = (await call(by, `${label} 受理`, "uitest-run/case-run", {
-      centralCaseId,
-    })) as { accepted: boolean };
-    if (ack?.accepted !== true) {
-      fail(
-        `${label} 受理`,
-        `期望 {accepted:true}，实为 ${JSON.stringify(ack).slice(0, 200)}`,
-      );
+  /** 单发受理：202 {accepted:true} 常态 → false；409/信封 4090 在途拒 →
+   *  true（外层等收尾重发）；其余形态 fail。 */
+  const fire = async (): Promise<boolean> => {
+    const res = await by("POST", "uitest-run/case-run", { centralCaseId });
+    const envelope =
+      res.body && typeof res.body === "object" ? (res.body as Envelope) : null;
+    const ack = envelope?.data as { accepted?: boolean } | undefined;
+    if (res.status === 202 && ack?.accepted === true) {
+      return false;
     }
+    if (res.status === 409 || envelope?.code === "4090") {
+      return true;
+    }
+    fail(
+      `${label} 受理`,
+      `期望 202 {accepted:true} 或 409 在途显式拒，实为 HTTP ${res.status} body=${JSON.stringify(res.body).slice(0, 200)}`,
+    );
   };
-  await fire();
+  let sawConflict = await fire();
   const deadline = Date.now() + STREAM_TIMEOUT_MS;
   let seen: string;
   for (;;) {
@@ -2461,7 +2472,15 @@ async function fireCaseRunUntilFinal(
     const landed = Array.isArray(rows)
       ? rows.find((r) => !excludeIds.includes(r.id))
       : undefined;
-    if (landed && landed.status !== "running") return landed;
+    if (landed && landed.status !== "running") {
+      if (sawConflict) {
+        pass(
+          `${label} 在途 409 显式拒`,
+          "背靠背重触发收到 HTTP 409 + code 4090（executor 受理面显式化实证）——等待收尾后重发受理",
+        );
+      }
+      return landed;
+    }
     seen = Array.isArray(rows)
       ? rows.map((r) => `${r.id.slice(0, 8)}/${r.status}`).join(",")
       : String(rows);
@@ -2472,7 +2491,7 @@ async function fireCaseRunUntilFinal(
       );
     }
     if (!landed) {
-      await fire();
+      sawConflict = (await fire()) || sawConflict;
     }
   }
 }

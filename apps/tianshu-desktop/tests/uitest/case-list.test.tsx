@@ -6,6 +6,8 @@
  * api mock：UitestApi（caseList 按通道返回 fixture、runList 按用例
  * 分流最近一次 run）+ WorkspaceApi.list；MemoryRouter + QueryClient
  * 内渲染（assets-pane.test 先例），真实 i18n（zh-CN）据文案断言。
+ * 抖动徽章 >200 降级（批 7 散点收尾）：201 行零 flakeSummary 调用、
+ * 恰 200 行照常发起（上限与两端 zod max(200) 同源）。
  */
 import {
   cleanup,
@@ -35,6 +37,7 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     runCase: vi.fn(),
     runList: vi.fn(),
     runGet: vi.fn(),
+    flakeSummary: vi.fn(),
   },
 }));
 
@@ -124,6 +127,7 @@ beforeEach(() => {
   vi.mocked(UitestApi.runCase).mockReset();
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.caseDelete).mockReset();
+  vi.mocked(UitestApi.flakeSummary).mockReset().mockResolvedValue([]);
 });
 
 afterEach(cleanup);
@@ -211,6 +215,33 @@ describe("CaseListView 空态刷新（P2-7）", () => {
           .querySelector("svg")
           ?.getAttribute("class"),
       ).toContain("animate-spin"),
+    );
+  });
+});
+
+describe("CaseListView 抖动徽章 >200 降级（批 7 散点收尾）", () => {
+  /** 批量行集（id 1..n）：flakeSummary 查询以行数分界——201 零调用、
+   *  200 照常（200 上限与本地 uitest:flakeSummary / server flake-summary
+   *  两端 zod max(200) 同源） */
+  function bulkCases(n: number): UitestCaseRow[] {
+    return Array.from({ length: n }, (_, i) =>
+      caseRow({ id: i + 1, name: `批量用例${i + 1}` }),
+    );
+  }
+
+  it("201 行 → flakeSummary 零调用（大列表徽章整体缺席——跳过查询比静默 catch 诚实）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue(bulkCases(201));
+    renderList();
+    expect(await screen.findByText("批量用例1")).toBeTruthy();
+    expect(UitestApi.flakeSummary).not.toHaveBeenCalled();
+  });
+
+  it("恰 200 行 → 照常发起聚合（边界含端点 200）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue(bulkCases(200));
+    renderList();
+    expect(await screen.findByText("批量用例1")).toBeTruthy();
+    await waitFor(() =>
+      expect(UitestApi.flakeSummary).toHaveBeenCalledTimes(1),
     );
   });
 });

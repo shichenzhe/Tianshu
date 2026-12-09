@@ -56,11 +56,13 @@
  *   runs → POST flake-summary：抖动源行 {flaky:true, failed/passed 各
  *   1, total 2, flakeRate 0.5, retryCount 0} + 零 run 行 {全 0,
  *   flakeRate:null, retryCount 2} + 未知 id 剔除（不泄露存在性）；
- *   直通通道桌面侧断言：@tianshu/protocol ENDPOINTS 单源常量
- *   （本 worktree 协议包 dist 文本锚——勿经 node_modules 解析，worktree
- *   内 @tianshu 链可指向主树陈旧 dist）与本链路驱动的 wire 路径
- *   同一 + desktop console ipc.ts 注册面文本锚（server:uitestRun
- *   FlakeSummary → ENDPOINTS.uitestRun.flakeSummary）——直通绑定即所测
+ *   直通通道桌面侧断言：@tianshu/protocol ENDPOINTS 单源常量（批 7 散点
+ *   收尾改 import 值断言——node 自本文件上溯解析 worktree 根
+ *   node_modules/@tianshu/protocol 软链至本仓 packages dist，陈旧/缺场
+ *   dist 即键值不等或 import 抛错 fail，等价守卫于旧 dist 文本锚）与
+ *   本链路驱动的 wire 路径同一 + desktop console ipc.ts 注册面文本锚
+ *   （server:uitestRun FlakeSummary → ENDPOINTS.uitestRun.flakeSummary）
+ *   ——直通绑定即所测
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -108,6 +110,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
+import { ENDPOINTS } from "@tianshu/protocol";
 import WebSocket from "ws";
 import {
   BOOT_TIMEOUT_MS,
@@ -2327,28 +2330,18 @@ async function runTeamChains(
       );
     }
 
-    // 直通通道桌面侧断言：①ENDPOINTS 单源常量（本 worktree 协议包构建
-    // 产物 server-event.js 文本锚——MIRROR_ROOT 脚本自定位锚本仓，勿经
-    // node_modules 解析：worktree 内 @tianshu 链可指向主树陈旧 dist）与
+    // 直通通道桌面侧断言：①ENDPOINTS 单源常量（批 7 散点收尾改 import 值
+    // 断言——node 自本文件上溯解析 worktree 根 node_modules/@tianshu/
+    // protocol 软链至本仓 packages dist；dist 陈旧键缺失→undefined≠字面量
+    // fail、dist 缺场→import 抛错即 fail，等价守卫于旧 dist 文本锚）与
     // 本链路驱动的 wire 路径同一；②desktop console ipc.ts 注册面文本锚
     // （通道名 → ENDPOINTS 键——直通绑定即所测路径，两链路驱动即直通
     // 可达性实证）
     const FLAKE_WIRE_PATH = "uitest-run/flake-summary";
-    const protocolDistPath = path.resolve(
-      MIRROR_ROOT,
-      "packages/tianshu-protocol/dist/server-event.js",
-    );
-    if (!fs.existsSync(protocolDistPath)) {
+    if (ENDPOINTS.uitestRun.flakeSummary !== FLAKE_WIRE_PATH) {
       fail(
         `${label} ⑧ 直通常量`,
-        `协议包构建产物不在场：${protocolDistPath}（先 build 共享包）`,
-      );
-    }
-    const protocolDistText = fs.readFileSync(protocolDistPath, "utf8");
-    if (!protocolDistText.includes(`flakeSummary: "${FLAKE_WIRE_PATH}"`)) {
-      fail(
-        `${label} ⑧ 直通常量`,
-        `协议包构建产物缺 flakeSummary: "${FLAKE_WIRE_PATH}"（本链路驱动的 wire 路径）——dist 未随源重建`,
+        `ENDPOINTS.uitestRun.flakeSummary 实为 ${String(ENDPOINTS.uitestRun.flakeSummary)}，期望 "${FLAKE_WIRE_PATH}"（本链路驱动的 wire 路径）——@tianshu/protocol dist 未随源重建`,
       );
     }
     const consoleIpcPath = path.resolve(

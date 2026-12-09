@@ -886,7 +886,10 @@ export default function TeamLibraryPanel({
   // connId（连接域缓存，followsQuery 同款）+ ids 排序串（与行序无关防陈
   // 旧）；非 200（旧 server 无端点/能力缺）自理降级回 []（对齐本地通道
   // 聚合失败回 [] 语义——徽章隐藏不炸列表）；能力门随 runCapable
-  // （capability 沿 uitestRun 不新开），未注册相位查询禁用零请求
+  // （capability 沿 uitestRun 不新开），未注册相位查询禁用零请求。
+  // >200 行整体跳过（批 7 散点收尾裁定：跳过查询比静默 catch 更诚实——
+  // 大列表徽章整体缺席优于部分徽章误导；200 与 server flake-summary
+  // zod max(200) 同源，FLAKE_WINDOW=10 双源标注见 FlakeBadge）
   const centralIds = useMemo(
     () => (listQuery.data ?? []).map((row) => row.id).sort(),
     [listQuery.data],
@@ -897,7 +900,11 @@ export default function TeamLibraryPanel({
       UitestRunApi.flakeSummary(centralIds, selectedConnId as string).catch(
         () => [],
       ),
-    enabled: phase === "registered" && runCapable && centralIds.length > 0,
+    enabled:
+      phase === "registered" &&
+      runCapable &&
+      centralIds.length > 0 &&
+      centralIds.length <= 200,
   });
   const flakeByCase = useMemo(
     () =>

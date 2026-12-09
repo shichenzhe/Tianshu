@@ -592,7 +592,10 @@ export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
   // 抖动聚合（EN15）：本页 caseIds 批量拉取——key 带 ids 排序串（列表序
   // 随最近编辑变化，排序串使 key 与行序无关防陈旧；ids 集不变零重拉）；
   // 聚合失败主进程回 []（徽标隐藏不炸列表），窗口聚焦等拉取习惯照面板
-  // 现款 query 缺省
+  // 现款 query 缺省。>200 行整体跳过（批 7 散点收尾裁定：跳过查询比静
+  // 默 catch 更诚实——大列表徽章整体缺席优于部分徽章误导；200 与本地
+  // uitest:flakeSummary / server flake-summary 两端 zod max(200) 同源，
+  // FLAKE_WINDOW=10 双源标注见 FlakeBadge）
   const flakeIds = useMemo(
     () => cases.map((row) => row.id).sort((a, b) => a - b),
     [cases],
@@ -600,7 +603,7 @@ export default function CaseListView({ onOpenInTeam }: CaseListViewProps) {
   const flakeQuery = useQuery({
     queryKey: ["uitest", "flakeSummary", flakeIds.join(",")],
     queryFn: () => UitestApi.flakeSummary(flakeIds),
-    enabled: flakeIds.length > 0,
+    enabled: flakeIds.length > 0 && flakeIds.length <= 200,
   });
   const flakeByCase = useMemo(
     () => new Map((flakeQuery.data ?? []).map((row) => [row.caseId, row])),

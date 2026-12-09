@@ -709,7 +709,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     description:
       "查看 HAR 录制（工程版批 2 录制产物）供提炼网络桩草案：缺 fileName 列该用例的录制清单" +
       "（文件名/大小）；给 fileName 读单文件请求摘要（方法/URL/状态/类型/大小，≤20 条）——" +
-      "提炼结果经 uitest_save_case 的 configJson.netMocks 保存",
+      "提炼结果经 uitest_save_case 的 configJson.netMocks 保存；响应体 body 不透出（体积治理）——" +
+      "网络桩 respond.body 留空即按实际响应放行",
     parameters: z.object({
       caseId: z.number().int().describe("用例 id（HAR 目录按用例分组）"),
       fileName: z.string().optional().describe("录制文件名（缺省列清单）"),

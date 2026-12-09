@@ -19,10 +19,12 @@
  *   targetId}）+ 乐观翻转 / 已关注再点取消 / 失败回滚 toast；调度行铃铛
  *   同款（schedule 粒度）；server:event:<connId> uitestRun.finished →
  *   runList 失效刷新（10s 轮询双保险）
- * mock：UitestRunApi 九方法+follow 两法 / ServerApi.listConnections /
+ * mock：UitestRunApi 九方法+follow 两法+flake 聚合 / ServerApi.listConnections /
  * TeamApi.teamInfo / CaseLibraryApi / UitestApi.casePullFromTeam /
  * WorkspaceApi.list / sonner / ipcRenderer 全局桩——真实 i18n（zh-CN）据
  * 文案断言。
+ * 抖动徽章 >200 降级（批 7 散点收尾）：201 行零 flakeSummary 调用、
+ * 恰 200 行照常发起（上限与 server flake-summary zod max(200) 同源）。
  */
 import {
   cleanup,
@@ -138,6 +140,7 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest-run.api", () => ({
     runArtifact: vi.fn(),
     followToggle: vi.fn(),
     followList: vi.fn(),
+    flakeSummary: vi.fn(),
   },
 }));
 
@@ -387,6 +390,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ following: true });
   vi.mocked(UitestRunApi.followList).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestRunApi.flakeSummary).mockReset().mockResolvedValue([]);
   listeners.clear();
 });
 
@@ -820,6 +824,37 @@ describe("关注铃铛（follow 面，四期五线 T3）", () => {
       expect(vi.mocked(UitestRunApi.runList).mock.calls.length).toBeGreaterThan(
         callsBefore,
       ),
+    );
+  });
+});
+
+describe("TeamLibraryPanel 抖动徽章 >200 降级（批 7 散点收尾）", () => {
+  /** 批量中心行集（cc-1..cc-n）：flakeSummary 查询以行数分界——201 零
+   *  调用、200 照常（200 上限与 server flake-summary zod max(200) 同源；
+   *  本文件即 uitestRun 能力全开基建，registered 相位 + runCapable 恒真） */
+  function bulkCentralCases(n: number): CentralCaseSummary[] {
+    return Array.from({ length: n }, (_, i) =>
+      centralCase({ id: `cc-${i + 1}`, name: `批量用例${i + 1}` }),
+    );
+  }
+
+  it("201 行 → flakeSummary 零调用（大列表徽章整体缺席——跳过查询比静默 catch 诚实）", async () => {
+    vi.mocked(CaseLibraryApi.list)
+      .mockReset()
+      .mockResolvedValue(bulkCentralCases(201));
+    renderPanel();
+    expect(await screen.findByText("批量用例1")).toBeTruthy();
+    expect(UitestRunApi.flakeSummary).not.toHaveBeenCalled();
+  });
+
+  it("恰 200 行 → 照常发起聚合（边界含端点 200）", async () => {
+    vi.mocked(CaseLibraryApi.list)
+      .mockReset()
+      .mockResolvedValue(bulkCentralCases(200));
+    renderPanel();
+    expect(await screen.findByText("批量用例1")).toBeTruthy();
+    await waitFor(() =>
+      expect(UitestRunApi.flakeSummary).toHaveBeenCalledTimes(1),
     );
   });
 });

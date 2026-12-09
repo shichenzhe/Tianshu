@@ -367,9 +367,10 @@ function clampRunListLimit(raw: number | undefined): number {
  * centralCaseId）——写面 await 落行（确定性）；全缺硬停审计（uitestHardStop）
  * 在执行器侧，audit-only 不进活动流。
  *
- * scheduleRunNow 手动批（R100）：经既有 inflight 互斥（同任务在途 4090）
- * + executeTask fire-and-forget（triggerType=manual 不消耗调度字段——
- * repo.runNow 同口径；批成员恒 schedule 语义挂 automationRunId，spec §4）。
+ * scheduleRunNow 手动批（R100）：经既有 inflight 互斥（同任务在途真
+ * HTTP 409 直出，批 8 F4）+ executeTask fire-and-forget
+ * （triggerType=manual 不消耗调度字段——repo.runNow 同口径；批成员恒
+ * schedule 语义挂 automationRunId，spec §4）。
  */
 @ApiTags('团队-UI 测试运行')
 @Public()
@@ -542,8 +543,10 @@ export class UitestRunController {
 
   /** 手动触发批（R100「scheduleRunNow 手动触发批」）：triggerType=manual
    *  不消耗调度字段（repo.runNow 同口径）；批成员经批运行时恒 schedule
-   *  语义并挂 automationRunId。同任务在途 4090（共享 automation inflight
-   *  ——调度 tick 与本通道互斥）。 */
+   *  语义并挂 automationRunId。同任务在途受理面显式 409（共享 automation
+   *  inflight——调度 tick 与本通道互斥；ConflictException 经
+   *  TeamStatusFilter 直出真 HTTP 409 + 信封 code 4090，机器可判——批 8
+   *  F4 与 caseRun 批 7 语义对齐）。 */
   @Post('schedule-run-now')
   @TeamFace()
   @HttpCode(HttpStatus.ACCEPTED)
@@ -562,7 +565,7 @@ export class UitestRunController {
     const task = await this.mustUitestTask(dto.taskId);
     await this.assertCanManage(task, actor);
     if (inflight.has(task.id)) {
-      throw BusinessException.of('任务正在执行中', ErrorCodeEnum.CONFLICT);
+      throw new ConflictException('任务正在执行中');
     }
     const abort = new AbortController();
     inflight.set(task.id, abort);

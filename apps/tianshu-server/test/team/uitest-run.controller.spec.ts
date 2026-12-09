@@ -26,6 +26,7 @@ import { CentralCaseService } from 'src/modules/team/central-case.service';
 import { UitestRunRepository } from 'src/modules/team/uitest-run.repository';
 import { UitestExecutorService } from 'src/modules/team/uitest-executor.service';
 import { TeamMemberService } from 'src/modules/team/team-member.service';
+import { inflight } from 'src/modules/automation/automation-inflight';
 import {
   installUitestBatchRuntime,
   resetUitestBatchRuntimeForTest,
@@ -388,6 +389,40 @@ describe('UitestRunController（四期三线 server 执行 spec 2026-11-29）', 
       });
       expect(row.lastRunAt).toBeNull();
     }, 15000);
+
+    it('scheduleRunNow 同任务在途（inflight 预置）→ HTTP 409 + 信封 code 4090（批 8 F4 语义统一——ConflictException 经 TeamStatusFilter 直出，与 caseRun 批 7 对齐）', async () => {
+      // 预置模块级共享 inflight（模拟调度 tick/前次手动批在途——键为
+      // task.id）；inflight 跨用例共享，finally 必清防污染其他用例
+      inflight.set(taskId, new AbortController());
+      const auditBefore = await db.prisma.memberActionLog.count({
+        where: { action: 'scheduleRunNow', memberId: jiaMemberId },
+      });
+      try {
+        const res = await request(server)
+          .post('/uitest-run/schedule-run-now')
+          .set(asMember(jiaAk))
+          .send({ taskId })
+          .expect(409);
+        expect(asApiBody(res)).toMatchObject({
+          code: '4090',
+          success: false,
+          data: null,
+          message: '任务正在执行中',
+        });
+        // 拒面不落 scheduleRunNow 审计（logAction 在受理之后——拒即短路）
+        expect(
+          await db.prisma.memberActionLog.count({
+            where: { action: 'scheduleRunNow', memberId: jiaMemberId },
+          }),
+        ).toBe(auditBefore);
+        // 背景批未启动（拒在 executeTask 之前——automationRun 零行）
+        expect(
+          await db.prisma.automationRun.count({ where: { taskId } }),
+        ).toBe(0);
+      } finally {
+        inflight.delete(taskId);
+      }
+    });
 
     it('delete 级联 run 行 + scheduleDelete 审计；未知/非 uitest 任务 4040', async () => {
       // 造一条 prompt 任务（不得被团队通道删除）

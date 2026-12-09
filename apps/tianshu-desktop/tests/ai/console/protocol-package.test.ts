@@ -83,7 +83,7 @@ describe("@tianshu/protocol 协议包", () => {
     expect(FACE_CAPABILITIES).toBe(DESKTOP_CAPABILITIES);
   });
 
-  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十一段；无前导斜杠，handleRoute 归一口径）", () => {
+  it("ENDPOINTS 路径表 = spec §3.1 + UD-T1 补全（ui 三段 + GA 遗漏 graph/automation 十段 + webhook 五段 + TB tool 一段 + uitestRun 十二段；无前导斜杠，handleRoute 归一口径）", () => {
     expect(ENDPOINTS).toEqual({
       info: "info",
       session: {
@@ -388,6 +388,8 @@ describe("@tianshu/protocol 协议包", () => {
         followToggle: "uitest-run/follow-toggle",
         followList: "uitest-run/follow-list",
         runTraceRead: "uitest-run/run-trace-read",
+        // 工程版批 6（EN15 flake 聚合）：用例列表抖动率读面（POST 带体）
+        flakeSummary: "uitest-run/flake-summary",
       },
     });
   });

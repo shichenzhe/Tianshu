@@ -2,7 +2,8 @@
  * uitest 域 E2E 冒烟（2026-11-26 uitest spec Task 14；二期 T6 增路径 D；
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
  * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J；
- * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L）：真浏览器
+ * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L；工程版批 6
+ * Task 7 增路径 M）：真浏览器
  * 端到端验证——单进程跑完十二条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
@@ -132,6 +133,19 @@
  *   达）命中=盘上对象 deep equal / 他人 userId 归属拒绝（档在场仍
  *   {trace:null}）/ 手工删档宽容 {trace:null}。全场景走真 DB
  *   replayCase（路径 E 同形），④经 stub handlers map 真 IPC 直调。
+ * - 路径 M 批 6 批并发与抖动聚合三场景（工程版批 6 Task 7 收口门，spec
+ *   2026-12-09 EN14/EN15/EN16）：真 DB + 真 replay 批执行（路径 D 同形
+ *   取证面）——①option 缺席缺省并发 2：三用例（慢通过 1500ms/快失败
+ *   700ms/中通过 800ms）批跑，断言 uitestResultJson 三项恒按 caseIds
+ *   输入序（稳定排序——M2 先完成仍居次位，以 run 行 finishedAt 钉死
+ *   完成序 ≠ 输入序）+ M1/M2 run 行 startedAt/finishedAt 区间重叠
+ *   （D-h：区间重叠比 in-flight 计数贴现款）+ M2 聚合项 failureHint=
+ *   assertion + 通知疑因段「1 条疑因断言失败」；②option 写 1 串行对照
+ *   重跑：三 run 行区间两两不交 + 起跑序 === 输入序；③flakeSummary
+ *   通道三态（真 IPC handler，路径 L traceRead 同形）：请求计数换版页
+ *   造 flaky 用例（failed→passed 两 run）返回 flaky:true/计数/flakeRate
+ *   0.5、零 run 用例返回零值行（total 0 flakeRate:null）、他人归属 id
+ *   从结果集剔除。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -336,6 +350,12 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("automation-rollup.ts", []);
   copyCoreFile("monitor-events.ts", []);
   copyCoreFile("error-classify.ts", []);
+  // EN15/EN16 批 6 纯函数（flake 聚合 + 失败分类词表）：uitest.repo 的
+  // FLAKE_WINDOW 与 uitest-batch 的 classifyUitestFailure 均经
+  // "@tianshu/core" bare import 拖入——两模块零依赖零 rewrites，同目录
+  // 拷贝即被钩子补 .ts 命中
+  copyCoreFile(path.join("uitest", "flake-summary.ts"), []);
+  copyCoreFile(path.join("uitest", "failure-classify.ts"), []);
   copyCoreFile("schedule.ts", [
     ['from "date-fns"', `from ${dateFnsUrl}`],
     ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
@@ -387,7 +407,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     [
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
       "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
-      "// + relay E2E 加密家族拷贝件）——绕开 src/index.ts 全量图（不拖",
+      "// + relay E2E 加密家族 + 批6 flake/失败分类拷贝件）——绕开",
+      "// src/index.ts 全量图（不拖",
       "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
       'export * from "./runner.ts";',
@@ -404,6 +425,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./automation-rollup.ts";',
       'export * from "./monitor-events.ts";',
       'export * from "./error-classify.ts";',
+      'export * from "./flake-summary.ts";',
+      'export * from "./failure-classify.ts";',
       'export * from "./schedule.ts";',
       'export * from "./token-estimate.ts";',
       'export * from "./param-merge.ts";',
@@ -3485,6 +3508,508 @@ async function runPathL(workspaceId: number): Promise<void> {
   }
 }
 
+// —— 路径 M：批 6 批并发与抖动聚合（工程版批 6 Task 7，EN14/EN15 收口门） ——
+
+/** 路径 M 被测页工厂：delay ms 后 #state「m:pending」→「m:ready」（expect
+ *  text 轮询至翻转才收口——慢/中/快三档用例的墙钟差源）；delay=null 为
+ *  首载失败版（永不翻转，/flip 请求计数换版用，路径 H 瞬态失败页同款） */
+function mPageHtml(delay: number | null): string {
+  const lines = [
+    '<!doctype html><html><head><meta charset="utf-8">',
+    "<title>uitest e2e 批6 并发测试页</title></head><body>",
+    "<main>",
+    "  <h1>批6 并发测试页</h1>",
+    '  <span id="state">m:pending</span>',
+    "</main>",
+  ];
+  if (delay !== null) {
+    lines.push(
+      "<script>",
+      "  setTimeout(function () {",
+      "    document.getElementById('state').textContent = 'm:ready';",
+      `  }, ${delay});`,
+      "</script>",
+    );
+  }
+  lines.push("</body></html>");
+  return lines.join("\n");
+}
+
+/** 路径 M 聚合项形状（uitest-batch UitestResultItem 运行时面，含批 6
+ *  failureHint 键） */
+interface PathMResultItem {
+  caseId: number;
+  caseName: string;
+  runId?: number;
+  status: string;
+  passedSteps?: number;
+  totalSteps?: number;
+  durationMs?: number;
+  failureHint?: string;
+}
+
+/** flakeSummary 通道出参行（uitest-ipc 场景 3 三态断言面） */
+interface PathMFlakeRow {
+  caseId: number;
+  flaky: boolean;
+  failedCount: number;
+  passedCount: number;
+  total: number;
+  flakeRate: number | null;
+}
+
+/** 区间重叠判定（D-h：run 行 startedAt/finishedAt 区间比 in-flight 计数
+ *  更贴现款取证面）——含端点相交（闭区间语义，串行背靠背不算重叠由
+ *  严格小于区分：本函数 only 用于并发正向断言） */
+function intervalsOverlap(
+  a: { startedAt: Date; finishedAt: Date },
+  b: { startedAt: Date; finishedAt: Date },
+): boolean {
+  return a.startedAt < b.finishedAt && b.startedAt < a.finishedAt;
+}
+
+/**
+ * 路径 M 主体：真 DB + 真 replay 批执行（路径 D 同形取证面）三场景——
+ * ①option 缺席缺省并发 2：稳定排序（完成序 ≠ 输入序钉死判别力）+ run
+ * 区间重叠 + failureHint/通知疑因段；②option=1 串行对照：区间两两不交
+ * + 起跑序 === 输入序；③flakeSummary 通道三态（真 IPC handler，路径 L
+ * traceRead 同形）：flaky 行/零值行/无权剔除。
+ */
+async function runPathM(workspaceId: number): Promise<void> {
+  const { executeTask, setUitestNotify } =
+    await import("../../../electron/domains/ai/automation/automation-runner.ts");
+  const { default: prisma } =
+    await import("../../../electron/commons/prisma-client.ts");
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { default: AutomationRepository } =
+    await import("../../../electron/domains/ai/automation/automation.repo.ts");
+  const { replayCase, registerUitestIpc } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { generateUserToken } =
+    await import("../../../electron/commons/ipc-user.ts");
+
+  // 被测页 server：/t<delay> 三档墙钟 + /flip 请求计数换版（favicon 等
+  // 杂路径走缺省 500ms 分支不计数）
+  let flipLoads = 0;
+  const mServer = await startPageServer((url) => {
+    const p = url.split("?")[0];
+    const t = /^\/t(\d+)$/.exec(p);
+    if (t) return mPageHtml(Number(t[1]));
+    if (p === "/flip") {
+      flipLoads += 1;
+      return mPageHtml(flipLoads > 1 ? 150 : null);
+    }
+    return mPageHtml(500);
+  });
+  const mUrl = `http://127.0.0.1:${mServer.port}`;
+  try {
+    // 三用例：慢通过（1500ms 翻转）/ 快失败（200ms 翻转 + 断错误文案
+    // 700ms 短窗——元素在场仅文本不符，diff 走「期望文本包含」分支）/
+    // 中通过（800ms 翻转）——墙钟差即并发取证锚
+    const slowCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批6-慢通过",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t1500` },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "m:ready" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const failCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批6-快失败",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t200` },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "绝不存在的文案" },
+          timeoutMs: 600,
+        },
+      ] satisfies UitestStep[]),
+    });
+    const midCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批6-中通过",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t800` },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "m:ready" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const caseIds = [slowCase.id, failCase.id, midCase.id];
+
+    // 建任务 helper（路径 D 同形：prototype 直构避开构造器 IPC 注册副作用）
+    const repo = Object.create(
+      AutomationRepository.prototype,
+    ) as AutomationRepository;
+    const makeTask = async (name: string) => {
+      const record = await repo.createTask(
+        {
+          name,
+          prompt: "",
+          workspaceId,
+          modelId: 0,
+          targetKind: "uitest",
+          uitestTargetJson: JSON.stringify({
+            caseIds,
+            failFast: false,
+            observe: false,
+          }),
+          schedule: { mode: "periodic", kind: "daily", time: "09:00" },
+          scheduleText: "每天 09:00",
+          missedPolicy: "skip",
+        },
+        PATH_D_UID,
+      );
+      const row = await prisma.automationTask.findUnique({
+        where: { id: record.id },
+      });
+      if (!row) {
+        fail(
+          "路径M 任务行",
+          `createTask 后 automationTask 查无此行（${name}）`,
+        );
+      }
+      return row;
+    };
+
+    // —— 场景 1：option 缺席 → 缺省并发 2（EN14 clamp 上限内）——
+    const notify1: Array<[string, string]> = [];
+    setUitestNotify((title, body) => {
+      notify1.push([title, body]);
+    });
+    const task1 = await makeTask("e2e 批6并发批");
+    const outcome1 = await executeTask(task1, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    if (outcome1 !== "failed") {
+      fail("路径M 场景1 批 outcome", `含红用例期望 failed 实为 ${outcome1}`);
+    }
+    const runRow1 = await prisma.automationRun.findFirst({
+      where: { taskId: task1.id },
+      orderBy: { id: "desc" },
+    });
+    if (!runRow1 || runRow1.status !== "failed" || !runRow1.uitestResultJson) {
+      fail(
+        "路径M 场景1 automationRun",
+        `期望 failed 带聚合实为 ${runRow1?.status ?? "无行"}`,
+      );
+    }
+    const items1 = JSON.parse(runRow1.uitestResultJson) as PathMResultItem[];
+    // 稳定排序（裁定 1）：输出恒按 caseIds 输入序
+    if (
+      items1.length !== 3 ||
+      items1.map((i) => i.caseId).join(",") !== caseIds.join(",")
+    ) {
+      fail(
+        "路径M 场景1 稳定排序",
+        `期望三项按输入序 ${caseIds.join(",")} 实为 ${items1
+          .map((i) => `${i.caseId}:${i.status}`)
+          .join(",")}`,
+      );
+    }
+    const [itemSlow, itemFail, itemMid] = items1;
+    if (
+      itemSlow.status !== "passed" ||
+      itemMid.status !== "passed" ||
+      itemSlow.passedSteps !== itemSlow.totalSteps ||
+      itemMid.passedSteps !== itemMid.totalSteps
+    ) {
+      fail(
+        "路径M 场景1 通过项",
+        `慢/中两用例应 passed 全步实为 ${JSON.stringify([itemSlow, itemMid])}`,
+      );
+    }
+    if (
+      itemFail.status !== "failed" ||
+      itemFail.failureHint !== "assertion" ||
+      typeof itemFail.runId !== "number"
+    ) {
+      fail(
+        "路径M 场景1 失败项 failureHint",
+        `期望 failed+runId+failureHint=assertion（文本不符 diff 走断言类）实为 ${JSON.stringify(itemFail)}`,
+      );
+    }
+    // run 行取证：三 run 行（本批前用例零 run）；完成序 ≠ 输入序（快失败
+    // 先于慢通过收口——稳定排序断言的判别力来源）+ 慢/快区间重叠（并发）
+    const runs1 = await prisma.testRun.findMany({
+      where: { caseId: { in: caseIds } },
+      orderBy: { id: "asc" },
+    });
+    if (runs1.length !== 3) {
+      fail(
+        "路径M 场景1 run 行数",
+        `期望 3 行实为 ${runs1.length}（caseIds ${caseIds.join("/")}）`,
+      );
+    }
+    const runOf1 = (caseId: number) => runs1.find((r) => r.caseId === caseId);
+    const slowRun = runOf1(slowCase.id);
+    const failRun = runOf1(failCase.id);
+    if (
+      !slowRun?.startedAt ||
+      !slowRun.finishedAt ||
+      !failRun?.startedAt ||
+      !failRun.finishedAt
+    ) {
+      fail(
+        "路径M 场景1 run 行区间",
+        `startedAt/finishedAt 缺失：slow=${JSON.stringify(slowRun?.startedAt)}/${JSON.stringify(slowRun?.finishedAt)} fail=${JSON.stringify(failRun?.startedAt)}/${JSON.stringify(failRun?.finishedAt)}`,
+      );
+    }
+    if (!(failRun.finishedAt < slowRun.finishedAt)) {
+      fail(
+        "路径M 场景1 完成序",
+        `快失败（${failRun.finishedAt.toISOString()}）应先于慢通过（${slowRun.finishedAt.toISOString()}）收口——完成序与输入序未分叉，稳定排序断言失去判别力`,
+      );
+    }
+    if (!intervalsOverlap(slowRun, failRun)) {
+      fail(
+        "路径M 场景1 并发重叠",
+        `缺省并发 2 下慢/快两 run 区间应重叠：slow=[${slowRun.startedAt.toISOString()}, ${slowRun.finishedAt.toISOString()}] fail=[${failRun.startedAt.toISOString()}, ${failRun.finishedAt.toISOString()}]`,
+      );
+    }
+    // 通知（EN16）：通过率 + 疑因按类计数段
+    if (notify1.length !== 1) {
+      fail("路径M 场景1 通知", `注入 mock 期望 1 次实为 ${notify1.length} 次`);
+    }
+    const [notifyTitle1, notifyBody1] = notify1[0];
+    if (
+      notifyTitle1 !== "e2e 批6并发批" ||
+      !notifyBody1.includes("通过 2/3") ||
+      !notifyBody1.includes("首失败：e2e 批6-快失败") ||
+      !notifyBody1.includes("1 条疑因断言失败")
+    ) {
+      fail(
+        "路径M 场景1 通知文案",
+        `title=「${notifyTitle1}」 body=「${notifyBody1}」`,
+      );
+    }
+    pass(
+      "路径M 场景1 并发生效与稳定排序",
+      `缺省并发 2 批跑：items 恒按输入序 [${itemSlow.caseName} passed, ${itemFail.caseName} failed(failureHint=assertion), ${itemMid.caseName} passed]，快失败先收口（完成序 ≠ 输入序）；慢/快 run 区间重叠 ${Math.max(
+        0,
+        Math.min(slowRun.finishedAt.getTime(), failRun.finishedAt.getTime()) -
+          Math.max(slowRun.startedAt.getTime(), failRun.startedAt.getTime()),
+      )}ms；批墙钟 ${runRow1.durationMs}ms；通知「${notifyBody1}」`,
+    );
+
+    // —— 场景 2：option 写 1 → 串行对照（同三用例重跑）——
+    await prisma.option.create({
+      data: {
+        type: "app",
+        name: "uitestBatchConcurrency",
+        value: "1",
+        userId: null,
+      },
+    });
+    const maxRunIdBefore2 = Math.max(...runs1.map((r) => r.id));
+    const notify2: Array<[string, string]> = [];
+    setUitestNotify((title, body) => {
+      notify2.push([title, body]);
+    });
+    const task2 = await makeTask("e2e 批6串行批");
+    const outcome2 = await executeTask(task2, {
+      triggerType: "schedule",
+      attempt: 1,
+      abort: new AbortController().signal,
+    });
+    if (outcome2 !== "failed") {
+      fail("路径M 场景2 批 outcome", `含红用例期望 failed 实为 ${outcome2}`);
+    }
+    const runRow2 = await prisma.automationRun.findFirst({
+      where: { taskId: task2.id },
+      orderBy: { id: "desc" },
+    });
+    const items2 = JSON.parse(
+      runRow2?.uitestResultJson ?? "[]",
+    ) as PathMResultItem[];
+    if (items2.map((i) => i.caseId).join(",") !== caseIds.join(",")) {
+      fail(
+        "路径M 场景2 稳定排序",
+        `串行批输出仍应按输入序实为 ${items2.map((i) => `${i.caseId}:${i.status}`).join(",")}`,
+      );
+    }
+    const runs2 = await prisma.testRun.findMany({
+      where: { caseId: { in: caseIds }, id: { gt: maxRunIdBefore2 } },
+      orderBy: { id: "asc" },
+    });
+    if (
+      runs2.length !== 3 ||
+      runs2.some((r) => !r.startedAt || !r.finishedAt)
+    ) {
+      fail(
+        "路径M 场景2 run 行",
+        `期望本轮 3 行且区间齐全实为 ${runs2.length} 行：${runs2
+          .map((r) => `${r.caseId}/${r.startedAt}/${r.finishedAt}`)
+          .join(" ")}`,
+      );
+    }
+    // 串行两证：起跑序 === 输入序（单 worker cursor 顺序）+ 区间两两不交
+    const serial = [...runs2].sort(
+      (a, b) => a.startedAt.getTime() - b.startedAt.getTime(),
+    );
+    if (serial.map((r) => r.caseId).join(",") !== caseIds.join(",")) {
+      fail(
+        "路径M 场景2 起跑序",
+        `串行起跑序应等于输入序 ${caseIds.join(",")} 实为 ${serial
+          .map((r) => r.caseId)
+          .join(",")}`,
+      );
+    }
+    for (let i = 1; i < serial.length; i++) {
+      if (serial[i].startedAt < serial[i - 1].finishedAt) {
+        fail(
+          "路径M 场景2 串行不交",
+          `run ${serial[i].caseId} 起跑（${serial[i].startedAt.toISOString()}）早于前例收口（${serial[i - 1].finishedAt.toISOString()}）——串行下区间不应重叠`,
+        );
+      }
+    }
+    // 串行批墙钟 ≈ 三例时长和（并发 2 批墙钟应显著更短——对照取证）
+    if (notify2.length !== 1 || !notify2[0][1].includes("1 条疑因断言失败")) {
+      fail("路径M 场景2 通知", `疑因段应在场：${JSON.stringify(notify2)}`);
+    }
+    pass(
+      "路径M 场景2 串行对照",
+      `option=1 重跑：起跑序 === 输入序、三 run 区间两两不交（背靠背）；批墙钟 ${runRow2?.durationMs}ms（对照场景 1 并发批 ${runRow1.durationMs}ms）；通知疑因段在场`,
+    );
+
+    // —— 场景 3：flakeSummary 通道三态（真 IPC handler，路径 L 同形）——
+    // flaky 源：/flip 请求计数换版页——首跑失败版（永 pending）failed、
+    // 次跑就绪版 150ms 翻转 passed → 近窗终态混合
+    const flakyCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批6-抖动用例",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/flip` },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "m:ready" },
+          timeoutMs: 2000,
+        },
+      ] satisfies UitestStep[]),
+    });
+    const flakyRun1 = await replayCase(PATH_D_UID, flakyCase.id);
+    if (flakyRun1.status !== "failed") {
+      fail(
+        "路径M 场景3 抖动源首跑",
+        `首载失败版期望 failed 实为 ${flakyRun1.status}（error=${flakyRun1.error ?? "-"}）`,
+      );
+    }
+    const flakyRun2 = await replayCase(PATH_D_UID, flakyCase.id);
+    if (flakyRun2.status !== "passed") {
+      fail(
+        "路径M 场景3 抖动源次跑",
+        `次载就绪版期望 passed 实为 ${flakyRun2.status}（error=${flakyRun2.error ?? "-"}）`,
+      );
+    }
+    // 零 run 用例 + 他人归属用例（user 8 由路径 L 显式插入——getCase 按
+    // userId 归属过滤即剔除，不泄露存在性）
+    const zeroCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批6-零run用例",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t100` },
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#state" }],
+          args: { text: "m:ready" },
+        },
+      ] satisfies UitestStep[]),
+    });
+    const otherCase = await UitestRepo.createCase({
+      userId: PATH_L_OTHER_UID,
+      workspaceId,
+      name: "e2e 批6-他人用例",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t100` },
+      ] satisfies UitestStep[]),
+    });
+    registerUitestIpc(); // 幂等覆盖重取（路径 E/L 先例）
+    const electronStub = (await import("electron")) as unknown as {
+      ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
+    };
+    const flakeSummaryHandler = electronStub.ipcMain.__handlers.get(
+      "uitest:flakeSummary",
+    );
+    if (!flakeSummaryHandler) {
+      fail("路径M 场景3 通道注册", "registerUitestIpc 后通道未注册进 stub");
+    }
+    const ownerToken = generateUserToken({
+      id: PATH_D_UID,
+      username: "uitest-e2e",
+    });
+    const flakeRows = (await flakeSummaryHandler(
+      null,
+      {
+        caseIds: [flakyCase.id, zeroCase.id, otherCase.id],
+      },
+      ownerToken,
+    )) as PathMFlakeRow[];
+    if (
+      !Array.isArray(flakeRows) ||
+      flakeRows.length !== 2 ||
+      flakeRows[0]?.caseId !== flakyCase.id ||
+      flakeRows[1]?.caseId !== zeroCase.id
+    ) {
+      fail(
+        "路径M 场景3 剔除语义",
+        `期望他人归属 id 剔除、余两行按输入序实为 ${JSON.stringify(flakeRows)}`,
+      );
+    }
+    deepStrictEqual(
+      flakeRows[0],
+      {
+        caseId: flakyCase.id,
+        flaky: true,
+        failedCount: 1,
+        passedCount: 1,
+        total: 2,
+        flakeRate: 0.5,
+      },
+      "flaky 用例近窗聚合行",
+    );
+    deepStrictEqual(
+      flakeRows[1],
+      {
+        caseId: zeroCase.id,
+        flaky: false,
+        failedCount: 0,
+        passedCount: 0,
+        total: 0,
+        flakeRate: null,
+      },
+      "零 run 用例零值行",
+    );
+    pass(
+      "路径M 场景3 flakeSummary通道三态",
+      `真 IPC handler（token 校验链全触达）：flaky 用例（failed→passed 两 run）返回 {flaky:true, 1/1, total:2, flakeRate:0.5}；零 run 用例零值行 {total:0, flakeRate:null}；他人归属 id（user ${PATH_L_OTHER_UID} 用例在场）从结果集剔除`,
+    );
+  } finally {
+    await mServer.close().catch(() => {});
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -3994,6 +4519,11 @@ async function main(): Promise<number> {
     // 失败步 aria 与 skipped/traceRead 三态——工程版批 5 Task 5 收口门；
     // 真 DB replayCase + 真 IPC handler 直调）
     await runPathL(pathD.workspaceId);
+
+    // ⑮ 路径 M：批 6 批并发与抖动聚合三场景（缺省并发 2 稳定排序/区间
+    // 重叠 + option=1 串行对照 + flakeSummary 通道三态——工程版批 6
+    // Task 7 收口门；真 DB + 真 replay 批执行 + 真 IPC handler 直调）
+    await runPathM(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

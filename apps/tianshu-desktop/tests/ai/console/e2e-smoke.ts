@@ -49,6 +49,18 @@
  *   scheduleTaskId，schedule 粒度关注不参与 manual 受众）；正向腿：A
  *   caseRun 通过用例 passed → audienceMemberIds 恰 [触发者A]（R102 passed
  *   静默正向）；followToggle 审计行 + followList 回读在
+ * - ⑧ flake 聚合全链（工程版批 6 批 EN15 Task 7）：A 建两中心用例——
+ *   抖动源（请求计数换版页：首载缺锚文案 failed → 次载就绪 passed，不
+ *   带 retryCount——EN5 failed 重试会把次载救回 passed 破坏混合终态）+
+ *   零 run 用例（configJson retryCount=2 附带出证）→ caseRun 双跑造
+ *   runs → POST flake-summary：抖动源行 {flaky:true, failed/passed 各
+ *   1, total 2, flakeRate 0.5, retryCount 0} + 零 run 行 {全 0,
+ *   flakeRate:null, retryCount 2} + 未知 id 剔除（不泄露存在性）；
+ *   直通通道桌面侧断言：@tianshu/protocol ENDPOINTS 单源常量
+ *   （本 worktree 协议包 dist 文本锚——勿经 node_modules 解析，worktree
+ *   内 @tianshu 链可指向主树陈旧 dist）与本链路驱动的 wire 路径
+ *   同一 + desktop console ipc.ts 注册面文本锚（server:uitestRun
+ *   FlakeSummary → ENDPOINTS.uitestRun.flakeSummary）——直通绑定即所测
  * - 团队链路不依赖真实模型（claim/join/名册/邀请码全离线），先于
  *   runSmokeFlow 执行——fail-fast；审计/成员行经 node:sqlite 只读直查
  *   TIANSHU_DB_URL 库（fire-and-forget 落行用轮询窗等）
@@ -100,6 +112,7 @@ import WebSocket from "ws";
 import {
   BOOT_TIMEOUT_MS,
   E2E_CONFIG,
+  MIRROR_ROOT,
   SERVER_DIR,
   SERVER_ENTRY,
   createE2eReporter,
@@ -644,6 +657,10 @@ interface UitestRunFinishedWire {
  *     followToggle(case) → C caseRun 同用例 failed → 帧 audience 恰
  *     {触发者∪关注者}；正向腿：A caseRun passed 用例 → audience 恰
  *     [触发者]（R102 passed 静默正向）
+ *  ⑧ flake 聚合全链（工程版批 6 EN15 Task 7）：A 建抖动源（换版页双跑
+ *     failed→passed）+ 零 run 用例（retryCount=2）→ flake-summary 聚合
+ *     行（flaky/计数/flakeRate/retryCount）+ 零值行 + 未知 id 剔除；
+ *     直通通道桌面侧断言（ENDPOINTS 单源常量 + console ipc 注册面文本锚）
  */
 async function runTeamChains(
   label: string,
@@ -2121,6 +2138,252 @@ async function runTeamChains(
       }
     });
   }
+
+  // —— ⑧ flake 聚合全链（工程版批 6 EN15 Task 7）：换版页造 runs → 端点
+  //    聚合（flaky/计数/retryCount）→ 剔除/零值 + 直通通道桌面侧断言
+
+  // ⑧ 目标页（⑦ 同口径自起自收）：请求计数换版——首载缺锚文案（必败）、
+  // 其后载就绪版（h1 命中断言）；favicon 等杂路径不计数
+  let target8Loads = 0;
+  const httpTarget8 = http.createServer((req, res) => {
+    const isDoc = (req.url ?? "/").split("?")[0] === "/";
+    if (isDoc) target8Loads += 1;
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      isDoc && target8Loads === 1
+        ? "<html><body><h1>Flake Broken 8</h1></body></html>"
+        : "<html><body><h1>Tianshu E2E Target 8</h1></body></html>",
+    );
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      httpTarget8.once("error", reject);
+      httpTarget8.listen(0, "127.0.0.1", resolve);
+    });
+    const baseUrl8 = `http://127.0.0.1:${
+      (httpTarget8.address() as { port: number }).port
+    }`;
+
+    // A 建两中心用例：抖动源（不带 retryCount——EN5 failed 重试会把次载
+    // 就绪版救回 passed，破坏近窗混合终态）+ 零 run 用例（configJson
+    // retryCount=2——flake 行附带出证，跑面零依赖）
+    const flakeSteps8 = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "h1" }],
+        args: { text: "Tianshu E2E Target 8" },
+        timeoutMs: 3000,
+      },
+    ]);
+    const publishedFlake8 = (await call(
+      memberRequest,
+      `${label} ⑧ A 建抖动用例`,
+      "case-library/publish",
+      {
+        name: "e2e-抖动用例",
+        baseUrl: baseUrl8,
+        description: "e2e flake 聚合",
+        stepsJson: flakeSteps8,
+        tagsJson: JSON.stringify(["e2e"]),
+      },
+    )) as { id: string; version: number };
+    if (!publishedFlake8?.id || publishedFlake8.version !== 1) {
+      fail(
+        `${label} ⑧ A 建抖动用例`,
+        `期望 {id,version:1}，实为 ${JSON.stringify(publishedFlake8).slice(0, 200)}`,
+      );
+    }
+    const flakeCaseId8 = publishedFlake8.id;
+    const publishedZero8 = (await call(
+      memberRequest,
+      `${label} ⑧ A 建零run用例`,
+      "case-library/publish",
+      {
+        name: "e2e-零run用例",
+        baseUrl: baseUrl8,
+        description: "e2e flake 聚合",
+        stepsJson: flakeSteps8,
+        tagsJson: JSON.stringify(["e2e"]),
+        configJson: JSON.stringify({ retryCount: 2 }),
+      },
+    )) as { id: string; version: number };
+    if (!publishedZero8?.id || publishedZero8.version !== 1) {
+      fail(
+        `${label} ⑧ A 建零run用例`,
+        `期望 {id,version:1}，实为 ${JSON.stringify(publishedZero8).slice(0, 200)}`,
+      );
+    }
+    const zeroCaseId8 = publishedZero8.id;
+
+    // 抖动源双跑（manual）：首跑 failed（首载缺锚文案）→ 次跑 passed
+    // （就绪版）——fireCaseRunUntilFinal 按排除集取新行（waitForRunFinal
+    // 会命中既有终态行，⑥ beforeIds 断言同思路；重发兜在途去重竞态——
+    // 见该 helper 头注释）
+    const baselineIds8 = (
+      (await call(
+        memberRequest,
+        `${label} ⑧ runList 基线`,
+        `uitest-run/run-list?centralCaseId=${encodeURIComponent(flakeCaseId8)}`,
+        undefined,
+        "GET",
+      )) as UitestRunWire[]
+    ).map((r) => r.id);
+    if (baselineIds8.length !== 0) {
+      fail(
+        `${label} ⑧ runList 基线`,
+        `新建用例应零 run 行实为 ${baselineIds8.length}`,
+      );
+    }
+    const flakeRun1 = await fireCaseRunUntilFinal(
+      memberRequest,
+      `${label} ⑧ 抖动源首跑`,
+      flakeCaseId8,
+      baselineIds8,
+    );
+    if (
+      flakeRun1.status !== "failed" ||
+      flakeRun1.triggeredBy !== "e2e-member"
+    ) {
+      fail(
+        `${label} ⑧ 抖动源首跑轮询`,
+        `期望 manual failed（首载缺锚文案）实为 ${JSON.stringify(flakeRun1).slice(0, 300)}`,
+      );
+    }
+    const flakeRun2 = await fireCaseRunUntilFinal(
+      memberRequest,
+      `${label} ⑧ 抖动源次跑`,
+      flakeCaseId8,
+      [...baselineIds8, flakeRun1.id],
+    );
+    if (flakeRun2.status !== "passed") {
+      fail(
+        `${label} ⑧ 抖动源次跑轮询`,
+        `期望 manual passed（就绪版命中锚文案）实为 ${JSON.stringify(flakeRun2).slice(0, 300)}`,
+      );
+    }
+    pass(
+      `${label} ⑧ 抖动源双跑`,
+      `runId=${flakeRun1.id.slice(0, 8)}… failed（首载「Flake Broken 8」缺锚）→ runId=${flakeRun2.id.slice(0, 8)}… passed（次载就绪版）——近窗混合终态就位`,
+    );
+
+    // 端点聚合：抖动行 + 零值行（retryCount 附带）+ 未知 id 剔除
+    const flakeRows8 = (await call(
+      memberRequest,
+      `${label} ⑧ flake-summary 聚合`,
+      "uitest-run/flake-summary",
+      {
+        centralCaseIds: [
+          flakeCaseId8,
+          zeroCaseId8,
+          `e2e-missing-${Date.now().toString(36)}`,
+        ],
+      },
+    )) as Array<{
+      centralCaseId: string;
+      flaky: boolean;
+      failedCount: number;
+      passedCount: number;
+      total: number;
+      flakeRate: number | null;
+      retryCount: number;
+    }>;
+    if (
+      !Array.isArray(flakeRows8) ||
+      flakeRows8.length !== 2 ||
+      flakeRows8[0]?.centralCaseId !== flakeCaseId8 ||
+      flakeRows8[1]?.centralCaseId !== zeroCaseId8
+    ) {
+      fail(
+        `${label} ⑧ flake-summary 聚合`,
+        `期望未知 id 剔除、余两行按输入序实为 ${JSON.stringify(flakeRows8).slice(0, 300)}`,
+      );
+    }
+    if (
+      flakeRows8[0].flaky !== true ||
+      flakeRows8[0].failedCount !== 1 ||
+      flakeRows8[0].passedCount !== 1 ||
+      flakeRows8[0].total !== 2 ||
+      flakeRows8[0].flakeRate !== 0.5 ||
+      flakeRows8[0].retryCount !== 0
+    ) {
+      fail(
+        `${label} ⑧ flake-summary 抖动行`,
+        `期望 {flaky:true, failed/passed 各 1, total 2, flakeRate 0.5, retryCount 0}实为 ${JSON.stringify(flakeRows8[0])}`,
+      );
+    }
+    if (
+      flakeRows8[1].flaky !== false ||
+      flakeRows8[1].failedCount !== 0 ||
+      flakeRows8[1].passedCount !== 0 ||
+      flakeRows8[1].total !== 0 ||
+      flakeRows8[1].flakeRate !== null ||
+      flakeRows8[1].retryCount !== 2
+    ) {
+      fail(
+        `${label} ⑧ flake-summary 零值行`,
+        `期望 {全 0, flakeRate:null, retryCount 2}实为 ${JSON.stringify(flakeRows8[1])}`,
+      );
+    }
+
+    // 直通通道桌面侧断言：①ENDPOINTS 单源常量（本 worktree 协议包构建
+    // 产物 server-event.js 文本锚——MIRROR_ROOT 脚本自定位锚本仓，勿经
+    // node_modules 解析：worktree 内 @tianshu 链可指向主树陈旧 dist）与
+    // 本链路驱动的 wire 路径同一；②desktop console ipc.ts 注册面文本锚
+    // （通道名 → ENDPOINTS 键——直通绑定即所测路径，两链路驱动即直通
+    // 可达性实证）
+    const FLAKE_WIRE_PATH = "uitest-run/flake-summary";
+    const protocolDistPath = path.resolve(
+      MIRROR_ROOT,
+      "packages/tianshu-protocol/dist/server-event.js",
+    );
+    if (!fs.existsSync(protocolDistPath)) {
+      fail(
+        `${label} ⑧ 直通常量`,
+        `协议包构建产物不在场：${protocolDistPath}（先 build 共享包）`,
+      );
+    }
+    const protocolDistText = fs.readFileSync(protocolDistPath, "utf8");
+    if (!protocolDistText.includes(`flakeSummary: "${FLAKE_WIRE_PATH}"`)) {
+      fail(
+        `${label} ⑧ 直通常量`,
+        `协议包构建产物缺 flakeSummary: "${FLAKE_WIRE_PATH}"（本链路驱动的 wire 路径）——dist 未随源重建`,
+      );
+    }
+    const consoleIpcPath = path.resolve(
+      MIRROR_ROOT,
+      "apps/tianshu-desktop/electron/domains/console/ipc.ts",
+    );
+    if (!fs.existsSync(consoleIpcPath)) {
+      fail(
+        `${label} ⑧ 直通注册面`,
+        `desktop console ipc.ts 不在场：${consoleIpcPath}`,
+      );
+    }
+    const consoleIpcText = fs.readFileSync(consoleIpcPath, "utf8");
+    if (
+      !consoleIpcText.includes('"server:uitestRunFlakeSummary"') ||
+      !consoleIpcText.includes("ENDPOINTS.uitestRun.flakeSummary")
+    ) {
+      fail(
+        `${label} ⑧ 直通注册面`,
+        "desktop console ipc.ts 缺 server:uitestRunFlakeSummary → ENDPOINTS.uitestRun.flakeSummary 注册文本锚",
+      );
+    }
+    pass(
+      `${label} ⑧ flake-summary 全链`,
+      `聚合两行：抖动 {flaky:true, 1/1, total 2, flakeRate 0.5, retryCount 0} + 零 run {total 0, flakeRate:null, retryCount 2}；未知 id 剔除；直通桌面侧——ENDPOINTS.uitestRun.flakeSummary === 本链路 wire 路径 + console ipc 注册面文本锚在`,
+    );
+  } finally {
+    await new Promise<void>((resolve) => {
+      try {
+        httpTarget8.close(() => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
 }
 
 /** run 台账终态轮询（⑥）：真浏览器墙钟（chromium 下载/启动/导航——首次
@@ -2157,6 +2420,60 @@ async function waitForRunFinal(
       );
     }
     await delay(500);
+  }
+}
+
+/** ⑧ case-run 触发至新行终态：先发一次 case-run，轮询排除集外新行；
+ *  未见任何新行（含 running）即重发——受理 202 不保证执行：executor 在
+ *  途去重键的清位在整轮 runOnce 收尾（finishRun 落行可见后仍有通知/会话
+ *  收口尾程），背靠背同用例重触发会被静默吞（⑧ 双跑场景实测竞态——
+ *  行为面未见新行才重发，已见新行（任意状态）即停发防多跑污染近窗计
+ *  数）。新行 running → 等终态；超窗 fail 带末次行集。 */
+async function fireCaseRunUntilFinal(
+  by: RequestFn,
+  label: string,
+  centralCaseId: string,
+  excludeIds: string[],
+): Promise<UitestRunWire> {
+  const fire = async (): Promise<void> => {
+    const ack = (await call(by, `${label} 受理`, "uitest-run/case-run", {
+      centralCaseId,
+    })) as { accepted: boolean };
+    if (ack?.accepted !== true) {
+      fail(
+        `${label} 受理`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(ack).slice(0, 200)}`,
+      );
+    }
+  };
+  await fire();
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  let seen: string;
+  for (;;) {
+    await delay(3000);
+    const rows = (await call(
+      by,
+      label,
+      `uitest-run/run-list?centralCaseId=${encodeURIComponent(centralCaseId)}`,
+      undefined,
+      "GET",
+    )) as UitestRunWire[];
+    const landed = Array.isArray(rows)
+      ? rows.find((r) => !excludeIds.includes(r.id))
+      : undefined;
+    if (landed && landed.status !== "running") return landed;
+    seen = Array.isArray(rows)
+      ? rows.map((r) => `${r.id.slice(0, 8)}/${r.status}`).join(",")
+      : String(rows);
+    if (Date.now() >= deadline) {
+      fail(
+        label,
+        `${STREAM_TIMEOUT_MS}ms 内未等到排除集外新 run 终态（末次行集 ${seen || "空"}）`,
+      );
+    }
+    if (!landed) {
+      await fire();
+    }
   }
 }
 

@@ -963,8 +963,9 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:uiOpenSession",
         // uitest 四期三线 server 执行批 + 五线通知关注批：uitestRun 九直通
         // + follow 两直通（followToggle/followList——blob 明文面无直通，
-        // 与 vault upload/get 同口径）
+        // 与 vault upload/get 同口径）；批 6 EN15 +flakeSummary 直通
         "server:uitestRunCaseRun",
+        "server:uitestRunFlakeSummary",
         "server:uitestRunFollowList",
         "server:uitestRunFollowToggle",
         "server:uitestRunRunArtifact",

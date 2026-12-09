@@ -21,7 +21,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { toast } from "sonner";
+import { toast, type ToastT } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
 import { SPEC_HEADER_NOTE } from "../../src-react/domains/ai/uitest/lib/spec-export";
@@ -78,6 +78,7 @@ const CASE_ROW: UitestCaseRow = {
   baseUrl: "https://a.test",
   stepsJson:
     '[{"kind":"goto","url":"/login"},{"kind":"act","action":"click","locators":[{"by":"role","role":"button","name":"登录"}]}]',
+  configJson: null,
   tagsJson: null,
   enabled: true,
   storageStateRelPath: null,
@@ -152,9 +153,9 @@ describe("CaseDetailView 导出 spec 按钮", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出 spec" }));
     // toast 断言走 getToasts()（无 Toaster 挂载，toast.test 同口径）
     await waitFor(() =>
-      expect(toast.getToasts().some((t) => t.title === "spec 文件已保存")).toBe(
-        true,
-      ),
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === "spec 文件已保存"),
+      ).toBe(true),
     );
     expect(vi.mocked(UitestApi.exportSpec)).toHaveBeenCalledTimes(1);
     const [defaultName, content] = vi.mocked(UitestApi.exportSpec).mock
@@ -173,13 +174,10 @@ describe("CaseDetailView 导出 spec 按钮", () => {
     fireEvent.click(screen.getByRole("button", { name: "导出 spec" }));
     await waitFor(() =>
       expect(
-        toast
-          .getToasts()
-          .some(
-            (t) =>
-              typeof t.title === "string" &&
-              t.title.startsWith("spec 导出失败"),
-          ),
+        toast.getToasts().some((t) => {
+          const title = (t as ToastT).title;
+          return typeof title === "string" && title.startsWith("spec 导出失败");
+        }),
       ).toBe(true),
     );
     expect(vi.mocked(UitestApi.exportSpec)).not.toHaveBeenCalled();
@@ -193,7 +191,9 @@ describe("CaseDetailView 导出 spec 按钮", () => {
     // 等微任务队列清空（exportSpec promise 已结算）
     await new Promise((r) => setTimeout(r, 0));
     expect(
-      toast.getToasts().filter((t) => t.title === "spec 文件已保存"),
+      toast
+        .getToasts()
+        .filter((t) => (t as ToastT).title === "spec 文件已保存"),
     ).toEqual([]);
     expect(vi.mocked(UitestApi.exportSpec)).toHaveBeenCalledTimes(1);
   });

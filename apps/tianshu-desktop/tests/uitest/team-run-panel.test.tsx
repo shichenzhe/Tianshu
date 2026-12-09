@@ -33,7 +33,11 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  type QueryObserverOptions,
+} from "@tanstack/react-query";
 import {
   afterAll,
   afterEach,
@@ -658,7 +662,11 @@ describe("TeamRunPanel 运行区", () => {
       queryKey: ["uitest", "teamRuns", "c1", null],
     });
     expect(query).toBeTruthy();
-    expect(query?.options.refetchInterval).toBe(10_000);
+    // query.options 静态面为窄基 QueryOptions（cache find 泛型缺省）——
+    // refetchInterval 在 QueryObserverOptions 上，断言前收窄（类型面，
+    // 运行时 ?. 语义保留）
+    const pollOptions = query?.options as QueryObserverOptions | undefined;
+    expect(pollOptions?.refetchInterval).toBe(10_000);
   });
 });
 

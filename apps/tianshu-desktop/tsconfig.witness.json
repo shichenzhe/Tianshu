@@ -16,6 +16,7 @@
     "tests/ai/core-package.test.ts",
     "tests/ai/server/protocol-package.test.ts",
     "tests/agent/tool-gate-session-id-null.test.ts",
-    "src-react/**/*.d.ts"
+    "src-react/**/*.d.ts",
+    "tests/uitest/**/*.tsx"
   ]
 }

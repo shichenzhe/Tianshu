@@ -33,7 +33,7 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
-import { toast } from "sonner";
+import { toast, type ToastT } from "sonner";
 import {
   afterEach,
   beforeAll,
@@ -138,6 +138,7 @@ const CASE_ROW: UitestCaseRow = {
   description: null,
   baseUrl: "https://a.test",
   stepsJson: "[]",
+  configJson: null,
   tagsJson: null,
   enabled: true,
   storageStateRelPath: null,
@@ -573,7 +574,10 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(
-        toast.getToasts().some((t) => (t.title ?? "").includes("不完整")),
+        toast.getToasts().some((t) => {
+          const title = (t as ToastT).title;
+          return typeof title === "string" && title.includes("不完整");
+        }),
       ).toBe(true),
     );
     expect(vi.mocked(UitestApi.caseUpdate)).not.toHaveBeenCalled();
@@ -594,7 +598,10 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(
-        toast.getToasts().some((t) => (t.title ?? "").includes("已被其他窗口")),
+        toast.getToasts().some((t) => {
+          const title = (t as ToastT).title;
+          return typeof title === "string" && title.includes("已被其他窗口");
+        }),
       ).toBe(true),
     );
     // 编辑态保持：表单仍在且保留用户输入（由用户决定去留）
@@ -665,9 +672,9 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
       expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
     );
     await waitFor(() =>
-      expect(toast.getToasts().some((t) => t.title === "用例已删除")).toBe(
-        true,
-      ),
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === "用例已删除"),
+      ).toBe(true),
     );
     confirmSpy.mockRestore();
   });
@@ -849,7 +856,10 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     fireEvent.click(screen.getByRole("button", { name: "录制" }));
     await waitFor(() =>
       expect(
-        toast.getToasts().some((x) => (x.title ?? "").includes("录制启动失败")),
+        toast.getToasts().some((x) => {
+          const title = (x as ToastT).title;
+          return typeof title === "string" && title.includes("录制启动失败");
+        }),
       ).toBe(true),
     );
   });
@@ -873,7 +883,10 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
     await waitFor(() =>
       expect(
-        toast.getToasts().some((x) => (x.title ?? "").includes("录制已中止")),
+        toast.getToasts().some((x) => {
+          const title = (x as ToastT).title;
+          return typeof title === "string" && title.includes("录制已中止");
+        }),
       ).toBe(true),
     );
     expect(await screen.findByRole("button", { name: "录制" })).toBeTruthy();
@@ -1025,9 +1038,10 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     );
     await waitFor(() =>
       expect(
-        toast
-          .getToasts()
-          .some((x) => (x.title ?? "").includes("先展开要编辑的步骤")),
+        toast.getToasts().some((x) => {
+          const title = (x as ToastT).title;
+          return typeof title === "string" && title.includes("先展开要编辑的步骤");
+        }),
       ).toBe(true),
     );
     // 步骤不被改写（折叠摘要仍显原定位链）

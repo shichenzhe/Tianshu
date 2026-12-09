@@ -115,6 +115,7 @@ function caseRow(
     description: null,
     baseUrl: null,
     stepsJson: "[]",
+    configJson: null,
     tagsJson: null,
     enabled: true,
     storageStateRelPath: null,

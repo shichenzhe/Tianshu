@@ -113,6 +113,9 @@ const CASE_ROW: UitestCaseRow = {
   description: null,
   baseUrl: "https://a.test",
   stepsJson: STEPS_JSON,
+  configJson: null,
+  credentialId: null,
+  centralId: null,
   tagsJson: null,
   enabled: true,
   storageStateRelPath: null,
@@ -604,7 +607,7 @@ describe("RunDetail 视觉步三图与设为新基线（三期 Task 6）", () =>
     renderDetail(visualDetail("failed"));
     fireEvent.click(screen.getByTestId("run-step-set-baseline"));
     await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
-    expect(toast.error.mock.calls[0][0]).toContain("仅视觉断言步");
+    expect(vi.mocked(toast.error).mock.calls[0][0]).toContain("仅视觉断言步");
     expect(toast.success).not.toHaveBeenCalled();
   });
 

@@ -60,6 +60,9 @@ function createdRow(): UitestCaseRow {
     description: null,
     baseUrl: null,
     stepsJson: "[]",
+    configJson: null,
+    credentialId: null,
+    centralId: null,
     tagsJson: null,
     enabled: true,
     storageStateRelPath: null,
@@ -115,7 +118,9 @@ describe("CreateCaseDialog 放宽（spec R10）", () => {
       target: { value: "冒烟, 核心,, 回归 " },
     });
     // stepsJson 空串不再阻断
-    const confirm = screen.getByRole("button", { name: "确定" });
+    const confirm = screen.getByRole("button", {
+      name: "确定",
+    }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(false);
     fireEvent.click(confirm);
     await vi.waitFor(() =>
@@ -150,7 +155,10 @@ describe("CreateCaseDialog 放宽（spec R10）", () => {
     renderDialog();
     fillName("坏步骤");
     fillSteps("{ bad json");
-    expect(screen.getByRole("button", { name: "确定" }).disabled).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "确定" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
     expect(screen.getByText(/步骤 JSON 校验未通过/)).toBeTruthy();
   });
 

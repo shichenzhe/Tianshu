@@ -742,6 +742,8 @@ git commit -m "feat(uitest): 批6 EN15/EN16 前端——抖动徽章(双列表+r
 - Consumes: 全部前序任务产物
 - Produces: 路径 M（桌面批并发）+ server E2E ⑧（flake 端点全链）
 
+- [ ] **Step 0: E2E core-shim 补批 6 两模块（D-j 偏差回写——批 6 基线已实证现款 E2E 红）**：E2E 钩子 core-shim 是显式拷贝清单制（e2e-uitest-smoke.ts `writeAndRegisterModuleHooks`）—— uitest.repo.ts 的 `import { FLAKE_WINDOW } from "@tianshu/core"` 在 shim 缺模块时 ESM 链接期炸（基线报错原文 `does not provide an export named 'FLAKE_WINDOW'`）。补两处：①拷贝清单加 `copyCoreFile(path.join("uitest", "flake-summary.ts"), []);` + `copyCoreFile(path.join("uitest", "failure-classify.ts"), []);`（两模块零依赖零 rewrites，落 :338 error-classify.ts 行邻位）；②core-shim.mjs 导出清单（:392-415 数组）加 `'export * from "./flake-summary.ts";'` + `'export * from "./failure-classify.ts";'`。落完跑现款 A-L 全量基线确认绿（node 22：`~/.nvm/versions/node/v22.23.1/bin/node tests/ai/uitest/e2e-uitest-smoke.ts`——本机 node 26.7 不认脚本自重启的 --experimental-transform-types flag；.native-node 已由 controller 装配 node-22 ABI 127 真拷贝版）。
+
 - [ ] **Step 1: 桌面 E2E 路径 M**（真浏览器，照现款路径结构）：
 
 ```ts

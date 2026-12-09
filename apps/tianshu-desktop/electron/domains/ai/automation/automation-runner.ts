@@ -406,7 +406,9 @@ function uitestResultJsonOf(items: UitestResultItem[]): string {
 /** uitest 任务执行（uitest 二期 spec §3）：解析目标快照 → runUitestBatch
  * 顺序批（批语义纯函数在 uitest-batch.ts，此处接线真实依赖：UitestRepo
  * getCase 归属过滤 + replayCase schedule 触发/observe 透传——R22 heal 联动
- * 依据）→ automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒
+ * 依据）；批并发度经 option 注入（工程版批 6 EN14——type="app" +
+ * name=uitestBatchConcurrency，clamp 1..4 缺省 2，读取失败回缺省不拖垮批）
+ * → automationRun 落库（uitestResultJson 聚合截 64KB；sessionId 恒
  * null 无会话）→ 通知（task.enabled 且 notifyBody 非空；notifyBody 只因
  * failed/error/case_missing 产生）→ 全缺硬停（照 graph_missing 先例：任务
  * error+enabled=false，不通知不推进调度——确定性缺陷重试无益，防轰炸）。
@@ -428,6 +430,24 @@ async function executeUitestTask(
     notifyBody: null,
   };
   try {
+    // EN14 批 6：全局批并发度（option 行 type="app" + name=
+    // uitestBatchConcurrency，value 为 JSON number 文本，clamp 1..4 缺省 2
+    // ——共享单例 Chromium 多 ephemeral context（D-f），clamp 为保守上限；
+    // observe 单路语义由纯函数内钳制兜底，裁定 3/4）
+    let batchConcurrency = 2;
+    try {
+      const opt = await prisma.option.findFirst({
+        where: { type: "app", name: "uitestBatchConcurrency" },
+      });
+      if (opt?.value) {
+        const n = JSON.parse(opt.value);
+        if (typeof n === "number" && Number.isFinite(n)) {
+          batchConcurrency = Math.max(1, Math.min(Math.floor(n), 4));
+        }
+      }
+    } catch {
+      // option 读取失败回缺省 2（批执行不被配置面拖垮）
+    }
     const target = parseUitestTarget(task.uitestTargetJson);
     const batch = await runUitestBatch(
       {
@@ -435,7 +455,7 @@ async function executeUitestTask(
         replay: (userId, caseId, replayOpts) =>
           replayCase(userId, caseId, replayOpts),
       },
-      { userId: task.userId ?? 0, target },
+      { userId: task.userId ?? 0, target, concurrency: batchConcurrency },
     );
     items = batch.items;
     outcome = batch.outcome;

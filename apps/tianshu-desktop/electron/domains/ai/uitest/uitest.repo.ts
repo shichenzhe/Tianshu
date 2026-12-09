@@ -18,7 +18,12 @@
  */
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { isEncryptedField } from "@tianshu/core";
+import {
+  FLAKE_WINDOW,
+  flakeSummaryOf,
+  isEncryptedField,
+  type FlakeSummary,
+} from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
 import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
@@ -372,6 +377,33 @@ export default class UitestRepo {
       data: { status: "error", error: "应用中断" },
     });
     return result.count;
+  }
+
+  /** EN15 批 6：用例抖动聚合（近 FLAKE_WINDOW 次终态，per-case take
+   * 精准——ids 为当前列表可见行，量级几十；Promise.all N+1 可接受，
+   * 裁定 6）。error 行占窗位不进分子分母（flakeSummaryOf 内滤）。
+   * 归属由调用方保证（testRun 无 userId 列——IPC 层先经 getCase 归属
+   * 过滤后的 ids 才进本方法）；_userId 为契约形状占位（本仓 `_` 前缀
+   * 惯例），与双端同构签名对齐 */
+  static async flakeSummaries(
+    caseIds: number[],
+    _userId: number,
+  ): Promise<Map<number, FlakeSummary>> {
+    const rows = await Promise.all(
+      caseIds.map((caseId) =>
+        prisma.testRun.findMany({
+          where: { caseId, status: { not: "running" } },
+          orderBy: { startedAt: "desc" },
+          take: FLAKE_WINDOW,
+          select: { status: true },
+        }),
+      ),
+    );
+    const map = new Map<number, FlakeSummary>();
+    caseIds.forEach((caseId, i) => {
+      map.set(caseId, flakeSummaryOf(rows[i].map((r) => r.status)));
+    });
+    return map;
   }
 
   // —— 凭据 vault（三期 §4.1，均带 userId 隔离）——————————————————

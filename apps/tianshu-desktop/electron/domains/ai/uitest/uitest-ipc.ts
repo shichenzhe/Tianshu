@@ -10,12 +10,15 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 十四通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 二十四通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
  *   buildUitestTrace 组装落盘——落盘失败吞错记日志不掩 run 结论；旧
- *   run 无档/损坏宽容 {trace:null}）；screenshotRead 先 runGet 验归属 + 截图
+ *   run 无档/损坏宽容 {trace:null}）；flakeSummary（工程版批 6 EN15）
+ *   用例列表抖动率聚合——zod 入参 + 逐 id getCase 归属过滤（无权/
+ *   不存在剔除不泄露存在性）+ repo 近窗终态聚合，查询失败泛捕回 []
+ *   （徽标隐藏不炸列表）；screenshotRead 先 runGet 验归属 + 截图
  *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
  *   前缀校验，防 ../ 穿越与跨 run 越权读取；三期 R27 扩基线域
  *   uitest/baselines/<run.caseId>/——C1 同款绑定）；runCase 重放（无会话
@@ -71,6 +74,7 @@ import {
   type VisualContext,
 } from "@tianshu/core";
 import { ENDPOINTS } from "@tianshu/protocol";
+import { z } from "zod";
 import { handleUser } from "../../../commons/ipc-user";
 import Log from "../../../commons/Log";
 import prisma from "../../../commons/prisma-client";
@@ -356,6 +360,12 @@ function requireIntId(value: unknown, label: string): number {
   }
   return value;
 }
+
+/** flakeSummary 入参（工程版批 6 EN15）：caseIds 为当前列表可见行 id
+ *  （量级几十，200 上限防渲染层异常巨包撑爆通道——exportSpec 同款防御） */
+const flakeSummaryInputSchema = z.object({
+  caseIds: z.array(z.number().int()).min(1).max(200),
+});
 
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */
 function isEnoent(cause: unknown): boolean {
@@ -958,10 +968,11 @@ export async function replayCase(
   return best!;
 }
 
-/** 二十二通道注册（Application 装配调一次，browser-actions-ipc 先例；
+/** 二十四通道注册（Application 装配调一次，browser-actions-ipc 先例；
  *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
  *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
- *  录制四通道 recordStart/recordStop/pickStart/pickCancel） */
+ *  录制四通道 recordStart/recordStop/pickStart/pickCancel；工程版批 6
+ *  +flakeSummary——通道计数照实况数，裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1188,6 +1199,34 @@ export function registerUitestIpc(
     } catch {
       // 旧 run 无 trace 或档损坏——宽容 null（前端段隐藏）
       return { trace: null };
+    }
+  });
+
+  // EN15 批 6：用例列表抖动率聚合（flaky 徽标数据源）——照 traceRead
+  // 邻位形态：zod 入参（坏入参即抛，requireIntId 族同口径）+ 逐 id
+  // getCase 归属过滤（无权/不存在直接从结果集剔除——不泄露存在性）+
+  // repo flakeSummaries 近窗终态聚合；try 泛捕——聚合查询失败回 []
+  // （warn 留痕，徽标隐藏不炸列表——照 traceRead {trace:null} 宽容口径）
+  handleUser("uitest:flakeSummary", async (_event, userId, input: unknown) => {
+    const { caseIds } = flakeSummaryInputSchema.parse(input);
+    try {
+      const owned = (
+        await Promise.all(
+          caseIds.map(async (caseId) => {
+            const row = await UitestRepo.getCase(caseId, userId);
+            return row ? caseId : null;
+          }),
+        )
+      ).filter((id): id is number => id !== null);
+      if (owned.length === 0) return [];
+      const map = await UitestRepo.flakeSummaries(owned, userId);
+      return owned.flatMap((caseId) => {
+        const summary = map.get(caseId);
+        return summary ? [{ caseId, ...summary }] : [];
+      });
+    } catch (cause) {
+      Log.warn("uitest flake 聚合查询失败（回空集，徽标隐藏）", cause);
+      return [];
     }
   });
 

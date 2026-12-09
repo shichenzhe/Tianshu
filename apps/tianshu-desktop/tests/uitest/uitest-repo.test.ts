@@ -6,6 +6,9 @@
  * electron 经 vi.mock（commons/paths→data-root-config 的 app 依赖）——
  * file-write 先例；截图落盘根经 rootDir 参数注入 mkdtemp（skill-installer
  * skillsRoot 注入先例）。相对路径恒正斜杠形状（落库/预览 IPC 消费口径）。
+ * 工程版批 6（EN15）：flakeSummaries 近窗终态抖动聚合——per-case 查询
+ * 形状（终态滤 running/take FLAKE_WINDOW）+ flakeSummaryOf 分桶套用
+ * （flakeSummaryOf 语义穷举在 core flake-summary.test，此处钉查询接线）。
  */
 import {
   existsSync,
@@ -570,6 +573,56 @@ describe("运行查询", () => {
       where: { status: "running" },
       data: { status: "error", error: "应用中断" },
     });
+  });
+
+  it("flakeSummaries：per-case 精准查询——终态滤 running + startedAt 倒序 + take FLAKE_WINDOW(10) + 只取 status 列（工程版批 6 EN15）", async () => {
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    await UitestRepo.flakeSummaries([1, 2], UID);
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testRun.findMany).toHaveBeenNthCalledWith(1, {
+      where: { caseId: 1, status: { not: "running" } },
+      orderBy: { startedAt: "desc" },
+      take: 10,
+      select: { status: true },
+    });
+    expect(prismaStub.testRun.findMany).toHaveBeenNthCalledWith(2, {
+      where: { caseId: 2, status: { not: "running" } },
+      orderBy: { startedAt: "desc" },
+      take: 10,
+      select: { status: true },
+    });
+  });
+
+  it("flakeSummaries：分桶聚合 Map 按 caseId 键控（flakeSummaryOf 逐桶套用；error 占窗不进分子分母）", async () => {
+    prismaStub.testRun.findMany
+      .mockResolvedValueOnce([
+        { status: "passed" },
+        { status: "failed" },
+        { status: "error" },
+      ])
+      .mockResolvedValueOnce([{ status: "failed" }, { status: "failed" }]);
+    const map = await UitestRepo.flakeSummaries([1, 2], UID);
+    expect(map.size).toBe(2);
+    expect(map.get(1)).toEqual({
+      flaky: true,
+      failedCount: 1,
+      passedCount: 1,
+      total: 2,
+      flakeRate: 0.5,
+    });
+    expect(map.get(2)).toEqual({
+      flaky: false,
+      failedCount: 2,
+      passedCount: 0,
+      total: 2,
+      flakeRate: 1,
+    });
+  });
+
+  it("flakeSummaries：空 ids → 空 Map 零查询", async () => {
+    const map = await UitestRepo.flakeSummaries([], UID);
+    expect(map.size).toBe(0);
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
   });
 });
 

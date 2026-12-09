@@ -319,7 +319,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("二十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead）", () => {
+  it("二十四通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -335,6 +335,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runGet",
         "uitest:screenshotRead",
         "uitest:traceRead",
+        "uitest:flakeSummary",
         "uitest:setBaseline",
         "uitest:credentialList",
         "uitest:credentialRename",
@@ -350,7 +351,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:pickCancel",
       ]),
     );
-    expect(channels).toHaveLength(23);
+    expect(channels).toHaveLength(24);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -3101,5 +3102,113 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
         String(c[0]).includes("uitest trace 落盘失败"),
       ),
     ).toBe(true);
+  });
+});
+
+/** 工程版批 6（EN15 Task 4）：uitest:flakeSummary 聚合通道——zod 入参
+ *  （caseIds 数组 1..200 整数）+ 逐 id getCase 归属过滤（无权/不存在
+ *  直接从结果集剔除——不泄露存在性，照 traceRead 语义）+ repo
+ *  flakeSummaries 近窗终态聚合（flakeSummaryOf 语义穷举在 core）；
+ *  try 泛捕回 []（聚合查询失败徽标隐藏不炸列表——照 traceRead
+ *  {trace:null} 宽容口径，warn 留痕） */
+describe("uitest:flakeSummary 聚合通道（工程版批 6 EN15）", () => {
+  it("归属内 ids → 逐 id getCase 过滤 + per-case 聚合，出参 caseId 键控全字段", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.findMany
+      .mockResolvedValueOnce([{ status: "passed" }, { status: "failed" }])
+      .mockResolvedValueOnce([{ status: "failed" }, { status: "failed" }]);
+    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
+      caseIds: [5, 6],
+    })) as Array<Record<string, unknown>>;
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+    });
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
+      where: { caseId: 5, status: { not: "running" } },
+      orderBy: { startedAt: "desc" },
+      take: 10,
+      select: { status: true },
+    });
+    expect(out).toEqual([
+      {
+        caseId: 5,
+        flaky: true,
+        failedCount: 1,
+        passedCount: 1,
+        total: 2,
+        flakeRate: 0.5,
+      },
+      {
+        caseId: 6,
+        flaky: false,
+        failedCount: 2,
+        passedCount: 0,
+        total: 2,
+        flakeRate: 1,
+      },
+    ]);
+  });
+
+  it("归属剔除：无权/不存在 id 从结果集剔除（不进聚合查询、不报错——不泄露存在性）", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(makeCaseRow())
+      .mockResolvedValueOnce(null);
+    prismaStub.testRun.findMany.mockResolvedValue([{ status: "passed" }]);
+    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
+      caseIds: [5, 404],
+    })) as Array<Record<string, unknown>>;
+    expect(out).toEqual([
+      {
+        caseId: 5,
+        flaky: false,
+        failedCount: 0,
+        passedCount: 1,
+        total: 1,
+        flakeRate: 0,
+      },
+    ]);
+    // 被剔除 id 不触发聚合查询（先归属过滤后聚合）
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ caseId: 5 }),
+      }),
+    );
+  });
+
+  it("全量无权 → []（零聚合查询）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    const out = await handler("uitest:flakeSummary")(undefined, UID, {
+      caseIds: [5, 6],
+    });
+    expect(out).toEqual([]);
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
+  });
+
+  it("入参 zod：空数组 / 超 200 / 非整数 / 缺席拒绝（requireIntId 族同口径：坏入参即抛）", async () => {
+    await expect(
+      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [] }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:flakeSummary")(undefined, UID, {
+        caseIds: Array.from({ length: 201 }, (_, i) => i + 1),
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [1.5] }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:flakeSummary")(undefined, UID, undefined),
+    ).rejects.toThrow();
+  });
+
+  it("聚合查询失败 → try 泛捕回 []（warn 留痕，徽标隐藏不炸列表）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.findMany.mockRejectedValue(new Error("db down"));
+    await expect(
+      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [5] }),
+    ).resolves.toEqual([]);
+    expect(logMock.warn).toHaveBeenCalled();
   });
 });

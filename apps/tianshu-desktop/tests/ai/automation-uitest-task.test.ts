@@ -8,7 +8,9 @@
  * 全缺硬停（照 graph_missing：任务 error+enabled=false，不通知不推进调度）、
  * replay 抛错不中断批、target 缺失批整体异常路径、R22 schedule/observe
  * 透传（heal 联动：schedule run 经 lastRunOfCase 可见性由 uitest-repo/
- * uitest-ipc 两侧单测钉住查询形状与落库值）。mock 三件套照
+ * uitest-ipc 两侧单测钉住查询形状与落库值）。工程版批 6（EN14）：
+ * option uitestBatchConcurrency 并发注入（clamp 1..4 缺省 2——经手动
+ * 闸门重放观测串行/并行，不依赖耗时计时）。mock 三件套照
  * automation-runner.test.ts 先例。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +35,8 @@ vi.mock("../../electron/commons/prisma-client", () => ({
     automationRun: { create: vi.fn(), update: vi.fn() },
     automationTask: { update: vi.fn() },
     graphDefinition: { findUnique: vi.fn() },
+    // 批并发度 option 行读取面（工程版批 6 EN14）：缺省无行（→并发缺省 2）
+    option: { findFirst: vi.fn(async () => null) },
   },
 }));
 vi.mock("../../electron/commons/Log", () => ({
@@ -420,5 +424,115 @@ describe("硬停与异常路径", () => {
       }),
     );
     expect(prisma.automationTask.update).not.toHaveBeenCalled();
+  });
+});
+
+/** 手动闸门重放替身（工程版批 6 EN14 并发注入可观测面）：记录启动序，
+ *  对应 caseId 未 release 前 replay 挂起——并发度经「次例是否在首例
+ *  收口前启动」观测（值 1 串行 / ≥2 并行），不依赖耗时计时（确定性） */
+function stubGatedReplay() {
+  const started: number[] = [];
+  const releasers = new Map<number, () => void>();
+  vi.mocked(replayCase).mockImplementation(
+    async (_uid: number, caseId: number) => {
+      started.push(caseId);
+      await new Promise<void>((resolve) => releasers.set(caseId, resolve));
+      return {
+        id: 1000 + caseId,
+        status: "passed",
+        passedSteps: 3,
+        failedSteps: 0,
+        totalSteps: 3,
+        error: null,
+      } as never;
+    },
+  );
+  return {
+    started,
+    release: (caseId: number) => releasers.get(caseId)?.(),
+  };
+}
+
+/** 宏任务冲刷：让 worker 池微任务链（loadCase→replay 闸门注册）走完 */
+function flushWorkers(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
+/** 并行断言：option 行 optionRow 生效下，两例均在任一收口前启动 */
+async function assertConcurrentStart(optionRow: unknown): Promise<void> {
+  stubUitestChain({ 11: {}, 12: {} });
+  vi.mocked(prisma.option.findFirst).mockResolvedValue(optionRow as never);
+  const { started, release } = stubGatedReplay();
+  const done = executeTask(makeUitestTask() as never, scheduleOpts);
+  await flushWorkers();
+  expect(started).toEqual([11, 12]);
+  release(11);
+  release(12);
+  await done;
+}
+
+describe("EN14 批 6：option uitestBatchConcurrency 批并发注入", () => {
+  it('option 读取形状（type app + 平名键）+ 值 "1" → 串行注入：次例不启动直到首例收口', async () => {
+    stubUitestChain({ 11: {}, 12: {} });
+    vi.mocked(prisma.option.findFirst).mockResolvedValue({
+      value: "1",
+    } as never);
+    const { started, release } = stubGatedReplay();
+    const done = executeTask(makeUitestTask() as never, scheduleOpts);
+    await flushWorkers();
+    expect(prisma.option.findFirst).toHaveBeenCalledWith({
+      where: { type: "app", name: "uitestBatchConcurrency" },
+    });
+    expect(started).toEqual([11]);
+    release(11);
+    await flushWorkers();
+    expect(started).toEqual([11, 12]);
+    release(12);
+    expect(await done).toBe("success");
+  });
+
+  it("行缺席 → 缺省 2：两例并行启动（次例不等首例收口）", async () => {
+    await assertConcurrentStart(null);
+  });
+
+  it('clamp 越上限：值 "9" → 4 仍并行；非整数 "2.7" → floor 2 并行', async () => {
+    await assertConcurrentStart({ value: "9" });
+    await assertConcurrentStart({ value: "2.7" });
+  });
+
+  it('clamp 越下限：值 "0" → 1 串行', async () => {
+    stubUitestChain({ 11: {}, 12: {} });
+    vi.mocked(prisma.option.findFirst).mockResolvedValue({
+      value: "0",
+    } as never);
+    const { started, release } = stubGatedReplay();
+    const done = executeTask(makeUitestTask() as never, scheduleOpts);
+    await flushWorkers();
+    expect(started).toEqual([11]);
+    release(11);
+    await flushWorkers();
+    expect(started).toEqual([11, 12]);
+    release(12);
+    expect(await done).toBe("success");
+  });
+
+  it("非法值宽容回缺省 2：JSON 损坏 / 非 number 文本 / 空串 → 并行", async () => {
+    await assertConcurrentStart({ value: "{bad" });
+    await assertConcurrentStart({ value: "true" });
+    await assertConcurrentStart({ value: "" });
+  });
+
+  it("option 读取抛错 → 吞错回缺省 2 并行（批执行不被配置面拖垮）", async () => {
+    stubUitestChain({ 11: {}, 12: {} });
+    vi.mocked(prisma.option.findFirst).mockRejectedValue(
+      new Error("db down") as never,
+    );
+    const { started, release } = stubGatedReplay();
+    const done = executeTask(makeUitestTask() as never, scheduleOpts);
+    await flushWorkers();
+    expect(started).toEqual([11, 12]);
+    release(11);
+    release(12);
+    expect(await done).toBe("success");
   });
 });

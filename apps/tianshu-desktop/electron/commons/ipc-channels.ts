@@ -216,6 +216,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   // traceRead（工程版批 5 EN13）：run 终态 trace.json 归属读——
   // {trace: UitestTrace | null}（旧 run 无档宽容 null）
   "uitest:traceRead",
+  // flakeSummary（工程版批 6 EN15）：用例列表抖动率聚合——近窗终态
+  // passed/failed 集合判定（flaky 徽标数据源；error 不进分子分母）
+  "uitest:flakeSummary",
   "uitest:setBaseline",
   "uitest:credentialList",
   "uitest:credentialRename",

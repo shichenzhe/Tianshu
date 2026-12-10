@@ -75,6 +75,20 @@ function enterFrameScope(
   return inFrame;
 }
 
+/** 元素构造：name 仅在行带引号名时成键；不在 iframe 内的元素不带
+ *  inFrame 键（形状不变——toStrictEqual 用例依赖） */
+function toAriaElement(
+  ref: string,
+  match: RegExpExecArray,
+  inFrame: boolean,
+): AriaElement {
+  const el: AriaElement = { ref, role: match[1] };
+  const nameRaw: string | undefined = match[2];
+  if (nameRaw !== undefined) el.name = unescapeName(nameRaw);
+  if (inFrame) el.inFrame = true;
+  return el;
+}
+
 /**
  * ariaSnapshot 文本 → 快照元素数组：逐行正则抽取 ref/role/name，
  * 无 ref 行跳过（ref 是快照元素身份，无 ref 即无从折算）；iframe 子树
@@ -97,15 +111,7 @@ export function parseAriaSnapshot(text: string): AriaElement[] {
     const attrSegment: string | undefined = match[3];
     const ref = attrSegment ? REF_ATTR_RE.exec(attrSegment)?.[1] : undefined;
     if (!ref) continue;
-    const nameRaw: string | undefined = match[2];
-    const name = nameRaw === undefined ? undefined : unescapeName(nameRaw);
-    const el: AriaElement =
-      name === undefined
-        ? { ref, role: match[1] }
-        : { ref, role: match[1], name };
-    // 不在 iframe 内的元素不带键（形状不变——toStrictEqual 用例依赖）
-    if (inFrame) el.inFrame = true;
-    elements.push(el);
+    elements.push(toAriaElement(ref, match, inFrame));
   }
   return elements;
 }

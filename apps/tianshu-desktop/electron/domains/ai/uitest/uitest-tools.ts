@@ -200,6 +200,23 @@ type SnapshotTargetResolution =
   | { ok: true; targeted: boolean; target: AriaSnapshotFace }
   | { ok: false; result: ReturnType<typeof fail> };
 
+/** 快照目标解析成功结果：locator 面统一在此转 AriaSnapshotFace */
+function snapshotTarget(
+  targeted: boolean,
+  target: unknown,
+): SnapshotTargetResolution {
+  return {
+    ok: true,
+    targeted,
+    target: target as unknown as AriaSnapshotFace,
+  };
+}
+
+/** 快照目标解析失败结果：受控 fail（文案由调用点给出） */
+function snapshotTargetFailure(message: string): SnapshotTargetResolution {
+  return { ok: false, result: fail(message) };
+}
+
 /**
  * 快照目标解析（PA 批 1 Task 3 定向与深度参数）：locators 非空数组=
  * 定向取该元素子树——resolveLocator 链内首个 count()>0 者胜出，唯一
@@ -215,11 +232,7 @@ async function resolveSnapshotTarget(
 ): Promise<SnapshotTargetResolution> {
   const chain = locators ?? [];
   if (chain.length === 0) {
-    return {
-      ok: true,
-      targeted: false,
-      target: page.locator("body") as unknown as AriaSnapshotFace,
-    };
+    return snapshotTarget(false, page.locator("body"));
   }
   let locator: PlaywrightLocatorLike;
   let n: number;
@@ -227,26 +240,16 @@ async function resolveSnapshotTarget(
     locator = await resolveLocator(page, chain);
     n = await locator.count();
   } catch (cause) {
-    return {
-      ok: false,
-      result: fail(
-        `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
-      ),
-    };
+    return snapshotTargetFailure(
+      `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
+    );
   }
   if (n > 1) {
-    return {
-      ok: false,
-      result: fail(
-        `定向快照失败：定位命中 ${n} 个元素（须唯一）——请用 css 细化（如 :nth-child），或改取其容器`,
-      ),
-    };
+    return snapshotTargetFailure(
+      `定向快照失败：定位命中 ${n} 个元素（须唯一）——请用 css 细化（如 :nth-child），或改取其容器`,
+    );
   }
-  return {
-    ok: true,
-    targeted: true,
-    target: locator as unknown as AriaSnapshotFace,
-  };
+  return snapshotTarget(true, locator);
 }
 
 /**

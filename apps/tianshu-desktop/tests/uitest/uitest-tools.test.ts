@@ -493,10 +493,11 @@ describe("uitest_snapshot", () => {
     const { byName } = makeHarness({ page });
     await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
     const out = (await byName("uitest_snapshot").execute(CTX, {})) as string;
-    // 按行边界截断（终审修复）：回喂正文是原文的前缀且不超上限
+    // 按行边界截断（终审修复）：回喂正文是原文的前缀、不超上限，切点处是换行
     const body = out.slice(0, out.indexOf("\n…（快照超 16KB"));
     expect(body.length).toBeLessThanOrEqual(16 * 1024);
     expect(bigText.startsWith(body)).toBe(true);
+    expect(bigText[body.length]).toBe("\n");
     expect(out).toContain("截断");
     expect(out).not.toContain(deep);
     // PA 批 1 Task 3：截断文案指向 locators/depth 两个出路并标注总字符数
@@ -524,6 +525,7 @@ describe("uitest_snapshot", () => {
     const body = out.slice(0, out.indexOf("\n…（快照超 16KB"));
     expect(body).not.toContain("[ref=e430");
     expect(bigText.startsWith(body)).toBe(true);
+    expect(bigText[body.length]).toBe("\n");
   });
 
   it("无活跃会话 → fail 引导 uitest_open", async () => {

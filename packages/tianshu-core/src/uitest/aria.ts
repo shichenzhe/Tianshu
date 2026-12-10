@@ -54,7 +54,10 @@ function unescapeName(raw: string): string {
 /**
  * 元素行进出 iframe 子树的栈更新：弹出缩进不小于当前行的未闭合 iframe，
  * 此时栈非空即当前行位于 iframe 之内（iframe 行自身不算——它属于父文档）；
- * 随后 frame 角色的行把自己的缩进压栈。
+ * 随后 frame 角色的行把自己的缩进压栈。角色比对前剥掉行尾冒号：
+ * `- iframe:`（无 name、无属性、有子级）的 role token 是 `iframe:`，不剥
+ * 则匹配不上、子树漏标——剥冒号只用于 FRAME_ROLES 判定，元素自身的 role
+ * 字段保持原样。
  */
 function enterFrameScope(
   frameIndents: number[],
@@ -68,7 +71,7 @@ function enterFrameScope(
     frameIndents.pop();
   }
   const inFrame = frameIndents.length > 0;
-  if (FRAME_ROLES.has(role)) frameIndents.push(indent);
+  if (FRAME_ROLES.has(role.replace(/:$/, ""))) frameIndents.push(indent);
   return inFrame;
 }
 

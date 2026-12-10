@@ -97,6 +97,14 @@ describe("parseAriaSnapshot", () => {
       false,
     ]);
   });
+
+  it("iframe 行不带属性（行尾冒号粘在 role 上）时子树同样标注", () => {
+    const text = ["- iframe:", '  - button "框内按钮" [ref=f1e3]'].join("\n");
+    // `- iframe:` 没有 ref、不产生元素——产物里只有框内按钮那一个
+    expect(parseAriaSnapshot(text).map((el) => el.inFrame === true)).toEqual([
+      true,
+    ]);
+  });
 });
 
 describe("ariaToLocatorChain 三分支", () => {

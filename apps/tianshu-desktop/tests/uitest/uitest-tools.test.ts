@@ -10,7 +10,10 @@
  * PA 批 1（Task 2）：snapshot ai 模式/5s 超时实参钉、无 ref 快照原样
  * 回喂、iframe 子树过渡守卫（按快照结构判定，不看 ref 前缀）、无名
  * 非交互 ref 折算 fail、按 ref 失败直供引导文案、整页跳转后主页面
- * 带 f 前缀的 ref 照常可操作。
+ * 带 f 前缀的 ref 照常可操作。PA 批 1（Task 3）：snapshot 定向与深度
+ * 参数——locators 非空=定向取子树（唯一命中透传 depth/多命中 fail 细
+ * 化建议/零命中 fail 受控文案/目标消失走「读取页面快照失败」/空数组
+ * 整页），depth 1–20 整数校验，截断文案指向两参数。
  */
 import {
   existsSync,
@@ -488,6 +491,9 @@ describe("uitest_snapshot", () => {
     expect(out.startsWith(bigText.slice(0, 16 * 1024))).toBe(true);
     expect(out).toContain("截断");
     expect(out).not.toContain(deep);
+    // PA 批 1 Task 3：截断文案指向 locators/depth 两个出路并标注总字符数
+    expect(out).toContain(`共 ${bigText.length} 字符`);
+    expect(out).toContain("depth");
     // 16KB 之外的 ref 仍命中 aria 表 → 折算 role+name 定位链
     await byName("uitest_act").execute(CTX, { action: "click", ref: "e99" });
     expect(page.getByRole).toHaveBeenCalledWith("button", { name: "深处按钮" });
@@ -519,6 +525,92 @@ describe("uitest_snapshot", () => {
     });
     await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
     expect(await byName("uitest_snapshot").execute(CTX, {})).toBe(text);
+  });
+
+  it("定向快照：locators 唯一命中 → 取该元素子树，depth 透传", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const rowSnap = '- row [ref=e18]:\n  - cell "订单0" [ref=e19]';
+    page.roleLocator.ariaSnapshot.mockResolvedValue(rowSnap);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "role", role: "row" }],
+      depth: 4,
+    });
+    expect(out).toBe(rowSnap);
+    expect(page.getByRole).toHaveBeenCalledWith("row", undefined);
+    expect(page.roleLocator.ariaSnapshot).toHaveBeenCalledWith({
+      mode: "ai",
+      timeout: 5000,
+      depth: 4,
+    });
+  });
+
+  it("定向快照：命中多个元素 → fail 给出细化建议", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: ARIA_SAMPLE,
+      roleCount: 3,
+    });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "role", role: "row" }],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("命中 3 个元素");
+    expect(toolResultText(out)).toContain("nth-child");
+    expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("定向快照：零命中 → fail 受控文案", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: ARIA_SAMPLE,
+      roleCount: 0,
+    });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "role", role: "row" }],
+    });
+    expect(toolResultText(out)).toContain("定向快照失败");
+    expect(toolResultText(out)).toContain("定位链未命中");
+  });
+
+  it("定向快照：目标在取快照前消失 → fail「读取页面快照失败」", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    page.roleLocator.ariaSnapshot.mockRejectedValue(
+      new Error("Selector does not match any element"),
+    );
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "role", role: "row" }],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("读取页面快照失败");
+  });
+
+  it("locators 传空数组 → 按整页处理", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, { locators: [] });
+    expect(out).toBe(ARIA_SAMPLE);
+    expect(page.bodyLocator.ariaSnapshot).toHaveBeenCalledTimes(1);
+    expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("depth 只收 1–20 的整数", () => {
+    const { byName } = makeHarness();
+    const schema = byName("uitest_snapshot").parameters as {
+      safeParse(input: unknown): { success: boolean };
+    };
+    expect(schema.safeParse({ depth: 0 }).success).toBe(false);
+    expect(schema.safeParse({ depth: 21 }).success).toBe(false);
+    expect(schema.safeParse({ depth: 2.5 }).success).toBe(false);
+    expect(schema.safeParse({ depth: 20 }).success).toBe(true);
   });
 });
 

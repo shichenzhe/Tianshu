@@ -21,6 +21,10 @@
  *   1.65.1 默认模式不输出 ref）；act 加 iframe 子树过渡守卫（按快照缩
  *   进结构判定 inFrame，不看 ref 前缀——主 frame 整页导航后 ref 同样
  *   带 f 前缀），按 ref 失败文案引导 locators 直供；
+ * - PA 批 1（Task 3）：snapshot 定向与深度参数——locators 非空数组=
+ *   定向取该元素子树（resolveLocator 唯一命中，多命中/零命中 fail 受
+ *   控文案），depth 透传 ariaSnapshot（1–20 整数）；超 16KB 截断文案
+ *   指向这两参数；aria 表更新语义不变（定向只增补是 Task 4）；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -63,12 +67,14 @@ import {
   parseAriaSnapshot,
   parseCaseConfig,
   parseSteps,
+  resolveLocator,
   runTestSteps,
   serializeCaseConfig,
   serializeSteps,
   type AriaElement,
   type LocatorHint,
   type LocatorChain,
+  type PlaywrightLocatorLike,
   type PlaywrightPageLike,
   type StepOutcome,
   type UitestCaseConfig,
@@ -105,6 +111,8 @@ const NO_SESSION =
 const SNAPSHOT_FEED_MAX_CHARS = 16 * 1024;
 /** 快照超时（ms）：ai 模式快照生成较慢，显式限时防挂死 */
 const SNAPSHOT_TIMEOUT_MS = 5000;
+/** 快照 depth 上限（PA 批 1 Task 3）：1–20 整数，防超深全树重拍 */
+const SNAPSHOT_DEPTH_MAX = 20;
 
 /** IPC 广播面（T9 薄壳注入 sendScreencastFrame；测试注入 mock）：screencast
  *  帧通道之外扩 run 完成事件（P2 终审修 4）——save_case 验证重放落 run 行
@@ -148,7 +156,7 @@ export interface UitestToolsDeps {
 /** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
  *  playwright Locator 自带此方法，局部结构收窄消费（不改 core 接口）。
  *  PA 批 1（D1）：快照改走 ai 模式（1.65.1 默认模式不输出 ref）——
- *  options 带 mode/timeout；depth 透传留 Task 3 接线 */
+ *  options 带 mode/timeout；depth 透传已接线（Task 3 定向与深度参数） */
 interface AriaSnapshotArgs {
   mode: "ai";
   timeout: number;
@@ -167,6 +175,53 @@ function describeCause(cause: unknown): string {
  *  与 uitest-ipc 同款单份各持（两文件互不 import 内部助手）） */
 function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
+}
+
+/** 快照目标解析结果（PA 批 1 Task 3）：ok=可取快照的 locator 面；
+ *  ok=false 时 result 为受控 fail（照 SessionResolution 先例） */
+type SnapshotTargetResolution =
+  | { ok: true; target: AriaSnapshotFace }
+  | { ok: false; result: ReturnType<typeof fail> };
+
+/**
+ * 快照目标解析（PA 批 1 Task 3 定向与深度参数）：locators 非空数组=
+ * 定向取该元素子树——resolveLocator 链内首个 count()>0 者胜出，命中
+ * 多个 fail 细化建议（css :nth-child/改取容器），零命中（「定位链未
+ * 命中」）fail 受控文案；空数组/缺省=整页 body。「是否定向」口径
+ * （非空数组）为 Task 4 aria 表定向增补依赖的同一判定。
+ */
+async function resolveSnapshotTarget(
+  page: PlaywrightPageLike,
+  locators: LocatorChain | undefined,
+): Promise<SnapshotTargetResolution> {
+  const chain = locators ?? [];
+  if (chain.length === 0) {
+    return {
+      ok: true,
+      target: page.locator("body") as unknown as AriaSnapshotFace,
+    };
+  }
+  let locator: PlaywrightLocatorLike;
+  try {
+    locator = await resolveLocator(page, chain);
+  } catch (cause) {
+    return {
+      ok: false,
+      result: fail(
+        `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
+      ),
+    };
+  }
+  const n = await locator.count();
+  if (n > 1) {
+    return {
+      ok: false,
+      result: fail(
+        `定向快照失败：定位命中 ${n} 个元素（须唯一）——请用 css 细化（如 :nth-child），或改取其容器`,
+      ),
+    };
+  }
+  return { ok: true, target: locator as unknown as AriaSnapshotFace };
 }
 
 /** locale 现读（locale 功能批）：deps 面缺省/抛错 → undefined（newContext
@@ -508,30 +563,49 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     },
   };
 
-  const snapshot: ToolDefinition<Record<string, never>> = {
+  const snapshot: ToolDefinition<{
+    locators?: LocatorChain;
+    depth?: number;
+  }> = {
     name: "uitest_snapshot",
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
       "页面变化（导航/刷新）后 ref 失效需重拍" +
-      "；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）",
-    parameters: z.object({}),
+      "；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）" +
+      "；大页面可先传 depth:3 看结构，再用 locators 定向子树下钻（locators 须唯一命中）",
+    parameters: z.object({
+      locators: locatorChainSchema
+        .optional()
+        .describe("只取该元素的子树，须唯一命中，缺省整页"),
+      depth: z
+        .number()
+        .int()
+        .min(1)
+        .max(SNAPSHOT_DEPTH_MAX)
+        .optional()
+        .describe(
+          "从目标元素起算的最大深度，缺省不限，大页面先 3 看结构再下钻",
+        ),
+    }),
     kind: "read",
-    execute: async (ctx) => {
+    execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
+      const resolution = await resolveSnapshotTarget(s.page, args.locators);
+      if (!resolution.ok) return resolution.result;
       let raw: string;
       try {
-        const body = s.page.locator("body") as unknown as AriaSnapshotFace;
-        raw = await body.ariaSnapshot({
+        raw = await resolution.target.ariaSnapshot({
           mode: "ai",
           timeout: SNAPSHOT_TIMEOUT_MS,
+          ...(args.depth !== undefined ? { depth: args.depth } : {}),
         });
       } catch (cause) {
         return fail(`读取页面快照失败: ${describeCause(cause)}`);
       }
       ariaTable.set(s.sessionId, parseAriaSnapshot(raw));
       return raw.length > SNAPSHOT_FEED_MAX_CHARS
-        ? `${raw.slice(0, SNAPSHOT_FEED_MAX_CHARS)}\n…（快照超 16KB 已截断）`
+        ? `${raw.slice(0, SNAPSHOT_FEED_MAX_CHARS)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
         : raw;
     },
   };

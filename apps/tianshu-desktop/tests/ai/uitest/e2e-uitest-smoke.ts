@@ -181,7 +181,9 @@
  *   ④失败步补捕：带 frames 的失败步补捕框内 aria 快照（含「只在最里
  *   层」，不含主页面与诱饵文案），无 frames 照旧补捕主页面；⑤元素级
  *   截图与插值：带 frames 的 screenshot 断言对框内元素取图并捕获基线
- *   （PNG 魔数），frames 各层定位链里的 ${变量} 插值后仍定位到框内。
+ *   （PNG 魔数 + 尺寸=框内元素框、非诱饵定框 600×120——三层同 id，尺寸
+ *   是「截到框内」的判别），frames 各层定位链里的 ${变量} 插值后仍定位
+ *   到框内。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -841,12 +843,14 @@ const IFRAME_PAGE_HTML = [
 ].join("\n");
 
 /** PA 批 2 路径 O 夹具：诱饵元素组——顶层页与中间页共用，与最里层同 id、
- *  文案不同；点击只把本页 #n 改成「诱饵被点」 */
+ *  文案不同；点击只把本页 #n 改成「诱饵被点」。#only-frame 是 600×120
+ *  定框（最里层保持自然尺寸）——frames 被忽略时元素级截图截到诱饵，尺寸
+ *  对不上即红 */
 const FRAME_DECOY_BODY = [
   "<button id=\"inner-btn\" onclick=\"document.getElementById('n').textContent='诱饵被点'\">诱饵按钮</button>",
   '<span id="n">诱饵计数</span>',
   '<input id="inner-input">',
-  '<p id="only-frame">诱饵段落</p>',
+  '<p id="only-frame" style="width:600px;height:120px">诱饵段落</p>',
 ].join("");
 
 /** PA 批 2 路径 O 夹具：最里层页——点击把 #n 改成「1」 */
@@ -4584,7 +4588,8 @@ async function runPathOChain(
 }
 
 /** 判别力：同一动作不带 frames → 点击落到顶层诱饵、随后的断言失败（旧端
- *  或陈旧 dist 剥掉 frames 后的形态是假红，不是假绿） */
+ *  或陈旧 dist 剥掉 frames 后的形态是假红，不是假绿）；必败断言带
+ *  timeoutMs: 300——必败，不必等缺省 30 秒轮询窗 */
 async function runPathOBare(
   page: Page,
   core: CoreModule,
@@ -4601,6 +4606,7 @@ async function runPathOBare(
         matcher: "text",
         locators: [css("#n")],
         args: { text: "1" },
+        timeoutMs: 300,
       },
     ],
     { assertUrl },
@@ -4758,7 +4764,10 @@ async function runPathORecapture(
 }
 
 /** 场景四：元素级截图与插值——带 frames 的 screenshot 断言对框内元素取图
- *  并捕获为基线；frames 里的 ${变量} 被插值后仍定位到框内 */
+ *  并捕获为基线；frames 里的 ${变量} 被插值后仍定位到框内。尺寸判别：
+ *  passed/「已捕获基线」/PNG 魔数对诱饵图同样成立（三层同 id），「截到的
+ *  是框内元素」靠基线尺寸=框内 #only-frame 元素框（各允许 1px）且不是
+ *  诱饵定框 600×120 来分辨 */
 async function runPathOScreenshotAndVars(
   page: Page,
   core: CoreModule,
@@ -4799,17 +4808,43 @@ async function runPathOScreenshotAndVars(
     shot.outcomes[1]?.detail !== "已捕获基线" ||
     saved.length !== 1 ||
     first === undefined ||
-    first.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
-    (await frameText(innerLocator(page, "#n"))) !== "1"
+    first.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a"
   ) {
     fail(
       "路径O 元素级截图与插值",
-      `期望 passed、捕获 1 张 PNG 基线、插值后点到框内，实为 ${JSON.stringify(shot.outcomes.map((o) => [o.index, o.status, o.detail]))} saved=${saved.length}`,
+      `期望 passed、捕获 1 张 PNG 基线，实为 ${JSON.stringify(shot.outcomes.map((o) => [o.index, o.status, o.detail]))} saved=${saved.length}`,
+    );
+  }
+  // 尺寸判别（IHDR 经 core.readPngSize 读——路径 K 同款）：三层同 id 的
+  // #only-frame，上方几关对诱饵图同样成立；诱饵是 600×120 定框、框内是
+  // 自然尺寸，基线尺寸须等于框内元素框（各允许 1px）且不是 600×120
+  const baseline = core.readPngSize(first);
+  const innerBox = await innerLocator(page, "#only-frame").boundingBox();
+  const innerSize =
+    innerBox === null
+      ? "无（boundingBox null）"
+      : `${innerBox.width}×${innerBox.height}`;
+  if (
+    innerBox === null ||
+    Math.abs(baseline.width - innerBox.width) > 1 ||
+    Math.abs(baseline.height - innerBox.height) > 1 ||
+    (baseline.width === 600 && baseline.height === 120)
+  ) {
+    fail(
+      "路径O 元素级截图与插值",
+      `期望基线尺寸=框内 #only-frame 元素框（宽高各允许 1px 误差）且不是诱饵定框 600×120，实为基线 ${baseline.width}×${baseline.height}、元素框 ${innerSize}`,
+    );
+  }
+  const innerCount = await frameText(innerLocator(page, "#n"));
+  if (innerCount !== "1") {
+    fail(
+      "路径O 元素级截图与插值",
+      `期望插值后点击落在框内（框内 #n=1），实为「${innerCount}」`,
     );
   }
   pass(
     "路径O 元素级截图与插值",
-    "带 frames 的 screenshot 断言对框内元素取图并捕获基线（PNG）；frames 中的 ${frameSel} 插值后点击落在框内",
+    `带 frames 的 screenshot 断言对框内元素取图并捕获基线（PNG ${baseline.width}×${baseline.height}=框内 #only-frame 元素框，非诱饵定框 600×120）；frames 中的 \${frameSel} 插值后点击落在框内`,
   );
 }
 

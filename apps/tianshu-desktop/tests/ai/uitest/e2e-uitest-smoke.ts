@@ -169,21 +169,25 @@
  *   （steps-editor.test.tsx 子列表菜单滤循环/分支 + step-forms.test.tsx
  *   firstIncompleteStep 块递归），裁定见 task-7-report。
  * - 路径 O frame 执行面五场景（PA 批 2 Task 5 收口门，spec 2026-12-10
- *   §4/§15）：跨域嵌套两层 iframe（两个随机端口服务即两个 origin；顶层
- *   页与中间页各放一组与最里层同 id 的诱饵元素，最里层才是真目标——
- *   frames 被忽略或剥离时点击落到诱饵，读回框内与诱饵计数即分辨）上
- *   直跑 runTestSteps + makePlaywrightDriver（路径 A 同形状）——①正链：
- *   带 frames 的点击/填写/断言/等待/取值全 passed（框内计数 1、两层
- *   诱饵均未被点、extract 取到框内段落）+ 一层 frame 内点击生效；②判别
- *   力：同一动作去掉 frames 后点击落到顶层诱饵、断言 failed（frames 被
- *   剥离时是假红不是假绿）；③路径错误立即失败：某层命中多个 iframe、
- *   指向非 iframe（带 not: true 仍 failed、未被反转）两态均不等轮询窗；
- *   ④失败步补捕：带 frames 的失败步补捕框内 aria 快照（含「只在最里
- *   层」，不含主页面与诱饵文案），无 frames 照旧补捕主页面；⑤元素级
- *   截图与插值：带 frames 的 screenshot 断言对框内元素取图并捕获基线
- *   （PNG 魔数 + 尺寸=框内元素框、非诱饵定框 600×120——三层同 id，尺寸
- *   是「截到框内」的判别），frames 各层定位链里的 ${变量} 插值后仍定位
- *   到框内。
+ *   §4/§15）：跨源嵌套两层 iframe（两个随机端口服务即两个 origin，都是
+ *   127.0.0.1——跨源、同站，没有进程隔离；跨站只有 PA 批 2 终审的一次性
+ *   探针，未固化进 E2E。顶层页与中间页各放一组与最里层同 id 的诱饵元素，
+ *   最里层才是真目标——frames 被忽略或剥离时点击落到诱饵，读回框内与
+ *   诱饵计数即分辨）上直跑 runTestSteps + makePlaywrightDriver（路径 A
+ *   同形状）——①正链：带 frames 的点击/填写/断言/等待/取值全 passed（框
+ *   内计数 1、两层诱饵均未被点、extract 取到框内段落）+ 一层 frame 内点
+ *   击生效；②判别力：同一动作去掉 frames 后点击落到顶层诱饵、断言
+ *   failed（frames 被剥离时，这种正向步骤是假红不是假绿；否定断言等面
+ *   上的假绿见 spec §13 第 2 项）；③路径错误立即失败：某层命中多个
+ *   iframe、指向非 iframe（带 not: true 仍 failed、未被反转），8 秒时间
+ *   闸只对「不唯一」一态有判别力（「非 iframe」一态自带 timeoutMs: 300，
+ *   靠状态与文案判别）；④失败步补捕：带 frames 的失败步补捕框内 aria
+ *   快照（含「只在最里层」，不含主页面与诱饵文案），无 frames 照旧补捕
+ *   主页面；⑤元素级截图与插值：带 frames 的 screenshot 断言对框内元素
+ *   取图并捕获基线（PNG 魔数 + 尺寸=框内元素框、非诱饵定框 600×120——
+ *   三层同 id，尺寸是「截到框内」的判别），frames 第 1 层定位链里的
+ *   ${变量} 插值后仍定位到框内（只钉第 1 层；各层同一条插值链路，单测
+ *   interpolate.test 覆盖）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -4421,9 +4425,10 @@ async function runPathN(
   );
 }
 
-// —— 路径 O：PA 批 2 frame 执行面五场景（跨域嵌套两层 iframe） ——
+// —— 路径 O：PA 批 2 frame 执行面五场景（跨源嵌套两层 iframe） ——
 
-/** PA 批 2 路径 O 的跨域嵌套夹具：originA 的 /top 嵌 <iframe id="outer"> →
+/** PA 批 2 路径 O 的跨源嵌套夹具（两个 127.0.0.1 随机端口——跨源、同站，
+ *  没有进程隔离）：originA 的 /top 嵌 <iframe id="outer"> →
  *  originB 的 /outer 嵌 <iframe id="nested"> → originA 的 /inner（真正的
  *  目标元素）；顶层与中间层各放一组同 id 诱饵。/two 放两个同类 iframe（路径
  *  不唯一场景） */
@@ -4484,7 +4489,7 @@ const frameText = async (
 ): Promise<string> => (await locator.innerText()).trim();
 
 /** 场景一：正链——两层与一层 frame 内的点击、填写、断言、等待、取值全
- *  passed；读回框内计数与诱饵计数；不带 frames 重跑同一动作须落到诱饵 */
+ *  passed；读回框内计数与诱饵计数（不带 frames 的对照在场景二） */
 async function runPathOChain(
   page: Page,
   core: CoreModule,
@@ -4583,13 +4588,14 @@ async function runPathOChain(
     fail("路径O frame 执行面", `读回不符：${failed.join("、")}`);
   pass(
     "路径O frame 执行面",
-    "跨域嵌套两层 iframe：带 frames 的点击/填写/断言/等待/取值全 passed，框内计数 1、两层诱饵均未被点；extract 取到框内段落",
+    "跨源嵌套两层 iframe（两个 127.0.0.1 端口，同站）：带 frames 的点击/填写/断言/等待/取值全 passed，框内计数 1、两层诱饵均未被点；extract 取到框内段落",
   );
 }
 
-/** 判别力：同一动作不带 frames → 点击落到顶层诱饵、随后的断言失败（旧端
- *  或陈旧 dist 剥掉 frames 后的形态是假红，不是假绿）；必败断言带
- *  timeoutMs: 300——必败，不必等缺省 30 秒轮询窗 */
+/** 场景二（判别力）：同一动作不带 frames → 点击落到顶层诱饵、随后的断言
+ *  失败（旧端或陈旧 dist 剥掉 frames 后，这种正向动作/断言的形态是假红，
+ *  不是假绿——只对本场景的正向步骤成立，否定断言等面上的假绿见 spec
+ *  §13 第 2 项）；必败断言带 timeoutMs: 300——必败，不必等缺省 30 秒轮询窗 */
 async function runPathOBare(
   page: Page,
   core: CoreModule,
@@ -4625,12 +4631,15 @@ async function runPathOBare(
   }
   pass(
     "路径O 不带 frames 落到诱饵",
-    "同一动作去掉 frames 后点击落到顶层诱饵、断言失败——frames 被剥离时不会假绿",
+    "同一动作去掉 frames 后点击落到顶层诱饵、断言失败——frames 被剥离时这种正向步骤不会假绿",
   );
 }
 
-/** 场景二：路径错误立即失败——不唯一、指向非 iframe（同时带 not: true）、
- *  都不等轮询窗；窗尽前返回才有判别力（act 缺省窗 10 秒） */
+/** 场景三：路径错误立即失败——不唯一、指向非 iframe（同时带 not: true）。
+ *  下方 8 秒闸只对「不唯一」一态有判别力：它的错误若被轮询吞掉，要等满
+ *  act 的 10 秒缺省窗才返回。「非 iframe」一态自带 timeoutMs: 300，被吞
+ *  也在约 0.3 秒内返回，时间闸拦不住——它靠状态与文案判别（被吞则
+ *  passed:false 经 not 反转成 passed，detail 也不含「无法进入」） */
 async function runPathOPathErrors(
   page: Page,
   core: CoreModule,
@@ -4690,7 +4699,9 @@ async function runPathOPathErrors(
       `非 iframe：期望 failed 且 detail 含「无法进入」与 Playwright 原因，实为 ${JSON.stringify(notFrame.outcomes[1])}`,
     );
   }
-  // 两次 goto 各带 500ms 稳定窗；若任一错误被轮询吞掉，至少多出 act 的 10 秒窗
+  // 两次 goto 各带 500ms 稳定窗；8 秒闸只对「不唯一」一态有判别力——它的
+  // 错误若被轮询吞掉，至少多出 act 的 10 秒缺省窗（「非 iframe」一态自带
+  // timeoutMs: 300，被吞也快，拦不住——由上面的状态与文案断言把关）
   if (elapsed >= 8_000) {
     fail(
       "路径O 路径错误立即失败",
@@ -4699,11 +4710,11 @@ async function runPathOPathErrors(
   }
   pass(
     "路径O 路径错误立即失败",
-    `不唯一与非 iframe 两态均立即 failed（共耗时 ${elapsed}ms）；非 iframe 一态带 not: true 仍 failed，未被反转成通过`,
+    `不唯一与非 iframe 两态均 failed、detail 带各自的路径错误文案（共耗时 ${elapsed}ms，在 8 秒闸内——该闸只对「不唯一」一态有判别力）；非 iframe 一态带 not: true 仍 failed，未被反转成通过`,
   );
 }
 
-/** 场景三：失败步补捕——框内失败的步骤补捕到框内快照（不含主页面与诱饵
+/** 场景四：失败步补捕——框内失败的步骤补捕到框内快照（不含主页面与诱饵
  *  文案）；主 frame 失败的步骤照旧补捕主页面 */
 async function runPathORecapture(
   page: Page,
@@ -4763,11 +4774,12 @@ async function runPathORecapture(
   );
 }
 
-/** 场景四：元素级截图与插值——带 frames 的 screenshot 断言对框内元素取图
- *  并捕获为基线；frames 里的 ${变量} 被插值后仍定位到框内。尺寸判别：
- *  passed/「已捕获基线」/PNG 魔数对诱饵图同样成立（三层同 id），「截到的
- *  是框内元素」靠基线尺寸=框内 #only-frame 元素框（各允许 1px）且不是
- *  诱饵定框 600×120 来分辨 */
+/** 场景五：元素级截图与插值——带 frames 的 screenshot 断言对框内元素取图
+ *  并捕获为基线；frames 第 1 层定位链里的 ${变量} 被插值后仍定位到框内
+ *  （E2E 只钉第 1 层——各层走同一条插值链路，单测 interpolate.test 覆
+ *  盖）。尺寸判别：passed/「已捕获基线」/PNG 魔数对诱饵图同样成立（三层
+ *  同 id），「截到的是框内元素」靠基线尺寸=框内 #only-frame 元素框（各允
+ *  许 1px）且不是诱饵定框 600×120 来分辨 */
 async function runPathOScreenshotAndVars(
   page: Page,
   core: CoreModule,
@@ -4848,7 +4860,8 @@ async function runPathOScreenshotAndVars(
   );
 }
 
-/** 路径 O：frame 执行面（spec §4/§15）——两个随机端口服务即两个 origin */
+/** 路径 O：frame 执行面（spec §4/§15）——两个随机端口服务即两个 origin
+ *  （都是 127.0.0.1：跨源、同站） */
 async function runPathO(
   browser: Browser,
   core: CoreModule,
@@ -5587,9 +5600,9 @@ async function main(): Promise<number> {
     // branch op=eq 命中臂——工程版批 7 Task 7 收口门；编辑产物
     // serializeSteps 经真 IPC caseUpdate 写径落库 → 真 replayCase）
     await runPathN(pathD.workspaceId, pageUrl, core);
-    // ⑰ 路径 O：PA 批 2 frame 执行面——跨域嵌套两层 iframe 上带 frames 的
-    // 步骤真跑（正链/不带 frames 落到诱饵/路径错误立即失败/失败步补捕/
-    // 元素级截图与插值）
+    // ⑰ 路径 O：PA 批 2 frame 执行面——跨源嵌套两层 iframe（两个
+    // 127.0.0.1 端口，同站）上带 frames 的步骤真跑（正链/不带 frames 落到
+    // 诱饵/路径错误立即失败/失败步补捕/元素级截图与插值）
     await runPathO(browser, core, assertUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});

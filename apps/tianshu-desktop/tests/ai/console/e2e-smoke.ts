@@ -1779,8 +1779,9 @@ async function runTeamChains(
   }
 
   // —— ⑥-b frame 执行面（PA 批 2，spec §13 第 3 项：contentFrame 在 server
-  //    执行链所用浏览器上可用）：两个随机端口 = 两个 origin 的跨域嵌套
-  //    iframe；目标按钮只放最里层，顶层放一个同 id 诱饵。core dist 陈旧时
+  //    执行链所用浏览器上可用）：两个随机端口 = 两个 origin 的跨源嵌套
+  //    iframe（都是 127.0.0.1——跨源、同站，没有进程隔离）；目标按钮只放
+  //    最里层，顶层与中间层各放一个同 id 诱饵。core dist 陈旧时
   //    frames 被 zod 剥掉——click 落到顶层诱饵、断言失败，是红不是假绿
   let framePortA = 0;
   let framePortB = 0;
@@ -1903,7 +1904,7 @@ async function runTeamChains(
     }
     pass(
       `${label} ⑥-b frame 执行面`,
-      `runId=${frameRun.id.slice(0, 8)}… 带 frames 的点击与断言在跨域嵌套两层 iframe 内 passed，步骤快照逐字保留 frames`,
+      `runId=${frameRun.id.slice(0, 8)}… 带 frames 的点击与断言在跨源嵌套两层 iframe（两个 127.0.0.1 端口，同站）内 passed，步骤快照逐字保留 frames`,
     );
   } finally {
     for (const server of [frameA, frameB]) {

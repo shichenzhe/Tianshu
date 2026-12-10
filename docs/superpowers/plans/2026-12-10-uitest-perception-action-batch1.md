@@ -575,6 +575,23 @@ EOF
     if (!scoped.includes("点我加一") || !scoped.includes("[ref=")) {
       fail("路径C 定向快照", `定向子树快照异常：${scoped.slice(0, 200)}`);
     }
+    // 定向快照只增补：整页里拿到的其它 ref 在下钻后仍可用（替换语义下此处「ref 未命中」）
+    const nameRef = /- textbox "姓名"[^\n]*\[ref=([^\]]+)\]/.exec(snapshot)?.[1];
+    if (!nameRef) {
+      fail(
+        "路径C aria 表增补",
+        `未从快照解析出「姓名」输入框的 ref：${snapshot.slice(0, 300)}`,
+      );
+    }
+    await runTool("uitest_act", { action: "fill", ref: nameRef, value: "pa1" });
+    const nameCheck = await runTool("uitest_expect", {
+      matcher: "value",
+      args: { value: "pa1" },
+      locators: [{ by: "css", selector: "#name" }],
+    });
+    if (nameCheck !== "断言通过") {
+      fail("路径C aria 表增补", `期望「断言通过」实为「${nameCheck}」`);
+    }
     const snapshotTool = tools.find((t) => t.name === "uitest_snapshot") as unknown as ToolDefinition<
       Record<string, unknown>
     >;
@@ -610,7 +627,9 @@ EOF
     }
 ```
 
-同时把文件头注释里路径 C 一行改为：`open → snapshot（含按钮 aria 文本与 ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth / locators / 多命中被拒）→ 整页导航后按 ref 点击仍成功 → act → expect visible → screenshot`；把末尾 `pass("路径C 工具直调", …)` 的文案同步成含「按 ref 点击」与「导航后按 ref 点击」。
+同时把文件头注释里路径 C 一行改为：`open → snapshot（含按钮 aria 文本与 ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth / locators / 多命中被拒）→ 定向下钻后整页旧 ref 仍可用 → 整页导航后按 ref 点击仍成功 → act → expect visible → screenshot`；把末尾 `pass("路径C 工具直调", …)` 的文案同步成含「按 ref 点击」「下钻后旧 ref 可用」与「导航后按 ref 点击」。
+
+「定向只增补」那段用整页快照里「姓名」输入框的 ref（它不在 `#inc` 的定向子树里）——替换语义下这里会「ref 未命中」，所以有区分力；按 `incRef` 点击没有区分力。
 
 导航后那段插在多命中检查之后——整页导航会把测试页的计数重置为 0，随后的按 ref 点击得到「计数：1」；再往后的既有流程（css 点击 `#inc`、`#later` 可见、截图）不受影响。
 
@@ -647,10 +666,11 @@ EOF
 
 - [ ] **Step 2: 台账登记批 1 之后仍悬空的存量缺陷**
 
-在 P2 表末尾加一行（D1 已由本批清偿，不登记）：
+在 P2 表末尾加两行（D1 已由本批清偿，不登记；第二行是 Task 5 前置核查发现的浏览器缓存缺陷）：
 
 ```markdown
 | P2-3 | uitest 存量缺陷四项（PA spec §0.2）：D2 iframe 内元素不可见不可操作 / D3 对话框被静默取消 / D4 录制勾选框与文件输入产出非法步骤 / D5 iframe 内点链接录出让顶层跳走的 goto | PA spec 2026-12-10 读码与实测 | PA 批 2–5 清偿（D2 批 2–3、D3 批 4、D4/D5 批 5） |
+| P2-4 | uitest 浏览器缓存半截不降级：`binary-resolver.ts` 的「自愈收编」与 cached 判定只看可执行在不在——标记与 chrome.exe 都在但缺主 DLL 时恒判 cached，launch 报 `spawn UNKNOWN` 而不降级系统 Edge（源码注释原标「风险接受」，2026-12-10 本机应验）；无缓存时慢网下每次要等满下载超时才降级 | PA 批 1 Task 5 前置核查发现 | 清偿另批：收编与 cached 判定加伴随文件校验，坏目录先移除再重下 |
 ```
 
 - [ ] **Step 3: 全量校验**
@@ -668,7 +688,7 @@ Expected: `tests/uitest` 与 core `uitest` 目录下的用例全绿；typecheck 
 ```bash
 git add docs/superpowers/specs/README.md docs/architecture/complexity-budget.md
 git commit -m "$(cat <<'EOF'
-docs(uitest): PA 批1 Task 6——代号索引加 PA 行，台账登记 D2–D5
+docs(uitest): PA 批1 Task 6——代号索引加 PA 行，台账登记 D2–D5 与浏览器缓存缺陷
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF

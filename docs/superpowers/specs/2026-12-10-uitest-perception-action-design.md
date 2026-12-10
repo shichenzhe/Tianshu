@@ -106,7 +106,7 @@
 - `parseAriaSnapshot` 的行正则对 ai 模式输出无需改动（已对照实测输出）。
 - **折算规则补一条**：ai 模式会给无名容器也发 ref。`ariaToLocatorChain` 对「无可访问名称且不属于交互控件」的元素返回空链，工具引导改用 `locators` 直供（如 css）。交互控件的角色集合在 `aria.ts` 里显式列出（button、link、textbox、checkbox、radio、combobox、tab、option、menuitem 等）；无名交互控件维持现款的裸 role 折算。不补这一条，模型会拿容器的 ref 去操作，失败文案又提示「重新快照」，陷入重拍循环。
 - **iframe 内元素的过渡守卫（批 3 放开前）**：`parseAriaSnapshot` 给位于 iframe 子树内的元素标 `inFrame: true`——按快照的缩进结构判定（role 为 `iframe` 的元素行之下、缩进更深的元素行；iframe 元素自身属于父文档，不标）；`uitest_act` 对这类 ref 明确拒绝并引导 `locators` 直供。**不按 ref 前缀判定**：主 frame 整页导航后的 ref 同样是 `f<N>e<M>` 形态（§0.3），按前缀拒会把跳转后的整页主元素一并拒掉。
-- 回归守护：E2E 路径 C 增加断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝、整页导航后带 `f` 前缀的 ref 按 ref 点击仍成功。
+- 回归守护：E2E 路径 C 增加断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝、定向快照后整页里的其它 ref 仍可用（增补而非替换）、整页导航后带 `f` 前缀的 ref 按 ref 点击仍成功。
 
 **ref 的有效期契约**
 

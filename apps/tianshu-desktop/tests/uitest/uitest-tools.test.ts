@@ -7,6 +7,9 @@
  * （Review Focus 4）。host/repo/screencast/driver（mock page 经真实
  * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
  * UitestHost（launch mock）验端到端受控文案。
+ * PA 批 1（Task 2）：snapshot ai 模式/5s 超时实参钉、无 ref 快照原样
+ * 回喂、iframe ref 过渡守卫、无名非交互 ref 折算 fail、按 ref 失败
+ * 直供引导文案。
  */
 import {
   existsSync,
@@ -496,6 +499,26 @@ describe("uitest_snapshot", () => {
     const out = await harness.byName("uitest_snapshot").execute(CTX, {});
     expect(toolResultText(out)).toMatch(/先调用 uitest_open/);
   });
+
+  it("以 ai 模式取快照并带 5 秒超时（D1：默认模式无 ref）", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    expect(page.bodyLocator.ariaSnapshot).toHaveBeenCalledWith({
+      mode: "ai",
+      timeout: 5000,
+    });
+  });
+
+  it("快照不含任何 ref → 原样返回，不报错", async () => {
+    const text = '- heading "空页"';
+    const { byName } = makeHarness({
+      page: makePage({ bodyText: "x", ariaSnapshot: text }),
+    });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    expect(await byName("uitest_snapshot").execute(CTX, {})).toBe(text);
+  });
 });
 
 describe("uitest_act", () => {
@@ -507,6 +530,52 @@ describe("uitest_act", () => {
     await harness.byName("uitest_snapshot").execute(CTX, {});
     return harness;
   }
+
+  it("ref 位于 iframe 内（f<N>e<M> 形态）→ fail 指名暂不支持并引导直供", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "内层" [ref=f1e3]',
+    });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f1e3",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("iframe");
+    expect(toolResultText(out)).toContain("locators 直供");
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("无名非交互元素的 ref → fail 引导 locators 直供", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: "- generic [ref=e7]",
+    });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e7",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("无法折算定位链");
+    expect(toolResultText(out)).toContain("locators 直供");
+  });
+
+  it("按 ref 的动作失败 → 文案同时给出直供与重拍两条出路", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    page.roleLocator.click.mockRejectedValue(
+      new Error("strict mode violation"),
+    );
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(out)).toContain("strict mode violation");
+    expect(toolResultText(out)).toContain("locators 直供");
+    expect(toolResultText(out)).toMatch(/重新.*uitest_snapshot/);
+  });
 
   it("ref 折算：aria 表 → ariaToLocatorChain → driver.act 的 step.locators", async () => {
     const page = makePage({ bodyText: "登录成功", ariaSnapshot: ARIA_SAMPLE });

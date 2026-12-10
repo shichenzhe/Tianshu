@@ -17,6 +17,9 @@
  *   为语义定位链（R4：产物零 ref/idx）；
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
+ * - PA 批 1（Task 2）：snapshot 改走 Playwright ai 模式取 ref（D1——
+ *   1.65.1 默认模式不输出 ref）；act 加 iframe ref（f<N>e<M> 形态）过
+ *   渡守卫，按 ref 失败文案引导 locators 直供；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -99,6 +102,8 @@ const NO_SESSION =
   "当前会话没有活跃的测试浏览器页——先调用 uitest_open 打开页面";
 /** 快照回喂截断（16KB 字符；aria 表按全文解析，截断只影响回喂） */
 const SNAPSHOT_FEED_MAX_CHARS = 16 * 1024;
+/** 快照超时（ms）：ai 模式快照生成较慢，显式限时防挂死 */
+const SNAPSHOT_TIMEOUT_MS = 5000;
 
 /** IPC 广播面（T9 薄壳注入 sendScreencastFrame；测试注入 mock）：screencast
  *  帧通道之外扩 run 完成事件（P2 终审修 4）——save_case 验证重放落 run 行
@@ -140,9 +145,17 @@ export interface UitestToolsDeps {
 }
 
 /** ariaSnapshot 不在 PlaywrightPageLike 裁剪面内（T4 未纳入）——真实
- *  playwright Locator 自带此方法，局部结构收窄消费（不改 core 接口） */
+ *  playwright Locator 自带此方法，局部结构收窄消费（不改 core 接口）。
+ *  PA 批 1（D1）：快照改走 ai 模式（1.65.1 默认模式不输出 ref）——
+ *  options 带 mode/timeout；depth 透传留 Task 3 接线 */
+interface AriaSnapshotArgs {
+  mode: "ai";
+  timeout: number;
+  depth?: number;
+}
+
 interface AriaSnapshotFace {
-  ariaSnapshot(): Promise<string>;
+  ariaSnapshot(args: AriaSnapshotArgs): Promise<string>;
 }
 
 function describeCause(cause: unknown): string {
@@ -498,7 +511,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     name: "uitest_snapshot",
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
-      "页面变化（导航/刷新）后 ref 失效需重拍",
+      "页面变化（导航/刷新）后 ref 失效需重拍" +
+      "；iframe 内元素的 ref 形如 f1e3，暂不能按 ref 操作（请用 locators 直供）",
     parameters: z.object({}),
     kind: "read",
     execute: async (ctx) => {
@@ -507,7 +521,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       let raw: string;
       try {
         const body = s.page.locator("body") as unknown as AriaSnapshotFace;
-        raw = await body.ariaSnapshot();
+        raw = await body.ariaSnapshot({
+          mode: "ai",
+          timeout: SNAPSHOT_TIMEOUT_MS,
+        });
       } catch (cause) {
         return fail(`读取页面快照失败: ${describeCause(cause)}`);
       }
@@ -547,6 +564,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (!s.ok) return s.result;
       let locators: LocatorChain;
       if (args.ref !== undefined) {
+        // PA 批 1（过渡守卫）：ai 模式快照里 iframe 内元素 ref 形如
+        // f<数字>e<数字>——跨 frame 折算未支持，先于 aria 表查找直接
+        // 拒绝并引导 locators 直供（表里命中 f<N>e<M> 也不折算）
+        if (/^f\d+e/.test(args.ref)) {
+          return fail(
+            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`,
+          );
+        }
         const el = ariaTable
           .get(s.sessionId)
           ?.find((item) => item.ref === args.ref);
@@ -557,7 +582,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         }
         locators = ariaToLocatorChain(el);
         if (locators.length === 0) {
-          return fail(`ref「${args.ref}」无法折算定位链——请改用 locators 直供`);
+          return fail(
+            `ref「${args.ref}」无法折算定位链——请改用 locators 直供（如 css 选择器）`,
+          );
         }
       } else if (args.locators !== undefined) {
         locators = args.locators;
@@ -574,9 +601,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       try {
         await makePlaywrightDriver(s.page).act(step);
       } catch (cause) {
+        // PA 批 1：按 ref（args.ref !== undefined 判定）与直供 locators
+        // 分两支后缀——前缀单份，按 ref 失败给出直供与重拍两条出路
+        //（无名元素折算出的 role 定位链会多匹配是 ref 路径特有失败因）
         return fail(
           `动作 ${args.action} 失败: ${describeCause(cause)}` +
-            "——页面可能已变化，请重新 uitest_snapshot",
+            (args.ref !== undefined
+              ? "——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators 直供（如 css 选择器），或重新 uitest_snapshot"
+              : "——页面可能已变化，请重新 uitest_snapshot"),
         );
       }
       recordStep(s.sessionId, step);

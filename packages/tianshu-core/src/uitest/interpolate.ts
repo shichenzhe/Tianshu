@@ -53,6 +53,16 @@ function interpolateFrames(frames: FramePath, vars: InterpVars): FramePath {
   return frames.map((level) => interpolateChain(level, vars));
 }
 
+/** PA2：frames 字段的插值形态——步骤带 frames 才落键（无 frames 不落键） */
+function framesField(
+  step: { frames?: FramePath },
+  vars: InterpVars,
+): { frames?: FramePath } {
+  return step.frames === undefined
+    ? {}
+    : { frames: interpolateFrames(step.frames, vars) };
+}
+
 /** 全插值面：goto.url、act.value、hint 各字符串字段、expect.args、
  * wait.url/branch right。loop.over 是变量名（引用）非表达式，不插值。 */
 export function interpolateStep(
@@ -69,9 +79,7 @@ export function interpolateStep(
         ...(step.value !== undefined
           ? { value: interpolateString(step.value, vars) }
           : {}),
-        ...(step.frames !== undefined
-          ? { frames: interpolateFrames(step.frames, vars) }
-          : {}),
+        ...framesField(step, vars),
       };
     case "extract":
       return {
@@ -83,9 +91,7 @@ export function interpolateStep(
         ...(step.locators !== undefined
           ? { locators: interpolateChain(step.locators, vars) }
           : {}),
-        ...(step.frames !== undefined
-          ? { frames: interpolateFrames(step.frames, vars) }
-          : {}),
+        ...framesField(step, vars),
       };
     case "expect": {
       const args: Record<string, string | number> = {};
@@ -99,9 +105,7 @@ export function interpolateStep(
         ...(step.locators !== undefined
           ? { locators: interpolateChain(step.locators, vars) }
           : {}),
-        ...(step.frames !== undefined
-          ? { frames: interpolateFrames(step.frames, vars) }
-          : {}),
+        ...framesField(step, vars),
       };
     }
     case "wait":
@@ -116,9 +120,7 @@ export function interpolateStep(
         ...(step.locators !== undefined
           ? { locators: interpolateChain(step.locators, vars) }
           : {}),
-        ...(step.frames !== undefined
-          ? { frames: interpolateFrames(step.frames, vars) }
-          : {}),
+        ...framesField(step, vars),
       };
     case "branch":
       return {

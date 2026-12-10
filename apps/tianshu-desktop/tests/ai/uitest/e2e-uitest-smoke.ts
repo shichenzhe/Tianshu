@@ -3,8 +3,8 @@
  * 三期 T7 增路径 E/F；录制第二批 Task 6 增路径 G；工程版批 1 Task 13
  * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J；
  * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L；工程版批 6
- * Task 7 增路径 M）：真浏览器
- * 端到端验证——单进程跑完十二条路径，退出码即结果：
+ * Task 7 增路径 M；PA 批 2 Task 5 增路径 O）：真浏览器
+ * 端到端验证——单进程跑完十五条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -168,6 +168,20 @@
  *   递归保存闸——E2E 宿主无渲染层驱动面）由 Task 1 vitest 等价覆盖
  *   （steps-editor.test.tsx 子列表菜单滤循环/分支 + step-forms.test.tsx
  *   firstIncompleteStep 块递归），裁定见 task-7-report。
+ * - 路径 O frame 执行面五场景（PA 批 2 Task 5 收口门，spec 2026-12-10
+ *   §4/§15）：跨域嵌套两层 iframe（两个随机端口服务即两个 origin；顶层
+ *   页与中间页各放一组与最里层同 id 的诱饵元素，最里层才是真目标——
+ *   frames 被忽略或剥离时点击落到诱饵，读回框内与诱饵计数即分辨）上
+ *   直跑 runTestSteps + makePlaywrightDriver（路径 A 同形状）——①正链：
+ *   带 frames 的点击/填写/断言/等待/取值全 passed（框内计数 1、两层
+ *   诱饵均未被点、extract 取到框内段落）+ 一层 frame 内点击生效；②判别
+ *   力：同一动作去掉 frames 后点击落到顶层诱饵、断言 failed（frames 被
+ *   剥离时是假红不是假绿）；③路径错误立即失败：某层命中多个 iframe、
+ *   指向非 iframe（带 not: true 仍 failed、未被反转）两态均不等轮询窗；
+ *   ④失败步补捕：带 frames 的失败步补捕框内 aria 快照（含「只在最里
+ *   层」，不含主页面与诱饵文案），无 frames 照旧补捕主页面；⑤元素级
+ *   截图与插值：带 frames 的 screenshot 断言对框内元素取图并捕获基线
+ *   （PNG 魔数），frames 各层定位链里的 ${变量} 插值后仍定位到框内。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -231,7 +245,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createE2eReporter } from "../console/e2e-helpers.ts";
 
-import type { Browser, BrowserType } from "playwright-core";
+import type { Browser, BrowserType, Page } from "playwright-core";
 import type { UitestStep, UitestTrace } from "@tianshu/core";
 import type {
   ToolContext,
@@ -825,6 +839,27 @@ const IFRAME_PAGE_HTML = [
   "</script>",
   "</body></html>",
 ].join("\n");
+
+/** PA 批 2 路径 O 夹具：诱饵元素组——顶层页与中间页共用，与最里层同 id、
+ *  文案不同；点击只把本页 #n 改成「诱饵被点」 */
+const FRAME_DECOY_BODY = [
+  "<button id=\"inner-btn\" onclick=\"document.getElementById('n').textContent='诱饵被点'\">诱饵按钮</button>",
+  '<span id="n">诱饵计数</span>',
+  '<input id="inner-input">',
+  '<p id="only-frame">诱饵段落</p>',
+].join("");
+
+/** PA 批 2 路径 O 夹具：最里层页——点击把 #n 改成「1」 */
+const FRAME_INNER_HTML =
+  '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+  "<button id=\"inner-btn\" onclick=\"document.getElementById('n').textContent='1'\">内层按钮</button>" +
+  '<span id="n">0</span><input id="inner-input"><p id="only-frame">只在最里层</p>' +
+  "</body></html>";
+
+const htmlPage = (body: string): string =>
+  '<!doctype html><html><head><meta charset="utf-8"></head><body>' +
+  body +
+  "</body></html>";
 
 interface TestPageServer {
   port: number;
@@ -4382,6 +4417,423 @@ async function runPathN(
   );
 }
 
+// —— 路径 O：PA 批 2 frame 执行面五场景（跨域嵌套两层 iframe） ——
+
+/** PA 批 2 路径 O 的跨域嵌套夹具：originA 的 /top 嵌 <iframe id="outer"> →
+ *  originB 的 /outer 嵌 <iframe id="nested"> → originA 的 /inner（真正的
+ *  目标元素）；顶层与中间层各放一组同 id 诱饵。/two 放两个同类 iframe（路径
+ *  不唯一场景） */
+async function startFrameServers(): Promise<{
+  originA: string;
+  close(): Promise<void>;
+}> {
+  let portA = 0;
+  let portB = 0;
+  const serverB = await startPageServer((url) => {
+    if (url.split("?")[0] !== "/outer") return htmlPage(FRAME_DECOY_BODY);
+    return htmlPage(
+      FRAME_DECOY_BODY +
+        `<iframe id="nested" src="http://127.0.0.1:${portA}/inner"></iframe>` +
+        '<button id="outer-btn" onclick="this.textContent=\'外层已点\'">外层按钮</button>',
+    );
+  });
+  portB = serverB.port;
+  const serverA = await startPageServer((url) => {
+    const route = url.split("?")[0];
+    if (route === "/inner") return FRAME_INNER_HTML;
+    const outer = `<iframe id="outer" src="http://127.0.0.1:${portB}/outer"></iframe>`;
+    const body = FRAME_DECOY_BODY + '<div id="not-frame">主页面区块</div>';
+    if (route === "/top") return htmlPage(body + outer);
+    if (route === "/two") {
+      return htmlPage(
+        body +
+          `<iframe class="k" src="http://127.0.0.1:${portB}/outer?n=1"></iframe>` +
+          `<iframe class="k" src="http://127.0.0.1:${portB}/outer?n=2"></iframe>`,
+      );
+    }
+    return htmlPage(FRAME_DECOY_BODY);
+  });
+  portA = serverA.port;
+  return {
+    originA: `http://127.0.0.1:${portA}`,
+    close: async () => {
+      await serverB.close().catch(() => {});
+      await serverA.close().catch(() => {});
+    },
+  };
+}
+
+const css = (selector: string) => ({ by: "css" as const, selector });
+const frameLevel = (selector: string) => [css(selector)];
+
+/** 最里层作用域里的元素（E2E 自读，不经 runner） */
+const innerLocator = (page: Page, selector: string) =>
+  page
+    .locator("#outer")
+    .contentFrame()
+    .locator("#nested")
+    .contentFrame()
+    .locator(selector);
+
+const frameText = async (
+  locator: ReturnType<typeof innerLocator>,
+): Promise<string> => (await locator.innerText()).trim();
+
+/** 场景一：正链——两层与一层 frame 内的点击、填写、断言、等待、取值全
+ *  passed；读回框内计数与诱饵计数；不带 frames 重跑同一动作须落到诱饵 */
+async function runPathOChain(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const frames2 = [frameLevel("#outer"), frameLevel("#nested")];
+  const steps: UitestStep[] = [
+    { kind: "goto", url: `${originA}/top` },
+    {
+      kind: "act",
+      action: "click",
+      locators: [css("#inner-btn")],
+      frames: frames2,
+    },
+    {
+      kind: "expect",
+      matcher: "text",
+      locators: [css("#n")],
+      args: { text: "1" },
+      frames: frames2,
+    },
+    {
+      kind: "act",
+      action: "fill",
+      locators: [css("#inner-input")],
+      value: "框内输入",
+      frames: frames2,
+    },
+    {
+      kind: "expect",
+      matcher: "value",
+      locators: [css("#inner-input")],
+      args: { value: "框内输入" },
+      frames: frames2,
+    },
+    {
+      kind: "wait",
+      for: "selector",
+      locators: [css("#only-frame")],
+      frames: frames2,
+    },
+    {
+      kind: "extract",
+      name: "框内段落",
+      schemaHint: "string",
+      locators: [css("#only-frame")],
+      frames: frames2,
+    },
+    {
+      kind: "act",
+      action: "click",
+      locators: [css("#outer-btn")],
+      frames: [frameLevel("#outer")],
+    },
+  ];
+  const driver = core.makePlaywrightDriver(page);
+  const result = await core.runTestSteps(driver, steps, { assertUrl });
+  const summary = JSON.stringify(
+    result.outcomes.map((o) => [o.index, o.status, o.detail]),
+  );
+  if (
+    result.status !== "passed" ||
+    result.outcomes.some((o) => o.status !== "passed")
+  ) {
+    fail(
+      "路径O frame 执行面",
+      `期望全 passed，实为 status=${result.status}：${summary}`,
+    );
+  }
+  const checks: Array<[string, boolean]> = [
+    ["框内计数为 1", (await frameText(innerLocator(page, "#n"))) === "1"],
+    [
+      "框内输入值",
+      (await innerLocator(page, "#inner-input").inputValue()) === "框内输入",
+    ],
+    [
+      "取到框内段落",
+      String(result.outcomes[6]?.extractValue ?? "").includes("只在最里层"),
+    ],
+    ["顶层诱饵未被点", (await frameText(page.locator("#n"))) === "诱饵计数"],
+    [
+      "中间层诱饵未被点",
+      (await frameText(page.locator("#outer").contentFrame().locator("#n"))) ===
+        "诱饵计数",
+    ],
+    [
+      "外层按钮已点",
+      (await frameText(
+        page.locator("#outer").contentFrame().locator("#outer-btn"),
+      )) === "外层已点",
+    ],
+  ];
+  const failed = checks.filter(([, ok]) => !ok).map(([name]) => name);
+  if (failed.length > 0)
+    fail("路径O frame 执行面", `读回不符：${failed.join("、")}`);
+  pass(
+    "路径O frame 执行面",
+    "跨域嵌套两层 iframe：带 frames 的点击/填写/断言/等待/取值全 passed，框内计数 1、两层诱饵均未被点；extract 取到框内段落",
+  );
+}
+
+/** 判别力：同一动作不带 frames → 点击落到顶层诱饵、随后的断言失败（旧端
+ *  或陈旧 dist 剥掉 frames 后的形态是假红，不是假绿） */
+async function runPathOBare(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const bare = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/top` },
+      { kind: "act", action: "click", locators: [css("#inner-btn")] },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#n")],
+        args: { text: "1" },
+      },
+    ],
+    { assertUrl },
+  );
+  const detail = bare.outcomes[2]?.detail ?? "";
+  const innerUntouched = (await frameText(innerLocator(page, "#n"))) === "0";
+  if (
+    bare.status !== "failed" ||
+    !detail.includes("诱饵被点") ||
+    !innerUntouched
+  ) {
+    fail(
+      "路径O 不带 frames 落到诱饵",
+      `期望 status=failed 且 detail 含「诱饵被点」、框内未动，实为 status=${bare.status} detail=${detail} 框内未动=${innerUntouched}`,
+    );
+  }
+  pass(
+    "路径O 不带 frames 落到诱饵",
+    "同一动作去掉 frames 后点击落到顶层诱饵、断言失败——frames 被剥离时不会假绿",
+  );
+}
+
+/** 场景二：路径错误立即失败——不唯一、指向非 iframe（同时带 not: true）、
+ *  都不等轮询窗；窗尽前返回才有判别力（act 缺省窗 10 秒） */
+async function runPathOPathErrors(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const driver = core.makePlaywrightDriver(page);
+  const startedAt = Date.now();
+  const ambiguous = await core.runTestSteps(
+    driver,
+    [
+      { kind: "goto", url: `${originA}/two` },
+      {
+        kind: "act",
+        action: "click",
+        locators: [css("#outer-btn")],
+        frames: [frameLevel("iframe.k")],
+      },
+    ],
+    { assertUrl },
+  );
+  const notFrame = await core.runTestSteps(
+    driver,
+    [
+      { kind: "goto", url: `${originA}/top` },
+      {
+        kind: "expect",
+        matcher: "visible",
+        locators: [css("#inner-btn")],
+        frames: [frameLevel("#not-frame")],
+        args: {},
+        not: true,
+        timeoutMs: 300,
+      },
+    ],
+    { assertUrl },
+  );
+  const elapsed = Date.now() - startedAt;
+  const ambiguousDetail = ambiguous.outcomes[1]?.detail ?? "";
+  const notFrameDetail = notFrame.outcomes[1]?.detail ?? "";
+  if (
+    ambiguous.outcomes[1]?.status !== "failed" ||
+    !ambiguousDetail.includes("frame 路径第 1 层命中 2 个元素")
+  ) {
+    fail(
+      "路径O 路径错误立即失败",
+      `不唯一：期望 failed 且 detail 含层号与个数，实为 ${JSON.stringify(ambiguous.outcomes[1])}`,
+    );
+  }
+  if (
+    notFrame.outcomes[1]?.status !== "failed" ||
+    !notFrameDetail.includes("frame 路径第 1 层无法进入") ||
+    !notFrameDetail.includes("<iframe> was expected")
+  ) {
+    fail(
+      "路径O 路径错误立即失败",
+      `非 iframe：期望 failed 且 detail 含「无法进入」与 Playwright 原因，实为 ${JSON.stringify(notFrame.outcomes[1])}`,
+    );
+  }
+  // 两次 goto 各带 500ms 稳定窗；若任一错误被轮询吞掉，至少多出 act 的 10 秒窗
+  if (elapsed >= 8_000) {
+    fail(
+      "路径O 路径错误立即失败",
+      `期望立即失败，实为耗时 ${elapsed}ms（疑似被轮询吞到窗尽）`,
+    );
+  }
+  pass(
+    "路径O 路径错误立即失败",
+    `不唯一与非 iframe 两态均立即 failed（共耗时 ${elapsed}ms）；非 iframe 一态带 not: true 仍 failed，未被反转成通过`,
+  );
+}
+
+/** 场景三：失败步补捕——框内失败的步骤补捕到框内快照（不含主页面与诱饵
+ *  文案）；主 frame 失败的步骤照旧补捕主页面 */
+async function runPathORecapture(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const driver = core.makePlaywrightDriver(page);
+  const frames2 = [frameLevel("#outer"), frameLevel("#nested")];
+  const inFrame = await core.runTestSteps(
+    driver,
+    [
+      { kind: "goto", url: `${originA}/top` },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#n")],
+        args: { text: "绝不存在的文案" },
+        frames: frames2,
+        timeoutMs: 300,
+      },
+    ],
+    { assertUrl },
+  );
+  const inMain = await core.runTestSteps(
+    driver,
+    [
+      { kind: "goto", url: `${originA}/top` },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#not-frame")],
+        args: { text: "绝不存在的文案" },
+        timeoutMs: 300,
+      },
+    ],
+    { assertUrl },
+  );
+  const ariaIn = inFrame.outcomes[1]?.ariaSnapshot ?? "";
+  const ariaMain = inMain.outcomes[1]?.ariaSnapshot ?? "";
+  const inFrameOk =
+    inFrame.outcomes[1]?.status === "failed" &&
+    ariaIn.includes("只在最里层") &&
+    !ariaIn.includes("主页面区块") &&
+    !ariaIn.includes("诱饵");
+  const inMainOk =
+    ariaMain.includes("主页面区块") && !ariaMain.includes("只在最里层");
+  if (!inFrameOk || !inMainOk) {
+    fail(
+      "路径O 失败步补捕",
+      `框内快照：${JSON.stringify(ariaIn.slice(0, 200))}；主页面快照：${JSON.stringify(ariaMain.slice(0, 200))}`,
+    );
+  }
+  pass(
+    "路径O 失败步补捕",
+    "带 frames 的失败步补捕到框内快照（含「只在最里层」，不含主页面与诱饵）；无 frames 的失败步照旧补捕主页面",
+  );
+}
+
+/** 场景四：元素级截图与插值——带 frames 的 screenshot 断言对框内元素取图
+ *  并捕获为基线；frames 里的 ${变量} 被插值后仍定位到框内 */
+async function runPathOScreenshotAndVars(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const saved: Buffer[] = [];
+  const visual = {
+    loadBaseline: async () => null,
+    saveBaseline: async (_stepIndex: number, png: Buffer) => {
+      saved.push(png);
+    },
+    saveDiff: async () => {},
+  };
+  const shot = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/top` },
+      {
+        kind: "expect",
+        matcher: "screenshot",
+        locators: [css("#only-frame")],
+        frames: [frameLevel("#outer"), frameLevel("#nested")],
+        args: {},
+      },
+      {
+        kind: "act",
+        action: "click",
+        locators: [css("#inner-btn")],
+        frames: [frameLevel("${frameSel}"), frameLevel("#nested")],
+      },
+    ],
+    { assertUrl, visual, vars: { frameSel: "#outer" } },
+  );
+  const first = saved[0];
+  if (
+    shot.status !== "passed" ||
+    shot.outcomes[1]?.detail !== "已捕获基线" ||
+    saved.length !== 1 ||
+    first === undefined ||
+    first.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a" ||
+    (await frameText(innerLocator(page, "#n"))) !== "1"
+  ) {
+    fail(
+      "路径O 元素级截图与插值",
+      `期望 passed、捕获 1 张 PNG 基线、插值后点到框内，实为 ${JSON.stringify(shot.outcomes.map((o) => [o.index, o.status, o.detail]))} saved=${saved.length}`,
+    );
+  }
+  pass(
+    "路径O 元素级截图与插值",
+    "带 frames 的 screenshot 断言对框内元素取图并捕获基线（PNG）；frames 中的 ${frameSel} 插值后点击落在框内",
+  );
+}
+
+/** 路径 O：frame 执行面（spec §4/§15）——两个随机端口服务即两个 origin */
+async function runPathO(
+  browser: Browser,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const servers = await startFrameServers();
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await runPathOChain(page, core, servers.originA, assertUrl);
+    await runPathOBare(page, core, servers.originA, assertUrl);
+    await runPathOPathErrors(page, core, servers.originA, assertUrl);
+    await runPathORecapture(page, core, servers.originA, assertUrl);
+    await runPathOScreenshotAndVars(page, core, servers.originA, assertUrl);
+  } finally {
+    await context.close().catch(() => {});
+    await servers.close();
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -4682,7 +5134,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十二条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十五条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -5100,6 +5552,10 @@ async function main(): Promise<number> {
     // branch op=eq 命中臂——工程版批 7 Task 7 收口门；编辑产物
     // serializeSteps 经真 IPC caseUpdate 写径落库 → 真 replayCase）
     await runPathN(pathD.workspaceId, pageUrl, core);
+    // ⑰ 路径 O：PA 批 2 frame 执行面——跨域嵌套两层 iframe 上带 frames 的
+    // 步骤真跑（正链/不带 frames 落到诱饵/路径错误立即失败/失败步补捕/
+    // 元素级截图与插值）
+    await runPathO(browser, core, assertUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

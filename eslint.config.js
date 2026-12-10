@@ -11,7 +11,8 @@ import prettierPlugin from "eslint-plugin-prettier";
 
 export default defineConfig([
   {
-    ignores: ["node_modules", "dist", "**/dist", "apps"],
+    // `.superpowers/` 是 SDD 草稿目录（git 忽略）：含探针 .mjs 与 diff/log，误扫必红
+    ignores: ["node_modules", "dist", "**/dist", "apps", ".superpowers"],
   },
   js.configs.recommended,
   tseslint.configs.recommended,

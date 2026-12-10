@@ -301,16 +301,25 @@ type StepFinish = (
   extra?: { extractValue?: unknown; screenshot?: Buffer },
 ) => StepOutcome;
 
-/** 失败步 aria 补捕取值（EN11；PA2 透传 frames）：步骤带 frames 时补捕该
- *  frame，否则主 frame——无 frames 的调用形状与此前逐字一致（无参）；捕获
- *  失败降级 undefined（不掩盖原失败语义）；截断/超时在 driver 实现内 */
+/** PA2：步骤的有效 frame 路径——缺省与空数组（空 = 主 frame）都归一为
+ *  undefined，驱动调用形状与此前逐字一致（locatorScreenshot 单参、
+ *  ariaSnapshot 无参）；带 frames 才透传 */
+function effectiveFrames(step: UitestStep): FramePath | undefined {
+  const frames = framesOf(step);
+  return frames !== undefined && frames.length > 0 ? frames : undefined;
+}
+
+/** 失败步 aria 补捕取值（EN11；PA2 透传 frames）：步骤带非空 frames 时补
+ *  捕该 frame，否则主 frame——缺省与空数组的调用形状都与此前逐字一致
+ *  （无参）；捕获失败降级 undefined（不掩盖原失败语义）；截断/超时在
+ *  driver 实现内 */
 async function captureStepAria(
   driver: UitestDriver,
   step: UitestStep,
 ): Promise<string | undefined> {
   const capture = driver.ariaSnapshot;
   if (capture === undefined) return undefined;
-  const frames = framesOf(step);
+  const frames = effectiveFrames(step);
   const captured = frames === undefined ? capture() : capture({ frames });
   return captured.catch(() => undefined);
 }
@@ -402,10 +411,11 @@ async function runVisualExpect(
         );
       }
       viaLocator = true;
+      const frames = effectiveFrames(step);
       actual = await limit(
-        step.frames === undefined
+        frames === undefined
           ? driver.locatorScreenshot(elChain)
-          : driver.locatorScreenshot(elChain, step.frames),
+          : driver.locatorScreenshot(elChain, frames),
       );
     } else {
       actual = await limit(driver.viewportScreenshot());

@@ -1921,7 +1921,7 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
     expect(driver.locatorScreenshot).toHaveBeenCalledWith(chain, frames);
   });
 
-  it("元素级截图：frames: [] 原样透传（空=主 frame 由驱动判定）", async () => {
+  it("元素级截图：frames: [] 与缺省同形——locatorScreenshot 单参调用", async () => {
     const driver = {
       ...makeFakeDriver(),
       locatorScreenshot: vi.fn(async (): Promise<Buffer> => canvasPng(40, 30)),
@@ -1938,7 +1938,7 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
       visual: makeFakeVisual(),
     });
     expect(result.status).toBe("passed");
-    expect(driver.locatorScreenshot).toHaveBeenCalledWith(chain, []);
+    expect(driver.locatorScreenshot).toHaveBeenCalledWith(chain);
   });
 
   it("失败步补捕：带 frames 的失败步 → ariaSnapshot({ frames })，结果原样填充", async () => {
@@ -1955,6 +1955,13 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
     const aria = vi.fn(async (): Promise<string> => "a");
     const bare: UitestStep = { ...clickInFrame, frames: undefined };
     await runTestSteps(failingDriver(aria), [bare], { assertUrl: () => null });
+    expect(aria).toHaveBeenCalledWith();
+  });
+
+  it("失败步补捕：frames: [] → ariaSnapshot() 无参（空 = 主 frame）", async () => {
+    const aria = vi.fn(async (): Promise<string> => "a");
+    const empty: UitestStep = { ...clickInFrame, frames: [] };
+    await runTestSteps(failingDriver(aria), [empty], { assertUrl: () => null });
     expect(aria).toHaveBeenCalledWith();
   });
 

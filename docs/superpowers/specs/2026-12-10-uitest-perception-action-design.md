@@ -105,7 +105,8 @@
 - `uitest_snapshot` 的调用改为 `ariaSnapshot({ mode: "ai", timeout: 5000 })`。超时值与失败步补捕一致；现款不传超时，页面卡住时工具调用会一直挂着。
 - `parseAriaSnapshot` 的行正则对 ai 模式输出无需改动（已对照实测输出）。
 - **折算规则补一条**：ai 模式会给无名容器也发 ref。`ariaToLocatorChain` 对「无可访问名称且不属于交互控件」的元素返回空链，工具引导改用 `locators` 直供（如 css）。交互控件的角色集合在 `aria.ts` 里显式列出（button、link、textbox、checkbox、radio、combobox、tab、option、menuitem 等）；无名交互控件维持现款的裸 role 折算。不补这一条，模型会拿容器的 ref 去操作，失败文案又提示「重新快照」，陷入重拍循环。
-- 回归守护：E2E 路径 C 增加三条断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝。
+- **iframe 内元素的过渡守卫（批 3 放开前）**：`parseAriaSnapshot` 给位于 iframe 子树内的元素标 `inFrame: true`——按快照的缩进结构判定（role 为 `iframe` 的元素行之下、缩进更深的元素行；iframe 元素自身属于父文档，不标）；`uitest_act` 对这类 ref 明确拒绝并引导 `locators` 直供。**不按 ref 前缀判定**：主 frame 整页导航后的 ref 同样是 `f<N>e<M>` 形态（§0.3），按前缀拒会把跳转后的整页主元素一并拒掉。
+- 回归守护：E2E 路径 C 增加断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝、整页导航后带 `f` 前缀的 ref 按 ref 点击仍成功。
 
 **ref 的有效期契约**
 
@@ -387,6 +388,12 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 4 | 无名容器的 ref 不可折算，会陷入重拍循环 | 折算规则补一条，无名非交互元素返回空链并引导直供；随 D1 一起修 | §3 |
 | 5 | 修复 prompt 省略了上传内容，保存时会丢 | 哨兵串 + 保存时按序号从既有用例回填 | §7 |
 | 6 | 子 frame 的 navigate 怎么处理 | 链接捷径只对主 frame 生效；host 丢弃子 frame 的 navigate；`goto` 不加 `frames` | §4、§10 |
+
+**执行期补裁定（2026-12-10，批 1 Task 2 审阅发现）**
+
+| # | 问题 | 裁定 | 落点 |
+|---|---|---|---|
+| 7 | 批 1 计划把「ref 带 `f` 前缀」当作「在 iframe 内」的过渡守卫判据，与 §0.3 冲突：主 frame 整页导航后的 ref 同样是 `f<N>e<M>`，会把跳转后的整页主元素一并拒掉（实测：首个文档 `e4`，一次导航后 `f3e4`，再导航 `f7e4`） | 按结构判定——`parseAriaSnapshot` 给 iframe 子树内的元素标 `inFrame: true`，`uitest_act` 只拒这类 ref，主页面带前缀的 ref 照常可操作；E2E 路径 C 加「整页导航后按 ref 操作仍成功」。批 3 的 `frameKeyOfRef` 只负责抽前缀，主 frame 当前键须由逐 frame 探测得出（首个文档为空串，导航后为 `f<N>`），不能假设「无前缀才是主 frame」 | §3、§5 |
 
 ## 18. 用户裁定（2026-12-10 已定）
 

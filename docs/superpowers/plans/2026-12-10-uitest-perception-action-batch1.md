@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-1. **快照里出现 iframe 内元素的 ref（`f1e3` 形态）**——批 3 之前无法按 ref 操作，用户会期望得到明确的拒绝和直供引导，而不是一句「页面可能已变化」。测试在 Task 2。
+1. **快照里出现 iframe 内元素的 ref**——批 3 之前无法按 ref 操作，用户会期望得到明确的拒绝和直供引导，而不是一句「页面可能已变化」。判据是元素是否位于 iframe 子树内，**不是 ref 的前缀**：整页跳转后主页面元素的 ref 同样是 `f3e4` 形态，必须仍可按 ref 操作。测试在 Task 2（两条）与 Task 5（导航后按 ref）。
 2. **快照里一个 ref 都没有**（空白页、纯 canvas 页）——应原样返回文本，不报错。测试在 Task 2。
 3. **`locators` 传空数组**——应按整页处理并整体替换 aria 表，不应报错也不应留下旧条目。测试在 Task 3。
 4. **`depth` 传 0、21 或小数**——应被参数校验拒绝。测试在 Task 3。
@@ -33,7 +33,7 @@
 
 | 文件 | 职责 | 动作 |
 |---|---|---|
-| `packages/tianshu-core/src/uitest/aria.ts` | 快照解析与 ref → 定位链折算 | 修改：加交互控件角色集合，无名非交互元素返回空链 |
+| `packages/tianshu-core/src/uitest/aria.ts` | 快照解析与 ref → 定位链折算 | 修改：加交互控件角色集合，无名非交互元素返回空链；`parseAriaSnapshot` 给 iframe 子树内的元素标 `inFrame`（Task 2 修订） |
 | `packages/tianshu-core/src/uitest/aria.test.ts` | 折算规则单测 | 修改 |
 | `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts` | 会话工具组（本批只动 `snapshot` 与 `act`） | 修改 |
 | `apps/tianshu-desktop/tests/uitest/uitest-tools.test.ts` | 工具组单测（替身 page） | 修改 |
@@ -103,17 +103,67 @@ EOF
 
 ### Task 2: 按 ref 操作链路修复（ai 模式、超时、过渡守卫、失败引导）
 
+> **修订（2026-12-10，Task 2 审阅后）**：过渡守卫原写「ref 以 `f<数字>e` 开头即视为 iframe 内元素」，与 spec §0.3 的实测事实冲突——主 frame 整页导航后的 ref 同样是 `f3e4` 形态，按前缀拒会把跳转后的整页主元素一并拒掉。改为按快照的缩进结构判定，范围因此扩到 core 的 `aria.ts` / `aria.test.ts`；首版提交 `1c4a5d94` 之后的改动走修复轮提交（见 Step 5）。
+
 **Files:**
-- Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts:100-101`（常量）、`:142-146`（`AriaSnapshotFace`）、`:497-519`（`snapshot`）、`:521-585`（`act`）
+- Modify: `packages/tianshu-core/src/uitest/aria.ts`（`AriaElement`、`parseAriaSnapshot`）
+- Test: `packages/tianshu-core/src/uitest/aria.test.ts`
+- Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts`（常量、`AriaSnapshotFace`、`snapshot`、`act`）
 - Test: `apps/tianshu-desktop/tests/uitest/uitest-tools.test.ts`
 
 **Interfaces:**
-- Produces（文件内）: `const SNAPSHOT_TIMEOUT_MS = 5000`；`interface AriaSnapshotArgs { mode: "ai"; timeout: number; depth?: number }`；`AriaSnapshotFace.ariaSnapshot(args: AriaSnapshotArgs): Promise<string>`。Task 3 依赖 `AriaSnapshotArgs.depth`。
-- 行为：`uitest_snapshot` 调 `body.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS })`；`uitest_act` 的 ref 以 `f<数字>e` 开头时直接拒绝。
+- Produces（core）: `AriaElement` 增可选 `inFrame?: true`。`parseAriaSnapshot` 给位于 iframe 子树内的元素标注——判据是快照的缩进结构：某个 role 为 `iframe` 或 `frame` 的元素行之后、缩进更深的元素行。iframe 元素自身不标（它属于父文档）；嵌套 iframe 里的 iframe 元素标。不在 iframe 内的元素不带该键（既有 `toStrictEqual` 用例不受影响）。Task 4 的 aria 表增补原样保留该键。
+- Produces（桌面，文件内）: `const SNAPSHOT_TIMEOUT_MS = 5000`；`interface AriaSnapshotArgs { mode: "ai"; timeout: number; depth?: number }`；`AriaSnapshotFace.ariaSnapshot(args: AriaSnapshotArgs): Promise<string>`。Task 3 依赖 `AriaSnapshotArgs.depth`。
+- 行为：`uitest_snapshot` 调 `body.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS })`；`uitest_act` 对 aria 表里标了 `inFrame` 的 ref 直接拒绝，主页面带 `f` 前缀的 ref 照常折算执行。
 
 - [ ] **Step 1: 写失败测试**
 
-在 `describe("uitest_snapshot")` 内新增：
+core `aria.test.ts` 的 `describe("parseAriaSnapshot")` 内新增两条（夹具取自真实浏览器的 ai 模式输出）：
+
+```ts
+  it("iframe 子树内的元素标 inFrame（嵌套一并标注；iframe 元素自身不标）", () => {
+    const text = [
+      "- main [ref=e2]:",
+      '  - button "点我加一" [ref=e4]',
+      "  - iframe [ref=e6]:",
+      "    - generic [ref=f1e2]:",
+      '      - button "框内按钮" [ref=f1e3]',
+      '      - link "框内链接" [ref=f1e4] [cursor=pointer]:',
+      "        - /url: /x",
+      "      - iframe [ref=f1e5]:",
+      '        - button "嵌套按钮" [ref=f2e3]',
+    ].join("\n");
+    expect(parseAriaSnapshot(text)).toStrictEqual([
+      { ref: "e2", role: "main" },
+      { ref: "e4", role: "button", name: "点我加一" },
+      { ref: "e6", role: "iframe" },
+      { ref: "f1e2", role: "generic", inFrame: true },
+      { ref: "f1e3", role: "button", name: "框内按钮", inFrame: true },
+      { ref: "f1e4", role: "link", name: "框内链接", inFrame: true },
+      { ref: "f1e5", role: "iframe", inFrame: true },
+      { ref: "f2e3", role: "button", name: "嵌套按钮", inFrame: true },
+    ]);
+  });
+
+  it("iframe 子树结束后回到父文档的元素不再标 inFrame", () => {
+    const text = [
+      "- iframe [ref=e6]:",
+      '  - button "框内按钮" [ref=f1e3]',
+      "  - generic [ref=f1e7]:",
+      '    - button "更深的框内按钮" [ref=f1e8]',
+      '- button "主文档按钮" [ref=e9]',
+    ].join("\n");
+    expect(parseAriaSnapshot(text).map((el) => el.inFrame === true)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
+```
+
+桌面 `uitest-tools.test.ts`，在 `describe("uitest_snapshot")` 内新增：
 
 ```ts
   it("以 ai 模式取快照并带 5 秒超时（D1：默认模式无 ref）", async () => {
@@ -137,13 +187,13 @@ EOF
   });
 ```
 
-在 `describe("uitest_act")` 内（`prepared` 助手之后）新增：
+在 `describe("uitest_act")` 内（`prepared` 助手之后）新增四条：
 
 ```ts
-  it("ref 位于 iframe 内（f<N>e<M> 形态）→ fail 指名暂不支持并引导直供", async () => {
+  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持并引导直供", async () => {
     const page = makePage({
       bodyText: "x",
-      ariaSnapshot: '- button "内层" [ref=f1e3]',
+      ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=f1e3]',
     });
     const { byName } = await prepared(page);
     const out = await byName("uitest_act").execute(CTX, {
@@ -154,6 +204,17 @@ EOF
     expect(toolResultText(out)).toContain("iframe");
     expect(toolResultText(out)).toContain("locators 直供");
     expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("整页跳转后主页面带 f 前缀的 ref 仍可按 ref 操作", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "第二页按钮" [ref=f3e4]',
+    });
+    const { byName } = await prepared(page);
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e4" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "第二页按钮" });
+    expect(page.roleLocator.click).toHaveBeenCalledTimes(1);
   });
 
   it("无名非交互元素的 ref → fail 引导 locators 直供", async () => {
@@ -186,21 +247,35 @@ EOF
 
 - [ ] **Step 2: 运行，确认失败**
 
+Run: `npm run test:packages -- packages/tianshu-core/src/uitest/aria.test.ts`
+Expected: FAIL——两条新用例因元素不带 `inFrame` 而失败
+
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
 Expected: FAIL——首条（实参是空调用）、iframe 一条（未拒绝）失败；另两条视 Task 1 是否已合入而定
 
 - [ ] **Step 3: 实现**
 
+core `aria.ts`：
+
+- `AriaElement` 增 `inFrame?: true`；加模块内常量 `FRAME_ROLES: ReadonlySet<string>`（`iframe`、`frame`）。
+- `parseAriaSnapshot` 维护一个「未闭合的 iframe 行缩进」栈：每个元素行先弹出缩进不小于当前行的栈顶，此时栈非空即该行位于 iframe 子树内（记为 `inFrame`）；随后若该行 role 属 `FRAME_ROLES`，把它的缩进步入栈。这样 iframe 元素自身不标、其子级行都标。带 `inFrame` 的元素才写 `inFrame: true` 键，其余元素对象形状不变。
+- 同步更新模块头注释里对解析规则的描述。
+
+桌面 `uitest-tools.ts`：
+
 - `AriaSnapshotFace` 按 Interfaces 改写；`snapshot` 的调用改为 `body.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS })`。
-- `snapshot.description` 末尾追加：`；iframe 内元素的 ref 形如 f1e3，暂不能按 ref 操作（请用 locators 直供）`。
-- `act` 的 ref 分支，在查 aria 表之前加过渡守卫：`/^f\d+e/.test(args.ref)` 为真时返回 `fail(\`ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供\`)`。
+- `snapshot.description` 末尾追加：`；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）`。
+- `act` 的 ref 分支：查到 aria 表条目后，若 `el.inFrame === true`，返回 `` fail(`ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`) ``。不加任何按 ref 字符串形态的判断。
 - 「无法折算定位链」的文案改为 `ref「${args.ref}」无法折算定位链——请改用 locators 直供（如 css 选择器）`。
 - `act` 的 `catch` 文案按是否按 ref 分两支：按 ref 时为 `` `动作 ${args.action} 失败: ${describeCause(cause)}` + "——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators 直供（如 css 选择器），或重新 uitest_snapshot" ``；直供 locators 时维持现款文案。
 
 - [ ] **Step 4: 运行，确认通过**
 
+Run: `npm run test:packages -- packages/tianshu-core/src/uitest/aria.test.ts`
+Expected: PASS（12 条）
+
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
-Expected: PASS（既有「定位链未命中 → 引导重新 snapshot」等用例不受影响）
+Expected: PASS（95 条 = 既有 89 + snapshot 2 + act 4；既有「定位链未命中 → 引导重新 snapshot」等用例不受影响）
 
 - [ ] **Step 5: Commit**
 
@@ -214,7 +289,17 @@ EOF
 )"
 ```
 
----
+修复轮（过渡守卫改结构判定）单独提交，只 add 本任务四个文件：
+
+```bash
+git add packages/tianshu-core/src/uitest/aria.ts packages/tianshu-core/src/uitest/aria.test.ts apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts apps/tianshu-desktop/tests/uitest/uitest-tools.test.ts
+git commit -m "$(cat <<'EOF'
+fix(uitest): PA 批1 Task 2 修复轮 1——iframe 过渡守卫按结构判定（整页跳转后主页面带 f 前缀的 ref 仍可操作）
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+EOF
+)"
+```
 
 ### Task 3: 定向参数 `locators` 与 `depth`
 
@@ -429,7 +514,7 @@ EOF
 - Test: 该文件自身（真浏览器）
 
 **Interfaces:**
-- Consumes: Task 2–4 的工具行为；`runTool`（结构化错误一律转断言失败）与 `tools`、`ctx`（路径 C 现有局部量）。
+- Consumes: Task 2–4 的工具行为；`runTool`（结构化错误一律转断言失败）与 `tools`、`ctx`、`host`（路径 C 现有局部量；`host.forSession(sessionId)` 返回 `{ page } | null`）。
 
 - [ ] **Step 1: 写入断言（先于现有 css 点击）**
 
@@ -502,9 +587,32 @@ EOF
         `期望多命中被拒，实为：${JSON.stringify(multi)}`,
       );
     }
+    // PA 批 1：整页导航后主页面的 ref 带 f 前缀（如 f3e4）——过渡守卫按结构判定、
+    // 不按前缀，按 ref 操作仍须成功（直接经会话页导航，不动共享测试页夹具）
+    const live = host.forSession(ctx.sessionId);
+    if (!live) fail("路径C 导航后按 ref", "会话页不存在");
+    await live.page.goto(pageUrl);
+    const afterNav = await runTool("uitest_snapshot", {});
+    const navRef = /- button "点我加一"[^\n]*\[ref=(f\d+e\d+)\]/.exec(afterNav)?.[1];
+    if (!navRef) {
+      fail(
+        "路径C 导航后按 ref",
+        `整页导航后的快照里「点我加一」的 ref 不是 f 前缀形态：${afterNav.slice(0, 300)}`,
+      );
+    }
+    await runTool("uitest_act", { action: "click", ref: navRef });
+    const navCount = await runTool("uitest_extract", {
+      description: "计数",
+      locators: [{ by: "css", selector: "#count" }],
+    });
+    if (!navCount.includes("计数：1")) {
+      fail("路径C 导航后按 ref", `期望「计数：1」实为「${navCount}」`);
+    }
 ```
 
-同时把文件头注释里路径 C 一行改为：`open → snapshot（含按钮 aria 文本与 ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth / locators / 多命中被拒）→ act → expect visible → screenshot`；把末尾 `pass("路径C 工具直调", …)` 的文案同步成含「按 ref 点击」。
+同时把文件头注释里路径 C 一行改为：`open → snapshot（含按钮 aria 文本与 ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth / locators / 多命中被拒）→ 整页导航后按 ref 点击仍成功 → act → expect visible → screenshot`；把末尾 `pass("路径C 工具直调", …)` 的文案同步成含「按 ref 点击」与「导航后按 ref 点击」。
+
+导航后那段插在多命中检查之后——整页导航会把测试页的计数重置为 0，随后的按 ref 点击得到「计数：1」；再往后的既有流程（css 点击 `#inc`、`#later` 可见、截图）不受影响。
 
 - [ ] **Step 2: 运行 E2E**
 
@@ -522,8 +630,6 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF
 )"
 ```
-
----
 
 ### Task 6: 文档与台账收口 + 全量校验
 

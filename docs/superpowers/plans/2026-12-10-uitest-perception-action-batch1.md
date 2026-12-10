@@ -273,7 +273,7 @@ core `aria.ts`：
 - [ ] **Step 4: 运行，确认通过**
 
 Run: `npm run test:packages -- packages/tianshu-core/src/uitest/aria.test.ts`
-Expected: PASS（12 条）
+Expected: PASS（13 条）
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
 Expected: PASS（95 条 = 既有 89 + snapshot 2 + act 4；既有「定位链未命中 → 引导重新 snapshot」等用例不受影响）
@@ -709,3 +709,14 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 EOF
 )"
 ```
+
+---
+
+## 执行后记（2026-12-10，复审之后由控制器补记，未经复审）
+
+本计划已按子代理驱动流程执行完毕（分支 `uitest-pa-batch1`，六个任务 + 终审修复波 `28248d68`、`59524997`）。终审修复波在各任务之上又做了以下改动，**本文内嵌的代码块与用例条数未逐处同步，以代码为准**：
+
+- 快照回喂截断改在上限内最后一个换行处切（`truncateSnapshotFeed`），不再按字符硬切；Task 2 的 Step 4 实际为 13 条。
+- iframe 拒绝文案与 `snapshot.description` 改为如实说明「locators 直供同样定位不到，请勿重试」；`act.description` 与「读取页面快照失败」文案校准。
+- Task 4 增补「同 ref 覆盖」用例，两条整页替换用例补 `isToolError`；core 的 `FRAME_ROLES` 比对前剥行尾冒号。
+- Task 5 的端到端：B 的子串收紧、`depth: 1` 补「须含按钮」的一边、新增 iframe 守护场景（同源 `srcdoc` iframe 页），断言组 33 → 34。

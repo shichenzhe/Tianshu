@@ -159,6 +159,7 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 `act` / `extract` / `expect` / `wait` 四臂加可选 `frames?: FramePath`。`goto` 臂不加（iframe 内导航靠点击链接完成，见 §10）。
 
 - zod 校验：每层至少一条定位 hint，最多 `FRAME_PATH_MAX_DEPTH`（3）层；`frames: []` 合法且等于主 frame。
+- 四臂 zod 里 `frames` 登记在 `locators` 之后，`parseSteps` 的产物按键的登记序输出（zod 实测，不是入参序）——入参键序与登记序不同的 `stepsJson`，解析再序列化后仍逐键等值，但文本不再逐字相等；要做逐字比对的入参，键序须照登记序写（server E2E ⑥-b 的发布载荷即如此）。
 - `expect` 臂同时带 `frames` 与 `maskLocators` 被 schema 拒收（遮罩不支持 frame 内定位）。
 - `goto` / `screenshot` 两臂不识别 `frames`，按未知键静默剥离——与旧端收到 `frames` 时同形（§13 第 2 项）。
 - 取值口径单份：`framesOf(step)`，仅四臂取值，其余 kind 恒 `undefined`。

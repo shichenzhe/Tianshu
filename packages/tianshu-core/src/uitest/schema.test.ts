@@ -15,24 +15,31 @@
 // networkidle 两新态（netMock urlPattern/times 透传，执行面批 2）。
 // 工程版批 4 追加（EN12）：expect 臂 maskLocators 平级字段透传（涂黑
 // 区域定位链——uitestStepSchema 模块私有未导出，经 parseSteps 校验）。
+// PA 批 2 Task 1 追加：act/extract/expect/wait 四臂可选 frames（FramePath
+// frame 路径）——四臂与 loop 子步往返等值（空数组 = 主 frame）、层数
+// 上限/空链层/层内非法 hint 拒收、expect frames×maskLocators 互斥、goto
+// 与 screenshot 臂静默剥离、framesOf 四臂取值口径与层数常量值锚定。
 import { describe, expect, it } from "vitest";
 
 import {
+  FRAME_PATH_MAX_DEPTH,
   MAX_STEPS,
   RUN_BUDGET_MS,
   STEP_TIMEOUT_MS,
+  framesOf,
   parseCaseConfig,
   parseSteps,
   serializeCaseConfig,
   serializeSteps,
 } from "./schema";
-import type { UitestCaseConfig, UitestStep } from "./schema";
+import type { FramePath, UitestCaseConfig, UitestStep } from "./schema";
 
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
     expect(STEP_TIMEOUT_MS).toBe(30_000);
     expect(MAX_STEPS).toBe(200);
     expect(RUN_BUDGET_MS).toBe(15 * 60_000);
+    expect(FRAME_PATH_MAX_DEPTH).toBe(3);
   });
 });
 
@@ -373,5 +380,175 @@ describe("expect maskLocators（EN12 批 4）", () => {
     expect(() => parseSteps(JSON.stringify(emptyInner))).toThrow(
       /maskLocators/,
     );
+  });
+});
+
+describe("frames frame 路径（PA2 批 2）", () => {
+  const outer = [{ by: "css" as const, selector: "iframe#outer" }];
+  const nested = [outer, [{ by: "role" as const, role: "complementary" }]];
+
+  it.each<[string, UitestStep]>([
+    [
+      "act",
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#b" }],
+        frames: nested,
+      },
+    ],
+    [
+      "extract",
+      {
+        kind: "extract",
+        name: "t",
+        schemaHint: "string",
+        locators: [{ by: "css", selector: "#i" }],
+        frames: [outer],
+      },
+    ],
+    [
+      "expect",
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#i" }],
+        args: { text: "x" },
+        frames: [outer],
+      },
+    ],
+    [
+      "wait",
+      {
+        kind: "wait",
+        for: "selector",
+        locators: [{ by: "css", selector: "#i" }],
+        frames: [outer],
+      },
+    ],
+    [
+      "act.空数组=主 frame",
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#b" }],
+        frames: [],
+      },
+    ],
+  ])("%s 带 frames 往返等值", (_label: string, step: UitestStep) => {
+    expect(parseSteps(serializeSteps([step]))).toEqual([step]);
+  });
+
+  it("loop 体内的子步同样保留 frames", () => {
+    const steps: UitestStep[] = [
+      {
+        kind: "loop",
+        count: 2,
+        steps: [
+          {
+            kind: "act",
+            action: "click",
+            locators: [{ by: "css", selector: "#b" }],
+            frames: [outer],
+          },
+        ],
+      },
+    ];
+    expect(parseSteps(serializeSteps(steps))).toEqual(steps);
+  });
+
+  it("第 4 层拒收，原因含层数上限", () => {
+    const json = JSON.stringify({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#b" }],
+      frames: [outer, outer, outer, outer],
+    });
+    expect(() => parseSteps(`[${json}]`)).toThrow("frame 路径最多 3 层");
+  });
+
+  it("某一层为空链拒收，原因路径指明层号", () => {
+    const json = JSON.stringify({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "css", selector: "#i" }],
+      frames: [outer, []],
+    });
+    expect(() => parseSteps(`[${json}]`)).toThrow(
+      /1: frame 路径每一层须至少一条定位 hint/,
+    );
+  });
+
+  it("层内 hint 非法（by 未知）拒收，原因路径落在 frames 内", () => {
+    const json = JSON.stringify({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#b" }],
+      frames: [[{ by: "xpath", selector: "//x" }]],
+    });
+    expect(() => parseSteps(`[${json}]`)).toThrow(/frames\.0\.0/);
+  });
+
+  it("expect 同时带 frames 与 maskLocators 拒收；只带 maskLocators 照旧合法", () => {
+    const both = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [{ by: "css", selector: "#card" }],
+      frames: [outer],
+      maskLocators: [[{ by: "css", selector: "#clock" }]],
+      args: {},
+    };
+    expect(() => parseSteps(JSON.stringify([both]))).toThrow(
+      "带 frames 的断言不支持 maskLocators",
+    );
+    expect(() =>
+      parseSteps(JSON.stringify([{ ...both, frames: undefined }])),
+    ).not.toThrow();
+  });
+
+  it("goto/screenshot 臂不识别 frames——静默剥离不抛错（与旧端同形）", () => {
+    const parsed = parseSteps(
+      JSON.stringify([
+        { kind: "goto", url: "https://example.com", frames: outer },
+        { kind: "screenshot", frames: outer },
+      ]),
+    );
+    expect(parsed).toEqual([
+      { kind: "goto", url: "https://example.com" },
+      { kind: "screenshot" },
+    ]);
+  });
+
+  it("framesOf：四臂取 frames，其余 kind 恒 undefined", () => {
+    const act: UitestStep = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#b" }],
+      frames: outer,
+    };
+    expect(framesOf(act)).toBe(outer);
+    expect(
+      framesOf({
+        kind: "expect",
+        matcher: "visible",
+        locators: [{ by: "css", selector: "#b" }],
+        frames: nested,
+        args: {},
+      }),
+    ).toBe(nested);
+    expect(
+      framesOf({
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#b" }],
+      }),
+    ).toBeUndefined();
+    expect(
+      framesOf({ kind: "goto", url: "https://example.com" }),
+    ).toBeUndefined();
+    expect(framesOf({ kind: "screenshot" })).toBeUndefined();
+    expect(framesOf({ kind: "loop", count: 1, steps: [] })).toBeUndefined();
+    const typed: FramePath | undefined = framesOf(act);
+    expect(typed).toBe(outer);
   });
 });

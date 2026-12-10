@@ -15,6 +15,11 @@
  * - 工程版批 4（2026-12-08）：EN12 视觉增强 schema 面——expect 臂
  *   maskLocators 平级字段（比对前涂黑区域的定位链，仅 screenshot
  *   有语义，schema 只透传）。
+ * - PA 批 2（2026-12-10）：act/extract/expect/wait 四臂可选 frames
+ *   （FramePath——frame 路径，外层 → 内层每层一条定位链指向 iframe
+ *   元素，缺省/空数组 = 主 frame，最多 FRAME_PATH_MAX_DEPTH=3 层；
+ *   expect 带 frames 与 maskLocators 互斥 refine；其余臂不识别
+ *   frames——zod strip 静默剥离，framesOf 为取值口径单份）。
  */
 import { z } from "zod";
 
@@ -40,6 +45,11 @@ export type LocatorHint =
   | { by: "testId"; id: string }
   | { by: "css"; selector: string };
 export type LocatorChain = LocatorHint[];
+/** PA2（2026-12-10）：frame 路径——外层 → 内层，每层一条普通定位链，指向
+ *  iframe 元素；缺省/空数组 = 主 frame。层数上限 FRAME_PATH_MAX_DEPTH。 */
+export type FramePath = LocatorChain[];
+/** frame 路径层数上限（spec PA2 §4：最多 3 层） */
+export const FRAME_PATH_MAX_DEPTH = 3;
 /** EN3（工程版批 1 2026-12-07）：branch 条件——op=exists 时 right 不填 */
 export interface BranchCondition {
   left: string;
@@ -52,6 +62,8 @@ export type UitestStep =
       kind: "act";
       action: "click" | "fill" | "select" | "press" | "hover" | "scroll";
       locators: LocatorChain;
+      /** PA2：frame 路径（缺省/空 = 主 frame） */
+      frames?: FramePath;
       value?: string;
       timeoutMs?: number;
     }
@@ -60,6 +72,8 @@ export type UitestStep =
       name: string;
       schemaHint: string;
       locators?: LocatorChain;
+      /** PA2：frame 路径（缺省/空 = 主 frame） */
+      frames?: FramePath;
     }
   | {
       kind: "expect";
@@ -85,6 +99,8 @@ export type UitestStep =
         | "checked"
         | "screenshot";
       locators?: LocatorChain;
+      /** PA2：frame 路径（缺省/空 = 主 frame） */
+      frames?: FramePath;
       /** EN12 mask（工程版批 4）：比对前涂黑区域的定位链——args 装不下
        * 结构化数组，平级字段落位（plan 裁定 1）；仅 matcher=screenshot
        * 有语义，其余 matcher 执行面静默忽略（照 locators 宽容先例） */
@@ -99,6 +115,8 @@ export type UitestStep =
        * networkidle 等网络空闲；schema 只透传。 */
       for: "selector" | "url" | "timeout" | "netMock" | "networkidle";
       locators?: LocatorChain;
+      /** PA2：frame 路径（缺省/空 = 主 frame） */
+      frames?: FramePath;
       url?: string;
       ms?: number;
       /** netMock 态：目标请求 glob（min1）与命中次数（≥1） */
@@ -137,6 +155,15 @@ const locatorHintSchema: z.ZodType<LocatorHint> = z.discriminatedUnion("by", [
   z.object({ by: z.literal("testId"), id: z.string() }),
   z.object({ by: z.literal("css"), selector: z.string() }),
 ]);
+
+// PA2 frame 路径：每层至少一条 hint、最多 FRAME_PATH_MAX_DEPTH 层；文案用
+// 中文——编辑器 JSON 模式直显 parseSteps 的 issue 文本。空数组 = 主 frame，合法
+const framePathSchema = z
+  .array(
+    z.array(locatorHintSchema).min(1, "frame 路径每一层须至少一条定位 hint"),
+  )
+  .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
+  .optional();
 
 // EN3 loop/branch 两受控复合臂：steps/then/else 经 z.lazy 引用
 // uitestStepSchema 自身（递归定义，回调到 parse 时才求值，TDZ 无虞）；
@@ -183,6 +210,7 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
       kind: z.literal("act"),
       action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
       locators: z.array(locatorHintSchema).min(1),
+      frames: framePathSchema,
       value: z.string().optional(),
       timeoutMs: z.number().optional(),
     }),
@@ -191,48 +219,57 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
       name: z.string(),
       schemaHint: z.string(),
       locators: z.array(locatorHintSchema).optional(),
+      frames: framePathSchema,
     }),
-    z.object({
-      kind: z.literal("expect"),
-      // screenshot（三期 R24 视觉断言）：缺省全视口基线比对，EN12 批 4
-      // 起带 locators 转元素级（执行面语义）；args.maxDiffRatio 数值可选
-      // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）；
-      // attr/title/enabled/editable/checked（EN4）五属性态——attr 经
-      // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
-      // 文案），schema 只透传
-      // maskLocators（批 4 EN12）：涂黑区域定位链，schema 只透传
-      matcher: z.enum([
-        "text",
-        "visible",
-        "url",
-        "value",
-        "count",
-        "attr",
-        "title",
-        "enabled",
-        "editable",
-        "checked",
-        "screenshot",
-      ]),
-      locators: z.array(locatorHintSchema).optional(),
-      // maskLocators（批 4 EN12，fix r1 形态勘正）：涂黑区域定位链数组
-      // （LocatorChain[]——内层单链至少一 hint、外层至少一链，空集早拒；
-      // 曾误写单链 z.array(locatorHintSchema) 致链数组被拒/单链放行
-      // 真身 TypeError 两形态无一可用——评审 P1-1），schema 只透传
-      maskLocators: z
-        .array(z.array(locatorHintSchema).min(1))
-        .min(1)
-        .optional(),
-      args: z.record(z.string(), z.union([z.string(), z.number()])),
-      not: z.boolean().optional(),
-      timeoutMs: z.number().optional(),
-    }),
+    z
+      .object({
+        kind: z.literal("expect"),
+        // screenshot（三期 R24 视觉断言）：缺省全视口基线比对，EN12 批 4
+        // 起带 locators 转元素级（执行面语义）；args.maxDiffRatio 数值可选
+        // （0–1，缺省 0.02 由 runner 消费——schema 只透传不校验范围）；
+        // attr/title/enabled/editable/checked（EN4）五属性态——attr 经
+        // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
+        // 文案），schema 只透传
+        // maskLocators（批 4 EN12）：涂黑区域定位链，schema 只透传
+        matcher: z.enum([
+          "text",
+          "visible",
+          "url",
+          "value",
+          "count",
+          "attr",
+          "title",
+          "enabled",
+          "editable",
+          "checked",
+          "screenshot",
+        ]),
+        locators: z.array(locatorHintSchema).optional(),
+        frames: framePathSchema,
+        // maskLocators（批 4 EN12，fix r1 形态勘正）：涂黑区域定位链数组
+        // （LocatorChain[]——内层单链至少一 hint、外层至少一链，空集早拒；
+        // 曾误写单链 z.array(locatorHintSchema) 致链数组被拒/单链放行
+        // 真身 TypeError 两形态无一可用——评审 P1-1），schema 只透传
+        maskLocators: z
+          .array(z.array(locatorHintSchema).min(1))
+          .min(1)
+          .optional(),
+        args: z.record(z.string(), z.union([z.string(), z.number()])),
+        not: z.boolean().optional(),
+        timeoutMs: z.number().optional(),
+      })
+      .refine((s) => s.frames === undefined || s.maskLocators === undefined, {
+        message:
+          "带 frames 的断言不支持 maskLocators（遮罩暂不支持 frame 内定位）",
+        path: ["maskLocators"],
+      }),
     z.object({
       kind: z.literal("wait"),
       // EN4 两新态：netMock（urlPattern/times 供批 2 执行面等桩命中，
       // schema 只透传）与 networkidle（等网络空闲）
       for: z.enum(["selector", "url", "timeout", "netMock", "networkidle"]),
       locators: z.array(locatorHintSchema).optional(),
+      frames: framePathSchema,
       url: z.string().optional(),
       ms: z.number().optional(),
       urlPattern: z.string().min(1).optional(),
@@ -313,6 +350,17 @@ export function parseSteps(json: string): UitestStep[] {
 /** 步骤数组 → JSON 文本（parseSteps 的逆，往返零改写） */
 export function serializeSteps(steps: UitestStep[]): string {
   return JSON.stringify(steps);
+}
+
+/** PA2：取步骤的 frame 路径——仅 act/extract/expect/wait 四臂有该字段，其余
+ *  kind 恒 undefined（runner 元素级截图与失败步补捕的取值口径单份） */
+export function framesOf(step: UitestStep): FramePath | undefined {
+  return step.kind === "act" ||
+    step.kind === "extract" ||
+    step.kind === "expect" ||
+    step.kind === "wait"
+    ? step.frames
+    : undefined;
 }
 
 /** EN7（工程版批 1 2026-12-07）：网络桩规则——执行面在批 2（driver

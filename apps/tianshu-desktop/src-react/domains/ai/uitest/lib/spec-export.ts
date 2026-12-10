@@ -9,6 +9,8 @@
  *   url 断言导出为 toHaveURL 正则字面量（contains 子串语义）、visible 导出
  *   为 toBeVisible（平台内为「定位可解析」判定）；断言时序/重试语义以平台
  *   内重放为准；
+ * - frames（PA2 批 2）：带 frame 路径的步骤逐层链出 .contentFrame()
+ *   （frame 层与定位链同样只导出首个提示）；无 frames 的用例产物逐字不变；
  * - 登录态与凭据材料不随导出：测试体首行留占位注释，需登录的页面自行补齐；
  * - 视觉断言（expect matcher:screenshot）导出为 toHaveScreenshot 注释占位：
  *   导出物不带基线图，需先 `npx playwright test --update-snapshots` 捕获；
@@ -25,7 +27,11 @@
  * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
  * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
  */
-import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestStep,
+} from "@tianshu/core/uitest/schema";
 import { parseStepsOrError } from "./display";
 
 /** 导出入口：用例名（test 标题）+ baseUrl（goto 相对地址基准）+ stepsJson */
@@ -86,29 +92,47 @@ function timeoutOpt(timeoutMs?: number): string {
   return timeoutMs === undefined ? "" : `, { timeout: ${timeoutMs} }`;
 }
 
-/**
- * 定位链 → locator 表达式：只取首提示（回退候选不导出，头注释已注明）；
- * 缺省/空链兜底 body（driver chainOrBody 同口径）。
- */
-function locatorExpr(chain: LocatorChain | undefined): string {
-  const hint = chain?.[0];
-  if (hint === undefined) return 'page.locator("body")';
+/** 单 hint → 定位方法调用（不带作用域前缀）：只取首提示（回退候选不
+ *  导出，头注释已注明） */
+function hintCall(hint: LocatorChain[number]): string {
   switch (hint.by) {
     case "role":
       return hint.name === undefined
-        ? `page.getByRole(${q(hint.role)})`
-        : `page.getByRole(${q(hint.role)}, { name: ${q(hint.name)} })`;
+        ? `getByRole(${q(hint.role)})`
+        : `getByRole(${q(hint.role)}, { name: ${q(hint.name)} })`;
     case "text":
-      return `page.getByText(${q(hint.text)})`;
+      return `getByText(${q(hint.text)})`;
     case "label":
-      return `page.getByLabel(${q(hint.label)})`;
+      return `getByLabel(${q(hint.label)})`;
     case "placeholder":
-      return `page.getByPlaceholder(${q(hint.text)})`;
+      return `getByPlaceholder(${q(hint.text)})`;
     case "testId":
-      return `page.getByTestId(${q(hint.id)})`;
+      return `getByTestId(${q(hint.id)})`;
     case "css":
-      return `page.locator(${q(hint.selector)})`;
+      return `locator(${q(hint.selector)})`;
   }
+}
+
+/** 定位作用域表达式：无 frames → page；带 frames → 逐层 .contentFrame()
+ *  （与 driver 的 resolveScope 同写法，每层同样只取首提示） */
+function scopeExpr(frames: FramePath | undefined): string {
+  return (frames ?? []).reduce(
+    (expr, level) =>
+      level[0] === undefined
+        ? expr
+        : `${expr}.${hintCall(level[0])}.contentFrame()`,
+    "page",
+  );
+}
+
+/** 定位链 → locator 表达式；缺省/空链兜底 body（driver chainOrBody 同口径） */
+function locatorExpr(
+  chain: LocatorChain | undefined,
+  frames?: FramePath,
+): string {
+  const hint = chain?.[0];
+  const call = hint === undefined ? 'locator("body")' : hintCall(hint);
+  return `${scopeExpr(frames)}.${call}`;
 }
 
 /** goto 地址解析：相对地址按 new URL(url, baseUrl) 解析（runner 同语义）；
@@ -135,7 +159,7 @@ function gotoLines(
 /** act 六动作映射：value 缺省空串（runner step.value ?? "" 同口径）；
  *  scroll 像素量解析同 runner（Number(value || 400)，非数值兜底 400） */
 function actLines(step: ActStep): string[] {
-  const loc = locatorExpr(step.locators);
+  const loc = locatorExpr(step.locators, step.frames);
   const arg = timeoutArg(step.timeoutMs);
   const opt = timeoutOpt(step.timeoutMs);
   const value = q(step.value ?? "");
@@ -220,7 +244,7 @@ function expectLines(step: ExpectStep, index: number): string[] {
   if (issue !== null) {
     return unmappedLines(step, index, issue);
   }
-  const loc = locatorExpr(step.locators);
+  const loc = locatorExpr(step.locators, step.frames);
   const dot = step.not === true ? ".not." : ".";
   const opt = timeoutOpt(step.timeoutMs);
   switch (step.matcher) {
@@ -272,7 +296,7 @@ function waitLines(step: WaitStep, index: number): string[] {
   switch (step.for) {
     case "selector":
       return [
-        `await ${locatorExpr(step.locators)}.waitFor(${timeoutArg(step.timeoutMs)});`,
+        `await ${locatorExpr(step.locators, step.frames)}.waitFor(${timeoutArg(step.timeoutMs)});`,
       ];
     case "url": {
       if (step.url === undefined) {

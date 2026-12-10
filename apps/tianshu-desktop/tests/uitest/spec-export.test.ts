@@ -27,6 +27,21 @@ function expectLine(code: string, line: string): void {
   expect(code.split("\n").map((l) => l.trim())).toContain(line);
 }
 
+// 语法底线守卫：产物逐个过 TS 解析（空正则字面量会退化成
+// `//` 行注释吃掉行尾——评审点名的 schema 合法但产物破损形态）
+function expectParsable(code: string): void {
+  const sourceFile = ts.createSourceFile(
+    "exported.spec.ts",
+    code,
+    ts.ScriptTarget.ES2020,
+    true,
+    ts.ScriptKind.TS,
+  );
+  expect(
+    (sourceFile as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics,
+  ).toEqual([]);
+}
+
 describe("spec 导出头注释（逃生舱定位）", () => {
   it("头注释在场：逃生舱/不承诺逐字等价/登录材料不导出/视觉基线捕获说明", () => {
     const { code, error } = buildSpecSource({
@@ -338,22 +353,6 @@ describe("用例名转义与解析失败", () => {
 });
 
 describe("不可映射步注释占位（driver 快速失败镜像，评审 Important 1/rider）", () => {
-  // 语法底线守卫：占位形态产物逐个过 TS 解析（空正则字面量会退化成
-  // `//` 行注释吃掉行尾——评审点名的 schema 合法但产物破损形态）
-  function expectParsable(code: string): void {
-    const sourceFile = ts.createSourceFile(
-      "exported.spec.ts",
-      code,
-      ts.ScriptTarget.ES2020,
-      true,
-      ts.ScriptKind.TS,
-    );
-    expect(
-      (sourceFile as unknown as { parseDiagnostics: unknown[] })
-        .parseDiagnostics,
-    ).toEqual([]);
-  }
-
   it("wait for:url 缺 url → 占位注释（无 waitForURL 代码行），产物可解析", () => {
     const { code } = buildSpecSource({
       name: "t",
@@ -524,5 +523,142 @@ describe("主进程默认文件名清洗（sanitizeSpecSaveName）", () => {
   it("路径分隔符与非法字符剔除（防目录注入），空名兜底", () => {
     expect(sanitizeSpecSaveName("..\\x/y*.ts?")).toBe("y.spec.ts");
     expect(sanitizeSpecSaveName("  ")).toBe("case.spec.ts");
+  });
+});
+
+describe("frames frame 路径导出（PA2 批 2）", () => {
+  const frames = (...selectors: string[]) =>
+    selectors.map((selector) => [{ by: "css", selector }]);
+
+  it("act 带 frames → page.locator(外层).contentFrame().locator(内层).contentFrame() 之后再接动作", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#btn" }],
+          frames: frames("#outer", "#nested"),
+        },
+      ]),
+    });
+    expectLine(
+      code,
+      'await page.locator("#outer").contentFrame().locator("#nested").contentFrame().locator("#btn").click();',
+    );
+    expectParsable(code);
+  });
+
+  it("frame 层六种 hint 都能导出，每层只取首提示", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "hover",
+          locators: [{ by: "testId", id: "btn" }],
+          frames: [
+            [
+              { by: "role", role: "main" },
+              { by: "css", selector: "#x" },
+            ],
+            [{ by: "testId", id: "f2" }],
+          ],
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#a" }],
+          frames: [[{ by: "label", label: "外框" }]],
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#b" }],
+          frames: [[{ by: "placeholder", text: "搜" }]],
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#c" }],
+          frames: [[{ by: "text", text: "面板" }]],
+        },
+      ]),
+    });
+    expectLine(
+      code,
+      'await page.getByRole("main").contentFrame().getByTestId("f2").contentFrame().getByTestId("btn").hover();',
+    );
+    expectLine(
+      code,
+      'await page.getByLabel("外框").contentFrame().locator("#a").click();',
+    );
+    expectLine(
+      code,
+      'await page.getByPlaceholder("搜").contentFrame().locator("#b").click();',
+    );
+    expectLine(
+      code,
+      'await page.getByText("面板").contentFrame().locator("#c").click();',
+    );
+  });
+
+  it("expect text 与 wait selector 带 frames 同样链出", () => {
+    const { code } = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: [{ by: "css", selector: "#t" }],
+          args: { text: "ok" },
+          frames: frames("#outer"),
+        },
+        {
+          kind: "wait",
+          for: "selector",
+          locators: [{ by: "css", selector: "#w" }],
+          frames: frames("#outer"),
+        },
+      ]),
+    });
+    expectLine(
+      code,
+      'await expect(page.locator("#outer").contentFrame().locator("#t")).toContainText("ok");',
+    );
+    expectLine(
+      code,
+      'await page.locator("#outer").contentFrame().locator("#w").waitFor();',
+    );
+  });
+
+  it("frames: [] 与不带 frames 的产物逐字相同", () => {
+    const withEmpty = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#btn" }],
+          frames: [],
+        },
+      ]),
+    });
+    const without = buildSpecSource({
+      name: "t",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "click",
+          locators: [{ by: "css", selector: "#btn" }],
+        },
+      ]),
+    });
+    expect(withEmpty.code).toBe(without.code);
   });
 });

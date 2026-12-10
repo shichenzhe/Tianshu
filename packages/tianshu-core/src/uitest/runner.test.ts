@@ -1871,3 +1871,143 @@ describe("buildUitestTrace（EN13 批 5）", () => {
     expect(Object.hasOwn(trace.steps[1], "action")).toBe(false);
   });
 });
+
+// PA2 批 2：frames 透传——元素级截图与失败步补捕两处把步骤的 frames 交给
+// driver（驱动实现面在 playwright-driver）；无 frames 时调用形状与此前逐字
+// 一致（locatorScreenshot 单参、ariaSnapshot 无参）。另钉「not 断言遇驱动
+// 抛错不得反转成通过」——frame 路径永久性错误走异常正是为此。
+describe("runTestSteps frames 透传（PA2 批 2）", () => {
+  const frames = [[{ by: "css" as const, selector: "iframe#outer" }]];
+  const chain = [{ by: "css" as const, selector: "#card" }];
+  const clickInFrame: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [{ by: "testId", id: "b" }],
+    frames,
+  };
+
+  function failingDriver(aria: () => Promise<string>): UitestDriver {
+    return {
+      goto: async () => {},
+      act: async () => {
+        throw new Error("act 失败样本");
+      },
+      extract: async () => "",
+      expect: async () => ({ passed: true, diff: "" }),
+      wait: async () => {},
+      screenshot: async () => Buffer.alloc(0),
+      viewportScreenshot: async () => Buffer.alloc(0),
+      ariaSnapshot: aria,
+    };
+  }
+
+  it("元素级截图：步骤带 frames → locatorScreenshot(chain, frames)", async () => {
+    const driver = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> => canvasPng(40, 30)),
+    };
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: chain,
+      frames,
+      args: {},
+    };
+    const result = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual: makeFakeVisual(),
+    });
+    expect(result.status).toBe("passed");
+    expect(driver.locatorScreenshot).toHaveBeenCalledWith(chain, frames);
+  });
+
+  it("元素级截图：frames: [] 原样透传（空=主 frame 由驱动判定）", async () => {
+    const driver = {
+      ...makeFakeDriver(),
+      locatorScreenshot: vi.fn(async (): Promise<Buffer> => canvasPng(40, 30)),
+    };
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: chain,
+      frames: [],
+      args: {},
+    };
+    const result = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual: makeFakeVisual(),
+    });
+    expect(result.status).toBe("passed");
+    expect(driver.locatorScreenshot).toHaveBeenCalledWith(chain, []);
+  });
+
+  it("失败步补捕：带 frames 的失败步 → ariaSnapshot({ frames })，结果原样填充", async () => {
+    const aria = vi.fn(async (): Promise<string> => '- button "提交"');
+    const result = await runTestSteps(failingDriver(aria), [clickInFrame], {
+      assertUrl: () => null,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0].ariaSnapshot).toBe('- button "提交"');
+    expect(aria).toHaveBeenCalledWith({ frames });
+  });
+
+  it("失败步补捕：无 frames → ariaSnapshot() 无参（现状调用形状）", async () => {
+    const aria = vi.fn(async (): Promise<string> => "a");
+    const bare: UitestStep = { ...clickInFrame, frames: undefined };
+    await runTestSteps(failingDriver(aria), [bare], { assertUrl: () => null });
+    expect(aria).toHaveBeenCalledWith();
+  });
+
+  it("块内子步带 frames → 同样带 frames 补捕（双点之二）", async () => {
+    const aria = vi.fn(async (): Promise<string> => "a");
+    const loop: UitestStep = { kind: "loop", count: 1, steps: [clickInFrame] };
+    const result = await runTestSteps(failingDriver(aria), [loop], {
+      assertUrl: () => null,
+    });
+    expect(result.outcomes[0].detail).toContain("[item=0]");
+    expect(aria).toHaveBeenCalledWith({ frames });
+  });
+
+  it("补捕带 frames 被驱动拒绝 → ariaSnapshot 降级 undefined，原失败 detail 不变", async () => {
+    const result = await runTestSteps(
+      failingDriver(async () => {
+        throw new Error("定位链未命中");
+      }),
+      [clickInFrame],
+      { assertUrl: () => null },
+    );
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0]).toMatchObject({
+      status: "failed",
+      detail: "act 失败样本",
+    });
+    expect(result.outcomes[0].ariaSnapshot).toBeUndefined();
+  });
+
+  it("not 断言遇 frame 路径永久性错误：驱动拒绝 → 该步 failed（不经 not 反转，防假绿）", async () => {
+    const frameError =
+      "frame 路径第 1 层命中 2 个元素（strict mode violation：须唯一）——请细化该层定位链（如 css :nth-of-type）";
+    const driver = {
+      ...makeFakeDriver(),
+      expect: vi.fn(async (): Promise<never> => {
+        throw new Error(frameError);
+      }),
+    };
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "visible",
+      locators: [{ by: "css", selector: "#x" }],
+      frames,
+      args: {},
+      not: true,
+    };
+    const result = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+    });
+    expect(result.status).toBe("failed");
+    expect(result.outcomes[0]).toMatchObject({
+      status: "failed",
+      detail: frameError,
+    });
+  });
+});

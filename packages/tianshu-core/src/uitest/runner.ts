@@ -63,11 +63,24 @@
  * NetworkEntry、aria 截 TRACE_ARIA_MAX、顶层 network 全量快照 +
  * networkBuffered 条数；归属/截断/结构单源 core（裁定 5），宿主只做
  * IO（driver.network() 取缓冲 + 落盘 + traceRead 读通道）。
+ * PA 批 2（2026-12-10）：驱动接口透传 frames——locatorScreenshot 加可选
+ * 第二参、ariaSnapshot 改 options 形（无 frames 调用形状与此前逐字一致），
+ * 两处失败步补捕收口 captureStepAria 单份取值（framesOf）。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
-import { EXPECT_GRACE_MS, RUN_BUDGET_MS, STEP_TIMEOUT_MS } from "./schema";
-import type { LocatorChain, UitestNetMock, UitestStep } from "./schema";
+import {
+  EXPECT_GRACE_MS,
+  framesOf,
+  RUN_BUDGET_MS,
+  STEP_TIMEOUT_MS,
+} from "./schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestNetMock,
+  UitestStep,
+} from "./schema";
 import { compareVisual, maskRegions } from "./visual";
 import type { MaskRect } from "./visual";
 
@@ -110,7 +123,7 @@ export interface UitestDriver {
    * （scrollIntoView 真身自带）——expect screenshot 带 locators 时视觉
    * 分支消费；缺失时视觉步 failed 指名（照 ariaSnapshot? 先例）
    */
-  locatorScreenshot?(chain: LocatorChain): Promise<Buffer>;
+  locatorScreenshot?(chain: LocatorChain, frames?: FramePath): Promise<Buffer>;
   /**
    * EN12 mask 定位框（工程版批 4，可选面）：逐链页面坐标矩形（链未命中
    * /元素不可见 throw）——maskLocators 涂色矩形源；缺失时 mask 步 failed
@@ -129,9 +142,9 @@ export interface UitestDriver {
    * 不静默跳过）。
    */
   applyNetMocks?(mocks: UitestNetMock[]): Promise<void>;
-  /** EN11 失败步 aria 摘要捕获面（可缺——替身宿主零行为变化）；
-   *  实现方负责截断与超时（core runner 只消费不截） */
-  ariaSnapshot?: () => Promise<string>;
+  /** EN11 失败步 aria 摘要捕获面（可缺——替身宿主零行为变化）；实现方负责
+   *  截断与超时（core runner 只消费不截）。PA2：带 frames 时补捕该 frame */
+  ariaSnapshot?(options?: { frames?: FramePath }): Promise<string>;
 }
 
 /**
@@ -288,6 +301,20 @@ type StepFinish = (
   extra?: { extractValue?: unknown; screenshot?: Buffer },
 ) => StepOutcome;
 
+/** 失败步 aria 补捕取值（EN11；PA2 透传 frames）：步骤带 frames 时补捕该
+ *  frame，否则主 frame——无 frames 的调用形状与此前逐字一致（无参）；捕获
+ *  失败降级 undefined（不掩盖原失败语义）；截断/超时在 driver 实现内 */
+async function captureStepAria(
+  driver: UitestDriver,
+  step: UitestStep,
+): Promise<string | undefined> {
+  const capture = driver.ariaSnapshot;
+  if (capture === undefined) return undefined;
+  const frames = framesOf(step);
+  const captured = frames === undefined ? capture() : capture({ frames });
+  return captured.catch(() => undefined);
+}
+
 /**
  * expect screenshot 分支（R24/R26/R28/R31）：视口截图 → 基线比对。
  * - 元素级（EN12 批 4）：step.locators 非空走 driver.locatorScreenshot
@@ -375,7 +402,11 @@ async function runVisualExpect(
         );
       }
       viaLocator = true;
-      actual = await limit(driver.locatorScreenshot(elChain));
+      actual = await limit(
+        step.frames === undefined
+          ? driver.locatorScreenshot(elChain)
+          : driver.locatorScreenshot(elChain, step.frames),
+      );
     } else {
       actual = await limit(driver.viewportScreenshot());
     }
@@ -885,9 +916,7 @@ async function executeSteps(
         // 对象）；替身无面跳过；捕获失败降级 undefined（不掩盖原失败
         // 语义）；截断/超时在 driver 实现内
         if (driver.ariaSnapshot !== undefined) {
-          labeled.ariaSnapshot = await driver
-            .ariaSnapshot()
-            .catch(() => undefined);
+          labeled.ariaSnapshot = await captureStepAria(driver, target);
         }
         return "failed";
       }
@@ -988,9 +1017,7 @@ async function executeSteps(
         // 状态；替身无面跳过；捕获失败降级 undefined（不掩盖原失败
         // 语义）；截断/超时在 driver 实现内
         if (driver.ariaSnapshot !== undefined) {
-          outcome.ariaSnapshot = await driver
-            .ariaSnapshot()
-            .catch(() => undefined);
+          outcome.ariaSnapshot = await captureStepAria(driver, current);
         }
         if (stopOnFailure) break;
       }

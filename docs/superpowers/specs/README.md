@@ -15,7 +15,7 @@
 |---|---|---|
 | `R\d+`（如 R62） | 需求/裁定编号 | 见下方「R 编号分段索引」；**注意早期 spec 各自从 R1 编号**，需结合注释上下文主题消歧 |
 | `T\d+`（如 T15） | **spec 局部 Task 号**，无全局意义 | 先定位所属 spec（看注释上下文/文件主题），再在该 spec 的执行文档中查 Task 清单 |
-| 两字母前缀（HD/GA/TB/RC/FA/UD/WH/PL/AL/CU/LT…） | 批次/专题缩写，可带 `-T\d+` 任务号 | 见「批次前缀 → 主 spec」表 |
+| 两字母前缀（HD/GA/TB/RC/FA/UD/WH/PL/AL/CU/LT/AR/EN/PA…） | 批次/专题缩写，可带 `-T\d+` 任务号 | 见「批次前缀 → 主 spec」表 |
 | `A\d+ 批`（如 A2 批） | 批次任务号 | 主要属 mobile-desktop-gap（10-25）与 unify-langchain（10-15），二义警示见文末 |
 | `spec §N` | 某份 spec 的第 N 节 | 通常注释邻近处已给出 spec 主题/日期；按主题在目录中检索文件名 |
 | `Ruling N` / `裁定 N` | 设计过程中的决策记录 | 在对应 spec 的 design 文档中搜 `Ruling` 或 `裁定` |

@@ -14,9 +14,12 @@
  *   （persistUitestOutcomes 失败步截图同款机制，run 结束随 workDir 删除
  *   不留产物）；
  * - 路径 C 工具直调：makeUitestTools 接真 UitestHost（launch/resolveBinary
- *   真接线）+ 内存 stub repo，uitest_open → snapshot（含按钮 aria 文本）→
- *   act → expect visible → screenshot（断言 repo 收到 saveSessionScreenshot）
- *   → close；uitest_save_case 显式 steps 断言同步验证重放回喂含「通过」；
+ *   真接线）+ 内存 stub repo，uitest_open → snapshot（含按钮 aria 文本与
+ *   ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth /
+ *   locators / 多命中被拒）→ 定向下钻后整页旧 ref 仍可用 → 整页导航后按
+ *   ref 点击仍成功 → act → expect visible → screenshot（断言 repo 收到
+ *   saveSessionScreenshot）→ close；uitest_save_case 显式 steps 断言同步
+ *   验证重放回喂含「通过」；
  * - 路径 D 定时回归批执行（uitest 二期 T6）：临时数据根（TIANSHU_DATA_ROOT
  *   环境变量）+ 真 prisma SQLite（VersionRepository/SqlFileExecutor 真实
  *   v1→v3 迁移链）+ 真 UitestRepo/replayCase/executeTask——两条用例（一绿
@@ -4760,6 +4763,124 @@ async function main(): Promise<number> {
         `快照缺按钮 aria 文本「点我加一」：${snapshot.slice(0, 200)}`,
       );
     }
+    // PA 批 1（感知与动作）：ref 回归守护——ai 模式快照带 ref，按 ref 操作
+    // 真点击生效
+    if (!snapshot.includes("[ref=")) {
+      fail(
+        "路径C snapshot ref",
+        `快照不含 [ref=（D1 回归：ai 模式未生效）：${snapshot.slice(0, 200)}`,
+      );
+    }
+    const incRef = /- button "点我加一"[^\n]*\[ref=([^\]]+)\]/.exec(
+      snapshot,
+    )?.[1];
+    if (!incRef) {
+      fail(
+        "路径C snapshot ref",
+        `未从快照解析出「点我加一」的 ref：${snapshot.slice(0, 300)}`,
+      );
+    }
+    await runTool("uitest_act", { action: "click", ref: incRef });
+    const countText = await runTool("uitest_extract", {
+      description: "计数",
+      locators: [{ by: "css", selector: "#count" }],
+    });
+    if (!countText.includes("计数：1")) {
+      fail("路径C 按 ref 点击", `期望「计数：1」实为「${countText}」`);
+    }
+    // 无名容器（main）的 ref 不可折算 → 明确拒绝并引导直供，不进重拍循环
+    const actTool = tools.find(
+      (t) => t.name === "uitest_act",
+    ) as unknown as ToolDefinition<Record<string, unknown>>;
+    const mainRef = /- main[^\n]*\[ref=([^\]]+)\]/.exec(snapshot)?.[1];
+    if (!mainRef) {
+      fail(
+        "路径C snapshot ref",
+        `未从快照解析出 main 的 ref：${snapshot.slice(0, 300)}`,
+      );
+    }
+    const rejected = await actTool.execute(ctx, {
+      action: "click",
+      ref: mainRef,
+    });
+    if (
+      typeof rejected === "string" ||
+      !rejected.message.includes("无法折算定位链")
+    ) {
+      fail(
+        "路径C 无名容器 ref",
+        `期望按 ref 操作被拒并引导直供，实为：${JSON.stringify(rejected)}`,
+      );
+    }
+    // 定向快照：depth 调浅仍见按钮；locators 下钻带 ref；多命中直接失败
+    const shallow = await runTool("uitest_snapshot", { depth: 3 });
+    if (!shallow.includes("点我加一")) {
+      fail(
+        "路径C 定向快照",
+        `浅深度快照缺「点我加一」：${shallow.slice(0, 200)}`,
+      );
+    }
+    const scoped = await runTool("uitest_snapshot", {
+      locators: [{ by: "css", selector: "#inc" }],
+    });
+    if (!scoped.includes("点我加一") || !scoped.includes("[ref=")) {
+      fail("路径C 定向快照", `定向子树快照异常：${scoped.slice(0, 200)}`);
+    }
+    // 定向快照只增补：整页里拿到的其它 ref 在下钻后仍可用（替换语义下此处
+    // 「ref 未命中」）
+    const nameRef = /- textbox "姓名"[^\n]*\[ref=([^\]]+)\]/.exec(
+      snapshot,
+    )?.[1];
+    if (!nameRef) {
+      fail(
+        "路径C aria 表增补",
+        `未从快照解析出「姓名」输入框的 ref：${snapshot.slice(0, 300)}`,
+      );
+    }
+    await runTool("uitest_act", { action: "fill", ref: nameRef, value: "pa1" });
+    const nameCheck = await runTool("uitest_expect", {
+      matcher: "value",
+      args: { value: "pa1" },
+      locators: [{ by: "css", selector: "#name" }],
+    });
+    if (nameCheck !== "断言通过") {
+      fail("路径C aria 表增补", `期望「断言通过」实为「${nameCheck}」`);
+    }
+    const snapshotTool = tools.find(
+      (t) => t.name === "uitest_snapshot",
+    ) as unknown as ToolDefinition<Record<string, unknown>>;
+    const multi = await snapshotTool.execute(ctx, {
+      locators: [{ by: "css", selector: "main" }],
+    });
+    if (typeof multi === "string" || !multi.message.includes("命中 2 个元素")) {
+      fail("路径C 定向快照", `期望多命中被拒，实为：${JSON.stringify(multi)}`);
+    }
+    // PA 批 1：整页导航后主页面的 ref 带 f 前缀（如 f3e4）——过渡守卫按结构
+    // 判定、不按前缀，按 ref 操作仍须成功（直接经会话页导航，不动共享
+    // 测试页夹具）
+    // sessionId 声明类型 number | null（ToolContext）——null 即无会话页，
+    // 与 forSession 返回 null 同落下一行失败
+    const live = ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
+    if (!live) fail("路径C 导航后按 ref", "会话页不存在");
+    await live.page.goto(pageUrl);
+    const afterNav = await runTool("uitest_snapshot", {});
+    const navRef = /- button "点我加一"[^\n]*\[ref=(f\d+e\d+)\]/.exec(
+      afterNav,
+    )?.[1];
+    if (!navRef) {
+      fail(
+        "路径C 导航后按 ref",
+        `整页导航后的快照里「点我加一」的 ref 不是 f 前缀形态：${afterNav.slice(0, 300)}`,
+      );
+    }
+    await runTool("uitest_act", { action: "click", ref: navRef });
+    const navCount = await runTool("uitest_extract", {
+      description: "计数",
+      locators: [{ by: "css", selector: "#count" }],
+    });
+    if (!navCount.includes("计数：1")) {
+      fail("路径C 导航后按 ref", `期望「计数：1」实为「${navCount}」`);
+    }
     await runTool("uitest_act", {
       action: "click",
       locators: [{ by: "css", selector: "#inc" }],
@@ -4783,7 +4904,7 @@ async function main(): Promise<number> {
     await runTool("uitest_close", {});
     pass(
       "路径C 工具直调",
-      `open→snapshot(含「点我加一」)→act→expect visible→screenshot（repo 收到 ${calls.saveSessionScreenshot[0].bytes}B）→close 全通；「${shotMsg.slice(0, 60)}」`,
+      `open→snapshot(含「点我加一」与 ref)→按 ref 点击(计数：1)→无名容器 ref 被拒→定向快照(depth/locators/多命中被拒)→下钻后旧 ref 可用→导航后按 ref 点击(计数：1)→act→expect visible→screenshot（repo 收到 ${calls.saveSessionScreenshot[0].bytes}B）→close 全通；「${shotMsg.slice(0, 60)}」`,
     );
 
     // save_case 显式 steps：同步验证重放回喂含「通过」

@@ -2163,3 +2163,46 @@ EOF
 
 - `npm --prefix packages/tianshu-core run build`（或 server 侧 `npm run sync:core`）刷新 dist——server 的 jest 与团队重放读的是 dist，不刷新则 `frames` 被静默剥离。
 - 批 3 起步前先读 §11「PA 批 1 终审遗留」与本批新增的「PA 批 2 批间已知限制」。
+
+---
+
+## 执行后记（2026-12-11，控制器补记）
+
+本节记录执行期间发现的计划笔误、控制器裁定与留给终审分流的次要发现。计划正文保持原样，以本节与提交为准。
+
+### 计划勘误（正文与实况不符之处）
+
+| 位置 | 正文怎么写 | 实际落地 |
+|---|---|---|
+| Task 1 测试样例 | `frames: outer`（7 处）——`outer` 是单层定位链，而 `frames` 是链的数组 | 全部改为链数组（`[outer]` 或具名 `single: FramePath`）；正文已同步勘误 |
+| Task 2 Step 3 | 四臂各写一段 3 行的内联条件展开 | 抽成助手 `framesField(step, vars)`，四臂各一行（裁定：逐字重复 4 次违反 DRY 规则） |
+| Task 3 测试与实现 | 「`frames: []` 原样透传」，钉成两参调用 | runner 加归一助手 `effectiveFrames`：缺省与空数组都不传（裁定：全局约束「缺省**或空数组**时驱动调用形状逐字不变」）；新增用例由 7 条变 8 条 |
+| Task 3 Step 4 | 「新增 7 条全绿」 | 8 条 |
+| Task 4 测试集 | 永久性错误只测了 `probeVisible` 路径 | 补一条 `withLocator` 路径的用例——实现者的变异检查显示公共壳里那行重抛原本没有测试守 |
+| Task 4 Step 4 | `withLocator` 七处调用的替换模式 | 给的字面模式只命中四处（`enabled` / `editable` / `checked` 是无花括号的箭头函数），按「七处」的意图补齐 |
+| Task 5 Step 5 | 「两组断言红」 | 脚本的 `fail` 是 fail-fast，变异态原样跑停在第一处红；其余组须逐场景探针观察 |
+| Task 5 场景四 | 只断言捕获到基线 | 补尺寸判别（顶层诱饵 `#only-frame` 定框 600×120，基线须等于框内元素的真实框）；场景一末尾的必败断言加 `timeoutMs: 300` |
+| Task 6 注释与 Review Focus 第 5 条 | 「core dist 陈旧时步骤快照不再逐字相等」 | 不成立：服务端发布与 run 快照都是原样存 `stepsJson`，不解析再序列化；判别力来自诱饵（实测去掉 `frames` 后点击落到诱饵、断言失败）。逐字断言本身仍然成立 |
+| Task 6 Step 1 | 「该脚本会用 dev 库模型做一次真实调用」 | 本机解析不到可用模型，两条链路的模型依赖面都是跳过 |
+| Task 7 第二个用例 | `JSON.stringify([ … ],` 缺一个右括号 | 补 `)` |
+
+### 运行事实（本机，2026-12-11）
+
+- 桌面 E2E：39/39，整轮约 1 分 53 秒。
+- server E2E：基线 48/48 → 改动后 50/50，整轮约 78–95 秒；首次运行需在 `apps/tianshu-server` 跑一次 `npm run prisma:generate`（本机生成的 Prisma client 陈旧会让服务端构建红）；之后可用 `TIANSHU_E2E_SKIP_BUILD=1` 跳过重复构建。
+- 证据边界：server 侧验证用的是本机 Windows 版 chromium-1255、两个 origin 同站（`127.0.0.1` 不同端口）。spec §13 第 3 项点名的是 server Docker 基座（Linux）与跨站进程隔离路径，本机都没有走到。
+- core `locator` 最小面类型的名字含大小写易混段：本批两次手写出错，此后一律照抄文件原文。
+
+### 留给终审分流的次要发现
+
+任务审阅没有严重或重要发现；下列次要项按文件归并，由整分支审阅决定哪些在合并前必须修。
+
+- `schema.ts` / `schema.test.ts`：`frames: []` 与 `maskLocators` 也被互斥拒收（谓词只判 `undefined`）；`framesOf` 用例只验证 act 与 expect；往返用例不断言键序；没钉「恰 3 层合法」；单条定位链直写 `frames` 时报英文默认文案。
+- `interpolate.ts` / `interpolate.test.ts`：`interpolateStep` 的「全插值面」注释没列 frames；可选 `locators` 的条件展开在三臂各一份（存量）；「不落 frames 键」只锚 act 臂。
+- `runner.ts` / `runner.test.ts`：带 frames 时 `locatorScreenshot` 被拒 → 判 failed 没有带 frames 的用例；`capture` 脱离 `driver` 调用（实现方若用 `this` 会出问题）。
+- `playwright-driver.ts` / 测试：wait(selector)「每轮重新解析作用域」没有用例守；「无法进入——<原因>」的原因后缀没有驱动侧单测；「忽略 frames」只钉了 url 一态；`act: scroll` 带 frames 时仍是页面级 wheel；`pollUntil` 的注释没提 frame 例外。
+- `failure-classify.test.ts`：`.not.toBe("network")` 是弱断言（实际为 `unknown`）；可选加固是把 `frame 路径` 加进 selector 规则。
+- 桌面 E2E 路径 O：场景一的 `wait` 步对 frames 没有判别力；场景二的时间闸注释说过头；注释编号与文件头对不上；`runPathO` 里 `newContext()` 在 `try` 之前。
+- server E2E ⑥-b：run-get 与终态两处断言的失败明细不够定位；段头注释少说了中间层诱饵；两个 origin 同站。
+- `spec-export.ts` / 测试：`frames: []` 对比用例不断言 `error`；新 describe 多数用例没过 `expectParsable`；`locatorExpr` 的 `frames` 是可选参。
+- 存量、非本批引入（提请用户判断）：`expect.maskLocators` 不在插值面，mask hint 里的 `${变量}` 原样到达驱动（EN12 批 4 起）；`CLAUDE.md` 对 `test:e2e:uitest` 的注释仍写「七路径」。

@@ -5,7 +5,7 @@
 - 前置：uitest 工程版（EN1–EN16）批 0–8 已落地；复杂度预算台账 P0 全清（2026-12-10 复核，冻结条件满足）
 - 业界参照：Chrome DevTools MCP（`take_snapshot` 的 `selector`、`upload_file`、`drag`、`handle_dialog`、`dblClick`）；Playwright MCP 工具集（dblclick / drag / upload_file / handle_dialog）；Playwright Test Agents（healer 定位器修复）；Stagehand `observe()`（默认合并各 frame）
 - 编号约定：本 spec 用 **PA 系**（PA1–PA8）；EN 系与 uitest 系 R 编号均不延续，避免跨 spec 二义
-- 修订：同日经一轮独立审读，补了六处裁定，记在 §17
+- 修订：同日经一轮独立审读，补了六处裁定，记在 §17；其后批 1、批 2 执行期又补七处（§17 现共 13 处、三张表）。2026-12-11 批 2 整分支终审后做了一轮事实勘正（§4 失败语义与键序、§13 第 2 项的假绿例外、§15 路径 O 的跨源同站口径），并入各节
 
 ## 0. 背景与依据
 
@@ -46,12 +46,16 @@
 | 首行形态随 body 子元素数变化 | 只有一个可见子元素时 body 被折叠，该子元素成为首行；否则多一行 `- generic [active] [ref=e1]:`。`depth` 从首行起算，不同页面的深浅因此差一层（PA 批 1 实测） |
 | 隐藏元素不出现在 ai 快照 | `display:none` 的元素及其子树不出现；css `locator().count()` 仍计隐藏元素（PA 批 1 实测） |
 | `locator.contentFrame()` 同步返回 | 返回对象带全部六种定位方法（`locator` / `getByRole` / `getByText` / `getByLabel` / `getByPlaceholder` / `getByTestId`）；page 自身没有 `contentFrame`（PA 批 2 计划期与执行期探针，2026-12-10/11，Chromium 159 / playwright-core 1.65.1） |
-| frame 内各执行面可用 | 嵌套两层下点击、`fill`、`inputValue`、`getAttribute`、`isEnabled`、`hover`、元素截图（PNG）、frame 内 `body` 的 aria 快照全部可用；快照只含该 frame 的子树（PA 批 2 计划期与执行期探针，2026-12-10/11，Chromium 159 / playwright-core 1.65.1） |
+| frame 内各执行面可用 | 嵌套两层下点击、`fill`、`inputValue`、元素截图（PNG）、frame 内 `body` 的 aria 快照全部可用；快照只含该 frame 的子树（PA 批 2 计划期探针，2026-12-10；桌面 E2E 路径 O 于 2026-12-11 复验上述各项，Chromium 159 / playwright-core 1.65.1）。同批还测了 `getAttribute` / `isEnabled` / `hover` 可用——**仅计划期探针**（2026-12-10），E2E 路径 O 未覆盖这三项 |
 | **frame 路径某层命中多个 iframe 时 `count()` 不报错** | 返回 1；到 `innerText` / `getAttribute` / `ariaSnapshot` 才抛 `strict mode violation: locator('iframe.k') resolved to 2 elements`——只看 `count()` 的「可见性断言」「等待出现」会被放行，判唯一须显式比 `count()`（PA 批 2 计划期探针，2026-12-10，Chromium 159 / playwright-core 1.65.1） |
 | **路径指向非 iframe 元素** | 进入后首查即抛 `Selector "#main" resolved to <div id="main">主页面</div>, <iframe> was expected`（PA 批 2 计划期与执行期探针，2026-12-10/11，Chromium 159 / playwright-core 1.65.1） |
 | 经 FrameLocator 的 `count()` 会等该 frame 导航完成 | 慢 iframe 约 1.5 秒后返回 1；缺省 `waitUntil` 的 `goto` 本身会等嵌套 iframe 加载完（路径 O 夹具预跑：`goto` 约 70 毫秒返回后框内已就绪）（PA 批 2 计划期探针，2026-12-10，Chromium 159 / playwright-core 1.65.1） |
-| iframe 元素晚出现是轮询中间态 | 1.2 秒后由脚本注入：之前 `count()` 为 0。iframe 被移除后，旧作用域内 `count()` 为 0，不抛错（PA 批 2 计划期与执行期探针，2026-12-10/11，Chromium 159 / playwright-core 1.65.1） |
+| iframe 元素晚出现是轮询中间态 | 1.2 秒后由脚本注入：之前 `count()` 为 0（PA 批 2 计划期探针，2026-12-10）。iframe 被移除后，旧作用域内 `count()` 为 0，不抛错（PA 批 2 计划期探针，2026-12-10；PA 批 2 终审探针 2026-12-11 复验——移除后、顶层导航后的首查 `body.count()` 返回 0 不抛）。两条均为 Chromium 159 / playwright-core 1.65.1；两条 E2E 都没有晚渲染 / 被移除的场景 |
 | `about:blank` / `srcdoc` 的 iframe | `about:blank` 的 iframe 其 `body` 计数为 1；`srcdoc` 的 iframe 可进入，快照只含其子树（PA 批 2 计划期探针，2026-12-10，Chromium 159 / playwright-core 1.65.1） |
+| **跨站嵌套下各执行面照常** | 夹具中间层改走 `localhost` 主机名（跨站——与顶层的 `127.0.0.1` 不同站，CDP `Target.getTargets` 可见两个 OOPIF target）：嵌套两层的正链（点击 / 断言 / 取值）、不唯一（571ms 即败）、非 iframe（css 与 role 定位的层都立即报「无法进入」）、失败步补捕（只含最里层）、元素级截图（基线 284×21，等于框内元素框）、iframe 晚渲染（1200ms 后插入、元素再晚 900ms：2349ms 通过）与被重建（轮询途中移除重建：1722ms 通过）全部如常，两层诱饵均未动。**一次性探针，未固化进 E2E**（PA 批 2 终审探针，2026-12-11，Chromium 159 / playwright-core 1.65.1，Windows） |
+| **`frames` 被剥离后的步骤形态（旧端行为）与无轮询窗的三处** | 以「步骤不带 `frames`」充当旧端剥掉 `frames` 后的形态，页面为「主 frame 有同 id 的 `#n`、`#inner-only` 只在 iframe 内」：① `not: true` + `visible` 断言 `#inner-only`（主 frame 没有）——500ms 窗尽后 **passed**（假绿）；② `wait for:"selector"` 不带 `locators`——落到主 frame `body`，首轮即过（步耗时约 40ms）；③ `expect text` / `extract` 读 `#n`——取到的是主 frame 同名元素的值（`"主页面计数"`）；对照：正向 `expect text` 期望框内文案——failed（假红）。带 `frames` 的新端：`not` + `visible` 而 frame 层未命中——窗尽后 passed（503ms）；路径指向非 iframe——立即 failed（20ms，不经 `not` 反转）；`extract` 层未命中——立即 failed（16ms，无轮询窗）；正向 `expect text` 层未命中——轮询到窗尽才 failed（807ms）（PA 批 2 终审修复轮探针，2026-12-11，Chromium 159 / playwright-core 1.65.1，Windows） |
+
+用词说明：本表与各计划文里的「跨域」是口语里的**跨源**（cross-origin）。PA 批 2 两条 E2E 的夹具是两个 `127.0.0.1` 随机端口——跨源、同站，没有进程隔离；只有上表标「跨站」的那一行（中间层走 `localhost`）才是跨站。
 
 ## 1. 目标、非目标、反目标
 
@@ -158,9 +162,9 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 
 `act` / `extract` / `expect` / `wait` 四臂加可选 `frames?: FramePath`。`goto` 臂不加（iframe 内导航靠点击链接完成，见 §10）。
 
-- zod 校验：每层至少一条定位 hint，最多 `FRAME_PATH_MAX_DEPTH`（3）层；`frames: []` 合法且等于主 frame。
-- 四臂 zod 里 `frames` 登记在 `locators` 之后，`parseSteps` 的产物按键的登记序输出（zod 实测，不是入参序）——入参键序与登记序不同的 `stepsJson`，解析再序列化后仍逐键等值，但文本不再逐字相等；要做逐字比对的入参，键序须照登记序写（server E2E ⑥-b 的发布载荷即如此）。
-- `expect` 臂同时带 `frames` 与 `maskLocators` 被 schema 拒收（遮罩不支持 frame 内定位）。
+- zod 校验：每层至少一条定位 hint，最多 `FRAME_PATH_MAX_DEPTH`（3）层；`frames: []` 合法且等于主 frame；`frames` 本身或某一层不是数组（把单条 hint 对象 / 单条定位链直写进 `frames`）时报中文文案「frames 须是 frame 路径数组（每层一条定位链；单层也要写成数组的数组）」/「frame 路径每一层须是定位链数组（单层也要写成数组的数组）」，issue 路径分别落 `frames` 与 `frames.<层号>`（终审修复 M-6，2026-12-11）。
+- 四臂 zod 里 `frames` 登记在 `locators` 之后，`parseSteps` 的产物按键的登记序输出（zod 实测，不是入参序）——入参键序与登记序不同的 `stepsJson`，解析再序列化后仍逐键等值，但文本不再逐字相等。这条规则只对「解析再序列化」的路径成立。例：桌面 `uitest_save_case` 显式 steps 经 `serializeSteps(parseSteps(...))` 落库（`uitest-tools.ts:1038`、`:1070`；编辑器 JSON 模式读入经 `parseSteps`、保存经 `serializeSteps`，同属此类）；服务端发布与两端 run 快照都是原样存 `stepsJson`，不经这一步（server E2E ⑥-b 的逐字断言比的是原样存储的文本，其载荷键序照登记序写只是防御性写法——终审勘正 I-3，2026-12-11）。
+- `expect` 臂同时带 `frames` 与 `maskLocators` 被 schema 拒收（遮罩不支持 frame 内定位）；`frames: []` 不触发互斥——空数组等于主 frame（终审修复 A，2026-12-11：谓词原先只判 `frames === undefined`）。
 - `goto` / `screenshot` 两臂不识别 `frames`，按未知键静默剥离——与旧端收到 `frames` 时同形（§13 第 2 项）。
 - 取值口径单份：`framesOf(step)`，仅四臂取值，其余 kind 恒 `undefined`。
 
@@ -170,17 +174,18 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 - `buildLocator` / `resolveLocator` 的入参由 page 放宽为「六种定位方法的作用域」（`PlaywrightScopeLike`），调用方先 `resolveScope`。
 - **三层守卫**——路径配置错不是「元素还没渲染」的轮询中间态，是永久性错误（`UitestFrameError`）：立即上抛、不进轮询。
   1. 替身 locator 缺 `contentFrame`（驱动不支持，照元素级截图先例指名抛错）。
-  2. 某层命中多个元素——实测 FrameLocator 的 `count()` 不报 strict、静默取其一，只看 `count()` 会被放行，须显式判唯一（§0.3）。
+  2. 某层命中多个元素——实测 FrameLocator 的 `count()` 不报 strict、静默取其一，只看 `count()` 会被放行，须显式判唯一（§0.3）。判唯一比的是**进入前该层 iframe 元素定位器**的 `count()`（`resolveLocator` 胜出后再数一次），不是进入后 frame 内元素的 `count()`。
   3. 进入后首查 `body`，层元素不是 iframe 即抛。
-- 三条文案逐字（失败聚类靠其中的英文关键词，见 §13 第 7 项）：
+- 三条文案逐字（失败聚类见 §13 第 7 项——三条里只有文案 2 自带词表词：`strict mode violation`；文案 3 自身不含词表词，靠原因后缀里 Playwright 的 `Selector "…" resolved to …, <iframe> was expected` 归 selector，六种定位的层都以它开头（css / role 为终审探针实证，text / label / placeholder / testId 为终审修复轮探针实证，2026-12-11）；文案 1 无词命中，归 unknown）：
   - `当前驱动不支持 frame 定位（需真实 Playwright 页面）`
   - `frame 路径第 N 层命中 M 个元素（strict mode violation：须唯一）——请细化该层定位链（如 css :nth-of-type）`
   - `frame 路径第 N 层无法进入（须指向 iframe 元素）——<原因>`
-- 某层未命中仍是普通的「定位链未命中」：iframe 晚渲染属轮询中间态，窗尽才判失败。act、expect 的定位类 matcher、wait(selector) 的轮询每轮重新解析作用域（iframe 晚渲染、被重建照常）。
+  - 补捕路径另有第四条 `当前驱动不支持 frame 内 aria 快照（需真实 Playwright 页面）`（`captureAria`）：只在失败步补捕里出现，被 runner 降级为无快照，不进失败聚类。
+- 某层未命中仍是普通的「定位链未命中」。act、expect 的定位类 matcher、wait(selector) 每轮轮询重新解析作用域（iframe 晚渲染、被重建照常），窗尽才判失败；带 `not: true` 的 expect 窗尽后经 runner 反转为 passed（与 Playwright 对不存在的 frame 做 `not.toBeVisible()` 同语义）。**extract 与元素级截图只解析一次，层未命中即时抛「定位链未命中」，没有轮询窗**（终审修复轮探针：`extract` 步耗时 16ms 即败；单次解析是 `extract` 的存量行为，主 frame 同样如此，frames 让它更容易撞上）；失败步补捕同理（解析失败降级为无快照）。依据见 §0.3 标「PA 批 2」的末两行；无轮询窗记在台账 P2-5。
 - 覆盖面：act；expect 的八个定位类 matcher（text / visible / value / count / attr / enabled / editable / checked）；extract；wait(selector)；元素级截图（`locatorScreenshot` 增可选第二参 `frames`，runner 透传）。
 - 带 `frames` 但忽略它的形态（照 `locators` 的宽容先例，不报错）：`expect` 的 `url` / `title`，`wait` 的非 selector 各态；`expect screenshot` 不带 `locators` 时是视口截图，`frames` 同样不起作用。
 - 边界不变：`act: scroll` 仍是页面级滚轮（`frames` 只用于校验定位链，滚动不进 frame）；`maskLocators` 不支持 frame（见 §11）。
-- 失败步 aria 补捕：`driver.ariaSnapshot?` 增可选入参 `{ frames? }`；步骤带 `frames` 时补捕该 frame 的 body 快照，否则补捕主 frame（现状）。模式、截断、超时均不变。
+- 失败步 aria 补捕：`driver.ariaSnapshot?` 增可选入参 `{ frames? }`；步骤带 `frames` 时补捕该 frame 的 body 快照，否则补捕主 frame（现状）。模式、截断、超时均不变。补捕只解析一次（无轮询窗，见上）。
 
 **插值（`interpolate.ts`）**：`frames` 各层 hint 的字符串字段参与插值，与 `locators` 同口径（四臂共用同一个链插值助手）；无 `frames` 的步骤插值后不落 `frames` 键，`frames: []` 原样保留。原写在本句的「drag 的 `to` 链参与插值；上传文件的 `content` 不插值（文件内容里的 `${` 不应被当成变量）」属动作面批次（批 4）——`drag` / `upload` 那时才进 schema，当前 act 臂只有六种 action；本批只落 `frames` 的插值。
 
@@ -221,7 +226,9 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 
 - `display.ts`：带 frame 的步骤在定位摘要前加 `frame: #a > .b` 前缀。
 
-导出原列本节（「逐层用 `.contentFrame()` 链出」），已自批 3 前移并随批 2 落地，见 §4。
+**导出**
+
+- 导出原列本节（「逐层用 `.contentFrame()` 链出」），已自批 3 前移并随批 2 落地，见 §4。
 
 ## 6. PA4 动作补齐
 
@@ -342,12 +349,14 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - 页面自己显示的字面量 `[ref=eN]`（如 `- text:` 行）会被存量行正则解析成 `role: "text:"` 的伪元素，可能与真 ref 撞键，结果是安全的「无法折算」——加固时可跳过 `text:` / `/url:` 伪行。
 - 存量：`uitest_act` 直供路径没有总限时（Playwright 缺省 30 秒动作超时）；`ref` 与 `locators` 同传时 ref 优先、`locators` 被静默忽略；`uitest_extract` / `uitest_expect` 对 iframe 内元素不可达且文案无提示——重放执行面已随批 2 打通（§4），会话工具面的 `frames` 入参与文案提示留给批 3（D2 范围）。
 
-**PA 批 2 批间已知限制**（记账，由批 3 清偿，不登记为欠账）：
+**PA 批 2 批间已知限制**（记账，由批 3 清偿，不登记为欠账；2026-12-11 终审补入末两条——一条另入台账 P2-6，一条是现状说明）：
 
 - 带 `frames` 的步骤在编辑器表单里不可见、不可编（JSON 模式可编）。
 - 摘要不带 frame 前缀（§5）。
 - 会话工具（`uitest_act` 等）还没有 `frames` 入参，按 ref 操作 iframe 内元素仍被 §3 的过渡守卫拒绝。
-- 自愈若走「`uitest_save_case` 省略 `steps`、用会话轨迹回写」，`frames` 不在轨迹里（会话工具不产带 `frames` 的步骤）。
+- 自愈若走「`uitest_save_case` 省略 `steps`、用会话轨迹回写」，`frames` 不在轨迹里（会话工具不产带 `frames` 的步骤）。边界：`uitest_save_case` 带**显式** `steps` 时经 `parseSteps` 校验，已可带 `frames`（`uitest-tools.ts:1038`）——限制只在轨迹回写路径。
+- `act: scroll` 带 `frames` 仍是页面级滚轮（§4 边界）：`frames` 只用于校验定位链，滚动走 `page.mouse.wheel` 不进 frame。批 3 编辑器给 act 加「所在框架」区块时不给 scroll 提供，或批 4 实现 frame 内滚动（台账 P2-6）。
+- `frames` 写成单条定位链（或单条 hint 对象）时被 schema 拒收，文案自终审修复（M-6）起是中文：`0.frames: frames 须是 frame 路径数组（每层一条定位链；单层也要写成数组的数组）` / `0.frames.0: frame 路径每一层须是定位链数组（单层也要写成数组的数组）`。绕过 `parseSteps` 直接把步骤交给 `runTestSteps` 不受 schema 保护——误写形态会在插值处报「步骤插值失败：chain.map is not a function」（终审修复轮探针里手写步骤时撞到）。从 JSON 进来的宿主入口都先过 `parseSteps`（桌面重放 `uitest-ipc.ts:679`、server 执行 `uitest-executor.service.ts:409`、`uitest_save_case` 显式 steps），会话轨迹是工具自建的类型化步骤——正常路径遇不到。
 
 ## 12. 批次结构与依赖
 
@@ -375,15 +384,16 @@ expect.matcher += "dialog" | "download";             // 均无定位
 ## 13. 契约核查清单（批 0 逐项实证）
 
 1. **旧端对新枚举值显式拒收**：新 `action` 值与新 `matcher` 值在旧端 `parseSteps` 报 Invalid enum value（照工程版 §9-5 的 dist node 实证手法）。
-2. **旧端对可选新键静默剥离后的后果**：`frames` 被剥 → 主 frame 定位 → 「定位链未命中」；`dialog` 被剥 → 对话框被取消 → 后续步失败。两者都是假红不是假绿。**例外**：主 frame 恰好有同名元素时，旧端的 `expect` 可能假绿——混版本期间不要把带 `frames` 的用例交给旧端执行。
-   - **实证（2026-12-10）**：以当时 main（`cc884ce1`）的 core dist 充当旧端——`parseSteps` 收到带 `frames` 的 act / extract / expect / wait / goto 五种步骤均不抛错，`frames` 一律被 zod 静默剥离。server 读的 core dist 陈旧时同理；而服务端发布与 run 快照都是原样存 `stepsJson`、不解析再序列化，步骤快照的逐字比对分不出新旧 dist。「假红不假绿」靠诱饵判别：主 frame 放同 id 元素时，被剥掉 `frames` 的动作落到诱饵、随后的断言 failed（桌面 E2E 路径 O、server E2E ⑥-b 均以诱饵为判别）。上文的例外不变。
+2. **旧端对可选新键静默剥离后的后果**：`frames` 被剥 → 主 frame 定位 → 「定位链未命中」；`dialog` 被剥 → 对话框被取消 → 后续步失败。两者在正向步骤上都是假红不是假绿。**例外（假绿；PA 批 2 终审勘正，2026-12-11）**：旧端或陈旧 dist 剥掉 `frames` 后步骤落到主 frame——正向动作与正向断言因主 frame 没有该元素而假红；但 (1) 主 frame 恰有同名元素时 `expect` / `extract` 可能假绿；(2) 带 `not: true` 的断言在主 frame 没有该元素时通过，而这是 iframe 内元素的常态；(3) `wait for:"selector"` 只带 `frames` 不带 `locators` 时落到主 frame 的 `body` 立即通过。混版本期间不要把带 `frames` 的用例交给旧端执行；升级顺序是先升级执行端（server / Docker、桌面）并重建 core dist，再让编写端发布带 `frames` 的用例。
+   - **例外的依据（2026-12-11；对照代码，并以真浏览器复跑「不带 `frames` 的步骤」这一旧端形态，数据见 §0.3）**：(1) `frames` 缺省时四个执行面都在 page 上解析定位链，主 frame 有同名元素就落在它上面——`expect` 读的是那个元素、`extract` 取到的是它的值（实测均 passed）；`act` 会点到它而步骤本身 passed（桌面 E2E 路径 O 场景二里落到诱饵的那一步），带 `locators` 的 `wait for:"selector"` 同理（实测 17ms 即过）。(2) 八个定位类 matcher 在链未命中时返回「未通过」，驱动轮询到窗尽，runner 的 `not` 分支把它反转成 passed（实测 500ms 窗尽后 passed）——否定断言在旧端是「慢 + 绿」，不是红。(3) `wait for:"selector"` 无 `locators` 时按 `body` 兜底（`chainOrBody`），主 frame 恒有 `body`，首轮探测即过。新端上 frame 路径的永久性错误以异常离开驱动、不经 `not` 反转（§17 #9）；旧端连这层保护也没有——`frames` 已被剥掉。
+   - **实证（2026-12-10；其中引述的两条 E2E 于 2026-12-11 落地）**：以当时 main（`cc884ce1`）的 core dist 充当旧端——`parseSteps` 收到带 `frames` 的 act / extract / expect / wait / goto 五种步骤均不抛错，`frames` 一律被 zod 静默剥离。server 读的 core dist 陈旧时同理；而服务端发布与 run 快照都是原样存 `stepsJson`、不解析再序列化，步骤快照的逐字比对分不出新旧 dist。「假红不假绿」靠诱饵判别：主 frame 放同 id 元素时，被剥掉 `frames` 的**正向**动作落到诱饵、随后的**正向**断言 failed（桌面 E2E 路径 O 场景二、server E2E ⑥-b 均以诱饵为判别）。诱饵判别只覆盖正向步骤——上文的例外 (2)、(3) 不在它的判别范围内。
 3. `locator.contentFrame()` 在 server Docker 基座（chromium-1255）上的行为：server E2E 补一例带 `frames` 的步骤。
-   - **实证（2026-12-11，证据有边界）**：`test:e2e:server` ⑥-b 已补——带 `frames` 的中心用例（跨域嵌套两层 iframe 内点击与断言）经 server 执行链 passed，直连与中继链路各一条，全绿 50/50。但验证用的是本机 Windows 版 chromium-1255（与 Docker 基座同 revision，不同平台），两个 origin 同站（都是 `127.0.0.1`、端口不同）——跨源成立；**Docker 基座（Linux）与跨站进程隔离两条路径本机都没有走到**，这一项的 Docker 部分仍未实证。
+   - **实证（2026-12-11，证据有边界）**：`test:e2e:server` ⑥-b 已补——带 `frames` 的中心用例（跨源嵌套两层 iframe 内点击与断言——两个 `127.0.0.1` 端口，同站）经 server 执行链 passed，直连与中继链路各一条，全绿 50/50。但验证用的是本机 Windows 版 chromium-1255（与 Docker 基座同 revision，不同平台），两个 origin 同站（都是 `127.0.0.1`、端口不同）——跨源成立；**Docker 基座（Linux）这条路径本机没有走到**，这一项的 Docker 部分仍未实证。跨站进程隔离（CDP 可见 OOPIF target）原同样没有走到，后经同日终审的一次性探针在 Windows 版 chromium-1255 上补证——各执行面照常，见 §0.3 与 §15 路径 O；该探针未固化进 E2E，Linux 基座仍未走到（台账 P2-9）。
 4. **ref 的几条实测结论换到 Docker 基座上复验**：同一文档内按元素稳定；主 frame 导航后带前缀；逐 frame 探测的前缀与整页快照一致。
 5. `@tianshu/protocol` 零改动；mobile 端不消费步骤类型（已 grep 确认，仅引用任务类型）。
 6. 中心库 publish / pull 对 `stepsJson` 为纯字符串透传（工程版 §9-1 已核实，复核一次）。
 7. `failure-classify` 词表对新文案的归类抽查（「当前驱动不支持 frame 定位」等不应被误归为 network）。
-   - **实证（2026-12-11）**：§4 三条文案里，「…命中 M 个元素…」经 `strict mode violation` 归 selector；「…无法进入…」自身不含词表词，靠原因后缀里 Playwright 的 `Selector "…" resolved to …, <iframe> was expected` 归 selector；「当前驱动不支持 frame 定位…」无词命中，归 unknown。三条都不是 network（词表单测钉住前两条的归类，第三条只断言「不是 network」）。
+   - **实证（2026-12-11）**：§4 三条文案里，「…命中 M 个元素…」经 `strict mode violation` 归 selector；「…无法进入…」自身不含词表词，靠原因后缀里 Playwright 的 `Selector "…" resolved to …, <iframe> was expected` 归 selector；「当前驱动不支持 frame 定位…」无词命中，归 unknown。三条都不是 network（词表单测钉住三条的归类；第三条原只断言「不是 network」，终审修复时收紧为 `toBe("unknown")`）。补捕路径的第四条文案（§4）只在补捕里出现、被降级为无快照，不进失败聚类。
 8. `stepsSnapshotJson` 与修复 prompt 在带 256K 上传内容时的实际体积（决定上限是否还要收紧）。
 9. 哨兵回填的边界：更新模式下步骤序号整体平移（模型在失败步前增删了步骤）时按序号对不上——确认此时保存失败并给出可读原因，而不是静默丢内容。
 
@@ -402,12 +412,14 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - 上传内容内联带来的存储体积：先按保守上限落地，批 0 的第 8 项核查后再定。
 - 录制器的拖拽只覆盖 HTML5 拖放；双击扣留窗会让每次单击晚 600ms 出现在编辑器里。
 - 会话级常驻驱动让网络缓冲跨工具调用累计：环形缓冲 500 条上限不变。
+- **混版本假绿（§13 第 2 项）**：带 `frames` 的用例交给旧端或陈旧 core dist 执行时，`frames` 被静默剥离、步骤落到主 frame——正向步骤假红，但带 `not: true` 的断言与只带 `frames` 的 `wait for:"selector"` 假绿（主 frame 有同名元素时 `expect` / `extract` 也是）。本批没有能力协商面；升级顺序是先升级执行端并重建 core dist，再让编写端发布带 `frames` 的用例（台账 P2-9）。
 
 **复杂度预算登记**（随批入台账）
 
 - 新增欠账，均为 P2 级：鼠标拖拽类库的录制；上传内容内联的存储体积（素材库延后）；导出模板对 upload / dialog / download 为注释占位。
 - 本战线不产生 P0、P1 级欠账。
 - 批 2（PA2 iframe 执行面）复核（2026-12-11）：任务审阅无严重或重要发现，不产生 P0、P1 级欠账；§11「PA 批 2 批间已知限制」由批 3 清偿，不登记为欠账。D2 的重放执行面随批 2 清偿，其余各面按 §12 的批次推进。
+- 批 2 整分支终审（2026-12-11）入册 P2 五项，不涉 P0、P1：P2-5 `extract` / 元素级截图 / 失败步补捕的定位解析没有轮询窗；P2-6 `act: scroll` 带 `frames` 仍是页面级滚轮；P2-7（存量，提请用户裁定）`expect count` 的 `expected=0` 在元素不存在时恒失败；P2-8（存量，提请用户裁定）`expect.maskLocators` 不在插值面；P2-9 混版本下带 `frames` 的用例缺少能力门控。
 - D1–D5 五项存量缺陷随本战线清偿；D1 由批 1 清偿，批 1 即热修批，不依赖任何后续批，可独立先发。
 
 ## 15. 测试策略
@@ -420,7 +432,8 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - **编辑器**：动作枚举、框架区块、上传列表、新 matcher 表单、完整度校验。
 - **真浏览器 E2E**（`npm run test:e2e:uitest` 新增两条路径 O / P；字母勘正——N 已被工程版批 7 占用）：
   - 路径 O（iframe 执行面与 ref 回归）：
-    - 执行面——**批 2 已落地**（2026-12-11，全绿 39/39），五个场景，都在跨域嵌套两层 iframe 页上（顶层与中间层各放一组同 id 诱饵）：①带 `frames` 的点击、填写、断言、等待、取值全通过，两层诱饵均未被点；②同一动作去掉 `frames` 后落到诱饵、断言 failed（`frames` 被旧端或陈旧 dist 剥离时是假红不是假绿）；③路径错误立即失败——某层命中多个 iframe、指向非 iframe（带 `not: true` 仍 failed），都不等轮询窗；④带 `frames` 的失败步补捕到框内快照，无 `frames` 照旧补捕主页面；⑤带 `frames` 的元素级截图按尺寸判别截到的是框内元素，`frames` 里的 `${变量}` 插值后仍定位到框内。
+    - 执行面——**批 2 已落地**（2026-12-11，全绿 39/39），五个场景，都在跨源嵌套两层 iframe 页上（两个 `127.0.0.1` 端口，同站——没有进程隔离；顶层与中间层各放一组同 id 诱饵）：①带 `frames` 的点击、填写、断言、等待、取值全通过，两层诱饵均未被点；②同一动作去掉 `frames` 后落到诱饵、断言 failed（`frames` 被旧端或陈旧 dist 剥离时是假红不是假绿——**仅指本场景的正向步骤**；否定断言等面上的假绿见 §13 第 2 项）；③路径错误立即失败——某层命中多个 iframe、指向非 iframe（带 `not: true` 仍 failed），都不等轮询窗（8 秒时间闸只对「不唯一」一态有判别力，「非 iframe」一态自带 `timeoutMs: 300`，靠状态与文案判别）；④带 `frames` 的失败步补捕到框内快照，无 `frames` 照旧补捕主页面；⑤带 `frames` 的元素级截图按尺寸判别截到的是框内元素，`frames` 第 1 层里的 `${变量}` 插值后仍定位到框内（E2E 只钉第 1 层）。
+    - 跨站证据——**一次性探针，未固化进 E2E**（PA 批 2 终审探针，2026-12-11，Windows 版 chromium-1255）：夹具中间层改走 `localhost` 主机名（跨站，CDP 可见 OOPIF target）后，嵌套两层的正链、不唯一、非 iframe（css 与 role 定位）、失败步补捕、元素级截图、iframe 晚渲染与被重建全部如常——跨站进程隔离在 Windows 版 chromium-1255 上成立；Linux Docker 基座仍未走到。数据见 §0.3；把夹具换成跨站并固化进 E2E 记在台账 P2-9。
     - 按 ref 部分——随批 3：会话工具快照含图例，按 ref 操作成功，保存后步骤带 `frames`；插入节点后旧 ref 仍指向原元素。
     - 原列在本条的「整页快照含 `[ref=` 且按 ref 点击成功」「定向快照的 `depth` 与多命中失败」「整页导航后再取快照，按 ref 操作仍成功」三项已随批 1 进路径 C（§3 回归守护）。
   - 路径 P（动作面；原字母 O，顺延）：拖拽、双击、右键、勾选幂等、带内容的上传、`dialog` 接受后流程继续、`expect download` 通过。
@@ -434,12 +447,12 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - 逐 frame 探测是否加缓存。
 - 双击扣留窗的定时器在会话终结时的清理细节。
 - 编辑器里「所在框架」区块与上传列表的具体排版；遵循主题色与弹出层边框规范，文案走 `uitest` 命名空间的 zh-CN / en-US。
-- E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨域的先例）。
+- E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨源的先例——两个 `127.0.0.1` 端口是跨源、同站，不是跨站）。
 - 各批内部的 Task 拆分与提交粒度。
 
-## 17. 审读后补的六处裁定
+## 17. 审读后补的裁定（13 处）
 
-均为实现机制层面，由 Claude 定案；用户如不认可可直接改。
+均为实现机制层面，由 Claude 定案；用户如不认可可直接改。共三张表：审读期六处（#1–6）、批 1 执行期一处（#7）、批 2 执行期六处（#8–13）。
 
 | # | 审读提出的问题 | 裁定 | 落点 |
 |---|---|---|---|
@@ -462,9 +475,9 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 | # | 问题 | 裁定 | 落点 |
 |---|---|---|---|
-| 8 | frame 路径某层命中多个 iframe 时，Playwright 的 `count()` 不报 strict，只看 `count()` 的检查会把不唯一的路径放行到其中一个 | `resolveScope` 逐层显式判唯一（命中数大于 1 立即抛），并在进入后首查 `body`（层元素不是 iframe 立即抛）；某层未命中不算路径错误，仍走轮询 | §4、§0.3 |
+| 8 | frame 路径某层命中多个 iframe 时，Playwright 的 `count()` 不报 strict，只看 `count()` 的检查会把不唯一的路径放行到其中一个 | `resolveScope` 逐层显式判唯一（命中数大于 1 立即抛），并在进入后首查 `body`（层元素不是 iframe 立即抛）；某层未命中不算路径错误，仍走轮询（act / expect / wait；extract、元素级截图与补捕没有轮询窗，见 §4） | §4、§0.3 |
 | 9 | 路径配置错若按「未通过」返回，配 `not: true` 的断言会假绿 | 路径错误一律以异常离开驱动，沿用 runner「驱动抛错即该步 failed、不经 `not` 反转」的现有规则，不新增语义 | §4 |
-| 10 | `maskLocators` 不支持 frame 内定位，断言同时带 `frames` 与 `maskLocators` 时怎么办 | schema 层拒收，不留到运行期 | §4 |
+| 10 | `maskLocators` 不支持 frame 内定位，断言同时带 `frames` 与 `maskLocators` 时怎么办 | schema 层拒收，不留到运行期（`frames: []` 不算「带 `frames`」，见 #12） | §4 |
 | 11 | 导出（`spec-export.ts`）原列批 3；批 2 合入后带 `frames` 的用例即可存在，导出若不认识 `frames` 会静默产出主 frame 定位的脚本 | 导出逐层链出 `contentFrame()` 自批 3 前移到批 2 | §4、§5、§12 |
 | 12 | `frames: []` 的语义 | 合法，等于主 frame；runner 的 `effectiveFrames` 把缺省与空数组都归一为不传，无 `frames` 的步骤驱动调用形状与此前逐字一致 | §4 |
 | 13 | 新增 E2E 路径的字母：§15 原写 N / O，N 已被工程版批 7 占用 | iframe 执行面改记路径 O，动作面顺延为 P | §15 |

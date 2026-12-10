@@ -2206,3 +2206,46 @@ EOF
 - server E2E ⑥-b：run-get 与终态两处断言的失败明细不够定位；段头注释少说了中间层诱饵；两个 origin 同站。
 - `spec-export.ts` / 测试：`frames: []` 对比用例不断言 `error`；新 describe 多数用例没过 `expectParsable`；`locatorExpr` 的 `frames` 是可选参。
 - 存量、非本批引入（提请用户判断）：`expect.maskLocators` 不在插值面，mask hint 里的 `${变量}` 原样到达驱动（EN12 批 4 起）；`CLAUDE.md` 对 `test:e2e:uitest` 的注释仍写「七路径」。
+
+### 终审分流（2026-12-11）
+
+整分支终审（`.superpowers/sdd/2026-12-10-uitest-perception-action-batch2/final-review-report.md`，范围 `cc884ce1..51ed4128`，20 个提交）结论「修完可合并」：无 Critical，不变量守住。本轮是终审后的唯一一轮修复，分三个提交；完整记录在同目录 `final-fix-report.md`。
+
+**本轮修了什么**
+
+- 代码（`7ce244c8`）：
+  - 修复 A：`schema.ts` expect 臂 `frames` × `maskLocators` 互斥谓词——`frames: []` 不再触发（空数组 = 主 frame）。
+  - M-6：`framePathSchema` 外层 / 内层 `z.array` 各加一条中文 invalid_type 文案（单层也要写成数组的数组）；zod 4.6.7 第二参字符串写法实测生效。
+  - E-1：`runner.ts` 失败步补捕改 `capture.call(driver, …)`，加钉测。
+  - M-5：八个定向 matcher 带 frames + `not: true`、路径不唯一时逐个拒绝的表驱动用例（两处壳各做一次变异证伪）。
+  - 钉测：四臂产物键序 = 登记序、恰 3 层合法；`failure-classify.test.ts` 弱断言收紧为 `toBe("unknown")`。
+  - 注释：`interpolateStep` JSDoc 列上 frames、`locatorScreenshot` 文档、`pollUntil` JSDoc、同源 import 合并、`serializeSteps` 注释改准。
+- E2E 注释与输出文案（`c293a3b8`，断言 / 步骤 / 夹具零改动）：路径 O 的「跨域嵌套」改「跨源嵌套（两个 `127.0.0.1` 端口，同站）」；`runPathOChain` 头注释末句归位；函数注释场景编号补到一~五、与文件头和 spec §15 对齐；「各层定位链里的 `${变量}`」改「第 1 层」；时间闸注释与通过文案改准（8 秒闸只对「不唯一」一态有判别力）；「假红不假绿」加「仅指正向步骤」的限定；⑥-b 段头注释补中间层诱饵。
+- 文档（本节所在提交）：spec §4（键序规则的真实成立路径、失败聚类措辞、判唯一比的是什么、无轮询窗的三处、第四条文案、互斥与中文文案）、§13 第 2 项（三类假绿与升级顺序）、第 3 项（跨源同站 + 终审跨站探针）、第 7 项、§14（混版本假绿风险 + 入册五行）、§15 路径 O、§0.3（来源按子句拆注 + 跨站与旧端形态两行 + 用词说明）、§11（补两条限制与自愈边界）、§17 标题；台账 P2-3 标注与 P2-5 … P2-9。
+
+**不入册——留批 3 动到同一文件时顺手**
+
+均为测试卫生、注释或可诊断性小项，不必进台账；按文件归并。
+
+- `schema.test.ts`：`framesOf` 用例缺 extract / wait 正值与 branch 负值。（键序、恰 3 层两条本轮已钉；`single` 与 `[outer]` 并存属纯风格，不处理。）
+- `interpolate.ts` / `interpolate.test.ts`：「不落 frames 键」只锚 act 臂、「空数组保留」只锚 wait 臂；测试对「原地改动入参」不敏感；可选 `locators` 的条件展开三臂各一份（存量）——批 4 加 `to` 时一并收。
+- `runner.ts` / `runner.test.ts`：带 frames 时 `locatorScreenshot` 被拒 → 判 failed，没有带 frames 的专用用例（通用「抛错即 failed」加透传用例合起来已覆盖）；`runner.test.ts:1711` 存量 TS18048，不处理。
+- `playwright-driver.ts` / 测试：wait(selector)「每轮重新解析作用域」没有用例守（终审探针实证行为正确）；「无法进入——<原因>」的原因后缀没有驱动侧单测；「忽略 frames」只钉了 url 一态；`actStep` 探针的 try/catch 与 `pollUntil` 重复（`withLocator` / `probeVisible` 的不是冗余）；selector 词表不必补 `frame 路径`（现有归类成立，不处理）。
+- 桌面 E2E 路径 O（`e2e-uitest-smoke.ts`）：场景一的 `wait` 步对 frames 没有判别力（三层都有 `#only-frame`）——批 3 在路径 O 追加断言时给最里层加独有 id；`runPathO` 里 `newContext()` 在 `try` 之前（窗口极窄，脚本结尾强制 `process.exit`）；`[frameLevel("#outer"), frameLevel("#nested")]` 三处重复与 `main()` 缺空行属测试脚本风格，不处理。
+- server E2E ⑥-b（`console/e2e-smoke.ts`）：run-get 与终态两处断言的失败明细不够定位。
+- `spec-export.ts` / 测试：`frames: []` 对比用例不断言 `error` 为 null；新 describe 多数用例没过 `expectParsable`，缺引号 / 换行样例；缺 frame 层 role 带 name 等组合用例；`locatorExpr` 的 `frames` 是可选参——批 3 动导出时改必填；`scopeExpr` 空层分支不可达与 `hintCall` 注释措辞属防御分支，不处理。
+- 不处理的其余：frames 插值后到驱动没有单测回归钉（E2E 场景五已覆盖）；`frames: []` 的步骤带键进 `driver.*`（驱动兜底已有用例）；两份实现者报告里的引证与验证缺口（报告文字）。
+
+**入复杂度预算台账的五项**（`docs/architecture/complexity-budget.md`，均 P2）
+
+- P2-5：`extract` / 元素级截图 / 失败步补捕的定位解析没有轮询窗——批 3/4 三处复用 act 的轮询窗。
+- P2-6：`act: scroll` 带 `frames` 仍是页面级滚轮——批 3 编辑器不给 scroll 提供框架区块，或批 4 实现 frame 内滚动。
+- P2-7（存量，提请用户裁定）：`expect count` 的 `expected=0` 在元素不存在时恒失败。
+- P2-8（存量，提请用户裁定）：`expect.maskLocators` 不在插值面。
+- P2-9：混版本下带 `frames` 的用例缺少能力门控；两条 E2E 夹具同站，跨站只有终审一次性探针——批 3 评估发布 / 同步前的版本门控，并把夹具中间层换成 `localhost`。
+- 另：P2-3 标注 D2 的重放执行面已随批 2 清偿。
+
+**两条观察（不改代码）**
+
+- 元素被遮挡时 `locator.click()` 会等满 Playwright 缺省的 30 秒动作超时，步骤报的是 runner 的「步骤超时」而不是 Playwright 的「intercepts pointer events」——存量行为，主 frame 同样如此（终审探针途中发现）。
+- 隐藏、0×0、frameset、`<object>` 内嵌的 frame 未测——本批未声明支持。

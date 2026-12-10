@@ -795,7 +795,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     name: "uitest_expect",
     description:
       "确定性断言（自动等待重试至 timeoutMs）；返回结构化 pass/fail 文本（含 diff），不抛错。" +
-      "断元素不存在用 matcher:visible + not:true（count 的 expected:0 不可达）。" +
+      "断元素不存在：count + {expected: 0}，或 matcher:visible + not:true。" +
       "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参",
     parameters: z.object({
       // R42：枚举显式列举不含 screenshot——会话内无基线语义（会话内存证走

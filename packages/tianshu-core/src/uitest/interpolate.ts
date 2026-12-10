@@ -5,6 +5,7 @@
  * （不静默空串——引用错误当步 failed 且指名）。
  * PA 批 2（2026-12-10）：frames（frame 路径）各层定位链与 locators 同口径
  * 插值——interpolateChain 四臂共用，无 frames 不落 frames 键、空数组原样。
+ * P2-8（2026-12-11）：expect.maskLocators 各涂色区域同口径插值。
  */
 import type { FramePath, LocatorChain, UitestStep } from "./schema";
 
@@ -48,9 +49,12 @@ function interpolateChain(chain: LocatorChain, vars: InterpVars): LocatorChain {
   return chain.map((h) => interpolateHint(h, vars) as LocatorChain[number]);
 }
 
-/** PA2：frame 路径逐层插值——每层是一条普通定位链 */
-function interpolateFrames(frames: FramePath, vars: InterpVars): FramePath {
-  return frames.map((level) => interpolateChain(level, vars));
+/**
+ * 定位链数组逐链插值——frame 路径的各层与 expect.maskLocators 的各涂色
+ * 区域同形（LocatorChain[]），共用一份。
+ */
+function interpolateChains(chains: LocatorChain[], vars: InterpVars) {
+  return chains.map((chain) => interpolateChain(chain, vars));
 }
 
 /** PA2：frames 字段的插值形态——步骤带 frames 才落键（无 frames 不落键） */
@@ -60,7 +64,20 @@ function framesField(
 ): { frames?: FramePath } {
   return step.frames === undefined
     ? {}
-    : { frames: interpolateFrames(step.frames, vars) };
+    : { frames: interpolateChains(step.frames, vars) };
+}
+
+/**
+ * P2-8（2026-12-11）：expect.maskLocators 的插值形态——步骤带遮罩才落键
+ * （与 framesField 同形；此前不在插值面，mask hint 里的 ${var} 原样到驱动）。
+ */
+function maskField(
+  step: { maskLocators?: LocatorChain[] },
+  vars: InterpVars,
+): { maskLocators?: LocatorChain[] } {
+  return step.maskLocators === undefined
+    ? {}
+    : { maskLocators: interpolateChains(step.maskLocators, vars) };
 }
 
 /**
@@ -68,8 +85,8 @@ function framesField(
  * wait.url/branch right。loop.over 是变量名（引用）非表达式，不插值。
  * PA2（2026-12-10）：act/extract/expect/wait 四臂的 frames（frame 路径）
  * 各层定位链与 locators 同口径插值——步骤带 frames 才落键，无 frames
- * 不落键、空数组原样。expect.maskLocators 不在插值面（EN12 存量——
- * mask hint 里的 ${var} 原样到驱动，入参未定义变量也不报错）。
+ * 不落键、空数组原样。P2-8（2026-12-11）：expect.maskLocators 各涂色
+ * 区域同口径插值——步骤带遮罩才落键，引用未定义变量同样抛 UitestVarError。
  */
 export function interpolateStep(
   step: UitestStep,
@@ -112,6 +129,7 @@ export function interpolateStep(
           ? { locators: interpolateChain(step.locators, vars) }
           : {}),
         ...framesField(step, vars),
+        ...maskField(step, vars),
       };
     }
     case "wait":

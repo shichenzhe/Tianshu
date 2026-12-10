@@ -289,11 +289,14 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
     ]);
   });
 
-  it("expect 描述注明 not:visible 断元素不存在（count:0 不可达）", () => {
+  // P2-7（2026-12-11）：count 的 expected:0 此前恒失败（定位链未命中被吞成
+  // 定位失败），描述曾引导模型绕行；core probeCount 修后两种写法都可用
+  it("expect 描述给出两种断元素不存在的写法：count + expected:0 与 visible + not:true", () => {
     const { byName } = makeHarness();
     const desc = byName("uitest_expect").description;
-    expect(desc).toContain("not:true");
-    expect(desc).toContain("expected:0");
+    expect(desc).toContain("count + {expected: 0}");
+    expect(desc).toContain("visible + not:true");
+    expect(desc).not.toContain("不可达");
   });
 });
 

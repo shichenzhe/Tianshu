@@ -500,6 +500,42 @@ describe("makePlaywrightDriver", () => {
     expect(miss.diff).toContain("2");
   });
 
+  // P2-7 存量修复（2026-12-11）：count 断言此前套 withLocator，定位链全不
+  // 命中被吞成「定位失败：定位链未命中」，expected=0 永远过不了。
+  it("expect count：元素不存在时 expected=0 首轮即通过（实际数 0，不进轮询）", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "testId", id: "gone" }],
+      args: { expected: 0 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.passed).toBe(true);
+    expect(loc.testId.count).toHaveBeenCalledTimes(1);
+  });
+
+  it("expect count：元素不存在而 expected≠0 → 未通过，diff 报实际 0 个（不是「定位失败」）", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "testId", id: "gone" }],
+      args: { expected: 1 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.passed).toBe(false);
+    expect(result.diff).toBe("期望匹配 1 个，实际 0 个");
+  });
+
   it("expect 缺必需 args 键 → 快速抛错（结构错误不进轮询）", async () => {
     const { page, loc } = makeMockPage();
     const driver = makePlaywrightDriver(page);
@@ -1517,6 +1553,25 @@ describe("frame 作用域（PA2 批 2）", () => {
       }),
     ).resolves.toMatchObject({ passed: true });
     expect(contentFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("expect count 带 frames：frame 路径层未命中 → 仍按「定位失败」计，不记成框内 0 个", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(top.page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "css", selector: "#gone" }],
+      frames: level,
+      args: { expected: 0 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.passed).toBe(false);
+    expect(result.diff).toBe("定位失败：定位链未命中");
   });
 
   it("expect 带 frames：路径永久性错误 → driver.expect 拒绝（不返回未通过，not 反转无从发生）", async () => {

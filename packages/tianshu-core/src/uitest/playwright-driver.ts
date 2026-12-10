@@ -290,6 +290,21 @@ function buildLocator(
 }
 
 /**
+ * 链内按序构造 locator，第一个 count()>0 者胜出（链回退）；全不命中
+ * 返回 undefined——count 断言据此把「元素不存在」报成实际数 0。
+ */
+async function firstMatchedLocator(
+  scope: PlaywrightScopeLike,
+  chain: LocatorChain,
+) {
+  for (const hint of chain) {
+    const locator = buildLocator(scope, hint);
+    if ((await locator.count()) > 0) return locator;
+  }
+  return undefined;
+}
+
+/**
  * 定位链解析：链内按序构造 locator，第一个 count()>0 者胜出（链回退）；
  * 全不命中（含空链）throw Error("定位链未命中")——可选 locators 的调用
  * 方先经 chainOrBody 兜底，直达此处的空链属调用方误配。
@@ -299,11 +314,9 @@ export async function resolveLocator(
   page: PlaywrightScopeLike,
   chain: LocatorChain,
 ): Promise<PlaywrightLocatorLike> {
-  for (const hint of chain) {
-    const locator = buildLocator(page, hint);
-    if ((await locator.count()) > 0) return locator;
-  }
-  throw new Error("定位链未命中");
+  const locator = await firstMatchedLocator(page, chain);
+  if (locator === undefined) throw new Error("定位链未命中");
+  return locator;
 }
 
 const BODY_CHAIN: LocatorChain = [{ by: "css", selector: "body" }];
@@ -557,18 +570,32 @@ async function probeValue(
   });
 }
 
-/** count：count() 与 Number(args.expected) 等值 */
+/**
+ * count：实际数与 Number(args.expected) 等值。不套 withLocator——那会把
+ * 「元素不存在」吞成「定位失败」，expected=0 的断言就永远过不了（P2-7
+ * 存量缺陷，2026-12-11 修）：定位链全不命中时实际数记 0，首轮即可判定。
+ * 链回退语义不变（首个命中的 hint 计数）。frame 路径层未命中不算框内
+ * 0 个——仍按定位失败计（iframe 晚渲染照常轮询），frame 永久性错误上抛。
+ */
 async function probeCount(
   page: PlaywrightPageLike,
   step: ExpectStep,
 ): Promise<CheckResult> {
   const expected = Number(step.args.expected);
-  return withLocator(page, step, async (locator) => {
-    const actual = await locator.count();
+  try {
+    const scope = await resolveScope(page, step.frames);
+    const matched = await firstMatchedLocator(
+      scope,
+      chainOrBody(step.locators),
+    );
+    const actual = matched === undefined ? 0 : await matched.count();
     return actual === expected
       ? ok()
       : { passed: false, diff: `期望匹配 ${expected} 个，实际 ${actual} 个` };
-  });
+  } catch (cause) {
+    rethrowFrameError(cause);
+    return { passed: false, diff: `定位失败：${describeCause(cause)}` };
+  }
 }
 
 /**

@@ -185,3 +185,51 @@ describe("interpolateStep 的 frames（PA2 批 2）", () => {
     expect(Object.hasOwn(out, "frames")).toBe(false);
   });
 });
+
+// P2-8 存量修复（2026-12-11）：expect.maskLocators 此前不在插值面——各
+// 涂色区域的 hint 字符串字段原样到驱动，引用未定义变量也不报错。修后与
+// locators / frames 同口径；不带遮罩的断言插值后不落 maskLocators 键。
+describe("interpolateStep 的 maskLocators（P2-8 存量修复）", () => {
+  const step: UitestStep = {
+    kind: "expect",
+    matcher: "screenshot",
+    locators: [{ by: "css", selector: "#card" }],
+    maskLocators: [
+      [{ by: "css", selector: ".${name}" }],
+      [{ by: "testId", id: "${prefix}-clock" }],
+    ],
+    args: {},
+  };
+
+  it("各涂色区域的 hint 字符串字段参与插值（与 locators 同口径）", () => {
+    expect(interpolateStep(step, { name: "ts", prefix: "top" })).toEqual({
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [{ by: "css", selector: "#card" }],
+      maskLocators: [
+        [{ by: "css", selector: ".ts" }],
+        [{ by: "testId", id: "top-clock" }],
+      ],
+      args: {},
+    });
+  });
+
+  it("引用未定义变量抛 UitestVarError 并指名（不再静默按字面量定位）", () => {
+    expect(() => interpolateStep(step, {})).toThrow(UitestVarError);
+    expect(() => interpolateStep(step, {})).toThrow("引用了未定义变量「name」");
+  });
+
+  it("不带 maskLocators 的断言插值后不落 maskLocators 键", () => {
+    const out = interpolateStep(
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#a" }],
+        args: { text: "${x}" },
+      },
+      { x: "y" },
+    );
+    expect(out).toMatchObject({ args: { text: "y" } });
+    expect(Object.hasOwn(out, "maskLocators")).toBe(false);
+  });
+});

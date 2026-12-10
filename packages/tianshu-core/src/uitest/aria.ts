@@ -10,8 +10,9 @@
  * - 无 ref 行（`- text:` / `- /url:` 等非元素行、无 refs 模式快照）跳过：
  *   AriaElement.ref 必填，ref 即快照元素身份；
  * - 折算三分支：role+name → role hint 带 name；仅 name（role 空串）→
- *   text hint；仅 role → 裸 role hint（可能多匹配，重放 locator strict
- *   失败走自愈，spec save_case 更新模式落点）。
+ *   text hint；仅 role → 仅交互控件角色折裸 role hint，其余无名非交互
+ *   元素返回空链（PA 批1：引导 locators 直供；裸 role 可能多匹配，重放
+ *   locator strict 失败走自愈）。
  */
 import type { LocatorChain } from "./schema";
 
@@ -60,18 +61,44 @@ export function parseAriaSnapshot(text: string): AriaElement[] {
   return elements;
 }
 
+// 交互控件角色（PA 批1）：仅这些角色的无名元素仍折裸 role hint——无名
+// 容器/结构元素折出 getByRole("generic") 类定位不可用，返回空链由工具层
+// 引导 locators 直供
+const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
+  "button",
+  "link",
+  "textbox",
+  "searchbox",
+  "checkbox",
+  "radio",
+  "switch",
+  "slider",
+  "spinbutton",
+  "combobox",
+  "listbox",
+  "option",
+  "menuitem",
+  "menuitemcheckbox",
+  "menuitemradio",
+  "tab",
+  "treeitem",
+]);
+
 /**
  * 快照元素 → 持久化语义定位链（spec R4，产物零 ref/idx）：
  * - role+name → role hint 带 name（语义最稳）；
  * - 仅 name（role 空串，上游折算可对无法按 role 定位的元素置空 role）→
  *   text hint；
- * - 仅 role → 单 role hint：无 name 消歧可能多匹配，重放 locator strict
- *   失败走自愈（save_case heal 更新模式），此处不做计数校验；
- * - role/name 全空 → 空链（防御面：parse 产物 role 恒非空，仅直调可达）。
+ * - 仅 role 且属交互控件角色（INTERACTIVE_ROLES）→ 裸 role hint：无 name
+ *   消歧可能多匹配，重放 locator strict 失败走自愈（save_case heal 更新
+ *   模式），此处不做计数校验；
+ * - 其余（无名非交互元素：容器/结构/iframe 等；含 role/name 全空的防御
+ *   面——parse 产物 role 恒非空，仅直调可达）→ 空链（PA 批1：不再折出
+ *   getByRole("generic") 类无效定位，工具层引导 locators 直供）。
  */
 export function ariaToLocatorChain(el: AriaElement): LocatorChain {
   if (el.role && el.name) return [{ by: "role", role: el.role, name: el.name }];
   if (el.name) return [{ by: "text", text: el.name }];
-  if (el.role) return [{ by: "role", role: el.role }];
+  if (INTERACTIVE_ROLES.has(el.role)) return [{ by: "role", role: el.role }];
   return [];
 }

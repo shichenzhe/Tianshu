@@ -25,20 +25,26 @@
 // 末条编译期见证：真实 playwright Page/Locator 结构可赋值最小面（临时
 // tsconfig 严格自查时生效——运行时仅空对象占位断言）。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Locator, Page } from "playwright-core";
+import type { FrameLocator, Locator, Page } from "playwright-core";
 
 import {
   ACT_LOCATOR_TIMEOUT_MS,
   EXTRACT_TEXT_MAX_CHARS,
 } from "./playwright-driver";
-import { makePlaywrightDriver, resolveLocator } from "./playwright-driver";
+import {
+  makePlaywrightDriver,
+  resolveLocator,
+  resolveScope,
+} from "./playwright-driver";
 import type {
   PlaywrightLocatorLike,
   PlaywrightPageLike,
+  PlaywrightScopeLike,
   UitestRouteLike,
 } from "./playwright-driver";
 import type { UitestDriver } from "./runner";
 import type { UitestNetMock } from "./schema";
+import type { FramePath } from "./schema";
 
 /** driver.expect 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
 type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
@@ -704,6 +710,18 @@ function mockPageWithTitle(title: string) {
   return page;
 }
 
+/** PA2：outer.locator(<非 body 选择器>) 命中的「iframe」其 contentFrame()
+ *  指向 inner.page——内层 mock page 结构上就是作用域（六定位方法面）。
+ *  返回 contentFrame 的 mock 供断言调用次数 */
+function mountFrame(
+  outer: ReturnType<typeof makeMockPage>,
+  inner: ReturnType<typeof makeMockPage>,
+) {
+  const contentFrame = vi.fn(() => inner.page);
+  Object.assign(outer.loc.css, { contentFrame });
+  return contentFrame;
+}
+
 /** EN4 探测用：page.url 覆写（url re: 消费面） */
 function mockPageWithUrl(url: string) {
   const { page } = makeMockPage();
@@ -1316,5 +1334,311 @@ describe("locatorScreenshot/locatorRects 接线（EN12 批 4）", () => {
     await expect(
       driver.locatorRects!([[{ by: "testId", id: "card" }]]),
     ).rejects.toThrow(/不支持定位框/);
+  });
+});
+
+// PA2 批 2：frame 作用域——resolveScope 逐层 contentFrame()；三类永久性
+// 错误（驱动不支持/层命中不唯一/层不是 iframe）立即上抛、不进轮询，层未
+// 命中是普通的「定位链未命中」；四个执行面、元素级截图、失败步补捕都在
+// 作用域内解析；无 frames 时调用形状与此前逐字一致。fake timers 控轮询。
+describe("frame 作用域（PA2 批 2）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const level: FramePath = [[{ by: "css", selector: "#outer" }]];
+
+  it("resolveScope：frames 缺省/空数组 → 返回 page 本身，零定位调用", async () => {
+    const { page } = makeMockPage();
+    await expect(resolveScope(page)).resolves.toBe(page);
+    await expect(resolveScope(page, [])).resolves.toBe(page);
+    expect(page.locator).not.toHaveBeenCalled();
+  });
+
+  it("resolveScope：两层嵌套——逐层 resolveLocator + contentFrame，返回最内层；每层首查一次 body", async () => {
+    const top = makeMockPage();
+    const mid = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, mid);
+    mountFrame(mid, inner);
+    const scope = await resolveScope(top.page, [
+      [{ by: "css", selector: "#outer" }],
+      [{ by: "css", selector: "#nested" }],
+    ]);
+    expect(scope).toBe(inner.page);
+    expect(top.page.locator).toHaveBeenCalledWith("#outer");
+    expect(mid.page.locator).toHaveBeenCalledWith("#nested");
+    expect(mid.loc.body.count).toHaveBeenCalledTimes(1);
+    expect(inner.loc.body.count).toHaveBeenCalledTimes(1);
+  });
+
+  it("resolveScope：某层未命中 → 抛「定位链未命中」（iframe 尚未渲染的轮询中间态）", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(0);
+    await expect(resolveScope(top.page, level)).rejects.toThrow(
+      /^定位链未命中$/,
+    );
+  });
+
+  it("resolveScope：替身 locator 缺 contentFrame → 抛「当前驱动不支持 frame 定位」", async () => {
+    const { page } = makeMockPage();
+    await expect(resolveScope(page, level)).rejects.toThrow(
+      "当前驱动不支持 frame 定位（需真实 Playwright 页面）",
+    );
+  });
+
+  it("resolveScope：某层命中 2 个 → 抛指名层号与个数，不进 contentFrame", async () => {
+    const top = makeMockPage();
+    const contentFrame = mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(2);
+    await expect(resolveScope(top.page, level)).rejects.toThrow(
+      "frame 路径第 1 层命中 2 个元素（strict mode violation：须唯一）——请细化该层定位链（如 css :nth-of-type）",
+    );
+    expect(contentFrame).not.toHaveBeenCalled();
+  });
+
+  it("resolveScope：层元素不是 iframe（进入后首查抛错）→ 抛「无法进入」并带原因", async () => {
+    const top = makeMockPage();
+    const mid = makeMockPage();
+    mountFrame(top, mid);
+    mid.loc.body.count.mockRejectedValue(
+      new Error(
+        'Selector "#main" resolved to <div id="main">主页面</div>, <iframe> was expected',
+      ),
+    );
+    await expect(resolveScope(top.page, level)).rejects.toThrow(
+      "frame 路径第 1 层无法进入（须指向 iframe 元素）——",
+    );
+  });
+
+  it("act 带 frames：在内层 scope 解析并执行，外层 locator 不被触达", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    const driver = makePlaywrightDriver(top.page);
+    await driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#btn" }],
+      frames: level,
+    });
+    expect(inner.loc.css.click).toHaveBeenCalledTimes(1);
+    expect(top.loc.css.click).not.toHaveBeenCalled();
+  });
+
+  it("act 带 frames：iframe 窗内延迟出现——前几轮未命中后出现，照常在内层执行", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    top.loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const driver = makePlaywrightDriver(top.page);
+    const running = driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#btn" }],
+      frames: level,
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(inner.loc.css.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("act 带 frames：路径不唯一 → 首轮即拒绝，不消耗轮询窗", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    top.loc.css.count.mockResolvedValue(2);
+    const driver = makePlaywrightDriver(top.page);
+    const running = driver.act({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#btn" }],
+      frames: level,
+    });
+    const rejection = expect(running).rejects.toThrow(
+      "frame 路径第 1 层命中 2 个元素",
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    await rejection;
+    // 缺省窗 10s——若被轮询吞掉，这里会推进出上百次 count
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(top.loc.css.count).toHaveBeenCalledTimes(2);
+    expect(inner.loc.css.click).not.toHaveBeenCalled();
+  });
+
+  it("act 带 frames：层元素不是 iframe → 立即拒绝「无法进入」", async () => {
+    const top = makeMockPage();
+    const mid = makeMockPage();
+    mountFrame(top, mid);
+    mid.loc.body.count.mockRejectedValue(new Error("<iframe> was expected"));
+    const driver = makePlaywrightDriver(top.page);
+    const rejection = expect(
+      driver.act({
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#btn" }],
+        frames: level,
+      }),
+    ).rejects.toThrow("frame 路径第 1 层无法进入");
+    await vi.advanceTimersByTimeAsync(0);
+    await rejection;
+  });
+
+  it("expect text 带 frames：读内层 locator；url 带 frames 不触达 frame 解析", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    const contentFrame = mountFrame(top, inner);
+    inner.loc.css.innerText.mockResolvedValue("框内文本");
+    const driver = makePlaywrightDriver(top.page);
+    await expect(
+      driver.expect({
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#t" }],
+        args: { text: "框内" },
+        frames: level,
+      }),
+    ).resolves.toEqual({ passed: true, diff: "" });
+    expect(top.loc.css.innerText).not.toHaveBeenCalled();
+    await expect(
+      driver.expect({
+        kind: "expect",
+        matcher: "url",
+        args: { contains: "example" },
+        frames: level,
+      }),
+    ).resolves.toMatchObject({ passed: true });
+    expect(contentFrame).toHaveBeenCalledTimes(1);
+  });
+
+  it("expect 带 frames：路径永久性错误 → driver.expect 拒绝（不返回未通过，not 反转无从发生）", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(2);
+    const driver = makePlaywrightDriver(top.page);
+    const rejection = expect(
+      driver.expect({
+        kind: "expect",
+        matcher: "visible",
+        locators: [{ by: "css", selector: "#x" }],
+        frames: level,
+        args: {},
+        not: true,
+      }),
+    ).rejects.toThrow("frame 路径第 1 层命中 2 个元素");
+    await vi.advanceTimersByTimeAsync(0);
+    await rejection;
+  });
+
+  it("extract 带 frames：取内层 innerText", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    inner.loc.css.innerText.mockResolvedValue("框内文本");
+    const driver = makePlaywrightDriver(top.page);
+    await expect(
+      driver.extract({
+        kind: "extract",
+        name: "t",
+        schemaHint: "string",
+        locators: [{ by: "css", selector: "#t" }],
+        frames: level,
+      }),
+    ).resolves.toBe("框内文本");
+    expect(top.loc.css.innerText).not.toHaveBeenCalled();
+  });
+
+  it("wait selector 带 frames：内层延迟出现照常通过；路径永久性错误立即拒绝", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    inner.loc.css.count.mockResolvedValueOnce(0).mockResolvedValue(1);
+    const driver = makePlaywrightDriver(top.page);
+    const running = driver.wait({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "css", selector: "#x" }],
+      frames: level,
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(inner.loc.css.count.mock.calls.length).toBeGreaterThanOrEqual(2);
+    top.loc.css.count.mockResolvedValue(2);
+    const rejection = expect(
+      driver.wait({
+        kind: "wait",
+        for: "selector",
+        locators: [{ by: "css", selector: "#x" }],
+        frames: level,
+        timeoutMs: 500,
+      }),
+    ).rejects.toThrow("frame 路径第 1 层命中 2 个元素");
+    await vi.advanceTimersByTimeAsync(0);
+    await rejection;
+  });
+
+  it("locatorScreenshot(chain, frames)：对内层元素截图", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    const el = Buffer.from("fake-el-png");
+    Object.assign(inner.loc.css, { screenshot: vi.fn(async () => el) });
+    const driver = makePlaywrightDriver(top.page);
+    await expect(
+      driver.locatorScreenshot!([{ by: "css", selector: "#btn" }], level),
+    ).resolves.toBe(el);
+  });
+
+  it("ariaSnapshot()：无 frames 时调用形状不变——page.ariaSnapshot({ timeout: 5000 })", async () => {
+    const page: PlaywrightPageLike = mockPageBasic();
+    page.ariaSnapshot = vi.fn(async () => "short");
+    const driver = makePlaywrightDriver(page);
+    expect(await driver.ariaSnapshot!()).toBe("short");
+    expect(page.ariaSnapshot).toHaveBeenCalledWith({ timeout: 5000 });
+  });
+
+  it("ariaSnapshot({ frames })：进入该 frame 取 body 快照，page.ariaSnapshot 不被调", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    const page: PlaywrightPageLike = top.page;
+    page.ariaSnapshot = vi.fn(async () => "主页面快照");
+    const bodyAria = vi.fn(async () => '- button "框内按钮"');
+    Object.assign(inner.loc.body, { ariaSnapshot: bodyAria });
+    const driver = makePlaywrightDriver(page);
+    expect(await driver.ariaSnapshot!({ frames: level })).toBe(
+      '- button "框内按钮"',
+    );
+    expect(bodyAria).toHaveBeenCalledWith({ timeout: 5000 });
+    expect(page.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("ariaSnapshot({ frames })：frame 未命中 → 拒绝「定位链未命中」（runner 侧降级 undefined）", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    const page: PlaywrightPageLike = top.page;
+    page.ariaSnapshot = vi.fn(async () => "主页面快照");
+    top.loc.css.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    await expect(driver.ariaSnapshot!({ frames: level })).rejects.toThrow(
+      /^定位链未命中$/,
+    );
+  });
+
+  it("类型见证：真实 FrameLocator 可赋值 PlaywrightScopeLike（编译期断言）", () => {
+    // 与「真实 Page/Locator 可赋值最小面」同口径——临时 tsconfig 严格自查
+    // 时生效；运行时仅空对象占位断言。产品代码里的同一赋值（resolveScope
+    // 内 locator.contentFrame() → scope）由 core build 的 tsc 把关
+    const scopeLike: PlaywrightScopeLike = {} as unknown as FrameLocator;
+    expect(scopeLike.locator).toBeUndefined();
   });
 });

@@ -71,3 +71,23 @@ describe("classifyUitestFailure（EN16 批 6）", () => {
     expect(classifyUitestFailure("某种全新错误形态")).toBe("unknown");
   });
 });
+
+describe("PA2 批 2 frame 路径文案", () => {
+  it("路径配置错归 selector；驱动不支持不被误归为 network", () => {
+    expect(
+      classifyUitestFailure(
+        "frame 路径第 1 层命中 2 个元素（strict mode violation：须唯一）——请细化该层定位链（如 css :nth-of-type）",
+      ),
+    ).toBe("selector");
+    expect(
+      classifyUitestFailure(
+        'frame 路径第 1 层无法进入（须指向 iframe 元素）——locator.count: Error: Selector "#main" resolved to <div id="main">主页面</div>, <iframe> was expected',
+      ),
+    ).toBe("selector");
+    expect(
+      classifyUitestFailure(
+        "当前驱动不支持 frame 定位（需真实 Playwright 页面）",
+      ),
+    ).not.toBe("network");
+  });
+});

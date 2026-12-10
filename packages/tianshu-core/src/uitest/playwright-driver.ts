@@ -32,6 +32,20 @@
  *   与 mask 定位框（逐链 boundingBox 页面坐标；null 框=不可见/未挂载
  *   指名 throw）——两方法恒在，替身 locator 缺面（可选成员）调用即
  *   指名抛错（照 applyNetMocks 先例）。
+ * - PA 批 2（2026-12-10）frame 作用域：act/expect/extract/wait(selector)
+ *   四执行面与元素级截图、失败步补捕按步骤 frames（FramePath——外层 →
+ *   内层每层一条定位链指向 iframe）经 resolveScope 逐层
+ *   resolveLocator(scope, level).contentFrame() 进 frame，在作用域内
+ *   解析定位链（resolveInScope）；act 与 wait(selector) 每轮轮询重新
+ *   解析作用域（iframe 晚渲染、被重建照常）；frames 缺省/空数组 = page
+ *   本身、零定位调用，执行面与此前逐字节等值；expect 的 url/title 与
+ *   wait 的非 selector 各态忽略 frames（照 locators 宽容先例）；
+ * - PA2 frame 路径永久性错误（UitestFrameError——轮询不吞、立即上抛，
+ *   runner 侧该步 failed 且不经 not 反转）：替身 locator 缺 contentFrame
+ *   （驱动不支持）；某层命中多个元素（strict mode violation——实测
+ *   FrameLocator 的 count() 不报 strict、静默取其一，须显式判唯一）；
+ *   进入后首查 body 抛错（层元素不是 iframe）。层未命中仍是普通的
+ *   「定位链未命中」（iframe 晚渲染属轮询中间态）。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
@@ -42,7 +56,7 @@
 import type { Locator } from "playwright-core";
 
 import { STEP_TIMEOUT_MS } from "./schema";
-import type { LocatorChain, UitestStep } from "./schema";
+import type { FramePath, LocatorChain, UitestStep } from "./schema";
 import { NETWORK_BUFFER_MAX } from "./runner";
 import type { NetworkEntry, UitestDriver } from "./runner";
 import { globToRegExp } from "./netmock";
@@ -52,7 +66,9 @@ import type { MaskRect } from "./visual";
  *  EN12 扩容（批 4）：交叉式追加可选 screenshot/boundingBox（真身
  *  Locator 有，结构化替身可缺省）——联合式写法上单侧独有成员消费处
  *  TS2339 编译红（Task 0 核查点 4），消费面 undefined 指名 throw
- *  （照 ariaSnapshot? 先例） */
+ *  （照 ariaSnapshot? 先例）。PA2（2026-12-10）：同法再追加可选
+ *  contentFrame/ariaSnapshot——frame 路径逐层进入（resolveScope）与
+ *  frame 内 aria 补捕的消费面，替身缺省时指名抛错 */
 export type PlaywrightLocatorLike = Pick<
   Locator,
   | "count"
@@ -68,7 +84,12 @@ export type PlaywrightLocatorLike = Pick<
   | "isEditable"
   | "isChecked"
 > &
-  Partial<Pick<Locator, "screenshot" | "boundingBox">>;
+  Partial<
+    Pick<
+      Locator,
+      "screenshot" | "boundingBox" | "contentFrame" | "ariaSnapshot"
+    >
+  >;
 
 /** playwright Page 裁剪的最小页面面（真实 Page / 结构化 mock 同位注入） */
 export interface PlaywrightPageLike {
@@ -128,6 +149,20 @@ export interface PlaywrightPageLike {
   mouse: { wheel(deltaX: number, deltaY: number): Promise<void> };
 }
 
+/** PA2（2026-12-10）：六种定位方法的作用域——page 本身，或逐层
+ *  contentFrame() 进到的 frame。buildLocator / resolveLocator 的入参面
+ *  （PlaywrightPageLike 结构上即满足；真实 FrameLocator 可赋值——该赋值
+ *  关系发生在 resolveScope 内，由 core build 的 tsc 把关） */
+export type PlaywrightScopeLike = Pick<
+  PlaywrightPageLike,
+  | "locator"
+  | "getByRole"
+  | "getByText"
+  | "getByLabel"
+  | "getByPlaceholder"
+  | "getByTestId"
+>;
+
 /**
  * playwright Route 裁剪的最小路由面（applyNetMocks handler 消费集，
  * 测试替身结构参照本类型）：fulfill 选项无 encoding 键
@@ -185,6 +220,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/** PA2：frame 路径的永久性错误（驱动不支持/层命中不唯一/层不可进入）——
+ *  不是「元素还没渲染」的轮询中间态：轮询不得吞、立即上抛。runner 侧驱动
+ *  抛错即该步 failed，且不经 not 反转（防假绿） */
+class UitestFrameError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "UitestFrameError";
+  }
+}
+
+/** 轮询吞掉的异常里唯一不吞的一类：frame 路径永久性错误（PA2） */
+function rethrowFrameError(cause: unknown): false {
+  if (cause instanceof UitestFrameError) throw cause;
+  return false;
+}
+
 /**
  * timeoutMs 内反复探测，任一轮通过即 true；探测自身异常按不通过计
  * （结构配置错误应在进入前校验，不靠这里吞）。deadline 前最后一次休眠
@@ -196,7 +247,7 @@ async function pollUntil(
 ): Promise<boolean> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    if (await probe().catch(() => false)) return true;
+    if (await probe().catch(rethrowFrameError)) return true;
     const remaining = deadline - Date.now();
     if (remaining <= 0) return false;
     await sleep(Math.min(POLL_INTERVAL_MS, remaining));
@@ -205,7 +256,7 @@ async function pollUntil(
 
 /** 单 hint → locator 构造（六 by 判别映射，role 无 name 时 options 传 undefined） */
 function buildLocator(
-  page: PlaywrightPageLike,
+  page: PlaywrightScopeLike,
   hint: LocatorChain[number],
 ): PlaywrightLocatorLike {
   switch (hint.by) {
@@ -231,9 +282,10 @@ function buildLocator(
  * 定位链解析：链内按序构造 locator，第一个 count()>0 者胜出（链回退）；
  * 全不命中（含空链）throw Error("定位链未命中")——可选 locators 的调用
  * 方先经 chainOrBody 兜底，直达此处的空链属调用方误配。
+ * PA2：scope 可为 frame，调用方先 resolveScope。
  */
 export async function resolveLocator(
-  page: PlaywrightPageLike,
+  page: PlaywrightScopeLike,
   chain: LocatorChain,
 ): Promise<PlaywrightLocatorLike> {
   for (const hint of chain) {
@@ -248,6 +300,69 @@ const BODY_CHAIN: LocatorChain = [{ by: "css", selector: "body" }];
 /** 可选 locators 兜底：缺省/空链按整页 body（extract/expect/wait 同语义） */
 function chainOrBody(locators: LocatorChain | undefined): LocatorChain {
   return locators !== undefined && locators.length > 0 ? locators : BODY_CHAIN;
+}
+
+function frameLevelLabel(level: number): string {
+  return `frame 路径第 ${level + 1} 层`;
+}
+
+/** 进入 frame：进入后首查 body——层元素不是 iframe 时 Playwright 在此抛
+ *  「<iframe> was expected」（永久性错误，不进轮询） */
+async function enterFrame(
+  frame: PlaywrightScopeLike,
+  level: number,
+): Promise<PlaywrightScopeLike> {
+  try {
+    await frame.locator("body").count();
+  } catch (cause) {
+    throw new UitestFrameError(
+      `${frameLevelLabel(level)}无法进入（须指向 iframe 元素）——${describeCause(cause)}`,
+    );
+  }
+  return frame;
+}
+
+/**
+ * PA2 frame 作用域解析（spec §4）：frames 缺省/空 → page 本身（零调用，与
+ * 此前逐字节等值）；否则逐层 resolveLocator(scope, level).contentFrame()。
+ * 三类永久性错误（UitestFrameError，立即上抛）：替身 locator 缺
+ * contentFrame；层命中多个元素（实测 FrameLocator 的 count() 不报 strict、
+ * 静默取其一，只看 count 的「可见/等待出现」会被放行——须显式判唯一）；
+ * 进入后首查 body 抛错（层元素不是 iframe）。层未命中是普通的「定位链
+ * 未命中」（iframe 晚渲染属轮询中间态）。
+ */
+export async function resolveScope(
+  page: PlaywrightPageLike,
+  frames?: FramePath,
+): Promise<PlaywrightScopeLike> {
+  let scope: PlaywrightScopeLike = page;
+  const levels = frames ?? [];
+  for (const [i, level] of levels.entries()) {
+    const locator = await resolveLocator(scope, level);
+    if (locator.contentFrame === undefined) {
+      throw new UitestFrameError(
+        "当前驱动不支持 frame 定位（需真实 Playwright 页面）",
+      );
+    }
+    const hits = await locator.count();
+    if (hits > 1) {
+      throw new UitestFrameError(
+        `${frameLevelLabel(i)}命中 ${hits} 个元素（strict mode violation：须唯一）——请细化该层定位链（如 css :nth-of-type）`,
+      );
+    }
+    scope = await enterFrame(locator.contentFrame(), i);
+  }
+  return scope;
+}
+
+/** 步骤作用域内解析定位链（PA2）：act/wait 的轮询每轮重新解析作用域——
+ *  iframe 晚渲染、被重建都照常 */
+async function resolveInScope(
+  page: PlaywrightPageLike,
+  frames: FramePath | undefined,
+  chain: LocatorChain,
+) {
+  return resolveLocator(await resolveScope(page, frames), chain);
 }
 
 /** diff 用实际值预览（长文本截 DIFF_PREVIEW_CHARS 字符） */
@@ -272,10 +387,10 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
     step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS,
     async () => {
       try {
-        resolved = await resolveLocator(page, step.locators);
+        resolved = await resolveInScope(page, step.frames, step.locators);
         return true;
-      } catch {
-        return false;
+      } catch (cause) {
+        return rethrowFrameError(cause);
       }
     },
   );
@@ -308,17 +423,23 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
 
 /**
  * 定位类探测公共壳：resolveLocator / 元素读取异常均按本轮不通过计
- * （元素未出现/未就绪是轮询的正常中间态），diff 带原因。
+ * （元素未出现/未就绪是轮询的正常中间态），diff 带原因。PA2：在步骤
+ * 作用域内解析（step.frames），frame 路径永久性错误除外——原样上抛。
  */
 async function withLocator(
   page: PlaywrightPageLike,
-  locators: LocatorChain | undefined,
+  step: ExpectStep,
   read: (locator: PlaywrightLocatorLike) => Promise<CheckResult>,
 ): Promise<CheckResult> {
   let locator: PlaywrightLocatorLike;
   try {
-    locator = await resolveLocator(page, chainOrBody(locators));
+    locator = await resolveInScope(
+      page,
+      step.frames,
+      chainOrBody(step.locators),
+    );
   } catch (cause) {
+    rethrowFrameError(cause);
     return { passed: false, diff: `定位失败：${describeCause(cause)}` };
   }
   try {
@@ -334,7 +455,7 @@ async function probeText(
   step: ExpectStep,
 ): Promise<CheckResult> {
   const expected = String(step.args.text);
-  return withLocator(page, step.locators, async (locator) => {
+  return withLocator(page, step, async (locator) => {
     const actual = await locator.innerText();
     return actual.includes(expected)
       ? ok()
@@ -348,16 +469,18 @@ async function probeText(
 /**
  * visible：定位链可解析即可见——resolveLocator 的胜出判据本就是候选
  * count()>0，元素缺失（count=0）时链不命中，正是「不可见」的实际态
- * （不套 withLocator：那会把本应报告的 count=0 吞成定位失败）。
+ * （不套 withLocator：那会把本应报告的 count=0 吞成定位失败）。PA2：
+ * 在步骤作用域内解析（step.frames），frame 路径永久性错误原样上抛。
  */
 async function probeVisible(
   page: PlaywrightPageLike,
   step: ExpectStep,
 ): Promise<CheckResult> {
   try {
-    await resolveLocator(page, chainOrBody(step.locators));
+    await resolveInScope(page, step.frames, chainOrBody(step.locators));
     return ok();
   } catch (cause) {
+    rethrowFrameError(cause);
     return {
       passed: false,
       diff: `期望元素可见，实际定位未命中（${describeCause(cause)}）`,
@@ -412,7 +535,7 @@ async function probeValue(
   step: ExpectStep,
 ): Promise<CheckResult> {
   const expected = String(step.args.value);
-  return withLocator(page, step.locators, async (locator) => {
+  return withLocator(page, step, async (locator) => {
     const actual = await locator.inputValue();
     return actual === expected
       ? ok()
@@ -429,7 +552,7 @@ async function probeCount(
   step: ExpectStep,
 ): Promise<CheckResult> {
   const expected = Number(step.args.expected);
-  return withLocator(page, step.locators, async (locator) => {
+  return withLocator(page, step, async (locator) => {
     const actual = await locator.count();
     return actual === expected
       ? ok()
@@ -459,7 +582,7 @@ const EXPECT_PROBES: Record<
     const name = String(step.args.name);
     const expected =
       step.args.value !== undefined ? String(step.args.value) : undefined;
-    return withLocator(page, step.locators, async (locator) => {
+    return withLocator(page, step, async (locator) => {
       const actual = await locator.getAttribute(name);
       if (expected === undefined) {
         return actual !== null
@@ -485,19 +608,19 @@ const EXPECT_PROBES: Record<
         };
   },
   enabled: async (page, step) =>
-    withLocator(page, step.locators, async (locator) =>
+    withLocator(page, step, async (locator) =>
       (await locator.isEnabled())
         ? ok()
         : { passed: false, diff: "期望元素可用，实际禁用" },
     ),
   editable: async (page, step) =>
-    withLocator(page, step.locators, async (locator) =>
+    withLocator(page, step, async (locator) =>
       (await locator.isEditable())
         ? ok()
         : { passed: false, diff: "期望元素可编辑，实际只读" },
     ),
   checked: async (page, step) =>
-    withLocator(page, step.locators, async (locator) =>
+    withLocator(page, step, async (locator) =>
       (await locator.isChecked())
         ? ok()
         : { passed: false, diff: "期望元素已勾选，实际未选" },
@@ -580,7 +703,11 @@ async function extractStep(
   page: PlaywrightPageLike,
   step: ExtractStep,
 ): Promise<string> {
-  const locator = await resolveLocator(page, chainOrBody(step.locators));
+  const locator = await resolveInScope(
+    page,
+    step.frames,
+    chainOrBody(step.locators),
+  );
   const text = await locator.innerText().then(
     (value) => value,
     () => "",
@@ -591,6 +718,28 @@ async function extractStep(
     () => "",
   );
   return truncateText(value);
+}
+
+/** wait selector（PA2 带作用域）：轮询定位链至命中；frame 路径永久性错误
+ *  立即上抛，其余未命中按未见计 */
+async function waitForSelector(
+  page: PlaywrightPageLike,
+  step: WaitStep,
+  timeoutMs: number,
+): Promise<void> {
+  const chain = chainOrBody(step.locators);
+  const met = await pollUntil(timeoutMs, async () => {
+    const locator = await resolveInScope(page, step.frames, chain).catch(
+      (cause: unknown): null => {
+        rethrowFrameError(cause);
+        return null;
+      },
+    );
+    return locator !== null && (await locator.count()) > 0;
+  });
+  if (!met) {
+    throw new Error(`等待元素可见超时（${timeoutMs}ms）`);
+  }
 }
 
 /**
@@ -628,17 +777,8 @@ async function waitStep(
       }
       return;
     }
-    case "selector": {
-      const chain = chainOrBody(step.locators);
-      const met = await pollUntil(timeoutMs, async () => {
-        const locator = await resolveLocator(page, chain).catch(() => null);
-        return locator !== null && (await locator.count()) > 0;
-      });
-      if (!met) {
-        throw new Error(`等待元素可见超时（${timeoutMs}ms）`);
-      }
-      return;
-    }
+    case "selector":
+      return waitForSelector(page, step, timeoutMs);
     case "networkidle": {
       if (page.waitForLoadState === undefined) {
         throw new Error(
@@ -728,6 +868,25 @@ function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
   return buf;
 }
 
+/** PA2 失败步补捕取快照：无 frames → page.ariaSnapshot（调用形状与此前逐
+ *  字一致）；带 frames → 进入该 frame 取其 body 快照（真身实测只含该 frame
+ *  的子树）。模式、截断、超时均不变 */
+async function captureAria(
+  page: PlaywrightPageLike,
+  frames: FramePath | undefined,
+): Promise<string> {
+  if (frames === undefined || frames.length === 0) {
+    return page.ariaSnapshot!({ timeout: 5000 });
+  }
+  const locator = await resolveInScope(page, frames, BODY_CHAIN);
+  if (locator.ariaSnapshot === undefined) {
+    throw new Error(
+      "当前驱动不支持 frame 内 aria 快照（需真实 Playwright 页面）",
+    );
+  }
+  return locator.ariaSnapshot({ timeout: 5000 });
+}
+
 /**
  * PlaywrightPageLike → UitestDriver 适配（Task 2 执行核注入面）：真实
  * Page 与结构化 mock 同位注入（测试侧全 mock，不起真浏览器）。
@@ -756,9 +915,10 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // EN12 元素级截图（批 4）：resolveLocator 命中后 locator.screenshot
     // （真身自带 scrollIntoView）；替身 locator 无此面指名 throw——
     // 方法恒在（照 applyNetMocks「能力缺失内层快速抛错」先例，UitestDriver
-    // 接口的 ? 是给替身 driver 的豁免，非本装配的条件键）
-    locatorScreenshot: async (chain) => {
-      const locator = await resolveLocator(page, chain);
+    // 接口的 ? 是给替身 driver 的豁免，非本装配的条件键）。PA2：带
+    // frames 时在 frame 作用域内解析（第二参）
+    locatorScreenshot: async (chain, frames) => {
+      const locator = await resolveInScope(page, frames, chain);
       if (locator.screenshot === undefined) {
         throw new Error("当前驱动不支持元素级截图");
       }
@@ -850,8 +1010,8 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // 挂死）；截断 16KB 与会话 snapshot 工具先例一致
     ...(page.ariaSnapshot !== undefined
       ? {
-          ariaSnapshot: async () => {
-            const raw = await page.ariaSnapshot!({ timeout: 5000 });
+          ariaSnapshot: async (options) => {
+            const raw = await captureAria(page, options?.frames);
             return raw.length > 16384
               ? `${raw.slice(0, 16384)}\n…（截断）`
               : raw;

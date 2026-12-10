@@ -4846,6 +4846,15 @@ async function main(): Promise<number> {
     if (nameCheck !== "断言通过") {
       fail("路径C aria 表增补", `期望「断言通过」实为「${nameCheck}」`);
     }
+    // depth 真生效：depth 1 截掉更深层，不应再看到下拉选项（depth 被忽略时
+    // 此处会红）
+    const topOnly = await runTool("uitest_snapshot", { depth: 1 });
+    if (topOnly.includes("- option")) {
+      fail(
+        "路径C 定向快照",
+        `depth:1 的快照仍含下拉选项行：${topOnly.slice(0, 200)}`,
+      );
+    }
     const snapshotTool = tools.find(
       (t) => t.name === "uitest_snapshot",
     ) as unknown as ToolDefinition<Record<string, unknown>>;
@@ -4871,6 +4880,14 @@ async function main(): Promise<number> {
       fail(
         "路径C 导航后按 ref",
         `整页导航后的快照里「点我加一」的 ref 不是 f 前缀形态：${afterNav.slice(0, 300)}`,
+      );
+    }
+    // 整页快照整体替换：导航前的旧 ref 不再命中（不会指向新页面的别的元素）
+    const stale = await actTool.execute(ctx, { action: "click", ref: incRef });
+    if (typeof stale === "string" || !stale.message.includes("未命中")) {
+      fail(
+        "路径C aria 表替换",
+        `期望旧 ref「${incRef}」未命中，实为：${JSON.stringify(stale)}`,
       );
     }
     await runTool("uitest_act", { action: "click", ref: navRef });

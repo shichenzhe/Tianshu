@@ -592,6 +592,11 @@ EOF
     if (nameCheck !== "断言通过") {
       fail("路径C aria 表增补", `期望「断言通过」实为「${nameCheck}」`);
     }
+    // depth 真生效：depth 1 只剩最外层，不应再看到按钮（depth 被忽略时此处会红）
+    const topOnly = await runTool("uitest_snapshot", { depth: 1 });
+    if (topOnly.includes("点我加一")) {
+      fail("路径C 定向快照", `depth:1 的快照仍含「点我加一」：${topOnly.slice(0, 200)}`);
+    }
     const snapshotTool = tools.find((t) => t.name === "uitest_snapshot") as unknown as ToolDefinition<
       Record<string, unknown>
     >;
@@ -606,7 +611,8 @@ EOF
     }
     // PA 批 1：整页导航后主页面的 ref 带 f 前缀（如 f3e4）——过渡守卫按结构判定、
     // 不按前缀，按 ref 操作仍须成功（直接经会话页导航，不动共享测试页夹具）
-    const live = host.forSession(ctx.sessionId);
+    // sessionId 声明类型 number | null（ToolContext）——null 即无会话页
+    const live = ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
     if (!live) fail("路径C 导航后按 ref", "会话页不存在");
     await live.page.goto(pageUrl);
     const afterNav = await runTool("uitest_snapshot", {});
@@ -615,6 +621,14 @@ EOF
       fail(
         "路径C 导航后按 ref",
         `整页导航后的快照里「点我加一」的 ref 不是 f 前缀形态：${afterNav.slice(0, 300)}`,
+      );
+    }
+    // 整页快照整体替换：导航前的旧 ref 不再命中（不会指向新页面的别的元素）
+    const stale = await actTool.execute(ctx, { action: "click", ref: incRef });
+    if (typeof stale === "string" || !stale.message.includes("未命中")) {
+      fail(
+        "路径C aria 表替换",
+        `期望旧 ref「${incRef}」未命中，实为：${JSON.stringify(stale)}`,
       );
     }
     await runTool("uitest_act", { action: "click", ref: navRef });

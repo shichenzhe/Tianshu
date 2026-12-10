@@ -1,0 +1,397 @@
+# uitest 感知与动作（Perception & Action，PA）战线设计——AI 看得全、进得去、点得动
+
+- 日期：2026-12-10
+- 状态：**已审定**（2026-12-10——用户确认 §18 三件均按建议定案）。取舍明细见 §2，审读后补的裁定见 §17
+- 前置：uitest 工程版（EN1–EN16）批 0–8 已落地；复杂度预算台账 P0 全清（2026-12-10 复核，冻结条件满足）
+- 业界参照：Chrome DevTools MCP（`take_snapshot` 的 `selector`、`upload_file`、`drag`、`handle_dialog`、`dblClick`）；Playwright MCP 工具集（dblclick / drag / upload_file / handle_dialog）；Playwright Test Agents（healer 定位器修复）；Stagehand `observe()`（默认合并各 frame）
+- 编号约定：本 spec 用 **PA 系**（PA1–PA8）；EN 系与 uitest 系 R 编号均不延续，避免跨 spec 二义
+- 修订：同日经一轮独立审读，补了六处裁定，记在 §17
+
+## 0. 背景与依据
+
+### 0.1 为什么开这条战线
+
+2026-12-10 对标调研的结论：路线（构建期用 AI、运行期确定性）与业界收敛方向一致，不必改；差距集中在三处——AI 看页面和操作页面的能力、失败后的修复闭环、对外出口。本战线只处理第一处，修复闭环（失败定性、diff 采纳、修复留痕）与定位器健康度留给下一条 spec。
+
+### 0.2 读码与真浏览器实测发现的存量缺陷
+
+以下五项在现有 uitest 设计文档里均无记账。除标注外均为 playwright-core 1.65.1 + 无头 Edge 实测。
+
+| # | 缺陷 | 依据 | 影响 |
+|---|---|---|---|
+| D1 | **快照里没有 ref，按 ref 操作的链路从未通过** | `uitest-tools.ts:510` 调 `body.ariaSnapshot()` 走默认模式；1.65.1 默认模式 0 个 `[ref=]`，`mode: "ai"` 才有（实测 634 个）。playwright-core 自 2026-11-26 随 uitest 驱动同一提交进锁文件即为 1.65.1，此后未变——出生即断。单测用手写快照、E2E 路径 C 用直供 locators，均未覆盖 | AI 只能自己拼定位链，写用例更贵也更容易错 |
+| D2 | **iframe 内的元素完全不可见、不可操作** | page 级定位对 iframe 内按钮 count=0；默认模式快照只输出 `- iframe`；驱动层无 frame 作用域；录制脚本无 frame 上下文 | 富文本、嵌入页、第三方组件类系统测不了 |
+| D3 | **对话框被静默取消** | 未注册监听时 Playwright 自动 dismiss：实测点「删除」触发 `confirm` 后标题为 `cancelled` | 带「确定删除？」确认框的流程，重放时操作不生效，且没有任何提示 |
+| D4 | **录制勾选框与文件输入会产出非法步骤**（读码所得，未在真浏览器复现） | `capture-script.ts:279-297` 对所有 input 发 `input`/`change`；`recorder-fold.ts:160-165` 把 `change` 一律折成 `act select` | 勾选框录成 `fill "on"` + `select "on"`，文件输入录成 `select "C:\fakepath\…"`，重放必报错 |
+| D5 | **在 iframe 里点链接会录出一条让顶层页面跳走的 `goto`**（读码所得） | 注入脚本作用于全部 frame；同源链接点击只发 `navigate` 不发 `click`（`capture-script.ts:271-275`）；URL 轮询无主 frame 守卫；fold 产出顶层 `goto`（`recorder-fold.ts:166-182`） | 含 iframe 的页面录制结果不可用 |
+
+### 0.3 支撑设计的实测事实
+
+| 事实 | 数据 |
+|---|---|
+| `mode: "ai"` 展开子 iframe（含跨域、嵌套） | 内层元素 ref 形如 `f1e3` |
+| **ref 在同一文档内按元素稳定** | 页面顶部插入 3 个按钮后，原有按钮 ref 不变（e3/e4/e5），新按钮取新号（e7–e9），被删元素的号不给后来者复用；可访问名变化会换新号（e5→e11）；SPA 路由变化（pushState）不影响 |
+| **frame 编号规则** | 每个 frame 槽位首次被快照时领一个全局递增的编号，号不复用。主 frame 的首个文档无前缀；**主 frame 每次整页导航领新号且带前缀**（`e3`→`f3e3`→`f7e3`），子 frame 随之重建领新号；子 frame 自身重载不换号，但内部元素重编；新增 iframe 取下一个号 |
+| **逐 frame 探测可靠** | 对每个 frame 单独取一行定向快照，得到的前缀与整页快照中该 frame 元素的前缀一致——初始、子 frame 重载后、两次整页导航后均一致 |
+| 在 frame 内取的快照 | ref 与整页快照同形态（嵌套 frame 内取到的是 `f5e2`，不是无前缀的 `e2`） |
+| 定位链可直接复用到 frame | `page.locator("#outer").contentFrame().locator("#nested").contentFrame().getByRole(...)` 在跨域嵌套下 count=1；`getByLabel` 同样可用。FrameLocator 具备现有六种定位方法 |
+| `depth` 从目标元素起算 | 60 行表格：深度 1 = 66 字符，深度 2 = 2,338，深度 3 = 6,997，全量 8,719 |
+| 定向快照是严格的 | 命中 30 个元素报 strict mode violation；零命中报 does not match；命中元素的 ref 与整页快照一致 |
+| ai 模式比默认模式大 | 同一页 14,960 → 20,359 字符（约 +36%，ref 与 iframe 内容） |
+| 动作面可用 | blob 下载触发 `download` 事件（默认 context 即可）；`dragTo`、`dblclick`、右键、`check()` 两次幂等、带内容的 `setInputFiles` 全通 |
+| 下载文件输入在快照中的样子 | `button "Choose File"`（名称随 locale 变） |
+
+## 1. 目标、非目标、反目标
+
+**目标**
+
+1. AI 在真实页面上能「快照拿 ref → 按 ref 操作 → 保存时折算成定位链」这条主链路跑通，并能按需下钻大页面。
+2. iframe 内的元素在快照、定位、断言、录制、拾取、编辑、导出各面一致可用。
+3. 补齐后台系统最常见的动作：双击、右键、勾选、拖拽、文件上传；对话框可按步处理；导出类操作可断言。
+4. 录制器对新动作与 frame 生效，并修掉 D4、D5。
+5. 会话工具面的枚举与 schema 对齐（现款 `uitest_expect` 只开放 5 种断言，工程版加的 5 种属性断言交互工具里用不了）。
+
+**非目标**（本战线不做，见 §11）：失败修复闭环、定位器健康度、命名环境、素材目录与大文件上传、多标签页语义、跨 frame 拖拽、maskLocators 的 frame 支持、beforeunload 对话框、鼠标拖拽类库的录制、iframe 内导航录成 `goto`、运行录屏、对外 MCP。
+
+**反目标**（做成了就算失败）
+
+- 让重放重新依赖 LLM，或让任何一步的失败变成静默通过（假绿）。
+- 给 AI 开放读取本机任意路径的能力（上传文件内容内联，不提供本地路径参数）。
+- 改动 `LocatorHint` 的六种 `by`（会波及 9 处穷举 switch，且无必要）。
+
+**约束**（沿用工程版四条）
+
+- 严格向后兼容：schema 只加可选字段与新枚举值，老用例零迁移，中心库新旧端互通。
+- schema 层先行，执行核单份在 `@tianshu/core`，桌面与 server 同源消费。
+- 不碰 v1 快照；本战线不新增数据库列。
+
+## 2. 方案取舍
+
+### 2.1 iframe 在步骤里怎么表达
+
+| 方案 | 裁定 | 理由 |
+|---|---|---|
+| A1 新增一种 `by: "frame"` 提示置于链首 | 弃 | frame 不是元素的候选定位，「第一个命中即胜」的回退语义套不上；要改 9 处对 `by` 的穷举 switch；编辑器还得约束它只能出现在链首 |
+| **A2 步骤级可选字段 `frames?: FramePath`** | **选** | `LocatorHint` 零改动；每层就是一条普通定位链，回退语义照用；驱动用 `contentFrame()` 逐层进 frame，实测可行；旧端对缺省值的处理见 §13 |
+| A3 `frames?: string[]`（纯 css 选择器） | 弃 | 丢掉语义定位与回退，只剩最脆的一层；与「持久化用语义定位链」的既有裁定相悖 |
+
+### 2.2 大页面快照怎么瘦身
+
+| 方案 | 裁定 | 理由 |
+|---|---|---|
+| **B1 定向 + 深度**（`locators` / `frames` / `depth`） | **选** | 先浅后深、再看子树，是 Chrome DevTools MCP 与 Playwright MCP 的共同形状；实测深度 1 的表格只有 66 字符，下钻有效 |
+| B2 排除区域（`ignore`） | 弃 | `ariaSnapshot` 没有这个参数，要自己对快照文本剪枝并维护元素到行的映射；B1 已覆盖主要场景 |
+| B3 按字符偏移翻页（`offset`） | 弃 | 翻页是 token 最贵的办法，500 行表格要翻几十页；定向才是对的工具 |
+
+### 2.3 上传的文件从哪来
+
+| 方案 | 裁定 | 理由 |
+|---|---|---|
+| **C1 文件内容内联在步骤里**（每步合计 ≤ 256K 字符） | **选** | 自包含：随用例进中心库，桌面与 server 行为一致，不新增数据目录、上传通道与同步面；AI 只能用自己写出的内容，没有读本机文件的口子 |
+| C2 素材目录（数据根 `uitest/fixtures/`，按名引用） | 延后 | 要新增目录、IPC、server 供给与中心库素材同步；大文件与二进制素材确有需求时另开 |
+| C3 本地路径 | 弃 | 等于让被页面内容影响的模型把本机任意文件上传到任意站点；server 上路径也不通 |
+
+### 2.4 对话框怎么处理
+
+| 方案 | 裁定 | 理由 |
+|---|---|---|
+| **D-1 步骤级 `dialog` 字段**（act 步可选） | **选** | 粒度对：只有「会弹确认框的那次点击」需要它；编辑器里直接可见可改；编写期与重放同语义 |
+| D-2 用例级配置 `configJson.dialogAction` | 弃 | 当前没有配置编辑界面，只能经 AI 写入；整用例一刀切，误伤不该自动接受的弹窗 |
+
+## 3. PA1 快照：修 ref 缺失 + 定向参数
+
+**存量修复（D1）**
+
+- `uitest_snapshot` 的调用改为 `ariaSnapshot({ mode: "ai", timeout: 5000 })`。超时值与失败步补捕一致；现款不传超时，页面卡住时工具调用会一直挂着。
+- `parseAriaSnapshot` 的行正则对 ai 模式输出无需改动（已对照实测输出）。
+- **折算规则补一条**：ai 模式会给无名容器也发 ref。`ariaToLocatorChain` 对「无可访问名称且不属于交互控件」的元素返回空链，工具引导改用 `locators` 直供（如 css）。交互控件的角色集合在 `aria.ts` 里显式列出（button、link、textbox、checkbox、radio、combobox、tab、option、menuitem 等）；无名交互控件维持现款的裸 role 折算。不补这一条，模型会拿容器的 ref 去操作，失败文案又提示「重新快照」，陷入重拍循环。
+- 回归守护：E2E 路径 C 增加三条断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝。
+
+**ref 的有效期契约**
+
+- 按 ref 操作的含义是「用该元素**快照当时**折算出的语义定位链与 frame 路径，在现场解析」，不是「现场按 ref 找元素」。
+- 同一文档内 ref 按元素稳定（§0.3），所以旧条目在文档不变时始终指向原来的元素。
+- 主 frame 导航后全部换新号段，旧 ref 不会被新元素占用。子 frame 自身重载后号段不变、内部重编，旧条目可能对应别的元素——但因为按语义链解析，结果只会是「命中同名元素」或「定位失败」，不会点到无关元素。
+- aria 表的更新规则：**整页快照整体替换，定向快照只做增补**。不引入按快照的命名空间隔离。
+- 工具描述维持现款口径：页面变化后 ref 可能失效，需重拍。
+
+**新增参数**
+
+```ts
+uitest_snapshot({
+  locators?: LocatorChain;   // 只取该元素的子树（缺省整页 body）
+  frames?: FramePath;        // 在指定 frame 内取（缺省主 frame）
+  depth?: number;            // 1–20 的整数，从目标元素起算（缺省不限）
+})
+```
+
+- `locators` 命中多个元素时不自动取第一个，直接失败并给出细化建议（css 的 `:nth-child`，或改取其容器）；零命中同样失败并提示先确认元素已渲染。
+- `frames` 参数依赖 PA2 的 frame 作用域解析，随批 3 落地；批 1 只交付 `locators` 与 `depth`。
+- 截断提示改为可行动的文案：给出总字符数，并提示用 `locators` 定向或 `depth` 调浅。
+- 工具描述补一句用法：大页面先 `depth: 3` 看结构，再下钻。
+
+## 4. PA2 iframe：执行面
+
+**Schema**
+
+```ts
+/** frame 路径：外层 → 内层，每层一条普通定位链，指向 iframe 元素；缺省/空 = 主 frame */
+type FramePath = LocatorChain[];   // 最多 3 层
+```
+
+`act` / `extract` / `expect` / `wait` 四臂加可选 `frames?: FramePath`。`goto` 臂不加（iframe 内导航靠点击链接完成，见 §10）。
+
+**驱动（`playwright-driver.ts`）**
+
+- 新增 `resolveScope(page, frames?)`：逐层 `resolveLocator(scope, level).contentFrame()`。替身 locator 缺 `contentFrame` 时指名抛错「当前驱动不支持 frame 定位」（照元素级截图先例）。
+- `buildLocator` 的入参由 page 放宽为「六种定位方法的作用域」；`resolveLocator` 签名不变，调用方先 `resolveScope`。
+- 覆盖面：act、expect 的全部定向 matcher、extract、wait(selector)、元素级截图（`locatorScreenshot` 增可选 `frames` 入参，runner 透传）。
+- `maskLocators` 不支持 frame（见 §11）。
+- 失败步 aria 补捕：`driver.ariaSnapshot?` 增可选入参 `{ frames? }`；步骤带 `frames` 时补捕该 frame 的 body 快照，否则补捕主 frame（现状）。模式、截断、超时均不变。
+
+**插值（`interpolate.ts`）**：`frames` 各层 hint 的字符串字段、drag 的 `to` 链参与插值；上传文件的 `content` 不插值（文件内容里的 `${` 不应被当成变量）。
+
+**Runner**：仅两处透传（元素级截图的 `frames`、失败步补捕的 `frames`），无新语义。
+
+## 5. PA3 iframe：感知与编写面
+
+**快照的 aria 表带 frame 路径**
+
+- core `AriaElement` 增可选 `frames?: FramePath`；新增纯函数 `frameKeyOfRef(ref)`（返回 `""` 或 `f<N>` 两态前缀）。
+- 桌面新模块 `uitest-frame.ts`：
+  - `framePathOf(frame)`：自底向上走 `parentFrame()`，每层经 `frameElement()` 读 iframe 元素属性，折成定位链：`#id` → `iframe[name=…]` → `iframe[title=…]` → `nth-of-type` 路径。
+  - `probeFrameKeys(page)`：对 `page.frames()` 的每个 frame 取一行定向快照（`body`、`depth: 0`），读出它的 ref 前缀。**映射靠这步探测得到，不推断编号规则。**
+- `uitest_snapshot` 每次调用的流程：
+  1. 取快照文本（整页，或带 `locators` / `frames` / `depth` 的定向）。
+  2. `probeFrameKeys` 得到「前缀 → frame 路径」表（带 `frames` 取子 frame 时同样执行，图例要用）。
+  3. 解析文本；元素 ref 的前缀查表，主 frame（空路径）不写 `frames`，其余写入 `frames`。
+  4. 返回文本末尾附一行 **frame 图例**：`[frame 图例] f4=主页面; f5=#outer; f6=#outer > #nested`。没有子 frame 且主 frame 无前缀时不附。
+- 图例的作用是让模型知道 `f5` 对应哪条路径，这样它既能按 ref 操作，也能在折算失败时改用 `locators + frames` 直供。
+- 带某个 frame 取到的 ref 与整页快照同形态（§0.3），所以 aria 表按 ref 字符串建键即可，ref 全局唯一、号不复用。
+- 某个 frame 探测失败（已分离、正在导航）时跳过它，该前缀的元素不写 `frames`，按 ref 操作会得到「无法折算」的引导。
+- `ariaToLocatorChain` 对 role 为 `iframe` 的元素返回空链（iframe 不是可定位的 ARIA role），工具照现有文案引导改用直供。
+- 探测失败的兜底靠 E2E：跨域嵌套 iframe 上按 ref 操作成功，被固定成一条用例。
+
+**会话工具**：`uitest_act`（ref 路径带上 `el.frames`；locators 路径可传 `frames`）、`uitest_extract`、`uitest_expect`、`uitest_snapshot` 均支持 `frames`。
+
+**编辑器**
+
+- 定位类表单（act / extract / expect 的非免定位 matcher / wait-selector）增加「所在框架」区块：每层一个现有的 `LocatorChainEditor`，可增删层，上限 3。`LocatorChainEditor` 本身零改动。
+- 拾取回填：拾取结果带 `frames`，回填时一并写入步骤。
+- 完整度校验：某一层的 hint 值字段为空视为不完整（与 `reasonLocatorValue` 同类）。
+
+**摘要与导出**
+
+- `display.ts`：带 frame 的步骤在定位摘要前加 `frame: #a > .b` 前缀。
+- `spec-export.ts`：逐层用 `.contentFrame()` 链出，与驱动写法一致，六种 hint 都能导。
+
+## 6. PA4 动作补齐
+
+**Schema**
+
+```ts
+act.action += "dblclick" | "rightclick" | "check" | "uncheck" | "drag";
+act.to?: LocatorChain;   // drag 的目标元素，action=drag 时必填（refine）
+```
+
+对齐的是 Playwright MCP 与 Chrome DevTools MCP 两个工具集的并集里本域还缺的部分。
+
+**驱动映射**：`dblclick()`；`click({ button: "right" })`；`check()` / `uncheck()`（幂等）；`dragTo(target)`，源与目标在同一轮询窗内解析，目标与源同 frame。
+
+**会话工具**：`uitest_act` 枚举扩到 11 个动作，新增 `to` 参数。
+
+**编辑器**：动作下拉扩枚举；drag 显示第二个定位链编辑器（可拾取）；drag 缺 `to` 判不完整。
+
+**导出**：`.dblclick()` / `.click({ button: "right" })` / `.check()` / `.uncheck()` / `.dragTo(目标)`；目标同样只导首个提示。
+
+## 7. PA5 文件上传
+
+**Schema**
+
+```ts
+export interface UitestUploadFile {
+  name: string;              // 纯文件名，含扩展名；不允许出现 / 与 \
+  mimeType?: string;
+  content: string;           // 必填；文本内容，contentBase64=true 时为 base64
+  contentBase64?: boolean;
+}
+act.files?: UitestUploadFile[];   // action=upload 时必填，1–10 个
+```
+
+上限：单文件 `content` ≤ 128,000 字符，单步合计 ≤ 256,000 字符（zod superRefine）。上限取得保守，是因为步骤会原样进 `stepsJson`、每次运行的 `stepsSnapshotJson`、修复 prompt 与编辑器的 JSON 视图。
+
+**驱动**：`setInputFiles([{ name, mimeType, buffer }])`，base64 在消费端解码（照 netMock `bodyBase64` 先例）。server 端零改动，不依赖文件系统。
+
+**会话工具**：`uitest_act` 的 `upload` 接 `files`，内容只能由模型内联给出。
+
+**编辑器**：文件列表（文件名、MIME、内容文本框）；提供「选取本机文件」按钮，把用户选的文件读成 base64 写入步骤（用户主动操作，与 AI 无关）。
+
+**修复 prompt 与内容保全**
+
+- `heal-prompt.ts` 组装步骤 JSON 时，`content` 超过 200 字符的替换成哨兵串 `<<content-omitted>>`，避免一个上传步撑爆输入卡。
+- 修复保存时模型会把哨兵原样交回。`uitest_save_case` 在更新模式下，把 `content` 等于哨兵的文件按「步序号 + 文件序号」从既有用例回填；对不上，或处于新建模式，保存失败并说明原因。
+- 不做这一步保全，修复后的上传内容要么丢失要么被模型编造。
+
+**录制占位**：录制来的上传步以 `content: ""` 表示内容待补，编辑器把空内容判为不完整。
+
+**导出**：短文本内容渲染成 `setInputFiles`；base64 或超长的注释占位列出文件名（逃生舱既有口径）。
+
+## 8. PA6 对话框与下载断言
+
+**Schema**
+
+```ts
+act.dialog?: "accept" | "dismiss";                   // 本步触发的 alert/confirm/prompt 的处理方式
+expect.matcher += "dialog" | "download";             // 均无定位
+// dialog 必需 args.text（消息包含）；download 可选 args.name（建议文件名的 glob，缺省任意）
+```
+
+**驱动**
+
+- 装配时挂常驻 `dialog` 监听：每次出现的对话框记入环形缓冲；**正在执行的步骤带 `dialog` 时按其处理，否则维持 Playwright 缺省的取消**。prompt 被接受时输入空串。
+- 挂常驻 `download` 监听，记 `{ ts, url, suggestedFilename }` 入环形缓冲。
+- `UitestDriver` 增可选读取面 `dialogs?()` / `downloads?()`（照 `network?` 先例）；两个新 matcher 走现有的轮询重试，替身驱动缺面时该步快速失败并指名。
+- 缓冲是运行期范围的：`expect download` 的语义是「本次运行内出现过匹配的下载」。不做到步序敏感。
+
+**会话工具**：`uitest_act` 增 `dialog` 参数；`uitest_expect` 开放两个新 matcher（依赖 §9 的会话级常驻驱动）。
+
+**编辑器**：act 表单高级区加「对话框处理」下拉；expect 的 matcher 枚举扩到 13，dialog 显示文本框、download 显示可选文件名框；两个 matcher 加入免定位集合。
+
+**导出**：两个 matcher 注释占位（下载断言需要与点击并发等待，没有逐字模板）。
+
+## 9. PA7 会话工具面对齐 schema
+
+- `uitest_expect` 的 matcher 枚举由 5 个扩到 12 个（十种定向 + dialog + download；不含 screenshot，维持既有裁定）；参数描述按 matcher 列出必需键。
+- **会话级常驻驱动**：`uitest_open` 之后为该会话建一次 `UitestDriver`，close 或重开时失效。现款每次工具调用都新建一个驱动，每次都往页面上挂 3 个不再摘除的网络监听（读码所得，未实测影响面）；常驻化顺带消掉这个累积，并让对话框与下载缓冲跨调用存活。
+- `uitest_save_case` 描述里的「显式步骤六 kind」勘正为八 kind。
+
+## 10. PA8 录制器对齐
+
+**frame 上下文**
+
+- `exposeBinding` 回调的 `source` 里有 `frame`，现款只用了 `page`。非主 frame 的事件经 `framePathOf` 补上 `frames`，产物步骤带 `frames`。
+- frame 路径要异步求值：ingest 改为 FIFO 串行化，保证事件序。
+- 拾取模式作用于全部 page 的全部 frame（现款只对末位 page 的主 frame 求值）；拾取结果到达或取消后，所有 frame 一并退出拾取态。
+
+**子 frame 的导航（修 D5）**
+
+- 注入脚本里的「同源链接点击只发 `navigate`」只对主 frame 生效（`window.top === window`，跨域下比较也是安全的）。子 frame 里点链接照常发 `click`，重放时在 frame 内点一下，frame 自然跳转。
+- host 丢弃来自非主 frame 的 `navigate` 载荷。iframe 内部的导航因此不录成步骤。
+
+**新动作事件与折叠规则**（接在现有 7 条之后）
+
+8. 勾选框与单选框的 `change` 折成 `act check` / `act uncheck`；脚本侧对勾选框、单选框、文件输入不再上抛 `input` 事件——修掉 D4。
+9. `dblclick` 到达时，回溯删除**同一个双击窗口内**（缺省 600ms）末尾至多两条同链连续的 `click` 步，再追加 `act dblclick`（浏览器对双击先派发两次 click）。窗口外的 click 不回溯。
+10. `contextmenu` 折成 `act rightclick`。
+11. `dragstart` 记下源链，`drop` 上抛源与目标两段链，折成 `act drag`；只支持 HTML5 拖放。
+12. 文件输入的 `change` 折成 `act upload`，文件内容留空作占位。**录制器不读取本机文件内容。**
+
+**双击的派发**：录制到编辑器的派发是只增的（`onStep` 只有 append 语义，编辑器按到达顺序插入），所以规则 9 的回溯不能等两条 click 已经派发出去再做。做法沿用现有「末尾不稳定段缓发」机制：host 把末尾连续的同链 click 步扣住不发，600ms 内没有后续事件就用定时器放行；定时器期间来了 `dblclick`，这两条 click 从未离开 host，直接被 fold 的结果取代；来了别的事件，照常放行后再处理。fold 的时间窗与 host 的扣留窗共用一个常量。渲染端与 IPC 载荷零改动。
+
+## 11. 非目标与延后
+
+**留给下一条 spec**：失败修复闭环（定性、diff 采纳、留痕）、定位器健康度。
+
+**延后（记账，不排期）**：素材目录与大文件上传；用例级对话框策略；beforeunload 对话框；跨 frame 拖拽；`maskLocators` 的 frame 支持；鼠标拖拽类库（如排序组件）的录制；多标签页的精确语义；`uitest_open` 之后的表单批量填写工具；真多引擎。
+
+## 12. 批次结构与依赖
+
+```
+批0 台账核查+契约核查 ──→ 批1 PA1 快照修复与定向（可独立先发）
+                            └─→ 批2 PA2 iframe 执行面
+                                   └─→ 批3 PA3 iframe 感知与编写面
+                                          └─→ 批4 PA4/5/6 动作·上传·对话框下载（建议拆 4a/4b/4c）
+                                                 └─→ 批5 PA8 录制器
+                                                        └─→ 批6 PA7 工具面对齐+收口
+```
+
+| 批 | 内容 | 体量（粗估） |
+|---|---|---|
+| 批 0 | P0 状态复核；§13 契约核查逐项实证；新欠账入册 | 小 |
+| 批 1 | D1 修复 + 折算规则 + `locators` / `depth` 两个参数 + aria 表增补规则 + E2E ref 回归守护 | 小 |
+| 批 2 | `frames` schema、`resolveScope`、插值、补捕定向、单测、E2E | 中 |
+| 批 3 | `uitest-frame.ts`、aria 表标注与图例、工具 `frames` 参数（含 `uitest_snapshot`）、编辑器框架区块、摘要与导出 | 中 |
+| 批 4 | 4a 动作、4b 上传（含哨兵回填）、4c 对话框与下载；4c 开头先做会话级常驻驱动 | 大 |
+| 批 5 | 录制器 frame 上下文、多 frame 拾取、D5 修复、新事件折叠、双击扣留窗、D4 修复 | 中偏大 |
+| 批 6 | `uitest_expect` 枚举对齐、E2E 新路径收口、CLAUDE.md 与 spec README 同步、台账 | 小 |
+
+依赖说明：批 1 不依赖任何后续批，可单独发布；批 4 的 `frames` 复用批 2 的 `resolveScope`；批 5 依赖批 3 的 `framePathOf` 与批 4 的新枚举。
+
+## 13. 契约核查清单（批 0 逐项实证）
+
+1. **旧端对新枚举值显式拒收**：新 `action` 值与新 `matcher` 值在旧端 `parseSteps` 报 Invalid enum value（照工程版 §9-5 的 dist node 实证手法）。
+2. **旧端对可选新键静默剥离后的后果**：`frames` 被剥 → 主 frame 定位 → 「定位链未命中」；`dialog` 被剥 → 对话框被取消 → 后续步失败。两者都是假红不是假绿。**例外**：主 frame 恰好有同名元素时，旧端的 `expect` 可能假绿——混版本期间不要把带 `frames` 的用例交给旧端执行。
+3. `locator.contentFrame()` 在 server Docker 基座（chromium-1255）上的行为：server E2E 补一例带 `frames` 的步骤。
+4. **ref 的几条实测结论换到 Docker 基座上复验**：同一文档内按元素稳定；主 frame 导航后带前缀；逐 frame 探测的前缀与整页快照一致。
+5. `@tianshu/protocol` 零改动；mobile 端不消费步骤类型（已 grep 确认，仅引用任务类型）。
+6. 中心库 publish / pull 对 `stepsJson` 为纯字符串透传（工程版 §9-1 已核实，复核一次）。
+7. `failure-classify` 词表对新文案的归类抽查（「当前驱动不支持 frame 定位」等不应被误归为 network）。
+8. `stepsSnapshotJson` 与修复 prompt 在带 256K 上传内容时的实际体积（决定上限是否还要收紧）。
+9. 哨兵回填的边界：更新模式下步骤序号整体平移（模型在失败步前增删了步骤）时按序号对不上——确认此时保存失败并给出可读原因，而不是静默丢内容。
+
+## 14. 风险与回退 + 复杂度预算登记
+
+**回退面**
+
+- 全部是可选字段与新枚举值，缺省行为与现状逐字节等值；各批可独立回退。
+- 唯一改变现款缺省行为的是快照的 `mode: "ai"`，回退它等于回到 D1，不建议。
+
+**已知风险**
+
+- 仍依赖一个 Playwright 行为：逐 frame 探测得到的前缀与整页快照一致。不依赖它的编号规则；E2E 固定一例，失效面限于编写期按 ref 操作。
+- ai 模式体积比默认模式大约 36%：靠 `depth` 与定向消化，截断上限暂不调整。
+- 每次 `uitest_snapshot` 多出「frame 数」次一行探测：frame 很多的页面（广告位）会慢一些，需要时再按 frame 缓存，缓存不得假设编号规则。
+- 上传内容内联带来的存储体积：先按保守上限落地，批 0 的第 8 项核查后再定。
+- 录制器的拖拽只覆盖 HTML5 拖放；双击扣留窗会让每次单击晚 600ms 出现在编辑器里。
+- 会话级常驻驱动让网络缓冲跨工具调用累计：环形缓冲 500 条上限不变。
+
+**复杂度预算登记**（随批入台账）
+
+- 新增欠账，均为 P2 级：鼠标拖拽类库的录制；上传内容内联的存储体积（素材库延后）；导出模板对 upload / dialog / download 为注释占位。
+- 本战线不产生 P0、P1 级欠账。
+- D1–D5 五项存量缺陷随本战线清偿；D1 由批 1 清偿，批 1 即热修批，不依赖任何后续批，可独立先发。
+
+## 15. 测试策略
+
+- **core 纯函数**（vitest，零浏览器）：schema 新枚举与新字段的往返零改写；`frames` 层数与 drag / upload 的组合校验；`interpolateStep` 对 `frames` / `to` 的插值且不插 `content`；`frameKeyOfRef`；`ariaToLocatorChain` 对 iframe 与无名容器返回空链。
+- **driver 替身轨道**：`contentFrame` 假身断言逐层进入；缺面时指名抛错；五个新动作的调用形状；dialog 监听的有无策略两态；download / dialog 两个 matcher 的轮询；上传的 base64 解码。
+- **runner**：元素级截图与失败步补捕的 `frames` 透传。
+- **录制器**：`recorder-fold` 为每条新规则立测试（现有做法是测试锚定全分支），含双击窗口内外的两态；`RecorderHost` 的 frame enrich 保序、多 frame 拾取、子 frame `navigate` 丢弃、双击扣留与定时器放行。
+- **哨兵回填**：`heal-prompt` 的省略与 `uitest_save_case` 的还原成对测试，含序号对不上的失败分支。
+- **编辑器**：动作枚举、框架区块、上传列表、新 matcher 表单、完整度校验。
+- **真浏览器 E2E**（`npm run test:e2e:uitest` 新增两条路径）：
+  - 路径 N（iframe 与 ref 回归）：跨域嵌套 iframe 页上带 `frames` 的点击与断言；整页导航后再取快照，按 ref 操作仍成功（覆盖主 frame 带前缀的形态）；会话工具快照含图例，按 ref 操作成功，保存后步骤带 `frames`；整页快照含 `[ref=` 且按 ref 点击成功；定向快照的 `depth` 与多命中失败；插入节点后旧 ref 仍指向原元素。
+  - 路径 O（动作面）：拖拽、双击、右键、勾选幂等、带内容的上传、`dialog` 接受后流程继续、`expect download` 通过。
+- **server**：`test:e2e:server` 的 server 执行链补一例带 `frames` 的用例；合并后主树重建 `@tianshu/core` dist。
+
+## 16. 留给构建者
+
+- 环形缓冲的具体容量（dialogs / downloads）。
+- `uitest-frame.ts` 里 `iframeChainOf` 的 css 路径生成细节。
+- 交互控件角色集合的具体名单（§3），以 ARIA 的 widget 角色为准。
+- 逐 frame 探测是否加缓存。
+- 双击扣留窗的定时器在会话终结时的清理细节。
+- 编辑器里「所在框架」区块与上传列表的具体排版；遵循主题色与弹出层边框规范，文案走 `uitest` 命名空间的 zh-CN / en-US。
+- E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨域的先例）。
+- 各批内部的 Task 拆分与提交粒度。
+
+## 17. 审读后补的六处裁定
+
+均为实现机制层面，由 Claude 定案；用户如不认可可直接改。
+
+| # | 审读提出的问题 | 裁定 | 落点 |
+|---|---|---|---|
+| 1 | 两次快照之间页面变了，ref 还算数吗 | 实测确认同一文档内 ref 按元素稳定；按 ref 操作是「折算的语义链现场解析」；整页替换、定向增补 | §3、§0.3 |
+| 2 | 双击折叠要回溯删步，但派发链路只增 | host 扣留末尾同链 click 600ms，窗口与 fold 共用常量；渲染端零改动 | §10 |
+| 3 | frame 内取的快照 ref 叫什么、模型怎么知道路径 | ref 全局唯一同形态；映射靠逐 frame 探测；返回附 frame 图例 | §5 |
+| 4 | 无名容器的 ref 不可折算，会陷入重拍循环 | 折算规则补一条，无名非交互元素返回空链并引导直供；随 D1 一起修 | §3 |
+| 5 | 修复 prompt 省略了上传内容，保存时会丢 | 哨兵串 + 保存时按序号从既有用例回填 | §7 |
+| 6 | 子 frame 的 navigate 怎么处理 | 链接捷径只对主 frame 生效；host 丢弃子 frame 的 navigate；`goto` 不加 `frames` | §4、§10 |
+
+## 18. 用户裁定（2026-12-10 已定）
+
+以下三件是范围与产品层面的选择，用户确认均按建议定案：
+
+1. **范围**：对话框与下载断言、录制器对齐一并纳入本战线（八项、七个批次）；分批可裁，先落批 1–3 即解决 D1 与 iframe 两件最痛的事。
+2. **上传文件的来源**：内容内联（每步合计 ≤ 256K 字符）；大文件需求出现后再开素材目录。
+3. **D1 先行**：批 1 即热修批，不依赖后续批，单独可发。

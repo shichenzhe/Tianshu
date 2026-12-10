@@ -333,7 +333,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 **PA 批 1 终审遗留（记账，留给后续批）**：
 
-- aria 表没有页面代际：整页导航后，只有整页快照会清掉旧页面的条目，定向快照只增补——批 3 落 iframe 作用域时一并考虑给表加页面代际。
+- aria 表没有页面代际：整页导航后，只有整页快照会清掉旧页面的条目，定向快照只增补——批 3 落 aria 表的 frame 路径时一并考虑给表加页面代际。
 - `uitest_snapshot` 可考虑加 `ref` 入参按 ref 下钻：1.65.1 支持 `page.locator("aria-ref=f1e2")` 且能跨 frame 解析，比让模型给无名容器猜选择器自然；ref 须按 `^(f\d+)?e\d+$` 校验（终审探针，批 3 评估）。
 - 定向解析零等待：目标仍在渲染时即时判「定位链未命中」——批 3 动这块时加 2–3 秒轮询窗（core 的 h6 同款）。
 - `INTERACTIVE_ROLES` 未含 `gridcell` / `columnheader` / `rowheader` / `progressbar` / `scrollbar` / `separator`，无名时安全降级为引导直供——批 7 工具面对齐时一并定。
@@ -423,7 +423,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
     - 按 ref 部分——随批 3：会话工具快照含图例，按 ref 操作成功，保存后步骤带 `frames`；插入节点后旧 ref 仍指向原元素。
     - 原列在本条的「整页快照含 `[ref=` 且按 ref 点击成功」「定向快照的 `depth` 与多命中失败」「整页导航后再取快照，按 ref 操作仍成功」三项已随批 1 进路径 C（§3 回归守护）。
   - 路径 P（动作面；原字母 O，顺延）：拖拽、双击、右键、勾选幂等、带内容的上传、`dialog` 接受后流程继续、`expect download` 通过。
-- **server**：`test:e2e:server` 的 server 执行链补一例带 `frames` 的用例；合并后主树重建 `@tianshu/core` dist。
+- **server**：`test:e2e:server` 的 server 执行链补一例带 `frames` 的用例（**批 2 已落地**，2026-12-11：⑥-b，全绿 50/50；证据边界见 §13 第 3 项）；合并后主树重建 `@tianshu/core` dist。
 
 ## 16. 留给构建者
 
@@ -454,6 +454,19 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | # | 问题 | 裁定 | 落点 |
 |---|---|---|---|
 | 7 | 批 1 计划把「ref 带 `f` 前缀」当作「在 iframe 内」的过渡守卫判据，与 §0.3 冲突：主 frame 整页导航后的 ref 同样是 `f<N>e<M>`，会把跳转后的整页主元素一并拒掉（实测：首个文档 `e4`，一次导航后 `f3e4`，再导航 `f7e4`） | 按结构判定——`parseAriaSnapshot` 给 iframe 子树内的元素标 `inFrame: true`，`uitest_act` 只拒这类 ref，主页面带前缀的 ref 照常可操作；E2E 路径 C 加「整页导航后按 ref 操作仍成功」。批 3 的 `frameKeyOfRef` 只负责抽前缀，主 frame 当前键须由逐 frame 探测得出（首个文档为空串，导航后为 `f<N>`），不能假设「无前缀才是主 frame」 | §3、§5 |
+
+**执行期补裁定（2026-12-10/11，PA 批 2 计划期与执行期）**
+
+批 2 的以下六处由 Claude 定案，已随批 2 落地；上文各节按裁定写成，这里留一份可否决的清单。
+
+| # | 问题 | 裁定 | 落点 |
+|---|---|---|---|
+| 8 | frame 路径某层命中多个 iframe 时，Playwright 的 `count()` 不报 strict，只看 `count()` 的检查会把不唯一的路径放行到其中一个 | `resolveScope` 逐层显式判唯一（命中数大于 1 立即抛），并在进入后首查 `body`（层元素不是 iframe 立即抛）；某层未命中不算路径错误，仍走轮询 | §4、§0.3 |
+| 9 | 路径配置错若按「未通过」返回，配 `not: true` 的断言会假绿 | 路径错误一律以异常离开驱动，沿用 runner「驱动抛错即该步 failed、不经 `not` 反转」的现有规则，不新增语义 | §4 |
+| 10 | `maskLocators` 不支持 frame 内定位，断言同时带 `frames` 与 `maskLocators` 时怎么办 | schema 层拒收，不留到运行期 | §4 |
+| 11 | 导出（`spec-export.ts`）原列批 3；批 2 合入后带 `frames` 的用例即可存在，导出若不认识 `frames` 会静默产出主 frame 定位的脚本 | 导出逐层链出 `contentFrame()` 自批 3 前移到批 2 | §4、§5、§12 |
+| 12 | `frames: []` 的语义 | 合法，等于主 frame；runner 的 `effectiveFrames` 把缺省与空数组都归一为不传，无 `frames` 的步骤驱动调用形状与此前逐字一致 | §4 |
+| 13 | 新增 E2E 路径的字母：§15 原写 N / O，N 已被工程版批 7 占用 | iframe 执行面改记路径 O，动作面顺延为 P | §15 |
 
 ## 18. 用户裁定（2026-12-10 已定）
 

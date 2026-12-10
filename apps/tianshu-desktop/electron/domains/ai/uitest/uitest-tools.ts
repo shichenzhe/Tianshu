@@ -22,9 +22,13 @@
  *   进结构判定 inFrame，不看 ref 前缀——主 frame 整页导航后 ref 同样
  *   带 f 前缀），按 ref 失败文案引导 locators 直供；
  * - PA 批 1（Task 3）：snapshot 定向与深度参数——locators 非空数组=
- *   定向取该元素子树（resolveLocator 唯一命中，多命中/零命中 fail 受
- *   控文案），depth 透传 ariaSnapshot（1–20 整数）；超 16KB 截断文案
- *   指向这两参数；aria 表更新语义不变（定向只增补是 Task 4）；
+ *   定向取该元素子树（resolveLocator 解析、count() 判唯一——多命中/
+ *   零命中/计数抛错 fail 受控文案），depth 透传 ariaSnapshot（1–20 整
+ *   数）；超 16KB 截断文案指向这两参数；aria 表更新规则见 Task 4；
+ * - PA 批 1（Task 4）：aria 表更新规则——整页快照整体替换（旧 ref 全
+ *   失效），定向快照按 ref 增补（upsertAriaTable：后到者覆盖同 ref
+ *   条目，其余保持原序；元素对象原样合并，inFrame 条目保留）——先整
+ *   页后定向下钻时旧 ref 仍可按 ref 操作；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -177,18 +181,22 @@ function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
-/** 快照目标解析结果（PA 批 1 Task 3）：ok=可取快照的 locator 面；
- *  ok=false 时 result 为受控 fail（照 SessionResolution 先例） */
+/** 快照目标解析结果（PA 批 1 Task 3）：ok=可取快照的 locator 面，
+ *  targeted=是否定向（非空 locators；Task 4 aria 表更新规则按此分支，
+ *  execute 不重算——两处判定不漂移）；ok=false 时 result 为受控 fail
+ *  （照 SessionResolution 先例） */
 type SnapshotTargetResolution =
-  | { ok: true; target: AriaSnapshotFace }
+  | { ok: true; targeted: boolean; target: AriaSnapshotFace }
   | { ok: false; result: ReturnType<typeof fail> };
 
 /**
  * 快照目标解析（PA 批 1 Task 3 定向与深度参数）：locators 非空数组=
- * 定向取该元素子树——resolveLocator 链内首个 count()>0 者胜出，命中
- * 多个 fail 细化建议（css :nth-child/改取容器），零命中（「定位链未
- * 命中」）fail 受控文案；空数组/缺省=整页 body。「是否定向」口径
- * （非空数组）为 Task 4 aria 表定向增补依赖的同一判定。
+ * 定向取该元素子树——resolveLocator 链内首个 count()>0 者胜出，唯一
+ * 性由解析后的 count() 复判（>1 fail 细化建议 css :nth-child/改取容
+ * 器），零命中（「定位链未命中」）fail 受控文案；count() 与解析同进
+ * 一个 try——解析与计数间页面导航抛错（Execution context was
+ * destroyed 等）走同一条受控文案；空数组/缺省=整页 body。ok 分支带
+ * targeted 透传「是否定向」（execute 据此分支 aria 表更新——Task 4）。
  */
 async function resolveSnapshotTarget(
   page: PlaywrightPageLike,
@@ -198,12 +206,15 @@ async function resolveSnapshotTarget(
   if (chain.length === 0) {
     return {
       ok: true,
+      targeted: false,
       target: page.locator("body") as unknown as AriaSnapshotFace,
     };
   }
   let locator: PlaywrightLocatorLike;
+  let n: number;
   try {
     locator = await resolveLocator(page, chain);
+    n = await locator.count();
   } catch (cause) {
     return {
       ok: false,
@@ -212,7 +223,6 @@ async function resolveSnapshotTarget(
       ),
     };
   }
-  const n = await locator.count();
   if (n > 1) {
     return {
       ok: false,
@@ -221,7 +231,31 @@ async function resolveSnapshotTarget(
       ),
     };
   }
-  return { ok: true, target: locator as unknown as AriaSnapshotFace };
+  return {
+    ok: true,
+    targeted: true,
+    target: locator as unknown as AriaSnapshotFace,
+  };
+}
+
+/**
+ * aria 表定向增补（PA 批 1 Task 4）：定向快照的解析产物按 ref 并入既
+ * 有表——后到者覆盖同 ref 条目（原位覆盖，其余保持原序），新 ref 追
+ * 加表尾。元素对象原样合并（带 inFrame 的条目不拆不折）；table 缺省
+ * （undefined，定向先于整页首拍）按空表起底。整页快照不走此助手——
+ * 整体替换，旧 ref 全失效（页面可能已整页变化）。
+ */
+function upsertAriaTable(
+  table: AriaElement[] | undefined,
+  incoming: AriaElement[],
+): AriaElement[] {
+  const merged = [...(table ?? [])];
+  for (const el of incoming) {
+    const idx = merged.findIndex((item) => item.ref === el.ref);
+    if (idx >= 0) merged[idx] = el;
+    else merged.push(el);
+  }
+  return merged;
 }
 
 /** locale 现读（locale 功能批）：deps 面缺省/抛错 → undefined（newContext
@@ -419,7 +453,8 @@ const actChainSchema = locatorChainSchema.min(1);
 
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const { host, repo } = deps;
-  /** 会话 → aria 表（最近一次 snapshot 全文解析产物，act ref 折算源） */
+  /** 会话 → aria 表（snapshot 解析产物：整页快照整体替换、定向快照按
+   *  ref 增补——Task 4；act ref 折算源） */
   const ariaTable = new Map<number, AriaElement[]>();
   /** 会话 → 轨迹（save_case 白名单步骤，按发生序） */
   const trajectories = new Map<number, UitestStep[]>();
@@ -603,7 +638,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       } catch (cause) {
         return fail(`读取页面快照失败: ${describeCause(cause)}`);
       }
-      ariaTable.set(s.sessionId, parseAriaSnapshot(raw));
+      const parsed = parseAriaSnapshot(raw);
+      // aria 表更新规则（PA 批 1 Task 4）：整页快照整体替换（旧 ref 全
+      // 失效——页面可能已整页变化）；定向快照按 ref 增补（先整页后下
+      // 钻时整页拿到的旧 ref 仍可按 ref 操作）。定向与否取 resolution
+      // 的 targeted 透传值（不在 execute 重算——两处判定不漂移）
+      ariaTable.set(
+        s.sessionId,
+        resolution.targeted
+          ? upsertAriaTable(ariaTable.get(s.sessionId), parsed)
+          : parsed,
+      );
       return raw.length > SNAPSHOT_FEED_MAX_CHARS
         ? `${raw.slice(0, SNAPSHOT_FEED_MAX_CHARS)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
         : raw;

@@ -13,7 +13,10 @@
  * 带 f 前缀的 ref 照常可操作。PA 批 1（Task 3）：snapshot 定向与深度
  * 参数——locators 非空=定向取子树（唯一命中透传 depth/多命中 fail 细
  * 化建议/零命中 fail 受控文案/目标消失走「读取页面快照失败」/空数组
- * 整页），depth 1–20 整数校验，截断文案指向两参数。
+ * 整页），depth 1–20 整数校验，截断文案指向两参数。PA 批 1（Task 4）：
+ * aria 表更新规则——整页快照整体替换（旧 ref 失效）、locators 空数组
+ * 按整页同款整体替换、定向快照按 ref 增补（既有 ref 仍可用）、定向
+ * 解析后计数抛错走受控文案（count 进 try）。
  */
 import {
   existsSync,
@@ -599,6 +602,67 @@ describe("uitest_snapshot", () => {
     const out = await byName("uitest_snapshot").execute(CTX, { locators: [] });
     expect(out).toBe(ARIA_SAMPLE);
     expect(page.bodyLocator.ariaSnapshot).toHaveBeenCalledTimes(1);
+    expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("aria 表：定向快照只增补，既有 ref 仍可用", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    page.cssLocator.ariaSnapshot.mockResolvedValue('- button "提交" [ref=e9]');
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "css", selector: "#form" }],
+    });
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e9" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "提交" });
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
+  });
+
+  it("aria 表：整页快照整体替换，旧 ref 失效", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    page.bodyLocator.ariaSnapshot.mockResolvedValue('- button "退出" [ref=e1]');
+    await byName("uitest_snapshot").execute(CTX, {});
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(out)).toContain("e5");
+    expect(page.getByRole).not.toHaveBeenCalledWith("button", { name: "登录" });
+  });
+
+  it("aria 表：locators 传空数组按整页处理，整体替换", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    page.bodyLocator.ariaSnapshot.mockResolvedValue('- button "退出" [ref=e1]');
+    await byName("uitest_snapshot").execute(CTX, { locators: [] });
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(out)).toContain("e5");
+    expect(page.getByRole).not.toHaveBeenCalledWith("button", { name: "登录" });
+  });
+
+  it("定向快照：解析后计数抛错 → 受控文案", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    page.roleLocator.count
+      .mockResolvedValueOnce(1)
+      .mockRejectedValueOnce(new Error("Execution context was destroyed"));
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "role", role: "row" }],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("定向快照失败");
+    expect(toolResultText(out)).toContain("Execution context was destroyed");
     expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
   });
 

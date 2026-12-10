@@ -38,7 +38,8 @@
  *   逐字 + 步骤行全 passed）→ runArtifact 图像可读（HTTP 200 + image/png
  *   + PNG 魔数，R94 白名单）→ caseRun 单跑 → runList 新行（manual 触发）
  *   ；未持有用例 scheduleRunNow → 批 error（全缺硬停：任务 error+
- *   enabled=false+statusNote=case_missing_all + uitestHardStop 审计）
+ *   enabled=false+statusNote=case_missing_all + uitestHardStop 审计）；
+ *   ⑥-b：带 frames 的中心用例经 server 执行（PA 批 2）
  * - ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：成员 C 入队
  *   （第三张邀请码）→ 路径一：B 建必败中心用例+回归调度（创建者=B，步骤
  *   含必败断言——expect text 永不命中 + timeoutMs=3s 短窗收敛）→ A
@@ -653,7 +654,8 @@ interface UitestRunFinishedWire {
  *     HTTP 目标步骤）→ scheduleCreate → scheduleRunNow → 轮询 runList 至
  *     终态 passed（真浏览器跑真 HTTP 目标）→ runGet 步骤齐 → runArtifact
  *     图像可读 → caseRun 单跑 → runList 新行；未持有用例 scheduleRunNow
- *     → 批 error（全缺硬停 + uitestHardStop 审计）
+ *     → 批 error（全缺硬停 + uitestHardStop 审计）；⑥-b：带 frames 的
+ *     中心用例经 server 执行（PA 批 2）
  *  ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：成员 C 入队
  *     → 路径一：B 建必败用例+调度 → A followToggle(schedule) → B RunNow
  *     → 批 failed → capture 帧 audience 恰 {创建者∪A}；路径二：B
@@ -1774,6 +1776,145 @@ async function runTeamChains(
         resolve();
       }
     });
+  }
+
+  // —— ⑥-b frame 执行面（PA 批 2，spec §13 第 3 项：contentFrame 在 server
+  //    执行链所用浏览器上可用）：两个随机端口 = 两个 origin 的跨域嵌套
+  //    iframe；目标按钮只放最里层，顶层放一个同 id 诱饵。core dist 陈旧时
+  //    frames 被 zod 剥掉——click 落到顶层诱饵、断言失败，是红不是假绿
+  let framePortA = 0;
+  let framePortB = 0;
+  const frameB = http.createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    res.end(
+      "<html><body>" +
+        "<button id=\"inner-btn\" onclick=\"document.getElementById('n').textContent='诱饵被点'\">诱饵按钮</button>" +
+        '<span id="n">诱饵计数</span>' +
+        `<iframe id="nested" src="http://127.0.0.1:${framePortA}/inner"></iframe>` +
+        "</body></html>",
+    );
+  });
+  const frameA = http.createServer((req, res) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+    const isInner = (req.url ?? "/").split("?")[0] === "/inner";
+    res.end(
+      isInner
+        ? '<html><body><button id="inner-btn" onclick="document.getElementById(\'n\').textContent=\'1\'">框内按钮</button><span id="n">0</span></body></html>'
+        : '<html><body><button id="inner-btn" onclick="document.getElementById(\'n\').textContent=\'诱饵被点\'">诱饵按钮</button><span id="n">诱饵计数</span>' +
+            `<iframe id="outer" src="http://127.0.0.1:${framePortB}/outer"></iframe>` +
+            "</body></html>",
+    );
+  });
+  try {
+    await new Promise<void>((resolve, reject) => {
+      frameB.once("error", reject);
+      frameB.listen(0, "127.0.0.1", resolve);
+    });
+    framePortB = (frameB.address() as { port: number }).port;
+    await new Promise<void>((resolve, reject) => {
+      frameA.once("error", reject);
+      frameA.listen(0, "127.0.0.1", resolve);
+    });
+    framePortA = (frameA.address() as { port: number }).port;
+    const frameLevels = [
+      [{ by: "css", selector: "#outer" }],
+      [{ by: "css", selector: "#nested" }],
+    ];
+    // 键序照 schema 登记序（frames 紧跟 locators）——与 parseSteps 解析再
+    // 序列化的产出同形（zod 按登记序输出键）
+    const framesJson = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#inner-btn" }],
+        frames: frameLevels,
+      },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#n" }],
+        frames: frameLevels,
+        args: { text: "1" },
+      },
+    ]);
+    const publishedFrames = (await call(
+      memberRequest,
+      `${label} ⑥-b 建中心用例`,
+      "case-library/publish",
+      {
+        name: "e2e-frame 用例",
+        baseUrl: `http://127.0.0.1:${framePortA}`,
+        description: "e2e frame 执行面",
+        stepsJson: framesJson,
+        tagsJson: JSON.stringify(["e2e"]),
+      },
+    )) as { id: string; version: number };
+    if (!publishedFrames?.id) {
+      fail(
+        `${label} ⑥-b 建中心用例`,
+        `期望 {id}，实为 ${JSON.stringify(publishedFrames).slice(0, 200)}`,
+      );
+    }
+    const caseRun = (await call(
+      memberRequest,
+      `${label} ⑥-b caseRun`,
+      "uitest-run/case-run",
+      { centralCaseId: publishedFrames.id },
+    )) as { accepted: boolean };
+    if (caseRun?.accepted !== true) {
+      fail(
+        `${label} ⑥-b caseRun`,
+        `期望 {accepted:true}，实为 ${JSON.stringify(caseRun).slice(0, 200)}`,
+      );
+    }
+    const frameRun = await waitForRunFinal(
+      memberRequest,
+      `${label} ⑥-b 单跑轮询`,
+      publishedFrames.id,
+      "manual",
+    );
+    if (frameRun.status !== "passed" || frameRun.stepPassed !== 3) {
+      fail(
+        `${label} ⑥-b frame 执行面`,
+        `期望 passed 且 3/3 步，实为 ${JSON.stringify(frameRun).slice(0, 300)}`,
+      );
+    }
+    // 步骤快照逐字：frames 必须原样留在快照里（server 发布面与 run 快照
+    // 均逐字存 stepsJson、不解析再序列化——本断言钉的是快照不被改写；
+    // 陈旧 dist 剥 frames 由上面的终态断言暴露）
+    const frameDetail = (await call(
+      memberRequest,
+      `${label} ⑥-b runGet`,
+      `uitest-run/run-get?runId=${encodeURIComponent(frameRun.id)}`,
+      undefined,
+      "GET",
+    )) as UitestRunDetailWire;
+    if (
+      frameDetail.stepsSnapshotJson !== framesJson ||
+      frameDetail.steps.some((s) => s.status !== "passed") ||
+      frameDetail.steps.map((s) => s.stepTitle).join(",") !==
+        "goto,act:click,expect:text"
+    ) {
+      fail(
+        `${label} ⑥-b frame 执行面`,
+        `期望步骤快照逐字保留 frames 且三步 passed，实为 ${JSON.stringify(frameDetail).slice(0, 400)}`,
+      );
+    }
+    pass(
+      `${label} ⑥-b frame 执行面`,
+      `runId=${frameRun.id.slice(0, 8)}… 带 frames 的点击与断言在跨域嵌套两层 iframe 内 passed，步骤快照逐字保留 frames`,
+    );
+  } finally {
+    for (const server of [frameA, frameB]) {
+      await new Promise<void>((resolve) => {
+        try {
+          server.close(() => resolve());
+        } catch {
+          resolve();
+        }
+      });
+    }
   }
 
   // —— ⑦ 通知关注全链（uitest 四期五线批 T4，R109 两典型路径）：帧捕获

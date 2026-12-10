@@ -154,7 +154,9 @@ describe("CaseDetailView 导出 spec 按钮", () => {
     // toast 断言走 getToasts()（无 Toaster 挂载，toast.test 同口径）
     await waitFor(() =>
       expect(
-        toast.getToasts().some((t) => (t as ToastT).title === "spec 文件已保存"),
+        toast
+          .getToasts()
+          .some((t) => (t as ToastT).title === "spec 文件已保存"),
       ).toBe(true),
     );
     expect(vi.mocked(UitestApi.exportSpec)).toHaveBeenCalledTimes(1);

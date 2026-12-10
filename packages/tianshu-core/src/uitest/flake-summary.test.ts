@@ -4,7 +4,13 @@ import { flakeSummaryOf, FLAKE_WINDOW } from "./flake-summary";
 
 describe("flakeSummaryOf（EN15 批 6）", () => {
   it("passed 与 failed 并存 → flaky，rate 按分母计", () => {
-    const r = flakeSummaryOf(["passed", "failed", "passed", "failed", "failed"]);
+    const r = flakeSummaryOf([
+      "passed",
+      "failed",
+      "passed",
+      "failed",
+      "failed",
+    ]);
     expect(r.flaky).toBe(true);
     expect(r.failedCount).toBe(3);
     expect(r.passedCount).toBe(2);

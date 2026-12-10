@@ -719,10 +719,7 @@ function ExpectForm({
 function switchWaitTarget(step: WaitStep, target: WaitStep["for"]): WaitStep {
   const stripped = (
     ["locators", "url", "ms", "urlPattern", "times"] as const
-  ).reduce(
-    (acc, key) => withOptionalKey(acc, key, undefined),
-    step,
-  );
+  ).reduce((acc, key) => withOptionalKey(acc, key, undefined), step);
   const next: WaitStep = { ...stripped, for: target };
   switch (target) {
     case "selector":

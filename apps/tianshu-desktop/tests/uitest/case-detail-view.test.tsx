@@ -1040,7 +1040,9 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
       expect(
         toast.getToasts().some((x) => {
           const title = (x as ToastT).title;
-          return typeof title === "string" && title.includes("先展开要编辑的步骤");
+          return (
+            typeof title === "string" && title.includes("先展开要编辑的步骤")
+          );
         }),
       ).toBe(true),
     );

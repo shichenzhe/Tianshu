@@ -23,8 +23,14 @@ export type UitestFailureHint =
  * assertion 殿后——断言文本可含「超时」等其余类目字样） */
 const HINT_RULES: Array<[UitestFailureHint, RegExp]> = [
   ["timeout", /timed?\s*out|timeout/i],
-  ["selector", /waiting for locator|locator resolved|strict mode violation|selector|not attached|element not visible/i],
-  ["network", /net::err|econnrefused|econnreset|fetch failed|network error|getaddrinfo|enotfound|dns/i],
+  [
+    "selector",
+    /waiting for locator|locator resolved|strict mode violation|selector|not attached|element not visible/i,
+  ],
+  [
+    "network",
+    /net::err|econnrefused|econnreset|fetch failed|network error|getaddrinfo|enotfound|dns/i,
+  ],
   ["navigation", /ns_error|navigation|about:blank|goto failed|导航/i],
   ["credential", /凭据|credential|seal|解封|登录态/i],
   ["assertion", /expect|assert|断言|期望|实际|received|predicted/i],

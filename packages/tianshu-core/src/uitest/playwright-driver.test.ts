@@ -1538,6 +1538,25 @@ describe("frame 作用域（PA2 批 2）", () => {
     await rejection;
   });
 
+  it("expect text 带 frames：路径永久性错误 → driver.expect 拒绝（withLocator 路径）", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(2);
+    const driver = makePlaywrightDriver(top.page);
+    const rejection = expect(
+      driver.expect({
+        kind: "expect",
+        matcher: "text",
+        locators: [{ by: "css", selector: "#t" }],
+        frames: level,
+        args: { text: "x" },
+        not: true,
+      }),
+    ).rejects.toThrow("frame 路径第 1 层命中 2 个元素");
+    await vi.advanceTimersByTimeAsync(0);
+    await rejection;
+  });
+
   it("extract 带 frames：取内层 innerText", async () => {
     const top = makeMockPage();
     const inner = makeMockPage();

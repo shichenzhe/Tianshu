@@ -95,6 +95,7 @@ zod 4.6.7 实测：`.min` / `.max` 接受字符串文案；`.max(3, …)` 的 is
 describe("frames frame 路径（PA2 批 2）", () => {
   const outer = [{ by: "css" as const, selector: "iframe#outer" }];
   const nested = [outer, [{ by: "role" as const, role: "complementary" }]];
+  const single: FramePath = [outer];
 
   it.each<[string, UitestStep]>([
     [
@@ -113,7 +114,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
         name: "t",
         schemaHint: "string",
         locators: [{ by: "css", selector: "#i" }],
-        frames: outer,
+        frames: [outer],
       },
     ],
     [
@@ -123,7 +124,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
         matcher: "text",
         locators: [{ by: "css", selector: "#i" }],
         args: { text: "x" },
-        frames: outer,
+        frames: [outer],
       },
     ],
     [
@@ -132,7 +133,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
         kind: "wait",
         for: "selector",
         locators: [{ by: "css", selector: "#i" }],
-        frames: outer,
+        frames: [outer],
       },
     ],
     [
@@ -158,7 +159,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
             kind: "act",
             action: "click",
             locators: [{ by: "css", selector: "#b" }],
-            frames: outer,
+            frames: [outer],
           },
         ],
       },
@@ -203,7 +204,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
       kind: "expect",
       matcher: "screenshot",
       locators: [{ by: "css", selector: "#card" }],
-      frames: outer,
+      frames: [outer],
       maskLocators: [[{ by: "css", selector: "#clock" }]],
       args: {},
     };
@@ -218,8 +219,8 @@ describe("frames frame 路径（PA2 批 2）", () => {
   it("goto/screenshot 臂不识别 frames——静默剥离不抛错（与旧端同形）", () => {
     const parsed = parseSteps(
       JSON.stringify([
-        { kind: "goto", url: "https://example.com", frames: outer },
-        { kind: "screenshot", frames: outer },
+        { kind: "goto", url: "https://example.com", frames: [outer] },
+        { kind: "screenshot", frames: [outer] },
       ]),
     );
     expect(parsed).toEqual([
@@ -233,9 +234,9 @@ describe("frames frame 路径（PA2 批 2）", () => {
       kind: "act",
       action: "click",
       locators: [{ by: "css", selector: "#b" }],
-      frames: outer,
+      frames: single,
     };
-    expect(framesOf(act)).toBe(outer);
+    expect(framesOf(act)).toBe(single);
     expect(
       framesOf({
         kind: "expect",
@@ -252,7 +253,7 @@ describe("frames frame 路径（PA2 批 2）", () => {
     expect(framesOf({ kind: "screenshot" })).toBeUndefined();
     expect(framesOf({ kind: "loop", count: 1, steps: [] })).toBeUndefined();
     const typed: FramePath | undefined = framesOf(act);
-    expect(typed).toBe(outer);
+    expect(typed).toBe(single);
   });
 });
 ```

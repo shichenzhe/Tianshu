@@ -806,6 +806,29 @@ describe("runTestSteps 视觉增强（EN12 批 4）", () => {
     expect(control.outcomes[0].detail).toContain("视觉基线不一致");
   });
 
+  // P2-8（2026-12-11）：maskLocators 此前不在插值面——端到端钉「先插值再取矩形」
+  it("mask：maskLocators 里的 ${变量} 先插值再取矩形（与 locators 同口径）", async () => {
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      maskLocators: [[{ by: "css", selector: ".${part}" }]],
+      args: {},
+    };
+    const driver = {
+      ...makeFakeDriver(),
+      locatorRects: vi.fn(async (): Promise<MaskRect[]> => []),
+    };
+    const result = await runTestSteps(driver, [step], {
+      assertUrl: () => null,
+      visual: makeFakeVisual(),
+      vars: { part: "clock" },
+    });
+    expect(result.status).toBe("passed");
+    expect(driver.locatorRects).toHaveBeenCalledWith([
+      [{ by: "css", selector: ".clock" }],
+    ]);
+  });
+
   it("mask rects 取值失败 → failed（非 error——heal 链语义），截图面零触达", async () => {
     const driver = {
       ...makeFakeDriver(),

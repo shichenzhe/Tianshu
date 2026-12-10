@@ -27,6 +27,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FrameLocator, Locator, Page } from "playwright-core";
 
+import { interpolateStep } from "./interpolate";
+
 import {
   ACT_LOCATOR_TIMEOUT_MS,
   EXTRACT_TEXT_MAX_CHARS,
@@ -534,6 +536,84 @@ describe("makePlaywrightDriver", () => {
     const result = await running;
     expect(result.passed).toBe(false);
     expect(result.diff).toBe("期望匹配 1 个，实际 0 个");
+  });
+
+  // 修 P2-7 的连带守卫：Number("") 是 0——expected 为空白串时若照常比较，
+  // 元素不存在反而通过（修前恒失败），数据驱动用例的空单元格会假绿
+  it.each(["", "   "])(
+    "expect count：expected 为空白串 %j → 快速抛错不进轮询",
+    async (expected) => {
+      const { page, loc } = makeMockPage();
+      loc.testId.count.mockResolvedValue(0);
+      const driver = makePlaywrightDriver(page);
+      await expect(
+        driver.expect({
+          kind: "expect",
+          matcher: "count",
+          locators: [{ by: "testId", id: "gone" }],
+          args: { expected },
+          timeoutMs: 200,
+        }),
+      ).rejects.toThrow(
+        "断言参数非法：matcher count 的 args.expected 不能为空",
+      );
+      expect(loc.testId.count).not.toHaveBeenCalled();
+    },
+  );
+
+  it("expect count：expected 由变量插值成空串（数据集空单元格）→ 同样被拒", async () => {
+    const { page } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    const step = interpolateStep(
+      {
+        kind: "expect",
+        matcher: "count",
+        locators: [{ by: "css", selector: "#item" }],
+        args: { expected: "${n}" },
+      },
+      { n: "" },
+    );
+    expect(step).toMatchObject({ args: { expected: "" } });
+    await expect(driver.expect(step as DriverExpectStep)).rejects.toThrow(
+      "args.expected 不能为空",
+    );
+  });
+
+  it("expect count：元素在轮询窗内消失 → expected=0 在消失后通过", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValue(0);
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "testId", id: "item" }],
+      args: { expected: 0 },
+      timeoutMs: 5000,
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    const result = await running;
+    expect(result.passed).toBe(true);
+    expect(loc.testId.count).toHaveBeenCalledTimes(3);
+  });
+
+  it("expect count：定位链自身出错（非法选择器）→ 未通过「定位失败」，不被当成 0 个", async () => {
+    const { page, loc } = makeMockPage();
+    loc.css.count.mockRejectedValue(new Error("Invalid selector"));
+    const driver = makePlaywrightDriver(page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "css", selector: "[bad" }],
+      args: { expected: 0 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result.passed).toBe(false);
+    expect(result.diff).toBe("定位失败：Invalid selector");
   });
 
   it("expect 缺必需 args 键 → 快速抛错（结构错误不进轮询）", async () => {
@@ -1574,6 +1654,27 @@ describe("frame 作用域（PA2 批 2）", () => {
     expect(result.diff).toBe("定位失败：定位链未命中");
   });
 
+  it("expect count 带 frames：frame 命中、框内定位链未命中、expected=0 → 通过（框内 0 个）", async () => {
+    const top = makeMockPage();
+    const mid = makeMockPage();
+    mountFrame(top, mid);
+    mid.loc.css.count.mockResolvedValue(0);
+    const driver = makePlaywrightDriver(top.page);
+    const running = driver.expect({
+      kind: "expect",
+      matcher: "count",
+      locators: [{ by: "css", selector: "#gone" }],
+      frames: level,
+      args: { expected: 0 },
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(300);
+    const result = await running;
+    expect(result).toEqual({ passed: true, diff: "" });
+    expect(mid.loc.css.count).toHaveBeenCalledTimes(1);
+    expect(top.loc.css.innerText).not.toHaveBeenCalled();
+  });
+
   it("expect 带 frames：路径永久性错误 → driver.expect 拒绝（不返回未通过，not 反转无从发生）", async () => {
     const top = makeMockPage();
     mountFrame(top, makeMockPage());
@@ -1613,11 +1714,12 @@ describe("frame 作用域（PA2 批 2）", () => {
   });
 
   it("expect 八个定向 matcher 带 frames + not:true：路径不唯一 → driver.expect 逐个拒绝、首轮即拒（不消耗轮询窗）", async () => {
-    // frame 错误「不吞」的责任分散 5 处（pollUntil / actStep / withLocator /
-    // probeVisible / waitForSelector），其中 withLocator 与 probeVisible 是把
-    // 异常转成 passed:false 的壳——漏一处，not 断言在窗尽后被 runner 反转成
-    // 通过（假绿）。url/title 不触达 locator（忽略 frames）、screenshot 走
-    // runner 视觉分支，都不在本表；其余八个逐 matcher 钉
+    // frame 错误「不吞」的责任分散 6 处（pollUntil / actStep / withLocator /
+    // probeVisible / probeCount / waitForSelector），其中 withLocator、
+    // probeVisible、probeCount 是把异常转成 passed:false 的壳——漏一处，not
+    // 断言在窗尽后被 runner 反转成通过（假绿）。url/title 不触达 locator
+    // （忽略 frames）、screenshot 走 runner 视觉分支，都不在本表；其余八个
+    // 逐 matcher 钉
     const cases: Array<{
       matcher: DriverExpectStep["matcher"];
       args: DriverExpectStep["args"];

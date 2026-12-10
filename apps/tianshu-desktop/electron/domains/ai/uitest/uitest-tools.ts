@@ -805,7 +805,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       not: z
         .boolean()
         .optional()
-        .describe("反转断言语义（visible+not=断不可见）"),
+        .describe("反转断言语义（visible+not=断不可见；count+not=断数量不等）"),
       locators: locatorChainSchema.optional(),
       timeoutMs: z.number().optional(),
     }),

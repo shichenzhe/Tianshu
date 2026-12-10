@@ -246,8 +246,9 @@ function rethrowFrameError(cause: unknown): false {
  * 收窄到剩余时长，不越界。
  * PA2：frame 路径永久性错误（UitestFrameError）是唯一不被吞的例外——
  * 原样上抛（rethrowFrameError）。「不吞」的责任分散在本函数与 actStep /
- * withLocator / probeVisible / waitForSelector 各自的 catch 共 5 处：其中
- * withLocator / probeVisible 是把异常转成结果（passed:false）的壳，漏一处
+ * withLocator / probeVisible / probeCount / waitForSelector 各自的 catch
+ * 共 6 处：其中 withLocator / probeVisible / probeCount 是把异常转成结果
+ * （passed:false）的壳，漏一处
  * 该异常就会在轮询窗尽后变成「未通过」，再被 runner 的 not 反转成通过
  * （假绿）——playwright-driver.test「frame 作用域」对八个定向 matcher 逐个
  * 钉了拒绝。
@@ -446,6 +447,15 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
 }
 
 /**
+ * 定位失败的探测结果：diff 带原因。frame 路径永久性错误不转结果、原样
+ * 上抛（withLocator / probeCount 的解析段共用）。
+ */
+function locateFailed(cause: unknown): CheckResult {
+  rethrowFrameError(cause);
+  return { passed: false, diff: `定位失败：${describeCause(cause)}` };
+}
+
+/**
  * 定位类探测公共壳：resolveLocator / 元素读取异常均按本轮不通过计
  * （元素未出现/未就绪是轮询的正常中间态），diff 带原因。PA2：在步骤
  * 作用域内解析（step.frames），frame 路径永久性错误除外——原样上抛。
@@ -463,8 +473,7 @@ async function withLocator(
       chainOrBody(step.locators),
     );
   } catch (cause) {
-    rethrowFrameError(cause);
-    return { passed: false, diff: `定位失败：${describeCause(cause)}` };
+    return locateFailed(cause);
   }
   try {
     return await read(locator);
@@ -576,6 +585,8 @@ async function probeValue(
  * 存量缺陷，2026-12-11 修）：定位链全不命中时实际数记 0，首轮即可判定。
  * 链回退语义不变（首个命中的 hint 计数）。frame 路径层未命中不算框内
  * 0 个——仍按定位失败计（iframe 晚渲染照常轮询），frame 永久性错误上抛。
+ * 命中后的第二次 count() 抛错时 diff 前缀是「定位失败」而非 withLocator
+ * 读取段的「读取失败」（两者失败聚类同为 unknown，无消费方依赖）。
  */
 async function probeCount(
   page: PlaywrightPageLike,
@@ -593,8 +604,7 @@ async function probeCount(
       ? ok()
       : { passed: false, diff: `期望匹配 ${expected} 个，实际 ${actual} 个` };
   } catch (cause) {
-    rethrowFrameError(cause);
-    return { passed: false, diff: `定位失败：${describeCause(cause)}` };
+    return locateFailed(cause);
   }
 }
 
@@ -705,6 +715,11 @@ async function expectStep(
     throw new Error(
       `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
     );
+  }
+  // count 的 expected 空白串快速抛错（结构错误不进轮询）：Number("") 是 0，
+  // 放行会在元素不存在时假绿——数据驱动用例的空单元格经 ${n} 插值即此形态
+  if (matcher === "count" && String(step.args.expected).trim() === "") {
+    throw new Error("断言参数非法：matcher count 的 args.expected 不能为空");
   }
   // url matcher 的 re: 正则前置预编译：非法属结构配置错误，快速抛错
   // 不进轮询（轮询内恒 false 会烧满 timeoutMs——与缺 args 键同层）

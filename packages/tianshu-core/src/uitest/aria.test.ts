@@ -56,6 +56,47 @@ describe("parseAriaSnapshot", () => {
       { ref: "e9", role: "button", name: 'Say "hi"' },
     ]);
   });
+
+  it("iframe 子树内的元素标 inFrame（嵌套一并标注；iframe 元素自身不标）", () => {
+    const text = [
+      "- main [ref=e2]:",
+      '  - button "点我加一" [ref=e4]',
+      "  - iframe [ref=e6]:",
+      "    - generic [ref=f1e2]:",
+      '      - button "框内按钮" [ref=f1e3]',
+      '      - link "框内链接" [ref=f1e4] [cursor=pointer]:',
+      "        - /url: /x",
+      "      - iframe [ref=f1e5]:",
+      '        - button "嵌套按钮" [ref=f2e3]',
+    ].join("\n");
+    expect(parseAriaSnapshot(text)).toStrictEqual([
+      { ref: "e2", role: "main" },
+      { ref: "e4", role: "button", name: "点我加一" },
+      { ref: "e6", role: "iframe" },
+      { ref: "f1e2", role: "generic", inFrame: true },
+      { ref: "f1e3", role: "button", name: "框内按钮", inFrame: true },
+      { ref: "f1e4", role: "link", name: "框内链接", inFrame: true },
+      { ref: "f1e5", role: "iframe", inFrame: true },
+      { ref: "f2e3", role: "button", name: "嵌套按钮", inFrame: true },
+    ]);
+  });
+
+  it("iframe 子树结束后回到父文档的元素不再标 inFrame", () => {
+    const text = [
+      "- iframe [ref=e6]:",
+      '  - button "框内按钮" [ref=f1e3]',
+      "  - generic [ref=f1e7]:",
+      '    - button "更深的框内按钮" [ref=f1e8]',
+      '- button "主文档按钮" [ref=e9]',
+    ].join("\n");
+    expect(parseAriaSnapshot(text).map((el) => el.inFrame === true)).toEqual([
+      false,
+      true,
+      true,
+      true,
+      false,
+    ]);
+  });
 });
 
 describe("ariaToLocatorChain 三分支", () => {

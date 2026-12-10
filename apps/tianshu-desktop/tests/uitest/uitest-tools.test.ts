@@ -8,8 +8,9 @@
  * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
  * UitestHost（launch mock）验端到端受控文案。
  * PA 批 1（Task 2）：snapshot ai 模式/5s 超时实参钉、无 ref 快照原样
- * 回喂、iframe ref 过渡守卫、无名非交互 ref 折算 fail、按 ref 失败
- * 直供引导文案。
+ * 回喂、iframe 子树过渡守卫（按快照结构判定，不看 ref 前缀）、无名
+ * 非交互 ref 折算 fail、按 ref 失败直供引导文案、整页跳转后主页面
+ * 带 f 前缀的 ref 照常可操作。
  */
 import {
   existsSync,
@@ -531,10 +532,10 @@ describe("uitest_act", () => {
     return harness;
   }
 
-  it("ref 位于 iframe 内（f<N>e<M> 形态）→ fail 指名暂不支持并引导直供", async () => {
+  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持并引导直供", async () => {
     const page = makePage({
       bodyText: "x",
-      ariaSnapshot: '- button "内层" [ref=f1e3]',
+      ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=f1e3]',
     });
     const { byName } = await prepared(page);
     const out = await byName("uitest_act").execute(CTX, {
@@ -545,6 +546,19 @@ describe("uitest_act", () => {
     expect(toolResultText(out)).toContain("iframe");
     expect(toolResultText(out)).toContain("locators 直供");
     expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("整页跳转后主页面带 f 前缀的 ref 仍可按 ref 操作", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "第二页按钮" [ref=f3e4]',
+    });
+    const { byName } = await prepared(page);
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e4" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", {
+      name: "第二页按钮",
+    });
+    expect(page.roleLocator.click).toHaveBeenCalledTimes(1);
   });
 
   it("无名非交互元素的 ref → fail 引导 locators 直供", async () => {

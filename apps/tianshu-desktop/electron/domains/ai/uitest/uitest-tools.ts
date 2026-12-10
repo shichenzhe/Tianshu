@@ -18,8 +18,9 @@
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
  * - PA 批 1（Task 2）：snapshot 改走 Playwright ai 模式取 ref（D1——
- *   1.65.1 默认模式不输出 ref）；act 加 iframe ref（f<N>e<M> 形态）过
- *   渡守卫，按 ref 失败文案引导 locators 直供；
+ *   1.65.1 默认模式不输出 ref）；act 加 iframe 子树过渡守卫（按快照缩
+ *   进结构判定 inFrame，不看 ref 前缀——主 frame 整页导航后 ref 同样
+ *   带 f 前缀），按 ref 失败文案引导 locators 直供；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -512,7 +513,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
       "页面变化（导航/刷新）后 ref 失效需重拍" +
-      "；iframe 内元素的 ref 形如 f1e3，暂不能按 ref 操作（请用 locators 直供）",
+      "；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）",
     parameters: z.object({}),
     kind: "read",
     execute: async (ctx) => {
@@ -564,20 +565,20 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (!s.ok) return s.result;
       let locators: LocatorChain;
       if (args.ref !== undefined) {
-        // PA 批 1（过渡守卫）：ai 模式快照里 iframe 内元素 ref 形如
-        // f<数字>e<数字>——跨 frame 折算未支持，先于 aria 表查找直接
-        // 拒绝并引导 locators 直供（表里命中 f<N>e<M> 也不折算）
-        if (/^f\d+e/.test(args.ref)) {
-          return fail(
-            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`,
-          );
-        }
         const el = ariaTable
           .get(s.sessionId)
           ?.find((item) => item.ref === args.ref);
         if (!el) {
           return fail(
             `ref「${args.ref}」未命中——先 uitest_snapshot 获取当前页面有效 ref`,
+          );
+        }
+        // PA 批 1（修复轮 1）过渡守卫：iframe 内元素由 core 解析按快照
+        // 缩进结构标 inFrame——不看 ref 前缀（主 frame 整页导航后 ref 同
+        // 样带 f 前缀 e3→f3e3→f7e3，按前缀拒会误杀主页面元素）
+        if (el.inFrame === true) {
+          return fail(
+            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`,
           );
         }
         locators = ariaToLocatorChain(el);

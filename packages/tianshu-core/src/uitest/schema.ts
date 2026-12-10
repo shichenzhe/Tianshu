@@ -18,8 +18,9 @@
  * - PA 批 2（2026-12-10）：act/extract/expect/wait 四臂可选 frames
  *   （FramePath——frame 路径，外层 → 内层每层一条定位链指向 iframe
  *   元素，缺省/空数组 = 主 frame，最多 FRAME_PATH_MAX_DEPTH=3 层；
- *   expect 带 frames 与 maskLocators 互斥 refine；其余臂不识别
- *   frames——zod strip 静默剥离，framesOf 为取值口径单份）。
+ *   expect 带非空 frames 与 maskLocators 互斥 refine——空数组 = 主 frame，
+ *   不触发；其余臂不识别 frames——zod strip 静默剥离，framesOf 为取值
+ *   口径单份）。
  */
 import { z } from "zod";
 
@@ -157,10 +158,20 @@ const locatorHintSchema: z.ZodType<LocatorHint> = z.discriminatedUnion("by", [
 ]);
 
 // PA2 frame 路径：每层至少一条 hint、最多 FRAME_PATH_MAX_DEPTH 层；文案用
-// 中文——编辑器 JSON 模式直显 parseSteps 的 issue 文本。空数组 = 主 frame，合法
+// 中文——编辑器 JSON 模式直显 parseSteps 的 issue 文本。空数组 = 主 frame，合法。
+// 两层 z.array 的第二参（zod 4 实测：字符串 / { error } / { message } 等价，
+// 不覆盖 .min / .max 各自的文案）给 invalid_type 中文文案——frames 本身不是
+// 数组、或某一层不是数组（把单条 hint 对象 / 单条定位链直写进 frames）时不再
+// 报 zod 英文默认文案
 const framePathSchema = z
   .array(
-    z.array(locatorHintSchema).min(1, "frame 路径每一层须至少一条定位 hint"),
+    z
+      .array(
+        locatorHintSchema,
+        "frame 路径每一层须是定位链数组（单层也要写成数组的数组）",
+      )
+      .min(1, "frame 路径每一层须至少一条定位 hint"),
+    "frames 须是 frame 路径数组（每层一条定位链；单层也要写成数组的数组）",
   )
   .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
   .optional();
@@ -258,11 +269,19 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         not: z.boolean().optional(),
         timeoutMs: z.number().optional(),
       })
-      .refine((s) => s.frames === undefined || s.maskLocators === undefined, {
-        message:
-          "带 frames 的断言不支持 maskLocators（遮罩暂不支持 frame 内定位）",
-        path: ["maskLocators"],
-      }),
+      // frames × maskLocators 互斥（PA2）：frames 缺省或空数组（空 = 主
+      // frame）都不触发——只有真正带 frame 层的断言才拒收遮罩
+      .refine(
+        (s) =>
+          s.frames === undefined ||
+          s.frames.length === 0 ||
+          s.maskLocators === undefined,
+        {
+          message:
+            "带 frames 的断言不支持 maskLocators（遮罩暂不支持 frame 内定位）",
+          path: ["maskLocators"],
+        },
+      ),
     z.object({
       kind: z.literal("wait"),
       // EN4 两新态：netMock（urlPattern/times 供批 2 执行面等桩命中，
@@ -347,7 +366,12 @@ export function parseSteps(json: string): UitestStep[] {
   return result.data;
 }
 
-/** 步骤数组 → JSON 文本（parseSteps 的逆，往返零改写） */
+/**
+ * 步骤数组 → JSON 文本（parseSteps 的逆）：往返**逐键**等值——
+ * parseSteps(serializeSteps(steps)) 与 steps toEqual。但 parseSteps 产物的
+ * 键序是 schema 登记序（frames 在 locators 之后），入参键序与之不同时
+ * 两次序列化的文本不逐字相等（「零改写」只在逐键意义成立）
+ */
 export function serializeSteps(steps: UitestStep[]): string {
   return JSON.stringify(steps);
 }

@@ -1557,6 +1557,50 @@ describe("frame 作用域（PA2 批 2）", () => {
     await rejection;
   });
 
+  it("expect 八个定向 matcher 带 frames + not:true：路径不唯一 → driver.expect 逐个拒绝、首轮即拒（不消耗轮询窗）", async () => {
+    // frame 错误「不吞」的责任分散 5 处（pollUntil / actStep / withLocator /
+    // probeVisible / waitForSelector），其中 withLocator 与 probeVisible 是把
+    // 异常转成 passed:false 的壳——漏一处，not 断言在窗尽后被 runner 反转成
+    // 通过（假绿）。url/title 不触达 locator（忽略 frames）、screenshot 走
+    // runner 视觉分支，都不在本表；其余八个逐 matcher 钉
+    const cases: Array<{
+      matcher: DriverExpectStep["matcher"];
+      args: DriverExpectStep["args"];
+    }> = [
+      { matcher: "text", args: { text: "x" } },
+      { matcher: "visible", args: {} },
+      { matcher: "value", args: { value: "x" } },
+      { matcher: "count", args: { expected: 1 } },
+      { matcher: "attr", args: { name: "data-x" } },
+      { matcher: "enabled", args: {} },
+      { matcher: "editable", args: {} },
+      { matcher: "checked", args: {} },
+    ];
+    for (const { matcher, args } of cases) {
+      const top = makeMockPage();
+      mountFrame(top, makeMockPage());
+      top.loc.css.count.mockResolvedValue(2);
+      const driver = makePlaywrightDriver(top.page);
+      // 断言先挂再走表——拒绝即时发生，迟挂会成未处理拒绝
+      const rejection = expect(
+        driver.expect({
+          kind: "expect",
+          matcher,
+          locators: [{ by: "css", selector: "#x" }],
+          frames: level,
+          args,
+          not: true,
+        }),
+        `matcher=${matcher}`,
+      ).rejects.toThrow("frame 路径第 1 层命中 2 个元素");
+      await vi.advanceTimersByTimeAsync(0);
+      await rejection;
+      // resolveLocator 探一次 + 判唯一探一次；若被轮询吞掉，缺省 30s 窗
+      // 会推进出上百次 count
+      expect(top.loc.css.count, `matcher=${matcher}`).toHaveBeenCalledTimes(2);
+    }
+  });
+
   it("extract 带 frames：取内层 innerText", async () => {
     const top = makeMockPage();
     const inner = makeMockPage();

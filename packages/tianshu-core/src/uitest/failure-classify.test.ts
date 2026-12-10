@@ -84,10 +84,12 @@ describe("PA2 批 2 frame 路径文案", () => {
         'frame 路径第 1 层无法进入（须指向 iframe 元素）——locator.count: Error: Selector "#main" resolved to <div id="main">主页面</div>, <iframe> was expected',
       ),
     ).toBe("selector");
+    // 该文案无词表词命中（无 locator/selector 字样、不含 Timeout 等）——
+    // 确切归类是 unknown（PA2 终审：弱断言收紧为确切值）
     expect(
       classifyUitestFailure(
         "当前驱动不支持 frame 定位（需真实 Playwright 页面）",
       ),
-    ).not.toBe("network");
+    ).toBe("unknown");
   });
 });

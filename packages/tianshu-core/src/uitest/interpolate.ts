@@ -63,8 +63,14 @@ function framesField(
     : { frames: interpolateFrames(step.frames, vars) };
 }
 
-/** 全插值面：goto.url、act.value、hint 各字符串字段、expect.args、
- * wait.url/branch right。loop.over 是变量名（引用）非表达式，不插值。 */
+/**
+ * 全插值面：goto.url、act.value、hint 各字符串字段、expect.args、
+ * wait.url/branch right。loop.over 是变量名（引用）非表达式，不插值。
+ * PA2（2026-12-10）：act/extract/expect/wait 四臂的 frames（frame 路径）
+ * 各层定位链与 locators 同口径插值——步骤带 frames 才落键，无 frames
+ * 不落键、空数组原样。expect.maskLocators 不在插值面（EN12 存量——
+ * mask hint 里的 ${var} 原样到驱动，入参未定义变量也不报错）。
+ */
 export function interpolateStep(
   step: UitestStep,
   vars: InterpVars,

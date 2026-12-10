@@ -121,7 +121,10 @@ export interface UitestDriver {
   /**
    * EN12 元素级截图（工程版批 4，可选面）：定位链解析后对元素截图
    * （scrollIntoView 真身自带）——expect screenshot 带 locators 时视觉
-   * 分支消费；缺失时视觉步 failed 指名（照 ariaSnapshot? 先例）
+   * 分支消费；缺失时视觉步 failed 指名（照 ariaSnapshot? 先例）。
+   * PA2（2026-12-10）可选第二参 frames（FramePath）：步骤带非空 frames
+   * 时在 frame 作用域内解析 chain，缺省/空数组时单参调用（形状与此前
+   * 逐字一致）；层未命中/不可进入即时抛错——视觉步 failed（无轮询窗）
    */
   locatorScreenshot?(chain: LocatorChain, frames?: FramePath): Promise<Buffer>;
   /**
@@ -312,7 +315,9 @@ function effectiveFrames(step: UitestStep): FramePath | undefined {
 /** 失败步 aria 补捕取值（EN11；PA2 透传 frames）：步骤带非空 frames 时补
  *  捕该 frame，否则主 frame——缺省与空数组的调用形状都与此前逐字一致
  *  （无参）；捕获失败降级 undefined（不掩盖原失败语义）；截断/超时在
- *  driver 实现内 */
+ *  driver 实现内。经 .call(driver, …) 调用——保持方法调用形态（this =
+ *  driver）：实现方若在方法体内用 this，脱离绑定时抛的 TypeError 会被下方
+ *  catch 吞成「没有快照」，无从察觉（PA2 终审 E-1） */
 async function captureStepAria(
   driver: UitestDriver,
   step: UitestStep,
@@ -320,7 +325,10 @@ async function captureStepAria(
   const capture = driver.ariaSnapshot;
   if (capture === undefined) return undefined;
   const frames = effectiveFrames(step);
-  const captured = frames === undefined ? capture() : capture({ frames });
+  const captured =
+    frames === undefined
+      ? capture.call(driver)
+      : capture.call(driver, { frames });
   return captured.catch(() => undefined);
 }
 

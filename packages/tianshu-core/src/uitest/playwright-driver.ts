@@ -55,8 +55,12 @@
  */
 import type { Locator } from "playwright-core";
 
-import { STEP_TIMEOUT_MS } from "./schema";
-import type { FramePath, LocatorChain, UitestStep } from "./schema";
+import {
+  STEP_TIMEOUT_MS,
+  type FramePath,
+  type LocatorChain,
+  type UitestStep,
+} from "./schema";
 import { NETWORK_BUFFER_MAX } from "./runner";
 import type { NetworkEntry, UitestDriver } from "./runner";
 import { globToRegExp } from "./netmock";
@@ -240,6 +244,13 @@ function rethrowFrameError(cause: unknown): false {
  * timeoutMs 内反复探测，任一轮通过即 true；探测自身异常按不通过计
  * （结构配置错误应在进入前校验，不靠这里吞）。deadline 前最后一次休眠
  * 收窄到剩余时长，不越界。
+ * PA2：frame 路径永久性错误（UitestFrameError）是唯一不被吞的例外——
+ * 原样上抛（rethrowFrameError）。「不吞」的责任分散在本函数与 actStep /
+ * withLocator / probeVisible / waitForSelector 各自的 catch 共 5 处：其中
+ * withLocator / probeVisible 是把异常转成结果（passed:false）的壳，漏一处
+ * 该异常就会在轮询窗尽后变成「未通过」，再被 runner 的 not 反转成通过
+ * （假绿）——playwright-driver.test「frame 作用域」对八个定向 matcher 逐个
+ * 钉了拒绝。
  */
 async function pollUntil(
   timeoutMs: number,

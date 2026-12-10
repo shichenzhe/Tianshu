@@ -19,6 +19,10 @@
 // frame 路径）——四臂与 loop 子步往返等值（空数组 = 主 frame）、层数
 // 上限/空链层/层内非法 hint 拒收、expect frames×maskLocators 互斥、goto
 // 与 screenshot 臂静默剥离、framesOf 四臂取值口径与层数常量值锚定。
+// PA 批 2 终审修复追加（2026-12-11）：frames 空数组不触发 maskLocators
+// 互斥（[] = 主 frame）、四臂带 frames 的产物键序等于 schema 登记序
+// （frames 紧随 locators 之后）、恰 3 层合法、frames 本身/某一层不是数组
+// 的中文文案与 issue 路径（单条定位链直写进 frames 的常见误写）。
 import { describe, expect, it } from "vitest";
 
 import {
@@ -505,6 +509,108 @@ describe("frames frame 路径（PA2 批 2）", () => {
     expect(() =>
       parseSteps(JSON.stringify([{ ...both, frames: undefined }])),
     ).not.toThrow();
+    // 终审修复 A：frames: [] = 主 frame（与缺省同义）——不得触发互斥
+    // （谓词曾只判 === undefined，空数组连带着 maskLocators 被拒）
+    const emptyFrames = { ...both, frames: [] };
+    expect(() => parseSteps(JSON.stringify([emptyFrames]))).not.toThrow();
+    expect(parseSteps(JSON.stringify([emptyFrames]))).toEqual([emptyFrames]);
+  });
+
+  it("四臂带 frames：parseSteps 产物键序等于 schema 登记序（frames 紧随 locators 之后），入参键序乱写也被归一", () => {
+    // 键序成立的路径是 serializeSteps(parseSteps(...))（桌面 uitest_save_case
+    // 显式 steps）；frames 落在 locators 之后是登记序，入参怎么写都不改产物
+    // ——入参对象字面量刻意乱序（JSON.stringify 保留字面量键序）
+    const lvl = [[{ by: "css", selector: "iframe#outer" }]];
+    const chain = [{ by: "css", selector: "#b" }];
+    const cases: Array<[string, string, string[]]> = [
+      [
+        "act",
+        JSON.stringify({
+          kind: "act",
+          frames: lvl,
+          action: "click",
+          timeoutMs: 1000,
+          value: "v",
+          locators: chain,
+        }),
+        ["kind", "action", "locators", "frames", "value", "timeoutMs"],
+      ],
+      [
+        "extract",
+        JSON.stringify({
+          frames: lvl,
+          kind: "extract",
+          locators: chain,
+          schemaHint: "string",
+          name: "t",
+        }),
+        ["kind", "name", "schemaHint", "locators", "frames"],
+      ],
+      [
+        "expect",
+        JSON.stringify({
+          not: true,
+          kind: "expect",
+          args: { text: "x" },
+          frames: lvl,
+          timeoutMs: 1000,
+          locators: chain,
+          matcher: "text",
+        }),
+        ["kind", "matcher", "locators", "frames", "args", "not", "timeoutMs"],
+      ],
+      [
+        "wait",
+        JSON.stringify({
+          ms: 500,
+          kind: "wait",
+          timeoutMs: 1000,
+          frames: lvl,
+          locators: chain,
+          for: "selector",
+          url: "https://example.com",
+        }),
+        ["kind", "for", "locators", "frames", "url", "ms", "timeoutMs"],
+      ],
+    ];
+    for (const [label, json, registered] of cases) {
+      const [parsed] = parseSteps(`[${json}]`);
+      expect(Object.keys(parsed), label).toEqual(registered);
+    }
+  });
+
+  it("恰 3 层合法（FRAME_PATH_MAX_DEPTH 含上界），往返等值", () => {
+    const steps: UitestStep[] = [
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#b" }],
+        frames: [outer, outer, outer],
+      },
+    ];
+    expect(() => parseSteps(serializeSteps(steps))).not.toThrow();
+    expect(parseSteps(serializeSteps(steps))).toEqual(steps);
+  });
+
+  it("frames 本身不是数组 / 某一层不是数组 → 中文文案（不用 zod 英文默认），issue 路径分别落 frames 与 frames.0", () => {
+    // 把单条 hint 对象或单条定位链直写进 frames 是常见误写——两条文案都
+    // 点明「单层也要写成数组的数组」
+    const act = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#b" }],
+    };
+    const hint = { by: "css", selector: "iframe#outer" };
+    expect(() =>
+      parseSteps(JSON.stringify([{ ...act, frames: hint }])),
+    ).toThrow(
+      "0.frames: frames 须是 frame 路径数组（每层一条定位链；单层也要写成数组的数组）",
+    );
+    expect(() =>
+      parseSteps(JSON.stringify([{ ...act, frames: [hint] }])),
+    ).toThrow(
+      "0.frames.0: frame 路径每一层须是定位链数组（单层也要写成数组的数组）",
+    );
   });
 
   it("goto/screenshot 臂不识别 frames——静默剥离不抛错（与旧端同形）", () => {

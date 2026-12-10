@@ -2017,4 +2017,19 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
       detail: frameError,
     });
   });
+
+  it("失败步补捕经 driver 绑定调用——ariaSnapshot 方法体内 this 即 driver（两种调用形状都钉；实现方依赖 this 时不得被吞成无快照）", async () => {
+    const driver = failingDriver(async () => "占位——下方覆写");
+    driver.ariaSnapshot = async function (this: UitestDriver) {
+      return this === driver ? "绑定快照" : "脱离绑定";
+    };
+    // 带 frames（capture({ frames })）与不带（capture()）各跑一次
+    for (const step of [clickInFrame, { ...clickInFrame, frames: undefined }]) {
+      const result = await runTestSteps(driver, [step], {
+        assertUrl: () => null,
+      });
+      expect(result.status).toBe("failed");
+      expect(result.outcomes[0].ariaSnapshot).toBe("绑定快照");
+    }
+  });
 });

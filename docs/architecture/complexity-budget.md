@@ -38,6 +38,8 @@
 |---|---|---|---|
 | P2-1 | ~~CRL 刷新成功后不拆存量命中连接~~ **已清偿（2026-12-05，AR 批 `984f2aad`）**：onRevocationsApplied 回调 + registry.kickTenant 接线（成功路径补偿面；fail-static 失败路径语义不动）；单元+集成双用例守护，与既有「fail-close 只拒新不拆存量」互补成边界对 | AR 批核实 P0-1 残余（2026-12-05） | ✅ |
 | P2-2 | server 353 条 eslint-disable 压制消息（no-unsafe-member-access 122/no-unsafe-call 105/no-unsafe-assignment 65/require-await 52 等；热点 db-client.ts 173/checkpoint-store.ts 29 及 test/ 下）——已完成批次的主动压制，非新债 | OM-S3（2026-12-06 入册） | 清偿另批（spec 2026-12-06-om §5-H7） |
+| P2-3 | uitest 存量缺陷四项（PA spec §0.2）：D2 iframe 内元素不可见不可操作 / D3 对话框被静默取消 / D4 录制勾选框与文件输入产出非法步骤 / D5 iframe 内点链接录出让顶层跳走的 goto | PA spec 2026-12-10 读码与实测 | PA 批 2–5 清偿（D2 批 2–3、D3 批 4、D4/D5 批 5） |
+| P2-4 | uitest 浏览器缓存半截不降级：`binary-resolver.ts` 的「自愈收编」与 cached 判定只看可执行在不在——标记与 chrome.exe 都在但缺主 DLL 时恒判 cached，launch 报 `spawn UNKNOWN` 而不降级系统 Edge（源码注释原标「风险接受」，2026-12-10 本机应验）；无缓存时慢网下每次要等满下载超时才降级 | PA 批 1 Task 5 前置核查发现 | 清偿另批：收编与 cached 判定加伴随文件校验，坏目录先移除再重下 |
 
 ## 维护纪律
 

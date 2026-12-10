@@ -678,7 +678,7 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test:packages -- packages/tianshu-core/src/uitest/runner.test.ts`
-Expected: FAIL 5 条——带 frames 的截图被以单参调用、补捕被无参调用（`toHaveBeenCalledWith({ frames })` 与 `(chain, frames)` 不满足）；「无 frames 无参」「not 断言」两条在改动前即通过，属钉现状。
+Expected: FAIL 4 条——元素级截图两条（带 `frames` 的截图被以单参调用）、补捕带 frames、块内子步（补捕被无参调用，`toHaveBeenCalledWith({ frames })` 不满足）；「无 frames 无参」「补捕被拒降级」「not 断言」三条在改动前即通过，属钉现状。
 
 - [ ] **Step 3: 实现 runner 透传**
 

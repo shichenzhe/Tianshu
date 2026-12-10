@@ -2249,3 +2249,17 @@ EOF
 
 - 元素被遮挡时 `locator.click()` 会等满 Playwright 缺省的 30 秒动作超时，步骤报的是 runner 的「步骤超时」而不是 Playwright 的「intercepts pointer events」——存量行为，主 frame 同样如此（终审探针途中发现）。
 - 隐藏、0×0、frameset、`<object>` 内嵌的 frame 未测——本批未声明支持。
+
+**修复波复审后带着合并的次要项（控制器补记）**
+
+终审修复波的范围内复审判「全部已修、无新的严重或重要问题」。以下次要项留着，批 3 动到同一文件时顺手：
+
+- 设计文档 §11（`frames` 写成单条定位链那条）：「绕过 `parseSteps` 会报 `chain.map is not a function`」只对单条定位链形态成立；写成单条 hint 对象时是 `frames.map is not a function`（`interpolate.ts` 的 `interpolateFrames` 对 `interpolateChain`）。
+- 设计文档 §0.3「无轮询窗的三处」一行：行内数据只有 `extract` 一处，元素级截图与补捕只有代码依据；§4 把三处一并指向该行，证据标注略宽。
+- `playwright-driver.test.ts` 里八个定向 matcher 的表驱动用例：在「错误被吞」的变异下表现为 5 秒测试超时而不是即时的断言失败（能抓到，诊断信息偏弱）。
+- 设计文档 §13 第 2 项主句、§14 摘要与复杂度预算台账 P2-9 的第 (1) 类假绿只列 `expect` / `extract`，比依据子条少了 `act` 与带 `locators` 的 `wait for:"selector"`。
+- server E2E ⑥-b 段头的「是红不是假绿」没有加「仅本场景正向步骤」的限定。
+- 「往返零改写」的宽松说法仍在 `schema.ts`（`parseSteps` 上方）与设计文档 §15 一处；准确说法是「逐键等值，产物键序为登记序」。
+- `playwright-driver.ts` 文件头与 `resolveScope` 上方的注释仍写「iframe 晚渲染属轮询中间态」——对轮询面（act / expect / wait(selector)）成立，对 extract / 元素级截图 / 补捕不成立。
+- 设计文档 §0.2、§0.3、§5、§10 仍有「跨域」一词（§0.3 的用词说明只覆盖该表与计划文）。
+- `failure-classify.test.ts` 里「当前驱动不支持 frame 定位」的用例标题仍写「不被误归为 network」，与收紧后的断言（`toBe("unknown")`）不同步。

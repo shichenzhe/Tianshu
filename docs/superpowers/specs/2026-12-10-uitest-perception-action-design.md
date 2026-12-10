@@ -40,6 +40,11 @@
 | ai 模式比默认模式大 | 同一页 14,960 → 20,359 字符（约 +36%，ref 与 iframe 内容） |
 | 动作面可用 | blob 下载触发 `download` 事件（默认 context 即可）；`dragTo`、`dblclick`、右键、`check()` 两次幂等、带内容的 `setInputFiles` 全通 |
 | 下载文件输入在快照中的样子 | `button "Choose File"`（名称随 locale 变） |
+| `depth` 不约束 iframe 内容 | `depth: 1` 仍展开全部子 frame；定向到 iframe 元素本身也一样（PA 批 1 终审探针，2026-12-10） |
+| ai 模式会等子 frame 加载 | 有挂起的第三方 iframe 时，整页快照恒等满 5 秒超时后才成功返回；默认模式约 4 毫秒（PA 批 1 终审探针） |
+| 隐藏 iframe 的各种形态 | `visibility:hidden` / `display:none` 的 iframe 不出现；`opacity:0`、屏幕外、`aria-hidden`、0×0 的 iframe 连同内容都出现，0×0 frame 内部分元素无 ref（PA 批 1 终审探针） |
+| 首行形态随 body 子元素数变化 | 只有一个可见子元素时 body 被折叠，该子元素成为首行；否则多一行 `- generic [active] [ref=e1]:`。`depth` 从首行起算，不同页面的深浅因此差一层（PA 批 1 实测） |
+| 隐藏元素不出现在 ai 快照 | `display:none` 的元素及其子树不出现；css `locator().count()` 仍计隐藏元素（PA 批 1 实测） |
 
 ## 1. 目标、非目标、反目标
 
@@ -105,7 +110,7 @@
 - `uitest_snapshot` 的调用改为 `ariaSnapshot({ mode: "ai", timeout: 5000 })`。超时值与失败步补捕一致；现款不传超时，页面卡住时工具调用会一直挂着。
 - `parseAriaSnapshot` 的行正则对 ai 模式输出无需改动（已对照实测输出）。
 - **折算规则补一条**：ai 模式会给无名容器也发 ref。`ariaToLocatorChain` 对「无可访问名称且不属于交互控件」的元素返回空链，工具引导改用 `locators` 直供（如 css）。交互控件的角色集合在 `aria.ts` 里显式列出（button、link、textbox、checkbox、radio、combobox、tab、option、menuitem 等）；无名交互控件维持现款的裸 role 折算。不补这一条，模型会拿容器的 ref 去操作，失败文案又提示「重新快照」，陷入重拍循环。
-- **iframe 内元素的过渡守卫（批 3 放开前）**：`parseAriaSnapshot` 给位于 iframe 子树内的元素标 `inFrame: true`——按快照的缩进结构判定（role 为 `iframe` 的元素行之下、缩进更深的元素行；iframe 元素自身属于父文档，不标）；`uitest_act` 对这类 ref 明确拒绝并引导 `locators` 直供。**不按 ref 前缀判定**：主 frame 整页导航后的 ref 同样是 `f<N>e<M>` 形态（§0.3），按前缀拒会把跳转后的整页主元素一并拒掉。
+- **iframe 内元素的过渡守卫（批 3 放开前）**：`parseAriaSnapshot` 给位于 iframe 子树内的元素标 `inFrame: true`——按快照的缩进结构判定（role 为 `iframe` 的元素行之下、缩进更深的元素行；iframe 元素自身属于父文档，不标）；`uitest_act` 对这类 ref 明确拒绝，并如实说明「locators 直供同样定位不到，请勿重试」——批 3 放开之前，引导直供只会把模型引进「等 10 秒 → 重拍」的空转。**不按 ref 前缀判定**：主 frame 整页导航后的 ref 同样是 `f<N>e<M>` 形态（§0.3），按前缀拒会把跳转后的整页主元素一并拒掉。
 - 回归守护：E2E 路径 C 增加断言——快照文本含 `[ref=`、`uitest_act` 按 ref 点击成功、无名容器的 ref 被明确拒绝、定向快照后整页里的其它 ref 仍可用（增补而非替换）、整页导航后带 `f` 前缀的 ref 按 ref 点击仍成功。
 
 **ref 的有效期契约**
@@ -295,6 +300,16 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 **延后（记账，不排期）**：素材目录与大文件上传；用例级对话框策略；beforeunload 对话框；跨 frame 拖拽；`maskLocators` 的 frame 支持；鼠标拖拽类库（如排序组件）的录制；多标签页的精确语义；`uitest_open` 之后的表单批量填写工具；真多引擎。
 
+**PA 批 1 终审遗留（记账，留给后续批）**：
+
+- aria 表没有页面代际：整页导航后，只有整页快照会清掉旧页面的条目，定向快照只增补——批 3 落 iframe 作用域时一并考虑给表加页面代际。
+- `uitest_snapshot` 可考虑加 `ref` 入参按 ref 下钻：1.65.1 支持 `page.locator("aria-ref=f1e2")` 且能跨 frame 解析，比让模型给无名容器猜选择器自然；ref 须按 `^(f\d+)?e\d+$` 校验（终审探针，批 3 评估）。
+- 定向解析零等待：目标仍在渲染时即时判「定位链未命中」——批 3 动这块时加 2–3 秒轮询窗（core 的 h6 同款）。
+- `INTERACTIVE_ROLES` 未含 `gridcell` / `columnheader` / `rowheader` / `progressbar` / `scrollbar` / `separator`，无名时安全降级为引导直供——批 7 工具面对齐时一并定。
+- frameset 页面（无 `body`）整页快照恒失败；ai 模式下以 `html` 为目标可支持，但会多一层、改变 `depth` 口径。
+- 页面自己显示的字面量 `[ref=eN]`（如 `- text:` 行）会被存量行正则解析成 `role: "text:"` 的伪元素，可能与真 ref 撞键，结果是安全的「无法折算」——加固时可跳过 `text:` / `/url:` 伪行。
+- 存量：`uitest_act` 直供路径没有总限时（Playwright 缺省 30 秒动作超时）；`ref` 与 `locators` 同传时 ref 优先、`locators` 被静默忽略；`uitest_extract` / `uitest_expect` 对 iframe 内元素同样不可达且文案无提示（D2 范围，批 2–3）。
+
 ## 12. 批次结构与依赖
 
 ```
@@ -340,7 +355,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 **已知风险**
 
 - 仍依赖一个 Playwright 行为：逐 frame 探测得到的前缀与整页快照一致。不依赖它的编号规则；E2E 固定一例，失效面限于编写期按 ref 操作。
-- ai 模式体积比默认模式大约 36%：靠 `depth` 与定向消化，截断上限暂不调整。
+- ai 模式体积比默认模式大约 36%：靠 `depth` 与定向消化，截断上限暂不调整（`depth` 不约束 iframe 内容，见 §0.3）。
 - 每次 `uitest_snapshot` 多出「frame 数」次一行探测：frame 很多的页面（广告位）会慢一些，需要时再按 frame 缓存，缓存不得假设编号规则。
 - 上传内容内联带来的存储体积：先按保守上限落地，批 0 的第 8 项核查后再定。
 - 录制器的拖拽只覆盖 HTML5 拖放；双击扣留窗会让每次单击晚 600ms 出现在编辑器里。

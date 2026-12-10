@@ -12,15 +12,18 @@
  *   绝不回显文件内容（Review Focus 4，凭据防泄漏）；observe 经注入
  *   装配启动 CDP screencast，启动失败不拖垮 open 且兜底 detach 已开
  *   CDP 会话（T7 交接注记）；
- * - snapshot：ariaSnapshot 截 16KB 回喂，全文解析存本会话 aria 表——
- *   ref 是即席身份（跨快照不稳），持久化前经 ariaToLocatorChain 折算
- *   为语义定位链（R4：产物零 ref/idx）；
+ * - snapshot：ariaSnapshot 截 16KB 回喂（终审修复：切在上限内最后一个
+ *   换行处——回喂里被截短的 ref 会指向 aria 表里另一个真实元素），全文
+ *   解析存本会话 aria 表——ref 是即席身份（跨快照不稳），持久化前经
+ *   ariaToLocatorChain 折算为语义定位链（R4：产物零 ref/idx）；
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
  * - PA 批 1（Task 2）：snapshot 改走 Playwright ai 模式取 ref（D1——
  *   1.65.1 默认模式不输出 ref）；act 加 iframe 子树过渡守卫（按快照缩
  *   进结构判定 inFrame，不看 ref 前缀——主 frame 整页导航后 ref 同样
- *   带 f 前缀），按 ref 失败文案引导 locators 直供；
+ *   带 f 前缀），iframe 内的 ref 明确拒绝并如实说明「locators 直供同样
+ *   定位不到，请勿重试」（批 3 放开前引导直供只会把模型引进「等 10
+ *   秒 → 重拍」的空转）；其余按 ref 失败文案引导 locators 直供；
  * - PA 批 1（Task 3）：snapshot 定向与深度参数——locators 非空数组=
  *   定向取该元素子树（resolveLocator 解析、count() 判唯一——多命中/
  *   零命中/计数抛错 fail 受控文案），depth 透传 ariaSnapshot（1–20 整
@@ -173,6 +176,14 @@ interface AriaSnapshotFace {
 
 function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** 快照回喂截断（PA 批 1）：在上限内最后一个换行处切——aria 表按全文解析，
+ *  回喂里被截短的 ref（如 `[ref=e4300]` 只剩 `[ref=e430`）会指向表里另一个
+ *  真实元素；上限内没有换行时退回硬切 */
+function truncateSnapshotFeed(raw: string): string {
+  const cut = raw.lastIndexOf("\n", SNAPSHOT_FEED_MAX_CHARS);
+  return raw.slice(0, cut < 0 ? SNAPSHOT_FEED_MAX_CHARS : cut);
 }
 
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞；
@@ -606,7 +617,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
       "页面变化（导航/刷新）后 ref 失效需重拍" +
-      "；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）" +
+      "；iframe 内的元素暂不支持操作（按 ref 或传 locators 都定位不到，请勿重试）" +
       "；大页面可先传 depth:3 看结构，再用 locators 定向子树下钻（locators 须唯一命中）",
     parameters: z.object({
       locators: locatorChainSchema
@@ -636,7 +647,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ...(args.depth !== undefined ? { depth: args.depth } : {}),
         });
       } catch (cause) {
-        return fail(`读取页面快照失败: ${describeCause(cause)}`);
+        return fail(
+          `读取页面快照失败: ${describeCause(cause)}——可用 depth 调浅或 locators 定向后重试`,
+        );
       }
       const parsed = parseAriaSnapshot(raw);
       // aria 表更新规则（PA 批 1 Task 4）：整页快照整体替换（旧 ref 全
@@ -650,7 +663,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           : parsed,
       );
       return raw.length > SNAPSHOT_FEED_MAX_CHARS
-        ? `${raw.slice(0, SNAPSHOT_FEED_MAX_CHARS)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
+        ? `${truncateSnapshotFeed(raw)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
         : raw;
     },
   };
@@ -664,8 +677,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   }> = {
     name: "uitest_act",
     description:
-      "在测试页执行动作（click/fill/select/press/hover/scroll）；ref 来自最近一次 " +
-      "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链），或 locators 直供持久定位链",
+      "在测试页执行动作（click/fill/select/press/hover/scroll）；ref 来自此前的 " +
+      "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链",
     parameters: z.object({
       action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
@@ -695,9 +708,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         // PA 批 1（修复轮 1）过渡守卫：iframe 内元素由 core 解析按快照
         // 缩进结构标 inFrame——不看 ref 前缀（主 frame 整页导航后 ref 同
         // 样带 f 前缀 e3→f3e3→f7e3，按前缀拒会误杀主页面元素）
+        // 文案如实（终审修复）：批 3 放开 iframe 作用域前 locators 直供同
+        // 样到不了 iframe 内部——引导直供会让模型「等 10 秒 → 重拍」空转
         if (el.inFrame === true) {
           return fail(
-            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`,
+            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持操作 iframe 内的元素（locators 直供同样定位不到，请勿重试）——请改测 iframe 之外的元素，或跳过这一步`,
           );
         }
         locators = ariaToLocatorChain(el);

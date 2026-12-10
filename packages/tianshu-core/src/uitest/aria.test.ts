@@ -112,7 +112,7 @@ describe("ariaToLocatorChain 三分支", () => {
     expect(ariaToLocatorChain(el)).toEqual([{ by: "text", text: "关于我们" }]);
   });
 
-  it("仅 role → 单 role hint（可能多匹配，重放 strict 失败走自愈）", () => {
+  it("仅 role（交互控件）→ 单 role hint（可能多匹配，重放 strict 失败走自愈）", () => {
     const el: AriaElement = { ref: "e7", role: "button" };
     expect(ariaToLocatorChain(el)).toEqual([{ by: "role", role: "button" }]);
   });

@@ -16,7 +16,9 @@
  * 整页），depth 1–20 整数校验，截断文案指向两参数。PA 批 1（Task 4）：
  * aria 表更新规则——整页快照整体替换（旧 ref 失效）、locators 空数组
  * 按整页同款整体替换、定向快照按 ref 增补（既有 ref 仍可用）、定向
- * 解析后计数抛错走受控文案（count 进 try）。
+ * 解析后计数抛错走受控文案（count 进 try）。PA 批 1 终审修复：16KB
+ * 截断按行边界（被截短的 ref 不进回喂）、iframe 拒绝文案如实（直供同
+ * 样定位不到）、定向快照里重现的既有 ref 被新条目覆盖。
  */
 import {
   existsSync,
@@ -491,7 +493,10 @@ describe("uitest_snapshot", () => {
     const { byName } = makeHarness({ page });
     await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
     const out = (await byName("uitest_snapshot").execute(CTX, {})) as string;
-    expect(out.startsWith(bigText.slice(0, 16 * 1024))).toBe(true);
+    // 按行边界截断（终审修复）：回喂正文是原文的前缀且不超上限
+    const body = out.slice(0, out.indexOf("\n…（快照超 16KB"));
+    expect(body.length).toBeLessThanOrEqual(16 * 1024);
+    expect(bigText.startsWith(body)).toBe(true);
     expect(out).toContain("截断");
     expect(out).not.toContain(deep);
     // PA 批 1 Task 3：截断文案指向 locators/depth 两个出路并标注总字符数
@@ -501,6 +506,24 @@ describe("uitest_snapshot", () => {
     await byName("uitest_act").execute(CTX, { action: "click", ref: "e99" });
     expect(page.getByRole).toHaveBeenCalledWith("button", { name: "深处按钮" });
     expect(page.roleLocator.click).toHaveBeenCalledTimes(1);
+  });
+
+  it("截断点落在 ref 中间时退到上一行，不把 ref 切成另一个 ref", async () => {
+    const head = '- button "顶部" [ref=e1]';
+    const tail = '- cell "45-4" [ref=e4300]';
+    // 让 16384 处恰好落在末行 `[ref=e4300]` 内：硬切会留下 `- cell "45-4" [ref=e430`
+    const filler = "x".repeat(16 * 1024 - 23 - head.length - 2);
+    const bigText = `${head}\n${filler}\n${tail}`;
+    expect(bigText.slice(16 * 1024 - 23, 16 * 1024)).toBe(
+      '- cell "45-4" [ref=e430',
+    );
+    const page = makePage({ bodyText: "x", ariaSnapshot: bigText });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = (await byName("uitest_snapshot").execute(CTX, {})) as string;
+    const body = out.slice(0, out.indexOf("\n…（快照超 16KB"));
+    expect(body).not.toContain("[ref=e430");
+    expect(bigText.startsWith(body)).toBe(true);
   });
 
   it("无活跃会话 → fail 引导 uitest_open", async () => {
@@ -620,6 +643,20 @@ describe("uitest_snapshot", () => {
     expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
   });
 
+  it("aria 表：定向快照里重现的既有 ref 被新条目覆盖", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    page.cssLocator.ariaSnapshot.mockResolvedValue('- button "退出" [ref=e5]');
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "css", selector: "#header" }],
+    });
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "退出" });
+    expect(page.getByRole).not.toHaveBeenCalledWith("button", { name: "登录" });
+  });
+
   it("aria 表：整页快照整体替换，旧 ref 失效", async () => {
     const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
     const { byName } = makeHarness({ page });
@@ -631,6 +668,7 @@ describe("uitest_snapshot", () => {
       action: "click",
       ref: "e5",
     });
+    expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toContain("e5");
     expect(page.getByRole).not.toHaveBeenCalledWith("button", { name: "登录" });
   });
@@ -646,6 +684,7 @@ describe("uitest_snapshot", () => {
       action: "click",
       ref: "e5",
     });
+    expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toContain("e5");
     expect(page.getByRole).not.toHaveBeenCalledWith("button", { name: "登录" });
   });
@@ -688,7 +727,7 @@ describe("uitest_act", () => {
     return harness;
   }
 
-  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持并引导直供", async () => {
+  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持，并如实说明直供同样定位不到", async () => {
     const page = makePage({
       bodyText: "x",
       ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=f1e3]',
@@ -700,7 +739,8 @@ describe("uitest_act", () => {
     });
     expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toContain("iframe");
-    expect(toolResultText(out)).toContain("locators 直供");
+    expect(toolResultText(out)).toContain("定位不到");
+    expect(toolResultText(out)).toContain("请勿重试");
     expect(page.getByRole).not.toHaveBeenCalled();
   });
 

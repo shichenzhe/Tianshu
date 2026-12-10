@@ -25,7 +25,7 @@
 
 1. **快照里出现 iframe 内元素的 ref**——批 3 之前无法按 ref 操作，用户会期望得到明确的拒绝和直供引导，而不是一句「页面可能已变化」。判据是元素是否位于 iframe 子树内，**不是 ref 的前缀**：整页跳转后主页面元素的 ref 同样是 `f3e4` 形态，必须仍可按 ref 操作。测试在 Task 2（两条）与 Task 5（导航后按 ref）。
 2. **快照里一个 ref 都没有**（空白页、纯 canvas 页）——应原样返回文本，不报错。测试在 Task 2。
-3. **`locators` 传空数组**——应按整页处理并整体替换 aria 表，不应报错也不应留下旧条目。测试在 Task 3。
+3. **`locators` 传空数组**——应按整页处理并整体替换 aria 表，不应报错也不应留下旧条目。测试在 Task 3（按整页处理）与 Task 4（整体替换）。
 4. **`depth` 传 0、21 或小数**——应被参数校验拒绝。测试在 Task 3。
 5. **定向目标在取快照前消失**——应得到「读取页面快照失败」的受控文案，不应抛出未处理异常。测试在 Task 3。
 
@@ -85,7 +85,7 @@ Expected: FAIL——`generic` / `main` 等仍折出 `[{ by: "role", role: "gener
 - [ ] **Step 4: 运行，确认通过**
 
 Run: `npm run test:packages -- packages/tianshu-core/src/uitest/aria.test.ts`
-Expected: PASS（8 条）
+Expected: PASS（10 条）
 
 - [ ] **Step 5: Commit**
 
@@ -103,7 +103,7 @@ EOF
 
 ### Task 2: 按 ref 操作链路修复（ai 模式、超时、过渡守卫、失败引导）
 
-> **修订（2026-12-10，Task 2 审阅后）**：过渡守卫原写「ref 以 `f<数字>e` 开头即视为 iframe 内元素」，与 spec §0.3 的实测事实冲突——主 frame 整页导航后的 ref 同样是 `f3e4` 形态，按前缀拒会把跳转后的整页主元素一并拒掉。改为按快照的缩进结构判定，范围因此扩到 core 的 `aria.ts` / `aria.test.ts`；首版提交 `1c4a5d94` 之后的改动走修复轮提交（见 Step 5）。
+> **修订（2026-12-10，Task 2 审阅后）**：过渡守卫原写「ref 以 `f<数字>e` 开头即视为 iframe 内元素」，与 spec §0.3 的实测事实冲突——主 frame 整页导航后的 ref 同样是 `f3e4` 形态，按前缀拒会把跳转后的整页主元素一并拒掉。改为按快照的缩进结构判定，范围因此扩到 core 的 `aria.ts` / `aria.test.ts`；首版提交 `1c4a5d94` 之后的改动走修复轮提交（见 Step 5）。终审修复波：iframe 拒绝文案改为如实说明，见 Step 3。
 
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/aria.ts`（`AriaElement`、`parseAriaSnapshot`）
@@ -190,7 +190,7 @@ core `aria.test.ts` 的 `describe("parseAriaSnapshot")` 内新增两条（夹具
 在 `describe("uitest_act")` 内（`prepared` 助手之后）新增四条：
 
 ```ts
-  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持并引导直供", async () => {
+  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持，并如实说明直供同样定位不到", async () => {
     const page = makePage({
       bodyText: "x",
       ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=f1e3]',
@@ -202,7 +202,8 @@ core `aria.test.ts` 的 `describe("parseAriaSnapshot")` 内新增两条（夹具
     });
     expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toContain("iframe");
-    expect(toolResultText(out)).toContain("locators 直供");
+    expect(toolResultText(out)).toContain("定位不到");
+    expect(toolResultText(out)).toContain("请勿重试");
     expect(page.getByRole).not.toHaveBeenCalled();
   });
 
@@ -264,8 +265,8 @@ core `aria.ts`：
 桌面 `uitest-tools.ts`：
 
 - `AriaSnapshotFace` 按 Interfaces 改写；`snapshot` 的调用改为 `body.ariaSnapshot({ mode: "ai", timeout: SNAPSHOT_TIMEOUT_MS })`。
-- `snapshot.description` 末尾追加：`；iframe 内的元素暂不能按 ref 操作（请用 locators 直供）`。
-- `act` 的 ref 分支：查到 aria 表条目后，若 `el.inFrame === true`，返回 `` fail(`ref「${args.ref}」位于 iframe 内，当前版本暂不支持按 ref 操作 iframe 内的元素——请用 locators 直供`) ``。不加任何按 ref 字符串形态的判断。
+- `snapshot.description` 末尾追加：`；iframe 内的元素暂不支持操作（按 ref 或传 locators 都定位不到，请勿重试）`。
+- `act` 的 ref 分支：查到 aria 表条目后，若 `el.inFrame === true`，返回 `` fail(`ref「${args.ref}」位于 iframe 内，当前版本暂不支持操作 iframe 内的元素（locators 直供同样定位不到，请勿重试）——请改测 iframe 之外的元素，或跳过这一步`) ``。不加任何按 ref 字符串形态的判断。
 - 「无法折算定位链」的文案改为 `ref「${args.ref}」无法折算定位链——请改用 locators 直供（如 css 选择器）`。
 - `act` 的 `catch` 文案按是否按 ref 分两支：按 ref 时为 `` `动作 ${args.action} 失败: ${describeCause(cause)}` + "——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators 直供（如 css 选择器），或重新 uitest_snapshot" ``；直供 locators 时维持现款文案。
 

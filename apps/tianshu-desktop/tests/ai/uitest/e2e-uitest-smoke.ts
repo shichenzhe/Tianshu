@@ -16,10 +16,13 @@
  * - 路径 C 工具直调：makeUitestTools 接真 UitestHost（launch/resolveBinary
  *   真接线）+ 内存 stub repo，uitest_open → snapshot（含按钮 aria 文本与
  *   ref）→ 按 ref 点击（计数：1）→ 无名容器 ref 被拒 → 定向快照（depth /
- *   locators / 多命中被拒）→ 定向下钻后整页旧 ref 仍可用 → 整页导航后按
- *   ref 点击仍成功 → act → expect visible → screenshot（断言 repo 收到
- *   saveSessionScreenshot）→ close；uitest_save_case 显式 steps 断言同步
- *   验证重放回喂含「通过」；
+ *   locators / 多命中被拒）→ 定向下钻后整页旧 ref 仍可用 → depth:1 截断
+ *   （截掉下拉选项行、不截掉按钮）→ 整页导航后按 ref 点击仍成功、导航前
+ *   的旧 ref 失效 → act → expect visible → screenshot（断言 repo 收到
+ *   saveSessionScreenshot）→ close → iframe 守护（同源 srcdoc iframe 页：
+ *   框内元素挂在 iframe 行之下、按 ref 被明确拒绝，同一份快照里主页面
+ *   元素的 ref 照常可用）；uitest_save_case 显式 steps 断言同步验证重放
+ *   回喂含「通过」；
  * - 路径 D 定时回归批执行（uitest 二期 T6）：临时数据根（TIANSHU_DATA_ROOT
  *   环境变量）+ 真 prisma SQLite（VersionRepository/SqlFileExecutor 真实
  *   v1→v3 迁移链）+ 真 UitestRepo/replayCase/executeTask——两条用例（一绿
@@ -798,6 +801,26 @@ const TEST_PAGE_HTML = [
   "    var p2 = window.location.hash === '#page2';",
   "    document.getElementById('page1').hidden = p2;",
   "    document.getElementById('page2').hidden = !p2;",
+  "  });",
+  "</script>",
+  "</body></html>",
+].join("\n");
+
+/** PA 批 1 路径 C 的 iframe 守护页：同源 srcdoc iframe——ai 快照把框内元素挂在
+ *  iframe 行之下 */
+const IFRAME_PAGE_HTML = [
+  '<!doctype html><html><head><meta charset="utf-8">',
+  "<title>uitest e2e iframe 守护页</title></head><body>",
+  "<main>",
+  '  <button id="inc">主页面按钮</button>',
+  '  <span id="count">计数：0</span>',
+  '  <iframe style="width:200px;height:80px;border:0" srcdoc="&lt;button id=\'fin\'&gt;框内按钮&lt;/button&gt;"></iframe>',
+  "</main>",
+  "<script>",
+  "  var n = 0;",
+  "  document.getElementById('inc').addEventListener('click', function () {",
+  "    n += 1;",
+  "    document.getElementById('count').textContent = '计数：' + n;",
   "  });",
   "</script>",
   "</body></html>",
@@ -4849,6 +4872,12 @@ async function main(): Promise<number> {
     // depth 真生效：depth 1 截掉更深层，不应再看到下拉选项（depth 被忽略时
     // 此处会红）
     const topOnly = await runTool("uitest_snapshot", { depth: 1 });
+    if (!topOnly.includes("点我加一")) {
+      fail(
+        "路径C 定向快照",
+        `depth:1 的快照缺「点我加一」（截得过深）：${topOnly.slice(0, 200)}`,
+      );
+    }
     if (topOnly.includes("- option")) {
       fail(
         "路径C 定向快照",
@@ -4884,7 +4913,10 @@ async function main(): Promise<number> {
     }
     // 整页快照整体替换：导航前的旧 ref 不再命中（不会指向新页面的别的元素）
     const stale = await actTool.execute(ctx, { action: "click", ref: incRef });
-    if (typeof stale === "string" || !stale.message.includes("未命中")) {
+    if (
+      typeof stale === "string" ||
+      !stale.message.includes(`ref「${incRef}」未命中`)
+    ) {
       fail(
         "路径C aria 表替换",
         `期望旧 ref「${incRef}」未命中，实为：${JSON.stringify(stale)}`,
@@ -4921,8 +4953,66 @@ async function main(): Promise<number> {
     await runTool("uitest_close", {});
     pass(
       "路径C 工具直调",
-      `open→snapshot(含「点我加一」与 ref)→按 ref 点击(计数：1)→无名容器 ref 被拒→定向快照(depth/locators/多命中被拒)→下钻后旧 ref 可用→导航后按 ref 点击(计数：1)→act→expect visible→screenshot（repo 收到 ${calls.saveSessionScreenshot[0].bytes}B）→close 全通；「${shotMsg.slice(0, 60)}」`,
+      `open→snapshot(含「点我加一」与 ref)→按 ref 点击(计数：1)→无名容器 ref 被拒→定向快照(depth/locators/多命中被拒)→下钻后旧 ref 可用→depth:1 截断(不含下拉选项行)→导航后旧 ref 失效→导航后按 ref 点击(计数：1)→act→expect visible→screenshot（repo 收到 ${calls.saveSessionScreenshot[0].bytes}B）→close 全通；「${shotMsg.slice(0, 60)}」`,
     );
+
+    // PA 批 1：iframe 守护——inFrame 按快照缩进结构判定（真浏览器证据）：框内元素
+    // 挂在 iframe 行之下、按 ref 被明确拒绝；同一份快照里主页面元素的 ref 照常可用
+    const frameServer = await startPageServer(() => IFRAME_PAGE_HTML);
+    try {
+      await runTool("uitest_open", {
+        url: `http://127.0.0.1:${frameServer.port}/`,
+      });
+      const frameSnap = await runTool("uitest_snapshot", {});
+      const inFrameRef =
+        /- iframe[^\n]*:\n\s+- button "框内按钮" \[ref=([^\]]+)\]/.exec(
+          frameSnap,
+        )?.[1];
+      if (!inFrameRef) {
+        fail(
+          "路径C iframe 守护",
+          `快照里未找到挂在 iframe 行之下的「框内按钮」：${frameSnap.slice(0, 300)}`,
+        );
+      }
+      const frameRejected = await actTool.execute(ctx, {
+        action: "click",
+        ref: inFrameRef,
+      });
+      if (
+        typeof frameRejected === "string" ||
+        !frameRejected.message.includes("位于 iframe 内")
+      ) {
+        fail(
+          "路径C iframe 守护",
+          `期望框内 ref 被拒，实为：${JSON.stringify(frameRejected)}`,
+        );
+      }
+      const mainBtnRef = /- button "主页面按钮" \[ref=([^\]]+)\]/.exec(
+        frameSnap,
+      )?.[1];
+      if (!mainBtnRef) {
+        fail(
+          "路径C iframe 守护",
+          `未从快照解析出「主页面按钮」的 ref：${frameSnap.slice(0, 300)}`,
+        );
+      }
+      await runTool("uitest_act", { action: "click", ref: mainBtnRef });
+      const frameCount = await runTool("uitest_extract", {
+        description: "计数",
+        locators: [{ by: "css", selector: "#count" }],
+      });
+      if (!frameCount.includes("计数：1")) {
+        fail("路径C iframe 守护", `期望「计数：1」实为「${frameCount}」`);
+      }
+      pass(
+        "路径C iframe 守护",
+        `同源 iframe 页：框内 ref「${inFrameRef}」按结构判定被拒；主页面 ref「${mainBtnRef}」按 ref 点击生效（计数：1）`,
+      );
+    } finally {
+      await runTool("uitest_close", {}).catch(() => {});
+      // 照 main 末尾收口 pageServer 的方式关掉这个 server
+      await frameServer.close();
+    }
 
     // save_case 显式 steps：同步验证重放回喂含「通过」
     const saveMsg = await runTool("uitest_save_case", {

@@ -592,10 +592,10 @@ EOF
     if (nameCheck !== "断言通过") {
       fail("路径C aria 表增补", `期望「断言通过」实为「${nameCheck}」`);
     }
-    // depth 真生效：depth 1 只剩最外层，不应再看到按钮（depth 被忽略时此处会红）
+    // depth 真生效：depth 1 截掉更深层，不应再看到下拉选项（depth 被忽略时此处会红）
     const topOnly = await runTool("uitest_snapshot", { depth: 1 });
-    if (topOnly.includes("点我加一")) {
-      fail("路径C 定向快照", `depth:1 的快照仍含「点我加一」：${topOnly.slice(0, 200)}`);
+    if (topOnly.includes("- option")) {
+      fail("路径C 定向快照", `depth:1 的快照仍含下拉选项行：${topOnly.slice(0, 200)}`);
     }
     const snapshotTool = tools.find((t) => t.name === "uitest_snapshot") as unknown as ToolDefinition<
       Record<string, unknown>

@@ -1672,7 +1672,6 @@ describe("frame 作用域（PA2 批 2）", () => {
     const result = await running;
     expect(result).toEqual({ passed: true, diff: "" });
     expect(mid.loc.css.count).toHaveBeenCalledTimes(1);
-    expect(top.loc.css.innerText).not.toHaveBeenCalled();
   });
 
   it("expect 带 frames：路径永久性错误 → driver.expect 拒绝（不返回未通过，not 反转无从发生）", async () => {

@@ -586,7 +586,8 @@ async function probeValue(
  * 链回退语义不变（首个命中的 hint 计数）。frame 路径层未命中不算框内
  * 0 个——仍按定位失败计（iframe 晚渲染照常轮询），frame 永久性错误上抛。
  * 命中后的第二次 count() 抛错时 diff 前缀是「定位失败」而非 withLocator
- * 读取段的「读取失败」（两者失败聚类同为 unknown，无消费方依赖）。
+ * 读取段的「读取失败」（两个前缀都不含失败聚类词表词，归类只取决于原因
+ * 后缀；无消费方依赖前缀）。
  */
 async function probeCount(
   page: PlaywrightPageLike,

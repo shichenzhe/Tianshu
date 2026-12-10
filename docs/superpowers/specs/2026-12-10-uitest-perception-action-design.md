@@ -183,11 +183,12 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
   - 补捕路径另有第四条 `当前驱动不支持 frame 内 aria 快照（需真实 Playwright 页面）`（`captureAria`）：只在失败步补捕里出现，被 runner 降级为无快照，不进失败聚类。
 - 某层未命中仍是普通的「定位链未命中」。act、expect 的定位类 matcher、wait(selector) 每轮轮询重新解析作用域（iframe 晚渲染、被重建照常），窗尽才判失败；带 `not: true` 的 expect 窗尽后经 runner 反转为 passed（与 Playwright 对不存在的 frame 做 `not.toBeVisible()` 同语义）。**extract 与元素级截图只解析一次，层未命中即时抛「定位链未命中」，没有轮询窗**（终审修复轮探针：`extract` 步耗时 16ms 即败；单次解析是 `extract` 的存量行为，主 frame 同样如此，frames 让它更容易撞上）；失败步补捕同理（解析失败降级为无快照）。依据见 §0.3 标「PA 批 2」的末两行；无轮询窗记在台账 P2-5。
 - 覆盖面：act；expect 的八个定位类 matcher（text / visible / value / count / attr / enabled / editable / checked）；extract；wait(selector)；元素级截图（`locatorScreenshot` 增可选第二参 `frames`，runner 透传）。
+- `count` 断言的语义（P2-7 存量缺陷，2026-12-11 修，台账已划线）：定位链全不命中时实际数记 0——`expected: 0` 首轮即通过，元素在轮询窗内消失后照常通过；此前套通用定位壳，报「定位失败：定位链未命中」而恒失败。`expected` 为空白串（含 `${n}` 插值成空）在轮询前快速抛错——`Number("")` 是 0，放行会在元素不存在时假绿。一处有意的对称破缺：frame 路径层未命中（iframe 还没渲染或已整体消失）不算框内 0 个，仍按定位失败继续轮询，所以带 `frames` 时 `count + expected:0` 窗尽失败，而 `visible + not:true` 通过。会话工具 `uitest_expect` 的描述同步为「断元素不存在：count + {expected: 0}，或 matcher:visible + not:true」。
 - 带 `frames` 但忽略它的形态（照 `locators` 的宽容先例，不报错）：`expect` 的 `url` / `title`，`wait` 的非 selector 各态；`expect screenshot` 不带 `locators` 时是视口截图，`frames` 同样不起作用。
 - 边界不变：`act: scroll` 仍是页面级滚轮（`frames` 只用于校验定位链，滚动不进 frame）；`maskLocators` 不支持 frame（见 §11）。
 - 失败步 aria 补捕：`driver.ariaSnapshot?` 增可选入参 `{ frames? }`；步骤带 `frames` 时补捕该 frame 的 body 快照，否则补捕主 frame（现状）。模式、截断、超时均不变。补捕只解析一次（无轮询窗，见上）。
 
-**插值（`interpolate.ts`）**：`frames` 各层 hint 的字符串字段参与插值，与 `locators` 同口径（四臂共用同一个链插值助手）；无 `frames` 的步骤插值后不落 `frames` 键，`frames: []` 原样保留。原写在本句的「drag 的 `to` 链参与插值；上传文件的 `content` 不插值（文件内容里的 `${` 不应被当成变量）」属动作面批次（批 4）——`drag` / `upload` 那时才进 schema，当前 act 臂只有六种 action；本批只落 `frames` 的插值。
+**插值（`interpolate.ts`）**：`frames` 各层 hint 的字符串字段参与插值，与 `locators` 同口径（四臂共用同一个链插值助手）；无 `frames` 的步骤插值后不落 `frames` 键，`frames: []` 原样保留。原写在本句的「drag 的 `to` 链参与插值；上传文件的 `content` 不插值（文件内容里的 `${` 不应被当成变量）」属动作面批次（批 4）——`drag` / `upload` 那时才进 schema，当前 act 臂只有六种 action；本批只落 `frames` 的插值。**`expect.maskLocators` 各涂色区域同口径插值**（P2-8 存量缺陷，2026-12-11 修，台账已划线）：此前不在插值面，mask hint 里的 `${var}` 原样到驱动、引用未定义变量也不报错；现在同样抛 `UitestVarError`。遮罩定位串里若含字面量 `${…}` 会按变量解析——与 `locators` 一致，工程版设计明确不做转义（字面 `${` 场景报错即发现）。
 
 **Runner**：仅两处透传（元素级截图的 `frames`、失败步补捕的 `frames`），无新语义。依据：frame 路径错误以异常离开驱动，runner 现有规则「驱动抛错即该步 failed」使其不经 `not` 反转，所以不需要新语义。步骤的 `frames` 缺省或为空数组时都不传——无 `frames` 时 `locatorScreenshot(chain)` 仍是单参、`ariaSnapshot()` 仍是无参，与此前逐字一致；补捕自身失败时降级为不带快照，不改写原失败。
 

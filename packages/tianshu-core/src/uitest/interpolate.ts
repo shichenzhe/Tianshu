@@ -3,8 +3,10 @@
  * 与宿主 vars 合并共用。变量名限定 \w+（字母数字下划线）；数组值 join
  * 逗号（loop.over 消费数组，不经字符串插值）；未定义变量抛 UitestVarError
  * （不静默空串——引用错误当步 failed 且指名）。
+ * PA 批 2（2026-12-10）：frames（frame 路径）各层定位链与 locators 同口径
+ * 插值——interpolateChain 四臂共用，无 frames 不落 frames 键、空数组原样。
  */
-import type { UitestStep } from "./schema";
+import type { FramePath, LocatorChain, UitestStep } from "./schema";
 
 export type InterpVars = Record<string, string | string[]>;
 
@@ -41,6 +43,16 @@ function interpolateHint(hint: Hint, vars: InterpVars): Hint {
   return out;
 }
 
+/** 定位链逐 hint 插值（act/extract/expect/wait 的 locators 与 frames 共用） */
+function interpolateChain(chain: LocatorChain, vars: InterpVars): LocatorChain {
+  return chain.map((h) => interpolateHint(h, vars) as LocatorChain[number]);
+}
+
+/** PA2：frame 路径逐层插值——每层是一条普通定位链 */
+function interpolateFrames(frames: FramePath, vars: InterpVars): FramePath {
+  return frames.map((level) => interpolateChain(level, vars));
+}
+
 /** 全插值面：goto.url、act.value、hint 各字符串字段、expect.args、
  * wait.url/branch right。loop.over 是变量名（引用）非表达式，不插值。 */
 export function interpolateStep(
@@ -53,11 +65,12 @@ export function interpolateStep(
     case "act":
       return {
         ...step,
-        locators: step.locators.map(
-          (h) => interpolateHint(h, vars) as (typeof step.locators)[number],
-        ),
+        locators: interpolateChain(step.locators, vars),
         ...(step.value !== undefined
           ? { value: interpolateString(step.value, vars) }
+          : {}),
+        ...(step.frames !== undefined
+          ? { frames: interpolateFrames(step.frames, vars) }
           : {}),
       };
     case "extract":
@@ -68,12 +81,10 @@ export function interpolateStep(
           ? { schemaHint: interpolateString(step.schemaHint, vars) }
           : {}),
         ...(step.locators !== undefined
-          ? {
-              locators: step.locators.map(
-                (h) =>
-                  interpolateHint(h, vars) as (typeof step.locators)[number],
-              ),
-            }
+          ? { locators: interpolateChain(step.locators, vars) }
+          : {}),
+        ...(step.frames !== undefined
+          ? { frames: interpolateFrames(step.frames, vars) }
           : {}),
       };
     case "expect": {
@@ -86,12 +97,10 @@ export function interpolateStep(
         ...step,
         args,
         ...(step.locators !== undefined
-          ? {
-              locators: step.locators.map(
-                (h) =>
-                  interpolateHint(h, vars) as (typeof step.locators)[number],
-              ),
-            }
+          ? { locators: interpolateChain(step.locators, vars) }
+          : {}),
+        ...(step.frames !== undefined
+          ? { frames: interpolateFrames(step.frames, vars) }
           : {}),
       };
     }
@@ -105,12 +114,10 @@ export function interpolateStep(
           ? { urlPattern: interpolateString(step.urlPattern, vars) }
           : {}),
         ...(step.locators !== undefined
-          ? {
-              locators: step.locators.map(
-                (h) =>
-                  interpolateHint(h, vars) as (typeof step.locators)[number],
-              ),
-            }
+          ? { locators: interpolateChain(step.locators, vars) }
+          : {}),
+        ...(step.frames !== undefined
+          ? { frames: interpolateFrames(step.frames, vars) }
           : {}),
       };
     case "branch":

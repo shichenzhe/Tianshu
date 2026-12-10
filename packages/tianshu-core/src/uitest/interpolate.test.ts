@@ -1,3 +1,7 @@
+// PA 批 2 Task 2 追加：interpolateStep 的 frames——act/extract/expect/wait
+// 四臂 frames 各层定位链与 locators 同口径插值、未定义变量抛
+// UitestVarError 并指名、空数组原样保留（空=主 frame）、无 frames 步骤
+// 返回值不落 frames 键。
 import { describe, expect, it } from "vitest";
 import {
   interpolateStep,
@@ -5,6 +9,7 @@ import {
   mergeVars,
   UitestVarError,
 } from "./interpolate";
+import type { FramePath, UitestStep } from "./schema";
 
 describe("interpolateString", () => {
   it("基本替换", () => {
@@ -75,5 +80,108 @@ describe("mergeVars", () => {
       a: "1",
       b: "3",
     });
+  });
+});
+
+describe("interpolateStep 的 frames（PA2 批 2）", () => {
+  const vars = { frameId: "outer", region: "main", sel: "#btn" };
+  const frames: FramePath = [
+    [{ by: "css", selector: "#${frameId}" }],
+    [{ by: "role", role: "${region}" }],
+  ];
+  const expected: FramePath = [
+    [{ by: "css", selector: "#outer" }],
+    [{ by: "role", role: "main" }],
+  ];
+
+  it.each<[string, UitestStep]>([
+    [
+      "act",
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "${sel}" }],
+        frames,
+      },
+    ],
+    [
+      "extract",
+      {
+        kind: "extract",
+        name: "t",
+        schemaHint: "string",
+        locators: [{ by: "css", selector: "${sel}" }],
+        frames,
+      },
+    ],
+    [
+      "expect",
+      {
+        kind: "expect",
+        matcher: "visible",
+        locators: [{ by: "css", selector: "${sel}" }],
+        frames,
+        args: {},
+      },
+    ],
+    [
+      "wait",
+      {
+        kind: "wait",
+        for: "selector",
+        locators: [{ by: "css", selector: "${sel}" }],
+        frames,
+      },
+    ],
+  ])("%s：frames 各层 hint 字符串字段与 locators 一并插值", (_label, step) => {
+    // 整步 toEqual——interpolateStep 返回 UitestStep 联合，直接取 .frames /
+    // .locators 过不了严格 tsc
+    expect(interpolateStep(step, vars)).toEqual({
+      ...step,
+      locators: [{ by: "css", selector: "#btn" }],
+      frames: expected,
+    });
+  });
+
+  it("frames 引用未定义变量 → 抛 UitestVarError 并指名", () => {
+    const step: UitestStep = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#b" }],
+      frames: [[{ by: "css", selector: "#${nope}" }]],
+    };
+    expect(() => interpolateStep(step, {})).toThrow(UitestVarError);
+    expect(() => interpolateStep(step, {})).toThrow("引用了未定义变量「nope」");
+  });
+
+  it("frames 空数组原样保留（空=主 frame）", () => {
+    expect(
+      interpolateStep(
+        {
+          kind: "wait",
+          for: "selector",
+          locators: [{ by: "css", selector: "#a" }],
+          frames: [],
+        },
+        {},
+      ),
+    ).toEqual({
+      kind: "wait",
+      for: "selector",
+      locators: [{ by: "css", selector: "#a" }],
+      frames: [],
+    });
+  });
+
+  it("无 frames 的步骤插值后不落 frames 键", () => {
+    const out = interpolateStep(
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: "#a" }],
+      },
+      {},
+    );
+    expect(Object.hasOwn(out, "frames")).toBe(false);
   });
 });

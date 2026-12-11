@@ -18,7 +18,10 @@
  * 按整页同款整体替换、定向快照按 ref 增补（既有 ref 仍可用）、定向
  * 解析后计数抛错走受控文案（count 进 try）。PA 批 1 终审修复：16KB
  * 截断按行边界（被截短的 ref 不进回喂）、iframe 拒绝文案如实（直供同
- * 样定位不到）、定向快照里重现的既有 ref 被新条目覆盖。
+ * 样定位不到）、定向快照里重现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：
+ * snapshot 带 frame 图例（超 16KB 时仍在截断提示之后）、主 frame 整页
+ * 导航后图例「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame
+ * 并按定向增补 aria 表、frame 路径永久性错误走「定向快照失败」受控文案。
  */
 import {
   existsSync,
@@ -45,6 +48,7 @@ import type {
   ToolDefinition,
 } from "../../electron/domains/ai/agent/file-tools";
 import type UitestRepo from "../../electron/domains/ai/uitest/uitest.repo";
+import { makeFrameWorld } from "../lib/uitest-frame-fake";
 
 /** security 域密封/解封替身（vault 写侧与验证重放读侧的确定性控制面；
  *  缺省恒等——入什么返什么） */
@@ -261,6 +265,40 @@ function makeHarness(
     tools,
     byName,
   };
+}
+
+/** PA 批 3：带 frame 探测面的替身 page——scope 是经 #outer 进入后的作用域 */
+function makeFramePage(snapshot: string) {
+  const innerButton = makeLocator({});
+  const scope = {
+    locator: vi.fn(() => makeLocator({ count: 1 })),
+    getByRole: vi.fn(() => innerButton),
+    getByText: vi.fn(() => innerButton),
+    getByLabel: vi.fn(() => innerButton),
+    getByPlaceholder: vi.fn(() => innerButton),
+    getByTestId: vi.fn(() => innerButton),
+  };
+  const frameLocator = Object.assign(makeLocator({ count: 1 }), {
+    contentFrame: () => scope,
+  });
+  const world = makeFrameWorld([
+    {
+      probe: "- generic [ref=f5e1]:",
+      attrs: { id: "outer" },
+      hits: { "#outer": 1 },
+    },
+  ]);
+  const page = makePage({ bodyText: "x", ariaSnapshot: snapshot });
+  page.locator.mockImplementation((selector: string) =>
+    selector === "body" ? page.bodyLocator : frameLocator,
+  );
+  return Object.assign(page, {
+    frames: world.page.frames,
+    mainFrame: world.page.mainFrame,
+    frameLocator,
+    scope,
+    innerButton,
+  });
 }
 
 let tmpRoot: string;
@@ -719,6 +757,73 @@ describe("uitest_snapshot", () => {
     expect(schema.safeParse({ depth: 21 }).success).toBe(false);
     expect(schema.safeParse({ depth: 2.5 }).success).toBe(false);
     expect(schema.safeParse({ depth: 20 }).success).toBe(true);
+  });
+
+  it("PA 批 3：快照含 iframe → 末尾另起一行附 frame 图例；超 16KB 时图例仍在截断提示之后", async () => {
+    const text = '- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]';
+    const page = makeFramePage(text);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    expect(await byName("uitest_snapshot").execute(CTX, {})).toBe(
+      `${text}\n[frame 图例] f5=#outer`,
+    );
+    const big = makeFramePage(`${"x".repeat(17 * 1024)}\n${text}`);
+    const second = makeHarness({ page: big });
+    await second
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const out = (await second
+      .byName("uitest_snapshot")
+      .execute(CTX, {})) as string;
+    expect(out).toContain("快照超 16KB 已截断");
+    expect(out.endsWith("\n[frame 图例] f5=#outer")).toBe(true);
+  });
+
+  it("PA 批 3：主 frame 整页导航后（f 前缀）：图例 f3=主页面，除 body 外没有任何定位调用", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "第二页按钮" [ref=f3e4]',
+    });
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    expect(await byName("uitest_snapshot").execute(CTX, {})).toBe(
+      '- button "第二页按钮" [ref=f3e4]\n[frame 图例] f3=主页面',
+    );
+    expect(page.locator.mock.calls.map((call) => call[0])).toEqual(["body"]);
+  });
+
+  it("PA 批 3：带 frames 取子 frame：在该 frame 内取 body、按定向增补 aria 表，图例给该 frame 的路径", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const frameSnap = '- button "框内" [ref=f5e2]';
+    page.scope.locator.mockReturnValue(
+      makeLocator({ count: 1, snapshot: frameSnap }),
+    );
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    await byName("uitest_snapshot").execute(CTX, {});
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(out).toBe(`${frameSnap}\n[frame 图例] f5=#outer`);
+    expect(page.bodyLocator.ariaSnapshot).toHaveBeenCalledTimes(1);
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+    expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
+  });
+
+  it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const broken = makeLocator({});
+    broken.count.mockRejectedValue(
+      new Error("Execution context was destroyed"),
+    );
+    page.scope.locator.mockReturnValue(broken);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(toolResultText(out)).toContain("定向快照失败");
+    expect(toolResultText(out)).toContain("frame 路径第 1 层无法进入");
   });
 });
 

@@ -1,10 +1,10 @@
 /**
- * UI 测试（uitest）frame 感知（PA 批 3 Task 2，spec §5）：把 Playwright
- * frame 对象折成可持久化的 frame 路径（FramePath），并按 ref 前缀探测
- * 「哪个 frame 是哪条路径」——会话工具据此给 aria 表元素标注 frames、
- * 生成 frame 图例。零 electron；Frame / Page 一律用 playwright-core 真身
- * 类型（frameElement().evaluate 是带约束的泛型重载，结构化收窄对不上）。
- * 三块：
+ * UI 测试（uitest）frame 感知（PA 批 3 Task 2 / Task 3，spec §5）：把
+ * Playwright frame 对象折成可持久化的 frame 路径（FramePath），按 ref 前缀
+ * 探测「哪个 frame 是哪条路径」，并据此给 aria 表元素标注 frames、生成
+ * frame 图例（会话工具 uitest_snapshot 消费）。零 electron；Frame / Page
+ * 一律用 playwright-core 真身类型（frameElement().evaluate 是带约束的
+ * 泛型重载，结构化收窄对不上）。四块：
  * - 浏览器内回调 readFrameAttributes：经 frameElement().evaluate 注入
  *   页面执行，读出 iframe 元素在父文档内的 id / name / title 与
  *   nth-of-type 路径。函数体必须自包含——引用本模块的任何函数、常量
@@ -23,12 +23,29 @@
  *   frameset 页无 body）与无 ref 的空快照跳过；主 frame 永不探测（其
  *   探测会被挂起的子 frame 拖满超时，且锚点前缀取自快照结构）；page
  *   没有探测面（既有替身 page 无 frames()）按「页面没有 iframe」返回
- *   空表。
+ *   空表；
+ * - 标注与图例 annotateSnapshotFrames（Task 3）：给解析出的 aria 表元素
+ *   标注所在 frame 的路径（AriaElement.frames）并生成 frame 图例。锚点=
+ *   快照目标所在的 frame（anchorPath，主 frame 传空数组），不探测，规则
+ *   四条——①锚点前缀 anchorKeyOf：不在 iframe 行下的元素（inFrame !==
+ *   true）的前缀集合恰有一个才取（主 frame 首个文档是空串），没有这类
+ *   元素或前缀不止一个 → undefined；②待探测前缀 nestedKeysOf：iframe 行
+ *   下的元素里前缀非空且不等于锚点前缀的——空串永不进探测集合（Task 2
+ *   审阅留下的调用方约束：keys 混进空串会被 ref 形态不符的子 frame 顶
+ *   替解释），待探测集合为空时不触达 page；③标注 withFramePath：iframe
+ *   行下的元素取探测表里本元素前缀的路径，其余元素在前缀等于锚点前缀
+ *   时取锚点路径——路径未知不写 frames 键，主 frame 首个文档（锚点路径
+ *   空数组且前缀空串）也不写、元素保持原形，其余写 frames: path（返回
+ *   新对象，入参元素不改写）；④图例：锚点前缀非空时排最前一条（锚点
+ *   路径空数组显示「主页面」），其后是探测表里的条目、按编号（f 后的
+ *   数字）升序，条目以 "; " 连接，没有条目是空串。
  */
 import type { Frame, Page } from "playwright-core";
 import {
   FRAME_PATH_MAX_DEPTH,
   frameKeyOfRef,
+  framePathLabel,
+  type AriaElement,
   type FramePath,
   type LocatorChain,
   type PlaywrightPageLike,
@@ -276,4 +293,115 @@ export async function probeFrameKeys(
   );
   const settled = Promise.allSettled(probes).then(() => state.found);
   return Promise.race([settled, state.emptied.then(() => state.found)]);
+}
+
+/** 快照标注产物（Task 3）：带 frames 的 aria 表元素 + frame 图例文本 */
+export interface SnapshotFrames {
+  elements: AriaElement[];
+  /** 图例条目以 "; " 连接；没有条目时空串 */
+  legend: string;
+}
+
+/** 一次标注的上下文：锚点（快照目标所在 frame）的前缀与路径、探测表 */
+interface FrameAnnotateContext {
+  /** 锚点前缀：不在 iframe 行下的元素前缀一致时才有，否则 undefined */
+  anchorKey: string | undefined;
+  /** 锚点路径：主 frame 是空数组 */
+  anchorPath: FramePath;
+  /** 探测表：iframe 行下元素的 frame 前缀 → frame 路径（折不出的不在表里） */
+  found: ReadonlyMap<string, FramePath>;
+}
+
+/** 锚点前缀：不在 iframe 行下的元素（inFrame !== true）的前缀集合恰有一个
+ *  → 取它（主 frame 首个文档是空串）；没有这类元素、或前缀不止一个 →
+ *  undefined（锚点不探测——前缀直接从快照结构读） */
+function anchorKeyOf(parsed: readonly AriaElement[]): string | undefined {
+  const keys = new Set(
+    parsed
+      .filter((el) => el.inFrame !== true)
+      .map((el) => frameKeyOfRef(el.ref)),
+  );
+  const [only] = keys;
+  return keys.size === 1 ? only : undefined;
+}
+
+/** 待探测前缀：iframe 行下的元素里，前缀非空且不等于锚点前缀的。空串永不
+ *  进集合——probeFrameKeys 的 keys 不收空串（否则会被 ref 形态不符的子
+ *  frame 顶替解释）；锚点前缀不探测（前缀取自快照结构），故同样排除 */
+function nestedKeysOf(
+  parsed: readonly AriaElement[],
+  anchorKey: string | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  for (const el of parsed) {
+    const key = frameKeyOfRef(el.ref);
+    if (el.inFrame === true && key !== "" && key !== anchorKey) keys.add(key);
+  }
+  return keys;
+}
+
+/** 元素标注：路径 = iframe 行下的元素取探测表里本元素前缀的路径，其余
+ *  元素在前缀等于锚点前缀时取锚点路径。路径未知不写 frames 键；主 frame
+ *  首个文档（锚点路径空数组且前缀空串）也不写——元素保持原形（原对象
+ *  原样返回，入参不改写）；其余写 frames: path（返回新对象） */
+function withFramePath(
+  el: AriaElement,
+  ctx: FrameAnnotateContext,
+): AriaElement {
+  const key = frameKeyOfRef(el.ref);
+  let path: FramePath | undefined;
+  if (el.inFrame === true) path = ctx.found.get(key);
+  else if (key === ctx.anchorKey) path = ctx.anchorPath;
+  if (path === undefined || (path.length === 0 && key === "")) return el;
+  return { ...el, frames: path };
+}
+
+/** 前缀的编号（"f12" → 12）：图例按编号升序——字典序会把 f10 排到 f9 前 */
+function keyNumber(key: string): number {
+  return Number(key.slice(1));
+}
+
+/** 图例组装：锚点前缀非空时排最前一条（anchorEntry），其后是探测表里的
+ *  条目、按编号升序。条目以 "; " 连接，没有条目 → 空串 */
+function frameLegend(ctx: FrameAnnotateContext): string {
+  const probed = [...ctx.found]
+    .sort(([a], [b]) => keyNumber(a) - keyNumber(b))
+    .map(([key, path]) => `${key}=${framePathLabel(path)}`);
+  const hasAnchor = ctx.anchorKey !== undefined && ctx.anchorKey !== "";
+  return [...(hasAnchor ? [anchorEntry(ctx)] : []), ...probed].join("; ");
+}
+
+/** 锚点图例条目 `锚点前缀=路径标签`——锚点路径空数组（主 frame）显示「主页面」 */
+function anchorEntry(ctx: FrameAnnotateContext): string {
+  const label =
+    ctx.anchorPath.length > 0 ? framePathLabel(ctx.anchorPath) : "主页面";
+  return `${ctx.anchorKey}=${label}`;
+}
+
+/**
+ * aria 表元素标注 + frame 图例（PA 批 3 Task 3，规则见文件头）。
+ * - parsed：parseAriaSnapshot 的产物——需要标注的元素返回带 frames 的新
+ *   对象，其余原对象原样返回（入参不改写）；
+ * - anchorPath：快照目标所在 frame 的路径（主 frame 传空数组）；
+ * - probeTimeoutMs：探测限时（与快照同值）。
+ * 待探测前缀为空时不触达 page——页面没有 iframe 时零探测，既有替身
+ * page（无探测面）照常可用。
+ */
+export async function annotateSnapshotFrames(
+  page: PlaywrightPageLike | FrameProbePage,
+  parsed: readonly AriaElement[],
+  anchorPath: FramePath,
+  probeTimeoutMs: number,
+): Promise<SnapshotFrames> {
+  const anchorKey = anchorKeyOf(parsed);
+  const found = await probeFrameKeys(
+    page,
+    nestedKeysOf(parsed, anchorKey),
+    probeTimeoutMs,
+  );
+  const ctx: FrameAnnotateContext = { anchorKey, anchorPath, found };
+  return {
+    elements: parsed.map((el) => withFramePath(el, ctx)),
+    legend: frameLegend(ctx),
+  };
 }

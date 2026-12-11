@@ -32,6 +32,15 @@
  *   失效），定向快照按 ref 增补（upsertAriaTable：后到者覆盖同 ref
  *   条目，其余保持原序；元素对象原样合并，inFrame 条目保留）——先整
  *   页后定向下钻时旧 ref 仍可按 ref 操作；
+ * - PA 批 3（Task 3）：snapshot 认识 iframe——aria 表元素带 frames（锚点
+ *   frame 的元素：主 frame 首个文档不写键、整页导航后 frames: []；iframe
+ *   行下的元素：探测到的路径，探测无果不写）；返回末尾另起一行附
+ *   「[frame 图例] fN=<路径标签>」（锚点条目排最前、探测条目按编号升序，
+ *   超限截断时仍排在截断提示之后；没有条目不附）；新增 frames 入参
+ *   （只取该 frame 的快照，与 locators 同传时 locators 在该 frame 内定位；
+ *   frames 非空同样按定向增补 aria 表）；探测只针对 iframe 行下元素的
+ *   前缀，锚点前缀取自快照结构——主 frame 首个文档（ref 无前缀）零探测、
+ *   不写 frames 键、不附图例，返回与此前逐字一致；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -69,20 +78,24 @@ import { z } from "zod";
 import {
   ariaToLocatorChain,
   baselineFileName,
+  FRAME_PATH_MAX_DEPTH,
   makePlaywrightDriver,
   mergeVars,
   parseAriaSnapshot,
   parseCaseConfig,
   parseSteps,
   resolveLocator,
+  resolveScope,
   runTestSteps,
   serializeCaseConfig,
   serializeSteps,
   type AriaElement,
+  type FramePath,
   type LocatorHint,
   type LocatorChain,
   type PlaywrightLocatorLike,
   type PlaywrightPageLike,
+  type PlaywrightScopeLike,
   type StepOutcome,
   type UitestCaseConfig,
   type UitestDriver,
@@ -94,6 +107,7 @@ import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
 import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
+import { annotateSnapshotFrames } from "./uitest-frame";
 import type UitestRepo from "./uitest.repo";
 import {
   CREDENTIAL_FIELD,
@@ -186,6 +200,17 @@ function truncateSnapshotFeed(raw: string): string {
   return raw.slice(0, cut < 0 ? SNAPSHOT_FEED_MAX_CHARS : cut);
 }
 
+/** 快照回喂（PA 批 3 Task 3）：超 16KB 截断与提示照旧；frame 图例非空时
+ *  在末尾另起一行追加——排在截断提示之后（图例是整份快照的 frame 索引，
+ *  aria 表按全文标注，不随正文截断丢失） */
+function buildSnapshotFeed(raw: string, legend: string): string {
+  const feed =
+    raw.length > SNAPSHOT_FEED_MAX_CHARS
+      ? `${truncateSnapshotFeed(raw)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
+      : raw;
+  return legend === "" ? feed : `${feed}\n[frame 图例] ${legend}`;
+}
+
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞；
  *  与 uitest-ipc 同款单份各持（两文件互不 import 内部助手）） */
 function isEnoent(cause: unknown): boolean {
@@ -193,9 +218,9 @@ function isEnoent(cause: unknown): boolean {
 }
 
 /** 快照目标解析结果（PA 批 1 Task 3）：ok=可取快照的 locator 面，
- *  targeted=是否定向（非空 locators；Task 4 aria 表更新规则按此分支，
- *  execute 不重算——两处判定不漂移）；ok=false 时 result 为受控 fail
- *  （照 SessionResolution 先例） */
+ *  targeted=是否定向（非空 locators，或非空 frames——PA 批 3 Task 3；
+ *  Task 4 aria 表更新规则按此分支，execute 不重算——两处判定不漂移）；
+ *  ok=false 时 result 为受控 fail（照 SessionResolution 先例） */
 type SnapshotTargetResolution =
   | { ok: true; targeted: boolean; target: AriaSnapshotFace }
   | { ok: false; result: ReturnType<typeof fail> };
@@ -217,32 +242,32 @@ function snapshotTargetFailure(message: string): SnapshotTargetResolution {
   return { ok: false, result: fail(message) };
 }
 
-/**
- * 快照目标解析（PA 批 1 Task 3 定向与深度参数）：locators 非空数组=
- * 定向取该元素子树——resolveLocator 链内首个 count()>0 者胜出，唯一
- * 性由解析后的 count() 复判（>1 fail 细化建议 css :nth-child/改取容
- * 器），零命中（「定位链未命中」）fail 受控文案；count() 与解析同进
- * 一个 try——解析与计数间页面导航抛错（Execution context was
- * destroyed 等）走同一条受控文案；空数组/缺省=整页 body。ok 分支带
- * targeted 透传「是否定向」（execute 据此分支 aria 表更新——Task 4）。
- */
-async function resolveSnapshotTarget(
-  page: PlaywrightPageLike,
-  locators: LocatorChain | undefined,
+/** 快照目标解析失败的受控 fail（解析抛错）：PA 批 3 Task 3 起进入 frame
+ *  与定向链解析两处共用——frame 路径的永久性错误（UitestFrameError，
+ *  如某层指向非 iframe）本阶段也走这条文案，轮询窗与措辞归 Task 5 */
+function snapshotResolveFailure(cause: unknown): SnapshotTargetResolution {
+  return snapshotTargetFailure(
+    `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
+  );
+}
+
+/** 定向链解析（chain 非空；PA 批 1 Task 3，PA 批 3 抽出并改在作用域内
+ *  定位）：resolveLocator 链内首个 count()>0 者胜出，唯一性由解析后的
+ *  count() 复判（>1 fail 细化建议 css :nth-child/改取容器），零命中
+ *  （「定位链未命中」）fail 受控文案；count() 与解析同进一个 try——解析
+ *  与计数间页面导航抛错（Execution context was destroyed 等）走同一条
+ *  受控文案 */
+async function resolveDirectedChain(
+  scope: PlaywrightScopeLike,
+  chain: LocatorChain,
 ): Promise<SnapshotTargetResolution> {
-  const chain = locators ?? [];
-  if (chain.length === 0) {
-    return snapshotTarget(false, page.locator("body"));
-  }
   let locator: PlaywrightLocatorLike;
   let n: number;
   try {
-    locator = await resolveLocator(page, chain);
+    locator = await resolveLocator(scope, chain);
     n = await locator.count();
   } catch (cause) {
-    return snapshotTargetFailure(
-      `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
-    );
+    return snapshotResolveFailure(cause);
   }
   if (n > 1) {
     return snapshotTargetFailure(
@@ -250,6 +275,34 @@ async function resolveSnapshotTarget(
     );
   }
   return snapshotTarget(true, locator);
+}
+
+/**
+ * 快照目标解析（PA 批 1 Task 3 定向与深度参数；PA 批 3 Task 3 加
+ * frames）：先按 frames 经 resolveScope 逐层进 frame（空数组 = page 本身，
+ * 零定位调用；解析抛错——含 frame 路径的永久性错误——一并走受控文案，
+ * 轮询窗归 Task 5）；locators 非空数组=定向取该元素子树、在该 frame 内
+ * 定向（resolveDirectedChain）；空数组/缺省=该 frame 的整页 body。ok
+ * 分支带 targeted 透传「是否定向」（locators 或 frames 非空；execute 据此
+ * 分支 aria 表更新——Task 4）。
+ */
+async function resolveSnapshotTarget(
+  page: PlaywrightPageLike,
+  locators: LocatorChain | undefined,
+  frames: FramePath,
+): Promise<SnapshotTargetResolution> {
+  const chain = locators ?? [];
+  const targeted = chain.length > 0 || frames.length > 0;
+  let scope: PlaywrightScopeLike;
+  try {
+    scope = await resolveScope(page, frames);
+  } catch (cause) {
+    return snapshotResolveFailure(cause);
+  }
+  if (chain.length === 0) {
+    return snapshotTarget(targeted, scope.locator("body"));
+  }
+  return resolveDirectedChain(scope, chain);
 }
 
 /**
@@ -464,6 +517,13 @@ const locatorHintSchema: z.ZodType<LocatorHint> = z.discriminatedUnion("by", [
 ]);
 const locatorChainSchema = z.array(locatorHintSchema);
 const actChainSchema = locatorChainSchema.min(1);
+/** frame 路径入参（PA 批 3 Task 3；uitest_snapshot 与 Task 4 的三个工具
+ *  同用）：每层一条定位链、至少一条 hint，最多 FRAME_PATH_MAX_DEPTH 层；
+ *  空数组 = 主 frame（合法），缺省同 */
+const framePathToolSchema = z
+  .array(locatorChainSchema.min(1, "frame 路径每一层须至少一条定位 hint"))
+  .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
+  .optional();
 
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const { host, repo } = deps;
@@ -614,18 +674,23 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
 
   const snapshot: ToolDefinition<{
     locators?: LocatorChain;
+    frames?: FramePath;
     depth?: number;
   }> = {
     name: "uitest_snapshot",
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
       "页面变化（导航/刷新）后 ref 失效需重拍" +
-      "；iframe 内的元素暂不支持操作（按 ref 或传 locators 都定位不到，请勿重试）" +
+      "；iframe 内的元素带 frame 前缀，返回末尾的 [frame 图例] 给出各前缀对应的 frame 路径" +
+      "——按 ref 可直接操作，直供时把该路径作为 frames 传入" +
       "；大页面可先传 depth:3 看结构，再用 locators 定向子树下钻（locators 须唯一命中）",
     parameters: z.object({
       locators: locatorChainSchema
         .optional()
         .describe("只取该元素的子树，须唯一命中，缺省整页"),
+      frames: framePathToolSchema.describe(
+        "只取该 frame（缺省主 frame）；与 locators 同传时 locators 在该 frame 内定位",
+      ),
       depth: z
         .number()
         .int()
@@ -640,7 +705,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
-      const resolution = await resolveSnapshotTarget(s.page, args.locators);
+      const frames = args.frames ?? [];
+      const resolution = await resolveSnapshotTarget(
+        s.page,
+        args.locators,
+        frames,
+      );
       if (!resolution.ok) return resolution.result;
       let raw: string;
       try {
@@ -654,7 +724,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           `读取页面快照失败: ${describeCause(cause)}——可用 depth 调浅或 locators 定向后重试`,
         );
       }
-      const parsed = parseAriaSnapshot(raw);
+      // PA 批 3 Task 3：标注各元素所在 frame 的路径并生成图例——锚点是
+      // 快照目标所在的 frame（frames，缺省主 frame）；主 frame 首个文档
+      // （ref 无前缀、页面无 iframe）零探测、零标注、不附图例
+      const annotated = await annotateSnapshotFrames(
+        s.page,
+        parseAriaSnapshot(raw),
+        frames,
+        SNAPSHOT_TIMEOUT_MS,
+      );
       // aria 表更新规则（PA 批 1 Task 4）：整页快照整体替换（旧 ref 全
       // 失效——页面可能已整页变化）；定向快照按 ref 增补（先整页后下
       // 钻时整页拿到的旧 ref 仍可按 ref 操作）。定向与否取 resolution
@@ -662,12 +740,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       ariaTable.set(
         s.sessionId,
         resolution.targeted
-          ? upsertAriaTable(ariaTable.get(s.sessionId), parsed)
-          : parsed,
+          ? upsertAriaTable(ariaTable.get(s.sessionId), annotated.elements)
+          : annotated.elements,
       );
-      return raw.length > SNAPSHOT_FEED_MAX_CHARS
-        ? `${truncateSnapshotFeed(raw)}\n…（快照超 16KB 已截断：共 ${raw.length} 字符——可用 locators 定向子树，或 depth 调浅后重拍）`
-        : raw;
+      return buildSnapshotFeed(raw, annotated.legend);
     },
   };
 

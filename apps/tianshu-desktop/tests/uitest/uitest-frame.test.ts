@@ -1,6 +1,6 @@
 /**
- * uitest-frame 单测（PA 批 3 Task 2，spec §5 iframe 感知）：frame 路径折算
- * 与 ref 前缀探测，三块——
+ * uitest-frame 单测（PA 批 3 Task 2 / Task 3，spec §5 iframe 感知）：frame
+ * 路径折算、ref 前缀探测与 aria 表标注，四块——
  * - 浏览器内回调的离线直调：readFrameAttributes 本就自包含（经
  *   frameElement().evaluate 注入页面执行），单测直接传假 DOM 节点——
  *   nth-of-type 路径生成（路径从 html 的子元素起算、同标签兄弟唯一不写
@@ -13,12 +13,20 @@
  *   各自路径；待解释前缀全部折算完即返回（不等挂起的探测，返回的表
  *   不再被追加——折算结束才移出待解释集合）、探测抛错/空快照跳过、
  *   折不出与 frame 已分离都算解释完、全部探测结束也返回、主 frame 不被
- *   探测、page 无探测面（既有替身 page）→ 空表。
+ *   探测、page 无探测面（既有替身 page）→ 空表；
+ * - 标注与图例（Task 3）：annotateSnapshotFrames——锚点前缀取自快照结构
+ *   （不在 iframe 行下的元素前缀一致才取）、主 frame 首个文档元素保持
+ *   原形且不探测、iframe 行下的元素带探测到的路径而 iframe 行自身与主
+ *   页面元素不带、主 frame 整页导航后主页面元素 frames: [] 且图例
+ *   「fN=主页面」、锚点是子 frame 时带锚点路径、探测无果不写不列、
+ *   前缀不一致都不写。
  * 页面 / frame 全是替身（tests/lib/uitest-frame-fake 的 makeFrameWorld），
  * 不起真浏览器。
  */
 import { describe, expect, it } from "vitest";
+import { parseAriaSnapshot } from "@tianshu/core";
 import {
+  annotateSnapshotFrames,
   framePathOf,
   probeFrameKeys,
   readFrameAttributes,
@@ -322,5 +330,132 @@ describe("probeFrameKeys", () => {
     expect(await probeFrameKeys({} as never, new Set(["f1"]), 5000)).toEqual(
       new Map(),
     );
+  });
+});
+
+const WHOLE = [
+  '- button "顶层按钮" [ref=e2]',
+  "- iframe [ref=e3]:",
+  "  - generic [ref=f1e1]:",
+  '    - button "外层按钮" [ref=f1e2]',
+  "    - iframe [ref=f1e3]:",
+  '      - button "内层按钮" [ref=f6e2]',
+].join("\n");
+const twoLevelWorld = () =>
+  makeFrameWorld([
+    {
+      probe: "- generic [ref=f1e1]:",
+      attrs: { id: "outer" },
+      hits: { "#outer": 1 },
+    },
+    {
+      parent: 0,
+      probe: '- button "x" [ref=f6e2]',
+      attrs: { id: "nested" },
+      hits: { "#nested": 1 },
+    },
+  ]);
+
+describe("annotateSnapshotFrames", () => {
+  it("主 frame 首个文档（无前缀、无 iframe）：元素原样返回，不写 frames 键，不探测", async () => {
+    const parsed = parseAriaSnapshot('- button "登录" [ref=e5]');
+    const world = twoLevelWorld();
+    const out = await annotateSnapshotFrames(world.page, parsed, [], 5000);
+    expect(out).toEqual({ elements: parsed, legend: "" });
+    expect(world.probes).toEqual([0, 0]);
+  });
+
+  it("整页快照：iframe 行下的元素带探测到的路径，iframe 行自身与主页面元素不带；图例按编号升序", async () => {
+    const out = await annotateSnapshotFrames(
+      twoLevelWorld().page,
+      parseAriaSnapshot(WHOLE),
+      [],
+      5000,
+    );
+    expect(out.elements).toEqual([
+      { ref: "e2", role: "button", name: "顶层按钮" },
+      { ref: "e3", role: "iframe" },
+      {
+        ref: "f1e1",
+        role: "generic",
+        inFrame: true,
+        frames: [[css("#outer")]],
+      },
+      {
+        ref: "f1e2",
+        role: "button",
+        name: "外层按钮",
+        inFrame: true,
+        frames: [[css("#outer")]],
+      },
+      { ref: "f1e3", role: "iframe", inFrame: true, frames: [[css("#outer")]] },
+      {
+        ref: "f6e2",
+        role: "button",
+        name: "内层按钮",
+        inFrame: true,
+        frames: [[css("#outer")], [css("#nested")]],
+      },
+    ]);
+    expect(out.legend).toBe("f1=#outer; f6=#outer > #nested");
+  });
+
+  it("主 frame 整页导航后：主页面元素 frames: []，图例首项 fN=主页面", async () => {
+    const parsed = parseAriaSnapshot('- button "第二页按钮" [ref=f3e4]');
+    const out = await annotateSnapshotFrames({} as never, parsed, [], 5000);
+    expect(out).toEqual({
+      elements: [
+        { ref: "f3e4", role: "button", name: "第二页按钮", frames: [] },
+      ],
+      legend: "f3=主页面",
+    });
+  });
+
+  it("锚点是子 frame（frames 入参）：不在 iframe 行下的元素带锚点路径", async () => {
+    const parsed = parseAriaSnapshot('- button "内层按钮" [ref=f6e2]');
+    const out = await annotateSnapshotFrames(
+      {} as never,
+      parsed,
+      [[css("#outer")], [css("#nested")]],
+      5000,
+    );
+    expect(out.elements).toEqual([
+      {
+        ref: "f6e2",
+        role: "button",
+        name: "内层按钮",
+        frames: [[css("#outer")], [css("#nested")]],
+      },
+    ]);
+    expect(out.legend).toBe("f6=#outer > #nested");
+  });
+
+  it("探测无果的前缀：元素不写 frames、图例不列", async () => {
+    const out = await annotateSnapshotFrames(
+      {} as never,
+      parseAriaSnapshot(WHOLE),
+      [],
+      5000,
+    );
+    expect(out.elements.find((e) => e.ref === "f6e2")).toEqual({
+      ref: "f6e2",
+      role: "button",
+      name: "内层按钮",
+      inFrame: true,
+    });
+    expect(out.legend).toBe("");
+  });
+
+  it("不在 iframe 行下的元素前缀不一致 → 都不写 frames、图例为空", async () => {
+    const parsed = parseAriaSnapshot(
+      '- button "a" [ref=e2]\n- button "b" [ref=f3e4]',
+    );
+    const out = await annotateSnapshotFrames(
+      twoLevelWorld().page,
+      parsed,
+      [],
+      5000,
+    );
+    expect(out).toEqual({ elements: parsed, legend: "" });
   });
 });

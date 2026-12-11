@@ -1079,6 +1079,80 @@ describe("uitest_act", () => {
     }>;
     expect(steps.map((s) => s.kind)).toEqual(["goto"]);
   });
+
+  // 下面五条是 Task 4 审阅前补的判别用例（实现者做变异验证发现：上面 8 条对 5 个实现点
+  // 没有判别力——路径未确定判定的两个析取条件各删一个不红、空数组落键不红、
+  // 同传检查挪后不红、frames 键序不对不红）。前四条放「uitest_act」，最后一条放「uitest_save_case」。
+
+  it("iframe 行下的元素即使 ref 无前缀、路径未确定 → 同样拒绝，不落到主 frame", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=e3]',
+    });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e3",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("所在 iframe 的路径未能确定");
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("带 f 前缀却不在 iframe 行下、路径未确定（顶层元素前缀不一致）→ 拒绝", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "甲" [ref=f3e4]\n- button "乙" [ref=f5e6]',
+    });
+    const { byName } = await prepared(page);
+    for (const ref of ["f3e4", "f5e6"]) {
+      const out = await byName("uitest_act").execute(CTX, {
+        action: "click",
+        ref,
+      });
+      expect(isToolError(out), ref).toBe(true);
+      expect(toolResultText(out), ref).toContain("所在 iframe 的路径未能确定");
+    }
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("ref 未命中时与 frames 同传 → 仍报「不可同传」（检查先于查表）", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e404",
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+    expect(toolResultText(out)).not.toContain("未命中");
+  });
+
+  it("条目 frames: [] 与直供 frames: [] → 步骤都不落 frames 键", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "第二页按钮" [ref=f3e4]',
+    });
+    const { byName, repo } = await prepared(page);
+    await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e4" });
+    await byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+      frames: [],
+    });
+    await byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(repo.createCase.mock.calls[0][0].stepsJson);
+    expect(steps[1]).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "role", role: "button", name: "第二页按钮" }],
+    });
+    expect(steps[2]).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+  });
 });
 
 describe("uitest_extract", () => {
@@ -1325,6 +1399,52 @@ describe("uitest_save_case", () => {
       locators: [{ by: "role", role: "button", name: "框内" }],
       frames: [[{ by: "css", selector: "#outer" }]],
     });
+  });
+
+  it("PA 批 3：步骤对象里 frames 键紧跟 locators", async () => {
+    const page = makeFramePage(
+      '- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]',
+    );
+    const harness = makeHarness({
+      page,
+      ephemeralPage: makeFramePage(ARIA_SAMPLE),
+    });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "fill", ref: "f5e2", value: "x" });
+    await harness.byName("uitest_expect").execute(CTX, {
+      matcher: "visible",
+      args: {},
+      locators: [{ by: "role", role: "button" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+      timeoutMs: 500,
+    });
+    const out = await harness
+      .byName("uitest_save_case")
+      .execute(CTX, { name: "t" });
+    expect(isToolError(out)).toBe(false);
+    const steps = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    );
+    expect(Object.keys(steps[1])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "frames",
+      "value",
+    ]);
+    expect(Object.keys(steps[2])).toEqual([
+      "kind",
+      "matcher",
+      "args",
+      "locators",
+      "frames",
+      "timeoutMs",
+    ]);
   });
 
   it("验证全绿：回喂文案含通过率；run 时序 createRun→recordStepResult→finishRun；ephemeral 必 close", async () => {

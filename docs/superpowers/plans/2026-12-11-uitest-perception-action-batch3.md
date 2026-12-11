@@ -84,6 +84,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 改任何被测试钉住的文案之前，先在该测试文件里搜钉子，别截断搜索输出（批 2 的 P2-7 修复在这里漏过一条）。
 - **每条新用例提交前做一次变异验证**：把对应的实现临时改错，确认这条用例会红，再改回；变异体不得进提交，结果写进报告。Task 2、3、4 各出过一次「计划里的用例看着对、实现对改错也照样全绿」——夹具里几个条件恰好同时成立，删掉任一个都不红。
 - 计划里的测试代码块与 prettier 冲突时（`npm run lint` 的 `prettier/prettier` 是 error 级），以 prettier 的格式化结果为准——只重排换行，语句、数值、文案不变；在报告里注明。
+- 变异验证的还原不要用 `git checkout -- <文件>` 或 `git restore`（会把工作树里未提交的改动一并抹掉——Task 6 的实现者出过一次）：用反向 Edit 改回去，再比对哈希或 `git diff`。变异验证在提交**之前**完成。
 
 ---
 
@@ -1486,7 +1487,7 @@ git commit -m "feat(uitest): PA 批3 Task 6——步骤摘要带 frame 前缀"
 
 **Files:**
 - Create: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/frame-path-editor.tsx`
-- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx:1-27`（文件头注释）、`:30-46`（import）、`:117-224`（`stepIncompleteReason`）、`:507-712`（`ActForm` / `ExtractForm` / `ExpectForm`）、`:742-876`（`WaitForm`）
+- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx:1-27`（文件头注释）、`:28-46`（import）、`:124-225`（`stepIncompleteReason`）、`:499-711`（`ActForm` / `ExtractForm` / `ExpectForm`）、`:734-869`（`WaitForm`）
 - Modify: `apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json`、`apps/tianshu-desktop/src-react/i18n/locales/en-US/uitest.json`（`editor` 对象内，`fallbackTip` 之后）
 - Test: `apps/tianshu-desktop/tests/uitest/step-forms.test.tsx`（文件里已有直接测 `LocatorChainEditor` 的先例与受控装配 `renderControlled`，照用）
 
@@ -1615,9 +1616,20 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(stepIncompleteReason({ ...base, frames: [] })).toBeNull();
     expect(stepIncompleteReason(base)).toBeNull();
     expect(
-      stepIncompleteReason({ kind: "expect", matcher: "visible", locators: [], args: {}, frames: [[]]] }),
+      stepIncompleteReason({ kind: "expect", matcher: "visible", locators: [css("#n")], args: {}, frames: [[]]] }),
     ).toBe("reasonFrameLevel");
     expect(stepIncompleteReason({ ...base, action: "scroll", frames: [[css("")]] })).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "extract", name: "n", schemaHint: "s", frames: [[]] }),
+    ).toBe("reasonFrameLevel");
+    expect(
+      stepIncompleteReason({
+        kind: "wait", for: "selector", locators: [css("#x")], frames: [[css("")]],
+      }),
+    ).toBe("reasonFrameValue");
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "url", args: { contains: "a" }, frames: [[]] }),
+    ).toBeNull();
   });
 });
 ```
@@ -1629,14 +1641,14 @@ Expected: FAIL——`frame-path-editor` 模块不存在；表单里没有框架�
 
 - [ ] **Step 3: 实现**
 
-- `frame-path-editor.tsx`：`FrameLevelRow`（层号文案 `t("uitest:editor.frameLevel", { index })`、移除按钮、该层的 `LocatorChainEditor`）+ `FramePathEditor`（标题 `frameSection`、说明 `frameTip`、各层、未满 `FRAME_PATH_MAX_DEPTH` 时的添加按钮）。外框 `rounded-lg border border-border/50 p-3 space-y-2`；按钮沿用 `locator-chain-editor.tsx` 的按钮样式类；`data-testid` 用测试里的名字。
+- `frame-path-editor.tsx`：`FrameLevelRow`（层号文案 `t("uitest:editor.frameLevel", { index })`——`index` 取 1 基（第 1 层是最外层）、移除按钮、该层的 `LocatorChainEditor`，不传 `onPick`——frame 内拾取要录制器的 frame 上下文，属批 5）+ `FramePathEditor`（标题 `frameSection`、说明 `frameTip`、各层、未满 `FRAME_PATH_MAX_DEPTH` 时的添加按钮）。外框 `rounded-lg border border-border/50 p-3 space-y-2`；按钮沿用 `locator-chain-editor.tsx` 的按钮样式类；`data-testid` 用测试里的名字。
 - i18n 两个文件加表里的七个键。
 - `step-forms.tsx`：`frameIncompleteReason(frames)`（`undefined` 或无问题 → `null`）；`stepIncompleteReason` 在 act（非 scroll）、extract、expect（非免定位）、wait（selector）四个分支的既有检查通过后调用它；`switchActAction(step, action)`（切到 scroll 清 `frames`，其余保留）；四个表单在各自的 `LocatorChainEditor` 之后挂 `<FramePathEditor frames={step.frames ?? []} onChange={(frames) => onChange(withOptionalKey(step, "frames", frames))} />`（ExpectForm 放在 `usesLocators` 里，WaitForm 放在 `for === "selector"` 里，ActForm 加 `step.action !== "scroll"` 条件）。文件头注释补 PA 批 3 一条。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/team-library-panel.test.tsx`
-Expected: PASS（`step-forms` 既有条数 + 8；另三个文件不变红）
+Expected: PASS（四个文件 166 + 8 = 174 条；`step-forms` 新增 8 条，另三个文件不变红）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

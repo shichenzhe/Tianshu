@@ -193,11 +193,12 @@
  *   interpolate.test 覆盖）。
  * - 路径 O「按 ref」场景（PA 批 3 Task 9，真 UitestHost 工具直调——路径 C
  *   同形）：跨站嵌套两层 iframe 上快照带 frame 图例（id 折 #id、仅 title
- *   折属性选择器、无属性折 nth-of-type 路径）；按 ref 的点击 / 断言 / 取值
- *   落在框内，顶层与中间层诱饵未被点；父文档插入无关节点后旧 ref 照常
- *   可用，同层再插一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后
- *   恢复；带 frames 的定向快照；保存后步骤带 frames 且验证重放全过；四层
- *   嵌套按 ref 被明确拒绝。
+ *   折属性选择器、无属性按兄弟序折路径；条目编号严格升序，各前缀映射到
+ *   各自的路径）；按 ref 的点击与随后直供带 frames 的断言 / 取值落在框内，
+ *   顶层与中间层诱饵未被点；父文档插入无关节点后旧 ref 照常可用，同层再插
+ *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
+ *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
+ *   拒绝并给出两条出路（顶层同名诱饵未被点）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -899,6 +900,13 @@ const FRAME_PLAIN_HTML = htmlPage(
  *  超出 frame 路径 3 层上限（FRAME_PATH_MAX_DEPTH） */
 const FRAME_DEEPEST_HTML = htmlPage('<button id="deepest">最深按钮</button>');
 
+/** PA 批 3 路径 O「按 ref」夹具：/deep1 顶层文档里的同名诱饵——与最里层
+ *  同名的「最深按钮」，点击改写 #deepest-marker。按 ref 被拒之后读回标记
+ *  未变，即直接证明没有落到主 frame 去点同名元素 */
+const FRAME_DEEPEST_DECOY =
+  '<span id="deepest-marker">未点</span>' +
+  "<button onclick=\"document.getElementById('deepest-marker').textContent='诱饵被点'\">最深按钮</button>";
+
 interface TestPageServer {
   port: number;
   close(): Promise<void>;
@@ -951,17 +959,45 @@ function isPng(buf: Buffer): boolean {
 const lastLine = (text: string): string =>
   text.slice(text.lastIndexOf("\n") + 1);
 
-/** frame 图例（`[frame 图例] fN=<路径标签>; fM=<路径标签>`，PA 批 3 Task 3）
- *  的各条路径标签——去掉 `f数字=` 前缀、保持图例原序（要排序由调用方做）；
- *  末行不是图例时空数组 */
-function legendPaths(feed: string): string[] {
+/** frame 图例的各条目原文（`fN=<路径标签>`，PA 批 3 Task 3）——保持图例
+ *  原序；末行不是图例时空数组 */
+function legendEntries(feed: string): string[] {
   const line = lastLine(feed);
   if (!line.startsWith("[frame 图例] ")) return [];
-  return line
-    .slice("[frame 图例] ".length)
-    .split("; ")
-    .map((entry) => entry.replace(/^f\d+=/, ""));
+  return line.slice("[frame 图例] ".length).split("; ");
 }
+
+/** frame 图例的各条路径标签——去掉 `f数字=` 前缀、保持图例原序（要排序由
+ *  调用方做）；末行不是图例时空数组 */
+function legendPaths(feed: string): string[] {
+  return legendEntries(feed).map((entry) => entry.replace(/^f\d+=/, ""));
+}
+
+/** frame 图例的「前缀 → 路径标签」映射（PA 批 3 终审修复波），保持图例原序
+ *  ——ref 的 frame 前缀与图例编号的对应靠它断言（图例把某条路径记在另一个
+ *  编号下时，只比路径集合的断言照样绿）；末行不是图例时空映射 */
+function legendMap(feed: string): Map<string, string> {
+  return new Map(
+    legendEntries(feed).map((entry) => {
+      const eq = entry.indexOf("=");
+      return [entry.slice(0, eq), entry.slice(eq + 1)];
+    }),
+  );
+}
+
+/** 图例条目的编号是否严格升序（锚点条目若有排最前——本文件的图例场景都
+ *  没有锚点条目） */
+function legendAscending(feed: string): boolean {
+  const numbers = legendEntries(feed).map((entry) =>
+    Number(/^f(\d+)=/.exec(entry)?.[1]),
+  );
+  return numbers.every((n, i) => i === 0 || n > numbers[i - 1]);
+}
+
+/** ref 的 frame 前缀：`f5e12` → `f5`；无前缀的 ref（主 frame 首个文档，
+ *  如 `e5`）→ undefined */
+const refPrefix = (ref: string): string | undefined =>
+  /^(f\d+)e\d+$/.exec(ref)?.[1];
 
 /** 路径 A 九步全绿重放 */
 async function runPathA(
@@ -4486,7 +4522,8 @@ async function runPathN(
  *  目标元素）；顶层与中间层各放一组同 id 诱饵。/two 放两个同类 iframe（路径
  *  不唯一场景）。PA 批 3 路径 O「按 ref」另加三组页：/plain（普通框按钮 +
  *  计数 #c）、/ref（顶层嵌 #outer 与两个 /plain——仅 title 的与无属性的
- *  iframe）、/deep1…/deep4 → /deepest（四层嵌套，超出 frame 路径 3 层上限） */
+ *  iframe）、/deep1…/deep4 → /deepest（四层嵌套，超出 frame 路径 3 层上限；
+ *  /deep1 顶层文档另放一个同名的「最深按钮」诱饵） */
 async function startFrameServers(): Promise<{
   originA: string;
   close(): Promise<void>;
@@ -4500,8 +4537,10 @@ async function startFrameServers(): Promise<{
         '<button id="outer-btn" onclick="this.textContent=\'外层已点\'">外层按钮</button>',
     );
   });
-  // 中间层走 localhost：与顶层（127.0.0.1）跨站——进 frame、取 iframe 元素
-  // 属性、逐 frame 探测都要跨站点隔离边界照常
+  // 中间层走 localhost：与顶层（127.0.0.1）站点不同（跨站）——进 frame、取
+  // iframe 元素属性、逐 frame 探测都在跨站 iframe 上走；是否进程外未验证
+  // （launch 没覆盖 Playwright 缺省参数，E2E 不断言 frame 是否真被放进进程外
+  // iframe）
   const originB = `http://localhost:${serverB.port}`;
   const serverA = await startPageServer((url) => {
     const route = url.split("?")[0];
@@ -4510,9 +4549,13 @@ async function startFrameServers(): Promise<{
     if (route === "/deepest") return FRAME_DEEPEST_HTML;
     const deep = /^\/deep([1-4])$/.exec(route);
     if (deep) {
-      // 逐层嵌到 /deepest：l4 的下一层即最里层
+      // 逐层嵌到 /deepest：l4 的下一层即最里层；顶层文档另放同名诱饵
+      // （FRAME_DEEPEST_DECOY）
       const next = deep[1] === "4" ? "deepest" : `deep${Number(deep[1]) + 1}`;
-      return htmlPage(`<iframe id="l${deep[1]}" src="/${next}"></iframe>`);
+      const decoy = deep[1] === "1" ? FRAME_DEEPEST_DECOY : "";
+      return htmlPage(
+        `${decoy}<iframe id="l${deep[1]}" src="/${next}"></iframe>`,
+      );
     }
     const outer = `<iframe id="outer" src="${originB}/outer"></iframe>`;
     const body = FRAME_DECOY_BODY + '<div id="not-frame">主页面区块</div>';
@@ -4977,10 +5020,12 @@ const PLAIN_BUTTON_REF_RE = /- button "普通框按钮"[^\n]*\[ref=([^\]]+)\]/g;
  * 路径 O「按 ref」场景（PA 批 3 Task 9，spec §15）：真 UitestHost 工具直调
  * （路径 C 同形）在跨站嵌套两层 iframe 上验证会话工具的 frame 感知与按 ref
  * 操作。夹具 /ref 页：顶层诱饵 + #outer（跨站嵌 #nested → 内层按钮）+ 仅
- * title 的 /plain 框 + 无属性的 /plain 框。函数自己起夹具 server，finally
- * 里关会话（轨迹与 aria 表随 close 清空——不影响其后的场景）与 server。
+ * title 的 /plain 框 + 无属性的 /plain 框；/deep1 顶层文档另有同名的「最深
+ * 按钮」诱饵。函数自己起夹具 server，finally 里关会话（轨迹与 aria 表随
+ * close 清空——不影响其后的场景）与 server。
  * 判别要点：三层各有一个同 id 的 #n / 同名按钮，操作落在哪一层靠读回各
- * 层的值分辨；两个 /plain 框同文案，落在哪一个框靠各框自己的计数分辨。
+ * 层的值分辨；两个 /plain 框同文案，落在哪一个框靠各框自己的计数分辨；
+ * 图例是否把每条路径记在对的编号下，靠「ref 的前缀 → 图例路径」逐条比对。
  */
 async function runPathORef(deps: PathORefDeps): Promise<void> {
   const { ctx, runTool, actTool, host, calls } = deps;
@@ -4990,7 +5035,8 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
       fail(PATH_O_REF_LABEL, `期望${what}，实为：${JSON.stringify(actual)}`);
     }
   };
-  /** 数组断言（deepStrictEqual：长度与逐项都须相等） */
+  /** 数组断言（deepStrictEqual：长度与逐项都须相等）。失败信息带上期望值
+   *  与 deepStrictEqual 给出的差异——只有实为值时看不出差在哪个条目 */
   const checkList = (
     what: string,
     actual: unknown[],
@@ -4998,9 +5044,28 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
   ): void => {
     try {
       deepStrictEqual(actual, expected);
-    } catch {
-      fail(PATH_O_REF_LABEL, `期望${what}，实为：${JSON.stringify(actual)}`);
+    } catch (error) {
+      fail(
+        PATH_O_REF_LABEL,
+        `期望${what}（${JSON.stringify(expected)}），实为：${JSON.stringify(actual)}` +
+          (error instanceof Error ? `；${error.message}` : ""),
+      );
     }
+  };
+  /** 当前会话页。uitest_open 重开会话后要重新取——旧会话的 page 句柄随旧
+   *  会话关闭而失效。sessionId 声明类型 number | null（ToolContext）——null
+   *  即无会话页，与 forSession 返回 null 同落下一行失败 */
+  const sessionPage = (): Page => {
+    const session =
+      ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
+    if (!session) fail(PATH_O_REF_LABEL, "会话页不存在");
+    return session.page as unknown as Page;
+  };
+  /** ref 的 frame 前缀在图例里对应的路径标签（ref 无前缀、或前缀不在图例里
+   *  → undefined） */
+  const pathOfRef = (feed: string, ref: string): string | undefined => {
+    const prefix = refPrefix(ref);
+    return prefix === undefined ? undefined : legendMap(feed).get(prefix);
   };
   const servers = await startFrameServers();
   /** 最里层的两层路径（#outer → #nested）——act/expect/extract/快照共用 */
@@ -5009,16 +5074,19 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
     // 1. 打开 /ref、整页快照
     await runTool("uitest_open", { url: `${servers.originA}/ref` });
     const snap = await runTool("uitest_snapshot", {});
-    // 2. 图例：有 id 折 #id（两层各一条）、仅 title 折属性选择器、无属性折
-    //    nth-of-type 路径；首个文档的主页面元素无前缀、不进图例
+    // 2. 图例：有 id 折 #id（两层各一条）、仅 title 折属性选择器、无属性按
+    //    兄弟序折路径（同标签兄弟唯一时只写标签：body > div > iframe）；首个
+    //    文档的主页面元素无前缀、不进图例。条目编号严格升序，且各前缀映射
+    //    到各自的路径（只比路径集合分不出「记错编号」）
     checkList("图例四条（排序后）", legendPaths(snap).sort(), [
       "#outer",
       "#outer > #nested",
       "body > div > iframe",
       'iframe[title="标题框"]',
     ]);
-    // 3. 按 ref 点「内层按钮」：aria 表条目带探测出的两层路径，动作落在
-    //    框内；随后的断言带 frames 读框内 #n（落到任何一层诱饵都不含「1」）
+    check("首拍图例条目编号严格升序", legendAscending(snap), [
+      ...legendMap(snap).keys(),
+    ]);
     const innerRef = /- button "内层按钮" \[ref=([^\]]+)\]/.exec(snap)?.[1];
     if (!innerRef) {
       fail(
@@ -5026,6 +5094,30 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
         `未从快照解析出「内层按钮」的 ref：${snap.slice(0, 300)}`,
       );
     }
+    // 首拍里文档序两个「普通框按钮」：第一个在仅 title 的 iframe 里，第二个
+    // 在无属性 iframe 里（第 6 步按同一顺序取用）
+    const plainRefs = [...snap.matchAll(PLAIN_BUTTON_REF_RE)].map(
+      (match) => match[1],
+    );
+    check("整页快照里恰两个「普通框按钮」", plainRefs.length === 2, plainRefs);
+    // 上一行的长度守卫不成立即 fail（抛出）——前两个必在
+    check(
+      "「内层按钮」ref 的前缀映射到 #outer > #nested",
+      pathOfRef(snap, innerRef) === "#outer > #nested",
+      { ref: innerRef, legend: lastLine(snap) },
+    );
+    check(
+      '标题框按钮的前缀映射到 iframe[title="标题框"]',
+      pathOfRef(snap, plainRefs[0]) === 'iframe[title="标题框"]',
+      { ref: plainRefs[0], legend: lastLine(snap) },
+    );
+    check(
+      "无属性框按钮的前缀映射到 body > div > iframe",
+      pathOfRef(snap, plainRefs[1]) === "body > div > iframe",
+      { ref: plainRefs[1], legend: lastLine(snap) },
+    );
+    // 3. 按 ref 点「内层按钮」：aria 表条目带探测出的两层路径，动作落在
+    //    框内；随后的断言带 frames 读框内 #n（落到任何一层诱饵都不含「1」）
     await runTool("uitest_act", { action: "click", ref: innerRef });
     const expectMsg = await runTool("uitest_expect", {
       matcher: "text",
@@ -5077,20 +5169,10 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
     );
     // 6. 父文档结构变化下的路径健壮性与唯一性守卫——取无属性 iframe 那条
     //    路径。改动经 page.evaluate 直接做在顶层文档上（不经工具，不重拍）；
-    //    快照里文档序两个「普通框按钮」：第一个在仅 title 的 iframe 里，第二
-    //    个在无属性 iframe 里
-    const plainRefs = [...snap.matchAll(PLAIN_BUTTON_REF_RE)].map(
-      (match) => match[1],
-    );
-    check("整页快照里恰两个「普通框按钮」", plainRefs.length === 2, plainRefs);
-    // 上一行的长度守卫不成立即 fail（抛出）——这里取到的必是无属性框里的那个
+    //    两个「普通框按钮」的 ref 取自第 2 步的首拍（长度守卫在那里）
     const plainFrameRef = plainRefs[1];
-    // sessionId 声明类型 number | null（ToolContext）——null 即无会话页，
-    // 与 forSession 返回 null 同落下一行失败
-    const session =
-      ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
-    if (!session) fail(PATH_O_REF_LABEL, "会话页不存在");
-    const page = session.page as unknown as Page;
+    // 必是无属性框里的那个（文档序第二个）
+    const page = sessionPage();
     // 6a. 父文档插入无关节点（body 开头一个段落，不在 iframe 的路径上）：不
     //     重拍，旧 ref 照常可用——路径折算不含路径之外的节点
     await page.evaluate(() => {
@@ -5108,12 +5190,33 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
       plainCountAfterInsert,
     );
     // 6b. 同层再插一个 iframe：旧路径不再唯一——不重拍、按同一个旧 ref 操作
-    //     被明确拒绝（驱动判「命中 2 个元素」，不落到任何一个 frame）
-    await page.evaluate(() => {
-      document
-        .querySelector("div")
-        ?.insertAdjacentHTML("beforeend", '<iframe src="/plain"></iframe>');
-    });
+    //     被明确拒绝（驱动判「命中 2 个元素」，不落到任何一个 frame）。插入
+    //     在 page.evaluate 里建元素并等它的 load 事件——紧随其后的重拍里新框
+    //     的内容必已就绪，不靠时序
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve, reject) => {
+          const host = document.querySelector("div");
+          if (host === null) {
+            reject(new Error("/ref 页里找不到包着无属性 iframe 的 div"));
+            return;
+          }
+          const frame = document.createElement("iframe");
+          frame.src = "/plain";
+          // load 可能在 about:blank 的初始文档上先来一次——以框内文档里真有
+          // 按钮为准。只判 null：框内元素属于 iframe 自己的 realm，对本窗口的
+          // Element 做 instanceof 恒为 false
+          const onLoad = (): void => {
+            if (frame.contentDocument?.querySelector("#p") == null) {
+              return;
+            }
+            frame.removeEventListener("load", onLoad);
+            resolve();
+          };
+          frame.addEventListener("load", onLoad);
+          host.append(frame);
+        }),
+    );
     const ambiguous = await actTool.execute(ctx, {
       action: "click",
       ref: plainFrameRef,
@@ -5126,7 +5229,9 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
     );
     // 6c. 重拍：两个同标签 iframe 的路径折成 nth-of-type(1) / (2)，各自唯一；
     //     文档序第二个「普通框按钮」仍是原来那个框（新插入的排在它之后），
-    //     按新 ref 恢复可操作
+    //     按新 ref 恢复可操作。前缀 → 路径的映射逐条比对：旧 ref 的前缀
+    //     （frame 没重载，前缀不变）对到 nth-of-type(1)，新插入框的按钮对到
+    //     nth-of-type(2)；图例五条已蕴含第三个「普通框按钮」——恰三个
     const resnap = await runTool("uitest_snapshot", {});
     checkList("重拍后图例五条（排序后）", legendPaths(resnap).sort(), [
       "#outer",
@@ -5135,15 +5240,28 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
       "body > div > iframe:nth-of-type(2)",
       'iframe[title="标题框"]',
     ]);
+    check("重拍图例条目编号严格升序", legendAscending(resnap), [
+      ...legendMap(resnap).keys(),
+    ]);
+    check(
+      "旧 ref 的前缀映射到 body > div > iframe:nth-of-type(1)",
+      pathOfRef(resnap, plainFrameRef) === "body > div > iframe:nth-of-type(1)",
+      { ref: plainFrameRef, legend: lastLine(resnap) },
+    );
     const resnapRefs = [...resnap.matchAll(PLAIN_BUTTON_REF_RE)].map(
       (match) => match[1],
     );
     check(
-      "重拍快照里至少两个「普通框按钮」",
-      resnapRefs.length >= 2,
+      "重拍快照里恰三个「普通框按钮」",
+      resnapRefs.length === 3,
       resnapRefs,
     );
-    // 同上：长度守卫保证前两个在
+    // 上一行的长度守卫不成立即 fail（抛出）——前三个必在
+    check(
+      "新插入框按钮的前缀映射到 body > div > iframe:nth-of-type(2)",
+      pathOfRef(resnap, resnapRefs[2]) === "body > div > iframe:nth-of-type(2)",
+      { ref: resnapRefs[2], legend: lastLine(resnap) },
+    );
     await runTool("uitest_act", { action: "click", ref: resnapRefs[1] });
     const plainCountAfterResnap = await runTool("uitest_extract", {
       description: "无属性框计数",
@@ -5225,37 +5343,66 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
       savedExpect.frames ?? [],
       frames2,
     );
-    // 9. 四层嵌套：最深一层超出 frame 路径 3 层上限——图例只到第 3 层，按
-    //    「最深按钮」的 ref 操作被明确拒绝并指路（不落到主 frame 去找）
+    // 9. 四层嵌套：最深一层超出 frame 路径 3 层上限——图例只到第 3 层，
+    //    「最深按钮」的前缀不在图例里（折不出路径的前缀不进图例）；按它的
+    //    ref 操作被明确拒绝并给出两条出路（重拍 / 直供），不落到主 frame 去
+    //    找——/deep1 顶层文档放了一个同名的「最深按钮」诱饵，被拒之后诱饵
+    //    标记未变才是直接证据
     await runTool("uitest_open", { url: `${servers.originA}/deep1` });
     const deepSnap = await runTool("uitest_snapshot", {});
-    checkList("四层嵌套的图例三条（按编号升序）", legendPaths(deepSnap), [
-      "#l1",
-      "#l1 > #l2",
-      "#l1 > #l2 > #l3",
-    ]);
-    const deepestRef = /- button "最深按钮" \[ref=([^\]]+)\]/.exec(
+    // 框内那个「最深按钮」带 frame 前缀；顶层诱饵同名、无前缀
+    const deepestRef = /- button "最深按钮"[^\n]*\[ref=(f\d+e\d+)\]/.exec(
       deepSnap,
     )?.[1];
     if (!deepestRef) {
       fail(
         PATH_O_REF_LABEL,
-        `未从快照解析出「最深按钮」的 ref：${deepSnap.slice(0, 300)}`,
+        `未从快照解析出框内「最深按钮」的 ref（带 f 前缀）：${deepSnap.slice(0, 300)}`,
       );
     }
+    check(
+      "四层嵌套：「最深按钮」的前缀不在图例里",
+      pathOfRef(deepSnap, deepestRef) === undefined,
+      { ref: deepestRef, legend: lastLine(deepSnap) },
+    );
+    checkList("四层嵌套的图例三条（按编号升序）", legendPaths(deepSnap), [
+      "#l1",
+      "#l1 > #l2",
+      "#l1 > #l2 > #l3",
+    ]);
+    check("四层嵌套图例条目编号严格升序", legendAscending(deepSnap), [
+      ...legendMap(deepSnap).keys(),
+    ]);
     const tooDeep = await actTool.execute(ctx, {
       action: "click",
       ref: deepestRef,
     });
+    // 会话页重开过（uitest_open 换到了 /deep1）——重新取句柄再读诱饵标记
+    const decoyMarker = (
+      await sessionPage().locator("#deepest-marker").innerText()
+    ).trim();
+    check(
+      "四层嵌套被拒后顶层同名诱饵未被点（标记未变）",
+      decoyMarker === "未点",
+      decoyMarker,
+    );
     check(
       "四层嵌套按 ref 被拒、message 含「所在 iframe 的路径未能确定」",
       typeof tooDeep !== "string" &&
         tooDeep.message.includes("所在 iframe 的路径未能确定"),
       tooDeep,
     );
+    check(
+      "拒绝文案给出两条出路（重拍 / 直供）",
+      typeof tooDeep !== "string" &&
+        tooDeep.message.includes(
+          "——请重新 uitest_snapshot，或改用 locators + frames 直供",
+        ),
+      tooDeep,
+    );
     pass(
       PATH_O_REF_LABEL,
-      `跨站嵌套两层 iframe（中间层走 localhost）：快照带 frame 图例（${legendPaths(snap).join("；")}）；按 ref 的点击 / 断言 / 取值落在框内（框内 #n=「${innerCount}」），顶层与中间层诱饵未被点（仍为「诱饵计数」）；父文档插入无关节点后旧 ref「${plainFrameRef}」照常可用（#c=「${plainCountAfterInsert}」），同层再插一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复（#c=「${plainCountAfterResnap}」）；仅 title 与无属性的 iframe 分别折出属性选择器与 nth-of-type 路径（标题框 #c=「${titleCount}」）；带 frames 的定向快照；保存后步骤带 frames 且验证重放全过（「${saveMsg.split("\n")[1] ?? ""}」）；四层嵌套按 ref 被明确拒绝`,
+      `跨站嵌套两层 iframe（中间层走 localhost）：快照带 frame 图例（${legendPaths(snap).join("；")}），条目编号严格升序、各前缀映射到各自的路径；按 ref 的点击与随后直供带 frames 的断言 / 取值落在框内（框内 #n=「${innerCount}」），顶层与中间层诱饵未被点（仍为「诱饵计数」）；父文档插入无关节点后旧 ref「${plainFrameRef}」照常可用（#c=「${plainCountAfterInsert}」），同层再插一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复（#c=「${plainCountAfterResnap}」）；仅 title 的 iframe 折出属性选择器（标题框 #c=「${titleCount}」），无属性的 iframe 按兄弟序折路径（同标签兄弟唯一时只写标签，多出一个同标签兄弟后为 nth-of-type(1) / (2)）；带 frames 的定向快照；保存后步骤带 frames 且验证重放全过（「${saveMsg.split("\n")[1] ?? ""}」）；四层嵌套按 ref 被明确拒绝并给出两条出路（顶层同名诱饵未被点）`,
     );
   } finally {
     await runTool("uitest_close", {}).catch(() => {});
@@ -5871,8 +6018,8 @@ async function main(): Promise<number> {
           `快照里未找到挂在 iframe 行之下的「框内按钮」：${frameSnap.slice(0, 300)}`,
         );
       }
-      // frame 图例：首个文档的主页面元素无前缀、不进图例，无属性 iframe 折成
-      // nth-of-type 路径——末行恰为单条
+      // frame 图例：首个文档的主页面元素无前缀、不进图例，无属性 iframe 按兄弟
+      // 序折路径（同标签兄弟唯一时只写标签）——末行恰为单条
       const frameLegendLine = lastLine(frameSnap);
       if (!/^\[frame 图例\] f\d+=body > main > iframe$/.test(frameLegendLine)) {
         fail(

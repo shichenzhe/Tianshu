@@ -402,7 +402,10 @@ describe("framePathOf", () => {
     const world = makeFrameWorld([
       { attrs: { name: "nm" }, hits: { 'iframe[name="nm"]': 1 } },
       { attrs: { title: "tt" }, hits: { 'iframe[title="tt"]': 1 } },
-      { attrs: { id: "i", name: "nm" }, hits: { "#i": 1, 'iframe[name="nm"]': 1 } },
+      // 第 3 个剧本的 name 不能与第 1 个相同：替身的 count() 对同一父 frame
+      // 下各子 frame 的 hits 求和（真实页面里两个同级 iframe 同名时，该
+      // 选择器同样命中 2 个），name 候选就不唯一了
+      { attrs: { id: "i", name: "nm2" }, hits: { "#i": 1, 'iframe[name="nm2"]': 1 } },
     ]);
     expect(await framePathOf(frame(world, 0))).toEqual([[css('iframe[name="nm"]')]]);
     expect(await framePathOf(frame(world, 1))).toEqual([[css('iframe[title="tt"]')]]);

@@ -96,6 +96,7 @@ vi.mock("@tanstack/react-query", () => ({
 }));
 
 import GraphEditorView from "@/domains/ai/orchestration/views/GraphEditorView";
+import { clearGraphClipboard } from "@/domains/ai/orchestration/lib/graph-editor-model";
 import { toast } from "sonner";
 
 /** 合法双节点模板（modelId 为真实可用值，模板预填后即可直接保存） */
@@ -163,6 +164,12 @@ afterEach(() => {
   aiPanelProps.current = null;
   // 模板预填快照跨测试清空（readTemplatePrefill 命中即删，防串场）
   sessionStorage.removeItem("tianshu:graph-template-prefill");
+  // 模块级节点剪贴板同防串场（上个用例的 Cmd+C 残留会喂给下个用例的 Cmd+V）
+  clearGraphClipboard();
+  // toast mock 调用记录跨用例清空（sonner mock 是模块级 vi.fn）
+  vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.info).mockClear();
   invokeMock.mockReset();
   navigateMock.mockReset();
   invalidateMock.mockReset();
@@ -219,6 +226,59 @@ describe("GraphEditorView 静态冒烟（画布主模式）", () => {
     fireEvent.click(nodeCard as HTMLElement);
     expect(screen.getByText("node-1")).toBeTruthy();
     expect(screen.getByText("chat:orchestration.editor.nodeName")).toBeTruthy();
+  });
+
+  it("选中节点 Cmd+C / Cmd+V 粘贴副本（id 避让 + 入撤销栈）", () => {
+    render(<GraphEditorView />);
+    // 添加 llm 节点（node-2，name 空——副本后缀语义归 model 层测试）并自动选中
+    fireEvent.click(screen.getByText("chat:orchestration.editor.addNode"));
+    fireEvent.click(screen.getByText("chat:orchestration.editor.kindLlm"));
+    expect(document.querySelector('[data-id="node-2"]')).toBeTruthy();
+    // 复制 → 粘贴 → 副本 node-3 落画布
+    fireEvent.keyDown(window, { metaKey: true, key: "c" });
+    fireEvent.keyDown(window, { metaKey: true, key: "v" });
+    expect(document.querySelector('[data-id="node-3"]')).toBeTruthy();
+    // 撤销一步：副本消失（粘贴进撤销栈），源节点保留
+    fireEvent.keyDown(window, { metaKey: true, key: "z" });
+    expect(document.querySelector('[data-id="node-3"]')).toBeNull();
+    expect(document.querySelector('[data-id="node-2"]')).toBeTruthy();
+  });
+
+  it("选中 start 时 Cmd+C 拒绝复制（toast 提示），剪贴板保持空", () => {
+    render(<GraphEditorView />);
+    // 空图 start 节点 id 固定 "start"（node-1 是 llm 占位节点）
+    const startCard = document.querySelector('[data-id="start"]');
+    expect(startCard).toBeTruthy();
+    fireEvent.click(startCard as HTMLElement);
+    fireEvent.keyDown(window, { metaKey: true, key: "c" });
+    expect(toast.error).toHaveBeenCalledWith(
+      "chat:orchestration.editor.copyStartBlocked",
+    );
+    // 剪贴板空 → Cmd+V 无动作（画布不冒出副本）
+    fireEvent.keyDown(window, { metaKey: true, key: "v" });
+    expect(document.querySelector('[data-id="node-2"]')).toBeNull();
+  });
+
+  it("无选中 Cmd+C 不 toast；空剪贴板 Cmd+V 不粘贴", () => {
+    render(<GraphEditorView />);
+    fireEvent.keyDown(window, { metaKey: true, key: "c" });
+    fireEvent.keyDown(window, { metaKey: true, key: "v" });
+    expect(document.querySelector('[data-id="node-2"]')).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("普通点击切换选中后多选集合重置：复制只带新焦点节点（不残留旧选中）", () => {
+    render(<GraphEditorView />);
+    // 添加 node-2（自动选中）→ 点 node-1 切换焦点 → 复制粘贴只出 1 个副本
+    fireEvent.click(screen.getByText("chat:orchestration.editor.addNode"));
+    fireEvent.click(screen.getByText("chat:orchestration.editor.kindLlm"));
+    const node1 = document.querySelector('[data-id="node-1"]');
+    fireEvent.click(node1 as HTMLElement);
+    fireEvent.keyDown(window, { metaKey: true, key: "c" });
+    fireEvent.keyDown(window, { metaKey: true, key: "v" });
+    // 恰一个副本（node-3）；若 node-2 残留选中会贴出 node-3+node-4 两个
+    expect(document.querySelector('[data-id="node-3"]')).toBeTruthy();
+    expect(document.querySelector('[data-id="node-4"]')).toBeNull();
   });
 
   it("canvas⇄json 切换双向同步：新增节点序列化进源码；合法图往返切回画布", () => {

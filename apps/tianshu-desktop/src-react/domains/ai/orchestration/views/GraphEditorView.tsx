@@ -104,6 +104,12 @@ import {
   layoutOf,
 } from "../lib/graph-canvas-model";
 import {
+  copyGraphSlice,
+  pasteGraphSlice,
+  readGraphClipboard,
+  saveGraphClipboard,
+} from "../lib/graph-editor-model";
+import {
   applyGraphOps,
   mergeSurvivingPositions,
   type GraphOp,
@@ -166,6 +172,8 @@ import { useGraphs } from "./GraphListView";
 
 const GRAPHS_BASE = "/module/ai/graphs";
 const MODES: EditorMode[] = ["canvas", "json"];
+/** 粘贴落点偏移步长：整批统一偏移保持相对布局，连续粘贴阶梯递增 */
+const PASTE_OFFSET_STEP = 40;
 
 /** sessionStorage 容错取用（隐私/受限上下文访问即抛时退化为 undefined，
  * 预填退化为只读路由 state 的旧行为） */
@@ -276,13 +284,16 @@ export default function GraphEditorView() {
     setGraph(next);
   }
 
-  // 快捷键：输入框/文本域焦点时不拦截（保留浏览器原生输入撤销）
+  // 快捷键：输入框/文本域焦点时不拦截（保留浏览器原生输入撤销与文本
+  // 复制粘贴）；Cmd/Ctrl+C/V 仅画布模式生效（JSON 模式编辑源码串，原生
+  // 文本语义优先）
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
-      if (
-        !(event.metaKey || event.ctrlKey) ||
-        event.key.toLowerCase() !== "z"
-      ) {
+      if (!(event.metaKey || event.ctrlKey)) {
+        return;
+      }
+      const key = event.key.toLowerCase();
+      if (key !== "z" && key !== "c" && key !== "v") {
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -293,12 +304,58 @@ export default function GraphEditorView() {
       if (inTextField) {
         return;
       }
-      event.preventDefault();
-      if (event.shiftKey) {
-        redoGraph();
-      } else {
-        undoGraph();
+      if (key === "z") {
+        event.preventDefault();
+        if (event.shiftKey) {
+          redoGraph();
+        } else {
+          undoGraph();
+        }
+        return;
       }
+      if (mode !== "canvas") {
+        return;
+      }
+      if (key === "c") {
+        // 复制选中节点集合（selectedIds 优先，焦点单选兜底——错误定位
+        // 等直改 selectedId 的路径不落集合）
+        const ids =
+          selectedIds.length > 0
+            ? selectedIds
+            : selectedId !== null &&
+                graph.nodes.some((node) => node.id === selectedId)
+              ? [selectedId]
+              : [];
+        if (ids.length === 0) {
+          return;
+        }
+        const slice = copyGraphSlice(graph, ids);
+        if (slice === null) {
+          // 全集为 start（图级唯一入口，不可复制）
+          toast.error(t("chat:orchestration.editor.copyStartBlocked"));
+          return;
+        }
+        saveGraphClipboard(slice);
+        pasteSeqRef.current = 0;
+        event.preventDefault();
+        return;
+      }
+      // key === "v"：粘贴内存剪贴板切片（模块级，跨图可用）
+      const slice = readGraphClipboard();
+      if (slice === null || slice.nodes.length === 0) {
+        return;
+      }
+      event.preventDefault();
+      pasteSeqRef.current += 1;
+      const step = PASTE_OFFSET_STEP * pasteSeqRef.current;
+      const next = pasteGraphSlice(graph, slice, { x: step, y: step });
+      commitGraph(() => next);
+      // 粘贴产物 append 在尾部：选中新集合、焦点跟随首个副本
+      const newIds = next.nodes
+        .slice(graph.nodes.length)
+        .map((node) => node.id);
+      setSelectedIds(newIds);
+      setSelectedId(newIds[0] ?? null);
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -317,6 +374,20 @@ export default function GraphEditorView() {
 
   // 画布选中物：节点 id 或边稳定串（toCanvas 的 `${from}->${to}:${label}`）
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  // 多选节点集合（Shift 点选/框选；复制粘贴与批量删除的依据）；焦点
+  // 面板仍由 selectedId 驱动——多选时显示最后交互节点
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  // 连续粘贴阶梯偏移（每次 Cmd+C 重置；Cmd+V 递增防叠死）
+  const pasteSeqRef = useRef(0);
+  // 图结构变化（undo/redo/删除/AI 应用）后清掉集合中已消失的节点
+  useEffect(() => {
+    setSelectedIds((current) => {
+      const alive = current.filter((id) =>
+        graph.nodes.some((node) => node.id === id),
+      );
+      return alive.length === current.length ? current : alive;
+    });
+  }, [graph]);
   // 属性面板三态：浮动（默认）/平铺/收缩——白底浮动卡片不占画布布局，
   // 收缩后仅右缘把手常驻
   const [panelState, setPanelState] = useState<"float" | "full" | "collapsed">(
@@ -738,6 +809,17 @@ export default function GraphEditorView() {
   function handleRenameNode(nodeId: string, nextId: string) {
     commitGraph((current) => renameNode(current, nodeId, nextId));
     setSelectedId((current) => (current === nodeId ? nextId : current));
+  }
+
+  /** 画布选中回调：焦点 id 落 state；空白点击（null）顺带清空多选集合
+   *  （RF pane 点击 deselect changes 之外的兜底）；节点/边点击不动
+   *  selectedIds——普通点击的单选重置与 Shift 点选的 toggle 均由 RF
+   *  select changes 链路（onSelectNodes）驱动，此处重置会吞掉多选 */
+  function handleCanvasSelect(id: string | null) {
+    setSelectedId(id);
+    if (id === null) {
+      setSelectedIds([]);
+    }
   }
 
   /** 画布拖拽落点回写（GraphCanvas 已 300ms 防抖批量上抛） */
@@ -1266,7 +1348,9 @@ export default function GraphEditorView() {
                 graph={graph}
                 layouts={layouts}
                 selectedId={selectedId}
-                onSelect={setSelectedId}
+                selectedIds={selectedIds}
+                onSelectNodes={setSelectedIds}
+                onSelect={handleCanvasSelect}
                 onMove={applyMove}
                 onConnect={handleConnect}
                 onAddNode={handleAddNode}

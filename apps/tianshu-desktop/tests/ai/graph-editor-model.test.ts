@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canonicalJson,
+  copyGraphSlice,
   dedupeUniqueEntry,
   draftChanged,
   emptyGraph,
@@ -21,7 +22,10 @@ import {
   NODE_KINDS,
   patchInputSchema,
   patchStartVariables,
+  pasteGraphSlice,
+  readGraphClipboard,
   readTemplatePrefill,
+  saveGraphClipboard,
   suggestHttpBodyType,
   SWITCHABLE_NODE_KINDS,
   switchNodeKind,
@@ -737,5 +741,222 @@ describe("kind 清单单源（NODE_KINDS/SWITCHABLE_NODE_KINDS 守护）", () =>
       "chat:orchestration.editor.kindFileRead",
     );
     expect(nodeKindLabelKey("llm")).toBe("chat:orchestration.editor.kindLlm");
+  });
+});
+
+describe("节点剪贴板（copyGraphSlice/pasteGraphSlice）", () => {
+  const clipGraph: GraphJson = {
+    version: 1,
+    inputSchema: { topic: "string" },
+    nodes: [
+      { id: "start", name: "开始", kind: "start", variables: [] },
+      {
+        id: "collect",
+        name: "收集",
+        kind: "llm",
+        modelId: 3,
+        prompt: "收集 {{input.topic}}",
+        tools: false,
+        outputMode: "text",
+        timeoutMs: 180_000,
+        retries: 0,
+        onError: "abort",
+        position: { x: 100, y: 100 },
+      },
+      {
+        id: "report",
+        name: "成文",
+        kind: "llm",
+        modelId: 3,
+        prompt: "基于 {{nodes.collect.output}} 成文",
+        tools: false,
+        outputMode: "text",
+        timeoutMs: 180_000,
+        retries: 0,
+        onError: "abort",
+        position: { x: 340, y: 100 },
+      },
+      {
+        id: "rerank1",
+        name: "重排",
+        kind: "rerank",
+        query: "{{input.topic}}",
+        sourceNodeId: "collect",
+        modelId: 5,
+        topN: 5,
+        position: { x: 100, y: 300 },
+      },
+    ],
+    edges: [
+      { from: "start", to: "collect" },
+      { from: "collect", to: "report" },
+      { from: "report", to: "END" },
+      { from: "collect", to: "rerank1" },
+    ],
+  };
+
+  describe("copyGraphSlice", () => {
+    it("提取选中节点与集内边（含 END 尾边），start 出边不入集", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"]);
+      expect(slice).not.toBeNull();
+      expect(slice!.nodes.map((n) => n.id)).toEqual(["collect", "report"]);
+      // collect→report 两端在集；report→END 尾边保留；start→collect 的
+      // from 不在集丢弃；collect→rerank1 的 to 不在集丢弃
+      expect(slice!.edges).toEqual([
+        { from: "collect", to: "report" },
+        { from: "report", to: "END" },
+      ]);
+    });
+
+    it("仅 start / 空集 / 全未知 id → null（无可复制内容）", () => {
+      expect(copyGraphSlice(clipGraph, ["start"])).toBeNull();
+      expect(copyGraphSlice(clipGraph, [])).toBeNull();
+      expect(copyGraphSlice(clipGraph, ["nope"])).toBeNull();
+    });
+
+    it("start 与普通节点混选：start 静默排除，其余照常", () => {
+      const slice = copyGraphSlice(clipGraph, ["start", "collect"]);
+      expect(slice!.nodes.map((n) => n.id)).toEqual(["collect"]);
+    });
+
+    it("切片为深拷贝：后续改原图节点不影响切片内容", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect"]);
+      clipGraph.nodes[1].name = "改名";
+      (clipGraph.nodes[1] as { prompt: string }).prompt = "改了";
+      expect(slice!.nodes[0].name).toBe("收集");
+      expect(slice!.nodes[0].prompt).toBe("收集 {{input.topic}}");
+      // 还原（共用夹具）
+      clipGraph.nodes[1].name = "收集";
+      (clipGraph.nodes[1] as { prompt: string }).prompt =
+        "收集 {{input.topic}}";
+    });
+
+    it("condition 分支边随切片原样保留", () => {
+      const graph: GraphJson = {
+        ...clipGraph,
+        nodes: clipGraph.nodes.filter((n) => n.kind !== "start"),
+        edges: [
+          {
+            from: "collect",
+            to: "report",
+            condition: { type: "branch", value: "go" },
+          },
+        ],
+      };
+      const slice = copyGraphSlice(graph, ["collect", "report"]);
+      expect(slice!.edges).toEqual([
+        {
+          from: "collect",
+          to: "report",
+          condition: { type: "branch", value: "go" },
+        },
+      ]);
+    });
+  });
+
+  describe("pasteGraphSlice", () => {
+    it("id 重映射 node-N 递增避让 + name 加(副本)后缀 + 原节点保留", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"])!;
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      // 原图 4 节点 + 2 副本；原节点原样在场
+      expect(next.nodes).toHaveLength(6);
+      expect(next.nodes.map((n) => n.id)).toContain("collect");
+      const copy1 = next.nodes.find((n) => n.id === "node-1");
+      const copy2 = next.nodes.find((n) => n.id === "node-2");
+      expect(copy1?.name).toBe("收集 (副本)");
+      expect(copy2?.name).toBe("成文 (副本)");
+    });
+
+    it("name 为空的副本不加后缀", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect"])!;
+      slice.nodes[0].name = "";
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      expect(next.nodes.find((n) => n.id === "node-1")?.name).toBe("");
+    });
+
+    it("边端点重映射；集外端点边丢弃；END 尾边保留指向 END", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"])!;
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      const has = (from: string, to: string) =>
+        next.edges.some((e) => e.from === from && e.to === to);
+      expect(has("node-1", "node-2")).toBe(true);
+      expect(has("node-2", "END")).toBe(true);
+      // 原边不动
+      expect(
+        next.edges.some((e) => e.from === "start" && e.to === "collect"),
+      ).toBe(true);
+    });
+
+    it("rerank.sourceNodeId 与 {{nodes.<id>.output}} 模板引用随集内源重映射", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "rerank1"])!;
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      const rerankCopy = next.nodes.find(
+        (n) => n.id === "node-2" && n.kind === "rerank",
+      ) as { sourceNodeId: string } | undefined;
+      // collect → node-1，rerank1 → node-2
+      expect(rerankCopy?.sourceNodeId).toBe("node-1");
+    });
+
+    it("集外节点的模板引用不重映射（引用保留原名）", () => {
+      const slice = copyGraphSlice(clipGraph, ["report"])!;
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      const reportCopy = next.nodes.find((n) => n.id === "node-1") as {
+        prompt: string;
+      };
+      // collect 不在复制集 → {{nodes.collect.output}} 原样保留
+      expect(reportCopy.prompt).toBe("基于 {{nodes.collect.output}} 成文");
+    });
+
+    it("位置整体偏移保持相对布局", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"])!;
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      const copy1 = next.nodes.find((n) => n.id === "node-1");
+      const copy2 = next.nodes.find((n) => n.id === "node-2");
+      expect(copy1?.position).toEqual({ x: 140, y: 140 });
+      expect(copy2?.position).toEqual({ x: 380, y: 140 });
+    });
+
+    it("纯函数：不改原图；副本无入边是过渡态（uniqueEntry 同 AddNodeMenu 新增节点），不产生悬空边", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"])!;
+      const before = JSON.stringify(clipGraph);
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      expect(JSON.stringify(clipGraph)).toBe(before);
+      const result = validateGraph(next);
+      expect(result.ok).toBe(false); // 副本未连线 → uniqueEntry 过渡态
+      expect(
+        result.issues.filter((issue) => issue.code === "danglingEdge"),
+      ).toEqual([]); // 但绝不产生悬空边
+    });
+
+    it("手工构造的悬空端点边在粘贴时丢弃（不产生 danglingEdge）", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect"])!;
+      // 伪造 from 指向不存在节点的边（正常 copy 不会产出，防御线）
+      slice.edges.push({ from: "collect", to: "ghost" });
+      const next = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      expect(
+        next.edges.some((e) => e.to === "ghost" || e.to === "node-1"),
+      ).toBe(false);
+      expect(
+        validateGraph(next).issues.filter((i) => i.code === "danglingEdge"),
+      ).toEqual([]);
+    });
+
+    it("连续粘贴：新 id 继续避让（node-3/node-4）", () => {
+      const slice = copyGraphSlice(clipGraph, ["collect", "report"])!;
+      const once = pasteGraphSlice(clipGraph, slice, { x: 40, y: 40 });
+      const twice = pasteGraphSlice(once, slice, { x: 80, y: 80 });
+      expect(twice.nodes).toHaveLength(8);
+      expect(twice.nodes.find((n) => n.id === "node-3")).toBeDefined();
+      expect(twice.nodes.find((n) => n.id === "node-4")).toBeDefined();
+    });
+  });
+
+  describe("模块级剪贴板存取", () => {
+    it("saveGraphClipboard/readGraphClipboard 往返；未存返回 null", () => {
+      // 先存一个已知切片（顺序无关：模块级变量被本用例覆写）
+      const slice = copyGraphSlice(clipGraph, ["collect"])!;
+      saveGraphClipboard(slice);
+      expect(readGraphClipboard()?.nodes.map((n) => n.id)).toEqual(["collect"]);
+    });
   });
 });

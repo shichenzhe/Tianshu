@@ -1005,6 +1005,7 @@
       "variablesHint": "Variable names injected at run time (all strings); reference them in prompts as double-braced input.<name>",
       "variablePlaceholder": "variable name",
       "removeNode": "Remove node",
+      "copyStartBlocked": "The start node cannot be copied (sole graph entry); nothing was copied",
       "nodeId": "Node ID",
       "nodeIdHint": "kebab-case; locked after first save",
       "nodeIdInvalid": "ID must be kebab-case and unique among nodes",

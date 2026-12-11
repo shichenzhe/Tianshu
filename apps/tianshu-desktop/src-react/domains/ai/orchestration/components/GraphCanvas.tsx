@@ -57,8 +57,15 @@ import EndMarker, { type EndMarkerNode } from "./nodes/EndMarker";
 export interface GraphCanvasProps {
   graph: GraphJson;
   layouts: Record<string, { x: number; y: number }>;
-  /** 节点或边 id（边 id 即 toCanvas 的稳定串） */
+  /** 节点或边 id（边 id 即 toCanvas 的稳定串）——焦点选中（属性面板/
+   *  单节点测试），多选时为最后交互的节点或边 */
   selectedId: string | null;
+  /** 多选节点集合（编辑器传入；缺省回退 selectedId 单选——只读运行
+   *  拓扑等旧调用方零行为变化） */
+  selectedIds?: string[];
+  /** 节点 select 变化上抛（多选集合维护：RF selectNodesOnClick/
+   *  Shift 点选/Shift 框选产生的 select changes 增量汇聚） */
+  onSelectNodes?: (ids: string[]) => void;
   onSelect: (id: string | null) => void;
   /** 拖拽落点（300ms 防抖批量） */
   onMove: (positions: Record<string, { x: number; y: number }>) => void;
@@ -110,6 +117,8 @@ function CanvasFlow({
   graph,
   layouts,
   selectedId,
+  selectedIds,
+  onSelectNodes,
   onSelect,
   onMove,
   onConnect,
@@ -125,6 +134,12 @@ function CanvasFlow({
   const { setCenter, getInternalNode, screenToFlowPosition } =
     useReactFlow<FlowNode>();
   const canvas = useMemo(() => toCanvas(graph, layouts), [graph, layouts]);
+
+  // 多选集合（缺省回退焦点单选——readOnly 等旧调用方零行为变化）
+  const multiSelect = useMemo(
+    () => (selectedIds ? new Set(selectedIds) : null),
+    [selectedIds],
+  );
 
   const nodes: FlowNode[] = useMemo(
     () =>
@@ -147,7 +162,9 @@ function CanvasFlow({
               type: "card",
               position: n.position,
               data: buildCardData(n, nodeStates),
-              selected: n.id === selectedId,
+              selected: multiSelect
+                ? multiSelect.has(n.id)
+                : n.id === selectedId,
               // 只读运行模式：节点不可拖不可删（「不可编辑」落地，
               // @xyflow/react 12.12 无 nodesEditable prop）
               ...(readOnly ? { draggable: false, deletable: false } : {}),
@@ -157,7 +174,7 @@ function CanvasFlow({
                 : {}),
             },
       ),
-    [canvas, selectedId, runningNodeIds, readOnly, nodeStates],
+    [canvas, selectedId, multiSelect, runningNodeIds, readOnly, nodeStates],
   );
 
   const edges: Edge[] = useMemo(
@@ -220,12 +237,35 @@ function CanvasFlow({
   const handleNodesChange = useCallback(
     (changes: NodeChange<FlowNode>[]) => {
       let hasMove = false;
+      // select 变化汇聚（多选集合增量维护：普通点击=RF 发全量重置差异、
+      // Shift 点选=toggle、Shift 框选=批量大小）；基准=当前受控集合
+      const selectById = new Map<string, boolean>();
       for (const change of changes) {
         // 只读运行模式不收集落点（节点已禁拖，此处兜底不外抛）
         if (!readOnly && change.type === "position" && change.position) {
           pendingMoves.current[change.id] = change.position;
           hasMove = true;
         }
+        if (change.type === "select" && onSelectNodes) {
+          selectById.set(change.id, change.selected);
+        }
+      }
+      if (selectById.size > 0 && onSelectNodes) {
+        const next = new Set(
+          selectedIds ?? (selectedId !== null ? [selectedId] : []),
+        );
+        for (const [id, selected] of selectById) {
+          // END 虚拟节点不入集合（不在 graph.nodes，复制/删除语义不适用）
+          if (id === END_NODE_ID) {
+            continue;
+          }
+          if (selected) {
+            next.add(id);
+          } else {
+            next.delete(id);
+          }
+        }
+        onSelectNodes([...next]);
       }
       // 即时视觉反馈：changes 应用进镜像（含 position，拖拽跟手）
       setLiveNodes((current) => applyNodeChanges(changes, current ?? nodes));
@@ -235,7 +275,7 @@ function CanvasFlow({
       // eslint 故意不含 flushMoves/nodes：函数声明每次渲染重建，闭包仅取
       // 稳定 ref；nodes 经 setLiveNodes 函数式更新避免依赖漂移
     },
-    [nodes, readOnly],
+    [nodes, readOnly, onSelectNodes, selectedIds, selectedId],
   );
 
   /** 卸载兜底：模式切换等场景下未到期的落点不丢 */

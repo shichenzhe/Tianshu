@@ -1005,6 +1005,7 @@
       "variablesHint": "运行时注入的变量名（均为文本），提示词中以双花括号包裹 input.变量名 引用",
       "variablePlaceholder": "变量名",
       "removeNode": "删除节点",
+      "copyStartBlocked": "开始节点不可复制（图级唯一入口），未复制任何节点",
       "nodeId": "节点 ID",
       "nodeIdHint": "kebab-case，保存后不可修改",
       "nodeIdInvalid": "ID 须为 kebab-case 且不与其他节点重复",

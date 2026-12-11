@@ -933,3 +933,133 @@ export const FACTORY: Record<NodeKind, (id: string) => GraphNode> = {
   email: newEmailNode,
   merge: newMergeNode,
 };
+
+// ── 节点剪贴板（多选复制/粘贴，2026-12-11） ──────────────────────
+
+/** 剪贴板切片：深拷贝的源节点（含 position）+ 两端在集内（或 to=END
+ *  尾边）的边——复制「一段子流程」的最小载体 */
+export interface GraphClipboardSlice {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+}
+
+/** 模块级剪贴板（不落系统剪贴板——避免覆盖用户复制的文本；同窗口
+ *  会话内跨图可用） */
+let graphClipboard: GraphClipboardSlice | null = null;
+
+export function saveGraphClipboard(slice: GraphClipboardSlice): void {
+  graphClipboard = slice;
+}
+
+export function readGraphClipboard(): GraphClipboardSlice | null {
+  return graphClipboard;
+}
+
+/** 清空模块级剪贴板（测试隔离用；运行时无调用方） */
+export function clearGraphClipboard(): void {
+  graphClipboard = null;
+}
+
+/** 从图提取可复制切片：start 不参与（图级唯一入口，AddNodeMenu 同款
+ *  唯一性语义）；边只收两端都在选集内的与 from 在集、to=END 的尾边
+ *  （复制到结束的尾段）；排除后节点为空返回 null（无可复制内容） */
+export function copyGraphSlice(
+  graph: GraphJson,
+  nodeIds: string[],
+): GraphClipboardSlice | null {
+  const wanted = new Set(nodeIds);
+  const nodes = graph.nodes.filter(
+    (node) => node.kind !== "start" && wanted.has(node.id),
+  );
+  if (nodes.length === 0) {
+    return null;
+  }
+  const inSet = new Set(nodes.map((node) => node.id));
+  const edges = graph.edges.filter(
+    (edge) => inSet.has(edge.from) && (edge.to === "END" || inSet.has(edge.to)),
+  );
+  return { nodes: structuredClone(nodes), edges: structuredClone(edges) };
+}
+
+/** 集内旧 id 的 {{nodes.<id>.output}} 模板软引用重映射（aggregate.source/
+ *  merge.template/各节点 prompt 等统一收口；集外引用原样保留）。递归
+ *  重建而非原地改写——保持纯函数语义 */
+function remapTemplateRefs<T>(value: T, idMap: Map<string, string>): T {
+  if (typeof value === "string") {
+    return value.replace(
+      /\{\{nodes\.([a-z0-9-]+)\.output\}\}/g,
+      (full, id: string) =>
+        idMap.has(id) ? `{{nodes.${idMap.get(id)}.output}}` : full,
+    ) as T;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => remapTemplateRefs(item, idMap)) as T;
+  }
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) {
+      out[key] = remapTemplateRefs(item, idMap);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+/** 粘贴切片进图（纯函数）：节点深拷贝 + id 重映射（node-N 递增避让，
+ *  nextNodeId 同款解析批量分配）+ name 非空加「(副本)」后缀 + 位置整体
+ *  偏移（保持相对布局）；边端点重映射、悬空端点丢弃；rerank.sourceNodeId
+ *  硬引用与 {{nodes.*.output}} 模板软引用随集内源重映射 */
+export function pasteGraphSlice(
+  graph: GraphJson,
+  slice: GraphClipboardSlice,
+  offset: { x: number; y: number },
+): GraphJson {
+  if (slice.nodes.length === 0) {
+    return graph;
+  }
+  let max = 0;
+  for (const node of graph.nodes) {
+    const matched = /^node-(\d+)$/.exec(node.id);
+    if (matched) {
+      max = Math.max(max, Number(matched[1]));
+    }
+  }
+  const idMap = new Map<string, string>();
+  slice.nodes.forEach((node, index) => {
+    idMap.set(node.id, `node-${max + 1 + index}`);
+  });
+  const copiedNodes: GraphNode[] = slice.nodes.map((node) => {
+    const cloned = remapTemplateRefs(structuredClone(node), idMap);
+    if (cloned.kind === "rerank" && idMap.has(cloned.sourceNodeId)) {
+      cloned.sourceNodeId = idMap.get(cloned.sourceNodeId)!;
+    }
+    return {
+      ...cloned,
+      id: idMap.get(node.id)!,
+      name: cloned.name === "" ? "" : `${cloned.name} (副本)`,
+      ...(cloned.position
+        ? {
+            position: {
+              x: cloned.position.x + offset.x,
+              y: cloned.position.y + offset.y,
+            },
+          }
+        : {}),
+    };
+  });
+  const copiedEdges: GraphEdge[] = slice.edges
+    .filter(
+      (edge) =>
+        idMap.has(edge.from) && (edge.to === "END" || idMap.has(edge.to)),
+    )
+    .map((edge) => ({
+      ...edge,
+      from: idMap.get(edge.from)!,
+      to: edge.to === "END" ? "END" : idMap.get(edge.to)!,
+    }));
+  return {
+    ...graph,
+    nodes: [...graph.nodes, ...copiedNodes],
+    edges: [...graph.edges, ...copiedEdges],
+  };
+}

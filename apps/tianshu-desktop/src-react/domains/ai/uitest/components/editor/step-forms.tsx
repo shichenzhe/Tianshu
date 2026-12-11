@@ -28,8 +28,11 @@
  *   查 frames（frameIncompleteReason——空层 reasonFrameLevel、层内 hint
  *   值空 reasonFrameValue；区块不显示的形态不查）；四表单在定位链之后挂
  *   「所在框架」区块（FramePathField → FramePathEditor，删到最后一层即
- *   删 frames 键）；act 切 scroll 清 frames（switchActAction——scroll 是
- *   页面级滚轮不进 frame，台账 P2-6，表单不出区块的形态不残留旧键）。
+ *   删 frames 键）；切到不出区块的形态即清 frames——act 切 scroll
+ *   （switchActAction：scroll 是页面级滚轮不进 frame，台账 P2-6）、
+ *   expect 切免定位 matcher（switchExpectMatcher）、wait 切非 selector
+ *   态（switchWaitTarget 清键表）——不出区块的形态不残留旧键，未完成
+ *   的框架路径不会被完整度闸漏掉。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
@@ -37,6 +40,7 @@ import { useTranslation } from "react-i18next";
 import type {
   BranchCondition,
   FramePath,
+  LocatorChain,
   UitestStep,
 } from "@tianshu/core/uitest/schema";
 import { Input } from "@/components/ui/input";
@@ -118,6 +122,12 @@ const EXPECT_REQUIRED_KEYS: Partial<
   attr: ["name"],
 };
 
+/** 定位链里是否有 hint 的值字段为空（trim 后长度 0）——act 分支完整度与
+ *  frame 路径层内完整度共用谓词 */
+function hasEmptyHintValue(chain: LocatorChain): boolean {
+  return chain.some((hint) => hintValueOf(hint).trim().length === 0);
+}
+
 /** frame 路径完整度（PA 批 3）：逐层查——先空层（没有任何 hint →
  *  reasonFrameLevel，schema 每层 min(1) 的前置镜像）再层内 hint 值字段空
  *  （reasonFrameValue，与 act 分支同口径）；frames 缺省或全部无问题 →
@@ -125,8 +135,7 @@ const EXPECT_REQUIRED_KEYS: Partial<
 function frameIncompleteReason(frames: FramePath | undefined): string | null {
   for (const level of frames ?? []) {
     if (level.length === 0) return "reasonFrameLevel";
-    if (level.some((hint) => hintValueOf(hint).trim().length === 0))
-      return "reasonFrameValue";
+    if (hasEmptyHintValue(level)) return "reasonFrameValue";
   }
   return null;
 }
@@ -155,8 +164,7 @@ export function stepIncompleteReason(step: UitestStep): string | null {
       return step.url.trim().length === 0 ? "reasonUrl" : null;
     case "act":
       if (step.locators.length === 0) return "reasonLocators";
-      if (step.locators.some((h) => hintValueOf(h).trim().length === 0))
-        return "reasonLocatorValue";
+      if (hasEmptyHintValue(step.locators)) return "reasonLocatorValue";
       // PA 批 3：scroll 不进 frame（表单不出所在框架区块）——不查 frames
       return step.action === "scroll"
         ? null
@@ -674,6 +682,21 @@ function ExtractForm({
   );
 }
 
+/** PA 批 3：expect.matcher 切换产物——切到免定位 matcher（url/title/
+ *  screenshot，表单不出所在框架区块）清 frames，其余保留；与
+ *  switchActAction 同构（不出区块的形态不残留旧键——否则未完成的框架
+ *  路径绕过完整度闸落库，重放才被 schema 拒收）；args/locators 等其余
+ *  键照旧不动 */
+function switchExpectMatcher(
+  step: ExpectStep,
+  matcher: ExpectStep["matcher"],
+): ExpectStep {
+  const next: ExpectStep = { ...step, matcher };
+  return LOCATOR_EXEMPT_MATCHERS.has(matcher)
+    ? withOptionalKey(next, "frames", undefined)
+    : next;
+}
+
 function ExpectForm({
   step,
   onChange,
@@ -696,7 +719,10 @@ function ExpectForm({
           <Select
             value={step.matcher}
             onValueChange={(matcher) =>
-              onChange({ ...step, matcher: matcher as ExpectStep["matcher"] })
+              // PA 批 3：切到免定位 matcher 即清 frames（switchExpectMatcher）
+              onChange(
+                switchExpectMatcher(step, matcher as ExpectStep["matcher"]),
+              )
             }
           >
             <SelectTrigger id={`${uid}-matcher`}>
@@ -776,17 +802,24 @@ function ExpectForm({
 
 /** 批8 F2：wait target 切换产物——互斥清旧态附加键再回填本态键（照
  *  LoopForm 源切换同构模板：嵌套 withOptionalKey，undefined 删键）。
- *  五分支清键表：selector 留 locators；url 留 url；timeout 留 ms；
- *  netMock 留 urlPattern+times；networkidle 清全部附加键；切回原态
- *  键经回填往返保留（timeoutMs 等公共键不动） */
+ *  五分支清键表：selector 留 locators+frames；url 留 url；timeout 留
+ *  ms；netMock 留 urlPattern+times；networkidle 清全部附加键；切回原态
+ *  键经回填往返保留（timeoutMs 等公共键不动）。PA 批 3：frames 与
+ *  locators 同列——只有 selector 态出所在框架区块，切到其余各态清
+ *  frames（不出区块的形态不残留旧键，同 switchActAction /
+ *  switchExpectMatcher） */
 function switchWaitTarget(step: WaitStep, target: WaitStep["for"]): WaitStep {
   const stripped = (
-    ["locators", "url", "ms", "urlPattern", "times"] as const
+    ["locators", "url", "ms", "urlPattern", "times", "frames"] as const
   ).reduce((acc, key) => withOptionalKey(acc, key, undefined), step);
   const next: WaitStep = { ...stripped, for: target };
   switch (target) {
     case "selector":
-      return withOptionalKey(next, "locators", step.locators);
+      return withOptionalKey(
+        withOptionalKey(next, "locators", step.locators),
+        "frames",
+        step.frames,
+      );
     case "url":
       return withOptionalKey(next, "url", step.url);
     case "timeout":

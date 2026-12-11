@@ -15,11 +15,11 @@
  * - PA 批 3 Task 7（所在框架区块）：FramePathEditor 层级增删（追加空 css
  *   hint、删到最后一层 onChange(undefined)）、满 FRAME_PATH_MAX_DEPTH 层
  *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
- *   extract / expect 非免定位 / wait selector——act 切 scroll 清 frames、
- *   其余动作保留，免定位与非 selector 态不出区块、frames 保留；删到最
- *   后一层删键、不留 undefined 值键）；stepIncompleteReason 四分支在既有
- *   检查之后查 frames（空层 reasonFrameLevel / 值空 reasonFrameValue，
- *   区块不显示的形态不查）。
+ *   extract / expect 非免定位 / wait selector）；切到不出区块的形态（act
+ *   scroll / expect 免定位 / wait 非 selector）清 frames、其余切换保留，
+ *   停在这类形态时既有 frames 不动；删到最后一层删键、不留 undefined 值
+ *   键；stepIncompleteReason 四分支在既有检查之后查 frames（空层
+ *   reasonFrameLevel / 值空 reasonFrameValue，区块不显示的形态不查）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
@@ -1275,6 +1275,8 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       locators: [css("#b")],
     });
     expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+    // 删的是键，不是留下 frames: undefined
+    expect(last()).not.toHaveProperty("frames");
   });
 
   it("act 非 scroll 动作之间切换保留 frames", async () => {
@@ -1291,6 +1293,42 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       locators: [css("#b")],
       frames: [[css("#outer")]],
     });
+  });
+
+  it("切到不出区块的形态清掉 frames；定位类形态之间切换保留", async () => {
+    const visible = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "text");
+    expect(visible.last()).toEqual({
+      kind: "expect",
+      matcher: "text",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "url");
+    expect(visible.last()).toEqual({
+      kind: "expect",
+      matcher: "url",
+      locators: [css("#n")],
+      args: {},
+    });
+    expect(visible.last()).not.toHaveProperty("frames");
+    cleanup();
+    const wait = renderStepForm({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("等待类型"), "timeout");
+    expect(wait.last()).toEqual({ kind: "wait", for: "timeout" });
+    expect(wait.last()).not.toHaveProperty("frames");
   });
 
   it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {

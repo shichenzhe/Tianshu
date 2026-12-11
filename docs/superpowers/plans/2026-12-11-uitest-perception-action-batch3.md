@@ -1526,7 +1526,10 @@ describe("FramePathEditor（所在框架区块）", () => {
     renderFrameEditor([]);
     expect(screen.queryByTestId("frame-level")).toBeNull();
     expect(screen.getByText("所在框架")).toBeTruthy();
-    expect(screen.getByTestId("frame-level-add")).toHaveTextContent("添加框架层");
+    expect(screen.getByTestId("frame-level-add").textContent).toBe("添加框架层");
+    expect(
+      screen.getByText("自外向内，每层指向一个 iframe 元素；不填为主页面"),
+    ).toBeTruthy();
   });
 
   it("添加框架层追加一层空的 css hint；删到最后一层 → onChange(undefined)", () => {
@@ -1551,6 +1554,11 @@ describe("FramePathEditor（所在框架区块）", () => {
     ]);
     expect(screen.getAllByTestId("frame-level")).toHaveLength(3);
     expect(screen.queryByTestId("frame-level-add")).toBeNull();
+    expect(screen.getByText("第 1 层")).toBeTruthy();
+    expect(screen.getByText("第 3 层")).toBeTruthy();
+    expect(
+      screen.getAllByRole("button", { name: "移除框架层" }),
+    ).toHaveLength(3);
   });
 
   it("层内定位链经 LocatorChainEditor 回写该层，其余层不动", () => {
@@ -1609,6 +1617,24 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
   });
 
+  it("expect 定位类与 wait selector：区块在场，回写落 frames 键、删到最后一层删键", () => {
+    const visible = renderStepForm({
+      kind: "expect", matcher: "visible", locators: [css("#n")], args: {},
+    });
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(visible.last()).toEqual({
+      kind: "expect", matcher: "visible", locators: [css("#n")], args: {}, frames: [[css("")]],
+    });
+    cleanup();
+    const wait = renderStepForm({ kind: "wait", for: "selector", locators: [css("#x")] });
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(wait.last()).toEqual({
+      kind: "wait", for: "selector", locators: [css("#x")], frames: [[css("")]],
+    });
+    fireEvent.click(screen.getByTestId("frame-level-remove"));
+    expect(wait.last()).toEqual({ kind: "wait", for: "selector", locators: [css("#x")] });
+  });
+
   it("完整度：层内 hint 值空 → reasonFrameValue；空层 → reasonFrameLevel；区块不显示的形态不查", () => {
     const base = { kind: "act" as const, action: "click" as const, locators: [css("#b")] };
     expect(stepIncompleteReason({ ...base, frames: [[css("")]] })).toBe("reasonFrameValue");
@@ -1630,6 +1656,18 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(
       stepIncompleteReason({ kind: "expect", matcher: "url", args: { contains: "a" }, frames: [[]] }),
     ).toBeNull();
+    expect(
+      stepIncompleteReason({ ...base, frames: [[css("")], []] }),
+    ).toBe("reasonFrameValue");
+    expect(
+      stepIncompleteReason({ kind: "act", action: "click", locators: [], frames: [[]] }),
+    ).toBe("reasonLocators");
+    expect(
+      stepIncompleteReason({ kind: "wait", for: "timeout", ms: 100, frames: [[]] }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "wait", for: "networkidle", frames: [[]] }),
+    ).toBeNull();
   });
 });
 ```
@@ -1641,14 +1679,14 @@ Expected: FAIL——`frame-path-editor` 模块不存在；表单里没有框架�
 
 - [ ] **Step 3: 实现**
 
-- `frame-path-editor.tsx`：`FrameLevelRow`（层号文案 `t("uitest:editor.frameLevel", { index })`——`index` 取 1 基（第 1 层是最外层）、移除按钮、该层的 `LocatorChainEditor`，不传 `onPick`——frame 内拾取要录制器的 frame 上下文，属批 5）+ `FramePathEditor`（标题 `frameSection`、说明 `frameTip`、各层、未满 `FRAME_PATH_MAX_DEPTH` 时的添加按钮）。外框 `rounded-lg border border-border/50 p-3 space-y-2`；按钮沿用 `locator-chain-editor.tsx` 的按钮样式类；`data-testid` 用测试里的名字。
+- `frame-path-editor.tsx`：`FrameLevelRow`（层号文案 `t("uitest:editor.frameLevel", { index })`——`index` 取 1 基（第 1 层是最外层）、移除按钮（图标按钮，带 aria-label，取 uitest:editor.removeFrameLevel，照 HintRow 的删行按钮）、该层的 `LocatorChainEditor`，不传 `onPick`——frame 内拾取要录制器的 frame 上下文，属批 5）+ `FramePathEditor`（标题 `frameSection`、说明 `frameTip`、各层、未满 `FRAME_PATH_MAX_DEPTH` 时的添加按钮）。外框 `rounded-lg border border-border/50 p-3 space-y-2`；按钮沿用 `locator-chain-editor.tsx` 的按钮样式类；`data-testid` 用测试里的名字。
 - i18n 两个文件加表里的七个键。
-- `step-forms.tsx`：`frameIncompleteReason(frames)`（`undefined` 或无问题 → `null`）；`stepIncompleteReason` 在 act（非 scroll）、extract、expect（非免定位）、wait（selector）四个分支的既有检查通过后调用它；`switchActAction(step, action)`（切到 scroll 清 `frames`，其余保留）；四个表单在各自的 `LocatorChainEditor` 之后挂 `<FramePathEditor frames={step.frames ?? []} onChange={(frames) => onChange(withOptionalKey(step, "frames", frames))} />`（ExpectForm 放在 `usesLocators` 里，WaitForm 放在 `for === "selector"` 里，ActForm 加 `step.action !== "scroll"` 条件）。文件头注释补 PA 批 3 一条。
+- `step-forms.tsx`：`frameIncompleteReason(frames)`（`undefined` 或无问题 → `null`）；`stepIncompleteReason` 在 act（非 scroll）、extract、expect（非免定位）、wait（selector）四个分支的既有检查通过后调用它；`switchActAction(step, action)`（切到 scroll 清 `frames`，其余保留）；挂载 JSX 收成 `step-forms.tsx` 里的小组件 `FramePathField({ step, onChange })`（内部就是 `<FramePathEditor frames={step.frames ?? []} onChange={(frames) => onChange(withOptionalKey(step, "frames", frames))} />`——照 `TimeoutField` 的先例，不在四处内联同一段），四个表单在各自的 `LocatorChainEditor` 之后挂 `<FramePathField step={step} onChange={onChange} />`（ExpectForm 放在 `usesLocators` 里，WaitForm 放在 `for === "selector"` 里，ActForm 加 `step.action !== "scroll"` 条件）。文件头注释补 PA 批 3 一条。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/team-library-panel.test.tsx`
-Expected: PASS（四个文件 166 + 8 = 174 条；`step-forms` 新增 8 条，另三个文件不变红）
+Expected: PASS（四个文件 166 + 9 = 175 条；`step-forms` 新增 9 条，另三个文件不变红）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

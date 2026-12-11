@@ -67,7 +67,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 10. **定向解析加 2 秒轮询窗**（spec §11 点名「批 3 动这块时加」）——只对「未命中」重试：定位链未命中、frame 路径某层未命中都算未命中（与执行核「某层未命中仍走轮询」同口径）；命中多个、解析抛错、frame 路径永久性错误立即失败。窗尽的文案分两种：定位链未命中沿用现文案，frame 路径未命中指名「进入 frame 失败」。为了不靠报错文案区分「未命中」与「抛错」，给 core 既有的 `firstMatchedLocator`（未命中返回 `undefined`）加 `export`。
 11. **P2-9 拆两半**：夹具换跨站（中间层走 `localhost`）并入本批 E2E；能力门控不并入——协议的 `CAPABILITIES` 是静态常量，门控要动 protocol / server / 桌面 console 三处加两条 E2E，是独立子系统，另立小计划。台账相应改写。
 12. **探测不加缓存**——普通 frame 单次 1–5ms，重页约 0.3 秒；需要时再按 frame 缓存（spec §14 已留口子）。
-13. **编辑器**：act 的 `scroll` 不提供「所在框架」区块，切到 `scroll` 时清掉 `frames`（台账 P2-6：scroll 不进 frame）；expect 的免定位 matcher 与 wait 的非 selector 态同样不显示区块，**切过去时清掉 `frames`**（Task 7 审阅的 Important：区块隐藏后完整度闸不查，留着的未完成层会落库、重放时才被 schema 拒收，与 Review Focus 4 相抵——改成与 act 切 scroll 同口径：表单不出区块的形态不残留 `frames`）；停留在这类形态时步骤既有的 `frames` 不动（照 `locators` 现状——进表单前就带着的，编辑其它字段不丢）。层数上限 `FRAME_PATH_MAX_DEPTH`。删掉最后一层即删 `frames` 键；层内删空是不完整态。
+13. **编辑器**：act 的 `scroll` 不提供「所在框架」区块，切到 `scroll` 时清掉 `frames`（台账 P2-6：scroll 不进 frame）；expect 的 `url` / `title` 与 wait 的非 selector 态同样不显示区块，**切过去时清掉 `frames`**（Task 7 审阅的 Important：区块隐藏后完整度闸不查，留着的未完成层会落库、重放时才被 schema 拒收，与 Review Focus 4 相抵——改成与 act 切 scroll 同口径：表单不出区块的形态不残留 `frames`）；expect 切到 `screenshot` 时**保留** `frames`（Task 7 修复轮复审的 Minor，控制器裁定：`screenshot` 带 `locators` 时是元素级截图、照常进 frame——`frames` 跟随 `locators`，表单对 `screenshot` 本来就保留 `locators`；「不触达定位的 matcher」只有 url / title，这个集合与 `lib/display.ts` 的 `expectFramesIgnored` 共用一份。**当前代码对 `screenshot` 也清，待终审修复波改**）。停留在这类形态时步骤既有的 `frames` 不动（照 `locators` 现状——进表单前就带着的，编辑其它字段不丢）。层数上限 `FRAME_PATH_MAX_DEPTH`。删掉最后一层即删 `frames` 键；层内删空是不完整态。
 14. **拾取回填只做消费侧**：`PickResult` 增可选 `frames`，回填时「载荷带 `frames` 才写（`[]` 即删键），不带不动」；生产侧（录制器 frame 上下文）属批 5。
 15. **`CLAUDE.md` 不动**：路径数仍是 A–O 十五条，本批只在既有路径里加场景。
 
@@ -1813,14 +1813,14 @@ it("pickResult 带 frames：locator 回填一并写入步骤——「所在框�
 });
 
 it("pickResult 断言分支带 frames → 组装的 expect 步带 frames（卡片摘要带 frame: 前缀）", async () => {
+  const frames = [[{ by: "css", selector: "#outer" }]];
   await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
   act(() =>
     emit("uitest:pickResult", {
       result: {
-        kind: "assertText",
+        kind: "assertVisible",
         chain: PICK_CHAIN,
-        text: "你好",
-        frames: [[{ by: "css", selector: "#outer" }]],
+        frames,
       },
     }),
   );
@@ -1828,10 +1828,41 @@ it("pickResult 断言分支带 frames → 组装的 expect 步带 frames（卡�
     expect(screen.getAllByTestId("step-card")).toHaveLength(2),
   );
   expect(screen.getAllByTestId("step-card")[1].textContent).toContain(
+    "frame: #outer visible css:.picked",
+  );
+  act(() =>
+    emit("uitest:pickResult", {
+      result: {
+        kind: "assertText",
+        chain: PICK_CHAIN,
+        text: "你好",
+        frames,
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+  );
+  act(() =>
+    emit("uitest:pickResult", {
+      result: {
+        kind: "assertValue",
+        chain: PICK_CHAIN,
+        value: "v1",
+        frames,
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+  );
+  expect(screen.getAllByTestId("step-card")[2].textContent).toContain(
     'frame: #outer text css:.picked "你好"',
   );
+  expect(screen.getAllByTestId("step-card")[3].textContent).toContain(
+    "frame: #outer value css:.picked value=v1",
+  );
 });
-
 it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 删掉 frames 键（框架层清空）", async () => {
   const inFrame = {
     ...ACT_TWO_LOCATORS,

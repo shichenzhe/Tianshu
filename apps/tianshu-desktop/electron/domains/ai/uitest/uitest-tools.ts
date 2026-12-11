@@ -21,9 +21,10 @@
  * - PA 批 1（Task 2）：snapshot 改走 Playwright ai 模式取 ref（D1——
  *   1.65.1 默认模式不输出 ref）；按 ref 失败文案引导 locators 直供；
  * - PA 批 1（Task 3）：snapshot 定向与深度参数——locators 非空数组=
- *   定向取该元素子树（resolveLocator 解析、count() 判唯一——多命中/
- *   零命中/计数抛错 fail 受控文案），depth 透传 ariaSnapshot（1–20 整
- *   数）；超 16KB 截断文案指向这两参数；aria 表更新规则见 Task 4；
+ *   定向取该元素子树（firstMatchedLocator 解析、count() 判唯一——多命中
+ *   与解析、计数抛错 fail 受控文案；零命中进 Task 5 的轮询窗），depth
+ *   透传 ariaSnapshot（1–20 整数）；超 16KB 截断文案指向这两参数；aria
+ *   表更新规则见 Task 4；
  * - PA 批 1（Task 4）：aria 表更新规则——整页快照整体替换（旧 ref 全
  *   失效），定向快照按 ref 增补（upsertAriaTable：后到者覆盖同 ref
  *   条目，其余保持原序；元素对象原样合并，inFrame 条目保留）——先整
@@ -46,6 +47,12 @@
  *   拒绝并给出重拍与直供两条出路，不落到主 frame；按 ref 的两条失败
  *   引导（折不出定位链、动作失败后缀）在元素带非空 frames 时改提
  *   「locators + frames 直供」，主页面元素的文案不变；
+ * - PA 批 3（Task 5）：定向解析加 2 秒轮询窗（SNAPSHOT_TARGET_WAIT_MS，
+ *   SNAPSHOT_TARGET_POLL_MS 节拍）——locators 或 frames 非空时「未命中」
+ *   （定位链未命中、frame 路径某层未命中）窗内重试、命中即成功；窗尽
+ *   才 fail（定位链未命中沿用原文案，frame 路径指名「进入 frame 失败」）；
+ *   命中多个、解析/计数抛错、frame 路径的永久性错误（UitestFrameError）
+ *   立即失败不进窗；不定向（locators 与 frames 皆空）照旧零新增调用；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -84,13 +91,13 @@ import {
   ariaToLocatorChain,
   baselineFileName,
   FRAME_PATH_MAX_DEPTH,
+  firstMatchedLocator,
   frameKeyOfRef,
   makePlaywrightDriver,
   mergeVars,
   parseAriaSnapshot,
   parseCaseConfig,
   parseSteps,
-  resolveLocator,
   resolveScope,
   runTestSteps,
   serializeCaseConfig,
@@ -140,6 +147,15 @@ const SNAPSHOT_FEED_MAX_CHARS = 16 * 1024;
 const SNAPSHOT_TIMEOUT_MS = 5000;
 /** 快照 depth 上限（PA 批 1 Task 3）：1–20 整数，防超深全树重拍 */
 const SNAPSHOT_DEPTH_MAX = 20;
+/** 定向快照解析轮询窗（PA 批 3 Task 5）：目标元素与 frame 路径晚渲染是
+ *  轮询中间态，窗内未命中才判失败（ms） */
+const SNAPSHOT_TARGET_WAIT_MS = 2000;
+/** 定向快照解析轮询节拍（ms） */
+const SNAPSHOT_TARGET_POLL_MS = 100;
+/** 定向快照定位链未命中的窗尽文案（PA 批 1 Task 3 的零命中文案逐字保留
+ *  ——Task 5 起零命中先进轮询窗，窗尽才报） */
+const SNAPSHOT_TARGET_MISS =
+  "定向快照失败：定位链未命中——请确认元素已渲染，或调整 locators";
 
 /** IPC 广播面（T9 薄壳注入 sendScreencastFrame；测试注入 mock）：screencast
  *  帧通道之外扩 run 完成事件（P2 终审修 4）——save_case 验证重放落 run 行
@@ -248,49 +264,125 @@ function snapshotTargetFailure(message: string): SnapshotTargetResolution {
   return { ok: false, result: fail(message) };
 }
 
-/** 快照目标解析失败的受控 fail（解析抛错）：PA 批 3 Task 3 起进入 frame
- *  与定向链解析两处共用——frame 路径的永久性错误（UitestFrameError，
- *  如某层指向非 iframe）本阶段也走这条文案，轮询窗与措辞归 Task 5 */
-function snapshotResolveFailure(cause: unknown): SnapshotTargetResolution {
-  return snapshotTargetFailure(
-    `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`,
-  );
+/** setTimeout 的 Promise 包装（定向快照解析的轮询节拍；core 的 sleep 未
+ *  导出，本文件自带一份） */
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** 定向链解析（chain 非空；PA 批 1 Task 3，PA 批 3 抽出并改在作用域内
- *  定位）：resolveLocator 链内首个 count()>0 者胜出，唯一性由解析后的
- *  count() 复判（>1 fail 细化建议 css :nth-child/改取容器），零命中
- *  （「定位链未命中」）fail 受控文案；count() 与解析同进一个 try——解析
- *  与计数间页面导航抛错（Execution context was destroyed 等）走同一条
- *  受控文案 */
-async function resolveDirectedChain(
+/** frame 路径的永久性错误（驱动不支持/层命中不唯一/层不可进入——驱动的
+ *  UitestFrameError 类未导出，按构造时设的 name 判别）：路径配置错不是
+ *  「还没渲染」的轮询中间态 */
+function isFrameError(cause: unknown): boolean {
+  return cause instanceof Error && cause.name === "UitestFrameError";
+}
+
+/** 定向链解析/计数抛错的受控 fail 文案（解析与计数间页面导航抛错如
+ *  Execution context was destroyed 同走此条；PA 批 3 Task 5 起只用于
+ *  立即失败——零命中改走轮询窗） */
+function chainResolveFailure(cause: unknown): string {
+  return `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`;
+}
+
+/** 定位链命中多个元素的受控 fail 文案（须唯一——细化建议） */
+function multipleHitsFailure(n: number): string {
+  return `定向快照失败：定位命中 ${n} 个元素（须唯一）——请用 css 细化（如 :nth-child），或改取其容器`;
+}
+
+/** frame 路径窗尽（始终没能进入目标 frame）的受控 fail 文案：指名
+ *  「进入 frame 失败」并指向 frames 路径——与定位链未命中的文案区分开 */
+function frameEntryFailure(cause: unknown): string {
+  return `定向快照失败：进入 frame 失败（${describeCause(cause)}）——请确认 iframe 已渲染，或检查 frames 路径`;
+}
+
+/** 窗尽（最后一轮仍是 miss）的受控 fail 文案：定位链未命中沿原文案；
+ *  进 frame 未成指名「进入 frame 失败」 */
+function windowEndFailure(cause: unknown): string {
+  return cause === undefined ? SNAPSHOT_TARGET_MISS : frameEntryFailure(cause);
+}
+
+/** 快照目标解析单轮结果（PA 批 3 Task 5）：hit=可取快照的 locator（已判
+ *  唯一）；miss=本轮未命中（cause 缺省=定位链未命中，带 cause=进 frame
+ *  时抛错——层未命中、进入时的瞬时错误都是轮询中间态）；fail=立即失败
+ *  的受控文案（命中多个、解析/计数抛错、frame 路径永久性错误） */
+type SnapshotTargetAttempt =
+  | { kind: "hit"; target: PlaywrightLocatorLike }
+  | { kind: "miss"; cause?: unknown }
+  | { kind: "fail"; message: string };
+
+/** 定向链解析单轮（chain 非空）：firstMatchedLocator 链内首个 count()>0
+ *  者胜出，唯一性由其后的 count() 复判——零命中是本轮 miss（轮询的中间
+ *  态，去留归 pollSnapshotTarget 的轮询窗）；命中多个（>1）与解析、计数
+ *  抛错立即 fail。count() 与解析同进一个 try——解析与计数间页面导航抛错
+ *  （Execution context was destroyed 等）走同一条受控文案 */
+async function attemptDirectedChain(
   scope: PlaywrightScopeLike,
   chain: LocatorChain,
-): Promise<SnapshotTargetResolution> {
-  let locator: PlaywrightLocatorLike;
-  let n: number;
+): Promise<SnapshotTargetAttempt> {
   try {
-    locator = await resolveLocator(scope, chain);
-    n = await locator.count();
+    const matched = await firstMatchedLocator(scope, chain);
+    if (matched === undefined) return { kind: "miss" };
+    const n = await matched.count();
+    if (n > 1) return { kind: "fail", message: multipleHitsFailure(n) };
+    return { kind: "hit", target: matched };
   } catch (cause) {
-    return snapshotResolveFailure(cause);
+    return { kind: "fail", message: chainResolveFailure(cause) };
   }
-  if (n > 1) {
-    return snapshotTargetFailure(
-      `定向快照失败：定位命中 ${n} 个元素（须唯一）——请用 css 细化（如 :nth-child），或改取其容器`,
-    );
+}
+
+/** 快照目标解析单轮：先按 frames 经 resolveScope 逐层进 frame（空数组 =
+ *  page 本身，零定位调用）——抛错时 frame 路径的永久性错误立即 fail
+ *  （原因原文透出），其余（层未命中、进入时的瞬时错误）是本轮 miss；
+ *  chain 为空=该 frame 的整页 body，非空在该 frame 内定向
+ *  （attemptDirectedChain） */
+async function attemptSnapshotTarget(
+  page: PlaywrightPageLike,
+  chain: LocatorChain,
+  frames: FramePath,
+): Promise<SnapshotTargetAttempt> {
+  let scope: PlaywrightScopeLike;
+  try {
+    scope = await resolveScope(page, frames);
+  } catch (cause) {
+    if (isFrameError(cause)) {
+      return { kind: "fail", message: `定向快照失败：${describeCause(cause)}` };
+    }
+    return { kind: "miss", cause };
   }
-  return snapshotTarget(true, locator);
+  if (chain.length === 0) {
+    return { kind: "hit", target: scope.locator("body") };
+  }
+  return attemptDirectedChain(scope, chain);
+}
+
+/** 定向快照解析的轮询窗（PA 批 3 Task 5）：hit/fail 立即返回；miss 未过
+ *  deadline 睡一拍后重来（iframe 晚渲染、被重建、元素稍后出现都照常），
+ *  已过 deadline 按最后一轮的未命中处给窗尽文案 */
+async function pollSnapshotTarget(
+  page: PlaywrightPageLike,
+  chain: LocatorChain,
+  frames: FramePath,
+): Promise<SnapshotTargetResolution> {
+  const deadline = Date.now() + SNAPSHOT_TARGET_WAIT_MS;
+  for (;;) {
+    const attempt = await attemptSnapshotTarget(page, chain, frames);
+    if (attempt.kind === "hit") return snapshotTarget(true, attempt.target);
+    if (attempt.kind === "fail") return snapshotTargetFailure(attempt.message);
+    if (Date.now() >= deadline) {
+      return snapshotTargetFailure(windowEndFailure(attempt.cause));
+    }
+    await sleep(SNAPSHOT_TARGET_POLL_MS);
+  }
 }
 
 /**
  * 快照目标解析（PA 批 1 Task 3 定向与深度参数；PA 批 3 Task 3 加
- * frames）：先按 frames 经 resolveScope 逐层进 frame（空数组 = page 本身，
- * 零定位调用；解析抛错——含 frame 路径的永久性错误——一并走受控文案，
- * 轮询窗归 Task 5）；locators 非空数组=定向取该元素子树、在该 frame 内
- * 定向（resolveDirectedChain）；空数组/缺省=该 frame 的整页 body。ok
- * 分支带 targeted 透传「是否定向」（locators 或 frames 非空；execute 据此
- * 分支 aria 表更新——Task 4）。
+ * frames、Task 5 加轮询窗）：locators 与 frames 皆空（不定向）直接取
+ * page 的整页 body，零新增调用；否则进 SNAPSHOT_TARGET_WAIT_MS 轮询窗
+ * （pollSnapshotTarget）——locators 非空数组=定向取该元素子树、在 frames
+ * 指向的 frame 内定位；空数组/缺省=该 frame 的整页 body。ok 分支带
+ * targeted 透传「是否定向」（locators 或 frames 非空；execute 据此分支
+ * aria 表更新——Task 4）。
  */
 async function resolveSnapshotTarget(
   page: PlaywrightPageLike,
@@ -298,17 +390,10 @@ async function resolveSnapshotTarget(
   frames: FramePath,
 ): Promise<SnapshotTargetResolution> {
   const chain = locators ?? [];
-  const targeted = chain.length > 0 || frames.length > 0;
-  let scope: PlaywrightScopeLike;
-  try {
-    scope = await resolveScope(page, frames);
-  } catch (cause) {
-    return snapshotResolveFailure(cause);
+  if (chain.length === 0 && frames.length === 0) {
+    return snapshotTarget(false, page.locator("body"));
   }
-  if (chain.length === 0) {
-    return snapshotTarget(targeted, scope.locator("body"));
-  }
-  return resolveDirectedChain(scope, chain);
+  return pollSnapshotTarget(page, chain, frames);
 }
 
 /**

@@ -11,23 +11,26 @@
  * 回喂、无名非交互 ref 折算 fail、按 ref 失败直供引导文案、整页跳转
  * 后主页面带 f 前缀的 ref 照常可操作。PA 批 1（Task 3）：snapshot 定
  * 向与深度参数——locators 非空=定向取子树（唯一命中透传 depth/多命中
- * fail 细化建议/零命中 fail 受控文案/目标消失走「读取页面快照失败」/
- * 空数组整页），depth 1–20 整数校验，截断文案指向两参数。PA 批 1
- * （Task 4）：aria 表更新规则——整页快照整体替换（旧 ref 失效）、
- * locators 空数组按整页同款整体替换、定向快照按 ref 增补（既有 ref
- * 仍可用）、定向解析后计数抛错走受控文案（count 进 try）。PA 批 1 终
- * 审修复：16KB 截断按行边界（被截短的 ref 不进回喂）、定向快照里重
- * 现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：snapshot 带 frame
- * 图例（超 16KB 时仍在截断提示之后）、主 frame 整页导航后图例
- * 「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame 并按定
- * 向增补 aria 表、frames 与 locators 同传时 locators 在该 frame 内定
- * 向、frame 路径永久性错误走「定向快照失败」受控文案。PA 批 3（Task
- * 4）：act/extract/expect 带 frames 入参——按 ref 操作 iframe 内元素时
- * 步骤带 frames、经 frame 进入后定位；ref 所在 frame 的路径未能确定
- * 时明确拒绝并给出重拍与直供两条出路（不落到主 frame）；ref 与
+ * fail 细化建议/零命中窗尽 fail 受控文案（Task 5 起先进轮询窗）/目标
+ * 消失走「读取页面快照失败」/空数组整页），depth 1–20 整数校验，截断
+ * 文案指向两参数。PA 批 1（Task 4）：aria 表更新规则——整页快照整体
+ * 替换（旧 ref 失效）、locators 空数组按整页同款整体替换、定向快照按
+ * ref 增补（既有 ref 仍可用）、定向解析后计数抛错走受控文案（count 进
+ * try）。PA 批 1 终审修复：16KB 截断按行边界（被截短的 ref 不进回
+ * 喂）、定向快照里重现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：
+ * snapshot 带 frame 图例（超 16KB 时仍在截断提示之后）、主 frame 整页
+ * 导航后图例「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame
+ * 并按定向增补 aria 表、frames 与 locators 同传时 locators 在该 frame
+ * 内定向、frame 路径永久性错误走「定向快照失败」受控文案。PA 批 3
+ * （Task 4）：act/extract/expect 带 frames 入参——按 ref 操作 iframe 内
+ * 元素时步骤带 frames、经 frame 进入后定位；ref 所在 frame 的路径未能
+ * 确定时明确拒绝并给出重拍与直供两条出路（不落到主 frame）；ref 与
  * frames 同传即拒；locators + frames 直供；frames 参数面（每层至少一
  * 条 hint、最多 3 层、不接受单条定位链直写）；会话轨迹里的按 ref 步
- * 骤带 frames、保存时随 stepsJson 落库。
+ * 骤带 frames、保存时随 stepsJson 落库。PA 批 3（Task 5）：定向解析
+ * 2 秒轮询窗（伪造计时器驱动）——目标与 frame 路径晚渲染窗内命中即
+ * 成功、定位链窗尽沿原文案且期间持续重试、frame 路径窗尽指名「进入
+ * frame 失败」、frame 路径永久性错误立即返回不进窗。
  */
 import {
   existsSync,
@@ -662,7 +665,7 @@ describe("uitest_snapshot", () => {
     expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
   });
 
-  it("定向快照：零命中 → fail 受控文案", async () => {
+  it("定向解析轮询窗：窗尽（2 秒）仍未命中 → fail 受控文案，期间持续重试", async () => {
     const page = makePage({
       bodyText: "x",
       ariaSnapshot: ARIA_SAMPLE,
@@ -670,11 +673,23 @@ describe("uitest_snapshot", () => {
     });
     const { byName } = makeHarness({ page });
     await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
-    const out = await byName("uitest_snapshot").execute(CTX, {
-      locators: [{ by: "role", role: "row" }],
-    });
-    expect(toolResultText(out)).toContain("定向快照失败");
-    expect(toolResultText(out)).toContain("定位链未命中");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const pending = byName("uitest_snapshot").execute(CTX, {
+        locators: [{ by: "role", role: "row" }],
+      });
+      await vi.advanceTimersByTimeAsync(2500);
+      const out = await pending;
+      expect(toolResultText(out)).toContain(
+        "定向快照失败：定位链未命中——请确认元素已渲染，或调整 locators",
+      );
+      expect(page.roleLocator.count.mock.calls.length).toBeGreaterThanOrEqual(
+        10,
+      );
+      expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("定向快照：目标在取快照前消失 → fail「读取页面快照失败」", async () => {
@@ -858,7 +873,7 @@ describe("uitest_snapshot", () => {
     expect(page.frameLocator.ariaSnapshot).not.toHaveBeenCalled();
   });
 
-  it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因", async () => {
+  it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因，立即返回不进轮询窗", async () => {
     const page = makeFramePage(ARIA_SAMPLE);
     const broken = makeLocator({});
     broken.count.mockRejectedValue(
@@ -869,11 +884,94 @@ describe("uitest_snapshot", () => {
     page.scope.locator.mockReturnValue(broken);
     const { byName } = makeHarness({ page });
     await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
-    const out = await byName("uitest_snapshot").execute(CTX, {
-      frames: [[{ by: "css", selector: "#outer" }]],
-    });
-    expect(toolResultText(out)).toContain("定向快照失败");
-    expect(toolResultText(out)).toContain("frame 路径第 1 层无法进入");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const out = await byName("uitest_snapshot").execute(CTX, {
+        frames: [[{ by: "css", selector: "#outer" }]],
+      });
+      expect(toolResultText(out)).toContain(
+        "定向快照失败：frame 路径第 1 层无法进入",
+      );
+      expect(toolResultText(out)).not.toContain("进入 frame 失败");
+      expect(page.scope.locator).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("定向解析轮询窗：目标 500ms 后才渲染 → 2 秒窗内命中即成功，不立即判未命中", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const rowSnap = '- row [ref=e18]:\n  - cell "订单0" [ref=e19]';
+    page.roleLocator.ariaSnapshot.mockResolvedValue(rowSnap);
+    page.roleLocator.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1)
+      .mockResolvedValueOnce(1);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const pending = byName("uitest_snapshot").execute(CTX, {
+        locators: [{ by: "role", role: "row" }],
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toBe(rowSnap);
+      expect(page.roleLocator.count).toHaveBeenCalledTimes(7);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("定向解析轮询窗：frame 路径稍后才渲染 → 同样在窗内重试，命中后取该 frame 子树", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const frameSnap = '- button "框内" [ref=f5e2]';
+    page.scope.locator.mockReturnValue(
+      makeLocator({ count: 1, snapshot: frameSnap }),
+    );
+    page.frameLocator.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(1);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const pending = byName("uitest_snapshot").execute(CTX, {
+        frames: [[{ by: "css", selector: "#outer" }]],
+      });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(await pending).toBe(`${frameSnap}\n[frame 图例] f5=#outer`);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("定向解析轮询窗：frame 路径窗尽（2 秒）仍未命中 → fail「进入 frame 失败」并指向 frames 路径", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    page.frameLocator.count.mockResolvedValue(0);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const pending = byName("uitest_snapshot").execute(CTX, {
+        frames: [[{ by: "css", selector: "#outer" }]],
+      });
+      await vi.advanceTimersByTimeAsync(2500);
+      const out = await pending;
+      expect(toolResultText(out)).toContain(
+        "定向快照失败：进入 frame 失败（定位链未命中）——请确认 iframe 已渲染，或检查 frames 路径",
+      );
+      expect(page.frameLocator.count.mock.calls.length).toBeGreaterThanOrEqual(
+        10,
+      );
+      expect(page.bodyLocator.ariaSnapshot).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

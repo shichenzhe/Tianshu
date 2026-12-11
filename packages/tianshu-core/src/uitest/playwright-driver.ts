@@ -293,8 +293,10 @@ function buildLocator(
 /**
  * 链内按序构造 locator，第一个 count()>0 者胜出（链回退）；全不命中
  * 返回 undefined——count 断言据此把「元素不存在」报成实际数 0。
+ * PA 批 3：导出供会话工具的定向解析区分『未命中』（返回 `undefined`）
+ * 与『抛错』。
  */
-async function firstMatchedLocator(
+export async function firstMatchedLocator(
   scope: PlaywrightScopeLike,
   chain: LocatorChain,
 ) {

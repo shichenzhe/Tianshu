@@ -96,7 +96,8 @@
  *   文件，冒烟脚本单实例假设）
  *
  * 运行：npm run test:e2e:server（node 原生 strip-types，需 Node ≥ 23.6；
- * 文件名无 .test. 段不进 vitest 常规集）
+ * 文件名无 .test. 段不进 vitest 常规集）。退出码：断言组有失败，或直连 /
+ * 中继任一条链路整体抛错（不进 outcomes 的链路级异常）→ 1，否则 0。
  *
  * 基建单源：spawnScan / DirectControl / parseSseBlock / 握手解析 /
  * getFreePort / 停进程 / 包装体 call / resolveModel / 断言锚等自
@@ -3268,9 +3269,14 @@ async function main(): Promise<number> {
     path.join(os.tmpdir(), "tianshu-e2e-browser-"),
   );
   try {
+    // 链路级异常不进 outcomes（runDirect / runRelay 整体抛错时只有一行
+    // console.error）——退出码不能只看断言失败数，否则整条链路没跑完也是 0。
+    // 两个 catch 各置一次标志；第二条链路照常跑完以便取证
+    let chainFailed = false;
     try {
       await runDirect(model, stageRoot);
     } catch (e) {
+      chainFailed = true;
       console.error(
         `[e2e] 直连链路失败：${e instanceof Error ? e.message : e}`,
       );
@@ -3284,13 +3290,17 @@ async function main(): Promise<number> {
     try {
       await runRelay(model, browserPath);
     } catch (e) {
+      chainFailed = true;
       console.error(
         `[e2e] 中继链路失败：${e instanceof Error ? e.message : e}`,
       );
     }
 
     fs.rmSync(E2E_CONFIG, { force: true });
-    return printSummary() > 0 ? 1 : 0;
+    // 汇总照常打印（取证）——不能写成 chainFailed || printSummary() > 0：
+    // 标志为真时 || 短路，汇总就不出了
+    const failedAssertions = printSummary();
+    return chainFailed || failedAssertions > 0 ? 1 : 0;
   } finally {
     fs.rmSync(stageRoot, { recursive: true, force: true });
   }

@@ -82,6 +82,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 E2E 的汇总行打印在逐条列表**之前**，要计数用变量捕获：`out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "$out" | grep -c '^  PASS'`（约 2 分钟）。server E2E 约 95 秒，日志里每条 PASS 出现两遍。
 - 桌面 `tests/uitest` 全目录有 5 条已知红（`binary-resolver.test.ts` 4 条 Windows chmod 语义、`case-list.test.tsx` 负载偶发超时）——验收只跑改动相关的测试文件。
 - 改任何被测试钉住的文案之前，先在该测试文件里搜钉子，别截断搜索输出（批 2 的 P2-7 修复在这里漏过一条）。
+- **每条新用例提交前做一次变异验证**：把对应的实现临时改错，确认这条用例会红，再改回；变异体不得进提交，结果写进报告。Task 2、3、4 各出过一次「计划里的用例看着对、实现对改错也照样全绿」——夹具里几个条件恰好同时成立，删掉任一个都不红。
 
 ---
 
@@ -1015,6 +1016,81 @@ it("PA 批 3：四个工具的 frames 参数——每层至少一条 hint、最�
   }
 });
 
+// 下面五条是 Task 4 审阅前补的判别用例（实现者做变异验证发现：上面 8 条对 5 个实现点
+// 没有判别力——路径未确定判定的两个析取条件各删一个不红、空数组落键不红、
+// 同传检查挪后不红、frames 键序不对不红）。前四条放「uitest_act」，最后一条放「uitest_save_case」。
+
+it("iframe 行下的元素即使 ref 无前缀、路径未确定 → 同样拒绝，不落到主 frame", async () => {
+  const page = makePage({
+    bodyText: "x",
+    ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=e3]',
+  });
+  const { byName } = await prepared(page);
+  const out = await byName("uitest_act").execute(CTX, { action: "click", ref: "e3" });
+  expect(isToolError(out)).toBe(true);
+  expect(toolResultText(out)).toContain("所在 iframe 的路径未能确定");
+  expect(page.getByRole).not.toHaveBeenCalled();
+});
+
+it("带 f 前缀却不在 iframe 行下、路径未确定（顶层元素前缀不一致）→ 拒绝", async () => {
+  const page = makePage({
+    bodyText: "x",
+    ariaSnapshot: '- button "甲" [ref=f3e4]\n- button "乙" [ref=f5e6]',
+  });
+  const { byName } = await prepared(page);
+  for (const ref of ["f3e4", "f5e6"]) {
+    const out = await byName("uitest_act").execute(CTX, { action: "click", ref });
+    expect(isToolError(out), ref).toBe(true);
+    expect(toolResultText(out), ref).toContain("所在 iframe 的路径未能确定");
+  }
+  expect(page.getByRole).not.toHaveBeenCalled();
+});
+
+it("ref 未命中时与 frames 同传 → 仍报「不可同传」（检查先于查表）", async () => {
+  const page = makeFramePage(ARIA_SAMPLE);
+  const { byName } = await prepared(page);
+  const out = await byName("uitest_act").execute(CTX, {
+    action: "click", ref: "e404", frames: [[{ by: "css", selector: "#outer" }]],
+  });
+  expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+  expect(toolResultText(out)).not.toContain("未命中");
+});
+
+it("条目 frames: [] 与直供 frames: [] → 步骤都不落 frames 键", async () => {
+  const page = makePage({ bodyText: "x", ariaSnapshot: '- button "第二页按钮" [ref=f3e4]' });
+  const { byName, repo } = await prepared(page);
+  await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e4" });
+  await byName("uitest_act").execute(CTX, {
+    action: "click", locators: [{ by: "css", selector: "#go" }], frames: [],
+  });
+  await byName("uitest_save_case").execute(CTX, { name: "t" });
+  const steps = JSON.parse(repo.createCase.mock.calls[0][0].stepsJson);
+  expect(steps[1]).toEqual({
+    kind: "act", action: "click",
+    locators: [{ by: "role", role: "button", name: "第二页按钮" }],
+  });
+  expect(steps[2]).toEqual({
+    kind: "act", action: "click", locators: [{ by: "css", selector: "#go" }],
+  });
+});
+
+it("PA 批 3：步骤对象里 frames 键紧跟 locators", async () => {
+  const page = makeFramePage('- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]');
+  const harness = makeHarness({ page, ephemeralPage: makeFramePage(ARIA_SAMPLE) });
+  await harness.byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+  await harness.byName("uitest_snapshot").execute(CTX, {});
+  await harness.byName("uitest_act").execute(CTX, { action: "fill", ref: "f5e2", value: "x" });
+  await harness.byName("uitest_expect").execute(CTX, {
+    matcher: "visible", args: {}, locators: [{ by: "role", role: "button" }],
+    frames: [[{ by: "css", selector: "#outer" }]], timeoutMs: 500,
+  });
+  const out = await harness.byName("uitest_save_case").execute(CTX, { name: "t" });
+  expect(isToolError(out)).toBe(false);
+  const steps = JSON.parse(harness.repo.createCase.mock.calls[0][0].stepsJson);
+  expect(Object.keys(steps[1])).toEqual(["kind", "action", "locators", "frames", "value"]);
+  expect(Object.keys(steps[2])).toEqual(["kind", "matcher", "args", "locators", "frames", "timeoutMs"]);
+});
+
 it("PA 批 3：会话轨迹里的按 ref 步骤带 frames，保存时随 stepsJson 落库", async () => {
   const page = makeFramePage('- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]');
   const harness = makeHarness({ page, ephemeralPage: makeFramePage(ARIA_SAMPLE) });
@@ -1050,7 +1126,7 @@ Expected: FAIL——第一条仍被过渡守卫以旧文案拒绝；按 ref 的�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts tests/uitest/uitest-frame.test.ts`
-Expected: PASS（`uitest-tools` 107 + 5 + 7 条；既有用例除改写的一条外不变）
+Expected: PASS（`uitest-tools` 112 + 12 = 124 条；既有用例除改写的一条外不变）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

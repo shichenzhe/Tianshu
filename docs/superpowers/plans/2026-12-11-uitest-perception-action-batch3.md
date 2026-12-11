@@ -1325,7 +1325,7 @@ it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
-Expected: FAIL——「目标 500ms 后才渲染」与「frame 路径稍后才渲染」两条立即返回「定位链未命中」；「frame 路径窗尽」拿到的是不带「进入 frame 失败」的旧文案；改严后的「frame 路径错误」在伪造计时器下不推进计时，挂到用例超时。
+Expected: 4 failed——「目标 500ms 后才渲染」与「frame 路径稍后才渲染」两条立即返回「定位链未命中」；「窗尽」与「frame 路径窗尽」两条拿到的都是旧文案（前者全文断言会过、红在 `count()` 调用次数不足，后者缺「进入 frame 失败」）。改严后的「frame 路径错误」对旧实现是绿的——它是钉子用例，红靠变异验证（把 `isFrameError` 恒置 false：它在伪造计时器下不推进计时就挂到用例超时）。
 
 - [ ] **Step 3: 实现**
 

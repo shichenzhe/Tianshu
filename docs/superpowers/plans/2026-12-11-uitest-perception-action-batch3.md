@@ -981,6 +981,24 @@ it("按 ref 操作 iframe 内元素失败：后缀引导提 locators + frames �
   expect(toolResultText(main)).toContain("动作 click 失败");
   expect(toolResultText(main)).not.toContain("locators + frames 直供");
 });
+
+it("主 frame 整页导航后的无名容器 ref（条目 frames: []）：折不出定位链时仍是主页面文案", async () => {
+  const page = makePage({ bodyText: "x", ariaSnapshot: "- generic [ref=f3e7]" });
+  const { byName } = await prepared(page);
+  const out = await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e7" });
+  expect(toolResultText(out)).toContain("无法折算定位链——请改用 locators 直供（如 css 选择器）");
+  expect(toolResultText(out)).not.toContain("frames 直供");
+});
+
+it("主 frame 整页导航后的主页面元素（条目 frames: []）动作失败：后缀仍是主页面文案", async () => {
+  const page = makePage({ bodyText: "x", ariaSnapshot: '- button "主页面" [ref=f3e5]' });
+  const { byName } = await prepared(page);
+  page.getByRole().click.mockRejectedValue(new Error("元素已变化"));
+  const out = await byName("uitest_act").execute(CTX, { action: "click", ref: "f3e5" });
+  expect(toolResultText(out)).toContain("动作 click 失败");
+  expect(toolResultText(out)).toContain("locators 直供（如 css 选择器）");
+  expect(toolResultText(out)).not.toContain("frames 直供");
+});
 ```
 
 「uitest_extract」「uitest_expect」各追加一条：
@@ -1147,7 +1165,7 @@ Expected: FAIL——第一条仍被过渡守卫以旧文案拒绝；按 ref 的�
 `uitest-tools.ts`：
 - 小助手：`scopedFrames(frames)`（非空数组才返回，否则 `undefined`）、`framePathUnresolved(ref)`（返回文案 `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 3 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`）。
 - `uitest_act`：**删除批 1 的过渡守卫**（`el.inFrame === true` 即拒的那一段与注释）。`ref` 与 `frames` 同传 → `fail("ref 与 frames 不可同传（按 ref 操作时 frame 路径取自快照）")`。按 ref：查表 →「`el.frames === undefined` 且（`el.inFrame === true` 或 `frameKeyOfRef(el.ref) !== ""`）」→ `fail(framePathUnresolved(args.ref))` → 折算定位链 → `frames = scopedFrames(el.frames)`。直供：`frames = scopedFrames(args.frames)`。步骤对象 `{ kind, action, locators, ...(frames !== undefined ? { frames } : {}), …value, …timeoutMs }`。描述补一句「ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）」。`frames` 参数的 describe 文案在 `framePathToolSchema` 旁提成具名常量，三个工具共用（不重复三份字面量）。
-- **两条既有引导文案在 frame 内改口径**（Task 4 审阅的 ⚠️ 项，控制器裁定）：主页面元素的文案逐字不变；按 ref 的元素带非空 `frames` 时——
+- **两条既有引导文案在 frame 内改口径**（Task 4 审阅的 ⚠️ 项，控制器裁定）：主页面元素的文案逐字不变；按 ref 的元素带非空 `frames` 时——（条目 `frames: []`——主 frame 整页导航后的主页面元素——不算，仍是主页面文案；折算失败与动作失败两处的判定各算一次，上面最后两条用例各钉一处）——
   - 折不出定位链：`ref「${ref}」无法折算定位链——请改用 locators + frames 直供（该元素在 iframe 内：frames 取快照末尾 [frame 图例] 给出的路径）`；
   - 动作失败的后缀：`——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators + frames 直供（frames 取快照末尾 [frame 图例] 给出的路径），或重新 uitest_snapshot`。
   理由：只说「locators 直供」会把模型引回主 frame、必败再重拍。
@@ -1157,7 +1175,7 @@ Expected: FAIL——第一条仍被过渡守卫以旧文案拒绝；按 ref 的�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts tests/uitest/uitest-frame.test.ts`
-Expected: PASS（`uitest-tools` 112 + 14 = 126 条；既有用例除改写的一条外不变）
+Expected: PASS（`uitest-tools` 112 + 16 = 128 条；既有用例除改写的一条外不变）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0
@@ -1175,7 +1193,7 @@ git commit -m "feat(uitest): PA 批3 Task 4——act/extract/expect 带 frames �
 
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:296-306`（只给 `firstMatchedLocator` 加 `export` 与一行注释）
-- Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts:195-253`（`resolveSnapshotTarget` 及其助手、常量、import、文件头注释）
+- Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts`（import 块、文件头注释、`SNAPSHOT_*` 常量区，以及 `describeCause` 之后的 `snapshotResolveFailure` / `resolveDirectedChain` / `resolveSnapshotTarget`）
 - Test: `apps/tianshu-desktop/tests/uitest/uitest-tools.test.ts`
 
 **Interfaces:**
@@ -1184,7 +1202,7 @@ git commit -m "feat(uitest): PA 批3 Task 4——act/extract/expect 带 frames �
 
 - [ ] **Step 1: 写失败的测试**
 
-「uitest_snapshot」里把既有的「定向快照：零命中 → fail 受控文案」换成下面的「窗尽」一条，并追加另两条。既有的「定向快照：解析后计数抛错 → 受控文案」**不动**——新实现每轮同样数两次（首个命中判定一次、唯一性复判一次），那条桩照旧成立，并且从此还钉住「解析抛错立即失败、不进轮询窗」。三条都显式写 `toFake`（不依赖 vitest 的默认伪造范围）：
+「uitest_snapshot」里把既有的「定向快照：零命中 → fail 受控文案」换成下面的「窗尽」一条，追加另三条，并把既有的「PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因」改严（替换代码在本步末尾）。既有的「定向快照：解析后计数抛错 → 受控文案」**不动**——新实现每轮同样数两次（首个命中判定一次、唯一性复判一次），那条桩照旧成立，并且从此还钉住「解析抛错立即失败、不进轮询窗」（之后的 `count()` 落回桩的默认值 1，被当成未命中重试就会成功）。五条里新增的三条与替换的一条都显式写 `toFake`（不依赖 vitest 的默认伪造范围）：
 
 ```ts
 it("定向解析轮询窗：目标 500ms 后才渲染 → 2 秒窗内命中即成功，不立即判未命中", async () => {
@@ -1221,8 +1239,9 @@ it("定向解析轮询窗：窗尽（2 秒）仍未命中 → fail 受控文案�
     });
     await vi.advanceTimersByTimeAsync(2500);
     const out = await pending;
-    expect(toolResultText(out)).toContain("定向快照失败");
-    expect(toolResultText(out)).toContain("定位链未命中");
+    expect(toolResultText(out)).toContain(
+      "定向快照失败：定位链未命中——请确认元素已渲染，或调整 locators",
+    );
     expect(page.roleLocator.count.mock.calls.length).toBeGreaterThanOrEqual(10);
     expect(page.roleLocator.ariaSnapshot).not.toHaveBeenCalled();
   } finally {
@@ -1251,18 +1270,68 @@ it("定向解析轮询窗：frame 路径稍后才渲染 → 同样在窗内重�
     vi.useRealTimers();
   }
 });
+
+it("定向解析轮询窗：frame 路径窗尽（2 秒）仍未命中 → fail「进入 frame 失败」并指向 frames 路径", async () => {
+  const page = makeFramePage(ARIA_SAMPLE);
+  page.frameLocator.count.mockResolvedValue(0);
+  const { byName } = makeHarness({ page });
+  await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const pending = byName("uitest_snapshot").execute(CTX, {
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    await vi.advanceTimersByTimeAsync(2500);
+    const out = await pending;
+    expect(toolResultText(out)).toContain(
+      "定向快照失败：进入 frame 失败（定位链未命中）——请确认 iframe 已渲染，或检查 frames 路径",
+    );
+    expect(page.frameLocator.count.mock.calls.length).toBeGreaterThanOrEqual(10);
+    expect(page.bodyLocator.ariaSnapshot).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+```
+
+既有的「PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因」整条换成下面这版——原文案断言对「永久性错误也进轮询窗」的实现照样绿（窗尽文案同样含那两个片段），所以改用伪造计时器、不推进计时直接 `await`，并断言只进了一次 frame（`enterFrame` 的首查 `body`）：
+
+```ts
+it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因，立即返回不进轮询窗", async () => {
+  const page = makeFramePage(ARIA_SAMPLE);
+  const broken = makeLocator({});
+  broken.count.mockRejectedValue(
+    new Error(
+      'Selector "#outer" resolved to <div id="outer">…, <iframe> was expected',
+    ),
+  );
+  page.scope.locator.mockReturnValue(broken);
+  const { byName } = makeHarness({ page });
+  await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(toolResultText(out)).toContain("定向快照失败：frame 路径第 1 层无法进入");
+    expect(toolResultText(out)).not.toContain("进入 frame 失败");
+    expect(page.scope.locator).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
-Expected: FAIL——「目标 500ms 后才渲染」与「frame 路径稍后才渲染」两条立即返回「定位链未命中」。
+Expected: FAIL——「目标 500ms 后才渲染」与「frame 路径稍后才渲染」两条立即返回「定位链未命中」；「frame 路径窗尽」拿到的是不带「进入 frame 失败」的旧文案；改严后的「frame 路径错误」在伪造计时器下不推进计时，挂到用例超时。
 
 - [ ] **Step 3: 实现**
 
 - core `playwright-driver.ts`：`async function firstMatchedLocator` 前加 `export`，函数上方注释补一句「PA 批 3：导出供会话工具的定向解析区分『未命中』（返回 `undefined`）与『抛错』」。不改任何逻辑。
 - `uitest-tools.ts`：
-  - import：`@tianshu/core` 补 `firstMatchedLocator`、`resolveScope`（`resolveLocator` 本文件别处仍在用就留着）。
+  - import：`@tianshu/core` 补 `firstMatchedLocator`，删 `resolveLocator`（改后本文件不再用它；`resolveScope` Task 3 已引入）。
   - 常量：`SNAPSHOT_TARGET_WAIT_MS = 2000`、`SNAPSHOT_TARGET_POLL_MS = 100`、`SNAPSHOT_TARGET_MISS`（即现状的零命中文案：`定向快照失败：定位链未命中——请确认元素已渲染，或调整 locators`）、`sleep(ms)`（`setTimeout` 的 Promise 包装，本文件自带一份——core 的未导出）。
   - `isFrameError(cause)`：`cause instanceof Error && cause.name === "UitestFrameError"`（驱动的永久性错误类未导出，但构造时设了 `name`）。
   - `frameEntryFailure(cause)`：`` `定向快照失败：进入 frame 失败（${describeCause(cause)}）——请确认 iframe 已渲染，或检查 frames 路径` ``。
@@ -1271,12 +1340,12 @@ Expected: FAIL——「目标 500ms 后才渲染」与「frame 路径稍后才�
     2. 链空 → `hit`，target 是 `scope.locator("body")`。
     3. try：`firstMatchedLocator(scope, chain)` 返回 `undefined` → `miss`；再 `count()`，`> 1` → `fail`（既有的「定位命中 N 个元素」细化建议文案，逐字不变）；catch → `fail`（既有的 `定向快照失败：${describeCause(cause)}——请确认元素已渲染，或调整 locators`）。
   - `resolveSnapshotTarget(page, locators, frames)`：`chain` 空且 `frames` 空 → 直接 `snapshotTarget(false, page.locator("body"))`（零新增调用）；否则循环——`hit` / `fail` 立即返回，`miss` 且已过 deadline（`Date.now() + SNAPSHOT_TARGET_WAIT_MS`）→ `snapshotTargetFailure(cause === undefined ? SNAPSHOT_TARGET_MISS : frameEntryFailure(cause))`，未过 → `await sleep(SNAPSHOT_TARGET_POLL_MS)` 后重来。
-  - 文件头注释同步。
+  - 文件头注释同步：加「PA 批 3（Task 5）」一条；「PA 批 1（Task 3）」那条里「resolveLocator 解析、count() 判唯一——多命中/零命中/计数抛错 fail 受控文案」按现状改准（零命中进轮询窗；多命中与解析、计数抛错立即失败）。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts`
-Expected: PASS（新增 3 条、替换 1 条，净 +2；「解析后计数抛错」那条原样通过）
+Expected: PASS（`uitest-tools` 128 + 3 = 131 条——新增 3 条、替换 1 条、改严 1 条；「解析后计数抛错」那条原样通过）
 
 Run: `npm run test:packages -- packages/tianshu-core/src/uitest/playwright-driver.test.ts`
 Expected: PASS（既有条数不变——core 侧只加了 `export`）

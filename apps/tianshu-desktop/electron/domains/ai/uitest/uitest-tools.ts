@@ -39,8 +39,9 @@
  *   超限截断时仍排在截断提示之后；没有条目不附）；新增 frames 入参
  *   （只取该 frame 的快照，与 locators 同传时 locators 在该 frame 内定位；
  *   frames 非空同样按定向增补 aria 表）；探测只针对 iframe 行下元素的
- *   前缀，锚点前缀取自快照结构——主 frame 首个文档（ref 无前缀）零探测、
- *   不写 frames 键、不附图例，返回与此前逐字一致；
+ *   前缀，锚点前缀取自快照结构——主 frame 首个文档（ref 无前缀）且页面
+ *   没有 iframe 时零探测、不写 frames 键、不附图例，返回与此前逐字一致
+ *   （首个文档带 iframe 时照常探测、附图例）；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案

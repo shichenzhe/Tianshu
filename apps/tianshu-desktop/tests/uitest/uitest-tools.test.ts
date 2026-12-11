@@ -21,7 +21,8 @@
  * 样定位不到）、定向快照里重现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：
  * snapshot 带 frame 图例（超 16KB 时仍在截断提示之后）、主 frame 整页
  * 导航后图例「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame
- * 并按定向增补 aria 表、frame 路径永久性错误走「定向快照失败」受控文案。
+ * 并按定向增补 aria 表、frames 与 locators 同传时 locators 在该 frame
+ * 内定向、frame 路径永久性错误走「定向快照失败」受控文案。
  */
 import {
   existsSync,
@@ -810,11 +811,31 @@ describe("uitest_snapshot", () => {
     expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
   });
 
+  it("PA 批 3：frames 与 locators 同传 → locators 在该 frame 内定向，图例给该 frame 的路径", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const rowSnap = '- row [ref=f5e2]:\n  - cell "框内单元格" [ref=f5e3]';
+    const row = makeLocator({ count: 1, snapshot: rowSnap });
+    page.scope.locator.mockImplementation((selector: string) =>
+      selector === "body" ? makeLocator({ count: 1 }) : row,
+    );
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    const out = await byName("uitest_snapshot").execute(CTX, {
+      locators: [{ by: "css", selector: "#row" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(out).toBe(`${rowSnap}\n[frame 图例] f5=#outer`);
+    expect(page.scope.locator).toHaveBeenCalledWith("#row");
+    expect(page.frameLocator.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
   it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因", async () => {
     const page = makeFramePage(ARIA_SAMPLE);
     const broken = makeLocator({});
     broken.count.mockRejectedValue(
-      new Error("Execution context was destroyed"),
+      new Error(
+        'Selector "#outer" resolved to <div id="outer">…, <iframe> was expected',
+      ),
     );
     page.scope.locator.mockReturnValue(broken);
     const { byName } = makeHarness({ page });

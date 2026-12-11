@@ -10,9 +10,10 @@
  *   多层；嵌套超 FRAME_PATH_MAX_DEPTH 层、主 frame、候选全不唯一 →
  *   undefined；
  * - 前缀探测：probeFrameKeys 对各子 frame 取一行快照读 ref 前缀 →
- *   各自路径；待解释前缀解释完即返回（不等挂起的探测）、探测抛错/空
- *   快照跳过、全部探测结束也返回、主 frame 不被探测、page 无探测面
- *   （既有替身 page）→ 空表。
+ *   各自路径；待解释前缀全部折算完即返回（不等挂起的探测，返回的表
+ *   不再被追加——折算结束才移出待解释集合）、探测抛错/空快照跳过、
+ *   折不出与 frame 已分离都算解释完、全部探测结束也返回、主 frame 不被
+ *   探测、page 无探测面（既有替身 page）→ 空表。
  * 页面 / frame 全是替身（tests/lib/uitest-frame-fake 的 makeFrameWorld），
  * 不起真浏览器。
  */
@@ -126,6 +127,9 @@ describe("framePathOf", () => {
       { attrs: { name: "nm" }, hits: { 'iframe[name="nm"]': 1 } },
       { attrs: { title: "tt" }, hits: { 'iframe[title="tt"]': 1 } },
       {
+        // 第 3 个剧本的 name 不能与第 1 个相同：替身的 count() 对同一父 frame
+        // 下各子 frame 的 hits 求和（真实页面里两个同级 iframe 同名时，该
+        // 选择器同样命中 2 个），name 候选就不唯一了
         attrs: { id: "i", name: "nm2" },
         hits: { "#i": 1, 'iframe[name="nm2"]': 1 },
       },
@@ -255,12 +259,60 @@ describe("probeFrameKeys", () => {
   });
 
   it("路径折不出来（嵌套过深）的前缀不留在待解释集合里——不空等", async () => {
-    const specs = Array.from({ length: 4 }, (_, i) => ({
-      parent: i === 0 ? undefined : i - 1,
-      probe: `- generic [ref=f${i + 1}e1]:`,
-    }));
+    const specs = [
+      ...Array.from({ length: 4 }, (_, i) => ({
+        parent: i === 0 ? undefined : i - 1,
+        probe: `- generic [ref=f${i + 1}e1]:`,
+      })),
+      // 挂起的兄弟 frame：没有它，四个探测立即结算，空转的实现也立刻返回
+      { probe: "- generic [ref=f9e1]:", hang: true },
+    ];
     const outcome = await Promise.race([
       probeFrameKeys(makeFrameWorld(specs).page, new Set(["f4"]), 5000),
+      sleep(500).then(() => "TIMEOUT" as const),
+    ]);
+    expect(outcome).toEqual(new Map());
+  });
+
+  it("两个待解释前缀的折算耗时不一：返回时两条都在（清空判定以「折算结束」为准）", async () => {
+    const world = makeFrameWorld([
+      {
+        parent: 1,
+        probe: "- generic [ref=f1e1]:",
+        attrs: { id: "inner" },
+        hits: { "#inner": 1 },
+      },
+      {
+        probe: "- generic [ref=f9e1]:",
+        attrs: { id: "outer" },
+        hits: { "#outer": 1 },
+      },
+      {
+        probe: "- generic [ref=f5e1]:",
+        attrs: { id: "flat" },
+        hits: { "#flat": 1 },
+      },
+    ]);
+    expect(
+      Object.fromEntries(
+        await probeFrameKeys(world.page, new Set(["f1", "f5"]), 5000),
+      ),
+    ).toEqual({
+      f1: [[css("#outer")], [css("#inner")]],
+      f5: [[css("#flat")]],
+    });
+  });
+
+  it("探测出待解释前缀后 frame 已分离（frameElement 抛错）→ 该前缀视为解释完，仍立即返回", async () => {
+    const world = makeFrameWorld([
+      {
+        probe: "- generic [ref=f1e1]:",
+        frameError: new Error("Frame has been detached."),
+      },
+      { probe: "- generic [ref=f9e1]:", hang: true },
+    ]);
+    const outcome = await Promise.race([
+      probeFrameKeys(world.page, new Set(["f1"]), 5000),
       sleep(500).then(() => "TIMEOUT" as const),
     ]);
     expect(outcome).toEqual(new Map());

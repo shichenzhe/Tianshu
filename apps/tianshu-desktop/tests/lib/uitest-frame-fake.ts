@@ -13,6 +13,8 @@ export interface FakeFrameSpec {
   probeDelayMs?: number;
   /** 探测永不返回（挂起的 frame）——不起定时器 */
   hang?: boolean;
+  /** frameElement() 抛错（frame 已分离） */
+  frameError?: Error;
   /** frameElement().evaluate 回传的 iframe 元素属性 */
   attrs?: {
     id?: string;
@@ -74,16 +76,19 @@ export function makeFrameWorld(specs: FakeFrameSpec[]): FakeFrameWorld {
       })),
       parentFrame: () =>
         index === null ? null : (frames[spec?.parent ?? -1] ?? world.main),
-      frameElement: async () => ({
-        evaluate: async () => ({
-          id: "",
-          name: null,
-          title: null,
-          path: "body > iframe",
-          ...spec?.attrs,
-        }),
-        dispose: async () => {},
-      }),
+      frameElement: async () => {
+        if (spec?.frameError !== undefined) throw spec.frameError;
+        return {
+          evaluate: async () => ({
+            id: "",
+            name: null,
+            title: null,
+            path: "body > iframe",
+            ...spec?.attrs,
+          }),
+          dispose: async () => {},
+        };
+      },
     };
     return frame as unknown as Frame;
   }

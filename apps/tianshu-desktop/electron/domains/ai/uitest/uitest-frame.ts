@@ -17,11 +17,13 @@
  *   唯一 → undefined；
  * - 前缀探测 probeFrameKeys：对各子 frame 并行取 body 的一行 ai 快照
  *   （depth: 1），快照里第一个 ref 的 frame 前缀（frameKeyOfRef）即该
- *   frame 的前缀 → 待解释前缀 → 路径表。待解释集合清空即返回（不等
- *   仍在跑的探测），全部探测结束也返回；探测异常（已分离/超时/frameset
- *   页无 body）与无 ref 的空快照跳过；主 frame 永不探测（其探测会被
- *   挂起的子 frame 拖满超时，且锚点前缀取自快照结构）；page 没有探测面
- *   （既有替身 page 无 frames()）按「页面没有 iframe」返回空表。
+ *   frame 的前缀 → 待解释前缀 → 路径表。前缀折算结束才移出待解释集合
+ *   （同一前缀只认领一次），集合清空即返回（不等仍在跑的探测，返回后
+ *   表不再被追加），全部探测结束也返回；探测异常（已分离/超时/
+ *   frameset 页无 body）与无 ref 的空快照跳过；主 frame 永不探测（其
+ *   探测会被挂起的子 frame 拖满超时，且锚点前缀取自快照结构）；page
+ *   没有探测面（既有替身 page 无 frames()）按「页面没有 iframe」返回
+ *   空表。
  */
 import type { Frame, Page } from "playwright-core";
 import {
@@ -196,26 +198,56 @@ function hasProbeFace(
   );
 }
 
-/** 一次探测的解释状态：待解释前缀集合与已解释结果 */
+/** 一次探测的解释状态 */
 interface ProbeState {
+  /** 待解释前缀：认领后要等折算结束才移出——清空即「全部解释完」。提前
+   *  移出会让先折完的看到集合已空、带着缺项的表返回（Task 2 审阅发现） */
   pending: Set<string>;
+  /** 已认领的前缀（同一前缀只认领一次） */
+  claimed: Set<string>;
+  /** 已解释出路径的前缀 → 路径 */
   found: Map<string, FramePath>;
+  /** 待解释集合清空的信号（probeFrameKeys 早退的一端） */
+  emptied: Promise<void>;
+  /** emptied 的结算口 */
+  settleEmptied: () => void;
 }
 
-/** 单个 frame 的解释：探测出的前缀在待解释集合里才处理——先移出集合
- *  （路径折不出也不再等它），再折路径入表（折算抛错——探测与折算之间
- *  frame 已分离——与 undefined 同为折不出）。返回待解释集合是否因此清空 */
+/** 起一份探测状态，并接上「待解释集合清空」的结算口（结算口在 Promise
+ *  executor 里接——relay-transport settleE2e 同款；executor 同步执行，
+ *  占位的空函数随即被换成真结算口） */
+function createProbeState(keys: ReadonlySet<string>): ProbeState {
+  let settleEmptied = (): void => {};
+  const emptied = new Promise<void>((resolve) => {
+    settleEmptied = () => resolve();
+  });
+  return {
+    pending: new Set(keys),
+    claimed: new Set(),
+    found: new Map(),
+    emptied,
+    settleEmptied,
+  };
+}
+
+/** 单个 frame 的解释：探测出的前缀在待解释集合里且尚无人认领才认领，并
+ *  折算路径；折算结束（得到路径 / 嵌套过深确定折不出 / frame 已分离而
+ *  抛错）之后才把它移出待解释集合——得到路径的写进结果，移出后集合清空
+ *  即发清空信号。折算期间前缀留在集合里，先折完的才不会误判「已全部
+ *  解释完」 */
 async function explainProbe(
   frame: Frame,
   state: ProbeState,
   timeoutMs: number,
-): Promise<boolean> {
+): Promise<void> {
   const key = await probeKey(frame, timeoutMs);
-  if (key === undefined || !state.pending.has(key)) return false;
-  state.pending.delete(key);
+  if (key === undefined) return;
+  if (!state.pending.has(key) || state.claimed.has(key)) return;
+  state.claimed.add(key);
   const path = await framePathOf(frame).catch(() => undefined);
   if (path !== undefined) state.found.set(key, path);
-  return state.pending.size === 0;
+  state.pending.delete(key);
+  if (state.pending.size === 0) state.settleEmptied();
 }
 
 /** 探测对象：page.frames() 里除主 frame 外的 frame（主 frame 永不探测） */
@@ -228,24 +260,20 @@ function probeTargets(page: FrameProbePage): Frame[] {
  * ref 前缀探测：返回「已解释的前缀 → frame 路径」。keys 是待解释的前缀
  * （快照里 iframe 行下元素的 frameKeyOfRef 集合）；keys 为空或 page 没有
  * 探测面 → 空表。否则对各子 frame 并发起探测；待解释集合清空时立即返回
- * （不等仍在跑的探测，resolve 重复调用无害），全部探测结束也返回。
- * 折不出路径的前缀不在表里。
+ * （不等仍在跑的探测），全部探测结束也返回。前缀折算结束才移出待解释
+ * 集合，所以清空即全部解释完——返回之后表不再被追加（迟到的探测认领不到
+ *  待解释前缀）。折不出路径的前缀不在表里。
  */
-export function probeFrameKeys(
+export async function probeFrameKeys(
   page: PlaywrightPageLike | FrameProbePage,
   keys: ReadonlySet<string>,
   timeoutMs: number,
 ): Promise<Map<string, FramePath>> {
-  if (keys.size === 0 || !hasProbeFace(page)) {
-    return Promise.resolve(new Map());
-  }
-  return new Promise((resolve) => {
-    const state: ProbeState = { pending: new Set(keys), found: new Map() };
-    const probes = probeTargets(page).map((frame) =>
-      explainProbe(frame, state, timeoutMs).then((emptied) => {
-        if (emptied) resolve(state.found);
-      }),
-    );
-    void Promise.allSettled(probes).then(() => resolve(state.found));
-  });
+  if (keys.size === 0 || !hasProbeFace(page)) return new Map();
+  const state = createProbeState(keys);
+  const probes = probeTargets(page).map((frame) =>
+    explainProbe(frame, state, timeoutMs),
+  );
+  const settled = Promise.allSettled(probes).then(() => state.found);
+  return Promise.race([settled, state.emptied.then(() => state.found)]);
 }

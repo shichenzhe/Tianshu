@@ -68,7 +68,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 11. **P2-9 拆两半**：夹具换跨站（中间层走 `localhost`）并入本批 E2E；能力门控不并入——协议的 `CAPABILITIES` 是静态常量，门控要动 protocol / server / 桌面 console 三处加两条 E2E，是独立子系统，另立小计划。台账相应改写。
 12. **探测不加缓存**——普通 frame 单次 1–5ms，重页约 0.3 秒；需要时再按 frame 缓存（spec §14 已留口子）。
 13. **编辑器**：act 的 `scroll` 不提供「所在框架」区块，切到 `scroll` 时清掉 `frames`（台账 P2-6：scroll 不进 frame）；expect 的 `url` / `title` 与 wait 的非 selector 态同样不显示区块，**切过去时清掉 `frames`**（Task 7 审阅的 Important：区块隐藏后完整度闸不查，留着的未完成层会落库、重放时才被 schema 拒收，与 Review Focus 4 相抵——改成与 act 切 scroll 同口径：表单不出区块的形态不残留 `frames`）；expect 切到 `screenshot` 时**保留** `frames`（Task 7 修复轮复审的 Minor，控制器裁定：`screenshot` 带 `locators` 时是元素级截图、照常进 frame——`frames` 跟随 `locators`，表单对 `screenshot` 本来就保留 `locators`；「不触达定位的 matcher」只有 url / title，这个集合与 `lib/display.ts` 的 `expectFramesIgnored` 共用一份。**当前代码对 `screenshot` 也清，待终审修复波改**）。停留在这类形态时步骤既有的 `frames` 不动（照 `locators` 现状——进表单前就带着的，编辑其它字段不丢）。层数上限 `FRAME_PATH_MAX_DEPTH`。删掉最后一层即删 `frames` 键；层内删空是不完整态。
-14. **拾取回填只做消费侧**：`PickResult` 增可选 `frames`，回填时「载荷带 `frames` 才写（`[]` 即删键），不带不动」；生产侧（录制器 frame 上下文）属批 5。
+14. **拾取回填只做消费侧**：`PickResult` 增可选 `frames`，回填时「载荷带 `frames` 才写（`[]` 即删键），不带不动」；目标步骤是 act 的 `scroll`（有拾取入口但表单不出区块）时载荷的 `frames` 不落——落上去的 `frames` 在表单里看不见也删不掉（Task 8 实现回报的顾虑，控制器裁定现在就加守卫）；生产侧（录制器 frame 上下文）属批 5。
 15. **`CLAUDE.md` 不动**：路径数仍是 A–O 十五条，本批只在既有路径里加场景。
 
 ## 执行须知
@@ -1780,11 +1780,11 @@ git commit -m "feat(uitest): PA 批3 Task 7——编辑器「所在框架」区�
 
 **Interfaces:**
 - Consumes: Task 6 的摘要前缀、Task 7 的区块（断言经它们读回）；`type FramePath` 取自 `@tianshu/core/uitest/schema`。
-- Produces: `PickResult` 增可选 `frames?: FramePath`；回填契约——载荷的 `result.frames` 缺席 → 不动步骤的 `frames`；为 `[]` → 删键；非空 → 写入（locator 回填与断言三分支组装都适用）。生产侧由批 5 填。
+- Produces: `PickResult` 增可选 `frames?: FramePath`；回填契约——载荷的 `result.frames` 缺席 → 不动步骤的 `frames`；为 `[]` → 删键；非空 → 写入（locator 回填与断言三分支组装都适用）；目标步骤是 act 的 `scroll` 时载荷的 `frames` 不落（不写也不删）。生产侧由批 5 填。
 
 - [ ] **Step 1: 写失败的测试**
 
-`case-detail-view.test.tsx`「CaseDetailView 录制接线（第二批 Task 5）」里追加三条（装配照该 describe 里既有的「拾取回填」与「pickResult 断言三分支」两条用例；`ACT_TWO_LOCATORS`、`PICK_CHAIN`、`GOTO_A`、`enterEdit`、`startRecording` 都是该 describe 里现成的）：
+`case-detail-view.test.tsx`「CaseDetailView 录制接线（第二批 Task 5）」里追加五条（装配照该 describe 里既有的「拾取回填」与「pickResult 断言三分支」两条用例；`ACT_TWO_LOCATORS`、`PICK_CHAIN`、`GOTO_A`、`enterEdit`、`startRecording` 都是该 describe 里现成的）：
 
 ```ts
 it("pickResult 带 frames：locator 回填一并写入步骤——「所在框架」区块出现并带该路径", async () => {
@@ -1913,22 +1913,127 @@ it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 
   // frames: [] → 删键：框架层清空（区块仍在，只剩「添加框架层」）
   expect(screen.queryByTestId("frame-level")).toBeNull();
 });
+
+it("pickResult 带 frames: [] → 回填删掉的是 frames 键本身、断言组装步不落键（JSON 模式读回步骤数据）", async () => {
+  const inFrame = {
+    ...ACT_TWO_LOCATORS,
+    frames: [[{ by: "css", selector: "#outer" }]],
+  };
+  await enterEdit({ stepsJson: JSON.stringify([inFrame]) });
+  fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+  fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+  await waitFor(() =>
+    expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+  );
+  act(() =>
+    emit("uitest:pickResult", {
+      result: { kind: "locator", chain: PICK_CHAIN, frames: [] },
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+    ).toBe(".picked"),
+  );
+  const trigger = screen.getByRole("button", { name: "添加断言" });
+  fireEvent.pointerDown(trigger, { button: 0 });
+  fireEvent.click(trigger);
+  fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+  await waitFor(() =>
+    expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
+  );
+  act(() =>
+    emit("uitest:pickResult", {
+      result: {
+        kind: "assertText",
+        chain: PICK_CHAIN,
+        text: "你好",
+        frames: [],
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+  );
+  // 留 frames: [] 同样不出框架层——上一条只读得出「层清空」。这里读回
+  // 步骤数据：act 步的 frames 键被删掉（不是留空数组），组装的 expect
+  // 步不落 frames 键——stepsJson 与 JSON 视图都不出现 frames（先锚定
+  // 视图里确实是回填后的步骤数据，否定断言才可信）
+  fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+  const jsonText =
+    screen.getByTestId("json-highlight-view").textContent ?? "";
+  expect(jsonText).toContain('"selector": ".picked"');
+  expect(jsonText).not.toContain("frames");
+});
+
+it("scroll 步上拾取带 frames 的结果 → 不写也不删（表单不出框架区块的形态；经 JSON 模式读回）", async () => {
+  const scroll: UitestStep = {
+    kind: "act",
+    action: "scroll",
+    locators: [{ by: "css", selector: "#target" }],
+    // 进表单前就带着的 frames（JSON 模式 / AI 生成的步骤）：区块不出，
+    // 数据不动
+    frames: [[{ by: "css", selector: "#outer" }]],
+  };
+  await enterEdit({ stepsJson: JSON.stringify([scroll]) });
+  fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+  fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+  await waitFor(() =>
+    expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+  );
+  act(() =>
+    emit("uitest:pickResult", {
+      result: {
+        kind: "locator",
+        chain: PICK_CHAIN,
+        frames: [[{ by: "css", selector: "#inner" }]],
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+    ).toBe(".picked"),
+  );
+  fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+  act(() =>
+    emit("uitest:pickResult", {
+      result: {
+        kind: "locator",
+        chain: [{ by: "css", selector: ".again" }],
+        frames: [],
+      },
+    }),
+  );
+  await waitFor(() =>
+    expect(
+      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+    ).toBe(".again"),
+  );
+  // scroll 不出框架区块：DOM 上读不出 frames 有无——经 JSON 视图读回步骤
+  // 数据：两次拾取（非空、[]）都没动既有的 frames（先锚定是回填后的数据）
+  fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+  const jsonText =
+    screen.getByTestId("json-highlight-view").textContent ?? "";
+  expect(jsonText).toContain('"selector": ".again"');
+  expect(jsonText).toContain('"selector": "#outer"');
+});
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/case-detail-view.test.tsx`
-Expected: 3 failed——第一条红在框架层输入框的值不是 `#outer`（回填没写 `frames`）；第二条的卡片摘要没有 `frame: ` 前缀；第三条红在后半——带 `frames: []` 后框架层没有清空（键没删）。
+首轮（前三条）Expected: 3 failed——第一条红在框架层输入框的值不是 `#outer`（回填没写 `frames`）；第二条的卡片摘要没有 `frame: ` 前缀；第三条红在后半——带 `frames: []` 后框架层没有清空（键没删）。第四条在首轮随实现一并落地（它的 RED 与变异见 `task-8-report.md`）。**scroll 守卫轮只加第五条**——Expected: 1 failed——JSON 文本里没有 `#outer`（回填目前无条件写入：第一次拾取把它覆盖成 `#inner`，第二次 `[]` 删键）。
 
 - [ ] **Step 3: 实现**
 
 - `recorder-host.ts`：`PickResult` 加 `frames?: FramePath`（注释：录制器 frame 上下文属 PA 批 5，本字段届时由生产侧填；此处只定契约）。
-- `CaseDetailView.tsx`：加 `withPickedFrames<T extends { frames?: FramePath }>(step: T, frames: FramePath | undefined): T`——`undefined` → 原样返回（不动既有 `frames`）；`[]` → 删掉 `frames` 键；非空 → 写入。`assertStepOf` 三个返回对象经它包一层（组装的是新步骤，`[]` 与缺席都不落键）；`applyPickedLocator(chain, frames?)` 在替换 `locators` 之后经它包一层；`onPickResult` 把 `payload.result.frames` 传进去。
+- `CaseDetailView.tsx`：加 `withPickedFrames<T extends { frames?: FramePath }>(step: T, frames: FramePath | undefined): T`——`undefined` → 原样返回（不动既有 `frames`）；`[]` → 删掉 `frames` 键；非空 → 写入。`assertStepOf` 三个返回对象经它包一层（组装的是新步骤，`[]` 与缺席都不落键）；`applyPickedLocator(chain, frames?)` 在替换 `locators` 之后经它包一层；`onPickResult` 把 `payload.result.frames` 传进去。**scroll 守卫**：目标步骤是 act 的 `scroll` 时（表单对 scroll 有拾取入口但不出「所在框架」区块）载荷的 `frames` 按 `undefined` 处理——不写也不删，步骤既有的 `frames` 不动（与裁定 13「停留在这类形态时步骤既有的 `frames` 不动」同口径）。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/case-detail-view.test.tsx`
-Expected: PASS（既有条数 + 3）
+Expected: PASS（既有 45 + 5 = 50）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

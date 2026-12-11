@@ -1588,6 +1588,8 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     });
     fireEvent.click(screen.getByTestId("frame-level-remove"));
     expect(last()).toEqual({ kind: "act", action: "click", locators: [css("#b")] });
+    // 删的是键，不是留下 frames: undefined（toEqual 分不出两者）
+    expect(last()).not.toHaveProperty("frames");
   });
 
   it("act scroll 不出区块；从 click 切到 scroll 清掉 frames", async () => {
@@ -1598,6 +1600,22 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     await selectOption(screen.getByLabelText("动作"), "scroll");
     expect(last()).toEqual({ kind: "act", action: "scroll", locators: [css("#b")] });
     expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+  });
+
+  it("act 非 scroll 动作之间切换保留 frames", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("动作"), "fill");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "fill",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
   });
 
   it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {
@@ -1642,7 +1660,7 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(stepIncompleteReason({ ...base, frames: [] })).toBeNull();
     expect(stepIncompleteReason(base)).toBeNull();
     expect(
-      stepIncompleteReason({ kind: "expect", matcher: "visible", locators: [css("#n")], args: {}, frames: [[]]] }),
+      stepIncompleteReason({ kind: "expect", matcher: "visible", locators: [css("#n")], args: {}, frames: [[]] }),
     ).toBe("reasonFrameLevel");
     expect(stepIncompleteReason({ ...base, action: "scroll", frames: [[css("")]] })).toBeNull();
     expect(
@@ -1661,6 +1679,15 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     ).toBe("reasonFrameValue");
     expect(
       stepIncompleteReason({ kind: "act", action: "click", locators: [], frames: [[]] }),
+    ).toBe("reasonLocators");
+    expect(
+      stepIncompleteReason({ kind: "extract", name: "", schemaHint: "s", frames: [[]] }),
+    ).toBe("reasonName");
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "text", args: {}, frames: [[]] }),
+    ).toBe("reasonArg");
+    expect(
+      stepIncompleteReason({ kind: "wait", for: "selector", locators: [], frames: [[]] }),
     ).toBe("reasonLocators");
     expect(
       stepIncompleteReason({ kind: "wait", for: "timeout", ms: 100, frames: [[]] }),
@@ -1686,7 +1713,7 @@ Expected: FAIL——`frame-path-editor` 模块不存在；表单里没有框架�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/team-library-panel.test.tsx`
-Expected: PASS（四个文件 166 + 9 = 175 条；`step-forms` 新增 9 条，另三个文件不变红）
+Expected: PASS（四个文件 166 + 10 = 176 条；`step-forms` 新增 10 条，另三个文件不变红）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

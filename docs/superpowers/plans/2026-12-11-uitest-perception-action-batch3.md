@@ -83,6 +83,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 `tests/uitest` 全目录有 5 条已知红（`binary-resolver.test.ts` 4 条 Windows chmod 语义、`case-list.test.tsx` 负载偶发超时）——验收只跑改动相关的测试文件。
 - 改任何被测试钉住的文案之前，先在该测试文件里搜钉子，别截断搜索输出（批 2 的 P2-7 修复在这里漏过一条）。
 - **每条新用例提交前做一次变异验证**：把对应的实现临时改错，确认这条用例会红，再改回；变异体不得进提交，结果写进报告。Task 2、3、4 各出过一次「计划里的用例看着对、实现对改错也照样全绿」——夹具里几个条件恰好同时成立，删掉任一个都不红。
+- 计划里的测试代码块与 prettier 冲突时（`npm run lint` 的 `prettier/prettier` 是 error 级），以 prettier 的格式化结果为准——只重排换行，语句、数值、文案不变；在报告里注明。
 
 ---
 
@@ -1294,7 +1295,7 @@ it("定向解析轮询窗：frame 路径窗尽（2 秒）仍未命中 → fail�
 });
 ```
 
-既有的「PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因」整条换成下面这版——原文案断言对「永久性错误也进轮询窗」的实现照样绿（窗尽文案同样含那两个片段），所以改用伪造计时器、不推进计时直接 `await`，并断言只进了一次 frame（`enterFrame` 的首查 `body`）：
+既有的「PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因」整条换成下面这版——原文案断言对「永久性错误也进轮询窗」的实现照样绿（窗尽文案同样含那两个片段），所以改用伪造计时器、不推进计时直接 `await`，并断言只进了一次 frame（`enterFrame` 的首查 `body`）、不附定位链那套后缀（永久性错误原文透出——带后缀的写法对只断言两个片段的用例也绿）。另外在测试文件加一条文件级的计时器恢复（并进既有的顶层 `afterEach`）：窗尽类用例靠 `await pending` 结算，实现若回归成永不结算，用例超时后 `finally` 跑不到，伪造计时器会外溢到后面的用例（实现者实测：一条失败带出 47 条无关用例级联超时）：
 
 ```ts
 it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因，立即返回不进轮询窗", async () => {
@@ -1315,6 +1316,7 @@ it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失
     });
     expect(toolResultText(out)).toContain("定向快照失败：frame 路径第 1 层无法进入");
     expect(toolResultText(out)).not.toContain("进入 frame 失败");
+    expect(toolResultText(out)).not.toContain("请确认元素已渲染，或调整 locators");
     expect(page.scope.locator).toHaveBeenCalledTimes(1);
   } finally {
     vi.useRealTimers();

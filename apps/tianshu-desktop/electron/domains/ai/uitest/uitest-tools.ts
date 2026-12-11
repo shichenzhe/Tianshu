@@ -43,7 +43,9 @@
  *   locators，空数组不落键），驱动据此进 frame；act 按 ref 时 frame 路
  *   径取自 aria 表条目的 frames（与 frames 入参同传即拒，不静默忽略
  *   其一）——条目没有路径而元素在 iframe 行下、或 ref 带 f 前缀时明确
- *   拒绝并给出重拍与直供两条出路，不落到主 frame；
+ *   拒绝并给出重拍与直供两条出路，不落到主 frame；按 ref 的两条失败
+ *   引导（折不出定位链、动作失败后缀）在元素带非空 frames 时改提
+ *   「locators + frames 直供」，主页面元素的文案不变；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -528,6 +530,10 @@ const framePathToolSchema = z
   .array(locatorChainSchema.min(1, "frame 路径每一层须至少一条定位 hint"))
   .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
   .optional();
+/** frames 入参的参数说明（PA 批 3 Task 4）：act/extract/expect 三个工具共用
+ *  一份文案 */
+const FRAMES_PARAM_DESCRIPTION =
+  "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame";
 
 /** 步骤对象的 frames 落键口径（PA 批 3 Task 4）：非空数组才落——空数组
  *  （= 主 frame）与缺省都返回 undefined，步骤对象不写 frames 键（不带
@@ -540,6 +546,32 @@ function scopedFrames(frames: FramePath | undefined): FramePath | undefined {
  *  给出重拍与直供两条出路 */
 function framePathUnresolved(ref: string): string {
   return `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 3 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`;
+}
+
+/** act 失败后缀里的直供说法（PA 批 3 Task 4）：按 ref 的元素带非空 frames
+ *  时直供要连 frames 一起给——只说 locators 直供会把模型引回主 frame、
+ *  必败再重拍；主页面元素的说法不变 */
+function directSupplyHint(hasFrames: boolean): string {
+  return hasFrames
+    ? "locators + frames 直供（frames 取快照末尾 [frame 图例] 给出的路径）"
+    : "locators 直供（如 css 选择器）";
+}
+
+/** 折不出定位链的受控文案（PA 批 3 Task 4）：元素带非空 frames 时同样改提
+ *  locators + frames 直供（理由同 directSupplyHint） */
+function refFoldFailureHint(ref: string, hasFrames: boolean): string {
+  const supply = hasFrames
+    ? "locators + frames 直供（该元素在 iframe 内：frames 取快照末尾 [frame 图例] 给出的路径）"
+    : "locators 直供（如 css 选择器）";
+  return `ref「${ref}」无法折算定位链——请改用 ${supply}`;
+}
+
+/** act 失败后缀（PA 批 1 两支；PA 批 3 Task 4 按 ref 再分主页面与 iframe
+ *  内）：按 ref 失败给出直供与重拍两条出路（无名元素折算出的 role 定位链
+ *  会多匹配是 ref 路径特有失败因），直供失败只提示重拍 */
+function actFailureSuffix(byRef: boolean, hasFrames: boolean): string {
+  if (!byRef) return "——页面可能已变化，请重新 uitest_snapshot";
+  return `——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 ${directSupplyHint(hasFrames)}，或重新 uitest_snapshot`;
 }
 
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
@@ -783,9 +815,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       locators: actChainSchema
         .optional()
         .describe("语义定位链（六 by 判别数组）"),
-      frames: framePathToolSchema.describe(
-        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
-      ),
+      frames: framePathToolSchema.describe(FRAMES_PARAM_DESCRIPTION),
       value: z
         .string()
         .optional()
@@ -827,8 +857,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         }
         locators = ariaToLocatorChain(el);
         if (locators.length === 0) {
+          // 元素带非空 frames（在 iframe 内）时直供要连 frames 一起给
           return fail(
-            `ref「${args.ref}」无法折算定位链——请改用 locators 直供（如 css 选择器）`,
+            refFoldFailureHint(args.ref, scopedFrames(el.frames) !== undefined),
           );
         }
         frames = scopedFrames(el.frames);
@@ -849,14 +880,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       try {
         await makePlaywrightDriver(s.page).act(step);
       } catch (cause) {
-        // PA 批 1：按 ref（args.ref !== undefined 判定）与直供 locators
-        // 分两支后缀——前缀单份，按 ref 失败给出直供与重拍两条出路
-        //（无名元素折算出的 role 定位链会多匹配是 ref 路径特有失败因）
+        // 后缀按「按 ref / 直供」与「元素带非空 frames / 不带」取文案（见
+        // actFailureSuffix）
         return fail(
           `动作 ${args.action} 失败: ${describeCause(cause)}` +
-            (args.ref !== undefined
-              ? "——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators 直供（如 css 选择器），或重新 uitest_snapshot"
-              : "——页面可能已变化，请重新 uitest_snapshot"),
+            actFailureSuffix(args.ref !== undefined, frames !== undefined),
         );
       }
       recordStep(s.sessionId, step);
@@ -875,9 +903,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     parameters: z.object({
       description: z.string().describe("要抽取内容的自然语言描述"),
       locators: locatorChainSchema.optional(),
-      frames: framePathToolSchema.describe(
-        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
-      ),
+      frames: framePathToolSchema.describe(FRAMES_PARAM_DESCRIPTION),
     }),
     kind: "read",
     execute: async (ctx, args) => {
@@ -924,9 +950,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .optional()
         .describe("反转断言语义（visible+not=断不可见；count+not=断数量不等）"),
       locators: locatorChainSchema.optional(),
-      frames: framePathToolSchema.describe(
-        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
-      ),
+      frames: framePathToolSchema.describe(FRAMES_PARAM_DESCRIPTION),
       timeoutMs: z.number().optional(),
     }),
     kind: "read",

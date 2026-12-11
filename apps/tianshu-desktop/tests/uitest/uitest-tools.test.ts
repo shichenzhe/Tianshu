@@ -918,16 +918,18 @@ describe("uitest_act", () => {
     expect(page.getByRole).not.toHaveBeenCalled();
   });
 
-  it("ref 与 frames 同传 → fail，不静默忽略其一", async () => {
+  it("ref 与 frames 同传 → fail，不静默忽略其一（frames: [] 也算传了）", async () => {
     const page = makeFramePage('- button "框内" [ref=f5e2]');
     const { byName } = await prepared(page);
-    const out = await byName("uitest_act").execute(CTX, {
-      action: "click",
-      ref: "f5e2",
-      frames: [[{ by: "css", selector: "#outer" }]],
-    });
-    expect(isToolError(out)).toBe(true);
-    expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+    for (const frames of [[[{ by: "css", selector: "#outer" }]], []]) {
+      const out = await byName("uitest_act").execute(CTX, {
+        action: "click",
+        ref: "f5e2",
+        frames,
+      });
+      expect(isToolError(out)).toBe(true);
+      expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+    }
     expect(page.getByRole).not.toHaveBeenCalled();
   });
 
@@ -940,6 +942,40 @@ describe("uitest_act", () => {
       frames: [[{ by: "css", selector: "#outer" }]],
     });
     expect(page.scope.locator).toHaveBeenCalledWith("#in-frame");
+  });
+
+  it("iframe 内的无名容器 ref：折不出定位链时，引导文案提 locators + frames 直供", async () => {
+    const page = makeFramePage("- iframe [ref=e3]:\n  - generic [ref=f5e2]");
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f5e2",
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("无法折算定位链");
+    expect(toolResultText(out)).toContain("locators + frames 直供");
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("按 ref 操作 iframe 内元素失败：后缀引导提 locators + frames 直供；主页面元素的后缀不变", async () => {
+    const page = makeFramePage(
+      '- button "主页面" [ref=e5]\n- iframe [ref=e6]:\n  - button "框内" [ref=f5e2]',
+    );
+    const { byName } = await prepared(page);
+    page.innerButton.click.mockRejectedValue(new Error("元素已变化"));
+    const inFrame = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f5e2",
+    });
+    expect(toolResultText(inFrame)).toContain("动作 click 失败");
+    expect(toolResultText(inFrame)).toContain("locators + frames 直供");
+    page.getByRole().click.mockRejectedValue(new Error("元素已变化"));
+    const main = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "e5",
+    });
+    expect(toolResultText(main)).toContain("动作 click 失败");
+    expect(toolResultText(main)).not.toContain("locators + frames 直供");
   });
 
   it("整页跳转后主页面带 f 前缀的 ref 仍可按 ref 操作", async () => {
@@ -1080,9 +1116,8 @@ describe("uitest_act", () => {
     expect(steps.map((s) => s.kind)).toEqual(["goto"]);
   });
 
-  // 下面五条是 Task 4 审阅前补的判别用例（实现者做变异验证发现：上面 8 条对 5 个实现点
-  // 没有判别力——路径未确定判定的两个析取条件各删一个不红、空数组落键不红、
-  // 同传检查挪后不红、frames 键序不对不红）。前四条放「uitest_act」，最后一条放「uitest_save_case」。
+  // 下面五条各钉一个实现点：路径未确定判定的两个析取条件（各一条）、同传检查先于查表、
+  // 条目与直供的空数组都不落键、步骤对象里 frames 紧跟 locators。前四条放「uitest_act」，最后一条放「uitest_save_case」。
 
   it("iframe 行下的元素即使 ref 无前缀、路径未确定 → 同样拒绝，不落到主 frame", async () => {
     const page = makePage({
@@ -1281,6 +1316,7 @@ describe("uitest_expect", () => {
         args: { text: "框内文本" },
         locators: [{ by: "role", role: "button" }],
         frames: [[{ by: "css", selector: "#outer" }]],
+        timeoutMs: 500,
       }),
     ).toContain("断言通过");
     expect(page.scope.getByRole).toHaveBeenCalledWith("button", undefined);

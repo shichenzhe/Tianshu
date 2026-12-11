@@ -1445,6 +1445,7 @@ describe("frame 前缀摘要（PA 批 3）", () => {
       stepSummaryText({
         kind: "expect",
         matcher: "screenshot",
+        args: {},
         locators: [css("#card")],
         frames,
       }),

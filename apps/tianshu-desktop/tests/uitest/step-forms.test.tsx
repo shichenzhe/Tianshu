@@ -15,12 +15,15 @@
  * - PA 批 3 Task 7（所在框架区块）：FramePathEditor 层级增删（追加空 css
  *   hint、删到最后一层 onChange(undefined)）、满 FRAME_PATH_MAX_DEPTH 层
  *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
- *   extract / expect 非免定位 / wait selector）；切到不出区块的形态（act
- *   scroll / expect 免定位 / wait 非 selector）清 frames、其余切换保留，
- *   停在这类形态时既有 frames 不动；wait 切回 selector 态回填 locators
- *   与 frames；删到最后一层删键、不留 undefined 值键；
- *   stepIncompleteReason 四分支在既有检查之后查 frames（空层
- *   reasonFrameLevel / 值空 reasonFrameValue，区块不显示的形态不查）。
+ *   extract / expect 定位类 / wait selector）；切换口径——act 切到 scroll
+ *   清全部 frames、其余切换保留；expect 切到 url / title 只清不完整的
+ *   frames（完整路径的保留），切到 screenshot 保留（带 locators 的
+ *   screenshot 是元素级截图）；wait 切到非 selector 态照 locators 的既有
+ *   口径清、切回 selector 回填；停在这类形态时既有 frames 不动；删到
+ *   最后一层删键、不留 undefined 值键；stepIncompleteReason 按
+ *   framesGuardedByGate 查 frames（空层 reasonFrameLevel / 值空
+ *   reasonFrameValue）——区块不显示的形态里只有带 locators 的 screenshot
+ *   例外（闸照数据查）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
@@ -1280,6 +1283,43 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(last()).not.toHaveProperty("frames");
   });
 
+  it("act 停在 scroll 时既有 frames 不动（改 value 不丢）", () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "scroll",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    // scroll 不出区块：frames 有无在 DOM 上读不出——按受控产出断言
+    fireEvent.change(screen.getByLabelText("输入值"), {
+      target: { value: "300" },
+    });
+    expect(last()).toEqual({
+      kind: "act",
+      action: "scroll",
+      locators: [css("#b")],
+      value: "300",
+      frames: [[css("#outer")]],
+    });
+  });
+
+  it("act scroll → click：保留 frames", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "scroll",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("动作"), "click");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+  });
+
   it("act 非 scroll 动作之间切换保留 frames", async () => {
     const { last } = renderStepForm({
       kind: "act",
@@ -1296,7 +1336,7 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     });
   });
 
-  it("切到不出区块的形态清掉 frames；定位类形态之间切换保留", async () => {
+  it("expect 定位类之间切换保留 frames；完整的 frames 切到 url / title 保留", async () => {
     const visible = renderStepForm({
       kind: "expect",
       matcher: "visible",
@@ -1312,15 +1352,147 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       args: {},
       frames: [[css("#outer")]],
     });
+    // 切到不触达定位的 matcher：完整的路径保留（运行与摘要忽略它，切回
+    // 定位类即恢复——误切再切回不必重填）
     await selectOption(screen.getByLabelText("断言类型"), "url");
     expect(visible.last()).toEqual({
       kind: "expect",
       matcher: "url",
       locators: [css("#n")],
       args: {},
+      frames: [[css("#outer")]],
     });
-    expect(visible.last()).not.toHaveProperty("frames");
+    await selectOption(screen.getByLabelText("断言类型"), "title");
+    expect(visible.last()).toEqual({
+      kind: "expect",
+      matcher: "title",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+  });
+
+  it("expect 切到 url / title：不完整的 frames（层内值空 / 空层）清掉——两个 matcher 都清", async () => {
+    const incomplete: FramePath[] = [[[css("")]], [[css("#outer")], []]];
+    for (const target of ["url", "title"] as const) {
+      for (const frames of incomplete) {
+        cleanup();
+        const { last } = renderStepForm({
+          kind: "expect",
+          matcher: "visible",
+          locators: [css("#n")],
+          args: {},
+          frames,
+        });
+        await selectOption(screen.getByLabelText("断言类型"), target);
+        expect(last(), `${target} ← ${JSON.stringify(frames)}`).toEqual({
+          kind: "expect",
+          matcher: target,
+          locators: [css("#n")],
+          args: {},
+        });
+        // 删的是键，不是留下 frames: undefined
+        expect(last()).not.toHaveProperty("frames");
+      }
+    }
+  });
+
+  it("expect 定位类 → screenshot：locators 与 frames 都保留（带 locators 的 screenshot 是元素级截图）", async () => {
+    const { last } = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#card")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "screenshot");
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [css("#card")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    // screenshot 态的表单不出区块：数据保留，要改框架路径得切回定位类
+    expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+  });
+
+  it("expect 切到 screenshot：带着不完整的 frames 照样保留、完整度闸照数据拦下；无 locators 的视口截图不查（不完整的清掉）", async () => {
+    const element = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#card")],
+      args: {},
+      frames: [[css("")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "screenshot");
+    expect(element.last()).toEqual({
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [css("#card")],
+      args: {},
+      frames: [[css("")]],
+    });
+    expect(stepIncompleteReason(element.last())).toBe("reasonFrameValue");
     cleanup();
+    const viewport = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [],
+      args: {},
+      frames: [[css("")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "screenshot");
+    expect(viewport.last()).toEqual({
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [],
+      args: {},
+    });
+    expect(viewport.last()).not.toHaveProperty("frames");
+  });
+
+  it("expect 免定位 → 定位类：既有的 frames 保留（url 切 text）", async () => {
+    const { last } = renderStepForm({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "a" },
+      locators: [css("#n")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "text");
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "text",
+      locators: [css("#n")],
+      args: { contains: "a" },
+      frames: [[css("#outer")]],
+    });
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+  });
+
+  it("expect 免定位 → 定位类：不完整的 frames 同样保留——切过去闸拦下，表单里可见可修", async () => {
+    const { last } = renderStepForm({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "a" },
+      locators: [css("#n")],
+      frames: [[css("")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "visible");
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: { contains: "a" },
+      frames: [[css("")]],
+    });
+    // 保留不等于放行：定位类的闸照数据查，层内值空被拦下
+    expect(stepIncompleteReason(last())).toBe("reasonFrameValue");
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+  });
+
+  it("wait selector 切到非 selector 态清掉 frames（frames 与 locators 同列——批 8 既有口径）", async () => {
     const wait = renderStepForm({
       kind: "wait",
       for: "selector",
@@ -1511,6 +1683,45 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     ).toBeNull();
     expect(
       stepIncompleteReason({ kind: "wait", for: "networkidle", frames: [[]] }),
+    ).toBeNull();
+  });
+
+  it("完整度：带 locators 的 screenshot 闸照数据查（空层 / 值空有原因、完整 → null）；无 locators 的 screenshot 与 url / title 不查", () => {
+    const elementShot = {
+      kind: "expect" as const,
+      matcher: "screenshot" as const,
+      locators: [css("#card")],
+      args: {},
+    };
+    expect(stepIncompleteReason({ ...elementShot, frames: [[]] })).toBe(
+      "reasonFrameLevel",
+    );
+    expect(stepIncompleteReason({ ...elementShot, frames: [[css("")]] })).toBe(
+      "reasonFrameValue",
+    );
+    expect(
+      stepIncompleteReason({ ...elementShot, frames: [[css("#outer")]] }),
+    ).toBeNull();
+    // 不带 locators 的 screenshot 是视口截图：执行面忽略 frames，闸不查
+    // ——任意 frames（含不完整的）都不留红
+    const viewportShot = {
+      kind: "expect" as const,
+      matcher: "screenshot" as const,
+      locators: [],
+      args: {},
+    };
+    expect(stepIncompleteReason({ ...viewportShot, frames: [[]] })).toBeNull();
+    expect(
+      stepIncompleteReason({ ...viewportShot, frames: [[css("")], []] }),
+    ).toBeNull();
+    // url / title 恒不触达定位：同样不查
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "title",
+        args: { text: "t" },
+        frames: [[css("")]],
+      }),
     ).toBeNull();
   });
 });

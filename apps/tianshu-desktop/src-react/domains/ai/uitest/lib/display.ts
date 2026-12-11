@@ -8,9 +8,9 @@
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
  * PA 批 3：步骤摘要对「确实按 frame 作用域执行」的步骤（frames 非空的
- * act/extract/expect 非 frames-忽略形态/wait selector）加 `frame: <路径> `
- * 前缀（framePrefix）；无定位 matcher 清单 LOCATOR_EXEMPT_MATCHERS
- * 单份在此（step-forms 共用）。
+ * act/extract/expect 里 frames 未被忽略的形态/wait selector）加 `frame: <路径> `
+ * 前缀（framePrefix）——「哪些形态消费 frames」的判据单份在
+ * lib/frames-usage.ts（framesConsumedByStep），表单与闸共用。
  */
 import { framePathLabel } from "@tianshu/core/uitest/aria";
 import {
@@ -25,6 +25,7 @@ import type {
   UitestRunStatus,
   UitestStepStatus,
 } from "../api/uitest.api";
+import { framesConsumedByStep, type FrameScopedStep } from "./frames-usage";
 
 export const upperFirst = (text: string) =>
   text[0].toUpperCase() + text.slice(1);
@@ -155,43 +156,15 @@ function expectArgSummary(
   return `${key}=${args[key]}`;
 }
 
-/** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=全视口视觉
- *  ——body 兜底与视觉分支均不消费 locators）。表达的是「表单不编辑
- *  locators」的表单层语义（step-forms 共用单份）；「执行面忽略 frames」
- *  与之仅对 url/title 重合——screenshot 带非空定位链是元素级截图、在
- *  frame 内解析定位链，执行面判定收窄进 expectFramesIgnored（PA 批 3） */
-export const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<
-  Extract<UitestStep, { kind: "expect" }>["matcher"]
-> = new Set(["url", "title", "screenshot"]);
-
-/** expect 步执行面是否忽略 frames（PA 批 3）：url/title 恒忽略；
- *  screenshot 仅无有效定位链（locators 缺省或空数组——runner elChain 取
- *  值同款判据）即全视口视觉断言时忽略，带非空 locators 是元素级截图，
- *  frames 传入驱动在 frame 内解析定位链，照常加前缀。 */
-function expectFramesIgnored(
-  step: Extract<UitestStep, { kind: "expect" }>,
-): boolean {
-  if (step.matcher === "screenshot") {
-    return step.locators === undefined || step.locators.length === 0;
-  }
-  return LOCATOR_EXEMPT_MATCHERS.has(step.matcher);
-}
-
-/** 摘要 frame 前缀（PA 批 3）：frames 非空且该形态下 frames 真被消费——
- *  act（含 scroll）、extract、expect 非 frames-忽略形态（expectFramesIgnored）、
- *  wait(selector)——返回 `frame: <framePathLabel> `（尾随空格接既有摘要）；
- *  frames 被忽略的形态（expectFramesIgnored、wait 非 selector 各态）与
- *  frames 缺省/空数组返回 ""。 */
-function framePrefix(
-  step: Extract<UitestStep, { kind: "act" | "extract" | "expect" | "wait" }>,
-): string {
+/** 摘要 frame 前缀（PA 批 3）：frames 非空且执行面消费 frames
+ *  （framesConsumedByStep——act 含 scroll、extract、expect 里 frames 未被忽略
+ *  的形态、wait(selector)）返回 `frame: <framePathLabel> `（尾随空格接既有
+ *  摘要）；frames 不被消费的形态（wait 非 selector 各态等）与 frames 缺省/
+ *  空数组返回 ""。 */
+function framePrefix(step: FrameScopedStep): string {
   const frames = framesOf(step);
   if (frames === undefined || frames.length === 0) return "";
-  if (
-    (step.kind === "wait" && step.for !== "selector") ||
-    (step.kind === "expect" && expectFramesIgnored(step))
-  )
-    return "";
+  if (!framesConsumedByStep(step)) return "";
   return `frame: ${framePathLabel(frames)} `;
 }
 
@@ -202,9 +175,10 @@ function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
 }
 
 /** wait 分支要点：selector 定位 / url 地址 / timeout 时长。netMock/
- *  networkidle 落入 selector 尾分支（无 locators 可印，仅 "selector"）；
- *  非 selector 各态不加 frame 前缀由 framePrefix 的 wait 免检子句把守，
- *  url/timeout 两分支另受提前返回保护（双层）。 */
+ *  networkidle 落入 selector 尾分支（无 locators 可印，仅 "selector"——存量
+ *  失真，台账 P2-10）；非 selector 各态不加 frame 前缀由 framePrefix 的
+ *  判据把守（framesConsumedByStep 对 wait 非 selector 态为假），url/timeout
+ *  两分支另受提前返回保护（双层）。 */
 function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   if (step.for === "url") return `url ${step.url ?? ""}`.trim();
   if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;

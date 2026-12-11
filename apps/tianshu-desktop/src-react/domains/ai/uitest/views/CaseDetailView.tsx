@@ -28,8 +28,9 @@
  *   函数式更新防背靠背丢步（fix #2）；recordStatus 三态驱动按钮态，
  *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
  *   assert 三分支渲染层组装 expect 草案 append，载荷带 frames 才落步骤
- *   （PA 批 3 Task 8：[] 即删键，不带不动，scroll 步不落——生产侧属
- *   批 5）；三消费前置会话所有权守卫——他视图发起的会话事件不消费
+ *   （PA 批 3 Task 8：[] 即删键，不带不动；目标步骤的表单不出「所在框架」
+ *   区块时不落——生产侧属批 5）；三消费前置会话所有权守卫——他视图发起的
+ *   会话事件不消费
  *   （fix #4），重开覆盖的中间
  *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
  *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
@@ -94,6 +95,7 @@ import {
   triggerTypeKey,
 } from "../lib/display";
 import { buildSpecSource } from "../lib/spec-export";
+import { formShowsFrameBlock, isFrameScopedStep } from "../lib/frames-usage";
 import { RunStatusBadge } from "../components/RunStatusBadge";
 import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
@@ -135,43 +137,34 @@ type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
 
 /** 拾取产物的断言步草案组装（第二批 Task 5 裁定 1：渲染层组装——host
  *  传原始要素不组装 step）：三分支对应 expect 三 matcher；text/value 缺
- *  省空串（schema 必键不缺省，完整度闸对空串可拦截）；frames 经
- *  withPickedFrames 三态落键（PA 批 3 Task 8）。default 收拢
+ *  省空串（schema 必键不缺省，完整度闸对空串可拦截）；frames 在出口经
+ *  withPickedFrames 三态落键一次（PA 批 3 Task 8——三分支同一口径，从结构
+ *  上漏包不了；组装的是新步骤，[] 与缺席都不落键）。default 收拢
  *  assertVisible（locator 分支调用方已分拣——PickResult 非判别联合，
  *  属性窄化不覆盖穷举） */
 function assertStepOf(result: PickResult): UitestStep {
-  switch (result.kind) {
-    case "assertText":
-      return withPickedFrames<ExpectStep>(
-        {
+  const draft: ExpectStep =
+    result.kind === "assertText"
+      ? {
           kind: "expect",
           matcher: "text",
           locators: result.chain,
           args: { text: result.text ?? "" },
-        },
-        result.frames,
-      );
-    case "assertValue":
-      return withPickedFrames<ExpectStep>(
-        {
-          kind: "expect",
-          matcher: "value",
-          locators: result.chain,
-          args: { value: result.value ?? "" },
-        },
-        result.frames,
-      );
-    default:
-      return withPickedFrames<ExpectStep>(
-        {
-          kind: "expect",
-          matcher: "visible",
-          locators: result.chain,
-          args: {},
-        },
-        result.frames,
-      );
-  }
+        }
+      : result.kind === "assertValue"
+        ? {
+            kind: "expect",
+            matcher: "value",
+            locators: result.chain,
+            args: { value: result.value ?? "" },
+          }
+        : {
+            kind: "expect",
+            matcher: "visible",
+            locators: result.chain,
+            args: {},
+          };
+  return withPickedFrames(draft, result.frames);
 }
 
 /** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
@@ -470,12 +463,16 @@ export default function CaseDetailView() {
           ...chain,
           ...step.locators.slice(hintIndex + 1),
         ];
-        // scroll 守卫（PA 批 3 裁定 13）：scroll 有拾取入口但表单不出
-        // 「所在框架」区块——载荷的 frames 按缺席处理，不写也不删，步骤
-        // 既有的 frames 不动（与裁定 13「停留在这类形态时步骤既有的
-        // frames 不动」同口径）
+        // 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
+        // （act 的 scroll、expect 的 url / title / screenshot、wait 的非
+        // selector 态——判据单份 formShowsFrameBlock），载荷的 frames 按缺席
+        // 处理，不写也不删，步骤既有的 frames 不动——落上去的 frames 在表单
+        // 里看不见也删不掉；也关掉了「拾取进行中把 expect 切到 url / title、
+        // 结果才到」的窄窗口
         const framesToApply =
-          step.kind === "act" && step.action === "scroll" ? undefined : frames;
+          isFrameScopedStep(step) && formShowsFrameBlock(step)
+            ? frames
+            : undefined;
         const replaced = withPickedFrames(
           { ...step, locators: nextLocators },
           framesToApply,

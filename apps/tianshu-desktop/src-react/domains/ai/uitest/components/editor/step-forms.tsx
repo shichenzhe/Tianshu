@@ -23,16 +23,17 @@
  *   wait 枚举含 netMock（urlPattern 必填 + times 可选两附加输入）与
  *   networkidle（批7 枚举对齐 schema 全集）；depth 透传（批7）——loop/branch
  *   块体的子列表挂 StepListEditor depth+1（块内禁再嵌块）。
- * - PA 批 3（Task 7，所在框架）：stepIncompleteReason 在 act（非 scroll）/
- *   extract / expect（非免定位）/ wait(selector) 四分支的既有检查通过后
- *   查 frames（frameIncompleteReason——空层 reasonFrameLevel、层内 hint
- *   值空 reasonFrameValue；区块不显示的形态不查）；四表单在定位链之后挂
+ * - PA 批 3（Task 7，所在框架）：stepIncompleteReason 在既有检查通过后、
+ *   按 framesGuardedByGate 查 frames（frameIncompleteReason——空层
+ *   reasonFrameLevel、层内 hint 值空 reasonFrameValue；出区块的四个分支与
+ *   带 locators 的 screenshot 查，其余不查）；四表单在定位链之后挂
  *   「所在框架」区块（FramePathField → FramePathEditor，删到最后一层即
- *   删 frames 键）；切到不出区块的形态即清 frames——act 切 scroll
- *   （switchActAction：scroll 是页面级滚轮不进 frame，台账 P2-6）、
- *   expect 切免定位 matcher（switchExpectMatcher）、wait 切非 selector
- *   态（switchWaitTarget 清键表）——不出区块的形态不残留旧键，未完成
- *   的框架路径不会被完整度闸漏掉。
+ *   删 frames 键），是否挂载按 formShowsFrameBlock。切换形态时 frames 的
+ *   去留——act 切到 scroll 清全部（switchActAction：scroll 是页面级滚轮不进
+ *   frame，台账 P2-6）；expect 切到 url / title 只清不完整的（完整路径的
+ *   保留，运行与摘要都忽略它）、切到 screenshot 保留（switchExpectMatcher）；
+ *   wait 切到非 selector 态照 locators 的既有口径清（switchWaitTarget 清键
+ *   表）。判据单份在 lib/frames-usage.ts。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
@@ -54,7 +55,12 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { KIND_ICON } from "../StepTimeline";
-import { kindLabelKey, LOCATOR_EXEMPT_MATCHERS } from "../../lib/display";
+import { kindLabelKey } from "../../lib/display";
+import {
+  formShowsFrameBlock,
+  framesGuardedByGate,
+  LOCATOR_EXEMPT_MATCHERS,
+} from "../../lib/frames-usage";
 import { hintValueOf, LocatorChainEditor } from "./locator-chain-editor";
 import { FramePathEditor } from "./frame-path-editor";
 // 批7 块表单子列表内核（与 steps-editor 循环 import：双方均函数声明组件，
@@ -151,10 +157,13 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * branch 另查 op≠exists 右值非空（runner right ?? "" 静默走 else 的
  * 前置镜像——exists 不带右值合法）；fix round R1
  * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
- * 前置镜像）。PA 批 3：act（非 scroll）/ extract / expect（非免定位）/
- * wait(selector) 四分支在既有检查通过后查 frames（frameIncompleteReason
- * ——空层 reasonFrameLevel、层内值空 reasonFrameValue；区块不显示的形态
- * 不查）。批7 R3 裁定：
+ * 前置镜像）。PA 批 3：act / extract / expect / wait(selector) 四分支在
+ * 既有检查通过后、按 framesGuardedByGate 查 frames
+ * （frameIncompleteReason——空层 reasonFrameLevel、层内值空
+ * reasonFrameValue）：出区块的形态都查，另加带 locators 的 screenshot
+ * （表单不出区块，闸照数据查）；act 的 scroll 与不消费 frames 的形态
+ * （expect 的 url / title、不带 locators 的 screenshot、wait 非 selector）
+ * 不查——判据单份在 lib/frames-usage.ts。批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
@@ -165,14 +174,16 @@ export function stepIncompleteReason(step: UitestStep): string | null {
     case "act":
       if (step.locators.length === 0) return "reasonLocators";
       if (hasEmptyHintValue(step.locators)) return "reasonLocatorValue";
-      // PA 批 3：scroll 不进 frame（表单不出所在框架区块）——不查 frames
-      return step.action === "scroll"
-        ? null
-        : frameIncompleteReason(step.frames);
+      // PA 批 3：frames 只在闸看管的形态查（scroll 不查）
+      return framesGuardedByGate(step)
+        ? frameIncompleteReason(step.frames)
+        : null;
     case "extract":
       if (step.name.trim().length === 0) return "reasonName";
       if (step.schemaHint.trim().length === 0) return "reasonSchemaHint";
-      return frameIncompleteReason(step.frames);
+      return framesGuardedByGate(step)
+        ? frameIncompleteReason(step.frames)
+        : null;
     case "expect": {
       if (
         !LOCATOR_EXEMPT_MATCHERS.has(step.matcher) &&
@@ -190,10 +201,11 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         )
       )
         return "reasonArg";
-      // PA 批 3：免定位 matcher 的表单不出所在框架区块——不查 frames
-      return LOCATOR_EXEMPT_MATCHERS.has(step.matcher)
-        ? null
-        : frameIncompleteReason(step.frames);
+      // PA 批 3：带 locators 的 screenshot 照数据查，url / title 与不带
+      // locators 的 screenshot 不查
+      return framesGuardedByGate(step)
+        ? frameIncompleteReason(step.frames)
+        : null;
     }
     case "wait":
       if (step.for === "url")
@@ -221,10 +233,13 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         return null;
       }
       if (step.for === "networkidle") return null;
-      // selector（上方四态已返回）：定位链在场后查 frames（PA 批 3）
+      // selector（上方四态已返回）：定位链在场后查 frames（PA 批 3——
+      // selector 是 wait 唯一出区块的形态，判据在此恒为真，写法与其它三支统一）
       if (step.locators === undefined || step.locators.length === 0)
         return "reasonLocators";
-      return frameIncompleteReason(step.frames);
+      return framesGuardedByGate(step)
+        ? frameIncompleteReason(step.frames)
+        : null;
     case "screenshot":
       return null;
     case "loop":
@@ -513,9 +528,9 @@ function TimeoutField<T extends { timeoutMs?: number }>({
   );
 }
 
-/** 所在框架区块挂载（PA 批 3；act 非 scroll / extract / expect 非免定位 /
- *  wait selector 四表单共用）：区块回写经 withOptionalKey——删到最后一层
- *  （onChange(undefined)）即删 frames 键 */
+/** 所在框架区块挂载（PA 批 3；act / extract / expect / wait 四表单共用，
+ *  各表单按 formShowsFrameBlock 判定是否挂）：区块回写经 withOptionalKey
+ *  ——删到最后一层（onChange(undefined)）即删 frames 键 */
 function FramePathField<T extends { frames?: FramePath }>({
   step,
   onChange,
@@ -555,9 +570,10 @@ function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   );
 }
 
-/** PA 批 3：act.action 切换产物——切到 scroll 清 frames（scroll 是页面级
- *  滚轮不进 frame，台账 P2-6；表单不出所在框架区块的形态不残留旧键），
- *  其余动作保留 frames；value 等其余键照旧不动（照 switchWaitTarget 的
+/** PA 批 3：act.action 切换产物——切到 scroll 清全部 frames（scroll 是页面级
+ *  滚轮不进 frame，台账 P2-6：scroll + frames 在执行面是已知的坏组合，编辑器
+ *  不该经误切换产出它；表单不出所在框架区块的形态不残留旧键），其余动作
+ *  保留 frames；value 等其余键照旧不动（照 switchWaitTarget 的
  *  withOptionalKey 删键写法） */
 function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
   const next: ActStep = { ...step, action };
@@ -624,7 +640,7 @@ function ActForm({
         {...(onPick !== undefined ? { onPick } : {})}
       />
       {/* PA 批 3：scroll 不进 frame——不出所在框架区块 */}
-      {step.action !== "scroll" && (
+      {formShowsFrameBlock(step) && (
         <FramePathField step={step} onChange={onChange} />
       )}
       <AdvancedRow>
@@ -677,24 +693,32 @@ function ExtractForm({
         onChange={(locators) => onChange({ ...step, locators })}
         {...(onPick !== undefined ? { onPick } : {})}
       />
-      <FramePathField step={step} onChange={onChange} />
+      {/* extract 恒出所在框架区块（判据与其它表单同一份） */}
+      {formShowsFrameBlock(step) && (
+        <FramePathField step={step} onChange={onChange} />
+      )}
     </>
   );
 }
 
-/** PA 批 3：expect.matcher 切换产物——切到免定位 matcher（url/title/
- *  screenshot，表单不出所在框架区块）清 frames，其余保留；与
- *  switchActAction 同构（不出区块的形态不残留旧键——否则未完成的框架
- *  路径绕过完整度闸落库，重放才被 schema 拒收）；args/locators 等其余
- *  键照旧不动 */
+/** PA 批 3：expect.matcher 切换产物——只有「切过去的形态闸不查 frames」且
+ *  「frames 不完整（空层或层内空值）」时才清掉 frames，其余一律保留：
+ *  定位类 ↔ screenshot 保留（带 locators 的 screenshot 是元素级截图，frames
+ *  跟随 locators，闸照数据查）；切到 url / title 时完整的路径保留——运行与
+ *  摘要都忽略它，切回定位类即恢复——不完整的清掉，否则区块隐藏后这段路径
+ *  绕过完整度闸落库、重放才被 schema 拒收。查不查的判据单份在
+ *  lib/frames-usage（framesGuardedByGate）；args/locators 等其余键照旧不动 */
 function switchExpectMatcher(
   step: ExpectStep,
   matcher: ExpectStep["matcher"],
 ): ExpectStep {
   const next: ExpectStep = { ...step, matcher };
-  return LOCATOR_EXEMPT_MATCHERS.has(matcher)
-    ? withOptionalKey(next, "frames", undefined)
-    : next;
+  // 切过去的形态闸查 frames：留着——不完整的会被闸拦下，切回定位类可修
+  if (framesGuardedByGate(next)) return next;
+  // 闸不查（url / title、不带 locators 的 screenshot）：完整的保留，不完整的清掉
+  return frameIncompleteReason(step.frames) === null
+    ? next
+    : withOptionalKey(next, "frames", undefined);
 }
 
 function ExpectForm({
@@ -709,9 +733,12 @@ function ExpectForm({
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
   const argFields = expectArgFields(step.matcher);
-  // url/screenshot/title 三 matcher 不触达定位（driver probeUrl / 视觉
-  // 分支 / 页面标题断言——body 兜底不适用）
-  const usesLocators = !LOCATOR_EXEMPT_MATCHERS.has(step.matcher);
+  // 定位链编辑器与所在框架区块同进退：url / title / screenshot 三个无定位
+  // matcher 都不出（对 expect 而言「出区块」与「matcher 消费定位」等价——
+  // 判据单份见 formShowsFrameBlock）。带 locators 的 screenshot 是元素级
+  // 截图，执行面照常消费 locators 与 frames，但表单层不为它提供这两段编辑
+  // ——frames 作为数据保留（switchExpectMatcher），要改得切回定位类 matcher
+  const showsFrameBlock = formShowsFrameBlock(step);
   return (
     <>
       <div className="grid grid-cols-2 gap-3">
@@ -719,7 +746,7 @@ function ExpectForm({
           <Select
             value={step.matcher}
             onValueChange={(matcher) =>
-              // PA 批 3：切到免定位 matcher 即清 frames（switchExpectMatcher）
+              // PA 批 3：frames 的去留见 switchExpectMatcher
               onChange(
                 switchExpectMatcher(step, matcher as ExpectStep["matcher"]),
               )
@@ -766,7 +793,7 @@ function ExpectForm({
           </Field>
         ))}
       </div>
-      {usesLocators && (
+      {showsFrameBlock && (
         <>
           <LocatorChainEditor
             chain={step.locators ?? []}
@@ -805,9 +832,9 @@ function ExpectForm({
  *  五分支清键表：selector 留 locators+frames；url 留 url；timeout 留
  *  ms；netMock 留 urlPattern+times；networkidle 清全部附加键；切回原态
  *  键经回填往返保留（timeoutMs 等公共键不动）。PA 批 3：frames 与
- *  locators 同列——只有 selector 态出所在框架区块，切到其余各态清
- *  frames（不出区块的形态不残留旧键，同 switchActAction /
- *  switchExpectMatcher） */
+ *  locators 同列——只有 selector 态出所在框架区块，切到其余各态清全部
+ *  frames（不出区块的形态不残留旧键；与 switchActAction 同口径——expect
+ *  的 matcher 切换只清不完整的，见 switchExpectMatcher） */
 function switchWaitTarget(step: WaitStep, target: WaitStep["for"]): WaitStep {
   const stripped = (
     ["locators", "url", "ms", "urlPattern", "times", "frames"] as const
@@ -952,7 +979,8 @@ function WaitForm({
           </>
         )}
       </div>
-      {step.for === "selector" && (
+      {/* 定位链编辑器与所在框架区块同进退：只有 selector 态出 */}
+      {formShowsFrameBlock(step) && (
         <>
           <LocatorChainEditor
             chain={step.locators ?? []}

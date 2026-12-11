@@ -8,8 +8,10 @@
  *   为 null（core schema 无 min(1) 下限的实证）。
  * - frame 前缀摘要（PA 批 3）：stepSummaryText 对「确实按 frame 作用域
  *   执行」的步骤加 `frame: <路径>` 前缀——act/extract/expect 定位类与
- *   元素级 screenshot/wait(selector) 加；url/title 与无定位链 screenshot、
- *   wait 其余各态、frames 缺省/空数组不加。
+ *   元素级 screenshot/wait(selector) 加；url/title 与无定位链 screenshot
+ *   （locators 缺省或空数组）、wait 其余各态、frames 缺省/空数组不加。
+ *   wait 的非 selector 态只断言「不加前缀」——其摘要正文的存量失真
+ *   （networkidle / netMock 落 selector 尾分支）不在本文件钉（台账 P2-10）。
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
@@ -163,12 +165,27 @@ describe("frame 前缀摘要（PA 批 3）", () => {
         frames: [],
       }),
     ).toBe("click css:#b");
-    expect(stepSummaryText({ kind: "wait", for: "networkidle", frames })).toBe(
-      "selector",
-    );
-    expect(stepSummaryText({ kind: "wait", for: "netMock", frames })).toBe(
-      "selector",
-    );
+    // wait 非 selector 态：只钉「不加 frame 前缀」。networkidle / netMock 落
+    // waitSummary 的 selector 尾分支（存量失真，台账 P2-10）——不断言正文，
+    // 免得把失真钉成基线
+    expect(
+      stepSummaryText({ kind: "wait", for: "networkidle", frames }),
+    ).not.toContain("frame: ");
+    expect(
+      stepSummaryText({ kind: "wait", for: "netMock", frames }),
+    ).not.toContain("frame: ");
+  });
+
+  it("expect screenshot 带 locators: []（空数组同无定位——视口截图）→ 不加前缀", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "screenshot",
+        args: {},
+        locators: [],
+        frames,
+      }),
+    ).toBe("screenshot");
   });
 
   it("expect screenshot 带 locators（元素级截图）按 frame 作用域执行 → 加前缀", () => {

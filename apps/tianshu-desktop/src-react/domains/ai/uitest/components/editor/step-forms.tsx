@@ -23,11 +23,22 @@
  *   wait 枚举含 netMock（urlPattern 必填 + times 可选两附加输入）与
  *   networkidle（批7 枚举对齐 schema 全集）；depth 透传（批7）——loop/branch
  *   块体的子列表挂 StepListEditor depth+1（块内禁再嵌块）。
+ * - PA 批 3（Task 7，所在框架）：stepIncompleteReason 在 act（非 scroll）/
+ *   extract / expect（非免定位）/ wait(selector) 四分支的既有检查通过后
+ *   查 frames（frameIncompleteReason——空层 reasonFrameLevel、层内 hint
+ *   值空 reasonFrameValue；区块不显示的形态不查）；四表单在定位链之后挂
+ *   「所在框架」区块（FramePathField → FramePathEditor，删到最后一层即
+ *   删 frames 键）；act 切 scroll 清 frames（switchActAction——scroll 是
+ *   页面级滚轮不进 frame，台账 P2-6，表单不出区块的形态不残留旧键）。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { BranchCondition, UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  BranchCondition,
+  FramePath,
+  UitestStep,
+} from "@tianshu/core/uitest/schema";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -41,6 +52,7 @@ import { Switch } from "@/components/ui/switch";
 import { KIND_ICON } from "../StepTimeline";
 import { kindLabelKey, LOCATOR_EXEMPT_MATCHERS } from "../../lib/display";
 import { hintValueOf, LocatorChainEditor } from "./locator-chain-editor";
+import { FramePathEditor } from "./frame-path-editor";
 // 批7 块表单子列表内核（与 steps-editor 循环 import：双方均函数声明组件，
 // 绑定仅渲染期解引，ESM live binding 安全——见 steps-editor 头注）
 import { StepListEditor } from "./steps-editor";
@@ -106,6 +118,19 @@ const EXPECT_REQUIRED_KEYS: Partial<
   attr: ["name"],
 };
 
+/** frame 路径完整度（PA 批 3）：逐层查——先空层（没有任何 hint →
+ *  reasonFrameLevel，schema 每层 min(1) 的前置镜像）再层内 hint 值字段空
+ *  （reasonFrameValue，与 act 分支同口径）；frames 缺省或全部无问题 →
+ *  null。 */
+function frameIncompleteReason(frames: FramePath | undefined): string | null {
+  for (const level of frames ?? []) {
+    if (level.length === 0) return "reasonFrameLevel";
+    if (level.some((hint) => hintValueOf(hint).trim().length === 0))
+      return "reasonFrameValue";
+  }
+  return null;
+}
+
 /**
  * 完整度单源（§5）：返回 i18n key（null=完整）。goto.url 空；act.locators
  * 空/hint 值字段空；extract.name/schemaHint 空；expect 按 matcher 键约定
@@ -117,7 +142,10 @@ const EXPECT_REQUIRED_KEYS: Partial<
  * branch 另查 op≠exists 右值非空（runner right ?? "" 静默走 else 的
  * 前置镜像——exists 不带右值合法）；fix round R1
  * P2-1：loop 另查 count 1-100 整数边界（schema int().min(1).max(100)
- * 前置镜像）。批7 R3 裁定：
+ * 前置镜像）。PA 批 3：act（非 scroll）/ extract / expect（非免定位）/
+ * wait(selector) 四分支在既有检查通过后查 frames（frameIncompleteReason
+ * ——空层 reasonFrameLevel、层内值空 reasonFrameValue；区块不显示的形态
+ * 不查）。批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
@@ -129,13 +157,14 @@ export function stepIncompleteReason(step: UitestStep): string | null {
       if (step.locators.length === 0) return "reasonLocators";
       if (step.locators.some((h) => hintValueOf(h).trim().length === 0))
         return "reasonLocatorValue";
-      return null;
+      // PA 批 3：scroll 不进 frame（表单不出所在框架区块）——不查 frames
+      return step.action === "scroll"
+        ? null
+        : frameIncompleteReason(step.frames);
     case "extract":
-      return step.name.trim().length === 0
-        ? "reasonName"
-        : step.schemaHint.trim().length === 0
-          ? "reasonSchemaHint"
-          : null;
+      if (step.name.trim().length === 0) return "reasonName";
+      if (step.schemaHint.trim().length === 0) return "reasonSchemaHint";
+      return frameIncompleteReason(step.frames);
     case "expect": {
       if (
         !LOCATOR_EXEMPT_MATCHERS.has(step.matcher) &&
@@ -153,7 +182,10 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         )
       )
         return "reasonArg";
-      return null;
+      // PA 批 3：免定位 matcher 的表单不出所在框架区块——不查 frames
+      return LOCATOR_EXEMPT_MATCHERS.has(step.matcher)
+        ? null
+        : frameIncompleteReason(step.frames);
     }
     case "wait":
       if (step.for === "url")
@@ -181,9 +213,10 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         return null;
       }
       if (step.for === "networkidle") return null;
-      return step.locators !== undefined && step.locators.length > 0
-        ? null
-        : "reasonLocators";
+      // selector（上方四态已返回）：定位链在场后查 frames（PA 批 3）
+      if (step.locators === undefined || step.locators.length === 0)
+        return "reasonLocators";
+      return frameIncompleteReason(step.frames);
     case "screenshot":
       return null;
     case "loop":
@@ -472,6 +505,24 @@ function TimeoutField<T extends { timeoutMs?: number }>({
   );
 }
 
+/** 所在框架区块挂载（PA 批 3；act 非 scroll / extract / expect 非免定位 /
+ *  wait selector 四表单共用）：区块回写经 withOptionalKey——删到最后一层
+ *  （onChange(undefined)）即删 frames 键 */
+function FramePathField<T extends { frames?: FramePath }>({
+  step,
+  onChange,
+}: {
+  step: T;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <FramePathEditor
+      frames={step.frames ?? []}
+      onChange={(frames) => onChange(withOptionalKey(step, "frames", frames))}
+    />
+  );
+}
+
 function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
@@ -496,6 +547,17 @@ function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   );
 }
 
+/** PA 批 3：act.action 切换产物——切到 scroll 清 frames（scroll 是页面级
+ *  滚轮不进 frame，台账 P2-6；表单不出所在框架区块的形态不残留旧键），
+ *  其余动作保留 frames；value 等其余键照旧不动（照 switchWaitTarget 的
+ *  withOptionalKey 删键写法） */
+function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
+  const next: ActStep = { ...step, action };
+  return action === "scroll"
+    ? withOptionalKey(next, "frames", undefined)
+    : next;
+}
+
 function ActForm({
   step,
   onChange,
@@ -514,7 +576,8 @@ function ActForm({
           <Select
             value={step.action}
             onValueChange={(action) =>
-              onChange({ ...step, action: action as ActStep["action"] })
+              // PA 批 3：切到 scroll 即清 frames（switchActAction）
+              onChange(switchActAction(step, action as ActStep["action"]))
             }
           >
             <SelectTrigger id={`${uid}-action`}>
@@ -552,6 +615,10 @@ function ActForm({
         onChange={(locators) => onChange({ ...step, locators })}
         {...(onPick !== undefined ? { onPick } : {})}
       />
+      {/* PA 批 3：scroll 不进 frame——不出所在框架区块 */}
+      {step.action !== "scroll" && (
+        <FramePathField step={step} onChange={onChange} />
+      )}
       <AdvancedRow>
         <TimeoutField
           step={step}
@@ -602,6 +669,7 @@ function ExtractForm({
         onChange={(locators) => onChange({ ...step, locators })}
         {...(onPick !== undefined ? { onPick } : {})}
       />
+      <FramePathField step={step} onChange={onChange} />
     </>
   );
 }
@@ -673,11 +741,14 @@ function ExpectForm({
         ))}
       </div>
       {usesLocators && (
-        <LocatorChainEditor
-          chain={step.locators ?? []}
-          onChange={(locators) => onChange({ ...step, locators })}
-          {...(onPick !== undefined ? { onPick } : {})}
-        />
+        <>
+          <LocatorChainEditor
+            chain={step.locators ?? []}
+            onChange={(locators) => onChange({ ...step, locators })}
+            {...(onPick !== undefined ? { onPick } : {})}
+          />
+          <FramePathField step={step} onChange={onChange} />
+        </>
       )}
       <AdvancedRow>
         <div className="flex items-center gap-2 pb-2">
@@ -849,11 +920,14 @@ function WaitForm({
         )}
       </div>
       {step.for === "selector" && (
-        <LocatorChainEditor
-          chain={step.locators ?? []}
-          onChange={(locators) => onChange({ ...step, locators })}
-          {...(onPick !== undefined ? { onPick } : {})}
-        />
+        <>
+          <LocatorChainEditor
+            chain={step.locators ?? []}
+            onChange={(locators) => onChange({ ...step, locators })}
+            {...(onPick !== undefined ? { onPick } : {})}
+          />
+          <FramePathField step={step} onChange={onChange} />
+        </>
       )}
       <AdvancedRow>
         <TimeoutField

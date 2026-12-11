@@ -11,23 +11,36 @@
  *   字段（timeoutMs/not/value/note/ms/args 条目）空值=不写键（往返零
  *   改写）；action/matcher/for Select 枚举条件渲染值字段；
  * - LocatorChainEditor：hint 增删改、by 切换整行替换为新 by 空模板
- *   （不可迁移字段丢弃）、role 可访问名空=不写键、回退链说明文案。
+ *   （不可迁移字段丢弃）、role 可访问名空=不写键、回退链说明文案；
+ * - PA 批 3 Task 7（所在框架区块）：FramePathEditor 层级增删（追加空 css
+ *   hint、删到最后一层 onChange(undefined)）、满 FRAME_PATH_MAX_DEPTH 层
+ *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
+ *   extract / expect 非免定位 / wait selector——act 切 scroll 清 frames，
+ *   免定位与非 selector 态不出区块、frames 保留）；stepIncompleteReason
+ *   四分支查 frames（空层 reasonFrameLevel / 值空 reasonFrameValue，
+ *   区块不显示的形态不查）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
- * 真实 i18n（zh-CN）据文案断言；受控装配经 Harness 回灌（与真实父组件
- * 同语义）。
+ * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
+ * getByText 或直读 textContent；真实 i18n（zh-CN）据文案断言；受控装配
+ * 经 Harness 回灌（与真实父组件同语义）。
  */
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import "../../src-react/i18n";
-import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestStep,
+} from "@tianshu/core/uitest/schema";
 import {
   firstIncompleteStep,
   makeDefaultStep,
   stepIncompleteReason,
   StepForm,
 } from "../../src-react/domains/ai/uitest/components/editor/step-forms";
+import { FramePathEditor } from "../../src-react/domains/ai/uitest/components/editor/frame-path-editor";
 import { LocatorChainEditor } from "../../src-react/domains/ai/uitest/components/editor/locator-chain-editor";
 
 // Radix Select 在 jsdom 的最小桩（plan-item-dialog.test 先例）：popper
@@ -1148,5 +1161,256 @@ describe("LocatorChainEditor（hint 增删改 + by 切换重置）", () => {
         "多条定位构成回退链：按序尝试，首个命中者生效（>> 分隔）",
       ),
     ).toBeTruthy();
+  });
+});
+
+describe("FramePathEditor（所在框架区块）", () => {
+  function renderFrameEditor(initial: FramePath) {
+    return renderControlled<FramePath | undefined>(
+      initial,
+      (value, onChange) => (
+        <FramePathEditor frames={value ?? []} onChange={onChange} />
+      ),
+    );
+  }
+
+  it("无层：只有「添加框架层」按钮，没有层级块", () => {
+    renderFrameEditor([]);
+    expect(screen.queryByTestId("frame-level")).toBeNull();
+    expect(screen.getByText("所在框架")).toBeTruthy();
+    expect(screen.getByTestId("frame-level-add").textContent).toBe(
+      "添加框架层",
+    );
+    expect(
+      screen.getByText("自外向内，每层指向一个 iframe 元素；不填为主页面"),
+    ).toBeTruthy();
+  });
+
+  it("添加框架层追加一层空的 css hint；删到最后一层 → onChange(undefined)", () => {
+    const { produced, last } = renderFrameEditor([
+      [{ by: "css", selector: "#outer" }],
+    ]);
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(last()).toEqual([
+      [{ by: "css", selector: "#outer" }],
+      [{ by: "css", selector: "" }],
+    ]);
+    fireEvent.click(screen.getAllByTestId("frame-level-remove")[0]);
+    expect(last()).toEqual([[{ by: "css", selector: "" }]]);
+    fireEvent.click(screen.getAllByTestId("frame-level-remove")[0]);
+    expect(last()).toBeUndefined();
+    expect(produced).toHaveLength(3);
+  });
+
+  it("已满 FRAME_PATH_MAX_DEPTH 层 → 不再出现添加按钮", () => {
+    renderFrameEditor([
+      [{ by: "css", selector: "#a" }],
+      [{ by: "css", selector: "#b" }],
+      [{ by: "css", selector: "#c" }],
+    ]);
+    expect(screen.getAllByTestId("frame-level")).toHaveLength(3);
+    expect(screen.queryByTestId("frame-level-add")).toBeNull();
+    expect(screen.getByText("第 1 层")).toBeTruthy();
+    expect(screen.getByText("第 3 层")).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "移除框架层" })).toHaveLength(
+      3,
+    );
+  });
+
+  it("层内定位链经 LocatorChainEditor 回写该层，其余层不动", () => {
+    const { last } = renderFrameEditor([
+      [{ by: "css", selector: "#a" }],
+      [{ by: "css", selector: "#b" }],
+    ]);
+    const row = screen.getAllByTestId("locator-hint-row")[1];
+    fireEvent.change(row.querySelector("input") as HTMLInputElement, {
+      target: { value: "#c" },
+    });
+    expect(last()).toEqual([
+      [{ by: "css", selector: "#a" }],
+      [{ by: "css", selector: "#c" }],
+    ]);
+  });
+});
+
+describe("StepForm 所在框架区块（PA 批 3）", () => {
+  const css = (selector: string) => ({ by: "css" as const, selector });
+
+  it("act：点「添加框架层」产出 frames；删到最后一层删 frames 键", () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+    });
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+      frames: [[css("")]],
+    });
+    fireEvent.click(screen.getByTestId("frame-level-remove"));
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+    });
+  });
+
+  it("act scroll 不出区块；从 click 切到 scroll 清掉 frames", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+    await selectOption(screen.getByLabelText("动作"), "scroll");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "scroll",
+      locators: [css("#b")],
+    });
+    expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+  });
+
+  it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {
+    const url = renderStepForm({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "a" },
+      frames: [[css("#outer")]],
+    });
+    expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+    fireEvent.change(screen.getByLabelText("URL 包含"), {
+      target: { value: "ab" },
+    });
+    expect(url.last()).toEqual({
+      kind: "expect",
+      matcher: "url",
+      args: { contains: "ab" },
+      frames: [[css("#outer")]],
+    });
+    cleanup();
+    renderStepForm({
+      kind: "wait",
+      for: "timeout",
+      ms: 100,
+      frames: [[css("#outer")]],
+    });
+    expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+    cleanup();
+    renderStepForm({ kind: "extract", name: "n", schemaHint: "s" });
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+  });
+
+  it("expect 定位类与 wait selector：区块在场，回写落 frames 键、删到最后一层删键", () => {
+    const visible = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: {},
+    });
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(visible.last()).toEqual({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("")]],
+    });
+    cleanup();
+    const wait = renderStepForm({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+    });
+    fireEvent.click(screen.getByTestId("frame-level-add"));
+    expect(wait.last()).toEqual({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+      frames: [[css("")]],
+    });
+    fireEvent.click(screen.getByTestId("frame-level-remove"));
+    expect(wait.last()).toEqual({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+    });
+  });
+
+  it("完整度：层内 hint 值空 → reasonFrameValue；空层 → reasonFrameLevel；区块不显示的形态不查", () => {
+    const base = {
+      kind: "act" as const,
+      action: "click" as const,
+      locators: [css("#b")],
+    };
+    expect(stepIncompleteReason({ ...base, frames: [[css("")]] })).toBe(
+      "reasonFrameValue",
+    );
+    expect(
+      stepIncompleteReason({ ...base, frames: [[css("#outer")], []] }),
+    ).toBe("reasonFrameLevel");
+    expect(stepIncompleteReason({ ...base, frames: [] })).toBeNull();
+    expect(stepIncompleteReason(base)).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "visible",
+        locators: [css("#n")],
+        args: {},
+        frames: [[]],
+      }),
+    ).toBe("reasonFrameLevel");
+    expect(
+      stepIncompleteReason({ ...base, action: "scroll", frames: [[css("")]] }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "extract",
+        name: "n",
+        schemaHint: "s",
+        frames: [[]],
+      }),
+    ).toBe("reasonFrameLevel");
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "selector",
+        locators: [css("#x")],
+        frames: [[css("")]],
+      }),
+    ).toBe("reasonFrameValue");
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "url",
+        args: { contains: "a" },
+        frames: [[]],
+      }),
+    ).toBeNull();
+    expect(stepIncompleteReason({ ...base, frames: [[css("")], []] })).toBe(
+      "reasonFrameValue",
+    );
+    expect(
+      stepIncompleteReason({
+        kind: "act",
+        action: "click",
+        locators: [],
+        frames: [[]],
+      }),
+    ).toBe("reasonLocators");
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "timeout",
+        ms: 100,
+        frames: [[]],
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "wait", for: "networkidle", frames: [[]] }),
+    ).toBeNull();
   });
 });

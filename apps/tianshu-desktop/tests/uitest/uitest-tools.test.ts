@@ -978,6 +978,38 @@ describe("uitest_act", () => {
     expect(toolResultText(main)).not.toContain("locators + frames 直供");
   });
 
+  it("主 frame 整页导航后的无名容器 ref（条目 frames: []）：折不出定位链时仍是主页面文案", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: "- generic [ref=f3e7]",
+    });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f3e7",
+    });
+    expect(toolResultText(out)).toContain(
+      "无法折算定位链——请改用 locators 直供（如 css 选择器）",
+    );
+    expect(toolResultText(out)).not.toContain("frames 直供");
+  });
+
+  it("主 frame 整页导航后的主页面元素（条目 frames: []）动作失败：后缀仍是主页面文案", async () => {
+    const page = makePage({
+      bodyText: "x",
+      ariaSnapshot: '- button "主页面" [ref=f3e5]',
+    });
+    const { byName } = await prepared(page);
+    page.getByRole().click.mockRejectedValue(new Error("元素已变化"));
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f3e5",
+    });
+    expect(toolResultText(out)).toContain("动作 click 失败");
+    expect(toolResultText(out)).toContain("locators 直供（如 css 选择器）");
+    expect(toolResultText(out)).not.toContain("frames 直供");
+  });
+
   it("整页跳转后主页面带 f 前缀的 ref 仍可按 ref 操作", async () => {
     const page = makePage({
       bodyText: "x",

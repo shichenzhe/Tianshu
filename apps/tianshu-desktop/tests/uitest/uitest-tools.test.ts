@@ -30,7 +30,8 @@
  * 骤带 frames、保存时随 stepsJson 落库。PA 批 3（Task 5）：定向解析
  * 2 秒轮询窗（伪造计时器驱动）——目标与 frame 路径晚渲染窗内命中即
  * 成功、定位链窗尽沿原文案且期间持续重试、frame 路径窗尽指名「进入
- * frame 失败」、frame 路径永久性错误立即返回不进窗。
+ * frame 失败」、frame 路径永久性错误立即返回不进窗且不附定位链后缀；
+ * 顶层 afterEach 兜底恢复真实计时器（伪造计时器不外溢到后续用例）。
  */
 import {
   existsSync,
@@ -317,6 +318,10 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // 伪造计时器兜底恢复（PA 批 3 Task 5）：窗尽类用例靠 await pending 结算，
+  // 实现回归成永不结算时用例超时、用例内的 finally 跑不到，伪造计时器会
+  // 外溢到后面的用例；没装伪造计时器的用例之后调用无害
+  vi.useRealTimers();
   rmSync(tmpRoot, { recursive: true, force: true });
 });
 
@@ -893,6 +898,9 @@ describe("uitest_snapshot", () => {
         "定向快照失败：frame 路径第 1 层无法进入",
       );
       expect(toolResultText(out)).not.toContain("进入 frame 失败");
+      expect(toolResultText(out)).not.toContain(
+        "请确认元素已渲染，或调整 locators",
+      );
       expect(page.scope.locator).toHaveBeenCalledTimes(1);
     } finally {
       vi.useRealTimers();

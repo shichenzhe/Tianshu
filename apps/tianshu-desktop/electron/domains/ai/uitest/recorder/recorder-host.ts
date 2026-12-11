@@ -60,7 +60,11 @@
  *   「有则带」——空白拾取会话与已终结会话不带键）。
  */
 import type { Browser, BrowserContext, Page } from "playwright-core";
-import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestStep,
+} from "@tianshu/core/uitest/schema";
 
 import { assertUrl } from "../../../security/assert-url";
 import type { BinaryResolution } from "../binary-resolver";
@@ -82,6 +86,10 @@ export interface PickResult {
   chain: LocatorChain;
   text?: string;
   value?: string;
+  /** 拾取目标所在的 frame 路径（PA 批 3 Task 8 只定契约——录制器 frame
+   *  上下文属 PA 批 5，本字段届时由生产侧填；渲染层回填口径：载荷带
+   *  frames 才写（[] 即删键），不带不动步骤既有的 frames） */
+  frames?: FramePath;
 }
 
 /** 录制状态回调面（Task 4 转 uitest:recordStatus 广播） */

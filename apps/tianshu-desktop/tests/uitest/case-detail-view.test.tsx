@@ -785,7 +785,10 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
  *  装 expect 步草案 append；无录制会话的拾取先开空白会话（R19）；录制启
  *  动参数 startUrl 仅绝对 http(s) 才传（相对地址 about:blank 起步）、
  *  credentialId 非 null 才传键（主进程硬拒 null）；JSON 模式录制步骤同
- *  steps prop 变化由 StepsEditor 同步 jsonText（不自动切模式） */
+ *  steps prop 变化由 StepsEditor 同步 jsonText（不自动切模式）。PA 批 3
+ *  Task 8：pickResult 载荷带 frames 才落步骤——locator 回填与断言三分
+ *  支同口径（不带不动、[] 删键、非空写入）；删键与否留空数组在 DOM 上
+ *  分不出（都不出框架层），经 JSON 模式读回步骤数据钉住 */
 describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
   const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
@@ -1082,6 +1085,189 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(cards[1].textContent).toContain("visible css:.picked");
     expect(cards[2].textContent).toContain('text css:.picked "你好"');
     expect(cards[3].textContent).toContain("value css:.picked value=v1");
+  });
+
+  it("pickResult 带 frames：locator 回填一并写入步骤——「所在框架」区块出现并带该路径", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([ACT_TWO_LOCATORS]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#outer" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (
+          screen
+            .getByTestId("frame-path-editor")
+            .querySelector("input") as HTMLInputElement
+        ).value,
+      ).toBe("#outer"),
+    );
+  });
+
+  it("pickResult 断言分支带 frames → 组装的 expect 步带 frames（卡片摘要带 frame: 前缀）", async () => {
+    const frames = [[{ by: "css", selector: "#outer" }]];
+    await startRecording({ stepsJson: JSON.stringify([GOTO_A]) });
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertVisible",
+          chain: PICK_CHAIN,
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    expect(screen.getAllByTestId("step-card")[1].textContent).toContain(
+      "frame: #outer visible css:.picked",
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertText",
+          chain: PICK_CHAIN,
+          text: "你好",
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(3),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertValue",
+          chain: PICK_CHAIN,
+          value: "v1",
+          frames,
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(4),
+    );
+    expect(screen.getAllByTestId("step-card")[2].textContent).toContain(
+      'frame: #outer text css:.picked "你好"',
+    );
+    expect(screen.getAllByTestId("step-card")[3].textContent).toContain(
+      "frame: #outer value css:.picked value=v1",
+    );
+  });
+
+  it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 删掉 frames 键（框架层清空）", async () => {
+    const inFrame = {
+      ...ACT_TWO_LOCATORS,
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEdit({ stepsJson: JSON.stringify([inFrame]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".replaced" }],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".replaced"),
+    );
+    // frames 没被动：框架层还在，值不变（区块对 act 步骤常显，不能拿它在不在场当证据）
+    expect(screen.getAllByTestId("frame-level")).toHaveLength(1);
+    expect(
+      (
+        screen
+          .getByTestId("frame-path-editor")
+          .querySelector("input") as HTMLInputElement
+      ).value,
+    ).toBe("#outer");
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".again" }],
+          frames: [],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".again"),
+    );
+    // frames: [] → 删键：框架层清空（区块仍在，只剩「添加框架层」）
+    expect(screen.queryByTestId("frame-level")).toBeNull();
+  });
+
+  it("pickResult 带 frames: [] → 回填删掉的是 frames 键本身、断言组装步不落键（JSON 模式读回步骤数据）", async () => {
+    const inFrame = {
+      ...ACT_TWO_LOCATORS,
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEdit({ stepsJson: JSON.stringify([inFrame]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: PICK_CHAIN, frames: [] },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    const trigger = screen.getByRole("button", { name: "添加断言" });
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "断言文本" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("assertText"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "assertText",
+          chain: PICK_CHAIN,
+          text: "你好",
+          frames: [],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getAllByTestId("step-card")).toHaveLength(2),
+    );
+    // 留 frames: [] 同样不出框架层——上一条只读得出「层清空」。这里读回
+    // 步骤数据：act 步的 frames 键被删掉（不是留空数组），组装的 expect
+    // 步不落 frames 键——stepsJson 与 JSON 视图都不出现 frames（先锚定
+    // 视图里确实是回填后的步骤数据，否定断言才可信）
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"selector": ".picked"');
+    expect(jsonText).not.toContain("frames");
   });
 
   it("「添加断言」下拉 → 无会话自动开空白会话 + pickStart(kind)", async () => {

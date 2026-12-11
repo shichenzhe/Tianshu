@@ -27,8 +27,9 @@
  *   selected+1 否则尾（R20），插入后锚点随插推进（fix #1）且补丁走
  *   函数式更新防背靠背丢步（fix #2）；recordStatus 三态驱动按钮态，
  *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
- *   assert 三分支渲染层组装 expect 草案 append）；三消费前置会话所
- *   有权守卫——他视图发起的会话事件不消费（fix #4），重开覆盖的中间
+ *   assert 三分支渲染层组装 expect 草案 append，载荷带 frames 才落步骤
+ *   （PA 批 3 Task 8：[] 即删键，不带不动——生产侧属批 5）；三消费前置
+ *   会话所有权守卫——他视图发起的会话事件不消费（fix #4），重开覆盖的中间
  *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
  *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
  *   先开空白会话（R19）；启动参数 startUrl 仅绝对 http(s)、credentialId
@@ -51,6 +52,7 @@ import {
 } from "lucide-react";
 import {
   serializeSteps,
+  type FramePath,
   type LocatorChain,
   type UitestStep,
 } from "@tianshu/core/uitest/schema";
@@ -109,34 +111,65 @@ function tagsToArray(tags: string): string[] {
     .filter(Boolean);
 }
 
+/** 拾取回填的 frames 三态（PA 批 3 Task 8，计划层裁定 14——只做消费
+ *  侧，生产侧由批 5 填 PickResult.frames）：载荷不带 frames → 原样返回，
+ *  不动步骤既有的 frames；[] → 删掉 frames 键（不留空数组——stepsJson
+ *  与 JSON 视图不落键）；非空 → 写入。locator 回填与断言步组装两处共用
+ *  （组装的是新步骤，[] 与缺席都不落键） */
+function withPickedFrames<T extends { frames?: FramePath }>(
+  step: T,
+  frames: FramePath | undefined,
+): T {
+  if (frames === undefined) return step;
+  const next = { ...step };
+  if (frames.length === 0) {
+    delete next.frames;
+  } else {
+    next.frames = frames;
+  }
+  return next;
+}
+
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+
 /** 拾取产物的断言步草案组装（第二批 Task 5 裁定 1：渲染层组装——host
  *  传原始要素不组装 step）：三分支对应 expect 三 matcher；text/value 缺
- *  省空串（schema 必键不缺省，完整度闸对空串可拦截）。default 收拢
+ *  省空串（schema 必键不缺省，完整度闸对空串可拦截）；frames 经
+ *  withPickedFrames 三态落键（PA 批 3 Task 8）。default 收拢
  *  assertVisible（locator 分支调用方已分拣——PickResult 非判别联合，
  *  属性窄化不覆盖穷举） */
 function assertStepOf(result: PickResult): UitestStep {
   switch (result.kind) {
     case "assertText":
-      return {
-        kind: "expect",
-        matcher: "text",
-        locators: result.chain,
-        args: { text: result.text ?? "" },
-      };
+      return withPickedFrames<ExpectStep>(
+        {
+          kind: "expect",
+          matcher: "text",
+          locators: result.chain,
+          args: { text: result.text ?? "" },
+        },
+        result.frames,
+      );
     case "assertValue":
-      return {
-        kind: "expect",
-        matcher: "value",
-        locators: result.chain,
-        args: { value: result.value ?? "" },
-      };
+      return withPickedFrames<ExpectStep>(
+        {
+          kind: "expect",
+          matcher: "value",
+          locators: result.chain,
+          args: { value: result.value ?? "" },
+        },
+        result.frames,
+      );
     default:
-      return {
-        kind: "expect",
-        matcher: "visible",
-        locators: result.chain,
-        args: {},
-      };
+      return withPickedFrames<ExpectStep>(
+        {
+          kind: "expect",
+          matcher: "visible",
+          locators: result.chain,
+          args: {},
+        },
+        result.frames,
+      );
   }
 }
 
@@ -374,8 +407,8 @@ export default function CaseDetailView() {
   // 录制三事件消费（照 runStarted/runFinished 先例：载荷取 args[0]、
   // 卸载 off）：recordStep → insertStep；recordStatus 三态 → recording
   // 复位（failed 附带中止 toast）；pickResult → locator 替换选中步骤
-  // 指定 hint / assert 三分支组装 expect 草案 append。三消费前置所有
-  // 权守卫（fix #4）
+  // 指定 hint / assert 三分支组装 expect 草案 append（载荷带 frames 才
+  // 落步骤——PA 批 3 Task 8）。三消费前置所有权守卫（fix #4）
   useEffect(() => {
     const insertStep = (step: UitestStep) => {
       if (draftRef.current === null) return; // 非编辑态忽略（会话照常，步骤丢弃）
@@ -404,7 +437,7 @@ export default function CaseDetailView() {
         }));
       }
     };
-    const applyPickedLocator = (chain: LocatorChain) => {
+    const applyPickedLocator = (chain: LocatorChain, frames?: FramePath) => {
       const hintIndex = pickHintRef.current;
       const stepIndex = selectedStepRef.current;
       // 拾取进行中折叠了卡（selected → null）：无可回填目标，提示后丢弃
@@ -428,18 +461,20 @@ export default function CaseDetailView() {
           // kind）——不动 steps
           return {};
         }
-        // chain splice 展开替换该 hint（替换式，保留其余链）
+        // chain splice 展开替换该 hint（替换式，保留其余链）；frames 随
+        // 载荷三态落键（PA 批 3 Task 8——不带不动既有 frames）。step 已被
+        // 上方 locators 守卫收窄到带定位链的四臂（皆可带 frames）
         const nextLocators = [
           ...step.locators.slice(0, hintIndex),
           ...chain,
           ...step.locators.slice(hintIndex + 1),
         ];
+        const replaced = withPickedFrames(
+          { ...step, locators: nextLocators },
+          frames,
+        );
         return {
-          steps: prev.steps.map((s, i) =>
-            i === stepIndex
-              ? ({ ...s, locators: nextLocators } as UitestStep)
-              : s,
-          ),
+          steps: prev.steps.map((s, i) => (i === stepIndex ? replaced : s)),
         };
       });
     };
@@ -495,10 +530,11 @@ export default function CaseDetailView() {
       if (recordingOwnedRef.current !== true) return;
       const payload = args[0] as { result?: PickResult } | undefined;
       if (payload?.result === undefined) return;
-      // 拾取闭环：提示条收起（随后回填/组装）
+      // 拾取闭环：提示条收起（随后回填/组装）；载荷带 frames 一并落步骤
+      // （PA 批 3 Task 8——两分支共用 withPickedFrames 三态）
       setPickingKind(null);
       if (payload.result.kind === "locator") {
-        applyPickedLocator(payload.result.chain);
+        applyPickedLocator(payload.result.chain, payload.result.frames);
       } else {
         insertStep(assertStepOf(payload.result));
       }

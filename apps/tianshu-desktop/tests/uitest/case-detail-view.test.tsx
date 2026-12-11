@@ -787,8 +787,9 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
  *  credentialId 非 null 才传键（主进程硬拒 null）；JSON 模式录制步骤同
  *  steps prop 变化由 StepsEditor 同步 jsonText（不自动切模式）。PA 批 3
  *  Task 8：pickResult 载荷带 frames 才落步骤——locator 回填与断言三分
- *  支同口径（不带不动、[] 删键、非空写入）；删键与否留空数组在 DOM 上
- *  分不出（都不出框架层），经 JSON 模式读回步骤数据钉住 */
+ *  支同口径（不带不动、[] 删键、非空写入），目标步骤是 act 的 scroll
+ *  时不写也不删（有拾取入口但表单不出框架区块）；删键与否留空数组在
+ *  DOM 上分不出（都不出框架层），经 JSON 模式读回步骤数据钉住 */
 describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
   const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
@@ -1268,6 +1269,59 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
       screen.getByTestId("json-highlight-view").textContent ?? "";
     expect(jsonText).toContain('"selector": ".picked"');
     expect(jsonText).not.toContain("frames");
+  });
+
+  it("scroll 步上拾取带 frames 的结果 → 不写也不删（表单不出框架区块的形态；经 JSON 模式读回）", async () => {
+    const scroll: UitestStep = {
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "#target" }],
+      // 进表单前就带着的 frames（JSON 模式 / AI 生成的步骤）：区块不出，
+      // 数据不动
+      frames: [[{ by: "css", selector: "#outer" }]],
+    };
+    await enterEdit({ stepsJson: JSON.stringify([scroll]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: PICK_CHAIN,
+          frames: [[{ by: "css", selector: "#inner" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".picked"),
+    );
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".again" }],
+          frames: [],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      ).toBe(".again"),
+    );
+    // scroll 不出框架区块：DOM 上读不出 frames 有无——经 JSON 视图读回步骤
+    // 数据：两次拾取（非空、[]）都没动既有的 frames（先锚定是回填后的数据）
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"selector": ".again"');
+    expect(jsonText).toContain('"selector": "#outer"');
   });
 
   it("「添加断言」下拉 → 无会话自动开空白会话 + pickStart(kind)", async () => {

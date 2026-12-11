@@ -28,8 +28,9 @@
  *   函数式更新防背靠背丢步（fix #2）；recordStatus 三态驱动按钮态，
  *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
  *   assert 三分支渲染层组装 expect 草案 append，载荷带 frames 才落步骤
- *   （PA 批 3 Task 8：[] 即删键，不带不动——生产侧属批 5）；三消费前置
- *   会话所有权守卫——他视图发起的会话事件不消费（fix #4），重开覆盖的中间
+ *   （PA 批 3 Task 8：[] 即删键，不带不动，scroll 步不落——生产侧属
+ *   批 5）；三消费前置会话所有权守卫——他视图发起的会话事件不消费
+ *   （fix #4），重开覆盖的中间
  *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
  *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
  *   先开空白会话（R19）；启动参数 startUrl 仅绝对 http(s)、credentialId
@@ -469,9 +470,15 @@ export default function CaseDetailView() {
           ...chain,
           ...step.locators.slice(hintIndex + 1),
         ];
+        // scroll 守卫（PA 批 3 裁定 13）：scroll 有拾取入口但表单不出
+        // 「所在框架」区块——载荷的 frames 按缺席处理，不写也不删，步骤
+        // 既有的 frames 不动（与裁定 13「停留在这类形态时步骤既有的
+        // frames 不动」同口径）
+        const framesToApply =
+          step.kind === "act" && step.action === "scroll" ? undefined : frames;
         const replaced = withPickedFrames(
           { ...step, locators: nextLocators },
-          frames,
+          framesToApply,
         );
         return {
           steps: prev.steps.map((s, i) => (i === stepIndex ? replaced : s)),

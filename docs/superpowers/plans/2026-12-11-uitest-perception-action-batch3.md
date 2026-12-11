@@ -208,7 +208,7 @@ git commit -m "feat(uitest): PA 批3 Task 1——core frameKeyOfRef / framePathL
   - `export interface FrameAttributes { id: string; name: string | null; title: string | null; path: string }`
   - `export function readFrameAttributes(node: Node): FrameAttributes`——经 `frameElement().evaluate` 注入页面执行的回调，函数体自包含
   - `export async function framePathOf(frame: Frame): Promise<FramePath | undefined>`——自外向内逐层折成单 hint 定位链；层数超过 `FRAME_PATH_MAX_DEPTH`、主 frame、或任一层无可用候选 → `undefined`
-  - `export async function probeFrameKeys(page: PlaywrightPageLike | FrameProbePage, keys: ReadonlySet<string>, timeoutMs: number): Promise<Map<string, FramePath>>`——已解释的前缀 → 路径
+  - `export async function probeFrameKeys(page: PlaywrightPageLike | FrameProbePage, keys: ReadonlySet<string>, timeoutMs: number): Promise<Map<string, FramePath>>`——已解释的前缀 → 路径（字面写成 `async function`：函数体 `return Promise.race([全部探测结算, 待解释集合清空])` 即可做到清空即返回）
 
 - [ ] **Step 1: 写测试替身**
 
@@ -230,6 +230,8 @@ export interface FakeFrameSpec {
   probeDelayMs?: number;
   /** 探测永不返回（挂起的 frame）——不起定时器 */
   hang?: boolean;
+  /** frameElement() 抛错（frame 已分离） */
+  frameError?: Error;
   /** frameElement().evaluate 回传的 iframe 元素属性 */
   attrs?: {
     id?: string;
@@ -291,16 +293,19 @@ export function makeFrameWorld(specs: FakeFrameSpec[]): FakeFrameWorld {
       })),
       parentFrame: () =>
         index === null ? null : (frames[spec?.parent ?? -1] ?? world.main),
-      frameElement: async () => ({
-        evaluate: async () => ({
-          id: "",
-          name: null,
-          title: null,
-          path: "body > iframe",
-          ...spec?.attrs,
-        }),
-        dispose: async () => {},
-      }),
+      frameElement: async () => {
+        if (spec?.frameError !== undefined) throw spec.frameError;
+        return {
+          evaluate: async () => ({
+            id: "",
+            name: null,
+            title: null,
+            path: "body > iframe",
+            ...spec?.attrs,
+          }),
+          dispose: async () => {},
+        };
+      },
     };
     return frame as unknown as Frame;
   }
@@ -499,12 +504,42 @@ describe("probeFrameKeys", () => {
   });
 
   it("路径折不出来（嵌套过深）的前缀不留在待解释集合里——不空等", async () => {
-    const specs = Array.from({ length: 4 }, (_, i) => ({
-      parent: i === 0 ? undefined : i - 1,
-      probe: `- generic [ref=f${i + 1}e1]:`,
-    }));
+    const specs = [
+      ...Array.from({ length: 4 }, (_, i) => ({
+        parent: i === 0 ? undefined : i - 1,
+        probe: `- generic [ref=f${i + 1}e1]:`,
+      })),
+      // 挂起的兄弟 frame：没有它，四个探测立即结算，空转的实现也立刻返回
+      { probe: "- generic [ref=f9e1]:", hang: true },
+    ];
     const outcome = await Promise.race([
       probeFrameKeys(makeFrameWorld(specs).page, new Set(["f4"]), 5000),
+      sleep(500).then(() => "TIMEOUT" as const),
+    ]);
+    expect(outcome).toEqual(new Map());
+  });
+
+  it("两个待解释前缀的折算耗时不一：返回时两条都在（清空判定以「折算结束」为准）", async () => {
+    const world = makeFrameWorld([
+      { parent: 1, probe: "- generic [ref=f1e1]:", attrs: { id: "inner" }, hits: { "#inner": 1 } },
+      { probe: "- generic [ref=f9e1]:", attrs: { id: "outer" }, hits: { "#outer": 1 } },
+      { probe: "- generic [ref=f5e1]:", attrs: { id: "flat" }, hits: { "#flat": 1 } },
+    ]);
+    expect(
+      Object.fromEntries(await probeFrameKeys(world.page, new Set(["f1", "f5"]), 5000)),
+    ).toEqual({
+      f1: [[css("#outer")], [css("#inner")]],
+      f5: [[css("#flat")]],
+    });
+  });
+
+  it("探测出待解释前缀后 frame 已分离（frameElement 抛错）→ 该前缀视为解释完，仍立即返回", async () => {
+    const world = makeFrameWorld([
+      { probe: "- generic [ref=f1e1]:", frameError: new Error("Frame has been detached.") },
+      { probe: "- generic [ref=f9e1]:", hang: true },
+    ]);
+    const outcome = await Promise.race([
+      probeFrameKeys(world.page, new Set(["f1"]), 5000),
       sleep(500).then(() => "TIMEOUT" as const),
     ]);
     expect(outcome).toEqual(new Map());
@@ -536,13 +571,13 @@ Expected: FAIL——模块 `uitest-frame` 不存在。
 - `iframeChainOf(level)`：`parentFrame()` 为空返回 `undefined`；读属性；逐个候选用 `parent.locator(selector).count()` 判唯一，命中即返回 `[{ by: "css", selector }]`；都不唯一返回 `undefined`。
 - `framePathOf(frame)`：层数为 0 或超过 `FRAME_PATH_MAX_DEPTH` → `undefined`；逐层 `iframeChainOf`，任一层 `undefined` 即整体 `undefined`。
 - `probeKey(frame, timeoutMs)`：`frame.locator("body").ariaSnapshot({ mode: "ai", timeout: timeoutMs, depth: 1 })`，取第一个 `[ref=…]` 过 `frameKeyOfRef`；任何异常 → `undefined`。
-- `probeFrameKeys(page, keys, timeoutMs)`：`keys` 为空、或 page 没有探测面（见下）→ 空表。否则对 `page.frames()` 里除 `page.mainFrame()` 外的 frame 并发起探测；每个探测得到前缀后，若它在待解释集合里：能折出路径就写进结果，折不出也把它移出待解释集合；待解释集合清空时立即返回。全部探测结束（`Promise.allSettled`）也返回。
+- `probeFrameKeys(page, keys, timeoutMs)`：`keys` 为空、或 page 没有探测面（见下）→ 空表。否则对 `page.frames()` 里除 `page.mainFrame()` 外的 frame 并发起探测；每个探测得到前缀后，若它在待解释集合里就认领（同一前缀只认领一次）并折算路径——**折算结束**（得到路径、嵌套过深确定折不出、或 frame 已分离而抛错）后才把它移出待解释集合，得到路径的写进结果；待解释集合清空时立即返回。全部探测结束（`Promise.allSettled`）也返回。「移出」必须在折算之后：提前移出会让先折完的那个看到集合已空，带着缺项的表返回（Task 2 审阅发现的竞态）。
 - 探测面判定写成类型守卫 `hasProbeFace(page): page is FrameProbePage`（`"frames" in page && "mainFrame" in page && typeof page.frames === "function"`），入参类型用联合 `PlaywrightPageLike | FrameProbePage`——调用方不必断言。
 
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-frame.test.ts`
-Expected: PASS（14 条）
+Expected: PASS（16 条）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0
@@ -779,7 +814,7 @@ Expected: FAIL——`annotateSnapshotFrames` 未导出；`uitest_snapshot` 的�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-frame.test.ts tests/uitest/uitest-tools.test.ts`
-Expected: PASS（`uitest-frame` 14 + 6 条；`uitest-tools` 107 + 4 条）
+Expected: PASS（`uitest-frame` 16 + 6 条；`uitest-tools` 107 + 4 条）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

@@ -1,0 +1,274 @@
+/**
+ * uitest-frame 单测（PA 批 3 Task 2，spec §5 iframe 感知）：frame 路径折算
+ * 与 ref 前缀探测，三块——
+ * - 浏览器内回调的离线直调：readFrameAttributes 本就自包含（经
+ *   frameElement().evaluate 注入页面执行），单测直接传假 DOM 节点——
+ *   nth-of-type 路径生成（路径从 html 的子元素起算、同标签兄弟唯一不写
+ *   序号）与 id / name / title 读出；
+ * - frame 路径折算：framePathOf 逐层候选择优（#id → iframe[name=…] →
+ *   iframe[title=…] → nth-of-type 路径）取父文档内首个唯一的、自外向内
+ *   多层；嵌套超 FRAME_PATH_MAX_DEPTH 层、主 frame、候选全不唯一 →
+ *   undefined；
+ * - 前缀探测：probeFrameKeys 对各子 frame 取一行快照读 ref 前缀 →
+ *   各自路径；待解释前缀解释完即返回（不等挂起的探测）、探测抛错/空
+ *   快照跳过、全部探测结束也返回、主 frame 不被探测、page 无探测面
+ *   （既有替身 page）→ 空表。
+ * 页面 / frame 全是替身（tests/lib/uitest-frame-fake 的 makeFrameWorld），
+ * 不起真浏览器。
+ */
+import { describe, expect, it } from "vitest";
+import {
+  framePathOf,
+  probeFrameKeys,
+  readFrameAttributes,
+} from "../../electron/domains/ai/uitest/uitest-frame";
+import {
+  makeFrameWorld,
+  sleep,
+  type FakeFrameWorld,
+} from "../lib/uitest-frame-fake";
+
+interface FakeNode {
+  nodeType: number;
+  tagName: string;
+  id: string;
+  parentElement: FakeNode | null;
+  previousElementSibling: FakeNode | null;
+  nextElementSibling: FakeNode | null;
+  getAttribute(name: string): string | null;
+}
+function el(
+  tag: string,
+  attrs: Record<string, string> = {},
+  children: FakeNode[] = [],
+): FakeNode {
+  const node: FakeNode = {
+    nodeType: 1,
+    tagName: tag.toUpperCase(),
+    id: attrs.id ?? "",
+    parentElement: null,
+    previousElementSibling: null,
+    nextElementSibling: null,
+    getAttribute: (name) => attrs[name] ?? null,
+  };
+  children.forEach((child, index) => {
+    child.parentElement = node;
+    child.previousElementSibling = children[index - 1] ?? null;
+    child.nextElementSibling = children[index + 1] ?? null;
+  });
+  return node;
+}
+const css = (selector: string) => ({ by: "css" as const, selector });
+const frame = (world: FakeFrameWorld, index: number) => world.frames[index];
+const asNode = (node: FakeNode) => node as unknown as Node;
+
+describe("readFrameAttributes（浏览器内回调，离线直调）", () => {
+  it("路径从 html 的子元素起算；同标签兄弟唯一时不写序号", () => {
+    const iframe = el("iframe", { title: "标题框" });
+    const html = el("html", {}, [
+      el("head"),
+      el("body", {}, [el("main", {}, [el("button"), el("span"), iframe])]),
+    ]);
+    expect(readFrameAttributes(asNode(html))).toEqual({
+      id: "",
+      name: null,
+      title: null,
+      path: "",
+    });
+    expect(readFrameAttributes(asNode(iframe))).toEqual({
+      id: "",
+      name: null,
+      title: "标题框",
+      path: "body > main > iframe",
+    });
+  });
+
+  it("同类兄弟中的第二个带 :nth-of-type(2)；id / name / title 原样读出", () => {
+    const first = el("iframe");
+    const second = el("iframe", { id: "b", name: "nm", title: "tt" });
+    el("body", {}, [first, second]);
+    expect(readFrameAttributes(asNode(second))).toEqual({
+      id: "b",
+      name: "nm",
+      title: "tt",
+      path: "body > iframe:nth-of-type(2)",
+    });
+    expect(readFrameAttributes(asNode(first))).toMatchObject({
+      path: "body > iframe:nth-of-type(1)",
+    });
+  });
+});
+
+describe("framePathOf", () => {
+  it("有 id → 单层 [[css #id]]；嵌套两层 → 两层路径（自外向内）", async () => {
+    const world = makeFrameWorld([
+      {
+        probe: "- generic [ref=f1e1]:",
+        attrs: { id: "outer" },
+        hits: { "#outer": 1 },
+      },
+      {
+        parent: 0,
+        probe: "- generic [ref=f5e1]:",
+        attrs: { id: "nested" },
+        hits: { "#nested": 1 },
+      },
+    ]);
+    expect(await framePathOf(frame(world, 0))).toEqual([[css("#outer")]]);
+    expect(await framePathOf(frame(world, 1))).toEqual([
+      [css("#outer")],
+      [css("#nested")],
+    ]);
+  });
+
+  it("无 id 有 name → iframe[name=…]；只有 title → iframe[title=…]；都有时 id 优先", async () => {
+    const world = makeFrameWorld([
+      { attrs: { name: "nm" }, hits: { 'iframe[name="nm"]': 1 } },
+      { attrs: { title: "tt" }, hits: { 'iframe[title="tt"]': 1 } },
+      {
+        attrs: { id: "i", name: "nm2" },
+        hits: { "#i": 1, 'iframe[name="nm2"]': 1 },
+      },
+    ]);
+    expect(await framePathOf(frame(world, 0))).toEqual([
+      [css('iframe[name="nm"]')],
+    ]);
+    expect(await framePathOf(frame(world, 1))).toEqual([
+      [css('iframe[title="tt"]')],
+    ]);
+    expect(await framePathOf(frame(world, 2))).toEqual([[css("#i")]]);
+  });
+
+  it("id 在父文档内命中 2 个 → 退到 name", async () => {
+    const world = makeFrameWorld([
+      {
+        attrs: { id: "dup", name: "nm" },
+        hits: { "#dup": 2, 'iframe[name="nm"]': 1 },
+      },
+    ]);
+    expect(await framePathOf(frame(world, 0))).toEqual([
+      [css('iframe[name="nm"]')],
+    ]);
+  });
+
+  it('id 不是简单 CSS 标识符 → iframe[id="…"]；属性值含引号 → CSS 字符串转义', async () => {
+    const world = makeFrameWorld([
+      { attrs: { id: ":r1:" }, hits: { 'iframe[id=":r1:"]': 1 } },
+      {
+        attrs: { name: 'say "hi"' },
+        hits: { 'iframe[name="say \\"hi\\""]': 1 },
+      },
+    ]);
+    expect(await framePathOf(frame(world, 0))).toEqual([
+      [css('iframe[id=":r1:"]')],
+    ]);
+    expect(await framePathOf(frame(world, 1))).toEqual([
+      [css('iframe[name="say \\"hi\\""]')],
+    ]);
+  });
+
+  it("三者皆无 → 浏览器回调给出的 nth-of-type 路径；候选全不唯一 → undefined", async () => {
+    const world = makeFrameWorld([
+      {
+        attrs: { path: "body > div > iframe" },
+        hits: { "body > div > iframe": 1 },
+      },
+      { attrs: { path: "x" }, hits: {} },
+    ]);
+    expect(await framePathOf(frame(world, 0))).toEqual([
+      [css("body > div > iframe")],
+    ]);
+    expect(await framePathOf(frame(world, 1))).toBeUndefined();
+  });
+
+  it("嵌套超过 FRAME_PATH_MAX_DEPTH 层 → undefined；主 frame → undefined", async () => {
+    const specs = Array.from({ length: 4 }, (_, i) => ({
+      parent: i === 0 ? undefined : i - 1,
+      attrs: { id: `l${i}` },
+      hits: { [`#l${i}`]: 1 },
+    }));
+    const world = makeFrameWorld(specs);
+    expect(await framePathOf(frame(world, 3))).toBeUndefined();
+    expect(await framePathOf(world.main)).toBeUndefined();
+  });
+});
+
+describe("probeFrameKeys", () => {
+  it("逐 frame 取一行快照读前缀：前缀 → 各自路径；主 frame 不被探测", async () => {
+    const world = makeFrameWorld([
+      {
+        probe: '- button "a" [ref=f1e2]',
+        attrs: { id: "outer" },
+        hits: { "#outer": 1 },
+      },
+      { probe: "- generic [ref=f5e1]:", attrs: { id: "b" }, hits: { "#b": 1 } },
+    ]);
+    const found = await probeFrameKeys(world.page, new Set(["f1", "f5"]), 5000);
+    expect([...found]).toEqual([
+      ["f1", [[css("#outer")]]],
+      ["f5", [[css("#b")]]],
+    ]);
+    expect(world.probes).toEqual([1, 1]);
+    expect(world.mainProbes).toBe(0);
+  });
+
+  it("keys 里的前缀全部解释完即返回，不等仍在挂起的探测", async () => {
+    const world = makeFrameWorld([
+      {
+        probe: "- generic [ref=f1e1]:",
+        attrs: { id: "outer" },
+        hits: { "#outer": 1 },
+      },
+      { probe: "- generic [ref=f9e1]:", hang: true },
+    ]);
+    const outcome = await Promise.race([
+      probeFrameKeys(world.page, new Set(["f1"]), 5000).then((found) => [
+        ...found,
+      ]),
+      sleep(500).then(() => "TIMEOUT" as const),
+    ]);
+    expect(outcome).toEqual([["f1", [[css("#outer")]]]]);
+  });
+
+  it("探测抛错（已分离）或返回空串（空 frame）的 frame 被跳过", async () => {
+    const world = makeFrameWorld([
+      { probeError: new Error("Frame was detached") },
+      { probe: "" },
+      {
+        probe: "- generic [ref=f4e1]:",
+        attrs: { id: "ok" },
+        hits: { "#ok": 1 },
+      },
+    ]);
+    expect([
+      ...(await probeFrameKeys(world.page, new Set(["f4"]), 5000)),
+    ]).toEqual([["f4", [[css("#ok")]]]]);
+  });
+
+  it("待解释的前缀没有任何 frame 能对上 → 全部探测结束后返回空表", async () => {
+    const world = makeFrameWorld([
+      { probeDelayMs: 20, probeError: new Error("Timeout 5000ms exceeded.") },
+    ]);
+    expect(await probeFrameKeys(world.page, new Set(["f3"]), 5000)).toEqual(
+      new Map(),
+    );
+  });
+
+  it("路径折不出来（嵌套过深）的前缀不留在待解释集合里——不空等", async () => {
+    const specs = Array.from({ length: 4 }, (_, i) => ({
+      parent: i === 0 ? undefined : i - 1,
+      probe: `- generic [ref=f${i + 1}e1]:`,
+    }));
+    const outcome = await Promise.race([
+      probeFrameKeys(makeFrameWorld(specs).page, new Set(["f4"]), 5000),
+      sleep(500).then(() => "TIMEOUT" as const),
+    ]);
+    expect(outcome).toEqual(new Map());
+  });
+
+  it("page 没有 frames()（既有替身 page）→ 空表", async () => {
+    expect(await probeFrameKeys({} as never, new Set(["f1"]), 5000)).toEqual(
+      new Map(),
+    );
+  });
+});

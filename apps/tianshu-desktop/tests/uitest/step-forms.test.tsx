@@ -15,9 +15,10 @@
  * - PA 批 3 Task 7（所在框架区块）：FramePathEditor 层级增删（追加空 css
  *   hint、删到最后一层 onChange(undefined)）、满 FRAME_PATH_MAX_DEPTH 层
  *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
- *   extract / expect 非免定位 / wait selector——act 切 scroll 清 frames，
- *   免定位与非 selector 态不出区块、frames 保留）；stepIncompleteReason
- *   四分支查 frames（空层 reasonFrameLevel / 值空 reasonFrameValue，
+ *   extract / expect 非免定位 / wait selector——act 切 scroll 清 frames、
+ *   其余动作保留，免定位与非 selector 态不出区块、frames 保留；删到最
+ *   后一层删键、不留 undefined 值键）；stepIncompleteReason 四分支在既有
+ *   检查之后查 frames（空层 reasonFrameLevel / 值空 reasonFrameValue，
  *   区块不显示的形态不查）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
@@ -1255,6 +1256,8 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       action: "click",
       locators: [css("#b")],
     });
+    // 删的是键，不是留下 frames: undefined（toEqual 分不出两者）
+    expect(last()).not.toHaveProperty("frames");
   });
 
   it("act scroll 不出区块；从 click 切到 scroll 清掉 frames", async () => {
@@ -1272,6 +1275,22 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       locators: [css("#b")],
     });
     expect(screen.queryByTestId("frame-path-editor")).toBeNull();
+  });
+
+  it("act 非 scroll 动作之间切换保留 frames", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("动作"), "fill");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "fill",
+      locators: [css("#b")],
+      frames: [[css("#outer")]],
+    });
   });
 
   it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {
@@ -1397,6 +1416,30 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       stepIncompleteReason({
         kind: "act",
         action: "click",
+        locators: [],
+        frames: [[]],
+      }),
+    ).toBe("reasonLocators");
+    expect(
+      stepIncompleteReason({
+        kind: "extract",
+        name: "",
+        schemaHint: "s",
+        frames: [[]],
+      }),
+    ).toBe("reasonName");
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "text",
+        args: {},
+        frames: [[]],
+      }),
+    ).toBe("reasonArg");
+    expect(
+      stepIncompleteReason({
+        kind: "wait",
+        for: "selector",
         locators: [],
         frames: [[]],
       }),

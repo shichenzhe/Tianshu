@@ -1371,7 +1371,8 @@ git commit -m "feat(uitest): PA 批3 Task 5——定向快照解析加 2 秒轮�
 
 **Files:**
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts:11-16`（import）、`:152-201`
-- Test: `apps/tianshu-desktop/tests/uitest/display.test.ts`
+- Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx`（只把私有的 `LOCATOR_EXEMPT_MATCHERS` 挪到 `lib/display`——本文件改为 import，其余不动）
+- Test: `apps/tianshu-desktop/tests/uitest/display.test.ts`（Step 4 另跑四个消费方测试文件）
 
 **Interfaces:**
 - Consumes: Task 1 的 `framePathLabel`（`@tianshu/core/uitest/aria`）、core 的 `framesOf`（`@tianshu/core/uitest/schema`）。
@@ -1415,6 +1416,17 @@ describe("frame 前缀摘要（PA 批 3）", () => {
       stepSummaryText({ kind: "expect", matcher: "url", args: { contains: "a" }, frames }),
     ).toBe("url contains=a");
     expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "title",
+        args: { text: "t" },
+        frames,
+      }),
+    ).toBe("title");
+    expect(
+      stepSummaryText({ kind: "expect", matcher: "screenshot", args: {}, frames }),
+    ).toBe("screenshot");
+    expect(
       stepSummaryText({ kind: "wait", for: "timeout", ms: 100, frames }),
     ).toBe("timeout 100ms");
     expect(
@@ -1427,21 +1439,24 @@ describe("frame 前缀摘要（PA 批 3）", () => {
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/display.test.ts`
-Expected: FAIL——带 frames 的摘要没有前缀。
+Expected: 2 failed | 6 passed——红的是前两条新用例（带 frames 的摘要没有前缀）；第三条（不加前缀的形态）对旧实现是绿的，它是钉子用例，红靠变异验证。
 
 - [ ] **Step 3: 实现**
 
-`display.ts` 加 `framePrefix(step)`：`framesOf(step)` 取路径，空、或步骤属于「frames 被忽略的形态」时返回 `""`，否则 `` `frame: ${framePathLabel(frames)} ` ``；`actSummary` 与 `stepSummaryText` 的 expect / extract / wait(selector) 分支前置它。文件头注释补一句。
+`display.ts` 加 `framePrefix(step)`：`framesOf(step)` 取路径，空、或步骤属于「frames 被忽略的形态」时返回 `""`，否则 `` `frame: ${framePathLabel(frames)} ` ``；`actSummary` 与 `stepSummaryText` 的 expect / extract / wait(selector) 分支前置它。文件头注释补一句。「frames 被忽略的形态」的 expect 部分用既有的无定位 matcher 清单判定——把 `step-forms.tsx` 里私有的 `LOCATOR_EXEMPT_MATCHERS`（url / title / screenshot）挪到 `display.ts` 并导出，`step-forms.tsx` 改为 import（单份；`step-forms.tsx` 本来就 import `lib/display`，依赖方向不变）。
 
 - [ ] **Step 4: 跑测试确认通过**
 
-Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/display.test.ts tests/uitest/step-timeline.test.tsx tests/uitest/run-detail.test.tsx`
-Expected: PASS（`display` 既有 5 条 + 新 3 条；消费方两个文件不变红）
+Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/display.test.ts tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/step-timeline.test.tsx tests/uitest/run-detail.test.tsx`
+Expected: PASS（五个文件 134 + 3 = 137 条；`display` 既有 5 条 + 新 3 条，四个消费方测试文件不变红）
+
+Run: `npm run typecheck && npm run lint`
+Expected: 退出码 0
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts apps/tianshu-desktop/tests/uitest/display.test.ts
+git add apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx apps/tianshu-desktop/tests/uitest/display.test.ts
 git commit -m "feat(uitest): PA 批3 Task 6——步骤摘要带 frame 前缀"
 ```
 

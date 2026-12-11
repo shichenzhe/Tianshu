@@ -80,6 +80,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 E2E 经钩子读 core 源码，不需要重建 dist；server E2E 读的是 core dist，Task 9 开头先重建。两个 E2E 脚本都在 `npm run typecheck` 的第三段（`tsconfig.e2e.json`）里过 tsc——E2E 片段必须类型干净。
 - 本机 server E2E 须带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"`（否则直连链去官方 CDN 下载浏览器，本机下不动）；首次先在 `apps/tianshu-server` 跑 `npm run prisma:generate`。
 - 桌面 E2E 的汇总行打印在逐条列表**之前**，要计数用变量捕获：`out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "$out" | grep -c '^  PASS'`（约 2 分钟）。server E2E 约 95 秒，日志里每条 PASS 出现两遍。
+- server E2E 的链路级异常（「直连链路失败 / 中继链路失败」）只打印一行、不进汇总，退出码仍是 0——验收除退出码还要看汇总 50/50 与 ⑥-b 计数 4；「链路抛错即退出码 1」的加固排在终审修复波（Task 9 实现者第一跑只跑了 26/26 却是 exit=0，原因未定位，之后四跑全绿）。
 - 桌面 `tests/uitest` 全目录有 5 条已知红（`binary-resolver.test.ts` 4 条 Windows chmod 语义、`case-list.test.tsx` 负载偶发超时）——验收只跑改动相关的测试文件。
 - 改任何被测试钉住的文案之前，先在该测试文件里搜钉子，别截断搜索输出（批 2 的 P2-7 修复在这里漏过一条）。
 - **每条新用例提交前做一次变异验证**：把对应的实现临时改错，确认这条用例会红，再改回；变异体不得进提交，结果写进报告。Task 2、3、4 各出过一次「计划里的用例看着对、实现对改错也照样全绿」——夹具里几个条件恰好同时成立，删掉任一个都不红。
@@ -2065,7 +2066,7 @@ git commit -m "feat(uitest): PA 批3 Task 8——拾取回填消费侧带 frames
 - server A 新增路由：
   - `/plain` → `FRAME_PLAIN_HTML`：`<button id="p" onclick="document.getElementById('c').textContent=String(Number(document.getElementById('c').textContent)+1)">普通框按钮</button><span id="c">0</span>`
   - `/ref` → `FRAME_DECOY_BODY` + `<iframe id="outer" src="http://localhost:${portB}/outer"></iframe>` + `<iframe title="标题框" src="/plain"></iframe>` + `<div><iframe src="/plain"></iframe></div>`
-  - `/deep1` … `/deep4` → `<iframe id="lN" src="/deepN+1">`（N = 1…4）；`/deepest` → `<button id="deepest">最深按钮</button>`
+  - `/deep1` … `/deep3` → `<iframe id="lN" src="/deepN+1">`（N = 1…3）、`/deep4` → `<iframe id="l4" src="/deepest">`；`/deepest` → `<button id="deepest">最深按钮</button>`
 - `RepoStubCalls` 加 `createCase: Array<Record<string, unknown>>`（三处构造——约 `:2592`、`:2873`、`:5254`——同步加 `createCase: []`）；`makeRepoStub` 的 `createCase` 改为 `(input: Parameters<typeof UitestRepo.createCase>[0]) => { calls.createCase.push({ ...input }); return { id: 3 }; }`（照同文件其余方法的 `Parameters<>` 写法）。
 
 - [ ] **Step 2: 路径 C 翻转**
@@ -2089,12 +2090,12 @@ git commit -m "feat(uitest): PA 批3 Task 8——拾取回填消费侧带 frames
 4. `uitest_extract` 三次：框内 `#n`（带两层 `frames`）=「1」；顶层诱饵 `#n`（不带 `frames`）=「诱饵计数」；中间层诱饵 `#n`（带 `frames: [frameLevel("#outer")]`）=「诱饵计数」。
 5. `uitest_snapshot` 带 `frames`（两层路径）：文本含「内层按钮」、不含「诱饵按钮」、最后一行匹配 `/^\[frame 图例\] f\d+=#outer > #nested$/`。
 6. 父文档结构变化下的路径健壮性与唯一性守卫（用无属性 iframe 那条路径 `body > div > iframe`）。`page` 是 `host.forSession(9)?.page` 转成的 `Page`，改动一律经 `page.evaluate` 在顶层文档上做：
-   - `document.body.insertAdjacentHTML("afterbegin", "<p>插入的段落</p>")`——不重拍，按**旧** ref 点快照里文档序第二个「普通框按钮」（第一个在仅 title 的 iframe 里，第二个在无属性 iframe 里；正则 `- button "普通框按钮" \[ref=([^\]]+)\]` 取第 2 个匹配）；`uitest_extract`（`locators: [css("#c")]`、`frames: [[css("body > div > iframe")]]`）读到「1」。
+   - `document.body.insertAdjacentHTML("afterbegin", "<p>插入的段落</p>")`——不重拍，按**旧** ref 点快照里文档序第二个「普通框按钮」（第一个在仅 title 的 iframe 里，第二个在无属性 iframe 里；正则 `- button "普通框按钮"[^\n]*\[ref=([^\]]+)\]` 取第 2 个匹配——与文件内 `incRef` 同款的容忍写法：被点过的按钮行带 `[active]`，名后不紧跟 `[ref=`（执行勘正：原写法会把「第 2 个匹配」错位到新插入的框））；`uitest_extract`（`locators: [css("#c")]`、`frames: [[css("body > div > iframe")]]`）读到「1」。
    - `document.querySelector("div").insertAdjacentHTML("beforeend", '<iframe src="/plain"></iframe>')`——路径不再唯一；不重拍，按同一个旧 ref 调 `actTool.execute(ctx, { action: "click", ref })` 得到结构化错误，`message` 含「命中 2 个元素」（没有落到任何一个 frame）。
    - 重新 `uitest_snapshot`：图例各条去前缀后排序应等于 `["#outer", "#outer > #nested", "body > div > iframe:nth-of-type(1)", "body > div > iframe:nth-of-type(2)", "iframe[title=\"标题框\"]"]`；按新快照里文档序第二个「普通框按钮」的 ref 点击成功，`uitest_extract`（`frames: [[css("body > div > iframe:nth-of-type(1)")]]`、`locators: [css("#c")]`）读到「2」。
 7. 按 ref 点第一个「普通框按钮」；`uitest_extract`（`frames: [[css('iframe[title="标题框"]')]]`、`locators: [css("#c")]`）读到「1」。
-8. `uitest_save_case({ name: "嵌套框内按 ref" })`：返回含 `步通过` 与 `状态 passed`（验证重放在新开的无插入节点的 `/ref` 页上重放，两条不同写法的路径各自唯一）；`calls.createCase` 最后一条的 `stepsJson` 解析后，第一个 act 步的 `locators` 等于 `[{ by: "role", role: "button", name: "内层按钮" }]`、`frames` 等于 `[[css("#outer")], [css("#nested")]]`，expect 步的 `frames` 与之相同。
-9. 四层嵌套：`uitest_open` 到 `${originA}/deep1`，`uitest_snapshot`；图例各条去前缀后应等于 `["#l1", "#l1 > #l2", "#l1 > #l2 > #l3"]`；按「最深按钮」的 ref 调 `actTool.execute(ctx, …)` 得到结构化错误，`message` 含「所在 iframe 的路径未能确定」。
+8. `uitest_save_case({ name: "嵌套框内按 ref" })`：返回含 `步通过` 与 `状态 passed`（验证重放在新开的无插入节点的 `/ref` 页上重放，两条不同写法的路径各自唯一）；`calls.createCase` 最后一条的 `stepsJson` 解析后，第一个 act 步的 `locators` 等于 `[{ by: "role", role: "button", name: "内层按钮" }]`、`frames` 等于 `[[css("#outer")], [css("#nested")]]`，expect 步的 `frames` 与之相同。（`runPathORef` 的保存会先落一条 run 行——其后「save_case 显式 steps」段里 `calls.createRun[0]` / `finishRun[0]` 的既有断言改成按调用前的基数取本次那条，断言内容不变。）
+9. 四层嵌套：`uitest_open` 到 `${originA}/deep1`，`uitest_snapshot`；图例各条去前缀后按原序应等于 `["#l1", "#l1 > #l2", "#l1 > #l2 > #l3"]`；按「最深按钮」的 ref 调 `actTool.execute(ctx, …)` 得到结构化错误，`message` 含「所在 iframe 的路径未能确定」。
 10. `pass("路径O 按 ref 操作", …)`，文案写明：跨站嵌套两层 iframe（中间层走 localhost）上快照带 frame 图例；按 ref 的点击 / 断言 / 取值落在框内、两层诱饵未被点；父文档插入无关节点后旧 ref 照常可用，路径变得不唯一时按 ref 被明确拒绝、重拍后恢复；仅 title 与无属性的 iframe 分别折出属性选择器与 nth-of-type 路径；带 `frames` 的定向快照；保存后步骤带 `frames` 且验证重放全过；四层嵌套按 ref 被明确拒绝。函数自己 `startFrameServers()` 并在 `finally` 里 `uitest_close` 与 `close()`。
 
 - [ ] **Step 4: 跑桌面 E2E**

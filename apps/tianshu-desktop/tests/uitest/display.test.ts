@@ -78,3 +78,86 @@ describe("空步骤数组合法（spec R10 空壳用例）", () => {
     expect(parseStepsError("[]")).toBeNull();
   });
 });
+
+describe("frame 前缀摘要（PA 批 3）", () => {
+  const css = (selector: string) => ({ by: "css" as const, selector });
+  const frames = [[css("#outer")], [css("#nested")]];
+
+  it("act 带 frames → 定位摘要前加 frame: 前缀（两层用 > 连接）", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "click",
+        locators: [css("#b")],
+        frames,
+      }),
+    ).toBe("frame: #outer > #nested click css:#b");
+  });
+
+  it("expect 定位类 / extract / wait(selector) 带 frames 同样加前缀", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#n")],
+        args: { text: "1" },
+        frames,
+      }),
+    ).toBe('frame: #outer > #nested text css:#n "1"');
+    expect(
+      stepSummaryText({
+        kind: "extract",
+        name: "段落",
+        schemaHint: "string",
+        locators: [css("#n")],
+        frames,
+      }),
+    ).toBe("frame: #outer > #nested 段落 · string");
+    expect(
+      stepSummaryText({
+        kind: "wait",
+        for: "selector",
+        locators: [css("#x")],
+        frames,
+      }),
+    ).toBe("frame: #outer > #nested selector css:#x");
+  });
+
+  it("frames 被忽略的形态不加前缀；frames: [] 不加", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "url",
+        args: { contains: "a" },
+        frames,
+      }),
+    ).toBe("url contains=a");
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "title",
+        args: { text: "t" },
+        frames,
+      }),
+    ).toBe("title");
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "screenshot",
+        args: {},
+        frames,
+      }),
+    ).toBe("screenshot");
+    expect(
+      stepSummaryText({ kind: "wait", for: "timeout", ms: 100, frames }),
+    ).toBe("timeout 100ms");
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "click",
+        locators: [css("#b")],
+        frames: [],
+      }),
+    ).toBe("click css:#b");
+  });
+});

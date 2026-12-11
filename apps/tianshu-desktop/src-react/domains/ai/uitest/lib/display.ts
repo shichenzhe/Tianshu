@@ -7,8 +7,14 @@
  * 此（StepTimeline/CreateCaseDialog/CaseDetailView/RunDetail 共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
+ * PA 批 3：步骤摘要对「确实按 frame 作用域执行」的步骤（frames 非空的
+ * act/extract/expect 非免定位 matcher/wait selector）加 `frame: <路径> `
+ * 前缀（framePrefix）；无定位 matcher 清单 LOCATOR_EXEMPT_MATCHERS
+ * 单份在此（step-forms 共用）。
  */
+import { framePathLabel } from "@tianshu/core/uitest/aria";
 import {
+  framesOf,
   parseSteps,
   type LocatorChain,
   type LocatorHint,
@@ -149,16 +155,45 @@ function expectArgSummary(
   return `${key}=${args[key]}`;
 }
 
-function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
-  const value = step.value !== undefined ? ` "${step.value}"` : "";
-  return `${step.action} ${locatorsSummary(step.locators)}${value}`;
+/** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=全视口视觉
+ *  ——body 兜底与视觉分支均不消费 locators；该形态下 frames 同被忽略——
+ *  PA 批 3）。step-forms 表单与 framePrefix 共用单份 */
+export const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<
+  Extract<UitestStep, { kind: "expect" }>["matcher"]
+> = new Set(["url", "title", "screenshot"]);
+
+/** 摘要 frame 前缀（PA 批 3）：frames 非空且该形态下 frames 真被消费——
+ *  act（含 scroll）、extract、expect 非免定位 matcher、wait(selector)——
+ *  返回 `frame: <framePathLabel> `（尾随空格接既有摘要）；「frames 被忽略
+ *  的形态」（expect 免定位 matcher、wait 非 selector 各态）与 frames
+ *  缺省/空数组返回 ""。 */
+function framePrefix(
+  step: Extract<UitestStep, { kind: "act" | "extract" | "expect" | "wait" }>,
+): string {
+  const frames = framesOf(step);
+  if (frames === undefined || frames.length === 0) return "";
+  if (
+    (step.kind === "expect" && LOCATOR_EXEMPT_MATCHERS.has(step.matcher)) ||
+    (step.kind === "wait" && step.for !== "selector")
+  )
+    return "";
+  return `frame: ${framePathLabel(frames)} `;
 }
 
-/** wait 分支要点：selector 定位 / url 地址 / timeout 时长 */
+function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
+  const value = step.value !== undefined ? ` "${step.value}"` : "";
+  const head = framePrefix(step);
+  return `${head}${step.action} ${locatorsSummary(step.locators)}${value}`;
+}
+
+/** wait 分支要点：selector 定位 / url 地址 / timeout 时长（仅 selector 态
+ *  按 frame 作用域执行——前缀由 framePrefix 免检形态判定单份把守） */
 function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   if (step.for === "url") return `url ${step.url ?? ""}`.trim();
   if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;
-  return `selector ${step.locators ? locatorsSummary(step.locators) : ""}`.trim();
+  const head = framePrefix(step);
+  const chain = step.locators ? locatorsSummary(step.locators) : "";
+  return `${head}selector ${chain}`.trim();
 }
 
 /** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与
@@ -171,16 +206,17 @@ export function stepSummaryText(step: UitestStep): string {
       return actSummary(step);
     case "expect": {
       const argText = expectArgSummary(step.matcher, step.args);
-      return [
+      const body = [
         step.matcher,
         step.locators ? locatorsSummary(step.locators) : "",
         argText,
       ]
         .filter(Boolean)
         .join(" ");
+      return `${framePrefix(step)}${body}`;
     }
     case "extract":
-      return `${step.name} · ${step.schemaHint}`;
+      return `${framePrefix(step)}${step.name} · ${step.schemaHint}`;
     case "wait":
       return waitSummary(step);
     case "screenshot":

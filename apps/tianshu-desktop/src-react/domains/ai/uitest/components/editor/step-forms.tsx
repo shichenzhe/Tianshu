@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { KIND_ICON } from "../StepTimeline";
-import { kindLabelKey } from "../../lib/display";
+import { kindLabelKey, LOCATOR_EXEMPT_MATCHERS } from "../../lib/display";
 import { hintValueOf, LocatorChainEditor } from "./locator-chain-editor";
 // 批7 块表单子列表内核（与 steps-editor 循环 import：双方均函数声明组件，
 // 绑定仅渲染期解引，ESM live binding 安全——见 steps-editor 头注）
@@ -105,14 +105,6 @@ const EXPECT_REQUIRED_KEYS: Partial<
   title: ["text"],
   attr: ["name"],
 };
-
-/** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=全视口视觉
- *  ——body 兜底与视觉分支均不消费 locators） */
-const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<ExpectStep["matcher"]> = new Set([
-  "url",
-  "title",
-  "screenshot",
-]);
 
 /**
  * 完整度单源（§5）：返回 i18n key（null=完整）。goto.url 空；act.locators

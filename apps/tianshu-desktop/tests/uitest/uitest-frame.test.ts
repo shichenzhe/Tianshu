@@ -17,11 +17,12 @@
  * - 标注与图例（Task 3）：annotateSnapshotFrames——锚点前缀取自快照结构
  *   （不在 iframe 行下的元素前缀一致才取——无前缀的在前、带前缀的在前
  *   两种不一致都不写）、主 frame 首个文档元素保持原形且不探测、iframe
- *   行下的元素带探测到的路径而 iframe 行自身与主页面元素不带、iframe
- *   行下出现无前缀 ref 时空串不进待探测集合（不探测）、主 frame 整页
- *   导航后主页面元素 frames: [] 且图例「fN=主页面」、锚点是子 frame 时
- *   带锚点路径、探测无果不写不列、图例锚点条目排最前且探测条目按编号
- *   升序。
+ *   行下的元素带探测到的路径而 iframe 行自身与主页面元素不带、主 frame
+ *   导航后 iframe 行下出现无前缀 ref 时空串不进待探测集合（不探测——
+ *   首个文档形态下该空串会被「不等于锚点前缀」顺带排除，钉不住）、主
+ *   frame 整页导航后主页面元素 frames: [] 且图例「fN=主页面」、锚点是
+ *   子 frame 时带锚点路径、探测无果不写不列、图例锚点条目排最前且探测
+ *   条目按编号升序。
  * 页面 / frame 全是替身（tests/lib/uitest-frame-fake 的 makeFrameWorld），
  * 不起真浏览器。
  */
@@ -472,13 +473,23 @@ describe("annotateSnapshotFrames", () => {
     expect(out).toEqual({ elements: parsed, legend: "" });
   });
 
-  it("iframe 行下出现无前缀的 ref：空串不进待探测集合，不探测", async () => {
+  // 夹具必须是「主 frame 导航后」的形态：首个文档形态下锚点前缀恰好也是空串，
+  // 空串会被「不等于锚点前缀」顺带排除，删掉「前缀非空」的条件用例照样全绿
+  it("iframe 行下出现无前缀的 ref（主 frame 导航后）：空串不进待探测集合，不探测", async () => {
     const world = twoLevelWorld();
-    const parsed = parseAriaSnapshot(
-      '- iframe [ref=e3]:\n  - button "x" [ref=e4]',
+    const out = await annotateSnapshotFrames(
+      world.page,
+      parseAriaSnapshot('- iframe [ref=f3e2]:\n  - button "x" [ref=e4]'),
+      [],
+      5000,
     );
-    const out = await annotateSnapshotFrames(world.page, parsed, [], 5000);
-    expect(out).toEqual({ elements: parsed, legend: "" });
+    expect(out).toEqual({
+      elements: [
+        { ref: "f3e2", role: "iframe", frames: [] },
+        { ref: "e4", role: "button", name: "x", inFrame: true },
+      ],
+      legend: "f3=主页面",
+    });
     expect(world.probes).toEqual([0, 0]);
   });
 

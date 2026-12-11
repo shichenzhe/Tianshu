@@ -272,7 +272,7 @@ function makeHarness(
 function makeFramePage(snapshot: string) {
   const innerButton = makeLocator({});
   const scope = {
-    locator: vi.fn(() => makeLocator({ count: 1 })),
+    locator: vi.fn((_selector: string) => makeLocator({ count: 1 })),
     getByRole: vi.fn(() => innerButton),
     getByText: vi.fn(() => innerButton),
     getByLabel: vi.fn(() => innerButton),

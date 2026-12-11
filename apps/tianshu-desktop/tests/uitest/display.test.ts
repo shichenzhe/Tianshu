@@ -6,6 +6,10 @@
  *   键一一对应；
  * - 空步骤数组合法性（spec R10 空壳用例前置）：parseStepsError("[]")
  *   为 null（core schema 无 min(1) 下限的实证）。
+ * - frame 前缀摘要（PA 批 3）：stepSummaryText 对「确实按 frame 作用域
+ *   执行」的步骤加 `frame: <路径>` 前缀——act/extract/expect 定位类与
+ *   元素级 screenshot/wait(selector) 加；url/title 与无定位链 screenshot、
+ *   wait 其余各态、frames 缺省/空数组不加。
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
@@ -159,5 +163,22 @@ describe("frame 前缀摘要（PA 批 3）", () => {
         frames: [],
       }),
     ).toBe("click css:#b");
+    expect(stepSummaryText({ kind: "wait", for: "networkidle", frames })).toBe(
+      "selector",
+    );
+    expect(stepSummaryText({ kind: "wait", for: "netMock", frames })).toBe(
+      "selector",
+    );
+  });
+
+  it("expect screenshot 带 locators（元素级截图）按 frame 作用域执行 → 加前缀", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "screenshot",
+        locators: [css("#card")],
+        frames,
+      }),
+    ).toBe("frame: #outer > #nested screenshot css:#card");
   });
 });

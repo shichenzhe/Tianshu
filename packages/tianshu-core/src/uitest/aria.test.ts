@@ -5,9 +5,16 @@
 // 仅 role→交互控件角色折裸 role hint，无名非交互元素→空链（PA 批1：
 // 引导 locators 直供；裸 role 可能多匹配，重放 strict 失败走自愈）。
 // 折算入参可由调用方直构（role 空串触发 text 分支），非仅 parse 产物。
+// PA 批 3：frameKeyOfRef / framePathLabel（ref 的 frame 前缀与 frame 路径
+// 展示标签）；iframe/frame 行折空链（带 name 亦然——iframe 不是可定位的 ARIA role）。
 import { describe, expect, it } from "vitest";
 
-import { ariaToLocatorChain, parseAriaSnapshot } from "./aria";
+import {
+  ariaToLocatorChain,
+  frameKeyOfRef,
+  framePathLabel,
+  parseAriaSnapshot,
+} from "./aria";
 import type { AriaElement } from "./aria";
 
 describe("parseAriaSnapshot", () => {
@@ -146,5 +153,55 @@ describe("ariaToLocatorChain 三分支", () => {
     ]) {
       expect(ariaToLocatorChain({ ref: "e1", role })).toEqual([]);
     }
+  });
+
+  it("role 为 iframe / frame 的行（即使带 name）→ 空链（iframe 不是可定位的 ARIA role）", () => {
+    expect(
+      ariaToLocatorChain({ ref: "e3", role: "iframe", name: "标题框" }),
+    ).toEqual([]);
+    expect(ariaToLocatorChain({ ref: "e4", role: "frame" })).toEqual([]);
+  });
+});
+
+describe("frame 前缀与 frame 路径标签（PA 批 3）", () => {
+  it("frameKeyOfRef：无前缀 → 空串；带前缀 → f<N>；形态不符 → 空串", () => {
+    expect(frameKeyOfRef("e12")).toBe("");
+    expect(frameKeyOfRef("f5e12")).toBe("f5");
+    expect(frameKeyOfRef("f3e4")).toBe("f3");
+    expect(frameKeyOfRef("x1")).toBe("");
+  });
+
+  it("framePathLabel：各层取首 hint，css 取选择器原文，层间 ' > '", () => {
+    expect(framePathLabel([])).toBe("");
+    expect(
+      framePathLabel([
+        [{ by: "css", selector: "#outer" }],
+        [{ by: "css", selector: "#nested" }],
+      ]),
+    ).toBe("#outer > #nested");
+    expect(
+      framePathLabel([
+        [
+          { by: "css", selector: "#a" },
+          { by: "css", selector: "#b" },
+        ],
+      ]),
+    ).toBe("#a");
+    expect(framePathLabel([[]])).toBe("(空)");
+  });
+
+  it("framePathLabel：六种 by 各有自己的标签形态", () => {
+    expect(
+      framePathLabel([
+        [{ by: "role", role: "dialog", name: "详情" }],
+        [{ by: "role", role: "main" }],
+        [{ by: "text", text: "登录" }],
+        [{ by: "label", label: "用户名" }],
+        [{ by: "placeholder", text: "搜索" }],
+        [{ by: "testId", id: "frame-1" }],
+      ]),
+    ).toBe(
+      "role=dialog[详情] > role=main > text=登录 > label=用户名 > placeholder=搜索 > testId=frame-1",
+    );
   });
 });

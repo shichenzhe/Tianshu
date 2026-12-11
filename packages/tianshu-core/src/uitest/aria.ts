@@ -17,9 +17,12 @@
  * - 折算三分支：role+name → role hint 带 name；仅 name（role 空串）→
  *   text hint；仅 role → 仅交互控件角色折裸 role hint，其余无名非交互
  *   元素返回空链（PA 批1：引导 locators 直供；裸 role 可能多匹配，重放
- *   locator strict 失败走自愈）。
+ *   locator strict 失败走自愈）；
+ * - PA 批 3：ref 的 frame 前缀解析（frameKeyOfRef）与 frame 路径展示标签
+ *   （framePathLabel，各层取首 hint、层间 " > "）；iframe/frame 行折算
+ *   返回空链——iframe 不是可定位的 ARIA role，带 name 亦然。
  */
-import type { LocatorChain } from "./schema";
+import type { FramePath, LocatorChain, LocatorHint } from "./schema";
 
 /** ariaSnapshot 快照元素（ref 即元素身份，定位链折算输入面） */
 export interface AriaElement {
@@ -31,6 +34,9 @@ export interface AriaElement {
    *  整页导航后 ref 同样带 f 前缀）；不在 iframe 内的元素不带该键（既有
    *  toStrictEqual 严格形状用例依赖） */
   inFrame?: true;
+  /** PA 批 3：元素所属 frame 路径（外层 → 内层每层一条定位链指向 iframe
+   *  元素）——由桌面快照流程按 ref 前缀标注，解析器自己不填 */
+  frames?: FramePath;
 }
 
 // 逐行元素行：role 为引号名前第一个非空白 token；name 为引号包裹文本
@@ -152,8 +158,49 @@ const INTERACTIVE_ROLES: ReadonlySet<string> = new Set([
  *   getByRole("generic") 类无效定位，工具层引导 locators 直供）。
  */
 export function ariaToLocatorChain(el: AriaElement): LocatorChain {
+  // iframe/frame（PA 批 3）：不是可定位的 ARIA role → 空链，带 name 亦然
+  if (FRAME_ROLES.has(el.role)) return [];
   if (el.role && el.name) return [{ by: "role", role: el.role, name: el.name }];
   if (el.name) return [{ by: "text", text: el.name }];
   if (INTERACTIVE_ROLES.has(el.role)) return [{ by: "role", role: el.role }];
   return [];
+}
+
+const REF_FRAME_RE = /^(f\d+)?e\d+$/;
+
+/** ref 的 frame 前缀（PA 批 3）：主 frame 首个文档的 ref 没有前缀（"e12" → ""），
+ *  其余都是 "f<N>e<M>"（→ "f<N>"）。形态不符按无前缀处理。 */
+export function frameKeyOfRef(ref: string): string {
+  return REF_FRAME_RE.exec(ref)?.[1] ?? "";
+}
+
+/** 单 hint 展示标签（PA 批 3）：framePathLabel 每层取首 hint 折短标签——
+ *  css 取选择器原文；role 带 name 加方括号（无 name 不带）；其余按值拼接。 */
+function frameHintLabel(hint: LocatorHint): string {
+  switch (hint.by) {
+    case "css":
+      return hint.selector;
+    case "role":
+      return hint.name
+        ? `role=${hint.role}[${hint.name}]`
+        : `role=${hint.role}`;
+    case "text":
+      return `text=${hint.text}`;
+    case "label":
+      return `label=${hint.label}`;
+    case "placeholder":
+      return `placeholder=${hint.text}`;
+    case "testId":
+      return `testId=${hint.id}`;
+  }
+}
+
+/** frame 路径展示标签（PA 批 3）：外层 → 内层每层取首 hint、层间 " > "；
+ *  空路径 → 空串，空层 → "(空)"——供快照树 iframe 行与轨迹时间线的
+ *  frame 上下文展示。 */
+export function framePathLabel(frames: FramePath): string {
+  if (frames.length === 0) return "";
+  return frames
+    .map((chain) => (chain.length > 0 ? frameHintLabel(chain[0]) : "(空)"))
+    .join(" > ");
 }

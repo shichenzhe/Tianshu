@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 严格向后兼容：不新增 schema 字段与枚举值（`frames` 已随批 2 落地）；`parseSteps` 往返逐键等值的不变式不动；`@tianshu/protocol` 零改动；不碰 v1 快照；本批不新增数据库列。
-- **不传 `frames`、页面没有 iframe 时，会话工具的返回与行为与现状逐字一致**：无前缀 ref 的元素不写 `frames` 键（既有 `toStrictEqual` 严格形状用例依赖），不附图例，不发起任何探测。
+- **不传 `frames`、页面没有 iframe、且主 frame 未整页导航过（ref 无前缀）时，会话工具的返回与行为与现状逐字一致**：无前缀 ref 的元素不写 `frames` 键（既有 `toStrictEqual` 严格形状用例依赖），不附图例，不发起任何探测。主 frame 整页导航过的页面按计划层裁定 5 处理——主页面元素写 `frames: []`、图例附 `fN=主页面`，这是有意的新增行为，不在「逐字一致」之列。
 - 不改执行核驱动的行为与 runner（驱动文件唯一的改动是 Task 5 给既有的 `firstMatchedLocator` 加 `export`——零行为变化）；不动录制器生产侧（frame 上下文与多 frame 拾取属批 5）；`LocatorChainEditor` 零改动。
 - Playwright 的未文档化行为一律以实测为准，实测数据见下文「写计划时的实测依据」；**不得推断 frame 编号规则**（映射只能探测）。
 - 用户可见文案一律走 `t("uitest:…")`，zh-CN 与 en-US 同时加；禁止硬编码颜色（用 `border-border/50`、`rounded-lg`、`hover:bg-primary-subtle hover:text-primary hover:border-primary/30` 等主题类）。
@@ -690,10 +690,45 @@ describe("annotateSnapshotFrames", () => {
     expect(out.legend).toBe("");
   });
 
-  it("不在 iframe 行下的元素前缀不一致 → 都不写 frames、图例为空", async () => {
+  it("不在 iframe 行下的元素前缀不一致（无前缀的在前）→ 都不写 frames、图例为空", async () => {
     const parsed = parseAriaSnapshot('- button "a" [ref=e2]\n- button "b" [ref=f3e4]');
     const out = await annotateSnapshotFrames(twoLevelWorld().page, parsed, [], 5000);
     expect(out).toEqual({ elements: parsed, legend: "" });
+  });
+
+  // 下面三条是 Task 3 审阅补的判别用例——上面几条对四条子规则里的四种错误写法
+  // 都不会红（前缀不一致时「取第一个」、空串进探测集合、图例不排序、锚点条目排最后）
+
+  it("不在 iframe 行下的元素前缀不一致（带前缀的在前）→ 都不写 frames、图例为空", async () => {
+    const parsed = parseAriaSnapshot('- button "b" [ref=f3e4]\n- button "a" [ref=e2]');
+    const out = await annotateSnapshotFrames({} as never, parsed, [], 5000);
+    expect(out).toEqual({ elements: parsed, legend: "" });
+  });
+
+  it("iframe 行下出现无前缀的 ref：空串不进待探测集合，不探测", async () => {
+    const world = twoLevelWorld();
+    const parsed = parseAriaSnapshot('- iframe [ref=e3]:\n  - button "x" [ref=e4]');
+    const out = await annotateSnapshotFrames(world.page, parsed, [], 5000);
+    expect(out).toEqual({ elements: parsed, legend: "" });
+    expect(world.probes).toEqual([0, 0]);
+  });
+
+  it("图例：锚点条目排最前，其后探测条目按编号升序（不是插入序，也不是字典序）", async () => {
+    const world = makeFrameWorld([
+      { probe: "- generic [ref=f10e1]:", attrs: { id: "ten" }, hits: { "#ten": 1 } },
+      { probe: "- generic [ref=f9e1]:", attrs: { id: "nine" }, hits: { "#nine": 1 } },
+    ]);
+    const parsed = parseAriaSnapshot(
+      [
+        '- button "第二页" [ref=f3e1]',
+        "- iframe [ref=f3e2]:",
+        "  - generic [ref=f10e1]",
+        "- iframe [ref=f3e3]:",
+        "  - generic [ref=f9e1]",
+      ].join("\n"),
+    );
+    const out = await annotateSnapshotFrames(world.page, parsed, [], 5000);
+    expect(out.legend).toBe("f3=主页面; f9=#nine; f10=#ten");
   });
 });
 ```
@@ -732,7 +767,7 @@ function makeFramePage(snapshot: string) {
 }
 ```
 
-「uitest_snapshot」这个 describe 追加四条：
+「uitest_snapshot」这个 describe 追加五条：
 
 ```ts
 it("PA 批 3：快照含 iframe → 末尾另起一行附 frame 图例；超 16KB 时图例仍在截断提示之后", async () => {
@@ -780,10 +815,30 @@ it("PA 批 3：带 frames 取子 frame：在该 frame 内取 body、按定向增
   expect(page.getByRole).toHaveBeenCalledWith("button", { name: "登录" });
 });
 
+it("PA 批 3：frames 与 locators 同传 → locators 在该 frame 内定向，图例给该 frame 的路径", async () => {
+  const page = makeFramePage(ARIA_SAMPLE);
+  const rowSnap = '- row [ref=f5e2]:\n  - cell "框内单元格" [ref=f5e3]';
+  const row = makeLocator({ count: 1, snapshot: rowSnap });
+  page.scope.locator.mockImplementation((selector: string) =>
+    selector === "body" ? makeLocator({ count: 1 }) : row,
+  );
+  const { byName } = makeHarness({ page });
+  await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+  const out = await byName("uitest_snapshot").execute(CTX, {
+    locators: [{ by: "css", selector: "#row" }],
+    frames: [[{ by: "css", selector: "#outer" }]],
+  });
+  expect(out).toBe(`${rowSnap}\n[frame 图例] f5=#outer`);
+  expect(page.scope.locator).toHaveBeenCalledWith("#row");
+  expect(page.frameLocator.ariaSnapshot).not.toHaveBeenCalled();
+});
+
 it("PA 批 3：frame 路径错误（某层指向非 iframe）→ 定向快照失败并带原因", async () => {
   const page = makeFramePage(ARIA_SAMPLE);
   const broken = makeLocator({});
-  broken.count.mockRejectedValue(new Error("Execution context was destroyed"));
+  broken.count.mockRejectedValue(
+    new Error('Selector "#outer" resolved to <div id="outer">…, <iframe> was expected'),
+  );
   page.scope.locator.mockReturnValue(broken);
   const { byName } = makeHarness({ page });
   await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
@@ -814,7 +869,7 @@ Expected: FAIL——`annotateSnapshotFrames` 未导出；`uitest_snapshot` 的�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-frame.test.ts tests/uitest/uitest-tools.test.ts`
-Expected: PASS（`uitest-frame` 16 + 6 条；`uitest-tools` 107 + 4 条）
+Expected: PASS（`uitest-frame` 16 + 9 条；`uitest-tools` 107 + 5 条）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0
@@ -983,7 +1038,7 @@ Expected: FAIL——第一条仍被过渡守卫以旧文案拒绝；按 ref 的�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts tests/uitest/uitest-frame.test.ts`
-Expected: PASS（`uitest-tools` 107 + 4 + 7 条；既有用例除改写的一条外不变）
+Expected: PASS（`uitest-tools` 107 + 5 + 7 条；既有用例除改写的一条外不变）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

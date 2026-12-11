@@ -933,14 +933,16 @@ it("按 ref 操作 iframe 内元素：步骤带 frames，经 #outer 进入后按
   expect(page.getByRole).not.toHaveBeenCalled();
 });
 
-it("ref 与 frames 同传 → fail，不静默忽略其一", async () => {
+it("ref 与 frames 同传 → fail，不静默忽略其一（frames: [] 也算传了）", async () => {
   const page = makeFramePage('- button "框内" [ref=f5e2]');
   const { byName } = await prepared(page);
-  const out = await byName("uitest_act").execute(CTX, {
-    action: "click", ref: "f5e2", frames: [[{ by: "css", selector: "#outer" }]],
-  });
-  expect(isToolError(out)).toBe(true);
-  expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+  for (const frames of [[[{ by: "css", selector: "#outer" }]], []]) {
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click", ref: "f5e2", frames,
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+  }
   expect(page.getByRole).not.toHaveBeenCalled();
 });
 
@@ -953,6 +955,31 @@ it("locators + frames 直供：经 frame 进入后定位", async () => {
     frames: [[{ by: "css", selector: "#outer" }]],
   });
   expect(page.scope.locator).toHaveBeenCalledWith("#in-frame");
+});
+
+it("iframe 内的无名容器 ref：折不出定位链时，引导文案提 locators + frames 直供", async () => {
+  const page = makeFramePage('- iframe [ref=e3]:\n  - generic [ref=f5e2]');
+  const { byName } = await prepared(page);
+  const out = await byName("uitest_act").execute(CTX, { action: "click", ref: "f5e2" });
+  expect(isToolError(out)).toBe(true);
+  expect(toolResultText(out)).toContain("无法折算定位链");
+  expect(toolResultText(out)).toContain("locators + frames 直供");
+  expect(page.getByRole).not.toHaveBeenCalled();
+});
+
+it("按 ref 操作 iframe 内元素失败：后缀引导提 locators + frames 直供；主页面元素的后缀不变", async () => {
+  const page = makeFramePage(
+    '- button "主页面" [ref=e5]\n- iframe [ref=e6]:\n  - button "框内" [ref=f5e2]',
+  );
+  const { byName } = await prepared(page);
+  page.innerButton.click.mockRejectedValue(new Error("元素已变化"));
+  const inFrame = await byName("uitest_act").execute(CTX, { action: "click", ref: "f5e2" });
+  expect(toolResultText(inFrame)).toContain("动作 click 失败");
+  expect(toolResultText(inFrame)).toContain("locators + frames 直供");
+  page.getByRole().click.mockRejectedValue(new Error("元素已变化"));
+  const main = await byName("uitest_act").execute(CTX, { action: "click", ref: "e5" });
+  expect(toolResultText(main)).toContain("动作 click 失败");
+  expect(toolResultText(main)).not.toContain("locators + frames 直供");
 });
 ```
 
@@ -985,6 +1012,7 @@ it("PA 批 3：frames 直供——在该 frame 内断言", async () => {
       matcher: "text", args: { text: "框内文本" },
       locators: [{ by: "role", role: "button" }],
       frames: [[{ by: "css", selector: "#outer" }]],
+      timeoutMs: 500,
     }),
   ).toContain("断言通过");
   expect(page.scope.getByRole).toHaveBeenCalledWith("button", undefined);
@@ -1016,9 +1044,8 @@ it("PA 批 3：四个工具的 frames 参数——每层至少一条 hint、最�
   }
 });
 
-// 下面五条是 Task 4 审阅前补的判别用例（实现者做变异验证发现：上面 8 条对 5 个实现点
-// 没有判别力——路径未确定判定的两个析取条件各删一个不红、空数组落键不红、
-// 同传检查挪后不红、frames 键序不对不红）。前四条放「uitest_act」，最后一条放「uitest_save_case」。
+// 下面五条各钉一个实现点：路径未确定判定的两个析取条件（各一条）、同传检查先于查表、
+// 条目与直供的空数组都不落键、步骤对象里 frames 紧跟 locators。前四条放「uitest_act」，最后一条放「uitest_save_case」。
 
 it("iframe 行下的元素即使 ref 无前缀、路径未确定 → 同样拒绝，不落到主 frame", async () => {
   const page = makePage({
@@ -1119,14 +1146,18 @@ Expected: FAIL——第一条仍被过渡守卫以旧文案拒绝；按 ref 的�
 
 `uitest-tools.ts`：
 - 小助手：`scopedFrames(frames)`（非空数组才返回，否则 `undefined`）、`framePathUnresolved(ref)`（返回文案 `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 3 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`）。
-- `uitest_act`：**删除批 1 的过渡守卫**（`el.inFrame === true` 即拒的那一段与注释）。`ref` 与 `frames` 同传 → `fail("ref 与 frames 不可同传（按 ref 操作时 frame 路径取自快照）")`。按 ref：查表 →「`el.frames === undefined` 且（`el.inFrame === true` 或 `frameKeyOfRef(el.ref) !== ""`）」→ `fail(framePathUnresolved(args.ref))` → 折算定位链（既有文案不变）→ `frames = scopedFrames(el.frames)`。直供：`frames = scopedFrames(args.frames)`。步骤对象 `{ kind, action, locators, ...(frames !== undefined ? { frames } : {}), …value, …timeoutMs }`。描述补一句「ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）」。
+- `uitest_act`：**删除批 1 的过渡守卫**（`el.inFrame === true` 即拒的那一段与注释）。`ref` 与 `frames` 同传 → `fail("ref 与 frames 不可同传（按 ref 操作时 frame 路径取自快照）")`。按 ref：查表 →「`el.frames === undefined` 且（`el.inFrame === true` 或 `frameKeyOfRef(el.ref) !== ""`）」→ `fail(framePathUnresolved(args.ref))` → 折算定位链 → `frames = scopedFrames(el.frames)`。直供：`frames = scopedFrames(args.frames)`。步骤对象 `{ kind, action, locators, ...(frames !== undefined ? { frames } : {}), …value, …timeoutMs }`。描述补一句「ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）」。`frames` 参数的 describe 文案在 `framePathToolSchema` 旁提成具名常量，三个工具共用（不重复三份字面量）。
+- **两条既有引导文案在 frame 内改口径**（Task 4 审阅的 ⚠️ 项，控制器裁定）：主页面元素的文案逐字不变；按 ref 的元素带非空 `frames` 时——
+  - 折不出定位链：`ref「${ref}」无法折算定位链——请改用 locators + frames 直供（该元素在 iframe 内：frames 取快照末尾 [frame 图例] 给出的路径）`；
+  - 动作失败的后缀：`——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 locators + frames 直供（frames 取快照末尾 [frame 图例] 给出的路径），或重新 uitest_snapshot`。
+  理由：只说「locators 直供」会把模型引回主 frame、必败再重拍。
 - `uitest_extract` / `uitest_expect`：参数面加 `frames`，步骤对象在 `locators` 之后落 `frames`。
 - 文件头注释同步。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/uitest-tools.test.ts tests/uitest/uitest-frame.test.ts`
-Expected: PASS（`uitest-tools` 112 + 12 = 124 条；既有用例除改写的一条外不变）
+Expected: PASS（`uitest-tools` 112 + 14 = 126 条；既有用例除改写的一条外不变）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

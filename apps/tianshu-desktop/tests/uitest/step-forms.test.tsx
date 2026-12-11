@@ -17,8 +17,9 @@
  *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
  *   extract / expect 非免定位 / wait selector）；切到不出区块的形态（act
  *   scroll / expect 免定位 / wait 非 selector）清 frames、其余切换保留，
- *   停在这类形态时既有 frames 不动；删到最后一层删键、不留 undefined 值
- *   键；stepIncompleteReason 四分支在既有检查之后查 frames（空层
+ *   停在这类形态时既有 frames 不动；wait 切回 selector 态回填 locators
+ *   与 frames；删到最后一层删键、不留 undefined 值键；
+ *   stepIncompleteReason 四分支在既有检查之后查 frames（空层
  *   reasonFrameLevel / 值空 reasonFrameValue，区块不显示的形态不查）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
@@ -1329,6 +1330,24 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     await selectOption(screen.getByLabelText("等待类型"), "timeout");
     expect(wait.last()).toEqual({ kind: "wait", for: "timeout" });
     expect(wait.last()).not.toHaveProperty("frames");
+  });
+
+  it("wait 非 selector 态带着 locators 与 frames（外部数据）切到 selector：两者都回填", async () => {
+    const { last } = renderStepForm({
+      kind: "wait",
+      for: "timeout",
+      ms: 100,
+      locators: [css("#x")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("等待类型"), "selector");
+    expect(last()).toEqual({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+      frames: [[css("#outer")]],
+    });
+    expect(last()).not.toHaveProperty("ms");
   });
 
   it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {

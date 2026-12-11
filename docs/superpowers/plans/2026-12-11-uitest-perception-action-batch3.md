@@ -1376,7 +1376,7 @@ git commit -m "feat(uitest): PA 批3 Task 5——定向快照解析加 2 秒轮�
 
 **Interfaces:**
 - Consumes: Task 1 的 `framePathLabel`（`@tianshu/core/uitest/aria`）、core 的 `framesOf`（`@tianshu/core/uitest/schema`）。
-- Produces: `stepSummaryText` 对「确实按 frame 作用域执行」的步骤，在既有摘要前加 `frame: <framePathLabel> `——即 act（含 scroll）、extract、expect 的非免定位 matcher、`wait for:"selector"`；expect 的 `url` / `title` / `screenshot`、wait 的其余各态不加（这些形态下 `frames` 被忽略）；`frames` 缺省或空数组不加。
+- Produces: `stepSummaryText` 对「确实按 frame 作用域执行」的步骤，在既有摘要前加 `frame: <framePathLabel> `——即 act（含 scroll）、extract、expect 的非免定位 matcher、`wait for:"selector"`；不加的是：expect 的 `url` / `title`、不带 `locators` 的 `expect screenshot`（全视口视觉断言），以及 wait 的其余各态（url / timeout / netMock / networkidle）——这些形态下 `frames` 被忽略；`frames` 缺省或空数组不加。带 `locators` 的 `expect screenshot` 是元素级截图，runner 把 `frames` 传给驱动、在 frame 内解析定位链，**照常加前缀**。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1432,23 +1432,42 @@ describe("frame 前缀摘要（PA 批 3）", () => {
     expect(
       stepSummaryText({ kind: "act", action: "click", locators: [css("#b")], frames: [] }),
     ).toBe("click css:#b");
+    expect(
+      stepSummaryText({ kind: "wait", for: "networkidle", frames }),
+    ).toBe("selector");
+    expect(
+      stepSummaryText({ kind: "wait", for: "netMock", frames }),
+    ).toBe("selector");
+  });
+
+  it("expect screenshot 带 locators（元素级截图）按 frame 作用域执行 → 加前缀", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "screenshot",
+        locators: [css("#card")],
+        frames,
+      }),
+    ).toBe("frame: #outer > #nested screenshot css:#card");
   });
 });
 ```
 
+`display.test.ts` 的文件头注释补一项「frame 前缀摘要（PA 批 3）」。
+
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/display.test.ts`
-Expected: 2 failed | 6 passed——红的是前两条新用例（带 frames 的摘要没有前缀）；第三条（不加前缀的形态）对旧实现是绿的，它是钉子用例，红靠变异验证。
+Expected: 3 failed | 6 passed——红的是「act 带 frames」「expect 定位类 / extract / wait(selector)」「screenshot 带 locators」三条（带 frames 的摘要没有前缀）；「不加前缀的形态」那条对旧实现是绿的，它是钉子用例，红靠变异验证。
 
 - [ ] **Step 3: 实现**
 
-`display.ts` 加 `framePrefix(step)`：`framesOf(step)` 取路径，空、或步骤属于「frames 被忽略的形态」时返回 `""`，否则 `` `frame: ${framePathLabel(frames)} ` ``；`actSummary` 与 `stepSummaryText` 的 expect / extract / wait(selector) 分支前置它。文件头注释补一句。「frames 被忽略的形态」的 expect 部分用既有的无定位 matcher 清单判定——把 `step-forms.tsx` 里私有的 `LOCATOR_EXEMPT_MATCHERS`（url / title / screenshot）挪到 `display.ts` 并导出，`step-forms.tsx` 改为 import（单份；`step-forms.tsx` 本来就 import `lib/display`，依赖方向不变）。
+`display.ts` 加 `framePrefix(step)`：`framesOf(step)` 取路径，空、或步骤属于「frames 被忽略的形态」时返回 `""`，否则 `` `frame: ${framePathLabel(frames)} ` ``；`actSummary` 与 `stepSummaryText` 的 expect / extract / wait(selector) 分支前置它。「frames 被忽略的形态」——expect 分支：matcher 是 `url` / `title`，或（matcher 是 `screenshot` 且没有 `locators`）；wait 分支：`for !== "selector"`。expect 部分用无定位 matcher 清单判定——把 `step-forms.tsx` 里私有的 `LOCATOR_EXEMPT_MATCHERS`（url / title / screenshot）挪到 `display.ts` 并导出，`step-forms.tsx` 改为 import（单份；`step-forms.tsx` 本来就 import `lib/display`，依赖方向不变）——注意该清单表达的是「表单不编辑 locators」，`screenshot` 只在无 `locators` 时才同时是「执行面忽略 frames」，判定里要把这一层写出来并在注释里说明。文件头注释补一句。
 
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/display.test.ts tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/step-timeline.test.tsx tests/uitest/run-detail.test.tsx`
-Expected: PASS（五个文件 134 + 3 = 137 条；`display` 既有 5 条 + 新 3 条，四个消费方测试文件不变红）
+Expected: PASS（五个文件 134 + 4 = 138 条；`display` 既有 5 条 + 新 4 条，四个消费方测试文件不变红）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0

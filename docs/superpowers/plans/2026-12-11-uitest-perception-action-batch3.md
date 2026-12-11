@@ -1644,6 +1644,24 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(wait.last()).not.toHaveProperty("frames");
   });
 
+  it("wait 非 selector 态带着 locators 与 frames（外部数据）切到 selector：两者都回填", async () => {
+    const { last } = renderStepForm({
+      kind: "wait",
+      for: "timeout",
+      ms: 100,
+      locators: [css("#x")],
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("等待类型"), "selector");
+    expect(last()).toEqual({
+      kind: "wait",
+      for: "selector",
+      locators: [css("#x")],
+      frames: [[css("#outer")]],
+    });
+    expect(last()).not.toHaveProperty("ms");
+  });
+
   it("expect 免定位 matcher 与 wait 非 selector 态不出区块、frames 保留；extract 出区块", () => {
     const url = renderStepForm({
       kind: "expect", matcher: "url", args: { contains: "a" }, frames: [[css("#outer")]],
@@ -1739,7 +1757,7 @@ Expected: FAIL——`frame-path-editor` 模块不存在；表单里没有框架�
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/step-forms.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/team-library-panel.test.tsx`
-Expected: PASS（四个文件 166 + 11 = 177 条；`step-forms` 新增 11 条，另三个文件不变红）
+Expected: PASS（四个文件 166 + 12 = 178 条；`step-forms` 新增 12 条，另三个文件不变红）
 
 Run: `npm run typecheck && npm run lint`
 Expected: 退出码 0
@@ -1785,9 +1803,12 @@ it("pickResult 带 frames：locator 回填一并写入步骤——「所在框�
       },
     }),
   );
-  const editor = await screen.findByTestId("frame-path-editor");
-  expect((editor.querySelector("input") as HTMLInputElement).value).toBe(
-    "#outer",
+  await waitFor(() =>
+    expect(
+      (screen.getByTestId("frame-path-editor").querySelector(
+        "input",
+      ) as HTMLInputElement).value,
+    ).toBe("#outer"),
   );
 });
 
@@ -1811,7 +1832,7 @@ it("pickResult 断言分支带 frames → 组装的 expect 步带 frames（卡�
   );
 });
 
-it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 「所在框架」区块收起", async () => {
+it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 删掉 frames 键（框架层清空）", async () => {
   const inFrame = {
     ...ACT_TWO_LOCATORS,
     frames: [[{ by: "css", selector: "#outer" }]],
@@ -1824,36 +1845,54 @@ it("pickResult 不带 frames → 不动步骤既有 frames；带 frames: [] → 
   );
   act(() =>
     emit("uitest:pickResult", {
-      result: { kind: "locator", chain: [{ by: "css", selector: ".replaced" }] },
+      result: {
+        kind: "locator",
+        chain: [{ by: "css", selector: ".replaced" }],
+      },
     }),
   );
   await waitFor(() =>
     expect(
-      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
+      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement)
+        .value,
     ).toBe(".replaced"),
   );
-  expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
+  // frames 没被动：框架层还在，值不变（区块对 act 步骤常显，不能拿它在不在场当证据）
+  expect(screen.getAllByTestId("frame-level")).toHaveLength(1);
+  expect(
+    (screen.getByTestId("frame-path-editor").querySelector("input") as HTMLInputElement)
+      .value,
+  ).toBe("#outer");
   fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
   act(() =>
     emit("uitest:pickResult", {
-      result: { kind: "locator", chain: [{ by: "css", selector: ".again" }], frames: [] },
+      result: {
+        kind: "locator",
+        chain: [{ by: "css", selector: ".again" }],
+        frames: [],
+      },
     }),
   );
   await waitFor(() =>
-    expect(screen.queryByTestId("frame-path-editor")).toBeNull(),
+    expect(
+      (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement)
+        .value,
+    ).toBe(".again"),
   );
+  // frames: [] → 删键：框架层清空（区块仍在，只剩「添加框架层」）
+  expect(screen.queryByTestId("frame-level")).toBeNull();
 });
 ```
 
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/case-detail-view.test.tsx`
-Expected: FAIL——第一条等不到区块出现；第三条的后半区块没收起。
+Expected: 3 failed——第一条红在框架层输入框的值不是 `#outer`（回填没写 `frames`）；第二条的卡片摘要没有 `frame: ` 前缀；第三条红在后半——带 `frames: []` 后框架层没有清空（键没删）。
 
 - [ ] **Step 3: 实现**
 
 - `recorder-host.ts`：`PickResult` 加 `frames?: FramePath`（注释：录制器 frame 上下文属 PA 批 5，本字段届时由生产侧填；此处只定契约）。
-- `CaseDetailView.tsx`：加 `pickedFrames(frames: FramePath | undefined): { frames?: FramePath }`（非空才落键）；`assertStepOf` 三个返回对象展开 `...pickedFrames(result.frames)`；`applyPickedLocator(chain, frames?)`——步骤对象在替换 `locators` 的同时写入 `pickedFrames(frames)`，`frames` 为 `[]` 时删掉既有 `frames` 键；`onPickResult` 把 `payload.result.frames` 传进去。
+- `CaseDetailView.tsx`：加 `withPickedFrames<T extends { frames?: FramePath }>(step: T, frames: FramePath | undefined): T`——`undefined` → 原样返回（不动既有 `frames`）；`[]` → 删掉 `frames` 键；非空 → 写入。`assertStepOf` 三个返回对象经它包一层（组装的是新步骤，`[]` 与缺席都不落键）；`applyPickedLocator(chain, frames?)` 在替换 `locators` 之后经它包一层；`onPickResult` 把 `payload.result.frames` 传进去。
 
 - [ ] **Step 4: 跑测试确认通过**
 
@@ -1906,7 +1945,7 @@ git commit -m "feat(uitest): PA 批3 Task 8——拾取回填消费侧带 frames
 
 - [ ] **Step 3: 路径 O「按 ref」**
 
-在路径 C 的作用域里（那里有真 `UitestHost`、`tools`、`ctx`、`runTool`、`actTool`、`calls`、`host`），iframe 守护段之后调用新函数 `runPathORef({ ctx, runTool, actTool, host, calls, originA })`（定义放在路径 O 五个场景函数旁边）。流程与断言：
+在路径 C 的作用域里（那里有真 `UitestHost`、`tools`、`ctx`、`runTool`、`actTool`、`calls`、`host`），iframe 守护段之后调用新函数 `runPathORef({ ctx, runTool, actTool, host, calls })`（定义放在路径 O 五个场景函数旁边）。流程与断言：
 
 1. `uitest_open` 到 `${originA}/ref`，`uitest_snapshot` 整页。
 2. 图例：取最后一行 `[frame 图例] …`，各条去掉 `f数字=` 前缀后排序，应等于 `["#outer", "#outer > #nested", "body > div > iframe", "iframe[title=\"标题框\"]"]`。

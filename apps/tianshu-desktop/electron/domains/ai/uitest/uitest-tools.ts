@@ -616,9 +616,8 @@ const framePathToolSchema = z
   .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
   .optional();
 /** frames 入参的参数说明（PA 批 3 Task 4）：act/extract/expect 三个工具共用
- *  一份文案 */
-const FRAMES_PARAM_DESCRIPTION =
-  "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame";
+ *  一份文案；层数上限取 FRAME_PATH_MAX_DEPTH（与校验同一常量） */
+const FRAMES_PARAM_DESCRIPTION = `所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 ${FRAME_PATH_MAX_DEPTH} 层）；缺省主 frame`;
 
 /** 步骤对象的 frames 落键口径（PA 批 3 Task 4）：非空数组才落——空数组
  *  （= 主 frame）与缺省都返回 undefined，步骤对象不写 frames 键（不带
@@ -628,9 +627,10 @@ function scopedFrames(frames: FramePath | undefined): FramePath | undefined {
 }
 
 /** 按 ref 操作时所在 frame 路径未能确定的受控文案（PA 批 3 Task 4）：
- *  给出重拍与直供两条出路 */
+ *  给出重拍与直供两条出路；层数上限取 FRAME_PATH_MAX_DEPTH（超出即折不出
+ *  路径） */
 function framePathUnresolved(ref: string): string {
-  return `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 3 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`;
+  return `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 ${FRAME_PATH_MAX_DEPTH} 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`;
 }
 
 /** act 失败后缀里的直供说法（PA 批 3 Task 4）：按 ref 的元素带非空 frames
@@ -815,7 +815,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     description:
       "读取页面 aria 快照（≤16KB 截断）；元素带短 ref 供 uitest_act 即席引用，" +
       "页面变化（导航/刷新）后 ref 失效需重拍" +
-      "；iframe 内的元素带 frame 前缀，返回末尾的 [frame 图例] 给出各前缀对应的 frame 路径" +
+      "；带 f 前缀的元素所属的 frame 见返回末尾的 [frame 图例]" +
       "——按 ref 可直接操作，直供时把该路径作为 frames 传入" +
       "；大页面可先传 depth:3 看结构，再用 locators 定向子树下钻（locators 须唯一命中）",
     parameters: z.object({

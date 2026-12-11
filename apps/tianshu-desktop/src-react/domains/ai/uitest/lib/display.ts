@@ -222,9 +222,7 @@ export function stepSummaryText(step: UitestStep): string {
     case "act":
       return actSummary(step);
     case "expect": {
-      // args 为 schema 必键，但直构步骤对象（测试/旧快照）可能缺省——
-      // 兜底空对象防 expectArgSummary 解引用崩
-      const argText = expectArgSummary(step.matcher, step.args ?? {});
+      const argText = expectArgSummary(step.matcher, step.args);
       const body = [
         step.matcher,
         step.locators ? locatorsSummary(step.locators) : "",

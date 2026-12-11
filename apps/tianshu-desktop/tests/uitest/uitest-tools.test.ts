@@ -8,21 +8,26 @@
  * makePlaywrightDriver 适配）全 mock 注入；storageState 预检用例混真实
  * UitestHost（launch mock）验端到端受控文案。
  * PA 批 1（Task 2）：snapshot ai 模式/5s 超时实参钉、无 ref 快照原样
- * 回喂、iframe 子树过渡守卫（按快照结构判定，不看 ref 前缀）、无名
- * 非交互 ref 折算 fail、按 ref 失败直供引导文案、整页跳转后主页面
- * 带 f 前缀的 ref 照常可操作。PA 批 1（Task 3）：snapshot 定向与深度
- * 参数——locators 非空=定向取子树（唯一命中透传 depth/多命中 fail 细
- * 化建议/零命中 fail 受控文案/目标消失走「读取页面快照失败」/空数组
- * 整页），depth 1–20 整数校验，截断文案指向两参数。PA 批 1（Task 4）：
- * aria 表更新规则——整页快照整体替换（旧 ref 失效）、locators 空数组
- * 按整页同款整体替换、定向快照按 ref 增补（既有 ref 仍可用）、定向
- * 解析后计数抛错走受控文案（count 进 try）。PA 批 1 终审修复：16KB
- * 截断按行边界（被截短的 ref 不进回喂）、iframe 拒绝文案如实（直供同
- * 样定位不到）、定向快照里重现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：
- * snapshot 带 frame 图例（超 16KB 时仍在截断提示之后）、主 frame 整页
- * 导航后图例「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame
- * 并按定向增补 aria 表、frames 与 locators 同传时 locators 在该 frame
- * 内定向、frame 路径永久性错误走「定向快照失败」受控文案。
+ * 回喂、无名非交互 ref 折算 fail、按 ref 失败直供引导文案、整页跳转
+ * 后主页面带 f 前缀的 ref 照常可操作。PA 批 1（Task 3）：snapshot 定
+ * 向与深度参数——locators 非空=定向取子树（唯一命中透传 depth/多命中
+ * fail 细化建议/零命中 fail 受控文案/目标消失走「读取页面快照失败」/
+ * 空数组整页），depth 1–20 整数校验，截断文案指向两参数。PA 批 1
+ * （Task 4）：aria 表更新规则——整页快照整体替换（旧 ref 失效）、
+ * locators 空数组按整页同款整体替换、定向快照按 ref 增补（既有 ref
+ * 仍可用）、定向解析后计数抛错走受控文案（count 进 try）。PA 批 1 终
+ * 审修复：16KB 截断按行边界（被截短的 ref 不进回喂）、定向快照里重
+ * 现的既有 ref 被新条目覆盖。PA 批 3（Task 3）：snapshot 带 frame
+ * 图例（超 16KB 时仍在截断提示之后）、主 frame 整页导航后图例
+ * 「f3=主页面」且除 body 外零定位调用、frames 入参取子 frame 并按定
+ * 向增补 aria 表、frames 与 locators 同传时 locators 在该 frame 内定
+ * 向、frame 路径永久性错误走「定向快照失败」受控文案。PA 批 3（Task
+ * 4）：act/extract/expect 带 frames 入参——按 ref 操作 iframe 内元素时
+ * 步骤带 frames、经 frame 进入后定位；ref 所在 frame 的路径未能确定
+ * 时明确拒绝并给出重拍与直供两条出路（不落到主 frame）；ref 与
+ * frames 同传即拒；locators + frames 直供；frames 参数面（每层至少一
+ * 条 hint、最多 3 层、不接受单条定位链直写）；会话轨迹里的按 ref 步
+ * 骤带 frames、保存时随 stepsJson 落库。
  */
 import {
   existsSync,
@@ -336,6 +341,30 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
     expect(desc).toContain("count + {expected: 0}");
     expect(desc).toContain("visible + not:true");
     expect(desc).not.toContain("不可达");
+  });
+
+  it("PA 批 3：四个工具的 frames 参数——每层至少一条 hint、最多 3 层、不接受单条定位链直写", () => {
+    const { byName } = makeHarness();
+    const level = [{ by: "css", selector: "#outer" }];
+    const minimal: Record<string, Record<string, unknown>> = {
+      uitest_snapshot: {},
+      uitest_act: { action: "click", locators: level },
+      uitest_extract: { description: "x" },
+      uitest_expect: { matcher: "visible", args: {} },
+    };
+    for (const [name, base] of Object.entries(minimal)) {
+      const schema = byName(name).parameters as {
+        safeParse(input: unknown): { success: boolean };
+      };
+      expect(schema.safeParse({ ...base, frames: [[]] }).success).toBe(false);
+      expect(
+        schema.safeParse({ ...base, frames: [level, level, level, level] })
+          .success,
+      ).toBe(false);
+      expect(schema.safeParse({ ...base, frames: level }).success).toBe(false);
+      expect(schema.safeParse({ ...base, frames: [level] }).success).toBe(true);
+      expect(schema.safeParse({ ...base, frames: [] }).success).toBe(true);
+    }
   });
 });
 
@@ -858,7 +887,7 @@ describe("uitest_act", () => {
     return harness;
   }
 
-  it("ref 位于 iframe 子树内（按快照结构判定，不看前缀）→ fail 指名暂不支持，并如实说明直供同样定位不到", async () => {
+  it("ref 所在 frame 的路径未能确定（iframe 行下、探测无果）→ fail 引导重拍或直供，不落到主 frame", async () => {
     const page = makePage({
       bodyText: "x",
       ariaSnapshot: '- iframe [ref=e6]:\n  - button "内层" [ref=f1e3]',
@@ -869,10 +898,48 @@ describe("uitest_act", () => {
       ref: "f1e3",
     });
     expect(isToolError(out)).toBe(true);
-    expect(toolResultText(out)).toContain("iframe");
-    expect(toolResultText(out)).toContain("定位不到");
-    expect(toolResultText(out)).toContain("请勿重试");
+    expect(toolResultText(out)).toContain("所在 iframe 的路径未能确定");
+    expect(toolResultText(out)).toContain("frames 直供");
     expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("按 ref 操作 iframe 内元素：步骤带 frames，经 #outer 进入后按 role 定位", async () => {
+    const page = makeFramePage(
+      '- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]',
+    );
+    const { byName } = await prepared(page);
+    expect(
+      await byName("uitest_act").execute(CTX, { action: "click", ref: "f5e2" }),
+    ).toContain("已执行 click");
+    expect(page.scope.getByRole).toHaveBeenCalledWith("button", {
+      name: "框内",
+    });
+    expect(page.innerButton.click).toHaveBeenCalledTimes(1);
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("ref 与 frames 同传 → fail，不静默忽略其一", async () => {
+    const page = makeFramePage('- button "框内" [ref=f5e2]');
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "click",
+      ref: "f5e2",
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("ref 与 frames 不可同传");
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
+  it("locators + frames 直供：经 frame 进入后定位", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const { byName } = await prepared(page);
+    await byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#in-frame" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(page.scope.locator).toHaveBeenCalledWith("#in-frame");
   });
 
   it("整页跳转后主页面带 f 前缀的 ref 仍可按 ref 操作", async () => {
@@ -1048,6 +1115,23 @@ describe("uitest_extract", () => {
     expect(page.getByRole).toHaveBeenCalledWith("status", undefined);
     expect(out).toBe("整页");
   });
+
+  it("PA 批 3：frames 直供——在该 frame 内取值", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    page.scope.locator.mockReturnValue(
+      makeLocator({ count: 1, text: "框内文本" }),
+    );
+    expect(
+      await byName("uitest_extract").execute(CTX, {
+        description: "框内",
+        locators: [{ by: "css", selector: "#n" }],
+        frames: [[{ by: "css", selector: "#outer" }]],
+      }),
+    ).toBe("框内文本");
+    expect(page.scope.locator).toHaveBeenCalledWith("#n");
+  });
 });
 
 describe("uitest_expect", () => {
@@ -1110,6 +1194,23 @@ describe("uitest_expect", () => {
     }>;
     const expectStep = steps.find((s) => s.kind === "expect");
     expect(expectStep?.not).toBe(true);
+  });
+
+  it("PA 批 3：frames 直供——在该 frame 内断言", async () => {
+    const page = makeFramePage(ARIA_SAMPLE);
+    const { byName } = makeHarness({ page });
+    await byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    page.innerButton.innerText.mockResolvedValue("框内文本");
+    expect(
+      await byName("uitest_expect").execute(CTX, {
+        matcher: "text",
+        args: { text: "框内文本" },
+        locators: [{ by: "role", role: "button" }],
+        frames: [[{ by: "css", selector: "#outer" }]],
+      }),
+    ).toContain("断言通过");
+    expect(page.scope.getByRole).toHaveBeenCalledWith("button", undefined);
+    expect(page.getByRole).not.toHaveBeenCalled();
   });
 });
 
@@ -1192,6 +1293,37 @@ describe("uitest_save_case", () => {
       kind: "expect",
       matcher: "text",
       args: { text: "登录成功" },
+    });
+  });
+
+  it("PA 批 3：会话轨迹里的按 ref 步骤带 frames，保存时随 stepsJson 落库", async () => {
+    const page = makeFramePage(
+      '- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]',
+    );
+    const harness = makeHarness({
+      page,
+      ephemeralPage: makeFramePage(ARIA_SAMPLE),
+    });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "click", ref: "f5e2" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "框内点击",
+      baseUrl: "https://example.com",
+    });
+    expect(isToolError(out)).toBe(false);
+    const steps = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    );
+    expect(steps[1]).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "role", role: "button", name: "框内" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
     });
   });
 

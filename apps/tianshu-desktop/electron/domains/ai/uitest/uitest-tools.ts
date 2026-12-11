@@ -19,11 +19,7 @@
  * - act：ref 查 aria 表折算定位链，或 locators 直供；成功后记入会话
  *   轨迹（折算在动作时完成——aria 表随后续快照替换不影响已记步骤）；
  * - PA 批 1（Task 2）：snapshot 改走 Playwright ai 模式取 ref（D1——
- *   1.65.1 默认模式不输出 ref）；act 加 iframe 子树过渡守卫（按快照缩
- *   进结构判定 inFrame，不看 ref 前缀——主 frame 整页导航后 ref 同样
- *   带 f 前缀），iframe 内的 ref 明确拒绝并如实说明「locators 直供同样
- *   定位不到，请勿重试」（批 3 放开前引导直供只会把模型引进「等 10
- *   秒 → 重拍」的空转）；其余按 ref 失败文案引导 locators 直供；
+ *   1.65.1 默认模式不输出 ref）；按 ref 失败文案引导 locators 直供；
  * - PA 批 1（Task 3）：snapshot 定向与深度参数——locators 非空数组=
  *   定向取该元素子树（resolveLocator 解析、count() 判唯一——多命中/
  *   零命中/计数抛错 fail 受控文案），depth 透传 ariaSnapshot（1–20 整
@@ -42,6 +38,12 @@
  *   前缀，锚点前缀取自快照结构——主 frame 首个文档（ref 无前缀）且页面
  *   没有 iframe 时零探测、不写 frames 键、不附图例，返回与此前逐字一致
  *   （首个文档带 iframe 时照常探测、附图例）；
+ * - PA 批 3（Task 4）：act/extract/expect 带 frames 入参（与 snapshot 共
+ *   用 framePathToolSchema）——直供时非空 frames 落进步骤对象（紧跟
+ *   locators，空数组不落键），驱动据此进 frame；act 按 ref 时 frame 路
+ *   径取自 aria 表条目的 frames（与 frames 入参同传即拒，不静默忽略
+ *   其一）——条目没有路径而元素在 iframe 行下、或 ref 带 f 前缀时明确
+ *   拒绝并给出重拍与直供两条出路，不落到主 frame；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -80,6 +82,7 @@ import {
   ariaToLocatorChain,
   baselineFileName,
   FRAME_PATH_MAX_DEPTH,
+  frameKeyOfRef,
   makePlaywrightDriver,
   mergeVars,
   parseAriaSnapshot,
@@ -526,6 +529,19 @@ const framePathToolSchema = z
   .max(FRAME_PATH_MAX_DEPTH, `frame 路径最多 ${FRAME_PATH_MAX_DEPTH} 层`)
   .optional();
 
+/** 步骤对象的 frames 落键口径（PA 批 3 Task 4）：非空数组才落——空数组
+ *  （= 主 frame）与缺省都返回 undefined，步骤对象不写 frames 键（不带
+ *  frame 的步骤与此前逐键同形） */
+function scopedFrames(frames: FramePath | undefined): FramePath | undefined {
+  return frames !== undefined && frames.length > 0 ? frames : undefined;
+}
+
+/** 按 ref 操作时所在 frame 路径未能确定的受控文案（PA 批 3 Task 4）：
+ *  给出重拍与直供两条出路 */
+function framePathUnresolved(ref: string): string {
+  return `ref「${ref}」所在 iframe 的路径未能确定（iframe 可能已分离、仍在加载，或嵌套超过 3 层）——请重新 uitest_snapshot，或改用 locators + frames 直供`;
+}
+
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const { host, repo } = deps;
   /** 会话 → aria 表（snapshot 解析产物：整页快照整体替换、定向快照按
@@ -752,19 +768,24 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     action: ActStep["action"];
     ref?: string;
     locators?: LocatorChain;
+    frames?: FramePath;
     value?: string;
     timeoutMs?: number;
   }> = {
     name: "uitest_act",
     description:
       "在测试页执行动作（click/fill/select/press/hover/scroll）；ref 来自此前的 " +
-      "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链",
+      "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链" +
+      "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）",
     parameters: z.object({
       action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
       locators: actChainSchema
         .optional()
         .describe("语义定位链（六 by 判别数组）"),
+      frames: framePathToolSchema.describe(
+        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
+      ),
       value: z
         .string()
         .optional()
@@ -776,7 +797,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
       let locators: LocatorChain;
+      let frames: FramePath | undefined;
       if (args.ref !== undefined) {
+        // ref 与 frames 同传即拒（PA 批 3 Task 4）：按 ref 操作时 frame
+        // 路径取自快照，静默忽略其一会让动作落到模型没指定的 frame
+        if (args.frames !== undefined) {
+          return fail(
+            "ref 与 frames 不可同传（按 ref 操作时 frame 路径取自快照）",
+          );
+        }
         const el = ariaTable
           .get(s.sessionId)
           ?.find((item) => item.ref === args.ref);
@@ -785,15 +814,16 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             `ref「${args.ref}」未命中——先 uitest_snapshot 获取当前页面有效 ref`,
           );
         }
-        // PA 批 1（修复轮 1）过渡守卫：iframe 内元素由 core 解析按快照
-        // 缩进结构标 inFrame——不看 ref 前缀（主 frame 整页导航后 ref 同
-        // 样带 f 前缀 e3→f3e3→f7e3，按前缀拒会误杀主页面元素）
-        // 文案如实（终审修复）：批 3 放开 iframe 作用域前 locators 直供同
-        // 样到不了 iframe 内部——引导直供会让模型「等 10 秒 → 重拍」空转
-        if (el.inFrame === true) {
-          return fail(
-            `ref「${args.ref}」位于 iframe 内，当前版本暂不支持操作 iframe 内的元素（locators 直供同样定位不到，请勿重试）——请改测 iframe 之外的元素，或跳过这一步`,
-          );
+        // frame 路径未能确定（PA 批 3 Task 4）：条目没有 frames、而元素在
+        // iframe 行下（探测无果）或 ref 带 f 前缀——照常执行会落到主
+        // frame 去找同名元素，故明确拒绝并给出路。主 frame 整页导航后
+        // 主页面元素的 ref 同样带 f 前缀（e3→f3e3），但快照标注给它写
+        // 了 frames: []（= 主 frame），不落进这里
+        if (
+          el.frames === undefined &&
+          (el.inFrame === true || frameKeyOfRef(el.ref) !== "")
+        ) {
+          return fail(framePathUnresolved(args.ref));
         }
         locators = ariaToLocatorChain(el);
         if (locators.length === 0) {
@@ -801,8 +831,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             `ref「${args.ref}」无法折算定位链——请改用 locators 直供（如 css 选择器）`,
           );
         }
+        frames = scopedFrames(el.frames);
       } else if (args.locators !== undefined) {
         locators = args.locators;
+        frames = scopedFrames(args.frames);
       } else {
         return fail("uitest_act 需要 ref 或 locators 之一");
       }
@@ -810,6 +842,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         kind: "act",
         action: args.action,
         locators,
+        ...(frames !== undefined ? { frames } : {}),
         ...(args.value !== undefined ? { value: args.value } : {}),
         ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
       };
@@ -834,6 +867,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const extract: ToolDefinition<{
     description: string;
     locators?: LocatorChain;
+    frames?: FramePath;
   }> = {
     name: "uitest_extract",
     description:
@@ -841,16 +875,21 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     parameters: z.object({
       description: z.string().describe("要抽取内容的自然语言描述"),
       locators: locatorChainSchema.optional(),
+      frames: framePathToolSchema.describe(
+        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
+      ),
     }),
     kind: "read",
     execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
+      const frames = scopedFrames(args.frames);
       const step: ExtractStep = {
         kind: "extract",
         name: args.description,
         schemaHint: "文本",
         ...(args.locators !== undefined ? { locators: args.locators } : {}),
+        ...(frames !== undefined ? { frames } : {}),
       };
       let value: unknown;
       try {
@@ -867,6 +906,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     args: Record<string, string | number>;
     not?: boolean;
     locators?: LocatorChain;
+    frames?: FramePath;
     timeoutMs?: number;
   }> = {
     name: "uitest_expect",
@@ -884,18 +924,23 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .optional()
         .describe("反转断言语义（visible+not=断不可见；count+not=断数量不等）"),
       locators: locatorChainSchema.optional(),
+      frames: framePathToolSchema.describe(
+        "所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 3 层）；缺省主 frame",
+      ),
       timeoutMs: z.number().optional(),
     }),
     kind: "read",
     execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
+      const frames = scopedFrames(args.frames);
       const step: ExpectStep = {
         kind: "expect",
         matcher: args.matcher,
         args: args.args,
         ...(args.not === true ? { not: true } : {}),
         ...(args.locators !== undefined ? { locators: args.locators } : {}),
+        ...(frames !== undefined ? { frames } : {}),
         ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
       };
       let checked: { passed: boolean; diff: string };

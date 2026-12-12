@@ -1302,10 +1302,13 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
       ).toBe(".picked"),
     );
     // DOM 序：步骤定位链在前、框架层在后——框架层的值换成载荷的 #inner
-    const frameInput = screen.getAllByLabelText(
-      "CSS 选择器",
-    )[1] as HTMLInputElement;
-    await waitFor(() => expect(frameInput.value).toBe("#inner"));
+    // （节点在 waitFor 内现抓：回填触发的重渲染若换节点，外抓的引用会
+    // 一直读到旧值而误超时）
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[1] as HTMLInputElement).value,
+      ).toBe("#inner"),
+    );
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
     const jsonText =
       screen.getByTestId("json-highlight-view").textContent ?? "";
@@ -1666,7 +1669,8 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   });
 });
 
-// PA 批 4a Task 8 追加：drag 的目标定位链拾取回填 step.to；拾取进行中切离 drag。
+// PA 批 4a Task 8 追加：drag 的目标定位链拾取回填 step.to；拾取进行中切离
+// drag、删掉被拾取的目标行。
 describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
   const emptyTargetDrag = (): UitestStep => ({
     kind: "act",
@@ -1724,5 +1728,38 @@ describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
     expect(jsonText).toContain('"action": "click"');
     expect(jsonText).toContain('"selector": "#item"');
     expect(jsonText).not.toContain(".x");
+  });
+
+  it("拾取进行中删掉被拾取的目标行（to 成空链）、结果才到 → 行号越界，步骤不被改写", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    // 删掉目标链唯一的一行（DOM 序：源定位行的移除按钮在前，目标行的在后）
+    fireEvent.click(screen.getAllByRole("button", { name: "移除" })[1]);
+    // 场景锚：只剩源定位链那一行、值仍是 #item——目标行确实删掉了（to 成
+    // 空链）；若误删了源行，剩下的是空值的目标行
+    expect(
+      (screen.getByLabelText("CSS 选择器") as HTMLInputElement).value,
+    ).toBe("#item");
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    // 读回整步：仍是 to 为空链的 drag 步——源定位链与 to 都没被拾取链改写
+    expect(JSON.parse(jsonText)).toEqual([
+      {
+        kind: "act",
+        action: "drag",
+        locators: [{ by: "css", selector: "#item" }],
+        to: [],
+      },
+    ]);
   });
 });

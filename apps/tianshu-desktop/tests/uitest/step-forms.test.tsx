@@ -1322,7 +1322,7 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
   });
 
-  it("act 非 scroll 动作之间切换保留 frames", async () => {
+  it("act 动作之间切换保留 frames（click → fill；scroll 的往返见本组另两条）", async () => {
     const { last } = renderStepForm({
       kind: "act",
       action: "click",

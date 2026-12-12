@@ -151,6 +151,14 @@ function spliceHint(
   ];
 }
 
+/** PA 批 4a：拾取回填目标——定位行拾取点击时记下的目标行与回填到哪条
+ *  定位链（assert 拾取不用）：locators = 步骤的源定位链；to = drag 的目标
+ *  定位链 step.to */
+interface PickTarget {
+  hintIndex: number;
+  chain: PickChain;
+}
+
 /** PA 批 4a：拾取链回填 drag 目标定位链 step.to 的第 hintIndex 行（替换
  *  式，spliceHint）；只有结构守卫——step.to 缺席或行号越界 → null，调用方
  *  据此不动 steps（拾取进行中该步被切离 drag、目标行被删时的防御）。
@@ -167,14 +175,70 @@ function withPickedDragTarget(
   return { ...step, to: spliceHint(to, hintIndex, picked) };
 }
 
-/** PA 批 4a：把草稿 steps 的第 stepIndex 步换成 replaced 的补丁（拾取回填
- *  源定位链与 drag 目标定位链两条链共用） */
-function replaceStepAt(
+/** PA 批 3：拾取链回填步骤的源定位链 locators——第 hintIndex 行换成拾取链
+ *  （替换式，spliceHint），frames 随载荷三态落键（PA 批 3 Task 8——不带
+ *  不动既有 frames）；目标步骤不带数组形态的 locators 或行号越界 → null
+ *  ——拾取期间步骤被改写/换类（goto 等无定位链 kind）、行被删时的防御，
+ *  调用方据此不动 steps。与 withPickedDragTarget 同构（守卫 → null） */
+function withPickedLocators(
+  step: UitestStep,
+  hintIndex: number,
+  chain: LocatorChain,
+  frames: FramePath | undefined,
+): UitestStep | null {
+  if (!("locators" in step) || !Array.isArray(step.locators)) return null;
+  if (hintIndex < 0 || hintIndex >= step.locators.length) return null;
+  const nextLocators = spliceHint(step.locators, hintIndex, chain);
+  return withPickedFrames(
+    { ...step, locators: nextLocators },
+    pickedFramesFor(step, frames),
+  );
+}
+
+/** 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
+ *  （expect 的 url / title / screenshot、wait 的非 selector 态——判据单份
+ *  formShowsFrameBlock；act 各动作自 PA 批 4a 起恒出），载荷的 frames 按缺席
+ *  处理，不写也不删，步骤既有的 frames 不动——落上去的 frames 在表单里看
+ *  不见也删不掉；也关掉了「拾取进行中把 expect 切到 url / title、结果才
+ *  到」的窄窗口 */
+function pickedFramesFor(
+  step: UitestStep,
+  frames: FramePath | undefined,
+): FramePath | undefined {
+  return isFrameScopedStep(step) && formShowsFrameBlock(step)
+    ? frames
+    : undefined;
+}
+
+/** PA 批 4a：把草稿 steps 的第 stepIndex 步换成 replaced 的草稿补丁（拾取
+ *  回填源定位链与 drag 目标定位链两条链共用） */
+function replacedStepPatch(
   steps: UitestStep[],
   stepIndex: number,
   replaced: UitestStep,
-): { steps: UitestStep[] } {
+): Pick<CaseEditDraft, "steps"> {
   return { steps: steps.map((s, i) => (i === stepIndex ? replaced : s)) };
+}
+
+/** PA 批 4a：拾取回填产出的草稿补丁（函数式 updater 的入参形状——基于
+ *  最新 steps 定位）。按回填目标分派：drag 目标行 → step.to；其余 → 步骤
+ *  的源定位链。载荷的 frames 只随源定位链那次回填落——drag 的源与目标须在
+ *  同一个 frame 作用域，落目标行的 frames 会盖掉源的路径。无回填目标、
+ *  步骤越界（拾取期间该步被删）或守卫不过 → 空补丁（不动 steps） */
+function pickedLocatorPatch(
+  steps: UitestStep[],
+  stepIndex: number,
+  target: PickTarget | null,
+  chain: LocatorChain,
+  frames: FramePath | undefined,
+): Partial<Pick<CaseEditDraft, "steps">> {
+  const step = steps[stepIndex];
+  if (target === null || step === undefined) return {};
+  const replaced =
+    target.chain === "to"
+      ? withPickedDragTarget(step, target.hintIndex, chain)
+      : withPickedLocators(step, target.hintIndex, chain, frames);
+  return replaced === null ? {} : replacedStepPatch(steps, stepIndex, replaced);
 }
 
 type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
@@ -409,12 +473,9 @@ export default function CaseDetailView() {
   // StepsEditor 选中卡（onSelectedChange 上报）：录制步骤插入位（R20——
   // 非 null 插 selected+1 否则尾）与拾取回填的目标步骤定位
   const selectedStepRef = useRef<number | null>(null);
-  // 拾取回填目标（locator 拾取点击时记下：目标行 hintIndex + 回填到哪条
-  // 定位链 chain；assert 拾取不用）。PA 批 4a：drag 目标行记 "to"，其余记
-  // "locators"（步骤的源定位链）
-  const pickTargetRef = useRef<{ hintIndex: number; chain: PickChain } | null>(
-    null,
-  );
+  // 拾取回填目标（locator 拾取点击时记下——形状见 PickTarget；assert 拾取
+  // 不用）。PA 批 4a：drag 目标行记 "to"，其余记 "locators"（步骤的源定位链）
+  const pickTargetRef = useRef<PickTarget | null>(null);
   // 会话所有权（fix #4）：录制三事件无 caseId 载荷可滤，本视图
   // recordStart 发起后置 true（乐观先于 await——host started 广播可能
   // 先于 invoke 应答到达，事后置位会丢 started）；stopped/failed 事件
@@ -486,58 +547,12 @@ export default function CaseDetailView() {
         toast.error(t("uitest:recorder.pickNoStep"));
         return;
       }
-      // 替换同样在函数式 updater 内基于最新 steps 定位（fix #2 同因：
-      // 与录制追加交错时不整组覆盖）
-      updateDraft((prev) => {
-        const step = prev.steps[stepIndex];
-        const target = pickTargetRef.current;
-        // PA 批 4a：drag 目标行的拾取回填 step.to（替换式）。载荷的 frames
-        // 不落——步骤的 frames 归源定位链那次回填（drag 的源与目标须在同
-        // 一个 frame 作用域，落目标行的 frames 会盖掉源的路径）；非 drag 步
-        // （拾取进行中切离 drag——to 键已删）或行号越界 → 不动 steps
-        if (target?.chain === "to") {
-          const withTo =
-            step === undefined
-              ? null
-              : withPickedDragTarget(step, target.hintIndex, chain);
-          return withTo === null
-            ? {}
-            : replaceStepAt(prev.steps, stepIndex, withTo);
-        }
-        const hintIndex = target?.hintIndex ?? null;
-        if (
-          hintIndex === null ||
-          step === undefined ||
-          !("locators" in step) ||
-          !Array.isArray(step.locators) ||
-          hintIndex < 0 ||
-          hintIndex >= step.locators.length
-        ) {
-          // 防御：目标步骤/行在拾取期间被改写或换类（goto 等无定位链
-          // kind）——不动 steps
-          return {};
-        }
-        // chain splice 展开替换该 hint（替换式，保留其余链——spliceHint，
-        // 与 drag 目标定位链回填共用）；frames 随载荷三态落键（PA 批 3
-        // Task 8——不带不动既有 frames）。step 已被上方 locators 守卫收窄
-        // 到带定位链的四臂（皆可带 frames）
-        const nextLocators = spliceHint(step.locators, hintIndex, chain);
-        // 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
-        // （expect 的 url / title / screenshot、wait 的非 selector 态——判据
-        // 单份 formShowsFrameBlock；act 各动作自 PA 批 4a 起恒出），载荷的
-        // frames 按缺席处理，不写也不删，步骤既有的 frames 不动——落上去的
-        // frames 在表单里看不见也删不掉；也关掉了「拾取进行中把 expect 切
-        // 到 url / title、结果才到」的窄窗口
-        const framesToApply =
-          isFrameScopedStep(step) && formShowsFrameBlock(step)
-            ? frames
-            : undefined;
-        const replaced = withPickedFrames(
-          { ...step, locators: nextLocators },
-          framesToApply,
-        );
-        return replaceStepAt(prev.steps, stepIndex, replaced);
-      });
+      // 替换在函数式 updater 内基于最新 steps 定位（fix #2 同因：与录制
+      // 追加交错时不整组覆盖）；回填目标与 stepIndex 同在事件到达时取值
+      const target = pickTargetRef.current;
+      updateDraft((prev) =>
+        pickedLocatorPatch(prev.steps, stepIndex, target, chain, frames),
+      );
     };
     const onRecordStep = (_event: unknown, ...args: unknown[]) => {
       if (recordingOwnedRef.current !== true) return;
@@ -592,7 +607,8 @@ export default function CaseDetailView() {
       const payload = args[0] as { result?: PickResult } | undefined;
       if (payload?.result === undefined) return;
       // 拾取闭环：提示条收起（随后回填/组装）；载荷带 frames 一并落步骤
-      // （PA 批 3 Task 8——两分支共用 withPickedFrames 三态）
+      // （PA 批 3 Task 8——源定位链回填与断言组装两处共用 withPickedFrames
+      // 三态；drag 目标行的回填不落 frames，见 pickedLocatorPatch）
       setPickingKind(null);
       if (payload.result.kind === "locator") {
         applyPickedLocator(payload.result.chain, payload.result.frames);

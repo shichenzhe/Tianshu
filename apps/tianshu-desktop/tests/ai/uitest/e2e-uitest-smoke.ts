@@ -200,14 +200,21 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
- * - 路径 P PA 批 4a 动作面四场景（PA 批 4a Task 3 收口门，spec 2026-12-10
- *   §15）：自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由
- *   路径 O 覆盖）与独立 context，直跑 runTestSteps + makePlaywrightDriver
- *   （路径 A 同形状）——①拖拽 / 双击 / 右键：三个标记只有对应事件才会
- *   出现（普通 click 拿不到）；②勾选幂等：check / uncheck 各连做两次仍
- *   落在目标态（映射成 click 会翻回去）；③拖拽目标缺失：源在、目标不在
- *   时等满缺省定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」；
- *   ④框内拖拽：源与目标在同一个 frame 内解析，顶层同 id 的诱饵原样未动。
+ * - 路径 P PA 批 4a 动作面九场景（PA 批 4a Task 3 / Task 5 收口门，spec
+ *   2026-12-10 §15）：自起夹具服务（单 origin、frame 同源——跨站 frame 的
+ *   执行面已由路径 O 覆盖）与独立 context，直跑 runTestSteps +
+ *   makePlaywrightDriver（路径 A 同形状）——①拖拽 / 双击 / 右键：三个
+ *   标记只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：check /
+ *   uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽目标
+ *   缺失：源在、目标不在时等满缺省定位窗才拒绝，窗尽文案指名「拖拽目标
+ *   定位链未命中」；④框内拖拽：源与目标在同一个 frame 内解析，顶层同 id
+ *   的诱饵原样未动；⑤frame 内滚动（一层）/ ⑥（两层）（台账 P2-6）：先
+ *   取证「指针停在主页面上时滚轮滚的是主页面」，带 frames 的 scroll 步则
+ *   滚在外层框（300）/ 内层框（250），主页面与外层框不动；⑦晚到的
+ *   frame：取值 / ⑧元素级截图 / ⑨失败步补捕（台账 P2-5）：页面脚本
+ *   1500ms 后才插入的 iframe 上，带 frames 的取值与元素级截图在定位轮询
+ *   窗内等到它并取到值 / 截到 PNG，带 frames 的失败步补捕在 2 秒补捕窗
+ *   内等到框内快照（PA 批 4a Task 4 之前这三处是单次解析、立即失败）。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -271,7 +278,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { createE2eReporter } from "../console/e2e-helpers.ts";
 
-import type { Browser, BrowserType, Page } from "playwright-core";
+import type { Browser, BrowserType, FrameLocator, Page } from "playwright-core";
 import type { UitestStep, UitestTrace } from "@tianshu/core";
 import type {
   ToolContext,
@@ -5707,6 +5714,326 @@ async function runPathPFrameDrag(scene: PathPScene): Promise<void> {
   );
 }
 
+/** 限时轮询等异步条件成立——mouse.wheel 返回的瞬间读 scrollY 可能还是旧值
+ *  （实测约一帧后才更新），位置类断言一律先等条件 */
+async function waitUntil(
+  cond: () => Promise<boolean>,
+  timeoutMs: number,
+  label: string,
+  what: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await cond()) return;
+    if (Date.now() > deadline) {
+      fail(label, `${what}（${timeoutMs}ms 内未达成）`);
+    }
+    await new Promise((tick) => setTimeout(tick, 25));
+  }
+}
+
+const mainScrollY = (page: Page): Promise<number> =>
+  page.evaluate(() => window.scrollY);
+/** contentFrame() 给的是 FrameLocator（没有 evaluate）——经该 frame 里的
+ *  元素求值 */
+const frameScrollY = (frame: FrameLocator): Promise<number> =>
+  frame.locator("body").evaluate(() => window.scrollY);
+
+/** 滚动夹具的两层框：#outer → /scroller、其内 #nested → /scroller2（取值
+ *  函数——每次调用现取 FrameLocator） */
+const outerFrame = (page: Page): FrameLocator =>
+  page.locator("#outer").contentFrame();
+const nestedFrame = (page: Page): FrameLocator =>
+  outerFrame(page).locator("#nested").contentFrame();
+
+/** 场景自己导航到 /actions 并等两层滚动夹具就位（内层框要等外层框的文档
+ *  加载后才插入） */
+async function openScrollFixture(scene: PathPScene): Promise<void> {
+  await scene.page.goto(`${scene.originA}/actions`);
+  await waitUntil(
+    async () =>
+      (await outerFrame(scene.page).locator("#top-anchor").count()) === 1 &&
+      (await nestedFrame(scene.page).locator("#anchor").count()) === 1,
+    3000,
+    "路径P frame 内滚动",
+    "两层 frame 加载完成",
+  );
+}
+
+/** 对照组取证：不 hover 时 page.mouse.wheel 滚的是指针所在的文档——指针
+ *  位置跨导航保留，显式移到主页面上再滚轮，滚的是主页面 */
+async function expectWheelScrollsMainPage(
+  scene: PathPScene,
+  label: string,
+): Promise<void> {
+  await scene.page.goto(`${scene.originA}/actions`);
+  // 指针位置跨导航保留——显式移到主页面的 #head 上
+  await scene.page.mouse.move(640, 10);
+  await scene.page.mouse.wheel(0, 300);
+  await waitUntil(
+    async () => (await mainScrollY(scene.page)) >= 300,
+    2000,
+    label,
+    "指针在主页面上时滚轮滚主页面（对照组）",
+  );
+}
+
+/** 一层落点断言：滚轮落在外层框内，主页面 scrollY 与滚前相同（先等 frame
+ *  的 scrollY 到位——mouse.wheel 返回的瞬间读数可能晚一帧） */
+async function expectOuterScrolled(
+  scene: PathPScene,
+  label: string,
+  mainBefore: number,
+): Promise<void> {
+  await waitUntil(
+    async () => (await frameScrollY(outerFrame(scene.page))) >= 300,
+    2000,
+    label,
+    "滚轮落在外层框内",
+  );
+  expectPathP(
+    label,
+    "主页面没被滚",
+    (await mainScrollY(scene.page)) === mainBefore,
+    await mainScrollY(scene.page),
+  );
+}
+
+/** 两层落点断言：滚轮落在内层框内，外层框与主页面没被滚 */
+async function expectNestedScrolled(
+  scene: PathPScene,
+  label: string,
+  mainBefore: number,
+): Promise<void> {
+  await waitUntil(
+    async () => (await frameScrollY(nestedFrame(scene.page))) >= 250,
+    2000,
+    label,
+    "滚轮落在内层框内",
+  );
+  expectPathP(
+    label,
+    "外层框与主页面没被滚",
+    (await frameScrollY(outerFrame(scene.page))) === 0 &&
+      (await mainScrollY(scene.page)) === mainBefore,
+    [await frameScrollY(outerFrame(scene.page)), await mainScrollY(scene.page)],
+  );
+}
+
+/** 「frame 内滚动」的滚动步（runner 不要求首步是 goto——滚动步直接在场景
+ *  已导航好的页面上跑）：value 是滚动像素量 */
+const FRAME_SCROLL_ONE_STEPS: UitestStep[] = [
+  {
+    kind: "act",
+    action: "scroll",
+    locators: [css("#top-anchor")],
+    frames: [frameLevel("#outer")],
+    value: "300",
+  },
+];
+const FRAME_SCROLL_TWO_STEPS: UitestStep[] = [
+  {
+    kind: "act",
+    action: "scroll",
+    locators: [css("#anchor")],
+    frames: [frameLevel("#outer"), frameLevel("#nested")],
+    value: "250",
+  },
+];
+
+/** frame 内滚动一层（先取证，再被测）：对照组见 expectWheelScrollsMainPage，
+ *  被测段经 runner 跑带 frames 的 scroll 步 */
+async function runPathPFrameScrollOne(scene: PathPScene): Promise<void> {
+  const one = "路径P frame 内滚动（一层）";
+  await expectWheelScrollsMainPage(scene, one);
+  await openScrollFixture(scene);
+  const mainBefore = await mainScrollY(scene.page);
+  const run = await runPathPSteps(scene, FRAME_SCROLL_ONE_STEPS);
+  expectStepsPassed(run, one, "带 frames 的 scroll 步 passed");
+  await expectOuterScrolled(scene, one, mainBefore);
+  pass(
+    one,
+    "指针原本停在主页面上；hover 框内 #top-anchor 后滚轮滚的是外层框（300），主页面不动",
+  );
+}
+
+/** frame 内滚动两层：经 runner 跑带两层 frames 的 scroll 步 */
+async function runPathPFrameScrollTwo(scene: PathPScene): Promise<void> {
+  const two = "路径P frame 内滚动（两层）";
+  await openScrollFixture(scene);
+  const mainBefore = await mainScrollY(scene.page);
+  const run = await runPathPSteps(scene, FRAME_SCROLL_TWO_STEPS);
+  expectStepsPassed(run, two, "两层 frames 的 scroll 步 passed");
+  await expectNestedScrolled(scene, two, mainBefore);
+  pass(
+    two,
+    "两层 frames：hover 内层框 #anchor 后滚轮滚的是内层框（250），外层与主页面不动",
+  );
+}
+
+/** frame 内滚动两层场景（PA 批 4a，台账 P2-6）：先取证「指针停在主页面上时
+ *  滚轮滚的是主页面」，再经 runner 验证带 frames 的 scroll 滚在该 frame
+ *  内、主页面与外层不动。runner 不要求首步是 goto——滚动步直接在当前页上跑 */
+async function runPathPFrameScroll(scene: PathPScene): Promise<void> {
+  await runPathPFrameScrollOne(scene);
+  await runPathPFrameScrollTwo(scene);
+}
+
+const lateExtractSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/late` },
+  {
+    kind: "extract",
+    name: "lateText",
+    schemaHint: "string",
+    locators: [css("#late-text")],
+    frames: [frameLevel("#late")],
+  },
+];
+
+/** 耗时下界断言：「等窗等到了」的时间证据（整跑耗时 / 取图耗时） */
+function expectElapsedAtLeast(
+  label: string,
+  startedAt: number,
+  minMs: number,
+  what: string,
+): void {
+  const elapsed = Date.now() - startedAt;
+  expectPathP(label, what, elapsed >= minMs, elapsed);
+}
+
+/** 取值断言：两步全 passed 且取到框内文本 */
+function expectLateExtracted(label: string, run: StepRun): void {
+  expectStepsPassed(
+    run,
+    label,
+    "两步全 passed（改前第 2 步即时失败「定位链未命中」）",
+  );
+  expectPathP(
+    label,
+    "取到框内文本",
+    run.outcomes[1]?.extractValue === "晚到的框内文本",
+    run.outcomes[1]?.extractValue,
+  );
+}
+
+/** 晚到的 frame ①取值：goto 的稳定窗过去时 frame 还没插入——取值在窗内
+ *  等到它并取到值 */
+async function runPathPLateExtract(scene: PathPScene): Promise<void> {
+  const extractLabel = "路径P 晚到的 frame：extract 等窗取到值";
+  const startedAt = Date.now();
+  const run = await runPathPSteps(scene, lateExtractSteps(scene.originA));
+  expectLateExtracted(extractLabel, run);
+  expectElapsedAtLeast(
+    extractLabel,
+    startedAt,
+    1400,
+    "整跑耗时 ≥ 1400ms（frame 由页面脚本 1500ms 后才插入，实测约 1860ms）",
+  );
+  pass(
+    extractLabel,
+    "goto 的 500ms 稳定窗过去时 frame 还没插入——取值在窗内等到它并取到值",
+  );
+}
+
+/** 元素级截图的取图结果：png 与 error 恰一个在场 */
+interface LateShot {
+  png?: Buffer | undefined;
+  error?: unknown;
+}
+
+/** 请求元素级截图（不经 runner——runPathPSteps 之外唯一直接建驱动处）：
+ *  驱动的直接抛错转成场景断言，别让异常冲出场景函数 */
+async function takeLateScreenshot(scene: PathPScene): Promise<LateShot> {
+  try {
+    const png = await scene.core.makePlaywrightDriver(scene.page)
+      .locatorScreenshot!([css("#late-text")], [frameLevel("#late")]);
+    return { png };
+  } catch (error) {
+    return { error };
+  }
+}
+
+/** 元素级截图断言：拿到图（不抛错）且带 PNG 文件头 */
+function expectLateShot(label: string, shot: LateShot): void {
+  expectPathP(
+    label,
+    "拿到元素级截图（不抛错）",
+    shot.png !== undefined,
+    shot.error instanceof Error ? shot.error.message : shot.error,
+  );
+  expectPathP(
+    label,
+    "PNG 文件头 89504e47",
+    shot.png?.subarray(0, 4).toString("hex") === "89504e47",
+    shot.png?.subarray(0, 8).toString("hex"),
+  );
+}
+
+/** 晚到的 frame ②元素级截图：在窗内等到框内元素后截到 PNG */
+async function runPathPLateScreenshot(scene: PathPScene): Promise<void> {
+  const shotLabel = "路径P 晚到的 frame：元素级截图等窗";
+  await scene.page.goto(`${scene.originA}/late`);
+  const shotAt = Date.now();
+  const shot = await takeLateScreenshot(scene);
+  expectLateShot(shotLabel, shot);
+  expectElapsedAtLeast(
+    shotLabel,
+    shotAt,
+    1200,
+    "等到 frame 出现才截（≥ 1200ms）",
+  );
+  pass(shotLabel, "goto 一返回就请求元素级截图——在窗内等到框内元素后截到 PNG");
+}
+
+const lateAriaSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/late` },
+  {
+    kind: "expect",
+    matcher: "visible",
+    locators: [css("#late-text")],
+    frames: [frameLevel("#late")],
+    args: {},
+    timeoutMs: 300,
+  },
+];
+
+/** 失败步补捕断言：断言步 failed，补捕的快照来自框内 */
+function expectLateCaptured(label: string, run: StepRun): void {
+  expectPathP(
+    label,
+    "断言步 failed（300ms 窗内 frame 还没出现）",
+    run.status === "failed" && run.outcomes[1]?.status === "failed",
+    run.outcomes[1]?.status,
+  );
+  const captured = run.outcomes[1]?.ariaSnapshot ?? "";
+  expectPathP(
+    label,
+    "补捕的快照来自框内",
+    captured.includes("晚到的框内文本"),
+    captured.slice(0, 200),
+  );
+}
+
+/** 晚到的 frame ③失败步补捕：断言步 300ms 即失败，随后的补捕在 2 秒窗内
+ *  等到 frame */
+async function runPathPLateCapture(scene: PathPScene): Promise<void> {
+  const ariaLabel = "路径P 晚到的 frame：失败步补捕等到框内快照";
+  const ariaRun = await runPathPSteps(scene, lateAriaSteps(scene.originA));
+  expectLateCaptured(ariaLabel, ariaRun);
+  pass(
+    ariaLabel,
+    "断言步 300ms 即失败，随后的补捕在 2 秒窗内等到 frame——快照含框内文案（改前降级为无快照）",
+  );
+}
+
+/** 晚到的 frame 三场景（PA 批 4a，台账 P2-5）：取值 / 元素级截图 / 失败步
+ *  补捕在 frame 路径「还没出现」时等窗，而不是立即失败 */
+async function runPathPLateFrame(scene: PathPScene): Promise<void> {
+  await runPathPLateExtract(scene);
+  await runPathPLateScreenshot(scene);
+  await runPathPLateCapture(scene);
+}
+
 /** 路径 P 的独立 context 视口（滚动场景的位置读数依赖它） */
 const PATH_P_VIEWPORT = { width: 1280, height: 720 };
 
@@ -5726,6 +6053,8 @@ async function runPathP(
     await runPathPCheck(scene);
     await runPathPDragMiss(scene);
     await runPathPFrameDrag(scene);
+    await runPathPFrameScroll(scene);
+    await runPathPLateFrame(scene);
   } finally {
     await context.close().catch(() => {});
     await servers.close();
@@ -6501,7 +6830,7 @@ async function main(): Promise<number> {
     await runPathO(browser, core, assertUrl);
 
     // ⑱ 路径 P：PA 批 4a 动作面——拖拽/双击/右键/勾选幂等/框内拖拽/拖拽
-    // 目标缺失（Task 5 追加 frame 内滚动与定位轮询窗五场景）
+    // 目标缺失/frame 内滚动两层与定位轮询窗三场景
     await runPathP(browser, core, assertUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});

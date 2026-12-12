@@ -537,7 +537,7 @@ git commit -m "feat(uitest): PA 批4a Task 2——驱动补五个 act 动作与�
 ### Task 3: E2E 路径 P 之一——拖拽 / 双击 / 右键 / 勾选幂等 / 框内拖拽（含夹具）
 
 **Files:**
-- Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（import 的 `playwright-core` 类型补 `FrameLocator`；文件末尾 `runPathO` 之后加「路径 P」一节；`main` 里 `runPathO` 之后注册）
+- Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（`runPathORef` 之后、路径 G 之前加「路径 P」一节；`main` 里 `runPathO` 之后注册；文件头注释同步三处——批次清单、「十五条路径」→「十六条路径」、路径清单加「路径 P」一项）
 - Test: 同文件（桌面 E2E 40 → 44）
 
 **Interfaces:**
@@ -546,14 +546,15 @@ git commit -m "feat(uitest): PA 批4a Task 2——驱动补五个 act 动作与�
   - `type StepRun = Awaited<ReturnType<CoreModule["runTestSteps"]>>;`
   - `function expectStepsPassed(run: StepRun, label: string, what: string): void`
   - `function expectPathP(label: string, what: string, ok: boolean, actual: unknown): void`——不成立即 `fail(label, \`期望${what}，实为：${JSON.stringify(actual)}\`)`。
-  - `async function waitUntil(cond: () => Promise<boolean>, timeoutMs: number, label: string, what: string): Promise<void>`——25ms 节拍，超时 `fail`。
-  - `const frameScrollY = (frame: FrameLocator): Promise<number>`、`const mainScrollY = (page: Page): Promise<number>`。
+  - （`waitUntil` / `mainScrollY` / `frameScrollY` 三个助手原列在这里，执行期勘正挪到 Task 5。）
   - `async function startActionServers(): Promise<{ originA: string; close(): Promise<void> }>`——七个路由 `/actions`、`/scroller`、`/scroller2`、`/dnd`、`/dnd-inner`、`/late`、`/late-inner`（后两个本任务只建夹具不加场景）。
   - `async function runPathP(browser: Browser, core: CoreModule, assertUrl: (url: string) => string | null): Promise<void>`。
 
+> **执行期勘正（2026-12-12，控制器裁定）**：①`waitUntil` / `mainScrollY` / `frameScrollY` 三个助手与 `FrameLocator` import 挪到 Task 5——本任务的场景不用它们，桌面 eslint 的 `no-unused-vars` 是 error 级；②「拖拽目标缺失」场景不带 `timeoutMs`：带显式 `timeoutMs` 的 act 步在真跑里，驱动的窗尽拒绝与 runner 的同界定时器（`runner.ts` 的 act 分支走 `limit`，没有宽限）同刻到期，detail 被「步骤超时（Nms）」抢先——这是 `main` 上就有的存量行为（actStep 本就按 `step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS` 轮询），不在本批改 runner，记入复杂度预算台账；场景改为证「等满缺省 10 秒定位窗才拒绝 + 文案指名目标」，步骤窗本身由 Task 2 的单测钉；③E2E 抛错即停，合并变异跑只能看到排在前面的那条红——Step 3 改成一次合并跑加三次单变异跑。
+
 - [ ] **Step 1: 写夹具与场景**
 
-E2E 文件里 `runPathO` 之后加下面一节（`import type { Browser, BrowserType, FrameLocator, Page } from "playwright-core";`）。
+E2E 文件里 `runPathORef` 之后、路径 G 之前加下面一节（import 不动）。
 
 ```ts
 // —— 路径 P：PA 批 4a 动作面 ——
@@ -574,31 +575,6 @@ function expectPathP(label: string, what: string, ok: boolean, actual: unknown):
     fail(label, `期望${what}，实为：${JSON.stringify(actual)}`);
   }
 }
-
-/** 限时轮询等异步条件成立——mouse.wheel 返回的瞬间读 scrollY 可能还是旧值
- *  （实测约一帧后才更新），位置类断言一律先等条件 */
-async function waitUntil(
-  cond: () => Promise<boolean>,
-  timeoutMs: number,
-  label: string,
-  what: string,
-): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await cond()) return;
-    if (Date.now() > deadline) {
-      fail(label, `${what}（${timeoutMs}ms 内未达成）`);
-    }
-    await new Promise((tick) => setTimeout(tick, 25));
-  }
-}
-
-const mainScrollY = (page: Page): Promise<number> =>
-  page.evaluate(() => window.scrollY);
-/** contentFrame() 给的是 FrameLocator（没有 evaluate）——经该 frame 里的
- *  元素求值 */
-const frameScrollY = (frame: FrameLocator): Promise<number> =>
-  frame.locator("body").evaluate(() => window.scrollY);
 
 /** 拖拽组（三处同形）：可拖拽的「条目」按钮 + 「回收站」按钮 + 标记 #log；
  *  drop 把标记写成 mark。两端都用 button——快照里带 ref、能折成 role 定位 */
@@ -724,6 +700,9 @@ async function runPathPCheck(page: Page, core: CoreModule, originA: string, asse
   pass(label, "check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）");
 }
 
+/** 源在、目标不在：等满缺省定位窗才拒绝，窗尽文案指名是拖拽目标没找到。
+ *  步骤不带 timeoutMs——带显式 timeoutMs 时驱动的窗尽拒绝与 runner 的同界
+ *  限时同刻到期，文案被「步骤超时」抢先（存量行为，见复杂度预算台账） */
 async function runPathPDragMiss(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void> {
   const label = "路径P 拖拽目标缺失";
   const startedAt = Date.now();
@@ -736,7 +715,6 @@ async function runPathPDragMiss(page: Page, core: CoreModule, originA: string, a
         action: "drag",
         locators: [css("#item")],
         to: [css("#nope")],
-        timeoutMs: 300,
       },
     ],
     { assertUrl },
@@ -744,8 +722,14 @@ async function runPathPDragMiss(page: Page, core: CoreModule, originA: string, a
   const outcome = run.outcomes[1];
   expectPathP(label, "整跑 failed、拖拽步 failed", run.status === "failed" && outcome?.status === "failed", JSON.stringify(outcome ?? null));
   expectPathP(label, "detail 指名是拖拽目标未命中", (outcome?.detail ?? "").startsWith("拖拽目标定位链未命中"), outcome?.detail);
-  expectPathP(label, "按步骤窗（300ms）早停，不是缺省 10 秒窗", Date.now() - startedAt < 8000, Date.now() - startedAt);
-  pass(label, "源在、目标不在：窗尽文案指名「拖拽目标定位链未命中」");
+  const elapsed = Date.now() - startedAt;
+  expectPathP(
+    label,
+    "等满缺省 10 秒定位窗才拒绝（不是立刻失败，也不是拖到 runner 的 30 秒限时）",
+    elapsed >= 9_000 && elapsed < 30_000,
+    elapsed,
+  );
+  pass(label, "源在、目标不在：等满缺省 10 秒定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」");
 }
 
 async function runPathPFrameDrag(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void> {
@@ -808,12 +792,16 @@ async function runPathP(browser: Browser, core: CoreModule, assertUrl: (url: str
 - [ ] **Step 2: 跑 E2E 确认绿、计数对**
 
 Run: `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'; echo "$out" | grep -a -E '^  (PASS|FAIL)' | grep -a '路径P'`
-Expected: `exit=0`；PASS 44（40 + 4）；列出四条路径 P 的 PASS 行。
+Expected: `exit=0`；PASS 44（40 + 4）；列出四条路径 P 的 PASS 行（「拖拽目标缺失」要等满 10 秒定位窗，整跑比此前多约 10 秒）。
 
-- [ ] **Step 3: 变异验证（一次合并跑，结果写进报告）**
+- [ ] **Step 3: 变异验证（一次合并跑 + 三次单变异跑，结果写进报告）**
 
-把 Task 2 的实现临时改错四处：`plainAction` 的 `rightclick` 走 `locator.click()`；`check` / `uncheck` 走 `locator.click()`；drag 分支改成 `source.click()`；`resolveDragPair` 窗尽统一抛「定位链未命中」。
-Run: 同 Step 2。Expected: 四条路径 P 全红（PASS 行里路径 P 一条不剩），其余 40 条照旧；改回后重跑回到 44。
+E2E 抛错即停——合并变异跑只会看到排在前面的那条红，后面的场景不再执行。所以：
+
+1. **合并跑**：把 Task 2 的实现临时改错四处——`plainAction` 的 `rightclick` 走 `locator.click()`；`check` / `uncheck` 走 `locator.click()`；drag 分支改成 `source.click()`；`rejectDragMiss` 无条件抛「定位链未命中」。Run: 同 Step 2。Expected: `exit=1`、PASS 40（路径 P 一条不剩），其余 40 条照旧，红在「路径P 拖拽/双击/右键」。
+2. **三次单变异跑**（每次只留一处变异，Run 同 Step 2，取各自的红 detail）：①`check` / `uncheck` 走 `locator.click()` → 红在「路径P 勾选幂等」；②`rejectDragMiss` 无条件抛「定位链未命中」→ 红在「路径P 拖拽目标缺失」；③drag 分支忽略 `step.frames`（按 `{ ...step, frames: undefined }` 解析拖拽对）→ 红在「路径P 框内拖拽」。前一条场景照常 PASS 的行也记进报告。
+
+还原用反向 Edit；`git diff --stat -- packages/` 输出为空即证明驱动回到原样。
 
 - [ ] **Step 4: 类型检查与 lint**
 
@@ -1061,20 +1049,47 @@ git commit -m "feat(uitest): PA 批4a Task 4——取值/元素级截图/补捕�
 ### Task 5: E2E 路径 P 之二——frame 内滚动与定位轮询窗
 
 **Files:**
-- Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（路径 P 一节加两个场景函数；`runPathP` 里加两行调用）
+- Modify: `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts`（import 的 `playwright-core` 类型补 `FrameLocator`；路径 P 一节加 `waitUntil` / `mainScrollY` / `frameScrollY` 三个助手与两个场景函数；`runPathP` 里加两行调用；文件头「路径 P」条目扩写）
 - Test: 同文件（桌面 E2E 44 → 49）
 
 **Interfaces:**
-- Consumes: Task 3 的夹具与助手（`startActionServers`、`expectStepsPassed`、`expectPathP`、`waitUntil`、`mainScrollY`、`frameScrollY`、`runPathP`）；Task 4 的驱动改动。
+- Consumes: Task 3 的夹具与助手（`startActionServers`、`expectStepsPassed`、`expectPathP`、`runPathP`）；Task 4 的驱动改动。
 - Produces:
+  - `async function waitUntil(cond: () => Promise<boolean>, timeoutMs: number, label: string, what: string): Promise<void>`——25ms 节拍，超时 `fail`。
+  - `const frameScrollY = (frame: FrameLocator): Promise<number>`、`const mainScrollY = (page: Page): Promise<number>`。（三个助手原列在 Task 3，执行期勘正挪到本任务。）
   - `async function runPathPFrameScroll(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void>`——「路径P frame 内滚动（一层）」「路径P frame 内滚动（两层）」两条 PASS。
   - `async function runPathPLateFrame(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void>`——「路径P 晚到的 frame：extract 等窗取到值」「路径P 晚到的 frame：元素级截图等窗」「路径P 晚到的 frame：失败步补捕等到框内快照」三条 PASS。
 
 - [ ] **Step 1: 写场景**
 
-路径 P 一节里（`runPathP` 之前）加：
+路径 P 一节里（`runPathP` 之前）先加三个助手（import 的 `playwright-core` 类型补 `FrameLocator`），再加两个场景函数：
 
 ```ts
+/** 限时轮询等异步条件成立——mouse.wheel 返回的瞬间读 scrollY 可能还是旧值
+ *  （实测约一帧后才更新），位置类断言一律先等条件 */
+async function waitUntil(
+  cond: () => Promise<boolean>,
+  timeoutMs: number,
+  label: string,
+  what: string,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    if (await cond()) return;
+    if (Date.now() > deadline) {
+      fail(label, `${what}（${timeoutMs}ms 内未达成）`);
+    }
+    await new Promise((tick) => setTimeout(tick, 25));
+  }
+}
+
+const mainScrollY = (page: Page): Promise<number> =>
+  page.evaluate(() => window.scrollY);
+/** contentFrame() 给的是 FrameLocator（没有 evaluate）——经该 frame 里的
+ *  元素求值 */
+const frameScrollY = (frame: FrameLocator): Promise<number> =>
+  frame.locator("body").evaluate(() => window.scrollY);
+
 /** frame 内滚动两层场景（PA 批 4a，台账 P2-6）：先取证「指针停在主页面上时
  *  滚轮滚的是主页面」，再经 runner 验证带 frames 的 scroll 滚在该 frame
  *  内、主页面与外层不动。runner 不要求首步是 goto——滚动步直接在当前页上跑 */
@@ -1278,10 +1293,14 @@ async function runPathPLateFrame(
 Run: `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'; echo "$out" | grep -a -E '^  (PASS|FAIL)' | grep -a '路径P'`
 Expected: `exit=0`；PASS 49（44 + 5）；路径 P 九条 PASS。
 
-- [ ] **Step 3: 变异验证（一次合并跑，结果写进报告）**
+- [ ] **Step 3: 变异验证（一次合并跑 + 四次单变异跑，结果写进报告）**
 
-把 Task 4 的改动临时全部还原：`extractStep`、`locatorScreenshot`、带 frames 的 `captureAria` 改回单次 `resolveInScope`，`scrollStep` 去掉 hover。
-Run: 同 Step 2。Expected: 五条新场景全红（PASS 行里路径 P 剩四条），其余 40 条照旧；改回后重跑回到 49。
+E2E 抛错即停——合并变异跑只能看到排在前面的那条红（执行期勘正，同 Task 3）。所以：
+
+1. **合并跑**：把 Task 4 的改动临时全部还原——`extractStep`、`locatorScreenshot`、带 frames 的 `captureAria` 改回单次解析，`scrollStep` 去掉 hover。Run: 同 Step 2。Expected: `exit=1`、PASS 44（路径 P 一条不剩），其余 40 条照旧，红在「路径P frame 内滚动（一层）」。
+2. **四次单变异跑**（每次只留一处变异，Run 同 Step 2，取各自的红 detail）：①`scrollStep` 去掉 hover → 红在「路径P frame 内滚动（一层）」；②`extractStep` 改回单次解析 → 红在「路径P 晚到的 frame：extract 等窗取到值」；③`locatorScreenshot` 改回单次解析 → 红在「路径P 晚到的 frame：元素级截图等窗」；④带 frames 的 `captureAria` 改回单次解析 → 红在「路径P 晚到的 frame：失败步补捕等到框内快照」。前一条场景照常 PASS 的行也记进报告。
+
+还原用反向 Edit；`git diff --stat -- packages/` 输出为空即证明驱动回到原样。
 
 - [ ] **Step 4: 类型检查与 lint**
 

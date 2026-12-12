@@ -115,6 +115,8 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - Modify: `packages/tianshu-core/src/uitest/schema.ts:60-70`（act 臂类型）、`:220-227`（zod act 臂）、文件头注释
 - Modify: `packages/tianshu-core/src/uitest/interpolate.ts:98-106`（`interpolateStep` 的 act 臂）、`:84-91`（该函数的头注释）
 - Test: `packages/tianshu-core/src/uitest/schema.test.ts`（60 → 66）、`interpolate.test.ts`（18 → 20）、`failure-classify.test.ts`（9 → 10）
+- Modify（执行期勘正追加）: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts:161-184`（`actLines` 加 `default` 臂注释占位）
+- Test（执行期勘正追加）: `apps/tianshu-desktop/tests/uitest/spec-export.test.ts`（39 → 40，中间态守护用例，Task 6 删）
 
 **Interfaces:**
 - Consumes: 无（本批第一个任务）。
@@ -124,7 +126,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
   - act 臂：`action: ActAction;`、`to?: LocatorChain;`（注释：仅 drag 可带、drag 必填）。`ActStep = Extract<UitestStep, { kind: "act" }>` 随之带上 `to`。
   - `parseSteps` 对 `to` 的三条文案（路径都在 `0.to`）：`drag 动作必须提供 to（拖拽目标定位链）`、`只有 drag 动作可以带 to（拖拽目标）`、`拖拽目标 to 须至少一条定位 hint`。
 
-> **执行期勘正（2026-12-12，控制器裁定）**：本任务把 `ActStep["action"]` 从 6 项扩到 11 项后，`apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts` 的 `actLines`（显式 `string[]` 返回类型的穷举 switch，Task 6 才补臂）立刻报 TS2366——Task 1–5 的 typecheck 门都会红。**追加一步**（放在 Step 4 与 Step 5 之间，单独一个提交）：先在 `apps/tianshu-desktop/tests/uitest/spec-export.test.ts` 写一条中间态守护用例「PA 批 4a 中间态：五个新动作导出为注释占位（Task 6 换成真映射后本条删除）」——五个新动作各导出一步，断言产物含 `` `// TODO: act ${action} 暂无导出模板` ``（先看它红），再给 `actLines` 加 `default` 臂返回这一行注释（照本文件「不可映射步注释占位」的口径；不改函数签名）。Task 6 把 `default` 换成显式臂时删掉本条用例。
+> **执行期勘正（2026-12-12，控制器裁定）**：本任务把 `ActStep["action"]` 从 6 项扩到 11 项后，`apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts` 的 `actLines`（显式 `string[]` 返回类型的穷举 switch，Task 6 才补臂）立刻报 TS2366——Task 1–5 的 typecheck 门都会红。**追加一步**（放在 Step 4 与 Step 5 之间，单独一个提交）：先在 `apps/tianshu-desktop/tests/uitest/spec-export.test.ts` 写一条中间态守护用例（describe「spec-export act 新动作的中间态（PA 批 4a）」里的 it「五个新动作导出为注释占位（Task 6 换成真映射后本条删除）」）——五个新动作各导出一步，断言产物含 `` `// TODO: act ${action} 暂无导出模板` ``（先看它红），再给 `actLines` 加 `default` 臂返回这一行注释（照本文件「不可映射步注释占位」的口径；不改函数签名）。Task 6 把 `default` 换成显式臂时删掉本条用例。本任务因此落成两个提交：本体一个（Step 6 的清单）、补丁一个（只加上面两个文件，`fix(uitest): PA 批4a Task 1——actLines 对五个新动作先注释占位（枚举扩张后的 typecheck 门）`）——单独检出本体那个提交时 typecheck 是红的，二分查找经过时要跳过。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1300,7 +1302,7 @@ git commit -m "test(uitest): PA 批4a Task 5——E2E 路径 P 之二：frame �
   - 导出产物：`await <源>.dblclick(<arg>);`、`await <源>.click({ button: "right" }<opt>);`、`await <源>.check(<arg>);`、`await <源>.uncheck(<arg>);`、`await <源>.dragTo(<目标><opt>);`（目标 = `locatorExpr(step.to, step.frames)`——同作用域表达式、只导首提示）；带 frames 的 scroll → `await <源>.hover();` + `await page.mouse.wheel(0, <dy>);`（不带 frames 产物不变）。
   - 摘要：drag → `<前缀>drag <源摘要> → <目标摘要>`；wait netMock → `netMock <urlPattern>[ × <times>]`、networkidle → `networkidle`（不再加 frame 前缀，也不落 selector 尾分支）。
 
-> **执行期勘正（2026-12-12）**：Task 1 给 `actLines` 留下了 `default` 臂（五个新动作注释占位）与一条中间态用例（见 Task 1 的执行期勘正）。本任务开工时先删那条用例（「PA 批 4a 中间态：五个新动作导出为注释占位…」）——此时下面第 1、3、4 条用例会红（产物是占位注释 / 没有 hover 行）；第 2 条（drag 缺 to 不出代码）在 Step 2 就该是绿的——它钉的是 schema 经导出入口的表现，是守护用例；Step 3 把 `default` 换成显式臂后**不再保留 `default`**（恢复 switch 的穷尽性检查——枚举再扩张时 typecheck 会报出来）。
+> **执行期勘正（2026-12-12）**：Task 1 给 `actLines` 留下了 `default` 臂（五个新动作注释占位）与一条中间态用例（见 Task 1 的执行期勘正）。本任务开工时先删那条用例所在的整块 describe（「spec-export act 新动作的中间态（PA 批 4a）」，里面的 it 是「五个新动作导出为注释占位…」）——此时下面第 1、3、4 条用例会红（产物是占位注释 / 没有 hover 行）；第 2 条（drag 缺 to 不出代码）在 Step 2 就该是绿的——它钉的是 schema 经导出入口的表现，是守护用例；Step 3 把 `default` 换成显式臂后**不再保留 `default`**（恢复 switch 的穷尽性检查——枚举再扩张时 typecheck 会报出来）。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -2209,5 +2211,6 @@ git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/�
    - 桌面 E2E → `exit=0`、PASS 50。
    - server E2E（带两个环境变量）→「结果汇总：50/50 断言组通过」、`⑥-b` 4 条。
    - `npm run check:drift` → exit 0（本批没碰双份文件）。
+   - 重建 dist 之后跑两端自身的类型检查（Task 1 审阅点出：根 `npm run typecheck` 只委托桌面端）——在 `apps/tianshu-server` 下 `npx tsc --noEmit`；`npm run typecheck -w apps/tianshu-mobile`。
 4. 整分支终审（照 SDD 的 final-review），然后向用户报告并让用户选合并方式（本地合并 / 保留分支 / 另行处理）；**不主动 push**。
 5. 列给用户的遗留物（删不了）：`.superpowers/sdd/2026-12-12-uitest-perception-action-batch4a/` 下的七个一次性探针脚本 `tmp-probe-*.cjs`（写计划期间的真浏览器探针，不在版本管理里）。

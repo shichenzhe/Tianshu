@@ -5,7 +5,7 @@
 - 前置：uitest 工程版（EN1–EN16）批 0–8 已落地；复杂度预算台账 P0 全清（2026-12-10 复核，冻结条件满足）
 - 业界参照：Chrome DevTools MCP（`take_snapshot` 的 `selector`、`upload_file`、`drag`、`handle_dialog`、`dblClick`）；Playwright MCP 工具集（dblclick / drag / upload_file / handle_dialog）；Playwright Test Agents（healer 定位器修复）；Stagehand `observe()`（默认合并各 frame）
 - 编号约定：本 spec 用 **PA 系**（PA1–PA8）；EN 系与 uitest 系 R 编号均不延续，避免跨 spec 二义
-- 修订：同日经一轮独立审读，补了六处裁定，记在 §17；其后批 1、批 2 执行期又补七处，批 3 计划层又定十五处（§17 现共 28 处、四张表），批 4a 计划层又定十六处、执行期补两处、整分支终审后又定一处（§17 现共 47 处、五张表）。2026-12-11 批 2 整分支终审后做了一轮事实勘正（§4 失败语义与键序、§13 第 2 项的假绿例外、§15 路径 O 的跨源同站口径），并入各节；2026-12-12 批 3（PA3 iframe 感知与编写面）落地后 §5 按落地重写，§0.3 / §3 / §11 / §13 / §14 / §15 同步，并勘正几处文字（§11 的插值报错文案、§0.3 的证据标注、第 (1) 类混版本假绿的范围、「跨域」用词、§15 的「往返零改写」）；同日批 4a（PA4 动作面，含台账 P2-5、P2-6 清偿）落地后 §6 按落地重写，§0.3 / §4 / §5 / §11 / §12 / §13 / §14 / §15 同步
+- 修订：同日经一轮独立审读，补了六处裁定，记在 §17；其后批 1、批 2 执行期又补七处，批 3 计划层又定十五处（§17 现共 28 处、四张表），批 4a 计划层又定十六处、执行期补两处、整分支终审后又定一处（§17 现共 47 处、五张表）。2026-12-11 批 2 整分支终审后做了一轮事实勘正（§4 失败语义与键序、§13 第 2 项的假绿例外、§15 路径 O 的跨源同站口径），并入各节；2026-12-12 批 3（PA3 iframe 感知与编写面）落地后 §5 按落地重写，§0.3 / §3 / §11 / §13 / §14 / §15 同步，并勘正几处文字（§11 的插值报错文案、§0.3 的证据标注、第 (1) 类混版本假绿的范围、「跨域」用词、§15 的「往返零改写」）；同日批 4a（PA4 动作面，含台账 P2-5、P2-6 清偿）落地后 §6 按落地重写，§0.3 / §4 / §5 / §11 / §12 / §13 / §14 / §15 同步；同日整分支终审后补 §4 / §6 / §14 的限定与 §17 #47
 
 ## 0. 背景与依据
 
@@ -335,6 +335,7 @@ act.to?: LocatorChain;   // drag 的目标元素——仅 drag 可带、drag 必
   - 提示是有条件的（PA 批 4a Task 7 审阅后定稿）：驱动只在源所在的 frame 作用域内解析目标，真跨 frame 时改用 `to` 也走不通（目标在源的 frame 里找不到，等满定位窗后报「拖拽目标定位链未命中」）——「改用 to 直供」只对「其实在同一 frame、只是 `frames` 写法与快照折算出的路径不一致」成立。
   - 「同一 frame」的判定：两端的 frames 都已归一（空数组与缺省同为「主 frame」）后按 JSON 文本比对。源直供 `locators` + `frames` 时，`frames` 的写法与快照折算出的路径不一致会被当成不同 frame 而拒绝（失败方向安全：不执行）；这条约束写进了 `toRef` 的参数说明。
 - 成功回喂按 ref 的两端各指名，四种：源按 ref + `toRef` 是 `已执行 drag（ref <源> → toRef <目标>）`；源按 ref、目标直供 `to` 是 `已执行 drag（ref <源>）`；源直供 + `toRef` 是 `已执行 drag（toRef <目标>）`；全直供照旧 `已执行 drag`。会话轨迹里的 drag 步带 `to`——`uitest_save_case` 省略 `steps` 走轨迹回写时，`toRef` 折算出的目标定位链随之落库（键序同上）。
+- 失败回喂（PA 批 4a 终审修复波）：源按 ref 而驱动报「拖拽目标定位链未命中」（源已定位到、没找到的是目标）时，后缀换成针对目标的指引——`动作 drag 失败: 拖拽目标定位链未命中——拖拽的目标元素没找到（源已定位到）：页面可能已变化，请重新 uitest_snapshot 后换 toRef，或改用 to 直供目标定位链`（目标经 `toRef` 还是 `to` 给都一样）；源直供时仍是通用的「——页面可能已变化，请重新 uitest_snapshot」。按 ref 的失败给 ref 特有的指引（§5「引导文案」）、直供的失败只提示重拍，是既有口径；此前这一形态套的是按 ref 的通用后缀（谈的是源 ref 的元素），对目标是错位的指引。其余失败回喂（单目标动作、drag 源未命中）的后缀不变。
 
 **编辑器**：动作下拉扩枚举（引用 `ACT_ACTIONS`）；drag 显示第二个定位链编辑器（`DragTargetField`，可拾取——行「选取元素」上提 `onPick(hintIndex, "to")`），目标不另出「所在框架」区块（与源同 frame）；drag 缺 `to` 判不完整（`reasonDragTo`；目标 hint 值空是 `reasonLocatorValue`，与源定位链同口径）。切换动作：切到 drag 带出一条空的 css hint（表单立刻可编辑、完整度闸拦得住），切离 drag 删 `to` 键；`frames` 一律保留，含 scroll（§5）。拾取回填：drag 目标行的拾取回填 `step.to`，载荷的 `frames` 不落到步骤上——目标没有自己的 frame 路径，落上去会盖掉源的路径；源定位行的拾取才落（§5）。
 
@@ -527,7 +528,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - 批 2（PA2 iframe 执行面）复核（2026-12-11）：任务审阅无严重或重要发现，不产生 P0、P1 级欠账；§11「PA 批 2 批间已知限制」由批 3 清偿，不登记为欠账。D2 的重放执行面随批 2 清偿，其余各面按 §12 的批次推进。
 - 批 2 整分支终审（2026-12-11）入册 P2 五项，不涉 P0、P1：P2-5 `extract` / 元素级截图 / 失败步补捕的定位解析没有轮询窗；P2-6 `act: scroll` 带 `frames` 仍是页面级滚轮；P2-7（存量）`expect count` 的 `expected=0` 在元素不存在时恒失败、P2-8（存量）`expect.maskLocators` 不在插值面——两项经用户裁定已于同日修复（`8aa75f87`）；P2-9 混版本下带 `frames` 的用例缺少能力门控。
 - 批 3（PA3 iframe 感知与编写面）复核（2026-12-12）：无 P0、P1；P2-9 拆分见台账。D2 的感知与编写面随批 3 清偿（录制面仍随批 5）；P2-6 的编辑器一侧随批 3 落地，执行面（scroll 不进 frame）仍开放——执行面已于批 4a 清偿（下条）。
-- 批 4a（PA4 动作面）登记（2026-12-12）：无 P0、P1；台账 P2-5、P2-6 与 P2-10 (c) 随批清偿，入册 P3 三项（主 frame 上 scroll 的 `locators` 只校验不决定滚轮落点、带显式 `timeoutMs` 的 act 步窗尽文案被 runner 同界定时器抢先、桌面 typecheck 门不含 `tests/uitest/*.ts`）。本批新增三笔结构性成本，动到时多处同改：
+- 批 4a（PA4 动作面）登记（2026-12-12）：无 P0、P1；台账 P2-5、P2-6 与 P2-10 (c) 随批清偿，入册 P3 三项（主 frame 上 scroll 的 `locators` 只校验不决定滚轮落点、带显式 `timeoutMs` 的 act 步窗尽文案被 runner 同界定时器抢先、桌面 typecheck 门不含 `tests/uitest/*.ts`）；整分支终审后增至六项——另记 P3-4（带 `maskLocators` 的元素级视觉步仍即时失败）、P3-5（frame 路径永久性错误的判定）、P3-6（卡片尾缀的 `{{index}}`）。本批新增三笔结构性成本，动到时多处同改：
   - **drag 的第二条定位链 `to`**——schema（两条 refine）、驱动（`resolveDragPair` 成对解析）、会话工具（`to` / `toRef`）、编辑器（`DragTargetField`、`dragTargetReason`、拾取回填 `to`）、导出（`dragTo(目标)`）五处都要认识它；再加一个带目标的新动作或给 `to` 加语义时这五处同改。
   - **定位轮询助手 `pollResolve` / `resolveWithWindow`**——act、extract、元素级截图、带 `frames` 的补捕四处共用（drag 经 `resolveDragPair` 直接用 `pollResolve`）；窗内吞错的例外只有 `UitestFrameError`，「不吞」的责任点现有六处（`pollUntil` 与 `pollResolve` / `withLocator` / `probeVisible` / `probeCount` / `waitForSelector` 各自的 catch），新增一处定位轮询就多一处要记得放行它。
   - **会话工具的 `toRef` 与跨 frame 判定**——`refTargetOf`（源 ref 与 `toRef` 共用一段折算）、`dragTargetOf`（frames 归一后按 JSON 文本比对）、`dragParamIssue`（三条搭配检查文案）；`toRef` 的折算失败文案与按 ref 操作同源，改一处文案两处同变。
@@ -638,7 +639,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 32（批内 4） | spec 只给会话工具写了 `to`；按 ref 是模型操作 frame 内元素的常态 | 加 `toRef`：目标按 ref 折算（Playwright MCP 的 drag 也是两端各给元素引用）。目标须与源在同一 frame，否则明确拒绝——拒绝文案与判定的终态见 #45、#46 | §6 |
 | 33（批内 5） | drag 窗尽时的文案 | 分两种：源未命中「定位链未命中」（与单目标动作同文案），源命中而目标未命中「拖拽目标定位链未命中」 | §6 |
 | 34（批内 6） | frame 内滚动怎么滚 | 带 frames 时先 hover 框内目标再滚轮；不带 frames 时不 hover（行为不变）。框滚到头链到父级是浏览器行为，不拦 | §6、§0.3 |
-| 35（批内 7） | P2-5 三处用什么窗长 | extract 与元素级截图用 `ACT_LOCATOR_TIMEOUT_MS`（10 秒），带 frames 的补捕用新常量 `CAPTURE_LOCATOR_TIMEOUT_MS`（2 秒，与定向快照的轮询窗同值）；frame 路径的永久性错误仍即时失败。副作用：这三处定位未命中由即时失败改为等窗——包括主 frame 上的 extract | §4、§6、§11、§14 |
+| 35（批内 7） | P2-5 三处用什么窗长 | extract 与元素级截图用 `ACT_LOCATOR_TIMEOUT_MS`（10 秒），带 frames 的补捕用新常量 `CAPTURE_LOCATOR_TIMEOUT_MS`（2 秒，与定向快照的轮询窗同值）；frame 路径的永久性错误仍即时失败。副作用：这三处定位未命中由即时失败改为等窗——包括主 frame 上的 extract（带 `maskLocators` 的元素级视觉步除外——#47） | §4、§6、§11、§14 |
 | 36（批内 8） | P2-10 (f)(g) 与批 3 遗留的 Minor-1 / Minor-2 要不要并入 | 不并入（用户尚未定夺，默认维持现状）；批 3 遗留的 Minor-5（三处注释措辞）随编辑器任务改准；P2-10 (c) 随摘要任务清偿 | §11；台账 P2-10 |
 | 37（批内 9） | 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点 | 存量观察，入台账不改：统一成「主 frame 也 hover」会改变存量行为 | §6、§11；台账 P3-1 |
 | 38（批内 10） | E2E 路径 P 的场景数；`CLAUDE.md` 的路径数 | 路径 P 十个场景；`CLAUDE.md` 的路径数由 A–O 十五条改为 A–P 十六条 | §15 |

@@ -5778,12 +5778,12 @@ async function expectWheelScrollsMainPage(
   );
 }
 
-/** 一层落点断言：滚轮落在外层框内，主页面 scrollY 与滚前相同（先等 frame
- *  的 scrollY 到位——mouse.wheel 返回的瞬间读数可能晚一帧） */
+/** 一层落点断言：先等外层框 scrollY 到位（mouse.wheel 返回的瞬间读数可能
+ *  晚一帧），再钉位移恰为步骤的 value——驱动丢了 value、回落缺省 400 时
+ *  下界断言照常成立，这一条才红 */
 async function expectOuterScrolled(
   scene: PathPScene,
   label: string,
-  mainBefore: number,
 ): Promise<void> {
   await waitUntil(
     async () => (await frameScrollY(outerFrame(scene.page))) >= 300,
@@ -5793,17 +5793,30 @@ async function expectOuterScrolled(
   );
   expectPathP(
     label,
+    "滚轮位移恰为 300（步骤的 value）",
+    (await frameScrollY(outerFrame(scene.page))) === 300,
+    await frameScrollY(outerFrame(scene.page)),
+  );
+}
+
+/** 主页面没被滚：scrollY 与滚前读数相同 */
+async function expectMainStill(
+  scene: PathPScene,
+  label: string,
+  mainBefore: number,
+): Promise<void> {
+  expectPathP(
+    label,
     "主页面没被滚",
     (await mainScrollY(scene.page)) === mainBefore,
     await mainScrollY(scene.page),
   );
 }
 
-/** 两层落点断言：滚轮落在内层框内，外层框与主页面没被滚 */
+/** 两层落点断言：先等内层框 scrollY 到位，再钉位移恰为步骤的 value */
 async function expectNestedScrolled(
   scene: PathPScene,
   label: string,
-  mainBefore: number,
 ): Promise<void> {
   await waitUntil(
     async () => (await frameScrollY(nestedFrame(scene.page))) >= 250,
@@ -5811,6 +5824,20 @@ async function expectNestedScrolled(
     label,
     "滚轮落在内层框内",
   );
+  expectPathP(
+    label,
+    "滚轮位移恰为 250（步骤的 value）",
+    (await frameScrollY(nestedFrame(scene.page))) === 250,
+    await frameScrollY(nestedFrame(scene.page)),
+  );
+}
+
+/** 外层框与主页面没被滚：外层框 scrollY 为 0、主页面与滚前读数相同 */
+async function expectOuterAndMainStill(
+  scene: PathPScene,
+  label: string,
+  mainBefore: number,
+): Promise<void> {
   expectPathP(
     label,
     "外层框与主页面没被滚",
@@ -5850,21 +5877,26 @@ async function runPathPFrameScrollOne(scene: PathPScene): Promise<void> {
   const mainBefore = await mainScrollY(scene.page);
   const run = await runPathPSteps(scene, FRAME_SCROLL_ONE_STEPS);
   expectStepsPassed(run, one, "带 frames 的 scroll 步 passed");
-  await expectOuterScrolled(scene, one, mainBefore);
+  await expectOuterScrolled(scene, one);
+  await expectMainStill(scene, one, mainBefore);
   pass(
     one,
     "指针原本停在主页面上；hover 框内 #top-anchor 后滚轮滚的是外层框（300），主页面不动",
   );
 }
 
-/** frame 内滚动两层：经 runner 跑带两层 frames 的 scroll 步 */
+/** frame 内滚动两层：经 runner 跑带两层 frames 的 scroll 步。没有对照组——
+ *  起跑时的指针位置是从一层场景继承的：停在一层场景 hover 过的外层框
+ *  #top-anchor 上（指针位置跨导航保留），靠被测的 hover 才进内层框；重排
+ *  两个场景时别当成可独立成立 */
 async function runPathPFrameScrollTwo(scene: PathPScene): Promise<void> {
   const two = "路径P frame 内滚动（两层）";
   await openScrollFixture(scene);
   const mainBefore = await mainScrollY(scene.page);
   const run = await runPathPSteps(scene, FRAME_SCROLL_TWO_STEPS);
   expectStepsPassed(run, two, "两层 frames 的 scroll 步 passed");
-  await expectNestedScrolled(scene, two, mainBefore);
+  await expectNestedScrolled(scene, two);
+  await expectOuterAndMainStill(scene, two, mainBefore);
   pass(
     two,
     "两层 frames：hover 内层框 #anchor 后滚轮滚的是内层框（250），外层与主页面不动",
@@ -5964,7 +5996,7 @@ function expectLateShot(label: string, shot: LateShot): void {
   expectPathP(
     label,
     "PNG 文件头 89504e47",
-    shot.png?.subarray(0, 4).toString("hex") === "89504e47",
+    shot.png !== undefined && isPng(shot.png),
     shot.png?.subarray(0, 8).toString("hex"),
   );
 }
@@ -6091,13 +6123,7 @@ async function waitForCondition(
   timeoutMs: number,
   label: string,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!cond()) {
-    if (Date.now() > deadline) {
-      fail("路径G 录制事件等待", `${label}（${timeoutMs}ms 内未达成）`);
-    }
-    await new Promise((tick) => setTimeout(tick, 25));
-  }
+  return waitUntil(async () => cond(), timeoutMs, "路径G 录制事件等待", label);
 }
 
 /** act 步窄类型（联合按 kind 判别后的 action 细分由谓词运行时保证） */

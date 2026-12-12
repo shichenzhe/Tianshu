@@ -212,7 +212,7 @@ describe("stepSummaryText 的 drag 与 wait 网络态（PA 批 4a）", () => {
       action: "drag",
       locators: [hint("#item")],
       to: [hint("#bin")],
-    } as const;
+    } satisfies Parameters<typeof stepSummaryText>[0];
     expect(stepSummaryText({ ...drag })).toBe("drag css:#item → css:#bin");
     expect(
       stepSummaryText({

@@ -189,7 +189,7 @@ function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;
   if (step.for === "netMock") {
     const times = step.times !== undefined ? ` × ${step.times}` : "";
-    return `netMock ${step.urlPattern ?? ""}${times}`;
+    return `netMock ${step.urlPattern ?? ""}${times}`.trim();
   }
   if (step.for === "networkidle") return "networkidle";
   const head = framePrefix(step);

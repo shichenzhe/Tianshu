@@ -27,8 +27,8 @@
  * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
  * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
  * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→
- * click({ button: "right" })、drag→dragTo(目标，与源同 frames)、带
- * frames 的 scroll 先 hover 框内目标再 wheel。
+ * click({ button: "right" }，timeout 并入同一对象)、drag→dragTo(目标，
+ * 与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
  */
 import type {
   FramePath,
@@ -174,8 +174,11 @@ function actLines(step: ActStep): string[] {
     case "check":
     case "uncheck":
       return [`await ${loc}.${step.action}(${arg});`];
-    case "rightclick":
-      return [`await ${loc}.click({ button: "right" }${opt});`];
+    case "rightclick": {
+      const timeout =
+        step.timeoutMs === undefined ? "" : `, timeout: ${step.timeoutMs}`;
+      return [`await ${loc}.click({ button: "right"${timeout} });`];
+    }
     case "hover":
       return [`await ${loc}.hover(${arg});`];
     case "fill":

@@ -1,8 +1,9 @@
 // tests/uitest/spec-export.test.ts
 /**
  * Playwright spec 导出单测（三期 Task 8，R39 逃生舱）：
- * - 逐 kind 映射断言（goto/act 六动作/expect 五定向/extract/wait 三态/
- *   screenshot 存证）；
+ * - 逐 kind 映射断言（goto/act 动作/expect 五定向/extract/wait 三态/
+ *   screenshot 存证；PA 批 4a（2026-12-12）另起一组钉五个新动作的导出
+ *   形态、drag 目标、带 frames 的 scroll）；
  * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
  *   视觉基线 --update-snapshots 捕获说明）；
  * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
@@ -687,7 +688,7 @@ describe("spec-export act 新动作（PA 批 4a）", () => {
     expectLine(code, 'await page.locator("#b").dblclick();');
     expectLine(
       code,
-      'await page.locator("#b").click({ button: "right" }, { timeout: 3000 });',
+      'await page.locator("#b").click({ button: "right", timeout: 3000 });',
     );
     expectLine(code, 'await page.locator("#cb").check();');
     expectLine(code, 'await page.locator("#cb").uncheck();');
@@ -750,5 +751,28 @@ describe("spec-export act 新动作（PA 批 4a）", () => {
     expect(code.match(/await page\.mouse\.wheel\(0, 400\);/g)).toHaveLength(2);
     // hover 只出现在带 frames 的那一条上
     expect(code.match(/\.hover\(\);/g)).toHaveLength(1);
+    // hover 行在 wheel 行之前（与驱动同序）
+    const hoverAt = code.indexOf('locator("#list").hover();');
+    const wheelAt = code.indexOf("await page.mouse.wheel(0, 400);");
+    expect(hoverAt).toBeGreaterThanOrEqual(0);
+    expect(hoverAt).toBeLessThan(wheelAt);
+  });
+
+  it("frames: [] 的 scroll → 只有 wheel 行（空数组 = 主 frame，产物与不带 frames 逐字一致）", () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://example.com",
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "scroll",
+          locators: [hint("#list")],
+          frames: [],
+        },
+      ]),
+    });
+    expect(error).toBeNull();
+    expect(code).toContain("await page.mouse.wheel(0, 400);");
+    expect(code).not.toContain(".hover(");
   });
 });

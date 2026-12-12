@@ -200,7 +200,6 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
- *
  * - 路径 P PA 批 4a 动作面四场景（PA 批 4a Task 3 收口门，spec 2026-12-10
  *   §15）：自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由
  *   路径 O 覆盖）与独立 context，直跑 runTestSteps + makePlaywrightDriver
@@ -5424,9 +5423,13 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
 
 type StepRun = Awaited<ReturnType<CoreModule["runTestSteps"]>>;
 
-/** 路径 P 的通用断言：整跑与每一步都得 passed，否则带未通过步的 detail 红 */
+/** 路径 P 的通用断言：整跑与每一步都得 passed，否则带未通过步的 detail 红
+ *  （只印 [index, status, detail] 三元组——照 runPathOChain，失败步补捕的
+ *  aria 快照不进红行） */
 function expectStepsPassed(run: StepRun, label: string, what: string): void {
-  const bad = run.outcomes.filter((outcome) => outcome.status !== "passed");
+  const bad = run.outcomes
+    .filter((outcome) => outcome.status !== "passed")
+    .map((outcome) => [outcome.index, outcome.status, outcome.detail]);
   if (run.status !== "passed" || bad.length > 0) {
     fail(
       label,
@@ -5447,14 +5450,39 @@ function expectPathP(
   }
 }
 
-/** 拖拽组（三处同形）：可拖拽的「条目」按钮 + 「回收站」按钮 + 标记 #log；
- *  drop 把标记写成 mark。两端都用 button——快照里带 ref、能折成 role 定位 */
+/** 路径 P 场景的入参——场景函数一律只收这一个对象（路径 O 的 PathORefDeps
+ *  同款收法） */
+interface PathPScene {
+  page: Page;
+  core: CoreModule;
+  originA: string;
+  assertUrl: (url: string) => string | null;
+}
+
+/** 路径 P 场景跑一组步骤（路径 A 同形状的直跑）：makePlaywrightDriver +
+ *  runTestSteps + assertUrl 只在这一处接线 */
+async function runPathPSteps(
+  scene: PathPScene,
+  steps: UitestStep[],
+): Promise<StepRun> {
+  return scene.core.runTestSteps(
+    scene.core.makePlaywrightDriver(scene.page),
+    steps,
+    { assertUrl: scene.assertUrl },
+  );
+}
+
+/** 拖拽组（三处同形）：可拖拽的「条目」按钮 + 「回收站」按钮 + 标记 #log。
+ *  dragstart 先把标记写成「dragging」——源一被拖就留痕，drop 再写成 mark
+ *  （框内拖拽据此判源的作用域：顶层诱饵的标记也必须是原样）。两端都用
+ *  button——快照里带 ref、能折成 role 定位 */
 const dndGroup = (mark: string): string =>
   '<button id="item" draggable="true" style="width:120px;height:40px">条目</button>' +
   '<button id="bin" style="width:160px;height:40px">回收站</button>' +
   '<span id="log">未拖</span>' +
   "<script>const item=document.getElementById('item');const bin=document.getElementById('bin');" +
-  "item.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain','item');});" +
+  "item.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain','item');" +
+  "document.getElementById('log').textContent='dragging';});" +
   "bin.addEventListener('dragover',e=>{e.preventDefault();});" +
   "bin.addEventListener('drop',e=>{e.preventDefault();document.getElementById('log').textContent='" +
   mark +
@@ -5496,23 +5524,25 @@ const LATE_PAGE = htmlPage(
 );
 const LATE_INNER_PAGE = htmlPage('<div id="late-text">晚到的框内文本</div>');
 
+/** 路径 P 夹具路由表（请求路径 → 页面；query 不参与匹配） */
+const ACTION_PAGES: Record<string, string> = {
+  "/actions": ACTION_PAGE,
+  "/scroller": SCROLLER_PAGE,
+  "/scroller2": SCROLLER_INNER_PAGE,
+  "/dnd": DND_PAGE,
+  "/dnd-inner": DND_INNER_PAGE,
+  "/late": LATE_PAGE,
+  "/late-inner": LATE_INNER_PAGE,
+};
+
 /** 路径 P 夹具服务（单 origin，frame 同源；跨站 frame 的执行面已由路径 O
  *  覆盖） */
 async function startActionServers(): Promise<{
   originA: string;
   close(): Promise<void>;
 }> {
-  const pages: Record<string, string> = {
-    "/actions": ACTION_PAGE,
-    "/scroller": SCROLLER_PAGE,
-    "/scroller2": SCROLLER_INNER_PAGE,
-    "/dnd": DND_PAGE,
-    "/dnd-inner": DND_INNER_PAGE,
-    "/late": LATE_PAGE,
-    "/late-inner": LATE_INNER_PAGE,
-  };
   const server = await startPageServer(
-    (url) => pages[url.split("?")[0]] ?? htmlPage("x"),
+    (url) => ACTION_PAGES[url.split("?")[0]] ?? htmlPage("x"),
   );
   return {
     originA: `http://127.0.0.1:${server.port}`,
@@ -5520,46 +5550,45 @@ async function startActionServers(): Promise<{
   };
 }
 
-async function runPathPActions(
-  page: Page,
-  core: CoreModule,
-  originA: string,
-  assertUrl: (url: string) => string | null,
-): Promise<void> {
+/** 「拖拽/双击/右键」goto 之后的六步——整表放进构建函数会超 20 行，故提成
+ *  常量；goto 取 originA，由 actionSteps 拼 */
+const ACTION_BODY_STEPS: UitestStep[] = [
+  {
+    kind: "act",
+    action: "drag",
+    locators: [css("#item")],
+    to: [css("#bin")],
+  },
+  { kind: "act", action: "dblclick", locators: [css("#dbl")] },
+  { kind: "act", action: "rightclick", locators: [css("#rc")] },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#log")],
+    args: { text: "dropped" },
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#dbl")],
+    args: { text: "双击已触发" },
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#rc")],
+    args: { text: "右键已点" },
+  },
+];
+
+const actionSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/actions` },
+  ...ACTION_BODY_STEPS,
+];
+
+async function runPathPActions(scene: PathPScene): Promise<void> {
   const label = "路径P 拖拽/双击/右键";
-  const run = await core.runTestSteps(
-    core.makePlaywrightDriver(page),
-    [
-      { kind: "goto", url: `${originA}/actions` },
-      {
-        kind: "act",
-        action: "drag",
-        locators: [css("#item")],
-        to: [css("#bin")],
-      },
-      { kind: "act", action: "dblclick", locators: [css("#dbl")] },
-      { kind: "act", action: "rightclick", locators: [css("#rc")] },
-      {
-        kind: "expect",
-        matcher: "text",
-        locators: [css("#log")],
-        args: { text: "dropped" },
-      },
-      {
-        kind: "expect",
-        matcher: "text",
-        locators: [css("#dbl")],
-        args: { text: "双击已触发" },
-      },
-      {
-        kind: "expect",
-        matcher: "text",
-        locators: [css("#rc")],
-        args: { text: "右键已点" },
-      },
-    ],
-    { assertUrl },
-  );
+  const run = await runPathPSteps(scene, actionSteps(scene.originA));
   expectStepsPassed(run, label, "七步全 passed");
   pass(
     label,
@@ -5567,33 +5596,26 @@ async function runPathPActions(
   );
 }
 
+const checkSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/actions` },
+  { kind: "act", action: "check", locators: [css("#cb")] },
+  { kind: "act", action: "check", locators: [css("#cb")] },
+  { kind: "expect", matcher: "checked", locators: [css("#cb")], args: {} },
+  { kind: "act", action: "uncheck", locators: [css("#cb")] },
+  { kind: "act", action: "uncheck", locators: [css("#cb")] },
+  {
+    kind: "expect",
+    matcher: "checked",
+    locators: [css("#cb")],
+    args: {},
+    not: true,
+  },
+];
+
 /** 勾选 / 取消勾选幂等：两次 check、两次 uncheck 之后状态仍是预期值 */
-async function runPathPCheck(
-  page: Page,
-  core: CoreModule,
-  originA: string,
-  assertUrl: (url: string) => string | null,
-): Promise<void> {
+async function runPathPCheck(scene: PathPScene): Promise<void> {
   const label = "路径P 勾选幂等";
-  const run = await core.runTestSteps(
-    core.makePlaywrightDriver(page),
-    [
-      { kind: "goto", url: `${originA}/actions` },
-      { kind: "act", action: "check", locators: [css("#cb")] },
-      { kind: "act", action: "check", locators: [css("#cb")] },
-      { kind: "expect", matcher: "checked", locators: [css("#cb")], args: {} },
-      { kind: "act", action: "uncheck", locators: [css("#cb")] },
-      { kind: "act", action: "uncheck", locators: [css("#cb")] },
-      {
-        kind: "expect",
-        matcher: "checked",
-        locators: [css("#cb")],
-        args: {},
-        not: true,
-      },
-    ],
-    { assertUrl },
-  );
+  const run = await runPathPSteps(scene, checkSteps(scene.originA));
   expectStepsPassed(run, label, "七步全 passed");
   pass(
     label,
@@ -5601,36 +5623,25 @@ async function runPathPCheck(
   );
 }
 
-/** 源在、目标不在：等满缺省定位窗才拒绝，窗尽文案指名是拖拽目标没找到。
- *  步骤不带 timeoutMs——带显式 timeoutMs 时驱动的窗尽拒绝与 runner 的同界
- *  限时同刻到期，文案被「步骤超时」抢先（存量行为，见复杂度预算台账） */
-async function runPathPDragMiss(
-  page: Page,
-  core: CoreModule,
-  originA: string,
-  assertUrl: (url: string) => string | null,
-): Promise<void> {
-  const label = "路径P 拖拽目标缺失";
-  const startedAt = Date.now();
-  const run = await core.runTestSteps(
-    core.makePlaywrightDriver(page),
-    [
-      { kind: "goto", url: `${originA}/actions` },
-      {
-        kind: "act",
-        action: "drag",
-        locators: [css("#item")],
-        to: [css("#nope")],
-      },
-    ],
-    { assertUrl },
-  );
+const dragMissSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/actions` },
+  {
+    kind: "act",
+    action: "drag",
+    locators: [css("#item")],
+    to: [css("#nope")],
+  },
+];
+
+/** 「拖拽目标缺失」的拒绝断言：整跑与拖拽步都 failed，detail 指名是拖拽
+ *  目标没找到（actual 带整跑 status——它同样参与判断） */
+function expectDragMissRejection(label: string, run: StepRun): void {
   const outcome = run.outcomes[1];
   expectPathP(
     label,
     "整跑 failed、拖拽步 failed",
     run.status === "failed" && outcome?.status === "failed",
-    JSON.stringify(outcome ?? null),
+    { status: run.status, outcome: outcome ?? null },
   );
   expectPathP(
     label,
@@ -5638,6 +5649,10 @@ async function runPathPDragMiss(
     (outcome?.detail ?? "").startsWith("拖拽目标定位链未命中"),
     outcome?.detail,
   );
+}
+
+/** 「拖拽目标缺失」的耗时断言：等满缺省定位窗才拒绝 */
+function expectDragMissElapsed(label: string, startedAt: number): void {
   const elapsed = Date.now() - startedAt;
   expectPathP(
     label,
@@ -5645,48 +5660,55 @@ async function runPathPDragMiss(
     elapsed >= 9_000 && elapsed < 30_000,
     elapsed,
   );
+}
+
+/** 源在、目标不在：等满缺省定位窗才拒绝，窗尽文案指名是拖拽目标没找到。
+ *  步骤不带 timeoutMs——带显式 timeoutMs 时驱动的窗尽拒绝与 runner 的同界
+ *  限时同刻到期，文案被「步骤超时」抢先（存量行为，见复杂度预算台账） */
+async function runPathPDragMiss(scene: PathPScene): Promise<void> {
+  const label = "路径P 拖拽目标缺失";
+  const startedAt = Date.now();
+  const run = await runPathPSteps(scene, dragMissSteps(scene.originA));
+  expectDragMissRejection(label, run);
+  expectDragMissElapsed(label, startedAt);
   pass(
     label,
     "源在、目标不在：等满缺省 10 秒定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」",
   );
 }
 
-async function runPathPFrameDrag(
-  page: Page,
-  core: CoreModule,
-  originA: string,
-  assertUrl: (url: string) => string | null,
-): Promise<void> {
+const frameDragSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/dnd` },
+  {
+    kind: "act",
+    action: "drag",
+    locators: [css("#item")],
+    to: [css("#bin")],
+    frames: [frameLevel("#outer")],
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#log")],
+    frames: [frameLevel("#outer")],
+    args: { text: "dropped:inner" },
+  },
+];
+
+async function runPathPFrameDrag(scene: PathPScene): Promise<void> {
   const label = "路径P 框内拖拽";
-  const run = await core.runTestSteps(
-    core.makePlaywrightDriver(page),
-    [
-      { kind: "goto", url: `${originA}/dnd` },
-      {
-        kind: "act",
-        action: "drag",
-        locators: [css("#item")],
-        to: [css("#bin")],
-        frames: [frameLevel("#outer")],
-      },
-      {
-        kind: "expect",
-        matcher: "text",
-        locators: [css("#log")],
-        frames: [frameLevel("#outer")],
-        args: { text: "dropped:inner" },
-      },
-    ],
-    { assertUrl },
-  );
+  const run = await runPathPSteps(scene, frameDragSteps(scene.originA));
   expectStepsPassed(run, label, "三步全 passed");
-  const topLog = await page.locator("#log").innerText();
+  const topLog = await scene.page.locator("#log").innerText();
   expectPathP(label, "顶层同 id 的诱饵没被拖", topLog === "未拖", topLog);
   pass(
     label,
     "源与目标在同一个 frame 内解析（#outer → /dnd-inner）；顶层同 id 的 #item / #bin / #log 原样未动",
   );
 }
+
+/** 路径 P 的独立 context 视口（滚动场景的位置读数依赖它） */
+const PATH_P_VIEWPORT = { width: 1280, height: 720 };
 
 /** 路径 P 入口（PA 批 4a，spec §15）：自起夹具与独立 context（显式视口
  *  1280×720——滚动场景的位置读数依赖视口） */
@@ -5696,17 +5718,16 @@ async function runPathP(
   assertUrl: (url: string) => string | null,
 ): Promise<void> {
   const servers = await startActionServers();
-  const context = await browser.newContext({
-    viewport: { width: 1280, height: 720 },
-  });
+  const context = await browser.newContext({ viewport: PATH_P_VIEWPORT });
   try {
     const page = await context.newPage();
-    await runPathPActions(page, core, servers.originA, assertUrl);
-    await runPathPCheck(page, core, servers.originA, assertUrl);
-    await runPathPDragMiss(page, core, servers.originA, assertUrl);
-    await runPathPFrameDrag(page, core, servers.originA, assertUrl);
+    const scene = { page, core, originA: servers.originA, assertUrl };
+    await runPathPActions(scene);
+    await runPathPCheck(scene);
+    await runPathPDragMiss(scene);
+    await runPathPFrameDrag(scene);
   } finally {
-    await context.close();
+    await context.close().catch(() => {});
     await servers.close();
   }
 }

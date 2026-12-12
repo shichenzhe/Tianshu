@@ -72,6 +72,14 @@ describe("classifyUitestFailure（EN16 批 6）", () => {
   });
 });
 
+// PA 批 4a Task 1 追加：drag 执行面的失败文案（Task 2 才引入）不被既有
+// 词表误归 network / assertion——守护词表回归。
+it("PA 批 4a 守护：「拖拽目标定位链未命中」不被误归 network / assertion", () => {
+  const hint = classifyUitestFailure("拖拽目标定位链未命中");
+  expect(hint).toBe("unknown");
+  expect(hint).not.toBe("network");
+});
+
 describe("PA2 批 2 frame 路径文案", () => {
   it("路径配置错归 selector；驱动不支持不被误归为 network", () => {
     expect(

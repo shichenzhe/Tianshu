@@ -233,3 +233,41 @@ describe("interpolateStep 的 maskLocators（P2-8 存量修复）", () => {
     expect(Object.hasOwn(out, "maskLocators")).toBe(false);
   });
 });
+
+// PA 批 4a Task 1 追加：drag 的目标定位链与 locators 同口径插值（spec §4 把
+// 这一条划给批 4）；不带 to 的步骤插值后仍不落 to 键。
+describe("interpolateStep 的 to（PA 批 4a）", () => {
+  it("drag 的 to 链与 locators 同口径插值；不带 to 的 click 步不落 to 键", () => {
+    const drag: UitestStep = {
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "css", selector: "#${item}" }],
+      to: [{ by: "role", role: "button", name: "移到 ${target}" }],
+    };
+    expect(interpolateStep(drag, { item: "a", target: "回收站" })).toEqual({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "css", selector: "#a" }],
+      to: [{ by: "role", role: "button", name: "移到 回收站" }],
+    });
+    const click: UitestStep = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#${item}" }],
+    };
+    expect(Object.hasOwn(interpolateStep(click, { item: "a" }), "to")).toBe(
+      false,
+    );
+  });
+
+  it("to 链引用未定义变量同样抛 UitestVarError", () => {
+    const drag: UitestStep = {
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "css", selector: "#item" }],
+      to: [{ by: "css", selector: "#${nope}" }],
+    };
+    expect(() => interpolateStep(drag, {})).toThrow(UitestVarError);
+    expect(() => interpolateStep(drag, {})).toThrow("引用了未定义变量「nope」");
+  });
+});

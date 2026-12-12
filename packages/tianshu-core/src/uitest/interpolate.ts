@@ -87,6 +87,8 @@ function maskField(
  * 各层定位链与 locators 同口径插值——步骤带 frames 才落键，无 frames
  * 不落键、空数组原样。P2-8（2026-12-11）：expect.maskLocators 各涂色
  * 区域同口径插值——步骤带遮罩才落键，引用未定义变量同样抛 UitestVarError。
+ * PA 批 4a：act.to（drag 的目标定位链）与 locators 同口径插值——步骤
+ * 带 to 才落键。
  */
 export function interpolateStep(
   step: UitestStep,
@@ -99,6 +101,9 @@ export function interpolateStep(
       return {
         ...step,
         locators: interpolateChain(step.locators, vars),
+        ...(step.to !== undefined
+          ? { to: interpolateChain(step.to, vars) }
+          : {}),
         ...(step.value !== undefined
           ? { value: interpolateString(step.value, vars) }
           : {}),

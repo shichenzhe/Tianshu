@@ -26,6 +26,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  ACT_ACTIONS,
   FRAME_PATH_MAX_DEPTH,
   MAX_STEPS,
   RUN_BUDGET_MS,
@@ -36,7 +37,12 @@ import {
   serializeCaseConfig,
   serializeSteps,
 } from "./schema";
-import type { FramePath, UitestCaseConfig, UitestStep } from "./schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestCaseConfig,
+  UitestStep,
+} from "./schema";
 
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
@@ -657,5 +663,99 @@ describe("frames frame 路径（PA2 批 2）", () => {
     expect(framesOf({ kind: "loop", count: 1, steps: [] })).toBeUndefined();
     const typed: FramePath | undefined = framesOf(act);
     expect(typed).toBe(single);
+  });
+});
+
+// PA 批 4a Task 1 追加：act 的五个新动作（dblclick / rightclick / check /
+// uncheck / drag）与 drag 的目标定位链 to——枚举单份 ACT_ACTIONS、drag 必带
+// to、非 drag 不得带 to、to 空链拒收、drag 产物键序（to 紧随 locators）。
+describe("act 新动作与 drag 目标（PA 批 4a）", () => {
+  const item: LocatorChain = [{ by: "css", selector: "#item" }];
+  const bin: LocatorChain = [{ by: "css", selector: "#bin" }];
+
+  it("ACT_ACTIONS 共 11 项，前 6 项与既有枚举同序", () => {
+    expect([...ACT_ACTIONS]).toEqual([
+      "click",
+      "fill",
+      "select",
+      "press",
+      "hover",
+      "scroll",
+      "dblclick",
+      "rightclick",
+      "check",
+      "uncheck",
+      "drag",
+    ]);
+  });
+
+  it("四个无目标的新动作各自往返等值", () => {
+    for (const action of [
+      "dblclick",
+      "rightclick",
+      "check",
+      "uncheck",
+    ] as const) {
+      const step: UitestStep = { kind: "act", action, locators: item };
+      expect(parseSteps(serializeSteps([step]))).toEqual([step]);
+    }
+  });
+
+  it("drag 带 to 往返等值；产物键序为登记序（to 紧随 locators、frames 其后），入参键序乱写也被归一", () => {
+    const out = parseSteps(
+      JSON.stringify([
+        {
+          kind: "act",
+          action: "drag",
+          frames: [[{ by: "css", selector: "#outer" }]],
+          to: bin,
+          locators: item,
+        },
+      ]),
+    );
+    expect(out).toEqual([
+      {
+        kind: "act",
+        action: "drag",
+        locators: item,
+        to: bin,
+        frames: [[{ by: "css", selector: "#outer" }]],
+      },
+    ]);
+    expect(Object.keys(out[0])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "to",
+      "frames",
+    ]);
+  });
+
+  it("drag 缺 to 拒收，原因指明 to", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([{ kind: "act", action: "drag", locators: item }]),
+      ),
+    ).toThrow("0.to: drag 动作必须提供 to（拖拽目标定位链）");
+  });
+
+  it("非 drag 动作带 to 拒收（不留到运行期静默忽略）", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([
+          { kind: "act", action: "click", locators: item, to: bin },
+        ]),
+      ),
+    ).toThrow("0.to: 只有 drag 动作可以带 to（拖拽目标）");
+  });
+
+  it("to 为空链拒收，文案指明 to", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([
+          { kind: "act", action: "drag", locators: item, to: [] },
+        ]),
+      ),
+    ).toThrow("0.to: 拖拽目标 to 须至少一条定位 hint");
   });
 });

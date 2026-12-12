@@ -21,6 +21,9 @@
  *   expect 带非空 frames 与 maskLocators 互斥 refine——空数组 = 主 frame，
  *   不触发；其余臂不识别 frames——zod strip 静默剥离，framesOf 为取值
  *   口径单份）。
+ * - PA 批 4a（2026-12-12）：act 臂五新动作（dblclick/rightclick/check/
+ *   uncheck/drag，动作枚举单份 ACT_ACTIONS）+ drag 目标定位链 to——
+ *   仅 drag 可带、drag 必填、空链拒收（两 refine + min(1) 守卫）。
  */
 import { z } from "zod";
 
@@ -57,12 +60,29 @@ export interface BranchCondition {
   op: "eq" | "neq" | "contains" | "exists";
   right?: string;
 }
+/** 动作枚举单份——schema、会话工具、编辑器下拉都从这里取 */
+export const ACT_ACTIONS = [
+  "click",
+  "fill",
+  "select",
+  "press",
+  "hover",
+  "scroll",
+  "dblclick",
+  "rightclick",
+  "check",
+  "uncheck",
+  "drag",
+] as const;
+export type ActAction = (typeof ACT_ACTIONS)[number];
 export type UitestStep =
   | { kind: "goto"; url: string; timeoutMs?: number }
   | {
       kind: "act";
-      action: "click" | "fill" | "select" | "press" | "hover" | "scroll";
+      action: ActAction;
       locators: LocatorChain;
+      /** PA 批 4a：drag 的目标定位链——仅 drag 可带、drag 必填 */
+      to?: LocatorChain;
       /** PA2：frame 路径（缺省/空 = 主 frame） */
       frames?: FramePath;
       value?: string;
@@ -217,14 +237,29 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
       url: z.string(),
       timeoutMs: z.number().optional(),
     }),
-    z.object({
-      kind: z.literal("act"),
-      action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
-      locators: z.array(locatorHintSchema).min(1),
-      frames: framePathSchema,
-      value: z.string().optional(),
-      timeoutMs: z.number().optional(),
-    }),
+    z
+      .object({
+        kind: z.literal("act"),
+        action: z.enum(ACT_ACTIONS),
+        locators: z.array(locatorHintSchema).min(1),
+        // drag 目标定位链（PA 批 4a）：仅 drag 可带、drag 必填、空链拒收
+        // ——下方两 refine 守卫（文案路径都指向 to）
+        to: z
+          .array(locatorHintSchema)
+          .min(1, "拖拽目标 to 须至少一条定位 hint")
+          .optional(),
+        frames: framePathSchema,
+        value: z.string().optional(),
+        timeoutMs: z.number().optional(),
+      })
+      .refine((s) => s.action !== "drag" || s.to !== undefined, {
+        message: "drag 动作必须提供 to（拖拽目标定位链）",
+        path: ["to"],
+      })
+      .refine((s) => s.action === "drag" || s.to === undefined, {
+        message: "只有 drag 动作可以带 to（拖拽目标）",
+        path: ["to"],
+      }),
     z.object({
       kind: z.literal("extract"),
       name: z.string(),

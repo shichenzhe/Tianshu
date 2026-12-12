@@ -36,7 +36,10 @@
  * 计时器不外溢到后续用例）。PA 批 4a（Task 7，2026-12-12）：uitest_act
  * 的 drag 目标参数 to / toRef——直供、按 ref 折算（源与目标须在同一
  * frame，跨 frame 明确拒绝）、动作枚举单份 ACT_ACTIONS、轨迹里的 drag
- * 步带 to（键序 locators → to → frames），10 条新用例。
+ * 步带 to（键序 locators → to → frames），10 条新用例。PA 批 4a 终审修复波
+ * （2026-12-12）：drag 源按 ref、toRef 折算出的目标定位链未命中时失败
+ * 后缀改谈目标（主页面与 iframe 内各一组）；跨 frame 拒绝用例的空钉改钉
+ * 主页面的 dragTo。
  */
 import {
   existsSync,
@@ -1492,10 +1495,6 @@ describe("uitest_act", () => {
       toRef: "f5e4",
       timeoutMs: 300,
     });
-    expect(isToolError(byRef)).toBe(true);
-    expect(toolResultText(byRef)).toContain(
-      "拖拽的源与目标须在同一 frame（ref「e5」与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
-    );
     // 源直供在主 frame、toRef 在框内——同样拒绝（源没有 ref 可指名）
     const mixed = await byName("uitest_act").execute(CTX, {
       action: "drag",
@@ -1503,11 +1502,18 @@ describe("uitest_act", () => {
       toRef: "f5e4",
       timeoutMs: 300,
     });
+    // 两次都没有执行：钉主页面的 roleLocator——跨 frame 比较一旦丢掉，源与
+    // 目标都落在主页面的 roleLocator 上、调的是它的 dragTo；框内的
+    // innerButton 两种结果下都不会被调，钉它是空钉（终审修复波）
+    expect(page.roleLocator.dragTo).not.toHaveBeenCalled();
+    expect(isToolError(byRef)).toBe(true);
+    expect(toolResultText(byRef)).toContain(
+      "拖拽的源与目标须在同一 frame（ref「e5」与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
+    );
     expect(isToolError(mixed)).toBe(true);
     expect(toolResultText(mixed)).toContain(
       "拖拽的源与目标须在同一 frame（locators 直供的源与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
     );
-    expect(page.innerButton.dragTo).not.toHaveBeenCalled();
   });
 
   it("PA 批 4a：直供 locators + frames 与 toRef 所在 frame 一致 → 允许", async () => {
@@ -1537,6 +1543,47 @@ describe("uitest_act", () => {
     });
     expect(isToolError(out)).toBe(true);
     expect(toolResultText(out)).toContain("ref「f9e9」未命中");
+  });
+
+  it("PA 批 4a 终审修复波：drag 源按 ref、toRef 折算出的目标链未命中 → 后缀改谈目标（重拍后换 toRef，或 to 直供），不再谈源的 ref", async () => {
+    // 目标（回收站）折算出的 role 定位链在替身页里未命中、源（条目）照常命中
+    // ——驱动等满窗后抛「拖拽目标定位链未命中」；主页面与 iframe 内各一组
+    const missTarget = (
+      getByRole: ReturnType<typeof vi.fn>,
+      hit: () => ReturnType<typeof makeLocator>,
+    ) =>
+      getByRole.mockImplementation(
+        (_role?: string, options?: { name?: string }) =>
+          options?.name === "回收站" ? makeLocator({ count: 0 }) : hit(),
+      );
+    const main = makePage({
+      bodyText: "x",
+      ariaSnapshot: [
+        '- button "条目" [ref=e5]',
+        '- button "回收站" [ref=e6]',
+      ].join("\n"),
+    });
+    missTarget(main.getByRole, () => main.roleLocator);
+    const framed = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    missTarget(framed.scope.getByRole, () => framed.innerButton);
+    for (const { page, source, target } of [
+      { page: main, source: "e5", target: "e6" },
+      { page: framed, source: "f5e2", target: "f5e4" },
+    ]) {
+      const { byName } = await prepared(page);
+      const out = await byName("uitest_act").execute(CTX, {
+        action: "drag",
+        ref: source,
+        toRef: target,
+        timeoutMs: 100,
+      });
+      expect(isToolError(out)).toBe(true);
+      expect(isToolError(out) ? out.message : out).toBe(
+        "动作 drag 失败: 拖拽目标定位链未命中——拖拽的目标元素没找到（源已定位到）：页面可能已变化，请重新 uitest_snapshot 后换 toRef，或改用 to 直供目标定位链",
+      );
+    }
+    expect(main.roleLocator.dragTo).not.toHaveBeenCalled();
+    expect(framed.innerButton.dragTo).not.toHaveBeenCalled();
   });
 
   it("PA 批 4a：轨迹里的 drag 步带 to，键序 locators → to → frames，保存时随 stepsJson 落库", async () => {

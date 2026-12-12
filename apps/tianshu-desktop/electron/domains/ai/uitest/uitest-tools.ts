@@ -55,7 +55,10 @@
  *   立即失败不进窗；不定向（locators 与 frames 皆空）照旧零新增调用；
  * - PA 批 4a（Task 7，2026-12-12）：uitest_act 增 to / toRef（drag 的目标
  *   定位链——to 直供，toRef 按 ref 折算）；源与目标须在同一 frame（跨
- *   frame 暂不支持）；动作枚举改引 core 的 ACT_ACTIONS（11 项）。
+ *   frame 暂不支持）；动作枚举改引 core 的 ACT_ACTIONS（11 项）；
+ * - PA 批 4a 终审修复波（2026-12-12）：源按 ref 的 drag 而驱动报「拖拽
+ *   目标定位链未命中」时，失败后缀改谈目标（重拍后换 toRef，或改用 to
+ *   直供）——按 ref 的通用后缀谈的是源的 ref；其余失败后缀逐字不变。
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -669,6 +672,32 @@ function actFailureSuffix(byRef: boolean, hasFrames: boolean): string {
   return `——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 ${directSupplyHint(hasFrames)}，或重新 uitest_snapshot`;
 }
 
+/** core 驱动 drag 窗尽时「源已定位、目标未命中」的文案（playwright-driver
+ *  的 rejectDragMiss 抛出的 Error message 逐字；core 未导出常量） */
+const DRAG_TARGET_MISS = "拖拽目标定位链未命中";
+
+/** drag 目标未命中的失败后缀（PA 批 4a 终审修复波）：没找到的是目标、源已
+ *  定位到——按 ref 的通用后缀谈的是源 ref 的元素（无名元素折算出的 role
+ *  定位链会多匹配），对目标是错位的指引；这里指名目标并给出两条出路 */
+function dragTargetMissSuffix(): string {
+  return "——拖拽的目标元素没找到（源已定位到）：页面可能已变化，请重新 uitest_snapshot 后换 toRef，或改用 to 直供目标定位链";
+}
+
+/** act 失败后缀的取用（PA 批 4a 终审修复波）：源按 ref、驱动报的是
+ *  「拖拽目标定位链未命中」时换成目标后缀（dragTargetMissSuffix）；其余
+ *  照 actFailureSuffix——单目标动作与 drag 源未命中的后缀逐字不变，源
+ *  直供的 drag 目标未命中仍是直供后缀（只提示重新 uitest_snapshot） */
+function actFailureSuffixFor(
+  byRef: boolean,
+  hasFrames: boolean,
+  cause: unknown,
+): string {
+  if (byRef && describeCause(cause) === DRAG_TARGET_MISS) {
+    return dragTargetMissSuffix();
+  }
+  return actFailureSuffix(byRef, hasFrames);
+}
+
 /** ref 未命中 aria 表的受控文案（PA 批 4a 起由 refTargetOf 单点产出——
  *  act 的源 ref 与 drag 的 toRef 共用） */
 function refMissFailure(ref: string): string {
@@ -1088,10 +1117,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         await makePlaywrightDriver(s.page).act(step);
       } catch (cause) {
         // 后缀按「按 ref / 直供」与「元素带非空 frames / 不带」取文案（见
-        // actFailureSuffix）
+        // actFailureSuffix）；源按 ref 的 drag 而驱动报目标未命中时换成
+        // 目标后缀（actFailureSuffixFor）
         return fail(
           `动作 ${args.action} 失败: ${describeCause(cause)}` +
-            actFailureSuffix(args.ref !== undefined, frames !== undefined),
+            actFailureSuffixFor(
+              args.ref !== undefined,
+              frames !== undefined,
+              cause,
+            ),
         );
       }
       recordStep(s.sessionId, step);

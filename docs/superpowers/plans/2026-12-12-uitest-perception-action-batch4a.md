@@ -57,7 +57,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 以下是对 spec 的细化或偏离，执行时按此为准；审阅计划时可直接否决。Task 9 把它们登记进 spec §17。
 
 1. **批 4 拆三份计划**：4a 动作（含 P2-5、P2-6 两项台账清偿，即本计划）、4b 上传（PA5）、4c 对话框与下载（PA6）——依 spec §12「建议拆 4a/4b/4c」。
-2. **动作枚举单份**：core schema 导出 `ACT_ACTIONS`（11 项，前 6 项与既有枚举同序）与 `ActAction`；schema、会话工具、编辑器下拉三处改引用，导出的 switch 枚举各臂不变。
+2. **动作枚举单份**：core schema 导出 `ACT_ACTIONS`（11 项，前 6 项与既有枚举同序）与 `ActAction`；schema、会话工具、编辑器下拉三处改引用；导出的 `actLines` 由 Task 6 补臂（枚举扩张后它立刻不穷尽——Task 1 先加 `default` 臂注释占位保 typecheck，见 Task 1 的执行期勘正）。
 3. **`to` 只属于 drag**：drag 必带、非 drag 拒收（schema 两条 refine，错误路径都落在 `0.to`）；步骤对象键序 `locators → to → frames`。
 4. **会话工具加 `toRef`**（spec 只写了 `to`）：按 ref 是模型操作 frame 内元素的常态，Playwright MCP 的 drag 也是两端各给元素引用。目标须与源在同一 frame，否则明确拒绝并提示改用 `to` 直供。
 5. **drag 的窗尽文案分两种**：源未命中「定位链未命中」（与单目标动作同文案），源命中而目标未命中「拖拽目标定位链未命中」。
@@ -98,7 +98,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 | `packages/tianshu-core/src/uitest/interpolate.ts` | 插值面：drag 的 `to` 链 | 1 |
 | `packages/tianshu-core/src/uitest/playwright-driver.ts` | 驱动：十一个动作映射、拖拽对解析、定位轮询助手、三处补窗、frame 内滚动 | 2、4 |
 | `apps/tianshu-desktop/tests/ai/uitest/e2e-uitest-smoke.ts` | E2E 路径 P：夹具、十个场景、注册 | 3、5、7 |
-| `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts` | 导出：五个新动作、带 frames 的 scroll | 6 |
+| `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts` | 导出：五个新动作、带 frames 的 scroll（Task 1 只加 `default` 臂的注释占位） | 1、6 |
 | `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts` | 摘要：drag、wait netMock / networkidle | 6 |
 | `apps/tianshu-desktop/electron/domains/ai/uitest/uitest-tools.ts` | 会话工具 `uitest_act`：`to` / `toRef` | 7 |
 | `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx` | 编辑器：枚举引用、drag 目标定位链、scroll 进 frame、完整度 | 8 |
@@ -123,6 +123,8 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
   - `export type ActAction = (typeof ACT_ACTIONS)[number];`
   - act 臂：`action: ActAction;`、`to?: LocatorChain;`（注释：仅 drag 可带、drag 必填）。`ActStep = Extract<UitestStep, { kind: "act" }>` 随之带上 `to`。
   - `parseSteps` 对 `to` 的三条文案（路径都在 `0.to`）：`drag 动作必须提供 to（拖拽目标定位链）`、`只有 drag 动作可以带 to（拖拽目标）`、`拖拽目标 to 须至少一条定位 hint`。
+
+> **执行期勘正（2026-12-12，控制器裁定）**：本任务把 `ActStep["action"]` 从 6 项扩到 11 项后，`apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts` 的 `actLines`（显式 `string[]` 返回类型的穷举 switch，Task 6 才补臂）立刻报 TS2366——Task 1–5 的 typecheck 门都会红。**追加一步**（放在 Step 4 与 Step 5 之间，单独一个提交）：先在 `apps/tianshu-desktop/tests/uitest/spec-export.test.ts` 写一条中间态守护用例「PA 批 4a 中间态：五个新动作导出为注释占位（Task 6 换成真映射后本条删除）」——五个新动作各导出一步，断言产物含 `` `// TODO: act ${action} 暂无导出模板` ``（先看它红），再给 `actLines` 加 `default` 臂返回这一行注释（照本文件「不可映射步注释占位」的口径；不改函数签名）。Task 6 把 `default` 换成显式臂时删掉本条用例。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1290,13 +1292,15 @@ git commit -m "test(uitest): PA 批4a Task 5——E2E 路径 P 之二：frame �
 **Files:**
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts:14-20`（头注释的映射清单）、`:158-184`（`actLines` 及其头注释）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/display.ts:168-176`（`actSummary`）、`:178-192`（`waitSummary` 及其头注释）
-- Test: `apps/tianshu-desktop/tests/uitest/spec-export.test.ts`（39 → 43）、`display.test.ts`（10 → 14）
+- Test: `apps/tianshu-desktop/tests/uitest/spec-export.test.ts`（40 → 43：删 Task 1 留下的中间态用例，加 4）、`display.test.ts`（10 → 14）
 
 **Interfaces:**
 - Consumes: Task 1 的步骤形态（导出入口先过 `parseStepsOrError`——drag 必带 `to`）。
 - Produces:
   - 导出产物：`await <源>.dblclick(<arg>);`、`await <源>.click({ button: "right" }<opt>);`、`await <源>.check(<arg>);`、`await <源>.uncheck(<arg>);`、`await <源>.dragTo(<目标><opt>);`（目标 = `locatorExpr(step.to, step.frames)`——同作用域表达式、只导首提示）；带 frames 的 scroll → `await <源>.hover();` + `await page.mouse.wheel(0, <dy>);`（不带 frames 产物不变）。
   - 摘要：drag → `<前缀>drag <源摘要> → <目标摘要>`；wait netMock → `netMock <urlPattern>[ × <times>]`、networkidle → `networkidle`（不再加 frame 前缀，也不落 selector 尾分支）。
+
+> **执行期勘正（2026-12-12）**：Task 1 给 `actLines` 留下了 `default` 臂（五个新动作注释占位）与一条中间态用例（见 Task 1 的执行期勘正）。本任务开工时先删那条用例（「PA 批 4a 中间态：五个新动作导出为注释占位…」）——此时下面第 1、3、4 条用例会红（产物是占位注释 / 没有 hover 行）；第 2 条（drag 缺 to 不出代码）在 Step 2 就该是绿的——它钉的是 schema 经导出入口的表现，是守护用例；Step 3 把 `default` 换成显式臂后**不再保留 `default`**（恢复 switch 的穷尽性检查——枚举再扩张时 typecheck 会报出来）。
 
 - [ ] **Step 1: 写失败的测试**
 

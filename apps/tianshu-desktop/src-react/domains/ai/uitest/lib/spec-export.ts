@@ -20,14 +20,15 @@
  * 方法、scroll→page.mouse.wheel；expect text/visible/url/value/count→
  * toContainText/toBeVisible/toHaveURL/toHaveValue/toHaveCount；wait selector/
  * url/timeout→locator.waitFor/page.waitForURL/page.waitForTimeout；
- * screenshot 步→page.screenshot(fullPage)。
- * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→click({ button: "right" })、drag→dragTo(目标，与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
- * EN3/EN4（工程版批 1）新枚举
+ * screenshot 步→page.screenshot(fullPage)。EN3/EN4（工程版批 1）新枚举
  * （expect attr/title/enabled/editable/checked、wait netMock/networkidle、
  * loop/branch 块 kind）暂无导出模板——一律注释占位（块语义与网络桩属
  * 平台内执行面，无逐字模板对应）。必需参数缺失（driver
  * REQUIRED_ARG_KEY 快速失败）与空串正则源（空正则字面量不可渲染）等
  * 不可映射步一律注释占位，产物在任意 schema 合法输入下均可解析。
+ * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→
+ * click({ button: "right" })、drag→dragTo(目标，与源同 frames)、带
+ * frames 的 scroll 先 hover 框内目标再 wheel。
  */
 import type {
   FramePath,

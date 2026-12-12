@@ -29,15 +29,22 @@
  *   带 locators 的 screenshot 查，其余不查）；四表单在定位链之后挂
  *   「所在框架」区块（FramePathField → FramePathEditor，删到最后一层即
  *   删 frames 键），是否挂载按 formShowsFrameBlock。切换形态时 frames 的
- *   去留——act 切到 scroll 清全部（switchActAction：scroll 是页面级滚轮不进
- *   frame，台账 P2-6）；expect 切到 url / title 只清不完整的（完整路径的
- *   保留，运行与摘要都忽略它）、切到 screenshot 保留（switchExpectMatcher）；
- *   wait 切到非 selector 态照 locators 的既有口径清（switchWaitTarget 清键
- *   表）。判据单份在 lib/frames-usage.ts。
+ *   去留——act 动作之间切换一律保留（PA 批 4a Task 8 起 scroll 也进
+ *   frame，此前「切到 scroll 清全部」已随台账 P2-6 清偿而撤销）；expect
+ *   切到 url / title 只清不完整的（完整路径的保留——断言执行面与摘要
+ *   忽略它，失败步补捕与插值仍按它取 frame）、切到 screenshot 保留
+ *   （switchExpectMatcher）；wait 切到非 selector 态照 locators 的既有
+ *   口径清（switchWaitTarget 清键表）。判据单份在 lib/frames-usage.ts。
+ * - PA 批 4a Task 8（2026-12-12，动作面）：动作枚举改引 core 的
+ *   ACT_ACTIONS（11 项，单份）；drag 的目标定位链 step.to——切到 drag 带出
+ *   一条空 css hint、切离 drag 删键（switchActAction），ActForm 仅 drag 步
+ *   出 DragTargetField（第二个 LocatorChainEditor，可编辑、可拾取——
+ *   onPick 第二参 "to"），完整度另查 dragTargetReason。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
 import type {
   BranchCondition,
   FramePath,
@@ -128,10 +135,18 @@ const EXPECT_REQUIRED_KEYS: Partial<
   attr: ["name"],
 };
 
-/** 定位链里是否有 hint 的值字段为空（trim 后长度 0）——act 分支完整度与
- *  frame 路径层内完整度共用谓词 */
+/** 定位链里是否有 hint 的值字段为空（trim 后长度 0）——act 源定位链、
+ *  drag 目标定位链的完整度与 frame 路径层内完整度共用谓词 */
 function hasEmptyHintValue(chain: LocatorChain): boolean {
   return chain.some((hint) => hintValueOf(hint).trim().length === 0);
+}
+
+/** PA 批 4a：drag 的目标定位链完整度（非 drag 恒 null）——to 缺或空链
+ *  reasonDragTo，目标 hint 值空 reasonLocatorValue */
+function dragTargetReason(step: ActStep): string | null {
+  if (step.action !== "drag") return null;
+  if (step.to === undefined || step.to.length === 0) return "reasonDragTo";
+  return hasEmptyHintValue(step.to) ? "reasonLocatorValue" : null;
 }
 
 /** frame 路径完整度（PA 批 3）：逐层查——先空层（没有任何 hint →
@@ -161,9 +176,12 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * 既有检查通过后、按 framesGuardedByGate 查 frames
  * （frameIncompleteReason——空层 reasonFrameLevel、层内值空
  * reasonFrameValue）：出区块的形态都查，另加带 locators 的 screenshot
- * （表单不出区块，闸照数据查）；act 的 scroll 与不消费 frames 的形态
- * （expect 的 url / title、不带 locators 的 screenshot、wait 非 selector）
- * 不查——判据单份在 lib/frames-usage.ts。批7 R3 裁定：
+ * （表单不出区块，闸照数据查）；不消费 frames 的形态（expect 的 url /
+ * title、不带 locators 的 screenshot、wait 非 selector）不查——判据单份在
+ * lib/frames-usage.ts。PA 批 4a Task 8：act 分支在源定位链之后另查 drag
+ * 的目标定位链（dragTargetReason——to 缺/空链 reasonDragTo、目标 hint 值空
+ * reasonLocatorValue；非 drag 恒过）；act 的 scroll 进 frame 后闸照查
+ * frames。批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
@@ -171,13 +189,17 @@ export function stepIncompleteReason(step: UitestStep): string | null {
   switch (step.kind) {
     case "goto":
       return step.url.trim().length === 0 ? "reasonUrl" : null;
-    case "act":
+    case "act": {
       if (step.locators.length === 0) return "reasonLocators";
       if (hasEmptyHintValue(step.locators)) return "reasonLocatorValue";
-      // PA 批 3：frames 只在闸看管的形态查（scroll 不查）
+      // PA 批 4a：drag 的目标定位链（非 drag 恒 null）
+      const targetReason = dragTargetReason(step);
+      if (targetReason !== null) return targetReason;
+      // PA 批 3：frames 只在闸看管的形态查（act 恒查——PA 批 4a 起含 scroll）
       return framesGuardedByGate(step)
         ? frameIncompleteReason(step.frames)
         : null;
+    }
     case "extract":
       if (step.name.trim().length === 0) return "reasonName";
       if (step.schemaHint.trim().length === 0) return "reasonSchemaHint";
@@ -425,15 +447,8 @@ function expectArgFields(
 
 /** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致）；
  *  批7 对齐 schema zod 枚举全集：expect 11 项（含 EN4 五属性态 attr/
- *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle） */
-const ACT_ACTIONS: ActStep["action"][] = [
-  "click",
-  "fill",
-  "select",
-  "press",
-  "hover",
-  "scroll",
-];
+ *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）。
+ *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份，11 项） */
 const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "text",
   "visible",
@@ -570,16 +585,43 @@ function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   );
 }
 
-/** PA 批 3：act.action 切换产物——切到 scroll 清全部 frames（scroll 是页面级
- *  滚轮不进 frame，台账 P2-6：scroll + frames 在执行面是已知的坏组合，编辑器
- *  不该经误切换产出它；表单不出所在框架区块的形态不残留旧键），其余动作
- *  保留 frames；value 等其余键照旧不动（照 switchWaitTarget 的
- *  withOptionalKey 删键写法） */
+/** PA 批 4a：act.action 切换产物——frames 一律保留（scroll 也进 frame）；切到
+ *  drag 带出一条空的 css 目标 hint（表单立刻可编辑、完整度闸拦得住），切离
+ *  drag 删掉 to 键（to 只属于 drag——schema 拒收非 drag 带 to）；value 等
+ *  其余键照旧不动（照 switchWaitTarget 的 withOptionalKey 删键写法） */
 function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
   const next: ActStep = { ...step, action };
-  return action === "scroll"
-    ? withOptionalKey(next, "frames", undefined)
-    : next;
+  if (action === "drag") {
+    return step.to === undefined
+      ? { ...next, to: [{ by: "css", selector: "" }] }
+      : next;
+  }
+  return withOptionalKey(next, "to", undefined);
+}
+
+/** drag 的目标定位链（PA 批 4a）——仅 ActForm 对 drag 步渲染：第二个
+ *  LocatorChainEditor，行「选取元素」上提 onPick(hintIndex, "to")（未传
+ *  onPick 不出按钮——与源定位链同口径），CaseDetailView 据此回填 step.to */
+interface DragTargetFieldProps {
+  step: ActStep;
+  onChange: StepSink;
+  onPick?: PickHintHandler;
+}
+
+function DragTargetField({ step, onChange, onPick }: DragTargetFieldProps) {
+  const { t } = useTranslation(["uitest"]);
+  const uid = useId();
+  return (
+    <Field id={`${uid}-to`} label={t("uitest:editor.fieldDragTo")}>
+      <LocatorChainEditor
+        chain={step.to ?? []}
+        onChange={(to) => onChange({ ...step, to })}
+        {...(onPick !== undefined
+          ? { onPick: (hintIndex: number) => onPick(hintIndex, "to") }
+          : {})}
+      />
+    </Field>
+  );
 }
 
 function ActForm({
@@ -589,7 +631,7 @@ function ActForm({
 }: {
   step: ActStep;
   onChange: StepSink;
-  onPick?: (hintIndex: number) => void;
+  onPick?: PickHintHandler;
 }) {
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
@@ -600,7 +642,7 @@ function ActForm({
           <Select
             value={step.action}
             onValueChange={(action) =>
-              // PA 批 3：切到 scroll 即清 frames（switchActAction）
+              // PA 批 4a：frames 一律保留；drag 带出/删 to 见 switchActAction
               onChange(switchActAction(step, action as ActStep["action"]))
             }
           >
@@ -639,7 +681,13 @@ function ActForm({
         onChange={(locators) => onChange({ ...step, locators })}
         {...(onPick !== undefined ? { onPick } : {})}
       />
-      {/* PA 批 3：scroll 不进 frame——不出所在框架区块 */}
+      {step.action === "drag" && (
+        <DragTargetField
+          step={step}
+          onChange={onChange}
+          {...(onPick !== undefined ? { onPick } : {})}
+        />
+      )}
       {formShowsFrameBlock(step) && (
         <FramePathField step={step} onChange={onChange} />
       )}
@@ -704,10 +752,11 @@ function ExtractForm({
 /** PA 批 3：expect.matcher 切换产物——只有「切过去的形态闸不查 frames」且
  *  「frames 不完整（空层或层内空值）」时才清掉 frames，其余一律保留：
  *  定位类 ↔ screenshot 保留（带 locators 的 screenshot 是元素级截图，frames
- *  跟随 locators，闸照数据查）；切到 url / title 时完整的路径保留——运行与
- *  摘要都忽略它，切回定位类即恢复——不完整的清掉，否则区块隐藏后这段路径
- *  绕过完整度闸落库、重放才被 schema 拒收。查不查的判据单份在
- *  lib/frames-usage（framesGuardedByGate）；args/locators 等其余键照旧不动 */
+ *  跟随 locators，闸照数据查）；切到 url / title 时完整的路径保留——断言
+ *  执行面与摘要忽略它（失败步补捕与插值仍按它取 frame），切回定位类即
+ *  恢复——不完整的清掉，否则区块隐藏后这段路径绕过完整度闸落库、重放才
+ *  被 schema 拒收。查不查的判据单份在 lib/frames-usage
+ *  （framesGuardedByGate）；args/locators 等其余键照旧不动 */
 function switchExpectMatcher(
   step: ExpectStep,
   matcher: ExpectStep["matcher"],
@@ -734,10 +783,11 @@ function ExpectForm({
   const uid = useId();
   const argFields = expectArgFields(step.matcher);
   // 定位链编辑器与所在框架区块同进退：url / title / screenshot 三个无定位
-  // matcher 都不出（对 expect 而言「出区块」与「matcher 消费定位」等价——
-  // 判据单份见 formShowsFrameBlock）。带 locators 的 screenshot 是元素级
-  // 截图，执行面照常消费 locators 与 frames，但表单层不为它提供这两段编辑
-  // ——frames 作为数据保留（switchExpectMatcher），要改得切回定位类 matcher
+  // matcher 都不出（对 expect 而言「出区块」与「matcher 消费定位」并不完全
+  // 等价——带 locators 的 screenshot 消费定位但不出区块；判据单份见
+  // formShowsFrameBlock）。带 locators 的 screenshot 是元素级截图，执行面
+  // 照常消费 locators 与 frames，但表单层不为它提供这两段编辑——frames 作为
+  // 数据保留（switchExpectMatcher），要改得切回定位类 matcher
   const showsFrameBlock = formShowsFrameBlock(step);
   return (
     <>
@@ -833,8 +883,8 @@ function ExpectForm({
  *  ms；netMock 留 urlPattern+times；networkidle 清全部附加键；切回原态
  *  键经回填往返保留（timeoutMs 等公共键不动）。PA 批 3：frames 与
  *  locators 同列——只有 selector 态出所在框架区块，切到其余各态清全部
- *  frames（不出区块的形态不残留旧键；与 switchActAction 同口径——expect
- *  的 matcher 切换只清不完整的，见 switchExpectMatcher） */
+ *  frames（不出区块的形态不残留旧键；expect 的 matcher 切换只清不完整的，
+ *  见 switchExpectMatcher） */
 function switchWaitTarget(step: WaitStep, target: WaitStep["for"]): WaitStep {
   const stripped = (
     ["locators", "url", "ms", "urlPattern", "times", "frames"] as const
@@ -1269,7 +1319,7 @@ function StepFormBody({
 }: {
   step: UitestStep;
   onChange: StepSink;
-  onPick?: (hintIndex: number) => void;
+  onPick?: PickHintHandler;
   depth: number;
 }) {
   switch (step.kind) {
@@ -1317,14 +1367,21 @@ function StepFormBody({
   }
 }
 
+/** 拾取回填的目标定位链（PA 批 4a）：locators = 步骤的源定位链（extract /
+ *  expect / wait 与 act 的源链——缺省值）；to = drag 的目标定位链 step.to
+ *  （仅 ActForm 的 DragTargetField 上提） */
+export type PickChain = "locators" | "to";
+
 /** 定位链行「选取元素」上提签名（hintIndex；第二批 Task 5 经
- *  LocatorChainEditor 透传） */
-export type PickHintHandler = (hintIndex: number) => void;
+ *  LocatorChainEditor 透传。PA 批 4a Task 8：第二参 chain 标识回填到哪条
+ *  定位链，缺省 "locators"——单参写法的调用方与消费方都不用改） */
+export type PickHintHandler = (hintIndex: number, chain?: PickChain) => void;
 
 export interface StepFormProps {
   step: UitestStep;
   onChange: (next: UitestStep) => void;
-  /** 定位链行「选取元素」（仅含定位链的 kind 透传；未传不渲染按钮） */
+  /** 定位链行「选取元素」（仅含定位链的 kind 透传；未传不渲染按钮；
+   *  act drag 步的目标行上提时第二参为 "to"） */
   onPick?: PickHintHandler;
   /** 所在列表嵌套深度（批7：loop/branch 块体子列表挂 depth+1；块内
    *  禁再嵌块由子列表添加菜单滤除） */

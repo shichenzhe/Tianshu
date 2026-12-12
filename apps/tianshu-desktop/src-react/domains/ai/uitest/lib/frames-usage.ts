@@ -5,12 +5,13 @@
  * （lib/display.ts 的 framePrefix）、表单是否渲染「所在框架」区块（step-forms
  * 的四个表单）、切换形态时 frames 的去留、完整度闸查不查、拾取回填守卫
  * （CaseDetailView）都从本模块取判据，不在各处各写一份。三个判据回答的是
- * 三个不同的问题，并不等价；不等价的两处都是有意的：
- * - act 的 scroll 消费 frames（frames 只用于校验定位链，滚轮才是页面级）
- *   但不出区块、闸也不查——scroll + frames 在执行面是已知的坏组合（台账
- *   P2-6），编辑器不给 scroll 提供区块；
+ * 三个不同的问题，并不等价；不等价的一处是有意的：
  * - 带 locators 的 expect screenshot 消费 frames、闸照数据查，但表单不出
  *   区块（三个无定位 matcher 都不出定位链编辑器）。
+ * PA 批 4a Task 8（2026-12-12）：act 的 scroll 进 frame——执行面带 frames
+ * 时先 hover 框内目标再滚轮（台账 P2-6 已清偿），表单出区块、闸照查，
+ * 与其余 act 动作不再有别（此前「消费但不出区块、闸不查」的不等价随之
+ * 撤销）。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
 
@@ -53,8 +54,9 @@ export function isFrameScopedStep(step: UitestStep): step is FrameScopedStep {
 }
 
 /** 执行面是否消费 frames（驱动在该 frame 内解析定位链）：act（含 scroll——
- *  目标元素在 frame 里解析，滚轮才是页面级）、extract、expect 里 frames 未被
- *  忽略的形态（expectFramesIgnored）、wait(selector) */
+ *  PA 批 4a 起带 frames 时先 hover 框内目标把指针移进 frame 再滚轮）、
+ *  extract、expect 里 frames 未被忽略的形态（expectFramesIgnored）、
+ *  wait(selector) */
 export function framesConsumedByStep(step: FrameScopedStep): boolean {
   switch (step.kind) {
     case "act":
@@ -67,13 +69,14 @@ export function framesConsumedByStep(step: FrameScopedStep): boolean {
   }
 }
 
-/** 表单是否显示「所在框架」区块（step-forms 的 FramePathField）：act 的非
- *  scroll、extract、expect 的定位类 matcher（无定位 matcher 不出）、wait 的
+/** 表单是否显示「所在框架」区块（step-forms 的 FramePathField）：act（全部
+ *  动作——PA 批 4a Task 8 起 scroll 也出，驱动在 frame 内 hover 后滚轮）、
+ *  extract、expect 的定位类 matcher（无定位 matcher 不出）、wait 的
  *  selector 态 */
 export function formShowsFrameBlock(step: FrameScopedStep): boolean {
   switch (step.kind) {
     case "act":
-      return step.action !== "scroll";
+      return true;
     case "extract":
       return true;
     case "expect":
@@ -87,10 +90,9 @@ export function formShowsFrameBlock(step: FrameScopedStep): boolean {
  *  执行面消费 frames 的形态里，出区块的都查，另加带 locators 的 screenshot
  *  ——它表单不出区块，闸照数据查：完整的路径不会留下表单里看不见的红，
  *  不完整的（空层或层内空值）会被拦下，切回定位类 matcher 可修。
- *  不查的两种：不消费 frames 的形态（expect 的 url / title、不带 locators 的
- *  screenshot、wait 的非 selector 态）与 act 的 scroll（不出区块，且 scroll +
- *  frames 是已知的坏组合——台账 P2-6；这类步骤只经 JSON 模式、会话工具或
- *  中心库进来）。 */
+ *  不查的只剩不消费 frames 的形态（expect 的 url / title、不带 locators 的
+ *  screenshot、wait 的非 selector 态）。act 的 scroll 自 PA 批 4a Task 8
+ *  起与其余动作同口径（出区块、闸照查）。 */
 export function framesGuardedByGate(step: FrameScopedStep): boolean {
   return (
     framesConsumedByStep(step) &&

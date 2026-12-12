@@ -284,6 +284,21 @@ async function selectOption(trigger: HTMLElement, optionName: string) {
   fireEvent.click(await screen.findByRole("option", { name: optionName }));
 }
 
+/** 进编辑态（录制入口均挂 StepsEditor 工具条——仅编辑态渲染）；
+ *  rowOverride 先于渲染重设 caseGet 行（相对地址/凭据/步骤等场景）。
+ *  PA 批 4a Task 8 提到模块级：录制接线与 drag 目标定位链两个 describe 共用 */
+async function enterEdit(rowOverride?: Partial<UitestCaseRow>) {
+  if (rowOverride !== undefined) {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, ...rowOverride });
+  }
+  renderCaseView();
+  await screen.findByText("登录冒烟");
+  fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+  await screen.findByTestId("steps-editor");
+}
+
 // Radix Select 在 jsdom 的最小桩（plan-item-dialog.test 先例）
 beforeAll(() => {
   vi.stubGlobal(
@@ -788,10 +803,10 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
  *  steps prop 变化由 StepsEditor 同步 jsonText（不自动切模式）。PA 批 3
  *  Task 8：pickResult 载荷带 frames 才落步骤——locator 回填与断言三分
  *  支同口径（不带不动、[] 删键、非空写入且是替换不是合并），目标步骤的
- *  表单不出框架区块时不写也不删（act 的 scroll 有拾取入口但不出区块；
- *  拾取进行中把 expect 切到 url / title 同理）；删键与否留空数组、以及
- *  不出区块的形态上 frames 有无，在 DOM 上都分不出，经 JSON 模式读回步骤
- *  数据钉住 */
+ *  表单不出框架区块时不写也不删（expect 的 url / title 等；拾取进行中把
+ *  expect 切到这类 matcher 同理。act 的 scroll 自 PA 批 4a 起进 frame——
+ *  出区块，照常写入）；删键与否留空数组、以及不出区块的形态上 frames
+ *  有无，在 DOM 上都分不出，经 JSON 模式读回步骤数据钉住 */
 describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
   const GOTO_A: UitestStep = { kind: "goto", url: "/a" };
   const GOTO_B: UitestStep = { kind: "goto", url: "/b" };
@@ -804,20 +819,6 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     ],
   };
   const PICK_CHAIN = [{ by: "css", selector: ".picked" }];
-
-  /** 进编辑态（录制入口均挂 StepsEditor 工具条——仅编辑态渲染）；
-   *  rowOverride 先于渲染重设 caseGet 行（相对地址/凭据/步骤等场景） */
-  async function enterEdit(rowOverride?: Partial<UitestCaseRow>) {
-    if (rowOverride !== undefined) {
-      vi.mocked(UitestApi.caseGet)
-        .mockReset()
-        .mockResolvedValue({ ...CASE_ROW, ...rowOverride });
-    }
-    renderCaseView();
-    await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
-    await screen.findByTestId("steps-editor");
-  }
 
   /** 进编辑态并点「录制」——本视图持有会话所有权（#4 事件消费守卫的
    *  正向路径：三录制事件仅所有权方消费） */
@@ -1273,13 +1274,11 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect(jsonText).not.toContain("frames");
   });
 
-  it("scroll 步上拾取带 frames 的结果 → 不写也不删（表单不出框架区块的形态；经 JSON 模式读回）", async () => {
+  it("scroll 步上拾取带 frames 的结果 → 照常写入（PA 批 4a：scroll 进 frame，表单出区块）", async () => {
     const scroll: UitestStep = {
       kind: "act",
       action: "scroll",
       locators: [{ by: "css", selector: "#target" }],
-      // 进表单前就带着的 frames（JSON 模式 / AI 生成的步骤）：区块不出，
-      // 数据不动
       frames: [[{ by: "css", selector: "#outer" }]],
     };
     await enterEdit({ stepsJson: JSON.stringify([scroll]) });
@@ -1302,28 +1301,16 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
         (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
       ).toBe(".picked"),
     );
-    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
-    act(() =>
-      emit("uitest:pickResult", {
-        result: {
-          kind: "locator",
-          chain: [{ by: "css", selector: ".again" }],
-          frames: [],
-        },
-      }),
-    );
-    await waitFor(() =>
-      expect(
-        (screen.getAllByLabelText("CSS 选择器")[0] as HTMLInputElement).value,
-      ).toBe(".again"),
-    );
-    // scroll 不出框架区块：DOM 上读不出 frames 有无——经 JSON 视图读回步骤
-    // 数据：两次拾取（非空、[]）都没动既有的 frames（先锚定是回填后的数据）
+    // DOM 序：步骤定位链在前、框架层在后——框架层的值换成载荷的 #inner
+    const frameInput = screen.getAllByLabelText(
+      "CSS 选择器",
+    )[1] as HTMLInputElement;
+    await waitFor(() => expect(frameInput.value).toBe("#inner"));
     fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
     const jsonText =
       screen.getByTestId("json-highlight-view").textContent ?? "";
-    expect(jsonText).toContain('"selector": ".again"');
-    expect(jsonText).toContain('"selector": "#outer"');
+    expect(jsonText).toContain("#inner");
+    expect(jsonText).not.toContain("#outer");
   });
 
   it("pickResult 非空 frames 回填到已有 frames 的步骤 → 替换不是合并（JSON 模式读回只有新路径）", async () => {
@@ -1676,5 +1663,66 @@ describe("CaseDetailView 录制接线（第二批 Task 5）", () => {
     expect((listeners.get("uitest:recordStep") ?? []).length).toBe(0);
     expect((listeners.get("uitest:recordStatus") ?? []).length).toBe(0);
     expect((listeners.get("uitest:pickResult") ?? []).length).toBe(0);
+  });
+});
+
+// PA 批 4a Task 8 追加：drag 的目标定位链拾取回填 step.to；拾取进行中切离 drag。
+describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
+  const emptyTargetDrag = (): UitestStep => ({
+    kind: "act",
+    action: "drag",
+    locators: [{ by: "css", selector: "#item" }],
+    to: [{ by: "css", selector: "" }],
+  });
+
+  it("drag 的目标行「选取元素」→ 回填 step.to（源 locators 不动；载荷的 frames 不落到步骤上）", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    // DOM 序：源定位行的选取按钮在前，目标行的在后
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    act(() =>
+      emit("uitest:pickResult", {
+        result: {
+          kind: "locator",
+          chain: [{ by: "css", selector: ".bin" }],
+          frames: [[{ by: "css", selector: "#elsewhere" }]],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        (screen.getAllByLabelText("CSS 选择器")[1] as HTMLInputElement).value,
+      ).toBe(".bin"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"selector": "#item"');
+    expect(jsonText).toContain('"selector": ".bin"');
+    expect(jsonText).not.toContain("#elsewhere");
+  });
+
+  it("拾取进行中把 drag 切成 click（目标行随之消失）、结果才到 → 步骤不被改写", async () => {
+    await enterEdit({ stepsJson: JSON.stringify([emptyTargetDrag()]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.pickStart)).toHaveBeenCalledWith("locator"),
+    );
+    await selectOption(screen.getByLabelText("动作"), "click");
+    act(() =>
+      emit("uitest:pickResult", {
+        result: { kind: "locator", chain: [{ by: "css", selector: ".x" }] },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "JSON 模式" }));
+    const jsonText =
+      screen.getByTestId("json-highlight-view").textContent ?? "";
+    expect(jsonText).toContain('"action": "click"');
+    expect(jsonText).toContain('"selector": "#item"');
+    expect(jsonText).not.toContain(".x");
   });
 });

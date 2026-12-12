@@ -14,16 +14,18 @@
  *   （不可迁移字段丢弃）、role 可访问名空=不写键、回退链说明文案；
  * - PA 批 3 Task 7（所在框架区块）：FramePathEditor 层级增删（追加空 css
  *   hint、删到最后一层 onChange(undefined)）、满 FRAME_PATH_MAX_DEPTH 层
- *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 非 scroll /
- *   extract / expect 定位类 / wait selector）；切换口径——act 切到 scroll
- *   清全部 frames、其余切换保留；expect 切到 url / title 只清不完整的
+ *   不出添加按钮、层内定位链回写；StepForm 四表单挂载（act 含 scroll——
+ *   PA 批 4a 起 scroll 进 frame / extract / expect 定位类 / wait selector）；
+ *   切换口径——act 动作之间切换一律保留 frames（PA 批 4a Task 8 起不再
+ *   「切到 scroll 清全部」）；expect 切到 url / title 只清不完整的
  *   frames（完整路径的保留），切到 screenshot 保留（带 locators 的
  *   screenshot 是元素级截图）；wait 切到非 selector 态照 locators 的既有
  *   口径清、切回 selector 回填；停在这类形态时既有 frames 不动；删到
  *   最后一层删键、不留 undefined 值键；stepIncompleteReason 按
  *   framesGuardedByGate 查 frames（空层 reasonFrameLevel / 值空
  *   reasonFrameValue）——区块不显示的形态里只有带 locators 的 screenshot
- *   例外（闸照数据查）。
+ *   例外（闸照数据查）。PA 批 4a Task 8 追加见文件末尾 describe（动作
+ *   枚举单份、drag 目标定位链、scroll 进 frame）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
@@ -39,6 +41,7 @@ import type {
   LocatorChain,
   UitestStep,
 } from "@tianshu/core/uitest/schema";
+import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
 import {
   firstIncompleteStep,
   makeDefaultStep,
@@ -1264,7 +1267,7 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
     expect(last()).not.toHaveProperty("frames");
   });
 
-  it("act scroll 不出区块；从 click 切到 scroll 清掉 frames", async () => {
+  it("act scroll 也出区块；从 click 切到 scroll 保留 frames（PA 批 4a：scroll 进 frame）", async () => {
     const { last } = renderStepForm({
       kind: "act",
       action: "click",
@@ -1277,10 +1280,9 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       kind: "act",
       action: "scroll",
       locators: [css("#b")],
+      frames: [[css("#outer")]],
     });
-    expect(screen.queryByTestId("frame-path-editor")).toBeNull();
-    // 删的是键，不是留下 frames: undefined
-    expect(last()).not.toHaveProperty("frames");
+    expect(screen.getByTestId("frame-path-editor")).toBeTruthy();
   });
 
   it("act 停在 scroll 时既有 frames 不动（改 value 不丢）", () => {
@@ -1290,7 +1292,7 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
       locators: [css("#b")],
       frames: [[css("#outer")]],
     });
-    // scroll 不出区块：frames 有无在 DOM 上读不出——按受控产出断言
+    // 改 value 不动 frames（PA 批 4a 起 scroll 也出区块）：按受控产出断言
     fireEvent.change(screen.getByLabelText("输入值"), {
       target: { value: "300" },
     });
@@ -1611,9 +1613,10 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
         frames: [[]],
       }),
     ).toBe("reasonFrameLevel");
+    // PA 批 4a：scroll 也进 frame——闸照查（层内值空同样拦下）
     expect(
       stepIncompleteReason({ ...base, action: "scroll", frames: [[css("")]] }),
-    ).toBeNull();
+    ).toBe("reasonFrameValue");
     expect(
       stepIncompleteReason({
         kind: "extract",
@@ -1723,5 +1726,112 @@ describe("StepForm 所在框架区块（PA 批 3）", () => {
         frames: [[css("")]],
       }),
     ).toBeNull();
+  });
+});
+
+// PA 批 4a Task 8 追加：动作枚举单份、drag 的目标定位链（切动作带出/删除、
+// 可编辑、可拾取、完整度）、scroll 进 frame 后完整度闸查 frames。
+describe("StepForm drag 目标定位链与 scroll 进 frame（PA 批 4a）", () => {
+  const css = (selector: string) => ({ by: "css" as const, selector });
+  const dragStep = (to: LocatorChain): UitestStep => ({
+    kind: "act",
+    action: "drag",
+    locators: [css("#item")],
+    to,
+  });
+
+  it("act action 选项 11 项且 DOM 序 = core 的 ACT_ACTIONS", async () => {
+    renderStepForm(makeDefaultStep("act"));
+    fireEvent.pointerDown(screen.getByLabelText("动作"), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    const options = await screen.findAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      ...ACT_ACTIONS,
+    ]);
+  });
+
+  it("切到 drag 带出空的目标定位链（带「拖拽目标」标签）；切离 drag 删掉 to 键", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+    });
+    await selectOption(screen.getByLabelText("动作"), "drag");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "drag",
+      locators: [css("#b")],
+      to: [css("")],
+    });
+    expect(screen.getByText("拖拽目标")).toBeTruthy();
+    expect(screen.getAllByTestId("locator-chain-editor")).toHaveLength(2);
+    await selectOption(screen.getByLabelText("动作"), "click");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#b")],
+    });
+    expect(last()).not.toHaveProperty("to");
+  });
+
+  it("drag 的目标定位链可编辑：改目标 css 值回写 step.to（源 locators 不动）", () => {
+    const { last } = renderStepForm(dragStep([css("")]));
+    const cssInputs = screen.getAllByLabelText(
+      "CSS 选择器",
+    ) as HTMLInputElement[];
+    fireEvent.change(cssInputs[1], { target: { value: "#bin" } });
+    expect(last()).toEqual({
+      kind: "act",
+      action: "drag",
+      locators: [css("#item")],
+      to: [css("#bin")],
+    });
+  });
+
+  it("完整度：drag 缺 to / to 为空链 → reasonDragTo；目标 hint 值空 → reasonLocatorValue；填好 → null", () => {
+    const bare: UitestStep = {
+      kind: "act",
+      action: "drag",
+      locators: [css("#a")],
+    };
+    expect(stepIncompleteReason(bare)).toBe("reasonDragTo");
+    expect(stepIncompleteReason(dragStep([]))).toBe("reasonDragTo");
+    expect(stepIncompleteReason(dragStep([css("")]))).toBe(
+      "reasonLocatorValue",
+    );
+    expect(stepIncompleteReason(dragStep([css("#b")]))).toBeNull();
+  });
+
+  it('drag 的目标行「选取元素」上提 onPick(hintIndex, "to")；源定位行不带第二参', () => {
+    const picks: Array<[number, string]> = [];
+    renderControlled(dragStep([css("#bin")]), (step, onChange) => (
+      <StepForm
+        step={step}
+        onChange={onChange}
+        onPick={(hintIndex, chain) =>
+          picks.push([hintIndex, chain ?? "locators"])
+        }
+      />
+    ));
+    fireEvent.click(screen.getAllByTestId("locator-pick")[0]);
+    fireEvent.click(screen.getAllByTestId("locator-pick")[1]);
+    expect(picks).toEqual([
+      [0, "locators"],
+      [0, "to"],
+    ]);
+  });
+
+  it("act scroll 带 frames：完整度闸照常查 frames（空层拦下）", () => {
+    expect(
+      stepIncompleteReason({
+        kind: "act",
+        action: "scroll",
+        locators: [css("#b")],
+        frames: [[]],
+      }),
+    ).toBe("reasonFrameLevel");
   });
 });

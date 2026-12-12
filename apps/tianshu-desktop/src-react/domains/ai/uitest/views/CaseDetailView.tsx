@@ -29,8 +29,9 @@
  *   failed 附 toast；pickResult locator 替换选中步骤指定 hint 行 /
  *   assert 三分支渲染层组装 expect 草案 append，载荷带 frames 才落步骤
  *   （PA 批 3 Task 8：[] 即删键，不带不动；目标步骤的表单不出「所在框架」
- *   区块时不落——生产侧属批 5）；三消费前置会话所有权守卫——他视图发起的
- *   会话事件不消费
+ *   区块时不落——生产侧属批 5）；PA 批 4a Task 8：drag 目标行的拾取回填
+ *   step.to（载荷的 frames 不落）；三消费前置会话所有权守卫——他视图发起
+ *   的会话事件不消费
  *   （fix #4），重开覆盖的中间
  *   态 stopped 在 recordStart 在途时不释放所有权（fix round 2 死锁）；
  *   退出编辑（取消/保存成功）录制中自动停录（fix #3）；无会话的拾取
@@ -100,7 +101,10 @@ import { RunStatusBadge } from "../components/RunStatusBadge";
 import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
 import StepsEditor from "../components/editor/steps-editor";
-import { firstIncompleteStep } from "../components/editor/step-forms";
+import {
+  firstIncompleteStep,
+  type PickChain,
+} from "../components/editor/step-forms";
 import {
   useCaseDraft,
   type CaseEditDraft,
@@ -131,6 +135,46 @@ function withPickedFrames<T extends { frames?: FramePath }>(
     next.frames = frames;
   }
   return next;
+}
+
+/** PA 批 4a：定位链的替换式回填——第 hintIndex 行换成拾取链（splice 展开，
+ *  保留其余行）；步骤的源定位链 locators 与 drag 的目标定位链 to 共用 */
+function spliceHint(
+  chain: LocatorChain,
+  hintIndex: number,
+  picked: LocatorChain,
+): LocatorChain {
+  return [
+    ...chain.slice(0, hintIndex),
+    ...picked,
+    ...chain.slice(hintIndex + 1),
+  ];
+}
+
+/** PA 批 4a：拾取链回填 drag 目标定位链 step.to 的第 hintIndex 行（替换
+ *  式，spliceHint）；只有结构守卫——step.to 缺席或行号越界 → null，调用方
+ *  据此不动 steps（拾取进行中该步被切离 drag、目标行被删时的防御）。
+ *  to 只属于 drag：切离 drag 时 switchActAction 已删 to 键，非 drag 步没有
+ *  to，同落 null——不另设动作判定（判了也是第二道，没有用例能钉它） */
+function withPickedDragTarget(
+  step: UitestStep,
+  hintIndex: number,
+  picked: LocatorChain,
+): UitestStep | null {
+  if (step.kind !== "act") return null;
+  const to = step.to ?? [];
+  if (hintIndex < 0 || hintIndex >= to.length) return null;
+  return { ...step, to: spliceHint(to, hintIndex, picked) };
+}
+
+/** PA 批 4a：把草稿 steps 的第 stepIndex 步换成 replaced 的补丁（拾取回填
+ *  源定位链与 drag 目标定位链两条链共用） */
+function replaceStepAt(
+  steps: UitestStep[],
+  stepIndex: number,
+  replaced: UitestStep,
+): { steps: UitestStep[] } {
+  return { steps: steps.map((s, i) => (i === stepIndex ? replaced : s)) };
 }
 
 type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
@@ -365,8 +409,12 @@ export default function CaseDetailView() {
   // StepsEditor 选中卡（onSelectedChange 上报）：录制步骤插入位（R20——
   // 非 null 插 selected+1 否则尾）与拾取回填的目标步骤定位
   const selectedStepRef = useRef<number | null>(null);
-  // 拾取回填目标行（locator 拾取点击时的 hintIndex；assert 拾取不用）
-  const pickHintRef = useRef<number | null>(null);
+  // 拾取回填目标（locator 拾取点击时记下：目标行 hintIndex + 回填到哪条
+  // 定位链 chain；assert 拾取不用）。PA 批 4a：drag 目标行记 "to"，其余记
+  // "locators"（步骤的源定位链）
+  const pickTargetRef = useRef<{ hintIndex: number; chain: PickChain } | null>(
+    null,
+  );
   // 会话所有权（fix #4）：录制三事件无 caseId 载荷可滤，本视图
   // recordStart 发起后置 true（乐观先于 await——host started 广播可能
   // 先于 invoke 应答到达，事后置位会丢 started）；stopped/failed 事件
@@ -432,7 +480,6 @@ export default function CaseDetailView() {
       }
     };
     const applyPickedLocator = (chain: LocatorChain, frames?: FramePath) => {
-      const hintIndex = pickHintRef.current;
       const stepIndex = selectedStepRef.current;
       // 拾取进行中折叠了卡（selected → null）：无可回填目标，提示后丢弃
       if (stepIndex === null) {
@@ -443,6 +490,21 @@ export default function CaseDetailView() {
       // 与录制追加交错时不整组覆盖）
       updateDraft((prev) => {
         const step = prev.steps[stepIndex];
+        const target = pickTargetRef.current;
+        // PA 批 4a：drag 目标行的拾取回填 step.to（替换式）。载荷的 frames
+        // 不落——步骤的 frames 归源定位链那次回填（drag 的源与目标须在同
+        // 一个 frame 作用域，落目标行的 frames 会盖掉源的路径）；非 drag 步
+        // （拾取进行中切离 drag——to 键已删）或行号越界 → 不动 steps
+        if (target?.chain === "to") {
+          const withTo =
+            step === undefined
+              ? null
+              : withPickedDragTarget(step, target.hintIndex, chain);
+          return withTo === null
+            ? {}
+            : replaceStepAt(prev.steps, stepIndex, withTo);
+        }
+        const hintIndex = target?.hintIndex ?? null;
         if (
           hintIndex === null ||
           step === undefined ||
@@ -455,20 +517,17 @@ export default function CaseDetailView() {
           // kind）——不动 steps
           return {};
         }
-        // chain splice 展开替换该 hint（替换式，保留其余链）；frames 随
-        // 载荷三态落键（PA 批 3 Task 8——不带不动既有 frames）。step 已被
-        // 上方 locators 守卫收窄到带定位链的四臂（皆可带 frames）
-        const nextLocators = [
-          ...step.locators.slice(0, hintIndex),
-          ...chain,
-          ...step.locators.slice(hintIndex + 1),
-        ];
+        // chain splice 展开替换该 hint（替换式，保留其余链——spliceHint，
+        // 与 drag 目标定位链回填共用）；frames 随载荷三态落键（PA 批 3
+        // Task 8——不带不动既有 frames）。step 已被上方 locators 守卫收窄
+        // 到带定位链的四臂（皆可带 frames）
+        const nextLocators = spliceHint(step.locators, hintIndex, chain);
         // 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
-        // （act 的 scroll、expect 的 url / title / screenshot、wait 的非
-        // selector 态——判据单份 formShowsFrameBlock），载荷的 frames 按缺席
-        // 处理，不写也不删，步骤既有的 frames 不动——落上去的 frames 在表单
-        // 里看不见也删不掉；也关掉了「拾取进行中把 expect 切到 url / title、
-        // 结果才到」的窄窗口
+        // （expect 的 url / title / screenshot、wait 的非 selector 态——判据
+        // 单份 formShowsFrameBlock；act 各动作自 PA 批 4a 起恒出），载荷的
+        // frames 按缺席处理，不写也不删，步骤既有的 frames 不动——落上去的
+        // frames 在表单里看不见也删不掉；也关掉了「拾取进行中把 expect 切
+        // 到 url / title、结果才到」的窄窗口
         const framesToApply =
           isFrameScopedStep(step) && formShowsFrameBlock(step)
             ? frames
@@ -477,9 +536,7 @@ export default function CaseDetailView() {
           { ...step, locators: nextLocators },
           framesToApply,
         );
-        return {
-          steps: prev.steps.map((s, i) => (i === stepIndex ? replaced : s)),
-        };
+        return replaceStepAt(prev.steps, stepIndex, replaced);
       });
     };
     const onRecordStep = (_event: unknown, ...args: unknown[]) => {
@@ -661,8 +718,10 @@ export default function CaseDetailView() {
     void UitestApi.pickCancel().catch(() => {});
   }
 
-  function handlePickLocator(hintIndex: number) {
-    pickHintRef.current = hintIndex;
+  /** 定位链行「选取元素」（PA 批 4a：第二参 chain 标识回填到哪条定位链——
+   *  缺省步骤的源定位链，"to" 为 drag 目标定位链 step.to） */
+  function handlePickLocator(hintIndex: number, chain: PickChain = "locators") {
+    pickTargetRef.current = { hintIndex, chain };
     void runPick("locator");
   }
 

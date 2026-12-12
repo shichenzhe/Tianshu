@@ -1080,6 +1080,7 @@ git commit -m "feat(uitest): PA 批4a Task 4——取值/元素级截图/补捕�
 >
 > **执行期勘正二（2026-12-12，实现者回报后）**：⑤失败步补捕场景的 `expect visible` 步带必填的 `args: {}`（`UitestStep` 的 expect 变体里 `args` 必填，原稿漏了，下面的代码块已补）；⑥`runPathP` 入口改成场景表——`const PATH_P_SCENES = [runPathPActions, runPathPCheck, runPathPDragMiss, runPathPFrameDrag, runPathPFrameScroll, runPathPLateFrame]`，循环调用，入口保持在 20 行内（加两行直调会到 21 行）。
 
+> **执行期勘正三（2026-12-12，审阅修复轮后的终态）**：①一层 / 两层滚动场景在「等到位」之后各补一条精确位移断言（`=== 300` / `=== 250`）——原稿只有下界，驱动把 `value` 丢成缺省 400 时照样绿；②`expectLateShot` 复用既有的 `isPng`，不再手写 PNG 魔数比较；③两层场景的头注释写明成立前提（没有对照组，起跑时指针位置继承自一层场景，靠被测的 hover 才进内层框）；④路径 G 的 `waitForCondition` 改成一行委托 `waitUntil`（同一个限时轮询循环此前写了两份）。下面代码块里相应位置照这个终态读。
 路径 P 一节里（`runPathP` 之前）先加三个助手（import 的 `playwright-core` 类型补 `FrameLocator`），再加两个场景函数：
 
 ```ts

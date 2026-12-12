@@ -826,6 +826,8 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
 - Consumes: Task 2 的 `pollResolve`、`resolveWithWindow`、`scrollStep`。
 - Produces: `export const CAPTURE_LOCATOR_TIMEOUT_MS = 2_000;`（带 frames 的失败步补捕等 frame 的窗）。
 
+> **执行期勘正（2026-12-12，控制器裁定）**：①两条补捕用例的用例体要给替身页挂 `ariaSnapshot` 面——驱动只在 `page.ariaSnapshot !== undefined` 时才接线该方法，`makeMockPage()` 不带该面，照原稿写即使实现完成也红在 `TypeError`（下面的代码块已改）；②scroll 用例加一条顺序断言——原稿只钉了 hover 调过与 wheel 的入参，调换先后的变异体照样全绿；③「frames 非空」谓词抽 `hasFrames`；④行为观察（不处理、记台账）：这三处的窗长固定为 `ACT_LOCATOR_TIMEOUT_MS`、不随步骤的 `timeoutMs` 收窄——步骤显式设了小于 10 秒的 `timeoutMs` 时，runner 的同界定时器先到，失败文案是「步骤超时（Nms）」而不是「定位链未命中」（与 act 步同一类存量竞态）；定位链自身抛错（如非法选择器）以前立刻带原始文案失败，现在被窗当作未命中、窗尽报「定位链未命中」（与 act / expect 的既有口径一致）。
+
 - [ ] **Step 1: 写失败的测试**
 
 `describe("frame 作用域（PA2 批 2）")` 里追加六条（import 补 `CAPTURE_LOCATOR_TIMEOUT_MS`）：
@@ -912,13 +914,16 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
     const top = makeMockPage();
     const inner = makeMockPage();
     mountFrame(top, inner);
+    // 替身页须挂 ariaSnapshot 面——驱动只在 page 有该面时才接线（EN11）
+    const page: PlaywrightPageLike = top.page;
+    page.ariaSnapshot = vi.fn(async () => "主页面快照");
     const bodyAria = vi.fn(async () => '- button "框内按钮"');
     Object.assign(inner.loc.body, { ariaSnapshot: bodyAria });
     top.loc.css.count
       .mockResolvedValueOnce(0)
       .mockResolvedValueOnce(0)
       .mockResolvedValue(1);
-    const running = makePlaywrightDriver(top.page).ariaSnapshot!({ frames: level });
+    const running = makePlaywrightDriver(page).ariaSnapshot!({ frames: level });
     await vi.advanceTimersByTimeAsync(250);
     await expect(running).resolves.toBe('- button "框内按钮"');
     expect(bodyAria).toHaveBeenCalledWith({ timeout: 5000 });
@@ -936,6 +941,10 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
       value: "300",
     });
     expect(inner.loc.css.hover).toHaveBeenCalledTimes(1);
+    // 先 hover 后滚轮：调换先后时滚轮落在主文档上——钉住调用顺序
+    expect(inner.loc.css.hover.mock.invocationCallOrder[0]).toBeLessThan(
+      top.page.mouse.wheel.mock.invocationCallOrder[0] ?? Number.NaN,
+    );
     expect(top.page.mouse.wheel).toHaveBeenCalledWith(0, 300);
     expect(top.loc.css.hover).not.toHaveBeenCalled();
   });
@@ -947,14 +956,17 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
   it("ariaSnapshot({ frames })：frame 窗内始终未出现 → 2 秒补捕窗尽才拒绝「定位链未命中」（窗内持续轮询）", async () => {
     const top = makeMockPage();
     mountFrame(top, makeMockPage());
+    // 替身页须挂 ariaSnapshot 面——驱动只在 page 有该面时才接线（EN11）
+    const page: PlaywrightPageLike = top.page;
+    page.ariaSnapshot = vi.fn(async () => "主页面快照");
     top.loc.css.count.mockResolvedValue(0);
-    const running = makePlaywrightDriver(top.page).ariaSnapshot!({ frames: level });
+    const running = makePlaywrightDriver(page).ariaSnapshot!({ frames: level });
     const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
     await vi.advanceTimersByTimeAsync(CAPTURE_LOCATOR_TIMEOUT_MS - 500);
     expect(top.loc.css.count.mock.calls.length).toBeGreaterThan(5);
     await vi.advanceTimersByTimeAsync(600);
     await rejection;
-    expect(top.page.ariaSnapshot).not.toHaveBeenCalled();
+    expect(page.ariaSnapshot).not.toHaveBeenCalled();
   });
 ```
 
@@ -1000,6 +1012,7 @@ Expected: 1 个文件，110 条里 7 条红（即时失败的几条：extract �
 - `extractStep`：`const locator = await resolveWithWindow(page, step.frames, chainOrBody(step.locators), ACT_LOCATOR_TIMEOUT_MS);`，头注释补一句 PA 批 4a。
 - `locatorScreenshot`：`const locator = await resolveWithWindow(page, frames, chain, ACT_LOCATOR_TIMEOUT_MS);`。
 - `captureAria` 带 frames 的分支：`const locator = await resolveWithWindow(page, frames, BODY_CHAIN, CAPTURE_LOCATOR_TIMEOUT_MS);`；头注释同步。
+- 「frames 非空」的判断在 `scrollStep` 与 `captureAria` 各出现一次（一正一反）——抽一个模块私有的 `hasFrames(frames): boolean`，两处都用它。
 - `scrollStep`（Task 2 抽出的函数）改成：带非空 `frames` 时先 `await locator.hover()`，再 `page.mouse.wheel(0, dy)`（`dy` 的解析与此前一致：`Number(step.value || 400)`，非有限数兜底 400）；不带 `frames` 不 hover。
 
 ```ts
@@ -1030,6 +1043,7 @@ Expected: 1 个文件，110 条全绿。
 - `locatorScreenshot` 改回单次解析 → 对应那条红。
 - `captureAria` 改回单次解析 → 「补捕到框内快照」红。
 - `scrollStep` 去掉 hover → 「先 hover 框内目标再滚轮」红。
+- `scrollStep` 调换先后（先 wheel 后 hover）→ 「先 hover 框内目标再滚轮」红（顺序断言）。
 - `scrollStep` 改成不带 frames 也 hover → 「act scroll 不带 frames：不 hover」红。
 
 - [ ] **Step 6: 类型检查、lint 与全量**

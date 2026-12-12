@@ -1077,6 +1077,8 @@ git commit -m "feat(uitest): PA 批4a Task 4——取值/元素级截图/补捕�
 - [ ] **Step 1: 写场景**
 
 > **执行期勘正（2026-12-12，Task 3 修复轮之后的形状）**：场景函数只收一个入参对象 `scene: PathPScene`（`{ page, core, originA, assertUrl }`，Task 3 定稿）；跑步骤用 `runPathPSteps(scene, steps)`（`makePlaywrightDriver` + `runTestSteps` + `assertUrl` 只在这一处接线）；步骤表提成按 `originA` 取参的构建函数 `xxxSteps(originA): UitestStep[]`（步骤多的提成常量、构建函数只拼 goto——照 `ACTION_BODY_STEPS` + `actionSteps`）；路径 P 一节**每个新函数不超过 20 行**（prettier 之后，签名行到右花括号）。下面代码块里的四参签名与 `core.runTestSteps(core.makePlaywrightDriver(page), …, { assertUrl })` 直调照这个形状改写（`page` / `core` / `originA` / `assertUrl` 改从 `scene` 取），`runPathP` 里的调用是 `await runPathPFrameScroll(scene)`。两个场景函数体量大，拆成不超过 20 行的小函数；label、断言锚文案、pass 文案、步骤内容逐字不变。
+>
+> **执行期勘正二（2026-12-12，实现者回报后）**：⑤失败步补捕场景的 `expect visible` 步带必填的 `args: {}`（`UitestStep` 的 expect 变体里 `args` 必填，原稿漏了，下面的代码块已补）；⑥`runPathP` 入口改成场景表——`const PATH_P_SCENES = [runPathPActions, runPathPCheck, runPathPDragMiss, runPathPFrameDrag, runPathPFrameScroll, runPathPLateFrame]`，循环调用，入口保持在 20 行内（加两行直调会到 21 行）。
 
 路径 P 一节里（`runPathP` 之前）先加三个助手（import 的 `playwright-core` 类型补 `FrameLocator`），再加两个场景函数：
 
@@ -1278,6 +1280,7 @@ async function runPathPLateFrame(
         matcher: "visible",
         locators: [css("#late-text")],
         frames: [frameLevel("#late")],
+        args: {},
         timeoutMs: 300,
       },
     ],

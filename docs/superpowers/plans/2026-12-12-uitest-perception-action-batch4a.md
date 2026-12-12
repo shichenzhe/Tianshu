@@ -1561,7 +1561,7 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
   - 助手（`dragParamIssue` 与 `RefTarget` 是模块级；`refTargetOf` 定义在 `makeUitestTools` 内、与 `resolveSession` / `recordStep` 同层——它要读闭包里的 `ariaTable`）：
     - `function dragParamIssue(args: { action: ActAction; to?: LocatorChain; toRef?: string }): string | null`——非 drag 带 `to` / `toRef` → `只有 drag 动作可以使用 to / toRef`；drag 两者都缺 → `drag 需要 to（目标定位链）或 toRef（目标 ref）之一`；两者同给 → `drag 的 to 与 toRef 只给一个`；无问题 `null`。
     - `type RefTarget = { ok: true; locators: LocatorChain; frames: FramePath | undefined } | { ok: false; result: ReturnType<typeof fail> }` 与 `function refTargetOf(sessionId: number, ref: string): RefTarget`（aria 表按会话分表——与同层的 `recordStep(sessionId, step)` 同形）——把 execute 里按 ref 取定位目标的三段判定原样抽出（源 ref 与 `toRef` 共用；三条失败文案与此前逐字一致）。
-  - 跨 frame 拒绝文案：`拖拽的源与目标须在同一 frame（ref「<源>」与 ref「<目标>」不在同一 frame）——改用 to 直供目标定位链`。
+  - 跨 frame 拒绝文案：`拖拽的源与目标须在同一 frame（ref「<源>」与 ref「<目标>」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链`（审阅后定稿：驱动只在源所在的 frame 作用域内解析目标，真跨 frame 时改用 `to` 也是死路；源直供时 `<源>` 写作 `locators 直供的源`）。
   - 步骤键序 `kind, action, locators, to, frames, value, timeoutMs`；返回文案带 `toRef` 时为 `已执行 drag（ref <源> → toRef <目标>）`。
 
 - [ ] **Step 1: 写失败的测试**
@@ -1581,14 +1581,13 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
   it("PA 批 4a：drag 直供 locators + to → 源 dragTo 目标", async () => {
     const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
     const { byName } = await prepared(page);
-    expect(
-      await byName("uitest_act").execute(CTX, {
-        action: "drag",
-        locators: [{ by: "role", role: "button" }],
-        to: [{ by: "css", selector: "#bin" }],
-        timeoutMs: 300,
-      }),
-    ).toContain("已执行 drag");
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 300,
+    });
+    expect(toolResultText(out)).toContain("已执行 drag");
     expect(page.roleLocator.dragTo).toHaveBeenCalledWith(page.cssLocator);
   });
 
@@ -1657,8 +1656,9 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
       timeoutMs: 300,
     });
     expect(isToolError(byRef)).toBe(true);
-    expect(toolResultText(byRef)).toContain("拖拽的源与目标须在同一 frame");
-    expect(toolResultText(byRef)).toContain("改用 to 直供目标定位链");
+    expect(toolResultText(byRef)).toContain(
+      "拖拽的源与目标须在同一 frame（ref「e5」与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
+    );
     // 源直供在主 frame、toRef 在框内——同样拒绝
     const mixed = await byName("uitest_act").execute(CTX, {
       action: "drag",
@@ -1667,7 +1667,9 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
       timeoutMs: 300,
     });
     expect(isToolError(mixed)).toBe(true);
-    expect(toolResultText(mixed)).toContain("拖拽的源与目标须在同一 frame");
+    expect(toolResultText(mixed)).toContain(
+      "拖拽的源与目标须在同一 frame（locators 直供的源与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
+    );
     expect(page.innerButton.dragTo).not.toHaveBeenCalled();
   });
 
@@ -1676,12 +1678,13 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
     const { byName } = await prepared(page);
     const out = await byName("uitest_act").execute(CTX, {
       action: "drag",
-      locators: [{ by: "css", selector: "#item" }],
+      locators: [{ by: "role", role: "button" }],
       frames: [[{ by: "css", selector: "#outer" }]],
       toRef: "f5e4",
       timeoutMs: 300,
     });
-    expect(toolResultText(out)).toContain("已执行 drag");
+    expect(toolResultText(out)).toContain("已执行 drag（toRef f5e4）");
+    expect(page.innerButton.dragTo).toHaveBeenCalledWith(page.innerButton);
   });
 
   it("PA 批 4a：toRef 未命中 aria 表 → fail 提示先 snapshot", async () => {
@@ -1752,8 +1755,9 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
 
 > **执行期勘正（2026-12-12）**：路径 P 一节每个新函数不超过 20 行（prettier 之后，签名行到右花括号；Task 3 修复轮定下的口径）——`runPathPRef` 的代码块按子场景拆成小函数，label、断言锚文案、pass 文案逐字不变。
 
-> **执行期勘正二（2026-12-12，实现者回报后的终态）**：①单测夹具里「回收站」的 ref 原稿写成 `f6e4`——`f<N>` 前缀标识 frame，与「条目」的 `f5e2` 是两个 frame，与用例名「同在 iframe 内」矛盾（替身页只解释 `f5`）；改成 `f5e4`（上面的代码块已改）。②E2E 的跨 frame 段原稿经 `runTool` + try / catch 接结构化错误——`runTool` 调的是 reporter 的 `fail`，它先把失败行记进 outcomes 再抛，场景自己通过但汇总多一行 FAIL、E2E 以 exit=1 收场；改成同文件对「预期被拒」的既有写法：直接调 `deps.actTool.execute(ctx, …)` 取结构化错误（上面的代码块已改；路径 O 有三处先例）。③`refTargetOf` 的签名多一个会话入参（见上面 Produces）。④E2E 的会话页取法提成模块级的 `sessionPageOf(ctx, host, label)`，路径 O `runPathORef` 里同形的局部 `sessionPage` 改成一行委托（同样的代码出现两次即抽函数）。⑤简报没给的两种回喂文案：源直供 + `toRef` 成功为 `已执行 drag（toRef <目标>）`；源直供 + `toRef` 跨 frame 为 `拖拽的源与目标须在同一 frame（locators 直供的源与 ref「<目标>」不在同一 frame）——改用 to 直供目标定位链`。⑥「drag 直供 locators + to」用例的断言经 `toolResultText`（原写法红时只报 `expected [] to include`，看不到真正的回喂文案）。⑦`to` / `toRef` 两个参数各带 `.describe()`。⑧Step 6 第二处变异的预期改准：单测里既有的「ref 未命中」类用例只钉 `e404` 与 `/uitest_snapshot/`、不钉「未命中」三个字，所以单测只红「toRef 未命中」那条；源 ref 这条路径的钉子在 E2E「路径C aria 表替换」。
+> **执行期勘正二（2026-12-12，实现者回报后的终态）**：①单测夹具里「回收站」的 ref 原稿写成 `f6e4`——`f<N>` 前缀标识 frame，与「条目」的 `f5e2` 是两个 frame，与用例名「同在 iframe 内」矛盾（替身页只解释 `f5`）；改成 `f5e4`（上面的代码块已改）。②E2E 的跨 frame 段原稿经 `runTool` + try / catch 接结构化错误——`runTool` 调的是 reporter 的 `fail`，它先把失败行记进 outcomes 再抛，场景自己通过但汇总多一行 FAIL、E2E 以 exit=1 收场；改成同文件对「预期被拒」的既有写法：直接调 `deps.actTool.execute(ctx, …)` 取结构化错误（上面的代码块已改；路径 O 有三处先例）。③`refTargetOf` 的签名多一个会话入参（见上面 Produces）。④E2E 的会话页取法提成模块级的 `sessionPageOf(ctx, host, label)`，路径 O `runPathORef` 里同形的局部 `sessionPage` 改成一行委托（同样的代码出现两次即抽函数）。⑤简报没给的两种回喂文案：源直供 + `toRef` 成功为 `已执行 drag（toRef <目标>）`；源直供 + `toRef` 跨 frame 为 `拖拽的源与目标须在同一 frame（locators 直供的源与 ref「<目标>」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链`。⑥「drag 直供 locators + to」用例的断言经 `toolResultText`（原写法红时只报 `expected [] to include`，看不到真正的回喂文案）。⑦`to` / `toRef` 两个参数各带 `.describe()`。⑧Step 6 第二处变异的预期改准：单测里既有的「ref 未命中」类用例只钉 `e404` 与 `/uitest_snapshot/`、不钉「未命中」三个字，所以单测只红「toRef 未命中」那条；源 ref 这条路径的钉子在 E2E「路径C aria 表替换」。
 
+> **执行期勘正三（2026-12-12，审阅修复轮后的终态）**：①跨 frame 文案定稿（见上面 Produces）——原尾句一律「改用 to 直供目标定位链」，真跨 frame 时是死路。②`toRef` 的参数说明补写法约束：源直供 `locators` + `frames` 时按 JSON 文本比对，`frames` 须与快照折算出的 frame 路径写法一致。③文案钉成整句（上面代码块已改）：整句钉子顺带抓出上一轮实现对齐计划时多出的一个空格（`ref「e5」 与 ref「f5e4」`）。④「一致 → 允许」用例的源由 css 换成 role 定位并补 `dragTo` 被调用的断言（替身页的 `scope.locator` 每次现造新句柄，`page.innerButton` 是 role 句柄——css 源的那份 `dragTo` 不在它上面）；与上一条 `mixed` 子场景同一组 locators、只多一个 `frames`，差别只在 frames 而结果从拒绝变成放行。⑤新增用例「drag 源按 ref、目标直供 to → 目标在源所在的 frame 内解析，回喂只指名源 ref」（`已执行 drag（ref f5e2）`）；轨迹用例带 `timeoutMs: 300`——单测 141 → 142。⑥解析失败的受控结果抽成模块级 `TargetFailure` 与 `targetFailure(message)`——快照目标、按 ref 的定位目标、drag 的目标三种解析共用（原 `snapshotTargetFailure` 并入）。
 E2E：路径 P 一节里加（`PathORefDeps` 是路径 O「按 ref」的既有依赖接口，字段 `ctx` / `runTool` / `actTool` / `host` / `calls`）：
 
 ```ts

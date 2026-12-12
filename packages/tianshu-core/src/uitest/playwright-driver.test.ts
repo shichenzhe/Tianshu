@@ -1,6 +1,6 @@
 // uitest 批 Task 4：core Playwright driver 单测——page/locator 全结构化
 // mock（vi.fn 注入，不起真浏览器）：resolveLocator 六 hint 构造映射（role
-// 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 六动作映射
+// 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 十一动作映射
 // （scroll 像素量与缺省 400/非数值兜底）与定位解析轮询窗（元素窗内延迟
 // 出现照常执行/窗尽抛恰「定位链未命中」/timeoutMs 短窗早抛与缺省
 // ACT_LOCATOR_TIMEOUT_MS——h6 2026-12-07 goto 后 AJAX 加载竞态）；expect 十 matcher 正向匹配与轮询

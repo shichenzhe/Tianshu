@@ -5,11 +5,14 @@
  * - goto：page.goto(url, { timeout })——timeout 为 runner 预算钳后透传值；
  * - act：resolveLocator 纳入 pollUntil 轮询窗（step.timeoutMs，缺省
  *   ACT_LOCATOR_TIMEOUT_MS——元素异步渲染未到是轮询正常中间态，窗尽
- *   才判定位链未命中）后按六动作映射——click/fill(value)/select(value)/
+ *   才判定位链未命中）后按十一动作映射——click/fill(value)/select(value)/
  *   press(value 当键名)/hover 直调 locator 方法（命中后仍走 Playwright
  *   actionable auto-wait，本层不另传 timeout）；scroll 走 page.mouse.wheel
  *   (0, value 数值化缺省 400)（像素量；locator 仍先经同一轮询窗解析，
- *   随动作一并校验定位链有效）；
+ *   随动作一并校验定位链有效）；PA 批 4a（2026-12-12）增 dblclick/
+ *   rightclick（click({ button: "right" })）/check/uncheck 同名直调，与
+ *   drag——源与目标（step.to）在同一轮询窗、同一作用域内成对解析
+ *   （resolveDragPair）后 source.dragTo(target)；
  * - expect：十 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
  *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
  *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
@@ -253,9 +256,9 @@ function rethrowFrameError(cause: unknown): false {
  * 收窄到剩余时长，不越界。
  * PA2：frame 路径永久性错误（UitestFrameError）是唯一不被吞的例外——
  * 原样上抛（rethrowFrameError）。「不吞」的责任分散在本函数与 pollResolve /
- * resolveDragPair / withLocator / probeVisible / probeCount / waitForSelector
- * 各自的 catch 共 7 处：其中 withLocator / probeVisible / probeCount 是把
- * 异常转成结果（passed:false）的壳，漏一处
+ * withLocator / probeVisible / probeCount / waitForSelector 各自的 catch
+ * 共 6 处：其中 withLocator / probeVisible / probeCount 是把异常转成结果
+ * （passed:false）的壳，漏一处
  * 该异常就会在轮询窗尽后变成「未通过」，再被 runner 的 not 反转成通过
  * （假绿）——playwright-driver.test「frame 作用域」对八个定向 matcher 逐个
  * 钉了拒绝。
@@ -276,8 +279,9 @@ async function pollUntil(
 /**
  * 定位解析轮询窗（PA 批 4a，自 actStep 抽出）：timeoutMs 内每轮重新解析
  * 作用域（iframe 晚渲染、被重建照常）再跑 resolve；本轮抛错按未命中计
- * 继续轮询，frame 路径永久性错误（UitestFrameError）立即上抛。窗尽返回
- * undefined——失败文案由调用方给（单目标「定位链未命中」）。
+ * 继续轮询，frame 路径永久性错误（UitestFrameError）立即上抛；resolve
+ * 返回 undefined = 本轮未命中，同样继续轮询。窗尽返回 undefined——失败
+ * 文案由调用方给（单目标「定位链未命中」）。
  */
 async function pollResolve<T>(
   page: PlaywrightPageLike,
@@ -289,7 +293,7 @@ async function pollResolve<T>(
   const met = await pollUntil(timeoutMs, async () => {
     try {
       hit = await resolve(await resolveScope(page, frames));
-      return true;
+      return hit !== undefined;
     } catch (cause) {
       return rethrowFrameError(cause);
     }
@@ -452,39 +456,51 @@ type SingleTargetStep = Omit<ActStep, "action" | "to"> & {
   action: Exclude<ActStep["action"], "drag">;
 };
 
+/** 拖拽对（PA 批 4a）：源与目标在同一轮的同一个作用域内解析 */
+type DragPair = {
+  source: PlaywrightLocatorLike;
+  target: PlaywrightLocatorLike;
+};
+
+/** 拖拽对解析单轮：同一轮的同一个作用域内先解析源、再解析目标。源未命中
+ *  抛「定位链未命中」（轮询按本轮未命中计）；源命中而目标未命中返回
+ *  undefined（同样继续轮询） */
+async function attemptDragPair(
+  scope: PlaywrightScopeLike,
+  step: ActStep,
+): Promise<DragPair | undefined> {
+  const source = await resolveLocator(scope, step.locators);
+  const target = await firstMatchedLocator(scope, step.to ?? []);
+  return target === undefined ? undefined : { source, target };
+}
+
 /** 拖拽对解析（PA 批 4a）：源与目标在同一个轮询窗（step.timeoutMs，缺省
- *  ACT_LOCATOR_TIMEOUT_MS）、同一轮的同一个作用域内先后解析——iframe 被重建
- *  或目标稍后才渲染都照常。窗尽按最后一轮的命中情况给文案：源未命中「定位
- *  链未命中」（与单目标动作同文案），源命中而目标未命中「拖拽目标定位链
- *  未命中」。frame 路径的永久性错误立即上抛 */
+ *  ACT_LOCATOR_TIMEOUT_MS）内成对解析——每轮重新解析作用域（iframe 被重建、
+ *  目标稍后才渲染都照常）；frame 路径的永久性错误立即上抛 */
 async function resolveDragPair(
   page: PlaywrightPageLike,
   step: ActStep,
-): Promise<{ source: PlaywrightLocatorLike; target: PlaywrightLocatorLike }> {
-  let pair:
-    | { source: PlaywrightLocatorLike; target: PlaywrightLocatorLike }
-    | undefined;
-  let targetMissing = false;
-  await pollUntil(step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS, async () => {
-    targetMissing = false;
-    try {
-      const scope = await resolveScope(page, step.frames);
-      const source = await resolveLocator(scope, step.locators);
-      const target = await firstMatchedLocator(scope, step.to ?? []);
-      if (target === undefined) {
-        targetMissing = true;
-        return false;
-      }
-      pair = { source, target };
-      return true;
-    } catch (cause) {
-      return rethrowFrameError(cause);
-    }
-  });
-  if (pair === undefined) {
-    throw new Error(targetMissing ? "拖拽目标定位链未命中" : "定位链未命中");
-  }
-  return pair;
+): Promise<DragPair> {
+  const hit = await pollResolve(
+    page,
+    step.frames,
+    step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS,
+    (scope) => attemptDragPair(scope, step),
+  );
+  if (hit === undefined) return rejectDragMiss(page, step);
+  return hit;
+}
+
+/** 拖拽窗尽的拒绝（PA 批 4a）：窗尽后再探一轮区分——源（或 frame 路径）
+ *  未命中是「定位链未命中」（与单目标动作同文案，resolveLocator 直抛），
+ *  源命中而目标未命中是「拖拽目标定位链未命中」 */
+async function rejectDragMiss(
+  page: PlaywrightPageLike,
+  step: ActStep,
+): Promise<never> {
+  const scope = await resolveScope(page, step.frames);
+  await resolveLocator(scope, step.locators);
+  throw new Error("拖拽目标定位链未命中");
 }
 
 /**
@@ -506,7 +522,8 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
     await source.dragTo(target as Locator);
     return;
   }
-  // drag 已提前返回——action 在此已收窄；to 只属于 drag，展开即弃
+  // drag 已提前返回——action 在此已收窄；展开只换类型（运行期 to 照拷，
+  // 单目标面不读它）
   const single: SingleTargetStep = { ...step, action: step.action };
   const locator = await resolveWithWindow(
     page,

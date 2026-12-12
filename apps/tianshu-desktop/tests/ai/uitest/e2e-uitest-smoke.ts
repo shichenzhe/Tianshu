@@ -203,8 +203,9 @@
  * - 路径 P PA 批 4a 动作面十场景（PA 批 4a Task 3 / Task 5 / Task 7 收口
  *   门，spec 2026-12-10 §15）：前九个场景自起夹具服务（单 origin、frame
  *   同源——跨站 frame 的执行面已由路径 O 覆盖）与独立 context，直跑
- *   runTestSteps + makePlaywrightDriver（路径 A 同形状）——①拖拽 / 双击 /
- *   右键：三个标记只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：
+ *   runTestSteps + makePlaywrightDriver（路径 A 同形状；⑧ 不经 runner，
+ *   直接调驱动的 locatorScreenshot）——①拖拽 / 双击 / 右键：三个标记
+ *   只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：
  *   check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽
  *   目标缺失：源在、目标不在时等满缺省定位窗才拒绝，窗尽文案指名「拖拽
  *   目标定位链未命中」；④框内拖拽：源与目标在同一个 frame 内解析，顶层
@@ -5792,24 +5793,24 @@ async function expectWheelScrollsMainPage(
   );
 }
 
-/** 一层落点断言：先等外层框 scrollY 到位（mouse.wheel 返回的瞬间读数可能
- *  晚一帧），再钉位移恰为步骤的 value——驱动丢了 value、回落缺省 400 时
- *  下界断言照常成立，这一条才红 */
-async function expectOuterScrolled(
+/** 框内落点断言（一层 / 两层共用）：先等 frameOf 给的框 scrollY 到位
+ *  （mouse.wheel 返回的瞬间读数可能晚一帧），再钉位移恰为步骤的 value——
+ *  驱动丢了 value、回落缺省 400 时下界断言照常成立，这一条才红。what 是
+ *  「滚轮落在…框内」的断言锚文案 */
+async function expectFrameScrolled(
   scene: PathPScene,
+  frameOf: (page: Page) => FrameLocator,
+  value: number,
   label: string,
+  what: string,
 ): Promise<void> {
-  await waitUntil(
-    async () => (await frameScrollY(outerFrame(scene.page))) >= 300,
-    2000,
-    label,
-    "滚轮落在外层框内",
-  );
+  const read = () => frameScrollY(frameOf(scene.page));
+  await waitUntil(async () => (await read()) >= value, 2000, label, what);
   expectPathP(
     label,
-    "滚轮位移恰为 300（步骤的 value）",
-    (await frameScrollY(outerFrame(scene.page))) === 300,
-    await frameScrollY(outerFrame(scene.page)),
+    `滚轮位移恰为 ${value}（步骤的 value）`,
+    (await read()) === value,
+    await read(),
   );
 }
 
@@ -5824,25 +5825,6 @@ async function expectMainStill(
     "主页面没被滚",
     (await mainScrollY(scene.page)) === mainBefore,
     await mainScrollY(scene.page),
-  );
-}
-
-/** 两层落点断言：先等内层框 scrollY 到位，再钉位移恰为步骤的 value */
-async function expectNestedScrolled(
-  scene: PathPScene,
-  label: string,
-): Promise<void> {
-  await waitUntil(
-    async () => (await frameScrollY(nestedFrame(scene.page))) >= 250,
-    2000,
-    label,
-    "滚轮落在内层框内",
-  );
-  expectPathP(
-    label,
-    "滚轮位移恰为 250（步骤的 value）",
-    (await frameScrollY(nestedFrame(scene.page))) === 250,
-    await frameScrollY(nestedFrame(scene.page)),
   );
 }
 
@@ -5891,7 +5873,7 @@ async function runPathPFrameScrollOne(scene: PathPScene): Promise<void> {
   const mainBefore = await mainScrollY(scene.page);
   const run = await runPathPSteps(scene, FRAME_SCROLL_ONE_STEPS);
   expectStepsPassed(run, one, "带 frames 的 scroll 步 passed");
-  await expectOuterScrolled(scene, one);
+  await expectFrameScrolled(scene, outerFrame, 300, one, "滚轮落在外层框内");
   await expectMainStill(scene, one, mainBefore);
   pass(
     one,
@@ -5909,7 +5891,7 @@ async function runPathPFrameScrollTwo(scene: PathPScene): Promise<void> {
   const mainBefore = await mainScrollY(scene.page);
   const run = await runPathPSteps(scene, FRAME_SCROLL_TWO_STEPS);
   expectStepsPassed(run, two, "两层 frames 的 scroll 步 passed");
-  await expectNestedScrolled(scene, two);
+  await expectFrameScrolled(scene, nestedFrame, 250, two, "滚轮落在内层框内");
   await expectOuterAndMainStill(scene, two, mainBefore);
   pass(
     two,

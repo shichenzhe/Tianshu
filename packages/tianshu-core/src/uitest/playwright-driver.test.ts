@@ -54,6 +54,9 @@ type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
 /** driver.wait 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
 type DriverWaitStep = Parameters<UitestDriver["wait"]>[0];
 
+/** driver.act 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
+type DriverActStep = Parameters<UitestDriver["act"]>[0];
+
 /** 全方法 vi.fn 的 locator mock（缺省 count=1 命中；行为按用例覆写） */
 function makeMockLocator() {
   return {
@@ -64,6 +67,11 @@ function makeMockLocator() {
     selectOption: vi.fn(async () => [] as string[]),
     press: vi.fn(async () => {}),
     hover: vi.fn(async () => {}),
+    // PA 批 4a：act 新动作与拖拽的消费面（dblclick/check/uncheck 无参、dragTo 收目标）
+    dblclick: vi.fn(async () => {}),
+    check: vi.fn(async () => {}),
+    uncheck: vi.fn(async () => {}),
+    dragTo: vi.fn(async () => {}),
     innerText: vi.fn(async () => ""),
     inputValue: vi.fn(async () => ""),
     // EN4 属性态探测面（缺省：无属性、三布尔可用态——按用例覆写）
@@ -343,6 +351,86 @@ describe("makePlaywrightDriver", () => {
     expect(loc.testId.count.mock.calls.length).toBeGreaterThan(50);
     // 窗尽后结算拒绝
     await vi.advanceTimersByTimeAsync(1_100);
+    await rejection;
+  });
+
+  it('act 新动作：dblclick / check / uncheck 无参调用；rightclick 走 click({ button: "right" })', async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    const step = (action: DriverActStep["action"]): DriverActStep => ({
+      kind: "act",
+      action,
+      locators: [{ by: "testId", id: "b" }],
+    });
+    await driver.act(step("dblclick"));
+    expect(loc.testId.dblclick).toHaveBeenCalledWith();
+    await driver.act(step("rightclick"));
+    expect(loc.testId.click).toHaveBeenLastCalledWith({ button: "right" });
+    await driver.act(step("check"));
+    expect(loc.testId.check).toHaveBeenCalledWith();
+    await driver.act(step("uncheck"));
+    expect(loc.testId.uncheck).toHaveBeenCalledWith();
+  });
+
+  it("act drag：源 dragTo 目标——两者各按自己的定位链解析", async () => {
+    const { page, loc } = makeMockPage();
+    await makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+    });
+    expect(loc.testId.dragTo).toHaveBeenCalledTimes(1);
+    expect(loc.testId.dragTo).toHaveBeenCalledWith(loc.css);
+  });
+
+  it("act drag：目标窗内延迟出现——与源同窗轮询，出现后执行", async () => {
+    const { page, loc } = makeMockPage();
+    loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const running = makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(loc.testId.dragTo).toHaveBeenCalledWith(loc.css);
+    expect(loc.css.count.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("act drag：窗尽时源命中而目标未命中 → 抛恰「拖拽目标定位链未命中」，不调 dragTo", async () => {
+    const { page, loc } = makeMockPage();
+    loc.css.count.mockResolvedValue(0);
+    const running = makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 300,
+    });
+    const rejection = expect(running).rejects.toThrow(/^拖拽目标定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(400);
+    await rejection;
+    expect(loc.testId.dragTo).not.toHaveBeenCalled();
+  });
+
+  it("act drag：窗尽时源也未命中 → 抛恰「定位链未命中」（与单目标动作同文案）", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count.mockResolvedValue(0);
+    const running = makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 300,
+    });
+    const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(400);
     await rejection;
   });
 
@@ -1606,6 +1694,21 @@ describe("frame 作用域（PA2 批 2）", () => {
     ).rejects.toThrow("frame 路径第 1 层无法进入");
     await vi.advanceTimersByTimeAsync(0);
     await rejection;
+  });
+
+  it("act drag 带 frames：源与目标都在该 frame 内解析（目标与源同 frame）", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    await makePlaywrightDriver(top.page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      frames: level,
+    });
+    expect(inner.loc.testId.dragTo).toHaveBeenCalledWith(inner.loc.css);
+    expect(top.loc.testId.dragTo).not.toHaveBeenCalled();
   });
 
   it("expect text 带 frames：读内层 locator；url 带 frames 不触达 frame 解析", async () => {

@@ -72,7 +72,10 @@ import type { MaskRect } from "./visual";
  *  TS2339 编译红（Task 0 核查点 4），消费面 undefined 指名 throw
  *  （照 ariaSnapshot? 先例）。PA2（2026-12-10）：同法再追加可选
  *  contentFrame/ariaSnapshot——frame 路径逐层进入（resolveScope）与
- *  frame 内 aria 补捕的消费面，替身缺省时指名抛错 */
+ *  frame 内 aria 补捕的消费面，替身缺省时指名抛错。
+ *  PA 批 4a（2026-12-12）：必须成员增 dblclick/check/uncheck/dragTo——
+ *  act 新动作与拖拽（source.dragTo(target)）的消费面，替身 locator 须
+ *  补齐（否则替身 page 过不了 PlaywrightPageLike 结构检查） */
 export type PlaywrightLocatorLike = Pick<
   Locator,
   | "count"
@@ -81,6 +84,10 @@ export type PlaywrightLocatorLike = Pick<
   | "selectOption"
   | "press"
   | "hover"
+  | "dblclick"
+  | "check"
+  | "uncheck"
+  | "dragTo"
   | "innerText"
   | "inputValue"
   | "getAttribute"
@@ -245,10 +252,10 @@ function rethrowFrameError(cause: unknown): false {
  * （结构配置错误应在进入前校验，不靠这里吞）。deadline 前最后一次休眠
  * 收窄到剩余时长，不越界。
  * PA2：frame 路径永久性错误（UitestFrameError）是唯一不被吞的例外——
- * 原样上抛（rethrowFrameError）。「不吞」的责任分散在本函数与 actStep /
- * withLocator / probeVisible / probeCount / waitForSelector 各自的 catch
- * 共 6 处：其中 withLocator / probeVisible / probeCount 是把异常转成结果
- * （passed:false）的壳，漏一处
+ * 原样上抛（rethrowFrameError）。「不吞」的责任分散在本函数与 pollResolve /
+ * resolveDragPair / withLocator / probeVisible / probeCount / waitForSelector
+ * 各自的 catch 共 7 处：其中 withLocator / probeVisible / probeCount 是把
+ * 异常转成结果（passed:false）的壳，漏一处
  * 该异常就会在轮询窗尽后变成「未通过」，再被 runner 的 not 反转成通过
  * （假绿）——playwright-driver.test「frame 作用域」对八个定向 matcher 逐个
  * 钉了拒绝。
@@ -264,6 +271,30 @@ async function pollUntil(
     if (remaining <= 0) return false;
     await sleep(Math.min(POLL_INTERVAL_MS, remaining));
   }
+}
+
+/**
+ * 定位解析轮询窗（PA 批 4a，自 actStep 抽出）：timeoutMs 内每轮重新解析
+ * 作用域（iframe 晚渲染、被重建照常）再跑 resolve；本轮抛错按未命中计
+ * 继续轮询，frame 路径永久性错误（UitestFrameError）立即上抛。窗尽返回
+ * undefined——失败文案由调用方给（单目标「定位链未命中」）。
+ */
+async function pollResolve<T>(
+  page: PlaywrightPageLike,
+  frames: FramePath | undefined,
+  timeoutMs: number,
+  resolve: (scope: PlaywrightScopeLike) => Promise<T>,
+): Promise<T | undefined> {
+  let hit: T | undefined;
+  const met = await pollUntil(timeoutMs, async () => {
+    try {
+      hit = await resolve(await resolveScope(page, frames));
+      return true;
+    } catch (cause) {
+      return rethrowFrameError(cause);
+    }
+  });
+  return met ? hit : undefined;
 }
 
 /** 单 hint → locator 构造（六 by 判别映射，role 无 name 时 options 传 undefined） */
@@ -392,6 +423,22 @@ async function resolveInScope(
   return resolveLocator(await resolveScope(page, frames), chain);
 }
 
+/** 定位链解析纳入轮询窗（PA 批 4a）：pollResolve + resolveLocator——窗尽
+ *  抛「定位链未命中」（与 resolveLocator 直抛逐字一致——既有测试/错误
+ *  分类依赖） */
+async function resolveWithWindow(
+  page: PlaywrightPageLike,
+  frames: FramePath | undefined,
+  chain: LocatorChain,
+  timeoutMs: number,
+): Promise<PlaywrightLocatorLike> {
+  const locator = await pollResolve(page, frames, timeoutMs, (scope) =>
+    resolveLocator(scope, chain),
+  );
+  if (locator === undefined) throw new Error("定位链未命中");
+  return locator;
+}
+
 /** diff 用实际值预览（长文本截 DIFF_PREVIEW_CHARS 字符） */
 function preview(text: string): string {
   return text.length > DIFF_PREVIEW_CHARS
@@ -399,53 +446,134 @@ function preview(text: string): string {
     : text;
 }
 
+/** 单目标 act 步（PA 批 4a）：drag 之外的动作——目标定位链 to 不在其中
+ *  （to 只属于 drag），消费面据此免判 to */
+type SingleTargetStep = Omit<ActStep, "action" | "to"> & {
+  action: Exclude<ActStep["action"], "drag">;
+};
+
+/** 拖拽对解析（PA 批 4a）：源与目标在同一个轮询窗（step.timeoutMs，缺省
+ *  ACT_LOCATOR_TIMEOUT_MS）、同一轮的同一个作用域内先后解析——iframe 被重建
+ *  或目标稍后才渲染都照常。窗尽按最后一轮的命中情况给文案：源未命中「定位
+ *  链未命中」（与单目标动作同文案），源命中而目标未命中「拖拽目标定位链
+ *  未命中」。frame 路径的永久性错误立即上抛 */
+async function resolveDragPair(
+  page: PlaywrightPageLike,
+  step: ActStep,
+): Promise<{ source: PlaywrightLocatorLike; target: PlaywrightLocatorLike }> {
+  let pair:
+    | { source: PlaywrightLocatorLike; target: PlaywrightLocatorLike }
+    | undefined;
+  let targetMissing = false;
+  await pollUntil(step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS, async () => {
+    targetMissing = false;
+    try {
+      const scope = await resolveScope(page, step.frames);
+      const source = await resolveLocator(scope, step.locators);
+      const target = await firstMatchedLocator(scope, step.to ?? []);
+      if (target === undefined) {
+        targetMissing = true;
+        return false;
+      }
+      pair = { source, target };
+      return true;
+    } catch (cause) {
+      return rethrowFrameError(cause);
+    }
+  });
+  if (pair === undefined) {
+    throw new Error(targetMissing ? "拖拽目标定位链未命中" : "定位链未命中");
+  }
+  return pair;
+}
+
 /**
- * act 六动作映射（定位先行）：定位解析纳入 pollUntil 轮询窗——窗长
- * step.timeoutMs（缺省 ACT_LOCATOR_TIMEOUT_MS），元素异步渲染未到按
- * 本轮未命中计继续轮询，窗尽才判「定位链未命中」（文案与
- * resolveLocator 直抛逐字一致——既有测试/错误分类依赖）。窗内命中后
- * click/fill 等动作仍走 Playwright actionable auto-wait（本层不向
+ * act 十一动作映射（定位先行）：定位解析经 resolveWithWindow 纳入
+ * pollUntil 轮询窗——窗长 step.timeoutMs（缺省 ACT_LOCATOR_TIMEOUT_MS），
+ * 元素异步渲染未到按本轮未命中计继续轮询，窗尽才判「定位链未命中」
+ * （文案与 resolveLocator 直抛逐字一致——既有测试/错误分类依赖）。窗内
+ * 命中后 click/fill 等动作仍走 Playwright actionable auto-wait（本层不向
  * locator 动作另传 timeout，避免双重限时语义）；scroll 分支同经轮询窗
- * （统一语义：动作前定位链必须有效）。
+ * （统一语义：动作前定位链必须有效）。drag 不走单目标解析：源与目标经
+ * resolveDragPair 在同一轮询窗、同一作用域内成对解析后
+ * source.dragTo(target)。
  */
 async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
-  let resolved: PlaywrightLocatorLike | undefined;
-  const met = await pollUntil(
-    step.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS,
-    async () => {
-      try {
-        resolved = await resolveInScope(page, step.frames, step.locators);
-        return true;
-      } catch (cause) {
-        return rethrowFrameError(cause);
-      }
-    },
+  if (step.action === "drag") {
+    const { source, target } = await resolveDragPair(page, step);
+    // dragTo 真身形参是 Locator 类而非最小面——目标与源同出作用域的构造
+    // 方法，真页面下即真 Locator，此处按结构断言收窄（替身下是 mock）
+    await source.dragTo(target as Locator);
+    return;
+  }
+  // drag 已提前返回——action 在此已收窄；to 只属于 drag，展开即弃
+  const single: SingleTargetStep = { ...step, action: step.action };
+  const locator = await resolveWithWindow(
+    page,
+    single.frames,
+    single.locators,
+    single.timeoutMs ?? ACT_LOCATOR_TIMEOUT_MS,
   );
-  if (!met || resolved === undefined) {
-    // 窗尽未命中（met=true 必已赋值 resolved，undefined 只剩窗尽一路）
-    throw new Error("定位链未命中");
-  }
-  const locator = resolved;
-  const value = step.value ?? "";
+  await runActAction(page, locator, single);
+}
+
+/** 单目标动作分发（PA 批 4a）：scroll → scrollStep；fill/select/press →
+ *  valuedAction；其余六个（click/rightclick/dblclick/check/uncheck/hover）
+ *  → plainAction */
+async function runActAction(
+  page: PlaywrightPageLike,
+  locator: PlaywrightLocatorLike,
+  step: SingleTargetStep,
+): Promise<void> {
   switch (step.action) {
-    case "click":
-      return await locator.click();
+    case "scroll":
+      return scrollStep(page, locator, step);
     case "fill":
-      return await locator.fill(value);
     case "select":
-      // selectOption 返回已选值数组，动作侧不消费
-      await locator.selectOption(value);
-      return;
     case "press":
-      return await locator.press(value);
-    case "hover":
-      return await locator.hover();
-    case "scroll": {
-      // value 为滚动像素量：缺省/空串 400，非数值兜底 400（wheel NaN 无效）
-      const dyRaw = Number(step.value || 400);
-      return await page.mouse.wheel(0, Number.isFinite(dyRaw) ? dyRaw : 400);
-    }
+      return valuedAction(locator, step.action, step.value ?? "");
+    default:
+      return plainAction(locator, step.action);
   }
+}
+
+/** act scroll（自 actStep 原样抽出，行为不变）：像素量经 page.mouse.wheel
+ *  滚动；locator 只随同一轮询窗校验定位链有效，本函数不消费 */
+async function scrollStep(
+  page: PlaywrightPageLike,
+  locator: PlaywrightLocatorLike,
+  step: SingleTargetStep,
+): Promise<void> {
+  // value 为滚动像素量：缺省/空串 400，非数值兜底 400（wheel NaN 无效）
+  const dyRaw = Number(step.value || 400);
+  await page.mouse.wheel(0, Number.isFinite(dyRaw) ? dyRaw : 400);
+}
+
+/** 带值三动作：fill/press 同名方法直传 value；select 走 selectOption
+ *  （返回已选值数组，动作侧不消费） */
+async function valuedAction(
+  locator: PlaywrightLocatorLike,
+  action: "fill" | "select" | "press",
+  value: string,
+): Promise<void> {
+  if (action === "select") {
+    await locator.selectOption(value);
+    return;
+  }
+  await locator[action](value);
+}
+
+/** 无参动作：rightclick 走 click({ button: "right" })，其余同名方法无参
+ *  直调（click/hover 调用形状不变） */
+async function plainAction(
+  locator: PlaywrightLocatorLike,
+  action: "click" | "rightclick" | "dblclick" | "check" | "uncheck" | "hover",
+): Promise<void> {
+  if (action === "rightclick") {
+    await locator.click({ button: "right" });
+    return;
+  }
+  await locator[action]();
 }
 
 /**

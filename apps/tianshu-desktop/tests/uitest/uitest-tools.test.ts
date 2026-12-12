@@ -113,7 +113,7 @@ const ARIA_SAMPLE = [
   '- textbox "用户名" [ref=e6]',
 ].join("\n");
 
-/** locator mock：count/click 等六动作 + innerText/inputValue + ariaSnapshot */
+/** locator mock：count/click 等十一动作 + innerText/inputValue + ariaSnapshot */
 function makeLocator(
   o: { count?: number; text?: string; value?: string; snapshot?: string } = {},
 ) {
@@ -124,6 +124,10 @@ function makeLocator(
     selectOption: vi.fn(async () => []),
     press: vi.fn(async () => {}),
     hover: vi.fn(async () => {}),
+    dblclick: vi.fn(async () => {}),
+    check: vi.fn(async () => {}),
+    uncheck: vi.fn(async () => {}),
+    dragTo: vi.fn(async () => {}),
     innerText: vi.fn(async () => o.text ?? ""),
     inputValue: vi.fn(async () => o.value ?? ""),
     ariaSnapshot: vi.fn(async () => o.snapshot ?? ""),

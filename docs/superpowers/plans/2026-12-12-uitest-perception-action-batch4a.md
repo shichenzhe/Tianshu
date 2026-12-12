@@ -326,7 +326,7 @@ git commit -m "feat(uitest): PA 批4a Task 1——core schema 增五个 act 动�
 
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:76-97`（`PlaywrightLocatorLike`）、`:401-449`（`actStep` 及其头注释）
-- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（93 → 98；`:58` 的 `makeMockLocator` 加四个方法）
+- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（93 → 99；审阅修复轮补三条后 102；`:58` 的 `makeMockLocator` 加四个方法）
 - Test: `apps/tianshu-desktop/tests/uitest/uitest-tools.test.ts:117-135`（`makeLocator` 加四个方法——只为让替身页继续满足 `PlaywrightPageLike`，本任务不加用例）
 
 **Interfaces:**
@@ -337,6 +337,13 @@ git commit -m "feat(uitest): PA 批4a Task 1——core schema 增五个 act 动�
     - `async function pollResolve<T>(page: PlaywrightPageLike, frames: FramePath | undefined, timeoutMs: number, resolve: (scope: PlaywrightScopeLike) => Promise<T>): Promise<T | undefined>`——每轮重新解析作用域再跑 `resolve`；本轮抛错按未命中计（`UitestFrameError` 立即上抛）；窗尽返回 `undefined`。
     - `async function resolveWithWindow(page: PlaywrightPageLike, frames: FramePath | undefined, chain: LocatorChain, timeoutMs: number): Promise<PlaywrightLocatorLike>`——`pollResolve` + `resolveLocator`；窗尽抛 `Error("定位链未命中")`。
   - 失败文案新增一条：`拖拽目标定位链未命中`。
+
+> **执行期勘正（2026-12-12，审阅修复轮后的终态）**——上面 Produces 里 `pollResolve` 的参考体与拖拽对解析的写法以此为准：
+> - `pollResolve` 的探测以 `hit !== undefined` 为命中：`resolve` 返回 `undefined` 表示本轮未命中、继续轮询（JSDoc 已写明）。
+> - 拖拽对解析不走「闭包标志 + 手写 catch」，拆成三个都不超过 20 行的函数：`attemptDragPair(scope, step): Promise<DragPair | undefined>`（源未命中抛错、目标未命中返回 `undefined`）、`resolveDragPair(page, step): Promise<DragPair>`（`pollResolve` 成对轮询，窗尽交 `rejectDragMiss`）、`rejectDragMiss(page, step): Promise<never>`（窗尽后再探一轮：源未命中直抛「定位链未命中」，源命中才抛「拖拽目标定位链未命中」）。
+> - `actStep` 给 `runActAction` 传的是 `{ ...step, action: step.action }`——`ActStep` 不是按 `action` 判别的联合，按属性收窄不改 `step` 的类型。
+> - `source.dragTo(target as Locator)`：Playwright 的 `dragTo` 形参要完整的 `Locator` 类，最小面是 `Pick`，带说明注释的结构断言。
+> - 修复轮补三条钉子用例（frame 路径永久性错误首轮即拒绝；源窗内晚出现而目标始终未出现 → 同一窗、文案「拖拽目标定位链未命中」；frame 窗内晚出现 → 每轮重新解析作用域），驱动单测终态 102 条，Task 4 自 102 起。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -507,7 +514,7 @@ async function resolveDragPair(
 - [ ] **Step 4: 跑测试确认绿**
 
 Run: 同 Step 2。
-Expected: 1 个文件，99 条全绿（93 + 6）。
+Expected: 1 个文件，99 条全绿（93 + 6）；审阅修复轮补三条钉子后 102（见本任务开头的执行期勘正）。
 
 - [ ] **Step 5: 变异验证（结果写进报告）**
 
@@ -825,7 +832,7 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
 
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts`（`ACT_LOCATOR_TIMEOUT_MS` 之后加 `CAPTURE_LOCATOR_TIMEOUT_MS`；`extractStep`；`scrollStep`；`captureAria`；`makePlaywrightDriver` 里的 `locatorScreenshot`）
-- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（99 → 107；改写 `:1844` 一条）
+- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（102 → 110；改写「ariaSnapshot({ frames })：frame 未命中」那一条既有用例）
 
 **Interfaces:**
 - Consumes: Task 2 的 `pollResolve`、`resolveWithWindow`、`scrollStep`。
@@ -946,7 +953,7 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
   });
 ```
 
-把 `:1844` 的「ariaSnapshot({ frames })：frame 未命中 → 拒绝「定位链未命中」（runner 侧降级 undefined）」整条改写成（改名、改断言）：
+把「ariaSnapshot({ frames })：frame 未命中 → 拒绝「定位链未命中」（runner 侧降级 undefined）」那条既有用例（现 `:2012`）整条改写成（改名、改断言）：
 
 ```ts
   it("ariaSnapshot({ frames })：frame 窗内始终未出现 → 2 秒补捕窗尽才拒绝「定位链未命中」（窗内持续轮询）", async () => {
@@ -997,7 +1004,7 @@ git commit -m "test(uitest): PA 批4a Task 3——E2E 路径 P 之一：拖拽/�
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/uitest/playwright-driver.test.ts`
-Expected: 1 个文件，107 条里 7 条红（即时失败的几条：extract 晚出现、extract 主 frame 持续轮询、`locatorScreenshot` 晚出现、补捕晚出现、补捕窗尽、两条 scroll 的 hover 断言）；「路径永久性错误」与「不带 frames 的 scroll」两条是守护用例，本任务跑即绿。
+Expected: 1 个文件，110 条里 7 条红（即时失败的几条：extract 晚出现、extract 主 frame 持续轮询、`locatorScreenshot` 晚出现、补捕晚出现、补捕窗尽、两条 scroll 的 hover 断言）；「路径永久性错误」与「不带 frames 的 scroll」两条是守护用例，本任务跑即绿。
 
 - [ ] **Step 3: 实现**
 
@@ -1027,7 +1034,7 @@ async function scrollStep(
 - [ ] **Step 4: 跑测试确认绿**
 
 Run: 同 Step 2。
-Expected: 1 个文件，107 条全绿。
+Expected: 1 个文件，110 条全绿。
 
 - [ ] **Step 5: 变异验证（结果写进报告）**
 
@@ -1039,7 +1046,7 @@ Expected: 1 个文件，107 条全绿。
 
 - [ ] **Step 6: 类型检查、lint 与全量**
 
-Run: `npm run test:packages`，Expected: 43 个文件、714 条全绿（691 + Task 1 的 9 + Task 2 的 6 + 本任务的 8）。
+Run: `npm run test:packages`，Expected: 43 个文件、717 条全绿（691 + Task 1 的 9 + Task 2 的 9 + 本任务的 8）。
 Run: `npm run typecheck && npm run lint`，Expected: 0 错误。
 
 - [ ] **Step 7: 提交**
@@ -2206,7 +2213,7 @@ git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/�
 2. **重建共享包 dist**：`npm --prefix packages/tianshu-core run build`——server E2E 与 server jest 读的是 core dist，验收前在分支头上重建一次（桌面单测与桌面 E2E 直读源码，不依赖这一步）。
 3. **全量验收**（在分支头上）：
    - `npm run typecheck`、`npm run lint` → 0 错误。
-   - `npm run test:packages` → 43 个文件、714 条。
+   - `npm run test:packages` → 43 个文件、717 条。
    - `npm run test -w apps/tianshu-desktop -- tests/uitest/spec-export.test.ts tests/uitest/display.test.ts tests/uitest/uitest-tools.test.ts tests/uitest/step-forms.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/steps-editor.test.tsx tests/uitest/step-timeline.test.tsx` → 5 个改动文件 43 + 14 + 141 + 84 + 54 = 336 条，另两个文件照基线。
    - 桌面 E2E → `exit=0`、PASS 50。
    - server E2E（带两个环境变量）→「结果汇总：50/50 断言组通过」、`⑥-b` 4 条。

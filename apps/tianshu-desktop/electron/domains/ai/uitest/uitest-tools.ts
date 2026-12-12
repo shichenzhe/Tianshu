@@ -54,8 +54,8 @@
  *   命中多个、解析/计数抛错、frame 路径的永久性错误（UitestFrameError）
  *   立即失败不进窗；不定向（locators 与 frames 皆空）照旧零新增调用；
  * - PA 批 4a（Task 7，2026-12-12）：uitest_act 增 to / toRef（drag 的目标
- *   定位链——to 直供，toRef 按 ref 折算）；源与目标须在同一 frame，否则
- *   明确拒绝并指向 to 直供；动作枚举改引 core 的 ACT_ACTIONS（11 项）。
+ *   定位链——to 直供，toRef 按 ref 折算）；源与目标须在同一 frame（跨
+ *   frame 暂不支持）；动作枚举改引 core 的 ACT_ACTIONS（11 项）。
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -244,13 +244,16 @@ function isEnoent(cause: unknown): boolean {
   return (cause as NodeJS.ErrnoException | null)?.code === "ENOENT";
 }
 
+/** 解析失败的受控结果（判别联合的失败臂）：快照目标、按 ref 的定位目标、
+ *  drag 的目标三种解析共用（照 SessionResolution 先例） */
+type TargetFailure = { ok: false; result: ReturnType<typeof fail> };
+
 /** 快照目标解析结果（PA 批 1 Task 3）：ok=可取快照的 locator 面，
  *  targeted=是否定向（非空 locators，或非空 frames——PA 批 3 Task 3；
  *  Task 4 aria 表更新规则按此分支，execute 不重算——两处判定不漂移）；
- *  ok=false 时 result 为受控 fail（照 SessionResolution 先例） */
+ *  ok=false 时 result 为受控 fail */
 type SnapshotTargetResolution =
-  | { ok: true; targeted: boolean; target: AriaSnapshotFace }
-  | { ok: false; result: ReturnType<typeof fail> };
+  { ok: true; targeted: boolean; target: AriaSnapshotFace } | TargetFailure;
 
 /** 快照目标解析成功结果：locator 面统一在此转 AriaSnapshotFace */
 function snapshotTarget(
@@ -264,8 +267,10 @@ function snapshotTarget(
   };
 }
 
-/** 快照目标解析失败结果：受控 fail（文案由调用点给出） */
-function snapshotTargetFailure(message: string): SnapshotTargetResolution {
+/** 目标解析失败结果：受控 fail（文案由调用点给出）——快照目标、按 ref 的
+ *  定位目标、drag 的目标三种解析共用；返回类型是失败臂本身，三种判别
+ *  联合都收 */
+function targetFailure(message: string): TargetFailure {
   return { ok: false, result: fail(message) };
 }
 
@@ -372,9 +377,9 @@ async function pollSnapshotTarget(
   for (;;) {
     const attempt = await attemptSnapshotTarget(page, chain, frames);
     if (attempt.kind === "hit") return snapshotTarget(true, attempt.target);
-    if (attempt.kind === "fail") return snapshotTargetFailure(attempt.message);
+    if (attempt.kind === "fail") return targetFailure(attempt.message);
     if (Date.now() >= deadline) {
-      return snapshotTargetFailure(windowEndFailure(attempt.cause));
+      return targetFailure(windowEndFailure(attempt.cause));
     }
     await sleep(SNAPSHOT_TARGET_POLL_MS);
   }
@@ -683,17 +688,10 @@ function isFramePathUnknown(el: AriaElement): boolean {
 
 /** 按 ref 取到的定位目标（PA 批 4a）：act 的源 ref 与 drag 的 toRef 共用
  *  （refTargetOf 的产物）；frames 已过 scopedFrames（空数组与缺省同为
- *  undefined = 主 frame）；ok=false 时 result 为受控 fail（照
- *  SessionResolution 先例） */
+ *  undefined = 主 frame）；失败臂是 TargetFailure */
 type RefTarget =
   | { ok: true; locators: LocatorChain; frames: FramePath | undefined }
-  | { ok: false; result: ReturnType<typeof fail> };
-
-/** 取目标失败的受控结果（文案由调用点给出——照 snapshotTargetFailure；
- *  返回类型取 RefTarget 的失败臂，drag 的目标解析同样消费） */
-function refTargetFailure(message: string): Extract<RefTarget, { ok: false }> {
-  return { ok: false, result: fail(message) };
-}
+  | TargetFailure;
 
 /** drag 的 to / toRef 入参搭配检查（PA 批 4a）：跨字段约束 zod 表达不了，
  *  execute 在查 aria 表之前判——非 drag 带目标参数不静默忽略，drag 缺
@@ -715,21 +713,21 @@ function dragParamIssue(args: {
 }
 
 /** drag 的目标定位链（PA 批 4a；dragTargetOf 的产物）：to 缺省 = 没带目标
- *  参数（非 drag 动作）；ok=false 时 result 为受控 fail */
-type DragTarget =
-  | { ok: true; to: LocatorChain | undefined }
-  | { ok: false; result: ReturnType<typeof fail> };
+ *  参数（非 drag 动作）；失败臂是 TargetFailure */
+type DragTarget = { ok: true; to: LocatorChain | undefined } | TargetFailure;
 
-/** 拖拽的源与目标不在同一 frame 的受控文案（PA 批 4a）：驱动在同一个作用域
- *  内解析两端，跨 frame 的 toRef 无从表达——指向 to 直供。源直供时没有
- *  ref 可指名，只指名目标 */
+/** 拖拽的源与目标不在同一 frame 的受控文案（PA 批 4a）：驱动只在源所在的
+ *  frame 作用域内解析目标，跨 frame 的拖拽无从表达——真跨 frame 时改用 to
+ *  也是死路（目标在源的 frame 里找不到），所以「改用 to 直供」只对「其实
+ *  在同一 frame、只是 frames 写法与快照折算出的路径不一致」成立。源直供
+ *  时没有 ref 可指名，只指名目标 */
 function dragCrossFrameFailure(
   sourceRef: string | undefined,
   targetRef: string,
 ): string {
   const source =
     sourceRef === undefined ? "locators 直供的源" : `ref「${sourceRef}」`;
-  return `拖拽的源与目标须在同一 frame（${source} 与 ref「${targetRef}」不在同一 frame）——改用 to 直供目标定位链`;
+  return `拖拽的源与目标须在同一 frame（${source}与 ref「${targetRef}」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链`;
 }
 
 /** act 的成功回喂（PA 批 4a 起带 drag 的 toRef）：按 ref 的两端各指名、
@@ -781,14 +779,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
    *  定位链 */
   function refTargetOf(sessionId: number, ref: string): RefTarget {
     const el = ariaTable.get(sessionId)?.find((item) => item.ref === ref);
-    if (!el) return refTargetFailure(refMissFailure(ref));
+    if (!el) return targetFailure(refMissFailure(ref));
     if (isFramePathUnknown(el)) {
-      return refTargetFailure(framePathUnresolved(ref));
+      return targetFailure(framePathUnresolved(ref));
     }
     const locators = ariaToLocatorChain(el);
     // 元素带非空 frames（在 iframe 内）时直供要连 frames 一起给
     if (locators.length === 0) {
-      return refTargetFailure(
+      return targetFailure(
         refFoldFailureHint(ref, scopedFrames(el.frames) !== undefined),
       );
     }
@@ -796,9 +794,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   }
 
   /** drag 的目标定位链（PA 批 4a）：to 直供原样入步骤（驱动在源的作用域
-   *  内解析它）；toRef 经 refTargetOf 折算，且须与源在同一 frame（两边的
-   *  frames 都已归一：undefined = 主 frame）——不同 frame 即拒绝并指向 to
-   *  直供。不带 toRef 的调用恒 ok（to 原样，非 drag 动作为缺省） */
+   *  内解析它）；toRef 经 refTargetOf 折算，且须与源在同一 frame——两边
+   *  的 frames 都已归一（undefined = 主 frame），按 JSON 文本比对：源直供
+   *  时 frames 的写法须与快照折算出的路径一致，写法不同会被当成不同
+   *  frame 而拒绝（dragCrossFrameFailure）。不带 toRef 的调用恒 ok（to
+   *  原样，非 drag 动作为缺省） */
   function dragTargetOf(
     sessionId: number,
     args: { ref?: string; to?: LocatorChain; toRef?: string },
@@ -811,7 +811,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     const sameFrame =
       JSON.stringify(sourceFrames) === JSON.stringify(target.frames);
     if (!sameFrame) {
-      return refTargetFailure(dragCrossFrameFailure(args.ref, toRef));
+      return targetFailure(dragCrossFrameFailure(args.ref, toRef));
     }
     return { ok: true, to: target.locators };
   }
@@ -1043,7 +1043,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       toRef: z
         .string()
         .optional()
-        .describe("drag 的目标 ref（快照元素 ref，须与源在同一 frame）"),
+        .describe(
+          "drag 的目标 ref（快照元素 ref，须与源在同一 frame；源直供 locators + frames 时按文本比对，frames 须与快照折算出的 frame 路径写法一致）",
+        ),
     }),
     kind: "write",
     execute: async (ctx, args) => {

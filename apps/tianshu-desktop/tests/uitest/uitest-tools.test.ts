@@ -35,8 +35,8 @@
  * 那条（PA 批 3 终审修复波）；顶层 afterEach 兜底恢复真实计时器（伪造
  * 计时器不外溢到后续用例）。PA 批 4a（Task 7，2026-12-12）：uitest_act
  * 的 drag 目标参数 to / toRef——直供、按 ref 折算（源与目标须在同一
- * frame，跨 frame 明确拒绝并指向 to 直供）、动作枚举单份 ACT_ACTIONS、
- * 轨迹里的 drag 步带 to（键序 locators → to → frames），9 条新用例。
+ * frame，跨 frame 明确拒绝）、动作枚举单份 ACT_ACTIONS、轨迹里的 drag
+ * 步带 to（键序 locators → to → frames），10 条新用例。
  */
 import {
   existsSync,
@@ -1466,6 +1466,23 @@ describe("uitest_act", () => {
     expect(page.innerButton.dragTo).toHaveBeenCalledWith(page.innerButton);
   });
 
+  it("PA 批 4a：drag 源按 ref、目标直供 to → 目标在源所在的 frame 内解析，回喂只指名源 ref", async () => {
+    const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      ref: "f5e2",
+      to: [{ by: "role", role: "button", name: "回收站" }],
+      timeoutMs: 300,
+    });
+    expect(toolResultText(out)).toBe("已执行 drag（ref f5e2）");
+    expect(page.scope.getByRole).toHaveBeenCalledWith("button", {
+      name: "回收站",
+    });
+    expect(page.innerButton.dragTo).toHaveBeenCalledWith(page.innerButton);
+    expect(page.getByRole).not.toHaveBeenCalled();
+  });
+
   it("PA 批 4a：drag 的源与目标不在同一 frame → fail 指明，不执行", async () => {
     const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
     const { byName } = await prepared(page);
@@ -1476,9 +1493,10 @@ describe("uitest_act", () => {
       timeoutMs: 300,
     });
     expect(isToolError(byRef)).toBe(true);
-    expect(toolResultText(byRef)).toContain("拖拽的源与目标须在同一 frame");
-    expect(toolResultText(byRef)).toContain("改用 to 直供目标定位链");
-    // 源直供在主 frame、toRef 在框内——同样拒绝
+    expect(toolResultText(byRef)).toContain(
+      "拖拽的源与目标须在同一 frame（ref「e5」与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
+    );
+    // 源直供在主 frame、toRef 在框内——同样拒绝（源没有 ref 可指名）
     const mixed = await byName("uitest_act").execute(CTX, {
       action: "drag",
       locators: [{ by: "role", role: "button" }],
@@ -1486,21 +1504,26 @@ describe("uitest_act", () => {
       timeoutMs: 300,
     });
     expect(isToolError(mixed)).toBe(true);
-    expect(toolResultText(mixed)).toContain("拖拽的源与目标须在同一 frame");
+    expect(toolResultText(mixed)).toContain(
+      "拖拽的源与目标须在同一 frame（locators 直供的源与 ref「f5e4」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链",
+    );
     expect(page.innerButton.dragTo).not.toHaveBeenCalled();
   });
 
   it("PA 批 4a：直供 locators + frames 与 toRef 所在 frame 一致 → 允许", async () => {
     const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
     const { byName } = await prepared(page);
+    // 与上一条 mixed 子场景同一组 locators，只多一个 frames（写法同快照折算
+    // 出的路径）——差别只在 frames，结果就从拒绝变成放行
     const out = await byName("uitest_act").execute(CTX, {
       action: "drag",
-      locators: [{ by: "css", selector: "#item" }],
+      locators: [{ by: "role", role: "button" }],
       frames: [[{ by: "css", selector: "#outer" }]],
       toRef: "f5e4",
       timeoutMs: 300,
     });
-    expect(toolResultText(out)).toContain("已执行 drag");
+    expect(toolResultText(out)).toContain("已执行 drag（toRef f5e4）");
+    expect(page.innerButton.dragTo).toHaveBeenCalledWith(page.innerButton);
   });
 
   it("PA 批 4a：toRef 未命中 aria 表 → fail 提示先 snapshot", async () => {
@@ -1525,9 +1548,14 @@ describe("uitest_act", () => {
       .byName("uitest_open")
       .execute(CTX, { url: "https://example.com/" });
     await harness.byName("uitest_snapshot").execute(CTX, {});
-    await harness
-      .byName("uitest_act")
-      .execute(CTX, { action: "drag", ref: "f5e2", toRef: "f5e4" });
+    // 带短窗：这一步回归时 300ms 内就以可读文案失败（不带则等满缺省 10 秒
+    // 定位窗，超出用例 5 秒上限、只报超时）
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "drag",
+      ref: "f5e2",
+      toRef: "f5e4",
+      timeoutMs: 300,
+    });
     const out = await harness.byName("uitest_save_case").execute(CTX, {
       name: "框内拖拽",
       baseUrl: "https://example.com",
@@ -1542,6 +1570,7 @@ describe("uitest_act", () => {
       locators: [{ by: "role", role: "button", name: "条目" }],
       to: [{ by: "role", role: "button", name: "回收站" }],
       frames: [[{ by: "css", selector: "#outer" }]],
+      timeoutMs: 300,
     });
     expect(Object.keys(steps[1])).toEqual([
       "kind",
@@ -1549,6 +1578,7 @@ describe("uitest_act", () => {
       "locators",
       "to",
       "frames",
+      "timeoutMs",
     ]);
   });
 });

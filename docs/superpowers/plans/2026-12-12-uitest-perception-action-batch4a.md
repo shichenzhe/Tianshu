@@ -1896,8 +1896,10 @@ git commit -m "feat(uitest): PA 批4a Task 7——会话工具 uitest_act 增 to
 - Produces:
   - `export type PickChain = "locators" | "to";`
   - `export type PickHintHandler = (hintIndex: number, chain?: PickChain) => void;`（第二参缺省 `"locators"`——extract / expect / wait 三个表单与 `LocatorChainEditor` 的单参写法都不用改）。
-  - `CaseDetailView.tsx` 模块私有：`function spliceHint(chain: LocatorChain, hintIndex: number, picked: LocatorChain): LocatorChain`（替换式回填）与 `function withPickedDragTarget(step: UitestStep, hintIndex: number, picked: LocatorChain): UitestStep | null`（非 drag 步或行号越界 → `null`）。
+  - `CaseDetailView.tsx` 模块私有：`function spliceHint(chain: LocatorChain, hintIndex: number, picked: LocatorChain): LocatorChain`（替换式回填）与 `function withPickedDragTarget(step: UitestStep, hintIndex: number, picked: LocatorChain): UitestStep | null`（`step.to` 缺失或行号越界 → `null`——`to` 只属于 drag，非 drag 步没有 `to`）。
   - i18n：`editor.fieldDragTo`（「拖拽目标」/「Drop target」）、`editor.reasonDragTo`（「缺少拖拽目标定位」/「Missing drop target locator」）。
+
+> **执行期勘正（2026-12-12，实现者回报后的终态）**：①Step 3 里「源定位链编辑器传 `(hintIndex) => onPick(hintIndex, "locators")`」是笔误——源行照旧直接透传 `onPick`（不带第二参，缺省即 `locators`；用例标题「源定位行不带第二参」、Interfaces、Step 4 的预期都如此，既有用例 `steps-editor.test.tsx:480` 严格断言单参调用），Step 3 已改。②`withPickedDragTarget` 只留结构守卫（`step.to` 缺席或行号越界 → `null`）——原稿的「非 drag 步」判定在所有可达路径上都被结构守卫覆盖（切离 drag 时 `to` 键已删），没有用例能钉，Step 5 的变异 3 因此存活；Interfaces 与变异清单已改。③`stepIncompleteReason` 的 act 分支按 eslint `no-case-declarations`（error 级）加块 `{}`。④`DragTargetField` 的 props 抽成 `DragTargetFieldProps`（内联 23 行超 20 行口径）；`CaseDetailView.tsx` 另有一个模块私有助手 `replaceStepAt`（to 分支与 locators 分支共用的「换第 stepIndex 步」）。⑤`case-detail-view.test.tsx` 的 `enterEdit` 从 describe 内提到模块级（新 describe 要调它）。⑥Step 2 的红是 11 条而不是 10 条：`step-forms.test.tsx` 的「完整度：层内 hint 值空 → reasonFrameValue；空层 → reasonFrameLevel；区块不显示的形态不查」里有一条既有断言（scroll + frames 值空 → `null`）与「闸照查 frames」直接互斥，期望值改成 `reasonFrameValue`（`it` 计数不变，仍是 84）。Step 5 变异 2 实际红 4 条（另有两条闸随区块的连带）。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -2130,7 +2132,7 @@ describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/step-forms.test.tsx tests/uitest/case-detail-view.test.tsx`
-Expected: 2 个文件；step-forms 里新增 6 条红 + 改写的那条红（切到 scroll 仍清 frames），case-detail-view 里新增 2 条红 + 改写的那条红（frames 没写进去）。
+Expected: 2 个文件；step-forms 里新增 6 条红 + 改写的两条红（切到 scroll 仍清 frames；scroll + frames 值空原断言 `null`——见本任务开头的执行期勘正 ⑥），case-detail-view 里新增 2 条红 + 改写的那条红（frames 没写进去）。
 
 - [ ] **Step 3: 实现**
 
@@ -2169,7 +2171,7 @@ function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
 }
 ```
 
-- `ActForm`：`onPick?: PickHintHandler`；源定位链编辑器传 `(hintIndex) => onPick(hintIndex, "locators")`；其后、所在框架区块之前，`step.action === "drag"` 时渲染新子组件 `DragTargetField({ step, onChange, onPick })`——`<Field id=… label={t("uitest:editor.fieldDragTo")}>` 包第二个 `LocatorChainEditor`（`chain={step.to ?? []}`、`onChange={(to) => onChange({ ...step, to })}`、`onPick` 透传 `PickHintHandler`）。`StepFormBody` 的 `onPick` 类型（`:1272`）同步成 `PickHintHandler`（extract / expect / wait 三个表单保持单参类型）。
+- `ActForm`：`onPick?: PickHintHandler`；源定位链编辑器照旧直接透传 `onPick`（不带第二参——缺省即 `locators`）；其后、所在框架区块之前，`step.action === "drag"` 时渲染新子组件 `DragTargetField({ step, onChange, onPick })`——`<Field id=… label={t("uitest:editor.fieldDragTo")}>` 包第二个 `LocatorChainEditor`（`chain={step.to ?? []}`、`onChange={(to) => onChange({ ...step, to })}`、`onPick` 透传 `PickHintHandler`）。`StepFormBody` 的 `onPick` 类型（`:1272`）同步成 `PickHintHandler`（extract / expect / wait 三个表单保持单参类型）。
 - `PickHintHandler` 改成两参签名（见 Interfaces）。
 - 注释改准（批 3 遗留的 Minor-5 与本批带出的三处）：头注释 `:30-33` 的「act 切到 scroll 清全部…」改成现状；同处「完整路径的保留，运行与摘要都忽略它」改成「断言执行面与摘要忽略它，失败步补捕与插值仍按它取 frame」；`:736-740` 的「对 expect 而言『出区块』与『matcher 消费定位』等价」改成「并不完全等价——带 locators 的 screenshot 消费定位但不出区块」；`:835-837` 去掉「与 switchActAction 同口径」（act 切换已不清 frames）。`ActForm` 里的行内注释「切到 scroll 即清 frames」「scroll 不进 frame——不出所在框架区块」删掉。
 
@@ -2188,7 +2190,7 @@ Expected: 全绿（`onPick` 签名多了一个可选参数，这三个文件的�
 
 - `switchActAction` 恢复「切到 scroll 清 frames」→ 改写的 scroll 那条红。
 - `formShowsFrameBlock` 的 act 分支改回 `step.action !== "scroll"` → 同一条红（区块不出）与 case-detail-view 改写的那条红。
-- `withPickedDragTarget` 去掉 `step.action === "drag"` 判定 → 「拾取进行中把 drag 切成 click」红。
+- `withPickedDragTarget` 去掉越界守卫（`to` 缺席也写入）→ 「拾取进行中把 drag 切成 click」红。
 - `stepIncompleteReason` 去掉 `dragTargetReason` → 完整度那条红。
 
 Run: `npm run typecheck && npm run lint`，Expected: 0 错误。
@@ -2215,6 +2217,7 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 > - **台账新增（各一条，P3 级）**：⑥「带显式 `timeoutMs` 的 act 步（PA 批 4a 之后同样落在带 locators 的视觉断言步；extract 步 schema 里没有 `timeoutMs` 字段，不受影响）在真跑里定位未命中时，驱动的窗尽拒绝与 runner 的同界定时器（`runner.ts` 的 act 分支走 `limit`、无宽限；expect 有 `EXPECT_GRACE_MS = 1_000`）同刻到期，runner 先到——detail 是「步骤超时（Nms）」而不是「定位链未命中」。main 上就有的存量行为；race 不取消驱动调用。可选修法是给 act 的 race 加 expect 同款宽限（会改既有六动作在「显式 timeoutMs + 定位未命中」下的失败 detail，待用户定夺）。wait 步同形未核实。」⑦「桌面 typecheck 门不含 `tests/uitest/*.ts`：`tsconfig.json` 只含 `src-react` 与 `electron`，`tsconfig.witness.json` 只圈 `tests/uitest/**/*.tsx`，`tsconfig.e2e.json` 只圈两个 E2E 入口——`.ts` 单测里的类型错误对 `npm run typecheck` 不可见（PA 批 4a 的 display 用例里 2 条 TS2345 就是带着「typecheck 0」过的一轮审阅）。把 witness 的 include 扩到 `tests/uitest/**/*.ts` 之前要先清掉既有的类型诊断（`spec-export.test.ts` 的 `code: string | null` 直传 `expectLine`、`uitest-tools.test.ts` 的 `createCase.mock.calls[0][0]` 读法）。」
 > - **spec 里写明固定窗的连带后果**（§6 或 §14，按内容归位）：⑧带 frames 的 scroll 之后指针留在 frame 内——紧随其后的不带 frames 的 scroll 会滚在该 frame 内而不是主页面（hover 的固有副作用）；⑨race 不取消驱动调用：视觉步的窗内晚命中会在后续步骤执行期间真的截图（自带 scrollIntoView），`stopOnFailure=false` 时落在页面上（act / expect 早有同类形态）；⑩被窗吞掉的错误：除 `UitestFrameError` 外全按未命中计（含非法选择器、Target closed）——非法选择器的 extract 现在等满 10 秒且只报「定位链未命中」（与 act / expect 既有口径一致；失败分类里这两句中文文案都归 `unknown`）；⑪hover 可操作性未实测：目标中心被非后代关系的浮层遮住时 hover 会等到动作超时才失败——本批没有用例覆盖，列为待核实。
 > - **实现者的一次性探针结论**（供 §0.3「实测依据」参考）：FrameLocator 在 iframe 的 src 文档提交前解析不到它的 body——带 frames 的失败步补捕解析 body 天然等到真文档（三组共 95 次探针无一次取到空文档）。
+> - **（执行期追加二，Task 7 / Task 8 审阅后）**：⑫`apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts:89-96` 的 `PickResult.frames` 注释仍把「act 的 scroll」列为「表单不出区块、frames 不落」的例子——同步成现状（只改注释）。⑬spec 里「编辑器不给 scroll 提供框架区块 / 不出区块」的说法不止 §5 与 §11 两处（Task 8 的实现者数到 :269、:276、:558、:559 四行）——全文搜「不出区块」「scroll」逐处核对；§17 里批 3 裁定的历史原文不改写，翻转记在新增的批 4a 一组里。
 
 **Interfaces:**
 - Consumes: Task 1–8 的终态；本计划「计划层裁定」16 条与「写计划时的实测依据」。
@@ -2222,7 +2225,7 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 
 - [ ] **Step 1: 改 spec**
 
-- **§6**：标「PA 批 4a 已落地」，正文改成终态——`to` 只属于 drag（两条 refine，键序 `locators → to → frames`）；会话工具另有 `toRef`（目标须与源同 frame，否则拒绝并提示改用 `to`）；drag 窗尽文案分源 / 目标两种；scroll 带 frames 走 `hover` + `wheel`；导出形态五个新动作与带 frames 的 scroll。
+- **§6**：标「PA 批 4a 已落地」，正文改成终态——`to` 只属于 drag（两条 refine，键序 `locators → to → frames`）；会话工具另有 `toRef`（目标须与源同 frame，否则拒绝——文案说明跨 frame 的拖拽暂不支持，两者确在同一 frame 时改用 `to` 直供；PA 批 4a Task 7 审阅后定稿）；drag 窗尽文案分源 / 目标两种；scroll 带 frames 走 `hover` + `wheel`；导出形态五个新动作与带 frames 的 scroll。
 - **§4 :202**：插值那句标已落地。
 - **§5、§11 的两处**「编辑器不给 scroll 提供框架区块」改成「scroll 自 4a 起进 frame：出区块、闸照查、切换动作不清 `frames`」。
 - **§12 批次表**：批 4 的 4a 标已落地；4b（上传，PA5）、4c（对话框与下载，PA6）标「待写计划」。

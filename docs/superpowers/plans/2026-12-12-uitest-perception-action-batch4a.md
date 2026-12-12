@@ -1503,7 +1503,7 @@ describe("stepSummaryText 的 drag 与 wait 网络态（PA 批 4a）", () => {
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/spec-export.test.ts tests/uitest/display.test.ts`
-Expected: 2 个文件；spec-export 新增 4 条红（前三条产物缺新分支或 `error` 不含预期文案、第四条没有 hover 行），display 新增第 1、2、4 条红（drag 摘要少目标、check 摘要缺）、第 3 条绿（守护）。
+Expected: 2 个文件；spec-export 新增 4 条里 3 红 1 绿（第 1 条产物是占位注释、第 2 条 drag 没有代码、第 4 条没有 hover 行；第 3 条「drag 缺 to 不出代码」是守护用例，跑即绿）；display 新增 4 条里 2 红 2 绿（第 1 条 drag 摘要少目标、第 4 条 wait 网络态文案失真；第 2 条 check 摘要与第 3 条 scroll 带 frames 的前缀是守护用例——现实现已给出正确摘要，跑即绿）。
 
 - [ ] **Step 3: 实现**
 

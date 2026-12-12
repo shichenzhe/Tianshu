@@ -218,8 +218,9 @@
  *   ⑩按 ref 拖拽（PA 批 4a Task 7）不在独立 context 里直跑步骤，而借路径
  *   C 的真 UitestHost 工具直调装配（调用点在路径 C 作用域里 runPathORef
  *   之后）验证会话工具的 toRef：/dnd 上框内两个 ref 之间的拖拽落在框内、
- *   顶层同名诱饵未动；源在顶层、目标在框内时被明确拒绝（改用 to 直供）；
- *   保存后的拖拽步带 to（toRef 折算成 role 定位）与 frames。
+ *   顶层同名诱饵未动；源在顶层、目标在框内时被明确拒绝（文案说明跨 frame
+ *   的拖拽暂不支持）；保存后的拖拽步带 to（toRef 折算成 role 定位）与
+ *   frames。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的

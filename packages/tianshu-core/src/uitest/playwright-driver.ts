@@ -75,8 +75,10 @@
  * 步骤的 timeoutMs 收窄，与 runner 的同界定时器不再同界。三处里只有
  * 元素级截图会撞上：步骤 timeoutMs 短于 10 秒窗时 runner 的定时器先
  * 到，该步以「步骤超时」结算（race 不取消驱动调用，窗内的轮询照常
- * 走完）；extract 步没有 timeoutMs 字段，补捕在步骤结算之后才跑、不
- * 经 race。
+ * 走完）；extract 步没有 timeoutMs 字段——同界定时器撞不上它，但预算
+ * 余量短于窗长且未命中时仍由 runner 的预算定时器先结算，detail 是
+ * 「步骤超时（预算耗尽，剩余 Nms）」（4a 之前 extract 即时失败、撞不上
+ * 这条路）；补捕在步骤结算之后才跑、不经 race。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
  * 最小结构面：方法简写声明保留参数双变（真实 Page 的 getByRole(role:
  * AriaRole) 等收窄参数不影响结构可赋值，测试侧另有编译期见证）；测试

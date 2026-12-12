@@ -9,10 +9,13 @@
  *   press(value 当键名)/hover 直调 locator 方法（命中后仍走 Playwright
  *   actionable auto-wait，本层不另传 timeout）；scroll 走 page.mouse.wheel
  *   (0, value 数值化缺省 400)（像素量；locator 仍先经同一轮询窗解析，
- *   随动作一并校验定位链有效）；PA 批 4a（2026-12-12）增 dblclick/
- *   rightclick（click({ button: "right" })）/check/uncheck 同名直调，与
- *   drag——源与目标（step.to）在同一轮询窗、同一作用域内成对解析
- *   （resolveDragPair）后 source.dragTo(target)；
+ *   随动作一并校验定位链有效；带 frames 时还先 hover 它——见下文 PA 批
+ *   4a 条）；PA 批 4a（2026-12-12）增 dblclick/rightclick（click
+ *   ({ button: "right" })）/check/uncheck 同名直调，与 drag——源与目标
+ *   （step.to）在同一轮询窗、同一作用域内成对解析（resolveDragPair）后
+ *   source.dragTo(target)。窗尽文案两种：源（或 frame 路径）未命中抛
+ *   「定位链未命中」（与单目标动作同文案，resolveLocator 直抛），源命中
+ *   而目标未命中抛「拖拽目标定位链未命中」；
  * - expect：十 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
  *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
  *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
@@ -42,11 +45,13 @@
  *   四执行面与元素级截图、失败步补捕按步骤 frames（FramePath——外层 →
  *   内层每层一条定位链指向 iframe）经 resolveScope 逐层
  *   resolveLocator(scope, level).contentFrame() 进 frame，在作用域内
- *   解析定位链（resolveInScope）；act 与 wait(selector) 每轮轮询重新
- *   解析作用域（iframe 晚渲染、被重建照常；extract、元素级截图与失败步
- *   补捕自 PA 批 4a 起同样轮询）；frames 缺省/空数组 = page
- *   本身、零定位调用，执行面与此前逐字节等值；expect 的 url/title 与
- *   wait 的非 selector 各态忽略 frames（照 locators 宽容先例）；
+ *   解析定位链。解析分两路（见 resolveInScope / pollResolve 头注释）：
+ *   expect 的定位类探测与 wait(selector) 走单次解析 resolveInScope，由
+ *   各自的轮询每轮重新调用（iframe 晚渲染、被重建照常）；act（含
+ *   drag）、extract、元素级截图与失败步补捕的轮询窗走 pollResolve，
+ *   每轮重新解析作用域（后三处自 PA 批 4a 起）；frames 缺省/空数组 =
+ *   page 本身、零定位调用，执行面与此前逐字节等值；expect 的 url/title
+ *   与 wait 的非 selector 各态忽略 frames（照 locators 宽容先例）；
  * - PA2 frame 路径永久性错误（UitestFrameError——轮询不吞、立即上抛，
  *   runner 侧该步 failed 且不经 not 反转）：替身 locator 缺 contentFrame
  *   （驱动不支持）；某层命中多个元素（strict mode violation——实测
@@ -54,16 +59,21 @@
  *   进入后首查 body 抛错（层元素不是 iframe）。层未命中仍是普通的
  *   「定位链未命中」（iframe 晚渲染属轮询中间态）。
  * - PA 批 4a（2026-12-12）定位轮询窗补齐与 frame 内滚动：extract 与
- *   元素级截图的定位解析纳入 act 同一扇轮询窗（resolveWithWindow，窗长
- *   取 act 的缺省窗 ACT_LOCATOR_TIMEOUT_MS）——此前是单次解析，SPA 晚
- *   插入 iframe 后紧接的取值/截图立刻以「定位链未命中」失败；带 frames
- *   的失败步补捕另用短窗 CAPTURE_LOCATOR_TIMEOUT_MS（2 秒——补捕在
- *   失败之后才跑，窗短免得拖长每个失败步的收尾）；三处的 frame 路径
- *   永久性错误仍即时上抛。act scroll 带 frames 时先 hover 框内目标把
- *   指针移进 frame 再 page.mouse.wheel（滚轮落在该 frame 内指针处的
- *   滚动容器）；不带 frames 不 hover，调用形状与此前逐字一致。
+ *   元素级截图的定位解析由单次改为轮询窗（resolveWithWindow——窗长与
+ *   口径见其头注释），此前 SPA 晚插入 iframe 后紧接的取值/截图立刻以
+ *   「定位链未命中」失败；带 frames 的失败步补捕另用短窗
+ *   CAPTURE_LOCATOR_TIMEOUT_MS（2 秒——补捕在失败之后才跑，窗短免得
+ *   拖长每个失败步的收尾）；三处的 frame 路径永久性错误仍即时上抛。
+ *   act scroll 带 frames 时先 hover 框内目标把指针移进 frame 再
+ *   page.mouse.wheel（滚轮落在该 frame 内指针处的滚动容器）；不带
+ *   frames 不 hover，调用形状与此前逐字一致。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
- * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
+ * timeout（避免双重限时语义）。act（含 drag）/expect/wait(selector) 的
+ * 轮询窗取 step.timeoutMs，轮询 deadline 与 race 同界先到先停；PA 批 4a
+ * 补的三处窗（extract、元素级截图、带 frames 的补捕）窗长固定、不随
+ * 步骤的 timeoutMs 收窄，与 runner 的同界定时器不再同界——步骤
+ * timeoutMs 短于窗长时 runner 的定时器先到，该步以「步骤超时」结算
+ * （race 不取消驱动调用，窗内的轮询照常走完）。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
  * 最小结构面：方法简写声明保留参数双变（真实 Page 的 getByRole(role:
  * AriaRole) 等收窄参数不影响结构可赋值，测试侧另有编译期见证）；测试
@@ -460,9 +470,15 @@ async function resolveInScope(
   return resolveLocator(await resolveScope(page, frames), chain);
 }
 
-/** 定位链解析纳入轮询窗（PA 批 4a）：pollResolve + resolveLocator——窗尽
- *  抛「定位链未命中」（与 resolveLocator 直抛逐字一致——既有测试/错误
- *  分类依赖） */
+/** 定位链解析纳入轮询窗（PA 批 4a）：pollResolve + resolveLocator——
+ *  元素/iframe 晚渲染是轮询中间态，窗尽才抛「定位链未命中」（与
+ *  resolveLocator 直抛逐字一致——既有测试/错误分类依赖）；窗内 resolve
+ *  自身抛错按本轮未命中计（frame 路径永久性错误 UitestFrameError 除外，
+ *  立即上抛）。窗长由调用方给：act 取 step.timeoutMs（缺省
+ *  ACT_LOCATOR_TIMEOUT_MS）；extract 与元素级截图固定取
+ *  ACT_LOCATOR_TIMEOUT_MS——与 act 的缺省窗同一扇，这两个调用面没有可
+ *  按步调的 timeoutMs（extract 步 schema 无此字段，元素级截图只有定位链
+ *  与 frames 两参）；带 frames 的失败步补捕取 CAPTURE_LOCATOR_TIMEOUT_MS */
 async function resolveWithWindow(
   page: PlaywrightPageLike,
   frames: FramePath | undefined,
@@ -543,9 +559,12 @@ async function rejectDragMiss(
  * （文案与 resolveLocator 直抛逐字一致——既有测试/错误分类依赖）。窗内
  * 命中后 click/fill 等动作仍走 Playwright actionable auto-wait（本层不向
  * locator 动作另传 timeout，避免双重限时语义）；scroll 分支同经轮询窗
- * （统一语义：动作前定位链必须有效）。drag 不走单目标解析：源与目标经
- * resolveDragPair 在同一轮询窗、同一作用域内成对解析后
- * source.dragTo(target)。
+ * （统一语义：动作前定位链必须有效；带 frames 时命中后先 hover 再滚轮，
+ * 见 scrollStep）。drag 不走单目标解析：源与目标经 resolveDragPair 在
+ * 同一轮询窗、同一作用域内成对解析后 source.dragTo(target)。窗尽文案
+ * 两种：源（或 frame 路径）未命中抛「定位链未命中」（与单目标动作同
+ * 文案），源命中而目标未命中抛「拖拽目标定位链未命中」
+ * （rejectDragMiss）。
  */
 async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
   if (step.action === "drag") {
@@ -936,9 +955,7 @@ function truncateText(text: string): string {
  * extract 定向取文：resolveLocator 后 innerText（子树文本）；空白/不可读
  * 回退 inputValue（input 类元素 innerText 为空串）；无 locators 按整页
  * body。统一截断 EXTRACT_TEXT_MAX_CHARS。PA 批 4a（2026-12-12）：定位
- * 解析经 resolveWithWindow 纳入 act 同一扇轮询窗（窗长取
- * ACT_LOCATOR_TIMEOUT_MS——extract 步无 timeoutMs 字段，不可按步调）
- * ——元素/iframe 晚渲染是轮询中间态，窗尽才判「定位链未命中」。
+ * 解析经 resolveWithWindow 纳入轮询窗（窗长与口径见其头注释）。
  */
 async function extractStep(
   page: PlaywrightPageLike,
@@ -1167,8 +1184,7 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // 方法恒在（照 applyNetMocks「能力缺失内层快速抛错」先例，UitestDriver
     // 接口的 ? 是给替身 driver 的豁免，非本装配的条件键）。PA2：带
     // frames 时在 frame 作用域内解析（第二参）。PA 批 4a（2026-12-12）：
-    // 定位解析经 resolveWithWindow 纳入 act 同一扇轮询窗（窗长取
-    // ACT_LOCATOR_TIMEOUT_MS），窗尽才判「定位链未命中」
+    // 定位解析经 resolveWithWindow 纳入轮询窗（窗长与口径见其头注释）
     locatorScreenshot: async (chain, frames) => {
       const locator = await resolveWithWindow(
         page,

@@ -88,12 +88,15 @@ export interface PickResult {
   value?: string;
   /** 拾取目标所在的 frame 路径（PA 批 3 Task 8 只定契约——录制器 frame
    *  上下文属 PA 批 5，本字段届时由生产侧填；渲染层回填口径：载荷带
-   *  frames 才写（[] 即删键），不带不动步骤既有的 frames。例外：目标步骤
-   *  的表单不出「所在框架」区块时——act 的 scroll、expect 的 url / title /
-   *  screenshot、wait 的非 selector 态（判据 formShowsFrameBlock，渲染层
-   *  `src-react/domains/ai/uitest/lib/frames-usage.ts`）——载荷的 frames 不落
-   *  （不写也不删）：落上去的 frames 在表单里看不见也删不掉；定位链照常
-   *  回填 */
+   *  frames 才写（[] 即删键），不带不动步骤既有的 frames。例外两处载荷的
+   *  frames 不落（不写也不删）：①目标步骤的表单不出「所在框架」区块时
+   *  ——expect 的 url / title / screenshot、wait 的非 selector 态（判据
+   *  formShowsFrameBlock，渲染层
+   *  `src-react/domains/ai/uitest/lib/frames-usage.ts`；act 自 PA 批 4a
+   *  Task 8 起各动作恒出区块，含 scroll，不在此列）——落上去的 frames 在
+   *  表单里看不见也删不掉；②PA 批 4a Task 8：回填到 drag 目标定位链
+   *  step.to 时——目标与源同 frame，落上去会盖掉源的路径。两种例外下
+   *  定位链照常回填 */
   frames?: FramePath;
 }
 

@@ -124,7 +124,10 @@ export interface UitestDriver {
    * 分支消费；缺失时视觉步 failed 指名（照 ariaSnapshot? 先例）。
    * PA2（2026-12-10）可选第二参 frames（FramePath）：步骤带非空 frames
    * 时在 frame 作用域内解析 chain，缺省/空数组时单参调用（形状与此前
-   * 逐字一致）；层未命中/不可进入即时抛错——视觉步 failed（无轮询窗）
+   * 逐字一致）；解析抛错——视觉步 failed。PA 批 4a（2026-12-12）起定位
+   * 解析有轮询窗（窗长 ACT_LOCATOR_TIMEOUT_MS，10 秒——playwright-driver
+   * 的 resolveWithWindow）：层未命中等窗尽才抛「定位链未命中」；frame
+   * 路径永久性错误（UitestFrameError，不可进入等）仍即时上抛
    */
   locatorScreenshot?(chain: LocatorChain, frames?: FramePath): Promise<Buffer>;
   /**

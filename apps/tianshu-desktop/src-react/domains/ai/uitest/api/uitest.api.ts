@@ -142,7 +142,7 @@ export interface UitestStepRow {
   stepIndex: number;
   /** goto | act | extract | expect | wait | screenshot */
   stepKind: string;
-  /** act 细分：click/fill/select/press/hover/scroll */
+  /** act 十一动作（枚举单份 `ACT_ACTIONS`） */
   action: string | null;
   status: UitestStepStatus;
   /** 断言 diff 摘要 / 错误分类与消息 / extract 抽取 JSON */

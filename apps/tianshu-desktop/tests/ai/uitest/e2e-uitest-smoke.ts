@@ -4,8 +4,9 @@
  * 增路径 H；工程版批 2 Task 7 增路径 I；工程版批 3 Task 6 增路径 J；
  * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L；工程版批 6
  * Task 7 增路径 M；PA 批 2 Task 5 增路径 O；PA 批 3 Task 9 把路径 C 的
- * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站）：
- * 真浏览器端到端验证——单进程跑完十五条路径，退出码即结果：
+ * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
+ * PA 批 4a Task 3 增路径 P）：
+ * 真浏览器端到端验证——单进程跑完十六条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -199,6 +200,15 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
+ *
+ * - 路径 P PA 批 4a 动作面四场景（PA 批 4a Task 3 收口门，spec 2026-12-10
+ *   §15）：自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由
+ *   路径 O 覆盖）与独立 context，直跑 runTestSteps + makePlaywrightDriver
+ *   （路径 A 同形状）——①拖拽 / 双击 / 右键：三个标记只有对应事件才会
+ *   出现（普通 click 拿不到）；②勾选幂等：check / uncheck 各连做两次仍
+ *   落在目标态（映射成 click 会翻回去）；③拖拽目标缺失：源在、目标不在
+ *   时等满缺省定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」；
+ *   ④框内拖拽：源与目标在同一个 frame 内解析，顶层同 id 的诱饵原样未动。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -5410,6 +5420,297 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
   }
 }
 
+// —— 路径 P：PA 批 4a 动作面 ——
+
+type StepRun = Awaited<ReturnType<CoreModule["runTestSteps"]>>;
+
+/** 路径 P 的通用断言：整跑与每一步都得 passed，否则带未通过步的 detail 红 */
+function expectStepsPassed(run: StepRun, label: string, what: string): void {
+  const bad = run.outcomes.filter((outcome) => outcome.status !== "passed");
+  if (run.status !== "passed" || bad.length > 0) {
+    fail(
+      label,
+      `期望${what}，实为 status=${run.status}；未通过的步：${JSON.stringify(bad)}`,
+    );
+  }
+}
+
+/** 路径 P 的场景内断言：不成立即红，detail 带实际值 */
+function expectPathP(
+  label: string,
+  what: string,
+  ok: boolean,
+  actual: unknown,
+): void {
+  if (!ok) {
+    fail(label, `期望${what}，实为：${JSON.stringify(actual)}`);
+  }
+}
+
+/** 拖拽组（三处同形）：可拖拽的「条目」按钮 + 「回收站」按钮 + 标记 #log；
+ *  drop 把标记写成 mark。两端都用 button——快照里带 ref、能折成 role 定位 */
+const dndGroup = (mark: string): string =>
+  '<button id="item" draggable="true" style="width:120px;height:40px">条目</button>' +
+  '<button id="bin" style="width:160px;height:40px">回收站</button>' +
+  '<span id="log">未拖</span>' +
+  "<script>const item=document.getElementById('item');const bin=document.getElementById('bin');" +
+  "item.addEventListener('dragstart',e=>{e.dataTransfer.setData('text/plain','item');});" +
+  "bin.addEventListener('dragover',e=>{e.preventDefault();});" +
+  "bin.addEventListener('drop',e=>{e.preventDefault();document.getElementById('log').textContent='" +
+  mark +
+  "';});</script>";
+
+const ACTION_PAGE = htmlPage(
+  '<div id="head" style="height:100px;background:#eee">页头</div>' +
+    dndGroup("dropped") +
+    '<button id="dbl" style="width:120px;height:40px">双击我</button>' +
+    '<button id="rc" oncontextmenu="this.textContent=\'右键已点\';return false" style="width:120px;height:40px">右键我</button>' +
+    '<label><input type="checkbox" id="cb"> 勾选</label>' +
+    '<iframe id="outer" style="width:300px;height:300px" src="/scroller"></iframe>' +
+    '<div style="height:2400px"></div>' +
+    "<script>document.getElementById('dbl').addEventListener('dblclick',()=>{document.getElementById('dbl').textContent='双击已触发';});</script>",
+);
+/** 框内滚动夹具：/scroller 顶部是 #top-anchor（hover 它不产生滚动——滚轮
+ *  的位移全部落在这个 frame 上）、其下嵌 #nested → /scroller2、底部是
+ *  #anchor；/scroller2 顶部是 #anchor */
+const SCROLLER_PAGE = htmlPage(
+  '<div id="top-anchor" style="height:20px">顶部锚点</div>' +
+    '<div style="height:80px"></div>' +
+    '<iframe id="nested" style="width:200px;height:150px" src="/scroller2"></iframe>' +
+    '<div style="height:3000px"></div>' +
+    '<div id="anchor" style="height:20px">锚点</div>',
+);
+const SCROLLER_INNER_PAGE = htmlPage(
+  '<div id="anchor" style="height:20px">锚点</div><div style="height:3000px"></div>',
+);
+const DND_PAGE = htmlPage(
+  dndGroup("dropped:top") +
+    '<iframe id="outer" style="width:600px;height:300px" src="/dnd-inner"></iframe>',
+);
+const DND_INNER_PAGE = htmlPage(dndGroup("dropped:inner"));
+/** 晚到的 frame：页面脚本跑起来 1500ms 后才插入 #late——goto 的 500ms 稳定
+ *  窗盖不住它，紧随其后解析定位的步骤必然先撞上「frame 还没出现」 */
+const LATE_PAGE = htmlPage(
+  '<div id="host"></div>' +
+    "<script>setTimeout(()=>{const f=document.createElement('iframe');f.id='late';f.src='/late-inner';document.getElementById('host').appendChild(f);},1500);</script>",
+);
+const LATE_INNER_PAGE = htmlPage('<div id="late-text">晚到的框内文本</div>');
+
+/** 路径 P 夹具服务（单 origin，frame 同源；跨站 frame 的执行面已由路径 O
+ *  覆盖） */
+async function startActionServers(): Promise<{
+  originA: string;
+  close(): Promise<void>;
+}> {
+  const pages: Record<string, string> = {
+    "/actions": ACTION_PAGE,
+    "/scroller": SCROLLER_PAGE,
+    "/scroller2": SCROLLER_INNER_PAGE,
+    "/dnd": DND_PAGE,
+    "/dnd-inner": DND_INNER_PAGE,
+    "/late": LATE_PAGE,
+    "/late-inner": LATE_INNER_PAGE,
+  };
+  const server = await startPageServer(
+    (url) => pages[url.split("?")[0]] ?? htmlPage("x"),
+  );
+  return {
+    originA: `http://127.0.0.1:${server.port}`,
+    close: () => server.close(),
+  };
+}
+
+async function runPathPActions(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const label = "路径P 拖拽/双击/右键";
+  const run = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/actions` },
+      {
+        kind: "act",
+        action: "drag",
+        locators: [css("#item")],
+        to: [css("#bin")],
+      },
+      { kind: "act", action: "dblclick", locators: [css("#dbl")] },
+      { kind: "act", action: "rightclick", locators: [css("#rc")] },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#log")],
+        args: { text: "dropped" },
+      },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#dbl")],
+        args: { text: "双击已触发" },
+      },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#rc")],
+        args: { text: "右键已点" },
+      },
+    ],
+    { assertUrl },
+  );
+  expectStepsPassed(run, label, "七步全 passed");
+  pass(
+    label,
+    "HTML5 拖放、双击、右键三个标记只有对应事件才会出现（普通 click 拿不到）",
+  );
+}
+
+/** 勾选 / 取消勾选幂等：两次 check、两次 uncheck 之后状态仍是预期值 */
+async function runPathPCheck(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const label = "路径P 勾选幂等";
+  const run = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/actions` },
+      { kind: "act", action: "check", locators: [css("#cb")] },
+      { kind: "act", action: "check", locators: [css("#cb")] },
+      { kind: "expect", matcher: "checked", locators: [css("#cb")], args: {} },
+      { kind: "act", action: "uncheck", locators: [css("#cb")] },
+      { kind: "act", action: "uncheck", locators: [css("#cb")] },
+      {
+        kind: "expect",
+        matcher: "checked",
+        locators: [css("#cb")],
+        args: {},
+        not: true,
+      },
+    ],
+    { assertUrl },
+  );
+  expectStepsPassed(run, label, "七步全 passed");
+  pass(
+    label,
+    "check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）",
+  );
+}
+
+/** 源在、目标不在：等满缺省定位窗才拒绝，窗尽文案指名是拖拽目标没找到。
+ *  步骤不带 timeoutMs——带显式 timeoutMs 时驱动的窗尽拒绝与 runner 的同界
+ *  限时同刻到期，文案被「步骤超时」抢先（存量行为，见复杂度预算台账） */
+async function runPathPDragMiss(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const label = "路径P 拖拽目标缺失";
+  const startedAt = Date.now();
+  const run = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/actions` },
+      {
+        kind: "act",
+        action: "drag",
+        locators: [css("#item")],
+        to: [css("#nope")],
+      },
+    ],
+    { assertUrl },
+  );
+  const outcome = run.outcomes[1];
+  expectPathP(
+    label,
+    "整跑 failed、拖拽步 failed",
+    run.status === "failed" && outcome?.status === "failed",
+    JSON.stringify(outcome ?? null),
+  );
+  expectPathP(
+    label,
+    "detail 指名是拖拽目标未命中",
+    (outcome?.detail ?? "").startsWith("拖拽目标定位链未命中"),
+    outcome?.detail,
+  );
+  const elapsed = Date.now() - startedAt;
+  expectPathP(
+    label,
+    "等满缺省 10 秒定位窗才拒绝（不是立刻失败，也不是拖到 runner 的 30 秒限时）",
+    elapsed >= 9_000 && elapsed < 30_000,
+    elapsed,
+  );
+  pass(
+    label,
+    "源在、目标不在：等满缺省 10 秒定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」",
+  );
+}
+
+async function runPathPFrameDrag(
+  page: Page,
+  core: CoreModule,
+  originA: string,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const label = "路径P 框内拖拽";
+  const run = await core.runTestSteps(
+    core.makePlaywrightDriver(page),
+    [
+      { kind: "goto", url: `${originA}/dnd` },
+      {
+        kind: "act",
+        action: "drag",
+        locators: [css("#item")],
+        to: [css("#bin")],
+        frames: [frameLevel("#outer")],
+      },
+      {
+        kind: "expect",
+        matcher: "text",
+        locators: [css("#log")],
+        frames: [frameLevel("#outer")],
+        args: { text: "dropped:inner" },
+      },
+    ],
+    { assertUrl },
+  );
+  expectStepsPassed(run, label, "三步全 passed");
+  const topLog = await page.locator("#log").innerText();
+  expectPathP(label, "顶层同 id 的诱饵没被拖", topLog === "未拖", topLog);
+  pass(
+    label,
+    "源与目标在同一个 frame 内解析（#outer → /dnd-inner）；顶层同 id 的 #item / #bin / #log 原样未动",
+  );
+}
+
+/** 路径 P 入口（PA 批 4a，spec §15）：自起夹具与独立 context（显式视口
+ *  1280×720——滚动场景的位置读数依赖视口） */
+async function runPathP(
+  browser: Browser,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const servers = await startActionServers();
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 720 },
+  });
+  try {
+    const page = await context.newPage();
+    await runPathPActions(page, core, servers.originA, assertUrl);
+    await runPathPCheck(page, core, servers.originA, assertUrl);
+    await runPathPDragMiss(page, core, servers.originA, assertUrl);
+    await runPathPFrameDrag(page, core, servers.originA, assertUrl);
+  } finally {
+    await context.close();
+    await servers.close();
+  }
+}
+
 // —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
@@ -6177,6 +6478,10 @@ async function main(): Promise<number> {
     // localhost，跨站）上带 frames 的步骤真跑（正链/不带 frames 落到
     // 诱饵/路径错误立即失败/失败步补捕/元素级截图与插值）
     await runPathO(browser, core, assertUrl);
+
+    // ⑱ 路径 P：PA 批 4a 动作面——拖拽/双击/右键/勾选幂等/框内拖拽/拖拽
+    // 目标缺失（Task 5 追加 frame 内滚动与定位轮询窗五场景）
+    await runPathP(browser, core, assertUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

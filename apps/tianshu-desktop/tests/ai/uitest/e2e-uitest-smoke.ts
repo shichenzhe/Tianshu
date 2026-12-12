@@ -6034,6 +6034,16 @@ async function runPathPLateFrame(scene: PathPScene): Promise<void> {
   await runPathPLateCapture(scene);
 }
 
+/** 路径 P 的场景，按执行顺序 */
+const PATH_P_SCENES = [
+  runPathPActions,
+  runPathPCheck,
+  runPathPDragMiss,
+  runPathPFrameDrag,
+  runPathPFrameScroll,
+  runPathPLateFrame,
+];
+
 /** 路径 P 的独立 context 视口（滚动场景的位置读数依赖它） */
 const PATH_P_VIEWPORT = { width: 1280, height: 720 };
 
@@ -6049,12 +6059,9 @@ async function runPathP(
   try {
     const page = await context.newPage();
     const scene = { page, core, originA: servers.originA, assertUrl };
-    await runPathPActions(scene);
-    await runPathPCheck(scene);
-    await runPathPDragMiss(scene);
-    await runPathPFrameDrag(scene);
-    await runPathPFrameScroll(scene);
-    await runPathPLateFrame(scene);
+    for (const run of PATH_P_SCENES) {
+      await run(scene);
+    }
   } finally {
     await context.close().catch(() => {});
     await servers.close();

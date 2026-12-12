@@ -10,8 +10,9 @@
  *   执行」的步骤加 `frame: <路径>` 前缀——act/extract/expect 定位类与
  *   元素级 screenshot/wait(selector) 加；url/title 与无定位链 screenshot
  *   （locators 缺省或空数组）、wait 其余各态、frames 缺省/空数组不加。
- *   wait 的非 selector 态只断言「不加前缀」——其摘要正文的存量失真
- *   （networkidle / netMock 落 selector 尾分支）不在本文件钉（台账 P2-10）。
+ *   wait 的非 selector 态在这一组里只断言「不加前缀」；其摘要正文
+ *   （netMock / networkidle，PA 批 4a 清偿台账 P2-10 (c)）在文末
+ *   「stepSummaryText 的 drag 与 wait 网络态」一组里钉。
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
@@ -165,9 +166,8 @@ describe("frame 前缀摘要（PA 批 3）", () => {
         frames: [],
       }),
     ).toBe("click css:#b");
-    // wait 非 selector 态：只钉「不加 frame 前缀」。networkidle / netMock 落
-    // waitSummary 的 selector 尾分支（存量失真，台账 P2-10）——不断言正文，
-    // 免得把失真钉成基线
+    // wait 非 selector 态：这一组只钉「不加 frame 前缀」；正文（netMock /
+    // networkidle）在文末「stepSummaryText 的 drag 与 wait 网络态」里钉
     expect(
       stepSummaryText({ kind: "wait", for: "networkidle", frames }),
     ).not.toContain("frame: ");
@@ -198,5 +198,65 @@ describe("frame 前缀摘要（PA 批 3）", () => {
         frames,
       }),
     ).toBe("frame: #outer > #nested screenshot css:#card");
+  });
+});
+
+// PA 批 4a Task 6 追加：drag 摘要、新动作摘要、wait netMock / networkidle
+// 摘要失真清偿（台账 P2-10 (c)）。
+describe("stepSummaryText 的 drag 与 wait 网络态（PA 批 4a）", () => {
+  const hint = (selector: string) => ({ by: "css" as const, selector });
+
+  it("drag 摘要 = drag <源> → <目标>；带 frames 加前缀（目标不另印 frame 路径）", () => {
+    const drag = {
+      kind: "act",
+      action: "drag",
+      locators: [hint("#item")],
+      to: [hint("#bin")],
+    } as const;
+    expect(stepSummaryText({ ...drag })).toBe("drag css:#item → css:#bin");
+    expect(
+      stepSummaryText({
+        ...drag,
+        frames: [[hint("#outer")], [hint("#nested")]],
+      }),
+    ).toBe("frame: #outer > #nested drag css:#item → css:#bin");
+  });
+
+  it("新动作摘要 = 动作名 + 定位链（与 click 同形）", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "check",
+        locators: [hint("#cb")],
+      }),
+    ).toBe("check css:#cb");
+  });
+
+  it("act scroll 带 frames 照旧加前缀（批 3 延后的钉子）", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "scroll",
+        locators: [hint("#list")],
+        frames: [[hint("#outer")], [hint("#nested")]],
+      }),
+    ).toBe("frame: #outer > #nested scroll css:#list");
+  });
+
+  it("wait netMock / networkidle 摘要不再是 selector（台账 P2-10 (c)）", () => {
+    expect(
+      stepSummaryText({
+        kind: "wait",
+        for: "netMock",
+        urlPattern: "/api/x",
+        times: 2,
+      }),
+    ).toBe("netMock /api/x × 2");
+    expect(
+      stepSummaryText({ kind: "wait", for: "netMock", urlPattern: "/api/x" }),
+    ).toBe("netMock /api/x");
+    expect(stepSummaryText({ kind: "wait", for: "networkidle" })).toBe(
+      "networkidle",
+    );
   });
 });

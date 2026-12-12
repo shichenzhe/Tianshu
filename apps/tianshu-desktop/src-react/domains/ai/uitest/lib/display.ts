@@ -171,17 +171,27 @@ function framePrefix(step: FrameScopedStep): string {
 function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
   const value = step.value !== undefined ? ` "${step.value}"` : "";
   const head = framePrefix(step);
+  if (step.action === "drag") {
+    const target = locatorsSummary(step.to ?? []);
+    return `${head}drag ${locatorsSummary(step.locators)} → ${target}`;
+  }
   return `${head}${step.action} ${locatorsSummary(step.locators)}${value}`;
 }
 
-/** wait 分支要点：selector 定位 / url 地址 / timeout 时长。netMock/
- *  networkidle 落入 selector 尾分支（无 locators 可印，仅 "selector"——存量
- *  失真，台账 P2-10）；非 selector 各态不加 frame 前缀由 framePrefix 的
- *  判据把守（framesConsumedByStep 对 wait 非 selector 态为假），url/timeout
- *  两分支另受提前返回保护（双层）。 */
+/** wait 分支要点：selector 定位 / url 地址 / timeout 时长 / netMock 的
+ *  地址模式与次数 / networkidle 网络空闲（PA 批 4a 清偿台账 P2-10 (c)：
+ *  此前 netMock / networkidle 落入 selector 尾分支、只印「selector」）。
+ *  非 selector 各态不加 frame 前缀由 framePrefix 的判据把守
+ *  （framesConsumedByStep 对 wait 非 selector 态为假），各分支另受提前
+ *  返回保护。 */
 function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   if (step.for === "url") return `url ${step.url ?? ""}`.trim();
   if (step.for === "timeout") return `timeout ${step.ms ?? 0}ms`;
+  if (step.for === "netMock") {
+    const times = step.times !== undefined ? ` × ${step.times}` : "";
+    return `netMock ${step.urlPattern ?? ""}${times}`;
+  }
+  if (step.for === "networkidle") return "networkidle";
   const head = framePrefix(step);
   const chain = step.locators ? locatorsSummary(step.locators) : "";
   return `${head}selector ${chain}`.trim();

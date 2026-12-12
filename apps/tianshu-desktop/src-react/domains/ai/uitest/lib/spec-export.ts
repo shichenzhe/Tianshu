@@ -20,7 +20,9 @@
  * 方法、scroll→page.mouse.wheel；expect text/visible/url/value/count→
  * toContainText/toBeVisible/toHaveURL/toHaveValue/toHaveCount；wait selector/
  * url/timeout→locator.waitFor/page.waitForURL/page.waitForTimeout；
- * screenshot 步→page.screenshot(fullPage)。EN3/EN4（工程版批 1）新枚举
+ * screenshot 步→page.screenshot(fullPage)。
+ * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→click({ button: "right" })、drag→dragTo(目标，与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
+ * EN3/EN4（工程版批 1）新枚举
  * （expect attr/title/enabled/editable/checked、wait netMock/networkidle、
  * loop/branch 块 kind）暂无导出模板——一律注释占位（块语义与网络桩属
  * 平台内执行面，无逐字模板对应）。必需参数缺失（driver
@@ -156,8 +158,10 @@ function gotoLines(
   return [`await page.goto(${q(url)}${timeoutOpt(step.timeoutMs)});`];
 }
 
-/** act 六动作映射：value 缺省空串（runner step.value ?? "" 同口径）；
- *  scroll 像素量解析同 runner（Number(value || 400)，非数值兜底 400） */
+/** act 十一动作映射（PA 批 4a 起含 dblclick / rightclick / check / uncheck /
+ *  drag）：value 缺省空串（runner step.value ?? "" 同口径）；scroll 像素量
+ *  解析同 runner（Number(value || 400)，非数值兜底 400）；drag 的目标与源
+ *  同一作用域表达式（共用步骤的 frames），同样只导首个提示 */
 function actLines(step: ActStep): string[] {
   const loc = locatorExpr(step.locators, step.frames);
   const arg = timeoutArg(step.timeoutMs);
@@ -165,7 +169,12 @@ function actLines(step: ActStep): string[] {
   const value = q(step.value ?? "");
   switch (step.action) {
     case "click":
-      return [`await ${loc}.click(${arg});`];
+    case "dblclick":
+    case "check":
+    case "uncheck":
+      return [`await ${loc}.${step.action}(${arg});`];
+    case "rightclick":
+      return [`await ${loc}.click({ button: "right" }${opt});`];
     case "hover":
       return [`await ${loc}.hover(${arg});`];
     case "fill":
@@ -174,17 +183,22 @@ function actLines(step: ActStep): string[] {
       return [`await ${loc}.selectOption(${value}${opt});`];
     case "press":
       return [`await ${loc}.press(${value}${opt});`];
-    case "scroll": {
-      const raw = Number(step.value || 400);
+    case "drag":
       return [
-        `await page.mouse.wheel(0, ${Number.isFinite(raw) ? raw : 400});`,
+        `await ${loc}.dragTo(${locatorExpr(step.to, step.frames)}${opt});`,
       ];
-    }
-    // PA 批 4a：新动作的导出模板在 Task 6 补——此前按「不可映射步注释占位」
-    // 的口径导出，枚举扩张不让穷举 switch 漏出 undefined
-    default:
-      return [`// TODO: act ${step.action} 暂无导出模板——请在天枢内重放`];
+    case "scroll":
+      return scrollLines(step, loc);
   }
+}
+
+/** act scroll（PA 批 4a 进 frame）：不带 frames 只有滚轮一行（产物与此前
+ *  逐字一致）；带 frames 先 hover 框内目标再滚轮（与驱动同序） */
+function scrollLines(step: ActStep, loc: string): string[] {
+  const raw = Number(step.value || 400);
+  const wheel = `await page.mouse.wheel(0, ${Number.isFinite(raw) ? raw : 400});`;
+  const framed = step.frames !== undefined && step.frames.length > 0;
+  return framed ? [`await ${loc}.hover();`, wheel] : [wheel];
 }
 
 /** 不可映射步占位（driver 快速失败镜像：不渲染代码行，注释留痕——

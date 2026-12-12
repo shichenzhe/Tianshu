@@ -21,7 +21,6 @@ import {
   SPEC_HEADER_NOTE,
 } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import { sanitizeSpecSaveName } from "../../electron/domains/ai/uitest/spec-save";
-import type { UitestStep } from "@tianshu/core/uitest/schema";
 
 /** 按行断言产物包含（trim 后精确行匹配，缩进无关） */
 function expectLine(code: string, line: string): void {
@@ -664,30 +663,92 @@ describe("frames frame 路径导出（PA2 批 2）", () => {
   });
 });
 
-// PA 批 4a Task 1 执行期勘正：枚举扩到 11 项后 actLines 不再穷尽——新动作先按
-// 「不可映射步注释占位」的口径导出，Task 6 换成真映射后删除本条。
-describe("spec-export act 新动作的中间态（PA 批 4a）", () => {
-  it("五个新动作导出为注释占位（Task 6 换成真映射后本条删除）", () => {
-    for (const action of [
-      "dblclick",
-      "rightclick",
-      "check",
-      "uncheck",
-      "drag",
-    ] as const) {
-      const step: UitestStep = {
-        kind: "act",
-        action,
-        locators: [{ by: "css", selector: "#a" }],
-        ...(action === "drag" ? { to: [{ by: "css", selector: "#b" }] } : {}),
-      };
-      const { code, error } = buildSpecSource({
-        name: "t",
-        baseUrl: "https://example.com",
-        stepsJson: JSON.stringify([step]),
-      });
-      expect(error).toBeNull();
-      expect(code).toContain(`// TODO: act ${action} 暂无导出模板`);
-    }
+// PA 批 4a Task 6 追加：五个新动作的导出形态、带 frames 的 scroll（hover + wheel）。
+describe("spec-export act 新动作（PA 批 4a）", () => {
+  const hint = (selector: string) => ({ by: "css" as const, selector });
+
+  it('dblclick / rightclick / check / uncheck → 同名方法与 click({ button: "right" })', () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://example.com",
+      stepsJson: JSON.stringify([
+        { kind: "act", action: "dblclick", locators: [hint("#b")] },
+        {
+          kind: "act",
+          action: "rightclick",
+          locators: [hint("#b")],
+          timeoutMs: 3000,
+        },
+        { kind: "act", action: "check", locators: [hint("#cb")] },
+        { kind: "act", action: "uncheck", locators: [hint("#cb")] },
+      ]),
+    });
+    expect(error).toBeNull();
+    expectLine(code, 'await page.locator("#b").dblclick();');
+    expectLine(
+      code,
+      'await page.locator("#b").click({ button: "right" }, { timeout: 3000 });',
+    );
+    expectLine(code, 'await page.locator("#cb").check();');
+    expectLine(code, 'await page.locator("#cb").uncheck();');
+  });
+
+  it("drag → dragTo(目标)：目标同作用域表达式、只导首提示", () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://example.com",
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "drag",
+          locators: [hint("#item"), hint(".alt")],
+          to: [hint("#bin")],
+          frames: [[hint("#outer")]],
+        },
+      ]),
+    });
+    expect(error).toBeNull();
+    expectLine(
+      code,
+      'await page.locator("#outer").contentFrame().locator("#item").dragTo(page.locator("#outer").contentFrame().locator("#bin"));',
+    );
+    expect(code).not.toContain(".alt");
+  });
+
+  it("drag 缺 to 不出代码——error 指明 to（schema refine 的前置镜像）", () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://example.com",
+      stepsJson: JSON.stringify([
+        { kind: "act", action: "drag", locators: [hint("#item")] },
+      ]),
+    });
+    expect(code).toBeNull();
+    expect(error).toContain("drag 动作必须提供 to");
+  });
+
+  it("带 frames 的 scroll → hover + wheel；不带 frames 的 scroll 产物不变", () => {
+    const { code, error } = buildSpecSource({
+      name: "t",
+      baseUrl: "https://example.com",
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "scroll",
+          locators: [hint("#list")],
+          frames: [[hint("#outer")]],
+        },
+        { kind: "act", action: "scroll", locators: [hint("#list")] },
+      ]),
+    });
+    expect(error).toBeNull();
+    expectLine(
+      code,
+      'await page.locator("#outer").contentFrame().locator("#list").hover();',
+    );
+    // 两条 scroll 各一行 wheel（带 frames 的像素量缺省 400、不带 frames 的也缺省 400）
+    expect(code.match(/await page\.mouse\.wheel\(0, 400\);/g)).toHaveLength(2);
+    // hover 只出现在带 frames 的那一条上
+    expect(code.match(/\.hover\(\);/g)).toHaveLength(1);
   });
 });

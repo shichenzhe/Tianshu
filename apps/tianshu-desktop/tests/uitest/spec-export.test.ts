@@ -21,6 +21,7 @@ import {
   SPEC_HEADER_NOTE,
 } from "../../src-react/domains/ai/uitest/lib/spec-export";
 import { sanitizeSpecSaveName } from "../../electron/domains/ai/uitest/spec-save";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
 
 /** 按行断言产物包含（trim 后精确行匹配，缩进无关） */
 function expectLine(code: string, line: string): void {
@@ -660,5 +661,33 @@ describe("frames frame 路径导出（PA2 批 2）", () => {
       ]),
     });
     expect(withEmpty.code).toBe(without.code);
+  });
+});
+
+// PA 批 4a Task 1 执行期勘正：枚举扩到 11 项后 actLines 不再穷尽——新动作先按
+// 「不可映射步注释占位」的口径导出，Task 6 换成真映射后删除本条。
+describe("spec-export act 新动作的中间态（PA 批 4a）", () => {
+  it("五个新动作导出为注释占位（Task 6 换成真映射后本条删除）", () => {
+    for (const action of [
+      "dblclick",
+      "rightclick",
+      "check",
+      "uncheck",
+      "drag",
+    ] as const) {
+      const step: UitestStep = {
+        kind: "act",
+        action,
+        locators: [{ by: "css", selector: "#a" }],
+        ...(action === "drag" ? { to: [{ by: "css", selector: "#b" }] } : {}),
+      };
+      const { code, error } = buildSpecSource({
+        name: "t",
+        baseUrl: "https://example.com",
+        stepsJson: JSON.stringify([step]),
+      });
+      expect(error).toBeNull();
+      expect(code).toContain(`// TODO: act ${action} 暂无导出模板`);
+    }
   });
 });

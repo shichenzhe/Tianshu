@@ -180,6 +180,10 @@ function actLines(step: ActStep): string[] {
         `await page.mouse.wheel(0, ${Number.isFinite(raw) ? raw : 400});`,
       ];
     }
+    // PA 批 4a：新动作的导出模板在 Task 6 补——此前按「不可映射步注释占位」
+    // 的口径导出，枚举扩张不让穷举 switch 漏出 undefined
+    default:
+      return [`// TODO: act ${step.action} 暂无导出模板——请在天枢内重放`];
   }
 }
 

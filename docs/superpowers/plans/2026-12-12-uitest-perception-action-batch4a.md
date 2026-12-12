@@ -1081,6 +1081,7 @@ git commit -m "feat(uitest): PA 批4a Task 4——取值/元素级截图/补捕�
 > **执行期勘正二（2026-12-12，实现者回报后）**：⑤失败步补捕场景的 `expect visible` 步带必填的 `args: {}`（`UitestStep` 的 expect 变体里 `args` 必填，原稿漏了，下面的代码块已补）；⑥`runPathP` 入口改成场景表——`const PATH_P_SCENES = [runPathPActions, runPathPCheck, runPathPDragMiss, runPathPFrameDrag, runPathPFrameScroll, runPathPLateFrame]`，循环调用，入口保持在 20 行内（加两行直调会到 21 行）。
 
 > **执行期勘正三（2026-12-12，审阅修复轮后的终态）**：①一层 / 两层滚动场景在「等到位」之后各补一条精确位移断言（`=== 300` / `=== 250`）——原稿只有下界，驱动把 `value` 丢成缺省 400 时照样绿；②`expectLateShot` 复用既有的 `isPng`，不再手写 PNG 魔数比较；③两层场景的头注释写明成立前提（没有对照组，起跑时指针位置继承自一层场景，靠被测的 hover 才进内层框）；④路径 G 的 `waitForCondition` 改成一行委托 `waitUntil`（同一个限时轮询循环此前写了两份）。下面代码块里相应位置照这个终态读。
+
 路径 P 一节里（`runPathP` 之前）先加三个助手（import 的 `playwright-core` 类型补 `FrameLocator`），再加两个场景函数：
 
 ```ts
@@ -1752,6 +1753,7 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
 > **执行期勘正（2026-12-12）**：路径 P 一节每个新函数不超过 20 行（prettier 之后，签名行到右花括号；Task 3 修复轮定下的口径）——`runPathPRef` 的代码块按子场景拆成小函数，label、断言锚文案、pass 文案逐字不变。
 
 > **执行期勘正二（2026-12-12，实现者回报后的终态）**：①单测夹具里「回收站」的 ref 原稿写成 `f6e4`——`f<N>` 前缀标识 frame，与「条目」的 `f5e2` 是两个 frame，与用例名「同在 iframe 内」矛盾（替身页只解释 `f5`）；改成 `f5e4`（上面的代码块已改）。②E2E 的跨 frame 段原稿经 `runTool` + try / catch 接结构化错误——`runTool` 调的是 reporter 的 `fail`，它先把失败行记进 outcomes 再抛，场景自己通过但汇总多一行 FAIL、E2E 以 exit=1 收场；改成同文件对「预期被拒」的既有写法：直接调 `deps.actTool.execute(ctx, …)` 取结构化错误（上面的代码块已改；路径 O 有三处先例）。③`refTargetOf` 的签名多一个会话入参（见上面 Produces）。④E2E 的会话页取法提成模块级的 `sessionPageOf(ctx, host, label)`，路径 O `runPathORef` 里同形的局部 `sessionPage` 改成一行委托（同样的代码出现两次即抽函数）。⑤简报没给的两种回喂文案：源直供 + `toRef` 成功为 `已执行 drag（toRef <目标>）`；源直供 + `toRef` 跨 frame 为 `拖拽的源与目标须在同一 frame（locators 直供的源与 ref「<目标>」不在同一 frame）——改用 to 直供目标定位链`。⑥「drag 直供 locators + to」用例的断言经 `toolResultText`（原写法红时只报 `expected [] to include`，看不到真正的回喂文案）。⑦`to` / `toRef` 两个参数各带 `.describe()`。⑧Step 6 第二处变异的预期改准：单测里既有的「ref 未命中」类用例只钉 `e404` 与 `/uitest_snapshot/`、不钉「未命中」三个字，所以单测只红「toRef 未命中」那条；源 ref 这条路径的钉子在 E2E「路径C aria 表替换」。
+
 E2E：路径 P 一节里加（`PathORefDeps` 是路径 O「按 ref」的既有依赖接口，字段 `ctx` / `runTool` / `actTool` / `host` / `calls`）：
 
 ```ts

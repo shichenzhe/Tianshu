@@ -20,6 +20,8 @@
  * - extract：locators 定向 innerText（input 类元素 innerText 为空则回退
  *   inputValue），无 locators 按整页 body 取文，统一截断
  *   EXTRACT_TEXT_MAX_CHARS（结构化解析留消费方，本层返回纯文本）；
+ *   PA 批 4a（2026-12-12）起定位解析与 act 同语义等待（纳入轮询窗，
+ *   见下文 PA 批 4a 条）；
  * - wait：selector→轮询定位链至命中；url→轮询 page.url() 包含目标；
  *   timeout→直睡 ms；networkidle→转发 page.waitForLoadState（替身未
  *   实现显式抛错）；netMock→网络记录面条目轮询（globToRegExp 匹配
@@ -34,13 +36,15 @@
  *   （resolveLocator 命中后 locator.screenshot，真身自带 scrollIntoView）
  *   与 mask 定位框（逐链 boundingBox 页面坐标；null 框=不可见/未挂载
  *   指名 throw）——两方法恒在，替身 locator 缺面（可选成员）调用即
- *   指名抛错（照 applyNetMocks 先例）。
+ *   指名抛错（照 applyNetMocks 先例）；元素级截图的定位解析自 PA 批 4a
+ *   （2026-12-12）起纳入轮询窗（见 PA 批 4a 条）。
  * - PA 批 2（2026-12-10）frame 作用域：act/expect/extract/wait(selector)
  *   四执行面与元素级截图、失败步补捕按步骤 frames（FramePath——外层 →
  *   内层每层一条定位链指向 iframe）经 resolveScope 逐层
  *   resolveLocator(scope, level).contentFrame() 进 frame，在作用域内
  *   解析定位链（resolveInScope）；act 与 wait(selector) 每轮轮询重新
- *   解析作用域（iframe 晚渲染、被重建照常）；frames 缺省/空数组 = page
+ *   解析作用域（iframe 晚渲染、被重建照常；extract、元素级截图与失败步
+ *   补捕自 PA 批 4a 起同样轮询）；frames 缺省/空数组 = page
  *   本身、零定位调用，执行面与此前逐字节等值；expect 的 url/title 与
  *   wait 的非 selector 各态忽略 frames（照 locators 宽容先例）；
  * - PA2 frame 路径永久性错误（UitestFrameError——轮询不吞、立即上抛，
@@ -49,6 +53,15 @@
  *   FrameLocator 的 count() 不报 strict、静默取其一，须显式判唯一）；
  *   进入后首查 body 抛错（层元素不是 iframe）。层未命中仍是普通的
  *   「定位链未命中」（iframe 晚渲染属轮询中间态）。
+ * - PA 批 4a（2026-12-12）定位轮询窗补齐与 frame 内滚动：extract 与
+ *   元素级截图的定位解析纳入 act 同一扇轮询窗（resolveWithWindow，窗长
+ *   取 act 的缺省窗 ACT_LOCATOR_TIMEOUT_MS）——此前是单次解析，SPA 晚
+ *   插入 iframe 后紧接的取值/截图立刻以「定位链未命中」失败；带 frames
+ *   的失败步补捕另用短窗 CAPTURE_LOCATOR_TIMEOUT_MS（2 秒——补捕在
+ *   失败之后才跑，窗短免得拖长每个失败步的收尾）；三处的 frame 路径
+ *   永久性错误仍即时上抛。act scroll 带 frames 时先 hover 框内目标把
+ *   指针移进 frame 再 page.mouse.wheel（滚轮落在该 frame 内指针处的
+ *   滚动容器）；不带 frames 不 hover，调用形状与此前逐字一致。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义），轮询 deadline 与 race 同界先到先停。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
@@ -208,9 +221,20 @@ const DIFF_PREVIEW_CHARS = 200;
  * act 定位解析与 expect 同语义等待，窗尽才判定位链未命中（h6 案例
  * 2026-12-07 组织列表 AJAX 加载竞态——goto 后页面刚导航、列表还在
  * 加载，即时判定把 Playwright 原生 auto-wait 短路成「定位链未命中」
- * 误报）。
+ * 误报）。PA 批 4a（2026-12-12）：extract 与元素级截图的定位解析
+ * 复用本窗（resolveWithWindow）。
  */
 export const ACT_LOCATOR_TIMEOUT_MS = 10_000;
+/**
+ * 失败步 aria 补捕的定位轮询窗（ms，PA 批 4a 2026-12-12）——带 frames
+ * 的补捕等 frame 出现的窗：SPA 晚插入 iframe 后紧接的失败步，单次解析
+ * 会立刻以「定位链未命中」丢掉快照。不沿用 ACT_LOCATOR_TIMEOUT_MS 的
+ * 10 秒：补捕在该步已经失败之后才跑、只为自愈上下文取证，runner 同步
+ * 等它返回——窗越长每个失败步的收尾越慢，故取短窗（2 秒，与会话工具
+ * 定向快照等目标的轮询窗同值）。frame 路径的永久性错误
+ * （UitestFrameError）不消耗窗，仍即时上抛。
+ */
+export const CAPTURE_LOCATOR_TIMEOUT_MS = 2_000;
 
 type ActStep = Extract<UitestStep, { kind: "act" }>;
 type ExtractStep = Extract<UitestStep, { kind: "extract" }>;
@@ -554,13 +578,17 @@ async function runActAction(
   }
 }
 
-/** act scroll（自 actStep 原样抽出，行为不变）：像素量经 page.mouse.wheel
- *  滚动；locator 只随同一轮询窗校验定位链有效，本函数不消费 */
+/** act scroll（PA 批 4a 进 frame）：带 frames（非空）时先 hover 框内目标把
+ *  指针移进该 frame，滚轮落在 frame 内指针处的滚动容器；不带 frames 不
+ *  hover——滚轮落在指针原先所在的文档，调用形状与此前逐字一致 */
 async function scrollStep(
   page: PlaywrightPageLike,
   locator: PlaywrightLocatorLike,
   step: SingleTargetStep,
 ): Promise<void> {
+  if (step.frames !== undefined && step.frames.length > 0) {
+    await locator.hover();
+  }
   // value 为滚动像素量：缺省/空串 400，非数值兜底 400（wheel NaN 无效）
   const dyRaw = Number(step.value || 400);
   await page.mouse.wheel(0, Number.isFinite(dyRaw) ? dyRaw : 400);
@@ -898,16 +926,20 @@ function truncateText(text: string): string {
 /**
  * extract 定向取文：resolveLocator 后 innerText（子树文本）；空白/不可读
  * 回退 inputValue（input 类元素 innerText 为空串）；无 locators 按整页
- * body。统一截断 EXTRACT_TEXT_MAX_CHARS。
+ * body。统一截断 EXTRACT_TEXT_MAX_CHARS。PA 批 4a（2026-12-12）：定位
+ * 解析经 resolveWithWindow 纳入 act 同一扇轮询窗（窗长取
+ * ACT_LOCATOR_TIMEOUT_MS——extract 步无 timeoutMs 字段，不可按步调）
+ * ——元素/iframe 晚渲染是轮询中间态，窗尽才判「定位链未命中」。
  */
 async function extractStep(
   page: PlaywrightPageLike,
   step: ExtractStep,
 ): Promise<string> {
-  const locator = await resolveInScope(
+  const locator = await resolveWithWindow(
     page,
     step.frames,
     chainOrBody(step.locators),
+    ACT_LOCATOR_TIMEOUT_MS,
   );
   const text = await locator.innerText().then(
     (value) => value,
@@ -1071,7 +1103,10 @@ function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
 
 /** PA2 失败步补捕取快照：无 frames → page.ariaSnapshot（调用形状与此前逐
  *  字一致）；带 frames → 进入该 frame 取其 body 快照（真身实测只含该 frame
- *  的子树）。模式、截断、超时均不变 */
+ *  的子树）。模式、截断、超时均不变。PA 批 4a（2026-12-12）：带 frames
+ *  的定位解析经 resolveWithWindow 纳入补捕窗 CAPTURE_LOCATOR_TIMEOUT_MS
+ *  ——iframe 晚渲染时等窗再取，窗尽抛「定位链未命中」（runner 侧降级
+ *  undefined），frame 路径永久性错误仍即时上抛 */
 async function captureAria(
   page: PlaywrightPageLike,
   frames: FramePath | undefined,
@@ -1079,7 +1114,12 @@ async function captureAria(
   if (frames === undefined || frames.length === 0) {
     return page.ariaSnapshot!({ timeout: 5000 });
   }
-  const locator = await resolveInScope(page, frames, BODY_CHAIN);
+  const locator = await resolveWithWindow(
+    page,
+    frames,
+    BODY_CHAIN,
+    CAPTURE_LOCATOR_TIMEOUT_MS,
+  );
   if (locator.ariaSnapshot === undefined) {
     throw new Error(
       "当前驱动不支持 frame 内 aria 快照（需真实 Playwright 页面）",
@@ -1117,9 +1157,16 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
     // （真身自带 scrollIntoView）；替身 locator 无此面指名 throw——
     // 方法恒在（照 applyNetMocks「能力缺失内层快速抛错」先例，UitestDriver
     // 接口的 ? 是给替身 driver 的豁免，非本装配的条件键）。PA2：带
-    // frames 时在 frame 作用域内解析（第二参）
+    // frames 时在 frame 作用域内解析（第二参）。PA 批 4a（2026-12-12）：
+    // 定位解析经 resolveWithWindow 纳入 act 同一扇轮询窗（窗长取
+    // ACT_LOCATOR_TIMEOUT_MS），窗尽才判「定位链未命中」
     locatorScreenshot: async (chain, frames) => {
-      const locator = await resolveInScope(page, frames, chain);
+      const locator = await resolveWithWindow(
+        page,
+        frames,
+        chain,
+        ACT_LOCATOR_TIMEOUT_MS,
+      );
       if (locator.screenshot === undefined) {
         throw new Error("当前驱动不支持元素级截图");
       }

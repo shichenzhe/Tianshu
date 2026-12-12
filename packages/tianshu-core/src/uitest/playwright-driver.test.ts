@@ -31,6 +31,7 @@ import { interpolateStep } from "./interpolate";
 
 import {
   ACT_LOCATOR_TIMEOUT_MS,
+  CAPTURE_LOCATOR_TIMEOUT_MS,
   EXTRACT_TEXT_MAX_CHARS,
 } from "./playwright-driver";
 import {
@@ -281,6 +282,17 @@ describe("makePlaywrightDriver", () => {
       value: "abc",
     });
     expect(page.mouse.wheel).toHaveBeenLastCalledWith(0, 400);
+  });
+
+  it("act scroll 不带 frames：不 hover，直接滚轮（与此前逐字一致）", async () => {
+    const { page, loc } = makeMockPage();
+    await makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "#list" }],
+    });
+    expect(loc.css.hover).not.toHaveBeenCalled();
+    expect(page.mouse.wheel).toHaveBeenCalledWith(0, 400);
   });
 
   it("act 定位轮询窗：元素窗内延迟出现——前几轮 count=0 后出现，click 照常执行", async () => {
@@ -803,6 +815,22 @@ describe("makePlaywrightDriver", () => {
     });
     expect(value).toBe("x".repeat(EXTRACT_TEXT_MAX_CHARS));
     expect(page.locator).toHaveBeenCalledWith("body");
+  });
+
+  it("extract 定位链未命中：与 act 同语义等待——缺省 10 秒窗内持续轮询，窗尽才抛「定位链未命中」", async () => {
+    const { page, loc } = makeMockPage();
+    loc.css.count.mockResolvedValue(0);
+    const running = makePlaywrightDriver(page).extract({
+      kind: "extract",
+      name: "t",
+      schemaHint: "string",
+      locators: [{ by: "css", selector: "#none" }],
+    });
+    const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(ACT_LOCATOR_TIMEOUT_MS - 1_000);
+    expect(loc.css.count.mock.calls.length).toBeGreaterThan(50);
+    await vi.advanceTimersByTimeAsync(1_100);
+    await rejection;
   });
 
   it("wait timeout：直睡 ms 后完成", async () => {
@@ -2009,16 +2037,136 @@ describe("frame 作用域（PA2 批 2）", () => {
     expect(page.ariaSnapshot).not.toHaveBeenCalled();
   });
 
-  it("ariaSnapshot({ frames })：frame 未命中 → 拒绝「定位链未命中」（runner 侧降级 undefined）", async () => {
+  it("ariaSnapshot({ frames })：frame 窗内始终未出现 → 2 秒补捕窗尽才拒绝「定位链未命中」（窗内持续轮询）", async () => {
     const top = makeMockPage();
     mountFrame(top, makeMockPage());
+    // 替身页须挂 ariaSnapshot 面——驱动只在 page 有该面时才接线（EN11）
     const page: PlaywrightPageLike = top.page;
     page.ariaSnapshot = vi.fn(async () => "主页面快照");
     top.loc.css.count.mockResolvedValue(0);
-    const driver = makePlaywrightDriver(page);
-    await expect(driver.ariaSnapshot!({ frames: level })).rejects.toThrow(
-      /^定位链未命中$/,
-    );
+    const running = makePlaywrightDriver(page).ariaSnapshot!({
+      frames: level,
+    });
+    const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(CAPTURE_LOCATOR_TIMEOUT_MS - 500);
+    expect(top.loc.css.count.mock.calls.length).toBeGreaterThan(5);
+    await vi.advanceTimersByTimeAsync(600);
+    await rejection;
+    expect(page.ariaSnapshot).not.toHaveBeenCalled();
+  });
+
+  it("extract 带 frames：frame 窗内晚出现——前几轮未命中后出现，照常取内层文本", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    inner.loc.css.innerText.mockResolvedValue("框内文本");
+    top.loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const running = makePlaywrightDriver(top.page).extract({
+      kind: "extract",
+      name: "t",
+      schemaHint: "string",
+      locators: [{ by: "css", selector: "#t" }],
+      frames: level,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(running).resolves.toBe("框内文本");
+    expect(top.loc.css.count.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
+  it("extract 带 frames：缺省 10 秒窗内持续轮询、窗尽才抛「定位链未命中」", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(0);
+    const running = makePlaywrightDriver(top.page).extract({
+      kind: "extract",
+      name: "t",
+      schemaHint: "string",
+      locators: [{ by: "css", selector: "#t" }],
+      frames: level,
+    });
+    const rejection = expect(running).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(ACT_LOCATOR_TIMEOUT_MS - 1_000);
+    expect(top.loc.css.count.mock.calls.length).toBeGreaterThan(50);
+    await vi.advanceTimersByTimeAsync(1_100);
+    await rejection;
+  });
+
+  it("extract 带 frames：路径永久性错误（某层命中 2 个）→ 首轮即拒绝，不消耗轮询窗", async () => {
+    const top = makeMockPage();
+    mountFrame(top, makeMockPage());
+    top.loc.css.count.mockResolvedValue(2);
+    const running = makePlaywrightDriver(top.page).extract({
+      kind: "extract",
+      name: "t",
+      schemaHint: "string",
+      locators: [{ by: "css", selector: "#t" }],
+      frames: level,
+    });
+    await expect(running).rejects.toThrow("frame 路径第 1 层命中 2 个元素");
+    expect(top.loc.css.count.mock.calls.length).toBeLessThan(5);
+  });
+
+  it("locatorScreenshot(chain, frames)：frame 窗内晚出现后照常截图；始终不出现则窗尽拒绝", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    const el = Buffer.from("fake-el-png");
+    Object.assign(inner.loc.css, { screenshot: vi.fn(async () => el) });
+    const driver = makePlaywrightDriver(top.page);
+    top.loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const chain = [{ by: "css" as const, selector: "#btn" }];
+    const running = driver.locatorScreenshot!(chain, level);
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(running).resolves.toBe(el);
+    top.loc.css.count.mockResolvedValue(0);
+    const rejection = expect(
+      driver.locatorScreenshot!(chain, level),
+    ).rejects.toThrow(/^定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(ACT_LOCATOR_TIMEOUT_MS + 200);
+    await rejection;
+  });
+
+  it("ariaSnapshot({ frames })：frame 窗内晚出现——补捕到框内快照", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    // 替身页须挂 ariaSnapshot 面——驱动只在 page 有该面时才接线（EN11）
+    const page: PlaywrightPageLike = top.page;
+    page.ariaSnapshot = vi.fn(async () => "主页面快照");
+    const bodyAria = vi.fn(async () => '- button "框内按钮"');
+    Object.assign(inner.loc.body, { ariaSnapshot: bodyAria });
+    top.loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const running = makePlaywrightDriver(page).ariaSnapshot!({
+      frames: level,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await expect(running).resolves.toBe('- button "框内按钮"');
+    expect(bodyAria).toHaveBeenCalledWith({ timeout: 5000 });
+  });
+
+  it("act scroll 带 frames：先 hover 框内目标再滚轮（滚轮落在该 frame 内指针处）", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    await makePlaywrightDriver(top.page).act({
+      kind: "act",
+      action: "scroll",
+      locators: [{ by: "css", selector: "#list" }],
+      frames: level,
+      value: "300",
+    });
+    expect(inner.loc.css.hover).toHaveBeenCalledTimes(1);
+    expect(top.page.mouse.wheel).toHaveBeenCalledWith(0, 300);
+    expect(top.loc.css.hover).not.toHaveBeenCalled();
   });
 
   it("类型见证：真实 FrameLocator 可赋值 PlaywrightScopeLike（编译期断言）", () => {

@@ -2165,6 +2165,10 @@ describe("frame 作用域（PA2 批 2）", () => {
       value: "300",
     });
     expect(inner.loc.css.hover).toHaveBeenCalledTimes(1);
+    // 先 hover 后滚轮：调换先后时滚轮落在主文档上——钉住调用顺序
+    expect(inner.loc.css.hover.mock.invocationCallOrder[0]).toBeLessThan(
+      top.page.mouse.wheel.mock.invocationCallOrder[0] ?? Number.NaN,
+    );
     expect(top.page.mouse.wheel).toHaveBeenCalledWith(0, 300);
     expect(top.loc.css.hover).not.toHaveBeenCalled();
   });

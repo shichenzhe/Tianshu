@@ -388,6 +388,13 @@ function chainOrBody(locators: LocatorChain | undefined): LocatorChain {
   return locators !== undefined && locators.length > 0 ? locators : BODY_CHAIN;
 }
 
+/** frames 非空（PA 批 4a）：frames 缺省/空数组 = 主 frame（与 resolveScope
+ *  的归一一致）——scrollStep（带 frames 才先 hover）与 captureAria（带
+ *  frames 才进 frame 取快照）共用 */
+function hasFrames(frames: FramePath | undefined): boolean {
+  return frames !== undefined && frames.length > 0;
+}
+
 function frameLevelLabel(level: number): string {
   return `frame 路径第 ${level + 1} 层`;
 }
@@ -441,8 +448,10 @@ export async function resolveScope(
   return scope;
 }
 
-/** 步骤作用域内解析定位链（PA2）：act/wait 的轮询每轮重新解析作用域——
- *  iframe 晚渲染、被重建都照常 */
+/** 步骤作用域内解析定位链（PA2）：单次解析，供 expect 的定位类探测
+ *  （withLocator / probeVisible）与 wait(selector) 的轮询每轮调用——
+ *  iframe 晚渲染、被重建靠调用方再调一轮。act / drag / extract / 元素级
+ *  截图 / 失败步补捕的轮询窗走 pollResolve，不经过本函数 */
 async function resolveInScope(
   page: PlaywrightPageLike,
   frames: FramePath | undefined,
@@ -586,7 +595,7 @@ async function scrollStep(
   locator: PlaywrightLocatorLike,
   step: SingleTargetStep,
 ): Promise<void> {
-  if (step.frames !== undefined && step.frames.length > 0) {
+  if (hasFrames(step.frames)) {
     await locator.hover();
   }
   // value 为滚动像素量：缺省/空串 400，非数值兜底 400（wheel NaN 无效）
@@ -1111,7 +1120,7 @@ async function captureAria(
   page: PlaywrightPageLike,
   frames: FramePath | undefined,
 ): Promise<string> {
-  if (frames === undefined || frames.length === 0) {
+  if (!hasFrames(frames)) {
     return page.ariaSnapshot!({ timeout: 5000 });
   }
   const locator = await resolveWithWindow(

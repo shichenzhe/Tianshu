@@ -49,7 +49,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **耗时**：跨站嵌套夹具（5 个子 frame）整页快照 99ms，5 个 frame 探测加求路径并行合计 45ms；重页（主页面 600 个元素、10 个各 400 个元素的广告位 iframe，整页快照 16 万字符 / 477ms）探测合计约 320ms。
 - **原型端到端**（跨站嵌套：顶层 `127.0.0.1` → 中间层 `localhost` → 内层 `127.0.0.1`）：`#outer`、`iframe[name="say \"hi\""]`、`iframe[title="带\"标题"]`、`body > div > iframe`、`iframe[id=":r1:"]`、`#outer > #nested` 全部由「候选择优 + 父文档内判唯一」得出；`frameElement()` 在跨站进程隔离（OOPIF）下串行、并行、快照前后各测一轮均成功；带 `frames` 的定向快照只含该 frame 子树，行带该 frame 的前缀。
 - **类型**：真实 `Frame.frameElement()` 返回 `Promise<ElementHandle<Node>>`，`evaluate` 是带约束的泛型重载——给它做结构化收窄对不上（编译器实测报错）。所以新模块直接用 Playwright 的真实 `Frame` / `Page` 类型。
-- 基线（2026-12-11，`main` = `2b61ca3e`）：core `aria.test.ts` + `schema.test.ts` 73 条、桌面 `uitest-tools` / `display` / `step-forms` / `case-detail-view` / `steps-editor` 五个测试文件 251 条全绿；桌面 E2E 39/39、server E2E 50/50（最近一次合并后实跑）。
+- 基线（2026-12-11，`main` = `224152ad`）：core `aria.test.ts` + `schema.test.ts` 73 条、桌面 `uitest-tools` / `display` / `step-forms` / `case-detail-view` / `steps-editor` 五个测试文件 251 条全绿；桌面 E2E 39/39、server E2E 50/50（最近一次合并后实跑）。
 
 ## 计划层裁定
 

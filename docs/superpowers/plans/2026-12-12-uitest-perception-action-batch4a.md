@@ -1344,10 +1344,12 @@ git commit -m "test(uitest): PA 批4a Task 5——E2E 路径 P 之二：frame �
 **Interfaces:**
 - Consumes: Task 1 的步骤形态（导出入口先过 `parseStepsOrError`——drag 必带 `to`）。
 - Produces:
-  - 导出产物：`await <源>.dblclick(<arg>);`、`await <源>.click({ button: "right" }<opt>);`、`await <源>.check(<arg>);`、`await <源>.uncheck(<arg>);`、`await <源>.dragTo(<目标><opt>);`（目标 = `locatorExpr(step.to, step.frames)`——同作用域表达式、只导首提示）；带 frames 的 scroll → `await <源>.hover();` + `await page.mouse.wheel(0, <dy>);`（不带 frames 产物不变）。
+  - 导出产物：`await <源>.dblclick(<arg>);`、`await <源>.click({ button: "right"[, timeout: N] });`（按钮与 timeout 同在一个 options 对象里——`Locator.click` 只收一个实参）、`await <源>.check(<arg>);`、`await <源>.uncheck(<arg>);`、`await <源>.dragTo(<目标><opt>);`（目标 = `locatorExpr(step.to, step.frames)`——同作用域表达式、只导首提示）；带 frames 的 scroll → `await <源>.hover();` + `await page.mouse.wheel(0, <dy>);`（不带 frames 产物不变）。
   - 摘要：drag → `<前缀>drag <源摘要> → <目标摘要>`；wait netMock → `netMock <urlPattern>[ × <times>]`、networkidle → `networkidle`（不再加 frame 前缀，也不落 selector 尾分支）。
 
 > **执行期勘正（2026-12-12）**：Task 1 给 `actLines` 留下了 `default` 臂（五个新动作注释占位）与一条中间态用例（见 Task 1 的执行期勘正）。本任务开工时先删那条用例所在的整块 describe（「spec-export act 新动作的中间态（PA 批 4a）」，里面的 it 是「五个新动作导出为注释占位…」）——此时下面第 1、3、4 条用例会红（产物是占位注释 / 没有 hover 行）；第 2 条（drag 缺 to 不出代码）在 Step 2 就该是绿的——它钉的是 schema 经导出入口的表现，是守护用例；Step 3 把 `default` 换成显式臂后**不再保留 `default`**（恢复 switch 的穷尽性检查——枚举再扩张时 typecheck 会报出来）。
+>
+> **执行期勘正二（2026-12-12，审阅后）**：①`rightclick` 的导出产物原稿写成 `click({ button: "right" }, { timeout: N })`——两个实参，而 `Locator.click` 只收一个 options 对象（用户工程里 TS2554、运行时 timeout 被静默丢弃）：按钮与 timeout 并进同一个对象（上面的 Produces、测试代码与 Step 3 已改）；②display 的 drag 摘要用例去掉 `as const`（readonly 元组不可赋给 `LocatorChain`），改用 `satisfies Parameters<typeof stepSummaryText>[0]`；③netMock 摘要整体 `.trim()`；④scroll 导出用例补两条钉子——hover 行在 wheel 行之前、`frames: []` 的 scroll 只出 wheel 行；⑤`spec-export.test.ts` 的文件头注释同步（仍写着「act 六动作」、没列新 describe）。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -1373,7 +1375,7 @@ describe("spec-export act 新动作（PA 批 4a）", () => {
     expectLine(code, 'await page.locator("#b").dblclick();');
     expectLine(
       code,
-      'await page.locator("#b").click({ button: "right" }, { timeout: 3000 });',
+      'await page.locator("#b").click({ button: "right", timeout: 3000 });',
     );
     expectLine(code, 'await page.locator("#cb").check();');
     expectLine(code, 'await page.locator("#cb").uncheck();');
@@ -1454,7 +1456,7 @@ describe("stepSummaryText 的 drag 与 wait 网络态（PA 批 4a）", () => {
       action: "drag",
       locators: [hint("#item")],
       to: [hint("#bin")],
-    } as const;
+    } satisfies Parameters<typeof stepSummaryText>[0];
     expect(stepSummaryText({ ...drag })).toBe("drag css:#item → css:#bin");
     expect(
       stepSummaryText({
@@ -1510,14 +1512,14 @@ Expected: 2 个文件；spec-export 新增 4 条里 3 红 1 绿（第 1 条产�
 `spec-export.ts` 的 `actLines`：
 
 - `click` 臂并入 `dblclick` / `check` / `uncheck`（四者同形：`await ${loc}.${step.action}(${arg});`）。
-- 新增 `rightclick` 臂 `await ${loc}.click({ button: "right" }${opt});`、`drag` 臂 `await ${loc}.dragTo(${locatorExpr(step.to, step.frames)}${opt});`。
+- 新增 `rightclick` 臂——按钮与 timeout 同在一个 options 对象里（`Locator.click` 只收一个实参）：`timeoutMs` 缺省 `await ${loc}.click({ button: "right" });`，有则 `await ${loc}.click({ button: "right", timeout: N });`、`drag` 臂 `await ${loc}.dragTo(${locatorExpr(step.to, step.frames)}${opt});`。
 - scroll 臂抽成 `function scrollLines(step: ActStep, loc: string): string[]`：不带 frames 返回 `[wheel]`（与此前逐字一致）；带 frames 返回 `[`await ${loc}.hover();`, wheel]`。
 - 头注释「act 六动作映射」改「act 十一动作映射」，文件头的映射清单同步（dblclick/check/uncheck → 同名方法、rightclick → `click({ button: "right" })`、drag → `dragTo(目标)`、带 frames 的 scroll → hover + wheel）。
 
 `display.ts`：
 
 - `actSummary`：`step.action === "drag"` 时正文为 `drag ${locatorsSummary(step.locators)} → ${locatorsSummary(step.to ?? [])}`（前缀照 `framePrefix`）。
-- `waitSummary`：在 `url` / `timeout` 两个提前返回之后加两个提前返回——`for === "netMock"` → `netMock ${step.urlPattern ?? ""}${step.times !== undefined ? ` × ${step.times}` : ""}`；`for === "networkidle"` → `networkidle`；头注释里「netMock/networkidle 落入 selector 尾分支（存量失真，台账 P2-10）」一句改成现状。
+- `waitSummary`：在 `url` / `timeout` 两个提前返回之后加两个提前返回——`for === "netMock"` → `netMock ${step.urlPattern ?? ""}${step.times !== undefined ? ` × ${step.times}` : ""}`.trim()（`urlPattern` 可选，未填时不留尾空格——与 url 分支一致）；`for === "networkidle"` → `networkidle`；头注释里「netMock/networkidle 落入 selector 尾分支（存量失真，台账 P2-10）」一句改成现状。
 
 - [ ] **Step 4: 跑测试确认绿，并跑摘要的相关消费方**
 
@@ -1529,6 +1531,7 @@ Expected: 全绿。若有用例把 netMock / networkidle 的旧失真文案钉�
 
 - `drag` 臂的目标写成 `locatorExpr(step.to)`（不带 `step.frames`）→ 「drag → dragTo(目标)」红。
 - `scrollLines` 改成一律不 hover → 第 4 条红。
+- `scrollLines` 调换先后（先 wheel 后 hover）→ 第 4 条红（顺序断言）。
 - `actSummary` 的 drag 分支去掉目标 → display 第 1 条红。
 
 Run: `npm run typecheck && npm run lint`，Expected: 0 错误。

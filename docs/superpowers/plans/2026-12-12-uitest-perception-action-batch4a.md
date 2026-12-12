@@ -1024,7 +1024,7 @@ async function scrollStep(
   locator: PlaywrightLocatorLike,
   step: SingleTargetStep,
 ): Promise<void> {
-  if (step.frames !== undefined && step.frames.length > 0) {
+  if (hasFrames(step.frames)) {
     await locator.hover();
   }
   const dyRaw = Number(step.value || 400);

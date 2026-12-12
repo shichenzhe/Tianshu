@@ -2210,7 +2210,7 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 - Modify: `docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md`（§0.3、§4 :202、§5 与 §11 的两处「编辑器不给 scroll 提供框架区块」、§6 :288–305、§12 :419–434、§13 :436–451 第 1、2 项、§14 :453–477、§15 :494、§17 :508 起）
 - Modify: `docs/architecture/complexity-budget.md:43-44`（P2-5、P2-6）、P2-10 条目、新增一条观察
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts:145`（注释）、`docs/superpowers/specs/README.md:42`（PA 战线条目）
-- Modify（执行期追加，只改注释）: `packages/tianshu-core/src/uitest/runner.ts:122-128`（`locatorScreenshot` 接口注释）、`packages/tianshu-core/src/uitest/playwright-driver.ts`（文件头与两处函数头注释）、`apps/tianshu-desktop/prisma/schema.prisma:658`（`action` 列注释）
+- Modify（执行期追加，只改注释）: `packages/tianshu-core/src/uitest/runner.ts:122-128`（`locatorScreenshot` 接口注释）、`packages/tianshu-core/src/uitest/playwright-driver.ts`（文件头与两处函数头注释）、`apps/tianshu-desktop/prisma/schema.prisma:658`（`action` 列注释）、`apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts:89-96`（`PickResult.frames` 注释）
 
 > **执行期追加（2026-12-12，Task 1–8 审阅后的遗留项）**：
 > - **注释同步（只改注释与文档字符串，不改任何代码）**：①`runner.ts` 的 `locatorScreenshot` 接口注释仍写「层未命中/不可进入即时抛错——视觉步 failed（无轮询窗）」——现在定位解析有 10 秒窗（`ACT_LOCATOR_TIMEOUT_MS`），窗尽才 failed；frame 路径永久性错误（`UitestFrameError`）仍即时上抛。②`playwright-driver.ts` 文件头两处与代码不符：「…在作用域内解析定位链（resolveInScope）」一段把 extract / 元素级截图 / 失败步补捕也说成走 `resolveInScope`（它们的窗走 `pollResolve`，见 `resolveInScope` 的头注释）；「轮询 deadline 与 race 同界先到先停」——三处补窗的窗长固定、不随步骤的 `timeoutMs` 收窄，与 runner 的同界定时器不再同界。③「纳入 act 同一扇轮询窗（窗长取 ACT_LOCATOR_TIMEOUT_MS）」的解释在文件头、`extractStep` 头、`locatorScreenshot` 处各写一遍——收成 `resolveWithWindow` 的头注释一份，其余两处一句引用。④驱动文件头的 act 条目与 `actStep` 头注释登记 drag 的两条窗尽文案（源「定位链未命中」、目标「拖拽目标定位链未命中」）。⑤`schema.prisma:658` 的 `action` 列注释仍写六动作——改成「act 十一动作（枚举单份 core 的 ACT_ACTIONS）」；该文件在漂移守护清单（`drift-manifest.json` 的 `prisma-schema`）里，改完跑 `npm run check:drift` 须 exit 0。
@@ -2249,7 +2249,7 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 
 - [ ] **Step 3: 核对**
 
-Run: `git diff --stat`——三个文档、`uitest.api.ts`，加执行期追加的三个注释文件（`runner.ts`、`playwright-driver.ts`、`schema.prisma`），没有别的文件；三个注释文件的 diff 里除注释与文档字符串外没有别的行。
+Run: `git diff --stat`——三个文档、`uitest.api.ts`，加执行期追加的四个注释文件（`runner.ts`、`playwright-driver.ts`、`schema.prisma`、`recorder-host.ts`），没有别的文件；四个注释文件的 diff 里除注释与文档字符串外没有别的行。
 Run: `npm run check:drift`，Expected: exit 0。
 Run: `git diff -U0 -- docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md | grep -a '^+' | grep -a -o -E '\b[0-9a-f]{8}\b'`
 Expected: 无输出。有输出时逐个看——只允许是被改写的既有行里原样带过来的旧提交号，本批新写的一律换成「PA 批 4a Task N（日期）」。
@@ -2259,8 +2259,8 @@ Run: `npm run typecheck && npm run lint`，Expected: 0 错误。
 - [ ] **Step 4: 提交**
 
 ```bash
-git add docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts packages/tianshu-core/src/uitest/runner.ts packages/tianshu-core/src/uitest/playwright-driver.ts apps/tianshu-desktop/prisma/schema.prisma
-git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/§17 落地回写，台账清偿 P2-5、P2-6、P2-10 (c)；四处注释同步" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git add docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts packages/tianshu-core/src/uitest/runner.ts packages/tianshu-core/src/uitest/playwright-driver.ts apps/tianshu-desktop/prisma/schema.prisma apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts
+git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/§17 落地回写，台账清偿 P2-5、P2-6、P2-10 (c)；五处注释同步" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---

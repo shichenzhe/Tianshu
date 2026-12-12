@@ -434,6 +434,28 @@ describe("makePlaywrightDriver", () => {
     await rejection;
   });
 
+  it("act drag：源窗内晚出现而目标始终未出现 → 同一窗内轮询，窗尽文案是「拖拽目标定位链未命中」", async () => {
+    const { page, loc } = makeMockPage();
+    loc.testId.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    loc.css.count.mockResolvedValue(0);
+    const running = makePlaywrightDriver(page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 300,
+    });
+    // 同一个 300ms 窗：源第 3 轮才出现，窗在 t=300 结束即拒绝——源、目标
+    // 各开一窗要到 t=500，走完 400ms 还挂着
+    const rejection = expect(running).rejects.toThrow(/^拖拽目标定位链未命中$/);
+    await vi.advanceTimersByTimeAsync(400);
+    await rejection;
+    expect(loc.testId.count.mock.calls.length).toBeGreaterThanOrEqual(3);
+  });
+
   it("expect text：首查即中不进轮询，diff 为空", async () => {
     const { page, loc } = makeMockPage();
     loc.text.innerText.mockResolvedValue("欢迎使用天枢");
@@ -1709,6 +1731,49 @@ describe("frame 作用域（PA2 批 2）", () => {
     });
     expect(inner.loc.testId.dragTo).toHaveBeenCalledWith(inner.loc.css);
     expect(top.loc.testId.dragTo).not.toHaveBeenCalled();
+  });
+
+  it("act drag 带 frames：frame 窗内晚出现——每轮重新解析作用域，出现后执行", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    top.loc.css.count
+      .mockResolvedValueOnce(0)
+      .mockResolvedValueOnce(0)
+      .mockResolvedValue(1);
+    const running = makePlaywrightDriver(top.page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      frames: level,
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(250);
+    await running;
+    expect(inner.loc.testId.dragTo).toHaveBeenCalledWith(inner.loc.css);
+  });
+
+  it("act drag 带 frames：路径不唯一 → 首轮即拒绝，不消耗轮询窗", async () => {
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    top.loc.css.count.mockResolvedValue(2);
+    const running = makePlaywrightDriver(top.page).act({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "testId", id: "item" }],
+      to: [{ by: "css", selector: "#bin" }],
+      frames: level,
+    });
+    const rejection = expect(running).rejects.toThrow(
+      "frame 路径第 1 层命中 2 个元素",
+    );
+    // 缺省窗 10s——若被轮询吞掉，窗尽才拒绝，且这里会推进出上百次 count
+    await vi.advanceTimersByTimeAsync(10_000);
+    await rejection;
+    expect(top.loc.css.count).toHaveBeenCalledTimes(2);
+    expect(inner.loc.testId.dragTo).not.toHaveBeenCalled();
   });
 
   it("expect text 带 frames：读内层 locator；url 带 frames 不触达 frame 解析", async () => {

@@ -33,7 +33,10 @@
  * frame 失败」、frame 路径永久性错误立即返回不进窗且不附定位链后缀；
  * frames 与 locators 同传而 frame 进得去、定位链窗尽时文案仍是定位链
  * 那条（PA 批 3 终审修复波）；顶层 afterEach 兜底恢复真实计时器（伪造
- * 计时器不外溢到后续用例）。
+ * 计时器不外溢到后续用例）。PA 批 4a（Task 7，2026-12-12）：uitest_act
+ * 的 drag 目标参数 to / toRef——直供、按 ref 折算（源与目标须在同一
+ * frame，跨 frame 明确拒绝并指向 to 直供）、动作枚举单份 ACT_ACTIONS、
+ * 轨迹里的 drag 步带 to（键序 locators → to → frames），9 条新用例。
  */
 import {
   existsSync,
@@ -47,7 +50,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { isToolError, toolResultText, type UitestDriver } from "@tianshu/core";
+import {
+  ACT_ACTIONS,
+  isToolError,
+  toolResultText,
+  type UitestDriver,
+  type UitestStep,
+} from "@tianshu/core";
 import { PNG } from "pngjs";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import {
@@ -379,6 +388,20 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
       expect(schema.safeParse({ ...base, frames: [level] }).success).toBe(true);
       expect(schema.safeParse({ ...base, frames: [] }).success).toBe(true);
     }
+  });
+
+  it("PA 批 4a：uitest_act 的 action 枚举 = ACT_ACTIONS 全集（11 项），其余动作值拒收", () => {
+    const { byName } = makeHarness();
+    const schema = byName("uitest_act").parameters as {
+      safeParse(input: unknown): { success: boolean };
+    };
+    const locators = [{ by: "css", selector: "#b" }];
+    for (const action of ACT_ACTIONS) {
+      expect(schema.safeParse({ action, locators }).success, action).toBe(true);
+    }
+    expect(schema.safeParse({ action: "tripleclick", locators }).success).toBe(
+      false,
+    );
   });
 });
 
@@ -1363,6 +1386,170 @@ describe("uitest_act", () => {
       action: "click",
       locators: [{ by: "css", selector: "#go" }],
     });
+  });
+
+  // PA 批 4a Task 7 追加：drag 的 to / toRef——直供、按 ref、跨 frame 拒绝、
+  // 参数面枚举单份、轨迹键序。
+  const DRAG_FRAME_SNAPSHOT = [
+    '- button "主页面" [ref=e5]',
+    "- iframe [ref=e3]:",
+    '  - button "条目" [ref=f5e2]',
+    '  - button "回收站" [ref=f5e4]',
+  ].join("\n");
+
+  it("PA 批 4a：drag 直供 locators + to → 源 dragTo 目标", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      to: [{ by: "css", selector: "#bin" }],
+      timeoutMs: 300,
+    });
+    expect(toolResultText(out)).toContain("已执行 drag");
+    expect(page.roleLocator.dragTo).toHaveBeenCalledWith(page.cssLocator);
+  });
+
+  it("PA 批 4a：drag 缺 to 与 toRef → fail 指明二选一；两者同给 → fail", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    const missing = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      timeoutMs: 300,
+    });
+    expect(isToolError(missing)).toBe(true);
+    expect(toolResultText(missing)).toContain(
+      "drag 需要 to（目标定位链）或 toRef（目标 ref）之一",
+    );
+    const both = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      to: [{ by: "css", selector: "#bin" }],
+      toRef: "e5",
+    });
+    expect(isToolError(both)).toBe(true);
+    expect(toolResultText(both)).toContain("drag 的 to 与 toRef 只给一个");
+    expect(page.roleLocator.dragTo).not.toHaveBeenCalled();
+  });
+
+  it("PA 批 4a：非 drag 动作带 to / toRef → fail（不静默忽略）", async () => {
+    const page = makePage({ bodyText: "x", ariaSnapshot: ARIA_SAMPLE });
+    const { byName } = await prepared(page);
+    const extras = [{ to: [{ by: "css", selector: "#bin" }] }, { toRef: "e5" }];
+    for (const extra of extras) {
+      const out = await byName("uitest_act").execute(CTX, {
+        action: "click",
+        locators: [{ by: "role", role: "button" }],
+        ...extra,
+      });
+      expect(isToolError(out)).toBe(true);
+      expect(toolResultText(out)).toContain(
+        "只有 drag 动作可以使用 to / toRef",
+      );
+    }
+    expect(page.roleLocator.click).not.toHaveBeenCalled();
+  });
+
+  it("PA 批 4a：drag 按 ref + toRef（同在 iframe 内）→ 执行、返回带两端 ref", async () => {
+    const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      ref: "f5e2",
+      toRef: "f5e4",
+      timeoutMs: 300,
+    });
+    expect(toolResultText(out)).toContain(
+      "已执行 drag（ref f5e2 → toRef f5e4）",
+    );
+    expect(page.innerButton.dragTo).toHaveBeenCalledWith(page.innerButton);
+  });
+
+  it("PA 批 4a：drag 的源与目标不在同一 frame → fail 指明，不执行", async () => {
+    const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    const { byName } = await prepared(page);
+    const byRef = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      ref: "e5",
+      toRef: "f5e4",
+      timeoutMs: 300,
+    });
+    expect(isToolError(byRef)).toBe(true);
+    expect(toolResultText(byRef)).toContain("拖拽的源与目标须在同一 frame");
+    expect(toolResultText(byRef)).toContain("改用 to 直供目标定位链");
+    // 源直供在主 frame、toRef 在框内——同样拒绝
+    const mixed = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      toRef: "f5e4",
+      timeoutMs: 300,
+    });
+    expect(isToolError(mixed)).toBe(true);
+    expect(toolResultText(mixed)).toContain("拖拽的源与目标须在同一 frame");
+    expect(page.innerButton.dragTo).not.toHaveBeenCalled();
+  });
+
+  it("PA 批 4a：直供 locators + frames 与 toRef 所在 frame 一致 → 允许", async () => {
+    const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "css", selector: "#item" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+      toRef: "f5e4",
+      timeoutMs: 300,
+    });
+    expect(toolResultText(out)).toContain("已执行 drag");
+  });
+
+  it("PA 批 4a：toRef 未命中 aria 表 → fail 提示先 snapshot", async () => {
+    const page = makeFramePage(DRAG_FRAME_SNAPSHOT);
+    const { byName } = await prepared(page);
+    const out = await byName("uitest_act").execute(CTX, {
+      action: "drag",
+      locators: [{ by: "role", role: "button" }],
+      toRef: "f9e9",
+      timeoutMs: 300,
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain("ref「f9e9」未命中");
+  });
+
+  it("PA 批 4a：轨迹里的 drag 步带 to，键序 locators → to → frames，保存时随 stepsJson 落库", async () => {
+    const harness = makeHarness({
+      page: makeFramePage(DRAG_FRAME_SNAPSHOT),
+      ephemeralPage: makeFramePage(DRAG_FRAME_SNAPSHOT),
+    });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "drag", ref: "f5e2", toRef: "f5e4" });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "框内拖拽",
+      baseUrl: "https://example.com",
+    });
+    expect(isToolError(out)).toBe(false);
+    const steps = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    ) as UitestStep[];
+    expect(steps[1]).toEqual({
+      kind: "act",
+      action: "drag",
+      locators: [{ by: "role", role: "button", name: "条目" }],
+      to: [{ by: "role", role: "button", name: "回收站" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+    });
+    expect(Object.keys(steps[1])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "to",
+      "frames",
+    ]);
   });
 });
 

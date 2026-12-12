@@ -53,6 +53,9 @@
  *   才 fail（定位链未命中沿用原文案，frame 路径指名「进入 frame 失败」）；
  *   命中多个、解析/计数抛错、frame 路径的永久性错误（UitestFrameError）
  *   立即失败不进窗；不定向（locators 与 frames 皆空）照旧零新增调用；
+ * - PA 批 4a（Task 7，2026-12-12）：uitest_act 增 to / toRef（drag 的目标
+ *   定位链——to 直供，toRef 按 ref 折算）；源与目标须在同一 frame，否则
+ *   明确拒绝并指向 to 直供；动作枚举改引 core 的 ACT_ACTIONS（11 项）。
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -88,6 +91,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import {
+  ACT_ACTIONS,
   ariaToLocatorChain,
   baselineFileName,
   FRAME_PATH_MAX_DEPTH,
@@ -102,6 +106,7 @@ import {
   runTestSteps,
   serializeCaseConfig,
   serializeSteps,
+  type ActAction,
   type AriaElement,
   type FramePath,
   type LocatorHint,
@@ -659,6 +664,89 @@ function actFailureSuffix(byRef: boolean, hasFrames: boolean): string {
   return `——该元素可能没有可访问名称（无名元素折算出的 role 定位链会多匹配），或页面已变化；可改用 ${directSupplyHint(hasFrames)}，或重新 uitest_snapshot`;
 }
 
+/** ref 未命中 aria 表的受控文案（PA 批 4a 起由 refTargetOf 单点产出——
+ *  act 的源 ref 与 drag 的 toRef 共用） */
+function refMissFailure(ref: string): string {
+  return `ref「${ref}」未命中——先 uitest_snapshot 获取当前页面有效 ref`;
+}
+
+/** 条目的 frame 路径未能确定（PA 批 3 Task 4）：条目没有 frames、而元素在
+ *  iframe 行下（探测无果）或 ref 带 f 前缀——照常执行会落到主 frame 去找
+ *  同名元素。主 frame 整页导航后主页面元素的 ref 同样带 f 前缀（e3→f3e3），
+ *  但快照标注给它写了 frames: []（= 主 frame），不落进这里 */
+function isFramePathUnknown(el: AriaElement): boolean {
+  return (
+    el.frames === undefined &&
+    (el.inFrame === true || frameKeyOfRef(el.ref) !== "")
+  );
+}
+
+/** 按 ref 取到的定位目标（PA 批 4a）：act 的源 ref 与 drag 的 toRef 共用
+ *  （refTargetOf 的产物）；frames 已过 scopedFrames（空数组与缺省同为
+ *  undefined = 主 frame）；ok=false 时 result 为受控 fail（照
+ *  SessionResolution 先例） */
+type RefTarget =
+  | { ok: true; locators: LocatorChain; frames: FramePath | undefined }
+  | { ok: false; result: ReturnType<typeof fail> };
+
+/** 取目标失败的受控结果（文案由调用点给出——照 snapshotTargetFailure；
+ *  返回类型取 RefTarget 的失败臂，drag 的目标解析同样消费） */
+function refTargetFailure(message: string): Extract<RefTarget, { ok: false }> {
+  return { ok: false, result: fail(message) };
+}
+
+/** drag 的 to / toRef 入参搭配检查（PA 批 4a）：跨字段约束 zod 表达不了，
+ *  execute 在查 aria 表之前判——非 drag 带目标参数不静默忽略，drag 缺
+ *  目标或两者同给也在这里拒绝；无问题返回 null */
+function dragParamIssue(args: {
+  action: ActAction;
+  to?: LocatorChain;
+  toRef?: string;
+}): string | null {
+  const hasTo = args.to !== undefined;
+  const hasToRef = args.toRef !== undefined;
+  if (args.action !== "drag") {
+    return hasTo || hasToRef ? "只有 drag 动作可以使用 to / toRef" : null;
+  }
+  if (!hasTo && !hasToRef) {
+    return "drag 需要 to（目标定位链）或 toRef（目标 ref）之一";
+  }
+  return hasTo && hasToRef ? "drag 的 to 与 toRef 只给一个" : null;
+}
+
+/** drag 的目标定位链（PA 批 4a；dragTargetOf 的产物）：to 缺省 = 没带目标
+ *  参数（非 drag 动作）；ok=false 时 result 为受控 fail */
+type DragTarget =
+  | { ok: true; to: LocatorChain | undefined }
+  | { ok: false; result: ReturnType<typeof fail> };
+
+/** 拖拽的源与目标不在同一 frame 的受控文案（PA 批 4a）：驱动在同一个作用域
+ *  内解析两端，跨 frame 的 toRef 无从表达——指向 to 直供。源直供时没有
+ *  ref 可指名，只指名目标 */
+function dragCrossFrameFailure(
+  sourceRef: string | undefined,
+  targetRef: string,
+): string {
+  const source =
+    sourceRef === undefined ? "locators 直供的源" : `ref「${sourceRef}」`;
+  return `拖拽的源与目标须在同一 frame（${source} 与 ref「${targetRef}」不在同一 frame）——改用 to 直供目标定位链`;
+}
+
+/** act 的成功回喂（PA 批 4a 起带 drag 的 toRef）：按 ref 的两端各指名、
+ *  箭头相连；直供的不指名——非 drag 与全直供的文案与此前逐字一致 */
+function actDoneMessage(
+  action: ActAction,
+  ref: string | undefined,
+  toRef: string | undefined,
+): string {
+  const ends = [ref ? `ref ${ref}` : "", toRef ? `toRef ${toRef}` : ""].filter(
+    (part) => part !== "",
+  );
+  return ends.length === 0
+    ? `已执行 ${action}`
+    : `已执行 ${action}（${ends.join(" → ")}）`;
+}
+
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const { host, repo } = deps;
   /** 会话 → aria 表（snapshot 解析产物：整页快照整体替换、定向快照按
@@ -686,6 +774,46 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     const list = trajectories.get(sessionId) ?? [];
     list.push(step);
     trajectories.set(sessionId, list);
+  }
+
+  /** ref → 定位目标（PA 批 4a；act 的源 ref 与 drag 的 toRef 共用）：查本
+   *  会话 aria 表，三段判定依次是未命中 / frame 路径未能确定 / 折不出
+   *  定位链 */
+  function refTargetOf(sessionId: number, ref: string): RefTarget {
+    const el = ariaTable.get(sessionId)?.find((item) => item.ref === ref);
+    if (!el) return refTargetFailure(refMissFailure(ref));
+    if (isFramePathUnknown(el)) {
+      return refTargetFailure(framePathUnresolved(ref));
+    }
+    const locators = ariaToLocatorChain(el);
+    // 元素带非空 frames（在 iframe 内）时直供要连 frames 一起给
+    if (locators.length === 0) {
+      return refTargetFailure(
+        refFoldFailureHint(ref, scopedFrames(el.frames) !== undefined),
+      );
+    }
+    return { ok: true, locators, frames: scopedFrames(el.frames) };
+  }
+
+  /** drag 的目标定位链（PA 批 4a）：to 直供原样入步骤（驱动在源的作用域
+   *  内解析它）；toRef 经 refTargetOf 折算，且须与源在同一 frame（两边的
+   *  frames 都已归一：undefined = 主 frame）——不同 frame 即拒绝并指向 to
+   *  直供。不带 toRef 的调用恒 ok（to 原样，非 drag 动作为缺省） */
+  function dragTargetOf(
+    sessionId: number,
+    args: { ref?: string; to?: LocatorChain; toRef?: string },
+    sourceFrames: FramePath | undefined,
+  ): DragTarget {
+    const { toRef } = args;
+    if (toRef === undefined) return { ok: true, to: args.to };
+    const target = refTargetOf(sessionId, toRef);
+    if (!target.ok) return target;
+    const sameFrame =
+      JSON.stringify(sourceFrames) === JSON.stringify(target.frames);
+    if (!sameFrame) {
+      return refTargetFailure(dragCrossFrameFailure(args.ref, toRef));
+    }
+    return { ok: true, to: target.locators };
   }
 
   async function stopScreencast(sessionId: number): Promise<void> {
@@ -888,14 +1016,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     frames?: FramePath;
     value?: string;
     timeoutMs?: number;
+    to?: LocatorChain;
+    toRef?: string;
   }> = {
     name: "uitest_act",
     description:
-      "在测试页执行动作（click/fill/select/press/hover/scroll）；ref 来自此前的 " +
+      `在测试页执行动作（${ACT_ACTIONS.join("/")}）；ref 来自此前的 ` +
       "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链" +
-      "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）",
+      "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）" +
+      "；drag 须给 to 或 toRef（目标与源须在同一 frame）",
     parameters: z.object({
-      action: z.enum(["click", "fill", "select", "press", "hover", "scroll"]),
+      action: z.enum(ACT_ACTIONS),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
       locators: actChainSchema
         .optional()
@@ -906,11 +1037,20 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .optional()
         .describe("fill/select 的值、press 的键名、scroll 的像素量"),
       timeoutMs: z.number().optional(),
+      to: actChainSchema
+        .optional()
+        .describe("drag 的目标定位链（与源在同一 frame）"),
+      toRef: z
+        .string()
+        .optional()
+        .describe("drag 的目标 ref（快照元素 ref，须与源在同一 frame）"),
     }),
     kind: "write",
     execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
+      const issue = dragParamIssue(args);
+      if (issue !== null) return fail(issue);
       let locators: LocatorChain;
       let frames: FramePath | undefined;
       if (args.ref !== undefined) {
@@ -921,43 +1061,23 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             "ref 与 frames 不可同传（按 ref 操作时 frame 路径取自快照）",
           );
         }
-        const el = ariaTable
-          .get(s.sessionId)
-          ?.find((item) => item.ref === args.ref);
-        if (!el) {
-          return fail(
-            `ref「${args.ref}」未命中——先 uitest_snapshot 获取当前页面有效 ref`,
-          );
-        }
-        // frame 路径未能确定（PA 批 3 Task 4）：条目没有 frames、而元素在
-        // iframe 行下（探测无果）或 ref 带 f 前缀——照常执行会落到主
-        // frame 去找同名元素，故明确拒绝并给出路。主 frame 整页导航后
-        // 主页面元素的 ref 同样带 f 前缀（e3→f3e3），但快照标注给它写
-        // 了 frames: []（= 主 frame），不落进这里
-        if (
-          el.frames === undefined &&
-          (el.inFrame === true || frameKeyOfRef(el.ref) !== "")
-        ) {
-          return fail(framePathUnresolved(args.ref));
-        }
-        locators = ariaToLocatorChain(el);
-        if (locators.length === 0) {
-          // 元素带非空 frames（在 iframe 内）时直供要连 frames 一起给
-          return fail(
-            refFoldFailureHint(args.ref, scopedFrames(el.frames) !== undefined),
-          );
-        }
-        frames = scopedFrames(el.frames);
+        const source = refTargetOf(s.sessionId, args.ref);
+        if (!source.ok) return source.result;
+        locators = source.locators;
+        frames = source.frames;
       } else if (args.locators !== undefined) {
         locators = args.locators;
         frames = scopedFrames(args.frames);
       } else {
         return fail("uitest_act 需要 ref 或 locators 之一");
       }
+      const target = dragTargetOf(s.sessionId, args, frames);
+      if (!target.ok) return target.result;
       const step: ActStep = {
         kind: "act",
         action: args.action,
         locators,
+        ...(target.to !== undefined ? { to: target.to } : {}),
         ...(frames !== undefined ? { frames } : {}),
         ...(args.value !== undefined ? { value: args.value } : {}),
         ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
@@ -973,7 +1093,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         );
       }
       recordStep(s.sessionId, step);
-      return `已执行 ${args.action}${args.ref ? `（ref ${args.ref}）` : ""}`;
+      return actDoneMessage(args.action, args.ref, args.toRef);
     },
   };
 

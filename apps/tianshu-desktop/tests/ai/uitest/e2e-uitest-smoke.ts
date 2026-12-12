@@ -200,21 +200,26 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
- * - 路径 P PA 批 4a 动作面九场景（PA 批 4a Task 3 / Task 5 收口门，spec
- *   2026-12-10 §15）：自起夹具服务（单 origin、frame 同源——跨站 frame 的
- *   执行面已由路径 O 覆盖）与独立 context，直跑 runTestSteps +
- *   makePlaywrightDriver（路径 A 同形状）——①拖拽 / 双击 / 右键：三个
- *   标记只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：check /
- *   uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽目标
- *   缺失：源在、目标不在时等满缺省定位窗才拒绝，窗尽文案指名「拖拽目标
- *   定位链未命中」；④框内拖拽：源与目标在同一个 frame 内解析，顶层同 id
- *   的诱饵原样未动；⑤frame 内滚动（一层）/ ⑥（两层）（台账 P2-6）：先
- *   取证「指针停在主页面上时滚轮滚的是主页面」，带 frames 的 scroll 步则
- *   滚在外层框（300）/ 内层框（250），主页面与外层框不动；⑦晚到的
+ * - 路径 P PA 批 4a 动作面十场景（PA 批 4a Task 3 / Task 5 / Task 7 收口
+ *   门，spec 2026-12-10 §15）：前九个场景自起夹具服务（单 origin、frame
+ *   同源——跨站 frame 的执行面已由路径 O 覆盖）与独立 context，直跑
+ *   runTestSteps + makePlaywrightDriver（路径 A 同形状）——①拖拽 / 双击 /
+ *   右键：三个标记只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：
+ *   check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽
+ *   目标缺失：源在、目标不在时等满缺省定位窗才拒绝，窗尽文案指名「拖拽
+ *   目标定位链未命中」；④框内拖拽：源与目标在同一个 frame 内解析，顶层
+ *   同 id 的诱饵原样未动；⑤frame 内滚动（一层）/ ⑥（两层）（台账 P2-6）：
+ *   先取证「指针停在主页面上时滚轮滚的是主页面」，带 frames 的 scroll 步
+ *   则滚在外层框（300）/ 内层框（250），主页面与外层框不动；⑦晚到的
  *   frame：取值 / ⑧元素级截图 / ⑨失败步补捕（台账 P2-5）：页面脚本
  *   1500ms 后才插入的 iframe 上，带 frames 的取值与元素级截图在定位轮询
  *   窗内等到它并取到值 / 截到 PNG，带 frames 的失败步补捕在 2 秒补捕窗
- *   内等到框内快照（PA 批 4a Task 4 之前这三处是单次解析、立即失败）。
+ *   内等到框内快照（PA 批 4a Task 4 之前这三处是单次解析、立即失败）；
+ *   ⑩按 ref 拖拽（PA 批 4a Task 7）不在独立 context 里直跑步骤，而借路径
+ *   C 的真 UitestHost 工具直调装配（调用点在路径 C 作用域里 runPathORef
+ *   之后）验证会话工具的 toRef：/dnd 上框内两个 ref 之间的拖拽落在框内、
+ *   顶层同名诱饵未动；源在顶层、目标在框内时被明确拒绝（改用 to 直供）；
+ *   保存后的拖拽步带 to（toRef 折算成 role 定位）与 frames。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -5014,6 +5019,21 @@ async function runPathO(
   }
 }
 
+/** 当前会话页（路径 O「按 ref」与路径 P「按 ref 拖拽」共用）：uitest_open
+ *  重开会话后要现取——旧会话的 page 句柄随旧会话关闭而失效。sessionId 声明
+ *  类型 number | null（ToolContext）——null 即无会话页，与 forSession 返回
+ *  null 同落失败行（label 取调用场景的断言锚） */
+function sessionPageOf(
+  ctx: ToolContext,
+  host: UitestHost,
+  label: string,
+): Page {
+  const session =
+    ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
+  if (!session) fail(label, "会话页不存在");
+  return session.page as unknown as Page;
+}
+
 /** 路径 O「按 ref」的依赖（PA 批 3 Task 9）：借用路径 C 作用域的工具直调
  *  装配——同一份 tools / ctx / stub repo（轨迹与 aria 表挂在 ctx.sessionId 上） */
 interface PathORefDeps {
@@ -5068,15 +5088,8 @@ async function runPathORef(deps: PathORefDeps): Promise<void> {
       );
     }
   };
-  /** 当前会话页。uitest_open 重开会话后要重新取——旧会话的 page 句柄随旧
-   *  会话关闭而失效。sessionId 声明类型 number | null（ToolContext）——null
-   *  即无会话页，与 forSession 返回 null 同落下一行失败 */
-  const sessionPage = (): Page => {
-    const session =
-      ctx.sessionId === null ? null : host.forSession(ctx.sessionId);
-    if (!session) fail(PATH_O_REF_LABEL, "会话页不存在");
-    return session.page as unknown as Page;
-  };
+  /** 当前会话页（取法见 sessionPageOf——重开会话后要重新取） */
+  const sessionPage = (): Page => sessionPageOf(ctx, host, PATH_O_REF_LABEL);
   /** ref 的 frame 前缀在图例里对应的路径标签（ref 无前缀、或前缀不在图例里
    *  → undefined） */
   const pathOfRef = (feed: string, ref: string): string | undefined => {
@@ -6066,7 +6079,8 @@ async function runPathPLateFrame(scene: PathPScene): Promise<void> {
   await runPathPLateCapture(scene);
 }
 
-/** 路径 P 的场景，按执行顺序 */
+/** 路径 P 的场景，按执行顺序（第十个场景「按 ref 拖拽」借路径 C 的工具直调
+ *  装配，不在这张表里——见 runPathPRef） */
 const PATH_P_SCENES = [
   runPathPActions,
   runPathPCheck,
@@ -6096,6 +6110,177 @@ async function runPathP(
     }
   } finally {
     await context.close().catch(() => {});
+    await servers.close();
+  }
+}
+
+// —— 路径 P「按 ref 拖拽」（PA 批 4a Task 7）——
+// 上面各场景直跑步骤；这一个验证的是会话工具的 toRef，借路径 C 的真
+// UitestHost 工具直调装配（PathORefDeps 同款入参），调用点在路径 C 作用域
+// 里 runPathORef 之后。
+
+/** 路径 P「按 ref 拖拽」场景的断言锚 */
+const PATH_P_REF_LABEL = "路径P 按 ref 拖拽";
+
+/** /dnd 首拍里取到的三个 ref */
+interface PathPRefIds {
+  /** 框内「条目」（带 f 前缀） */
+  itemRef: string;
+  /** 框内「回收站」（带 f 前缀） */
+  binRef: string;
+  /** 顶层同名诱饵「条目」（无前缀） */
+  topItemRef: string;
+}
+
+/** 打开 /dnd 并整页快照，取三个 ref：框内「条目」「回收站」带 f 前缀，顶层
+ *  同名诱饵「条目」无前缀（按钮名与 ref 之间的其它属性不参与匹配） */
+async function openPathPRefDnd(
+  deps: PathORefDeps,
+  originA: string,
+): Promise<PathPRefIds> {
+  await deps.runTool("uitest_open", { url: `${originA}/dnd` });
+  const snap = await deps.runTool("uitest_snapshot", {});
+  const itemRef = /- button "条目"[^\n]*\[ref=(f\d+e\d+)\]/.exec(snap)?.[1];
+  const binRef = /- button "回收站"[^\n]*\[ref=(f\d+e\d+)\]/.exec(snap)?.[1];
+  const topItemRef = /- button "条目"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1];
+  if (!itemRef || !binRef || !topItemRef) {
+    fail(
+      PATH_P_REF_LABEL,
+      `未从快照解析出框内「条目」「回收站」与顶层「条目」的 ref：${snap.slice(0, 300)}`,
+    );
+  }
+  return { itemRef, binRef, topItemRef };
+}
+
+/** 拖拽夹具的标记：框内 #log（#outer → /dnd-inner 里的那个）与顶层 #log */
+const frameDndLog = (page: Page): Promise<string> =>
+  page.locator("#outer").contentFrame().locator("#log").innerText();
+const topDndLog = (page: Page): Promise<string> =>
+  page.locator("#log").innerText();
+
+/** 框内拖拽：源与目标两个 ref 都在 #outer 里（ref + toRef）→ drop 落在
+ *  框内 */
+async function dragWithinFrameByRef(
+  deps: PathORefDeps,
+  ids: PathPRefIds,
+): Promise<void> {
+  await deps.runTool("uitest_act", {
+    action: "drag",
+    ref: ids.itemRef,
+    toRef: ids.binRef,
+  });
+  const page = sessionPageOf(deps.ctx, deps.host, PATH_P_REF_LABEL);
+  const frameLog = await frameDndLog(page);
+  expectPathP(
+    PATH_P_REF_LABEL,
+    "框内的拖拽触发 drop",
+    frameLog === "dropped:inner",
+    frameLog,
+  );
+}
+
+/** 顶层 #log 仍是「未拖」：顶层那组同名诱饵没被拖过（dragstart 会先把顶层
+ *  #log 写成「dragging」，drop 再写「dropped:top」） */
+async function expectTopDecoyUntouched(
+  deps: PathORefDeps,
+  what: string,
+): Promise<void> {
+  const page = sessionPageOf(deps.ctx, deps.host, PATH_P_REF_LABEL);
+  const topLog = await topDndLog(page);
+  expectPathP(PATH_P_REF_LABEL, what, topLog === "未拖", topLog);
+}
+
+/** 跨 frame：源在顶层、目标在框内 → 会话工具明确拒绝，且没有执行。直接调
+ *  工具取结构化错误——不经 runTool：它把结构化错误转成 fail，reporter 记下
+ *  的 FAIL 行即使抛出被接住也进汇总与退出码 */
+async function expectCrossFrameRejected(
+  deps: PathORefDeps,
+  ids: PathPRefIds,
+): Promise<void> {
+  const rejected = await deps.actTool.execute(deps.ctx, {
+    action: "drag",
+    ref: ids.topItemRef,
+    toRef: ids.binRef,
+  });
+  expectPathP(
+    PATH_P_REF_LABEL,
+    "跨 frame 的拖拽被拒绝",
+    typeof rejected !== "string" &&
+      rejected.message.includes("拖拽的源与目标须在同一 frame"),
+    rejected,
+  );
+  await expectTopDecoyUntouched(deps, "被拒绝的拖拽没有执行");
+}
+
+/** 保存会话轨迹（goto + 框内拖拽）：验证重放回喂全过，返回落库的步骤 */
+async function savePathPRefCase(deps: PathORefDeps): Promise<UitestStep[]> {
+  const saveMsg = await deps.runTool("uitest_save_case", {
+    name: "框内按 ref 拖拽",
+  });
+  expectPathP(
+    PATH_P_REF_LABEL,
+    "保存回喂含「步通过」与「状态 passed」",
+    saveMsg.includes("步通过") && saveMsg.includes("状态 passed"),
+    saveMsg,
+  );
+  const saved = deps.calls.createCase.at(-1);
+  if (!saved || typeof saved.stepsJson !== "string") {
+    fail(
+      PATH_P_REF_LABEL,
+      `stub repo 未收到带 stepsJson 的 createCase：${JSON.stringify(saved ?? null)}`,
+    );
+  }
+  return JSON.parse(saved.stepsJson) as UitestStep[];
+}
+
+/** 保存后期望的拖拽步：源 role 定位 + to（toRef 折算成 role 定位）+ frames
+ *  （#outer 一层） */
+const REF_DRAG_STEP: UitestStep = {
+  kind: "act",
+  action: "drag",
+  locators: [{ by: "role", role: "button", name: "条目" }],
+  to: [{ by: "role", role: "button", name: "回收站" }],
+  frames: [frameLevel("#outer")],
+};
+
+/** 落库步骤的断言：恰两步（goto + drag），拖拽步与 REF_DRAG_STEP 按 JSON
+ *  整体比对（键序 locators → to → frames 也须一致） */
+function expectSavedDragStep(steps: UitestStep[]): void {
+  expectPathP(
+    PATH_P_REF_LABEL,
+    "保存了两步（goto + drag）",
+    steps.length === 2,
+    steps.length,
+  );
+  expectPathP(
+    PATH_P_REF_LABEL,
+    "拖拽步 = 源 role 定位 + to 目标 role 定位 + frames",
+    JSON.stringify(steps[1]) === JSON.stringify(REF_DRAG_STEP),
+    JSON.stringify(steps[1]),
+  );
+}
+
+/**
+ * 路径 P「按 ref 拖拽」场景（PA 批 4a Task 7）：借路径 C 的真 UitestHost 工具
+ * 直调装配，在 /dnd（顶层一组同名诱饵 + #outer 嵌 /dnd-inner）上验证会话工具
+ * 的 toRef——框内两个 ref 之间的拖拽落在框内；源在顶层、目标在框内时被明确
+ * 拒绝；保存后的步骤带 to（折算成 role 定位）与 frames。自起夹具 server，
+ * finally 里关会话与 server（轨迹与 aria 表随 close 清空）
+ */
+async function runPathPRef(deps: PathORefDeps): Promise<void> {
+  const servers = await startActionServers();
+  try {
+    const ids = await openPathPRefDnd(deps, servers.originA);
+    await dragWithinFrameByRef(deps, ids);
+    await expectTopDecoyUntouched(deps, "顶层同名诱饵没被拖");
+    await expectCrossFrameRejected(deps, ids);
+    expectSavedDragStep(await savePathPRefCase(deps));
+    pass(
+      PATH_P_REF_LABEL,
+      "框内按 ref + toRef 拖拽落在框内；跨 frame 被拒；保存的步骤带 to（折算成 role 定位）与 frames",
+    );
+  } finally {
+    await deps.runTool("uitest_close", {}).catch(() => {});
     await servers.close();
   }
 }
@@ -6767,6 +6952,10 @@ async function main(): Promise<number> {
     // 这里的真 UitestHost 工具直调装配；函数自己起夹具 server，finally 里关
     // 会话 9（轨迹与 aria 表随之清空），其后的场景不受影响
     await runPathORef({ ctx, runTool, actTool, host, calls });
+
+    // 路径 P「按 ref 拖拽」（PA 批 4a Task 7）：同样借这里的工具直调装配，
+    // 自起夹具 server，finally 里关会话 9（轨迹与 aria 表随之清空）
+    await runPathPRef({ ctx, runTool, actTool, host, calls });
 
     // save_case 显式 steps：同步验证重放回喂含「通过」。上一个场景的保存
     // 也经本 stub repo 落过 run 行与步记录——落库断言与计数只取本次新增的

@@ -10,12 +10,12 @@
  *   actionable auto-wait，本层不另传 timeout）；scroll 走 page.mouse.wheel
  *   (0, value 数值化缺省 400)（像素量；locator 仍先经同一轮询窗解析，
  *   随动作一并校验定位链有效；带 frames 时还先 hover 它——见下文 PA 批
- *   4a 条）；PA 批 4a（2026-12-12）增 dblclick/rightclick（click
- *   ({ button: "right" })）/check/uncheck 同名直调，与 drag——源与目标
- *   （step.to）在同一轮询窗、同一作用域内成对解析（resolveDragPair）后
- *   source.dragTo(target)。窗尽文案两种：源（或 frame 路径）未命中抛
- *   「定位链未命中」（与单目标动作同文案，resolveLocator 直抛），源命中
- *   而目标未命中抛「拖拽目标定位链未命中」；
+ *   4a 条）；PA 批 4a（2026-12-12）增 dblclick/rightclick
+ *   （click({ button: "right" })）/check/uncheck 同名直调，与 drag——源
+ *   与目标（step.to）在同一轮询窗、同一作用域内成对解析
+ *   （resolveDragPair）后 source.dragTo(target)。窗尽文案两种：源（或
+ *   frame 路径）未命中抛「定位链未命中」（与单目标动作同文案，
+ *   resolveLocator 直抛），源命中而目标未命中抛「拖拽目标定位链未命中」；
  * - expect：十 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
  *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
  *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
@@ -46,8 +46,9 @@
  *   内层每层一条定位链指向 iframe）经 resolveScope 逐层
  *   resolveLocator(scope, level).contentFrame() 进 frame，在作用域内
  *   解析定位链。解析分两路（见 resolveInScope / pollResolve 头注释）：
- *   expect 的定位类探测与 wait(selector) 走单次解析 resolveInScope，由
- *   各自的轮询每轮重新调用（iframe 晚渲染、被重建照常）；act（含
+ *   expect 的定位类探测与 wait(selector) 走单次解析（多数经
+ *   resolveInScope，count 探测直接 resolveScope + firstMatchedLocator），
+ *   由各自的轮询每轮重新调用（iframe 晚渲染、被重建照常）；act（含
  *   drag）、extract、元素级截图与失败步补捕的轮询窗走 pollResolve，
  *   每轮重新解析作用域（后三处自 PA 批 4a 起）；frames 缺省/空数组 =
  *   page 本身、零定位调用，执行面与此前逐字节等值；expect 的 url/title
@@ -71,9 +72,11 @@
  * timeout（避免双重限时语义）。act（含 drag）/expect/wait(selector) 的
  * 轮询窗取 step.timeoutMs，轮询 deadline 与 race 同界先到先停；PA 批 4a
  * 补的三处窗（extract、元素级截图、带 frames 的补捕）窗长固定、不随
- * 步骤的 timeoutMs 收窄，与 runner 的同界定时器不再同界——步骤
- * timeoutMs 短于窗长时 runner 的定时器先到，该步以「步骤超时」结算
- * （race 不取消驱动调用，窗内的轮询照常走完）。
+ * 步骤的 timeoutMs 收窄，与 runner 的同界定时器不再同界。三处里只有
+ * 元素级截图会撞上：步骤 timeoutMs 短于 10 秒窗时 runner 的定时器先
+ * 到，该步以「步骤超时」结算（race 不取消驱动调用，窗内的轮询照常
+ * 走完）；extract 步没有 timeoutMs 字段，补捕在步骤结算之后才跑、不
+ * 经 race。
  * PlaywrightPageLike/PlaywrightLocatorLike 为 playwright-core 类型裁剪的
  * 最小结构面：方法简写声明保留参数双变（真实 Page 的 getByRole(role:
  * AriaRole) 等收窄参数不影响结构可赋值，测试侧另有编译期见证）；测试

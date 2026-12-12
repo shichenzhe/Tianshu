@@ -220,7 +220,7 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 
 ## 5. PA3 iframe：感知与编写面
 
-批 3 已实现并通过两端 E2E（2026-12-12）。本节按实际落地写成；实测依据见 §0.3 标「PA 批 3」的各行，取舍明细见 §17「批 3 计划层裁定」。PA 批 4a（同日）改了本节的两处口径——act 的 scroll 进 frame、drag 目标定位链的拾取回填——随文标注，终态与理由见 §6、§17「批 4a 计划层裁定」。
+批 3 已实现并通过两端 E2E（2026-12-12）。本节按实际落地写成；实测依据见 §0.3 标「PA 批 3」的各行，取舍明细见 §17「批 3 计划层裁定」。PA 批 4a（同日）动了本节的三件事——act 的 scroll 进 frame（区块常显范围、切换规则两条）、drag 目标定位链的拾取回填、完整度闸对 drag 目标定位链的检查——随文标注，终态与理由见 §6、§17「批 4a 计划层裁定」。
 
 **快照的 aria 表带 frame 路径**
 
@@ -298,7 +298,7 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 
 ## 6. PA4 动作补齐
 
-**批 4a 已落地**（2026-12-12，桌面 E2E 路径 P 十个场景全绿，§15）。批 4 拆三份计划：4a 动作（本节——五个新动作、drag 的 `to` / `toRef`、带 `frames` 的 scroll 进 frame、三处定位轮询窗，连带清偿台账 P2-5、P2-6）、4b 上传（PA5，§7）、4c 对话框与下载（PA6，§8）；后两份待写计划。本节按实际落地写成，实测依据见 §0.3 标「PA 批 4a」的各行，取舍明细见 §17「批 4a 计划层裁定」。兼容边界：五个新动作与 `to` 都是新增的枚举值与可选字段，`@tianshu/protocol` 零改动、不碰 v1 快照与迁移、不新增数据库字段、server 代码零改动（执行核的改动经 core dist 到达 server）；既有六动作的驱动调用形状、失败文案「定位链未命中」、摘要与导出产物逐字不变。混版本下旧端的行为见 §13 第 1、2 项。
+**批 4a 已落地**（2026-12-12，桌面 E2E 路径 P 十个场景全绿，§15）。批 4 拆三份计划：4a 动作（本节——五个新动作、drag 的 `to` / `toRef`、带 `frames` 的 scroll 进 frame、三处定位轮询窗，连带清偿台账 P2-5、P2-6）、4b 上传（PA5，§7）、4c 对话框与下载（PA6，§8）；后两份待写计划。本节按实际落地写成，实测依据见 §0.3 标「PA 批 4a」的各行，取舍明细见 §17「批 4a 计划层裁定」。兼容边界：五个新动作与 `to` 都是新增的枚举值与可选字段，`@tianshu/protocol` 零改动、不碰 v1 快照与迁移、不新增数据库字段、server 代码零改动（执行核的改动经 core dist 到达 server）；click / fill / select / press / hover 的驱动调用形状、失败文案「定位链未命中」、摘要与导出产物逐字不变；scroll 不带 `frames` 时不 hover、调用形状与产物不变。混版本下旧端的行为见 §13 第 1、2 项。
 
 **Schema**
 
@@ -319,8 +319,8 @@ act.to?: LocatorChain;   // drag 的目标元素——仅 drag 可带、drag 必
 - `dblclick()`；`click({ button: "right" })`；`check()` / `uncheck()`（同名直调，幂等）。
 - drag：源（`locators`）与目标（`to`）在同一个轮询窗（`step.timeoutMs`，缺省 `ACT_LOCATOR_TIMEOUT_MS` = 10 秒）、同一个作用域（步骤的 `frames`——目标没有自己的 frame 路径，与源同 frame）内成对解析，每轮先解析源、再解析目标，两端都命中后 `source.dragTo(target)`；HTML5 拖放与鼠标式拖拽都适用。拖拽的录制属批 5（§10）。
 - drag 的窗尽文案分两种：窗尽后再探一轮区分——源（或 frame 路径）未命中是「定位链未命中」（与单目标动作同文案），源命中而目标未命中是「拖拽目标定位链未命中」。
-- 带 `frames` 的 scroll（台账 P2-6 清偿）：先 `hover` 框内目标把指针移进该 frame，再 `page.mouse.wheel`——滚轮落在该 frame 内指针处的滚动容器；不带 `frames` 时不 hover，调用形状与此前逐字一致。框滚到头会链到父级是浏览器行为，不拦。指针位置跨导航保留——带 `frames` 的 scroll 之后指针留在 frame 内，紧随其后的不带 `frames` 的 scroll 会滚在该 frame 内而不是主页面（`hover` 的固有副作用）。
-- 定位轮询助手（台账 P2-5 清偿）：`pollResolve`——窗内每轮重新解析作用域（iframe 晚渲染、被重建照常）再跑解析，本轮抛错按未命中计，frame 路径的永久性错误（`UitestFrameError`）立即上抛；`resolveWithWindow`——`pollResolve` + `resolveLocator`，窗尽抛「定位链未命中」。act、drag、extract、元素级截图、带 `frames` 的失败步补捕五处共用；expect 的定位类探测与 wait(selector) 仍走单次解析的 `resolveInScope`、由各自的轮询每轮重调。
+- 带 `frames` 的 scroll（台账 P2-6 清偿）：先 `hover` 框内目标把指针移进该 frame，再 `page.mouse.wheel`——滚轮落在该 frame 内指针处的滚动容器；不带 `frames` 时不 hover、调用形状与此前逐字一致，此时 `locators` 只用于校验定位链、不决定滚轮落点（滚轮落在指针原先所在的文档）——与带 `frames` 时是两套语义，是否统一待定（统一成主 frame 也 hover 会改变存量行为；台账 P3-1）。框滚到头会链到父级是浏览器行为，不拦。指针位置跨导航保留——带 `frames` 的 scroll 之后指针留在 frame 内，紧随其后的不带 `frames` 的 scroll 会滚在该 frame 内而不是主页面（`hover` 的固有副作用）。
+- 定位轮询助手（台账 P2-5 清偿）：`pollResolve`——窗内每轮重新解析作用域（iframe 晚渲染、被重建照常）再跑解析，本轮抛错按未命中计，frame 路径的永久性错误（`UitestFrameError`）立即上抛；`resolveWithWindow`——`pollResolve` + `resolveLocator`，窗尽抛「定位链未命中」。act、drag、extract、元素级截图、带 `frames` 的失败步补捕五处共用；expect 的定位类探测与 wait(selector) 仍是单次解析、由各自的轮询每轮重调（多数经 `resolveInScope`；`count` 探测不套定位壳，直接解析作用域后取首个命中的 hint 计数）。
 - 三处窗长固定、不随步骤的 `timeoutMs` 收窄：extract 与元素级截图用 `ACT_LOCATOR_TIMEOUT_MS`（10 秒，与 act 的缺省窗同一扇），带 `frames` 的失败步补捕用 `CAPTURE_LOCATOR_TIMEOUT_MS`（2 秒，与会话工具定向快照等目标的轮询窗同值——补捕在失败之后才跑、runner 同步等它返回，窗短免得拖长每个失败步的收尾）。frame 路径的永久性错误不消耗窗，仍即时上抛。连带后果见下与 §14：
   - 这三处的定位未命中由即时失败改为等窗——包括主 frame 上的 extract（会话工具 `uitest_extract` 因此与 `uitest_act` 自 2026-12-07 起的语义一致）。
   - race 不取消驱动调用：视觉步（带 `locators` 的 `expect screenshot`）的元素级截图在窗内晚命中时，会在后续步骤执行期间真的截图（自带 scrollIntoView），`stopOnFailure=false` 时这一下滚动落在页面上——act / expect 早有同类形态。
@@ -333,7 +333,7 @@ act.to?: LocatorChain;   // drag 的目标元素——仅 drag 可带、drag 必
 - 目标须与源在同一 frame，否则拒绝、不执行。文案逐字：`拖拽的源与目标须在同一 frame（<源>与 ref「<目标>」不在同一 frame）——跨 frame 的拖拽暂不支持；若两者确在同一 frame，改用 to 直供目标定位链`；`<源>` 在源按 ref 时写 `ref「<源>」`，源直供时写 `locators 直供的源`。
   - 提示是有条件的（PA 批 4a Task 7 审阅后定稿）：驱动只在源所在的 frame 作用域内解析目标，真跨 frame 时改用 `to` 也走不通（目标在源的 frame 里找不到，等满定位窗后报「拖拽目标定位链未命中」）——「改用 to 直供」只对「其实在同一 frame、只是 `frames` 写法与快照折算出的路径不一致」成立。
   - 「同一 frame」的判定：两端的 frames 都已归一（空数组与缺省同为「主 frame」）后按 JSON 文本比对。源直供 `locators` + `frames` 时，`frames` 的写法与快照折算出的路径不一致会被当成不同 frame 而拒绝（失败方向安全：不执行）；这条约束写进了 `toRef` 的参数说明。
-- 成功回喂按 ref 的两端各指名：`已执行 drag（ref <源> → toRef <目标>）`；源直供 + `toRef` 是 `已执行 drag（toRef <目标>）`；全直供照旧 `已执行 drag`。会话轨迹里的 drag 步带 `to`——`uitest_save_case` 省略 `steps` 走轨迹回写时，`toRef` 折算出的目标定位链随之落库（键序同上）。
+- 成功回喂按 ref 的两端各指名，四种：源按 ref + `toRef` 是 `已执行 drag（ref <源> → toRef <目标>）`；源按 ref、目标直供 `to` 是 `已执行 drag（ref <源>）`；源直供 + `toRef` 是 `已执行 drag（toRef <目标>）`；全直供照旧 `已执行 drag`。会话轨迹里的 drag 步带 `to`——`uitest_save_case` 省略 `steps` 走轨迹回写时，`toRef` 折算出的目标定位链随之落库（键序同上）。
 
 **编辑器**：动作下拉扩枚举（引用 `ACT_ACTIONS`）；drag 显示第二个定位链编辑器（`DragTargetField`，可拾取——行「选取元素」上提 `onPick(hintIndex, "to")`），目标不另出「所在框架」区块（与源同 frame）；drag 缺 `to` 判不完整（`reasonDragTo`；目标 hint 值空是 `reasonLocatorValue`，与源定位链同口径）。切换动作：切到 drag 带出一条空的 css hint（表单立刻可编辑、完整度闸拦得住），切离 drag 删 `to` 键；`frames` 一律保留，含 scroll（§5）。拾取回填：drag 目标行的拾取回填 `step.to`，载荷的 `frames` 不落到步骤上——目标没有自己的 frame 路径，落上去会盖掉源的路径；源定位行的拾取才落（§5）。
 
@@ -450,7 +450,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 **PA 批 4a 已知限制**（记账，不登记为欠账）：
 
 - drag 步尚无 `frames` 时先拾目标、再手填源：目标行的拾取回填 `step.to`、载荷的 `frames` 不落（§5）——源若随后手填而不拾取，步骤能过完整度闸，但重放时目标在主文档里解析、必然未命中。窗口很窄（先拾源或之后补拾源都会落 `frames`）。可选的后续改进：目标行拾取时若步骤尚无 `frames` 就一并落 `frames`——不在本批处理。
-- 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点（不带 `frames` 时滚轮落在指针原先所在的文档），与带 `frames` 时「hover 目标再滚轮」是两套语义——存量观察，是否统一待定（统一成主 frame 也 hover 会改变存量行为；台账 P3）。
+- 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点（不带 `frames` 时滚轮落在指针原先所在的文档），与带 `frames` 时「hover 目标再滚轮」是两套语义——存量观察，是否统一待定（统一成主 frame 也 hover 会改变存量行为；台账 P3-1）。
 
 ## 12. 批次结构与依赖
 
@@ -498,9 +498,9 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 **回退面**
 
-- 全部是可选字段与新枚举值，缺省行为与现状逐字节等值；各批可独立回退。
-- 唯一改变现款缺省行为的是快照的 `mode: "ai"`，回退它等于回到 D1，不建议（批 0–3 的范围；批 4a 的三处见下条）。
-- **PA 批 4a 起另有三处缺省行为变化**（2026-12-12，§6）：`extract` 与元素级截图的定位解析由单次改为 10 秒窗、带 `frames` 的失败步补捕改为 2 秒窗——定位未命中的失败从即时变为窗尽（主 frame 上同样如此）；带 `frames` 的 `act: scroll` 从页面级滚轮改为滚在该 frame 内。回退批 4a 即一并退回。
+- 全部是可选字段与新枚举值，缺省行为与现状逐字节等值（批 0–3 的范围）；各批可独立回退。
+- 唯一改变现款缺省行为的是快照的 `mode: "ai"`，回退它等于回到 D1，不建议（批 0–3 的范围；批 4a 的两类见下条）。
+- **PA 批 4a 起另有两类缺省行为变化**（2026-12-12，§6）——三处定位窗 + scroll 带 `frames`：`extract` 与元素级截图的定位解析由单次改为 10 秒窗、带 `frames` 的失败步补捕改为 2 秒窗——定位未命中的失败从即时变为窗尽（主 frame 上同样如此）；带 `frames` 的 `act: scroll` 从页面级滚轮改为滚在该 frame 内（不带 `frames` 的 scroll 行为不变）。回退批 4a 即一并退回。
 
 **已知风险**
 
@@ -515,7 +515,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
   - 带 `frames` 的 scroll 之后指针留在 frame 内——紧随其后的不带 `frames` 的 scroll 会滚在该 frame 内而不是主页面（`hover` 的固有副作用）。
   - race 不取消驱动调用：视觉步的窗内晚命中会在后续步骤执行期间真的截图（自带 scrollIntoView），`stopOnFailure=false` 时落在页面上——act / expect 早有同类形态。
   - 被窗吞掉的错误：除 `UitestFrameError` 外全按未命中计（含非法选择器、Target closed）——非法选择器的 extract 现在等满 10 秒且只报「定位链未命中」（与 act / expect 既有口径一致）。
-  - 窗长固定、不随步骤的 `timeoutMs` 收窄：带显式 `timeoutMs` 的 act 步（PA 批 4a 之后同样落在带 `locators` 的视觉断言步；extract 步 schema 里没有 `timeoutMs` 字段，不受影响）在真跑里定位未命中时，驱动的窗尽拒绝与 runner 的同界定时器同刻到期，runner 先到——detail 是「步骤超时（Nms）」而不是「定位链未命中」。存量行为，台账 P3。
+  - 窗长固定、不随步骤的 `timeoutMs` 收窄：带显式 `timeoutMs` 的 act 步（PA 批 4a 之后同样落在带 `locators` 的视觉断言步；extract 步 schema 里没有 `timeoutMs` 字段，不受影响）在真跑里定位未命中时，驱动的窗尽拒绝与 runner 的同界定时器同刻到期，runner 先到——detail 是「步骤超时（Nms）」而不是「定位链未命中」。存量行为，台账 P3-2。
   - hover 可操作性未实测：带 `frames` 的 scroll 先 hover 框内目标——目标中心被非后代关系的浮层遮住时 hover 会等到动作超时才失败；本批没有用例覆盖，列为待核实。
 
 **复杂度预算登记**（随批入台账）
@@ -546,10 +546,10 @@ expect.matcher += "dialog" | "download";             // 均无定位
     - 跨站证据——夹具中间层走 `localhost` 主机名（跨站）原是 PA 批 2 终审的一次性探针（2026-12-11，Windows 版 chromium-1255）：嵌套两层的正链、不唯一、非 iframe（css 与 role 定位）、失败步补捕、元素级截图、iframe 晚渲染与被重建全部如常，CDP 可见 OOPIF target——跨站进程隔离在 Windows 版 chromium-1255 上成立；数据见 §0.3。批 3 把跨站夹具固化进 E2E：路径 O 的五个场景与「按 ref」一段、server ⑥-b 都在跨站夹具上跑；E2E 只断言跨站形态下各执行面照常，不断言 frame 是否真被放进进程外 iframe，iframe 晚渲染与被重建两项仍只有该探针。Linux Docker 基座仍未走到（台账 P2-9）。
     - 按 ref——**批 3 已落地**（2026-12-12，桌面 E2E 全绿 40/40），在跨站嵌套两层 iframe 上（顶层 `127.0.0.1` → 中间层 `localhost` → 内层 `127.0.0.1`，顶层与中间层各放一组同 id 诱饵）：快照带 frame 图例，四种路径形态各得其所（`#outer`、仅 title 的 `iframe[title="标题框"]`、无属性框的 `body > div > iframe`、两层的 `#outer > #nested`），条目编号严格升序、各前缀映射到各自的路径；按 ref 的点击与随后直供带 `frames` 的断言 / 取值落在框内，顶层与中间层诱饵未被点；父文档插入无关节点后旧 ref 照常可用，同层再插一个 iframe 使路径不唯一时按 ref 被明确拒绝，重拍后两条路径折成 `:nth-of-type(1)` / `:nth-of-type(2)`、恢复可用；带 `frames` 的定向快照只含该 frame 子树；`uitest_save_case` 省略 `steps` 保存后步骤带 `frames` 且同步验证重放通过；四层嵌套（超过 `FRAME_PATH_MAX_DEPTH`）按 ref 被明确拒绝并给出路（顶层同名的「最深按钮」诱饵未被点）。
     - 原列在本条的「整页快照含 `[ref=` 且按 ref 点击成功」「定向快照的 `depth` 与多命中失败」「整页导航后再取快照，按 ref 操作仍成功」三项已随批 1 进路径 C（§3 回归守护）。路径 C 的 iframe 段（同源单层 iframe）自批 3 起由「框内 ref 被拒」翻成「按 ref 点击生效」，并断言图例。
-  - 路径 P（动作面；原字母 O，顺延）——**批 4a 已落地十个场景**（2026-12-12，桌面 E2E 全绿 50/50）。前九个场景自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由路径 O 覆盖）与独立 context（视口 1280×720，滚动场景的位置读数依赖它），直跑 `runTestSteps` + `makePlaywrightDriver`（路径 A 同形状）；第十个借路径 C 的真 UitestHost 工具直调装配（调用点在路径 C 作用域里 `runPathORef` 之后）。原列本条的三项——带内容的上传、`dialog` 接受后流程继续、`expect download` 通过——随批 4b / 4c 在本路径补。十个场景的断言锚文案（`pass` 行）：
+  - 路径 P（动作面；原字母 O，顺延）——**批 4a 已落地十个场景**（2026-12-12，桌面 E2E 全绿 50/50）。前九个场景自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由路径 O 覆盖）与独立 context（视口 1280×720，滚动场景的位置读数依赖它），直跑 `runTestSteps` + `makePlaywrightDriver`（路径 A 同形状；⑧ 不经 runner，直接调驱动的 `locatorScreenshot`）；第十个借路径 C 的真 UitestHost 工具直调装配（调用点在路径 C 作用域里 `runPathORef` 之后）。原列本条的三项——带内容的上传、`dialog` 接受后流程继续、`expect download` 通过——随批 4b / 4c 在本路径补。十个场景的断言锚文案（`pass` 行）：
     - ① 拖拽 / 双击 / 右键：`HTML5 拖放、双击、右键三个标记只有对应事件才会出现（普通 click 拿不到）`——七步全 passed。
     - ② 勾选幂等：`check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）`。
-    - ③ 拖拽目标缺失：`源在、目标不在：等满缺省 10 秒定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」`——耗时断言是 9000 ≤ 实测 < 30000ms。步骤不带 `timeoutMs`：带显式 `timeoutMs` 时驱动的窗尽拒绝与 runner 的同界定时器同刻到期，detail 被「步骤超时（Nms）」抢先（存量行为，台账 P3），所以场景证「等满缺省窗才拒绝 + 文案指名目标」，带显式 `timeoutMs` 的步骤窗由驱动单测钉（PA 批 4a Task 2）。
+    - ③ 拖拽目标缺失：`源在、目标不在：等满缺省 10 秒定位窗才拒绝，窗尽文案指名「拖拽目标定位链未命中」`——耗时断言是 9000 ≤ 实测 < 30000ms。步骤不带 `timeoutMs`：带显式 `timeoutMs` 时驱动的窗尽拒绝与 runner 的同界定时器同刻到期，detail 被「步骤超时（Nms）」抢先（存量行为，台账 P3-2），所以场景证「等满缺省窗才拒绝 + 文案指名目标」，带显式 `timeoutMs` 的步骤窗由驱动单测钉（PA 批 4a Task 2）。
     - ④ 框内拖拽：`源与目标在同一个 frame 内解析（#outer → /dnd-inner）；顶层同 id 的 #item / #bin / #log 原样未动`。
     - ⑤ frame 内滚动（一层）：`指针原本停在主页面上；hover 框内 #top-anchor 后滚轮滚的是外层框（300），主页面不动`（台账 P2-6）。
     - ⑥ frame 内滚动（两层）：`两层 frames：hover 内层框 #anchor 后滚轮滚的是内层框（250），外层与主页面不动`。
@@ -626,7 +626,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 **批 4a 计划层裁定（2026-12-12，PA 批 4a 动作面）**
 
-批 4a 的以下十八处由 Claude 定案；上文各节按裁定写成，这里留一份可否决的清单。编号接前四表（#29–46），括号里是批 4a 计划文「计划层裁定」的批内编号——#29–44 是计划层的十六处，#45–46 是执行期（Task 7 审阅后）定稿的两处。#43 翻转批 3 裁定 13（#26）的前半——「act 的非 `scroll` 出区块」「切到 `scroll` 清全部 `frames`」，批 3 裁定 14（#27）「不出区块」的例子里也不再有 act 的 `scroll`；#44 在 #27 上多加一类「不落」的形态。
+批 4a 的以下十八处由 Claude 定案；上文各节按裁定写成，这里留一份可否决的清单。编号接前四表（#29–46），括号里是批 4a 计划文「计划层裁定」的批内编号——#29–44 是计划层的十六处，#45–46 是执行期（Task 7 审阅后）定稿的两处。#43 翻转批 3 裁定 13（#26）的前半——「act 的非 `scroll` 出区块」「切到 `scroll` 清全部 `frames`」，批 3 裁定 14（#27）「不出区块」的例子里也不再有 act 的 `scroll`；#44 在 #27 上多加一类「不落」的形态；#35 翻转批 2 裁定 #8 的后半——「extract、元素级截图与补捕没有轮询窗」，三处自此有窗。
 
 | # | 问题 | 裁定 | 落点 |
 |---|---|---|---|
@@ -638,7 +638,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 34（批内 6） | frame 内滚动怎么滚 | 带 frames 时先 hover 框内目标再滚轮；不带 frames 时不 hover（行为不变）。框滚到头链到父级是浏览器行为，不拦 | §6、§0.3 |
 | 35（批内 7） | P2-5 三处用什么窗长 | extract 与元素级截图用 `ACT_LOCATOR_TIMEOUT_MS`（10 秒），带 frames 的补捕用新常量 `CAPTURE_LOCATOR_TIMEOUT_MS`（2 秒，与定向快照的轮询窗同值）；frame 路径的永久性错误仍即时失败。副作用：这三处定位未命中由即时失败改为等窗——包括主 frame 上的 extract | §4、§6、§11、§14 |
 | 36（批内 8） | P2-10 (f)(g) 与批 3 遗留的 Minor-1 / Minor-2 要不要并入 | 不并入（用户尚未定夺，默认维持现状）；批 3 遗留的 Minor-5（三处注释措辞）随编辑器任务改准；P2-10 (c) 随摘要任务清偿 | §11；台账 P2-10 |
-| 37（批内 9） | 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点 | 存量观察，入台账不改：统一成「主 frame 也 hover」会改变存量行为 | §6、§11；台账 P3 |
+| 37（批内 9） | 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点 | 存量观察，入台账不改：统一成「主 frame 也 hover」会改变存量行为 | §6、§11；台账 P3-1 |
 | 38（批内 10） | E2E 路径 P 的场景数；`CLAUDE.md` 的路径数 | 路径 P 十个场景；`CLAUDE.md` 的路径数由 A–O 十五条改为 A–P 十六条 | §15 |
 | 39（批内 11） | 文档里写不写提交号 | 本批改到的文档不写提交号：指代某次改动时写「PA 批 4a Task N（日期）」，提交号只留 git log 与 SDD 台账（开批当天的变基让文档里 10 处提交号引用失效过） | 全文 |
 | 40（批内 12） | server 要不要跟着改、server E2E 要不要加场景 | server 零改动、server E2E 不加场景：会话工具是桌面独有；执行核的改动经 core dist 自动到达 server，server E2E 全量重跑即覆盖 | §15 |

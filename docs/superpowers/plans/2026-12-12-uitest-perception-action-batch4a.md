@@ -1894,7 +1894,7 @@ git commit -m "feat(uitest): PA 批4a Task 7——会话工具 uitest_act 增 to
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx:26-36`（头注释）、`:174-181`（`stepIncompleteReason` 的 act 分支）、`:426-436`（`ACT_ACTIONS`）、`:574-584`（`switchActAction`）、`:585-656`（`ActForm`）、`:592` 与 `:1272`（`onPick` 类型）、`:736-740` 与 `:835-837`（两处注释）、`:1320-1322`（`PickHintHandler`）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/views/CaseDetailView.tsx:117-134`（`withPickedFrames` 之后加两个助手）、`:369`（`pickHintRef`）、`:434-484`（`applyPickedLocator`）、`:664-667`（`handlePickLocator`）
 - Modify: `apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json`、`en-US/uitest.json`（`editor` 下各加 `fieldDragTo`、`reasonDragTo`）
-- Test: `apps/tianshu-desktop/tests/uitest/step-forms.test.tsx`（78 → 84：改 1 加 6）、`case-detail-view.test.tsx`（52 → 54：改 1 加 2）
+- Test: `apps/tianshu-desktop/tests/uitest/step-forms.test.tsx`（78 → 84：改 1 加 6）、`case-detail-view.test.tsx`（52 → 55：改 1 加 3）
 
 **Interfaces:**
 - Consumes: Task 1 的 `ACT_ACTIONS`（从 `@tianshu/core/uitest/schema` 导入值）与 `ActStep.to`。
@@ -1904,7 +1904,9 @@ git commit -m "feat(uitest): PA 批4a Task 7——会话工具 uitest_act 增 to
   - `CaseDetailView.tsx` 模块私有：`function spliceHint(chain: LocatorChain, hintIndex: number, picked: LocatorChain): LocatorChain`（替换式回填）与 `function withPickedDragTarget(step: UitestStep, hintIndex: number, picked: LocatorChain): UitestStep | null`（`step.to` 缺失或行号越界 → `null`——`to` 只属于 drag，非 drag 步没有 `to`）。
   - i18n：`editor.fieldDragTo`（「拖拽目标」/「Drop target」）、`editor.reasonDragTo`（「缺少拖拽目标定位」/「Missing drop target locator」）。
 
-> **执行期勘正（2026-12-12，实现者回报后的终态）**：①Step 3 里「源定位链编辑器传 `(hintIndex) => onPick(hintIndex, "locators")`」是笔误——源行照旧直接透传 `onPick`（不带第二参，缺省即 `locators`；用例标题「源定位行不带第二参」、Interfaces、Step 4 的预期都如此，既有用例 `steps-editor.test.tsx:480` 严格断言单参调用），Step 3 已改。②`withPickedDragTarget` 只留结构守卫（`step.to` 缺席或行号越界 → `null`）——原稿的「非 drag 步」判定在所有可达路径上都被结构守卫覆盖（切离 drag 时 `to` 键已删），没有用例能钉，Step 5 的变异 3 因此存活；Interfaces 与变异清单已改。③`stepIncompleteReason` 的 act 分支按 eslint `no-case-declarations`（error 级）加块 `{}`。④`DragTargetField` 的 props 抽成 `DragTargetFieldProps`（内联 23 行超 20 行口径）；`CaseDetailView.tsx` 另有一个模块私有助手 `replaceStepAt`（to 分支与 locators 分支共用的「换第 stepIndex 步」）。⑤`case-detail-view.test.tsx` 的 `enterEdit` 从 describe 内提到模块级（新 describe 要调它）。⑥Step 2 的红是 11 条而不是 10 条：`step-forms.test.tsx` 的「完整度：层内 hint 值空 → reasonFrameValue；空层 → reasonFrameLevel；区块不显示的形态不查」里有一条既有断言（scroll + frames 值空 → `null`）与「闸照查 frames」直接互斥，期望值改成 `reasonFrameValue`（`it` 计数不变，仍是 84）。Step 5 变异 2 实际红 4 条（另有两条闸随区块的连带）。
+> **执行期勘正（2026-12-12，实现者回报后的终态）**：①Step 3 里「源定位链编辑器传 `(hintIndex) => onPick(hintIndex, "locators")`」是笔误——源行照旧直接透传 `onPick`（不带第二参，缺省即 `locators`；用例标题「源定位行不带第二参」、Interfaces、Step 4 的预期都如此，既有用例 `steps-editor.test.tsx:480` 严格断言单参调用），Step 3 已改。②`withPickedDragTarget` 只留结构守卫（`step.to` 缺席或行号越界 → `null`）——原稿的「非 drag 步」判定在所有可达路径上都被结构守卫覆盖（切离 drag 时 `to` 键已删），没有用例能钉，Step 5 的变异 3 因此存活；Interfaces 与变异清单已改。③`stepIncompleteReason` 的 act 分支按 eslint `no-case-declarations`（error 级）加块 `{}`。④`DragTargetField` 的 props 抽成 `DragTargetFieldProps`（内联 23 行超 20 行口径）；`CaseDetailView.tsx` 另有一个模块私有助手（to 分支与 locators 分支共用的「换第 stepIndex 步」——审阅修复轮后定名 `replacedStepPatch`，返回补丁形状）。⑤`case-detail-view.test.tsx` 的 `enterEdit` 从 describe 内提到模块级（新 describe 要调它）。⑥Step 2 的红是 11 条而不是 10 条：`step-forms.test.tsx` 的「完整度：层内 hint 值空 → reasonFrameValue；空层 → reasonFrameLevel；区块不显示的形态不查」里有一条既有断言（scroll + frames 值空 → `null`）与「闸照查 frames」直接互斥，期望值改成 `reasonFrameValue`（`it` 计数不变，仍是 84）。Step 5 变异 2 实际红 4 条（另有两条闸随区块的连带）。
+
+> **执行期勘正二（2026-12-12，审阅修复轮后的终态）**：①`applyPickedLocator` 的 updater 体提成模块级纯函数 `pickedLocatorPatch(steps, stepIndex, target, chain, frames)`（返回补丁；本体 14 行、新函数最长 15 行，不新建文件，行为逐字不变）；为守住 20 行另拆 `withPickedLocators`、`pickedFramesFor`、`replacedStepPatch`（原 `replaceStepAt`——它返回的是补丁 `{ steps }` 而不是数组，名字比实际窄）；`PickTarget` 是 ref 与纯函数签名共用的模块私有接口。②`pickTargetRef.current` 的读取提到 updater 外（与 `stepIndex` 同在事件时取值，updater 成一行纯调用）。③补一条 UI 用例「拾取进行中删掉被拾取的目标行（to 成空链）、结果才到 → 行号越界，步骤不被改写」——`case-detail-view.test.tsx` 52 → 55（改 1 加 3，上面的 Files 与 Step 4 已改）；`onPickResult` 的注释补「drag 目标行的回填不落 frames」；`step-forms.test.tsx` 的用例标题改成「act 动作之间切换保留 frames」；scroll 用例在 `waitFor` 内现抓框架层输入。
 
 - [ ] **Step 1: 写失败的测试**
 
@@ -2187,7 +2189,7 @@ function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
 
 - [ ] **Step 4: 跑测试确认绿，并跑同目录的相关消费方**
 
-Run: 同 Step 2。Expected: 2 个文件全绿；step-forms 84、case-detail-view 54。
+Run: 同 Step 2。Expected: 2 个文件全绿；step-forms 84、case-detail-view 55。
 Run: `npm run test -w apps/tianshu-desktop -- tests/uitest/steps-editor.test.tsx tests/uitest/step-timeline.test.tsx tests/uitest/uitest-frame.test.ts`
 Expected: 全绿（`onPick` 签名多了一个可选参数，这三个文件的既有用例不该受影响）。
 

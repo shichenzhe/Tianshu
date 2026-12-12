@@ -1053,14 +1053,16 @@ git commit -m "feat(uitest): PA 批4a Task 4——取值/元素级截图/补捕�
 - Test: 同文件（桌面 E2E 44 → 49）
 
 **Interfaces:**
-- Consumes: Task 3 的夹具与助手（`startActionServers`、`expectStepsPassed`、`expectPathP`、`runPathP`）；Task 4 的驱动改动。
+- Consumes: Task 3 的夹具与助手（`startActionServers`、`expectStepsPassed`、`expectPathP`、`PathPScene`、`runPathPSteps`、`runPathP`）；Task 4 的驱动改动。
 - Produces:
   - `async function waitUntil(cond: () => Promise<boolean>, timeoutMs: number, label: string, what: string): Promise<void>`——25ms 节拍，超时 `fail`。
   - `const frameScrollY = (frame: FrameLocator): Promise<number>`、`const mainScrollY = (page: Page): Promise<number>`。（三个助手原列在 Task 3，执行期勘正挪到本任务。）
-  - `async function runPathPFrameScroll(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void>`——「路径P frame 内滚动（一层）」「路径P frame 内滚动（两层）」两条 PASS。
-  - `async function runPathPLateFrame(page: Page, core: CoreModule, originA: string, assertUrl: (url: string) => string | null): Promise<void>`——「路径P 晚到的 frame：extract 等窗取到值」「路径P 晚到的 frame：元素级截图等窗」「路径P 晚到的 frame：失败步补捕等到框内快照」三条 PASS。
+  - `async function runPathPFrameScroll(scene: PathPScene): Promise<void>`——「路径P frame 内滚动（一层）」「路径P frame 内滚动（两层）」两条 PASS。
+  - `async function runPathPLateFrame(scene: PathPScene): Promise<void>`——「路径P 晚到的 frame：extract 等窗取到值」「路径P 晚到的 frame：元素级截图等窗」「路径P 晚到的 frame：失败步补捕等到框内快照」三条 PASS。
 
 - [ ] **Step 1: 写场景**
+
+> **执行期勘正（2026-12-12，Task 3 修复轮之后的形状）**：场景函数只收一个入参对象 `scene: PathPScene`（`{ page, core, originA, assertUrl }`，Task 3 定稿）；跑步骤用 `runPathPSteps(scene, steps)`（`makePlaywrightDriver` + `runTestSteps` + `assertUrl` 只在这一处接线）；步骤表提成按 `originA` 取参的构建函数 `xxxSteps(originA): UitestStep[]`（步骤多的提成常量、构建函数只拼 goto——照 `ACTION_BODY_STEPS` + `actionSteps`）；路径 P 一节**每个新函数不超过 20 行**（prettier 之后，签名行到右花括号）。下面代码块里的四参签名与 `core.runTestSteps(core.makePlaywrightDriver(page), …, { assertUrl })` 直调照这个形状改写（`page` / `core` / `originA` / `assertUrl` 改从 `scene` 取），`runPathP` 里的调用是 `await runPathPFrameScroll(scene)`。两个场景函数体量大，拆成不超过 20 行的小函数；label、断言锚文案、pass 文案、步骤内容逐字不变。
 
 路径 P 一节里（`runPathP` 之前）先加三个助手（import 的 `playwright-core` 类型补 `FrameLocator`），再加两个场景函数：
 
@@ -1725,6 +1727,8 @@ git commit -m "feat(uitest): PA 批4a Task 6——导出与摘要补五个新动
     ).toBe(false);
   });
 ```
+
+> **执行期勘正（2026-12-12）**：路径 P 一节每个新函数不超过 20 行（prettier 之后，签名行到右花括号；Task 3 修复轮定下的口径）——`runPathPRef` 的代码块按子场景拆成小函数，label、断言锚文案、pass 文案逐字不变。
 
 E2E：路径 P 一节里加（`PathORefDeps` 是路径 O「按 ref」的既有依赖接口，字段 `ctx` / `runTool` / `actTool` / `host` / `calls`）：
 

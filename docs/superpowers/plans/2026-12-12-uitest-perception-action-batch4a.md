@@ -2206,6 +2206,13 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 - Modify: `docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md`（§0.3、§4 :202、§5 与 §11 的两处「编辑器不给 scroll 提供框架区块」、§6 :288–305、§12 :419–434、§13 :436–451 第 1、2 项、§14 :453–477、§15 :494、§17 :508 起）
 - Modify: `docs/architecture/complexity-budget.md:43-44`（P2-5、P2-6）、P2-10 条目、新增一条观察
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts:145`（注释）、`docs/superpowers/specs/README.md:42`（PA 战线条目）
+- Modify（执行期追加，只改注释）: `packages/tianshu-core/src/uitest/runner.ts:122-128`（`locatorScreenshot` 接口注释）、`packages/tianshu-core/src/uitest/playwright-driver.ts`（文件头与两处函数头注释）、`apps/tianshu-desktop/prisma/schema.prisma:658`（`action` 列注释）
+
+> **执行期追加（2026-12-12，Task 1–8 审阅后的遗留项）**：
+> - **注释同步（只改注释与文档字符串，不改任何代码）**：①`runner.ts` 的 `locatorScreenshot` 接口注释仍写「层未命中/不可进入即时抛错——视觉步 failed（无轮询窗）」——现在定位解析有 10 秒窗（`ACT_LOCATOR_TIMEOUT_MS`），窗尽才 failed；frame 路径永久性错误（`UitestFrameError`）仍即时上抛。②`playwright-driver.ts` 文件头两处与代码不符：「…在作用域内解析定位链（resolveInScope）」一段把 extract / 元素级截图 / 失败步补捕也说成走 `resolveInScope`（它们的窗走 `pollResolve`，见 `resolveInScope` 的头注释）；「轮询 deadline 与 race 同界先到先停」——三处补窗的窗长固定、不随步骤的 `timeoutMs` 收窄，与 runner 的同界定时器不再同界。③「纳入 act 同一扇轮询窗（窗长取 ACT_LOCATOR_TIMEOUT_MS）」的解释在文件头、`extractStep` 头、`locatorScreenshot` 处各写一遍——收成 `resolveWithWindow` 的头注释一份，其余两处一句引用。④驱动文件头的 act 条目与 `actStep` 头注释登记 drag 的两条窗尽文案（源「定位链未命中」、目标「拖拽目标定位链未命中」）。⑤`schema.prisma:658` 的 `action` 列注释仍写六动作——改成「act 十一动作（枚举单份 core 的 ACT_ACTIONS）」；该文件在漂移守护清单（`drift-manifest.json` 的 `prisma-schema`）里，改完跑 `npm run check:drift` 须 exit 0。
+> - **台账新增（各一条，P3 级）**：⑥「带显式 `timeoutMs` 的 act 步（PA 批 4a 之后同样落在带 locators 的视觉断言步；extract 步 schema 里没有 `timeoutMs` 字段，不受影响）在真跑里定位未命中时，驱动的窗尽拒绝与 runner 的同界定时器（`runner.ts` 的 act 分支走 `limit`、无宽限；expect 有 `EXPECT_GRACE_MS = 1_000`）同刻到期，runner 先到——detail 是「步骤超时（Nms）」而不是「定位链未命中」。main 上就有的存量行为；race 不取消驱动调用。可选修法是给 act 的 race 加 expect 同款宽限（会改既有六动作在「显式 timeoutMs + 定位未命中」下的失败 detail，待用户定夺）。wait 步同形未核实。」⑦「桌面 typecheck 门不含 `tests/uitest/*.ts`：`tsconfig.json` 只含 `src-react` 与 `electron`，`tsconfig.witness.json` 只圈 `tests/uitest/**/*.tsx`，`tsconfig.e2e.json` 只圈两个 E2E 入口——`.ts` 单测里的类型错误对 `npm run typecheck` 不可见（PA 批 4a 的 display 用例里 2 条 TS2345 就是带着「typecheck 0」过的一轮审阅）。把 witness 的 include 扩到 `tests/uitest/**/*.ts` 之前要先清掉既有的类型诊断（`spec-export.test.ts` 的 `code: string | null` 直传 `expectLine`、`uitest-tools.test.ts` 的 `createCase.mock.calls[0][0]` 读法）。」
+> - **spec 里写明固定窗的连带后果**（§6 或 §14，按内容归位）：⑧带 frames 的 scroll 之后指针留在 frame 内——紧随其后的不带 frames 的 scroll 会滚在该 frame 内而不是主页面（hover 的固有副作用）；⑨race 不取消驱动调用：视觉步的窗内晚命中会在后续步骤执行期间真的截图（自带 scrollIntoView），`stopOnFailure=false` 时落在页面上（act / expect 早有同类形态）；⑩被窗吞掉的错误：除 `UitestFrameError` 外全按未命中计（含非法选择器、Target closed）——非法选择器的 extract 现在等满 10 秒且只报「定位链未命中」（与 act / expect 既有口径一致；失败分类里这两句中文文案都归 `unknown`）；⑪hover 可操作性未实测：目标中心被非后代关系的浮层遮住时 hover 会等到动作超时才失败——本批没有用例覆盖，列为待核实。
+> - **实现者的一次性探针结论**（供 §0.3「实测依据」参考）：FrameLocator 在 iframe 的 src 文档提交前解析不到它的 body——带 frames 的失败步补捕解析 body 天然等到真文档（三组共 95 次探针无一次取到空文档）。
 
 **Interfaces:**
 - Consumes: Task 1–8 的终态；本计划「计划层裁定」16 条与「写计划时的实测依据」。
@@ -2237,7 +2244,8 @@ git commit -m "feat(uitest): PA 批4a Task 8——编辑器出 drag 目标定位
 
 - [ ] **Step 3: 核对**
 
-Run: `git diff --stat`——三个文档加 `uitest.api.ts`，没有别的文件。
+Run: `git diff --stat`——三个文档、`uitest.api.ts`，加执行期追加的三个注释文件（`runner.ts`、`playwright-driver.ts`、`schema.prisma`），没有别的文件；三个注释文件的 diff 里除注释与文档字符串外没有别的行。
+Run: `npm run check:drift`，Expected: exit 0。
 Run: `git diff -U0 -- docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md | grep -a '^+' | grep -a -o -E '\b[0-9a-f]{8}\b'`
 Expected: 无输出。有输出时逐个看——只允许是被改写的既有行里原样带过来的旧提交号，本批新写的一律换成「PA 批 4a Task N（日期）」。
 
@@ -2246,8 +2254,8 @@ Run: `npm run typecheck && npm run lint`，Expected: 0 错误。
 - [ ] **Step 4: 提交**
 
 ```bash
-git add docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts
-git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/§17 落地回写，台账清偿 P2-5、P2-6、P2-10 (c)" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git add docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md docs/architecture/complexity-budget.md docs/superpowers/specs/README.md apps/tianshu-desktop/src-react/domains/ai/uitest/api/uitest.api.ts packages/tianshu-core/src/uitest/runner.ts packages/tianshu-core/src/uitest/playwright-driver.ts apps/tianshu-desktop/prisma/schema.prisma
+git commit -m "docs(uitest): PA 批4a Task 9——spec §4/§5/§6/§11–§15/§17 落地回写，台账清偿 P2-5、P2-6、P2-10 (c)；四处注释同步" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
 ---

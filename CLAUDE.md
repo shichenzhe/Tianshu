@@ -37,7 +37,7 @@ npm run test:e2e:graph
 npm run test:e2e:bridge
 npm run test:e2e:ui
 npm run test:e2e:relayE2E
-npm run test:e2e:uitest   # uitest 域真浏览器冒烟（路径 A–O 十五条：全绿重放/失败取证/工具直调/定时回归批/视觉基线/凭据 vault/录制回路七条，加工程版各批追加的 H–N，与 PA 批 2 的 frame 执行面 O）
+npm run test:e2e:uitest   # uitest 域真浏览器冒烟（路径 A–P 十六条：全绿重放/失败取证/工具直调/定时回归批/视觉基线/凭据 vault/录制回路七条，加工程版各批追加的 H–N，与 PA 批 2 的 frame 执行面 O、PA 批 4a 的动作面 P）
 
 # 双份文件漂移巡检（apps/tianshu-desktop ↔ apps/tianshu-server 仍双份文件基线守护）
 npm run check:drift

@@ -240,6 +240,30 @@ export interface ScannedProcess {
   stdoutTail(): string;
 }
 
+/** 等待超时的报错里带出的 stdout 尾部长度（去 ANSI 颜色码之后的字符数） */
+const SCAN_TIMEOUT_TAIL_CHARS = 1200;
+
+/** ANSI 转义序列（CSI 形态——Nest 日志的颜色码都是它）。ESC 用码点拼而不
+ *  写进正则字面量：正则里的控制字符会触发 no-control-regex */
+const ANSI_ESCAPE = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+
+/** 等待超时的报错文案：同时带子进程 stdout 与 stderr 的尾部——服务端卡在
+ *  启动的哪一阶段，只能从 stdout 上已经出了哪些启动日志来判断（2026-12-13：
+ *  此前只带 stderr，一次偶发的握手超时无从定位）。stdout 尾部先去掉 Nest
+ *  日志里的 ANSI 颜色码再截，省得额度耗在转义序列上 */
+function scanTimeoutMessage(
+  waitFor: RegExp,
+  stdoutTail: string,
+  stderr: string,
+): string {
+  const plain = stdoutTail.replace(ANSI_ESCAPE, "");
+  return (
+    `等待 ${String(waitFor)} 超时（${BOOT_TIMEOUT_MS}ms）；` +
+    `stdout 尾部：${plain.slice(-SCAN_TIMEOUT_TAIL_CHARS)}；` +
+    `stderr 尾部：${stderr.slice(-500)}`
+  );
+}
+
 /** spawn 并扫 stdout：waitFor 首次命中即 resolve，后续行仍喂 waitForLine */
 export function spawnScan(
   command: string,
@@ -262,11 +286,7 @@ export function spawnScan(
     }> = [];
     const timer = setTimeout(() => {
       destroyChild(child);
-      reject(
-        new Error(
-          `等待 ${String(waitFor)} 超时（${BOOT_TIMEOUT_MS}ms）；stderr 尾部：${stderr.slice(-500)}`,
-        ),
-      );
+      reject(new Error(scanTimeoutMessage(waitFor, stdoutTail, stderr)));
     }, BOOT_TIMEOUT_MS);
     const handleLine = (line: string): void => {
       for (let i = lineWaiters.length - 1; i >= 0; i -= 1) {

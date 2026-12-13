@@ -51,7 +51,12 @@ export const E2E_CONFIG = path.join(
   "config",
   "config.e2e.yml",
 );
-export const BOOT_TIMEOUT_MS = 60_000;
+/** 等握手行 / 端口回显行的上限（2026-12-13 自 60 秒调到 120 秒）：服务端首启
+ *  要同步起 Prisma 迁移子进程（全新库），启动耗时对机器负载很敏感——本机
+ *  16 核空闲时冷启动到握手约 8 秒，核全占满时 42–48 秒；60 秒上限在「长串
+ *  验证刚跑完、机器还忙」时偶发越线（同一天 8 次 server E2E 里 2 次握手
+ *  超时，重跑即绿）。只影响真起不来时要等多久才报错 */
+export const BOOT_TIMEOUT_MS = 120_000;
 
 // —— 协议形状（tianshu-server starter 包装体 + 控制协议事件） ——
 

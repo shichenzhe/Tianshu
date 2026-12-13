@@ -8,7 +8,7 @@
  * 尾部有长度上限（只留最后一段）。
  *
  * 用替身子进程（EventEmitter + 两条 PassThrough）与假计时器——不真的起
- * 进程，也不等 60 秒。
+ * 进程，也不真等满超时时长。
  */
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
@@ -34,7 +34,8 @@ function fakeChild(): FakeChild {
   return child;
 }
 
-/** 起 spawnScan、写完子进程输出、把计时器推到超时，返回被拒的错误 */
+/** 起 spawnScan、写完子进程输出、把计时器推到超时，返回被拒的错误；顺带
+ *  核对计时器确实按 BOOT_TIMEOUT_MS 走——差 1ms 时还没放弃 */
 async function timeOutWaiting(
   child: FakeChild,
   write: () => void,
@@ -46,7 +47,9 @@ async function timeOutWaiting(
     (error: Error) => error,
   );
   write();
-  await vi.advanceTimersByTimeAsync(BOOT_TIMEOUT_MS);
+  await vi.advanceTimersByTimeAsync(BOOT_TIMEOUT_MS - 1);
+  expect(child.kill).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
   const error = await settled;
   if (!(error instanceof Error)) throw new Error("spawnScan 应以超时拒绝");
   return error;
@@ -69,7 +72,7 @@ describe("spawnScan 等待超时的报错", () => {
       child.stderr.write("fastify deprecation warning\n");
     });
     expect(error.message).toContain(
-      "等待 /^TIANSHU_HANDSHAKE / 超时（60000ms）",
+      `等待 /^TIANSHU_HANDSHAKE / 超时（${BOOT_TIMEOUT_MS}ms）`,
     );
     expect(error.message).toContain(
       "stdout 尾部：[Nest] Starting Nest application...\n[Nest] PrismaModule dependencies initialized\n",

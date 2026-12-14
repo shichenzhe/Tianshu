@@ -157,3 +157,5 @@ export * from "./uitest/netmock";
 // 与 server uitest-run.repository 双端聚合/聚类消费面（Task 3/4 接线）
 export * from "./uitest/flake-summary";
 export * from "./uitest/failure-classify";
+// uitest PA 批 4b Task 1：upload 契约单份（步骤 schema 与会话工具参数面共用）
+export * from "./uitest/upload";

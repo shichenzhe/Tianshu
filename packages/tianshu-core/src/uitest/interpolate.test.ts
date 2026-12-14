@@ -271,3 +271,48 @@ describe("interpolateStep 的 to（PA 批 4a）", () => {
     expect(() => interpolateStep(drag, {})).toThrow("引用了未定义变量「nope」");
   });
 });
+
+// PA 批 4b Task 1 追加：upload 的 files 整体不在插值面——name / mimeType /
+// content 里的 ${x} 原样保留（文件内容不是模板），locators 照插；files 原对象
+// 逐键等值带过（含 contentBase64）。
+describe("interpolateStep 的 files（PA 批 4b）", () => {
+  it("upload 的 files 整体不插值：name / mimeType / content 里的 ${who} 原样保留；locators 照插", () => {
+    const step: UitestStep = {
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "css", selector: "#${who}" }],
+      files: [
+        { name: "${who}.csv", mimeType: "text/csv", content: "hi ${who}\n" },
+      ],
+    };
+    expect(interpolateStep(step, { who: "张三" })).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "css", selector: "#张三" }],
+      files: [
+        { name: "${who}.csv", mimeType: "text/csv", content: "hi ${who}\n" },
+      ],
+    });
+  });
+
+  it("upload 的 files 原对象逐键等值带过（含 contentBase64）", () => {
+    const step: UitestStep = {
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "css", selector: "#files" }],
+      files: [
+        { name: "a.csv", mimeType: "text/csv", content: "x,y\n" },
+        { name: "p.png", content: "iVBORw==", contentBase64: true },
+      ],
+    };
+    expect(interpolateStep(step, {})).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "css", selector: "#files" }],
+      files: [
+        { name: "a.csv", mimeType: "text/csv", content: "x,y\n" },
+        { name: "p.png", content: "iVBORw==", contentBase64: true },
+      ],
+    });
+  });
+});

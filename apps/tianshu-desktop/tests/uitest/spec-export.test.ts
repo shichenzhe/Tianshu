@@ -776,3 +776,27 @@ describe("spec-export act 新动作（PA 批 4a）", () => {
     expect(code).not.toContain(".hover(");
   });
 });
+
+// PA 批 4b Task 1 中间态：枚举扩张后 actLines 立刻要认识 upload；真映射由 Task 5 接入后删除本条。
+describe("spec-export upload 的中间态（PA 批 4b）", () => {
+  it("upload 导出为注释占位（Task 5 换成真映射后本条删除）", () => {
+    const { code, error } = buildSpecSource({
+      name: "上传",
+      baseUrl: null,
+      stepsJson: JSON.stringify([
+        {
+          kind: "act",
+          action: "upload",
+          locators: [{ by: "css", selector: "#files" }],
+          files: [{ name: "a.txt", content: "hi" }],
+        },
+        { kind: "goto", url: "/" },
+      ]),
+    });
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 的导出模板随后接入（PA 批 4b 中间态）——请在天枢内重放",
+    );
+  });
+});

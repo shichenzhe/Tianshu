@@ -24,8 +24,13 @@
  * - PA 批 4a（2026-12-12）：act 臂五新动作（dblclick/rightclick/check/
  *   uncheck/drag，动作枚举单份 ACT_ACTIONS）+ drag 目标定位链 to——
  *   仅 drag 可带、drag 必填、空链拒收（两 refine + min(1) 守卫）。
+ * - PA 批 4b（2026-12-14）：act 臂新动作 upload（文件上传）与可选 files
+ *   （上传文件列表，契约单份在 upload.ts——文件形态、个数与内容上限、
+ *   文件名形态、base64 合法性都在那边的 zod schema 里守）——仅 upload
+ *   可带、upload 必填（两 refine 守卫）；文件内容内联在步骤里。
  */
 import { z } from "zod";
+import { type UitestUploadFile, uitestUploadFilesSchema } from "./upload";
 
 /** 单步默认超时（ms）——schema 不落默认，此值由 runner 对未填 timeoutMs 的步骤取用 */
 export const STEP_TIMEOUT_MS = 30_000;
@@ -73,6 +78,7 @@ export const ACT_ACTIONS = [
   "check",
   "uncheck",
   "drag",
+  "upload",
 ] as const;
 export type ActAction = (typeof ACT_ACTIONS)[number];
 export type UitestStep =
@@ -85,6 +91,9 @@ export type UitestStep =
       to?: LocatorChain;
       /** PA2：frame 路径（缺省/空 = 主 frame） */
       frames?: FramePath;
+      /** PA 批 4b：upload 的上传文件列表——仅 upload 可带、upload 必填；
+       *  文件内容内联（文本放 content，二进制放 base64） */
+      files?: UitestUploadFile[];
       value?: string;
       timeoutMs?: number;
     }
@@ -249,6 +258,10 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
           .min(1, "拖拽目标 to 须至少一条定位 hint")
           .optional(),
         frames: framePathSchema,
+        // upload 的文件列表（PA 批 4b）：仅 upload 可带、upload 必填——下方
+        // 两条 refine 守卫（文案路径都指向 files）；个数与内容上限、文件名
+        // 形态、base64 合法性在 upload.ts 的 schema 里守
+        files: uitestUploadFilesSchema.optional(),
         value: z.string().optional(),
         timeoutMs: z.number().optional(),
       })
@@ -259,6 +272,14 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
       .refine((s) => s.action === "drag" || s.to === undefined, {
         message: "只有 drag 动作可以带 to（拖拽目标）",
         path: ["to"],
+      })
+      .refine((s) => s.action !== "upload" || s.files !== undefined, {
+        message: "upload 动作必须提供 files（上传文件列表）",
+        path: ["files"],
+      })
+      .refine((s) => s.action === "upload" || s.files === undefined, {
+        message: "只有 upload 动作可以带 files（上传文件）",
+        path: ["files"],
       }),
     z.object({
       kind: z.literal("extract"),

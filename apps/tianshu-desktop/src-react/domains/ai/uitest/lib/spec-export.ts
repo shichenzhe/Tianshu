@@ -163,7 +163,7 @@ function gotoLines(
  *  drag）：value 缺省空串（runner step.value ?? "" 同口径）；scroll 像素量
  *  解析同 runner（Number(value || 400)，非数值兜底 400）；drag 的目标与源
  *  同一作用域表达式（共用步骤的 frames），同样只导首个提示 */
-function actLines(step: ActStep): string[] {
+function actLines(step: ActStep, index: number): string[] {
   const loc = locatorExpr(step.locators, step.frames);
   const arg = timeoutArg(step.timeoutMs);
   const opt = timeoutOpt(step.timeoutMs);
@@ -193,6 +193,14 @@ function actLines(step: ActStep): string[] {
       ];
     case "scroll":
       return scrollLines(step, loc);
+    // upload（PA 批 4b Task 1 中间态）：枚举扩张后先注释占位，真导出模板
+    // 随后接入（Task 5）
+    case "upload":
+      return unmappedLines(
+        step,
+        index,
+        "upload 的导出模板随后接入（PA 批 4b 中间态）",
+      );
   }
 }
 
@@ -366,7 +374,7 @@ function renderStep(
     case "goto":
       return gotoLines(step, baseUrl);
     case "act":
-      return actLines(step);
+      return actLines(step, index);
     case "expect":
       return expectLines(step, index);
     case "extract":

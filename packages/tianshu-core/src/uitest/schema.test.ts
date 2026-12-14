@@ -43,6 +43,11 @@ import type {
   UitestCaseConfig,
   UitestStep,
 } from "./schema";
+import {
+  UPLOAD_FILE_CONTENT_MAX,
+  UPLOAD_MAX_FILES,
+  UPLOAD_STEP_CONTENT_MAX,
+} from "./upload";
 
 describe("常量", () => {
   it("值锚定（后续 runner/driver 消费面）", () => {
@@ -673,7 +678,7 @@ describe("act 新动作与 drag 目标（PA 批 4a）", () => {
   const item: LocatorChain = [{ by: "css", selector: "#item" }];
   const bin: LocatorChain = [{ by: "css", selector: "#bin" }];
 
-  it("ACT_ACTIONS 共 11 项，前 6 项与既有枚举同序", () => {
+  it("ACT_ACTIONS 共 12 项，前 6 项与既有枚举同序", () => {
     expect([...ACT_ACTIONS]).toEqual([
       "click",
       "fill",
@@ -686,6 +691,7 @@ describe("act 新动作与 drag 目标（PA 批 4a）", () => {
       "check",
       "uncheck",
       "drag",
+      "upload",
     ]);
   });
 
@@ -757,5 +763,179 @@ describe("act 新动作与 drag 目标（PA 批 4a）", () => {
         ]),
       ),
     ).toThrow("0.to: 拖拽目标 to 须至少一条定位 hint");
+  });
+});
+
+// PA 批 4b Task 1 追加：act 的 upload 与文件列表 files——upload 必带 files、
+// 非 upload 不得带、个数与内容上限、文件名形态、base64 合法性、录制占位放行。
+describe("act upload 与文件列表（PA 批 4b）", () => {
+  const item: LocatorChain = [{ by: "css", selector: "#files" }];
+  const upload = (files: unknown, extra: Record<string, unknown> = {}) =>
+    JSON.stringify([
+      { kind: "act", action: "upload", locators: item, files, ...extra },
+    ]);
+  const csv = { name: "a.csv", mimeType: "text/csv", content: "x,y\n" };
+
+  it("upload 带 files 往返等值；产物键序为登记序（files 在 frames 之后），文件键序 name/mimeType/content/contentBase64", () => {
+    const file = {
+      name: "a.csv",
+      mimeType: "text/csv",
+      content: "x,y\n",
+      contentBase64: false,
+    };
+    const level = [[{ by: "css", selector: "#outer" }]];
+    // 入参带 value：files 排在 value 之前也钉得住（不带 value 时两种登记序
+    // 的产物键序相同，分不出）
+    const out = parseSteps(
+      upload([file], { value: "v", timeoutMs: 3000, frames: level }),
+    );
+    expect(out).toEqual([
+      {
+        kind: "act",
+        action: "upload",
+        locators: item,
+        frames: level,
+        files: [file],
+        value: "v",
+        timeoutMs: 3000,
+      },
+    ]);
+    expect(Object.keys(out[0])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "frames",
+      "files",
+      "value",
+      "timeoutMs",
+    ]);
+    const files = (out[0] as Extract<UitestStep, { kind: "act" }>).files ?? [];
+    expect(Object.keys(files[0] as object)).toEqual([
+      "name",
+      "mimeType",
+      "content",
+      "contentBase64",
+    ]);
+  });
+
+  it("upload 不带 files 拒收，原因指明 files", () => {
+    expect(() => parseSteps(upload(undefined))).toThrow(
+      "0.files: upload 动作必须提供 files（上传文件列表）",
+    );
+  });
+
+  it("非 upload 动作带 files 拒收（不留到运行期静默忽略）", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([
+          { kind: "act", action: "click", locators: item, files: [csv] },
+        ]),
+      ),
+    ).toThrow("0.files: 只有 upload 动作可以带 files（上传文件）");
+  });
+
+  it("files 为空数组拒收", () => {
+    expect(() => parseSteps(upload([]))).toThrow(
+      "0.files: upload 至少要有一个文件",
+    );
+  });
+
+  it("11 个文件拒收", () => {
+    const files = Array.from({ length: UPLOAD_MAX_FILES + 1 }, (_, i) => ({
+      name: `f${i}.txt`,
+      content: "x",
+    }));
+    expect(() => parseSteps(upload(files))).toThrow(
+      `0.files: upload 每步最多 ${UPLOAD_MAX_FILES} 个文件`,
+    );
+  });
+
+  it("文件恰 10 个通过", () => {
+    const files = Array.from({ length: UPLOAD_MAX_FILES }, (_, i) => ({
+      name: `f${i}.txt`,
+      content: "x",
+    }));
+    expect(parseSteps(upload(files))).toEqual([
+      { kind: "act", action: "upload", locators: item, files },
+    ]);
+  });
+
+  it("单个文件 content 超 128,000 字符拒收；恰好 128,000 通过", () => {
+    const full = {
+      name: "full.txt",
+      content: "x".repeat(UPLOAD_FILE_CONTENT_MAX),
+    };
+    expect(() =>
+      parseSteps(upload([{ ...full, content: `${full.content}x` }])),
+    ).toThrow(
+      `0.files.0.content: 单个上传文件的内容不能超过 ${UPLOAD_FILE_CONTENT_MAX} 字符`,
+    );
+    expect(parseSteps(upload([full]))).toEqual([
+      { kind: "act", action: "upload", locators: item, files: [full] },
+    ]);
+  });
+
+  it("两个 128,000 加一个字符：合计超限拒收", () => {
+    const full = {
+      name: "a.txt",
+      content: "x".repeat(UPLOAD_FILE_CONTENT_MAX),
+    };
+    const files = [
+      full,
+      { ...full, name: "b.txt" },
+      { name: "c.txt", content: "x" },
+    ];
+    expect(() => parseSteps(upload(files))).toThrow(
+      `0.files: upload 一步的内容合计不能超过 ${UPLOAD_STEP_CONTENT_MAX} 字符`,
+    );
+  });
+
+  it("合计恰 256,000 通过（两个各 128,000 字符的文件）", () => {
+    const full = {
+      name: "a.txt",
+      content: "x".repeat(UPLOAD_FILE_CONTENT_MAX),
+    };
+    const files = [full, { ...full, name: "b.txt" }];
+    expect(parseSteps(upload(files))).toEqual([
+      { kind: "act", action: "upload", locators: item, files },
+    ]);
+  });
+
+  it("文件名含 / 或 \\ 拒收", () => {
+    expect(() =>
+      parseSteps(upload([{ name: "dir/a.csv", content: "x" }])),
+    ).toThrow("0.files.0.name: 上传文件的 name 须是纯文件名（不含 / 与 \\）");
+    expect(() =>
+      parseSteps(upload([{ name: "dir\\a.csv", content: "x" }])),
+    ).toThrow("0.files.0.name: 上传文件的 name 须是纯文件名（不含 / 与 \\）");
+  });
+
+  it("空文件名拒收", () => {
+    expect(() => parseSteps(upload([{ name: "", content: "x" }]))).toThrow(
+      "0.files.0.name: 上传文件的 name 不能为空",
+    );
+  });
+
+  it("contentBase64 为 true 而 content 不是 base64 → 拒收；合法 base64 通过", () => {
+    expect(() =>
+      parseSteps(
+        upload([
+          { name: "p.png", content: "不是 base64", contentBase64: true },
+        ]),
+      ),
+    ).toThrow(
+      "0.files.0.content: contentBase64 为 true 时 content 须是合法 base64",
+    );
+    const png = { name: "p.png", content: "iVBORw==", contentBase64: true };
+    expect(parseSteps(upload([png]))).toEqual([
+      { kind: "act", action: "upload", locators: item, files: [png] },
+    ]);
+  });
+
+  it("content 空串放行（录制占位，完整性交给编辑器与驱动）", () => {
+    const empty = { name: "a.csv", content: "" };
+    expect(parseSteps(upload([empty]))).toEqual([
+      { kind: "act", action: "upload", locators: item, files: [empty] },
+    ]);
   });
 });

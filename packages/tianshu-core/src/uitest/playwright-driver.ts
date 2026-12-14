@@ -5,7 +5,7 @@
  * - goto：page.goto(url, { timeout })——timeout 为 runner 预算钳后透传值；
  * - act：resolveLocator 纳入 pollUntil 轮询窗（step.timeoutMs，缺省
  *   ACT_LOCATOR_TIMEOUT_MS——元素异步渲染未到是轮询正常中间态，窗尽
- *   才判定位链未命中）后按十一动作映射——click/fill(value)/select(value)/
+ *   才判定位链未命中）后按动作枚举映射——click/fill(value)/select(value)/
  *   press(value 当键名)/hover 直调 locator 方法（命中后仍走 Playwright
  *   actionable auto-wait，本层不另传 timeout）；scroll 走 page.mouse.wheel
  *   (0, value 数值化缺省 400)（像素量；locator 仍先经同一轮询窗解析，
@@ -558,7 +558,7 @@ async function rejectDragMiss(
 }
 
 /**
- * act 十一动作映射（定位先行）：定位解析经 resolveWithWindow 纳入
+ * act 动作枚举映射（定位先行）：定位解析经 resolveWithWindow 纳入
  * pollUntil 轮询窗——窗长 step.timeoutMs（缺省 ACT_LOCATOR_TIMEOUT_MS），
  * 元素异步渲染未到按本轮未命中计继续轮询，窗尽才判「定位链未命中」
  * （文案与 resolveLocator 直抛逐字一致——既有测试/错误分类依赖）。窗内
@@ -606,6 +606,10 @@ async function runActAction(
     case "select":
     case "press":
       return valuedAction(locator, step.action, step.value ?? "");
+    // upload（PA 批 4b Task 1 中间态）：执行面由 Task 2 接入——先显式拒绝，
+    // 不落 default 臂去调 locator 上不存在的 upload 方法（TypeError）
+    case "upload":
+      throw new Error("upload 的执行面随后接入（PA 批 4b 中间态）");
     default:
       return plainAction(locator, step.action);
   }

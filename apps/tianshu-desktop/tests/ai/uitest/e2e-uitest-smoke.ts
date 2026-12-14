@@ -200,10 +200,11 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
- * - 路径 P PA 批 4a 动作面十场景（PA 批 4a Task 3 / Task 5 / Task 7 收口
- *   门，spec 2026-12-10 §15）：前九个场景自起夹具服务（单 origin、frame
- *   同源——跨站 frame 的执行面已由路径 O 覆盖）与独立 context，直跑
- *   runTestSteps + makePlaywrightDriver（路径 A 同形状；⑧ 不经 runner，
+ * - 路径 P PA 批 4a 动作面十场景 + PA 批 4b 上传面三场景（PA 批 4a Task 3 /
+ *   Task 5 / Task 7、PA 批 4b Task 9 收口门，spec 2026-12-10 §15）：前九个
+ *   场景与 ⑪⑫ 跑在同一份自起夹具服务（单 origin、frame 同源——跨站 frame
+ *   的执行面已由路径 O 覆盖；上传夹具 `/upload*` 三页）与独立 context 里，
+ *   直跑 runTestSteps + makePlaywrightDriver（路径 A 同形状；⑧ 不经 runner，
  *   直接调驱动的 locatorScreenshot）——①拖拽 / 双击 / 右键：三个标记
  *   只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：
  *   check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽
@@ -221,7 +222,13 @@
  *   之后）验证会话工具的 toRef：/dnd 上框内两个 ref 之间的拖拽落在框内、
  *   顶层同名诱饵未动；源在顶层、目标在框内时被明确拒绝（文案说明跨 frame
  *   的拖拽暂不支持）；保存后的拖拽步带 to（toRef 折算成 role 定位）与
- *   frames。
+ *   frames；⑪上传：隐藏的文件输入照常可传：文本与 base64 各一个（文件名、
+ *   字节数、类型、字节和、文本逐项读回）；带 frames 的上传落在框内，主文档
+ *   的输入没被碰；⑫上传被拒：不带 multiple 的输入收到两个文件 / 定位到的
+ *   不是文件输入 / 内容为空：整步 failed，detail 指名原因，页面上没有文件
+ *   被传入；⑬按 ref 上传（PA 批 4b Task 9，装配与调用点同 ⑩）：按 ref 上传
+ *   落在快照指名的文件输入上；省略哨兵内容被拒且未执行；保存的步骤带完整
+ *   files。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -286,7 +293,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createE2eReporter } from "../console/e2e-helpers.ts";
 
 import type { Browser, BrowserType, FrameLocator, Page } from "playwright-core";
-import type { UitestStep, UitestTrace } from "@tianshu/core";
+import type { UitestStep, UitestTrace, UitestUploadFile } from "@tianshu/core";
 import type {
   ToolContext,
   ToolDefinition,
@@ -432,6 +439,15 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   // 拷贝即被钩子补 .ts 命中
   copyCoreFile(path.join("uitest", "flake-summary.ts"), []);
   copyCoreFile(path.join("uitest", "failure-classify.ts"), []);
+  // PA 批 4b 上传契约两模块：schema.ts 拷贝件值导入 "./upload"（files 的
+  // zod schema），uitest-tools 自 @tianshu/core 取哨兵常量与省略/回填/保全
+  // 三组纯函数——缺拷贝件时首次动态 import 即 ERR_MODULE_NOT_FOUND，一条
+  // 场景都跑不到（upload.ts 的 bare "zod" 改绝对 URL；upload-omit.ts 只
+  // 相对导入 ./upload 与 ./schema 的类型，钩子补 .ts 即命中）
+  copyCoreFile(path.join("uitest", "upload.ts"), [
+    ['from "zod"', `from ${zodUrl}`],
+  ]);
+  copyCoreFile(path.join("uitest", "upload-omit.ts"), []);
   copyCoreFile("schedule.ts", [
     ['from "date-fns"', `from ${dateFnsUrl}`],
     ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
@@ -483,7 +499,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     [
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
       "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
-      "// + relay E2E 加密家族 + 批6 flake/失败分类拷贝件）——绕开",
+      "// + relay E2E 加密家族 + 批6 flake/失败分类 + PA 批 4b 上传契约两",
+      "// 模块拷贝件）——绕开",
       "// src/index.ts 全量图（不拖",
       "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
@@ -503,6 +520,8 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./error-classify.ts";',
       'export * from "./flake-summary.ts";',
       'export * from "./failure-classify.ts";',
+      'export * from "./upload.ts";',
+      'export * from "./upload-omit.ts";',
       'export * from "./schedule.ts";',
       'export * from "./token-estimate.ts";',
       'export * from "./param-merge.ts";',
@@ -711,6 +730,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     "@tianshu/core/graph-inputs": hookFileUrl("graph-inputs.ts"),
     "@tianshu/core/schedule-schema": hookFileUrl("schedule-schema.ts"),
     "@tianshu/core/automation-stats": hookFileUrl("automation-stats.ts"),
+    // PA 批 4b Task 7 的 upload-pick（uitest-ipc 拉入）经子路径取
+    // UPLOAD_FILE_MAX_BYTES——tsconfig 的 "@tianshu/core/*" 模式同款
+    "@tianshu/core/uitest/upload": hookFileUrl("upload.ts"),
   };
   writeFileSync(
     path.join(hooksDir, "hooks.mjs"),
@@ -5545,6 +5567,38 @@ const LATE_PAGE = htmlPage(
     "<script>setTimeout(()=>{const f=document.createElement('iframe');f.id='late';f.src='/late-inner';document.getElementById('host').appendChild(f);},1500);</script>",
 );
 const LATE_INNER_PAGE = htmlPage('<div id="late-text">晚到的框内文本</div>');
+/** 上传夹具的页面脚本（主文档与框内同一份）：每个文件输入的 input / change
+ *  事件各写一行 `<输入 id>|<文件名>|<字节数>|<类型>|<字节和>|<文本>`（多个
+ *  文件以 ; 相连；文本只对 text/* 类型读出、换行记作 ⏎；字节和 = 各字节之
+ *  和——二进制内容靠它判真伪） */
+const UPLOAD_REPORT_SCRIPT =
+  "document.querySelectorAll('input[type=file]').forEach((inp)=>{const report=async(e)=>{" +
+  "const parts=[];for(const f of inp.files){let sum=0;for(const b of new Uint8Array(await f.arrayBuffer()))sum+=b;" +
+  "const text=f.type.startsWith('text/')?(await f.text()).replace(/\\n/g,'⏎'):'';" +
+  "parts.push([inp.id,f.name,f.size,f.type,sum,text].join('|'));}" +
+  "document.getElementById('report').textContent+=parts.join(';')+'\\n';};" +
+  "inp.addEventListener('input',report);inp.addEventListener('change',report);});";
+/** /upload：#files 藏起来（自定义上传按钮的常见形态——原生输入
+ *  display:none）；#single 不带 multiple；#notinput 不是文件输入；#outer →
+ *  /upload-inner 里另有一个 #files */
+const UPLOAD_PAGE = htmlPage(
+  '<input type="file" id="files" multiple style="display:none">' +
+    '<input type="file" id="single">' +
+    '<div id="notinput">我不是文件输入</div>' +
+    '<iframe id="outer" style="width:400px;height:200px" src="/upload-inner"></iframe>' +
+    '<pre id="report"></pre>' +
+    `<script>${UPLOAD_REPORT_SCRIPT}</script>`,
+);
+const UPLOAD_INNER_PAGE = htmlPage(
+  '<input type="file" id="files" multiple style="display:none"><pre id="report"></pre>' +
+    `<script>${UPLOAD_REPORT_SCRIPT}</script>`,
+);
+/** /upload-ref：文档里唯一的 button 角色就是文件输入（快照行
+ *  `button "Choose File"`） */
+const UPLOAD_REF_PAGE = htmlPage(
+  '<input type="file" id="doc"><pre id="report"></pre>' +
+    `<script>${UPLOAD_REPORT_SCRIPT}</script>`,
+);
 
 /** 路径 P 夹具路由表（请求路径 → 页面；query 不参与匹配） */
 const ACTION_PAGES: Record<string, string> = {
@@ -5555,6 +5609,9 @@ const ACTION_PAGES: Record<string, string> = {
   "/dnd-inner": DND_INNER_PAGE,
   "/late": LATE_PAGE,
   "/late-inner": LATE_INNER_PAGE,
+  "/upload": UPLOAD_PAGE,
+  "/upload-inner": UPLOAD_INNER_PAGE,
+  "/upload-ref": UPLOAD_REF_PAGE,
 };
 
 /** 路径 P 夹具服务（单 origin，frame 同源；跨站 frame 的执行面已由路径 O
@@ -5642,6 +5699,163 @@ async function runPathPCheck(scene: PathPScene): Promise<void> {
   pass(
     label,
     "check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）",
+  );
+}
+
+// —— 路径 P 上传面（PA 批 4b Task 9）：⑪ 上传、⑫ 上传被拒 ——
+
+/** 上传断言用的期望行：与夹具页面脚本的写法逐项对应 */
+const byteSum = (bytes: Buffer): number =>
+  bytes.reduce((sum, byte) => sum + byte, 0);
+const uploadReportLine = (
+  id: string,
+  name: string,
+  type: string,
+  text: string,
+): string =>
+  `${id}|${name}|${Buffer.byteLength(text)}|${type}|${byteSum(Buffer.from(text))}|${text.replace(/\n/g, "⏎")}`;
+const UPLOAD_CSV = "x,y\n1,2\n";
+const UPLOAD_PNG = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+
+/** ⑪ 上传的六步正文（goto 由 uploadSteps 拼，合成七步）：隐藏输入收文本 +
+ *  base64 → 断言读回；带 frames 的上传落在框内 → 断言框内读回；主文档
+ *  未被碰 */
+const UPLOAD_BODY_STEPS = (pngB64: string): UitestStep[] => [
+  {
+    kind: "act",
+    action: "upload",
+    locators: [css("#files")],
+    files: [
+      { name: "a.csv", mimeType: "text/csv", content: UPLOAD_CSV },
+      { name: "p.png", content: pngB64, contentBase64: true },
+    ],
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#report")],
+    args: {
+      text: uploadReportLine("files", "a.csv", "text/csv", UPLOAD_CSV),
+    },
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#report")],
+    args: {
+      text: `files|p.png|${UPLOAD_PNG.length}|image/png|${byteSum(UPLOAD_PNG)}|`,
+    },
+  },
+  {
+    kind: "act",
+    action: "upload",
+    locators: [css("#files")],
+    frames: [frameLevel("#outer")],
+    files: [{ name: "f1.txt", mimeType: "text/plain", content: "frame one" }],
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#report")],
+    frames: [frameLevel("#outer")],
+    args: {
+      text: uploadReportLine("files", "f1.txt", "text/plain", "frame one"),
+    },
+  },
+  {
+    kind: "expect",
+    matcher: "text",
+    locators: [css("#report")],
+    args: { text: "f1.txt" },
+    not: true,
+  },
+];
+const uploadSteps = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/upload` },
+  ...UPLOAD_BODY_STEPS(UPLOAD_PNG.toString("base64")),
+];
+
+async function runPathPUpload(scene: PathPScene): Promise<void> {
+  const label = "路径P 上传";
+  const run = await runPathPSteps(scene, uploadSteps(scene.originA));
+  expectStepsPassed(run, label, "七步全 passed");
+  pass(
+    label,
+    "隐藏的文件输入照常可传：文本与 base64 各一个（文件名、字节数、类型、字节和、文本逐项读回）；带 frames 的上传落在框内，主文档的输入没被碰",
+  );
+}
+
+/** ⑫ 上传被拒的通用核对：整跑 failed、第 2 步 failed 且 detail 含期望文案、
+ *  页面上没有文件被传入 */
+async function expectUploadRejected(
+  scene: PathPScene,
+  label: string,
+  step: UitestStep,
+  detail: string,
+): Promise<void> {
+  const run = await runPathPSteps(scene, [
+    { kind: "goto", url: `${scene.originA}/upload` },
+    step,
+  ]);
+  const failed = run.outcomes[1];
+  const report = await scene.page.locator("#report").innerText();
+  if (
+    run.status !== "failed" ||
+    failed?.status !== "failed" ||
+    !(failed.detail ?? "").includes(detail) ||
+    report !== ""
+  ) {
+    fail(
+      label,
+      `期望第 2 步 failed、detail 含「${detail}」、页面无文件传入，实为 ${JSON.stringify([run.status, failed?.status, failed?.detail ?? null, report])}`,
+    );
+  }
+}
+
+/** ⑫ 被拒的三种上传与期望的 detail 片段：不带 multiple 的输入收到两个文件、
+ *  定位到的不是文件输入（两者由 Playwright 拒绝，文件没进页面）；文件内容
+ *  为空（驱动的快速失败——录制占位没补，触达页面前就抛） */
+const UPLOAD_REJECTED: Array<[UitestStep, string]> = [
+  [
+    {
+      kind: "act",
+      action: "upload",
+      locators: [css("#single")],
+      files: [
+        { name: "a.txt", content: "A" },
+        { name: "b.txt", content: "B" },
+      ],
+    },
+    "Non-multiple file input",
+  ],
+  [
+    {
+      kind: "act",
+      action: "upload",
+      locators: [css("#notinput")],
+      files: [{ name: "a.txt", content: "A" }],
+    },
+    "Node is not an HTMLInputElement",
+  ],
+  [
+    {
+      kind: "act",
+      action: "upload",
+      locators: [css("#files")],
+      files: [{ name: "empty.txt", content: "" }],
+    },
+    "内容为空",
+  ],
+];
+
+async function runPathPUploadRejected(scene: PathPScene): Promise<void> {
+  const label = "路径P 上传被拒";
+  for (const [step, detail] of UPLOAD_REJECTED) {
+    await expectUploadRejected(scene, label, step, detail);
+  }
+  pass(
+    label,
+    "不带 multiple 的输入收到两个文件 / 定位到的不是文件输入 / 内容为空：整步 failed，detail 指名原因，页面上没有文件被传入",
   );
 }
 
@@ -6062,8 +6276,9 @@ async function runPathPLateFrame(scene: PathPScene): Promise<void> {
   await runPathPLateCapture(scene);
 }
 
-/** 路径 P 的场景，按执行顺序（第十个场景「按 ref 拖拽」借路径 C 的工具直调
- *  装配，不在这张表里——见 runPathPRef） */
+/** 路径 P 的场景，按执行顺序（第十个场景「按 ref 拖拽」与第十三个「按 ref
+ *  上传」借路径 C 的工具直调装配，不在这张表里——见 runPathPRef /
+ *  runPathPUploadByRef） */
 const PATH_P_SCENES = [
   runPathPActions,
   runPathPCheck,
@@ -6071,6 +6286,8 @@ const PATH_P_SCENES = [
   runPathPFrameDrag,
   runPathPFrameScroll,
   runPathPLateFrame,
+  runPathPUpload,
+  runPathPUploadRejected,
 ];
 
 /** 路径 P 的独立 context 视口（滚动场景的位置读数依赖它） */
@@ -6261,6 +6478,165 @@ async function runPathPRef(deps: PathORefDeps): Promise<void> {
     pass(
       PATH_P_REF_LABEL,
       "框内按 ref + toRef 拖拽落在框内；跨 frame 被拒；保存的步骤带 to（折算成 role 定位）与 frames",
+    );
+  } finally {
+    await deps.runTool("uitest_close", {}).catch(() => {});
+    await servers.close();
+  }
+}
+
+// —— 路径 P「按 ref 上传」（PA 批 4b Task 9）——
+// 与「按 ref 拖拽」同一装配：借路径 C 的真 UitestHost 工具直调，验证会话
+// 工具的 upload——按 ref 落到快照指名的文件输入上、省略哨兵内容被拒且未
+// 执行、保存后的步骤带完整 files。
+
+/** 路径 P「按 ref 上传」场景的断言锚 */
+const PATH_P_UPLOAD_LABEL = "路径P 按 ref 上传";
+
+/** 打开 /upload-ref 并整页快照，取文件输入的 ref（顶层文档、无 f 前缀） */
+async function openPathPUploadRef(
+  deps: PathORefDeps,
+  originA: string,
+): Promise<string> {
+  await deps.runTool("uitest_open", { url: `${originA}/upload-ref` });
+  const snap = await deps.runTool("uitest_snapshot", {});
+  const ref = /- button "Choose File"[^\n]*\[ref=(e\d+)\]/.exec(snap)?.[1];
+  if (!ref) {
+    fail(
+      PATH_P_UPLOAD_LABEL,
+      `未从快照解析出文件输入「Choose File」的 ref：${snap.slice(0, 300)}`,
+    );
+  }
+  return ref;
+}
+
+/** 当前会话页的 #report（上传夹具页面脚本的读回面） */
+async function readUploadReport(deps: PathORefDeps): Promise<string> {
+  const page = sessionPageOf(deps.ctx, deps.host, PATH_P_UPLOAD_LABEL);
+  return page.locator("#report").innerText();
+}
+
+/** 保存后期望的上传步：ref 折算成 role 定位，files 原样带完整内容 */
+const UPLOAD_BY_REF_FILES: UitestUploadFile[] = [
+  { name: "数据.csv", mimeType: "text/csv", content: "k,v\n1,2\n" },
+];
+const UPLOAD_BY_REF_STEP: UitestStep = {
+  kind: "act",
+  action: "upload",
+  locators: [{ by: "role", role: "button", name: "Choose File" }],
+  files: UPLOAD_BY_REF_FILES,
+};
+
+/** 按 ref 上传（files 直给）：落在快照指名的文件输入上——页面脚本读回的
+ *  那一行逐项相符。读回是异步的（页面脚本对 arrayBuffer / text 各 await
+ *  一次），先等 #report 写出再读 */
+async function uploadByRef(deps: PathORefDeps, ref: string): Promise<void> {
+  await deps.runTool("uitest_act", {
+    action: "upload",
+    ref,
+    files: UPLOAD_BY_REF_FILES,
+  });
+  await waitUntil(
+    async () => (await readUploadReport(deps)) !== "",
+    2000,
+    PATH_P_UPLOAD_LABEL,
+    "按 ref 上传后 #report 写出",
+  );
+  const report = await readUploadReport(deps);
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "按 ref 上传落在快照指名的文件输入上（#report 读回相符）",
+    report.includes(
+      uploadReportLine("doc", "数据.csv", "text/csv", "k,v\n1,2\n"),
+    ),
+    report,
+  );
+}
+
+/** 省略哨兵内容被拒且未执行：直接调工具取结构化错误（不经 runTool——理由
+ *  同 expectCrossFrameRejected），#report 没变 */
+async function expectSentinelRejected(
+  deps: PathORefDeps,
+  ref: string,
+): Promise<void> {
+  const { UPLOAD_CONTENT_OMITTED } = await import("@tianshu/core");
+  const before = await readUploadReport(deps);
+  const rejected = await deps.actTool.execute(deps.ctx, {
+    action: "upload",
+    ref,
+    files: [{ name: "数据.csv", content: UPLOAD_CONTENT_OMITTED }],
+  });
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "省略哨兵内容的上传被拒",
+    typeof rejected !== "string" && rejected.message.includes("省略哨兵"),
+    rejected,
+  );
+  const after = await readUploadReport(deps);
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "被拒的哨兵上传没有执行（#report 没变）",
+    after === before,
+    [before, after],
+  );
+}
+
+/** 保存会话轨迹（goto + 按 ref 上传）：验证重放回喂全过，返回落库的步骤 */
+async function savePathPUploadCase(deps: PathORefDeps): Promise<UitestStep[]> {
+  const saveMsg = await deps.runTool("uitest_save_case", {
+    name: "按 ref 上传",
+  });
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "保存回喂含「步通过」与「状态 passed」",
+    saveMsg.includes("步通过") && saveMsg.includes("状态 passed"),
+    saveMsg,
+  );
+  const saved = deps.calls.createCase.at(-1);
+  if (!saved || typeof saved.stepsJson !== "string") {
+    fail(
+      PATH_P_UPLOAD_LABEL,
+      `stub repo 未收到带 stepsJson 的 createCase：${JSON.stringify(saved ?? null)}`,
+    );
+  }
+  return JSON.parse(saved.stepsJson) as UitestStep[];
+}
+
+/** 落库步骤的断言：恰两步（goto + upload），上传步与 UPLOAD_BY_REF_STEP 按
+ *  JSON 整体比对（键序 kind → action → locators → files、files 的完整内容
+ *  也须一致） */
+function expectSavedUploadStep(steps: UitestStep[]): void {
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "保存了两步（goto + upload）",
+    steps.length === 2,
+    steps.length,
+  );
+  expectPathP(
+    PATH_P_UPLOAD_LABEL,
+    "上传步 = role 定位 + 完整 files（键序一致）",
+    JSON.stringify(steps[1]) === JSON.stringify(UPLOAD_BY_REF_STEP),
+    JSON.stringify(steps[1]),
+  );
+}
+
+/**
+ * 路径 P「按 ref 上传」场景（PA 批 4b Task 9）：借路径 C 的真 UitestHost
+ * 工具直调装配，在 /upload-ref（文档里唯一的 button 角色就是文件输入）上
+ * 验证会话工具的 upload——按 ref 上传落在快照指名的文件输入上；省略哨兵
+ * 内容被拒且未执行；保存后的步骤带完整 files。自起夹具 server，finally 里
+ * 关会话与 server（轨迹与 aria 表随 close 清空）
+ */
+async function runPathPUploadByRef(deps: PathORefDeps): Promise<void> {
+  const servers = await startActionServers();
+  try {
+    const ref = await openPathPUploadRef(deps, servers.originA);
+    await uploadByRef(deps, ref);
+    await expectSentinelRejected(deps, ref);
+    expectSavedUploadStep(await savePathPUploadCase(deps));
+    pass(
+      PATH_P_UPLOAD_LABEL,
+      "按 ref 上传落在快照指名的文件输入上；省略哨兵内容被拒且未执行；保存的步骤带完整 files",
     );
   } finally {
     await deps.runTool("uitest_close", {}).catch(() => {});
@@ -6939,6 +7315,10 @@ async function main(): Promise<number> {
     // 路径 P「按 ref 拖拽」（PA 批 4a Task 7）：同样借这里的工具直调装配，
     // 自起夹具 server，finally 里关会话 9（轨迹与 aria 表随之清空）
     await runPathPRef({ ctx, runTool, actTool, host, calls });
+
+    // 路径 P「按 ref 上传」（PA 批 4b Task 9）：同样借这里的工具直调装配，
+    // 自起夹具 server，finally 里关会话 9（轨迹与 aria 表随之清空）
+    await runPathPUploadByRef({ ctx, runTool, actTool, host, calls });
 
     // save_case 显式 steps：同步验证重放回喂含「通过」。上一个场景的保存
     // 也经本 stub repo 落过 run 行与步记录——落库断言与计数只取本次新增的

@@ -8,20 +8,30 @@
  *   值得编辑、手改也只会改出解不开的内容）；手写内容的行是纯文本框。要给
  *   选取来的文件手写内容：移除后用「添加文件」重添；
  * - 每步的个数与合计两个上限在 lib/upload-files（fitPickedFiles）收口，
- *   被拒的与放不下的逐条 toast 指名。满 UPLOAD_MAX_FILES 个不再出「添加
- *   文件」（FramePathEditor 先例），「选取本机文件」保留——放不下走 toast；
+ *   被拒的与放不下的逐条 toast 指名（被拒原因 tooLarge / empty /
+ *   unreadable——0 字节文件由选取通道显式拒收，PA 批 4b 终审修复波起）。
+ *   满 UPLOAD_MAX_FILES 个不再出「添加文件」（FramePathEditor 先例），
+ *   「选取本机文件」保留——放不下走 toast；
  * - 完整度单源 uploadFilesReason，由 step-forms 的 stepIncompleteReason 并入
  *   act 分支。
  * 受控无内部列表状态：任何变更即 onChange 整步新对象（不可变）。与
  * step-forms 的边界：StepSink / withOptionalKey 是那边的模块私有，这里不引
  * （step-forms import 本模块，反向引会成环）——写等价的函数类型与删键写法。
  */
-import { useLayoutEffect, useId, useRef, useState } from "react";
+import {
+  useLayoutEffect,
+  useId,
+  useRef,
+  useState,
+  type ButtonHTMLAttributes,
+  type ReactNode,
+} from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { FolderOpen, Plus } from "lucide-react";
 import { toast } from "sonner";
 import {
+  UPLOAD_CONTENT_OMITTED,
   UPLOAD_FILE_MAX_BYTES,
   UPLOAD_MAX_FILES,
   UPLOAD_STEP_CONTENT_MAX,
@@ -45,9 +55,12 @@ type ActStep = Extract<UitestStep, { kind: "act" }>;
  * 后缀（卡片层 `` t(`uitest:editor.${reason}`) `` 渲染）：files 缺省或空 →
  * reasonUploadFiles；有文件名 trim 后为空 → reasonUploadFileName；有
  * content 为空 → reasonUploadFileContent（录制占位没补；判据与驱动的快速
- * 失败一致——length 为 0，不 trim）；否则 null。全体先查文件名、再查内容
- * （一次只报一条原因）。文案不带序号——卡片层的 {{index}} 不插值
- * （台账 P3-6）。
+ * 失败一致——length 为 0，不 trim）；有 content 恰为哨兵串
+ * UPLOAD_CONTENT_OMITTED → reasonUploadFileOmitted（终审修复波：手工把修复
+ * 提示里的步骤 JSON 粘进编辑器时，哨兵会被当成 19 字符的文件内容落库、
+ * 重放时被当正文上传——驱动不拒收，故在保存闸拦）；否则 null。全体先查
+ * 文件名、再查内容、最后查哨兵（一次只报一条原因）。文案不带序号——
+ * 卡片层的 {{index}} 不插值（台账 P3-6）。
  */
 export function uploadFilesReason(step: ActStep): string | null {
   if (step.action !== "upload") return null;
@@ -59,22 +72,59 @@ export function uploadFilesReason(step: ActStep): string | null {
   if (files.some((file) => file.content.length === 0)) {
     return "reasonUploadFileContent";
   }
+  if (files.some((file) => file.content === UPLOAD_CONTENT_OMITTED)) {
+    return "reasonUploadFileOmitted";
+  }
   return null;
 }
 
+/** 文件键的登记序（zod 登记序 name → mimeType → content → contentBase64）：
+ *  可选键缺省时不写（产出文件不留 undefined 值键） */
+function orderedUploadFile(file: UitestUploadFile): UitestUploadFile {
+  const { name, mimeType, content, contentBase64 } = file;
+  return {
+    name,
+    ...(mimeType === undefined ? {} : { mimeType }),
+    content,
+    ...(contentBase64 === undefined ? {} : { contentBase64 }),
+  };
+}
+
 /** MIME 类型可选键的不可变更新：空串=剔除键（产出文件不留 mimeType: ""
- *  ——step-forms withOptionalKey 的同款语义，那边是模块私有故不引） */
+ *  ——step-forms withOptionalKey 的同款语义，那边是模块私有故不引）；产物
+ *  按登记序重建（终审修复波：此前 mimeType 被挪到末尾） */
 function withMimeType(
   file: UitestUploadFile,
   mimeType: string,
 ): UitestUploadFile {
   const { mimeType: _omit, ...rest } = file;
-  return mimeType === "" ? rest : { ...rest, mimeType };
+  return orderedUploadFile(mimeType === "" ? rest : { ...rest, mimeType });
 }
 
-/** outline 小按钮的悬停类（两个入口与「移除」共用——Global Constraints） */
+/** outline 小按钮的悬停类（Global Constraints） */
 const OUTLINE_HOVER =
   "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+
+/** 本文件的 outline 小按钮（「添加文件」「选取本机文件」带图标，「移除」
+ *  不带——三处同构） */
+function OutlineButton({
+  icon,
+  children,
+  ...rest
+}: ButtonHTMLAttributes<HTMLButtonElement> & { icon?: ReactNode }) {
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      className={OUTLINE_HOVER}
+      {...rest}
+    >
+      {icon}
+      {children}
+    </Button>
+  );
+}
 
 interface UploadFileInputProps {
   id: string;
@@ -109,16 +159,18 @@ function UploadBase64Summary({ content }: { content: string }) {
   );
 }
 
+interface UploadContentFieldProps {
+  id: string;
+  content: string;
+  onChange: (content: string) => void;
+}
+
 /** 手写内容的内容文本框（3 行） */
 function UploadContentField({
   id,
   content,
   onChange,
-}: {
-  id: string;
-  content: string;
-  onChange: (content: string) => void;
-}) {
+}: UploadContentFieldProps) {
   const { t } = useTranslation(["uitest"]);
   return (
     <div className="space-y-1.5">
@@ -173,44 +225,53 @@ function UploadFileRow({ file, onChange, onRemove }: UploadFileRowProps) {
         />
       )}
       <div className="flex justify-end">
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className={OUTLINE_HOVER}
-          onClick={onRemove}
-        >
+        <OutlineButton onClick={onRemove}>
           {t("uitest:editor.removeUploadFile")}
-        </Button>
+        </OutlineButton>
       </div>
     </div>
   );
 }
 
-/** 选取结果的 toast 文案：被拒的（tooLarge / unreadable）与放不进这一步的
- *  各一条、逐个指名文件；上限数字取 core 常量，千分位显示（96,000 而非
- *  96000） */
+/** 单条被拒记录的 toast 文案（tooLarge / empty / unreadable 各一条，指名
+ *  文件；上限数字取 core 常量，千分位显示——96,000 而非 96000） */
+function rejectedMessage(
+  t: TFunction,
+  item: UitestUploadPickResult["rejected"][number],
+): string {
+  if (item.reason === "tooLarge") {
+    return t("uitest:editor.uploadRejectedTooLarge", {
+      name: item.name,
+      maxBytes: UPLOAD_FILE_MAX_BYTES.toLocaleString("en-US"),
+    });
+  }
+  if (item.reason === "empty") {
+    return t("uitest:editor.uploadRejectedEmpty", { name: item.name });
+  }
+  return t("uitest:editor.uploadRejectedUnreadable", { name: item.name });
+}
+
+/** 放不进这一步的文件的 toast 文案（两个上限数字取 core 常量，千分位
+ *  显示） */
+function stepFullMessage(t: TFunction, file: UitestUploadFile): string {
+  return t("uitest:editor.uploadRejectedStepFull", {
+    name: file.name,
+    maxFiles: UPLOAD_MAX_FILES.toLocaleString("en-US"),
+    maxChars: UPLOAD_STEP_CONTENT_MAX.toLocaleString("en-US"),
+  });
+}
+
+/** 选取结果的 toast 文案：被拒的（tooLarge / empty / unreadable）与放不进
+ *  这一步的各一条、逐个指名文件 */
 function rejectionMessages(
   t: TFunction,
   result: UitestUploadPickResult,
   overflow: UitestUploadFile[],
 ): string[] {
-  const rejected = result.rejected.map((item) =>
-    item.reason === "tooLarge"
-      ? t("uitest:editor.uploadRejectedTooLarge", {
-          name: item.name,
-          maxBytes: UPLOAD_FILE_MAX_BYTES.toLocaleString("en-US"),
-        })
-      : t("uitest:editor.uploadRejectedUnreadable", { name: item.name }),
-  );
-  const stepFull = overflow.map((file) =>
-    t("uitest:editor.uploadRejectedStepFull", {
-      name: file.name,
-      maxFiles: UPLOAD_MAX_FILES.toLocaleString("en-US"),
-      maxChars: UPLOAD_STEP_CONTENT_MAX.toLocaleString("en-US"),
-    }),
-  );
-  return [...rejected, ...stepFull];
+  return [
+    ...result.rejected.map((item) => rejectedMessage(t, item)),
+    ...overflow.map((file) => stepFullMessage(t, file)),
+  ];
 }
 
 /** 写回目标：区块挂载期间最新的 step 与 onChange（卸载后为 null） */
@@ -245,10 +306,10 @@ function applyPickedFiles(
  *   按下标写回，卸载后再写会盖到别的步上（CaseDetailView 拾取回填「步骤
  *   越界 → 空补丁」同款守卫）。代价：等待期间离开这一步，这次选取静默作废。
  * ref 在布局期同步更新：落定链是微任务，提交与 effect 之间不留窗口。
+ * 失败分支同一个守卫（终审修复波）：卸载后 IPC 失败不 toast——否则用户
+ * 切走动作后会看到一条莫名的「选取文件失败」。
  */
-function useUploadPick(step: ActStep, onChange: PickTarget["onChange"]) {
-  const { t } = useTranslation(["uitest"]);
-  const [picking, setPicking] = useState(false);
+function useLiveTarget(step: ActStep, onChange: PickTarget["onChange"]) {
   const liveTarget = useRef<PickTarget | null>(null);
   useLayoutEffect(() => {
     liveTarget.current = { step, onChange };
@@ -256,6 +317,19 @@ function useUploadPick(step: ActStep, onChange: PickTarget["onChange"]) {
       liveTarget.current = null;
     };
   }, [step, onChange]);
+  return liveTarget;
+}
+
+/** IPC 失败的 toast：区块仍在才报（卸载后静默，见 useUploadPick） */
+function reportPickFailure(t: TFunction, e: unknown, live: boolean): void {
+  if (!live) return;
+  toast.error(t("uitest:editor.uploadPickFailed", { message: mapIpcError(e) }));
+}
+
+function useUploadPick(step: ActStep, onChange: PickTarget["onChange"]) {
+  const { t } = useTranslation(["uitest"]);
+  const [picking, setPicking] = useState(false);
+  const liveTarget = useLiveTarget(step, onChange);
   const pick = async () => {
     setPicking(true);
     try {
@@ -264,9 +338,7 @@ function useUploadPick(step: ActStep, onChange: PickTarget["onChange"]) {
         applyPickedFiles(liveTarget.current, result, t);
       }
     } catch (e) {
-      toast.error(
-        t("uitest:editor.uploadPickFailed", { message: mapIpcError(e) }),
-      );
+      reportPickFailure(t, e, liveTarget.current !== null);
     } finally {
       setPicking(false);
     }
@@ -291,28 +363,17 @@ function UploadEntryButtons({
   return (
     <div className="flex flex-wrap gap-2">
       {count < UPLOAD_MAX_FILES && (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          className={OUTLINE_HOVER}
-          onClick={onAdd}
-        >
-          <Plus className="h-3.5 w-3.5" />
+        <OutlineButton icon={<Plus className="h-3.5 w-3.5" />} onClick={onAdd}>
           {t("uitest:editor.uploadAddFile")}
-        </Button>
+        </OutlineButton>
       )}
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        className={OUTLINE_HOVER}
+      <OutlineButton
+        icon={<FolderOpen className="h-3.5 w-3.5" />}
         disabled={picking}
         onClick={onPick}
       >
-        <FolderOpen className="h-3.5 w-3.5" />
         {t("uitest:editor.uploadPickFiles")}
-      </Button>
+      </OutlineButton>
     </div>
   );
 }

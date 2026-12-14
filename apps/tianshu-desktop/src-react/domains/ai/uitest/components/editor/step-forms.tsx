@@ -43,8 +43,8 @@
  * - PA 批 4b Task 8（2026-12-15，上传）：ActForm 在 DragTargetField 之后为
  *   upload 步挂上传文件列表区块（UploadFilesField——手写文件、「选取本机
  *   文件」并入，两个上限在那边收口），完整度另查 uploadFilesReason；
- *   switchActAction 切到 upload 不带出空文件（完整度闸报
- *   reasonUploadFiles），切离 upload 连同 to 一起删 files 键。
+ *   switchActAction 切换动作一律先删 files 键（切到 upload 时不带出空文件
+ *   ——完整度闸报 reasonUploadFiles；切离 upload 时连同 to 一起删）。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
@@ -189,7 +189,9 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * reasonLocatorValue；非 drag 恒过）；act 的 scroll 进 frame 后闸照查
  * frames。PA 批 4b Task 8：act 分支在 drag 目标链之后另查 upload 的文件
  * 列表（uploadFilesReason——无文件 reasonUploadFiles、文件名空
- * reasonUploadFileName、内容空 reasonUploadFileContent；非 upload 恒过）。
+ * reasonUploadFileName、内容空 reasonUploadFileContent、内容恰为修复提示
+ * 里的哨兵串 reasonUploadFileOmitted（PA 批 4b 终审修复波）；非 upload
+ * 恒过）。
  * 批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。

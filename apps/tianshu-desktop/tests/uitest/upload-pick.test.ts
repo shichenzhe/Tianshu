@@ -111,6 +111,43 @@ describe("readUploadFiles（PA 批 4b）", () => {
     ]);
   });
 
+  // —— PA 批 4b 终审修复波：选取通道显式拒收 0 字节文件 ——————————————————
+  it("0 字节文件 → rejected empty，不进 files，也不读内容", async () => {
+    const io = ioOf({ "/empty.txt": Buffer.alloc(0) });
+    const out = await readUploadFiles(["/empty.txt"], io);
+    expect(out).toEqual({
+      files: [],
+      rejected: [{ name: "empty.txt", reason: "empty" }],
+    });
+    expect(io.readFile).not.toHaveBeenCalled();
+  });
+
+  it("stat 报了大小、读进来却是 0 字节 → 第二道防线同样按 empty 拒收", async () => {
+    // 与「stat 之后文件变大」对称：stat 与读取之间文件可能被清空
+    const io = {
+      sizeOf: vi.fn(async () => 1),
+      readFile: vi.fn(async () => Buffer.alloc(0)),
+    };
+    const out = await readUploadFiles(["/shrinking.txt"], io);
+    expect(out).toEqual({
+      files: [],
+      rejected: [{ name: "shrinking.txt", reason: "empty" }],
+    });
+    expect(io.readFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("空文件与正常文件混选 → 空文件按 empty 拒收且不读它，其余照常读入", async () => {
+    const io = ioOf({
+      "/ok.txt": Buffer.from("ok"),
+      "/empty.txt": Buffer.alloc(0),
+    });
+    const out = await readUploadFiles(["/ok.txt", "/empty.txt"], io);
+    expect(out.files.map((file) => file.name)).toEqual(["ok.txt"]);
+    expect(out.rejected).toEqual([{ name: "empty.txt", reason: "empty" }]);
+    expect(io.readFile).toHaveBeenCalledTimes(1);
+    expect(io.readFile).toHaveBeenCalledWith("/ok.txt");
+  });
+
   it("空路径列表 → 两个空数组，不碰文件系统", async () => {
     const io = ioOf({});
     expect(await readUploadFiles([], io)).toEqual({

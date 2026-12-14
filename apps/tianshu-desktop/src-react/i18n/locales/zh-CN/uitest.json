@@ -374,8 +374,10 @@
     "reasonUploadFiles": "缺少上传文件",
     "reasonUploadFileName": "有上传文件缺少文件名",
     "reasonUploadFileContent": "有上传文件缺少内容",
+    "reasonUploadFileOmitted": "有上传文件的内容是修复提示里的占位串、不是文件内容——请在会话里让 AI 保存，或把真实内容填回来",
     "uploadPickFailed": "选取文件失败：{{message}}",
     "uploadRejectedTooLarge": "「{{name}}」超过单文件上限（原始内容最多 {{maxBytes}} 字节），未加入",
+    "uploadRejectedEmpty": "「{{name}}」是空文件（0 字节，不能上传），未加入",
     "uploadRejectedUnreadable": "「{{name}}」读取失败，未加入",
     "uploadRejectedStepFull": "「{{name}}」放不进这一步（每步最多 {{maxFiles}} 个文件、内容合计最多 {{maxChars}} 字符），未加入"
   },

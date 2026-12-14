@@ -34,11 +34,15 @@ export interface UitestUploadFile {
 }
 
 /** 「选取本机文件」的结果（两端共享故放 core）：放得下的文件与被拒清单
- *  （tooLarge 超 UPLOAD_FILE_MAX_BYTES / unreadable 读不了）——单个文件
- *  超限或读不了不拖累其余文件 */
+ *  （tooLarge 超 UPLOAD_FILE_MAX_BYTES / unreadable 读不了 / empty 0 字节
+ *  ——与录制占位（content 为空）无法区分，选取通道显式拒收；PA 批 4b
+ *  终审修复波起）——单个文件超限、为空或读不了不拖累其余文件 */
 export interface UitestUploadPickResult {
   files: UitestUploadFile[];
-  rejected: Array<{ name: string; reason: "tooLarge" | "unreadable" }>;
+  rejected: Array<{
+    name: string;
+    reason: "tooLarge" | "unreadable" | "empty";
+  }>;
 }
 
 /** 规范 base64（带填充）：若干整组四字符 + 可选的末组（两组 == 或三组

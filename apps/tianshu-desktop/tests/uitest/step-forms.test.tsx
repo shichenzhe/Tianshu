@@ -47,13 +47,15 @@ import {
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
-import "../../src-react/i18n";
+// 真实 i18n（zh-CN）——副作用导入供组件渲染；默认导入供纯函数用例渲染 toast 文案
+import i18n from "../../src-react/i18n";
 import type {
   FramePath,
   LocatorChain,
   UitestStep,
 } from "@tianshu/core/uitest/schema";
 import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
+import { UPLOAD_CONTENT_OMITTED } from "@tianshu/core/uitest/upload";
 import type {
   UitestUploadFile,
   UitestUploadPickResult,
@@ -2172,5 +2174,80 @@ describe("StepForm upload 文件列表（PA 批 4b）", () => {
       { kind: "act", action: "click", locators: css("#files") },
     ]);
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  // —— PA 批 4b 终审修复波 ———————————————————————————————————————
+  it("选取进行中区块卸载（切走动作）→ 落定时 IPC 失败也不 toast", async () => {
+    // 与上一条同一条规则：卸载后整份结果丢弃——成功分支与失败分支同一个守卫
+    const pending = pendingPick();
+    vi.spyOn(UitestApi, "pickUploadFiles").mockReturnValue(pending.promise);
+    const { produced } = renderStepForm(
+      upload([{ name: "a.txt", content: "hi" }]),
+    );
+    fireEvent.click(pickButton());
+    await selectOption(screen.getByLabelText("动作"), "click");
+    await act(async () => {
+      pending.reject(new Error("boom"));
+    });
+    expect(produced).toEqual([
+      { kind: "act", action: "click", locators: css("#files") },
+    ]);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("选取被拒的空文件（empty）→ toast 指名文件，不改步骤", async () => {
+    vi.spyOn(UitestApi, "pickUploadFiles").mockResolvedValueOnce({
+      files: [],
+      rejected: [{ name: "e.txt", reason: "empty" }],
+    });
+    const { produced } = renderStepForm(
+      upload([{ name: "a.txt", content: "hi" }]),
+    );
+    fireEvent.click(pickButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toastTexts()).toEqual([
+      "「e.txt」是空文件（0 字节，不能上传），未加入",
+    ]);
+    expect(produced).toEqual([]);
+  });
+
+  it("改 MIME 的产物键序为登记序（name → mimeType → content → contentBase64）", () => {
+    const { last } = renderStepForm(
+      upload([{ name: "p.bin", content: "QUJD", contentBase64: true }]),
+    );
+    fireEvent.change(screen.getByLabelText("MIME 类型（可选）"), {
+      target: { value: "application/octet-stream" },
+    });
+    const [file] = filesOf(last()) ?? [];
+    expect(Object.keys(file)).toEqual([
+      "name",
+      "mimeType",
+      "content",
+      "contentBase64",
+    ]);
+    // 清空 MIME（删键）后其余键的次序不动
+    fireEvent.change(screen.getByLabelText("MIME 类型（可选）"), {
+      target: { value: "" },
+    });
+    const [cleared] = filesOf(last()) ?? [];
+    expect(Object.keys(cleared)).toEqual(["name", "content", "contentBase64"]);
+  });
+
+  it("完整度：内容恰为修复提示里的占位串 → reasonUploadFileOmitted；保存闸拦下并提示该文案", () => {
+    const step = upload([{ name: "a.txt", content: UPLOAD_CONTENT_OMITTED }]);
+    // 哨兵串非空（19 字符）——「内容空」那条拦不住它，须单独一条原因
+    expect(stepIncompleteReason(step)).toBe("reasonUploadFileOmitted");
+    // 保存闸（firstIncompleteStep，三处保存点共用单源）命中同一原因
+    const hit = firstIncompleteStep([step]);
+    expect(hit).toEqual({ index: 0, reason: "reasonUploadFileOmitted" });
+    // 保存点的 toast 文案：uitest:editor.incomplete 插值该原因的 i18n 文案
+    expect(
+      i18n.t("uitest:editor.incomplete", {
+        index: 1,
+        reason: i18n.t(`uitest:editor.${hit?.reason}`),
+      }),
+    ).toBe(
+      "第 1 步不完整：有上传文件的内容是修复提示里的占位串、不是文件内容——请在会话里让 AI 保存，或把真实内容填回来",
+    );
   });
 });

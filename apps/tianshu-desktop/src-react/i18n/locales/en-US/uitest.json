@@ -374,8 +374,10 @@
     "reasonUploadFiles": "Missing upload files",
     "reasonUploadFileName": "An upload file is missing its name",
     "reasonUploadFileContent": "An upload file is missing its content",
+    "reasonUploadFileOmitted": "An upload file's content is the placeholder from the fix prompt, not real file content — have the AI save in the session, or put the real content back",
     "uploadPickFailed": "Picking files failed: {{message}}",
     "uploadRejectedTooLarge": "\"{{name}}\" exceeds the per-file limit (at most {{maxBytes}} bytes) and was not added",
+    "uploadRejectedEmpty": "\"{{name}}\" is an empty file (0 bytes, cannot be uploaded) and was not added",
     "uploadRejectedUnreadable": "\"{{name}}\" could not be read and was not added",
     "uploadRejectedStepFull": "\"{{name}}\" does not fit in this step (at most {{maxFiles}} files and {{maxChars}} characters of content per step) and was not added"
   },

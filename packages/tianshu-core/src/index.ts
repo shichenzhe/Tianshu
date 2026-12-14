@@ -159,3 +159,5 @@ export * from "./uitest/flake-summary";
 export * from "./uitest/failure-classify";
 // uitest PA 批 4b Task 1：upload 契约单份（步骤 schema 与会话工具参数面共用）
 export * from "./uitest/upload";
+// uitest PA 批 4b Task 3：修复 prompt 的上传内容省略与保存时的回填、内容保全
+export * from "./uitest/upload-omit";

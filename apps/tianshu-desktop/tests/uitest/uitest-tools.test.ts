@@ -60,14 +60,17 @@ import {
   ACT_ACTIONS,
   HEAL_UPLOAD_CONTENT_LIMIT,
   isToolError,
+  parseSteps,
   serializeSteps,
   toolResultText,
   UPLOAD_CONTENT_OMITTED,
+  UPLOAD_MAX_FILES,
   type UitestDriver,
   type UitestStep,
   type UitestUploadFile,
 } from "@tianshu/core";
 import { PNG } from "pngjs";
+import i18n from "../../src-react/i18n";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import {
   makeUitestTools,
@@ -79,6 +82,7 @@ import type {
   ToolDefinition,
 } from "../../electron/domains/ai/agent/file-tools";
 import type UitestRepo from "../../electron/domains/ai/uitest/uitest.repo";
+import { buildHealPrompt } from "../../src-react/domains/ai/uitest/lib/heal-prompt";
 import { makeFrameWorld } from "../lib/uitest-frame-fake";
 
 /** security 域密封/解封替身（vault 写侧与验证重放读侧的确定性控制面；
@@ -3578,8 +3582,9 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
       locators: css("#files"),
     });
     expect(isToolError(missing)).toBe(true);
+    // 文件个数由 UPLOAD_MAX_FILES 插值（终审修复波：与 FILES_PARAM_DESCRIPTION 同源）
     expect(toolResultText(missing)).toContain(
-      "upload 需要 files（1–10 个文件，内容内联给出）",
+      `upload 需要 files（1–${UPLOAD_MAX_FILES} 个文件，内容内联给出）`,
     );
     const extra = await act.execute(CTX, {
       action: "click",
@@ -3741,9 +3746,30 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
   const goto: UitestStep = { kind: "goto", url: "https://example.com/" };
   /** 合法 JSON 但不是步骤数组——parseSteps 拒收 */
   const BROKEN_STEPS_JSON = '{"nope":1}';
-  /** 既有用例的步骤解析不了时，保存失败的整句回喂 */
-  const UNPARSEABLE_EXISTING =
-    "保存用例失败: 既有用例的步骤无法解析，无法回填或核对上传内容——请在用例编辑器里操作";
+  /** 既有用例的步骤解析不了时，保存失败回喂的首尾——中间是原因（PA 批 4b
+   *  终审修复波：此前只有一句「无法解析」，是哪一步哪个字段无从排查） */
+  const UNPARSEABLE_HEAD = "错误: 保存用例失败: 既有用例的步骤无法解析（";
+  const UNPARSEABLE_TAIL = "），无法回填或核对上传内容——请在用例编辑器里操作";
+  /** 回喂里的原因（首尾之间的部分）——首尾不符或原因为空就让用例红 */
+  function unparseableCause(text: string): string {
+    expect(text.startsWith(UNPARSEABLE_HEAD), text).toBe(true);
+    expect(text.endsWith(UNPARSEABLE_TAIL), text).toBe(true);
+    const cause = text.slice(
+      UNPARSEABLE_HEAD.length,
+      text.length - UNPARSEABLE_TAIL.length,
+    );
+    expect(cause.length, text).toBeGreaterThan(0);
+    return cause;
+  }
+  /** 真实 parseSteps 对该串的报错原因（与工具面回喂比对——文案不在测试里重写） */
+  function parseStepsMessageOf(json: string): string {
+    try {
+      parseSteps(json);
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : String(cause);
+    }
+    throw new Error("预期 parseSteps 抛错");
+  }
   /** 既有用例行（stepsJson 原样落进行里；给 undefined 则不覆写，照
    *  makeRepoMock 的缺省行——行里不带 stepsJson）；heal=true 时最近一次
    *  run 是 failed */
@@ -3824,7 +3850,7 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(harness.hostMock.openEphemeral).not.toHaveBeenCalled();
   });
 
-  it("更新模式带哨兵：既有用例的步骤解析不了 → fail 同一句", async () => {
+  it("更新模式带哨兵：既有用例的步骤解析不了 → fail 同一句（带原因）", async () => {
     const harness = harnessWithStepsJson(BROKEN_STEPS_JSON);
     const out = await openThenSave(harness, {
       name: "改名",
@@ -3832,7 +3858,10 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
       caseId: 12,
     });
     expect(isToolError(out), toolResultText(out)).toBe(true);
-    expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
+    // 带原因：与真实 parseSteps 对该串的报错一致
+    expect(unparseableCause(toolResultText(out))).toBe(
+      parseStepsMessageOf(BROKEN_STEPS_JSON),
+    );
     // 不是回填失败那句——既有用例解析不了时，「对不上既有用例」是误导
     expect(toolResultText(out)).not.toContain("对不上既有用例");
     expect(harness.repo.updateCase).not.toHaveBeenCalled();
@@ -3874,13 +3903,14 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
   });
 
   // 既有用例读不出步骤的两种输入——stepsJson 是解析不了的串，或行里不带
-  // stepsJson（真实行该列非空，拿不到可解析的步骤同样是异常）：同一句文案
+  // stepsJson（真实行该列非空，拿不到可解析的步骤同样是异常）：同一句首尾、
+  // 各带各的原因
   it.each([
-    ["解析不了的串", BROKEN_STEPS_JSON],
-    ["行不带 stepsJson", undefined],
+    ["解析不了的串", BROKEN_STEPS_JSON, parseStepsMessageOf(BROKEN_STEPS_JSON)],
+    ["行不带 stepsJson", undefined, "stepsJson 不是字符串，而是 undefined"],
   ] as const)(
-    "heal 触发：既有用例的步骤解析不了（%s）→ fail『保存用例失败: 既有用例的步骤无法解析…』；updateCase 没调",
-    async (_label, stepsJson) => {
+    "heal 触发：既有用例的步骤解析不了（%s）→ fail『保存用例失败: 既有用例的步骤无法解析（原因）…』带原因；updateCase 没调",
+    async (_label, stepsJson, expectedCause) => {
       // 既有用例读不出步骤时保全没有依据——不能当成「既有用例没有步骤」放行
       const harness = harnessWithStepsJson(stepsJson, true);
       const out = await openThenSave(harness, {
@@ -3889,7 +3919,7 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
         caseId: 12,
       });
       expect(isToolError(out), toolResultText(out)).toBe(true);
-      expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
+      expect(unparseableCause(toolResultText(out))).toBe(expectedCause);
       expect(harness.repo.updateCase).not.toHaveBeenCalled();
       expect(harness.repo.createRun).not.toHaveBeenCalled();
     },
@@ -3996,6 +4026,79 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     );
     expect(harness.ephemeralPage.cssLocator.setInputFiles).toHaveBeenCalledWith(
       [{ name: "p.png", mimeType: "image/png", buffer: Buffer.alloc(160) }],
+    );
+  });
+
+  // PA 批 4b 终审修复波（终审建议 4）：跨任务接缝——真实的 buildHealPrompt
+  // （Task 6）产物里被省略的哨兵，交给真实的 uitest_save_case（Task 4）更新
+  // 模式回填，落库的 stepsJson 与原用例逐字相等。两侧都是真实实现；prompt
+  // 用真实 i18n 模板组装，模型照抄的是其中独占一行的步骤 JSON
+  it("跨任务接缝：buildHealPrompt 的产物（哨兵）交给 uitest_save_case 更新模式 → 落库 stepsJson 与原用例逐字相等", async () => {
+    const png: UitestUploadFile = {
+      name: "p.png",
+      mimeType: "image/png",
+      content: Buffer.alloc(160).toString("base64"),
+      contentBase64: true,
+    };
+    // 两份长内容（文本 + base64）各在一个上传步，外加一个短内容：回填错位
+    //（换成别的文件的内容）或漏回填都看得出
+    const existing = [
+      goto,
+      upload(LONG_FILE),
+      upload(png),
+      upload(file("hi", "c.txt")),
+    ];
+    const harness = harnessWith(existing, true);
+    const prompt = buildHealPrompt(
+      i18n.t.bind(i18n) as unknown as Parameters<typeof buildHealPrompt>[0],
+      {
+        caseRow: {
+          name: "旧名",
+          id: 12,
+          baseUrl: "https://example.com/",
+        } as never,
+        run: {
+          stepsSnapshotJson: serializeSteps(existing),
+          error: null,
+        } as never,
+        steps: [
+          {
+            stepIndex: 1,
+            status: "failed",
+            stepKind: "act",
+            action: "upload",
+            detail: "元素未找到",
+            screenshotPath: null,
+          },
+        ] as never,
+      },
+    );
+    // prompt 里两处文件位置是哨兵（键值形态计数——回填说明本身也提到哨兵
+    // 串，全文计数不是 2），长内容的原文不出现
+    expect(
+      prompt.split(`"content":"${UPLOAD_CONTENT_OMITTED}"`).length - 1,
+    ).toBe(2);
+    expect(prompt).not.toContain(LONG);
+    expect(prompt).not.toContain(png.content);
+    // 模型照抄步骤 JSON（真实模板里它独占一行、以 [{ 开头）作为显式 steps 保存
+    const stepsLine = prompt.split("\n").find((line) => line.startsWith("[{"));
+    expect(stepsLine, prompt).toBeDefined();
+    const out = await openThenSave(harness, {
+      name: "自愈",
+      steps: JSON.parse(stepsLine ?? "null"),
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    // 落库与 run 快照的 stepsJson / stepsSnapshotJson 与原用例逐字相等
+    //（断言形状照「更新模式 heal 判定」那条：替身 mock.calls 的类型没有参数
+    // 元组，直取 calls[0][n] 会给这份 .ts 单测平添既有同款诊断）
+    expect(harness.repo.updateCase).toHaveBeenCalledWith(
+      12,
+      3,
+      expect.objectContaining({ stepsJson: serializeSteps(existing) }),
+    );
+    expect(harness.repo.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ stepsSnapshotJson: serializeSteps(existing) }),
     );
   });
 });

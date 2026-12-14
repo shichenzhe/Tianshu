@@ -467,19 +467,31 @@ function monthDay(): string {
   ).padStart(2, "0")}`;
 }
 
+/** 既有用例的步骤解析不了的报错（PA 批 4b Task 4；终审修复波起带原因——
+ *  此前只说「无法解析」，是哪一步哪个字段无从排查） */
+function existingStepsUnparseable(cause: string): Error {
+  return new Error(
+    `既有用例的步骤无法解析（${cause}），无法回填或核对上传内容——请在用例编辑器里操作`,
+  );
+}
+
 /** 更新模式既有用例的步骤（PA 批 4b Task 4）：哨兵回填与内容保全的来源。
- *  返回 null 表示拿不到可解析的步骤——restoredSteps 据此让保存失败，不
- *  当成「既有用例没有步骤」放行（那会让保全校验静默失效）。stepsJson 不是
- *  字符串与 parseSteps 抛错同权：testCase.stepsJson 在库里是非空列，真实
- *  行该列恒为字符串，拿不到可解析的步骤就是异常 */
-function parseExistingSteps(
-  stepsJson: string | undefined,
-): UitestStep[] | null {
-  if (typeof stepsJson !== "string") return null;
+ *  拿不到可解析的步骤就抛 Error 带原因（describeCause，照「步骤校验失败」
+ *  的先例）——restoredSteps 不调用它即不抛；调用它的两条路径（heal 触发或
+ *  步骤带哨兵）经 execute 的 catch 收作「保存用例失败: …」，不当成「既有
+ *  用例没有步骤」放行（那会让保全校验静默失效）。stepsJson 不是字符串与
+ *  parseSteps 抛错同权：testCase.stepsJson 在库里是非空列，真实行该列恒
+ *  为字符串，拿不到可解析的步骤就是异常 */
+function parseExistingSteps(stepsJson: string | undefined): UitestStep[] {
+  if (typeof stepsJson !== "string") {
+    throw existingStepsUnparseable(
+      `stepsJson 不是字符串，而是 ${describeCause(stepsJson)}`,
+    );
+  }
   try {
     return parseSteps(stepsJson);
-  } catch {
-    return null;
+  } catch (cause) {
+    throw existingStepsUnparseable(describeCause(cause));
   }
 }
 
@@ -490,18 +502,14 @@ function parseExistingSteps(
  *  省略过的修复 prompt、模型手里没有长内容，被省略的文件须原样保留；不带
  *  哨兵的非 heal 更新不进这里（调用方只在 heal 触发或步骤带哨兵时调用）
  *  ——那种更新模型手里有全文，改写是正当的。
- *  既有用例解析不了（existing 为 null）直接抛：回填与保全都没有依据，静默
- *  跳过等于没有保全。对不上、被改写同样抛 Error 指明位置与出路。
+ *  既有用例解析不了时 parseExistingSteps 已抛（带原因，见上）——回填与保全
+ *  都没有依据，静默跳过等于没有保全。对不上、被改写同样抛 Error 指明位置
+ *  与出路。
  *  返回回填后的步骤 */
 function restoredSteps(
   steps: UitestStep[],
-  existing: UitestStep[] | null,
+  existing: UitestStep[],
 ): UitestStep[] {
-  if (existing === null) {
-    throw new Error(
-      "既有用例的步骤无法解析，无法回填或核对上传内容——请在用例编辑器里操作",
-    );
-  }
   const backfilled = backfillOmittedUploads(steps, existing);
   assertOmittedUploadsKept(backfilled, existing);
   return backfilled;
@@ -843,7 +851,7 @@ function uploadParamIssue(
     return args.files !== undefined ? "只有 upload 动作可以使用 files" : null;
   }
   if (args.files === undefined) {
-    return "upload 需要 files（1–10 个文件，内容内联给出）";
+    return `upload 需要 files（1–${UPLOAD_MAX_FILES} 个文件，内容内联给出）`;
   }
   const sentinel = args.files.findIndex(
     (file) => file.content === UPLOAD_CONTENT_OMITTED,

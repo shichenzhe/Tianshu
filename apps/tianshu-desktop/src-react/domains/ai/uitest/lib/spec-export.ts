@@ -77,8 +77,11 @@ type ScreenshotStep = Extract<UitestStep, { kind: "screenshot" }>;
 /** 字符串字面量引号包装（JSON 转义即合法 TS 字面量，含引号/换行安全） */
 const q = (text: string): string => JSON.stringify(text);
 
-/** 多行文本收单行（note/schemaHint 落注释防换行破坏行结构） */
-const oneline = (text: string): string => text.replace(/\r?\n/g, " ");
+/** 多行文本收单行：折掉全部行终止符——\n、\r、U+2028、U+2029 在 JS 里
+ *  都是行终止符，落进 // 注释会把后半句变成代码（note / schemaHint / 上传
+ *  文件名落注释共用；CRLF 仍记一个空格） */
+const oneline = (text: string): string =>
+  text.replace(/\r?\n|[\r\u2028\u2029]/g, " ");
 
 /** 正则字面量安全转义（含 / 与换行——url 子串常含路径分隔符） */
 function escapeRegExp(text: string): string {
@@ -257,12 +260,13 @@ function uploadFileNames(files: UitestUploadFile[]): string {
 
 /** 单个文件 → setInputFiles 的 payload 字面量（键序同驱动 uploadPayload：
  *  name / mimeType / buffer；不给 mimeType 不带该键——浏览器按扩展名推断；
- *  能内联的都是纯文本，buffer 恒按 utf8） */
+ *  能内联的都是纯文本，buffer 恒按 utf8；行首两格让文件行比 await 语句深
+ *  一层，组装时统一再加两格） */
 function uploadPayloadLine(file: UitestUploadFile): string {
   const mime =
     file.mimeType !== undefined ? ` mimeType: ${q(file.mimeType)},` : "";
   const buffer = `buffer: Buffer.from(${q(file.content)}, "utf8")`;
-  return `    { name: ${q(file.name)},${mime} ${buffer} },`;
+  return `  { name: ${q(file.name)},${mime} ${buffer} },`;
 }
 
 /** 不可映射步占位（driver 快速失败镜像：不渲染代码行，注释留痕——

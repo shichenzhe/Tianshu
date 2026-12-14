@@ -814,6 +814,18 @@ describe("spec-export upload（PA 批 4b）", () => {
       '{ name: "b.txt", buffer: Buffer.from("hello", "utf8") },',
     );
     expectLine(code!, "]);");
+    // 缩进：文件行恰比 await 行深一层（两个空格）——expectLine 对缩进不敏感，
+    // 单独钉（产物示意与 prettier 的嵌套口径）
+    const rows = code!.split("\n");
+    const indent = (row: string) => row.match(/^ */)![0];
+    const awaitIndent = indent(
+      rows.find((row) => row.includes(".setInputFiles(["))!,
+    );
+    const payloadRows = rows.filter((row) => row.includes("Buffer.from("));
+    expect(payloadRows).toHaveLength(2);
+    for (const row of payloadRows) {
+      expect(indent(row)).toBe(`${awaitIndent}  `);
+    }
     expectParsable(code!);
   });
 
@@ -919,5 +931,42 @@ describe("spec-export upload（PA 批 4b）", () => {
       empty.code!,
       "// TODO: 步骤 1（act）无法自动映射：upload 含内容为空的文件（a b.txt），须先在编辑器里补上内容——请在天枢内重放",
     );
+  });
+
+  it("文件名含孤立的 \\r / U+2028 / U+2029 → 占位注释仍单行、产物可解析（三种各占一个文件名；两条占位路径同此）", () => {
+    // 三者都是 JS 的行终止符：不折掉的话 // 注释在文件名处截断，后半句成代码
+    const names = ["a\rb.txt", "c\u2028d.txt", "e\u2029f.txt"];
+    const base64 = build(upload(names.map((name) => ({ ...png, name }))));
+    const empty = build(upload(names.map((name) => ({ name, content: "" }))));
+    for (const { code, error } of [base64, empty]) {
+      expect(error).toBeNull();
+      expectParsable(code!);
+    }
+    expectLine(
+      base64.code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含 base64 或超过 2000 字符的文件（a b.txt、c d.txt、e f.txt）——请在天枢内重放",
+    );
+    expectLine(
+      empty.code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含内容为空的文件（a b.txt、c d.txt、e f.txt），须先在编辑器里补上内容——请在天枢内重放",
+    );
+  });
+
+  it("空内容与 base64 / 超长并存 → 先报内容为空（守护用例，跑即绿）", () => {
+    const { code, error } = build(
+      upload([
+        png,
+        { name: "big.txt", content: "x".repeat(2001) },
+        { name: "empty.txt", content: "" },
+      ]),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含内容为空的文件（empty.txt），须先在编辑器里补上内容——请在天枢内重放",
+    );
+    expect(code).not.toContain("base64 或超过");
+    expect(code).not.toContain("setInputFiles");
+    expectParsable(code!);
   });
 });

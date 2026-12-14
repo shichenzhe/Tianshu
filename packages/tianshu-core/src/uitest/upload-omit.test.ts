@@ -9,7 +9,7 @@ import {
   omittedUploadAt,
 } from "./upload-omit";
 import type { UitestUploadFile } from "./upload";
-import type { UitestStep } from "./schema";
+import { parseSteps, serializeSteps, type UitestStep } from "./schema";
 
 const LONG = "L".repeat(HEAL_UPLOAD_CONTENT_LIMIT + 1);
 const SHORT = "s".repeat(HEAL_UPLOAD_CONTENT_LIMIT);
@@ -25,6 +25,17 @@ const sentinel = (name: string): UitestUploadFile => ({
   name,
   content: UPLOAD_CONTENT_OMITTED,
 });
+/** 取 upload 步的文件列表（取值断言用；不是带文件的 upload 步就让用例红在这里） */
+const filesOf = (step: UitestStep): UitestUploadFile[] => {
+  if (
+    step.kind !== "act" ||
+    step.action !== "upload" ||
+    step.files === undefined
+  ) {
+    throw new Error("不是带文件的 upload 步");
+  }
+  return step.files;
+};
 
 // 另一份长内容与超过阈值的 base64 内容——都和 LONG 区分开，省略或回填
 // 错位（换成别的文件的内容）时才看得出
@@ -67,7 +78,9 @@ describe("省略：omitUploadContents / hasLongUploadContent / omittedUploadAt",
     const steps = [upload([csv, txt, png])];
     const out = omitUploadContents(steps);
     expect(out).not.toBe(steps);
-    expect(out).toEqual([
+    // toStrictEqual：除逐键等值外，还钉住「哨兵没有 contentBase64 键」
+    // （不是 false，也不是值为 undefined 的键）
+    expect(out).toStrictEqual([
       upload([
         {
           name: "a.csv",
@@ -79,15 +92,45 @@ describe("省略：omitUploadContents / hasLongUploadContent / omittedUploadAt",
           name: "p.png",
           mimeType: "image/png",
           content: UPLOAD_CONTENT_OMITTED,
-          contentBase64: true,
         },
       ]),
+    ]);
+    // 哨兵一律是纯文本形态，键序照 schema 登记序（name, mimeType, content）
+    expect(Object.keys(filesOf(out[0])[2])).toEqual([
+      "name",
+      "mimeType",
+      "content",
     ]);
     // 入参不被改写：原文件对象仍是原内容
     expect(csv.content).toBe(LONG);
     expect(png.content).toBe(B64_LONG);
     expect(hasLongUploadContent(steps)).toBe(true);
     expect(omittedUploadAt(out)).toBe("第 1 步的第 1 个文件");
+  });
+
+  it("省略产物过得了步骤校验：base64 文件省略后不带 contentBase64，parseSteps 往返逐键等值", () => {
+    const longPng: UitestUploadFile = {
+      name: "p.png",
+      mimeType: "image/png",
+      content: B64_LONG,
+      contentBase64: true,
+    };
+    const shortPng: UitestUploadFile = {
+      name: "s.png",
+      content: "QUJD",
+      contentBase64: true,
+    };
+    const steps = [
+      goto,
+      upload([shortPng, longPng]),
+      loop([branch([upload([longPng])])]),
+    ];
+    const omitted = omitUploadContents(steps);
+    // 不超过阈值的 base64 文件不动，仍是 base64 形态
+    expect(filesOf(omitted[1])[0]).toStrictEqual(shortPng);
+    // 省略产物原样交给 parseSteps（uitest_save_case 保存的第一步）：不抛
+    expect(() => parseSteps(serializeSteps(omitted))).not.toThrow();
+    expect(parseSteps(serializeSteps(omitted))).toStrictEqual(omitted);
   });
 
   it("没有可省略内容时返回入参的同一引用", () => {

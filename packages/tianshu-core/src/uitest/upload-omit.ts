@@ -92,11 +92,17 @@ function withField<T extends object, K extends keyof T>(
 
 // ---- 省略 ----
 
-/** 省略一个文件：长内容换成哨兵（新对象），其余原样返回（同一引用） */
+/** 省略一个文件：长内容换成哨兵（新对象），其余原样返回（同一引用）。
+ *  哨兵一律是纯文本形态、不带 contentBase64 键：带 true 的哨兵过不了步骤
+ *  校验（upload.ts 要求 contentBase64 为 true 时 content 是合法 base64）；
+ *  回填取的是既有用例的整份文件，contentBase64 随之恢复 */
 function omitFile(file: UitestUploadFile): UitestUploadFile {
-  return isLongContent(file.content)
-    ? { ...file, content: UPLOAD_CONTENT_OMITTED }
-    : file;
+  if (!isLongContent(file.content)) return file;
+  return {
+    name: file.name,
+    ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
+    content: UPLOAD_CONTENT_OMITTED,
+  };
 }
 
 /** 省略一个块（branch 的 then / else 可缺省——缺省原样返回 undefined） */
@@ -125,8 +131,10 @@ function omitStep(step: UitestStep): UitestStep {
 
 /**
  * 修复 prompt 的省略：content 超过 HEAL_UPLOAD_CONTENT_LIMIT 的上传文件换成
- * 哨兵 UPLOAD_CONTENT_OMITTED（块内的上传步同样省略），其余原样。没有可
- * 省略的内容时返回入参本身（同一引用——调用方据此沿用快照原串）。
+ * 哨兵 UPLOAD_CONTENT_OMITTED（块内的上传步同样省略），其余原样。哨兵是
+ * 纯文本形态、不带 contentBase64，省略产物因此过得了 parseSteps（见
+ * omitFile）。没有可省略的内容时返回入参本身（同一引用——调用方据此沿用
+ * 快照原串）。
  */
 export function omitUploadContents(steps: UitestStep[]): UitestStep[] {
   return rewriteAll(steps, omitStep);

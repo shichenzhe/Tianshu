@@ -145,6 +145,34 @@ describe("buildHealPrompt：先省略超长上传内容再判长（PA 批 4b Tas
     );
   });
 
+  // PA 批 4b 终审修复波：被省略的上传步落在窗口之外的钉子
+  it("被省略的上传步落在窗口之外 → 回填说明照常追加，窗口切片里没有上传步", () => {
+    // 上传步在下标 0、失败步在下标 40、共 80 步：省略后仍超长 → 收窗口
+    // （失败步 ±2 = 下标 38..42）。切片里一个上传步都没有，但省略确实发生过
+    const detail = base([
+      upload([{ name: "big.csv", content: BIG }]),
+      ...gotos(79),
+    ]);
+    detail.steps = [
+      {
+        stepIndex: 40,
+        status: "failed",
+        stepKind: "goto",
+        action: null,
+        detail: "元素未找到",
+        screenshotPath: null,
+      },
+    ] as never;
+    const prompt = buildHealPrompt(t, detail);
+    expect(prompt).toContain("【已收窗口】");
+    expect(prompt).toContain("【已省略:200:<<content-omitted>>】");
+    expect(prompt).not.toContain(BIG);
+    const windowSteps = parseSteps(stepsJsonOf(prompt));
+    expect(windowSteps).toHaveLength(5);
+    expect(windowSteps.every((step) => step.kind === "goto")).toBe(true);
+    expect(omittedFileCount(stepsJsonOf(prompt))).toBe(0);
+  });
+
   it("没有上传步 → prompt 与此前逐字一致（[steps] 后就是快照原串）", () => {
     // 快照原串的键序刻意不同于步骤 schema 的登记序：没省略就沿用原串，不重排
     const snapshot = JSON.stringify([{ url: "/", kind: "goto" }]);

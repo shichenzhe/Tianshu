@@ -364,6 +364,61 @@ describe("回填：backfillOmittedUploads", () => {
       "上传内容回填失败：第 2 步的 then 块第 1 步的第 1 个上传文件对不上既有用例（文件名与既有用例的「b.csv」不一致）",
     );
   });
+
+  // PA 批 4b 终审修复波：回填产物按登记序重建
+  it("既有文件没有 mimeType 而模型给哨兵补了 mimeType → 回填产物的键序是登记序", () => {
+    const existing = [
+      upload([{ name: "p.png", content: B64_LONG, contentBase64: true }]),
+    ];
+    const next = [upload([{ ...sentinel("p.png"), mimeType: "image/png" }])];
+    const out = backfillOmittedUploads(next, existing);
+    expect(out).toStrictEqual([
+      upload([
+        {
+          name: "p.png",
+          mimeType: "image/png",
+          content: B64_LONG,
+          contentBase64: true,
+        },
+      ]),
+    ]);
+    // 此前 mimeType 被追加在末尾（name, content, contentBase64, mimeType）
+    expect(Object.keys(filesOf(out[0])[0])).toEqual([
+      "name",
+      "mimeType",
+      "content",
+      "contentBase64",
+    ]);
+    // 两边都不带 mimeType：产物与既有文件逐键同序（name, content, contentBase64）
+    const plain = [
+      upload([{ name: "q.bin", content: B64_LONG, contentBase64: true }]),
+    ];
+    const kept = backfillOmittedUploads([upload([sentinel("q.bin")])], plain);
+    expect(Object.keys(filesOf(kept[0])[0])).toEqual([
+      "name",
+      "content",
+      "contentBase64",
+    ]);
+    // 既有文件自带 mimeType、模型照抄时没带：取既有用例的，键序不动
+    const typed = [
+      upload([
+        {
+          name: "r.csv",
+          mimeType: "text/csv",
+          content: LONG,
+        },
+      ]),
+    ];
+    const restoredType = backfillOmittedUploads(
+      [upload([sentinel("r.csv")])],
+      typed,
+    );
+    expect(Object.keys(filesOf(restoredType[0])[0])).toEqual([
+      "name",
+      "mimeType",
+      "content",
+    ]);
+  });
 });
 
 describe("保全：assertOmittedUploadsKept", () => {
@@ -423,6 +478,53 @@ describe("保全：assertOmittedUploadsKept", () => {
     expect(() => assertOmittedUploadsKept(fabricated, existing)).toThrow(
       "上传内容保全校验失败：既有用例第 2 步的第 1 个上传文件「a.csv」的内容较长、在修复 prompt 里被省略过，保存时须原样保留（content 写 <<content-omitted>>，由保存时回填）；要删除或改动它请在用例编辑器里操作",
     );
+  });
+
+  // PA 批 4b 终审修复波：逐字保留的钉子——同位换成另一份长内容同样被拦
+  it("同位换成另一份长内容 → 抛（逐字保留，不是「够长就放行」）", () => {
+    const existing = [goto, upload([{ name: "a.csv", content: LONG }])];
+    const swapped = [goto, upload([{ name: "a.csv", content: LONG2 }])];
+    expect(() => assertOmittedUploadsKept(swapped, existing)).toThrow(
+      "上传内容保全校验失败：既有用例第 2 步的第 1 个上传文件「a.csv」的内容较长、",
+    );
+  });
+
+  // PA 批 4b 终审修复波：保全校验也比对 contentBase64（布尔语义）
+  it("同位 content 相同但 contentBase64 不一致 → 抛；标志一致（含显式 false 与缺省等价）→ 通过", () => {
+    // 既有用例的长内容是 base64 文件：丢了 true，落库后 base64 文本会被当正文上传
+    const png: UitestUploadFile = {
+      name: "p.png",
+      content: B64_LONG,
+      contentBase64: true,
+    };
+    const b64 = [goto, upload([png])];
+    const flagDropped = [goto, upload([{ name: "p.png", content: B64_LONG }])];
+    expect(() => assertOmittedUploadsKept(flagDropped, b64)).toThrow(
+      "上传内容保全校验失败：既有用例第 2 步的第 1 个上传文件「p.png」的内容较长、",
+    );
+    // 反向：既有用例不带标志、新步骤补了 true——同样视为不同
+    const plain = [goto, upload([{ name: "a.csv", content: LONG }])];
+    const flagAdded = [
+      goto,
+      upload([{ name: "a.csv", content: LONG, contentBase64: true }]),
+    ];
+    expect(() => assertOmittedUploadsKept(flagAdded, plain)).toThrow(
+      "上传内容保全校验失败：既有用例第 2 步的第 1 个上传文件「a.csv」的内容较长、",
+    );
+    // 对照组：标志一致照常通过——都带 true（模型照抄哨兵经回填恢复）
+    const restored = backfillOmittedUploads(
+      [goto, upload([{ ...sentinel("p.png"), mimeType: "image/png" }])],
+      b64,
+    );
+    expect(() => assertOmittedUploadsKept(restored, b64)).not.toThrow();
+    // 都不带；布尔语义——显式 false 与缺省等价（都不是 true）
+    expect(() => assertOmittedUploadsKept(plain, plain)).not.toThrow();
+    const explicitFalse = [
+      goto,
+      upload([{ name: "a.csv", content: LONG, contentBase64: false }]),
+    ];
+    expect(() => assertOmittedUploadsKept(plain, explicitFalse)).not.toThrow();
+    expect(() => assertOmittedUploadsKept(explicitFalse, plain)).not.toThrow();
   });
 
   it("上传步被删 / 步序号平移 / 文件被删 / 所在块被换成普通步 → 抛", () => {

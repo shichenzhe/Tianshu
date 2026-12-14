@@ -7,10 +7,12 @@
  *   ——调用方据此沿用快照原串）。hasLongUploadContent / omittedUploadAt 是
  *   配套的两个查询。
  * - 回填（backfillOmittedUploads）：保存时模型把哨兵原样交回，按同位步、同
- *   文件序号从既有用例取回内容；对不上就抛——不回填成别的文件。
+ *   文件序号从既有用例取回内容；对不上就抛——不回填成别的文件。产物按
+ *   登记序重建（PA 批 4b 终审修复波）。
  * - 保全（assertOmittedUploadsKept）：既有用例里被省略过的文件（长内容）
- *   须在新步骤的同一位置逐字存在，否则抛——覆盖「编造内容」「整步删掉」
- *   两种丢失形态；看的是回填之后的结果。
+ *   须在新步骤的同一位置逐字存在（content 与 contentBase64 的布尔语义），
+ *   否则抛——覆盖「编造内容」「整步删掉」两种丢失形态；看的是回填之后的
+ *   结果。
  * 「同位」对块内步骤递归成立：loop 的循环体、branch 的 then / else 块内按
  * 块内步序号回填与校验，位置说明带块名（「第 2 步的 then 块第 1 步的第 1 个
  * 文件」）。本模块对 schema.ts 只有类型依赖。
@@ -210,6 +212,25 @@ function backfillFailure(where: string, index: number, why: string): string {
   return `上传内容回填失败：${where}的第 ${index + 1} 个上传文件对不上既有用例（${why}）——修复 prompt 里被省略的上传内容只能按原步序号、原文件序号回填；若在它之前增删了步骤或文件，请恢复原位后再保存`;
 }
 
+/** 回填产物按登记序重建（name → mimeType → content → contentBase64）：
+ *  name / content / contentBase64 取既有用例的，mimeType 取哨兵文件的（给了
+ *  才覆盖既有用例的）。此前是 `{ ...source, mimeType }`——既有文件没有
+ *  mimeType 而模型给哨兵补了时，mimeType 排在末尾（PA 批 4b 终审修复波） */
+function restoredFile(
+  source: UitestUploadFile,
+  file: UitestUploadFile,
+): UitestUploadFile {
+  const mimeType = file.mimeType ?? source.mimeType;
+  return {
+    name: source.name,
+    ...(mimeType !== undefined ? { mimeType } : {}),
+    content: source.content,
+    ...(source.contentBase64 !== undefined
+      ? { contentBase64: source.contentBase64 }
+      : {}),
+  };
+}
+
 /** 回填一个文件：非哨兵原样返回；哨兵换成既有用例的同位文件——name /
  *  content / contentBase64 取既有用例的，mimeType 取 next 的（给了才覆盖） */
 function backfillFile(
@@ -225,10 +246,7 @@ function backfillFile(
   if (why !== null || source === undefined) {
     throw new Error(backfillFailure(where, index, why ?? NO_SUCH_FILE));
   }
-  return {
-    ...source,
-    ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
-  };
+  return restoredFile(source, file);
 }
 
 /** 回填 loop 步：循环体按块内步序号递归；既有用例同位不是 loop 时块内没有来源 */
@@ -322,6 +340,21 @@ export function backfillOmittedUploads(
 
 // ---- 保全 ----
 
+/** 新步骤同位文件是否逐字保留了既有文件：content 相同，且 contentBase64
+ * 的布尔语义相同（true 与「不是 true」视为不同——同位交回逐字相同的
+ * content 却丢了 true 会放行，落库后 base64 文本会被当正文上传；PA 批 4b
+ * 终审修复波）。name 不比：要保的是内容 */
+function fileKept(
+  prev: UitestUploadFile,
+  next: UitestUploadFile | undefined,
+): boolean {
+  return (
+    next !== undefined &&
+    next.content === prev.content &&
+    (next.contentBase64 === true) === (prev.contentBase64 === true)
+  );
+}
+
 /** 保全一个既有文件：被省略过的（content 超过阈值）须在 next 的同位逐字存在 */
 function assertFileKept(
   prev: UitestUploadFile,
@@ -330,7 +363,7 @@ function assertFileKept(
   index: number,
 ): void {
   if (!isLongContent(prev.content)) return;
-  if (sourceFileAt(next, index)?.content !== prev.content) {
+  if (!fileKept(prev, sourceFileAt(next, index))) {
     throw new Error(
       `上传内容保全校验失败：既有用例${where}的第 ${index + 1} 个上传文件「${prev.name}」的内容较长、在修复 prompt 里被省略过，保存时须原样保留（content 写 ${UPLOAD_CONTENT_OMITTED}，由保存时回填）；要删除或改动它请在用例编辑器里操作`,
     );

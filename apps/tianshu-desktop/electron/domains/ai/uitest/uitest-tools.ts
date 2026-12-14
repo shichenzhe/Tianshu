@@ -468,13 +468,14 @@ function monthDay(): string {
 }
 
 /** 更新模式既有用例的步骤（PA 批 4b Task 4）：哨兵回填与内容保全的来源。
- *  返回 null 表示 stepsJson 解析不了——restoredSteps 据此让保存失败，不
- *  当成「既有用例没有步骤」放行（那会让保全校验静默失效）。stepsJson 非
- *  字符串只出现在替身行（真实行该列恒为字符串），按既有用例没有步骤处理 */
+ *  返回 null 表示拿不到可解析的步骤——restoredSteps 据此让保存失败，不
+ *  当成「既有用例没有步骤」放行（那会让保全校验静默失效）。stepsJson 不是
+ *  字符串与 parseSteps 抛错同权：testCase.stepsJson 在库里是非空列，真实
+ *  行该列恒为字符串，拿不到可解析的步骤就是异常 */
 function parseExistingSteps(
   stepsJson: string | undefined,
 ): UitestStep[] | null {
-  if (typeof stepsJson !== "string") return [];
+  if (typeof stepsJson !== "string") return null;
   try {
     return parseSteps(stepsJson);
   } catch {

@@ -42,7 +42,7 @@
  * 主页面的 dragTo。PA 批 4b（Task 4，2026-12-14）：uitest_act 的 upload——
  * files 的搭配检查、参数面、哨兵拒绝、轨迹里的 upload 步带 files 与键序、
  * 工具描述；uitest_save_case 的哨兵回填与内容保全（新建拒收、更新回填三
- * 处同源、heal 与带哨兵保全、既有用例解析不了则保存失败），21 条新用例。
+ * 处同源、heal 与带哨兵保全、既有用例解析不了则保存失败），22 条新用例。
  */
 import {
   existsSync,
@@ -2200,6 +2200,15 @@ describe("uitest_save_case", () => {
 
   it("更新模式 heal 判定（R10）：caseId 且最近 run failed → heal", async () => {
     const repo = makeRepoMock();
+    // 替身行补 stepsJson（真实行该列非空）：heal 保存要读既有用例的步骤
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      stepsJson: "[]",
+    });
     repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
     const harness = makeHarness({ repo });
     await harness
@@ -2255,6 +2264,15 @@ describe("uitest_save_case", () => {
    *  修不了，不误标 heal；error=null（含 undefined 缺省）仍纯断言失败 */
   it("heal 判定：last status=failed 且 error=null → triggerType=heal（既有回归）", async () => {
     const repo = makeRepoMock();
+    // 替身行补 stepsJson（真实行该列非空）：heal 保存要读既有用例的步骤
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      stepsJson: "[]",
+    });
     repo.lastRunOfCase.mockResolvedValue({
       id: 9,
       status: "failed",
@@ -3726,17 +3744,21 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
   /** 既有用例的步骤解析不了时，保存失败的整句回喂 */
   const UNPARSEABLE_EXISTING =
     "保存用例失败: 既有用例的步骤无法解析，无法回填或核对上传内容——请在用例编辑器里操作";
-  /** 既有用例行（stepsJson 原样落进行里）；heal=true 时最近一次 run 是 failed */
-  function harnessWithStepsJson(stepsJson: string, heal = false) {
+  /** 既有用例行（stepsJson 原样落进行里；给 undefined 则不覆写，照
+   *  makeRepoMock 的缺省行——行里不带 stepsJson）；heal=true 时最近一次
+   *  run 是 failed */
+  function harnessWithStepsJson(stepsJson: string | undefined, heal = false) {
     const repo = makeRepoMock();
-    repo.getCase.mockResolvedValue({
-      id: 12,
-      name: "旧名",
-      centralId: null,
-      credentialId: null,
-      storageStateRelPath: null,
-      stepsJson,
-    });
+    if (stepsJson !== undefined) {
+      repo.getCase.mockResolvedValue({
+        id: 12,
+        name: "旧名",
+        centralId: null,
+        credentialId: null,
+        storageStateRelPath: null,
+        stepsJson,
+      });
+    }
     if (heal) repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
     return makeHarness({ repo });
   }
@@ -3851,19 +3873,27 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(harness.repo.createRun).not.toHaveBeenCalled();
   });
 
-  it("heal 触发：既有用例的步骤解析不了 → fail『保存用例失败: 既有用例的步骤无法解析…』；updateCase 没调", async () => {
-    // 既有用例读不出步骤时保全没有依据——不能当成「既有用例没有步骤」放行
-    const harness = harnessWithStepsJson(BROKEN_STEPS_JSON, true);
-    const out = await openThenSave(harness, {
-      name: "自愈",
-      steps: [goto, upload(file("编造的内容"))],
-      caseId: 12,
-    });
-    expect(isToolError(out), toolResultText(out)).toBe(true);
-    expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
-    expect(harness.repo.updateCase).not.toHaveBeenCalled();
-    expect(harness.repo.createRun).not.toHaveBeenCalled();
-  });
+  // 既有用例读不出步骤的两种输入——stepsJson 是解析不了的串，或行里不带
+  // stepsJson（真实行该列非空，拿不到可解析的步骤同样是异常）：同一句文案
+  it.each([
+    ["解析不了的串", BROKEN_STEPS_JSON],
+    ["行不带 stepsJson", undefined],
+  ] as const)(
+    "heal 触发：既有用例的步骤解析不了（%s）→ fail『保存用例失败: 既有用例的步骤无法解析…』；updateCase 没调",
+    async (_label, stepsJson) => {
+      // 既有用例读不出步骤时保全没有依据——不能当成「既有用例没有步骤」放行
+      const harness = harnessWithStepsJson(stepsJson, true);
+      const out = await openThenSave(harness, {
+        name: "自愈",
+        steps: [goto, upload(file("编造的内容"))],
+        caseId: 12,
+      });
+      expect(isToolError(out), toolResultText(out)).toBe(true);
+      expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
+      expect(harness.repo.updateCase).not.toHaveBeenCalled();
+      expect(harness.repo.createRun).not.toHaveBeenCalled();
+    },
+  );
 
   it("heal 触发：哨兵回填后保全通过", async () => {
     const harness = harnessWith([goto, upload(LONG_FILE)], true);

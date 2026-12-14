@@ -96,6 +96,7 @@ import { NETWORK_BUFFER_MAX } from "./runner";
 import type { NetworkEntry, UitestDriver } from "./runner";
 import { globToRegExp } from "./netmock";
 import type { MaskRect } from "./visual";
+import type { UitestUploadFile } from "./upload";
 
 /** playwright Locator 裁剪的最小定位器面（driver 消费的方法集）。
  *  EN12 扩容（批 4）：交叉式追加可选 screenshot/boundingBox（真身
@@ -106,7 +107,9 @@ import type { MaskRect } from "./visual";
  *  frame 内 aria 补捕的消费面，替身缺省时指名抛错。
  *  PA 批 4a（2026-12-12）：必须成员增 dblclick/check/uncheck/dragTo——
  *  act 新动作与拖拽（source.dragTo(target)）的消费面，替身 locator 须
- *  补齐（否则替身 page 过不了 PlaywrightPageLike 结构检查） */
+ *  补齐（否则替身 page 过不了 PlaywrightPageLike 结构检查）。
+ *  PA 批 4b（2026-12-14）：必须成员增 setInputFiles——act upload 的消费
+ *  面，替身 locator 同须补齐 */
 export type PlaywrightLocatorLike = Pick<
   Locator,
   | "count"
@@ -119,6 +122,7 @@ export type PlaywrightLocatorLike = Pick<
   | "check"
   | "uncheck"
   | "dragTo"
+  | "setInputFiles"
   | "innerText"
   | "inputValue"
   | "getAttribute"
@@ -592,8 +596,9 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
 }
 
 /** 单目标动作分发（PA 批 4a）：scroll → scrollStep；fill/select/press →
- *  valuedAction；其余六个（click/rightclick/dblclick/check/uncheck/hover）
- *  → plainAction */
+ *  valuedAction；upload → uploadStep（PA 批 4b：files 解码后
+ *  setInputFiles，空列表/空内容快速失败）；其余六个
+ *  （click/rightclick/dblclick/check/uncheck/hover）→ plainAction */
 async function runActAction(
   page: PlaywrightPageLike,
   locator: PlaywrightLocatorLike,
@@ -606,10 +611,8 @@ async function runActAction(
     case "select":
     case "press":
       return valuedAction(locator, step.action, step.value ?? "");
-    // upload（PA 批 4b Task 1 中间态）：执行面由 Task 2 接入——先显式拒绝，
-    // 不落 default 臂去调 locator 上不存在的 upload 方法（TypeError）
     case "upload":
-      throw new Error("upload 的执行面随后接入（PA 批 4b 中间态）");
+      return uploadStep(locator, step.files ?? []);
     default:
       return plainAction(locator, step.action);
   }
@@ -656,6 +659,45 @@ async function plainAction(
     return;
   }
   await locator[action]();
+}
+
+/** 单个文件 → setInputFiles 的 payload：base64 在消费端解码（netMock
+ *  bodyBase64 同款）；不给 mimeType 时不带该键——浏览器按扩展名推断 */
+function uploadPayload(file: UitestUploadFile): {
+  name: string;
+  mimeType?: string;
+  buffer: Buffer;
+} {
+  return {
+    name: file.name,
+    ...(file.mimeType !== undefined ? { mimeType: file.mimeType } : {}),
+    buffer: Buffer.from(
+      file.content,
+      file.contentBase64 === true ? "base64" : "utf8",
+    ),
+  };
+}
+
+/** act upload（PA 批 4b）：没有文件抛「upload 步没有文件」；某个文件内容
+ *  为空（录制占位没补）指名第几个与文件名——都在触达页面前快速失败，
+ *  不上传 0 字节文件冒充成功 */
+async function uploadStep(
+  locator: PlaywrightLocatorLike,
+  files: UitestUploadFile[],
+): Promise<void> {
+  const empty = files.findIndex((file) => file.content.length === 0);
+  if (files.length === 0 || empty !== -1) {
+    throw new Error(
+      empty === -1
+        ? "upload 步没有文件"
+        : `upload 的第 ${empty + 1} 个上传文件「${files[empty]?.name}」内容为空——录制来的上传步须先在编辑器里补上内容`,
+    );
+  }
+  // playwright-core 的 FilePayload 类型把 mimeType 记为必填；运行期缺省即由
+  // 浏览器按扩展名推断（PA 批 4b 实测）——照 dragTo 先例按结构断言放行
+  await locator.setInputFiles(
+    files.map(uploadPayload) as Parameters<Locator["setInputFiles"]>[0],
+  );
 }
 
 /**

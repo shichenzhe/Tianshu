@@ -1,6 +1,6 @@
 // uitest 批 Task 4：core Playwright driver 单测——page/locator 全结构化
 // mock（vi.fn 注入，不起真浏览器）：resolveLocator 六 hint 构造映射（role
-// 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 十一动作映射
+// 带/不带 name）与链回退顺序、全不命中抛「定位链未命中」；act 动作枚举映射
 // （scroll 像素量与缺省 400/非数值兜底）与定位解析轮询窗（元素窗内延迟
 // 出现照常执行/窗尽抛恰「定位链未命中」/timeoutMs 短窗早抛与缺省
 // ACT_LOCATOR_TIMEOUT_MS——h6 2026-12-07 goto 后 AJAX 加载竞态）；expect 十 matcher 正向匹配与轮询
@@ -48,6 +48,7 @@ import type {
 import type { UitestDriver } from "./runner";
 import type { UitestNetMock } from "./schema";
 import type { FramePath } from "./schema";
+import type { UitestUploadFile } from "./upload";
 
 /** driver.expect 形参步类型（UitestDriver 接口面提取，测试 helper 共用） */
 type DriverExpectStep = Parameters<UitestDriver["expect"]>[0];
@@ -73,6 +74,8 @@ function makeMockLocator() {
     check: vi.fn(async () => {}),
     uncheck: vi.fn(async () => {}),
     dragTo: vi.fn(async () => {}),
+    // PA 批 4b 上传的消费面
+    setInputFiles: vi.fn(async () => {}),
     innerText: vi.fn(async () => ""),
     inputValue: vi.fn(async () => ""),
     // EN4 属性态探测面（缺省：无属性、三布尔可用态——按用例覆写）
@@ -1004,6 +1007,101 @@ async function expectStepOnce(
   await vi.advanceTimersByTimeAsync(300);
   return running;
 }
+
+// PA 批 4b Task 2 追加：act upload——文件按 { name, mimeType, buffer } 交给 setInputFiles，
+// 文本按 utf8、base64 在消费端解码；空内容文件在触达页面前快速失败。
+// 本组不涉及轮询窗——不挂 fake timers，直接 await。
+describe("act upload（PA 批 4b）", () => {
+  const csv = { name: "a.csv", mimeType: "text/csv", content: "x,y\n" };
+  const png = {
+    name: "p.png",
+    content: Buffer.from([137, 80, 78, 71]).toString("base64"),
+    contentBase64: true as const,
+  };
+  const uploadStepOf = (
+    files: UitestUploadFile[],
+    extra: Record<string, unknown> = {},
+  ): DriverActStep =>
+    ({
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "testId", id: "files" }],
+      files,
+      ...extra,
+    }) as DriverActStep;
+
+  it("文本与 base64 各一个文件 → setInputFiles 收到两个 payload，base64 的 buffer 逐字节还原", async () => {
+    const { page, loc } = makeMockPage();
+    await makePlaywrightDriver(page).act(uploadStepOf([csv, png]));
+    expect(loc.testId.setInputFiles).toHaveBeenCalledTimes(1);
+    expect(loc.testId.setInputFiles).toHaveBeenCalledWith([
+      {
+        name: "a.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("x,y\n", "utf8"),
+      },
+      { name: "p.png", buffer: Buffer.from([137, 80, 78, 71]) },
+    ]);
+  });
+
+  it("不给 mimeType 的文件不带 mimeType 键", async () => {
+    const { page, loc } = makeMockPage();
+    await makePlaywrightDriver(page).act(
+      uploadStepOf([{ name: "b.txt", content: "hi" }]),
+    );
+    expect(loc.testId.setInputFiles).toHaveBeenCalledWith([
+      { name: "b.txt", buffer: Buffer.from("hi") },
+    ]);
+    // toHaveBeenCalledWith 视「值为 undefined 的键」与「没有该键」相等——
+    // 「不带 mimeType 键」须另按调用实参严格比对（mock.calls 三层：
+    // 调用 → 实参 → 文件列表）
+    expect(loc.testId.setInputFiles.mock.calls).toStrictEqual([
+      [[{ name: "b.txt", buffer: Buffer.from("hi") }]],
+    ]);
+  });
+
+  it("带 frames：在 frame 作用域内解析并上传", async () => {
+    // 装配照「act drag 带 frames」——level 与 frame 作用域 describe 的同名
+    // 常量同值（那边是 describe 块内常量，这里取不到）
+    const level: FramePath = [[{ by: "css", selector: "#outer" }]];
+    const top = makeMockPage();
+    const inner = makeMockPage();
+    mountFrame(top, inner);
+    await makePlaywrightDriver(top.page).act(
+      uploadStepOf([csv], { frames: level }),
+    );
+    expect(inner.loc.testId.setInputFiles).toHaveBeenCalledTimes(1);
+    expect(top.loc.testId.setInputFiles).not.toHaveBeenCalled();
+  });
+
+  it("files 缺省或空数组 → 抛「upload 步没有文件」，不调 setInputFiles", async () => {
+    const { page, loc } = makeMockPage();
+    const driver = makePlaywrightDriver(page);
+    await expect(driver.act(uploadStepOf([]))).rejects.toThrow(
+      "upload 步没有文件",
+    );
+    // files 缺省：连键都没有（未经 schema 的步骤直达驱动时的形态）
+    const noFiles: DriverActStep = {
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "testId", id: "files" }],
+    };
+    await expect(driver.act(noFiles)).rejects.toThrow("upload 步没有文件");
+    expect(loc.testId.setInputFiles).not.toHaveBeenCalled();
+  });
+
+  it("某个文件内容为空 → 抛错指名第几个文件与文件名，不调 setInputFiles", async () => {
+    const { page, loc } = makeMockPage();
+    // 空内容排在第二个——序号与文件名都得指名对，且不因第一个文件合法而放行
+    const running = makePlaywrightDriver(page).act(
+      uploadStepOf([csv, { name: "c.txt", content: "" }]),
+    );
+    await expect(running).rejects.toThrow(
+      "upload 的第 2 个上传文件「c.txt」内容为空——录制来的上传步须先在编辑器里补上内容",
+    );
+    expect(loc.testId.setInputFiles).not.toHaveBeenCalled();
+  });
+});
 
 describe("matcher 扩充探测（EN4）", () => {
   beforeEach(() => {

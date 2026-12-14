@@ -242,6 +242,9 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:recordStop",
   "uitest:pickStart",
   "uitest:pickCancel",
+  // pickUploadFiles（uitest PA 批 4b Task 7）：「选取本机文件」——主进程开
+  // 文件对话框并读文件，通道不收入参（渲染层传不了路径）
+  "uitest:pickUploadFiles",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

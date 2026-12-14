@@ -27,6 +27,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { PNG } from "pngjs";
 import {
   beforeEach,
@@ -96,11 +97,18 @@ const browserWindowMock = vi.hoisted(() => ({
   ),
 }));
 
-/** 保存对话框替身（exportSpec 消费；缺省取消——不触写盘路径） */
+/** 对话框替身：保存对话框（exportSpec 消费）与打开对话框（PA 批 4b Task 7
+ *  pickUploadFiles 消费）；缺省取消——不触写盘 / 读文件路径 */
 const dialogMock = vi.hoisted(() => ({
   showSaveDialog: vi.fn(
     async (): Promise<{ canceled: boolean; filePath?: string }> => ({
       canceled: true,
+    }),
+  ),
+  showOpenDialog: vi.fn(
+    async (): Promise<{ canceled: boolean; filePaths: string[] }> => ({
+      canceled: true,
+      filePaths: [],
     }),
   ),
 }));
@@ -319,7 +327,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("二十四通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary）", () => {
+  it("二十五通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -349,9 +357,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:recordStop",
         "uitest:pickStart",
         "uitest:pickCancel",
+        "uitest:pickUploadFiles",
       ]),
     );
-    expect(channels).toHaveLength(24);
+    expect(channels).toHaveLength(25);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -3210,5 +3219,46 @@ describe("uitest:flakeSummary 聚合通道（工程版批 6 EN15）", () => {
       handler("uitest:flakeSummary")(undefined, UID, { caseIds: [5] }),
     ).resolves.toEqual([]);
     expect(logMock.warn).toHaveBeenCalled();
+  });
+});
+
+// PA 批 4b Task 7：选取本机文件通道——对话框在主进程、通道不收入参。
+describe("uitest:pickUploadFiles（PA 批 4b）", () => {
+  it("对话框取消 → 两个空数组", async () => {
+    dialogMock.showOpenDialog.mockResolvedValueOnce({
+      canceled: true,
+      filePaths: [],
+    });
+    await expect(
+      handler("uitest:pickUploadFiles")(undefined, UID),
+    ).resolves.toEqual({ files: [], rejected: [] });
+  });
+
+  it("选了文件 → 读成 base64（以桌面端 package.json 为选中的文件）；渲染层多传的参数被忽略", async () => {
+    const picked = fileURLToPath(
+      new URL("../../package.json", import.meta.url),
+    );
+    dialogMock.showOpenDialog.mockResolvedValueOnce({
+      canceled: false,
+      filePaths: [picked],
+    });
+    const out = await handler("uitest:pickUploadFiles")(
+      undefined,
+      UID,
+      "C:/Windows/win.ini",
+    );
+    expect(out).toEqual({
+      files: [
+        {
+          name: "package.json",
+          content: readFileSync(picked).toString("base64"),
+          contentBase64: true,
+        },
+      ],
+      rejected: [],
+    });
+    expect(dialogMock.showOpenDialog).toHaveBeenCalledWith({
+      properties: ["openFile", "multiSelections"],
+    });
   });
 });

@@ -13,6 +13,7 @@
 import { invoke } from "@/lib/ipc";
 import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import type { FlakeSummary } from "@tianshu/core/uitest/flake-summary";
+import type { UitestUploadPickResult } from "@tianshu/core/uitest/upload";
 
 // 抖动聚合形状单源透出（@tianshu/core flake-summary.ts；工程版批 6 EN15
 // ——FlakeBadge 组件 props 消费，type-only 不引运行时）
@@ -142,7 +143,7 @@ export interface UitestStepRow {
   stepIndex: number;
   /** goto | act | extract | expect | wait | screenshot */
   stepKind: string;
-  /** act 十一动作（枚举单份 `ACT_ACTIONS`） */
+  /** act 动作（枚举单份 `ACT_ACTIONS`） */
   action: string | null;
   status: UitestStepStatus;
   /** 断言 diff 摘要 / 错误分类与消息 / extract 抽取 JSON */
@@ -420,6 +421,13 @@ export class UitestApi {
     content: string,
   ): Promise<string | null> {
     return invoke<string | null>("uitest:exportSpec", defaultName, content);
+  }
+
+  /** 选取本机文件（PA 批 4b Task 7）：主进程开文件对话框并读文件，渲染层
+   *  只拿到读好的内容、传不了路径；取消返回两个空数组；超限（96,000 字节）
+   *  与读不了的文件进 rejected，不拖累其余文件 */
+  static async pickUploadFiles(): Promise<UitestUploadPickResult> {
+    return invoke<UitestUploadPickResult>("uitest:pickUploadFiles");
   }
 
   // —— 中心用例库编排三通道（四期二线 T5 前端消费，spec §3/§6）：拒发

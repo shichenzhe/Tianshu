@@ -10,7 +10,7 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 二十四通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 二十五通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
@@ -33,6 +33,10 @@
  *   best-effort error 收口
  *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
  *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
+ * - 选取本机文件通道（PA 批 4b Task 7）：uitest:pickUploadFiles 不收入参——
+ *   主进程开文件对话框并读文件（upload-pick 纯逻辑：超限/读不了进
+ *   rejected），渲染层只拿到读好的内容、传不了路径（不给 AI 开放读取
+ *   本机任意路径的能力）。
  * - 录制四通道（第二批 Task 4，spec R20/R21）：RecorderHost 单例装配
  *   （独立 headed 实例，launch 闭包透传 opts.headless + 注入
  *   resolveBinaryForHost）+ 三回调转事件广播（recordStep/recordStatus/
@@ -71,6 +75,7 @@ import {
   type UitestNetMock,
   type UitestStep,
   type UitestTrace,
+  type UitestUploadPickResult,
   type VisualContext,
 } from "@tianshu/core";
 import { ENDPOINTS } from "@tianshu/protocol";
@@ -95,6 +100,7 @@ import { assertUrl } from "../../security/assert-url";
 import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
+import { readUploadFiles } from "./upload-pick";
 import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
 import {
   resolveStorageState,
@@ -968,11 +974,11 @@ export async function replayCase(
   return best!;
 }
 
-/** 二十四通道注册（Application 装配调一次，browser-actions-ipc 先例；
+/** 二十五通道注册（Application 装配调一次，browser-actions-ipc 先例；
  *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
  *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
  *  录制四通道 recordStart/recordStop/pickStart/pickCancel；工程版批 6
- *  +flakeSummary——通道计数照实况数，裁定 9） */
+ *  +flakeSummary；PA 批 4b +pickUploadFiles——通道计数照实况数，裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1427,6 +1433,24 @@ export function registerUitestIpc(
       await mkdir(path.dirname(target), { recursive: true });
       await writeFile(target, content, "utf8");
       return target;
+    },
+  );
+
+  // —— 选取本机文件通道（PA 批 4b Task 7）—————————————————————————————
+  // 对话框与读文件都在主进程、通道不收入参（渲染层传不了路径——不给 AI
+  // 开放读取本机任意路径的能力）；读入与分拣在 upload-pick（超限/读不了
+  // 进 rejected，不抛错）；取消返回两个空数组
+  handleUser(
+    "uitest:pickUploadFiles",
+    async (): Promise<UitestUploadPickResult> => {
+      const result = await dialog.showOpenDialog({
+        properties: ["openFile", "multiSelections"],
+      });
+      if (result.canceled) return { files: [], rejected: [] };
+      return readUploadFiles(result.filePaths, {
+        sizeOf: async (filePath) => (await stat(filePath)).size,
+        readFile: (filePath) => readFile(filePath),
+      });
     },
   );
 

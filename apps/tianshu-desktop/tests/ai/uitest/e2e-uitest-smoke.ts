@@ -6314,6 +6314,53 @@ async function runPathP(
   }
 }
 
+// —— 路径 P「按 ref」两场景（拖拽 / 上传）共用的保存与落库比对 ——
+
+/** 保存会话轨迹并取回落库的步骤：uitest_save_case（steps 省略 = 会话轨迹；
+ *  name 是用例名）→ 核回喂 → 取 stub repo 最近一次 createCase 的 stepsJson
+ *  解析结果。路径 O 的保存段是内联变体（另核第 2 / 3 步的 frames），不在
+ *  此列 */
+async function saveSessionCase(
+  deps: PathORefDeps,
+  label: string,
+  name: string,
+): Promise<UitestStep[]> {
+  const saveMsg = await deps.runTool("uitest_save_case", { name });
+  expectPathP(
+    label,
+    "保存回喂含「步通过」与「状态 passed」",
+    saveMsg.includes("步通过") && saveMsg.includes("状态 passed"),
+    saveMsg,
+  );
+  const saved = deps.calls.createCase.at(-1);
+  if (!saved || typeof saved.stepsJson !== "string") {
+    fail(
+      label,
+      `stub repo 未收到带 stepsJson 的 createCase：${JSON.stringify(saved ?? null)}`,
+    );
+  }
+  return JSON.parse(saved.stepsJson) as UitestStep[];
+}
+
+/** 落库步骤的断言：恰两步（goto + 一个动作步——savedWhat 是这一条的断言锚
+ *  文案）；第 2 步与 expected 按 JSON 整体比对（stepWhat 是这一条的断言锚
+ *  文案——键序也须一致） */
+function expectSavedStep(
+  steps: UitestStep[],
+  label: string,
+  savedWhat: string,
+  stepWhat: string,
+  expected: UitestStep,
+): void {
+  expectPathP(label, savedWhat, steps.length === 2, steps.length);
+  expectPathP(
+    label,
+    stepWhat,
+    JSON.stringify(steps[1]) === JSON.stringify(expected),
+    JSON.stringify(steps[1]),
+  );
+}
+
 // —— 路径 P「按 ref 拖拽」（PA 批 4a Task 7）——
 // 上面各场景直跑步骤；这一个验证的是会话工具的 toRef，借路径 C 的真
 // UitestHost 工具直调装配（PathORefDeps 同款入参），调用点在路径 C 作用域
@@ -6414,23 +6461,7 @@ async function expectCrossFrameRejected(
 
 /** 保存会话轨迹（goto + 框内拖拽）：验证重放回喂全过，返回落库的步骤 */
 async function savePathPRefCase(deps: PathORefDeps): Promise<UitestStep[]> {
-  const saveMsg = await deps.runTool("uitest_save_case", {
-    name: "框内按 ref 拖拽",
-  });
-  expectPathP(
-    PATH_P_REF_LABEL,
-    "保存回喂含「步通过」与「状态 passed」",
-    saveMsg.includes("步通过") && saveMsg.includes("状态 passed"),
-    saveMsg,
-  );
-  const saved = deps.calls.createCase.at(-1);
-  if (!saved || typeof saved.stepsJson !== "string") {
-    fail(
-      PATH_P_REF_LABEL,
-      `stub repo 未收到带 stepsJson 的 createCase：${JSON.stringify(saved ?? null)}`,
-    );
-  }
-  return JSON.parse(saved.stepsJson) as UitestStep[];
+  return saveSessionCase(deps, PATH_P_REF_LABEL, "框内按 ref 拖拽");
 }
 
 /** 保存后期望的拖拽步：源 role 定位 + to（toRef 折算成 role 定位）+ frames
@@ -6446,17 +6477,12 @@ const REF_DRAG_STEP: UitestStep = {
 /** 落库步骤的断言：恰两步（goto + drag），拖拽步与 REF_DRAG_STEP 按 JSON
  *  整体比对（键序 locators → to → frames 也须一致） */
 function expectSavedDragStep(steps: UitestStep[]): void {
-  expectPathP(
+  expectSavedStep(
+    steps,
     PATH_P_REF_LABEL,
     "保存了两步（goto + drag）",
-    steps.length === 2,
-    steps.length,
-  );
-  expectPathP(
-    PATH_P_REF_LABEL,
     "拖拽步 = 源 role 定位 + to 目标 role 定位 + frames",
-    JSON.stringify(steps[1]) === JSON.stringify(REF_DRAG_STEP),
-    JSON.stringify(steps[1]),
+    REF_DRAG_STEP,
   );
 }
 
@@ -6583,40 +6609,19 @@ async function expectSentinelRejected(
 
 /** 保存会话轨迹（goto + 按 ref 上传）：验证重放回喂全过，返回落库的步骤 */
 async function savePathPUploadCase(deps: PathORefDeps): Promise<UitestStep[]> {
-  const saveMsg = await deps.runTool("uitest_save_case", {
-    name: "按 ref 上传",
-  });
-  expectPathP(
-    PATH_P_UPLOAD_LABEL,
-    "保存回喂含「步通过」与「状态 passed」",
-    saveMsg.includes("步通过") && saveMsg.includes("状态 passed"),
-    saveMsg,
-  );
-  const saved = deps.calls.createCase.at(-1);
-  if (!saved || typeof saved.stepsJson !== "string") {
-    fail(
-      PATH_P_UPLOAD_LABEL,
-      `stub repo 未收到带 stepsJson 的 createCase：${JSON.stringify(saved ?? null)}`,
-    );
-  }
-  return JSON.parse(saved.stepsJson) as UitestStep[];
+  return saveSessionCase(deps, PATH_P_UPLOAD_LABEL, "按 ref 上传");
 }
 
 /** 落库步骤的断言：恰两步（goto + upload），上传步与 UPLOAD_BY_REF_STEP 按
  *  JSON 整体比对（键序 kind → action → locators → files、files 的完整内容
  *  也须一致） */
 function expectSavedUploadStep(steps: UitestStep[]): void {
-  expectPathP(
+  expectSavedStep(
+    steps,
     PATH_P_UPLOAD_LABEL,
     "保存了两步（goto + upload）",
-    steps.length === 2,
-    steps.length,
-  );
-  expectPathP(
-    PATH_P_UPLOAD_LABEL,
     "上传步 = role 定位 + 完整 files（键序一致）",
-    JSON.stringify(steps[1]) === JSON.stringify(UPLOAD_BY_REF_STEP),
-    JSON.stringify(steps[1]),
+    UPLOAD_BY_REF_STEP,
   );
 }
 

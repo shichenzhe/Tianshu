@@ -389,6 +389,28 @@ describe("RunDetail 让 AI 修复", () => {
     expect(prompt).toContain("仅展示");
     expect(prompt.length).toBeLessThan(1900);
   });
+
+  it("快照里的上传内容被省略成哨兵，prompt 带回填说明", () => {
+    const detail = failedDetail();
+    detail.run.stepsSnapshotJson = JSON.stringify([
+      { kind: "goto", url: "/" },
+      {
+        kind: "act",
+        action: "upload",
+        locators: [{ by: "css", selector: "#files" }],
+        files: [{ name: "a.csv", content: "L".repeat(201) }],
+      },
+    ]);
+    detail.steps = [
+      stepRow({ stepIndex: 1, status: "failed", stepKind: "act" }),
+    ];
+    renderDetail(detail);
+    fireEvent.click(screen.getByRole("button", { name: "让 AI 修复" }));
+    const prompt = sessionStorage.getItem("uitest-heal-prompt") ?? "";
+    expect(prompt).toContain("<<content-omitted>>");
+    expect(prompt).not.toContain("L".repeat(201));
+    expect(prompt).toContain("已替换成 <<content-omitted>>");
+  });
 });
 
 /** 二期 T4 重放实时观察区（runId 维度帧订阅；Review Focus 5 二义隔离） */

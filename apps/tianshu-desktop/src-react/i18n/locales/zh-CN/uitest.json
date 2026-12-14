@@ -266,11 +266,12 @@
     "followFailed": "关注操作失败：{{message}}"
   },
   "heal": {
-    "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。",
+    "prompt": "用例「{{caseName}}」（caseId={{caseId}}，入口 {{baseUrl}}）最近一次运行失败，请修复。\n\n失败步骤：\n{{failedSteps}}\n\n步骤快照（stepsSnapshotJson）：{{omittedNote}}\n{{stepsJson}}\n{{errorBlock}}\n{{screenshotBlock}}\n\n请先用 uitest_* 工具复现失败（uitest_open 打开入口、uitest_snapshot 观察页面、uitest_act/uitest_expect 复现问题步骤），定位根因后修正步骤，最后调用 uitest_save_case（caseId={{caseId}}）保存修复并重放验证。{{uploadOmittedNote}}",
     "failedStepLine": "#{{index}} {{kind}}{{action}} — {{detail}}",
     "stepsOmitted": "（步骤较多，仅展示快照第 #{{start}} 步起、失败步前后 {{window}} 步；完整步骤见用例详情页）",
     "errorBlock": "运行错误：{{message}}",
-    "screenshotBlock": "失败截图（数据根相对路径）：{{paths}}"
+    "screenshotBlock": "失败截图（数据根相对路径）：{{paths}}",
+    "uploadOmitted": "（上传步里超过 {{limit}} 字符的 content 已替换成 {{sentinel}}：复现时跳过这些上传步，uitest_act 不接受哨兵内容；保存修复时显式传完整 steps，把哨兵原样留在原来的步序号与文件序号上——照抄即可，不要改写它所在的文件对象、不要给它补 contentBase64，uitest_save_case 会从既有用例回填；不要编造内容，也不要删掉或挪动这些步骤）"
   },
   "editor": {
     "byRole": "角色（role）",

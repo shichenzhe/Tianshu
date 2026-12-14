@@ -19,7 +19,7 @@
 - Playwright 的未文档化行为一律以实测为准，实测数据见下文「写计划时的实测依据」。
 - 用户可见文案一律走 `t("uitest:…")`，zh-CN 与 en-US 同时加；禁止硬编码颜色（用 `border-border/50`、`rounded-lg`、`hover:bg-primary-subtle hover:text-primary hover:border-primary/30`、`text-muted-foreground` 等主题类）。
 - Prettier 3 默认配置；生产代码禁用 `console`（E2E 脚本里既有的 `console.log` 不在此列）；新函数不超过 20 行（React 组件照既有表单组件的体量拆子组件）；同样的代码出现两次即抽函数。
-- 定位器最小面类型的名字是 `PlaywrightlocatorLike`——`Playwright` 后面是**大写 `L`**（定义在 `playwright-driver.ts:110`）。
+- 定位器最小面类型的名字是 `PlaywrightLocatorLike`——`Playwright` 后面是**大写 `L`**（定义在 `playwright-driver.ts:110`）。
 - 提交信息格式 `<type>(uitest): PA 批4b Task N——<中文描述>`，末行 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`；在分支 `uitest-pa-batch4b` 上提交，不直接提交 `main`，不 push。
 - **本批改到的文档不写提交号**：需要指代某次改动时写「PA 批 4b Task N（日期）」。提交号只留 git log 与 SDD 台账。
 - 验证命令：core 单测 `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/uitest/<文件>`；桌面单测 `npm run test -w apps/tianshu-desktop -- tests/uitest/<文件>`；`npm run typecheck`、`npm run lint`；桌面 E2E `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'`（约 3 分钟）；全量 `npm run test:packages`（不与别的测试并行）。
@@ -320,14 +320,14 @@ git commit -m "feat(uitest): PA 批4b Task 1——core 上传契约（upload 动
 ### Task 2: core 驱动——执行 upload
 
 **Files:**
-- Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:104-130`（`PlaywrightlocatorLike` 增必须成员 `setInputFiles` 与头注释）、`:594-612`（`runActAction` 的头注释与 switch）、`:640-648` 之后（新增 `uploadStep`、`uploadPayload`）
+- Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:104-130`（`PlaywrightLocatorLike` 增必须成员 `setInputFiles` 与头注释）、`:594-612`（`runActAction` 的头注释与 switch）、`:640-648` 之后（新增 `uploadStep`、`uploadPayload`）
 - Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（`makeMockLocator` 增 `setInputFiles`；110 → 115）
 
 **Interfaces:**
 - Consumes: Task 1 的 `ActStep`（`files?: UitestUploadFile[]`）与 `UitestUploadFile` 类型。
 - Produces:
-  - `PlaywrightlocatorLike` 的必须成员多一个 `"setInputFiles"`。
-  - `uploadStep(locator: PlaywrightlocatorLike, files: UitestUploadFile[]): Promise<void>`——抛两类 `Error`：`upload 步没有文件`（`files` 为空）、`` `upload 的第 ${index + 1} 个上传文件「${file.name}」内容为空——录制来的上传步须先在编辑器里补上内容` ``。
+  - `PlaywrightLocatorLike` 的必须成员多一个 `"setInputFiles"`。
+  - `uploadStep(locator: PlaywrightLocatorLike, files: UitestUploadFile[]): Promise<void>`——抛两类 `Error`：`upload 步没有文件`（`files` 为空）、`` `upload 的第 ${index + 1} 个上传文件「${file.name}」内容为空——录制来的上传步须先在编辑器里补上内容` ``。
   - 驱动对每个文件交给 `setInputFiles` 的形状：`{ name, mimeType?, buffer }`——`contentBase64 === true` 时 `Buffer.from(content, "base64")`，否则 `Buffer.from(content, "utf8")`；不给 `mimeType` 的文件不带该键。
 
 - [ ] **Step 1: 写失败的测试**
@@ -379,7 +379,7 @@ Expected: 新增 5 条全红（`upload` 落进 `default` 臂走 `plainAction`，
 
 `playwright-driver.ts`：
 
-- `PlaywrightlocatorLike` 的 `Pick<Locator, …>` 里加 `"setInputFiles"`；头注释补一句（PA 批 4b：必须成员增 `setInputFiles`——upload 的消费面）。
+- `PlaywrightLocatorLike` 的 `Pick<Locator, …>` 里加 `"setInputFiles"`；头注释补一句（PA 批 4b：必须成员增 `setInputFiles`——upload 的消费面）。
 - `runActAction` 的 switch 加 `case "upload": return uploadStep(locator, step.files ?? []);`；头注释的分组说明补上 upload。
 - 新增两个模块级函数（都放在 `plainAction` 之后）：
 
@@ -394,7 +394,7 @@ function uploadPayload(file: UitestUploadFile): { name: string; mimeType?: strin
 }
 
 /** act upload：文件内容为空的（录制占位没补）在触达页面前快速失败——不上传 0 字节文件冒充成功 */
-async function uploadStep(locator: PlaywrightlocatorLike, files: UitestUploadFile[]): Promise<void> {
+async function uploadStep(locator: PlaywrightLocatorLike, files: UitestUploadFile[]): Promise<void> {
   const empty = files.findIndex((file) => file.content.length === 0);
   if (files.length === 0 || empty !== -1) {
     throw new Error(empty === -1 ? "upload 步没有文件" : `upload 的第 ${empty + 1} 个上传文件「${files[empty]?.name}」内容为空——录制来的上传步须先在编辑器里补上内容`);
@@ -579,6 +579,7 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
   const LONG = "L".repeat(HEAL_UPLOAD_CONTENT_LIMIT + 1);
   const file = (content: string, name = "a.csv"): UitestUploadFile => ({ name, content });
   const SENTINEL = file(UPLOAD_CONTENT_OMITTED);
+  const LONG_FILE = file(LONG);
   const upload = (...files: UitestUploadFile[]): UitestStep => ({ kind: "act", action: "upload", locators: [{ by: "css", selector: "#files" }], files });
   const goto: UitestStep = { kind: "goto", url: "https://example.com/" };
   /** 既有用例行（stepsJson 必带）；heal=true 时最近一次 run 是 failed */
@@ -595,13 +596,13 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
 每个用例的装配照既有「更新模式 heal 判定（R10）」那条（先 `uitest_open` 再保存；显式传 `steps`）；失败分支断言 `isToolError(out)` 为 true 且 `toolResultText(out)` 含文案。测试文件的 `@tianshu/core` 导入块补 `serializeSteps`、`HEAL_UPLOAD_CONTENT_LIMIT`、`UPLOAD_CONTENT_OMITTED` 与 `type UitestUploadFile`。共 8 条：
 
 - 「新建模式 + 显式 steps 带哨兵 → fail 指名位置；createCase 未调」——`makeHarness()`，`steps: [goto, upload(SENTINEL)]`、不带 `caseId` → 文案含 `新建用例的上传内容不能是修复 prompt 的省略哨兵 <<content-omitted>>（第 2 步的第 1 个文件）`
-- 「更新模式：哨兵按步序号 + 文件序号从既有用例回填；落库、run 快照与验证重放用的都是原内容」——`harnessWith([goto, upload(LONG)])`，`steps: [goto, upload(SENTINEL)]`、`caseId: 12` → `repo.updateCase.mock.calls[0][2].stepsJson === serializeSteps([goto, upload(LONG)])`，`repo.createRun.mock.calls[0][0].stepsSnapshotJson` 同，验证重放所在的 `harness.ephemeralPage.cssLocator.setInputFiles` 收到 `[{ name: "a.csv", buffer: Buffer.from(LONG, "utf8") }]`
-- 「更新模式：同位步不是 upload → fail『保存用例失败: 上传内容回填失败：…』；用例与验证重放都没写」——`harnessWith([goto, upload(LONG)])`，`steps: [upload(SENTINEL)]` → 文案含 `保存用例失败: 上传内容回填失败：第 1 步的第 1 个上传文件对不上既有用例（既有用例的同一位置不是 upload 步）`；`repo.updateCase` 与 `repo.createRun` 都没调（四种 `why` 的逐条断言在 Task 3，这里只钉接线）
-- 「heal 触发：既有长内容被改写 → fail『保存用例失败: 上传内容保全校验失败：…』；updateCase 没调」——`harnessWith([goto, upload(LONG)], true)`，`steps: [goto, upload(file("编造的内容"))]`
-- 「heal 触发：轨迹里没有既有用例的上传步 → fail 保全校验」——`harnessWith([goto, upload(LONG)], true)`，只 `uitest_act` 一个 click（`locators: [{ by: "css", selector: "#go" }]`）后 `uitest_save_case({ name: "自愈", caseId: 12 })`（省略 steps）
-- 「heal 触发：哨兵回填后保全通过」——`harnessWith([goto, upload(LONG)], true)`，`steps: [goto, upload(SENTINEL)]` → 结果不是错误，`repo.createRun.mock.calls[0][0].triggerType` 为 `"heal"`
-- 「非 heal 的更新：既有长内容被换掉 → 不拦」——`harnessWith([goto, upload(LONG)])`，`steps: [goto, upload(file("换过的内容"))]` → `repo.updateCase` 调过
-- 「非 heal 的更新 + 哨兵 → 照样回填」——`harnessWith([goto, upload(LONG)])`，`steps: [goto, upload(SENTINEL)]`、`caseId: 12` → `repo.updateCase.mock.calls[0][2].stepsJson === serializeSteps([goto, upload(LONG)])`
+- 「更新模式：哨兵按步序号 + 文件序号从既有用例回填；落库、run 快照与验证重放用的都是原内容」——`harnessWith([goto, upload(LONG_FILE)])`，`steps: [goto, upload(SENTINEL)]`、`caseId: 12` → `repo.updateCase.mock.calls[0][2].stepsJson === serializeSteps([goto, upload(LONG_FILE)])`，`repo.createRun.mock.calls[0][0].stepsSnapshotJson` 同，验证重放所在的 `harness.ephemeralPage.cssLocator.setInputFiles` 收到 `[{ name: "a.csv", buffer: Buffer.from(LONG, "utf8") }]`
+- 「更新模式：同位步不是 upload → fail『保存用例失败: 上传内容回填失败：…』；用例与验证重放都没写」——`harnessWith([goto, upload(LONG_FILE)])`，`steps: [upload(SENTINEL)]` → 文案含 `保存用例失败: 上传内容回填失败：第 1 步的第 1 个上传文件对不上既有用例（既有用例的同一位置不是 upload 步）`；`repo.updateCase` 与 `repo.createRun` 都没调（四种 `why` 的逐条断言在 Task 3，这里只钉接线）
+- 「heal 触发：既有长内容被改写 → fail『保存用例失败: 上传内容保全校验失败：…』；updateCase 没调」——`harnessWith([goto, upload(LONG_FILE)], true)`，`steps: [goto, upload(file("编造的内容"))]`
+- 「heal 触发：轨迹里没有既有用例的上传步 → fail 保全校验」——`harnessWith([goto, upload(LONG_FILE)], true)`，只 `uitest_act` 一个 click（`locators: [{ by: "css", selector: "#go" }]`）后 `uitest_save_case({ name: "自愈", caseId: 12 })`（省略 steps）
+- 「heal 触发：哨兵回填后保全通过」——`harnessWith([goto, upload(LONG_FILE)], true)`，`steps: [goto, upload(SENTINEL)]` → 结果不是错误，`repo.createRun.mock.calls[0][0].triggerType` 为 `"heal"`
+- 「非 heal 的更新：既有长内容被换掉 → 不拦」——`harnessWith([goto, upload(LONG_FILE)])`，`steps: [goto, upload(file("换过的内容"))]` → `repo.updateCase` 调过
+- 「非 heal 的更新 + 哨兵 → 照样回填」——`harnessWith([goto, upload(LONG_FILE)])`，`steps: [goto, upload(SENTINEL)]`、`caseId: 12` → `repo.updateCase.mock.calls[0][2].stepsJson === serializeSteps([goto, upload(LONG_FILE)])`
 
 把既有用例「PA 批 4a：uitest_act 的 action 枚举 = ACT_ACTIONS 全集（11 项）…」的标题改成 12 项。
 
@@ -959,7 +960,7 @@ describe("uitest:pickUploadFiles（PA 批 4b）", () => {
   });
 
   it("选了文件 → 读成 base64（以桌面端 package.json 为选中的文件）；渲染层多传的参数被忽略", async () => {
-    const picked = fileURLToPath(new URL("../../../package.json", import.meta.url));
+    const picked = fileURLToPath(new URL("../../package.json", import.meta.url));
     dialogMock.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: [picked] });
     const out = await handler("uitest:pickUploadFiles")(undefined, UID, "C:/Windows/win.ini");
     expect(out).toEqual({ files: [{ name: "package.json", content: readFileSync(picked).toString("base64"), contentBase64: true }], rejected: [] });
@@ -1369,9 +1370,49 @@ git commit -m "docs(uitest): PA 批4b Task 10——spec 落地回写与台账登
 ## 收尾核对（整分支，控制器）
 
 1. `npm run typecheck && npm run lint` → 0 错误；`npm run check:drift` → exit 0（本批不碰双份文件）。
-2. `npm run test:packages` → 45 个文件、752 条全绿。
-3. 桌面改动相关测试：`uitest-tools` 157、`spec-export` 50、`display` 16、`step-forms` 93、`run-detail` 29、`uitest-ipc` 132、`heal-prompt` 6、`upload-pick` 5、`upload-files` 4，加消费方 `case-detail-view` 55、`steps-editor` 37、`step-timeline` 7、`team-library-panel`（照基线）。
+2. `npm run test:packages` → 45 个文件、755 条全绿。
+3. 桌面改动相关测试：`uitest-tools` 165、`spec-export` 55、`display` 17、`step-forms` 97、`run-detail` 29、`uitest-ipc` 132、`heal-prompt` 7、`upload-pick` 6、`upload-files` 4，加消费方 `case-detail-view` 55、`steps-editor` 37、`step-timeline` 7、`team-library-panel` 27。
 4. 桌面 E2E → 53/53。
 5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景——spec §15 :552 的 server 条目口径）。遇到握手超时先看机器是否正忙（上限已是 120 秒）。
 6. `.ts` 单测的类型：控制器用 SDD 工作区里的一次性 tsconfig（extends 桌面 `tsconfig.json`，`include` 本批新增与改动的 `.ts` 单测加 `src-react/**/*.d.ts`）跑一次 `--noEmit`，新增文件 0 诊断、改动文件的既有诊断数不增（台账 P3-3）。
 7. 整分支终审照 `superpowers:subagent-driven-development` 的 final-review 规则；收尾穷举 `Ruling:` 行交用户过目；合并与推送由用户选。
+
+---
+
+## 执行期勘正（Task 10，2026-12-15）
+
+执行期发现的计划漏列、写岔或改掉的地方，逐条一句话。凡形成裁定的指向 spec §17 的条目（批 4b 计划层裁定是 §17 #48–64，批内 N 即 #47 + N；执行期补裁定是 #65–74）；逐条的取舍与代价在 SDD 台账的 `Ruling:` 行，落点见 spec §7 末尾的落地段。
+
+1. **IPC 白名单文件计划漏列**：`apps/tianshu-desktop/electron/commons/ipc-channels.ts` 是 Task 7 实际改动的第 6 个文件（`IPC_INVOKE_ALLOWLIST` 的 uitest 段末尾加 `uitest:pickUploadFiles`）——不加则 `uitest.api.ts` 过不了 typecheck、运行期「IPC 通道未开放」，Task 8 的按钮点了即死；渲染层到主进程的通道登记点共四处（白名单、handler、`uitest.api.ts`、测试清单），见 spec §17 #72。
+2. **桌面 E2E 自举要随 core 新模块同步登记**：`tests/ai/uitest/e2e-uitest-smoke.ts` 自举里的 core shim（拷贝件清单）与 `CORE_SUBPATHS` 得登记 `upload.ts` / `upload-omit.ts` 与子路径 `@tianshu/core/uitest/upload`——计划漏了这一步，Task 1–8 都没跑桌面 E2E，Task 9 动手前整份 E2E 已在导入期 `ERR_MODULE_NOT_FOUND`、0 条 PASS；Task 9 补齐（简报点名区域之外，审阅已核完整）——记台账 P3-8，以后在新增 core 模块的那个任务就带上这一步。
+3. **类型检查点漏了两处**：`runActAction` 的 `default` 臂把含 `upload` 的联合交给 `plainAction` 的封闭形参（TS2345）——Task 1 加中间态臂、`playwright-driver.ts` 因此进 Task 1 的提交，Task 2 换成 `uploadStep`（分支内中间态，不发布）；`await locator.setInputFiles(files.map(uploadPayload));` 的直写形式过不了 typecheck（playwright-core 1.65.1 的 `FilePayload.mimeType` 类型面必填），调用处按结构断言放行，见 spec §17 #65。
+4. **裁定 16（注释不写动作个数）漏了同类注释**：`playwright-driver.ts` 的文件头与 act 映射的头注释、`playwright-driver.test.ts` 的文件头（Task 1 / Task 2 顺带）、`uitest-tools.test.ts` 的文件头（Task 4 顺带）——见 spec §17 #63。
+5. **类型名拼写**：本文件原有 6 处把类型名写成小写 `l`（`Playwright` 后面那个字母），源码 `packages/tianshu-core/src/uitest/playwright-driver.ts` 里全是大写 `L` 的 `PlaywrightLocatorLike`（按字节核：20 处大写、0 处小写）——已就地订正。
+6. **Task 4 用例文本的 `upload(LONG)` 是笔误**（把字符串当文件对象）：测试里是 `upload(LONG_FILE)`（`LONG_FILE = file(LONG)`），7 行里的 9 处已就地订正，夹具块补上 `LONG_FILE` 的定义。
+7. **Task 4 的 `parseExistingSteps` 口径改了**：计划写「非字符串或解析失败都返回 `[]`」，执行须知写「回填与保全逻辑要能容忍 `stepsJson` 缺失（按『既有用例没有步骤』处理）」——执行期改成解析不了即保存失败（静默跳过会让保全校验失效），两条既有用例的替身行补了 `stepsJson: "[]"`、断言不动，见 spec §17 #67；执行须知的那一句随之作废。
+8. **Task 5 的文件行缩进**：Step 3 的「`    { … },`」前导 4 格与 Interfaces 示意图（+2）自相矛盾，取示意图——导出的文件行比 `await` 语句深一层，见 spec §17 #71。
+9. **Task 7 的两处测试笔误**：IPC 用例的 `../../../package.json` 解析到不存在的 `apps/package.json`，已就地订正为 `../../package.json`；`upload-pick.test.ts` 的夹具 `"C:\\data\\报表.csv"` 是 Windows 专属写法，改成 `path.join("C:\\data", "报表.csv")`（CI 的桌面 vitest 跑在 macOS / Ubuntu 上，POSIX 的 `path.basename` 不认 `\`）——见 spec §17 #72。
+10. **Task 8 的夹具与测试代码勘误**：`fitPickedFiles` 第 3 条用例的 `current` 夹具（单个 255,990 字符的文件）本身过不了单文件上限、与追加的「并入后过得了 schema」断言冲突，拆成两个合法文件（128,000 + 127,990，合计仍是上限 − 10）；`step-forms.test.tsx` 的测试代码两处勘误（期望对象里 `locators` 套了两层数组；`findAllByLabelText` 命中一个就返回，改 `waitFor`）；测试夹具 `file()` 去掉 `contentBase64: true`（`"A".repeat(3)` 过不了 base64 校验）；选取的异步处理放进模块私有 hook `useUploadPick`（不在 `UploadFilesField` 里——防重入要用状态）——见 spec §17 #73。
+11. **Task 9 的写法与证据形式**：Step 4 的「同时做两处变异后跑一遍」走不通（E2E 的 `reporter.fail` 抛错即停、失败跑没有汇总行），改成单变异各跑一次；⑫ 多核对一种拒绝（内容为空——驱动的快速失败此前没有真浏览器覆盖），场景写成三元组表 + 循环；`uploadByRef` 先等 `#report` 非空再读（夹具页面脚本是异步的）；步骤、文案、顺序逐字未变。
+12. **Task 9 修复轮**：`savePathPUploadCase` / `expectSavedUploadStep` 与 4a 留下的 `savePathPRefCase` / `expectSavedDragStep` 逐字同形，四个都换成对共用的 `saveSessionCase` / `expectSavedStep` 的转调（项目规范「同样的代码出现两次即抽函数」）；路径 O 的内联变体没动（台账 P3-15）。
+
+### 计数终值
+
+计划文本与收尾核对里的计数是写计划时的预估；执行期为裁定追加了一批用例，终值如下（差额的来处都是上面或 spec §17 里的裁定）。
+
+| 项 | 计划文本 | 终值 | 差额的来处 |
+| --- | --- | --- | --- |
+| `npm run test:packages` | 45 个文件、752 条 | 45 个文件、755 条 | core 两个文件共多 3 条（下面两行；717 + 3 + 13 + 2 + 5 + 15 = 755） |
+| core `schema.test.ts` | 77 | 79 | Task 1：两条边界用例（合计恰 256,000 通过、文件恰 10 个通过——钉「上限不自行收紧」） |
+| core `upload-omit.test.ts` | 14 | 15 | Task 3 修复轮：「省略产物过得了步骤校验」（哨兵不带 `contentBase64`） |
+| 桌面 `uitest-tools.test.ts` | 157 | 165 | Task 4：既有用例解析不了即保存失败 3 条、带哨兵的非 heal 更新保全 2 条（一条守护）、frames / files 键序 1 条、工具描述 1 条、既有用例是超阈值 base64 文件的接线 1 条 |
+| 桌面 `spec-export.test.ts` | 50 | 55 | Task 5：转义、空内容占位、文件名带换行、`oneline` 扩展各 1 条，空内容先于 base64 / 超长报出 1 条（守护） |
+| 桌面 `display.test.ts` | 16 | 17 | Task 5：没有文件时摘要不带括号（守护） |
+| 桌面 `step-forms.test.tsx` | 93 | 97 | Task 8：防重入、列表已满不出「添加文件」、等待期间步骤被改、区块卸载不写回各 1 条 |
+| 桌面 `upload-pick.test.ts` | 5 | 6 | Task 7：`stat` 之后文件变大 → 读取后判超限 |
+| 桌面 `heal-prompt.test.ts` | 6 | 7 | Task 6：快照含超阈值 base64 文件 → prompt 里是不带 `contentBase64` 的哨兵且过得了 `parseSteps` |
+| 桌面 `uitest-ipc.test.ts` | 132 | 132 | 不变（「二十四通道全注册」的标题改成二十五） |
+| `run-detail` 29、`upload-files` 4；消费方 `case-detail-view` 55、`steps-editor` 37、`step-timeline` 7 | 同左 | 同左 | 不变 |
+| 消费方 `team-library-panel` | （照基线） | 27 | 计划没写数 |
+| 桌面 E2E | 53 | 53 | 不变（Task 9 之前整份 E2E 已断，见上面第 2 条） |
+| server E2E | 50（不加场景） | 50 | 不变 |

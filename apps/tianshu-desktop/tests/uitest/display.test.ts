@@ -13,6 +13,8 @@
  *   wait 的非 selector 态在这一组里只断言「不加前缀」；其摘要正文
  *   （netMock / networkidle，PA 批 4a 清偿台账 P2-10 (c)）在文末
  *   「stepSummaryText 的 drag 与 wait 网络态」一组里钉。
+ * - upload 摘要（PA 批 4b）：列文件名、不显示内容，带 frames 加 frame:
+ *   前缀，没有文件时不带括号——文末「stepSummaryText 的 upload」一组。
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
@@ -258,5 +260,47 @@ describe("stepSummaryText 的 drag 与 wait 网络态（PA 批 4a）", () => {
     expect(stepSummaryText({ kind: "wait", for: "networkidle" })).toBe(
       "networkidle",
     );
+  });
+});
+
+// PA 批 4b Task 5 追加：upload 摘要列文件名、不显示内容；带 frames 加前缀、
+// 没有文件时不带括号（后两条是守护用例）。
+describe("stepSummaryText 的 upload（PA 批 4b）", () => {
+  const hint = (selector: string) => ({ by: "css" as const, selector });
+
+  it("upload 摘要列文件名（逗号分隔）、不显示内容", () => {
+    const summary = stepSummaryText({
+      kind: "act",
+      action: "upload",
+      locators: [hint("#files")],
+      files: [
+        { name: "a.csv", content: "秘密内容" },
+        { name: "b.txt", content: "" },
+      ],
+    });
+    expect(summary).toContain("upload css:#files（a.csv, b.txt）");
+    expect(summary).not.toContain("秘密内容");
+  });
+
+  it("upload 带 frames 的摘要有 frame 前缀（守护用例，跑即绿）", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "upload",
+        locators: [hint("#files")],
+        files: [{ name: "a.csv", content: "x" }],
+        frames: [[hint("#outer")], [hint("#nested")]],
+      }),
+    ).toMatch(/^frame: #outer > #nested upload css:#files/);
+  });
+
+  it("upload 没有文件时摘要不带括号（守护用例，跑即绿）", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "upload",
+        locators: [hint("#files")],
+      }),
+    ).toBe("upload css:#files");
   });
 });

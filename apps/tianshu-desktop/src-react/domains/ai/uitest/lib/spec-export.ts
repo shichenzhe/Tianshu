@@ -29,12 +29,15 @@
  * PA 批 4a：act dblclick/check/uncheck→同名方法、rightclick→
  * click({ button: "right" }，timeout 并入同一对象)、drag→dragTo(目标，
  * 与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
+ * PA 批 4b：act upload→setInputFiles（短文本内联成 name / mimeType /
+ * buffer 三键的 payload；base64、超长、内容为空的整步注释占位）。
  */
 import type {
   FramePath,
   LocatorChain,
   UitestStep,
 } from "@tianshu/core/uitest/schema";
+import type { UitestUploadFile } from "@tianshu/core/uitest/upload";
 import { parseStepsOrError } from "./display";
 
 /** 导出入口：用例名（test 标题）+ baseUrl（goto 相对地址基准）+ stepsJson */
@@ -159,10 +162,11 @@ function gotoLines(
   return [`await page.goto(${q(url)}${timeoutOpt(step.timeoutMs)});`];
 }
 
-/** act 十一动作映射（PA 批 4a 起含 dblclick / rightclick / check / uncheck /
- *  drag）：value 缺省空串（runner step.value ?? "" 同口径）；scroll 像素量
- *  解析同 runner（Number(value || 400)，非数值兜底 400）；drag 的目标与源
- *  同一作用域表达式（共用步骤的 frames），同样只导首个提示 */
+/** act 动作映射（PA 批 4a 起含 dblclick / rightclick / check / uncheck /
+ *  drag，PA 批 4b 起含 upload）：value 缺省空串（runner step.value ??
+ *  "" 同口径）；scroll 像素量解析同 runner（Number(value || 400)，非数值
+ *  兜底 400）；drag 的目标与源同一作用域表达式（共用步骤的 frames），
+ *  同样只导首个提示；upload 走 uploadLines（短文本内联，其余整步占位） */
 function actLines(step: ActStep, index: number): string[] {
   const loc = locatorExpr(step.locators, step.frames);
   const arg = timeoutArg(step.timeoutMs);
@@ -193,14 +197,8 @@ function actLines(step: ActStep, index: number): string[] {
       ];
     case "scroll":
       return scrollLines(step, loc);
-    // upload（PA 批 4b Task 1 中间态）：枚举扩张后先注释占位，真导出模板
-    // 随后接入（Task 5）
     case "upload":
-      return unmappedLines(
-        step,
-        index,
-        "upload 的导出模板随后接入（PA 批 4b 中间态）",
-      );
+      return uploadLines(step, index, loc);
   }
 }
 
@@ -211,6 +209,60 @@ function scrollLines(step: ActStep, loc: string): string[] {
   const wheel = `await page.mouse.wheel(0, ${Number.isFinite(raw) ? raw : 400});`;
   const framed = step.frames !== undefined && step.frames.length > 0;
   return framed ? [`await ${loc}.hover();`, wheel] : [wheel];
+}
+
+/** 导出里单个文件内联渲染的字符上限（按 JS 字符串长度）：超过它的与
+ *  base64 一样整步注释占位——逃生舱模板不该被一份大文件撑成巨长字面量 */
+export const SPEC_UPLOAD_INLINE_MAX = 2_000;
+
+/** act upload（PA 批 4b）：文件全是上限内的非空纯文本才内联成 setInputFiles
+ *  （payload 同驱动 uploadPayload 的键序，timeout 作第二参）；含 base64、
+ *  超长或空内容的整步注释占位 */
+function uploadLines(step: ActStep, index: number, loc: string): string[] {
+  const files = step.files ?? [];
+  const issue = uploadUnmappableReason(files);
+  if (issue !== null) {
+    return unmappedLines(step, index, issue);
+  }
+  return [
+    `await ${loc}.setInputFiles([`,
+    ...files.map(uploadPayloadLine),
+    `]${timeoutOpt(step.timeoutMs)});`,
+  ];
+}
+
+/** upload 整步不可内联的原因（null = 可内联）。空内容镜像驱动的快速失败
+ *  （导出的脚本不上传 0 字节文件冒充成功），排在 base64 / 超长之前、只列
+ *  内容为空的文件——它是回编辑器补得上内容的；base64 / 超长列全部文件名 */
+function uploadUnmappableReason(files: UitestUploadFile[]): string | null {
+  const empty = files.filter((file) => file.content.length === 0);
+  if (empty.length > 0) {
+    return `upload 含内容为空的文件（${uploadFileNames(empty)}），须先在编辑器里补上内容`;
+  }
+  const bulky = files.filter(
+    (file) =>
+      file.contentBase64 === true ||
+      file.content.length > SPEC_UPLOAD_INLINE_MAX,
+  );
+  return bulky.length > 0
+    ? `upload 含 base64 或超过 ${SPEC_UPLOAD_INLINE_MAX} 字符的文件（${uploadFileNames(files)}）`
+    : null;
+}
+
+/** 文件名清单落注释（两条占位原因共用）：换行收单行——文件名可含换行
+ *  （schema 只禁 / 与 \），原样落进 // 注释会把行截断、产物不可解析 */
+function uploadFileNames(files: UitestUploadFile[]): string {
+  return files.map((file) => oneline(file.name)).join("、");
+}
+
+/** 单个文件 → setInputFiles 的 payload 字面量（键序同驱动 uploadPayload：
+ *  name / mimeType / buffer；不给 mimeType 不带该键——浏览器按扩展名推断；
+ *  能内联的都是纯文本，buffer 恒按 utf8） */
+function uploadPayloadLine(file: UitestUploadFile): string {
+  const mime =
+    file.mimeType !== undefined ? ` mimeType: ${q(file.mimeType)},` : "";
+  const buffer = `buffer: Buffer.from(${q(file.content)}, "utf8")`;
+  return `    { name: ${q(file.name)},${mime} ${buffer} },`;
 }
 
 /** 不可映射步占位（driver 快速失败镜像：不渲染代码行，注释留痕——

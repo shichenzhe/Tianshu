@@ -175,6 +175,13 @@ function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
     const target = locatorsSummary(step.to ?? []);
     return `${head}drag ${locatorsSummary(step.locators)} → ${target}`;
   }
+  // upload 只列文件名、不显示内容（内容可能很长或是 base64）；没有文件
+  // （编辑器里刚切到 upload，files 键还不存在）不带括号
+  if (step.action === "upload") {
+    const names = (step.files ?? []).map((file) => file.name);
+    const list = names.length > 0 ? `（${names.join(", ")}）` : "";
+    return `${head}upload ${locatorsSummary(step.locators)}${list}`;
+  }
   return `${head}${step.action} ${locatorsSummary(step.locators)}${value}`;
 }
 

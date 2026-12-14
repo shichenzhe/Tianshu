@@ -3,7 +3,9 @@
  * Playwright spec 导出单测（三期 Task 8，R39 逃生舱）：
  * - 逐 kind 映射断言（goto/act 动作/expect 五定向/extract/wait 三态/
  *   screenshot 存证；PA 批 4a（2026-12-12）另起一组钉五个新动作的导出
- *   形态、drag 目标、带 frames 的 scroll）；
+ *   形态、drag 目标、带 frames 的 scroll；PA 批 4b（2026-12-14）另起一组
+ *   钉 upload 的导出形态——短文本内联、base64 / 超长 / 空内容整步占位、
+ *   文件内容与文件名落产物的转义）；
  * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
  *   视觉基线 --update-snapshots 捕获说明）；
  * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
@@ -777,26 +779,145 @@ describe("spec-export act 新动作（PA 批 4a）", () => {
   });
 });
 
-// PA 批 4b Task 1 中间态：枚举扩张后 actLines 立刻要认识 upload；真映射由 Task 5 接入后删除本条。
-describe("spec-export upload 的中间态（PA 批 4b）", () => {
-  it("upload 导出为注释占位（Task 5 换成真映射后本条删除）", () => {
-    const { code, error } = buildSpecSource({
-      name: "上传",
-      baseUrl: null,
-      stepsJson: JSON.stringify([
-        {
-          kind: "act",
-          action: "upload",
-          locators: [{ by: "css", selector: "#files" }],
-          files: [{ name: "a.txt", content: "hi" }],
-        },
-        { kind: "goto", url: "/" },
-      ]),
-    });
+// PA 批 4b Task 5：upload 的导出——短文本内联成 setInputFiles，base64 / 超长 /
+// 空内容整步注释占位。
+describe("spec-export upload（PA 批 4b）", () => {
+  const files = [
+    { name: "a.csv", mimeType: "text/csv", content: "x,y\n" },
+    { name: "b.txt", content: "hello" },
+  ];
+  const upload = (files: unknown[], extra: Record<string, unknown> = {}) =>
+    JSON.stringify([
+      {
+        kind: "act",
+        action: "upload",
+        locators: [{ by: "css", selector: "#files" }],
+        files,
+        ...extra,
+      },
+      { kind: "goto", url: "/" },
+    ]);
+  const build = (stepsJson: string) =>
+    buildSpecSource({ name: "上传", baseUrl: null, stepsJson });
+  const png = { name: "p.png", content: "iVBORw0KGgo=", contentBase64: true };
+
+  it("全是短文本 → setInputFiles 内联：name / mimeType / buffer（不给 mimeType 的文件不带该键），产物可解析", () => {
+    const { code, error } = build(upload(files));
+    expect(error).toBeNull();
+    expectLine(code!, 'await page.locator("#files").setInputFiles([');
+    expectLine(
+      code!,
+      '{ name: "a.csv", mimeType: "text/csv", buffer: Buffer.from("x,y\\n", "utf8") },',
+    );
+    expectLine(
+      code!,
+      '{ name: "b.txt", buffer: Buffer.from("hello", "utf8") },',
+    );
+    expectLine(code!, "]);");
+    expectParsable(code!);
+  });
+
+  it("带 timeoutMs → 第二参 { timeout: N }", () => {
+    const { code, error } = build(upload(files, { timeoutMs: 3000 }));
+    expect(error).toBeNull();
+    expectLine(code!, "], { timeout: 3000 });");
+    expectParsable(code!);
+  });
+
+  it("含 base64 文件 → 注释占位、列出全部文件名", () => {
+    const { code, error } = build(upload([files[0], png]));
     expect(error).toBeNull();
     expectLine(
       code!,
-      "// TODO: 步骤 1（act）无法自动映射：upload 的导出模板随后接入（PA 批 4b 中间态）——请在天枢内重放",
+      "// TODO: 步骤 1（act）无法自动映射：upload 含 base64 或超过 2000 字符的文件（a.csv、p.png）——请在天枢内重放",
+    );
+    expect(code).not.toContain("setInputFiles");
+    expectParsable(code!);
+  });
+
+  it("含超过 2000 字符的文本 → 注释占位", () => {
+    const { code, error } = build(
+      upload([{ name: "big.txt", content: "x".repeat(2001) }]),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含 base64 或超过 2000 字符的文件（big.txt）——请在天枢内重放",
+    );
+    expect(code).not.toContain("setInputFiles");
+    expectParsable(code!);
+  });
+
+  it("恰好 2000 字符 → 仍内联", () => {
+    const { code, error } = build(
+      upload([{ name: "edge.txt", content: "x".repeat(2000) }]),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      `{ name: "edge.txt", buffer: Buffer.from("${"x".repeat(2000)}", "utf8") },`,
+    );
+    expect(code).not.toContain("无法自动映射");
+    expectParsable(code!);
+  });
+
+  it("带 frames → 作用域表达式逐层 contentFrame()", () => {
+    const { code, error } = build(
+      upload(files, { frames: [[{ by: "css", selector: "#outer" }]] }),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      'await page.locator("#outer").contentFrame().locator("#files").setInputFiles([',
+    );
+    expectParsable(code!);
+  });
+
+  it("内容含引号、反斜杠与换行 → 按字符串字面量正确转义，产物可解析", () => {
+    const content = 'a"b\\c\n';
+    const { code, error } = build(upload([{ name: "c.txt", content }]));
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      `{ name: "c.txt", buffer: Buffer.from(${JSON.stringify(content)}, "utf8") },`,
+    );
+    expectParsable(code!);
+  });
+
+  it("含内容为空的文件 → 整步注释占位、列出该文件名，产物里不出现 setInputFiles", () => {
+    const { code, error } = build(
+      upload([
+        { name: "a.csv", content: "x,y\n" },
+        { name: "empty.txt", content: "" },
+        { name: "b.txt", content: "hello" },
+      ]),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含内容为空的文件（empty.txt），须先在编辑器里补上内容——请在天枢内重放",
+    );
+    // 整步占位：前后两个正常文件也不内联
+    expect(code).not.toContain("setInputFiles");
+    expect(code).not.toContain("Buffer.from");
+    expectParsable(code!);
+  });
+
+  it("文件名带换行 → 占位注释仍单行、产物可解析（base64 与空内容两条占位路径同此）", () => {
+    const tricky = "a\nb.txt";
+    const base64 = build(upload([{ ...png, name: tricky }]));
+    const empty = build(upload([{ name: tricky, content: "" }]));
+    for (const { code, error } of [base64, empty]) {
+      expect(error).toBeNull();
+      expectParsable(code!);
+    }
+    expectLine(
+      base64.code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含 base64 或超过 2000 字符的文件（a b.txt）——请在天枢内重放",
+    );
+    expectLine(
+      empty.code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含内容为空的文件（a b.txt），须先在编辑器里补上内容——请在天枢内重放",
     );
   });
 });

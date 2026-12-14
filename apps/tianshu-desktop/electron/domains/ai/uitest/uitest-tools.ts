@@ -59,6 +59,10 @@
  * - PA 批 4a 终审修复波（2026-12-12）：源按 ref 的 drag 而驱动报「拖拽
  *   目标定位链未命中」时，失败后缀改谈目标（重拍后换 toRef，或改用 to
  *   直供）——按 ref 的通用后缀谈的是源的 ref；其余失败后缀逐字不变。
+ * - PA 批 4b（Task 4，2026-12-14）：uitest_act 增 files（upload 的上传
+ *   文件，内容内联）；修复 prompt 的省略哨兵不执行、不进轨迹；save_case
+ *   更新模式按步序号 + 文件序号从既有用例回填并做内容保全（heal 触发或
+ *   步骤带哨兵；既有用例解析不了则保存失败），新建模式拒收哨兵。
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -463,26 +467,40 @@ function monthDay(): string {
   ).padStart(2, "0")}`;
 }
 
-/** 更新模式的既有步骤（PA 批 4b Task 4）：哨兵回填与内容保全的来源。
- *  stepsJson 非字符串（替身行可缺该键）或解析失败都按「既有用例没有步骤」
- *  处理——回填对不上、保全无可保全，都不另抛解析错 */
-function parseExistingSteps(stepsJson: string | undefined): UitestStep[] {
+/** 更新模式既有用例的步骤（PA 批 4b Task 4）：哨兵回填与内容保全的来源。
+ *  返回 null 表示 stepsJson 解析不了——restoredSteps 据此让保存失败，不
+ *  当成「既有用例没有步骤」放行（那会让保全校验静默失效）。stepsJson 非
+ *  字符串只出现在替身行（真实行该列恒为字符串），按既有用例没有步骤处理 */
+function parseExistingSteps(
+  stepsJson: string | undefined,
+): UitestStep[] | null {
   if (typeof stepsJson !== "string") return [];
   try {
     return parseSteps(stepsJson);
   } catch {
-    return [];
+    return null;
   }
 }
 
 /** 更新模式保存前的回填与保全（PA 批 4b Task 4）：先把哨兵文件按同位步、
  *  同文件序号从既有用例取回内容，再做保全校验——校验看的是回填之后的
- *  结果（不先回填，哨兵会被当成「长内容被改写」）；对不上、被改写都抛
- *  Error 指明位置与出路。返回回填后的步骤 */
+ *  结果（不先回填，哨兵会被当成「长内容被改写」）。
+ *  保全与触发类型无关、只看步骤里有没有哨兵：有哨兵就说明这份步骤抄自
+ *  省略过的修复 prompt、模型手里没有长内容，被省略的文件须原样保留；不带
+ *  哨兵的非 heal 更新不进这里（调用方只在 heal 触发或步骤带哨兵时调用）
+ *  ——那种更新模型手里有全文，改写是正当的。
+ *  既有用例解析不了（existing 为 null）直接抛：回填与保全都没有依据，静默
+ *  跳过等于没有保全。对不上、被改写同样抛 Error 指明位置与出路。
+ *  返回回填后的步骤 */
 function restoredSteps(
   steps: UitestStep[],
-  existing: UitestStep[],
+  existing: UitestStep[] | null,
 ): UitestStep[] {
+  if (existing === null) {
+    throw new Error(
+      "既有用例的步骤无法解析，无法回填或核对上传内容——请在用例编辑器里操作",
+    );
+  }
   const backfilled = backfillOmittedUploads(steps, existing);
   assertOmittedUploadsKept(backfilled, existing);
   return backfilled;
@@ -1585,10 +1603,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           if (last?.status === "failed" && last.error == null) {
             triggerType = "heal";
           }
-          // PA 批 4b Task 4：哨兵回填与内容保全——对不上或被改写就抛，经
-          // 下方 catch 收作「保存用例失败: …」（此时凭据与用例都还没写）。
-          // 落库、run 快照、验证重放三处用的都是回填后的内容：验证重放
-          // 吃的是 steps 数组而不是 stepsJson，所以两个都回写
+          // PA 批 4b Task 4：哨兵回填与内容保全——对不上、被改写或既有用例
+          // 解析不了就抛，经下方 catch 收作「保存用例失败: …」（此时凭据与
+          // 用例都还没写）。落库、run 快照、验证重放三处用的都是回填后的
+          // 内容：验证重放吃的是 steps 数组而不是 stepsJson，所以两个都回写
           if (omittedAt !== null || triggerType === "heal") {
             steps = restoredSteps(
               steps,

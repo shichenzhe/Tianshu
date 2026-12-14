@@ -39,7 +39,10 @@
  * 步带 to（键序 locators → to → frames），10 条新用例。PA 批 4a 终审修复波
  * （2026-12-12）：drag 源按 ref、toRef 折算出的目标定位链未命中时失败
  * 后缀改谈目标（主页面与 iframe 内各一组）；跨 frame 拒绝用例的空钉改钉
- * 主页面的 dragTo。
+ * 主页面的 dragTo。PA 批 4b（Task 4，2026-12-14）：uitest_act 的 upload——
+ * files 的搭配检查、参数面、哨兵拒绝、轨迹里的 upload 步带 files 与键序、
+ * 工具描述；uitest_save_case 的哨兵回填与内容保全（新建拒收、更新回填三
+ * 处同源、heal 与带哨兵保全、既有用例解析不了则保存失败），21 条新用例。
  */
 import {
   existsSync,
@@ -410,6 +413,19 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
     expect(schema.safeParse({ action: "tripleclick", locators }).success).toBe(
       false,
     );
+  });
+
+  it("PA 批 4b：工具描述说明 files 的用法与哨兵的照抄回填", () => {
+    const { byName } = makeHarness();
+    const act = byName("uitest_act");
+    expect(act.description).toContain("upload 须给 files");
+    const params = act.parameters as {
+      shape: Record<string, { description?: string }>;
+    };
+    expect(params.shape.files.description).toContain("仅 upload");
+    const save = byName("uitest_save_case");
+    expect(save.description).toContain("照抄哨兵");
+    expect(save.description).toContain("从既有用例回填");
   });
 });
 
@@ -3491,6 +3507,15 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
       contentBase64: true,
     },
   ];
+  /** files 经驱动解码后交给 setInputFiles 的 payload */
+  const payloads = [
+    {
+      name: "a.csv",
+      mimeType: "text/csv",
+      buffer: Buffer.from("x,y\n", "utf8"),
+    },
+    { name: "p.png", buffer: Buffer.from([137, 80, 78, 71]) },
+  ];
   const css = (selector: string) => [{ by: "css" as const, selector }];
 
   /** 开过页的装配（uitest_act 要有活跃会话页） */
@@ -3508,14 +3533,9 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
       .byName("uitest_act")
       .execute(CTX, { action: "upload", locators: css("#files"), files });
     expect(toolResultText(out)).toBe("已执行 upload");
-    expect(harness.page.cssLocator.setInputFiles).toHaveBeenCalledWith([
-      {
-        name: "a.csv",
-        mimeType: "text/csv",
-        buffer: Buffer.from("x,y\n", "utf8"),
-      },
-      { name: "p.png", buffer: Buffer.from([137, 80, 78, 71]) },
-    ]);
+    expect(harness.page.cssLocator.setInputFiles).toHaveBeenCalledWith(
+      payloads,
+    );
   });
 
   it("upload 按 ref + files → 落在 role 定位上，回喂带 ref", async () => {
@@ -3645,6 +3665,43 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
       "timeoutMs",
     ]);
   });
+
+  it("upload 带 frames + files → 轨迹里的步骤键序是 locators → frames → files", async () => {
+    const snapshot = '- iframe [ref=e3]:\n  - button "框内" [ref=f5e2]';
+    const page = makeFramePage(snapshot);
+    const harness = makeHarness({
+      page,
+      ephemeralPage: makeFramePage(snapshot),
+    });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    const out = await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "upload", ref: "f5e2", files });
+    expect(toolResultText(out)).toBe("已执行 upload（ref f5e2）");
+    expect(page.innerButton.setInputFiles).toHaveBeenCalledWith(payloads);
+    await harness.byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    ) as UitestStep[];
+    expect(steps[steps.length - 1]).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: [{ by: "role", role: "button", name: "框内" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+      files,
+    });
+    // 键序照步骤 schema 的登记序（frames 在 files 之前）
+    expect(Object.keys(steps[steps.length - 1])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "frames",
+      "files",
+    ]);
+  });
 });
 
 // PA 批 4b Task 4：uitest_save_case 的哨兵回填与内容保全。
@@ -3664,8 +3721,13 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     files,
   });
   const goto: UitestStep = { kind: "goto", url: "https://example.com/" };
-  /** 既有用例行（stepsJson 必带）；heal=true 时最近一次 run 是 failed */
-  function harnessWith(existing: UitestStep[], heal = false) {
+  /** 合法 JSON 但不是步骤数组——parseSteps 拒收 */
+  const BROKEN_STEPS_JSON = '{"nope":1}';
+  /** 既有用例的步骤解析不了时，保存失败的整句回喂 */
+  const UNPARSEABLE_EXISTING =
+    "保存用例失败: 既有用例的步骤无法解析，无法回填或核对上传内容——请在用例编辑器里操作";
+  /** 既有用例行（stepsJson 原样落进行里）；heal=true 时最近一次 run 是 failed */
+  function harnessWithStepsJson(stepsJson: string, heal = false) {
     const repo = makeRepoMock();
     repo.getCase.mockResolvedValue({
       id: 12,
@@ -3673,10 +3735,14 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
       centralId: null,
       credentialId: null,
       storageStateRelPath: null,
-      stepsJson: serializeSteps(existing),
+      stepsJson,
     });
     if (heal) repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
     return makeHarness({ repo });
+  }
+  /** 既有用例的步骤照常序列化落进行里 */
+  function harnessWith(existing: UitestStep[], heal = false) {
+    return harnessWithStepsJson(serializeSteps(existing), heal);
   }
   /** 装配照「更新模式 heal 判定（R10）」那条：先开页再保存 */
   async function openThenSave(
@@ -3736,6 +3802,20 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(harness.hostMock.openEphemeral).not.toHaveBeenCalled();
   });
 
+  it("更新模式带哨兵：既有用例的步骤解析不了 → fail 同一句", async () => {
+    const harness = harnessWithStepsJson(BROKEN_STEPS_JSON);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [goto, upload(SENTINEL)],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
+    // 不是回填失败那句——既有用例解析不了时，「对不上既有用例」是误导
+    expect(toolResultText(out)).not.toContain("对不上既有用例");
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+  });
+
   it("heal 触发：既有长内容被改写 → fail『保存用例失败: 上传内容保全校验失败：…』；updateCase 没调", async () => {
     const harness = harnessWith([goto, upload(LONG_FILE)], true);
     const out = await openThenSave(harness, {
@@ -3767,6 +3847,20 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(toolResultText(out)).toContain(
       "保存用例失败: 上传内容保全校验失败：",
     );
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+    expect(harness.repo.createRun).not.toHaveBeenCalled();
+  });
+
+  it("heal 触发：既有用例的步骤解析不了 → fail『保存用例失败: 既有用例的步骤无法解析…』；updateCase 没调", async () => {
+    // 既有用例读不出步骤时保全没有依据——不能当成「既有用例没有步骤」放行
+    const harness = harnessWithStepsJson(BROKEN_STEPS_JSON, true);
+    const out = await openThenSave(harness, {
+      name: "自愈",
+      steps: [goto, upload(file("编造的内容"))],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(UNPARSEABLE_EXISTING);
     expect(harness.repo.updateCase).not.toHaveBeenCalled();
     expect(harness.repo.createRun).not.toHaveBeenCalled();
   });
@@ -3807,6 +3901,38 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(harness.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
     expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(
       serializeSteps([goto, upload(LONG_FILE)]),
+    );
+  });
+
+  it("非 heal 的更新：带哨兵且回填后另一处长内容被改写 → fail 保全校验", async () => {
+    // 保全只看步骤里有没有哨兵、不看触发类型：有哨兵就说明这份步骤抄自省略
+    // 过的修复 prompt、模型手里没有长内容，两处长内容都须原样保留
+    const other = file("M".repeat(HEAL_UPLOAD_CONTENT_LIMIT + 1), "b.csv");
+    const harness = harnessWith([goto, upload(LONG_FILE), upload(other)]);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [goto, upload(SENTINEL), upload(file("编造的内容", "b.csv"))],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      "保存用例失败: 上传内容保全校验失败：",
+    );
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+  });
+
+  it("非 heal 的更新、不带哨兵：既有用例解析不了 → 不受影响，照常保存", async () => {
+    // 守护：既有用例只在需要它的时候解析（heal 触发或步骤带哨兵）
+    const harness = harnessWithStepsJson(BROKEN_STEPS_JSON);
+    const steps = [goto, upload(file("换过的内容"))];
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps,
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(
+      serializeSteps(steps),
     );
   });
 

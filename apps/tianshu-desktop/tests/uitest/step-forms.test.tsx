@@ -25,16 +25,28 @@
  *   framesGuardedByGate 查 frames（空层 reasonFrameLevel / 值空
  *   reasonFrameValue）——区块不显示的形态里只有带 locators 的 screenshot
  *   例外（闸照数据查）。PA 批 4a Task 8 追加见文件末尾 describe（动作
- *   枚举单份、drag 目标定位链、scroll 进 frame）。
+ *   枚举单份、drag 目标定位链、scroll 进 frame）；PA 批 4b Task 8 追加见
+ *   文件末尾 describe（upload 的文件列表与完整度、选取本机文件并入、
+ *   对话框非模态下的防重入与迟到结果）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
  * getByText 或直读 textContent；真实 i18n（zh-CN）据文案断言；受控装配
- * 经 Harness 回灌（与真实父组件同语义）。
+ * 经 Harness 回灌（与真实父组件同语义）。sonner mock 照
+ * steps-editor.test 先例断言 toast.error（PA 批 4b）。
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { useState, type ReactElement } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
 import "../../src-react/i18n";
 import type {
   FramePath,
@@ -42,6 +54,11 @@ import type {
   UitestStep,
 } from "@tianshu/core/uitest/schema";
 import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
+import type {
+  UitestUploadFile,
+  UitestUploadPickResult,
+} from "@tianshu/core/uitest/upload";
+import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import {
   firstIncompleteStep,
   makeDefaultStep,
@@ -50,6 +67,10 @@ import {
 } from "../../src-react/domains/ai/uitest/components/editor/step-forms";
 import { FramePathEditor } from "../../src-react/domains/ai/uitest/components/editor/frame-path-editor";
 import { LocatorChainEditor } from "../../src-react/domains/ai/uitest/components/editor/locator-chain-editor";
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
 
 // Radix Select 在 jsdom 的最小桩（plan-item-dialog.test 先例）：popper
 // 定位依赖 ResizeObserver，触发器 pointerDown 分支依赖
@@ -68,7 +89,12 @@ beforeAll(() => {
   window.HTMLElement.prototype.releasePointerCapture = () => {};
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.mocked(toast.error).mockReset();
+  // 选取通道的 spyOn 逐条还原，不漏到后面的用例
+  vi.restoreAllMocks();
+});
 
 /** 受控装配：变更上抛并回灌（与 StepsEditor 持步同语义），记录全部产出 */
 function renderControlled<T>(
@@ -1740,7 +1766,7 @@ describe("StepForm drag 目标定位链与 scroll 进 frame（PA 批 4a）", () 
     to,
   });
 
-  it("act action 选项 11 项且 DOM 序 = core 的 ACT_ACTIONS", async () => {
+  it("act action 选项 12 项且 DOM 序 = core 的 ACT_ACTIONS", async () => {
     renderStepForm(makeDefaultStep("act"));
     fireEvent.pointerDown(screen.getByLabelText("动作"), {
       button: 0,
@@ -1833,5 +1859,318 @@ describe("StepForm drag 目标定位链与 scroll 进 frame（PA 批 4a）", () 
         frames: [[]],
       }),
     ).toBe("reasonFrameLevel");
+  });
+});
+
+// PA 批 4b Task 8 追加：upload 的文件列表——区块出入、行内编辑、base64 只读
+// 摘要、完整度、选取本机文件并入与超限提示；另有三条钉对话框非模态（Task 7
+// 不挂父窗口）下的行为——进行中按钮禁用、等待期间的编辑不被迟到结果覆盖、
+// 区块卸载后迟到结果不写回。选取通道经 vi.spyOn(UitestApi, "pickUploadFiles")
+// 打桩（带静态方法的类，不必替身整个模块）。
+describe("StepForm upload 文件列表（PA 批 4b）", () => {
+  const css = (selector: string) => [{ by: "css" as const, selector }];
+  const upload = (files: UitestUploadFile[]): UitestStep => ({
+    kind: "act",
+    action: "upload",
+    locators: css("#files"),
+    files,
+  });
+  const picked = {
+    files: [{ name: "p.bin", content: "QUJD", contentBase64: true }],
+    rejected: [],
+  };
+  const tenFiles = Array.from({ length: 10 }, (_, i) => ({
+    name: `f-${i}.txt`,
+    content: "x",
+  }));
+
+  const pickButton = () =>
+    screen.getByRole("button", { name: "选取本机文件" }) as HTMLButtonElement;
+  const toastTexts = () =>
+    vi.mocked(toast.error).mock.calls.map(([message]) => message);
+  /** 最新产物的 files（受控装配恒回灌 act 步——非 act 即装配有误） */
+  function filesOf(step: UitestStep) {
+    if (step.kind !== "act") throw new Error("expected act step");
+    return step.files;
+  }
+  /** 未决选取（= 对话框打开期间），由用例落定——落定放在 act 里
+   *  （team-library-panel「在途回滚窗口」用例同款写法） */
+  function pendingPick() {
+    let resolve!: (result: UitestUploadPickResult) => void;
+    let reject!: (error: Error) => void;
+    const promise = new Promise<UitestUploadPickResult>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it("切到 upload 出「上传文件」区块与两个入口；切离 upload 删掉 files 键", async () => {
+    const { last } = renderStepForm(upload([{ name: "a.txt", content: "hi" }]));
+    expect(screen.getByText("上传文件")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "添加文件" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "选取本机文件" })).toBeTruthy();
+    expect(screen.queryByLabelText("输入值")).toBeNull();
+    await selectOption(screen.getByLabelText("动作"), "click");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: css("#files"),
+    });
+    // 删的是键，不是留下 files: undefined（toEqual 分不出两者）
+    expect(last()).not.toHaveProperty("files");
+  });
+
+  it("从别的动作切到 upload：files 不带出空文件（完整度闸报缺少上传文件）", async () => {
+    const { last } = renderStepForm({
+      kind: "act",
+      action: "click",
+      locators: css("#files"),
+    });
+    await selectOption(screen.getByLabelText("动作"), "upload");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: css("#files"),
+    });
+    expect(last()).not.toHaveProperty("files");
+    expect(stepIncompleteReason(last())).toBe("reasonUploadFiles");
+  });
+
+  it("添加文件 → 一条空文件；改文件名 / MIME / 内容回写；MIME 清空不写键；移除后 files 为空数组", () => {
+    const { last } = renderStepForm(upload([]));
+    const expectFiles = (files: unknown[]) =>
+      expect(last()).toEqual({
+        kind: "act",
+        action: "upload",
+        locators: css("#files"),
+        files,
+      });
+    // 空列表不静默空白：出提示；添加后提示收起
+    expect(screen.getByText("还没有上传文件")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "添加文件" }));
+    expectFiles([{ name: "", content: "" }]);
+    expect(screen.queryByText("还没有上传文件")).toBeNull();
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "a.txt" },
+    });
+    fireEvent.change(screen.getByLabelText("MIME 类型（可选）"), {
+      target: { value: "text/plain" },
+    });
+    fireEvent.change(screen.getByLabelText("内容"), {
+      target: { value: "hi" },
+    });
+    expectFiles([{ name: "a.txt", mimeType: "text/plain", content: "hi" }]);
+    fireEvent.change(screen.getByLabelText("MIME 类型（可选）"), {
+      target: { value: "" },
+    });
+    expectFiles([{ name: "a.txt", content: "hi" }]);
+    // 删的是键，不是留下 mimeType: ""
+    expect(filesOf(last())?.[0]).not.toHaveProperty("mimeType");
+    fireEvent.click(
+      within(screen.getByTestId("upload-file-row")).getByRole("button", {
+        name: "移除",
+      }),
+    );
+    expectFiles([]);
+  });
+
+  it("base64 行不出内容文本框，出只读摘要（含字符数）", () => {
+    renderStepForm(
+      upload([{ name: "p.bin", content: "QUJD", contentBase64: true }]),
+    );
+    expect(screen.queryByLabelText("内容")).toBeNull();
+    expect(
+      screen.getByText(
+        "base64 内容（4 字符，由所选文件读取，只读；要手写内容请移除后重新添加）",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("完整度：缺 files → reasonUploadFiles；文件名空 → reasonUploadFileName；内容空 → reasonUploadFileContent；填好 → null；非 upload 恒 null", () => {
+    const click = {
+      kind: "act" as const,
+      action: "click" as const,
+      locators: css("#files"),
+    };
+    expect(stepIncompleteReason({ ...click, action: "upload" })).toBe(
+      "reasonUploadFiles",
+    );
+    expect(stepIncompleteReason(upload([]))).toBe("reasonUploadFiles");
+    // 文件名按 trim 后判空
+    expect(stepIncompleteReason(upload([{ name: "  ", content: "hi" }]))).toBe(
+      "reasonUploadFileName",
+    );
+    expect(stepIncompleteReason(upload([{ name: "a.txt", content: "" }]))).toBe(
+      "reasonUploadFileContent",
+    );
+    // 全体先查文件名、再查内容：前一个缺内容、后一个缺文件名 → 报文件名
+    expect(
+      stepIncompleteReason(
+        upload([
+          { name: "a.txt", content: "" },
+          { name: " ", content: "x" },
+        ]),
+      ),
+    ).toBe("reasonUploadFileName");
+    expect(
+      stepIncompleteReason(upload([{ name: "a.txt", content: "hi" }])),
+    ).toBeNull();
+    // 内容不 trim：纯空白也是合法内容（与驱动的判空一致）
+    expect(
+      stepIncompleteReason(upload([{ name: "a.txt", content: "  " }])),
+    ).toBeNull();
+    expect(stepIncompleteReason(click)).toBeNull();
+    expect(stepIncompleteReason({ kind: "goto", url: "/x" })).toBeNull();
+  });
+
+  it("选取本机文件：返回的文件并入 files", async () => {
+    vi.spyOn(UitestApi, "pickUploadFiles").mockResolvedValueOnce(picked);
+    const { last } = renderStepForm(upload([{ name: "a.txt", content: "hi" }]));
+    fireEvent.click(pickButton());
+    // findAllBy 命中一个就返回——已有的一行不等并入，故用 waitFor 等到两行
+    await waitFor(() =>
+      expect(screen.getAllByLabelText("文件名")).toHaveLength(2),
+    );
+    expect(filesOf(last())).toEqual([
+      { name: "a.txt", content: "hi" },
+      picked.files[0],
+    ]);
+  });
+
+  it("选取被拒（tooLarge / unreadable）→ toast 指名文件，不改步骤", async () => {
+    vi.spyOn(UitestApi, "pickUploadFiles").mockResolvedValueOnce({
+      files: [],
+      rejected: [
+        { name: "p.bin", reason: "tooLarge" },
+        { name: "q.txt", reason: "unreadable" },
+      ],
+    });
+    const { produced } = renderStepForm(
+      upload([{ name: "a.txt", content: "hi" }]),
+    );
+    fireEvent.click(pickButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    // 上限数字千分位显示（96,000 而不是 96000）
+    expect(toastTexts()).toEqual([
+      "「p.bin」超过单文件上限（原始内容最多 96,000 字节），未加入",
+      "「q.txt」读取失败，未加入",
+    ]);
+    expect(produced).toEqual([]);
+  });
+
+  it("IPC 失败 → toast 失败文案", async () => {
+    vi.spyOn(UitestApi, "pickUploadFiles").mockRejectedValueOnce(
+      new Error("boom"),
+    );
+    renderStepForm(upload([]));
+    fireEvent.click(pickButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toastTexts()).toEqual(["选取文件失败：boom"]);
+  });
+
+  it("放不进这一步的文件 toast 指名，其余照常并入", async () => {
+    const stepFull =
+      "放不进这一步（每步最多 10 个文件、内容合计最多 256,000 字符），未加入";
+    // 已 10 个：再选一个放不下，步骤不动
+    vi.spyOn(UitestApi, "pickUploadFiles").mockResolvedValueOnce({
+      files: picked.files,
+      rejected: [],
+    });
+    const full = renderStepForm(upload(tenFiles));
+    fireEvent.click(pickButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toastTexts()).toEqual([`「p.bin」${stepFull}`]);
+    expect(full.produced).toEqual([]);
+    cleanup();
+    // 9 个：一次选两个——第一个并入、第二个放不下（放不下的不拖累其前的）
+    const q = { name: "q.bin", content: "QUJD", contentBase64: true };
+    vi.spyOn(UitestApi, "pickUploadFiles").mockResolvedValueOnce({
+      files: [...picked.files, q],
+      rejected: [],
+    });
+    const { last } = renderStepForm(upload(tenFiles.slice(0, 9)));
+    fireEvent.click(pickButton());
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
+    expect(toastTexts()[1]).toEqual(`「q.bin」${stepFull}`);
+    expect(filesOf(last())).toEqual([...tenFiles.slice(0, 9), picked.files[0]]);
+  });
+
+  it("选取进行中『选取本机文件』按钮禁用；结束后恢复", async () => {
+    // 对话框打开期间再点会叠开第二个对话框（非模态）——进行中禁用；成功与
+    // 失败两条落定路径都要恢复
+    const settled = pendingPick();
+    const failed = pendingPick();
+    vi.spyOn(UitestApi, "pickUploadFiles")
+      .mockReturnValueOnce(settled.promise)
+      .mockReturnValueOnce(failed.promise);
+    renderStepForm(upload([]));
+    fireEvent.click(pickButton());
+    expect(pickButton().disabled).toBe(true);
+    await act(async () => {
+      settled.resolve({ files: [], rejected: [] });
+    });
+    expect(pickButton().disabled).toBe(false);
+    fireEvent.click(pickButton());
+    expect(pickButton().disabled).toBe(true);
+    await act(async () => {
+      failed.reject(new Error("boom"));
+    });
+    expect(pickButton().disabled).toBe(false);
+    expect(toastTexts()).toEqual(["选取文件失败：boom"]);
+  });
+
+  it("已有 10 个文件 → 不出现『添加文件』按钮，『选取本机文件』仍在", () => {
+    renderStepForm(upload(tenFiles));
+    expect(screen.queryByRole("button", { name: "添加文件" })).toBeNull();
+    expect(pickButton().disabled).toBe(false);
+  });
+
+  it("选取进行中步骤被改（改名 / 删文件）→ 落定时并入最新列表，等待期间的编辑不被覆盖", async () => {
+    const pending = pendingPick();
+    vi.spyOn(UitestApi, "pickUploadFiles").mockReturnValue(pending.promise);
+    const { last } = renderStepForm(
+      upload([
+        { name: "a.txt", content: "hi" },
+        { name: "b.txt", content: "yo" },
+      ]),
+    );
+    fireEvent.click(pickButton());
+    // 对话框打开期间回到表单：改第一个的文件名、移除第二个
+    fireEvent.change(screen.getAllByLabelText("文件名")[0], {
+      target: { value: "renamed.txt" },
+    });
+    fireEvent.click(
+      within(screen.getAllByTestId("upload-file-row")[1]).getByRole("button", {
+        name: "移除",
+      }),
+    );
+    await act(async () => {
+      pending.resolve(picked);
+    });
+    expect(screen.getAllByLabelText("文件名")).toHaveLength(2);
+    expect(filesOf(last())).toEqual([
+      { name: "renamed.txt", content: "hi" },
+      picked.files[0],
+    ]);
+  });
+
+  it("选取进行中区块卸载（切走动作）→ 落定后不写回", async () => {
+    const pending = pendingPick();
+    vi.spyOn(UitestApi, "pickUploadFiles").mockReturnValue(pending.promise);
+    const { produced } = renderStepForm(
+      upload([{ name: "a.txt", content: "hi" }]),
+    );
+    fireEvent.click(pickButton());
+    // 对话框打开期间把动作切走——上传区块随之卸载
+    await selectOption(screen.getByLabelText("动作"), "click");
+    await act(async () => {
+      pending.resolve(picked);
+    });
+    // 只有切动作那一次产出；迟到结果既不写回也不 toast
+    expect(produced).toEqual([
+      { kind: "act", action: "click", locators: css("#files") },
+    ]);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 });

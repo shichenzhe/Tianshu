@@ -36,10 +36,15 @@
  *   （switchExpectMatcher）；wait 切到非 selector 态照 locators 的既有
  *   口径清（switchWaitTarget 清键表）。判据单份在 lib/frames-usage.ts。
  * - PA 批 4a Task 8（2026-12-12，动作面）：动作枚举改引 core 的
- *   ACT_ACTIONS（11 项，单份）；drag 的目标定位链 step.to——切到 drag 带出
- *   一条空 css hint、切离 drag 删键（switchActAction），ActForm 仅 drag 步
- *   出 DragTargetField（第二个 LocatorChainEditor，可编辑、可拾取——
+ *   ACT_ACTIONS（单份）；drag 的目标定位链 step.to——切到 drag 带出一条空
+ *   css hint、切离 drag 删键（switchActAction），ActForm 仅 drag 步出
+ *   DragTargetField（第二个 LocatorChainEditor，可编辑、可拾取——
  *   onPick 第二参 "to"），完整度另查 dragTargetReason。
+ * - PA 批 4b Task 8（2026-12-15，上传）：ActForm 在 DragTargetField 之后为
+ *   upload 步挂上传文件列表区块（UploadFilesField——手写文件、「选取本机
+ *   文件」并入，两个上限在那边收口），完整度另查 uploadFilesReason；
+ *   switchActAction 切到 upload 不带出空文件（完整度闸报
+ *   reasonUploadFiles），切离 upload 连同 to 一起删 files 键。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
@@ -70,6 +75,7 @@ import {
 } from "../../lib/frames-usage";
 import { hintValueOf, LocatorChainEditor } from "./locator-chain-editor";
 import { FramePathEditor } from "./frame-path-editor";
+import { UploadFilesField, uploadFilesReason } from "./upload-files-field";
 // 批7 块表单子列表内核（与 steps-editor 循环 import：双方均函数声明组件，
 // 绑定仅渲染期解引，ESM live binding 安全——见 steps-editor 头注）
 import { StepListEditor } from "./steps-editor";
@@ -181,7 +187,10 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * lib/frames-usage.ts。PA 批 4a Task 8：act 分支在源定位链之后另查 drag
  * 的目标定位链（dragTargetReason——to 缺/空链 reasonDragTo、目标 hint 值空
  * reasonLocatorValue；非 drag 恒过）；act 的 scroll 进 frame 后闸照查
- * frames。批7 R3 裁定：
+ * frames。PA 批 4b Task 8：act 分支在 drag 目标链之后另查 upload 的文件
+ * 列表（uploadFilesReason——无文件 reasonUploadFiles、文件名空
+ * reasonUploadFileName、内容空 reasonUploadFileContent；非 upload 恒过）。
+ * 批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
  */
@@ -195,6 +204,9 @@ export function stepIncompleteReason(step: UitestStep): string | null {
       // PA 批 4a：drag 的目标定位链（非 drag 恒 null）
       const targetReason = dragTargetReason(step);
       if (targetReason !== null) return targetReason;
+      // PA 批 4b：upload 的文件列表（非 upload 恒 null）
+      const uploadReason = uploadFilesReason(step);
+      if (uploadReason !== null) return uploadReason;
       // PA 批 3：frames 只在闸看管的形态查（act 恒查——PA 批 4a 起含 scroll）
       return framesGuardedByGate(step)
         ? frameIncompleteReason(step.frames)
@@ -448,7 +460,7 @@ function expectArgFields(
 /** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致）；
  *  批7 对齐 schema zod 枚举全集：expect 11 项（含 EN4 五属性态 attr/
  *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）。
- *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份，11 项） */
+ *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份） */
 const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "text",
   "visible",
@@ -585,12 +597,19 @@ function GotoForm({ step, onChange }: { step: GotoStep; onChange: StepSink }) {
   );
 }
 
-/** PA 批 4a：act.action 切换产物——frames 一律保留（scroll 也进 frame）；切到
- *  drag 带出一条空的 css 目标 hint（表单立刻可编辑、完整度闸拦得住），切离
- *  drag 删掉 to 键（to 只属于 drag——schema 拒收非 drag 带 to）；value 等
- *  其余键照旧不动（照 switchWaitTarget 的 withOptionalKey 删键写法） */
+/** PA 批 4a：act.action 切换产物——frames 一律保留（scroll 也进 frame）。PA 批
+ *  4b：files 只属于 upload——先删（切离 upload 删键，schema 拒收非 upload 带
+ *  files；切到 upload 时 step 本就不带，也不带出空文件——完整度闸报
+ *  reasonUploadFiles，区块里手动添加或选取）。切到 drag 带出一条空的 css
+ *  目标 hint（表单立刻可编辑、完整度闸拦得住），切离 drag 删掉 to 键（to
+ *  只属于 drag——schema 拒收非 drag 带 to）；value 等其余键照旧不动（照
+ *  switchWaitTarget 的 withOptionalKey 删键写法） */
 function switchActAction(step: ActStep, action: ActStep["action"]): ActStep {
-  const next: ActStep = { ...step, action };
+  const next: ActStep = withOptionalKey(
+    { ...step, action },
+    "files",
+    undefined,
+  );
   if (action === "drag") {
     return step.to === undefined
       ? { ...next, to: [{ by: "css", selector: "" }] }
@@ -687,6 +706,9 @@ function ActForm({
           onChange={onChange}
           {...(onPick !== undefined ? { onPick } : {})}
         />
+      )}
+      {step.action === "upload" && (
+        <UploadFilesField step={step} onChange={onChange} />
       )}
       {formShowsFrameBlock(step) && (
         <FramePathField step={step} onChange={onChange} />

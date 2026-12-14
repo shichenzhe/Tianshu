@@ -55,7 +55,7 @@
  *   立即失败不进窗；不定向（locators 与 frames 皆空）照旧零新增调用；
  * - PA 批 4a（Task 7，2026-12-12）：uitest_act 增 to / toRef（drag 的目标
  *   定位链——to 直供，toRef 按 ref 折算）；源与目标须在同一 frame（跨
- *   frame 暂不支持）；动作枚举改引 core 的 ACT_ACTIONS（11 项）；
+ *   frame 暂不支持）；动作枚举改引 core 的 ACT_ACTIONS；
  * - PA 批 4a 终审修复波（2026-12-12）：源按 ref 的 drag 而驱动报「拖拽
  *   目标定位链未命中」时，失败后缀改谈目标（重拍后换 toRef，或改用 to
  *   直供）——按 ref 的通用后缀谈的是源的 ref；其余失败后缀逐字不变。
@@ -96,12 +96,15 @@ import { z } from "zod";
 import {
   ACT_ACTIONS,
   ariaToLocatorChain,
+  assertOmittedUploadsKept,
+  backfillOmittedUploads,
   baselineFileName,
   FRAME_PATH_MAX_DEPTH,
   firstMatchedLocator,
   frameKeyOfRef,
   makePlaywrightDriver,
   mergeVars,
+  omittedUploadAt,
   parseAriaSnapshot,
   parseCaseConfig,
   parseSteps,
@@ -109,6 +112,11 @@ import {
   runTestSteps,
   serializeCaseConfig,
   serializeSteps,
+  uitestUploadFilesSchema,
+  UPLOAD_CONTENT_OMITTED,
+  UPLOAD_FILE_CONTENT_MAX,
+  UPLOAD_MAX_FILES,
+  UPLOAD_STEP_CONTENT_MAX,
   type ActAction,
   type AriaElement,
   type FramePath,
@@ -121,6 +129,7 @@ import {
   type UitestCaseConfig,
   type UitestDriver,
   type UitestStep,
+  type UitestUploadFile,
   type VisualContext,
 } from "@tianshu/core";
 import { assertUrl } from "../../security/assert-url";
@@ -454,6 +463,31 @@ function monthDay(): string {
   ).padStart(2, "0")}`;
 }
 
+/** 更新模式的既有步骤（PA 批 4b Task 4）：哨兵回填与内容保全的来源。
+ *  stepsJson 非字符串（替身行可缺该键）或解析失败都按「既有用例没有步骤」
+ *  处理——回填对不上、保全无可保全，都不另抛解析错 */
+function parseExistingSteps(stepsJson: string | undefined): UitestStep[] {
+  if (typeof stepsJson !== "string") return [];
+  try {
+    return parseSteps(stepsJson);
+  } catch {
+    return [];
+  }
+}
+
+/** 更新模式保存前的回填与保全（PA 批 4b Task 4）：先把哨兵文件按同位步、
+ *  同文件序号从既有用例取回内容，再做保全校验——校验看的是回填之后的
+ *  结果（不先回填，哨兵会被当成「长内容被改写」）；对不上、被改写都抛
+ *  Error 指明位置与出路。返回回填后的步骤 */
+function restoredSteps(
+  steps: UitestStep[],
+  existing: UitestStep[],
+): UitestStep[] {
+  const backfilled = backfillOmittedUploads(steps, existing);
+  assertOmittedUploadsKept(backfilled, existing);
+  return backfilled;
+}
+
 /**
  * 捕获模式视觉 ctx（台账裁定 T2 Ruling，save_case 同步验证重放注入）：
  * loadBaseline 读真基线文件（P2-1 修）——update 模式文件在（stepsJson 未
@@ -631,6 +665,9 @@ const framePathToolSchema = z
 /** frames 入参的参数说明（PA 批 3 Task 4）：act/extract/expect 三个工具共用
  *  一份文案；层数上限取 FRAME_PATH_MAX_DEPTH（与校验同一常量） */
 const FRAMES_PARAM_DESCRIPTION = `所在 frame 的路径：外层→内层，每层一条指向 iframe 元素的定位链（最多 ${FRAME_PATH_MAX_DEPTH} 层）；缺省主 frame`;
+/** files 入参的参数说明（PA 批 4b Task 4；uitest_act 的 upload 专用）：个数
+ *  与内容上限取 upload.ts 的三个常量（与校验同一来源） */
+const FILES_PARAM_DESCRIPTION = `仅 upload：要上传的文件数组（1–${UPLOAD_MAX_FILES} 个），每项 { name（纯文件名，含扩展名）, mimeType?（不给则浏览器按扩展名推断）, content（文件内容全文；contentBase64=true 时为 base64）, contentBase64? }；单个文件 content ≤ ${UPLOAD_FILE_CONTENT_MAX} 字符、一步合计 ≤ ${UPLOAD_STEP_CONTENT_MAX} 字符`;
 
 /** 步骤对象的 frames 落键口径（PA 批 3 Task 4）：非空数组才落——空数组
  *  （= 主 frame）与缺省都返回 undefined，步骤对象不写 frames 键（不带
@@ -715,6 +752,42 @@ function isFramePathUnknown(el: AriaElement): boolean {
   );
 }
 
+/** uitest_act 的入参面（PA 批 4b Task 4 提到模块级）：入参搭配检查
+ *  （dragParamIssue / uploadParamIssue）、drag 目标解析（dragTargetOf）与
+ *  步骤组装（buildActStep）共用；files 仅 upload 可带 */
+interface ActToolArgs {
+  action: ActAction;
+  ref?: string;
+  locators?: LocatorChain;
+  frames?: FramePath;
+  value?: string;
+  timeoutMs?: number;
+  to?: LocatorChain;
+  toRef?: string;
+  files?: UitestUploadFile[];
+}
+
+/** act 步骤对象（PA 批 4b Task 4 提到模块级）：键序照步骤 schema 的登记序
+ *  （kind, action, locators, to, frames, files, value, timeoutMs），没有的
+ *  键不落——不带 to / frames / files 的步骤与此前逐键同形 */
+function buildActStep(
+  args: ActToolArgs,
+  locators: LocatorChain,
+  frames: FramePath | undefined,
+  to: LocatorChain | undefined,
+): ActStep {
+  return {
+    kind: "act",
+    action: args.action,
+    locators,
+    ...(to !== undefined ? { to } : {}),
+    ...(frames !== undefined ? { frames } : {}),
+    ...(args.files !== undefined ? { files: args.files } : {}),
+    ...(args.value !== undefined ? { value: args.value } : {}),
+    ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
+  };
+}
+
 /** 按 ref 取到的定位目标（PA 批 4a）：act 的源 ref 与 drag 的 toRef 共用
  *  （refTargetOf 的产物）；frames 已过 scopedFrames（空数组与缺省同为
  *  undefined = 主 frame）；失败臂是 TargetFailure */
@@ -725,11 +798,9 @@ type RefTarget =
 /** drag 的 to / toRef 入参搭配检查（PA 批 4a）：跨字段约束 zod 表达不了，
  *  execute 在查 aria 表之前判——非 drag 带目标参数不静默忽略，drag 缺
  *  目标或两者同给也在这里拒绝；无问题返回 null */
-function dragParamIssue(args: {
-  action: ActAction;
-  to?: LocatorChain;
-  toRef?: string;
-}): string | null {
+function dragParamIssue(
+  args: Pick<ActToolArgs, "action" | "to" | "toRef">,
+): string | null {
   const hasTo = args.to !== undefined;
   const hasToRef = args.toRef !== undefined;
   if (args.action !== "drag") {
@@ -739,6 +810,27 @@ function dragParamIssue(args: {
     return "drag 需要 to（目标定位链）或 toRef（目标 ref）之一";
   }
   return hasTo && hasToRef ? "drag 的 to 与 toRef 只给一个" : null;
+}
+
+/** upload 的 files 入参搭配检查（PA 批 4b Task 4）：与 dragParamIssue 同理
+ *  ——非 upload 带 files 不静默忽略，upload 缺 files 指名要什么；files 里
+ *  混进修复 prompt 的省略哨兵也在这里拒：真实内容没有交到模型手上，照
+ *  执行页面上会多出一个内容是哨兵串的假文件，所以不执行、不进轨迹，并
+ *  指明保存时怎么把哨兵交回 uitest_save_case；无问题返回 null */
+function uploadParamIssue(
+  args: Pick<ActToolArgs, "action" | "files">,
+): string | null {
+  if (args.action !== "upload") {
+    return args.files !== undefined ? "只有 upload 动作可以使用 files" : null;
+  }
+  if (args.files === undefined) {
+    return "upload 需要 files（1–10 个文件，内容内联给出）";
+  }
+  const sentinel = args.files.findIndex(
+    (file) => file.content === UPLOAD_CONTENT_OMITTED,
+  );
+  if (sentinel === -1) return null;
+  return `上传内容不能是修复 prompt 的省略哨兵 ${UPLOAD_CONTENT_OMITTED}（第 ${sentinel + 1} 个文件）——真实内容没有交到你手上，这一步没有执行：复现时跳过它；保存时把哨兵原样写进 steps 的同一步、同一文件位，uitest_save_case 会从既有用例回填`;
 }
 
 /** drag 的目标定位链（PA 批 4a；dragTargetOf 的产物）：to 缺省 = 没带目标
@@ -1038,22 +1130,14 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     },
   };
 
-  const act: ToolDefinition<{
-    action: ActStep["action"];
-    ref?: string;
-    locators?: LocatorChain;
-    frames?: FramePath;
-    value?: string;
-    timeoutMs?: number;
-    to?: LocatorChain;
-    toRef?: string;
-  }> = {
+  const act: ToolDefinition<ActToolArgs> = {
     name: "uitest_act",
     description:
       `在测试页执行动作（${ACT_ACTIONS.join("/")}）；ref 来自此前的 ` +
       "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链" +
       "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）" +
-      "；drag 须给 to 或 toRef（目标与源须在同一 frame）",
+      "；drag 须给 to 或 toRef（目标与源须在同一 frame）" +
+      "；upload 须给 files（文件内容内联给出——文本放 content，二进制放 base64 并置 contentBase64=true；不读本机文件）",
     parameters: z.object({
       action: z.enum(ACT_ACTIONS),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
@@ -1075,12 +1159,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .describe(
           "drag 的目标 ref（快照元素 ref，须与源在同一 frame；源直供 locators + frames 时按文本比对，frames 须与快照折算出的 frame 路径写法一致）",
         ),
+      files: uitestUploadFilesSchema
+        .optional()
+        .describe(FILES_PARAM_DESCRIPTION),
     }),
     kind: "write",
     execute: async (ctx, args) => {
       const s = resolveSession(ctx);
       if (!s.ok) return s.result;
-      const issue = dragParamIssue(args);
+      const issue = dragParamIssue(args) ?? uploadParamIssue(args);
       if (issue !== null) return fail(issue);
       let locators: LocatorChain;
       let frames: FramePath | undefined;
@@ -1104,15 +1191,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       }
       const target = dragTargetOf(s.sessionId, args, frames);
       if (!target.ok) return target.result;
-      const step: ActStep = {
-        kind: "act",
-        action: args.action,
-        locators,
-        ...(target.to !== undefined ? { to: target.to } : {}),
-        ...(frames !== undefined ? { frames } : {}),
-        ...(args.value !== undefined ? { value: args.value } : {}),
-        ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
-      };
+      const step = buildActStep(args, locators, frames, target.to);
       try {
         await makePlaywrightDriver(s.page).act(step);
       } catch (cause) {
@@ -1390,7 +1469,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "带 caseId 为更新模式（最近 run failed → triggerType=heal 自愈）。显式 steps 六 kind：" +
       "goto/act/extract/expect/wait/screenshot——wait for:timeout 时 timeoutMs 需大于 ms。" +
       "expect matcher:screenshot=与基线像素比对（首跑无基线自动捕获为基线）；" +
-      "保存时自动导出会话登录态铸/刷新凭据（credentialName 可自定义凭据名，空登录态跳过）",
+      "保存时自动导出会话登录态铸/刷新凭据（credentialName 可自定义凭据名，空登录态跳过）" +
+      `；修复 prompt 里被省略的上传内容照抄哨兵 ${UPLOAD_CONTENT_OMITTED}——更新模式按步序号 + 文件序号从既有用例回填（新建模式拒收），不要编造内容，也不要删改这些上传步`,
     parameters: z.object({
       name: z.string().describe("用例名"),
       description: z.string().optional(),
@@ -1402,7 +1482,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       steps: z
         .array(z.record(z.string(), z.unknown()))
         .optional()
-        .describe("显式步骤数组（结构经 core zod schema 单份校验）"),
+        .describe(
+          "显式步骤数组（结构经 core zod schema 单份校验）；修复 prompt 里被省略的上传内容照抄哨兵，更新模式保存时从既有用例回填",
+        ),
       credentialName: z
         .string()
         .optional()
@@ -1454,7 +1536,16 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       } else if (args.configJson === null) {
         configJsonPatch = null;
       }
-      const stepsJson = serializeSteps(steps);
+      // PA 批 4b Task 4：修复 prompt 里被省略的上传内容以哨兵形态回到 steps
+      // ——新建模式没有可回填的既有用例，拒收并指明位置（更新模式的回填
+      // 在判完 triggerType 之后，见下）
+      const omittedAt = omittedUploadAt(steps);
+      if (args.caseId === undefined && omittedAt !== null) {
+        return fail(
+          `新建用例的上传内容不能是修复 prompt 的省略哨兵 ${UPLOAD_CONTENT_OMITTED}（${omittedAt}）——新建没有可回填的既有用例，请给出真实内容`,
+        );
+      }
+      let stepsJson = serializeSteps(steps);
       if (ctx.userId === undefined || ctx.workspaceId === undefined) {
         return fail("缺少用户/工作空间上下文——无法保存 uitest 用例");
       }
@@ -1493,6 +1584,17 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           // steps 修不了，不误标 heal；== null 兼 null/undefined 双缺省
           if (last?.status === "failed" && last.error == null) {
             triggerType = "heal";
+          }
+          // PA 批 4b Task 4：哨兵回填与内容保全——对不上或被改写就抛，经
+          // 下方 catch 收作「保存用例失败: …」（此时凭据与用例都还没写）。
+          // 落库、run 快照、验证重放三处用的都是回填后的内容：验证重放
+          // 吃的是 steps 数组而不是 stepsJson，所以两个都回写
+          if (omittedAt !== null || triggerType === "heal") {
+            steps = restoredSteps(
+              steps,
+              parseExistingSteps(existing.stepsJson),
+            );
+            stepsJson = serializeSteps(steps);
           }
           // vault：就地刷新（id 不变——共享凭据一处重录多用例生效）或
           // 新铸回写 credentialId，两分支落位均清 relPath 残留（终审 I1

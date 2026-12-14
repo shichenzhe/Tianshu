@@ -55,10 +55,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ACT_ACTIONS,
+  HEAL_UPLOAD_CONTENT_LIMIT,
   isToolError,
+  serializeSteps,
   toolResultText,
+  UPLOAD_CONTENT_OMITTED,
   type UitestDriver,
   type UitestStep,
+  type UitestUploadFile,
 } from "@tianshu/core";
 import { PNG } from "pngjs";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
@@ -125,7 +129,7 @@ const ARIA_SAMPLE = [
   '- textbox "用户名" [ref=e6]',
 ].join("\n");
 
-/** locator mock：count/click 等十一动作 + innerText/inputValue + ariaSnapshot */
+/** locator mock：count/click 等动作方法 + innerText/inputValue + ariaSnapshot */
 function makeLocator(
   o: { count?: number; text?: string; value?: string; snapshot?: string } = {},
 ) {
@@ -140,6 +144,7 @@ function makeLocator(
     check: vi.fn(async () => {}),
     uncheck: vi.fn(async () => {}),
     dragTo: vi.fn(async () => {}),
+    setInputFiles: vi.fn(async () => {}),
     innerText: vi.fn(async () => o.text ?? ""),
     inputValue: vi.fn(async () => o.value ?? ""),
     ariaSnapshot: vi.fn(async () => o.snapshot ?? ""),
@@ -393,7 +398,7 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
     }
   });
 
-  it("PA 批 4a：uitest_act 的 action 枚举 = ACT_ACTIONS 全集（11 项），其余动作值拒收", () => {
+  it("PA 批 4a：uitest_act 的 action 枚举 = ACT_ACTIONS 全集（12 项），其余动作值拒收", () => {
     const { byName } = makeHarness();
     const schema = byName("uitest_act").parameters as {
       safeParse(input: unknown): { success: boolean };
@@ -3473,5 +3478,368 @@ describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => 
     );
     // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
     expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
+  });
+});
+
+// PA 批 4b Task 4：uitest_act 的 upload——files 的搭配检查、参数面、哨兵拒绝、轨迹。
+describe("PA 批 4b：uitest_act 的 upload", () => {
+  const files = [
+    { name: "a.csv", mimeType: "text/csv", content: "x,y\n" },
+    {
+      name: "p.png",
+      content: Buffer.from([137, 80, 78, 71]).toString("base64"),
+      contentBase64: true,
+    },
+  ];
+  const css = (selector: string) => [{ by: "css" as const, selector }];
+
+  /** 开过页的装配（uitest_act 要有活跃会话页） */
+  async function openedHarness() {
+    const harness = makeHarness();
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    return harness;
+  }
+
+  it("upload 直供 locators + files → setInputFiles 收到解码后的 payload", async () => {
+    const harness = await openedHarness();
+    const out = await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "upload", locators: css("#files"), files });
+    expect(toolResultText(out)).toBe("已执行 upload");
+    expect(harness.page.cssLocator.setInputFiles).toHaveBeenCalledWith([
+      {
+        name: "a.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from("x,y\n", "utf8"),
+      },
+      { name: "p.png", buffer: Buffer.from([137, 80, 78, 71]) },
+    ]);
+  });
+
+  it("upload 按 ref + files → 落在 role 定位上，回喂带 ref", async () => {
+    const harness = await openedHarness();
+    await harness.byName("uitest_snapshot").execute(CTX, {});
+    const out = await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "upload", ref: "e5", files });
+    expect(toolResultText(out)).toBe("已执行 upload（ref e5）");
+    expect(harness.page.getByRole).toHaveBeenCalledWith("button", {
+      name: "登录",
+    });
+    expect(harness.page.roleLocator.setInputFiles).toHaveBeenCalledTimes(1);
+    expect(harness.page.cssLocator.setInputFiles).not.toHaveBeenCalled();
+  });
+
+  it("upload 不带 files → fail『upload 需要 files…』；click 带 files → fail『只有 upload 动作可以使用 files』；都没执行", async () => {
+    const harness = await openedHarness();
+    const act = harness.byName("uitest_act");
+    const missing = await act.execute(CTX, {
+      action: "upload",
+      locators: css("#files"),
+    });
+    expect(isToolError(missing)).toBe(true);
+    expect(toolResultText(missing)).toContain(
+      "upload 需要 files（1–10 个文件，内容内联给出）",
+    );
+    const extra = await act.execute(CTX, {
+      action: "click",
+      locators: css("#files"),
+      files,
+    });
+    expect(isToolError(extra)).toBe(true);
+    expect(toolResultText(extra)).toContain("只有 upload 动作可以使用 files");
+    expect(harness.page.cssLocator.setInputFiles).not.toHaveBeenCalled();
+    expect(harness.page.cssLocator.click).not.toHaveBeenCalled();
+  });
+
+  it("files 的参数面：11 个 / 单文件超 128,000 / 非法 base64 / name 含斜杠 → `parameters.safeParse` 不通过；合法的通过", () => {
+    const { byName } = makeHarness();
+    const schema = byName("uitest_act").parameters as {
+      safeParse(input: unknown): { success: boolean };
+    };
+    const base = { action: "upload", locators: css("#files") };
+    expect(schema.safeParse({ ...base, files }).success).toBe(true);
+    const rejected: Array<[string, unknown]> = [
+      [
+        "11 个",
+        Array.from({ length: 11 }, (_, i) => ({
+          name: `f${i}.txt`,
+          content: "x",
+        })),
+      ],
+      ["单文件超 128,000", [{ name: "big.txt", content: "x".repeat(128_001) }]],
+      [
+        "非法 base64",
+        [{ name: "p.png", content: "not base64!", contentBase64: true }],
+      ],
+      ["name 含斜杠", [{ name: "dir/a.csv", content: "x,y\n" }]],
+    ];
+    for (const [label, bad] of rejected) {
+      expect(schema.safeParse({ ...base, files: bad }).success, label).toBe(
+        false,
+      );
+    }
+  });
+
+  it("files 含省略哨兵 → fail 指名第几个文件；未执行、不进轨迹", async () => {
+    const harness = await openedHarness();
+    await harness
+      .byName("uitest_act")
+      .execute(CTX, { action: "click", locators: css("#go") });
+    // 哨兵放在第 2 个文件位——文案里的序号须跟着文件位走
+    const out = await harness.byName("uitest_act").execute(CTX, {
+      action: "upload",
+      locators: css("#files"),
+      files: [
+        { name: "a.csv", content: "x,y\n" },
+        { name: "b.csv", content: UPLOAD_CONTENT_OMITTED },
+      ],
+    });
+    expect(isToolError(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      `上传内容不能是修复 prompt 的省略哨兵 ${UPLOAD_CONTENT_OMITTED}（第 2 个文件）——真实内容没有交到你手上，这一步没有执行：复现时跳过它；保存时把哨兵原样写进 steps 的同一步、同一文件位，uitest_save_case 会从既有用例回填`,
+    );
+    expect(harness.page.cssLocator.setInputFiles).not.toHaveBeenCalled();
+    await harness.byName("uitest_save_case").execute(CTX, { name: "t" });
+    const saved = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    ) as UitestStep[];
+    // 轨迹里只有 goto 与那次合法的 click——带哨兵的 upload 没进轨迹
+    expect(
+      saved.map((step) => (step.kind === "act" ? step.action : step.kind)),
+    ).toEqual(["goto", "click"]);
+  });
+
+  it("轨迹里的 upload 步带 files", async () => {
+    const harness = await openedHarness();
+    // value / timeoutMs 与 upload 无关，带上只为钉键序（files 须排在两者之前）
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "upload",
+      locators: css("#files"),
+      files,
+      value: "x",
+      timeoutMs: 300,
+    });
+    await harness.byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = JSON.parse(
+      harness.repo.createCase.mock.calls[0][0].stepsJson,
+    ) as UitestStep[];
+    expect(steps[steps.length - 1]).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: css("#files"),
+      files,
+      value: "x",
+      timeoutMs: 300,
+    });
+    // 键序照步骤 schema 的登记序——与 parseSteps 产物同序，轨迹直接序列化
+    // 与回读再序列化的文本才一致
+    expect(Object.keys(steps[steps.length - 1])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "files",
+      "value",
+      "timeoutMs",
+    ]);
+  });
+});
+
+// PA 批 4b Task 4：uitest_save_case 的哨兵回填与内容保全。
+describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
+  /** 超过省略阈值的文本内容——修复 prompt 里会被换成哨兵 */
+  const LONG = "L".repeat(HEAL_UPLOAD_CONTENT_LIMIT + 1);
+  const file = (content: string, name = "a.csv"): UitestUploadFile => ({
+    name,
+    content,
+  });
+  const LONG_FILE = file(LONG);
+  const SENTINEL = file(UPLOAD_CONTENT_OMITTED);
+  const upload = (...files: UitestUploadFile[]): UitestStep => ({
+    kind: "act",
+    action: "upload",
+    locators: [{ by: "css", selector: "#files" }],
+    files,
+  });
+  const goto: UitestStep = { kind: "goto", url: "https://example.com/" };
+  /** 既有用例行（stepsJson 必带）；heal=true 时最近一次 run 是 failed */
+  function harnessWith(existing: UitestStep[], heal = false) {
+    const repo = makeRepoMock();
+    repo.getCase.mockResolvedValue({
+      id: 12,
+      name: "旧名",
+      centralId: null,
+      credentialId: null,
+      storageStateRelPath: null,
+      stepsJson: serializeSteps(existing),
+    });
+    if (heal) repo.lastRunOfCase.mockResolvedValue({ id: 9, status: "failed" });
+    return makeHarness({ repo });
+  }
+  /** 装配照「更新模式 heal 判定（R10）」那条：先开页再保存 */
+  async function openThenSave(
+    harness: ReturnType<typeof makeHarness>,
+    args: Record<string, unknown>,
+  ) {
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    return harness.byName("uitest_save_case").execute(CTX, args);
+  }
+
+  it("新建模式 + 显式 steps 带哨兵 → fail 指名位置；createCase 未调", async () => {
+    const harness = makeHarness();
+    const out = await openThenSave(harness, {
+      name: "新",
+      steps: [goto, upload(SENTINEL)],
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      `新建用例的上传内容不能是修复 prompt 的省略哨兵 ${UPLOAD_CONTENT_OMITTED}（第 2 步的第 1 个文件）`,
+    );
+    expect(harness.repo.createCase).not.toHaveBeenCalled();
+  });
+
+  it("更新模式：哨兵按步序号 + 文件序号从既有用例回填；落库、run 快照与验证重放用的都是原内容", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)]);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [goto, upload(SENTINEL)],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    const restored = serializeSteps([goto, upload(LONG_FILE)]);
+    expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(restored);
+    expect(harness.repo.createRun.mock.calls[0][0].stepsSnapshotJson).toBe(
+      restored,
+    );
+    expect(harness.ephemeralPage.cssLocator.setInputFiles).toHaveBeenCalledWith(
+      [{ name: "a.csv", buffer: Buffer.from(LONG, "utf8") }],
+    );
+  });
+
+  it("更新模式：同位步不是 upload → fail『保存用例失败: 上传内容回填失败：…』；用例与验证重放都没写", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)]);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [upload(SENTINEL)],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      "保存用例失败: 上传内容回填失败：第 1 步的第 1 个上传文件对不上既有用例（既有用例的同一位置不是 upload 步）",
+    );
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+    expect(harness.repo.createRun).not.toHaveBeenCalled();
+    expect(harness.hostMock.openEphemeral).not.toHaveBeenCalled();
+  });
+
+  it("heal 触发：既有长内容被改写 → fail『保存用例失败: 上传内容保全校验失败：…』；updateCase 没调", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)], true);
+    const out = await openThenSave(harness, {
+      name: "自愈",
+      steps: [goto, upload(file("编造的内容"))],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      "保存用例失败: 上传内容保全校验失败：",
+    );
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+  });
+
+  it("heal 触发：轨迹里没有既有用例的上传步 → fail 保全校验", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)], true);
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "click",
+      locators: [{ by: "css", selector: "#go" }],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "自愈",
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(true);
+    expect(toolResultText(out)).toContain(
+      "保存用例失败: 上传内容保全校验失败：",
+    );
+    expect(harness.repo.updateCase).not.toHaveBeenCalled();
+    expect(harness.repo.createRun).not.toHaveBeenCalled();
+  });
+
+  it("heal 触发：哨兵回填后保全通过", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)], true);
+    const out = await openThenSave(harness, {
+      name: "自愈",
+      steps: [goto, upload(SENTINEL)],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    expect(harness.repo.createRun.mock.calls[0][0].triggerType).toBe("heal");
+  });
+
+  it("非 heal 的更新：既有长内容被换掉 → 不拦", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)]);
+    const replaced = [goto, upload(file("换过的内容"))];
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: replaced,
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(
+      serializeSteps(replaced),
+    );
+  });
+
+  it("非 heal 的更新 + 哨兵 → 照样回填", async () => {
+    const harness = harnessWith([goto, upload(LONG_FILE)]);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [goto, upload(SENTINEL)],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    expect(harness.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+    expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(
+      serializeSteps([goto, upload(LONG_FILE)]),
+    );
+  });
+
+  it("更新模式：既有用例是超过 200 字符的 base64 文件——不带 contentBase64 的哨兵回填后，落库、run 快照与验证重放用的都是原文件", async () => {
+    // 既有用例是 base64 文件、修复 prompt 里的哨兵不带 contentBase64（照抄
+    // 回来的哨兵先过得了 parseSteps），回填后 content 与 contentBase64 都还原
+    const png: UitestUploadFile = {
+      name: "p.png",
+      mimeType: "image/png",
+      content: Buffer.alloc(160).toString("base64"),
+      contentBase64: true,
+    };
+    const harness = harnessWith([goto, upload(png)]);
+    const out = await openThenSave(harness, {
+      name: "改名",
+      steps: [
+        goto,
+        upload({
+          name: "p.png",
+          mimeType: "image/png",
+          content: UPLOAD_CONTENT_OMITTED,
+        }),
+      ],
+      caseId: 12,
+    });
+    expect(isToolError(out), toolResultText(out)).toBe(false);
+    const restored = serializeSteps([goto, upload(png)]);
+    expect(harness.repo.updateCase.mock.calls[0][2].stepsJson).toBe(restored);
+    expect(harness.repo.createRun.mock.calls[0][0].stepsSnapshotJson).toBe(
+      restored,
+    );
+    expect(harness.ephemeralPage.cssLocator.setInputFiles).toHaveBeenCalledWith(
+      [{ name: "p.png", mimeType: "image/png", buffer: Buffer.alloc(160) }],
+    );
   });
 });

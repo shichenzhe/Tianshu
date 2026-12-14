@@ -14,7 +14,12 @@
  *   stepsJson 仅 steps 深不等才发防误清基线，冲突 toast 且保持编辑态由用户决
  *   定）；编辑草稿 useCaseDraft（dirty 防抖落 localStorage，恢复提示条
  *   以 persisted && draft===null 门控）；useBlocker 脏守卫（data router
- *   前提）；centralId 非空（团队只读行，R69）零编辑/删除入口；
+ *   前提）；centralId 非空（团队只读行，R69）零编辑/删除入口；PA 批 4b
+ *   终审修复波（终审 I-1）：步骤解析不了（本端 schema 不认识的步骤）即
+ *   转只读——「编辑信息」/「编辑步骤」两个入口都不出（统一编辑态会挂载
+ *   StepsEditor，而 JSON 模式显示的是解析后的草稿、会显示成 []，不是修复
+ *   的出口，一并挡住），步骤标题下给出带原因的说明；保存入口另有一道
+ *   保险（草稿基准解析不了直接拒绝，不发更新请求）；
  * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
  *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
  *   失败截图预览/「让 AI 修复」入口）；
@@ -103,6 +108,8 @@ import StepTimeline from "../components/StepTimeline";
 import StepsEditor from "../components/editor/steps-editor";
 import {
   firstIncompleteStep,
+  stepsReadOnlyNote,
+  stepsSourceError,
   type PickChain,
 } from "../components/editor/step-forms";
 import {
@@ -459,6 +466,15 @@ export default function CaseDetailView() {
   const draftState = useCaseDraft(caseId, savedDraft);
   const draft = draftState.draft;
   const updateDraft = draftState.update;
+
+  // 草稿来源解析不了（终审修复波，终审 I-1；按 stepsJson 记忆化；本地行
+  // 一般不会解析失败——团队区同款守卫的纵深防御）：详情面转只读，保存闸
+  // 据此直接拒绝。不是字符串（异常的行）同按解析失败处理
+  const savedStepsJson = caseRow?.stepsJson;
+  const stepsError = useMemo(
+    () => stepsSourceError(savedStepsJson),
+    [savedStepsJson],
+  );
 
   // —— 录制编排（第二批 Task 5，spec R15/R17/R19/R20/R21/R22）——————————
   // 编辑器不自持录制态：本视图持 recording（recordStatus 三态驱动）与
@@ -874,6 +890,13 @@ export default function CaseDetailView() {
   // 「改了又改回」假阳性）；tagsJson 维持恒发（"[]" 即清标签）
   async function handleSaveEdit() {
     if (draft === null || caseRow === null) return;
+    // 保险（终审修复波）：草稿基准解析不了——解析失败会被吞成空草稿，
+    // 完整度门对空数组放行；编辑入口此时已收走，这一道管的是经「恢复
+    // 草稿」进来的编辑面（旧草稿不能写回去覆盖解析不了的步骤）
+    if (stepsError !== null) {
+      toast.error(stepsReadOnlyNote(t, stepsError));
+      return;
+    }
     const incomplete = firstIncompleteStep(draft.steps);
     if (incomplete !== null) {
       toast.error(
@@ -1097,7 +1120,7 @@ export default function CaseDetailView() {
                     </p>
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
-                    {caseRow.centralId === null && (
+                    {caseRow.centralId === null && stepsError === null && (
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1126,7 +1149,7 @@ export default function CaseDetailView() {
                       {t("uitest:detail.stepsCount", { count: stepCount })}
                     </span>
                   </h3>
-                  {caseRow.centralId === null && (
+                  {caseRow.centralId === null && stepsError === null && (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -1137,6 +1160,14 @@ export default function CaseDetailView() {
                     </Button>
                   )}
                 </div>
+                {stepsError !== null && (
+                  <p
+                    data-testid="steps-readonly-note"
+                    className="text-xs text-destructive"
+                  >
+                    {stepsReadOnlyNote(t, stepsError)}
+                  </p>
+                )}
                 <StepTimeline stepsJson={caseRow.stepsJson} />
               </div>
             </>

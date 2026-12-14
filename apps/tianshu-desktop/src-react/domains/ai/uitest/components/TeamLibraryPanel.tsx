@@ -18,7 +18,10 @@
  *   CRUD：保存走 update {id, expectedVersion: 当前 version}，409
  *   （CaseVersionConflictError）→ toast「已被 <lastModifiedBy> 更新为
  *   v<version>」+ 失效详情刷新重试（乐观锁 R63/R71）；版本历史=列表+
- *   回滚按钮（带当前 version 作 expectedVersion，R66/R71）
+ *   回滚按钮（带当前 version 作 expectedVersion，R66/R71）；PA 批 4b 终审
+ *   修复波（终审 I-1）：草稿来源的 stepsJson 解析不了（本端 schema 不认识
+ *   的步骤）即转只读——不出「编辑步骤」、标题下给出带原因的说明，
+ *   CentralCaseEditor 的保存入口另有一道保险（解析不了直接拒绝）
  * - 软锁生命周期：进编辑面 lease acquire → 心跳（45s≤60s，租约 TTL 90s）
  *   → 卸载 release（退出编辑/换详情/面板卸载）；lease 返回他人 occupant →
  *   「<显示名> 正在编辑」徽标，非排他不阻断
@@ -88,7 +91,11 @@ import { countSteps, parseStepsOrEmpty } from "../lib/display";
 import { FlakeBadge } from "./FlakeBadge";
 import StepTimeline from "./StepTimeline";
 import StepsEditor from "./editor/steps-editor";
-import { firstIncompleteStep } from "./editor/step-forms";
+import {
+  firstIncompleteStep,
+  stepsReadOnlyNote,
+  stepsSourceError,
+} from "./editor/step-forms";
 import TeamRunPanel from "./TeamRunPanel";
 import TeamVaultPanel from "./TeamVaultPanel";
 
@@ -377,7 +384,11 @@ function CentralCaseRow({
  *  不阻断）→ 心跳续租 → 卸载 release。录制相关 props（onToggleRecord/
  *  onPickAssert/recording）团队版不传（可选 props，无编排态）；草稿随
  *  组件卸载重置（换页/退出编辑全新挂载），冲突刷新 detail 不重置——
- *  保持用户编辑以新 expectedVersion 重试（与旧 Textarea 草稿同语义） */
+ *  保持用户编辑以新 expectedVersion 重试（与旧 Textarea 草稿同语义）。
+ *  PA 批 4b 终审修复波（终审 I-1）：保存入口另有一道保险——草稿基准
+ *  （当前 detail.stepsJson）解析不了时直接拒绝，不发更新请求；详情面的
+ *  「编辑步骤」入口此时已收走，这一道管的是「编辑中详情刷新成解析不了
+ *  的步骤」（保存撞 409 冲突刷新）：旧草稿不能再写回去覆盖对方的步骤 */
 function CentralCaseEditor({
   connId,
   detail,
@@ -420,6 +431,13 @@ function CentralCaseEditor({
   }, [detail.id, connId]);
 
   async function handleSave() {
+    // 保险（终审修复波）：草稿基准解析不了——解析失败会被吞成空草稿，
+    // 完整度门对空数组放行，写回去就是把步骤清成 "[]"（版本 +1）
+    const sourceError = stepsSourceError(detail.stepsJson);
+    if (sourceError !== null) {
+      toast.error(stepsReadOnlyNote(t, sourceError));
+      return;
+    }
     // 完整度门（firstIncompleteStep 单源——CaseDetailView 保存闸共用）
     const incomplete = firstIncompleteStep(draftSteps);
     if (incomplete !== null) {
@@ -639,6 +657,14 @@ function CentralCaseDetailSection({
     queryFn: () => CaseLibraryApi.get(caseId, connId),
     retry: false,
   });
+  // 草稿来源解析不了（终审修复波，终审 I-1；按 stepsJson 记忆化）：详情面
+  // 转只读——不出「编辑步骤」（JSON 模式入口随之不出），标题下给出带原因
+  // 的说明。不是字符串（异常的行）同按解析失败处理
+  const detailStepsJson = detailQuery.data?.stepsJson;
+  const stepsError = useMemo(
+    () => stepsSourceError(detailStepsJson),
+    [detailStepsJson],
+  );
 
   const refreshAll = useCallback(async () => {
     await queryClient.invalidateQueries({
@@ -732,7 +758,7 @@ function CentralCaseDetailSection({
               })}
             </span>
           </h3>
-          {!editing && (
+          {!editing && stepsError === null && (
             <Button
               variant="ghost"
               size="sm"
@@ -744,6 +770,14 @@ function CentralCaseDetailSection({
             </Button>
           )}
         </div>
+        {stepsError !== null && (
+          <p
+            data-testid="steps-readonly-note"
+            className="text-xs text-destructive"
+          >
+            {stepsReadOnlyNote(t, stepsError)}
+          </p>
+        )}
         {editing ? (
           <CentralCaseEditor
             connId={connId}

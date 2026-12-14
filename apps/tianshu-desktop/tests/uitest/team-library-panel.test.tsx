@@ -62,6 +62,7 @@ import {
 } from "../../src-react/domains/ai/api/workspace.api";
 import { toast } from "sonner";
 import TeamLibraryPanel from "../../src-react/domains/ai/uitest/components/TeamLibraryPanel";
+import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 
 // Radix Select 交互桩（team-panel.test / create-task-project.test 先例）
 beforeAll(() => {
@@ -763,5 +764,67 @@ describe("TeamLibraryPanel 拉取到本地（R68 UI 入口，终审 I1）", () =
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.pullFail),
     );
+  });
+});
+
+// PA 批 4b 终审修复波（终审 I-1）：自己解析不了的中心用例转只读。旧端
+// 桌面打开含它不认识的步骤（本批的 upload 等）的中心用例时，草稿来源
+// parseSteps 失败——此前被 parseStepsOrEmpty 吞成空草稿：编辑器显示零步、
+// 不报错，完整度门对空数组放行，点保存把步骤写回 "[]"（版本 +1）。
+describe("TeamLibraryPanel 解析不了的中心用例转只读（PA 批 4b 终审修复波）", () => {
+  /** 旧端 schema 不认识的步骤（未知 action）：parseSteps 显式拒收 */
+  const WARP_STEPS_JSON =
+    '[{"kind":"act","action":"warp","locators":[{"by":"css","selector":"#go"}]}]';
+  /** 转只读的说明与保存被拒的 toast 共用一句：原因 + 已转为只读 */
+  const READ_ONLY_NOTE = `步骤校验失败：${parseStepsError(WARP_STEPS_JSON)}——已转为只读`;
+  /** 解析不了的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
+   *  盖过入参，须在外层覆盖 */
+  const warpedDetail = () => ({
+    ...centralDetail({ id: "cc-1", name: "登录冒烟" }),
+    stepsJson: WARP_STEPS_JSON,
+  });
+
+  it("没有「编辑步骤」入口（JSON 模式入口随之不出）、标题下的说明带原因；update 没被调", async () => {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(warpedDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    expect(screen.queryByRole("button", { name: "编辑步骤" })).toBeNull();
+    expect(screen.queryByTestId("team-case-editor")).toBeNull();
+    expect(screen.queryByRole("button", { name: "JSON 模式" })).toBeNull();
+    // 原因取真实 parseSteps 的报错（不在测试里重写 zod 文案）
+    expect(screen.getByTestId("steps-readonly-note").textContent).toBe(
+      READ_ONLY_NOTE,
+    );
+    // 只读时间线照常（它自己的错误态不在本用例范围）
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+  });
+
+  it("编辑中详情刷新成解析不了的步骤（保存撞 409 冲突刷新）→ 再点保存被拒：toast 带原因，不再发 update", async () => {
+    // 对方先一步保存了含新动作的步骤：本机的旧草稿若照常写回会覆盖它
+    vi.mocked(CaseLibraryApi.get)
+      .mockResolvedValueOnce(DEFAULT_DETAIL)
+      .mockResolvedValue(warpedDetail());
+    vi.mocked(CaseLibraryApi.update).mockRejectedValueOnce(
+      new CaseVersionConflictError(3, "王五"),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("team-case-editor");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(COPY.conflict),
+    );
+    // 冲突刷新后的详情解析不了：说明行出现，编辑态与草稿保留（冲突语义不变）
+    await screen.findByTestId("steps-readonly-note");
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(READ_ONLY_NOTE),
+    );
+    // 只发了撞 409 的那一次
+    expect(CaseLibraryApi.update).toHaveBeenCalledTimes(1);
   });
 });

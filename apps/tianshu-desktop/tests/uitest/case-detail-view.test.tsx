@@ -79,6 +79,7 @@ import {
   CaseStaleConflictError,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 
 // localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下
 // 裸 localStorage 全局为 undefined（Node 26 原生面另打实验警告），而
@@ -790,6 +791,84 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
       12,
       expect.objectContaining({ stepsJson: "[]" }),
     );
+  });
+});
+
+// PA 批 4b 终审修复波（终审 I-1）：自己解析不了的步骤转只读（本地行一般
+// 不会解析失败——团队区 CentralCaseEditor 同款守卫的纵深防御）。此前草稿
+// 来源 parseStepsOrEmpty 把解析失败吞成空草稿：编辑器显示零步、不报错。
+describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复波）", () => {
+  /** 旧端 schema 不认识的步骤（未知 action）：parseSteps 显式拒收 */
+  const WARP_STEPS_JSON =
+    '[{"kind":"act","action":"warp","locators":[{"by":"css","selector":"#go"}]}]';
+  /** 转只读的说明与保存被拒的 toast 共用一句：原因 + 已转为只读 */
+  const READ_ONLY_NOTE = `步骤校验失败：${parseStepsError(WARP_STEPS_JSON)}——已转为只读`;
+
+  it("没有「编辑步骤」与「编辑信息」入口（JSON 模式入口随之不出）、标题下的说明带原因", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, stepsJson: WARP_STEPS_JSON });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByRole("button", { name: "编辑步骤" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑信息" })).toBeNull();
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+    expect(screen.queryByRole("button", { name: "JSON 模式" })).toBeNull();
+    // 原因取真实 parseSteps 的报错（不在测试里重写 zod 文案）
+    expect(screen.getByTestId("steps-readonly-note").textContent).toBe(
+      READ_ONLY_NOTE,
+    );
+    // 只读的是步骤编辑面：启停开关、重放与删除入口照常
+    expect(screen.getByRole("button", { name: "重放" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除用例" })).toBeTruthy();
+  });
+
+  it("stepsJson 不是字符串（异常的行）→ 同按解析失败处理", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({
+        ...CASE_ROW,
+        stepsJson: undefined as unknown as string,
+      });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByRole("button", { name: "编辑步骤" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "编辑信息" })).toBeNull();
+    const note = screen.getByTestId("steps-readonly-note").textContent ?? "";
+    expect(note).toContain("步骤校验失败：");
+    expect(note).toContain("已转为只读");
+  });
+
+  it("编辑器自身的保存入口：编辑面挂载后点保存 → 直接拒绝（toast 带原因），caseUpdate 没被调", async () => {
+    // 两个编辑入口都已收走，还能让编辑面挂载的是恢复残留草稿——保存闸
+    // 不看草稿从哪来，只看草稿基准（当前用例的 stepsJson）解析不了
+    localStorage.setItem(
+      "uitest-case-draft-12",
+      JSON.stringify({
+        name: "草稿名",
+        baseUrl: "https://a.test",
+        description: "",
+        tags: "",
+        credentialId: null,
+        steps: [{ kind: "goto", url: "/login" }],
+      }),
+    );
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, stepsJson: WARP_STEPS_JSON });
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === READ_ONLY_NOTE),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
+    // 编辑态保持（拦截不退出）
+    expect(screen.getByTestId("steps-editor")).toBeTruthy();
   });
 });
 

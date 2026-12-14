@@ -49,6 +49,7 @@
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
 import type {
   BranchCondition,
@@ -67,7 +68,7 @@ import {
 } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { KIND_ICON } from "../StepTimeline";
-import { kindLabelKey } from "../../lib/display";
+import { kindLabelKey, parseStepsError } from "../../lib/display";
 import {
   formShowsFrameBlock,
   framesGuardedByGate,
@@ -349,6 +350,26 @@ export function firstIncompleteStep(
     }
   }
   return null;
+}
+
+/**
+ * 草稿来源的步骤解析结果（PA 批 4b 终审修复波，终审 I-1）：详情面
+ * （CaseDetailView / 团队区 CentralCaseDetailSection）转只读与保存闸的
+ * 判据单源——stepsJson 解析失败返回可读原因，可解析返回 null；不是字符串
+ * （异常的行、测试替身缺字段）同按解析失败处理。此前两处用
+ * parseStepsOrEmpty 起草，解析失败被吞成空草稿：编辑器显示零步、不报错，
+ * 完整度门对空数组放行，点保存把步骤写回 "[]"。
+ */
+export function stepsSourceError(stepsJson: string | undefined): string | null {
+  return parseStepsError(stepsJson ?? "");
+}
+
+/** 步骤解析失败的说明与保存被拒的 toast 共用一句（终审修复波）：JSON 模式
+ *  既有的 editor.stepsInvalid（带原因）+ 已转为只读（detail.stepsReadOnly） */
+export function stepsReadOnlyNote(t: TFunction, message: string): string {
+  return `${t("uitest:editor.stepsInvalid", { message })}${t(
+    "uitest:detail.stepsReadOnly",
+  )}`;
 }
 
 /** 数值输入解析：空/非有限数 → undefined（可选键剔除语义） */

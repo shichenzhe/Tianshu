@@ -103,6 +103,7 @@
     "caseDeleted": "Case deleted",
     "save": "Save",
     "stepsSaved": "Steps saved",
+    "stepsReadOnly": " — set to read-only",
     "runsTitle": "Run history ({{count}})",
     "runsEmpty": "No runs yet. Hit Replay to run once",
     "runsLoadFailed": "Failed to load runs: {{message}}",

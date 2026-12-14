@@ -52,13 +52,13 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **体积（§13 第 8 项，算的）**：单个顶格上传步（`content` 合计 256,000 字符）的 `stepsJson` 为 256,147–512,147 字符（随需转义的字符比例变化），经加密中继发布的帧 0.33–1.30 MiB；十个顶格上传步：类 base64 内容 3.26 MiB、CSV 样 3.91 MiB、JSON 样 4.48 MiB、全双引号 13.02 MiB——中继 ws 的单帧上限是 4MiB（`apps/tianshu-server/src/relay/relay-main.ts:348`，传输层没有发送前的大小检查），直连的 Fastify `bodyLimit` 是 16MB、不受影响。中文文本顶格 128,000 字符 = 384,000 UTF-8 字节。桌面 `listCases` 返回整行（含 `stepsJson`，没有 slim 形态）；server 中心库列表已不含 `stepsJson`。
 - **旧端实证**（当前 main 的 core dist）：`action: "upload"` 拒收文案见 Global Constraints；`click` 带 `files` 通过且 `files` 被剥离。
 - **类型检查点**：core `playwright-driver.test.ts` 的 `makeMockLocator`（:63）与桌面 `uitest-tools.test.ts` 的 `makeLocator`（:128）是仅有的两份带方法表的替身 locator——最小面加必须成员后要补 `setInputFiles`；`tests/lib/uitest-frame-fake.ts` 经 `as unknown as Page` 断言，不受影响。穷举 `switch (step.action)` 只有两处：`spec-export.ts:171`（`actLines`，无 `default`）与 `playwright-driver.ts:602`（`runActAction`，有 `default`）。
-- 基线（2026-12-14，`main` = `6b280fad`，工作树干净）：core `schema.test.ts` 66、`interpolate.test.ts` 20、`playwright-driver.test.ts` 110；桌面 `uitest-tools.test.ts` 143、`spec-export.test.ts` 44、`display.test.ts` 14、`step-forms.test.tsx` 84、`run-detail.test.tsx` 28、`uitest-ipc.test.ts` 130、`case-detail-view.test.tsx` 55、`steps-editor.test.tsx` 37、`step-timeline.test.tsx` 7；`npm run test:packages` 717（43 个文件）；桌面 E2E 50/50；server E2E 50/50；typecheck 0、lint 0。
+- 基线（2026-12-14，批 4b 之前的 main，工作树干净）：core `schema.test.ts` 66、`interpolate.test.ts` 20、`playwright-driver.test.ts` 110；桌面 `uitest-tools.test.ts` 143、`spec-export.test.ts` 44、`display.test.ts` 14、`step-forms.test.tsx` 84、`run-detail.test.tsx` 28、`uitest-ipc.test.ts` 130、`case-detail-view.test.tsx` 55、`steps-editor.test.tsx` 37、`step-timeline.test.tsx` 7；`npm run test:packages` 717（43 个文件）；桌面 E2E 50/50；server E2E 50/50；typecheck 0、lint 0。
 
 ## 计划层裁定
 
 以下是对 spec 的细化或偏离，执行时按此为准；审阅计划时可直接否决。Task 10 把它们登记进 spec §17。
 
-1. **E2E 进路径 P、不新增路径**：spec §15 :552 写明「带内容的上传……随批 4b / 4c 在本路径补」。路径 P 加三个场景（上传、上传被拒、按 ref 上传），`CLAUDE.md` 的路径数仍是 A–P 十六条。
+1. **E2E 进路径 P、不新增路径**：spec §15 路径 P 那一条写明「带内容的上传……随批 4b / 4c 在本路径补」。路径 P 加三个场景（上传、上传被拒、按 ref 上传），`CLAUDE.md` 的路径数仍是 A–P 十六条。
 2. **「选取本机文件」恒写 base64**（`contentBase64: true`），不推断 `mimeType`（不给时浏览器按扩展名推断——实测）；原始字节上限 96,000（base64 后恰为 128,000 字符）。编辑器里 base64 行不出内容文本框，出一行只读摘要；手写内容的行是纯文本。
 3. **通道 `uitest:pickUploadFiles` 不收任何入参**：对话框、`stat`、读文件都在主进程（反目标）；返回 `{ files, rejected }`，单个文件超限或读不了不拖累其余文件。
 4. **哨兵规则比 spec 字面多三处收紧**（spec §7 只写了「按步序号 + 文件序号回填、对不上或新建模式就失败」）：(a) 回填时文件名须与既有用例一致——防止步序号碰巧对上时回填成别的文件；(b) **heal 触发的更新保存做内容保全校验**：既有用例里被省略过的文件（`content` 超过 200 字符）须在新步骤的同一位置逐字保留，否则保存失败——覆盖「模型编造内容」「整步删掉」「`steps` 省略时轨迹里没有这一步」三种 spec 没写的丢失形态；短内容文件不受此限（修复 prompt 里有原文，模型可以正当改写）；(c) `uitest_act` 拒绝哨兵内容——不执行、不进轨迹。
@@ -1370,10 +1370,10 @@ git commit -m "docs(uitest): PA 批4b Task 10——spec 落地回写与台账登
 ## 收尾核对（整分支，控制器）
 
 1. `npm run typecheck && npm run lint` → 0 错误；`npm run check:drift` → exit 0（本批不碰双份文件）。
-2. `npm run test:packages` → 45 个文件、755 条全绿。
-3. 桌面改动相关测试：`uitest-tools` 165、`spec-export` 55、`display` 17、`step-forms` 97、`run-detail` 29、`uitest-ipc` 132、`heal-prompt` 7、`upload-pick` 6、`upload-files` 4，加消费方 `case-detail-view` 55、`steps-editor` 37、`step-timeline` 7、`team-library-panel` 27。
+2. `npm run test:packages` → 45 个文件、758 条全绿。
+3. 桌面改动相关测试：`uitest-tools` 166、`spec-export` 55、`display` 17、`step-forms` 101、`run-detail` 29、`uitest-ipc` 132、`heal-prompt` 8、`upload-pick` 9、`upload-files` 4，加消费方 `case-detail-view` 58、`steps-editor` 37、`step-timeline` 7、`team-library-panel` 29。（第 2、3 条是 PA 批 4b 终审修复波（2026-12-15）之后的实测值：修复波给 core `upload-omit` 加 3 条（755 → 758），桌面 `uitest-tools` 加 1 条、`step-forms` 加 4 条、`heal-prompt` 加 1 条、`upload-pick` 加 3 条、`case-detail-view` 加 3 条、`team-library-panel` 加 2 条，其余文件不变。）
 4. 桌面 E2E → 53/53。
-5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景——spec §15 :552 的 server 条目口径）。遇到握手超时先看机器是否正忙（上限已是 120 秒）。
+5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景——spec §15 的 server 条目口径）。遇到握手超时先看机器是否正忙（上限已是 120 秒）。
 6. `.ts` 单测的类型：控制器用 SDD 工作区里的一次性 tsconfig（extends 桌面 `tsconfig.json`，`include` 本批新增与改动的 `.ts` 单测加 `src-react/**/*.d.ts`）跑一次 `--noEmit`，新增文件 0 诊断、改动文件的既有诊断数不增（台账 P3-3）。
 7. 整分支终审照 `superpowers:subagent-driven-development` 的 final-review 规则；收尾穷举 `Ruling:` 行交用户过目；合并与推送由用户选。
 
@@ -1416,3 +1416,5 @@ git commit -m "docs(uitest): PA 批4b Task 10——spec 落地回写与台账登
 | 消费方 `team-library-panel` | （照基线） | 27 | 计划没写数 |
 | 桌面 E2E | 53 | 53 | 不变（Task 9 之前整份 E2E 已断，见上面第 2 条） |
 | server E2E | 50（不加场景） | 50 | 不变 |
+
+上表是 Task 10 执行期的终值；其后 PA 批 4b 终审修复波（2026-12-15）又追加了一批用例，修复波之后的终值见上面「收尾核对」第 2、3 条（`npm run test:packages` 45 个文件、758 条）。

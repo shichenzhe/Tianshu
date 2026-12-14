@@ -5043,7 +5043,8 @@ async function runPathO(
   }
 }
 
-/** 当前会话页（路径 O「按 ref」与路径 P「按 ref 拖拽」共用）：uitest_open
+/** 当前会话页（路径 O「按 ref」与路径 P「按 ref 拖拽」「按 ref 上传」共用
+ *  ——PA 批 4b 的上传场景也在用）：uitest_open
  *  重开会话后要现取——旧会话的 page 句柄随旧会话关闭而失效。sessionId 声明
  *  类型 number | null（ToolContext）——null 即无会话页，与 forSession 返回
  *  null 同落失败行（label 取调用场景的断言锚） */

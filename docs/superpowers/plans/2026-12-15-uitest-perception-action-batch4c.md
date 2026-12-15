@@ -973,6 +973,8 @@ git commit -m "test(uitest): PA 批4c Task 8——E2E 路径 P 追加对话框�
 - **§15** 路径 P 那一条：原列三项全部落地；追加 PA 批 4c 的五个场景与总数（十八个场景，桌面 E2E 全绿 58/58）；`server` 那一条补「批 4c 不改 server E2E（执行核改动经 core dist 到达 server，全量重跑即覆盖）」。
 - **§16**：环形缓冲容量一行改为「已定（PA 批 4c：各 100）」。
 - **§17**：接 #80 新增一张「批 4c 的十八处由 Claude 定案」表（#81–#98——「计划层裁定」的 17 条加执行期追加的第 18 条；问题、裁定、落点三列照既有各表）。
+- （执行期追加，Task 9 实现报告）**§9**：顶部补一句落地标注——PA 批 4c（2026-12-16）已落地第二条（会话级常驻驱动，随批 4c 前移，识别规则见 §8），第一条里的 `dialog` / `download` 两个 matcher 也已开放（枚举现 7 个）；其余随批 6。该节原先整节是动工前的将来时（「现款每次工具调用都新建一个驱动」已不成立）。
+- （执行期追加，Task 9 实现报告）**§14**：「回退面」补本批的两处缺省行为变化（常驻 `dialog` / `download` 监听、会话级常驻驱动）；「复杂度预算登记」补「批 4c 登记」一行（照 4a、4b 各自那一行的写法），带本批的结构性成本两笔——`dialog` 字段经 schema / 驱动 / 会话工具 / 编辑器 / 导出 / 摘要六处；新 matcher 的穷举点（core 的 `REQUIRED_ARG_KEY` 与 `EXPECT_PROBES`，桌面的 `expectArgFields`、`EXPECT_MATCHERS`、`EXPECT_REQUIRED_KEYS`、`LOCATOR_EXEMPT_MATCHERS`、`expectArgKey`、`expectLines`、`expectRequiredArgIssue`）。
 
 - [ ] **Step 2: 台账与索引**
 

@@ -25,7 +25,7 @@
  * PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps
  * ——完整度闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸
  * 是「完整」的，此前能从表单模式落库（落库后详情面转只读、编辑器里没有
- * 修复出口）；文件末尾 describe。
+ * 修复出口）；两道闸的先后（完整度闸先于 schema 校验）；文件末尾 describe。
  */
 import {
   act,
@@ -1896,6 +1896,14 @@ describe("CaseDetailView 表单模式保存过 schema（PA 批 4b 合并后补�
     ).toBe(false);
   }
 
+  /** toast 标题里带「步骤校验失败：」前缀的——schema 校验那条（来源守卫的
+   *  只读说明同前缀，本组场景的来源都解析得了，不会出） */
+  const schemaToasts = () =>
+    toast.getToasts().filter((t) => {
+      const title = (t as ToastT).title;
+      return typeof title === "string" && title.includes("步骤校验失败：");
+    });
+
   it("完整但过不了 schema 的 upload 步（文件名含 /）→ 保存被拒：toast 带原因、caseUpdate 没被调、仍在编辑态", async () => {
     vi.mocked(UitestApi.caseUpdate).mockResolvedValue(CASE_ROW);
     await renameUploadFile("docs/a.csv");
@@ -1927,5 +1935,27 @@ describe("CaseDetailView 表单模式保存过 schema（PA 批 4b 合并后补�
         ]),
       }),
     );
+  });
+
+  it("闸的先后：第 1 步不完整、第 2 步的 upload 文件名含 / → 只出完整度那条 toast（schema 校验排在完整度闸之后）", async () => {
+    await enterEdit({
+      stepsJson: JSON.stringify([{ kind: "goto", url: "" }, UPLOAD_STEP]),
+    });
+    // 夹具不能直接带非法步骤（来源解析不了会转只读）——第 2 步经表单改出非法文件名
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "docs/a.csv" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(
+        toast
+          .getToasts()
+          .some((t) => (t as ToastT).title === "第 1 步不完整：缺少目标地址"),
+      ).toBe(true),
+    );
+    // schema 那条没出（顺序反过来会先报第 2 步的文件名）；更新接口没被调
+    expect(schemaToasts()).toHaveLength(0);
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
   });
 });

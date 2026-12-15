@@ -24,7 +24,8 @@
  * - 表单模式保存过 schema（PA 批 4b 合并后补充修复，台账 P3-12）：完整度
  *   闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸是「完整」
  *   的——保存先过一遍 parseSteps，被拒时 toast 带原因、不发 update、保持
- *   编辑态；改合法后照常落库（文件末尾 describe）
+ *   编辑态；改合法后照常落库；两道闸的先后（完整度门先于 schema 校验）
+ *   （文件末尾 describe）
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -856,21 +857,26 @@ describe("TeamLibraryPanel 表单模式保存过 schema（PA 批 4b 合并后补
   const INVALID_NOTE = `步骤校验失败：${parseStepsError(
     serializeSteps([SLASH_NAME_STEP]),
   )}`;
-  /** 带 upload 步的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
+  /** 带给定步骤的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
    *  盖过入参，须在外层覆盖 */
-  const uploadDetail = () => ({
+  const detailWithSteps = (steps: UitestStep[]) => ({
     ...centralDetail({ id: "cc-1", name: "登录冒烟" }),
-    stepsJson: JSON.stringify([UPLOAD_STEP]),
+    stepsJson: JSON.stringify(steps),
   });
 
-  /** 开详情、进编辑态并展开 upload 步，经表单把文件名改成 name */
-  async function renameUploadFile(name: string) {
-    vi.mocked(CaseLibraryApi.get).mockResolvedValue(uploadDetail());
+  /** 开详情、进编辑态（StepsEditor 挂载，卡片全折叠） */
+  async function openEditorWith(steps: UitestStep[]) {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(detailWithSteps(steps));
     renderPanel();
     fireEvent.click(await screen.findByText("登录冒烟"));
     await screen.findByTestId("team-case-detail");
     fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
     await screen.findByTestId("steps-editor");
+  }
+
+  /** 进只有一步 upload 的编辑态，经表单把文件名改成 name */
+  async function renameUploadFile(name: string) {
+    await openEditorWith([UPLOAD_STEP]);
     fireEvent.click(screen.getByTestId("step-card-toggle"));
     fireEvent.change(screen.getByLabelText("文件名"), {
       target: { value: name },
@@ -916,5 +922,24 @@ describe("TeamLibraryPanel 表单模式保存过 schema（PA 批 4b 合并后补
         "c1",
       ),
     );
+  });
+
+  it("闸的先后：第 1 步不完整、第 2 步的 upload 文件名含 / → 只出完整度那条 toast（schema 校验排在完整度门之后）", async () => {
+    // 夹具不能直接带非法步骤（来源解析不了会转只读）——第 2 步经表单改出非法文件名
+    await openEditorWith([{ kind: "goto", url: "" }, UPLOAD_STEP]);
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[1]);
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "docs/a.csv" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("第 1 步不完整：缺少目标地址"),
+    );
+    // 只出了完整度这一条——schema 那条（顺序反过来会先报第 2 步的文件名）没出；
+    // update 也没被调
+    expect(vi.mocked(toast.error).mock.calls).toEqual([
+      ["第 1 步不完整：缺少目标地址"],
+    ]);
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
   });
 });

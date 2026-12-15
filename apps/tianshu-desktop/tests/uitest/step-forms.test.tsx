@@ -550,6 +550,18 @@ describe("stepsDraftError 表单模式草稿过 schema（PA 批 4b 合并后补�
       "带 frames 的断言不支持 maskLocators",
     );
   });
+
+  it("步数上限（MAX_STEPS，台账 P3-12 连带）：恰 200 步 → null；201 步 → parseSteps 的原因", () => {
+    const goto = (): UitestStep => ({ kind: "goto", url: "/a" });
+    const twoHundred = Array.from({ length: 200 }, goto);
+    expect(stepsDraftError(twoHundred)).toBeNull();
+    const over = [...twoHundred, goto()];
+    // 完整度闸不看步数——拦下的只有 schema
+    expect(firstIncompleteStep(over)).toBeNull();
+    const reason = stepsDraftError(over);
+    expect(reason).not.toBeNull();
+    expect(reason).toContain("uitest 步骤校验失败");
+  });
 });
 
 describe("StepForm goto", () => {

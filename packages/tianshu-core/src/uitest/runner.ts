@@ -66,9 +66,15 @@
  * PA 批 2（2026-12-10）：驱动接口透传 frames——locatorScreenshot 加可选
  * 第二参、ariaSnapshot 改 options 形（无 frames 调用形状与此前逐字一致），
  * 两处失败步补捕收口 captureStepAria 单份取值（framesOf）。
+ * PA 批 4c（2026-12-15）：UitestDriver 增 dialogs / downloads 两个可选
+ * 读取面（类型与文案在 page-events，照 network 先例）；步开始到结束之间
+ * 被缺省取消的对话框，在该步通过且自己没有 detail 时写进 detail
+ * （dialogNote）——goto 步不挂，失败步的 detail 仍是失败原因。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
+import { describeDismissedDialogs } from "./page-events";
+import type { UitestDialogEntry, UitestDownloadEntry } from "./page-events";
 import {
   EXPECT_GRACE_MS,
   framesOf,
@@ -101,9 +107,9 @@ export interface NetworkEntry {
 export const NETWORK_BUFFER_MAX = 500;
 
 /** 浏览器驱动注入面：七必选方法（六 kind 各对应一方法 + 视觉面
- *  viewportScreenshot）+ 五个可选能力面（network / applyNetMocks /
- *  ariaSnapshot / locatorScreenshot / locatorRects——替身缺省不落键
- *  零行为变化；T4 playwright 实现） */
+ *  viewportScreenshot）+ 七个可选能力面（network / dialogs / downloads /
+ *  applyNetMocks / ariaSnapshot / locatorScreenshot / locatorRects——替身
+ *  缺省不落键零行为变化；T4 playwright 实现） */
 export interface UitestDriver {
   goto(url: string, timeoutMs: number): Promise<void>;
   act(step: Extract<UitestStep, { kind: "act" }>): Promise<void>;
@@ -139,6 +145,13 @@ export interface UitestDriver {
   /** EN9 网络记录读取面：缺省 undefined = 驱动无记录面（wait netMock
    *  步 failed 指名——照 networkidle 替身先例） */
   network?: () => NetworkEntry[];
+  /** PA 批 4c 对话框记录读取面：缺省 undefined = 驱动无记录面（expect
+   *  dialog 步快速失败指名）；runner 据它给通过步挂「被缺省取消的对话框」
+   *  提示（dialogNote） */
+  dialogs?: () => UitestDialogEntry[];
+  /** PA 批 4c 下载记录读取面：缺省 undefined = 驱动无记录面（expect
+   *  download 步快速失败指名） */
+  downloads?: () => UitestDownloadEntry[];
   /**
    * EN7 网络桩注册面（批 2）：UitestNetMock 数组逐条经 page.route 注册
    * （globToRegExp 转 pattern；method 过滤/times 失效/delayMs/abort 四值
@@ -557,10 +570,24 @@ function resolveGotoUrl(url: string, baseUrl: string | undefined): ResolvedUrl {
  */
 type AtomicStep = Exclude<UitestStep, { kind: "loop" } | { kind: "branch" }>;
 
+/** PA 批 4c 被缺省取消的对话框提示：mark 是步开始时缓冲的条数（undefined
+ *  = goto 步——它没有 dialog 字段，加载即弹的框挂上只是每次运行重复的
+ *  噪音）。缓冲里 mark 之后由缺省取消的那些出文案
+ *  （describeDismissedDialogs）；没有、或驱动没有对话框面 → undefined */
+function dialogNote(
+  driver: UitestDriver,
+  mark: number | undefined,
+): string | undefined {
+  if (mark === undefined) return undefined;
+  return describeDismissedDialogs(driver.dialogs?.() ?? [], mark);
+}
+
 /**
  * 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案）。有效
  * 限时 = min(步骤自报 timeoutMs，预算余量)——schema 对 timeoutMs 无上
  * 约束（spec 许可覆写），不钳制则单步可无界突破 RUN_BUDGET_MS。
+ * PA 批 4c：步开始到结束之间被缺省取消的对话框，在该步通过且自己没有
+ * detail 时写进 detail（finish 闭包）——失败步的 detail 是失败原因，不挂。
  */
 async function runStep(
   driver: UitestDriver,
@@ -570,6 +597,9 @@ async function runStep(
   budgetRemaining: number,
 ): Promise<StepOutcome> {
   const startedAt = Date.now();
+  // 对话框提示的步起点（dialogNote）：goto 步不取——goto 不挂提示
+  const dialogMark =
+    step.kind === "goto" ? undefined : driver.dialogs?.().length;
   const stepLimit = stepTimeoutMs(step);
   const timeoutMs = Math.min(stepLimit, budgetRemaining);
   const budgetCapped = timeoutMs < stepLimit;
@@ -591,7 +621,10 @@ async function runStep(
     kind: step.kind,
     ...(step.kind === "act" ? { action: step.action } : {}),
     status,
-    detail,
+    // PA 批 4c：对话框提示只挂通过步、且不覆盖步自己的 detail（如 not 断言
+    // 通过侧保留的 diff、「已捕获基线」）；failed / error 的 detail 是失败原因
+    detail:
+      status === "passed" ? (detail ?? dialogNote(driver, dialogMark)) : detail,
     durationMs: Date.now() - startedAt,
     // EN13 trace（批 5）：步开始时刻与 durationMs 同源同钟（Task 0 项 8
     // 实况裁定——finish 闭包直取 runStep 入口记点，主步/块子步/视觉步

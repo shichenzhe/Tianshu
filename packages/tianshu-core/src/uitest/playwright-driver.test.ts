@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FrameLocator, Locator, Page } from "playwright-core";
 
 import { interpolateStep } from "./interpolate";
+import { DIALOG_LINGER_MS } from "./page-events";
 
 import {
   ACT_LOCATOR_TIMEOUT_MS,
@@ -1008,12 +1009,26 @@ async function expectStepOnce(
   return running;
 }
 
+/** 落定记时（expectStepRejectsBeforePolling 用）：running 一落定（resolve 与
+ *  reject 同记——只问何时、不问结局）就把自 startedAt 起经过的毫秒数记进
+ *  clock；settled 随 running 落定即落定，不因它的拒绝而拒绝 */
+function settlementClock(
+  startedAt: number,
+  running: Promise<unknown>,
+): { clock: { afterMs: number }; settled: Promise<void> } {
+  const clock = { afterMs: -1 };
+  const mark = (): void => {
+    clock.afterMs = Date.now() - startedAt;
+  };
+  return { clock, settled: running.then(mark, mark) };
+}
+
 /** 进轮询前就拒绝的 expect 步（PA 批 4c）：断言先挂、再走表——拒绝在
- *  expectStep 前置段即时发生，照 expectStepOnce 那样走完表才挂断言会成
- *  未处理拒绝（同组「url re: 非法表达式」用例的写法，三个事件 matcher
- *  用例共用）。走表是给误入轮询的实现收尾的：它要烧完窗才落定，红在
- *  「应拒绝却落定」而不是挂死；即时拒绝不等表——落定时假时钟走过的毫秒数
- *  必须是 0，即「不进轮询」 */
+ *  expectStep 的预检段（expectPrecheck）即时发生，照 expectStepOnce 那样
+ *  走完表才挂断言会成未处理拒绝（同组「url re: 非法表达式」用例的写法）。
+ *  Task 2 的三个事件 matcher 用例与裁定 18 的空白串用例共用。走表是给误入
+ *  轮询的实现收尾的：它要烧完窗才落定，红在「应拒绝却落定」而不是挂死；
+ *  即时拒绝不等表——落定时假时钟走过的毫秒数必须是 0，即「不进轮询」 */
 async function expectStepRejectsBeforePolling(
   page: PlaywrightPageLike,
   step: DriverExpectStep,
@@ -1024,11 +1039,7 @@ async function expectStepRejectsBeforePolling(
     ...step,
     timeoutMs: 200,
   });
-  let settledAfterMs = -1;
-  const markSettled = (): void => {
-    settledAfterMs = Date.now() - startedAt;
-  };
-  const settled = running.then(markSettled, markSettled);
+  const { clock, settled } = settlementClock(startedAt, running);
   const rejection = expect(running).rejects.toThrow(message);
   // 文案不符时 rejection 在走表期间就拒绝——先挂空处理器（未处理拒绝会让
   // 整轮 vitest 另报错误），走完表仍原样 await 它把断言失败抛给用例
@@ -1036,7 +1047,7 @@ async function expectStepRejectsBeforePolling(
   await vi.advanceTimersByTimeAsync(300);
   await settled;
   await rejection;
-  expect(settledAfterMs).toBe(0);
+  expect(clock.afterMs).toBe(0);
 }
 
 // PA 批 4b Task 2 追加：act upload——文件按 { name, mimeType, buffer } 交给 setInputFiles，
@@ -2337,5 +2348,248 @@ describe("frame 作用域（PA2 批 2）", () => {
     // 内 locator.contentFrame() → scope）由 core build 的 tsc 把关
     const scopeLike: PlaywrightScopeLike = {} as unknown as FrameLocator;
     expect(scopeLike.locator).toBeUndefined();
+  });
+});
+
+// PA 批 4c Task 4 追加：对话框与下载的驱动接线——act 的对话框策略（含留驻窗）、
+// expect 的两个事件 matcher 读缓冲轮询、缺 on 面时读取面缺席。整组 fake
+// timers（act 的定位轮询窗、expect 的轮询节拍与留驻窗的墙钟都走表）。
+describe("对话框与下载（PA 批 4c）", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function fakeDialog(type = "confirm", message = "消息") {
+    return {
+      type: () => type,
+      message: () => message,
+      accept: vi.fn(async () => {}),
+      dismiss: vi.fn(async () => {}),
+    };
+  }
+
+  function fakeDownload(name: string) {
+    return {
+      url: () => `blob:http://a/${name}`,
+      suggestedFilename: () => name,
+    };
+  }
+
+  /** makeMockPage 加 on（事件登记进表，emit 触发——pageWithNetworkEvents 同形；
+   *  page 先注解成 PlaywrightPageLike 才挂得上可选的 on） */
+  function pageWithPageEvents() {
+    const { page: base, loc } = makeMockPage();
+    const page: PlaywrightPageLike = base;
+    const listeners = new Map<string, ((arg: unknown) => void)[]>();
+    page.on = (event: string, handler: (arg: unknown) => void) => {
+      const list = listeners.get(event) ?? [];
+      list.push(handler);
+      listeners.set(event, list);
+    };
+    return {
+      page,
+      loc,
+      emit: (event: string, arg: unknown) => {
+        for (const h of listeners.get(event) ?? []) h(arg);
+      },
+    };
+  }
+
+  const click = (extra: Record<string, unknown> = {}): DriverActStep =>
+    ({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#del" }],
+      ...extra,
+    }) as DriverActStep;
+
+  /** 跑一个 act 步：定位轮询窗走表驱动 */
+  async function actOnce(driver: UitestDriver, step: DriverActStep) {
+    const running = driver.act(step);
+    await vi.advanceTimersByTimeAsync(500);
+    await running;
+  }
+
+  /** 点击会弹出 dialog 的替身页上的驱动（事件在 click 执行期间同步到达） */
+  function driverWhoseClickOpens(dialog: ReturnType<typeof fakeDialog>) {
+    const ctx = pageWithPageEvents();
+    ctx.loc.css.click.mockImplementation(async () =>
+      ctx.emit("dialog", dialog),
+    );
+    return makePlaywrightDriver(ctx.page);
+  }
+
+  /** 起一个 expect 步并跟踪落定：settled.done 在它落定时置位——钉「事件
+   *  到达前仍在轮询」与「不匹配时烧满窗才落定」 */
+  function startExpect(driver: UitestDriver, step: DriverExpectStep) {
+    const settled = { done: false };
+    const running = driver.expect(step).then((result) => {
+      settled.done = true;
+      return result;
+    });
+    return { settled, running };
+  }
+
+  it('act 带 dialog: accept——执行期间出现的 confirm 被接受，记录 decidedBy: "step"', async () => {
+    const dialog = fakeDialog("confirm", "确定删除？");
+    const driver = driverWhoseClickOpens(dialog);
+    await actOnce(driver, click({ dialog: "accept" }));
+    expect(driver.dialogs!()[0]).toMatchObject({
+      type: "confirm",
+      action: "accept",
+      decidedBy: "step",
+    });
+    expect(dialog.accept).toHaveBeenCalledTimes(1);
+    expect(dialog.dismiss).not.toHaveBeenCalled();
+  });
+
+  it('act 不带 dialog → 缺省取消，记录 decidedBy: "default"', async () => {
+    const dialog = fakeDialog("confirm", "确定删除？");
+    const driver = driverWhoseClickOpens(dialog);
+    await actOnce(driver, click());
+    expect(driver.dialogs!()[0]).toMatchObject({
+      type: "confirm",
+      action: "dismiss",
+      decidedBy: "default",
+    });
+    expect(dialog.dismiss).toHaveBeenCalledTimes(1);
+    expect(dialog.accept).not.toHaveBeenCalled();
+  });
+
+  it("prompt 被接受时输入空串", async () => {
+    const dialog = fakeDialog("prompt", "请输入姓名");
+    const driver = driverWhoseClickOpens(dialog);
+    await actOnce(driver, click({ dialog: "accept" }));
+    // 页面拿到 ""（dismiss 才是 null）——不带参数的 accept() 不算
+    expect(dialog.accept).toHaveBeenCalledWith("");
+    expect(dialog.dismiss).not.toHaveBeenCalled();
+  });
+
+  it("留驻窗：步末之后 DIALOG_LINGER_MS 内仍按策略处置，窗过后按缺省取消", async () => {
+    const ctx = pageWithPageEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    await actOnce(driver, click({ dialog: "accept" }));
+    // 点击本身没弹框——步已结束，之后才异步弹出的框由留驻窗接住
+    const inWindow = fakeDialog("confirm", "接口回来才弹");
+    ctx.emit("dialog", inWindow);
+    expect(inWindow.accept).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(DIALOG_LINGER_MS);
+    const afterWindow = fakeDialog("confirm", "窗过了");
+    ctx.emit("dialog", afterWindow);
+    expect(afterWindow.dismiss).toHaveBeenCalledTimes(1);
+    const entries = driver.dialogs!();
+    expect(entries[entries.length - 1]).toMatchObject({
+      decidedBy: "default",
+    });
+  });
+
+  it("下一个 act 步不带 dialog、或 goto 开始 → 旧策略立即作废", async () => {
+    const ctx = pageWithPageEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    await actOnce(driver, click({ dialog: "accept" }));
+    // 下一个 act 步不带 dialog：步骤一开始旧策略即清，步末也不进留驻窗
+    await actOnce(driver, click());
+    const afterNextAct = fakeDialog("confirm", "下一个 act 之后弹");
+    ctx.emit("dialog", afterNextAct);
+    expect(afterNextAct.dismiss).toHaveBeenCalledTimes(1);
+    expect(afterNextAct.accept).not.toHaveBeenCalled();
+    // goto 开始：留驻窗内的策略也立即作废
+    await actOnce(driver, click({ dialog: "accept" }));
+    await driver.goto("https://example.com/", 1_000);
+    const afterGoto = fakeDialog("confirm", "goto 之后弹");
+    ctx.emit("dialog", afterGoto);
+    expect(afterGoto.dismiss).toHaveBeenCalledTimes(1);
+    expect(afterGoto.accept).not.toHaveBeenCalled();
+  });
+
+  it("expect dialog：缓冲里已有匹配 → 立即通过；轮询中途出现 → 通过", async () => {
+    const ctx = pageWithPageEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    // 立即通过：不走表直接落定（fake timers 下若进了轮询休眠会挂到用例超时）
+    await expect(
+      driver.expect(mkExpect("dialog", { text: "删除" })),
+    ).resolves.toEqual({ passed: true, diff: "" });
+    // 轮询中途出现：150ms 后才弹的框——此前一直在轮询，窗内被捞起
+    setTimeout(() => {
+      ctx.emit("dialog", fakeDialog("alert", "保存成功"));
+    }, 150);
+    const { settled, running } = startExpect(driver, {
+      ...mkExpect("dialog", { text: "保存" }),
+      timeoutMs: 500,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(running).resolves.toEqual({ passed: true, diff: "" });
+  });
+
+  it("expect dialog：窗尽没有 → passed: false，diff 列出已出现的对话框", async () => {
+    const ctx = pageWithPageEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("dialog", fakeDialog("alert", "保存成功"));
+    ctx.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    // 不匹配不是快速失败——烧满窗才落定
+    const { settled, running } = startExpect(driver, {
+      ...mkExpect("dialog", { text: "确定退出？" }),
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(running).resolves.toEqual({
+      passed: false,
+      diff: "期望出现消息包含「确定退出？」的对话框，本次运行内出现 2 个对话框：alert「保存成功」、confirm「确定删除？」",
+    });
+  });
+
+  it("expect download：args.name 的 glob 命中 / 不命中", async () => {
+    const ctx = pageWithPageEvents();
+    const driver = makePlaywrightDriver(ctx.page);
+    ctx.emit("download", fakeDownload("report-2026.csv"));
+    // 命中：不走表直接落定
+    await expect(
+      driver.expect(mkExpect("download", { name: "report-*.csv" })),
+    ).resolves.toEqual({ passed: true, diff: "" });
+    // 不命中：烧满窗 → passed: false，diff 列出已出现的下载
+    const { settled, running } = startExpect(driver, {
+      ...mkExpect("download", { name: "*.pdf" }),
+      timeoutMs: 200,
+    });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(settled.done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    await expect(running).resolves.toEqual({
+      passed: false,
+      diff: "期望出现文件名匹配「*.pdf」的下载，本次运行内出现 1 个下载：report-2026.csv",
+    });
+  });
+
+  it("替身 page 没有 on 面 → dialogs / downloads 两个读取面缺席", () => {
+    const { page } = makeMockPage(); // 无 on —— 两个读取面不落（照 network 先例）
+    const driver = makePlaywrightDriver(page);
+    expect(driver.dialogs).toBeUndefined();
+    expect(driver.downloads).toBeUndefined();
+  });
+
+  // 裁定 18：空串让「消息包含」恒真（数据驱动的空单元格经插值正是这种形态）
+  it("matcher dialog 的 args.text 是空白串 → 进轮询前快速抛『断言参数非法：matcher dialog 的 args.text 不能为空』", async () => {
+    const ctx = pageWithPageEvents();
+    // 证的不是「缺面」而是「空白串不被当成命中」：记录面在场（page 有 on），
+    // 缓冲里也会有对话框——助手内部才建驱动（挂监听），所以对话框排成 0ms
+    // 定时器、走表时弹出；没有这条预检时它会在下一轮轮询被空串命中，步骤
+    // 以通过落定而不是拒绝
+    setTimeout(() => {
+      ctx.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    }, 0);
+    await expectStepRejectsBeforePolling(
+      ctx.page,
+      mkExpect("dialog", { text: "" }),
+      "断言参数非法：matcher dialog 的 args.text 不能为空",
+    );
   });
 });

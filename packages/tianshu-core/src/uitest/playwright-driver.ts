@@ -68,10 +68,13 @@
  *   act scroll 带 frames 时先 hover 框内目标把指针移进 frame 再
  *   page.mouse.wheel（滚轮落在该 frame 内指针处的滚动容器）；不带
  *   frames 不 hover，调用形状与此前逐字一致。
- * - PA 批 4c（2026-12-15）Task 2 契约：expect 的 matcher 增 dialog / download
- *   两个事件断言——记录面接线（Task 4）之前，expectStep 在进轮询前一律按
- *   「当前驱动不支持 … 断言」快速抛错（缺必需 args 键的预检仍在先），
- *   EXPECT_PROBES 的两臂只是 Record 闭合的不可达占位。
+ * - PA 批 4c（2026-12-15）对话框与下载：makePlaywrightDriver 装配时经
+ *   attachPageEvents 挂常驻 dialog / download 监听并建 act 步的对话框策略
+ *   闸（记录、处置、策略与探测都在 page-events，本文件只接线）——act 步
+ *   的 dialog 自步开始生效、步末进入留驻窗（actWithDialog），goto 步一开始
+ *   作废策略；expect 的 dialog / download 两个事件 matcher 读缓冲轮询；
+ *   缺记录面与 dialog 的 args.text 空白串在进轮询前快速抛错（结构 /
+ *   能力错误——pollUntil 把探测抛的异常按不通过计，抛在探测里到不了调用方）。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义）。act（含 drag）/expect/wait(selector) 的
  * 轮询窗取 step.timeoutMs，轮询 deadline 与 race 同界先到先停；PA 批 4a
@@ -99,6 +102,14 @@ import {
 import { NETWORK_BUFFER_MAX } from "./runner";
 import type { NetworkEntry, UitestDriver } from "./runner";
 import { globToRegExp } from "./netmock";
+import {
+  attachPageEvents,
+  eventFaceMissing,
+  probeDialog,
+  probeDownload,
+  pushCapped,
+} from "./page-events";
+import type { DialogGate, PageEventReaders } from "./page-events";
 import type { MaskRect } from "./visual";
 import type { UitestUploadFile } from "./upload";
 
@@ -162,7 +173,9 @@ export interface PlaywrightPageLike {
   /**
    * EN9 网络事件面（可选——真身 Playwright Page 有，结构化替身可不
    * 实现）：attachNetworkRecording 挂 request/requestfinished/
-   * requestfailed 三事件；handler arg 真型各异（Request），消费侧 as
+   * requestfailed 三事件；PA 批 4c（2026-12-15）起 attachPageEvents 另挂
+   * dialog / download 两事件（对话框 / 下载记录面的在场条件，装配细节在
+   * page-events）；handler arg 真型各异（Request），消费侧 as
    * 结构断言（照 storageState 先例）。方法签名声明（非箭头属性）——
    * 真 Page.on 是逐事件字面量重载、无 string 全量重载，方法声明比较
    * 双变（strictFunctionTypes 豁免面）保真实 Page 结构可赋值
@@ -599,6 +612,21 @@ async function actStep(page: PlaywrightPageLike, step: ActStep): Promise<void> {
   await runActAction(page, locator, single);
 }
 
+/** act 的对话框策略（PA 批 4c）：自本步开始生效，步末进入留驻窗——同步弹出
+ *  的框在动作返回前已处置完（实测），留驻窗接住点击之后才异步弹出的那一种 */
+async function actWithDialog(
+  page: PlaywrightPageLike,
+  step: ActStep,
+  gate: DialogGate,
+): Promise<void> {
+  const token = gate.arm(step.dialog);
+  try {
+    await actStep(page, step);
+  } finally {
+    gate.release(token);
+  }
+}
+
 /** 单目标动作分发（PA 批 4a）：scroll → scrollStep；fill/select/press →
  *  valuedAction；upload → uploadStep（PA 批 4b：files 解码后
  *  setInputFiles，空列表/空内容快速失败）；其余六个
@@ -780,8 +808,8 @@ async function probeVisible(
 }
 
 /**
- * url 的 re: 表达式编译：非法返回 undefined（两处消费同源——expectStep
- * 前置段快速抛错、probeUrl 轮询内防御兜底，避免重复 try/catch）。
+ * url 的 re: 表达式编译：非法返回 undefined（两处消费同源——precheckUrlRegex
+ * 进轮询前快速抛错、probeUrl 轮询内防御兜底，避免重复 try/catch）。
  */
 function tryCompileUrlRegex(source: string): RegExp | undefined {
   try {
@@ -793,7 +821,7 @@ function tryCompileUrlRegex(source: string): RegExp | undefined {
 
 /**
  * url：page.url() 包含 args.contains（不触达 locator）；值以 re: 开头转
- * RegExp test（正则预编译在 expectStep 前置段——非法属结构错误不进轮询，
+ * RegExp test（正则预编译在 precheckUrlRegex——非法属结构错误不进轮询，
  * 此处 try/catch 为防御兜底）。
  */
 function probeUrl(page: PlaywrightPageLike, step: ExpectStep): CheckResult {
@@ -867,17 +895,13 @@ async function probeCount(
   }
 }
 
-/** PA 批 4c：两个事件 matcher 缺记录面的文案——expectStep 的缺面预检（抛
- *  错）与 EXPECT_PROBES 的占位臂（diff）共用一份 */
-const DIALOG_FACE_MISSING = "当前驱动不支持 dialog 断言（需对话框记录面）";
-const DOWNLOAD_FACE_MISSING = "当前驱动不支持 download 断言（需下载记录面）";
-
 /**
  * 非 screenshot 的 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
  * Exclude screenshot：视觉 matcher 由 runner 视觉分支截流（R24/R42），
  * driver expect 只见其余 matcher 的探测——五定向 + EN4 五属性态
- * （2026-12-07）各有真探测；PA 批 4c 的 dialog / download 两臂暂为不可达
- * 占位（见臂上注释）。
+ * （2026-12-07）各有真探测；PA 批 4c（2026-12-15）的 dialog / download
+ * 两臂读页面事件缓冲（第三参 readers——page-events 的两个读取面，不触达
+ * page）。第三参对既有十个探测是多出来的尾参，两参函数照样可赋值。
  */
 type DirectedMatcher = Exclude<ExpectStep["matcher"], "screenshot">;
 const EXPECT_PROBES: Record<
@@ -885,6 +909,7 @@ const EXPECT_PROBES: Record<
   (
     page: PlaywrightPageLike,
     step: ExpectStep,
+    readers: PageEventReaders,
   ) => CheckResult | Promise<CheckResult>
 > = {
   text: probeText,
@@ -939,15 +964,18 @@ const EXPECT_PROBES: Record<
         ? ok()
         : { passed: false, diff: "期望元素已勾选，实际未选" },
     ),
-  // PA 批 4c：不可达占位——expectStep 的缺面预检在进轮询前先行抛错（抛在
-  // 这里会被 pollUntil 按不通过计，到不了调用方）；接线后换成读缓冲的真探测
-  dialog: () => ({ passed: false, diff: DIALOG_FACE_MISSING }),
-  download: () => ({ passed: false, diff: DOWNLOAD_FACE_MISSING }),
+  // PA 批 4c：读缓冲的单轮探测（缓冲是运行期范围的、不看步序；匹配语义与
+  // 未命中文案在 page-events）——记录面在场才走得到这里（缺面预检在先）
+  dialog: (_page, step, readers) =>
+    probeDialog(readers.dialogs?.() ?? [], step),
+  download: (_page, step, readers) =>
+    probeDownload(readers.downloads?.() ?? [], step),
 };
 
 /**
  * matcher → 必需 args 键（visible/enabled/editable/checked/download 无参；
- * attr 的 value 可选——缺省只验属性存在性；缺键属结构配置错误）
+ * attr 的 value 可选——缺省只验属性存在性，download 的 name 可选——缺省
+ * 任意（建议文件名的 glob）；缺键属结构配置错误）
  */
 const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   text: "text",
@@ -964,23 +992,68 @@ const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   download: undefined,
 };
 
-/** PA 批 4c：事件 matcher 缺记录面的文案；非事件 matcher 为 undefined。
- *  记录面接线（Task 4）前一律缺面——接线后改按读取面判定（同名单份届时
- *  迁到 page-events） */
-function eventFaceMissing(matcher: DirectedMatcher): string | undefined {
-  if (matcher === "dialog") return DIALOG_FACE_MISSING;
-  if (matcher === "download") return DOWNLOAD_FACE_MISSING;
-  return undefined;
+/** 缺必需 args 键属结构配置错误——快速抛错不进轮询（expectPrecheck 首条） */
+function precheckArgKey(step: ExpectStep, matcher: DirectedMatcher): void {
+  const argKey = REQUIRED_ARG_KEY[matcher];
+  if (argKey !== undefined && step.args[argKey] === undefined) {
+    throw new Error(
+      `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
+    );
+  }
 }
 
 /**
- * expect 轮询重试：结构校验先行（缺 args 键快速抛错，不进轮询），随后
- * POLL_INTERVAL_MS 节拍重试至 step.timeoutMs（缺省 STEP_TIMEOUT_MS）；
- * 末轮 diff 保留（not 反转在 runner 层，diff 恒描述正向匹配）。
+ * url matcher 的 re: 正则前置预编译：非法属结构配置错误，快速抛错不进轮询
+ * （轮询内恒 false 会烧满 timeoutMs——与缺 args 键同层）。
+ */
+function precheckUrlRegex(step: ExpectStep): void {
+  const raw = String(step.args.contains);
+  if (raw.startsWith("re:") && tryCompileUrlRegex(raw.slice(3)) === undefined) {
+    throw new Error(`re: 表达式非法：${raw.slice(3)}`);
+  }
+}
+
+/**
+ * expect 进轮询前的预检（PA 批 4c 收拢成函数）——结构 / 配置 / 能力错误
+ * 快速抛错不进轮询：pollUntil 把探测函数抛的异常按不通过计，抛在探测里
+ * 到不了调用方，只会烧满轮询窗后以 failed 收场。五条按序：
+ * - 缺必需 args 键（precheckArgKey）；
+ * - count 的 expected 空白串：Number("") 是 0，放行会在元素不存在时假绿
+ *   ——数据驱动用例的空单元格经 ${n} 插值即此形态；
+ * - dialog / download 两个事件 matcher 缺记录面：能力错误（eventFaceMissing
+ *   ——页面的读取面在场即放行）；
+ * - dialog 的 args.text 空白串：空串让「消息包含」恒真，同属数据驱动的
+ *   空单元格形态（裁定 18）；
+ * - url 的 re: 表达式非法（precheckUrlRegex）。
+ */
+function expectPrecheck(
+  step: ExpectStep,
+  matcher: DirectedMatcher,
+  readers: PageEventReaders,
+): void {
+  precheckArgKey(step, matcher);
+  if (matcher === "count" && String(step.args.expected).trim() === "") {
+    throw new Error("断言参数非法：matcher count 的 args.expected 不能为空");
+  }
+  const missingFace = eventFaceMissing(matcher, readers);
+  if (missingFace !== null) throw new Error(missingFace);
+  if (matcher === "dialog" && String(step.args.text).trim() === "") {
+    throw new Error("断言参数非法：matcher dialog 的 args.text 不能为空");
+  }
+  if (matcher === "url") precheckUrlRegex(step);
+}
+
+/**
+ * expect 轮询重试：结构校验先行（expectPrecheck——缺 args 键 / 空白串 /
+ * 缺记录面 / re: 非法快速抛错，不进轮询），随后 POLL_INTERVAL_MS 节拍重试
+ * 至 step.timeoutMs（缺省 STEP_TIMEOUT_MS）；末轮 diff 保留（not 反转在
+ * runner 层，diff 恒描述正向匹配）。readers 是 page-events 的两个读取面
+ * （PA 批 4c）——两个事件 matcher 的探测读它。
  */
 async function expectStep(
   page: PlaywrightPageLike,
   step: ExpectStep,
+  readers: PageEventReaders,
 ): Promise<CheckResult> {
   // 防御 + 收窄：screenshot matcher 由 runner 视觉分支截流（R24/R42），
   // 直达此处属上游误配——快速抛错不进轮询
@@ -991,38 +1064,10 @@ async function expectStep(
   }
   // 截流守卫后收窄为非 screenshot 的 matcher（闭包内窄化失效，取局部快照）
   const matcher: DirectedMatcher = step.matcher;
-  const argKey = REQUIRED_ARG_KEY[matcher];
-  if (argKey !== undefined && step.args[argKey] === undefined) {
-    throw new Error(
-      `断言缺少参数：matcher ${step.matcher} 需要 args.${argKey}`,
-    );
-  }
-  // count 的 expected 空白串快速抛错（结构错误不进轮询）：Number("") 是 0，
-  // 放行会在元素不存在时假绿——数据驱动用例的空单元格经 ${n} 插值即此形态
-  if (matcher === "count" && String(step.args.expected).trim() === "") {
-    throw new Error("断言参数非法：matcher count 的 args.expected 不能为空");
-  }
-  // PA 批 4c：对话框 / 下载两个事件 matcher 缺记录面——能力错误不进轮询，
-  // 在这里（进轮询前）快速抛错：pollUntil 把探测函数抛的异常按不通过计，
-  // 抛在 EXPECT_PROBES 的臂里到不了调用方，只会烧满轮询窗后以 failed 收场
-  const missingFace = eventFaceMissing(matcher);
-  if (missingFace !== undefined) {
-    throw new Error(missingFace);
-  }
-  // url matcher 的 re: 正则前置预编译：非法属结构配置错误，快速抛错
-  // 不进轮询（轮询内恒 false 会烧满 timeoutMs——与缺 args 键同层）
-  if (matcher === "url") {
-    const raw = String(step.args.contains);
-    if (
-      raw.startsWith("re:") &&
-      tryCompileUrlRegex(raw.slice(3)) === undefined
-    ) {
-      throw new Error(`re: 表达式非法：${raw.slice(3)}`);
-    }
-  }
+  expectPrecheck(step, matcher, readers);
   let lastDiff = "断言失败（未取到检查结果）";
   const met = await pollUntil(step.timeoutMs ?? STEP_TIMEOUT_MS, async () => {
-    const result = await EXPECT_PROBES[matcher](page, step);
+    const result = await EXPECT_PROBES[matcher](page, step, readers);
     lastDiff = result.diff;
     return result.passed;
   });
@@ -1168,10 +1213,9 @@ async function waitStep(
 function attachNetworkRecording(page: PlaywrightPageLike): NetworkEntry[] {
   if (page.on === undefined) return [];
   const buf: NetworkEntry[] = [];
-  const push = (e: NetworkEntry): void => {
-    if (buf.length >= NETWORK_BUFFER_MAX) buf.shift();
-    buf.push(e);
-  };
+  // 环形缓冲入队与对话框 / 下载缓冲同形——共用 pushCapped（page-events）
+  const push = (e: NetworkEntry): void =>
+    pushCapped(buf, e, NETWORK_BUFFER_MAX);
   page.on("request", (arg) => {
     const r = arg as { url(): string; method(): string };
     push({ ts: Date.now(), url: r.url(), method: r.method() });
@@ -1250,13 +1294,19 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
   const networkBuf = attachNetworkRecording(page);
   const network =
     page.on !== undefined ? (): NetworkEntry[] => [...networkBuf] : undefined;
+  // PA 批 4c：对话框 / 下载记录面与 act 步的对话框策略闸（装配细节都在
+  // page-events——attachPageEvents 是唯一入口）；替身 page 无 on 面时
+  // readers 是 {}，两个读取面同样不落键
+  const events = attachPageEvents(page);
   return {
     goto: async (url, timeoutMs) => {
+      // 上一个 act 步的对话框策略到 goto 开始即作废（留驻窗内也不留）
+      events.gate.disarm();
       await page.goto(url, { timeout: timeoutMs });
     },
-    act: (step) => actStep(page, step),
+    act: (step) => actWithDialog(page, step, events.gate),
     extract: (step) => extractStep(page, step),
-    expect: (step) => expectStep(page, step),
+    expect: (step) => expectStep(page, step, events.readers),
     wait: (step) => waitStep(page, step, network),
     screenshot: async (_note) => page.screenshot({ fullPage: true }),
     // 视觉比对取图（runner 视觉分支消费）：与 screenshot 步同通道
@@ -1299,6 +1349,7 @@ export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
       return rects;
     },
     ...(network !== undefined ? { network } : {}),
+    ...events.readers,
     // EN7 网络桩注册面：方法恒在（照 networkidle「能力缺失快速抛错」
     // 先例——替身 page 无 route 面时调用即指名，不静默）；语义：
     // globToRegExp 转 pattern 逐 mock 注册；method 不匹配/超 times 次数

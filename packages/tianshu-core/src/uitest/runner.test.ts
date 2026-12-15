@@ -22,6 +22,7 @@ import {
   buildUitestTrace,
   runTestSteps,
 } from "./runner";
+import type { UitestDialogEntry } from "./page-events";
 import type { NetworkEntry, StepOutcome, UitestDriver } from "./runner";
 import type { MaskRect } from "./visual";
 
@@ -2054,5 +2055,128 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
       expect(result.status).toBe("failed");
       expect(result.outcomes[0].ariaSnapshot).toBe("绑定快照");
     }
+  });
+});
+
+// PA 批 4c Task 4 追加：对话框提示——步开始到结束之间被缺省取消的对话框挂到
+// 该步通过态的 detail 上（步自己的 detail 不覆盖；失败步仍是失败原因；goto
+// 步与没有对话框面的驱动不挂）。无 goto 步的用例不涉稳定窗，真定时器直跑
+// （同 EN3 describe 口径）；末条的 goto 步在用例内开假时钟走表推进稳定窗，
+// 组级 afterEach 兜底还原（断言抛出也不把假时钟漏给后面的组）。
+describe("对话框提示（PA 批 4c）", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  const clickStep: UitestStep = {
+    kind: "act",
+    action: "click",
+    locators: [{ by: "css", selector: "#del" }],
+  };
+  /** 被缺省取消的 confirm（runner 不看 ts——给 1 只为形状完整） */
+  const dismissedConfirm: UitestDialogEntry = {
+    ts: 1,
+    type: "confirm",
+    message: "确定删除？",
+    action: "dismiss",
+    decidedBy: "default",
+  };
+  /** 假驱动 + 对话框读取面：entries 即驱动的对话框缓冲，用例在驱动方法里
+   *  推条目（模拟「本步执行期间弹了框」） */
+  function driverWithDialogs() {
+    const entries: UitestDialogEntry[] = [];
+    const driver: UitestDriver = {
+      ...fakeDriverWith(),
+      dialogs: () => [...entries],
+    };
+    return { driver, entries };
+  }
+
+  it("act 步里被缺省取消的对话框 → 通过步 detail 带提示", async () => {
+    const { driver, entries } = driverWithDialogs();
+    driver.act = async () => {
+      entries.push(dismissedConfirm);
+    };
+    const run = await runTestSteps(driver, [clickStep], {
+      assertUrl: () => null,
+    });
+    expect(run.outcomes[0]).toMatchObject({
+      status: "passed",
+      detail: "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    });
+  });
+
+  it("步骤带 dialog 处置的不出提示", async () => {
+    const { driver, entries } = driverWithDialogs();
+    driver.act = async () => {
+      entries.push({ ...dismissedConfirm, decidedBy: "step" });
+    };
+    const run = await runTestSteps(driver, [clickStep], {
+      assertUrl: () => null,
+    });
+    expect(run.outcomes[0]).toMatchObject({ status: "passed" });
+    expect(run.outcomes[0].detail).toBeUndefined();
+  });
+
+  it("迟到的对话框落在后续步上——挂到它出现时正在执行的那一步", async () => {
+    const { driver, entries } = driverWithDialogs();
+    driver.expect = async () => {
+      entries.push(dismissedConfirm);
+      return { passed: true, diff: "" };
+    };
+    const visibleStep: UitestStep = {
+      kind: "expect",
+      matcher: "visible",
+      locators: [{ by: "css", selector: "#ok" }],
+      args: {},
+    };
+    const run = await runTestSteps(driver, [clickStep, visibleStep], {
+      assertUrl: () => null,
+    });
+    expect(run.outcomes[0]).toMatchObject({ status: "passed" });
+    expect(run.outcomes[0].detail).toBeUndefined();
+    expect(run.outcomes[1]).toMatchObject({
+      status: "passed",
+      detail: "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    });
+  });
+
+  it("失败步的 detail 仍是失败原因", async () => {
+    const { driver, entries } = driverWithDialogs();
+    driver.act = async () => {
+      entries.push(dismissedConfirm);
+      throw new Error("元素不可点击");
+    };
+    const run = await runTestSteps(driver, [clickStep], {
+      assertUrl: () => null,
+    });
+    expect(run.outcomes[0]).toMatchObject({
+      status: "failed",
+      detail: "元素不可点击",
+    });
+  });
+
+  it("goto 步不挂提示；驱动没有对话框面不挂提示", async () => {
+    vi.useFakeTimers();
+    const withDialogs = driverWithDialogs();
+    // goto 步：导航期间弹的框被缺省取消——提示不挂在 goto 上
+    withDialogs.driver.goto = async () => {
+      withDialogs.entries.push(dismissedConfirm);
+    };
+    const gotoStep: UitestStep = { kind: "goto", url: "https://example.com/" };
+    const running = runTestSteps(withDialogs.driver, [gotoStep], {
+      assertUrl: () => null,
+    });
+    // goto 稳定窗（GOTO_SETTLE_MS）走表放行
+    await vi.advanceTimersByTimeAsync(GOTO_SETTLE_MS);
+    const run = await running;
+    expect(run.outcomes[0]).toMatchObject({ status: "passed" });
+    expect(run.outcomes[0].detail).toBeUndefined();
+    // 驱动没有对话框面（替身驱动的缺省形态）：通过步照常无 detail
+    const bare = await runTestSteps(fakeDriverWith(), [clickStep], {
+      assertUrl: () => null,
+    });
+    expect(bare.outcomes[0]).toMatchObject({ status: "passed" });
+    expect(bare.outcomes[0].detail).toBeUndefined();
   });
 });

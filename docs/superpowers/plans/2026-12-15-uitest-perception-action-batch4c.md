@@ -114,6 +114,9 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 会话工具入参的 zod 校验发生在调用方，不在 `execute` 里——单测参数面用 `tool.parameters.safeParse`。
 - 路径 P 的对话框 / 下载 / beforeunload 场景各自新开页面（见实测依据末条）。
 - 每个任务收尾跑 `npm run typecheck` 与 `npm run lint`，均 0 错误。
+- **整分支终审修复波的订正（PA 批 4c 终审修复波，2026-12-16；各任务正文与「收尾核对」不改，以这三条为准）——会话侧回喂**：Task 5 的「回喂只看本步执行期间新出现的对话框」改为每会话回喂游标（`sessionDrivers` 条目上的 `fedSeq`）——动作返回之后才弹的框在 `uitest_act` / `uitest_expect` / `uitest_snapshot` 的下一次回喂里报一次（措辞「上一步之后」，每个框只报一次）；`actDialogNote` 由三个工具共用的 `dialogNoteSince` 取代，act 成功回喂 = 既有文案 + 迟到提示 + 本步提示（本步提示文案不变），失败回喂 = 原失败文案 + 迟到提示。
+- **整分支终审修复波的订正——core**：Task 3 的对话框条目带单调序号 `seq`（每个驱动从 1 起，环形缓冲淘汰不影响），`describeDismissedDialogs` 改按 `seq` 取并加文案前导 `lead`；Task 4 的「步开始记缓冲条数」改为取缓冲末条的序号，`runner.ts` 新增两个导出 `dialogMarkOf(driver)` / `dismissedDialogsSince(driver, mark, lead)`（缓冲满员后提示照常）。
+- **整分支终审修复波的订正——E2E 路径 P（Task 8）**：⑱ 在第 5 步之后增「迟到的对话框」一步（点 `#late-del` → 等 `#log` 出现 `late:cancelled` → `uitest_snapshot` 带迟到提示 → 再拍不带；监听计数检查的文案随之改成「九次工具调用后」）；⑯ 的 `not: true` 步加 `timeoutMs: 600` 并钉两条耗时断言（`< 10000`，原先每跑白等 30000 的缺省窗）；⑰ 增第二个 `goto` 离开注册了 `beforeunload` 的页面（新开页面，两步 `[goto /bu, goto /bu-next]`）。
 
 ## 文件结构
 

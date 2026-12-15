@@ -27,7 +27,8 @@
  *   例外（闸照数据查）。PA 批 4a Task 8 追加见文件末尾 describe（动作
  *   枚举单份、drag 目标定位链、scroll 进 frame）；PA 批 4b Task 8 追加见
  *   文件末尾 describe（upload 的文件列表与完整度、选取本机文件并入、
- *   对话框非模态下的防重入与迟到结果）。
+ *   对话框非模态下的防重入与迟到结果）；PA 批 4b 合并后补充修复（台账
+ *   P3-12）追加 stepsDraftError 一组（表单模式草稿过 schema）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
@@ -65,6 +66,7 @@ import {
   firstIncompleteStep,
   makeDefaultStep,
   stepIncompleteReason,
+  stepsDraftError,
   StepForm,
 } from "../../src-react/domains/ai/uitest/components/editor/step-forms";
 import { FramePathEditor } from "../../src-react/domains/ai/uitest/components/editor/frame-path-editor";
@@ -486,6 +488,67 @@ describe("firstIncompleteStep 块递归（批7：保存闸定位到块内子步�
         },
       ]),
     ).toBeNull();
+  });
+});
+
+/** PA 批 4b 合并后补充修复（台账 P3-12）：表单模式草稿的 schema 校验——
+ *  完整度闸（stepIncompleteReason）判完整、却过不了 schema 的步骤由
+ *  stepsDraftError 拦下（两处表单模式保存点在完整度闸之后过一遍
+ *  parseSteps）。原因取 core parseSteps 的报错原文，这里只钉其中出自
+ *  schema 的那一段——证明拒收的是 schema，不是闸的镜像规则 */
+describe("stepsDraftError 表单模式草稿过 schema（PA 批 4b 合并后补充修复）", () => {
+  const upload = (
+    files: Array<{ name: string; content: string }>,
+  ): UitestStep => ({
+    kind: "act",
+    action: "upload",
+    locators: [{ by: "css", selector: "#file" }],
+    files,
+  });
+
+  it("过得了 schema → null（含空数组与块内步骤）", () => {
+    expect(stepsDraftError([])).toBeNull();
+    expect(
+      stepsDraftError([
+        upload([{ name: "a.csv", content: "x" }]),
+        { kind: "loop", count: 2, steps: [{ kind: "screenshot" }] },
+      ]),
+    ).toBeNull();
+  });
+
+  it("闸放行、schema 拒收的 upload 步 → parseSteps 的原因：文件名含 / 或反斜杠、内容超限", () => {
+    for (const name of ["docs/a.csv", "docs\\a.csv"]) {
+      const step = upload([{ name, content: "x" }]);
+      expect(firstIncompleteStep([step])).toBeNull();
+      expect(stepsDraftError([step])).toContain("上传文件的 name 须是纯文件名");
+    }
+    // 单文件上限 128,000 字符
+    const over = upload([{ name: "a.txt", content: "x".repeat(128_001) }]);
+    expect(firstIncompleteStep([over])).toBeNull();
+    expect(stepsDraftError([over])).toContain("单个上传文件的内容不能超过");
+    // 单步合计上限 256,000——三个文件各自都在单文件上限内
+    const sum = upload([
+      { name: "a.txt", content: "x".repeat(100_000) },
+      { name: "b.txt", content: "x".repeat(100_000) },
+      { name: "c.txt", content: "x".repeat(100_000) },
+    ]);
+    expect(firstIncompleteStep([sum])).toBeNull();
+    expect(stepsDraftError([sum])).toContain("upload 一步的内容合计不能超过");
+  });
+
+  it("带 frames 又带 maskLocators 的 screenshot 断言（台账 P2-10 (g)）→ parseSteps 的原因", () => {
+    const step: UitestStep = {
+      kind: "expect",
+      matcher: "screenshot",
+      locators: [{ by: "css", selector: "#card" }],
+      frames: [[{ by: "css", selector: "#outer" }]],
+      maskLocators: [[{ by: "css", selector: "#clock" }]],
+      args: {},
+    };
+    expect(firstIncompleteStep([step])).toBeNull();
+    expect(stepsDraftError([step])).toContain(
+      "带 frames 的断言不支持 maskLocators",
+    );
   });
 });
 

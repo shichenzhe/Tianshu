@@ -21,6 +21,10 @@
  *   文本不上抛切回阻断）；保存前置完整度门（firstIncompleteStep 单源）
  *   + patch { stepsJson: serializeSteps(草稿) } 形状不变；软锁/乐观锁/
  *   occupant 外壳零改动（既有例全绿即证）
+ * - 表单模式保存过 schema（PA 批 4b 合并后补充修复，台账 P3-12）：完整度
+ *   闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸是「完整」
+ *   的——保存先过一遍 parseSteps，被拒时 toast 带原因、不发 update、保持
+ *   编辑态；改合法后照常落库（文件末尾 describe）
  * mock：ServerApi.listConnections / TeamApi.teamInfo / CaseLibraryApi /
  * UitestApi.casePullFromTeam / WorkspaceApi.list / sonner——真实 i18n
  * （zh-CN）据文案断言。
@@ -46,6 +50,7 @@ import {
   vi,
 } from "vitest";
 import "../../src-react/i18n";
+import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import ServerApi from "../../src-react/domains/ai/server/api/server.api";
 import TeamApi from "../../src-react/domains/ai/server/api/team.api";
@@ -826,5 +831,90 @@ describe("TeamLibraryPanel 解析不了的中心用例转只读（PA 批 4b 终�
     );
     // 只发了撞 409 的那一次
     expect(CaseLibraryApi.update).toHaveBeenCalledTimes(1);
+  });
+});
+
+// PA 批 4b 合并后补充修复（台账 P3-12）：团队区编辑器的表单模式保存同样先
+// 过一遍 parseSteps。手写文件名含 `/` 的 upload 步按完整度闸是「完整」的
+// （文件名非空、内容非空），此前能落库；落库后中心用例详情即转只读（上一组
+// describe 的守卫）。JSON 模式早有同款错误面（editor.stepsInvalid）。
+describe("TeamLibraryPanel 表单模式保存过 schema（PA 批 4b 合并后补充修复）", () => {
+  const CONTENT = "id,name\n1,x";
+  /** 合法的 upload 步（中心用例的基准步骤） */
+  const UPLOAD_STEP: UitestStep = {
+    kind: "act",
+    action: "upload",
+    locators: [{ by: "css", selector: "#file" }],
+    files: [{ name: "a.csv", content: CONTENT }],
+  };
+  /** 文件名含 `/`——过得了完整度闸、过不了 schema */
+  const SLASH_NAME_STEP: UitestStep = {
+    ...UPLOAD_STEP,
+    files: [{ name: "docs/a.csv", content: CONTENT }],
+  };
+  /** 保存被拒的 toast：原因取真实 parseSteps 的报错（不在测试里重写 zod 文案） */
+  const INVALID_NOTE = `步骤校验失败：${parseStepsError(
+    serializeSteps([SLASH_NAME_STEP]),
+  )}`;
+  /** 带 upload 步的中心用例详情——centralDetail 的缺省 stepsJson 排在展开之后、
+   *  盖过入参，须在外层覆盖 */
+  const uploadDetail = () => ({
+    ...centralDetail({ id: "cc-1", name: "登录冒烟" }),
+    stepsJson: JSON.stringify([UPLOAD_STEP]),
+  });
+
+  /** 开详情、进编辑态并展开 upload 步，经表单把文件名改成 name */
+  async function renameUploadFile(name: string) {
+    vi.mocked(CaseLibraryApi.get).mockResolvedValue(uploadDetail());
+    renderPanel();
+    fireEvent.click(await screen.findByText("登录冒烟"));
+    await screen.findByTestId("team-case-detail");
+    fireEvent.click(screen.getByRole("button", { name: "编辑步骤" }));
+    await screen.findByTestId("steps-editor");
+    fireEvent.click(screen.getByTestId("step-card-toggle"));
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: name },
+    });
+  }
+
+  it("完整但过不了 schema 的 upload 步（文件名含 /）→ 保存被拒：toast 带原因、update 没被调、仍在编辑态", async () => {
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(INVALID_NOTE));
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+    // 编辑态保持、草稿不丢，保存按钮没停在 saving 态
+    expect(screen.getByTestId("team-case-editor")).toBeTruthy();
+    expect((screen.getByLabelText("文件名") as HTMLInputElement).value).toBe(
+      "docs/a.csv",
+    );
+    expect(
+      (screen.getByRole("button", { name: "保存" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+
+  it("把文件名改成合法的再保存 → 照常发出更新（闸没有多拦）", async () => {
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(INVALID_NOTE));
+    expect(CaseLibraryApi.update).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "b.csv" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(CaseLibraryApi.update).toHaveBeenCalledWith(
+        {
+          id: "cc-1",
+          expectedVersion: 3,
+          patch: {
+            stepsJson: serializeSteps([
+              { ...UPLOAD_STEP, files: [{ name: "b.csv", content: CONTENT }] },
+            ]),
+          },
+        },
+        "c1",
+      ),
+    );
   });
 });

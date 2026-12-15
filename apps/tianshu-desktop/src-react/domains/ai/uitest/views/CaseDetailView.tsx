@@ -19,7 +19,11 @@
  *   转只读——「编辑信息」/「编辑步骤」两个入口都不出（统一编辑态会挂载
  *   StepsEditor，而 JSON 模式显示的是解析后的草稿、会显示成 []，不是修复
  *   的出口，一并挡住），步骤标题下给出带原因的说明；保存入口另有一道
- *   保险（草稿基准解析不了直接拒绝，不发更新请求）；
+ *   保险（草稿基准解析不了直接拒绝，不发更新请求）；PA 批 4b 合并后补充
+ *   修复（台账 P3-12）：保存闸在完整度闸之后再过一遍 parseSteps
+ *   （stepsDraftError）——完整度闸不镜像的 schema 规则（上传文件名含 /
+ *   或反斜杠、内容长度上限等）不再经表单模式落库，toast 带原因、保持
+ *   编辑态；
  * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
  *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
  *   失败截图预览/「让 AI 修复」入口）；
@@ -108,6 +112,7 @@ import StepTimeline from "../components/StepTimeline";
 import StepsEditor from "../components/editor/steps-editor";
 import {
   firstIncompleteStep,
+  stepsDraftError,
   stepsReadOnlyNote,
   stepsSourceError,
   type PickChain,
@@ -879,7 +884,10 @@ export default function CaseDetailView() {
 
   // 统一编辑态保存（元数据/凭据/步骤一次保存一次乐观锁，spec R8/R9）：
   // 前置完整度闸（firstIncompleteStep 单源——团队区 CentralCaseEditor 共用，
-  // 首个不完整步 toast 拦截）→ caseUpdate patch 含 expectedUpdatedAt →
+  // 首个不完整步 toast 拦截）→ 前置 schema 校验（stepsDraftError，PA 批 4b
+  // 合并后补充修复——完整度闸不镜像的规则，如上传文件名含 / 或反斜杠、
+  // 内容长度上限；toast 带原因，JSON 模式既有同款错误面）→ caseUpdate patch
+  // 含 expectedUpdatedAt →
   // clearPersisted+cancelEdit → invalidateCase；冲突（CaseStaleConflictError）
   // 不 cancelEdit——保持编辑态由用户决定，toast + invalidateCase 拉新行
   // （重试即用新 updatedAt，无需重进编辑）。字段语义（终审 #1/#2）：
@@ -905,6 +913,14 @@ export default function CaseDetailView() {
           reason: t(`uitest:editor.${incomplete.reason}`),
         }),
       );
+      return;
+    }
+    // schema 校验（PA 批 4b 合并后补充修复，台账 P3-12）：过不了 schema 的
+    // 步骤落库后详情面即转只读（上方 stepsError 守卫），编辑器里没有修复出口
+    // ——在这里拦下、保持编辑态让用户就地改
+    const draftError = stepsDraftError(draft.steps);
+    if (draftError !== null) {
+      toast.error(t("uitest:editor.stepsInvalid", { message: draftError }));
       return;
     }
     setSaving(true);

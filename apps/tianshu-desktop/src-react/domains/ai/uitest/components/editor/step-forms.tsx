@@ -45,12 +45,17 @@
  *   文件」并入，两个上限在那边收口），完整度另查 uploadFilesReason；
  *   switchActAction 切换动作一律先删 files 键（切到 upload 时不带出空文件
  *   ——完整度闸报 reasonUploadFiles；切离 upload 时连同 to 一起删）。
+ * - stepsDraftError（PA 批 4b 合并后补充修复，台账 P3-12）：表单模式草稿
+ *   的 schema 校验——CaseDetailView 与团队区 CentralCaseEditor 两处保存点
+ *   在完整度闸之后、发请求之前过一遍 parseSteps（JSON 模式既有同款错误
+ *   面）；完整度闸不镜像的规则（上传文件名含 / 或反斜杠、内容长度上限、
+ *   frames × maskLocators 互斥等）不再经表单模式落库。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ACT_ACTIONS } from "@tianshu/core/uitest/schema";
+import { ACT_ACTIONS, serializeSteps } from "@tianshu/core/uitest/schema";
 import type {
   BranchCondition,
   FramePath,
@@ -362,6 +367,19 @@ export function firstIncompleteStep(
  */
 export function stepsSourceError(stepsJson: string | undefined): string | null {
   return parseStepsError(stepsJson ?? "");
+}
+
+/**
+ * 表单模式草稿的 schema 校验（PA 批 4b 合并后补充修复，台账 P3-12）：两处
+ * 表单模式保存点（CaseDetailView / 团队区 CentralCaseEditor）在完整度闸
+ * 之后过一遍——完整度闸不镜像 schema 的全部规则（上传文件名含 `/` 或反斜
+ * 杠、内容长度上限、frames × maskLocators 互斥等），这类步骤此前能落库，
+ * 落库后详情面转只读（stepsSourceError 守卫），编辑器里没有修复出口。
+ * 返回可读原因（JSON 模式既有的 editor.stepsInvalid 同款错误面消费），
+ * 过得了 schema 返回 null。校验逻辑不在此重复——单份在 core 的 parseSteps。
+ */
+export function stepsDraftError(steps: UitestStep[]): string | null {
+  return parseStepsError(serializeSteps(steps));
 }
 
 /** 步骤解析失败的说明与保存被拒的 toast 共用一句（终审修复波）：JSON 模式

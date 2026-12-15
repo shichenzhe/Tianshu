@@ -21,7 +21,9 @@
  *   回滚按钮（带当前 version 作 expectedVersion，R66/R71）；PA 批 4b 终审
  *   修复波（终审 I-1）：草稿来源的 stepsJson 解析不了（本端 schema 不认识
  *   的步骤）即转只读——不出「编辑步骤」、标题下给出带原因的说明，
- *   CentralCaseEditor 的保存入口另有一道保险（解析不了直接拒绝）
+ *   CentralCaseEditor 的保存入口另有一道保险（解析不了直接拒绝）；PA 批
+ *   4b 合并后补充修复（台账 P3-12）：保存前在完整度门之后另过一遍
+ *   parseSteps，完整度门不镜像的 schema 规则不再经表单模式落库
  * - 软锁生命周期：进编辑面 lease acquire → 心跳（45s≤60s，租约 TTL 90s）
  *   → 卸载 release（退出编辑/换详情/面板卸载）；lease 返回他人 occupant →
  *   「<显示名> 正在编辑」徽标，非排他不阻断
@@ -93,6 +95,7 @@ import StepTimeline from "./StepTimeline";
 import StepsEditor from "./editor/steps-editor";
 import {
   firstIncompleteStep,
+  stepsDraftError,
   stepsReadOnlyNote,
   stepsSourceError,
 } from "./editor/step-forms";
@@ -388,7 +391,11 @@ function CentralCaseRow({
  *  PA 批 4b 终审修复波（终审 I-1）：保存入口另有一道保险——草稿基准
  *  （当前 detail.stepsJson）解析不了时直接拒绝，不发更新请求；详情面的
  *  「编辑步骤」入口此时已收走，这一道管的是「编辑中详情刷新成解析不了
- *  的步骤」（保存撞 409 冲突刷新）：旧草稿不能再写回去覆盖对方的步骤 */
+ *  的步骤」（保存撞 409 冲突刷新）：旧草稿不能再写回去覆盖对方的步骤。
+ *  PA 批 4b 合并后补充修复（台账 P3-12）：完整度门之后再过一遍
+ *  parseSteps（stepsDraftError，本地面 CaseDetailView 同款）——完整度门
+ *  不镜像的 schema 规则（上传文件名含 / 或反斜杠、内容长度上限等）不再
+ *  经表单模式落库，toast 带原因、保持编辑态 */
 function CentralCaseEditor({
   connId,
   detail,
@@ -447,6 +454,14 @@ function CentralCaseEditor({
           reason: t(`uitest:editor.${incomplete.reason}`),
         }),
       );
+      return;
+    }
+    // schema 校验（PA 批 4b 合并后补充修复，台账 P3-12；本地面同款）：过
+    // 不了 schema 的步骤落库后详情即转只读，编辑器里没有修复出口——在这
+    // 里拦下、保持编辑态让用户就地改
+    const draftError = stepsDraftError(draftSteps);
+    if (draftError !== null) {
+      toast.error(t("uitest:editor.stepsInvalid", { message: draftError }));
       return;
     }
     setSaving(true);

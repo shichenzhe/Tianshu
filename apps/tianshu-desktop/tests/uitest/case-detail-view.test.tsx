@@ -22,6 +22,10 @@
  * UitestApi（含 credentialList）+ CaseStaleConflictError 同 mock 命名
  * 空间单实例（视图 instanceof 判别成立）；ipc 事件桩照 run-detail.test
  * （window.ipcRenderer on/off 数组注册表）；真实 i18n（zh-CN）。
+ * PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps
+ * ——完整度闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸
+ * 是「完整」的，此前能从表单模式落库（落库后详情面转只读、编辑器里没有
+ * 修复出口）；文件末尾 describe。
  */
 import {
   act,
@@ -78,7 +82,7 @@ import {
   UitestApi,
   CaseStaleConflictError,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
-import type { UitestStep } from "@tianshu/core/uitest/schema";
+import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
 
 // localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下
@@ -1840,5 +1844,88 @@ describe("drag 目标定位链的拾取回填（PA 批 4a）", () => {
         to: [],
       },
     ]);
+  });
+});
+
+// PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps。
+// 完整度闸不镜像 schema 的全部规则——手写文件名含 `/` 的 upload 步按闸是
+// 「完整」的（文件名非空、内容非空），此前能从表单模式落库；落库后详情面
+// 即转只读（上方「解析不了的步骤转只读」一组的 stepsError 守卫），编辑器
+// 里没有修复出口。JSON 模式早有同款错误面（editor.stepsInvalid）。
+describe("CaseDetailView 表单模式保存过 schema（PA 批 4b 合并后补充修复）", () => {
+  const CONTENT = "id,name\n1,x";
+  /** 合法的 upload 步（用例的基准步骤） */
+  const UPLOAD_STEP: UitestStep = {
+    kind: "act",
+    action: "upload",
+    locators: [{ by: "css", selector: "#file" }],
+    files: [{ name: "a.csv", content: CONTENT }],
+  };
+  /** 文件名含 `/`——过得了完整度闸、过不了 schema */
+  const SLASH_NAME_STEP: UitestStep = {
+    ...UPLOAD_STEP,
+    files: [{ name: "docs/a.csv", content: CONTENT }],
+  };
+  /** 保存被拒的 toast：原因取真实 parseSteps 的报错（不在测试里重写 zod 文案） */
+  const INVALID_NOTE = `步骤校验失败：${parseStepsError(
+    serializeSteps([SLASH_NAME_STEP]),
+  )}`;
+
+  /** 进编辑态、展开 upload 步，经表单把文件名改成 name */
+  async function renameUploadFile(name: string) {
+    await enterEdit({ stepsJson: JSON.stringify([UPLOAD_STEP]) });
+    fireEvent.click(screen.getAllByTestId("step-card-toggle")[0]);
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: name },
+    });
+  }
+
+  /** 保存被拒的三点观察：toast 带原因、更新接口没被调、仍在编辑态（保存
+   *  按钮没停在 saving 态） */
+  async function expectSaveRejected() {
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === INVALID_NOTE),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).not.toHaveBeenCalled();
+    expect(screen.getByTestId("steps-editor")).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "保存" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  }
+
+  it("完整但过不了 schema 的 upload 步（文件名含 /）→ 保存被拒：toast 带原因、caseUpdate 没被调、仍在编辑态", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(CASE_ROW);
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await expectSaveRejected();
+    // 草稿不丢：文件名仍是用户填的值，就地可改
+    expect((screen.getByLabelText("文件名") as HTMLInputElement).value).toBe(
+      "docs/a.csv",
+    );
+  });
+
+  it("把文件名改成合法的再保存 → 照常发出更新（闸没有多拦）：patch 的 stepsJson 是改后的步骤", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(CASE_ROW);
+    await renameUploadFile("docs/a.csv");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await expectSaveRejected();
+    fireEvent.change(screen.getByLabelText("文件名"), {
+      target: { value: "b.csv" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledTimes(1),
+    );
+    expect(vi.mocked(UitestApi.caseUpdate)).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        stepsJson: serializeSteps([
+          { ...UPLOAD_STEP, files: [{ name: "b.csv", content: CONTENT }] },
+        ]),
+      }),
+    );
   });
 });

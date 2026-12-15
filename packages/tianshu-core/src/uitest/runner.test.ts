@@ -2118,6 +2118,29 @@ describe("对话框提示（PA 批 4c）", () => {
     expect(run.outcomes[0].detail).toBeUndefined();
   });
 
+  it("通过步自带 detail 且期间有被缺省取消的对话框 → detail 仍是步自己的", async () => {
+    const { driver, entries } = driverWithDialogs();
+    // not 断言通过：diff 仍描述正向匹配的未命中，runner 把它留在通过步的
+    // detail 上（既有语义）——这一步自己有 detail，提示不得覆盖它
+    const diff = "期望元素可见，实际定位未命中（定位链未命中）";
+    driver.expect = async () => {
+      entries.push(dismissedConfirm);
+      return { passed: false, diff };
+    };
+    const notVisible: UitestStep = {
+      kind: "expect",
+      matcher: "visible",
+      locators: [{ by: "css", selector: "#gone" }],
+      args: {},
+      not: true,
+    };
+    const run = await runTestSteps(driver, [notVisible], {
+      assertUrl: () => null,
+    });
+    expect(run.outcomes[0]).toMatchObject({ status: "passed", detail: diff });
+    expect(run.outcomes[0].detail).not.toContain("出现对话框并已取消");
+  });
+
   it("迟到的对话框落在后续步上——挂到它出现时正在执行的那一步", async () => {
     const { driver, entries } = driverWithDialogs();
     driver.expect = async () => {

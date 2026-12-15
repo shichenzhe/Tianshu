@@ -1327,21 +1327,28 @@ function fakeFinished(url: string, status: number) {
   };
 }
 
-/** EN9 网络记录面用：mock page 加 on（事件 registry 分发，模拟真 page.on） */
-function pageWithNetworkEvents() {
+/** 给替身 page 挂 on 面（事件登记进表，emit 派发——模拟真 page.on）：
+ *  EN9 的 pageWithNetworkEvents 与 PA 批 4c 的 pageWithPageEvents 共用的
+ *  事件表脚手架，只有底座页与返回形状不同 */
+function attachEventTable(page: Pick<PlaywrightPageLike, "on">) {
   const listeners = new Map<string, ((arg: unknown) => void)[]>();
-  const page: PlaywrightPageLike = mockPageBasic();
   page.on = (event: string, handler: (arg: unknown) => void) => {
     const list = listeners.get(event) ?? [];
     list.push(handler);
     listeners.set(event, list);
   };
   return {
-    page,
     emit(event: string, arg: unknown) {
       for (const h of listeners.get(event) ?? []) h(arg);
     },
   };
+}
+
+/** EN9 网络记录面用：mock page 加 on（事件 registry 分发，模拟真 page.on） */
+function pageWithNetworkEvents() {
+  const page: PlaywrightPageLike = mockPageBasic();
+  const { emit } = attachEventTable(page);
+  return { page, emit };
 }
 
 describe("网络记录面（EN9）", () => {
@@ -2379,24 +2386,14 @@ describe("对话框与下载（PA 批 4c）", () => {
     };
   }
 
-  /** makeMockPage 加 on（事件登记进表，emit 触发——pageWithNetworkEvents 同形；
-   *  page 先注解成 PlaywrightPageLike 才挂得上可选的 on） */
+  /** makeMockPage 加 on（事件登记进表，emit 触发——脚手架与
+   *  pageWithNetworkEvents 共用 attachEventTable；page 先注解成
+   *  PlaywrightPageLike 才挂得上可选的 on） */
   function pageWithPageEvents() {
     const { page: base, loc } = makeMockPage();
     const page: PlaywrightPageLike = base;
-    const listeners = new Map<string, ((arg: unknown) => void)[]>();
-    page.on = (event: string, handler: (arg: unknown) => void) => {
-      const list = listeners.get(event) ?? [];
-      list.push(handler);
-      listeners.set(event, list);
-    };
-    return {
-      page,
-      loc,
-      emit: (event: string, arg: unknown) => {
-        for (const h of listeners.get(event) ?? []) h(arg);
-      },
-    };
+    const { emit } = attachEventTable(page);
+    return { page, loc, emit };
   }
 
   const click = (extra: Record<string, unknown> = {}): DriverActStep =>
@@ -2431,6 +2428,10 @@ describe("对话框与下载（PA 批 4c）", () => {
       settled.done = true;
       return result;
     });
+    // driver.expect 一旦拒绝（将来的回归），走表期间会多出一段未处理拒绝
+    // ——先挂空处理器（照 expectStepRejectsBeforePolling）；用例末尾照常
+    // await running，拒绝仍会抛给断言
+    void running.catch(() => undefined);
     return { settled, running };
   }
 
@@ -2497,13 +2498,18 @@ describe("对话框与下载（PA 批 4c）", () => {
     ctx.emit("dialog", afterNextAct);
     expect(afterNextAct.dismiss).toHaveBeenCalledTimes(1);
     expect(afterNextAct.accept).not.toHaveBeenCalled();
-    // goto 开始：留驻窗内的策略也立即作废
+    // goto 一开始：留驻窗内的策略在导航开始时即作废——导航期间弹的框已按
+    // 缺省取消（不是「goto 结束时已作废」：disarm() 挪到导航之后会在这里红）
     await actOnce(driver, click({ dialog: "accept" }));
+    const duringGoto = fakeDialog("confirm", "导航期间弹");
+    Object.assign(ctx.page, {
+      goto: vi.fn(async () => {
+        ctx.emit("dialog", duringGoto);
+      }),
+    });
     await driver.goto("https://example.com/", 1_000);
-    const afterGoto = fakeDialog("confirm", "goto 之后弹");
-    ctx.emit("dialog", afterGoto);
-    expect(afterGoto.dismiss).toHaveBeenCalledTimes(1);
-    expect(afterGoto.accept).not.toHaveBeenCalled();
+    expect(duringGoto.dismiss).toHaveBeenCalledTimes(1);
+    expect(duringGoto.accept).not.toHaveBeenCalled();
   });
 
   it("expect dialog：缓冲里已有匹配 → 立即通过；轮询中途出现 → 通过", async () => {

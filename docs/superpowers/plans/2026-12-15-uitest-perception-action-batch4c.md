@@ -916,7 +916,7 @@ const ARRIVED_PAGE = htmlPage('<span id="arrived">下一页</span>');
   2. `uitest_act` 点 `#del`（`dialog: "accept"`）→ 回喂逐字是 `已执行 click`；
   3. `uitest_expect { matcher: "dialog", args: { text: "确定删除？" } }` → 含 `断言通过`；
   4. `uitest_expect { matcher: "download", args: {}, timeoutMs: 500 }` → 含 `断言失败`；
-  5. `uitest_act` 点 `#export`（回喂逐字是 `已执行 click`——缓冲里留着 mark 之前被缺省取消的那个 confirm，步前已有的记录不附说明；执行期追加，来自 Task 5 审阅），再 `uitest_expect { matcher: "download", args: { name: "report-*.csv" } }` → 含 `断言通过`；
+  5. `uitest_act` 点 `#export`（回喂逐字是 `已执行 click`——缓冲里留着 mark 之前被缺省取消的那个 confirm，步前已有的记录不附说明；执行期追加，来自 Task 5 审阅），再 `uitest_expect { matcher: "download", args: { name: "report*.csv" } }` → 含 `断言通过`（执行期订正：与 Task 5 同一处笔误——夹具文件名是 `report.csv`，`report-*.csv` 要求字面量 `report-`，不可能命中）；
   6. 三个 listenerCount 与打开时相等（监听不随调用累积）；
   7. `uitest_close` 后再 `uitest_open`：新页面的三个计数与第一次打开时相等；`uitest_expect { matcher: "dialog", args: { text: "确定删除？" }, timeoutMs: 400 }` → 含 `断言失败`（缓冲不跨会话）。
 

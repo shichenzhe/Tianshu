@@ -91,6 +91,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 
 - 在分支 `uitest-pa-batch4c` 上做（自 `main` 切出）；分支上的首个提交只含本计划文件（`docs(uitest): PA 批4c 执行计划——对话框与下载（9 个任务、17 条计划层裁定）`）。任务按 1 → 9 串行，后一个任务消费前一个的 Interfaces。
 - **执行前预检勘正两处（2026-12-15，正文已同步改过）**：Task 2 的「缺面快速失败」放在 `expectStep` 进轮询之前（`pollUntil` 把探测函数抛的异常按不通过计，抛在探测臂里到不了调用方）；Task 4 的对话框提示只挂通过步。另：`.ts` 单测虽不在类型检查门内，新增与改动的测试代码要类型干净——SDD 工作区备了两份一次性 tsconfig（`tsconfig.core-tests.json`、`tsconfig.desktop-tests.json`，在仓库根跑 `npx tsc --noEmit -p <路径>`），批前基线是 core `runner.test.ts` 1 条、桌面 `uitest-tools.test.ts` 117 条、`spec-export.test.ts` 61 条、`display.test.ts` 0 条。
+- **执行期对计划的勘正（正文已同步改过）**：Task 1 的「重开换页」用例——`mockResolvedValueOnce` 排到第二次 `uitest_open` 之前、第二次打开返回后补一条断言（Task 1 审阅发现：原写法被第一次打开吃掉，跑的不是重开路径）；Task 6 的「expect matcher 选项」既有用例就地由 11 项改成 13 项，不另加重复用例（`step-forms` 105 → 113）。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
 - 桌面 E2E 经钩子读 core 源码，不需要重建 dist；server E2E 读的是 core dist。E2E 脚本在 `npm run typecheck` 的第三段（`tsconfig.e2e.json`）里过 tsc——**E2E 片段必须类型干净**。新增 core 模块的任务（Task 3）同步登记 E2E 自举的拷贝件与 shim 导出并跑一遍 E2E 基线。
@@ -692,7 +693,7 @@ git commit -m "feat(uitest): PA 批4c Task 5——会话工具：uitest_act 的 
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx:139-148`（`EXPECT_REQUIRED_KEYS`）、`:436-499`（`expectArgFields` 换成真字段）、`:505-517`（`EXPECT_MATCHERS`）、`:687-767`（`ActForm` 高级区）、`:557-564` 之后（新增 `DialogField`）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/lib/frames-usage.ts:26-30`（`LOCATOR_EXEMPT_MATCHERS`）
 - Modify: `apps/tianshu-desktop/src-react/i18n/locales/zh-CN/uitest.json`、`en-US/uitest.json`（`editor` 段 `fieldArgAttrValue` 之后各加四条）
-- Test: `apps/tianshu-desktop/tests/uitest/step-forms.test.tsx`（105 → 114）
+- Test: `apps/tianshu-desktop/tests/uitest/step-forms.test.tsx`（105 → 113）
 
 **Interfaces:**
 - Consumes: Task 2 的 `ActDialog` 与两个 matcher 值。
@@ -708,7 +709,7 @@ git commit -m "feat(uitest): PA 批4c Task 5——会话工具：uitest_act 的 
 
 `step-forms.test.tsx` 末尾追加一组「对话框处理与两个新 matcher（PA 批 4c）」（`renderStepForm`、`selectOption`、`renderControlled` 是文件里既有的助手）：
 
-- 「expect matcher 选项 13 项且 DOM 序尾随 dialog、download」（照「act action 选项 12 项」那条的写法，展开「断言类型」后取全部 option 的文本，末尾两项是 `dialog`、`download`）
+- 既有的「expect matcher 选项 11 项且 DOM 序 = schema.ts expect 枚举序」（「批7 枚举对齐」那一组）**就地改成 13 项**——长度与清单末尾补 `dialog`、`download`；不另加重复用例（派单前推演勘正：原计划多算了一条）。
 - 「matcher=dialog：出『对话框消息包含』文本框，不出定位链编辑器与所在框架区块」（`renderStepForm({ kind: "expect", matcher: "dialog", args: {} })`；`getByLabelText("对话框消息包含")` 在、`queryAllByTestId("locator-chain-editor")` 长度 0、`queryByText("所在框架")` 为 null）
 - 「matcher=download：出可选的文件名框；填了落 `args.name`、清空删键」
 - 「完整度：dialog 缺 `args.text` → reasonArg；download 无参恒过；两个 matcher 不带 locators 不报 reasonLocators」（`stepIncompleteReason`）
@@ -721,19 +722,19 @@ git commit -m "feat(uitest): PA 批4c Task 5——会话工具：uitest_act 的 
 - [ ] **Step 2: 跑测试确认红**
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/step-forms.test.tsx`
-Expected: 1 个文件、114 条里新增 9 条全红（下拉只有 11 项、没有对话框处理与两个参数框）；既有 105 条绿。
+Expected: 1 个文件、113 条里新增的 8 条全红（没有对话框处理下拉与两个参数框）；既有 105 条绿——其中「expect matcher 选项 11 项」那条此刻仍绿，实现后要就地改成 13 项。
 
 - [ ] **Step 3: 实现**
 
 - 两个 i18n 文件各加四条（位置与文案见 Interfaces；两个文件同步）。
-- `step-forms.tsx`：`EXPECT_MATCHERS` 末尾加两项，注释「expect 13 项」；`EXPECT_REQUIRED_KEYS` 加 `dialog: ["text"]`；`expectArgFields` 把 Task 2 的最小臂换成两臂真字段（本函数的 switch 保持穷举）。
+- `step-forms.tsx`：`EXPECT_MATCHERS` 末尾加两项，注释「expect 13 项」（既有用例「expect matcher 选项 11 项…」随之就地改成 13 项）；`EXPECT_REQUIRED_KEYS` 加 `dialog: ["text"]`；`expectArgFields` 把 Task 2 的最小臂换成两臂真字段（本函数的 switch 保持穷举）。
 - 新增 `DialogField`（放 `FramePathField` 之后）：`Field` 包一个三项的 `Select`——`Select` 的 item 值不能是空串，缺省项的值用 `"default"`，`onValueChange` 里 `"default"` → `withOptionalKey(step, "dialog", undefined)`，其余 → `{ ...step, dialog: value }`；选项文案照 `ACT_ACTIONS` 下拉的做法（原始枚举值即文案），缺省项走 `t`。
 - `ActForm` 的高级区在 `TimeoutField` 之前挂 `<DialogField step={step} onChange={onChange} />`。`switchActAction` 不动（`dialog` 任何动作都可以带——切换时保留）。
 - `frames-usage.ts`：`LOCATOR_EXEMPT_MATCHERS` 加两项，头注释补一句（PA 批 4c：两个运行期事件 matcher 无定位）。表单区块、摘要前缀、切换时的去留、完整度闸四处判据随之自动跟上（`expectFramesIgnored` 对它们返回 true）。
 
 - [ ] **Step 4: 跑测试确认绿**
 
-Run: 同 Step 2。Expected: 114 条全绿。
+Run: 同 Step 2。Expected: 113 条全绿。
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/display.test.ts tests/uitest/steps-editor.test.tsx tests/uitest/case-detail-view.test.tsx tests/uitest/team-library-panel.test.tsx`
 Expected: 消费方文件全绿（条数照基线：17、37、61、32）。
@@ -969,7 +970,7 @@ git commit -m "docs(uitest): PA 批4c Task 9——spec 落地回写（§0.3 实�
 
 1. `npm run typecheck && npm run lint` → 0 错误；`npm run check:drift` → exit 0（本批不碰双份文件）。
 2. `npm run test:packages` → 46 个文件、808 条全绿（758 + `page-events` 26 + `schema` 6 + `interpolate` 1 + `playwright-driver` 12 + `runner` 5）。
-3. 桌面改动相关测试：`uitest-tools` 176、`spec-export` 60、`display` 21、`step-forms` 114、`uitest-ipc` 132、`case-detail-view` 61、`team-library-panel` 32、`steps-editor` 37、`step-timeline` 7、`run-detail` 29。
+3. 桌面改动相关测试：`uitest-tools` 176、`spec-export` 60、`display` 21、`step-forms` 113、`uitest-ipc` 132、`case-detail-view` 61、`team-library-panel` 32、`steps-editor` 37、`step-timeline` 7、`run-detail` 29。
 4. 桌面 E2E → 58/58。
 5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景）。遇到握手超时先看机器是否正忙。
 6. 改了 packages：在 `apps/tianshu-server` 内 `npx tsc --noEmit -p tsconfig.json`、`npm run typecheck -w apps/tianshu-mobile` 各 0 错误（根 typecheck 只委托桌面端）。

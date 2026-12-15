@@ -244,7 +244,7 @@
  *   对 beforeunload 一律接受，站内跳转照常落到下一页，第二个 goto 步离开
  *   注册了 beforeunload 的页面同样照常落到目标页；⑱ 会话工具（借路径 C 的
  *   真 UitestHost 工具直调装配，调用点同 ⑩⑬）：uitest_act 的回喂附缺省取消的
- *   说明（dialog: accept 与步前已有的记录不附）、uitest_expect 直断两个
+ *   说明（dialog: accept 时不附、回喂过的框不重复附）、uitest_expect 直断两个
  *   matcher、动作返回之后才弹的框在下一次回喂里报一次（PA 批 4c 终审修复波，
  *   2026-12-16）、常驻驱动的监听不随调用累积、重开后缓冲不跨会话。
  *
@@ -5548,7 +5548,8 @@ async function runPathPSteps(
   );
 }
 
-/** 对话框 / 下载 / beforeunload 四个直跑场景各自新开一个页面（PA 批 4c）：
+/** 对话框 / 下载 / beforeunload 四个直跑场景各自新开页面（PA 批 4c；
+ *  beforeunload 场景的「第二个 goto 离开」另起一页）：
  *  直跑场景共用一个页面、每次 runPathPSteps 新建驱动——旧驱动的 dialog
  *  监听还挂在页面上，同一个框上两份常驻监听先登记的处置生效（计划期实测：
  *  旧监听按缺省取消、新驱动的 accept 被拒），新场景的对话框会被它抢先处置。
@@ -7209,7 +7210,7 @@ async function expectEventsDownloadTool(deps: PathORefDeps): Promise<void> {
     locators: [css("#export")],
   });
   expectFeed(
-    "点「导出」的回喂逐字是「已执行 click」（步前已有的缺省取消记录不附说明）",
+    "点「导出」的回喂逐字是「已执行 click」（导出只触发下载；回喂过的框不重复附）",
     exported === "已执行 click",
     exported,
   );
@@ -7296,7 +7297,7 @@ const LISTENERS_STEADY =
 
 /** ⑱ 通过行的说明句（括号里是第一次打开时三类监听各自的条数） */
 const eventsToolsSummary = (opened: ListenerCounts): string =>
-  `uitest_act 不带 dialog 时回喂附缺省取消的说明、带 dialog: accept 与步前已有记录时不附；uitest_expect 直断 dialog / download；动作返回之后才弹的框在下一次回喂里报一次（每个框只报一次）；常驻驱动的监听不随调用累积（request / dialog / download 各 ${opened.join(" / ")} 条）；重开后缓冲不跨会话`;
+  `uitest_act 不带 dialog 时回喂附缺省取消的说明、带 dialog: accept 时不附、回喂过的框不重复附；uitest_expect 直断 dialog / download；动作返回之后才弹的框在下一次回喂里报一次（每个框只报一次）；常驻驱动的监听不随调用累积（request / dialog / download 各 ${opened.join(" / ")} 条）；重开后缓冲不跨会话`;
 
 /**
  * 路径 P「对话框与下载的会话工具」场景（PA 批 4c Task 8；终审修复波 2026-12-16

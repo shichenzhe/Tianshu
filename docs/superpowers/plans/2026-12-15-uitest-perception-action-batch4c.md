@@ -114,7 +114,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 会话工具入参的 zod 校验发生在调用方，不在 `execute` 里——单测参数面用 `tool.parameters.safeParse`。
 - 路径 P 的对话框 / 下载 / beforeunload 场景各自新开页面（见实测依据末条）。
 - 每个任务收尾跑 `npm run typecheck` 与 `npm run lint`，均 0 错误。
-- **整分支终审修复波的订正（PA 批 4c 终审修复波，2026-12-16；各任务正文与「收尾核对」不改，以这三条为准）——会话侧回喂**：Task 5 的「回喂只看本步执行期间新出现的对话框」改为每会话回喂游标（`sessionDrivers` 条目上的 `fedSeq`）——动作返回之后才弹的框在 `uitest_act` / `uitest_expect` / `uitest_snapshot` 的下一次回喂里报一次（措辞「上一步之后」，每个框只报一次）；`actDialogNote` 由三个工具共用的 `dialogNoteSince` 取代，act 成功回喂 = 既有文案 + 迟到提示 + 本步提示（本步提示文案不变），失败回喂 = 原失败文案 + 迟到提示。
+- **整分支终审修复波的订正（PA 批 4c 终审修复波，2026-12-16；各任务正文不改，「收尾核对」的基线数字已同步，行为以这三条为准）——会话侧回喂**：Task 5 的「回喂只看本步执行期间新出现的对话框」改为每会话回喂游标（`sessionDrivers` 条目上的 `fedSeq`）——动作返回之后才弹的框在 `uitest_act` / `uitest_expect` / `uitest_snapshot` 的下一次回喂里报一次（措辞「上一步之后」，每个框只报一次）；`actDialogNote` 由三个工具共用的 `dialogNoteSince` 取代，act 成功回喂 = 既有文案 + 迟到提示 + 本步提示（本步提示文案不变），失败回喂 = 原失败文案 + 迟到提示。
 - **整分支终审修复波的订正——core**：Task 3 的对话框条目带单调序号 `seq`（每个驱动从 1 起，环形缓冲淘汰不影响），`describeDismissedDialogs` 改按 `seq` 取并加文案前导 `lead`；Task 4 的「步开始记缓冲条数」改为取缓冲末条的序号，`runner.ts` 新增两个导出 `dialogMarkOf(driver)` / `dismissedDialogsSince(driver, mark, lead)`（缓冲满员后提示照常）。
 - **整分支终审修复波的订正——E2E 路径 P（Task 8）**：⑱ 在第 5 步之后增「迟到的对话框」一步（点 `#late-del` → 等 `#log` 出现 `late:cancelled` → `uitest_snapshot` 带迟到提示 → 再拍不带；监听计数检查的文案随之改成「九次工具调用后」）；⑯ 的 `not: true` 步加 `timeoutMs: 600` 并钉两条耗时断言（`< 10000`，原先每跑白等 30000 的缺省窗）；⑰ 增第二个 `goto` 离开注册了 `beforeunload` 的页面（新开页面，两步 `[goto /bu, goto /bu-next]`）。
 
@@ -1009,8 +1009,8 @@ git commit -m "docs(uitest): PA 批4c Task 9——spec 落地回写（§0.3 实�
 ## 收尾核对（整分支，控制器）
 
 1. `npm run typecheck && npm run lint` → 0 错误；`npm run check:drift` → exit 0（本批不碰双份文件）。
-2. `npm run test:packages` → 46 个文件、810 条全绿（758 + `page-events` 26 + `schema` 6 + `interpolate` 1 + `playwright-driver` 13 + `runner` 6）。
-3. 桌面改动相关测试：`uitest-tools` 176、`spec-export` 60、`display` 21、`step-forms` 113、`uitest-ipc` 132、`case-detail-view` 61、`team-library-panel` 32、`steps-editor` 37、`step-timeline` 7、`run-detail` 29。
+2. `npm run test:packages` → 46 个文件、817 条全绿（终审修复波后：758 + `page-events` 30 + `schema` 6 + `interpolate` 1 + `playwright-driver` 13 + `runner` 9；修复波前是 810）。
+3. 桌面改动相关测试：`uitest-tools` 183（终审修复波前 176）、`spec-export` 60、`display` 21、`step-forms` 113、`uitest-ipc` 132、`case-detail-view` 61、`team-library-panel` 32、`steps-editor` 37、`step-timeline` 7、`run-detail` 29、`team-run-panel` 24（终审修复波新纳入）。
 4. 桌面 E2E → 58/58。
 5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景）。遇到握手超时先看机器是否正忙。
 6. 改了 packages：在 `apps/tianshu-server` 内 `npx tsc --noEmit -p tsconfig.json`、`npm run typecheck -w apps/tianshu-mobile` 各 0 错误（根 typecheck 只委托桌面端）。

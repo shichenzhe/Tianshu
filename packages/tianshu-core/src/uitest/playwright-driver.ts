@@ -16,7 +16,7 @@
  *   （resolveDragPair）后 source.dragTo(target)。窗尽文案两种：源（或
  *   frame 路径）未命中抛「定位链未命中」（与单目标动作同文案，
  *   resolveLocator 直抛），源命中而目标未命中抛「拖拽目标定位链未命中」；
- * - expect：十二 matcher（十一个定位 / 页面 matcher + PA 批 4c 的 dialog /
+ * - expect：十二 matcher（既有十个定位 / 页面 matcher + PA 批 4c 的 dialog /
  *   download 两个事件 matcher；screenshot 由 runner 视觉分支截流）自实现
  *   轮询（POLL_INTERVAL_MS 节拍）重试至 step.timeoutMs（缺省
  *   STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；只报正向匹配（not 反转

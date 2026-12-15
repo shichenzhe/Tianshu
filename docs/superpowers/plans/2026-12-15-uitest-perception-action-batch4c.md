@@ -59,7 +59,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **下载**（缺省 context 即可，不需要 `acceptDownloads`）：`<a download>`、只有 `Content-Disposition`（`filename*=UTF-8''…` 解码成 `报表-2026.csv`）、`data:` URL、`location.href` 指向附件（页面留在原页）、iframe 里的链接、blob + `download` 属性（`url` 是 `blob:` 形态，文件名取属性值）全部触发顶层 `page.on("download")`，`download.page()` 就是这个页面；事件在点击后约 20–140ms 到达，慢下载（响应体分 5 块、共 1.5 秒）的事件在约 630ms 到、`download.path()` 再过约 1.2 秒才就绪——事件标志着下载开始，不等下载完成；`suggestedFilename()` 与 `url()` 是同步方法；不调 `saveAs` 时没有 pageerror、页面照常可用。
 - **夹具的一个坑**：内联事件处理器里的 `URL` 解析成 `document.URL`（字符串），`URL.createObjectURL` 报 not a function——夹具里要写 `window.URL.createObjectURL`。
 - **旧端实证**（当前 main 的 core dist，2026-12-15）：`matcher: "dialog"` / `"download"` 的拒收文案见 Global Constraints（issue 路径 `0.matcher`；loop 体内是 `0.steps.0.matcher`）；act 带 `dialog: "accept"` 通过校验，产物里没有 `dialog` 键。
-- **穷举点**：加了两个 matcher 后由 typecheck 报出的穷举 switch 有两处，都在桌面——`step-forms.tsx` 的 `expectArgFields`（:436）与 `spec-export.ts` 的 `expectLines`（:325）；core 里是 `REQUIRED_ARG_KEY` 与 `EXPECTED_PROBES` 两个 `Record<DirectedMatcher, …>`。act 侧没有新的穷举点（`dialog` 不进 switch）。
+- **穷举点**：加了两个 matcher 后由 typecheck 报出的穷举 switch 有两处，都在桌面——`step-forms.tsx` 的 `expectArgFields`（:436）与 `spec-export.ts` 的 `expectLines`（:325）；core 里是 `REQUIRED_ARG_KEY` 与 `EXPECT_PROBES` 两个 `Record<DirectedMatcher, …>`。act 侧没有新的穷举点（`dialog` 不进 switch）。
 - **`beforeunload` 的 `message()` 是空串**（chromium-1255 实测）——它的缓冲条目消息为空，`expect dialog` 带非空 `args.text` 时不会误命中它。
 - **路径 P 的夹具与期望串已预核**：Task 8 的四个夹具页常量从本计划文件里原样取出，在真页面上按场景的点击顺序走了一遍（对话框处置按计划的语义手写：策略 + 留驻窗 + `beforeunload` 一律接受）——⑭ 顶层 `#log` 读回 `confirm:accepted`、`prompt:""`、`alert:closed`、`late:accepted` 四行，框内读回 `frame:accepted`；⑮ 读回两行 `confirm:cancelled`；⑯ 两个下载的建议文件名是 `report.csv`、`明细.xlsx`；⑰ 点站内链接后落到 `/bu-next`、`#arrived` 是「下一页」。与 Task 8 写的期望逐字一致。
 - **E2E 的一个约束**：路径 P 的直跑场景共用一个页面、每次 `runPathPSteps` 新建一个驱动——对话框场景不能共用页面。实测同一页面上并存两份常驻监听（旧驱动与新驱动各一份）时：先登记的那份处置生效（页面读回 `cancelled`），后一份的 `accept` 被拒（`dialog.accept: Cannot accept dialog which is already handled!`）。本批的对话框 / 下载 / beforeunload 场景各自在同一个 context 里新开页面；这条拒绝也说明处置调用必须 `.catch`（Task 3）。
@@ -249,7 +249,7 @@ git commit -m "feat(uitest): PA 批4c Task 1——会话级常驻驱动（同一
 
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/schema.ts:69-83`（`ACT_ACTIONS` 之后加 `ACT_DIALOGS`）、`:94-98`（act 臂类型）、`:119-130`（expect 的 matcher 类型）、`:261-265`（act 臂 zod）、`:301-313`（expect 臂 zod）
-- Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:871-931`（`EXPECTED_PROBES` 两臂）、`:937-948`（`REQUIRED_ARG_KEY`）
+- Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:871-931`（`EXPECT_PROBES` 两臂）、`:937-948`（`REQUIRED_ARG_KEY`）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/uitest/components/editor/step-forms.tsx:493-497`（`expectArgFields` 最小臂）、`apps/tianshu-desktop/src-react/domains/ai/uitest/lib/spec-export.ts:361-369`（`expectLines` 两臂——这是两个 matcher 导出的最终形态）
 - Test: `packages/tianshu-core/src/uitest/schema.test.ts`（79 → 85）、`interpolate.test.ts`（22 → 23）、`playwright-driver.test.ts`（115 → 118）、`apps/tianshu-desktop/tests/uitest/spec-export.test.ts`（55 → 57）
 
@@ -295,12 +295,14 @@ git commit -m "feat(uitest): PA 批4c Task 1——会话级常驻驱动（同一
     .rejects.toThrow("当前驱动不支持 dialog 断言（需对话框记录面）");
   ```
 
+（执行期补记：这三条**不能**照上面这样写——预检是同步拒绝，而 `expectStepOnce` 先走表 300ms 才把 Promise 交给断言，拒绝发生时还没有处理器，整轮会报未处理拒绝、exit 1。照同组「url re: 非法表达式 → 快速抛错」那条的写法「先挂断言、再走表」：助手 `expectStepRejectsBeforePolling(page, step, message)` 断言拒绝在假时钟走了 0ms 时落定。）
+
 `spec-export.test.ts` 追加两条（`expectLine` 是文件里既有的按行断言助手）：「expect dialog → 注释占位」与「expect download → 注释占位」——步骤表是 `[{ kind: "expect", matcher: "dialog", args: { text: "确定删除" } }]`（download 用 `args: {}`），产物含对应的占位行（`expectParsable` 一并过）。
 
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/uitest/schema.test.ts packages/tianshu-core/src/uitest/interpolate.test.ts packages/tianshu-core/src/uitest/playwright-driver.test.ts`
-Expected: `schema` 新增 6 条全红（`dialog` 被剥离、新 matcher 被拒）；`interpolate` 新增 1 条红；`playwright-driver` 新增 3 条红（新 matcher 进轮询、以 failed 收场，抛的不是期望文案——`mkExpect("dialog", …)` 的类型也要等 schema 改完才成立）。既有条数照旧全绿。若这几个文件里有「枚举全集」类用例（逐个 matcher 往返的清单），按新枚举补上两项。
+Expected（执行期订正）：`schema` 新增 6 条里 5 条红（`dialog` 被剥离、新 matcher 被拒），「不带 dialog 的 act 步往返不落键」是守护用例、实现前即绿；`interpolate` 新增 1 条在运行时实现前即绿（act 臂靠展开保留未知键、expect 臂对 `args` 一律插值），它的红在类型层（一次性 tsconfig 多出诊断）；`playwright-driver` 新增 3 条红（新 matcher 进轮询、以 failed 收场，抛的不是期望文案——`mkExpect("dialog", …)` 的类型也要等 schema 改完才成立）。既有条数照旧全绿。若这几个文件里有「枚举全集」类用例（逐个 matcher 往返的清单），按新枚举补上两项。
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/spec-export.test.ts`
 Expected: 新增 2 条红，既有 55 条绿。
@@ -316,8 +318,8 @@ Expected: 新增 2 条红，既有 55 条绿。
 `playwright-driver.ts`：
 
 - `REQUIRED_ARG_KEY` 加 `dialog: "text"`、`download: undefined`。
-- `expectStep` 在「count 的 expected 空白串」那条预检之后加一条**进轮询前**的预检（**预检勘正**：`pollUntil` 把探测函数抛的异常按不通过计——抛在 `EXPECTED_PROBES` 的臂里到不了调用方，只会烧满轮询窗后以 failed 收场）：matcher 是 `dialog` / `download` 时立即 `throw new Error(<对应的缺面文案>)`。本任务记录面还没接上，所以一律按缺面抛；Task 4 把这条预检换成按读取面判定的 `eventFaceMissing`。
-- `EXPECTED_PROBES` 加两臂**不可达占位**（只为 `Record<DirectedMatcher, …>` 闭合；上面那条预检先行）：`dialog: () => ({ passed: false, diff: "当前驱动不支持 dialog 断言（需对话框记录面）" })` 与 download 同形（Task 4 换成读缓冲的真探测）。
+- `expectStep` 在「count 的 expected 空白串」那条预检之后加一条**进轮询前**的预检（**预检勘正**：`pollUntil` 把探测函数抛的异常按不通过计——抛在 `EXPECT_PROBES` 的臂里到不了调用方，只会烧满轮询窗后以 failed 收场）：matcher 是 `dialog` / `download` 时立即 `throw new Error(<对应的缺面文案>)`。本任务记录面还没接上，所以一律按缺面抛；Task 4 把这条预检换成按读取面判定的 `eventFaceMissing`。
+- `EXPECT_PROBES` 加两臂**不可达占位**（只为 `Record<DirectedMatcher, …>` 闭合；上面那条预检先行）：`dialog: () => ({ passed: false, diff: "当前驱动不支持 dialog 断言（需对话框记录面）" })` 与 download 同形（Task 4 换成读缓冲的真探测）。
 
 桌面两处穷举 switch：
 
@@ -557,9 +559,9 @@ Expected: `playwright-driver` 新增 9 条红（策略未接线、读取面缺�
 
 `playwright-driver.ts`：
 
-- 值导入 `attachPageEvents`、`eventFaceMissing`、`probeDialog`、`probeDownload`、`pushCapped`，类型导入 `PageEventReaders`。
-- `EXPECTED_PROBES` 的值类型加第三参 `readers: PageEventReaders`（既有十个探测都是两参函数，照样可赋值）；两臂换成 `(_page, step, readers) => probeDialog(readers.dialogs?.() ?? [], step)` 与 `probeDownload` 同形。
-- `expectStep` 加第三参 `readers: PageEventReaders`；把 Task 2 那条「一律缺面」的预检换成 `const missing = eventFaceMissing(matcher, readers); if (missing !== null) throw new Error(missing);`（仍在进轮询之前——结构 / 能力错误不进轮询，与缺 args 键同层；页面的读取面在场即放行）；轮询里 `EXPECTED_PROBES[matcher](page, step, readers)`。
+- 值导入 `attachPageEvents`、`eventFaceMissing`、`probeDialog`、`probeDownload`、`pushCapped`，类型导入 `PageEventReaders`。（执行期补记：驱动里 Task 2 留下了同名的本地 `eventFaceMissing(matcher)` 与两个缺面文案常量——随之删除，改用 `page-events` 导出的那一份。）
+- `EXPECT_PROBES` 的值类型加第三参 `readers: PageEventReaders`（既有十个探测都是两参函数，照样可赋值）；两臂换成 `(_page, step, readers) => probeDialog(readers.dialogs?.() ?? [], step)` 与 `probeDownload` 同形。
+- `expectStep` 加第三参 `readers: PageEventReaders`；把 Task 2 那条「一律缺面」的预检换成 `const missing = eventFaceMissing(matcher, readers); if (missing !== null) throw new Error(missing);`（仍在进轮询之前——结构 / 能力错误不进轮询，与缺 args 键同层；页面的读取面在场即放行）；轮询里 `EXPECT_PROBES[matcher](page, step, readers)`。
 - `attachNetworkRecording` 里的 `push` 改成 `(e: NetworkEntry): void => pushCapped(buf, e, NETWORK_BUFFER_MAX);`。
 - `makePlaywrightDriver`：网络记录面之后加 `const events = attachPageEvents(page);`；返回对象里 `goto` 先 `events.gate.disarm()` 再导航，`act: (step) => actWithDialog(page, step, events.gate)`，`expect: (step) => expectStep(page, step, events.readers)`，`network` 的条件展开之后加 `...events.readers`。
 - 新增模块级函数（放 `actStep` 之后）：

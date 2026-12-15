@@ -90,6 +90,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 ## 执行须知
 
 - 在分支 `uitest-pa-batch4c` 上做（自 `main` 切出）；分支上的首个提交只含本计划文件（`docs(uitest): PA 批4c 执行计划——对话框与下载（9 个任务、17 条计划层裁定）`）。任务按 1 → 9 串行，后一个任务消费前一个的 Interfaces。
+- **执行前预检勘正两处（2026-12-15，正文已同步改过）**：Task 2 的「缺面快速失败」放在 `expectStep` 进轮询之前（`pollUntil` 把探测函数抛的异常按不通过计，抛在探测臂里到不了调用方）；Task 4 的对话框提示只挂通过步。另：`.ts` 单测虽不在类型检查门内，新增与改动的测试代码要类型干净——SDD 工作区备了两份一次性 tsconfig（`tsconfig.core-tests.json`、`tsconfig.desktop-tests.json`，在仓库根跑 `npx tsc --noEmit -p <路径>`），批前基线是 core `runner.test.ts` 1 条、桌面 `uitest-tools.test.ts` 117 条、`spec-export.test.ts` 61 条、`display.test.ts` 0 条。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
 - 桌面 E2E 经钩子读 core 源码，不需要重建 dist；server E2E 读的是 core dist。E2E 脚本在 `npm run typecheck` 的第三段（`tsconfig.e2e.json`）里过 tsc——**E2E 片段必须类型干净**。新增 core 模块的任务（Task 3）同步登记 E2E 自举的拷贝件与 shim 导出并跑一遍 E2E 基线。
@@ -309,13 +310,8 @@ Expected: 新增 2 条红，既有 55 条绿。
 `playwright-driver.ts`：
 
 - `REQUIRED_ARG_KEY` 加 `dialog: "text"`、`download: undefined`。
-- `EXPECTED_PROBES` 加两臂，本任务先落缺面的快速失败（Task 4 换成读缓冲的真探测）：
-  ```ts
-  // PA 批 4c：两个事件 matcher 本任务先落「缺记录面」的快速失败（Task 4 接上
-  // 记录面后，只有替身 page 没有 on 面时才走到这里）
-  dialog: () => { throw new Error("当前驱动不支持 dialog 断言（需对话框记录面）"); },
-  download: () => { throw new Error("当前驱动不支持 download 断言（需下载记录面）"); },
-  ```
+- `expectStep` 在「count 的 expected 空白串」那条预检之后加一条**进轮询前**的预检（**预检勘正**：`pollUntil` 把探测函数抛的异常按不通过计——抛在 `EXPECTED_PROBES` 的臂里到不了调用方，只会烧满轮询窗后以 failed 收场）：matcher 是 `dialog` / `download` 时立即 `throw new Error(<对应的缺面文案>)`。本任务记录面还没接上，所以一律按缺面抛；Task 4 把这条预检换成按读取面判定的 `eventFaceMissing`。
+- `EXPECTED_PROBES` 加两臂**不可达占位**（只为 `Record<DirectedMatcher, …>` 闭合；上面那条预检先行）：`dialog: () => ({ passed: false, diff: "当前驱动不支持 dialog 断言（需对话框记录面）" })` 与 download 同形（Task 4 换成读缓冲的真探测）。
 
 桌面两处穷举 switch：
 
@@ -333,6 +329,7 @@ Expected: 0 错误。
 
 - 把 `REQUIRED_ARG_KEY` 的 `dialog` 改成 `undefined` →「缺 args.text 快速抛」红。
 - 把 zod 的 `dialog` 改成 `z.string().optional()` →「取值非法拒收」红。
+- 去掉 `expectStep` 里那条进轮询前的预检 → 两条「缺面」用例红（探测占位被轮询吞掉、以 failed 收场）。
 
 - [ ] **Step 6: Commit**
 
@@ -556,7 +553,7 @@ Expected: `playwright-driver` 新增 9 条红（策略未接线、读取面缺�
 
 - 值导入 `attachPageEvents`、`eventFaceMissing`、`probeDialog`、`probeDownload`、`pushCapped`，类型导入 `PageEventReaders`。
 - `EXPECTED_PROBES` 的值类型加第三参 `readers: PageEventReaders`（既有十个探测都是两参函数，照样可赋值）；两臂换成 `(_page, step, readers) => probeDialog(readers.dialogs?.() ?? [], step)` 与 `probeDownload` 同形。
-- `expectStep` 加第三参 `readers: PageEventReaders`；「count 的 expected 空白串」那条预检之后加 `const missing = eventFaceMissing(matcher, readers); if (missing !== null) throw new Error(missing);`（结构 / 能力错误不进轮询——与缺 args 键同层）；轮询里 `EXPECTED_PROBES[matcher](page, step, readers)`。
+- `expectStep` 加第三参 `readers: PageEventReaders`；把 Task 2 那条「一律缺面」的预检换成 `const missing = eventFaceMissing(matcher, readers); if (missing !== null) throw new Error(missing);`（仍在进轮询之前——结构 / 能力错误不进轮询，与缺 args 键同层；页面的读取面在场即放行）；轮询里 `EXPECTED_PROBES[matcher](page, step, readers)`。
 - `attachNetworkRecording` 里的 `push` 改成 `(e: NetworkEntry): void => pushCapped(buf, e, NETWORK_BUFFER_MAX);`。
 - `makePlaywrightDriver`：网络记录面之后加 `const events = attachPageEvents(page);`；返回对象里 `goto` 先 `events.gate.disarm()` 再导航，`act: (step) => actWithDialog(page, step, events.gate)`，`expect: (step) => expectStep(page, step, events.readers)`，`network` 的条件展开之后加 `...events.readers`。
 - 新增模块级函数（放 `actStep` 之后）：
@@ -578,7 +575,7 @@ Expected: `playwright-driver` 新增 9 条红（策略未接线、读取面缺�
 
 - `UitestDriver` 在 `network?` 之后加两个读取面（注释照 `network?`：缺省 undefined = 驱动无记录面，两个 matcher 的步快速失败指名）。类型从 `./page-events` 以 `import type` 引入。
 - 新增模块级函数 `dialogNote(driver: UitestDriver, mark: number | undefined): string | undefined`（`mark` 是 undefined 即 undefined——goto 步；否则 `describeDismissedDialogs(driver.dialogs?.() ?? [], mark)`）。
-- `runStep`：`startedAt` 之后加 `const dialogMark = step.kind === "goto" ? undefined : driver.dialogs?.().length;`；`finish` 闭包里的 `detail` 改成 `detail ?? dialogNote(driver, dialogMark)`。
+- `runStep`：`startedAt` 之后加 `const dialogMark = step.kind === "goto" ? undefined : driver.dialogs?.().length;`；`finish` 闭包里的 `detail` 改成**只对通过步挂**（预检勘正）：`status === "passed"` 时取 `detail ?? dialogNote(driver, dialogMark)`，其余状态原样——failed / error 步的 `detail` 是失败原因，非通过步不挂提示（与 Interfaces 的「通过时写进」对应）。
 
 - [ ] **Step 4: 跑测试确认绿**
 

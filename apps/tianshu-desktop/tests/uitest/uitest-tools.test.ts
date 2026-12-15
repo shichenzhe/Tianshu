@@ -4140,6 +4140,7 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
       .byName("uitest_extract")
       .execute(CTX, { description: "整页" });
     await harness.byName("uitest_screenshot").execute(CTX, {});
+    await harness.byName("uitest_snapshot").execute(CTX, {});
     expect(on.mock.calls.length).toBe(afterOpen);
   });
 
@@ -4162,19 +4163,20 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
     const second = pageWithOn();
     const harness = makeHarness({ page: first.page });
     let current = first.page;
-    harness.hostMock.openSession.mockResolvedValueOnce({ page: second.page });
     harness.hostMock.forSession.mockImplementation(() => ({ page: current }));
     await harness
       .byName("uitest_open")
       .execute(CTX, { url: "https://example.com/" });
     await harness.byName("uitest_act").execute(CTX, clickArgs);
+    harness.hostMock.openSession.mockResolvedValueOnce({ page: second.page });
     current = second.page;
     await harness
       .byName("uitest_open")
       .execute(CTX, { url: "https://example.com/" });
+    // 重开即换驱动、且早于导航：第二次打开返回时新页面上已经挂了监听
+    expect(second.on.mock.calls.length).toBeGreaterThan(0);
     await harness.byName("uitest_act").execute(CTX, clickArgs);
     expect(first.page.cssLocator.click).toHaveBeenCalledTimes(1);
     expect(second.page.cssLocator.click).toHaveBeenCalledTimes(1);
-    expect(second.on.mock.calls.length).toBeGreaterThan(0);
   });
 });

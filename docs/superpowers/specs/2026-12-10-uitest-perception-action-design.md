@@ -397,7 +397,7 @@ act.files?: UitestUploadFile[];   // action=upload 时必填，1–10 个
 
 - 上限取本节原文与 §18.2 的数值、不自行收紧：每步 1–10 个文件；单文件 `content` ≤ 128,000 字符（按 JS 字符串长度）；单步 `content` 合计 ≤ 256,000 字符。
 - `files` 只属于 upload——upload 必带、非 upload 不得带（两条 refine，文案路径都落 `files`：`upload 动作必须提供 files（上传文件列表）` / `只有 upload 动作可以带 files（上传文件）`）；`name` 须是纯文件名（不含 `/` 与 `\`）；`contentBase64` 为 true 时 `content` 须是合法 base64，在解析期拒收（`Buffer.from(…, "base64")` 对非法输入静默解出垃圾）；`content: ""` 放行（录制占位，完整性交给编辑器与驱动）。
-- 步骤对象键序 `locators → to → frames → files → value → timeoutMs`，文件键序 `name → mimeType → content → contentBase64`（zod 登记序，§4 的规则同样适用）；会话工具组装的步骤与保存的轨迹同此序。PA 批 4b 终审修复波（2026-12-15）起，不经 `parseSteps` 的两条窄路同样按登记序重建文件对象——保存时的回填（`backfillFile`：既有文件没有 `mimeType` 而模型给哨兵补了 `mimeType` 时，此前 `mimeType` 排在末尾）与编辑器改 MIME（`withMimeType`，表单模式保存不经 `parseSteps`）；所有读取方都按键取值，此前也不影响行为，纯外观。
+- 步骤对象键序 `locators → to → frames → files → value → timeoutMs`，文件键序 `name → mimeType → content → contentBase64`（zod 登记序，§4 的规则同样适用）；会话工具组装的步骤与保存的轨迹同此序。PA 批 4b 终审修复波（2026-12-15）起，不经 `parseSteps` 产出的两条窄路同样按登记序重建文件对象——保存时的回填（`backfillFile`：既有文件没有 `mimeType` 而模型给哨兵补了 `mimeType` 时，此前 `mimeType` 排在末尾）与编辑器改 MIME（`withMimeType`——表单模式保存不取 `parseSteps` 的产物：PA 批 4b 合并后补充修复（2026-12-15）起保存前先过一遍校验，落库的仍是草稿的 `serializeSteps`，键序由表单决定）；所有读取方都按键取值，此前也不影响行为，纯外观。
 - `files` 整体不参与插值——`name` / `mimeType` / `content` 里的 `${x}` 原样保留（文件内容里的 `${` 不应被当成变量）。
 
 **驱动**：`setInputFiles([{ name, mimeType?, buffer }])`——`contentBase64` 为 true 时 `Buffer.from(content, "base64")`，否则按 utf8；不给 `mimeType` 的文件不带该键，浏览器按扩展名推断（§0.3）。playwright-core 1.65.1 的 `FilePayload.mimeType` 在类型面必填——调用处按结构断言放行（照 `dragTo` 先例，带注释），契约不让步。空内容快速失败：`files` 为空抛 `upload 步没有文件`，某个文件内容为空抛 `upload 的第 N 个上传文件「<文件名>」内容为空——录制来的上传步须先在编辑器里补上内容`——都在调 `setInputFiles` 之前、不上传 0 字节文件冒充成功（`setInputFiles` 对 0 字节文件照传，§0.3）；这一检查发生在定位解析之后，目标不存在且内容为空的 upload 步先等满定位窗报「定位链未命中」（台账 P3-11）。
@@ -419,7 +419,7 @@ act.files?: UitestUploadFile[];   // action=upload 时必填，1–10 个
 
 **修复 prompt**（`heal-prompt.ts`）：步骤快照进 prompt 前先省略，再按省略后的长度判是否超过 1900 收窗口（上文没写先后；先省略后，带大上传步的短用例不再被收成窗口）。没有被省略的内容时步骤 JSON 仍是快照原串，prompt 与此前逐字一致；有被省略的内容时 prompt 末尾多一段说明（`uitest:heal.uploadOmitted`），要点：复现时跳过这些上传步，`uitest_act` 不接受哨兵内容；保存修复时显式传完整 steps，把哨兵原样留在原来的步序号与文件序号上——照抄即可，不要改写它所在的文件对象、不要给它补 contentBase64，`uitest_save_case` 会从既有用例回填；不要编造内容，也不要删掉或挪动这些步骤。收窗口时被省略的上传步若落在窗口之外，说明照常追加（窗口里看不到哨兵）——说明提醒模型有上传步的内容被省略、不要删改，窗口说明已指明完整步骤在用例详情页，保存时的保全仍守住内容。收窗口的一条存量风险不因本批消失：模型若照抄窗口切片当显式 steps 保存会截断用例——与哨兵回填相遇时因序号平移而保存失败并给出可读原因（台账 P3-10）。
 
-**编辑器**（`upload-files-field.tsx` 的 `UploadFilesField`，挂在 `ActForm` 的 drag 目标定位链之后）：文件列表每行是文件名、MIME（可选，清空即删键）与内容，「移除」删文件；「添加文件」手写一条空文件。内容两态：选取来的文件恒写 base64（`contentBase64: true`），这种行不出内容文本框、出一行只读摘要（字符数千分位显示）；手写内容的行是纯文本框。切换动作一律先删 `files` 键（`switchActAction`）：切到 upload 时不带出空文件（完整度闸报缺少上传文件），切离 upload 时连同 `to` 一起删。完整度（`uploadFilesReason`，并入 `stepIncompleteReason` 的 act 分支）：`files` 缺省或空 → `reasonUploadFiles`；有文件名 trim 后为空 → `reasonUploadFileName`；有 `content` 为空 → `reasonUploadFileContent`（判据与驱动的快速失败一致，不看 trim）；有 `content` 恰为哨兵串 `<<content-omitted>>` → `reasonUploadFileOmitted`（PA 批 4b 终审修复波，2026-12-15——手工把修复提示里的步骤 JSON 粘进编辑器时，哨兵会被当成 19 字符的文件内容落库、重放时被当正文上传；驱动不拒收这种文件，是已知边界，所以在保存闸拦：文案说明这是修复提示里的占位串、请在会话里让 AI 保存或把真实内容填回来；表单模式、JSON 模式、团队区编辑器三处保存闸都经 `stepIncompleteReason`）；非 upload 恒过。
+**编辑器**（`upload-files-field.tsx` 的 `UploadFilesField`，挂在 `ActForm` 的 drag 目标定位链之后）：文件列表每行是文件名、MIME（可选，清空即删键）与内容，「移除」删文件；「添加文件」手写一条空文件。内容两态：选取来的文件恒写 base64（`contentBase64: true`），这种行不出内容文本框、出一行只读摘要（字符数千分位显示）；手写内容的行是纯文本框。切换动作一律先删 `files` 键（`switchActAction`）：切到 upload 时不带出空文件（完整度闸报缺少上传文件），切离 upload 时连同 `to` 一起删。完整度（`uploadFilesReason`，并入 `stepIncompleteReason` 的 act 分支）：`files` 缺省或空 → `reasonUploadFiles`；有文件名 trim 后为空 → `reasonUploadFileName`；有 `content` 为空 → `reasonUploadFileContent`（判据与驱动的快速失败一致，不看 trim）；有 `content` 恰为哨兵串 `<<content-omitted>>` → `reasonUploadFileOmitted`（PA 批 4b 终审修复波，2026-12-15——手工把修复提示里的步骤 JSON 粘进编辑器时，哨兵会被当成 19 字符的文件内容落库、重放时被当正文上传；驱动不拒收这种文件，是已知边界，所以在保存闸拦：文案说明这是修复提示里的占位串、请在会话里让 AI 保存或把真实内容填回来；表单模式、JSON 模式、团队区编辑器三处保存闸都经 `stepIncompleteReason`）；非 upload 恒过。保存前的 schema 校验（PA 批 4b 合并后补充修复，2026-12-15；台账 P3-12 主项与 P2-10 (g)）：完整度闸不镜像 schema 的全部规则——手写文件名含 `/` 或 `\`、内容超限（单文件 128,000 / 单步合计 256,000 字符）、带 `frames` 又带 `maskLocators` 的 `screenshot` 断言，这类步骤按闸是「完整」的，此前能从表单模式落库，落库后详情即转只读、编辑器里没有修复出口。现在本地 `CaseDetailView` 与团队区 `CentralCaseEditor` 两处表单模式保存在完整度闸之后、发请求之前过一遍 `parseSteps`（`step-forms.tsx` 的 `stepsDraftError`，原因取 core 的报错原文，校验逻辑不重复实现），不过则 toast JSON 模式既有的 `uitest:editor.stepsInvalid` 带原因、保持编辑态、不发请求——步骤留在编辑器里就地可改。完整度闸本身与卡片红边不动（这类步骤仍要到点保存才报，但落不了库）；JSON 模式与新建对话框本就过 `parseSteps`，行为不变；新建对话框不过完整度闸的余项仍开放（台账 P3-12）。编辑器不设步数上限，超 `MAX_STEPS` 的草稿此前同样能从表单模式落库，现在被同一道校验拦下。
 
 **选取本机文件**（反目标：不给 AI 开放读取本机任意路径的能力）：通道 `uitest:pickUploadFiles` 不收入参，主进程开文件对话框（`openFile` + `multiSelections`；不挂父窗口、非模态——照 `exportSpec` 先例）并读文件，渲染层只拿到读好的内容。读入恒为 base64，原始字节上限 96,000（base64 后恰为 128,000 字符）。大小防线两道：读取前按 `stat` 判，超限不读内容（避免把大文件整个读进内存）；读取后按实际字节数再判——`stat` 与读取之间文件可能变大（正在被写入），放行会产出一个过不了步骤校验的文件、用户要到保存时才看到校验错误。两道防线用的是同一把尺（`byteCountReason`）：0 字节 → `empty`（PA 批 4b 终审修复波起——真实的 0 字节文件与录制占位无法区分、平台内驱动对空内容快速失败，显式拒收并提示；读取前判到就不读，读取后判到同样拒收——`stat` 与读取之间文件可能被清空），超 `UPLOAD_FILE_MAX_BYTES` → `tooLarge`。读不了或 `stat` 不了一律记 `unreadable`；`rejected.reason` 的取值就是这三个（`tooLarge` / `unreadable` / `empty`，类型单份在 core `upload.ts` 的 `UitestUploadPickResult`）。单个文件超限、为空或读不了只进 `rejected`，不拖累其余文件；`files` 的次序即用户在对话框里选定的次序。渲染层到主进程的通道登记点有四处：白名单 `ipc-channels.ts` 的 `IPC_INVOKE_ALLOWLIST`（渲染层 `invoke` 的通道类型由它推导，preload 运行期也按它放行）、handler（`uitest-ipc.ts`）、`uitest.api.ts` 的 `pickUploadFiles`、测试清单（`uitest-ipc.test.ts` 的通道全注册用例）。
 
@@ -606,7 +606,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - **frame 感知与编写面**（批 3）：`uitest-frame.ts` 经替身页助手 `tests/lib/uitest-frame-fake.ts` 离线覆盖路径折算、前缀探测与标注图例；`uitest_snapshot` 的图例与 `frames` 入参、`uitest_act` / `uitest_extract` / `uitest_expect` 的 `frames` 入参与 `uitest_act` 的按 ref 分支、定向解析的 2 秒轮询窗；编辑器「所在框架」区块与完整度；摘要前缀；拾取回填三态。
 - **录制器**：`recorder-fold` 为每条新规则立测试（现有做法是测试锚定全分支），含双击窗口内外的两态；`RecorderHost` 的 frame enrich 保序、多 frame 拾取、子 frame `navigate` 丢弃、双击扣留与定时器放行。
 - **哨兵回填**（**批 4b 已落地**，2026-12-15）：`heal-prompt` 的省略与 `uitest_save_case` 的还原成对测试，含序号对不上的失败分支。落点：core `upload-omit.test.ts`（省略 / 回填 / 保全三组 18 条——省略产物是不带 `contentBase64` 的哨兵且过得了 `parseSteps`、成对往返逐键等值、步序号平移与文件序号 / 文件名 / 空内容各自的原因、长内容被改写或上传步被删即抛；PA 批 4b 终审修复波追加三条——同位换成另一份长内容被拦、同位 `content` 相同而 `contentBase64` 不一致被拦、回填产物按登记序重建）；桌面 `heal-prompt.test.ts`（8 条——先省略后判长：省略后不再超长的不收窗口、仍超长的照常收窗口且说明在；没有上传步时逐字不变；快照里超过 200 字符的 base64 文件在 prompt 里是不带 `contentBase64` 的哨兵且过得了 `parseSteps`；块内的上传步同样省略；PA 批 4b 终审修复波追加：被省略的上传步落在窗口之外时回填说明照常追加、窗口切片里没有上传步）与 `uitest-tools.test.ts`「PA 批 4b：uitest_save_case 的哨兵回填」一组（新建模式拒收；更新模式回填后落库、run 快照与验证重放都是原内容——含既有用例是超阈值 base64 文件的接线用例；对不上、或 heal 触发而长内容被改写 / 轨迹里没有上传步时用例与验证重放都没写；既有用例解析不了即保存失败；带哨兵的非 heal 更新也保全、不带哨兵的不拦；PA 批 4b 终审修复波追加一条跨任务接缝用例——真实 `buildHealPrompt` 的产物里被省略的哨兵，从 prompt 文本里取出步骤 JSON 交给真实 `uitest_save_case` 更新模式，落库的 `stepsJson` 与原用例逐字相等，两侧都是真实实现）。
-- **编辑器**：动作枚举、框架区块、上传列表（**批 4b 已落地**，2026-12-15——`upload-files.test.ts` 的 `fitPickedFiles` 分拣 4 条；`step-forms.test.tsx`「StepForm upload 文件列表」一组 17 条：区块出入与切换动作的键增删、行内编辑、base64 只读摘要、完整度三条原因、选取并入 / 被拒 toast / IPC 失败、防重入、列表已满不出「添加文件」、等待期间步骤被改、区块卸载不写回，PA 批 4b 终审修复波追加四条——区块卸载后 IPC 失败不 toast、空文件被拒的 toast 指名、改 MIME 的产物键序为登记序、内容恰为哨兵串的不完整原因）、新 matcher 表单（批 4c）、完整度校验。解析不了的用例转只读（**PA 批 4b 终审修复波**，2026-12-15）：`team-library-panel.test.tsx` 两条（解析不了的中心用例没有「编辑步骤」入口、标题下的说明带原因；编辑中详情刷新成解析不了的步骤后再保存被拒、不再发更新）与 `case-detail-view.test.tsx` 三条（两个编辑入口都不出；`stepsJson` 不是字符串同按解析失败处理；经恢复草稿进编辑面后保存被拒）。
+- **编辑器**：动作枚举、框架区块、上传列表（**批 4b 已落地**，2026-12-15——`upload-files.test.ts` 的 `fitPickedFiles` 分拣 4 条；`step-forms.test.tsx`「StepForm upload 文件列表」一组 17 条：区块出入与切换动作的键增删、行内编辑、base64 只读摘要、完整度三条原因、选取并入 / 被拒 toast / IPC 失败、防重入、列表已满不出「添加文件」、等待期间步骤被改、区块卸载不写回，PA 批 4b 终审修复波追加四条——区块卸载后 IPC 失败不 toast、空文件被拒的 toast 指名、改 MIME 的产物键序为登记序、内容恰为哨兵串的不完整原因）、新 matcher 表单（批 4c）、完整度校验。解析不了的用例转只读（**PA 批 4b 终审修复波**，2026-12-15）：`team-library-panel.test.tsx` 两条（解析不了的中心用例没有「编辑步骤」入口、标题下的说明带原因；编辑中详情刷新成解析不了的步骤后再保存被拒、不再发更新）与 `case-detail-view.test.tsx` 三条（两个编辑入口都不出；`stepsJson` 不是字符串同按解析失败处理；经恢复草稿进编辑面后保存被拒）。表单模式保存过 schema（**PA 批 4b 合并后补充修复**，2026-12-15）：`case-detail-view.test.tsx` 两条与 `team-library-panel.test.tsx` 两条（经表单把 upload 步的文件名改成 `docs/a.csv` → 保存被拒——toast 带 `parseSteps` 的原因、更新接口没被调、仍在编辑态；把文件名改成合法的再保存照常发出更新，证明闸没有多拦）与 `step-forms.test.tsx`「stepsDraftError」三条（合法草稿返回 null；文件名含 `/` 或 `\`、单文件与单步合计超限、`frames` × `maskLocators` 各返回 `parseSteps` 的原因，且完整度闸对它们放行）。
 - **真浏览器 E2E**（`npm run test:e2e:uitest` 新增两条路径 O / P；字母勘正——N 已被工程版批 7 占用）：
   - 路径 O（iframe 执行面与 ref 回归）：
     - 执行面——**批 2 已落地**（2026-12-11），五个场景，都在嵌套两层 iframe 页上（顶层与中间层各放一组同 id 诱饵；批 2 时夹具是两个 `127.0.0.1` 端口——跨源、同站，没有进程隔离；批 3 起中间层走 `localhost`——跨站，见下）：①带 `frames` 的点击、填写、断言、等待、取值全通过，两层诱饵均未被点；②同一动作去掉 `frames` 后落到诱饵、断言 failed（`frames` 被旧端或陈旧 dist 剥离时是假红不是假绿——**仅指本场景的正向步骤**；否定断言等面上的假绿见 §13 第 2 项）；③路径错误立即失败——某层命中多个 iframe、指向非 iframe（带 `not: true` 仍 failed），都不等轮询窗（8 秒时间闸只对「不唯一」一态有判别力，「非 iframe」一态自带 `timeoutMs: 300`，靠状态与文案判别）；④带 `frames` 的失败步补捕到框内快照，无 `frames` 照旧补捕主页面；⑤带 `frames` 的元素级截图按尺寸判别截到的是框内元素，`frames` 第 1 层里的 `${变量}` 插值后仍定位到框内（E2E 只钉第 1 层）。批 3 换成跨站夹具后五个场景照常通过。
@@ -631,7 +631,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - **PA 批 4b 已知缺口与残余风险**（记账，§7；§17 #74）：
   - `uitest_act` 的 `files` 参数经 LangChain 转 JSON Schema 交给模型的路径没有自动化用例——这条路径此前没有任何用例能跑到，而转换一旦抛错会让所有带 uitest 工具的会话起不来。执行期做过一次性核实（PA 批 4b Task 4）：用项目实际走的转换入口把 `uitest_act` 的参数面转一遍，转换不抛、`files` 的形状正确（数组；属性 `name` / `mimeType` / `content` / `contentBase64`；必填只有 `name` 与 `content`；带描述）；线上形状只看了 Anthropic 一家，另三家核到 `bindTools` 不抛。没有自然的常驻写法，未落成用例；厂商对 `minLength` / `maxLength` 的接受性未验证（既有工具的数值界已在生产里走同一类关键字，风险低）——首次真实会话时人工确认一次（让 AI 上传一个文件）。
   - 「选取本机文件」的非模态行为三条（按钮防重入、落定时并入最新列表、区块卸载则丢弃）只在组件级用受控 promise 验过，没有在真 Electron 窗口里手动跑过——开发态点一次确认。
-  - macOS / Linux 上文件名里带字面 `\` 的文件，选取后 `\` 留在 `name` 里（`path.basename` 只认当前平台分隔符），保存时被步骤校验拒收；Windows 上 `\` 是分隔符、不会出现。触发面窄，已知取舍。
+  - macOS / Linux 上文件名里带字面 `\` 的文件，选取后 `\` 留在 `name` 里（`path.basename` 只认当前平台分隔符），保存时被步骤校验拒收；Windows 上 `\` 是分隔符、不会出现。触发面窄，已知取舍。PA 批 4b 合并后补充修复（2026-12-15）起表单模式保存同样在保存时被拒并 toast 出原因（JSON 模式与新建对话框本就在保存前拒收；此前表单模式不校验，这种文件会落库、用例随即转只读）。
 
 ## 16. 留给构建者
 
@@ -644,9 +644,9 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨源的先例——两个 `127.0.0.1` 端口是跨源、同站，不是跨站）。
 - 各批内部的 Task 拆分与提交粒度。
 
-## 17. 审读后补的裁定（79 处）
+## 17. 审读后补的裁定（80 处）
 
-均为实现机制层面，由 Claude 定案；用户如不认可可直接改。共八张表：审读期六处（#1–6）、批 1 执行期一处（#7）、批 2 执行期六处（#8–13）、批 3 计划层十五处（#14–28）、批 4a 计划层十六处、执行期两处与整分支终审后一处（#29–47）、批 4b 计划层十七处（#48–64）、批 4b 执行期十处（#65–74）、批 4b 终审修复波五处（#75–79）。
+均为实现机制层面，由 Claude 定案；用户如不认可可直接改。共九张表：审读期六处（#1–6）、批 1 执行期一处（#7）、批 2 执行期六处（#8–13）、批 3 计划层十五处（#14–28）、批 4a 计划层十六处、执行期两处与整分支终审后一处（#29–47）、批 4b 计划层十七处（#48–64）、批 4b 执行期十处（#65–74）、批 4b 终审修复波五处（#75–79）、合并后补充修复一处（#80）。
 
 | # | 审读提出的问题 | 裁定 | 落点 |
 |---|---|---|---|
@@ -776,6 +776,14 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 77 | 终审修复波：保全也比对 `contentBase64`；哨兵串过不了完整度闸 | (1) 保全校验原来只比 `content`：同位交回逐字相同的内容却丢了 `contentBase64: true` 会放行，落库后 base64 文本被当正文上传——现在一并比对（布尔语义）；(2) 手工把修复提示里的步骤 JSON 粘进编辑器时，哨兵串会被当成 19 字符的文件内容落库、重放时被当正文上传——完整度闸现在把内容恰为哨兵串的文件判为不完整（驱动不拒收：内容恰为哨兵串的短文件是已知边界） | §7 |
 | 78 | 终审修复波：键序、文件个数、解析失败原因 | (1) `backfillFile` 与编辑器的 `withMimeType` 按登记序重建文件对象（此前两条窄路上 `mimeType` 排在末尾）；(2) `uitest_act` 缺 `files` 时的失败文案里的文件个数改由 `UPLOAD_MAX_FILES` 插值；(3) `uitest_save_case` 对既有用例步骤解析失败的报错带上原因 | §7 |
 | 79 | 终审修复波：延后事项的分诊 | 终审把逐任务延后的 41 项逐项分诊：除 §15 的 server 条目（实跑 50/50 后保留）外都可带着合并；顺手修掉的是「卸载后 IPC 失败仍 toast」「逐字保留缺同位换长内容的用例」「窗口外省略步缺用例」「新函数超 20 行」`1–10` 字面量、解析失败原因与 Task 10 的九条文档项，其余维持延后（明细见复杂度台账与逐任务评审记录） | §15；台账 |
+
+**合并后补充修复的裁定（2026-12-15，PA 批 4b 合并后补充修复）**
+
+批 4b 合并后的一次小补充修复，范围由控制器指派；§7 的编辑器段与 §15 已按裁定写成，这里留一份可否决的清单。编号接前表（#80）。
+
+| # | 问题 | 裁定 | 落点 |
+|---|---|---|---|
+| 80 | 合并后补充修复：表单模式保存不走 `parseSteps`，完整度闸不镜像的 schema 规则能经表单模式落库（台账 P3-12 主项） | 手写文件名含 `/` 或 `\` 的 upload 步、内容超限（单文件 128,000 / 单步合计 256,000 字符）、带 `frames` 又带 `maskLocators` 的 `screenshot` 断言，按完整度闸都是「完整」的——此前本地与团队区两处表单模式保存都放行落库，落库后详情即转只读（#75），编辑器里没有修复出口。现在两处保存在完整度闸之后、发请求之前过一遍 `parseSteps`（`step-forms.tsx` 的 `stepsDraftError`，原因取 core 的报错原文、不重复实现校验）：不过则 toast JSON 模式既有的 `uitest:editor.stepsInvalid` 带原因、保持编辑态、不发请求，步骤留在编辑器里就地可改。完整度闸本身与卡片红边不动（这类步骤仍要到点保存才报，但落不了库）；JSON 模式与新建对话框本就过 `parseSteps`，行为不变。连带关掉 P2-10 (g)（先核实 schema 确实拒收 `frames` × `maskLocators`，用例钉住）。不动 `CreateCaseDialog`、完整度闸、JSON 模式、core 与 E2E。余项仍开放：新建对话框不过完整度闸（台账 P3-12）。另一处连带：编辑器不设步数上限，超 `MAX_STEPS` 的草稿此前同样能从表单模式落库，现在被同一道校验拦下（原因文案是 zod 的默认文案） | §7、§15；台账 P3-12、P2-10 (g) |
 
 ## 18. 用户裁定（2026-12-10 已定）
 

@@ -161,3 +161,9 @@ export * from "./uitest/failure-classify";
 export * from "./uitest/upload";
 // uitest PA 批 4b Task 3：修复 prompt 的上传内容省略与保存时的回填、内容保全
 export * from "./uitest/upload-omit";
+// uitest PA 批 4c Task 3（2026-12-15）：页面事件记录模块（对话框 / 下载的
+// 环形缓冲记录、act 的对话框策略闸含留驻窗、expect 的 dialog / download 两个
+// matcher 的单轮探测、缺面文案与「被缺省取消」的提示）——playwright-driver
+// 装配层（attachPageEvents）与 runner 的通过步提示（describeDismissedDialogs）
+// 消费面
+export * from "./uitest/page-events";

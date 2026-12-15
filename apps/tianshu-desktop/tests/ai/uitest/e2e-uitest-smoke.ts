@@ -448,6 +448,10 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
     ['from "zod"', `from ${zodUrl}`],
   ]);
   copyCoreFile(path.join("uitest", "upload-omit.ts"), []);
+  // PA 批 4c Task 3 页面事件记录模块：globToRegExp 值导入 "./netmock"（钩子
+  // 补 .ts 命中同目录拷贝件），其余（playwright-driver / schema）是
+  // import type，transform 擦除无需改写
+  copyCoreFile(path.join("uitest", "page-events.ts"), []);
   copyCoreFile("schedule.ts", [
     ['from "date-fns"', `from ${dateFnsUrl}`],
     ['from "./schedule-schema"', 'from "./schedule-schema.ts"'],
@@ -500,7 +504,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       "// e2e-uitest-smoke 生成：@tianshu/core 最小面（uitest 六模块 + EN2",
       "// 插值纯函数 + 批2 网络桩纯函数 + 路径 D 链纯函数 + 校准/模型目录",
       "// + relay E2E 加密家族 + 批6 flake/失败分类 + PA 批 4b 上传契约两",
-      "// 模块拷贝件）——绕开",
+      "// 模块拷贝件 + PA 批 4c 页面事件记录模块拷贝件）——绕开",
       "// src/index.ts 全量图（不拖",
       "// langchain 图执行面，不依赖 dist 时序）",
       'export * from "./schema.ts";',
@@ -522,6 +526,7 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
       'export * from "./failure-classify.ts";',
       'export * from "./upload.ts";',
       'export * from "./upload-omit.ts";',
+      'export * from "./page-events.ts";',
       'export * from "./schedule.ts";',
       'export * from "./token-estimate.ts";',
       'export * from "./param-merge.ts";',

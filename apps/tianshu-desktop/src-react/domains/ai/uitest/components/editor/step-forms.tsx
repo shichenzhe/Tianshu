@@ -32,7 +32,8 @@
  *   去留——act 动作之间切换一律保留（PA 批 4a Task 8 起 scroll 也进
  *   frame，此前「切到 scroll 清全部」已随台账 P2-6 清偿而撤销）；expect
  *   切到 url / title 只清不完整的（完整路径的保留——断言执行面与摘要
- *   忽略它，失败步补捕与插值仍按它取 frame）、切到 screenshot 保留
+ *   忽略它，失败步补捕与插值仍按它取 frame；PA 批 4c Task 6 起切到 dialog /
+ *   download 同此口径）、切到 screenshot 保留
  *   （switchExpectMatcher）；wait 切到非 selector 态照 locators 的既有
  *   口径清（switchWaitTarget 清键表）。判据单份在 lib/frames-usage.ts。
  * - PA 批 4a Task 8（2026-12-12，动作面）：动作枚举改引 core 的
@@ -206,8 +207,8 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * （frameIncompleteReason——空层 reasonFrameLevel、层内值空
  * reasonFrameValue）：出区块的形态都查，另加带 locators 的 screenshot
  * （表单不出区块，闸照数据查）；不消费 frames 的形态（expect 的 url /
- * title、不带 locators 的 screenshot、wait 非 selector）不查——判据单份在
- * lib/frames-usage.ts。PA 批 4a Task 8：act 分支在源定位链之后另查 drag
+ * title / dialog / download、不带 locators 的 screenshot、wait 非 selector）
+ * 不查——判据单份在 lib/frames-usage.ts。PA 批 4a Task 8：act 分支在源定位链之后另查 drag
  * 的目标定位链（dragTargetReason——to 缺/空链 reasonDragTo、目标 hint 值空
  * reasonLocatorValue；非 drag 恒过）；act 的 scroll 进 frame 后闸照查
  * frames。PA 批 4b Task 8：act 分支在 drag 目标链之后另查 upload 的文件
@@ -262,8 +263,8 @@ export function stepIncompleteReason(step: UitestStep): string | null {
         )
       )
         return "reasonArg";
-      // PA 批 3：带 locators 的 screenshot 照数据查，url / title 与不带
-      // locators 的 screenshot 不查
+      // PA 批 3：带 locators 的 screenshot 照数据查，url / title、不带
+      // locators 的 screenshot 与 dialog / download（PA 批 4c）不查
       return framesGuardedByGate(step)
         ? frameIncompleteReason(step.frames)
         : null;

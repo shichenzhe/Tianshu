@@ -631,8 +631,17 @@ function TeamRunDetailSection({
                 </span>
               )}
             </p>
+            {/* errorText 对每一步都是 outcome.detail（server 侧映射）——通过步
+                挂着「出现对话框并已取消」这类提示时也非空。取色照 RunDetail
+                按状态：failed / error 红字，其余弱化色 */}
             {step.errorText !== null && (
-              <p className="mt-0.5 text-xs text-destructive">
+              <p
+                className={`mt-0.5 text-xs ${
+                  step.status === "failed" || step.status === "error"
+                    ? "text-destructive"
+                    : "text-muted-foreground"
+                }`}
+              >
                 {step.errorText}
               </p>
             )}

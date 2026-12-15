@@ -32,6 +32,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import {
   QueryClient,
@@ -626,6 +627,70 @@ describe("TeamRunPanel 运行区", () => {
     expect(shots[0].getAttribute("src")).toBe("data:image/png;base64,abc123");
     const diff = await screen.findByTestId("team-run-diff");
     expect(diff.getAttribute("src")).toBe("data:image/png;base64,abc123");
+  });
+
+  // PA 批 4c 终审修复波（2026-12-16）：server 把每一步的 outcome.detail 都映射
+  // 进 errorText——通过步挂着「出现对话框并已取消」的提示时它也非空。步骤行的
+  // 取色照 RunDetail 按状态：failed / error 红字，其余（通过步的提示）弱化色
+  it("步骤行 errorText 的取色按状态：通过步的提示是弱化色，failed / error 才是红字", async () => {
+    const DIALOG_NOTE =
+      "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」";
+    vi.mocked(UitestRunApi.runGet).mockResolvedValue(
+      runDetail({
+        steps: [
+          {
+            id: "s1",
+            runId: "run-1",
+            stepIndex: 0,
+            stepTitle: "点击删除",
+            status: "passed",
+            errorClass: null,
+            errorText: DIALOG_NOTE,
+            screenshotRelPath: null,
+            diffImageRelPath: null,
+            durationMs: 100,
+          },
+          {
+            id: "s2",
+            runId: "run-1",
+            stepIndex: 1,
+            stepTitle: "断言标题",
+            status: "failed",
+            errorClass: "assertion",
+            errorText: "标题不匹配",
+            screenshotRelPath: null,
+            diffImageRelPath: null,
+            durationMs: 300,
+          },
+          {
+            id: "s3",
+            runId: "run-1",
+            stepIndex: 2,
+            stepTitle: "等待加载",
+            status: "error",
+            errorClass: "infrastructure",
+            errorText: "浏览器启动失败",
+            screenshotRelPath: null,
+            diffImageRelPath: null,
+            durationMs: 5,
+          },
+        ],
+      }),
+    );
+    renderPanel();
+    fireEvent.click(await screen.findByTestId("team-run-row-run-1"));
+    const rows = await screen.findAllByTestId("team-run-step-row");
+    /** 该行里 errorText 那一段的颜色类（只留 text- 颜色类，去掉字号 text-xs） */
+    const colorOf = (row: HTMLElement, text: string): string =>
+      within(row)
+        .getByText(text)
+        .className.split(/\s+/)
+        .filter((cls) => cls.startsWith("text-") && cls !== "text-xs")
+        .join(" ");
+    // 通过步的提示：弱化色、不是红字
+    expect(colorOf(rows[0]!, DIALOG_NOTE)).toBe("text-muted-foreground");
+    expect(colorOf(rows[1]!, "标题不匹配")).toBe("text-destructive");
+    expect(colorOf(rows[2]!, "浏览器启动失败")).toBe("text-destructive");
   });
 
   it("按用例筛选：选择用例 → runList 以 centralCaseId 重拉", async () => {

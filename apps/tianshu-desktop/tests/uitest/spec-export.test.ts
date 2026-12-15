@@ -7,9 +7,11 @@
  *   钉 upload 的导出形态——短文本内联、base64 / 超长 / 空内容整步占位、
  *   文件内容与文件名落产物的转义；PA 批 4c（2026-12-15）另起一组钉
  *   expect dialog / download 两个事件断言的注释占位，再一组钉 act 带
- *   dialog 的一次性对话框监听行与 expect dialog 缺 args.text 的占位原因）；
+ *   dialog 的一次性对话框监听行与 expect dialog 缺 args.text 的占位原因；
+ *   PA 批 4c 终审修复波（2026-12-16）补钉 dismiss 监听行恰在其动作行的前
+ *   一行）；
  * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
- *   视觉基线 --update-snapshots 捕获说明）；
+ *   视觉基线 --update-snapshots 捕获说明 + 一次性对话框监听的近似）；
  * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
  * - 凭据材料零出现：产物不含 storageState/credential 字样（R39/R6 不导
  *   出登录态与凭据——注释占位文案亦避开这两个词）；
@@ -48,7 +50,7 @@ function expectParsable(code: string): void {
 }
 
 describe("spec 导出头注释（逃生舱定位）", () => {
-  it("头注释在场：逃生舱/不承诺逐字等价/登录材料不导出/视觉基线捕获说明", () => {
+  it("头注释在场：逃生舱/不承诺逐字等价/登录材料不导出/视觉基线捕获说明/一次性对话框监听的近似", () => {
     const { code, error } = buildSpecSource({
       name: "登录冒烟",
       baseUrl: "https://a.test",
@@ -59,6 +61,9 @@ describe("spec 导出头注释（逃生舱定位）", () => {
     expect(code).toContain(SPEC_HEADER_NOTE.notVerbatim);
     expect(code).toContain(SPEC_HEADER_NOTE.noLoginMaterial);
     expect(code).toContain(SPEC_HEADER_NOTE.visualBaseline);
+    // PA 批 4c 终审修复波：带 dialog 的动作挂的是一次性监听——导出物是近似
+    expect(code).toContain(SPEC_HEADER_NOTE.dialogListener);
+    expect(code).toContain("10 秒留驻窗");
     expect(code).toContain("--update-snapshots");
   });
 
@@ -1047,6 +1052,15 @@ describe("spec-export 对话框的导出（PA 批 4c）", () => {
     expect(onceAt).toBeGreaterThanOrEqual(0);
     expect(onceAt).toBeLessThan(clickAt);
     expect(clickAt - onceAt).toBe(1);
+    // dismiss 的监听行同样恰在其动作行（第二个 #del 点击）的前一行
+    const dismissAt = rows.indexOf(
+      'page.once("dialog", (dialog) => dialog.dismiss());',
+    );
+    const secondClickAt = rows.indexOf(
+      'await page.locator("#del").click();',
+      clickAt + 1,
+    );
+    expect(secondClickAt - dismissAt).toBe(1);
     // 只有带 dialog 的两步各出一行
     expect(code!.match(/page\.once\(/g)).toHaveLength(2);
     expectParsable(code!);

@@ -7,7 +7,8 @@
  * （CaseDetailView）都从本模块取判据，不在各处各写一份。三个判据回答的是
  * 三个不同的问题，并不等价；不等价的一处是有意的：
  * - 带 locators 的 expect screenshot 消费 frames、闸照数据查，但表单不出
- *   区块（三个无定位 matcher 都不出定位链编辑器）。
+ *   区块（五个无定位 matcher——url / title / screenshot / dialog / download
+ *   ——都不出定位链编辑器）。
  * PA 批 4a Task 8（2026-12-12）：act 的 scroll 进 frame——执行面带 frames
  * 时先 hover 框内目标再滚轮（台账 P2-6 已清偿），表单出区块、闸照查，
  * 与其余 act 动作不再有别（此前「消费但不出区块、闸不查」的不等价随之
@@ -33,10 +34,11 @@ export const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<
   Extract<UitestStep, { kind: "expect" }>["matcher"]
 > = new Set(["url", "title", "screenshot", "dialog", "download"]);
 
-/** expect 步执行面是否忽略 frames：url/title 恒忽略；screenshot 仅无有效
- *  定位链（locators 缺省或空数组——runner elChain 取值同款判据）即全视口
- *  视觉断言时忽略，带非空 locators 是元素级截图，frames 传入驱动在 frame
- *  内解析定位链，照常加前缀。 */
+/** expect 步执行面是否忽略 frames：url/title 恒忽略；dialog / download
+ *  同样恒忽略（PA 批 4c 的两个事件断言读事件记录面，不进 frame）；screenshot
+ *  仅无有效定位链（locators 缺省或空数组——runner elChain 取值同款判据）即
+ *  全视口视觉断言时忽略，带非空 locators 是元素级截图，frames 传入驱动在
+ *  frame 内解析定位链，照常加前缀。 */
 export function expectFramesIgnored(
   step: Extract<UitestStep, { kind: "expect" }>,
 ): boolean {
@@ -94,9 +96,9 @@ export function formShowsFrameBlock(step: FrameScopedStep): boolean {
  *  执行面消费 frames 的形态里，出区块的都查，另加带 locators 的 screenshot
  *  ——它表单不出区块，闸照数据查：完整的路径不会留下表单里看不见的红，
  *  不完整的（空层或层内空值）会被拦下，切回定位类 matcher 可修。
- *  不查的只剩不消费 frames 的形态（expect 的 url / title、不带 locators 的
- *  screenshot、wait 的非 selector 态）。act 的 scroll 自 PA 批 4a Task 8
- *  起与其余动作同口径（出区块、闸照查）。 */
+ *  不查的只剩不消费 frames 的形态（expect 的 url / title / dialog / download、
+ *  不带 locators 的 screenshot、wait 的非 selector 态）。act 的 scroll 自
+ *  PA 批 4a Task 8 起与其余动作同口径（出区块、闸照查）。 */
 export function framesGuardedByGate(step: FrameScopedStep): boolean {
   return (
     framesConsumedByStep(step) &&

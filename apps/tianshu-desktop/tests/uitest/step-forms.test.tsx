@@ -2402,6 +2402,14 @@ describe("对话框处理与两个新 matcher（PA 批 4c）", () => {
         args: { text: "确定删除" },
       }),
     ).toBeNull();
+    // 空白串与缺键同报（与驱动的预检同口径——空串会让「消息包含」恒真）
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "dialog",
+        args: { text: "  " },
+      }),
+    ).toBe("reasonArg");
     expect(
       stepIncompleteReason({ kind: "expect", matcher: "download", args: {} }),
     ).toBeNull();

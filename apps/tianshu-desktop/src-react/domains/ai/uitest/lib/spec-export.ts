@@ -14,6 +14,9 @@
  * - 登录态与凭据材料不随导出：测试体首行留占位注释，需登录的页面自行补齐；
  * - 视觉断言（expect matcher:screenshot）导出为 toHaveScreenshot 注释占位：
  *   导出物不带基线图，需先 `npx playwright test --update-snapshots` 捕获；
+ * - 带 dialog 的动作（PA 批 4c）挂的是一次性 dialog 监听：某一步没等到框时，
+ *   那一份监听会留到页面上的下一个对话框（平台内是按步作废加 10 秒留驻窗）
+ *   ——导出物是近似，头注释注明（PA 批 4c 终审修复波，2026-12-16）；
  * - extract 步为 AI 语义抽取，无模板对应代码，同样注释占位留痕。
  *
  * 映射总表：goto→page.goto；act click/fill/select/press/hover→locator 同名
@@ -54,7 +57,8 @@ export interface SpecExportInput {
 export type SpecExportOutcome =
   { code: string; error: null } | { code: null; error: string };
 
-/** 头注释四要点（逃生舱定位随产物落盘，测试钉住在场） */
+/** 头注释五要点（逃生舱定位随产物落盘，测试钉住在场；一次性对话框监听
+ *  的近似是 PA 批 4c 终审修复波补的） */
 export const SPEC_HEADER_NOTE = {
   escapeHatch:
     "逃生舱定位：语义近似的起步模板，供脱离平台后在 Playwright 工程内继续维护",
@@ -64,6 +68,8 @@ export const SPEC_HEADER_NOTE = {
     "登录态与凭据材料不随导出（测试体首行留占位注释，需登录的页面请自行补齐）",
   visualBaseline:
     "视觉断言步导出为注释占位：导出物不带基线图，先 `npx playwright test --update-snapshots` 捕获基线后再启用",
+  dialogListener:
+    "带 dialog 的动作挂的是一次性 dialog 监听——某一步没等到框时，那一份监听会留到页面上的下一个对话框（平台内是按步作废加 10 秒留驻窗）",
 } as const;
 
 /** 测试体首行占位注释（不导出登录材料，文案避开凭据域专有名词） */
@@ -492,7 +498,7 @@ function renderStep(
   }
 }
 
-/** 头注释块（逃生舱四要点，凭据域专有名词不入文案） */
+/** 头注释块（逃生舱五要点，凭据域专有名词不入文案） */
 function headerComment(): string[] {
   return [
     "/**",
@@ -501,6 +507,7 @@ function headerComment(): string[] {
     ` * - ${SPEC_HEADER_NOTE.notVerbatim}`,
     ` * - ${SPEC_HEADER_NOTE.noLoginMaterial}`,
     ` * - ${SPEC_HEADER_NOTE.visualBaseline}`,
+    ` * - ${SPEC_HEADER_NOTE.dialogListener}`,
     " */",
   ];
 }

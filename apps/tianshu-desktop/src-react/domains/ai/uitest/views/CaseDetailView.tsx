@@ -208,7 +208,8 @@ function withPickedLocators(
 }
 
 /** 表单不出区块守卫（PA 批 3）：目标步骤的表单不出「所在框架」区块时
- *  （expect 的 url / title / screenshot、wait 的非 selector 态——判据单份
+ *  （expect 的 url / title / screenshot / dialog / download、wait 的非
+ *  selector 态——判据单份
  *  formShowsFrameBlock；act 各动作自 PA 批 4a 起恒出），载荷的 frames 按缺席
  *  处理，不写也不删，步骤既有的 frames 不动——落上去的 frames 在表单里看
  *  不见也删不掉；也关掉了「拾取进行中把 expect 切到 url / title、结果才

@@ -63,6 +63,10 @@
  *   文件，内容内联）；修复 prompt 的省略哨兵不执行、不进轨迹；save_case
  *   更新模式按步序号 + 文件序号从既有用例回填并做内容保全（heal 触发或
  *   步骤带哨兵；既有用例解析不了则保存失败），新建模式拒收哨兵。
+ * - PA 批 4c（Task 1，2026-12-15）：会话级常驻驱动——uitest_open 拿到页面
+ *   即为该会话建一次驱动（早于导航，监听在加载期间就在场），close 或重开
+ *   换页时失效；act/extract/expect/screenshot 经 resolveSession 取用，不再
+ *   每次调用装配（旧做法每次往页面挂 3 个不再摘除的网络监听）；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -902,9 +906,34 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const trajectories = new Map<number, UitestStep[]>();
   /** 会话 → screencast stop 柄（close/重开时收口） */
   const screencastHandles = new Map<number, ScreencastHandle>();
+  /** 会话 → 常驻驱动（PA 批 4c，spec §9）：uitest_open 之后为该会话建一次
+   *  驱动，close 或重开时失效——每次调用新建的旧做法每次往页面挂 3 个不再
+   *  摘除的网络监听 */
+  const sessionDrivers = new Map<
+    number,
+    { page: PlaywrightPageLike; driver: UitestDriver }
+  >();
+
+  /** 会话的常驻驱动：缓存里的页面对象与 page 是同一个就复用，否则新建并
+   *  写入缓存（重开换了页，驱动跟着换） */
+  function driverFor(
+    sessionId: number,
+    page: PlaywrightPageLike,
+  ): UitestDriver {
+    const cached = sessionDrivers.get(sessionId);
+    if (cached && cached.page === page) return cached.driver;
+    const driver = makePlaywrightDriver(page);
+    sessionDrivers.set(sessionId, { page, driver });
+    return driver;
+  }
 
   type SessionResolution =
-    | { ok: true; sessionId: number; page: PlaywrightPageLike }
+    | {
+        ok: true;
+        sessionId: number;
+        page: PlaywrightPageLike;
+        driver: UitestDriver;
+      }
     | { ok: false; result: ReturnType<typeof fail> };
 
   function resolveSession(ctx: ToolContext): SessionResolution {
@@ -913,7 +942,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     }
     const session = host.forSession(ctx.sessionId);
     if (!session) return { ok: false, result: fail(NO_SESSION) };
-    return { ok: true, sessionId: ctx.sessionId, page: session.page };
+    return {
+      ok: true,
+      sessionId: ctx.sessionId,
+      page: session.page,
+      driver: driverFor(ctx.sessionId, session.page),
+    };
   }
 
   function recordStep(sessionId: number, step: UitestStep): void {
@@ -1061,6 +1095,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         // 宿主受控报错（storageState 预检/浏览器启动），文案不含文件内容
         return fail(`打开测试会话失败: ${describeCause(cause)}`);
       }
+      // PA 批 4c：导航之前就建好常驻驱动——驱动的监听要在加载期间就在场
+      // （加载期间弹的框、触发的下载才进得来缓冲）
+      driverFor(ctx.sessionId, page);
       try {
         // open 即导航（回喂「已打开测试页」的前提；E2E 冒烟发现缺此步时
         // snapshot 停在 about:blank）。失败时会话保持开启，重开即替换
@@ -1220,7 +1257,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (!target.ok) return target.result;
       const step = buildActStep(args, locators, frames, target.to);
       try {
-        await makePlaywrightDriver(s.page).act(step);
+        await s.driver.act(step);
       } catch (cause) {
         // 后缀按「按 ref / 直供」与「元素带非空 frames / 不带」取文案（见
         // actFailureSuffix）；源按 ref 的 drag 而驱动报目标未命中时换成
@@ -1266,7 +1303,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       };
       let value: unknown;
       try {
-        value = await makePlaywrightDriver(s.page).extract(step);
+        value = await s.driver.extract(step);
       } catch (cause) {
         return fail(`抽取失败: ${describeCause(cause)}`);
       }
@@ -1316,7 +1353,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       };
       let checked: { passed: boolean; diff: string };
       try {
-        checked = await makePlaywrightDriver(s.page).expect(step);
+        checked = await s.driver.expect(step);
       } catch (cause) {
         return fail(`断言执行失败: ${describeCause(cause)}`);
       }
@@ -1345,7 +1382,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       if (!s.ok) return s.result;
       let data: Buffer;
       try {
-        data = await makePlaywrightDriver(s.page).screenshot(args.note);
+        data = await s.driver.screenshot(args.note);
       } catch (cause) {
         return fail(`截图失败: ${describeCause(cause)}`);
       }
@@ -1954,6 +1991,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       await stopScreencast(ctx.sessionId);
       ariaTable.delete(ctx.sessionId);
       trajectories.delete(ctx.sessionId);
+      sessionDrivers.delete(ctx.sessionId); // 常驻驱动随会话作废
       try {
         await host.closeSession(ctx.sessionId);
       } catch (cause) {

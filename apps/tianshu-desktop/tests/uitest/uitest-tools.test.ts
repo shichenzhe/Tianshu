@@ -43,6 +43,8 @@
  * files 的搭配检查、参数面、哨兵拒绝、轨迹里的 upload 步带 files 与键序、
  * 工具描述；uitest_save_case 的哨兵回填与内容保全（新建拒收、更新回填三
  * 处同源、heal 与带哨兵保全、既有用例解析不了则保存失败），22 条新用例。
+ * PA 批 4c（Task 1，2026-12-15）：会话级常驻驱动——uitest_open 打开即建一次
+ * 驱动、其后的调用不再往页面挂监听，close 作废与重开换页，3 条新用例。
  */
 import {
   existsSync,
@@ -4100,5 +4102,79 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
     expect(harness.repo.createRun).toHaveBeenCalledWith(
       expect.objectContaining({ stepsSnapshotJson: serializeSteps(existing) }),
     );
+  });
+});
+
+// PA 批 4c Task 1 追加：会话级常驻驱动——同一会话页只装配一次驱动（此前每次
+// 工具调用都新建一个，每次往页面上挂 3 个不再摘除的网络监听）；close 与重开作废。
+describe("会话级常驻驱动（PA 批 4c）", () => {
+  const clickArgs = {
+    action: "click",
+    locators: [{ by: "css", selector: "#go" }],
+  };
+  /** 带 on 面的替身页：on 是 spy，计数即「往页面挂了几次监听」 */
+  function pageWithOn() {
+    const page = makePage();
+    const on = vi.fn();
+    Object.assign(page, { on });
+    return { page, on };
+  }
+
+  it("uitest_open 打开即建一次驱动；其后的调用不再往页面挂监听", async () => {
+    const { page, on } = pageWithOn();
+    const harness = makeHarness({ page });
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const afterOpen = on.mock.calls.length;
+    expect(afterOpen).toBeGreaterThan(0);
+    for (let i = 0; i < 3; i += 1) {
+      await harness.byName("uitest_act").execute(CTX, clickArgs);
+    }
+    await harness.byName("uitest_expect").execute(CTX, {
+      matcher: "text",
+      args: { text: "登录成功" },
+      timeoutMs: 200,
+    });
+    await harness
+      .byName("uitest_extract")
+      .execute(CTX, { description: "整页" });
+    await harness.byName("uitest_screenshot").execute(CTX, {});
+    expect(on.mock.calls.length).toBe(afterOpen);
+  });
+
+  it("close 作废：关掉之后即使宿主仍报有会话页，下一次调用重建驱动", async () => {
+    const { page, on } = pageWithOn();
+    const harness = makeHarness({ page });
+    // 宿主替身的 closeSession 是空操作、forSession 照旧报有会话页——缓存若不
+    // 随 close 作废，下一次调用会继续复用旧页面上的驱动（不再挂监听）
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    const before = on.mock.calls.length;
+    await harness.byName("uitest_close").execute(CTX, {});
+    await harness.byName("uitest_act").execute(CTX, clickArgs);
+    expect(on.mock.calls.length).toBeGreaterThan(before);
+  });
+
+  it("重开换页 → 驱动跟着换，不复用旧页面上的那一个", async () => {
+    const first = pageWithOn();
+    const second = pageWithOn();
+    const harness = makeHarness({ page: first.page });
+    let current = first.page;
+    harness.hostMock.openSession.mockResolvedValueOnce({ page: second.page });
+    harness.hostMock.forSession.mockImplementation(() => ({ page: current }));
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, clickArgs);
+    current = second.page;
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    await harness.byName("uitest_act").execute(CTX, clickArgs);
+    expect(first.page.cssLocator.click).toHaveBeenCalledTimes(1);
+    expect(second.page.cssLocator.click).toHaveBeenCalledTimes(1);
+    expect(second.on.mock.calls.length).toBeGreaterThan(0);
   });
 });

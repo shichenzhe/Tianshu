@@ -99,6 +99,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **派单前推演（Task 5，正文已同步改过）**：`pageWithEvents` 放模块级并把网络摘要三条既有用例的内联事件表收编过来（否则是第四份同样的代码）；Step 2 的红绿预期按工具的实际结构改写（4 红 3 绿——`uitest_expect` 的 `execute` 本就原样转交 `matcher`，两个 matcher 的运行期行为已随 Task 1 + Task 4 落地）；Step 5 加两处变异（提示不看处置者、`uitest_open` 的驱动晚于导航建）。
 - **执行期订正（Task 5 实现报告）**：download 用例里「按 name 命中」的 glob 由 `report-*.csv` 改成 `report*.csv`——夹具文件名是 `report.csv`，原 glob 不可能命中（`globToRegExp` 把 `*` 之外的一切当字面量）。
 - **派单前推演（Task 6、Task 7，正文已同步改过）**：两处 Step 2 的红绿预期按实际改写——Task 6 是 7 红 1 绿（「切换动作保留 `dialog`」实现前就成立），Task 7 是 `display` 3 红 1 绿、`spec-export` 2 红 1 绿（否定断言与「不加前缀」在实现前空洞成立）；各补一处变异（`switchActAction` 丢掉 `dialog`；`LOCATOR_EXEMPT_MATCHERS` 去掉两项）。
+- **执行期订正（Task 8 实现报告，正文已同步改过）**：E2E 的变异跑按报告器语义改成「一跑一红」——`fail` 记一条即抛，同一跑里看不到第二个红；简报给 ⑱ 的变异红在缓冲连续性（第 3 步）而非监听计数，另需一处定向变异才有监听计数的红证。Task 9 的 §8 已知边界补一条「导出的一次性对话框监听是近似」。
 - **测试事实（执行期实测）**：要用「未处理拒绝让 vitest 变红」钉某个 `.catch`，替身不能经 `vi.fn`（vitest 4 起 spy 会给自己返回的 thenable 挂落定处理器）——用不经 `vi.fn` 的真拒绝 promise。断言「进轮询前快速拒绝」时断言要先挂、再走表（`expectStepOnce` 先走表 300ms，同步拒绝会成未处理拒绝）——用 Task 2 落地的助手 `expectStepRejectsBeforePolling`。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
@@ -939,6 +940,8 @@ Expected: 0 错误（E2E 片段在 `tsconfig.e2e.json` 里过 tsc）。
 
 同时做下面三处变异后跑一遍桌面 E2E：`page-events.ts` 里去掉 `beforeunload` 的单独判定（⑰ 应红）；`actWithDialog` 的 `finally` 改成立即作废（⑭ 应红在第 12–14 步）；`driverFor` 改成每次新建驱动（⑱ 应红在监听计数）。Expected: `exit=1`，FAIL 行至少含 `路径P beforeunload 不挡跳转`、`路径P 对话框`、`路径P 对话框与下载的会话工具`。反向 Edit 还原后再跑一遍：58 条全绿。
 
+（执行期订正，Task 8 实现报告——按 E2E 报告器的实际语义改写上面的预期，做法不变。）E2E 报告器的 `fail` 是「记一条 + 抛」：第一个红场景之后的场景全不跑，中断的跑法里也没有 `  FAIL` 行（红只出现在 `[uitest-e2e] 未预期异常： Error: <标签>: <detail>` 一行，退出码 1）。所以变异要「一跑一红」：先按字面把三处变异同时挂上跑一遍——只会看到执行序上最先撞到的那一条（⑱ 在 main 里的调用点早于整条路径 P）；再逐处反向 Edit 还原、每还原一处跑一跑，拿到另外两处的红。三处的实际红点：去掉 `beforeunload` 的单独判定 → ⑰ 红（跳转被挡、`#arrived` 定位不到）；`finally` 改成立即作废 → ⑭ 红在第 13–14 步（第 12 步的点击在框弹出之前就返回，照常通过）；`driverFor` 每次新建驱动 → ⑱ 红在**第 3 步**（缓冲跟着驱动走，`uitest_expect dialog` 面对的是空缓冲）——不是红在监听计数。监听计数那条断言另需一处定向变异才有红证：`driverFor` 每次调用多建一个建了即弃的驱动、仍返回缓存里的那个 → ⑱ 恰红在监听计数。全部还原后再跑一遍：58 条全绿。
+
 - [ ] **Step 5: Commit**
 
 ```bash
@@ -963,7 +966,7 @@ git commit -m "test(uitest): PA 批4c Task 8——E2E 路径 P 追加对话框�
 - **§0.2 D3 行**：补「对话框按步处理已随 PA 批 4c 落地（日期）——带 `dialog` 的步按步处置；不带的仍按缺省取消，但通过步挂提示、会话回喂指名出路」。
 - **§0.3**：追加「写计划时的实测依据」里的九条事实（常驻监听必须处置、处置后点击返回时缓冲已有记录、`dialog.type()` 取值、一次连弹两个、iframe 内的框走顶层监听、无动作在途的框、异步迟到的框、`beforeunload` 三态对照、下载的六种来源与事件时机），各标注「PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1」。另加执行期实测的一条（不带参数的 `dialog.accept()` 让 prompt 返回空串——与驱动对 prompt 的 `accept("")` 等价；2026-12-16，同一浏览器），标注「PA 批 4c 执行期探针」。
 - **§8**：在「导出」一条之后加「落地」一段，照 §7 的写法分小段——Schema 与登记序（裁定 2）；驱动（常驻监听、策略闸与留驻窗、`beforeunload` 一律接受、两个读取面、缺面快速失败、`args.text` 空白串快速失败——裁定 18）；提示（裁定 6 的文案与挂点）；会话工具（常驻驱动的识别规则、`dialog` 参数、枚举 5 → 7 与运行期语义）；编辑器（下拉三项、两个参数框、免定位）；摘要与导出（裁定 10、11）；已知边界（见下一条）。
-- **§8 的已知边界**（记账）：留驻窗只有 10 秒，更晚才弹的确认框按缺省取消并挂提示；`beforeunload` 没有步骤级处理；下载文件不落盘（Playwright 在 context 关闭时清理临时文件）；修复 prompt 看不到相邻通过步的提示；对话框提示的步起点以缓冲条数计——同一个驱动下（一次运行，或会话工具的一个会话）对话框累计超过缓冲容量（100）后提示不再出现。
+- **§8 的已知边界**（记账）：留驻窗只有 10 秒，更晚才弹的确认框按缺省取消并挂提示；`beforeunload` 没有步骤级处理；下载文件不落盘（Playwright 在 context 关闭时清理临时文件）；修复 prompt 看不到相邻通过步的提示；对话框提示的步起点以缓冲条数计——同一个驱动下（一次运行，或会话工具的一个会话）对话框累计超过缓冲容量（100）后提示不再出现；导出的一次性对话框监听是近似——某一步没等到框时，那一份 `page.once("dialog", …)` 不随步骤失效，会留到页面上的下一个对话框（平台内是按步作废加 10 秒留驻窗；不带参数的 `dialog.accept()` 对 prompt 与平台内的 `accept("")` 等价，执行期实测见计划的「写计划时的实测依据」末条）。
 - **§11**：非目标里的「beforeunload 对话框」后补一句（常驻监听下它一律接受——否则挡跳转，见 §0.3）。
 - **§12** 批次表批 4 那一格：4c 改为「已落地（日期——`act.dialog`、两个 matcher、会话级常驻驱动，§8）」。
 - **§13 第 1 项**：「新 `matcher` 值（`dialog` / `download`）随批 4c 再实证」改成实证结果（Global Constraints 里的拒收文案；loop 体内路径 `0.steps.0.matcher`）。**第 2 项**：`dialog` 被剥的后果补实证（act 带 `dialog` 通过校验、产物无该键）。

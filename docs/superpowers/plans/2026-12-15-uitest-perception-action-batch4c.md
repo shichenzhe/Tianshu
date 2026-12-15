@@ -173,12 +173,15 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
     });
     await harness.byName("uitest_extract").execute(CTX, { description: "整页" });
     await harness.byName("uitest_screenshot").execute(CTX, {});
+    await harness.byName("uitest_snapshot").execute(CTX, {});
     expect(on.mock.calls.length).toBe(afterOpen);
   });
 ```
 
+（五个会话工具——act / expect / extract / screenshot / snapshot——都经 `resolveSession` 取驱动，逐个调一遍。）
+
 - 「close 作废：关掉之后即使宿主仍报有会话页，下一次调用重建驱动」——`uitest_open` → 记下 `on` 的调用数 → `uitest_close` → 再 `uitest_act` 一次 → `expect(on.mock.calls.length).toBeGreaterThan(before)`。
-- 「重开换页 → 驱动跟着换，不复用旧页面上的那一个」
+- 「重开换页 → 驱动跟着换，不复用旧页面上的那一个」（审阅勘正：`mockResolvedValueOnce` 必须排在**第二次** `uitest_open` 之前——排在前面会被第一次打开吃掉，用例跑的就不是重开换页）
 
 ```ts
   it("重开换页 → 驱动跟着换，不复用旧页面上的那一个", async () => {
@@ -186,16 +189,17 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
     const second = pageWithOn();
     const harness = makeHarness({ page: first.page });
     let current = first.page;
-    harness.hostMock.openSession.mockResolvedValueOnce({ page: second.page });
     harness.hostMock.forSession.mockImplementation(() => ({ page: current }));
     await harness.byName("uitest_open").execute(CTX, { url: "https://example.com/" });
     await harness.byName("uitest_act").execute(CTX, clickArgs);
+    harness.hostMock.openSession.mockResolvedValueOnce({ page: second.page });
     current = second.page;
     await harness.byName("uitest_open").execute(CTX, { url: "https://example.com/" });
+    // 重开即换驱动、且早于导航：第二次打开返回时新页面上已经挂了监听
+    expect(second.on.mock.calls.length).toBeGreaterThan(0);
     await harness.byName("uitest_act").execute(CTX, clickArgs);
     expect(first.page.cssLocator.click).toHaveBeenCalledTimes(1);
     expect(second.page.cssLocator.click).toHaveBeenCalledTimes(1);
-    expect(second.on.mock.calls.length).toBeGreaterThan(0);
   });
 ```
 
@@ -229,6 +233,7 @@ Expected: 0 错误。
 
 - 把 `driverFor` 的命中条件改成「只看会话 id」（不看页面对象）→「重开换页」红。
 - 去掉 `uitest_close` 里的 `sessionDrivers.delete` →「close 作废」红。
+- `uitest_open` 里导航前不装配（或改成「缓存非空就不重建」）→「重开换页」红在第二次打开后的断言上，「打开即建一次驱动」红。
 
 - [ ] **Step 6: Commit**
 

@@ -200,13 +200,13 @@
  *   一个 iframe 使路径不唯一时按 ref 被明确拒绝、重拍后恢复；带 frames 的
  *   定向快照；保存后步骤带 frames 且验证重放全过；四层嵌套按 ref 被明确
  *   拒绝并给出两条出路（顶层同名诱饵未被点）。
- * - 路径 P PA 批 4a 动作面十场景 + PA 批 4b 上传面三场景 + PA 批 4c 对话框
- *   与下载五场景（PA 批 4a Task 3 / Task 5 / Task 7、PA 批 4b Task 9 收口门，
- *   spec 2026-12-10 §15）：前九个
- *   场景与 ⑪⑫ 跑在同一份自起夹具服务（单 origin、frame 同源——跨站 frame
- *   的执行面已由路径 O 覆盖；上传夹具 `/upload*` 三页）与独立 context 里，
- *   直跑 runTestSteps + makePlaywrightDriver（路径 A 同形状；⑧ 不经 runner，
- *   直接调驱动的 locatorScreenshot）——①拖拽 / 双击 / 右键：三个标记
+ * - 路径 P（PA 批 4a Task 3 / Task 5 / Task 7、PA 批 4b Task 9、PA 批 4c Task 8
+ *   收口门，spec 2026-12-10 §15）：PA 批 4a 动作面十场景 + PA 批 4b 上传面
+ *   三场景 + PA 批 4c 对话框与下载五场景，共十八个。前九个场景与 ⑪⑫ 跑在
+ *   同一份自起夹具服务（单 origin、frame 同源——跨站 frame 的执行面已由
+ *   路径 O 覆盖；上传夹具 `/upload*` 三页）与独立 context 里，直跑
+ *   runTestSteps + makePlaywrightDriver（路径 A 同形状；⑧ 不经 runner，直接
+ *   调驱动的 locatorScreenshot）——①拖拽 / 双击 / 右键：三个标记
  *   只有对应事件才会出现（普通 click 拿不到）；②勾选幂等：
  *   check / uncheck 各连做两次仍落在目标态（映射成 click 会翻回去）；③拖拽
  *   目标缺失：源在、目标不在时等满缺省定位窗才拒绝，窗尽文案指名「拖拽
@@ -229,24 +229,24 @@
  *   不是文件输入 / 内容为空：整步 failed，detail 指名原因，页面上没有文件
  *   被传入；⑬按 ref 上传（PA 批 4b Task 9，装配与调用点同 ⑩）：按 ref 上传
  *   落在快照指名的文件输入上；省略哨兵内容被拒且未执行；保存的步骤带完整
- *   files。
- * - 路径 P PA 批 4c 对话框与下载五场景（PA 批 4c Task 8 收口门；路径 P 的
- *   场景总数十三 → 十八）：真 Chromium 上对话框真的弹出、下载真的发起，
- *   并经常驻监听处置——⑭ 对话框 / ⑮ 对话框缺省取消 / ⑯ 下载断言 / ⑰
- *   beforeunload 不挡跳转四个直跑场景（runTestSteps + makePlaywrightDriver，
- *   路径 A 同形状）各自在路径 P 的 context 里新开页面（直跑场景共用一页、
- *   每次新建驱动：旧驱动的 dialog 监听会抢先处置新场景的框——同页多份
- *   常驻监听先登记的生效）：⑭ 按步的 dialog 处置同步弹出的 confirm / prompt
- *   / alert（prompt 接受得空串）后流程继续、框内弹出的确认框经顶层监听同样
- *   处置、点击后 600ms 才弹的确认框在留驻窗内被接受、两个 expect dialog 在
- *   运行期缓冲里命中、带策略处置的步不挂提示；⑮ 不带 dialog 的点击按缺省
- *   取消（通过步 detail 逐字挂提示），显式 dismiss 的不挂；⑯ blob 下载的
- *   建议文件名进缓冲——任意 / glob 命中 / not 反转，未命中的在 timeoutMs 内
- *   失败并列出本次运行内的下载；⑰ 常驻监听对 beforeunload 一律接受，站内
- *   跳转照常落到下一页；⑱ 会话工具（借路径 C 的真 UitestHost 工具直调装配，
- *   调用点同 ⑩⑬）：uitest_act 的回喂附缺省取消的说明（dialog: accept 与
- *   步前已有的记录不附）、uitest_expect 直断两个 matcher、常驻驱动的监听
- *   不随调用累积、重开后缓冲不跨会话。
+ *   files。⑭–⑱ 是 PA 批 4c 的对话框与下载五场景：真 Chromium 上对话框真的
+ *   弹出、下载真的发起，并经常驻监听处置——⑭ 对话框 / ⑮ 对话框缺省取消 /
+ *   ⑯ 下载断言 / ⑰ beforeunload 不挡跳转四个直跑场景（runTestSteps +
+ *   makePlaywrightDriver，路径 A 同形状）各自在路径 P 的 context 里新开页面
+ *   （直跑场景共用一页、每次新建驱动：旧驱动的 dialog 监听会抢先处置新场景
+ *   的框——同页多份常驻监听先登记的生效）：⑭ 按步的 dialog 处置同步弹出的
+ *   confirm / prompt / alert（prompt 接受得空串）后流程继续、框内弹出的确认框
+ *   经顶层监听同样处置、点击后 600ms 才弹的确认框在留驻窗内被接受、三个
+ *   expect dialog 在运行期缓冲里命中、带策略处置的步不挂提示；⑮ 不带 dialog
+ *   的点击按缺省取消（通过步 detail 逐字挂提示），显式 dismiss 的不挂；⑯
+ *   blob 下载的建议文件名进缓冲——任意 / glob 命中 / not 反转（600ms 窗内
+ *   判过），未命中的在 timeoutMs 内失败并列出本次运行内的下载；⑰ 常驻监听
+ *   对 beforeunload 一律接受，站内跳转照常落到下一页，第二个 goto 步离开
+ *   注册了 beforeunload 的页面同样照常落到目标页；⑱ 会话工具（借路径 C 的
+ *   真 UitestHost 工具直调装配，调用点同 ⑩⑬）：uitest_act 的回喂附缺省取消的
+ *   说明（dialog: accept 与步前已有的记录不附）、uitest_expect 直断两个
+ *   matcher、动作返回之后才弹的框在下一次回喂里报一次（PA 批 4c 终审修复波，
+ *   2026-12-16）、常驻驱动的监听不随调用累积、重开后缓冲不跨会话。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -6396,7 +6396,7 @@ const DIALOG_DISMISSED_NOTE =
 
 /** ⑭ 对话框的十三步正文（goto 由 DIALOG_STEPS 拼，合成十四步）：同步弹出的
  *  confirm / prompt / alert 各按步的 dialog 处置后断言读回（prompt 接受得
- *  空串）；两个 expect dialog 在运行期缓冲里命中；框内弹出的确认框经顶层
+ *  空串）；三个 expect dialog 在运行期缓冲里命中；框内弹出的确认框经顶层
  *  监听同样按步处置；点击后 600ms 才弹的确认框落在留驻窗里 */
 const DIALOG_BODY_STEPS: UitestStep[] = [
   { kind: "act", action: "click", locators: [css("#del")], dialog: "accept" },
@@ -6457,7 +6457,7 @@ const DIALOG_STEPS = (originA: string): UitestStep[] => [
 
 /** ⑭ 对话框：/events 上 confirm / prompt / alert（同步弹出）按步的 dialog
  *  处置后流程继续；框内弹出的确认框同样生效；点击后 600ms 才弹的确认框在
- *  留驻窗内被接受；两个 expect dialog 在运行期缓冲里命中 */
+ *  留驻窗内被接受；三个 expect dialog 在运行期缓冲里命中 */
 async function runPathPDialog(scene: PathPScene): Promise<void> {
   const label = "路径P 对话框";
   const own = await openOwnPage(scene);
@@ -6472,7 +6472,7 @@ async function runPathPDialog(scene: PathPScene): Promise<void> {
   expectNoDialogNote(label, run, [1, 11], "带策略处置的两个 click 步不挂提示");
   pass(
     label,
-    "同步弹出的 confirm / prompt / alert 按步处置后流程继续；框内的确认框同样生效；点击后 600ms 才弹的确认框在留驻窗内被接受；两个 expect dialog 在运行期缓冲里命中",
+    "同步弹出的 confirm / prompt / alert 按步处置后流程继续；框内的确认框同样生效；点击后 600ms 才弹的确认框在留驻窗内被接受；三个 expect dialog 在运行期缓冲里命中",
   );
 }
 
@@ -6526,14 +6526,21 @@ async function runPathPDialogDefault(scene: PathPScene): Promise<void> {
 }
 
 /** ⑯ 下载断言的八步：blob 下载的建议文件名进运行期缓冲——缺省任意 / glob
- *  命中 / not 反转 / 第二个下载按 glob 命中；未命中的在 timeoutMs 内失败并
+ *  命中 / not 反转（给 timeoutMs: 600——否定断言要等满窗才判，不给就白等
+ *  30000 的缺省窗）/ 第二个下载按 glob 命中；未命中的在 timeoutMs 内失败并
  *  列出本次运行内的下载 */
 const DOWNLOAD_STEPS = (originA: string): UitestStep[] => [
   { kind: "goto", url: `${originA}/events` },
   { kind: "act", action: "click", locators: [css("#export")] },
   { kind: "expect", matcher: "download", args: {} },
   { kind: "expect", matcher: "download", args: { name: "*.csv" } },
-  { kind: "expect", matcher: "download", args: { name: "*.pdf" }, not: true },
+  {
+    kind: "expect",
+    matcher: "download",
+    args: { name: "*.pdf" },
+    not: true,
+    timeoutMs: 600,
+  },
   { kind: "act", action: "click", locators: [css("#export-xlsx")] },
   { kind: "expect", matcher: "download", args: { name: "明细.*" } },
   {
@@ -6547,6 +6554,10 @@ const DOWNLOAD_STEPS = (originA: string): UitestStep[] => [
 /** ⑯ 末步的未命中文案（与 core page-events 的 missDiff 逐字对应） */
 const DOWNLOAD_MISS_DETAIL =
   "期望出现文件名匹配「*.pdf」的下载，本次运行内出现 2 个下载：report.csv、明细.xlsx";
+
+/** 耗时断言的上限（ms）：判别的是「没等满 30000 的缺省窗」（timeoutMs 被忽略
+ *  时才是 30000 量级）——不取更紧的 3000，免得吃机器负载 */
+const DOWNLOAD_DURATION_MAX_MS = 10_000;
 
 /** ⑯ 的状态断言：整跑 failed、前七步 passed、末步 failed（缺省即停，其后
  *  没有步） */
@@ -6563,15 +6574,32 @@ function expectDownloadStatuses(label: string, run: StepRun): void {
   });
 }
 
-/** ⑯ 的两条步级断言：第一个 expect download 轮询等到事件就返回（不是等满
- *  窗）；末步 detail 逐字是未命中文案 */
+/** 耗时断言：该步的 durationMs 小于 DOWNLOAD_DURATION_MAX_MS（判别「没等满
+ *  30000 的缺省窗」）；步缺席按无穷大计 */
+function expectDurationUnder(
+  label: string,
+  what: string,
+  durationMs: number | undefined,
+): void {
+  const actual = durationMs ?? Number.POSITIVE_INFINITY;
+  expectPathP(label, what, actual < DOWNLOAD_DURATION_MAX_MS, actual);
+}
+
+/** ⑯ 的三条步级断言：第一个 expect download 轮询等到事件就返回（不是等满
+ *  窗）；not 反转那一步的 timeoutMs: 600 生效（没等满缺省窗）；末步 detail
+ *  逐字是未命中文案 */
 function expectDownloadOutcomes(label: string, run: StepRun): void {
-  const firstExpect = run.outcomes[2]?.durationMs ?? Number.POSITIVE_INFINITY;
-  expectPathP(
+  expectDurationUnder(
     label,
-    "第一个 expect download 的 durationMs < 3000（轮询等到事件，不是等满窗）",
-    firstExpect < 3000,
-    firstExpect,
+    "第一个 expect download 的 durationMs < 10000（轮询等到事件，不是等满窗）",
+    run.outcomes[2]?.durationMs,
+  );
+  // not: true 的断言要等满 timeoutMs 才判：timeoutMs 被忽略时会等满 30000 的
+  // 缺省窗——场景照常绿、只是慢，所以要钉耗时
+  expectDurationUnder(
+    label,
+    "not 反转那一步的 durationMs < 10000（timeoutMs: 600 生效，没等满缺省窗）",
+    run.outcomes[4]?.durationMs,
   );
   expectPathP(
     label,
@@ -6591,7 +6619,7 @@ async function runPathPDownload(scene: PathPScene): Promise<void> {
   expectDownloadOutcomes(label, run);
   pass(
     label,
-    "blob 下载触发 download 事件、建议文件名进运行期缓冲：任意 / glob 命中 / not 反转各通过；未命中的 *.pdf 在 600ms 内失败并列出本次运行内的两个下载",
+    "blob 下载触发 download 事件、建议文件名进运行期缓冲：任意 / glob 命中 / not 反转（timeoutMs: 600 内判过，没等满缺省窗）各通过；未命中的 *.pdf 在 600ms 内失败并列出本次运行内的两个下载",
   );
 }
 
@@ -6609,8 +6637,42 @@ const BEFOREUNLOAD_STEPS = (originA: string): UitestStep[] => [
   },
 ];
 
+/** ⑰ 的第二个 goto：先回到 /bu（注册了 beforeunload 的页面），再由第二个
+ *  goto 步离开它——goto 是每个用例的第一步，离开注册页的只会是第二个 goto
+ *  （真实形态；PA 批 4c 终审修复波前只有计划期探针）。新开页面跑——同一个
+ *  页面只装配一次驱动 */
+const BEFOREUNLOAD_LEAVE_STEPS = (originA: string): UitestStep[] => [
+  { kind: "goto", url: `${originA}/bu` },
+  { kind: "goto", url: `${originA}/bu-next` },
+];
+
+/** 第二个 goto 离开注册了 beforeunload 的页面：两步全 passed、页面落在
+ *  目标页（常驻监听一律接受，导航照常） */
+async function expectBeforeUnloadGotoLeave(
+  scene: PathPScene,
+  label: string,
+): Promise<void> {
+  const leave = await openOwnPage(scene);
+  const left = await runPathPSteps(
+    leave,
+    BEFOREUNLOAD_LEAVE_STEPS(leave.originA),
+  );
+  expectStepsPassed(
+    left,
+    label,
+    "回到 /bu 后第二个 goto 离开它，两步全 passed",
+  );
+  expectPathP(
+    label,
+    "第二个 goto 离开后页面落到 /bu-next",
+    leave.page.url() === `${leave.originA}/bu-next`,
+    leave.page.url(),
+  );
+}
+
 /** ⑰ beforeunload 不挡跳转：常驻 dialog 监听对 beforeunload 一律接受，点
- *  站内链接照常落到下一页，点击步不挂提示 */
+ *  站内链接照常落到下一页，点击步不挂提示；第二个 goto 步离开注册了
+ *  beforeunload 的页面同样照常落到目标页（PA 批 4c 终审修复波，2026-12-16） */
 async function runPathPBeforeUnload(scene: PathPScene): Promise<void> {
   const label = "路径P beforeunload 不挡跳转";
   const own = await openOwnPage(scene);
@@ -6623,9 +6685,10 @@ async function runPathPBeforeUnload(scene: PathPScene): Promise<void> {
     own.page.url() === `${own.originA}/bu-next`,
     own.page.url(),
   );
+  await expectBeforeUnloadGotoLeave(scene, label);
   pass(
     label,
-    "注册了 onbeforeunload 的页面上点站内链接：常驻 dialog 监听一律接受，跳转照常落到下一页",
+    "注册了 onbeforeunload 的页面上点站内链接：常驻 dialog 监听一律接受，跳转照常落到下一页；第二个 goto 步离开它同样照常落到目标页",
   );
 }
 
@@ -7008,8 +7071,9 @@ async function runPathPUploadByRef(deps: PathORefDeps): Promise<void> {
 
 // —— 路径 P「对话框与下载的会话工具」（PA 批 4c Task 8）——
 // 与「按 ref 拖拽 / 上传」同一装配：借路径 C 的真 UitestHost 工具直调，验证
-// 会话级常驻驱动在真页面上的三件事——uitest_act 的对话框回喂、uitest_expect
-// 对两个事件 matcher 的直断、监听不随调用累积且缓冲不跨会话。
+// 会话级常驻驱动在真页面上的四件事——uitest_act 的对话框回喂、uitest_expect
+// 对两个事件 matcher 的直断、动作返回之后才弹的框在下一次回喂里报一次（PA 批
+// 4c 终审修复波，2026-12-16）、监听不随调用累积且缓冲不跨会话。
 
 /** 路径 P「对话框与下载的会话工具」场景的断言锚 */
 const PATH_P_EVENTS_TOOLS_LABEL = "路径P 对话框与下载的会话工具";
@@ -7136,9 +7200,9 @@ async function expectEventsNoDownload(deps: PathORefDeps): Promise<void> {
   );
 }
 
-/** 第 5 步：点「导出」发起 blob 下载——回喂逐字是「已执行 click」（缓冲里
- *  留着 mark 之前被缺省取消的那个 confirm：步前已有的记录不附说明），随后
- *  download 按建议文件名的 glob 命中 */
+/** 第 5 步：点「导出」发起 blob 下载——回喂逐字是「已执行 click」（第 1 步被
+ *  缺省取消的那个 confirm 已在第 1 步的回喂里结清：回喂游标之后没有未报的
+ *  框，本步自己也没弹框），随后 download 按建议文件名的 glob 命中 */
 async function expectEventsDownloadTool(deps: PathORefDeps): Promise<void> {
   const exported = await deps.runTool("uitest_act", {
     action: "click",
@@ -7156,7 +7220,54 @@ async function expectEventsDownloadTool(deps: PathORefDeps): Promise<void> {
   expectFeed("expect download 按 glob 命中", hit.includes("断言通过"), hit);
 }
 
-/** 第 7 步：关会话再重开——新会话页的三类监听数与第一次打开时相等；上一
+/** 迟到提示的文案（PA 批 4c 终审修复波；与会话工具 dialogNoteSince 的迟到
+ *  提示逐字对应——前导「上一步之后」点明它是上一步返回之后才弹的） */
+const LATE_DIALOG_NOTE =
+  "——上一步之后出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」；要接受或显式取消它，带 dialog 参数重做触发它的那一步";
+
+/** 第 6 步前半（PA 批 4c 终审修复波）：动作返回之后才弹的框——不带 dialog 点
+ *  「迟到删除」（600ms 后才弹 confirm），点击当下的回喂逐字是「已执行 click」
+ *  （动作执行时够不着它）；随后等页面记下处置结果——监听先记后处置，记下时
+ *  条目已在缓冲里，这之后断言是确定的 */
+async function clickLateDelAndSettle(deps: PathORefDeps): Promise<void> {
+  const clicked = await deps.runTool("uitest_act", {
+    action: "click",
+    locators: [css("#late-del")],
+  });
+  expectFeed(
+    "动作返回之后才弹的框：点击当下的回喂逐字是「已执行 click」",
+    clicked === "已执行 click",
+    clicked,
+  );
+  const page = sessionPageOf(deps.ctx, deps.host, PATH_P_EVENTS_TOOLS_LABEL);
+  await page.waitForFunction(
+    () =>
+      (document.getElementById("log")?.textContent ?? "").includes(
+        "late:cancelled",
+      ),
+    undefined,
+    { polling: 100 },
+  );
+}
+
+/** 第 6 步后半：迟到被缺省取消的确认框在下一次回喂（拍快照）里以「上一步
+ *  之后」报出并指名出路，再拍不带 */
+async function expectEventsLateDialog(deps: PathORefDeps): Promise<void> {
+  const first = await deps.runTool("uitest_snapshot", {});
+  expectFeed(
+    "迟到被缺省取消的确认框在下一次回喂里以「上一步之后」报出并指名出路",
+    first.includes(LATE_DIALOG_NOTE),
+    first,
+  );
+  const second = await deps.runTool("uitest_snapshot", {});
+  expectFeed(
+    "同一个框只报一次：再拍不带",
+    !second.includes("上一步之后"),
+    second,
+  );
+}
+
+/** 第 8 步：关会话再重开——新会话页的三类监听数与第一次打开时相等；上一
  *  会话的对话框不在新缓冲里（缓冲不跨会话） */
 async function expectEventsReopened(
   deps: PathORefDeps,
@@ -7178,20 +7289,22 @@ async function expectEventsReopened(
   );
 }
 
-/** 第 6 步的断言锚文案（提成常量让调用处保持一行） */
+/** 第 7 步的断言锚文案（提成常量让调用处保持一行）——第 6 步之后共九次
+ *  工具调用（act×4、expect×3、snapshot×2），监听数仍与打开时相等 */
 const LISTENERS_STEADY =
-  "六次工具调用后三类监听数与打开时相等（监听不随调用累积）";
+  "九次工具调用后三类监听数与打开时相等（监听不随调用累积）";
 
 /** ⑱ 通过行的说明句（括号里是第一次打开时三类监听各自的条数） */
 const eventsToolsSummary = (opened: ListenerCounts): string =>
-  `uitest_act 不带 dialog 时回喂附缺省取消的说明、带 dialog: accept 与步前已有记录时不附；uitest_expect 直断 dialog / download；常驻驱动的监听不随调用累积（request / dialog / download 各 ${opened.join(" / ")} 条）；重开后缓冲不跨会话`;
+  `uitest_act 不带 dialog 时回喂附缺省取消的说明、带 dialog: accept 与步前已有记录时不附；uitest_expect 直断 dialog / download；动作返回之后才弹的框在下一次回喂里报一次（每个框只报一次）；常驻驱动的监听不随调用累积（request / dialog / download 各 ${opened.join(" / ")} 条）；重开后缓冲不跨会话`;
 
 /**
- * 路径 P「对话框与下载的会话工具」场景（PA 批 4c Task 8）：借路径 C 的真
- * UitestHost 工具直调装配，在 /events 上验证会话级常驻驱动在真页面上的三件
- * 事——uitest_act 的对话框回喂、uitest_expect 对两个事件 matcher 的直断、
- * 监听不随调用累积且缓冲不跨会话。自起夹具 server，finally 里关会话与
- * server（轨迹与 aria 表随 close 清空）
+ * 路径 P「对话框与下载的会话工具」场景（PA 批 4c Task 8；终审修复波 2026-12-16
+ * 增第 6 步）：借路径 C 的真 UitestHost 工具直调装配，在 /events 上验证会话级
+ * 常驻驱动在真页面上的四件事——uitest_act 的对话框回喂、uitest_expect 对两个
+ * 事件 matcher 的直断、动作返回之后才弹的框在下一次回喂里报一次、监听不随
+ * 调用累积且缓冲不跨会话。自起夹具 server，finally 里关会话与 server（轨迹与
+ * aria 表随 close 清空）
  */
 async function runPathPEventsTools(deps: PathORefDeps): Promise<void> {
   const servers = await startActionServers();
@@ -7203,6 +7316,8 @@ async function runPathPEventsTools(deps: PathORefDeps): Promise<void> {
     await expectEventsDialogHit(deps);
     await expectEventsNoDownload(deps);
     await expectEventsDownloadTool(deps);
+    await clickLateDelAndSettle(deps);
+    await expectEventsLateDialog(deps);
     expectListenerCounts(deps, LISTENERS_STEADY, opened);
     await expectEventsReopened(deps, url, opened);
     pass(PATH_P_EVENTS_TOOLS_LABEL, eventsToolsSummary(opened));
@@ -7506,7 +7621,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十五条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十六条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落

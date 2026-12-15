@@ -28,6 +28,10 @@
  *   （上传文件列表，契约单份在 upload.ts——文件形态、个数与内容上限、
  *   文件名形态、base64 合法性都在那边的 zod schema 里守）——仅 upload
  *   可带、upload 必填（两 refine 守卫）；文件内容内联在步骤里。
+ * - PA 批 4c（2026-12-15）：act 臂可选 dialog（本步触发的 alert / confirm /
+ *   prompt 的处理方式，枚举单份 ACT_DIALOGS——任何动作都可带）+ expect 臂
+ *   matcher 增 dialog / download 两个事件断言（均无定位；必需 args 键照
+ *   既有口径不在 schema 里守）。
  */
 import { z } from "zod";
 import { type UitestUploadFile, uitestUploadFilesSchema } from "./upload";
@@ -81,6 +85,9 @@ export const ACT_ACTIONS = [
   "upload",
 ] as const;
 export type ActAction = (typeof ACT_ACTIONS)[number];
+/** 对话框处理方式枚举单份——schema、会话工具参数面、编辑器下拉都从这里取 */
+export const ACT_DIALOGS = ["accept", "dismiss"] as const;
+export type ActDialog = (typeof ACT_DIALOGS)[number];
 export type UitestStep =
   | { kind: "goto"; url: string; timeoutMs?: number }
   | {
@@ -94,6 +101,9 @@ export type UitestStep =
       /** PA 批 4b：upload 的上传文件列表——仅 upload 可带、upload 必填；
        *  文件内容内联（文本放 content，二进制放 base64） */
       files?: UitestUploadFile[];
+      /** PA 批 4c：本步触发的 alert / confirm / prompt 的处理方式——任何动作
+       *  都可带；缺省按 Playwright 缺省取消 */
+      dialog?: ActDialog;
       value?: string;
       timeoutMs?: number;
     }
@@ -114,7 +124,11 @@ export type UitestStep =
        * 批 4 起带 locators 转元素级截图语义、maskLocators 为涂黑区域
        * 链数组——执行面消费，schema 只透传；args 可带 maxDiffRatio
        * ——0–1 数值，缺省 0.02 语义在 runner）。新 matcher 的执行面
-       * 拒收语义归 Task 8/9（driver 显式文案）。
+       * 拒收语义归 Task 8/9（driver 显式文案）。PA 批 4c 两个事件断言
+       * dialog / download（均无定位，读运行期的事件记录面；dialog 必需
+       * args.text——消息包含，download 可选 args.name——建议文件名的 glob、
+       * 缺省任意；必需键照既有口径由驱动、编辑器闸与导出三处守，不在
+       * schema 里守）。
        */
       matcher:
         | "text"
@@ -127,7 +141,9 @@ export type UitestStep =
         | "enabled"
         | "editable"
         | "checked"
-        | "screenshot";
+        | "screenshot"
+        | "dialog"
+        | "download";
       locators?: LocatorChain;
       /** PA2：frame 路径（缺省/空 = 主 frame） */
       frames?: FramePath;
@@ -262,6 +278,8 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         // 两条 refine 守卫（文案路径都指向 files）；个数与内容上限、文件名
         // 形态、base64 合法性在 upload.ts 的 schema 里守
         files: uitestUploadFilesSchema.optional(),
+        // 对话框处理方式（PA 批 4c）：任何动作都可带、可选——不设 refine
+        dialog: z.enum(ACT_DIALOGS).optional(),
         value: z.string().optional(),
         timeoutMs: z.number().optional(),
       })
@@ -298,6 +316,9 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
         // args.name 指定属性名，执行面拒收语义归 Task 8/9（driver 显式
         // 文案），schema 只透传
         // maskLocators（批 4 EN12）：涂黑区域定位链，schema 只透传
+        // PA 批 4c：dialog / download 两个事件断言（均无定位）——dialog 必需
+        // args.text、download 可选 args.name；必需键照既有口径不在 schema
+        // 里守（驱动、编辑器闸与导出三处同口径）
         matcher: z.enum([
           "text",
           "visible",
@@ -310,6 +331,8 @@ const uitestStepSchema: z.ZodType<UitestStep> = z.lazy(() =>
           "editable",
           "checked",
           "screenshot",
+          "dialog",
+          "download",
         ]),
         locators: z.array(locatorHintSchema).optional(),
         frames: framePathSchema,

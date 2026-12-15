@@ -1008,6 +1008,37 @@ async function expectStepOnce(
   return running;
 }
 
+/** 进轮询前就拒绝的 expect 步（PA 批 4c）：断言先挂、再走表——拒绝在
+ *  expectStep 前置段即时发生，照 expectStepOnce 那样走完表才挂断言会成
+ *  未处理拒绝（同组「url re: 非法表达式」用例的写法，三个事件 matcher
+ *  用例共用）。走表是给误入轮询的实现收尾的：它要烧完窗才落定，红在
+ *  「应拒绝却落定」而不是挂死；即时拒绝不等表——落定时假时钟走过的毫秒数
+ *  必须是 0，即「不进轮询」 */
+async function expectStepRejectsBeforePolling(
+  page: PlaywrightPageLike,
+  step: DriverExpectStep,
+  message: string,
+): Promise<void> {
+  const startedAt = Date.now();
+  const running = makePlaywrightDriver(page).expect({
+    ...step,
+    timeoutMs: 200,
+  });
+  let settledAfterMs = -1;
+  const markSettled = (): void => {
+    settledAfterMs = Date.now() - startedAt;
+  };
+  const settled = running.then(markSettled, markSettled);
+  const rejection = expect(running).rejects.toThrow(message);
+  // 文案不符时 rejection 在走表期间就拒绝——先挂空处理器（未处理拒绝会让
+  // 整轮 vitest 另报错误），走完表仍原样 await 它把断言失败抛给用例
+  void rejection.catch(() => undefined);
+  await vi.advanceTimersByTimeAsync(300);
+  await settled;
+  await rejection;
+  expect(settledAfterMs).toBe(0);
+}
+
 // PA 批 4b Task 2 追加：act upload——文件按 { name, mimeType, buffer } 交给 setInputFiles，
 // 文本按 utf8、base64 在消费端解码；空内容文件在触达页面前快速失败。
 // 本组不涉及轮询窗——不挂 fake timers，直接 await。
@@ -1187,6 +1218,35 @@ describe("matcher 扩充探测（EN4）", () => {
     ).rejects.toThrow(/非法/);
     await rejection;
     expect(page.url).not.toHaveBeenCalled();
+  });
+
+  // PA 批 4c Task 2 追加：expect 的两个事件 matcher——缺必需参数、替身缺记录面
+  // 都在进轮询前快速抛错（记录面接线前的契约形态：一律按缺面抛）
+  it("matcher dialog 缺 args.text → 快速抛『断言缺少参数：matcher dialog 需要 args.text』", async () => {
+    const { page } = makeMockPage();
+    await expectStepRejectsBeforePolling(
+      page,
+      mkExpect("dialog", {}),
+      "断言缺少参数：matcher dialog 需要 args.text",
+    );
+  });
+
+  it("matcher dialog：替身 page 没有对话框记录面 → 快速抛『当前驱动不支持 dialog 断言（需对话框记录面）』，不进轮询", async () => {
+    const { page } = makeMockPage();
+    await expectStepRejectsBeforePolling(
+      page,
+      mkExpect("dialog", { text: "x" }),
+      "当前驱动不支持 dialog 断言（需对话框记录面）",
+    );
+  });
+
+  it("matcher download：替身 page 没有下载记录面 → 快速抛『当前驱动不支持 download 断言（需下载记录面）』，不进轮询", async () => {
+    const { page } = makeMockPage();
+    await expectStepRejectsBeforePolling(
+      page,
+      mkExpect("download", {}),
+      "当前驱动不支持 download 断言（需下载记录面）",
+    );
   });
 });
 

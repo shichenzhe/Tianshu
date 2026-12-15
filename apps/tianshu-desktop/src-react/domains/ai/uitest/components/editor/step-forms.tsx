@@ -50,6 +50,9 @@
  *   在完整度闸之后、发请求之前过一遍 parseSteps（JSON 模式既有同款错误
  *   面）；完整度闸不镜像的规则（上传文件名含 / 或反斜杠、内容长度上限、
  *   frames × maskLocators 互斥等）不再经表单模式落库。
+ * - PA 批 4c Task 2（2026-12-15，契约）：schema 的 expect matcher 增 dialog /
+ *   download 两个事件断言——expectArgFields 先落无参臂（穷举闭合），下拉
+ *   清单 EXPECT_MATCHERS 与真字段随 Task 6 补。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
@@ -490,6 +493,9 @@ function expectArgFields(
           numeric: false,
         },
       ];
+    // PA 批 4c Task 6 换成真字段——本任务只求穷举闭合
+    case "dialog":
+    case "download":
     case "visible":
     case "enabled":
     case "editable":
@@ -501,6 +507,8 @@ function expectArgFields(
 /** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致）；
  *  批7 对齐 schema zod 枚举全集：expect 11 项（含 EN4 五属性态 attr/
  *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）。
+ *  PA 批 4c Task 2 起 schema 的 expect matcher 另有 dialog / download 两项，
+ *  本清单暂未跟上（Task 6 随表单字段一并补）。
  *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份） */
 const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "text",

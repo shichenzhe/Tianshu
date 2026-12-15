@@ -5,7 +5,8 @@
  *   screenshot 存证；PA 批 4a（2026-12-12）另起一组钉五个新动作的导出
  *   形态、drag 目标、带 frames 的 scroll；PA 批 4b（2026-12-14）另起一组
  *   钉 upload 的导出形态——短文本内联、base64 / 超长 / 空内容整步占位、
- *   文件内容与文件名落产物的转义）；
+ *   文件内容与文件名落产物的转义；PA 批 4c（2026-12-15）另起一组钉
+ *   expect dialog / download 两个事件断言的注释占位）；
  * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
  *   视觉基线 --update-snapshots 捕获说明）；
  * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
@@ -967,6 +968,39 @@ describe("spec-export upload（PA 批 4b）", () => {
     );
     expect(code).not.toContain("base64 或超过");
     expect(code).not.toContain("setInputFiles");
+    expectParsable(code!);
+  });
+});
+
+// PA 批 4c Task 2：expect 的两个事件断言（对话框 / 下载）读的是平台内的运行期
+// 事件记录面，无逐字模板对应——注释占位（导出的最终形态）。
+describe("spec-export expect 事件断言占位（PA 批 4c）", () => {
+  const build = (stepsJson: string) =>
+    buildSpecSource({ name: "t", baseUrl: null, stepsJson });
+
+  it("expect dialog → 注释占位，产物里不出断言代码行，可解析", () => {
+    const { code, error } = build(
+      '[{"kind":"expect","matcher":"dialog","args":{"text":"确定删除"}}]',
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（expect）无法自动映射：dialog 对话框断言暂无导出模板——请在天枢内重放",
+    );
+    expect(code).not.toContain("await expect(");
+    expectParsable(code!);
+  });
+
+  it("expect download → 注释占位，产物里不出断言代码行，可解析", () => {
+    const { code, error } = build(
+      '[{"kind":"expect","matcher":"download","args":{}}]',
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（expect）无法自动映射：download 下载断言暂无导出模板——请在天枢内重放",
+    );
+    expect(code).not.toContain("await expect(");
     expectParsable(code!);
   });
 });

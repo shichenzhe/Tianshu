@@ -68,6 +68,10 @@
  *   act scroll 带 frames 时先 hover 框内目标把指针移进 frame 再
  *   page.mouse.wheel（滚轮落在该 frame 内指针处的滚动容器）；不带
  *   frames 不 hover，调用形状与此前逐字一致。
+ * - PA 批 4c（2026-12-15）Task 2 契约：expect 的 matcher 增 dialog / download
+ *   两个事件断言——记录面接线（Task 4）之前，expectStep 在进轮询前一律按
+ *   「当前驱动不支持 … 断言」快速抛错（缺必需 args 键的预检仍在先），
+ *   EXPECT_PROBES 的两臂只是 Record 闭合的不可达占位。
  * 单步限时由 runner 的 Promise.race 承担——本层不向 locator 动作另传
  * timeout（避免双重限时语义）。act（含 drag）/expect/wait(selector) 的
  * 轮询窗取 step.timeoutMs，轮询 deadline 与 race 同界先到先停；PA 批 4a
@@ -863,10 +867,17 @@ async function probeCount(
   }
 }
 
+/** PA 批 4c：两个事件 matcher 缺记录面的文案——expectStep 的缺面预检（抛
+ *  错）与 EXPECT_PROBES 的占位臂（diff）共用一份 */
+const DIALOG_FACE_MISSING = "当前驱动不支持 dialog 断言（需对话框记录面）";
+const DOWNLOAD_FACE_MISSING = "当前驱动不支持 download 断言（需下载记录面）";
+
 /**
- * 十定向 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
+ * 非 screenshot 的 matcher → 单轮探测（args 必需键已由 expectStep 前置校验）。
  * Exclude screenshot：视觉 matcher 由 runner 视觉分支截流（R24/R42），
- * driver expect 只见十定向探测（五定向 + EN4 五属性态，2026-12-07）。
+ * driver expect 只见其余 matcher 的探测——五定向 + EN4 五属性态
+ * （2026-12-07）各有真探测；PA 批 4c 的 dialog / download 两臂暂为不可达
+ * 占位（见臂上注释）。
  */
 type DirectedMatcher = Exclude<ExpectStep["matcher"], "screenshot">;
 const EXPECT_PROBES: Record<
@@ -928,11 +939,15 @@ const EXPECT_PROBES: Record<
         ? ok()
         : { passed: false, diff: "期望元素已勾选，实际未选" },
     ),
+  // PA 批 4c：不可达占位——expectStep 的缺面预检在进轮询前先行抛错（抛在
+  // 这里会被 pollUntil 按不通过计，到不了调用方）；接线后换成读缓冲的真探测
+  dialog: () => ({ passed: false, diff: DIALOG_FACE_MISSING }),
+  download: () => ({ passed: false, diff: DOWNLOAD_FACE_MISSING }),
 };
 
 /**
- * matcher → 必需 args 键（visible/enabled/editable/checked 无参；attr 的
- * value 可选——缺省只验属性存在性；缺键属结构配置错误）
+ * matcher → 必需 args 键（visible/enabled/editable/checked/download 无参；
+ * attr 的 value 可选——缺省只验属性存在性；缺键属结构配置错误）
  */
 const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   text: "text",
@@ -945,7 +960,18 @@ const REQUIRED_ARG_KEY: Record<DirectedMatcher, string | undefined> = {
   enabled: undefined,
   editable: undefined,
   checked: undefined,
+  dialog: "text",
+  download: undefined,
 };
+
+/** PA 批 4c：事件 matcher 缺记录面的文案；非事件 matcher 为 undefined。
+ *  记录面接线（Task 4）前一律缺面——接线后改按读取面判定（同名单份届时
+ *  迁到 page-events） */
+function eventFaceMissing(matcher: DirectedMatcher): string | undefined {
+  if (matcher === "dialog") return DIALOG_FACE_MISSING;
+  if (matcher === "download") return DOWNLOAD_FACE_MISSING;
+  return undefined;
+}
 
 /**
  * expect 轮询重试：结构校验先行（缺 args 键快速抛错，不进轮询），随后
@@ -963,7 +989,7 @@ async function expectStep(
       "screenshot matcher 应由 runner 视觉分支处理，不进 driver expect",
     );
   }
-  // 截流守卫后收窄为十定向 matcher（闭包内窄化失效，取局部快照）
+  // 截流守卫后收窄为非 screenshot 的 matcher（闭包内窄化失效，取局部快照）
   const matcher: DirectedMatcher = step.matcher;
   const argKey = REQUIRED_ARG_KEY[matcher];
   if (argKey !== undefined && step.args[argKey] === undefined) {
@@ -975,6 +1001,13 @@ async function expectStep(
   // 放行会在元素不存在时假绿——数据驱动用例的空单元格经 ${n} 插值即此形态
   if (matcher === "count" && String(step.args.expected).trim() === "") {
     throw new Error("断言参数非法：matcher count 的 args.expected 不能为空");
+  }
+  // PA 批 4c：对话框 / 下载两个事件 matcher 缺记录面——能力错误不进轮询，
+  // 在这里（进轮询前）快速抛错：pollUntil 把探测函数抛的异常按不通过计，
+  // 抛在 EXPECT_PROBES 的臂里到不了调用方，只会烧满轮询窗后以 failed 收场
+  const missingFace = eventFaceMissing(matcher);
+  if (missingFace !== undefined) {
+    throw new Error(missingFace);
   }
   // url matcher 的 re: 正则前置预编译：非法属结构配置错误，快速抛错
   // 不进轮询（轮询内恒 false 会烧满 timeoutMs——与缺 args 键同层）

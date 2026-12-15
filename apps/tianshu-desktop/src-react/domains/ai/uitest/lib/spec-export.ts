@@ -31,6 +31,8 @@
  * 与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
  * PA 批 4b：act upload→setInputFiles（短文本内联成 name / mimeType /
  * buffer 三键的 payload；base64、超长、内容为空的整步注释占位）。
+ * PA 批 4c：expect dialog/download→注释占位（对话框与下载断言读平台内的
+ * 运行期事件记录面，无逐字模板对应）。
  */
 import type {
   FramePath,
@@ -362,6 +364,12 @@ function expectLines(step: ExpectStep, index: number): string[] {
       return unmappedLines(step, index, "attr 属性断言暂无导出模板");
     case "title":
       return unmappedLines(step, index, "title 标题断言暂无导出模板");
+    // PA 批 4c：对话框 / 下载断言读平台内的运行期事件记录面，无逐字模板
+    // 对应——注释占位
+    case "dialog":
+      return unmappedLines(step, index, "dialog 对话框断言暂无导出模板");
+    case "download":
+      return unmappedLines(step, index, "download 下载断言暂无导出模板");
     case "enabled":
     case "editable":
     case "checked":

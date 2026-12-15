@@ -316,3 +316,46 @@ describe("interpolateStep 的 files（PA 批 4b）", () => {
     });
   });
 });
+
+// PA 批 4c Task 2 追加：act 的 dialog 是枚举值，不在插值面（经展开原样带
+// 过）；expect 的两个事件 matcher 的 args 与其余 matcher 同口径插值。
+describe("interpolateStep 的 dialog 与事件 matcher（PA 批 4c）", () => {
+  it("act 的 dialog 经插值保留；expect 的 args.text / args.name 照常插值", () => {
+    const act: UitestStep = {
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#${id}" }],
+      dialog: "accept",
+    };
+    expect(interpolateStep(act, { id: "del" })).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [{ by: "css", selector: "#del" }],
+      dialog: "accept",
+    });
+    expect(
+      interpolateStep(
+        {
+          kind: "expect",
+          matcher: "dialog",
+          args: { text: "删除 ${name}" },
+        },
+        { name: "订单" },
+      ),
+    ).toEqual({
+      kind: "expect",
+      matcher: "dialog",
+      args: { text: "删除 订单" },
+    });
+    expect(
+      interpolateStep(
+        {
+          kind: "expect",
+          matcher: "download",
+          args: { name: "${kind}.csv" },
+        },
+        { kind: "r" },
+      ),
+    ).toEqual({ kind: "expect", matcher: "download", args: { name: "r.csv" } });
+  });
+});

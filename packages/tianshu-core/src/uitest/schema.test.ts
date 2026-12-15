@@ -23,10 +23,14 @@
 // 互斥（[] = 主 frame）、四臂带 frames 的产物键序等于 schema 登记序
 // （frames 紧随 locators 之后）、恰 3 层合法、frames 本身/某一层不是数组
 // 的中文文案与 issue 路径（单条定位链直写进 frames 的常见误写）。
+// PA 批 4c Task 2 追加：对话框与下载的契约——act 的可选 dialog（枚举单份
+// ACT_DIALOGS，登记序 files 之后、value 之前）、expect 的 dialog / download
+// 两个 matcher 往返、matcher 枚举全集的拒收文案。
 import { describe, expect, it } from "vitest";
 
 import {
   ACT_ACTIONS,
+  ACT_DIALOGS,
   FRAME_PATH_MAX_DEPTH,
   MAX_STEPS,
   RUN_BUDGET_MS,
@@ -937,5 +941,122 @@ describe("act upload 与文件列表（PA 批 4b）", () => {
     expect(parseSteps(upload([empty]))).toEqual([
       { kind: "act", action: "upload", locators: item, files: [empty] },
     ]);
+  });
+});
+
+// PA 批 4c Task 2 追加：act 的 dialog（对话框处理方式）与 expect 的两个事件
+// matcher（dialog / download）——契约层：往返逐键等值、登记序、非法值拒收；
+// 必需 args 键不在 schema 里守（驱动 / 编辑器闸 / 导出三处守）。
+describe("对话框与下载的契约（PA 批 4c）", () => {
+  const item: LocatorChain = [{ by: "css", selector: "#n" }];
+
+  it('ACT_DIALOGS 是 ["accept", "dismiss"]', () => {
+    expect([...ACT_DIALOGS]).toEqual(["accept", "dismiss"]);
+  });
+
+  it("act 带 dialog 往返逐键等值，键序为登记序——files 之后、value 之前", () => {
+    const parsed = parseSteps(
+      JSON.stringify([
+        {
+          kind: "act",
+          action: "fill",
+          locators: [{ by: "css", selector: "#n" }],
+          value: "x",
+          timeoutMs: 1000,
+          dialog: "accept",
+        },
+      ]),
+    );
+    expect(parsed[0]).toEqual({
+      kind: "act",
+      action: "fill",
+      locators: [{ by: "css", selector: "#n" }],
+      value: "x",
+      timeoutMs: 1000,
+      dialog: "accept",
+    });
+    expect(Object.keys(parsed[0])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "dialog",
+      "value",
+      "timeoutMs",
+    ]);
+    // 「files 之后」只有带 files 的 upload 步分得出（value 在场才分得出
+    // files / dialog / value 三者的相对次序）
+    const upload = parseSteps(
+      JSON.stringify([
+        {
+          kind: "act",
+          action: "upload",
+          locators: item,
+          files: [{ name: "a.csv", content: "x" }],
+          dialog: "dismiss",
+          value: "v",
+        },
+      ]),
+    );
+    expect(Object.keys(upload[0])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "files",
+      "dialog",
+      "value",
+    ]);
+  });
+
+  it("不带 dialog 的 act 步往返不落键（既有形状不变）", () => {
+    const step: UitestStep = {
+      kind: "act",
+      action: "fill",
+      locators: item,
+      value: "x",
+      timeoutMs: 1000,
+    };
+    const parsed = parseSteps(serializeSteps([step]));
+    expect(parsed).toEqual([step]);
+    expect(Object.keys(parsed[0])).not.toContain("dialog");
+    expect(Object.keys(parsed[0])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "value",
+      "timeoutMs",
+    ]);
+  });
+
+  it("dialog 取值非法 → 拒收，issue 路径 0.dialog", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([
+          { kind: "act", action: "click", locators: item, dialog: "maybe" },
+        ]),
+      ),
+    ).toThrow(
+      'uitest 步骤校验失败：0.dialog: Invalid option: expected one of "accept"|"dismiss"',
+    );
+  });
+
+  it("expect 的两个新 matcher 往返", () => {
+    const steps: UitestStep[] = [
+      { kind: "expect", matcher: "dialog", args: { text: "确定删除" } },
+      { kind: "expect", matcher: "download", args: {} },
+      { kind: "expect", matcher: "download", args: { name: "*.csv" } },
+    ];
+    for (const step of steps) {
+      expect(parseSteps(serializeSteps([step]))).toEqual([step]);
+    }
+  });
+
+  it("matcher 非法值的拒收文案列到 download 为止", () => {
+    expect(() =>
+      parseSteps(
+        JSON.stringify([{ kind: "expect", matcher: "dialogs", args: {} }]),
+      ),
+    ).toThrow(
+      'uitest 步骤校验失败：0.matcher: Invalid option: expected one of "text"|"visible"|"url"|"value"|"count"|"attr"|"title"|"enabled"|"editable"|"checked"|"screenshot"|"dialog"|"download"',
+    );
   });
 });

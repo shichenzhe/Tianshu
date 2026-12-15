@@ -11,12 +11,16 @@
 //   缓冲 DOWNLOAD_BUFFER_MAX 挤出最旧；
 // - 两个 matcher 的单轮探测 probeDialog / probeDownload：消息包含匹配、name
 //   按 glob 匹配建议文件名、不给 name / 空白串按任意、未命中 diff 逐字；
-// - 被缺省取消的提示 describeDismissedDialogs：只看 mark 之后、步骤策略处置的
-//   不算、超过 3 个列 3 个加「等」；
+// - 被缺省取消的提示 describeDismissedDialogs：只看序号在 mark 之后的（mark 是
+//   上一次取用时的末条序号）、步骤策略处置的不算、超过 3 个列 3 个加「等」、
+//   lead 是文案前导；
 // - 缺面判定 eventFaceMissing 与装配入口 attachPageEvents（读取面返回缓冲快照）。
 // 全文件 fake timers——留驻窗按 Date.now 判，用例用 advanceTimersByTimeAsync 走
 // 墙钟；处置调用的拒绝经 advanceTimersByTimeAsync(0) 落地，未被捕获的拒绝会让
 // vitest 整轮红。
+// PA 批 4c 终审修复波（2026-12-16）：条目带单调序号 seq（同一驱动内从 1 起，
+// 缓冲淘汰不影响）、提示按 seq 取（mark 是上一次末条的序号——缓冲满员后位置与
+// 序号脱钩）、lead 文案前导；下载记录面的无 on 面对称用例。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -75,8 +79,9 @@ const dlg = (
   message: string,
   decidedBy: "step" | "default",
   action: "accept" | "dismiss" = "accept",
+  seq = 1,
 ): UitestDialogEntry =>
-  ({ ts: 0, type, message, action, decidedBy }) as UitestDialogEntry;
+  ({ ts: 0, seq, type, message, action, decidedBy }) as UitestDialogEntry;
 const dl = (suggestedFilename: string): UitestDownloadEntry => ({
   ts: 0,
   url: `blob:http://a/${suggestedFilename}`,
@@ -150,9 +155,11 @@ describe("attachDialogRecording", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(dialog.dismiss).toHaveBeenCalledTimes(1);
     expect(dialog.accept).not.toHaveBeenCalled();
+    // seq 是本驱动内的第一条（从 1 起）
     expect(buf).toEqual([
       {
         ts: Date.now(),
+        seq: 1,
         type: "confirm",
         message: "确定删除？",
         action: "dismiss",
@@ -228,15 +235,17 @@ describe("attachDialogRecording", () => {
       expect(dialog.accept).toHaveBeenCalledTimes(1);
       expect(dialog.dismiss).not.toHaveBeenCalled();
     }
-    // 三种策略下记录相同：恒接受、决定者恒为缺省
-    const entry = {
-      ts: Date.now(),
-      type: "beforeunload",
-      message: "",
-      action: "accept",
-      decidedBy: "default",
-    };
-    expect(buf).toEqual([entry, entry, entry]);
+    // 三种策略下记录相同：恒接受、决定者恒为缺省；seq 是入缓冲的次序、逐条递增
+    expect(buf).toEqual(
+      [1, 2, 3].map((seq) => ({
+        ts: Date.now(),
+        seq,
+        type: "beforeunload",
+        message: "",
+        action: "accept",
+        decidedBy: "default",
+      })),
+    );
   });
 
   it("一次连弹两个 → 按序各记一条（type / message 逐条对应）", async () => {
@@ -297,6 +306,30 @@ describe("attachDialogRecording", () => {
     );
   });
 
+  it("条目带单调序号 seq：同一驱动内从 1 起递增，缓冲淘汰旧条目不影响它；另一个驱动重新从 1 起", async () => {
+    const first = pageWithEvents();
+    const buf = attachDialogRecording(first.page, createDialogGate());
+    for (let i = 1; i <= 3; i += 1) {
+      first.emit("dialog", fakeDialog("alert", `第 ${i} 条`));
+    }
+    expect(buf.map((entry) => entry.seq)).toEqual([1, 2, 3]);
+    // 压满：第 4–103 条进缓冲后最旧的被淘汰，缓冲里留着第 4–103 条——序号
+    // 是入缓冲的次序，不随缓冲条数封顶
+    for (let i = 4; i <= DIALOG_BUFFER_MAX + 3; i += 1) {
+      first.emit("dialog", fakeDialog("alert", `第 ${i} 条`));
+    }
+    await vi.advanceTimersByTimeAsync(0);
+    expect(buf).toHaveLength(DIALOG_BUFFER_MAX);
+    expect(buf.map((entry) => entry.seq)).toEqual(
+      Array.from({ length: DIALOG_BUFFER_MAX }, (_, i) => i + 4),
+    );
+    // 序号按驱动各数各的
+    const second = pageWithEvents();
+    const secondBuf = attachDialogRecording(second.page, createDialogGate());
+    second.emit("dialog", fakeDialog("alert", "另一个驱动"));
+    expect(secondBuf.map((entry) => entry.seq)).toEqual([1]);
+  });
+
   it("page 没有 on 面 → 不挂监听、返回空缓冲", () => {
     const page: Pick<PlaywrightPageLike, "on"> = {};
     expect(attachDialogRecording(page, createDialogGate())).toEqual([]);
@@ -328,6 +361,11 @@ describe("attachDownloadRecording", () => {
     expect(buf[DOWNLOAD_BUFFER_MAX - 1]!.suggestedFilename).toBe(
       `第 ${DOWNLOAD_BUFFER_MAX + 1} 个.csv`,
     );
+  });
+
+  it("page 没有 on 面 → 不挂监听、返回空缓冲、不抛（与对话框记录面对称）", () => {
+    const page: Pick<PlaywrightPageLike, "on"> = {};
+    expect(attachDownloadRecording(page)).toEqual([]);
   });
 });
 
@@ -435,15 +473,43 @@ describe("describeDismissedDialogs", () => {
     ).toBeUndefined();
   });
 
-  it("只看 mark 之后的", () => {
+  it("只看序号在 mark 之后的", () => {
     const entries = [
-      dlg("confirm", "上一步的", "default", "dismiss"),
-      dlg("alert", "这一步的", "default", "dismiss"),
+      dlg("confirm", "上一步的", "default", "dismiss", 1),
+      dlg("alert", "这一步的", "default", "dismiss", 2),
     ];
     expect(describeDismissedDialogs(entries, 1)).toBe(
       "出现对话框并已取消（未指定 dialog）：alert「这一步的」",
     );
     expect(describeDismissedDialogs(entries, 2)).toBeUndefined();
+  });
+
+  it("按 seq 取：mark 是上一次末条的序号——缓冲淘汰后条目的位置与序号脱钩，序号在 mark 之后的照常报出", () => {
+    // 缓冲满员淘汰后缓冲里是第 99–101 条（位置 0–2），mark 是上一次取用时的
+    // 末条序号 100——按位置取（slice(100)）落空，按序号取报出第 101 条
+    const entries = [
+      dlg("confirm", "第 99 条", "default", "dismiss", 99),
+      dlg("confirm", "第 100 条", "default", "dismiss", 100),
+      dlg("confirm", "第 101 条", "default", "dismiss", 101),
+    ];
+    expect(describeDismissedDialogs(entries, 100)).toBe(
+      "出现对话框并已取消（未指定 dialog）：confirm「第 101 条」",
+    );
+    // mark 就是末条的序号 → 没有更新的了
+    expect(describeDismissedDialogs(entries, 101)).toBeUndefined();
+  });
+
+  it("lead 是文案前导；空串时与不带逐字相同", () => {
+    const entries = [dlg("confirm", "迟到的确认", "default", "dismiss", 7)];
+    expect(describeDismissedDialogs(entries, 0, "上一步之后")).toBe(
+      "上一步之后出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」",
+    );
+    expect(describeDismissedDialogs(entries, 6, "")).toBe(
+      "出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」",
+    );
+    expect(describeDismissedDialogs(entries, 6)).toBe(
+      describeDismissedDialogs(entries, 6, ""),
+    );
   });
 
   it("超过 3 个 → 列 3 个加「等」", () => {

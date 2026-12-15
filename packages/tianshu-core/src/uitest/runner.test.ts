@@ -20,8 +20,11 @@ import {
   TRACE_ARIA_MAX,
   assertUrl,
   buildUitestTrace,
+  dialogMarkOf,
+  dismissedDialogsSince,
   runTestSteps,
 } from "./runner";
+import { DIALOG_BUFFER_MAX, pushCapped } from "./page-events";
 import type { UitestDialogEntry } from "./page-events";
 import type { NetworkEntry, StepOutcome, UitestDriver } from "./runner";
 import type { MaskRect } from "./visual";
@@ -2063,6 +2066,9 @@ describe("runTestSteps frames 透传（PA2 批 2）", () => {
 // 步与没有对话框面的驱动不挂）。无 goto 步的用例不涉稳定窗，真定时器直跑
 // （同 EN3 describe 口径）；末条的 goto 步在用例内开假时钟走表推进稳定窗，
 // 组级 afterEach 兜底还原（断言抛出也不把假时钟漏给后面的组）。
+// PA 批 4c 终审修复波（2026-12-16）：步起点改取缓冲末条的序号（dialogMarkOf）、
+// 步后按序号取（dismissedDialogsSince）——缓冲满员淘汰旧条目后提示仍在；
+// 两个助手的缺面 / 未取 mark 的 undefined 臂与 lead 前导。
 describe("对话框提示（PA 批 4c）", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -2073,9 +2079,11 @@ describe("对话框提示（PA 批 4c）", () => {
     action: "click",
     locators: [{ by: "css", selector: "#del" }],
   };
-  /** 被缺省取消的 confirm（runner 不看 ts——给 1 只为形状完整） */
+  /** 被缺省取消的 confirm（runner 不看 ts——给 1 只为形状完整；seq 是它在
+   *  驱动缓冲里的序号，runner 按它取） */
   const dismissedConfirm: UitestDialogEntry = {
     ts: 1,
+    seq: 1,
     type: "confirm",
     message: "确定删除？",
     action: "dismiss",
@@ -2201,5 +2209,71 @@ describe("对话框提示（PA 批 4c）", () => {
     });
     expect(bare.outcomes[0]).toMatchObject({ status: "passed" });
     expect(bare.outcomes[0].detail).toBeUndefined();
+  });
+
+  it("缓冲满员后提示仍在：步前缓冲已压满 DIALOG_BUFFER_MAX 条，步内再进一条缺省取消的 → 通过步 detail 是提示", async () => {
+    // 驱动替身的缓冲照 core 的环形缓冲维护（pushCapped）：步前压满 100 条
+    // （序号 1–100），步内进第 101 条时最旧的被淘汰——缓冲条数恒为 100，按
+    // 位置取（旧实现的 mark = 条数、slice(mark)）落空；按序号取不落空
+    const entries: UitestDialogEntry[] = [];
+    const driver: UitestDriver = {
+      ...fakeDriverWith({
+        act: async () => {
+          pushCapped(
+            entries,
+            { ...dismissedConfirm, seq: DIALOG_BUFFER_MAX + 1 },
+            DIALOG_BUFFER_MAX,
+          );
+        },
+      }),
+      dialogs: () => [...entries],
+    };
+    for (let seq = 1; seq <= DIALOG_BUFFER_MAX; seq += 1) {
+      pushCapped(
+        entries,
+        { ...dismissedConfirm, seq, message: `第 ${seq} 条` },
+        DIALOG_BUFFER_MAX,
+      );
+    }
+    const run = await runTestSteps(driver, [clickStep], {
+      assertUrl: () => null,
+    });
+    expect(entries).toHaveLength(DIALOG_BUFFER_MAX);
+    expect(run.outcomes[0]).toMatchObject({
+      status: "passed",
+      detail: "出现对话框并已取消（未指定 dialog）：confirm「确定删除？」",
+    });
+  });
+
+  it("dialogMarkOf：驱动没有对话框面 → undefined；缓冲为空 → 0；否则是缓冲末条的序号", () => {
+    expect(dialogMarkOf(fakeDriverWith())).toBeUndefined();
+    const { driver, entries } = driverWithDialogs();
+    expect(dialogMarkOf(driver)).toBe(0);
+    // 缓冲里只剩第 7、9 条（中间的与更早的被淘汰或不存在）——末条的序号
+    entries.push(
+      { ...dismissedConfirm, seq: 7 },
+      { ...dismissedConfirm, seq: 9 },
+    );
+    expect(dialogMarkOf(driver)).toBe(9);
+  });
+
+  it("dismissedDialogsSince：没有对话框面、或 mark 是 undefined → undefined；否则与 describeDismissedDialogs 一致（含 lead）", () => {
+    const bare = fakeDriverWith();
+    expect(dismissedDialogsSince(bare, 0)).toBeUndefined();
+    expect(dismissedDialogsSince(bare, undefined)).toBeUndefined();
+    const { driver, entries } = driverWithDialogs();
+    expect(dismissedDialogsSince(driver, undefined)).toBeUndefined();
+    expect(dismissedDialogsSince(driver, 0)).toBeUndefined();
+    entries.push(
+      { ...dismissedConfirm, seq: 3, message: "报过的" },
+      { ...dismissedConfirm, seq: 5, message: "迟到的确认" },
+    );
+    expect(dismissedDialogsSince(driver, 3)).toBe(
+      "出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」",
+    );
+    expect(dismissedDialogsSince(driver, 3, "上一步之后")).toBe(
+      "上一步之后出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」",
+    );
+    expect(dismissedDialogsSince(driver, 5)).toBeUndefined();
   });
 });

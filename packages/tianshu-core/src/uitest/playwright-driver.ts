@@ -16,10 +16,13 @@
  *   （resolveDragPair）后 source.dragTo(target)。窗尽文案两种：源（或
  *   frame 路径）未命中抛「定位链未命中」（与单目标动作同文案，
  *   resolveLocator 直抛），源命中而目标未命中抛「拖拽目标定位链未命中」；
- * - expect：十 matcher 自实现轮询（POLL_INTERVAL_MS 节拍）重试至
- *   step.timeoutMs（缺省 STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；
- *   只报正向匹配（not 反转在 runner 层），末轮 diff 保留实际 vs 预期；
- *   缺必需 args 键属结构配置错误，快速抛错不进轮询；
+ * - expect：十二 matcher（十一个定位 / 页面 matcher + PA 批 4c 的 dialog /
+ *   download 两个事件 matcher；screenshot 由 runner 视觉分支截流）自实现
+ *   轮询（POLL_INTERVAL_MS 节拍）重试至 step.timeoutMs（缺省
+ *   STEP_TIMEOUT_MS），不依赖任何测试框架断言 API；只报正向匹配（not 反转
+ *   在 runner 层），末轮 diff 保留实际 vs 预期；缺必需 args 键、count 的
+ *   expected / dialog 的 text 空白串、事件 matcher 缺记录面、url 的 re:
+ *   表达式非法属结构 / 配置 / 能力错误，快速抛错不进轮询（expectPrecheck）；
  * - extract：locators 定向 innerText（input 类元素 innerText 为空则回退
  *   inputValue），无 locators 按整页 body 取文，统一截断
  *   EXTRACT_TEXT_MAX_CHARS（结构化解析留消费方，本层返回纯文本）；
@@ -1285,6 +1288,12 @@ async function captureAria(
 /**
  * PlaywrightPageLike → UitestDriver 适配（Task 2 执行核注入面）：真实
  * Page 与结构化 mock 同位注入（测试侧全 mock，不起真浏览器）。
+ * 不变量（PA 批 4c）：同一个页面只装配一次驱动——装配即挂常驻 dialog 监听，
+ * 同页两份常驻监听并存时先登记的那份处置生效，后一份驱动的 dialog 策略
+ * 静默失效（它的缓冲仍把那个框记成 action: "accept"——记的是处置意图，不是
+ * 实际处置）。调用方各自守约：会话工具按会话缓存驱动（uitest_open 时建、
+ * close 或重开换页时换），重放侧一个运行一个页面一个驱动。幂等化
+ * （WeakMap<page, UitestDriver>）属设计变更，未做。
  */
 export function makePlaywrightDriver(page: PlaywrightPageLike): UitestDriver {
   // EN9 网络记录面（裁定 7）：缓冲挂 driver 装配层——两端重放均经本装配

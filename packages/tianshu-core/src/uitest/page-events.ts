@@ -28,11 +28,14 @@ import { globToRegExp } from "./netmock";
 /** 对话框的四种类型（playwright Dialog.type() 的已知取值） */
 export type UitestDialogType = "alert" | "confirm" | "prompt" | "beforeunload";
 
-/** 对话框记录条目：action 是对它做了什么，decidedBy 是谁决定的——step =
+/** 对话框记录条目：seq 是本驱动内的单调序号（入缓冲时赋值、从 1 起——环形
+ *  缓冲淘汰旧条目不影响它，取用方以它为游标：缓冲满员后仍能分清「报过
+ *   的」与「新来的」）；action 是对它做了什么，decidedBy 是谁决定的——step =
  *  正在执行（或留驻窗内）的 act 步的 dialog 策略，default = 没有策略时的
  *  缺省取消；beforeunload 恒为 default（见头注释） */
 export interface UitestDialogEntry {
   ts: number;
+  seq: number;
   type: UitestDialogType;
   message: string;
   action: "accept" | "dismiss";
@@ -171,16 +174,23 @@ function dialogTypeOf(type: string): UitestDialogType {
 }
 
 /**
- * 定下一个对话框的记录条目：beforeunload 恒接受、记缺省（见头注释）；
- *  其余看闸里当前有效的步骤策略——有就按它处置（decidedBy: "step"），没有
- *  按缺省取消（decidedBy: "default"——维持 Playwright 无监听时的缺省）。
+ * 定下一个对话框的记录条目（seq 是它在本驱动缓冲里的序号）：beforeunload
+ *  恒接受、记缺省（见头注释）；其余看闸里当前有效的步骤策略——有就按它处置
+ *  （decidedBy: "step"），没有按缺省取消（decidedBy: "default"——维持
+ *  Playwright 无监听时的缺省）。
  */
 function decideDialogEntry(
   dialog: UitestDialogLike,
   gate: DialogGate,
+  seq: number,
 ): UitestDialogEntry {
   const type = dialogTypeOf(dialog.type());
-  const base = { ts: Date.now(), type, message: dialog.message() };
+  const base = {
+    ts: Date.now(),
+    seq,
+    type,
+    message: dialog.message(),
+  };
   if (type === "beforeunload") {
     return { ...base, action: "accept", decidedBy: "default" };
   }
@@ -205,7 +215,8 @@ function settleDialog(
 
 /**
  * 对话框记录面：挂常驻 dialog 监听，每次出现先按策略定条目入环形缓冲
- * （容量 DIALOG_BUFFER_MAX），再处置（每弹必处置——见头注释）。处置调用
+ * （容量 DIALOG_BUFFER_MAX；seq 按入缓冲次序从 1 起单调递增、每个驱动各数
+ * 各的——淘汰旧条目不动它），再处置（每弹必处置——见头注释）。处置调用
  * 被拒只吞不抛。page 没有 on 面时返回空数组、不挂监听。返回活缓冲引用
  * ——读取面以快照拷贝暴露（attachPageEvents）。
  */
@@ -215,9 +226,11 @@ export function attachDialogRecording(
 ): UitestDialogEntry[] {
   if (page.on === undefined) return [];
   const buf: UitestDialogEntry[] = [];
+  let nextSeq = 1;
   page.on("dialog", (arg) => {
     const dialog = arg as UitestDialogLike;
-    const entry = decideDialogEntry(dialog, gate);
+    const entry = decideDialogEntry(dialog, gate, nextSeq);
+    nextSeq += 1;
     pushCapped(buf, entry, DIALOG_BUFFER_MAX);
     settleDialog(dialog, entry).catch(() => {
       // 页面已关或框已被同一页面上的另一份监听处置时会拒绝——记录已入
@@ -360,21 +373,25 @@ export function probeDownload(
   );
 }
 
-/** 被缺省取消的提示：entries 里 mark（步开始时的缓冲条数）之后由缺省取消
- *  的对话框 → 出现对话框并已取消（未指定 dialog）：confirm「确定删除？」；
- *  没有为 undefined。步骤策略处置的（decidedBy: "step"）不算——那是用例的
- *  本意。最多列 3 条、超出加「等」 */
+/** 被缺省取消的提示：entries 里序号在 mark 之后的（mark 是上一次取用时的
+ *  末条序号——按序号取，缓冲满员淘汰旧条目后仍成立）由缺省取消的对话框 →
+ *  出现对话框并已取消（未指定 dialog）：confirm「确定删除？」；没有为
+ *  undefined。lead 是文案前导（会话工具的迟到提示用它点明「上一步之后」；
+ *  空串时文案与不带前导逐字相同）。步骤策略处置的（decidedBy: "step"）
+ *  不算——那是用例的本意。最多列 3 条、超出加「等」 */
 export function describeDismissedDialogs(
   entries: UitestDialogEntry[],
   mark: number,
+  lead = "",
 ): string | undefined {
-  const dismissed = entries
-    .slice(mark)
-    .filter(
-      (entry) => entry.decidedBy === "default" && entry.action === "dismiss",
-    );
+  const dismissed = entries.filter(
+    (entry) =>
+      entry.seq > mark &&
+      entry.decidedBy === "default" &&
+      entry.action === "dismiss",
+  );
   if (dismissed.length === 0) return undefined;
-  return `出现对话框并已取消（未指定 dialog）：${listCapped(
+  return `${lead}出现对话框并已取消（未指定 dialog）：${listCapped(
     dismissed.map(dialogLabel),
   )}`;
 }

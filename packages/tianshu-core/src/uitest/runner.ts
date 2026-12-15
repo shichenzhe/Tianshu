@@ -69,7 +69,10 @@
  * PA 批 4c（2026-12-15）：UitestDriver 增 dialogs / downloads 两个可选
  * 读取面（类型与文案在 page-events，照 network 先例）；步开始到结束之间
  * 被缺省取消的对话框，在该步通过且自己没有 detail 时写进 detail
- * （dialogNote）——goto 步不挂，失败步的 detail 仍是失败原因。
+ * （dismissedDialogsSince）——goto 步不挂，失败步的 detail 仍是失败原因。
+ * PA 批 4c 终审修复波（2026-12-16）：步起点改取缓冲末条的序号
+ * （dialogMarkOf）、步后按序号取——环形缓冲淘汰旧条目后提示仍在；两个
+ * 助手导出给会话工具的每会话回喂游标复用。
  */
 import { interpolateStep, UitestVarError } from "./interpolate";
 import type { InterpVars } from "./interpolate";
@@ -147,7 +150,7 @@ export interface UitestDriver {
   network?: () => NetworkEntry[];
   /** PA 批 4c 对话框记录读取面：缺省 undefined = 驱动无记录面（expect
    *  dialog 步快速失败指名）；runner 据它给通过步挂「被缺省取消的对话框」
-   *  提示（dialogNote） */
+   *  提示（dialogMarkOf / dismissedDialogsSince） */
   dialogs?: () => UitestDialogEntry[];
   /** PA 批 4c 下载记录读取面：缺省 undefined = 驱动无记录面（expect
    *  download 步快速失败指名） */
@@ -164,6 +167,35 @@ export interface UitestDriver {
   /** EN11 失败步 aria 摘要捕获面（可缺——替身宿主零行为变化）；实现方负责
    *  截断与超时（core runner 只消费不截）。PA2：带 frames 时补捕该 frame */
   ariaSnapshot?(options?: { frames?: FramePath }): Promise<string>;
+}
+
+/**
+ * PA 批 4c 终审修复波（2026-12-16）：对话框提示的步起点——驱动没有对话框
+ * 读取面 → undefined；否则是缓冲末条的序号（缓冲为空 → 0）。按序号而非按
+ * 缓冲条数：环形缓冲淘汰旧条目后 mark 仍指得回「上次取用到的那一条」。
+ */
+export function dialogMarkOf(driver: UitestDriver): number | undefined {
+  if (driver.dialogs === undefined) return undefined;
+  const entries = driver.dialogs();
+  const last = entries[entries.length - 1];
+  return last === undefined ? 0 : last.seq;
+}
+
+/**
+ * PA 批 4c 终审修复波：mark（dialogMarkOf 的产物）之后由缺省取消的对话框
+ * 的提示文案（describeDismissedDialogs；lead 是文案前导——会话工具的迟到
+ * 提示点明「上一步之后」）。驱动没有对话框读取面、或 mark 是 undefined
+ * （没取——runner 的 goto 步不取：它没有 dialog 字段，加载即弹的框挂上
+ * 只是每次运行重复的噪音）→ undefined。
+ */
+export function dismissedDialogsSince(
+  driver: UitestDriver,
+  mark: number | undefined,
+  lead = "",
+): string | undefined {
+  const entries = driver.dialogs?.();
+  if (entries === undefined || mark === undefined) return undefined;
+  return describeDismissedDialogs(entries, mark, lead);
 }
 
 /**
@@ -570,18 +602,6 @@ function resolveGotoUrl(url: string, baseUrl: string | undefined): ResolvedUrl {
  */
 type AtomicStep = Exclude<UitestStep, { kind: "loop" } | { kind: "branch" }>;
 
-/** PA 批 4c 被缺省取消的对话框提示：mark 是步开始时缓冲的条数（undefined
- *  = goto 步——它没有 dialog 字段，加载即弹的框挂上只是每次运行重复的
- *  噪音）。缓冲里 mark 之后由缺省取消的那些出文案
- *  （describeDismissedDialogs）；没有、或驱动没有对话框面 → undefined */
-function dialogNote(
-  driver: UitestDriver,
-  mark: number | undefined,
-): string | undefined {
-  if (mark === undefined) return undefined;
-  return describeDismissedDialogs(driver.dialogs?.() ?? [], mark);
-}
-
 /**
  * 单步执行：驱动调用异常/超时转该步 failed（detail=原因文案）。有效
  * 限时 = min(步骤自报 timeoutMs，预算余量)——schema 对 timeoutMs 无上
@@ -597,9 +617,8 @@ async function runStep(
   budgetRemaining: number,
 ): Promise<StepOutcome> {
   const startedAt = Date.now();
-  // 对话框提示的步起点（dialogNote）：goto 步不取——goto 不挂提示
-  const dialogMark =
-    step.kind === "goto" ? undefined : driver.dialogs?.().length;
+  // 对话框提示的步起点（缓冲末条的序号）：goto 步不取——goto 不挂提示
+  const dialogMark = step.kind === "goto" ? undefined : dialogMarkOf(driver);
   const stepLimit = stepTimeoutMs(step);
   const timeoutMs = Math.min(stepLimit, budgetRemaining);
   const budgetCapped = timeoutMs < stepLimit;
@@ -624,7 +643,9 @@ async function runStep(
     // PA 批 4c：对话框提示只挂通过步、且不覆盖步自己的 detail（如 not 断言
     // 通过侧保留的 diff、「已捕获基线」）；failed / error 的 detail 是失败原因
     detail:
-      status === "passed" ? (detail ?? dialogNote(driver, dialogMark)) : detail,
+      status === "passed"
+        ? (detail ?? dismissedDialogsSince(driver, dialogMark))
+        : detail,
     durationMs: Date.now() - startedAt,
     // EN13 trace（批 5）：步开始时刻与 durationMs 同源同钟（Task 0 项 8
     // 实况裁定——finish 闭包直取 runStep 入口记点，主步/块子步/视觉步

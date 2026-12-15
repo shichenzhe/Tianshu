@@ -95,6 +95,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **执行期对计划的勘正（正文已同步改过）**：Task 1 的「重开换页」用例——`mockResolvedValueOnce` 排到第二次 `uitest_open` 之前、第二次打开返回后补一条断言（Task 1 审阅发现：原写法被第一次打开吃掉，跑的不是重开路径）；Task 6 的「expect matcher 选项」既有用例就地由 11 项改成 13 项，不另加重复用例（`step-forms` 105 → 113）。
 - **执行期追加的裁定**（见「计划层裁定」第 18 条）：Task 4 的驱动预检加一条——`expect dialog` 的 `args.text` 是空白串时进轮询前快速抛错（`playwright-driver` 118 → 128，`test:packages` 809）。
 - **执行期对计划的勘正（Task 4 审阅后，正文已同步改过）**：Task 4 的两个页面替身工厂共用事件表脚手架（抽 `attachEventTable`）；补一条「通过步自带 `detail` 不被提示覆盖」的 runner 用例（`runner` 80 → 81，`test:packages` 810）；goto 段改成在导航期间弹框（钉「`goto` 一开始作废」）；Step 2 的红绿预期按实际改写——否定断言的用例在实现前空洞成立，靠变异证明有牙。
+- **派单前推演（Task 5，正文已同步改过）**：`pageWithEvents` 放模块级并把网络摘要三条既有用例的内联事件表收编过来（否则是第四份同样的代码）；Step 2 的红绿预期按工具的实际结构改写（4 红 3 绿——`uitest_expect` 的 `execute` 本就原样转交 `matcher`，两个 matcher 的运行期行为已随 Task 1 + Task 4 落地）；Step 5 加两处变异（提示不看处置者、`uitest_open` 的驱动晚于导航建）。
 - **测试事实（执行期实测）**：要用「未处理拒绝让 vitest 变红」钉某个 `.catch`，替身不能经 `vi.fn`（vitest 4 起 spy 会给自己返回的 thenable 挂落定处理器）——用不经 `vi.fn` 的真拒绝 promise。断言「进轮询前快速拒绝」时断言要先挂、再走表（`expectStepOnce` 先走表 300ms，同步拒绝会成未处理拒绝）——用 Task 2 落地的助手 `expectStepRejectsBeforePolling`。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
@@ -638,26 +639,34 @@ git commit -m "feat(uitest): PA 批4c Task 4——驱动与 runner 接线：常�
 
 - [ ] **Step 1: 写失败的测试**
 
-`uitest-tools.test.ts` 追加一组「对话框与下载的会话工具面（PA 批 4c）」。助手照文件里网络摘要那两条的写法（`on` 把 handler 登记进表，`emit` 触发）：
+`uitest-tools.test.ts` 追加一组「对话框与下载的会话工具面（PA 批 4c）」。助手照文件里网络摘要用例的写法（`on` 把 handler 登记进表，`emit` 触发）：
 
 ```ts
-  /** 带 on 面的替身页：handler 登记进表，emit 触发（网络摘要用例同形） */
-  function pageWithEvents() {
-    const page = makePage();
-    const handlers = new Map<string, Array<(arg: unknown) => void>>();
-    Object.assign(page, {
-      on: vi.fn((event: string, handler: (arg: unknown) => void) => {
-        const list = handlers.get(event) ?? [];
-        list.push(handler);
-        handlers.set(event, list);
-      }),
-    });
-    return { page, emit: (event: string, arg: unknown) => { for (const h of handlers.get(event) ?? []) h(arg); } };
-  }
-  const fakeDialog = (type: string, message: string) => ({
-    type: () => type, message: () => message, accept: async () => {}, dismiss: async () => {},
+/** 给替身页挂 on 面：handler 登记进表，emit 触发——网络摘要用例与对话框 / 下载
+ *  用例共用这一份 */
+function pageWithEvents(page = makePage()) {
+  const handlers = new Map<string, Array<(arg: unknown) => void>>();
+  Object.assign(page, {
+    on: vi.fn((event: string, handler: (arg: unknown) => void) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+    }),
   });
+  return {
+    page,
+    handlers,
+    emit: (event: string, arg: unknown) => {
+      for (const h of handlers.get(event) ?? []) h(arg);
+    },
+  };
+}
+const fakeDialog = (type: string, message: string) => ({
+  type: () => type, message: () => message, accept: async () => {}, dismiss: async () => {},
+});
 ```
+
+（执行期订正，派单前推演：`pageWithEvents` 放在**模块级**——挨着 `makePage` / `makeHarness` 那几个助手、用函数声明——不放 describe 里。理由：文件里网络摘要那三条既有用例（EN11 一条、P3-6 两条）各自内联了同一段「`netHandlers` 表加 `on` 登记体」，共三份；本助手若只给新用例用就是第四份，违反「同样的代码出现两次即抽函数」。所以那三处一并改成调它——每处只把从 `const ephemeralPage = makePage({ bodyText: "登录成功" });` 起到 `Object.assign(ephemeralPage, { … });` 止的那一段，换成 `const { page: ephemeralPage, handlers: netHandlers } = pageWithEvents(makePage({ bodyText: "登录成功" }));`，其后的 `fakeReq` 与触发循环一字不动；三条用例在改写前后都必须全绿。这是测试脚手架的收编，不改任何断言。）
 
 - 「`uitest_act` 参数面收 `dialog: accept` / `dismiss`，拒收其它值」（`byName("uitest_act").parameters.safeParse`）
 - 「带 dialog 的 act 步进轨迹并原样落库（键序在 files 之后、value 之前）」——`uitest_act`（`dialog: "accept"`）后 `uitest_save_case`（`steps` 省略），`JSON.parse(repo.createCase.mock.calls[0][0].stepsJson)` 的第 2 步 `JSON.stringify` 逐字是 `{"kind":"act","action":"click","locators":[{"by":"css","selector":"#go"}],"dialog":"accept"}`
@@ -670,7 +679,7 @@ git commit -m "feat(uitest): PA 批4c Task 4——驱动与 runner 接线：常�
 - [ ] **Step 2: 跑测试确认红**
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/uitest-tools.test.ts`
-Expected: 1 个文件、176 条里新增 7 条全红（参数面不认 `dialog`、枚举里没有新 matcher）；既有 169 条绿。
+Expected（执行期订正，按工具的实际结构推演）：1 个文件、176 条里新增 7 条 **4 红 3 绿**。红的是参数面两条（`uitest_act` 不认 `dialog`、`uitest_expect` 的枚举里没有新 matcher）、「进轨迹并原样落库」、「附说明与出路」。绿的三条都经 `execute` 直调：`uitest_expect` 的 `execute` 本就把 `matcher` 与 `args` 原样拼进步骤交给驱动，两个 matcher 的运行期行为已随 Task 1 + Task 4 落地（「matcher=dialog」「matcher=download」两条此刻就过）；「带 dialog 处置的不附说明」是否定断言（`dialog` 键此刻不进步骤、也不附说明，空洞成立）。这三条靠变异证明有牙（见 Step 5）。既有 169 条绿。
 
 - [ ] **Step 3: 实现**
 
@@ -692,6 +701,9 @@ Expected: 0 错误。
 
 - `buildActStep` 不落 `dialog` 键 →「带 dialog 的 act 步进轨迹并原样落库」红。
 - `actDialogNote` 恒返回空串 →「附说明与出路」红。
+- （执行期追加）`actDialogNote` 不看是谁处置的（`mark` 之后有任何对话框就附说明）→「带 dialog 处置的不附说明」红。
+- （执行期追加）`uitest_open` 里把 `driverFor(ctx.sessionId, page)` 挪到 `await page.goto(...)` 之后 →「matcher=dialog：出现过的对话框 → 断言通过；没出现 → 断言失败带 diff」红（导航期间弹的框没进缓冲，第一段断言就不成立）——这条钉的是会话级常驻驱动早于导航建好；做完即还原。
+- 三处既有用例的脚手架收编不改行为：网络摘要三条用例在改写前后各跑一遍，都绿。
 
 - [ ] **Step 6: Commit**
 

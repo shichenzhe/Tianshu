@@ -126,11 +126,38 @@ function locatorsSummary(locators: LocatorChain): string {
   return locators.map(hintSummary).join(" >> ");
 }
 
+type ExpectMatcher = Extract<UitestStep, { kind: "expect" }>["matcher"];
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+
+/** expect 摘要取值的 args 键（null = 该 matcher 的参数不进摘要）。dialog
+ *  （PA 批 4c）与 text 同键——消息包含；download 的 name 可选（建议文件名
+ *  的 glob），带了才进摘要 */
+function expectArgKey(
+  matcher: ExpectMatcher,
+): "text" | "contains" | "value" | "expected" | "name" | null {
+  switch (matcher) {
+    case "text":
+    case "dialog":
+      return "text";
+    case "url":
+      return "contains";
+    case "value":
+      return "value";
+    case "count":
+      return "expected";
+    case "download":
+      return "name";
+    default:
+      return null;
+  }
+}
+
 /** expect 参数摘要（spec R7）：matcher 对应的期望值进摘要——text 带引号
- * （文本语义），其余 k=v；text 超 40 字符截断；无参数 matcher（visible/
- * screenshot 无必须键）不输出；screenshot 的 maxDiffRatio 特例透出 */
+ * （文本语义；dialog 同形，PA 批 4c），其余 k=v；带引号文本超 40 字符截断；
+ * 无参数 matcher（visible/screenshot 无必须键）与没带可选键的不输出；
+ * screenshot 的 maxDiffRatio 特例透出 */
 function expectArgSummary(
-  matcher: Extract<UitestStep, { kind: "expect" }>["matcher"],
+  matcher: ExpectMatcher,
   args: Record<string, string | number>,
 ): string {
   if (matcher === "screenshot") {
@@ -138,18 +165,9 @@ function expectArgSummary(
       ? `maxDiffRatio=${args.maxDiffRatio}`
       : "";
   }
-  const key =
-    matcher === "text"
-      ? "text"
-      : matcher === "url"
-        ? "contains"
-        : matcher === "value"
-          ? "value"
-          : matcher === "count"
-            ? "expected"
-            : null;
+  const key = expectArgKey(matcher);
   if (key === null || args[key] === undefined) return "";
-  if (matcher === "text") {
+  if (key === "text") {
     const text = String(args[key]);
     return `"${text.length > 40 ? `${text.slice(0, 40)}…` : text}"`;
   }
@@ -168,21 +186,28 @@ function framePrefix(step: FrameScopedStep): string {
   return `frame: ${framePathLabel(frames)} `;
 }
 
-function actSummary(step: Extract<UitestStep, { kind: "act" }>): string {
+/** act 摘要的对话框处理后缀（PA 批 4c）：步骤带 dialog 时是 ` dialog:accept`
+ *  （drag / upload 两支同样拼在行尾）；不带是空串——摘要逐字不变 */
+function dialogSuffix(step: ActStep): string {
+  return step.dialog === undefined ? "" : ` dialog:${step.dialog}`;
+}
+
+function actSummary(step: ActStep): string {
   const value = step.value !== undefined ? ` "${step.value}"` : "";
   const head = framePrefix(step);
+  const dialog = dialogSuffix(step);
   if (step.action === "drag") {
     const target = locatorsSummary(step.to ?? []);
-    return `${head}drag ${locatorsSummary(step.locators)} → ${target}`;
+    return `${head}drag ${locatorsSummary(step.locators)} → ${target}${dialog}`;
   }
   // upload 只列文件名、不显示内容（内容可能很长或是 base64）；没有文件
   // （编辑器里刚切到 upload，files 键还不存在）不带括号
   if (step.action === "upload") {
     const names = (step.files ?? []).map((file) => file.name);
     const list = names.length > 0 ? `（${names.join(", ")}）` : "";
-    return `${head}upload ${locatorsSummary(step.locators)}${list}`;
+    return `${head}upload ${locatorsSummary(step.locators)}${list}${dialog}`;
   }
-  return `${head}${step.action} ${locatorsSummary(step.locators)}${value}`;
+  return `${head}${step.action} ${locatorsSummary(step.locators)}${value}${dialog}`;
 }
 
 /** wait 分支要点：selector 定位 / url 地址 / timeout 时长 / netMock 的

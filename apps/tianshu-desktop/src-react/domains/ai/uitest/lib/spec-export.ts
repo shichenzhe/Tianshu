@@ -31,8 +31,9 @@
  * 与源同 frames)、带 frames 的 scroll 先 hover 框内目标再 wheel。
  * PA 批 4b：act upload→setInputFiles（短文本内联成 name / mimeType /
  * buffer 三键的 payload；base64、超长、内容为空的整步注释占位）。
- * PA 批 4c：expect dialog/download→注释占位（对话框与下载断言读平台内的
- * 运行期事件记录面，无逐字模板对应）。
+ * PA 批 4c：act 带 dialog→动作行之前先挂一次性监听 page.once("dialog")；
+ * expect dialog/download→注释占位——两者依赖平台内的运行期记录，下载断言
+ * 要与点击并发等待，没有逐字模板。
  */
 import type {
   FramePath,
@@ -167,16 +168,46 @@ function gotoLines(
   return [`await page.goto(${q(url)}${timeoutOpt(step.timeoutMs)});`];
 }
 
-/** act 动作映射（PA 批 4a 起含 dblclick / rightclick / check / uncheck /
- *  drag，PA 批 4b 起含 upload）：value 缺省空串（runner step.value ??
- *  "" 同口径）；scroll 像素量解析同 runner（Number(value || 400)，非数值
- *  兜底 400）；drag 的目标与源同一作用域表达式（共用步骤的 frames），
- *  同样只导首个提示；upload 走 uploadLines（短文本内联，其余整步占位） */
+/** act 映射（PA 批 4c 起分两层）：动作行见 actActionLines；步骤带 dialog
+ *  时动作行之前先出一次性对话框监听行（dialogListenerLine） */
 function actLines(step: ActStep, index: number): string[] {
   const loc = locatorExpr(step.locators, step.frames);
   const arg = timeoutArg(step.timeoutMs);
   const opt = timeoutOpt(step.timeoutMs);
   const value = q(step.value ?? "");
+  const lines = actActionLines(step, index, loc, arg, opt, value);
+  const listener = dialogListenerLine(step, lines[0]);
+  return listener === null ? lines : [listener, ...lines];
+}
+
+/** act 的对话框监听行（PA 批 4c）：null = 不出——步骤不带 dialog，或整步是
+ *  注释占位（首行 // TODO，如不可内联的 upload——占位步没有会触发对话框的
+ *  代码行）。出则先于该步全部代码行挂 page.once，与驱动「监听先于触发
+ *  动作」同序；一次性监听是近似——没等到框的那一份会留到下一个对话框
+ *  （驱动的策略按步作废） */
+function dialogListenerLine(
+  step: ActStep,
+  firstLine: string | undefined,
+): string | null {
+  if (step.dialog === undefined || firstLine?.startsWith("// TODO") === true) {
+    return null;
+  }
+  return `page.once("dialog", (dialog) => dialog.${step.dialog}());`;
+}
+
+/** act 动作映射（PA 批 4a 起含 dblclick / rightclick / check / uncheck /
+ *  drag，PA 批 4b 起含 upload）：value 缺省空串（runner step.value ??
+ *  "" 同口径）；scroll 像素量解析同 runner（Number(value || 400)，非数值
+ *  兜底 400）；drag 的目标与源同一作用域表达式（共用步骤的 frames），
+ *  同样只导首个提示；upload 走 uploadLines（短文本内联，其余整步占位） */
+function actActionLines(
+  step: ActStep,
+  index: number,
+  loc: string,
+  arg: string,
+  opt: string,
+  value: string,
+): string[] {
   switch (step.action) {
     case "click":
     case "dblclick":
@@ -290,7 +321,9 @@ function unmappedLines(
  */
 function expectRequiredArgIssue(step: ExpectStep): string | null {
   switch (step.matcher) {
+    // dialog（PA 批 4c）与 text 同键：消息包含的必需 args.text
     case "text":
+    case "dialog":
       return step.args.text === undefined ? "缺少断言参数 args.text" : null;
     case "url": {
       if (step.args.contains === undefined) {
@@ -307,7 +340,10 @@ function expectRequiredArgIssue(step: ExpectStep): string | null {
         ? "缺少断言参数 args.expected"
         : null;
     default:
-      return null; // visible 无参；screenshot 已在 expectLines 入口截流
+      // 无必需键：visible 无参、download 的 name 可选（attr / title 等无模板的
+      // matcher 直接落 expectLines 的占位，不查参数）；screenshot 已在
+      // expectLines 入口截流
+      return null;
   }
 }
 

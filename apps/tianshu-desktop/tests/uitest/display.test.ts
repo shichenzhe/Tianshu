@@ -15,6 +15,10 @@
  *   「stepSummaryText 的 drag 与 wait 网络态」一组里钉。
  * - upload 摘要（PA 批 4b）：列文件名、不显示内容，带 frames 加 frame:
  *   前缀，没有文件时不带括号——文末「stepSummaryText 的 upload」一组。
+ * - 对话框与下载（PA 批 4c）：act 带 dialog 时行尾 ` dialog:accept`（drag /
+ *   upload 两支同样加）；expect 的 dialog 带引号文本（同 text 的截断）、
+ *   download 的 name=k=v，两者不加 frame 前缀——文末「stepSummaryText 的
+ *   对话框与下载」一组。
  * 纯函数测试，无 i18n / jsdom 依赖。
  */
 import { describe, expect, it } from "vitest";
@@ -302,5 +306,91 @@ describe("stepSummaryText 的 upload（PA 批 4b）", () => {
         locators: [hint("#files")],
       }),
     ).toBe("upload css:#files");
+  });
+});
+
+// PA 批 4c Task 7 追加：act 带 dialog 的行尾后缀（drag / upload 两支同样加）、
+// expect 的 dialog / download 两个事件断言的参数摘要、两者不加 frame 前缀
+// （前缀由 lib/frames-usage 的免定位集合把守——这里只钉结果）。
+describe("stepSummaryText 的对话框与下载（PA 批 4c）", () => {
+  const hint = (selector: string) => ({ by: "css" as const, selector });
+
+  it("act 带 dialog → 行尾 ` dialog:accept`；drag 与 upload 同样加", () => {
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "click",
+        locators: [hint("#del")],
+        dialog: "accept",
+      }),
+    ).toBe("click css:#del dialog:accept");
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "drag",
+        locators: [hint("#item")],
+        to: [hint("#bin")],
+        dialog: "dismiss",
+      }),
+    ).toBe("drag css:#item → css:#bin dialog:dismiss");
+    expect(
+      stepSummaryText({
+        kind: "act",
+        action: "upload",
+        locators: [hint("#files")],
+        files: [{ name: "a.txt", content: "x" }],
+        dialog: "accept",
+      }),
+    ).toBe("upload css:#files（a.txt） dialog:accept");
+  });
+
+  it("expect dialog 摘要带引号文本（超 40 字符截断加省略号）", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "dialog",
+        args: { text: "确定删除？" },
+      }),
+    ).toBe('dialog "确定删除？"');
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "dialog",
+        args: { text: "a".repeat(41) },
+      }),
+    ).toBe(`dialog "${"a".repeat(40)}…"`);
+  });
+
+  it("expect download：`name=*.csv`；不带 name 只有 `download`", () => {
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "download",
+        args: { name: "*.csv" },
+      }),
+    ).toBe("download name=*.csv");
+    expect(
+      stepSummaryText({ kind: "expect", matcher: "download", args: {} }),
+    ).toBe("download");
+  });
+
+  it("两个新 matcher 不加 frame 前缀", () => {
+    const frames = [[hint("#outer")], [hint("#nested")]];
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "dialog",
+        args: { text: "确定删除？" },
+        frames,
+      }),
+    ).toMatch(/^dialog/);
+    expect(
+      stepSummaryText({
+        kind: "expect",
+        matcher: "download",
+        args: {},
+        frames,
+      }),
+    ).toMatch(/^download/);
   });
 });

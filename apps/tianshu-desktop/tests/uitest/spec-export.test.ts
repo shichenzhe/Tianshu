@@ -6,7 +6,8 @@
  *   形态、drag 目标、带 frames 的 scroll；PA 批 4b（2026-12-14）另起一组
  *   钉 upload 的导出形态——短文本内联、base64 / 超长 / 空内容整步占位、
  *   文件内容与文件名落产物的转义；PA 批 4c（2026-12-15）另起一组钉
- *   expect dialog / download 两个事件断言的注释占位）；
+ *   expect dialog / download 两个事件断言的注释占位，再一组钉 act 带
+ *   dialog 的一次性对话框监听行与 expect dialog 缺 args.text 的占位原因）；
  * - 头注释在场（逃生舱定位 + 不承诺逐字等价 + 登录材料不导出占位 +
  *   视觉基线 --update-snapshots 捕获说明）；
  * - 视觉断言（expect matcher:screenshot）→ toHaveScreenshot 注释占位；
@@ -1001,6 +1002,89 @@ describe("spec-export expect 事件断言占位（PA 批 4c）", () => {
       "// TODO: 步骤 1（expect）无法自动映射：download 下载断言暂无导出模板——请在天枢内重放",
     );
     expect(code).not.toContain("await expect(");
+    expectParsable(code!);
+  });
+});
+
+// PA 批 4c Task 7：act 带 dialog 的导出——动作行之前先挂 page.once 一次性监听
+// （整步占位的不另出这一行）；expect dialog 缺 args.text 的占位原因指名缺参数
+// （其余 dialog / download 断言照旧是上一组的注释占位）。
+describe("spec-export 对话框的导出（PA 批 4c）", () => {
+  const build = (stepsJson: string) =>
+    buildSpecSource({ name: "t", baseUrl: null, stepsJson });
+  const hint = (selector: string) => ({ by: "css", selector });
+
+  it("act 带 dialog → 动作行之前一行 page.once（accept / dismiss 各断言），产物可解析", () => {
+    const { code, error } = build(
+      JSON.stringify([
+        {
+          kind: "act",
+          action: "click",
+          locators: [hint("#del")],
+          dialog: "accept",
+        },
+        {
+          kind: "act",
+          action: "click",
+          locators: [hint("#del")],
+          dialog: "dismiss",
+        },
+        // 不带 dialog 的步骤不出监听行（产物与此前逐字一致）
+        { kind: "act", action: "click", locators: [hint("#ok")] },
+      ]),
+    );
+    expect(error).toBeNull();
+    expectLine(code!, 'page.once("dialog", (dialog) => dialog.accept());');
+    expectLine(code!, 'await page.locator("#del").click();');
+    expectLine(code!, 'page.once("dialog", (dialog) => dialog.dismiss());');
+    expectLine(code!, 'await page.locator("#ok").click();');
+    // 监听行在该步动作行的前一行（该步代码行的最前面）
+    const rows = code!.split("\n").map((row) => row.trim());
+    const onceAt = rows.indexOf(
+      'page.once("dialog", (dialog) => dialog.accept());',
+    );
+    const clickAt = rows.indexOf('await page.locator("#del").click();');
+    expect(onceAt).toBeGreaterThanOrEqual(0);
+    expect(onceAt).toBeLessThan(clickAt);
+    expect(clickAt - onceAt).toBe(1);
+    // 只有带 dialog 的两步各出一行
+    expect(code!.match(/page\.once\(/g)).toHaveLength(2);
+    expectParsable(code!);
+  });
+
+  it("upload 整步占位时不另出对话框行", () => {
+    const { code, error } = build(
+      JSON.stringify([
+        {
+          kind: "act",
+          action: "upload",
+          locators: [hint("#files")],
+          files: [
+            { name: "p.png", content: "iVBORw0KGgo=", contentBase64: true },
+          ],
+          dialog: "accept",
+        },
+      ]),
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（act）无法自动映射：upload 含 base64 或超过 2000 字符的文件（p.png）——请在天枢内重放",
+    );
+    expect(code).not.toContain("page.once");
+    expectParsable(code!);
+  });
+
+  it("expect dialog 缺 args.text → 占位原因指名缺参数", () => {
+    const { code, error } = build(
+      '[{"kind":"expect","matcher":"dialog","args":{}}]',
+    );
+    expect(error).toBeNull();
+    expectLine(
+      code!,
+      "// TODO: 步骤 1（expect）无法自动映射：缺少断言参数 args.text——请在天枢内重放",
+    );
+    expect(code).not.toContain("暂无导出模板");
     expectParsable(code!);
   });
 });

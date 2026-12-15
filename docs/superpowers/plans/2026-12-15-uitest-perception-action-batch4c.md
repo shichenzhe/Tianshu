@@ -64,6 +64,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **路径 P 的夹具与期望串已预核**：Task 8 的四个夹具页常量从本计划文件里原样取出，在真页面上按场景的点击顺序走了一遍（对话框处置按计划的语义手写：策略 + 留驻窗 + `beforeunload` 一律接受）——⑭ 顶层 `#log` 读回 `confirm:accepted`、`prompt:""`、`alert:closed`、`late:accepted` 四行，框内读回 `frame:accepted`；⑮ 读回两行 `confirm:cancelled`；⑯ 两个下载的建议文件名是 `report.csv`、`明细.xlsx`；⑰ 点站内链接后落到 `/bu-next`、`#arrived` 是「下一页」。与 Task 8 写的期望逐字一致。
 - **E2E 的一个约束**：路径 P 的直跑场景共用一个页面、每次 `runPathPSteps` 新建一个驱动——对话框场景不能共用页面。实测同一页面上并存两份常驻监听（旧驱动与新驱动各一份）时：先登记的那份处置生效（页面读回 `cancelled`），后一份的 `accept` 被拒（`dialog.accept: Cannot accept dialog which is already handled!`）。本批的对话框 / 下载 / beforeunload 场景各自在同一个 context 里新开页面；这条拒绝也说明处置调用必须 `.catch`（Task 3）。
 - 基线（2026-12-15，批 4c 之前的 main，工作树干净）：core `schema.test.ts` 79、`playwright-driver.test.ts` 115、`runner.test.ts` 75、`interpolate.test.ts` 22；桌面 `uitest-tools.test.ts` 166、`spec-export.test.ts` 55、`display.test.ts` 17、`step-forms.test.tsx` 105、`uitest-ipc.test.ts` 132、`case-detail-view.test.tsx` 61、`team-library-panel.test.tsx` 32、`steps-editor.test.tsx` 37、`step-timeline.test.tsx` 7；`npm run test:packages` 45 个文件 758 条；桌面 E2E 53/53；server E2E 50/50。
+- **执行期实测（2026-12-16，Task 7 审阅提出）**：不带参数的 `dialog.accept()` 让 `prompt()` 返回空串 `""`——与驱动对 prompt 显式写的 `dialog.accept("")` 等价（`accept(undefined)` 同样是 `""`，`dismiss()` 返回 `null`）。所以导出模板里不带参数的 `page.once("dialog", (dialog) => dialog.accept());` 与平台内的处置结果一致。Windows 版 chromium-1255（159.0.8154.6）/ playwright-core 1.65.1。
 
 ## 计划层裁定
 
@@ -960,7 +961,7 @@ git commit -m "test(uitest): PA 批4c Task 8——E2E 路径 P 追加对话框�
 - [ ] **Step 1: 回写 spec**
 
 - **§0.2 D3 行**：补「对话框按步处理已随 PA 批 4c 落地（日期）——带 `dialog` 的步按步处置；不带的仍按缺省取消，但通过步挂提示、会话回喂指名出路」。
-- **§0.3**：追加「写计划时的实测依据」里的九条事实（常驻监听必须处置、处置后点击返回时缓冲已有记录、`dialog.type()` 取值、一次连弹两个、iframe 内的框走顶层监听、无动作在途的框、异步迟到的框、`beforeunload` 三态对照、下载的六种来源与事件时机），各标注「PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1」。
+- **§0.3**：追加「写计划时的实测依据」里的九条事实（常驻监听必须处置、处置后点击返回时缓冲已有记录、`dialog.type()` 取值、一次连弹两个、iframe 内的框走顶层监听、无动作在途的框、异步迟到的框、`beforeunload` 三态对照、下载的六种来源与事件时机），各标注「PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1」。另加执行期实测的一条（不带参数的 `dialog.accept()` 让 prompt 返回空串——与驱动对 prompt 的 `accept("")` 等价；2026-12-16，同一浏览器），标注「PA 批 4c 执行期探针」。
 - **§8**：在「导出」一条之后加「落地」一段，照 §7 的写法分小段——Schema 与登记序（裁定 2）；驱动（常驻监听、策略闸与留驻窗、`beforeunload` 一律接受、两个读取面、缺面快速失败、`args.text` 空白串快速失败——裁定 18）；提示（裁定 6 的文案与挂点）；会话工具（常驻驱动的识别规则、`dialog` 参数、枚举 5 → 7 与运行期语义）；编辑器（下拉三项、两个参数框、免定位）；摘要与导出（裁定 10、11）；已知边界（见下一条）。
 - **§8 的已知边界**（记账）：留驻窗只有 10 秒，更晚才弹的确认框按缺省取消并挂提示；`beforeunload` 没有步骤级处理；下载文件不落盘（Playwright 在 context 关闭时清理临时文件）；修复 prompt 看不到相邻通过步的提示；对话框提示的步起点以缓冲条数计——同一个驱动下（一次运行，或会话工具的一个会话）对话框累计超过缓冲容量（100）后提示不再出现。
 - **§11**：非目标里的「beforeunload 对话框」后补一句（常驻监听下它一律接受——否则挡跳转，见 §0.3）。

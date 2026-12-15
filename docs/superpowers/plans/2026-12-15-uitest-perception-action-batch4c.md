@@ -96,6 +96,8 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **执行期追加的裁定**（见「计划层裁定」第 18 条）：Task 4 的驱动预检加一条——`expect dialog` 的 `args.text` 是空白串时进轮询前快速抛错（`playwright-driver` 118 → 128，`test:packages` 809）。
 - **执行期对计划的勘正（Task 4 审阅后，正文已同步改过）**：Task 4 的两个页面替身工厂共用事件表脚手架（抽 `attachEventTable`）；补一条「通过步自带 `detail` 不被提示覆盖」的 runner 用例（`runner` 80 → 81，`test:packages` 810）；goto 段改成在导航期间弹框（钉「`goto` 一开始作废」）；Step 2 的红绿预期按实际改写——否定断言的用例在实现前空洞成立，靠变异证明有牙。
 - **派单前推演（Task 5，正文已同步改过）**：`pageWithEvents` 放模块级并把网络摘要三条既有用例的内联事件表收编过来（否则是第四份同样的代码）；Step 2 的红绿预期按工具的实际结构改写（4 红 3 绿——`uitest_expect` 的 `execute` 本就原样转交 `matcher`，两个 matcher 的运行期行为已随 Task 1 + Task 4 落地）；Step 5 加两处变异（提示不看处置者、`uitest_open` 的驱动晚于导航建）。
+- **执行期订正（Task 5 实现报告）**：download 用例里「按 name 命中」的 glob 由 `report-*.csv` 改成 `report*.csv`——夹具文件名是 `report.csv`，原 glob 不可能命中（`globToRegExp` 把 `*` 之外的一切当字面量）。
+- **派单前推演（Task 6、Task 7，正文已同步改过）**：两处 Step 2 的红绿预期按实际改写——Task 6 是 7 红 1 绿（「切换动作保留 `dialog`」实现前就成立），Task 7 是 `display` 3 红 1 绿、`spec-export` 2 红 1 绿（否定断言与「不加前缀」在实现前空洞成立）；各补一处变异（`switchActAction` 丢掉 `dialog`；`LOCATOR_EXEMPT_MATCHERS` 去掉两项）。
 - **测试事实（执行期实测）**：要用「未处理拒绝让 vitest 变红」钉某个 `.catch`，替身不能经 `vi.fn`（vitest 4 起 spy 会给自己返回的 thenable 挂落定处理器）——用不经 `vi.fn` 的真拒绝 promise。断言「进轮询前快速拒绝」时断言要先挂、再走表（`expectStepOnce` 先走表 300ms，同步拒绝会成未处理拒绝）——用 Task 2 落地的助手 `expectStepRejectsBeforePolling`。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
@@ -672,7 +674,7 @@ const fakeDialog = (type: string, message: string) => ({
 - 「带 dialog 的 act 步进轨迹并原样落库（键序在 files 之后、value 之前）」——`uitest_act`（`dialog: "accept"`）后 `uitest_save_case`（`steps` 省略），`JSON.parse(repo.createCase.mock.calls[0][0].stepsJson)` 的第 2 步 `JSON.stringify` 逐字是 `{"kind":"act","action":"click","locators":[{"by":"css","selector":"#go"}],"dialog":"accept"}`
 - 「`uitest_expect` 参数面开放 dialog / download，仍不收未知 matcher」
 - 「matcher=dialog：出现过的对话框 → 断言通过；没出现 → 断言失败带 diff」（`page.goto.mockImplementation` 里 `emit("dialog", fakeDialog("confirm", "确定删除？"))`——驱动在导航之前就建好，加载期间弹的框进得来缓冲；`{ text: "确定删除" }` → 含「断言通过」；`{ text: "保存", timeoutMs: 300 }` → 含「断言失败」与 `本次运行内出现 1 个对话框：confirm「确定删除？」`）
-- 「matcher=download：没有下载 → 断言失败；出现后任意 / 按 name 各自判定」（`cssLocator.click.mockImplementation` 里 `emit("download", { url: () => "blob:http://a/r", suggestedFilename: () => "report.csv" })`——先断言 `timeoutMs: 300` 时含「断言失败」，点一次后再断言 `{}` 与 `{ name: "report-*.csv" }` 都含「断言通过」、`{ name: "*.pdf", timeoutMs: 300 }` 含「断言失败」）
+- 「matcher=download：没有下载 → 断言失败；出现后任意 / 按 name 各自判定」（`cssLocator.click.mockImplementation` 里 `emit("download", { url: () => "blob:http://a/r", suggestedFilename: () => "report.csv" })`——先断言 `timeoutMs: 300` 时含「断言失败」，点一次后再断言 `{}` 与 `{ name: "report*.csv" }` 都含「断言通过」（执行期订正，Task 5 实现报告：夹具文件名是 `report.csv`，而 `globToRegExp` 把 `*` 之外的一切当字面量——原写的 `report-*.csv` 要求字面量 `report-`，不可能命中）、`{ name: "*.pdf", timeoutMs: 300 }` 含「断言失败」）
 - 「act 回喂：本步有对话框被缺省取消 → 附说明与出路」（点击时弹框、不带 `dialog`）→ 逐字是 `已执行 click——出现对话框并已取消（未指定 dialog）：confirm「确定删除？」；要接受或显式取消它，带 dialog 参数重做这一步`
 - 「act 回喂：带 dialog 处置的不附说明」（`dialog: "accept"`）→ `已执行 click`
 
@@ -749,7 +751,7 @@ git commit -m "feat(uitest): PA 批4c Task 5——会话工具：uitest_act 的 
 - [ ] **Step 2: 跑测试确认红**
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/step-forms.test.tsx`
-Expected: 1 个文件、113 条里新增的 8 条全红（没有对话框处理下拉与两个参数框）；既有 105 条绿——其中「expect matcher 选项 11 项」那条此刻仍绿，实现后要就地改成 13 项。
+Expected（执行期订正，派单前推演）：1 个文件、113 条里新增的 8 条 **7 红 1 绿**。红的是没有对话框处理下拉与两个参数框的那六条，加「从定位类切到 dialog」；绿的一条是「切换动作保留 `dialog`」——`switchActAction` 靠 `...step` 展开保留键、本任务不动它，实现前就成立，靠 Step 5 的变异证明有牙。既有 105 条绿——其中「expect matcher 选项 11 项」那条此刻仍绿，实现后要就地改成 13 项。
 
 - [ ] **Step 3: 实现**
 
@@ -773,6 +775,7 @@ Expected: 0 错误。
 
 - `EXPECT_REQUIRED_KEYS` 去掉 `dialog` →「完整度」红。
 - `DialogField` 的缺省项改成写 `"default"` 进步骤 →「选回缺省 → 删键」红。
+- （执行期追加）`switchActAction` 切换时丢掉 `dialog`（展开之后把它删掉）→「切换动作保留 `dialog`」红。
 
 - [ ] **Step 6: Commit**
 
@@ -819,7 +822,7 @@ git commit -m "feat(uitest): PA 批4c Task 6——编辑器：act 的对话框�
 - [ ] **Step 2: 跑测试确认红**
 
 Run（在 `apps/tianshu-desktop` 内）: `npx vitest run tests/uitest/display.test.ts tests/uitest/spec-export.test.ts`
-Expected: `display` 新增 4 条红、`spec-export` 新增 3 条红；既有 17、57 条绿。
+Expected（执行期订正，派单前推演）：`display` 新增 4 条里 **3 红 1 绿**——绿的是「两个新 matcher 不加 frame 前缀」（不加前缀由 Task 6 的 `LOCATOR_EXEMPT_MATCHERS` 把守，`expectArgSummary` 对不认识的 matcher 本就不出参数）；`spec-export` 新增 3 条里 **2 红 1 绿**——绿的是「upload 整步占位时不另出对话框行」（否定断言，实现前根本没有 `page.once` 行）。两条绿的在 Step 5 各有一处变异证明有牙。既有 17、57 条绿。
 
 - [ ] **Step 3: 实现**
 
@@ -845,6 +848,7 @@ Expected: 0 错误。
 
 - `dialogSuffix` 恒返回空串 →「act 带 dialog → 行尾」红。
 - `actLines` 去掉首行判断 →「upload 整步占位时不另出对话框行」红。
+- （执行期追加）`LOCATOR_EXEMPT_MATCHERS` 去掉 `dialog` / `download` →「两个新 matcher 不加 frame 前缀」红；做完即还原。
 
 - [ ] **Step 6: Commit**
 

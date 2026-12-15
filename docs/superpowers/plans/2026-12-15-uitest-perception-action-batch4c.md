@@ -94,6 +94,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - **执行前预检勘正两处（2026-12-15，正文已同步改过）**：Task 2 的「缺面快速失败」放在 `expectStep` 进轮询之前（`pollUntil` 把探测函数抛的异常按不通过计，抛在探测臂里到不了调用方）；Task 4 的对话框提示只挂通过步。另：`.ts` 单测虽不在类型检查门内，新增与改动的测试代码要类型干净——SDD 工作区备了两份一次性 tsconfig（`tsconfig.core-tests.json`、`tsconfig.desktop-tests.json`，在仓库根跑 `npx tsc --noEmit -p <路径>`），批前基线是 core `runner.test.ts` 1 条、桌面 `uitest-tools.test.ts` 117 条、`spec-export.test.ts` 61 条、`display.test.ts` 0 条。
 - **执行期对计划的勘正（正文已同步改过）**：Task 1 的「重开换页」用例——`mockResolvedValueOnce` 排到第二次 `uitest_open` 之前、第二次打开返回后补一条断言（Task 1 审阅发现：原写法被第一次打开吃掉，跑的不是重开路径）；Task 6 的「expect matcher 选项」既有用例就地由 11 项改成 13 项，不另加重复用例（`step-forms` 105 → 113）。
 - **执行期追加的裁定**（见「计划层裁定」第 18 条）：Task 4 的驱动预检加一条——`expect dialog` 的 `args.text` 是空白串时进轮询前快速抛错（`playwright-driver` 118 → 128，`test:packages` 809）。
+- **执行期对计划的勘正（Task 4 审阅后，正文已同步改过）**：Task 4 的两个页面替身工厂共用事件表脚手架（抽 `attachEventTable`）；补一条「通过步自带 `detail` 不被提示覆盖」的 runner 用例（`runner` 80 → 81，`test:packages` 810）；goto 段改成在导航期间弹框（钉「`goto` 一开始作废」）；Step 2 的红绿预期按实际改写——否定断言的用例在实现前空洞成立，靠变异证明有牙。
 - **测试事实（执行期实测）**：要用「未处理拒绝让 vitest 变红」钉某个 `.catch`，替身不能经 `vi.fn`（vitest 4 起 spy 会给自己返回的 thenable 挂落定处理器）——用不经 `vi.fn` 的真拒绝 promise。断言「进轮询前快速拒绝」时断言要先挂、再走表（`expectStepOnce` 先走表 300ms，同步拒绝会成未处理拒绝）——用 Task 2 落地的助手 `expectStepRejectsBeforePolling`。
 - 桌面经 alias 直引 core 源码：core 的枚举一变，桌面的穷举 switch 立刻变红——Task 2 因此要同时给桌面的两处 switch 补臂。
 - 驱动单测在 fake timers 下跑：act 步的定位解析有轮询窗，待定的 act 要边 `advanceTimersByTimeAsync` 边等（照 `playwright-driver.test.ts` 里带 frames 的 act 用例）；留驻窗的用例靠 `vi.advanceTimersByTimeAsync` 走墙钟。
@@ -473,7 +474,7 @@ git commit -m "feat(uitest): PA 批4c Task 3——页面事件记录模块 page-
 **Files:**
 - Modify: `packages/tianshu-core/src/uitest/playwright-driver.ts:871-872`（探测签名）、`:955-997`（`expectStep`）、`:1138-1141`（网络记录的入队）、`:1212-1268`（`makePlaywrightDriver`）
 - Modify: `packages/tianshu-core/src/uitest/runner.ts:103-154`（`UitestDriver`）、`:565-601`（`runStep`）
-- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（118 → 128）、`runner.test.ts`（75 → 80）
+- Test: `packages/tianshu-core/src/uitest/playwright-driver.test.ts`（118 → 128）、`runner.test.ts`（75 → 81）
 
 **Interfaces:**
 - Consumes: Task 3 的 `attachPageEvents`、`eventFaceMissing`、`probeDialog`、`probeDownload`、`describeDismissedDialogs`、`pushCapped`、`PageEventReaders`、两个条目类型与两个缺面文案常量；Task 2 的 `ActDialog`。
@@ -519,11 +520,13 @@ describe("对话框与下载（PA 批 4c）", () => {
   }
 ```
 
+（执行期订正，Task 4 审阅：上面的 `pageWithPageEvents` 与文件里既有的 `pageWithNetworkEvents` 逐字重复同一段事件表脚手架——`listeners` 表加 `page.on` 登记体加 `emit` 派发，只有底座页与返回形状不同。抽成一个共用的小助手 `attachEventTable(page)`（把监听登记进表，返回 `emit`），两处都改成调它；`pageWithNetworkEvents` 的行为不变——既有的网络记录面用例照常全绿即是证明。）
+
 - 「act 带 dialog: accept——执行期间出现的 confirm 被接受，记录 `decidedBy: "step"`」（`ctx.loc.css.click.mockImplementation(async () => ctx.emit("dialog", dialog))`；`driver.dialogs!()[0]` `toMatchObject({ type: "confirm", action: "accept", decidedBy: "step" })`；`dialog.accept` 调过一次、`dismiss` 没调）
 - 「act 不带 dialog → 缺省取消，记录 `decidedBy: "default"`」
 - 「prompt 被接受时输入空串」（`dialog: "accept"` + prompt → `accept` 带实参 `""`）
 - 「留驻窗：步末之后 `DIALOG_LINGER_MS` 内仍按策略处置，窗过后按缺省取消」（act 结束后 emit 一个 → `accept` 调过；`await vi.advanceTimersByTimeAsync(DIALOG_LINGER_MS)` 后再 emit → `dismiss` 调过、新记录 `decidedBy: "default"`）
-- 「下一个 act 步不带 dialog、或 goto 开始 → 旧策略立即作废」（两段断言）
+- 「下一个 act 步不带 dialog、或 goto 开始 → 旧策略立即作废」（两段断言。执行期订正，Task 4 审阅：goto 段让 `page.goto` 的替身在**导航期间** emit 一次——要钉的是 Interfaces 的「`goto` 一开始就作废策略」，不是「`goto` 结束时已作废」；在 `await driver.goto(...)` 落定之后才 emit 的话，把 `disarm()` 挪到导航之后的变异能活）
 - 「expect dialog：缓冲里已有匹配 → 立即通过；轮询中途出现 → 通过」
 - 「expect dialog：窗尽没有 → `passed: false`，diff 列出已出现的对话框」
 - 「expect download：`args.name` 的 glob 命中 / 不命中」
@@ -550,6 +553,7 @@ describe("对话框与下载（PA 批 4c）", () => {
   });
   ```
 - 「步骤带 dialog 处置的不出提示」（条目 `decidedBy: "step"`、`action: "dismiss"` → `detail` undefined）
+- （执行期追加，Task 4 审阅）「通过步自带 `detail` 且期间有被缺省取消的对话框 → `detail` 仍是步自己的」（一条 `not: true` 的 expect 步——假实现的 diff 非空；它的 `expect` 假实现里 push 一条 `decidedBy: "default"`、`action: "dismiss"` 的条目；断言 `outcomes[0]` 是 `status: "passed"`、`detail` 恰是那条 diff、不含提示——钉住 Interfaces 的「步自己有 `detail` 的不覆盖」）
 - 「迟到的对话框落在后续步上——挂到它出现时正在执行的那一步」（`expect` 的假实现里 push 条目 → `outcomes[0].detail` undefined、`outcomes[1].detail` 是提示）
 - 「失败步的 detail 仍是失败原因」（`act` 抛 `元素不可点击` → `detail` 是它）
 - 「goto 步不挂提示；驱动没有对话框面不挂提示」
@@ -557,7 +561,7 @@ describe("对话框与下载（PA 批 4c）", () => {
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `npx vitest run --config vitest.packages.config.ts packages/tianshu-core/src/uitest/playwright-driver.test.ts packages/tianshu-core/src/uitest/runner.test.ts`
-Expected: `playwright-driver` 新增 10 条红（策略未接线、读取面缺席、两个 matcher 仍抛缺面文案；空白串 `args.text` 此刻不抛）；`runner` 新增 5 条红（`detail` 是 undefined）。既有条数全绿。
+Expected（执行期订正，按实际红绿改写）：`playwright-driver` 新增 10 条里 **9 红 1 绿**——红的是策略未接线、读取面缺席、两个 matcher 仍抛缺面文案、空白串 `args.text` 此刻不抛；绿的是「替身 page 没有 on 面」这种否定断言（接线前驱动本来就没有这两个键，空洞成立）。`runner` 新增 6 条里 **2 红 4 绿**——红的是「通过步 detail 带提示」与「迟到的对话框」；绿的四条都是否定断言（「不出提示」「仍是失败原因」「不挂提示」「`detail` 仍是自己的」），实现前空洞成立，靠变异证明有牙（见 Step 5）。既有条数全绿。
 
 - [ ] **Step 3: 实现**
 
@@ -593,7 +597,7 @@ Expected: `playwright-driver` 新增 10 条红（策略未接线、读取面缺�
 
 - [ ] **Step 4: 跑测试确认绿**
 
-Run: 同 Step 2。Expected: `playwright-driver` 128、`runner` 80 全绿。
+Run: 同 Step 2。Expected: `playwright-driver` 128、`runner` 81 全绿。
 
 Run: `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'`
 Expected: `exit=0`、53（从本任务起每个真页面都挂着常驻 `dialog` 监听——全部既有场景必须照常）。
@@ -607,6 +611,8 @@ Expected: 0 错误。
 - `runStep` 的 `dialogMark` 对 goto 也取 →「goto 步不挂提示」红。
 - `expectStep` 去掉 `eventFaceMissing` 预检 → Task 2 的两条缺面用例红（变成轮询到窗尽的 failed）。
 - 去掉 dialog 空白串预检 →「空白串」用例红（变成任一对话框都命中的通过）。
+- （执行期追加，Task 4 审阅）把 `goto` 里的 `events.gate.disarm()` 挪到 `await` 导航之后 →「…或 goto 开始」用例红（红在 goto 段）。
+- （执行期追加，Task 4 审阅）`finish` 里去掉「不覆盖」——通过步直接取提示、不 `detail ??` →「通过步自带 `detail`」用例红。
 
 - [ ] **Step 6: Commit**
 
@@ -940,7 +946,7 @@ git commit -m "test(uitest): PA 批4c Task 8——E2E 路径 P 追加对话框�
 - **§0.2 D3 行**：补「对话框按步处理已随 PA 批 4c 落地（日期）——带 `dialog` 的步按步处置；不带的仍按缺省取消，但通过步挂提示、会话回喂指名出路」。
 - **§0.3**：追加「写计划时的实测依据」里的九条事实（常驻监听必须处置、处置后点击返回时缓冲已有记录、`dialog.type()` 取值、一次连弹两个、iframe 内的框走顶层监听、无动作在途的框、异步迟到的框、`beforeunload` 三态对照、下载的六种来源与事件时机），各标注「PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1」。
 - **§8**：在「导出」一条之后加「落地」一段，照 §7 的写法分小段——Schema 与登记序（裁定 2）；驱动（常驻监听、策略闸与留驻窗、`beforeunload` 一律接受、两个读取面、缺面快速失败、`args.text` 空白串快速失败——裁定 18）；提示（裁定 6 的文案与挂点）；会话工具（常驻驱动的识别规则、`dialog` 参数、枚举 5 → 7 与运行期语义）；编辑器（下拉三项、两个参数框、免定位）；摘要与导出（裁定 10、11）；已知边界（见下一条）。
-- **§8 的已知边界**（记账）：留驻窗只有 10 秒，更晚才弹的确认框按缺省取消并挂提示；`beforeunload` 没有步骤级处理；下载文件不落盘（Playwright 在 context 关闭时清理临时文件）；修复 prompt 看不到相邻通过步的提示；对话框提示的步起点以缓冲条数计——一次运行内对话框累计超过缓冲容量（100）后提示不再出现。
+- **§8 的已知边界**（记账）：留驻窗只有 10 秒，更晚才弹的确认框按缺省取消并挂提示；`beforeunload` 没有步骤级处理；下载文件不落盘（Playwright 在 context 关闭时清理临时文件）；修复 prompt 看不到相邻通过步的提示；对话框提示的步起点以缓冲条数计——同一个驱动下（一次运行，或会话工具的一个会话）对话框累计超过缓冲容量（100）后提示不再出现。
 - **§11**：非目标里的「beforeunload 对话框」后补一句（常驻监听下它一律接受——否则挡跳转，见 §0.3）。
 - **§12** 批次表批 4 那一格：4c 改为「已落地（日期——`act.dialog`、两个 matcher、会话级常驻驱动，§8）」。
 - **§13 第 1 项**：「新 `matcher` 值（`dialog` / `download`）随批 4c 再实证」改成实证结果（Global Constraints 里的拒收文案；loop 体内路径 `0.steps.0.matcher`）。**第 2 项**：`dialog` 被剥的后果补实证（act 带 `dialog` 通过校验、产物无该键）。
@@ -954,7 +960,7 @@ git commit -m "test(uitest): PA 批4c Task 8——E2E 路径 P 追加对话框�
 
 - P2-3：D3 标「重放与提示面已随 PA 批 4c 清偿（日期）」。
 - P2-12：范围扩成「导出模板对 upload 的 base64 / 超长内容、expect 的 dialog / download 为注释占位」。
-- P3 新增三条观察：(a) 对话框策略留驻窗 10 秒的取舍（更晚的异步弹框按缺省取消；会话里步骤结束后 10 秒内的无关弹窗按该步策略处置）；(b) 修复 prompt 只带失败步，相邻通过步的对话框提示进不了 prompt；(c) 对话框提示的步起点以缓冲条数计——一次运行内对话框累计超过缓冲容量（100）后提示不再出现，更稳的做法是条目带单调序号。另记一条证据边界：Edge 通道与 Linux Docker 基座上的对话框与下载未实测（本机只走到 Windows 版 chromium-1255）。
+- P3 新增三条观察：(a) 对话框策略留驻窗 10 秒的取舍（更晚的异步弹框按缺省取消；会话里步骤结束后 10 秒内的无关弹窗按该步策略处置）；(b) 修复 prompt 只带失败步，相邻通过步的对话框提示进不了 prompt；(c) 对话框提示的步起点以缓冲条数计——同一个驱动下（一次运行，或会话工具的一个会话）对话框累计超过缓冲容量（100）后提示不再出现，更稳的做法是条目带单调序号。另记一条证据边界：Edge 通道与 Linux Docker 基座上的对话框与下载未实测（本机只走到 Windows 版 chromium-1255）。
 
 `README.md`（spec 代号索引）：PA 那一行补「批 4c 计划 ../plans/12-15-uitest-perception-action-batch4c」。
 
@@ -978,7 +984,7 @@ git commit -m "docs(uitest): PA 批4c Task 9——spec 落地回写（§0.3 实�
 ## 收尾核对（整分支，控制器）
 
 1. `npm run typecheck && npm run lint` → 0 错误；`npm run check:drift` → exit 0（本批不碰双份文件）。
-2. `npm run test:packages` → 46 个文件、809 条全绿（758 + `page-events` 26 + `schema` 6 + `interpolate` 1 + `playwright-driver` 13 + `runner` 5）。
+2. `npm run test:packages` → 46 个文件、810 条全绿（758 + `page-events` 26 + `schema` 6 + `interpolate` 1 + `playwright-driver` 13 + `runner` 6）。
 3. 桌面改动相关测试：`uitest-tools` 176、`spec-export` 60、`display` 21、`step-forms` 113、`uitest-ipc` 132、`case-detail-view` 61、`team-library-panel` 32、`steps-editor` 37、`step-timeline` 7、`run-detail` 29。
 4. 桌面 E2E → 58/58。
 5. **server E2E**（本分支第一次需要 core dist）：`npm --prefix packages/tianshu-core run build` 后，带 `TIANSHU_E2E_SKIP_BUILD=1` 与 `UITEST_BROWSER_PATH="C:/Users/38099/AppData/Local/Temp/tianshu-uitest-e2e-chromium/chromium-1255/chrome.exe"` 跑 `npm run test:e2e:server` → 「结果汇总：50/50 断言组通过」、`grep -a -c '⑥-b'` = 4（不加场景）。遇到握手超时先看机器是否正忙。

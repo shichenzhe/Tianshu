@@ -67,6 +67,10 @@
  *   即为该会话建一次驱动（早于导航，监听在加载期间就在场），close 或重开
  *   换页时失效；act/extract/expect/screenshot 经 resolveSession 取用，不再
  *   每次调用装配（旧做法每次往页面挂 3 个不再摘除的网络监听）；
+ * - PA 批 4c（Task 5，2026-12-15）：act 增 dialog（本步触发的对话框的处置
+ *   方式，步骤键序在 files 之后、value 之前）；本步有对话框被缺省取消时
+ *   回喂附说明与出路（actDialogNote）；expect 开放 dialog / download 两个
+ *   事件 matcher（读常驻驱动的事件缓冲——语义是本次会话页存活期内出现过）；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -103,10 +107,12 @@ import path from "node:path";
 import { z } from "zod";
 import {
   ACT_ACTIONS,
+  ACT_DIALOGS,
   ariaToLocatorChain,
   assertOmittedUploadsKept,
   backfillOmittedUploads,
   baselineFileName,
+  describeDismissedDialogs,
   FRAME_PATH_MAX_DEPTH,
   firstMatchedLocator,
   frameKeyOfRef,
@@ -126,6 +132,7 @@ import {
   UPLOAD_MAX_FILES,
   UPLOAD_STEP_CONTENT_MAX,
   type ActAction,
+  type ActDialog,
   type AriaElement,
   type FramePath,
   type LocatorHint,
@@ -796,11 +803,14 @@ interface ActToolArgs {
   to?: LocatorChain;
   toRef?: string;
   files?: UitestUploadFile[];
+  /** PA 批 4c：本步触发的对话框的处理方式——任何动作都可带，缺省按驱动
+   *  缺省取消 */
+  dialog?: ActDialog;
 }
 
 /** act 步骤对象（PA 批 4b Task 4 提到模块级）：键序照步骤 schema 的登记序
- *  （kind, action, locators, to, frames, files, value, timeoutMs），没有的
- *  键不落——不带 to / frames / files 的步骤与此前逐键同形 */
+ *  （kind, action, locators, to, frames, files, dialog, value, timeoutMs），
+ *  没有的键不落——不带 to / frames / files / dialog 的步骤与此前逐键同形 */
 function buildActStep(
   args: ActToolArgs,
   locators: LocatorChain,
@@ -814,6 +824,7 @@ function buildActStep(
     ...(to !== undefined ? { to } : {}),
     ...(frames !== undefined ? { frames } : {}),
     ...(args.files !== undefined ? { files: args.files } : {}),
+    ...(args.dialog !== undefined ? { dialog: args.dialog } : {}),
     ...(args.value !== undefined ? { value: args.value } : {}),
     ...(args.timeoutMs !== undefined ? { timeoutMs: args.timeoutMs } : {}),
   };
@@ -895,6 +906,16 @@ function actDoneMessage(
   return ends.length === 0
     ? `已执行 ${action}`
     : `已执行 ${action}（${ends.join(" → ")}）`;
+}
+
+/** act 回喂的对话框提示（PA 批 4c Task 5）：mark 是本步执行前的缓冲条数，
+ *  之后有被缺省取消的对话框即附说明与出路（带 dialog 重做这一步）；没有、
+ *  或都是本步 dialog 策略处置的返回空串——不带 dialog 的回喂逐字不变 */
+function actDialogNote(driver: UitestDriver, mark: number): string {
+  const dismissed = describeDismissedDialogs(driver.dialogs?.() ?? [], mark);
+  return dismissed === undefined
+    ? ""
+    : `——${dismissed}；要接受或显式取消它，带 dialog 参数重做这一步`;
 }
 
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
@@ -1201,7 +1222,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "uitest_snapshot（即席引用，保存用例时自动折算为语义定位链；整页重拍后旧 ref 失效，定向快照不影响已拿到的 ref），或 locators 直供持久定位链" +
       "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）" +
       "；drag 须给 to 或 toRef（目标与源须在同一 frame）" +
-      "；upload 须给 files（文件内容内联给出——文本放 content，二进制放 base64 并置 contentBase64=true；不读本机文件）",
+      "；upload 须给 files（文件内容内联给出——文本放 content，二进制放 base64 并置 contentBase64=true；不读本机文件）" +
+      "；会弹确认框的点击带 dialog",
     parameters: z.object({
       action: z.enum(ACT_ACTIONS),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
@@ -1226,6 +1248,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       files: uitestUploadFilesSchema
         .optional()
         .describe(FILES_PARAM_DESCRIPTION),
+      dialog: z
+        .enum(ACT_DIALOGS)
+        .optional()
+        .describe(
+          "本步触发的 alert / confirm / prompt 的处理方式：accept 接受、dismiss 取消；不给则按缺省取消",
+        ),
     }),
     kind: "write",
     execute: async (ctx, args) => {
@@ -1256,6 +1284,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       const target = dragTargetOf(s.sessionId, args, frames);
       if (!target.ok) return target.result;
       const step = buildActStep(args, locators, frames, target.to);
+      // 本步之前的缓冲条数：回喂提示只看本步执行期间新出现的对话框
+      const dialogMark = s.driver.dialogs?.().length ?? 0;
       try {
         await s.driver.act(step);
       } catch (cause) {
@@ -1272,7 +1302,10 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         );
       }
       recordStep(s.sessionId, step);
-      return actDoneMessage(args.action, args.ref, args.toRef);
+      return (
+        actDoneMessage(args.action, args.ref, args.toRef) +
+        actDialogNote(s.driver, dialogMark)
+      );
     },
   };
 
@@ -1323,11 +1356,20 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     description:
       "确定性断言（自动等待重试至 timeoutMs）；返回结构化 pass/fail 文本（含 diff），不抛错。" +
       "断元素不存在：count + {expected: 0}，或 matcher:visible + not:true。" +
-      "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参",
+      "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参" +
+      "；dialog→{text}（对话框消息包含；语义是本次会话页存活期内出现过）、download 可选 {name}（建议文件名的 glob，缺省任意；语义是本次会话页存活期内出现过匹配的下载）",
     parameters: z.object({
       // R42：枚举显式列举不含 screenshot——会话内无基线语义（会话内存证走
       // uitest_screenshot；视觉断言经 save_case 显式 steps 进入重放面）
-      matcher: z.enum(["text", "visible", "url", "value", "count"]),
+      matcher: z.enum([
+        "text",
+        "visible",
+        "url",
+        "value",
+        "count",
+        "dialog",
+        "download",
+      ]),
       args: z.record(z.string(), z.union([z.string(), z.number()])),
       not: z
         .boolean()

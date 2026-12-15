@@ -45,6 +45,11 @@
  * 处同源、heal 与带哨兵保全、既有用例解析不了则保存失败），22 条新用例。
  * PA 批 4c（Task 1，2026-12-15）：会话级常驻驱动——uitest_open 打开即建一次
  * 驱动、其后的调用不再往页面挂监听，close 作废与重开换页，3 条新用例。
+ * PA 批 4c（Task 5，2026-12-15）：对话框与下载的会话工具面——uitest_act 的
+ * dialog 参数面、带 dialog 的步骤进轨迹与键序（files 之后、value 之前）、
+ * 回喂的缺省取消提示（带 dialog 处置的不附）、uitest_expect 开放 dialog /
+ * download 两个 matcher，7 条新用例；事件表助手 pageWithEvents 提到模块
+ * 级，网络摘要三条既有用例的内联事件表改调它（不改断言）。
  */
 import {
   existsSync,
@@ -342,6 +347,32 @@ function makeFramePage(snapshot: string) {
     innerButton,
   });
 }
+
+/** 给替身页挂 on 面：handler 登记进表，emit 触发——网络摘要用例与对话框 /
+ *  下载用例共用这一份 */
+function pageWithEvents(page: PageMock = makePage()) {
+  const handlers = new Map<string, Array<(arg: unknown) => void>>();
+  Object.assign(page, {
+    on: vi.fn((event: string, handler: (arg: unknown) => void) => {
+      const list = handlers.get(event) ?? [];
+      list.push(handler);
+      handlers.set(event, list);
+    }),
+  });
+  return {
+    page,
+    handlers,
+    emit: (event: string, arg: unknown) => {
+      for (const h of handlers.get(event) ?? []) h(arg);
+    },
+  };
+}
+const fakeDialog = (type: string, message: string) => ({
+  type: () => type,
+  message: () => message,
+  accept: async () => {},
+  dismiss: async () => {},
+});
 
 let tmpRoot: string;
 
@@ -2079,15 +2110,9 @@ describe("uitest_save_case", () => {
    *  makePlaywrightDriver 的 page.on 三事件接线；goto 步内 fire
    *  request/requestfinished 配对补 status */
   it("run failed + 网络条目在 → 回喂含网络摘要段（#N method url → status）", async () => {
-    const ephemeralPage = makePage({ bodyText: "登录成功" });
-    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
-    Object.assign(ephemeralPage, {
-      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
-        const list = netHandlers.get(ev) ?? [];
-        list.push(handler);
-        netHandlers.set(ev, list);
-      }),
-    });
+    const { page: ephemeralPage, handlers: netHandlers } = pageWithEvents(
+      makePage({ bodyText: "登录成功" }),
+    );
     const fakeReq = (url: string, method: string) => ({
       url: () => url,
       method: () => method,
@@ -2124,15 +2149,9 @@ describe("uitest_save_case", () => {
    *  标注总数——照 uitest_har「其余 X 条截断」先例，LLM 不把已列 20 条
    *  误判为全集（自愈关联「接口挂了」时漏看第 21+ 条） */
   it("网络条目 >20 → 摘要尾部含「其余 N 条截断」且计数按总数（P3-6）", async () => {
-    const ephemeralPage = makePage({ bodyText: "登录成功" });
-    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
-    Object.assign(ephemeralPage, {
-      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
-        const list = netHandlers.get(ev) ?? [];
-        list.push(handler);
-        netHandlers.set(ev, list);
-      }),
-    });
+    const { page: ephemeralPage, handlers: netHandlers } = pageWithEvents(
+      makePage({ bodyText: "登录成功" }),
+    );
     const fakeReq = (url: string, method: string) => ({
       url: () => url,
       method: () => method,
@@ -2166,15 +2185,9 @@ describe("uitest_save_case", () => {
   });
 
   it("网络条目 ≤20 → 摘要无截断标注（P3-6 边界臂）", async () => {
-    const ephemeralPage = makePage({ bodyText: "登录成功" });
-    const netHandlers = new Map<string, Array<(arg: unknown) => void>>();
-    Object.assign(ephemeralPage, {
-      on: vi.fn((ev: string, handler: (arg: unknown) => void) => {
-        const list = netHandlers.get(ev) ?? [];
-        list.push(handler);
-        netHandlers.set(ev, list);
-      }),
-    });
+    const { page: ephemeralPage, handlers: netHandlers } = pageWithEvents(
+      makePage({ bodyText: "登录成功" }),
+    );
     const fakeReq = (url: string, method: string) => ({
       url: () => url,
       method: () => method,
@@ -4178,5 +4191,193 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
     await harness.byName("uitest_act").execute(CTX, clickArgs);
     expect(first.page.cssLocator.click).toHaveBeenCalledTimes(1);
     expect(second.page.cssLocator.click).toHaveBeenCalledTimes(1);
+  });
+});
+
+// PA 批 4c Task 5 追加：对话框与下载的会话工具面——uitest_act 的 dialog 参数
+// 与回喂提示、uitest_expect 开放 dialog / download 两个事件 matcher。缓冲按会话
+// 累积（前面的动作留下的记录留在缓冲里），每条用例用自己的替身页与装配。
+describe("对话框与下载的会话工具面（PA 批 4c）", () => {
+  const css = (selector: string) => [{ by: "css" as const, selector }];
+  const clickArgs = { action: "click", locators: css("#go") };
+
+  /** 开过页的装配（uitest_act / uitest_expect 要有活跃会话页） */
+  async function opened(page?: PageMock) {
+    const harness = makeHarness(page ? { page } : {});
+    await harness
+      .byName("uitest_open")
+      .execute(CTX, { url: "https://example.com/" });
+    return harness;
+  }
+
+  /** 点击即弹确认框的装配：事件面在场，click 时 emit 一个 confirm */
+  async function openedWithClickConfirm() {
+    const events = pageWithEvents();
+    const harness = await opened(events.page);
+    harness.page.cssLocator.click.mockImplementation(async () => {
+      events.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    });
+    return harness;
+  }
+
+  /** save_case 落库的步骤（取 createCase 首次调用的实参）——repo 替身的
+   *  createCase 无参，mock.calls 的元组类型是空元组，直接下标过不了类型
+   *  检查，经 unknown 收窄成实参行 */
+  function savedSteps(repo: RepoMock): UitestStep[] {
+    const call = repo.createCase.mock.calls.at(0) as unknown as
+      [{ stepsJson: string }] | undefined;
+    if (call === undefined) throw new Error("uitest_save_case 未落库");
+    return JSON.parse(call[0].stepsJson) as UitestStep[];
+  }
+
+  it("uitest_act 参数面收 dialog: accept / dismiss，拒收其它值", () => {
+    const { byName } = makeHarness();
+    const schema = byName("uitest_act").parameters as {
+      safeParse(input: unknown): { success: boolean };
+    };
+    for (const dialog of ["accept", "dismiss"]) {
+      expect(schema.safeParse({ ...clickArgs, dialog }).success, dialog).toBe(
+        true,
+      );
+    }
+    expect(schema.safeParse({ ...clickArgs, dialog: "ignore" }).success).toBe(
+      false,
+    );
+  });
+
+  it("带 dialog 的 act 步进轨迹并原样落库（键序在 files 之后、value 之前）", async () => {
+    const harness = await opened();
+    await harness.byName("uitest_act").execute(CTX, {
+      ...clickArgs,
+      dialog: "accept",
+    });
+    // upload 步带全 files / dialog / value / timeoutMs——value / timeoutMs 与
+    // upload 无关，带上只为钉键序（dialog 须夹在 files 与 value 之间）
+    await harness.byName("uitest_act").execute(CTX, {
+      action: "upload",
+      locators: css("#files"),
+      files: [{ name: "a.csv", content: "x,y\n" }],
+      dialog: "dismiss",
+      value: "x",
+      timeoutMs: 300,
+    });
+    await harness.byName("uitest_save_case").execute(CTX, { name: "t" });
+    const steps = savedSteps(harness.repo);
+    expect(JSON.stringify(steps[1])).toBe(
+      '{"kind":"act","action":"click","locators":[{"by":"css","selector":"#go"}],"dialog":"accept"}',
+    );
+    // 键序照步骤 schema 的登记序——与 parseSteps 产物同序，轨迹直接序列化
+    // 与回读再序列化的文本才一致
+    expect(Object.keys(steps[2] ?? {})).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "files",
+      "dialog",
+      "value",
+      "timeoutMs",
+    ]);
+  });
+
+  it("uitest_expect 参数面开放 dialog / download，仍不收未知 matcher", () => {
+    const { byName } = makeHarness();
+    const schema = byName("uitest_expect").parameters as {
+      safeParse(input: unknown): { success: boolean };
+    };
+    expect(
+      schema.safeParse({ matcher: "dialog", args: { text: "确定删除？" } })
+        .success,
+    ).toBe(true);
+    expect(schema.safeParse({ matcher: "download", args: {} }).success).toBe(
+      true,
+    );
+    for (const matcher of ["screenshot", "popup"]) {
+      expect(schema.safeParse({ matcher, args: {} }).success, matcher).toBe(
+        false,
+      );
+    }
+  });
+
+  it("matcher=dialog：出现过的对话框 → 断言通过；没出现 → 断言失败带 diff", async () => {
+    const events = pageWithEvents();
+    // 框在导航期间弹出——驱动在导航之前就建好，加载期间弹的框进得来缓冲
+    events.page.goto.mockImplementation(async () => {
+      events.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    });
+    const { byName } = await opened(events.page);
+    expect(
+      await byName("uitest_expect").execute(CTX, {
+        matcher: "dialog",
+        args: { text: "确定删除" },
+      }),
+    ).toContain("断言通过");
+    const miss = await byName("uitest_expect").execute(CTX, {
+      matcher: "dialog",
+      args: { text: "保存" },
+      timeoutMs: 300,
+    });
+    expect(miss).toContain("断言失败");
+    expect(miss).toContain("本次运行内出现 1 个对话框：confirm「确定删除？」");
+  });
+
+  it("matcher=download：没有下载 → 断言失败；出现后任意 / 按 name 各自判定", async () => {
+    const events = pageWithEvents();
+    const { byName, page } = await opened(events.page);
+    const expectTool = byName("uitest_expect");
+    expect(
+      await expectTool.execute(CTX, {
+        matcher: "download",
+        args: {},
+        timeoutMs: 300,
+      }),
+    ).toContain("断言失败");
+    page.cssLocator.click.mockImplementation(async () => {
+      events.emit("download", {
+        url: () => "blob:http://a/r",
+        suggestedFilename: () => "report.csv",
+      });
+    });
+    await byName("uitest_act").execute(CTX, clickArgs);
+    expect(
+      await expectTool.execute(CTX, { matcher: "download", args: {} }),
+    ).toContain("断言通过");
+    // name 是建议文件名的 glob（与 netMock 同方言）：* 之外都是字面量——夹具
+    // 文件名 report.csv 没有连字符，带 - 的模式（如 report-*.csv）匹配不了它
+    expect(
+      await expectTool.execute(CTX, {
+        matcher: "download",
+        args: { name: "report*.csv" },
+      }),
+    ).toContain("断言通过");
+    expect(
+      await expectTool.execute(CTX, {
+        matcher: "download",
+        args: { name: "*.pdf" },
+        timeoutMs: 300,
+      }),
+    ).toContain("断言失败");
+  });
+
+  it("act 回喂：本步有对话框被缺省取消 → 附说明与出路", async () => {
+    const harness = await openedWithClickConfirm();
+    const out = await harness.byName("uitest_act").execute(CTX, clickArgs);
+    expect(toolResultText(out)).toBe(
+      "已执行 click——出现对话框并已取消（未指定 dialog）：confirm「确定删除？」；要接受或显式取消它，带 dialog 参数重做这一步",
+    );
+  });
+
+  it("act 回喂：带 dialog 处置的不附说明", async () => {
+    const harness = await openedWithClickConfirm();
+    const out = await harness
+      .byName("uitest_act")
+      .execute(CTX, { ...clickArgs, dialog: "accept" });
+    expect(toolResultText(out)).toBe("已执行 click");
+    // 框确实进过缓冲（步骤策略处置的——decidedBy: step），不附说明不是漏记
+    expect(
+      await harness.byName("uitest_expect").execute(CTX, {
+        matcher: "dialog",
+        args: { text: "确定删除" },
+      }),
+    ).toContain("断言通过");
   });
 });

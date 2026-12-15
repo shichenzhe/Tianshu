@@ -52,14 +52,26 @@
  *   frames × maskLocators 互斥等）不再经表单模式落库。
  * - PA 批 4c Task 2（2026-12-15，契约）：schema 的 expect matcher 增 dialog /
  *   download 两个事件断言——expectArgFields 先落无参臂（穷举闭合），下拉
- *   清单 EXPECT_MATCHERS 与真字段随 Task 6 补。
+ *   清单 EXPECT_MATCHERS 与真字段由 Task 6 补齐（见下）。
+ * - PA 批 4c Task 6（2026-12-15，编辑器）：act 高级区加「对话框处理」下拉
+ *   （DialogField——缺省项删 dialog 键、accept / dismiss 写键，枚举引 core
+ *   的 ACT_DIALOGS；dialog 任何动作都可带，切换动作一律保留）；expect 的
+ *   EXPECT_MATCHERS 补齐 dialog / download（13 项）——dialog 必需 args.text
+ *   （消息包含）、download 可选 args.name（文件名 glob），两者无定位（免定位
+ *   集合在 lib/frames-usage.ts：不出定位链编辑器与所在框架区块、闸不查
+ *   frames、切过去只清不完整的 frames）。
  * 表单头 kind 图标复用 StepTimeline 的 KIND_ICON（导出化单源）。
  */
 import { useId, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { ACT_ACTIONS, serializeSteps } from "@tianshu/core/uitest/schema";
+import {
+  ACT_ACTIONS,
+  ACT_DIALOGS,
+  serializeSteps,
+} from "@tianshu/core/uitest/schema";
 import type {
+  ActDialog,
   BranchCondition,
   FramePath,
   LocatorChain,
@@ -138,7 +150,8 @@ export function makeDefaultStep(kind: UitestStep["kind"]): UitestStep {
  *  EN4 既有：title 与 text 同键 args.text；批7 R6：attr 必需收窄仅
  *  args.name——value 可选（缺省只验属性存在性，driver attr probe 同款
  *  语义——批 2「name+value 两键必填」旧约定已废）；visible/enabled/
- *  editable/checked 无参——否定态走 not 反转） */
+ *  editable/checked 无参——否定态走 not 反转；PA 批 4c：dialog 必需
+ *  args.text（消息包含），download 无必需键（args.name 可选，缺省任意） */
 const EXPECT_REQUIRED_KEYS: Partial<
   Record<ExpectStep["matcher"], readonly string[]>
 > = {
@@ -148,6 +161,7 @@ const EXPECT_REQUIRED_KEYS: Partial<
   count: ["expected"],
   title: ["text"],
   attr: ["name"],
+  dialog: ["text"],
 };
 
 /** 定位链里是否有 hint 的值字段为空（trim 后长度 0）——act 源定位链、
@@ -200,7 +214,9 @@ function frameIncompleteReason(frames: FramePath | undefined): string | null {
  * 列表（uploadFilesReason——无文件 reasonUploadFiles、文件名空
  * reasonUploadFileName、内容空 reasonUploadFileContent、内容恰为修复提示
  * 里的哨兵串 reasonUploadFileOmitted（PA 批 4b 终审修复波）；非 upload
- * 恒过）。
+ * 恒过）。PA 批 4c Task 6：expect 的 dialog 必需 args.text（缺 →
+ * reasonArg）；dialog / download 免定位、不触达 frames（免定位集合单份在
+ * lib/frames-usage.ts——不带 locators 不报 reasonLocators，闸不查 frames）。
  * 批7 R3 裁定：
  * 块 kind 卡片级（红边/尾缀消费）只查块自身不递归子步——递归归
  * firstIncompleteStep（保存闸），避免子列表编辑中整块恒红。
@@ -435,7 +451,9 @@ function withArg(
  *  及无参属性态 enabled/editable/checked，否定语义走 not 反转）。
  *  EN4 既有：title 与 text 同键（args.text）；批7 R6：attr 为 name
  *  必需 + value 可选双输入（可选输入空值经 withArg 剔除键——缺省即
- *  存在性断言语义，非批 2 旧「双键必填」约定） */
+ *  存在性断言语义，非批 2 旧「双键必填」约定）；PA 批 4c：dialog 必需
+ *  args.text（消息包含，与 text 同键），download 可选 args.name（建议文件名
+ *  的 glob，空值剔除键=任意文件） */
 function expectArgFields(
   matcher: ExpectStep["matcher"],
 ): { key: string; labelKey: string; numeric: boolean }[] {
@@ -493,9 +511,22 @@ function expectArgFields(
           numeric: false,
         },
       ];
-    // PA 批 4c Task 6 换成真字段——本任务只求穷举闭合
     case "dialog":
+      return [
+        {
+          key: "text",
+          labelKey: "uitest:editor.fieldArgDialogText",
+          numeric: false,
+        },
+      ];
     case "download":
+      return [
+        {
+          key: "name",
+          labelKey: "uitest:editor.fieldArgDownloadName",
+          numeric: false,
+        },
+      ];
     case "visible":
     case "enabled":
     case "editable":
@@ -506,9 +537,9 @@ function expectArgFields(
 
 /** 枚举 Select 选项（原始枚举值即选项文案——与 display 摘要口径一致）；
  *  批7 对齐 schema zod 枚举全集：expect 11 项（含 EN4 五属性态 attr/
- *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）。
- *  PA 批 4c Task 2 起 schema 的 expect matcher 另有 dialog / download 两项，
- *  本清单暂未跟上（Task 6 随表单字段一并补）。
+ *  title/enabled/editable/checked）、wait 5 项（含 EN4 netMock/networkidle）；
+ *  PA 批 4c Task 6 起 expect 13 项（末尾 dialog / download 两个事件断言，
+ *  序照 schema 枚举）。
  *  act 动作枚举 PA 批 4a 起改引 core 的 ACT_ACTIONS（单份） */
 const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "text",
@@ -522,6 +553,8 @@ const EXPECT_MATCHERS: ExpectStep["matcher"][] = [
   "editable",
   "checked",
   "screenshot",
+  "dialog",
+  "download",
 ];
 const WAIT_TARGETS: WaitStep["for"][] = [
   "selector",
@@ -619,6 +652,66 @@ function FramePathField<T extends { frames?: FramePath }>({
       frames={step.frames ?? []}
       onChange={(frames) => onChange(withOptionalKey(step, "frames", frames))}
     />
+  );
+}
+
+/** 「对话框处理」下拉缺省项的值（PA 批 4c）——不是枚举值：Select 的 item
+ *  值不能是空串，用 "default" 占位；步骤不带 dialog 键时下拉停在它上面 */
+const DIALOG_DEFAULT = "default";
+
+/** PA 批 4c：「对话框处理」下拉的切换产物——缺省项等于不带 dialog 键（删键，
+ *  运行期按 Playwright 缺省取消），accept / dismiss 写键（照 switchActAction
+ *  等切换函数的先例：切换逻辑独立成纯函数） */
+function withDialogChoice(step: ActStep, choice: string): ActStep {
+  if (choice === DIALOG_DEFAULT) {
+    return withOptionalKey(step, "dialog", undefined);
+  }
+  return { ...step, dialog: choice as ActDialog };
+}
+
+/** 对话框处理的三个选项：缺省项（文案走 t）+ 枚举两项（原始枚举值即文案） */
+function DialogOptions() {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <>
+      <SelectItem value={DIALOG_DEFAULT}>
+        {t("uitest:editor.fieldDialogDefault")}
+      </SelectItem>
+      {ACT_DIALOGS.map((dialog) => (
+        <SelectItem key={dialog} value={dialog}>
+          {dialog}
+        </SelectItem>
+      ))}
+    </>
+  );
+}
+
+interface DialogFieldProps {
+  step: ActStep;
+  onChange: StepSink;
+}
+
+/** 对话框处理下拉（PA 批 4c）：act 高级区——本步触发的 alert / confirm /
+ *  prompt 怎么处理。任何动作都可带（切换动作保留，见 switchActAction）。
+ *  触发器定宽：缺省项文案长、枚举值短，不定宽时这一格随选项缩放（照
+ *  locator-chain-editor 的 by 下拉给定宽的做法） */
+function DialogField({ step, onChange }: DialogFieldProps) {
+  const { t } = useTranslation(["uitest"]);
+  const uid = useId();
+  return (
+    <Field id={`${uid}-dialog`} label={t("uitest:editor.fieldDialog")}>
+      <Select
+        value={step.dialog ?? DIALOG_DEFAULT}
+        onValueChange={(choice) => onChange(withDialogChoice(step, choice))}
+      >
+        <SelectTrigger id={`${uid}-dialog`} className="w-48">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <DialogOptions />
+        </SelectContent>
+      </Select>
+    </Field>
   );
 }
 
@@ -763,6 +856,8 @@ function ActForm({
         <FramePathField step={step} onChange={onChange} />
       )}
       <AdvancedRow>
+        {/* PA 批 4c：对话框处理——任何动作都可带，不属于某个动作的专属字段 */}
+        <DialogField step={step} onChange={onChange} />
         <TimeoutField
           step={step}
           onChange={onChange}
@@ -823,11 +918,11 @@ function ExtractForm({
 /** PA 批 3：expect.matcher 切换产物——只有「切过去的形态闸不查 frames」且
  *  「frames 不完整（空层或层内空值）」时才清掉 frames，其余一律保留：
  *  定位类 ↔ screenshot 保留（带 locators 的 screenshot 是元素级截图，frames
- *  跟随 locators，闸照数据查）；切到 url / title 时完整的路径保留——断言
- *  执行面与摘要忽略它（失败步补捕与插值仍按它取 frame），切回定位类即
- *  恢复——不完整的清掉，否则区块隐藏后这段路径绕过完整度闸落库、重放才
- *  被 schema 拒收。查不查的判据单份在 lib/frames-usage
- *  （framesGuardedByGate）；args/locators 等其余键照旧不动 */
+ *  跟随 locators，闸照数据查）；切到 url / title（PA 批 4c 起连同 dialog /
+ *  download）时完整的路径保留——断言执行面与摘要忽略它（失败步补捕与插值
+ *  仍按它取 frame），切回定位类即恢复——不完整的清掉，否则区块隐藏后这段
+ *  路径绕过完整度闸落库、重放才被 schema 拒收。查不查的判据单份在
+ *  lib/frames-usage（framesGuardedByGate）；args/locators 等其余键照旧不动 */
 function switchExpectMatcher(
   step: ExpectStep,
   matcher: ExpectStep["matcher"],
@@ -835,7 +930,8 @@ function switchExpectMatcher(
   const next: ExpectStep = { ...step, matcher };
   // 切过去的形态闸查 frames：留着——不完整的会被闸拦下，切回定位类可修
   if (framesGuardedByGate(next)) return next;
-  // 闸不查（url / title、不带 locators 的 screenshot）：完整的保留，不完整的清掉
+  // 闸不查（url / title / dialog / download、不带 locators 的 screenshot）：
+  // 完整的保留，不完整的清掉
   return frameIncompleteReason(step.frames) === null
     ? next
     : withOptionalKey(next, "frames", undefined);
@@ -853,12 +949,12 @@ function ExpectForm({
   const { t } = useTranslation(["uitest"]);
   const uid = useId();
   const argFields = expectArgFields(step.matcher);
-  // 定位链编辑器与所在框架区块同进退：url / title / screenshot 三个无定位
-  // matcher 都不出（对 expect 而言「出区块」与「matcher 消费定位」并不完全
-  // 等价——带 locators 的 screenshot 消费定位但不出区块；判据单份见
-  // formShowsFrameBlock）。带 locators 的 screenshot 是元素级截图，执行面
-  // 照常消费 locators 与 frames，但表单层不为它提供这两段编辑——frames 作为
-  // 数据保留（switchExpectMatcher），要改得切回定位类 matcher
+  // 定位链编辑器与所在框架区块同进退：url / title / screenshot / dialog /
+  // download 五个无定位 matcher 都不出（对 expect 而言「出区块」与「matcher
+  // 消费定位」并不完全等价——带 locators 的 screenshot 消费定位但不出区块；
+  // 判据单份见 formShowsFrameBlock）。带 locators 的 screenshot 是元素级
+  // 截图，执行面照常消费 locators 与 frames，但表单层不为它提供这两段编辑
+  // ——frames 作为数据保留（switchExpectMatcher），要改得切回定位类 matcher
   const showsFrameBlock = formShowsFrameBlock(step);
   return (
     <>

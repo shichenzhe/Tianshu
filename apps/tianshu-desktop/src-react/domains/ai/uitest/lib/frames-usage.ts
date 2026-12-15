@@ -12,6 +12,8 @@
  * 时先 hover 框内目标再滚轮（台账 P2-6 已清偿），表单出区块、闸照查，
  * 与其余 act 动作不再有别（此前「消费但不出区块、闸不查」的不等价随之
  * 撤销）。
+ * PA 批 4c（2026-12-15）：expect 的 dialog / download 两个运行期事件断言无定位
+ * ——进免定位集合，表单区块、摘要前缀、切换去留、完整度闸四处判据随之跟上。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
 
@@ -21,13 +23,15 @@ export type FrameScopedStep = Extract<
   { kind: "act" | "extract" | "expect" | "wait" }
 >;
 
-/** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=视觉断言）：
- *  表单不为它们编辑 locators。表达的是表单层语义——screenshot 带非空定位链
- *  时是元素级截图，执行面照常消费 locators 与 frames，「执行面是否忽略
- *  frames」另由 expectFramesIgnored 判定（两者只对 url / title 重合） */
+/** 无定位 matcher（url=地址断言 / title=页面标题 / screenshot=视觉断言 /
+ *  dialog / download=PA 批 4c 的两个运行期事件断言，读事件记录面）：表单
+ *  不为它们编辑 locators。表达的是表单层语义——screenshot 带非空定位链时是
+ *  元素级截图，执行面照常消费 locators 与 frames，「执行面是否忽略 frames」
+ *  另由 expectFramesIgnored 判定（两者只对 url / title / dialog / download
+ *  重合） */
 export const LOCATOR_EXEMPT_MATCHERS: ReadonlySet<
   Extract<UitestStep, { kind: "expect" }>["matcher"]
-> = new Set(["url", "title", "screenshot"]);
+> = new Set(["url", "title", "screenshot", "dialog", "download"]);
 
 /** expect 步执行面是否忽略 frames：url/title 恒忽略；screenshot 仅无有效
  *  定位链（locators 缺省或空数组——runner elChain 取值同款判据）即全视口

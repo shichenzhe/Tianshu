@@ -28,7 +28,9 @@
  *   枚举单份、drag 目标定位链、scroll 进 frame）；PA 批 4b Task 8 追加见
  *   文件末尾 describe（upload 的文件列表与完整度、选取本机文件并入、
  *   对话框非模态下的防重入与迟到结果）；PA 批 4b 合并后补充修复（台账
- *   P3-12）追加 stepsDraftError 一组（表单模式草稿过 schema）。
+ *   P3-12）追加 stepsDraftError 一组（表单模式草稿过 schema）；PA 批 4c
+ *   Task 6 追加见文件末尾 describe（act 的对话框处理下拉、expect 的 dialog /
+ *   download 两个 matcher 的表单与完整度、四条新文案的 en-US）。
  * fireEvent 驱动（user-event 未入依赖——本批零新依赖）；Radix Select
  * 交互照 plan-item-dialog.test.tsx 先例（pointerDown 展开 + click 选项）；
  * jest-dom 同样未入依赖（toHaveTextContent 不可用）——文案断言走
@@ -736,13 +738,14 @@ describe("StepForm wait 三分支", () => {
 });
 
 /** 批7 Task 2：表单枚举与键约定对齐 schema/driver——EXPECT_MATCHERS 补至
- *  schema zod 枚举 11 项、WAIT_TARGETS 补至 5 项；attr 必需键收窄 ["name"]
- *  （R6 裁定=driver REQUIRED_ARG_KEY 同款：value 可选，缺省存在性断言——
- *  表单 value 可选输入空值保存剔键）；wait netMock 态附加 urlPattern/
- *  times 两输入（driver urlPattern 缺失快速抛错 → 完整度闸前置镜像；
- *  times 缺省 1 可选）。 */
+ *  schema zod 枚举 11 项（PA 批 4c Task 6 起随 schema 扩到 13 项：末尾
+ *  dialog / download 两个事件断言）、WAIT_TARGETS 补至 5 项；attr 必需键
+ *  收窄 ["name"]（R6 裁定=driver REQUIRED_ARG_KEY 同款：value 可选，缺省
+ *  存在性断言——表单 value 可选输入空值保存剔键）；wait netMock 态附加
+ *  urlPattern/times 两输入（driver urlPattern 缺失快速抛错 → 完整度闸前置
+ *  镜像；times 缺省 1 可选）。 */
 describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
-  it("expect matcher 选项 11 项且 DOM 序 = schema.ts expect 枚举序", async () => {
+  it("expect matcher 选项 13 项且 DOM 序 = schema.ts expect 枚举序", async () => {
     renderStepForm(makeDefaultStep("expect"));
     fireEvent.pointerDown(screen.getByLabelText("断言类型"), {
       button: 0,
@@ -751,7 +754,7 @@ describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
     });
     // fix round R1 P3-1：findAllByRole 取 DOM 序——既证在场全集也证同序
     const options = await screen.findAllByRole("option");
-    expect(options).toHaveLength(11);
+    expect(options).toHaveLength(13);
     expect(options.map((option) => option.textContent)).toEqual([
       "text",
       "visible",
@@ -764,6 +767,8 @@ describe("批7 枚举对齐：Select 选项 = schema zod 枚举全集", () => {
       "editable",
       "checked",
       "screenshot",
+      "dialog",
+      "download",
     ]);
   });
 
@@ -2324,5 +2329,231 @@ describe("StepForm upload 文件列表（PA 批 4b）", () => {
     ).toBe(
       "第 1 步不完整：有上传文件的内容是修复提示里的占位串、不是文件内容——请在会话里让 AI 保存，或把真实内容填回来",
     );
+  });
+});
+
+// PA 批 4c Task 6 追加：act 高级区的「对话框处理」下拉（缺省项删键、accept /
+// dismiss 写键、切动作保留）、expect 的 dialog / download 两个事件断言的表单
+// （参数框、免定位——不出定位链编辑器与所在框架区块）、完整度闸（dialog 必需
+// args.text、download 无参恒过、两者免定位且不触达 frames）、从定位类切到
+// dialog 时 frames 的去留照 url / title 的口径，以及四条新文案的 en-US 在场。
+describe("对话框处理与两个新 matcher（PA 批 4c）", () => {
+  const css = (selector: string) => ({ by: "css" as const, selector });
+  const clickStep = (dialog?: "accept" | "dismiss"): UitestStep => ({
+    kind: "act",
+    action: "click",
+    locators: [css("#del")],
+    ...(dialog !== undefined ? { dialog } : {}),
+  });
+  /** 展开 Radix Select 取各选项文本（DOM 序）——与 selectOption 同款展开手势 */
+  async function optionTexts(trigger: HTMLElement) {
+    fireEvent.pointerDown(trigger, {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    const options = await screen.findAllByRole("option");
+    return options.map((option) => option.textContent);
+  }
+  /** 最新产物的 args（受控装配恒回灌 expect 步——非 expect 即装配有误） */
+  function argsOf(step: UitestStep) {
+    if (step.kind !== "expect") throw new Error("expected expect step");
+    return step.args;
+  }
+
+  it("matcher=dialog：出『对话框消息包含』文本框，不出定位链编辑器与所在框架区块", () => {
+    renderStepForm({ kind: "expect", matcher: "dialog", args: {} });
+    expect(screen.getByLabelText("对话框消息包含")).toBeTruthy();
+    expect(screen.queryAllByTestId("locator-chain-editor")).toHaveLength(0);
+    expect(screen.queryByText("所在框架")).toBeNull();
+  });
+
+  it("matcher=download：出可选的文件名框；填了落 args.name、清空删键", () => {
+    const { last } = renderStepForm({
+      kind: "expect",
+      matcher: "download",
+      args: {},
+    });
+    fireEvent.change(screen.getByLabelText("文件名匹配（可选）"), {
+      target: { value: "*.csv" },
+    });
+    expect(last()).toEqual({
+      kind: "expect",
+      matcher: "download",
+      args: { name: "*.csv" },
+    });
+    fireEvent.change(screen.getByLabelText("文件名匹配（可选）"), {
+      target: { value: "" },
+    });
+    expect(last()).toEqual({ kind: "expect", matcher: "download", args: {} });
+    // 删的是键，不是留下 name: undefined（toEqual 分不出两者）
+    expect(argsOf(last())).not.toHaveProperty("name");
+  });
+
+  it("完整度：dialog 缺 args.text → reasonArg；download 无参恒过；两个 matcher 不带 locators 不报 reasonLocators", () => {
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "dialog", args: {} }),
+    ).toBe("reasonArg");
+    // 填了才完整——闸不是对 dialog 恒红
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "dialog",
+        args: { text: "确定删除" },
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({ kind: "expect", matcher: "download", args: {} }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "download",
+        args: { name: "*.csv" },
+      }),
+    ).toBeNull();
+    // 免定位：locators 缺席与空数组（外部数据）都不报缺定位
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "dialog",
+        locators: [],
+        args: { text: "确定删除" },
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "download",
+        locators: [],
+        args: {},
+      }),
+    ).toBeNull();
+    // 不触达 frames：带着不完整的 frames 也不留红（表单不为它们出区块）
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "dialog",
+        frames: [[]],
+        args: { text: "确定删除" },
+      }),
+    ).toBeNull();
+    expect(
+      stepIncompleteReason({
+        kind: "expect",
+        matcher: "download",
+        frames: [[]],
+        args: {},
+      }),
+    ).toBeNull();
+  });
+
+  it("act 高级区出『对话框处理』下拉：三项", async () => {
+    renderStepForm(clickStep());
+    // 不带 dialog 的步骤：下拉停在缺省项
+    expect(screen.getByLabelText("对话框处理").textContent).toBe(
+      "缺省（出现即取消）",
+    );
+    expect(await optionTexts(screen.getByLabelText("对话框处理"))).toEqual([
+      "缺省（出现即取消）",
+      "accept",
+      "dismiss",
+    ]);
+  });
+
+  it('选 accept → dialog: "accept"；选回缺省 → 删键', async () => {
+    const { last } = renderStepForm(clickStep());
+    await selectOption(screen.getByLabelText("对话框处理"), "accept");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#del")],
+      dialog: "accept",
+    });
+    expect(screen.getByLabelText("对话框处理").textContent).toBe("accept");
+    await selectOption(
+      screen.getByLabelText("对话框处理"),
+      "缺省（出现即取消）",
+    );
+    expect(last()).toEqual({
+      kind: "act",
+      action: "click",
+      locators: [css("#del")],
+    });
+    // 删的是键，不是留下 dialog: undefined（toEqual 分不出两者）
+    expect(last()).not.toHaveProperty("dialog");
+  });
+
+  it("切换动作保留 dialog", async () => {
+    const { last } = renderStepForm(clickStep("accept"));
+    await selectOption(screen.getByLabelText("动作"), "hover");
+    expect(last()).toEqual({
+      kind: "act",
+      action: "hover",
+      locators: [css("#del")],
+      dialog: "accept",
+    });
+  });
+
+  it("从定位类切到 dialog：完整的 frames 保留、不完整的清掉", async () => {
+    const complete = renderStepForm({
+      kind: "expect",
+      matcher: "visible",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    await selectOption(screen.getByLabelText("断言类型"), "dialog");
+    expect(complete.last()).toEqual({
+      kind: "expect",
+      matcher: "dialog",
+      locators: [css("#n")],
+      args: {},
+      frames: [[css("#outer")]],
+    });
+    // 不完整的 frames（层内值空 / 空层）切过去就清掉——区块不出，留着就绕过完整度闸
+    const incomplete: FramePath[] = [[[css("")]], [[css("#outer")], []]];
+    for (const frames of incomplete) {
+      cleanup();
+      const { last } = renderStepForm({
+        kind: "expect",
+        matcher: "visible",
+        locators: [css("#n")],
+        args: {},
+        frames,
+      });
+      await selectOption(screen.getByLabelText("断言类型"), "dialog");
+      expect(last(), JSON.stringify(frames)).toEqual({
+        kind: "expect",
+        matcher: "dialog",
+        locators: [css("#n")],
+        args: {},
+      });
+      // 删的是键，不是留下 frames: undefined
+      expect(last()).not.toHaveProperty("frames");
+    }
+  });
+
+  it("en-US 下四个新键有文案", async () => {
+    try {
+      await i18n.changeLanguage("en-US");
+      renderStepForm(clickStep("accept"));
+      expect(screen.getByLabelText("Dialog handling")).toBeTruthy();
+      expect(screen.getByLabelText("Dialog handling").textContent).toBe(
+        "accept",
+      );
+      expect(
+        await optionTexts(screen.getByLabelText("Dialog handling")),
+      ).toEqual(["Default (dismiss)", "accept", "dismiss"]);
+      cleanup();
+      renderStepForm({ kind: "expect", matcher: "dialog", args: {} });
+      expect(screen.getByLabelText("Dialog message contains")).toBeTruthy();
+      cleanup();
+      renderStepForm({ kind: "expect", matcher: "download", args: {} });
+      expect(screen.getByLabelText("Filename pattern (optional)")).toBeTruthy();
+    } finally {
+      cleanup();
+      await i18n.changeLanguage("zh-CN");
+    }
   });
 });

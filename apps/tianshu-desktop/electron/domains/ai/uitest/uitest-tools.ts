@@ -69,8 +69,15 @@
  *   每次调用装配（旧做法每次往页面挂 3 个不再摘除的网络监听）；
  * - PA 批 4c（Task 5，2026-12-15）：act 增 dialog（本步触发的对话框的处置
  *   方式，步骤键序在 files 之后、value 之前）；本步有对话框被缺省取消时
- *   回喂附说明与出路（actDialogNote）；expect 开放 dialog / download 两个
+ *   回喂附说明与出路（dialogNoteSince）；expect 开放 dialog / download 两个
  *   事件 matcher（读常驻驱动的事件缓冲——语义是本次会话页存活期内出现过）；
+ * - PA 批 4c 终审修复波（2026-12-16）：会话侧迟到的对话框——动作返回之后才
+ *   弹、被缺省取消的框（接口预检后才弹的确认框、定时器、uitest_open 加载期间
+ *   弹的框）此前落在两次取 mark 之间、永不上报；现在每个常驻驱动条目带一个
+ *   回喂游标（已回喂到的对话框序号 fedSeq），uitest_act / uitest_expect /
+ *   uitest_snapshot 三处取用（dialogNoteSince）：回喂末尾附「上一步之后」的
+ *   迟到提示、游标推到缓冲末条——每个框只报一次；act 失败的回喂只带迟到
+ *   提示（本步期间的留给下一次），「断言执行失败」那条不取用；
  * - uitest_har（工程版批 3 EN10 情报侧）：caseId 经 getCase(userId)
  *   归属预检（final review P2-1——多账号数据根隔离面），列/读批 2 HAR
  *   录制产物（<harDir>/<caseId>/<ts>.har）供会话 LLM 提炼 netMocks 草案
@@ -112,7 +119,8 @@ import {
   assertOmittedUploadsKept,
   backfillOmittedUploads,
   baselineFileName,
-  describeDismissedDialogs,
+  dialogMarkOf,
+  dismissedDialogsSince,
   FRAME_PATH_MAX_DEPTH,
   firstMatchedLocator,
   frameKeyOfRef,
@@ -908,15 +916,39 @@ function actDoneMessage(
     : `已执行 ${action}（${ends.join(" → ")}）`;
 }
 
-/** act 回喂的对话框提示（PA 批 4c Task 5）：mark 是本步执行前的缓冲条数，
- *  之后有被缺省取消的对话框即附说明与出路（带 dialog 重做这一步）；没有、
- *  或都是本步 dialog 策略处置的返回空串——不带 dialog 的回喂逐字不变 */
-function actDialogNote(driver: UitestDriver, mark: number): string {
-  const dismissed = describeDismissedDialogs(driver.dialogs?.() ?? [], mark);
+/** 会话的常驻驱动条目（PA 批 4c；终审修复波 2026-12-16 加游标）：driver
+ *  之外带一个回喂游标 fedSeq——已回喂到的对话框序号（缓冲末条的 seq；新驱动
+ *  为 0），uitest_act / uitest_expect / uitest_snapshot 的回喂以它为起点结清
+ *  「上一步之后才弹的框」，随 sessionDrivers 的条目生灭 */
+interface SessionDriver {
+  page: PlaywrightPageLike;
+  driver: UitestDriver;
+  fedSeq: number;
+}
+
+/** 回喂里的对话框提示（PA 批 4c 终审修复波；三个工具共用一份）：自回喂游标
+ *  以来被缺省取消的对话框 → 「——{lead}出现对话框并已取消（未指定 dialog）：
+ *  …；要接受或显式取消它，带 dialog 参数重做{redo}」，并把游标推到缓冲末条
+ *  （取用即结清——每个框只报一次）；没有 → 空串。迟到提示的 lead 点明「上一步
+ *  之后」、redo 是「触发它的那一步」；act 本步的提示不带 lead（文案与 PA 批
+ *  4c Task 5 起逐字一致——此时游标就是本步执行前的缓冲末条）、redo 是
+ *  「这一步」 */
+function dialogNoteSince(
+  entry: SessionDriver,
+  lead: string,
+  redo: string,
+): string {
+  const dismissed = dismissedDialogsSince(entry.driver, entry.fedSeq, lead);
+  entry.fedSeq = dialogMarkOf(entry.driver) ?? 0;
   return dismissed === undefined
     ? ""
-    : `——${dismissed}；要接受或显式取消它，带 dialog 参数重做这一步`;
+    : `——${dismissed}；要接受或显式取消它，带 dialog 参数重做${redo}`;
 }
+
+/** 迟到提示：上一步返回之后才弹、被缺省取消的框（动作在执行时够不着它——
+ *  接口预检后才弹的确认框、定时器、uitest_open 加载期间弹的框） */
+const lateDialogNote = (entry: SessionDriver): string =>
+  dialogNoteSince(entry, "上一步之后", "触发它的那一步");
 
 export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   const { host, repo } = deps;
@@ -930,22 +962,23 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
   /** 会话 → 常驻驱动（PA 批 4c，spec §9）：uitest_open 之后为该会话建一次
    *  驱动，close 或重开时失效——每次调用新建的旧做法每次往页面挂 3 个不再
    *  摘除的网络监听 */
-  const sessionDrivers = new Map<
-    number,
-    { page: PlaywrightPageLike; driver: UitestDriver }
-  >();
+  const sessionDrivers = new Map<number, SessionDriver>();
 
-  /** 会话的常驻驱动：缓存里的页面对象与 page 是同一个就复用，否则新建并
-   *  写入缓存（重开换了页，驱动跟着换） */
+  /** 会话的常驻驱动条目：缓存里的页面对象与 page 是同一个就复用，否则新建
+   *  并写入缓存（重开换了页，驱动跟着换——回喂游标从 0 重新数） */
   function driverFor(
     sessionId: number,
     page: PlaywrightPageLike,
-  ): UitestDriver {
+  ): SessionDriver {
     const cached = sessionDrivers.get(sessionId);
-    if (cached && cached.page === page) return cached.driver;
-    const driver = makePlaywrightDriver(page);
-    sessionDrivers.set(sessionId, { page, driver });
-    return driver;
+    if (cached && cached.page === page) return cached;
+    const entry: SessionDriver = {
+      page,
+      driver: makePlaywrightDriver(page),
+      fedSeq: 0,
+    };
+    sessionDrivers.set(sessionId, entry);
+    return entry;
   }
 
   type SessionResolution =
@@ -954,6 +987,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         sessionId: number;
         page: PlaywrightPageLike;
         driver: UitestDriver;
+        /** 回喂游标的宿主（dialogNoteSince 就地推进 fedSeq） */
+        entry: SessionDriver;
       }
     | { ok: false; result: ReturnType<typeof fail> };
 
@@ -963,11 +998,13 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
     }
     const session = host.forSession(ctx.sessionId);
     if (!session) return { ok: false, result: fail(NO_SESSION) };
+    const entry = driverFor(ctx.sessionId, session.page);
     return {
       ok: true,
       sessionId: ctx.sessionId,
       page: session.page,
-      driver: driverFor(ctx.sessionId, session.page),
+      driver: entry.driver,
+      entry,
     };
   }
 
@@ -1211,7 +1248,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           ? upsertAriaTable(ariaTable.get(s.sessionId), annotated.elements)
           : annotated.elements,
       );
-      return buildSnapshotFeed(raw, annotated.legend);
+      // 迟到的对话框（上一步返回之后才弹、被缺省取消的）在回喂末尾另起一行
+      // 报一次——不接在 aria 行尾（回喂里的行是给模型按 ref 引用的）
+      const feed = buildSnapshotFeed(raw, annotated.legend);
+      const late = lateDialogNote(s.entry);
+      return late === "" ? feed : `${feed}\n${late}`;
     },
   };
 
@@ -1223,7 +1264,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "；ref 在 iframe 内时自动带上其 frame 路径（保存用例时落为 frames）" +
       "；drag 须给 to 或 toRef（目标与源须在同一 frame）" +
       "；upload 须给 files（文件内容内联给出——文本放 content，二进制放 base64 并置 contentBase64=true；不读本机文件）" +
-      "；会弹确认框的点击带 dialog",
+      "；会弹对话框的动作带 dialog（任何动作都可以带，如 press 回车提交表单触发的确认框）" +
+      "；不带 dialog 而被取消的对话框会在回喂里说明；动作返回之后才弹的框在下一次回喂里说明",
     parameters: z.object({
       action: z.enum(ACT_ACTIONS),
       ref: z.string().optional().describe("快照元素 ref（如 e12）"),
@@ -1252,7 +1294,7 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .enum(ACT_DIALOGS)
         .optional()
         .describe(
-          "本步触发的 alert / confirm / prompt 的处理方式：accept 接受、dismiss 取消；不给则按缺省取消",
+          "本步触发的 alert / confirm / prompt 的处理方式：accept 接受、dismiss 取消；不给则按缺省取消；本步结束后 10 秒内弹出的框同样按它处理；prompt 被接受时输入的是空串（拿不到默认值）",
         ),
     }),
     kind: "write",
@@ -1284,27 +1326,34 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       const target = dragTargetOf(s.sessionId, args, frames);
       if (!target.ok) return target.result;
       const step = buildActStep(args, locators, frames, target.to);
-      // 本步之前的缓冲条数：回喂提示只看本步执行期间新出现的对话框
-      const dialogMark = s.driver.dialogs?.().length ?? 0;
+      // 取 mark 的同一同步段（中间不得有 await）：先把上一步返回之后才弹的框
+      // 结清成迟到提示——游标推到缓冲末条，此刻的游标即本步的 mark（步后的
+      // dialogNoteSince 以它为起点取本步的提示）
+      const late = lateDialogNote(s.entry);
       try {
         await s.driver.act(step);
       } catch (cause) {
         // 后缀按「按 ref / 直供」与「元素带非空 frames / 不带」取文案（见
         // actFailureSuffix）；源按 ref 的 drag 而驱动报目标未命中时换成
-        // 目标后缀（actFailureSuffixFor）
+        // 目标后缀（actFailureSuffixFor）。本步期间被缺省取消的框不提——
+        // 游标停在本步之前，下一次回喂以「上一步之后」报出
         return fail(
           `动作 ${args.action} 失败: ${describeCause(cause)}` +
             actFailureSuffixFor(
               args.ref !== undefined,
               frames !== undefined,
               cause,
-            ),
+            ) +
+            late,
         );
       }
       recordStep(s.sessionId, step);
+      // 本步提示：游标此刻就是本步执行前的缓冲末条（即本步的 mark），取用后
+      // 游标再推到缓冲末条
       return (
         actDoneMessage(args.action, args.ref, args.toRef) +
-        actDialogNote(s.driver, dialogMark)
+        late +
+        dialogNoteSince(s.entry, "", "这一步")
       );
     },
   };
@@ -1357,7 +1406,8 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       "确定性断言（自动等待重试至 timeoutMs）；返回结构化 pass/fail 文本（含 diff），不抛错。" +
       "断元素不存在：count + {expected: 0}，或 matcher:visible + not:true。" +
       "args 必需键：text→{text}、url→{contains}、value→{value}、count→{expected}；visible 无参" +
-      "；dialog→{text}（对话框消息包含；语义是本次会话页存活期内出现过）、download 可选 {name}（建议文件名的 glob，缺省任意；语义是本次会话页存活期内出现过匹配的下载）",
+      "；dialog→{text}（对话框消息包含）、download 可选 {name}（建议文件名的 glob，缺省任意；只认 * 与 **，* 不跨 /，没有 ?，其余字符按字面）" +
+      "；两个事件 matcher 的语义是本次会话页存活期内出现过匹配的即恒通过，不区分哪一步触发",
     parameters: z.object({
       // R42：枚举显式列举不含 screenshot——会话内无基线语义（会话内存证走
       // uitest_screenshot；视觉断言经 save_case 显式 steps 进入重放面）
@@ -1377,7 +1427,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
         .describe("反转断言语义（visible+not=断不可见；count+not=断数量不等）"),
       locators: locatorChainSchema.optional(),
       frames: framePathToolSchema.describe(FRAMES_PARAM_DESCRIPTION),
-      timeoutMs: z.number().optional(),
+      timeoutMs: z
+        .number()
+        .optional()
+        .describe(
+          "自动等待的上限毫秒数，缺省 30000；not: true 的断言要等满才判",
+        ),
     }),
     kind: "read",
     execute: async (ctx, args) => {
@@ -1402,12 +1457,15 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
       // not 反转在工具层（在线直断不走 runner；diff 仍描述正向匹配）
       const passed = args.not === true ? !checked.passed : checked.passed;
       recordStep(s.sessionId, step);
+      // 通过、失败两条回喂的末尾结清上一步返回之后才弹的框（「断言执行失败」
+      // 那条受控失败不取用——留给下一次回喂）
+      const late = lateDialogNote(s.entry);
       if (passed) {
-        return `断言通过${args.not === true ? "（not 反转）" : ""}`;
+        return `断言通过${args.not === true ? "（not 反转）" : ""}${late}`;
       }
       return `断言失败${args.not === true ? "（not 反转）" : ""}：${
         checked.diff || "driver 未提供 diff"
-      }`;
+      }${late}`;
     },
   };
 

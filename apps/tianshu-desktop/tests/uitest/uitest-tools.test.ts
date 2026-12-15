@@ -50,6 +50,12 @@
  * 回喂的缺省取消提示（带 dialog 处置的不附）、uitest_expect 开放 dialog /
  * download 两个 matcher，7 条新用例；事件表助手 pageWithEvents 提到模块
  * 级，网络摘要三条既有用例的内联事件表改调它（不改断言）。
+ * PA 批 4c 终审修复波（2026-12-16）：迟到的对话框——每个常驻驱动配一个回喂
+ * 游标，动作返回之后才弹的框在 uitest_act / uitest_expect / uitest_snapshot
+ * 的下一次回喂里报一次（每个框只报一次），6 条新用例；给模型读的说明订正
+ * （任何动作可带 dialog、事件 matcher 的语义与 glob 方言、timeoutMs，钉
+ * 1 条）；重复脚手架（css / clickArgs / 开页装配 / 带 on 面的替身页）收编到
+ * 模块级。
  */
 import {
   existsSync,
@@ -348,19 +354,20 @@ function makeFramePage(snapshot: string) {
   });
 }
 
-/** 给替身页挂 on 面：handler 登记进表，emit 触发——网络摘要用例与对话框 /
- *  下载用例共用这一份 */
+/** 给替身页挂 on 面：handler 登记进表，emit 触发——网络摘要用例、常驻驱动的
+ *  监听计数与对话框 / 下载用例共用这一份（on 是 spy，calls 的条数即「往页面
+ *  挂了几次监听」） */
 function pageWithEvents(page: PageMock = makePage()) {
   const handlers = new Map<string, Array<(arg: unknown) => void>>();
-  Object.assign(page, {
-    on: vi.fn((event: string, handler: (arg: unknown) => void) => {
-      const list = handlers.get(event) ?? [];
-      list.push(handler);
-      handlers.set(event, list);
-    }),
+  const on = vi.fn((event: string, handler: (arg: unknown) => void) => {
+    const list = handlers.get(event) ?? [];
+    list.push(handler);
+    handlers.set(event, list);
   });
+  Object.assign(page, { on });
   return {
     page,
+    on,
     handlers,
     emit: (event: string, arg: unknown) => {
       for (const h of handlers.get(event) ?? []) h(arg);
@@ -373,6 +380,20 @@ const fakeDialog = (type: string, message: string) => ({
   accept: async () => {},
   dismiss: async () => {},
 });
+/** css 直供的定位链（upload / 常驻驱动 / 对话框用例共用；PA 批 4c 终审修复波
+ *  提到模块级——此前两份） */
+const css = (selector: string) => [{ by: "css" as const, selector }];
+/** 不带 dialog 的点击入参（常驻驱动与对话框用例共用；此前两份） */
+const clickArgs = { action: "click", locators: css("#go") };
+/** 开过页的装配（uitest_act / uitest_expect / uitest_snapshot 要有活跃会话
+ *  页）：给 page 即用它做会话页，缺省用 makeHarness 的缺省页 */
+async function opened(page?: PageMock) {
+  const harness = makeHarness(page ? { page } : {});
+  await harness
+    .byName("uitest_open")
+    .execute(CTX, { url: "https://example.com/" });
+  return harness;
+}
 
 let tmpRoot: string;
 
@@ -463,6 +484,31 @@ describe("工具面形状：9 工具名与 kind 逐字（spec §5 表 + 批 3 EN
     const save = byName("uitest_save_case");
     expect(save.description).toContain("照抄哨兵");
     expect(save.description).toContain("从既有用例回填");
+  });
+
+  it("PA 批 4c 终审修复波：给模型读的说明——任何动作可带 dialog 与迟到框的回喂、dialog 的留驻窗与 prompt 空串、事件 matcher 的语义与 glob 方言、timeoutMs", () => {
+    const { byName } = makeHarness();
+    const act = byName("uitest_act");
+    expect(act.description).not.toContain("会弹确认框的点击");
+    expect(act.description).toContain("任何动作都可以带");
+    expect(act.description).toContain("动作返回之后才弹的框在下一次回喂里说明");
+    const actParams = act.parameters as {
+      shape: Record<string, { description?: string }>;
+    };
+    expect(actParams.shape.dialog.description).toContain(
+      "本步结束后 10 秒内弹出的框同样按它处理",
+    );
+    expect(actParams.shape.dialog.description).toContain("输入的是空串");
+    const expectTool = byName("uitest_expect");
+    expect(expectTool.description).toContain("不区分哪一步触发");
+    expect(expectTool.description).toContain("只认 * 与 **，* 不跨 /，没有 ?");
+    const expectParams = expectTool.parameters as {
+      shape: Record<string, { description?: string }>;
+    };
+    expect(expectParams.shape.timeoutMs.description).toContain("缺省 30000");
+    expect(expectParams.shape.timeoutMs.description).toContain(
+      "not: true 的断言要等满才判",
+    );
   });
 });
 
@@ -3553,19 +3599,9 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
     },
     { name: "p.png", buffer: Buffer.from([137, 80, 78, 71]) },
   ];
-  const css = (selector: string) => [{ by: "css" as const, selector }];
-
-  /** 开过页的装配（uitest_act 要有活跃会话页） */
-  async function openedHarness() {
-    const harness = makeHarness();
-    await harness
-      .byName("uitest_open")
-      .execute(CTX, { url: "https://example.com/" });
-    return harness;
-  }
 
   it("upload 直供 locators + files → setInputFiles 收到解码后的 payload", async () => {
-    const harness = await openedHarness();
+    const harness = await opened();
     const out = await harness
       .byName("uitest_act")
       .execute(CTX, { action: "upload", locators: css("#files"), files });
@@ -3576,7 +3612,7 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
   });
 
   it("upload 按 ref + files → 落在 role 定位上，回喂带 ref", async () => {
-    const harness = await openedHarness();
+    const harness = await opened();
     await harness.byName("uitest_snapshot").execute(CTX, {});
     const out = await harness
       .byName("uitest_act")
@@ -3590,7 +3626,7 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
   });
 
   it("upload 不带 files → fail『upload 需要 files…』；click 带 files → fail『只有 upload 动作可以使用 files』；都没执行", async () => {
-    const harness = await openedHarness();
+    const harness = await opened();
     const act = harness.byName("uitest_act");
     const missing = await act.execute(CTX, {
       action: "upload",
@@ -3642,7 +3678,7 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
   });
 
   it("files 含省略哨兵 → fail 指名第几个文件；未执行、不进轨迹", async () => {
-    const harness = await openedHarness();
+    const harness = await opened();
     await harness
       .byName("uitest_act")
       .execute(CTX, { action: "click", locators: css("#go") });
@@ -3671,7 +3707,7 @@ describe("PA 批 4b：uitest_act 的 upload", () => {
   });
 
   it("轨迹里的 upload 步带 files", async () => {
-    const harness = await openedHarness();
+    const harness = await opened();
     // value / timeoutMs 与 upload 无关，带上只为钉键序（files 须排在两者之前）
     await harness.byName("uitest_act").execute(CTX, {
       action: "upload",
@@ -4121,20 +4157,8 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
 // PA 批 4c Task 1 追加：会话级常驻驱动——同一会话页只装配一次驱动（此前每次
 // 工具调用都新建一个，每次往页面上挂 3 个不再摘除的网络监听）；close 与重开作废。
 describe("会话级常驻驱动（PA 批 4c）", () => {
-  const clickArgs = {
-    action: "click",
-    locators: [{ by: "css", selector: "#go" }],
-  };
-  /** 带 on 面的替身页：on 是 spy，计数即「往页面挂了几次监听」 */
-  function pageWithOn() {
-    const page = makePage();
-    const on = vi.fn();
-    Object.assign(page, { on });
-    return { page, on };
-  }
-
   it("uitest_open 打开即建一次驱动；其后的调用不再往页面挂监听", async () => {
-    const { page, on } = pageWithOn();
+    const { page, on } = pageWithEvents();
     const harness = makeHarness({ page });
     await harness
       .byName("uitest_open")
@@ -4158,7 +4182,7 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
   });
 
   it("close 作废：关掉之后即使宿主仍报有会话页，下一次调用重建驱动", async () => {
-    const { page, on } = pageWithOn();
+    const { page, on } = pageWithEvents();
     const harness = makeHarness({ page });
     // 宿主替身的 closeSession 是空操作、forSession 照旧报有会话页——缓存若不
     // 随 close 作废，下一次调用会继续复用旧页面上的驱动（不再挂监听）
@@ -4172,8 +4196,8 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
   });
 
   it("重开换页 → 驱动跟着换，不复用旧页面上的那一个", async () => {
-    const first = pageWithOn();
-    const second = pageWithOn();
+    const first = pageWithEvents();
+    const second = pageWithEvents();
     const harness = makeHarness({ page: first.page });
     let current = first.page;
     harness.hostMock.forSession.mockImplementation(() => ({ page: current }));
@@ -4198,18 +4222,6 @@ describe("会话级常驻驱动（PA 批 4c）", () => {
 // 与回喂提示、uitest_expect 开放 dialog / download 两个事件 matcher。缓冲按会话
 // 累积（前面的动作留下的记录留在缓冲里），每条用例用自己的替身页与装配。
 describe("对话框与下载的会话工具面（PA 批 4c）", () => {
-  const css = (selector: string) => [{ by: "css" as const, selector }];
-  const clickArgs = { action: "click", locators: css("#go") };
-
-  /** 开过页的装配（uitest_act / uitest_expect 要有活跃会话页） */
-  async function opened(page?: PageMock) {
-    const harness = makeHarness(page ? { page } : {});
-    await harness
-      .byName("uitest_open")
-      .execute(CTX, { url: "https://example.com/" });
-    return harness;
-  }
-
   /** 点击即弹确认框的装配：事件面在场，click 时 emit 一个 confirm */
   async function openedWithClickConfirm() {
     const events = pageWithEvents();
@@ -4379,5 +4391,141 @@ describe("对话框与下载的会话工具面（PA 批 4c）", () => {
         args: { text: "确定删除" },
       }),
     ).toContain("断言通过");
+  });
+});
+
+// PA 批 4c 终审修复波（2026-12-16）：会话侧「动作返回之后才弹的框」的回喂——
+// 每个常驻驱动配一个回喂游标（已回喂到的对话框序号），uitest_act / uitest_expect
+// / uitest_snapshot 三处把游标之后被缺省取消的框结清（措辞「上一步之后」），
+// 每个框只报一次；页面加载期间弹的框由游标初值 0 覆盖、在下一次回喂里报一次。
+describe("迟到的对话框：动作返回之后才弹的框在下一次回喂里报一次（PA 批 4c 终审修复波）", () => {
+  /** 迟到提示全文（type / message 是缓冲里那个框的） */
+  const lateNote = (type: string, message: string) =>
+    `——上一步之后出现对话框并已取消（未指定 dialog）：${type}「${message}」；要接受或显式取消它，带 dialog 参数重做触发它的那一步`;
+  /** act 本步的提示全文（文案与 PA 批 4c Task 5 起逐字一致） */
+  const STEP_NOTE =
+    "——出现对话框并已取消（未指定 dialog）：confirm「确定删除？」；要接受或显式取消它，带 dialog 参数重做这一步";
+
+  it("动作返回之后才到的对话框：下一次回喂里报一次（再拍不带）", async () => {
+    const events = pageWithEvents(makePage({ ariaSnapshot: ARIA_SAMPLE }));
+    const harness = await opened(events.page);
+    // 点击本身不弹框——回喂逐字不变
+    expect(
+      toolResultText(
+        await harness.byName("uitest_act").execute(CTX, clickArgs),
+      ),
+    ).toBe("已执行 click");
+    // 动作返回之后页面才弹框（接口预检后才弹的确认框、定时器）——被缺省取消、
+    // 记进缓冲；下一次回喂（这里拍快照）把它报出来，另起一行
+    events.emit("dialog", fakeDialog("confirm", "迟到的确认"));
+    const first = toolResultText(
+      await harness.byName("uitest_snapshot").execute(CTX, {}),
+    );
+    expect(first).toBe(`${ARIA_SAMPLE}\n${lateNote("confirm", "迟到的确认")}`);
+    // 每个框只报一次
+    expect(
+      toolResultText(await harness.byName("uitest_snapshot").execute(CTX, {})),
+    ).toBe(ARIA_SAMPLE);
+  });
+
+  it("act 的回喂：先报上一步之后到的框，再报本步的", async () => {
+    const events = pageWithEvents();
+    const harness = await opened(events.page);
+    harness.page.cssLocator.click.mockImplementation(async () => {});
+    await harness.byName("uitest_act").execute(CTX, clickArgs);
+    // 两次点击之间弹的框（被缺省取消）与第二次点击自己同步弹的框各一个
+    events.emit("dialog", fakeDialog("confirm", "迟到的确认"));
+    harness.page.cssLocator.click.mockImplementation(async () => {
+      events.emit("dialog", fakeDialog("confirm", "确定删除？"));
+    });
+    const out = toolResultText(
+      await harness.byName("uitest_act").execute(CTX, clickArgs),
+    );
+    expect(out).toBe(
+      `已执行 click${lateNote("confirm", "迟到的确认")}${STEP_NOTE}`,
+    );
+  });
+
+  it("act 失败的回喂也带上一步之后到的框；本步期间被缺省取消的框留给下一次", async () => {
+    const events = pageWithEvents();
+    const harness = await opened(events.page);
+    harness.page.cssLocator.click.mockImplementation(async () => {});
+    await harness.byName("uitest_act").execute(CTX, clickArgs);
+    events.emit("dialog", fakeDialog("confirm", "迟到的确认"));
+    // 这一步自己：点击期间弹一个框（被缺省取消）后动作失败
+    harness.page.cssLocator.click.mockImplementation(async () => {
+      events.emit("dialog", fakeDialog("alert", "本步的"));
+      throw new Error("元素不可点击");
+    });
+    const result = await harness.byName("uitest_act").execute(CTX, clickArgs);
+    const out = toolResultText(result);
+    expect(isToolError(result), out).toBe(true);
+    // 失败文案（错误臂由 toolResultText 补「错误:」前缀）在前、迟到提示在后
+    expect(out).toBe(
+      `错误: 动作 click 失败: 元素不可点击——页面可能已变化，请重新 uitest_snapshot${lateNote("confirm", "迟到的确认")}`,
+    );
+    // 本步期间的那个框在失败回喂里不提——下一次回喂以「上一步之后」报出
+    expect(
+      toolResultText(await harness.byName("uitest_snapshot").execute(CTX, {})),
+    ).toContain(lateNote("alert", "本步的"));
+  });
+
+  it("页面加载即弹的框：第一次回喂里报一次（第二次不带）", async () => {
+    const events = pageWithEvents();
+    // 驱动在导航之前就建好——加载期间弹的框进得来缓冲
+    events.page.goto.mockImplementation(async () => {
+      events.emit("dialog", fakeDialog("alert", "欢迎"));
+    });
+    const { byName } = await opened(events.page);
+    const first = toolResultText(
+      await byName("uitest_snapshot").execute(CTX, {}),
+    );
+    expect(first).toContain(lateNote("alert", "欢迎"));
+    expect(
+      toolResultText(await byName("uitest_snapshot").execute(CTX, {})),
+    ).not.toContain("上一步之后");
+  });
+
+  it("uitest_expect 通过与失败两条回喂都带迟到提示", async () => {
+    const events = pageWithEvents(makePage({ bodyText: "登录成功" }));
+    const harness = await opened(events.page);
+    const expectTool = harness.byName("uitest_expect");
+    events.emit("dialog", fakeDialog("confirm", "迟到的确认"));
+    expect(
+      toolResultText(
+        await expectTool.execute(CTX, {
+          matcher: "text",
+          args: { text: "登录成功" },
+        }),
+      ),
+    ).toBe(`断言通过${lateNote("confirm", "迟到的确认")}`);
+    events.emit("dialog", fakeDialog("alert", "又迟到的"));
+    const miss = toolResultText(
+      await expectTool.execute(CTX, {
+        matcher: "text",
+        args: { text: "不存在" },
+        timeoutMs: 300,
+      }),
+    );
+    expect(miss).toMatch(
+      new RegExp(`^断言失败：.+${lateNote("alert", "又迟到的")}$`),
+    );
+  });
+
+  it("断言执行失败那条回喂不取用迟到提示——留给下一次回喂", async () => {
+    const events = pageWithEvents();
+    const harness = await opened(events.page);
+    events.emit("dialog", fakeDialog("confirm", "迟到的确认"));
+    // 驱动 expect 抛错的受控失败（dialog 的 args.text 空白串在预检快速抛错）
+    const result = await harness
+      .byName("uitest_expect")
+      .execute(CTX, { matcher: "dialog", args: { text: "  " } });
+    const out = toolResultText(result);
+    expect(isToolError(result), out).toBe(true);
+    expect(out).toContain("断言执行失败");
+    expect(out).not.toContain("上一步之后");
+    expect(
+      toolResultText(await harness.byName("uitest_snapshot").execute(CTX, {})),
+    ).toContain(lateNote("confirm", "迟到的确认"));
   });
 });

@@ -478,7 +478,7 @@ git commit -m "docs(uitest): 录制器补充修复 Task 3——spec 补充修复
 - `CLAUDE.md` :236 的 `capture-script.ts` 括号里补「只有 `<select>` 上抛 `change`、`<select>` 的 `input` 不上抛（PA 批 5 补充修复）」；:40 的「路径 A–R 十八条」改成「路径 A–S 十九条」并补上路径 S。
 - 最终树核对见下面「执行须知」，数字以实际为准写回本节。
 
-**执行结果（2026-12-16，子代理方式执行完毕）**：三个任务全部过审。最终树核对——单测 7 个文件 564 条全绿（`capture-script` 48、`recorder-fold` 41、`recorder-host` 74、`uitest-ipc` 132、`uitest-frame` 25、`uitest-tools` 183、`case-detail-view` 61）；桌面 E2E `exit=0 PASS=61`（61/61）；typecheck 0、lint 0、`check:drift` 0（57 对，告警 0 / 错误 0）、单测一次性类型核查 0、E2E 类型检查 0；packages 未动，`test:packages` 不跑。
+**执行结果（2026-12-16，子代理方式执行完毕）**：三个任务全部过审；整分支终审按领域拆两份并行（代码与测试 / 文档与一致性），其后做了一次修复波（文档勘正 15 项与两处代码注释，不改任何行为），范围化复审 17 项全部解决。最终树核对（修复波之后的代码树上实跑）——单测 7 个文件 564 条全绿（`capture-script` 48、`recorder-fold` 41、`recorder-host` 74、`uitest-ipc` 132、`uitest-frame` 25、`uitest-tools` 183、`case-detail-view` 61）；桌面 E2E `exit=0 PASS=61`（61/61）；typecheck 0、lint 0、`check:drift` 0（57 对，告警 0 / 错误 0）、单测一次性类型核查 0、E2E 类型检查 0；packages 未动，`test:packages` 不跑。
 
 **执行期订正（计划原文与实况不符之处，以订正后为准）**：
 
@@ -489,6 +489,7 @@ git commit -m "docs(uitest): 录制器补充修复 Task 3——spec 补充修复
 5. 复杂度台账 P3 表实际是四列（「# / 欠账 / 观察 / 来源 / 清偿路径」写错了），照实际列数落格。
 6. Task 1 Step 4 的测试助手 `types` 计划写在 describe 内——审阅发现与既有用例逐字重复，修复轮提到模块级（`mountBody` 之后），两处本地副本删掉。
 7. Task 2 的 `expectSSequence` 计划把带值步的投影表达式内联——审阅发现与既有 `expectRSequence` 逐字重复，修复轮抽成模块级助手 `actValues(steps)`，两处调用点各改一行（断言语义不变）。
+8. 整分支终审的修复波订正了计划原句的几处措辞——以 spec 现文为准：「鼠标点开下拉再选会录出 `click` + `select` 两步，回放都合法」改成标明证据（录制侧是两条单测事实的推论、鼠标路径未在真浏览器实测；回放合法性由整分支终审探针实测）；macOS 的「会弹出原生菜单（未实测）」改成「未实证——按平台惯例可能弹出原生菜单」；「`<select>` 的选择多出一步 `act fill`」改成「多出一步回放必报错的非法 `act fill`——`fill` 拒收 `<select>`」；「存量缺陷，待裁定」统一成「待用户定夺」；spec §0.3 另补整分支终审探针一行（三行 → 四行）。
 
 ---
 

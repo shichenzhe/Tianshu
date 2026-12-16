@@ -79,7 +79,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 
 - 在分支 `uitest-pa-batch5` 上做（自 `main` 切出）；分支上的首个提交只含本计划文件。任务按 1 → 5 串行：Task 1–3 各自收口时单测全绿，但录制回路要到 Task 3 完成后才自洽（Task 2 之后宿主还不认子 frame 上下文），E2E 放在 Task 4。
 - Task 1–3 改的是同一回路的三个文件，后一个任务消费前一个的 Interfaces；派单时把前序任务的 Interfaces 原文带进简报。
-- 桌面 `tests/uitest/*.ts` 单测不在 `npm run typecheck` 门内（台账 P3-3）——新增与改动的测试代码要类型干净，控制器在 SDD 工作区备一份一次性 tsconfig 核（批前基线：三份录制器单测 0 条）；实现者至少保证 `npm run lint` 0 错误。
+- 桌面 `tests/uitest/*.ts` 单测不在 `npm run typecheck` 门内（台账 P3-3）——新增与改动的测试代码要类型干净，控制器在 SDD 工作区备一份一次性 tsconfig 核（`tsconfig.desktop-tests.json`，覆盖三份录制器单测与替身页助手；批前基线 11 条，全在 `recorder-host.test.ts` 的替身与断言上——Task 3 重写这些替身时顺手写干净，目标 0 条）；实现者至少保证 `npm run lint` 0 错误。
 - 桌面 E2E 脚本在 `npm run typecheck` 的第三段（`tsconfig.e2e.json`）里过 tsc——**E2E 片段必须类型干净**。E2E 新函数每个不超过 20 行，按场景拆小函数。
 - **导入错误不算逐条红**：既有测试文件因为新导入加载失败时，先落最小空壳（常量、函数签名）再跑一遍，逐条确认红绿后才写实现。
 - **每个任务对本任务新增的用例做一轮变异验证**（把对应的实现临时改错、确认用例会红，再改回）；E2E 两条新路径合并成一次变异跑。变异体不得进提交，结果写进报告。还原用反向 Edit，不要用 `git checkout -- <文件>` 或 `git restore`。

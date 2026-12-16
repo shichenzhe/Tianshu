@@ -364,7 +364,7 @@ git commit -m "feat(uitest): PA 批5 Task 2——注入脚本：载荷分流、�
 **Files:**
 - Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts`
 - Modify: `apps/tianshu-desktop/tests/lib/uitest-frame-fake.ts`（只增：每个 frame 带 `evaluate`、`FakeFrameWorld.addFrame`）
-- Test: `apps/tianshu-desktop/tests/uitest/recorder-host.test.ts`（43 → 62 条：新增 20、两条拾取用例并成一条；另有 10 条既有用例按扣留窗语义调整断言）
+- Test: `apps/tianshu-desktop/tests/uitest/recorder-host.test.ts`（43 → 64 条：新增 22、两条拾取用例并成一条；另有 10 条既有用例按扣留窗语义调整断言）
 
 **Interfaces:**
 - Consumes: Task 1 的 `RecorderEvent`、`foldHoldingTail`、`DEFAULT_DBLCLICK_WINDOW_MS`；`../uitest-frame` 的 `framePathOf(frame: Frame): Promise<FramePath | undefined>`。
@@ -460,7 +460,7 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 });
 ```
 
-其余 19 条新增（帧上下文 5、FIFO 4、扣留窗 5、拾取 4、载荷守卫 1）的名称与断言要点：
+其余 21 条新增（帧上下文 5、FIFO 5、扣留窗 6、拾取 4、载荷守卫 1）的名称与断言要点：
 
 | # | 用例名 | 断言要点 |
 |---|---|---|
@@ -483,6 +483,8 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 | 17 | startPick：全部 frame 的 pick 求值都拒绝 → 抛首个原因、窗不开；部分拒绝 → 窗照开 | 前者 `rejects.toThrow` 且其后的 click 照常入流；后者 `pickActive` 生效（pick 载荷被分拣） |
 | 18 | 窗已关的迟到 pick 丢弃，不二次回调 | `cancelPick` 之后到达的 `pick` → `onPickResult` 未被调用 |
 | 19 | 未知 `type` 的载荷丢弃：不抛、不入流、不影响后续事件 | `send({ type: "bogus", chain: CHAIN_SUBMIT, ts: 1 })` 不抛；随后的 click 照常入流并（推进 600ms 后）派发 |
+| 20 | 会话终结清掉扣留窗定时器：stop / 关窗 / 重开后不留定时器 | click 后（定时器已起）分别经 `await host.stop()`、`fireBrowserDisconnected`、`await host.start({})`（重开）终结会话，各断言 `vi.getTimerCount()` 为 0 |
+| 21 | 旧会话挂起的求路径不挡新会话：重开后新会话的子 frame 事件照常派发 | 会话 A 的子 frame click 求路径挂起 → `await host.start({})` → 新会话里另一个子 frame 的 click 推进微任务后步即到达（不等旧挂起放行） |
 
 拾取的两条既有用例并成一条并改写：**「startPick 对全部 page 的全部 frame 求值脚本 pick；cancelPick 对全部 frame 求值 pickCancel」**（取代「startPick 经 page.evaluate 调脚本 pick」与「多标签下 startPick/cancelPick 作用于 pages() 末位」）——两页各带一个子 frame → 四个 frame 的 `evaluate` 各一次收 `window.__tianshuRec && window.__tianshuRec.pick("locator")`；`cancelPick()` 后各收一次 `pickCancel()` 表达式。既有「拾取活跃窗…」的 `toHaveBeenCalledWith` 加 `frames: []`（主 frame 拾取——渲染层删键语义）。
 
@@ -491,12 +493,12 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 Run: `cd apps/tianshu-desktop && npx vitest run tests/uitest/recorder-host`
 Expected: 新增与改写的用例逐条变红、逐条确认红因是行为未实现（不是替身缺方法）；既有断言 `pages[0].evaluate` 的用例随替身改形一并变红，属预期。四条否定断言（#8 旧会话在途事件、#9 同步快路径、#12 关窗冲刷、#16 `pickCancel` 吞错）在实现前可能已经成立——照实记下，它们的牙靠 Step 5 的变异证明
 
-- [ ] **Step 3: 实现 `recorder-host.ts`**——`exposeBinding` 回调改为 `this.ingest(source, payload)`；新增私有字段 `queue: Promise<void>`（初值 `Promise.resolve()`）、`holdTimer: ReturnType<typeof setTimeout> | null`、`sessionGeneration: number`，在会话重置处一并归零（抽 `resetSessionState()`，不把 `startSession` 再拉长）。`isMainFrame(source)`（`source?.frame` 缺席或等于 `source.page.mainFrame()`）、`withFrames(event, frames)`（带链且路径非空才落键）、`framesOf(frame)`（`framePathOf` 吞错）三个模块级助手。`startSession` 的既有行为、`stop` 的次序（冲刷 → 摘除 → 关资源 → `stopped`）不变。
+- [ ] **Step 3: 实现 `recorder-host.ts`**——`exposeBinding` 回调改为 `this.ingest(source, payload)`；新增私有字段 `queue: Promise<void>`（初值 `Promise.resolve()`）、`holdTimer: ReturnType<typeof setTimeout> | null`、`sessionGeneration: number`，在会话重置处一并归零（抽 `resetSessionState()`，不把 `startSession` 再拉长）。`isMainFrame(source)`（`source?.frame` 缺席或等于 `source.page.mainFrame()`）、`withFrames(event, frames)`（带链且路径非空才落键）、`framesOf(frame)`（`framePathOf` 吞错）三个模块级助手。`startSession` 的既有行为、`stop` 的次序（冲刷 → 摘除 → 关资源 → `stopped`）不变。`startSession` 本任务改写到了它，拆到达标：编排、启动 URL 校验、打开录制上下文（launch → context → page → 关窗监听 → `exposeBinding` → `addInitScript` → `goto`）、失败收尾（`endSession()` → 关资源 → `onStatus("failed")` → 原样上抛）各成私有步骤，每个 ≤ 20 行，次序不变（纯重构，单测条数与断言不动）。
 
 - [ ] **Step 4: 跑测试确认绿**
 
 Run: `cd apps/tianshu-desktop && npx vitest run tests/uitest/recorder-host`
-Expected: 62 绿
+Expected: 64 绿
 
 - [ ] **Step 5: 变异验证**
 
@@ -512,7 +514,9 @@ Expected: 62 绿
 | `stop` 先摘会话再冲刷 | 「stop 冲刷先于 session 摘除」（既有用例） |
 | `cancelPick` 不吞求值错误 | 「pickCancel 求值失败不抛」 |
 | `route` 对 `pick` 载荷不看 `pickActive` | 「窗已关的迟到 pick 丢弃」 |
-| `route` 给主 frame 事件也落 `frames: []` | 「主 frame 的 click 不带 frames 键」 |
+| `route` 给主 frame 同步路径的事件落一条非空路径（如 `[[]]`） | 「主 frame 的 click 不带 frames 键」。只落 `frames: []` 是等价变异体——fold 规则 13 吸收空数组、`sameFrames` 把 `[]` 与缺省视为相等，派发面无可观测差异 |
+| `endSession` 不清扣留定时器 | 「会话终结清掉扣留窗定时器」 |
+| `resetSessionState` 不换链（沿用旧队列） | 「旧会话挂起的求路径不挡新会话」 |
 
 - [ ] **Step 6: 收尾**——`npm run typecheck && npm run lint` 均 0 错误；`npx vitest run tests/uitest/recorder-fold tests/uitest/capture-script tests/uitest/uitest-ipc tests/uitest/uitest-frame tests/uitest/uitest-tools` → 37 + 40 + 132 绿，后两个是替身页助手的既有消费方（条数不变即回归通过：`uitest-tools` 183，`uitest-frame` 取批前实测值）。
 
@@ -719,7 +723,7 @@ git commit -m "test(uitest): PA 批5 Task 4——E2E 路径 Q / R：录制回路
 
 - [ ] **Step 2: 复杂度预算台账**
   - P2-3 改写：D2 的录制面（录制器 frame 上下文、frame 内拾取）与 D4、D5 随 PA 批 5 清偿（绝对日期）；D3 的录制面改挂「待裁定」（#96 在批 5 裁定不做）。
-  - 入册 P3：对话框的录制（宿主侧处置界面属新设计）；`recorder-host.ts` 的 `startSession` 既有超长（若执行期确认仍超 20 行）；执行期审阅发现的其他欠账。
+  - 入册 P3：对话框的录制（宿主侧处置界面属新设计）；`recorder-host.test.ts` 的体量（PA 批 5 后 1600 行以上，值得按 describe 拆文件）；执行期审阅发现的其他欠账。
 
 - [ ] **Step 3: spec 代号索引**——`README.md` 的 PA 行加「批 5 计划 `../plans/12-16-uitest-perception-action-batch5`」。
 
@@ -739,7 +743,7 @@ git commit -m "docs(uitest): PA 批5 Task 5——spec 落地段、已知边界�
 在最终树上逐项跑、把结果写进 SDD 台账：
 
 1. `npm run typecheck` → 0；`npm run lint` → 0；`npm run check:drift` → exit 0（57 对）。
-2. 桌面单测（逐文件计数）：`recorder-fold` 37、`capture-script` 40、`recorder-host` 62、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
+2. 桌面单测（逐文件计数）：`recorder-fold` 37、`capture-script` 40、`recorder-host` 64、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
 3. 三份录制器单测的一次性类型核查 0 条（控制器的一次性 tsconfig）。
 4. `npm run test:packages` → 46 个文件 817 条（core 未改，数字不变）；server 的 tsc 与 mobile 的 typecheck 不受本批影响，不跑。
 5. 桌面 E2E → `exit=0`、60 条 PASS、无 FAIL。

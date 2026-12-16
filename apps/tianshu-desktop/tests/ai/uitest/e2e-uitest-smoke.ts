@@ -5,8 +5,8 @@
  * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L；工程版批 6
  * Task 7 增路径 M；PA 批 2 Task 5 增路径 O；PA 批 3 Task 9 把路径 C 的
  * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
- * PA 批 4a Task 3 增路径 P）：
- * 真浏览器端到端验证——单进程跑完十六条路径，退出码即结果：
+ * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R）：
+ * 真浏览器端到端验证——单进程跑完十八条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -247,6 +247,27 @@
  *   说明（dialog: accept 时不附、回喂过的框不重复附）、uitest_expect 直断两个
  *   matcher、动作返回之后才弹的框在下一次回喂里报一次（PA 批 4c 终审修复波，
  *   2026-12-16）、常驻驱动的监听不随调用累积、重开后缓冲不跨会话。
+ * - 路径 Q 录制回路 · frame 上下文（PA 批 5 Task 4 收口门，spec 2026-12-10
+ *   §10）：录制装配同路径 G（直接 new RecorderHost + headed 真事件驱动），
+ *   在 /rec 夹具（同源 iframe /rec-inner、运行时挂上跨源 iframe、主文档
+ *   按钮）上验证帧上下文——①同源框内点击录成带 frames 的 act click（frames
+ *   恰是 iframe 元素的定位链、链尾是框内按钮）；②框内点同源链接录成带
+ *   frames 的 act click、全程不产 goto（修 D5）；③主文档点击不带 frames
+ *   键；④跨源 iframe（第二个端口的 /rec-x——不同端口即不同源）里点击同样
+ *   带 frames（路径在父文档里求，跨源可行）；⑤全 frame 拾取：startPick
+ *   后主 frame、同源子 frame 与跨源子 frame 的 overlay 同入拾取态，同源
+ *   子 frame 里拾取的结果带路径、三个 frame 的 overlay 同退，拾取后再点
+ *   主文档照常录成 click、拾取结果不增；⑥stop 收口五步全 act、statuses
+ *   末项 stopped、parseSteps 往返零改写；
+ * - 路径 R 录制回路 · 新动作折叠（PA 批 5 Task 4 收口门）：/rec-actions
+ *   夹具上九个动作各录成对应的一步——勾选框 check / uncheck、单选框点两
+ *   次、单击（经扣留窗放行）、双击（两条 click 被回溯，只派发一条
+ *   dblclick）、右键 rightclick、HTML5 拖放 drag（源 #src、目标 #dst）、
+ *   文件上传 upload（经 CDP DOM.setFileInputFiles 选两个夹具文件——
+ *   Playwright 的 setInputFiles 派发的是不可信事件，过不了注入脚本的
+ *   信任门；files 只留文件名占位）——动作序列与定位链尾逐项深等（整列
+ *   没有 fill / select：勾选框不再录成 fill + select）、parseSteps 往返
+ *   零改写；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -314,6 +335,7 @@ import type {
   Browser,
   BrowserContext,
   BrowserType,
+  Frame,
   FrameLocator,
   Page,
 } from "playwright-core";
@@ -327,6 +349,8 @@ import type { UitestHost } from "../../../electron/domains/ai/uitest/uitest-brow
 import type { BinaryResolution } from "../../../electron/domains/ai/uitest/binary-resolver.ts";
 import type {
   PickResult,
+  RecorderHost,
+  RecorderHostDeps,
   RecorderLaunchOpts,
   RecorderStatus,
 } from "../../../electron/domains/ai/uitest/recorder/recorder-host.ts";
@@ -5676,7 +5700,63 @@ const BEFOREUNLOAD_PAGE = htmlPage(
 );
 const ARRIVED_PAGE = htmlPage('<span id="arrived">下一页</span>');
 
-/** 路径 P 夹具路由表（请求路径 → 页面；query 不参与匹配） */
+/** 路径 Q 夹具：主页面（一个同源 iframe、一个跨源 iframe、主文档按钮）、框内页、框内链接的下一页 */
+const REC_PAGE = htmlPage(
+  '<iframe id="rec-frame" src="/rec-inner" style="width:400px;height:120px"></iframe>' +
+    '<iframe id="rec-xframe" style="width:400px;height:120px"></iframe>' +
+    '<button id="main-btn">主按钮</button>',
+);
+const REC_INNER_PAGE = htmlPage(
+  '<button id="inner-btn">框内按钮</button> <a id="inner-link" href="/rec-inner-next">框内链接</a>',
+);
+const REC_NEXT_PAGE = htmlPage('<span id="arrived">到了</span>');
+/** 路径 Q 的跨源框页：挂在第二个端口的服务上 */
+const REC_CROSS_PAGE = htmlPage('<button id="x-btn">跨源按钮</button>');
+/** 路径 R 夹具：九种被录动作各一个控件；#dst 必须 preventDefault dragover 才接得住 HTML5 拖放 */
+const REC_ACTION_PAGE = htmlPage(
+  '<input id="cb" type="checkbox" /><input id="r1" type="radio" name="g" /><input id="r2" type="radio" name="g" />' +
+    '<button id="main-btn">主按钮</button>' +
+    '<div id="dbl" style="width:120px;height:30px;border:1px solid #0a0">双击目标</div>' +
+    '<div id="rc" style="width:120px;height:30px;border:1px solid #00a">右键目标</div>' +
+    '<div id="src" draggable="true" style="width:80px;height:30px;border:1px solid #c00">拖我</div>' +
+    '<div id="dst" style="width:120px;height:40px;border:1px solid #999">放这里</div>' +
+    '<input id="files" type="file" multiple />' +
+    "<script>document.getElementById('dst').addEventListener('dragover',function(e){e.preventDefault();});</script>",
+);
+/** #rec-frame iframe 的 frame 路径——路径 Q 的同源框内步骤与拾取结果都带它 */
+const REC_FRAME_PATH = [[css("#rec-frame")]];
+/** 路径 R 期望的九步动作（与 REC_ACTION_PAGE 的控件一一对应） */
+const REC_R_ACTIONS = [
+  "check",
+  "uncheck",
+  "check",
+  "check",
+  "click",
+  "dblclick",
+  "rightclick",
+  "drag",
+  "upload",
+];
+/** 路径 R 期望的九步定位链尾（脚本的 computeChain 对带唯一 id 的元素，链尾
+ *  恒是 css #id） */
+const REC_R_TAILS = [
+  "#cb",
+  "#cb",
+  "#r1",
+  "#r2",
+  "#main-btn",
+  "#dbl",
+  "#rc",
+  "#src",
+  "#files",
+].map(css);
+/** 路径 R 期望的上传占位：只留文件名，content 空串 */
+const REC_R_UPLOAD_FILES = [
+  { name: "rec-a.txt", content: "" },
+  { name: "rec-b.csv", content: "" },
+];
+
+/** 路径 P / Q / R 夹具路由表（请求路径 → 页面；query 不参与匹配） */
 const ACTION_PAGES: Record<string, string> = {
   "/actions": ACTION_PAGE,
   "/scroller": SCROLLER_PAGE,
@@ -5692,10 +5772,14 @@ const ACTION_PAGES: Record<string, string> = {
   "/events-inner": EVENTS_INNER_PAGE,
   "/bu": BEFOREUNLOAD_PAGE,
   "/bu-next": ARRIVED_PAGE,
+  "/rec": REC_PAGE,
+  "/rec-inner": REC_INNER_PAGE,
+  "/rec-inner-next": REC_NEXT_PAGE,
+  "/rec-actions": REC_ACTION_PAGE,
 };
 
 /** 路径 P 夹具服务（单 origin，frame 同源；跨站 frame 的执行面已由路径 O
- *  覆盖） */
+ *  覆盖）；路径 Q / R 的录制夹具挂在同一张路由表上，各自自起一份 */
 async function startActionServers(): Promise<{
   originA: string;
   close(): Promise<void>;
@@ -7328,13 +7412,23 @@ async function runPathPEventsTools(deps: PathORefDeps): Promise<void> {
   }
 }
 
-// —— 路径 G：录制回路（录制第二批 Task 6，真事件驱动 headed 录制） ——
+// —— 路径 G / Q / R：录制回路（录制第二批 Task 6 增路径 G；PA 批 5 Task 4
+// 增路径 Q / R——真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
 interface RecorderSink {
   steps: UitestStep[];
   statuses: RecorderStatus[];
   picks: PickResult[];
+}
+
+/** 录制 E2E 装配（路径 G / Q / R 共用）：宿主 + 三流收集 */
+interface RecorderRig {
+  host: RecorderHost;
+  sink: RecorderSink;
+  /** launch 闭包里记下的 browser 的取值函数（闭包内赋值 TS 控制流看不到
+   *  ——直读恒窄化 null，经取值函数还原宽类型） */
+  readBrowser: () => Browser | null;
 }
 
 /** 无显示环境启发式（CI/headless 容器里 headed 启动失败的报错关键词） */
@@ -7345,14 +7439,38 @@ function isDisplaylessEnvError(message: string): boolean {
   return DISPLAYLESS_ENV_HINTS.some((hint) => lower.includes(hint));
 }
 
-/** 限时轮询（binding 回环异步：事件到达经 exposeBinding 微任务链） */
+/** 限时轮询（binding 回环异步：事件到达经 exposeBinding 微任务链）；owner
+ *  是失败标签里的路径名 */
 async function waitForCondition(
   cond: () => boolean,
   timeoutMs: number,
   label: string,
+  owner: string = "路径G",
 ): Promise<void> {
-  return waitUntil(async () => cond(), timeoutMs, "路径G 录制事件等待", label);
+  return waitUntil(
+    async () => cond(),
+    timeoutMs,
+    `${owner} 录制事件等待`,
+    label,
+  );
 }
+
+/** 深等断言（deepStrictEqual 不等转 fail——录制产物的结构比对三路共用） */
+function expectDeep(
+  actual: unknown,
+  expected: unknown,
+  label: string,
+  what: string,
+): void {
+  try {
+    deepStrictEqual(actual, expected);
+  } catch {
+    fail(label, what);
+  }
+}
+
+/** 深等断言失败详情的「实为」片段（打出 actual 的 JSON） */
+const shows = (actual: unknown): string => `实为 ${JSON.stringify(actual)}`;
 
 /** act 步窄类型（联合按 kind 判别后的 action 细分由谓词运行时保证） */
 type ActStep = Extract<UitestStep, { kind: "act" }>;
@@ -7367,30 +7485,34 @@ function findActStep(
   );
 }
 
-/**
- * 路径 G 主体：直接 new RecorderHost（host 面驱动，不走 IPC——主进程侧
- * 先例同路径 C/D）→ headed 启动（无显示环境记 SKIP）→ Playwright 真事件
- * 驱动录制页（click/fill 的 CDP 输入 isTrusted=true，CAPTURE_SCRIPT 信任门
- * 放行）→ onStep/onPickResult/parseSteps 往返闭环断言 → stop 收口。
- */
-async function runPathG(
+/** 第 index 步并要求是 act 步（index 支持负数；窄类型——断言侧直读
+ *  action / locators / frames / to / files） */
+function actStepAt(steps: UitestStep[], index: number, label: string): ActStep {
+  const step = steps.at(index);
+  if (!step || step.kind !== "act") {
+    fail(label, `第 ${steps.length + index + 1} 步期望 act，${shows(step)}`);
+  }
+  return step;
+}
+
+/** act 步的三件摘要（动作 / 定位链尾 / frames）——逐步核对的比对面 */
+function actTriple(step: ActStep): unknown[] {
+  return [step.action, step.locators.at(-1), step.frames];
+}
+
+/** 录制宿主依赖：launch 直透 chromium.launch（headless 由宿主 opts 给定
+ *  ——录制恒 false）并把 browser 交给调用方记下、resolveBinary 按解析结果
+ *  二选一透传、三流进 sink */
+function recorderDeps(
   chromium: BrowserType,
-  pageUrl: string,
-  resolution: {
-    executablePath: string | null;
-    channel: string | null;
-    source: "cached" | "downloaded" | "channel";
-  },
-  core: CoreModule,
-): Promise<void> {
-  const { RecorderHost } =
-    await import("../../../electron/domains/ai/uitest/recorder/recorder-host.ts");
-  const sink: RecorderSink = { steps: [], statuses: [], picks: [] };
-  let recBrowser: Browser | null = null;
-  const host = new RecorderHost({
+  resolution: BinaryResolution,
+  sink: RecorderSink,
+  rememberBrowser: (browser: Browser) => void,
+): RecorderHostDeps {
+  return {
     launch: async (opts: RecorderLaunchOpts) => {
       const browser = await chromium.launch(opts);
-      recBrowser = browser;
+      rememberBrowser(browser);
       return browser;
     },
     // resolveChromium 签名已对齐 BinaryResolution（channel: "msedge" |
@@ -7404,31 +7526,98 @@ async function runPathG(
     onStep: (step) => sink.steps.push(step),
     onStatus: (status) => sink.statuses.push(status),
     onPickResult: (result) => sink.picks.push(result),
-  });
+  };
+}
 
+/** 录制 E2E 装配（路径 G / Q / R 共用）：RecorderHost + 三流收集；launch 闭包
+ *  里记下 browser（断言侧直取录制页） */
+async function createRecorderRig(
+  chromium: BrowserType,
+  resolution: BinaryResolution,
+): Promise<RecorderRig> {
+  const { RecorderHost } =
+    await import("../../../electron/domains/ai/uitest/recorder/recorder-host.ts");
+  const sink: RecorderSink = { steps: [], statuses: [], picks: [] };
+  let recBrowser: Browser | null = null;
+  const host = new RecorderHost(
+    recorderDeps(chromium, resolution, sink, (browser) => {
+      recBrowser = browser;
+    }),
+  );
+  const readBrowser = (): Browser | null => recBrowser;
+  return { host, sink, readBrowser };
+}
+
+/** headed 录制会话启动；无显示环境记 SKIP 并返回 false（照路径 G 既有分支：
+ *  R15 headed 铁律——CI 容器里 launch 即败，报错关键词命中即跳过本链，exit 0
+ *  不硬凑不假绿；其余失败照红） */
+async function startRecorderOrSkip(
+  host: RecorderHost,
+  startUrl: string,
+  label: string,
+): Promise<boolean> {
   try {
-    // headed 铁律（R15）：无显示环境（CI 容器）launch 即败——报错关键词
-    // 命中记 SKIP 跳过本链（exit 0 不硬凑不假绿）；其余失败照红
-    try {
-      await host.start({ startUrl: pageUrl });
-    } catch (cause) {
-      const reason = cause instanceof Error ? cause.message : String(cause);
-      if (!isDisplaylessEnvError(reason)) {
-        fail("路径G 录制启动", reason);
-      }
-      log(
-        `路径G SKIP：无显示环境（headed 录制窗不可用）——${reason.slice(0, 160)}`,
-      );
-      return;
-    }
+    await host.start({ startUrl });
+    return true;
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : String(cause);
+    if (!isDisplaylessEnvError(reason)) fail(`${label} 录制启动`, reason);
+    log(
+      `${label} SKIP：无显示环境（headed 录制窗不可用）——${reason.slice(0, 160)}`,
+    );
+    return false;
+  }
+}
 
-    // 闭包内赋值 TS 控制流看不到（直读恒窄化 null）——经取值函数还原宽类型
-    const readBrowser = (): Browser | null => recBrowser;
-    const browser = readBrowser();
-    const recPage = browser?.contexts()[0]?.pages()[0] ?? null;
-    if (!recPage) {
-      fail("路径G 录制页", "launch 闭包未捕获 browser/context/page");
-    }
+/** 录制页（首 context 的首标签）——launch 闭包没记下 browser / 没开出页即红 */
+function recorderPage(readBrowser: () => Browser | null, label: string): Page {
+  const page = readBrowser()?.contexts()[0]?.pages()[0] ?? null;
+  if (!page) fail(`${label} 录制页`, "launch 闭包未捕获 browser/context/page");
+  return page;
+}
+
+/** 录制会话收口后的共性断言：statuses 首项 started、末项 stopped 且无
+ *  failed；parseSteps(JSON.stringify(steps)) 与录制步骤 deepStrictEqual
+ *  零改写（路径 Q / R 共用；路径 G 的两段断言保持原样） */
+function expectRecorderClosed(
+  sink: RecorderSink,
+  core: CoreModule,
+  label: string,
+): void {
+  expectDeep(
+    [sink.statuses[0], sink.statuses.includes("failed"), sink.statuses.at(-1)],
+    ["started", false, "stopped"],
+    `${label} 状态流收口`,
+    shows(sink.statuses),
+  );
+  const parsed = core.parseSteps(JSON.stringify(sink.steps));
+  expectDeep(
+    parsed,
+    sink.steps,
+    `${label} 往返闭环`,
+    `parseSteps 产物与录制步骤深不等：${JSON.stringify(parsed)}`,
+  );
+}
+
+/**
+ * 路径 G 主体：直接 new RecorderHost（host 面驱动，不走 IPC——主进程侧
+ * 先例同路径 C/D）→ headed 启动（无显示环境记 SKIP）→ Playwright 真事件
+ * 驱动录制页（click/fill 的 CDP 输入 isTrusted=true，CAPTURE_SCRIPT 信任门
+ * 放行）→ onStep/onPickResult/parseSteps 往返闭环断言 → stop 收口。
+ */
+async function runPathG(
+  chromium: BrowserType,
+  pageUrl: string,
+  resolution: BinaryResolution,
+  core: CoreModule,
+): Promise<void> {
+  const { host, sink, readBrowser } = await createRecorderRig(
+    chromium,
+    resolution,
+  );
+  try {
+    if (!(await startRecorderOrSkip(host, pageUrl, "路径G"))) return;
+    const recPage = recorderPage(readBrowser, "路径G");
     // 注入脚本实证：录制指示条挂载（addInitScript 全量求值 + UI 装配）
     await recPage.waitForSelector("#__tianshu-rec-bar", { timeout: 5_000 });
     if (sink.statuses[0] !== "started") {
@@ -7438,7 +7627,7 @@ async function runPathG(
       );
     }
 
-    // 真事件驱动：click 即派发（非 input 不缓发）——chain 非空 + role
+    // 真事件驱动：click 经扣留窗（600ms）放行——chain 非空 + role
     // 语义链居首（R16 优先级真浏览器锚：role button + name 点我加一）
     await recPage.click("#inc");
     await waitForCondition(
@@ -7488,8 +7677,10 @@ async function runPathG(
         `期望 locator+chain 首级 role 实为 ${JSON.stringify(pick)}`,
       );
     }
-    // pick 事件隔离（此刻断——click 类步骤即时派发，pick click 若漏入
-    // 已可见；fill 合并段仍持有未派发，steps 应保持 click 一步）
+    // pick 事件隔离（此刻断——首个 click 已过扣留窗（600ms）放行；pick
+    // click 若漏入步骤流，它作为非 input 事件会把 fill 合并段一并冲出来，
+    // steps 立刻多于 click 一步；fill 合并段正常仍持有未派发，steps 应
+    // 保持 click 一步）
     if (sink.steps.length !== stepsBeforePick) {
       fail(
         "路径G pick 事件隔离",
@@ -7525,14 +7716,12 @@ async function runPathG(
     }
     // 往返闭环钉：录制产物 JSON → parseSteps 校验合法 + 零改写
     const parsed = core.parseSteps(JSON.stringify(sink.steps));
-    try {
-      deepStrictEqual(parsed, sink.steps);
-    } catch {
-      fail(
-        "路径G 往返闭环",
-        `parseSteps 产物与录制步骤深不等：${JSON.stringify(parsed)}`,
-      );
-    }
+    expectDeep(
+      parsed,
+      sink.steps,
+      "路径G 往返闭环",
+      `parseSteps 产物与录制步骤深不等：${JSON.stringify(parsed)}`,
+    );
     pass(
       "路径G 录制回路",
       `headed 真事件录制：click（role button「点我加一」居首）+ fill（天枢录制，stop 冲刷合并段）两步上浮，pick locator 原样链不漏步，parseSteps 往返零改写，statuses=${sink.statuses.join("→")}`,
@@ -7540,6 +7729,437 @@ async function runPathG(
   } finally {
     // 断言中途炸也收口（幂等：已 stop 后 no-op）——无遗留 headed 窗
     await host.stop().catch(() => {});
+  }
+}
+
+// —— 路径 Q：录制回路 · frame 上下文（PA 批 5 Task 4，spec §10） ——
+
+/** url 以 suffix 结尾的 frame（找不到即红） */
+function frameEndingWith(page: Page, suffix: string, label: string): Frame {
+  const frame = page.frames().find((f) => f.url().endsWith(suffix));
+  if (!frame) fail(label, `没有 url 以 ${suffix} 结尾的 frame`);
+  return frame;
+}
+
+/** 等 url 以 suffix 结尾的 frame 出现再取它（iframe 文档提交前 url 是
+ *  about:blank，按后缀找不到） */
+async function waitFrameEndingWith(
+  page: Page,
+  suffix: string,
+  label: string,
+): Promise<Frame> {
+  await waitUntil(
+    async () => page.frames().some((f) => f.url().endsWith(suffix)),
+    5_000,
+    label,
+    `url 以 ${suffix} 结尾的 frame 未出现`,
+  );
+  return frameEndingWith(page, suffix, label);
+}
+
+/** 等步骤流增到 count 条再做下一步：click 类步骤经扣留窗（600ms）放行、
+ *  input 合并段要等终结事件或 stop 冲刷；会话终结后迟到的 binding 载荷被
+ *  丢弃——最后一步必须在 stop 之前等到 */
+const waitRecSteps = (
+  sink: RecorderSink,
+  count: number,
+  what: string,
+  owner: string,
+): Promise<void> =>
+  waitForCondition(() => sink.steps.length >= count, 5_000, what, owner);
+
+/** frame 里录制 overlay 的 display（拾取态 block、平时 none；未挂载 missing） */
+async function overlayDisplay(frame: Frame): Promise<string> {
+  return frame.evaluate(() => {
+    const overlay = document.getElementById("__tianshu-rec-overlay");
+    return overlay ? getComputedStyle(overlay).display : "missing";
+  });
+}
+
+/** 等几个 frame 的 overlay 都到指定 display（进入 / 退出拾取态） */
+async function waitOverlays(
+  frames: Frame[],
+  display: string,
+  label: string,
+  what: string,
+): Promise<void> {
+  await waitUntil(
+    async () => {
+      const states = await Promise.all(frames.map(overlayDisplay));
+      return states.every((state) => state === display);
+    },
+    5_000,
+    label,
+    what,
+  );
+}
+
+/** ① 框内点击：同源子 frame 点 #inner-btn → 一步 act click，frames 是 iframe
+ *  元素的定位链、链尾是框内按钮 */
+async function recQFrameClick(page: Page, sink: RecorderSink): Promise<void> {
+  const label = "路径Q 框内点击";
+  const inner = await waitFrameEndingWith(page, "/rec-inner", label);
+  await inner.click("#inner-btn");
+  await waitRecSteps(sink, 1, "框内 click 步未上浮", "路径Q");
+  const step = actStepAt(sink.steps, 0, label);
+  expectDeep(
+    actTriple(step),
+    ["click", css("#inner-btn"), REC_FRAME_PATH],
+    label,
+    shows(step),
+  );
+}
+
+/** ② 框内链接（修 D5）：子 frame 点同源链接 → 录成带 frames 的 act click，
+ *  框自己跳到 /rec-inner-next 而全程不产 goto（主 frame 不动） */
+async function recQFrameLink(page: Page, sink: RecorderSink): Promise<void> {
+  const label = "路径Q 框内链接";
+  const inner = await waitFrameEndingWith(page, "/rec-inner", label);
+  await inner.click("#inner-link");
+  await inner.waitForURL("**/rec-inner-next", { timeout: 5_000 });
+  await waitRecSteps(sink, 2, "框内链接 click 步未上浮", "路径Q");
+  expectDeep(
+    sink.steps.map((s) => s.kind),
+    ["act", "act"],
+    `${label} goto`,
+    shows(sink.steps),
+  );
+  const step = actStepAt(sink.steps, 1, label);
+  expectDeep(
+    actTriple(step),
+    ["click", css("#inner-link"), REC_FRAME_PATH],
+    label,
+    shows(step),
+  );
+}
+
+/** ③ 主文档点击：recPage.click("#main-btn") → 追加一步 act click，不带 frames
+ *  键（主 frame 产物与无帧时代逐字相同） */
+async function recQMainClick(page: Page, sink: RecorderSink): Promise<void> {
+  const label = "路径Q 主文档点击";
+  await page.click("#main-btn");
+  await waitRecSteps(sink, 3, "主文档 click 步未上浮", "路径Q");
+  const step = actStepAt(sink.steps, 2, label);
+  expectDeep(
+    actTriple(step),
+    ["click", css("#main-btn"), undefined],
+    label,
+    shows(step),
+  );
+  if ("frames" in step) {
+    fail(
+      `${label} frames 键`,
+      `主文档点击的步骤带了 frames 键：${shows(step)}`,
+    );
+  }
+}
+
+/** ④ 跨源 iframe：运行时把 #rec-xframe 的 src 指到第二个端口的 /rec-x（不同
+ *  端口即不同源），等 #x-btn 可见后点它 → 追加一步 act click，frames 是跨源
+ *  iframe 的定位链（路径在父文档里求——跨源可行） */
+async function recQCrossFrame(
+  page: Page,
+  sink: RecorderSink,
+  crossPort: number,
+): Promise<void> {
+  const label = "路径Q 跨源框";
+  const crossUrl = `http://127.0.0.1:${crossPort}/rec-x`;
+  await page.evaluate((url) => {
+    document.querySelector("#rec-xframe")?.setAttribute("src", url);
+  }, crossUrl);
+  const xFrame = await waitFrameEndingWith(page, "/rec-x", label);
+  await xFrame.locator("#x-btn").waitFor({ state: "visible", timeout: 5_000 });
+  await xFrame.click("#x-btn");
+  await waitRecSteps(sink, 4, "跨源框内 click 步未上浮", "路径Q");
+  const step = actStepAt(sink.steps, 3, label);
+  expectDeep(
+    actTriple(step),
+    ["click", css("#x-btn"), [[css("#rec-xframe")]]],
+    label,
+    shows(step),
+  );
+}
+
+/** 路径 Q ⑤ 的三个 frame：主 frame、同源子 frame（已落到 /rec-inner-next）、
+ *  跨源子 frame（/rec-x）——拾取对会话里全部 frame 生效，三者同进同退 */
+async function recQFrames(page: Page, label: string): Promise<Frame[]> {
+  const inner = await waitFrameEndingWith(page, "/rec-inner-next", label);
+  return [page.mainFrame(), inner, frameEndingWith(page, "/rec-x", label)];
+}
+
+/** ⑤ 全 frame 拾取——进入：startPick 对会话里全部 frame 求值，主 frame、同源
+ *  子 frame、跨源子 frame 的 overlay 同入拾取态（display: block）；返回同源
+ *  子 frame（下一步在它里面拾取） */
+async function recQStartPickAll(
+  page: Page,
+  host: RecorderHost,
+): Promise<Frame> {
+  const label = "路径Q 全 frame 拾取";
+  const [main, inner, cross] = await recQFrames(page, label);
+  await host.startPick("locator");
+  await waitOverlays(
+    [main, inner, cross],
+    "block",
+    label,
+    "三个 frame 的 overlay 未同时进入拾取态",
+  );
+  return inner;
+}
+
+/** ⑤ 全 frame 拾取——拾取：子 frame 点 #arrived → onPickResult 恰一条、kind
+ *  locator、frames 是子 frame 的路径 */
+async function recQPickInFrame(
+  inner: Frame,
+  sink: RecorderSink,
+): Promise<void> {
+  const label = "路径Q 全 frame 拾取";
+  await inner.click("#arrived");
+  await waitForCondition(
+    () => sink.picks.length >= 1,
+    5_000,
+    "子 frame 拾取结果未上浮",
+    "路径Q",
+  );
+  const pick = sink.picks[0];
+  expectDeep(
+    [sink.picks.length, pick?.kind, pick?.frames],
+    [1, "locator", REC_FRAME_PATH],
+    label,
+    shows(sink.picks),
+  );
+}
+
+/** ⑤ 全 frame 拾取——退出：三个 frame 的 overlay 回到 display: none；拾取窗
+ *  已关，再点主文档 #main-btn 录成第 5 步 click，拾取结果不增 */
+async function recQAfterPick(page: Page, sink: RecorderSink): Promise<void> {
+  const label = "路径Q 拾取后录制";
+  await waitOverlays(
+    await recQFrames(page, label),
+    "none",
+    label,
+    "三个 frame 的 overlay 未同时退出拾取态",
+  );
+  await page.click("#main-btn");
+  await waitRecSteps(sink, 5, "拾取后主文档 click 步未上浮", "路径Q");
+  const step = actStepAt(sink.steps, 4, label);
+  expectDeep(
+    [actTriple(step), sink.picks.length],
+    [["click", css("#main-btn"), undefined], 1],
+    label,
+    shows(sink.steps),
+  );
+}
+
+/** 场景 ①–⑤（按表序串行；每步都等步骤流到齐再做下一步） */
+async function recQScenes(
+  page: Page,
+  rig: RecorderRig,
+  crossPort: number,
+): Promise<void> {
+  await recQFrameClick(page, rig.sink);
+  await recQFrameLink(page, rig.sink);
+  await recQMainClick(page, rig.sink);
+  await recQCrossFrame(page, rig.sink, crossPort);
+  const inner = await recQStartPickAll(page, rig.host);
+  await recQPickInFrame(inner, rig.sink);
+  await recQAfterPick(page, rig.sink);
+}
+
+/** ⑥ 收口：stop → 五步全 act（全程没有 goto）→ 共性断言（statuses / 往返
+ *  零改写） */
+async function recQClose(
+  host: RecorderHost,
+  sink: RecorderSink,
+  core: CoreModule,
+): Promise<void> {
+  await host.stop();
+  expectDeep(
+    sink.steps.map((s) => s.kind),
+    ["act", "act", "act", "act", "act"],
+    "路径Q 步骤序列",
+    shows(sink.steps),
+  );
+  expectRecorderClosed(sink, core, "路径Q");
+  pass(
+    "路径Q 录制回路 · frame 上下文",
+    `headed 真事件录制：框内点击与跨源框内点击带 frames、框内链接录成 click 不产 goto、主文档点击不带 frames 键、全 frame 拾取结果带路径，共 ${sink.steps.length} 步，parseSteps 往返零改写`,
+  );
+}
+
+/**
+ * 路径 Q 入口（PA 批 5 Task 4，spec §10）：录制装配同路径 G（headed 真事件
+ * 驱动）；同源夹具用 startActionServers、跨源框页自起第二个端口的服务（不同
+ * 端口即不同源）；场景 ①–⑤ 串行、⑥ stop 收口后一个 pass。
+ */
+async function runPathQ(
+  chromium: BrowserType,
+  resolution: BinaryResolution,
+  core: CoreModule,
+): Promise<void> {
+  const rig = await createRecorderRig(chromium, resolution);
+  const servers = await startActionServers();
+  const cross = await startPageServer(() => REC_CROSS_PAGE);
+  try {
+    const started = await startRecorderOrSkip(
+      rig.host,
+      `${servers.originA}/rec`,
+      "路径Q",
+    );
+    if (!started) return;
+    const page = recorderPage(rig.readBrowser, "路径Q");
+    await recQScenes(page, rig, cross.port);
+    await recQClose(rig.host, rig.sink, core);
+  } finally {
+    await rig.host.stop().catch(() => {});
+    await cross.close();
+    await servers.close();
+  }
+}
+
+// —— 路径 R：录制回路 · 新动作折叠（PA 批 5 Task 4，spec §10） ——
+
+/** 做一个动作并等步骤流增到 count 条（每个动作之后必等：click 类步骤经
+ *  扣留窗放行、input 合并段要等终结事件；动作若多录了步，这一等不会吞掉
+ *  ——收尾的序列断言现形） */
+async function recAct(
+  sink: RecorderSink,
+  count: number,
+  what: string,
+  action: () => Promise<void>,
+): Promise<void> {
+  await action();
+  await waitRecSteps(sink, count, what, "路径R");
+}
+
+/** 1–4：勾选框 check → uncheck、单选框点 r1 → 点 r2——各录一步（勾选框 /
+ *  单选框自身的 click 与 input 不上抛，不再录成 fill + select） */
+async function recRToggles(page: Page, sink: RecorderSink): Promise<void> {
+  await recAct(sink, 1, "check 步未上浮", () => page.check("#cb"));
+  await recAct(sink, 2, "uncheck 步未上浮", () => page.uncheck("#cb"));
+  await recAct(sink, 3, "单选 r1 步未上浮", () => page.click("#r1"));
+  await recAct(sink, 4, "单选 r2 步未上浮", () => page.click("#r2"));
+}
+
+/** 5–7：单击（经扣留窗放行）→ 双击（两条 click 被回溯，只多出一步）→ 右键 */
+async function recRClicks(page: Page, sink: RecorderSink): Promise<void> {
+  await recAct(sink, 5, "单击步未上浮", () => page.click("#main-btn"));
+  await recAct(sink, 6, "双击步未上浮", () => page.dblclick("#dbl"));
+  await recAct(sink, 7, "右键步未上浮", () =>
+    page.click("#rc", { button: "right" }),
+  );
+}
+
+/** 8–9：HTML5 拖放（dragstart 与 drop 配对成一步）→ 文件上传（经 CDP 给
+ *  文件输入选两个夹具文件） */
+async function recRDragAndUpload(
+  page: Page,
+  sink: RecorderSink,
+  workDir: string,
+): Promise<void> {
+  await recAct(sink, 8, "拖拽步未上浮", () => page.dragAndDrop("#src", "#dst"));
+  const files = writeRecUploadFixtures(workDir);
+  await recAct(sink, 9, "上传步未上浮", () => setRecFilesViaCdp(page, files));
+}
+
+/** 上传夹具：workDir 里写两个非空文本文件，返回绝对路径（CDP 选文件要磁盘上
+ *  的路径；文件随 main 末尾的 workDir 清理一并删除） */
+function writeRecUploadFixtures(workDir: string): string[] {
+  return ["rec-a.txt", "rec-b.csv"].map((name) => {
+    const file = path.join(workDir, name);
+    writeFileSync(file, `PA 批5 路径R 上传夹具：${name}`);
+    return file;
+  });
+}
+
+/** 经 CDP 给 #files 选文件：受信通道——Playwright 的 setInputFiles 与
+ *  filechooser.setFiles 派发的 input / change 是不可信事件，过不了注入脚本
+ *  的信任门（PA 批 5 计划期实测）；DOM.setFileInputFiles 收磁盘上的绝对路径 */
+async function setRecFilesViaCdp(page: Page, files: string[]): Promise<void> {
+  const client = await page.context().newCDPSession(page);
+  try {
+    const { root } = await client.send("DOM.getDocument", { depth: -1 });
+    const { nodeId } = await client.send("DOM.querySelector", {
+      nodeId: root.nodeId,
+      selector: "#files",
+    });
+    await client.send("DOM.setFileInputFiles", { nodeId, files });
+  } finally {
+    await client.detach().catch(() => {});
+  }
+}
+
+/** 九步的动作序列与定位链尾逐项深等，且没有任何步带 value 键——整列没有
+ *  fill / select：勾选框与文件输入的旧形态 fill "on" / select "C:\fakepath\…"
+ *  一出现即红 */
+function expectRSequence(sink: RecorderSink): void {
+  const actions = sink.steps.map((s) => (s.kind === "act" ? s.action : s.kind));
+  expectDeep(actions, REC_R_ACTIONS, "路径R 动作序列", shows(actions));
+  const tails = sink.steps.map((s) =>
+    s.kind === "act" ? s.locators.at(-1) : undefined,
+  );
+  expectDeep(tails, REC_R_TAILS, "路径R 定位链尾", shows(tails));
+  const values = sink.steps.flatMap((s) =>
+    s.kind === "act" && s.value !== undefined ? [s.value] : [],
+  );
+  expectDeep(values, [], "路径R value 键", shows(sink.steps));
+}
+
+/** 拖拽步与上传步的部件：drag 的 to 链尾 #dst；upload 的 files 只留文件名
+ *  占位（content 空串——录制器不读本机文件内容） */
+function expectRParts(sink: RecorderSink): void {
+  const drag = actStepAt(sink.steps, -2, "路径R 拖拽步");
+  expectDeep(
+    [drag.action, drag.to?.at(-1)],
+    ["drag", css("#dst")],
+    "路径R 拖拽目标链尾",
+    shows(drag),
+  );
+  const upload = actStepAt(sink.steps, -1, "路径R 上传步");
+  expectDeep(
+    [upload.action, upload.files],
+    ["upload", REC_R_UPLOAD_FILES],
+    "路径R 上传占位",
+    shows(upload),
+  );
+}
+
+/** stop 之后的断言（收口在前、断言在后）与通过行 */
+async function recRClose(rig: RecorderRig, core: CoreModule): Promise<void> {
+  await rig.host.stop();
+  expectRSequence(rig.sink);
+  expectRParts(rig.sink);
+  expectRecorderClosed(rig.sink, core, "路径R");
+  pass(
+    "路径R 录制回路 · 新动作折叠",
+    "headed 真事件录制：勾选 / 单选 / 单击 / 双击 / 右键 / HTML5 拖放 / 文件上传九步各归其位——勾选框不再录成 fill + select，双击的两条 click 被回溯，上传只留文件名占位",
+  );
+}
+
+/** 路径 R 入口（PA 批 5 Task 4）：录制装配同路径 G；九步到齐后才 stop——会话
+ *  终结后迟到的 binding 载荷会被丢弃，最后一步必须在 stop 之前到达 */
+async function runPathR(
+  chromium: BrowserType,
+  resolution: BinaryResolution,
+  workDir: string,
+  core: CoreModule,
+): Promise<void> {
+  const rig = await createRecorderRig(chromium, resolution);
+  const servers = await startActionServers();
+  try {
+    const started = await startRecorderOrSkip(
+      rig.host,
+      `${servers.originA}/rec-actions`,
+      "路径R",
+    );
+    if (!started) return;
+    const page = recorderPage(rig.readBrowser, "路径R");
+    await recRToggles(page, rig.sink);
+    await recRClicks(page, rig.sink);
+    await recRDragAndUpload(page, rig.sink, workDir);
+    await recRClose(rig, core);
+  } finally {
+    await rig.host.stop().catch(() => {});
+    await servers.close();
   }
 }
 
@@ -7622,7 +8242,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十六条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十八条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -8105,6 +8725,15 @@ async function main(): Promise<number> {
     // ⑱ 路径 P：PA 批 4a 动作面——拖拽/双击/右键/勾选幂等/框内拖拽/拖拽
     // 目标缺失/frame 内滚动两层与定位轮询窗三场景
     await runPathP(browser, core, assertUrl);
+
+    // ⑲ 路径 Q：录制回路 · frame 上下文（PA 批 5 Task 4 收口门；headed 真事件
+    // → 子 frame / 跨源框内点击带 frames → 框内链接录成 click → 全 frame
+    // 拾取 → stop 收口）
+    await runPathQ(chromium, resolution, core);
+
+    // ⑳ 路径 R：录制回路 · 新动作折叠（PA 批 5 Task 4 收口门；勾选 / 单选 /
+    // 单击 / 双击 / 右键 / HTML5 拖放 / 文件上传九步各归其位）
+    await runPathR(chromium, resolution, workDir, core);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

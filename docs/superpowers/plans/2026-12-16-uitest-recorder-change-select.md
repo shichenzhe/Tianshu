@@ -429,7 +429,7 @@ git commit -m "test(uitest): 录制器补充修复 Task 2——E2E 路径 S 录�
 
 **Interfaces:**
 
-- Consumes: Task 2 记下的路径 S PASS 行全文；上面「计划层裁定」四条与「实测依据」五行。
+- Consumes: Task 2 记下的路径 S PASS 行全文；上面「计划层裁定」五条与「实测依据」五行。
 - Produces: 文档里 P2-13 的 `change` 部分写成已清偿、Enter 家族指向 P2-14；执行期发现的两条各自入册（P2-15 同类无名控件的回放缺陷、P3-38 `<select multiple>` 只录首个选中项）。
 
 - [ ] **Step 1: spec §10 新增「补充修复」段**

@@ -1,7 +1,7 @@
 // tests/uitest/recorder-fold.test.ts
 /**
- * recorder-fold 纯函数单测（第二批 Task 1，spec R15 前置）：录制事件流
- * 去噪折叠全分支——
+ * recorder-fold 纯函数单测（第二批 Task 1，spec R15 前置；PA 批 5 Task 1
+ * 扩至规则 13 与 foldHoldingTail）：录制事件流去噪折叠全分支——
  * - 规则 1：同链连续 input 合并单 fill（后值覆盖；无时间窗限制，仅要求
  *   中间无其他事件——异链 / 隔 click / 隔 navigate 均不合并）；
  * - 规则 2：input 后 ≤linkNavMs 内同链 Enter → fill+press 两步（press
@@ -14,16 +14,42 @@
  *   <linkNavMs 丢弃；恰等窗界保留；linkNavMs 可注入收紧）；
  * - 规则 7：空事件流 → []；
  * - 组合例：click→input→input→Enter→navigate → click/fill/press/goto
- *   四步。
+ *   四步；
+ * - 规则 8：toggle → act check / act uncheck（checked 定动作，不带
+ *   value）；
+ * - 规则 9：dblclick 回溯末尾同目标连续 click——窗口内至多两条并入
+ *   （恰等窗界保留；隔着其他事件 / seal 之后 / 异 frames 不回溯；
+ *   dblclickWindowMs 可注入收紧）；
+ * - 规则 10：contextmenu → act rightclick；
+ * - 规则 11：dragstart + drop → act drag（locators=源链、to=目标链；
+ *   frames 深等才配对；dragend 与产不产步的 drop 都清待配对）；
+ * - 规则 12：filechange → act upload（前 UPLOAD_MAX_FILES 个文件名各成
+ *   一个空内容占位；空列表不产步）；
+ * - 规则 13：事件 frames 非空才落产物键（缺省 / 空数组不落键）；
+ * - 同链判定含 frames 深等（input 合并 / 双击回溯 / held 连段；缺省与
+ *   空数组等价）；
+ * - seal 不产步，且终结 input 合并段与 click 连段；
+ * - foldHoldingTail：held = 末事件为 input → 1，否则末尾同目标 click
+ *   连段长，其余 0。
  */
-import type { LocatorChain } from "@tianshu/core/uitest/schema";
+import type {
+  FramePath,
+  LocatorChain,
+  UitestStep,
+} from "@tianshu/core/uitest/schema";
+import { UPLOAD_MAX_FILES } from "@tianshu/core/uitest/upload";
 import { describe, expect, it } from "vitest";
 
 import {
+  DEFAULT_DBLCLICK_WINDOW_MS,
   DEFAULT_LINK_NAV_MS,
+  foldHoldingTail,
   foldRecordedSteps,
   type RecorderEvent,
 } from "../../electron/domains/ai/uitest/recorder/recorder-fold";
+
+/** act 步窄类型（断言里直读 files 等可选键，UitestStep 联合上不可直取） */
+type ActStep = Extract<UitestStep, { kind: "act" }>;
 
 const CHAIN_INPUT: LocatorChain = [
   { by: "role", role: "textbox", name: "用户名" },
@@ -281,5 +307,490 @@ describe("foldRecordedSteps per-page 分桶（第三批多标签捕获）", () =
       { kind: "goto", url: "https://x.test/a" },
       { kind: "goto", url: "https://x.test/a" },
     ]);
+  });
+});
+
+const CHAIN_CB: LocatorChain = [
+  { by: "role", role: "checkbox" },
+  { by: "css", selector: "#cb" },
+];
+const CHAIN_DBL: LocatorChain = [
+  { by: "text", text: "双击目标" },
+  { by: "css", selector: "#dbl" },
+];
+const CHAIN_SRC: LocatorChain = [{ by: "css", selector: "#src" }];
+const CHAIN_DST: LocatorChain = [{ by: "css", selector: "#dst" }];
+const CHAIN_FILES: LocatorChain = [{ by: "css", selector: "#files" }];
+const IN_FRAME: FramePath = [[{ by: "css", selector: "#rec-frame" }]];
+
+describe("foldRecordedSteps 新动作折叠（PA 批 5 规则 8–13）", () => {
+  // 事件构造简写：click / dblclick 缺省落 CHAIN_BUTTON，input 缺省落 CHAIN_INPUT
+  const click = (ts: number, chain = CHAIN_BUTTON): RecorderEvent => ({
+    type: "click",
+    chain,
+    ts,
+  });
+  const dblclick = (ts: number, chain = CHAIN_BUTTON): RecorderEvent => ({
+    type: "dblclick",
+    chain,
+    ts,
+  });
+  const input = (
+    value: string,
+    chain = CHAIN_INPUT,
+    ts = 0,
+  ): RecorderEvent => ({
+    type: "input",
+    chain,
+    value,
+    ts,
+  });
+
+  it("规则 8：toggle → act check / act uncheck（checked 定动作；不带 value）", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "toggle", chain: CHAIN_CB, checked: true, ts: 0 },
+        { type: "toggle", chain: CHAIN_CB, checked: false, ts: 100 },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "check", locators: CHAIN_CB },
+      { kind: "act", action: "uncheck", locators: CHAIN_CB },
+    ]);
+  });
+
+  it("规则 9：dblclick 回溯窗口内末尾至多两条同链连续 click，再追加 act dblclick", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "click", chain: CHAIN_BUTTON, ts: 0 },
+        { type: "click", chain: CHAIN_BUTTON, ts: 120 },
+        { type: "click", chain: CHAIN_DBL, ts: 1_000 },
+        { type: "click", chain: CHAIN_DBL, ts: 1_090 },
+        { type: "dblclick", chain: CHAIN_DBL, ts: 1_090 },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_DBL },
+    ]);
+  });
+
+  it('规则 12：filechange → act upload——每个文件名一个占位 { name, content: "" }', () => {
+    expect(
+      foldRecordedSteps([
+        {
+          type: "filechange",
+          chain: CHAIN_FILES,
+          files: ["a.txt", "b.csv"],
+          ts: 0,
+        },
+      ]),
+    ).toEqual([
+      {
+        kind: "act",
+        action: "upload",
+        locators: CHAIN_FILES,
+        files: [
+          { name: "a.txt", content: "" },
+          { name: "b.csv", content: "" },
+        ],
+      },
+    ]);
+  });
+
+  it("规则 12：超过 UPLOAD_MAX_FILES 只录前 UPLOAD_MAX_FILES 个；空列表不产步", () => {
+    const names = Array.from(
+      { length: UPLOAD_MAX_FILES + 2 },
+      (_, i) => `f${i}.txt`,
+    );
+    const [upload, ...rest] = foldRecordedSteps([
+      {
+        type: "filechange",
+        chain: CHAIN_FILES,
+        files: names,
+        ts: 0,
+        frames: IN_FRAME,
+      },
+    ]) as ActStep[];
+    expect(rest).toEqual([]);
+    expect(upload.files).toHaveLength(UPLOAD_MAX_FILES);
+    expect(upload.files?.map((file) => file.name)).toEqual(
+      names.slice(0, UPLOAD_MAX_FILES),
+    );
+    expect(upload).toEqual({
+      kind: "act",
+      action: "upload",
+      locators: CHAIN_FILES,
+      frames: IN_FRAME,
+      files: names
+        .slice(0, UPLOAD_MAX_FILES)
+        .map((name) => ({ name, content: "" })),
+    });
+    // 产物键序（JSON 文本会被下游逐字比对）：frames 在 files 前
+    expect(Object.keys(upload)).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "frames",
+      "files",
+    ]);
+    expect(
+      foldRecordedSteps([
+        { type: "filechange", chain: CHAIN_FILES, files: [], ts: 0 },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("规则 10：contextmenu → act rightclick", () => {
+    expect(
+      foldRecordedSteps([{ type: "contextmenu", chain: CHAIN_BUTTON, ts: 0 }]),
+    ).toEqual([{ kind: "act", action: "rightclick", locators: CHAIN_BUTTON }]);
+    // 规则 13：带 frames 的右键产物步带 frames
+    expect(
+      foldRecordedSteps([
+        { type: "contextmenu", chain: CHAIN_BUTTON, ts: 0, frames: IN_FRAME },
+      ]),
+    ).toEqual([
+      {
+        kind: "act",
+        action: "rightclick",
+        locators: CHAIN_BUTTON,
+        frames: IN_FRAME,
+      },
+    ]);
+  });
+
+  it("规则 11：dragstart + drop → act drag（locators=源链、to=目标链）", () => {
+    const steps = foldRecordedSteps([
+      { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+      { type: "drop", chain: CHAIN_DST, ts: 50 },
+      { type: "dragend", ts: 60 },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "drag", locators: CHAIN_SRC, to: CHAIN_DST },
+    ]);
+    // 产物键序：to 在 frames 前
+    expect(Object.keys(steps[0])).toEqual(["kind", "action", "locators", "to"]);
+    // 源与 drop 同帧（frames 深等）→ 产步并带该 frames
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0, frames: IN_FRAME },
+        { type: "drop", chain: CHAIN_DST, ts: 50, frames: IN_FRAME },
+      ]),
+    ).toEqual([
+      {
+        kind: "act",
+        action: "drag",
+        locators: CHAIN_SRC,
+        to: CHAIN_DST,
+        frames: IN_FRAME,
+      },
+    ]);
+  });
+
+  it("规则 11：dragend 清掉待配对——取消的拖拽不产步；drop 之后待配对也清掉", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+        { type: "dragend", ts: 10 },
+        { type: "drop", chain: CHAIN_DST, ts: 20 },
+      ]),
+    ).toEqual([]);
+    // 无源的 drop 不产步
+    expect(
+      foldRecordedSteps([{ type: "drop", chain: CHAIN_DST, ts: 0 }]),
+    ).toEqual([]);
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+        { type: "drop", chain: CHAIN_DST, ts: 50 },
+        { type: "drop", chain: CHAIN_FILES, ts: 60 },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "drag", locators: CHAIN_SRC, to: CHAIN_DST },
+    ]);
+  });
+
+  it("规则 11：源与 drop 的 frames 不同（跨 frame）不产步", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0, frames: IN_FRAME },
+        { type: "drop", chain: CHAIN_DST, ts: 50 },
+      ]),
+    ).toEqual([]);
+    // 不产步的 drop 同样清掉待配对：其后带 frames 的 drop 无源可配
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0, frames: IN_FRAME },
+        { type: "drop", chain: CHAIN_DST, ts: 50 },
+        { type: "drop", chain: CHAIN_DST, ts: 60, frames: IN_FRAME },
+      ]),
+    ).toEqual([]);
+  });
+
+  it("规则 9：窗口外的单击不回溯（时间差恰等于窗口也保留）", () => {
+    expect(
+      foldRecordedSteps([click(0), dblclick(DEFAULT_DBLCLICK_WINDOW_MS)]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+    expect(foldRecordedSteps([click(0), click(100), dblclick(100)])).toEqual([
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("规则 9：隔着其他事件的 click 不回溯", () => {
+    expect(
+      foldRecordedSteps([
+        click(0, CHAIN_DBL),
+        input("a", CHAIN_DBL, 10),
+        click(20, CHAIN_DBL),
+        dblclick(20, CHAIN_DBL),
+      ]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_DBL },
+      { kind: "act", action: "fill", locators: CHAIN_DBL, value: "a" },
+      { kind: "act", action: "dblclick", locators: CHAIN_DBL },
+    ]);
+  });
+
+  it("规则 9：三击 → dblclick + click", () => {
+    expect(
+      foldRecordedSteps([click(0), click(91), dblclick(91), click(183)]),
+    ).toEqual([
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("规则 9：seal 之后到达的 dblclick 不回溯已放行的 click", () => {
+    expect(
+      foldRecordedSteps([click(0), { type: "seal", ts: 300 }, dblclick(100)]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("dblclickWindowMs 可注入收紧", () => {
+    const events: RecorderEvent[] = [click(0), dblclick(300)];
+    expect(foldRecordedSteps(events)).toEqual([
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+    expect(foldRecordedSteps(events, { dblclickWindowMs: 200 })).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("同链判定含 frames：同 page 同 chain 异 frames 的 input 不合并；dblclick 不回溯异 frames 的 click", () => {
+    // 规则 1：异 frames 的连续 input 是两段 fill
+    expect(
+      foldRecordedSteps([
+        { type: "input", chain: CHAIN_INPUT, value: "a", ts: 0 },
+        {
+          type: "input",
+          chain: CHAIN_INPUT,
+          value: "ab",
+          ts: 10,
+          frames: IN_FRAME,
+        },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "a" },
+      {
+        kind: "act",
+        action: "fill",
+        locators: CHAIN_INPUT,
+        frames: IN_FRAME,
+        value: "ab",
+      },
+    ]);
+    // 规则 9：异 frames 的 click 不回溯；同 frames 照常回溯
+    const inFrameClick: RecorderEvent = {
+      type: "click",
+      chain: CHAIN_BUTTON,
+      ts: 0,
+      frames: IN_FRAME,
+    };
+    expect(foldRecordedSteps([inFrameClick, dblclick(100)])).toEqual([
+      {
+        kind: "act",
+        action: "click",
+        locators: CHAIN_BUTTON,
+        frames: IN_FRAME,
+      },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+    expect(
+      foldRecordedSteps([
+        inFrameClick,
+        { type: "dblclick", chain: CHAIN_BUTTON, ts: 100, frames: IN_FRAME },
+      ]),
+    ).toEqual([
+      {
+        kind: "act",
+        action: "dblclick",
+        locators: CHAIN_BUTTON,
+        frames: IN_FRAME,
+      },
+    ]);
+    // 缺省与空数组等价：均为同链
+    expect(
+      foldRecordedSteps([
+        { type: "input", chain: CHAIN_INPUT, value: "a", ts: 0 },
+        { type: "input", chain: CHAIN_INPUT, value: "ab", ts: 10, frames: [] },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_INPUT, value: "ab" },
+    ]);
+    expect(
+      foldRecordedSteps([
+        { type: "click", chain: CHAIN_BUTTON, ts: 0, frames: [] },
+        dblclick(100),
+      ]),
+    ).toEqual([{ kind: "act", action: "dblclick", locators: CHAIN_BUTTON }]);
+  });
+
+  it("规则 13：带 frames 的事件产物步带 frames；缺省或空数组的步不落键", () => {
+    const steps = foldRecordedSteps([
+      { type: "click", chain: CHAIN_BUTTON, ts: 0, frames: [] },
+      { type: "click", chain: CHAIN_BUTTON, ts: 10, frames: IN_FRAME },
+      {
+        type: "input",
+        chain: CHAIN_INPUT,
+        value: "a",
+        ts: 20,
+        frames: IN_FRAME,
+      },
+      {
+        type: "toggle",
+        chain: CHAIN_CB,
+        checked: true,
+        ts: 30,
+        frames: IN_FRAME,
+      },
+      {
+        type: "keydown",
+        chain: CHAIN_INPUT,
+        key: "Enter",
+        ts: 40,
+        frames: IN_FRAME,
+      },
+      {
+        type: "change",
+        chain: CHAIN_SELECT,
+        value: "hangzhou",
+        ts: 50,
+        frames: IN_FRAME,
+      },
+    ]);
+    expect(steps).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      {
+        kind: "act",
+        action: "click",
+        locators: CHAIN_BUTTON,
+        frames: IN_FRAME,
+      },
+      {
+        kind: "act",
+        action: "fill",
+        locators: CHAIN_INPUT,
+        frames: IN_FRAME,
+        value: "a",
+      },
+      { kind: "act", action: "check", locators: CHAIN_CB, frames: IN_FRAME },
+      {
+        kind: "act",
+        action: "press",
+        locators: CHAIN_INPUT,
+        frames: IN_FRAME,
+        value: "Enter",
+      },
+      {
+        kind: "act",
+        action: "select",
+        locators: CHAIN_SELECT,
+        frames: IN_FRAME,
+        value: "hangzhou",
+      },
+    ]);
+    expect(steps[0]).not.toHaveProperty("frames");
+    // 产物键序：frames 在 value 前
+    expect(Object.keys(steps[2])).toEqual([
+      "kind",
+      "action",
+      "locators",
+      "frames",
+      "value",
+    ]);
+  });
+
+  it("foldHoldingTail：末事件 input → held 1；末尾同链 click 连段 → 段长；异链 / 异 page / 异 frames / 其他事件截断；稳定流 0", () => {
+    const heldOf = (events: RecorderEvent[]): number =>
+      foldHoldingTail(events).held;
+    expect(heldOf([input("a"), input("ab", CHAIN_INPUT, 10)])).toBe(1);
+    expect(heldOf([click(0), click(100), click(200)])).toBe(3);
+    // 异链 / 异 page / 异 frames 截断：连段只剩末尾一条
+    expect(heldOf([click(0), click(100, CHAIN_DBL)])).toBe(1);
+    expect(
+      heldOf([
+        { type: "click", chain: CHAIN_BUTTON, ts: 0, page: 0 },
+        { type: "click", chain: CHAIN_BUTTON, ts: 100, page: 1 },
+      ]),
+    ).toBe(1);
+    expect(
+      heldOf([
+        { type: "click", chain: CHAIN_BUTTON, ts: 0 },
+        { type: "click", chain: CHAIN_BUTTON, ts: 100, frames: IN_FRAME },
+      ]),
+    ).toBe(1);
+    // 其他事件截断：input 之后的 click 自成新连段；navigate / dblclick 之后稳定
+    expect(heldOf([input("a"), click(10)])).toBe(1);
+    expect(heldOf([click(0), click(100), dblclick(100)])).toBe(0);
+    expect(
+      heldOf([click(0), { type: "navigate", url: "https://x.test/a", ts: 10 }]),
+    ).toBe(0);
+    expect(heldOf([])).toBe(0);
+    // steps 与 foldRecordedSteps 同一份产物
+    const events: RecorderEvent[] = [click(0), input("a", CHAIN_BUTTON, 10)];
+    expect(foldHoldingTail(events).steps).toEqual(foldRecordedSteps(events));
+  });
+
+  it("seal 不产步，且终结 input 合并段与 click 连段", () => {
+    // 甲：seal 终结 input 合并段——seal 收尾的流稳定（合并段末步由缓发放行，
+    // held 0），其后的同链 input 产新 fill
+    const sealed = foldHoldingTail([
+      input("a", CHAIN_DBL, 0),
+      input("ab", CHAIN_DBL, 10),
+      { type: "seal", ts: 20 },
+    ]);
+    expect(sealed.steps).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_DBL, value: "ab" },
+    ]);
+    expect(sealed.held).toBe(0);
+    const jia = foldHoldingTail([
+      input("a", CHAIN_DBL, 0),
+      input("ab", CHAIN_DBL, 10),
+      { type: "seal", ts: 20 },
+      input("abc", CHAIN_DBL, 30),
+    ]);
+    expect(jia.steps).toEqual([
+      { kind: "act", action: "fill", locators: CHAIN_DBL, value: "ab" },
+      { kind: "act", action: "fill", locators: CHAIN_DBL, value: "abc" },
+    ]);
+    expect(jia.held).toBe(1);
+    // 乙：seal 断开 click 连段——其前的 click 不再与其后的 click 连成一段（否则 held 为 2）
+    const yi = foldHoldingTail([
+      click(0, CHAIN_DBL),
+      { type: "seal", ts: 300 },
+      click(400, CHAIN_DBL),
+    ]);
+    expect(yi.steps).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_DBL },
+      { kind: "act", action: "click", locators: CHAIN_DBL },
+    ]);
+    expect(yi.held).toBe(1);
   });
 });

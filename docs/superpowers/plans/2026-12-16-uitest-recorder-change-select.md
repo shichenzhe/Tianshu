@@ -487,6 +487,8 @@ git commit -m "docs(uitest): 录制器补充修复 Task 3——spec 补充修复
 3. Task 3 Step 3.1 状态格里的「P3-29——待裁定」应为「排期待定」（P3-29 早已裁定不在批 5 做）。
 4. Task 3 Step 3.5 与 Step 2.7：台账不另立 P3-38 行——既有的 P3-36 行已经记着同一条（`<select multiple>` 的 `change` 只带首个选中值）；spec §14 的登记条目相应只写 P2-15。编号 P3-38 空着，不复用、不顺延。
 5. 复杂度台账 P3 表实际是四列（「# / 欠账 / 观察 / 来源 / 清偿路径」写错了），照实际列数落格。
+6. Task 1 Step 4 的测试助手 `types` 计划写在 describe 内——审阅发现与既有用例逐字重复，修复轮提到模块级（`mountBody` 之后），两处本地副本删掉。
+7. Task 2 的 `expectSSequence` 计划把带值步的投影表达式内联——审阅发现与既有 `expectRSequence` 逐字重复，修复轮抽成模块级助手 `actValues(steps)`，两处调用点各改一行（断言语义不变）。
 
 ---
 

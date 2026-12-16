@@ -299,24 +299,27 @@ export const CAPTURE_SCRIPT = `
     }
   }
 
+  // 拾取态的 click：掐断页面自身的处理，上抛拾取要素后退出拾取态
+  function handlePickClick(ev) {
+    var el = elementOf(ev);
+    ev.preventDefault();
+    ev.stopPropagation();
+    ev.stopImmediatePropagation();
+    emit({
+      type: "pick",
+      mode: pickMode,
+      chain: computeChain(el),
+      text: textOf(el).slice(0, NAME_MAX),
+      value: valueOf(el),
+      ts: now(),
+    });
+    exitPick();
+  }
+
   function handleClick(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
-    if (pickMode) {
-      ev.preventDefault();
-      ev.stopPropagation();
-      ev.stopImmediatePropagation();
-      emit({
-        type: "pick",
-        mode: pickMode,
-        chain: computeChain(el),
-        text: textOf(el).slice(0, NAME_MAX),
-        value: valueOf(el),
-        ts: now(),
-      });
-      exitPick();
-      return;
-    }
+    if (pickMode) { handlePickClick(ev); return; }
     if (specialInput(el)) { return; }
     var a = isTop() ? sameOriginLink(el) : null;
     if (a) {

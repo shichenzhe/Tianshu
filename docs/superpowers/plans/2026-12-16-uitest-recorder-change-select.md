@@ -29,12 +29,13 @@
 
 ---
 
-## 计划层裁定（Task 3 登记进 spec §17 #131–#134）
+## 计划层裁定（Task 3 登记进 spec §17 #131–#135）
 
 1. **修法只落注入脚本，fold 不加按元素类型的过滤**：`change` 的事件载荷不带标签名，fold 分不出 `<select>` 与文本框；脚本侧收口后，规则 4「`change` → `act select`」自洽。
 2. **`<select>` 不并入「自成一体的输入」（`specialInput`）**：它的 `click` 照常上抛。勾选框 / 单选框 / 文件输入的 `click` 不上抛，是因为勾选态已由 `toggle` 代表、点了会把状态翻回去；`<select>` 的 `click` 不改值，重放合法。
 3. **同一家族的「聚焦按钮上按 Enter 录出 `press` + 受信 `click` 两步」不在本次修复里**（台账 P2-13 的清偿路径写的是「Enter 家族另议」）：拆出新行 P2-14，待用户定夺。
 4. **E2E 里 `<select>` 的改选用键盘驱动**（`page.focus` + 方向键）：`selectOption` 派发的 `input` / `change` 不可信（实测，见下）。方向键驱动只在 Windows 上实证——macOS 上闭合的下拉框按方向键会弹出原生菜单（未实测），记进 §11 的已知边界，不加平台分支、不加 SKIP。
+5. **路径 S 的夹具给两个文本控件加 label，同类无名控件的回放缺陷另行入册**（执行期追加，2026-12-16）：简报夹具原样的裁剪跑红在回放第 1 步——`getByRole('textbox')` 命中 2 个（夹具的两个文本控件都没有名字）：`computeChain` 对求不出 name 的元素把裸 role 提示排在链首（`capture-script.ts`），驱动的 `firstMatchedLocator` 取第一个 `count() > 0` 的提示而不查唯一（core 的 `playwright-driver.ts`）。改它要动 core 驱动或录制器的定位链设计，超出本次范围——记台账 P2-15、spec §0.2 的 D6 与 §11，由用户定夺。
 
 ## 实测依据（计划期探针，2026-12-16）
 
@@ -169,12 +170,15 @@ git commit -m "fix(uitest): 录制器补充修复 Task 1——注入脚本 chang
 
 ```ts
 /** 路径 S 夹具（PA 批 5 补充修复）：一张最简表单——文本框、下拉框、多行文本，
- *  外加一个中性按钮（把焦点从输入框挪走，让失焦的 change 真的发生） */
+ *  外加一个中性按钮（把焦点从输入框挪走，让失焦的 change 真的发生）。两个文本
+ *  控件带 label：页面上有两个以上同类无名控件时，链首的裸 role 提示会命中多个，
+ *  驱动取第一个命中的提示而不查唯一，回放报 strict mode violation——存量缺陷，
+ *  见复杂度台账 P2-15，不在本路径的覆盖内 */
 const REC_FORM_PAGE = htmlPage(
-  '<input id="name" /><select id="color">' +
+  '<label for="name">姓名</label><input id="name" /><select id="color">' +
     '<option value="a">红</option><option value="b">蓝</option><option value="c">绿</option>' +
     "</select>" +
-    '<textarea id="note"></textarea><button id="inc">加一</button>',
+    '<label for="note">备注</label><textarea id="note"></textarea><button id="inc">加一</button>',
 );
 /** 路径 S 期望的六步动作（与三个驱动的先后一一对应） */
 const REC_S_ACTIONS = ["click", "fill", "click", "select", "click", "fill"];
@@ -390,7 +394,8 @@ async function runPathS(
  *   信；input 不上抛，恰录一步 act select）、点多行文本 → 输入 → 按 Tab 失焦
  *   （没有后续点击，末步 fill 由 stop 冲刷）；六步的动作、定位链尾、带值步逐
  *   一深等、步数恰为六，再把六步原样回放到不带注入脚本的新页面——全部
- *   passed、表单值一致；
+ *   passed、表单值一致；夹具的文本控件带 label——同类无名控件的回放缺陷
+ *   另记台账 P2-15；
 ```
 
 - [ ] **Step 6: 变异跑（两个，各起一跑）**
@@ -418,14 +423,14 @@ git commit -m "test(uitest): 录制器补充修复 Task 2——E2E 路径 S 录�
 
 **Files:**
 
-- Modify: `docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md`（§0.2 的 D4 行 :25；§0.3 实测表；§10 :537、:570 与新增一段；§11 :622、:631；§14 :730；§15 路径清单 :767–770；§17 标题、导读与新增一张表）
-- Modify: `docs/architecture/complexity-budget.md`（:41 的 P2-3 行、:51 的 P2-13 行、P2 表新增 P2-14 行、:90 的 P3-32 行）
+- Modify: `docs/superpowers/specs/2026-12-10-uitest-perception-action-design.md`（§0.2 的 D4 行 :25 与新增 D6 行；§0.3 实测表；§10 :537、:570 与新增一段；§11 :622、:631；§14 :730；§15 路径清单 :767–770；§17 标题、导读与新增一张表）
+- Modify: `docs/architecture/complexity-budget.md`（:41 的 P2-3 行、:51 的 P2-13 行、P2 表新增 P2-14 与 P2-15 行、P3 表新增 P3-38 行、:90 的 P3-32 行）
 - Modify: `docs/superpowers/specs/README.md`（:42 的 PA 行）
 
 **Interfaces:**
 
 - Consumes: Task 2 记下的路径 S PASS 行全文；上面「计划层裁定」四条与「实测依据」五行。
-- Produces: 文档里 P2-13 的 `change` 部分写成已清偿、Enter 家族指向 P2-14。
+- Produces: 文档里 P2-13 的 `change` 部分写成已清偿、Enter 家族指向 P2-14；执行期发现的两条各自入册（P2-15 同类无名控件的回放缺陷、P3-38 `<select multiple>` 只录首个选中项）。
 
 - [ ] **Step 1: spec §10 新增「补充修复」段**
 
@@ -435,22 +440,24 @@ git commit -m "test(uitest): 录制器补充修复 Task 2——E2E 路径 S 录�
 
 - [ ] **Step 2: spec 其余各处**
 
-1. §0.2 D4 行尾部的「残余（…待裁定）」改成：残余的 `change` 部分已随 PA 批 5 补充修复清偿（2026-12-16）——只有 `<select>` 上抛 `change`、`<select>` 的 `input` 不上抛，桌面 E2E 路径 S 钉住；同一家族的「按 Enter 录出 `press` + 受信 `click`」记台账 P2-14。
+1. §0.2 D4 行尾部的「残余（…待裁定）」改成：残余的 `change` 部分已随 PA 批 5 补充修复清偿（2026-12-16）——只有 `<select>` 上抛 `change`、`<select>` 的 `input` 不上抛，桌面 E2E 路径 S 钉住；同一家族的「按 Enter 录出 `press` + 受信 `click`」记台账 P2-14。同表新增 D6 行（存量缺陷，PA 批 5 补充修复执行期的裁剪跑发现，2026-12-16 入册——台账 P2-15）：录制产物在同类无名控件两个以上的页面上回放必红——`computeChain` 对求不出 name 的元素把裸 role 提示排在链首，驱动的 `firstMatchedLocator` 取第一个 `count() > 0` 的提示而不查唯一，`getByRole('textbox')` 命中两个即报 strict mode violation；修法候选：驱动侧优先取 `count() === 1` 的提示、全不唯一再退回第一个命中的；或脚本侧对无 name 的元素不发 role 提示（录制器设计 R16 的「裸 role」一级要改）——都未实施，待用户定夺。
 2. §0.3 实测表加三行（事实列加粗、数据列照既有行的写法注明「PA 批 5 补充修复计划期探针，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1，headed」）：`selectOption` 派发的事件不可信；聚焦后按方向键的 `input` / `change` 受信且不弹菜单；文本框失焦的 `change` 受信（点别处与按 Tab）。
 3. §10 :537「兼容边界」里的「规则 4（`change` 折成 `act select`）对勾选框 / 单选框 / 文件输入之外的元素照旧（D4 的同机制残余——存量缺陷，待裁定，§11 与台账 P2-13）」改成「规则 4（`change` 折成 `act select`）只收 `<select>` 的 `change`——文本输入失焦的 `change` 与 `<select>` 的 `input` 不上抛（PA 批 5 补充修复，见上段）」。
 4. §10 :570 的分流条目：「其余照旧 `{ type: "change", chain, value, ts }`」改成「`<select>` → `{ type: "change", chain, value, ts }`；其余元素的 `change` 不上抛，`<select>` 的 `input` 也不上抛（PA 批 5 补充修复）」。
-5. §11 :622 导语里「文本输入 / `<select>` 的 `change` 记台账 P2-13」改成「键盘触发的受信 `click` 未去重记台账 P2-14」。
-6. §11 :631 整条换成两条：(a) 录制器对键盘触发的受信 `click` 未去重——聚焦按钮上按 Enter 录出 `press` + 受信 `click` 两步，回放双触发；**存量缺陷，待裁定**（台账 P2-14；终审发现时与 `change` 一并记在 P2-13，PA 批 5 补充修复清偿 `change` 部分后拆出）；去重机制另议，候选是「键盘激活派发的受信 `click` 带 `detail === 0`、鼠标点击 `detail ≥ 1`」——未实测，实施前先探针。(b) 路径 S 里 `<select>` 的改选用键盘驱动（聚焦后按方向键）——Windows 上实测闭合的下拉框直接改选；macOS 上方向键会弹出原生菜单（未实测），路径 S 在 macOS 上的行为未实证。
-7. §14 :730 的登记列表末尾加一项：PA 批 5 补充修复的登记（2026-12-16）——P2-13 的 `change` 部分清偿，Enter 家族拆出新行 P2-14（待定夺）；新增已知边界一条（路径 S 的 `<select>` 驱动只在 Windows 实证）。
+5. §11 :622 导语里「文本输入 / `<select>` 的 `change` 记台账 P2-13」改成「键盘触发的受信 `click` 未去重记台账 P2-14，同类无名控件的回放缺陷记台账 P2-15」。
+6. §11 :631 整条换成三条：(a) 录制器对键盘触发的受信 `click` 未去重——聚焦按钮上按 Enter 录出 `press` + 受信 `click` 两步，回放双触发；**存量缺陷，待裁定**（台账 P2-14；终审发现时与 `change` 一并记在 P2-13，PA 批 5 补充修复清偿 `change` 部分后拆出）；去重机制另议，候选是「键盘激活派发的受信 `click` 带 `detail === 0`、鼠标点击 `detail ≥ 1`」——未实测，实施前先探针。(b) 路径 S 里 `<select>` 的改选用键盘驱动（聚焦后按方向键）——Windows 上实测闭合的下拉框直接改选；macOS 上方向键会弹出原生菜单（未实测），路径 S 在 macOS 上的行为未实证。(c) 同类无名控件两个以上的页面上，录下来的步骤原样回放会红——链首的裸 role 提示命中多个、驱动不查唯一；**存量缺陷，待裁定**（台账 P2-15；spec §0.2 的 D6）；路径 S 的夹具因此给文本控件带了 label，这条不在它的覆盖内。
+7. §14 :730 的登记列表末尾加一项：PA 批 5 补充修复的登记（2026-12-16）——P2-13 的 `change` 部分清偿，Enter 家族拆出新行 P2-14（待定夺）；执行期新发现两条入册——P2-15（同类无名控件的回放缺陷，待定夺）与 P3-38（`<select multiple>` 只录首个选中项）；新增已知边界两条（路径 S 的 `<select>` 驱动只在 Windows 实证；路径 S 的夹具带 label、不覆盖 P2-15）。
 8. §15：路径 R 那一项之后加路径 S 一项（PASS 行原文照录 + 六步序列 `click, fill, click, select, click, fill`、带值步 `天枢录制 / b / 备注`、回放断言），条数由 60 改 61（十八 → 十九条）；同节的变异清单加本次两个变异（`handleChange` 守卫 → 八步；`handleInput` 守卫 → 七步，各起一跑）。
-9. §17：标题「130 处」改「134 处」；导读「共十三张表」改「共十四张表」并在末尾加「、批 5 合并后补充修复四处（#131–134）」；在「终审修复波的裁定」那张表之后新增一段导读与一张表（列同前：`# / 问题 / 裁定 / 落点`），四行内容取自上面「计划层裁定」，落点分别为 §10、§10、§11 与台账 P2-14、§0.3 与 §11。
+9. §17：标题「130 处」改「135 处」；导读「共十三张表」改「共十四张表」并在末尾加「、批 5 合并后补充修复五处（#131–135）」；在「终审修复波的裁定」那张表之后新增一段导读与一张表（列同前：`# / 问题 / 裁定 / 落点`），五行内容取自上面「计划层裁定」，落点依次为 §10、§10、§11 与台账 P2-14、§0.3 与 §11、§0.2 的 D6 与台账 P2-15。
 
 - [ ] **Step 3: 复杂度台账**
 
 1. :41（P2-3 行）末尾那句「**D4 另有同机制的残余…记 P2-13**」改成已清偿的表述（清偿方式、日期、指向 spec §10 的补充修复段），并写明 Enter 家族拆出记 P2-14；状态格改成「✅（残余见 P3-29——待裁定；P2-14——待定夺）」。
 2. :51（P2-13 行）：欠账格照 P2-3 的写法划线并加「**已清偿（2026-12-16，PA 批 5 补充修复）**」与一句清偿方式；清偿路径格改成「✅（spec §10 的补充修复段、桌面 E2E 路径 S）；Enter 家族拆出记 P2-14」。
 3. P2 表新增一行 `P2-14`：录制器对键盘触发的受信 `click` 未去重——聚焦按钮上按 Enter 录出 `press` + 受信 `click` 两步，回放双触发｜来源：PA 批 5 整分支终审发现（原记 P2-13 的同一家族；PA 批 5 补充修复清偿 `change` 部分后拆出，2026-12-16）｜清偿路径：待用户定夺（候选：键盘激活派发的受信 `click` 带 `detail === 0`、鼠标点击 `detail ≥ 1`，脚本侧对前者不上抛——未实测，实施前先探针）。
-4. :90（P3-32 行）里 E2E 文件的行数顺手更新成 `wc -l` 的实数。
+4. P2 表新增一行 `P2-15`：录制产物在同类无名控件两个以上的页面上回放必红——`computeChain` 把裸 role 提示排在链首、驱动的 `firstMatchedLocator` 取第一个命中的提示而不查唯一，`getByRole` 命中两个即报 strict mode violation｜来源：PA 批 5 补充修复执行期的裁剪跑（2026-12-16，路径 S 的夹具最初不带 label）｜清偿路径：待用户定夺（候选：驱动侧优先取 `count() === 1` 的提示、全不唯一再退回第一个命中的；或脚本侧对无 name 的元素不发 role 提示——都未实施）。
+5. P3 表新增一行 `P3-38`：`<select multiple>` 只录到首个选中项——注入脚本的 `valueOf` 取 `el.value`，多选下拉的重放只会选一项；既有局限（PA 批 5 补充修复 Task 1 的审阅发现，2026-12-16）｜观察，不排期。
+6. :90（P3-32 行）里 E2E 文件的行数顺手更新成 `wc -l` 的实数。
 
 - [ ] **Step 4: 代号索引**
 

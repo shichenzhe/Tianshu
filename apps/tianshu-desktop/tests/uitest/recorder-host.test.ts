@@ -1244,6 +1244,32 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
       locators: CHAIN_SUBMIT,
     });
   });
+
+  it("会话终结清掉扣留窗定时器：stop / 关窗 / 重开后不留定时器", async () => {
+    const { host, browsers, contexts } = makeHarness();
+    // 起一个带扣留定时器的会话（最新 context 的主 frame 上 click 一次）
+    const startHolding = async (): Promise<void> => {
+      await host.start({});
+      binderOf(contexts[contexts.length - 1])({
+        type: "click",
+        chain: CHAIN_SUBMIT,
+        ts: 1,
+      });
+      expect(vi.getTimerCount()).toBe(1);
+    };
+
+    await startHolding();
+    await host.stop();
+    expect(vi.getTimerCount()).toBe(0);
+
+    await startHolding();
+    fireBrowserDisconnected(browsers[browsers.length - 1]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    await startHolding();
+    await host.start({});
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });
 
 describe("RecorderHost 帧上下文（PA 批 5）", () => {
@@ -1498,6 +1524,36 @@ describe("RecorderHost FIFO 保序（PA 批 5）", () => {
     expect(onStep).toHaveBeenCalledWith({
       kind: "goto",
       url: "https://a.test/",
+    });
+  });
+
+  it("旧会话挂起的求路径不挡新会话：重开后新会话的子 frame 事件照常派发", async () => {
+    const { host, contexts, pages, worlds, onStep } = makeHarness();
+    await host.start({});
+    // 旧会话：子 frame 的求路径永不返回（测试不放行）
+    hangFramePath(addChildFrame(worlds[0], "old"));
+    binderOf(contexts[0])(
+      { type: "click", chain: CHAIN_SUBMIT, ts: 1 },
+      pages[0],
+      worlds[0].frames[0],
+    );
+    await flushMicrotasks();
+
+    await host.start({});
+    binderOf(contexts[1])(
+      { type: "click", chain: CHAIN_NAME, ts: 2 },
+      pages[1],
+      addChildFrame(worlds[1], "fresh"),
+    );
+    await flushMicrotasks();
+    fireHoldWindow();
+
+    expect(onStep).toHaveBeenCalledTimes(1);
+    expect(onStep).toHaveBeenCalledWith({
+      kind: "act",
+      action: "click",
+      locators: CHAIN_NAME,
+      frames: cssPath("#fresh"),
     });
   });
 });

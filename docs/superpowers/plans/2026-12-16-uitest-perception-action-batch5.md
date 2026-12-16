@@ -92,6 +92,8 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 每个任务收尾跑 `npm run typecheck` 与 `npm run lint`，均 0 错误。
 - **预检勘正（2026-12-16，正文已同步改过）**：Task 3 的帧替身不另造，复用批 3 的 `tests/lib/uitest-frame-fake.ts`（`makeFrameWorld`），只给它补 `evaluate` 与 `addFrame` 两样——否则测试树里会有第二份驱动 `framePathOf` 的假 frame；Task 4 补「每个动作后等步骤到齐、`stop` 之后断言」（会话终结后迟到的 binding 载荷会被丢弃）。
 - **Task 1 实现期勘正（2026-12-16，正文已同步改过）**：`seal` 的事件形态补 `page?: number`（未改的宿主对事件统一做 `{ ...payload, page }` 的 enrich，没有这个可选键时 typecheck 报 1 条）；用例 14 甲的 `held` 预期写错（末事件是 input 时 `held` 恒为 1）；红绿预期按实测 16 红 21 绿。`RecorderEvent` 里四个字段相同的成员（`dblclick` / `contextmenu` / `dragstart` / `drop`）拆成四个成员写——合写形态下 `switch` 拿不到单态窄类型。
+- **Task 2 实现期勘正（2026-12-16，正文已同步改过）**：勾选框 / label 的用例在 jsdom 下不能真实派发 click（jsdom 对勾选框派发 click 会触发激活行为——翻状态并派出受信的 input / change），改用只置 target 的钩子投递；红绿预期按实测 8 红 32 绿。
+- **Task 3 实现期勘正（2026-12-16，正文已同步改过）**：`route` 给主 frame 事件落 `frames: []` 是等价变异体（fold 规则 13 吸收空数组，派发面无可观测差异），变异换成「落一条非空路径」；补两条钉头注释契约的用例（会话终结清扣留定时器、重开换队列链不挡新会话），宿主单测 62 → 64；`startSession` 改写后拆到达标（编排 + 私有步骤，每个 ≤ 20 行）。
 
 ---
 

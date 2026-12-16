@@ -35,12 +35,18 @@ export interface FakeFrameWorld {
   probes: number[];
   /** 主 frame 被探测的次数（应为 0） */
   mainProbes: number;
+  /** 追加一个子 frame（parent / attrs / hits 等剧本同构造入参），返回它；
+   *  父 frame 的命中数按追加后的整份剧本现算 */
+  addFrame(spec: FakeFrameSpec): Frame;
 }
 
 export const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-export function makeFrameWorld(specs: FakeFrameSpec[]): FakeFrameWorld {
+export function makeFrameWorld(input: FakeFrameSpec[]): FakeFrameWorld {
+  // 剧本拷贝一份自持：addFrame 追加的子 frame 登记进它（各 frame 的命中数
+  // 按它现算），不改写调用方传入的数组
+  const specs: FakeFrameSpec[] = [...input];
   const probes = specs.map(() => 0);
   const frames: Frame[] = [];
   const world: FakeFrameWorld = {
@@ -49,10 +55,19 @@ export function makeFrameWorld(specs: FakeFrameSpec[]): FakeFrameWorld {
     frames,
     probes,
     mainProbes: 0,
+    addFrame: (spec) => {
+      specs.push(spec);
+      probes.push(0);
+      const frame = makeFrame(specs.length - 1);
+      frames.push(frame);
+      return frame;
+    },
   };
   function makeFrame(index: number | null): Frame {
     const spec = index === null ? undefined : specs[index];
     const frame = {
+      // 拾取表达式的求值面（录制宿主对全部 frame 求值脚本 pick / pickCancel）
+      evaluate: vi.fn(async (): Promise<void> => undefined),
       locator: vi.fn((selector: string) => ({
         count: async () =>
           specs.reduce(

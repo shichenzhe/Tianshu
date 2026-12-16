@@ -680,7 +680,7 @@ pass(
 - [ ] **Step 6: 跑 E2E 确认绿**
 
 Run: `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'; echo "$out" | grep -a '^  FAIL'`
-Expected: `exit=0`、60 条 PASS、无 FAIL；`echo "$out" | grep -a -E '^  PASS (路径Q|路径R)'` 两行在列
+Expected: `exit=0`、60 条 PASS、无 FAIL；`echo "$out" | grep -a -E 'PASS +路径[QR]'` 里两条新路径在列（汇总行的格式是「两个空格 + `PASS` + 两个空格 + 标签」）
 
 - [ ] **Step 7: 变异验证**（`fail` 记一条即抛，其后的路径不再跑——两个变异各起一跑、各红一处；都改回后再跑一遍确认恢复 60 绿）
 

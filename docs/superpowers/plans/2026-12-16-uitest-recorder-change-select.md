@@ -161,7 +161,7 @@ git commit -m "fix(uitest): 录制器补充修复 Task 1——注入脚本 chang
 **Interfaces:**
 
 - Consumes: Task 1 的两条上抛契约；既有共用件 `createRecorderRig(chromium, resolution)` / `withRecorderRig(rig, startUrl, label, servers, body)` / `expectRecorderClosed(sink, core, label)` / `waitRecSteps(sink, count, what, owner)` / `expectDeep` / `shows` / `css` / `htmlPage` / `startActionServers()`（返回 `{ originA, close }`）/ `core.makePlaywrightDriver(page)` / `core.runTestSteps(driver, steps, { assertUrl })`。
-- Produces: `runPathS(browser, chromium, resolution, core, assertUrl)`（`assertUrl: (url: string) => string | null`，同 `runPathA` 的入参）；`recAct` 增 `owner` 形参；`expectActionTails(steps, expectedActions, expectedTails, owner)`。桌面 E2E 由 60 条变 61 条。
+- Produces: `runPathS(browser, chromium, resolution, core, assertUrl)`（`assertUrl: (url: string) => string | null`，同 `runPathA` 的入参）；`recSClose(rig, browser, originA, core, assertUrl)`；`recAct` 增 `owner` 形参；`expectActionTails(steps, expectedActions, expectedTails, owner)`。桌面 E2E 由 60 条变 61 条。
 
 - [ ] **Step 1: 夹具与期望常量**
 
@@ -314,8 +314,26 @@ async function recSReplay(
   }
 }
 
-/** 路径 S 入口：录制装配同路径 R；六步录完后 stop、断言序列，再把录下来的步骤
+/** stop 之后的断言与回放（收口在前、断言在后）：六步各归其位，再把录下来的六步
  *  回放到另一张页面（夹具服务由 withRecorderRig 收口，回放要在它之前） */
+async function recSClose(
+  rig: RecorderRig,
+  browser: Browser,
+  originA: string,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  await rig.host.stop();
+  expectSSequence(rig.sink.steps);
+  expectRecorderClosed(rig.sink, core, "路径S");
+  await recSReplay(browser, originA, rig.sink.steps, core, assertUrl);
+  pass(
+    "路径S 录制回路 · 录表单 → 回放",
+    "headed 真事件录制：点文本框 → 输入 → 点别处、下拉框键盘改选、点多行文本 → 输入 → Tab 失焦，恰录六步——文本框失焦不多录 act select、下拉框不多录 act fill；六步回放到新页面全部 passed、表单值一致",
+  );
+}
+
+/** 路径 S 入口：录制装配同路径 R（编排同 runPathR 的形状，回调体四行） */
 async function runPathS(
   browser: Browser,
   chromium: BrowserType,
@@ -334,20 +352,7 @@ async function runPathS(
       await recSTextBox(page, rig.sink);
       await recSSelect(page, rig.sink);
       await recSTextArea(page, rig.sink);
-      await rig.host.stop();
-      expectSSequence(rig.sink.steps);
-      expectRecorderClosed(rig.sink, core, "路径S");
-      await recSReplay(
-        browser,
-        servers.originA,
-        rig.sink.steps,
-        core,
-        assertUrl,
-      );
-      pass(
-        "路径S 录制回路 · 录表单 → 回放",
-        "headed 真事件录制：点文本框 → 输入 → 点别处、下拉框键盘改选、点多行文本 → 输入 → Tab 失焦，恰录六步——文本框失焦不多录 act select、下拉框不多录 act fill；六步回放到新页面全部 passed、表单值一致",
-      );
+      await recSClose(rig, browser, servers.originA, core, assertUrl);
     },
   );
 }

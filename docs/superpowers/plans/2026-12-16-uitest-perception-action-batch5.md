@@ -364,7 +364,7 @@ git commit -m "feat(uitest): PA 批5 Task 2——注入脚本：载荷分流、�
 **Files:**
 - Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts`
 - Modify: `apps/tianshu-desktop/tests/lib/uitest-frame-fake.ts`（只增：每个 frame 带 `evaluate`、`FakeFrameWorld.addFrame`）
-- Test: `apps/tianshu-desktop/tests/uitest/recorder-host.test.ts`（43 → 61 条：新增 19、两条拾取用例并成一条；另有 10 条既有用例按扣留窗语义调整断言）
+- Test: `apps/tianshu-desktop/tests/uitest/recorder-host.test.ts`（43 → 62 条：新增 20、两条拾取用例并成一条；另有 10 条既有用例按扣留窗语义调整断言）
 
 **Interfaces:**
 - Consumes: Task 1 的 `RecorderEvent`、`foldHoldingTail`、`DEFAULT_DBLCLICK_WINDOW_MS`；`../uitest-frame` 的 `framePathOf(frame: Frame): Promise<FramePath | undefined>`。
@@ -387,6 +387,7 @@ export interface PickResult {
 - **帧上下文**：binding 回调的 `source.frame` 是主 frame（或缺席）→ 同步分拣；否则进 FIFO 串行队列，求 `framePathOf(source.frame)` 后再分拣。求不出或抛错按主 frame 落步；非主 frame 的 `navigate` 入队前即丢弃。
 - **保序**：队列是宿主上的单条 promise 链，子 frame 事件按到达序逐个求路径、逐个入流；入队时记下会话世代，会话终结后作废。
 - **扣留窗**：`dispatchFold` 改用 `foldHoldingTail`，稳定前缀 = `steps.length − held`；`held > 0` 且末事件是 click 时（重）起 600ms 定时器，否则清掉。到点追加 `seal` 并派发；`stop`、关窗、重开先清定时器再冲刷。
+- **载荷守卫**：`type` 既不是十三个事件态之一、也不是 `pick` 的 binding 载荷直接丢弃——fold 的分派表对未知类型会抛错（Task 1 审阅留下的指针），一个畸形载荷若进了事件流，之后每次派发都会再抛，录制就此不再产步。
 - **拾取**：`startPick` 对会话里全部 page 的全部 frame 求 `pick` 表达式（`Promise.allSettled`，全部拒绝才抛首个原因），世代未变才置活跃标记；`cancelPick` 与拾取结果分拣后对全部 frame 求 `pickCancel` 表达式（fire-and-forget、吞错）；`pick` 载荷只在拾取窗开着时有效。
 
 类内新增的私有面（名字供测试与后续任务引用；三个模块级助手 `isMainFrame(source)`、`withFrames(event, frames)`、`framesOf(frame)` 在 Step 3 说明）：
@@ -459,7 +460,7 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 });
 ```
 
-其余 18 条新增（帧上下文 5、FIFO 4、扣留窗 5、拾取 4）的名称与断言要点：
+其余 19 条新增（帧上下文 5、FIFO 4、扣留窗 5、拾取 4、载荷守卫 1）的名称与断言要点：
 
 | # | 用例名 | 断言要点 |
 |---|---|---|
@@ -481,6 +482,7 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 | 16 | pickCancel 求值失败不抛（fire-and-forget） | 某 frame 的 `evaluate` 拒绝 → `cancelPick()` 不抛，vitest 不报未处理拒绝 |
 | 17 | startPick：全部 frame 的 pick 求值都拒绝 → 抛首个原因、窗不开；部分拒绝 → 窗照开 | 前者 `rejects.toThrow` 且其后的 click 照常入流；后者 `pickActive` 生效（pick 载荷被分拣） |
 | 18 | 窗已关的迟到 pick 丢弃，不二次回调 | `cancelPick` 之后到达的 `pick` → `onPickResult` 未被调用 |
+| 19 | 未知 `type` 的载荷丢弃：不抛、不入流、不影响后续事件 | `send({ type: "bogus", chain: CHAIN_SUBMIT, ts: 1 })` 不抛；随后的 click 照常入流并（推进 600ms 后）派发 |
 
 拾取的两条既有用例并成一条并改写：**「startPick 对全部 page 的全部 frame 求值脚本 pick；cancelPick 对全部 frame 求值 pickCancel」**（取代「startPick 经 page.evaluate 调脚本 pick」与「多标签下 startPick/cancelPick 作用于 pages() 末位」）——两页各带一个子 frame → 四个 frame 的 `evaluate` 各一次收 `window.__tianshuRec && window.__tianshuRec.pick("locator")`；`cancelPick()` 后各收一次 `pickCancel()` 表达式。既有「拾取活跃窗…」的 `toHaveBeenCalledWith` 加 `frames: []`（主 frame 拾取——渲染层删键语义）。
 
@@ -494,7 +496,7 @@ Expected: 新增与改写的用例逐条变红、逐条确认红因是行为未�
 - [ ] **Step 4: 跑测试确认绿**
 
 Run: `cd apps/tianshu-desktop && npx vitest run tests/uitest/recorder-host`
-Expected: 61 绿
+Expected: 62 绿
 
 - [ ] **Step 5: 变异验证**
 
@@ -737,7 +739,7 @@ git commit -m "docs(uitest): PA 批5 Task 5——spec 落地段、已知边界�
 在最终树上逐项跑、把结果写进 SDD 台账：
 
 1. `npm run typecheck` → 0；`npm run lint` → 0；`npm run check:drift` → exit 0（57 对）。
-2. 桌面单测（逐文件计数）：`recorder-fold` 37、`capture-script` 40、`recorder-host` 61、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
+2. 桌面单测（逐文件计数）：`recorder-fold` 37、`capture-script` 40、`recorder-host` 62、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
 3. 三份录制器单测的一次性类型核查 0 条（控制器的一次性 tsconfig）。
 4. `npm run test:packages` → 46 个文件 817 条（core 未改，数字不变）；server 的 tsc 与 mobile 的 typecheck 不受本批影响，不跑。
 5. 桌面 E2E → `exit=0`、60 条 PASS、无 FAIL。

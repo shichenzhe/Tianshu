@@ -5,7 +5,7 @@
 - 前置：uitest 工程版（EN1–EN16）批 0–8 已落地；复杂度预算台账 P0 全清（2026-12-10 复核，冻结条件满足）
 - 业界参照：Chrome DevTools MCP（`take_snapshot` 的 `selector`、`upload_file`、`drag`、`handle_dialog`、`dblClick`）；Playwright MCP 工具集（dblclick / drag / upload_file / handle_dialog）；Playwright Test Agents（healer 定位器修复）；Stagehand `observe()`（默认合并各 frame）
 - 编号约定：本 spec 用 **PA 系**（PA1–PA8）；EN 系与 uitest 系 R 编号均不延续，避免跨 spec 二义
-- 修订：同日经一轮独立审读，补了六处裁定，记在 §17；其后批 1、批 2 执行期又补七处，批 3 计划层又定十五处（§17 现共 28 处、四张表），批 4a 计划层又定十六处、执行期补两处、整分支终审后又定一处（至此 §17 共 47 处、五张表）。2026-12-11 批 2 整分支终审后做了一轮事实勘正（§4 失败语义与键序、§13 第 2 项的假绿例外、§15 路径 O 的跨源同站口径），并入各节；2026-12-12 批 3（PA3 iframe 感知与编写面）落地后 §5 按落地重写，§0.3 / §3 / §11 / §13 / §14 / §15 同步，并勘正几处文字（§11 的插值报错文案、§0.3 的证据标注、第 (1) 类混版本假绿的范围、「跨域」用词、§15 的「往返零改写」）；同日批 4a（PA4 动作面，含台账 P2-5、P2-6 清偿）落地后 §6 按落地重写，§0.3 / §4 / §5 / §11 / §12 / §13 / §14 / §15 同步；同日整分支终审后补 §4 / §6 / §14 的限定与 §17 #47；2026-12-15 批 4b（PA5 文件上传）落地后 §7 末尾加落地段，§0.3 / §12 / §13 / §14 / §15 / §16 同步，§17 增批 4b 计划层十七处与执行期十处（现共 74 处、七张表）；同日批 4b 整分支终审后做了一轮修复波（PA 批 4b 终审修复波），§4 / §6 / §7 / §13 / §14 / §15 同步，§17 增终审修复波五处（现共 79 处、八张表）；其后批 4b 合并后补充修复一处（#80，现共 80 处、九张表）；2026-12-16 批 4c（PA6 对话框与下载，含台账 P2-3 的 D3 清偿、§9 会话级常驻驱动的前移）落地后 §8 末尾加落地段，§0.2 / §0.3 / §6 / §9 / §11 / §12 / §13 / §14 / §15 / §16 同步，§17 增批 4c 计划层十七处与执行期一处（现共 98 处、十张表）；同日批 4c 整分支终审后做了一轮修复波（PA 批 4c 终审修复波）——会话侧对话框回喂补全（条目带单调序号 `seq`、每会话回喂游标）与若干文案、注释订正，§1 / §8 / §14 / §15 / §17 同步，§17 增终审修复波三处（现共 101 处、十一张表）
+- 修订：同日经一轮独立审读，补了六处裁定，记在 §17；其后批 1、批 2 执行期又补七处，批 3 计划层又定十五处（§17 现共 28 处、四张表），批 4a 计划层又定十六处、执行期补两处、整分支终审后又定一处（至此 §17 共 47 处、五张表）。2026-12-11 批 2 整分支终审后做了一轮事实勘正（§4 失败语义与键序、§13 第 2 项的假绿例外、§15 路径 O 的跨源同站口径），并入各节；2026-12-12 批 3（PA3 iframe 感知与编写面）落地后 §5 按落地重写，§0.3 / §3 / §11 / §13 / §14 / §15 同步，并勘正几处文字（§11 的插值报错文案、§0.3 的证据标注、第 (1) 类混版本假绿的范围、「跨域」用词、§15 的「往返零改写」）；同日批 4a（PA4 动作面，含台账 P2-5、P2-6 清偿）落地后 §6 按落地重写，§0.3 / §4 / §5 / §11 / §12 / §13 / §14 / §15 同步；同日整分支终审后补 §4 / §6 / §14 的限定与 §17 #47；2026-12-15 批 4b（PA5 文件上传）落地后 §7 末尾加落地段，§0.3 / §12 / §13 / §14 / §15 / §16 同步，§17 增批 4b 计划层十七处与执行期十处（现共 74 处、七张表）；同日批 4b 整分支终审后做了一轮修复波（PA 批 4b 终审修复波），§4 / §6 / §7 / §13 / §14 / §15 同步，§17 增终审修复波五处（现共 79 处、八张表）；其后批 4b 合并后补充修复一处（#80，现共 80 处、九张表）；2026-12-16 批 4c（PA6 对话框与下载，含台账 P2-3 的 D3 清偿、§9 会话级常驻驱动的前移）落地后 §8 末尾加落地段，§0.2 / §0.3 / §6 / §9 / §11 / §12 / §13 / §14 / §15 / §16 同步，§17 增批 4c 计划层十七处与执行期一处（现共 98 处、十张表）；同日批 4c 整分支终审后做了一轮修复波（PA 批 4c 终审修复波）——会话侧对话框回喂补全（条目带单调序号 `seq`、每会话回喂游标）与若干文案、注释订正，§1 / §8 / §14 / §15 / §17 同步，§17 增终审修复波三处（现共 101 处、十一张表）；同日批 5（PA8 录制器对齐）落地后 §10 末尾加落地段，§0.2 / §0.3 / §11 / §12 / §14 / §15 / §16 同步，§5 / §6 / §7 里指向批 5 的三处随文标注，§17 增批 5 计划层十八处与执行期追加六处（现共 125 处、十二张表）
 
 ## 0. 背景与依据
 
@@ -22,8 +22,8 @@
 | D1 | **快照里没有 ref，按 ref 操作的链路从未通过** | `uitest-tools.ts:510` 调 `body.ariaSnapshot()` 走默认模式；1.65.1 默认模式 0 个 `[ref=]`，`mode: "ai"` 才有（实测 634 个）。playwright-core 自 2026-11-26 随 uitest 驱动同一提交进锁文件即为 1.65.1，此后未变——出生即断。单测用手写快照、E2E 路径 C 用直供 locators，均未覆盖 | AI 只能自己拼定位链，写用例更贵也更容易错 |
 | D2 | **iframe 内的元素完全不可见、不可操作** | page 级定位对 iframe 内按钮 count=0；默认模式快照只输出 `- iframe`；驱动层无 frame 作用域；录制脚本无 frame 上下文 | 富文本、嵌入页、第三方组件类系统测不了 |
 | D3 | **对话框被静默取消** | 未注册监听时 Playwright 自动 dismiss：实测点「删除」触发 `confirm` 后标题为 `cancelled` | 带「确定删除？」确认框的流程，重放时操作不生效，且没有任何提示。**对话框按步处理已随 PA 批 4c 落地（2026-12-16）**——带 `dialog` 的步按步处置；不带的仍按缺省取消，但通过步挂提示、会话回喂指名出路（§8） |
-| D4 | **录制勾选框与文件输入会产出非法步骤**（读码所得，未在真浏览器复现） | `capture-script.ts:279-297` 对所有 input 发 `input`/`change`；`recorder-fold.ts:160-165` 把 `change` 一律折成 `act select` | 勾选框录成 `fill "on"` + `select "on"`，文件输入录成 `select "C:\fakepath\…"`，重放必报错 |
-| D5 | **在 iframe 里点链接会录出一条让顶层页面跳走的 `goto`**（读码所得） | 注入脚本作用于全部 frame；同源链接点击只发 `navigate` 不发 `click`（`capture-script.ts:271-275`）；URL 轮询无主 frame 守卫；fold 产出顶层 `goto`（`recorder-fold.ts:166-182`） | 含 iframe 的页面录制结果不可用 |
+| D4 | **录制勾选框与文件输入会产出非法步骤**（读码所得，未在真浏览器复现） | `capture-script.ts:279-297` 对所有 input 发 `input`/`change`；`recorder-fold.ts:160-165` 把 `change` 一律折成 `act select`（两处都是 PA 批 5 之前的行号） | 勾选框录成 `fill "on"` + `select "on"`，文件输入录成 `select "C:\fakepath\…"`，重放必报错。**已随 PA 批 5 清偿（2026-12-16）**——勾选框 / 单选框录成 `act check` / `act uncheck`、文件输入录成内容留空的 `act upload` 占位，三类输入自身的 `click` / `input` 不再上抛；桌面 E2E 路径 R 在真浏览器上钉住（§10） |
+| D5 | **在 iframe 里点链接会录出一条让顶层页面跳走的 `goto`**（读码所得） | 注入脚本作用于全部 frame；同源链接点击只发 `navigate` 不发 `click`（`capture-script.ts:271-275`）；URL 轮询无主 frame 守卫；fold 产出顶层 `goto`（`recorder-fold.ts:166-182`）——两处行号是 PA 批 5 之前的 | 含 iframe 的页面录制结果不可用。**已随 PA 批 5 清偿（2026-12-16）**——「同源链接点击只发 `navigate`」只在主 frame 生效，宿主丢弃非主 frame 的 `navigate`；子 frame 里点链接录成带 `frames` 的 `act click`、不产 `goto`，桌面 E2E 路径 Q 在真浏览器上钉住（§10） |
 
 ### 0.3 支撑设计的实测事实
 
@@ -90,8 +90,14 @@
 | **常驻监听改变了 `beforeunload` 的行为（三态对照）** | 页面注册了 `onbeforeunload` 时——无监听（PA 批 4c 之前的形态）：点站内链接、脚本跳转、`goto` 离开都照常落到下一页，不产生 dialog 事件；常驻监听一律取消：弹出 `beforeunload` 事件、被取消后**跳转被挡**（停在原页），`goto` 抛 `net::ERR_ABORTED`；常驻监听一律接受：三种跳转都落到下一页，与无监听时一致。所以 `beforeunload` 必须一律接受。另：它的 `message()` 是空串——带非空 `args.text` 的 `expect dialog` 不会误命中它（PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1） |
 | **下载的六种来源与事件时机** | 缺省 context 即可（不需要 `acceptDownloads`）：`<a download>`、只有 `Content-Disposition`（`filename*=UTF-8''…` 解码成 `报表-2026.csv`）、`data:` URL、`location.href` 指向附件（页面留在原页）、iframe 里的链接、blob + `download` 属性（`url` 是 `blob:` 形态，文件名取属性值）全部触发顶层 `page.on("download")`，`download.page()` 就是这个页面；事件在点击后约 20–140ms 到达，慢下载（响应体分 5 块、共 1.5 秒）的事件在约 630ms 到、`download.path()` 再过约 1.2 秒才就绪——事件标志着下载开始，不等下载完成；`suggestedFilename()` 与 `url()` 是同步方法；不调 `saveAs` 时没有 pageerror、页面照常可用（PA 批 4c 计划期探针，2026-12-15，Windows 版 chromium-1255 / playwright-core 1.65.1） |
 | **不带参数的 `dialog.accept()` 对 prompt 的效果** | 让 `prompt()` 返回空串 `""`——与驱动对 prompt 显式写的 `dialog.accept("")` 等价（`accept(undefined)` 同样是 `""`，`dismiss()` 返回 `null`）；导出模板里不带参数的 `page.once("dialog", (dialog) => dialog.accept());` 因此与平台内的处置结果一致（PA 批 4c 执行期探针，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1） |
+| **`exposeBinding` 回调的 `source` 带 `frame`；主 frame 怎么判** | `source.frame === source.page.mainFrame()` 可判主 frame；子 frame（含跨源）里 `window.top === window` 为 `false`，比较不抛——注入脚本的主 frame 守卫因此用它（PA 批 5 计划期探针，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1，headless） |
+| **子 frame 的事件到达时异步求 frame 路径** | 事件到达即求路径（`frameElement()` → 在父文档里读属性 → 父文档里判唯一）全部成功：一层 `[[{ by: "css", selector: "#ifr" }]]`、嵌套两层 `[[#ifr], [#deep]]`、跨源 iframe `[[#xo]]`；子 frame 里点同源链接后约 30ms 完成导航，事件到达时求路径不受影响（属性在父文档里读，子 frame 自己导航不改变父文档）（PA 批 5 计划期探针，同上环境）。**真浏览器 E2E（headed）复验**：跨源子 frame 的路径求值得到 `[[{ by: "css", selector: "#rec-xframe" }]]`；`startPick` 的 `frame.evaluate` 在主 frame、同源子 frame、跨源子 frame 三个 frame 上都成功（注入脚本装进了各 frame，含跨源框）；子 frame 里点同源链接录成带 `frames` 的 `act click`、不产 `goto`（PA 批 5 Task 4 执行期，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1） |
+| **勾选框 / label / 单选框的事件序** | 勾选框 `check` → `click, input, change`，`uncheck` 同序；点 label → `click(label), click(checkbox), input, change`——全部受信（浏览器补发的那次 click 也是）。单选框：`click, input, change`；再点已选中的那只只发 `click`（PA 批 5 计划期探针，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1，headless） |
+| **文件输入的受信事件只能走 CDP** | Playwright 的 `setInputFiles` 与 `filechooser.setFiles` 派发的 `input` / `change` 是**不可信**事件（过不了注入脚本只认 `isTrusted` 的信任门）；直接经 CDP `DOM.setFileInputFiles`（`context.newCDPSession(page)` → `DOM.getDocument` → `DOM.querySelector` → `DOM.setFileInputFiles`，传磁盘上的绝对路径）派发的 `input` / `change` **受信**，`File.name` 可读——录制 E2E 选文件因此走 CDP（PA 批 5 计划期探针，2026-12-16，同上环境；E2E 路径 R 于同日用它选两个文件录成 `upload`） |
+| **双击 / 三击 / 右键 / HTML5 拖放的事件序（录制器视角）** | 双击 `dblclick()` → `click, click, dblclick`（同一毫秒）；右键 → `auxclick, contextmenu`（受信，不触发 `click`）——与上文「PA 批 4a 计划期探针」的「双击与右键的事件序」一行一致；三击（`clickCount: 3, delay: 40`）→ `click@t, click@t+91, dblclick@t+91, click@t+183`；HTML5 拖放（`dragAndDrop`）→ `dragstart(源), dragover(目标), drop(目标), dragend(源)`——鼠标式拖拽（非 `draggable` 元素）没有 `dragstart` / `drop`（PA 批 5 计划期探针，2026-12-16，同上环境）。**headed 真事件录制**：HTML5 拖放录成 `act drag`、CDP 选两个文件录成 `act upload`（只留文件名占位）；九步序列 `check, uncheck, check, check, click, dblclick, rightclick, drag, upload`，双击的两条 click 被回溯；夹具只在目标上 `preventDefault` 了 `dragover`、源没有 `setData`，`page.dragAndDrop` 照样产出 `dragstart` / `drop` 配对的一步（PA 批 5 Task 4 执行期，2026-12-16，Windows 版 chromium-1255 / playwright-core 1.65.1） |
+| **jsdom（单测环境）里与录制器有关的事实** | `about:blank` 子 frame 里 `window.top === window` 为 `false`、`location.origin` 是字符串 `"null"`——与 `about:blank` 链接判同源，是主 frame 守卫的判别性夹具（不加守卫时脚本发 `navigate`，加了才发 `click`）；跨 realm 派发事件可用（PA 批 5 计划期探针，2026-12-16）。另：jsdom 对勾选框 / 单选框真实派发 click 会触发激活行为——翻状态并派出**受信**的 `input` / `change`，点 label 时还把 click 转发到控件；对文件输入的 click 没有激活行为。注入脚本的勾选框 / label / 单选框 / 文件输入用例因此改用只置 target 的钩子投递 click，真浏览器上的激活路径由 E2E 路径 R 覆盖（PA 批 5 Task 2 执行期，2026-12-16） |
 
-用词说明：同站不同源（如两个 `127.0.0.1` 端口）称**跨源**（cross-origin），`localhost` 对 `127.0.0.1` 这种不同站点的称**跨站**（cross-site）；各计划文里口语的「跨域」指的都是跨源。PA 批 2 两条 E2E 的夹具是两个 `127.0.0.1` 随机端口——跨源、同站，没有进程隔离；PA 批 3 把中间层换成 `localhost`，此后的夹具是跨站嵌套，上表标「跨站」的各行据此区分。
+用词说明：同站不同源（如两个 `127.0.0.1` 端口）称**跨源**（cross-origin），`localhost` 对 `127.0.0.1` 这种不同站点的称**跨站**（cross-site）；各计划文里口语的「跨域」指的都是跨源。PA 批 2 两条 E2E 的夹具是两个 `127.0.0.1` 随机端口——跨源、同站，没有进程隔离；PA 批 3 把中间层换成 `localhost`，此后的夹具是跨站嵌套，上表标「跨站」的各行据此区分。PA 批 5 的录制 E2E（路径 Q）跨源框又用回两个 `127.0.0.1` 端口——跨源、同站，没有进程隔离（录制面的跨站形态未覆盖，§15）。
 
 ## 1. 目标、非目标、反目标
 
@@ -290,7 +296,7 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
 
 **编辑器**（`components/editor/`）
 
-- 「所在框架」区块：新文件 `frame-path-editor.tsx` 的 `FramePathEditor`——逐层一行（层号取 1 基，「第 N 层」），每层一条定位链（复用 `LocatorChainEditor`，零改动；不提供拾取——frame 内拾取要录制器的 frame 上下文，属批 5），可加层 / 删层。层数上限 `FRAME_PATH_MAX_DEPTH`（3），满了不出「添加框架层」按钮；删掉最后一层即删 `frames` 键；层内删空是不完整态。
+- 「所在框架」区块：新文件 `frame-path-editor.tsx` 的 `FramePathEditor`——逐层一行（层号取 1 基，「第 N 层」），每层一条定位链（复用 `LocatorChainEditor`，零改动；不提供拾取——frame 内拾取要录制器的 frame 上下文，属批 5；**PA 批 5 已落地（2026-12-16，§10）**——录制器的拾取可进 frame、拾取结果恒带 `frames`，定位行的拾取回填随之落 `frames`（下文「拾取回填」）；框架区块自身仍不提供拾取按钮），可加层 / 删层。层数上限 `FRAME_PATH_MAX_DEPTH`（3），满了不出「添加框架层」按钮；删掉最后一层即删 `frames` 键；层内删空是不完整态。
 - 区块挂在定位链之后（`step-forms.tsx` 的 `FramePathField`），对 act、extract、expect 的定位类 matcher、wait 的 `selector` 态常显（act 自 PA 批 4a 起全部动作都出，含 `scroll`——批 3 时是「act 的非 `scroll` 步骤」，见下一条）。「哪些形态触达 `frames`」的判据单份在 `lib/frames-usage.ts`，表单、摘要、拾取回填都引它：`formShowsFrameBlock(step)`（表单是否显示区块）、`framesConsumedByStep(step)`（执行面是否消费 `frames`）、`framesGuardedByGate(step)`（完整度闸是否查 `frames`）、`expectFramesIgnored(step)`（expect 的该形态是否忽略 `frames`）与无定位 matcher 清单 `LOCATOR_EXEMPT_MATCHERS`。
 - 切换形态时 `frames` 的去留（`switchActAction` / `switchExpectMatcher` / `switchWaitTarget`）：
   - act 动作之间切换一律保留 `frames`，含 `scroll`——**scroll 自 4a 起进 frame：出区块、闸照查、切换动作不清 `frames`**（PA 批 4a，2026-12-12；执行面带 `frames` 时先 hover 框内目标再滚轮，§6）。批 3 的做法是「切到 `scroll` 清全部 `frames`」（当时 scroll 是页面级滚轮、不进 frame，台账 P2-6），随之撤销——翻转批 3 裁定 13 的前半（批内编号，§17 的 #26）。
@@ -298,7 +304,7 @@ export const FRAME_PATH_MAX_DEPTH = 3;   // 层数上限
   - wait 切到非 `selector` 各态：清 `frames`（`frames` 与 `locators` 同列；切回 `selector` 时回填原有的 `locators` 与 `frames`）。
 - 停在不出区块的形态时步骤既有的 `frames` 不动（照 `locators` 的现状——进表单前就带着的，编辑其它字段不丢）。**`screenshot` / `url` / `title` 态的表单不显示区块**：三个 matcher 都不出定位链编辑器，也就没有框架区块，三者的区别只在数据；带 `frames` 的 screenshot 步要改框架路径，切回定位类 matcher 可修。
 - 完整度校验（`stepIncompleteReason`，在出区块的四个分支的既有检查通过之后查 `frames`）：某一层没有任何 hint 是 `reasonFrameLevel`；层内 hint 的值字段为空是 `reasonFrameValue`（与 `reasonLocatorValue` 同口径）。四个分支统一为「`framesGuardedByGate(step)` 为真才查 `frameIncompleteReason`」——出区块的形态都查，不出区块的形态里只有带 `locators` 的 `screenshot` 查（元素级截图照常进 frame）：完整的路径不会留下表单里看不见的红，不完整的（空层或层内空值）会被拦下，切回定位类 matcher 可修。PA 批 4a：act 分支在源定位链之后另查 drag 的目标定位链——`to` 缺或空链是 `reasonDragTo`、目标 hint 值空是 `reasonLocatorValue`（非 drag 恒过，§6）。
-- 拾取回填（消费侧）：`PickResult` 增可选 `frames?: FramePath`，回填三态——载荷不带 `frames` 不动步骤既有的、`[]` 删键、非空写入（替换）。断言三分支组装的 expect 步同样适用。目标步骤的表单不出区块时（`formShowsFrameBlock(step)` 为假：expect 的 `url` / `title` / `screenshot`、wait 的非 `selector` 态——act 自 PA 批 4a 起各动作恒出区块，`scroll` 不再在此列）载荷的 `frames` 不落——不写也不删：落上去的 `frames` 在表单里看不见也删不掉；拾取进行中把步骤切到这类形态、结果才到时，删掉会丢掉已填好的路径。**PA 批 4a 的另一类不落：drag 目标行的拾取回填 `step.to`，载荷的 `frames` 不落到步骤上**——目标没有自己的 frame 路径（与源同 frame），落上去会盖掉源的路径；源定位行的拾取才落（§6）。生产侧（录制器 frame 上下文）属批 5。
+- 拾取回填（消费侧）：`PickResult` 增可选 `frames?: FramePath`，回填三态——载荷不带 `frames` 不动步骤既有的、`[]` 删键、非空写入（替换）。断言三分支组装的 expect 步同样适用。目标步骤的表单不出区块时（`formShowsFrameBlock(step)` 为假：expect 的 `url` / `title` / `screenshot`、wait 的非 `selector` 态——act 自 PA 批 4a 起各动作恒出区块，`scroll` 不再在此列）载荷的 `frames` 不落——不写也不删：落上去的 `frames` 在表单里看不见也删不掉；拾取进行中把步骤切到这类形态、结果才到时，删掉会丢掉已填好的路径。**PA 批 4a 的另一类不落：drag 目标行的拾取回填 `step.to`，载荷的 `frames` 不落到步骤上**——目标没有自己的 frame 路径（与源同 frame），落上去会盖掉源的路径；源定位行的拾取才落（§6）。生产侧（录制器 frame 上下文）属批 5——**PA 批 5 已落地（2026-12-16，§10）**：拾取结果由宿主恒填 `frames`（主 frame 为 `[]`），本段的三态回填自此有了生产侧。
 
 **摘要**（`lib/display.ts`）
 
@@ -331,7 +337,7 @@ act.to?: LocatorChain;   // drag 的目标元素——仅 drag 可带、drag 必
 **驱动（`playwright-driver.ts`）**
 
 - `dblclick()`；`click({ button: "right" })`；`check()` / `uncheck()`（同名直调，幂等）。
-- drag：源（`locators`）与目标（`to`）在同一个轮询窗（`step.timeoutMs`，缺省 `ACT_LOCATOR_TIMEOUT_MS` = 10 秒）、同一个作用域（步骤的 `frames`——目标没有自己的 frame 路径，与源同 frame）内成对解析，每轮先解析源、再解析目标，两端都命中后 `source.dragTo(target)`；HTML5 拖放与鼠标式拖拽都适用。拖拽的录制属批 5（§10）。
+- drag：源（`locators`）与目标（`to`）在同一个轮询窗（`step.timeoutMs`，缺省 `ACT_LOCATOR_TIMEOUT_MS` = 10 秒）、同一个作用域（步骤的 `frames`——目标没有自己的 frame 路径，与源同 frame）内成对解析，每轮先解析源、再解析目标，两端都命中后 `source.dragTo(target)`；HTML5 拖放与鼠标式拖拽都适用。拖拽的录制属批 5（§10）——**PA 批 5 已落地（2026-12-16）**：只支持 HTML5 拖放（`dragstart` 与 `drop` 配对，§10、§14）。
 - drag 的窗尽文案分两种：窗尽后再探一轮区分——源（或 frame 路径）未命中是「定位链未命中」（与单目标动作同文案），源命中而目标未命中是「拖拽目标定位链未命中」。
 - 带 `frames` 的 scroll（台账 P2-6 清偿）：先 `hover` 框内目标把指针移进该 frame，再 `page.mouse.wheel`——滚轮落在该 frame 内指针处的滚动容器；不带 `frames` 时不 hover、调用形状与此前逐字一致，此时 `locators` 只用于校验定位链、不决定滚轮落点（滚轮落在指针原先所在的文档）——与带 `frames` 时是两套语义，是否统一待定（统一成主 frame 也 hover 会改变存量行为；台账 P3-1）。框滚到头会链到父级是浏览器行为，不拦。指针位置跨导航保留——带 `frames` 的 scroll 之后指针留在 frame 内，紧随其后的不带 `frames` 的 scroll 会滚在该 frame 内而不是主页面（`hover` 的固有副作用）。
 - 定位轮询助手（台账 P2-5 清偿）：`pollResolve`——窗内每轮重新解析作用域（iframe 晚渲染、被重建照常）再跑解析，本轮抛错按未命中计，frame 路径的永久性错误（`UitestFrameError`）立即上抛；`resolveWithWindow`——`pollResolve` + `resolveLocator`，窗尽抛「定位链未命中」。act、drag、extract、元素级截图、带 `frames` 的失败步补捕五处共用；expect 的定位类探测与 wait(selector) 仍是单次解析、由各自的轮询每轮重调（多数经 `resolveInScope`；`count` 探测不套定位壳，直接解析作用域后取首个命中的 hint 计数）。
@@ -437,7 +443,7 @@ act.files?: UitestUploadFile[];   // action=upload 时必填，1–10 个
 
 **摘要与导出**：摘要是 `upload <定位摘要>（<文件名逗号分隔>）`，不显示内容；没有文件时不带括号（编辑器里刚切到 upload 时 `files` 键还不存在）。导出：全部文件都是不超过 2,000 字符（`SPEC_UPLOAD_INLINE_MAX`）的非空纯文本时渲染成 `setInputFiles([{ name, mimeType, buffer }])`（payload 键序同驱动，`timeoutMs` 作第二参，带 `frames` 照常链出），文件行比 `await` 语句深一层；含 base64、超长或内容为空的整步注释占位，原因二选一——`upload 含 base64 或超过 2000 字符的文件（<文件名以「、」相连>）` 或 `upload 含内容为空的文件（<文件名>），须先在编辑器里补上内容`。空内容不内联是镜像驱动的快速失败（平台内不会静默上传 0 字节文件，导出的脚本也不该）；「空内容」先于「base64 / 超长」报出——空内容是回编辑器补得上内容的。占位原因里的文件名各过一次 `oneline`——文件名的 schema 只禁 `/` 与 `\`、可以带换行（AI 经 `uitest_act` 内联给出），原样进 `//` 注释会截断注释、产物不可解析；`oneline` 因此扩展成也折孤立的 `\r`、U+2028、U+2029（三者在 JavaScript 里都是行终止符），既有调用方（`note` / `schemaHint`）一并受益、LF 与 CRLF 的折法逐字不变。导出按钮不查完整度，不完整的用例导得出去。
 
-**录制占位**仍如上文：录制来的上传步以 `content: ""` 表示内容待补，编辑器把空内容判为不完整，驱动对它快速失败；录制折叠留给批 5。
+**录制占位**仍如上文：录制来的上传步以 `content: ""` 表示内容待补，编辑器把空内容判为不完整，驱动对它快速失败；录制折叠留给批 5——**PA 批 5 已落地（2026-12-16，§10）**：`filechange` 折成 `act upload`，每个文件名一个 `{ name, content: "" }` 占位，至多 10 个。
 
 **已知缺口与残余风险**（`files` 参数的 JSON Schema 转换路径没有自动化用例、非模态对话框的行为只在组件级验过、macOS / Linux 上文件名带字面 `\` 的文件保存时被拒收）见 §15 末条。
 
@@ -528,6 +534,64 @@ expect.matcher += "dialog" | "download";             // 均无定位
 
 **双击的派发**：录制到编辑器的派发是只增的（`onStep` 只有 append 语义，编辑器按到达顺序插入），所以规则 9 的回溯不能等两条 click 已经派发出去再做。做法沿用现有「末尾不稳定段缓发」机制：host 把末尾连续的同链 click 步扣住不发，600ms 内没有后续事件就用定时器放行；定时器期间来了 `dblclick`，这两条 click 从未离开 host，直接被 fold 的结果取代；来了别的事件，照常放行后再处理。fold 的时间窗与 host 的扣留窗共用一个常量。渲染端与 IPC 载荷零改动。
 
+**PA 批 5 已落地**（2026-12-16，桌面 E2E 路径 Q / R 全绿——批 4c 的五十八条加本批两条，58 → 60；§15）。上文是设计时的原文，落地口径以本段为准；取舍明细见 §17「批 5 计划层裁定与执行期追加」（#102–125），实测依据见 §0.3 标「PA 批 5」的各行。只动桌面录制器的三件——`recorder-fold.ts`（折叠纯函数）、`capture-script.ts`（注入脚本）、`recorder-host.ts`（录制宿主）；core、渲染层、IPC 层代码零改动：产物步骤只用既有 schema（录制器设计 R18），`uitest:recordStep` / `recordStatus` 载荷形状不变，拾取结果 `frames` 的消费口径（带 `frames` 才写、`[]` 删键、不带不动）PA 批 3 已就绪（§5）。兼容边界：`frames` 只在路径非空时落键——主 frame 的步骤不落 `frames` 键，与此前同形；产物步键序 `kind → action → locators → to → frames → files → value`，缺省部件不落键；规则 4（`change` 折成 `act select`）对勾选框 / 单选框 / 文件输入之外的元素照旧；已派发的步永不回撤（`onStep` 只有 append 语义——双击的回溯只发生在宿主尚未派发的末尾不稳定段上）。
+
+**与 spec 原文的出入**（落地时比上文多定或改写的；逐项的终态见下文各段）：
+
+1. 对话框的录制不在本批做（上文未提；§17 #96 把它留给批 5）：现状不变——录制出来的点击步不带 `dialog`，重放时照缺省取消并挂提示，用户可在步骤表单里补（§17 #102、§11；台账 P3-29）。
+2. 勾选框、单选框、文件输入自身的 `click` 也不上抛（上文第 8 条只说了 `input`）；双击落在这三类输入上不上抛 `dblclick`。
+3. DOM 的 `change` 按元素类型拆成 `toggle` / `filechange` / `change` 三种载荷（上文第 8、12 条只说了「折成什么」，没说事件怎么分流）。
+4. `dragstart` 与 `drop` 各带自己的定位链上抛（上文第 11 条写的是「`drop` 上抛源与目标两段链」——产物相同，脚本因此不必保存状态）；`dragend` 只用来清掉待配对的拖拽；跨 frame 的拖拽不产步（§6：drag 的源与目标同 frame）。
+5. 事件契约由五态扩到十三态，带定位链的事件都可带 `frames`；「同链」的判定含 `frames` 深等（上文未提）。
+6. 上文「ingest 改为 FIFO 串行化」落地为：主 frame 走同步快路径，子 frame 的事件进 FIFO 串行队列；求不出路径时按主 frame 落步（不丢步）。
+7. 上文「拾取模式作用于全部 page 的全部 frame」落地时多定三条：部分 frame 求值失败窗照开（全部失败才不开）；拾取结果到达或取消后对全部 frame 发 `pickCancel`；拾取结果由宿主恒填 `frames`（§5 消费侧的生产侧）。
+8. 文件输入一次选了超过 10 个文件时只录前 10 个（schema 的上限 `UPLOAD_MAX_FILES`）；空文件列表不产步。
+
+**折叠**（`recorder-fold.ts`，纯函数、零 I/O）：
+
+- `RecorderEvent` 扩至十三态：既有五态（`click` / `input` / `change` / `keydown` / `navigate`）加 `toggle` / `filechange` / `dblclick` / `contextmenu` / `dragstart` / `drop` / `dragend` / `seal`；带定位链的事件都可带 `frames?: FramePath`。`seal` 是宿主扣留窗到期的封口标记，带可选的 `page`（宿主对入流事件统一 enrich `page`，`seal` 由定时器追加时没有）。
+- 新导出 `DEFAULT_DBLCLICK_WINDOW_MS`（600）、`FoldOpts`、`FoldResult`、`foldHoldingTail(events, opts)`；`foldRecordedSteps` 改为 `foldHoldingTail(events, opts).steps`——签名与产物不变，既有调用零破坏。
+- 规则 8–13 的终态：
+  - 8 `toggle` → `act check` / `act uncheck`（`checked` 定动作，不带 `value`）。
+  - 9 `dblclick` 回看事件流末尾连续的同 page、同 chain、同 frames 的 click（任何别的事件夹在中间即断），取与 dblclick 事件 `ts` 差严格小于双击窗口（600ms）的至多两条，删掉它们产出的末尾 click 步，再追加 `act dblclick`。
+  - 10 `contextmenu` → `act rightclick`。
+  - 11 `dragstart` 记下源（chain + frames）；其后第一声 `drop` 与源的 `frames` 深等才产 `act drag`（`locators` 是源链、`to` 是目标链、`frames` 取源），产不产步待配对都清掉；`dragend` 也清掉待配对——按 Esc 取消的拖拽不产步。三个事件都不因自身产步；配对只比对 frames、不比对 page。
+  - 12 `filechange` → `act upload`，`files` 取前 `UPLOAD_MAX_FILES` 个文件名各成一个 `{ name, content: "" }`；空列表不产步。
+  - 13 事件 `frames` 非空才落产物键，缺省或空数组不落键。
+- `seal` 不产步；与所有非 input 事件一样终结 input 合并段，并断开末尾 click 连段（清空不分 page）——fold 自此不再回溯已经放行过的 click。
+- 「同链」= 同 page + 同 chain 深等 + 同 frames 深等（判定单份，input 合并、双击回溯、`held` 的连段三处共用）；frames 缺省与空数组等价。
+- `held`（末尾不稳定步数）：末事件是 input → 1；否则是末尾连续同目标 click 的步数；都不是 → 0。
+- 按 `event.type` 的分派收成一张处理表——键集就是十三个事件态，新增事件态漏登记即编译期报错；每条规则一个小函数。
+
+**注入脚本**（`capture-script.ts`，自含 IIFE、纯 ES5；`window.__tianshuRec` 命名空间、`exposeBinding` 先于 `addInitScript` 的装配契约、只认受信事件（`isTrusted`）的信任门都不变）：
+
+- 监听九种 DOM 事件（`click` / `input` / `change` / `keydown` / `dblclick` / `contextmenu` / `dragstart` / `drop` / `dragend`），上抛十二态——`frames` 由宿主补、`seal` 由宿主追加，脚本都不发。
+- 特殊输入（勾选框 / 单选框 / 文件输入）：自身的 `click` 与 `input` 不上抛——否则录出 `click + check` 两步，重放时点两次翻回去；文件输入的 click 重放时会打开系统文件选择框。双击落在这三类输入上不上抛 `dblclick`（两次 toggle 已如实录下，再记一条双击会让重放多翻两次）。点 label 关联的勾选框时 label 的 click 照常上抛。
+- `change` 按元素类型分流：勾选框 / 单选框 → `{ type: "toggle", chain, checked, ts }`；文件输入 → `{ type: "filechange", chain, files, ts }`（`files` 是 `File.name` 数组——**录制器不读取本机文件内容**）；其余照旧 `{ type: "change", chain, value, ts }`。
+- 主 frame 守卫（修 D5）：「同源链接点击只发 `navigate`」只在 `window.top === window` 时生效（跨源下比较也是安全的，§0.3）；子 frame 里点链接照常发 `click`。脚本里的 URL 轮询不动——主 frame 的 SPA 导航仍靠它。
+- `click` / `dblclick` / `contextmenu` / `dragstart` / `drop` 统一经 `emitChainEvent(type, ev)` 上抛 `{ type, chain, ts }`；`dragend` 上抛 `{ type: "dragend", ts }`，不带定位链。
+
+**宿主**（`recorder-host.ts`）：
+
+- **两条入流路径**（帧上下文）：`exposeBinding` 回调改走 `ingest(source, payload)`——`source.frame` 缺席或等于 `source.page.mainFrame()` 即主 frame，同步分拣（快路径，不付路径求值）；否则进 FIFO 串行队列，经 `framePathOf`（§5，吞错）求出路径、带着 `frames` 再分拣——子 frame 的事件按到达序处理。`frames` 只在事件带定位链且路径非空时落键；宿主不组装步骤（步骤是 fold 的产物），不改写步骤。宿主给主 frame 事件也落 `frames: []` 是等价变异体——被 fold 的规则 13 吸收，派发面无可观测差异。
+- 非主 frame 的 `navigate` 入队前丢弃（不为它付一次路径求值）——iframe 内部的导航因此不录成步骤（修 D5 的宿主侧）。
+- **求不出路径**（嵌套超过 3 层、iframe 元素候选不唯一、求值抛错）→ 按主 frame 落步：步骤照录、不带 `frames`，不丢步（§11）。
+- **会话世代**：子 frame 事件入队时记下会话世代，求路径返回后比对，不等即作废——会话终结后不进新会话的事件流。
+- **会话终结态单点收口** `endSession()`：`stop` / 关窗 / 重开 / 启动失败四条路径共用——闸门关（迟到的 binding 整段丢弃）、拾取窗关、世代自增、扣留定时器清。重开时 FIFO 换一条新链：旧会话挂起的求路径既不挡新会话，也不漏进新会话。
+- **载荷守卫** `bindingPayloadOf`：`type` 既不是十三个事件态之一、也不是 `pick` 的 binding 载荷，在分拣前直接丢弃——fold 的分派表对未知 `type` 会抛错，畸形载荷一旦进了事件流，之后每次派发都会再抛，录制就此不再产步。事件态的登记表带编译期穷举（新增事件态漏登记即 typecheck 报错）。守卫只核 `type`、不核形状（台账 P3-31）。
+- **FIFO 链尾吞回调异常**：异步分拣里回调（`onStep` / `onPickResult`）抛错若不接住会拒绝整条队列，其后所有子 frame 事件被永久丢弃——所以链尾 `.catch`。代价是异步路径的回调异常被静默吞掉（宿主零依赖、无日志面），而主 frame 同步路径的同款异常会抛回 Playwright 的 binding 回调——两条路径对回调异常的处理不一致。
+- **扣留窗**（「双击的派发」的落地）：`dispatchFold` 改用 `foldHoldingTail`，稳定前缀 = `steps.length − held`，已派发步数只增不缩；末事件是 click 且 `held > 0` 时起 600ms 定时器——每个 click 入流就重计时，被别的事件放行即清掉；到点追加 `seal` 并派发扣留步。`endSession()` 先清定时器，`stop` / 关窗随后冲刷——被扣的 click 随冲刷派发，编辑器收得到。
+- `startSession` 拆成编排与五个私有步骤（启动 URL 校验、打开录制上下文、开首标签、装配、失败收尾），每个不超过 20 行；`start` 的入参类型提成导出的 `RecorderStartOpts`。`start` / `stop` / `startPick` / `cancelPick` / `currentCaseId` 的签名不变；stop 的次序不变（冲刷 → 摘除 → 关资源 → `stopped`）；两条抛错文案未动。
+
+**拾取**（生产侧；消费侧见 §5）：
+
+- `startPick` 对会话里全部 page 的全部 frame 求值（此前只对末位 page 的主 frame）：`pages()` 空仍抛「无活动标签页」；全部 frame 求值失败才抛（维持「evaluate 失败窗不开」，取首个原因），部分失败窗照开；世代未变才置拾取态。
+- `pick` 载荷只在拾取窗开着时有效（迟到、窗已关的丢弃）；拾取结果到达或取消后对全部 frame 发 `pickCancel`（fire-and-forget、吞错）。
+- **拾取结果由宿主恒填 `frames`**（主 frame 为 `[]`、子 frame 为路径；`PickResult.frames` 的类型保持可选）：渲染层的三态口径（带 `frames` 才写、`[]` 删键）PA 批 3 已就绪——用户在主 frame 拾取一个元素去替换原本指向 iframe 内的定位链时，步骤的 `frames` 被删掉。
+- 已知限制：拾取窗内新挂载的 frame 不会自动进入拾取态（§11）。
+
+**已知边界**见 §11「PA 批 5 已知边界」。**端到端验证**：桌面 E2E 路径 Q、R（§15）；录制器是桌面独有，server 零改动。
+
 ## 11. 非目标与延后
 
 **留给下一条 spec**：失败修复闭环（定性、diff 采纳、留痕）、定位器健康度。
@@ -555,6 +619,14 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - drag 步尚无 `frames` 时先拾目标、再手填源：目标行的拾取回填 `step.to`、载荷的 `frames` 不落（§5）——源若随后手填而不拾取，步骤能过完整度闸，但重放时目标在主文档里解析、必然未命中。窗口很窄（先拾源或之后补拾源都会落 `frames`）。可选的后续改进：目标行拾取时若步骤尚无 `frames` 就一并落 `frames`——不在本批处理。
 - 主 frame 上 scroll 的 `locators` 只校验、不决定滚轮落点（不带 `frames` 时滚轮落在指针原先所在的文档），与带 `frames` 时「hover 目标再滚轮」是两套语义——存量观察，是否统一待定（统一成主 frame 也 hover 会改变存量行为；台账 P3-1）。
 
+**PA 批 5 已知边界**（记账，§10；对话框的录制与录制面的未覆盖边界另记台账 P3-29、P3-33）：
+
+- 主 frame 的事件可以越过一个还在求路径的子 frame 事件——主 frame 走同步快路径、子 frame 的事件进 FIFO 异步求路径。只有几毫秒内主 frame 与子 frame 的机器式交错才会出现，人手点不出来。
+- 拾取窗内新挂载的 frame 不会自动进入拾取态——`startPick` 只对求值那一刻会话里已有的全部 frame 求值。
+- 文件输入一次选了超过 10 个文件时只录前 10 个（schema 的上限 `UPLOAD_MAX_FILES`）；空文件列表不产步。
+- 求不出 frame 路径的步不带 `frames`——嵌套超过 `FRAME_PATH_MAX_DEPTH`（3）层、iframe 元素候选不唯一、路径求值抛错时按主 frame 落步：录制时不丢步，与 PA 批 3 快照「路径未知不写 frames 键」同口径；但不带 `frames` 的步骤重放时在主 frame 解析（§4）——未命中报「定位链未命中」，主 frame 恰有同名元素时会落到它上面（§13 第 2 项例外 (1) 的同形）。快照侧按 ref 操作遇到路径未确定是受控拒绝、不落到主 frame（§5），录制侧没有这道守卫；出路是在编辑器的「所在框架」区块里手补路径（§5）。
+- 对话框的录制未做——录制出来的点击步不带 `dialog`，重放时照缺省取消并挂提示，用户可在步骤表单里补（§17 #102；台账 P3-29）。
+
 ## 12. 批次结构与依赖
 
 ```
@@ -562,7 +634,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
                             └─→ 批2 PA2 iframe 执行面
                                    └─→ 批3 PA3 iframe 感知与编写面
                                           └─→ 批4 PA4/5/6 动作·上传·对话框下载（拆 4a/4b/4c；4a、4b、4c 已落地）
-                                                 └─→ 批5 PA8 录制器
+                                                 └─→ 批5 PA8 录制器（已落地）
                                                         └─→ 批6 PA7 工具面对齐+收口
 ```
 
@@ -573,7 +645,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 批 2 | `frames` schema、`resolveScope`、插值、runner 透传（元素级截图与失败步补捕）、单测、E2E（桌面路径 O、server ⑥-b）；导出链出 `contentFrame()`（自批 3 前移） | 中 |
 | 批 3 | `uitest-frame.ts`、aria 表标注与图例、工具 `frames` 参数（含 `uitest_snapshot`）、编辑器框架区块、摘要 | 中 |
 | 批 4 | 拆三份计划（§17 #29）。**4a 动作已落地**（PA4，2026-12-12——五个新动作、drag 的 `to` / `toRef`、带 `frames` 的 scroll 进 frame、三处定位轮询窗，连带清偿台账 P2-5、P2-6，§6）；**4b 上传已落地**（PA5，2026-12-15——`upload` 动作与内联 `files`、哨兵回填，§7）；**4c 对话框与下载已落地**（PA6，2026-12-16——`act.dialog`、两个 matcher、会话级常驻驱动，§8） | 大 |
-| 批 5 | 录制器 frame 上下文、多 frame 拾取、D5 修复、新事件折叠、双击扣留窗、D4 修复 | 中偏大 |
+| 批 5 | 录制器 frame 上下文、多 frame 拾取、D5 修复、新事件折叠、双击扣留窗、D4 修复。**已落地**（PA8，2026-12-16——事件契约五态扩到十三态、折叠规则 8–13、主 frame 守卫与子 frame `navigate` 丢弃、全 frame 拾取、扣留窗与 `seal`；桌面 E2E 路径 Q / R，§10） | 中偏大 |
 | 批 6 | `uitest_expect` 枚举对齐、E2E 新路径收口、CLAUDE.md 与 spec README 同步、台账 | 小 |
 
 依赖说明：批 1 不依赖任何后续批，可单独发布；批 4 的 `frames` 复用批 2 的 `resolveScope`；批 5 依赖批 3 的 `framePathOf` 与批 4 的新枚举。
@@ -612,6 +684,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - 唯一改变现款缺省行为的是快照的 `mode: "ai"`，回退它等于回到 D1，不建议（批 0–3 的范围；批 4a 的两类见下条）。
 - **PA 批 4a 起另有两类缺省行为变化**（2026-12-12，§6）——三处定位窗 + scroll 带 `frames`：`extract` 与元素级截图的定位解析由单次改为 10 秒窗、带 `frames` 的失败步补捕改为 2 秒窗——定位未命中的失败从即时变为窗尽（主 frame 上同样如此）；带 `frames` 的 `act: scroll` 从页面级滚轮改为滚在该 frame 内（不带 `frames` 的 scroll 行为不变）。回退批 4a 即一并退回。
 - **PA 批 4c 起另有两类缺省行为变化**（2026-12-16，§8）——常驻 `dialog` / `download` 监听 + 会话级常驻驱动：桌面重放与 server 执行装配驱动时即挂两个常驻监听，对话框的缺省处置不变（仍是取消），但被缺省取消的框不再无声消失——它出现时正在执行的那一步通过且自己没有 `detail` 时，`detail` 里多一句提示；`beforeunload` 一律接受（与无监听时一样不挡跳转）。会话侧 `uitest_open` 之后为该会话建一次 `UitestDriver`，不再每次工具调用都新建——不再往页面上叠网络监听，代价是网络缓冲跨调用累计（环形缓冲 500 条上限不变）。回退批 4c 即一并退回；回退后的旧端对带 `dialog` 的步骤与两个新 matcher 的行为见 §13 第 1、2 项。
+- **PA 批 5 起录制器的缺省行为变化**（2026-12-16，§10）——只影响桌面录制回路（core、渲染层、IPC 层代码零改动；重放执行、会话工具与导出本身不变）：其一，录制产物——勾选框 / 单选框、文件输入、双击、右键、HTML5 拖放各自录成对应动作（D4 清偿：勾选框不再录成 `fill "on"` + `select "on"`，文件输入不再录成 `select "C:\fakepath\…"`）；子 frame 里的操作录出带 `frames` 的步骤，子 frame 里点链接不再录出让顶层跳走的 `goto`（D5 清偿）；其二，派发时机——末尾的单击经 600ms 扣留窗才派发到编辑器（双击时两条 click 被回溯、只留一条 `act dblclick`；`stop` / 关窗时被扣的 click 随冲刷派发）；其三，拾取——作用于全部 frame，拾取结果恒带 `frames`（主 frame 为 `[]`），编辑器的拾取回填自此真的会写 / 删步骤的 `frames`（三态口径 PA 批 3 已就绪，此前生产侧不供）。回退批 5 即一并退回。
 
 **已知风险**
 
@@ -619,7 +692,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - ai 模式体积比默认模式大约 36%：靠 `depth` 与定向消化，截断上限暂不调整（`depth` 不约束 iframe 内容，见 §0.3）。
 - 每次 `uitest_snapshot` 在快照含 iframe 行下的元素时多出一轮探测：对页面的各子 frame 并行各取一行 ai 快照（`depth: 1`），主 frame 不探测，待解释的前缀全部对上即返回、不等仍在跑的探测。实测普通 frame 单次 1–5ms，重页（主页面 600 个元素、10 个广告位 iframe）合计约 0.3 秒（§0.3）。本批不加缓存；frame 很多的页面若仍嫌慢，再按 frame 缓存，缓存不得假设编号规则。
 - 上传内容内联带来的存储体积（**PA 批 4b 实测定论**，§13 第 8 项）：上限不收紧——单个顶格上传步的 `stepsJson` 为 256K–512K 字符、经加密中继发布 0.33–1.30 MiB，在存储、IPC、直连发布（Fastify `bodyLimit` 16MB）与加密中继发布下都放得下；十个上下顶格**文本**上传步的用例经加密中继发布的体积视需转义比例在 3.3–13 MiB 之间——CSV 样与类 base64 在 4MiB 单帧上限内（中继 ws 的 `maxPayload`，传输层没有发送前的大小检查），JSON 样与全双引号超限（直连不受影响）。桌面 `listCases` 仍整行带回 `stepsJson`，列表体积随内联内容增长（server 中心库列表已不含）。素材目录仍延后；三项都登记台账 P2-11。
-- 录制器的拖拽只覆盖 HTML5 拖放；双击扣留窗会让每次单击晚 600ms 出现在编辑器里。
+- 录制器的拖拽只覆盖 HTML5 拖放；双击扣留窗会让每次单击晚 600ms 出现在编辑器里。（PA 批 5 已落地，2026-12-16，§10；同批裁定对话框的录制不在本批做，§17 #102。）
 - 会话级常驻驱动让网络缓冲跨工具调用累计：环形缓冲 500 条上限不变。
 - **混版本假绿（§13 第 2 项）**：带 `frames` 的用例交给旧端或陈旧 core dist 执行时，`frames` 被静默剥离、步骤落到主 frame——正向步骤假红，但带 `not: true` 的断言与只带 `frames` 的 `wait for:"selector"` 假绿（主 frame 有同名元素时 `act` / `expect` / `extract` 与带 `locators` 的 `wait for:"selector"` 步骤本身也是）。本批没有能力协商面；升级顺序是先升级执行端并重建 core dist，再让编写端发布带 `frames` 的用例（台账 P2-9）。
 - **PA 批 4a 固定窗与 hover 的连带后果（2026-12-12，§6）**：
@@ -648,6 +721,9 @@ expect.matcher += "dialog" | "download";             // 均无定位
   - **`dialog` 字段**——schema（act 臂的可选枚举）、驱动（`actWithDialog` 的策略闸进出）、会话工具（`uitest_act` 的 `dialog` 参数与回喂里的提示）、编辑器（`DialogField`；切换动作一律保留）、导出（`dialogListenerLine`）、摘要（`dialogSuffix`）六处都要认识它；再加一个跨动作的可选字段时这六处同改。
   - **新 matcher 的穷举点**——加一个 `expect.matcher` 值时要动九处：core 的 `REQUIRED_ARG_KEY` 与 `EXPECT_PROBES`（两个 `Record<DirectedMatcher, …>`），桌面的 `expectArgFields`（参数框）、`EXPECT_MATCHERS`（下拉）、`EXPECT_REQUIRED_KEYS`（完整度闸）、`LOCATOR_EXEMPT_MATCHERS`（免定位集合）、`expectArgKey`（摘要）、`expectLines` 与 `expectRequiredArgIssue`（导出）。其中四处由 typecheck 报出（core 的两个 `Record`，桌面的 `expectArgFields` 与 `expectLines` 两个穷举 switch）；其余五处是不带穷举检查的数组、`Partial` 表、集合或带 `default` 分支的 switch，漏了不报错。
 - 批 4c 终审修复波的登记（2026-12-16）：无 P0、P1；台账 P3-18 清偿（条目带 `seq`、提示按序号取），P3-16 改写（更晚才弹的框的提示挂到它出现时正在执行的那一步——会话里是下一次回喂），P3-17 补范围（`uitest_save_case` 的回喂同族）；新入册八项 P3-20 至 P3-27，均为观察 / 另立案、不阻塞合并（明细见复杂度台账）。结构性成本多一笔：**会话侧回喂游标**——`fedSeq` 的推进点有三处（`uitest_act` 的迟到提示与本步提示、`uitest_expect`、`uitest_snapshot`），都经 `dialogNoteSince` 取用；再加一个要回喂对话框的工具时同样经它取用，别绕过它直接读缓冲。
+- 批 5（PA8 录制器对齐）登记（2026-12-16）：无 P0、P1；台账 P2-3 主体清偿（D2 的录制面与 D4、D5；残余 D3 的录制面改挂「待裁定」、降级 P3-29）；入册 P3 五项——P3-29（对话框的录制）、P3-30（`recorder-host.test.ts` 的体量）、P3-31（宿主载荷守卫只核 `type` 不核形状）、P3-32（E2E 路径 Q / R 的脚手架逐字重复与 `actStepAt` 的失败文案序号）、P3-33（录制面的未覆盖边界）。本批两笔结构性成本，动到时多处同改：
+  - **事件契约十三态**——`RecorderEvent` 的十三个事件态在两处带穷举：fold 的处理表 `HANDLERS` 与宿主的登记表 `EVENT_TYPES`（都是「键集 = 事件态全集」，漏登记即 typecheck 报出）；注入脚本监听九种 DOM 事件、上抛十二态，是脚本字符串里的纯 ES5 文本，没有编译期约束（单测靠断言脚本文本与逐个事件的派发）。加一个事件态时三处同改：脚本上抛、fold 的规则函数、宿主登记表；带定位链的新事件还要过宿主的 `withFrames`（落 `frames` 键）与载荷守卫。
+  - **宿主的两条入流路径与一个定时器**——主 frame 同步快路径与子 frame 的 FIFO 异步路径汇到同一个分拣入口，但回调异常的处理不同（同步路径抛回 binding 回调；异步路径链尾吞掉），动分拣、扣留、拾取判定时两条路径都要顾到——宿主单测分别钉住主 frame 同步派发与子 frame 的到达序（变异「`isMainFrame` 恒真」「主 frame 事件也进队列」各带红一片，「FIFO 链解体」恰红「两个子 frame 交错操作」一条）。扣留窗定时器的生命周期有三个触点（click 入流重计时、到点放行并追加 `seal`、`endSession()` 清），而 `endSession()` 是 `stop` / 关窗 / 重开 / 启动失败四条路径的公共收口——加一条会话终结路径时必须走它。
 - D1–D5 五项存量缺陷随本战线清偿；D1 由批 1 清偿，批 1 即热修批，不依赖任何后续批，可独立先发。
 
 ## 15. 测试策略
@@ -656,7 +732,7 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - **driver 替身轨道**：`contentFrame` 假身断言逐层进入；缺面时指名抛错；五个新动作的调用形状；dialog 监听的有无策略两态；download / dialog 两个 matcher 的轮询；上传的 base64 解码。
 - **runner**：元素级截图与失败步补捕的 `frames` 透传。
 - **frame 感知与编写面**（批 3）：`uitest-frame.ts` 经替身页助手 `tests/lib/uitest-frame-fake.ts` 离线覆盖路径折算、前缀探测与标注图例；`uitest_snapshot` 的图例与 `frames` 入参、`uitest_act` / `uitest_extract` / `uitest_expect` 的 `frames` 入参与 `uitest_act` 的按 ref 分支、定向解析的 2 秒轮询窗；编辑器「所在框架」区块与完整度；摘要前缀；拾取回填三态。
-- **录制器**：`recorder-fold` 为每条新规则立测试（现有做法是测试锚定全分支），含双击窗口内外的两态；`RecorderHost` 的 frame enrich 保序、多 frame 拾取、子 frame `navigate` 丢弃、双击扣留与定时器放行。
+- **录制器**：`recorder-fold` 为每条新规则立测试（现有做法是测试锚定全分支），含双击窗口内外的两态；`RecorderHost` 的 frame enrich 保序、多 frame 拾取、子 frame `navigate` 丢弃、双击扣留与定时器放行。**批 5 已落地**（2026-12-16）：`recorder-fold.test.ts` 37 条（既有 20 条一字未动，新增 17 条——规则 8–13 各有成组的用例：双击窗口内 / 窗口外 / 隔事件 / 三击 / `seal` 之后 / `dblclickWindowMs` 可注入，「同链判定含 frames」正反两向，`held` 的三种取值，产物键序；七项变异逐个变红）；`capture-script.test.ts` 40 条（既有 31 条一字未动，新增 9 条——子 frame 里点同源链接发 `click` 不发 `navigate`，勾选框 / label / 单选框 / 文件输入的 click 与 input 不上抛、`change` 各出 `toggle` / `filechange`，五个新事件的上抛形态；十一项变异逐个变红）；`recorder-host.test.ts` 64 条（43 → 64——扣留窗（含会话终结清定时器）、帧上下文与主 frame 同步快路径、FIFO 保序（含旧会话在途作废、重开换链不挡新会话）、子 frame `navigate` 丢弃、载荷守卫、求不出路径不丢步、全 frame 拾取；既有十条按扣留窗语义改断言）。宿主单测的帧替身复用批 3 的 `tests/lib/uitest-frame-fake.ts`（`makeFrameWorld`，只补 `evaluate` 与 `addFrame`——测试树里不另造第二份假 frame）；三份录制器单测的一次性类型核查由批前的 11 条（全在 `recorder-host.test.ts`）清到 0 条（这些 `.ts` 单测不在 `npm run typecheck` 门内，台账 P3-3）。
 - **哨兵回填**（**批 4b 已落地**，2026-12-15）：`heal-prompt` 的省略与 `uitest_save_case` 的还原成对测试，含序号对不上的失败分支。落点：core `upload-omit.test.ts`（省略 / 回填 / 保全三组 18 条——省略产物是不带 `contentBase64` 的哨兵且过得了 `parseSteps`、成对往返逐键等值、步序号平移与文件序号 / 文件名 / 空内容各自的原因、长内容被改写或上传步被删即抛；PA 批 4b 终审修复波追加三条——同位换成另一份长内容被拦、同位 `content` 相同而 `contentBase64` 不一致被拦、回填产物按登记序重建）；桌面 `heal-prompt.test.ts`（8 条——先省略后判长：省略后不再超长的不收窗口、仍超长的照常收窗口且说明在；没有上传步时逐字不变；快照里超过 200 字符的 base64 文件在 prompt 里是不带 `contentBase64` 的哨兵且过得了 `parseSteps`；块内的上传步同样省略；PA 批 4b 终审修复波追加：被省略的上传步落在窗口之外时回填说明照常追加、窗口切片里没有上传步）与 `uitest-tools.test.ts`「PA 批 4b：uitest_save_case 的哨兵回填」一组（新建模式拒收；更新模式回填后落库、run 快照与验证重放都是原内容——含既有用例是超阈值 base64 文件的接线用例；对不上、或 heal 触发而长内容被改写 / 轨迹里没有上传步时用例与验证重放都没写；既有用例解析不了即保存失败；带哨兵的非 heal 更新也保全、不带哨兵的不拦；PA 批 4b 终审修复波追加一条跨任务接缝用例——真实 `buildHealPrompt` 的产物里被省略的哨兵，从 prompt 文本里取出步骤 JSON 交给真实 `uitest_save_case` 更新模式，落库的 `stepsJson` 与原用例逐字相等，两侧都是真实实现）。
 - **编辑器**：动作枚举、框架区块、上传列表（**批 4b 已落地**，2026-12-15——`upload-files.test.ts` 的 `fitPickedFiles` 分拣 4 条；`step-forms.test.tsx`「StepForm upload 文件列表」一组 17 条：区块出入与切换动作的键增删、行内编辑、base64 只读摘要、完整度三条原因、选取并入 / 被拒 toast / IPC 失败、防重入、列表已满不出「添加文件」、等待期间步骤被改、区块卸载不写回，PA 批 4b 终审修复波追加四条——区块卸载后 IPC 失败不 toast、空文件被拒的 toast 指名、改 MIME 的产物键序为登记序、内容恰为哨兵串的不完整原因）、新 matcher 表单（批 4c）、完整度校验。解析不了的用例转只读（**PA 批 4b 终审修复波**，2026-12-15）：`team-library-panel.test.tsx` 两条（解析不了的中心用例没有「编辑步骤」入口、标题下的说明带原因；编辑中详情刷新成解析不了的步骤后再保存被拒、不再发更新）与 `case-detail-view.test.tsx` 三条（两个编辑入口都不出；`stepsJson` 不是字符串同按解析失败处理；经恢复草稿进编辑面后保存被拒）。表单模式保存过 schema（**PA 批 4b 合并后补充修复**，2026-12-15）：`case-detail-view.test.tsx` 三条与 `team-library-panel.test.tsx` 三条（经表单把 upload 步的文件名改成 `docs/a.csv` → 保存被拒——toast 带 `parseSteps` 的原因、更新接口没被调、仍在编辑态；把文件名改成合法的再保存照常发出更新，证明闸没有多拦；两道闸的先后——第 1 步不完整且第 2 步的 upload 文件名含 `/` 时只出完整度那条 toast，schema 那条没出）与 `step-forms.test.tsx`「stepsDraftError」四条（合法草稿返回 null；文件名含 `/` 或 `\`、单文件与单步合计超限、`frames` × `maskLocators`、超 `MAX_STEPS`（恰 200 步 null、201 步非 null）各返回 `parseSteps` 的原因，且完整度闸对它们放行）。
 - **真浏览器 E2E**（`npm run test:e2e:uitest` 新增两条路径 O / P；字母勘正——N 已被工程版批 7 占用）：
@@ -684,7 +760,11 @@ expect.matcher += "dialog" | "download";             // 均无定位
     - ⑯ 下载断言（PA 批 4c）：`blob 下载触发 download 事件、建议文件名进运行期缓冲：任意 / glob 命中 / not 反转（timeoutMs: 600 内判过，没等满缺省窗）各通过；未命中的 *.pdf 在 600ms 内失败并列出本次运行内的两个下载`——前七步 passed、末步 failed，末步 `detail` 逐字是 `期望出现文件名匹配「*.pdf」的下载，本次运行内出现 2 个下载：report.csv、明细.xlsx`；第一个 `expect download` 轮询等到事件即返回（不是等满窗）。PA 批 4c 终审修复波（2026-12-16）：`not: true` 那一步补 `timeoutMs: 600`（否定断言要等满窗才判，原先每跑白等 30000 的缺省窗），并钉两条耗时断言——它与第一个 `expect download` 的 `durationMs` 都小于 10000（判别的是「没等满缺省窗」；上限不取更紧的 3000，免得吃机器负载）。
     - ⑰ beforeunload 不挡跳转（PA 批 4c）：`注册了 onbeforeunload 的页面上点站内链接：常驻 dialog 监听一律接受，跳转照常落到下一页；第二个 goto 步离开它同样照常落到目标页`——页面落到 `/bu-next`，点击步不挂提示（被接受的 `beforeunload` 不算缺省取消）。PA 批 4c 终审修复波（2026-12-16）加第二个 goto 离开：新开页面跑 `[goto /bu, goto /bu-next]` 两步全 passed、页面落在 `/bu-next`（goto 是每个用例的第一步，离开注册了 `beforeunload` 的页面只会是第二个 goto——此前只有计划期探针）。
     - ⑱ 对话框与下载的会话工具（PA 批 4c；装配与调用点同 ⑩⑬）：`uitest_act 不带 dialog 时回喂附缺省取消的说明、带 dialog: accept 时不附、回喂过的框不重复附；uitest_expect 直断 dialog / download；动作返回之后才弹的框在下一次回喂里报一次（每个框只报一次）；常驻驱动的监听不随调用累积（request / dialog / download 各 N 条）；重开后缓冲不跨会话`（N 是打开会话时三类监听各自的条数，运行期取值）——九次工具调用后会话页上三类常驻监听的条数与打开时相等；重开后 `expect dialog` 失败（上一会话的框不在新缓冲里）。PA 批 4c 终审修复波（2026-12-16）加「迟到的对话框」一步（四条断言）：不带 `dialog` 点 `#late-del`（600ms 后才弹 `confirm('迟到的确认')`）的回喂逐字是 `已执行 click`；等会话页 `#log` 出现 `late:cancelled`（监听先记后处置，记下时条目已在缓冲里）；`uitest_snapshot` 的回喂含 `上一步之后出现对话框并已取消（未指定 dialog）：confirm「迟到的确认」` 与 `带 dialog 参数重做触发它的那一步`；再拍一次不带。这一步的牙靠一次变异跑钉过：去掉 `uitest_snapshot` 的取用，整套 E2E 恰在第三条断言处红。
-- **server**：`test:e2e:server` 的 server 执行链补一例带 `frames` 的用例（**批 2 已落地**，2026-12-11：⑥-b，全绿 50/50；批 3 把 ⑥-b 夹具的中间层同样换成 `localhost`——跨站，直连与中继两条链路照常 50/50；证据边界见 §13 第 3 项）；合并后主树重建 `@tianshu/core` dist。**批 4a 不改 server E2E（不加场景）**：会话工具是桌面独有，执行核的改动经 core dist 自动到达 server，全量重跑即覆盖。**批 4b 同样不改 server E2E（不加场景；2026-12-15 在批 4b 分支上重建 dist 后全量重跑，50/50——⑥-b 照常 4 条）**：执行核的上传改动经 core dist 到达 server，合并后重建 dist、全量重跑即覆盖。**批 4c 同样不改 server E2E（不加场景）**：执行核的改动（对话框与下载的记录、处置与断言）经 core dist 到达 server，合并后重建 dist、全量重跑即覆盖；对话框与下载在 Linux Docker 基座上与系统 Edge 通道上没有实测（台账 P3-19）。
+  - 路径 Q（录制回路 · frame 上下文）与路径 R（录制回路 · 新动作折叠）——**批 5 已落地**（2026-12-16，桌面 E2E 全绿 60/60——批 4c 的五十八条加这两条；A–P 十六条 → 十八条）。两条都是 headed 真事件录制（录制恒 headed、独立 browser 实例；无显示环境记 SKIP），经路径 G 的装配抽出的共用件（`createRecorderRig` / `startRecorderOrSkip` / `recorderPage`，三路共用；收口断言 `expectRecorderClosed`）起宿主，调用放在 `main()` 末尾（序号 ⑲ ⑳，既有编号不动）。夹具四页 `/rec`、`/rec-inner`、`/rec-inner-next`、`/rec-actions` 走既有夹具服务；跨源框 `/rec-x` 由第二个 `127.0.0.1` 端口的服务供给——跨源、同站，没有进程隔离（§0.3 用词说明；跨站 / 出进程 iframe 的录制面未覆盖，台账 P3-33）。断言锚文案（`pass` 行）：
+    - 路径 Q：`headed 真事件录制：框内点击与跨源框内点击带 frames、框内链接录成 click 不产 goto、主文档点击不带 frames 键、全 frame 拾取结果带路径，共 5 步，parseSteps 往返零改写`——六个场景：①同源子 frame 里点 `#inner-btn`，`[action, 链尾, frames]` 深等 `["click", #inner-btn, [[#rec-frame]]]`；②子 frame 里点 `#inner-link` 后追加一步带 `frames` 的 click，此刻两步的 kind 都是 `act`（无 `goto`）；③主文档点击不落 `frames` 键；④跨源子 frame（`#rec-xframe`）里点击，`frames` 深等 `[[#rec-xframe]]`；⑤`startPick("locator")` 后主 / 同源子 / 跨源子三个 frame 的遮罩层同进 `display: block`，在子 frame 里拾取得 `[picks.length, kind, frames]` = `[1, "locator", [[#rec-frame]]]`，随后三个 frame 的遮罩层同退 `none`，拾取之后点主文档不产拾取结果；⑥`stop` 后五步全是 `act`，statuses 首项 `started`、无 `failed`、末项 `stopped`，`parseSteps` 往返深等。
+    - 路径 R：`headed 真事件录制：勾选 / 单选 / 单击 / 双击 / 右键 / HTML5 拖放 / 文件上传九步各归其位——勾选框不再录成 fill + select，双击的两条 click 被回溯，上传只留文件名占位`——九步动作序列 `check, uncheck, check, check, click, dblclick, rightclick, drag, upload`（动作与定位链尾逐一深等）；没有任何步带 `value` 键（勾选框不再录成 `fill "on"` + `select "on"`——D4）；drag 的 `to` 链尾是 `#dst`；文件经 CDP `DOM.setFileInputFiles` 选入 `rec-a.txt` / `rec-b.csv`，upload 步的 `files` 是两个 `{ name, content: "" }` 占位（Playwright 的 `setInputFiles` 派发的事件不可信，过不了脚本的信任门，§0.3）；收口断言同 Q。
+    - 两个变异各起一跑（E2E 的 `fail` 记一条即抛、其后的路径不再跑）：宿主 `withFrames` 恒不落键 → 恰红在路径 Q 的「框内点击」（步骤没有 `frames` 键），路径 G 照绿；注入脚本 `handleClick` 去掉特殊输入的早退 → 恰红在路径 R 的「动作序列」（13 步，勾选框 / 单选框的 4 次 click 多了出来），G、Q 照绿。
+- **server**：`test:e2e:server` 的 server 执行链补一例带 `frames` 的用例（**批 2 已落地**，2026-12-11：⑥-b，全绿 50/50；批 3 把 ⑥-b 夹具的中间层同样换成 `localhost`——跨站，直连与中继两条链路照常 50/50；证据边界见 §13 第 3 项）；合并后主树重建 `@tianshu/core` dist。**批 4a 不改 server E2E（不加场景）**：会话工具是桌面独有，执行核的改动经 core dist 自动到达 server，全量重跑即覆盖。**批 4b 同样不改 server E2E（不加场景；2026-12-15 在批 4b 分支上重建 dist 后全量重跑，50/50——⑥-b 照常 4 条）**：执行核的上传改动经 core dist 到达 server，合并后重建 dist、全量重跑即覆盖。**批 4c 同样不改 server E2E（不加场景）**：执行核的改动（对话框与下载的记录、处置与断言）经 core dist 到达 server，合并后重建 dist、全量重跑即覆盖；对话框与下载在 Linux Docker 基座上与系统 Edge 通道上没有实测（台账 P3-19）。**批 5 同样不改 server E2E（不加场景）**：录制器是桌面独有，core 零改动。
 - **PA 批 4b 已知缺口与残余风险**（记账，§7；§17 #74）：
   - `uitest_act` 的 `files` 参数经 LangChain 转 JSON Schema 交给模型的路径没有自动化用例——这条路径此前没有任何用例能跑到，而转换一旦抛错会让所有带 uitest 工具的会话起不来。执行期做过一次性核实（PA 批 4b Task 4）：用项目实际走的转换入口把 `uitest_act` 的参数面转一遍，转换不抛、`files` 的形状正确（数组；属性 `name` / `mimeType` / `content` / `contentBase64`；必填只有 `name` 与 `content`；带描述）；线上形状只看了 Anthropic 一家，另三家核到 `bindTools` 不抛。没有自然的常驻写法，未落成用例；厂商对 `minLength` / `maxLength` 的接受性未验证（既有工具的数值界已在生产里走同一类关键字，风险低）——首次真实会话时人工确认一次（让 AI 上传一个文件）。
   - 「选取本机文件」的非模态行为三条（按钮防重入、落定时并入最新列表、区块卸载则丢弃）只在组件级用受控 promise 验过，没有在真 Electron 窗口里手动跑过——开发态点一次确认。
@@ -696,14 +776,14 @@ expect.matcher += "dialog" | "download";             // 均无定位
 - `uitest-frame.ts` 里 `iframeChainOf` 的 css 路径生成细节（批 3 已定，见 §5 与 §17）。
 - 交互控件角色集合的具体名单（§3），以 ARIA 的 widget 角色为准。
 - 逐 frame 探测是否加缓存（批 3 裁定不加，见 §17；口子留在 §14）。
-- 双击扣留窗的定时器在会话终结时的清理细节。
+- ~~双击扣留窗的定时器在会话终结时的清理细节。~~ **已定（PA 批 5，2026-12-16）**——见 §10「宿主」的「扣留窗」与 §17 #117、#122：每个 click 入流就重计时（600ms）；被别的事件放行、`stop`、关窗、重开时清掉；到点追加 `seal` 并派发扣留步。会话终结的四条路径（`stop` / 关窗 / 重开 / 启动失败）共用 `endSession()`——先清定时器再冲刷，被扣的 click 随冲刷派发。
 - 编辑器里「所在框架」区块与上传列表的具体排版；遵循主题色与弹出层边框规范，文案走 `uitest` 命名空间的 zh-CN / en-US（上传列表的具体排版已落地——`upload-files-field.tsx`，PA 批 4b，2026-12-15）。
-- E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨源的先例——两个 `127.0.0.1` 端口是跨源、同站，不是跨站）。
+- ~~E2E 两条新路径的本地测试页搭法（沿用现有 http 服务 + 两个端口模拟跨源的先例——两个 `127.0.0.1` 端口是跨源、同站，不是跨站）。~~ **已落地（PA 批 5，2026-12-16）**——见 §15 路径 Q / R：录制夹具 `/rec`、`/rec-inner`、`/rec-inner-next`、`/rec-actions` 四页走既有夹具服务，跨源框 `/rec-x` 由第二个 `127.0.0.1` 端口的服务供给——沿用的正是这条先例（跨源、同站）；跨站形态的录制面未覆盖（台账 P3-33）。
 - 各批内部的 Task 拆分与提交粒度。
 
-## 17. 审读后补的裁定（101 处）
+## 17. 审读后补的裁定（125 处）
 
-均为实现机制层面，由 Claude 定案；用户如不认可可直接改。共十一张表：审读期六处（#1–6）、批 1 执行期一处（#7）、批 2 执行期六处（#8–13）、批 3 计划层十五处（#14–28）、批 4a 计划层十六处、执行期两处与整分支终审后一处（#29–47）、批 4b 计划层十七处（#48–64）、批 4b 执行期十处（#65–74）、批 4b 终审修复波五处（#75–79）、合并后补充修复一处（#80）、批 4c 计划层十七处与执行期追加一处（#81–98）、批 4c 终审修复波三处（#99–101）。
+均为实现机制层面，由 Claude 定案；用户如不认可可直接改。共十二张表：审读期六处（#1–6）、批 1 执行期一处（#7）、批 2 执行期六处（#8–13）、批 3 计划层十五处（#14–28）、批 4a 计划层十六处、执行期两处与整分支终审后一处（#29–47）、批 4b 计划层十七处（#48–64）、批 4b 执行期十处（#65–74）、批 4b 终审修复波五处（#75–79）、合并后补充修复一处（#80）、批 4c 计划层十七处与执行期追加一处（#81–98）、批 4c 终审修复波三处（#99–101）、批 5 计划层十八处与执行期追加六处（#102–125）。
 
 | # | 审读提出的问题 | 裁定 | 落点 |
 |---|---|---|---|
@@ -876,6 +956,37 @@ expect.matcher += "dialog" | "download";             // 均无定位
 | 99 | 终审修复波：会话侧「动作返回之后才弹的框」没有任何提示出口——`uitest_act` 在动作之前取缓冲条数当步起点、动作返回后立即算提示，只有动作执行期间进缓冲的框会回喂；更晚到的框被下一次调用的步起点划到「之前」，永不上报（正是本批要清的 D3 在会话侧的原样保留）。同源的还有：环形缓冲满员后按位置取的提示落空 | 两件同波做：(1) 条目带单调序号 `seq`（每个驱动从 1 起，淘汰不影响），`describeDismissedDialogs` 改按 `seq` 取并加文案前导 `lead`；core 新增 `dialogMarkOf(driver)`（缓冲末条的序号，无读取面 → undefined）与 `dismissedDialogsSince(driver, mark, lead)`，runner 的步起点改走它们（文案、只挂通过步、`goto` 不挂不变）；(2) 会话侧每个常驻驱动条目带一个回喂游标 `fedSeq`，`uitest_act` / `uitest_expect` / `uitest_snapshot` 三处取用（`dialogNoteSince`）——回喂末尾附「上一步之后」的迟到提示并把游标推到缓冲末条，每个框只报一次；act 失败的回喂只带迟到提示（本步期间的留给下一次），`断言执行失败` 那条不取用；`uitest_open` 加载期间弹的框由游标初值 0 覆盖。E2E ⑱ 加迟到框一步。同一波顺手订正：core 文件头的「十 matcher」与预检说明、`makePlaywrightDriver` 头注释写明「同一个页面只装配一次驱动」的不变量（幂等化不做） | §8、§15；台账 P3-18（已清偿）、P3-16（改写） |
 | 100 | 终审修复波：同一轮里并行两个 `uitest_act` 时对话框策略与回喂会串线（LangGraph `ToolNode` 并发执行同一轮的 tool_call；A 带 `dialog: accept`、B 不带 → B 的 `arm(undefined)` 清掉 A 的策略） | 不在本波修——既有的并发面、不是本批回归；`dialog` 是第一个正确性依赖调用串行的会话工具参数，记台账 P3-20：修法是 `makeUitestTools` 里每会话一条 FIFO、包住全部 `uitest_*` 的 execute，要有并发用例 | §8；台账 P3-20 |
 | 101 | 终审修复波：终审读到、本波不修的存量缺口怎么处置 | 逐条登记台账，不在本波动代码：P3-21（`buildUitestTrace` 不带对话框与下载缓冲）、P3-22（会话不经 `uitest_close` 结束时工具闭包态与应用同寿）、P3-23（导出面两处缺口）、P3-24（expect matcher 清单四处各一份）、P3-25（摘要与运行详情不体现 `not`）、P3-26（`actActionLines` 六参签名）、P3-27（三个「包含」类 matcher 的空白串恒真）；同波只做文案与注释层面的顺手项——给模型读的工具描述、E2E 文件头、渲染层陈旧注释、导出物文件头、团队运行详情通过步的取色 | §8、§15；台账 P3-21 至 P3-27 |
+
+**批 5 计划层裁定与执行期追加（2026-12-16，PA 批 5 录制器对齐）**
+
+批 5 的以下二十四处在同日定案；上文 §10 末尾的落地段按裁定写成，这里留一份可否决的清单。编号接前十一表（#102–125），括号里是批 5 计划文「计划层裁定」的批内编号——#102–119 是计划层的十八处，#120–125 是执行期（Task 1–4）追加的六处。批 5 于 2026-12-16 落地；#102 的取舍另记台账（P3-29），#113 与 #114 的已知限制记在 §11，#121 的守卫边界与 #114、#124 的未覆盖边界另记台账（P3-31、P3-33）。其中 #106 改写了 §10 第 11 条的字面（「`drop` 上抛源与目标两段链」→ 两事件各带自己的定位链，产物相同），#111 细化了 §10「ingest 改为 FIFO 串行化」（主 frame 走同步快路径），#115 补上了 #27 留给批 5 的生产侧。
+
+| # | 问题 | 裁定 | 落点 |
+|---|---|---|---|
+| 102（批内 1） | 录制器对对话框的折叠要不要并入批 5（#96 把它留给批 5） | 不在本批做：录制期要处置对话框，得有宿主侧的处置界面（Playwright 无监听即自动取消，挂了监听不处置页面就卡住——PA 批 4c 实测，§0.3），是 §10 之外的新设计。现状不变：录制出来的点击步不带 `dialog`，重放时照缺省取消并挂提示，用户可在步骤表单里补。记台账，随批 6（PA7 收口）或单独立项 | §10、§11；台账 P3-29 |
+| 103（批内 2） | spec §10 第 8 条只说了勾选框 / 单选框 / 文件输入不再上抛 `input`——它们自身的 `click` 上不上抛 | 不上抛（三类特殊输入都是）：否则录出 `click + check` 两步，重放时点两次翻回去；文件输入的 click 重放时会打开系统文件选择框。点 label 关联的勾选框时 label 的 click 照常上抛 | §10、§0.3 |
+| 104（批内 3） | DOM 的 `change` 事件怎么对应到规则 8 与规则 12 | 按元素类型拆成三种载荷：`toggle`（勾选框 / 单选框，带 `checked`）、`filechange`（文件输入，带 `files` 文件名数组）、`change`（其余，带 `value`——规则 4 不变） | §10 |
+| 105（批内 4） | 双击落在勾选框 / 单选框 / 文件输入上 | 不上抛 `dblclick`：两次 toggle 已如实录下，再记一条双击会让重放多翻两次 | §10 |
+| 106（批内 5） | spec §10 第 11 条的字面是「`drop` 上抛源与目标两段链」——脚本得保存源的状态 | `dragstart` 与 `drop` 各带自己的定位链上抛，待配对的源记在 fold 里（产物相同，脚本因此不必保存状态）；`dragend` 不带定位链，只用来清掉待配对的拖拽（按 Esc 取消的拖拽不产步）；跨 frame 的拖拽不产步（#43 / #44：drag 的源与目标同 frame） | §10、§6 |
+| 107（批内 6） | 文件输入一次选了超过 schema 上限的文件 | 超过 10 个文件只录前 `UPLOAD_MAX_FILES` 个；空文件列表不产步 | §10、§11 |
+| 108（批内 7） | 「同链」的判定要不要含 `frames` | 含 `frames` 深等：input 合并、双击回溯、扣留计数都按 page + chain + frames 判同——否则两个 iframe 里同一条链会被并成一步 | §10 |
+| 109（批内 8） | 扣留窗到期、click 已放行之后，到达的 `dblclick` 还能不能回溯它们 | 新增 `seal` 事件（宿主扣留窗到期的封口标记）：不产步，但终结 input 合并段与 click 连段——fold 自此不再回溯已经放行过的 click | §10、§16 |
+| 110（批内 9） | 扣留规则放宿主还是放 fold；`foldRecordedSteps` 的签名变不变 | 新增 `foldHoldingTail`：`foldRecordedSteps` 的签名与产物不变；`foldHoldingTail` 返回 `{ steps, held }`，`held` 是产物末尾尚不稳定的步数——扣留规则单份在 fold 里，宿主不做第二次判定 | §10 |
+| 111（批内 10） | 主 frame 的事件要不要也进 FIFO 队列（§10 原文「ingest 改为 FIFO 串行化」） | 主 frame 的事件走同步快路径，子 frame 的事件进 FIFO 串行队列（只有它们要异步求 frame 路径）。已知边界：主 frame 的事件可以越过一个还在求路径的子 frame 事件（几毫秒内的机器式交错才会出现，人手点不出来） | §10、§11 |
+| 112（批内 11） | 非主 frame 的 `navigate` 载荷何时丢弃（#6 定了「host 丢弃」） | 在求路径之前就丢弃（不为它付一次路径求值）；脚本里的 URL 轮询不动（主 frame 的 SPA 导航仍靠它） | §10 |
+| 113（批内 12） | 子 frame 的路径求不出（嵌套超过 3 层、iframe 元素候选不唯一、求值抛错）时，这一步还录不录 | 按主 frame 落步：步骤照录、不带 `frames`——不丢步，与 PA 批 3 快照「路径未知不写 frames 键」同口径 | §10、§11 |
+| 114（批内 13） | 拾取作用到哪些 frame；部分 frame 求值失败时窗开不开；`pick` 载荷的有效期 | `startPick` 对会话里全部 page 的全部 frame 求值；全部失败才抛（维持「evaluate 失败窗不开」），部分失败窗照开；拾取结果到达或取消后对全部 frame 发 `pickCancel`（fire-and-forget、吞错）；`pick` 载荷只在拾取窗开着时有效。已知限制：拾取窗内新挂载的 frame 不会自动进入拾取态 | §10、§11；台账 P3-33 |
+| 115（批内 14） | 拾取结果的 `frames` 由谁填（#27 只做了消费侧，生产侧留给批 5） | 宿主恒填 `frames`（主 frame 为 `[]`，类型保持可选）：用户在主 frame 拾取一个元素去替换原本指向 iframe 内的定位链时，步骤的 `frames` 被删掉——PA 批 3 定的「`[]` 删键」口径正是为此 | §10、§5 |
+| 116（批内 15） | 子 frame 的在途事件（已入队、还在求路径）遇到会话终结（stop / 关窗 / 重开） | 会话世代：在途事件带入队时的会话世代，会话终结后作废——不进新会话的事件流 | §10 |
+| 117（批内 16） | 扣留窗定时器的生命周期（§16 留给构建者） | 每个 click 入流就重计时（600ms）；被别的事件放行、`stop`、关窗、重开时清掉；到点追加 `seal` 并派发扣留步 | §10、§16 |
+| 118（批内 17） | E2E 放哪、要不要新增路径；文件输入在 E2E 里怎么选文件 | 新增两条路径 Q、R（A–P 十六条 → 十八条）；文件输入经 CDP `DOM.setFileInputFiles` 选文件——Playwright 的 `setInputFiles` 派发的事件不可信，过不了脚本的信任门（§0.3）；路径 G 的装配抽成三路共用的件 | §15、§0.3 |
+| 119（批内 18） | 既有单测的波及 | 宿主单测里断言 click 步的地方按扣留窗语义改；「拾取作用于 pages() 末位」改成「全部 frame」 | §15 |
+| 120 | `seal` 由宿主定时器追加、不带 `page`，而宿主对入流事件统一 enrich `page`——不带 `page` 的类型形态过不了 typecheck | `seal` 事件带可选的 `page`（`page?: number`，只放宽不收紧）；fold 把 `seal` 当终结事件处理（不产步，终结 input 合并段与 click 连段——click 连段的清空不分 page） | §10 |
+| 121 | fold 的分派表对未知 `type` 会抛错——畸形载荷一旦进了事件流，之后每次派发都会再抛，录制就此不再产步（Task 1 审阅发现，带给 Task 3） | 宿主的载荷守卫：`type` 既不是十三个事件态之一、也不是 `pick` 的 binding 载荷，在分拣前直接丢弃。事件态的登记表带编译期穷举（新增事件态漏登记即 typecheck 报错）。守卫只核 `type` 不核形状——「`type` 合法、形状畸形」的载荷不在守卫内（台账 P3-31） | §10；台账 P3-31 |
+| 122 | 会话终结态散在 `stop` / 关窗 / 重开 / 启动失败四条路径上 | 单点收口 `endSession()`——闸门关（迟到的 binding 整段丢弃）、拾取窗关、世代自增（在途的子 frame 事件与在途 `startPick` 作废）、扣留定时器清。重开时 FIFO 换一条新链：旧会话挂起的求路径既不挡新会话，也不漏进新会话 | §10、§14、§16 |
+| 123 | FIFO 链尾的回调异常 | 异步分拣里回调（`onStep` / `onPickResult`）抛错若不接住会拒绝整条队列，其后所有子 frame 事件被永久丢弃——所以链尾 `.catch`。代价是异步路径的回调异常被静默吞掉（宿主零依赖、无日志面），而主 frame 同步路径的同款异常会抛回 Playwright 的 binding 回调——两条路径对回调异常的处理不一致（已知边界） | §10、§14 |
+| 124 | E2E 的 Q / R 放在 `main()` 的哪里（计划正文「路径 G 之后」与序号 ⑲ ⑳ 两说）；跨源夹具的形态 | 放在 `main()` 末尾（序号 ⑲ ⑳，既有编号不动）；跨源夹具用两个 `127.0.0.1` 端口——跨源、同站，跨站形态的录制面未覆盖 | §15、§0.3；台账 P3-33 |
+| 125 | 本批改写到的既有函数要不要守「不超过 20 行」 | 一并达标：`foldHoldingTail`（分派收成处理表）、`handleClick`（拾取分支抽成 `handlePickClick`）、`startSession`（拆成编排、启动 URL 校验、打开录制上下文、装配、失败收尾） | §10 |
 
 ## 18. 用户裁定（2026-12-10 已定）
 

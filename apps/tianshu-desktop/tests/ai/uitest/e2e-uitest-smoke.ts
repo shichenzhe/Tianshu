@@ -5,8 +5,9 @@
  * 工程版批 4 Task 6 增路径 K；工程版批 5 Task 5 增路径 L；工程版批 6
  * Task 7 增路径 M；PA 批 2 Task 5 增路径 O；PA 批 3 Task 9 把路径 C 的
  * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
- * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R）：
- * 真浏览器端到端验证——单进程跑完十八条路径，退出码即结果：
+ * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R；PA 批 5 补充修复
+ * 增路径 S）：
+ * 真浏览器端到端验证——单进程跑完十九条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -274,6 +275,15 @@
  *   链接两步（PA 批 5 终审修复钉注入脚本的主 frame 守卫）：点 #lnk 恰录
  *   一步 goto、到回指页后双击 #lnk2 仍恰一步 goto（两声 click 与 dblclick
  *   都不上抛）——总步数钉死为 11；parseSteps 往返零改写；
+ * - 路径 S 录制回路 · 录表单 → 回放（PA 批 5 补充修复，清偿台账 P2-13）：
+ *   /rec-form 夹具（文本框、下拉框、多行文本、中性按钮）上 headed 真事件录
+ *   制六步——点文本框 → 输入 → 点别处（失焦的 change 不上抛，不多录 act
+ *   select）、下拉框键盘改选（聚焦后按方向键——selectOption 派发的事件不可
+ *   信；input 不上抛，恰录一步 act select）、点多行文本 → 输入 → 按 Tab 失焦
+ *   （没有后续点击，末步 fill 由 stop 冲刷）；六步的动作、定位链尾、带值步逐
+ *   一深等、步数恰为六，再把六步原样回放到不带注入脚本的新页面——全部
+ *   passed、表单值一致；夹具的文本控件带 label——同类无名控件的回放缺陷
+ *   另记台账 P2-15；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -5801,12 +5811,36 @@ const REC_LINK_GAP_MS = 800;
  *  navigate 晚几毫秒到宿主（真浏览器实测 1–10ms），早于它 stop 会把它关在
  *  闸外——收口前留出的余量 */
 const REC_LINK_SETTLE_MS = 200;
+/** 路径 S 夹具（PA 批 5 补充修复）：一张最简表单——文本框、下拉框、多行文本，
+ *  外加一个中性按钮（把焦点从输入框挪走，让失焦的 change 真的发生）。两个文本
+ *  控件带 label：页面上有两个以上同类无名控件时，链首的裸 role 提示会命中多个，
+ *  驱动取第一个命中的提示而不查唯一，回放报 strict mode violation——存量缺陷，
+ *  见复杂度台账 P2-15，不在本路径的覆盖内 */
+const REC_FORM_PAGE = htmlPage(
+  '<label for="name">姓名</label><input id="name" /><select id="color">' +
+    '<option value="a">红</option><option value="b">蓝</option><option value="c">绿</option>' +
+    "</select>" +
+    '<label for="note">备注</label><textarea id="note"></textarea><button id="inc">加一</button>',
+);
+/** 路径 S 期望的六步动作（与三个驱动的先后一一对应） */
+const REC_S_ACTIONS = ["click", "fill", "click", "select", "click", "fill"];
+/** 路径 S 期望的六步定位链尾 */
+const REC_S_TAILS = ["#name", "#name", "#inc", "#color", "#note", "#note"].map(
+  css,
+);
+/** 路径 S 期望的三个带值步的 value（select 步是选中项的 value、不是选项文案） */
+const REC_S_VALUES = ["天枢录制", "b", "备注"];
+/** 路径 S 回放后表单三个控件的值（与录制时一致） */
+const REC_S_FORM_VALUES = { name: "天枢录制", color: "b", note: "备注" };
+/** Tab 失焦之后、stop 之前的静默等待：守卫缺失时 Tab 失焦多出的 act select 要经
+ *  binding 回环才到宿主，早于它 stop 会把它关在闸外——收口断言前留出的余量 */
+const REC_S_TAB_SETTLE_MS = 300;
 /** 路径 Q 的 startPick 限时：页面上挂着不应答的 iframe 时，修复前 startPick
  *  会被未提交文档的 frame 挂住不返回；跳过这种 frame 后应在毫秒级返回（上限
  *  不取更紧的值，免得吃机器负载）——超时即红，不陪它挂 */
 const REC_PICK_BUDGET_MS = 3_000;
 
-/** 路径 P / Q / R 夹具路由表（请求路径 → 页面；query 不参与匹配） */
+/** 路径 P / Q / R / S 夹具路由表（请求路径 → 页面；query 不参与匹配） */
 const ACTION_PAGES: Record<string, string> = {
   "/actions": ACTION_PAGE,
   "/scroller": SCROLLER_PAGE,
@@ -5827,10 +5861,11 @@ const ACTION_PAGES: Record<string, string> = {
   "/rec-inner-next": REC_NEXT_PAGE,
   "/rec-actions": REC_ACTION_PAGE,
   "/rec-next": REC_LINK_BACK_PAGE,
+  "/rec-form": REC_FORM_PAGE,
 };
 
 /** 路径 P 夹具服务（单 origin，frame 同源；跨站 frame 的执行面已由路径 O
- *  覆盖）；路径 Q / R 的录制夹具挂在同一张路由表上，各自自起一份 */
+ *  覆盖）；路径 Q / R / S 的录制夹具挂在同一张路由表上，各自自起一份 */
 async function startActionServers(): Promise<{
   originA: string;
   close(): Promise<void>;
@@ -7463,8 +7498,8 @@ async function runPathPEventsTools(deps: PathORefDeps): Promise<void> {
   }
 }
 
-// —— 路径 G / Q / R：录制回路（录制第二批 Task 6 增路径 G；PA 批 5 Task 4
-// 增路径 Q / R——真事件驱动 headed 录制） ——
+// —— 路径 G / Q / R / S：录制回路（录制第二批 Task 6 增路径 G；PA 批 5 Task 4
+// 增路径 Q / R；PA 批 5 补充修复增路径 S——真事件驱动 headed 录制） ——
 
 /** 录制回调收集面（onStep/onStatus/onPickResult 三流） */
 interface RecorderSink {
@@ -7473,7 +7508,7 @@ interface RecorderSink {
   picks: PickResult[];
 }
 
-/** 录制 E2E 装配（路径 G / Q / R 共用）：宿主 + 三流收集 */
+/** 录制 E2E 装配（路径 G / Q / R / S 共用）：宿主 + 三流收集 */
 interface RecorderRig {
   host: RecorderHost;
   sink: RecorderSink;
@@ -7601,7 +7636,7 @@ function recorderDeps(
   };
 }
 
-/** 录制 E2E 装配（路径 G / Q / R 共用）：RecorderHost + 三流收集；launch 闭包
+/** 录制 E2E 装配（路径 G / Q / R / S 共用）：RecorderHost + 三流收集；launch 闭包
  *  里记下 browser（断言侧直取录制页） */
 async function createRecorderRig(
   chromium: BrowserType,
@@ -7650,7 +7685,7 @@ function recorderPage(readBrowser: () => Browser | null, label: string): Page {
 
 /** 录制会话收口后的共性断言：statuses 首项 started、末项 stopped 且无
  *  failed；parseSteps(JSON.stringify(steps)) 与录制步骤 deepStrictEqual
- *  零改写（路径 Q / R 共用；路径 G 的两段断言保持原样） */
+ *  零改写（路径 Q / R / S 共用；路径 G 的两段断言保持原样） */
 function expectRecorderClosed(
   sink: RecorderSink,
   core: CoreModule,
@@ -7671,7 +7706,7 @@ function expectRecorderClosed(
   );
 }
 
-/** 录制路径的启动与收口（路径 Q / R 共用）：headed 启动（无显示环境记
+/** 录制路径的启动与收口（路径 Q / R / S 共用）：headed 启动（无显示环境记
  *  SKIP，body 不跑）→ 录制页交给 body → finally 停宿主（幂等——断言中途炸
  *  也收口，无遗留 headed 窗）并关掉路径自起的服务 */
 async function withRecorderRig(
@@ -7744,13 +7779,11 @@ async function runPathG(
         `首 hint 期望 role button「点我加一」实为 ${JSON.stringify(clickHint)}`,
       );
     }
-    // fill：input 事件开合并段（末事件为 input 当步缓发——stop 冲刷）。
-    // #name 失焦的 change 被拾取窗吞掉（下一步 startPick 之后点 #inc 时
-    // #name 才失焦，此时非 pick 事件整段丢弃），所以这里的步骤序列恰为
-    // [click, fill]——这是存量缺陷（文本框失焦的 change 会被折成 act select，
-    // 见复杂度台账 P2-13）造成的巧合，不是设计：注入脚本对勾选框 / 单选框 /
-    // 文件输入之外的元素照旧上抛 change，fold 的规则 4 把一切 change 折成
-    // act select；先 fill 再点别处（不经拾取）会多出一步 act select(#name)
+    // fill：input 事件开合并段（末事件为 input 当步缓发——stop 冲刷）。步骤序列
+    // 恰为 [click, fill]：#name 的失焦 change 发生在下一步 startPick 之后点 #inc
+    // 时，注入脚本对文本输入不上抛 change（PA 批 5 补充修复，清偿台账 P2-13），
+    // 拾取窗同时也丢弃非 pick 事件——文本输入失焦 change 不多录的正向钉在
+    // 路径 S（不经拾取；点别处与按 Tab 两种失焦）
     await recPage.fill("#name", "天枢录制");
 
     // 拾取：startPick("locator") + pick 态真 click → onPickResult（原样链，
@@ -8138,33 +8171,34 @@ async function runPathQ(
 
 /** 做一个动作并等步骤流增到 count 条（每个动作之后必等：click 类步骤经
  *  扣留窗放行、input 合并段要等终结事件；动作若多录了步，这一等不会吞掉
- *  ——收尾的序列断言现形） */
+ *  ——收尾的序列断言现形）；owner 是失败标签里的路径名 */
 async function recAct(
   sink: RecorderSink,
   count: number,
   what: string,
+  owner: string,
   action: () => Promise<void>,
 ): Promise<void> {
   await action();
-  await waitRecSteps(sink, count, what, "路径R");
+  await waitRecSteps(sink, count, what, owner);
 }
 
 /** 1–4：勾选框 check → uncheck、单选框点 r1 → 点 r2——各录一步（勾选框 /
  *  单选框自身的 click 与 input 不上抛，不再录成 fill + select） */
 async function recRToggles(page: Page, sink: RecorderSink): Promise<void> {
-  await recAct(sink, 1, "check 步未上浮", () => page.check("#cb"));
-  await recAct(sink, 2, "uncheck 步未上浮", () => page.uncheck("#cb"));
-  await recAct(sink, 3, "单选 r1 步未上浮", () => page.click("#r1"));
-  await recAct(sink, 4, "单选 r2 步未上浮", () => page.click("#r2"));
+  await recAct(sink, 1, "check 步未上浮", "路径R", () => page.check("#cb"));
+  await recAct(sink, 2, "uncheck 步未上浮", "路径R", () => page.uncheck("#cb"));
+  await recAct(sink, 3, "单选 r1 步未上浮", "路径R", () => page.click("#r1"));
+  await recAct(sink, 4, "单选 r2 步未上浮", "路径R", () => page.click("#r2"));
 }
 
 /** 5–7：单击（经扣留窗放行）→ 双击（两条 click 被回溯，只多出一步）→ 右键
  *  （之后按 Esc 关掉 headed 窗里可能弹出的原生菜单——脚本只收 Enter 的
  *  keydown，不影响录制产物） */
 async function recRClicks(page: Page, sink: RecorderSink): Promise<void> {
-  await recAct(sink, 5, "单击步未上浮", () => page.click("#main-btn"));
-  await recAct(sink, 6, "双击步未上浮", () => page.dblclick("#dbl"));
-  await recAct(sink, 7, "右键步未上浮", () =>
+  await recAct(sink, 5, "单击步未上浮", "路径R", () => page.click("#main-btn"));
+  await recAct(sink, 6, "双击步未上浮", "路径R", () => page.dblclick("#dbl"));
+  await recAct(sink, 7, "右键步未上浮", "路径R", () =>
     page.click("#rc", { button: "right" }),
   );
   await page.keyboard.press("Escape");
@@ -8177,9 +8211,13 @@ async function recRDragAndUpload(
   sink: RecorderSink,
   workDir: string,
 ): Promise<void> {
-  await recAct(sink, 8, "拖拽步未上浮", () => page.dragAndDrop("#src", "#dst"));
+  await recAct(sink, 8, "拖拽步未上浮", "路径R", () =>
+    page.dragAndDrop("#src", "#dst"),
+  );
   const files = writeRecUploadFixtures(workDir);
-  await recAct(sink, 9, "上传步未上浮", () => setRecFilesViaCdp(page, files));
+  await recAct(sink, 9, "上传步未上浮", "路径R", () =>
+    setRecFilesViaCdp(page, files),
+  );
 }
 
 /** 上传夹具：workDir 里写两个非空文本文件，返回绝对路径（CDP 选文件要磁盘上
@@ -8255,16 +8293,26 @@ async function recRLinks(
 const recRActionSteps = (sink: RecorderSink): UitestStep[] =>
   sink.steps.slice(0, REC_R_ACTIONS.length);
 
+/** 动作序列与定位链尾逐项深等（路径 R / S 共用） */
+function expectActionTails(
+  steps: UitestStep[],
+  expectedActions: readonly string[],
+  expectedTails: readonly unknown[],
+  owner: string,
+): void {
+  const actions = steps.map((s) => (s.kind === "act" ? s.action : s.kind));
+  expectDeep(actions, expectedActions, `${owner} 动作序列`, shows(actions));
+  const tails = steps.map((s) =>
+    s.kind === "act" ? s.locators.at(-1) : undefined,
+  );
+  expectDeep(tails, expectedTails, `${owner} 定位链尾`, shows(tails));
+}
+
 /** 前九步的动作序列与定位链尾逐项深等，且没有任何步带 value 键——整列没有
  *  fill / select：勾选框与文件输入的旧形态 fill "on" / select "C:\fakepath\…"
  *  一出现即红 */
 function expectRSequence(steps: UitestStep[]): void {
-  const actions = steps.map((s) => (s.kind === "act" ? s.action : s.kind));
-  expectDeep(actions, REC_R_ACTIONS, "路径R 动作序列", shows(actions));
-  const tails = steps.map((s) =>
-    s.kind === "act" ? s.locators.at(-1) : undefined,
-  );
-  expectDeep(tails, REC_R_TAILS, "路径R 定位链尾", shows(tails));
+  expectActionTails(steps, REC_R_ACTIONS, REC_R_TAILS, "路径R");
   const values = steps.flatMap((s) =>
     s.kind === "act" && s.value !== undefined ? [s.value] : [],
   );
@@ -8331,6 +8379,152 @@ async function runPathR(
       await recRDragAndUpload(page, rig.sink, workDir);
       await recRLinks(page, rig.sink, servers.originA);
       await recRClose(rig, core);
+    },
+  );
+}
+
+// —— 路径 S：录制回路 · 录表单 → 回放（PA 批 5 补充修复，清偿台账 P2-13） ——
+
+/** 第 1–3 步：点文本框 → 输入 → 点别处——#name 失焦的 change 不上抛（否则这里
+ *  会多出一步 act select(#name)） */
+async function recSTextBox(page: Page, sink: RecorderSink): Promise<void> {
+  await recAct(sink, 1, "点文本框的 click 步未上浮", "路径S", () =>
+    page.click("#name"),
+  );
+  await page.fill("#name", "天枢录制");
+  await recAct(
+    sink,
+    3,
+    "文本框的 fill 步与点别处的 click 步未上浮",
+    "路径S",
+    () => page.click("#inc"),
+  );
+}
+
+/** 第 4 步：下拉框改选。selectOption 派发的 input / change 是不可信事件、过不了
+ *  注入脚本的信任门（PA 批 5 补充修复计划期实测），改用键盘：聚焦后按方向键，
+ *  受信的 input + change 都落在 <select> 上——input 不上抛，恰录一步 act select
+ *  （Windows 上实测闭合的下拉框直接改选；macOS 未实证，spec §11） */
+async function recSSelect(page: Page, sink: RecorderSink): Promise<void> {
+  await recAct(sink, 4, "下拉框的 select 步未上浮", "路径S", async () => {
+    await page.focus("#color");
+    await page.keyboard.press("ArrowDown");
+  });
+}
+
+/** 第 5–6 步：点多行文本 → 输入 → 按 Tab 失焦。Tab 之后没有后续事件，末步 fill
+ *  等 stop 冲刷；守卫缺失时 Tab 失焦多出的 act select(#note) 要在 stop 之前到达
+ *  才会在收口的序列断言上现形——留一小段静默 */
+async function recSTextArea(page: Page, sink: RecorderSink): Promise<void> {
+  await recAct(sink, 5, "点多行文本的 click 步未上浮", "路径S", () =>
+    page.click("#note"),
+  );
+  await page.fill("#note", "备注");
+  await page.keyboard.press("Tab");
+  await page.waitForTimeout(REC_S_TAB_SETTLE_MS);
+}
+
+/** 六步的动作、定位链尾、带值步的 value 逐一深等，步数恰为六（多出的
+ *  act select / act fill 在这里现形） */
+function expectSSequence(steps: UitestStep[]): void {
+  expectActionTails(steps, REC_S_ACTIONS, REC_S_TAILS, "路径S");
+  const values = steps.flatMap((s) =>
+    s.kind === "act" && s.value !== undefined ? [s.value] : [],
+  );
+  expectDeep(values, REC_S_VALUES, "路径S 带值步", shows(steps));
+  expectDeep(steps.length, REC_S_ACTIONS.length, "路径S 步数", shows(steps));
+}
+
+/** 回放一张不带注入脚本的页面并断言全部 passed（页面由调用方开、关） */
+async function expectReplayPassed(
+  page: Page,
+  steps: UitestStep[],
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const driver = core.makePlaywrightDriver(page);
+  const result = await core.runTestSteps(driver, steps, { assertUrl });
+  if (result.status === "passed") return;
+  fail(
+    "路径S 回放",
+    `status=${result.status}（error=${result.error ?? "-"}）：${JSON.stringify(result.outcomes.map((o) => [o.index, o.status, o.detail]))}`,
+  );
+}
+
+/** /rec-form 上三个表单控件的当前值 */
+function formValuesOf(page: Page): Promise<Record<string, string>> {
+  return page.evaluate(() => ({
+    name: (document.querySelector("#name") as HTMLInputElement).value,
+    color: (document.querySelector("#color") as HTMLSelectElement).value,
+    note: (document.querySelector("#note") as HTMLTextAreaElement).value,
+  }));
+}
+
+/** 录下来的六步原样回放到主 E2E 的 headless 浏览器新开的一张页面（不带注入
+ *  脚本）：全部 passed，表单三个值与录制时一致 */
+async function recSReplay(
+  browser: Browser,
+  originA: string,
+  steps: UitestStep[],
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const context = await browser.newContext();
+  try {
+    const page = await context.newPage();
+    await page.goto(`${originA}/rec-form`);
+    await expectReplayPassed(page, steps, core, assertUrl);
+    const values = await formValuesOf(page);
+    expectDeep(
+      values,
+      REC_S_FORM_VALUES,
+      "路径S 回放后的表单值",
+      shows(values),
+    );
+  } finally {
+    await context.close().catch(() => {});
+  }
+}
+
+/** stop 之后的断言与回放（收口在前、断言在后）：六步各归其位，再把录下来的六步
+ *  回放到另一张页面（夹具服务由 withRecorderRig 收口，回放要在它之前） */
+async function recSClose(
+  rig: RecorderRig,
+  browser: Browser,
+  originA: string,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  await rig.host.stop();
+  expectSSequence(rig.sink.steps);
+  expectRecorderClosed(rig.sink, core, "路径S");
+  await recSReplay(browser, originA, rig.sink.steps, core, assertUrl);
+  pass(
+    "路径S 录制回路 · 录表单 → 回放",
+    "headed 真事件录制：点文本框 → 输入 → 点别处、下拉框键盘改选、点多行文本 → 输入 → Tab 失焦，恰录六步——文本框失焦不多录 act select、下拉框不多录 act fill；六步回放到新页面全部 passed、表单值一致",
+  );
+}
+
+/** 路径 S 入口：录制装配同路径 R（编排同 runPathR 的形状，回调体四行） */
+async function runPathS(
+  browser: Browser,
+  chromium: BrowserType,
+  resolution: BinaryResolution,
+  core: CoreModule,
+  assertUrl: (url: string) => string | null,
+): Promise<void> {
+  const rig = await createRecorderRig(chromium, resolution);
+  const servers = await startActionServers();
+  await withRecorderRig(
+    rig,
+    `${servers.originA}/rec-form`,
+    "路径S",
+    [servers],
+    async (page) => {
+      await recSTextBox(page, rig.sink);
+      await recSSelect(page, rig.sink);
+      await recSTextArea(page, rig.sink);
+      await recSClose(rig, browser, servers.originA, core, assertUrl);
     },
   );
 }
@@ -8414,7 +8608,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十八条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器十九条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -8907,6 +9101,10 @@ async function main(): Promise<number> {
     // 单击 / 双击 / 右键 / HTML5 拖放 / 文件上传九步各归其位，主 frame 同源
     // 链接的单击与双击各恰录一步 goto）
     await runPathR(chromium, resolution, workDir, core);
+
+    // ㉑ 路径 S：录制回路 · 录表单 → 回放（PA 批 5 补充修复，清偿台账 P2-13：
+    // 文本输入失焦的 change 与 <select> 的 input 不上抛——录表单恰六步、回放全过）
+    await runPathS(browser, chromium, resolution, core, assertUrl);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

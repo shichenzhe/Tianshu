@@ -26,9 +26,10 @@
  *   每标签各自求值，录制指示条/拾取高亮天然每标签一份）；binding 载荷
  *   按 type 分拣：pick 态转 onPickResult（传原始拾取要素而非组装 step
  *   ——断言草案组装归渲染层/IPC 层，host 保持薄），RecorderEvent 十三态
- *   入 fold 累积流；type 既不在十三态、也不是 pick 的载荷入流前丢弃
- *   （载荷守卫——fold 的分派表对未知 type 抛错，畸形载荷一旦入流，其后
- *   每次派发都再抛，录制就此不再产步）；
+ *   入 fold 累积流；type 既不在十三态、也不是 pick 的载荷入流前丢弃（载荷
+ *   守卫只核 type——fold 的分派表对未知 type 抛错，这种载荷入了流其后每次
+ *   派发都再抛；「type 合法、形状畸形」的载荷不在守卫内、照常入流，台账
+ *   P3-31）；
  * - 事件 enrich（第三批）：binding 回调 source.page 映射会话内递增序号
  *   （首标签 0，后续首见登记——序号只进 fold per-page 分桶等值判定，
  *   产物步骤不带 page 字段，spec 显式裁定「捕获完整性优先于重放精确
@@ -40,10 +41,14 @@
  *   求值中 frame 已分离而抛错 → 按主 frame 落步，不丢步；非主 frame 的
  *   navigate 入队前即丢弃（脚本的 URL 轮询每个 frame 各跑一份，子
  *   frame 的跳转由其 click 步在重放时自然带出）。已知边界：主 frame 走
- *   同步快路径，可越过还在求路径的子 frame 事件；
+ *   同步快路径，可越过还在求路径的子 frame 事件——主 frame 上由机器定时
+ *   的事件（脚本的 URL 轮询、浏览器补发的 change / dragend）是人手触发
+ *   得到的：子 frame 里的点击让父页面 pushState，父页面的 URL 轮询恰在
+ *   求路径的几毫秒内到点，就录成 [goto, click]（约 1–3%，重放后果轻微）；
  * - 保序（PA 批 5）：子 frame 事件按到达序逐个求路径、逐个入流；入队时
  *   记会话世代，会话终结（stop / 关窗 / 重开 / 启动失败）后在途事件
- *   作废——不落进新会话、不在 stopped 之后派发；
+ *   作废——不落进新会话、不在 stopped 之后派发；stop 先有界排空（≤
+ *   STOP_DRAIN_MS）再终结，排空内落定的在途事件照录（见 stop 条）；
  * - 事件→步骤流：增量 diff 重放——每条事件入流即 foldHoldingTail(全部
  *   事件)，稳定前缀 = steps.length − held，前缀增长则逐新步 onStep（fold
  *   纯函数重放廉价，host 不复制折叠状态机，产物步骤原样派发不改写）。
@@ -56,33 +61,41 @@
  *   （DEFAULT_DBLCLICK_WINDOW_MS），每个 click 入流重计时；窗内来
  *   dblclick → 被扣的 click 从未派发，只派发一条 act dblclick（Task 1
  *   规则 9 回溯）；窗内来别的事件 → 被扣的 click 立即放行；到点追加
- *   seal 断开 click 连段并派发；stop / 关窗 / 重开 / 启动失败先清定时器
- *   再冲刷（stop 路径的被扣 click 随冲刷派发，先于 stopped）；
+ *   seal 断开 click 连段并派发；stop / 关窗 / 重开先清定时器再冲刷（被扣
+ *   click 随冲刷派发，先于 stopped）；启动失败只施加终结态、不冲刷（启动
+ *   期没有被扣的步）；派发循环返回后只在会话仍开着时才同步扣留定时器
+ *   （消费方在 onStep 里同步关窗后不给已终结的会话重挂）；
  * - 拾取（PA 批 5 全 frame）：startPick 无会话 throw（IPC 层须先
  *   recordStart）；pages() 空（browser 活但无标签）throw「无活动标签页」；
- *   对会话里全部 page 的全部 frame 求值脚本 pick（逐 frame 落定，全部
- *   拒绝才抛首个原因——部分拒绝窗照开；求值成功且世代未变才置活跃
- *   标记——防标记悬挂吞事件）；拾取活跃窗内（startPick 成功至 pick 载
- *   荷到达/cancelPick）丢弃非 pick 事件（Task 2 审查消化项——脚本侧
- *   keydown/input 未按 pickMode 门控，Enter 会漏入录制流）；pick 载荷只
- *   在窗开着时有效（迟到 / 窗已关的 pick 丢弃，不二次回调）；onPickResult
- *   的 frames 宿主恒填（主 frame 拾取 []，子 frame 为其路径）；cancelPick
- *   与 pick 结果落位后对全部 frame 求值 pickCancel（fire-and-forget 吞错
- *   ——脚本每个 frame 各一份，点击所在 frame 已自行退出，其余由宿主收
- *   口；页面导航中 / frame 已分离属常态）；cancelPick 与在途 startPick
- *   的交错经拾取世代计数作废（窗口不重开悬挂）；cancelPick 无会话 /
- *   无活页静默；
+ *   对会话里全部 page 的全部已提交文档的 frame 求值脚本 pick——跳过从未
+ *   提交文档的 frame（url() 为空串；对它 evaluate 会挂到 Playwright 的
+ *   默认超时，见 hasCommittedDocument；全部 frame 都是这种时视同成功、窗
+ *   照开）；逐 frame 落定，全部拒绝才抛首个原因——部分拒绝窗照开；求值
+ *   成功且世代未变才置活跃标记（防标记悬挂吞事件）；拾取活跃窗内
+ *   （startPick 成功至 pick 载荷到达/cancelPick）丢弃非 pick 事件（Task 2
+ *   审查消化项——脚本侧 keydown/input 未按 pickMode 门控，Enter 会漏入录制
+ *   流）；pick 载荷只在窗开着时有效（迟到 / 窗已关的 pick 丢弃，不二次
+ *   回调）；onPickResult 的 frames 三态（主 frame 拾取 []、子 frame 为其
+ *   路径、路径求不出时不带——渲染层「不带不动」被回填步骤的框架层）；
+ *   cancelPick 与 pick 结果落位后对全部 frame 求值 pickCancel（fire-and-
+ *   forget 吞错——脚本每个 frame 各一份，点击所在 frame 已自行退出，其余
+ *   由宿主收口；页面导航中 / frame 已分离属常态；onPickResult 抛错也照常
+ *   退出）；cancelPick 与在途 startPick 的交错经拾取世代计数作废（窗口不
+ *   重开悬挂）；cancelPick 无会话 / 无活页静默；
  * - 关窗双信号（第三批重裁）：不再监听单 page close（关单个标签不停录
  *   ——多标签语义）；browser.on("disconnected") + context.on("close")
  *   均视为用户关全部标签/浏览器退出 → stop 收口（身份守卫防主动清理/
- *   旧会话迟到事件双结算——session 判空与对象身份同现状做法）；
- * - stop 幂等（无会话 no-op）：冲刷未终结段与被扣留的 click（先于
- *   session 摘除——冲刷的 onStep 广播仍可读到本会话 caseId）→ context/
- *   browser 各吞错关闭（context.close 连带关全部标签）→ onStatus
- *   ("stopped")；启动任一环失败（launch/newContext/newPage/exposeBinding/
- *   addInitScript/goto）：清理已开资源（各吞错）→ onStatus("failed",
- *   原因) → 原样 rethrow，内部态保持清零（session 只在全程成功后挂上，
- *   关窗信号的身份守卫对清理路径天然 no-op）；
+ *   旧会话迟到事件双结算——session 判空与对象身份同现状做法）；关窗是
+ *   同步收口、不排空——关窗时在途的子 frame 事件不录（frame 已没了）；
+ * - stop 幂等（无会话 no-op）：有界排空在途的子 frame 事件（等 FIFO 链尾
+ *   或 STOP_DRAIN_MS 上限先到——求路径慢于上限的事件不录）→ 冲刷未终结
+ *   段与被扣留的 click（先于 session 摘除——冲刷的 onStep 广播仍可读到本
+ *   会话 caseId）→ context/browser 各吞错关闭（context.close 连带关全部
+ *   标签）→ onStatus("stopped")；排空期间会话若已被关窗终结则直接返回
+ *   （不重复发 stopped）；启动任一环失败（launch/newContext/newPage/
+ *   exposeBinding/addInitScript/goto）：清理已开资源（各吞错）→
+ *   onStatus("failed", 原因) → 原样 rethrow，内部态保持清零（session 只在
+ *   全程成功后挂上，关窗信号的身份守卫对清理路径天然 no-op）；
  * - caseId 会话记忆（第三批 spec §3-5）：start 可携带 caseId 入会话，
  *   currentCaseId() 供 IPC 广播闭包读取（recordStep/recordStatus 载荷
  *   「有则带」——空白拾取会话与已终结会话不带键）。
@@ -124,11 +137,13 @@ export type PickKind =
 export interface PickResult {
   kind: PickKind;
   chain: LocatorChain;
-  /** 拾取目标所在的 frame 路径：宿主恒填（PA 批 5）——主 frame 拾取为
-   *  []，子 frame 为其路径；类型保持可选，只因渲染层与其单测里有不带
-   *  frames 的载荷字面量。渲染层回填口径：载荷带 frames 才写（[] 即删
-   *  键），不带不动步骤既有的 frames。例外两处载荷的 frames 不落（不写也
-   *  不删），定位链照常回填：①目标步骤的表单不出「所在框架」区块时——
+  /** 拾取目标所在的 frame 路径：宿主填（PA 批 5），三态（PA 批 5 终审
+   *  修复，2026-12-16）——主 frame 拾取为 []、子 frame 为其路径、路径求不出
+   *  时**不带**（渲染层「不带不动」被回填步骤的框架层；此前求不出也回填
+   *  []，会把某步原本正确的框架层清空）；类型保持可选，只因渲染层与其单测
+   *  里有不带 frames 的载荷字面量。渲染层回填口径：载荷带 frames 才写（[]
+   *  即删键），不带不动步骤既有的 frames。例外两处载荷的 frames 不落（不写
+   *  也不删），定位链照常回填：①目标步骤的表单不出「所在框架」区块时——
    *  expect 的 url / title / screenshot、wait 的非 selector 态（判据
    *  formShowsFrameBlock，渲染层
    *  `src-react/domains/ai/uitest/lib/frames-usage.ts`；act 自 PA 批 4a
@@ -188,8 +203,8 @@ export type RecorderLaunchOpts = {
 };
 
 /** start 入参（各字段的去向见文件头）：startUrl 安检、storageStatePath 与
- *  locale 透传 newContext、caseId 会话记忆 */
-export interface RecorderStartOpts {
+ *  locale 透传 newContext、caseId 会话记忆（宿主内部类型——无外部消费者） */
+interface RecorderStartOpts {
   startUrl?: string;
   storageStatePath?: string;
   caseId?: number;
@@ -224,6 +239,9 @@ const BINDING_NAME = "__tianshuRec";
 /** 拾取取消的页面侧表达式（Task 2 pickCancel 命名空间） */
 const PICK_CANCEL_EXPRESSION =
   "window.__tianshuRec && window.__tianshuRec.pickCancel()";
+
+/** stop 的排空上限（ms）：等在途的子 frame 事件求完路径入流，最多等这么久 */
+export const STOP_DRAIN_MS = 500;
 
 /** 事件态全集（键集即 RecorderEvent 的 type 全集——fold 处理表同款穷举
  *  约束：新增事件态漏登记即编译期报错） */
@@ -404,18 +422,38 @@ export class RecorderHost {
     );
   }
 
-  /** 停止录制会话（幂等）：清扣留定时器 → 冲刷未终结段与被扣留的 click
-   *  （先于 session 摘除——冲刷的 onStep 广播仍可读到本会话 caseId，IPC
-   *  闭包据此附带）→ 关 context/browser（各吞错，context.close 连带关全部
-   *  标签）→ onStatus("stopped")。无会话 no-op（不回调）。 */
+  /** 停止录制会话（幂等）：有界排空在途的子 frame 事件（drainQueue）→
+   *  会话终结态 → 冲刷未终结段与被扣留的 click（先于 session 摘除——冲刷的
+   *  onStep 广播仍可读到本会话 caseId，IPC 闭包据此附带）→ 关 context/
+   *  browser（各吞错，context.close 连带关全部标签）→ onStatus("stopped")。
+   *  无会话 no-op（不回调）；排空期间会话若已被关窗终结（或并发的另一次
+   *  stop 已收口）则直接返回——不重复发 stopped。两条边界：求路径慢于上限
+   *  的在途事件不录；关窗不排空（见 onExternalGone）——关窗时在途的事件
+   *  不录 */
   async stop(): Promise<void> {
     const session = this.session;
     if (!session) return;
+    await this.drainQueue();
+    if (this.session !== session) return;
     this.endSession();
     this.flushPendingSteps();
     this.session = null;
     await closeAllQuietly(session.context, session.browser);
     this.deps.onStatus("stopped");
+  }
+
+  /** 有界排空：等 FIFO 链尾（链尾已吞错、不会拒绝）或 STOP_DRAIN_MS 上限
+   *  先到；排空定时器在 finally 里清掉（链尾先到时不留残留） */
+  private async drainQueue(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, STOP_DRAIN_MS);
+    });
+    try {
+      await Promise.race([this.queue, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /** 当前会话 caseId（spec §3-5 广播附带面）：无会话（含已终结——
@@ -490,14 +528,15 @@ export class RecorderHost {
 
   /** binding 载荷分拣入口：闸门 → 载荷守卫（未知 type 丢弃）→ 拾取活跃窗
    *  内非 pick 事件丢弃 → 主 frame 同步分拣（source.frame 缺席或即 page
-   *  主 frame）/ 子 frame 入 FIFO；非主 frame 的 navigate 入队前即丢弃 */
+   *  主 frame；frames 显式给 []——事件面被 withFrames 吸收、拾取面据此落
+   *  「主 frame」）/ 子 frame 入 FIFO；非主 frame 的 navigate 入队前即丢弃 */
   private ingest(source: BindingSource | undefined, raw: unknown): void {
     if (!this.accepting) return;
     const payload = bindingPayloadOf(raw);
     if (payload === undefined) return;
     if (payload.type !== "pick" && this.pickActive) return;
     if (isMainFrame(source)) {
-      this.route(source?.page, undefined, payload);
+      this.route(source?.page, [], payload);
     } else if (payload.type !== "navigate") {
       this.enqueue(source, payload);
     }
@@ -505,8 +544,9 @@ export class RecorderHost {
 
   /** 子 frame 事件入 FIFO（宿主上的单条 promise 链）：按到达序逐个求
    *  frame 路径、逐个入流；入队时记会话世代，求路径返回后比对——会话
-   *  终结后在途事件作废。链尾吞错：分拣内的回调异常不毒化队列（其后子
-   *  frame 事件照常入流） */
+   *  终结后在途事件作废。链尾吞错：分拣内的回调异常、fold 对畸形事件（type
+   *  合法、形状畸形）的抛错都不毒化队列——其后子 frame 事件照常入流；代价
+   *  是两者都被静默吞掉（后者会让之后的派发不再产步，台账 P3-31） */
   private enqueue(
     source: BindingSource | undefined,
     payload: BindingPayload,
@@ -525,44 +565,58 @@ export class RecorderHost {
   }
 
   /** 载荷落位（主 frame 同步 / 子 frame 出队后共用）：pick 态只在拾取窗
-   *  开着时有效（迟到 / 窗已关的 pick 丢弃，不二次回调）；事件态 →
-   *  enrich page 序号与 frame 路径后入 fold 累积流 */
+   *  开着时有效（迟到 / 窗已关的 pick 丢弃，不二次回调；frames 原样交给
+   *  settlePick——求不出时是 undefined，落「不带」）；事件态 → enrich page
+   *  序号与 frame 路径后入 fold 累积流 */
   private route(
     page: Page | undefined,
     frames: FramePath | undefined,
     payload: BindingPayload,
   ): void {
     if (payload.type === "pick") {
-      if (this.pickActive) this.settlePick(payload, frames ?? []);
+      if (this.pickActive) this.settlePick(payload, frames);
       return;
     }
     this.events.push(withFrames(this.withPageNumber(page, payload), frames));
     this.dispatchFold();
   }
 
-  /** 拾取结果落位：窗关 + onPickResult（frames 宿主恒填——主 frame 拾取
-   *  为 []，子 frame 为其路径）+ 全部 frame 退出拾取态 */
-  private settlePick(payload: PickPayload, frames: FramePath): void {
+  /** 拾取结果落位：窗关 + onPickResult（frames 三态：主 frame []、子 frame
+   *  为其路径、路径求不出时不带——渲染层「不带不动」被回填步骤的框架层）
+   *  + 全部 frame 退出拾取态（onPickResult 抛错也照常退出——finally；异常
+   *  照常上抛） */
+  private settlePick(
+    payload: PickPayload,
+    frames: FramePath | undefined,
+  ): void {
     this.pickActive = false;
-    this.deps.onPickResult({
-      kind: payload.mode,
-      chain: payload.chain,
-      frames,
-      ...(payload.text !== undefined ? { text: payload.text } : {}),
-      ...(payload.value !== undefined ? { value: payload.value } : {}),
-    });
-    this.exitPickOnFrames();
+    try {
+      this.deps.onPickResult({
+        kind: payload.mode,
+        chain: payload.chain,
+        ...(frames !== undefined ? { frames } : {}),
+        ...(payload.text !== undefined ? { text: payload.text } : {}),
+        ...(payload.value !== undefined ? { value: payload.value } : {}),
+      });
+    } finally {
+      this.exitPickOnFrames();
+    }
   }
 
-  /** 会话里全部 page 的全部 frame 上求值页面侧表达式（拾取表达式的求值
-   *  面）：逐 frame 落定、结果原样返回，拒绝原因交调用方分流（startPick
-   *  全部拒绝才上抛；退出拾取态 fire-and-forget 吞错）；无会话 → [] */
+  /** 会话里全部 page 的全部已提交文档的 frame 上求值页面侧表达式（拾取
+   *  表达式的求值面）：逐 frame 落定、结果原样返回，拒绝原因交调用方分流
+   *  （startPick 全部拒绝才上抛；退出拾取态 fire-and-forget 吞错）；无会话
+   *  → []。跳过从未提交文档的 frame（hasCommittedDocument）——零 frame 可
+   *  求值时返回 []（allRejectedReason 视同成功） */
   private async evaluateOnFrames(
     expression: string,
   ): Promise<PromiseSettledResult<void>[]> {
     const context = this.session?.context;
     if (context === undefined) return [];
-    const frames = context.pages().flatMap((page) => page.frames());
+    const frames = context
+      .pages()
+      .flatMap((page) => page.frames())
+      .filter(hasCommittedDocument);
     return Promise.allSettled(
       frames.map((frame) => frame.evaluate<void>(expression)),
     );
@@ -606,7 +660,9 @@ export class RecorderHost {
       this.deps.onStep(steps[i]);
     }
     this.dispatchedSteps = Math.max(this.dispatchedSteps, stable);
-    this.syncHoldTimer(held);
+    // 消费方在 onStep 里同步终结了会话（关窗回调）→ 不给已终结的会话重挂
+    // 扣留定时器（否则到点还在 stopped 之后跑 releaseHold）
+    if (this.accepting) this.syncHoldTimer(held);
   }
 
   /** 扣留窗定时器随末事件态同步：末事件是 click（held > 0——末尾同目标
@@ -649,7 +705,9 @@ export class RecorderHost {
    *  浏览器退出）→ 视为 stop：冲刷（session 尚在——caseId 仍可读）+
    *  摘除 + onStatus("stopped")；不发其他事件（stopped 广播即此回调，
    *  归 IPC 层）；不显式关资源（浏览器已在退出）。身份守卫：主动清理
-   *  （stop 已摘 session）或旧会话的迟到事件不结算。 */
+   *  （stop 已摘 session）或旧会话的迟到事件不结算。同步收口、不排空
+   *  （frame 已没了）——关窗时在途的子 frame 事件不录；stop 的排空期间
+   *  撞上关窗由 stop 的 session 比对收口（不重复发 stopped）。 */
   private onExternalGone(
     owner: RecorderBrowserLike | RecorderContextLike,
   ): void {
@@ -668,6 +726,17 @@ export class RecorderHost {
 function isMainFrame(source: BindingSource | undefined): boolean {
   const frame = source?.frame;
   return frame === undefined || frame === source?.page?.mainFrame();
+}
+
+/** 已提交过文档的 frame 才有可求值的页面（PA 批 5 终审修复，2026-12-16）。
+ *  真浏览器实测（控制器探针）：对从未提交过任何文档的 frame（初始导航一直
+ *  没完成，url() 是空串）调 evaluate 会一直挂到 Playwright 的默认超时（30
+ *  秒）；已提交过文档的 frame（about:blank 或真实页面）即使正在导航去一个
+ *  永不应答的地址，evaluate 也在旧文档里即时返回。没有文档的 frame 没有可
+ *  拾取的内容、注入脚本也装不进去——拾取求值跳过它们。不加逐次求值的
+ *  超时：url() === "" 已精确圈出会挂的 frame */
+function hasCommittedDocument(frame: Frame): boolean {
+  return frame.url() !== "";
 }
 
 /** 帧上下文 enrich（PA 批 5）：带定位链且路径非空才落 frames 键——主
@@ -691,8 +760,9 @@ function framesOf(frame: Frame | undefined): Promise<FramePath | undefined> {
 }
 
 /** 载荷守卫：type 既不是十三事件态、也不是 pick → undefined（调用方
- *  丢弃）——fold 的分派表对未知 type 抛错，畸形载荷一旦入流，其后每次
- *  派发都再抛，录制就此不再产步 */
+ *  丢弃）——fold 的分派表对未知 type 抛错，这种载荷入了流其后每次派发都
+ *  再抛。只核 type、不核形状：「type 合法、形状畸形」的载荷不在守卫内
+ *  （台账 P3-31） */
 function bindingPayloadOf(raw: unknown): BindingPayload | undefined {
   if (typeof raw !== "object" || raw === null) return undefined;
   const { type } = raw as { type?: unknown };

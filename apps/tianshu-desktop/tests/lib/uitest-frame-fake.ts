@@ -24,6 +24,10 @@ export interface FakeFrameSpec {
   };
   /** 选择器 → 该 iframe 元素在父文档内的命中数（未登记的选择器记 0） */
   hits?: Record<string, number>;
+  /** frame.url() 的回值：缺省 "about:blank"（已提交过文档的 frame）；空串 =
+   *  初始导航从未提交的 frame（真浏览器上对它调 evaluate 会挂到超时——录制
+   *  宿主的拾取求值跳过这种 frame） */
+  url?: string;
 }
 
 export interface FakeFrameWorld {
@@ -68,6 +72,8 @@ export function makeFrameWorld(input: FakeFrameSpec[]): FakeFrameWorld {
     const frame = {
       // 拾取表达式的求值面（录制宿主对全部 frame 求值脚本 pick / pickCancel）
       evaluate: vi.fn(async (): Promise<void> => undefined),
+      // 已提交文档的 frame 缺省 about:blank；剧本给空串即「从未提交」
+      url: (): string => spec?.url ?? "about:blank",
       locator: vi.fn((selector: string) => ({
         count: async () =>
           specs.reduce(

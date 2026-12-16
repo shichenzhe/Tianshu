@@ -14,7 +14,11 @@
  * close → stop，身份守卫防主动清理双结算；关单个标签不停录）、拾取作用于
  * 全部 page 的全部 frame（pages() 空 startPick throw「无活动标签页」、
  * cancelPick 静默）、startUrl 先验后 launch（SSRF 拒不启浏览器）、启动失败
- * 清理与 failed 回调。mock browser 面照 uitest-browser.test.ts 先例
+ * 清理与 failed 回调。PA 批 5 终审修复（2026-12-16）：stop 有界排空在途的
+ * 子 frame 事件（上限 STOP_DRAIN_MS，排空期间被关窗终结则直接返回）；拾取
+ * 的求值跳过从未提交文档的 frame（url() 为空串）；路径求不出的拾取不带
+ * frames 键；onPickResult 抛错仍退全部 frame 的拾取态；onStep 回调里终结
+ * 会话后不重挂扣留定时器。mock browser 面照 uitest-browser.test.ts 先例
  * （launch/newContext/newPage 各自独立实例）；帧一律用批 3 的替身页助手
  * makeFrameWorld（tests/lib/uitest-frame-fake——假 frame 驱动真实的
  * framePathOf）。文件级 fake timers：扣留窗经 fireHoldWindow 推进；子
@@ -41,6 +45,7 @@ import {
   type RecorderBrowserLike,
   type RecorderHostDeps,
   type RecorderStatus,
+  STOP_DRAIN_MS,
 } from "../../electron/domains/ai/uitest/recorder/recorder-host";
 import { makeFrameWorld, type FakeFrameWorld } from "../lib/uitest-frame-fake";
 
@@ -87,14 +92,14 @@ interface BrowserMock {
   on: Mock<(event: string, handler: EventHandler) => void>;
 }
 
-/** 单个替身 page：frame 面取自给定的替身帧世界，goto 可定制 */
+/** 单个替身 page：frame 面取自给定的替身帧世界，goto / close 可定制 */
 function makePageMock(
   world: FakeFrameWorld,
-  o: { goto?: PageMock["goto"] } = {},
+  o: { goto?: PageMock["goto"]; close?: PageMock["close"] } = {},
 ): PageMock {
   return {
     goto: o.goto ?? vi.fn(async (): Promise<void> => {}),
-    close: vi.fn(async (): Promise<void> => {}),
+    close: o.close ?? vi.fn(async (): Promise<void> => {}),
     mainFrame: world.page.mainFrame,
     frames: world.page.frames,
   };
@@ -102,8 +107,8 @@ function makePageMock(
 
 /** 装配 browser mock：context/page 各自独立实例（隔离断言侧证）；sink 收集
  *  跨多次 launch 的全部实例（重开覆盖断言用）；context.pages() 返回本
- *  context 名下已开 page；每个 page 持一个空帧世界（worlds 下标同 pages，
- *  子 frame 由用例按需 addFrame） */
+ *  context 名下已开且未关的 page（close 即摘除——照真实 playwright）；每个
+ *  page 持一个空帧世界（worlds 下标同 pages，子 frame 由用例按需 addFrame） */
 function makeBrowserMock(sink: {
   pages: PageMock[];
   worlds: FakeFrameWorld[];
@@ -116,7 +121,12 @@ function makeBrowserMock(sink: {
         const context: ContextMock = {
           newPage: vi.fn(async (): Promise<PageMock> => {
             const world = makeFrameWorld([]);
-            const page = makePageMock(world);
+            const page = makePageMock(world, {
+              close: vi.fn(async (): Promise<void> => {
+                const at = owned.indexOf(page);
+                if (at >= 0) owned.splice(at, 1);
+              }),
+            });
             owned.push(page);
             sink.pages.push(page);
             sink.worlds.push(world);
@@ -689,10 +699,16 @@ describe("RecorderHost 拾取（startPick/cancelPick/pick 载荷分拣）", () =
     expect(onStep).toHaveBeenCalledTimes(1);
   });
 
-  it("cancelPick 无会话 no-op（不抛不 evaluate）", async () => {
-    const { host } = makeHarness();
+  it("cancelPick 无会话 no-op：不抛，也不对上一会话残留的 frame 求值", async () => {
+    const { host, worlds } = makeHarness();
+    await host.start({});
+    await host.stop();
+    const evaluate = evaluateSpy(worlds[0].main);
+    evaluate.mockClear();
 
     expect(() => host.cancelPick()).not.toThrow();
+
+    expect(evaluate).not.toHaveBeenCalled();
   });
 
   it("startPick 在途时 cancelPick：世代比对防窗口重开悬挂（后续事件不丢）", async () => {
@@ -731,18 +747,20 @@ describe("RecorderHost 关窗双信号（第三批多标签：browser disconnect
     const page2 = await contexts[0].newPage();
     const send = binderOf(contexts[0]);
 
-    // 模拟用户关首标签（host 不再注册 page close 监听——多标签语义）
+    // 模拟用户关首标签（替身的 pages() 随 close 摘除它；host 不再注册 page
+    // close 监听——多标签语义）
     await pages[0].close();
+    expect(contexts[0].pages()).toEqual([page2]);
     send({ type: "click", chain: CHAIN_SUBMIT, ts: 1 }, page2);
 
     fireHoldWindow();
     expect(onStep).toHaveBeenCalledTimes(1);
     expect(onStatus.mock.calls.map((c) => c[0])).toEqual(["started"]);
-    // 会话仍活：拾取可达（全 frame 求值——替身的 pages() 仍含首标签，两页
-    // 的主 frame 各收一次 pick 表达式）
+    // 会话仍活：拾取可达——只剩第二标签，pick 表达式只落在它的主 frame 上
     await expect(host.startPick("locator")).resolves.toBeUndefined();
-    expect(worlds[0].main.evaluate).toHaveBeenCalledWith(PICK_EXPRESSION);
+    expect(worlds[0].main.evaluate).not.toHaveBeenCalled();
     expect(worlds[1].main.evaluate).toHaveBeenCalledTimes(1);
+    expect(worlds[1].main.evaluate).toHaveBeenCalledWith(PICK_EXPRESSION);
   });
 
   it("browser disconnected（用户关全部标签/浏览器退出）→ 视为 stop：冲刷未终结段 + stopped + 内部态清零", async () => {
@@ -944,7 +962,7 @@ describe("RecorderHost 无活动标签页（pages() 空）", () => {
     await expect(host.startPick("locator")).rejects.toThrow("无活动标签页");
   });
 
-  it("pages() 空 → cancelPick 静默吞错（不抛不 evaluate，现状语义）", async () => {
+  it("pages() 空 → cancelPick 不抛也不 evaluate（无 frame 可退，现状语义）", async () => {
     const { host, contexts, worlds } = makeHarness();
     await host.start({});
     contexts[0].pages.mockReturnValue([]);
@@ -1270,6 +1288,78 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
     await host.start({});
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it("扣留窗定时器不跨会话泄漏（行为）：stop 后立刻重开并 click，旧窗的余下时间不会提前放行新会话的 click", async () => {
+    const { host, contexts, onStep } = makeHarness();
+    await host.start({});
+    binderOf(contexts[0])({ type: "click", chain: CHAIN_SUBMIT, ts: 1 });
+    // 旧窗已走过 400ms：若定时器泄漏（如丢了句柄的孤儿定时器），它会在
+    // 200ms 后到点、追加 seal 把新会话的 click 提前派发
+    vi.advanceTimersByTime(400);
+    await host.stop();
+    expect(vi.getTimerCount()).toBe(0);
+
+    await host.start({});
+    binderOf(contexts[1])({ type: "click", chain: CHAIN_NAME, ts: 2 });
+    const dispatched = onStep.mock.calls.length;
+    vi.advanceTimersByTime(300);
+    expect(onStep).toHaveBeenCalledTimes(dispatched);
+    vi.advanceTimersByTime(300);
+    expect(onStep).toHaveBeenCalledTimes(dispatched + 1);
+    expect(onStep).toHaveBeenLastCalledWith({
+      kind: "act",
+      action: "click",
+      locators: CHAIN_NAME,
+    });
+  });
+
+  it("onStep 回调里调 stop()：之后推进一个扣留窗不再派发、不留定时器", async () => {
+    const { host, contexts, onStep } = makeHarness();
+    await host.start({});
+    onStep.mockImplementation(() => {
+      void host.stop();
+    });
+
+    binderOf(contexts[0])({
+      type: "input",
+      chain: CHAIN_NAME,
+      value: "hi",
+      ts: 1,
+    });
+    binderOf(contexts[0])({ type: "click", chain: CHAIN_SUBMIT, ts: 2 });
+    await flushMicrotasks();
+    const dispatched = onStep.mock.calls.length;
+
+    vi.advanceTimersByTime(DEFAULT_DBLCLICK_WINDOW_MS);
+    expect(onStep).toHaveBeenCalledTimes(dispatched);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("onStep 回调里同步关窗：派发循环返回后不重挂扣留定时器（stopped 之后不留定时器、不再派发）", async () => {
+    const { host, browsers, contexts, onStep, onStatus } = makeHarness();
+    await host.start({});
+    // 只关一次：关窗回调同步重入 onStep 时（冲刷重发当前步）不再二次关窗
+    let closed = false;
+    onStep.mockImplementation(() => {
+      if (closed) return;
+      closed = true;
+      fireBrowserDisconnected(browsers[0]);
+    });
+
+    binderOf(contexts[0])({
+      type: "input",
+      chain: CHAIN_NAME,
+      value: "hi",
+      ts: 1,
+    });
+    binderOf(contexts[0])({ type: "click", chain: CHAIN_SUBMIT, ts: 2 });
+    expect(onStatus).toHaveBeenLastCalledWith("stopped");
+    const dispatched = onStep.mock.calls.length;
+    expect(vi.getTimerCount()).toBe(0);
+
+    vi.advanceTimersByTime(DEFAULT_DBLCLICK_WINDOW_MS);
+    expect(onStep).toHaveBeenCalledTimes(dispatched);
+  });
 });
 
 describe("RecorderHost 帧上下文（PA 批 5）", () => {
@@ -1329,20 +1419,19 @@ describe("RecorderHost 帧上下文（PA 批 5）", () => {
     });
   });
 
-  it("求不出 frame 路径 → 按主 frame 落步，不丢步不抛", async () => {
+  it("求不出 frame 路径 → 按主 frame 落步，不丢步", async () => {
     const { host, contexts, pages, worlds, onStep } = makeHarness();
     await host.start({});
     const send = binderOf(contexts[0]);
 
-    // 态一：求值中 frame 已分离（frameElement() 抛错）
+    // 态一：求值中 frame 已分离（frameElement() 抛错）——异步路径上的抛错由
+    // framesOf 吞掉（求不出即按主 frame 落步），步照录
     const detached = worlds[0].addFrame({
       attrs: { id: "rec-frame" },
       hits: { "#rec-frame": 1 },
       frameError: new Error("Frame detached"),
     });
-    expect(() =>
-      send({ type: "click", chain: CHAIN_SUBMIT, ts: 1 }, pages[0], detached),
-    ).not.toThrow();
+    send({ type: "click", chain: CHAIN_SUBMIT, ts: 1 }, pages[0], detached);
     await flushMicrotasks();
     fireHoldWindow();
     expect(onStep).toHaveBeenCalledTimes(1);
@@ -1484,7 +1573,76 @@ describe("RecorderHost FIFO 保序（PA 批 5）", () => {
     });
   });
 
-  it("旧会话在途的子 frame 事件作废（会话世代）", async () => {
+  it("stop 有界排空在途的子 frame 事件：求路径在上限内落定的 click 步先于 stopped 派发", async () => {
+    const { host, contexts, pages, worlds, onStep, onStatus } = makeHarness();
+    await host.start({});
+    const child = addChildFrame(worlds[0]);
+    setTimeout(hangFramePath(child), 50);
+    binderOf(contexts[0])(
+      { type: "click", chain: CHAIN_SUBMIT, ts: 1 },
+      pages[0],
+      child,
+    );
+    const order: string[] = [];
+    onStep.mockImplementation(() => {
+      order.push("step");
+    });
+    onStatus.mockImplementation((status) => {
+      order.push(status);
+    });
+
+    const stopping = host.stop();
+    await vi.advanceTimersByTimeAsync(50);
+    await stopping;
+
+    expect(order).toEqual(["step", "stopped"]);
+  });
+
+  it("stop 的排空有上限：求路径永不落定的在途事件不录——推进到上限即返回，零派发、末状态 stopped、不留定时器", async () => {
+    const { host, contexts, pages, worlds, onStep, onStatus } = makeHarness();
+    await host.start({});
+    hangFramePath(addChildFrame(worlds[0]));
+    binderOf(contexts[0])(
+      { type: "click", chain: CHAIN_SUBMIT, ts: 1 },
+      pages[0],
+      worlds[0].frames[0],
+    );
+    let settled = false;
+    const stopping = host.stop().then(() => {
+      settled = true;
+    });
+
+    await vi.advanceTimersByTimeAsync(STOP_DRAIN_MS - 1);
+    expect(settled).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    await stopping;
+
+    expect(onStep).not.toHaveBeenCalled();
+    expect(onStatus).toHaveBeenLastCalledWith("stopped");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("排空期间会话被关窗终结：stop 直接返回，不重复发 stopped", async () => {
+    const { host, browsers, contexts, pages, worlds, onStatus } = makeHarness();
+    await host.start({});
+    hangFramePath(addChildFrame(worlds[0]));
+    binderOf(contexts[0])(
+      { type: "click", chain: CHAIN_SUBMIT, ts: 1 },
+      pages[0],
+      worlds[0].frames[0],
+    );
+
+    const stopping = host.stop();
+    fireBrowserDisconnected(browsers[0]);
+    await vi.advanceTimersByTimeAsync(STOP_DRAIN_MS);
+    await stopping;
+
+    expect(onStatus.mock.calls.filter((c) => c[0] === "stopped")).toHaveLength(
+      1,
+    );
+  });
+
+  it("旧会话在途的子 frame 事件：重开时排空到上限仍求不出路径 → 作废（会话世代），不落进新会话", async () => {
     const { host, contexts, pages, worlds, onStep } = makeHarness();
     await host.start({});
     const child = addChildFrame(worlds[0]);
@@ -1496,7 +1654,10 @@ describe("RecorderHost FIFO 保序（PA 批 5）", () => {
     );
     await flushMicrotasks();
 
-    await host.start({});
+    // 重开先 stop：排空等满上限（假定时器推进）后放弃在途事件
+    const restarting = host.start({});
+    await vi.advanceTimersByTimeAsync(STOP_DRAIN_MS);
+    await restarting;
     release();
     await flushMicrotasks();
     fireHoldWindow();
@@ -1527,7 +1688,7 @@ describe("RecorderHost FIFO 保序（PA 批 5）", () => {
     });
   });
 
-  it("旧会话挂起的求路径不挡新会话：重开后新会话的子 frame 事件照常派发", async () => {
+  it("旧会话挂起的求路径不挡新会话：重开（排空到上限即放弃）后新会话的子 frame 事件照常派发", async () => {
     const { host, contexts, pages, worlds, onStep } = makeHarness();
     await host.start({});
     // 旧会话：子 frame 的求路径永不返回（测试不放行）
@@ -1539,7 +1700,9 @@ describe("RecorderHost FIFO 保序（PA 批 5）", () => {
     );
     await flushMicrotasks();
 
-    await host.start({});
+    const restarting = host.start({});
+    await vi.advanceTimersByTimeAsync(STOP_DRAIN_MS);
+    await restarting;
     binderOf(contexts[1])(
       { type: "click", chain: CHAIN_NAME, ts: 2 },
       pages[1],
@@ -1616,6 +1779,86 @@ describe("RecorderHost 全 frame 拾取（PA 批 5）", () => {
     expect(child.evaluate).toHaveBeenCalledWith(CANCEL_EXPRESSION);
   });
 
+  it("路径求不出的子 frame 拾取 → onPickResult 不带 frames 键（渲染层「不带不动」被回填步骤的框架层；主 frame 的 [] 由 ingest 显式给出）", async () => {
+    const { host, contexts, pages, worlds, onPickResult } = makeHarness();
+    await host.start({});
+    const detached = worlds[0].addFrame({
+      attrs: { id: "rec-frame" },
+      hits: { "#rec-frame": 1 },
+      frameError: new Error("Frame detached"),
+    });
+    await host.startPick("locator");
+
+    binderOf(contexts[0])(
+      { type: "pick", mode: "locator", chain: CHAIN_SUBMIT, ts: 1 },
+      pages[0],
+      detached,
+    );
+    await flushMicrotasks();
+
+    expect(onPickResult).toHaveBeenCalledTimes(1);
+    const result = onPickResult.mock.calls[0][0];
+    // toHaveBeenCalledWith 对值为 undefined 的键不敏感——用 in 钉「没有这个键」
+    expect("frames" in result).toBe(false);
+    expect(result).toEqual({ kind: "locator", chain: CHAIN_SUBMIT });
+  });
+
+  it("onPickResult 抛错时各 frame 仍收到 pickCancel（异常照常上抛）", async () => {
+    const { host, contexts, worlds, onPickResult } = makeHarness();
+    await host.start({});
+    const child = addChildFrame(worlds[0]);
+    await host.startPick("locator");
+    onPickResult.mockImplementation(() => {
+      throw new Error("boom");
+    });
+
+    expect(() =>
+      binderOf(contexts[0])({
+        type: "pick",
+        mode: "locator",
+        chain: CHAIN_SUBMIT,
+        ts: 1,
+      }),
+    ).toThrow("boom");
+
+    expect(worlds[0].main.evaluate).toHaveBeenLastCalledWith(CANCEL_EXPRESSION);
+    expect(child.evaluate).toHaveBeenLastCalledWith(CANCEL_EXPRESSION);
+  });
+
+  it("从未提交文档的 frame（url() 为空串）不被求值：startPick 跳过它——对这种 frame 调 evaluate 会挂到 Playwright 的默认超时", async () => {
+    const { host, worlds } = makeHarness();
+    await host.start({});
+    const pending = worlds[0].addFrame({ attrs: { id: "pending" }, url: "" });
+    const committed = addChildFrame(worlds[0]);
+
+    await host.startPick("locator");
+
+    expect(worlds[0].main.evaluate).toHaveBeenCalledWith(PICK_EXPRESSION);
+    expect(committed.evaluate).toHaveBeenCalledWith(PICK_EXPRESSION);
+    expect(pending.evaluate).not.toHaveBeenCalled();
+  });
+
+  it("全部 frame 都是未提交文档的空串 url() 时 startPick 视同成功、窗照开（零 frame 视同成功）", async () => {
+    const { host, contexts, worlds, onStep, onPickResult } = makeHarness();
+    await host.start({});
+    Object.assign(worlds[0].main, { url: () => "" });
+    worlds[0].addFrame({ attrs: { id: "pending" }, url: "" });
+
+    await expect(host.startPick("locator")).resolves.toBeUndefined();
+    expect(worlds[0].main.evaluate).not.toHaveBeenCalled();
+
+    // 窗开着：非 pick 事件丢弃、pick 载荷照常回调
+    binderOf(contexts[0])({ type: "click", chain: CHAIN_SUBMIT, ts: 1 });
+    expect(onStep).not.toHaveBeenCalled();
+    binderOf(contexts[0])({
+      type: "pick",
+      mode: "locator",
+      chain: CHAIN_NAME,
+      ts: 2,
+    });
+    expect(onPickResult).toHaveBeenCalledTimes(1);
+  });
+
   it("pickCancel 求值失败不抛（fire-and-forget）", async () => {
     const { host, worlds } = makeHarness();
     await host.start({});
@@ -1681,14 +1924,14 @@ describe("RecorderHost 全 frame 拾取（PA 批 5）", () => {
 });
 
 describe("RecorderHost 载荷守卫（PA 批 5）", () => {
-  it("未知 type 的载荷丢弃：不抛、不入流、不影响后续事件", async () => {
+  it("未知 type 的载荷丢弃：不入流（不产步、不起扣留定时器）、不影响后续事件", async () => {
     const { host, contexts, onStep } = makeHarness();
     await host.start({});
     const send = binderOf(contexts[0]);
 
-    expect(() =>
-      send({ type: "bogus", chain: CHAIN_SUBMIT, ts: 1 }),
-    ).not.toThrow();
+    send({ type: "bogus", chain: CHAIN_SUBMIT, ts: 1 });
+    expect(onStep).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
     send({ type: "click", chain: CHAIN_NAME, ts: 2 });
     fireHoldWindow();
 

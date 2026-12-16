@@ -13,7 +13,8 @@
  *   （jsdom 真实派发被拦，经 __emitForTest 钩子绕过）、无 send 时事件缓存；
  * - 链接 P-4 裁定：`<a href>` 同源 click 只发 navigate 不发 click（跨域 /
  *   javascript: 伪协议仍 click）；PA 批 5 修 D5：该判定带主 frame 守卫——
- *   子 frame 里点同源链接照常发 click；
+ *   子 frame 里点同源链接照常发 click；主 frame 同源链接上的 dblclick 同样
+ *   不上抛（PA 批 5 终审修复），子 frame 的链接双击照常上抛 dblclick；
  * - PA 批 5 载荷分流（规则 8 / 12）：勾选框 / 单选框 / 文件输入自身的
  *   click 与 input 不上抛，change 分流 toggle（checked）/ filechange
  *   （只带 File.name 数组，不读内容）、其余照旧 change；点勾选框的 label
@@ -399,6 +400,19 @@ describe("链接同源裁定（P-4）", () => {
     });
   });
 
+  it("同源 <a href> 上的 dblclick 不上抛（PA 批 5 终审修复 ★A-I1：双击的后两声落在导航提交前的旧文档，链接已由 navigate 代表，否则产物多出一步 act dblclick）", () => {
+    mountBody('<a href="/next">下一步</a>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.__emitForTest(
+      dispatched(
+        document.querySelector("a")!,
+        new MouseEvent("dblclick", { bubbles: true }),
+      ),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("跨域链接与 javascript: 伪协议链接仍发 click（无 navigate）", () => {
     mountBody(
       '<a id="ext" href="https://other.example.com/x">外部</a>' +
@@ -416,7 +430,14 @@ describe("链接同源裁定（P-4）", () => {
 });
 
 describe("子 frame 的链接（PA 批 5 修 D5）", () => {
-  it("子 frame 里点同源链接发 click 不发 navigate（主 frame 守卫）", () => {
+  /** 起一个已装好脚本的子 frame（about:blank——与主 frame 同源，是主 frame
+   *  守卫的判别性夹具：不加守卫时脚本发 navigate）并写入 body */
+  function bootChildFrame(html: string): {
+    ns: RecNamespace;
+    send: ReturnType<typeof vi.fn>;
+    childWin: Window & typeof globalThis;
+    childDoc: Document;
+  } {
     const send = vi.fn();
     const iframe = document.createElement("iframe");
     document.body.appendChild(iframe);
@@ -426,14 +447,40 @@ describe("子 frame 的链接（PA 批 5 修 D5）", () => {
     child.__tianshuRec = send;
     child.__TIANSHU_UITEST_TEST__ = true;
     new Function("window", "document", CAPTURE_SCRIPT)(child, childDoc);
-    childDoc.body.innerHTML = '<a id="n" href="about:blank">子框链接</a>';
+    childDoc.body.innerHTML = html;
+    return { ns: child.__tianshuRec as RecNamespace, send, childWin, childDoc };
+  }
+
+  it("子 frame 里点同源链接发 click 不发 navigate（主 frame 守卫）", () => {
+    const { ns, send, childWin, childDoc } = bootChildFrame(
+      '<a id="n" href="about:blank">子框链接</a>',
+    );
     const link = childDoc.getElementById("n")!;
-    const ns = child.__tianshuRec as RecNamespace;
     ns.__emitForTest(
       dispatched(link, new childWin.MouseEvent("click", { bubbles: true })),
     );
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0][0]).toMatchObject({ type: "click" });
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "click",
+      chain: ns.computeChain(link),
+      ts: expect.any(Number),
+    });
+  });
+
+  it("子 frame 里双击同源链接照常上抛 dblclick（守卫只在主 frame——框内双击导航由 click 步在重放时带出）", () => {
+    const { ns, send, childWin, childDoc } = bootChildFrame(
+      '<a id="n" href="about:blank">子框链接</a>',
+    );
+    const link = childDoc.getElementById("n")!;
+    ns.__emitForTest(
+      dispatched(link, new childWin.MouseEvent("dblclick", { bubbles: true })),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "dblclick",
+      chain: ns.computeChain(link),
+      ts: expect.any(Number),
+    });
   });
 });
 
@@ -453,11 +500,18 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
     cb.checked = false;
     ns.__emitForTest(dispatched(cb, new Event("change", { bubbles: true })));
     expect(types(send)).toEqual(["toggle", "toggle"]);
-    expect(send.mock.calls[0][0]).toMatchObject({
-      checked: true,
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "toggle",
       chain: ns.computeChain(cb),
+      checked: true,
+      ts: expect.any(Number),
     });
-    expect(send.mock.calls[1][0]).toMatchObject({ checked: false });
+    expect(send.mock.calls[1][0]).toEqual({
+      type: "toggle",
+      chain: ns.computeChain(cb),
+      checked: false,
+      ts: expect.any(Number),
+    });
   });
 
   it("点勾选框的 label：label 的 click 照常上抛，勾选框自身的不上抛", () => {
@@ -484,7 +538,12 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
     radio.checked = true;
     ns.__emitForTest(dispatched(radio, new Event("change", { bubbles: true })));
     expect(types(send)).toEqual(["toggle"]);
-    expect(send.mock.calls[0][0]).toMatchObject({ checked: true });
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "toggle",
+      chain: ns.computeChain(radio),
+      checked: true,
+      ts: expect.any(Number),
+    });
   });
 
   it("文件输入：自身 click 与 input 不上抛；change 上抛 filechange（只带文件名，不读内容）", () => {
@@ -508,6 +567,22 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
     ]);
     expect(payload.files).toEqual(["a.txt", "b.csv"]);
     expect(payload.chain).toEqual(ns.computeChain(input));
+  });
+
+  it("文件输入的 files 为 null（fileNamesOf 的守卫）：change 照常上抛 filechange，files 是空数组、不抛", () => {
+    mountBody('<input id="up" type="file" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const input = document.getElementById("up") as HTMLInputElement;
+    Object.defineProperty(input, "files", { value: null });
+    ns.__emitForTest(dispatched(input, new Event("change", { bubbles: true })));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "filechange",
+      chain: ns.computeChain(input),
+      files: [],
+      ts: expect.any(Number),
+    });
   });
 });
 

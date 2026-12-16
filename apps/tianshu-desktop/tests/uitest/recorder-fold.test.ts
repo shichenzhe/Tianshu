@@ -18,11 +18,13 @@
  * - 规则 8：toggle → act check / act uncheck（checked 定动作，不带
  *   value）；
  * - 规则 9：dblclick 回溯末尾同目标连续 click——窗口内至多两条并入
- *   （恰等窗界保留；隔着其他事件 / seal 之后 / 异 frames 不回溯；
- *   dblclickWindowMs 可注入收紧）；
+ *   （恰等窗界保留；隔着其他事件 / seal 之后 / 异 frames / 异 page 不回溯；
+ *   三条窗口内 click 只并入末尾两条——上界钉住；dblclickWindowMs 可注入
+ *   收紧）；
  * - 规则 10：contextmenu → act rightclick；
  * - 规则 11：dragstart + drop → act drag（locators=源链、to=目标链；
- *   frames 深等才配对；dragend 与产不产步的 drop 都清待配对）；
+ *   frames 深等才配对；dragend 与产不产步的 drop 都清待配对；新 dragstart
+ *   覆盖旧源；拖拽中不会出现的事件入流即清源——dragend 丢失时旧源不滞留）；
  * - 规则 12：filechange → act upload（前 UPLOAD_MAX_FILES 个文件名各成
  *   一个空内容占位；空列表不产步）；
  * - 规则 13：事件 frames 非空才落产物键（缺省 / 空数组不落键）；
@@ -412,10 +414,6 @@ describe("foldRecordedSteps 新动作折叠（PA 批 5 规则 8–13）", () => 
       },
     ]) as ActStep[];
     expect(rest).toEqual([]);
-    expect(upload.files).toHaveLength(UPLOAD_MAX_FILES);
-    expect(upload.files?.map((file) => file.name)).toEqual(
-      names.slice(0, UPLOAD_MAX_FILES),
-    );
     expect(upload).toEqual({
       kind: "act",
       action: "upload",
@@ -527,6 +525,51 @@ describe("foldRecordedSteps 新动作折叠（PA 批 5 规则 8–13）", () => 
     ).toEqual([]);
   });
 
+  it("规则 11：dragstart 之后来了拖拽中不会出现的事件 → 待配对的源作废，其后的 drop 不配对（拖拽源滞留）", () => {
+    // dragend 丢失（拖拽途中源文档被替换 / 跨帧乱序）：没有这条，滞留的源会
+    // 与 9 秒后的 drop 配出并不存在的 act drag
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+        click(5_000),
+        { type: "drop", chain: CHAIN_DST, ts: 9_000 },
+      ]),
+    ).toEqual([{ kind: "act", action: "click", locators: CHAIN_BUTTON }]);
+    // 拖拽进行中物理上不会出现的事件逐个清源
+    const interrupting: RecorderEvent[] = [
+      { type: "keydown", chain: CHAIN_INPUT, key: "Enter", ts: 5_000 },
+      input("a", CHAIN_INPUT, 5_000),
+      { type: "toggle", chain: CHAIN_CB, checked: true, ts: 5_000 },
+      { type: "filechange", chain: CHAIN_FILES, files: ["a.txt"], ts: 5_000 },
+      dblclick(5_000),
+      { type: "contextmenu", chain: CHAIN_BUTTON, ts: 5_000 },
+      { type: "navigate", url: "https://x.test/next", ts: 5_000 },
+    ];
+    for (const event of interrupting) {
+      const steps = foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+        event,
+        { type: "drop", chain: CHAIN_DST, ts: 9_000 },
+      ]);
+      const dragged = steps.some(
+        (step) => step.kind === "act" && step.action === "drag",
+      );
+      expect(dragged, `隔 ${event.type} 之后仍配出 drag`).toBe(false);
+    }
+  });
+
+  it("规则 11：新的 dragstart 覆盖旧源——配对取最近一声 dragstart", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "dragstart", chain: CHAIN_SRC, ts: 0 },
+        { type: "dragstart", chain: CHAIN_FILES, ts: 10 },
+        { type: "drop", chain: CHAIN_DST, ts: 20 },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "drag", locators: CHAIN_FILES, to: CHAIN_DST },
+    ]);
+  });
+
   it("规则 9：窗口外的单击不回溯（时间差恰等于窗口也保留）", () => {
     expect(
       foldRecordedSteps([click(0), dblclick(DEFAULT_DBLCLICK_WINDOW_MS)]),
@@ -560,6 +603,27 @@ describe("foldRecordedSteps 新动作折叠（PA 批 5 规则 8–13）", () => 
     ).toEqual([
       { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
       { kind: "act", action: "click", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("规则 9：至多并入两条——三条窗口内的同链 click 只回溯末尾两条（钉 DBLCLICK_ABSORB_MAX）", () => {
+    expect(
+      foldRecordedSteps([click(0), click(100), click(200), dblclick(200)]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
+    ]);
+  });
+
+  it("规则 9：dblclick 不回溯异 page 的 click（同链判定含 page）", () => {
+    expect(
+      foldRecordedSteps([
+        { type: "click", chain: CHAIN_BUTTON, ts: 0, page: 0 },
+        { type: "dblclick", chain: CHAIN_BUTTON, ts: 100, page: 1 },
+      ]),
+    ).toEqual([
+      { kind: "act", action: "click", locators: CHAIN_BUTTON },
+      { kind: "act", action: "dblclick", locators: CHAIN_BUTTON },
     ]);
   });
 

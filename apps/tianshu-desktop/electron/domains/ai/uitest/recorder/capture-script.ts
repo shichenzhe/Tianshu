@@ -32,11 +32,15 @@
  * 主 frame 守卫（PA 批 5 修 D5）：「同源链接只发 navigate」仅主 frame
  * （window.top === window）生效，子 frame 里点链接照常发 click（重放时在
  * frame 内点一下，frame 自然跳转）；子 frame 的 navigate 载荷由 host 丢弃。
+ * 主 frame 同源链接上的 dblclick 同样不上抛（PA 批 5 终审修复，2026-12-16
+ * ——双击的事件序是 click → click → dblclick，后两声落在导航提交前的旧
+ * 文档，链接已由第一声 click 改发的 navigate 代表，再录一步 dblclick 会让
+ * 重放多一次双击导航）；子 frame 的链接双击照常上抛 dblclick。
  *
- * 脚本字符串内为自含 IIFE、零依赖纯 ES5（无箭头/模板字面量/let-const）；
- * TAG_ROLE_MAP 经 JSON.stringify 内嵌——导出表即脚本表，无第二份漂移面；
- * 导出的 getRoleOf 与脚本内同名函数为镜像实现（computeChain 单测经脚本
- * 命名空间间接覆盖脚本侧副本）。
+ * 脚本字符串内为自含 IIFE、零依赖；脚本体纯 ES5（无模板字面量/let-const），
+ * 只有外层的 IIFE 外壳用了一处箭头函数；TAG_ROLE_MAP 经 JSON.stringify
+ * 内嵌——导出表即脚本表，无第二份漂移面；导出的 getRoleOf 与脚本内同名
+ * 函数为镜像实现（computeChain 单测经脚本命名空间间接覆盖脚本侧副本）。
  */
 
 /**
@@ -326,7 +330,7 @@ export const CAPTURE_SCRIPT = `
       emit({ type: "navigate", url: a.href, ts: now() });
       return;
     }
-    emitChainEvent("click", ev);
+    emitChainEvent(ev);
   }
 
   function handleInput(ev) {
@@ -360,42 +364,56 @@ export const CAPTURE_SCRIPT = `
     emit({ type: "keydown", chain: computeChain(el), key: "Enter", ts: now() });
   }
 
-  // 带定位链事件的统一上抛：{ type, chain, ts }（click 与 dblclick /
-  // contextmenu / dragstart / drop 同形）
-  function emitChainEvent(type, ev) {
+  // 带定位链事件的统一上抛：{ type: ev.type, chain, ts }（click / dblclick /
+  // contextmenu / dragstart / drop 同形——分派表里三种直通事件直接用它）
+  function emitChainEvent(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
-    emit({ type: type, chain: computeChain(el), ts: now() });
+    emit({ type: ev.type, chain: computeChain(el), ts: now() });
   }
 
-  // 双击：落在勾选框 / 单选框 / 文件输入上不上抛（勾选态已由 toggle 代表）
+  // 双击：落在勾选框 / 单选框 / 文件输入上不上抛（勾选态已由 toggle 代表）；
+  // 主 frame 的同源链接不上抛（与 handleClick 同形——双击的后两声落在导航
+  // 提交前的旧文档，链接已由那声 navigate 代表；子 frame 的链接照常上抛）
   function handleDblclick(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
     if (specialInput(el)) { return; }
-    emitChainEvent("dblclick", ev);
+    if (isTop() && sameOriginLink(el)) { return; }
+    emitChainEvent(ev);
   }
 
-  // 与 dblclick 同形、无需单独处理的三种带链事件（规则 10 / 11）——查表直通
-  var CHAIN_EVENT_TYPES = { contextmenu: true, dragstart: true, drop: true };
+  // dragend 不带定位链（fold 只用它清掉待配对的拖拽源）
+  function handleDragend() {
+    emit({ type: "dragend", ts: now() });
+  }
 
-  // 测试钩子：jsdom 派发事件 isTrusted=false，经此绕过信任门直达分派核
-  // （生产无消费者，字符串内代码不可树摇，零成本）
-  function dispatchForTest(ev) {
-    if (ev.type === "click") { handleClick(ev); }
-    else if (ev.type === "input") { handleInput(ev); }
-    else if (ev.type === "change") { handleChange(ev); }
-    else if (ev.type === "keydown") { handleKeydown(ev); }
-    else if (ev.type === "dblclick") { handleDblclick(ev); }
-    else if (CHAIN_EVENT_TYPES[ev.type]) { emitChainEvent(ev.type, ev); }
-    else if (ev.type === "dragend") { emit({ type: "dragend", ts: now() }); }
+  // 受信事件的分派表：键集即 CAPTURED_TYPES 的九种 DOM 事件（脚本是纯 ES5
+  // 字符串，没有编译期穷举——两处同改）
+  var HANDLERS = {
+    click: handleClick,
+    input: handleInput,
+    change: handleChange,
+    keydown: handleKeydown,
+    dblclick: handleDblclick,
+    contextmenu: emitChainEvent,
+    dragstart: emitChainEvent,
+    drop: emitChainEvent,
+    dragend: handleDragend,
+  };
+
+  // 生产分派核：监听器对受信事件调用（按事件类型查表）。jsdom 单测派发的事
+  // 件 isTrusted=false 过不了信任门，经命名空间上的 __emitForTest 别名直达
+  function dispatchCaptured(ev) {
+    var handler = HANDLERS[ev.type];
+    if (handler) { handler(ev); }
   }
 
   var CAPTURED_TYPES = ["click", "input", "change", "keydown", "dblclick", "contextmenu", "dragstart", "drop", "dragend"];
   for (var i = 0; i < CAPTURED_TYPES.length; i++) {
     document.addEventListener(
       CAPTURED_TYPES[i],
-      function (ev) { if (ev.isTrusted) { dispatchForTest(ev); } },
+      function (ev) { if (ev.isTrusted) { dispatchCaptured(ev); } },
       true,
     );
   }
@@ -468,9 +486,10 @@ export const CAPTURE_SCRIPT = `
   };
   // 测试钩子预置门（第三批 spec §3-4）：仅测试环境预置页面哨兵
   // window.__TIANSHU_UITEST_TEST__ 时挂 __emitForTest——生产页面不暴露
-  //（宿主不受影响：受信事件分派走上方局部闭包，不经命名空间）
+  //（宿主不受影响：受信事件分派走上方局部闭包，不经命名空间；这里挂的
+  // 就是同一个生产分派核 dispatchCaptured 的别名）
   if (window.__TIANSHU_UITEST_TEST__) {
-    window.__tianshuRec.__emitForTest = dispatchForTest;
+    window.__tianshuRec.__emitForTest = dispatchCaptured;
   }
 })();
 `;

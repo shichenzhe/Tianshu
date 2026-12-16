@@ -32,8 +32,10 @@
  * 10. contextmenu → act rightclick；
  * 11. dragstart 记下源（chain + frames）；其后第一声 drop，frames 与源
  *     深等才产 act drag（locators=源链、to=目标链）；无论产不产步待配
- *     对都清掉；dragend 也清掉待配对（取消的拖拽不产步）；三态均不
- *     因自身产步；
+ *     对都清掉；dragend 也清掉待配对（取消的拖拽不产步）；拖拽进行中
+ *     物理上不会出现的事件（click / keydown / input / toggle / filechange
+ *     / dblclick / contextmenu）或 navigate 入流同样清掉（dragend 丢失时
+ *     旧源不滞留到之后的 drop 上）；三态均不因自身产步；
  * 12. filechange → act upload（files 取前 UPLOAD_MAX_FILES 个文件名各成
  *     一个 { name, content: "" } 占位，内容留编辑器补录）；空列表不
  *     产步；
@@ -155,6 +157,20 @@ export const DEFAULT_LINK_NAV_MS = 500;
 export const DEFAULT_DBLCLICK_WINDOW_MS = 600;
 /** 规则 9：一次 dblclick 至多并入的 click 步数（浏览器双击 = click×2 + dblclick） */
 const DBLCLICK_ABSORB_MAX = 2;
+/** 规则 11 的清源事件：拖拽进行中物理上不会出现的非拖拽事件（click /
+ *  keydown / input / toggle / filechange / dblclick / contextmenu）与 navigate
+ *  ——dragend 丢失时（拖拽途中源文档被替换 / 跨帧乱序）旧源不得滞留到之后
+ *  的 drop 上 */
+const DRAG_INTERRUPTING_TYPES: ReadonlySet<RecorderEvent["type"]> = new Set([
+  "click",
+  "keydown",
+  "input",
+  "toggle",
+  "filechange",
+  "dblclick",
+  "contextmenu",
+  "navigate",
+]);
 
 export interface FoldOpts {
   linkNavMs?: number;
@@ -234,7 +250,8 @@ interface FoldState {
   /** 末尾 click 连段（事件流末尾连续的同目标 click，与产物末尾的 click
    *  步一一对应）——规则 9 的回溯对象，其长度即非 input 流的 held */
   clickRun: EventOf<"click">[];
-  /** 待配对的拖拽源：dragstart 记、首个 drop / dragend 清（规则 11） */
+  /** 待配对的拖拽源：dragstart 记（覆盖旧源）、首个 drop / dragend / 拖拽中
+   *  不会出现的事件清（规则 11） */
   dragSource: EventOf<"dragstart"> | null;
 }
 
@@ -490,9 +507,21 @@ function createFoldContext(opts?: FoldOpts): FoldCtx {
   };
 }
 
+/** 分派后的段级不变量（每条事件分派完统一恢复三条）：任何非 input 事件
+ *  终结连续 input 段（规则 1 合并前提——事件级，产不产步、去不去抖都算
+ *  「中间的其他事件」）；任何非 click 事件断开末尾 click 连段（规则 9 回溯
+ *  与 held 只看事件流末尾连续的 click；dblclick 在分派时已消费连段）；
+ *  拖拽进行中不会出现的事件清掉待配对的源（规则 11——见
+ *  DRAG_INTERRUPTING_TYPES） */
+function restoreTailInvariants(state: FoldState, event: RecorderEvent): void {
+  if (event.type !== "input") state.lastInput = null;
+  if (event.type !== "click") state.clickRun = [];
+  if (DRAG_INTERRUPTING_TYPES.has(event.type)) state.dragSource = null;
+}
+
 /**
  * 事件流 → 步骤序列 + 末尾不稳定步数（纯函数）：单趟查表分派到各规则
- * 函数 + 尾部聚合状态机。分派后统一恢复两条段级不变量（见循环内注）。
+ * 函数 + 尾部聚合状态机。分派后统一恢复段级不变量（restoreTailInvariants）。
  */
 export function foldHoldingTail(
   events: RecorderEvent[],
@@ -501,12 +530,7 @@ export function foldHoldingTail(
   const ctx = createFoldContext(opts);
   for (const event of events) {
     applyEvent(ctx, event.type, event);
-    // 任何非 input 事件终结连续 input 段（规则 1 合并前提——事件级，产不
-    // 产步、去不去抖都算「中间的其他事件」）
-    if (event.type !== "input") ctx.state.lastInput = null;
-    // 任何非 click 事件断开末尾 click 连段（规则 9 回溯与 held 只看事件流
-    // 末尾连续的 click；dblclick 在分派时已消费连段）
-    if (event.type !== "click") ctx.state.clickRun = [];
+    restoreTailInvariants(ctx.state, event);
   }
   return {
     steps: ctx.state.steps,

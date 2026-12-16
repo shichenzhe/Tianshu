@@ -117,6 +117,11 @@ function mountBody(html: string): void {
   document.body.innerHTML = html;
 }
 
+/** send 桩收到的各次上抛事件的类型序列（按调用顺序） */
+function types(send: ReturnType<typeof vi.fn>): string[] {
+  return send.mock.calls.map((c) => (c[0] as { type: string }).type);
+}
+
 beforeEach(() => {
   vi.useFakeTimers();
   // 测试钩子预置门（第三批 spec §3-4）：哨兵预置后 __emitForTest 才挂
@@ -486,9 +491,6 @@ describe("子 frame 的链接（PA 批 5 修 D5）", () => {
 });
 
 describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () => {
-  const types = (send: ReturnType<typeof vi.fn>) =>
-    send.mock.calls.map((c) => (c[0] as { type: string }).type);
-
   it("勾选框：自身 click 与 input 不上抛；change 上抛 toggle（checked 真，再点一次假）", () => {
     mountBody('<input id="cb" type="checkbox" />');
     const send = vi.fn();
@@ -588,9 +590,6 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
 });
 
 describe("change 只对 select 上抛（PA 批 5 补充修复，清偿台账 P2-13）", () => {
-  const types = (send: ReturnType<typeof vi.fn>) =>
-    send.mock.calls.map((c) => (c[0] as { type: string }).type);
-
   it.each([
     ["文本输入", '<input id="t" />'],
     ["textarea", '<textarea id="t"></textarea>'],

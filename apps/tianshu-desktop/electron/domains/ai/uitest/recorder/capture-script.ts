@@ -22,12 +22,15 @@
  *
  * 事件载荷形态与 recorder-fold 的 RecorderEvent 对齐（PA 批 5 后脚本上抛
  * 十二态）：click / input / change / keydown / navigate 五态原样；change 按
- * 元素类型分流——勾选框 / 单选框发 toggle（带 checked）、文件输入发
- * filechange（只带 File.name 数组——录制器不读本机文件内容），这三类输入
- * 自身的 click / input 与其上的 dblclick 不上抛；新增 dblclick /
- * contextmenu / dragstart / drop（带链）与 dragend（不带链）。frames 由
- * host 侧 enrich、seal 由 host 追加，脚本不发；拾取结果 pick 态为 host
- * 侧 binding 分拣，不进 fold 流。
+ * 元素类型三段分流——勾选框 / 单选框发 toggle（带 checked）、文件输入发
+ * filechange（只带 File.name 数组——录制器不读本机文件内容）、<select> 发
+ * change（带选中项的 value）。勾选框 / 单选框 / 文件输入自身的 click /
+ * input 与其上的 dblclick 不上抛；其余元素的 change 与 <select> 的 input
+ * 不上抛（PA 批 5 补充修复——文本输入失焦的 change 会被 fold 规则 4 折成
+ * 非法的 act select，<select> 的 input 会多录一步 act fill）。新增
+ * dblclick / contextmenu / dragstart / drop（带链）与 dragend（不带链）。
+ * frames 由 host 侧 enrich、seal 由 host 追加，脚本不发；拾取结果 pick 态
+ * 为 host 侧 binding 分拣，不进 fold 流。
  *
  * 主 frame 守卫（PA 批 5 修 D5）：「同源链接只发 navigate」仅主 frame
  * （window.top === window）生效，子 frame 里点链接照常发 click（重放时在
@@ -231,6 +234,11 @@ export const CAPTURE_SCRIPT = `
     return inputType(el) === "file";
   }
 
+  // <select>（规则 4）：change 载荷只代表它的选择（选中项的 value）
+  function isSelect(el) {
+    return el.tagName.toLowerCase() === "select";
+  }
+
   // 上抛形态自成一体的输入（勾选框 / 单选框 / 文件输入——修 D4）：自身的
   // click / input 与其上的 dblclick 不上抛，动作只经 change 分流上抛
   function specialInput(el) {
@@ -336,13 +344,16 @@ export const CAPTURE_SCRIPT = `
   function handleInput(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
-    if (specialInput(el)) { return; }
+    if (specialInput(el) || isSelect(el)) { return; }
     var value = typeof el.value === "string" ? el.value : textOf(el);
     emit({ type: "input", chain: computeChain(el), value: value, ts: now() });
   }
 
-  // change 按元素类型分流（规则 8 / 12）：勾选框 / 单选框 → toggle（checked
-  // 定动作）、文件输入 → filechange（只带文件名）、其余照旧 → change
+  // change 按元素类型三段分流（规则 4 / 8 / 12）：勾选框 / 单选框 → toggle
+  // （checked 定动作）、文件输入 → filechange（只带文件名）、<select> →
+  // change（选中项的 value）；其余元素的 change 不上抛（文本输入失焦的
+  // change 会被规则 4 折成非法的 act select），<select> 的 input 也不上抛
+  // （会多录一步 act fill，见 handleInput）——PA 批 5 补充修复
   function handleChange(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
@@ -354,6 +365,7 @@ export const CAPTURE_SCRIPT = `
       emit({ type: "filechange", chain: computeChain(el), files: fileNamesOf(el), ts: now() });
       return;
     }
+    if (!isSelect(el)) { return; }
     emit({ type: "change", chain: computeChain(el), value: valueOf(el), ts: now() });
   }
 

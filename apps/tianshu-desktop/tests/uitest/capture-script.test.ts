@@ -17,8 +17,9 @@
  *   不上抛（PA 批 5 终审修复），子 frame 的链接双击照常上抛 dblclick；
  * - PA 批 5 载荷分流（规则 8 / 12）：勾选框 / 单选框 / 文件输入自身的
  *   click 与 input 不上抛，change 分流 toggle（checked）/ filechange
- *   （只带 File.name 数组，不读内容）、其余照旧 change；点勾选框的 label
- *   时 label 的 click 照常上抛；
+ *   （只带 File.name 数组，不读内容）、只有 `<select>` 上抛 change、其余
+ *   元素的 change 与 `<select>` 的 input 不上抛（PA 批 5 补充修复）；点勾
+ *   选框的 label 时 label 的 click 照常上抛；
  * - PA 批 5 新事件：dblclick / contextmenu / dragstart / drop 上抛
  *   { type, chain, ts }、dragend 不带 chain、特殊输入上的 dblclick 不上抛、
  *   CAPTURED_TYPES 扩到九种；
@@ -583,6 +584,55 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
       files: [],
       ts: expect.any(Number),
     });
+  });
+});
+
+describe("change 只对 select 上抛（PA 批 5 补充修复，清偿台账 P2-13）", () => {
+  const types = (send: ReturnType<typeof vi.fn>) =>
+    send.mock.calls.map((c) => (c[0] as { type: string }).type);
+
+  it.each([
+    ["文本输入", '<input id="t" />'],
+    ["textarea", '<textarea id="t"></textarea>'],
+    ["数字输入", '<input id="t" type="number" />'],
+  ])("%s：input 上抛、change 不上抛（失焦不多录）", (_label, html) => {
+    mountBody(html);
+    const send = vi.fn();
+    const ns = boot({ send });
+    const el = document.getElementById("t") as HTMLInputElement;
+    el.value = "7";
+    ns.__emitForTest(dispatched(el, new Event("input", { bubbles: true })));
+    ns.__emitForTest(dispatched(el, new Event("change", { bubbles: true })));
+    expect(types(send)).toEqual(["input"]);
+  });
+
+  it("select：input 不上抛；change 上抛恰一条 { type: change, chain, value, ts }", () => {
+    mountBody(
+      '<select id="s"><option value="a">A</option><option value="b">B</option></select>',
+    );
+    const send = vi.fn();
+    const ns = boot({ send });
+    const select = document.getElementById("s") as HTMLSelectElement;
+    select.value = "b";
+    ns.__emitForTest(dispatched(select, new Event("input", { bubbles: true })));
+    ns.__emitForTest(
+      dispatched(select, new Event("change", { bubbles: true })),
+    );
+    expect(types(send)).toEqual(["change"]);
+    expect(send.mock.calls[0][0]).toEqual({
+      type: "change",
+      chain: ns.computeChain(select),
+      value: "b",
+      ts: expect.any(Number),
+    });
+  });
+
+  it("select 自身的 click 照常上抛（select 不并入「自成一体的输入」）", () => {
+    mountBody('<select id="s"><option value="a">A</option></select>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    clickViaHook(ns, document.getElementById("s")!);
+    expect(types(send)).toEqual(["click"]);
   });
 });
 

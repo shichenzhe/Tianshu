@@ -478,6 +478,16 @@ git commit -m "docs(uitest): 录制器补充修复 Task 3——spec 补充修复
 - `CLAUDE.md` :236 的 `capture-script.ts` 括号里补「只有 `<select>` 上抛 `change`、`<select>` 的 `input` 不上抛（PA 批 5 补充修复）」；:40 的「路径 A–R 十八条」改成「路径 A–S 十九条」并补上路径 S。
 - 最终树核对见下面「执行须知」，数字以实际为准写回本节。
 
+**执行结果（2026-12-16，子代理方式执行完毕）**：三个任务全部过审。最终树核对——单测 7 个文件 564 条全绿（`capture-script` 48、`recorder-fold` 41、`recorder-host` 74、`uitest-ipc` 132、`uitest-frame` 25、`uitest-tools` 183、`case-detail-view` 61）；桌面 E2E `exit=0 PASS=61`（61/61）；typecheck 0、lint 0、`check:drift` 0（57 对，告警 0 / 错误 0）、单测一次性类型核查 0、E2E 类型检查 0；packages 未动，`test:packages` 不跑。
+
+**执行期订正（计划原文与实况不符之处，以订正后为准）**：
+
+1. Task 3 Step 2.1 的 D6 行：不写「录制器设计 R16 的『裸 role』一级要改」——R16 原文只写优先级、没有「裸 role」这一级；写成实现事实（`computeChain` 在 R16 的 role+name 一级上、name 为空时退化成裸 role）。
+2. Task 3 Step 2.3 的「见上段」应为「见下段」（补充修复段插在「兼容边界」那一句之后）。
+3. Task 3 Step 3.1 状态格里的「P3-29——待裁定」应为「排期待定」（P3-29 早已裁定不在批 5 做）。
+4. Task 3 Step 3.5 与 Step 2.7：台账不另立 P3-38 行——既有的 P3-36 行已经记着同一条（`<select multiple>` 的 `change` 只带首个选中值）；spec §14 的登记条目相应只写 P2-15。编号 P3-38 空着，不复用、不顺延。
+5. 复杂度台账 P3 表实际是四列（「# / 欠账 / 观察 / 来源 / 清偿路径」写错了），照实际列数落格。
+
 ---
 
 ## 执行须知

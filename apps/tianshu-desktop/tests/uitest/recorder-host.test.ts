@@ -667,7 +667,8 @@ describe("RecorderHost 拾取（startPick/cancelPick/pick 载荷分拣）", () =
     });
 
     expect(onPickResult).toHaveBeenCalledTimes(1);
-    // 主 frame 拾取 → frames: []（宿主恒填；渲染层「[] 即删键」）
+    // 主 frame 拾取 → frames: []（宿主对主 frame 显式给 []；求不出路径的
+    // 子 frame 拾取不带这个键；渲染层「[] 即删键」）
     expect(onPickResult).toHaveBeenCalledWith({
       kind: "assertText",
       chain: CHAIN_SUBMIT,

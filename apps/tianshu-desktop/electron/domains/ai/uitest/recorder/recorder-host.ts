@@ -443,7 +443,9 @@ export class RecorderHost {
   }
 
   /** 有界排空：等 FIFO 链尾（链尾已吞错、不会拒绝）或 STOP_DRAIN_MS 上限
-   *  先到；排空定时器在 finally 里清掉（链尾先到时不留残留） */
+   *  先到；排空定时器在 finally 里清掉（链尾先到时不留残留）。只等调用
+   *  这一刻已在链上的事件——stop() 之后才入队的子 frame 事件不等（属
+   *  「停止」之后的事件，由世代比对丢弃） */
   private async drainQueue(): Promise<void> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<void>((resolve) => {

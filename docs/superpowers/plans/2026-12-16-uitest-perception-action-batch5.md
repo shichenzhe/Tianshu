@@ -745,7 +745,7 @@ git commit -m "docs(uitest): PA 批5 Task 5——spec 落地段、已知边界�
 在最终树上逐项跑、把结果写进 SDD 台账：
 
 1. `npm run typecheck` → 0；`npm run lint` → 0；`npm run check:drift` → exit 0（57 对）。
-2. 桌面单测（逐文件计数）：`recorder-fold` 37、`capture-script` 40、`recorder-host` 64、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
+2. 桌面单测（逐文件计数；括号内是终审修复波之后的数字）：`recorder-fold` 37（41）、`capture-script` 40（43）、`recorder-host` 64（74）、`uitest-ipc` 132、`case-detail-view` 61（后两者本批不改代码，回归守护）。
 3. 三份录制器单测的一次性类型核查 0 条（控制器的一次性 tsconfig）。
 4. `npm run test:packages` → 46 个文件 817 条（core 未改，数字不变）；server 的 tsc 与 mobile 的 typecheck 不受本批影响，不跑。
 5. 桌面 E2E → `exit=0`、60 条 PASS、无 FAIL。

@@ -12,7 +12,15 @@
  * - 事件捕获：click/input/change/keydown(Enter) 载荷形态、isTrusted 信任门
  *   （jsdom 真实派发被拦，经 __emitForTest 钩子绕过）、无 send 时事件缓存；
  * - 链接 P-4 裁定：`<a href>` 同源 click 只发 navigate 不发 click（跨域 /
- *   javascript: 伪协议仍 click）；
+ *   javascript: 伪协议仍 click）；PA 批 5 修 D5：该判定带主 frame 守卫——
+ *   子 frame 里点同源链接照常发 click；
+ * - PA 批 5 载荷分流（规则 8 / 12）：勾选框 / 单选框 / 文件输入自身的
+ *   click 与 input 不上抛，change 分流 toggle（checked）/ filechange
+ *   （只带 File.name 数组，不读内容）、其余照旧 change；点勾选框的 label
+ *   时 label 的 click 照常上抛；
+ * - PA 批 5 新事件：dblclick / contextmenu / dragstart / drop 上抛
+ *   { type, chain, ts }、dragend 不带 chain、特殊输入上的 dblclick 不上抛、
+ *   CAPTURED_TYPES 扩到九种；
  * - 导航检测：setInterval(300ms) 轮询 location.href（pushState 驱动）+
  *   pagehide 即时比对；
  * - 拾取模式：pick 拦截（preventDefault + stopPropagation +
@@ -72,6 +80,16 @@ function clickEvent(): MouseEvent {
 /** 真实事件经测试钩子上抛（派发置 target，信任门由 __emitForTest 绕过） */
 function emitClick(ns: RecNamespace, el: Element): void {
   ns.__emitForTest(dispatched(el, clickEvent()));
+}
+
+/** click 经测试钩子投递、只置 target 不真实派发：勾选框 / 单选框（含点
+ * label 时转发到控件的那一声）的 click 一经真实派发，jsdom 的激活行为就
+ * 勾选控件并派出 isTrusted=true 的 input / change（受信事件走信任门进
+ * 分派核），派生事件不属于用例要验的单事件处理——特殊输入一组一律用它 */
+function clickViaHook(ns: RecNamespace, el: Element): void {
+  const ev = clickEvent();
+  Object.defineProperty(ev, "target", { value: el });
+  ns.__emitForTest(ev);
 }
 
 /** 拦截调用记录桩事件（jsdom 的 isTrusted 为不可重定义自有属性，无法
@@ -394,6 +412,165 @@ describe("链接同源裁定（P-4）", () => {
     for (const call of send.mock.calls) {
       expect((call[0] as { type: string }).type).toBe("click");
     }
+  });
+});
+
+describe("子 frame 的链接（PA 批 5 修 D5）", () => {
+  it("子 frame 里点同源链接发 click 不发 navigate（主 frame 守卫）", () => {
+    const send = vi.fn();
+    const iframe = document.createElement("iframe");
+    document.body.appendChild(iframe);
+    const childWin = iframe.contentWindow! as Window & typeof globalThis;
+    const child = childWin as unknown as Record<string, unknown>;
+    const childDoc = iframe.contentDocument!;
+    child.__tianshuRec = send;
+    child.__TIANSHU_UITEST_TEST__ = true;
+    new Function("window", "document", CAPTURE_SCRIPT)(child, childDoc);
+    childDoc.body.innerHTML = '<a id="n" href="about:blank">子框链接</a>';
+    const link = childDoc.getElementById("n")!;
+    const ns = child.__tianshuRec as RecNamespace;
+    ns.__emitForTest(
+      dispatched(link, new childWin.MouseEvent("click", { bubbles: true })),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0][0]).toMatchObject({ type: "click" });
+  });
+});
+
+describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () => {
+  const types = (send: ReturnType<typeof vi.fn>) =>
+    send.mock.calls.map((c) => (c[0] as { type: string }).type);
+
+  it("勾选框：自身 click 与 input 不上抛；change 上抛 toggle（checked 真，再点一次假）", () => {
+    mountBody('<input id="cb" type="checkbox" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const cb = document.getElementById("cb") as HTMLInputElement;
+    clickViaHook(ns, cb);
+    ns.__emitForTest(dispatched(cb, new Event("input", { bubbles: true })));
+    cb.checked = true;
+    ns.__emitForTest(dispatched(cb, new Event("change", { bubbles: true })));
+    cb.checked = false;
+    ns.__emitForTest(dispatched(cb, new Event("change", { bubbles: true })));
+    expect(types(send)).toEqual(["toggle", "toggle"]);
+    expect(send.mock.calls[0][0]).toMatchObject({
+      checked: true,
+      chain: ns.computeChain(cb),
+    });
+    expect(send.mock.calls[1][0]).toMatchObject({ checked: false });
+  });
+
+  it("点勾选框的 label：label 的 click 照常上抛，勾选框自身的不上抛", () => {
+    mountBody(
+      '<label for="cb" id="lbl">同意</label><input id="cb" type="checkbox" />',
+    );
+    const send = vi.fn();
+    const ns = boot({ send });
+    clickViaHook(ns, document.getElementById("lbl")!);
+    clickViaHook(ns, document.getElementById("cb")!);
+    expect(types(send)).toEqual(["click"]);
+    expect((send.mock.calls[0][0] as { chain: LocatorChain }).chain).toEqual(
+      ns.computeChain(document.getElementById("lbl")!),
+    );
+  });
+
+  it("单选框：自身 click 与 input 不上抛；change 上抛 toggle", () => {
+    mountBody('<input id="rd" type="radio" name="ok" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const radio = document.getElementById("rd") as HTMLInputElement;
+    clickViaHook(ns, radio);
+    ns.__emitForTest(dispatched(radio, new Event("input", { bubbles: true })));
+    radio.checked = true;
+    ns.__emitForTest(dispatched(radio, new Event("change", { bubbles: true })));
+    expect(types(send)).toEqual(["toggle"]);
+    expect(send.mock.calls[0][0]).toMatchObject({ checked: true });
+  });
+
+  it("文件输入：自身 click 与 input 不上抛；change 上抛 filechange（只带文件名，不读内容）", () => {
+    mountBody('<input id="up" type="file" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const input = document.getElementById("up") as HTMLInputElement;
+    Object.defineProperty(input, "files", {
+      value: [{ name: "a.txt" }, { name: "b.csv" }],
+    });
+    clickViaHook(ns, input);
+    ns.__emitForTest(dispatched(input, new Event("input", { bubbles: true })));
+    ns.__emitForTest(dispatched(input, new Event("change", { bubbles: true })));
+    expect(types(send)).toEqual(["filechange"]);
+    const payload = send.mock.calls[0][0] as Record<string, unknown>;
+    expect(Object.keys(payload).sort()).toEqual([
+      "chain",
+      "files",
+      "ts",
+      "type",
+    ]);
+    expect(payload.files).toEqual(["a.txt", "b.csv"]);
+    expect(payload.chain).toEqual(ns.computeChain(input));
+  });
+});
+
+describe("新事件：dblclick / contextmenu / 拖放（PA 批 5 规则 9–11）", () => {
+  it("dblclick / contextmenu / dragstart / drop 上抛对应事件（chain = computeChain(el)）", () => {
+    mountBody('<button id="evt">确定</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    const btn = document.getElementById("evt")!;
+    const chainTypes = ["dblclick", "contextmenu", "dragstart", "drop"];
+    for (const type of chainTypes) {
+      ns.__emitForTest(dispatched(btn, new Event(type, { bubbles: true })));
+    }
+    expect(send).toHaveBeenCalledTimes(chainTypes.length);
+    chainTypes.forEach((type, i) => {
+      expect(send.mock.calls[i][0]).toEqual({
+        type,
+        chain: ns.computeChain(btn),
+        ts: expect.any(Number),
+      });
+    });
+  });
+
+  it("dragend 上抛且不带 chain", () => {
+    mountBody('<button id="drag-src">源</button>');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.__emitForTest(
+      dispatched(
+        document.getElementById("drag-src")!,
+        new Event("dragend", { bubbles: true }),
+      ),
+    );
+    expect(send).toHaveBeenCalledTimes(1);
+    const payload = send.mock.calls[0][0] as Record<string, unknown>;
+    expect(Object.keys(payload).sort()).toEqual(["ts", "type"]);
+    expect(payload.type).toBe("dragend");
+    expect(typeof payload.ts).toBe("number");
+  });
+
+  it("双击落在勾选框 / 文件输入上不上抛 dblclick", () => {
+    mountBody('<input id="cb" type="checkbox" /><input id="up" type="file" />');
+    const send = vi.fn();
+    const ns = boot({ send });
+    ns.__emitForTest(
+      dispatched(
+        document.getElementById("cb")!,
+        new Event("dblclick", { bubbles: true }),
+      ),
+    );
+    ns.__emitForTest(
+      dispatched(
+        document.getElementById("up")!,
+        new Event("dblclick", { bubbles: true }),
+      ),
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("CAPTURED_TYPES 含九种事件类型", () => {
+    expect(CAPTURE_SCRIPT).toContain(
+      '"click", "input", "change", "keydown", "dblclick", "contextmenu", "dragstart", "drop", "dragend"',
+    );
   });
 });
 

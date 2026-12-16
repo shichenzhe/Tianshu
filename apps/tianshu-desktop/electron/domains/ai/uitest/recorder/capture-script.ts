@@ -20,8 +20,18 @@
  * 恒早退）；addInitScript 全量导航会重注入（新 realm 天然干净），本守卫
  * 防同文档重复求值（双监听/双指示条）。
  *
- * 事件载荷形态与 Task 1 RecorderEvent 对齐（click/input/change/keydown/
- * navigate 五态 + 拾取结果 pick 态——host 侧 binding 分拣，不进 fold 流）。
+ * 事件载荷形态与 recorder-fold 的 RecorderEvent 对齐（PA 批 5 后脚本上抛
+ * 十二态）：click / input / change / keydown / navigate 五态原样；change 按
+ * 元素类型分流——勾选框 / 单选框发 toggle（带 checked）、文件输入发
+ * filechange（只带 File.name 数组——录制器不读本机文件内容），这三类输入
+ * 自身的 click / input 与其上的 dblclick 不上抛；新增 dblclick /
+ * contextmenu / dragstart / drop（带链）与 dragend（不带链）。frames 由
+ * host 侧 enrich、seal 由 host 追加，脚本不发；拾取结果 pick 态为 host
+ * 侧 binding 分拣，不进 fold 流。
+ *
+ * 主 frame 守卫（PA 批 5 修 D5）：「同源链接只发 navigate」仅主 frame
+ * （window.top === window）生效，子 frame 里点链接照常发 click（重放时在
+ * frame 内点一下，frame 自然跳转）；子 frame 的 navigate 载荷由 host 丢弃。
  *
  * 脚本字符串内为自含 IIFE、零依赖纯 ES5（无箭头/模板字面量/let-const）；
  * TAG_ROLE_MAP 经 JSON.stringify 内嵌——导出表即脚本表，无第二份漂移面；
@@ -200,6 +210,45 @@ export const CAPTURE_SCRIPT = `
     return typeof el.value === "string" ? el.value : "";
   }
 
+  // input 的 type 属性（小写）；非 input 元素返回空串
+  function inputType(el) {
+    if (el.tagName.toLowerCase() !== "input") { return ""; }
+    return (el.getAttribute("type") || "").toLowerCase();
+  }
+
+  // 勾选框 / 单选框（规则 8）：勾选态由 change 分流的 toggle 载荷代表
+  function isCheckInput(el) {
+    var type = inputType(el);
+    return type === "checkbox" || type === "radio";
+  }
+
+  // 文件输入（规则 12）：所选文件由 change 分流的 filechange 载荷代表
+  function isFileInput(el) {
+    return inputType(el) === "file";
+  }
+
+  // 上抛形态自成一体的输入（勾选框 / 单选框 / 文件输入——修 D4）：自身的
+  // click / input 与其上的 dblclick 不上抛，动作只经 change 分流上抛
+  function specialInput(el) {
+    return isCheckInput(el) || isFileInput(el);
+  }
+
+  // File.name 列表——录制器不读本机文件内容（规则 12：重放时内容留空作占位）
+  function fileNamesOf(el) {
+    var files = el.files;
+    var names = [];
+    if (!files) { return names; }
+    for (var i = 0; i < files.length; i++) { names.push(files[i].name); }
+    return names;
+  }
+
+  // 主 frame 守卫（修 D5）：window.top === window；跨源下比较抛错则按非主
+  // frame 处理
+  function isTop() {
+    try { return window.top === window; }
+    catch (e) { return false; }
+  }
+
   // 同源 <a href> 判定（P-4：链接判定职责脚本侧）；javascript: 等伪协议
   // URL 的 origin 为 "null"，天然不同源 → 走 click 分支
   function sameOriginLink(el) {
@@ -268,24 +317,36 @@ export const CAPTURE_SCRIPT = `
       exitPick();
       return;
     }
-    var a = sameOriginLink(el);
+    if (specialInput(el)) { return; }
+    var a = isTop() ? sameOriginLink(el) : null;
     if (a) {
       emit({ type: "navigate", url: a.href, ts: now() });
       return;
     }
-    emit({ type: "click", chain: computeChain(el), ts: now() });
+    emitChainEvent("click", ev);
   }
 
   function handleInput(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
+    if (specialInput(el)) { return; }
     var value = typeof el.value === "string" ? el.value : textOf(el);
     emit({ type: "input", chain: computeChain(el), value: value, ts: now() });
   }
 
+  // change 按元素类型分流（规则 8 / 12）：勾选框 / 单选框 → toggle（checked
+  // 定动作）、文件输入 → filechange（只带文件名）、其余照旧 → change
   function handleChange(ev) {
     var el = elementOf(ev);
     if (!el) { return; }
+    if (isCheckInput(el)) {
+      emit({ type: "toggle", chain: computeChain(el), checked: !!el.checked, ts: now() });
+      return;
+    }
+    if (isFileInput(el)) {
+      emit({ type: "filechange", chain: computeChain(el), files: fileNamesOf(el), ts: now() });
+      return;
+    }
     emit({ type: "change", chain: computeChain(el), value: valueOf(el), ts: now() });
   }
 
@@ -296,6 +357,25 @@ export const CAPTURE_SCRIPT = `
     emit({ type: "keydown", chain: computeChain(el), key: "Enter", ts: now() });
   }
 
+  // 带定位链事件的统一上抛：{ type, chain, ts }（click 与 dblclick /
+  // contextmenu / dragstart / drop 同形）
+  function emitChainEvent(type, ev) {
+    var el = elementOf(ev);
+    if (!el) { return; }
+    emit({ type: type, chain: computeChain(el), ts: now() });
+  }
+
+  // 双击：落在勾选框 / 单选框 / 文件输入上不上抛（勾选态已由 toggle 代表）
+  function handleDblclick(ev) {
+    var el = elementOf(ev);
+    if (!el) { return; }
+    if (specialInput(el)) { return; }
+    emitChainEvent("dblclick", ev);
+  }
+
+  // 与 dblclick 同形、无需单独处理的三种带链事件（规则 10 / 11）——查表直通
+  var CHAIN_EVENT_TYPES = { contextmenu: true, dragstart: true, drop: true };
+
   // 测试钩子：jsdom 派发事件 isTrusted=false，经此绕过信任门直达分派核
   // （生产无消费者，字符串内代码不可树摇，零成本）
   function dispatchForTest(ev) {
@@ -303,9 +383,12 @@ export const CAPTURE_SCRIPT = `
     else if (ev.type === "input") { handleInput(ev); }
     else if (ev.type === "change") { handleChange(ev); }
     else if (ev.type === "keydown") { handleKeydown(ev); }
+    else if (ev.type === "dblclick") { handleDblclick(ev); }
+    else if (CHAIN_EVENT_TYPES[ev.type]) { emitChainEvent(ev.type, ev); }
+    else if (ev.type === "dragend") { emit({ type: "dragend", ts: now() }); }
   }
 
-  var CAPTURED_TYPES = ["click", "input", "change", "keydown"];
+  var CAPTURED_TYPES = ["click", "input", "change", "keydown", "dblclick", "contextmenu", "dragstart", "drop", "dragend"];
   for (var i = 0; i < CAPTURED_TYPES.length; i++) {
     document.addEventListener(
       CAPTURED_TYPES[i],

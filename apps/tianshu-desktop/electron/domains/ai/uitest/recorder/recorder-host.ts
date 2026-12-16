@@ -68,9 +68,9 @@
  * - 拾取（PA 批 5 全 frame）：startPick 无会话 throw（IPC 层须先
  *   recordStart）；pages() 空（browser 活但无标签）throw「无活动标签页」；
  *   对会话里全部 page 的全部已提交文档的 frame 求值脚本 pick——跳过从未
- *   提交文档的 frame（url() 为空串；对它 evaluate 会挂到 Playwright 的
- *   默认超时，见 hasCommittedDocument；全部 frame 都是这种时视同成功、窗
- *   照开）；逐 frame 落定，全部拒绝才抛首个原因——部分拒绝窗照开；求值
+ *   提交文档的 frame（url() 为空串；对它 evaluate 不自己返回，见
+ *   hasCommittedDocument；全部 frame 都是这种时视同成功、窗照开）；逐
+ *   frame 落定，全部拒绝才抛首个原因——部分拒绝窗照开；求值
  *   成功且世代未变才置活跃标记（防标记悬挂吞事件）；拾取活跃窗内
  *   （startPick 成功至 pick 载荷到达/cancelPick）丢弃非 pick 事件（Task 2
  *   审查消化项——脚本侧 keydown/input 未按 pickMode 门控，Enter 会漏入录制
@@ -729,12 +729,14 @@ function isMainFrame(source: BindingSource | undefined): boolean {
 }
 
 /** 已提交过文档的 frame 才有可求值的页面（PA 批 5 终审修复，2026-12-16）。
- *  真浏览器实测（控制器探针）：对从未提交过任何文档的 frame（初始导航一直
- *  没完成，url() 是空串）调 evaluate 会一直挂到 Playwright 的默认超时（30
- *  秒）；已提交过文档的 frame（about:blank 或真实页面）即使正在导航去一个
- *  永不应答的地址，evaluate 也在旧文档里即时返回。没有文档的 frame 没有可
- *  拾取的内容、注入脚本也装不进去——拾取求值跳过它们。不加逐次求值的
- *  超时：url() === "" 已精确圈出会挂的 frame */
+ *  真浏览器实测（Windows 版 chromium-1255）：对从未提交过任何文档的 frame
+ *  （初始导航一直没完成，url() 是空串）调 evaluate 不自己返回——控制器探针
+ *  报挂到 Playwright 的默认超时（30 秒），终审修复执行期 headed 复测 45 秒
+ *  仍不落定；已提交过文档的 frame（about:blank 或真实页面）即使正在导航去
+ *  一个永不应答的地址，url() 仍是旧文档的地址、evaluate 在旧文档里即时返回
+ *  （2–5ms）——url() === "" 因此精确圈出会挂的 frame。没有文档的 frame 没有
+ *  可拾取的内容、注入脚本也装不进去——拾取求值跳过它们。不加逐次求值的
+ *  超时 */
 function hasCommittedDocument(frame: Frame): boolean {
   return frame.url() !== "";
 }

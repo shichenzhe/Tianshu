@@ -257,7 +257,7 @@
  *   带 frames（路径在父文档里求，跨源可行）；⑤全 frame 拾取：先往录制页
  *   挂一个 src 指向「只接受连接、永不应答」服务的 iframe（初始导航永不
  *   提交的 frame——url 为空串；PA 批 5 终审修复），startPick 在 3 秒内返回
- *   （修复前它会被这个 frame 拖到 30 秒超时），主 frame、同源子 frame 与
+ *   （修复前它会被这个 frame 挂住不返回），主 frame、同源子 frame 与
  *   跨源子 frame 的 overlay 同入拾取态，同源子 frame 里拾取的结果带路径、
  *   定位链尾是被点元素、三个 frame 的 overlay 同退，拾取后再点主文档照常
  *   录成 click、拾取结果不增；⑥stop 收口五步全 act、statuses 末项 stopped、
@@ -5797,9 +5797,13 @@ const REC_R_LINK_PATHS = ["/rec-next", "/rec-actions"];
  *  间隔内的异 URL navigate 会被丢掉），人手翻页到再点链接不会这么快——
  *  E2E 补足这个间隔 */
 const REC_LINK_GAP_MS = 800;
-/** 路径 Q 的 startPick 耗时预算：页面上挂着不应答的 iframe 时，修复前会被
- *  拖到 Playwright 的 30 秒默认超时；跳过未提交文档的 frame 后应在毫秒级
- *  返回（上限不取更紧的值，免得吃机器负载） */
+/** 链接双击之后、stop 之前的静默等待：dblclick 的 binding 载荷比两声
+ *  navigate 晚几毫秒到宿主（真浏览器实测 1–10ms），早于它 stop 会把它关在
+ *  闸外——收口前留出的余量 */
+const REC_LINK_SETTLE_MS = 200;
+/** 路径 Q 的 startPick 限时：页面上挂着不应答的 iframe 时，修复前 startPick
+ *  会被未提交文档的 frame 挂住不返回；跳过这种 frame 后应在毫秒级返回（上限
+ *  不取更紧的值，免得吃机器负载）——超时即红，不陪它挂 */
 const REC_PICK_BUDGET_MS = 3_000;
 
 /** 路径 P / Q / R 夹具路由表（请求路径 → 页面；query 不参与匹配） */
@@ -7502,6 +7506,26 @@ async function waitForCondition(
   );
 }
 
+/** 限时等待（路径 Q 的拾取限时断言）：promise 在 limitMs 内不落定即红——
+ *  不陪它挂（真浏览器上对未提交文档的 frame 调 evaluate 不自己返回，修复前
+ *  startPick 会被它挂住） */
+function withinBudget(
+  promise: Promise<void>,
+  limitMs: number,
+  label: string,
+  what: string,
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(what)), limitMs);
+  });
+  return Promise.race([promise, timeout])
+    .finally(() => clearTimeout(timer))
+    .catch((cause: unknown) =>
+      fail(label, cause instanceof Error ? cause.message : String(cause)),
+    );
+}
+
 /** 深等断言（deepStrictEqual 不等转 fail——录制产物的结构比对三路共用） */
 function expectDeep(
   actual: unknown,
@@ -7962,8 +7986,8 @@ async function recQFrames(page: Page, label: string): Promise<Frame[]> {
 
 /** ⑤ 前置（钉宿主的「跳过从未提交文档的 frame」）：往录制页插一个 src 指向
  *  「只接受连接、永不应答」服务的 iframe——初始导航永不提交的 frame（url()
- *  为空串；对它 evaluate 会挂到 Playwright 的 30 秒默认超时，PA 批 5 终审
- *  修复起 startPick 跳过它） */
+ *  为空串；对它调 evaluate 不自己返回——PA 批 5 终审修复起 startPick 跳过
+ *  它） */
 async function recQHangIframe(page: Page, hangPort: number): Promise<void> {
   const label = "路径Q 挂着不应答的 iframe";
   await page.evaluate((port) => {
@@ -7981,22 +8005,19 @@ async function recQHangIframe(page: Page, hangPort: number): Promise<void> {
 }
 
 /** ⑤ 全 frame 拾取——进入：startPick 对会话里全部已提交文档的 frame 求值
- *  （挂着不应答的 iframe 被跳过——计时断言：修复前它会把 startPick 拖到
- *  Playwright 的 30 秒超时），主 frame、同源子 frame、跨源子 frame 的
- *  overlay 同入拾取态（display: block）；返回同源子 frame（下一步在它里面
- *  拾取） */
+ *  （挂着不应答的 iframe 被跳过——限时断言：修复前 startPick 会被这个 frame
+ *  挂住不返回，这里 3 秒内不返回即红、不陪它挂），主 frame、同源子 frame、
+ *  跨源子 frame 的 overlay 同入拾取态（display: block）；返回同源子 frame
+ *  （下一步在它里面拾取） */
 async function recQStartPickAll(page: Page, rig: RecorderRig): Promise<Frame> {
   const label = "路径Q 全 frame 拾取";
   const [main, inner, cross] = await recQFrames(page, label);
-  const startedAt = Date.now();
-  await rig.host.startPick("locator");
-  const elapsedMs = Date.now() - startedAt;
-  if (elapsedMs >= REC_PICK_BUDGET_MS) {
-    fail(
-      label,
-      `startPick 耗时 ${elapsedMs}ms（页面上挂着不应答的 iframe，期望 < ${REC_PICK_BUDGET_MS}ms）`,
-    );
-  }
+  await withinBudget(
+    rig.host.startPick("locator"),
+    REC_PICK_BUDGET_MS,
+    label,
+    `startPick 在 ${REC_PICK_BUDGET_MS}ms 内未返回（页面上挂着不应答的 iframe——未跳过未提交文档的 frame）`,
+  );
   await waitOverlays(
     [main, inner, cross],
     "block",
@@ -8223,6 +8244,11 @@ async function recRLinks(
   if (gap > 0) await page.waitForTimeout(gap);
   await page.dblclick("#lnk2");
   await expectRLinkGoto(sink, 11, originA, 1, "链接双击的 goto 步未上浮");
+  // 双击的 dblclick 载荷比两声 navigate 晚几毫秒才到宿主（真浏览器实测
+  // 1–10ms）：goto 一到就 stop 会把它关在闸外——等导航完成后再让步骤流静一
+  // 静，守卫缺失时多出的 act dblclick 步才会在收口的步数断言上现形
+  await page.waitForURL(`**${REC_R_LINK_PATHS[1]}`, { timeout: 5_000 });
+  await page.waitForTimeout(REC_LINK_SETTLE_MS);
 }
 
 /** 路径 R 的前九步（九种被录动作各一步）——主 frame 链接两步在其后 */

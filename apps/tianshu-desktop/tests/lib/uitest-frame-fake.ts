@@ -25,7 +25,7 @@ export interface FakeFrameSpec {
   /** 选择器 → 该 iframe 元素在父文档内的命中数（未登记的选择器记 0） */
   hits?: Record<string, number>;
   /** frame.url() 的回值：缺省 "about:blank"（已提交过文档的 frame）；空串 =
-   *  初始导航从未提交的 frame（真浏览器上对它调 evaluate 会挂到超时——录制
+   *  初始导航从未提交的 frame（真浏览器上对它调 evaluate 不自己返回——录制
    *  宿主的拾取求值跳过这种 frame） */
   url?: string;
 }

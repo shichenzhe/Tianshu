@@ -1825,7 +1825,7 @@ describe("RecorderHost 全 frame 拾取（PA 批 5）", () => {
     expect(child.evaluate).toHaveBeenLastCalledWith(CANCEL_EXPRESSION);
   });
 
-  it("从未提交文档的 frame（url() 为空串）不被求值：startPick 跳过它——对这种 frame 调 evaluate 会挂到 Playwright 的默认超时", async () => {
+  it("从未提交文档的 frame（url() 为空串）不被求值：startPick 跳过它——对这种 frame 调 evaluate 不自己返回（真浏览器实测）", async () => {
     const { host, worlds } = makeHarness();
     await host.start({});
     const pending = worlds[0].addFrame({ attrs: { id: "pending" }, url: "" });

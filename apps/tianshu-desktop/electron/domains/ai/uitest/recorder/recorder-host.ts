@@ -87,7 +87,13 @@
  *   currentCaseId() 供 IPC 广播闭包读取（recordStep/recordStatus 载荷
  *   「有则带」——空白拾取会话与已终结会话不带键）。
  */
-import type { Browser, BrowserContext, Frame, Page } from "playwright-core";
+import type {
+  Browser,
+  BrowserContext,
+  BrowserContextOptions,
+  Frame,
+  Page,
+} from "playwright-core";
 import type {
   FramePath,
   LocatorChain,
@@ -181,12 +187,27 @@ export type RecorderLaunchOpts = {
   headless: boolean;
 };
 
+/** start 入参（各字段的去向见文件头）：startUrl 安检、storageStatePath 与
+ *  locale 透传 newContext、caseId 会话记忆 */
+export interface RecorderStartOpts {
+  startUrl?: string;
+  storageStatePath?: string;
+  caseId?: number;
+  locale?: string;
+}
+
 /** 会话记录：context（含其全部标签）与其独属 browser 同生命周期（录制
  *  一会话一进程）；caseId 为 spec §3-5 的会话记忆（广播附带面） */
 interface RecorderSession {
   browser: RecorderBrowserLike;
   context: RecorderContextLike;
   caseId?: number;
+}
+
+/** 打开录制上下文的产物（挂 session 用） */
+interface OpenedRecorder {
+  browser: RecorderBrowserLike;
+  context: RecorderContextLike;
 }
 
 export interface RecorderHostDeps {
@@ -279,78 +300,108 @@ export class RecorderHost {
    * context.exposeBinding → context.addInitScript → goto（仍走首 page）。
    * 任一环失败清理已开资源并 onStatus("failed") 后原样上抛。
    */
-  start(
-    o: {
-      startUrl?: string;
-      storageStatePath?: string;
-      caseId?: number;
-      locale?: string;
-    } = {},
-  ): Promise<void> {
+  start(o: RecorderStartOpts = {}): Promise<void> {
     this.startPromise ??= this.startSession(o).finally(() => {
       this.startPromise = null;
     });
     return this.startPromise;
   }
 
-  private async startSession(o: {
-    startUrl?: string;
-    storageStatePath?: string;
-    caseId?: number;
-    locale?: string;
-  }): Promise<void> {
+  /** 启动主体（次序见 start 注释）：停旧会话 → 会话态归零 → startUrl 安检
+   *  → 打开录制上下文 → 挂 session → onStatus("started")——session 只在
+   *  全程成功后挂上 */
+  private async startSession(o: RecorderStartOpts): Promise<void> {
     await this.stop();
     this.resetSessionState();
+    const startUrl = this.resolveStartUrl(o.startUrl);
+    const opened = await this.openRecorder(o, startUrl);
+    this.session = {
+      browser: opened.browser,
+      context: opened.context,
+      ...(o.caseId !== undefined ? { caseId: o.caseId } : {}),
+    };
+    this.deps.onStatus("started");
+  }
 
-    const startUrl = o.startUrl || "about:blank";
-    if (startUrl !== "about:blank") {
-      const rejection = assertUrl(startUrl);
-      if (rejection) {
-        this.deps.onStatus("failed", rejection);
-        throw new Error(`录制 startUrl 被拒: ${rejection}`);
-      }
+  /** startUrl 安检（先验后 launch）：缺省 about:blank 跳过校验（about:
+   *  协议过不了 http/https 门，属有意豁免）；被拒 → onStatus("failed") +
+   *  throw，浏览器不启动。返回实际要打开的地址 */
+  private resolveStartUrl(startUrl: string | undefined): string {
+    const url = startUrl || "about:blank";
+    if (url === "about:blank") return url;
+    const rejection = assertUrl(url);
+    if (rejection) {
+      this.deps.onStatus("failed", rejection);
+      throw new Error(`录制 startUrl 被拒: ${rejection}`);
     }
+    return url;
+  }
 
+  /** 打开录制上下文（已开资源逐级记下，失败收尾逐级回收）：launch →
+   *  newContext → newPage → 装配；任一环失败走失败收尾后原样上抛 */
+  private async openRecorder(
+    o: RecorderStartOpts,
+    startUrl: string,
+  ): Promise<OpenedRecorder> {
     let browser: RecorderBrowserLike | null = null;
     let context: RecorderContextLike | null = null;
     try {
       const launched = (browser = await this.deps.launch(
         await this.launchOpts(),
       ));
-      const ctx = (context = await launched.newContext({
-        ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
-        ...(o.locale ? { locale: o.locale } : {}),
-        viewport: CONTEXT_VIEWPORT,
-      }));
-      const opened = await ctx.newPage();
-      this.pageNumbers.set(opened, this.pageCounter);
-      this.pageCounter += 1;
-      // 关窗双信号：browser disconnected / context close（用户关全部标签/
-      // 浏览器退出）→ 视为 stop；关单个标签不再触发（多标签语义）。身份
-      // 守卫：主动清理/旧会话的迟到事件不双结算
-      launched.on("disconnected", () => this.onExternalGone(launched));
-      ctx.on("close", () => this.onExternalGone(ctx));
-      this.accepting = true;
-      await ctx.exposeBinding(BINDING_NAME, (source, payload) => {
-        this.ingest(source, payload);
-      });
-      await ctx.addInitScript(CAPTURE_SCRIPT);
-      await opened.goto(startUrl);
+      const ctx = (context = await launched.newContext(contextOptions(o)));
+      const page = await this.openFirstPage(ctx);
+      await this.assembleRecorder(launched, ctx, page, startUrl);
+      return { browser: launched, context: ctx };
     } catch (cause) {
-      this.endSession();
-      await closeAllQuietly(context, browser);
-      this.deps.onStatus(
-        "failed",
-        cause instanceof Error ? cause.message : String(cause),
-      );
+      await this.failStart(cause, context, browser);
       throw cause;
     }
-    this.session = {
-      browser: browser,
-      context: context,
-      ...(o.caseId !== undefined ? { caseId: o.caseId } : {}),
-    };
-    this.deps.onStatus("started");
+  }
+
+  /** 首标签：开 page 并登记会话内序号（首标签 0） */
+  private async openFirstPage(context: RecorderContextLike): Promise<Page> {
+    const page = await context.newPage();
+    this.pageNumbers.set(page, this.pageCounter);
+    this.pageCounter += 1;
+    return page;
+  }
+
+  /** 装配：关窗双信号监听 → 开闸 → exposeBinding（先）→ addInitScript
+   *  （后——硬契约见文件头）→ goto（仍走首 page） */
+  private async assembleRecorder(
+    browser: RecorderBrowserLike,
+    context: RecorderContextLike,
+    page: Page,
+    startUrl: string,
+  ): Promise<void> {
+    // 关窗双信号：browser disconnected / context close（用户关全部标签/
+    // 浏览器退出）→ 视为 stop；关单个标签不再触发（多标签语义）。身份
+    // 守卫：主动清理/旧会话的迟到事件不双结算
+    browser.on("disconnected", () => this.onExternalGone(browser));
+    context.on("close", () => this.onExternalGone(context));
+    this.accepting = true;
+    await context.exposeBinding(BINDING_NAME, (source, payload) => {
+      this.ingest(source, payload);
+    });
+    await context.addInitScript(CAPTURE_SCRIPT);
+    await page.goto(startUrl);
+  }
+
+  /** 启动失败收尾（内部态保持清零——session 只在全程成功后挂上）：会话
+   *  终结态 → 关已开资源（各吞错）→ onStatus("failed", 原因)；原样上抛由
+   *  调用方紧随其后完成 */
+  private async failStart(
+    cause: unknown,
+    context: RecorderContextLike | null,
+    browser: RecorderBrowserLike | null,
+  ): Promise<void> {
+    this.endSession();
+    await closeAllQuietly(context, browser);
+    this.deps.onStatus(
+      "failed",
+      cause instanceof Error ? cause.message : String(cause),
+    );
   }
 
   /** 停止录制会话（幂等）：清扣留定时器 → 冲刷未终结段与被扣留的 click
@@ -659,6 +710,16 @@ function allRejectedReason(
     return undefined;
   }
   return first.status === "rejected" ? first.reason : undefined;
+}
+
+/** newContext 入参：storageStatePath / locale 有则透传（空串不落键），显式
+ *  视口（CONTEXT_VIEWPORT 单源——录制/重放同视口） */
+function contextOptions(o: RecorderStartOpts): BrowserContextOptions {
+  return {
+    ...(o.storageStatePath ? { storageState: o.storageStatePath } : {}),
+    ...(o.locale ? { locale: o.locale } : {}),
+    viewport: CONTEXT_VIEWPORT,
+  };
 }
 
 /** 清理路径吞错：context/browser 逐个关（真实 playwright 关 browser 连带

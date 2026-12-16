@@ -90,6 +90,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 E2E 的汇总行打印在逐条列表之前，要计数用变量捕获；看哪些场景红用 `echo "$out" | grep -a '^  FAIL'`。vitest 路径过滤写错扩展名不报错、静默少跑文件——每次按文件数与条数核对结果。
 - 桌面 `tests/uitest` 全目录有已知红（Windows 环境基线）——验收只跑改动相关的测试文件；不跑全量 `npm test`、不重建 core dist、不跑 server E2E（本批不改 core 与 server）。
 - 每个任务收尾跑 `npm run typecheck` 与 `npm run lint`，均 0 错误。
+- **预检勘正（2026-12-16，正文已同步改过）**：Task 3 的帧替身不另造，复用批 3 的 `tests/lib/uitest-frame-fake.ts`（`makeFrameWorld`），只给它补 `evaluate` 与 `addFrame` 两样——否则测试树里会有第二份驱动 `framePathOf` 的假 frame；Task 4 补「每个动作后等步骤到齐、`stop` 之后断言」（会话终结后迟到的 binding 载荷会被丢弃）。
 
 ---
 
@@ -356,6 +357,7 @@ git commit -m "feat(uitest): PA 批5 Task 2——注入脚本：载荷分流、�
 
 **Files:**
 - Modify: `apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts`
+- Modify: `apps/tianshu-desktop/tests/lib/uitest-frame-fake.ts`（只增：每个 frame 带 `evaluate`、`FakeFrameWorld.addFrame`）
 - Test: `apps/tianshu-desktop/tests/uitest/recorder-host.test.ts`（43 → 61 条：新增 19、两条拾取用例并成一条；另有 10 条既有用例按扣留窗语义调整断言）
 
 **Interfaces:**
@@ -396,62 +398,18 @@ private releaseHold(): void
 
 - [ ] **Step 1: 改测试替身与既有用例，再写失败测试**
 
-替身：`PageMock` 去掉 `evaluate`，加 `mainFrame()` 与 `frames()`；新增 `FrameMock` 与两个助手（子 frame 驱动**真实的** `framePathOf`——路径折算在「父文档」里数 iframe 候选）：
+替身：帧一律用批 3 的替身页助手 `tests/lib/uitest-frame-fake.ts` 的 `makeFrameWorld`（它造的假 frame 驱动**真实的** `framePathOf`），不另造一套——本任务给这个助手补两样（只增不改；既有消费方 `uitest-frame.test.ts`、`uitest-tools.test.ts` 不受影响）：
 
 ```ts
-/** mock frame：evaluate 供拾取表达式；parentFrame / children / frameElement /
- *  locator 驱动真实的 framePathOf */
-interface FrameMock {
-  frameId: string;
-  evaluate: ReturnType<typeof vi.fn>;
-  parentFrame: () => FrameMock | null;
-  children: FrameMock[];
-  frameElement: ReturnType<typeof vi.fn>;
-  locator: (selector: string) => { count: () => Promise<number> };
+export interface FakeFrameWorld {
+  // 既有字段（page / main / frames / probes / mainProbes）不动；新增：
+  /** 追加一个子 frame（parent / attrs / hits 等剧本同构造入参），返回它 */
+  addFrame(spec: FakeFrameSpec): Frame;
 }
-interface PageMock {
-  goto: ReturnType<typeof vi.fn>;
-  close: ReturnType<typeof vi.fn>;
-  mainFrame: () => FrameMock;
-  frames: () => FrameMock[];
-}
-
-/** frameElement() 的句柄：对 readFrameAttributes 给出带该 id 的假 iframe 元素 */
-function fakeFrameHandle(id: string) {
-  return {
-    evaluate: vi.fn(async (read: (node: unknown) => unknown) =>
-      read({
-        tagName: "IFRAME", id, parentElement: null,
-        previousElementSibling: null, nextElementSibling: null,
-        getAttribute: () => null,
-      }),
-    ),
-    dispose: vi.fn(async () => {}),
-  };
-}
-
-/** 造一个 frame：parent 给 null 是主 frame；给了父 frame 则挂进去，并让
- *  父 frame 的 locator 对已挂子 frame 的 #id 返回 1（候选唯一） */
-function makeFrame(id: string, parent: FrameMock | null): FrameMock {
-  const frame: FrameMock = {
-    frameId: id,
-    evaluate: vi.fn(async () => undefined),
-    parentFrame: () => parent,
-    children: [],
-    frameElement: vi.fn(async () => fakeFrameHandle(id)),
-    locator: () => ({ count: async () => 0 }),
-  };
-  if (!parent) return frame;
-  parent.children.push(frame);
-  parent.locator = (selector) => ({
-    count: async () =>
-      parent.children.some((child) => selector === `#${child.frameId}`) ? 1 : 0,
-  });
-  return frame;
-}
+// 每个 frame（含主 frame）带 evaluate: vi.fn(async () => undefined)——拾取表达式的求值面
 ```
 
-`makeBrowserMock` 里每个 page 造一个 `makeFrame("main", null)`，`mainFrame()` 返回它、`frames()` 返回 `[主 frame, ...主 frame.children]`；子 frame 用 `makeFrame("rec-frame", pages[0].mainFrame())` 挂（`page.mainFrame()` 的返回值以 `as unknown as FrameMock` 之类的断言取用，以类型核查的结果为准）。`binderOf(context)` 的返回函数加第三个可选参 `frame`：`send(payload, page?, frame?)` → `handler({ page, frame }, payload)`。文件级 `beforeEach(() => vi.useFakeTimers())`、`afterEach(() => vi.useRealTimers())`。
+`PageMock` 去掉 `evaluate`，加 `mainFrame()` 与 `frames()`：`makeBrowserMock` 的每个 page 持一个 `makeFrameWorld([])`，`mainFrame: world.page.mainFrame`、`frames: world.page.frames`；`makeHarness()` 的返回值加 `worlds: FakeFrameWorld[]`（下标同 `pages`）。子 frame 用 `worlds[0].addFrame({ attrs: { id: "rec-frame" }, hits: { "#rec-frame": 1 } })` 挂（`hits` 登记该 iframe 元素在父文档里唯一命中的选择器）；要挂起求路径的用例把该 frame 的 `frameElement` 换成测试内可控的延迟 promise（`addFrame` 返回的是普通对象，可直接改写）。`binderOf(context)` 的返回函数加第三个可选参 `frame`：`send(payload, page?, frame?)` → `handler({ page, frame }, payload)`。文件级 `beforeEach(() => vi.useFakeTimers())`、`afterEach(() => vi.useRealTimers())`。
 
 既有用例的波及清单（按扣留窗语义改断言，用例意图不变）：
 
@@ -499,9 +457,9 @@ describe("RecorderHost 双击扣留窗（PA 批 5）", () => {
 
 | # | 用例名 | 断言要点 |
 |---|---|---|
-| 1 | 子 frame 的 click → 步骤带 frames；主 frame 的 click 不带 frames 键 | `makeFrame("rec-frame", pages[0].mainFrame())`；子 frame 的 click（`send(payload, pages[0], 子 frame)`）后推进微任务与 600ms → `frames: [[{ by: "css", selector: "#rec-frame" }]]`；主 frame 的 click → `"frames" in step` 为假 |
-| 2 | 嵌套两层：孙 frame 的 click → 两层路径 | `const inner = makeFrame("outer", 主 frame)`、`makeFrame("deep", inner)` → `frames` 深等 `[[#outer], [#deep]]` |
-| 3 | 求不出 frame 路径 → 按主 frame 落步，不丢步不抛 | 两态：子 frame 的 `frameElement` 的 `evaluate` 拒绝；父 frame 的 `locator` 对该 id 返回 0（候选不唯一）——都推出一条不带 `frames` 键的 click 步 |
+| 1 | 子 frame 的 click → 步骤带 frames；主 frame 的 click 不带 frames 键 | `worlds[0].addFrame({ attrs: { id: "rec-frame" }, hits: { "#rec-frame": 1 } })`；子 frame 的 click（`send(payload, pages[0], 子 frame)`）后推进微任务与 600ms → `frames: [[{ by: "css", selector: "#rec-frame" }]]`；主 frame 的 click → `"frames" in step` 为假 |
+| 2 | 嵌套两层：孙 frame 的 click → 两层路径 | `addFrame({ attrs: { id: "outer" }, hits: { "#outer": 1 } })`，再 `addFrame({ attrs: { id: "deep" }, hits: { "#deep": 1 }, parent: <outer 的下标> })` → `frames` 深等 `[[#outer], [#deep]]` |
+| 3 | 求不出 frame 路径 → 按主 frame 落步，不丢步不抛 | 两态：子 frame 的剧本带 `frameError`（`frameElement()` 抛错）；`hits` 不登记任何选择器（候选全不唯一）——都推出一条不带 `frames` 键的 click 步 |
 | 4 | 子 frame 的 navigate 丢弃（修 D5，宿主侧）：不产 goto、不打断 input 合并段 | 主 frame `input "a"` → 子 frame `navigate` → 主 frame `input "ab"` → `stop()` → 恰一步 `fill "ab"` |
 | 5 | toggle / filechange / dblclick / rightclick / dragstart+drop 载荷经宿主折成对应步 | 五种载荷依次上抛后 `stop()` → `onStep` 的动作序列 `["check", "upload", "dblclick", "rightclick", "drag"]` |
 | 6 | 两个子 frame 交错操作：步骤序 = 事件到达序 | 子 frame A 的 `frameElement` 挂起期间上抛子 frame B 的 click；放行后两条 click 步的顺序 = 到达序（A 先 B 后） |
@@ -548,12 +506,12 @@ Expected: 61 绿
 | `route` 对 `pick` 载荷不看 `pickActive` | 「窗已关的迟到 pick 丢弃」 |
 | `route` 给主 frame 事件也落 `frames: []` | 「主 frame 的 click 不带 frames 键」 |
 
-- [ ] **Step 6: 收尾**——`npm run typecheck && npm run lint` 均 0 错误；`npx vitest run tests/uitest/recorder-fold tests/uitest/capture-script tests/uitest/uitest-ipc` → 37 + 40 + 132 绿（`uitest-ipc` 只读 `PickResult` 类型，不受影响）。
+- [ ] **Step 6: 收尾**——`npm run typecheck && npm run lint` 均 0 错误；`npx vitest run tests/uitest/recorder-fold tests/uitest/capture-script tests/uitest/uitest-ipc tests/uitest/uitest-frame tests/uitest/uitest-tools` → 37 + 40 + 132 绿，后两个是替身页助手的既有消费方（条数不变即回归通过：`uitest-tools` 183，`uitest-frame` 取批前实测值）。
 
 - [ ] **Step 7: Commit**
 
 ```bash
-git add apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts apps/tianshu-desktop/tests/uitest/recorder-host.test.ts
+git add apps/tianshu-desktop/electron/domains/ai/uitest/recorder/recorder-host.ts apps/tianshu-desktop/tests/uitest/recorder-host.test.ts apps/tianshu-desktop/tests/lib/uitest-frame-fake.ts
 git commit -m "feat(uitest): PA 批5 Task 3——录制宿主：帧上下文、FIFO 保序、全 frame 拾取、双击扣留窗" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
 ```
 
@@ -651,7 +609,7 @@ pass(
 
 - [ ] **Step 4: 写路径 R**
 
-动作序列与断言（`workDir` 里写两个夹具文件 `rec-a.txt`、`rec-b.csv` 供 CDP 选文件——文件内容任意非空文本）：
+动作序列与断言（`workDir` 里写两个夹具文件 `rec-a.txt`、`rec-b.csv` 供 CDP 选文件——文件内容任意非空文本）。每个动作之后用 `waitForCondition` 等 `sink.steps` 增到对应条数再做下一个（单击经 600ms 扣留窗放行）；九步到齐后 `await host.stop()`，再断言——会话终结后迟到的 binding 载荷会被丢弃，`stop` 之前必须等最后一步到达：
 
 | 序 | 动作 | 期望产物 |
 |---|---|---|

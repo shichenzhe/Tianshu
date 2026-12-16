@@ -82,7 +82,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 `tests/uitest/*.ts` 单测不在 `npm run typecheck` 门内（台账 P3-3）——新增与改动的测试代码要类型干净，控制器在 SDD 工作区备一份一次性 tsconfig 核（`tsconfig.desktop-tests.json`，覆盖三份录制器单测与替身页助手；批前基线 11 条，全在 `recorder-host.test.ts` 的替身与断言上——Task 3 重写这些替身时顺手写干净，目标 0 条）；实现者至少保证 `npm run lint` 0 错误。
 - 桌面 E2E 脚本在 `npm run typecheck` 的第三段（`tsconfig.e2e.json`）里过 tsc——**E2E 片段必须类型干净**。E2E 新函数每个不超过 20 行，按场景拆小函数。
 - **导入错误不算逐条红**：既有测试文件因为新导入加载失败时，先落最小空壳（常量、函数签名）再跑一遍，逐条确认红绿后才写实现。
-- **每个任务对本任务新增的用例做一轮变异验证**（把对应的实现临时改错、确认用例会红，再改回）；E2E 两条新路径合并成一次变异跑。变异体不得进提交，结果写进报告。还原用反向 Edit，不要用 `git checkout -- <文件>` 或 `git restore`。
+- **每个任务对本任务新增的用例做一轮变异验证**（把对应的实现临时改错、确认用例会红，再改回）；E2E 两个变异各起一跑（见下一条）。变异体不得进提交，结果写进报告。还原用反向 Edit，不要用 `git checkout -- <文件>` 或 `git restore`。
 - E2E 的 `fail` 记一条即抛——变异跑「一跑一红」，要第二处红证得另起一跑。
 - **测试事实（PA 批 4c 实测）**：要用「未处理拒绝让 vitest 变红」钉某个 `.catch`，替身不能经 `vi.fn`（vitest 4 起 spy 会给自己返回的 thenable 挂落定处理器）——Task 3 的「`pickCancel` 求值失败不抛」里，那个拒绝的 `evaluate` 用不经 `vi.fn` 的真拒绝 promise。
 - 宿主单测里「推进微任务」统一用 `await Promise.resolve()`（或 `vi.advanceTimersByTimeAsync(0)`）——子 frame 事件经 promise 链入流，同步断言看不到它。
@@ -680,7 +680,7 @@ pass(
 Run: `out=$(npm run test:e2e:uitest 2>&1); code=$?; echo "exit=$code"; echo "$out" | grep -a -c '^  PASS'; echo "$out" | grep -a '^  FAIL'`
 Expected: `exit=0`、60 条 PASS、无 FAIL；`echo "$out" | grep -a -E '^  PASS (路径Q|路径R)'` 两行在列
 
-- [ ] **Step 7: 变异验证**（一次跑钉两处，改回后再跑一遍确认恢复 60 绿）
+- [ ] **Step 7: 变异验证**（`fail` 记一条即抛，其后的路径不再跑——两个变异各起一跑、各红一处；都改回后再跑一遍确认恢复 60 绿）
 
 | 变异 | 预期变红 |
 |---|---|

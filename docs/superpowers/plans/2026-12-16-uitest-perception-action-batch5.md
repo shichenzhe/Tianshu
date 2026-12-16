@@ -258,6 +258,8 @@ git commit -m "feat(uitest): PA 批5 Task 1——折叠纯函数：新事件态�
 
 - [ ] **Step 1: 写失败测试**——三个新 describe 块，9 条。文件头注释补新覆盖面。
 
+**jsdom 的一个坑（执行期实测，2026-12-16）**：对勾选框用既有的 `emitClick`（真实派发 + 钩子投递）会触发 jsdom 的激活行为——勾选框自己翻一次状态，并派出**受信**的 `input` / `change`，多出一条 `toggle`。所以下列用例里落在勾选框 / 单选框 / 文件输入 / label 上的 click 一律用只置 `target`、经钩子投递的助手 `clickViaHook(ns, el)`（`stubClick` 同形，事件类型 `click`），不走真实派发；`input` / `change` 照旧用 `dispatched(el, new Event(...))`（对不会触发激活行为的元素真实派发无副作用）。
+
 ```ts
 describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () => {
   const types = (send: ReturnType<typeof vi.fn>) =>
@@ -268,7 +270,7 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
     const send = vi.fn();
     const ns = boot({ send });
     const cb = document.getElementById("cb") as HTMLInputElement;
-    emitClick(ns, cb);
+    clickViaHook(ns, cb);
     ns.__emitForTest(dispatched(cb, new Event("input", { bubbles: true })));
     cb.checked = true;
     ns.__emitForTest(dispatched(cb, new Event("change", { bubbles: true })));
@@ -283,8 +285,8 @@ describe("勾选框 / 单选框 / 文件输入（PA 批 5 规则 8 / 12）", () 
     mountBody('<label for="cb" id="lbl">同意</label><input id="cb" type="checkbox" />');
     const send = vi.fn();
     const ns = boot({ send });
-    emitClick(ns, document.getElementById("lbl")!);
-    emitClick(ns, document.getElementById("cb")!);
+    clickViaHook(ns, document.getElementById("lbl")!);
+    clickViaHook(ns, document.getElementById("cb")!);
     expect(types(send)).toEqual(["click"]);
     expect((send.mock.calls[0][0] as { chain: LocatorChain }).chain).toEqual(
       ns.computeChain(document.getElementById("lbl")!),
@@ -305,7 +307,10 @@ describe("子 frame 的链接（PA 批 5 修 D5）", () => {
     childDoc.body.innerHTML = '<a id="n" href="about:blank">子框链接</a>';
     const link = childDoc.getElementById("n")!;
     const ns = child.__tianshuRec as RecNamespace;
-    ns.__emitForTest(dispatched(link, new iframe.contentWindow!.MouseEvent("click", { bubbles: true })));
+    const childWin = iframe.contentWindow!;
+    ns.__emitForTest(
+      dispatched(link, new childWin.MouseEvent("click", { bubbles: true })),
+    );
     expect(send).toHaveBeenCalledTimes(1);
     expect(send.mock.calls[0][0]).toMatchObject({ type: "click" });
   });
@@ -326,7 +331,7 @@ describe("子 frame 的链接（PA 批 5 修 D5）", () => {
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `cd apps/tianshu-desktop && npx vitest run tests/uitest/capture-script`
-Expected: 8 红 33 绿——「双击落在勾选框 / 文件输入上不上抛 dblclick」在实现前空洞成立（现款没有这个监听，自然不发），它的牙靠 Step 5 的变异证明；其余 8 条逐条断言失败
+Expected: 8 红 32 绿——「双击落在勾选框 / 文件输入上不上抛 dblclick」在实现前空洞成立（现款没有这个监听，自然不发），它的牙靠 Step 5 的变异证明；其余 8 条逐条断言失败
 
 - [ ] **Step 3: 实现 `capture-script.ts`**——脚本字符串里：加 `inputType(el)`、`isCheckInput(el)`、`isFileInput(el)`、`specialInput(el)`、`isTop()`、`fileNamesOf(el)`；`handleClick` 在拾取分支之后对 `specialInput(el)` 直接返回；`handleInput` 同；`handleChange` 分流；`handleClick` 的同源链接判定改 `isTop() ? sameOriginLink(el) : null`；加 `emitChainEvent(type, ev)`（带链事件的统一上抛）与 `handleDblclick(ev)`（落在 `specialInput` 上直接返回，否则 `emitChainEvent("dblclick", ev)`）；`dispatchForTest` 里 `dblclick` 接 `handleDblclick`，`contextmenu` / `dragstart` / `drop` 经一张 `CHAIN_EVENT_TYPES` 查表接 `emitChainEvent`，`dragend` 单列（上抛不带链的 `dragend`）。文件头注释的载荷清单同步改。
 

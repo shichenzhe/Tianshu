@@ -91,6 +91,7 @@ spec 暗示、但没有哪个任务的常规测试覆盖、最可能坑到使用
 - 桌面 `tests/uitest` 全目录有已知红（Windows 环境基线）——验收只跑改动相关的测试文件；不跑全量 `npm test`、不重建 core dist、不跑 server E2E（本批不改 core 与 server）。
 - 每个任务收尾跑 `npm run typecheck` 与 `npm run lint`，均 0 错误。
 - **预检勘正（2026-12-16，正文已同步改过）**：Task 3 的帧替身不另造，复用批 3 的 `tests/lib/uitest-frame-fake.ts`（`makeFrameWorld`），只给它补 `evaluate` 与 `addFrame` 两样——否则测试树里会有第二份驱动 `framePathOf` 的假 frame；Task 4 补「每个动作后等步骤到齐、`stop` 之后断言」（会话终结后迟到的 binding 载荷会被丢弃）。
+- **Task 1 实现期勘正（2026-12-16，正文已同步改过）**：`seal` 的事件形态补 `page?: number`（未改的宿主对事件统一做 `{ ...payload, page }` 的 enrich，没有这个可选键时 typecheck 报 1 条）；用例 14 甲的 `held` 预期写错（末事件是 input 时 `held` 恒为 1）；红绿预期按实测 16 红 21 绿。`RecorderEvent` 里四个字段相同的成员（`dblclick` / `contextmenu` / `dragstart` / `drop`）拆成四个成员写——合写形态下 `switch` 拿不到单态窄类型。
 
 ---
 
@@ -115,7 +116,7 @@ export type RecorderEvent =
   | { type: "filechange"; chain: LocatorChain; files: string[]; ts: number; page?: number; frames?: FramePath }
   | { type: "dblclick" | "contextmenu" | "dragstart" | "drop"; chain: LocatorChain; ts: number; page?: number; frames?: FramePath }
   | { type: "dragend"; ts: number; page?: number }
-  | { type: "seal"; ts: number }
+  | { type: "seal"; ts: number; page?: number }
   | { type: "navigate"; url: string; ts: number; page?: number };
 
 export const DEFAULT_LINK_NAV_MS = 500;
@@ -203,12 +204,12 @@ it("规则 12：filechange → act upload——每个文件名一个占位 { nam
 | 11 | 同链判定含 frames：同 page 同 chain 异 frames 的 input 不合并；dblclick 不回溯异 frames 的 click | 两段 fill；`click(frames: IN_FRAME), dblclick(不带)` → `[click, dblclick]` |
 | 12 | 规则 13：带 frames 的事件产物步带 frames；缺省或空数组的步不落键 | click（`frames: []`）、click、input、toggle、keydown、change 各带 `IN_FRAME` → `steps[0]` 无 `frames` 键，其余 `frames` 深等 `IN_FRAME` |
 | 13 | foldHoldingTail：末事件 input → held 1；末尾同链 click 连段 → 段长；异链 / 异 page / 异 frames / 其他事件截断；稳定流 0 | `[input, input]` → 1；`[click, click, click]` → 3；`[click A, click B]` → 1；`[click(page 0), click(page 1)]` → 1；`[input, click]` → 1；`[click, navigate]` → 0 |
-| 14 | seal 不产步，且终结 input 合并段与 click 连段 | 甲：`input "a", input "ab", seal, input "abc"` → `[fill "ab", fill "abc"]`、`held === 0`；乙：`click A@0, seal@300, click A@400` → `[click, click]`、`held === 1`（seal 之前的 click 不再与之后的连成一段） |
+| 14 | seal 不产步，且终结 input 合并段与 click 连段 | 甲：`input "a", input "ab", seal` → `[fill "ab"]`、`held === 0`；再追加 `input "abc"` → `[fill "ab", fill "abc"]`、`held === 1`（末事件是 input）；乙：`click A@0, seal@300, click A@400` → `[click, click]`、`held === 1`（seal 之前的 click 不再与之后的连成一段） |
 
 - [ ] **Step 2: 跑测试确认红**
 
 Run: `cd apps/tianshu-desktop && npx vitest run tests/uitest/recorder-fold`
-Expected: 15 红 22 绿——「取消的拖拽不产步；drop 之后待配对也清掉」的前半句在实现前空洞成立（现款不认新事件态，自然不产步），它的牙靠 Step 5 的变异证明；其余 15 条逐条断言失败，不是导入错误
+Expected: 16 红 21 绿——只有「源与 drop 的 frames 不同（跨 frame）不产步」在实现前空洞成立（现款不认新事件态，自然不产步），它的牙靠 Step 5 的变异证明；其余 16 条逐条断言失败，不是导入错误
 
 - [ ] **Step 3: 实现 `recorder-fold.ts`**——`foldRecordedSteps` 改为 `foldHoldingTail(events, opts).steps`；单趟循环里在既有的 `lastInput`、`navBuckets` 之外加两个尾部状态：末尾 click 连段（每项记 `ts / page / chain / frames`，与产物末尾的 click 步一一对应）与待配对的拖拽源。`actStep` 的动作参数类型放宽为 `ActAction`，可选地带 `value` 与 `frames`；`LastInput` 记 `frames` 供合并判定；`sameChain` 之外加 `sameFrames`（JSON 深等，缺省与空数组等价）。循环结束后算 `held`。
 

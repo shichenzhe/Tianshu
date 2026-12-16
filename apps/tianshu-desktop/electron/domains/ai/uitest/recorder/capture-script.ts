@@ -27,8 +27,9 @@
  * change（带选中项的 value）。勾选框 / 单选框 / 文件输入自身的 click /
  * input 与其上的 dblclick 不上抛；其余元素的 change 与 <select> 的 input
  * 不上抛（PA 批 5 补充修复——文本输入失焦的 change 会被 fold 规则 4 折成
- * 非法的 act select，<select> 的 input 会多录一步 act fill）。新增
- * dblclick / contextmenu / dragstart / drop（带链）与 dragend（不带链）。
+ * 非法的 act select；<select> 的 input 会多录一步回放必报错的非法
+ * act fill——fill 拒收 <select>）。新增 dblclick / contextmenu /
+ * dragstart / drop（带链）与 dragend（不带链）。
  * frames 由 host 侧 enrich、seal 由 host 追加，脚本不发；拾取结果 pick 态
  * 为 host 侧 binding 分拣，不进 fold 流。
  *
@@ -353,7 +354,8 @@ export const CAPTURE_SCRIPT = `
   // （checked 定动作）、文件输入 → filechange（只带文件名）、<select> →
   // change（选中项的 value）；其余元素的 change 不上抛（文本输入失焦的
   // change 会被规则 4 折成非法的 act select），<select> 的 input 也不上抛
-  // （会多录一步 act fill，见 handleInput）——PA 批 5 补充修复
+  // （会多录一步回放必报错的非法 act fill——fill 拒收 <select>，见
+  // handleInput）——PA 批 5 补充修复
   function handleChange(ev) {
     var el = elementOf(ev);
     if (!el) { return; }

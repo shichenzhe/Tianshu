@@ -8308,15 +8308,18 @@ function expectActionTails(
   expectDeep(tails, expectedTails, `${owner} 定位链尾`, shows(tails));
 }
 
+/** act 步里带 value 的那些 value，按步骤顺序 */
+const actValues = (steps: UitestStep[]): string[] =>
+  steps.flatMap((s) =>
+    s.kind === "act" && s.value !== undefined ? [s.value] : [],
+  );
+
 /** 前九步的动作序列与定位链尾逐项深等，且没有任何步带 value 键——整列没有
  *  fill / select：勾选框与文件输入的旧形态 fill "on" / select "C:\fakepath\…"
  *  一出现即红 */
 function expectRSequence(steps: UitestStep[]): void {
   expectActionTails(steps, REC_R_ACTIONS, REC_R_TAILS, "路径R");
-  const values = steps.flatMap((s) =>
-    s.kind === "act" && s.value !== undefined ? [s.value] : [],
-  );
-  expectDeep(values, [], "路径R value 键", shows(steps));
+  expectDeep(actValues(steps), [], "路径R value 键", shows(steps));
 }
 
 /** 拖拽步与上传步的部件：drag 的 to 链尾 #dst；upload 的 files 只留文件名
@@ -8428,10 +8431,7 @@ async function recSTextArea(page: Page, sink: RecorderSink): Promise<void> {
  *  act select / act fill 在这里现形） */
 function expectSSequence(steps: UitestStep[]): void {
   expectActionTails(steps, REC_S_ACTIONS, REC_S_TAILS, "路径S");
-  const values = steps.flatMap((s) =>
-    s.kind === "act" && s.value !== undefined ? [s.value] : [],
-  );
-  expectDeep(values, REC_S_VALUES, "路径S 带值步", shows(steps));
+  expectDeep(actValues(steps), REC_S_VALUES, "路径S 带值步", shows(steps));
   expectDeep(steps.length, REC_S_ACTIONS.length, "路径S 步数", shows(steps));
 }
 

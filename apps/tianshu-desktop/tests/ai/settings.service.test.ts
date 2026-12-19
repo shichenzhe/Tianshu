@@ -118,11 +118,17 @@ import {
   setGlobalDispatcher,
 } from "undici";
 import SettingsService from "../../electron/domains/app-settings/settings.service";
+import prisma from "../../electron/commons/prisma-client";
+import {
+  invalidateTranscriptEnabled,
+  sessionTranscripts,
+} from "../../electron/domains/ai/chat/session-transcript";
 
 /** 全局 setup（tests/setup.ts）设的隔离数据根：自定义根用例临时借用真实默认根路径语义，结束须还原 */
 const globalSetupRoot = process.env.TIANSHU_DATA_ROOT!;
 import {
   getAppOptionMap,
+  OPTION_NAMES,
   parseBoolOption,
   readSkillAutomationFlags,
   setAppOption,
@@ -895,5 +901,114 @@ describe("IPC 通道注册与 getAll/set", () => {
     expect(optionStub.create).toHaveBeenCalledTimes(1);
     // upsert 每次都先探测 updateMany：首次 count=0 落 create，二次命中走更新
     expect(optionStub.updateMany).toHaveBeenCalledTimes(2);
+  });
+});
+
+// F5（终审修复波）：会话记录开关的唯一生效链路——settings:set 写入
+// transcriptsEnabled 后失效门面读值缓存，下一次读取拿到新值。门面的能力
+// 探测需要 session / message 委托与 app.getVersion（本文件桩未带）：用例内
+// 临时补齐、结束还原，不动既有桩
+describe("会话记录开关：settings:set 写入 → 门面读值缓存失效", () => {
+  const SESSION_ID = 990001;
+  const transcriptFile = /transcripts[/\\]990001\.jsonl$/;
+
+  /** 临时补属性并登记原值（缺省记 undefined → 还原时删除） */
+  function patch(target: object, key: string, value: unknown): () => void {
+    const holder = target as Record<string, unknown>;
+    const original = holder[key];
+    holder[key] = value;
+    return () => {
+      if (original === undefined) {
+        delete holder[key];
+      } else {
+        holder[key] = original;
+      }
+    };
+  }
+
+  /** 门面能力探测所需委托：会话在库、无消息（同步只建 meta 行） */
+  function armTranscriptFacade(): () => void {
+    const restoreSession = patch(prisma, "session", {
+      findUnique: async () => ({
+        id: SESSION_ID,
+        title: "开关用例",
+        workspaceId: null,
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      }),
+      findMany: async () => [],
+      findFirst: async () => null,
+    });
+    const restoreMessage = patch(prisma, "message", {
+      findMany: async () => [],
+    });
+    const restoreVersion = patch(
+      app,
+      "getVersion",
+      vi.fn(() => "0.0.0-test"),
+    );
+    return () => {
+      restoreSession();
+      restoreMessage();
+      restoreVersion();
+    };
+  }
+
+  it("门面已缓存开 → handler 写 false → 下一次读取为关；写回 true → 再读到开", async () => {
+    const restore = armTranscriptFacade();
+    try {
+      new SettingsService();
+      optionRows.delete(OPTION_NAMES.transcriptsEnabled);
+      invalidateTranscriptEnabled();
+      // 缺省开：首次读取把开关值落入缓存
+      await expect(sessionTranscripts().sync(SESSION_ID)).resolves.toMatch(
+        transcriptFile,
+      );
+      // 经 IPC handler 写关（唯一生效链路）→ 缓存失效 → 下一次读取为关
+      await handlerOf("settings:set")(
+        undefined,
+        OPTION_NAMES.transcriptsEnabled,
+        "false",
+      );
+      expect(optionRows.get(OPTION_NAMES.transcriptsEnabled)).toBe("false");
+      await expect(sessionTranscripts().sync(SESSION_ID)).resolves.toBeNull();
+      // 反向：写回 true → 再读到开
+      await handlerOf("settings:set")(
+        undefined,
+        OPTION_NAMES.transcriptsEnabled,
+        "true",
+      );
+      await expect(sessionTranscripts().sync(SESSION_ID)).resolves.toMatch(
+        transcriptFile,
+      );
+    } finally {
+      restore();
+      invalidateTranscriptEnabled();
+    }
+  });
+
+  it("写无关设置项不丢开关缓存：门面读值不重查 option 表", async () => {
+    const restore = armTranscriptFacade();
+    try {
+      new SettingsService();
+      optionRows.delete(OPTION_NAMES.transcriptsEnabled);
+      invalidateTranscriptEnabled();
+      await sessionTranscripts().sync(SESSION_ID);
+      optionStub.findMany.mockClear();
+      await handlerOf("settings:set")(undefined, "theme", "dark");
+      await expect(sessionTranscripts().sync(SESSION_ID)).resolves.toMatch(
+        transcriptFile,
+      );
+      // 开关读值走缓存：仅 handler 自身的 upsert 探测（updateMany/create），无 option 读
+      expect(
+        optionStub.findMany.mock.calls.filter((call) =>
+          (
+            call[0] as { where: { name?: { in: string[] } } }
+          ).where.name?.in?.includes(OPTION_NAMES.transcriptsEnabled),
+        ),
+      ).toHaveLength(0);
+    } finally {
+      restore();
+      invalidateTranscriptEnabled();
+    }
   });
 });

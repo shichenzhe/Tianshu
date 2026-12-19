@@ -246,28 +246,40 @@ export interface ParsedTranscript {
   skipped: Array<{ line: number; reason: string }>;
 }
 
+/** 单行分类结果：记录 / 跳过原因 / 空行（不计入 skipped） */
+type LineOutcome =
+  | { record: TranscriptLine }
+  | { skip: "invalid-json" | "bad-envelope" }
+  | { empty: true };
+
+function classifyLine(raw: string): LineOutcome {
+  if (raw === "") {
+    return { empty: true };
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return { skip: "invalid-json" };
+  }
+  if (!isEnvelope(parsed)) {
+    return { skip: "bad-envelope" };
+  }
+  return { record: parsed as TranscriptLine };
+}
+
 /** 容错解析：空行跳过；坏 JSON / 缺信封行计入 skipped（1 基行号），不抛 */
 export function parseTranscriptText(text: string): ParsedTranscript {
   const records: TranscriptLine[] = [];
   const skipped: ParsedTranscript["skipped"] = [];
   const lines = text.split("\n");
   for (let i = 0; i < lines.length; i += 1) {
-    const raw = lines[i].trim();
-    if (raw === "") {
-      continue;
+    const outcome = classifyLine(lines[i].trim());
+    if ("skip" in outcome) {
+      skipped.push({ line: i + 1, reason: outcome.skip });
+    } else if ("record" in outcome) {
+      records.push(outcome.record);
     }
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(raw);
-    } catch {
-      skipped.push({ line: i + 1, reason: "invalid-json" });
-      continue;
-    }
-    if (!isEnvelope(parsed)) {
-      skipped.push({ line: i + 1, reason: "bad-envelope" });
-      continue;
-    }
-    records.push(parsed as TranscriptLine);
   }
   return { records, skipped };
 }

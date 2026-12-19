@@ -122,5 +122,10 @@ describe("session-transcript records", () => {
     expect(blocksToColumn(message({ blocks: null, blocksRaw: "oops" }))).toBe(
       "oops",
     );
+    expect(blocksToColumn(message({ blocks: null }))).toBe("[]");
+  });
+
+  it("parseTranscriptText：空文本返回空 records、零 skipped", () => {
+    expect(parseTranscriptText("")).toEqual({ records: [], skipped: [] });
   });
 });

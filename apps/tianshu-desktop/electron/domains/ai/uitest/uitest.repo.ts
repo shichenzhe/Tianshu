@@ -9,6 +9,10 @@
  * R69 只读强制（centralId 非空行拦截，先于任何写与基线清理——AI
  * save_case/自愈/录制覆盖等绕 UI 写径同拦）+ upsertCentralCache 拉取
  * 缓存行直写（不经 updateCase，否则自拦）+ detachCentral 恢复私有。
+ * DR 批1 Task 2（DR59/DR60）：用例三个「最近」字段（lastRunAt/lastRunId/
+ * lastRunStatus）只经裸 SQL 写（不刷新 updatedAt）——finishRun 单 run 写、
+ * recomputeLastRun 按剩余运行重算；createRun 落 datasetIndex/attempt，
+ * finishRun 落调用方算好的 failureCategory（启动清扫的遗留运行归 unknown）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -23,6 +27,7 @@ import {
   flakeSummaryOf,
   isEncryptedField,
   type FlakeSummary,
+  type UitestFailureHint,
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
@@ -238,7 +243,9 @@ export default class UitestRepo {
   }
 
   /** 开跑：初态 running，步骤快照随 run 落库（自愈/审计依据）；sessionId
-   * 可选（T8 裁定增补）——ai/heal 触发的会话溯源，replay 无会话缺省 null */
+   * 可选（T8 裁定增补）——ai/heal 触发的会话溯源，replay 无会话缺省 null。
+   * datasetIndex / attempt（DR60）：数据集第几组（从 1 起；无数据集不传
+   * 不落键）与第几次尝试（从 1 起，失败重试每轮加一）——有值才落键 */
   static async createRun(input: {
     caseId: number;
     /** schedule 为二期定时回归（automation 挂接）新增触发来源（列本身
@@ -246,6 +253,8 @@ export default class UitestRepo {
     triggerType: "replay" | "ai" | "heal" | "schedule";
     stepsSnapshotJson: string;
     sessionId?: number;
+    datasetIndex?: number;
+    attempt?: number;
   }): Promise<{ id: number }> {
     return prisma.testRun.create({
       data: {
@@ -255,6 +264,10 @@ export default class UitestRepo {
         ...(input.sessionId !== undefined
           ? { sessionId: input.sessionId }
           : {}),
+        ...(input.datasetIndex !== undefined
+          ? { datasetIndex: input.datasetIndex }
+          : {}),
+        ...(input.attempt !== undefined ? { attempt: input.attempt } : {}),
         status: "running",
       },
       select: { id: true },
@@ -292,8 +305,11 @@ export default class UitestRepo {
     });
   }
 
-  /** 收口：终态字段+finishedAt 落库，并同步用例 lastRunAt（spec §3 展示列
-   * 语义——最近一次完成运行；heal 判定走 lastRunOfCase 不依赖此列） */
+  /** 收口：终态字段+finishedAt 落库（error 缺省归一 null），并同步用例
+   * 三个「最近」字段（lastRunAt / lastRunId / lastRunStatus，DR59）。
+   * failureCategory（DR60）由调用方算好传入（failureCategoryOf）——未传
+   * 不落键，passed 运行恒无此键；最近结果的写入见 writeLastRun（heal
+   * 判定走 lastRunOfCase 不依赖这些列） */
   static async finishRun(
     runId: number,
     o: {
@@ -303,9 +319,10 @@ export default class UitestRepo {
       totalSteps: number;
       durationMs: number;
       error?: string;
+      failureCategory?: UitestFailureHint;
     },
   ): Promise<void> {
-    const run = await prisma.testRun.update({
+    await prisma.testRun.update({
       where: { id: runId },
       data: {
         status: o.status,
@@ -314,14 +331,38 @@ export default class UitestRepo {
         totalSteps: o.totalSteps,
         durationMs: o.durationMs,
         error: o.error ?? null,
+        ...(o.failureCategory !== undefined
+          ? { failureCategory: o.failureCategory }
+          : {}),
         finishedAt: new Date(),
       },
       select: { caseId: true },
     });
-    await prisma.testCase.update({
-      where: { id: run.caseId },
-      data: { lastRunAt: new Date() },
-    });
+    await UitestRepo.writeLastRun(runId, o.status);
+  }
+
+  /** 用例「最近结果」三字段的单 run 写入（finishRun 收口后调，DR59）：
+   *  lastRunAt 语义不变——最近一次完成运行（spec §3 展示列）。走裸 UPDATE
+   *  （$executeRawUnsafe 全参数化，touchCredentialUsed 先例；Date 参数经
+   *  adapter 序列化即 Prisma 原生 DateTime 存储形态）而非
+   *  prisma.testCase.update——后者连带 @updatedAt 翻新 updatedAt：列表
+   *  「最近编辑」序会被跑完的用例打乱，打开中的编辑器乐观锁误判 stale。
+   *  WHERE 带「lastRunId 为空或更小」——只在新运行 id 更大时写（按创建
+   *  序，与 lastRunOfCase 同口径），迟到的旧运行收口不覆盖更新的结果；
+   *  用例 id 经 testRun 行子查询解析（与终态 update 同一 runId） */
+  private static async writeLastRun(
+    runId: number,
+    status: "passed" | "failed" | "error",
+  ): Promise<void> {
+    await prisma.$executeRawUnsafe(
+      "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ? " +
+        "WHERE id = (SELECT caseId FROM testRun WHERE id = ?) AND (lastRunId IS NULL OR lastRunId < ?)",
+      new Date(),
+      runId,
+      status,
+      runId,
+      runId,
+    );
   }
 
   /** 运行历史：自增 id 即时间序（startedAt 无并列歧义），最新在前；
@@ -370,13 +411,44 @@ export default class UitestRepo {
   }
 
   /** 启动清扫（R12）：应用中断遗留的 running run 批量标 error（T9 装配
-   * 时调用）；返回受影响行数 */
+   * 时调用）；返回受影响行数。DR59/DR60：中断原因无从得知，遗留运行归
+   *  unknown；清扫改写了终态——随后对受影响用例（去重）重算三个「最近」
+   *  字段（v20 回填一留下的 lastRunStatus='running' 一并覆盖）。先查后标：
+   *  受影响用例取自标记前的查询（updateMany 不回行）；没有遗留运行时
+   *  不标不重算 */
   static async markOrphanRunsError(): Promise<number> {
+    const orphans = await prisma.testRun.findMany({
+      where: { status: "running" },
+      select: { caseId: true },
+    });
+    if (orphans.length === 0) return 0;
     const result = await prisma.testRun.updateMany({
       where: { status: "running" },
-      data: { status: "error", error: "应用中断" },
+      data: { status: "error", error: "应用中断", failureCategory: "unknown" },
     });
+    await UitestRepo.recomputeLastRun([
+      ...new Set(orphans.map((o) => o.caseId)),
+    ]);
     return result.count;
+  }
+
+  /** 重算用例三个「最近」字段（DR59）：本批由启动清扫调，批 2「清理旧
+   *  记录」复用——运行行被改写/删除后，按剩余运行里 id 最大的一条重算
+   *  （与 lastRunOfCase 同序）。lastRunAt 取该运行的完成时间，没有（清扫
+   *  出来的遗留运行没有 finishedAt）退到开始时间；一条运行都不剩时三个
+   *  子查询都是 NULL，字段被清空（最近运行不指向已删掉的运行）。裸 UPDATE
+   *  不走 prisma.testCase.update（@updatedAt 同 writeLastRun 口径）；id 全
+   *  部走绑定参数（占位符按个数生成，不拼值进 SQL）；空数组不发语句 */
+  static async recomputeLastRun(caseIds: number[]): Promise<void> {
+    if (caseIds.length === 0) return;
+    await prisma.$executeRawUnsafe(
+      "UPDATE testCase SET " +
+        "lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1), " +
+        "lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1), " +
+        "lastRunAt = (SELECT COALESCE(r.finishedAt, r.startedAt) FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1) " +
+        `WHERE id IN (${caseIds.map(() => "?").join(", ")})`,
+      ...caseIds,
+    );
   }
 
   /** EN15 批 6：用例抖动聚合（近 FLAKE_WINDOW 次终态，per-case take

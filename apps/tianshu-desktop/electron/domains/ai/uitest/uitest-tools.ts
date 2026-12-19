@@ -88,8 +88,10 @@
  *   Review Focus 3）；保存后 openEphemeral 独立 context 同步验证重放
  *   （runTestSteps + assertUrl 注入），步骤结果落库并回喂通过率/首
  *   失败（R10：更新模式且该用例最近 run failed → triggerType=heal）；
- *   验证 context 必 close（Review Focus 5）；createRun 后落库中断则
- *   run 就地 best-effort 收口 error（防悬挂 running——R12 只兜应用重启）；
+ *   finishRun 带失败归类 failureCategory（DR60——failureCategoryOf，与
+ *   replayCase 共用）；验证 context 必 close（Review Focus 5）；createRun
+ *   后落库中断则 run 就地 best-effort 收口 error（防悬挂 running——R12
+ *   只兜应用重启）；
  * - vault 写侧（三期 R34/R40/R41）：保存前导出活会话登录态
  *   （exportSessionStorageState）——空态跳过不铸；非空 sealSecret 入库，
  *   首存新铸（缺省名「<用例名>-<月日>」credentialName 可覆写）/更新
@@ -119,6 +121,7 @@ import {
   assertOmittedUploadsKept,
   backfillOmittedUploads,
   baselineFileName,
+  classifyUitestFailure,
   dialogMarkOf,
   dismissedDialogsSince,
   FRAME_PATH_MAX_DEPTH,
@@ -151,6 +154,7 @@ import {
   type StepOutcome,
   type UitestCaseConfig,
   type UitestDriver,
+  type UitestFailureHint,
   type UitestStep,
   type UitestUploadFile,
   type VisualContext,
@@ -682,6 +686,24 @@ export async function persistUitestOutcomes(
       ...(diffImageRelPath !== undefined ? { diffImageRelPath } : {}),
     });
   }
+}
+
+/**
+ * 失败归类（DR60）：replayCase（uitest-ipc）与 save_case 两处 finishRun
+ * 调用方共用——取运行级错误文本，没有就取第一个失败或异常步的结果文本，
+ * 交给 core classifyUitestFailure（七类词表）。通过的运行返回 undefined
+ * （repo 不落键）；两处都没有文本归 unknown（词表空串兜底）
+ */
+export function failureCategoryOf(
+  status: "passed" | "failed" | "error",
+  error: string | undefined,
+  outcomes: readonly StepOutcome[],
+): UitestFailureHint | undefined {
+  if (status === "passed") return undefined;
+  const firstBad = outcomes.find(
+    (o) => o.status === "failed" || o.status === "error",
+  );
+  return classifyUitestFailure(error ?? firstBad?.detail ?? "");
 }
 
 // —— zod 参数面 ————————————————————————————————————————————————
@@ -1983,6 +2005,12 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             0,
           ),
           ...(results.error !== undefined ? { error: results.error } : {}),
+          // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
+          failureCategory: failureCategoryOf(
+            results.status,
+            results.error,
+            results.outcomes,
+          ),
         });
         // 完成事件广播（P2 终审修 4）：照 replayCase 先例（uitest-ipc）
         // finishRun 落库后、返回前广播 {runId, caseId, status}——status
@@ -2058,6 +2086,11 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               totalSteps: steps.length,
               durationMs: 0,
               error: `落库中断: ${describeCause(cause)}`,
+              failureCategory: failureCategoryOf(
+                "error",
+                describeCause(cause),
+                [],
+              ),
             })
             .catch(() => {});
           // 中断面同推（P2 终审修 4，先例同款：通知面不分成败路径；

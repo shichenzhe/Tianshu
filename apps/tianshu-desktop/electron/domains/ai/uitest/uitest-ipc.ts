@@ -101,7 +101,11 @@ import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
-import { makeUitestTools, persistUitestOutcomes } from "./uitest-tools";
+import {
+  failureCategoryOf,
+  makeUitestTools,
+  persistUitestOutcomes,
+} from "./uitest-tools";
 import {
   resolveStorageState,
   CREDENTIAL_FIELD,
@@ -662,6 +666,11 @@ interface ReplayRunSummary {
  *  cfg.harReplay 开 → openEphemeral 注入 recordHarPath
  *  （uitest/har/<caseId>/<ts>.har，context close 落盘、写前 mkdirp），
  *  录制未落盘 Log.warn 留痕（close 链吞错的可观测面，不改 run 结论）。
+ *  DR 批1 Task 2（DR60）：每条 run 行随 createRun 落数据集序号
+ *  datasetIndex（datasets 展开时第几组、从 1 起；无数据集不落键）与尝试
+ *  序号 attempt（从 1 起，重试每轮加一）；finishRun 带失败归类
+ *  failureCategory——成功路径经 failureCategoryOf 按运行级错误文本（没有
+ *  则第一个失败/异常步的 detail）归类，中断收口按中断原因归类。
  *  无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
  *  重试、无注入键）。observe 面只对首个 run startScreencast——后续 run
  *  照发 runStarted/runFinished 帧不开 CDP 流（帧流绑 run 生命周期）。 */
@@ -718,14 +727,20 @@ export async function replayCase(
    *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
    *  一次（全新 run 行 + 全新 RUN_BUDGET_MS 预算）；基建面异常（登录态
    *  解析/openEphemeral/落库中断）best-effort 把当次 run 收口 error 后
-   *  原样上抛——由 replayCase 整体传播（与既有单 run 语义一致） */
+   *  原样上抛——由 replayCase 整体传播（与既有单 run 语义一致）。
+   *  datasetIndex / attempt（DR60）随 createRun 落列：数据集第几组（无
+   *  数据集 undefined 不落键）与第几次尝试（从 1 起） */
   const executeOnce = async (
-    datasetRow?: Record<string, string>,
+    datasetRow: Record<string, string> | undefined,
+    datasetIndex: number | undefined,
+    attempt: number,
   ): Promise<ReplayRunSummary> => {
     const run = await UitestRepo.createRun({
       caseId,
       triggerType: opts.triggerType ?? "replay",
       stepsSnapshotJson: row.stepsJson,
+      ...(datasetIndex !== undefined ? { datasetIndex } : {}),
+      attempt,
     });
     const runId = run.id;
     if (observe) {
@@ -867,6 +882,12 @@ export async function replayCase(
             0,
           ),
           ...(results.error !== undefined ? { error: results.error } : {}),
+          // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
+          failureCategory: failureCategoryOf(
+            results.status,
+            results.error,
+            results.outcomes,
+          ),
         });
         // 完成事件（三期 Task 1）：finishRun 落库后、返回前广播——status 与
         // 落库/返回值同源；与 observe 解耦（observe=false 也推）
@@ -924,6 +945,7 @@ export async function replayCase(
         totalSteps: steps.length,
         durationMs: 0,
         error: `重放中断: ${describeCause(cause)}`,
+        failureCategory: failureCategoryOf("error", describeCause(cause), []),
       }).catch(() => {});
       // 完成事件 error 面（三期 Task 1）：中断收口后同样广播（收口本身
       // best-effort 已吞错），通知面不区分成败路径
@@ -938,17 +960,20 @@ export async function replayCase(
   // EN5 外围组装：datasets 每行一 run（空/缺席 = 单 run 无 dataset 行）；
   // retry 仅 failed 触发（error/基建上抛不重试）；返回摘要取首个失败 run，
   // 无失败取首个（spec EN5 定案）。best! 安全：rows 至少一项、attempt 至少
-  // 执行一次，datasetResult 必非 null
-  const rows =
-    cfg?.datasets !== undefined && cfg.datasets.length > 0
-      ? cfg.datasets
-      : [undefined];
+  // 执行一次，datasetResult 必非 null。DR60：datasetIndex 只在 datasets
+  // 展开时有值（第几组，从 1 起），attempt 恒落（内层循环变量加一）
+  const datasetRows = cfg?.datasets;
+  const hasDatasets = datasetRows !== undefined && datasetRows.length > 0;
+  const rows: Array<Record<string, string> | undefined> = hasDatasets
+    ? datasetRows
+    : [undefined];
   const retry = cfg?.retryCount ?? 0;
   let best: ReplayRunSummary | null = null;
-  for (const datasetRow of rows) {
+  for (const [i, datasetRow] of rows.entries()) {
+    const datasetIndex = hasDatasets ? i + 1 : undefined;
     let datasetResult: ReplayRunSummary | null = null;
     for (let attempt = 0; attempt <= retry; attempt++) {
-      const r = await executeOnce(datasetRow);
+      const r = await executeOnce(datasetRow, datasetIndex, attempt + 1);
       // EN16 批 6（D-i 补值后）：failed 重试轮 error 已非空（摘要组装点
       // 回退失败步 detail），retry 前缀链对 failed 轮同样生效——留痕增强
       // 非回归（现款仅 error 轮带前缀）

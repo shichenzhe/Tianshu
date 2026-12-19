@@ -9,6 +9,10 @@
  * 工程版批 6（EN15）：flakeSummaries 近窗终态抖动聚合——per-case 查询
  * 形状（终态滤 running/take FLAKE_WINDOW）+ flakeSummaryOf 分桶套用
  * （flakeSummaryOf 语义穷举在 core flake-summary.test，此处钉查询接线）。
+ * DR 批1 Task 2（DR59/DR60）：finishRun 终态落库后经原生 SQL 写用例三个
+ * 「最近」字段（不再 update 用例行——不刷新 updatedAt；只在新运行 id 更大
+ * 时写）、createRun 落 datasetIndex/attempt、启动清扫标 error+unknown 后
+ * 重算受影响用例（recomputeLastRun）。
  */
 import {
   existsSync,
@@ -407,6 +411,29 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
     });
   });
 
+  it("createRun：datasetIndex / attempt 给了才落键", async () => {
+    prismaStub.testRun.create.mockResolvedValue({ id: 11 });
+    await UitestRepo.createRun({
+      caseId: 1,
+      triggerType: "replay",
+      stepsSnapshotJson: "[]",
+      datasetIndex: 2,
+      attempt: 1,
+    });
+    expect(prismaStub.testRun.create.mock.calls[0]![0].data).toMatchObject({
+      datasetIndex: 2,
+      attempt: 1,
+    });
+    await UitestRepo.createRun({
+      caseId: 1,
+      triggerType: "replay",
+      stepsSnapshotJson: "[]",
+    });
+    expect(prismaStub.testRun.create.mock.calls[1]![0].data).not.toHaveProperty(
+      "datasetIndex",
+    );
+  });
+
   it("recordStepResult：可选字段缺省归一 null、必填字段直传", async () => {
     prismaStub.testStepResult.create.mockResolvedValue({});
     await UitestRepo.recordStepResult(11, {
@@ -452,11 +479,10 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
     });
   });
 
-  it("finishRun：终态字段+finishedAt 落库（error 缺省 null），并同步用例 lastRunAt", async () => {
+  it("finishRun：终态字段落库后用原生 SQL 写用例三个「最近」字段，不再 update 用例行；只在新运行更新时写（DR59）", async () => {
     prismaStub.testRun.update.mockResolvedValue(
       makeRunRow({ id: 11, caseId: 1 }),
     );
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
     await UitestRepo.finishRun(11, {
       status: "failed",
       passedSteps: 2,
@@ -464,6 +490,7 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
       totalSteps: 3,
       durationMs: 4500,
       error: "步骤 3 断言失败",
+      failureCategory: "assertion",
     });
     expect(prismaStub.testRun.update).toHaveBeenCalledWith({
       where: { id: 11 },
@@ -474,15 +501,31 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
         totalSteps: 3,
         durationMs: 4500,
         error: "步骤 3 断言失败",
+        failureCategory: "assertion",
         finishedAt: expect.any(Date),
       },
       select: { caseId: true },
     });
-    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
-      where: { id: 1 },
-      data: { lastRunAt: expect.any(Date) },
-    });
-    // 全绿收口：error 缺省归一 null
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ?",
+      ),
+      expect.any(Date),
+      11,
+      "failed",
+      11,
+      11,
+    );
+    const sql = prismaStub.$executeRawUnsafe.mock.calls[0]![0] as string;
+    expect(sql).toContain("AND (lastRunId IS NULL OR lastRunId < ?)");
+    expect(sql).not.toContain("updatedAt");
+  });
+
+  it("finishRun：通过的运行不带 failureCategory 键", async () => {
+    prismaStub.testRun.update.mockResolvedValue(
+      makeRunRow({ id: 11, caseId: 1 }),
+    );
     await UitestRepo.finishRun(11, {
       status: "passed",
       passedSteps: 3,
@@ -490,10 +533,20 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
       totalSteps: 3,
       durationMs: 3000,
     });
-    expect(prismaStub.testRun.update).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ error: null }),
-      }),
+    const data = prismaStub.testRun.update.mock.calls[0]![0].data as Record<
+      string,
+      unknown
+    >;
+    expect("failureCategory" in data).toBe(false);
+    // 全绿收口：error 缺省归一 null
+    expect(data.error).toBeNull();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.any(Date),
+      11,
+      "passed",
+      11,
+      11,
     );
   });
 });
@@ -574,13 +627,51 @@ describe("运行查询", () => {
     await expect(UitestRepo.lastRunOfCase(9)).resolves.toBeNull();
   });
 
-  it("markOrphanRunsError：遗留 running 批量标 error('应用中断')，返回受影响行数（R12）", async () => {
-    prismaStub.testRun.updateMany.mockResolvedValue({ count: 2 });
-    await expect(UitestRepo.markOrphanRunsError()).resolves.toBe(2);
+  it("markOrphanRunsError：标 error 并归 unknown，随后重算受影响用例的三个「最近」字段", async () => {
+    prismaStub.testRun.findMany.mockResolvedValue([
+      { caseId: 1 },
+      { caseId: 5 },
+      { caseId: 1 },
+    ]);
+    prismaStub.testRun.updateMany.mockResolvedValue({ count: 3 });
+    expect(await UitestRepo.markOrphanRunsError()).toBe(3);
+    // 先查遗留运行（R12）——受影响用例取自查询结果
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
+      where: { status: "running" },
+      select: { caseId: true },
+    });
     expect(prismaStub.testRun.updateMany).toHaveBeenCalledWith({
       where: { status: "running" },
-      data: { status: "error", error: "应用中断" },
+      data: { status: "error", error: "应用中断", failureCategory: "unknown" },
     });
+    // caseId 去重后重算（1、5 各一次）
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "lastRunAt = (SELECT COALESCE(r.finishedAt, r.startedAt) FROM testRun r",
+      ),
+      1,
+      5,
+    );
+  });
+
+  it("markOrphanRunsError：没有遗留运行时不重算", async () => {
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    expect(await UitestRepo.markOrphanRunsError()).toBe(0);
+    expect(prismaStub.testRun.updateMany).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("recomputeLastRun：空数组直接返回", async () => {
+    await UitestRepo.recomputeLastRun([]);
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("recomputeLastRun：一条语句，占位符按 id 个数生成（id 走绑定参数不拼进 SQL）", async () => {
+    await UitestRepo.recomputeLastRun([1, 5]);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+    const [sql, ...ids] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
+    expect(sql).toContain("WHERE id IN (?, ?)");
+    expect(ids).toEqual([1, 5]);
   });
 
   it("flakeSummaries：per-case 精准查询——终态滤 running + startedAt 倒序 + take FLAKE_WINDOW(10) + 只取 status 列（工程版批 6 EN15）", async () => {

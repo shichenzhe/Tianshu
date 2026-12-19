@@ -78,6 +78,7 @@ import {
   toolResultText,
   UPLOAD_CONTENT_OMITTED,
   UPLOAD_MAX_FILES,
+  type StepOutcome,
   type UitestDriver,
   type UitestStep,
   type UitestUploadFile,
@@ -86,6 +87,7 @@ import { PNG } from "pngjs";
 import i18n from "../../src-react/i18n";
 import { UitestHost } from "../../electron/domains/ai/uitest/uitest-browser";
 import {
+  failureCategoryOf,
   makeUitestTools,
   persistUitestOutcomes,
 } from "../../electron/domains/ai/uitest/uitest-tools";
@@ -3577,6 +3579,47 @@ describe("persistUitestOutcomes occurrence 计数（EN3 平铺落表）", () => 
     );
     // 平铺行本身照常逐条落库（无 (runId, stepIndex) 唯一约束）
     expect(repo.recordStepResult).toHaveBeenCalledTimes(3);
+  });
+});
+
+// DR 批1 Task 2（DR60）：replayCase 与 save_case 两处 finishRun 调用方共用
+// 的失败归类——运行级错误文本优先，没有取第一个失败或异常步的结果文本，
+// 交 core 词表（classifyUitestFailure）；通过的运行 → undefined（repo 不落
+// 键）；两处都没有文本归 unknown。测试串取 core 词表里确定命中的原文。
+describe("failureCategoryOf（DR60）", () => {
+  const failed = {
+    index: 1,
+    kind: "expect",
+    status: "failed",
+    durationMs: 10,
+    detail: "断言失败：期望 5 实际 3",
+  } as StepOutcome;
+
+  it("通过的运行 → undefined", () => {
+    expect(failureCategoryOf("passed", undefined, [failed])).toBeUndefined();
+  });
+
+  it("有运行级错误文本时以它为准", () => {
+    expect(
+      failureCategoryOf(
+        "error",
+        "Timeout 30000ms exceeded waiting for locator",
+        [],
+      ),
+    ).toBe("timeout");
+  });
+
+  it("没有运行级错误时取第一个失败或异常步的 detail", () => {
+    expect(
+      failureCategoryOf("failed", undefined, [
+        { ...failed, index: 0, status: "passed" },
+        failed,
+      ]),
+    ).toBe("assertion");
+  });
+
+  it("两处都没有 → unknown", () => {
+    expect(failureCategoryOf("failed", undefined, [])).toBe("unknown");
   });
 });
 

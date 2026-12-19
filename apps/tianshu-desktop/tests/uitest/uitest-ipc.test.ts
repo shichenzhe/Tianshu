@@ -785,7 +785,6 @@ function stubHappyPath() {
   prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
   prismaStub.testRun.create.mockResolvedValue({ id: 9 });
   prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
   // 落库中断用例的 mockRejectedValue 会跨用例残留（clearAllMocks 只清
   // calls 不清实现）——桩内统一还原健康实现，返回值 persist 不消费
   prismaStub.testStepResult.create.mockResolvedValue(undefined);
@@ -821,6 +820,8 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
         caseId: 5,
         triggerType: "replay",
         stepsSnapshotJson: '[{"kind":"goto","url":"/"}]',
+        // DR60：无数据集不落 datasetIndex，attempt 恒为 1
+        attempt: 1,
         status: "running",
       },
       select: { id: true },
@@ -843,11 +844,19 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
       }),
       select: { caseId: true },
     });
-    // finishRun 同步 lastRunAt
-    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
-      where: { id: 5 },
-      data: { lastRunAt: expect.any(Date) },
-    });
+    // finishRun 同步用例三个「最近」字段——原生 SQL 写（不再 update 用例
+    // 行，不刷新 updatedAt，DR59）
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ?",
+      ),
+      expect.any(Date),
+      9,
+      "passed",
+      9,
+      9,
+    );
     // 验证 context 必收口
     expect(close).toHaveBeenCalledTimes(1);
   });
@@ -944,6 +953,15 @@ describe("replayCase 参数化 triggerType（automation 复用）", () => {
   });
 });
 
+/** 是否发出过凭据 lastUsedAt 的裸更新（「不 touch」断言的依据）：DR59 起
+ *  finishRun 也走 $executeRawUnsafe 写用例最近结果三字段，不能再断言整个
+ *  通道零调用——只看有没有 credentialRecord 的语句 */
+function touchedCredential(): boolean {
+  return prismaStub.$executeRawUnsafe.mock.calls.some((c) =>
+    String(c[0]).includes("credentialRecord"),
+  );
+}
+
 /** 重放读侧登录态（三期 T4，R40 一期欠账补建）：用例行 credentialId ??
  *  storageStateRelPath 两源回落——vault 解封→数据根临时文件→finally 删
  *  →touch；解封失败/凭据缺失 → run 收口 error 拒绝匿名照跑（四期对齐
@@ -991,7 +1009,6 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     const cap = stubEphemeralCapture();
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
 
     await replayCase(UID, 5);
 
@@ -1054,7 +1071,8 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     ).toContain("凭据不可用");
     // 解析失败先于浏览器启动——匿名照跑面彻底关闭
     expect(hostMock.openEphemeral).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    // 不 touch：中断收口的 finishRun 照写用例最近结果（DR59），凭据表零写入
+    expect(touchedCredential()).toBe(false);
   });
 
   it("credentialId 指向他人/缺失凭据（repo null）→ 同款 error 收口拒绝匿名照跑", async () => {
@@ -1069,7 +1087,7 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     await expect(replayCase(UID, 5)).rejects.toThrow("凭据不可用");
 
     expect(hostMock.openEphemeral).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(touchedCredential()).toBe(false);
   });
 
   it("无 credentialId 走 relPath 直读（数据根 join），不解封不 touch 不落临时文件", async () => {
@@ -1093,7 +1111,7 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
       ),
     });
     expect(secretFieldMock.openSecret).not.toHaveBeenCalled();
-    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(touchedCredential()).toBe(false);
     expect(close).toHaveBeenCalledTimes(1);
   });
 
@@ -1119,7 +1137,6 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
     const cap = stubEphemeralCapture();
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
 
     await replayCase(UID, 5, { triggerType: "schedule", observe: false });
 
@@ -1420,7 +1437,6 @@ describe("replayCase 视觉 ctx 全链（三期 Task 6，R25/R27）", () => {
     prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ stepsJson }));
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
     prismaStub.testStepResult.create.mockResolvedValue(undefined);
   }
 
@@ -2361,7 +2377,6 @@ function stubRuns(
   prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow(caseRow));
   prismaStub.testRun.create.mockReset().mockResolvedValue({ id: 99 });
   prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-  prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
   prismaStub.testStepResult.create.mockResolvedValue(undefined);
   hostMock.openEphemeral.mockReset().mockImplementation(async () => ({
     page: makeFakePage(),
@@ -2525,6 +2540,47 @@ describe("replayCase 工程版参数化（Task 11：EN2 vars/EN5 datasets·retry
     expect(prismaStub.testRun.create).toHaveBeenCalledTimes(3);
     // 每个 attempt 的 run 行都 finishRun 收口（无悬挂 running）
     expect(prismaStub.testRun.update).toHaveBeenCalledTimes(3);
+  });
+
+  // DR 批1 Task 2（DR60）：失败归类与数据集/重试序号随 run 行落列——
+  // failureCategory 由 replayCase 算好传给 finishRun；datasetIndex /
+  // attempt 在 createRun 时写入
+  it("失败归类落库：失败步 detail 含超时文案 → finishRun 收到 failureCategory: timeout", async () => {
+    const { pages } = stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9, gotoRejects: true },
+    ]);
+    pages[0]!.goto.mockRejectedValue(new Error("Timeout 30000ms exceeded"));
+    await replayCase(UID, 5);
+    expect(
+      prismaStub.testRun.update.mock.calls[0]![0].data.failureCategory,
+    ).toBe("timeout");
+  });
+
+  it("datasetIndex / attempt 落列：两组数据集、第二组首跑失败重试通过 → 三条运行依次 1/1、2/1、2/2", async () => {
+    stubRuns(
+      {
+        stepsJson: '[{"kind":"goto","url":"/${u}"}]',
+        configJson: JSON.stringify({
+          datasets: [{ u: "alice" }, { u: "bob" }],
+          retryCount: 1,
+        }),
+      },
+      [{ id: 9 }, { id: 10, gotoRejects: true }, { id: 11 }],
+    );
+    await replayCase(UID, 5);
+    expect(prismaStub.testRun.create.mock.calls.map((c) => c[0].data)).toEqual([
+      expect.objectContaining({ datasetIndex: 1, attempt: 1 }),
+      expect.objectContaining({ datasetIndex: 2, attempt: 1 }),
+      expect.objectContaining({ datasetIndex: 2, attempt: 2 }),
+    ]);
+  });
+
+  it("没有数据集：datasetIndex 不落键，attempt 恒为 1", async () => {
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [{ id: 9 }]);
+    await replayCase(UID, 5);
+    const data = prismaStub.testRun.create.mock.calls[0]![0].data;
+    expect(data).toMatchObject({ attempt: 1 });
+    expect(data).not.toHaveProperty("datasetIndex");
   });
 
   it("error 状态不重试（视觉设施故障=error：单次尝试即收口）", async () => {
@@ -2835,13 +2891,22 @@ describe("replayCase 网络执行面（工程版批 2 Task 5：EN7 netMocks/EN8 
     const harPattern = route.mock.calls[1][0] as RegExp;
     expect(cfgPattern.test("https://api.example.com/v1/users")).toBe(true);
     expect(harPattern.test("https://cdn.example.com/lib.js")).toBe(true);
-    // 临时注入不落库（configJson 不写回——finishRun 对用例行的既有更新
-    // 仅 lastRunAt 一项）
-    const caseUpdate = prismaStub.testCase.update.mock.calls[0][0] as {
-      data: Record<string, unknown>;
-    };
-    expect(caseUpdate.data.configJson).toBeUndefined();
-    expect(Object.keys(caseUpdate.data)).toEqual(["lastRunAt"]);
+    // 临时注入不落库（configJson 不写回——finishRun 不再 update 用例行，
+    // 最近结果三字段经原生 SQL 写入，DR59；语句只写这三列）
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ?",
+      ),
+      expect.any(Date),
+      9,
+      "passed",
+      9,
+      9,
+    );
+    const lastRunSql = String(prismaStub.$executeRawUnsafe.mock.calls[0]![0]);
+    expect(lastRunSql).not.toContain("configJson");
+    expect(lastRunSql).not.toContain("updatedAt");
   });
 
   it("无 config/无 harReplayPath → 逐行为零变化（openEphemeral 无 recordHar 键、opts 无 netMocks 键）", async () => {
@@ -2996,7 +3061,6 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
     );
     prismaStub.testRun.create.mockResolvedValue({ id: 9 });
     prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
     prismaStub.testStepResult.create.mockResolvedValue(undefined);
     hostMock.openEphemeral.mockResolvedValue({
       page,

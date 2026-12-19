@@ -9,7 +9,8 @@
  *   列表里的数（UNCHOSEN）表示「还没选」——值不在列表里时它显示占位。
  * - 确认调 caseSetFolder（选「未分组」传 folderId: null），成功提示
  *   folder.toastMoved（带实际更新数）并失效 ["uitest","cases"]（不带
- *   workspaceId 的前缀键，新旧列表查询都命中），关对话框。
+ *   workspaceId 的前缀键，新旧列表查询都命中），调 onMoved（批量条借此清空
+ *   已选；行菜单不用），关对话框。
  * - 失败在对话框内统一 toast.error(mapIpcError(e)) 且不关；提交进行中两个
  *   按钮都禁用，防重复提交、防提交到一半关掉。
  * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开都是
@@ -38,6 +39,9 @@ export interface MoveToDialogProps {
   folders: UitestFolderRow[];
   /** 要移动的用例 id（行菜单给一个；批量条给选中的多个） */
   caseIds: number[];
+  /** 移动成功之后（批量条借此清空已选——移走的行可能已不在当前目录范围
+   *  里）；行菜单不用 */
+  onMoved?: () => void;
 }
 
 /** 「还没选」在 FolderSelect 里的值：目录 id 恒为正数，-1 不在列表里 → 占位 */
@@ -49,6 +53,7 @@ export function MoveToDialog({
   workspaceId,
   folders,
   caseIds,
+  onMoved,
 }: MoveToDialogProps) {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -64,6 +69,7 @@ export function MoveToDialog({
           workspaceId={workspaceId}
           folders={folders}
           caseIds={caseIds}
+          onMoved={onMoved}
           onDone={() => onOpenChange(false)}
         />
       </DialogContent>
@@ -75,6 +81,8 @@ interface MoveToFormProps {
   workspaceId: number;
   folders: UitestFolderRow[];
   caseIds: number[];
+  /** 移动成功之后 */
+  onMoved?: () => void;
   /** 关闭对话框（取消，或提交成功后） */
   onDone: () => void;
 }
@@ -84,6 +92,7 @@ function MoveToForm({
   workspaceId,
   folders,
   caseIds,
+  onMoved,
   onDone,
 }: MoveToFormProps) {
   const { t } = useTranslation(["uitest"]);
@@ -104,6 +113,7 @@ function MoveToForm({
       });
       toast.success(t("uitest:folder.toastMoved", { count: updated }));
       await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      onMoved?.();
       onDone();
     } catch (e) {
       toast.error(mapIpcError(e));

@@ -497,5 +497,26 @@
     "enable": "启用",
     "disable": "停用",
     "priority": "优先级…"
+  },
+  "batch": {
+    "selected": "已选 {{count}} 项",
+    "run": "运行",
+    "moveTo": "移动到…",
+    "priority": "优先级…",
+    "enable": "启用",
+    "disable": "停用",
+    "delete": "删除",
+    "clear": "取消选择",
+    "skippedTeam": "已跳过 {{count}} 个团队只读用例",
+    "limit": "单次最多操作 500 个用例",
+    "progress": "{{index}} / {{total}}：{{name}}",
+    "progressIndex": "{{index}} / {{total}}",
+    "stop": "停止",
+    "stopping": "正在停止…",
+    "stoppingHint": "将在当前用例跑完后停止",
+    "result": "{{total}} 个用例运行完：{{passed}} 个通过、{{failed}} 个失败、{{error}} 个异常",
+    "deleteTitle": "删除 {{count}} 个用例",
+    "deleteBody": "确定删除这 {{count}} 个用例？它们的全部运行历史将一并删除",
+    "toastDeleted": "已删除 {{count}} 个用例"
   }
 }

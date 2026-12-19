@@ -19,8 +19,9 @@
  *   credentialSkipped=团队凭据软删跳过对齐、否则已同步。发布成功后失效
  *   列表即得只读行（centralId 由主进程回填）。
  * - 复制与移动的对话框在页面那层：复制要全量行做源下拉，移动对话框批量条
- *   （Task 14）也要用——这里只回调 onDuplicate / onMove。携带对话框与优先级
- *   对话框只属于这一行，状态留在菜单里。「在团队区打开」跳团队分区
+ *   （Task 14）也要用——这里只回调 onDuplicate / onMove。携带对话框只属于
+ *   这一行，状态留在菜单里；优先级对话框是共享件（priority-dialog.tsx，
+ *   批量条也用），这里只持有开合状态。「在团队区打开」跳团队分区
  *   （TeamView 接 ?focus=）。删除走 useConfirm（list.deleteTitle /
  *   list.deleteBody，红色确定）。
  * - 改动了用例数据（启停、删除、发布、同步、运行、优先级）之后失效
@@ -28,7 +29,6 @@
  */
 import {
   useCallback,
-  useId,
   useState,
   type ReactElement,
   type ReactNode,
@@ -51,12 +51,6 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -73,8 +67,8 @@ import {
 import { PRIORITY_OPTIONS } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
 import { useConfirm } from "../confirm-dialog";
+import { PriorityDialog } from "./priority-dialog";
 import { PublishCarryDialog } from "./publish-carry-dialog";
-import { FormField, FormFooter, PrioritySelect } from "./selects";
 
 // —— 行级「运行」 ——
 
@@ -493,95 +487,12 @@ export function CaseRowMenu({
         />
       )}
       <PriorityDialog
-        row={row}
-        workspaceId={workspaceId}
         open={priorityOpen}
         onOpenChange={setPriorityOpen}
+        workspaceId={workspaceId}
+        caseIds={[row.id]}
+        initial={toPriority(row.priority)}
       />
     </>
-  );
-}
-
-// —— 「优先级…」对话框 ——
-
-/** 优先级对话框（DR18 的「优先级…」）：选「未设置 / P0–P3」后调
- *  caseSetPriority——目录与优先级走专用通道，团队只读行也能改（DR70） */
-function PriorityDialog({
-  row,
-  workspaceId,
-  open,
-  onOpenChange,
-}: {
-  row: UitestCaseRow;
-  workspaceId: number;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
-        <DialogHeader>
-          <DialogTitle>{t("uitest:priority.label")}</DialogTitle>
-        </DialogHeader>
-        {/* 关着就不挂载：每次打开的初值都是这一行现在的优先级 */}
-        <PriorityForm
-          row={row}
-          workspaceId={workspaceId}
-          onDone={() => onOpenChange(false)}
-        />
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** 表单的状态与提交：成功失效用例列表、关对话框；失败 toast 原因、不关 */
-function PriorityForm({
-  row,
-  workspaceId,
-  onDone,
-}: {
-  row: UitestCaseRow;
-  workspaceId: number;
-  onDone: () => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  const queryClient = useQueryClient();
-  const fieldId = useId();
-  const [priority, setPriority] = useState<UitestPriority | null>(() =>
-    toPriority(row.priority),
-  );
-  const [saving, setSaving] = useState(false);
-
-  async function handleSubmit() {
-    if (saving) return;
-    setSaving(true);
-    try {
-      await UitestApi.caseSetPriority({
-        workspaceId,
-        caseIds: [row.id],
-        priority,
-      });
-      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
-      onDone();
-    } catch (e) {
-      toast.error(mapIpcError(e));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <div className="space-y-4">
-      <FormField id={fieldId} label={t("uitest:priority.label")}>
-        <PrioritySelect id={fieldId} value={priority} onChange={setPriority} />
-      </FormField>
-      <FormFooter
-        submitting={saving}
-        submitDisabled={false}
-        onCancel={onDone}
-        onSubmit={() => void handleSubmit()}
-      />
-    </div>
   );
 }

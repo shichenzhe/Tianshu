@@ -1,13 +1,16 @@
 // src-react/domains/ai/uitest/views/CaseListView.tsx
 /**
  * 用例页（DR 批1 Task 13 重建，规格 2026-12-19 DR14–DR21、DR24、DR27、DR28、
- * DR71）：左栏目录树（宽约 220px，可收起，状态经 useFolderTreeCollapsed 记在
- * localStorage）+ 右栏统计条、工具条、表格。批量条的位置留在表格上方
- * （Task 14 填）。自本批起不再写 uitest.store（DR71）。
+ * DR71；Task 14 接上批量条与批量运行进度，DR22、DR23、DR69）：左栏目录树
+ * （宽约 220px，可收起，状态经 useFolderTreeCollapsed 记在 localStorage）
+ * + 右栏：顶部是批量运行进度条（有批量在跑才出），其下统计条、工具条、
+ * 批量条、表格。自本批起不再写 uitest.store（DR71）。
  * - 数据与视图状态（目录范围、筛选、统计条、排序、多选）都在 useCaseTable；
  *   这里只做四态切换与对话框编排。加载中 / 出错态占满整块（目录树也不出）：
- *   四个查询任一失败即出错态——「用例加载失败：原因」加「重试」，不静默
- *   伪装成空态。
+ *   首次加载失败的查询进出错态——「用例加载失败：原因」加「重试」，不静默
+ *   伪装成空态；已有数据时后台重拉失败（运行结束后的失效重拉等）不进出
+ *   错态，表格与进度条留在原处，只 toast 一次原因（同一原因再失败一次再
+ *   提示一次——点「刷新」失败不能像没反应）。
  * - 空态两种（DR27）：目录范围里一个用例都没有（也没有筛选在生效）——图标、
  *   「还没有用例」、「新建用例」、一行提示、「去新建任务」链接，外加「刷新」
  *   （工具条随表格缺席，否则远程 / 他处新建的用例在本页没有手动重拉的手段）；
@@ -18,16 +21,22 @@
  * - 对话框：「新建用例 ▾」与空态的「新建用例」开新建对话框（目录取目录树
  *   当前选中的目录）；「复制用例…」开复制对话框——源用例默认是当前行，从
  *   工具条进来没有当前行；候选必须是未过滤的全量行（传筛选后的行会让源用例
- *   下拉列不全）；「移动到…」的对话框放在页面这一层，行菜单与批量条
- *   （Task 14）共用同一个。
+ *   下拉列不全）；「移动到…」的对话框放在页面这一层，行菜单与批量条共用
+ *   同一个（批量移动成功后经 onMoved 清空已选）。
+ * - 批量条（DR22）与进度条（DR23）的行为在 useBatchActions 与
+ *   batch-run.store：运行 / 移动到… / 优先级… / 启用 / 停用 / 删除；团队
+ *   只读行不参与启用、停用、删除（执行后提示跳过了几个），移动与优先级照常
+ *   生效；一个在途标志管全部操作，在途时批量条按钮禁用。进度条挂在右栏
+ *   顶部、不随空态分支卸载——切到一个没有用例的目录时正在跑的批量照样看得见。
  * - 发布 / 同步的目标连接照旧页面取（["server","connections"]），经
  *   rowActions 传给每一行的菜单。
  */
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import {
   CircleAlert,
   FlaskConical,
@@ -40,6 +49,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import ServerApi from "@/domains/ai/server/api/server.api";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { CreateCaseDialog } from "../components/case-table/create-case-dialog";
 import { DuplicateCaseDialog } from "../components/case-table/duplicate-case-dialog";
 import {
@@ -47,24 +57,42 @@ import {
   useFolderTreeCollapsed,
 } from "../components/case-table/folder-tree";
 import { MoveToDialog } from "../components/case-table/move-to-dialog";
-import type { CaseRowActions } from "../components/case-table/case-row-menu";
+import { PriorityDialog } from "../components/case-table/priority-dialog";
+import { BatchBar } from "../components/case-table/batch-bar";
+import { BatchProgressBar } from "../components/case-table/batch-progress-bar";
+import {
+  isPublished,
+  toPriority,
+  type CaseRowActions,
+} from "../components/case-table/case-row-menu";
 import { CaseTable } from "../components/case-table/case-table";
 import { CaseToolbar } from "../components/case-table/case-toolbar";
+import { useConfirm } from "../components/confirm-dialog";
 import { EmptyState } from "../components/empty-state";
 import { StatChips, type Chip } from "../components/stat-chips";
-import type { UitestCaseRow } from "../api/uitest.api";
+import {
+  UitestApi,
+  type UitestCaseRow,
+  type UitestPriority,
+} from "../api/uitest.api";
+import { useBatchRunStore } from "../store/batch-run.store";
 import {
   EMPTY_CASE_FILTER,
   type CaseFilter,
   type CaseSummary,
   type HealthChip,
 } from "../lib/case-table";
-import { useCaseTable, type UseCaseTableResult } from "../hooks/use-case-table";
+import {
+  useCaseTable,
+  type BackgroundFailure,
+  type UseCaseTableResult,
+} from "../hooks/use-case-table";
 
 export default function CaseListView() {
   const table = useCaseTable();
   const [collapsed, setCollapsed] = useFolderTreeCollapsed();
   const teamConnId = useTeamConnId();
+  useBackgroundFailureNotice(table.backgroundError);
 
   if (table.loading) return <LoadingState />;
   if (table.error !== null) {
@@ -96,6 +124,19 @@ export default function CaseListView() {
       <CaseListPane table={table} teamConnId={teamConnId} />
     </div>
   );
+}
+
+/** 已有数据时后台重拉失败：提示一次原因，页面照旧。依赖取「原因 + 该查询
+ *  第几次失败」——同一原因连着失败两次也各提示一次 */
+function useBackgroundFailureNotice(failure: BackgroundFailure | null): void {
+  const { t } = useTranslation(["uitest"]);
+  const message = failure?.message ?? null;
+  const attempt = failure?.attempt ?? 0;
+  useEffect(() => {
+    if (message !== null) {
+      toast.error(t("uitest:list.loadFailed", { message }));
+    }
+  }, [message, attempt, t]);
 }
 
 /** 发布 / 同步的目标连接（R72 同源口径）：已配置 memberAk 且已连接者取首个；
@@ -147,9 +188,16 @@ function healthChips(summary: CaseSummary, t: TFunction): Chip[] {
   ];
 }
 
+/** 「移动到…」对话框的开合：要移动的用例 id（null = 关着）与移动成功后的
+ *  回调（批量条借它清空已选；行菜单没有） */
+interface MoveRequest {
+  ids: number[];
+  onMoved: (() => void) | null;
+}
+
 /** 页面的三个对话框与行菜单要的入口。复制与移动的对话框开在这一层：复制要
- *  全量行做源下拉（传筛选后的行会让下拉列不全）；移动对话框批量条（Task 14）
- *  也要用，行菜单与批量条共用同一个（moveIds 给 id） */
+ *  全量行做源下拉（传筛选后的行会让下拉列不全）；移动对话框批量条也要用，
+ *  行菜单与批量条共用同一个（openMove 给 id 与成功回调） */
 function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
   const [createOpen, setCreateOpen] = useState(false);
   // 复制对话框开着的源用例；null = 关着。从行菜单进来是那一行，从工具条
@@ -157,16 +205,20 @@ function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
   const [duplicate, setDuplicate] = useState<{
     source: UitestCaseRow | null;
   } | null>(null);
-  // 「移动到…」的目标用例 id；null = 对话框关着
-  const [moveIds, setMoveIds] = useState<number[] | null>(null);
+  const [move, setMove] = useState<MoveRequest | null>(null);
+  const openMove = useCallback(
+    (ids: number[], onMoved?: () => void) =>
+      setMove({ ids, onMoved: onMoved ?? null }),
+    [],
+  );
   const rowActions = useMemo<CaseRowActions>(
     () => ({
       workspaceId,
       teamConnId,
       onDuplicate: (row) => setDuplicate({ source: row }),
-      onMove: (row) => setMoveIds([row.id]),
+      onMove: (row) => openMove([row.id]),
     }),
-    [workspaceId, teamConnId],
+    [workspaceId, teamConnId, openMove],
   );
   return {
     rowActions,
@@ -175,12 +227,196 @@ function useCaseDialogs(workspaceId: number, teamConnId: string | null) {
     create: { open: createOpen, onOpenChange: setCreateOpen },
     duplicate,
     setDuplicate,
-    moveIds,
-    setMoveIds,
+    move,
+    openMove,
+    closeMove: () => setMove(null),
   };
 }
 
-/** 右栏：统计条、工具条、表格与两个空态 */
+// —— 批量条的行为 ——
+
+/** 选中行里要删的私有用例（团队只读行不删，R69）与被跳过的团队只读行数 */
+function splitByOwnership(rows: UitestCaseRow[]): {
+  privateRows: UitestCaseRow[];
+  teamCount: number;
+} {
+  const privateRows = rows.filter((row) => !isPublished(row));
+  return { privateRows, teamCount: rows.length - privateRows.length };
+}
+
+/** 选中各行共有的优先级（批量改优先级的初值）；各行不一样（或都没选）就是
+ *  「未设置」 */
+function sharedPriority(rows: UitestCaseRow[]): UitestPriority | null {
+  const first = rows.length > 0 ? toPriority(rows[0]!.priority) : null;
+  return rows.every((row) => toPriority(row.priority) === first) ? first : null;
+}
+
+/** 逐个删除的结果：删掉的个数；第一个失败就停（后面的不再发） */
+interface DeleteOutcome {
+  deleted: number;
+  failure: { cause: unknown } | null;
+}
+
+async function deleteEach(rows: UitestCaseRow[]): Promise<DeleteOutcome> {
+  let deleted = 0;
+  for (const row of rows) {
+    try {
+      if ((await UitestApi.caseDelete(row.id)) === 1) deleted += 1;
+    } catch (cause) {
+      return { deleted, failure: { cause } };
+    }
+  }
+  return { deleted, failure: null };
+}
+
+interface BatchActionsDeps {
+  table: UseCaseTableResult;
+  /** 打开页面层的「移动到…」对话框（成功后回调） */
+  openMove: (ids: number[], onMoved?: () => void) => void;
+}
+
+/** 批量条各按钮的行为（DR22）。改动用例的操作（移动、优先级、启停、删除）
+ *  成功后失效 ["uitest","cases"] 并清空已选；运行只是发起，选择保留。
+ *  - 一个在途标志（busy）管全部操作：useConfirm 一确认就关框，删除逐个进行
+ *    期间批量条按钮就是唯一的闸——在途时禁用，防连点再发一批。
+ *  - 运行：runMany 的 invoke 挂到整批结束才返回，界面上的进度与结果提示
+ *    一律走 uitest:batchProgress 事件（batch-run.store）；这里的 reject 只
+ *    处理「没能发起」（如已有批量运行在进行中）。
+ *  - 团队只读行：启用、停用的 id 原样交给主进程，由它计入 skipped；删除只
+ *    对私有用例逐个发；移动与优先级对全部已选行生效、没有跳过。 */
+function useBatchActions({ table, openMove }: BatchActionsDeps) {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const { confirm, dialog } = useConfirm();
+  const [busy, setBusy] = useState(false);
+  // 「运行」正在发起：从点下到 invoke 落定（挂到整批结束）
+  const [starting, setStarting] = useState(false);
+  const [priorityOpen, setPriorityOpen] = useState(false);
+  const progress = useBatchRunStore((state) => state.progress);
+  const { selected: selectedIds, clear } = table.selection;
+  const selectedRows = useMemo(
+    () => rowsOf(table.cases, selectedIds),
+    [table.cases, selectedIds],
+  );
+
+  /** 改动了用例的批量操作成功后的收尾：失效用例列表、清空已选 */
+  async function settle(): Promise<void> {
+    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+    clear();
+  }
+
+  function reportFailure(cause: unknown): void {
+    toast.error(t("uitest:list.actionFailed", { message: mapIpcError(cause) }));
+  }
+
+  function notifySkipped(count: number): void {
+    if (count > 0) toast.info(t("uitest:batch.skippedTeam", { count }));
+  }
+
+  async function run(): Promise<void> {
+    setStarting(true);
+    try {
+      await UitestApi.runMany(selectedIds);
+    } catch (cause) {
+      toast.error(mapIpcError(cause));
+    } finally {
+      setStarting(false);
+    }
+  }
+
+  async function setEnabled(enabled: boolean): Promise<void> {
+    setBusy(true);
+    try {
+      const { skipped } = await UitestApi.caseSetEnabled({
+        caseIds: selectedIds,
+        enabled,
+      });
+      notifySkipped(skipped);
+      await settle();
+    } catch (cause) {
+      reportFailure(cause);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** 删除前确认（红色确定）：标题与后果都按要删的私有用例数写 */
+  async function confirmDelete(count: number): Promise<boolean> {
+    return confirm({
+      title: t("uitest:batch.deleteTitle", { count }),
+      description: t("uitest:batch.deleteBody", { count }),
+      destructive: true,
+    });
+  }
+
+  /** 删除之后的收尾：失效列表、清空已选、跳过提示；全部删掉报删了几个，
+   *  中途失败报原因（已删掉的那几个不能再留在表格里） */
+  async function reportDeleted(
+    outcome: DeleteOutcome,
+    teamCount: number,
+  ): Promise<void> {
+    await settle();
+    notifySkipped(teamCount);
+    if (outcome.failure === null) {
+      toast.success(t("uitest:batch.toastDeleted", { count: outcome.deleted }));
+    } else {
+      reportFailure(outcome.failure.cause);
+    }
+  }
+
+  async function remove(): Promise<void> {
+    const { privateRows, teamCount } = splitByOwnership(selectedRows);
+    // 没有可删的行：不出「删除 0 个用例」的确认框，只提示跳过了几个
+    if (privateRows.length === 0) {
+      notifySkipped(teamCount);
+      return;
+    }
+    if (!(await confirmDelete(privateRows.length))) return;
+    setBusy(true);
+    try {
+      await reportDeleted(await deleteEach(privateRows), teamCount);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const priorityDialog = (
+    <PriorityDialog
+      open={priorityOpen}
+      onOpenChange={setPriorityOpen}
+      workspaceId={table.workspaceId ?? 0}
+      caseIds={selectedIds}
+      initial={sharedPriority(selectedRows)}
+      onApplied={clear}
+    />
+  );
+
+  return {
+    busy,
+    running: starting || progress !== null,
+    count: selectedIds.length,
+    hasTeamRows: selectedRows.some(isPublished),
+    handlers: {
+      onRun: () => void run(),
+      onMove: () => openMove(selectedIds, clear),
+      onPriority: () => setPriorityOpen(true),
+      onEnable: () => void setEnabled(true),
+      onDisable: () => void setEnabled(false),
+      onDelete: () => void remove(),
+      onClear: clear,
+    },
+    priorityDialog,
+    confirmDialog: dialog,
+  };
+}
+
+/** 用例列表里被选中的行（按 id 查；选中的 id 已不在列表里的不算） */
+function rowsOf(cases: UitestCaseRow[], ids: number[]): UitestCaseRow[] {
+  const wanted = new Set(ids);
+  return cases.filter((row) => wanted.has(row.id));
+}
+
+/** 右栏：统计条、工具条、批量运行进度条、批量条、表格与两个空态 */
 function CaseListPane({
   table,
   teamConnId,
@@ -192,11 +428,15 @@ function CaseListPane({
   // 对话框只在有工作空间时开得了（没有工作空间时「新建用例」禁用）
   const workspaceId = table.workspaceId ?? 0;
   const dialogs = useCaseDialogs(workspaceId, teamConnId);
+  const batch = useBatchActions({ table, openMove: dialogs.openMove });
   const filterActive = isFilterActive(table.filter) || table.chip !== "all";
   const refresh = () => void table.refetch();
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3">
+      {/* 进度条放在两种页面形态之外：切到一个没有用例的目录（落到空态）时
+          正在跑的批量不能跟着消失（DR23——回到页面时进度条还在） */}
+      <BatchProgressBar cases={table.cases} />
       {table.rows.length === 0 && !filterActive ? (
         <NoCasesState
           canCreate={table.workspaceId !== undefined}
@@ -224,7 +464,14 @@ function CaseListPane({
             onCreateBlank={dialogs.openCreate}
             onCreateDuplicate={() => dialogs.openDuplicate(null)}
           />
-          {/* 批量条的位置：Task 14 在这里、表格之上渲染 BatchProgressBar 与 BatchBar */}
+          {/* 表格之上：批量条（有选中行才出） */}
+          <BatchBar
+            count={batch.count}
+            hasTeamRows={batch.hasTeamRows}
+            busy={batch.busy}
+            running={batch.running}
+            {...batch.handlers}
+          />
           {table.rows.length === 0 ? (
             <NoMatchState
               onClear={() => {
@@ -247,6 +494,8 @@ function CaseListPane({
         </>
       )}
       <CaseDialogs dialogs={dialogs} table={table} workspaceId={workspaceId} />
+      {batch.priorityDialog}
+      {batch.confirmDialog}
     </div>
   );
 }
@@ -277,13 +526,14 @@ function CaseDialogs({
         workspaceId={workspaceId}
       />
       <MoveToDialog
-        open={dialogs.moveIds !== null}
+        open={dialogs.move !== null}
         onOpenChange={(open) => {
-          if (!open) dialogs.setMoveIds(null);
+          if (!open) dialogs.closeMove();
         }}
-        caseIds={dialogs.moveIds ?? []}
+        caseIds={dialogs.move?.ids ?? []}
         folders={table.folders}
         workspaceId={workspaceId}
+        onMoved={dialogs.move?.onMoved ?? undefined}
       />
     </>
   );

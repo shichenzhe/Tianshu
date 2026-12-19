@@ -6,9 +6,17 @@
  * 排序、多选都收在这里，页面与表格只读结果。
  * - rows 是经目录范围 → 筛选 → 统计条 → 排序之后的行；summary 只按目录范围内
  *   的全部行算，不受搜索、筛选和统计条影响（统计条要一直显示「一共多少」）。
- * - 运行统计查询失败不当成空集：空集会被读成「没有运行」。任一查询失败都
- *   进出错态（error 是第一个失败的查询的原因），由页面显示「加载失败 + 重试」。
+ * - 运行统计查询失败不当成空集：空集会被读成「没有运行」。首次加载就失败的
+ *   查询（没有数据可显示）进出错态（error 是它的原因），由页面显示「加载
+ *   失败 + 重试」；已有数据时后台重拉失败不压掉页面（backgroundError，页面
+ *   留着数据并提示原因——运行结束后的失效重拉失败一次，不能把可用的表格翻
+ *   成出错页，DR 批1 Task 14）。
  * - 目录范围、筛选、统计条任一变化就清空已选——避免「选了却看不见」（DR21）。
+ * - 统计条点的是「运行中」而这一格已经不在统计条上（它计数为 0 就不显示：
+ *   运行结束了，或切到一个没有运行中用例的目录）时，生效的格回落到「全部」
+ *   ——不回落的话筛选还在生效、页面上却看不到任何点亮的格。回落只派生、不
+ *   改写点的是哪一格：这一格回到统计条上（又有用例在跑）筛选照样生效，而
+ *   生效的格一变同样清空已选。
  * - 选中的目录已经不在目录列表里（别处删了）时回到「全部用例」，目录范围不
  *   悬在一个不存在的目录上。
  * - 换一列排序时的起始方向：名称 A→Z；其余是各自的「要紧的在前」（P0 在前、
@@ -43,6 +51,14 @@ import {
 } from "../lib/case-table";
 import { useRowSelection, type RowSelection } from "./use-row-selection";
 
+/** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
+ *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
+ *  没反应） */
+export interface BackgroundFailure {
+  message: string;
+  attempt: number;
+}
+
 export interface UseCaseTableResult {
   /** 当前工作空间（工作空间列表首个）；一个工作空间都没有时 undefined */
   workspaceId: number | undefined;
@@ -54,8 +70,10 @@ export interface UseCaseTableResult {
   statsById: ReadonlyMap<number, UitestCaseRunStat>;
   /** 首次加载中（还没有可显示的数据） */
   loading: boolean;
-  /** 第一个失败的查询的原因；四个查询都成功时 null */
+  /** 第一个「没有数据可显示」的查询失败的原因（首次加载失败）；没有则 null */
   error: string | null;
+  /** 已有数据时后台重拉失败（页面留着数据并提示原因）；没有这样的失败则 null */
+  backgroundError: BackgroundFailure | null;
   /** 有查询在途（刷新按钮转圈） */
   fetching: boolean;
   /** 启用中的查询一起重拉（刷新、重试）；没启用的不动 */
@@ -64,6 +82,7 @@ export interface UseCaseTableResult {
   setScope: (scope: FolderScope) => void;
   filter: CaseFilter;
   setFilter: (next: CaseFilter) => void;
+  /** 生效的统计条格：点的是 "running" 而这一格已不在统计条上时是 "all" */
   chip: HealthChip;
   setChip: (chip: HealthChip) => void;
   sort: CaseSort;
@@ -109,12 +128,27 @@ interface CaseQueries {
   statsQuery: UseQueryResult<UitestCaseRunStats>;
   loading: boolean;
   error: string | null;
+  backgroundError: BackgroundFailure | null;
   fetching: boolean;
   refetch: () => Promise<void>;
 }
 
-/** 四个查询并行（DR28）。出错与在途是四个查询的汇总：任一失败即出错态，
- *  任一在途即在途；重拉只拉启用中的 */
+/** 首次加载就失败的查询（还没有数据可显示）→ 出错态 */
+function failedWithoutData(
+  all: UseQueryResult<unknown>[],
+): UseQueryResult<unknown> | undefined {
+  return all.find((query) => query.error !== null && query.data === undefined);
+}
+
+/** 已有数据、后台重拉失败的查询 → 不压掉页面，交给页面提示原因 */
+function failedWithData(
+  all: UseQueryResult<unknown>[],
+): UseQueryResult<unknown> | undefined {
+  return all.find((query) => query.error !== null && query.data !== undefined);
+}
+
+/** 四个查询并行（DR28）。在途是四个查询的汇总：任一在途即在途；失败分两种
+ *  （failedWithoutData / failedWithData）；重拉只拉启用中的 */
 function useCaseQueries(): CaseQueries {
   const workspacesQuery = useQuery({
     queryKey: ["workspaces"],
@@ -139,11 +173,17 @@ function useCaseQueries(): CaseQueries {
     enabled,
   });
 
-  const all = [workspacesQuery, casesQuery, foldersQuery, statsQuery];
+  const all: UseQueryResult<unknown>[] = [
+    workspacesQuery,
+    casesQuery,
+    foldersQuery,
+    statsQuery,
+  ];
   // 没启用的查询不参与重拉（一个工作空间都没有时的后三个）：refetch() 对禁用
   // 的查询照样发请求，拿不到工作空间 id 只会被主进程拒掉、页面翻成出错态
   const refetchable = enabled ? all : [workspacesQuery];
-  const failed = all.find((query) => query.error !== null);
+  const failed = failedWithoutData(all);
+  const stale = failedWithData(all);
   return {
     workspaceId,
     casesQuery,
@@ -157,6 +197,14 @@ function useCaseQueries(): CaseQueries {
           foldersQuery.isPending ||
           statsQuery.isPending)),
     error: failed === undefined ? null : mapIpcError(failed.error),
+    // attempt 是该查询第几次失败：同一原因连着失败两次，页面也各提示一次
+    backgroundError:
+      stale === undefined
+        ? null
+        : {
+            message: mapIpcError(stale.error),
+            attempt: stale.errorUpdateCount,
+          },
     fetching: all.some((query) => query.isFetching),
     refetch: async () => {
       await Promise.all(refetchable.map((query) => query.refetch()));
@@ -182,18 +230,24 @@ function useScopeFallback(
   }, [folders, scope, setScope]);
 }
 
-/** 目录范围、筛选、统计条任一变化（三者合起来的键变了）就清空已选 */
+/** 目录范围、筛选、生效的统计条格任一变化（三者合起来的键变了）就清空已选 */
 function useClearSelectionOnChange(clear: () => void, viewKey: string): void {
   useEffect(() => {
     clear();
   }, [viewKey, clear]);
 }
 
+/** 点的是「运行中」而这一格已不在统计条上（计数为 0 不显示）时回落到
+ *  「全部」：只派生，不改写用户点的是哪一格 */
+function effectiveChip(chip: HealthChip, summary: CaseSummary): HealthChip {
+  return chip === "running" && summary.running === 0 ? "all" : chip;
+}
+
 export function useCaseTable(): UseCaseTableResult {
   const queries = useCaseQueries();
   const [scope, setScope] = useState<FolderScope>("all");
   const [filter, setFilter] = useState<CaseFilter>(EMPTY_CASE_FILTER);
-  const [chip, setChip] = useState<HealthChip>("all");
+  const [pickedChip, setChip] = useState<HealthChip>("all");
   const [sort, setSort] = useState<CaseSort>(DEFAULT_CASE_SORT);
   const selection = useRowSelection();
   const { clear } = selection;
@@ -211,7 +265,6 @@ export function useCaseTable(): UseCaseTableResult {
   );
 
   useScopeFallback(scope, setScope, queries.foldersQuery.data);
-  useClearSelectionOnChange(clear, JSON.stringify([scope, filter, chip]));
 
   const scoped = useMemo(
     () => scopeCases(cases, folders, scope),
@@ -221,6 +274,8 @@ export function useCaseTable(): UseCaseTableResult {
     () => summarizeCases(scoped, statsById, runningCaseIds),
     [scoped, statsById, runningCaseIds],
   );
+  const chip = effectiveChip(pickedChip, summary);
+  useClearSelectionOnChange(clear, JSON.stringify([scope, filter, chip]));
   // 标签选项按全部用例算，不按目录范围内的行算：见 UseCaseTableResult.tagOptions
   const tagOptions = useMemo(() => allTags(cases), [cases]);
   const rows = useMemo(
@@ -248,6 +303,7 @@ export function useCaseTable(): UseCaseTableResult {
     statsById,
     loading: queries.loading,
     error: queries.error,
+    backgroundError: queries.backgroundError,
     fetching: queries.fetching,
     refetch: queries.refetch,
     scope,

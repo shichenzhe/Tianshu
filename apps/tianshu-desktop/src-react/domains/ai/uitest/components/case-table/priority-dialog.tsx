@@ -1,0 +1,127 @@
+// src-react/domains/ai/uitest/components/case-table/priority-dialog.tsx
+/**
+ * 「优先级…」对话框（DR 批1 Task 14 抽成共享件，规格 2026-12-19 DR18、
+ * DR22、DR70）：选「未设置 / P0–P3」后调 caseSetPriority。行菜单（一个用例）
+ * 与批量条（选中的多个）共用——目录与优先级走专用通道，团队只读行也能改
+ * （DR70；主进程兜底）。
+ * - 初值由调用方给（initial）：行菜单是这一行现在的优先级（toPriority），批量
+ *   是选中各行共有的那一个、各行不一致时是「未设置」。关着就不挂载表单：
+ *   每次打开都按调用方此刻给的 initial 重置。
+ * - 成功失效 ["uitest","cases"]（不带 workspaceId 的前缀键，新旧列表查询都
+ *   命中）、关对话框，再调 onApplied（批量条借此清空已选；行菜单不用）。
+ *   失败在对话框内 toast.error(mapIpcError(e)) 且不关；提交进行中两个按钮都
+ *   禁用，防重复提交、防提交到一半关掉。
+ */
+import { useId, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { UitestApi, type UitestPriority } from "../../api/uitest.api";
+import { FormField, FormFooter, PrioritySelect } from "./selects";
+
+export interface PriorityDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 当前工作空间——caseSetPriority 的入参 */
+  workspaceId: number;
+  /** 要改的用例 id（行菜单给一个；批量条给选中的多个） */
+  caseIds: number[];
+  /** 下拉的初值：行是它现在的优先级；批量是选中各行共有的那一个，不一致为
+   *  「未设置」 */
+  initial: UitestPriority | null;
+  /** 改成功之后（批量条借此清空已选）；行菜单不用 */
+  onApplied?: () => void;
+}
+
+export function PriorityDialog({
+  open,
+  onOpenChange,
+  workspaceId,
+  caseIds,
+  initial,
+  onApplied,
+}: PriorityDialogProps) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+        <DialogHeader>
+          <DialogTitle>{t("uitest:priority.label")}</DialogTitle>
+        </DialogHeader>
+        {/* 关着就不挂载：每次打开的初值都是调用方此刻给的 initial */}
+        <PriorityForm
+          workspaceId={workspaceId}
+          caseIds={caseIds}
+          initial={initial}
+          onDone={() => onOpenChange(false)}
+          onApplied={onApplied}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+interface PriorityFormProps {
+  workspaceId: number;
+  caseIds: number[];
+  initial: UitestPriority | null;
+  /** 关闭对话框（取消，或提交成功后） */
+  onDone: () => void;
+  /** 提交成功之后 */
+  onApplied?: () => void;
+}
+
+/** 表单的状态与提交：成功失效用例列表、关对话框；失败 toast 原因、不关 */
+function PriorityForm({
+  workspaceId,
+  caseIds,
+  initial,
+  onDone,
+  onApplied,
+}: PriorityFormProps) {
+  const { t } = useTranslation(["uitest"]);
+  const queryClient = useQueryClient();
+  const fieldId = useId();
+  const [priority, setPriority] = useState<UitestPriority | null>(initial);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSubmit() {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await UitestApi.caseSetPriority({
+        workspaceId,
+        caseIds,
+        priority,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      onApplied?.();
+      onDone();
+    } catch (e) {
+      toast.error(mapIpcError(e));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <FormField id={fieldId} label={t("uitest:priority.label")}>
+        <PrioritySelect id={fieldId} value={priority} onChange={setPriority} />
+      </FormField>
+      <FormFooter
+        submitting={saving}
+        submitDisabled={false}
+        onCancel={onDone}
+        onSubmit={() => void handleSubmit()}
+      />
+    </div>
+  );
+}

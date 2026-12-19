@@ -497,5 +497,26 @@
     "enable": "Enable",
     "disable": "Disable",
     "priority": "Priority…"
+  },
+  "batch": {
+    "selected": "{{count}} selected",
+    "run": "Run",
+    "moveTo": "Move to…",
+    "priority": "Priority…",
+    "enable": "Enable",
+    "disable": "Disable",
+    "delete": "Delete",
+    "clear": "Clear selection",
+    "skippedTeam": "Skipped {{count}} team read-only case(s)",
+    "limit": "At most 500 cases per batch operation",
+    "progress": "{{index}} / {{total}}: {{name}}",
+    "progressIndex": "{{index}} / {{total}}",
+    "stop": "Stop",
+    "stopping": "Stopping…",
+    "stoppingHint": "Will stop after the current case finishes",
+    "result": "{{total}} case(s) finished: {{passed}} passed, {{failed}} failed, {{error}} errored",
+    "deleteTitle": "Delete {{count}} case(s)",
+    "deleteBody": "Delete these {{count}} case(s)? All of their run history will be removed too",
+    "toastDeleted": "Deleted {{count}} case(s)"
   }
 }

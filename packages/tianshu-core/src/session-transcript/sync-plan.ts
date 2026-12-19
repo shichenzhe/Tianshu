@@ -93,7 +93,7 @@ export function toIso(value: Date | string | null | undefined): string | null {
     return null;
   }
   if (value instanceof Date) {
-    return value.toISOString();
+    return Number.isNaN(value.getTime()) ? null : value.toISOString();
   }
   const ms = new Date(value).getTime();
   return Number.isNaN(ms) ? String(value) : new Date(ms).toISOString();
@@ -168,6 +168,7 @@ function mergeState(
   }
 }
 
+/** 回放消息行（取最高 rev；追加序保证被接受的重录必在其墓碑之后，故清墓碑） */
 function replayMessage(
   index: TranscriptIndex,
   record: MessageTranscriptRecord,
@@ -177,20 +178,25 @@ function replayMessage(
     index.messages.set(record.messageId, {
       uuid: record.uuid,
       rev: record.rev ?? 1,
-      tombstoned: previous?.tombstoned ?? false,
+      tombstoned: false,
     });
+  }
+}
+
+/** 给一组已录消息置墓碑（未录的 id 忽略） */
+function tombstoneIds(index: TranscriptIndex, ids: number[]): void {
+  for (const id of ids) {
+    const entry = index.messages.get(id);
+    if (entry) {
+      entry.tombstoned = true;
+    }
   }
 }
 
 /** 单行回放进索引（消息行取最高 rev）；字面量比较收窄不掉 Unknown 行，各分支沿用 as 断言 */
 function replay(index: TranscriptIndex, record: TranscriptLine): void {
   if (record.type === "truncate") {
-    for (const id of (record as TruncateRecord).deletedMessageIds) {
-      const entry = index.messages.get(id);
-      if (entry) {
-        entry.tombstoned = true;
-      }
-    }
+    tombstoneIds(index, (record as TruncateRecord).deletedMessageIds);
   } else if (record.type === "session_state") {
     mergeState(index.state, (record as SessionStateRecord).changes);
   } else if (record.type === "compact_boundary") {
@@ -204,9 +210,28 @@ function replay(index: TranscriptIndex, record: TranscriptLine): void {
   }
 }
 
+/** 由 meta 行建初始索引（byteSize 由调用方给定） */
+function indexFromMeta(
+  meta: SessionMetaRecord,
+  byteSize: number,
+): TranscriptIndex {
+  return {
+    sessionId: meta.sessionId,
+    sessionUuid: meta.sessionUuid,
+    sessionCreatedAt: meta.sessionCreatedAt,
+    origin: meta.origin,
+    messages: new Map<number, IndexedMessage>(),
+    state: stateFrom(meta),
+    compact: { summary: null, compactedUpToId: null },
+    byteSize,
+  };
+}
+
 /**
  * 由已落盘记录重建索引（首触扫文件一次）：meta 行定身份；truncate 行置
- * 墓碑；session_state 合并；compact_boundary 取最后一条。无 meta 行返回 null。
+ * 墓碑；session_state 合并；compact_boundary 取最后一条。无 meta 行返回
+ * null。结构不完整的已知类型行按未知行处理（§4.5 容错）：单行回放抛错
+ * 仅跳过该行，不让整次构建失败。
  */
 export function buildTranscriptIndex(
   records: TranscriptLine[],
@@ -218,18 +243,13 @@ export function buildTranscriptIndex(
   if (!meta) {
     return null;
   }
-  const index: TranscriptIndex = {
-    sessionId: meta.sessionId,
-    sessionUuid: meta.sessionUuid,
-    sessionCreatedAt: meta.sessionCreatedAt,
-    origin: meta.origin,
-    messages: new Map<number, IndexedMessage>(),
-    state: stateFrom(meta),
-    compact: { summary: null, compactedUpToId: null },
-    byteSize,
-  };
+  const index = indexFromMeta(meta, byteSize);
   for (const record of records) {
-    replay(index, record);
+    try {
+      replay(index, record);
+    } catch {
+      // 跳过结构不完整的已知类型行（等同未知行），索引其余部分仍有效
+    }
   }
   return index;
 }
@@ -294,14 +314,19 @@ function messageRecord(
   };
 }
 
+/**
+ * origin 口径：孤儿重建「回到规则 1」——import 身份保留，其余按规则 1
+ * （有消息 backfill、无消息 new）；非孤儿显式 input.origin 优先。
+ */
 function originOf(
   input: PlanTranscriptSyncInput,
   stale: boolean,
 ): TranscriptOrigin {
-  if (stale) {
-    return input.index?.origin === "import" ? "import" : "backfill";
+  if (stale && input.index?.origin === "import") {
+    return "import";
   }
-  return input.origin ?? (input.messageIds.length > 0 ? "backfill" : "new");
+  const fallback = input.messageIds.length > 0 ? "backfill" : "new";
+  return stale ? fallback : (input.origin ?? fallback);
 }
 
 function metaRecord(
@@ -310,13 +335,10 @@ function metaRecord(
   sessionCreatedAt: string,
 ): SessionMetaRecord {
   const { ids, session } = input;
+  const sessionUuid = ids.uuid();
   return {
     type: "session_meta",
-    // uuid 消费次序以简报测试断言为准：信封 uuid 先取、sessionUuid 后取
-    uuid: ids.uuid(),
-    timestamp: ids.now(),
-    sessionId: session.id,
-    sessionUuid: ids.uuid(),
+    ...envelopeOf({ sessionId: session.id, sessionUuid }, ids),
     schemaVersion: TRANSCRIPT_SCHEMA_VERSION,
     title: session.title,
     workspaceId: session.workspaceId,
@@ -330,19 +352,6 @@ function metaRecord(
   };
 }
 
-function freshIndex(meta: SessionMetaRecord): TranscriptIndex {
-  return {
-    sessionId: meta.sessionId,
-    sessionUuid: meta.sessionUuid,
-    sessionCreatedAt: meta.sessionCreatedAt,
-    origin: meta.origin,
-    messages: new Map<number, IndexedMessage>(),
-    state: stateFrom(meta),
-    compact: { summary: null, compactedUpToId: null },
-    byteSize: 0,
-  };
-}
-
 /** 规则 1 + 2：新文件或孤儿重建——meta 行 + 全量消息与状态行 */
 function planRebuild(
   input: PlanTranscriptSyncInput,
@@ -353,7 +362,7 @@ function planRebuild(
     originOf(input, stale),
     toIso(input.session.createdAt) ?? "",
   );
-  const index = freshIndex(meta);
+  const index = indexFromMeta(meta, 0);
   const records: TranscriptRecord[] = [meta];
   planMissing(input, index, records);
   planSessionState(input, index, records);
@@ -436,12 +445,7 @@ function planTombstones(
     deletedMessageIds: vanished,
     ...envelopeOf(index, ids),
   });
-  for (const id of vanished) {
-    const entry = index.messages.get(id);
-    if (entry) {
-      entry.tombstoned = true;
-    }
-  }
+  tombstoneIds(index, vanished);
 }
 
 /** 规则 6：库内未记录的行追加消息记录（重建路径即全量） */
@@ -562,12 +566,7 @@ export function planExplicitTruncate(
 ): { record: TruncateRecord; index: TranscriptIndex } {
   const next = cloneIndex(index);
   const recorded = recordedAlive(next, input.deletedMessageIds);
-  for (const id of recorded) {
-    const entry = next.messages.get(id);
-    if (entry) {
-      entry.tombstoned = true;
-    }
-  }
+  tombstoneIds(next, recorded);
   return {
     record: {
       type: "truncate",

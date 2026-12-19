@@ -75,12 +75,126 @@ describe("buildTranscriptIndex", () => {
       ids: gen,
     });
     const index = buildIndexOrThrow([...first.records, plan.record]);
-    expect(index.sessionUuid).toBe("uuid-2");
+    const meta = first.records[0];
+    if (meta.type !== "session_meta") {
+      throw new Error("重建后首行须为 session_meta");
+    }
+    expect(index.sessionUuid).toBe(meta.sessionUuid);
+    expect(meta.uuid).not.toBe("");
+    expect(meta.sessionUuid).not.toBe("");
+    expect(meta.uuid).not.toBe(meta.sessionUuid);
     expect(index.origin).toBe("backfill");
     expect(index.messages.get(1)).toMatchObject({ tombstoned: false });
     expect(index.messages.get(2)).toMatchObject({ tombstoned: true });
     expect(index.messages.has(99)).toBe(false);
     expect(buildTranscriptIndex([])).toBeNull();
+  });
+
+  it("重录记录回放清墓碑：重建索引与内存路径一致，再同步零记录", () => {
+    const gen = ids();
+    const first = planTranscriptSync({
+      ...base,
+      ids: gen,
+      index: null,
+      messageIds: [1, 2],
+      rows: [row(1), row(2, "assistant")],
+    });
+    const cut = planExplicitTruncate(first.index, {
+      reason: "regenerate",
+      keepUpToMessageId: 1,
+      deletedMessageIds: [2],
+      ids: gen,
+    });
+    const revived = planTranscriptSync({
+      ...base,
+      ids: gen,
+      index: cut.index,
+      messageIds: [1, 2],
+      rows: [row(2, "assistant")],
+    });
+    // 文件序：meta, m1, m2(r1), truncate[2], m2(r2)
+    const index = buildIndexOrThrow([
+      ...first.records,
+      cut.record,
+      ...revived.records,
+    ]);
+    expect(index.messages.get(2)).toMatchObject({ rev: 2, tombstoned: false });
+    const again = planTranscriptSync({
+      ...base,
+      index,
+      messageIds: [1, 2],
+      rows: [row(2, "assistant")],
+    });
+    expect(again.records).toEqual([]);
+  });
+
+  it("结构不完整的已知类型行不炸索引构建（按未知行跳过）", () => {
+    const first = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [1],
+      rows: [row(1)],
+    });
+    const broken: TranscriptLine = {
+      type: "truncate",
+      reason: "reconcile",
+      keepUpToMessageId: null,
+      uuid: "u-x",
+      timestamp: "2026-12-19T00:00:00.000Z",
+      sessionId: 12,
+      sessionUuid: first.index.sessionUuid,
+    };
+    const index = buildIndexOrThrow([...first.records, broken]);
+    expect(index.messages.get(1)).toMatchObject({ tombstoned: false });
+  });
+
+  it("session_state / compact_boundary 回放进 state / compact", () => {
+    const gen = ids();
+    const first = planTranscriptSync({
+      ...base,
+      ids: gen,
+      index: null,
+      messageIds: [],
+      rows: [],
+    });
+    const renamed = planTranscriptSync({
+      ...base,
+      ids: gen,
+      session: session({
+        title: "改名了",
+        pinnedAt: new Date("2026-12-03T00:00:00.000Z"),
+      }),
+      index: first.index,
+      messageIds: [],
+      rows: [],
+    });
+    const compacted = planTranscriptSync({
+      ...base,
+      ids: gen,
+      session: session({
+        title: "改名了",
+        pinnedAt: new Date("2026-12-03T00:00:00.000Z"),
+        summary: "摘要",
+        compactedUpToId: 7,
+      }),
+      index: renamed.index,
+      messageIds: [],
+      rows: [],
+    });
+    const index = buildIndexOrThrow([
+      ...first.records,
+      ...renamed.records,
+      ...compacted.records,
+    ]);
+    expect(index.state).toEqual({
+      title: "改名了",
+      pinnedAt: "2026-12-03T00:00:00.000Z",
+      archivedAt: null,
+      mode: null,
+      assistantId: null,
+      projectId: null,
+    });
+    expect(index.compact).toEqual({ summary: "摘要", compactedUpToId: 7 });
   });
 });
 
@@ -144,6 +258,19 @@ describe("planTranscriptSync", () => {
     });
     expect(plan.records).toHaveLength(2);
     expect(plan.index.sessionUuid).not.toBe(first.index.sessionUuid);
+    // 孤儿重建「回到规则 1」：库内已无消息时 origin 取 new
+    const emptied = planTranscriptSync({
+      ...base,
+      session: session({ createdAt: new Date("2026-12-05T00:00:00.000Z") }),
+      index: first.index,
+      messageIds: [],
+      rows: [],
+    });
+    expect(emptied.records).toHaveLength(1);
+    expect(emptied.records[0]).toMatchObject({
+      type: "session_meta",
+      origin: "new",
+    });
   });
 
   it("无变化 → 零记录（幂等）", () => {
@@ -356,6 +483,25 @@ describe("planTranscriptSync", () => {
     expect(plan.records).toEqual([]);
     expect(plan.pendingDirty).toEqual([1]);
   });
+
+  it("planTranscriptSync 不改入参索引", () => {
+    const first = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [1, 2],
+      rows: [row(1), row(2, "assistant")],
+    });
+    const snapshot = structuredClone(first.index);
+    const plan = planTranscriptSync({
+      ...base,
+      index: first.index,
+      messageIds: [1, 2],
+      rows: [row(2, "assistant")],
+      dirtyIds: [2],
+    });
+    expect(plan.records).toHaveLength(1);
+    expect(first.index).toEqual(snapshot);
+  });
 });
 
 describe("planExplicitTruncate", () => {
@@ -377,6 +523,41 @@ describe("planExplicitTruncate", () => {
     expect(plan.index.messages.get(2)).toMatchObject({ tombstoned: true });
     expect(first.index.messages.get(2)).toMatchObject({ tombstoned: false });
   });
+
+  it("显式删尾后消息不在库 → 再同步零记录（显式 reason 不被 reconcile 覆盖）", () => {
+    const gen = ids();
+    const first = planTranscriptSync({
+      ...base,
+      ids: gen,
+      index: null,
+      messageIds: [1, 2],
+      rows: [row(1), row(2, "assistant")],
+    });
+    const cut = planExplicitTruncate(first.index, {
+      reason: "editAndResend",
+      keepUpToMessageId: 1,
+      deletedMessageIds: [2],
+      ids: gen,
+    });
+    const file = [...first.records, cut.record];
+    const index = buildIndexOrThrow(file);
+    const again = planTranscriptSync({
+      ...base,
+      index,
+      messageIds: [1],
+      rows: [],
+    });
+    expect(again.records).toEqual([]);
+    expect(again.index.messages.get(2)).toMatchObject({ tombstoned: true });
+    const truncates = file
+      .concat(again.records)
+      .filter((record) => record.type === "truncate");
+    expect(truncates).toHaveLength(1);
+    expect(truncates[0]).toMatchObject({
+      reason: "editAndResend",
+      deletedMessageIds: [2],
+    });
+  });
 });
 
 describe("toIso", () => {
@@ -386,6 +567,7 @@ describe("toIso", () => {
     );
     expect(toIso("2026-12-01T00:00:00.000Z")).toBe("2026-12-01T00:00:00.000Z");
     expect(toIso(null)).toBeNull();
+    expect(toIso(new Date("不是日期"))).toBeNull();
     expect(toIso("昨天")).toBe("昨天");
   });
 });

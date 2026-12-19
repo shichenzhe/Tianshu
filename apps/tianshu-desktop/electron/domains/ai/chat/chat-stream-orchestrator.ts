@@ -119,7 +119,8 @@ export interface StreamDeps {
     sender: WebContents | undefined,
     ctx: SessionModelCtx,
   ): Promise<void>;
-  /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试 / 图执行）不记 */
+  /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试替身 / 调用方
+   *  未装配记录面）不记 */
   transcript?: TranscriptTurnHooks;
 }
 

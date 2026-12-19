@@ -290,7 +290,13 @@ export function makeDispatchMemberTool(
         done = doneWithFailure(done, deps.isAborted?.() === true);
         return memberRunError(member, e);
       } finally {
-        deps.onMemberDone?.({ ...done, durationMs: Date.now() - startedAt });
+        // 收敛上报不得改变工具既有返回（report / toolError）——回调抛错就地
+        // 吞掉（生产装配为门面闭包自吞错，此为防御；纯 Node 模块无 logger）
+        try {
+          deps.onMemberDone?.({ ...done, durationMs: Date.now() - startedAt });
+        } catch {
+          // 防御路径：不记日志不上抛
+        }
       }
     },
   };

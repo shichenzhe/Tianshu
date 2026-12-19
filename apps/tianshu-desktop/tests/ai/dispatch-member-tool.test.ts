@@ -400,4 +400,67 @@ describe("onMemberDone 收敛事件（TR 批 transcript subagent 行）", () => 
     );
     expect(onMemberDone.mock.calls[1][0].status).toBe("aborted");
   });
+
+  it("round 成败皆计且与 onMemberCall 独立：成功→失败→成功序列", async () => {
+    const onMemberDone = vi.fn();
+    const onMemberCall = vi.fn();
+    const runMember = vi
+      .fn()
+      .mockResolvedValueOnce({ report: "a", inputTokens: 1, outputTokens: 1 })
+      .mockRejectedValueOnce(new Error("mid"))
+      .mockResolvedValueOnce({ report: "c", inputTokens: 2, outputTokens: 2 });
+    const tool = makeDispatchMemberTool({
+      members,
+      runMember,
+      onMemberDone,
+      onMemberCall,
+    });
+    await tool.execute(
+      {} as never,
+      { member: "risk-officer", task: "1" } as never,
+    );
+    await tool.execute(
+      {} as never,
+      { member: "risk-officer", task: "2" } as never,
+    );
+    await tool.execute(
+      {} as never,
+      { member: "risk-officer", task: "3" } as never,
+    );
+    expect(onMemberDone.mock.calls.map((call) => call[0].round)).toEqual([
+      1, 2, 3,
+    ]);
+    expect(onMemberCall.mock.calls.map((call) => call[0].round)).toEqual([
+      1, 2,
+    ]);
+  });
+
+  it("onMemberDone 抛错不改工具既有返回（成功 report / 失败 toolError 均原样）", async () => {
+    const onMemberDone = vi.fn(() => {
+      throw new Error("sink");
+    });
+    const tool = makeDispatchMemberTool({
+      members,
+      runMember: vi.fn(async () => ({ report: "结论" })),
+      onMemberDone,
+    });
+    await expect(
+      tool.execute({} as never, { member: "risk-officer", task: "x" } as never),
+    ).resolves.toBe("结论");
+    const failing = makeDispatchMemberTool({
+      members,
+      runMember: vi.fn(async () => {
+        throw new Error("boom");
+      }),
+      onMemberDone,
+    });
+    const out = await failing.execute(
+      {} as never,
+      { member: "risk-officer", task: "x" } as never,
+    );
+    expect(isToolError(out)).toBe(true);
+    if (isToolError(out)) {
+      expect(out.message).toContain("boom");
+    }
+  });
 });

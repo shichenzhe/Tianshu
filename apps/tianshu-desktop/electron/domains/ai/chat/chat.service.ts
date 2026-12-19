@@ -17,7 +17,7 @@
  *  - 流式落库     → chat-stream-orchestrator.ts（streamAndPersist）
  *  - 工具集       → chat-toolset.ts（collectChatToolDefinitions）
  *
- * 注意：streamAndPersist 薄委托处手工组装 13 项 StreamDeps 回调——增改流式
+ * 注意：streamAndPersist 薄委托处手工组装 14 项 StreamDeps 回调——增改流式
  * 能力时服务与本模块两处要对齐。新链路导读见 docs/onboarding.md §5。
  */
 import { BrowserWindow, type WebContents } from "electron";
@@ -169,12 +169,13 @@ type ChatMessageRow = Awaited<
 >[number];
 
 /** 删尾留痕入参（TR 批）：显式 truncate（墓碑只标已录行）+ 编辑重发的
- *  改写以 rev+1 重录 + 压缩点被删时记 clear 边界 */
-function tailTruncateInput(
+ *  改写以 rev+1 重录 + 压缩点被删时记 clear 边界（clearsCompact 由调用方
+ *  单次算定——留痕判定与清摘要行为同源一值） */
+export function tailTruncateInput(
   rows: ChatMessageRow[],
   keepUpToIndex: number,
   tailIds: number[],
-  compactedUpToId: number | null,
+  clearsCompact: boolean,
   turnKind: "regenerate" | "editResend",
 ): TruncateInput {
   const keepId = rows[keepUpToIndex]?.id ?? null;
@@ -183,9 +184,7 @@ function tailTruncateInput(
     keepUpToMessageId: keepId,
     deletedMessageIds: tailIds,
     ...(turnKind === "editResend" ? { rewrittenMessageId: keepId } : {}),
-    ...(compactedUpToId != null && tailIds.includes(compactedUpToId)
-      ? { compactTrigger: "clear" as const }
-      : {}),
+    ...(clearsCompact ? { compactTrigger: "clear" as const } : {}),
   };
 }
 
@@ -1278,6 +1277,9 @@ export default class ChatService {
     turnKind: "regenerate" | "editResend" = "regenerate",
   ): Promise<void> {
     const tailIds = rows.slice(keepUpToIndex + 1).map((row) => row.id);
+    // 压缩点判定单次算定（TR 修复轮 G2）：留痕入参与清摘要行为同源一值
+    const clearsCompact =
+      compactedUpToId != null && tailIds.includes(compactedUpToId);
     if (tailIds.length > 0) {
       await prisma.message.deleteMany({ where: { id: { in: tailIds } } });
     }
@@ -1285,18 +1287,15 @@ export default class ChatService {
     // reconcile 抢先）；先删库后写行，中间崩溃由对账兜底
     void sessionTranscripts().recordTruncate(
       sessionId,
-      tailTruncateInput(
-        rows,
-        keepUpToIndex,
-        tailIds,
-        compactedUpToId,
-        turnKind,
-      ),
+      tailTruncateInput(rows, keepUpToIndex, tailIds, clearsCompact, turnKind),
     );
     // 压缩点消息被删(压缩点位于被删尾部)→ 摘要随之失效:
     // 不清会让 history 过滤掉压缩点之前的全部消息 → 空上下文
-    if (compactedUpToId != null && tailIds.includes(compactedUpToId)) {
+    if (clearsCompact) {
       await this.sessions.updateSummary(sessionId, null, null);
+      // TR（修复轮 G3）：清摘要补幂等压缩行——compact_boundary(clear) 不
+      // 依赖 recordTruncate 任务读库晚于 updateSummary 的时序（差分落行）
+      void sessionTranscripts().recordCompact(sessionId, "clear");
     }
     await this.streamAndPersist(
       sessionId,
@@ -1675,8 +1674,8 @@ export default class ChatService {
    * 持久化（AbortController 由调用方在首个 await 前注册并传入，此处负责
    * finally 清理）。resume（A2 批 Task 4）：中断轮 null 重入——thread/
    * turnKey 复用探测出的 pending 轮，收尾照常终态清理。AR-T5 第四刀：
-   * 实现迁 chat-stream-orchestrator.streamAndPersist——13 项服务核心
-   * 能力经 StreamDeps 注入下行（组装/工具集/fallback/快照/事件面）
+   * 实现迁 chat-stream-orchestrator.streamAndPersist——14 项服务核心
+   * 能力经 StreamDeps 注入下行（组装/工具集/fallback/快照/事件面/记录钩子）
    */
   private async streamAndPersist(
     sessionId: number,

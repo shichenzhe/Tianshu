@@ -243,11 +243,46 @@ describe("streamAndPersist 回合起止留痕", () => {
     });
   });
 
-  it("未注入 transcript：链路照常收尾（图执行 / 测试形态零变化）", async () => {
+  it("usage 素材与时长：blocks 带 usage 块时 turn_end 收到用量与 durationMs", async () => {
+    const transcript = hooks();
+    const deps = makeDeps(
+      {
+        blocks: [
+          { type: "usage", input: 11, output: 22, cacheReadTokens: 3 },
+        ] as never[],
+        fallbackUsed: false,
+      },
+      transcript,
+    );
+    await streamAndPersist(deps, 12, 1, new AbortController());
+    expect(transcript.turnEnd).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        status: "completed",
+        usage: { input: 11, output: 22, cacheReadTokens: 3 },
+      }),
+    );
+    const end = transcript.turnEnd.mock.calls[0][1];
+    expect(end.durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("未注入 transcript：钩子零调用且终态 chunk 照常推送（测试形态零变化）", async () => {
     const deps = makeDeps();
+    // 必抛假钩子（未注入）：若链路在任何位置触达 transcript 面，配合下方
+    // resolves 断言本用例即刻红——守护「缺席 = 不记」的字面事实
+    const guard = {
+      turnStart: vi.fn(() => {
+        throw new Error("transcript turnStart 不应被调用");
+      }),
+      turnEnd: vi.fn(() => {
+        throw new Error("transcript turnEnd 不应被调用");
+      }),
+    };
     await expect(
       streamAndPersist(deps, 12, 1, new AbortController()),
     ).resolves.toBeUndefined();
     expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
+    expect(guard.turnStart).not.toHaveBeenCalled();
+    expect(guard.turnEnd).not.toHaveBeenCalled();
   });
 });

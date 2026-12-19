@@ -1,0 +1,157 @@
+/**
+ * 会话记录导入解析（TR 批，spec 2026-12-19 §4.6 裁定 A7）——纯函数：
+ * 记录文本 → 活链重建结果。只认 Tianshu 记录格式 v1；外来格式转换器不在
+ * 本模块（非目标）。错误四态：首行非 meta / 版本不符 / 有坏行 / 无活链消息。
+ * 纪律：禁用 enum 与构造参数属性（桌面 E2E 以 node strip-types 直跑 core 源）。
+ */
+import {
+  TRANSCRIPT_SCHEMA_VERSION,
+  blocksToColumn,
+  isMessageRecordType,
+  parseTranscriptText,
+  type CompactBoundaryRecord,
+  type MessageRecordType,
+  type MessageTranscriptRecord,
+  type SessionMetaRecord,
+} from "./records";
+import { buildTranscriptIndex, type TranscriptIndex } from "./sync-plan";
+
+export interface ImportedMessage {
+  role: MessageRecordType;
+  blocks: string;
+  assistantId: number | null;
+  error: string | null;
+  durationMs: number | null;
+  createdAt: string;
+  /** 原 messageId（升序即活链序；压缩点映射键） */
+  originalId: number;
+}
+
+export interface TranscriptImport {
+  title: string;
+  mode: string | null;
+  assistantId: number | null;
+  messages: ImportedMessage[];
+  summary: string | null;
+  /** 压缩点的原 messageId；压缩态被丢弃时 summary 与此字段均为 null */
+  compactedUpToOriginalId: number | null;
+}
+
+export type TranscriptImportError =
+  "NOT_TRANSCRIPT" | "UNSUPPORTED_SCHEMA" | "CORRUPT_LINES" | "EMPTY";
+
+export type TranscriptImportResult =
+  | { ok: true; value: TranscriptImport }
+  | { ok: false; error: TranscriptImportError; detail?: string };
+
+type ParsedRecords = ReturnType<typeof parseTranscriptText>["records"];
+type ParsedSkips = ReturnType<typeof parseTranscriptText>["skipped"];
+
+function toImported(record: MessageTranscriptRecord): ImportedMessage {
+  return {
+    role: record.type,
+    blocks: blocksToColumn(record),
+    assistantId: record.assistantId,
+    error: record.error,
+    durationMs: record.durationMs,
+    createdAt: record.createdAt,
+    originalId: record.messageId,
+  };
+}
+
+/** 活链 = 索引里未墓碑且为最新 rev 的消息记录，按原 messageId 升序 */
+function activeMessages(
+  records: ParsedRecords,
+  index: TranscriptIndex,
+): MessageTranscriptRecord[] {
+  return records
+    .filter((record): record is MessageTranscriptRecord =>
+      isMessageRecordType(record.type),
+    )
+    .filter((record) => {
+      const entry = index.messages.get(record.messageId);
+      return (
+        entry !== undefined && !entry.tombstoned && entry.uuid === record.uuid
+      );
+    })
+    .sort((a, b) => a.messageId - b.messageId);
+}
+
+/** 末条压缩边界：压缩点仍是活链成员才恢复压缩态 */
+function compactStateOfImport(
+  records: ParsedRecords,
+  messages: MessageTranscriptRecord[],
+): Pick<TranscriptImport, "summary" | "compactedUpToOriginalId"> {
+  const boundaries = records.filter(
+    (record): record is CompactBoundaryRecord =>
+      record.type === "compact_boundary",
+  );
+  const last = boundaries[boundaries.length - 1];
+  const point = last?.compactedUpToId ?? null;
+  const alive =
+    point !== null && messages.some((record) => record.messageId === point);
+  return {
+    summary: alive ? (last?.summary ?? null) : null,
+    compactedUpToOriginalId: alive ? point : null,
+  };
+}
+
+function reject(
+  error: TranscriptImportError,
+  detail?: string,
+): TranscriptImportResult {
+  return detail === undefined
+    ? { ok: false, error }
+    : { ok: false, error, detail };
+}
+
+/** 头部与坏行校验（四态中的前三态）：通过返回 null */
+function headErrorOf(
+  records: ParsedRecords,
+  skipped: ParsedSkips,
+): TranscriptImportResult | null {
+  const first = records[0];
+  if (!first || first.type !== "session_meta") {
+    return reject("NOT_TRANSCRIPT");
+  }
+  if (
+    (first as SessionMetaRecord).schemaVersion !== TRANSCRIPT_SCHEMA_VERSION
+  ) {
+    return reject("UNSUPPORTED_SCHEMA");
+  }
+  if (skipped.length > 0) {
+    return reject("CORRUPT_LINES", skipped.map((skip) => skip.line).join(","));
+  }
+  return null;
+}
+
+function importValueOf(
+  records: ParsedRecords,
+  index: TranscriptIndex,
+  messages: MessageTranscriptRecord[],
+): TranscriptImport {
+  return {
+    title: index.state.title,
+    mode: index.state.mode,
+    assistantId: index.state.assistantId,
+    messages: messages.map(toImported),
+    ...compactStateOfImport(records, messages),
+  };
+}
+
+export function parseTranscriptImport(text: string): TranscriptImportResult {
+  const { records, skipped } = parseTranscriptText(text);
+  const early = headErrorOf(records, skipped);
+  if (early !== null) {
+    return early;
+  }
+  const index = buildTranscriptIndex(records);
+  if (!index) {
+    return reject("NOT_TRANSCRIPT");
+  }
+  const messages = activeMessages(records, index);
+  if (messages.length === 0) {
+    return reject("EMPTY");
+  }
+  return { ok: true, value: importValueOf(records, index, messages) };
+}

@@ -367,7 +367,8 @@ export const CHAT_BIZ_ERROR_CODES = [
   // 流式 error chunk 专属（审批挂起重启恢复失败，chunk errorCode 直构）
   "APPROVAL_RESUME_FAILED",
   // 会话记录（TR 批）：显示 / 导出 / 导入（session:transcript* 通道拒绝裸码；
-  // TRANSCRIPT_LOCAL_ONLY 为渲染层远程态入口提示直用）
+  // TRANSCRIPT_LOCAL_ONLY 为渲染层远程态入口提示直用；坏行码带行号尾参
+  // ——见下方前缀式码表）
   "TRANSCRIPT_DISABLED",
   "TRANSCRIPT_UNAVAILABLE",
   "TRANSCRIPT_EXPORT_FAILED",
@@ -375,19 +376,21 @@ export const CHAT_BIZ_ERROR_CODES = [
   "TRANSCRIPT_LOCAL_ONLY",
   "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT",
   "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA",
-  "TRANSCRIPT_IMPORT_CORRUPT_LINES",
   "TRANSCRIPT_IMPORT_EMPTY",
 ] as const;
 export type ChatBizErrorCode = (typeof CHAT_BIZ_ERROR_CODES)[number];
 
 /**
- * 前缀式错误码——消息形如 "CODE: detail"（尾参细节对用户无意义：mime
- * 名/字节数等），精确匹配不到时按前缀命中映射
+ * 前缀式错误码——消息形如 "CODE: detail"（精确匹配不到时按前缀命中映射，
+ * detail 作为插值变量传入文案）：尾参细节对用户无意义的（mime 名/字节数
+ * 等）文案不消费；对用户有意义的（坏行行号）文案以 {{detail}} 呈现
  */
 export const CHAT_BIZ_PREFIXED_ERROR_CODES = [
   "IMAGE_DATAURL_MIME_REJECTED",
   "IMAGE_DATAURL_TOO_LARGE",
   "SPEC_EXPORT_TOO_LARGE",
+  // 会话记录导入：detail = 损坏行的行号（逗号分隔，spec §4.6「报行号」）
+  "TRANSCRIPT_IMPORT_CORRUPT_LINES",
 ] as const;
 export type ChatBizPrefixedErrorCode =
   (typeof CHAT_BIZ_PREFIXED_ERROR_CODES)[number];

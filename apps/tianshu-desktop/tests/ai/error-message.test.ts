@@ -5,6 +5,7 @@
  * - zh-CN / en-US 两个 locale 的 chat:errors 均含白名单键（双端同步防回归）
  */
 import { describe, expect, it, vi } from "vitest";
+import i18next from "i18next";
 
 // 隔离真实 i18n 初始化（LanguageDetector 读 localStorage 会触发 Node 的
 // ExperimentalWarning）：t 以 key 加前缀返回，验证映射走向而非文案内容
@@ -12,6 +13,7 @@ vi.mock("@/i18n", () => ({
   default: { t: (key: string) => `mapped:${key}` },
 }));
 
+import i18n from "@/i18n";
 import { mapIpcError } from "../../src-react/domains/ai/chat/lib/error-message";
 import zhChat from "../../src-react/i18n/locales/zh-CN/chat.json";
 import enChat from "../../src-react/i18n/locales/en-US/chat.json";
@@ -96,5 +98,72 @@ describe("mapIpcError", () => {
       expect(zhChat.errors[code]).toBeTruthy();
       expect(enChat.errors[code]).toBeTruthy();
     }
+  });
+
+  // F3（终审修复波）：导入坏行码移入前缀式码表——行号作为插值变量传入
+  it("前缀码带 detail：detail 作为插值变量传入 t；既有前缀码映射结果不变", () => {
+    // 既有桩的 t 是普通函数（非 spy）——包一层 spy 取调用参数，实现照旧
+    const t = vi.spyOn(i18n, "t");
+    try {
+      expect(
+        mapIpcError(new Error("TRANSCRIPT_IMPORT_CORRUPT_LINES: 2,5")),
+      ).toBe("mapped:chat:errors.TRANSCRIPT_IMPORT_CORRUPT_LINES");
+      expect(t).toHaveBeenLastCalledWith(
+        "chat:errors.TRANSCRIPT_IMPORT_CORRUPT_LINES",
+        { detail: "2,5" },
+      );
+      expect(
+        mapIpcError(new Error("IMAGE_DATAURL_MIME_REJECTED: image/svg+xml")),
+      ).toBe("mapped:chat:errors.IMAGE_DATAURL_MIME_REJECTED");
+      expect(t).toHaveBeenLastCalledWith(
+        "chat:errors.IMAGE_DATAURL_MIME_REJECTED",
+        { detail: "image/svg+xml" },
+      );
+    } finally {
+      t.mockRestore();
+    }
+  });
+
+  it("坏行码移组后：精确码与未知消息行为不变；形近消息（无分隔符）不误伤", () => {
+    expect(mapIpcError(new Error("TRANSCRIPT_IMPORT_EMPTY"))).toBe(
+      "mapped:chat:errors.TRANSCRIPT_IMPORT_EMPTY",
+    );
+    expect(mapIpcError(new Error("MESSAGE_NOT_FOUND"))).toBe(
+      "mapped:chat:errors.MESSAGE_NOT_FOUND",
+    );
+    expect(mapIpcError(new Error("TRANSCRIPT_IMPORT_CORRUPT_LINESX: 2"))).toBe(
+      "TRANSCRIPT_IMPORT_CORRUPT_LINESX: 2",
+    );
+    expect(mapIpcError(new Error("Upstream boom"))).toBe("Upstream boom");
+  });
+
+  it("坏行码文案双语含 {{detail}}，真实 i18next 插值把行号填进括号", async () => {
+    expect(zhChat.errors.TRANSCRIPT_IMPORT_CORRUPT_LINES).toContain(
+      "{{detail}}",
+    );
+    expect(enChat.errors.TRANSCRIPT_IMPORT_CORRUPT_LINES).toContain(
+      "{{detail}}",
+    );
+    const instance = i18next.createInstance();
+    await instance.init({
+      lng: "zh-CN",
+      resources: {
+        "zh-CN": { chat: zhChat },
+        "en-US": { chat: enChat },
+      },
+    });
+    expect(
+      instance.t("chat:errors.TRANSCRIPT_IMPORT_CORRUPT_LINES", {
+        detail: "2,5",
+      }),
+    ).toBe("会话记录文件中有损坏的行（第 2,5 行），无法导入");
+    await instance.changeLanguage("en-US");
+    expect(
+      instance.t("chat:errors.TRANSCRIPT_IMPORT_CORRUPT_LINES", {
+        detail: "2,5",
+      }),
+    ).toBe(
+      "The transcript contains corrupted lines (lines 2,5) and cannot be imported",
+    );
   });
 });

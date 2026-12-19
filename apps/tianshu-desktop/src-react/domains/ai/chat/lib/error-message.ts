@@ -11,16 +11,22 @@ import {
   CHAT_BIZ_PREFIXED_ERROR_CODES,
 } from "@tianshu/protocol";
 
+const PREFIX_SEPARATOR = ": ";
+
 export function mapIpcError(e: unknown): string {
   const message = e instanceof Error ? e.message : String(e);
   if ((CHAT_BIZ_ERROR_CODES as readonly string[]).includes(message)) {
     return i18n.t(`chat:errors.${message}`);
   }
   const prefixed = (CHAT_BIZ_PREFIXED_ERROR_CODES as readonly string[]).find(
-    (code) => message.startsWith(`${code}: `),
+    (code) => message.startsWith(`${code}${PREFIX_SEPARATOR}`),
   );
   if (prefixed) {
-    return i18n.t(`chat:errors.${prefixed}`);
+    // 尾参 detail 作为插值传入：文案含 {{detail}} 才呈现（如坏行行号）；
+    // 既有前缀码文案不含该变量，多传无害
+    return i18n.t(`chat:errors.${prefixed}`, {
+      detail: message.slice(prefixed.length + PREFIX_SEPARATOR.length),
+    });
   }
   return message;
 }

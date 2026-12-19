@@ -297,7 +297,7 @@
     "TRANSCRIPT_LOCAL_ONLY": "Showing, exporting and importing session transcripts is only available on the local host",
     "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT": "Not a Tianshu session transcript (the first line must be session_meta)",
     "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA": "Unsupported transcript schema version; upgrade the app before importing",
-    "TRANSCRIPT_IMPORT_CORRUPT_LINES": "The transcript contains corrupted lines and cannot be imported",
+    "TRANSCRIPT_IMPORT_CORRUPT_LINES": "The transcript contains corrupted lines (lines {{detail}}) and cannot be imported",
     "TRANSCRIPT_IMPORT_EMPTY": "The transcript contains no messages to import"
   },
   "settings": {

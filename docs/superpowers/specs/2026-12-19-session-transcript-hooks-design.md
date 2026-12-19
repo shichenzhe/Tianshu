@@ -221,7 +221,7 @@
 - **显示于 Finder**：会话右键菜单「在 Finder 中显示会话记录」——await 同步后 `shell.showItemInFolder`。
 - **导出**：会话右键菜单「导出会话记录」——保存对话框，缺省文件名 `<安全化标题>-<sessionId>.jsonl`，await 同步后复制。
 - **导入**：会话树工具栏「导入会话记录」——选 `.jsonl` → 校验（首行 `session_meta`、`schemaVersion === 1`、逐行容错解析，坏行超过 0 即拒绝并报行号）→ 重建活链 → 在**当前工作空间**新建会话（标题取最后一个 `session_state.title`，缺省 meta 的；`mode` / `assistantId` 带入，助手归属校验不过则丢弃该字段）→ 事务内按原 `messageId` 升序写入消息（保留原 `createdAt`，id 重映射）→ 最后一条 `compact_boundary` 的压缩点经映射后仍是活链成员才恢复压缩态 → 新会话同步生成自己的记录文件（`origin: "import"`）→ 返回新会话，前端切过去。
-- **远程态**：三项仅本地主机可用；远程会话的菜单项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）。错误码九个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY}`（`CHAT_BIZ_ERROR_CODES` 精确匹配）。
+- **远程态**：三项仅本地主机可用；远程会话的菜单项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）。错误码九个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY}`（`CHAT_BIZ_ERROR_CODES` 精确匹配；例外 `TRANSCRIPT_IMPORT_CORRUPT_LINES` 属 `CHAT_BIZ_PREFIXED_ERROR_CODES`——消息带行号尾参 `CODE: <行号,…>`，渲染层 `mapIpcError` 把行号作为 `{{detail}}` 插值呈现，兑现上文「报行号」）。
 
 ### §4.7 服务端同构（裁定 A9）
 

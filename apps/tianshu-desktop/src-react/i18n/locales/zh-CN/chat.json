@@ -297,7 +297,7 @@
     "TRANSCRIPT_LOCAL_ONLY": "会话记录的显示、导出与导入仅在本地主机可用",
     "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT": "不是天枢会话记录文件（首行须为 session_meta）",
     "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA": "会话记录格式版本不受支持，请升级应用后再导入",
-    "TRANSCRIPT_IMPORT_CORRUPT_LINES": "会话记录文件中有损坏的行，无法导入",
+    "TRANSCRIPT_IMPORT_CORRUPT_LINES": "会话记录文件中有损坏的行（第 {{detail}} 行），无法导入",
     "TRANSCRIPT_IMPORT_EMPTY": "会话记录文件中没有可导入的消息"
   },
   "settings": {

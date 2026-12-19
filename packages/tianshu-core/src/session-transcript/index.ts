@@ -6,3 +6,4 @@ export * from "./records";
 export * from "./sync-plan";
 export * from "./file-store";
 export * from "./importer";
+export * from "./projector";

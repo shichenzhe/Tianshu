@@ -258,7 +258,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:caseSetFolder",
   // caseSetPriority：批量改优先级（0–3 / null 清除）；本地字段，团队只读行也可改
   "uitest:caseSetPriority",
-  // caseSetEnabled：批量启停（逐个经 updateCase——团队只读行计入 skipped）
+  // caseSetEnabled：批量启停（逐个预检归属与只读后经 updateCase——团队只读行计入 skipped）
   "uitest:caseSetEnabled",
   // 监控模块（token/工具监控）
   "monitor:stats",

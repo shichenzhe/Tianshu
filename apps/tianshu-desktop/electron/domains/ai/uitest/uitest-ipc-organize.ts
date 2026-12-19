@@ -14,8 +14,9 @@
  *   更新数。caseIds 上限 500（requireCaseIds）——超过要明确报错，不让
  *   IN 列表撑爆绑定参数上限。
  * - 目录与优先级是用例的本地字段（DR70）：走 repo 专用方法直写列、不经
- *   updateCase，团队只读行同样可改；启停逐个经 updateCase——团队只读行
- *   抛错（R69）计入 skipped，批量不中断。
+ *   updateCase，团队只读行同样可改。启停逐个经 updateCase，写前先预检
+ *   归属与只读标记——不存在/非本人/团队只读行（R69）计入 skipped；预检
+ *   之后的意外错误（库锁等）原样上抛，不吞成 skipped。
  */
 import { handleUser } from "../../../commons/ipc-user";
 import { requireCaseIds, requireIntId } from "./ipc-args";
@@ -56,6 +57,22 @@ function batchResult(
   updated: number,
 ): { updated: number; skipped: number } {
   return { updated, skipped: selected - updated };
+}
+
+/** 单个用例启停（caseSetEnabled 逐个调用）：先预检归属与只读标记——
+ *  不存在/非本人/团队只读行（centralId 非空，R69）回 false 计入 skipped、
+ *  不写。不靠 updateCase 抛错来判别（也不看错误文案——R69 的文案以后可能
+ *  改）：那样库锁之类的意外错误也会被吞成「跳过」。可写的才经
+ *  updateCase，它抛出的错原样上抛 */
+async function setCaseEnabledIfWritable(
+  caseId: number,
+  userId: number,
+  enabled: boolean,
+): Promise<boolean> {
+  const owned = await UitestRepo.getCaseOwnership(caseId, userId);
+  if (!owned || owned.centralId !== null) return false;
+  await UitestRepo.updateCase(caseId, userId, { enabled });
+  return true;
 }
 
 /** 注册目录与本地字段七通道（registerUitestIpc 末尾调一次） */
@@ -127,18 +144,22 @@ export function registerUitestOrganizeIpc(): void {
     },
   );
 
-  // 契约载荷带 workspaceId（与 caseSetFolder 同形，渲染层统一传）——优先级
-  // 是用户级本地字段，更新语句只按 userId 过滤，本通道不读该键
   handleUser(
     "uitest:caseSetPriority",
     async (
       _event,
       userId,
-      input: { caseIds?: unknown; priority?: unknown },
+      input: {
+        workspaceId?: unknown;
+        caseIds?: unknown;
+        priority?: unknown;
+      },
     ) => {
       const caseIds = requireCaseIds(input?.caseIds);
+      const workspaceId = requireIntId(input?.workspaceId, "workspaceId");
       const updated = await UitestRepo.setCasesPriority(
         userId,
+        workspaceId,
         caseIds,
         requirePriority(input?.priority),
       );
@@ -156,12 +177,10 @@ export function registerUitestOrganizeIpc(): void {
       }
       let updated = 0;
       for (const caseId of caseIds) {
-        try {
-          await UitestRepo.updateCase(caseId, userId, { enabled });
+        // 意外错误（库锁等）在 setCaseEnabledIfWritable 里原样上抛：逐个
+        // 写不回滚，已改过的行保持已改
+        if (await setCaseEnabledIfWritable(caseId, userId, enabled)) {
           updated += 1;
-        } catch {
-          // 无权/不存在与团队只读行（R69 抛「已发布用例请在团队区编辑」）
-          // 同计 skipped：批量不因单个用例中断，也不泄露他人用例的存在性
         }
       }
       return batchResult(caseIds.length, updated);

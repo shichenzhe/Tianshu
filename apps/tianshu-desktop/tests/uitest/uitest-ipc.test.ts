@@ -3574,6 +3574,7 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
     expect(prismaStub.$executeRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
       null,
       UID,
+      7,
       4,
       5,
     ]);
@@ -3592,14 +3593,14 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
     ).toEqual({ updated: 500, skipped: 0 });
     const [sql, ...params] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
     expect(sql).toBe(
-      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (" +
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (" +
         caseIds.map(() => "?").join(", ") +
         ")",
     );
-    expect(params).toEqual([null, UID, ...caseIds]);
+    expect(params).toEqual([null, UID, 7, ...caseIds]);
   });
 
-  it("归属：caseSetFolder 的目标目录不属于本人同一工作空间 → 报「目录不存在或无权访问」不写；更新语句按 userId 过滤，他人/不存在的 id 计入 skipped", async () => {
+  it("归属：caseSetFolder 的目标目录不属于本人同一工作空间 → 报「目录不存在或无权访问」不写；更新语句按 userId + workspaceId 过滤，他人/他空间/不存在的 id 计入 skipped", async () => {
     prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
     await expect(
       handler("uitest:caseSetFolder")(undefined, UID, {
@@ -3625,9 +3626,10 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       }),
     ).toEqual({ updated: 1, skipped: 1 });
     expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
-      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?, ?)",
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (?, ?)",
       9,
       UID,
+      7,
       4,
       5,
     );
@@ -3650,7 +3652,7 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it("caseSetEnabled：团队只读行抛错计入 skipped，其余照改", async () => {
+  it("caseSetEnabled：团队只读行预检计入 skipped，其余照改", async () => {
     const owned = (id: number, centralId: string | null) => ({
       id,
       stepsJson: "[]",
@@ -3661,7 +3663,11 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       tagsJson: null,
       configJson: null,
     });
+    // 逐个先预检（只取 id 与 centralId）、可写的才进 updateCase（其内部再做
+    // 一次归属查询）：id 1 可写 → 预检 + updateCase 两次查询；id 2 只读 →
+    // 预检即计入 skipped，不进 updateCase
     prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(owned(1, null))
       .mockResolvedValueOnce(owned(1, null))
       .mockResolvedValueOnce(owned(2, "c-1"));
     prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 1 }));
@@ -3672,6 +3678,45 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       }),
     ).toEqual({ updated: 1, skipped: 1 });
     expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.update).toHaveBeenCalledWith({
+      where: { id: 1 },
+      data: { enabled: false },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(1, {
+      where: { id: 1, userId: UID },
+      select: { id: true, centralId: true },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(3, {
+      where: { id: 2, userId: UID },
+      select: { id: true, centralId: true },
+    });
+  });
+
+  it("caseSetEnabled：可写行上 updateCase 被拒（库锁等意外错误）→ 通道原样带出该错误，不返回 {updated, skipped}；前面已改的行不回滚", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update
+      .mockResolvedValueOnce(makeCaseRow({ id: 5 }))
+      .mockRejectedValueOnce(new Error("database is locked"));
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 6],
+        enabled: true,
+      }),
+    ).rejects.toThrow("database is locked");
+    // id 5 已落库、id 6 的写入被拒——逐个写不回滚（也不是吞成 skipped 的 1/1）
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(2);
+    expect(prismaStub.testCase.update).toHaveBeenNthCalledWith(1, {
+      where: { id: 5 },
+      data: { enabled: true },
+    });
+    expect(prismaStub.testCase.update).toHaveBeenNthCalledWith(2, {
+      where: { id: 6 },
+      data: { enabled: true },
+    });
   });
 
   it("归属：caseSetEnabled 里别人的/不存在的用例 id → 计入 skipped、不落 update；enabled 非布尔拒绝", async () => {
@@ -3684,7 +3729,7 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
     ).toEqual({ updated: 0, skipped: 2 });
     expect(prismaStub.testCase.findFirst).toHaveBeenLastCalledWith({
       where: { id: 6, userId: UID },
-      select: { id: true, stepsJson: true, centralId: true },
+      select: { id: true, centralId: true },
     });
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
     await expect(
@@ -3711,7 +3756,7 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
     expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
   });
 
-  it("caseSetPriority：priority 只收 null 或 0–3 的整数", async () => {
+  it("caseSetPriority：priority 只收 null 或 0–3 的整数；workspaceId 必传且为整数", async () => {
     await expect(
       handler("uitest:caseSetPriority")(undefined, UID, {
         workspaceId: 7,
@@ -3728,10 +3773,20 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
         }),
       ).rejects.toThrow("priority 必须为 0–3 或 null");
     }
+    // workspaceId 现在参与归属过滤（进 SQL），不再是可缺省的摆设键
+    for (const workspaceId of [undefined, "7"]) {
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId,
+          caseIds: [1],
+          priority: 1,
+        }),
+      ).rejects.toThrow("workspaceId 必须为整数");
+    }
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it("归属：caseSetPriority 的更新语句按 userId 过滤，他人/不存在的 id 计入 skipped；null=清除优先级", async () => {
+  it("归属：caseSetPriority 的更新语句按 userId + workspaceId 过滤，他人/他空间/不存在的 id 计入 skipped；null=清除优先级", async () => {
     prismaStub.$executeRawUnsafe.mockResolvedValue(0);
     expect(
       await handler("uitest:caseSetPriority")(undefined, UID, {
@@ -3741,19 +3796,21 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       }),
     ).toEqual({ updated: 0, skipped: 1 });
     expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
-      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?)",
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND workspaceId = ? AND id IN (?)",
       2,
       UID,
+      7,
       5,
     );
     await handler("uitest:caseSetPriority")(undefined, UID, {
-      workspaceId: 7,
+      workspaceId: 8,
       caseIds: [5],
       priority: null,
     });
     expect(prismaStub.$executeRawUnsafe.mock.calls.at(-1)!.slice(1)).toEqual([
       null,
       UID,
+      8,
       5,
     ]);
   });
@@ -3822,9 +3879,10 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       }),
     ).toEqual({ updated: 1, skipped: 0 });
     expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
-      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?)",
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (?)",
       null,
       UID,
+      7,
       4,
     );
   });

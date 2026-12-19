@@ -512,8 +512,9 @@ export default class UitestRepo {
 
   // —— 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、
   // §7 DR66/DR70）———————————————————————————————————————
-  // 归属一律按 userId（上级/目标目录另须同一 workspaceId），他人与不存在
-  // 同报（getCase 口径，不泄露存在性）。folderId / priority 是用例的本地
+  // 归属一律按 userId + workspaceId（DR66）：目录的上级/目标目录须为本人
+  // 同一工作空间的目录，用例的批量写 WHERE 两键都带——他人与不存在同报
+  // （getCase 口径，不泄露存在性）。folderId / priority 是用例的本地
   // 字段：不经 updateCase（R69 对团队只读行拦编辑——本地字段团队只读行
   // 也可改，DR70），只走裸 UPDATE（DR59：Prisma update 族会连带翻新
   // @updatedAt，列表「最近编辑」序被打乱、打开中的编辑器乐观锁误判
@@ -618,8 +619,9 @@ export default class UitestRepo {
 
   /** 批量移动到目录（DR70 本地字段）：folderId 非空时目标目录须为本人
    *  同一工作空间的目录（他人/不存在同报「目录不存在或无权访问」）；
-   *  null=移到未分组，不查目录。返回实际更新行数——WHERE 按 userId
-   *  过滤，他人/不存在的 id 不命中，调用方据去重后个数算 skipped */
+   *  null=移到未分组，不查目录。返回实际更新行数——WHERE 按 userId +
+   *  workspaceId 过滤，他人/他空间/不存在的 id 不命中，调用方据去重后
+   *  个数算 skipped */
   static async setCasesFolder(
     userId: number,
     workspaceId: number,
@@ -635,6 +637,7 @@ export default class UitestRepo {
     }
     return UitestRepo.updateCaseLocalField(
       userId,
+      workspaceId,
       caseIds,
       "folderId",
       folderId,
@@ -642,18 +645,35 @@ export default class UitestRepo {
   }
 
   /** 批量改优先级（DR70 本地字段；0–3 对应 P0–P3，null=清除）：取值域在
-   *  IPC 层校验；返回实际更新行数（同 setCasesFolder） */
+   *  IPC 层校验；返回实际更新行数（同 setCasesFolder，含 workspaceId
+   *  归属过滤——本方法是它的对称面） */
   static async setCasesPriority(
     userId: number,
+    workspaceId: number,
     caseIds: number[],
     priority: number | null,
   ): Promise<number> {
     return UitestRepo.updateCaseLocalField(
       userId,
+      workspaceId,
       caseIds,
       "priority",
       priority,
     );
+  }
+
+  /** 用例归属与只读标记（caseSetEnabled 批量启停的逐个预检，DR70/R69）：
+   *  非本人/不存在 → null；否则回 { id, centralId }（centralId 非空=团队
+   *  只读行，内容字段本地不可改）。只取两列——getCase 的全行（含步骤
+   *  快照）在批量路径上过重；形状照 deleteCase 的归属查询 */
+  static async getCaseOwnership(
+    id: number,
+    userId: number,
+  ): Promise<{ id: number; centralId: string | null } | null> {
+    return prisma.testCase.findFirst({
+      where: { id, userId },
+      select: { id: true, centralId: true },
+    });
   }
 
   /** 建目录的上级校验（parentId=0 建在根下，无需校验）：上级须为本人同一
@@ -697,11 +717,13 @@ export default class UitestRepo {
   }
 
   /** 本地字段批量写的单点：一条裸 UPDATE（DR59，见本节头注），全参数化
-   *  ——列名是代码内的固定字面量（只可能是 folderId / priority），值与 id
-   *  全走绑定参数，占位符按 id 个数生成（recomputeLastRun 同款）。空 ids
-   *  不发语句（空 IN 列表是 SQL 语法错），返回 0 */
+   *  ——列名是代码内的固定字面量（只可能是 folderId / priority），值、
+   *  userId、workspaceId 与 id 全走绑定参数，占位符按 id 个数生成
+   *  （recomputeLastRun 同款）。空 ids 不发语句（空 IN 列表是 SQL 语法
+   *  错），返回 0 */
   private static async updateCaseLocalField(
     userId: number,
+    workspaceId: number,
     caseIds: number[],
     column: "folderId" | "priority",
     value: number | null,
@@ -709,9 +731,10 @@ export default class UitestRepo {
     if (caseIds.length === 0) return 0;
     const placeholders = caseIds.map(() => "?").join(", ");
     return prisma.$executeRawUnsafe(
-      `UPDATE testCase SET ${column} = ? WHERE userId = ? AND id IN (${placeholders})`,
+      `UPDATE testCase SET ${column} = ? WHERE userId = ? AND workspaceId = ? AND id IN (${placeholders})`,
       value,
       userId,
+      workspaceId,
       ...caseIds,
     );
   }

@@ -2156,23 +2156,25 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     });
   });
 
-  it("setCasesFolder / setCasesPriority：一条原生 SQL，按 userId 过滤，返回更新行数", async () => {
+  it("setCasesFolder / setCasesPriority：一条原生 SQL，按 userId + workspaceId 过滤，返回更新行数", async () => {
     prismaStub.testFolder.findFirst.mockResolvedValue(folderRow({ id: 9 }));
     prismaStub.$executeRawUnsafe.mockResolvedValue(2);
     expect(await UitestRepo.setCasesFolder(UID, 7, [1, 2, 3], 9)).toBe(2);
     expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
-      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?, ?, ?)",
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND workspaceId = ? AND id IN (?, ?, ?)",
       9,
       UID,
+      7,
       1,
       2,
       3,
     );
-    expect(await UitestRepo.setCasesPriority(UID, [1], 2)).toBe(2);
+    expect(await UitestRepo.setCasesPriority(UID, 7, [1], 2)).toBe(2);
     expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
-      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?)",
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND workspaceId = ? AND id IN (?)",
       2,
       UID,
+      7,
       1,
     );
     // 移到未分组（folderId=null）不校验目录
@@ -2180,6 +2182,7 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     expect(prismaStub.$executeRawUnsafe.mock.calls.at(-1)!.slice(1)).toEqual([
       null,
       UID,
+      7,
       1,
     ]);
     // 语句只写目标列：不碰 updatedAt，也不经 Prisma update 族（会连带翻新）
@@ -2188,6 +2191,27 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     }
     expect(prismaStub.testCase.updateMany).not.toHaveBeenCalled();
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("setCasesFolder / setCasesPriority：workspaceId 既在 SQL 文本里又走绑定参数（归属按 userId + workspaceId，DR66）", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(folderRow({ id: 9 }));
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    await UitestRepo.setCasesFolder(UID, 7, [1], 9);
+    await UitestRepo.setCasesPriority(UID, 8, [2], 1);
+    const calls = prismaStub.$executeRawUnsafe.mock.calls as [
+      string,
+      ...unknown[],
+    ][];
+    for (const [sql] of calls) {
+      expect(sql).toContain(
+        "WHERE userId = ? AND workspaceId = ? AND id IN (?)",
+      );
+      // 值不拼进 SQL：文本里没有任何数字——workspaceId 7/8 与其余实参都只在
+      // 绑定参数里
+      expect(sql).not.toMatch(/\d/);
+    }
+    expect(calls[0]!.slice(1)).toEqual([9, UID, 7, 1]);
+    expect(calls[1]!.slice(1)).toEqual([1, UID, 8, 2]);
   });
 
   it("setCasesFolder：目标目录不存在或不属于该工作空间 → 抛错，不写", async () => {
@@ -2205,17 +2229,32 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
 
   it("setCasesPriority：占位符按 id 个数生成，id 全走绑定参数不拼进 SQL", async () => {
     const ids = [1, 2, 3, 4, 5];
-    await UitestRepo.setCasesPriority(UID, ids, 0);
+    await UitestRepo.setCasesPriority(UID, 7, ids, 0);
     const [sql, ...params] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
     expect(sql).toBe(
-      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?, ?, ?, ?, ?)",
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND workspaceId = ? AND id IN (?, ?, ?, ?, ?)",
     );
-    expect(params).toEqual([0, UID, ...ids]);
+    expect(params).toEqual([0, UID, 7, ...ids]);
   });
 
   it("setCasesFolder / setCasesPriority：caseIds 为空 → 返回 0 且不发语句（空 IN 列表是 SQL 语法错）", async () => {
-    expect(await UitestRepo.setCasesPriority(UID, [], 1)).toBe(0);
+    expect(await UitestRepo.setCasesPriority(UID, 7, [], 1)).toBe(0);
     expect(await UitestRepo.setCasesFolder(UID, 7, [], null)).toBe(0);
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("getCaseOwnership：按 {id, userId} 只取 id 与 centralId；非本人/不存在 → null", async () => {
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce({ id: 5, centralId: "c-1" })
+      .mockResolvedValueOnce(null);
+    expect(await UitestRepo.getCaseOwnership(5, UID)).toEqual({
+      id: 5,
+      centralId: "c-1",
+    });
+    expect(await UitestRepo.getCaseOwnership(5, 99)).toBeNull();
+    expect(prismaStub.testCase.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 5, userId: 99 },
+      select: { id: true, centralId: true },
+    });
   });
 });

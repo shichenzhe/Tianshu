@@ -8,7 +8,8 @@
  *   allowUngrouped 为假时没有「未分组」这一项；值为空、或值指向的目录不在
  *   列表里（还没加载到 / 已删）时触发器显示占位，一个可选项都没有时禁用。
  * - PrioritySelect：值为 UitestPriority | null——null 是「未设置」，其后是
- *   P0–P3。
+ *   P0–P3。值为 undefined 是「还没选」：触发器显示占位 placeholder（批量改
+ *   优先级时各行不一致就不预选，DR 批1 Task 14）。
  * - Radix Select 的 value 是字符串、且不许空串项：目录 id 用 String(id)，
  *   「未分组」「未设置」共用一个哨兵值，在 onValueChange 里翻译回数字或 null。
  *   触发器上显示的文字由这里显式给（SelectValue 的 children），不靠 Radix 从
@@ -212,11 +213,13 @@ export function FolderSelect({
 // —— 优先级下拉 ——
 
 export interface PrioritySelectProps {
-  /** 当前优先级；null = 未设置 */
-  value: UitestPriority | null;
+  /** 当前优先级；null = 未设置；undefined = 还没选（显示占位 placeholder） */
+  value: UitestPriority | null | undefined;
   onChange: (priority: UitestPriority | null) => void;
   /** 透传给触发器，供 <Label htmlFor={id}> 关联 */
   id?: string;
+  /** 还没选时触发器显示的占位文案 */
+  placeholder?: string;
 }
 
 function priorityLabel(t: TFunction, priority: UitestPriority | null): string {
@@ -232,15 +235,31 @@ function toPriority(value: string): UitestPriority | null {
   );
 }
 
-export function PrioritySelect({ value, onChange, id }: PrioritySelectProps) {
+/** 还没选时给 Radix Select 的值：空串 = 没有选中项 → 触发器显示占位 */
+const UNSELECTED_VALUE = "";
+
+export function PrioritySelect({
+  value,
+  onChange,
+  id,
+  placeholder,
+}: PrioritySelectProps) {
   const { t } = useTranslation(["uitest"]);
+  const selectedValue =
+    value === undefined
+      ? UNSELECTED_VALUE
+      : value === null
+        ? NONE_VALUE
+        : String(value);
   return (
     <Select
-      value={value === null ? NONE_VALUE : String(value)}
+      value={selectedValue}
       onValueChange={(next) => onChange(toPriority(next))}
     >
       <SelectTrigger id={id}>
-        <SelectValue>{priorityLabel(t, value)}</SelectValue>
+        <SelectValue placeholder={placeholder}>
+          {value === undefined ? undefined : priorityLabel(t, value)}
+        </SelectValue>
       </SelectTrigger>
       <SelectContent className="border border-border/50 rounded-lg shadow-lg">
         <SelectItem value={NONE_VALUE}>{priorityLabel(t, null)}</SelectItem>

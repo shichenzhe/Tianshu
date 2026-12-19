@@ -244,11 +244,16 @@ function splitByOwnership(rows: UitestCaseRow[]): {
   return { privateRows, teamCount: rows.length - privateRows.length };
 }
 
-/** 选中各行共有的优先级（批量改优先级的初值）；各行不一样（或都没选）就是
- *  「未设置」 */
-function sharedPriority(rows: UitestCaseRow[]): UitestPriority | null {
+/** 选中各行共有的优先级（批量改优先级的初值）：各行一致（含都是「未设置」）
+ *  就是那一个；不一致返回 undefined——对话框不预选、「确定」禁用到用户选了
+ *  一个值（预选「未设置」的话，手滑一点确定会把它们全清成未设置） */
+function sharedPriority(
+  rows: UitestCaseRow[],
+): UitestPriority | null | undefined {
   const first = rows.length > 0 ? toPriority(rows[0]!.priority) : null;
-  return rows.every((row) => toPriority(row.priority) === first) ? first : null;
+  return rows.every((row) => toPriority(row.priority) === first)
+    ? first
+    : undefined;
 }
 
 /** 逐个删除的结果：删掉的个数；第一个失败就停（后面的不再发） */

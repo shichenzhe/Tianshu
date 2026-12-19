@@ -7,8 +7,9 @@
  *   是新的一批，计数从头算、stopping 复位
  * - useBatchRunStore：onBatchProgress 落 state 并返回摘要；markStopping 只改
  *   标志（stopping 带进后面的事件）；clearResult 清摘要
- * - notifyBatchResult：有失败或异常 toast.error，否则 toast.success，文案带
- *   总数与三个计数
+ * - notifyBatchResult：被停止 → toast.warning（不算成功完成）；否则有失败或
+ *   异常 toast.error，其余 toast.success；文案带总数与三个计数，没跑完的
+ *   （skipped > 0）追加「，其余 N 个未运行」
  * - 模块加载时订阅一次 uitest:batchProgress：window.ipcRenderer 不存在或
  *   没有 on 就跳过（本文件顶层 import 时 jsdom 里没有它——不抛即是覆盖）；
  *   订阅后事件到达 → 更新 store，done 弹结果提示
@@ -44,6 +45,7 @@ beforeEach(() => {
   });
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
+  vi.mocked(toast.warning).mockClear();
 });
 
 describe("reduceBatchProgress（纯函数）", () => {
@@ -336,23 +338,48 @@ describe("notifyBatchResult", () => {
   it("全部通过：toast.success，文案带总数与三个计数", () => {
     notifyBatchResult(summaryOf({}), t);
     expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
     expect(toast.success).toHaveBeenCalledWith(
       "3 个用例运行完：3 个通过、0 个失败、0 个异常",
     );
   });
 
-  it("有失败或异常：toast.error；跳过不计入「失败」", () => {
+  it("有失败或异常（没被停止）：toast.error", () => {
     notifyBatchResult(summaryOf({ passed: 1, failed: 1, error: 1 }), t);
     expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.warning).not.toHaveBeenCalled();
     expect(toast.error).toHaveBeenCalledWith(
       "3 个用例运行完：1 个通过、1 个失败、1 个异常",
     );
-    vi.mocked(toast.error).mockClear();
-    // 被停止：跳过的两个不算失败，走 success
+  });
+
+  it("被停止且有没有跑完的：toast.warning，文案带「其余 N 个未运行」", () => {
     notifyBatchResult(summaryOf({ passed: 1, skipped: 2, cancelled: true }), t);
+    expect(toast.success).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(toast.success).toHaveBeenCalledWith(
-      "3 个用例运行完：1 个通过、0 个失败、0 个异常",
+    expect(toast.warning).toHaveBeenCalledWith(
+      "3 个用例运行完：1 个通过、0 个失败、0 个异常，其余 2 个未运行",
+    );
+  });
+
+  it("被停止但全部跑完（skipped 为 0）：toast.warning，不带未运行那段", () => {
+    notifyBatchResult(summaryOf({ cancelled: true }), t);
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(
+      "3 个用例运行完：3 个通过、0 个失败、0 个异常",
+    );
+  });
+
+  it("被停止且有失败：仍是 toast.warning（停止了不算成功完成），失败数照带", () => {
+    notifyBatchResult(
+      summaryOf({ passed: 1, failed: 1, skipped: 1, cancelled: true }),
+      t,
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.warning).toHaveBeenCalledWith(
+      "3 个用例运行完：1 个通过、1 个失败、0 个异常，其余 1 个未运行",
     );
   });
 });

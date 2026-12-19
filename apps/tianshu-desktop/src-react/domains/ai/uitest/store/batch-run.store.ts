@@ -14,8 +14,8 @@
  *   没有进度时什么都不做。
  * - 模块加载时订阅一次事件（window.ipcRenderer 不存在或没有 on 就跳过——
  *   测试环境里没有它，进度由测试直接调 onBatchProgress 驱动）；拿到摘要就
- *   弹结果提示（notifyBatchResult，有失败或异常 toast.error，否则
- *   toast.success）。
+ *   弹结果提示（notifyBatchResult：被停止 toast.warning，否则有失败或异常
+ *   toast.error，其余 toast.success；没跑完的写明「其余 N 个未运行」）。
  * - 已知且本批不处理：渲染进程重载后主进程的批量可能还在跑，但没有通道
  *   可查，进度条不会重新出现。
  */
@@ -157,18 +157,30 @@ export function reduceBatchProgress(
   return onDone(counts, event);
 }
 
-/** 一批结束的结果提示：有失败或异常 toast.error，否则 toast.success */
-export function notifyBatchResult(
-  summary: BatchResultSummary,
-  t: TFunction,
-): void {
-  const message = t("uitest:batch.result", {
+/** 一批结束的结果文案：总数与三个计数；没跑完的（skipped > 0，即被停止时
+ *  跳过的那些）追加在后面——「3 个用例运行完：1 个通过」会读成 3 个都跑了 */
+function resultMessage(summary: BatchResultSummary, t: TFunction): string {
+  const head = t("uitest:batch.result", {
     total: summary.total,
     passed: summary.passed,
     failed: summary.failed,
     error: summary.error,
   });
-  if (summary.failed + summary.error > 0) {
+  if (summary.skipped === 0) return head;
+  return head + t("uitest:batch.resultSkipped", { skipped: summary.skipped });
+}
+
+/** 一批结束的结果提示：被停止 → toast.warning（停止了不算成功完成，哪怕跑
+ *  完的都通过、或里面有失败）；没被停止时有失败或异常 toast.error，否则
+ *  toast.success */
+export function notifyBatchResult(
+  summary: BatchResultSummary,
+  t: TFunction,
+): void {
+  const message = resultMessage(summary, t);
+  if (summary.cancelled) {
+    toast.warning(message);
+  } else if (summary.failed + summary.error > 0) {
     toast.error(message);
   } else {
     toast.success(message);

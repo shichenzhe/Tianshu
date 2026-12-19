@@ -503,6 +503,7 @@
     "run": "Run",
     "moveTo": "Move to…",
     "priority": "Priority…",
+    "priorityMixed": "Select the priority to apply to all",
     "enable": "Enable",
     "disable": "Disable",
     "delete": "Delete",
@@ -515,6 +516,7 @@
     "stopping": "Stopping…",
     "stoppingHint": "Will stop after the current case finishes",
     "result": "{{total}} case(s) finished: {{passed}} passed, {{failed}} failed, {{error}} errored",
+    "resultSkipped": ", {{skipped}} not run",
     "deleteTitle": "Delete {{count}} case(s)",
     "deleteBody": "Delete these {{count}} case(s)? All of their run history will be removed too",
     "toastDeleted": "Deleted {{count}} case(s)"

@@ -663,11 +663,13 @@ describe("CaseListView 批量操作与团队只读行（DR22、Review Focus 4）
     // 移动成功后选择清空（移走的行可能已不在当前目录范围里）
     await waitFor(() => expect(screen.queryByTestId("batch-bar")).toBeNull());
 
-    // 优先级…：选中的行优先级各不相同，下拉初值是「未设置」
+    // 优先级…：三个 id 原样交给 caseSetPriority（团队只读行也在内）。夹具里
+    // 三行的优先级一致（都是未设置）——照旧预选「未设置」
     selectAllThree();
     fireEvent.click(screen.getByTestId("batch-priority"));
     await screen.findByRole("dialog");
     expect(priorityTrigger().textContent).toContain("未设置");
+    expect(confirmButton().disabled).toBe(false);
     await selectOption(priorityTrigger(), "P2");
     fireEvent.click(confirmButton());
     await waitFor(() =>
@@ -684,6 +686,70 @@ describe("CaseListView 批量操作与团队只读行（DR22、Review Focus 4）
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
     });
+    await waitFor(() => expect(screen.queryByTestId("batch-bar")).toBeNull());
+  });
+
+  it("批量改优先级：选中的行优先级一致时照旧预选，不改直接确定也可以", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", priority: 1 }),
+      caseRow({ id: 2, name: "表单校验", priority: 1 }),
+    ]);
+    vi.mocked(UitestApi.caseSetPriority).mockResolvedValue({
+      updated: 2,
+      skipped: 0,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    fireEvent.click(screen.getByTestId("batch-priority"));
+    await screen.findByRole("dialog");
+    expect(priorityTrigger().textContent).toContain("P1");
+    expect(confirmButton().disabled).toBe(false);
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [1, 2],
+        priority: 1,
+      }),
+    );
+  });
+
+  it("批量改优先级：选中的行优先级不一致时不预选，「确定」禁用到选了一个值", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", priority: 1 }),
+      // 未设置
+      caseRow({ id: 2, name: "表单校验" }),
+      caseRow({ id: 3, name: "团队用例", centralId: "cc-9", priority: 0 }),
+    ]);
+    vi.mocked(UitestApi.caseSetPriority).mockResolvedValue({
+      updated: 3,
+      skipped: 0,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectAllThree();
+    fireEvent.click(screen.getByTestId("batch-priority"));
+    await screen.findByRole("dialog");
+    // 各行不一致：下拉是未选状态（显示占位），不预选「未设置」
+    expect(priorityTrigger().textContent).toContain("选择要统一设成的优先级");
+    expect(priorityTrigger().textContent).not.toContain("未设置");
+    expect(confirmButton().disabled).toBe(true);
+    // 禁用的确定点了不发：不会把它们全清成未设置
+    fireEvent.click(confirmButton());
+    expect(UitestApi.caseSetPriority).not.toHaveBeenCalled();
+    await selectOption(priorityTrigger(), "P1");
+    expect(confirmButton().disabled).toBe(false);
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [1, 2, 3],
+        priority: 1,
+      }),
+    );
+    expect(UitestApi.caseSetPriority).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(screen.queryByTestId("batch-bar")).toBeNull());
   });
 

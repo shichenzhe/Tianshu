@@ -5,8 +5,12 @@
  * 与批量条（选中的多个）共用——目录与优先级走专用通道，团队只读行也能改
  * （DR70；主进程兜底）。
  * - 初值由调用方给（initial）：行菜单是这一行现在的优先级（toPriority），批量
- *   是选中各行共有的那一个、各行不一致时是「未设置」。关着就不挂载表单：
- *   每次打开都按调用方此刻给的 initial 重置。
+ *   是选中各行共有的那一个。关着就不挂载表单：每次打开都按调用方此刻给的
+ *   initial 重置。
+ * - initial 为 undefined（批量时选中的行优先级不一致）不预选：下拉是未选
+ *   状态、显示占位，「确定」禁用到用户选了一个值——预选「未设置」的话，想
+ *   把它们统一设成某一级却手滑点了确定，会全部清成未设置（DR 批1 Task 14
+ *   评审前修订）。
  * - 成功失效 ["uitest","cases"]（不带 workspaceId 的前缀键，新旧列表查询都
  *   命中）、关对话框，再调 onApplied（批量条借此清空已选；行菜单不用）。
  *   失败在对话框内 toast.error(mapIpcError(e)) 且不关；提交进行中两个按钮都
@@ -33,9 +37,9 @@ export interface PriorityDialogProps {
   workspaceId: number;
   /** 要改的用例 id（行菜单给一个；批量条给选中的多个） */
   caseIds: number[];
-  /** 下拉的初值：行是它现在的优先级；批量是选中各行共有的那一个，不一致为
-   *  「未设置」 */
-  initial: UitestPriority | null;
+  /** 下拉的初值：行是它现在的优先级；批量是选中各行共有的那一个。undefined =
+   *  各行不一致——不预选（显示占位），「确定」禁用到用户选了一个值 */
+  initial: UitestPriority | null | undefined;
   /** 改成功之后（批量条借此清空已选）；行菜单不用 */
   onApplied?: () => void;
 }
@@ -71,14 +75,15 @@ export function PriorityDialog({
 interface PriorityFormProps {
   workspaceId: number;
   caseIds: number[];
-  initial: UitestPriority | null;
+  initial: UitestPriority | null | undefined;
   /** 关闭对话框（取消，或提交成功后） */
   onDone: () => void;
   /** 提交成功之后 */
   onApplied?: () => void;
 }
 
-/** 表单的状态与提交：成功失效用例列表、关对话框；失败 toast 原因、不关 */
+/** 表单的状态与提交：成功失效用例列表、关对话框；失败 toast 原因、不关。
+ *  priority 为 undefined 是「还没选」——此时「确定」禁用，不发请求 */
 function PriorityForm({
   workspaceId,
   caseIds,
@@ -89,11 +94,13 @@ function PriorityForm({
   const { t } = useTranslation(["uitest"]);
   const queryClient = useQueryClient();
   const fieldId = useId();
-  const [priority, setPriority] = useState<UitestPriority | null>(initial);
+  const [priority, setPriority] = useState<UitestPriority | null | undefined>(
+    initial,
+  );
   const [saving, setSaving] = useState(false);
 
   async function handleSubmit() {
-    if (saving) return;
+    if (saving || priority === undefined) return;
     setSaving(true);
     try {
       await UitestApi.caseSetPriority({
@@ -114,11 +121,16 @@ function PriorityForm({
   return (
     <div className="space-y-4">
       <FormField id={fieldId} label={t("uitest:priority.label")}>
-        <PrioritySelect id={fieldId} value={priority} onChange={setPriority} />
+        <PrioritySelect
+          id={fieldId}
+          value={priority}
+          onChange={setPriority}
+          placeholder={t("uitest:batch.priorityMixed")}
+        />
       </FormField>
       <FormFooter
         submitting={saving}
-        submitDisabled={false}
+        submitDisabled={priority === undefined}
         onCancel={onDone}
         onSubmit={() => void handleSubmit()}
       />

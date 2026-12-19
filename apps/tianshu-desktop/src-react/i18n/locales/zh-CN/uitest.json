@@ -503,6 +503,7 @@
     "run": "运行",
     "moveTo": "移动到…",
     "priority": "优先级…",
+    "priorityMixed": "选择要统一设成的优先级",
     "enable": "启用",
     "disable": "停用",
     "delete": "删除",
@@ -515,6 +516,7 @@
     "stopping": "正在停止…",
     "stoppingHint": "将在当前用例跑完后停止",
     "result": "{{total}} 个用例运行完：{{passed}} 个通过、{{failed}} 个失败、{{error}} 个异常",
+    "resultSkipped": "，其余 {{skipped}} 个未运行",
     "deleteTitle": "删除 {{count}} 个用例",
     "deleteBody": "确定删除这 {{count}} 个用例？它们的全部运行历史将一并删除",
     "toastDeleted": "已删除 {{count}} 个用例"

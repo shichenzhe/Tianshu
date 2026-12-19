@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   existsSync,
   mkdtempSync,
   readFileSync,
@@ -115,12 +116,16 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-function makeProjector(db: TranscriptDb, enabled = true) {
+function makeProjector(
+  db: TranscriptDb,
+  enabled: boolean | (() => boolean) = true,
+) {
   return new SessionTranscriptProjector({
     db,
     dir,
     appVersion: () => "0.0.0-test",
-    isEnabled: async () => enabled,
+    isEnabled: async () =>
+      typeof enabled === "function" ? enabled() : enabled,
     sessionCwd: async () => "/w",
     warn,
     now: () => NOW,
@@ -193,7 +198,11 @@ describe("SessionTranscriptProjector", () => {
       keepUpToMessageId: 1,
       deletedMessageIds: [2],
     });
-    expect(records[4]).toMatchObject({ messageId: 1, rev: 2 });
+    expect(records[4]).toMatchObject({
+      messageId: 1,
+      rev: 2,
+      supersedes: (records[1] as { uuid?: string }).uuid,
+    });
   });
 
   it("压缩态变更经 compactTrigger 落 compact_boundary", async () => {
@@ -303,6 +312,27 @@ describe("SessionTranscriptProjector", () => {
       ["turn_start", "t2", undefined],
       ["turn_end", "t2", "interrupted"],
     ]);
+    expect(records[4]).toMatchObject({
+      durationMs: 0,
+      errorMessage: "NO_MODEL",
+    });
+  });
+
+  it("turnInterrupted 超长 errorMessage 截到 2000 字符", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    const projector = makeProjector(db);
+    await projector.turnStart(12, {
+      turnKey: "t1",
+      kind: "send",
+      resumed: false,
+    });
+    await projector.turnInterrupted(12, "X".repeat(2500));
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    const end = records[records.length - 1] as { errorMessage?: string };
+    expect(end.errorMessage).toBe("X".repeat(2000));
   });
 
   it("remove 删文件并清索引（其后同步全量重建）；sweepOrphans 删库里已无的会话文件", async () => {
@@ -344,5 +374,243 @@ describe("SessionTranscriptProjector", () => {
     findUnique.mockRejectedValueOnce(new Error("boom"));
     expect(await projector.sync(12)).toBeNull();
     expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("开关关闭后事件入口不再落盘（文件字节不变）；remove 仍删文件", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    let enabled = true;
+    const projector = makeProjector(db, () => enabled);
+    await projector.sync(12);
+    enabled = false;
+    const before = readFileSync(fileOf(12), "utf8");
+    await projector.turnStart(12, {
+      turnKey: "t1",
+      kind: "send",
+      resumed: false,
+    });
+    await projector.turnInterrupted(12, "NO_MODEL");
+    await projector.turnEnd(12, {
+      turnKey: "t1",
+      status: "completed",
+      durationMs: 1,
+    });
+    await projector.appendEvent(12, {
+      type: "turn_start",
+      turnKey: "t2",
+      kind: "send",
+      resumed: false,
+    });
+    expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    await projector.remove([12]);
+    expect(existsSync(fileOf(12))).toBe(false);
+  });
+
+  it("并发串行：同会话连发不交错，事件行序与调用序一致，消息行不重复", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    state.messages.push(messageRow(2, "assistant"));
+    await Promise.all([
+      projector.appendEvent(12, {
+        type: "turn_start",
+        turnKey: "a",
+        kind: "send",
+        resumed: false,
+      }),
+      projector.turnStart(12, { turnKey: "b", kind: "send", resumed: false }),
+      projector.touch(12),
+      projector.turnEnd(12, {
+        turnKey: "b",
+        status: "completed",
+        durationMs: 1,
+      }),
+      projector.sync(12),
+    ]);
+    const parsed = parseTranscriptText(readFileSync(fileOf(12), "utf8"));
+    expect(parsed.skipped).toEqual([]);
+    const events = parsed.records
+      .filter((r) => r.type === "turn_start" || r.type === "turn_end")
+      .map((r) => [r.type, (r as { turnKey?: string }).turnKey]);
+    expect(events).toEqual([
+      ["turn_start", "a"],
+      ["turn_start", "b"],
+      ["turn_end", "b"],
+    ]);
+    const ids = parsed.records
+      .filter((r) => r.type === "user" || r.type === "assistant")
+      .map((r) => (r as { messageId?: number }).messageId);
+    expect(ids).toEqual([1, 2]);
+  });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "落盘失败告警且不拒绝；恢复权限后尾链续走",
+    async () => {
+      const { state, db } = makeDb();
+      state.sessions.push(sessionRow());
+      state.messages.push(messageRow(1));
+      const projector = makeProjector(db);
+      await projector.sync(12);
+      chmodSync(fileOf(12), 0o400);
+      await expect(
+        projector.appendEvent(12, {
+          type: "turn_start",
+          turnKey: "t1",
+          kind: "send",
+          resumed: false,
+        }),
+      ).resolves.toBeUndefined();
+      expect(warn).toHaveBeenCalledTimes(1);
+      chmodSync(fileOf(12), 0o600);
+      await projector.appendEvent(12, {
+        type: "turn_end",
+        turnKey: "t1",
+        status: "completed",
+        durationMs: 1,
+      });
+      expect(types(12)).toEqual(["session_meta", "user", "turn_end"]);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "写失败不提交索引；恢复后新消息行恰出现一次",
+    async () => {
+      const { state, db } = makeDb();
+      state.sessions.push(sessionRow());
+      state.messages.push(messageRow(1));
+      const projector = makeProjector(db);
+      await projector.sync(12);
+      state.messages.push(messageRow(2, "assistant"));
+      chmodSync(fileOf(12), 0o400);
+      expect(await projector.sync(12)).toBeNull();
+      expect(warn).toHaveBeenCalledTimes(1);
+      chmodSync(fileOf(12), 0o600);
+      expect(await projector.sync(12)).toBe(fileOf(12));
+      const records = parseTranscriptText(
+        readFileSync(fileOf(12), "utf8"),
+      ).records;
+      const m2 = records.filter(
+        (r) => (r as { messageId?: number }).messageId === 2,
+      );
+      expect(m2).toHaveLength(1);
+    },
+  );
+
+  it("turnEnd 对没有开着的回合仍写出 turn_end 行", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    const projector = makeProjector(db);
+    await projector.turnEnd(12, {
+      turnKey: "x",
+      status: "completed",
+      durationMs: 3,
+    });
+    expect(types(12)).toEqual(["session_meta", "turn_end"]);
+  });
+
+  it("sweepOrphans 库查询失败返回 0 且不拒绝", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    writeFileSync(fileOf(99), "");
+    (db.session.findMany as Mock).mockRejectedValueOnce(new Error("boom"));
+    await expect(projector.sweepOrphans()).resolves.toBe(0);
+    expect(existsSync(fileOf(99))).toBe(true);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("recordTruncate：删除项全未录不写空墓碑行；无文件且无改写不建文件", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    const before = readFileSync(fileOf(12), "utf8");
+    await projector.recordTruncate(12, {
+      reason: "cascade",
+      keepUpToMessageId: null,
+      deletedMessageIds: [999],
+    });
+    expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    await projector.recordTruncate(13, {
+      reason: "cascade",
+      keepUpToMessageId: null,
+      deletedMessageIds: [1],
+    });
+    expect(existsSync(fileOf(13))).toBe(false);
+  });
+
+  it("sync 会话不存在返回 null；文件被外部删除后 touch 不重建", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    expect(await projector.sync(999)).toBeNull();
+    rmSync(fileOf(12));
+    await projector.touch(12);
+    expect(existsSync(fileOf(12))).toBe(false);
+  });
+
+  it("LRU 淘汰后 touch 仍重探文件并追加", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = new SessionTranscriptProjector({
+      db,
+      dir,
+      appVersion: () => "0.0.0-test",
+      isEnabled: async () => true,
+      sessionCwd: async () => "/w",
+      warn,
+      now: () => NOW,
+      maxTrackedSessions: 1,
+    });
+    await projector.sync(12);
+    state.sessions.push(sessionRow({ id: 13 }));
+    state.messages.push({ ...messageRow(100), sessionId: 13 });
+    await projector.sync(13);
+    state.messages.push(messageRow(2, "assistant"));
+    await projector.touch(12);
+    expect(types(12)).toEqual(["session_meta", "user", "assistant"]);
+  });
+
+  it("库行缺可选列时安全降级为 null，不抛", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push({
+      id: 12,
+      title: "缺列会话",
+      workspaceId: 3,
+      createdAt: CREATED_AT,
+    } as unknown as TranscriptSessionRow);
+    state.messages.push({
+      sessionId: 12,
+      id: 1,
+      role: "user",
+      blocks: JSON.stringify([{ type: "text", text: "m1" }]),
+      createdAt: CREATED_AT,
+    } as unknown as StoredMessage);
+    const projector = makeProjector(db);
+    expect(await projector.sync(12)).toBe(fileOf(12));
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    expect(records[0]).toMatchObject({
+      type: "session_meta",
+      mode: null,
+      assistantId: null,
+      projectId: null,
+    });
+    expect(records[1]).toMatchObject({
+      messageId: 1,
+      modelId: null,
+      assistantId: null,
+      error: null,
+      durationMs: null,
+    });
   });
 });

@@ -19,6 +19,7 @@ import {
 } from "node:fs/promises";
 import path from "node:path";
 import { sessionIdOfFileName, transcriptFileName } from "./records";
+import { createTailQueue } from "./tail-queue";
 
 const DIR_MODE = 0o700;
 const FILE_MODE = 0o600;
@@ -27,9 +28,9 @@ const NEWLINE = 0x0a;
 export interface TranscriptFileStore {
   readonly dir: string;
   pathOf(sessionId: number): string;
-  /** 文件不存在返回 null */
+  /** 文件内容；仅文件不存在（ENOENT）返回 null，其余错误上抛 */
   readText(sessionId: number): Promise<{ text: string; size: number } | null>;
-  /** 字节数；文件不存在返回 -1 */
+  /** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误上抛 */
   sizeOf(sessionId: number): Promise<number>;
   /** 串行追加已编码的行（每行自带行尾换行）；返回追加后字节数 */
   append(sessionId: number, lines: readonly string[]): Promise<number>;
@@ -43,9 +44,24 @@ function transcriptPath(dir: string, sessionId: number): string {
   return path.join(dir, transcriptFileName(sessionId));
 }
 
-/** 字节数；文件不存在返回 -1 */
+function isENOENT(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === "ENOENT"
+  );
+}
+
+/** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误（EACCES 等）上抛 */
 async function sizeOfFile(file: string): Promise<number> {
-  return (await stat(file).catch(() => null))?.size ?? -1;
+  try {
+    return (await stat(file)).size;
+  } catch (error) {
+    if (isENOENT(error)) {
+      return -1;
+    }
+    throw error;
+  }
 }
 
 /** 末字节非换行（残行）时返回 true；空文件返回 false */
@@ -64,26 +80,6 @@ async function lacksTrailingNewline(
   } finally {
     await handle.close();
   }
-}
-
-/** 每会话一条 promise 尾链：前序任务无论成败都接续，结算后自清 */
-function createTailQueue() {
-  const tails = new Map<number, Promise<unknown>>();
-  const enqueue = <T>(
-    sessionId: number,
-    task: () => Promise<T>,
-  ): Promise<T> => {
-    const run = (tails.get(sessionId) ?? Promise.resolve()).then(task, task);
-    const tail = run.catch(() => undefined);
-    tails.set(sessionId, tail);
-    void tail.then(() => {
-      if (tails.get(sessionId) === tail) {
-        tails.delete(sessionId);
-      }
-    });
-    return run;
-  };
-  return enqueue;
 }
 
 async function appendUnlocked(
@@ -116,14 +112,18 @@ async function writeAllUnlocked(
   return Buffer.byteLength(text);
 }
 
+/** 文件内容；仅文件不存在（ENOENT）返回 null，其余错误上抛（调用方自处） */
 async function readTextOfFile(
   file: string,
 ): Promise<{ text: string; size: number } | null> {
   try {
     const text = await readFile(file, "utf8");
     return { text, size: Buffer.byteLength(text) };
-  } catch {
-    return null;
+  } catch (error) {
+    if (isENOENT(error)) {
+      return null;
+    }
+    throw error;
   }
 }
 
@@ -142,7 +142,7 @@ async function listSessionIdsIn(dir: string): Promise<number[]> {
 }
 
 export function createTranscriptFileStore(dir: string): TranscriptFileStore {
-  const enqueue = createTailQueue();
+  const { enqueue } = createTailQueue();
   const pathOf = (sessionId: number): string => transcriptPath(dir, sessionId);
   const sizeOf = (sessionId: number): Promise<number> =>
     sizeOfFile(pathOf(sessionId));

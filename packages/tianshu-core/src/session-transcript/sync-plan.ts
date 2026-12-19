@@ -284,7 +284,11 @@ export interface TranscriptSyncPlan {
 
 type Identity = Pick<TranscriptIndex, "sessionId" | "sessionUuid">;
 
-function envelopeOf(index: Identity, ids: TranscriptIdGen): TranscriptEnvelope {
+/** 记录信封（uuid / timestamp 经注入面生成）；投影器的事件行共用同一形状 */
+export function envelopeOf(
+  index: Pick<TranscriptIndex, "sessionId" | "sessionUuid">,
+  ids: TranscriptIdGen,
+): TranscriptEnvelope {
   return {
     uuid: ids.uuid(),
     timestamp: ids.now(),

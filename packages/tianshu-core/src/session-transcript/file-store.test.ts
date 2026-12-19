@@ -1,4 +1,5 @@
 import {
+  chmodSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -93,4 +94,21 @@ describe("session-transcript file-store", () => {
     expect(await store.remove(12)).toBe(true);
     expect(await store.sizeOf(12)).toBe(-1);
   });
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "sizeOf / readText 仅 ENOENT 视为不存在，其余错误上抛",
+    async () => {
+      await store.append(12, ['{"a":1}\n']);
+      const parent = path.dirname(store.dir);
+      chmodSync(parent, 0o000);
+      try {
+        await expect(store.sizeOf(12)).rejects.toThrow();
+        await expect(store.readText(12)).rejects.toThrow();
+      } finally {
+        chmodSync(parent, 0o700);
+      }
+      expect(await store.sizeOf(12)).toBe(8);
+      expect((await store.readText(12))?.size).toBe(8);
+    },
+  );
 });

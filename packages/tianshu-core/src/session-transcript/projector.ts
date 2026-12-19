@@ -4,7 +4,8 @@
  * - sync：幂等（索引缓存 + 库快照 → 追加计划 → 串行落盘）；touch 仅文件
  *   已在才追加（自动化会话与存量会话不主动建文件）
  * - 每会话一条 promise 尾链串行（同步 / 事件 / 删除不交错）
- * - 索引只存 messageId 与标量，LRU 上限 200 个会话；文件大小变化即重扫
+ * - 事件行以同步结果把关：sync 无可用路径（关闭 / 会话不在 / 失败）即丢弃
+ * - 索引只存 messageId 与标量，LRU 上限可配（缺省 200）；文件大小变化即重扫
  * - 全部公有方法永不拒绝：失败吞错并按会话限频告警
  * 纪律：禁用 enum 与构造参数属性（桌面 E2E 以 node strip-types 直跑 core 源）。
  */
@@ -13,8 +14,10 @@ import {
   createTranscriptFileStore,
   type TranscriptFileStore,
 } from "./file-store";
+import { createTailQueue } from "./tail-queue";
 import {
   buildTranscriptIndex,
+  envelopeOf,
   isStaleIndex,
   planExplicitTruncate,
   planTranscriptSync,
@@ -84,6 +87,10 @@ export interface TranscriptProjectorDeps {
   warn?: (message: string, error: unknown) => void;
   /** 时钟注入（测试确定性）；缺省系统时钟 */
   now?: () => Date;
+  /** id / 时钟注入面（计划行与事件行统一取 uuid / timestamp）；缺省 randomUUID + 时钟 */
+  ids?: TranscriptIdGen;
+  /** 索引缓存上限（测试可控触发 LRU 淘汰）；缺省 200 */
+  maxTrackedSessions?: number;
 }
 
 export type CompactRecordTrigger = Exclude<CompactTrigger, "reconcile">;
@@ -112,6 +119,15 @@ const TEXT_LIMIT = 2000;
 interface OpenTurn {
   turnKey: string;
   startedAt: number;
+}
+
+/** 同步前事实：索引 / 库内全量 id / dirty / 需（重）录行 / 是否重建 */
+interface SyncFacts {
+  rebuilding: boolean;
+  index: TranscriptIndex | null;
+  messageIds: number[];
+  dirty: Set<number> | undefined;
+  rows: TranscriptMessageRow[];
 }
 
 function numberOrNull(value: unknown): number | null {
@@ -169,10 +185,11 @@ function asMessageRow(row: unknown): TranscriptMessageRow | null {
 export class SessionTranscriptProjector implements TranscriptTurnHooks {
   private readonly deps: TranscriptProjectorDeps;
   private readonly store: TranscriptFileStore;
+  private readonly queue = createTailQueue();
   private readonly clock: () => Date;
+  private readonly maxTracked: number;
   private readonly indices = new Map<number, TranscriptIndex>();
   private readonly dirty = new Map<number, Set<number>>();
-  private readonly tails = new Map<number, Promise<unknown>>();
   private readonly warnAt = new Map<number, number>();
   private readonly openTurns = new Map<number, OpenTurn>();
 
@@ -180,6 +197,7 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     this.deps = deps;
     this.store = createTranscriptFileStore(deps.dir);
     this.clock = deps.now ?? (() => new Date());
+    this.maxTracked = deps.maxTrackedSessions ?? MAX_TRACKED_SESSIONS;
   }
 
   pathOf(sessionId: number): string {
@@ -188,40 +206,32 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
 
   /** 幂等同步（文件不在则建）；返回记录文件绝对路径，关闭 / 会话不存在 / 失败返回 null */
   sync(sessionId: number, opts: SyncOptions = {}): Promise<string | null> {
-    return this.enqueue(sessionId, () => this.syncUnlocked(sessionId, opts));
+    return this.queue.enqueue(sessionId, () =>
+      this.syncUnlocked(sessionId, opts),
+    );
   }
 
   /** 文件已在才追加（消息落库触发点：自动化会话与存量会话不主动建文件） */
   touch(sessionId: number): Promise<void> {
-    return this.enqueue(sessionId, async () => {
-      if (!(await this.enabled())) {
-        return;
-      }
-      const cached = this.indices.get(sessionId);
-      const size = await this.store.sizeOf(sessionId).catch(() => -1);
-      if (!cached && size < 0) {
-        return;
-      }
-      await this.syncUnlocked(sessionId, {});
-    });
+    return this.queue.enqueue(sessionId, () => this.touchUnlocked(sessionId));
   }
 
   recordTruncate(sessionId: number, input: TruncateInput): Promise<void> {
-    return this.enqueue(sessionId, () =>
+    return this.queue.enqueue(sessionId, () =>
       this.truncateUnlocked(sessionId, input),
     );
   }
 
   /** 追加型事件（成员派发 / hook 运行）：先同步再追加，保证文件与信封在位 */
   appendEvent(sessionId: number, event: TranscriptEventInput): Promise<void> {
-    return this.enqueue(sessionId, () =>
+    return this.queue.enqueue(sessionId, () =>
       this.appendEventUnlocked(sessionId, event),
     );
   }
 
   /** 回合起点：await 同步后追加 turn_start，并登记为该会话的未收尾回合 */
   turnStart(sessionId: number, input: TranscriptTurnStartInput): Promise<void> {
-    return this.enqueue(sessionId, async () => {
+    return this.queue.enqueue(sessionId, async () => {
       this.openTurns.set(sessionId, {
         turnKey: input.turnKey,
         startedAt: this.clock().getTime(),
@@ -237,7 +247,7 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     sessionId: number,
     input: TranscriptTurnEndInput & { turnKey: string },
   ): Promise<void> {
-    return this.enqueue(sessionId, async () => {
+    return this.queue.enqueue(sessionId, async () => {
       this.openTurns.delete(sessionId);
       await this.appendEventUnlocked(sessionId, {
         ...input,
@@ -248,7 +258,7 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
 
   /** 编排器收尾面之外的异常逃逸（预检段抛错）：未收尾回合补记 interrupted */
   turnInterrupted(sessionId: number, errorMessage?: string): Promise<void> {
-    return this.enqueue(sessionId, async () => {
+    return this.queue.enqueue(sessionId, async () => {
       const open = this.openTurns.get(sessionId);
       if (!open) {
         return;
@@ -266,41 +276,52 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     });
   }
 
-  /** 删会话即删文件并弃索引（best-effort）；与其他记录操作同链串行 */
+  /** 删会话即删文件并弃内存态（best-effort）；与其他记录操作同链串行 */
   async remove(sessionIds: readonly number[]): Promise<void> {
     await Promise.all(
       sessionIds.map((sessionId) =>
-        this.enqueue(sessionId, () => this.removeUnlocked(sessionId)),
+        this.queue.enqueue(sessionId, () => this.removeUnlocked(sessionId)),
       ),
     );
   }
 
-  /** 删除库里已不存在的会话的记录文件；返回删除数 */
+  /** 删除库里已不存在的会话的记录文件；返回删除数（分块失败保留已删数并告警） */
   async sweepOrphans(): Promise<number> {
     try {
-      const ids = await this.store.listSessionIds();
-      let removed = 0;
-      for (let i = 0; i < ids.length; i += SWEEP_CHUNK) {
-        removed += await this.sweepChunk(ids.slice(i, i + SWEEP_CHUNK));
-      }
-      return removed;
+      return await this.sweepChunks(await this.store.listSessionIds());
     } catch (error) {
       this.warn(0, "会话记录孤儿清扫失败", error);
       return 0;
     }
   }
 
-  private async removeUnlocked(sessionId: number): Promise<void> {
+  /** 删文件并弃全部内存态；返回文件是否确已删除（失败不计入清扫数） */
+  private async removeUnlocked(sessionId: number): Promise<boolean> {
     this.indices.delete(sessionId);
     this.dirty.delete(sessionId);
     this.openTurns.delete(sessionId);
+    this.warnAt.delete(sessionId);
     try {
-      await this.store.remove(sessionId);
+      return await this.store.remove(sessionId);
     } catch (error) {
       this.warn(sessionId, "会话记录文件删除失败", error);
+      return false;
     }
   }
 
+  private async sweepChunks(ids: number[]): Promise<number> {
+    let removed = 0;
+    for (let i = 0; i < ids.length; i += SWEEP_CHUNK) {
+      try {
+        removed += await this.sweepChunk(ids.slice(i, i + SWEEP_CHUNK));
+      } catch (error) {
+        this.warn(0, "会话记录孤儿清扫失败", error);
+      }
+    }
+    return removed;
+  }
+
+  /** 单块清扫：查库存活集，孤儿经该会话尾链删除，按实际删除计数 */
   private async sweepChunk(ids: number[]): Promise<number> {
     const rows = (await this.deps.db.session.findMany({
       where: { id: { in: ids } },
@@ -311,52 +332,61 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
         .map((row) => row?.id)
         .filter((id): id is number => typeof id === "number"),
     );
-    const orphans = ids.filter((id) => !alive.has(id));
-    await this.remove(orphans);
-    return orphans.length;
+    return this.removeOrphans(ids.filter((id) => !alive.has(id)));
+  }
+
+  private async removeOrphans(orphans: number[]): Promise<number> {
+    let removed = 0;
+    for (const id of orphans) {
+      const gone = await this.queue.enqueue(id, () => this.removeUnlocked(id));
+      removed += gone ? 1 : 0;
+    }
+    return removed;
+  }
+
+  /** 以实探文件为准：文件不在（ENOENT）即弃缓存索引返回，绝不重建 */
+  private async touchUnlocked(sessionId: number): Promise<void> {
+    try {
+      if (!(await this.enabled())) {
+        return;
+      }
+      const size = await this.store.sizeOf(sessionId);
+      if (size < 0) {
+        this.indices.delete(sessionId);
+        return;
+      }
+      await this.syncUnlocked(sessionId, {});
+    } catch (error) {
+      this.warn(sessionId, "会话记录 touch 失败", error);
+    }
   }
 
   private async enabled(): Promise<boolean> {
     return this.deps.isEnabled().catch(() => false);
   }
 
+  /** id / 时钟注入面：deps.ids 优先（测试确定性），缺省 randomUUID + 时钟 */
   private idGen(): TranscriptIdGen {
-    return { uuid: randomUUID, now: () => this.clock().toISOString() };
-  }
-
-  private envelopeOf(index: TranscriptIndex) {
-    return {
-      uuid: randomUUID(),
-      timestamp: this.clock().toISOString(),
-      sessionId: index.sessionId,
-      sessionUuid: index.sessionUuid,
-    };
-  }
-
-  /** 每会话一条尾链：前序任务无论成败都接续，结算后自清 */
-  private enqueue<T>(sessionId: number, task: () => Promise<T>): Promise<T> {
-    const run = (this.tails.get(sessionId) ?? Promise.resolve()).then(
-      task,
-      task,
-    );
-    const tail = run.catch(() => undefined);
-    this.tails.set(sessionId, tail);
-    void tail.then(() => {
-      if (this.tails.get(sessionId) === tail) {
-        this.tails.delete(sessionId);
+    return (
+      this.deps.ids ?? {
+        uuid: randomUUID,
+        now: () => this.clock().toISOString(),
       }
-    });
-    return run;
+    );
   }
 
-  /** 按会话限频告警（60 秒一次） */
+  /** 按会话限频告警（60 秒一次）；宿主 logger 自身抛错不得外溢 */
   private warn(sessionId: number, message: string, error: unknown): void {
     const now = this.clock().getTime();
     if (now - (this.warnAt.get(sessionId) ?? 0) < WARN_INTERVAL_MS) {
       return;
     }
     this.warnAt.set(sessionId, now);
-    this.deps.warn?.(`[transcript] session ${sessionId} ${message}`, error);
+    try {
+      this.deps.warn?.(`[transcript] session ${sessionId} ${message}`, error);
+    } catch {
+      // 宿主 logger 抛错不影响「永不拒绝」
+    }
   }
 
   private dirtyFor(sessionId: number): Set<number> {
@@ -368,17 +398,16 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     return set;
   }
 
-  /** 索引入缓存（LRU：重插即置顶，超上限淘汰最旧） */
+  /** 索引入缓存（LRU：重插即置顶，超上限淘汰最旧；dirty 不随淘汰丢弃） */
   private track(sessionId: number, index: TranscriptIndex): void {
     this.indices.delete(sessionId);
     this.indices.set(sessionId, index);
-    while (this.indices.size > MAX_TRACKED_SESSIONS) {
+    while (this.indices.size > this.maxTracked) {
       const oldest = this.indices.keys().next();
       if (oldest.done) {
         break;
       }
       this.indices.delete(oldest.value);
-      this.dirty.delete(oldest.value);
     }
   }
 
@@ -432,22 +461,28 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     messageIds: number[],
     index: TranscriptIndex | null,
     dirty: Set<number> | undefined,
-    session: TranscriptSessionRow,
+    rebuilding: boolean,
   ): Promise<TranscriptMessageRow[]> {
-    const full = index === null || isStaleIndex(index, session);
-    const wanted = full
-      ? messageIds
-      : messageIds.filter((id) => {
-          const entry = index.messages.get(id);
-          return (
-            entry === undefined || entry.tombstoned || dirty?.has(id) === true
-          );
-        });
-    if (wanted.length === 0) {
+    if (rebuilding || index === null) {
+      return this.findRows(sessionId, messageIds);
+    }
+    const wanted = messageIds.filter((id) => {
+      const entry = index.messages.get(id);
+      return entry === undefined || entry.tombstoned || dirty?.has(id) === true;
+    });
+    return this.findRows(sessionId, wanted);
+  }
+
+  /** 按 id 集取库行并归一（空集短路，不发查询） */
+  private async findRows(
+    sessionId: number,
+    ids: number[],
+  ): Promise<TranscriptMessageRow[]> {
+    if (ids.length === 0) {
       return [];
     }
     const rows = (await this.deps.db.message.findMany({
-      where: { sessionId, id: { in: wanted } },
+      where: { sessionId, id: { in: ids } },
       orderBy: { id: "asc" },
     })) as unknown[];
     return rows
@@ -455,17 +490,13 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
       .filter((row): row is TranscriptMessageRow => row !== null);
   }
 
-  /** 同步前事实收集：索引 / 库内全量 id / dirty / 需（重）录行 */
+  /** 同步前事实收集：索引 / 全量 id / dirty / 需（重）录行 / 是否重建 */
   private async loadSyncFacts(
     sessionId: number,
     session: TranscriptSessionRow,
-  ): Promise<{
-    index: TranscriptIndex | null;
-    messageIds: number[];
-    dirty: Set<number> | undefined;
-    rows: TranscriptMessageRow[];
-  }> {
+  ): Promise<SyncFacts> {
     const index = await this.loadIndex(sessionId);
+    const rebuilding = index === null || isStaleIndex(index, session);
     const messageIds = await this.loadMessageIds(sessionId);
     const dirty = this.dirty.get(sessionId);
     const rows = await this.loadRows(
@@ -473,9 +504,9 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
       messageIds,
       index,
       dirty,
-      session,
+      rebuilding,
     );
-    return { index, messageIds, dirty, rows };
+    return { rebuilding, index, messageIds, dirty, rows };
   }
 
   private async buildPlan(
@@ -484,12 +515,12 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     opts: SyncOptions,
   ): Promise<TranscriptSyncPlan> {
     const facts = await this.loadSyncFacts(sessionId, session);
-    const rebuilding =
-      facts.index === null || isStaleIndex(facts.index, session);
     return planTranscriptSync({
       index: facts.index,
       session,
-      cwd: rebuilding ? await this.deps.sessionCwd(session.workspaceId) : null,
+      cwd: facts.rebuilding
+        ? await this.deps.sessionCwd(session.workspaceId)
+        : null,
       messageIds: facts.messageIds,
       rows: facts.rows,
       dirtyIds: facts.dirty ? [...facts.dirty] : [],
@@ -594,19 +625,23 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     }
   }
 
+  /** 事件行以同步结果把关：无可用路径（关闭 / 会话不在 / 失败）即丢弃 */
   private async appendEventUnlocked(
     sessionId: number,
     event: TranscriptEventInput,
   ): Promise<void> {
     try {
-      await this.syncUnlocked(sessionId, {});
+      const file = await this.syncUnlocked(sessionId, {});
+      if (!file) {
+        return;
+      }
       const index = this.indices.get(sessionId);
       if (!index) {
         return;
       }
       const record = {
         ...event,
-        ...this.envelopeOf(index),
+        ...envelopeOf(index, this.idGen()),
       } as TranscriptRecord;
       index.byteSize = await this.store.append(sessionId, [
         encodeRecord(record),

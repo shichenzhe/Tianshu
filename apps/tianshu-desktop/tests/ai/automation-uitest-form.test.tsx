@@ -154,6 +154,11 @@ function caseRowFixture(id: number, name: string) {
     createdAt: "2026-11-26T00:00:00.000Z",
     updatedAt: "2026-11-26T00:00:00.000Z",
     lastRunAt: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
   };
 }
 

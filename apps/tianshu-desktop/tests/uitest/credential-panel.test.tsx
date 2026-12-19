@@ -232,6 +232,11 @@ const CASE_ROW: UitestCaseRow = {
   createdAt: "2026-11-26T00:00:00.000Z",
   updatedAt: "2026-11-26T00:00:00.000Z",
   lastRunAt: null,
+  folderId: null,
+  priority: null,
+  lastRunId: null,
+  lastRunStatus: null,
+  version: 1,
 };
 
 function errorDetail(): UitestRunDetail {
@@ -250,6 +255,9 @@ function errorDetail(): UitestRunDetail {
       error: "浏览器崩溃",
       startedAt: "2026-11-26T02:00:00.000Z",
       finishedAt: "2026-11-26T02:00:00.200Z",
+      failureCategory: null,
+      datasetIndex: null,
+      attempt: null,
     },
     steps: [
       {

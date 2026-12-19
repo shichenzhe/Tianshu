@@ -68,6 +68,11 @@ function caseRow(
     createdAt: "2026-11-26T00:00:00.000Z",
     updatedAt: "2026-11-26T00:00:00.000Z",
     lastRunAt: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...p,
   };
 }
@@ -87,6 +92,9 @@ function runRow(id: number, status: UitestRunStatus): UitestRunRow {
     error: null,
     startedAt: "2026-11-26T00:00:00.000Z",
     finishedAt: "2026-11-26T00:00:01.000Z",
+    failureCategory: null,
+    datasetIndex: null,
+    attempt: null,
   };
 }
 

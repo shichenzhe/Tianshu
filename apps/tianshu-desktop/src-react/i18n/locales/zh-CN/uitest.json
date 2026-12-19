@@ -398,5 +398,26 @@
     "cancelPick": "取消拾取",
     "recordStartFailed": "录制启动失败：{{message}}",
     "recordStoppedUnexpected": "录制已中止：{{message}}"
+  },
+  "status": {
+    "passed": "通过",
+    "failed": "失败",
+    "error": "异常",
+    "running": "运行中",
+    "never": "未运行",
+    "skipped": "已跳过",
+    "flaky": "不稳定"
+  },
+  "chips": {
+    "all": "全部",
+    "passed": "通过",
+    "failed": "失败",
+    "running": "运行中",
+    "never": "未运行",
+    "flaky": "不稳定"
+  },
+  "lastRuns": {
+    "label": "近 10 次",
+    "summary": "近 {{total}} 次：{{passed}} 次通过，{{failed}} 次失败"
   }
 }

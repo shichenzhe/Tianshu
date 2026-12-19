@@ -123,6 +123,11 @@ const CASE_ROW: UitestCaseRow = {
   createdAt: "2026-11-26T00:00:00.000Z",
   updatedAt: "2026-11-26T00:00:00.000Z",
   lastRunAt: null,
+  folderId: null,
+  priority: null,
+  lastRunId: null,
+  lastRunStatus: null,
+  version: 1,
 };
 
 function stepRow(
@@ -159,6 +164,9 @@ function failedDetail(): UitestRunDetail {
       error: "元素未找到：登录按钮",
       startedAt: "2026-11-26T00:00:00.000Z",
       finishedAt: "2026-11-26T00:00:01.200Z",
+      failureCategory: null,
+      datasetIndex: null,
+      attempt: null,
     },
     steps: [
       stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" }),
@@ -197,6 +205,9 @@ function passedDetail(): UitestRunDetail {
       error: null,
       startedAt: "2026-11-26T01:00:00.000Z",
       finishedAt: "2026-11-26T01:00:00.800Z",
+      failureCategory: null,
+      datasetIndex: null,
+      attempt: null,
     },
     steps: [
       stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" }),
@@ -223,6 +234,9 @@ function runningDetail(): UitestRunDetail {
       error: null,
       startedAt: "2026-11-26T02:00:00.000Z",
       finishedAt: null,
+      failureCategory: null,
+      datasetIndex: null,
+      attempt: null,
     },
     steps: [],
   };
@@ -561,6 +575,9 @@ function visualDetail(
       error: null,
       startedAt: "2026-11-27T00:00:00.000Z",
       finishedAt: status === "running" ? null : "2026-11-27T00:00:00.900Z",
+      failureCategory: null,
+      datasetIndex: null,
+      attempt: null,
     },
     steps: [
       stepRow({ stepIndex: 0, status: "passed", stepKind: "goto" }),

@@ -70,6 +70,11 @@ function createdRow(): UitestCaseRow {
     createdAt: "2026-12-06T00:00:00.000Z",
     updatedAt: "2026-12-06T00:00:00.000Z",
     lastRunAt: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
   };
 }
 

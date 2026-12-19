@@ -153,6 +153,11 @@ const CASE_ROW: UitestCaseRow = {
   createdAt: "2026-11-26T00:00:00.000Z",
   updatedAt: "2026-11-26T00:00:00.000Z",
   lastRunAt: null,
+  folderId: null,
+  priority: null,
+  lastRunId: null,
+  lastRunStatus: null,
+  version: 1,
 };
 
 /** 带排版原文的 stepsJson（CreateCaseDialog 原样透传形状）——与
@@ -198,6 +203,9 @@ const RUN_ROW_BASE = {
   stepsSnapshotJson: "[]",
   error: null,
   startedAt: "2026-11-26T00:00:00.000Z",
+  failureCategory: null,
+  datasetIndex: null,
+  attempt: null,
 };
 
 /** 运行中的 run 行（真实链路：runStarted 时视图刷新 runs 列表，含

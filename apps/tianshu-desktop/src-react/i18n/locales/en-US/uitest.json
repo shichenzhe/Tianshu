@@ -398,5 +398,26 @@
     "cancelPick": "Cancel picking",
     "recordStartFailed": "Recording failed to start: {{message}}",
     "recordStoppedUnexpected": "Recording stopped: {{message}}"
+  },
+  "status": {
+    "passed": "Passed",
+    "failed": "Failed",
+    "error": "Error",
+    "running": "Running",
+    "never": "Not run",
+    "skipped": "Skipped",
+    "flaky": "Flaky"
+  },
+  "chips": {
+    "all": "All",
+    "passed": "Passed",
+    "failed": "Failed",
+    "running": "Running",
+    "never": "Not run",
+    "flaky": "Flaky"
+  },
+  "lastRuns": {
+    "label": "Last 10",
+    "summary": "Last {{total}}: {{passed}} passed, {{failed}} failed"
   }
 }

@@ -1,0 +1,545 @@
+# uitest 桌面端界面重做（DR 战线）设计——对标成熟产品
+
+- 日期：2026-12-19
+- 状态：用户已批准（2026-12-19）。批 1 实现计划：`docs/superpowers/plans/2026-12-19-uitest-desktop-ui-redesign-batch1.md`
+- 前置：复杂度预算台账 P0 已清零（`docs/architecture/complexity-budget.md`，新战线冻结条件满足）
+- 范围裁定：**只做桌面端**。无头端、中心用例库、同步协议、移动端本轮不动。[U]
+- 业界参照：Playwright HTML 报告与 trace 查看器（运行诊断）、Cypress（运行流水）、Reflect / mabl（用例健康度、概览）、TestRail（目录、属性、版本历史）
+- 编号约定：需求与裁定用 **DR 系**（DR1、DR2…）。标 **[U]** 的是用户在对话里明确选定的；标 **[M]** 的是设计者的裁定，用户没有逐条确认——审定时重点看，文末附表有全表。没有标注的是现状事实，或由前两者直接推出的事项
+- 草图：四份交互草图在 `.superpowers/brainstorm/1239-1797644839/content/`（`module-nav.html`、`run-page.html`、`case-detail.html`、`overview-runs-creds.html`；目录不入库）。§5 用文字和表格把每页的布局钉死，不依赖草图
+
+**阅读指引**：写实现计划的人读 §2（约束）、§4–§8（契约）、§11（测试）、§12（分批）；写代码的人再读 §5、§9、§14。
+
+## 0. 为什么做、现在差在哪
+
+用户的话：「UI 测试的界面太简陋了，对比成熟产品的界面做下改进；允许调整、新增表结构和新功能」。
+
+现状（2026-12-19，桌面端 `src-react/domains/ai/uitest/`）：
+
+| # | 问题 | 位置 |
+|---|---|---|
+| P1 | 用例列表是一串纯文本行：没有搜索、筛选、排序、分组。「最近一次结果」每个用例单独查一次运行历史，抖动徽标又是每个用例一次查询 | `views/CaseListView.tsx`；`uitest.repo.ts` 的 `flakeSummaries` |
+| P2 | 运行详情挤在详情页右侧 38% 宽的栏里展开，截图缩略图高 64px；一次运行没有自己的页面和地址 | `views/CaseDetailView.tsx`、`components/RunDetail.tsx` |
+| P3 | 用例级配置（变量、数据集、网络模拟、视口、语言时区、失败即停、重试、HAR 录制）没有任何界面，只能由 AI 在对话里写；HAR 回放后端已支持、没有入口 | `testCase.configJson`；`uitest-ipc.ts` 的 `replayCase` |
+| P4 | 删除用例、离开未保存的修改弹的是系统原生确认框 | `views/CaseDetailView.tsx` 两处 `window.confirm` |
+| P5 | 没有跨用例的运行记录页，没有概览；本地用例没有版本历史（中心库有） | 模块只有「用例 / 凭据 / 团队」三个标签 |
+| P6 | 新建用例对话框要求填步骤 JSON | `components/CreateCaseDialog.tsx` |
+| P7 | 用例没有目录和优先级，标签是自由文本 | `prisma/schema.prisma` 的 `testCase` |
+
+顺带查出的两个现存缺陷，本设计顺手修掉（都在 §6、§7）：
+
+- 跑完一个用例，它就跳到列表最前面。运行结束时用 Prisma 的 `update` 写「最近运行时间」，会连带刷新 `updatedAt`，而列表按 `updatedAt` 倒序（C17）。打开中的编辑器也可能因此被误判成「被别人改过」而保存失败。
+- 删用例、清运行记录之后，`uitest/runs/<runId>/` 下的截图目录留在磁盘上，没有任何地方回收。
+
+## 1. 目标、非目标、反目标
+
+**目标**
+
+- G1 信息架构对齐成熟产品：顶栏五个入口（概览 / 用例 / 运行 / 凭据 / 团队），用例详情和运行结果是两个独立页面。
+- G2 用例库：可搜索、筛选、排序、多选批量操作的表格，目录树，每行有最近结果和近 10 次的通过情况，有优先级。
+- G3 运行结果整页：左边步骤清单当导航，右边是这一步的大截图、网络请求、DOM 快照。
+- G4 用例详情分四个标签页（步骤 / 运行记录 / 配置 / 版本历史）；配置第一次有界面；本地版本历史能看差异、能回滚。
+- G5 概览页、运行记录页；凭据表格化。
+- G6 观感达到成熟产品水准，现有功能一个不少。
+
+**非目标**
+
+- N1 无头端、中心用例库、同步协议不动。桌面端新增的数据都是本地数据，不随「发布到团队 / 从团队同步」走。
+- N2 移动端。
+- N3 在编辑器里内嵌实时浏览器画面。
+- N4 运行录像。
+- N5 重写步骤编辑器（`components/editor/*` 原样复用）。
+- N6 团队标签页的功能（只做视觉统一）。
+- N7 目录和用例的拖拽（拖拽排序、拖进目录、拖拽改层级）。本轮用菜单操作。
+- N8 AI 会话工具新增参数（比如让 AI 设置优先级、目录）。
+- N9 运行前临时覆盖变量。
+- N10 自动清理旧记录（本轮只做手动的「清理旧记录」）。
+
+**反目标**（做到了也算失败）
+
+- A1 破坏对话里的 AI 流程：会话内录制与拾取、`uitest_save_case`、自愈、定时回归、发布与同步。
+- A2 动到用户数据：改 v1 快照、迁移不幂等、打包态重置。
+- A3 改变 `@tianshu/core` 对无头端的既有行为。
+- A4 列表页回到「每个用例查一次」。
+- A5 引入新的 npm 依赖。
+- A6 团队标签页三块面板的功能回退。
+
+## 2. 约束
+
+界面与工程约定：
+
+- C1 主题：四种主题色，禁止硬编码主题色。状态色沿用现有先例：通过 emerald、失败与异常 destructive、警示 amber、运行中用 primary。
+- C2 国际化：禁止硬编码文案，zh-CN 与 en-US 同步加。
+- C3 路由：Hash 路由。`/module/ai/uitest/case/:id` 被自动化页的 `UitestRunAggregate.tsx` 引用，路径保留。
+- C4 页面顶栏是一个全局插槽（`usePageHeader` 每次渲染覆盖写、卸载清空）。模块壳注册分段标签后，子页面自己的标题行画在内容区顶部。
+- C5 数据库：迁移走注册表（`electron/infrastructure/migrations/registry.ts`）的新版本代码步骤，不碰 `script/v1` 快照。Prisma schema 同步改并重新生成客户端。
+- C6 `configJson` 的 zod object 会剥掉不认识的键（`schema.ts` 的 `UitestCaseConfig` 注释），所以新增配置键对旧端安全。
+- C7 团队只读行（`centralId` 非空）在仓储层拦截 `updateCase` 和 `deleteCase`（R69），报「已发布用例请在团队区编辑」。现有详情页对这类行不显示编辑、录制、删除入口。
+- C8 桌面端全量 vitest 在本机有约 115 个 Windows 环境基线失败，验收以改动相关的测试单跑为准。
+- C11 `@tianshu/core` 三端共享：桌面端经 alias 直引源码，无头端和移动端消费 `dist`。
+- C13 IPC 通道和事件有白名单（`electron/commons/ipc-channels.ts`）：漏登记的通道会被 preload 拒掉，功能静默失效。新通道、新事件必须登记，并在 `tests/commons/ipc-channels.test.ts` 里补断言。
+- C14 没有任何自动化测试在驱动桌面界面：`tests/ai/uitest/e2e-uitest-smoke.ts` 的十九条路径只测主进程、执行引擎和会话工具，`test:e2e:ui` 与 uitest 无关。旧界面只被 jsdom 组件测试钉住（§11）。
+- C15 步骤编辑器从 `StepTimeline.tsx` 导入 `KIND_ICON`（`step-forms.tsx:91`、`steps-editor.tsx:82`）；团队面板复用 `StepTimeline`、`RunStatusBadge`、`FlakeBadge`、`TraceStepSection`。
+
+运行与数据方面的事实（设计依赖它们，均读自源码）：
+
+- C9 一次 `replayCase` 可能产生多条运行记录：数据集每组一条，失败重试每轮一条。
+- C10 `uitest:runStarted` 现在只在 `observe=true` 时发送，载荷 `{runId, caseId}`；`uitest:runFinished` 恒发。渲染层只有两处订阅 `runStarted`（`RunDetail.tsx:114`、`CaseDetailView.tsx:412`），都按 `caseId` 过滤，域外没有订阅方。
+- C12 应用启动时会把遗留的 running 运行批量标成 error（`markOrphanRunsError`，`uitest.repo.ts:374`），所以应用运行期间「运行中」的状态可信。
+- C16 `testCase` 的内容写入只经过三个仓储方法：`createCase`（`uitest.repo.ts:75`）、`updateCase`（`:130`）、`upsertCentralCache`（`:692`）。调用方是界面（`uitest:caseCreate`、`uitest:caseUpdate`）、AI 工具（`uitest_save_case`，`uitest-tools.ts:1788`、`:1831`）、拉取与同步。录制器自己不写库，录到的步骤经界面的 `uitest:caseUpdate` 入库。`uitest:caseUpdate` 现在不接受 `configJson`（白名单在 `uitest-ipc.ts:1060-1072`）。
+- C17 Prisma 的 `update` 一族会连带刷新 `@updatedAt`（`uitest.repo.ts:532-537` 的注释，`touchCredentialUsed` 为此改用原生 SQL）。`finishRun` 现在就是这样写 `lastRunAt` 的（`:321-324`），而列表按 `updatedAt` 倒序。
+- C18 步骤结果是平铺落表的：循环、分支的子步和父步用同一个 `stepIndex`，表里没有父级标记；块失败时没有块级汇总行（`uitest-tools.ts:617-623`、`runner.ts:738-742`）。`totalSteps` 是顶层步数，`passedSteps`、`failedSteps` 含子步，两者不能组成比值。
+- C19 `testRun` 没有 `userId` 列，和 `testCase` 之间没有 Prisma 关系（归属一律经 `testCase` 校验）。现在没有跨用例的运行查询。
+- C20 截图落盘只认三种情况：带截图的视觉断言步、失败步（用整轮跑完后的整页图兜底）、截图步（`persistUitestOutcomes`，`uitest-tools.ts:625-685`）。`trace.json` 只有 `replayCase` 写；会话里保存用例时的验证运行没有 trace。
+- C24 主进程里没有任何运行互斥：手动单跑、定时回归批、会话里的验证运行可以同时进行，`replayCase` 每次新开一个浏览器上下文。
+
+会被改动波及、现已钉死现状的测试：
+
+- C21 通道总数钉死为 25（`tests/uitest/uitest-ipc.test.ts:329-364`，`toHaveLength(25)`）；`finishRun` 对用例的更新钉死为只有 `lastRunAt`（同文件 `:2832-2839`、`uitest-repo.test.ts:470-473`）；`listCases` 的入参形状（`uitest-repo.test.ts:195-203`）；`POST_V2_ADDED_COLUMNS`（`db-sql-consistency.test.ts:246-249`）；迁移数组的下标切片 `slice(17)`、`slice(18)`、`[18]`（`tests/infrastructure/migration-runner.test.ts:195, 250, 285`）；最后一个迁移版本必须等于 `DATABASE_VERSION`（`migration-registry.test.ts:74-78`）。
+- C22 桌面 E2E 的自举用一份 core 的最小替身（`e2e-uitest-smoke.ts:565-605` 生成的 `core-shim.mjs`，逐个模块 `export *`）。主进程新引用的 core 导出必须登记进去（拷贝那个文件，再加一行导出），否则整套 E2E 在导入期全死、一条都跑不到。
+- C23 无头端不读桌面端的表：它有自己的 Prisma schema 和数据库，和桌面端只共享 core。
+
+## 3. 做法选择
+
+**怎么建**（三选一）：
+
+| 做法 | 内容 | 结论 |
+|---|---|---|
+| 甲 原地翻新 | 保留三个标签和详情页左右分栏，逐块美化 | 否决。概览页、运行记录页、整页运行视图放不下，天花板是「好看一点的现状」 |
+| 乙 重排信息架构 | 新模块壳和路由，页面重建；逻辑内核抽出复用（录制编排、步骤编辑器、运行详情的子块、团队三面板） | **选定** [U]。用户认可的拆分本身就是这个做法 |
+| 丙 引入数据表格库、图表库 | TanStack Table、图表库 | 否决 [M]（用户未否决）。现有依赖里没有；数据量是一个人本地的几十到几百条用例，手写够用 |
+
+**三处分叉**（各出了两版草图，用户选定）：
+
+| 分叉 | 选定 [U] | 落选的原因 |
+|---|---|---|
+| 模块导航 | 顶栏分段标签；目录树只在用例页出现、可收起 | 常驻左侧模块导航会在现有全局侧栏右边再叠一栏，内容区窄约 200px |
+| 运行结果页 | 左步骤清单、右查看器 | 上查看器、下步骤表：截图区矮一半 |
+| 用例详情页 | 属性压成一条信息条，步骤通栏 | 右侧属性栏：步骤列表窄约 270px，放不下定位器那一列 |
+
+## 4. 信息架构与路由
+
+| 入口 | 路由 | 页面组件 |
+|---|---|---|
+| 概览 | `/module/ai/uitest` | `OverviewView`（批 4） |
+| 用例 | `/module/ai/uitest/cases` | `CaseListView`（批 1 重建） |
+| 用例详情 | `/module/ai/uitest/case/:id` | `CaseDetailView`（批 3 重建；路径不变） |
+| 运行记录 | `/module/ai/uitest/runs` | `RunsView`（批 2 新建） |
+| 运行结果 | `/module/ai/uitest/runs/:runId` | `RunView`（批 2 新建） |
+| 凭据 | `/module/ai/uitest/credentials` | `CredentialsView`（批 4，由 `CredentialPanel` 改） |
+| 团队 | `/module/ai/uitest/team` | `TeamView`（现有三面板，批 4 换壳） |
+
+- **DR1** 模块壳 `UitestView` 经 `usePageHeader` 往顶栏注册分段标签，标签是 `<Link>`，当前项按路径高亮：`/case/:id` 高亮「用例」，`/runs/:runId` 高亮「运行」。所有 uitest 路由挂在壳下，子页面上标签常驻。例外：批 1、批 2 里用例详情路由 `uitest/case/:id` 仍与壳平级——旧 `CaseDetailView` 自己调 `usePageHeader` 注册返回按钮和标题，两处注册会互相覆盖；批 3 重建详情页时并入壳下，「`/case/:id` 高亮用例」届时生效。
+- **DR2** 标签即路由，不用组件内状态：前进后退、深链接、刷新都保持。标签随批次出现：批 1 上「用例 / 凭据 / 团队」，批 2 加「运行」，批 4 加「概览」。
+- **DR3** 模块根：批 1–3 重定向到 `/cases`；批 4 起渲染概览，当前工作空间一个用例都没有时渲染用例页的空态引导 [M]。`UitestTargetFields.tsx` 里「查看用例库」的链接改指 `/cases`。
+- **DR4** 顶栏只放分段标签 [M]。各页的操作（新建、时间范围、刷新）放在该页内容区的第一行。
+- **DR5** 用例详情的标签页用查询参数 `?tab=steps|runs|config|versions`；`?edit=1` 进入编辑态，`&step=N` 选中第 N 步（从运行结果页「在编辑器里看这一步」跳来）。运行结果页用 `?step=N` 选中步骤。
+- **DR6** 全局侧栏「UI 测试」入口不变（指模块根）。
+- **DR7** 「在团队区打开」改成导航到 `/team?focus=<centralId>`，团队页读到 `focus` 后聚焦该用例并清掉这个参数 [M]。原来靠 `UitestView` 的组件内状态切标签，标签变成路由后就切不了了。
+- **DR8** 路由懒加载照 `src-react/routes/index.tsx` 现有写法。
+
+## 5. 页面设计
+
+### 5.1 共用构件
+
+新建以下组件，放在 `src-react/domains/ai/uitest/components/` 下，本域内使用 [M]：
+
+| 构件 | 用途 |
+|---|---|
+| `StatusPill` | 通过 / 失败 / 异常 / 运行中 / 未运行 / 不稳定 / 跳过，全模块同一种样式 |
+| `LastRunsBar` | 「近 10 次」小方块：左旧右新，通过绿、失败红、异常红、没有灰 |
+| `StatChips` | 可点的统计条（带计数），点亮的再点一次回到「全部」 |
+| `ConfirmDialog` | Promise 式确认框，替换 `window.confirm`；破坏性操作用红色主按钮并写清后果 |
+| `StepList` | 只读步骤清单：序号、类型图标、一句话描述、定位器、（可选）最近一次运行的结果叠加。行的 `data-testid` 沿用 `step-row` |
+| `EmptyState`、`SectionCard`、`Toolbar` | 空态、卡片、工具条 |
+
+排序和多选做成两个 hook（`useSortColumns`、`useRowSelection`），不做通用表格组件。`KIND_ICON` 从 `StepTimeline.tsx` 挪到 `components/step-kind.tsx`，编辑器的两处 import 改指过去（C15）。
+
+- **DR9** 步骤的「一句话描述」由 `lib/step-sentence.ts` 生成（纯函数，文案走 i18n）[M]：
+
+| 步骤 | 描述 | 定位器列 |
+|---|---|---|
+| goto | 打开 {url} | — |
+| act | 动作 + 目标 + 值：点击「查询」、在「手机号」输入 138…、勾选「使用积分」、按 Enter、拖到「目标」、上传 2 个文件 | 定位链第一条的可访问名，没有就显示选择器 |
+| expect | 断言短语：文本包含「…」、可见、地址包含 …、数量为 3、属性 data-state 为 …；`not` 前面加「不」 | 同上 |
+| extract | 抽取 {name} | 同上 |
+| wait | 等 N 毫秒 / 等元素出现 / 等地址包含 … / 等网络空闲 / 等请求命中 N 次 | — |
+| screenshot | 截图 {备注} | — |
+| loop、branch | 循环 N 次，或遍历 {变量}；分支：{条件} | — |
+
+### 5.2 用例页 `CaseListView`（批 1）
+
+布局：左边目录树（宽约 220px，可收起，状态记在 localStorage）+ 右边（统计条、工具条、批量条、表格）。内容区窄于约 1100px 时目录树默认收起 [M]。
+
+**目录树**
+
+- **DR10** 目录存新表 `testFolder`，可嵌套，深度上限 4 层 [M]，同级按名称排序。树的项：全部用例、未分组、各目录。行尾计数是直接放在该目录下的用例数。选中目录时表格显示该目录**及其所有子目录**下的用例 [M]。
+- **DR11** 目录的行内操作（悬停显示）：新建子目录、重命名、删除。树底部「新建目录」。名称非空、同层不重名，重名报错、不自动改名。
+- **DR12** 删除目录的确认框写明「目录下 N 个用例将移到『未分组』，M 个子目录将上移一级」[M]。
+- **DR13** 不做拖拽（N7）。移动用例靠行菜单和批量条的「移动到…」。
+
+**统计条与工具条**
+
+- **DR14** 统计条：全部 / 通过 / 失败 / 运行中（为 0 时不显示）/ 未运行 / 不稳定。通过和失败按最近一次跑完的运行算，失败含异常。不稳定沿用 core 里 `flakeSummaryOf` 的定义：近 10 次里既有通过又有失败。
+- **DR15** 工具条：搜索框匹配名称、入口地址、标签、描述，输入即过滤；筛选下拉三项——优先级（多选）、标签（多选，选项是当前用例标签的并集）、其它（仅团队只读、仅私有）；右侧显示「共 N 条」。搜索和筛选在渲染层对已加载的行做。
+
+**表格**
+
+- **DR16** 列：复选框、名称（第二行是标签，以及「团队」「不稳定」「已停用」徽标）、目录、优先级、步骤数、最近结果、近 10 次、耗时（最近一次）、最近运行、行操作。
+- **DR17** 可排序的列：名称、优先级（P0 在前，未设置最后）、步骤、最近结果（失败、异常在前，未运行最后）、最近运行（新的在前）。默认顺序沿用现状「最近编辑在前」[M]。
+- **DR18** 行点击进详情。行操作悬停显示「运行」和「⋯」。菜单项：打开、运行、复制一份、移动到…、优先级…、停用或启用、发布到团队 / 从团队同步 / 在团队区打开（按行状态出现，预检和文案同现状）、删除。团队只读行只有：打开、运行、从团队同步、在团队区打开、移动到…、优先级…。
+- **DR19** 已停用的用例名称变灰并带「已停用」徽标。启停在菜单里切，表格里不再放开关 [M]。
+- **DR20** 「最近结果」和「最近运行」两格可点，打开最近一次运行的页面（批 2 起生效）[M]。正在运行的行在「最近结果」旁边显示转圈的「运行中」。
+
+**多选与批量**
+
+- **DR21** 表头复选框全选当前过滤结果。筛选条件变化时清空选择 [M]。
+- **DR22** 选中不少于 1 行时表格上方出现批量条：「已选 N 项」，按钮：运行、移动到…、启用、停用、删除、取消选择。团队只读行不参与启用、停用、删除，执行后提示「已跳过 M 个团队只读用例」。
+- **DR23** 运行分两个观察模式 [M]。用例页的行运行和批量运行不带实时画面（`observe=false`，同现状），留在原页看转圈，跑完由 `runFinished` 刷新列表；用例详情页和运行结果页上发起的运行带实时画面（`observe=true`，同现状的详情页），开跑后跳到这次运行的结果页。
+  批量运行走新通道 `uitest:runMany`，在主进程里按顺序执行。用例页显示进度「3 / 10：会员积分抵扣」和「停止」（跑完手里这个再停）。用户离开用例页后运行照常进行，回到页面时进度条还在。结束后提示「N 个用例运行完：a 通过、b 失败、c 异常」。
+  同一时间只允许一个手动批量运行 [M]：主进程里一个「当前批量运行」标记，已有批量在跑时再次发起就报错。它和手动单跑、定时回归、会话里的验证运行之间不加互斥——现状这四类运行本来就可以同时进行（C24），本轮不改变 [M]。
+
+**新建与复制**
+
+- **DR24** 「新建用例 ▾」两个菜单项：空白用例、复制用例…（对话框里选一个用例，默认是当前行）。
+- **DR25** 空白用例对话框的字段：名称（必填）、目录（默认是当前选中的目录）、优先级、入口地址、描述、标签。不再要求步骤 JSON。创建后直接进详情页的编辑态 [M]。
+- **DR26** 复制出来的用例是私有行：步骤、配置、标签、描述、入口地址、凭据、优先级、目录照抄，名称默认「原名 (副本)」。复制团队只读行，得到一份可以在本地修改的副本 [M]。
+
+**空态**
+
+- **DR27** 一个用例都没有：图标、「还没有用例」、「新建用例」按钮、一行提示「也可以在对话里让 AI 录制生成」、「去新建任务」链接 [M]。筛选无结果：「没有符合条件的用例」加「清除筛选」。
+
+**数据来源**
+
+- **DR28** 三个查询并行：`uitest:caseList`（现有）、`uitest:folderList`、`uitest:caseRunStats`。最后一个用固定的几次查询取回每个用例近 10 次的状态、最近一次耗时、抖动摘要，以及正在运行的用例 id。查询次数不随用例数增长（A4），由测试断言。
+
+### 5.3 运行结果页 `RunView`（批 2）
+
+- **DR29** 标题行：返回、`用例名 › 运行 #id`、状态、触发方式；有数据集时加「第 i 组」，重试过时加「第 j 次尝试」。右侧是「开始时间 · 耗时」和按钮：重新运行、让 AI 修复（只在失败时出现）、⋯（复制运行编号、打开用例）。
+- **DR30** 左栏步骤清单（宽约 320px）：头部是通过、失败、异常、跳过的计数，进度条，筛选（全部 / 失败和异常 / 跳过）。每步一行：状态图标、序号、类型徽标、一句话描述、耗时；失败的步在下面用红字写原因。失败的步默认选中，全部通过时选第一步。
+  子步的归组规则 [M]（依据 C18）：以这次运行的步骤快照为准——快照里第 N 步是循环或分支，序号为 N 的结果行就都归在它下面缩进显示。有汇总行时汇总行是父步的状态；没有汇总行说明块失败了，父步取子步里最坏的状态。
+- **DR31** 右栏查看器四个标签：
+  - **截图**：当前步的截图放大显示，可点开全屏。视觉断言步是「实际 / 基线 / 差异」切换，带差异率、「设为新基线」和「并排」开关。没有截图时显示「这一步没有截图」，并链接到用例的配置标签页。
+  - **网络**：当前步的网络请求（方法、状态码、耗时、地址），可展开「本次运行的全部请求」。
+  - **DOM 快照**：失败步的 aria 快照；其他步显示「只有失败的步骤会保存 DOM 快照」。
+  - **步骤详情**：这一步的完整 JSON（可复制）、开始时间、耗时、结果原文。
+  - 这次运行没有诊断数据时（迁移前的旧运行，或会话里保存用例时的验证运行，见 C20），后三个标签整体换成一行说明。
+- **DR32** 错误摘要卡（失败或异常的运行）：第一个失败的步——「第 N 步 断言失败」加原因，这里的类别来自新列 `failureCategory`；按钮：让 AI 修复、在编辑器里看这一步（跳 `?edit=1&step=N`）、复制错误信息。运行级错误（`run.error`）原样显示。
+- **DR33** 运行中：查看器顶部显示实时画面（现有的 `uitest:screencastFrame` 帧流）。收不到帧时显示「这次运行没有实时画面」。`uitest:runStarted` 带来同一用例的新运行时，页面切到新运行 [M]。数据集和重试会产生多条运行，实时画面只挂第一条（现状如此），后面的按条切过去。
+- **DR34** 运行不存在或已被清理：「这次运行不存在或已被清理」加「打开用例」。
+
+### 5.4 运行记录页 `RunsView`（批 2）
+
+- **DR35** 统计条：全部 / 通过 / 失败 / 异常 / 运行中。工具条：搜索用例名、触发方式、时间范围（今天 / 近 7 天 / 近 30 天 / 全部）、「清理旧记录…」。
+- **DR36** 表格：状态、用例（第二行是目录）、触发、失败原因、通过步数、失败步数、耗时、开始时间。通过和失败分两列给数、不做比值（C18）。行点击进运行结果页。服务端分页，每页 50 条。
+- **DR37** 清理旧记录 [M]：对话框选「早于 30 / 90 / 180 天」，先预览「将删除 N 条运行记录，释放约 X MB」，确认后删除运行记录、步骤结果和对应的 `uitest/runs/<runId>/` 目录，再重算受影响用例的最近结果。运行中的不删。顺带删掉已经没有对应运行记录的孤儿目录（现状删用例后会留下这种目录）。
+
+### 5.5 用例详情页 `CaseDetailView`（批 3）
+
+- **DR38** 标题行：返回、用例名、最近结果、「不稳定」徽标；右侧按钮：运行 ▾、录制、编辑、⋯（复制一份、导出 spec、发布到团队或从团队同步、删除）。团队只读行没有「录制」「编辑」「删除」（同现状，C7）。
+- **DR39** 四个标签页（`?tab=`）：步骤（N）、运行记录（N）、配置、版本历史（N）。默认是步骤。
+- **DR40** 标签页下面是一条信息条：目录、优先级、入口地址、登录态凭据名、标签、已启用、「x 由 <来源> 修改」，末尾是「编辑信息」。点「编辑信息」和点标题行的「编辑」效果相同：进入编辑态。来源取最新一版的 `source`：human 显示「你」、ai 显示「AI」、heal 显示「AI 修复」、team 显示「团队同步」、rollback 显示「回滚」。
+- **DR41** 说明默认显示一行，点「展开」看全文。
+- **DR42** 步骤标签页：`StepList` 加「叠加最近一次运行的结果」开关（有运行记录时默认开）。行尾是最近一次的状态和耗时，失败的步整行淡红底。点某一行跳到最近一次运行的 `?step=N`。
+- **DR43** 编辑态沿用现在的模型：顶部是信息表单（名称、目录、优先级、入口地址、描述、标签、登录态凭据），下面是步骤编辑器——原样复用，录制和拾取的工具条也在里面；底部固定「取消」「保存」。
+  「保存」是一个动作、至多三次调用：先 `uitest:caseUpdate` 带乐观锁保存内容（名称、入口地址、描述、标签、凭据、步骤、配置）；成功后，目录和优先级有变化才各调一次专用通道（它们不参与乐观锁）。草稿的 localStorage 键、离开守卫照旧，守卫的确认框换成 `ConfirmDialog`。「录制」按钮等于「进入编辑态并立即开始录制」[M]。
+- **DR44** 运行记录标签页：表格（状态、触发、失败原因、通过步数、失败步数、耗时、开始时间），行点击进运行结果页。每页 50 条。
+- **DR45** 配置标签页（编辑态下才可改，是草稿的一部分，随 DR43 那一次「保存」一起写入；团队只读行只读），分组如下。主进程用 core 的 `parseCaseConfig` 校验 `configJson`，不合法就原样报错 [M]：
+  - 运行：失败即停（开关）、失败重试次数（0–2）、每步截图（开关，见 §8）。
+  - 浏览器：视口（预设下拉加自定义宽高）、语言、时区。
+  - 变量：名称和值的表格；值可以加多个，成为数组，供循环遍历。
+  - 数据集：表格，列由用户添加，每组数据跑一遍。
+  - 网络模拟：规则表格——方法、地址（glob）、行为（返回状态码加响应体，或中断方式）、延时、次数。
+  - HAR：开关「录制网络到 HAR」，打开后每次运行录一份；下面列出已录的文件（时间、大小、「回放并运行」）。
+  - 两个出口：「查看 JSON」「粘贴 JSON 导入」。表单盖不住的键还有路可走。
+- **DR46** 「运行 ▾」的菜单：普通运行；用例开了 HAR 录制且有文件时，列出最近的 HAR 文件，选一个用 `harReplayPath` 回放并运行。渲染层只传文件名，路径由主进程按 `uitest/har/<caseId>/` 拼出来 [M]。两种运行都带实时画面，开跑后跳到这次运行的结果页（DR23）。
+- **DR47** 版本历史标签页：左边版本列表（版本号、来源徽标、变化摘要、相对时间；当前版本在最上面并标「当前」），右边是「上一版 → 这一版」的差异和「回滚」按钮（当前版本、团队只读行没有）。
+  差异分两部分：步骤逐条对照（新增绿、删除红、修改左右并排）和元信息变化列表（名称、入口地址、描述、标签、变了的配置键）。回滚要先确认，回滚后产生一个新版本；回滚只恢复内容字段，不动凭据、启用状态、目录、优先级。
+
+### 5.6 概览 `OverviewView`（批 4）
+
+- **DR48** 右上角时间范围：近 7 天、近 30 天。
+- **DR49** 四个指标卡：通过率（和上一个同长周期比）、运行次数（和上一周期比，附手动 / 定时 / AI 的拆分）、失败的用例（附「其中 N 个连续失败 3 次以上」）、不稳定的用例。
+- **DR50** 两张图手写 CSS，不引图表库：「每天运行」堆叠柱（通过在下，失败和异常在上，横轴日期）；「失败原因」横条。
+- **DR51** 「需要关注」列表，规则和排序 [M]：① 最近一次失败或异常，且连续失败不少于 2 次；② 不稳定；③ 已启用但从未运行，优先级 P0 在前。每行直接给「AI 修复」（只给失败的）和「运行」。
+- **DR52** 「最近运行」10 条，「查看全部」跳运行记录页。
+
+### 5.7 凭据页 `CredentialsView`（批 4）
+
+- **DR53** 表格：名称、状态（已加密 / 未加密）、大小、被这些用例使用（用例名，点击进详情，超过两个折叠成「+N」）、最后使用、更新时间、⋯（重命名、删除）。顶部一行说明：凭据在对话里录制登录态时自动归集，内容加密保存，这里不显示内容。删除被引用的凭据时照现状拦下并列出是谁在用。
+- **DR54** `uitest:credentialList` 的返回行多一个 `usedBy`（用例 id 和名称），一次查询取全 [M]。
+
+### 5.8 团队页 `TeamView`（批 4）
+
+- **DR55** 功能不动。只做视觉统一 [M]：容器间距、表格样式、徽标换成 `StatusPill`；`TeamLibraryPanel` 的只读步骤清单从 `StepTimeline` 换成 `StepList`，然后删掉 `StepTimeline`、`RunStatusBadge`、`FlakeBadge`。验收线是三个面板现有的测试只改选择器、不改断言。
+
+## 6. 数据与迁移
+
+- **DR56** 数据库版本从 19 升到 20，一个代码步骤 `ensureUitestDesktopUi`（`migrations/steps.ts`），全部幂等：建表用 `IF NOT EXISTS`，加列先查 `pragma_table_info`（v19 的写法），回填只处理还没填的行。`Constants.DATABASE_VERSION` 和注释同步。步骤里只用**不带绑定参数**的 SQL（`$queryRawUnsafe` / `$executeRawUnsafe`）：真库重放测试的 Prisma 替身只收 SQL 字符串，绑定参数会被丢掉；固定写死的字面量（类别名、整数 id）拼进 SQL。
+
+**新表 `testFolder`**（目录）
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| id | Int，自增 | |
+| userId、workspaceId | Int | 归属 |
+| parentId | Int，默认 0 | 0 表示根 |
+| name | String | |
+| createdAt、updatedAt | DateTime | |
+
+唯一索引 `(userId, workspaceId, parentId, name)`，索引 `(userId, workspaceId)`。
+
+**`testCase` 加列**
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| folderId | Int，可空 | 目录；空表示未分组。本地字段 |
+| priority | Int，可空 | 0–3 对应 P0–P3；空表示未设置。本地字段 |
+| lastRunId | Int，可空 | 最近一次跑完的运行。冗余列 |
+| lastRunStatus | String，可空 | passed / failed / error。冗余列 |
+| version | Int，默认 1 | 当前版本号 |
+
+**`testRun` 加列**
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| failureCategory | String，可空 | assertion / timeout / network / navigation / selector / credential / unknown |
+| datasetIndex | Int，可空 | 数据集第几组（从 1 起） |
+| attempt | Int，可空 | 第几次尝试（从 1 起，重试每轮加一） |
+
+**新表 `testCaseVersion`**（版本历史）
+
+| 列 | 类型 | 说明 |
+|---|---|---|
+| id | Int，自增 | |
+| userId、caseId | Int | 归属 |
+| version | Int | 版本号，每个用例从 1 递增 |
+| source | String | human / ai / heal / team / rollback，见 DR61 |
+| name、baseUrl、description、tagsJson | | 当时的元信息 |
+| stepsJson | String | 当时的步骤 |
+| configJson | String，可空 | 当时的配置 |
+| createdAt | DateTime | |
+
+唯一索引 `(caseId, version)`，索引 `(userId, caseId)`。删用例时在同一个事务里一并删除。`testStepResult` 不加列。
+
+- **DR57** 回填（迁移步骤内，幂等）：
+  - `lastRunId`、`lastRunStatus`：每个用例取 id 最大的一条运行记录。
+  - `failureCategory`：已有的失败和异常运行，取运行错误文本，没有就取它第一个失败或异常步的结果文本，交给 `classifyUitestFailure`。这样概览的「失败原因」从第一天起就是全的。
+  - `testCaseVersion`：每个现有用例生成第 1 版，来源 human，内容是当前状态，时间取 `updatedAt`。只给还没有版本行的用例生成 [M]。
+- **DR58** 本地数据契约：`folderId`、`priority`、版本历史只存在于桌面端。`upsertCentralCache`（拉取和同步）照旧只刷新原来那六个字段，不碰它们。拉取来的团队用例落在未分组，优先级未设置。
+- **DR59** 「最近结果」的两个冗余列在 `finishRun` 时写入，只在新运行的 id 大于现有值时写——按创建顺序，和现有 `lastRunOfCase` 一致。启动清扫之后、清理旧记录之后，各重算一次受影响的用例，三个「最近」字段一起重算（`lastRunAt` 取剩余运行里最新一条的完成时间，一条不剩就清空），否则「最近运行」会指到一条已经删掉的运行。
+  这三类写入——最近结果列、目录、优先级——都用原生 SQL（`$executeRawUnsafe` 全参数化，`touchCredentialUsed` 的同款做法），不刷新 `updatedAt` [M]。理由：列表默认按「最近编辑」排序，跑完一个用例不该让它跳位，批量运行时更不能让行在勾选过程中乱跳；也不该让一个打开中的编辑器因为后台跑完一次定时回归而保存失败。这是行为变化，见附表。
+- **DR60** `datasetIndex`、`attempt` 在 `createRun` 时写入。`failureCategory` 由调用方算好传给 `finishRun`：`replayCase` 和 `uitest_save_case` 共用一个小函数（放在 `uitest-tools.ts`，`persistUitestOutcomes` 旁边）——取运行级错误文本，没有就取第一个失败或异常步的结果文本，交给 `classifyUitestFailure`。通过的运行为空；启动清扫标出来的遗留运行记 unknown。
+- **DR61** 版本在仓储层写，所以所有写路径自动覆盖（C16）。写入点是 `createCase`、`updateCase`、`upsertCentralCache` 三个方法，加上新的 `rollbackCase`。来源由调用方经可选参数传入，缺省 human：
+  - `uitest_save_case` 传 ai 或 heal。判定用它现在算 `triggerType` 的那个谓词（`uitest-tools.ts:1727-1751`），把谓词抽成一个小函数，两处共用。
+  - `upsertCentralCache` 在方法内部记 team（拉取和同步都是）。
+  - `rollbackCase` 记 rollback。
+- **DR62** 只有内容字段变化才产生版本：步骤、配置、名称、入口地址、描述、标签。启用状态、凭据、团队挂接、目录、优先级的变化不产生版本；内容没变的写入也不产生 [M]。所以拉取团队用例时「刷新六个字段」和「挂接凭据」是两次写，也只留下一版。
+- **DR63** 差异在读取时现算，不落库 [M]。两个纯函数放 `packages/tianshu-core/src/uitest/version-diff.ts`（零依赖）：`diffCaseVersions(prev, next)` 做逐条对照，`summarizeVersionDiff` 出一句话摘要。算法：顶层步骤按序列化后的文本求最长公共子序列；没对上的段落里按位置配成「修改」，多出来的是「新增」或「删除」。循环和分支的子步不递归，整步算一个单位 [M]。
+  这个模块要登记进桌面 E2E 的 core 替身（C22）。
+- **DR64** 版本行存的是完整快照（内容字段各存一份），不存增量。`uitest:caseVersions` 返回不带 `stepsJson` 的瘦身行，变化摘要由主进程用 `summarizeVersionDiff` 现算。
+- **DR65** 每个用例最多留 100 个版本，超出时删最旧的 [M]。
+
+## 7. 主进程
+
+- **DR66** 新通道沿用现有写法：`handleUser` 注册；入参照两类先例——纯查询传 `workspaceId` 数字（同 `uitest:caseList`），写操作传一个 `input` 对象（同 `uitest:caseCreate`）；字段用 `requireIntId`、`requireNonEmptyString` 这类现有助手校验；归属一律按 `userId`（和 `workspaceId`）过滤。目录 id 必须属于本人同一工作空间。每个通道登记进 `IPC_INVOKE_ALLOWLIST`（C13）。
+
+| 通道 | 入参 | 出参 | 备注 |
+|---|---|---|---|
+| `uitest:folderList` | `workspaceId` | 目录行数组 | |
+| `uitest:folderCreate` | `{workspaceId, parentId, name}` | 目录行 | 重名、超过深度、父目录不存在时报错 |
+| `uitest:folderRename` | `(id, name)` | — | |
+| `uitest:folderDelete` | `(id)` | `{movedCases, movedFolders}` | |
+| `uitest:caseSetFolder` | `{caseIds, folderId}` | `{updated, skipped}` | 团队只读行也可改（本地字段，DR70） |
+| `uitest:caseSetPriority` | `{caseIds, priority}` | `{updated, skipped}` | 同上 |
+| `uitest:caseSetEnabled` | `{caseIds, enabled}` | `{updated, skipped}` | 团队只读行跳过 |
+| `uitest:caseDuplicate` | `(id, {name, folderId?})` | 用例行 | |
+| `uitest:caseRunStats` | `workspaceId` | `stats`（每个用例的 `statuses` 新到旧、`lastDurationMs`、`flake`）加 `runningCaseIds` | 查询次数固定（DR28） |
+| `uitest:runMany` | `{caseIds}` | 每个用例一项：`caseId`、`status`、`error?` | 顺序执行，`observe=false`；`status` 取该用例最后一条运行 |
+| `uitest:runManyCancel` | — | — | 跑完手里这个再停 |
+| `uitest:runListAll` | `{workspaceId, caseId?, status?, triggerType?, failureCategory?, from?, to?, search?, offset, limit}` | `{rows, total}`，行带 `caseName`、`folderId` | 用例详情的运行记录标签页带 `caseId` 调它 |
+| `uitest:runPrune` | `{workspaceId, beforeDays, dryRun}` | `{count, bytes}` | `dryRun=true` 只统计 |
+| `uitest:overview` | `{workspaceId, days}` | §5.6 的各项 | 全部在主进程算好 |
+| `uitest:caseVersions` | `(caseId)` | `{version, source, createdAt, summary}` 数组 | 最新 100 条（DR64） |
+| `uitest:caseVersionGet` | `(caseId, version)` | 含 `stepsJson`、`configJson` 的完整版本 | |
+| `uitest:caseRollback` | `(caseId, version, expectedUpdatedAt)` | 用例行 | 经 `updateCase` 写入，所以带乐观锁、受 R69 拦截 |
+| `uitest:harList` | `(caseId)` | `{name, size, recordedAt}` 数组 | 只列 `uitest/har/<caseId>/` |
+
+  - `runListAll` 用一条带 JOIN 的原生 SQL：`testRun` 没有 `userId`，两表之间也没有 Prisma 关系（C19）。日期参数传 `Date` 对象（经适配器序列化，`uitest.repo.ts:536-537` 的注释）。
+  - `caseRunStats` 的「每个用例近 10 次」同样走原生 SQL，SQLite 的窗口函数一次取全。
+
+- **DR67** 现有通道的扩参（都是可选键，老调用方不受影响）：`uitest:caseCreate` 加 `folderId`、`priority`；`uitest:caseUpdate` 加 `configJson`（经 `parseCaseConfig` 校验）；`uitest:runCase` 加 `harName`（现有的位置参数 `harReplayPath` 保留，桌面 E2E 在用，两者并存）；`uitest:caseList` 的行多出 `folderId`、`priority`、`lastRunId`、`lastRunStatus`、`version`；`uitest:credentialList` 的行多出 `usedBy`。渲染层的 `UitestCaseRow` 是手写的镜像类型，新列按必填声明，四个手工构造夹具的测试文件补字段（`uitest-repo.test.ts`、`case-list.test.tsx`、`case-list-central.test.tsx`、`automation-uitest-form.test.tsx`）。
+- **DR68** `uitest:runStarted` 改为恒发，载荷不变 [M]。现在只在 `observe=true` 时发（C10）。新界面要在定时回归于后台开跑时显示「运行中」，也要靠它在重新运行时打开新的运行结果页。会话里保存用例时的验证运行不受影响：它是先跑完、再落运行记录的（`uitest-tools.ts:1956-1986`），记录一落库就是终态，本来就没有「运行中」这一段。帧流 `uitest:screencastFrame` 仍然只在 `observe=true` 时开。
+  现有两处订阅方都按 `caseId` 过滤，不受影响（C10）。`src-react/lib/query-invalidate-events.ts` 加一条：`runStarted` 只失效 `["uitest","runStats"]` 和 `["uitest","runs"]` 两个前缀 [M]（`runFinished` 已经整体失效 `["uitest"]`）。
+- **DR69** 新事件 `uitest:batchProgress`，载荷 `{phase: "started" | "finished" | "done", index, total, caseId, runId?, status?, cancelled?}`：`started` 是某个用例开跑，`finished` 是它跑完，`done` 是整批结束。登记进 `IPC_EVENT_ALLOWLIST`。它不触发查询失效（`runFinished` 已覆盖）。
+- **DR70** R69 的实现是 `updateCase` 和 `deleteCase` 开头的一句检查（`centralId` 非空就抛错）。`uitest:caseSetFolder`、`uitest:caseSetPriority` 走两个新的仓储方法，直接写这两列，不经过 `updateCase`，所以团队只读行也能改目录和优先级。`uitest:caseSetEnabled` 逐个调 `updateCase`，团队只读行抛错就计入 `skipped`。
+- **DR71** 删除 `src-react/domains/ai/uitest/store/uitest.store.ts`（批 3，随旧详情页一起）：它的状态只被写、没有任何读者，域外也没有引用。批 1 起用例页不再写它。
+- **DR72** 删掉两个失去调用方的旧通道 [M]：`uitest:flakeSummary`（批 1，新列表改用 `caseRunStats`；连带删仓储的 `flakeSummaries`——就是那个每个用例查一次的方法——和渲染层的 `UitestApi.flakeSummary`。团队面板用的是无头端的同名通道，不受影响）；`uitest:runList`（批 3，运行记录标签页改用带 `caseId` 的 `runListAll`；「越权防护」那组测试迁过去）。
+
+## 8. 执行引擎（`@tianshu/core`）
+
+- **DR73** `UitestCaseConfig` 加可选项 `stepScreenshots?: boolean`，默认不开。写进 `configJson`，所以随用例同步；旧端会把它剥掉（C6）。
+- **DR74** `RunTestStepsOptions` 加可选项 `stepScreenshots?: boolean`。打开时，一步的结果产生之后、下一步开始之前，如果结果是通过、失败或异常且没带截图，就调 `driver.viewportScreenshot()` 补一张，挂到结果的 `screenshot` 上 [M]。三个细节：
+  - 截图自带超时保护（`viewportScreenshot` 本身没有超时，照视觉比对分支的限时包装）；任何失败都只少一张图，不影响这一步的结论。
+  - 跳过的步不截 [M]。
+  - 截图的时间计入运行总时长，而总预算按实际耗时算（`RUN_BUDGET_MS`，`runner.ts:915`）。接近预算上限的用例打开后可能被判超时，所以开关旁边写一句提示 [M]。
+- **DR75** 只有桌面端的 `replayCase` 会传这个选项（`cfg.stepScreenshots === true` 时）。无头端不传，行为零变化（A3）。
+- **DR76** 落盘规则统一成两条，替换现在的三个分支（C20）：结果带 `screenshot` 就写它；没带而状态是 failed，才用整轮跑完后的整页图兜底。对现有情况逐条等价：视觉断言步和截图步本来就带图，走第一条；其余失败步不带图，走第二条。新增的情况是通过步带上图（每步截图打开时），以及失败的步带上失败当时的视口图——比整轮跑完后的整页图更接近出错现场。无头端有自己的一份落盘实现，不传这个选项，不动。
+- **DR77** core 改完后重建 `dist`（否则无头端的 jest 解析 `@tianshu/core` 会失败），并把 `version-diff.ts` 登记进桌面 E2E 的 core 替身（C22）。
+
+## 9. 渲染层结构
+
+```
+src-react/domains/ai/uitest/
+  views/
+    UitestView.tsx          模块壳：注册分段标签 + <Outlet/>
+    OverviewView.tsx        （批 4）
+    CaseListView.tsx        （批 1 重建）
+    CaseDetailView.tsx      （批 3 重建）
+    RunsView.tsx            （批 2）
+    RunView.tsx             （批 2）
+    CredentialsView.tsx     （批 4）
+    TeamView.tsx            （批 4，包住现有三个面板）
+  components/
+    status-pill.tsx  last-runs-bar.tsx  stat-chips.tsx  confirm-dialog.tsx
+    step-list.tsx    step-kind.tsx      empty-state.tsx section-card.tsx
+    case-table/      目录树、工具条、批量条、行菜单、新建与复制对话框
+    run-viewer/      步骤清单、截图标签、网络标签、DOM 标签、步骤详情标签
+    case-detail/     信息条、运行记录标签、配置标签、版本历史标签
+    editor/          不动
+    Team*Panel.tsx   批 4 只换壳
+  hooks/
+    use-case-recorder.ts    从 CaseDetailView 抽出的录制与拾取编排（批 3）
+    use-run-observe.ts      从 RunDetail 抽出的实时观察订阅（批 2）
+    use-sort-columns.ts  use-row-selection.ts
+  lib/
+    step-sentence.ts  table-filter.ts
+  api/uitest.api.ts  加新通道的封装和新类型
+```
+
+- **DR78** 查询键统一挂在 `["uitest", …]` 下，现有的 `runFinished` 前缀失效才盖得到：`["uitest","cases",ws]`（不变，自动化页共用）、`["uitest","folders",ws]`、`["uitest","runStats",ws]`、`["uitest","runs",筛选]`、`["uitest","run",runId]`、`["uitest","overview",days]`、`["uitest","versions",caseId]`、`["uitest","version",caseId,v]`。
+- **DR79** 批 2 删除 `components/RunDetail.tsx`；批 4 删除 `StepTimeline.tsx`、`RunStatusBadge.tsx`、`FlakeBadge.tsx`（DR55）。`TraceStepSection.tsx` 团队面板还在用，保留。
+- **DR80** 抽取录制编排（批 3）分两步走 [M]：先把 `CaseDetailView.tsx` 里的录制、拾取、事件订阅逻辑原样抽到 `use-case-recorder.ts`，现有 `case-detail-view.test.tsx` 全绿；再重建页面。那 61 条用例是这次抽取的回归网。
+
+## 10. 兼容性与风险
+
+| 风险 | 对策 |
+|---|---|
+| 团队只读行：本地字段要能改，内容字段不能 | 目录和优先级走专用通道（DR70）；其余沿用 R69 拦截 |
+| 钉死现状的测试大面积变红（C21） | 每批开头的第一个任务就把受影响的断言列出来，逐条决定改断言还是删测试；见 §11 |
+| 新 core 导出没登记进 E2E 替身，整套 E2E 静默全死 | 写进批 3 的任务清单和验收命令（C22、DR77） |
+| 每步截图占磁盘、挤占运行总时长 | 默认关闭；「清理旧记录」可回收（DR37）；开关旁有提示（DR74） |
+| 窗口较窄时表格挤 | 目录树可收起；名称列弹性、其余列截断；窄于约 1100px 时目录树默认收起 |
+| 现有组件测试大量失效 | 按批替换（§11）；编辑器和团队面板的测试不动，当回归网 |
+| 团队面板依赖将被替换的组件 | 替换放在批 4，且先挪 `KIND_ICON`（C15） |
+| 无头端受 core 改动影响 | 只加可选选项，无头端不传（DR75、DR76）；它不读桌面端的表（C23） |
+| 旧运行的诊断数据不全 | 运行结果页有「没有诊断数据」的整行说明（DR31）；`failureCategory` 迁移时回填（DR57） |
+
+## 11. 测试策略
+
+现状（C14）：旧界面由 8 个 jsdom 组件测试文件钉住，共 131 条用例；没有任何测试驱动真实界面。
+
+| 文件 | 条数 | 渲染谁 | 处置 |
+|---|---|---|---|
+| `tests/uitest/case-list.test.tsx` | 8 | `CaseListView` | 批 1 重写 |
+| `tests/uitest/case-list-central.test.tsx` | 15 | `CaseListView` | 批 1 重写；发布预检、携带对话框、同步、在团队区打开的行为逐条保留 |
+| `tests/uitest/create-case-dialog.test.tsx` | 4 | `CreateCaseDialog` | 批 1 重写 |
+| `tests/uitest/run-detail.test.tsx` | 29 | `RunDetail` | 批 2 迁到 `RunView`：头部、步骤行状态色、截图读取与放大、AI 修复交接、实时帧、视觉步三图与设基线，逐条保留 |
+| `tests/uitest/credential-panel.test.tsx` | 8 | `CredentialPanel` 7 条，`RunDetail` 1 条 | 那 1 条批 2 迁走；其余 7 条批 4 重写 |
+| `tests/uitest/case-detail-view.test.tsx` | 61 | `CaseDetailView` | 批 3：抽取录制编排后应原样通过；重建后只改选择器 |
+| `tests/uitest/case-detail-export.test.tsx` | 3 | `CaseDetailView` | 批 3 跟着改 |
+| `tests/uitest/steps-editor.test.tsx`、`step-forms.test.tsx` | 35、113 | 自成一体 | 不动 |
+| `tests/uitest/step-timeline.test.tsx` | 7 | `StepTimeline` | 批 4 随组件一起删（DR79）；`StepList` 的测试另写 |
+| `tests/uitest/team-library-panel.test.tsx`、`team-run-panel.test.tsx`、`team-vault-panel.test.tsx` | 32、24、11 | `TeamLibraryPanel` | 不动；批 4 换 `StepList` 时只改选择器 |
+| `tests/ai/automation-uitest-detail.test.tsx` | — | 跳 `/module/ai/uitest/case/1` | 路径不变，不动 |
+| `tests/ai/query-invalidate-events.test.ts` | — | `uitest:runFinished` 前缀失效 | 加 `runStarted` 的两个前缀（DR68） |
+| `tests/commons/ipc-channels.test.ts` | — | 18 个旧通道在白名单里 | 补新通道和 `batchProgress`；去掉被删的两个通道 |
+| `tests/uitest/uitest-ipc.test.ts` | — | 通道总数 25；`finishRun` 只写 `lastRunAt`；`runStarted` 载荷 | 三处都改；删 `flakeSummary` 那组（`:3117` 起） |
+| `tests/uitest/uitest-repo.test.ts` | — | 夹具、`listCases` 入参、`finishRun` | 补新列夹具；两处钉死断言跟着改 |
+| `tests/uitest/db-sql-consistency.test.ts` | — | schema 对照 | 新列进 `POST_V2_ADDED_COLUMNS`；加 v20 的 schema 对照 |
+| `tests/infrastructure/migration-runner.test.ts` | — | 真库重放；数组下标切片 | 加 v20 的重放断言（建表、加列、三类回填、重跑幂等）；旧用例的切片是动态的，不用改 |
+| `tests/uitest/migration-replay.test.ts`、`tests/infrastructure/migration-registry.test.ts` | — | 脚本目录不越 `DATABASE_VERSION`；注册表终版等于 `DATABASE_VERSION` | 不用改（写的都是 `Constants.DATABASE_VERSION`） |
+| `tests/ai/automation-uitest-form.test.tsx` | — | 手工构造的 `UitestCaseRow` | 补新字段 |
+| `tests/ai/uitest/e2e-uitest-smoke.ts` | — | 十九条路径，不驱动界面 | 登记 core 替身（C22）；通道清单里去掉被删的两个 |
+
+- **DR81** 每批的最低测试线 [M]：
+  - 迁移：`migration-runner` 加 v20 的真库重放断言（建表、加列、三类回填、重跑幂等）；`db-sql-consistency` 加 v20 的 schema 对照。
+  - 仓储与通道：目录增删改；本地字段；复制；版本写入（五个来源、内容没变不产生版本、上限 100）；最近结果列（按创建顺序、不动 `updatedAt`）；`caseRunStats` 查询次数不随用例数增长；`runListAll` 的过滤与分页；`runPrune` 的预览、目录删除、孤儿目录；`overview` 的各项；每个新通道的归属校验（别人的 id 一律拒绝）。
+  - 执行引擎：`stepScreenshots` 开和关各一条；截图失败不影响结论；跳过的步不截；`schema` 认新键；`version-diff` 的两个函数。
+  - 纯函数：`step-sentence`、筛选与排序。
+  - 组件：每个新页面至少覆盖加载、空、出错、就绪四态，外加本页特有的交互（批量的跳过提示、目录删除确认、运行页的标签切换、配置保存校验、回滚确认）。
+  - 每批跑一遍 `npm run test:e2e:uitest`（C14）；批 1 和批 3 动了 `finishRun`、`runStarted` 和 core，必须全绿才算完。
+
+## 12. 分批交付
+
+四批 [M]，每批是一个可单独审阅、单独合并的分支。顺序：1 用例库，2 运行结果，3 用例详情与编辑，4 概览与收尾。
+
+| 批 | 交付 | 数据与通道 |
+|---|---|---|
+| **批 1 用例库** | 迁移 v20（全部表、列、回填）；模块壳与路由（标签：用例 / 凭据 / 团队）；新 `CaseListView`（目录树、统计条、工具条、表格、批量条、新建与复制对话框、空态）；`ConfirmDialog`；旧详情页的最小改动：编辑表单加目录和优先级、两处 `window.confirm` 换掉 | 目录四个；本地字段三个；复制；`caseRunStats`；`runMany` 与取消；`batchProgress`；`finishRun` 改造（最近结果列、失败归类、数据集序号、尝试序号、原生 SQL）；`runStarted` 恒发；删 `uitest:flakeSummary`；版本从这批开始在仓储层记录（DR61–65，界面在批 3） |
+| **批 2 运行结果** | `RunView`、`RunsView`；「运行」标签；删除 `RunDetail.tsx`；旧详情页右侧的运行历史改成跳转到运行结果页 | `runListAll`、`runPrune` |
+| **批 3 详情与编辑** | 先抽取 `use-case-recorder`，再重建 `CaseDetailView`（四个标签页、信息条、`StepList`、配置、版本历史）；每步截图；HAR 回放入口 | `caseUpdate` 扩 `configJson`；版本三个通道；`harList`；`runCase` 扩 `harName`；core 的 `stepScreenshots`、`version-diff`、落盘规则；删 `uitest:runList` 和 store |
+| **批 4 概览与收尾** | `OverviewView` 设为模块根；`CredentialsView`；`TeamView` 换壳并替换旧组件；文档收尾 | `overview`；`credentialList` 扩 `usedBy` |
+
+迁移一次做全（四批共用 v20），后面三批不再动表。
+
+## 13. 文档同步（各批收尾时做）
+
+- `CLAUDE.md`：路由一览（第 113 行一带）、数据库版本 19 改 20（第 125 行）、表数 39 改 41（第 128 行）、uitest 域段落（第 236 行）。
+- `docs/architecture/glossary.md`：目录、版本历史、概览、运行记录四个词；「本地字段」与「中心库同步字段」的区分。
+- `docs/superpowers/specs/README.md`：批次前缀表加 `DR`。
+- `docs/architecture/complexity-budget.md`：本战线的新欠账入册。已知的存量问题：`npm run test:e2e:ui` 一条测试都没跑——`vitest.e2e.config.ts` 的 include 指向已经搬走的 `tests/ai/server/e2e-ui-smoke.ts`（2026-12-19 实跑确认：报「No test files found」并以失败码退出）。不在本战线修。
+- `docs/update-log.md`：按现有格式记一批一条。
+
+## 14. 留给实现者的决定
+
+- 组件怎么拆文件、hook 和工具函数怎么命名、CSS 细节（间距、字号、圆角）——以草图为准，不必逐像素。
+- i18n 的具体措辞（两个语言同步）。
+- 表格行数超过 500 时要不要做虚拟滚动：先不做，慢了再说。
+- 键盘操作（上下键在步骤清单里移动选中）：可做可不做。
+- 原生 SQL 的具体写法——只约束「查询次数固定」和「全参数化」。
+- 目录树的展开状态、用例页的列宽怎么持久化。
+
+**以后再做的**（本轮明确不做）：运行前覆盖变量、目录与用例的拖拽、AI 工具面设置优先级和目录、运行录像、编辑器内嵌实时画面、自动清理旧记录、团队侧的目录和优先级同步、凭据变化进版本历史、循环块内部的逐步差异。
+
+## 附：[M] 裁定一览
+
+用户没有逐条确认过的裁定，全在这里。审定时重点看。
+
+| 出处 | 裁定 | 理由 |
+|---|---|---|
+| §3 丙 | 不引第三方库 | 数据量小；现有依赖里没有 |
+| DR3 | 模块根默认显示概览；没有用例时显示用例空态 | 成熟产品都落在总览上；新用户第一眼不该是一屏 0 |
+| DR4 | 顶栏只放标签 | 子页面的标题行本来就在内容区，操作放一起更顺 |
+| DR7 | 「在团队区打开」改用路由参数 | 标签变成路由后，组件内状态切不了标签 |
+| DR9 | 一句话描述的规则 | 现在的摘要是 `role:button "提交"` 这种机器形态 |
+| DR10 | 目录深度上限 4；选中目录含子目录 | TestRail 的做法；上限防误操作 |
+| DR12 | 删目录时用例移到未分组、子目录上移 | 不删用例；确认框先把后果说清 |
+| DR17 | 默认排序沿用「最近编辑在前」 | 不改变现有用户习惯 |
+| DR19 | 启停进菜单，表格不放开关 | 表格每行放开关太吵；批量条和菜单够用 |
+| DR20 | 最近结果可点 | 失败了就想马上看运行 |
+| DR21 | 筛选变化时清空选择 | 避免「选了却看不见」 |
+| DR23 | 批量运行在主进程顺序执行、手动批量只许一个；与其它运行不加互斥；行运行和批量运行不带实时画面，详情页和运行页的运行带实时画面并跳过去 | 离开页面也照常跑；多个同时跑太吃资源。互斥是更大的行为变化，不在本轮。观察模式沿用现状，只补上「详情页没有内嵌运行栏之后跳到哪」 |
+| DR25 | 新建后直接进编辑态；不填步骤 JSON | 步骤本来就该在编辑器里弄 |
+| DR26 | 复制团队只读行得到私有副本 | 给团队用例一个本地改的出口 |
+| DR27 | 空态同时给「新建」和「去对话」 | 两种产生用例的方式都指到 |
+| DR33 | 新运行开始时运行结果页切过去 | 点了「重新运行」就想看新的 |
+| DR37 | 清理旧记录先预览再删，顺带清孤儿目录；不做自动清理 | 不可恢复的操作要先看清数量和体积；自动删要另议 |
+| DR43 | 「录制」等于进编辑态并开始录 | 少点一次 |
+| DR45 | 配置走统一保存；提供 JSON 出入口 | 一次保存一次乐观锁；表单盖不住的键还有路可走 |
+| DR46 | HAR 回放只传文件名 | 不让渲染层给任意路径 |
+| DR51 | 「需要关注」的三条规则 | 概览只回答「现在该管谁」 |
+| DR54 | `credentialList` 扩 `usedBy` | 凭据页要回答「删了会影响谁」 |
+| DR55 | 团队页只换壳 | 功能不动是用户认可的拆分 |
+| DR57 | 现有用例回填一个初始版本；失败归类回填 | 历史从第一条就有东西可看；概览从第一天起就是全的 |
+| **DR59** | **运行结束、改目录、改优先级不再刷新 `updatedAt`** | **行为变化**：跑完的用例不再跳到列表最前；后台运行不再让打开中的编辑器保存失败 |
+| **DR62** | **版本只跟踪内容字段**（凭据、启用状态、目录、优先级不进版本） | 版本历史回答的是「步骤和配置是怎么改坏的」 |
+| DR63 | 差异读取时现算，不落库；块内不递归 | 少一列、少一处写入时计算；块内差异看「步骤详情」 |
+| DR65 | 每个用例留 100 个版本 | 防止无限长 |
+| DR68 | `runStarted` 恒发，失效范围限两个前缀 | 「开始运行」这个事实不该取决于是否观察；避免每开跑一次就全量重取 |
+| DR72 | 删掉两个失去调用方的旧通道 | 留着就是死代码，其中一个还是每个用例查一次的源头 |
+| DR74 | 跳过的步不截；截图计入总时长并提示 | 没有可截的状态；预算按实际耗时算是现状，不为截图改 |
+| DR76 | 落盘规则统一成两条 | 对现有情况逐条等价，新增两种，规则更短 |
+| DR80 | 先抽取再重建 | 61 条录制相关用例是最好的回归网 |
+| DR81 | 每批的最低测试线 | 没有真界面测试，组件测试是唯一防线 |
+| §12 | 分四批 | 每批都能单独审；迁移一次做全，后面不再动表 |

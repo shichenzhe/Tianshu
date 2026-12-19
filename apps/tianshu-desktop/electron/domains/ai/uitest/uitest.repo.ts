@@ -19,6 +19,12 @@
  * DR 批1 Task 5（DR26/DR66/DR67）：createCase 多收 folderId / priority 两个
  * 可选键；duplicateCase 复制出私有行（指定的目标目录过 requireFolderInWorkspace
  * ——带目录 id 建用例的两条写径共用的归属校验）。
+ * DR 批1 Task 6（DR61/DR62/DR64/DR65）：版本记录在仓储层——写入点是
+ * createCase、updateCase、upsertCentralCache（rollbackCase 批 3 才出现，来源
+ * 类型已备）。内容字段变了才产生版本（启停、凭据、团队挂接、目录、优先级、
+ * 内容没变的写入都不产生）；产生时用例行 version 自增，版本行存落库后的
+ * 完整快照；每个用例最多留 CASE_VERSION_KEEP 版。版本写入失败只记日志，
+ * 不让保存失败；deleteCase 连带删版本行。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -75,6 +81,37 @@ export interface CentralCacheInput {
   configJson?: string | null;
 }
 
+/** 版本来源（DR61）：这次内容变化是谁写的——human（UI 新建 / 编辑 / 复制，
+ *  缺省）、ai（save_case 新建与非自愈更新）、heal（save_case 自愈）、team
+ *  （拉取与同步）；rollback 的写入点 rollbackCase 批 3 才出现，类型先备好 */
+export type CaseVersionSource = "human" | "ai" | "heal" | "team" | "rollback";
+/** 每个用例最多留的版本数（DR65）：超出时删最旧的 */
+export const CASE_VERSION_KEEP = 100;
+
+/** 产生版本的内容字段（DR62）：这六个变了才记一版——启停、凭据、团队挂接、
+ *  目录、优先级不在其列，内容没变的写入也不算 */
+const CASE_CONTENT_FIELDS = [
+  "name",
+  "baseUrl",
+  "description",
+  "stepsJson",
+  "configJson",
+  "tagsJson",
+] as const;
+type CaseContentField = (typeof CASE_CONTENT_FIELDS)[number];
+/** 版本快照的数据源（TestCaseRow 的子集）：upsertCentralCache 建行分支手里
+ *  只有新行 id 与六字段载荷，拼一个同形对象即可，不必回查 */
+type CaseVersionRow = Pick<
+  TestCaseRow,
+  "id" | "userId" | "version" | CaseContentField
+>;
+/** testCase.update 的 data 入参（内容写径的透传形状——writeCaseContent） */
+type TestCaseWriteData = Parameters<typeof prisma.testCase.update>[0]["data"];
+/** testCaseVersion.create 的 data 入参（版本快照的落库形状——versionSnapshot） */
+type CaseVersionSnapshot = Parameters<
+  typeof prisma.testCaseVersion.create
+>[0]["data"];
+
 /** 目录写入错误转译：testFolder 的唯一索引只有「同层不重名」一条
  *  ((userId, workspaceId, parentId, name))，P2002 必是同层重名——并发
  *  双建/双改名窗口里预查拦不住的后写一方靠它兜底；其余错误原样上抛 */
@@ -116,22 +153,27 @@ export default class UitestRepo {
    *  这不是新的写入面，uitest:caseCreate 通道不透传该键。folderId /
    *  priority（DR 批1 Task 5，DR67）：可选键，给了才落——判的是给没给而不是
    *  真值（priority=0 是 P0）；目录归属不在这里查，由带目录的写径自己先过
-   *  requireFolderInWorkspace（uitest:caseCreate 通道与 duplicateCase） */
-  static async createCase(input: {
-    userId: number;
-    workspaceId: number;
-    name: string;
-    description?: string;
-    baseUrl?: string;
-    stepsJson: string;
-    configJson?: string;
-    tagsJson?: string;
-    credentialId?: number;
-    storageStateRelPath?: string | null;
-    folderId?: number;
-    priority?: number;
-  }): Promise<TestCaseRow> {
-    return prisma.testCase.create({
+   *  requireFolderInWorkspace（uitest:caseCreate 通道与 duplicateCase）。
+   *  版本（DR 批1 Task 6，DR61）：建行即第 1 版，来源取 opts.versionSource
+   *  （缺省 human；save_case 新建传 ai——duplicateCase 走缺省） */
+  static async createCase(
+    input: {
+      userId: number;
+      workspaceId: number;
+      name: string;
+      description?: string;
+      baseUrl?: string;
+      stepsJson: string;
+      configJson?: string;
+      tagsJson?: string;
+      credentialId?: number;
+      storageStateRelPath?: string | null;
+      folderId?: number;
+      priority?: number;
+    },
+    opts: { versionSource?: CaseVersionSource } = {},
+  ): Promise<TestCaseRow> {
+    const row = await prisma.testCase.create({
       data: {
         userId: input.userId,
         workspaceId: input.workspaceId,
@@ -151,6 +193,8 @@ export default class UitestRepo {
         ...(input.priority !== undefined ? { priority: input.priority } : {}),
       },
     });
+    await UitestRepo.recordVersion(row, opts.versionSource ?? "human");
+    return row;
   }
 
   /** 改用例：归属校验后 patch 原样转发（未给出的键 Prisma 不更新）。
@@ -175,7 +219,12 @@ export default class UitestRepo {
    *  storageStateRelPath（终审 I1）：仅 save_case 新铸凭据时落 null 清
    *  legacy 残留（清空=迁移完成，R85 拒发引导可达；patch 类型只放行
    *  null——写侧不可能经此径写入非空 relPath；IPC caseUpdate 白名单
-   *  同样不含此键） */
+   *  同样不含此键）。
+   *  版本（DR 批1 Task 6，DR61/DR62）：patch 里的内容字段真变了才让 version
+   *  自增并落一版，来源取 opts.versionSource（缺省 human；save_case 传
+   *  ai / heal）——启停、凭据引用、登录态文件路径、内容没变的写入不产生
+   *  版本。归属查询因此多取五个内容字段（旧值比对），落库与记版见
+   *  writeCaseContent */
   static async updateCase(
     id: number,
     userId: number,
@@ -190,7 +239,10 @@ export default class UitestRepo {
       credentialId?: number | null;
       storageStateRelPath?: null;
     },
-    opts: { expectedUpdatedAt?: string } = {},
+    opts: {
+      expectedUpdatedAt?: string;
+      versionSource?: CaseVersionSource;
+    } = {},
   ): Promise<TestCaseRow> {
     const owned = await prisma.testCase.findFirst({
       where: {
@@ -200,7 +252,16 @@ export default class UitestRepo {
           ? { updatedAt: new Date(opts.expectedUpdatedAt) }
           : {}),
       },
-      select: { id: true, stepsJson: true, centralId: true },
+      select: {
+        id: true,
+        stepsJson: true,
+        centralId: true,
+        name: true,
+        baseUrl: true,
+        description: true,
+        tagsJson: true,
+        configJson: true,
+      },
     });
     if (!owned) {
       // 乐观锁未命中与不存在区分：先无锁复查存在性（同口径不泄露）
@@ -231,7 +292,96 @@ export default class UitestRepo {
     if (patch.stepsJson !== undefined && owned.stepsJson !== patch.stepsJson) {
       await UitestRepo.clearBaselines(id);
     }
-    return prisma.testCase.update({ where: { id }, data: patch });
+    return UitestRepo.writeCaseContent(
+      id,
+      patch,
+      UitestRepo.contentChanged(owned, patch),
+      opts.versionSource ?? "human",
+    );
+  }
+
+  /** 内容字段变没变（DR62）：只看 patch 里给出的内容字段（undefined=不动该
+   *  列，不参与比较），两边都归一 null 再比——configJson 显式传 null 是清
+   *  配置、算变化；没配过配置的行再传 null 不算 */
+  private static contentChanged(
+    before: Pick<TestCaseRow, CaseContentField>,
+    patch: Partial<Record<CaseContentField, string | null | undefined>>,
+  ): boolean {
+    return CASE_CONTENT_FIELDS.some((field) => {
+      const next = patch[field];
+      return next !== undefined && (next ?? null) !== (before[field] ?? null);
+    });
+  }
+
+  /** 内容写径的落库与记版（updateCase 与 upsertCentralCache 刷新径共用）：
+   *  patch 原样转发，内容变了才带 version 自增——没变就是一次普通更新，不
+   *  产生版本（DR62）；变了才把落库后的整行交给 recordVersion（版本行的
+   *  version 取加一后的值，快照是库里现在的内容） */
+  private static async writeCaseContent(
+    id: number,
+    data: TestCaseWriteData,
+    changed: boolean,
+    source: CaseVersionSource,
+  ): Promise<TestCaseRow> {
+    const next = await prisma.testCase.update({
+      where: { id },
+      data: { ...data, ...(changed ? { version: { increment: 1 } } : {}) },
+    });
+    if (changed) await UitestRepo.recordVersion(next, source);
+    return next;
+  }
+
+  /** 落一版（DR61 的写入点都走这里；调用方已判定内容变了）：先写版本行
+   *  （DR64 完整快照），再按 CASE_VERSION_KEEP 裁掉最旧的（DR65）。任一步
+   *  失败只记 warn、不让保存失败——用例行此时已落库，向上抛只会造成「保存
+   *  失败」假象（deleteCase 清基线失败同口径） */
+  private static async recordVersion(
+    row: CaseVersionRow,
+    source: CaseVersionSource,
+  ): Promise<void> {
+    const { id: caseId, version } = row;
+    try {
+      await prisma.testCaseVersion.create({
+        data: UitestRepo.versionSnapshot(row, source),
+      });
+      await UitestRepo.pruneVersions(caseId, version);
+    } catch (cause) {
+      Log.warn(
+        `uitest 用例 ${caseId} 第 ${version} 版的版本历史写入或裁剪失败（用例已保存，不影响保存结果）: ` +
+          `${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
+  }
+
+  /** 版本行（DR64：完整快照，不存增量）——六个内容字段取自落库后的用例行 */
+  private static versionSnapshot(
+    row: CaseVersionRow,
+    source: CaseVersionSource,
+  ): CaseVersionSnapshot {
+    return {
+      userId: row.userId,
+      caseId: row.id,
+      version: row.version,
+      source,
+      name: row.name,
+      baseUrl: row.baseUrl,
+      description: row.description,
+      tagsJson: row.tagsJson,
+      stepsJson: row.stepsJson,
+      configJson: row.configJson,
+    };
+  }
+
+  /** 每个用例最多留 CASE_VERSION_KEEP 版（DR65）：第 N 版落下后只剩
+   *  (N − KEEP, N]，即删掉 version ≤ N − KEEP 的；没超就不发语句 */
+  private static async pruneVersions(
+    caseId: number,
+    version: number,
+  ): Promise<void> {
+    if (version <= CASE_VERSION_KEEP) return;
+    await prisma.testCaseVersion.deleteMany({
+      where: { caseId, version: { lte: version - CASE_VERSION_KEEP } },
+    });
   }
 
   static async getCase(
@@ -241,8 +391,9 @@ export default class UitestRepo {
     return prisma.testCase.findFirst({ where: { id, userId } });
   }
 
-  /** 删用例：应用层级联清运行与步骤结果（automation.repo deleteTasks
-   * 先例，SQLite 无外键）；非本人/不存在返回 0 不动库。R69 只读强制
+  /** 删用例：应用层级联清运行、步骤结果与版本行（automation.repo
+   * deleteTasks 先例，SQLite 无外键；版本行同事务——DR 批1 Task 6）；非本人/
+   * 不存在返回 0 不动库。R69 只读强制
    * （四期）：centralId 非空行（已发布/已拉取）拒绝删除——归属校验后
    * 即拦（先于级联删除与基线清理），删中心用例走团队区（R67 撤回后
    * detachCentral 恢复私有再删）。三期 Task 6（台账 T3 minor③）：基线
@@ -273,6 +424,8 @@ export default class UitestRepo {
         });
       }
       await tx.testRun.deleteMany({ where: { caseId: id } });
+      // 版本行随用例在同一事务里删（DR 批1 Task 6——不留没有用例的版本历史）
+      await tx.testCaseVersion.deleteMany({ where: { caseId: id } });
       await tx.testCase.deleteMany({ where: { id, userId } });
     });
     try {
@@ -1155,7 +1308,12 @@ export default class UitestRepo {
    *  findExisting 必命中冲突行——冲突三列全等非空）——后到方转就地刷新，
    *  恰一行（upsertCredentialFromTeam 评审 F-2 同构防线）；索引含
    *  workspaceId：同 userId 跨 workspace 各持副本合法（评审 I2），两键
-   *  索引会误伤该语义且重查三键查不中冲突行 */
+   *  索引会误伤该语义且重查三键查不中冲突行。
+   *  版本（DR 批1 Task 6，DR61/DR62）：建行即第 1 版、刷新内容变了才再加
+   *  一版，来源都是 team（拉取与同步都是中心权威写进来）；内容没变的同步
+   *  不产生版本——与随后的挂接凭据（attachCaseCredential）两次写只留一版。
+   *  建行的 create 只 select id，第 1 版的快照用六字段载荷拼（与落库内容
+   *  同源） */
   static async upsertCentralCache(
     userId: number,
     workspaceId: number,
@@ -1188,6 +1346,10 @@ export default class UitestRepo {
           },
           select: { id: true },
         });
+        await UitestRepo.recordVersion(
+          { id: row.id, userId, version: 1, ...sixFields },
+          "team",
+        );
         return { caseId: row.id, created: true };
       } catch (cause) {
         if ((cause as { code?: string } | null)?.code !== "P2002") {
@@ -1201,10 +1363,12 @@ export default class UitestRepo {
     if (existing.stepsJson !== input.stepsJson) {
       await UitestRepo.clearBaselines(existing.id);
     }
-    await prisma.testCase.update({
-      where: { id: existing.id },
-      data: sixFields,
-    });
+    await UitestRepo.writeCaseContent(
+      existing.id,
+      sixFields,
+      UitestRepo.contentChanged(existing, sixFields),
+      "team",
+    );
     return { caseId: existing.id, created: false };
   }
 

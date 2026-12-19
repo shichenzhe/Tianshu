@@ -1807,32 +1807,39 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
               mintedCredentialId = created.id;
             }
           }
-          await repo.updateCase(args.caseId, ctx.userId, {
-            name: args.name,
-            description: args.description,
-            baseUrl: args.baseUrl,
-            stepsJson,
-            ...(configJsonPatch !== undefined
-              ? { configJson: configJsonPatch }
-              : {}),
-            ...(mintedCredentialId !== undefined
-              ? {
-                  credentialId: mintedCredentialId,
-                  // 终审 I1：新铸落位即清 legacy relPath 残留——vault 引用
-                  // 就位后 relPath 无读用途（读侧 credentialId 优先，R33
-                  // 回落仅在 credentialId 空时生效），清空=迁移完成，发布
-                  // 前置不再被残留 relPath 永久拒发（R85 引导可达）
-                  storageStateRelPath: null,
-                }
-              : exportedState !== null
+          // 版本来源（DR 批1 Task 6，DR61）：与 run 的 triggerType 同一个判定
+          // ——自愈保存记 heal，其余记 ai
+          await repo.updateCase(
+            args.caseId,
+            ctx.userId,
+            {
+              name: args.name,
+              description: args.description,
+              baseUrl: args.baseUrl,
+              stepsJson,
+              ...(configJsonPatch !== undefined
+                ? { configJson: configJsonPatch }
+                : {}),
+              ...(mintedCredentialId !== undefined
                 ? {
-                    // 就地刷新分支同款清残留（杂项收尾批核销 5df5bf99 边界
-                    // 说明预留的一行改动）：已铸凭据重录落位=迁移完成态，
-                    // 与新铸落点同口径；credentialId 不回写（引用不变）
+                    credentialId: mintedCredentialId,
+                    // 终审 I1：新铸落位即清 legacy relPath 残留——vault 引用
+                    // 就位后 relPath 无读用途（读侧 credentialId 优先，R33
+                    // 回落仅在 credentialId 空时生效），清空=迁移完成，发布
+                    // 前置不再被残留 relPath 永久拒发（R85 引导可达）
                     storageStateRelPath: null,
                   }
-                : {}),
-          });
+                : exportedState !== null
+                  ? {
+                      // 就地刷新分支同款清残留（杂项收尾批核销 5df5bf99 边界
+                      // 说明预留的一行改动）：已铸凭据重录落位=迁移完成态，
+                      // 与新铸落点同口径；credentialId 不回写（引用不变）
+                      storageStateRelPath: null,
+                    }
+                  : {}),
+            },
+            { versionSource: triggerType },
+          );
           caseId = args.caseId;
         } else {
           // 新建模式：有登录态先铸凭据再落用例引用（R33 写侧单轨 vault，
@@ -1850,28 +1857,32 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
             );
             credentialId = created.id;
           }
-          const row = await repo.createCase({
-            userId: ctx.userId,
-            workspaceId: ctx.workspaceId,
-            name: args.name,
-            description: args.description,
-            baseUrl: args.baseUrl,
-            stepsJson,
-            // fix r1 P0（裁定 a 最小修）：create 模式显式 null ≡ 缺席——新建
-            // 无「既有配置」可清，repo createCase :90 本就 ?? null 归一；
-            // 只展开字符串（repo 形参 configJson?: string，null 透传 TS2345）
-            ...(typeof configJsonPatch === "string"
-              ? { configJson: configJsonPatch }
-              : {}),
-            ...(credentialId !== undefined
-              ? {
-                  credentialId,
-                  // 终审 I1：新铸落位即显式 relPath null（行级恒 null，
-                  // 清空语义=迁移完成——与更新模式清残留同口径）
-                  storageStateRelPath: null,
-                }
-              : {}),
-          });
+          // 版本来源（DR 批1 Task 6，DR61）：AI 新建的用例第 1 版记 ai
+          const row = await repo.createCase(
+            {
+              userId: ctx.userId,
+              workspaceId: ctx.workspaceId,
+              name: args.name,
+              description: args.description,
+              baseUrl: args.baseUrl,
+              stepsJson,
+              // fix r1 P0（裁定 a 最小修）：create 模式显式 null ≡ 缺席——新建
+              // 无「既有配置」可清，repo createCase :90 本就 ?? null 归一；
+              // 只展开字符串（repo 形参 configJson?: string，null 透传 TS2345）
+              ...(typeof configJsonPatch === "string"
+                ? { configJson: configJsonPatch }
+                : {}),
+              ...(credentialId !== undefined
+                ? {
+                    credentialId,
+                    // 终审 I1：新铸落位即显式 relPath null（行级恒 null，
+                    // 清空语义=迁移完成——与更新模式清残留同口径）
+                    storageStateRelPath: null,
+                  }
+                : {}),
+            },
+            { versionSource: "ai" },
+          );
           caseId = row.id;
         }
       } catch (cause) {

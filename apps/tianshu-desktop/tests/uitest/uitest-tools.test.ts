@@ -56,6 +56,10 @@
  * （任何动作可带 dialog、事件 matcher 的语义与 glob 方言、timeoutMs，钉
  * 1 条）；重复脚手架（css / clickArgs / 开页装配 / 带 on 面的替身页）收编到
  * 模块级。
+ * DR 批1 Task 6（2026-12-19，DR61）：uitest_save_case 的版本来源——更新模式
+ * 与 run 的 triggerType 同一个判定（自愈记 heal、其余记 ai），新建记 ai；
+ * 钉进既有用例对 repo.updateCase / createCase 的 toHaveBeenCalledWith（第 4
+ * 参 / 第 2 参）。
  */
 import {
   existsSync,
@@ -2302,10 +2306,13 @@ describe("uitest_save_case", () => {
     });
     expect(toolResultText(out)).toContain("heal");
     expect(repo.lastRunOfCase).toHaveBeenCalledWith(12);
+    // 版本来源（DR 批1 Task 6，DR61）：与 run 的 triggerType 同一个判定——
+    // 自愈保存的一版记 heal
     expect(repo.updateCase).toHaveBeenCalledWith(
       12,
       3,
       expect.objectContaining({ name: "改名", stepsJson: expect.any(String) }),
+      { versionSource: "heal" },
     );
     expect(repo.createCase).not.toHaveBeenCalled();
     expect(repo.createRun.mock.calls[0][0]).toMatchObject({
@@ -2327,6 +2334,13 @@ describe("uitest_save_case", () => {
       caseId: 12,
     });
     expect(repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+    // 版本来源（DR 批1 Task 6，DR61）：非自愈的更新记 ai
+    expect(repo.updateCase).toHaveBeenCalledWith(
+      12,
+      3,
+      expect.objectContaining({ name: "改名" }),
+      { versionSource: "ai" },
+    );
 
     const fresh = makeHarness();
     await fresh
@@ -2335,6 +2349,11 @@ describe("uitest_save_case", () => {
     await fresh.byName("uitest_save_case").execute(CTX, { name: "新" });
     expect(fresh.repo.lastRunOfCase).not.toHaveBeenCalled();
     expect(fresh.repo.createRun.mock.calls[0][0].triggerType).toBe("ai");
+    // AI 新建的用例：第 1 版记 ai
+    expect(fresh.repo.createCase).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "新" }),
+      { versionSource: "ai" },
+    );
   });
 
   /** EN11 裁定 2（工程版批 3 Task 4）：failed∧error——error 非空=基建
@@ -2980,6 +2999,7 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
     });
 
     expect(repo.createCredential).toHaveBeenCalledTimes(1);
+    // 版本来源（DR 批1 Task 6，DR61）：没有 failed 的最近 run → 记 ai
     expect(repo.updateCase).toHaveBeenCalledWith(
       12,
       3,
@@ -2990,6 +3010,7 @@ describe("uitest_save_case vault 写侧（三期 T4，R34/R40/R41）", () => {
         // 迁移完成，发布前置不再被残留 relPath 永久拒发）
         storageStateRelPath: null,
       }),
+      { versionSource: "ai" },
     );
   });
 
@@ -4204,6 +4225,7 @@ describe("PA 批 4b：uitest_save_case 的哨兵回填", () => {
       12,
       3,
       expect.objectContaining({ stepsJson: serializeSteps(existing) }),
+      { versionSource: "heal" },
     );
     expect(harness.repo.createRun).toHaveBeenCalledWith(
       expect.objectContaining({ stepsSnapshotJson: serializeSteps(existing) }),

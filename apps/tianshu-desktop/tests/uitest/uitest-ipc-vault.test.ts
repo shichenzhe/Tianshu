@@ -15,6 +15,9 @@
  * - 上传编排（R77/R82）：vaultUploadFromLocal 载荷恰 {name, plaintext}
  *   （无 blob/密文字段），invoke 返回值恰 {id, version, restored} 无
  *   plaintext（Review Focus 1：blob 明文只在主进程内存）。
+ * DR 批1 Task 6（DR61/DR62）：prismaStub 补 testCaseVersion 桩、makeCaseRow 补
+ * v20 新列（拉取/同步经 upsertCentralCache 走到版本记录，来源 team）；同步
+ * 刷新六字段的 update 多带 version 自增（内容变了）。
  * handleUser 经捕获 mock 直调 handler（uitest-ipc-central.test 先例）；
  * prisma/electron/UitestHost/连接注册表/secret-field 全 stub。
  */
@@ -46,6 +49,13 @@ const prismaStub = vi.hoisted(() => ({
     findMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  // 版本历史表（testCaseVersion，DR 批1 v20——Task 6 起 upsertCentralCache
+  // 建行/刷新落版本行，来源 team）：缺桩时版本写入失败会被吞成一条 warn，
+  // 测试照样绿却没走到版本记录
+  testCaseVersion: {
+    create: vi.fn(),
     deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),
@@ -147,6 +157,14 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     credentialId: null,
     storageStateRelPath: null,
     centralId: null,
+    // DR 批1 v20 新列（Task 6 顺手补齐，照 TestCaseRow 实际列）：version 是
+    // 版本记录取快照版本号的来源——upsertCentralCache 刷新径把更新后的行
+    // 交给版本记录，夹具缺这一列时快照的 version 是 undefined
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...overrides,
   };
 }
@@ -981,7 +999,8 @@ describe("uitest:caseSyncFromTeam 凭据对齐（与拉取同径）", () => {
       credentialSkipped: true,
     });
     // case 六字段照常刷新（凭据跳过不中断同步主流程；configJson 编排
-    // 暂未携带 → repo 归一 null）
+    // 暂未携带 → repo 归一 null）；本地行内容与中心不同 → 带 version 自增
+    // （DR 批1 Task 6，DR62）
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 6 },
       data: {
@@ -991,6 +1010,7 @@ describe("uitest:caseSyncFromTeam 凭据对齐（与拉取同径）", () => {
         stepsJson: '[{"kind":"goto","url":"/central"}]',
         tagsJson: null,
         configJson: null,
+        version: { increment: 1 },
       },
     });
     // 凭据不挂接不清引用（testCase.update 仅六字段刷新一次）

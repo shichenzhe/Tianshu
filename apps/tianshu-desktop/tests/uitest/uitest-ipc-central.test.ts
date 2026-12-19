@@ -11,6 +11,9 @@
  * - 同步（R67/R68）：本地行查 centralId（无 → 拒且 remote 未被调）→
  *   remote get：HTTP 404 → detachCentral（中心已删恢复私有）、成功 →
  *   upsertCentralCache 刷新。
+ * - 版本来源 team（DR 批1 Task 6，DR61/DR62）：拉取建行落第 1 版、同步内容
+ *   没变不产生版本、同步改了内容产生一版（仓储语义的穷举在
+ *   uitest-repo.test「版本记录」）。
  * handleUser 经捕获 mock 直调 handler（uitest-ipc.test 先例）；prisma/
  * electron/UitestHost/连接注册表全 stub（connections 模块 mock——编排
  * 只消费 registry.request 单一入口）。
@@ -43,6 +46,13 @@ const prismaStub = vi.hoisted(() => ({
     findMany: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  // 版本历史表（testCaseVersion，DR 批1 v20——Task 6 起 upsertCentralCache
+  // 建行/刷新落版本行，来源 team）：缺桩时版本写入失败会被吞成一条 warn，
+  // 测试照样绿却没走到版本记录
+  testCaseVersion: {
+    create: vi.fn(),
     deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),
@@ -143,6 +153,14 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     credentialId: null,
     storageStateRelPath: null,
     centralId: null,
+    // DR 批1 v20 新列（Task 6 顺手补齐，照 TestCaseRow 实际列）：version 是
+    // 版本记录取快照版本号的来源——updateCase / upsertCentralCache 刷新径
+    // 把更新后的行交给版本记录，夹具缺这一列时快照的 version 是 undefined
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...overrides,
   };
 }
@@ -355,7 +373,7 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
     });
   });
 
-  it("刷新分支：已有 centralId 行 → 仅刷六字段（id 稳定、本地字段不入 data）→ {caseId, created:false}", async () => {
+  it("刷新分支：已有 centralId 行 → 仅刷六字段（id 稳定、本地字段不入 data；内容变了带 version 自增并落一版——DR 批1 Task 6）→ {caseId, created:false}", async () => {
     remoteRequest.mockResolvedValue(OK_ENVELOPE(centralDetail()));
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({
@@ -364,7 +382,10 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
         stepsJson: '[{"kind":"goto","url":"/old"}]',
       }),
     );
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    // 桩回的是刷新后的行（六字段已是中心内容、version 已加一）
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ version: 2, ...REFRESH_SIX_FIELDS(centralDetail()) }),
+    );
 
     const result = (await handler("uitest:casePullFromTeam")(undefined, UID, {
       centralCaseId: "ct-1",
@@ -376,7 +397,13 @@ describe("uitest:casePullFromTeam 拉取编排（R68 幂等双用途）", () => 
     expect(prismaStub.testCase.create).not.toHaveBeenCalled();
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 5 },
-      data: REFRESH_SIX_FIELDS(centralDetail()),
+      data: {
+        ...REFRESH_SIX_FIELDS(centralDetail()),
+        version: { increment: 1 },
+      },
+    });
+    expect(prismaStub.testCaseVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ caseId: 5, version: 2, source: "team" }),
     });
   });
 
@@ -463,7 +490,10 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
         makeCaseRow({ id: 5, centralId: "ct-1", stepsJson: "old" }),
       ); // upsert 查径
     remoteRequest.mockResolvedValue(OK_ENVELOPE(centralDetail()));
-    prismaStub.testCase.update.mockResolvedValue(makeCaseRow());
+    // 桩回的是刷新后的行（六字段已是中心内容、version 已加一）
+    prismaStub.testCase.update.mockResolvedValue(
+      makeCaseRow({ version: 2, ...REFRESH_SIX_FIELDS(centralDetail()) }),
+    );
 
     const result = (await handler("uitest:caseSyncFromTeam")(undefined, UID, {
       caseId: 5,
@@ -475,9 +505,13 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
     expect(prismaStub.testCase.findFirst).toHaveBeenNthCalledWith(2, {
       where: { userId: UID, workspaceId: 7, centralId: "ct-1" },
     });
+    // 内容变了 → 六字段之外带 version 自增（DR 批1 Task 6）
     expect(prismaStub.testCase.update).toHaveBeenCalledWith({
       where: { id: 5 },
-      data: REFRESH_SIX_FIELDS(centralDetail()),
+      data: {
+        ...REFRESH_SIX_FIELDS(centralDetail()),
+        version: { increment: 1 },
+      },
     });
   });
 
@@ -539,6 +573,63 @@ describe("uitest:caseSyncFromTeam 同步编排（R67/R68）", () => {
       }),
     ).rejects.toThrow("internal");
     expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+});
+
+/** 版本记录的 team 来源（DR 批1 Task 6，DR61/DR62）：拉取建行落第 1 版、同步
+ *  内容没变不产生版本、同步改了内容产生一版——经两条编排通道走真 repo
+ *  （断言落库入参）；仓储语义的穷举在 uitest-repo.test「版本记录」 */
+describe("版本来源 team（DR 批1 Task 6）", () => {
+  it("版本来源 team：拉取建行落第 1 版；同步内容没变不产生版本；同步改了步骤产生一版", async () => {
+    const detail = centralDetail();
+    // 1) 经 uitest:casePullFromTeam 建缓存行
+    remoteRequest.mockResolvedValue(OK_ENVELOPE(detail));
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    prismaStub.testCase.create.mockResolvedValue({ id: 1 });
+    await handler("uitest:casePullFromTeam")(undefined, UID, {
+      centralCaseId: "ct-1",
+      connId: "c1",
+      workspaceId: 7,
+    });
+    expect(prismaStub.testCaseVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ version: 1, source: "team" }),
+    });
+    // 2) 经 uitest:caseSyncFromTeam 同步完全相同的内容（缓存行就是上一步按
+    //    同一份中心详情建出来的）：六字段照写、不带 version 自增
+    const cached = makeCaseRow({
+      id: 1,
+      centralId: "ct-1",
+      ...REFRESH_SIX_FIELDS(detail),
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(cached);
+    prismaStub.testCase.update.mockResolvedValue(cached);
+    await handler("uitest:caseSyncFromTeam")(undefined, UID, {
+      caseId: 1,
+      connId: "c1",
+    });
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 1 },
+      data: REFRESH_SIX_FIELDS(detail),
+    });
+    expect(prismaStub.testCaseVersion.create).toHaveBeenCalledTimes(1);
+    // 3) 再同步一次，步骤内容不同
+    remoteRequest.mockResolvedValue(
+      OK_ENVELOPE(
+        centralDetail({ stepsJson: '[{"kind":"goto","url":"/changed"}]' }),
+      ),
+    );
+    prismaStub.testCase.update.mockResolvedValue({ ...cached, version: 2 });
+    await handler("uitest:caseSyncFromTeam")(undefined, UID, {
+      caseId: 1,
+      connId: "c1",
+    });
+    expect(prismaStub.testCase.update).toHaveBeenLastCalledWith({
+      where: { id: 1 },
+      data: expect.objectContaining({ version: { increment: 1 } }),
+    });
+    expect(prismaStub.testCaseVersion.create).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ version: 2, source: "team" }),
+    });
   });
 });
 

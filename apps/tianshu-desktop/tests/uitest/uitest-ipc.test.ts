@@ -24,6 +24,9 @@
  * DR 批1 Task 5（DR24–DR26/DR67）：uitest:caseCreate 多收 folderId / priority
  * 两个可选键；uitest:caseDuplicate（注册在 uitest-ipc-organize.ts）——入参
  * 校验、归属被拒不写；仓储语义在 uitest-repo.test 同名 describe。
+ * DR 批1 Task 6（DR61）：prismaStub 补 testCaseVersion 桩——caseCreate /
+ * caseUpdate / caseDelete 自此走到版本记录，缺桩时写入失败被吞成 warn 而
+ * 测试照样绿；版本语义的断言在 uitest-repo.test「版本记录」。
  */
 import {
   existsSync,
@@ -87,6 +90,12 @@ const prismaStub = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn(),
     updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  // 版本历史表（testCaseVersion，DR 批1 v20——Task 6 起版本记录在仓储层）：
+  // 缺桩时版本写入失败会被吞成一条 warn，测试照样绿却没走到版本记录
+  testCaseVersion: {
+    create: vi.fn(),
     deleteMany: vi.fn(),
   },
   $transaction: vi.fn(),

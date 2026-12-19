@@ -2505,7 +2505,7 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5）", () =>
     });
   });
 
-  it("duplicateCase：folderId 传 null → 副本放到未分组（不落 folderId 键、不查目录），源在目录里也一样；undefined 才是照抄", async () => {
+  it("duplicateCase：folderId 传 null → 副本放到未分组（不落 folderId 键、不查目录），源在目录里也一样", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ id: 1, folderId: 4, priority: 1 }),
     );
@@ -2547,6 +2547,44 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5）", () =>
     ]) {
       expect(data).not.toHaveProperty(key);
     }
+  });
+
+  it("duplicateCase：凭据两列都照抄——源只带登录态文件路径（vault 之前的老用例）→ 副本带该路径、不带 credentialId 键；两列都有 → 都带；都没有 → 都不落键", async () => {
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    // 老用例：没有 vault 凭据，只有登录态文件路径（读侧 resolveStorageState
+    // 回落 relPath）——不照抄的话副本能建出来，但重放时静默变成匿名
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        id: 1,
+        storageStateRelPath: "uitest/storage-states/legacy.json",
+      }),
+    );
+    await UitestRepo.duplicateCase(1, UID, { name: "副本" });
+    const legacy = prismaStub.testCase.create.mock.calls[0]![0].data;
+    expect(legacy).toHaveProperty(
+      "storageStateRelPath",
+      "uitest/storage-states/legacy.json",
+    );
+    expect(legacy).not.toHaveProperty("credentialId");
+
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({
+        id: 3,
+        credentialId: 5,
+        storageStateRelPath: "uitest/storage-states/both.json",
+      }),
+    );
+    await UitestRepo.duplicateCase(3, UID, { name: "副本" });
+    expect(prismaStub.testCase.create.mock.calls[1]![0].data).toMatchObject({
+      credentialId: 5,
+      storageStateRelPath: "uitest/storage-states/both.json",
+    });
+
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ id: 4 }));
+    await UitestRepo.duplicateCase(4, UID, { name: "副本" });
+    const neither = prismaStub.testCase.create.mock.calls[2]![0].data;
+    expect(neither).not.toHaveProperty("credentialId");
+    expect(neither).not.toHaveProperty("storageStateRelPath");
   });
 
   it("归属：duplicateCase 的源用例是别人的/不存在 → 报 not found，不查目录、不建行", async () => {

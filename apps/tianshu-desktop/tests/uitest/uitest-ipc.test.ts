@@ -4061,7 +4061,7 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5，DR24–D
     ).rejects.toThrow("folderId 必须为整数");
   });
 
-  it("caseDuplicate：folderId 传 null → 副本放到未分组（通道放行、不查目录、不落 folderId）；不传才是照抄源目录", async () => {
+  it("caseDuplicate：folderId 传 null → 副本放到未分组（通道放行、不查目录、不落 folderId）", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({ id: 1, folderId: 4 }),
     );

@@ -110,10 +110,13 @@ export default class UitestRepo {
    *  credentialId 三期（R33 写侧单轨 vault）：save_case 铸凭据后落引用，
    *  并显式落 storageStateRelPath null（终审 I1：铸凭据落位即清残留，
    *  行级恒 null——credentialId 与 relPath 不双非空）；读侧 credentialId
-   *  ?? relPath 回落。folderId / priority（DR 批1 Task 5，DR67）：可选键，给了
-   *  才落——判的是给没给而不是真值（priority=0 是 P0）；目录归属不在这里查，
-   *  由带目录的写径自己先过 requireFolderInWorkspace（uitest:caseCreate 通道
-   *  与 duplicateCase） */
+   *  ?? relPath 回落。storageStateRelPath 的类型放宽到 string | null（DR
+   *  批1 Task 5 评审修复轮 1）：会传非空值的只有 duplicateCase，值照抄自
+   *  源行——vault 之前的老用例只带文件路径，不照抄副本就静默丢失登录态；
+   *  这不是新的写入面，uitest:caseCreate 通道不透传该键。folderId /
+   *  priority（DR 批1 Task 5，DR67）：可选键，给了才落——判的是给没给而不是
+   *  真值（priority=0 是 P0）；目录归属不在这里查，由带目录的写径自己先过
+   *  requireFolderInWorkspace（uitest:caseCreate 通道与 duplicateCase） */
   static async createCase(input: {
     userId: number;
     workspaceId: number;
@@ -124,7 +127,7 @@ export default class UitestRepo {
     configJson?: string;
     tagsJson?: string;
     credentialId?: number;
-    storageStateRelPath?: null;
+    storageStateRelPath?: string | null;
     folderId?: number;
     priority?: number;
   }): Promise<TestCaseRow> {
@@ -284,11 +287,14 @@ export default class UitestRepo {
   }
 
   /** 复制用例（DR26）：产物是私有行。照抄源行的步骤、配置、标签、描述、入口
-   *  地址、凭据引用、优先级；名称用 input.name（默认「原名 (副本)」由对话框拼
-   *  好传进来）。目录看 input.folderId 的三态：不传照抄源目录；null=副本放到
-   *  未分组；数字=指定目录。不照抄的列走新行默认：centralId（团队只读行复制
-   *  出一份可本地修改的副本，所以这里不设 R69 只读拦截）、enabled、会话溯源
-   *  （createdBySessionId）、运行与最近结果、版本。
+   *  地址、优先级，以及凭据的两列——credentialId 与登录态文件路径
+   *  storageStateRelPath（vault 之前的老用例只有后者；读侧按 credentialId
+   *  ?? relPath 取，两列原样带过去副本才带登录态）；名称用 input.name（默认
+   *  「原名 (副本)」由对话框拼好传进来）。目录看 input.folderId 的三态：不传
+   *  照抄源目录；null=副本放到未分组；数字=指定目录。不照抄的列走新行默认：
+   *  centralId（团队只读行复制出一份可本地修改的副本，所以这里不设 R69 只读
+   *  拦截）、enabled、会话溯源（createdBySessionId）、最近结果三个字段
+   *  （lastRunAt / lastRunId / lastRunStatus）、版本。
    *  源用例按 userId 归属查（他人的与不存在同报 not found，不泄露存在性）。
    *  指定的目录才校验归属（DR66）：须为本人、且与源用例同一工作空间——副本
    *  落在源用例的工作空间；照抄的源目录不再查（写入时已过校验） */
@@ -321,6 +327,7 @@ export default class UitestRepo {
       configJson: row.configJson ?? undefined,
       tagsJson: row.tagsJson ?? undefined,
       credentialId: row.credentialId ?? undefined,
+      storageStateRelPath: row.storageStateRelPath ?? undefined,
       // null → 不落键（列默认 NULL=未分组）
       folderId: folderId ?? undefined,
       priority: row.priority ?? undefined,

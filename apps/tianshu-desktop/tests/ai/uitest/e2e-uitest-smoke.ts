@@ -305,10 +305,12 @@
  *   名字的可读错误，子目录没上移、用例的 folderId 没动；④新建与复制
  *   （DR 批1 Task 5）：caseCreate 带目录与优先级（priority=0 即 P0）读回
  *   folderId / priority / version=1，目录在本人另一工作空间被拒且不建行；
- *   caseDuplicate 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级、
- *   centralId 为 null，folderId=null 的副本落到未分组，他人的用例 id 报
- *   not found，他人的 / 他空间的目录被拒——被拒的都不建行。单测的 prisma
- *   是桩，证不了这些；本路径排在最后，留下的数据没有后续路径可影响；
+ *   caseDuplicate 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级、
+ *   centralId 为 null，folderId=null 的副本落到未分组，只带登录态文件路径
+ *   的老用例、团队只读行作源各一步（副本原样带上该路径 / centralId 为
+ *   null），他人的用例 id 报 not found，他人的 / 他空间的目录被拒——被拒的
+ *   都不建行。单测的 prisma 是桩，证不了这些；本路径排在最后，留下的数据
+ *   没有后续路径可影响；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -9128,16 +9130,17 @@ async function pathTDeleteFolder(deps: PathTDeps): Promise<void> {
 
 /** 场景④：新建带目录与优先级、复制用例（DR 批1 Task 5）——uitest:caseCreate
  *  带目录与优先级建后读回；目录在本人另一工作空间 → 被拒、不建行；
- *  uitest:caseDuplicate 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级，
- *  centralId 为 null；folderId=null → 副本放到未分组；他人的用例 id →
- *  not found；指定他人的目录 / 他空间的目录 → 被拒——被拒的三种都不建行。
+ *  uitest:caseDuplicate 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 /
+ *  优先级，centralId 为 null；folderId=null → 副本放到未分组；只带登录态
+ *  文件路径的老用例、团队只读行作源各一步；他人的用例 id → not found；
+ *  指定他人的目录 / 他空间的目录 → 被拒——被拒的三种都不建行。
  *  源用例带齐凭据 / 目录 / 优先级，否则「照抄」断言空真 */
 async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
   const { workspaceId, prisma, UitestRepo, call, rejectionOf, createFolder } =
     deps;
   const readRow = (id: number) =>
     prisma.testCase.findUniqueOrThrow({ where: { id } });
-  /** 行的照抄面：六个内容字段 + 凭据引用 / 目录 / 优先级 + 归属 + 只读标记 */
+  /** 行的照抄面：六个内容字段 + 凭据两列 / 目录 / 优先级 + 归属 + 只读标记 */
   const copyFace = (row: Awaited<ReturnType<typeof readRow>>) => ({
     userId: row.userId,
     workspaceId: row.workspaceId,
@@ -9148,6 +9151,7 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
     stepsJson: row.stepsJson,
     configJson: row.configJson,
     credentialId: row.credentialId,
+    storageStateRelPath: row.storageStateRelPath,
     folderId: row.folderId,
     priority: row.priority,
     centralId: row.centralId,
@@ -9219,7 +9223,7 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
     "e2e 批1-越权新建",
   );
 
-  // c. 复制：六个内容字段（名称换成新名）、凭据、目录、优先级照抄，
+  // c. 复制：六个内容字段（名称换成新名）、凭据两列、目录、优先级照抄，
   //    centralId 为 null（私有行）
   const credential = await UitestRepo.createCredential(
     PATH_D_UID,
@@ -9249,6 +9253,7 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
     name: "e2e 批1-复制源",
     ...content,
     credentialId: credential.id,
+    storageStateRelPath: null,
     folderId: folder.id,
     priority: 2,
     centralId: null,
@@ -9269,7 +9274,7 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
       name: "e2e 批1-复制源 (副本)",
       isNewRow: true,
     },
-    "复制：六个内容字段（名称换新）/ 凭据 / 目录 / 优先级照抄，centralId 为 null，且是新行",
+    "复制：六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级照抄，centralId 为 null，且是新行",
   );
   // d. folderId=null → 副本放到未分组（不传才是照抄源目录，见 c）
   const ungrouped = await call<PathTCaseRow>(
@@ -9297,7 +9302,92 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
     "复制时 folderId=null：副本落到未分组，其余照抄",
   );
 
-  // e. 他人的用例 id → not found、不建行
+  // e. 老用例作源（vault 之前的数据：没有凭据引用，只带登录态文件路径——
+  //    读侧 resolveStorageState 回落它）：直接插一行旧版本写法的行；副本
+  //    原样带上路径，否则副本能建出来但重放时静默变成匿名
+  const legacyRelPath = "uitest/storage-states/e2e-legacy.json";
+  const legacySource = await prisma.testCase.create({
+    data: {
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-老用例",
+      stepsJson: PATH_T_SEED_STEPS,
+      storageStateRelPath: legacyRelPath,
+    },
+  });
+  const legacySourceRow = await readRow(legacySource.id);
+  deepStrictEqual(
+    {
+      storageStateRelPath: legacySourceRow.storageStateRelPath,
+      credentialId: legacySourceRow.credentialId,
+    },
+    { storageStateRelPath: legacyRelPath, credentialId: null },
+    "老用例源行只带登录态文件路径、没有凭据引用（否则照抄断言空真）",
+  );
+  const legacyCopy = await call<PathTCaseRow>(
+    "uitest:caseDuplicate",
+    legacySource.id,
+    { name: "e2e 批1-老用例 (副本)" },
+  );
+  const legacyCopyRow = await readRow(legacyCopy.id);
+  deepStrictEqual(
+    {
+      name: legacyCopyRow.name,
+      storageStateRelPath: legacyCopyRow.storageStateRelPath,
+      credentialId: legacyCopyRow.credentialId,
+      stepsJson: legacyCopyRow.stepsJson,
+    },
+    {
+      name: "e2e 批1-老用例 (副本)",
+      storageStateRelPath: legacyRelPath,
+      credentialId: null,
+      stepsJson: PATH_T_SEED_STEPS,
+    },
+    "复制只带登录态文件路径的老用例：副本原样带上该路径（凭据照抄，DR26）",
+  );
+  // f. 团队只读行作源（DR26 的头号场景）：副本是私有行——centralId 为 null
+  const teamSource = await UitestRepo.upsertCentralCache(
+    PATH_D_UID,
+    workspaceId,
+    {
+      centralId: "e2e-dup-team-source",
+      name: "e2e 批1-团队用例",
+      baseUrl: "http://example.com",
+      stepsJson: PATH_T_SEED_STEPS,
+    },
+  );
+  deepStrictEqual(
+    (await readRow(teamSource.caseId)).centralId,
+    "e2e-dup-team-source",
+    "团队只读源行应带着 centralId（否则「副本是私有行」断言空真）",
+  );
+  const teamCopy = await call<PathTCaseRow>(
+    "uitest:caseDuplicate",
+    teamSource.caseId,
+    { name: "e2e 批1-团队用例 (副本)" },
+  );
+  const teamCopyRow = await readRow(teamCopy.id);
+  deepStrictEqual(
+    {
+      userId: teamCopyRow.userId,
+      workspaceId: teamCopyRow.workspaceId,
+      centralId: teamCopyRow.centralId,
+      name: teamCopyRow.name,
+      baseUrl: teamCopyRow.baseUrl,
+      stepsJson: teamCopyRow.stepsJson,
+    },
+    {
+      userId: PATH_D_UID,
+      workspaceId,
+      centralId: null,
+      name: "e2e 批1-团队用例 (副本)",
+      baseUrl: "http://example.com",
+      stepsJson: PATH_T_SEED_STEPS,
+    },
+    "复制团队只读行：副本是私有行（centralId 为 null），内容照抄、落在同一工作空间",
+  );
+
+  // g. 他人的用例 id → not found、不建行
   const otherUserCase = await UitestRepo.createCase({
     userId: PATH_T_OTHER_UID,
     workspaceId,
@@ -9316,7 +9406,7 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
     `uitest case ${otherUserCase.id} not found`,
     "e2e 批1-他人用例的副本",
   );
-  // f. 指定他人的目录 / 他空间的目录 → 被拒、不建行
+  // h. 指定他人的目录 / 他空间的目录 → 被拒、不建行
   const otherUserFolder = await prisma.testFolder.create({
     data: {
       userId: PATH_T_OTHER_UID,
@@ -9424,7 +9514,7 @@ async function runPathT(workspaceId: number): Promise<void> {
   await pathTCreateAndDuplicate(deps);
   pass(
     "路径T 目录与本地字段、新建与复制（真库）",
-    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行`,
+    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），只带登录态文件路径的老用例复制后副本原样带该路径，团队只读行（centralId 非空）复制出的副本 centralId 为 null，拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行`,
   );
 }
 

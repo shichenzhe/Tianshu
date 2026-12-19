@@ -23,11 +23,17 @@ import {
   resolveDataRoot,
   type ChatRunnerDeps,
 } from './chat-runner.service';
+import { SwaggerConfig } from 'src/commons/config/swagger-config.entity';
 import {
   installCommandGate,
   makeCommandDecider,
 } from 'src/core/security/command-gate';
 import { installFileGate, makeFileDecider } from 'src/core/security/file-gate';
+import {
+  SESSION_TRANSCRIPT_OPTIONS,
+  SessionTranscriptService,
+  type SessionTranscriptOptions,
+} from './session-transcript.service';
 
 /** 两门装配器（OnModuleInit 宿主；导出装配函数供单测直调） */
 export function installSecurityGates(configService: ConfigService): void {
@@ -140,9 +146,28 @@ class SecurityGateInstaller implements OnModuleInit {
           }),
       }),
     },
+    {
+      provide: SESSION_TRANSCRIPT_OPTIONS,
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService): SessionTranscriptOptions => ({
+        dataRoot: resolveDataRoot(
+          configService.get<TianshuConfig>(
+            'tianshu',
+            TianshuConfigEntity.getDefault(),
+          ).dataRoot,
+        ),
+        appVersion: String(
+          configService.get<SwaggerConfig>(
+            'swagger',
+            SwaggerConfig.getDefault(),
+          ).version,
+        ),
+      }),
+    },
+    SessionTranscriptService,
     SecurityGateInstaller,
     ChatRunnerService,
   ],
-  exports: [ChatRunnerService],
+  exports: [ChatRunnerService, SessionTranscriptService],
 })
 export class ChatCoreModule {}

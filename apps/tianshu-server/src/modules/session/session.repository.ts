@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   Prisma,
   MessageRecord,
@@ -13,6 +13,7 @@ import { SessionQueryDto } from './dto/session-query.dto';
 import { SessionQueryDecoder } from './session.querydecoder';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
+import { SessionTranscriptService } from 'src/core/session-transcript.service';
 
 /** 默认工作空间名（伴生单用户模式，无项目体系） */
 const DEFAULT_WORKSPACE_NAME = 'default';
@@ -45,7 +46,12 @@ export interface SessionCreateParams {
  */
 @Injectable()
 export class SessionRepository {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    // TR：会话记录门面（ChatCoreModule 导出；测试直构可缺省）
+    @Optional()
+    private readonly transcripts?: SessionTranscriptService,
+  ) {}
 
   /**
    * 默认工作空间：取用户最近一个空间（id desc，与 create 缺省挂靠
@@ -398,5 +404,7 @@ export class SessionRepository {
       this.prisma.messageRecord.deleteMany({ where: { sessionId: id } }),
       this.prisma.sessionRecord.delete({ where: { id } }),
     ]);
+    // TR：删会话即删记录文件（best-effort，投影器自吞错）
+    await this.transcripts?.remove([id]);
   }
 }

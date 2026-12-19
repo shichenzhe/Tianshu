@@ -108,6 +108,8 @@ import {
   type ChatStreamDeps,
 } from './chat/chat-stream-orchestrator';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
+import { SessionTranscriptService } from './session-transcript.service';
+import type { TurnKind } from '@tianshu/core/dist/session-transcript';
 
 /** run 入参（T7 send 端点调用面） */
 export interface ChatRunnerRunOptions {
@@ -252,6 +254,9 @@ export class ChatRunnerService implements OnModuleInit {
     @Optional()
     @Inject(CHAT_RUNNER_DEPS)
     deps: ChatRunnerDeps = {},
+    // TR：会话记录门面（ChatCoreModule 提供；测试直构可缺省——记录面零介入）
+    @Optional()
+    private readonly transcripts?: SessionTranscriptService,
   ) {
     this.deps = {
       modelFactory: deps.modelFactory ?? createChatModel,
@@ -431,12 +436,31 @@ export class ChatRunnerService implements OnModuleInit {
       await this.prisma.messageRecord.deleteMany({
         where: { sessionId: options.sessionId, id: { gte: targetId } },
       });
-      // content 不参与（streamAndPersist 仅消费库内历史）；onChunk 透传
-      await this.streamAndPersist(options.sessionId, userId, abort, {
-        sessionId: options.sessionId,
-        content: '',
-        onChunk: options.onChunk,
+      // TR：删尾留痕——显式 truncate（保留边界 = 目标 assistant 之前最近一条 user）
+      void this.transcripts?.recordTruncate(options.sessionId, {
+        reason: 'regenerate',
+        keepUpToMessageId:
+          rows
+            .filter((row) => row.id < targetId && row.role === 'user')
+            .map((row) => row.id)
+            .pop() ?? null,
+        deletedMessageIds: rows
+          .filter((row) => row.id >= targetId)
+          .map((row) => row.id),
       });
+      // content 不参与（streamAndPersist 仅消费库内历史）；onChunk 透传
+      await this.streamAndPersist(
+        options.sessionId,
+        userId,
+        abort,
+        {
+          sessionId: options.sessionId,
+          content: '',
+          onChunk: options.onChunk,
+        },
+        undefined,
+        'regenerate',
+      );
     } catch (error) {
       this.aborts.delete(options.sessionId);
       throw error;
@@ -482,6 +506,11 @@ export class ChatRunnerService implements OnModuleInit {
       if (!target) {
         throw new Error('MESSAGE_NOT_FOUND');
       }
+      // TR：被删尾部的消息 id（显式 truncate 墓碑需要；对账兜底之外的精确留痕）
+      const tail = await this.prisma.messageRecord.findMany({
+        where: { sessionId: options.sessionId, id: { gt: target.id } },
+        select: { id: true },
+      });
       // 改写 user 行 + 截断其后（id 升序边界，regenerate 同口径）
       await this.prisma.$transaction([
         this.prisma.messageRecord.update({
@@ -497,11 +526,25 @@ export class ChatRunnerService implements OnModuleInit {
           },
         }),
       ]);
-      await this.streamAndPersist(options.sessionId, userId, abort, {
-        sessionId: options.sessionId,
-        content: '',
-        onChunk: options.onChunk,
+      // TR：删尾留痕——显式 truncate + 改写的 user 行以 rev+1 重录
+      void this.transcripts?.recordTruncate(options.sessionId, {
+        reason: 'editAndResend',
+        keepUpToMessageId: target.id,
+        deletedMessageIds: tail.map((row) => row.id),
+        rewrittenMessageId: target.id,
       });
+      await this.streamAndPersist(
+        options.sessionId,
+        userId,
+        abort,
+        {
+          sessionId: options.sessionId,
+          content: '',
+          onChunk: options.onChunk,
+        },
+        undefined,
+        'editResend',
+      );
     } catch (error) {
       this.aborts.delete(options.sessionId);
       throw error;
@@ -544,6 +587,8 @@ export class ChatRunnerService implements OnModuleInit {
         where: { id: options.sessionId },
         data: { summary: null, compactedUpToId: null },
       });
+      // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
+      void this.transcripts?.recordCompact(options.sessionId, 'clear');
       // 摘要指令走一次普通发送轮（指令落 user 行 + 流式可见，与
       // 桌面 sendRound(COMPACT_DIRECTIVE) 同语义——无头端无自动压缩，
       // 不存在指令豁免问题）
@@ -552,11 +597,18 @@ export class ChatRunnerService implements OnModuleInit {
         role: 'user',
         blocks: serializeBlocks([{ type: 'text', text: COMPACT_DIRECTIVE }]),
       });
-      await this.streamAndPersist(options.sessionId, userId, abort, {
-        sessionId: options.sessionId,
-        content: COMPACT_DIRECTIVE,
-        onChunk: options.onChunk,
-      });
+      await this.streamAndPersist(
+        options.sessionId,
+        userId,
+        abort,
+        {
+          sessionId: options.sessionId,
+          content: COMPACT_DIRECTIVE,
+          onChunk: options.onChunk,
+        },
+        undefined,
+        'compact',
+      );
       if (abort.signal.aborted) {
         return;
       }
@@ -580,6 +632,8 @@ export class ChatRunnerService implements OnModuleInit {
         where: { id: options.sessionId },
         data: { summary: summaryText, compactedUpToId: last.id },
       });
+      // TR：压缩回填留痕（fire-and-forget，投影器自吞错）
+      void this.transcripts?.recordCompact(options.sessionId, 'manual');
     } finally {
       this.aborts.delete(options.sessionId);
     }
@@ -734,6 +788,7 @@ export class ChatRunnerService implements OnModuleInit {
         abort,
         { sessionId, content: '', onChunk },
         { threadId, turnKey },
+        'resume',
       );
     } catch (error) {
       // 早期失败清理注册（run 同口径）；streamAndPersist 的 finally 已清
@@ -859,6 +914,7 @@ export class ChatRunnerService implements OnModuleInit {
     abort: AbortController,
     options: ChatRunnerRunOptions,
     resume?: { threadId: string; turnKey: string },
+    turnKind: TurnKind = 'send',
   ): Promise<void> {
     return streamAndPersist(
       sessionId,
@@ -867,7 +923,16 @@ export class ChatRunnerService implements OnModuleInit {
       options,
       resume,
       this.streamDeps(),
-    );
+      turnKind,
+    ).catch(async (error: unknown) => {
+      // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
+      // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
+      await this.transcripts?.turnInterrupted(
+        sessionId,
+        error instanceof Error ? error.message : String(error),
+      );
+      throw error;
+    });
   }
 
   /** 四刀（OM-S4e）依赖面：组装/工具集/落库回调 + aborts/approvals 运行态窄面 */
@@ -884,6 +949,8 @@ export class ChatRunnerService implements OnModuleInit {
       resolveChatCheckpointer: () => this.resolveChatCheckpointer(),
       onStreamEnd: (sessionId) => this.aborts.delete(sessionId),
       voidApprovals: (sessionId) => this.approvals.voidAll(sessionId),
+      // TR：回合起止钩子（门面缺席 = 测试直构，记录面零介入）
+      ...(this.transcripts ? { transcript: this.transcripts.turnHooks() } : {}),
     };
   }
 
@@ -948,6 +1015,8 @@ export class ChatRunnerService implements OnModuleInit {
       where: { id: message.sessionId },
       data: { lastMessageAt: new Date(), updatedAt: new Date() },
     });
+    // TR：会话记录投影（fire-and-forget，投影器自吞错）——文件已在才追加
+    void this.transcripts?.touch(message.sessionId);
   }
 
   /** 数据根就绪（技能/回收目录懒建；失败只影响对应工具的落盘，不挡 run） */

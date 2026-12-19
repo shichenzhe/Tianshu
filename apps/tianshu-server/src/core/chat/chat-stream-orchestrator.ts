@@ -27,6 +27,11 @@ import {
   mergeParams,
 } from '@tianshu/core';
 import type { ChatStreamChunk } from '@tianshu/protocol';
+import type {
+  TranscriptTurnEndInput,
+  TranscriptTurnHooks,
+  TurnKind,
+} from '@tianshu/core/dist/session-transcript';
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import { createChatModel } from '../provider/model-factory';
 import { toLangChainTools } from '../tools/langchain-tool-adapter';
@@ -83,6 +88,8 @@ export interface ChatStreamDeps {
   onStreamEnd(sessionId: number): void;
   /** 作废本会话未决审批（voidAll）——finally 收尾 */
   voidApprovals(sessionId: number): void;
+  /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试直构）不记 */
+  transcript?: TranscriptTurnHooks;
 }
 
 /** ImageBlock mime 按扩展名（mirror workspace-files IMAGE_MIME 同口径） */
@@ -243,6 +250,7 @@ export async function streamAndPersist(
   options: ChatRunnerRunOptions,
   resume: { threadId: string; turnKey: string } | undefined,
   deps: ChatStreamDeps,
+  turnKind: TurnKind = 'send',
 ): Promise<void> {
   const startedAt = Date.now();
   // 每轮 thread（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 发送时分配
@@ -252,6 +260,13 @@ export async function streamAndPersist(
   // 双份回喂）
   const turnKey = resume?.turnKey ?? randomUUID();
   const threadId = resume?.threadId ?? chatThreadId(sessionId, turnKey);
+  // TR：回合起点（await 同步 + turn_start）——先于一切可抛错的预检，保证每个
+  // 起点都有收尾；预检段抛错不经本函数 finally，由调用方 turnInterrupted 补记
+  await deps.transcript?.turnStart(sessionId, {
+    turnKey,
+    kind: turnKind,
+    resumed: Boolean(resume),
+  });
   // pending 接管（desktop 裁定 3 mirror）：新轮启动即作废本会话残留
   // pending thread（未续的意外中断轮 + 批清失败孤儿），最新 pending 至多
   // 一个活口。resume 轮不扫（目标即残留本身）；运行时未装时静默无操作
@@ -308,6 +323,8 @@ export async function streamAndPersist(
     ],
     deps,
   );
+  /** TR：回合收尾留痕素材（try 内算定，finally 消费） */
+  let turnOutcome: Partial<TranscriptTurnEndInput> = {};
   try {
     const result = await runChatStream({
       model: deps.modelFactory(
@@ -417,6 +434,14 @@ export async function streamAndPersist(
     // 回合累计会把比率抬高 N 倍，usage 块 firstRun*Tokens 字段在场取
     // 首步三值、缺席回退总量三值——单轮语义等价零变化）
     const usage = usageFromBlocks(result.blocks);
+    // TR：回合收尾留痕素材（错误文案与落库 / 终态 chunk 同源，含 fallback 尾缀）
+    turnOutcome = {
+      errorCode: result.errorCode,
+      errorMessage: result.fallbackUsed
+        ? `${result.errorMessage ?? ''} [fallback retried]`
+        : (result.errorMessage ?? undefined),
+      usage: usage ?? undefined,
+    };
     if (usage) {
       if (!result.fallbackUsed) {
         const pairingInput = usagePairingInput(result.blocks);
@@ -470,6 +495,25 @@ export async function streamAndPersist(
     // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的
     // execute；会话维度隔离——他会话并发流的挂起审批不受影响
     deps.voidApprovals(sessionId);
+    // TR：回合收尾留痕（await 同步 + turn_end）——异常逃逸 interrupted / 用户
+    // 中止 aborted / 错误轮 error / 其余 completed；钩子永不拒绝。先于终态
+    // chunk 后推（偏离简报的 finally 末尾位）：finish chunk 对控制端可见时
+    // 留痕已落定，收尾事件时序与接线前一致（既有 e2e 对 session.updated
+    // 的即席断言不被留痕同步拉长间隙）；turn_end 仍为该回合记录末行
+    if (deps.transcript) {
+      await deps.transcript.turnEnd(sessionId, {
+        turnKey,
+        status: !turnConcluded
+          ? 'interrupted'
+          : abort.signal.aborted
+            ? 'aborted'
+            : terminalChunk?.type === 'error'
+              ? 'error'
+              : 'completed',
+        durationMs: Date.now() - startedAt,
+        ...turnOutcome,
+      });
+    }
     // 终态清理 + 终态 chunk 后推（desktop A2 批 Task 4 时序裁定 mirror）：
     // 正常完/主动停止/审批超时拒绝 → 先删本轮 thread 再推 finish/error
     // （控制端 endStream 的 status 重拉刷新「从中断处继续」标记时不再有

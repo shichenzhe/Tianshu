@@ -1,6 +1,7 @@
 /**
  * 会话记录文件层（TR 批，spec 2026-12-19 §4.2 / §4.5）：
- * - 目录懒建（首次写入才 mkdir，0700）；文件 0600——会话内容敏感
+ * - 目录懒建（首次写入才 mkdir，0700）；文件 0600——会话内容敏感；
+ *   追加到已在文件时权限位带 0600 之外的位即收紧为 0600（只收紧不放宽）
  * - append：文件不以换行结尾时先补一个换行（崩溃残行自愈，Codex 同款）
  * - writeAll：临时文件 + rename 原子整写（新文件 / 孤儿重建）
  * - 同会话追加经 promise 尾链串行（不交错）；跨进程不加锁（单写者假设）
@@ -8,6 +9,7 @@
  */
 import {
   appendFile,
+  chmod,
   mkdir,
   open,
   readFile,
@@ -37,6 +39,8 @@ export interface TranscriptFileStore {
   /** 原子整写（临时文件 + rename）；返回字节数 */
   writeAll(sessionId: number, text: string): Promise<number>;
   remove(sessionId: number): Promise<boolean>;
+  /** 目录内记录文件的会话 id（升序）；仅目录不存在（ENOENT）返回空表，
+   *  其余错误（EACCES / ENOTDIR…）上抛——调用方告警，不静默当作空目录 */
   listSessionIds(): Promise<number[]>;
 }
 
@@ -52,15 +56,37 @@ function isENOENT(error: unknown): boolean {
   );
 }
 
-/** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误（EACCES 等）上抛 */
-async function sizeOfFile(file: string): Promise<number> {
+/** 文件字节数与权限位；仅文件不存在（ENOENT）返回 null，其余错误上抛 */
+async function statOfFile(
+  file: string,
+): Promise<{ size: number; mode: number } | null> {
   try {
-    return (await stat(file)).size;
+    const stats = await stat(file);
+    return { size: stats.size, mode: stats.mode };
   } catch (error) {
     if (isENOENT(error)) {
-      return -1;
+      return null;
     }
     throw error;
+  }
+}
+
+/** 字节数；仅文件不存在（ENOENT）返回 -1，其余错误（EACCES 等）上抛 */
+async function sizeOfFile(file: string): Promise<number> {
+  return (await statOfFile(file))?.size ?? -1;
+}
+
+/** POSIX：权限位含 0600 之外的位（group / other / 执行位）才需收紧；
+ *  已是 0600 子集的更严权限不放宽；Windows 无 POSIX 权限位不处理 */
+function needsTightening(mode: number): boolean {
+  return process.platform !== "win32" && (mode & 0o777 & ~FILE_MODE) !== 0;
+}
+
+/** 已在文件的权限纠正：仅当带 0600 之外的位时 chmod（外部以宽权限创建的
+ *  文件不再带着宽权限累积会话内容） */
+async function tightenPermissions(file: string, mode: number): Promise<void> {
+  if (needsTightening(mode)) {
+    await chmod(file, FILE_MODE);
   }
 }
 
@@ -89,11 +115,13 @@ async function appendUnlocked(
 ): Promise<number> {
   await mkdir(dir, { recursive: true, mode: DIR_MODE });
   const file = transcriptPath(dir, sessionId);
-  let size = await sizeOfFile(file);
-  if (size < 0) {
+  const existing = await statOfFile(file);
+  if (existing === null) {
     await writeFile(file, "", { mode: FILE_MODE });
-    size = 0;
+  } else {
+    await tightenPermissions(file, existing.mode);
   }
+  const size = existing?.size ?? 0;
   const prefix = (await lacksTrailingNewline(file, size)) ? "\n" : "";
   await appendFile(file, prefix + lines.join(""));
   return sizeOfFile(file);
@@ -133,8 +161,14 @@ async function removeFile(file: string): Promise<boolean> {
   return existed;
 }
 
+/** 目录内记录文件的会话 id（升序）；目录不存在（ENOENT）即空表，其余错误上抛 */
 async function listSessionIdsIn(dir: string): Promise<number[]> {
-  const names = await readdir(dir).catch(() => [] as string[]);
+  const names = await readdir(dir).catch((error: unknown) => {
+    if (isENOENT(error)) {
+      return [] as string[];
+    }
+    throw error;
+  });
   return names
     .map((name) => sessionIdOfFileName(name))
     .filter((id): id is number => id !== null)

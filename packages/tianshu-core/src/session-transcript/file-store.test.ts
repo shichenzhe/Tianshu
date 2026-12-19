@@ -111,4 +111,48 @@ describe("session-transcript file-store", () => {
       expect((await store.readText(12))?.size).toBe(8);
     },
   );
+
+  // F9（终审修复波）：外部以宽权限创建的记录文件不得带着宽权限累积会话内容
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "追加到已存在文件：权限位带 0600 之外的位（0644）即收紧为 0600，内容照常追加",
+    async () => {
+      await store.append(12, ['{"a":1}\n']);
+      chmodSync(store.pathOf(12), 0o644);
+      expect(await store.append(12, ['{"b":2}\n'])).toBe(16);
+      expect(statSync(store.pathOf(12)).mode & 0o777).toBe(0o600);
+      expect((await store.readText(12))?.text).toBe('{"a":1}\n{"b":2}\n');
+      // 带执行位（0700）同样收紧
+      chmodSync(store.pathOf(12), 0o700);
+      await store.append(12, ['{"c":3}\n']);
+      expect(statSync(store.pathOf(12)).mode & 0o777).toBe(0o600);
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "权限纠正只收紧不放宽：已是 0600 子集（0400）的文件保持原权限位，追加照常因权限失败",
+    async () => {
+      await store.append(12, ['{"a":1}\n']);
+      chmodSync(store.pathOf(12), 0o400);
+      await expect(store.append(12, ['{"b":2}\n'])).rejects.toThrow();
+      expect(statSync(store.pathOf(12)).mode & 0o777).toBe(0o400);
+      expect((await store.readText(12))?.text).toBe('{"a":1}\n');
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "listSessionIds 仅 ENOENT 视为空目录；目录不可读（EACCES）上抛不静默返回空表",
+    async () => {
+      // 目录尚未创建（懒建）→ ENOENT → 空表
+      expect(await store.listSessionIds()).toEqual([]);
+      await store.append(12, ["{}\n"]);
+      const parent = path.dirname(store.dir);
+      chmodSync(parent, 0o000);
+      try {
+        await expect(store.listSessionIds()).rejects.toThrow();
+      } finally {
+        chmodSync(parent, 0o700);
+      }
+      expect(await store.listSessionIds()).toEqual([12]);
+    },
+  );
 });

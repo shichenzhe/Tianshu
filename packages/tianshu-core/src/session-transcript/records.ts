@@ -243,6 +243,8 @@ function isEnvelope(value: unknown): value is TranscriptEnvelope {
 
 export interface ParsedTranscript {
   records: TranscriptLine[];
+  /** 与 records 平行的 1 基行号（导入判坏行时报行号用） */
+  lines: number[];
   skipped: Array<{ line: number; reason: string }>;
 }
 
@@ -271,17 +273,19 @@ function classifyLine(raw: string): LineOutcome {
 /** 容错解析：空行跳过；坏 JSON / 缺信封行计入 skipped（1 基行号），不抛 */
 export function parseTranscriptText(text: string): ParsedTranscript {
   const records: TranscriptLine[] = [];
+  const lines: number[] = [];
   const skipped: ParsedTranscript["skipped"] = [];
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i += 1) {
-    const outcome = classifyLine(lines[i].trim());
+  const raw = text.split("\n");
+  for (let i = 0; i < raw.length; i += 1) {
+    const outcome = classifyLine(raw[i].trim());
     if ("skip" in outcome) {
       skipped.push({ line: i + 1, reason: outcome.skip });
     } else if ("record" in outcome) {
       records.push(outcome.record);
+      lines.push(i + 1);
     }
   }
-  return { records, skipped };
+  return { records, lines, skipped };
 }
 
 /** message.blocks 列文本 → 记录字段：合法数组原样，否则 blocksRaw 保全 */
@@ -304,4 +308,40 @@ export function blocksToColumn(record: MessageTranscriptRecord): string {
   return record.blocks !== null
     ? JSON.stringify(record.blocks)
     : (record.blocksRaw ?? "[]");
+}
+
+// ---------- 回合收尾与错误文案（两端编排器同形代码的单份实现） ----------
+
+/** 记录面错误文案上限（排障够用且防单行失控） */
+export const TRANSCRIPT_ERROR_MESSAGE_LIMIT = 2000;
+
+/** 错误文案截断：超上限截到上限，未超原样 */
+export function truncateErrorMessage(text: string): string {
+  return text.length <= TRANSCRIPT_ERROR_MESSAGE_LIMIT
+    ? text
+    : text.slice(0, TRANSCRIPT_ERROR_MESSAGE_LIMIT);
+}
+
+/** 异常 → 记录用错误文案：Error 取 message、其余 String，并截到上限 */
+export function transcriptErrorMessageOf(error: unknown): string {
+  const text = error instanceof Error ? error.message : String(error);
+  return truncateErrorMessage(text);
+}
+
+/**
+ * 回合收尾状态（编排器 finally 的同形三元）：异常逃逸 interrupted 优先
+ * （未落终态），其次用户中止 aborted、错误轮 error，其余 completed
+ */
+export function turnEndStatusOf(input: {
+  concluded: boolean;
+  aborted: boolean;
+  errorTerminal: boolean;
+}): TurnStatus {
+  if (!input.concluded) {
+    return "interrupted";
+  }
+  if (input.aborted) {
+    return "aborted";
+  }
+  return input.errorTerminal ? "error" : "completed";
 }

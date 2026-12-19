@@ -30,6 +30,7 @@ import {
 import {
   encodeRecord,
   parseTranscriptText,
+  truncateErrorMessage,
   type CompactTrigger,
   type TranscriptEventInput,
   type TranscriptOrigin,
@@ -54,6 +55,19 @@ export const TRANSCRIPT_SESSION_SELECT = {
   compactedUpToId: true,
 } as const;
 
+/** 投影面所需消息列（TranscriptMessageRow 八列）——宿主把 Prisma findMany 的
+ *  select 钉到它：message 表日后加列不读放大，无关列不进记录面 */
+export const TRANSCRIPT_MESSAGE_SELECT = {
+  id: true,
+  role: true,
+  blocks: true,
+  modelId: true,
+  assistantId: true,
+  error: true,
+  durationMs: true,
+  createdAt: true,
+} as const;
+
 /** 投影器的库访问面（宿主把 Prisma 委托按形传入；两端共用同一实现） */
 export interface TranscriptDb {
   session: {
@@ -70,6 +84,8 @@ export interface TranscriptDb {
     findMany(args: {
       where: { sessionId: number; id: { in: number[] } };
       orderBy: { id: "asc" };
+      /** 宿主按 TRANSCRIPT_MESSAGE_SELECT 钉列（替身库可不传） */
+      select?: typeof TRANSCRIPT_MESSAGE_SELECT;
     }): Promise<unknown>;
     findIds(args: { where: { sessionId: number } }): Promise<unknown>;
   };
@@ -114,7 +130,6 @@ export interface TruncateInput {
 const MAX_TRACKED_SESSIONS = 200;
 const WARN_INTERVAL_MS = 60_000;
 const SWEEP_CHUNK = 500;
-const TEXT_LIMIT = 2000;
 
 interface OpenTurn {
   turnKey: string;
@@ -222,6 +237,23 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     );
   }
 
+  /**
+   * 标脏（纯内存）：经该会话尾链入队、只改 dirty 表，不触碰文件层与
+   * 目录，永不拒绝——宿主在开关关闭期间记下的改写待办在重开后由此
+   * 补登记，其后的同步按规则 3 以 rev+1 重录
+   */
+  markDirty(sessionId: number, messageIds: readonly number[]): Promise<void> {
+    return this.queue.enqueue(sessionId, async () => {
+      if (messageIds.length === 0) {
+        return;
+      }
+      const dirty = this.dirtyFor(sessionId);
+      for (const id of messageIds) {
+        dirty.add(id);
+      }
+    });
+  }
+
   /** 追加型事件（成员派发 / hook 运行）：先同步再追加，保证文件与信封在位 */
   appendEvent(sessionId: number, event: TranscriptEventInput): Promise<void> {
     return this.queue.enqueue(sessionId, () =>
@@ -270,7 +302,7 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
         status: "interrupted",
         durationMs: this.clock().getTime() - open.startedAt,
         ...(errorMessage
-          ? { errorMessage: errorMessage.slice(0, TEXT_LIMIT) }
+          ? { errorMessage: truncateErrorMessage(errorMessage) }
           : {}),
       });
     });
@@ -599,20 +631,22 @@ export class SessionTranscriptProjector implements TranscriptTurnHooks {
     }
   }
 
+  /** 删尾留痕：改写待办先登记（纯内存，关态同样登记——重开后同步可重录）；
+   *  其后受开关约束：显式墓碑行（写成功才提交索引）→ 同步重录改写行 */
   private async truncateUnlocked(
     sessionId: number,
     input: TruncateInput,
   ): Promise<void> {
     try {
+      if (input.rewrittenMessageId !== undefined) {
+        this.dirtyFor(sessionId).add(input.rewrittenMessageId);
+      }
       if (!(await this.enabled())) {
         return;
       }
       const index = await this.loadIndex(sessionId);
       if (index) {
         await this.writeTombstones(sessionId, index, input);
-      }
-      if (input.rewrittenMessageId !== undefined) {
-        this.dirtyFor(sessionId).add(input.rewrittenMessageId);
       }
       // 无文件且无改写：不为一次删尾单独建文件
       if (index || input.rewrittenMessageId !== undefined) {

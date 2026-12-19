@@ -147,4 +147,26 @@ describe("parseTranscriptImport", () => {
       error: "EMPTY",
     });
   });
+
+  // F3（终审修复波）：落库阶段判坏（如 createdAt 非法）须能报出记录文件行号
+  it("ImportedMessage.line：活链消息的记录文件内 1 基行号（空行不占位，按活链序）", () => {
+    // 空行须是 "\n"：行 1 空、行 2 meta、行 3 消息 2、行 4 空、行 5 消息 1
+    const text = [
+      "\n",
+      encodeRecord(meta()),
+      encodeRecord(message(2, "assistant")),
+      "\n",
+      encodeRecord(message(1, "user")),
+    ].join("");
+    const result = parseTranscriptImport(text);
+    expect(result).toMatchObject({
+      ok: true,
+      value: {
+        messages: [
+          { originalId: 1, line: 5 },
+          { originalId: 2, line: 3 },
+        ],
+      },
+    });
+  });
 });

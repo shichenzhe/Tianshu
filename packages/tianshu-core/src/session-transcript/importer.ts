@@ -25,6 +25,8 @@ export interface ImportedMessage {
   createdAt: string;
   /** 原 messageId（升序即活链序；压缩点映射键） */
   originalId: number;
+  /** 记录文件内的 1 基行号（落库阶段判坏时报行号用） */
+  line: number;
 }
 
 export interface TranscriptImport {
@@ -47,7 +49,14 @@ export type TranscriptImportResult =
 type ParsedRecords = ReturnType<typeof parseTranscriptText>["records"];
 type ParsedSkips = ReturnType<typeof parseTranscriptText>["skipped"];
 
-function toImported(record: MessageTranscriptRecord): ImportedMessage {
+/** 活链消息记录及其记录文件行号 */
+interface LiveMessage {
+  record: MessageTranscriptRecord;
+  line: number;
+}
+
+function toImported(live: LiveMessage): ImportedMessage {
+  const { record, line } = live;
   return {
     role: record.type,
     blocks: blocksToColumn(record),
@@ -56,6 +65,7 @@ function toImported(record: MessageTranscriptRecord): ImportedMessage {
     durationMs: record.durationMs,
     createdAt: record.createdAt,
     originalId: record.messageId,
+    line,
   };
 }
 
@@ -63,24 +73,32 @@ function toImported(record: MessageTranscriptRecord): ImportedMessage {
 function activeMessages(
   records: ParsedRecords,
   index: TranscriptIndex,
-): MessageTranscriptRecord[] {
-  return records
-    .filter((record): record is MessageTranscriptRecord =>
-      isMessageRecordType(record.type),
-    )
-    .filter((record) => {
-      const entry = index.messages.get(record.messageId);
-      return (
-        entry !== undefined && !entry.tombstoned && entry.uuid === record.uuid
-      );
-    })
-    .sort((a, b) => a.messageId - b.messageId);
+  lines: number[],
+): LiveMessage[] {
+  const alive: LiveMessage[] = [];
+  for (let i = 0; i < records.length; i += 1) {
+    const record = records[i];
+    if (!isMessageRecordType(record.type)) {
+      continue;
+    }
+    // isMessageRecordType 只判别 type 字面量：行形状在此收窄（同前款 filter 谓词）
+    const message = record as MessageTranscriptRecord;
+    const entry = index.messages.get(message.messageId);
+    if (
+      entry !== undefined &&
+      !entry.tombstoned &&
+      entry.uuid === message.uuid
+    ) {
+      alive.push({ record: message, line: lines[i] });
+    }
+  }
+  return alive.sort((a, b) => a.record.messageId - b.record.messageId);
 }
 
 /** 末条压缩边界：压缩点仍是活链成员才恢复压缩态 */
 function compactStateOfImport(
   records: ParsedRecords,
-  messages: MessageTranscriptRecord[],
+  messages: LiveMessage[],
 ): Pick<TranscriptImport, "summary" | "compactedUpToOriginalId"> {
   const boundaries = records.filter(
     (record): record is CompactBoundaryRecord =>
@@ -89,7 +107,7 @@ function compactStateOfImport(
   const last = boundaries[boundaries.length - 1];
   const point = last?.compactedUpToId ?? null;
   const alive =
-    point !== null && messages.some((record) => record.messageId === point);
+    point !== null && messages.some((live) => live.record.messageId === point);
   return {
     summary: alive ? (last?.summary ?? null) : null,
     compactedUpToOriginalId: alive ? point : null,
@@ -128,7 +146,7 @@ function headErrorOf(
 function importValueOf(
   records: ParsedRecords,
   index: TranscriptIndex,
-  messages: MessageTranscriptRecord[],
+  messages: LiveMessage[],
 ): TranscriptImport {
   return {
     title: index.state.title,
@@ -140,7 +158,7 @@ function importValueOf(
 }
 
 export function parseTranscriptImport(text: string): TranscriptImportResult {
-  const { records, skipped } = parseTranscriptText(text);
+  const { records, lines, skipped } = parseTranscriptText(text);
   const early = headErrorOf(records, skipped);
   if (early !== null) {
     return early;
@@ -149,7 +167,7 @@ export function parseTranscriptImport(text: string): TranscriptImportResult {
   if (!index) {
     return reject("NOT_TRANSCRIPT");
   }
-  const messages = activeMessages(records, index);
+  const messages = activeMessages(records, index, lines);
   if (messages.length === 0) {
     return reject("EMPTY");
   }

@@ -22,7 +22,11 @@ import {
   type TranscriptMessageRow,
   type TranscriptSessionRow,
 } from "./sync-plan";
-import { SessionTranscriptProjector, type TranscriptDb } from "./projector";
+import {
+  SessionTranscriptProjector,
+  TRANSCRIPT_MESSAGE_SELECT,
+  type TranscriptDb,
+} from "./projector";
 
 const NOW = new Date("2026-12-19T00:00:00.000Z");
 const CREATED_AT = new Date("2026-12-01T00:00:00.000Z");
@@ -523,6 +527,28 @@ describe("SessionTranscriptProjector", () => {
     expect(warn).toHaveBeenCalledTimes(1);
   });
 
+  // F9（终审修复波）：目录不可读时 listSessionIds 上抛——清扫不再静默返回 0
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+    "sweepOrphans 记录目录不可读：告警（带原始错误）并返回 0，文件原样保留",
+    async () => {
+      const { db } = makeDb();
+      const projector = makeProjector(db);
+      writeFileSync(fileOf(99), "");
+      chmodSync(dir, 0o000);
+      try {
+        await expect(projector.sweepOrphans()).resolves.toBe(0);
+        expect(warn).toHaveBeenCalledTimes(1);
+        expect(warn).toHaveBeenCalledWith(
+          "[transcript] session 0 会话记录孤儿清扫失败",
+          expect.anything(),
+        );
+      } finally {
+        chmodSync(dir, 0o700);
+      }
+      expect(existsSync(fileOf(99))).toBe(true);
+    },
+  );
+
   it("recordTruncate：删除项全未录不写空墓碑行；无文件且无改写不建文件", async () => {
     const { state, db } = makeDb();
     state.sessions.push(sessionRow());
@@ -536,10 +562,15 @@ describe("SessionTranscriptProjector", () => {
       deletedMessageIds: [999],
     });
     expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    // F8（终审修复波）：会话 13 与其消息先入库——删掉实现里「无文件且无
+    // 改写不建文件」的守卫后，尾部同步会为在库会话建文件，本断言即红
+    // （原写法会话不在库内，同步因会话不存在返回 null，断言恒真）
+    state.sessions.push(sessionRow({ id: 13 }));
+    state.messages.push({ ...messageRow(101), sessionId: 13 });
     await projector.recordTruncate(13, {
       reason: "cascade",
       keepUpToMessageId: null,
-      deletedMessageIds: [1],
+      deletedMessageIds: [101],
     });
     expect(existsSync(fileOf(13))).toBe(false);
   });
@@ -612,5 +643,123 @@ describe("SessionTranscriptProjector", () => {
       error: null,
       durationMs: null,
     });
+  });
+
+  // ---------- F2（终审修复波）：关态期间的改写待办 ----------
+
+  const REWRITTEN_BLOCKS = '[{"type":"text","text":"改过"}]';
+
+  it("关态下 recordTruncate 带改写：零写入但登记 dirty；重开后 sync 以 rev 2 重录", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1), messageRow(2, "assistant"));
+    let enabled = true;
+    const projector = makeProjector(db, () => enabled);
+    await projector.sync(12);
+    const before = readFileSync(fileOf(12), "utf8");
+    // 关态：就地改写消息 1、删尾消息 2——文件字节不变（关闭后不写任何行）
+    enabled = false;
+    state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
+    state.messages.pop();
+    await projector.recordTruncate(12, {
+      reason: "editAndResend",
+      keepUpToMessageId: 1,
+      deletedMessageIds: [2],
+      rewrittenMessageId: 1,
+    });
+    expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    // 重开：下一次同步把改写行重录（rev 2、改后文本），被删尾部由规则 5 对账
+    enabled = true;
+    expect(await projector.sync(12)).toBe(fileOf(12));
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    expect(records.map((record) => record.type)).toEqual([
+      "session_meta",
+      "user",
+      "assistant",
+      "user",
+      "truncate",
+    ]);
+    expect(records[3]).toMatchObject({ messageId: 1, rev: 2 });
+    expect((records[3] as { blocks: Array<{ text: string }> }).blocks).toEqual([
+      { type: "text", text: "改过" },
+    ]);
+    expect(records[4]).toMatchObject({
+      type: "truncate",
+      reason: "reconcile",
+      deletedMessageIds: [2],
+    });
+  });
+
+  it("markDirty：纯内存——不写文件、不查库；其后 sync 把仍在库的脏行以 rev 2 重录一次", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    const before = readFileSync(fileOf(12), "utf8");
+    state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
+    const sessionReads = (db.session.findUnique as Mock).mock.calls.length;
+    const messageReads = (db.message.findIds as Mock).mock.calls.length;
+    await expect(projector.markDirty(12, [1])).resolves.toBeUndefined();
+    expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    expect((db.session.findUnique as Mock).mock.calls).toHaveLength(
+      sessionReads,
+    );
+    expect((db.message.findIds as Mock).mock.calls).toHaveLength(messageReads);
+    await projector.sync(12);
+    await projector.sync(12);
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    const rewritten = records.filter(
+      (record) => (record as { rev?: number }).rev === 2,
+    );
+    expect(rewritten).toHaveLength(1);
+    expect(rewritten[0]).toMatchObject({ messageId: 1 });
+  });
+
+  it("markDirty：关态 / 无文件 / 空 id 集均不建文件不拒绝；同步失败时待办保留待下次", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db, false);
+    await expect(projector.markDirty(12, [1])).resolves.toBeUndefined();
+    await expect(projector.markDirty(12, [])).resolves.toBeUndefined();
+    await expect(projector.markDirty(404, [7])).resolves.toBeUndefined();
+    expect(existsSync(fileOf(12))).toBe(false);
+    expect(existsSync(fileOf(404))).toBe(false);
+    // 开态后首刷失败（库读异常）：dirty 不丢，恢复后重录恰一次
+    const on = makeProjector(db);
+    await on.sync(12);
+    state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
+    await on.markDirty(12, [1]);
+    (db.session.findUnique as Mock).mockRejectedValueOnce(new Error("boom"));
+    expect(await on.sync(12)).toBeNull();
+    await on.sync(12);
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    expect(
+      records.filter((r) => (r as { rev?: number }).rev === 2),
+    ).toHaveLength(1);
+  });
+
+  it("TRANSCRIPT_MESSAGE_SELECT：恰为投影面所需八列（与库消息行同键）；投影器取行形状不带 select", async () => {
+    const { state, db } = makeDb();
+    state.sessions.push(sessionRow());
+    state.messages.push(messageRow(1));
+    const projector = makeProjector(db);
+    await projector.sync(12);
+    expect(db.message.findMany).toHaveBeenCalledWith({
+      where: { sessionId: 12, id: { in: [1] } },
+      orderBy: { id: "asc" },
+    });
+    expect(Object.keys(TRANSCRIPT_MESSAGE_SELECT).sort()).toEqual(
+      Object.keys(messageRow(1))
+        .filter((key) => key !== "sessionId")
+        .sort(),
+    );
   });
 });

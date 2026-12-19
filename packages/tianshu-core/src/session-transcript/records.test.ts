@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  TRANSCRIPT_ERROR_MESSAGE_LIMIT,
   TRANSCRIPT_SCHEMA_VERSION,
   blocksToColumn,
   decodeBlocks,
@@ -7,7 +8,10 @@ import {
   isMessageRecordType,
   parseTranscriptText,
   sessionIdOfFileName,
+  transcriptErrorMessageOf,
   transcriptFileName,
+  truncateErrorMessage,
+  turnEndStatusOf,
   type MessageTranscriptRecord,
   type SessionMetaRecord,
 } from "./records";
@@ -126,6 +130,58 @@ describe("session-transcript records", () => {
   });
 
   it("parseTranscriptText：空文本返回空 records、零 skipped", () => {
-    expect(parseTranscriptText("")).toEqual({ records: [], skipped: [] });
+    expect(parseTranscriptText("")).toEqual({
+      records: [],
+      lines: [],
+      skipped: [],
+    });
+  });
+
+  it("parseTranscriptText：lines 与 records 平行（1 基行号，空行与坏行不占位）", () => {
+    // 空行须是 "\n"（各记录自带尾换行，首元素 "" 拼不出空行）：
+    // 行 1 空、行 2 meta、行 3 坏 JSON、行 4 消息
+    const parsed = parseTranscriptText(
+      ["\n", encodeRecord(meta()), "{bad}\n", encodeRecord(message())].join(""),
+    );
+    expect(parsed.lines).toEqual([2, 4]);
+    expect(parsed.skipped).toEqual([{ line: 3, reason: "invalid-json" }]);
+    expect(parsed.lines).toHaveLength(parsed.records.length);
+    expect(parsed.records[0]?.type).toBe("session_meta");
+  });
+
+  // F10（终审修复波）：两端编排器 finally 里同形三元的单份实现
+  it("turnEndStatusOf：异常逃逸 interrupted > 用户中止 aborted > 错误轮 error > completed", () => {
+    expect(
+      turnEndStatusOf({ concluded: false, aborted: true, errorTerminal: true }),
+    ).toBe("interrupted");
+    expect(
+      turnEndStatusOf({ concluded: true, aborted: true, errorTerminal: true }),
+    ).toBe("aborted");
+    expect(
+      turnEndStatusOf({ concluded: true, aborted: false, errorTerminal: true }),
+    ).toBe("error");
+    expect(
+      turnEndStatusOf({
+        concluded: true,
+        aborted: false,
+        errorTerminal: false,
+      }),
+    ).toBe("completed");
+  });
+
+  it("truncateErrorMessage：上限 2000，超长截断、未超原样", () => {
+    expect(TRANSCRIPT_ERROR_MESSAGE_LIMIT).toBe(2000);
+    expect(truncateErrorMessage("X".repeat(2500))).toBe("X".repeat(2000));
+    expect(truncateErrorMessage("X".repeat(2000))).toHaveLength(2000);
+    expect(truncateErrorMessage("短")).toBe("短");
+  });
+
+  it("transcriptErrorMessageOf：Error 取 message、其余 String，并截到上限", () => {
+    expect(transcriptErrorMessageOf(new Error("boom"))).toBe("boom");
+    expect(transcriptErrorMessageOf("plain")).toBe("plain");
+    expect(transcriptErrorMessageOf(42)).toBe("42");
+    expect(transcriptErrorMessageOf(new Error("Y".repeat(3000)))).toHaveLength(
+      2000,
+    );
   });
 });

@@ -43,6 +43,7 @@ English · [简体中文](README.zh-CN.md)
 - **Terminal tool**: `bash` runs shell commands with a 60s timeout and truncated output; destructive commands (`rm -rf /`, fork bombs, …) are hard-blocked regardless of permission level
 - **Two-tier permissions**: under Default, file writes and commands require per-action approval; Full Access requires an explicit risk confirmation and lives only in session memory — a restart resets it
 - **Three session modes**: Agent (full capability) / Ask (pure Q&A) / Plan (produce a complete plan first, act only after confirmation)
+- **Session transcripts**: every interactive session is mirrored to an append-only JSONL file under the data root — reveal it in your file manager, export it, or import one to rebuild a session (turn off under Settings → Storage)
 
 ### 🔌 MCP Connectors
 

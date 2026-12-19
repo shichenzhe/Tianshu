@@ -101,6 +101,7 @@
 | Supervisor | console 域的本地无头端启停器（dev 态 spawn 兄弟仓产物；打包态前置拒绝） |
 | artifact | 消息产出物（生成的代码/文档等）+ artifactFavorite 收藏；存数据根相对路径 |
 | 双份文件 | desktop 与 server 各一份的仓储（`automation.repo.ts` ↔ `automation.repository.ts` 等 57 对），由 `npm run check:drift` 守护；**改动任一侧前先跑它** |
+| transcript（会话记录） | 库为真源的 append-only JSONL 投影文件（`<数据根分组>/transcripts/<sessionId>.jsonl`）+ 库里没有的留痕（被删尾旧分支的墓碑、回合起止、成员派发、hook 运行）；**不是**会话域真源——列表/搜索/归档/隔离全部仍查库；亦是 hook 载荷 `transcript_path` 的所指（TR/HK 批，spec 2026-12-19） |
 
 ---
 

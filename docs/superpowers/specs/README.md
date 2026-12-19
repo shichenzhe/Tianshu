@@ -40,6 +40,7 @@
 | AR | 红队审查整改批（audit-remediation，AR-T1 假红根除/T2 迁移器/T3 drift 消亡令/T4 team key 可见化/T5 chat 拆分/T6 Windows 冒烟/T7 复杂度台账） | 12-05-audit-remediation(-design) |
 | EN | uitest 工程版战线（EN1-EN16：configJson/vars/loop-branch/matcher/datasets/retry/netMocks/HAR/网络记录/AI 推导/自愈升级/视觉/trace/批并发/flake 率/失败聚类） | 12-07-uitest-engineering(-design) |
 | PA | uitest 感知与动作战线（PA1–PA8：快照修复与定向/iframe 作用域/iframe 感知与编写面/动作补齐/文件上传/对话框与下载断言/会话工具面对齐/录制器对齐） | 12-10-uitest-perception-action(-design)；批 4a 计划 ../plans/12-12-uitest-perception-action-batch4a；批 4b 计划 ../plans/12-14-uitest-perception-action-batch4b；批 4c 计划 ../plans/12-15-uitest-perception-action-batch4c；批 5 计划 ../plans/12-16-uitest-perception-action-batch5；补充修复计划 ../plans/12-16-uitest-recorder-change-select |
+| TR / HK | 会话记录 JSONL 化与生命周期 Hook 战线（TR-T1..T10 记录面：core 记录模块/桌面接线/导入导出/服务端同构；HK 批 2 桌面 hook / 批 3 服务端 hook） | 12-19-session-transcript-hooks(-design)；批 1 计划 ../plans/12-19-session-transcript-hooks-batch1 |
 | A2/A4/A5/A7/A9/A10 | mobile-desktop-gap 批任务（A2 另见 unify-langchain，二义） | 10-25-mobile-desktop-gap |
 
 ## R 编号分段索引

@@ -109,7 +109,7 @@ export interface TeamLibraryPanelProps {
   /** 「在团队区打开」跳转焦点（CaseListView 发布行携带）：列表到手后命中
    *  即自动开详情并回调消费，避免往返残留重复触发 */
   focusCaseId?: string | null;
-  /** 焦点消费回调（UitestView 清空 focus 态） */
+  /** 焦点消费回调（TeamView 删掉 URL 的 focus 参数） */
   onFocusConsumed?: () => void;
 }
 
@@ -969,8 +969,8 @@ export default function TeamLibraryPanel({
   });
   const workspaceId = workspacesQuery.data?.[0]?.id;
 
-  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 UitestView
-  // 清空 focus 态，往返不残留）
+  // 「在团队区打开」焦点消费：列表到手且命中即开详情（回调由 TeamView
+  // 删掉 URL 的 focus 参数，往返不残留）
   useEffect(() => {
     if (
       typeof focusCaseId === "string" &&

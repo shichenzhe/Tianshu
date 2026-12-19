@@ -9,6 +9,7 @@
  * 详情页（CaseDetailView）仍独立挂 /module/ai/uitest/case/:id——它
  * 自己调 usePageHeader 注册返回按钮与标题，两处注册会互相覆盖，批 3
  * 重建详情页时再并入壳下（届时 DR1 的「/case/:id 高亮用例」生效）。
+ * 壳提供撑满高度的 flex 列——子页根节点的 flex-1 依赖它。
  */
 import { useTranslation } from "react-i18next";
 import { Link, Outlet, useLocation } from "react-router-dom";
@@ -55,5 +56,9 @@ export default function UitestView() {
       </div>
     ),
   });
-  return <Outlet />;
+  return (
+    <div className="flex h-full flex-col">
+      <Outlet />
+    </div>
+  );
 }

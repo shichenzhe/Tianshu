@@ -64,6 +64,8 @@
     "title": "新建用例",
     "name": "用例名称",
     "namePlaceholder": "如：登录冒烟",
+    "folder": "目录",
+    "priority": "优先级",
     "baseUrl": "入口地址",
     "baseUrlPlaceholder": "如：https://example.com（goto 相对地址的基准）",
     "steps": "步骤 JSON",
@@ -72,6 +74,15 @@
     "description": "描述",
     "tags": "标签（逗号分隔）",
     "created": "用例已创建"
+  },
+  "duplicate": {
+    "title": "复制用例",
+    "source": "源用例",
+    "sourcePlaceholder": "选择要复制的用例",
+    "name": "新用例名称",
+    "defaultName": "{{name}} (副本)",
+    "folder": "目录",
+    "toastCreated": "用例已复制"
   },
   "detail": {
     "back": "返回",
@@ -441,7 +452,8 @@
     "moveToTitle": "移动 {{count}} 个用例到",
     "toastMoved": "已移动 {{count}} 个用例",
     "collapse": "收起目录",
-    "expand": "展开目录"
+    "expand": "展开目录",
+    "selectPlaceholder": "选择目录"
   },
   "priority": {
     "label": "优先级",

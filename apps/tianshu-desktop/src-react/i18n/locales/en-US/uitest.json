@@ -64,6 +64,8 @@
     "title": "New Case",
     "name": "Case Name",
     "namePlaceholder": "e.g. Login smoke",
+    "folder": "Folder",
+    "priority": "Priority",
     "baseUrl": "Base URL",
     "baseUrlPlaceholder": "e.g. https://example.com (base for relative goto urls)",
     "steps": "Steps JSON",
@@ -72,6 +74,15 @@
     "description": "Description",
     "tags": "Tags (comma separated)",
     "created": "Case created"
+  },
+  "duplicate": {
+    "title": "Duplicate Case",
+    "source": "Source case",
+    "sourcePlaceholder": "Select a case to duplicate",
+    "name": "New case name",
+    "defaultName": "{{name}} (copy)",
+    "folder": "Folder",
+    "toastCreated": "Case duplicated"
   },
   "detail": {
     "back": "Back",
@@ -441,7 +452,8 @@
     "moveToTitle": "Move {{count}} case(s) to",
     "toastMoved": "Moved {{count}} case(s)",
     "collapse": "Collapse folders",
-    "expand": "Expand folders"
+    "expand": "Expand folders",
+    "selectPlaceholder": "Select a folder"
   },
   "priority": {
     "label": "Priority",

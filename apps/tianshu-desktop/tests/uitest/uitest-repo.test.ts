@@ -2505,6 +2505,19 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5）", () =>
     });
   });
 
+  it("duplicateCase：folderId 传 null → 副本放到未分组（不落 folderId 键、不查目录），源在目录里也一样；undefined 才是照抄", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 1, folderId: 4, priority: 1 }),
+    );
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    await UitestRepo.duplicateCase(1, UID, { name: "副本", folderId: null });
+    const data = prismaStub.testCase.create.mock.calls[0]![0].data;
+    expect(data).not.toHaveProperty("folderId");
+    expect(data).toMatchObject({ name: "副本", priority: 1 });
+    // null 不是「指定目录」：不查目录
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+  });
+
   it("duplicateCase：团队只读行（centralId 非空）也能复制——副本是私有行，不照抄 centralId / 启停状态 / 最近结果", async () => {
     prismaStub.testCase.findFirst.mockResolvedValue(
       makeCaseRow({

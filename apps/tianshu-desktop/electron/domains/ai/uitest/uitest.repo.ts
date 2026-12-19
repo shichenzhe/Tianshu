@@ -284,30 +284,33 @@ export default class UitestRepo {
   }
 
   /** 复制用例（DR26）：产物是私有行。照抄源行的步骤、配置、标签、描述、入口
-   *  地址、凭据引用、优先级；目录取 input.folderId，没给就照抄源目录；名称用
-   *  input.name（默认「原名 (副本)」由对话框拼好传进来）。不照抄的列走新行
-   *  默认：centralId（团队只读行复制出一份可本地修改的副本，所以这里不设
-   *  R69 只读拦截）、enabled、会话溯源（createdBySessionId）、运行与最近结果、
-   *  版本。
+   *  地址、凭据引用、优先级；名称用 input.name（默认「原名 (副本)」由对话框拼
+   *  好传进来）。目录看 input.folderId 的三态：不传照抄源目录；null=副本放到
+   *  未分组；数字=指定目录。不照抄的列走新行默认：centralId（团队只读行复制
+   *  出一份可本地修改的副本，所以这里不设 R69 只读拦截）、enabled、会话溯源
+   *  （createdBySessionId）、运行与最近结果、版本。
    *  源用例按 userId 归属查（他人的与不存在同报 not found，不泄露存在性）。
-   *  input.folderId 给了才校验目标目录（DR66）：须为本人、且与源用例同一工作
-   *  空间——副本落在源用例的工作空间；照抄的源目录不再查（写入时已过校验） */
+   *  指定的目录才校验归属（DR66）：须为本人、且与源用例同一工作空间——副本
+   *  落在源用例的工作空间；照抄的源目录不再查（写入时已过校验） */
   static async duplicateCase(
     id: number,
     userId: number,
-    input: { name: string; folderId?: number },
+    input: { name: string; folderId?: number | null },
   ): Promise<TestCaseRow> {
     const row = await UitestRepo.getCase(id, userId);
     if (!row) {
       throw new Error(`uitest case ${id} not found`);
     }
-    if (input.folderId !== undefined) {
+    // 目录三态：undefined 照抄源目录；null 放到未分组；数字才校验归属
+    if (typeof input.folderId === "number") {
       await UitestRepo.requireFolderInWorkspace(
         input.folderId,
         userId,
         row.workspaceId,
       );
     }
+    const folderId =
+      input.folderId === undefined ? row.folderId : input.folderId;
     return UitestRepo.createCase({
       userId,
       workspaceId: row.workspaceId,
@@ -318,7 +321,8 @@ export default class UitestRepo {
       configJson: row.configJson ?? undefined,
       tagsJson: row.tagsJson ?? undefined,
       credentialId: row.credentialId ?? undefined,
-      folderId: input.folderId ?? row.folderId ?? undefined,
+      // null → 不落键（列默认 NULL=未分组）
+      folderId: folderId ?? undefined,
       priority: row.priority ?? undefined,
     });
   }

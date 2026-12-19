@@ -4059,12 +4059,24 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5，DR24–D
         folderId: "4",
       }),
     ).rejects.toThrow("folderId 必须为整数");
-    await expect(
-      handler("uitest:caseDuplicate")(undefined, UID, 1, {
-        name: "x",
-        folderId: null,
-      }),
-    ).rejects.toThrow("folderId 必须为整数");
+  });
+
+  it("caseDuplicate：folderId 传 null → 副本放到未分组（通道放行、不查目录、不落 folderId）；不传才是照抄源目录", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 1, folderId: 4 }),
+    );
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: "副本",
+      folderId: null,
+    });
+    expect(
+      prismaStub.testCase.create.mock.calls[0]![0].data,
+    ).not.toHaveProperty("folderId");
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "副本",
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
   });
 
   it("caseDuplicate：id 非整数、name 不是字符串或只有空格 → 入参层拒绝，不触仓储", async () => {

@@ -19,13 +19,14 @@
  *   归属与只读标记——不存在/非本人/团队只读行（R69）计入 skipped；预检
  *   之后的意外错误（库锁等）原样上抛，不吞成 skipped。
  * - 复制用例通道 uitest:caseDuplicate（DR 批1 Task 5，DR26）：入参 (id,
- *   { name, folderId? })——名称去首尾空格后必须非空，folderId 可选。照抄什么、
- *   指定的目标目录的归属校验（须为本人、且与源用例同一工作空间，DR66）都在
- *   repo 的 duplicateCase；出参是新建的用例行。
+ *   { name, folderId? })——名称去首尾空格后必须非空；folderId 三态：不传照抄
+ *   源目录、null=副本放到未分组、数字=指定目录。照抄什么、指定目录的归属
+ *   校验（须为本人、且与源用例同一工作空间，DR66）都在 repo 的 duplicateCase；
+ *   出参是新建的用例行。
  */
 import { handleUser } from "../../../commons/ipc-user";
 import {
-  optionalIntId,
+  optionalIntIdOrNull,
   requireCaseIds,
   requireIntId,
   requireNonEmptyString,
@@ -192,8 +193,9 @@ export function registerUitestOrganizeIpc(): void {
     },
   );
 
-  // 复制用例（DR 批1 Task 5，DR26）：源用例按 userId 归属查、照抄与目标目录
-  // 的归属校验都在 repo 的 duplicateCase——这里只校入参形状
+  // 复制用例（DR 批1 Task 5，DR26）：源用例按 userId 归属查、照抄与指定目录
+  // 的归属校验都在 repo 的 duplicateCase——这里只校入参形状（folderId 的
+  // null 是合法形态：副本放到未分组）
   handleUser(
     "uitest:caseDuplicate",
     async (
@@ -204,7 +206,7 @@ export function registerUitestOrganizeIpc(): void {
     ) =>
       UitestRepo.duplicateCase(requireIntId(id, "caseId"), userId, {
         name: requireDuplicateName(input?.name),
-        folderId: optionalIntId(input?.folderId, "folderId"),
+        folderId: optionalIntIdOrNull(input?.folderId, "folderId"),
       }),
   );
 }

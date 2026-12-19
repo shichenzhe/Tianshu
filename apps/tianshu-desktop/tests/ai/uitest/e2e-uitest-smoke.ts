@@ -302,8 +302,13 @@
  *   UPDATE 不翻新），他空间的用例 id 计入 skipped 且未被改；③删目录：
  *   目录下用例移未分组（updatedAt 不动）、子目录上移一级；子目录与被删
  *   目录同名照删（事务内先删目录行再上移）；叔目录同名——删被拒、报带
- *   名字的可读错误，子目录没上移、用例的 folderId 没动。单测的 prisma 是
- *   桩，证不了这些；本路径排在最后，留下的数据没有后续路径可影响；
+ *   名字的可读错误，子目录没上移、用例的 folderId 没动；④新建与复制
+ *   （DR 批1 Task 5）：caseCreate 带目录与优先级（priority=0 即 P0）读回
+ *   folderId / priority / version=1，目录在本人另一工作空间被拒且不建行；
+ *   caseDuplicate 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级、
+ *   centralId 为 null，folderId=null 的副本落到未分组，他人的用例 id 报
+ *   not found，他人的 / 他空间的目录被拒——被拒的都不建行。单测的 prisma
+ *   是桩，证不了这些；本路径排在最后，留下的数据没有后续路径可影响；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -1410,6 +1415,9 @@ const PATH_D_UID = 7;
 /** 路径 T 的他空间用例所属 workspaceId：与本路径的空间不同即可（testCase
  *  对 workspace 无外键，库里不必有这个空间的行） */
 const PATH_T_OTHER_WORKSPACE_ID = 900001;
+/** 路径 T 他人归属腿的 userId：只插用例 / 目录行，不签它的 token（testCase /
+ *  testFolder 对 user 无外键，库里不必有这个用户的行）——与 PATH_D_UID 不同即可 */
+const PATH_T_OTHER_UID = 900002;
 /** 任务名（通知 title 断言用） */
 const PATH_D_TASK_NAME = "e2e 定时回归批";
 
@@ -8833,7 +8841,8 @@ async function runPathS(
   );
 }
 
-// —— 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1，真引擎行为的仓内回归钉） ——
+// —— 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1）、新建与复制（DR 批1
+// Task 5）——真引擎行为的仓内回归钉 ——
 
 /** 路径 T 用例的种子步（单 goto；本路径不重放，只借 createCase 落行） */
 const PATH_T_SEED_STEPS = JSON.stringify([
@@ -8845,6 +8854,8 @@ const PATH_T_PINNED_UPDATED_AT = new Date("2020-01-01T00:00:00.000Z");
 
 /** 目录行（uitest.repo TestFolderRow） */
 type PathTFolder = Awaited<ReturnType<typeof UitestRepo.createFolder>>;
+/** 用例行（uitest.repo TestCaseRow） */
+type PathTCaseRow = NonNullable<Awaited<ReturnType<typeof UitestRepo.getCase>>>;
 /** 批量三通道出参 */
 interface PathTBatchResult {
   updated: number;
@@ -8855,7 +8866,7 @@ interface PathTDeleteResult {
   movedCases: number;
   movedFolders: number;
 }
-/** 路径 T 三个场景共用的取证面：真 prisma、真仓储、经 token 的通道直调 */
+/** 路径 T 四个场景共用的取证面：真 prisma、真仓储、经 token 的通道直调 */
 interface PathTDeps {
   workspaceId: number;
   prisma: typeof import("../../../electron/commons/prisma-client.ts").default;
@@ -9115,15 +9126,240 @@ async function pathTDeleteFolder(deps: PathTDeps): Promise<void> {
   }
 }
 
+/** 场景④：新建带目录与优先级、复制用例（DR 批1 Task 5）——uitest:caseCreate
+ *  带目录与优先级建后读回；目录在本人另一工作空间 → 被拒、不建行；
+ *  uitest:caseDuplicate 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级，
+ *  centralId 为 null；folderId=null → 副本放到未分组；他人的用例 id →
+ *  not found；指定他人的目录 / 他空间的目录 → 被拒——被拒的三种都不建行。
+ *  源用例带齐凭据 / 目录 / 优先级，否则「照抄」断言空真 */
+async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
+  const { workspaceId, prisma, UitestRepo, call, rejectionOf, createFolder } =
+    deps;
+  const readRow = (id: number) =>
+    prisma.testCase.findUniqueOrThrow({ where: { id } });
+  /** 行的照抄面：六个内容字段 + 凭据引用 / 目录 / 优先级 + 归属 + 只读标记 */
+  const copyFace = (row: Awaited<ReturnType<typeof readRow>>) => ({
+    userId: row.userId,
+    workspaceId: row.workspaceId,
+    name: row.name,
+    baseUrl: row.baseUrl,
+    description: row.description,
+    tagsJson: row.tagsJson,
+    stepsJson: row.stepsJson,
+    configJson: row.configJson,
+    credentialId: row.credentialId,
+    folderId: row.folderId,
+    priority: row.priority,
+    centralId: row.centralId,
+  });
+  /** 期望通道被拒且文案逐字等于 expected，并且没有留下叫 leakedName 的行
+   *  （名称在一次性数据根里唯一） */
+  const expectRejectedWithoutRow = async (
+    label: string,
+    channel: string,
+    args: unknown[],
+    expected: string,
+    leakedName: string,
+  ): Promise<void> => {
+    const error = await rejectionOf(channel, ...args);
+    if (!error) {
+      fail(label, `${channel} 期望被拒（「${expected}」）实际成功`);
+    }
+    if (error.message !== expected) {
+      fail(label, `${channel} 期望报「${expected}」实为「${error.message}」`);
+    }
+    const leaked = await prisma.testCase.findFirst({
+      where: { name: leakedName },
+    });
+    if (leaked) {
+      fail(label, `被拒的调用留下了行「${leakedName}」（id ${leaked.id}）`);
+    }
+  };
+
+  // a. 新建带目录与优先级（priority=0 是 P0——真值判断会把它当成没给）
+  const folder = await createFolder("e2e 批1-新建与复制", 0);
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name: "e2e 批1-带目录新建",
+    folderId: folder.id,
+    priority: 0,
+  });
+  const createdRow = await readRow(created.id);
+  deepStrictEqual(
+    {
+      userId: createdRow.userId,
+      workspaceId: createdRow.workspaceId,
+      folderId: createdRow.folderId,
+      priority: createdRow.priority,
+      version: createdRow.version,
+    },
+    {
+      userId: PATH_D_UID,
+      workspaceId,
+      folderId: folder.id,
+      priority: 0,
+      version: 1,
+    },
+    "caseCreate 带目录与优先级：真库读回应是 folderId / priority=0 / version=1",
+  );
+  // b. 目录在本人另一工作空间 → 被拒、不建行
+  const otherWsFolder = await prisma.testFolder.create({
+    data: {
+      userId: PATH_D_UID,
+      workspaceId: PATH_T_OTHER_WORKSPACE_ID,
+      parentId: 0,
+      name: "e2e 批1-他空间目录",
+    },
+  });
+  await expectRejectedWithoutRow(
+    "路径T 新建指定他空间目录",
+    "uitest:caseCreate",
+    [{ workspaceId, name: "e2e 批1-越权新建", folderId: otherWsFolder.id }],
+    "目录不存在或无权访问",
+    "e2e 批1-越权新建",
+  );
+
+  // c. 复制：六个内容字段（名称换成新名）、凭据、目录、优先级照抄，
+  //    centralId 为 null（私有行）
+  const credential = await UitestRepo.createCredential(
+    PATH_D_UID,
+    "e2e 批1-复制凭据",
+    "enc:v1:AAAA",
+  );
+  const content = {
+    baseUrl: "http://example.com",
+    description: "下单主流程",
+    tagsJson: '["冒烟"]',
+    stepsJson: PATH_T_SEED_STEPS,
+    configJson: '{"vars":{"u":"a"}}',
+  };
+  const source = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批1-复制源",
+    ...content,
+    credentialId: credential.id,
+    storageStateRelPath: null,
+    folderId: folder.id,
+    priority: 2,
+  });
+  const sourceFace = {
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批1-复制源",
+    ...content,
+    credentialId: credential.id,
+    folderId: folder.id,
+    priority: 2,
+    centralId: null,
+  };
+  deepStrictEqual(
+    copyFace(await readRow(source.id)),
+    sourceFace,
+    "复制源应带着六个内容字段、凭据、目录、优先级（否则「照抄」断言空真）",
+  );
+  const copy = await call<PathTCaseRow>("uitest:caseDuplicate", source.id, {
+    name: "e2e 批1-复制源 (副本)",
+  });
+  const copyRow = await readRow(copy.id);
+  deepStrictEqual(
+    { ...copyFace(copyRow), isNewRow: copyRow.id !== source.id },
+    {
+      ...sourceFace,
+      name: "e2e 批1-复制源 (副本)",
+      isNewRow: true,
+    },
+    "复制：六个内容字段（名称换新）/ 凭据 / 目录 / 优先级照抄，centralId 为 null，且是新行",
+  );
+  // d. folderId=null → 副本放到未分组（不传才是照抄源目录，见 c）
+  const ungrouped = await call<PathTCaseRow>(
+    "uitest:caseDuplicate",
+    source.id,
+    {
+      name: "e2e 批1-复制源 (未分组副本)",
+      folderId: null,
+    },
+  );
+  const ungroupedRow = await readRow(ungrouped.id);
+  deepStrictEqual(
+    {
+      name: ungroupedRow.name,
+      folderId: ungroupedRow.folderId,
+      priority: ungroupedRow.priority,
+      stepsJson: ungroupedRow.stepsJson,
+    },
+    {
+      name: "e2e 批1-复制源 (未分组副本)",
+      folderId: null,
+      priority: 2,
+      stepsJson: PATH_T_SEED_STEPS,
+    },
+    "复制时 folderId=null：副本落到未分组，其余照抄",
+  );
+
+  // e. 他人的用例 id → not found、不建行
+  const otherUserCase = await UitestRepo.createCase({
+    userId: PATH_T_OTHER_UID,
+    workspaceId,
+    name: "e2e 批1-他人的用例",
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  deepStrictEqual(
+    (await readRow(otherUserCase.id)).userId,
+    PATH_T_OTHER_UID,
+    "他人的用例行在场且属于他人（否则 not found 断言空真）",
+  );
+  await expectRejectedWithoutRow(
+    "路径T 复制他人用例",
+    "uitest:caseDuplicate",
+    [otherUserCase.id, { name: "e2e 批1-他人用例的副本" }],
+    `uitest case ${otherUserCase.id} not found`,
+    "e2e 批1-他人用例的副本",
+  );
+  // f. 指定他人的目录 / 他空间的目录 → 被拒、不建行
+  const otherUserFolder = await prisma.testFolder.create({
+    data: {
+      userId: PATH_T_OTHER_UID,
+      workspaceId,
+      parentId: 0,
+      name: "e2e 批1-他人目录",
+    },
+  });
+  for (const [what, target] of [
+    ["他人的目录", otherUserFolder],
+    ["他空间的目录", otherWsFolder],
+  ] as const) {
+    await expectRejectedWithoutRow(
+      `路径T 复制到${what}`,
+      "uitest:caseDuplicate",
+      [source.id, { name: "e2e 批1-越权副本", folderId: target.id }],
+      "目录不存在或无权访问",
+      "e2e 批1-越权副本",
+    );
+  }
+  // 收口：源用例名下恰有源、照抄副本、未分组副本三行
+  const underSourceName = await prisma.testCase.findMany({
+    where: { name: { startsWith: "e2e 批1-复制源" } },
+    select: { name: true },
+    orderBy: { id: "asc" },
+  });
+  deepStrictEqual(
+    underSourceName.map((row) => row.name),
+    ["e2e 批1-复制源", "e2e 批1-复制源 (副本)", "e2e 批1-复制源 (未分组副本)"],
+    "源用例名下恰有三行——被拒的调用一个都没建行",
+  );
+}
+
 /**
  * 路径 T 入口：真 prisma + 真 SQLite（路径 D 的临时数据根，迁移链含 v20
- * testFolder）上经已注册的通道 handler 走目录与本地字段七通道中的五个
- * （registerUitestIpc → stub handlers map → generateUserToken 真签发，
- * 路径 M flakeSummary 直调同形）。为什么单测不够：单测的 prisma 是桩，
- * 证不了唯一索引真触发与 P2002 转译、null 绑定、交互事务回滚、裸 UPDATE
- * 不翻新 updatedAt——这些此前只有不入库的探针证明过（评审 ⚠️），这条
- * 路径把它们钉在仓内。排在最后：留下的目录与他空间用例数据没有后续
- * 路径可影响；读面都按本路径的 id 取，不受前面路径遗留数据的影响。
+ * testFolder）上经已注册的通道 handler 走目录与本地字段七通道中的五个，
+ * 外加新建带目录与优先级、复制用例两个通道（DR 批1 Task 5；registerUitestIpc
+ * → stub handlers map → generateUserToken 真签发，路径 M flakeSummary 直调
+ * 同形）。为什么单测不够：单测的 prisma 是桩，证不了唯一索引真触发与
+ * P2002 转译、null 绑定、交互事务回滚、裸 UPDATE 不翻新 updatedAt——这些
+ * 此前只有不入库的探针证明过（评审 ⚠️），这条路径把它们钉在仓内。排在
+ * 最后：留下的目录与他空间用例数据没有后续路径可影响；读面都按本路径的
+ * id 取，不受前面路径遗留数据的影响。
  */
 async function runPathT(workspaceId: number): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
@@ -9185,9 +9421,10 @@ async function runPathT(workspaceId: number): Promise<void> {
   const root = await pathTFolderCrud(deps);
   await pathTLocalFields(deps, root);
   await pathTDeleteFolder(deps);
+  await pathTCreateAndDuplicate(deps);
   pass(
-    "路径T 目录与本地字段（真库）",
-    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动`,
+    "路径T 目录与本地字段、新建与复制（真库）",
+    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行`,
   );
 }
 
@@ -9771,8 +10008,9 @@ async function main(): Promise<number> {
 
     // ㉒ 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1 收口门；真 prisma +
     // 真 SQLite 上经已注册的通道 handler 走目录 CRUD / 本地字段批量写 / 删
-    // 目录撞名预检——单测的 prisma 是桩，真引擎行为钉在这里；排在最后：
-    // 留下的目录与他空间用例数据没有后续路径可影响）
+    // 目录撞名预检）与新建带目录、优先级 / 复制用例（DR 批1 Task 5）——单测
+    // 的 prisma 是桩，真引擎行为钉在这里；排在最后：留下的目录与他空间
+    // 用例数据没有后续路径可影响）
     await runPathT(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});

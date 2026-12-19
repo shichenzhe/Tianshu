@@ -262,6 +262,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "uitest:caseSetEnabled",
   // caseDuplicate（uitest DR 批1 Task 5，DR26）：复制用例——产物是私有行，
   // 步骤/配置/标签/描述/入口地址/凭据/优先级/目录照抄，名称由入参给；
+  // folderId 不传照抄、null=副本放到未分组、数字=指定目录（校验归属）；
   // 同批 uitest:caseCreate 多收可选键 folderId / priority（DR67），通道名不变
   "uitest:caseDuplicate",
   // 监控模块（token/工具监控）

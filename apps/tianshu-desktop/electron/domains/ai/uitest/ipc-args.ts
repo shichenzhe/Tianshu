@@ -4,9 +4,9 @@
  * 七通道（uitest-ipc-organize.ts）与主通道文件共用一份；另加批量通道的
  * requireCaseIds。DR 批1 Task 5：优先级取值域的两个外壳（requirePriority /
  * requirePriorityOrNull——新建用例与批量改优先级共用同一份取值域判断）与
- * 可选 id 的 optionalIntId。本模块零依赖（不引 prisma/electron），只做「不信任
- * 渲染层入参」的手写校验：坏入参即抛，渲染层原样 toast 文案（requireIntId
- * 族口径）。
+ * 可选 id 的 optionalIntId / optionalIntIdOrNull。本模块零依赖（不引 prisma/
+ * electron），只做「不信任渲染层入参」的手写校验：坏入参即抛，渲染层原样
+ * toast 文案（requireIntId 族口径）。
  */
 
 export function requireIntId(value: unknown, label: string): number {
@@ -23,6 +23,15 @@ export function optionalIntId(
   label: string,
 ): number | undefined {
   return value === undefined ? undefined : requireIntId(value, label);
+}
+
+/** 可选且可为 null 的 id 字段校验（uitest:caseDuplicate 的 folderId）：不传与
+ *  null 都直通、由仓储区分语义（照抄源目录 / 放到未分组）；其余须为整数 */
+export function optionalIntIdOrNull(
+  value: unknown,
+  label: string,
+): number | null | undefined {
+  return value === null ? null : optionalIntId(value, label);
 }
 
 /** 可选字符串字段校验（undefined 直通；非字符串抛错） */

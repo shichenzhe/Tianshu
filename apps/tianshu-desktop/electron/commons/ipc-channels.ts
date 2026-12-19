@@ -268,6 +268,12 @@ export const IPC_INVOKE_ALLOWLIST = [
   // folderId 不传照抄、null=副本放到未分组、数字=指定目录（校验归属）；
   // 同批 uitest:caseCreate 多收可选键 folderId / priority（DR67），通道名不变
   "uitest:caseDuplicate",
+  // 批量运行两通道（uitest DR 批1 Task 8，DR23）：runMany——按入参顺序在
+  // 主进程逐个重放（同一时间只许一个手动批量，已有在跑的报错；用例页的
+  // 批量运行不带实时画面）；runManyCancel——停止（跑完手里这个再停）；
+  // 进度经事件 uitest:batchProgress 推送（见 EVENT 白名单）
+  "uitest:runMany",
+  "uitest:runManyCancel",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）
@@ -706,6 +712,11 @@ export const IPC_EVENT_ALLOWLIST = [
   "uitest:screencastFrame",
   "uitest:runStarted",
   "uitest:runFinished",
+  // batchProgress（uitest DR 批1 Task 8，DR69）：批量运行进度——每个用例
+  // 开跑 / 跑完各一条 started / finished（{index, total, caseId, runId?,
+  // status?}），整批结束一条 done（{index, total, cancelled}）；不触发查询
+  // 失效（runFinished 已覆盖）
+  "uitest:batchProgress",
   // 录制事件三通道（uitest 第二批 Task 4，spec R20/R21）：录制步骤流
   // （recordStep {step}——RecorderHost onStep 经 fold 增量派发）/ 状态流
   // （recordStatus {status, error?}——started/stopped/failed，关窗即

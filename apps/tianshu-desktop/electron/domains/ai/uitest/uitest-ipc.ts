@@ -11,7 +11,8 @@
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
  * - IPC 通道数照实况数（目录与本地字段七个、复制用例一个与用例运行统计
- *   一个在 uitest-ipc-organize.ts，本文件末尾转调注册；handleUser userId）：
+ *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，都
+ *   由本文件末尾转调注册；handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
  *   给了先过归属 DR66）；runList 先 getCase 验
@@ -115,6 +116,8 @@ import {
   persistUitestOutcomes,
 } from "./uitest-tools";
 import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
+import { registerUitestBatchIpc } from "./uitest-ipc-batch";
+import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
   CREDENTIAL_FIELD,
@@ -228,7 +231,9 @@ export function uitestHost(): UitestHost {
  *  recordStatus/pickResult）复用本函数面——裁定沿用不改名，channel 联合
  *  与 payload 联合同步扩（渲染层契约载荷逐字：{step}/{status, error?}/
  *  {result}）；第三批 spec §3-5 起 recordStep/recordStatus 增可选 caseId
- *  （「有则带」——渲染层按本例过滤防多详情页串写） */
+ *  （「有则带」——渲染层按本例过滤防多详情页串写）；DR 批1 Task 8 起批量
+ *  运行进度 uitest:batchProgress（载荷 BatchProgressEvent：started /
+ *  finished / done 三相）同样复用本函数面 */
 function sendScreencastFrame(
   channel:
     | "uitest:screencastFrame"
@@ -236,14 +241,16 @@ function sendScreencastFrame(
     | "uitest:runFinished"
     | "uitest:recordStep"
     | "uitest:recordStatus"
-    | "uitest:pickResult",
+    | "uitest:pickResult"
+    | "uitest:batchProgress",
   payload:
     | { sessionId?: number; runId?: number; jpegBase64: string }
     | { runId: number; caseId: number }
     | { runId: number; caseId: number; status: "passed" | "failed" | "error" }
     | { step: UitestStep; caseId?: number }
     | { status: RecorderStatus; error?: string; caseId?: number }
-    | { result: PickResult },
+    | { result: PickResult }
+    | BatchProgressEvent,
 ): void {
   try {
     for (const win of BrowserWindow.getAllWindows()) {
@@ -989,7 +996,9 @@ export async function replayCase(
  *  +pickUploadFiles；DR 批1 Task 4 起末尾转调
  *  registerUitestOrganizeIpc——目录与本地字段七通道（Task 4）、复制用例通道
  *  （Task 5）与用例运行统计通道 caseRunStats（Task 7，取代批 6 的
- *  flakeSummary）在 uitest-ipc-organize；通道计数照实况数，裁定 9） */
+ *  flakeSummary）在 uitest-ipc-organize；DR 批1 Task 8 起末尾另调
+ *  registerUitestBatchIpc——批量运行两通道在 uitest-ipc-batch（replayCase
+ *  由这里注入）；通道计数照实况数，裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1843,4 +1852,13 @@ export function registerUitestIpc(
   // 独立文件注册——Application 装配与 E2E 冒烟都只调本函数，通道集合对外
   // 仍是这一个入口
   registerUitestOrganizeIpc();
+
+  // 批量运行两通道（DR 批1 Task 8，DR23/DR69）：顺序执行与停止在
+  // case-batch-run.ts（纯逻辑），这里注入无会话重放——用例页的批量运行不
+  // 带实时画面（observe=false，DR23）；进度经 sendScreencastFrame 推
+  // batchProgress
+  registerUitestBatchIpc({
+    replay: (userId, caseId) => replayCase(userId, caseId, { observe: false }),
+    emit: (event) => sendScreencastFrame("uitest:batchProgress", event),
+  });
 }

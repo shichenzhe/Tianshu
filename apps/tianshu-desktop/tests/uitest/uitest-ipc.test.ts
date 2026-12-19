@@ -30,6 +30,12 @@
  * DR 批1 Task 7（DR28/DR72）：uitest:caseRunStats 取代批 6 的
  * uitest:flakeSummary（通道总数不变——一删一加仍三十三）；通道只校入参与
  * 透传，SQL 与归一在 uitest-repo.test。
+ * DR 批1 Task 8（DR23/DR69）：批量运行两通道 uitest:runMany /
+ * uitest:runManyCancel（注册在 uitest-ipc-batch.ts，registerUitestIpc 末尾
+ * 转调并注入 replayCase）——通道总数三十五；顺序执行、停止与事件时序的
+ * 状态机在 case-batch-run.test，这里钉通道面：observe=false（零 CDP）、
+ * batchProgress 载荷、入参校验（空/非整数/超过 500）、归属（别人的用例
+ * id 收进结果行、不建运行行）、进行中再发起被拒与停止通道接线。
  */
 import {
   existsSync,
@@ -263,6 +269,8 @@ import {
   CREDENTIAL_FIELD,
   sweepStaleTempStorageStates,
 } from "../../electron/domains/ai/uitest/uitest-storage-state";
+import { registerUitestBatchIpc } from "../../electron/domains/ai/uitest/uitest-ipc-batch";
+import type { BatchReplayResult } from "../../electron/domains/ai/uitest/case-batch-run";
 import { appDataHome } from "../../electron/commons/paths";
 
 /** 测试用户 id（handleUser 剥 token 后注入） */
@@ -361,7 +369,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("三十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate）", () => {
+  it("三十五通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -400,9 +408,11 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseSetPriority",
         "uitest:caseSetEnabled",
         "uitest:caseDuplicate",
+        "uitest:runMany",
+        "uitest:runManyCancel",
       ]),
     );
-    expect(channels).toHaveLength(33);
+    expect(channels).toHaveLength(35);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -4086,5 +4096,248 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5，DR24–D
       where: { id: 9, userId: UID },
     });
     expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+});
+
+/** DR 批1 Task 8（DR23/DR69）：批量运行两通道——注册在 uitest-ipc-batch.ts，
+ *  registerUitestIpc 末尾转调并注入 replayCase(observe=false)。顺序执行、
+ *  停止与事件时序的状态机在 case-batch-run.test；这里钉通道面：observe=false
+ *  （零 CDP）、batchProgress 载荷逐字、入参校验（空/非整数/超过 500）、归属
+ *  （别人的用例 id 被 replayCase 拒绝后收进结果行，不建运行行，DR81）、
+ *  进行中再发起被拒与停止通道的接线。批量运行时每个用例照常发
+ *  uitest:runStarted / runFinished（DR68），所以广播断言先按通道过滤。 */
+describe("批量运行两通道（DR 批1 Task 8，DR23/DR69）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原重放链上的桩，
+    // 防上一测的返回值/Once 队列/拒绝实现窜位
+    for (const fn of [
+      prismaStub.testCase.findFirst,
+      prismaStub.testRun.create,
+      prismaStub.testRun.update,
+      prismaStub.testStepResult.create,
+      prismaStub.$executeRawUnsafe,
+      hostMock.openEphemeral,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  const batchProgress = (sends: Array<{ channel: string; payload: unknown }>) =>
+    sends
+      .filter((s) => s.channel === "uitest:batchProgress")
+      .map((s) => s.payload);
+
+  it("runMany：两个用例顺序跑、observe=false（零 CDP）；batchProgress 五条；入参非法被拒", async () => {
+    const sends = captureBroadcast();
+    const { pages } = stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9 },
+      { id: 10 },
+    ]);
+    const items = await handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+    });
+    expect(items).toEqual([
+      { caseId: 5, status: "passed" },
+      { caseId: 6, status: "passed" },
+    ]);
+    expect(batchProgress(sends)).toEqual([
+      { phase: "started", index: 1, total: 2, caseId: 5 },
+      {
+        phase: "finished",
+        index: 1,
+        total: 2,
+        caseId: 5,
+        runId: 9,
+        status: "passed",
+      },
+      { phase: "started", index: 2, total: 2, caseId: 6 },
+      {
+        phase: "finished",
+        index: 2,
+        total: 2,
+        caseId: 6,
+        runId: 10,
+        status: "passed",
+      },
+      { phase: "done", index: 2, total: 2, cancelled: false },
+    ]);
+    expect(pages.every((p) => p.newCDPSession.mock.calls.length === 0)).toBe(
+      true,
+    );
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: [] }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: ["5"] }),
+    ).rejects.toThrow();
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
+  });
+
+  it("runMany：上一个用例收口（finishRun）之后才开下一个的浏览器上下文——顺序执行，不并发", async () => {
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [
+      { id: 9 },
+      { id: 10 },
+    ]);
+
+    await handler("uitest:runMany")(undefined, UID, { caseIds: [5, 6] });
+
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([5, 6]);
+    // 第一次 finishRun（第一个用例收口）早于第二次 openEphemeral（第二个
+    // 用例开跑）——并发的话第二个上下文会抢在第一个收口之前打开
+    expect(prismaStub.testRun.update.mock.invocationCallOrder[0]).toBeLessThan(
+      hostMock.openEphemeral.mock.invocationCallOrder[1],
+    );
+  });
+
+  it("归属：runMany 里别人的/不存在的用例 id → 那一项记 error、不建运行行，后面的用例照跑（DR81）", async () => {
+    const sends = captureBroadcast();
+    stubRuns({ stepsJson: '[{"kind":"goto","url":"/"}]' }, [{ id: 9 }]);
+    // 归属在 getCase 的 where 里（userId 取自 token，不取入参）：只有 6 查得到
+    prismaStub.testCase.findFirst.mockImplementation(
+      async (args: { where: { id: number; userId: number } }) =>
+        args.where.id === 6 ? makeCaseRow({ id: 6 }) : null,
+    );
+
+    const items = await handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+      // 渲染层塞进来的 userId 不参与归属：查用例用的是 token 解出的 UID
+      userId: 999,
+    });
+
+    // 整批不 reject：拒绝被收进结果行，后面的 6 照跑
+    expect(items).toEqual([
+      { caseId: 5, status: "error", error: "用例不存在或无权访问" },
+      { caseId: 6, status: "passed" },
+    ]);
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 5, userId: UID },
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 6, userId: UID },
+    });
+    // 没为 5 建运行行、没为它开浏览器：唯一一条运行行属于 6
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([6]);
+    expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1);
+    // 5 没有运行行可指：它的 finished 事件不带 runId
+    expect(batchProgress(sends)).toEqual([
+      { phase: "started", index: 1, total: 2, caseId: 5 },
+      { phase: "finished", index: 1, total: 2, caseId: 5, status: "error" },
+      { phase: "started", index: 2, total: 2, caseId: 6 },
+      {
+        phase: "finished",
+        index: 2,
+        total: 2,
+        caseId: 6,
+        runId: 9,
+        status: "passed",
+      },
+      { phase: "done", index: 2, total: 2, cancelled: false },
+    ]);
+  });
+
+  it("runMany：caseIds 超过 500 个 → 明确报错，replay 一次都没调、槽位没被占；恰好 500 个放行", async () => {
+    // 这一条直接测通道装配（uitest-ipc-batch.ts），replay 换成立即返回的
+    // 替身：500 个用例走真重放要 500 次开浏览器/落库。userId 由 token 解出
+    // 后原样交给 replay（归属在它里面按 userId 查用例）
+    const replay = vi.fn(
+      async (_userId: number, caseId: number): Promise<BatchReplayResult> => ({
+        id: caseId + 100,
+        status: "passed",
+        error: null,
+      }),
+    );
+    vi.mocked(handleUserMock).mockReset();
+    registerUitestBatchIpc({ replay, emit: () => {} });
+
+    const over = Array.from({ length: 501 }, (_, i) => i + 1);
+    await expect(
+      handler("uitest:runMany")(undefined, UID, { caseIds: over }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    expect(replay).not.toHaveBeenCalled();
+    // 被拒的请求不留下一个「进行中」的批量
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
+
+    const caseIds = Array.from({ length: 500 }, (_, i) => i + 1);
+    const items = await handler("uitest:runMany")(undefined, UID, { caseIds });
+    expect(items).toHaveLength(500);
+    expect(replay).toHaveBeenCalledTimes(500);
+    expect(replay.mock.calls.every(([userId]) => userId === UID)).toBe(true);
+    // userId 在这一层只用于日志：开始一条、结束一条（带结果分布）
+    expect(logMock.info.mock.calls.map((c) => c[0])).toEqual([
+      "uitest 批量运行开始（userId 3，500 个用例）",
+      "uitest 批量运行结束（userId 3，通过 500、失败 0、异常 0、跳过 0）",
+    ]);
+  });
+
+  it("进行中：再次发起被拒（已有批量运行在进行中）；runManyCancel 回 {cancelled:true}，手里这个跑完、余下记 skipped", async () => {
+    const sends = captureBroadcast();
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
+    prismaStub.testRun.create.mockResolvedValue({ id: 9 });
+    prismaStub.testRun.update.mockResolvedValue({ caseId: 5 });
+    prismaStub.testStepResult.create.mockResolvedValue(undefined);
+    // 第一个用例停在开浏览器这一步，直到测试放行；之后的调用立即返回——
+    // 停止没生效时第二个用例也会走到这里，让它跑完，测试才不会挂到超时
+    let release: () => void = () => {};
+    let opened = 0;
+    hostMock.openEphemeral.mockImplementation(() => {
+      opened += 1;
+      const context = {
+        page: makeFakePage(),
+        close: vi.fn(async () => {}),
+      };
+      return opened === 1
+        ? new Promise((resolve) => {
+            release = () => resolve(context);
+          })
+        : Promise.resolve(context);
+    });
+
+    const pending = handler("uitest:runMany")(undefined, UID, {
+      caseIds: [5, 6],
+    });
+    let items: unknown;
+    try {
+      await vi.waitFor(() =>
+        expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1),
+      );
+      await expect(
+        handler("uitest:runMany")(undefined, UID, { caseIds: [7] }),
+      ).rejects.toThrow("已有批量运行在进行中");
+      expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+        cancelled: true,
+      });
+    } finally {
+      // 断言失败也放行并等整批收口：不留一个「进行中」的批量给后面的用例
+      release();
+      items = await pending;
+    }
+
+    expect(items).toEqual([
+      { caseId: 5, status: "passed" },
+      { caseId: 6, status: "skipped" },
+    ]);
+    // 被拒的那次发起没碰到重放；手里这个照跑完；余下的没开浏览器
+    expect(
+      prismaStub.testRun.create.mock.calls.map((c) => c[0]!.data.caseId),
+    ).toEqual([5]);
+    expect(hostMock.openEphemeral).toHaveBeenCalledTimes(1);
+    expect(batchProgress(sends).at(-1)).toEqual({
+      phase: "done",
+      index: 2,
+      total: 2,
+      cancelled: true,
+    });
+    // 整批已结束：停止通道回到 false
+    expect(await handler("uitest:runManyCancel")(undefined, UID)).toEqual({
+      cancelled: false,
+    });
   });
 });

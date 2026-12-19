@@ -56,6 +56,8 @@ import { app, shell } from "electron";
 import {
   encodeRecord,
   parseTranscriptText,
+  SessionTranscriptProjector,
+  TRANSCRIPT_MESSAGE_SELECT,
   type CompactBoundaryRecord,
   type SessionMetaRecord,
   type TranscriptDb,
@@ -281,6 +283,142 @@ describe("SessionTranscriptService 门面", () => {
       }),
     ).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
+  });
+
+  // F2（终审修复波）：开关关闭期间的编辑重发——重开后被改写的消息仍须重录
+  const REWRITTEN_BLOCKS = '[{"type":"text","text":"改过"}]';
+
+  it("关态 recordTruncate：文件字节不变、不解析目录（惰性）；重开后下一次 sync 以 rev 2 重录改写行并补 reconcile 墓碑", async () => {
+    const { state, db } = makeDb();
+    state.messages.push(messageRow(2, "assistant"));
+    let enabled = true;
+    const dirOf = vi.fn(() => dir);
+    const service = makeService({
+      db,
+      dir: dirOf,
+      isEnabled: async () => enabled,
+    });
+    await service.sync(12);
+    const before = readFileSync(fileOf(12), "utf8");
+    // 关态：就地改写消息 1、删尾消息 2——文件不动，目录解析器零调用
+    dirOf.mockClear();
+    enabled = false;
+    state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
+    state.messages.pop();
+    await expect(
+      service.recordTruncate(12, {
+        reason: "editAndResend",
+        keepUpToMessageId: 1,
+        deletedMessageIds: [2],
+        rewrittenMessageId: 1,
+      }),
+    ).resolves.toBeUndefined();
+    expect(readFileSync(fileOf(12), "utf8")).toBe(before);
+    expect(await service.sync(12)).toBeNull();
+    expect(dirOf).not.toHaveBeenCalled();
+    // 重开：首个通过 guard 的动作把待办补登记进投影器，同步重录 + 规则 5 对账
+    enabled = true;
+    expect(await service.sync(12)).toBe(fileOf(12));
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    expect(records.map((record) => record.type)).toEqual([
+      "session_meta",
+      "user",
+      "assistant",
+      "user",
+      "truncate",
+    ]);
+    expect(records[3]).toMatchObject({ messageId: 1, rev: 2 });
+    expect(records[4]).toMatchObject({
+      type: "truncate",
+      reason: "reconcile",
+      deletedMessageIds: [2],
+    });
+    // 待办已冲空：再次同步不重复重录
+    await service.sync(12);
+    expect(types()).toEqual([
+      "session_meta",
+      "user",
+      "assistant",
+      "user",
+      "truncate",
+    ]);
+  });
+
+  it("关态待办：无改写的删尾不登记；remove 清掉该会话的待办；冲刷失败不外抛、告警且待办保留待下次", async () => {
+    const markDirty = vi.spyOn(
+      SessionTranscriptProjector.prototype,
+      "markDirty",
+    );
+    try {
+      let enabled = false;
+      const service = makeService({ isEnabled: async () => enabled });
+      await service.recordTruncate(12, {
+        reason: "regenerate",
+        keepUpToMessageId: 1,
+        deletedMessageIds: [2],
+      });
+      await service.recordTruncate(12, {
+        reason: "editAndResend",
+        keepUpToMessageId: 1,
+        deletedMessageIds: [2],
+        rewrittenMessageId: 1,
+      });
+      await service.recordTruncate(12, {
+        reason: "editAndResend",
+        keepUpToMessageId: 5,
+        deletedMessageIds: [6],
+        rewrittenMessageId: 5,
+      });
+      await service.recordTruncate(13, {
+        reason: "editAndResend",
+        keepUpToMessageId: 7,
+        deletedMessageIds: [8],
+        rewrittenMessageId: 7,
+      });
+      await service.remove([13]);
+      expect(markDirty).not.toHaveBeenCalled();
+      // 冲刷失败（生产投影器 markDirty 永不拒绝——此处注入拒绝验证兜底）
+      markDirty.mockRejectedValueOnce(new Error("mark boom"));
+      enabled = true;
+      await expect(service.sync(12)).resolves.toBeNull();
+      expect(warn).toHaveBeenCalledWith(
+        "[transcript] 桌面门面失败",
+        expect.objectContaining({ message: "mark boom" }),
+      );
+      expect(await service.sync(12)).toBe(fileOf(12));
+      expect(markDirty).toHaveBeenCalledTimes(2);
+      expect(markDirty).toHaveBeenLastCalledWith(12, [1, 5]);
+    } finally {
+      markDirty.mockRestore();
+    }
+  });
+
+  it("显式动作不经 guard：关态期间的改写待办在导出前同样补登记（导出文件与库一致）", async () => {
+    const { state, db } = makeDb();
+    let enabled = true;
+    const service = makeService({ db, isEnabled: async () => enabled });
+    await service.sync(12);
+    enabled = false;
+    state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
+    await service.recordTruncate(12, {
+      reason: "editAndResend",
+      keepUpToMessageId: 1,
+      deletedMessageIds: [],
+      rewrittenMessageId: 1,
+    });
+    enabled = true;
+    prismaStub.session.findFirst.mockResolvedValue({ id: 12, title: "标题" });
+    const target = path.join(dir, "..", "export.jsonl");
+    await service.exportToFile(12, 1, target);
+    const records = parseTranscriptText(readFileSync(target, "utf8")).records;
+    expect(records.map((record) => record.type)).toEqual([
+      "session_meta",
+      "user",
+      "user",
+    ]);
+    expect(records[2]).toMatchObject({ messageId: 1, rev: 2 });
   });
 });
 
@@ -559,6 +697,152 @@ describe("importFromFile", () => {
     );
     expect(warn).toHaveBeenCalled();
   });
+
+  // F3（终审修复波）：坏行拒绝须把行号带到拒绝消息（spec §4.6「报行号」）
+  it("坏行拒绝消息带行号（TRANSCRIPT_IMPORT_CORRUPT_LINES: <行号>）：多行逗号分隔；createdAt 坏值的消息行报其所在行号；不包装不告警", async () => {
+    const service = makeService();
+    const importText = async (text: string) => {
+      const file = path.join(dir, "..", "in.jsonl");
+      writeFileSync(file, text);
+      return service.importFromFile(1, 3, file);
+    };
+    await expect(importText(encodeRecord(meta()) + "{oops}\n")).rejects.toThrow(
+      /^TRANSCRIPT_IMPORT_CORRUPT_LINES: 2$/,
+    );
+    await expect(importText(source + "{a}\n{b}\n")).rejects.toThrow(
+      /^TRANSCRIPT_IMPORT_CORRUPT_LINES: 5,6$/,
+    );
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    // 落库阶段判坏（第 3 行消息的 createdAt 非法）：同样报行号，且不建半截会话
+    const created: Array<Record<string, unknown>> = [];
+    const { tx } = importTxOf(79, [911, 912], created);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    await expect(
+      importText(
+        encodeRecord(meta()) +
+          encodeRecord(message(1, "user")) +
+          encodeRecord({ ...message(2, "assistant"), createdAt: "not-a-date" }),
+      ),
+    ).rejects.toThrow(/^TRANSCRIPT_IMPORT_CORRUPT_LINES: 3$/);
+    expect(tx.session.create).not.toHaveBeenCalled();
+    expect(created).toEqual([]);
+    // 已是导入错误码：原样上抛（不映射 TRANSCRIPT_IMPORT_FAILED、不告警）
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  // F4（终审修复波）：消息级 assistantId 无外键——须逐个过归属校验
+  const importWithAssistants = async (
+    metaAssistantId: number | null,
+    ownedAssistantIds: number[],
+  ) => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(
+      file,
+      [
+        encodeRecord({ ...meta(), assistantId: metaAssistantId }),
+        encodeRecord({ ...message(1, "user"), assistantId: 5 }),
+        encodeRecord({ ...message(2, "assistant"), assistantId: 9 }),
+        encodeRecord({ ...message(3, "user"), assistantId: 5 }),
+        encodeRecord(message(4, "assistant")),
+      ].join(""),
+    );
+    const created: Array<Record<string, unknown>> = [];
+    const { tx } = importTxOf(79, [911, 912, 913, 914], created);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockImplementation(
+      async ({ where }: { where: { id: number } }) =>
+        ownedAssistantIds.includes(where.id) ? { id: where.id } : null,
+    );
+    await makeService().importFromFile(1, 3, file);
+    return { created, tx };
+  };
+
+  it("消息级 assistantId 逐个过归属（去重后查询）：不属于本人的置空、属于本人的带入；会话级为 null 不连坐", async () => {
+    const { created, tx } = await importWithAssistants(null, [5]);
+    expect(created.map((item) => item.assistantId)).toEqual([
+      5,
+      undefined,
+      5,
+      undefined,
+    ]);
+    // 候选去重：5 与 9 各查一次；每次查询带 userId 归属条件
+    expect(prismaStub.assistant.findFirst).toHaveBeenCalledTimes(2);
+    expect(prismaStub.assistant.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: 1 },
+      select: { id: true },
+    });
+    // 会话级为 null：会话行不带 assistantId
+    const createdData = tx.session.create.mock.calls[0][0].data;
+    expect("assistantId" in createdData).toBe(false);
+  });
+
+  it("会话级归属通过时消息级仍逐个校验；会话级不过则消息级一并置空（TR-T6 F6 连坐保留）", async () => {
+    const passed = await importWithAssistants(5, [5]);
+    expect(passed.created.map((item) => item.assistantId)).toEqual([
+      5,
+      undefined,
+      5,
+      undefined,
+    ]);
+    expect(passed.tx.session.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ assistantId: 5 }),
+      }),
+    );
+    // 会话级 7 不属于本人：消息级（含属于本人的 5）一并置空，且不再逐个查询
+    prismaStub.assistant.findFirst.mockClear();
+    const cascaded = await importWithAssistants(7, [5]);
+    expect(cascaded.created.map((item) => item.assistantId)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(prismaStub.assistant.findFirst).toHaveBeenCalledTimes(1);
+    const createdData = cascaded.tx.session.create.mock.calls[0][0].data;
+    expect("assistantId" in createdData).toBe(false);
+  });
+
+  // F4 顺带 + F11：事务超时显式放宽；模型继承查询上移到事务之前
+  it("导入事务带 30s 超时；模型继承查询在事务之前完成（事务回调内不触达全局 prisma 会话委托）", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, source);
+    const created: Array<Record<string, unknown>> = [];
+    const { tx } = importTxOf(78, [911, 912], created);
+    let sessionReadsInTx = -1;
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => {
+        const before = prismaStub.session.findFirst.mock.calls.length;
+        const result = await run(tx);
+        sessionReadsInTx =
+          prismaStub.session.findFirst.mock.calls.length - before;
+        return result;
+      },
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.session.findFirst.mockResolvedValue({ currentModelId: 42 });
+    await makeService().importFromFile(1, 3, file);
+    expect(prismaStub.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+    });
+    expect(prismaStub.session.findFirst).toHaveBeenCalledWith({
+      where: { workspaceId: 3, currentModelId: { not: null }, userId: 1 },
+      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
+      select: { currentModelId: true },
+    });
+    expect(sessionReadsInTx).toBe(0);
+    expect(tx.session.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ currentModelId: 42 }),
+      }),
+    );
+  });
 });
 
 describe("显式动作异常映射与导出细节", () => {
@@ -651,6 +935,33 @@ describe("开关读值缓存（替身库兼容）", () => {
     } finally {
       delegate.findMany = findMany;
       getVersion.mockRestore();
+      invalidateTranscriptEnabled();
+    }
+  });
+
+  // F10（终审修复波）：取行 select 单源 core——两端门面不再各抄一份八列
+  it("单例装配：投影面取消息行经 TRANSCRIPT_MESSAGE_SELECT 钉八列（core 单源）", async () => {
+    prismaStub.option.findMany.mockResolvedValue([]);
+    prismaStub.session.findUnique.mockResolvedValue(sessionRow());
+    // 首次调用是全量 id 探测（select {id}），其后按 id 集取行才带八列 select
+    prismaStub.message.findMany.mockResolvedValueOnce([{ id: 1 }]);
+    prismaStub.message.findMany.mockResolvedValue([messageRow(1)]);
+    invalidateTranscriptEnabled();
+    try {
+      await expect(sessionTranscripts().sync(12)).resolves.toMatch(
+        /transcripts[/\\]12\.jsonl$/,
+      );
+      // 桌面 Prisma 委托经 core 单源常量钉列——不再手抄八列
+      expect(prismaStub.message.findMany).toHaveBeenCalledWith({
+        where: { sessionId: 12, id: { in: [1] } },
+        orderBy: { id: "asc" },
+        select: TRANSCRIPT_MESSAGE_SELECT,
+      });
+      expect(Object.keys(TRANSCRIPT_MESSAGE_SELECT).sort()).toEqual(
+        Object.keys(messageRow(1)).sort(),
+      );
+    } finally {
+      prismaStub.message.findMany.mockReset();
       invalidateTranscriptEnabled();
     }
   });

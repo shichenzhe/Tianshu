@@ -16,6 +16,9 @@
  * DR 批1 Task 4（DR10–DR12/DR59/DR70）：目录一组方法（testFolder 的查/建/
  * 改名/删除——归属、同层重名、深度上限）与本地字段两个方法（folderId /
  * priority 一条裸 SQL 批量写，不刷新 updatedAt）。
+ * DR 批1 Task 5（DR26/DR66/DR67）：createCase 多收 folderId / priority 两个
+ * 可选键；duplicateCase 复制出私有行（指定的目标目录过 requireFolderInWorkspace
+ * ——带目录 id 建用例的两条写径共用的归属校验）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -107,7 +110,10 @@ export default class UitestRepo {
    *  credentialId 三期（R33 写侧单轨 vault）：save_case 铸凭据后落引用，
    *  并显式落 storageStateRelPath null（终审 I1：铸凭据落位即清残留，
    *  行级恒 null——credentialId 与 relPath 不双非空）；读侧 credentialId
-   *  ?? relPath 回落 */
+   *  ?? relPath 回落。folderId / priority（DR 批1 Task 5，DR67）：可选键，给了
+   *  才落——判的是给没给而不是真值（priority=0 是 P0）；目录归属不在这里查，
+   *  由带目录的写径自己先过 requireFolderInWorkspace（uitest:caseCreate 通道
+   *  与 duplicateCase） */
   static async createCase(input: {
     userId: number;
     workspaceId: number;
@@ -119,6 +125,8 @@ export default class UitestRepo {
     tagsJson?: string;
     credentialId?: number;
     storageStateRelPath?: null;
+    folderId?: number;
+    priority?: number;
   }): Promise<TestCaseRow> {
     return prisma.testCase.create({
       data: {
@@ -136,6 +144,8 @@ export default class UitestRepo {
         ...(input.storageStateRelPath !== undefined
           ? { storageStateRelPath: input.storageStateRelPath }
           : {}),
+        ...(input.folderId !== undefined ? { folderId: input.folderId } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
       },
     });
   }
@@ -271,6 +281,46 @@ export default class UitestRepo {
       );
     }
     return 1;
+  }
+
+  /** 复制用例（DR26）：产物是私有行。照抄源行的步骤、配置、标签、描述、入口
+   *  地址、凭据引用、优先级；目录取 input.folderId，没给就照抄源目录；名称用
+   *  input.name（默认「原名 (副本)」由对话框拼好传进来）。不照抄的列走新行
+   *  默认：centralId（团队只读行复制出一份可本地修改的副本，所以这里不设
+   *  R69 只读拦截）、enabled、会话溯源（createdBySessionId）、运行与最近结果、
+   *  版本。
+   *  源用例按 userId 归属查（他人的与不存在同报 not found，不泄露存在性）。
+   *  input.folderId 给了才校验目标目录（DR66）：须为本人、且与源用例同一工作
+   *  空间——副本落在源用例的工作空间；照抄的源目录不再查（写入时已过校验） */
+  static async duplicateCase(
+    id: number,
+    userId: number,
+    input: { name: string; folderId?: number },
+  ): Promise<TestCaseRow> {
+    const row = await UitestRepo.getCase(id, userId);
+    if (!row) {
+      throw new Error(`uitest case ${id} not found`);
+    }
+    if (input.folderId !== undefined) {
+      await UitestRepo.requireFolderInWorkspace(
+        input.folderId,
+        userId,
+        row.workspaceId,
+      );
+    }
+    return UitestRepo.createCase({
+      userId,
+      workspaceId: row.workspaceId,
+      name: input.name,
+      description: row.description ?? undefined,
+      baseUrl: row.baseUrl ?? undefined,
+      stepsJson: row.stepsJson,
+      configJson: row.configJson ?? undefined,
+      tagsJson: row.tagsJson ?? undefined,
+      credentialId: row.credentialId ?? undefined,
+      folderId: input.folderId ?? row.folderId ?? undefined,
+      priority: row.priority ?? undefined,
+    });
   }
 
   /** 开跑：初态 running，步骤快照随 run 落库（自愈/审计依据）；sessionId
@@ -548,6 +598,21 @@ export default class UitestRepo {
     userId: number,
   ): Promise<TestFolderRow | null> {
     return prisma.testFolder.findFirst({ where: { id, userId } });
+  }
+
+  /** 目标目录归属校验（DR66「目录 id 必须属于本人同一工作空间」）：带目录
+   *  id 建用例的两条写径共用——uitest:caseCreate 通道与 duplicateCase。按
+   *  {id, userId} 查无（他人的与不存在同报，不泄露存在性）、或目录在别的
+   *  工作空间，都抛「目录不存在或无权访问」 */
+  static async requireFolderInWorkspace(
+    folderId: number,
+    userId: number,
+    workspaceId: number,
+  ): Promise<void> {
+    const folder = await UitestRepo.getFolder(folderId, userId);
+    if (!folder || folder.workspaceId !== workspaceId) {
+      throw new Error("目录不存在或无权访问");
+    }
   }
 
   /** 建目录（DR11）：parentId=0 建在根下，否则先过上级校验（见

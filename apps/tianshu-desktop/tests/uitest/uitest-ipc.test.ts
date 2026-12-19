@@ -21,6 +21,9 @@
  * DR 批1 Task 4（DR66/DR70）：目录与本地字段七通道（注册在
  * uitest-ipc-organize.ts，registerUitestIpc 末尾转调）——入参校验、
  * {updated, skipped} 出参、归属被拒不写；仓储语义在 uitest-repo.test。
+ * DR 批1 Task 5（DR24–DR26/DR67）：uitest:caseCreate 多收 folderId / priority
+ * 两个可选键；uitest:caseDuplicate（注册在 uitest-ipc-organize.ts）——入参
+ * 校验、归属被拒不写；仓储语义在 uitest-repo.test 同名 describe。
  */
 import {
   existsSync,
@@ -346,7 +349,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("三十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道）", () => {
+  it("三十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -384,9 +387,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:caseSetFolder",
         "uitest:caseSetPriority",
         "uitest:caseSetEnabled",
+        "uitest:caseDuplicate",
       ]),
     );
-    expect(channels).toHaveLength(32);
+    expect(channels).toHaveLength(33);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -3901,5 +3905,240 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       7,
       4,
     );
+  });
+});
+
+/** 新建带目录与优先级、复制用例（DR 批1 Task 5，spec 2026-12-19 DR24–DR26/
+ *  DR66/DR67）：uitest:caseCreate 多收 folderId / priority 两个可选键（目录
+ *  给了才查归属、优先级只收 0–3）；uitest:caseDuplicate 注册在
+ *  uitest-ipc-organize.ts。仓储语义的穷举在 uitest-repo.test 同名 describe——
+ *  此处只钉通道面：入参校验、入参→仓储的透传形状、归属被拒不写（DR81：每个
+ *  新通道都有别人的 id 被拒）。 */
+describe("新建带目录与优先级、复制用例（DR 批1 Task 5，DR24–DR26/DR67）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原缺省，防上一测
+    // 的返回值/Once 队列窜位
+    for (const fn of [
+      prismaStub.testFolder.findFirst,
+      prismaStub.testCase.findFirst,
+      prismaStub.testCase.create,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  // —— uitest:caseCreate 的两个可选键 ————————————————————————————
+
+  it("caseCreate：folderId 给了就校验归属；priority 只收 0–3；没给的键不透传", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        folderId: 4,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 8,
+      parentId: 0,
+      name: "别的空间",
+    });
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        folderId: 4,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    await expect(
+      handler("uitest:caseCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "a",
+        priority: 7,
+      }),
+    ).rejects.toThrow("priority 必须为 0–3");
+    // 上面被拒的三次都不落库
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow());
+    await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "a",
+    });
+    const data = prismaStub.testCase.create.mock.calls[0]![0].data;
+    expect(data).not.toHaveProperty("folderId");
+    expect(data).not.toHaveProperty("priority");
+    // 没给目录就不查目录
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledTimes(2);
+  });
+
+  it("caseCreate：目录与优先级都给 → 落键；priority=0（P0）放行；目录归属按 {id, userId} 查，userId 取自 token 而不是入参", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 7,
+    });
+    prismaStub.testCase.create.mockResolvedValue(
+      makeCaseRow({ folderId: 4, priority: 0 }),
+    );
+    const row = await handler("uitest:caseCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "a",
+      folderId: 4,
+      priority: 0,
+      // 渲染层塞进来的 userId 不参与归属：查目录用的是 token 解出的 UID
+      userId: 999,
+    });
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 4, userId: UID },
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      userId: UID,
+      workspaceId: 7,
+      folderId: 4,
+      priority: 0,
+    });
+    expect(row).toMatchObject({ id: 5 });
+  });
+
+  it("caseCreate：folderId 只收整数（null、字符串、小数拒绝），priority 越界/非整数/null 拒绝——入参层拦下，不查目录、不落库", async () => {
+    for (const folderId of ["4", null, 1.5]) {
+      await expect(
+        handler("uitest:caseCreate")(undefined, UID, {
+          workspaceId: 7,
+          name: "a",
+          folderId,
+        }),
+      ).rejects.toThrow("folderId 必须为整数");
+    }
+    // 目录是合法整数：优先级不合法照样在查目录之前被拦下（桩没配目录——
+    // 先查了目录会报成「目录不存在或无权访问」）
+    for (const priority of [-1, 4, 1.5, "1", null]) {
+      await expect(
+        handler("uitest:caseCreate")(undefined, UID, {
+          workspaceId: 7,
+          name: "a",
+          folderId: 4,
+          priority,
+        }),
+      ).rejects.toThrow("priority 必须为 0–3");
+    }
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  // —— uitest:caseDuplicate ————————————————————————————————————
+
+  it("caseDuplicate：name 去首尾空格后必须非空；透传 (id, userId, { name, folderId? })", async () => {
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, { name: "  " }),
+    ).rejects.toThrow("name 必须为非空字符串");
+    // 指定的目标目录要过归属校验（DR66）：本人的、与源用例同一工作空间的目录
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 4,
+      userId: UID,
+      workspaceId: 7,
+    });
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ id: 1 }));
+    prismaStub.testCase.create.mockResolvedValue(makeCaseRow({ id: 2 }));
+    await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: " 副本 ",
+      folderId: 4,
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "副本",
+      folderId: 4,
+    });
+    // 空名那次没走到仓储：查源用例、建行各一次
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testCase.create).toHaveBeenCalledTimes(1);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: "4",
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: null,
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+  });
+
+  it("caseDuplicate：id 非整数、name 不是字符串或只有空格 → 入参层拒绝，不触仓储", async () => {
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, "1", { name: "x" }),
+    ).rejects.toThrow("caseId 必须为整数");
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, { name: 7 }),
+    ).rejects.toThrow("name 必须为非空字符串");
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1),
+    ).rejects.toThrow("name 必须为非空字符串");
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  it("caseDuplicate：没给 folderId 就照抄源用例的目录——通道不查目录，出参是新建的用例行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(
+      makeCaseRow({ id: 1, name: "登录冒烟", folderId: 4 }),
+    );
+    prismaStub.testCase.create.mockResolvedValue(
+      makeCaseRow({ id: 2, name: "登录冒烟 (副本)" }),
+    );
+    const row = await handler("uitest:caseDuplicate")(undefined, UID, 1, {
+      name: "登录冒烟 (副本)",
+    });
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 1, userId: UID },
+    });
+    expect(prismaStub.testCase.create.mock.calls[0]![0].data).toMatchObject({
+      name: "登录冒烟 (副本)",
+      folderId: 4,
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(row).toMatchObject({ id: 2, name: "登录冒烟 (副本)" });
+  });
+
+  it("归属：caseDuplicate 的源用例是别人的/不存在 → 报 not found，不查目录、不建行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 9, { name: "x" }),
+    ).rejects.toThrow("uitest case 9 not found");
+    // 归属在 where 里：他人的用例与不存在同报（不泄露存在性）
+    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
+  });
+
+  it("归属：caseDuplicate 指定的目标目录是别人的/不存在，或是本人另一工作空间的 → 报「目录不存在或无权访问」，不建行", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow({ id: 1 }));
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: 9,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 9,
+      userId: UID,
+      workspaceId: 8,
+    });
+    await expect(
+      handler("uitest:caseDuplicate")(undefined, UID, 1, {
+        name: "x",
+        folderId: 9,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    expect(prismaStub.testCase.create).not.toHaveBeenCalled();
   });
 });

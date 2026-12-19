@@ -2,8 +2,11 @@
  * uitest IPC 入参校验助手（DR 批1 Task 4）：requireIntId / requireNonEmptyString
  * / optionalString 三个助手从 uitest-ipc.ts 原样搬来导出——目录与本地字段
  * 七通道（uitest-ipc-organize.ts）与主通道文件共用一份；另加批量通道的
- * requireCaseIds。本模块零依赖（不引 prisma/electron），只做「不信任渲染层
- * 入参」的手写校验：坏入参即抛，渲染层原样 toast 文案（requireIntId 族口径）。
+ * requireCaseIds。DR 批1 Task 5：优先级取值域的两个外壳（requirePriority /
+ * requirePriorityOrNull——新建用例与批量改优先级共用同一份取值域判断）与
+ * 可选 id 的 optionalIntId。本模块零依赖（不引 prisma/electron），只做「不信任
+ * 渲染层入参」的手写校验：坏入参即抛，渲染层原样 toast 文案（requireIntId
+ * 族口径）。
  */
 
 export function requireIntId(value: unknown, label: string): number {
@@ -11,6 +14,15 @@ export function requireIntId(value: unknown, label: string): number {
     throw new Error(`${label} 必须为整数`);
   }
   return value;
+}
+
+/** 可选 id 字段校验（可选键的形态：没给就不落键）：undefined 直通；null 与
+ *  非整数抛错（要表示「没有」就不传该键——folderCreate 的 parentId 同口径） */
+export function optionalIntId(
+  value: unknown,
+  label: string,
+): number | undefined {
+  return value === undefined ? undefined : requireIntId(value, label);
 }
 
 /** 可选字符串字段校验（undefined 直通；非字符串抛错） */
@@ -57,4 +69,39 @@ export function requireCaseIds(value: unknown): number[] {
     throw new Error(`一次最多操作 ${CASE_IDS_MAX} 个用例`);
   }
   return ids;
+}
+
+/** 用例优先级的取值域上限（0–3 对应 P0–P3；testCase.priority 列） */
+const PRIORITY_MAX = 3;
+
+const INVALID_PRIORITY = "priority 必须为 0–3";
+
+/** 优先级取值域（两个外壳共用这一份判断）：0–3 的整数 */
+function inPriorityRange(value: unknown): value is number {
+  return (
+    typeof value === "number" &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= PRIORITY_MAX
+  );
+}
+
+/** 优先级入参，可选键的形态（新建用例 uitest:caseCreate）：调用处先判
+ *  「没给」，给了就必须是 0–3 的整数。null 不算「未设置」——未设置就不传
+ *  该键（列默认即 null） */
+export function requirePriority(value: unknown): number {
+  if (!inPriorityRange(value)) {
+    throw new Error(INVALID_PRIORITY);
+  }
+  return value;
+}
+
+/** 优先级入参，必给键的形态（批量改优先级 uitest:caseSetPriority）：0–3 的
+ *  整数，或 null=未设置/清除 */
+export function requirePriorityOrNull(value: unknown): number | null {
+  if (value === null) return null;
+  if (!inPriorityRange(value)) {
+    throw new Error(`${INVALID_PRIORITY} 或 null`);
+  }
+  return value;
 }

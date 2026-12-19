@@ -1,9 +1,10 @@
 /**
  * 目录与本地字段七通道（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、
- * §7 DR66/DR70）：目录四（folderList / folderCreate / folderRename /
- * folderDelete）+ 用例批量三（caseSetFolder / caseSetPriority /
- * caseSetEnabled）。由 registerUitestIpc 末尾转调注册——Application 装配
- * 与 E2E 冒烟都只调 registerUitestIpc，通道集合对外仍是一个入口；本文件
+ * §7 DR66/DR70）加复制用例一通道（DR 批1 Task 5，DR26）：
+ * 目录四——folderList / folderCreate / folderRename / folderDelete；
+ * 用例批量三——caseSetFolder / caseSetPriority / caseSetEnabled；
+ * 复制用例——caseDuplicate。由 registerUitestIpc 末尾转调注册——Application
+ * 装配与 E2E 冒烟都只调 registerUitestIpc，通道集合对外仍是一个入口；本文件
  * 不反向依赖 uitest-ipc.ts（很重的装配模块，互引还会成环）。
  * - 入参照两类先例（DR66）：纯查询传 workspaceId 数字（uitest:caseList），
  *   写操作传一个 input 对象（uitest:caseCreate）；字段走 ipc-args 手写
@@ -17,9 +18,19 @@
  *   updateCase，团队只读行同样可改。启停逐个经 updateCase，写前先预检
  *   归属与只读标记——不存在/非本人/团队只读行（R69）计入 skipped；预检
  *   之后的意外错误（库锁等）原样上抛，不吞成 skipped。
+ * - 复制用例通道 uitest:caseDuplicate（DR 批1 Task 5，DR26）：入参 (id,
+ *   { name, folderId? })——名称去首尾空格后必须非空，folderId 可选。照抄什么、
+ *   指定的目标目录的归属校验（须为本人、且与源用例同一工作空间，DR66）都在
+ *   repo 的 duplicateCase；出参是新建的用例行。
  */
 import { handleUser } from "../../../commons/ipc-user";
-import { requireCaseIds, requireIntId } from "./ipc-args";
+import {
+  optionalIntId,
+  requireCaseIds,
+  requireIntId,
+  requireNonEmptyString,
+  requirePriorityOrNull,
+} from "./ipc-args";
 import UitestRepo, { FOLDER_NAME_MAX_LENGTH } from "./uitest.repo";
 
 /** 目录名校验（folderCreate / folderRename 共用；DR11：名称非空）：存库的
@@ -35,19 +46,13 @@ function requireFolderName(value: unknown): string {
   return name;
 }
 
-/** 优先级入参（0–3 对应 P0–P3；null=未设置/清除）：取值域之外的数、
- *  非整数、缺省一律拒绝 */
-function requirePriority(value: unknown): number | null {
-  if (value === null) return null;
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 0 ||
-    value > 3
-  ) {
-    throw new Error("priority 必须为 0–3 或 null");
-  }
-  return value;
+/** 复制用例的新名称（uitest:caseDuplicate）：存库的是去首尾空格后的名字
+ *  （目录名同款），去完必须非空；默认「原名 (副本)」由对话框拼好传进来 */
+function requireDuplicateName(value: unknown): string {
+  return requireNonEmptyString(
+    typeof value === "string" ? value.trim() : value,
+    "name",
+  );
 }
 
 /** 批量通道出参：skipped = 去重后 id 个数 − 实际更新数（无权/不存在的
@@ -75,7 +80,7 @@ async function setCaseEnabledIfWritable(
   return true;
 }
 
-/** 注册目录与本地字段七通道（registerUitestIpc 末尾调一次） */
+/** 注册目录与本地字段七通道与复制用例通道（registerUitestIpc 末尾调一次） */
 export function registerUitestOrganizeIpc(): void {
   handleUser(
     "uitest:folderList",
@@ -161,7 +166,7 @@ export function registerUitestOrganizeIpc(): void {
         userId,
         workspaceId,
         caseIds,
-        requirePriority(input?.priority),
+        requirePriorityOrNull(input?.priority),
       );
       return batchResult(caseIds.length, updated);
     },
@@ -185,5 +190,21 @@ export function registerUitestOrganizeIpc(): void {
       }
       return batchResult(caseIds.length, updated);
     },
+  );
+
+  // 复制用例（DR 批1 Task 5，DR26）：源用例按 userId 归属查、照抄与目标目录
+  // 的归属校验都在 repo 的 duplicateCase——这里只校入参形状
+  handleUser(
+    "uitest:caseDuplicate",
+    async (
+      _event,
+      userId,
+      id: unknown,
+      input: { name?: unknown; folderId?: unknown },
+    ) =>
+      UitestRepo.duplicateCase(requireIntId(id, "caseId"), userId, {
+        name: requireDuplicateName(input?.name),
+        folderId: optionalIntId(input?.folderId, "folderId"),
+      }),
   );
 }

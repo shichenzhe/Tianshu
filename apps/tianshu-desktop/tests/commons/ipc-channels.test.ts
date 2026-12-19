@@ -158,9 +158,12 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:caseSetFolder",
     "uitest:caseSetPriority",
     "uitest:caseSetEnabled",
+    // 复制用例（DR 批1 Task 5，DR26）：产物是私有行；uitest:caseCreate 同批
+    // 多收可选键 folderId / priority（DR67），通道名不变、不新增
+    "uitest:caseDuplicate",
   ] as const;
 
-  it("invoke 放行 uitest 二十五通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 抖动聚合（批 6 EN15）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4））", () => {
+  it("invoke 放行 uitest 二十六通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 抖动聚合（批 6 EN15）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5））", () => {
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

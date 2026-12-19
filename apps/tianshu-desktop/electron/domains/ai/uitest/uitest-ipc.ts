@@ -10,8 +10,10 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 通道数照实况数（目录与本地字段七个在 uitest-ipc-organize.ts，
- *   本文件末尾转调注册；handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 通道数照实况数（目录与本地字段七个与复制用例一个在
+ *   uitest-ipc-organize.ts，本文件末尾转调注册；handleUser userId）：CRUD 直通
+ *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
+ *   给了先过归属 DR66）；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
@@ -100,9 +102,11 @@ import {
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import {
+  optionalIntId,
   optionalString,
   requireIntId,
   requireNonEmptyString,
+  requirePriority,
 } from "./ipc-args";
 import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
@@ -992,8 +996,8 @@ export async function replayCase(
  *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
  *  录制四通道 recordStart/recordStop/pickStart/pickCancel；工程版批 6
  *  +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 起末尾转调
- *  registerUitestOrganizeIpc——目录与本地字段七通道在 uitest-ipc-organize；
- *  通道计数照实况数，裁定 9） */
+ *  registerUitestOrganizeIpc——目录与本地字段七通道（Task 4）与复制用例通道
+ *  （Task 5）在 uitest-ipc-organize；通道计数照实况数，裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1019,6 +1023,8 @@ export function registerUitestIpc(
         baseUrl?: unknown;
         stepsJson?: unknown;
         tagsJson?: unknown;
+        folderId?: unknown;
+        priority?: unknown;
       },
     ) => {
       if (typeof input?.name !== "string" || input.name.length === 0) {
@@ -1033,14 +1039,32 @@ export function registerUitestIpc(
       // R10 空壳用例：stepsJson 可选，缺省 "[]"（建后进编辑器补步骤）
       const stepsJson =
         typeof input?.stepsJson === "string" ? input.stepsJson : "[]";
+      const workspaceId = requireIntId(input.workspaceId, "workspaceId");
+      // 目录与优先级（DR 批1 Task 5，DR67）都是可选键：没给就不落键（列默认
+      // null=未分组/未设置）；priority=0 是 P0，所以判的是给没给
+      const folderId = optionalIntId(input?.folderId, "folderId");
+      const priority =
+        input?.priority === undefined
+          ? undefined
+          : requirePriority(input.priority);
+      // 目录给了才查归属（DR66）：本人的、同一工作空间的目录才放行
+      if (folderId !== undefined) {
+        await UitestRepo.requireFolderInWorkspace(
+          folderId,
+          userId,
+          workspaceId,
+        );
+      }
       return UitestRepo.createCase({
         userId,
-        workspaceId: requireIntId(input.workspaceId, "workspaceId"),
+        workspaceId,
         name: input.name,
         description: optionalString(input.description, "description"),
         baseUrl: optionalString(input.baseUrl, "baseUrl"),
         stepsJson,
         tagsJson: optionalString(input.tagsJson, "tagsJson"),
+        folderId,
+        priority,
       });
     },
   );
@@ -1851,7 +1875,8 @@ export function registerUitestIpc(
     recorderHost().cancelPick();
   });
 
-  // 目录与本地字段七通道（DR 批1 Task 4）在独立文件注册——Application
-  // 装配与 E2E 冒烟都只调本函数，通道集合对外仍是这一个入口
+  // 目录与本地字段七通道（DR 批1 Task 4）与复制用例通道（DR 批1 Task 5）在
+  // 独立文件注册——Application 装配与 E2E 冒烟都只调本函数，通道集合对外
+  // 仍是这一个入口
   registerUitestOrganizeIpc();
 }

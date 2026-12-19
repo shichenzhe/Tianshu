@@ -58,7 +58,7 @@ export interface UseCaseTableResult {
   error: string | null;
   /** 有查询在途（刷新按钮转圈） */
   fetching: boolean;
-  /** 四个查询一起重拉（刷新、重试） */
+  /** 启用中的查询一起重拉（刷新、重试）；没启用的不动 */
   refetch: () => Promise<void>;
   scope: FolderScope;
   setScope: (scope: FolderScope) => void;
@@ -72,7 +72,9 @@ export interface UseCaseTableResult {
   rows: UitestCaseRow[];
   /** 目录范围内全部行的计数（不受筛选和统计条影响） */
   summary: CaseSummary;
-  /** 标签筛选的选项：目录范围内各行的标签并集 */
+  /** 标签筛选的选项（DR15）：全部用例标签的并集，不随目录范围变——选项跟着
+   *  范围缩水的话，切到一个没有该标签的目录后筛选仍在生效、按钮上却看不出
+   *  （下拉里也没了可取消的那一项） */
   tagOptions: string[];
   selection: RowSelection;
 }
@@ -112,7 +114,7 @@ interface CaseQueries {
 }
 
 /** 四个查询并行（DR28）。出错与在途是四个查询的汇总：任一失败即出错态，
- *  任一在途即在途 */
+ *  任一在途即在途；重拉只拉启用中的 */
 function useCaseQueries(): CaseQueries {
   const workspacesQuery = useQuery({
     queryKey: ["workspaces"],
@@ -138,6 +140,9 @@ function useCaseQueries(): CaseQueries {
   });
 
   const all = [workspacesQuery, casesQuery, foldersQuery, statsQuery];
+  // 没启用的查询不参与重拉（一个工作空间都没有时的后三个）：refetch() 对禁用
+  // 的查询照样发请求，拿不到工作空间 id 只会被主进程拒掉、页面翻成出错态
+  const refetchable = enabled ? all : [workspacesQuery];
   const failed = all.find((query) => query.error !== null);
   return {
     workspaceId,
@@ -154,7 +159,7 @@ function useCaseQueries(): CaseQueries {
     error: failed === undefined ? null : mapIpcError(failed.error),
     fetching: all.some((query) => query.isFetching),
     refetch: async () => {
-      await Promise.all(all.map((query) => query.refetch()));
+      await Promise.all(refetchable.map((query) => query.refetch()));
     },
   };
 }
@@ -216,7 +221,8 @@ export function useCaseTable(): UseCaseTableResult {
     () => summarizeCases(scoped, statsById, runningCaseIds),
     [scoped, statsById, runningCaseIds],
   );
-  const tagOptions = useMemo(() => allTags(scoped), [scoped]);
+  // 标签选项按全部用例算，不按目录范围内的行算：见 UseCaseTableResult.tagOptions
+  const tagOptions = useMemo(() => allTags(cases), [cases]);
   const rows = useMemo(
     () =>
       sortCases(

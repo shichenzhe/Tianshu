@@ -3,8 +3,9 @@
  * 用例表工具条（DR 批1 Task 13，规格 2026-12-19 DR15、DR24）：搜索框（输入即
  * 过滤）、三个筛选下拉、「共 N 条」、刷新，右侧「新建用例 ▾」。
  * - 优先级与标签是多选：下拉里逐项打勾（menuitemcheckbox），勾完不关菜单
- *   ——一次勾几个不用重开。标签的选项是目录范围内各行的标签并集
- *   （useCaseTable 的 tagOptions），一个标签都没有时「标签」按钮禁用。
+ *   ——一次勾几个不用重开。标签的选项是全部用例标签的并集（DR15，
+ *   useCaseTable 的 tagOptions），不随目录范围变：勾着的标签换了目录也
+ *   还在下拉里、按钮上照旧带选中数。一个标签都没有时「标签」按钮禁用。
  * - 「其它」是两个开关项：仅团队只读、仅私有。
  * - 有条件生效时按钮高亮并带选中数（如「优先级 2」）。
  * - 筛选条件由 useCaseTable 持有，这里每次整体回传一个新的 CaseFilter；
@@ -30,7 +31,7 @@ import { PRIORITY_OPTIONS, type CaseFilter } from "../../lib/case-table";
 export interface CaseToolbarProps {
   filter: CaseFilter;
   onFilterChange: (next: CaseFilter) => void;
-  /** 标签筛选的选项（目录范围内各行的标签并集） */
+  /** 标签筛选的选项：全部用例标签的并集（不随目录范围变） */
   tagOptions: string[];
   /** 当前过滤结果的行数 */
   count: number;

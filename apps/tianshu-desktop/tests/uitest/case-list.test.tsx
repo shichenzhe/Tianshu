@@ -677,6 +677,24 @@ describe("CaseListView 四态（DR27）", () => {
     );
   });
 
+  it("一个工作空间都没有：出空态、不出目录树、「新建用例」禁用；刷新只重拉工作空间列表，不进出错态", async () => {
+    vi.mocked(WorkspaceApi.list).mockResolvedValue([]);
+    renderList();
+    expect(await screen.findByText("还没有用例")).toBeTruthy();
+    expect(screen.queryByTestId("folder-row-all")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "新建用例" }).hasAttribute("disabled"),
+    ).toBe(true);
+    // 禁用的三个查询不重拉：拿不到工作空间 id，拉了只会被主进程拒掉
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(WorkspaceApi.list).toHaveBeenCalledTimes(2));
+    expect(UitestApi.caseList).not.toHaveBeenCalled();
+    expect(UitestApi.folderList).not.toHaveBeenCalled();
+    expect(UitestApi.caseRunStats).not.toHaveBeenCalled();
+    expect(screen.getByText("还没有用例")).toBeTruthy();
+    expect(screen.queryByText(/用例加载失败/)).toBeNull();
+  });
+
   it("空态刷新在途：按钮图标 animate-spin，拉完恢复", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([]);
     renderList();
@@ -905,6 +923,99 @@ describe("CaseListView 搜索、筛选、排序与统计条点击（DR15 / DR17 
     await waitFor(() =>
       expect(screen.queryByTestId(/^case-row-\d+$/)).toBeNull(),
     );
+  });
+
+  it("标签筛选（多选）：勾一个标签只留带它的行，菜单不因勾选而关；按钮带选中数", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", tagsJson: '["冒烟"]' }),
+      caseRow({ id: 2, name: "表单校验", tagsJson: '["表单", "冒烟"]' }),
+      caseRow({ id: 3, name: "新录制用例" }),
+    ]);
+    renderList();
+    await screen.findByText("新录制用例");
+    // 没有条件生效：按钮只有名字，没有选中数
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签");
+    fireEvent.pointerDown(screen.getByTestId("filter-tags"), {
+      button: 0,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "冒烟" }),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    // 菜单还开着，「冒烟」是勾上的
+    expect(
+      screen
+        .getByRole("menuitemcheckbox", { name: "冒烟" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签1");
+
+    // 再勾一个：命中所选任一标签的行留下
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "表单" }));
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签2");
+    // 取消「冒烟」：只剩带「表单」的行
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "冒烟" }));
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签1");
+
+    // Escape 关菜单；重开取消最后一个，恢复全部
+    fireEvent.keyDown(screen.getByRole("menuitemcheckbox", { name: "表单" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    fireEvent.pointerDown(screen.getByTestId("filter-tags"), {
+      button: 0,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "表单" }),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1, 2, 3]));
+    expect(screen.getByTestId("filter-tags").textContent).toBe("标签");
+  });
+
+  it("标签筛选的选项是全部用例的标签并集，不随目录范围变：切到没有该标签的目录后筛选仍在生效、按钮仍带选中数", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folder(1, 0, "登录"),
+      folder(2, 0, "支付"),
+    ]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", tagsJson: '["冒烟"]', folderId: 1 }),
+      caseRow({ id: 2, name: "结算流程", folderId: 2 }),
+    ]);
+    renderList();
+    await screen.findByText("结算流程");
+    fireEvent.pointerDown(screen.getByTestId("filter-tags"), { button: 0 });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "冒烟" }),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    fireEvent.keyDown(screen.getByRole("menuitemcheckbox", { name: "冒烟" }), {
+      key: "Escape",
+    });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+
+    // 切到没有「冒烟」标签的目录「支付」：筛选没有悄悄失效，也不藏着看不出来
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-2")).getByText("支付"),
+    );
+    await waitFor(() =>
+      expect(screen.queryByTestId(/^case-row-\d+$/)).toBeNull(),
+    );
+    expect(screen.getByText("没有符合条件的用例")).toBeTruthy();
+    const tagButton = screen.getByTestId("filter-tags");
+    expect(tagButton.textContent).toBe("标签1");
+    expect(tagButton.hasAttribute("disabled")).toBe(false);
+    // 下拉里「冒烟」仍然勾着：看得见，就取得消
+    fireEvent.pointerDown(tagButton, { button: 0 });
+    expect(
+      await screen.findByRole("menuitemcheckbox", { name: "冒烟" }),
+    ).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    // 清除筛选后回到这个目录的行
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    await waitFor(() => expect(rowIds()).toEqual([2]));
   });
 
   it("搜索还命中入口地址、标签与描述", async () => {

@@ -38,10 +38,17 @@ import type {
   SessionMode,
   SessionRecord,
 } from "../../../../src-react/domains/ai/api/session.api";
+import {
+  DEFAULT_SESSION_TITLE,
+  inheritedModelId,
+  ownedAssistantId,
+  ownedWorkspaceId,
+  toSessionRecord,
+  type SessionRow,
+} from "./session-record";
 import { emitSessionChanged } from "./session-change-bus";
 
 const SUBAGENT_REPORT_LIMIT = 4000;
-const DEFAULT_SESSION_TITLE = "新会话";
 
 /** 导入解析四态 → 错误码（登记于 @tianshu/protocol CHAT_BIZ_ERROR_CODES） */
 const IMPORT_ERROR_OF: Record<TranscriptImportError, string> = {
@@ -50,6 +57,18 @@ const IMPORT_ERROR_OF: Record<TranscriptImportError, string> = {
   CORRUPT_LINES: "TRANSCRIPT_IMPORT_CORRUPT_LINES",
   EMPTY: "TRANSCRIPT_IMPORT_EMPTY",
 };
+
+/** 投影面所需消息列（TranscriptMessageRow 八列——不依赖 Prisma 全列超集） */
+const MESSAGE_SELECT = {
+  id: true,
+  role: true,
+  blocks: true,
+  modelId: true,
+  assistantId: true,
+  error: true,
+  durationMs: true,
+  createdAt: true,
+} as const;
 
 /** 成员派发收敛事件（dispatch-member-tool 的 DispatchMemberDoneEvent 同形） */
 export interface SubagentEventInput {
@@ -73,39 +92,6 @@ export interface SessionTranscriptDeps {
   appVersion: () => string;
   warn?: (message: string, error: unknown) => void;
   now?: () => Date;
-}
-
-type SessionRow = NonNullable<
-  Awaited<ReturnType<typeof prisma.session.findFirst>>
->;
-
-/** 会话行 → 前端记录形状（SessionRepository.toSession 同款映射） */
-function toSessionRecord(row: SessionRow): SessionRecord {
-  return {
-    ...row,
-    assistantId: row.assistantId ?? undefined,
-    currentModelId: row.currentModelId ?? undefined,
-    automationTaskId: row.automationTaskId ?? null,
-    runGraphId: row.runGraphId ?? null,
-    appId: row.appId ?? undefined,
-    mode: (row.mode as SessionMode | null) ?? "agent",
-    lastMessageAt: row.lastMessageAt?.toISOString() ?? undefined,
-    pinnedAt: row.pinnedAt?.toISOString() ?? undefined,
-    archivedAt: row.archivedAt?.toISOString() ?? undefined,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-  };
-}
-
-/** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl */
-export function safeExportName(title: string, sessionId: number): string {
-  const safe = title
-    // eslint-disable-next-line no-control-regex -- \u0000-\u001f 有意：文件名清控制字符（media-export 同款）
-    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 60);
-  return `${safe || "session"}-${sessionId}.jsonl`;
 }
 
 // ---------- 单例装配 ----------
@@ -192,7 +178,12 @@ function transcriptDbOf(db: TranscriptPrisma): TranscriptDb {
       findMany: (args) => db.session.findMany(args),
     },
     message: {
-      findMany: (args) => db.message.findMany(args),
+      findMany: (args) =>
+        db.message.findMany({
+          where: args.where,
+          orderBy: { id: "asc" },
+          select: MESSAGE_SELECT,
+        }),
       findIds: (args) =>
         db.message.findMany({
           where: args.where,
@@ -227,7 +218,13 @@ export function sessionTranscripts(): SessionTranscriptService {
       isEnabled: readTranscriptEnabled,
       sessionCwd: workspaceDirectoryOf,
       appVersion: () => app.getVersion(),
-      warn: (message, error) => Log.warn(message, error),
+      warn: (message, error) => {
+        try {
+          Log.warn(message, error);
+        } catch {
+          // 宿主 logger 抛错不得外溢（core 投影器同款纪律）
+        }
+      },
     });
   }
   return singleton;
@@ -244,6 +241,8 @@ interface ImportClient {
         title?: string;
         mode: SessionMode;
         assistantId?: number;
+        currentModelId?: number;
+        lastMessageAt?: Date;
       };
     }): Promise<{ id: number }>;
     update(args: {
@@ -264,7 +263,12 @@ interface ImportClient {
   };
 }
 
-function messageDataOf(sessionId: number, message: ImportedMessage) {
+/** 会话级助手归属通过时消息级才带入（F6：会话级丢弃 → 消息级一并丢弃） */
+function messageDataOf(
+  sessionId: number,
+  message: ImportedMessage,
+  keepAssistant: boolean,
+) {
   const createdAt = new Date(message.createdAt);
   if (Number.isNaN(createdAt.getTime())) {
     throw new Error(IMPORT_ERROR_OF.CORRUPT_LINES);
@@ -274,7 +278,7 @@ function messageDataOf(sessionId: number, message: ImportedMessage) {
     role: message.role,
     blocks: message.blocks,
     createdAt,
-    ...(message.assistantId !== null
+    ...(keepAssistant && message.assistantId !== null
       ? { assistantId: message.assistantId }
       : {}),
     ...(message.error !== null ? { error: message.error } : {}),
@@ -293,7 +297,22 @@ function importTitle(title: string): string | undefined {
     : trimmed;
 }
 
-/** 事务内建会话行（标题 / 模式归一；助手归属已在前置校验） */
+/** 导入消息最晚 createdAt（侧栏排序回填；坏值即坏行，空会话 undefined） */
+function latestCreatedAtOf(messages: ImportedMessage[]): Date | undefined {
+  let latest: Date | undefined;
+  for (const message of messages) {
+    const createdAt = new Date(message.createdAt);
+    if (Number.isNaN(createdAt.getTime())) {
+      throw new Error(IMPORT_ERROR_OF.CORRUPT_LINES);
+    }
+    if (!latest || createdAt > latest) {
+      latest = createdAt;
+    }
+  }
+  return latest;
+}
+
+/** 事务内建会话行（标题 / 模式归一；模型继承与库 createSessionRow 同源） */
 async function createImportedSession(
   tx: ImportClient["session"],
   input: {
@@ -302,6 +321,7 @@ async function createImportedSession(
     value: TranscriptImport;
     assistantId: number | null;
   },
+  lastMessageAt: Date | undefined,
 ): Promise<{ id: number }> {
   const { userId, workspaceId, value, assistantId } = input;
   return tx.create({
@@ -310,6 +330,8 @@ async function createImportedSession(
       userId,
       title: importTitle(value.title),
       mode: importMode(value.mode),
+      currentModelId: await inheritedModelId(prisma, workspaceId, userId),
+      ...(lastMessageAt ? { lastMessageAt } : {}),
       ...(assistantId !== null ? { assistantId } : {}),
     },
   });
@@ -320,8 +342,11 @@ async function importMessages(
   tx: ImportClient["message"],
   sessionId: number,
   messages: ImportedMessage[],
+  keepAssistant: boolean,
 ): Promise<number[]> {
-  const data = messages.map((message) => messageDataOf(sessionId, message));
+  const data = messages.map((message) =>
+    messageDataOf(sessionId, message, keepAssistant),
+  );
   const created = await tx.createMany({ data });
   const rows = await tx.findMany({
     where: { sessionId },
@@ -362,11 +387,14 @@ async function importTransaction(
     assistantId: number | null;
   },
 ): Promise<SessionRow | null> {
-  const session = await createImportedSession(tx.session, input);
+  const lastMessageAt = latestCreatedAtOf(input.value.messages);
+  const session = await createImportedSession(tx.session, input, lastMessageAt);
+  const keep = input.value.assistantId === null || input.assistantId !== null;
   const newIds = await importMessages(
     tx.message,
     session.id,
     input.value.messages,
+    keep,
   );
   await tx.session.update({
     where: { id: session.id },
@@ -375,27 +403,13 @@ async function importTransaction(
   return tx.session.findUnique({ where: { id: session.id } });
 }
 
-async function ownedAssistantId(
-  userId: number,
-  assistantId: number | null,
-): Promise<number | null> {
-  if (assistantId === null) {
-    return null;
-  }
-  const row = await prisma.assistant.findFirst({
-    where: { id: assistantId, userId },
-    select: { id: true },
-  });
-  return row?.id ?? null;
-}
-
 /** 助手归属校验 + 事务内活链重建（新会话行回读；事务内失败上抛） */
 async function importedSessionRow(
   userId: number,
   workspaceId: number,
   value: TranscriptImport,
 ): Promise<SessionRow | null> {
-  const assistantId = await ownedAssistantId(userId, value.assistantId);
+  const assistantId = await ownedAssistantId(prisma, value.assistantId, userId);
   return prisma.$transaction((tx) =>
     importTransaction(tx as unknown as ImportClient, {
       userId,
@@ -430,6 +444,20 @@ function subagentEventRecord(event: SubagentEventInput) {
   };
 }
 
+/** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl（按码点截断防切断代理对） */
+export function safeExportName(title: string, sessionId: number): string {
+  const safe = Array.from(
+    title
+      // eslint-disable-next-line no-control-regex -- \u0000-\u001f 有意：文件名清控制字符（media-export 同款）
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_")
+      .replace(/\s+/g, " ")
+      .trim(),
+  )
+    .slice(0, 60)
+    .join("");
+  return `${safe || "session"}-${sessionId}.jsonl`;
+}
+
 export class SessionTranscriptService {
   private readonly deps: SessionTranscriptDeps;
   private projector: SessionTranscriptProjector | null = null;
@@ -455,6 +483,15 @@ export class SessionTranscriptService {
     return this.projector;
   }
 
+  /** 告警兜底：宿主 logger 自身抛错不得外溢（core 投影器同款） */
+  private safeWarn(message: string, error: unknown): void {
+    try {
+      this.deps.warn?.(message, error);
+    } catch {
+      // logger 抛错不影响「永不拒绝」
+    }
+  }
+
   /** 统一兜底：开关关或任何异常 → 返回 fallback（记录面永不阻塞主链路） */
   private async guard<T>(
     fallback: T,
@@ -466,7 +503,7 @@ export class SessionTranscriptService {
       }
       return await task(this.projectorOf());
     } catch (error) {
-      this.deps.warn?.("[transcript] 桌面门面失败", error);
+      this.safeWarn("[transcript] 桌面门面失败", error);
       return fallback;
     }
   }
@@ -528,18 +565,29 @@ export class SessionTranscriptService {
     );
   }
 
-  /** 删会话即删文件：不受开关约束（关闭只停写入，不保留已删会话的记录） */
+  /** 删会话即删文件：清理非写入，不受开关约束（替身库缺委托即缺席短路） */
   async remove(sessionIds: readonly number[]): Promise<void> {
+    if (!hasTranscriptDelegates(prisma)) {
+      return;
+    }
     try {
       await this.projectorOf().remove(sessionIds);
     } catch (error) {
-      this.deps.warn?.("[transcript] 记录文件删除失败", error);
+      this.safeWarn("[transcript] 记录文件删除失败", error);
     }
   }
 
-  /** 启动清扫：删库里已无的会话文件（开关关闭时不动既有文件） */
-  sweepOrphans(): Promise<number> {
-    return this.guard(0, (projector) => projector.sweepOrphans());
+  /** 启动清扫：删库里已无的会话文件——清理非写入，不受开关约束（同 remove） */
+  async sweepOrphans(): Promise<number> {
+    if (!hasTranscriptDelegates(prisma)) {
+      return 0;
+    }
+    try {
+      return await this.projectorOf().sweepOrphans();
+    } catch (error) {
+      this.safeWarn("[transcript] 孤儿清扫失败", error);
+      return 0;
+    }
   }
 
   /** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl（await 同步——与库一致） */
@@ -558,16 +606,29 @@ export class SessionTranscriptService {
     }
   }
 
-  /** 导出：await 同步后复制到用户选定的路径 */
+  /** 导出：await 同步后原子复制到用户选定的路径（临时文件 + rename） */
   async exportToFile(
     sessionId: number,
     userId: number,
     targetPath: string,
   ): Promise<void> {
     const { file } = await this.pathForUser(sessionId, userId);
-    await fs.copyFile(file, targetPath).catch(() => {
-      throw new Error("TRANSCRIPT_EXPORT_FAILED");
-    });
+    await this.copyAtomically(file, targetPath);
+  }
+
+  /** 原子导出：同目录临时文件 + rename；失败清理临时文件并抛错误码 */
+  private async copyAtomically(
+    file: string,
+    targetPath: string,
+  ): Promise<void> {
+    const temp = `${targetPath}.${process.pid}.tmp`;
+    try {
+      await fs.copyFile(file, temp);
+      await fs.rename(temp, targetPath);
+    } catch (error) {
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+      throw this.exportFailed(error);
+    }
   }
 
   /** 用户显式动作的共用前置：开关开 + 会话归属 + 同步成功 → 文件路径与标题 */
@@ -578,18 +639,66 @@ export class SessionTranscriptService {
     if (!(await this.deps.isEnabled().catch(() => false))) {
       throw new Error("TRANSCRIPT_DISABLED");
     }
-    const owned = await prisma.session.findFirst({
-      where: { id: sessionId, userId },
-      select: { id: true, title: true },
-    });
+    const title = await this.ownedSessionTitle(sessionId, userId);
+    return { file: await this.syncedPathOf(sessionId), title };
+  }
+
+  /** 会话归属查询：不在 / 他人会话 → SESSION_NOT_FOUND；库异常 → 映射错误码 */
+  private async ownedSessionTitle(
+    sessionId: number,
+    userId: number,
+  ): Promise<string> {
+    let owned: { title: string } | null;
+    try {
+      owned = await prisma.session.findFirst({
+        where: { id: sessionId, userId },
+        select: { id: true, title: true },
+      });
+    } catch (error) {
+      throw this.unavailable(error);
+    }
     if (!owned) {
       throw new Error("SESSION_NOT_FOUND");
     }
-    const file = await this.projectorOf().sync(sessionId);
+    return owned.title;
+  }
+
+  /** 同步并取路径：目录解析 / 同步异常 → 映射错误码；同步不可用同报错 */
+  private async syncedPathOf(sessionId: number): Promise<string> {
+    let file: string | null;
+    try {
+      file = await this.projectorOf().sync(sessionId);
+    } catch (error) {
+      throw this.unavailable(error);
+    }
     if (!file) {
       throw new Error("TRANSCRIPT_UNAVAILABLE");
     }
-    return { file, title: owned.title };
+    return file;
+  }
+
+  /** 显示 / 导出路径的统一错误码：先告警原始错误再抛（排障留痕） */
+  private unavailable(error: unknown): Error {
+    this.safeWarn("[transcript] 显示/导出前置失败", error);
+    return new Error("TRANSCRIPT_UNAVAILABLE");
+  }
+
+  /** 导出失败的统一错误码：先告警原始错误再抛（排障留痕） */
+  private exportFailed(error: unknown): Error {
+    this.safeWarn("[transcript] 记录文件导出失败", error);
+    return new Error("TRANSCRIPT_EXPORT_FAILED");
+  }
+
+  /** 导入路径统一错误码：已是 TRANSCRIPT_IMPORT_* 码原样上抛；其余先告警再映射 */
+  private importFailed(error: unknown): Error {
+    if (
+      error instanceof Error &&
+      error.message.startsWith("TRANSCRIPT_IMPORT_")
+    ) {
+      return error;
+    }
+    this.safeWarn("[transcript] 会话记录导入失败", error);
+    return new Error("TRANSCRIPT_IMPORT_FAILED");
   }
 
   /** 导入：校验 → 活链重建为当前用户指定空间下的新会话 → 新会话生成自己的记录 */
@@ -598,8 +707,8 @@ export class SessionTranscriptService {
     workspaceId: number,
     filePath: string,
   ): Promise<SessionRecord> {
-    const text = await fs.readFile(filePath, "utf8").catch(() => {
-      throw new Error("TRANSCRIPT_IMPORT_FAILED");
+    const text = await fs.readFile(filePath, "utf8").catch((error: unknown) => {
+      throw this.importFailed(error);
     });
     const parsed = parseTranscriptImport(text);
     if (!parsed.ok) {
@@ -608,19 +717,34 @@ export class SessionTranscriptService {
     return this.persistImport(userId, workspaceId, parsed.value);
   }
 
+  /** 导入目标工作空间归属：校验不过 → WORKSPACE_NOT_FOUND；查询异常 → 映射 */
+  private async ownedImportWorkspace(
+    userId: number,
+    workspaceId: number,
+  ): Promise<void> {
+    let owned: number | null;
+    try {
+      owned = await ownedWorkspaceId(prisma, workspaceId, userId);
+    } catch (error) {
+      throw this.importFailed(error);
+    }
+    if (owned === null) {
+      throw new Error("WORKSPACE_NOT_FOUND");
+    }
+  }
+
   private async persistImport(
     userId: number,
     workspaceId: number,
     value: TranscriptImport,
   ): Promise<SessionRecord> {
-    const owned = await prisma.workspace.findFirst({
-      where: { id: workspaceId, userId },
-      select: { id: true },
-    });
-    if (!owned) {
-      throw new Error("TRANSCRIPT_IMPORT_FAILED");
+    await this.ownedImportWorkspace(userId, workspaceId);
+    let row: SessionRow | null;
+    try {
+      row = await importedSessionRow(userId, workspaceId, value);
+    } catch (error) {
+      throw this.importFailed(error);
     }
-    const row = await importedSessionRow(userId, workspaceId, value);
     if (!row) {
       throw new Error("TRANSCRIPT_IMPORT_FAILED");
     }

@@ -301,6 +301,7 @@ describe("SessionRepository v5 扩展", () => {
     });
     expect(prismaStub.workspace.findFirst).toHaveBeenNthCalledWith(2, {
       where: { id: 30, userId: UID },
+      select: { id: true },
     });
     expect(prismaStub.session.create).toHaveBeenCalledWith(
       expect.objectContaining({

@@ -17,6 +17,7 @@ import {
   type HandoverModelTextFn,
 } from "./handover-summary";
 import type { SessionRow } from "./session.repo";
+import { DEFAULT_SESSION_TITLE } from "./session-record";
 import type {
   ChatStreamChunk,
   PolishStyle,
@@ -113,7 +114,10 @@ export async function generateChatTitle(
     // P0 的 autotitleIfDefault 在流式开始前已把默认标题改写为首条消息前 20 字，
     // 故两个哨兵态（默认标题 / autotitle 截断态）都视为未命名；手动改名两者皆不匹配 → 保护
     const firstUserTitle = truncate(visible[0].blocks).slice(0, 20);
-    if (session.title !== "新会话" && session.title !== firstUserTitle) {
+    if (
+      session.title !== DEFAULT_SESSION_TITLE &&
+      session.title !== firstUserTitle
+    ) {
       return;
     }
     const title = (

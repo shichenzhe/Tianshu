@@ -37,6 +37,14 @@ import { deleteChatThreadsBySession } from "../orchestration/checkpoint-store";
 import { uitestHost } from "../uitest/uitest-ipc";
 import { emitWorkspaceChanged } from "./workspace-change-bus";
 import { emitSessionChanged } from "./session-change-bus";
+import {
+  DEFAULT_SESSION_TITLE,
+  inheritedModelId,
+  ownedAssistantId,
+  ownedWorkspaceId,
+  toSessionRecord,
+  type SessionRow,
+} from "./session-record";
 import type { ArtifactListItem } from "../../../../src-react/domains/ai/api/artifact.api";
 import { classifyFileType } from "../library/library.utils";
 import { PROJECT_NOT_FOUND } from "../../project/project.entity";
@@ -56,9 +64,8 @@ import type {
 type WorkspaceRow = NonNullable<
   Awaited<ReturnType<typeof prisma.workspace.findFirst>>
 >;
-export type SessionRow = NonNullable<
-  Awaited<ReturnType<typeof prisma.session.findFirst>>
->;
+// 会话行形状单份在 session-record（TR-T6 fix）：此处转导出保持既有导入方可用
+export type { SessionRow } from "./session-record";
 type MessageRow = NonNullable<
   Awaited<ReturnType<typeof prisma.message.findFirst>>
 >;
@@ -124,23 +131,7 @@ export class SessionRepository {
   }
 
   private toSession(row: SessionRow, automationRunId?: number): SessionRecord {
-    return {
-      ...row,
-      assistantId: row.assistantId ?? undefined,
-      currentModelId: row.currentModelId ?? undefined,
-      automationTaskId: row.automationTaskId ?? null,
-      runGraphId: row.runGraphId ?? null,
-      automationRunId,
-      // 应用绑定（切片 C）：null 归一 undefined（普通会话）
-      appId: row.appId ?? undefined,
-      // P3：DB null（agent 缺省不落盘）归一为显式 "agent"
-      mode: (row.mode as SessionMode | null) ?? "agent",
-      lastMessageAt: row.lastMessageAt?.toISOString() ?? undefined,
-      pinnedAt: row.pinnedAt?.toISOString() ?? undefined,
-      archivedAt: row.archivedAt?.toISOString() ?? undefined,
-      createdAt: row.createdAt.toISOString(),
-      updatedAt: row.updatedAt.toISOString(),
-    };
+    return toSessionRecord(row, automationRunId);
   }
 
   /** 批量预取 session→run 映射，toSession 保持同步且列表无逐行反查。 */
@@ -307,8 +298,7 @@ export class SessionRepository {
 
   /** 校验工作空间归当前用户（不存在与他人所有同报错，不泄露存在性） */
   async assertWorkspaceOwned(id: number, userId: number): Promise<void> {
-    const row = await prisma.workspace.findFirst({ where: { id, userId } });
-    if (!row) {
+    if ((await ownedWorkspaceId(prisma, id, userId)) === null) {
       throw new Error("WORKSPACE_NOT_FOUND");
     }
   }
@@ -355,10 +345,7 @@ export class SessionRepository {
     assistantId: number,
     userId: number,
   ): Promise<void> {
-    const row = await prisma.assistant.findFirst({
-      where: { id: assistantId, userId },
-    });
-    if (!row) {
+    if ((await ownedAssistantId(prisma, assistantId, userId)) === null) {
       throw new Error("ASSISTANT_NOT_FOUND");
     }
   }
@@ -618,11 +605,6 @@ export class SessionRepository {
     workspaceId: number,
     userId: number,
   ): Promise<SessionRow> {
-    const latest = await prisma.session.findFirst({
-      where: { workspaceId, currentModelId: { not: null }, userId },
-      orderBy: [{ lastMessageAt: "desc" }, { updatedAt: "desc" }],
-      select: { currentModelId: true },
-    });
     return prisma.session.create({
       data: {
         workspaceId,
@@ -632,8 +614,8 @@ export class SessionRepository {
         runGraphId: p.runGraphId ?? null,
         assistantId: p.assistantId,
         scenario: p.scenario ?? null,
-        currentModelId: latest?.currentModelId ?? undefined,
-        title: p.title ?? "新会话",
+        currentModelId: await inheritedModelId(prisma, workspaceId, userId),
+        title: p.title ?? DEFAULT_SESSION_TITLE,
         userId,
       },
     });
@@ -1535,7 +1517,7 @@ export class SessionRepository {
     userId: number,
   ): Promise<void> {
     const session = await this.getSession(sessionId);
-    if (session && session.title === "新会话") {
+    if (session && session.title === DEFAULT_SESSION_TITLE) {
       await this.renameSession(sessionId, content.slice(0, 20), userId);
     }
   }

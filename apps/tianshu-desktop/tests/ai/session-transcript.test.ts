@@ -52,7 +52,7 @@ vi.mock("../../electron/commons/prisma-client", () => ({
   default: prismaStub,
 }));
 
-import { shell } from "electron";
+import { app, shell } from "electron";
 import {
   encodeRecord,
   parseTranscriptText,
@@ -154,6 +154,39 @@ const types = (sessionId = 12) =>
     (record) => record.type,
   );
 
+/** 导入事务替身：消息新 id 升序映射 + 完整会话行回读；created 收集写入数据 */
+function importTxOf(
+  id: number,
+  ids: number[],
+  created: Array<Record<string, unknown>>,
+) {
+  const row = {
+    id,
+    workspaceId: 3,
+    assistantId: null,
+    currentModelId: null,
+    title: "导入标题",
+    mode: "ask",
+    createdAt: new Date(TS),
+    updatedAt: new Date(TS),
+  };
+  const tx = {
+    session: {
+      create: vi.fn(async () => row),
+      update: vi.fn(async () => ({})),
+      findUnique: vi.fn(async () => row),
+    },
+    message: {
+      createMany: vi.fn(async ({ data }) => {
+        created.push(...data);
+        return { count: data.length };
+      }),
+      findMany: vi.fn(async () => ids.map((newId) => ({ id: newId }))),
+    },
+  };
+  return { row, tx };
+}
+
 describe("SessionTranscriptService 门面", () => {
   it("开关关闭：全部入口返回空且目录解析器零调用（惰性）", async () => {
     const dirOf = vi.fn(() => dir);
@@ -225,6 +258,28 @@ describe("SessionTranscriptService 门面", () => {
     const service = makeService({ db });
     await expect(service.sync(12)).resolves.toBeNull();
     await expect(service.touch(12)).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("库失败：remove / sweepOrphans / recordTruncate / turnInterrupted / 回合钩子均不拒绝", async () => {
+    const { db } = makeDb();
+    (db.session.findUnique as Mock).mockRejectedValue(new Error("boom"));
+    (db.session.findMany as Mock).mockRejectedValue(new Error("boom"));
+    const service = makeService({ db });
+    const hooks = service.turnHooks();
+    await hooks.turnStart(12, { turnKey: "t", kind: "send", resumed: false });
+    await expect(
+      service.turnInterrupted(12, "库失败"),
+    ).resolves.toBeUndefined();
+    await expect(service.remove([12])).resolves.toBeUndefined();
+    await expect(service.sweepOrphans()).resolves.toBe(0);
+    await expect(
+      service.recordTruncate(12, {
+        reason: "regenerate",
+        keepUpToMessageId: null,
+        deletedMessageIds: [1],
+      }),
+    ).resolves.toBeUndefined();
     expect(warn).toHaveBeenCalled();
   });
 });
@@ -369,7 +424,13 @@ describe("importFromFile", () => {
     prismaStub.assistant.findFirst.mockResolvedValue(null);
     const result = await makeService().importFromFile(1, 3, file);
     expect(tx.session.create).toHaveBeenCalledWith({
-      data: { workspaceId: 3, userId: 1, title: "导入标题", mode: "ask" },
+      data: {
+        workspaceId: 3,
+        userId: 1,
+        title: "导入标题",
+        mode: "ask",
+        lastMessageAt: new Date("2026-11-30T00:00:00.000Z"),
+      },
     });
     expect(created.map((item) => item.role)).toEqual(["user", "assistant"]);
     expect((created[0].createdAt as Date).toISOString()).toBe(
@@ -381,6 +442,147 @@ describe("importFromFile", () => {
     });
     expect(result.id).toBe(77);
     expect(result.mode).toBe("ask");
+  });
+
+  it("导入事务中途失败 → TRANSCRIPT_IMPORT_FAILED 且不留半截会话（先告警）", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, source);
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockResolvedValue(null);
+    const tx = {
+      session: {
+        create: vi.fn(async () => ({ id: 80 })),
+        update: vi.fn(async () => ({})),
+        findUnique: vi.fn(async () => null),
+      },
+      message: {
+        createMany: vi.fn(async () => {
+          throw new Error("tx boom");
+        }),
+        findMany: vi.fn(async () => []),
+      },
+    };
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
+      "TRANSCRIPT_IMPORT_FAILED",
+    );
+    expect(tx.session.update).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("压缩点不在活链内 → 压缩态丢弃（summary 与 compactedUpToId 均为 null）", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(
+      file,
+      [
+        encodeRecord(meta()),
+        encodeRecord(message(1, "user")),
+        encodeRecord({ ...boundary(), compactedUpToId: 99 }),
+      ].join(""),
+    );
+    const created: Array<Record<string, unknown>> = [];
+    const { tx } = importTxOf(77, [901], created);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockResolvedValue(null);
+    await makeService().importFromFile(1, 3, file);
+    expect(tx.session.update).toHaveBeenCalledWith({
+      where: { id: 77 },
+      data: { summary: null, compactedUpToId: null },
+    });
+  });
+
+  it("导入回填：lastMessageAt 取最晚 createdAt、currentModelId 继承；会话助手归属不过 → 消息级 assistantId 不写入", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    const withAssistant = (messageId: number, role: "user" | "assistant") => ({
+      ...message(messageId, role),
+      assistantId: 5,
+    });
+    writeFileSync(
+      file,
+      [
+        encodeRecord(meta()),
+        encodeRecord(withAssistant(1, "user")),
+        encodeRecord(withAssistant(2, "assistant")),
+      ].join(""),
+    );
+    const created: Array<Record<string, unknown>> = [];
+    const { tx } = importTxOf(78, [911, 912], created);
+    prismaStub.$transaction.mockImplementation(
+      async (run: (client: typeof tx) => Promise<unknown>) => run(tx),
+    );
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.assistant.findFirst.mockResolvedValue(null);
+    prismaStub.session.findFirst.mockResolvedValue({ currentModelId: 42 });
+    await makeService().importFromFile(1, 3, file);
+    expect(tx.session.create).toHaveBeenCalledWith({
+      data: {
+        workspaceId: 3,
+        userId: 1,
+        title: "导入标题",
+        mode: "ask",
+        currentModelId: 42,
+        lastMessageAt: new Date("2026-11-30T00:00:00.000Z"),
+      },
+    });
+    expect(created.every((item) => item.assistantId === undefined)).toBe(true);
+  });
+
+  it("导入路径异常映射：归属查询 / 事务抛错 → TRANSCRIPT_IMPORT_FAILED 且先告警", async () => {
+    const file = path.join(dir, "..", "in.jsonl");
+    writeFileSync(file, source);
+    prismaStub.workspace.findFirst.mockRejectedValue(new Error("db down"));
+    await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
+      "TRANSCRIPT_IMPORT_FAILED",
+    );
+    expect(warn).toHaveBeenCalled();
+    warn.mockClear();
+    prismaStub.workspace.findFirst.mockResolvedValue({ id: 3 });
+    prismaStub.$transaction.mockRejectedValue(new Error("tx down"));
+    await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
+      "TRANSCRIPT_IMPORT_FAILED",
+    );
+    expect(warn).toHaveBeenCalled();
+  });
+});
+
+describe("显式动作异常映射与导出细节", () => {
+  it("pathForUser 库查询抛错 → TRANSCRIPT_UNAVAILABLE 且先告警", async () => {
+    prismaStub.session.findFirst.mockRejectedValue(new Error("db down"));
+    await expect(makeService().reveal(12, 1)).rejects.toThrow(
+      "TRANSCRIPT_UNAVAILABLE",
+    );
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it("同步不可用 → TRANSCRIPT_UNAVAILABLE；复制失败 → TRANSCRIPT_EXPORT_FAILED 且先告警、不留临时文件", async () => {
+    prismaStub.session.findFirst.mockResolvedValue({ id: 12, title: "标题" });
+    const broken = makeDb();
+    (broken.db.session.findUnique as Mock).mockRejectedValue(new Error("boom"));
+    await expect(makeService({ db: broken.db }).reveal(12, 1)).rejects.toThrow(
+      "TRANSCRIPT_UNAVAILABLE",
+    );
+    warn.mockClear();
+    const target = path.join(dir, "no-such-dir", "out.jsonl");
+    await expect(makeService().exportToFile(12, 1, target)).rejects.toThrow(
+      "TRANSCRIPT_EXPORT_FAILED",
+    );
+    expect(warn).toHaveBeenCalled();
+    expect(existsSync(target)).toBe(false);
+  });
+
+  it("safeExportName：按码点截断 60，代理对不被切断", () => {
+    const body = safeExportName("😀".repeat(61), 9).slice(
+      0,
+      -"-9.jsonl".length,
+    );
+    expect(Array.from(body)).toHaveLength(60);
+    expect(body).toHaveLength(120);
+    expect(body.codePointAt(body.length - 2)).toBe(0x1f600);
   });
 });
 
@@ -401,5 +603,44 @@ describe("开关读值缓存（替身库兼容）", () => {
     ]);
     invalidateTranscriptEnabled();
     expect(await sessionTranscripts().sync(12)).toBeNull();
+  });
+
+  it("开关 关 → 开：失效缓存后下一调用读到新值（文件恢复写入）", async () => {
+    prismaStub.session.findUnique.mockResolvedValue(sessionRow());
+    prismaStub.message.findMany.mockResolvedValue([]);
+    // 沿用上一用例留下的关态
+    expect(await sessionTranscripts().sync(12)).toBeNull();
+    prismaStub.option.findMany.mockResolvedValue([]);
+    invalidateTranscriptEnabled();
+    expect(await sessionTranscripts().sync(12)).toMatch(
+      /transcripts[/\\]12\.jsonl$/,
+    );
+  });
+
+  it("能力探测否定（集成）：缺 session.findMany → 全入口 no-op 且不构造投影器；否定被缓存", async () => {
+    invalidateTranscriptEnabled();
+    const delegate = prismaStub.session as Record<string, unknown>;
+    const findMany = delegate.findMany;
+    delete delegate.findMany;
+    const getVersion = vi.spyOn(app, "getVersion");
+    try {
+      await sessionTranscripts().touch(12);
+      await sessionTranscripts().turnHooks().turnStart(12, {
+        turnKey: "t",
+        kind: "send",
+        resumed: false,
+      });
+      await sessionTranscripts().remove([12]);
+      await expect(sessionTranscripts().sweepOrphans()).resolves.toBe(0);
+      expect(getVersion).not.toHaveBeenCalled();
+      // 否定结果被缓存：恢复委托后仍关闭，且未发起 option 读
+      delegate.findMany = findMany;
+      expect(await sessionTranscripts().sync(12)).toBeNull();
+      expect(prismaStub.option.findMany).not.toHaveBeenCalled();
+    } finally {
+      delegate.findMany = findMany;
+      getVersion.mockRestore();
+      invalidateTranscriptEnabled();
+    }
   });
 });

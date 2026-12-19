@@ -3,9 +3,11 @@
  * 复制用例对话框 DuplicateCaseDialog（DR 批1 Task 12，规格 2026-12-19 DR24、
  * DR26）：
  * - 名称缺省「原名 (副本)」，目录缺省源用例的目录；确认后调
- *   caseDuplicate(id, { name })——目录没改就不传 folderId 键，主进程照抄源
- *   目录——并出成功提示、失效 ["uitest","cases"]、关闭
- * - 目录三态：没改不传键；改选「未分组」传 null；改选目录传数字
+ *   caseDuplicate(id, { name, folderId }) 并出成功提示、失效
+ *   ["uitest","cases"]、关闭
+ * - 目录载荷按「有没有改动」分支：没改——源在某个目录就传那个目录，源在
+ *   「未分组」就不传键（主进程照抄）；改选了——选「未分组」传 null、选目录
+ *   传数字
  * - 源用例下拉列出全部行（含团队只读行）；团队只读行也能复制
  * - 换源用例：名称还是上一个源的默认名（或为空）就换成新源的默认名，用户
  *   手改过的不动；目录一律换成新源的目录
@@ -248,10 +250,11 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
     ).toBe("登录冒烟 (副本)");
     await folderShows("支付");
     fireEvent.click(screen.getByRole("button", { name: "确定" }));
-    // 目录没改：不传 folderId 键，主进程照抄源目录（裁定 N8）——所以载荷只有 name
+    // 目录没改、源在「支付」（id=4）：载荷带源目录
     await waitFor(() =>
       expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(1, {
         name: "登录冒烟 (副本)",
+        folderId: 4,
       }),
     );
     expect(toast.success).toHaveBeenCalledWith("用例已复制");
@@ -288,7 +291,7 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
 
   // —— 以下是对上面两条的补充：目录三态、换源、没有源、提交门控 ——
 
-  it("目录三态——源在「支付」：没改不传键；改选「结算」传目录 id；改选「未分组」传 null", async () => {
+  it("目录载荷——源在「支付」：没改传源目录；改选「结算」传目录 id；改选「未分组」传 null", async () => {
     vi.mocked(UitestApi.caseDuplicate).mockResolvedValue(createdRow());
     renderDialog({ folders: [PAY, SETTLE] });
     await folderShows("支付");
@@ -296,6 +299,7 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
     await waitFor(() =>
       expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(1, {
         name: "登录冒烟 (副本)",
+        folderId: 4,
       }),
     );
 
@@ -375,10 +379,43 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
     expect(confirmButton().disabled).toBe(false);
   });
 
-  it("换源用例后提交：复制的是新源（id 跟着换）", async () => {
+  it("换源用例后提交：复制的是新源（id 跟着换），载荷的目录是新源的目录", async () => {
     vi.mocked(UitestApi.caseDuplicate).mockResolvedValue(createdRow());
     renderDialog({ folders: [PAY] });
     await selectOption(screen.getByLabelText("源用例"), "团队用例");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(2, {
+        name: "团队用例 (副本)",
+      }),
+    );
+
+    // 从在「支付」的源换到在「结算」的源：载荷带的是新源的目录 5
+    const settle = caseRow({ id: 3, name: "结算冒烟", folderId: 5 });
+    renderDialog({
+      cases: [privateRow(), teamRow(), settle],
+      folders: [PAY, SETTLE],
+    });
+    await folderShows("支付");
+    await selectOption(screen.getByLabelText("源用例"), "结算冒烟");
+    await folderShows("结算");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(3, {
+        name: "结算冒烟 (副本)",
+        folderId: 5,
+      }),
+    );
+  });
+
+  it("改选目录后又换源用例：目录回到新源的目录，载荷按新源算", async () => {
+    vi.mocked(UitestApi.caseDuplicate).mockResolvedValue(createdRow());
+    renderDialog({ folders: [PAY, SETTLE] });
+    await folderShows("支付");
+    await selectOption(folderTrigger(), "结算");
+    // 换到在「未分组」的源：目录跟着回到「未分组」——等于新源的目录，不传键
+    await selectOption(screen.getByLabelText("源用例"), "团队用例");
+    await folderShows("未分组");
     fireEvent.click(confirmButton());
     await waitFor(() =>
       expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(2, {
@@ -431,6 +468,7 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
     await waitFor(() =>
       expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(1, {
         name: "支付副本",
+        folderId: 4,
       }),
     );
   });

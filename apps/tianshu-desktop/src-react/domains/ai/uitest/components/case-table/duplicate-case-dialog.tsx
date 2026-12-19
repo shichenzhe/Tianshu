@@ -9,9 +9,9 @@
  *   最前，选中的那一项不丢。
  * - 名称初值「原名 (副本)」，可改。换源用例时：名称还是上一个源的默认名
  *   （或为空）就换成新源的默认名，用户手改过的不动；目录一律换成新源的目录。
- * - 目录初值取源用例的目录。folderId 三态：下拉的值仍等于源用例的目录就不
- *   传键，主进程照抄源目录（这期间源目录被删也不报错）；改选「未分组」传
- *   null；改选目录传数字。
+ * - 目录初值取源用例的目录。folderId 按「有没有改动」分支：改选了传新值
+ *   （「未分组」是 null，目录是数字）；没改时源在某个目录就传那个目录（主
+ *   进程会校验目录归属，比照抄略严），源在「未分组」就不传键（主进程照抄）。
  * - 提交成功：成功提示 → 失效 ["uitest","cases"] → 关对话框，留在列表页
  *   （副本就在列表里）。失败在对话框内统一 toast.error(mapIpcError(e)) 且
  *   不关；提交进行中两个按钮都禁用，防重复提交、防提交到一半关掉。
@@ -106,13 +106,17 @@ function defaultName(t: TFunction, row: UitestCaseRow | null): string {
     : t("uitest:duplicate.defaultName", { name: row.name });
 }
 
-/** 复制时传给通道的目录键：下拉的值仍等于源用例的目录就不传键（主进程照抄
- *  源目录）；用户改选了才传——「未分组」是 null，目录是数字 */
+/** 复制时传给通道的目录键，按「目录有没有改动」分支：
+ *  - 改选了：传新值——「未分组」是 null，目录是数字；
+ *  - 没改：源在某个目录就传那个目录（主进程会校验目录归属，比「不传 = 照抄」
+ *    略严一点）；源在「未分组」就不传键，主进程照抄——不传与 null 在这里
+ *    落点相同（都是未分组），不必多发一个键 */
 function folderInput(
   current: number | null,
   source: UitestCaseRow,
 ): { folderId?: number | null } {
-  return current === source.folderId ? {} : { folderId: current };
+  if (current !== source.folderId) return { folderId: current };
+  return source.folderId === null ? {} : { folderId: source.folderId };
 }
 
 interface DuplicateCaseFormProps {

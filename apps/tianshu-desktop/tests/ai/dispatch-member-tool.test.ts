@@ -336,3 +336,68 @@ describe("withMemberReportBlocks（成员产出落块）", () => {
     expect(blocks).not.toBe(input);
   });
 });
+
+describe("onMemberDone 收敛事件（TR 批 transcript subagent 行）", () => {
+  it("成功：status=done 带 report 与用量；round 成败皆计且与 onMemberCall 独立", async () => {
+    const onMemberDone = vi.fn();
+    const tool = makeDispatchMemberTool({
+      members,
+      runMember: vi.fn(async () => ({
+        report: "结论",
+        inputTokens: 3,
+        outputTokens: 4,
+      })),
+      onMemberDone,
+    });
+    await tool.execute(
+      {} as never,
+      { member: "risk-officer", task: "审一下" } as never,
+    );
+    expect(onMemberDone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        memberId: "risk-officer",
+        memberName: "严守仓",
+        task: "审一下",
+        round: 1,
+        status: "done",
+        report: "结论",
+        inputTokens: 3,
+        outputTokens: 4,
+      }),
+    );
+    expect(onMemberDone.mock.calls[0][0].durationMs).toBeGreaterThanOrEqual(0);
+  });
+
+  it("失败：status=error（中止信号在位为 aborted）；成员不存在不上报", async () => {
+    const onMemberDone = vi.fn();
+    const tool = makeDispatchMemberTool({
+      members,
+      runMember: vi.fn(async () => {
+        throw new Error("boom");
+      }),
+      onMemberDone,
+      isAborted: () => false,
+    });
+    await tool.execute(
+      {} as never,
+      { member: "risk-officer", task: "t" } as never,
+    );
+    await tool.execute({} as never, { member: "nope", task: "t" } as never);
+    expect(
+      onMemberDone.mock.calls.map((call) => [call[0].round, call[0].status]),
+    ).toEqual([[1, "error"]]);
+    const aborted = makeDispatchMemberTool({
+      members,
+      runMember: vi.fn(async () => {
+        throw new Error("stopped");
+      }),
+      onMemberDone,
+      isAborted: () => true,
+    });
+    await aborted.execute(
+      {} as never,
+      { member: "risk-officer", task: "t" } as never,
+    );
+    expect(onMemberDone.mock.calls[1][0].status).toBe("aborted");
+  });
+});

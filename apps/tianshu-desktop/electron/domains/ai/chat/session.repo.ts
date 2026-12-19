@@ -45,6 +45,7 @@ import {
   toSessionRecord,
   type SessionRow,
 } from "./session-record";
+import { sessionTranscripts } from "./session-transcript";
 import type { ArtifactListItem } from "../../../../src-react/domains/ai/api/artifact.api";
 import { classifyFileType } from "../library/library.utils";
 import { PROJECT_NOT_FOUND } from "../../project/project.entity";
@@ -452,6 +453,8 @@ export class SessionRepository {
       prisma.session.deleteMany({ where: { workspaceId: id } }),
       prisma.workspace.delete({ where: { id } }),
     ]);
+    // TR：会话记录文件随删（清理非写入，不受开关约束；门面自吞错）
+    void sessionTranscripts().remove(sessionIds);
     // 会话级路径授权随删回收（T28 spec §16 项 1）：行删成功后尽力回收
     // （revoke 内部自吞错），桶键取会话行自带 userId（与授权注册口径一致）
     for (const s of sessions) {
@@ -1252,6 +1255,8 @@ export class SessionRepository {
       prisma.message.deleteMany({ where: { sessionId: id } }),
       prisma.session.delete({ where: { id } }),
     ]);
+    // TR：会话记录文件随删（清理非写入，不受开关约束；门面自吞错）
+    void sessionTranscripts().remove([id]);
     // 会话级路径授权随删回收（T28 spec §16 项 1）：删除成功后尽力回收
     // （主进程内直连，不加通道；revoke 内部自吞错不影响删除结果）
     await revokeSession(id, userId);
@@ -1474,6 +1479,8 @@ export class SessionRepository {
     void this.recordArtifacts(message).catch((e) =>
       Log.warn("产物登记失败", e instanceof Error ? e.message : e),
     );
+    // TR：会话记录投影（fire-and-forget，门面自吞错）——文件已在才追加
+    void sessionTranscripts().touch(p.sessionId);
     return message;
   }
 

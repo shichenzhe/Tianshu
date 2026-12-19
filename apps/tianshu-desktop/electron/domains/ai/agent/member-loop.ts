@@ -43,6 +43,7 @@ import {
   DISPATCH_MEMBER_TOOL_NAME,
   buildMemberPrompt,
   type DispatchMemberCallEvent,
+  type DispatchMemberDoneEvent,
   type DispatchMemberRunResult,
 } from "./dispatch-member-tool";
 import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
@@ -121,6 +122,8 @@ export interface MemberAssembly {
   settleApproval?: (toolCallId: string, approved: boolean) => boolean;
   /** 成员调用埋点（可观测性批，口径不变） */
   onMemberCall?: (event: DispatchMemberCallEvent) => void;
+  /** 成员派发收敛回调（TR 批 transcript subagent 行；成败皆报） */
+  onMemberDone?: (event: DispatchMemberDoneEvent) => void;
 }
 
 /**

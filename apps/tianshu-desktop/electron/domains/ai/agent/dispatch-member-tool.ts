@@ -25,6 +25,7 @@ import {
   recordLlmCall,
   toolError,
   type LlmCallPrismaLike,
+  type ToolErrorResult,
 } from "@tianshu/core";
 import type { TeamMember } from "../chat/expert-team";
 import type { ToolDefinition } from "./file-tools";
@@ -62,6 +63,24 @@ export interface DispatchMemberCallEvent {
   outputTokens?: number;
 }
 
+/**
+ * 成员派发收敛事件（TR 批 transcript subagent 行；HK 批 SubagentStart/Stop
+ * 同源）：成功与失败两路都上报——onMemberCall 仅成功路径且只承载用量埋点
+ */
+export interface DispatchMemberDoneEvent {
+  memberId: string;
+  memberName: string;
+  task: string;
+  /** 当次请求内第几次派发尝试（1 起，成败皆计——与 onMemberCall 的 round 独立） */
+  round: number;
+  status: "done" | "error" | "aborted";
+  /** 成功时的产出原文 */
+  report?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs: number;
+}
+
 /** 工具构造依赖（每请求装配，见文件头注释） */
 export interface DispatchMemberDeps {
   members: TeamMember[];
@@ -70,6 +89,10 @@ export interface DispatchMemberDeps {
   runMember: DispatchMemberRunFn;
   /** 成员调用埋点（可观测性批）：成功调度后上报；缺席不埋（测试） */
   onMemberCall?: (event: DispatchMemberCallEvent) => void;
+  /** 成员派发收敛回调（TR 批 transcript）：成败皆报；缺席不报（测试） */
+  onMemberDone?: (event: DispatchMemberDoneEvent) => void;
+  /** 当次流中止信号在位判定（失败路径区分 aborted / error）；缺席按 error */
+  isAborted?: () => boolean;
 }
 
 const dispatchMemberSchema = z.object({
@@ -163,11 +186,84 @@ export function withMemberReportBlocks(
   return out;
 }
 
+/** 成员不存在文案（附可用 id 清单，不触模型调用） */
+function memberNotFoundOutput(
+  memberId: string,
+  members: TeamMember[],
+): ToolErrorResult {
+  const roster = members.map((m) => m.id).join("、");
+  return toolError(`团队中不存在成员「${memberId}」，可用成员：${roster}`);
+}
+
+/** 收敛事件底稿（TR 批）：成败两路都在 finally 上报，status 按路径改写 */
+function memberDoneDraft(
+  member: TeamMember,
+  args: DispatchMemberArgs,
+  round: number,
+): DispatchMemberDoneEvent {
+  return {
+    memberId: member.id,
+    memberName: member.name,
+    task: args.task,
+    round,
+    status: "error",
+    durationMs: 0,
+  };
+}
+
+/** 成功路径收敛改写（产出原文随报；usage 双值在场才落——不造假） */
+function doneWithReport(
+  done: DispatchMemberDoneEvent,
+  run: DispatchMemberRunResult,
+): DispatchMemberDoneEvent {
+  return {
+    ...done,
+    status: "done",
+    report: run.report,
+    ...(run.inputTokens != null && run.outputTokens != null
+      ? { inputTokens: run.inputTokens, outputTokens: run.outputTokens }
+      : {}),
+  };
+}
+
+/** 成员调用埋点事件（可观测性批口径不变：usage 双值在场才报） */
+function memberCallEvent(
+  member: TeamMember,
+  round: number,
+  startedAt: number,
+  done: DispatchMemberDoneEvent,
+): DispatchMemberCallEvent {
+  return {
+    memberId: member.id,
+    memberName: member.name,
+    round,
+    durationMs: Date.now() - startedAt,
+    ...(done.inputTokens != null && done.outputTokens != null
+      ? { inputTokens: done.inputTokens, outputTokens: done.outputTokens }
+      : {}),
+  };
+}
+
+/** 失败路径收敛改写（中止信号在位为 aborted，缺席按 error） */
+function doneWithFailure(
+  done: DispatchMemberDoneEvent,
+  aborted: boolean,
+): DispatchMemberDoneEvent {
+  return { ...done, status: aborted ? "aborted" : "error" };
+}
+
+/** 成员执行失败文案（结构化工具错误，协议不变） */
+function memberRunError(member: TeamMember, error: unknown): ToolErrorResult {
+  const message = error instanceof Error ? error.message : String(error);
+  return toolError(`成员「${member.name}」执行失败（${message}）`);
+}
+
 export function makeDispatchMemberTool(
   deps: DispatchMemberDeps,
 ): ToolDefinition<DispatchMemberArgs> {
   // 轮次计数（当次请求内）：工具每请求构造，实例闭包即请求级状态
   let memberCallRound = 0;
+  let memberDoneRound = 0;
   return {
     name: DISPATCH_MEMBER_TOOL_NAME,
     description: "调度一名团队成员独立分析并回传结论原文",
@@ -177,32 +273,24 @@ export function makeDispatchMemberTool(
       // 精确匹配成员 id：查不到直接回文案（附可用 id 清单，不触模型调用）
       const member = deps.members.find((m) => m.id === args.member);
       if (!member) {
-        const roster = deps.members.map((m) => m.id).join("、");
-        return toolError(
-          `团队中不存在成员「${args.member}」，可用成员：${roster}`,
-        );
+        return memberNotFoundOutput(args.member, deps.members);
       }
       const startedAt = Date.now();
+      // TR：收敛事件底稿——成败两路都在 finally 上报（status 按路径改写）
+      let done = memberDoneDraft(member, args, (memberDoneRound += 1));
       try {
         // 产出原文直返（协议不变）：截断/汇总由主理人统筹（协作铁律 #2/#3）
-        const { report, inputTokens, outputTokens } = await deps.runMember(
-          member,
-          args.task,
-          args.context,
+        const run = await deps.runMember(member, args.task, args.context);
+        done = doneWithReport(done, run);
+        deps.onMemberCall?.(
+          memberCallEvent(member, (memberCallRound += 1), startedAt, done),
         );
-        deps.onMemberCall?.({
-          memberId: member.id,
-          memberName: member.name,
-          round: (memberCallRound += 1),
-          durationMs: Date.now() - startedAt,
-          ...(inputTokens != null && outputTokens != null
-            ? { inputTokens, outputTokens }
-            : {}),
-        });
-        return report;
+        return run.report;
       } catch (e) {
-        const message = e instanceof Error ? e.message : String(e);
-        return toolError(`成员「${member.name}」执行失败（${message}）`);
+        done = doneWithFailure(done, deps.isAborted?.() === true);
+        return memberRunError(member, e);
+      } finally {
+        deps.onMemberDone?.({ ...done, durationMs: Date.now() - startedAt });
       }
     },
   };

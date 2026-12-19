@@ -106,6 +106,7 @@ import {
 } from "./domains/ai/uitest/uitest-ipc";
 import { sweepStaleTempStorageStates } from "./domains/ai/uitest/uitest-storage-state";
 import UitestRepo from "./domains/ai/uitest/uitest.repo";
+import { sessionTranscripts } from "./domains/ai/chat/session-transcript";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -166,6 +167,16 @@ export default class Application {
         }
       })
       .catch((e) => Log.error("traces 清扫失败", e));
+    // TR：会话记录孤儿清扫（库里已无的会话文件；清理非写入，不受开关约束，
+    // 任何失败只告警不外抛——与删除面同类）
+    void sessionTranscripts()
+      .sweepOrphans()
+      .then((count) => {
+        if (count > 0) {
+          Log.info(`transcripts 启动清扫：${count} 个孤儿记录文件已删除`);
+        }
+      })
+      .catch((e) => Log.error("transcripts 清扫失败", e));
     await this.registerServices();
     // 审批挂起重启恢复（A1 批 Task 5）：扫未决行重建内存表——恢复行无活流
     // 等待者，待审卡经 chat:status 透出，决议以新输入续跑（消息级重建）

@@ -22,6 +22,7 @@ import {
 import {
   DISPATCH_MEMBER_TOOL_NAME,
   makeMemberCallRecorder,
+  type DispatchMemberDoneEvent,
 } from "../agent/dispatch-member-tool";
 import type { AgentStreamOptions } from "../agent/tool-gate";
 import {
@@ -35,6 +36,7 @@ import { withTimeBlock } from "./time-context";
 import { mergeExpertSkills, parseJsonStringArray } from "./expert-catalog";
 import { buildTeamLeadSystem, parseTeamMembers } from "./expert-team";
 import { openProviderSecrets } from "../provider/provider-runtime";
+import { sessionTranscripts } from "./session-transcript";
 
 /** 助手行类型（原 chat.service 模块级定义随迁） */
 type AssistantRow = NonNullable<
@@ -422,6 +424,9 @@ export async function assembleChatContext(
               sessionId,
               modelId,
             }),
+            // TR：成员派发收敛 → transcript subagent 行（门面自吞错）
+            onMemberDone: (event: DispatchMemberDoneEvent) =>
+              void sessionTranscripts().recordSubagentEvent(sessionId, event),
           }
         : null,
     baseSystem,

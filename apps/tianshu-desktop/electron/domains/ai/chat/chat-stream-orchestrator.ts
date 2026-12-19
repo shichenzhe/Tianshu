@@ -34,6 +34,11 @@ import {
 import { withMemberReportBlocks } from "../agent/dispatch-member-tool";
 import { confirmForms } from "../agent/confirm-registry";
 import type { AgentStreamOptions } from "../agent/tool-gate";
+import type {
+  TranscriptTurnEndInput,
+  TranscriptTurnHooks,
+  TurnKind,
+} from "@tianshu/core/session-transcript";
 import type { ToolDefinition } from "../agent/file-tools";
 import type { MemberAssembly } from "../agent/member-loop";
 import type { SkillInfo } from "../agent/skill-loader";
@@ -114,6 +119,18 @@ export interface StreamDeps {
     sender: WebContents | undefined,
     ctx: SessionModelCtx,
   ): Promise<void>;
+  /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试 / 图执行）不记 */
+  transcript?: TranscriptTurnHooks;
+}
+
+/** 落库返回行里的消息 id（替身返回非行对象时为 undefined） */
+function messageIdOf(saved: unknown): number | undefined {
+  return typeof saved === "object" &&
+    saved !== null &&
+    "id" in saved &&
+    typeof saved.id === "number"
+    ? saved.id
+    : undefined;
 }
 
 /**
@@ -132,6 +149,7 @@ export async function streamAndPersist(
   requestSystem?: string,
   maxSteps: number = DEFAULT_MAX_STEPS,
   resume?: { threadId: string; turnKey: string },
+  turnKind: TurnKind = "send",
 ): Promise<void> {
   const startedAt = Date.now();
   // 每轮 thread（A2 批 Task 3 裁定 1）：turnKey 发送时分配 uuid——assistant
@@ -140,6 +158,13 @@ export async function streamAndPersist(
   // + 全量历史输入（thread 复用会因 add_messages 累积把历史双份回喂）
   const turnKey = resume?.turnKey ?? randomUUID();
   const threadId = resume?.threadId ?? chatThreadId(sessionId, turnKey);
+  // TR：回合起点（await 同步 + turn_start）——先于一切可抛错的预检，保证每个
+  // 起点都有收尾；预检段抛错不经本函数 finally，由调用方 turnInterrupted 补记
+  await deps.transcript?.turnStart(sessionId, {
+    turnKey,
+    kind: turnKind,
+    resumed: Boolean(resume),
+  });
   // pending 接管（裁定 3）：新轮启动即作废本会话残留 pending thread（未续
   // 的意外中断轮 + 批清失败孤儿），最新 pending 至多一个活口。resume 轮
   // 不扫（目标即残留本身）；会话删除面兜底批清不受影响
@@ -234,6 +259,8 @@ export async function streamAndPersist(
     },
     overrides,
   ]);
+  /** TR：回合收尾留痕素材（try 内算定，finally 消费） */
+  let turnOutcome: Partial<TranscriptTurnEndInput> = {};
   try {
     // AR-T1 接缝消费：编排层经 agentRunner（AgentRunner 契约——chunks
     // 流 + result 终值）驱动引擎；桥接层聚合 chunk 出口（onChunk 不直传）
@@ -342,20 +369,30 @@ export async function streamAndPersist(
     );
 
     // 持久化 assistant 消息（中断也保留已生成部分）
+    let savedMessageId: number | undefined;
     if (finalBlocks.length > 0 || result.errorCode) {
-      await deps.appendMessage({
-        sessionId,
-        role: "assistant",
-        blocks: serializeBlocks(finalBlocks),
-        modelId: ctx.modelId,
-        assistantId: ctx.session.assistantId ?? undefined,
-        error: errorMessage,
-        durationMs: Date.now() - startedAt,
-      } satisfies AppendMessageParams);
+      savedMessageId = messageIdOf(
+        await deps.appendMessage({
+          sessionId,
+          role: "assistant",
+          blocks: serializeBlocks(finalBlocks),
+          modelId: ctx.modelId,
+          assistantId: ctx.session.assistantId ?? undefined,
+          error: errorMessage,
+          durationMs: Date.now() - startedAt,
+        } satisfies AppendMessageParams),
+      );
     }
     // 监控埋点（spec §4.1 #1）：落库时提取 usage（H7a 同款「落库时提取」；
     // 错误轮次/中止无 usage 块不写）；成员补全另有 meta 行（onMemberCall）
     const usage = usageFromBlocks(finalBlocks);
+    // TR：回合收尾留痕素材
+    turnOutcome = {
+      errorCode: result.errorCode,
+      errorMessage: errorMessage || undefined,
+      usage: usage ?? undefined,
+      assistantMessageId: savedMessageId,
+    };
     if (usage) {
       // B4 批 Task 5（T2 预埋补全）+ 校准持久化批 F-2（首步配对）：usage
       // 回读校准样本——baseline = requestBaselineTokens 的原始计数；
@@ -437,6 +474,22 @@ export async function streamAndPersist(
       if (titleCtx) {
         void deps.generateTitle(sessionId, userId, sender, titleCtx);
       }
+    }
+    // TR：回合收尾留痕（await 同步 + turn_end）——异常逃逸 interrupted / 用户
+    // 中止 aborted / 错误轮 error / 其余 completed；钩子永不拒绝
+    if (deps.transcript) {
+      await deps.transcript.turnEnd(sessionId, {
+        turnKey,
+        status: !turnConcluded
+          ? "interrupted"
+          : abort.signal.aborted
+            ? "aborted"
+            : terminalChunk?.type === "error"
+              ? "error"
+              : "completed",
+        durationMs: Date.now() - startedAt,
+        ...turnOutcome,
+      });
     }
   }
 }

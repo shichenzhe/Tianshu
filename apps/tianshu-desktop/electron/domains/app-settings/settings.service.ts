@@ -49,6 +49,7 @@ import {
   parseRunRetention,
   type RunRetentionConfig,
 } from "../ai/automation/automation-retention";
+import { invalidateTranscriptEnabled } from "../ai/chat/session-transcript";
 
 /** 执行历史保留配置落 option 表的设置名（Task 1 裁定：automation.runRetention） */
 const RUN_RETENTION_OPTION = "automation.runRetention";
@@ -102,8 +103,13 @@ export default class SettingsService {
     ipcMain.handle("settings:getAll", () => listAppOptions(this.db));
     ipcMain.handle(
       "settings:set",
-      (_, name: string, value: string): Promise<void> =>
-        setAppOption(this.db, name, value),
+      async (_, name: string, value: string): Promise<void> => {
+        await setAppOption(this.db, name, value);
+        // TR：会话记录开关写入后丢弃读值缓存（下次使用重读生效）
+        if (name === OPTION_NAMES.transcriptsEnabled) {
+          invalidateTranscriptEnabled();
+        }
+      },
     );
     // webhook 全局端口：专用通道承载试绑与占用回滚（通用 set 只写
     // option 不重绑）；get 返回当前生效端口（未配置回落默认）

@@ -262,6 +262,8 @@ export function collectChatToolDefinitions(
           round: (memberRoundSeq += 1),
         }),
       onMemberCall: team.onMemberCall,
+      onMemberDone: team.onMemberDone,
+      isAborted: () => team.abortSignal?.aborted === true,
     }),
   ];
 }

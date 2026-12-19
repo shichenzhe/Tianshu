@@ -111,6 +111,8 @@ import { openProviderSecrets } from "../provider/provider-runtime";
 import { toLangChainTools } from "../orchestration/langchain-tool-adapter";
 import type { HandoverModelTextFn } from "./handover-summary";
 import { SessionRepository, type AppendMessageParams } from "./session.repo";
+import { sessionTranscripts } from "./session-transcript";
+import type { TruncateInput, TurnKind } from "@tianshu/core/session-transcript";
 import { registerTools } from "../agent/tool-registry";
 import {
   WORKFLOW_CREATOR_SKILL_NAME,
@@ -165,6 +167,27 @@ import { recordToolCall } from "../monitor/monitor-events";
 type ChatMessageRow = Awaited<
   ReturnType<typeof prisma.message.findMany>
 >[number];
+
+/** 删尾留痕入参（TR 批）：显式 truncate（墓碑只标已录行）+ 编辑重发的
+ *  改写以 rev+1 重录 + 压缩点被删时记 clear 边界 */
+function tailTruncateInput(
+  rows: ChatMessageRow[],
+  keepUpToIndex: number,
+  tailIds: number[],
+  compactedUpToId: number | null,
+  turnKind: "regenerate" | "editResend",
+): TruncateInput {
+  const keepId = rows[keepUpToIndex]?.id ?? null;
+  return {
+    reason: turnKind === "editResend" ? "editAndResend" : "regenerate",
+    keepUpToMessageId: keepId,
+    deletedMessageIds: tailIds,
+    ...(turnKind === "editResend" ? { rewrittenMessageId: keepId } : {}),
+    ...(compactedUpToId != null && tailIds.includes(compactedUpToId)
+      ? { compactTrigger: "clear" as const }
+      : {}),
+  };
+}
 
 // plan_* 工具组静态注册进聚合 registry（模块加载一次；create_skill 经
 // SkillRepository 构造注册先例）。项目会话专属——collectToolDefinitions
@@ -732,6 +755,7 @@ export default class ChatService {
     trigger: "manual" | "auto",
   ): Promise<void> {
     await this.sessions.updateSummary(sessionId, null, null);
+    void sessionTranscripts().recordCompact(sessionId, "clear");
     await this.sendRound(
       {
         sessionId,
@@ -741,6 +765,7 @@ export default class ChatService {
       userId,
       sender,
       abort,
+      "compact",
     );
     if (abort.signal.aborted) {
       return;
@@ -764,6 +789,7 @@ export default class ChatService {
       return;
     }
     await this.sessions.updateSummary(sessionId, summaryText, last.id);
+    void sessionTranscripts().recordCompact(sessionId, trigger);
   }
 
   /**
@@ -830,6 +856,7 @@ export default class ChatService {
         undefined,
         DEFAULT_MAX_STEPS,
         { threadId, turnKey },
+        "resume",
       );
     } catch (error) {
       // 早期失败清理注册（send 同口径）；streamAndPersist 的 finally 已清
@@ -875,6 +902,7 @@ export default class ChatService {
     userId: number,
     sender: WebContents | undefined,
     abort: AbortController,
+    turnKind: TurnKind = "send",
   ): Promise<void> {
     const session = await this.sessions.getSession(params.sessionId);
     if (!session || session.userId !== userId) {
@@ -938,6 +966,9 @@ export default class ChatService {
       sender,
       params.overrides,
       params.systemContext,
+      undefined,
+      undefined,
+      turnKind,
     );
   }
 
@@ -1145,6 +1176,7 @@ export default class ChatService {
         session.compactedUpToId,
         abort,
         sender,
+        "regenerate",
       );
     } catch (error) {
       this.aborts.delete(sessionId);
@@ -1220,6 +1252,7 @@ export default class ChatService {
         session.compactedUpToId,
         abort,
         sender,
+        "editResend",
       );
     } catch (error) {
       // 早期失败同样清理注册(与 send 一致)；streamAndPersist 的 finally
@@ -1242,17 +1275,40 @@ export default class ChatService {
     compactedUpToId: number | null,
     abort: AbortController,
     sender?: WebContents,
+    turnKind: "regenerate" | "editResend" = "regenerate",
   ): Promise<void> {
     const tailIds = rows.slice(keepUpToIndex + 1).map((row) => row.id);
     if (tailIds.length > 0) {
       await prisma.message.deleteMany({ where: { id: { in: tailIds } } });
     }
+    // TR：删尾留痕——紧随 deleteMany 同步入队（显式 reason 不被并发对账
+    // reconcile 抢先）；先删库后写行，中间崩溃由对账兜底
+    void sessionTranscripts().recordTruncate(
+      sessionId,
+      tailTruncateInput(
+        rows,
+        keepUpToIndex,
+        tailIds,
+        compactedUpToId,
+        turnKind,
+      ),
+    );
     // 压缩点消息被删(压缩点位于被删尾部)→ 摘要随之失效:
     // 不清会让 history 过滤掉压缩点之前的全部消息 → 空上下文
     if (compactedUpToId != null && tailIds.includes(compactedUpToId)) {
       await this.sessions.updateSummary(sessionId, null, null);
     }
-    await this.streamAndPersist(sessionId, userId, abort, sender);
+    await this.streamAndPersist(
+      sessionId,
+      userId,
+      abort,
+      sender,
+      undefined,
+      undefined,
+      DEFAULT_MAX_STEPS,
+      undefined,
+      turnKind,
+    );
   }
 
   /**
@@ -1631,6 +1687,7 @@ export default class ChatService {
     requestSystem?: string,
     maxSteps: number = DEFAULT_MAX_STEPS,
     resume?: { threadId: string; turnKey: string },
+    turnKind: TurnKind = "send",
   ): Promise<void> {
     return streamAndPersist(
       {
@@ -1657,6 +1714,8 @@ export default class ChatService {
         voidApprovals: (id) => this.approvals.voidAll(id),
         generateTitle: (id, uid, snd, titleCtx) =>
           this.generateTitleIfFirstExchange(id, uid, snd, titleCtx),
+        // TR：会话记录回合钩子（门面自吞错；开关关 / 替身库缺委托时 no-op）
+        transcript: sessionTranscripts().turnHooks(),
       },
       sessionId,
       userId,
@@ -1666,7 +1725,16 @@ export default class ChatService {
       requestSystem,
       maxSteps,
       resume,
-    );
+      turnKind,
+    ).catch(async (error: unknown) => {
+      // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
+      // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
+      await sessionTranscripts().turnInterrupted(
+        sessionId,
+        error instanceof Error ? error.message : String(error),
+      );
+      throw error;
+    });
   }
 
   /**

@@ -60,6 +60,13 @@ export function registerQueryInvalidation(client: QueryClient): void {
   on("uitest:runFinished", () => {
     void client.invalidateQueries({ queryKey: ["uitest"] });
   });
+  // uitest 运行开始（DR 批1 DR68：runStarted 恒发，不再 observe 门控）：
+  // 一开跑就标脏 runStats 与 runs，让「运行中」状态及时上屏；范围只限两
+  // 个前缀——cases 等列表缓存与「开始运行」无关，全量重取留给完成事件
+  on("uitest:runStarted", () => {
+    void client.invalidateQueries({ queryKey: ["uitest", "runStats"] });
+    void client.invalidateQueries({ queryKey: ["uitest", "runs"] });
+  });
 
   // —— 远程 graph.changed / automation.changed 桥（见头注释）——
   let unsubscribeRemote: (() => void) | null = null;

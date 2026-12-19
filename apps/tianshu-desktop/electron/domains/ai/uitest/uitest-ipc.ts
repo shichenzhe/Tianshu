@@ -31,8 +31,9 @@
  *   归属 + 视觉步判定（快照对位 expect matcher:screenshot，双层 gating 的
  *   IPC 侧）后复制该步视口 actual 覆盖基线；createRun 后落库中断
  *   best-effort error 收口
- *   （T8 修法：runId 已落行 → finishRun error）；observe 缺省 true（R21）：
- *   runStarted 事件 + runId 维度 CDP screencast 帧流随 run 启停（二期 T4）。
+ *   （T8 修法：runId 已落行 → finishRun error）；runStarted 事件恒发
+ *   （DR 批1 DR68）；observe 缺省 true（R21）时另开 runId 维度 CDP
+ *   screencast 帧流随 run 启停（二期 T4——帧流仍只在 observe 开）。
  * - 选取本机文件通道（PA 批 4b Task 7）：uitest:pickUploadFiles 不收入参——
  *   主进程开文件对话框并读文件（upload-pick 纯逻辑：超限/读不了进
  *   rejected），渲染层只拿到读好的内容、传不了路径（不给 AI 开放读取
@@ -631,10 +632,11 @@ interface ReplayRunSummary {
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
  *  （防悬挂 running——R12 启动清扫只兜应用重启）。二期参数化（automation
  *  定时回归 T3 复用）：opts.triggerType 透传 createRun（schedule），IPC 面
- *  不传 opts 行为逐字不变；opts.observe=true 接实时观察流（R21，spec §4）：
- *  createRun 后先推 uitest:runStarted {runId, caseId}（runId 先行，渲染层
- *  先挂观察区再收帧）→ 对 ephemeral page 开 CDP screencast 推 runId 帧
- *  （automation observe 与手动重放共用），执行完 finally stop；启动失败
+ *  不传 opts 除 runStarted 恒发（DR 批1 DR68——事件与 observe 解耦，「开始
+ *  运行」不取决于是否观察）外行为不变；createRun 后先推 uitest:runStarted
+ *  {runId, caseId}（runId 先行，渲染层先挂观察区再收帧），observe=true 时
+ *  再对 ephemeral page 开 CDP screencast 推 runId 帧（帧流只在 observe 时
+ *  开——automation observe 与手动重放共用），执行完 finally stop；启动失败
  *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。
  *  三期 Task 1 完成事件：finishRun 后返回前广播 uitest:runFinished
  *  {runId, caseId, status}（status 与 finishRun 落库同源；重放中断 catch
@@ -672,8 +674,9 @@ interface ReplayRunSummary {
  *  failureCategory——成功路径经 failureCategoryOf 按运行级错误文本（没有
  *  则第一个失败/异常步的 detail）归类，中断收口按中断原因归类。
  *  无 configJson（null）+ 无 varsOverride 时逐行为零变化（单 run、无
- *  重试、无注入键）。observe 面只对首个 run startScreencast——后续 run
- *  照发 runStarted/runFinished 帧不开 CDP 流（帧流绑 run 生命周期）。 */
+ *  重试、无注入键）。帧流面只对首个 run startScreencast 且只在 observe 时
+ *  开——后续 run 事件照发（runStarted 恒发）不开 CDP 流（帧流绑 run
+ *  生命周期）。 */
 export async function replayCase(
   userId: number,
   caseId: number,
@@ -720,8 +723,9 @@ export async function replayCase(
     harMocks = converted.mocks;
   }
   const observe = opts.observe === true;
-  // screencast 只挂首个 run：首 run 的 executeOnce 消费置 false，后续 run
-  // 只发 runStarted/runFinished 帧不开 CDP 流
+  // screencast 只挂首个 run 且只在 observe 时开（DR68 runStarted 事件恒发
+  // 不受此限）：首 run 的 executeOnce 消费置 false，后续 run 只发事件帧
+  // 不开 CDP 流
   let screencastPending = observe;
   /** 单 run 执行单元（createRun → 登录态/浏览器 → runTestSteps → 落库 →
    *  finishRun → 完成帧 → 摘要）：datasets 每行与 retry 每 attempt 各调
@@ -743,9 +747,9 @@ export async function replayCase(
       attempt,
     });
     const runId = run.id;
-    if (observe) {
-      sendScreencastFrame("uitest:runStarted", { runId, caseId });
-    }
+    // DR68：runStarted 恒发（「开始运行」不取决于是否观察）；CDP 帧流
+    // 仍只在 observe 时开（下方 screencastPending）
+    sendScreencastFrame("uitest:runStarted", { runId, caseId });
     // 登录态解析提升到 try 外层：storage 在内层 finally（成功窗口）与
     // catch（openEphemeral 失败窗口）都触达 cleanup——rm force 幂等，
     // 两处重叠无害

@@ -147,4 +147,27 @@ describe("registerQueryInvalidation uitest 跨域失效（P2-5）", () => {
       expect(client.getQueryState([...key])?.isInvalidated).toBe(true);
     }
   });
+
+  it("uitest:runStarted → 只失效 runStats 与 runs 两个前缀，不动 cases（DR68）", () => {
+    const client = new QueryClient();
+    registerQueryInvalidation(client);
+    const keys = [
+      ["uitest", "runStats", 7],
+      ["uitest", "runs", 1, {}],
+      ["uitest", "cases", 7],
+    ] as const;
+    for (const key of keys) client.setQueryData([...key], { stale: false });
+
+    emit("uitest:runStarted", { runId: 99, caseId: 1 });
+
+    expect(client.getQueryState(["uitest", "runStats", 7])?.isInvalidated).toBe(
+      true,
+    );
+    expect(client.getQueryState(["uitest", "runs", 1, {}])?.isInvalidated).toBe(
+      true,
+    );
+    expect(client.getQueryState(["uitest", "cases", 7])?.isInvalidated).toBe(
+      false,
+    );
+  });
 });

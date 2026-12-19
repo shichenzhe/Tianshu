@@ -316,9 +316,9 @@ export class UitestApi {
   }
 
   /** 重放一次（无会话场景，主进程同步跑完收口）并返回 run 摘要；
-   *  opts.observe（R21，缺省 true）：runId 维度实时观察流（runStarted
-   *  事件 + screencast 帧推 RunDetail 观察区）——用户在场按按钮即观察；
-   *  显式 false 关流省带宽 */
+   *  opts.observe（R21，缺省 true）：runId 维度 screencast 帧推 RunDetail
+   *  观察区（runStarted 事件自 DR 批1 起恒发，不受 observe 门控）——用户
+   *  在场按按钮即观察；显式 false 关帧流省带宽 */
   static async runCase(
     caseId: number,
     opts?: { observe?: boolean },

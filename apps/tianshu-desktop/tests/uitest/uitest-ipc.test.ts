@@ -5,7 +5,8 @@
  * host 不真启浏览器——openEphemeral 喂 fake page 经真实 makePlaywrightDriver
  * 适配）与落库中断 best-effort error 收口（runId 已落行 → finishRun error）。
  * 二期 T4：runCase observe 观察流（缺省 true——runStarted 事件推送 + CDP
- * screencast 启停；false 零 CDP 零事件；replayCase 直调面 automation 透传）。
+ * screencast 启停；false 零 CDP；runStarted 自 DR 批1 起恒发；replayCase
+ * 直调面 automation 透传）。
  * 三期 Task 6（视觉）：replayCase 视觉 ctx 全链（捕获→基线落盘 / diff 超阈
  * →failed+diff 落盘+diffImageRelPath 入库）、screenshotRead baselines 域
  * 扩展（绑当 run 所属用例）、setBaseline（复制覆盖/非视觉步拒绝/跨用户拒绝）。
@@ -1273,7 +1274,7 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
-  it("observe=false：不推 runStarted、不开 screencast 会话（runFinished 与 observe 解耦仍推）", async () => {
+  it("observe=false：仍推 runStarted（DR68），但零 CDP——帧流只在 observe 时开", async () => {
     const sends = captureBroadcast();
     const { close, page } = stubHappyPath();
 
@@ -1286,6 +1287,7 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
 
     expect(summary.id).toBe(9);
     expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },
@@ -1313,13 +1315,14 @@ describe("uitest:runCase observe 观察流（二期 T4）", () => {
     expect(page.__cdp.detach).toHaveBeenCalledTimes(1);
   });
 
-  it("replayCase 直调不传 observe（automation 缺省面）：无 runStarted 无 CDP，runFinished 仍推", async () => {
+  it("replayCase 直调不传 observe（automation 缺省面）：runStarted 与 runFinished 都推，零 CDP", async () => {
     const sends = captureBroadcast();
     const { page } = stubHappyPath();
 
     await replayCase(UID, 5);
 
     expect(sends).toEqual([
+      { channel: "uitest:runStarted", payload: { runId: 9, caseId: 5 } },
       {
         channel: "uitest:runFinished",
         payload: { runId: 9, caseId: 5, status: "passed" },

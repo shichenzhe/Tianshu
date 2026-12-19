@@ -309,8 +309,14 @@
  *   centralId 为 null，folderId=null 的副本落到未分组，只带登录态文件路径
  *   的老用例、团队只读行作源各一步（副本原样带上该路径 / centralId 为
  *   null），他人的用例 id 报 not found，他人的 / 他空间的目录被拒——被拒的
- *   都不建行。单测的 prisma 是桩，证不了这些；本路径排在最后，留下的数据
- *   没有后续路径可影响；
+ *   都不建行；⑤版本记录（DR 批1 Task 6）：caseCreate 后版本表恰一行 v1 /
+ *   human，caseUpdate 改名后 version=2、多一行 v2（快照是新名），同名再存
+ *   与 caseSetEnabled 只改启停都不产生版本，upsertCentralCache 同入参调两次
+ *   恰一行 v1 / team、换步骤内容后多一行 v2，直接插满 100 行版本行后再改名
+ *   → version=101、最旧的 v1 被裁掉、剩 2..101 恰 100 行，caseDelete 后版本
+ *   行一并没了。单测的 prisma 是桩，证不了这些（版本写入失败按规格只记
+ *   日志，形状错了在桩上是静默的）；本路径排在最后，留下的数据没有后续
+ *   路径可影响；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -8844,7 +8850,7 @@ async function runPathS(
 }
 
 // —— 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1）、新建与复制（DR 批1
-// Task 5）——真引擎行为的仓内回归钉 ——
+// Task 5）、版本记录（DR 批1 Task 6）——真引擎行为的仓内回归钉 ——
 
 /** 路径 T 用例的种子步（单 goto；本路径不重放，只借 createCase 落行） */
 const PATH_T_SEED_STEPS = JSON.stringify([
@@ -8868,7 +8874,7 @@ interface PathTDeleteResult {
   movedCases: number;
   movedFolders: number;
 }
-/** 路径 T 四个场景共用的取证面：真 prisma、真仓储、经 token 的通道直调 */
+/** 路径 T 五个场景共用的取证面：真 prisma、真仓储、经 token 的通道直调 */
 interface PathTDeps {
   workspaceId: number;
   prisma: typeof import("../../../electron/commons/prisma-client.ts").default;
@@ -9440,16 +9446,228 @@ async function pathTCreateAndDuplicate(deps: PathTDeps): Promise<void> {
   );
 }
 
+/** 场景⑤：版本记录（DR 批1 Task 6，DR61/DR62/DR64/DR65）——单测的 prisma 是
+ *  桩，而版本写入失败按规格只记日志（形状错了会静默），真引擎上要有牙：
+ *  caseCreate 落第 1 版（human，快照是建时的名字）→ caseUpdate 改名加一版
+ *  （快照是新名）→ 同名再存、只改启停都不产生版本 → 团队同步内容没变不
+ *  产生版本、改了步骤产生一版（team）→ 版本到 101 时裁掉最旧的、恰留 100
+ *  → caseDelete 连带删版本行。版本行经真 prisma 取证（自增是否真落库、
+ *  唯一索引 (caseId, version) 下第 1 版恰一行、裁剪真删行）。 */
+async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
+  const { workspaceId, prisma, UitestRepo, call } = deps;
+  /** 用例的版本面取证：用例行的 version + 版本行（version 升序的
+   *  [版本, 来源, 名字]） */
+  const versionFace = async (caseId: number) => {
+    const [caseRow, versions] = await Promise.all([
+      prisma.testCase.findUniqueOrThrow({ where: { id: caseId } }),
+      prisma.testCaseVersion.findMany({
+        where: { caseId },
+        orderBy: { version: "asc" },
+      }),
+    ]);
+    return {
+      version: caseRow.version,
+      versions: versions.map(
+        (row) => [row.version, row.source, row.name] as const,
+      ),
+    };
+  };
+  const SEED_NAME = "e2e 批1-版本用例";
+  const RENAMED = "e2e 批1-版本用例（改名）";
+
+  // a. 新建：版本表恰一行 v1 / human，快照的 name 是建时的名字
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name: SEED_NAME,
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  deepStrictEqual(
+    await versionFace(created.id),
+    { version: 1, versions: [[1, "human", SEED_NAME]] },
+    "caseCreate 后：用例 version=1，版本表恰一行 v1 / human / 建时的名字",
+  );
+
+  // b. 改名称：用例 version=2，版本表多一行 v2 / 新名
+  await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    name: RENAMED,
+  });
+  const afterRename = {
+    version: 2,
+    versions: [
+      [1, "human", SEED_NAME],
+      [2, "human", RENAMED],
+    ],
+  };
+  deepStrictEqual(
+    await versionFace(created.id),
+    afterRename,
+    "caseUpdate 改名后：用例 version=2，版本表多一行 v2 / 新名",
+  );
+
+  // c. 同名再存一次、只改启停：version 不变、版本表行数不变（启停读回
+  //    false——证明写真的发生了，「版本不变」不是空真）
+  await call<PathTCaseRow>("uitest:caseUpdate", created.id, {
+    name: RENAMED,
+  });
+  deepStrictEqual(
+    await call<PathTBatchResult>("uitest:caseSetEnabled", {
+      caseIds: [created.id],
+      enabled: false,
+    }),
+    { updated: 1, skipped: 0 },
+    "caseSetEnabled 的出参",
+  );
+  const disabledRow = await prisma.testCase.findUniqueOrThrow({
+    where: { id: created.id },
+    select: { enabled: true },
+  });
+  deepStrictEqual(
+    { enabled: disabledRow.enabled, ...(await versionFace(created.id)) },
+    { enabled: false, ...afterRename },
+    "同名再存、只改启停：启停真改了，用例 version 与版本表行数都不变",
+  );
+
+  // d. 团队同步：同入参调两次 → 恰一行 v1 / team；换一次步骤内容再调 →
+  //    多一行 v2 / team，快照是刷新后的步骤
+  const TEAM_NAME = "e2e 批1-团队版本用例";
+  const centralInput = {
+    centralId: "e2e-version-team",
+    name: TEAM_NAME,
+    baseUrl: "http://example.com",
+    stepsJson: PATH_T_SEED_STEPS,
+  };
+  const team = await UitestRepo.upsertCentralCache(
+    PATH_D_UID,
+    workspaceId,
+    centralInput,
+  );
+  deepStrictEqual(
+    await UitestRepo.upsertCentralCache(PATH_D_UID, workspaceId, centralInput),
+    { caseId: team.caseId, created: false },
+    "第二次同步应命中第一次建的缓存行（created=false）",
+  );
+  deepStrictEqual(
+    await versionFace(team.caseId),
+    { version: 1, versions: [[1, "team", TEAM_NAME]] },
+    "团队同步内容完全相同：版本表恰一行 v1 / team",
+  );
+  const nextSteps = JSON.stringify([
+    { kind: "goto", url: "http://127.0.0.1:9/v2" } satisfies UitestStep,
+  ]);
+  await UitestRepo.upsertCentralCache(PATH_D_UID, workspaceId, {
+    ...centralInput,
+    stepsJson: nextSteps,
+  });
+  deepStrictEqual(
+    await versionFace(team.caseId),
+    {
+      version: 2,
+      versions: [
+        [1, "team", TEAM_NAME],
+        [2, "team", TEAM_NAME],
+      ],
+    },
+    "团队同步改了步骤：用例 version=2，版本表多一行 v2 / team",
+  );
+  deepStrictEqual(
+    (
+      await prisma.testCaseVersion.findUniqueOrThrow({
+        where: { caseId_version: { caseId: team.caseId, version: 2 } },
+      })
+    ).stepsJson,
+    nextSteps,
+    "团队同步的第 2 版快照应是刷新后的步骤",
+  );
+
+  // e. 裁剪边界（DR65：每个用例最多留 100 版）：直接插满 100 行版本行
+  //    （version 1..100）并把用例 version 置成 100，再经 handler 改一次
+  //    名称 → version=101，最旧的 v1 被裁掉，剩 2..101 恰 100 行
+  const FAT_NAME = "e2e 批1-裁剪用例";
+  const FAT_RENAMED = "e2e 批1-裁剪用例（改名）";
+  const fat = await prisma.testCase.create({
+    data: {
+      userId: PATH_D_UID,
+      workspaceId,
+      name: FAT_NAME,
+      stepsJson: PATH_T_SEED_STEPS,
+      version: 100,
+    },
+  });
+  await prisma.testCaseVersion.createMany({
+    data: Array.from({ length: 100 }, (_, i) => ({
+      userId: PATH_D_UID,
+      caseId: fat.id,
+      version: i + 1,
+      source: "human",
+      name: FAT_NAME,
+      stepsJson: PATH_T_SEED_STEPS,
+    })),
+  });
+  const seeded = await versionFace(fat.id);
+  deepStrictEqual(
+    {
+      version: seeded.version,
+      count: seeded.versions.length,
+      first: seeded.versions[0]?.[0],
+      last: seeded.versions.at(-1)?.[0],
+    },
+    { version: 100, count: 100, first: 1, last: 100 },
+    "裁剪场景的前置：用例 version=100、版本表 1..100 恰 100 行（否则后面的断言空真）",
+  );
+  await call<PathTCaseRow>("uitest:caseUpdate", fat.id, {
+    name: FAT_RENAMED,
+  });
+  // 首尾 + 行数 + 唯一索引 (caseId, version)：100 行落在 [2, 101] 里即恰是
+  // 2..101——最旧的 v1 被裁掉
+  const pruned = await versionFace(fat.id);
+  deepStrictEqual(
+    {
+      version: pruned.version,
+      count: pruned.versions.length,
+      first: pruned.versions[0],
+      last: pruned.versions.at(-1),
+    },
+    {
+      version: 101,
+      count: 100,
+      first: [2, "human", FAT_NAME],
+      last: [101, "human", FAT_RENAMED],
+    },
+    "版本到 101：最旧的 v1 被裁掉，版本表剩 2..101 恰 100 行，第 101 版快照是新名",
+  );
+
+  // f. 删用例：版本行一并没了——两种有版本的用例各删一次（上面已取证它们
+  //    分别有 2 行、100 行版本行，「删后为 0」不是空真）
+  for (const [what, caseId] of [
+    ["改名用例", created.id],
+    ["裁剪用例", fat.id],
+  ] as const) {
+    deepStrictEqual(
+      await call<number>("uitest:caseDelete", caseId),
+      1,
+      `caseDelete（${what}）的出参`,
+    );
+    deepStrictEqual(
+      await prisma.testCaseVersion.count({ where: { caseId } }),
+      0,
+      `删${what}后它的版本行应一并没了`,
+    );
+  }
+}
+
 /**
  * 路径 T 入口：真 prisma + 真 SQLite（路径 D 的临时数据根，迁移链含 v20
- * testFolder）上经已注册的通道 handler 走目录与本地字段七通道中的五个，
- * 外加新建带目录与优先级、复制用例两个通道（DR 批1 Task 5；registerUitestIpc
- * → stub handlers map → generateUserToken 真签发，路径 M flakeSummary 直调
- * 同形）。为什么单测不够：单测的 prisma 是桩，证不了唯一索引真触发与
- * P2002 转译、null 绑定、交互事务回滚、裸 UPDATE 不翻新 updatedAt——这些
- * 此前只有不入库的探针证明过（评审 ⚠️），这条路径把它们钉在仓内。排在
- * 最后：留下的目录与他空间用例数据没有后续路径可影响；读面都按本路径的
- * id 取，不受前面路径遗留数据的影响。
+ * testFolder / testCaseVersion）上经已注册的通道 handler 走目录与本地字段
+ * 七通道中的五个，外加新建带目录与优先级、复制用例两个通道（DR 批1 Task
+ * 5）、版本记录的写入面（DR 批1 Task 6——caseCreate / caseUpdate /
+ * caseSetEnabled / caseDelete 四个通道加 upsertCentralCache 直调；
+ * registerUitestIpc → stub handlers map → generateUserToken 真签发，路径 M
+ * flakeSummary 直调同形）。为什么单测不够：单测的 prisma 是桩，证不了
+ * 唯一索引真触发与 P2002 转译、null 绑定、交互事务回滚、裸 UPDATE 不翻新
+ * updatedAt、version 自增真落库与版本行裁剪真删行——这些此前只有不入库的
+ * 探针证明过（评审 ⚠️），这条路径把它们钉在仓内。排在最后：留下的目录、
+ * 他空间用例与团队缓存行数据没有后续路径可影响；读面都按本路径的 id 取，
+ * 不受前面路径遗留数据的影响。
  */
 async function runPathT(workspaceId: number): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))
@@ -9512,9 +9730,10 @@ async function runPathT(workspaceId: number): Promise<void> {
   await pathTLocalFields(deps, root);
   await pathTDeleteFolder(deps);
   await pathTCreateAndDuplicate(deps);
+  await pathTVersionRecord(deps);
   pass(
-    "路径T 目录与本地字段、新建与复制（真库）",
-    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），只带登录态文件路径的老用例复制后副本原样带该路径，团队只读行（centralId 非空）复制出的副本 centralId 为 null，拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行`,
+    "路径T 目录与本地字段、新建与复制、版本记录（真库）",
+    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动；新建与复制——caseCreate 带目录与优先级（priority=0 即 P0）建后读回 folderId / priority / version=1，目录在本人另一工作空间（${PATH_T_OTHER_WORKSPACE_ID}）被拒「目录不存在或无权访问」不建行，caseDuplicate 不传 folderId 照抄六个内容字段（名称换新）/ 凭据两列 / 目录 / 优先级且 centralId 为 null，folderId=null 的副本读回 null（未分组），只带登录态文件路径的老用例复制后副本原样带该路径，团队只读行（centralId 非空）复制出的副本 centralId 为 null，拿他人的用例 id（user ${PATH_T_OTHER_UID} 在场）复制报「uitest case <id> not found」，指定他人的目录 / 他空间的目录被拒「目录不存在或无权访问」——三种被拒都没建行；版本记录——caseCreate 后版本表恰一行 v1 / human（快照是建时的名字），caseUpdate 改名后用例 version=2、多一行 v2（快照是新名），同名再存与 caseSetEnabled 只改启停都不产生版本，upsertCentralCache 同入参调两次恰一行 v1 / team、换步骤内容后多一行 v2 / team（快照是刷新后的步骤），直接插满 100 行版本行（1..100）并置 version=100 后再改名 → version=101、最旧的 v1 被裁掉、剩 2..101 恰 100 行，caseDelete 后改名用例（2 行版本）与裁剪用例（100 行版本）的版本行一并没了`,
   );
 }
 
@@ -10098,9 +10317,9 @@ async function main(): Promise<number> {
 
     // ㉒ 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1 收口门；真 prisma +
     // 真 SQLite 上经已注册的通道 handler 走目录 CRUD / 本地字段批量写 / 删
-    // 目录撞名预检）与新建带目录、优先级 / 复制用例（DR 批1 Task 5）——单测
-    // 的 prisma 是桩，真引擎行为钉在这里；排在最后：留下的目录与他空间
-    // 用例数据没有后续路径可影响）
+    // 目录撞名预检）、新建带目录、优先级 / 复制用例（DR 批1 Task 5）与版本
+    // 记录（DR 批1 Task 6）——单测的 prisma 是桩，真引擎行为钉在这里；排在
+    // 最后：留下的目录、他空间用例与团队缓存行数据没有后续路径可影响）
     await runPathT(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});

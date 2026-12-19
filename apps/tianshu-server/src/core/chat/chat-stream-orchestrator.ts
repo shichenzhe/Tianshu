@@ -490,6 +490,17 @@ export async function streamAndPersist(
     // 埋点 + 终态 chunk 算定全部走完——finally 据此清本轮 thread 后推
     // 终态（异常路径保持 false 保留 thread，无终态 chunk）
     turnConcluded = true;
+  } catch (error) {
+    // TR：try 体内异常逃逸的错误文案留痕素材——记下后原样重抛（同一
+    // 实例，不改写不吞），finally 的 turnEnd 以 interrupted 状态并入
+    // （与预检段 turnInterrupted 路径对称；截 2000 照投影器 TEXT_LIMIT）
+    turnOutcome = {
+      errorMessage: (error instanceof Error
+        ? error.message
+        : String(error)
+      ).slice(0, 2000),
+    };
+    throw error;
   } finally {
     deps.onStreamEnd(sessionId);
     // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的

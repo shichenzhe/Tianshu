@@ -2,18 +2,40 @@
 // 真临时库 + scripted 假模型驱动 ChatRunnerService 全链——锚定接线点与落盘
 // 行序：run 回合（meta → user → turn_start → assistant → turn_end）、
 // regenerate / editAndResend 的显式 truncate（编辑重发 rev 2 重录）、compact
-// 两处 compact_boundary、SessionRepository.delete 删文件、启动清扫孤儿。
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
+// 两处 compact_boundary、SessionRepository.delete / WorkspaceService.delete
+// 删文件、启动清扫孤儿（onModuleInit / sweepOrphans 两面）、回合起止三角
+// （turn_start.kind 四值 / 预检段与 try 体内逃逸的 interrupted 带文案 /
+// turnInterrupted 对开着的回合）。
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import path, { join } from 'node:path';
 import { parseTranscriptText } from '@tianshu/core/dist/session-transcript';
-import { ChatRunnerService } from 'src/core/chat-runner.service';
+import { ChatRunnerService, runChatStream } from 'src/core/chat-runner.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
+import {
+  chatThreadId,
+  closeCheckpointStore,
+  getCheckpointSaver,
+} from 'src/core/graph/checkpoint-store';
+import {
+  installGraphExecutorRuntime,
+  resetGraphExecutorRuntime,
+} from 'src/core/graph/executor-runtime';
 import { SessionRepository } from 'src/modules/session/session.repository';
+import { WorkspaceService } from 'src/modules/workspace/workspace.service';
+import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import {
   ScriptedChatModel,
   type StepScript,
 } from '../helpers/scripted-chat-model';
 import { createTestDb, type TestDb } from '../support/test-db';
+import { waitFor } from '../support/wait-for';
 import { makeDirs, seedSession, type TestDirs } from '../support/chat-fixture';
 
 const say = (delta: string): StepScript => ({
@@ -40,6 +62,10 @@ describe('会话记录无头端接线', () => {
     parseTranscriptText(readFileSync(fileOf(sessionId), 'utf8')).records;
   const typesOf = (sessionId: number) =>
     recordsOf(sessionId).map((record) => record.type);
+  const kindsOf = (sessionId: number): string[] =>
+    recordsOf(sessionId)
+      .filter((record) => record.type === 'turn_start')
+      .map((record) => (record as { kind: string }).kind);
 
   function makeTranscriptRunner(scripts: StepScript[]): {
     runner: ChatRunnerService;
@@ -68,7 +94,8 @@ describe('会话记录无头端接线', () => {
 
   it('run 一轮：文件在位，行序 meta → user → turn_start → assistant → turn_end', async () => {
     const { session } = await seedSession(db, dirs);
-    const { runner } = makeTranscriptRunner([say('你好')]);
+    const { runner, transcripts } = makeTranscriptRunner([say('你好')]);
+    const touchSpy = jest.spyOn(transcripts, 'touch');
     await runner.run({ sessionId: session.id, content: '打个招呼' });
     expect(existsSync(fileOf(session.id))).toBe(true);
     expect(typesOf(session.id)).toEqual([
@@ -84,6 +111,10 @@ describe('会话记录无头端接线', () => {
     };
     expect(end.status).toBe('completed');
     expect(end.durationMs).toBeGreaterThanOrEqual(0);
+    // appendMessage 接线点：user + assistant 两次落库各触发一次 touch
+    expect(touchSpy).toHaveBeenCalledTimes(2);
+    expect(touchSpy).toHaveBeenNthCalledWith(1, session.id);
+    expect(touchSpy).toHaveBeenNthCalledWith(2, session.id);
   }, 15000);
 
   it('regenerate：显式 truncate 留痕（旧回答保留在记录里）后重跑', async () => {
@@ -118,6 +149,7 @@ describe('会话记录无头端接线', () => {
       deletedMessageIds: [rows[1].id],
       keepUpToMessageId: rows[0].id,
     });
+    expect(kindsOf(session.id)).toEqual(['send', 'regenerate']);
   }, 15000);
 
   it('editAndResend：显式 truncate + 改写的 user 行以 rev 2 重录', async () => {
@@ -146,6 +178,7 @@ describe('会话记录无头端接线', () => {
       rev?: number;
     };
     expect(rewritten).toMatchObject({ messageId: user.id, rev: 2 });
+    expect(kindsOf(session.id)).toEqual(['send', 'editResend']);
   }, 15000);
 
   it('compact：清态与回填两处 compact_boundary（clear / manual）', async () => {
@@ -170,6 +203,127 @@ describe('会话记录无头端接线', () => {
       );
     expect(boundaries).toEqual(['manual', 'clear', 'manual']);
     expect(typesOf(session.id).at(-1)).toBe('compact_boundary');
+    expect(kindsOf(session.id)).toEqual(['compact', 'compact']);
+  }, 15000);
+
+  it('resumeTurn：turn_start.kind=resume（thread 复用探测轮）', async () => {
+    const { session } = await seedSession(db, dirs);
+    const checkpointsDir = mkdtempSync(
+      join(tmpdir(), 'tianshu-transcript-cp-'),
+    );
+    // 真 checkpoint 运行时（session-resume.spec 同款装配面）：warm-up 落一个
+    // thread 后经 ChatRunnerService.resumeTurn 复用之
+    installGraphExecutorRuntime({
+      checkpointsDbPath: () => join(checkpointsDir, 'checkpoints.db'),
+    } as never);
+    try {
+      const warm = new ScriptedChatModel([say('warm')]);
+      await runChatStream({
+        model: warm,
+        history: [
+          {
+            role: 'user',
+            blocks: JSON.stringify([{ type: 'text', text: 'warm' }]),
+          },
+        ],
+        params: {},
+        checkpointer: getCheckpointSaver(),
+        threadId: chatThreadId(session.id, 'live'),
+      });
+      const { runner } = makeTranscriptRunner([say('续答')]);
+      await runner.resumeTurn(session.id, 'live', 1);
+      expect(kindsOf(session.id)).toEqual(['resume']);
+      expect(typesOf(session.id).at(-1)).toBe('turn_end');
+    } finally {
+      resetGraphExecutorRuntime();
+      closeCheckpointStore();
+      rmSync(checkpointsDir, { recursive: true, force: true });
+    }
+  }, 25000);
+
+  it('预检段抛错：turn_start + turn_end(interrupted 带文案)，run 以原异常拒绝', async () => {
+    const { session, model } = await seedSession(db, dirs);
+    await db.prisma.model.delete({ where: { id: model.id } });
+    const { runner } = makeTranscriptRunner([say('不该被调用')]);
+    await expect(
+      runner.run({ sessionId: session.id, content: '问' }),
+    ).rejects.toThrow('MODEL_OR_PROVIDER_MISSING');
+    expect(typesOf(session.id)).toEqual([
+      'session_meta',
+      'user',
+      'turn_start',
+      'turn_end',
+    ]);
+    const end = recordsOf(session.id)[3] as {
+      status: string;
+      errorMessage?: string;
+    };
+    expect(end).toMatchObject({
+      status: 'interrupted',
+      errorMessage: 'MODEL_OR_PROVIDER_MISSING',
+    });
+  }, 15000);
+
+  it('try 体内逃逸：turn_end(interrupted) 带错误文案且原异常原样上抛', async () => {
+    const { session } = await seedSession(db, dirs);
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: dirs.dataRoot,
+      appVersion: 'test',
+    });
+    const runner = new ChatRunnerService(
+      db.prisma,
+      {
+        modelFactory: (): never => {
+          throw new Error('FACTORY_BLOWN');
+        },
+        config: () => ({
+          dataRoot: dirs.dataRoot,
+          allowDangerousTools: false,
+          deleteProtection: true,
+          accessMode: 'default',
+        }),
+      },
+      transcripts,
+    );
+    await expect(
+      runner.run({ sessionId: session.id, content: '问' }),
+    ).rejects.toThrow('FACTORY_BLOWN');
+    // 恰一条 turn_end（turnEnd 已收尾 → 包装的 turnInterrupted no-op 不双记）
+    expect(typesOf(session.id)).toEqual([
+      'session_meta',
+      'user',
+      'turn_start',
+      'turn_end',
+    ]);
+    const end = recordsOf(session.id)[3] as {
+      status: string;
+      errorMessage?: string;
+    };
+    expect(end).toMatchObject({
+      status: 'interrupted',
+      errorMessage: 'FACTORY_BLOWN',
+    });
+  }, 15000);
+
+  it('turnHooks/turnInterrupted：开着的回合补记 turn_end(interrupted)', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { transcripts } = makeTranscriptRunner([]);
+    await transcripts.turnHooks().turnStart(session.id, {
+      turnKey: 'manual-open',
+      kind: 'send',
+      resumed: false,
+    });
+    await transcripts.turnInterrupted(session.id, 'boom');
+    expect(typesOf(session.id)).toEqual([
+      'session_meta',
+      'turn_start',
+      'turn_end',
+    ]);
+    expect(recordsOf(session.id)[2]).toMatchObject({
+      turnKey: 'manual-open',
+      status: 'interrupted',
+      errorMessage: 'boom',
+    });
   }, 15000);
 
   it('删除会话即删文件；启动清扫删库里已无的会话文件', async () => {
@@ -181,6 +335,36 @@ describe('会话记录无头端接线', () => {
     expect(await transcripts.sweepOrphans()).toBe(1);
     expect(existsSync(fileOf(999_001))).toBe(false);
     await new SessionRepository(db.prisma, transcripts).delete(session.id);
+    expect(existsSync(fileOf(session.id))).toBe(false);
+  }, 15000);
+
+  it('onModuleInit：启动清扫删孤儿（fire-and-forget 落定）', async () => {
+    const { transcripts } = makeTranscriptRunner([]);
+    writeFileSync(fileOf(999_101), '');
+    transcripts.onModuleInit();
+    // fire-and-forget：清扫经目录列举后才入各会话尾链，轮询等其落定
+    await waitFor(() => {
+      expect(existsSync(fileOf(999_101))).toBe(false);
+    });
+  }, 15000);
+
+  it('删除工作空间：其会话的记录文件随删', async () => {
+    const { session } = await seedSession(db, dirs);
+    const { runner, transcripts } = makeTranscriptRunner([say('留痕')]);
+    await runner.run({ sessionId: session.id, content: 'hi' });
+    expect(existsSync(fileOf(session.id))).toBe(true);
+    const row = await db.prisma.sessionRecord.findUniqueOrThrow({
+      where: { id: session.id },
+      select: { workspaceId: true },
+    });
+    const service = new WorkspaceService(
+      db.prisma,
+      new EventBusService(),
+      transcripts,
+    );
+    await service.delete({ id: row.workspaceId });
+    // 冲刷屏障：remove 是 fire-and-forget，同会话尾链 touch 排其后
+    await transcripts.touch(session.id);
     expect(existsSync(fileOf(session.id))).toBe(false);
   }, 15000);
 });

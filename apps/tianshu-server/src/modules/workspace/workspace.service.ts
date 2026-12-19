@@ -1,8 +1,9 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
+import { SessionTranscriptService } from 'src/core/session-transcript.service';
 import { WorkspaceIdDto } from './dto/workspace-id.dto';
 import { WorkspaceSaveDto } from './dto/workspace-save.dto';
 
@@ -29,6 +30,9 @@ export class WorkspaceService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly bus: EventBusService,
+    // TR：会话记录门面（ChatCoreModule 导出；测试直构可缺省）
+    @Optional()
+    private readonly transcripts?: SessionTranscriptService,
   ) {}
 
   /** 批③（2026-11-01）：写后发 workspace.changed 列表级刷新信号（SSE/relay
@@ -123,21 +127,24 @@ export class WorkspaceService {
    *  同步清 toolPermission 记忆行（防孤儿残留） */
   async delete(dto: WorkspaceIdDto): Promise<null> {
     await this.assertOwned(dto.id);
+    // TR：会话 id 列表提为外层捕获（事务后删记录文件消费）
+    let sessionIds: number[] = [];
     await this.prisma.$transaction(async (tx) => {
       const sessions = await tx.sessionRecord.findMany({
         where: { workspaceId: dto.id },
         select: { id: true },
       });
+      sessionIds = sessions.map((s) => s.id);
       await tx.automationRun.updateMany({
-        where: { sessionId: { in: sessions.map((s) => s.id) } },
+        where: { sessionId: { in: sessionIds } },
         data: { sessionId: null },
       });
       // 审批挂起行随会话清理（A1 批 Task 5 清理联动）
       await tx.approvalPending.deleteMany({
-        where: { sessionId: { in: sessions.map((s) => s.id) } },
+        where: { sessionId: { in: sessionIds } },
       });
       await tx.messageRecord.deleteMany({
-        where: { sessionId: { in: sessions.map((s) => s.id) } },
+        where: { sessionId: { in: sessionIds } },
       });
       await tx.sessionRecord.deleteMany({
         where: { workspaceId: dto.id },
@@ -147,6 +154,10 @@ export class WorkspaceService {
       });
       await tx.workspace.delete({ where: { id: dto.id } });
     });
+    // TR：会话记录文件随删（清理非写入，best-effort 门面自吞错——desktop
+    // deleteWorkspace 事务后 remove(sessionIds) 同款；迟于本点的遗漏由
+    // 启动清扫兜底）
+    void this.transcripts?.remove(sessionIds);
     this.publishChanged();
     return null;
   }

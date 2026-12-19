@@ -151,17 +151,26 @@
  *   完成序 ≠ 输入序）+ M1/M2 run 行 startedAt/finishedAt 区间重叠
  *   （D-h：区间重叠比 in-flight 计数贴现款）+ M2 聚合项 failureHint=
  *   assertion + 通知疑因段「1 条疑因断言失败」；②option 写 1 串行对照
- *   重跑：三 run 行区间两两不交 + 起跑序 === 输入序；③flakeSummary
- *   通道三态（真 IPC handler，路径 L traceRead 同形）：请求计数换版页
- *   造 flaky 用例（failed→passed 两 run）返回 flaky:true/计数/flakeRate
- *   0.5、零 run 用例返回零值行（total 0 flakeRate:null）、他人归属 id
- *   从结果集剔除；③b 启动清扫与最近结果重算（DR 批1 Task 2 收口门，
+ *   重跑：三 run 行区间两两不交 + 起跑序 === 输入序；③caseRunStats 通道
+ *   （DR 批1 Task 7 收口门，spec 2026-12-19 DR28/DR72——取代批 6 的
+ *   flakeSummary；真 IPC handler，路径 L traceRead 同形）：请求计数换版页
+ *   造 flaky 用例（failed→passed 两 run）返回近窗新到旧
+ *   ["passed","failed"] + 最近一次耗时 + flaky:true、零 run 用例返回零值行
+ *   （statuses 空数组、耗时 null）、他人归属用例不在结果集、此刻没有
+ *   运行中的用例——真 SQLite 上验证 LEFT JOIN 之上的窗口函数（零 run
+ *   用例占一行）与整数出参是 number（deepStrictEqual 不认 bigint）；
+ *   ③b 启动清扫与最近结果重算（DR 批1 Task 2 收口门，
  *   spec 2026-12-19 DR59/DR60）：真库上执行清扫/收口/重算的裸 SQL——
  *   停在 running 的运行被标 error+unknown、用例三个「最近」字段重算到它
  *   （lastRunAt 退到开始时间）→ 逆序收口两条运行，最近结果仍取 id 更大
  *   的 → 重算只看已收口的运行（在跑的 id 更大也不占位）→ 运行删净后
  *   recomputeLastRun 清空三字段 → 全新用例首跑（lastRunId 为空分支）
- *   lastRunAt 等于 finishedAt、updatedAt 不刷新。
+ *   lastRunAt 等于 finishedAt、updatedAt 不刷新；④最近结果列与运行新列
+ *   （DR 批1 Task 7）：第三次重放 /flip 页确定通过——用例 lastRunId /
+ *   lastRunStatus 跟到本次运行、updatedAt 不动（DR59）、通过的运行三个
+ *   新列为 null / null / 1（failureCategory / datasetIndex / attempt，
+ *   DR60）、首跑失败行带失败归类、近窗跟到本次（新到旧
+ *   ["passed","passed","failed"]）。
  * - 路径 N 批 7 块编辑产物重放两场景（工程版批 7 Task 7 收口门，spec
  *   2026-12-09 人工编辑 UI 批）：块编辑产物→保存→真浏览器重放端到端——
  *   编辑产物按 UI 保存同款 serializeSteps 序列化，经真 IPC
@@ -293,7 +302,7 @@
  * - 路径 T 目录与本地字段（DR 批1 Task 4 评审修复轮 1——真引擎行为的仓内
  *   回归钉）：真 prisma + 真 SQLite（路径 D 的临时数据根，迁移链含 v20
  *   testFolder）上经已注册的通道 handler（registerUitestIpc → stub
- *   handlers map → generateUserToken 真签发，路径 M flakeSummary 直调同
+ *   handlers map → generateUserToken 真签发，路径 M caseRunStats 直调同
  *   形）走目录与本地字段七通道中的五个——①目录：根下建目录 → 建子目录
  *   → 同层重名报「同一目录下已有同名目录」（唯一索引真触发 + P2002 转
  *   译）→ 第 4 层下再建被拒「目录层级不能超过 4 层」→ 列表恰是四个合法
@@ -531,9 +540,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("monitor-events.ts", []);
   copyCoreFile("error-classify.ts", []);
   // EN15/EN16 批 6 纯函数（flake 聚合 + 失败分类词表）：uitest.repo 的
-  // FLAKE_WINDOW 与 uitest-batch 的 classifyUitestFailure 均经
-  // "@tianshu/core" bare import 拖入——两模块零依赖零 rewrites，同目录
-  // 拷贝即被钩子补 .ts 命中
+  // flakeSummaryOf（caseRunStats 的 flaky 判定）与 uitest-batch 的
+  // classifyUitestFailure 均经 "@tianshu/core" bare import 拖入——两模块零
+  // 依赖零 rewrites，同目录拷贝即被钩子补 .ts 命中
   copyCoreFile(path.join("uitest", "flake-summary.ts"), []);
   copyCoreFile(path.join("uitest", "failure-classify.ts"), []);
   // PA 批 4b 上传契约两模块：schema.ts 拷贝件值导入 "./upload"（files 的
@@ -3923,16 +3932,6 @@ interface PathMResultItem {
   failureHint?: string;
 }
 
-/** flakeSummary 通道出参行（uitest-ipc 场景 3 三态断言面） */
-interface PathMFlakeRow {
-  caseId: number;
-  flaky: boolean;
-  failedCount: number;
-  passedCount: number;
-  total: number;
-  flakeRate: number | null;
-}
-
 /** 区间重叠判定（D-h：run 行 startedAt/finishedAt 区间比 in-flight 计数
  *  更贴现款取证面）——开区间交（严格小于：串行背靠背同毫秒端点相触不算
  *  重叠；本函数 only 用于并发正向断言，方向保守） */
@@ -3944,13 +3943,15 @@ function intervalsOverlap(
 }
 
 /**
- * 路径 M 主体：真 DB + 真 replay 批执行（路径 D 同形取证面）三场景——
+ * 路径 M 主体：真 DB + 真 replay 批执行（路径 D 同形取证面）四场景——
  * ①option 缺席缺省并发 2：稳定排序（完成序 ≠ 输入序钉死判别力）+ run
  * 区间重叠 + failureHint/通知疑因段；②option=1 串行对照：区间两两不交
- * + 起跑序 === 输入序；③flakeSummary 通道三态（真 IPC handler，路径 L
- * traceRead 同形）：flaky 行/零值行/无权剔除；③b 启动清扫与最近结果
- * 重算（DR 批1 Task 2，DR59/DR60——单测只钉语句形状，这里在真库上
- * 执行 markOrphanRunsError / finishRun / recomputeLastRun 的裸 SQL）。
+ * + 起跑序 === 输入序；③caseRunStats 通道（DR 批1 Task 7 取代批 6 的
+ * flakeSummary；真 IPC handler，路径 L traceRead 同形）：抖动用例近窗 /
+ * 零值行 / 无权剔除；③b 启动清扫与最近结果重算（DR 批1 Task 2，
+ * DR59/DR60——单测只钉语句形状，这里在真库上执行 markOrphanRunsError /
+ * finishRun / recomputeLastRun 的裸 SQL）；④最近结果列与运行新列（DR
+ * 批1 Task 7，DR59/DR60）。
  */
 async function runPathM(workspaceId: number): Promise<void> {
   const { executeTask, setUitestNotify } =
@@ -4276,8 +4277,9 @@ async function runPathM(workspaceId: number): Promise<void> {
       `option=1 重跑：起跑序 === 输入序、三 run 区间两两不交（背靠背）；批墙钟 ${runRow2?.durationMs}ms（对照场景 1 并发批 ${runRow1.durationMs}ms）；通知疑因段在场`,
     );
 
-    // —— 场景 3：flakeSummary 通道三态（真 IPC handler，路径 L 同形）——
-    // flaky 源：/flip 请求计数换版页——首跑失败版（永 pending）failed、
+    // —— 场景 3：caseRunStats 通道（DR 批1 Task 7，DR28/DR72——取代批 6
+    // 的 flakeSummary；真 IPC handler，路径 L traceRead 同形）——
+    // 抖动源：/flip 请求计数换版页——首跑失败版（永 pending）failed、
     // 次跑就绪版 150ms 翻转 passed → 近窗终态混合
     const flakyCase = await UitestRepo.createCase({
       userId: PATH_D_UID,
@@ -4308,8 +4310,8 @@ async function runPathM(workspaceId: number): Promise<void> {
         `次载就绪版期望 passed 实为 ${flakyRun2.status}（error=${flakyRun2.error ?? "-"}）`,
       );
     }
-    // 零 run 用例 + 他人归属用例（user 8 由路径 L 显式插入——getCase 按
-    // userId 归属过滤即剔除，不泄露存在性）
+    // 零 run 用例 + 他人归属用例（user 8 由路径 L 显式插入——SQL 按
+    // userId + workspaceId 过滤即剔除，不泄露存在性）
     const zeroCase = await UitestRepo.createCase({
       userId: PATH_D_UID,
       workspaceId,
@@ -4336,61 +4338,61 @@ async function runPathM(workspaceId: number): Promise<void> {
     const electronStub = (await import("electron")) as unknown as {
       ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
     };
-    const flakeSummaryHandler = electronStub.ipcMain.__handlers.get(
-      "uitest:flakeSummary",
+    const caseRunStatsHandler = electronStub.ipcMain.__handlers.get(
+      "uitest:caseRunStats",
     );
-    if (!flakeSummaryHandler) {
+    if (!caseRunStatsHandler) {
       fail("路径M 场景3 通道注册", "registerUitestIpc 后通道未注册进 stub");
     }
     const ownerToken = generateUserToken({
       id: PATH_D_UID,
       username: "uitest-e2e",
     });
-    const flakeRows = (await flakeSummaryHandler(
+    // 入参是 workspaceId（纯查询的入参形态，uitest:caseList 同款）。下面的
+    // deepStrictEqual 不认 bigint——真库上出参的整数必须是 number
+    const stats = (await caseRunStatsHandler(
       null,
-      {
-        caseIds: [flakyCase.id, zeroCase.id, otherCase.id],
-      },
+      workspaceId,
       ownerToken,
-    )) as PathMFlakeRow[];
-    if (
-      !Array.isArray(flakeRows) ||
-      flakeRows.length !== 2 ||
-      flakeRows[0]?.caseId !== flakyCase.id ||
-      flakeRows[1]?.caseId !== zeroCase.id
-    ) {
-      fail(
-        "路径M 场景3 剔除语义",
-        `期望他人归属 id 剔除、余两行按输入序实为 ${JSON.stringify(flakeRows)}`,
-      );
+    )) as {
+      stats: Array<{
+        caseId: number;
+        statuses: string[];
+        lastDurationMs: number | null;
+        flaky: boolean;
+      }>;
+      runningCaseIds: number[];
+    };
+    const byId = new Map(stats.stats.map((s) => [s.caseId, s]));
+    // 最近一次耗时对 testRun 行比——replayCase 的返回摘要没有耗时字段
+    const flakyRun2Row = await prisma.testRun.findUnique({
+      where: { id: flakyRun2.id },
+    });
+    if (!flakyRun2Row) {
+      fail("路径M 场景3 抖动源次跑行", `run ${flakyRun2.id} 读不回`);
     }
     deepStrictEqual(
-      flakeRows[0],
+      byId.get(flakyCase.id),
       {
         caseId: flakyCase.id,
+        statuses: ["passed", "failed"],
+        lastDurationMs: flakyRun2Row.durationMs,
         flaky: true,
-        failedCount: 1,
-        passedCount: 1,
-        total: 2,
-        flakeRate: 0.5,
       },
-      "flaky 用例近窗聚合行",
+      "抖动用例近窗统计",
     );
     deepStrictEqual(
-      flakeRows[1],
-      {
-        caseId: zeroCase.id,
-        flaky: false,
-        failedCount: 0,
-        passedCount: 0,
-        total: 0,
-        flakeRate: null,
-      },
+      byId.get(zeroCase.id),
+      { caseId: zeroCase.id, statuses: [], lastDurationMs: null, flaky: false },
       "零 run 用例零值行",
     );
+    if (byId.has(otherCase.id)) {
+      fail("路径M 场景3 剔除语义", "他人归属用例不得出现在结果集");
+    }
+    deepStrictEqual(stats.runningCaseIds, [], "此刻没有运行中的用例");
     pass(
-      "路径M 场景3 flakeSummary通道三态",
-      `真 IPC handler（token 校验链全触达）：flaky 用例（failed→passed 两 run）返回 {flaky:true, 1/1, total:2, flakeRate:0.5}；零 run 用例零值行 {total:0, flakeRate:null}；他人归属 id（user ${PATH_L_OTHER_UID} 用例在场）从结果集剔除`,
+      "路径M 场景3 caseRunStats通道",
+      `真 IPC handler（token 校验链全触达）：抖动用例（failed→passed 两 run）返回近窗新到旧 ["passed","failed"] + 最近一次耗时 ${flakyRun2Row.durationMs}ms + flaky:true；零 run 用例零值行 {statuses:[], lastDurationMs:null, flaky:false}；他人归属用例（user ${PATH_L_OTHER_UID} 用例在场）不在结果集；此刻没有运行中的用例`,
     );
 
     // —— 场景 3b：启动清扫与最近结果重算（DR 批1 Task 2 收口门，DR59/
@@ -4670,6 +4672,90 @@ async function runPathM(workspaceId: number): Promise<void> {
       "路径M 场景3b 启动清扫（DR59/DR60）",
       `真 SQLite 上执行清扫/收口/重算的裸 SQL：清扫 ${swept} 条——停在 running 的运行标 error/unknown（error=应用中断），用例最近结果取它且 lastRunAt 退到开始时间；逆序收口（r2 failed 先、r1 passed 后）最近结果仍是 id 更大的 r2，lastRunAt 等于 r2 的 finishedAt；有 id 更大的 running 运行时重算，最近结果仍是已收口的 r2，该运行收口后跟到它；运行删净后 recomputeLastRun 把三个「最近」字段清空；全新用例首跑走 lastRunId 为空的分支写入，lastRunAt 等于 finishedAt，updatedAt 仍是事先钉住的旧时间`,
     );
+
+    // —— 场景 4（DR 批1 Task 7）：最近结果列与运行新列在真库上的行为 ——
+    // /flip 页首载是失败版、之后每次都是就绪版，所以第三次重放确定通过。
+    // 场景 3 的抖动用例此时是 failed → passed，再跑一次 passed：用例的
+    // 「最近结果」跟到本次运行，而 updatedAt 不动（DR59——列表「最近编辑」
+    // 序不被跑完的用例打乱）
+    const before = await prisma.testCase.findUnique({
+      where: { id: flakyCase.id },
+    });
+    const scene4 = await replayCase(PATH_D_UID, flakyCase.id);
+    const after = await prisma.testCase.findUnique({
+      where: { id: flakyCase.id },
+    });
+    if (!before || !after) {
+      fail("路径M 场景4 用例行", `用例 ${flakyCase.id} 重放前后读不回`);
+    }
+    if (scene4.status !== "passed") {
+      fail(
+        "路径M 场景4 第三次重放",
+        `期望 passed 实为 ${scene4.status}（error=${scene4.error ?? "-"}）`,
+      );
+    }
+    if (after.lastRunId !== scene4.id) {
+      fail(
+        "路径M 场景4 lastRunId",
+        `应为本次运行 ${scene4.id}，实为 ${after.lastRunId}`,
+      );
+    }
+    if (after.lastRunStatus !== "passed") {
+      fail(
+        "路径M 场景4 lastRunStatus",
+        `应为 passed，实为 ${after.lastRunStatus}`,
+      );
+    }
+    if (after.updatedAt.getTime() !== before.updatedAt.getTime()) {
+      fail(
+        "路径M 场景4 updatedAt",
+        `跑完一个用例不应刷新 updatedAt（DR59）：前 ${before.updatedAt.toISOString()} 后 ${after.updatedAt.toISOString()}`,
+      );
+    }
+    // 通过的运行：失败归类与数据集序号为空、尝试序号为 1（DR60）
+    const scene4Run = await prisma.testRun.findUnique({
+      where: { id: scene4.id },
+    });
+    if (!scene4Run) {
+      fail("路径M 场景4 运行行", `run ${scene4.id} 读不回`);
+    }
+    deepStrictEqual(
+      {
+        failureCategory: scene4Run.failureCategory,
+        datasetIndex: scene4Run.datasetIndex,
+        attempt: scene4Run.attempt,
+      },
+      { failureCategory: null, datasetIndex: null, attempt: 1 },
+      "通过的运行：归类与数据集序号为空、尝试序号为 1",
+    );
+    const firstFlakyRun = await prisma.testRun.findUnique({
+      where: { id: flakyRun1.id },
+    });
+    if (!firstFlakyRun) {
+      fail("路径M 场景4 首跑行", `run ${flakyRun1.id} 读不回`);
+    }
+    if (firstFlakyRun.failureCategory === null) {
+      fail("路径M 场景4 失败归类", "失败的运行应带失败归类");
+    }
+    // 近窗跟到本次：新到旧 [本次 passed, 次跑 passed, 首跑 failed]，最近
+    // 一次耗时也是本次运行的
+    const statsAfter = await UitestRepo.caseRunStats(PATH_D_UID, workspaceId);
+    const flakyAfter = statsAfter.stats.find((s) => s.caseId === flakyCase.id);
+    deepStrictEqual(
+      flakyAfter && {
+        statuses: flakyAfter.statuses,
+        lastDurationMs: flakyAfter.lastDurationMs,
+      },
+      {
+        statuses: ["passed", "passed", "failed"],
+        lastDurationMs: scene4Run.durationMs,
+      },
+      "近窗新到旧、最近一次耗时跟到本次运行",
+    );
+    pass(
+      "路径M 场景4 最近结果列",
+      `第三次重放 ${scene4.id}：lastRunId/lastRunStatus 跟到本次、updatedAt 未动、failureCategory=${scene4Run.failureCategory}、首跑归类=${firstFlakyRun.failureCategory}`,
+    );
   } finally {
     await mServer.close().catch(() => {});
   }
@@ -4683,7 +4769,7 @@ async function runPathM(workspaceId: number): Promise<void> {
  * 价，controller 裁定）。编辑产物（UI 保存同款 serializeSteps 序列化）
  * 经真 IPC uitest:caseUpdate 写径落库（handleUser token 校验链全触达 +
  * R8 乐观锁——CaseDetailView handleSaveEdit 同款 patch 形，路径 M
- * flakeSummary 直调先例）→ 回读行形状保真 → 真 replayCase 真浏览器重放。
+ * caseRunStats 直调先例）→ 回读行形状保真 → 真 replayCase 真浏览器重放。
  * 基座用例均为单 goto 种子步（AI 生成/录制产物同形）+ configJson vars
  * 携变量源，「编辑」= 整组 steps 换块结构（UI 块编辑等价产物）。
  */
@@ -9662,7 +9748,7 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
  * 5）、版本记录的写入面（DR 批1 Task 6——caseCreate / caseUpdate /
  * caseSetEnabled / caseDelete 四个通道加 upsertCentralCache 直调；
  * registerUitestIpc → stub handlers map → generateUserToken 真签发，路径 M
- * flakeSummary 直调同形）。为什么单测不够：单测的 prisma 是桩，证不了
+ * caseRunStats 直调同形）。为什么单测不够：单测的 prisma 是桩，证不了
  * 唯一索引真触发与 P2002 转译、null 绑定、交互事务回滚、裸 UPDATE 不翻新
  * updatedAt、version 自增真落库与版本行裁剪真删行——这些此前只有不入库的
  * 探针证明过（评审 ⚠️），这条路径把它们钉在仓内。排在最后：留下的目录、
@@ -10283,9 +10369,10 @@ async function main(): Promise<number> {
     await runPathL(pathD.workspaceId);
 
     // ⑮ 路径 M：批 6 批并发与抖动聚合三场景（缺省并发 2 稳定排序/区间
-    // 重叠 + option=1 串行对照 + flakeSummary 通道三态——工程版批 6
-    // Task 7 收口门；真 DB + 真 replay 批执行 + 真 IPC handler 直调）
-    // + 启动清扫与最近结果重算（DR 批1 Task 2，DR59/DR60）
+    // 重叠 + option=1 串行对照 + caseRunStats 通道——工程版批 6 Task 7
+    // 收口门，③ 自 DR 批1 Task 7 起由 caseRunStats 取代 flakeSummary；真
+    // DB + 真 replay 批执行 + 真 IPC handler 直调）+ 启动清扫与最近结果
+    // 重算（DR 批1 Task 2，DR59/DR60）+ 最近结果列与运行新列（DR 批1 Task 7）
     await runPathM(pathD.workspaceId);
 
     // ⑯ 路径 N：批 7 块编辑产物重放两场景（loop over ${item} 插值/

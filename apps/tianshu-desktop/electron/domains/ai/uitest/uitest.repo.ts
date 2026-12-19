@@ -25,6 +25,10 @@
  * 内容没变的写入都不产生）；产生时用例行 version 自增，版本行存落库后的
  * 完整快照；每个用例最多留 CASE_VERSION_KEEP 版。版本写入失败只记日志，
  * 不让保存失败；deleteCase 连带删版本行。
+ * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
+ * ——恒两条原生查询（从 testCase 左连接的每用例近 10 次终态窗口 + 正在
+ * 运行的用例），查询次数不随用例数增长；归属在 SQL 里按 userId +
+ * workspaceId 过滤。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -35,10 +39,8 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
-  FLAKE_WINDOW,
   flakeSummaryOf,
   isEncryptedField,
-  type FlakeSummary,
   type UitestFailureHint,
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
@@ -64,6 +66,19 @@ export type TestStepResultRow = NonNullable<
 export type TestFolderRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testFolder.findFirst>>
 >;
+/** 运行状态值集（testRun.status 列；与渲染层 uitest.api.ts 的同名类型同值） */
+export type UitestRunStatus = "running" | "passed" | "failed" | "error";
+/** 用例近窗统计（DR 批1 Task 7，DR28——列表每行「最近 10 次」小格子与
+ *  「不稳定」徽标的数据源）：statuses 新到旧、只含跑完的运行、最多 10 个；
+ *  lastDurationMs 是最近一次跑完的运行耗时（没有跑完的运行为 null）；
+ *  flaky 取 core 的 flakeSummaryOf——近窗 passed 与 failed 并存才算抖动
+ *  （全 failed=稳定失败；error 占窗位但不进分子分母） */
+export interface CaseRunStat {
+  caseId: number;
+  statuses: UitestRunStatus[];
+  lastDurationMs: number | null;
+  flaky: boolean;
+}
 /** 目录深度上限（DR10）：根下的目录是第 1 层，最多 4 层 */
 export const FOLDER_MAX_DEPTH = 4;
 /** 目录名长度上限（DR11），按字符串的 length 计 */
@@ -129,6 +144,73 @@ function folderMoveClashError(names: readonly string[], cause?: unknown) {
   return new Error(`子目录${quoted}上移后与上级目录下的目录重名，请先重命名`, {
     cause,
   });
+}
+
+/** 近窗查询（caseRunStats 的第一条语句，DR28/DR72）：从 testCase 出发左连接
+ *  跑完的运行——规格是「每个用例」近 10 次的状态，没有运行的用例也要占
+ *  一行（LEFT JOIN 未命中时 status 为 null，折叠成零值行）；反过来从
+ *  testRun 出发再按用例过滤，只会产出有运行的用例。窗按运行 id 倒序编号
+ *  （自增 id 即时间序，listRuns 同口径），每用例取前 10 行，输出同用例内
+ *  新到旧。归属按 userId + workspaceId 过滤，值全走绑定参数 */
+const RUN_WINDOW_SQL =
+  "WITH ranked AS (" +
+  "SELECT c.id AS caseId, r.status AS status, r.durationMs AS durationMs, " +
+  "ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY r.id DESC) AS rn " +
+  "FROM testCase c " +
+  "LEFT JOIN testRun r ON r.caseId = c.id AND r.status <> 'running' " +
+  "WHERE c.userId = ? AND c.workspaceId = ?" +
+  ") SELECT caseId, status, durationMs FROM ranked WHERE rn <= 10 ORDER BY caseId ASC, rn ASC";
+
+/** 运行中的用例（caseRunStats 的第二条语句）：testRun 无 userId 列，归属
+ *  经用例行；DISTINCT——同一用例可能有多条运行中的运行（定时批与手动
+ *  重放并发），只报一次 */
+const RUNNING_CASES_SQL =
+  "SELECT DISTINCT r.caseId FROM testRun r JOIN testCase c ON c.id = r.caseId " +
+  "WHERE c.userId = ? AND c.workspaceId = ? AND r.status = 'running'";
+
+/** 近窗查询的原始行：整数列放宽到 bigint——$queryRawUnsafe 对没有声明类型
+ *  的整数结果回 bigint（COUNT(*)、PRAGMA 列之类），出参前统一归一 number */
+interface RunWindowRow {
+  caseId: number | bigint;
+  status: UitestRunStatus | null;
+  durationMs: number | bigint | null;
+}
+
+/** 近窗行按用例分组，保持查询顺序（caseId 升序、同用例内新到旧）。
+ *  caseId 先归一 number 再当键——bigint 与 number 的同名键在 Map 里是两个 */
+function groupRunWindow(
+  rows: readonly RunWindowRow[],
+): Map<number, RunWindowRow[]> {
+  const byCase = new Map<number, RunWindowRow[]>();
+  for (const row of rows) {
+    const caseId = Number(row.caseId);
+    byCase.set(caseId, [...(byCase.get(caseId) ?? []), row]);
+  }
+  return byCase;
+}
+
+/** 一个用例的近窗 → 统计（见 caseRunStats）：只收跑完的运行；首条即最近
+ *  一次，它的耗时就是 lastDurationMs；零 run 用例两样都是空值。整数结果
+ *  一律归一 number（渲染层按 number 比对） */
+function runStatOf(
+  caseId: number,
+  recentRows: readonly RunWindowRow[],
+): CaseRunStat {
+  const finished = recentRows.filter(
+    (row): row is RunWindowRow & { status: UitestRunStatus } =>
+      row.status !== null,
+  );
+  const latest = finished[0];
+  const statuses = finished.map((row) => row.status);
+  return {
+    caseId,
+    statuses,
+    lastDurationMs:
+      latest === undefined || latest.durationMs === null
+        ? null
+        : Number(latest.durationMs),
+    flaky: flakeSummaryOf(statuses).flaky,
+  };
 }
 
 export default class UitestRepo {
@@ -706,32 +788,29 @@ export default class UitestRepo {
     );
   }
 
-  /** EN15 批 6：用例抖动聚合（近 FLAKE_WINDOW 次终态，per-case take
-   * 精准——ids 为当前列表可见行，量级几十；Promise.all N+1 可接受，
-   * 裁定 6）。error 行占窗位不进分子分母（flakeSummaryOf 内滤）。
-   * 归属由调用方保证（testRun 无 userId 列——IPC 层先经 getCase 归属
-   * 过滤后的 ids 才进本方法）；_userId 为契约形状占位（本仓 `_` 前缀
-   * 惯例），语义与 server 侧 flakeSummaries 同构（server 无该参——
-   * 单团队全员可读无归属面） */
-  static async flakeSummaries(
-    caseIds: number[],
-    _userId: number,
-  ): Promise<Map<number, FlakeSummary>> {
-    const rows = await Promise.all(
-      caseIds.map((caseId) =>
-        prisma.testRun.findMany({
-          where: { caseId, status: { not: "running" } },
-          orderBy: { startedAt: "desc" },
-          take: FLAKE_WINDOW,
-          select: { status: true },
-        }),
-      ),
+  /** 用例运行统计（DR 批1 Task 7，DR28/DR72——取代工程版批 6 的
+   *  flakeSummaries）：列表每行「最近 10 次」小格子与「不稳定」徽标、以及
+   *  「运行中」计数的数据源。恒两条原生查询、不随用例数增长（旧路径按用例
+   *  数逐个取数——300 个用例就是 300 次）；归属在 SQL 里按 userId +
+   *  workspaceId 过滤，他人与他空间的用例不出现。两条语句依次执行：窗口
+   *  语句见 RUN_WINDOW_SQL，运行中语句见 RUNNING_CASES_SQL */
+  static async caseRunStats(
+    userId: number,
+    workspaceId: number,
+  ): Promise<{ stats: CaseRunStat[]; runningCaseIds: number[] }> {
+    const recent = await prisma.$queryRawUnsafe<RunWindowRow[]>(
+      RUN_WINDOW_SQL,
+      userId,
+      workspaceId,
     );
-    const map = new Map<number, FlakeSummary>();
-    caseIds.forEach((caseId, i) => {
-      map.set(caseId, flakeSummaryOf(rows[i].map((r) => r.status)));
-    });
-    return map;
+    const running = await prisma.$queryRawUnsafe<
+      Array<{ caseId: number | bigint }>
+    >(RUNNING_CASES_SQL, userId, workspaceId);
+    const byCase = groupRunWindow(recent);
+    return {
+      stats: [...byCase].map(([caseId, rows]) => runStatOf(caseId, rows)),
+      runningCaseIds: running.map((row) => Number(row.caseId)),
+    };
   }
 
   // —— 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、

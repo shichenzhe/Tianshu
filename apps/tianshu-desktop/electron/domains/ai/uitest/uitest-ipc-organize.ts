@@ -1,10 +1,12 @@
 /**
  * 目录与本地字段七通道（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、
- * §7 DR66/DR70）加复制用例一通道（DR 批1 Task 5，DR26）：
+ * §7 DR66/DR70）加复制用例一通道（DR 批1 Task 5，DR26）与用例运行统计
+ * 一通道（DR 批1 Task 7，DR28/DR72）：
  * 目录四——folderList / folderCreate / folderRename / folderDelete；
  * 用例批量三——caseSetFolder / caseSetPriority / caseSetEnabled；
- * 复制用例——caseDuplicate。由 registerUitestIpc 末尾转调注册——Application
- * 装配与 E2E 冒烟都只调 registerUitestIpc，通道集合对外仍是一个入口；本文件
+ * 复制用例——caseDuplicate；用例运行统计——caseRunStats。由
+ * registerUitestIpc 末尾转调注册——Application 装配与 E2E 冒烟都只调
+ * registerUitestIpc，通道集合对外仍是一个入口；本文件
  * 不反向依赖 uitest-ipc.ts（很重的装配模块，互引还会成环）。
  * - 入参照两类先例（DR66）：纯查询传 workspaceId 数字（uitest:caseList），
  *   写操作传一个 input 对象（uitest:caseCreate）；字段走 ipc-args 手写
@@ -23,6 +25,12 @@
  *   源目录、null=副本放到未分组、数字=指定目录。照抄什么、指定目录的归属
  *   校验（须为本人、且与源用例同一工作空间，DR66）都在 repo 的 duplicateCase；
  *   出参是新建的用例行。
+ * - 用例运行统计通道 uitest:caseRunStats（DR 批1 Task 7，DR28/DR72——取代
+ *   工程版批 6 按用例数逐个取数的 uitest:flakeSummary）：纯查询、入参
+ *   workspaceId，照 folderList 透传 (userId, workspaceId)。每用例近 10 次
+ *   终态 + 运行中的用例恒两条查询（次数不随用例数增长），归属过滤与整数
+ *   结果归一 number 都在 repo 的 caseRunStats；查询失败原样上抛（渲染层
+ *   toast），不吞成空集——空集会被读成「没有运行」。
  */
 import { handleUser } from "../../../commons/ipc-user";
 import {
@@ -81,7 +89,8 @@ async function setCaseEnabledIfWritable(
   return true;
 }
 
-/** 注册目录与本地字段七通道与复制用例通道（registerUitestIpc 末尾调一次） */
+/** 注册目录与本地字段七通道、复制用例通道与用例运行统计通道
+ *  （registerUitestIpc 末尾调一次） */
 export function registerUitestOrganizeIpc(): void {
   handleUser(
     "uitest:folderList",
@@ -208,5 +217,13 @@ export function registerUitestOrganizeIpc(): void {
         name: requireDuplicateName(input?.name),
         folderId: optionalIntIdOrNull(input?.folderId, "folderId"),
       }),
+  );
+
+  // 用例运行统计（DR 批1 Task 7，DR28/DR72）：纯查询，folderList 同形——
+  // 归属过滤、恒两条查询与整数归一都在 repo
+  handleUser(
+    "uitest:caseRunStats",
+    async (_event, userId, workspaceId: unknown) =>
+      UitestRepo.caseRunStats(userId, requireIntId(workspaceId, "workspaceId")),
   );
 }

@@ -216,8 +216,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   // traceRead（工程版批 5 EN13）：run 终态 trace.json 归属读——
   // {trace: UitestTrace | null}（旧 run 无档宽容 null）
   "uitest:traceRead",
-  // flakeSummary（工程版批 6 EN15）：用例列表抖动率聚合——近窗终态
-  // passed/failed 集合判定（flaky 徽标数据源；error 不进分子分母）
+  // caseRunStats（DR 批1 Task 7，DR28/DR72）：用例运行统计——每用例近 10 次
+  // 终态（新到旧）+ 运行中的用例，恒两次查询
+  "uitest:caseRunStats",
+  // uitest:flakeSummary：处理器已随 DR 批1 Task 7 删除；这一项只为让旧用例页
+  // （Task 13 重写）编译通过，届时一并删
   "uitest:flakeSummary",
   "uitest:setBaseline",
   "uitest:credentialList",

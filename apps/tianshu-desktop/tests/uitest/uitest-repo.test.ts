@@ -6,9 +6,6 @@
  * electron 经 vi.mock（commons/paths→data-root-config 的 app 依赖）——
  * file-write 先例；截图落盘根经 rootDir 参数注入 mkdtemp（skill-installer
  * skillsRoot 注入先例）。相对路径恒正斜杠形状（落库/预览 IPC 消费口径）。
- * 工程版批 6（EN15）：flakeSummaries 近窗终态抖动聚合——per-case 查询
- * 形状（终态滤 running/take FLAKE_WINDOW）+ flakeSummaryOf 分桶套用
- * （flakeSummaryOf 语义穷举在 core flake-summary.test，此处钉查询接线）。
  * DR 批1 Task 2（DR59/DR60）：finishRun 终态落库后经原生 SQL 写用例三个
  * 「最近」字段（不再 update 用例行——不刷新 updatedAt；只在新运行 id 更大
  * 时写）、createRun 落 datasetIndex/attempt、启动清扫标 error+unknown 后
@@ -23,6 +20,9 @@
  * upsertCentralCache 内容变了才落版本行（version 自增、快照取落库后的行、
  * 来源 human / ai / heal / team），非内容字段与没变的写入不产生版本，超过
  * 100 版裁最旧的，写入失败只记 warn，deleteCase 同事务删版本行。
+ * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
+ * ——固定两次原生查询（从 testCase 左连接的近 10 次终态窗口 + 正在运行的
+ * 用例），钉 SQL 形状与绑定参数、零 run 用例的零值行、整数结果归一 number。
  */
 import {
   existsSync,
@@ -742,54 +742,108 @@ describe("运行查询", () => {
     expect(sql.split("AND r.status != 'running'").length - 1).toBe(3);
   });
 
-  it("flakeSummaries：per-case 精准查询——终态滤 running + startedAt 倒序 + take FLAKE_WINDOW(10) + 只取 status 列（工程版批 6 EN15）", async () => {
-    prismaStub.testRun.findMany.mockResolvedValue([]);
-    await UitestRepo.flakeSummaries([1, 2], UID);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(2);
-    expect(prismaStub.testRun.findMany).toHaveBeenNthCalledWith(1, {
-      where: { caseId: 1, status: { not: "running" } },
-      orderBy: { startedAt: "desc" },
-      take: 10,
-      select: { status: true },
-    });
-    expect(prismaStub.testRun.findMany).toHaveBeenNthCalledWith(2, {
-      where: { caseId: 2, status: { not: "running" } },
-      orderBy: { startedAt: "desc" },
-      take: 10,
-      select: { status: true },
-    });
-  });
-
-  it("flakeSummaries：分桶聚合 Map 按 caseId 键控（flakeSummaryOf 逐桶套用；error 占窗不进分子分母）", async () => {
-    prismaStub.testRun.findMany
+  it("caseRunStats：恒两次原生查询——每用例近 10 次终态新到旧 + 正在运行的用例（DR 批1 Task 7，DR28/DR72）", async () => {
+    prismaStub.$queryRawUnsafe
       .mockResolvedValueOnce([
-        { status: "passed" },
-        { status: "failed" },
-        { status: "error" },
+        { caseId: 1, status: "passed", durationMs: 120 },
+        { caseId: 1, status: "failed", durationMs: 900 },
+        { caseId: 2, status: "error", durationMs: null },
       ])
-      .mockResolvedValueOnce([{ status: "failed" }, { status: "failed" }]);
-    const map = await UitestRepo.flakeSummaries([1, 2], UID);
-    expect(map.size).toBe(2);
-    expect(map.get(1)).toEqual({
-      flaky: true,
-      failedCount: 1,
-      passedCount: 1,
-      total: 2,
-      flakeRate: 0.5,
+      .mockResolvedValueOnce([{ caseId: 3 }]);
+    expect(await UitestRepo.caseRunStats(UID, 7)).toEqual({
+      stats: [
+        {
+          caseId: 1,
+          statuses: ["passed", "failed"],
+          lastDurationMs: 120,
+          flaky: true,
+        },
+        // error 运行占窗位、不进分子分母（全 error 不算抖动）；durationMs
+        // 为 null 的最近一次运行原样出 null
+        { caseId: 2, statuses: ["error"], lastDurationMs: null, flaky: false },
+      ],
+      runningCaseIds: [3],
     });
-    expect(map.get(2)).toEqual({
-      flaky: false,
-      failedCount: 2,
-      passedCount: 0,
-      total: 2,
-      flakeRate: 1,
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    // 从 testCase 出发左连接终态运行：零 run 用例也占一行（规格 DR28
+    // 「每个用例」近 10 次），不再是有运行才有行；窗按运行 id 倒序编号
+    const windowSql = prismaStub.$queryRawUnsafe.mock.calls[0]![0] as string;
+    expect(windowSql).toContain(
+      "LEFT JOIN testRun r ON r.caseId = c.id AND r.status <> 'running'",
+    );
+    expect(windowSql).toContain(
+      "ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY r.id DESC)",
+    );
+    expect(windowSql).toContain("WHERE rn <= 10");
+    // 归属按 userId + workspaceId 过滤，值全走绑定参数
+    expect(prismaStub.$queryRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
+      UID,
+      7,
+    ]);
+    const runningSql = prismaStub.$queryRawUnsafe.mock.calls[1]![0] as string;
+    expect(runningSql).toContain("r.status = 'running'");
+    // 同一用例多条运行中的运行只报一次
+    expect(runningSql).toContain("SELECT DISTINCT r.caseId");
+    expect(prismaStub.$queryRawUnsafe.mock.calls[1]!.slice(1)).toEqual([
+      UID,
+      7,
+    ]);
+  });
+
+  it("caseRunStats：零 run 用例（左连接未命中的 status=null 行）归零值行", async () => {
+    prismaStub.$queryRawUnsafe
+      .mockResolvedValueOnce([
+        { caseId: 4, status: null, durationMs: null },
+        { caseId: 5, status: "failed", durationMs: 7 },
+      ])
+      .mockResolvedValueOnce([]);
+    expect(await UitestRepo.caseRunStats(UID, 7)).toEqual({
+      stats: [
+        { caseId: 4, statuses: [], lastDurationMs: null, flaky: false },
+        // 全 failed = 稳定失败，不算抖动
+        { caseId: 5, statuses: ["failed"], lastDurationMs: 7, flaky: false },
+      ],
+      runningCaseIds: [],
     });
   });
 
-  it("flakeSummaries：空 ids → 空 Map 零查询", async () => {
-    const map = await UitestRepo.flakeSummaries([], UID);
-    expect(map.size).toBe(0);
+  it("caseRunStats：返回 300 个用例的行，也还是两次查询（DR72——查询次数不随用例数增长）", async () => {
+    prismaStub.$queryRawUnsafe
+      .mockResolvedValueOnce(
+        Array.from({ length: 300 }, (_, i) => ({
+          caseId: i + 1,
+          status: "passed",
+          durationMs: 1,
+        })),
+      )
+      .mockResolvedValueOnce([]);
+    const result = await UitestRepo.caseRunStats(UID, 7);
+    expect(result.stats).toHaveLength(300);
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    // 逐用例取数的模型查询（被取代的 flakeSummaries 形态）不再发生
     expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
+  });
+
+  it("caseRunStats：整数结果一律归一 number——桩回 bigint 时 caseId / lastDurationMs / runningCaseIds 的元素仍是 number", async () => {
+    // 真 Prisma 的 $queryRawUnsafe 对没有声明类型的整数结果回 bigint
+    // （COUNT(*)、PRAGMA 列之类）——出参契约是 number，渲染层与 E2E 的
+    // 严格相等都按 number 比对，所以不挑查询形状、一律归一
+    prismaStub.$queryRawUnsafe
+      .mockResolvedValueOnce([
+        { caseId: 1n, status: "passed", durationMs: 120n },
+        { caseId: 2n, status: "failed", durationMs: null },
+      ])
+      .mockResolvedValueOnce([{ caseId: 3n }]);
+    const out = await UitestRepo.caseRunStats(UID, 7);
+    expect(out.stats[0]!.caseId).toBe(1);
+    expect(typeof out.stats[0]!.caseId).toBe("number");
+    expect(out.stats[0]!.lastDurationMs).toBe(120);
+    expect(typeof out.stats[0]!.lastDurationMs).toBe("number");
+    expect(out.stats[1]!.caseId).toBe(2);
+    expect(typeof out.stats[1]!.caseId).toBe("number");
+    expect(out.stats[1]!.lastDurationMs).toBeNull();
+    expect(out.runningCaseIds).toEqual([3]);
+    expect(typeof out.runningCaseIds[0]).toBe("number");
   });
 });
 

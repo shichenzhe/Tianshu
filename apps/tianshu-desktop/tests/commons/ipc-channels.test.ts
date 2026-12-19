@@ -139,7 +139,11 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:screenshotRead",
     // trace 读（工程版批 5 EN13）：run 终态 trace.json 归属读
     "uitest:traceRead",
-    // 抖动率聚合（工程版批 6 EN15）：用例列表 flaky 徽标数据源
+    // 用例运行统计（DR 批1 Task 7，DR28/DR72）：近 10 次终态 + 运行中用例，
+    // 恒两次查询——取代批 6 的抖动率聚合
+    "uitest:caseRunStats",
+    // 待删的孤儿项：uitest:flakeSummary 的处理器已随 DR 批1 Task 7 删除，
+    // 这一项只让旧用例页（Task 13 重写）编译通过，Task 13 连带删
     "uitest:flakeSummary",
     // 凭据 vault 三通道（三期 Task 5，R35/R36）
     "uitest:credentialList",
@@ -163,11 +167,20 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     "uitest:caseDuplicate",
   ] as const;
 
-  it("invoke 放行 uitest 二十六通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 抖动聚合（批 6 EN15）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5））", () => {
+  it("invoke 放行 uitest 二十七通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 抖动聚合孤儿项（DR 批1 Task 7 待删）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5））", () => {
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);
     }
+  });
+
+  // 待删的孤儿项，Task 13 连带删：处理器已随 DR 批1 Task 7 删除，但旧用例页
+  // 的 UitestApi.flakeSummary 还在调这个通道名，而它的类型取自这份白名单
+  // ——现在删掉这一项，渲染层就编译不过（typecheck / build 红）。运行时它
+  // 得到的是「No handler registered」，即已知的分支内中间态
+  it("待删的孤儿项 uitest:flakeSummary 仍在白名单（Task 13 连带删）", () => {
+    expect(IPC_INVOKE_ALLOWLIST).toContain("uitest:flakeSummary");
+    expect(isInvokeAllowed("uitest:flakeSummary")).toBe(true);
   });
 
   it("事件放行 uitest:screencastFrame（观察帧流，preload 拒听非白名单事件）", () => {

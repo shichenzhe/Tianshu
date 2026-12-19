@@ -27,6 +27,9 @@
  * DR 批1 Task 6（DR61）：prismaStub 补 testCaseVersion 桩——caseCreate /
  * caseUpdate / caseDelete 自此走到版本记录，缺桩时写入失败被吞成 warn 而
  * 测试照样绿；版本语义的断言在 uitest-repo.test「版本记录」。
+ * DR 批1 Task 7（DR28/DR72）：uitest:caseRunStats 取代批 6 的
+ * uitest:flakeSummary（通道总数不变——一删一加仍三十三）；通道只校入参与
+ * 透传，SQL 与归一在 uitest-repo.test。
  */
 import {
   existsSync,
@@ -358,7 +361,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("三十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate）", () => {
+  it("三十三通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -374,7 +377,7 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runGet",
         "uitest:screenshotRead",
         "uitest:traceRead",
-        "uitest:flakeSummary",
+        "uitest:caseRunStats",
         "uitest:setBaseline",
         "uitest:credentialList",
         "uitest:credentialRename",
@@ -3224,111 +3227,33 @@ describe("replayCase trace 落盘 + uitest:traceRead（工程版批 5 EN13）", 
   });
 });
 
-/** 工程版批 6（EN15 Task 4）：uitest:flakeSummary 聚合通道——zod 入参
- *  （caseIds 数组 1..200 整数）+ 逐 id getCase 归属过滤（无权/不存在
- *  直接从结果集剔除——不泄露存在性，照 traceRead 语义）+ repo
- *  flakeSummaries 近窗终态聚合（flakeSummaryOf 语义穷举在 core）；
- *  try 泛捕回 []（聚合查询失败徽标隐藏不炸列表——照 traceRead
- *  {trace:null} 宽容口径，warn 留痕） */
-describe("uitest:flakeSummary 聚合通道（工程版批 6 EN15）", () => {
-  it("归属内 ids → 逐 id getCase 过滤 + per-case 聚合，出参 caseId 键控全字段", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany
-      .mockResolvedValueOnce([{ status: "passed" }, { status: "failed" }])
-      .mockResolvedValueOnce([{ status: "failed" }, { status: "failed" }]);
-    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 6],
-    })) as Array<Record<string, unknown>>;
-    expect(prismaStub.testCase.findFirst).toHaveBeenCalledTimes(2);
-    expect(prismaStub.testCase.findFirst).toHaveBeenCalledWith({
-      where: { id: 5, userId: UID },
-    });
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith({
-      where: { caseId: 5, status: { not: "running" } },
-      orderBy: { startedAt: "desc" },
-      take: 10,
-      select: { status: true },
-    });
-    expect(out).toEqual([
-      {
-        caseId: 5,
-        flaky: true,
-        failedCount: 1,
-        passedCount: 1,
-        total: 2,
-        flakeRate: 0.5,
-      },
-      {
-        caseId: 6,
-        flaky: false,
-        failedCount: 2,
-        passedCount: 0,
-        total: 2,
-        flakeRate: 1,
-      },
+/** DR 批1 Task 7（DR28/DR72）：uitest:caseRunStats 用例运行统计——取代
+ *  工程版批 6 的 uitest:flakeSummary（按用例数逐个取数的抖动率聚合）。
+ *  通道只校入参与透传：workspaceId 走 requireIntId（坏入参即抛，
+ *  requireIntId 族同口径），(userId, workspaceId) 原样交给 repo；归属过滤
+ *  与「恒两次查询」在 repo（uitest-repo.test 同名用例钉 SQL 与绑定参数），
+ *  注册在 uitest-ipc-organize.ts（registerUitestIpc 末尾转调） */
+describe("uitest:caseRunStats 用例运行统计（DR 批1 Task 7）", () => {
+  it("caseRunStats：透传 (userId, workspaceId)；workspaceId 非整数被拒", async () => {
+    prismaStub.$queryRawUnsafe.mockResolvedValue([]);
+    await expect(
+      handler("uitest:caseRunStats")(undefined, UID, 7),
+    ).resolves.toEqual({ stats: [], runningCaseIds: [] });
+    // 两条语句（近窗 + 运行中）的绑定参数都恰是 [userId, workspaceId]
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
+    expect(prismaStub.$queryRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
+      UID,
+      7,
     ]);
-  });
-
-  it("归属剔除：无权/不存在 id 从结果集剔除（不进聚合查询、不报错——不泄露存在性）", async () => {
-    prismaStub.testCase.findFirst
-      .mockResolvedValueOnce(makeCaseRow())
-      .mockResolvedValueOnce(null);
-    prismaStub.testRun.findMany.mockResolvedValue([{ status: "passed" }]);
-    const out = (await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 404],
-    })) as Array<Record<string, unknown>>;
-    expect(out).toEqual([
-      {
-        caseId: 5,
-        flaky: false,
-        failedCount: 0,
-        passedCount: 1,
-        total: 1,
-        flakeRate: 0,
-      },
+    expect(prismaStub.$queryRawUnsafe.mock.calls[1]!.slice(1)).toEqual([
+      UID,
+      7,
     ]);
-    // 被剔除 id 不触发聚合查询（先归属过滤后聚合）
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(1);
-    expect(prismaStub.testRun.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: expect.objectContaining({ caseId: 5 }),
-      }),
-    );
-  });
-
-  it("全量无权 → []（零聚合查询）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(null);
-    const out = await handler("uitest:flakeSummary")(undefined, UID, {
-      caseIds: [5, 6],
-    });
-    expect(out).toEqual([]);
-    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
-  });
-
-  it("入参 zod：空数组 / 超 200 / 非整数 / 缺席拒绝（requireIntId 族同口径：坏入参即抛）", async () => {
     await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [] }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, {
-        caseIds: Array.from({ length: 201 }, (_, i) => i + 1),
-      }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [1.5] }),
-    ).rejects.toThrow();
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, undefined),
-    ).rejects.toThrow();
-  });
-
-  it("聚合查询失败 → try 泛捕回 []（warn 留痕，徽标隐藏不炸列表）", async () => {
-    prismaStub.testCase.findFirst.mockResolvedValue(makeCaseRow());
-    prismaStub.testRun.findMany.mockRejectedValue(new Error("db down"));
-    await expect(
-      handler("uitest:flakeSummary")(undefined, UID, { caseIds: [5] }),
-    ).resolves.toEqual([]);
-    expect(logMock.warn).toHaveBeenCalled();
+      handler("uitest:caseRunStats")(undefined, UID, "7"),
+    ).rejects.toThrow("workspaceId 必须为整数");
+    // 坏入参在查库之前就被拒
+    expect(prismaStub.$queryRawUnsafe).toHaveBeenCalledTimes(2);
   });
 });
 

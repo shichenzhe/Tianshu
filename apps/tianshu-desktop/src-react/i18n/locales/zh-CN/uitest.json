@@ -58,7 +58,10 @@
     "syncButton": "从团队同步",
     "toastSynced": "已同步团队最新版本",
     "toastDetached": "中心已删，已恢复私有可编辑",
-    "noMatch": "没有符合条件的用例"
+    "noMatch": "没有符合条件的用例",
+    "emptyTitle": "还没有用例",
+    "emptyHint": "也可以在对话里让 AI 录制生成",
+    "goNewTask": "去新建任务"
   },
   "create": {
     "title": "新建用例",
@@ -68,9 +71,6 @@
     "priority": "优先级",
     "baseUrl": "入口地址",
     "baseUrlPlaceholder": "如：https://example.com（goto 相对地址的基准）",
-    "steps": "步骤 JSON",
-    "stepsPlaceholder": "步骤 JSON（可留空，创建后进详情页编辑）",
-    "stepsInvalid": "步骤 JSON 校验未通过：{{message}}",
     "description": "描述",
     "tags": "标签（逗号分隔）",
     "created": "用例已创建"
@@ -495,6 +495,7 @@
     "duplicate": "复制一份",
     "delete": "删除用例",
     "enable": "启用",
-    "disable": "停用"
+    "disable": "停用",
+    "priority": "优先级…"
   }
 }

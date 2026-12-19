@@ -58,7 +58,10 @@
     "syncButton": "Sync from team",
     "toastSynced": "Synced the latest team version",
     "toastDetached": "Central case deleted — restored as a private editable case",
-    "noMatch": "No cases match the filters"
+    "noMatch": "No cases match the filters",
+    "emptyTitle": "No cases yet",
+    "emptyHint": "You can also have AI record one in a conversation",
+    "goNewTask": "New task"
   },
   "create": {
     "title": "New Case",
@@ -68,9 +71,6 @@
     "priority": "Priority",
     "baseUrl": "Base URL",
     "baseUrlPlaceholder": "e.g. https://example.com (base for relative goto urls)",
-    "steps": "Steps JSON",
-    "stepsPlaceholder": "Steps JSON (optional — edit in the detail page after creation)",
-    "stepsInvalid": "Steps JSON validation failed: {{message}}",
     "description": "Description",
     "tags": "Tags (comma separated)",
     "created": "Case created"
@@ -495,6 +495,7 @@
     "duplicate": "Duplicate",
     "delete": "Delete case",
     "enable": "Enable",
-    "disable": "Disable"
+    "disable": "Disable",
+    "priority": "Priority…"
   }
 }

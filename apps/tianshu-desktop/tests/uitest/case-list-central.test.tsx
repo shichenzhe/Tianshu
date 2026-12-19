@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 /**
  * CaseListView 本地行中心库三面回归（uitest 四期二线 T5，spec §6；四期
- * 四线 T4 扩发布携带勾选，spec 2026-11-29 §4）：
- * - 未发布行「发布到团队」按钮恒可见（与所选连接能力无关——无 caseLibrary
+ * 四线 T4 扩发布携带勾选，spec 2026-11-29 §4）。DR 批1 Task 13 起发布、
+ * 同步、在团队区打开从行内按钮改成行尾「⋯」菜单项（DR18）——15 条行为的
+ * 断言全部保留，只换触发方式：
+ * - 未发布行菜单里有「发布到团队」（与所选连接能力无关——无 caseLibrary
  *   能力仅隐团队面，本地私有库照常）
  * - 拒发分流（UI 预检双层，主进程兜底）：登录态文件行（storageStateRelPath）
  *   →「先重录铸凭据」引导 toast（无勾选面）；缺 baseUrl 行 → baseUrl 文案；
@@ -13,15 +15,20 @@
  *   (caseId, connId, {carryCredential, teamCredentialName})；无连接 →
  *   连接提示不开对话框（评审 M1 连接前置）；不勾确认 → 维持拒发 toast
  *   且通道零调用（R62）
- * - 发布成功 → 列表刷新后行三件套：团队只读徽标 / 启停与删除入口移除
- *   （R69 repo 拦截的 UI 双层）/ 「从团队同步」+「在团队区打开」按钮；
- *   已发布行离线重放按钮保留
+ * - 发布成功 → 列表刷新后：团队只读徽标 / 菜单只剩只读项（启停与删除
+ *   入口移除——R69 repo 拦截的 UI 双层）/「从团队同步」+「在团队区打开」；
+ *   已发布行离线重放保留
  * - 从团队同步：detached=true → toast「中心已删，已恢复私有可编辑」+
  *   列表刷新恢复可编辑；成功 → 已同步 toast；credentialSkipped=true →
  *   「团队凭据已删除，本地保留副本」toast
- * - 「在团队区打开」→ onOpenInTeam(centralId) 回调（UitestView 切 tab 焦点）
- * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner——
- * 真实 i18n（zh-CN）据文案断言（case-list.test 先例）。
+ * - 「在团队区打开」→ navigate('/module/ai/uitest/team?focus=<centralId>')
+ *   （TeamView 接 ?focus=，Task 10）
+ * 表格里每行都有复选框（role=checkbox），携带对话框的勾选框按
+ * data-testid="publish-carry-checkbox" 认。菜单开着时页面其余部分被
+ * aria-hidden，菜单外元素的 role 查询要放在开菜单之前。
+ * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
+ * useNavigate 部分替身；真实 i18n（zh-CN）据文案断言。
+ * Radix 交互桩、openRowMenu 等共用件见 case-table-test-utils。
  */
 import {
   cleanup,
@@ -32,16 +39,31 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
 import "../../src-react/i18n";
 import type {
   UitestCaseRow,
+  UitestCaseRunStats,
   UitestCredentialRow,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
 import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import ServerApi from "../../src-react/domains/ai/server/api/server.api";
 import { toast } from "sonner";
+import {
+  installRadixStubs,
+  openRowMenu,
+  removeRadixStubs,
+} from "./case-table-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: {
@@ -57,6 +79,17 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     casePullFromTeam: vi.fn(),
     caseSyncFromTeam: vi.fn(),
     credentialList: vi.fn(),
+    folderList: vi.fn(),
+    folderCreate: vi.fn(),
+    folderRename: vi.fn(),
+    folderDelete: vi.fn(),
+    caseRunStats: vi.fn(),
+    caseSetFolder: vi.fn(),
+    caseSetPriority: vi.fn(),
+    caseSetEnabled: vi.fn(),
+    caseDuplicate: vi.fn(),
+    runMany: vi.fn(),
+    runManyCancel: vi.fn(),
   },
 }));
 
@@ -82,9 +115,19 @@ vi.mock("sonner", () => ({
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
 }));
 
+const navigateMock = vi.fn();
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
+
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { WorkspaceApi } from "../../src-react/domains/ai/api/workspace.api";
 import CaseListView from "../../src-react/domains/ai/uitest/views/CaseListView";
+
+// Radix Dialog / DropdownMenu 交互桩（case-table-test-utils）
+beforeAll(installRadixStubs);
+afterAll(removeRadixStubs);
 
 // —— 文案锚（真实 zh-CN 资源） ——
 const COPY = {
@@ -105,6 +148,29 @@ const COPY = {
   toastDetached: "中心已删，已恢复私有可编辑",
   toastCredentialSkipped: "团队凭据已删除，本地保留副本",
 };
+
+/** 团队只读行（已发布 / 已拉取）的菜单项（DR18） */
+const READONLY_MENU = [
+  "打开",
+  "运行",
+  "从团队同步",
+  "在团队区打开",
+  "移动到…",
+  "优先级…",
+];
+/** 私有行才有、团队只读行不该出现的菜单项 */
+const PRIVATE_ONLY_MENU = [
+  "发布到团队",
+  "复制一份",
+  "停用",
+  "启用",
+  "删除用例",
+];
+
+/** 携带对话框里的勾选框（表格里每行都有复选框，按 test id 认） */
+function carryCheckbox(): HTMLElement {
+  return screen.getByTestId("publish-carry-checkbox");
+}
 
 function caseRow(
   p: Partial<UitestCaseRow> & Pick<UitestCaseRow, "id" | "name">,
@@ -160,11 +226,20 @@ function credRow(
   };
 }
 
-function renderList(
-  opts: {
-    onOpenInTeam?: (centralId: string) => void;
-  } = {},
-) {
+/** 当前列表的行（caseList 桩的返回值）对应的运行统计：都没有跑完过的运行 */
+function statsFor(cases: UitestCaseRow[]): UitestCaseRunStats {
+  return {
+    stats: cases.map((row) => ({
+      caseId: row.id,
+      statuses: [],
+      lastDurationMs: null,
+      flaky: false,
+    })),
+    runningCaseIds: [],
+  };
+}
+
+function renderList() {
   render(
     <QueryClientProvider
       client={
@@ -172,11 +247,15 @@ function renderList(
       }
     >
       <MemoryRouter>
-        <CaseListView onOpenInTeam={opts.onOpenInTeam} />
+        <CaseListView />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
+
+const DEFAULT_CASES: UitestCaseRow[] = [
+  caseRow({ id: 1, name: "登录冒烟", baseUrl: "https://a.test" }),
+];
 
 beforeEach(() => {
   vi.mocked(WorkspaceApi.list)
@@ -185,24 +264,24 @@ beforeEach(() => {
   vi.mocked(ServerApi.listConnections)
     .mockReset()
     .mockResolvedValue({ activeConnId: "c1", connections: [conn()] });
-  vi.mocked(UitestApi.caseList)
+  vi.mocked(UitestApi.caseList).mockReset().mockResolvedValue(DEFAULT_CASES);
+  vi.mocked(UitestApi.caseRunStats)
     .mockReset()
-    .mockResolvedValue([
-      caseRow({ id: 1, name: "登录冒烟", baseUrl: "https://a.test" }),
-    ]);
-  vi.mocked(UitestApi.runList).mockReset().mockResolvedValue([]);
+    .mockResolvedValue(statsFor(DEFAULT_CASES));
+  vi.mocked(UitestApi.folderList).mockReset().mockResolvedValue([]);
   vi.mocked(UitestApi.runCase).mockReset();
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.caseDelete).mockReset();
   vi.mocked(UitestApi.casePublishToTeam).mockReset();
   vi.mocked(UitestApi.caseSyncFromTeam).mockReset();
   vi.mocked(UitestApi.credentialList).mockReset().mockResolvedValue([]);
+  navigateMock.mockReset();
 });
 
 afterEach(cleanup);
 
 describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）", () => {
-  it("未发布行发布按钮可见，且与连接能力无关（无 caseLibrary 能力本地私有库照常）", async () => {
+  it("未发布行菜单里有发布项，且与连接能力无关（无 caseLibrary 能力本地私有库照常）", async () => {
     vi.mocked(ServerApi.listConnections).mockResolvedValue({
       activeConnId: "c1",
       connections: [
@@ -211,8 +290,9 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     });
     renderList();
     await screen.findByText("登录冒烟");
+    openRowMenu(1);
     expect(
-      screen.getByRole("button", { name: COPY.publishButton }),
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
     ).toBeTruthy();
   });
 
@@ -230,10 +310,13 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     ]);
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     // 对话框出现：勾选默认开 + 团队名缺省本地凭据名，通道零调用
     expect(await screen.findByText(COPY.publishDialogTitle)).toBeTruthy();
-    const box = await screen.findByRole("checkbox");
+    const box = await waitFor(() => carryCheckbox());
     expect(box.getAttribute("data-state")).toBe("checked");
     expect(
       (await screen.findByDisplayValue("本地凭据A")) as HTMLInputElement,
@@ -252,11 +335,15 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     ]);
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedLegacy),
     );
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByText(COPY.publishDialogTitle)).toBeNull();
+    expect(screen.queryByTestId("publish-carry-checkbox")).toBeNull();
     expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
   });
 
@@ -266,7 +353,10 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     ]);
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedBaseUrl),
     );
@@ -283,7 +373,10 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
     ]);
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.publishNoConnection),
     );
@@ -291,8 +384,8 @@ describe("CaseListView 发布入口与拒发分流（R62/R73 UI 预检双层）"
   });
 });
 
-describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除 / 同步按钮）", () => {
-  it("发布成功 → (caseId, connId) 通道调用 + 刷新后只读徽标与同步/打开按钮，发布与启停/删除入口消失", async () => {
+describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除 / 同步与打开）", () => {
+  it("发布成功 → (caseId, connId) 通道调用 + 刷新后只读徽标；菜单只剩只读项，发布与启停/删除入口消失（DR18）", async () => {
     let published = false;
     vi.mocked(UitestApi.caseList).mockImplementation(async () => [
       caseRow({
@@ -308,27 +401,30 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
     });
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await waitFor(() =>
       expect(UitestApi.casePublishToTeam).toHaveBeenCalledWith(1, "c1"),
     );
-    // invalidate → refetch 到已发布行：三件套
+    // invalidate → refetch 到已发布行：只读徽标
     expect(await screen.findByText(COPY.teamReadonlyBadge)).toBeTruthy();
     expect(toast.success).toHaveBeenCalledWith(COPY.publishOk);
-    expect(
-      screen.queryByRole("button", { name: COPY.publishButton }),
-    ).toBeNull();
+    // 表格里不再有启停开关；离线重放保留（菜单外元素的查询放在开菜单之前）
     expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.queryByRole("button", { name: "删除用例" })).toBeNull();
-    expect(screen.getByRole("button", { name: COPY.syncButton })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: COPY.openInTeamButton }),
-    ).toBeTruthy();
-    // 离线重放保留
     expect(screen.getByRole("button", { name: "运行" })).toBeTruthy();
+
+    openRowMenu(1);
+    for (const name of READONLY_MENU) {
+      expect(await screen.findByRole("menuitem", { name })).toBeTruthy();
+    }
+    for (const name of PRIVATE_ONLY_MENU) {
+      expect(screen.queryByRole("menuitem", { name })).toBeNull();
+    }
   });
 
-  it("已发布行初始渲染：只读徽标 + 无启停/删除/发布入口 + 同步与打开按钮在场", async () => {
+  it("已发布行初始渲染：只读徽标；菜单只有只读项，无启停/删除/发布入口", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({
         id: 1,
@@ -341,10 +437,13 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
     expect(await screen.findByText(COPY.teamReadonlyBadge)).toBeTruthy();
     expect(screen.queryByRole("switch")).toBeNull();
     expect(screen.queryByRole("button", { name: "删除用例" })).toBeNull();
-    expect(
-      screen.queryByRole("button", { name: COPY.publishButton }),
-    ).toBeNull();
-    expect(screen.getByRole("button", { name: COPY.syncButton })).toBeTruthy();
+    openRowMenu(1);
+    for (const name of READONLY_MENU) {
+      expect(await screen.findByRole("menuitem", { name })).toBeTruthy();
+    }
+    for (const name of PRIVATE_ONLY_MENU) {
+      expect(screen.queryByRole("menuitem", { name })).toBeNull();
+    }
   });
 });
 
@@ -365,7 +464,10 @@ describe("CaseListView 发布携带勾选（四期四线 T4，spec 2026-11-29 §
 
   /** 打开携带对话框的公共步（勾选默认开 + 缺省名断言见拒发分流 describe） */
   async function openDialog() {
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await screen.findByText(COPY.publishDialogTitle);
   }
 
@@ -409,12 +511,15 @@ describe("CaseListView 发布携带勾选（四期四线 T4，spec 2026-11-29 §
     });
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByRole("button", { name: COPY.publishButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.publishNoConnection),
     );
     expect(screen.queryByText(COPY.publishDialogTitle)).toBeNull();
-    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.queryByTestId("publish-carry-checkbox")).toBeNull();
     expect(UitestApi.casePublishToTeam).not.toHaveBeenCalled();
   });
 
@@ -422,10 +527,9 @@ describe("CaseListView 发布携带勾选（四期四线 T4，spec 2026-11-29 §
     renderList();
     await screen.findByText("登录冒烟");
     await openDialog();
-    fireEvent.click(screen.getByRole("checkbox"));
-    expect(screen.getByRole("checkbox").getAttribute("data-state")).toBe(
-      "unchecked",
-    );
+    const box = await waitFor(carryCheckbox);
+    fireEvent.click(box);
+    expect(carryCheckbox().getAttribute("data-state")).toBe("unchecked");
     fireEvent.click(screen.getByRole("button", { name: COPY.publishConfirm }));
     await waitFor(() =>
       expect(toast.error).toHaveBeenCalledWith(COPY.publishBlockedCredential),
@@ -453,7 +557,10 @@ describe("CaseListView 从团队同步（R67/R68）", () => {
     });
     renderList();
     await screen.findByText(COPY.teamReadonlyBadge);
-    fireEvent.click(screen.getByRole("button", { name: COPY.syncButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.syncButton }),
+    );
     await waitFor(() =>
       expect(UitestApi.caseSyncFromTeam).toHaveBeenCalledWith(1, "c1"),
     );
@@ -470,7 +577,10 @@ describe("CaseListView 从团队同步（R67/R68）", () => {
     });
     renderList();
     await screen.findByText(COPY.teamReadonlyBadge);
-    fireEvent.click(screen.getByRole("button", { name: COPY.syncButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.syncButton }),
+    );
     await waitFor(() =>
       expect(toast.warning).toHaveBeenCalledWith(COPY.toastCredentialSkipped),
     );
@@ -492,19 +602,26 @@ describe("CaseListView 从团队同步（R67/R68）", () => {
     });
     renderList();
     await screen.findByText(COPY.teamReadonlyBadge);
-    fireEvent.click(screen.getByRole("button", { name: COPY.syncButton }));
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.syncButton }),
+    );
     await waitFor(() =>
       expect(toast.info).toHaveBeenCalledWith(COPY.toastDetached),
     );
-    // invalidate → refetch：行恢复私有形态（发布按钮回归）
+    // invalidate → refetch：行恢复私有形态（菜单里发布项回归）
+    await waitFor(() =>
+      expect(screen.queryByText(COPY.teamReadonlyBadge)).toBeNull(),
+    );
+    openRowMenu(1);
     expect(
-      await screen.findByRole("button", { name: COPY.publishButton }),
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
     ).toBeTruthy();
   });
 });
 
 describe("CaseListView 在团队区打开", () => {
-  it("已发布行点击 → onOpenInTeam(centralId) 回调", async () => {
+  it("「在团队区打开」→ navigate('/module/ai/uitest/team?focus=cc-9')", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({
         id: 1,
@@ -513,12 +630,14 @@ describe("CaseListView 在团队区打开", () => {
         centralId: "cc-9",
       }),
     ]);
-    const onOpenInTeam = vi.fn();
-    renderList({ onOpenInTeam });
+    renderList();
     await screen.findByText(COPY.teamReadonlyBadge);
+    openRowMenu(1);
     fireEvent.click(
-      screen.getByRole("button", { name: COPY.openInTeamButton }),
+      await screen.findByRole("menuitem", { name: COPY.openInTeamButton }),
     );
-    expect(onOpenInTeam).toHaveBeenCalledWith("cc-9");
+    expect(navigateMock).toHaveBeenCalledWith(
+      "/module/ai/uitest/team?focus=cc-9",
+    );
   });
 });

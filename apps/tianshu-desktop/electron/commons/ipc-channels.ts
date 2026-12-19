@@ -219,9 +219,6 @@ export const IPC_INVOKE_ALLOWLIST = [
   // caseRunStats（DR 批1 Task 7，DR28/DR72）：用例运行统计——每用例近 10 次
   // 终态（新到旧）+ 运行中的用例，恒两次查询
   "uitest:caseRunStats",
-  // uitest:flakeSummary：处理器已随 DR 批1 Task 7 删除；这一项只为让旧用例页
-  // （Task 13 重写）编译通过，届时一并删
-  "uitest:flakeSummary",
   "uitest:setBaseline",
   "uitest:credentialList",
   "uitest:credentialRename",

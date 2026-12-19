@@ -6,8 +6,8 @@
  * - 目录下拉的初值是调用方给的 defaultFolderId（用例页当前选中的目录），没有
  *   就是「未分组」。目录列表走 ["uitest","folders",workspaceId]（与目录树同一个
  *   查询），对话框打开才取。
- * - 字段校验与传键沿用旧 CreateCaseDialog 的做法：空字段不传键；标签逗号
- *   分隔、去首尾空格去空项后转数组 JSON。目录「未分组」与优先级「未设置」
+ * - 字段校验与传键：空字段不传键；标签逗号分隔、去首尾空格去空项后转数组
+ *   JSON（lib/display 的 tagsToJson）。目录「未分组」与优先级「未设置」
  *   也都不传键——caseCreate 的 folderId 不收 null（主进程会拒），不传就是
  *   未分组；priority=0 是 P0，所以判的是给没给。
  * - 提交成功：成功提示 → 失效 ["uitest","cases"]（不带 workspaceId 的前缀键，
@@ -39,6 +39,7 @@ import {
   type UitestFolderRow,
   type UitestPriority,
 } from "../../api/uitest.api";
+import { tagsToJson } from "../../lib/display";
 import { FormField, FormFooter, FolderSelect, PrioritySelect } from "./selects";
 
 export interface CreateCaseDialogProps {
@@ -90,16 +91,6 @@ interface CaseFields {
   baseUrl: string;
   description: string;
   tags: string;
-}
-
-/** 逗号分隔的标签输入 → 去首尾空格、去空项后的数组 JSON；一个都不剩就不传
- *  （照旧 CreateCaseDialog 的做法） */
-function tagsToJson(text: string): string | undefined {
-  const list = text
-    .split(",")
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-  return list.length > 0 ? JSON.stringify(list) : undefined;
 }
 
 /** 创建参数：名称必给；其余字段有值才传键（展开式条件传键——空的可选键不

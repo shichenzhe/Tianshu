@@ -1,31 +1,69 @@
 // @vitest-environment jsdom
 /**
- * CaseListView 列表回归（uitest T11）：行渲染（名称/入口地址/标签）、
- * 最近结果徽标色类（passed 绿 emerald / failed 红 destructive / 未运行
- * 灰 bg-secondary）、行内重放按钮存在（aria-label「运行」）。
- * api mock：UitestApi（caseList 按通道返回 fixture、runList 按用例
- * 分流最近一次 run）+ WorkspaceApi.list；MemoryRouter + QueryClient
- * 内渲染（assets-pane.test 先例），真实 i18n（zh-CN）据文案断言。
- * 抖动徽章 >200 降级（批 7 散点收尾）：201 行零 flakeSummary 调用、
- * 恰 200 行照常发起（上限与两端 zod max(200) 同源）。
+ * CaseListView 新用例页回归（DR 批1 Task 13，规格 2026-12-19 DR14–DR21、DR24、
+ * DR27、DR28）：
+ * - 表格：列按 DR16；名称格第二行是标签徽标（停用的行名称变灰并带「已停用」
+ *   徽标）；「最近结果」格是 StatusPill（通过绿 / 失败红 / 未运行灰），正在
+ *   运行的行在它旁边转圈、最近结果仍是上一次的结果；近 10 次来自 caseRunStats
+ *   的 statuses——不再逐行 runList
+ * - 行尾「运行」每行一个，runCase 显式 observe:false（R18 省流），跑完提示
+ *   沿用 list.toastRunDone
+ * - 行菜单（DR18）：停用 / 启用 → caseUpdate(id, { enabled })；删除 → 确认框
+ *   （list.deleteTitle / list.deleteBody）→ caseDelete(id) → 提示「用例已删除」；
+ *   打开；复制一份；移动到…（caseSetFolder）；优先级…（caseSetPriority）
+ * - 四态：加载（出加载文案不出空态）/ 出错（任一查询失败即出错态——运行统计
+ *   失败也不吞成空集）/ 空态（DR27：新建用例 + 去新建任务 + 刷新）/ 列表
+ * - 统计条按目录范围内的全部行算、运行中为 0 不显示；搜索即过滤，筛选或
+ *   搜索变化后清空已选（按复选框状态断言——批量条是 Task 14 的产物）；排序
+ *   切换升降序并带 aria-sort、空值恒在最后；统计条点击；目录范围含子目录、
+ *   选中目录已不存在时回到「全部用例」；行点击进详情，团队只读行也能点进去
+ * - 「新建用例 ▾」（DR24）：空白用例的目录取目录树当前选中的目录；复制用例
+ *   的源下拉列的是未过滤的全量行
+ * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
+ * useNavigate 部分替身；真实 i18n（zh-CN）据文案断言；真实 QueryClient 上
+ * spyOn invalidateQueries 断言失效的键；仓库未装 jest-dom，断言直读 DOM。
+ * Radix 交互桩、selectOption、openRowMenu 等共用件见 case-table-test-utils。
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
 import "../../src-react/i18n";
 import type {
   UitestCaseRow,
-  UitestRunRow,
+  UitestCaseRunStats,
   UitestRunStatus,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
+import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
+import { toast } from "sonner";
+import {
+  ISO,
+  deferred,
+  folder,
+  installRadixStubs,
+  openRowMenu,
+  removeRadixStubs,
+  selectOption,
+} from "./case-table-test-utils";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
   UitestApi: {
@@ -37,7 +75,21 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
     runCase: vi.fn(),
     runList: vi.fn(),
     runGet: vi.fn(),
-    flakeSummary: vi.fn(),
+    casePublishToTeam: vi.fn(),
+    casePullFromTeam: vi.fn(),
+    caseSyncFromTeam: vi.fn(),
+    credentialList: vi.fn(),
+    folderList: vi.fn(),
+    folderCreate: vi.fn(),
+    folderRename: vi.fn(),
+    folderDelete: vi.fn(),
+    caseRunStats: vi.fn(),
+    caseSetFolder: vi.fn(),
+    caseSetPriority: vi.fn(),
+    caseSetEnabled: vi.fn(),
+    caseDuplicate: vi.fn(),
+    runMany: vi.fn(),
+    runManyCancel: vi.fn(),
   },
 }));
 
@@ -45,9 +97,38 @@ vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
   WorkspaceApi: { list: vi.fn() },
 }));
 
+vi.mock(
+  "../../src-react/domains/ai/server/api/server.api",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../src-react/domains/ai/server/api/server.api")
+      >();
+    return {
+      ...actual,
+      default: { ...actual.default, listConnections: vi.fn() },
+    };
+  },
+);
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+}));
+
+const navigateMock = vi.fn();
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
+
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { WorkspaceApi } from "../../src-react/domains/ai/api/workspace.api";
+import ServerApi from "../../src-react/domains/ai/server/api/server.api";
 import CaseListView from "../../src-react/domains/ai/uitest/views/CaseListView";
+
+// Radix Dialog / Select / DropdownMenu 交互桩（case-table-test-utils）
+beforeAll(installRadixStubs);
+afterAll(removeRadixStubs);
 
 function caseRow(
   p: Partial<UitestCaseRow> & Pick<UitestCaseRow, "id" | "name">,
@@ -65,8 +146,8 @@ function caseRow(
     credentialId: null,
     centralId: null,
     createdBySessionId: null,
-    createdAt: "2026-11-26T00:00:00.000Z",
-    updatedAt: "2026-11-26T00:00:00.000Z",
+    createdAt: ISO,
+    updatedAt: ISO,
     lastRunAt: null,
     folderId: null,
     priority: null,
@@ -77,45 +158,57 @@ function caseRow(
   };
 }
 
-function runRow(id: number, status: UitestRunStatus): UitestRunRow {
-  return {
-    id,
-    caseId: 0,
-    triggerType: "replay",
-    status,
-    passedSteps: 1,
-    failedSteps: 0,
-    totalSteps: 1,
-    durationMs: 120,
-    sessionId: null,
-    stepsSnapshotJson: "[]",
-    error: null,
-    startedAt: "2026-11-26T00:00:00.000Z",
-    finishedAt: "2026-11-26T00:00:01.000Z",
-    failureCategory: null,
-    datasetIndex: null,
-    attempt: null,
-  };
-}
-
+/** 缺省三行：1 通过（带标签「冒烟」）、2 失败、3 从未运行 */
 const CASES: UitestCaseRow[] = [
   caseRow({
     id: 1,
     name: "登录冒烟",
     baseUrl: "https://a.test",
     tagsJson: '["冒烟"]',
+    lastRunStatus: "passed",
+    lastRunId: 11,
   }),
-  caseRow({ id: 2, name: "表单校验", baseUrl: "https://b.test" }),
+  caseRow({
+    id: 2,
+    name: "表单校验",
+    baseUrl: "https://b.test",
+    lastRunStatus: "failed",
+    lastRunId: 12,
+  }),
   caseRow({ id: 3, name: "新录制用例", baseUrl: "https://c.test" }),
 ];
 
+/** 缺省的运行统计：三行都没有跑完过的运行、没有在跑的 */
+const NO_RUN_STATS: UitestCaseRunStats = {
+  stats: CASES.map((row) => ({
+    caseId: row.id,
+    statuses: [],
+    lastDurationMs: null,
+    flaky: false,
+  })),
+  runningCaseIds: [],
+};
+
+/** 给定几行的近 10 次状态（新到旧），其余照旧为空 */
+function statsOf(
+  statuses: Record<number, UitestRunStatus[]>,
+  runningCaseIds: number[] = [],
+): UitestCaseRunStats {
+  return {
+    stats: NO_RUN_STATS.stats.map((stat) => ({
+      ...stat,
+      statuses: statuses[stat.caseId] ?? [],
+    })),
+    runningCaseIds,
+  };
+}
+
+let queryClient: QueryClient;
+let invalidateSpy: MockInstance<QueryClient["invalidateQueries"]>;
+
 function renderList() {
   render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={queryClient}>
       <MemoryRouter>
         <CaseListView />
       </MemoryRouter>
@@ -124,56 +217,180 @@ function renderList() {
 }
 
 beforeEach(() => {
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
   vi.mocked(WorkspaceApi.list)
     .mockReset()
     .mockResolvedValue([{ id: 7, name: "默认空间" } as WorkspaceRecord]);
-  vi.mocked(UitestApi.caseList).mockReset().mockResolvedValue(CASES);
-  vi.mocked(UitestApi.runList)
+  vi.mocked(ServerApi.listConnections)
     .mockReset()
-    .mockImplementation(async (id) => {
-      if (id === 1) return [runRow(11, "passed")];
-      if (id === 2) return [runRow(12, "failed")];
-      return [];
-    });
+    .mockResolvedValue({ activeConnId: null, connections: [] });
+  vi.mocked(UitestApi.caseList).mockReset().mockResolvedValue(CASES);
+  vi.mocked(UitestApi.folderList).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestApi.caseRunStats).mockReset().mockResolvedValue(NO_RUN_STATS);
   vi.mocked(UitestApi.runCase).mockReset();
+  vi.mocked(UitestApi.runList).mockReset();
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.caseDelete).mockReset();
-  vi.mocked(UitestApi.flakeSummary).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestApi.caseSetFolder).mockReset();
+  vi.mocked(UitestApi.caseSetPriority).mockReset();
+  vi.mocked(UitestApi.caseDuplicate).mockReset();
+  vi.mocked(toast.success).mockClear();
+  vi.mocked(toast.error).mockClear();
+  navigateMock.mockReset();
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  invalidateSpy.mockRestore();
+});
 
-describe("CaseListView 行渲染与徽标", () => {
-  it("行渲染：名称 / 入口地址 / 标签", async () => {
+// —— 查询助手 ——
+
+/** 表格里的行 id，按 DOM 顺序（= 当前排序） */
+function rowIds(): number[] {
+  return screen
+    .getAllByTestId(/^case-row-\d+$/)
+    .map((row) =>
+      Number(row.getAttribute("data-testid")!.slice("case-row-".length)),
+    );
+}
+
+/** 某一行里各格的文字，按列序（DR16） */
+function cellTexts(rowId: number): Array<string | null> {
+  return within(screen.getByTestId(`case-row-${rowId}`))
+    .getAllByRole("cell")
+    .map((cell) => cell.textContent);
+}
+
+/** 工具条的搜索框 */
+function searchInput(): HTMLInputElement {
+  return screen.getByPlaceholderText(
+    "搜索名称、入口地址、标签、描述",
+  ) as HTMLInputElement;
+}
+
+/** 复选框的状态（Radix Checkbox 的 data-state） */
+function checkboxState(testId: string): string | null {
+  return screen.getByTestId(testId).getAttribute("data-state");
+}
+
+/** 打开工具条的「新建用例 ▾」 */
+async function openCreateMenu(): Promise<void> {
+  fireEvent.pointerDown(screen.getByRole("button", { name: "新建用例" }), {
+    button: 0,
+  });
+  await screen.findByRole("menu");
+}
+
+/** 对话框里的「确定」按钮 */
+function confirmButton(): HTMLButtonElement {
+  return screen.getByRole("button", { name: "确定" }) as HTMLButtonElement;
+}
+
+/** 「优先级…」对话框里的优先级下拉（对话框标题也叫「优先级」，按对话框内的
+ *  combobox 认） */
+function priorityTrigger(): HTMLElement {
+  return within(screen.getByRole("dialog")).getByRole("combobox");
+}
+
+/** 「刷新」按钮里的图标 class（svg 的 className 是 SVGAnimatedString——经
+ *  class 属性断言） */
+function refreshIconClass(): string {
+  return (
+    screen
+      .getByRole("button", { name: "刷新" })
+      .querySelector("svg")
+      ?.getAttribute("class") ?? ""
+  );
+}
+
+describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
+  it("行渲染：名称 / 标签（标签徽标在名称格的第二行）", async () => {
     renderList();
     expect(await screen.findByText("登录冒烟")).toBeTruthy();
-    expect(screen.getByText("https://a.test")).toBeTruthy();
-    expect(screen.getByText("冒烟")).toBeTruthy();
+    expect(
+      within(screen.getByTestId("case-row-1")).getByText("冒烟"),
+    ).toBeTruthy();
     expect(screen.getByText("表单校验")).toBeTruthy();
+    expect(screen.getByText("新录制用例")).toBeTruthy();
   });
 
-  it("最近结果徽标色类：passed 绿 / failed 红 / 未运行 灰", async () => {
+  it("最近结果格：passed 绿 / failed 红 / 未运行 灰", async () => {
     renderList();
-    // 徽标挂在每行独立的 runList(id,1) 查询上，晚于行渲染完成
-    expect((await screen.findByText("通过")).className).toContain("emerald");
-    expect(screen.getByText("失败").className).toContain("destructive");
-    expect(screen.getByText("未运行").className).toContain("bg-secondary");
-    // 徽标查询走 slim：只取最近一条 + 主进程剔除步骤快照大列
-    expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledWith(1, {
-      limit: 1,
-      slim: true,
-    });
+    await screen.findByText("登录冒烟");
+    expect(
+      within(screen.getByTestId("last-result-1")).getByText("通过").className,
+    ).toContain("emerald");
+    expect(
+      within(screen.getByTestId("last-result-2")).getByText("失败").className,
+    ).toContain("destructive");
+    expect(
+      within(screen.getByTestId("last-result-3")).getByText("未运行").className,
+    ).toContain("bg-secondary");
   });
 
-  it("行内重放按钮存在（每行一个，aria-label 运行）", async () => {
+  it("列：名称 / 目录 / 优先级 / 步骤数 / 最近结果 / 近 10 次 / 耗时 / 最近运行；没有值的格是「-」", async () => {
+    const lastRunAt = "2026-12-19T08:05:00.000Z";
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        folderId: 1,
+        priority: 1,
+        stepsJson: '[{"kind":"goto","url":"/a"},{"kind":"goto","url":"/b"}]',
+        lastRunStatus: "passed",
+        lastRunAt,
+      }),
+      // 目录指向一个已不存在的目录：落到「未分组」
+      caseRow({ id: 2, name: "表单校验", folderId: 99 }),
+    ]);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
+      stats: [
+        { caseId: 1, statuses: ["passed"], lastDurationMs: 1200, flaky: false },
+        { caseId: 2, statuses: [], lastDurationMs: null, flaky: false },
+      ],
+      runningCaseIds: [],
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(cellTexts(1)).toEqual([
+      "",
+      "登录冒烟",
+      "登录",
+      "P1",
+      "2 步",
+      "通过",
+      "",
+      "1.2s",
+      formatDateTime(lastRunAt),
+      "",
+    ]);
+    expect(cellTexts(2)).toEqual([
+      "",
+      "表单校验",
+      "未分组",
+      "-",
+      "0 步",
+      "未运行",
+      "",
+      "-",
+      "-",
+      "",
+    ]);
+  });
+
+  it("行尾「运行」与「⋯」：每行各一个（aria-label 运行 / 更多操作）", async () => {
     renderList();
     await screen.findByText("登录冒烟");
     expect(screen.getAllByRole("button", { name: "运行" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "更多操作" })).toHaveLength(3);
   });
-});
 
-describe("CaseListView 行内重放省流（R18，review Important 2）", () => {
-  it("行内重放 runCase 显式 observe:false（列表页零消费者不空转产帧）", async () => {
+  it("行内重放 runCase 显式 observe:false；跑完提示沿用 list.toastRunDone，失效用例列表，不进详情", async () => {
     vi.mocked(UitestApi.runCase).mockResolvedValue({
       id: 99,
       status: "passed",
@@ -184,22 +401,273 @@ describe("CaseListView 行内重放省流（R18，review Important 2）", () => 
     });
     renderList();
     const buttons = await screen.findAllByRole("button", { name: "运行" });
-    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[0]!);
     await waitFor(() =>
       expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledWith(1, {
         observe: false,
       }),
     );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("重放完成：通过"),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(navigateMock).not.toHaveBeenCalled();
   });
 });
 
-describe("CaseListView 空态刷新（P2-7）", () => {
-  it("空列表态渲染「刷新」按钮 → 点击再拉 caseList（不在工具栏缺席空转）", async () => {
+describe("CaseListView 行菜单（DR18）", () => {
+  it("停用：菜单「停用」→ caseUpdate(id, { enabled: false }) 并失效用例列表", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ id: 1, name: "登录冒烟", enabled: false }),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    await waitFor(() =>
+      expect(UitestApi.caseUpdate).toHaveBeenCalledWith(1, { enabled: false }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("已停用的行：名称变灰并带「已停用」徽标；菜单里是「启用」→ caseUpdate(id, { enabled: true })", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", enabled: false }),
+    ]);
+    vi.mocked(UitestApi.caseUpdate).mockResolvedValue(
+      caseRow({ id: 1, name: "登录冒烟" }),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    const row = screen.getByTestId("case-row-1");
+    expect(within(row).getByText("已停用")).toBeTruthy();
+    expect(within(row).getByText("登录冒烟").className).toContain(
+      "text-muted-foreground",
+    );
+    openRowMenu(1);
+    expect(screen.queryByRole("menuitem", { name: "停用" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "启用" }));
+    await waitFor(() =>
+      expect(UitestApi.caseUpdate).toHaveBeenCalledWith(1, { enabled: true }),
+    );
+  });
+
+  it("删除：菜单「删除用例」→ 确认框（标题与后果写明用例名）→ caseDelete(id) → 提示「用例已删除」", async () => {
+    vi.mocked(UitestApi.caseDelete).mockResolvedValue(1);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("删除用例");
+    expect(dialog.textContent).toContain(
+      "确定删除用例「登录冒烟」？其全部运行历史将一并删除",
+    );
+    expect(UitestApi.caseDelete).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
+    await waitFor(() => expect(UitestApi.caseDelete).toHaveBeenCalledWith(1));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("用例已删除"),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("删除：确认框点「取消」不调 caseDelete", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(UitestApi.caseDelete).not.toHaveBeenCalled();
+  });
+
+  it("打开：菜单「打开」→ 进详情页", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "打开" }));
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/1");
+  });
+
+  it("复制一份：打开复制用例对话框，源用例就是这一行", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制一份" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("复制用例");
+    expect(screen.getByLabelText("源用例").textContent).toContain("登录冒烟");
+    expect(
+      (screen.getByLabelText("新用例名称") as HTMLInputElement).value,
+    ).toBe("登录冒烟 (副本)");
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("移动到…：没选目录不能确认；选目录后 caseSetFolder({ workspaceId, caseIds, folderId })，提示并失效；选「未分组」传 null", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folder(1, 0, "登录"),
+      folder(2, 0, "支付"),
+    ]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", folderId: 1 }),
+    ]);
+    vi.mocked(UitestApi.caseSetFolder).mockResolvedValue({
+      updated: 1,
+      skipped: 0,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "移动到…" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("移动 1 个用例到");
+    expect(confirmButton().disabled).toBe(true);
+    await selectOption(screen.getByLabelText("目录"), "支付");
+    expect(confirmButton().disabled).toBe(false);
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: 2,
+      }),
+    );
+    expect(toast.success).toHaveBeenCalledWith("已移动 1 个用例");
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "移动到…" }));
+    await screen.findByRole("dialog");
+    await selectOption(screen.getByLabelText("目录"), "未分组");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenLastCalledWith({
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: null,
+      }),
+    );
+  });
+
+  it("优先级…：下拉初值是这一行现在的优先级；选「未设置」传 null、选 P2 传 2，之后失效用例列表", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", priority: 1 }),
+    ]);
+    vi.mocked(UitestApi.caseSetPriority).mockResolvedValue({
+      updated: 1,
+      skipped: 0,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "优先级…" }));
+    await screen.findByRole("dialog");
+    // 对话框标题也是「优先级」，下拉按对话框内的 combobox 认
+    expect(priorityTrigger().textContent).toContain("P1");
+    await selectOption(priorityTrigger(), "未设置");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [1],
+        priority: null,
+      }),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "优先级…" }));
+    await screen.findByRole("dialog");
+    await selectOption(priorityTrigger(), "P2");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenLastCalledWith({
+        workspaceId: 7,
+        caseIds: [1],
+        priority: 2,
+      }),
+    );
+  });
+
+  it("打开菜单选「移动到…」：全程无控制台告警（菜单关、对话框开的焦点交接是干净的）", async () => {
+    // act 告警与 Radix 的无障碍告警都走 console.warn / console.error
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      renderList();
+      await screen.findByText("登录冒烟");
+      openRowMenu(1);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "移动到…" }));
+      await screen.findByRole("dialog");
+      fireEvent.click(screen.getByRole("button", { name: "取消" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(warn).not.toHaveBeenCalled();
+      expect(error).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+});
+
+describe("CaseListView 四态（DR27）", () => {
+  it("加载中：出加载文案，不出空态", async () => {
+    vi.mocked(UitestApi.caseList).mockReturnValue(
+      deferred<UitestCaseRow[]>().promise,
+    );
+    renderList();
+    expect(await screen.findByText("正在加载用例…")).toBeTruthy();
+    expect(screen.queryByText("还没有用例")).toBeNull();
+  });
+
+  it("加载失败：「用例加载失败：…」加「重试」；点重试再拉", async () => {
+    vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
+    renderList();
+    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    vi.mocked(UitestApi.caseList).mockResolvedValue(CASES);
+    fireEvent.click(screen.getByRole("button", { name: "重试" }));
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+  });
+
+  it("运行统计加载失败也进出错态（不吞成空集）：不出表格", async () => {
+    vi.mocked(UitestApi.caseRunStats).mockRejectedValue(new Error("统计库忙"));
+    renderList();
+    expect(await screen.findByText("用例加载失败：统计库忙")).toBeTruthy();
+    expect(screen.queryByTestId("case-row-1")).toBeNull();
+  });
+
+  it("空态：「还没有用例」、「新建用例」按钮、提示文案、指向 /module/ai/new 的「去新建任务」链接，外加「刷新」", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([]);
     renderList();
+    expect(await screen.findByText("还没有用例")).toBeTruthy();
+    expect(screen.getByText("也可以在对话里让 AI 录制生成")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "新建用例" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "刷新" })).toBeTruthy();
     expect(
-      await screen.findByText("暂无用例，可在对话中让成员录制生成"),
-    ).toBeTruthy();
+      screen.getByRole("link", { name: "去新建任务" }).getAttribute("href"),
+    ).toBe("/module/ai/new");
+  });
+
+  it("空态「刷新」点击再拉 caseList（工具条缺席空态时不空转）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([]);
+    renderList();
+    await screen.findByText("还没有用例");
     const before = vi.mocked(UitestApi.caseList).mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
     await waitFor(() =>
@@ -209,50 +677,433 @@ describe("CaseListView 空态刷新（P2-7）", () => {
     );
   });
 
-  it("刷新在途 fetching 反馈：按钮图标 animate-spin（TeamLibraryPanel 先例同款，P2 终审修 2）", async () => {
+  it("空态刷新在途：按钮图标 animate-spin，拉完恢复", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([]);
     renderList();
-    await screen.findByText("暂无用例，可在对话中让成员录制生成");
-    // 再拉挂起（不 resolve）：isFetching 置位窗口被钉住便于断言
-    vi.mocked(UitestApi.caseList).mockImplementation(
-      () => new Promise<UitestCaseRow[]>(() => {}),
-    );
+    await screen.findByText("还没有用例");
+    expect(refreshIconClass()).not.toContain("animate-spin");
+    // 再拉挂起（不 resolve）：在途窗口被钉住便于断言
+    const pending = deferred<UitestCaseRow[]>();
+    vi.mocked(UitestApi.caseList).mockReturnValue(pending.promise);
     fireEvent.click(screen.getByRole("button", { name: "刷新" }));
-    // svg 的 className 是 SVGAnimatedString（非字符串）——经 class 属性断言
+    await waitFor(() => expect(refreshIconClass()).toContain("animate-spin"));
+    await act(async () => {
+      pending.resolve([]);
+    });
     await waitFor(() =>
-      expect(
-        screen
-          .getByRole("button", { name: "刷新" })
-          .querySelector("svg")
-          ?.getAttribute("class"),
-      ).toContain("animate-spin"),
+      expect(refreshIconClass()).not.toContain("animate-spin"),
     );
+  });
+
+  it("工具条「刷新」在途时图标 animate-spin，表格留在原处", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByRole("button", { name: "刷新" })).toBeTruthy();
+    const pending = deferred<UitestCaseRow[]>();
+    vi.mocked(UitestApi.caseList).mockReturnValue(pending.promise);
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() => expect(refreshIconClass()).toContain("animate-spin"));
+    expect(screen.getByTestId("case-row-1")).toBeTruthy();
+    await act(async () => {
+      pending.resolve(CASES);
+    });
+    await waitFor(() =>
+      expect(refreshIconClass()).not.toContain("animate-spin"),
+    );
+  });
+
+  it("筛选无结果：「没有符合条件的用例」加「清除筛选」；点清除后搜索框清空、统计条回到全部、行恢复", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    fireEvent.change(searchInput(), { target: { value: "不存在的用例" } });
+    expect(await screen.findByText("没有符合条件的用例")).toBeTruthy();
+    expect(screen.queryByTestId("case-row-1")).toBeNull();
+    expect(screen.getByRole("button", { name: "清除筛选" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "清除筛选" }));
+    expect(await screen.findByText("登录冒烟")).toBeTruthy();
+    expect(searchInput().value).toBe("");
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(rowIds()).toEqual([1, 2, 3]);
   });
 });
 
-describe("CaseListView 抖动徽章 >200 降级（批 7 散点收尾）", () => {
-  /** 批量行集（id 1..n）：flakeSummary 查询以行数分界——201 零调用、
-   *  200 照常（200 上限与本地 uitest:flakeSummary / server flake-summary
-   *  两端 zod max(200) 同源） */
-  function bulkCases(n: number): UitestCaseRow[] {
-    return Array.from({ length: n }, (_, i) =>
-      caseRow({ id: i + 1, name: `批量用例${i + 1}` }),
+describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
+  it("统计条：全部 3 / 通过 1 / 失败 1 / 未运行 1；运行中为 0 时不显示这一格", async () => {
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["passed"], 2: ["failed"] }),
     );
-  }
-
-  it("201 行 → flakeSummary 零调用（大列表徽章整体缺席——跳过查询比静默 catch 诚实）", async () => {
-    vi.mocked(UitestApi.caseList).mockResolvedValue(bulkCases(201));
     renderList();
-    expect(await screen.findByText("批量用例1")).toBeTruthy();
-    expect(UitestApi.flakeSummary).not.toHaveBeenCalled();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByTestId("chip-all").textContent).toBe("全部 3");
+    expect(screen.getByTestId("chip-passed").textContent).toBe("通过 1");
+    expect(screen.getByTestId("chip-failed").textContent).toBe("失败 1");
+    expect(screen.getByTestId("chip-never").textContent).toBe("未运行 1");
+    expect(screen.queryByTestId("chip-running")).toBeNull();
   });
 
-  it("恰 200 行 → 照常发起聚合（边界含端点 200）", async () => {
-    vi.mocked(UitestApi.caseList).mockResolvedValue(bulkCases(200));
-    renderList();
-    expect(await screen.findByText("批量用例1")).toBeTruthy();
-    await waitFor(() =>
-      expect(UitestApi.flakeSummary).toHaveBeenCalledTimes(1),
+  it("有正在运行的用例：统计条出现「运行中 1」，那一行在最近结果旁转圈，最近结果仍是上一次的结果", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", lastRunStatus: "failed" }),
+    ]);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["passed", "failed"] }, [1]),
     );
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByTestId("chip-running").textContent).toBe("运行中 1");
+    const resultCell = screen.getByTestId("last-result-1");
+    expect(resultCell.textContent).toContain("失败");
+    expect(resultCell.textContent).toContain("运行中");
+    expect(resultCell.querySelector(".animate-spin")).not.toBeNull();
+  });
+
+  it("近 10 次：格子来自 caseRunStats 的 statuses，不再逐行查询运行历史", async () => {
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["passed", "failed"] }),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(UitestApi.runList).not.toHaveBeenCalled();
+    expect(vi.mocked(UitestApi.caseRunStats)).toHaveBeenCalledWith(7);
+    // 3 行 × 10 格
+    expect(screen.getAllByTestId("last-runs-cell")).toHaveLength(30);
+    // 用例 1：一次通过、一次失败，其余留灰（左旧右新）
+    const cells = within(screen.getByTestId("case-row-1"))
+      .getAllByTestId("last-runs-cell")
+      .map((cell) => cell.className);
+    expect(cells.filter((cls) => cls.includes("bg-emerald-500"))).toHaveLength(
+      1,
+    );
+    expect(cells.filter((cls) => cls.includes("bg-destructive"))).toHaveLength(
+      1,
+    );
+    expect(cells.filter((cls) => cls.includes("bg-secondary"))).toHaveLength(8);
+  });
+
+  it("不稳定的行：名称旁带「不稳定」徽标", async () => {
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
+      stats: NO_RUN_STATS.stats.map((stat) =>
+        stat.caseId === 1
+          ? { ...stat, statuses: ["passed", "failed"], flaky: true }
+          : stat,
+      ),
+      runningCaseIds: [],
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(
+      within(screen.getByTestId("case-row-1")).getByText("不稳定"),
+    ).toBeTruthy();
+    expect(screen.getByTestId("chip-flaky").textContent).toBe("不稳定 1");
+  });
+
+  it("统计条按目录范围内的全部行算，不受搜索影响", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.change(searchInput(), { target: { value: "表单" } });
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    expect(screen.getByTestId("chip-all").textContent).toBe("全部 3");
+    expect(screen.getByTestId("chip-passed").textContent).toBe("通过 1");
+    expect(screen.getByText("共 1 条")).toBeTruthy();
+  });
+});
+
+describe("CaseListView 搜索、筛选、排序与统计条点击（DR15 / DR17 / DR21）", () => {
+  it("搜索即过滤（命中名称）；筛选或搜索变化后清空已选（按复选框状态断言）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-check-1"));
+    fireEvent.click(screen.getByTestId("case-check-2"));
+    expect(checkboxState("case-check-1")).toBe("checked");
+    expect(checkboxState("case-check-2")).toBe("checked");
+    expect(checkboxState("case-check-all")).toBe("indeterminate");
+    // 勾选不冒泡成「进详情」
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    fireEvent.change(searchInput(), { target: { value: "表单" } });
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    // 留下来的那一行也没被选中：选择已清空
+    await waitFor(() =>
+      expect(checkboxState("case-check-2")).toBe("unchecked"),
+    );
+    expect(checkboxState("case-check-all")).toBe("unchecked");
+    expect(navigateMock).not.toHaveBeenCalled();
+
+    fireEvent.change(searchInput(), { target: { value: "" } });
+    await waitFor(() => expect(rowIds()).toEqual([1, 2, 3]));
+    expect(checkboxState("case-check-1")).toBe("unchecked");
+    expect(checkboxState("case-check-2")).toBe("unchecked");
+  });
+
+  it("表头复选框全选当前过滤结果；再点一次取消", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 先搜出一个过滤结果（1、3 两行都带「录」），全选只认这个结果
+    fireEvent.change(searchInput(), { target: { value: "录" } });
+    await waitFor(() => expect(rowIds()).toEqual([1, 3]));
+    expect(checkboxState("case-check-all")).toBe("unchecked");
+    fireEvent.click(screen.getByTestId("case-check-all"));
+    expect(checkboxState("case-check-1")).toBe("checked");
+    expect(checkboxState("case-check-3")).toBe("checked");
+    expect(checkboxState("case-check-all")).toBe("checked");
+    expect(navigateMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId("case-check-all"));
+    expect(checkboxState("case-check-1")).toBe("unchecked");
+    expect(checkboxState("case-check-3")).toBe("unchecked");
+    expect(checkboxState("case-check-all")).toBe("unchecked");
+  });
+
+  it("优先级筛选（多选）：勾 P1 只留匹配的行并清空已选；菜单不因勾选而关，取消勾选后恢复", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", priority: 1 }),
+      caseRow({ id: 2, name: "表单校验" }),
+      caseRow({ id: 3, name: "新录制用例", priority: 0 }),
+    ]);
+    renderList();
+    await screen.findByText("登录冒烟");
+    // 留下来的行 1 也勾上：筛完它得变成未选，才证明选择真的被清空
+    fireEvent.click(screen.getByTestId("case-check-1"));
+    fireEvent.click(screen.getByTestId("case-check-2"));
+    expect(checkboxState("case-check-1")).toBe("checked");
+    fireEvent.pointerDown(screen.getByTestId("filter-priority"), {
+      button: 0,
+    });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "P1" }),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    // 菜单还开着：被筛掉的行 2 不可见，留下的行 1 也没被选中
+    expect(screen.queryByTestId("case-check-2")).toBeNull();
+    await waitFor(() =>
+      expect(checkboxState("case-check-1")).toBe("unchecked"),
+    );
+    expect(
+      screen
+        .getByRole("menuitemcheckbox", { name: "P1" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "P1" }));
+    await waitFor(() => expect(rowIds()).toEqual([1, 2, 3]));
+  });
+
+  it("「其它」筛选：勾「仅团队只读」只留团队只读的行", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟" }),
+      caseRow({ id: 2, name: "团队用例", centralId: "cc-9" }),
+    ]);
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.pointerDown(screen.getByTestId("filter-other"), { button: 0 });
+    fireEvent.click(
+      await screen.findByRole("menuitemcheckbox", { name: "仅团队只读" }),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅私有" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId(/^case-row-\d+$/)).toBeNull(),
+    );
+  });
+
+  it("搜索还命中入口地址、标签与描述", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", baseUrl: "https://a.test" }),
+      caseRow({ id: 2, name: "表单校验", baseUrl: "https://b.test" }),
+      caseRow({ id: 3, name: "新录制用例", tagsJson: '["回归"]' }),
+      caseRow({ id: 4, name: "结算流程", description: "退款回调的校验" }),
+    ]);
+    renderList();
+    await screen.findByText("结算流程");
+    fireEvent.change(searchInput(), { target: { value: "a.test" } });
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    fireEvent.change(searchInput(), { target: { value: "回归" } });
+    await waitFor(() => expect(rowIds()).toEqual([3]));
+    fireEvent.change(searchInput(), { target: { value: "退款回调" } });
+    await waitFor(() => expect(rowIds()).toEqual([4]));
+  });
+
+  it("排序：点「名称」表头切换升降序，aria-sort 跟着变", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "用例 C" }),
+      caseRow({ id: 2, name: "用例 A" }),
+      caseRow({ id: 3, name: "用例 B" }),
+    ]);
+    renderList();
+    await screen.findByText("用例 C");
+    // 缺省沿用主进程给的顺序（最近编辑在前）
+    expect(rowIds()).toEqual([1, 2, 3]);
+    expect(
+      screen
+        .getByRole("columnheader", { name: "用例" })
+        .getAttribute("aria-sort"),
+    ).toBe("none");
+
+    fireEvent.click(screen.getByTestId("sort-name"));
+    expect(rowIds()).toEqual([2, 3, 1]);
+    expect(
+      screen
+        .getByRole("columnheader", { name: "用例" })
+        .getAttribute("aria-sort"),
+    ).toBe("ascending");
+
+    fireEvent.click(screen.getByTestId("sort-name"));
+    expect(rowIds()).toEqual([1, 3, 2]);
+    expect(
+      screen
+        .getByRole("columnheader", { name: "用例" })
+        .getAttribute("aria-sort"),
+    ).toBe("descending");
+  });
+
+  it("排序：空值恒在最后（优先级 P0 在前、未设置最后；反向时未设置仍在最后）", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "用例甲", priority: 1 }),
+      caseRow({ id: 2, name: "用例乙" }),
+      caseRow({ id: 3, name: "用例丙", priority: 0 }),
+    ]);
+    renderList();
+    await screen.findByText("用例甲");
+    fireEvent.click(screen.getByTestId("sort-priority"));
+    expect(rowIds()).toEqual([3, 1, 2]);
+    expect(
+      screen
+        .getByRole("columnheader", { name: "优先级" })
+        .getAttribute("aria-sort"),
+    ).toBe("descending");
+    // 换一列：原来那列回到 none
+    expect(
+      screen
+        .getByRole("columnheader", { name: "用例" })
+        .getAttribute("aria-sort"),
+    ).toBe("none");
+
+    fireEvent.click(screen.getByTestId("sort-priority"));
+    expect(rowIds()).toEqual([1, 3, 2]);
+    expect(
+      screen
+        .getByRole("columnheader", { name: "优先级" })
+        .getAttribute("aria-sort"),
+    ).toBe("ascending");
+  });
+
+  it("点统计条的「失败」只留失败的行，再点一次回到全部", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    expect(screen.getByTestId("chip-failed").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await waitFor(() => expect(rowIds()).toEqual([1, 2, 3]));
+  });
+});
+
+describe("CaseListView 目录范围与行点击（DR10 / DR18）", () => {
+  const IN_FOLDERS: UitestCaseRow[] = [
+    caseRow({ id: 1, name: "登录冒烟", folderId: 1 }),
+    caseRow({ id: 2, name: "扫码支付", folderId: 2 }),
+    caseRow({ id: 3, name: "结算流程", folderId: 3 }),
+    caseRow({ id: 4, name: "散装用例" }),
+  ];
+
+  function mockTree() {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folder(1, 0, "登录"),
+      folder(2, 1, "扫码"),
+      folder(3, 0, "支付"),
+    ]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue(IN_FOLDERS);
+  }
+
+  it("点行进详情；团队只读行也能点进去", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟" }),
+      caseRow({ id: 2, name: "团队用例", centralId: "cc-9" }),
+    ]);
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-row-1"));
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/1");
+    fireEvent.click(screen.getByTestId("case-row-2"));
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/2");
+  });
+
+  it("目录树选中目录后只剩该目录及子目录下的用例", async () => {
+    mockTree();
+    renderList();
+    await screen.findByText("散装用例");
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+  });
+
+  it("选中的目录已不存在（别处删了）→ 回到「全部用例」", async () => {
+    mockTree();
+    renderList();
+    await screen.findByText("散装用例");
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    // 刷新后目录「登录」没了：范围不能悬在一个不存在的目录上
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(3, 0, "支付")]);
+    fireEvent.click(screen.getByRole("button", { name: "刷新" }));
+    await waitFor(() =>
+      expect(screen.queryByTestId("folder-row-1")).toBeNull(),
+    );
+    expect(rowIds()).toEqual([1, 2, 3, 4]);
+    expect(
+      within(screen.getByTestId("folder-row-all"))
+        .getByRole("button")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+});
+
+describe("CaseListView 新建用例 ▾（DR24 / DR25）", () => {
+  it("空白用例：新建对话框的目录取目录树当前选中的目录", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue(
+      CASES.map((row) => ({ ...row, folderId: 1 })),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    // 选了目录后表格还在（行都在这个目录里），工具条照常
+    expect(await screen.findByText("新建用例")).toBeTruthy();
+    await openCreateMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "空白用例" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("新建用例");
+    expect(screen.getByLabelText("目录").textContent).toContain("登录");
+  });
+
+  it("复制用例…：源下拉列的是未过滤的全量行，不随搜索缩水", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.change(searchInput(), { target: { value: "表单" } });
+    await waitFor(() => expect(rowIds()).toEqual([2]));
+    await openCreateMenu();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "复制用例…" }));
+    await screen.findByRole("dialog");
+    // 没有当前行：源用例等用户选
+    expect(screen.getByLabelText("源用例").textContent).toContain(
+      "选择要复制的用例",
+    );
+    fireEvent.pointerDown(screen.getByLabelText("源用例"), {
+      button: 0,
+      ctrlKey: false,
+      pointerType: "mouse",
+    });
+    const names = (await screen.findAllByRole("option")).map(
+      (option) => option.textContent,
+    );
+    expect(names).toEqual(["登录冒烟", "表单校验", "新录制用例"]);
   });
 });

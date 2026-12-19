@@ -16,8 +16,8 @@
  *   报错原样 toast、对话框不关
  * mock：UitestApi（caseCreate / caseDuplicate / folderList）+ sonner；真实
  * QueryClient 上 spyOn invalidateQueries 断言失效的键；真实 i18n（zh-CN）
- * 据文案断言；仓库未装 jest-dom，断言直读 DOM。Radix Dialog / Select 交互桩
- * 照 create-case-dialog.test 先例。
+ * 据文案断言；仓库未装 jest-dom，断言直读 DOM。Radix 交互桩、selectOption、
+ * deferred、folder() 夹具见 case-table-test-utils（Task 13 归并）。
  */
 import { useState } from "react";
 import {
@@ -61,26 +61,19 @@ vi.mock("sonner", () => ({
 
 import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { DuplicateCaseDialog } from "../../src-react/domains/ai/uitest/components/case-table/duplicate-case-dialog";
+import {
+  ISO,
+  MOUSE_POINTER_DOWN,
+  deferred,
+  folder,
+  installRadixStubs,
+  removeRadixStubs,
+  selectOption,
+} from "./case-table-test-utils";
 
-// Radix Dialog / Select 交互桩（folder-tree.test / team-run-panel.test 先例）
-beforeAll(() => {
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      unobserve() {}
-      disconnect() {}
-    },
-  );
-  window.HTMLElement.prototype.scrollIntoView = () => {};
-  window.HTMLElement.prototype.hasPointerCapture = () => false;
-  window.HTMLElement.prototype.releasePointerCapture = () => {};
-});
-afterAll(() => {
-  vi.unstubAllGlobals();
-});
-
-const ISO = "2026-12-19T00:00:00.000Z";
+// Radix Dialog / Select 交互桩（case-table-test-utils）
+beforeAll(installRadixStubs);
+afterAll(removeRadixStubs);
 
 /** 用例行夹具：缺省是一条私有、未分组、从未跑过的行 */
 function caseRow(p: Partial<UitestCaseRow> = {}): UitestCaseRow {
@@ -114,19 +107,6 @@ function caseRow(p: Partial<UitestCaseRow> = {}): UitestCaseRow {
 /** 复制出来的行：私有（centralId=null），id=9 */
 function createdRow(): UitestCaseRow {
   return caseRow({ id: 9, name: "登录冒烟 (副本)" });
-}
-
-/** 目录行夹具：parentId=0 为根；日期字段给 ISO 字符串 */
-function folder(id: number, parentId: number, name: string): UitestFolderRow {
-  return {
-    id,
-    userId: 1,
-    workspaceId: 7,
-    parentId,
-    name,
-    createdAt: ISO,
-    updatedAt: ISO,
-  };
 }
 
 /** 私有行，放在「支付」目录（id=4） */
@@ -209,32 +189,9 @@ function folderTrigger(): HTMLElement {
   return screen.getByLabelText("目录");
 }
 
-/** 打开 Radix Select：mouse pointerDown（selectOption 先例的入参） */
-const MOUSE_POINTER_DOWN = {
-  button: 0,
-  ctrlKey: false,
-  pointerType: "mouse",
-} as const;
-
-/** Radix Select 选项切换：mouse pointerDown 展开 + click 选中（照
- *  tests/ai/create-task-project.test.tsx 先例） */
-async function selectOption(trigger: HTMLElement, optionName: string) {
-  fireEvent.pointerDown(trigger, MOUSE_POINTER_DOWN);
-  fireEvent.click(await screen.findByRole("option", { name: optionName }));
-}
-
 /** 等目录列表加载完、触发器显示出目录名 */
 async function folderShows(name: string) {
   await waitFor(() => expect(folderTrigger().textContent).toContain(name));
-}
-
-/** 手里攥着的 Promise（提交进行中的用例用） */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
 }
 
 describe("DuplicateCaseDialog（DR24 / DR26）", () => {

@@ -742,7 +742,7 @@ describe("运行查询", () => {
     expect(sql.split("AND r.status != 'running'").length - 1).toBe(3);
   });
 
-  it("caseRunStats：恒两次原生查询——每用例近 10 次终态新到旧 + 正在运行的用例（DR 批1 Task 7，DR28/DR72）", async () => {
+  it("caseRunStats：恒两次原生查询——每用例近 10 次终态新到旧 + 正在运行的用例，两条语句的归属子句都是 userId AND workspaceId（DR 批1 Task 7，DR28/DR72）", async () => {
     prismaStub.$queryRawUnsafe
       .mockResolvedValueOnce([
         { caseId: 1, status: "passed", durationMs: 120 },
@@ -775,15 +775,20 @@ describe("运行查询", () => {
       "ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY r.id DESC)",
     );
     expect(windowSql).toContain("WHERE rn <= 10");
-    // 归属按 userId + workspaceId 过滤，值全走绑定参数
+    // 归属按 userId + workspaceId 过滤，值全走绑定参数。子句钉文本：两个
+    // 条件必须是 AND——OR 会让同空间的他人、他空间的本人漏进结果
+    expect(windowSql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
     expect(prismaStub.$queryRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
       UID,
       7,
     ]);
     const runningSql = prismaStub.$queryRawUnsafe.mock.calls[1]![0] as string;
-    expect(runningSql).toContain("r.status = 'running'");
+    // 只看运行中的：与归属条件之间也是 AND（OR 会让跑完的运行占进来）
+    expect(runningSql).toContain("AND r.status = 'running'");
     // 同一用例多条运行中的运行只报一次
     expect(runningSql).toContain("SELECT DISTINCT r.caseId");
+    // 归属子句与窗口语句同一形态，值同样走绑定参数
+    expect(runningSql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
     expect(prismaStub.$queryRawUnsafe.mock.calls[1]!.slice(1)).toEqual([
       UID,
       7,

@@ -39,6 +39,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import {
+  FLAKE_WINDOW,
   flakeSummaryOf,
   isEncryptedField,
   type UitestFailureHint,
@@ -147,11 +148,14 @@ function folderMoveClashError(names: readonly string[], cause?: unknown) {
 }
 
 /** 近窗查询（caseRunStats 的第一条语句，DR28/DR72）：从 testCase 出发左连接
- *  跑完的运行——规格是「每个用例」近 10 次的状态，没有运行的用例也要占
- *  一行（LEFT JOIN 未命中时 status 为 null，折叠成零值行）；反过来从
- *  testRun 出发再按用例过滤，只会产出有运行的用例。窗按运行 id 倒序编号
- *  （自增 id 即时间序，listRuns 同口径），每用例取前 10 行，输出同用例内
- *  新到旧。归属按 userId + workspaceId 过滤，值全走绑定参数 */
+ *  跑完的运行——规格是「每个用例」近 FLAKE_WINDOW 次的状态，没有运行的
+ *  用例也要占一行（LEFT JOIN 未命中时 status 为 null，折叠成零值行）；反
+ *  过来从 testRun 出发再按用例过滤，只会产出有运行的用例。窗按运行 id 倒序
+ *  编号（自增 id 即时间序，listRuns 同口径），每用例取前 FLAKE_WINDOW 行，
+ *  输出同用例内新到旧。归属按 userId + workspaceId 过滤，值全走绑定参数。
+ *  窗口大小只有一个来源——core 的 FLAKE_WINDOW（与 flakeSummaryOf 的抖动
+ *  窗口是同一个常量，SQL 里不另写数字）；它是编译期常量，插进 SQL 文本
+ *  不算把运行时的值拼进语句（参数化约束针对的是数据） */
 const RUN_WINDOW_SQL =
   "WITH ranked AS (" +
   "SELECT c.id AS caseId, r.status AS status, r.durationMs AS durationMs, " +
@@ -159,7 +163,7 @@ const RUN_WINDOW_SQL =
   "FROM testCase c " +
   "LEFT JOIN testRun r ON r.caseId = c.id AND r.status <> 'running' " +
   "WHERE c.userId = ? AND c.workspaceId = ?" +
-  ") SELECT caseId, status, durationMs FROM ranked WHERE rn <= 10 ORDER BY caseId ASC, rn ASC";
+  `) SELECT caseId, status, durationMs FROM ranked WHERE rn <= ${FLAKE_WINDOW} ORDER BY caseId ASC, rn ASC`;
 
 /** 运行中的用例（caseRunStats 的第二条语句）：testRun 无 userId 列，归属
  *  经用例行；DISTINCT——同一用例可能有多条运行中的运行（定时批与手动

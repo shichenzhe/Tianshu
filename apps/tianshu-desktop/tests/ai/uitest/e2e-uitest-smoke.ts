@@ -540,9 +540,9 @@ function writeAndRegisterModuleHooks(hooksDir: string): void {
   copyCoreFile("monitor-events.ts", []);
   copyCoreFile("error-classify.ts", []);
   // EN15/EN16 批 6 纯函数（flake 聚合 + 失败分类词表）：uitest.repo 的
-  // flakeSummaryOf（caseRunStats 的 flaky 判定）与 uitest-batch 的
-  // classifyUitestFailure 均经 "@tianshu/core" bare import 拖入——两模块零
-  // 依赖零 rewrites，同目录拷贝即被钩子补 .ts 命中
+  // FLAKE_WINDOW 与 flakeSummaryOf（caseRunStats 的窗口大小与 flaky 判定）
+  // 与 uitest-batch 的 classifyUitestFailure 均经 "@tianshu/core" bare
+  // import 拖入——两模块零依赖零 rewrites，同目录拷贝即被钩子补 .ts 命中
   copyCoreFile(path.join("uitest", "flake-summary.ts"), []);
   copyCoreFile(path.join("uitest", "failure-classify.ts"), []);
   // PA 批 4b 上传契约两模块：schema.ts 拷贝件值导入 "./upload"（files 的

@@ -6,8 +6,8 @@
  * Task 7 增路径 M；PA 批 2 Task 5 增路径 O；PA 批 3 Task 9 把路径 C 的
  * iframe 段翻成「按 ref」、路径 O 加「按 ref」场景并把嵌套夹具换跨站；
  * PA 批 4a Task 3 增路径 P；PA 批 5 Task 4 增路径 Q / R；PA 批 5 补充修复
- * 增路径 S）：
- * 真浏览器端到端验证——单进程跑完十九条路径，退出码即结果：
+ * 增路径 S；DR 批1 Task 4 修复轮 1 增路径 T）：
+ * 真浏览器端到端验证——单进程跑完二十条路径，退出码即结果：
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
@@ -290,6 +290,20 @@
  *   一深等、步数恰为六，再把六步原样回放到不带注入脚本的新页面——全部
  *   passed、表单值一致；夹具的文本控件带 label——同类无名控件的回放缺陷
  *   另记台账 P2-15；
+ * - 路径 T 目录与本地字段（DR 批1 Task 4 评审修复轮 1——真引擎行为的仓内
+ *   回归钉）：真 prisma + 真 SQLite（路径 D 的临时数据根，迁移链含 v20
+ *   testFolder）上经已注册的通道 handler（registerUitestIpc → stub
+ *   handlers map → generateUserToken 真签发，路径 M flakeSummary 直调同
+ *   形）走目录与本地字段七通道中的五个——①目录：根下建目录 → 建子目录
+ *   → 同层重名报「同一目录下已有同名目录」（唯一索引真触发 + P2002 转
+ *   译）→ 第 4 层下再建被拒「目录层级不能超过 4 层」→ 列表恰是四个合法
+ *   目录；②本地字段：用例的 updatedAt 事先钉成旧时间，caseSetPriority /
+ *   caseSetFolder / 移到未分组（folderId=null 走绑定）之后都不变（裸
+ *   UPDATE 不翻新），他空间的用例 id 计入 skipped 且未被改；③删目录：
+ *   目录下用例移未分组（updatedAt 不动）、子目录上移一级；子目录与被删
+ *   目录同名照删（事务内先删目录行再上移）；叔目录同名——删被拒、报带
+ *   名字的可读错误，子目录没上移、用例的 folderId 没动。单测的 prisma 是
+ *   桩，证不了这些；本路径排在最后，留下的数据没有后续路径可影响；
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -1392,6 +1406,10 @@ function makeToolRunner(
 
 /** E2E 用户 id（user/workspace/testCase/automationTask 归属一致） */
 const PATH_D_UID = 7;
+
+/** 路径 T 的他空间用例所属 workspaceId：与本路径的空间不同即可（testCase
+ *  对 workspace 无外键，库里不必有这个空间的行） */
+const PATH_T_OTHER_WORKSPACE_ID = 900001;
 /** 任务名（通知 title 断言用） */
 const PATH_D_TASK_NAME = "e2e 定时回归批";
 
@@ -8815,6 +8833,364 @@ async function runPathS(
   );
 }
 
+// —— 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1，真引擎行为的仓内回归钉） ——
+
+/** 路径 T 用例的种子步（单 goto；本路径不重放，只借 createCase 落行） */
+const PATH_T_SEED_STEPS = JSON.stringify([
+  { kind: "goto", url: "http://127.0.0.1:9/" } satisfies UitestStep,
+]);
+/** 路径 T 钉给用例 updatedAt 的旧时间——明显不同于当前，免得「同一毫秒
+ *  内刷新了也相等」的空真（路径 M 场景 3b 同法） */
+const PATH_T_PINNED_UPDATED_AT = new Date("2020-01-01T00:00:00.000Z");
+
+/** 目录行（uitest.repo TestFolderRow） */
+type PathTFolder = Awaited<ReturnType<typeof UitestRepo.createFolder>>;
+/** 批量三通道出参 */
+interface PathTBatchResult {
+  updated: number;
+  skipped: number;
+}
+/** 删目录出参（两个计数） */
+interface PathTDeleteResult {
+  movedCases: number;
+  movedFolders: number;
+}
+/** 路径 T 三个场景共用的取证面：真 prisma、真仓储、经 token 的通道直调 */
+interface PathTDeps {
+  workspaceId: number;
+  prisma: typeof import("../../../electron/commons/prisma-client.ts").default;
+  UitestRepo: typeof UitestRepo;
+  /** 经已注册的通道 handler 调（handleUser：末参 token，剥出 userId 注入） */
+  call: <T>(channel: string, ...args: unknown[]) => Promise<T>;
+  /** 通道被拒时带回错误；没拒回 undefined（调用点自己判） */
+  rejectionOf: (
+    channel: string,
+    ...args: unknown[]
+  ) => Promise<Error | undefined>;
+  /** 期望通道被拒且报错文案逐字等于 expected（渲染层 toast 的就是它） */
+  expectRejected: (
+    label: string,
+    channel: string,
+    input: unknown,
+    expected: string,
+  ) => Promise<void>;
+  /** 经 uitest:folderCreate 建目录（三个场景共用） */
+  createFolder: (name: string, parentId: number) => Promise<PathTFolder>;
+}
+
+/** 场景①：目录——根下建 → 子目录 → 同层重名 → 深度上限 → 列表序；回根
+ *  目录（场景②把用例移进去） */
+async function pathTFolderCrud(deps: PathTDeps): Promise<PathTFolder> {
+  const { workspaceId, call, expectRejected, createFolder } = deps;
+  const root = await createFolder("e2e 批1-登录", 0);
+  const child = await createFolder("e2e 批1-扫码", root.id);
+  // 同层重名：根下与子目录下各一次——唯一索引真触发、P2002 转成可读文案
+  await expectRejected(
+    "路径T 同层重名（根下）",
+    "uitest:folderCreate",
+    { workspaceId, name: "e2e 批1-登录", parentId: 0 },
+    "同一目录下已有同名目录",
+  );
+  await expectRejected(
+    "路径T 同层重名（子目录下）",
+    "uitest:folderCreate",
+    { workspaceId, name: "e2e 批1-扫码", parentId: root.id },
+    "同一目录下已有同名目录",
+  );
+  const level3 = await createFolder("e2e 批1-第3层", child.id);
+  const level4 = await createFolder("e2e 批1-第4层", level3.id);
+  await expectRejected(
+    "路径T 深度上限",
+    "uitest:folderCreate",
+    { workspaceId, name: "e2e 批1-第5层", parentId: level4.id },
+    "目录层级不能超过 4 层",
+  );
+  deepStrictEqual(
+    (await call<PathTFolder[]>("uitest:folderList", workspaceId)).map(
+      (folder) => [folder.parentId, folder.name],
+    ),
+    [
+      [0, "e2e 批1-登录"],
+      [root.id, "e2e 批1-扫码"],
+      [child.id, "e2e 批1-第3层"],
+      [level3.id, "e2e 批1-第4层"],
+    ],
+    "目录列表应恰是四个合法目录（重名与超限的没落行），parentId 升序、同级 name 升序",
+  );
+  return root;
+}
+
+/** 场景②：本地字段——updatedAt 钉旧时间后改优先级 / 移进目录 / 移到未分组
+ *  都不翻新；他空间用例 id 不被改（updated 不计它） */
+async function pathTLocalFields(
+  deps: PathTDeps,
+  root: PathTFolder,
+): Promise<void> {
+  const { workspaceId, prisma, UitestRepo, call } = deps;
+  const localCase = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批1-本地字段",
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  const otherWsCase = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId: PATH_T_OTHER_WORKSPACE_ID,
+    name: "e2e 批1-他空间用例",
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  const pinnedUpdatedAtMs = PATH_T_PINNED_UPDATED_AT.getTime();
+  await prisma.testCase.update({
+    where: { id: localCase.id },
+    data: { updatedAt: PATH_T_PINNED_UPDATED_AT },
+  });
+  /** 本地字段三个列的取证面（每次裸写之后读回比对） */
+  const readLocal = async () => {
+    const row = await prisma.testCase.findUniqueOrThrow({
+      where: { id: localCase.id },
+    });
+    return {
+      priority: row.priority,
+      folderId: row.folderId,
+      updatedAtMs: row.updatedAt.getTime(),
+    };
+  };
+  deepStrictEqual(
+    (await readLocal()).updatedAtMs,
+    pinnedUpdatedAtMs,
+    "旧时间应已写进用例的 updatedAt（否则「不变」断言空真）",
+  );
+  const caseIds = [localCase.id, otherWsCase.id];
+  deepStrictEqual(
+    await call<PathTBatchResult>("uitest:caseSetPriority", {
+      workspaceId,
+      caseIds,
+      priority: 2,
+    }),
+    { updated: 1, skipped: 1 },
+    "caseSetPriority：他空间用例 id 计入 skipped",
+  );
+  deepStrictEqual(
+    await call<PathTBatchResult>("uitest:caseSetFolder", {
+      workspaceId,
+      caseIds,
+      folderId: root.id,
+    }),
+    { updated: 1, skipped: 1 },
+    "caseSetFolder：他空间用例 id 计入 skipped",
+  );
+  deepStrictEqual(
+    await readLocal(),
+    { priority: 2, folderId: root.id, updatedAtMs: pinnedUpdatedAtMs },
+    "改优先级、移进目录后 updatedAt 应仍是钉住的旧时间（裸 UPDATE 不翻新）",
+  );
+  const otherRow = await prisma.testCase.findUniqueOrThrow({
+    where: { id: otherWsCase.id },
+  });
+  deepStrictEqual(
+    { priority: otherRow.priority, folderId: otherRow.folderId },
+    { priority: null, folderId: null },
+    "他空间用例的 priority / folderId 应原样",
+  );
+  // 移到未分组：folderId=null 走绑定参数；语句只写 folderId，priority 不动
+  deepStrictEqual(
+    await call<PathTBatchResult>("uitest:caseSetFolder", {
+      workspaceId,
+      caseIds: [localCase.id],
+      folderId: null,
+    }),
+    { updated: 1, skipped: 0 },
+    "移到未分组的出参",
+  );
+  deepStrictEqual(
+    await readLocal(),
+    { priority: 2, folderId: null, updatedAtMs: pinnedUpdatedAtMs },
+    "移到未分组后 folderId 读回 null，priority 与 updatedAt 不动",
+  );
+}
+
+/** 场景③：删目录——常规删（用例移未分组且 updatedAt 不动、子目录上移一
+ *  级、目录行删除）；子目录与被删目录同名照删；叔目录撞名被拒且数据未变 */
+async function pathTDeleteFolder(deps: PathTDeps): Promise<void> {
+  const { workspaceId, prisma, UitestRepo, call, rejectionOf, createFolder } =
+    deps;
+  /** 目录的上级（行已删回 null） */
+  const parentOf = async (id: number) =>
+    (await prisma.testFolder.findUnique({ where: { id } }))?.parentId ?? null;
+  const localCase = await UitestRepo.createCase({
+    userId: PATH_D_UID,
+    workspaceId,
+    name: "e2e 批1-删目录",
+    stepsJson: PATH_T_SEED_STEPS,
+  });
+  await prisma.testCase.update({
+    where: { id: localCase.id },
+    data: { updatedAt: PATH_T_PINNED_UPDATED_AT },
+  });
+  const pinnedUpdatedAtMs = PATH_T_PINNED_UPDATED_AT.getTime();
+  /** 用例两个列的取证面 */
+  const readCase = async () => {
+    const row = await prisma.testCase.findUniqueOrThrow({
+      where: { id: localCase.id },
+    });
+    return { folderId: row.folderId, updatedAtMs: row.updatedAt.getTime() };
+  };
+  const moveCaseInto = async (folderId: number, what: string) => {
+    deepStrictEqual(
+      await call<PathTBatchResult>("uitest:caseSetFolder", {
+        workspaceId,
+        caseIds: [localCase.id],
+        folderId,
+      }),
+      { updated: 1, skipped: 0 },
+      what,
+    );
+  };
+  // a. 常规删：目录下一个用例、一个子目录
+  const parent = await createFolder("e2e 批1-上级", 0);
+  const victim = await createFolder("e2e 批1-被删", parent.id);
+  const sub = await createFolder("e2e 批1-子目录", victim.id);
+  await moveCaseInto(victim.id, "用例移进待删目录");
+  deepStrictEqual(
+    await call<PathTDeleteResult>("uitest:folderDelete", victim.id),
+    { movedCases: 1, movedFolders: 1 },
+    "常规删目录的两个计数",
+  );
+  deepStrictEqual(
+    {
+      ...(await readCase()),
+      sub: await parentOf(sub.id),
+      victim: await parentOf(victim.id),
+    },
+    {
+      folderId: null,
+      updatedAtMs: pinnedUpdatedAtMs,
+      sub: parent.id,
+      victim: null,
+    },
+    "常规删后：用例移未分组且 updatedAt 不动、子目录上移一级、目录行已删",
+  );
+  // b. 子目录与被删目录同名：不算撞——事务内先删目录行再上移，同名子目录
+  //    接管上级下的名字（先上移后删则撞被删目录自己那行的唯一索引）
+  const sameOuter = await createFolder("e2e 批1-同名", 0);
+  const sameInner = await createFolder("e2e 批1-同名", sameOuter.id);
+  deepStrictEqual(
+    await call<PathTDeleteResult>("uitest:folderDelete", sameOuter.id),
+    { movedCases: 0, movedFolders: 1 },
+    "子目录与被删目录同名：照常删",
+  );
+  deepStrictEqual(await parentOf(sameInner.id), 0, "同名子目录应落到根下");
+  // c. 叔目录撞名：根下已有「e2e 批1-撞名」，被删目录下也有一个——上移
+  //    后同层重名。先取证数据未变，再断言文案：预检拦下时不进事务；放任
+  //    进事务则靠回滚——两条路径都必须如此
+  await createFolder("e2e 批1-撞名", 0);
+  const clashVictim = await createFolder("e2e 批1-要删的", 0);
+  const clashChild = await createFolder("e2e 批1-撞名", clashVictim.id);
+  await moveCaseInto(clashVictim.id, "用例移进待删目录（撞名场景）");
+  const clashError = await rejectionOf("uitest:folderDelete", clashVictim.id);
+  deepStrictEqual(
+    {
+      child: await parentOf(clashChild.id),
+      victim: await parentOf(clashVictim.id),
+      ...(await readCase()),
+    },
+    {
+      child: clashVictim.id,
+      victim: 0,
+      folderId: clashVictim.id,
+      updatedAtMs: pinnedUpdatedAtMs,
+    },
+    "撞名删被拒后：子目录没上移、目录行还在、用例的 folderId 没动",
+  );
+  if (!clashError) {
+    fail(
+      "路径T 撞名拒绝",
+      "删「e2e 批1-要删的」期望被拒（子目录上移撞叔目录），实际成功",
+    );
+  }
+  const expected =
+    "子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名";
+  if (clashError.message !== expected) {
+    fail("路径T 撞名文案", `期望「${expected}」实为「${clashError.message}」`);
+  }
+}
+
+/**
+ * 路径 T 入口：真 prisma + 真 SQLite（路径 D 的临时数据根，迁移链含 v20
+ * testFolder）上经已注册的通道 handler 走目录与本地字段七通道中的五个
+ * （registerUitestIpc → stub handlers map → generateUserToken 真签发，
+ * 路径 M flakeSummary 直调同形）。为什么单测不够：单测的 prisma 是桩，
+ * 证不了唯一索引真触发与 P2002 转译、null 绑定、交互事务回滚、裸 UPDATE
+ * 不翻新 updatedAt——这些此前只有不入库的探针证明过（评审 ⚠️），这条
+ * 路径把它们钉在仓内。排在最后：留下的目录与他空间用例数据没有后续
+ * 路径可影响；读面都按本路径的 id 取，不受前面路径遗留数据的影响。
+ */
+async function runPathT(workspaceId: number): Promise<void> {
+  const prisma = (await import("../../../electron/commons/prisma-client.ts"))
+    .default;
+  const { default: UitestRepo } =
+    await import("../../../electron/domains/ai/uitest/uitest.repo.ts");
+  const { registerUitestIpc } =
+    await import("../../../electron/domains/ai/uitest/uitest-ipc.ts");
+  const { generateUserToken } =
+    await import("../../../electron/commons/ipc-user.ts");
+  registerUitestIpc(); // 幂等覆盖重取（路径 E/L/M 先例）
+  const electronStub = (await import("electron")) as unknown as {
+    ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
+  };
+  const token = generateUserToken({
+    id: PATH_D_UID,
+    username: "uitest-e2e",
+  });
+  /** 经已注册的通道 handler 调（handleUser：末参 token，剥出 userId 注入） */
+  const call = async <T>(channel: string, ...args: unknown[]): Promise<T> => {
+    const handler = electronStub.ipcMain.__handlers.get(channel);
+    if (!handler) {
+      fail(
+        "路径T 通道注册",
+        `registerUitestIpc 后通道 ${channel} 未注册进 stub`,
+      );
+    }
+    return (await handler(null, ...args, token)) as T;
+  };
+  const rejectionOf = async (
+    channel: string,
+    ...args: unknown[]
+  ): Promise<Error | undefined> => {
+    try {
+      await call(channel, ...args);
+      return undefined;
+    } catch (cause) {
+      return cause instanceof Error ? cause : new Error(String(cause));
+    }
+  };
+  const deps: PathTDeps = {
+    workspaceId,
+    prisma,
+    UitestRepo,
+    call,
+    rejectionOf,
+    expectRejected: async (label, channel, input, expected) => {
+      const error = await rejectionOf(channel, input);
+      if (!error) {
+        fail(label, `${channel} 期望被拒（「${expected}」）实际成功`);
+      }
+      if (error.message !== expected) {
+        fail(label, `${channel} 期望报「${expected}」实为「${error.message}」`);
+      }
+    },
+    createFolder: (name, parentId) =>
+      call<PathTFolder>("uitest:folderCreate", { workspaceId, name, parentId }),
+  };
+  const root = await pathTFolderCrud(deps);
+  await pathTLocalFields(deps, root);
+  await pathTDeleteFolder(deps);
+  pass(
+    "路径T 目录与本地字段（真库）",
+    `真 prisma + 真 SQLite 上经已注册的通道 handler：目录——根下建→子目录→同层重名报「同一目录下已有同名目录」（根下与子目录下各一次，唯一索引真触发）→第 4 层下再建报「目录层级不能超过 4 层」，列表恰四个合法目录（user ${PATH_D_UID}，空间 ${workspaceId}）；本地字段——updatedAt 钉在 ${PATH_T_PINNED_UPDATED_AT.toISOString()}，caseSetPriority / caseSetFolder / 移到未分组之后不变，他空间（${PATH_T_OTHER_WORKSPACE_ID}）用例 id 计入 skipped 且未被改，folderId=null 读回 null；删目录——用例移未分组（updatedAt 不动）、子目录上移一级，子目录与被删目录同名照删，叔目录同名（「e2e 批1-撞名」）删被拒报「子目录「e2e 批1-撞名」上移后与上级目录下的目录重名，请先重命名」且子目录没上移、用例的 folderId 没动`,
+  );
+}
+
 // —— chromium 二进制解析（真接线；source 三态皆可接受） ——
 
 async function resolveChromium(): Promise<BinaryResolution> {
@@ -8894,7 +9270,7 @@ async function resolveChromium(): Promise<BinaryResolution> {
 // —— 入口 ——
 
 async function main(): Promise<number> {
-  log("uitest 域 E2E 冒烟启动（真浏览器十九条路径）");
+  log("uitest 域 E2E 冒烟启动（真浏览器二十条路径）");
   const hooksDir = mkdtempSync(path.join(os.tmpdir(), "uitest-e2e-hooks-"));
   const workDir = mkdtempSync(path.join(os.tmpdir(), "tianshu-uitest-e2e-"));
   // 路径 D 前置：数据根与 userData 隔离到临时目录（真 prisma SQLite 落
@@ -9392,6 +9768,12 @@ async function main(): Promise<number> {
     // ㉑ 路径 S：录制回路 · 录表单 → 回放（PA 批 5 补充修复，清偿台账 P2-13：
     // 文本输入失焦的 change 与 <select> 的 input 不上抛——录表单恰六步、回放全过）
     await runPathS(browser, chromium, resolution, core, assertUrl);
+
+    // ㉒ 路径 T：目录与本地字段（DR 批1 Task 4 修复轮 1 收口门；真 prisma +
+    // 真 SQLite 上经已注册的通道 handler 走目录 CRUD / 本地字段批量写 / 删
+    // 目录撞名预检——单测的 prisma 是桩，真引擎行为钉在这里；排在最后：
+    // 留下的目录与他空间用例数据没有后续路径可影响）
+    await runPathT(pathD.workspaceId);
   } finally {
     if (host) await host.dispose().catch(() => {});
     if (uitestHostRef) await uitestHostRef.dispose().catch(() => {});

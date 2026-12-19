@@ -290,27 +290,72 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     await openFreshDb("app-v20");
     await runMigrations(19, RUNNABLE);
     const db = realDb.current;
+    // 种子用例内容：可空内容列全给非空且随 name 取值——回填二的逐列断言
+    // 才能发现可空列之间的错位（种子全 NULL 时错位查不出来）
+    const caseContent = (name: string) => ({
+      name,
+      baseUrl: `http://${name.toLowerCase()}.example.com`,
+      description: `描述 ${name}`,
+      tagsJson: `["tag-${name}"]`,
+      stepsJson: `[{"kind":"goto","url":"/${name}"}]`,
+      configJson: `{"vars":{"who":"${name}"}}`,
+    });
     const insertCase = db.prepare(
-      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt) VALUES (?, ?, ?, '[]', ?)",
+      "INSERT INTO testCase (userId, workspaceId, name, baseUrl, description, tagsJson, stepsJson, configJson, updatedAt) VALUES (@userId, 7, @name, @baseUrl, @description, @tagsJson, @stepsJson, @configJson, @updatedAt)",
     );
-    const caseA = Number(
-      insertCase.run(3, 7, "A", "2026-12-01 00:00:00").lastInsertRowid,
-    );
-    const caseB = Number(
-      insertCase.run(3, 7, "B", "2026-12-01 00:00:00").lastInsertRowid,
-    );
+    const seedCase = (
+      userId: number,
+      name: string,
+      updatedAt: string,
+    ): number =>
+      Number(
+        insertCase.run({ userId, ...caseContent(name), updatedAt })
+          .lastInsertRowid,
+      );
+    const caseA = seedCase(3, "A", "2026-12-01 00:00:00");
+    const caseB = seedCase(4, "B", "2026-12-02 00:00:00");
+    const caseC = seedCase(5, "C", "2026-12-03 00:00:00");
     const insertRun = db.prepare(
-      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt) VALUES (?, 'replay', ?, '[]', ?)",
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt, error) VALUES (?, 'replay', ?, '[]', ?, ?)",
     );
     const runA1 = Number(
-      insertRun.run(caseA, "failed", "2026-12-02 00:00:00").lastInsertRowid,
+      insertRun.run(caseA, "failed", "2026-12-04 00:00:00", null)
+        .lastInsertRowid,
     );
     const runA2 = Number(
-      insertRun.run(caseA, "passed", "2026-12-03 00:00:00").lastInsertRowid,
+      insertRun.run(caseA, "passed", "2026-12-05 00:00:00", null)
+        .lastInsertRowid,
     );
-    db.prepare(
-      "INSERT INTO testStepResult (runId, stepIndex, stepKind, status, detail) VALUES (?, 1, 'expect', 'failed', ?)",
-    ).run(runA1, "Timeout 30000ms exceeded waiting for locator");
+    // 回填三的另两条路径挂在用例 C 上（A 的回填一断言不受扰动）：
+    // 运行级 error 优先于步 detail（C1）/ 两者皆空归 unknown（C2）
+    const runC1 = Number(
+      insertRun.run(
+        caseC,
+        "error",
+        "2026-12-04 00:00:00",
+        "net::ERR_CONNECTION_REFUSED at http://localhost",
+      ).lastInsertRowid,
+    );
+    const runC2 = Number(
+      insertRun.run(caseC, "failed", "2026-12-05 00:00:00", null)
+        .lastInsertRowid,
+    );
+    const insertStep = db.prepare(
+      "INSERT INTO testStepResult (runId, stepIndex, stepKind, status, detail) VALUES (?, 1, 'expect', ?, ?)",
+    );
+    insertStep.run(
+      runA1,
+      "failed",
+      "Timeout 30000ms exceeded waiting for locator",
+    );
+    // C1 的步 detail 是选择器文本——运行级 error（网络）必须优先
+    insertStep.run(
+      runC1,
+      "failed",
+      'waiting for locator "#submit" to be visible',
+    );
+    // C2 只有通过步——运行级 error 与失败步 detail 皆空
+    insertStep.run(runC2, "passed", "ok");
     // 升级前这些列还不存在（证明下面断言到的是 v20 回填的产物）
     expect(
       db
@@ -381,41 +426,49 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         .prepare("SELECT lastRunId, lastRunStatus FROM testCase WHERE id = ?")
         .get(caseB),
     ).toEqual({ lastRunId: null, lastRunStatus: null });
-    // 回填二：每个现有用例一个第 1 版
+    // 回填二：每个现有用例一个第 1 版——除自增 id 外 11 列逐列对照：内容
+    // 六列与 userId 取自用例当前状态，createdAt 取该用例的 updatedAt（DR57）
+    const expectedVersionRow = (
+      caseId: number,
+      userId: number,
+      name: string,
+      updatedAt: string,
+    ) => ({
+      userId,
+      caseId,
+      version: 1,
+      source: "human",
+      ...caseContent(name),
+      createdAt: updatedAt,
+    });
     expect(
       db
         .prepare(
-          "SELECT caseId, version, source, name, stepsJson FROM testCaseVersion ORDER BY caseId",
+          "SELECT userId, caseId, version, source, name, baseUrl, description, tagsJson, stepsJson, configJson, createdAt FROM testCaseVersion ORDER BY caseId",
         )
         .all(),
     ).toEqual([
-      {
-        caseId: caseA,
-        version: 1,
-        source: "human",
-        name: "A",
-        stepsJson: "[]",
-      },
-      {
-        caseId: caseB,
-        version: 1,
-        source: "human",
-        name: "B",
-        stepsJson: "[]",
-      },
+      expectedVersionRow(caseA, 3, "A", "2026-12-01 00:00:00"),
+      expectedVersionRow(caseB, 4, "B", "2026-12-02 00:00:00"),
+      expectedVersionRow(caseC, 5, "C", "2026-12-03 00:00:00"),
     ]);
-    // 回填三：已有失败运行的归类
+    // 回填三：已有失败/异常运行的归类——error 为空取第一条失败步 detail
+    //（A1 → timeout）、通过运行为空（A2）、status=error 在取数面且运行级
+    // error 优先于步 detail（C1 → network，不因步 detail 归 selector）、
+    // 两者皆空归 unknown（C2）
     expect(
       db.prepare("SELECT id, failureCategory FROM testRun ORDER BY id").all(),
     ).toEqual([
       { id: runA1, failureCategory: "timeout" },
       { id: runA2, failureCategory: null },
+      { id: runC1, failureCategory: "network" },
+      { id: runC2, failureCategory: "unknown" },
     ]);
     // 幂等：直跑第二遍不抛、不多写
     await expect(MIGRATIONS[19]!.up()).resolves.toBeUndefined();
     expect(
       db.prepare("SELECT COUNT(*) AS n FROM testCaseVersion").get(),
-    ).toEqual({ n: 2 });
+    ).toEqual({ n: 3 });
     expect(currentVersion()).toBe(FINAL);
   });
 

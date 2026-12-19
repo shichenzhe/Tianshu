@@ -7,8 +7,14 @@
 // 裁剪）不属迁移，留在 prisma-client.ts 的 pruneExpiredEventStats。
 import prisma from "../../commons/prisma-client";
 import { backfillRunSessionOwners } from "../../domains/ai/automation/run-session-owner";
-import { classifyUitestFailure, type UitestFailureHint } from "@tianshu/core";
 import { TESTCASE_CENTRAL_UNIQUE_INDEX } from "./constants";
+import {
+  chunkRunIds,
+  groupRunsByFailureCategory,
+  warnSkippedRunIds,
+  type RunFailureGroups,
+  type RunFailureRow,
+} from "./run-failure-category";
 
 /**
  * 产物表建表（H7a）：启动幂等补建（与事件表索引同理，不走 v1 快照避免
@@ -512,10 +518,6 @@ export async function ensureTestCaseConfigColumn(): Promise<void> {
   );
 }
 
-/** v20 失败归类回填写回批大小（LEGACY_RUN_LINK_BATCH_SIZE 同值——单条
- *  UPDATE … IN (…) 的 id 个数上限） */
-const RUN_FAILURE_CATEGORY_BATCH_SIZE = 500;
-
 /** v20 补列清单的一行：[列名, ALTER 语句] */
 type UitestDesktopUiColumn = readonly [column: string, ddl: string];
 
@@ -627,14 +629,13 @@ async function ensureUitestDesktopUiColumns(): Promise<void> {
  * failed/error 且 failureCategory 还为空的运行；归类文本取运行级 error，
  * 没有则取它第一条失败/异常步的 detail（相关子查询按 s.id 升序取一条
  * ——一个运行多条失败步不出重复行），交 classifyUitestFailure（七类词表
- * 单源，与 DR60 运行时写入同源）。按类别分组、每 500 个 id 一批写回：
- * 类别是七个固定字符串、id 过 Number.isInteger 才入组，拼进 SQL 无注入
- * 面；不用绑定参数（真库重放测试的 Prisma 替身只收 SQL 字符串）。
+ * 单源，与 DR60 运行时写入同源）。id 归一、按类别分组、分批与被跳过 id
+ * 的告警在不依赖数据库的 run-failure-category.ts（纯函数单测）；本层只
+ * 取数与写回。写回不用绑定参数（真库重放测试的 Prisma 替身只收 SQL
+ * 字符串）：类别是七个固定字符串、id 过安全整数校验，拼进 SQL 无注入面。
  */
 async function backfillRunFailureCategory(): Promise<void> {
-  const runs = await prisma.$queryRawUnsafe<
-    Array<{ id: number; error: string | null; detail: string | null }>
-  >(`
+  const runs = await prisma.$queryRawUnsafe<RunFailureRow[]>(`
     SELECT r.id, r.error, (
       SELECT s.detail FROM testStepResult s
       WHERE s.runId = r.id AND s.status IN ('failed', 'error')
@@ -643,19 +644,17 @@ async function backfillRunFailureCategory(): Promise<void> {
     FROM testRun r
     WHERE r.status IN ('failed', 'error') AND r.failureCategory IS NULL
   `);
-  const idsByCategory = new Map<UitestFailureHint, number[]>();
-  for (const { id, error, detail } of runs) {
-    if (!Number.isInteger(id)) continue;
-    const category = classifyUitestFailure(error ?? detail ?? "");
-    idsByCategory.set(category, [...(idsByCategory.get(category) ?? []), id]);
-  }
+  const { idsByCategory, skippedIds } = groupRunsByFailureCategory(runs);
+  warnSkippedRunIds(skippedIds);
+  await writeFailureCategories(idsByCategory);
+}
+
+/** 分批写回：每个类别每批一条 UPDATE … IN (…) */
+async function writeFailureCategories(
+  idsByCategory: RunFailureGroups["idsByCategory"],
+): Promise<void> {
   for (const [category, ids] of idsByCategory) {
-    for (
-      let start = 0;
-      start < ids.length;
-      start += RUN_FAILURE_CATEGORY_BATCH_SIZE
-    ) {
-      const batch = ids.slice(start, start + RUN_FAILURE_CATEGORY_BATCH_SIZE);
+    for (const batch of chunkRunIds(ids)) {
       await prisma.$executeRawUnsafe(
         `UPDATE testRun SET failureCategory = '${category}' WHERE id IN (${batch.join(", ")})`,
       );

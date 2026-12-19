@@ -240,8 +240,10 @@ function expectIndexesAligned(table: string, text: string): void {
 
 /**
  * v2 后增量列（schema 已含；v2 建表保持建表时形态——老库已执行 v2，
- * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由对应 vN ALTER 段
- * 单独对照：v4 两列 + v5 一列）
+ * 建表回写重复列会炸——v2 对照时从 schema 侧剔除，由对应版本的 ALTER 段
+ * 单独对照）：v4 两列 + v5 一列（script/vN，本文件各 describe）+ v19 一列
+ *（testCase.configJson）+ v20 八列（testCase 五列 / testRun 三列）——
+ * 后两版是代码步骤，对照在下方 v19 / v20 的 describe
  */
 const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
   testCase: [
@@ -469,6 +471,17 @@ describe("prisma schema ↔ v19 代码步骤 testCase.configJson 用例级配置
   });
 });
 
+/** steps.ts 的 v20 段源文本（补列清单 UITEST_DESKTOP_UI_COLUMNS 起到文件
+ *  末尾）——v20 的守卫断言只看这一段：v19 的 testCase 守卫与 v20 是同一
+ *  字符串，拿整文件 includes 断言等于空断言（删掉 v20 的守卫它也照样绿） */
+function v20StepsText(): string {
+  const start = stepsText.indexOf("const UITEST_DESKTOP_UI_COLUMNS");
+  if (start < 0) {
+    throw new Error("steps.ts 缺 v20 补列清单 UITEST_DESKTOP_UI_COLUMNS");
+  }
+  return stepsText.slice(start);
+}
+
 describe("prisma schema ↔ v20 代码步骤（DR 批1：目录、版本历史两表与八列）", () => {
   const added: Array<
     [table: string, name: string, type: string, nullable: boolean, ddl: string]
@@ -543,10 +556,12 @@ describe("prisma schema ↔ v20 代码步骤（DR 批1：目录、版本历史�
       ).toBe(ddl.includes(" DEFAULT "));
       expect(stepsText.includes(ddl), `steps.ts v20 缺：${ddl}`).toBe(true);
     }
+    // 守卫只认 v20 段（v20StepsText 注）：两张表各有一条 pragma 守卫查询
+    const v20Text = v20StepsText();
     for (const table of ["testCase", "testRun"]) {
       expect(
-        stepsText.includes(`SELECT name FROM pragma_table_info('${table}')`),
-        `steps.ts 缺 ${table} 的 pragma 列守卫`,
+        v20Text.includes(`SELECT name FROM pragma_table_info('${table}')`),
+        `steps.ts v20 段缺 ${table} 的 pragma 列守卫`,
       ).toBe(true);
     }
   });

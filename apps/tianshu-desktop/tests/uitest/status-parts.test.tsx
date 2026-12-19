@@ -82,15 +82,26 @@ describe("StatusPill", () => {
 
 describe("LastRunsBar", () => {
   it("LastRunsBar：十个格子，左旧右新，通过绿、失败红、异常红、没有灰；aria-label 汇总", () => {
-    render(<LastRunsBar statuses={["passed", "failed", "error"]} />);
+    // 入参与 caseRunStats 同向（新到旧）：最新的「异常」排第一个
+    render(<LastRunsBar statuses={["error", "failed", "passed"]} />);
     const cells = screen.getAllByTestId("last-runs-cell");
     expect(cells).toHaveLength(10);
     expect(cells[0]!.className).toContain("bg-secondary"); // 最旧七格是空的
     expect(cells[7]!.className).toContain("emerald");
-    expect(cells[8]!.className).toContain("destructive"); // 最新的「异常」在最右
-    expect(cells[9]!.className).toContain("destructive");
+    expect(cells[8]!.className).toContain("destructive");
+    expect(cells[9]!.className).toContain("destructive"); // 最新的「异常」在最右
     expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
       "近 3 次：1 次通过，1 次失败",
+    );
+  });
+
+  it('钉住入参方向：["failed", "passed"] 是 failed 最新——passed 在左、failed 在最右', () => {
+    render(<LastRunsBar statuses={["failed", "passed"]} />);
+    const cells = screen.getAllByTestId("last-runs-cell");
+    expect(cells[8]!.className).toContain("emerald"); // 最旧的 passed
+    expect(cells[9]!.className).toContain("destructive"); // 最新的 failed
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
+      "近 2 次：1 次通过，1 次失败",
     );
   });
 
@@ -106,9 +117,9 @@ describe("LastRunsBar", () => {
     );
 
     cleanup();
+    // 新到旧：最新的十个在前，最旧的两个 error 在末尾、不显示
     const twelve: UitestRunStatus[] = [
-      "error",
-      "error",
+      "passed",
       "passed",
       "passed",
       "passed",
@@ -118,12 +129,13 @@ describe("LastRunsBar", () => {
       "passed",
       "passed",
       "passed",
-      "passed",
+      "error",
+      "error",
     ];
     render(<LastRunsBar statuses={twelve} />);
     const cells = screen.getAllByTestId("last-runs-cell");
     expect(cells).toHaveLength(10);
-    // 最旧的两个（两条 error）不显示：第一格是通过绿，第五格是那条失败
+    // 第一格是通过绿（最旧的 error 不显示），第五格是那条失败
     expect(cells[0]!.className).toContain("emerald");
     expect(cells[4]!.className).toContain("destructive");
     expect(screen.getByRole("img").getAttribute("aria-label")).toBe(

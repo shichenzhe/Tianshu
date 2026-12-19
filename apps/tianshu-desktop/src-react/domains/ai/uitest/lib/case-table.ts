@@ -24,7 +24,8 @@ export type FolderScope = "all" | "none" | number;
 export type HealthChip =
   "all" | "passed" | "failed" | "running" | "never" | "flaky";
 
-/** 工具条筛选条件（DR15）；空数组 / false / 空串表示该条件不生效 */
+/** 工具条筛选条件（DR15）；空数组 / false / 空串表示该条件不生效。
+ *  priorities 与 tags 都是多选、都是命中任一 */
 export interface CaseFilter {
   search: string;
   priorities: UitestPriority[];
@@ -128,8 +129,9 @@ export function scopeCases(
 }
 
 /** 行是否满足全部筛选条件（DR15）：搜索命中名称 / 入口地址 / 标签 / 描述
- *  （已去首尾空格、不分大小写）；优先级命中任一所选；标签命中全部所选
- *  （一条用例可以有多个标签，多选是逐个收窄）；仅团队只读 / 仅私有 */
+ *  （已去首尾空格、不分大小写）；优先级命中任一所选；标签也命中任一所选
+ *  （同页的优先级多选同为命中任一——两个多选项语义一致）；仅团队只读 /
+ *  仅私有。条件之间取交集 */
 function matchesFilter(
   row: UitestCaseRow,
   filter: CaseFilter,
@@ -144,7 +146,8 @@ function matchesFilter(
     haystack.includes(needle) &&
     (filter.priorities.length === 0 ||
       (row.priority !== null && priorities.has(row.priority))) &&
-    filter.tags.every((tag) => tags.includes(tag)) &&
+    (filter.tags.length === 0 ||
+      filter.tags.some((tag) => tags.includes(tag))) &&
     (!filter.onlyTeam || row.centralId !== null) &&
     (!filter.onlyPrivate || row.centralId === null)
   );

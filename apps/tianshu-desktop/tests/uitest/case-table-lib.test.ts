@@ -163,16 +163,18 @@ describe("filterCases", () => {
     ).toEqual([1]);
   });
 
-  it("标签多选取交集（命中所选的全部标签才留）；行里的标签去首尾空格后比对，坏 JSON 当没有标签", () => {
+  it("标签多选命中任一（带所选标签里的任意一个就留）；行里的标签去首尾空格后比对，坏 JSON 当没有标签", () => {
     const rows = [
       row(1, null, { tagsJson: '["冒烟", "回归"]' }),
       row(2, null, { tagsJson: '["回归"]' }),
       row(3, null, { tagsJson: '[" 回归 "]' }),
       row(4, null, { tagsJson: "not json" }),
+      row(5, null, { tagsJson: '["支付"]' }),
     ];
+    // 与同页的优先级多选同为「命中任一」：勾了「冒烟」「回归」，带其中任何一个的都留
     expect(
       ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["冒烟", "回归"] })),
-    ).toEqual([1]);
+    ).toEqual([1, 2, 3]);
     expect(
       ids(filterCases(rows, { ...EMPTY_CASE_FILTER, tags: ["回归"] })),
     ).toEqual([1, 2, 3]);

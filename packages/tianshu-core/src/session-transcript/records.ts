@@ -1,0 +1,295 @@
+/**
+ * 会话记录（transcript）行协议 v1——spec 2026-12-19-session-transcript-hooks
+ * §4.3（裁定 A3）。纯模块（禁 import electron / fs）。
+ * - 一行一个 JSON 对象、`\n` 结尾；首行必为 session_meta；每行带公共信封
+ * - blocks 原样落盘（MessageBlock[]，与 message.blocks 列零翻译同形）；
+ *   库列不是合法 JSON 数组时落 blocksRaw 保全原文
+ * - 活链 = 消息记录 − 墓碑（truncate）覆盖的记录 − 被更高 rev 替代的记录
+ * - 键 camelCase（协议惯例），判别符小写下划线；hook 行的种类键用
+ *   hookType（`type` 已被信封判别符占用）
+ * 纪律：禁用 enum 与构造参数属性（桌面 E2E 以 node strip-types 直跑 core 源）。
+ */
+import type { MessageBlock } from "@tianshu/protocol";
+
+export const TRANSCRIPT_SCHEMA_VERSION = 1;
+export const TRANSCRIPT_DIR_NAME = "transcripts";
+export const TRANSCRIPT_FILE_EXT = ".jsonl";
+
+export const MESSAGE_RECORD_TYPES = ["user", "assistant", "system"] as const;
+export type MessageRecordType = (typeof MESSAGE_RECORD_TYPES)[number];
+
+export type TranscriptOrigin = "new" | "backfill" | "import";
+export type TruncateReason =
+  "regenerate" | "editAndResend" | "cascade" | "reconcile";
+export type CompactTrigger = "manual" | "auto" | "clear" | "reconcile";
+export type TurnKind =
+  "send" | "regenerate" | "editResend" | "compact" | "resume" | "stopHook";
+export type TurnStatus = "completed" | "aborted" | "error" | "interrupted";
+export type SubagentStatus = "done" | "error" | "aborted";
+export type HookScope = "user" | "workspace" | "workspaceLocal";
+export type HookOutcome =
+  | "success"
+  | "blocked"
+  | "denied"
+  | "error"
+  | "timeout"
+  | "aborted"
+  | "invalidOutput";
+
+/** 公共信封（每一行） */
+export interface TranscriptEnvelope {
+  uuid: string;
+  timestamp: string;
+  sessionId: number;
+  sessionUuid: string;
+}
+
+export interface SessionStateChanges {
+  title?: string;
+  pinnedAt?: string | null;
+  archivedAt?: string | null;
+  mode?: string | null;
+  assistantId?: number | null;
+  projectId?: number | null;
+}
+
+export interface SessionMetaRecord extends TranscriptEnvelope {
+  type: "session_meta";
+  schemaVersion: number;
+  title: string;
+  workspaceId: number | null;
+  /** 工作空间绑定目录；未绑定为 null */
+  cwd: string | null;
+  mode: string | null;
+  assistantId: number | null;
+  projectId: number | null;
+  /** 库行 createdAt（ISO）；同步时与库比对，不一致即孤儿重建 */
+  sessionCreatedAt: string;
+  appVersion: string;
+  origin: TranscriptOrigin;
+}
+
+export interface MessageTranscriptRecord extends TranscriptEnvelope {
+  type: MessageRecordType;
+  messageId: number;
+  /** MessageBlock[] 原样；库列不是合法 JSON 数组时为 null 并落 blocksRaw */
+  blocks: MessageBlock[] | null;
+  blocksRaw?: string;
+  modelId: number | null;
+  assistantId: number | null;
+  error: string | null;
+  durationMs: number | null;
+  createdAt: string;
+  /** ≥2 = 改写重录 */
+  rev?: number;
+  /** 被替代记录的 uuid */
+  supersedes?: string;
+}
+
+export interface SessionStateRecord extends TranscriptEnvelope {
+  type: "session_state";
+  changes: SessionStateChanges;
+}
+
+export interface TruncateRecord extends TranscriptEnvelope {
+  type: "truncate";
+  reason: TruncateReason;
+  keepUpToMessageId: number | null;
+  deletedMessageIds: number[];
+}
+
+export interface CompactBoundaryRecord extends TranscriptEnvelope {
+  type: "compact_boundary";
+  trigger: CompactTrigger;
+  summary: string | null;
+  compactedUpToId: number | null;
+}
+
+export interface TurnStartRecord extends TranscriptEnvelope {
+  type: "turn_start";
+  turnKey: string;
+  kind: TurnKind;
+  resumed: boolean;
+}
+
+export interface TranscriptUsage {
+  input: number;
+  output: number;
+  cacheReadTokens?: number;
+  cacheCreationTokens?: number;
+}
+
+export interface TurnEndRecord extends TranscriptEnvelope {
+  type: "turn_end";
+  turnKey: string;
+  status: TurnStatus;
+  errorCode?: string;
+  errorMessage?: string;
+  durationMs?: number;
+  usage?: TranscriptUsage;
+  assistantMessageId?: number;
+}
+
+export interface SubagentRecord extends TranscriptEnvelope {
+  type: "subagent";
+  memberId: string;
+  memberName: string;
+  task: string;
+  round: number;
+  status: SubagentStatus;
+  report?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+  durationMs?: number;
+}
+
+export interface HookRecord extends TranscriptEnvelope {
+  type: "hook";
+  event: string;
+  fingerprint: string;
+  scope: HookScope;
+  hookType: "command" | "http";
+  target: string;
+  outcome: HookOutcome;
+  exitCode?: number | null;
+  durationMs: number;
+  decision?: string;
+  reason?: string;
+  output?: string;
+}
+
+export type TranscriptRecord =
+  | SessionMetaRecord
+  | MessageTranscriptRecord
+  | SessionStateRecord
+  | TruncateRecord
+  | CompactBoundaryRecord
+  | TurnStartRecord
+  | TurnEndRecord
+  | SubagentRecord
+  | HookRecord;
+
+/** 未知 type 行：解析不丢（前向兼容），消费方忽略 */
+export interface UnknownTranscriptRecord extends TranscriptEnvelope {
+  type: string;
+  [key: string]: unknown;
+}
+
+export type TranscriptLine = TranscriptRecord | UnknownTranscriptRecord;
+
+/** 追加型事件（信封由投影器补）：回合起止 / 成员派发 / hook 运行 */
+export type TranscriptEventInput =
+  | Omit<TurnStartRecord, keyof TranscriptEnvelope>
+  | Omit<TurnEndRecord, keyof TranscriptEnvelope>
+  | Omit<SubagentRecord, keyof TranscriptEnvelope>
+  | Omit<HookRecord, keyof TranscriptEnvelope>;
+
+export type TranscriptTurnStartInput = Omit<
+  TurnStartRecord,
+  keyof TranscriptEnvelope | "type"
+>;
+export type TranscriptTurnEndInput = Omit<
+  TurnEndRecord,
+  keyof TranscriptEnvelope | "turnKey" | "type"
+>;
+
+/**
+ * 编排器消费的回合钩子面（两端 StreamDeps 注入；core 投影器自身满足）。
+ * 永不拒绝：宿主实现自吞错。
+ */
+export interface TranscriptTurnHooks {
+  turnStart(sessionId: number, input: TranscriptTurnStartInput): Promise<void>;
+  turnEnd(
+    sessionId: number,
+    input: TranscriptTurnEndInput & { turnKey: string },
+  ): Promise<void>;
+}
+
+export function transcriptFileName(sessionId: number): string {
+  return `${sessionId}${TRANSCRIPT_FILE_EXT}`;
+}
+
+const FILE_NAME_RE = /^(\d+)\.jsonl$/;
+
+/** 目录条目名 → sessionId；非记录文件命名返回 null */
+export function sessionIdOfFileName(name: string): number | null {
+  const match = FILE_NAME_RE.exec(name);
+  return match ? Number(match[1]) : null;
+}
+
+export function isMessageRecordType(type: string): type is MessageRecordType {
+  return (MESSAGE_RECORD_TYPES as readonly string[]).includes(type);
+}
+
+/** 记录 → 单行文本（含行尾换行；JSON.stringify 保证正文换行被转义） */
+export function encodeRecord(record: TranscriptRecord): string {
+  return `${JSON.stringify(record)}\n`;
+}
+
+function isEnvelope(value: unknown): value is TranscriptEnvelope {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  return (
+    typeof record.type === "string" &&
+    typeof record.uuid === "string" &&
+    typeof record.timestamp === "string" &&
+    typeof record.sessionId === "number" &&
+    Number.isInteger(record.sessionId) &&
+    typeof record.sessionUuid === "string"
+  );
+}
+
+export interface ParsedTranscript {
+  records: TranscriptLine[];
+  skipped: Array<{ line: number; reason: string }>;
+}
+
+/** 容错解析：空行跳过；坏 JSON / 缺信封行计入 skipped（1 基行号），不抛 */
+export function parseTranscriptText(text: string): ParsedTranscript {
+  const records: TranscriptLine[] = [];
+  const skipped: ParsedTranscript["skipped"] = [];
+  const lines = text.split("\n");
+  for (let i = 0; i < lines.length; i += 1) {
+    const raw = lines[i].trim();
+    if (raw === "") {
+      continue;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      skipped.push({ line: i + 1, reason: "invalid-json" });
+      continue;
+    }
+    if (!isEnvelope(parsed)) {
+      skipped.push({ line: i + 1, reason: "bad-envelope" });
+      continue;
+    }
+    records.push(parsed as TranscriptLine);
+  }
+  return { records, skipped };
+}
+
+/** message.blocks 列文本 → 记录字段：合法数组原样，否则 blocksRaw 保全 */
+export function decodeBlocks(
+  raw: string,
+): Pick<MessageTranscriptRecord, "blocks" | "blocksRaw"> {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return { blocks: parsed as MessageBlock[] };
+    }
+  } catch {
+    // 落入保全分支
+  }
+  return { blocks: null, blocksRaw: raw };
+}
+
+/** 记录 → message.blocks 列文本（导入用） */
+export function blocksToColumn(record: MessageTranscriptRecord): string {
+  return record.blocks !== null
+    ? JSON.stringify(record.blocks)
+    : (record.blocksRaw ?? "[]");
+}

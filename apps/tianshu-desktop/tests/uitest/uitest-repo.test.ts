@@ -520,6 +520,14 @@ describe("运行时序 createRun→recordStepResult→finishRun", () => {
     const sql = prismaStub.$executeRawUnsafe.mock.calls[0]![0] as string;
     expect(sql).toContain("AND (lastRunId IS NULL OR lastRunId < ?)");
     expect(sql).not.toContain("updatedAt");
+    // lastRunAt 与 finishedAt 是同一时刻（同一个 Date 实参——不是另取的
+    // now，否则会晚 finishedAt 一个库往返的毫秒数）
+    const updateData = prismaStub.testRun.update.mock.calls[0]![0].data as {
+      finishedAt: Date;
+    };
+    expect(prismaStub.$executeRawUnsafe.mock.calls[0]![1]).toBe(
+      updateData.finishedAt,
+    );
   });
 
   it("finishRun：通过的运行不带 failureCategory 键", async () => {
@@ -666,12 +674,16 @@ describe("运行查询", () => {
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 
-  it("recomputeLastRun：一条语句，占位符按 id 个数生成（id 走绑定参数不拼进 SQL）", async () => {
+  it("recomputeLastRun：一条语句，占位符按 id 个数生成（id 走绑定参数不拼进 SQL）；只看已收口的运行", async () => {
     await UitestRepo.recomputeLastRun([1, 5]);
     expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
     const [sql, ...ids] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
     expect(sql).toContain("WHERE id IN (?, ?)");
     expect(ids).toEqual([1, 5]);
+    // 三个子查询都排除 running：在跑的那条 id 更大，让它占位后收口会被
+    // writeLastRun 的严格 < 守卫挡住、用例卡在 running；'running' 是 SQL
+    // 固定字面量，绑定参数仍只有 id
+    expect(sql.split("AND r.status != 'running'").length - 1).toBe(3);
   });
 
   it("flakeSummaries：per-case 精准查询——终态滤 running + startedAt 倒序 + take FLAKE_WINDOW(10) + 只取 status 列（工程版批 6 EN15）", async () => {

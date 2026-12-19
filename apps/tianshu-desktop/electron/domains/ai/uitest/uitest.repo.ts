@@ -322,6 +322,9 @@ export default class UitestRepo {
       failureCategory?: UitestFailureHint;
     },
   ): Promise<void> {
+    // finishedAt 与 lastRunAt 取同一时刻——各取一次 new Date() 会让
+    // lastRunAt 晚于 finishedAt 一个库往返的毫秒数
+    const finishedAt = new Date();
     await prisma.testRun.update({
       where: { id: runId },
       data: {
@@ -334,15 +337,16 @@ export default class UitestRepo {
         ...(o.failureCategory !== undefined
           ? { failureCategory: o.failureCategory }
           : {}),
-        finishedAt: new Date(),
+        finishedAt,
       },
       select: { caseId: true },
     });
-    await UitestRepo.writeLastRun(runId, o.status);
+    await UitestRepo.writeLastRun(runId, o.status, finishedAt);
   }
 
   /** 用例「最近结果」三字段的单 run 写入（finishRun 收口后调，DR59）：
-   *  lastRunAt 语义不变——最近一次完成运行（spec §3 展示列）。走裸 UPDATE
+   *  lastRunAt 语义不变——最近一次完成运行（spec §3 展示列），取该运行
+   *  的 finishedAt（与 recomputeLastRun 的「完成时间」同源）。走裸 UPDATE
    *  （$executeRawUnsafe 全参数化，touchCredentialUsed 先例；Date 参数经
    *  adapter 序列化即 Prisma 原生 DateTime 存储形态）而非
    *  prisma.testCase.update——后者连带 @updatedAt 翻新 updatedAt：列表
@@ -353,11 +357,12 @@ export default class UitestRepo {
   private static async writeLastRun(
     runId: number,
     status: "passed" | "failed" | "error",
+    finishedAt: Date,
   ): Promise<void> {
     await prisma.$executeRawUnsafe(
       "UPDATE testCase SET lastRunAt = ?, lastRunId = ?, lastRunStatus = ? " +
         "WHERE id = (SELECT caseId FROM testRun WHERE id = ?) AND (lastRunId IS NULL OR lastRunId < ?)",
-      new Date(),
+      finishedAt,
       runId,
       status,
       runId,
@@ -433,19 +438,24 @@ export default class UitestRepo {
   }
 
   /** 重算用例三个「最近」字段（DR59）：本批由启动清扫调，批 2「清理旧
-   *  记录」复用——运行行被改写/删除后，按剩余运行里 id 最大的一条重算
-   *  （与 lastRunOfCase 同序）。lastRunAt 取该运行的完成时间，没有（清扫
-   *  出来的遗留运行没有 finishedAt）退到开始时间；一条运行都不剩时三个
-   *  子查询都是 NULL，字段被清空（最近运行不指向已删掉的运行）。裸 UPDATE
-   *  不走 prisma.testCase.update（@updatedAt 同 writeLastRun 口径）；id 全
-   *  部走绑定参数（占位符按个数生成，不拼值进 SQL）；空数组不发语句 */
+   *  记录」复用——运行行被改写/删除后，按剩余的已收口运行里 id 最大的一
+   *  条重算（与 lastRunOfCase 同序）。只看非 running 的运行：在跑的那条
+   *  id 更大，若让它占位，lastRunStatus 会写成 running，而它随后收口时
+   *  writeLastRun 的守卫是严格「lastRunId < runId」——lastRunId 已等于自
+   *  己、不写，用例就卡在 running（评审修复轮 1 发现 2）；'running' 是
+   *  SQL 里的固定字面量（状态值集不入参），caseIds 仍全走绑定参数。
+   *  lastRunAt 取该运行的完成时间，没有（清扫出来的遗留运行没有
+   *  finishedAt）退到开始时间；没有已收口的运行时三个子查询都是 NULL，
+   *  字段被清空（最近运行不指向已删掉的运行）。裸 UPDATE 不走
+   *  prisma.testCase.update（@updatedAt 同 writeLastRun 口径）；占位符按
+   *  id 个数生成，不拼值进 SQL；空数组不发语句 */
   static async recomputeLastRun(caseIds: number[]): Promise<void> {
     if (caseIds.length === 0) return;
     await prisma.$executeRawUnsafe(
       "UPDATE testCase SET " +
-        "lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1), " +
-        "lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1), " +
-        "lastRunAt = (SELECT COALESCE(r.finishedAt, r.startedAt) FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1) " +
+        "lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id AND r.status != 'running' ORDER BY r.id DESC LIMIT 1), " +
+        "lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id AND r.status != 'running' ORDER BY r.id DESC LIMIT 1), " +
+        "lastRunAt = (SELECT COALESCE(r.finishedAt, r.startedAt) FROM testRun r WHERE r.caseId = testCase.id AND r.status != 'running' ORDER BY r.id DESC LIMIT 1) " +
         `WHERE id IN (${caseIds.map(() => "?").join(", ")})`,
       ...caseIds,
     );

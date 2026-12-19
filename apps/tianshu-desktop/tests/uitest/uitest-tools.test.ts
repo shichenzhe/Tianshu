@@ -2058,6 +2058,14 @@ describe("uitest_save_case", () => {
         totalSteps: 4,
       }),
     );
+    // DR60：通过的运行没有失败归类——finishRun 只在 `!== undefined` 时落
+    // 键，这里传过去的 failureCategory 就是 undefined，等于没落这个键
+    // （真库上该列为 null 由 E2E 路径 M 场景 3b 钉）
+    const finishArg = repo.finishRun.mock.calls[0]![1] as Record<
+      string,
+      unknown
+    >;
+    expect(finishArg.failureCategory).toBeUndefined();
     // screenshot 步产物落 runs 域（occurrence 0——无重复 index 无后缀）
     expect(repo.saveStepScreenshot).toHaveBeenCalledWith(
       77,
@@ -2109,6 +2117,9 @@ describe("uitest_save_case", () => {
         status: "failed",
         failedSteps: 1,
         totalSteps: 3,
+        // DR60：failed 运行没有运行级 error，取第一个失败步的 detail
+        // 「元素不可点击」归类——不命中词表任何类目 → unknown
+        failureCategory: "unknown",
       }),
     );
     // 失败步（index 1）强制截图落 runs 域（occurrence 0——无重复 index）
@@ -2425,6 +2436,9 @@ describe("uitest_save_case", () => {
         status: "error",
         totalSteps: 1,
         error: expect.stringContaining("落库中断"),
+        // DR60：中断收口按中断原因「db locked」归类——不命中词表任何
+        // 类目 → unknown
+        failureCategory: "unknown",
       }),
     );
     expect(harness.ephemeralCloses[0]).toHaveBeenCalledTimes(1);

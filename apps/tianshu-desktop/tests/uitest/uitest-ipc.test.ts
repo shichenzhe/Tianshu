@@ -1069,6 +1069,11 @@ describe("replayCase 重放读侧登录态（R40 一期欠账补建）", () => {
       (finishCall?.[0] as { data?: { error?: string | null } } | undefined)
         ?.data?.error,
     ).toContain("凭据不可用");
+    // DR60：中断收口按中断原因归类——「uitest 凭据不可用（密钥不匹配…）」
+    // 不命中前四类、命中词表 credential 类（core failure-classify）
+    const finishData = (finishCall?.[0] as { data?: Record<string, unknown> })
+      .data;
+    expect(finishData.failureCategory).toBe("credential");
     // 解析失败先于浏览器启动——匿名照跑面彻底关闭
     expect(hostMock.openEphemeral).not.toHaveBeenCalled();
     // 不 touch：中断收口的 finishRun 照写用例最近结果（DR59），凭据表零写入

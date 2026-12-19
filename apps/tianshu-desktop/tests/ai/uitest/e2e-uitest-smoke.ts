@@ -159,7 +159,9 @@
  *   spec 2026-12-19 DR59/DR60）：真库上执行清扫/收口/重算的裸 SQL——
  *   停在 running 的运行被标 error+unknown、用例三个「最近」字段重算到它
  *   （lastRunAt 退到开始时间）→ 逆序收口两条运行，最近结果仍取 id 更大
- *   的 → 运行删净后 recomputeLastRun 清空三字段。
+ *   的 → 重算只看已收口的运行（在跑的 id 更大也不占位）→ 运行删净后
+ *   recomputeLastRun 清空三字段 → 全新用例首跑（lastRunId 为空分支）
+ *   lastRunAt 等于 finishedAt、updatedAt 不刷新。
  * - 路径 N 批 7 块编辑产物重放两场景（工程版批 7 Task 7 收口门，spec
  *   2026-12-09 人工编辑 UI 批）：块编辑产物→保存→真浏览器重放端到端——
  *   编辑产物按 UI 保存同款 serializeSteps 序列化，经真 IPC
@@ -4488,8 +4490,64 @@ async function runPathM(workspaceId: number): Promise<void> {
       },
       "终态列应随 finishRun 落库（失败带归类、通过不带）",
     );
+    // finishRun 写入的 lastRunAt 就是这条运行的 finishedAt（同一时刻；
+    // Date 绑定参数经 adapter 落库后读回毫秒值相等）
+    if (!r2Row || orderedRow.lastRunAt === null) {
+      fail(
+        "路径M 场景3b 收口时刻",
+        `r2 行或用例 lastRunAt 读不回：${JSON.stringify({
+          finishedAt: r2Row?.finishedAt ?? null,
+          lastRunAt: orderedRow.lastRunAt,
+        })}`,
+      );
+    }
+    deepStrictEqual(
+      orderedRow.lastRunAt.getTime(),
+      r2Row.finishedAt?.getTime() ?? null,
+      "finishRun 写入的 lastRunAt 应等于该运行的 finishedAt",
+    );
+    // b2. 在跑的不占位（评审修复轮 1 发现 2）：再造一条 id 更大、停在
+    //     running 的 r3 → 重算只看已收口的运行，最近结果仍是 r2；r3 收口时
+    //     writeLastRun 的守卫（lastRunId < runId）照放行，最近结果跟到 r3。
+    //     若重算让 r3 占了位：lastRunStatus 会是 running，且 r3 收口时
+    //     lastRunId 已等于自己、守卫不写——用例卡在 running
+    const r3 = await newSweepRun();
+    await UitestRepo.recomputeLastRun([sweepCase.id]);
+    const liveRow = await sweepCaseRow();
+    if (
+      !liveRow ||
+      liveRow.lastRunId !== r2.id ||
+      liveRow.lastRunStatus !== "failed"
+    ) {
+      fail(
+        "路径M 场景3b 在跑不占位",
+        `有 id 更大的 running 运行（r3=${r3.id}）时重算，期望最近结果仍是已收口的 r2=${r2.id}（failed），实为 ${JSON.stringify(
+          liveRow && lastRunFields(liveRow),
+        )}`,
+      );
+    }
+    await UitestRepo.finishRun(r3.id, {
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      durationMs: 10,
+    });
+    const liveDoneRow = await sweepCaseRow();
+    if (
+      !liveDoneRow ||
+      liveDoneRow.lastRunId !== r3.id ||
+      liveDoneRow.lastRunStatus !== "passed"
+    ) {
+      fail(
+        "路径M 场景3b 在跑收口",
+        `r3=${r3.id} 收口后期望最近结果跟到 r3（passed），实为 ${JSON.stringify(
+          liveDoneRow && lastRunFields(liveDoneRow),
+        )}`,
+      );
+    }
     // c. 重算清空：运行行删净后重算 → 三个「最近」字段都是 null（最近
-    //    运行不指向已删掉的运行）
+    //    运行不指向已删掉的运行；r3 已收口，这里删净后不留 running 行）
     await prisma.testRun.deleteMany({ where: { caseId: sweepCase.id } });
     await UitestRepo.recomputeLastRun([sweepCase.id]);
     const clearedRow = await sweepCaseRow();
@@ -4501,9 +4559,82 @@ async function runPathM(workspaceId: number): Promise<void> {
       { lastRunId: null, lastRunStatus: null, lastRunAt: null },
       "运行删净后重算应清空三个「最近」字段",
     );
+    // d. 全新用例首跑（评审修复轮 1 发现 4）：lastRunId 为空时写入
+    //    （lastRunId IS NULL 分支——新用例首跑的常规路径）；lastRunAt 等于
+    //    该运行的 finishedAt；跑完不刷新 updatedAt（DR59 的用户可见行为）。
+    //    先把 updatedAt 改成一个明显不同的旧时间——避免「同一毫秒内刷新
+    //    了也相等」的空真
+    const freshCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-首跑",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t100` },
+      ] satisfies UitestStep[]),
+    });
+    const pinnedUpdatedAt = new Date("2020-01-01T00:00:00.000Z");
+    await prisma.testCase.update({
+      where: { id: freshCase.id },
+      data: { updatedAt: pinnedUpdatedAt },
+    });
+    const pinnedRow = await prisma.testCase.findUnique({
+      where: { id: freshCase.id },
+    });
+    if (!pinnedRow) {
+      fail("路径M 场景3b 首跑", `用例 ${freshCase.id} 钉旧时间后读不回`);
+    }
+    const pinnedUpdatedAtMs = pinnedRow.updatedAt.getTime();
+    deepStrictEqual(
+      pinnedUpdatedAtMs,
+      pinnedUpdatedAt.getTime(),
+      "旧时间应已写进用例的 updatedAt（否则「不变」断言空真）",
+    );
+    const freshRun = await UitestRepo.createRun({
+      caseId: freshCase.id,
+      triggerType: "replay",
+      stepsSnapshotJson: freshCase.stepsJson,
+    });
+    await UitestRepo.finishRun(freshRun.id, {
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      durationMs: 10,
+    });
+    const freshRow = await prisma.testCase.findUnique({
+      where: { id: freshCase.id },
+    });
+    const freshRunRow = await prisma.testRun.findUnique({
+      where: { id: freshRun.id },
+    });
+    if (
+      !freshRow ||
+      !freshRunRow ||
+      freshRow.lastRunId !== freshRun.id ||
+      freshRow.lastRunStatus !== "passed" ||
+      freshRow.lastRunAt === null ||
+      freshRunRow.finishedAt === null
+    ) {
+      fail(
+        "路径M 场景3b 首跑最近结果",
+        `全新用例首跑后期望 lastRunId=${freshRun.id} / lastRunStatus=passed / lastRunAt 非空，实为 ${JSON.stringify(
+          freshRow && lastRunFields(freshRow),
+        )}；运行行 finishedAt=${freshRunRow?.finishedAt?.toISOString() ?? null}`,
+      );
+    }
+    deepStrictEqual(
+      freshRow.lastRunAt.getTime(),
+      freshRunRow.finishedAt.getTime(),
+      "首跑写入的 lastRunAt 应等于该运行的 finishedAt",
+    );
+    deepStrictEqual(
+      freshRow.updatedAt.getTime(),
+      pinnedUpdatedAtMs,
+      "跑完不应刷新用例的 updatedAt（DR59）",
+    );
     pass(
       "路径M 场景3b 启动清扫（DR59/DR60）",
-      `真 SQLite 上执行清扫/收口/重算的裸 SQL：清扫 ${swept} 条——停在 running 的运行标 error/unknown（error=应用中断），用例最近结果取它且 lastRunAt 退到开始时间；逆序收口（r2 failed 先、r1 passed 后）最近结果仍是 id 更大的 r2；运行删净后 recomputeLastRun 把三个「最近」字段清空`,
+      `真 SQLite 上执行清扫/收口/重算的裸 SQL：清扫 ${swept} 条——停在 running 的运行标 error/unknown（error=应用中断），用例最近结果取它且 lastRunAt 退到开始时间；逆序收口（r2 failed 先、r1 passed 后）最近结果仍是 id 更大的 r2，lastRunAt 等于 r2 的 finishedAt；有 id 更大的 running 运行时重算，最近结果仍是已收口的 r2，该运行收口后跟到它；运行删净后 recomputeLastRun 把三个「最近」字段清空；全新用例首跑走 lastRunId 为空的分支写入，lastRunAt 等于 finishedAt，updatedAt 仍是事先钉住的旧时间`,
     );
   } finally {
     await mServer.close().catch(() => {});

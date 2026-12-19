@@ -34,6 +34,8 @@ export type TestRunAvgAggregateOutputType = {
   totalSteps: number | null
   durationMs: number | null
   sessionId: number | null
+  datasetIndex: number | null
+  attempt: number | null
 }
 
 export type TestRunSumAggregateOutputType = {
@@ -44,6 +46,8 @@ export type TestRunSumAggregateOutputType = {
   totalSteps: number | null
   durationMs: number | null
   sessionId: number | null
+  datasetIndex: number | null
+  attempt: number | null
 }
 
 export type TestRunMinAggregateOutputType = {
@@ -60,6 +64,9 @@ export type TestRunMinAggregateOutputType = {
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
+  failureCategory: string | null
+  datasetIndex: number | null
+  attempt: number | null
 }
 
 export type TestRunMaxAggregateOutputType = {
@@ -76,6 +83,9 @@ export type TestRunMaxAggregateOutputType = {
   error: string | null
   startedAt: Date | null
   finishedAt: Date | null
+  failureCategory: string | null
+  datasetIndex: number | null
+  attempt: number | null
 }
 
 export type TestRunCountAggregateOutputType = {
@@ -92,6 +102,9 @@ export type TestRunCountAggregateOutputType = {
   error: number
   startedAt: number
   finishedAt: number
+  failureCategory: number
+  datasetIndex: number
+  attempt: number
   _all: number
 }
 
@@ -104,6 +117,8 @@ export type TestRunAvgAggregateInputType = {
   totalSteps?: true
   durationMs?: true
   sessionId?: true
+  datasetIndex?: true
+  attempt?: true
 }
 
 export type TestRunSumAggregateInputType = {
@@ -114,6 +129,8 @@ export type TestRunSumAggregateInputType = {
   totalSteps?: true
   durationMs?: true
   sessionId?: true
+  datasetIndex?: true
+  attempt?: true
 }
 
 export type TestRunMinAggregateInputType = {
@@ -130,6 +147,9 @@ export type TestRunMinAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  failureCategory?: true
+  datasetIndex?: true
+  attempt?: true
 }
 
 export type TestRunMaxAggregateInputType = {
@@ -146,6 +166,9 @@ export type TestRunMaxAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  failureCategory?: true
+  datasetIndex?: true
+  attempt?: true
 }
 
 export type TestRunCountAggregateInputType = {
@@ -162,6 +185,9 @@ export type TestRunCountAggregateInputType = {
   error?: true
   startedAt?: true
   finishedAt?: true
+  failureCategory?: true
+  datasetIndex?: true
+  attempt?: true
   _all?: true
 }
 
@@ -265,6 +291,9 @@ export type TestRunGroupByOutputType = {
   error: string | null
   startedAt: Date
   finishedAt: Date | null
+  failureCategory: string | null
+  datasetIndex: number | null
+  attempt: number | null
   _count: TestRunCountAggregateOutputType | null
   _avg: TestRunAvgAggregateOutputType | null
   _sum: TestRunSumAggregateOutputType | null
@@ -304,6 +333,9 @@ export type testRunWhereInput = {
   error?: Prisma.StringNullableFilter<"testRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"testRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"testRun"> | Date | string | null
+  failureCategory?: Prisma.StringNullableFilter<"testRun"> | string | null
+  datasetIndex?: Prisma.IntNullableFilter<"testRun"> | number | null
+  attempt?: Prisma.IntNullableFilter<"testRun"> | number | null
 }
 
 export type testRunOrderByWithRelationInput = {
@@ -320,6 +352,9 @@ export type testRunOrderByWithRelationInput = {
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  failureCategory?: Prisma.SortOrderInput | Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrderInput | Prisma.SortOrder
+  attempt?: Prisma.SortOrderInput | Prisma.SortOrder
 }
 
 export type testRunWhereUniqueInput = Prisma.AtLeast<{
@@ -339,6 +374,9 @@ export type testRunWhereUniqueInput = Prisma.AtLeast<{
   error?: Prisma.StringNullableFilter<"testRun"> | string | null
   startedAt?: Prisma.DateTimeFilter<"testRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableFilter<"testRun"> | Date | string | null
+  failureCategory?: Prisma.StringNullableFilter<"testRun"> | string | null
+  datasetIndex?: Prisma.IntNullableFilter<"testRun"> | number | null
+  attempt?: Prisma.IntNullableFilter<"testRun"> | number | null
 }, "id">
 
 export type testRunOrderByWithAggregationInput = {
@@ -355,6 +393,9 @@ export type testRunOrderByWithAggregationInput = {
   error?: Prisma.SortOrderInput | Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrderInput | Prisma.SortOrder
+  failureCategory?: Prisma.SortOrderInput | Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrderInput | Prisma.SortOrder
+  attempt?: Prisma.SortOrderInput | Prisma.SortOrder
   _count?: Prisma.testRunCountOrderByAggregateInput
   _avg?: Prisma.testRunAvgOrderByAggregateInput
   _max?: Prisma.testRunMaxOrderByAggregateInput
@@ -379,6 +420,9 @@ export type testRunScalarWhereWithAggregatesInput = {
   error?: Prisma.StringNullableWithAggregatesFilter<"testRun"> | string | null
   startedAt?: Prisma.DateTimeWithAggregatesFilter<"testRun"> | Date | string
   finishedAt?: Prisma.DateTimeNullableWithAggregatesFilter<"testRun"> | Date | string | null
+  failureCategory?: Prisma.StringNullableWithAggregatesFilter<"testRun"> | string | null
+  datasetIndex?: Prisma.IntNullableWithAggregatesFilter<"testRun"> | number | null
+  attempt?: Prisma.IntNullableWithAggregatesFilter<"testRun"> | number | null
 }
 
 export type testRunCreateInput = {
@@ -394,6 +438,9 @@ export type testRunCreateInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  failureCategory?: string | null
+  datasetIndex?: number | null
+  attempt?: number | null
 }
 
 export type testRunUncheckedCreateInput = {
@@ -410,6 +457,9 @@ export type testRunUncheckedCreateInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  failureCategory?: string | null
+  datasetIndex?: number | null
+  attempt?: number | null
 }
 
 export type testRunUpdateInput = {
@@ -425,6 +475,9 @@ export type testRunUpdateInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  failureCategory?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  datasetIndex?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  attempt?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type testRunUncheckedUpdateInput = {
@@ -441,6 +494,9 @@ export type testRunUncheckedUpdateInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  failureCategory?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  datasetIndex?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  attempt?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type testRunCreateManyInput = {
@@ -457,6 +513,9 @@ export type testRunCreateManyInput = {
   error?: string | null
   startedAt?: Date | string
   finishedAt?: Date | string | null
+  failureCategory?: string | null
+  datasetIndex?: number | null
+  attempt?: number | null
 }
 
 export type testRunUpdateManyMutationInput = {
@@ -472,6 +531,9 @@ export type testRunUpdateManyMutationInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  failureCategory?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  datasetIndex?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  attempt?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type testRunUncheckedUpdateManyInput = {
@@ -488,6 +550,9 @@ export type testRunUncheckedUpdateManyInput = {
   error?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
   startedAt?: Prisma.DateTimeFieldUpdateOperationsInput | Date | string
   finishedAt?: Prisma.NullableDateTimeFieldUpdateOperationsInput | Date | string | null
+  failureCategory?: Prisma.NullableStringFieldUpdateOperationsInput | string | null
+  datasetIndex?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
+  attempt?: Prisma.NullableIntFieldUpdateOperationsInput | number | null
 }
 
 export type testRunCountOrderByAggregateInput = {
@@ -504,6 +569,9 @@ export type testRunCountOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  failureCategory?: Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrder
+  attempt?: Prisma.SortOrder
 }
 
 export type testRunAvgOrderByAggregateInput = {
@@ -514,6 +582,8 @@ export type testRunAvgOrderByAggregateInput = {
   totalSteps?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrder
+  attempt?: Prisma.SortOrder
 }
 
 export type testRunMaxOrderByAggregateInput = {
@@ -530,6 +600,9 @@ export type testRunMaxOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  failureCategory?: Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrder
+  attempt?: Prisma.SortOrder
 }
 
 export type testRunMinOrderByAggregateInput = {
@@ -546,6 +619,9 @@ export type testRunMinOrderByAggregateInput = {
   error?: Prisma.SortOrder
   startedAt?: Prisma.SortOrder
   finishedAt?: Prisma.SortOrder
+  failureCategory?: Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrder
+  attempt?: Prisma.SortOrder
 }
 
 export type testRunSumOrderByAggregateInput = {
@@ -556,6 +632,8 @@ export type testRunSumOrderByAggregateInput = {
   totalSteps?: Prisma.SortOrder
   durationMs?: Prisma.SortOrder
   sessionId?: Prisma.SortOrder
+  datasetIndex?: Prisma.SortOrder
+  attempt?: Prisma.SortOrder
 }
 
 
@@ -574,6 +652,9 @@ export type testRunSelect<ExtArgs extends runtime.Types.Extensions.InternalArgs 
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  failureCategory?: boolean
+  datasetIndex?: boolean
+  attempt?: boolean
 }, ExtArgs["result"]["testRun"]>
 
 export type testRunSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -590,6 +671,9 @@ export type testRunSelectCreateManyAndReturn<ExtArgs extends runtime.Types.Exten
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  failureCategory?: boolean
+  datasetIndex?: boolean
+  attempt?: boolean
 }, ExtArgs["result"]["testRun"]>
 
 export type testRunSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetSelect<{
@@ -606,6 +690,9 @@ export type testRunSelectUpdateManyAndReturn<ExtArgs extends runtime.Types.Exten
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  failureCategory?: boolean
+  datasetIndex?: boolean
+  attempt?: boolean
 }, ExtArgs["result"]["testRun"]>
 
 export type testRunSelectScalar = {
@@ -622,9 +709,12 @@ export type testRunSelectScalar = {
   error?: boolean
   startedAt?: boolean
   finishedAt?: boolean
+  failureCategory?: boolean
+  datasetIndex?: boolean
+  attempt?: boolean
 }
 
-export type testRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "caseId" | "triggerType" | "status" | "passedSteps" | "failedSteps" | "totalSteps" | "durationMs" | "sessionId" | "stepsSnapshotJson" | "error" | "startedAt" | "finishedAt", ExtArgs["result"]["testRun"]>
+export type testRunOmit<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = runtime.Types.Extensions.GetOmit<"id" | "caseId" | "triggerType" | "status" | "passedSteps" | "failedSteps" | "totalSteps" | "durationMs" | "sessionId" | "stepsSnapshotJson" | "error" | "startedAt" | "finishedAt" | "failureCategory" | "datasetIndex" | "attempt", ExtArgs["result"]["testRun"]>
 
 export type $testRunPayload<ExtArgs extends runtime.Types.Extensions.InternalArgs = runtime.Types.Extensions.DefaultArgs> = {
   name: "testRun"
@@ -643,6 +733,9 @@ export type $testRunPayload<ExtArgs extends runtime.Types.Extensions.InternalArg
     error: string | null
     startedAt: Date
     finishedAt: Date | null
+    failureCategory: string | null
+    datasetIndex: number | null
+    attempt: number | null
   }, ExtArgs["result"]["testRun"]>
   composites: {}
 }
@@ -1079,6 +1172,9 @@ export interface testRunFieldRefs {
   readonly error: Prisma.FieldRef<"testRun", 'String'>
   readonly startedAt: Prisma.FieldRef<"testRun", 'DateTime'>
   readonly finishedAt: Prisma.FieldRef<"testRun", 'DateTime'>
+  readonly failureCategory: Prisma.FieldRef<"testRun", 'String'>
+  readonly datasetIndex: Prisma.FieldRef<"testRun", 'Int'>
+  readonly attempt: Prisma.FieldRef<"testRun", 'Int'>
 }
     
 

@@ -286,6 +286,139 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
     expect(currentVersion()).toBe(FINAL);
   });
 
+  it("v20（DR 批1）：v19 库升级恰一步——两张新表、八个新列、三类回填，重跑幂等", async () => {
+    await openFreshDb("app-v20");
+    await runMigrations(19, RUNNABLE);
+    const db = realDb.current;
+    const insertCase = db.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt) VALUES (?, ?, ?, '[]', ?)",
+    );
+    const caseA = Number(
+      insertCase.run(3, 7, "A", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const caseB = Number(
+      insertCase.run(3, 7, "B", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const insertRun = db.prepare(
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt) VALUES (?, 'replay', ?, '[]', ?)",
+    );
+    const runA1 = Number(
+      insertRun.run(caseA, "failed", "2026-12-02 00:00:00").lastInsertRowid,
+    );
+    const runA2 = Number(
+      insertRun.run(caseA, "passed", "2026-12-03 00:00:00").lastInsertRowid,
+    );
+    db.prepare(
+      "INSERT INTO testStepResult (runId, stepIndex, stepKind, status, detail) VALUES (?, 1, 'expect', 'failed', ?)",
+    ).run(runA1, "Timeout 30000ms exceeded waiting for locator");
+    // 升级前这些列还不存在（证明下面断言到的是 v20 回填的产物）
+    expect(
+      db
+        .prepare("SELECT name FROM pragma_table_info('testCase')")
+        .all()
+        .map((r) => (r as { name: string }).name),
+    ).not.toContain("lastRunId");
+
+    const upgraded = await runMigrations(FINAL, RUNNABLE);
+
+    expect(upgraded.from).toBe(19);
+    expect(upgraded.applied).toEqual(MIGRATIONS.slice(19).map((m) => m.id));
+    expect(upgraded.applied).toEqual(["uitest-desktop-ui"]);
+    const col = (table: string, name: string) =>
+      (
+        db.prepare(`PRAGMA table_info(${table})`).all() as Array<{
+          name: string;
+          notnull: number;
+          dflt_value: unknown;
+        }>
+      ).find((c) => c.name === name);
+    for (const name of ["folderId", "priority", "lastRunId", "lastRunStatus"]) {
+      expect(col("testCase", name), `testCase 缺 ${name}`).toMatchObject({
+        notnull: 0,
+        dflt_value: null,
+      });
+    }
+    expect(col("testCase", "version")).toMatchObject({
+      notnull: 1,
+      dflt_value: "1",
+    });
+    for (const name of ["failureCategory", "datasetIndex", "attempt"]) {
+      expect(col("testRun", name), `testRun 缺 ${name}`).toMatchObject({
+        notnull: 0,
+        dflt_value: null,
+      });
+    }
+    expect(tableExists("testFolder")).toBe(true);
+    expect(tableExists("testCaseVersion")).toBe(true);
+    const indexNames = (table: string) =>
+      (
+        db.prepare(`PRAGMA index_list(${table})`).all() as Array<{
+          name: string;
+        }>
+      ).map((i) => i.name);
+    expect(indexNames("testFolder")).toEqual(
+      expect.arrayContaining([
+        "testFolder_userId_workspaceId_parentId_name_key",
+        "testFolder_userId_workspaceId_index",
+      ]),
+    );
+    expect(indexNames("testCaseVersion")).toEqual(
+      expect.arrayContaining([
+        "testCaseVersion_caseId_version_key",
+        "testCaseVersion_userId_caseId_index",
+      ]),
+    );
+    // 回填一：最近结果两列（取运行 id 最大的那条）
+    expect(
+      db
+        .prepare(
+          "SELECT lastRunId, lastRunStatus, version FROM testCase WHERE id = ?",
+        )
+        .get(caseA),
+    ).toEqual({ lastRunId: runA2, lastRunStatus: "passed", version: 1 });
+    expect(
+      db
+        .prepare("SELECT lastRunId, lastRunStatus FROM testCase WHERE id = ?")
+        .get(caseB),
+    ).toEqual({ lastRunId: null, lastRunStatus: null });
+    // 回填二：每个现有用例一个第 1 版
+    expect(
+      db
+        .prepare(
+          "SELECT caseId, version, source, name, stepsJson FROM testCaseVersion ORDER BY caseId",
+        )
+        .all(),
+    ).toEqual([
+      {
+        caseId: caseA,
+        version: 1,
+        source: "human",
+        name: "A",
+        stepsJson: "[]",
+      },
+      {
+        caseId: caseB,
+        version: 1,
+        source: "human",
+        name: "B",
+        stepsJson: "[]",
+      },
+    ]);
+    // 回填三：已有失败运行的归类
+    expect(
+      db.prepare("SELECT id, failureCategory FROM testRun ORDER BY id").all(),
+    ).toEqual([
+      { id: runA1, failureCategory: "timeout" },
+      { id: runA2, failureCategory: null },
+    ]);
+    // 幂等：直跑第二遍不抛、不多写
+    await expect(MIGRATIONS[19]!.up()).resolves.toBeUndefined();
+    expect(
+      db.prepare("SELECT COUNT(*) AS n FROM testCaseVersion").get(),
+    ).toEqual({ n: 2 });
+    expect(currentVersion()).toBe(FINAL);
+  });
+
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {
     await openFreshDb("app-2");
     const bad: readonly Migration[] = [

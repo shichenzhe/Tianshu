@@ -244,8 +244,18 @@ function expectIndexesAligned(table: string, text: string): void {
  * 单独对照：v4 两列 + v5 一列）
  */
 const POST_V2_ADDED_COLUMNS: Record<string, string[]> = {
-  testCase: ["credentialId", "centralId", "configJson"],
+  testCase: [
+    "credentialId",
+    "centralId",
+    "configJson",
+    "folderId",
+    "priority",
+    "lastRunId",
+    "lastRunStatus",
+    "version",
+  ],
   testStepResult: ["diffImageRelPath"],
+  testRun: ["failureCategory", "datasetIndex", "attempt"],
 };
 
 describe("prisma schema ↔ v2 upgrade-table.sql 三表对齐", () => {
@@ -456,5 +466,136 @@ describe("prisma schema ↔ v19 代码步骤 testCase.configJson 用例级配置
       stepsText.includes("SELECT name FROM pragma_table_info('testCase')"),
       "steps.ts v19 缺 pragma 列存在性守卫",
     ).toBe(true);
+  });
+});
+
+describe("prisma schema ↔ v20 代码步骤（DR 批1：目录、版本历史两表与八列）", () => {
+  const added: Array<
+    [table: string, name: string, type: string, nullable: boolean, ddl: string]
+  > = [
+    [
+      "testCase",
+      "folderId",
+      "Int",
+      true,
+      "ALTER TABLE testCase ADD COLUMN folderId INTEGER",
+    ],
+    [
+      "testCase",
+      "priority",
+      "Int",
+      true,
+      "ALTER TABLE testCase ADD COLUMN priority INTEGER",
+    ],
+    [
+      "testCase",
+      "lastRunId",
+      "Int",
+      true,
+      "ALTER TABLE testCase ADD COLUMN lastRunId INTEGER",
+    ],
+    [
+      "testCase",
+      "lastRunStatus",
+      "String",
+      true,
+      "ALTER TABLE testCase ADD COLUMN lastRunStatus TEXT",
+    ],
+    [
+      "testCase",
+      "version",
+      "Int",
+      false,
+      "ALTER TABLE testCase ADD COLUMN version INTEGER NOT NULL DEFAULT 1",
+    ],
+    [
+      "testRun",
+      "failureCategory",
+      "String",
+      true,
+      "ALTER TABLE testRun ADD COLUMN failureCategory TEXT",
+    ],
+    [
+      "testRun",
+      "datasetIndex",
+      "Int",
+      true,
+      "ALTER TABLE testRun ADD COLUMN datasetIndex INTEGER",
+    ],
+    [
+      "testRun",
+      "attempt",
+      "Int",
+      true,
+      "ALTER TABLE testRun ADD COLUMN attempt INTEGER",
+    ],
+  ];
+
+  it("八个新列：schema 字段（类型/可空/默认值）↔ steps.ts 的 ALTER 语句；两张表补列前都有 pragma 守卫", () => {
+    for (const [table, name, type, nullable, ddl] of added) {
+      const field = schemaFields(table).find((f) => f.name === name);
+      expect(field, `${table} 缺 ${name}`).toBeDefined();
+      expect(field!.type).toBe(type);
+      expect(field!.nullable).toBe(nullable);
+      expect(
+        field!.attrs.includes("@default("),
+        `${name} 的 @default 有无`,
+      ).toBe(ddl.includes(" DEFAULT "));
+      expect(stepsText.includes(ddl), `steps.ts v20 缺：${ddl}`).toBe(true);
+    }
+    for (const table of ["testCase", "testRun"]) {
+      expect(
+        stepsText.includes(`SELECT name FROM pragma_table_info('${table}')`),
+        `steps.ts 缺 ${table} 的 pragma 列守卫`,
+      ).toBe(true);
+    }
+  });
+
+  it("testFolder / testCaseVersion：建表列序列与唯一索引、索引对齐（本仓脚本命名约定 <表>_<列>_key / _index）", () => {
+    expect(schemaFields("testFolder").map((f) => f.name)).toEqual([
+      "id",
+      "userId",
+      "workspaceId",
+      "parentId",
+      "name",
+      "createdAt",
+      "updatedAt",
+    ]);
+    expect(schemaFields("testCaseVersion").map((f) => f.name)).toEqual([
+      "id",
+      "userId",
+      "caseId",
+      "version",
+      "source",
+      "name",
+      "baseUrl",
+      "description",
+      "tagsJson",
+      "stepsJson",
+      "configJson",
+      "createdAt",
+    ]);
+    expect(schemaUniqueColumns("testFolder")).toEqual([
+      ["userId", "workspaceId", "parentId", "name"],
+    ]);
+    expect(schemaUniqueColumns("testCaseVersion")).toEqual([
+      ["caseId", "version"],
+    ]);
+    expect(schemaIndexColumns("testFolder")).toEqual([
+      ["userId", "workspaceId"],
+    ]);
+    expect(schemaIndexColumns("testCaseVersion")).toEqual([
+      ["userId", "caseId"],
+    ]);
+    for (const ddl of [
+      "CREATE TABLE IF NOT EXISTS testFolder (",
+      "CREATE UNIQUE INDEX IF NOT EXISTS testFolder_userId_workspaceId_parentId_name_key ON testFolder (userId, workspaceId, parentId, name)",
+      "CREATE INDEX IF NOT EXISTS testFolder_userId_workspaceId_index ON testFolder (userId, workspaceId)",
+      "CREATE TABLE IF NOT EXISTS testCaseVersion (",
+      "CREATE UNIQUE INDEX IF NOT EXISTS testCaseVersion_caseId_version_key ON testCaseVersion (caseId, version)",
+      "CREATE INDEX IF NOT EXISTS testCaseVersion_userId_caseId_index ON testCaseVersion (userId, caseId)",
+    ]) {
+      expect(stepsText.includes(ddl), `steps.ts v20 缺：${ddl}`).toBe(true);
+    }
   });
 });

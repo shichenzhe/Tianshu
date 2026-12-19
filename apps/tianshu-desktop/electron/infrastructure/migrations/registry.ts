@@ -98,4 +98,11 @@ export const MIGRATIONS: readonly Migration[] = [
     id: "uitest-case-config",
     up: steps.ensureTestCaseConfigColumn,
   },
+  // v20（uitest 桌面端界面重做 DR 批1，2026-12-19）：用例目录/版本历史两
+  // 表 + testCase 五列 + testRun 三列 + 三类回填
+  {
+    version: 20,
+    id: "uitest-desktop-ui",
+    up: steps.ensureUitestDesktopUi,
+  },
 ];

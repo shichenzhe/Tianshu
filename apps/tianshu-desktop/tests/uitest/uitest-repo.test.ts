@@ -114,6 +114,11 @@ function makeCaseRow(overrides: Partial<TestCaseRow> = {}): TestCaseRow {
     createdAt: new Date("2026-11-01T00:00:00Z"),
     updatedAt: new Date("2026-11-02T00:00:00Z"),
     lastRunAt: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...overrides,
   };
 }
@@ -133,6 +138,9 @@ function makeRunRow(overrides: Partial<TestRunRow> = {}): TestRunRow {
     error: null,
     startedAt: new Date("2026-11-03T00:00:00Z"),
     finishedAt: null,
+    failureCategory: null,
+    datasetIndex: null,
+    attempt: null,
     ...overrides,
   };
 }

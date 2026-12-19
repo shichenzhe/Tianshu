@@ -50,5 +50,11 @@ export class Constants {
   // 配置列——vars/datasets/netMocks/viewport/locale/timezone/
   // stopOnFailure/retryCount/harReplay 序列化文本，null=全缺省；代码步骤
   // steps.ensureTestCaseConfigColumn 幂等补列）
-  static readonly DATABASE_VERSION: number = 19;
+  // v20 = uitest 桌面端界面重做 DR 批1（2026-12-19，spec §6 DR56/DR57：
+  // testFolder 用例目录表 + testCaseVersion 版本历史表；testCase 加
+  // folderId/priority/lastRunId/lastRunStatus 四个可空列与 version（NOT
+  // NULL DEFAULT 1），testRun 加 failureCategory/datasetIndex/attempt 三个
+  // 可空列；三类回填——最近结果两列、每个现有用例第 1 版、已有失败运行
+  // 的归类；代码步骤 steps.ensureUitestDesktopUi 幂等建表/补列/回填）
+  static readonly DATABASE_VERSION: number = 20;
 }

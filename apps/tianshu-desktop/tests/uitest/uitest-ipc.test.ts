@@ -316,6 +316,11 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
     enabled: true,
     credentialId: null,
     storageStateRelPath: null,
+    folderId: null,
+    priority: null,
+    lastRunId: null,
+    lastRunStatus: null,
+    version: 1,
     ...overrides,
   };
 }

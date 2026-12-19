@@ -130,7 +130,7 @@
 | 文件名身份 | 本地数值 `sessionId`——与 Tianshu 全链协议同款（IPC/中继/审批行均以数值 id 寻址） |
 | 记录身份 | `sessionUuid`：meta 行首次落盘时生成的 uuid v4。**防 id 复用**：meta 行携 `sessionCreatedAt`（库行 `createdAt`），同步时与库行比对，不一致即视为孤儿——删文件重建 |
 | 编码与权限 | UTF-8，一行一个 JSON 对象，`\n` 结尾；首行必为 `session_meta`；POSIX 下目录 `0700`、文件 `0600`（会话内容敏感，对齐 `.jwt-secret` 先例） |
-| 生成时机 | **按需**：会话首次进入交互链路（`streamAndPersist` 起点）、被导出、被显示、hook 需要路径时生成；存量会话与自动化会话不主动回填（裁定 A4 触发点表） |
+| 生成时机 | **按需**：会话首次进入交互链路（`streamAndPersist` 起点）、被导出、被显示、hook 需要路径时生成；存量会话与自动化会话不主动回填（裁定 A4 触发点表）。首触回填有一次性磁盘占用：存量长会话第一次进入交互链路时，库内全部消息一次性写入文件（`blocks` 与库同体积，不瘦身），此后随消息落库增量追加 |
 | 删除 | 会话删除即删文件（裁定 A5） |
 
 ### §4.3 记录 schema v1（裁定 A3）
@@ -152,7 +152,7 @@
 | `session_meta` | `schemaVersion: 1`、`title`、`workspaceId`、`cwd`（工作空间绑定目录，未绑定为 null）、`mode`、`assistantId`、`projectId`、`sessionCreatedAt`、`appVersion`、`origin: "new" \| "backfill" \| "import"` | 文件创建 |
 | `user` / `assistant` / `system` | `messageId`、`blocks`（`MessageBlock[]`，与 `message.blocks` 列**零翻译同形**）、`modelId?`、`assistantId?`、`error?`、`durationMs?`、`createdAt`（库行时间）、`rev?`（≥2 = 改写重录）、`supersedes?`（被替代记录的 uuid） | 同步（库行缺录/改写） |
 | `session_state` | `changes: { title?, pinnedAt?, archivedAt?, mode?, assistantId?, projectId? }`（只带相对上一已知态变化的字段） | 同步（会话行状态差分） |
-| `truncate` | `reason: "regenerate" \| "editAndResend" \| "cascade" \| "reconcile"`、`keepUpToMessageId`、`deletedMessageIds[]` | 删尾后显式写入；对账发现的缺失补 `reconcile` |
+| `truncate` | `reason: "regenerate" \| "editAndResend" \| "cascade" \| "reconcile"`、`keepUpToMessageId`（保留点 messageId；`null` = 无保留点信息，纯信息性字段——墓碑只由 `deletedMessageIds` 决定）、`deletedMessageIds[]` | 删尾后显式写入；对账发现的缺失补 `reconcile` |
 | `compact_boundary` | `trigger: "manual" \| "auto" \| "clear" \| "reconcile"`、`summary`、`compactedUpToId` | 压缩态变更后同步写入 |
 | `turn_start` | `turnKey`、`kind: "send" \| "regenerate" \| "editResend" \| "compact" \| "resume" \| "stopHook"`、`resumed` | `streamAndPersist` 起点 |
 | `turn_end` | `turnKey`、`status: "completed" \| "aborted" \| "error" \| "interrupted"`、`errorCode?`、`errorMessage?`、`durationMs?`、`usage?`、`assistantMessageId?` | `streamAndPersist` 收尾（`interrupted` = 异常逃逸未落终态——库里不留行，只有这里有痕迹） |
@@ -175,9 +175,8 @@
   sessionUuid / sessionCreatedAt / origin
   messages: Map<messageId, { uuid, rev, tombstoned }>
   已知态：title / pinnedAt / archivedAt / mode / assistantId / projectId
-  lastCompact: { summary, compactedUpToId } | null
-  dirty: Set<messageId>（改写待重录）
-  fileSize（外部改动探测）
+  compact: { summary, compactedUpToId }（恒非空；「尚无压缩态」= 两者皆空的初始态）
+  byteSize（外部改动探测）
 
 计划（纯函数 planTranscriptSync(index, snapshot) → 有序追加记录）
   1. 无文件            → session_meta（库内已有消息则 origin=backfill）
@@ -187,10 +186,10 @@
   5. 未墓碑但已不在库  → truncate(reason=reconcile)
   6. 库内未记录的行    → 取全行追加消息记录
   7. 会话态差分        → session_state
-  8. 压缩态差分        → compact_boundary（显式路径带 trigger，对账补 reconcile）
+  8. 压缩态差分        → compact_boundary（显式路径带 trigger，对账补 reconcile；summary 与压缩点均未变则不落行——「删尾清摘要」的 clear 行只在索引已有非空压缩态时才落）
 ```
 
-**执行**：每会话一条串行 promise 尾链（同 `audit-log.service` 的 `writeTail` 先例），`fs.appendFile` 逐行追加；追加前文件不以 `\n` 结尾则先补一个换行（崩溃残行自愈）。
+**执行**：每会话一条串行 promise 尾链（同 `audit-log.service` 的 `writeTail` 先例），`fs.appendFile` 逐行追加；追加前文件不以 `\n` 结尾则先补一个换行（崩溃残行自愈）。**dirty 不驻留索引**：改写待重录的 messageId 存在投影器独立的进程内 Map（关闭开关期间照样登记——纯内存，不算写文件），经计划的入参 `dirtyIds` 流入规则 3 / 4，经出参 `pendingDirty` 回报尚未落定的项；LRU 淘汰与索引重扫不丢 dirty（孤儿重建路径把库内消息全部重写，无需回报）。
 
 **触发点（桌面）**：
 
@@ -200,11 +199,11 @@
 | 用户消息改写 | `ChatService.editAndResend` → `truncateAfterAndStream` | 并入删尾的显式 `truncate` 调用（`rewrittenMessageId`：同一串行任务内先落墓碑行、再以 rev+1 重录） |
 | 删尾 | `truncateAfterAndStream`（`deleteMany` 后） | 显式 `truncate`（先删库后写行；中间崩溃由规则 5 对账兜底） |
 | 压缩态变更 | `updateSummary` 调用方（`compactRound` 两处、删尾清摘要） | 同步并携 `compactTrigger` |
-| 回合起止 | `chat-stream-orchestrator.streamAndPersist` | 起点 **await 同步** + `turn_start`；收尾 await 同步 + `turn_end`；预检段（装配 / 工具集）抛错不经 finally——`ChatService` 包装的 catch 经 `turnInterrupted` 补记 `interrupted` 后原样上抛 |
+| 回合起止 | `chat-stream-orchestrator.streamAndPersist` | 起点 **await 同步** + `turn_start`；收尾 await 同步 + `turn_end`；预检段（装配 / 工具集）抛错不经 finally——`ChatService` 包装的 catch 经 `turnInterrupted` 补记 `interrupted` 后原样上抛；try 体内异常逃逸时 finally 写出的 `turn_end` 为 `interrupted` 并携 `errorMessage`（截 2000），异常原样重抛 |
 | 成员派发 | `dispatch` 工具收敛（`onMemberDone`：成败皆报；`chat-context-assembly` 的 team 装配处接门面） | 追加 `subagent` 行（报告截 4000） |
 | hook 运行 | HK 批 `HookService` | 追加 `hook` 行 |
 | 会话删除 | `deleteSession` / `deleteWorkspace`（项目删除面不接，孤儿由启动清扫兜底） | best-effort 删文件（不受开关约束——关闭只停写入） |
-| 启动清扫 | `Application` 启动序列（`sweepStaleTraces` 旁） | 删孤儿文件 |
+| 启动清扫 | `Application` 启动序列（`sweepStaleTraces` 旁） | 删库里已无的会话文件（不受开关约束——关闭只停写入；失败告警并返回 0） |
 | 手动 | 导出 / 显示 Finder / hook 取 `transcript_path` | **await 同步**后返回路径 |
 
 ### §4.5 一致性与故障语义
@@ -212,20 +211,22 @@
 - **失败不外抛**：同步/追加/删除的任何异常在模块内吞掉、`Log.warn`（按会话限频），对外 `Promise<string | null>`——返回 null 即「本次没有可用路径」。
 - **自愈**：任何一次成功的同步都把文件拉回与库一致；崩溃残行由容错解析跳过 + 补换行修复。
 - **外部改动**：文件大小与内存索引记录不一致即丢弃索引重扫（只追加语义下缩小只可能来自外部操作或恢复备份；增长亦重扫，兼容外部追加）。
+- **「不存在」只认 ENOENT**：stat / 读文件 / 列目录遇到权限不足、不是目录等其它错误一律上抛（由兜底告警），不当作「文件不在」——避免瞬时故障触发整文件重建而丢事件行。
 - **多进程**：同一数据根单写者（桌面单实例；本地无头端有独立数据根）。不做跨进程锁；外部改动探测兜底。
-- **索引内存**：只存 messageId 与少量标量，LRU 上限 200 个会话。
+- **索引内存**：只存 messageId 与少量标量，LRU 上限 200 个会话（淘汰不丢 dirty）。
+- **内存态的代价**：索引与 dirty 表都是进程内状态。关闭开关期间发生的编辑重发只在内存里登记待重录；若此后进程退出再启动、开关才重新打开，那条被就地改写的消息不会重录（被删的尾部仍由规则 5 对账）——接受，落盘即违反「关闭后不写任何行」。
 
 ### §4.6 开关、导入与导出（裁定 A6、A7）
 
-- **开关**：应用设置项 `transcriptsEnabled`（`option` 表 type=app，缺省开）。关闭后不再写任何行（含 hook 行与 `turn_*`），既有文件不删；hook 载荷不带 `transcript_path`。设置入口在「设置 → 通用 → 存储」分组，与「数据目录」相邻。
-- **显示于 Finder**：会话右键菜单「在 Finder 中显示会话记录」——await 同步后 `shell.showItemInFolder`。
-- **导出**：会话右键菜单「导出会话记录」——保存对话框，缺省文件名 `<安全化标题>-<sessionId>.jsonl`，await 同步后复制。
-- **导入**：会话树工具栏「导入会话记录」——选 `.jsonl` → 校验（首行 `session_meta`、`schemaVersion === 1`、逐行容错解析，坏行超过 0 即拒绝并报行号）→ 重建活链 → 在**当前工作空间**新建会话（标题取最后一个 `session_state.title`，缺省 meta 的；`mode` / `assistantId` 带入，助手归属校验不过则丢弃该字段）→ 事务内按原 `messageId` 升序写入消息（保留原 `createdAt`，id 重映射）→ 最后一条 `compact_boundary` 的压缩点经映射后仍是活链成员才恢复压缩态 → 新会话同步生成自己的记录文件（`origin: "import"`）→ 返回新会话，前端切过去。
-- **远程态**：三项仅本地主机可用；远程会话的菜单项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）。错误码九个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY}`（`CHAT_BIZ_ERROR_CODES` 精确匹配；例外 `TRANSCRIPT_IMPORT_CORRUPT_LINES` 属 `CHAT_BIZ_PREFIXED_ERROR_CODES`——消息带行号尾参 `CODE: <行号,…>`，渲染层 `mapIpcError` 把行号作为 `{{detail}}` 插值呈现，兑现上文「报行号」）。
+- **开关**：应用设置项 `transcriptsEnabled`（`option` 表 type=app，缺省开）。关闭后不再写任何行（含 hook 行与 `turn_*`），既有文件不删；hook 载荷不带 `transcript_path`；删除与启动清扫不受约束。关闭期间的编辑重发只在内存里登记待重录，重新打开后的第一次同步把该消息以 `rev+1` 重录（规则 3）。设置入口在「设置 → 通用 → 存储」分组，与「数据目录」相邻，改动即时生效（无需重启）。
+- **显示于 Finder**：会话行 ⋯ 菜单「在 Finder 中显示会话记录」——await 同步后 `shell.showItemInFolder`。
+- **导出**：会话行 ⋯ 菜单「导出会话记录」——保存对话框，缺省文件名 `<安全化标题>-<sessionId>.jsonl`（安全化：Windows 非法字符与 U+0000–U+001F 改写为 `_`、折叠空白、按码点截断 60），await 同步后经临时文件 + rename 复制；取消保存静默。
+- **导入**：会话树工作空间组的 ⋯ 菜单「导入会话记录」（仅本地主机；远程态不渲染该菜单）——选 `.jsonl`（取消选文件静默返回）→ 校验（首行 `session_meta`、`schemaVersion === 1`、逐行容错解析，坏行超过 0 即拒绝并报行号）→ 重建活链 → 在**该工作空间**新建会话（标题取最后一个 `session_state.title`，缺省 meta 的；`mode` / `assistantId` 带入，助手归属校验不过则丢弃该字段；`currentModelId` 按新建会话同款规则继承，`lastMessageAt` 回填为最后一条消息的 `createdAt`；工作空间归属校验不过 → `TRANSCRIPT_IMPORT_FAILED`）→ 事务内（超时 30 秒）按原 `messageId` 升序写入消息（保留原 `createdAt`，id 重映射；消息级 `assistantId` 只带入属于当前用户的助手，其余置空）→ 最后一条 `compact_boundary` 的压缩点经映射后仍是活链成员才恢复压缩态 → 新会话同步生成自己的记录文件（`origin: "import"`）→ 返回新会话，前端切过去。
+- **远程态**：三项仅本地主机可用；远程会话行 ⋯ 菜单的两项保留可点，点击提示 `TRANSCRIPT_LOCAL_ONLY`（禁用项挂不了提示，照「分享任务」先例；远程导出留待后续，见 §10）；工作空间 ⋯ 菜单在远程态本就不渲染，导入项随之不出现。错误码九个：`TRANSCRIPT_DISABLED` / `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_EXPORT_FAILED` / `TRANSCRIPT_IMPORT_FAILED` / `TRANSCRIPT_LOCAL_ONLY` / `TRANSCRIPT_IMPORT_{NOT_TRANSCRIPT,UNSUPPORTED_SCHEMA,CORRUPT_LINES,EMPTY}`（`CHAT_BIZ_ERROR_CODES` 精确匹配；例外 `TRANSCRIPT_IMPORT_CORRUPT_LINES` 属 `CHAT_BIZ_PREFIXED_ERROR_CODES`——消息带行号尾参 `CODE: <行号,…>`，渲染层 `mapIpcError` 把行号作为 `{{detail}}` 插值呈现，兑现上文「报行号」）。
 
 ### §4.7 服务端同构（裁定 A9）
 
-无头端经 Nest 提供者 `SessionTranscriptService`（`ChatCoreModule`，装配令牌 `SESSION_TRANSCRIPT_OPTIONS`：dataRoot + appVersion）包 `@tianshu/core/session-transcript` 的投影器，写同格式文件到 `<数据根>/transcripts/`：接线点与桌面一一对应（`ChatRunnerService.appendMessage` / `regenerate` 删尾 / `editAndResend` 改写与删尾 / `compact` 两处 / `streamAndPersist` 回合起止 / `SessionRepository.delete`）。服务端无开关（恒开）、无导入导出端点（后续按需）。
+无头端经 Nest 提供者 `SessionTranscriptService`（`ChatCoreModule`，装配令牌 `SESSION_TRANSCRIPT_OPTIONS`：dataRoot（已解析的绝对路径）+ appVersion；`ChatRunnerService` / `SessionRepository` / `WorkspaceService` 以可选注入消费，三处运行时解析为同一实例由启动型 spec 钉住）包 `@tianshu/core/session-transcript` 的投影器，写同格式文件到 `<数据根>/transcripts/`：接线点与桌面一一对应（`ChatRunnerService.appendMessage` / `regenerate` 删尾 / `editAndResend` 改写与删尾 / `compact` 两处 / `streamAndPersist` 回合起止 / `SessionRepository.delete` / `WorkspaceService` 级联删会话）。服务端无开关（恒开）、无导入导出端点（后续按需）；启动清扫后记一条带目录路径与删除数的 info 日志（生效可观测）。两处与桌面端的已知差异：`turn_end` 在 `voidApprovals` 之后、`turnConcluded` 块之前写出（早于桌面端 finally 末尾的位置——控制端看到终态 chunk 时 `turn_end` 已落定，终态 chunk 不必多等一次同步，既有 `session-resume` 断言时序不变）；服务端 `regenerate` / `editAndResend` 删到压缩点时不清摘要（既有缺口，记复杂度台账），故不携 `compactTrigger`。
 
 ### §4.8 备份与恢复（裁定 A8）
 
@@ -477,7 +478,7 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 | 桌面单测（`tests/ai/`、`tests/security/`） | `SessionTranscriptService`（prisma 桩 + 临时目录）：落库同步、改写重录、删尾墓碑、压缩边界、孤儿重建、开关关闭零写入、失败不外抛；`runToolCall`：hook deny / allow 不越硬线 / ask 强制 full 亦审 / `updatedInput` 生效且结果尾注 / 未注 hooks 零变化；`ChatService`：`UserPromptSubmit` 拦截发 error chunk 且不落库、context 进 `requestSystem`、`SessionStart` source 三态与常驻 context、Stop 续跑与 8 次上限、压缩轮不触发 Stop；审阅制：未批准不执行、改 description 不重审、改命令重审；退出时 `SessionEnd` 限时 |
 | 桌面组件 | Hook 设置页渲染与操作、错误码词表双向守护、IPC 通道白名单 |
 | 服务端（jest） | transcript 接线点；hook 端点 owner 门禁；`tool-gate` twin 的 hook 行为 |
-| 端到端 | 桌面 `npm run test:e2e:uitest` 不回归（core 子路径自举登记）；服务端 `npm run test:e2e:server` |
+| 端到端 | 桌面 `npm run test:e2e:uitest` 不回归（core 子路径自举登记）；服务端 `npm run test:e2e:server`。**复跑前提（批 1 实跑结论，2026-12-20）**：服务端冒烟的直连链含首用浏览器下载（约 192 MiB，Google 存储，窗口 120 秒），慢网络下须以 `UITEST_BROWSER_PATH` 预置浏览器，否则团队链在 ⑥ 中止、其后的聊天冒烟不会执行；聊天冒烟的模型凭据须 `E2E_MODEL_BASE_URL` / `E2E_MODEL_API_KEY` / `E2E_MODEL_MODEL` 全配（dev 库回退的密钥服务端打不开）。批 1 在此前提下 63/63 断言组全过：两条链路的服务端控制台均有记录面启动清扫行；聊天冒烟后记录文件依次为 `session_meta` → `user` → `turn_start` → `assistant` → `turn_end`；删会话后记录文件消失 |
 | 终验矩阵 | packages + 桌面全量 vitest + 三段 typecheck + server jest + `npm run check:drift` + server `nest build`，全部看真实退出码 |
 
 ## §8 分批
@@ -485,7 +486,7 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 | 批 | 范围 | 计划 |
 |---|---|---|
 | **批 1（TR）** | core 记录模块 + 桌面接线（同步 / 删除 / 清扫 / 开关）+ 导入导出与 Finder + 设置项 + 服务端 transcript 接线 + 文档 | `docs/superpowers/plans/2026-12-19-session-transcript-hooks-batch1.md` |
-| **批 2（HK 桌面）** | core hook 引擎 + 桌面执行器与门面 + 审阅制 + 十二事件接线 + 审计 / 近期运行 + 设置页 / toast / 拦截回填 + 文档 | 批 1 合并后出计划 |
+| **批 2（HK 桌面）** | 批 1 残留清偿（`mapIpcError` 剥 Electron invoke 包装前缀等三项，见批 1 计划「执行记录」）+ core hook 引擎 + 桌面执行器与门面 + 审阅制 + 十二事件接线 + 审计 / 近期运行 + 设置页 / toast / 拦截回填 + 文档 | 批 1 合并后出计划 |
 | **批 3（HK 服务端）** | 服务端 hook 接线 + owner 审阅端点 + `server:hooks*` 直通与主机路由 + drift 入册过账 + 战线收官文档 | 批 2 合并后出计划 |
 
 ## §9 可用性代价表

@@ -6122,3 +6122,117 @@ Expected：
 
 1. 对照 spec §4 逐条核对验收（§11 前四条）；把执行期订正与实测数字写回本计划「执行记录」节与 spec §8。
 2. 按 `superpowers:finishing-a-development-branch`：本地 main `--ff-only` 合回（不推送），主树验证后清理 worktree。
+
+---
+
+## 执行记录（2026-12-20）
+
+分支 `worktree-session-jsonl-hooks`，基线 main `b3f49f00`；SDD 流程——每任务实现 + 两段审阅（spec 合规 / 任务质量）+ 修复轮 + 范围复审，T1–T10 完成后整分支终审（opus）→ 唯一一次修复波（F1–F11）→ 唯一一次范围化复审（opus）。**本节是计划与实际落地的差异账**：上文各任务里的逐字代码以本节订正为准；设计口径以 spec 为准（spec 已同步订正）。
+
+### 提交
+
+| 环节 | 提交 |
+|---|---|
+| spec + 本计划 | `2d5ca911` |
+| T1 core 记录行协议与容错解析 | `c31f1155`、`689a961e`（修复轮） |
+| T2 core 追加计划与索引 | `bbf99068`、`3c255adb`（修复轮） |
+| T3 core 文件层 | `9a0d54a9` |
+| T4 core 导入解析 | `30f9244a` |
+| T5 core 投影器 | `1ba20f3c`、`b8e8fef4`（修复轮） |
+| T6 桌面门面与记录目录 | `62a70f1a`、`f76bd38a`（修复轮） |
+| T7 桌面聊天链路接线 | `d2b8d836`、`b4c3c72e`（修复轮） |
+| T8 IPC 通道、错误码、界面入口与设置开关 | `9ea62cdc`、`e74cbd95`（修复轮） |
+| T9 无头服务端同构接线 | `58ce2180`、`47af0851`（修复轮） |
+| T10 文档同步 | `31841be4` |
+| 终审修复波 | `61e020eb`、`02d1877c`、`2f763553`、`5641d93d`、`40dd029f`、`0daccedc` |
+| 执行记录与 spec 回写 | 本提交 |
+
+### 终验矩阵（代码终态 `0daccedc`）
+
+| 步骤 | 实测 |
+|---|---|
+| 共享包重建（protocol + core） | exit 0 |
+| packages（`vitest.packages.config.ts`） | exit 0；51 文件 892 passed |
+| 桌面 vitest 全量 | exit 0；616 文件 7203 passed / 0 skipped |
+| 桌面 typecheck（三段） | exit 0 |
+| lint（根 + 桌面两段） | exit 0 |
+| `check:drift` | exit 0；57 对，告警 0 / 错误 0 / 永久 13 |
+| 服务端 jest | exit 0；151 套件 1636 passed |
+| 服务端 `nest build` | exit 0 |
+| 服务端 bundle（esbuild） | exit 0 |
+| `npm run test:e2e:server` | 见下「端到端」 |
+| `npm run test:e2e:uitest` | 本机当前环境跑不绿（见下） |
+
+**计数说明**：T10 时点桌面 7183 passed / 5 skipped → 修复波 +15 例；另 5 例来自 `tests/ai/console/relay-transport.test.ts`（`describe.skipIf(!hasRelay)`，门控于服务端 relay dist 是否存在——T10 矩阵里桌面 vitest 先于首次服务端构建而整文件跳过，dist 建好后 5 例全绿）。packages 879 → 892、服务端 1632 → 1636 均为修复波新增用例。
+
+**`npm run test:e2e:uitest`**：脚本自重执行固定带 `--experimental-transform-types`，node 26 已移除该 flag（exit 9）；node 22 下 better-sqlite3 报 `ERR_DLOPEN_FAILED`（本机 `.native-node` 为 ABI 147，node 22 需 127）。既有环境问题、非本批引入；该冒烟的模块图不含本批改动（`e2e-uitest-smoke.ts` 零引用 session-transcript），`tsconfig.e2e.json` 段 typecheck 通过。裁定不作为本批门禁。
+
+### 端到端
+
+**`npm run test:e2e:server`**（`node tests/ai/console/e2e-smoke.ts`；服务端以 `dist/src/main.js` 真实启动，直连 + 中继两条链路）。本机共跑七轮，按环境分三组：
+
+| 环境 | 结果 |
+|---|---|
+| 无覆写（第 1、2 轮） | exit 1；28/30——两条链路同停于「⑥ 批 runList 轮询：120000ms 内未等到 schedule 终态 run（末次行集空）」 |
+| `UITEST_BROWSER_PATH` = 本机已缓存的 Chrome for Testing（第 3 轮） | exit 1；57/59——团队链路全过；两条链路的聊天冒烟停于「流式：chunk.error UNKNOWN: Missing credentials」 |
+| 再加 `E2E_MODEL_*` 指向本地 OpenAI 兼容桩模型（第 4–7 轮） | **exit 0；63/63**（第 4、5 轮桩瞬时回复；第 6、7 轮桩延迟 4 秒，用于运行期采样） |
+
+两处环境失败都与本批无关：
+
+- **浏览器下载窗口**。冒烟的直连链路要服务端现场从 `cdn.playwright.dev/builds/cft`（307 → `storage.googleapis.com`）下载 201,252,789 字节的 Chrome for Testing，而 runList 的轮询窗口与服务端的下载超时同为 120 秒。本机实测吞吐约 1.8 MB/s（首 4 MB 用时 2.3 秒），光下载就要约 110 秒，解压与启动挤不进窗口。团队链在 ⑥ 抛错后整条链路中止，其后的聊天冒烟不会执行——所以无覆写的两轮根本没有跑到本批改动的路径。`UITEST_BROWSER_PATH` 是服务端既有的运维覆写（Docker 内置浏览器即走此档；`spawnScan` 继承父进程环境），给出后 ⑥ 批 2.1 秒跑完。
+- **模型凭据**。冒烟的模型来源是「`E2E_MODEL_*` 全配 > mirror dev 库回退 > 跳过」；dev 库回退取到的 provider#1 密钥在服务端打不开（本机真实模型端点无凭据返回 401）。以桩模型顶上后，两条链路的聊天冒烟全通。
+
+**真实启动证据**（终审 I5b）：
+
+- 两条链路的服务端控制台均有 `[SessionTranscriptService] 会话记录启动清扫完成：目录 <数据根>/transcripts，删除孤儿文件 0 个`，全程无记录面 WARN。
+- 聊天冒烟（`session/create` → `files/uploadImage` → `session/send` → `session/getById` → `session/abort` → `session/delete`）跑通。运行期抓到的记录文件共五行：`session_meta` / `user`（文本块 + 图片块，与库同形）/ `turn_start`（`kind: "send"`）/ `assistant`（含 usage 块、`modelId`、`durationMs`）/ `turn_end`（`status: "completed"`，`durationMs`，`usage`）。目录 `drwx------`、文件 `-rw-------`。
+- 10ms 采样器记下的直连链路文件生命周期：`07:02:55.510  1.jsonl=1138`（回合起点建文件：meta + user + turn_start）→ `07:02:59.566  (空目录)`（模型 4 秒后回复，文件长到 1833 字节；随后 `session/delete` 删除记录文件、目录保留）→ `07:02:59.590  数据根已移除`（冒烟清场）。
+
+**本机复跑命令**（`chromium-1255` 是 playwright-core 1.65.1 期望的修订版，以 `browsers.json` 为准）：
+
+```bash
+cd apps/tianshu-desktop
+UITEST_BROWSER_PATH="$HOME/Library/Caches/ms-playwright/chromium-1255/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+E2E_MODEL_BASE_URL=http://127.0.0.1:<端口>/v1 E2E_MODEL_API_KEY=<任意> E2E_MODEL_MODEL=<模型名> \
+npm run test:e2e:server
+```
+
+### 计划代码与实际落地的订正
+
+**core**
+
+- T1：`parseTranscriptText` 函数体 22 行超「不超过 20 行」硬规则——拆出具名的逐行分类函数；修复波给解析面加行号（`lines` / `ImportedMessage.line`）。
+- T2：计划代码 `replayMessage` 把墓碑带过其后的重录记录（索引重建后规则 4 失效、同步跨重建不幂等）——改为接受更高 `rev` 记录时清墓碑，补「截断 → 重录 → 重建」回归；索引口径定为 `compact` 恒非空、`byteSize`，dirty 不驻留索引（入参 `dirtyIds` / 出参 `pendingDirty`）；`keepUpToMessageId: null` = 无保留点信息（纯信息性，墓碑只由 `deletedMessageIds` 决定）；`metaRecord` 回到 `envelopeOf`、断言改不变量；坏行容错（已知 `type` 缺字段的行不得让整索引构建抛错）；初始索引字面量与置墓碑循环去重。
+- T3：按计划落地。修复波并入安全加固——追加到已存在文件时只收紧不放权地纠正为 `0600`、`listSessionIds` 只把 ENOENT 当空表。
+- T4：按计划落地（修复波的行号字段为向后兼容的纯追加）。
+- T5：计划代码 `appendEventUnlocked` 不自查开关（关闭后事件行仍追加）——改为事件行以同步结果把关（`sync` 返回 null 即不写）；计划遗漏 `remove` 入尾链——补；`touch` 以实探文件为准（不以缓存判存在）；LRU 淘汰不丢 dirty；`sizeOf` / `readText` 只把 ENOENT 当「不存在」；`warn` 回调防抛；尾链与 `envelopeOf` 抽成共享件；`toIso` 死导入移除；测试 import 来源订正。修复波：`rewrittenMessageId` 的 dirty 登记上移到 `enabled()` 之前，新增 `markDirty`（入尾链、只动内存）；两处同形代码上提为本模块导出 `TRANSCRIPT_MESSAGE_SELECT` / `turnEndStatusOf` / `transcriptErrorMessageOf`（截 2000）。
+
+**桌面**
+
+- T6：`getAppOptionMap` 的入参是 `prisma.option`（计划写错委托）；显式动作（显示 / 导出 /导入）路径上的裸异常映射为 `TRANSCRIPT_UNAVAILABLE` / `TRANSCRIPT_IMPORT_FAILED` 并经 `warn` 留原始错误；`toSession` 映射 / `SessionRow` / 归属查询在门面与 `SessionRepository` 逐字重复——抽到共享模块 `session-record.ts`（`SessionRepository` 委托）；`sweepOrphans` 不受开关约束（清扫是清理而非写入）；`message.findMany` 适配显式 select 八列；`safeExportName` 按码点截断；导出原子化（临时文件 + rename）；导入会话回填 `lastMessageAt` 并按新建会话同款规则继承 `currentModelId`。修复波：关态改写待办表 `pendingRewritten`（任一入口通过 guard 时冲刷）；消息级 `assistantId` 逐个过归属查询、只带入允许集；坏行码带行号；导入事务超时 30 秒；`inheritedModelId` 上移到事务之前。
+- T7：既有超长函数内追加接线行不触发 20 行拆分（接线批最小改动）；`compact_boundary(clear)` 不依赖「`recordTruncate` 读库晚于 `updateSummary`」的时序——保留 `compactTrigger: "clear"`，并在 `updateSummary` 之后补一次幂等 `recordCompact(sessionId, "clear")`，`clearsCompact` 单次判定；`onMemberDone` 回调防抛；`tailTruncateInput` 导出并补单测；「14 项 StreamDeps 回调」类过期注释订正。修复波：编排器 try 体内异常逃逸时 `turn_end(interrupted)` 带 `errorMessage`（截 2000）后原样重抛；收尾状态映射改用 core 单源。
+- T8：远程态下工作空间 ⋯ 菜单本就不渲染，「导入会话记录」项随之不出现（spec「菜单项保留可点」只约束会话行 ⋯ 菜单的两项）；本地主机守卫去重为 `useTranscriptGuard`（`chat/lib/transcript-actions.ts`）；工作空间归属校验不过收敛为 `TRANSCRIPT_IMPORT_FAILED`；设置开关未装载态（`null`）不渲染。修复波：`TRANSCRIPT_IMPORT_CORRUPT_LINES` 移入 `CHAT_BIZ_PREFIXED_ERROR_CODES`，`mapIpcError` 对前缀码把尾参作为 `{{detail}}` 插值；`settings:set` 写开关后失效缓存补 handler 级测试。
+
+**服务端**
+
+- T9（派发前控制器订正简报）：服务端门面的无用导入（`ConfigService` / `Optional` / `resolveDataRoot` 等）删除；装配令牌 `SESSION_TRANSCRIPT_OPTIONS` 必注入（提供者就在同一模块，无缺席场景），`dataRoot` 为已解析的绝对路径；适配层 `message.findMany` 显式 select 八列。Step 0（worktree 服务端测试环境）由控制器执行，不派发。
+- T9：`turnEnd` 上移到 `voidApprovals` 之后、`turnConcluded` 块之前（计划放在 finish chunk 之后会稳定击穿既有 `session-resume.spec` ④）；工作空间级联删会话须删记录文件（`WorkspaceService` 注入 + 事务后 remove，计划文件清单遗漏）；try 体内异常逃逸的 `turn_end` 带错误文案；`compact` 用例断言按 core 差分语义改为 `['manual', 'clear', 'manual']`；服务端 `regenerate` / `editAndResend` 删到压缩点不清摘要（既有缺口），故不携 `compactTrigger`。修复波：启动清扫后记带目录路径与删除数的 info 日志；启动型 spec 钉住 `ChatRunnerService` / `SessionRepository` / `WorkspaceService` 三处可选依赖解析为同一 `SessionTranscriptService` 实例；同形代码改用 core 单源。
+
+**T10**：文档 5 文件（CLAUDE.md、README 中英、glossary、specs README）。
+
+### 整分支终审与修复波
+
+终审（opus）：无 Critical；With fixes——Important×6：I1 桌面 try 逃逸 `turn_end` 无错误文案、I2 关态编辑重发重开后不重录、I3 导入坏行行号未透出、I4 消息级 `assistantId` 未校验归属、I5 `settings:set` 失效链路无测试 + 服务端运行时 DI 无证据、I6 spec 订正未兑现 + 过期注释。修复波并入：两处恒真测试守护、file-store 安全加固、两端同形代码上提 core、导入事务超时、`inheritedModelId` 前移。
+
+范围化复审（opus）：F1–F6、F8–F11 全部已解决；F7 余一处注释；修复 diff 新增一处毫秒级竞态；均 Minor。三处偏离经复核成立——F8.2 改为「缺席组 vs 注入组对照」（原处方注入必抛钩子后起点即抛，用例必红）；F9.1 权限纠正只收紧不放权；F3 扩面到门面另两处坏行并给 core 解析面加行号。修复波改动的 11 个既有测试文件 = 8 个纯追加（含 2 个仅扩导入行）+ 3 个动既有（均为等价重构的必要跟随）。
+
+### 残留（SDD「终审修复波后无第二次修复波」，全部入账）
+
+| # | 项 | 处置 |
+|---|---|---|
+| 1 | `mapIpcError` 不剥 Electron invoke 的包装前缀——本地 IPC 拒绝的精确业务码在真机映射不到本地化文案（既有、全应用面；本批九个 `TRANSCRIPT_*` 码同受影响，对批 2/3 的 hook IPC 承重） | **批 2 首个任务「批 1 残留清偿」**：`mapIpcError` 入口先剥 `^Error invoking remote method '[^']*': (?:Error: )?` + 单测；复杂度台账 P2-16 |
+| 2 | 门面 `flushPendingRewritten` 丢更新竞态（冲刷在途 + 其间开关被关 + 同会话再改写） | 同上任务：先摘下集合再 await、失败并回；P3-38 (9) |
+| 3 | `safeExportName` 注释失实 | 同上任务：按真实差异四点订正；P3-38 (10) |
+| 4 | 服务端 `regenerate` / `editAndResend` 删到压缩点不清摘要（既有缺口） | P2-17，照桌面同构补齐 |
+| 5 | 其余观察项（超大会话 IN 列表上限、残行、导入无大小上限、门面体量、`option:update` 不失效缓存、`session-resume.spec` ④ flaky 等） | P3-38 |
+| 6 | 交互首回合首建的记录文件 `origin` 记 `backfill`——触发回合的用户消息先于回合起点落库，规则 1 把它算作历史，`new` 几乎不可达（真实启动证据带出；信息性字段，文件内容零差异） | 同任务 1：规则 1 改为「库内消息数 > 1 → backfill，否则 new」；P3-38 (13) |

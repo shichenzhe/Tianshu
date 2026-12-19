@@ -34,10 +34,12 @@ import {
 import { withMemberReportBlocks } from "../agent/dispatch-member-tool";
 import { confirmForms } from "../agent/confirm-registry";
 import type { AgentStreamOptions } from "../agent/tool-gate";
-import type {
-  TranscriptTurnEndInput,
-  TranscriptTurnHooks,
-  TurnKind,
+import {
+  transcriptErrorMessageOf,
+  turnEndStatusOf,
+  type TranscriptTurnEndInput,
+  type TranscriptTurnHooks,
+  type TurnKind,
 } from "@tianshu/core/session-transcript";
 import type { ToolDefinition } from "../agent/file-tools";
 import type { MemberAssembly } from "../agent/member-loop";
@@ -451,6 +453,12 @@ export async function streamAndPersist(
     // 算定全部走完——finally 据此清本轮 thread 后推终态（异常路径保持
     // false 保留 thread，无终态 chunk）
     turnConcluded = true;
+  } catch (error) {
+    // TR：try 体内异常逃逸的错误文案留痕素材——记下后原样重抛（同一
+    // 实例，不改写不吞），finally 的 turnEnd 以 interrupted 状态并入
+    // （与预检段 turnInterrupted 路径对称；server 同款）
+    turnOutcome = { errorMessage: transcriptErrorMessageOf(error) };
+    throw error;
   } finally {
     deps.onStreamEnd(sessionId);
     // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的
@@ -481,13 +489,11 @@ export async function streamAndPersist(
     if (deps.transcript) {
       await deps.transcript.turnEnd(sessionId, {
         turnKey,
-        status: !turnConcluded
-          ? "interrupted"
-          : abort.signal.aborted
-            ? "aborted"
-            : terminalChunk?.type === "error"
-              ? "error"
-              : "completed",
+        status: turnEndStatusOf({
+          concluded: turnConcluded,
+          aborted: abort.signal.aborted,
+          errorTerminal: terminalChunk?.type === "error",
+        }),
         durationMs: Date.now() - startedAt,
         ...turnOutcome,
       });

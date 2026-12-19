@@ -266,23 +266,78 @@ describe("streamAndPersist 回合起止留痕", () => {
     expect(end.durationMs).toBeGreaterThanOrEqual(0);
   });
 
-  it("未注入 transcript：钩子零调用且终态 chunk 照常推送（测试形态零变化）", async () => {
-    const deps = makeDeps();
-    // 必抛假钩子（未注入）：若链路在任何位置触达 transcript 面，配合下方
-    // resolves 断言本用例即刻红——守护「缺席 = 不记」的字面事实
-    const guard = {
-      turnStart: vi.fn(() => {
-        throw new Error("transcript turnStart 不应被调用");
-      }),
-      turnEnd: vi.fn(() => {
-        throw new Error("transcript turnEnd 不应被调用");
-      }),
-    };
+  it("未注入 transcript：钩子面零调用、终态 chunk 照常推送；注入钩子不改变链路可观测行为（测试形态零变化）", async () => {
+    // F8（终审修复波）：原写法的必抛假钩子未挂到 deps 上，「未被调用」
+    // 断言恒真。缺席态下编排器取 deps.transcript 恒得 undefined，没有可
+    // 调用的钩子；必抛钩子一旦真挂上去，起点即抛（钩子契约是宿主自吞
+    // 错，编排器不设防）——故以缺席组 / 注入组对照钉住可证的事实：
+    // ① 缺席组流程照常完成并推终态 chunk；② 两组跑同一脚本，链路的
+    // emit / 落库调用序列逐项相同（记录面不改变聊天链路行为）；③ 注入
+    // 组钩子各调用恰一次（同一链路对注入组不漏调，反证缺席组无钩子可调）
+    const absent = makeDeps();
+    expect(absent.transcript).toBeUndefined();
+    await expect(
+      streamAndPersist(absent, 12, 1, new AbortController()),
+    ).resolves.toBeUndefined();
+    expect(absent.emit).toHaveBeenCalledWith(12, { type: "finish" });
+    const record = hooks();
+    const injected = makeDeps(undefined, record);
+    await expect(
+      streamAndPersist(injected, 12, 1, new AbortController()),
+    ).resolves.toBeUndefined();
+    expect(record.turnStart).toHaveBeenCalledTimes(1);
+    expect(record.turnEnd).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(injected.emit).mock.calls).toEqual(
+      vi.mocked(absent.emit).mock.calls,
+    );
+    expect(vi.mocked(injected.appendMessage).mock.calls).toEqual(
+      vi.mocked(absent.appendMessage).mock.calls,
+    );
+  });
+
+  // F1（终审修复波）：try 体内异常逃逸——turn_end(interrupted) 带错误文案
+  it("try 体内逃逸：turn_end(interrupted) 带错误文案（超长截 2000），原异常实例原样上抛且不推终态 chunk", async () => {
+    const transcript = hooks();
+    const deps = makeDeps(undefined, transcript);
+    const boom = new Error("X".repeat(2500));
+    (deps.agentRunner as { run: () => unknown }).run = vi.fn(() => {
+      throw boom;
+    });
     await expect(
       streamAndPersist(deps, 12, 1, new AbortController()),
-    ).resolves.toBeUndefined();
-    expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
-    expect(guard.turnStart).not.toHaveBeenCalled();
-    expect(guard.turnEnd).not.toHaveBeenCalled();
+    ).rejects.toBe(boom);
+    expect(transcript.turnEnd).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        status: "interrupted",
+        errorMessage: "X".repeat(2000),
+      }),
+    );
+    expect(deps.emit).not.toHaveBeenCalled();
+  });
+
+  it("落库之后的逃逸同样并入 turn_end；非 Error 抛出值取 String 作文案", async () => {
+    const transcript = hooks();
+    const deps = makeDeps(
+      {
+        blocks: [{ type: "text", text: "半截" }] as never[],
+        fallbackUsed: false,
+      },
+      transcript,
+    );
+    deps.appendMessage = vi.fn(async () => {
+      throw "PLAIN_DOWN";
+    });
+    await expect(
+      streamAndPersist(deps, 12, 1, new AbortController()),
+    ).rejects.toBe("PLAIN_DOWN");
+    expect(transcript.turnEnd).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        status: "interrupted",
+        errorMessage: "PLAIN_DOWN",
+      }),
+    );
+    expect(deps.emit).not.toHaveBeenCalledWith(12, { type: "finish" });
   });
 });

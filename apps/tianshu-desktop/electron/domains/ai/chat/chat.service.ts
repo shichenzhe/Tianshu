@@ -17,8 +17,8 @@
  *  - 流式落库     → chat-stream-orchestrator.ts（streamAndPersist）
  *  - 工具集       → chat-toolset.ts（collectChatToolDefinitions）
  *
- * 注意：streamAndPersist 薄委托处手工组装 14 项 StreamDeps 回调——增改流式
- * 能力时服务与本模块两处要对齐。新链路导读见 docs/onboarding.md §5。
+ * 注意：streamAndPersist 薄委托处手工组装 StreamDeps 回调（成员见该接口
+ * 定义）——增改流式能力时服务与本模块两处要对齐。新链路导读见 docs/onboarding.md §5。
  */
 import { BrowserWindow, type WebContents } from "electron";
 import path from "node:path";
@@ -1674,8 +1674,9 @@ export default class ChatService {
    * 持久化（AbortController 由调用方在首个 await 前注册并传入，此处负责
    * finally 清理）。resume（A2 批 Task 4）：中断轮 null 重入——thread/
    * turnKey 复用探测出的 pending 轮，收尾照常终态清理。AR-T5 第四刀：
-   * 实现迁 chat-stream-orchestrator.streamAndPersist——14 项服务核心
-   * 能力经 StreamDeps 注入下行（组装/工具集/fallback/快照/事件面/记录钩子）
+   * 实现迁 chat-stream-orchestrator.streamAndPersist——服务核心能力经
+   * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
+   * 事件面/记录钩子等）
    */
   private async streamAndPersist(
     sessionId: number,

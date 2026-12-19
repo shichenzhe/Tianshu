@@ -16,6 +16,8 @@ export const OPTION_NAMES = {
   proxyPort: "proxyPort",
   autoInstallTrustedSkills: "autoInstallTrustedSkills",
   autoUpdateSkills: "autoUpdateSkills",
+  /** 会话记录文件（TR 批）：缺省开——读值走 parseBoolOption(raw, true) */
+  transcriptsEnabled: "transcriptsEnabled",
 } as const;
 
 /** prisma option delegate 结构子集（真实客户端/测试 stub 均可注入） */

@@ -77,6 +77,11 @@ export function tracesDir(): string {
   return appDataDir("traces");
 }
 
+/** 会话记录（transcript，TR 批）目录：一会话一文件 <sessionId>.jsonl（append-only 投影） */
+export function transcriptsDir(): string {
+  return appDataDir("transcripts");
+}
+
 export function projectsDir(): string {
   return appDataDir("projects");
 }

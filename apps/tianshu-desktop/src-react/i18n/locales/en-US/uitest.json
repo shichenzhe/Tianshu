@@ -57,7 +57,8 @@
     "openInTeamButton": "Open in team",
     "syncButton": "Sync from team",
     "toastSynced": "Synced the latest team version",
-    "toastDetached": "Central case deleted — restored as a private editable case"
+    "toastDetached": "Central case deleted — restored as a private editable case",
+    "noMatch": "No cases match the filters"
   },
   "create": {
     "title": "New Case",
@@ -419,5 +420,69 @@
   "lastRuns": {
     "label": "Last 10",
     "summary": "Last {{total}}: {{passed}} passed, {{failed}} failed"
+  },
+  "folder": {
+    "all": "All cases",
+    "ungrouped": "Ungrouped",
+    "newButton": "New folder",
+    "newChild": "New subfolder",
+    "rename": "Rename",
+    "delete": "Delete",
+    "createTitle": "New folder",
+    "renameTitle": "Rename folder",
+    "nameLabel": "Folder name",
+    "namePlaceholder": "e.g. Login flow",
+    "deleteTitle": "Delete folder",
+    "deleteBody": "{{cases}} case(s) under \"{{name}}\" will move to \"Ungrouped\"; {{folders}} subfolder(s) will move up one level",
+    "toastCreated": "Folder created",
+    "toastRenamed": "Folder renamed",
+    "toastDeleted": "Folder deleted",
+    "moveTo": "Move to…",
+    "moveToTitle": "Move {{count}} case(s) to",
+    "toastMoved": "Moved {{count}} case(s)",
+    "collapse": "Collapse folders",
+    "expand": "Expand folders"
+  },
+  "priority": {
+    "label": "Priority",
+    "none": "Not set",
+    "p0": "P0",
+    "p1": "P1",
+    "p2": "P2",
+    "p3": "P3"
+  },
+  "table": {
+    "columnCase": "Case",
+    "columnFolder": "Folder",
+    "columnPriority": "Priority",
+    "columnSteps": "Steps",
+    "columnLastResult": "Last result",
+    "columnLastRuns": "Last 10",
+    "columnDuration": "Duration",
+    "columnLastRunAt": "Last run",
+    "rowMenu": "More actions",
+    "stepsCount": "{{count}} steps",
+    "disabledBadge": "Disabled",
+    "searchPlaceholder": "Search name, base URL, tags, description",
+    "filterPriority": "Priority",
+    "filterTags": "Tags",
+    "filterOther": "Other",
+    "onlyTeam": "Team read-only only",
+    "onlyPrivate": "Private only",
+    "clearFilters": "Clear filters",
+    "count": "{{count}} in total",
+    "selectAll": "Select all",
+    "loading": "Loading cases…",
+    "newMenu": "New case",
+    "blankCase": "Blank case",
+    "duplicateCase": "Duplicate case…"
+  },
+  "rowMenu": {
+    "open": "Open",
+    "run": "Run",
+    "duplicate": "Duplicate",
+    "delete": "Delete case",
+    "enable": "Enable",
+    "disable": "Disable"
   }
 }

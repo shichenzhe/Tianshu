@@ -95,4 +95,24 @@ describe("session:transcript* 通道", () => {
     });
     expect(facade.importFromFile).toHaveBeenCalledWith(1, 3, "/tmp/in.jsonl");
   });
+
+  it("export：保存框缺省名取自 exportFileName；exportFileName 抛错不弹框直接拒绝", async () => {
+    facade.exportFileName.mockRejectedValueOnce(
+      new Error("TRANSCRIPT_UNAVAILABLE"),
+    );
+    await expect(
+      handlerOf("session:transcriptExport")?.({}, 1, 12),
+    ).rejects.toThrow("TRANSCRIPT_UNAVAILABLE");
+    expect(dialog.showSaveDialog).not.toHaveBeenCalled();
+    expect(facade.exportToFile).not.toHaveBeenCalled();
+
+    vi.mocked(dialog.showSaveDialog).mockResolvedValueOnce({
+      canceled: true,
+      filePath: "",
+    } as never);
+    await handlerOf("session:transcriptExport")?.({}, 1, 12);
+    expect(dialog.showSaveDialog).toHaveBeenCalledWith(
+      expect.objectContaining({ defaultPath: "t-12.jsonl" }),
+    );
+  });
 });

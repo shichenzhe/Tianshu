@@ -102,8 +102,11 @@ export default function StorageGroup() {
   const [dataRoot, setDataRoot] = useState<DataRootInfo | null>(null);
   // 执行历史保留配置（null = 未装载，控件禁用并按默认档展示）
   const [retention, setRetention] = useState<RunRetentionSetting | null>(null);
-  // 会话记录文件开关（TR 批）：缺省开；勾选即 settings:set 持久化
-  const [transcriptsEnabled, setTranscriptsEnabled] = useState(true);
+  // 会话记录文件开关（TR 批，审阅 H5）：null = 未装载（初始载入失败时
+  // 不渲染该行——retention 同款缺态，防库中实值与 UI 相反）；装载后可操作
+  const [transcriptsEnabled, setTranscriptsEnabled] = useState<boolean | null>(
+    null,
+  );
   const saveOrRevert = useSaveOrRevert();
   // 已写入待重启的配置：面板显示重启横条（数据库须冷迁移，重启生效）
   const [pendingRestart, setPendingRestart] = useState(false);
@@ -305,19 +308,22 @@ export default function StorageGroup() {
         )}
       </div>
 
-      {/* 会话记录文件（TR 批）：开关即存；关闭只停写入，既有文件保留 */}
-      <SettingSwitchRow
-        label="settings:storage.transcriptsEnabled"
-        description="settings:storage.transcriptsEnabledDesc"
-        checked={transcriptsEnabled}
-        onCheckedChange={(enabled) => {
-          setTranscriptsEnabled(enabled);
-          saveOrRevert(
-            SettingsApi.set(TRANSCRIPTS_ENABLED_KEY, String(enabled)),
-            () => setTranscriptsEnabled(!enabled),
-          );
-        }}
-      />
+      {/* 会话记录文件（TR 批，审阅 H5）：装载后才渲染；开关即存；
+          关闭只停写入，既有文件保留 */}
+      {transcriptsEnabled !== null && (
+        <SettingSwitchRow
+          label="settings:storage.transcriptsEnabled"
+          description="settings:storage.transcriptsEnabledDesc"
+          checked={transcriptsEnabled}
+          onCheckedChange={(enabled) => {
+            setTranscriptsEnabled(enabled);
+            saveOrRevert(
+              SettingsApi.set(TRANSCRIPTS_ENABLED_KEY, String(enabled)),
+              () => setTranscriptsEnabled(!enabled),
+            );
+          }}
+        />
+      )}
 
       {/* 执行历史保留：开关 + 成功/失败保留天数（traceDays/successKeep/
           failureKeep 不暴露 UI——option 直改）；改值即存单字段 patch */}

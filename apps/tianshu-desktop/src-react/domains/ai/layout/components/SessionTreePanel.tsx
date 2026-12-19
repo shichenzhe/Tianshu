@@ -61,7 +61,7 @@ import {
   useSidebarExpand,
 } from "../hooks/use-sidebar-expand";
 import { useHostStore } from "../../host-routing/host.store";
-import { remoteConnId } from "@/domains/ai/host-routing/host-route";
+import { useTranscriptGuard } from "../../chat/lib/transcript-actions";
 import { useChatStore } from "../../chat/store/chat.store";
 import { useAiUiStore } from "../../store/ai-ui.store";
 import { sessionResourceIndex } from "../../file-window/lib/session-map";
@@ -336,14 +336,13 @@ export default function SessionTreePanel() {
   );
 
   /** 导入会话记录（TR 批）：仅本地主机；选文件 → 主进程重建活链为新会话 →
-   *  切过去。取消选文件返回 null 静默；失败经错误码词表提示 */
+   *  切过去。取消选文件返回 null 静默；失败经错误码词表提示。远程态不渲染
+   *  空间管理菜单（远程布局走远端分组直出），远程短路为防御性保留
+   *  （审阅 H2：守卫与任务行两项共用 useTranscriptGuard） */
+  const runTranscriptAction = useTranscriptGuard();
   const handleImportTranscript = useCallback(
-    async (workspaceId: number) => {
-      if (remoteConnId() !== null) {
-        toast.info(t("chat:errors.TRANSCRIPT_LOCAL_ONLY"));
-        return;
-      }
-      try {
+    (workspaceId: number) =>
+      runTranscriptAction(async () => {
         const session = await SessionApi.transcriptImport(workspaceId);
         if (!session) {
           return;
@@ -351,11 +350,8 @@ export default function SessionTreePanel() {
         await invalidateSessions();
         selectSession(session.id);
         toast.success(t("chat:workspace.importTranscriptDone"));
-      } catch (e) {
-        handleError(e);
-      }
-    },
-    [invalidateSessions, selectSession, handleError, t],
+      }),
+    [runTranscriptAction, invalidateSessions, selectSession, t],
   );
 
   /** 项目列表缓存失效（与 GlobalSidebar/面包屑共用 key） */

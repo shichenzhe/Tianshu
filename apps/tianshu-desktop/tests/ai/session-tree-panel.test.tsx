@@ -92,6 +92,10 @@ const sessionApiMock = vi.hoisted(() => ({
   searchByTitle: vi.fn(),
   archive: vi.fn(),
   create: vi.fn(),
+  // 会话记录三项（TR 批 H1）：守卫动作断言面（session.api 整模块 mock）
+  transcriptReveal: vi.fn(),
+  transcriptExport: vi.fn(),
+  transcriptImport: vi.fn(),
 }));
 vi.mock("@/domains/ai/api/session.api", () => ({
   default: sessionApiMock,
@@ -1073,5 +1077,149 @@ describe("SessionTreePanel 未读角标（P1 尾）", () => {
     // 行本身在「已归档」分组渲染
     expect(await screen.findByText("归档未读")).toBeTruthy();
     expect(screen.queryByTestId("unread-badge")).toBeNull();
+  });
+});
+
+describe("SessionTreePanel 会话记录入口（TR 批：显示 / 导出 / 导入）", () => {
+  beforeEach(() => {
+    // 守卫动作走 sessionApi mock（session.api 已整模块 mock，invoke 的
+    // 替身即这三个方法）；每用例重置回中性缺省，Once 队列不跨用例
+    sessionApiMock.transcriptReveal.mockReset().mockResolvedValue(undefined);
+    sessionApiMock.transcriptExport.mockReset().mockResolvedValue(null);
+    sessionApiMock.transcriptImport.mockReset().mockResolvedValue(null);
+    toastMock.info.mockClear();
+    toastMock.success.mockClear();
+    toastMock.error.mockClear();
+  });
+
+  /** 本地态任务行 ⋯（common:more 序：[0] 空间组头 WorkspaceMenu，
+   *  [1] 空间组内唯一任务行「普通会话」）——Radix jsdom 下 pointerDown
+   *  且带 pointerType:"mouse"（照 openProjectMenu 先例） */
+  const openTaskMenu = async () => {
+    const triggers = await screen.findAllByRole("button", {
+      name: "common:more",
+    });
+    fireEvent.pointerDown(triggers[1], { button: 0, pointerType: "mouse" });
+    await screen.findByRole("menu");
+  };
+
+  /** 空间组头 WorkspaceMenu（common:more 序 [0]）——导入入口 */
+  const openWorkspaceMenu = async () => {
+    const triggers = await screen.findAllByRole("button", {
+      name: "common:more",
+    });
+    fireEvent.pointerDown(triggers[0], { button: 0, pointerType: "mouse" });
+    await screen.findByRole("menu");
+  };
+
+  it("远程态点「显示会话记录文件」/「导出会话记录」→ toast LOCAL_ONLY 且动作未触发", async () => {
+    useHostStore.setState({ activeHost: { kind: "remote", connId: "c1" } });
+    workspaceApiMock.list.mockResolvedValue([
+      {
+        id: 30,
+        name: "远端空间A",
+        directoryPath: null,
+        defaultModelId: null,
+        createdAt: "",
+        updatedAt: "",
+      },
+    ]);
+    sessionApiMock.listAll.mockResolvedValue([
+      session({ id: 101, workspaceId: 30, title: "空间A任务" }),
+    ]);
+    renderPanel();
+    // 远程态无 WorkspaceMenu，第一个 common:more 即任务行 ⋯
+    const trigger = await screen.findByRole("button", { name: "common:more" });
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+    await screen.findByRole("menu");
+    await clickMenuItem("chat:task.revealTranscript");
+    await waitFor(() =>
+      expect(toastMock.info).toHaveBeenCalledWith(
+        "chat:errors.TRANSCRIPT_LOCAL_ONLY",
+      ),
+    );
+    expect(sessionApiMock.transcriptReveal).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(trigger, { button: 0, pointerType: "mouse" });
+    await screen.findByRole("menu");
+    await clickMenuItem("chat:task.exportTranscript");
+    await waitFor(() => expect(toastMock.info).toHaveBeenCalledTimes(2));
+    expect(sessionApiMock.transcriptExport).not.toHaveBeenCalled();
+    expect(toastMock.success).not.toHaveBeenCalled();
+  });
+
+  it("本地态导出返回路径 → toast.success；取消（null）→ 无 toast", async () => {
+    renderPanel();
+    sessionApiMock.transcriptExport.mockResolvedValue("/tmp/out.jsonl");
+    await openTaskMenu();
+    await clickMenuItem("chat:task.exportTranscript");
+    await waitFor(() =>
+      expect(sessionApiMock.transcriptExport).toHaveBeenCalledWith(31),
+    );
+    expect(toastMock.success).toHaveBeenCalledWith(
+      "chat:task.exportTranscriptDone",
+    );
+
+    sessionApiMock.transcriptExport.mockResolvedValue(null);
+    await openTaskMenu();
+    await clickMenuItem("chat:task.exportTranscript");
+    await waitFor(() =>
+      expect(sessionApiMock.transcriptExport).toHaveBeenCalledTimes(2),
+    );
+    expect(toastMock.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("导入返回会话 → 先失效会话查询再切到新会话 + toast.success", async () => {
+    renderPanel();
+    await screen.findByText("普通会话");
+    sessionApiMock.transcriptImport.mockResolvedValue(
+      session({ id: 88, title: "导入会话" }),
+    );
+    await openWorkspaceMenu();
+    await clickMenuItem("chat:workspace.importTranscript");
+    await waitFor(() =>
+      expect(sessionApiMock.transcriptImport).toHaveBeenCalledWith(2),
+    );
+    // URL 切到新会话，且此刻 listAll 已因 invalidate 重新拉取（先失效
+    // 后切换的顺序投影：refetch 发起先于 navigate 生效）
+    await waitFor(() =>
+      expect(screen.getByTestId("location").textContent).toBe(
+        "/module/ai?session=88",
+      ),
+    );
+    expect(sessionApiMock.listAll).toHaveBeenCalledTimes(2);
+    expect(toastMock.success).toHaveBeenCalledWith(
+      "chat:workspace.importTranscriptDone",
+    );
+  });
+
+  it("导入取消（null）→ 无任何动作（URL 不变、无 toast、不重拉）", async () => {
+    renderPanel();
+    await screen.findByText("普通会话");
+    await openWorkspaceMenu();
+    await clickMenuItem("chat:workspace.importTranscript");
+    await waitFor(() =>
+      expect(sessionApiMock.transcriptImport).toHaveBeenCalledWith(2),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByTestId("location").textContent).toBe("/module/ai");
+    expect(toastMock.success).not.toHaveBeenCalled();
+    expect(sessionApiMock.listAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("导入失败 → toast.error 经 mapIpcError 映射码表文案，不切换", async () => {
+    renderPanel();
+    await screen.findByText("普通会话");
+    sessionApiMock.transcriptImport.mockRejectedValue(
+      new Error("TRANSCRIPT_IMPORT_FAILED"),
+    );
+    await openWorkspaceMenu();
+    await clickMenuItem("chat:workspace.importTranscript");
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith(
+        "chat:errors.TRANSCRIPT_IMPORT_FAILED",
+      ),
+    );
+    expect(screen.getByTestId("location").textContent).toBe("/module/ai");
   });
 });

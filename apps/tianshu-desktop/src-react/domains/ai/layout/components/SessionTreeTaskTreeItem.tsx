@@ -44,7 +44,7 @@ import {
 import SessionApi, { type SessionRecord } from "../../api/session.api";
 import { unreadBadgeText } from "../../chat/lib/session-list";
 import { mapIpcError } from "../../chat/lib/error-message";
-import { useHostStore } from "../../host-routing/host.store";
+import { useTranscriptGuard } from "../../chat/lib/transcript-actions";
 
 import { useChatStore } from "../../chat/store/chat.store";
 
@@ -117,16 +117,9 @@ export const TaskTreeItem = memo(function TaskTreeItem({
     ? null
     : unreadBadgeText(session.unreadCount);
 
-  // 会话记录两项（TR 批）：仅本地主机；远程态点击给提示（禁用项挂不了
-  // 提示——照「分享任务」comingSoon 先例）
-  const remoteHost = useHostStore((s) => s.activeHost.kind !== "local");
-  const runTranscriptAction = (action: () => Promise<unknown>) => {
-    if (remoteHost) {
-      toast.info(t("chat:errors.TRANSCRIPT_LOCAL_ONLY"));
-      return;
-    }
-    action().catch((e) => toast.error(mapIpcError(e)));
-  };
+  // 会话记录两项（TR 批）：仅本地主机——远程态守卫在共享 hook
+  // useTranscriptGuard（chat/lib/transcript-actions，审阅 H2 去重）
+  const runTranscriptAction = useTranscriptGuard();
   const revealTranscript = () =>
     runTranscriptAction(() => SessionApi.transcriptReveal(session.id));
   const exportTranscript = () =>

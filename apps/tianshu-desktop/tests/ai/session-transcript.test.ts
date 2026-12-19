@@ -540,7 +540,11 @@ describe("importFromFile", () => {
     await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
       "TRANSCRIPT_IMPORT_FAILED",
     );
-    expect(warn).toHaveBeenCalled();
+    // 审阅 H4：warn 第二参钉住原始错误（排障可辨不归属原因）
+    expect(warn).toHaveBeenCalledWith(
+      "[transcript] 会话记录导入失败",
+      expect.objectContaining({ message: "WORKSPACE_NOT_FOUND" }),
+    );
     warn.mockClear();
     prismaStub.workspace.findFirst.mockRejectedValue(new Error("db down"));
     await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(

@@ -350,3 +350,57 @@ describe("后端通道（SettingsService 注册与合并语义）", () => {
     });
   });
 });
+
+describe("StorageGroup 会话记录文件开关（TR 批，审阅 H1/H5）", () => {
+  beforeEach(() => {
+    stubInvoke();
+  });
+
+  const findToggle = () =>
+    screen.findByRole("switch", {
+      name: "settings:storage.transcriptsEnabled",
+    });
+
+  it("缺省（getAll 无该 option）→ 开关初始 true；点选 → settings:set 载荷 [transcriptsEnabled, false]", async () => {
+    render(<StorageGroup />);
+    const toggle = await findToggle();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(invokeMock).toHaveBeenCalledWith(
+        "settings:set",
+        "transcriptsEnabled",
+        "false",
+      ),
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+  });
+
+  it("写入失败 → 回滚为 true 并提示（乐观更新不残留）", async () => {
+    stubInvoke({
+      "settings:set": () => Promise.reject(new Error("SAVE_FAILED")),
+    });
+    render(<StorageGroup />);
+    const toggle = await findToggle();
+
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("settings:error.saveFailed"),
+    );
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("初始载入失败 → 未装载不渲染该行（库中实值不与 UI 相反）", async () => {
+    invokeMock.mockRejectedValue(new Error("load failed"));
+    render(<StorageGroup />);
+    await waitFor(() =>
+      expect(toastMock.error).toHaveBeenCalledWith("settings:error.loadFailed"),
+    );
+    expect(
+      screen.queryByRole("switch", {
+        name: "settings:storage.transcriptsEnabled",
+      }),
+    ).toBeNull();
+  });
+});

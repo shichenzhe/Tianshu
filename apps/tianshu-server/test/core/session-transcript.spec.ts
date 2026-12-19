@@ -15,7 +15,11 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path, { join } from 'node:path';
-import { parseTranscriptText } from '@tianshu/core/dist/session-transcript';
+import { Logger } from '@nestjs/common';
+import {
+  parseTranscriptText,
+  TRANSCRIPT_MESSAGE_SELECT,
+} from '@tianshu/core/dist/session-transcript';
 import { ChatRunnerService, runChatStream } from 'src/core/chat-runner.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
 import {
@@ -346,6 +350,85 @@ describe('会话记录无头端接线', () => {
     await waitFor(() => {
       expect(existsSync(fileOf(999_101))).toBe(false);
     });
+  }, 15000);
+
+  // F6（终审修复波）：记录面是否生效可观测——启动清扫落定后记带目录与删除数的 info
+  it('onModuleInit：清扫落定后记 info（记录目录路径 + 删除数）；清扫异常只记 warn 不抛', async () => {
+    const { transcripts } = makeTranscriptRunner([]);
+    writeFileSync(fileOf(999_201), '');
+    writeFileSync(fileOf(999_202), '');
+    const logSpy = jest.spyOn(Logger.prototype, 'log');
+    transcripts.onModuleInit();
+    await waitFor(() => {
+      expect(existsSync(fileOf(999_201))).toBe(false);
+      expect(existsSync(fileOf(999_202))).toBe(false);
+    });
+    expect(logSpy).toHaveBeenCalledWith(
+      `会话记录启动清扫完成：目录 ${path.join(dirs.dataRoot, 'transcripts')}，删除孤儿文件 2 个`,
+    );
+    logSpy.mockRestore();
+    // 投影器 sweepOrphans 拒绝（生产不会发生——投影器自吞错）：只记 warn、不拒绝
+    const inner = (
+      transcripts as unknown as {
+        projector: { sweepOrphans: () => Promise<number> };
+      }
+    ).projector;
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn');
+    jest
+      .spyOn(inner, 'sweepOrphans')
+      .mockRejectedValueOnce(new Error('EACCES'));
+    await expect(
+      (
+        transcripts as unknown as { sweepOnStartup: () => Promise<void> }
+      ).sweepOnStartup(),
+    ).resolves.toBeUndefined();
+    expect(warnSpy).toHaveBeenCalledWith(
+      `会话记录启动清扫失败：目录 ${path.join(dirs.dataRoot, 'transcripts')}（EACCES）`,
+    );
+    warnSpy.mockRestore();
+  }, 15000);
+
+  // F10（终审修复波）：取行 select 单源 core——服务端门面不再手抄八列
+  it('投影面取消息行经 TRANSCRIPT_MESSAGE_SELECT 钉八列（core 单源）', async () => {
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([{ id: 1 }]) // 全量 id 探测（select {id}）
+      .mockResolvedValueOnce([
+        {
+          id: 1,
+          role: 'user',
+          blocks: '[{"type":"text","text":"m1"}]',
+          modelId: null,
+          assistantId: null,
+          error: null,
+          durationMs: null,
+          createdAt: new Date('2026-12-01T00:00:00.000Z'),
+        },
+      ]);
+    const service = new SessionTranscriptService(
+      {
+        sessionRecord: {
+          // 非 async 直返决议（require-await 规避，与门面 isEnabled 同款）
+          findUnique: () =>
+            Promise.resolve({
+              id: 999_301,
+              title: 't',
+              workspaceId: null,
+              createdAt: new Date('2026-12-01T00:00:00.000Z'),
+            }),
+          findMany: () => Promise.resolve([]),
+        },
+        messageRecord: { findMany },
+      } as never,
+      { dataRoot: dirs.dataRoot, appVersion: 'test' },
+    );
+    await service.recordCompact(999_301, 'manual');
+    expect(findMany).toHaveBeenLastCalledWith({
+      where: { sessionId: 999_301, id: { in: [1] } },
+      orderBy: { id: 'asc' },
+      select: TRANSCRIPT_MESSAGE_SELECT,
+    });
+    expect(existsSync(fileOf(999_301))).toBe(true);
   }, 15000);
 
   it('删除工作空间：其会话的记录文件随删', async () => {

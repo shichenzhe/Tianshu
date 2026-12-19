@@ -27,10 +27,12 @@ import {
   mergeParams,
 } from '@tianshu/core';
 import type { ChatStreamChunk } from '@tianshu/protocol';
-import type {
-  TranscriptTurnEndInput,
-  TranscriptTurnHooks,
-  TurnKind,
+import {
+  transcriptErrorMessageOf,
+  turnEndStatusOf,
+  type TranscriptTurnEndInput,
+  type TranscriptTurnHooks,
+  type TurnKind,
 } from '@tianshu/core/dist/session-transcript';
 import type { SqliteSaver } from '@langchain/langgraph-checkpoint-sqlite';
 import { createChatModel } from '../provider/model-factory';
@@ -493,13 +495,8 @@ export async function streamAndPersist(
   } catch (error) {
     // TR：try 体内异常逃逸的错误文案留痕素材——记下后原样重抛（同一
     // 实例，不改写不吞），finally 的 turnEnd 以 interrupted 状态并入
-    // （与预检段 turnInterrupted 路径对称；截 2000 照投影器 TEXT_LIMIT）
-    turnOutcome = {
-      errorMessage: (error instanceof Error
-        ? error.message
-        : String(error)
-      ).slice(0, 2000),
-    };
+    // （与预检段 turnInterrupted 路径对称；截断上限与投影器同源 core）
+    turnOutcome = { errorMessage: transcriptErrorMessageOf(error) };
     throw error;
   } finally {
     deps.onStreamEnd(sessionId);
@@ -514,13 +511,11 @@ export async function streamAndPersist(
     if (deps.transcript) {
       await deps.transcript.turnEnd(sessionId, {
         turnKey,
-        status: !turnConcluded
-          ? 'interrupted'
-          : abort.signal.aborted
-            ? 'aborted'
-            : terminalChunk?.type === 'error'
-              ? 'error'
-              : 'completed',
+        status: turnEndStatusOf({
+          concluded: turnConcluded,
+          aborted: abort.signal.aborted,
+          errorTerminal: terminalChunk?.type === 'error',
+        }),
         durationMs: Date.now() - startedAt,
         ...turnOutcome,
       });

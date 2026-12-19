@@ -11,7 +11,8 @@ import { WorkspaceService } from './workspace.service';
 /**
  * 工作空间面控制器（HD-A1 只读列表 + A8 写面三端点，spec 2026-10-26）：
  * 概要四字段透出；写面级联语义与桌面对齐（删 message→session→workspace
- * 行，不删磁盘）；稳定码 WORKSPACE_NOT_FOUND/WORKSPACE_INVALID 经异常
+ * 行并随删所属会话的记录文件，不动工作空间绑定目录）；稳定码
+ * WORKSPACE_NOT_FOUND/WORKSPACE_INVALID 经异常
  * 过滤器入 message 信封。`@Public` 豁免 JWT；静态 token 守卫仍生效
  * （与 assistant/skills 面同口径）。
  */
@@ -59,7 +60,8 @@ export class WorkspaceController {
   }
 
   /**
-   * 删除工作空间（硬级联：消息→会话→工作空间行，不删磁盘文件）
+   * 删除工作空间（硬级联：消息→会话→工作空间行 + 所属会话的记录文件；
+   * 工作空间绑定目录不动）
    */
   @Post('delete')
   @HttpCode(HttpStatus.OK)

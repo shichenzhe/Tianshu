@@ -9,6 +9,7 @@ import path from 'node:path';
 import {
   SessionTranscriptProjector,
   TRANSCRIPT_DIR_NAME,
+  TRANSCRIPT_MESSAGE_SELECT,
   type CompactRecordTrigger,
   type TranscriptDb,
   type TranscriptTurnHooks,
@@ -30,18 +31,6 @@ export const SESSION_TRANSCRIPT_OPTIONS = Symbol('SESSION_TRANSCRIPT_OPTIONS');
 
 type TranscriptPrisma = Pick<PrismaService, 'sessionRecord' | 'messageRecord'>;
 
-/** 投影面所需消息列（TranscriptMessageRow 八列——不依赖 Prisma 全列超集） */
-const MESSAGE_SELECT = {
-  id: true,
-  role: true,
-  blocks: true,
-  modelId: true,
-  assistantId: true,
-  error: true,
-  durationMs: true,
-  createdAt: true,
-} as const;
-
 /** Prisma 委托 → 投影器会话访问面（服务端模型名为 SessionRecord） */
 function sessionDelegateOf(db: TranscriptPrisma): TranscriptDb['session'] {
   return {
@@ -50,12 +39,12 @@ function sessionDelegateOf(db: TranscriptPrisma): TranscriptDb['session'] {
   };
 }
 
-/** Prisma 委托 → 投影器消息访问面（服务端模型名为 MessageRecord）——显式
- * select 八列：message 表日后加列不读放大，也不会把无关列带进记录面 */
+/** Prisma 委托 → 投影器消息访问面（服务端模型名为 MessageRecord）——
+ *  select 钉 core 单源的八列（message 表日后加列不读放大，无关列不进记录面） */
 function messageDelegateOf(db: TranscriptPrisma): TranscriptDb['message'] {
   return {
     findMany: (args) =>
-      db.messageRecord.findMany({ ...args, select: MESSAGE_SELECT }),
+      db.messageRecord.findMany({ ...args, select: TRANSCRIPT_MESSAGE_SELECT }),
     findIds: (args) =>
       db.messageRecord.findMany({
         where: args.where,
@@ -90,15 +79,18 @@ async function workspaceDirectoryOf(
 @Injectable()
 export class SessionTranscriptService implements OnModuleInit {
   private readonly logger = new Logger(SessionTranscriptService.name);
+  /** 记录目录（绝对路径；启动日志透出——记录面是否生效可观测） */
+  private readonly dir: string;
   private readonly projector: SessionTranscriptProjector;
 
   constructor(
     prisma: PrismaService,
     @Inject(SESSION_TRANSCRIPT_OPTIONS) options: SessionTranscriptOptions,
   ) {
+    this.dir = path.join(options.dataRoot, TRANSCRIPT_DIR_NAME);
     this.projector = new SessionTranscriptProjector({
       db: transcriptDbOf(prisma),
-      dir: path.join(options.dataRoot, TRANSCRIPT_DIR_NAME),
+      dir: this.dir,
       appVersion: () => options.appVersion,
       // 服务端无开关（恒开）：spec §4.7（require-await 规避：非 async 直返决议）
       isEnabled: () => Promise.resolve(true),
@@ -110,9 +102,26 @@ export class SessionTranscriptService implements OnModuleInit {
     });
   }
 
-  /** 启动清扫：删库里已不存在的会话文件（fire-and-forget，投影器自吞错） */
+  /** 启动清扫：删库里已不存在的会话文件（fire-and-forget，投影器自吞错）。
+   *  清扫落定后记一条 info（记录目录 + 删除数）——记录面是否生效可观测；
+   *  清扫失败同样只记日志，不抛（启动不被记录面阻断） */
   onModuleInit(): void {
-    void this.projector.sweepOrphans();
+    void this.sweepOnStartup();
+  }
+
+  private async sweepOnStartup(): Promise<void> {
+    try {
+      const removed = await this.projector.sweepOrphans();
+      this.logger.log(
+        `会话记录启动清扫完成：目录 ${this.dir}，删除孤儿文件 ${removed} 个`,
+      );
+    } catch (error) {
+      this.logger.warn(
+        `会话记录启动清扫失败：目录 ${this.dir}（${
+          error instanceof Error ? error.message : String(error)
+        }）`,
+      );
+    }
   }
 
   /** 消息落库触发点（fire-and-forget）：文件已在才追加 */

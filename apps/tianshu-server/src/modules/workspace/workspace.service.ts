@@ -20,7 +20,8 @@ export interface WorkspaceBrief {
  * 远程态侧栏分组树数据源 + 移动端管理写面——概要四字段（id/name/
  * directoryPath/defaultModelId），icon/审计字段/writeApprovedAt/projectId
  * 不外露。伴生单用户读写自有行（他人行不透）。写面级联语义与桌面对齐：
- * 删 message→session→workspace 行，不删磁盘。
+ * 删 message→session→workspace 行，工作空间绑定目录的宿主文件不动；
+ * 所属会话的记录文件在事务后随删（TR 批，best-effort）。
  * 稳定码沿 graph.service WORKSPACE_NOT_FOUND 先例（裸 Error 码经
  * HttpExceptionFilter 入 message 信封，控制端按码判）：WORKSPACE_INVALID=
  * name 空等语义不合法。
@@ -122,7 +123,8 @@ export class WorkspaceService {
     }
   }
 
-  /** 删除：桌面同款硬级联（消息→会话→工作空间行），不删磁盘文件。
+  /** 删除：桌面同款硬级联（消息→会话→工作空间行），不删工作空间绑定
+   *  目录的宿主文件；所属会话的记录文件在事务后随删（见方法体末）。
    *  事务化，先解除 run.sessionId 再删会话，避免历史 run 指向已删会话；
    *  同步清 toolPermission 记忆行（防孤儿残留） */
   async delete(dto: WorkspaceIdDto): Promise<null> {

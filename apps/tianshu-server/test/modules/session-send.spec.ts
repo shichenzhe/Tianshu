@@ -8,7 +8,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INestApplication } from '@nestjs/common';
 import { ChatCoreModule } from 'src/core/chat-core.module';
-import { CHAT_RUNNER_DEPS } from 'src/core/chat-runner.service';
+import {
+  CHAT_RUNNER_DEPS,
+  ChatRunnerService,
+} from 'src/core/chat-runner.service';
+import { SessionTranscriptService } from 'src/core/session-transcript.service';
+import { SessionRepository } from 'src/modules/session/session.repository';
 import type { ProviderRuntimeInfo } from 'src/core/provider/model-factory';
 import { EventModule } from 'src/modules/event/event.module';
 import { encodeSseFrame } from 'src/modules/event/event.controller';
@@ -786,5 +791,23 @@ describe('session/send + abort + SSE (e2e)', () => {
         fs.readdirSync(path.join(permanentDirs.dataRoot, 'trash')).length,
       ).toBe(0);
     }, 15000);
+  });
+
+  // F6（终审修复波）：运行时 DI 证据——@Optional() 注入在解析失败时静默
+  // 降级为 undefined（记录面零介入且无任何报错），此处钉住 SessionModule →
+  // ChatCoreModule 的导入；WorkspaceModule 侧同款断言见 workspace.spec.ts
+  describe('会话记录运行时 DI（模块图装配）', () => {
+    it('SessionRepository / ChatRunnerService 的 transcripts 均为 SessionTranscriptService 同一实例', () => {
+      const transcripts = app.get(SessionTranscriptService);
+      const consumers = [
+        app.get(SessionRepository),
+        app.get(ChatRunnerService),
+      ];
+      for (const consumer of consumers) {
+        expect(
+          (consumer as unknown as { transcripts?: unknown }).transcripts,
+        ).toBe(transcripts);
+      }
+    });
   });
 });

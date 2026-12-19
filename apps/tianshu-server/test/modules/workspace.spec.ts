@@ -2,11 +2,14 @@ import request from 'supertest';
 import * as http from 'node:http';
 import { INestApplication } from '@nestjs/common';
 import { WorkspaceModule } from 'src/modules/workspace/workspace.module';
+import { WorkspaceService } from 'src/modules/workspace/workspace.service';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import { AutomationRepository } from 'src/modules/automation/automation.repository';
 import { AutomationService } from 'src/modules/automation/automation.service';
 import { RunSessionService } from 'src/modules/automation/run-session.service';
 import { SessionRepository } from 'src/modules/session/session.repository';
+import { ChatRunnerService } from 'src/core/chat-runner.service';
+import { SessionTranscriptService } from 'src/core/session-transcript.service';
 import { createTestDb, TestDb } from '../support/test-db';
 import { createTestApp, WrappedBody } from '../support/test-app';
 
@@ -286,5 +289,17 @@ describe('WorkspaceController (e2e)', () => {
     const badId = (await post('/workspace/update', { id: 'x' }).expect(200))
       .body as WrappedBody<null>;
     expect(badId.success).toBe(false);
+  });
+
+  // F6（终审修复波）：运行时 DI 证据——三处 @Optional() 注入在解析失败时
+  // 静默降级为 undefined（记录面零介入且无任何报错），此处钉住模块导入
+  it('运行时 DI：WorkspaceService / ChatRunnerService 的 transcripts 均为 SessionTranscriptService 同一实例', () => {
+    const transcripts = app.get(SessionTranscriptService);
+    const consumers = [app.get(WorkspaceService), app.get(ChatRunnerService)];
+    for (const consumer of consumers) {
+      expect(
+        (consumer as unknown as { transcripts?: unknown }).transcripts,
+      ).toBe(transcripts);
+    }
   });
 });

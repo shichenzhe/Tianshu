@@ -1,20 +1,19 @@
 // src-react/domains/ai/uitest/views/UitestView.tsx
 /**
- * UI 测试页壳（T10 骨架 → T11 列表 → 三期 Task 5「凭据」tab → 四期二线
- * T5「团队」tab）：顶栏标题经 page-header 注册，页内 tab 三分区（用例 /
- * 凭据 / 团队，NewTaskView 场景切换先例形态）——用例列表（CaseListView）、
- * 凭据面板（CredentialPanel）与团队用例库（TeamLibraryPanel：连接选择器
- * + 五态）条件渲染，详情页独立挂 /module/ai/uitest/case/:id
- * （CaseDetailView）。「在团队区打开」跨 tab 焦点：CaseListView 回调携
- * 中心用例 id 切团队 tab，TeamLibraryPanel 列表命中即开详情并回调清空。
+ * UI 测试模块壳（DR 批 1 Task 10，原页内 tab 改嵌套路由）：顶栏经
+ * page-header 注册三个分段标签（用例 / 凭据 / 团队，Link 形态，
+ * AutomationView 分段控件同款样式），当前路径命中的标签为选中态；
+ * 分区本体由子路由（cases / credentials / team）经 Outlet 渲染，模块
+ * 根 index 路由重定向到 /cases。标签 href 用绝对路径——顶栏槽位在
+ * TopBar 位置渲染，相对链接按彼处路由上下文解析会丢模块前缀。用例
+ * 详情页（CaseDetailView）仍独立挂 /module/ai/uitest/case/:id——它
+ * 自己调 usePageHeader 注册返回按钮与标题，两处注册会互相覆盖，批 3
+ * 重建详情页时再并入壳下（届时 DR1 的「/case/:id 高亮用例」生效）。
  */
-import { useCallback, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { Link, Outlet, useLocation } from "react-router-dom";
 import { usePageHeader } from "@/components/layout/page-header.store";
 import { cn } from "@/lib/utils";
-import CaseListView from "./CaseListView";
-import CredentialPanel from "../components/CredentialPanel";
-import TeamLibraryPanel from "../components/TeamLibraryPanel";
 
 type UitestTab = "cases" | "credentials" | "team";
 
@@ -26,50 +25,35 @@ const TABS: Array<{ key: UitestTab; labelKey: string }> = [
 
 export default function UitestView() {
   const { t } = useTranslation(["uitest"]);
-  const [tab, setTab] = useState<UitestTab>("cases");
-  const [teamFocusCaseId, setTeamFocusCaseId] = useState<string | null>(null);
-  usePageHeader({ title: t("uitest:pageTitle") });
-  const clearTeamFocus = useCallback(() => setTeamFocusCaseId(null), []);
-  return (
-    <div className="flex h-full flex-col">
+  const { pathname } = useLocation();
+  const active =
+    TABS.find(({ key }) => pathname.startsWith(`/module/ai/uitest/${key}`))
+      ?.key ?? "cases";
+  usePageHeader({
+    title: (
       <div
         role="tablist"
         aria-label={t("uitest:tabs.label")}
-        className="flex items-center gap-2 px-3 pt-2"
+        className="inline-flex items-center rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5 text-sm"
       >
         {TABS.map(({ key, labelKey }) => (
-          <button
+          <Link
             key={key}
-            type="button"
             role="tab"
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
+            aria-selected={active === key}
+            to={`/module/ai/uitest/${key}`}
             className={cn(
-              "rounded-md border border-border/50 px-3 py-1 text-sm transition-colors",
-              tab === key
-                ? "bg-primary-subtle text-primary hover:border-primary/30"
-                : "text-muted-foreground hover:bg-primary-subtle hover:text-primary",
+              "flex items-center rounded-md px-3 py-1 transition-colors",
+              active === key
+                ? "bg-primary text-primary-foreground"
+                : "text-muted-foreground hover:text-primary",
             )}
           >
             {t(labelKey)}
-          </button>
+          </Link>
         ))}
       </div>
-      {tab === "cases" ? (
-        <CaseListView
-          onOpenInTeam={(centralId) => {
-            setTeamFocusCaseId(centralId);
-            setTab("team");
-          }}
-        />
-      ) : tab === "credentials" ? (
-        <CredentialPanel />
-      ) : (
-        <TeamLibraryPanel
-          focusCaseId={teamFocusCaseId}
-          onFocusConsumed={clearTeamFocus}
-        />
-      )}
-    </div>
-  );
+    ),
+  });
+  return <Outlet />;
 }

@@ -56,8 +56,18 @@ const BrowserView = lazy(
 const AutomationView = lazy(
   () => import("@/domains/ai/automation/views/AutomationView"),
 );
-// UI 测试列表（T11 起为完整列表页；壳 UitestView 注册顶栏标题）
+// UI 测试模块壳（DR 批 1 Task 10：嵌套路由容器——顶栏分段标签，子页经 Outlet）
 const UitestView = lazy(() => import("@/domains/ai/uitest/views/UitestView"));
+// UI 测试用例列表（uitest 模块 cases 子路由）
+const CaseListView = lazy(
+  () => import("@/domains/ai/uitest/views/CaseListView"),
+);
+// 凭据面板（uitest 模块 credentials 子路由；视觉统一在批 4）
+const CredentialsView = lazy(
+  () => import("@/domains/ai/uitest/views/CredentialsView"),
+);
+// 团队用例库（uitest 模块 team 子路由）
+const TeamView = lazy(() => import("@/domains/ai/uitest/views/TeamView"));
 // UI 测试用例详情（T11：步骤时间线/重放/运行历史）
 const CaseDetailView = lazy(
   () => import("@/domains/ai/uitest/views/CaseDetailView"),
@@ -272,9 +282,36 @@ export const router = createHashRouter([
                     <UitestView />
                   </LazyWrapper>
                 ),
+                children: [
+                  { index: true, element: <Navigate to="cases" replace /> },
+                  {
+                    path: "cases",
+                    element: (
+                      <LazyWrapper>
+                        <CaseListView />
+                      </LazyWrapper>
+                    ),
+                  },
+                  {
+                    path: "credentials",
+                    element: (
+                      <LazyWrapper>
+                        <CredentialsView />
+                      </LazyWrapper>
+                    ),
+                  },
+                  {
+                    path: "team",
+                    element: (
+                      <LazyWrapper>
+                        <TeamView />
+                      </LazyWrapper>
+                    ),
+                  },
+                ],
               },
               {
-                // 用例详情（T11：CaseDetailView——步骤时间线/重放/运行历史）
+                // 用例详情（批 3 重建时并入壳下——届时 DR1 的「/case/:id 高亮用例」生效）
                 path: "uitest/case/:id",
                 element: (
                   <LazyWrapper>

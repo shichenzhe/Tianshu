@@ -155,7 +155,11 @@
  *   通道三态（真 IPC handler，路径 L traceRead 同形）：请求计数换版页
  *   造 flaky 用例（failed→passed 两 run）返回 flaky:true/计数/flakeRate
  *   0.5、零 run 用例返回零值行（total 0 flakeRate:null）、他人归属 id
- *   从结果集剔除。
+ *   从结果集剔除；③b 启动清扫与最近结果重算（DR 批1 Task 2 收口门，
+ *   spec 2026-12-19 DR59/DR60）：真库上执行清扫/收口/重算的裸 SQL——
+ *   停在 running 的运行被标 error+unknown、用例三个「最近」字段重算到它
+ *   （lastRunAt 退到开始时间）→ 逆序收口两条运行，最近结果仍取 id 更大
+ *   的 → 运行删净后 recomputeLastRun 清空三字段。
  * - 路径 N 批 7 块编辑产物重放两场景（工程版批 7 Task 7 收口门，spec
  *   2026-12-09 人工编辑 UI 批）：块编辑产物→保存→真浏览器重放端到端——
  *   编辑产物按 UI 保存同款 serializeSteps 序列化，经真 IPC
@@ -3908,7 +3912,9 @@ function intervalsOverlap(
  * ①option 缺席缺省并发 2：稳定排序（完成序 ≠ 输入序钉死判别力）+ run
  * 区间重叠 + failureHint/通知疑因段；②option=1 串行对照：区间两两不交
  * + 起跑序 === 输入序；③flakeSummary 通道三态（真 IPC handler，路径 L
- * traceRead 同形）：flaky 行/零值行/无权剔除。
+ * traceRead 同形）：flaky 行/零值行/无权剔除；③b 启动清扫与最近结果
+ * 重算（DR 批1 Task 2，DR59/DR60——单测只钉语句形状，这里在真库上
+ * 执行 markOrphanRunsError / finishRun / recomputeLastRun 的裸 SQL）。
  */
 async function runPathM(workspaceId: number): Promise<void> {
   const { executeTask, setUitestNotify } =
@@ -4349,6 +4355,155 @@ async function runPathM(workspaceId: number): Promise<void> {
     pass(
       "路径M 场景3 flakeSummary通道三态",
       `真 IPC handler（token 校验链全触达）：flaky 用例（failed→passed 两 run）返回 {flaky:true, 1/1, total:2, flakeRate:0.5}；零 run 用例零值行 {total:0, flakeRate:null}；他人归属 id（user ${PATH_L_OTHER_UID} 用例在场）从结果集剔除`,
+    );
+
+    // —— 场景 3b：启动清扫与最近结果重算（DR 批1 Task 2 收口门，DR59/
+    // DR60）——单测只钉裸 SQL 的语句形状，这里在真 prisma + 真 SQLite 上
+    // 执行 markOrphanRunsError / finishRun / recomputeLastRun 的三条语句。
+    // 清扫是全局的（status=running 的都会被标）——库里若还有别的遗留
+    // 运行，返回值会更大，故只断言 ≥ 1 ——
+    const sweepCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-启动清扫",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t100` },
+      ] satisfies UitestStep[]),
+    });
+    const sweepCaseRow = () =>
+      prisma.testCase.findUnique({ where: { id: sweepCase.id } });
+    const newSweepRun = () =>
+      UitestRepo.createRun({
+        caseId: sweepCase.id,
+        triggerType: "replay",
+        stepsSnapshotJson: sweepCase.stepsJson,
+      });
+    /** 用例三个「最近」字段的取证面（失败信息与清空断言共用） */
+    const lastRunFields = (row: {
+      lastRunId: number | null;
+      lastRunStatus: string | null;
+      lastRunAt: Date | null;
+    }) => ({
+      lastRunId: row.lastRunId,
+      lastRunStatus: row.lastRunStatus,
+      lastRunAt: row.lastRunAt?.getTime() ?? null,
+    });
+    // a. 清扫：一条停在 running 的运行 → 标 error + unknown；用例三个
+    //    「最近」字段重算到它（遗留运行没有 finishedAt，lastRunAt 退到
+    //    开始时间）
+    const orphanRun = await newSweepRun();
+    const swept = await UitestRepo.markOrphanRunsError();
+    if (swept < 1) {
+      fail("路径M 场景3b 清扫行数", `清扫期望 ≥ 1 条实为 ${swept}`);
+    }
+    const orphanRow = await prisma.testRun.findUnique({
+      where: { id: orphanRun.id },
+    });
+    if (
+      !orphanRow ||
+      orphanRow.status !== "error" ||
+      orphanRow.failureCategory !== "unknown" ||
+      orphanRow.error !== "应用中断"
+    ) {
+      fail(
+        "路径M 场景3b 清扫终态",
+        `遗留运行期望 status=error / failureCategory=unknown / error=应用中断，实为 ${JSON.stringify(
+          orphanRow && {
+            status: orphanRow.status,
+            failureCategory: orphanRow.failureCategory,
+            error: orphanRow.error,
+          },
+        )}`,
+      );
+    }
+    const sweptRow = await sweepCaseRow();
+    if (
+      !sweptRow ||
+      sweptRow.lastRunId !== orphanRun.id ||
+      sweptRow.lastRunStatus !== "error" ||
+      sweptRow.lastRunAt === null
+    ) {
+      fail(
+        "路径M 场景3b 清扫后最近结果",
+        `用例期望 lastRunId=${orphanRun.id} / lastRunStatus=error / lastRunAt 非空，实为 ${JSON.stringify(
+          sweptRow && lastRunFields(sweptRow),
+        )}`,
+      );
+    }
+    deepStrictEqual(
+      sweptRow.lastRunAt.getTime(),
+      orphanRow.startedAt.getTime(),
+      "清扫重算的 lastRunAt 应退到遗留运行的开始时间",
+    );
+    // b. 创建顺序（DR59「只在新运行 id 更大时写」）：r1 先建；先收口 r2
+    //    （failed）再收口 r1（passed）——后收口的旧运行不得覆盖更新的结果
+    const r1 = await newSweepRun();
+    const r2 = await newSweepRun();
+    await UitestRepo.finishRun(r2.id, {
+      status: "failed",
+      passedSteps: 0,
+      failedSteps: 1,
+      totalSteps: 1,
+      durationMs: 10,
+      error: "e2e 批1 断言失败",
+      failureCategory: "assertion",
+    });
+    await UitestRepo.finishRun(r1.id, {
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      durationMs: 10,
+    });
+    const orderedRow = await sweepCaseRow();
+    if (
+      !orderedRow ||
+      orderedRow.lastRunId !== r2.id ||
+      orderedRow.lastRunStatus !== "failed"
+    ) {
+      fail(
+        "路径M 场景3b 创建顺序",
+        `逆序收口（r2 failed 先、r1=${r1.id} passed 后）后期望 lastRunId=${r2.id} / lastRunStatus=failed，实为 ${JSON.stringify(
+          orderedRow && lastRunFields(orderedRow),
+        )}`,
+      );
+    }
+    // 终态列随 finishRun 落库（DR60）：失败运行带归类、通过的运行不带
+    const r1Row = await prisma.testRun.findUnique({ where: { id: r1.id } });
+    const r2Row = await prisma.testRun.findUnique({ where: { id: r2.id } });
+    deepStrictEqual(
+      {
+        r1: r1Row && {
+          status: r1Row.status,
+          failureCategory: r1Row.failureCategory,
+        },
+        r2: r2Row && {
+          status: r2Row.status,
+          failureCategory: r2Row.failureCategory,
+        },
+      },
+      {
+        r1: { status: "passed", failureCategory: null },
+        r2: { status: "failed", failureCategory: "assertion" },
+      },
+      "终态列应随 finishRun 落库（失败带归类、通过不带）",
+    );
+    // c. 重算清空：运行行删净后重算 → 三个「最近」字段都是 null（最近
+    //    运行不指向已删掉的运行）
+    await prisma.testRun.deleteMany({ where: { caseId: sweepCase.id } });
+    await UitestRepo.recomputeLastRun([sweepCase.id]);
+    const clearedRow = await sweepCaseRow();
+    if (!clearedRow) {
+      fail("路径M 场景3b 重算清空", `用例 ${sweepCase.id} 重算后读不回`);
+    }
+    deepStrictEqual(
+      lastRunFields(clearedRow),
+      { lastRunId: null, lastRunStatus: null, lastRunAt: null },
+      "运行删净后重算应清空三个「最近」字段",
+    );
+    pass(
+      "路径M 场景3b 启动清扫（DR59/DR60）",
+      `真 SQLite 上执行清扫/收口/重算的裸 SQL：清扫 ${swept} 条——停在 running 的运行标 error/unknown（error=应用中断），用例最近结果取它且 lastRunAt 退到开始时间；逆序收口（r2 failed 先、r1 passed 后）最近结果仍是 id 更大的 r2；运行删净后 recomputeLastRun 把三个「最近」字段清空`,
     );
   } finally {
     await mServer.close().catch(() => {});
@@ -9077,6 +9232,7 @@ async function main(): Promise<number> {
     // ⑮ 路径 M：批 6 批并发与抖动聚合三场景（缺省并发 2 稳定排序/区间
     // 重叠 + option=1 串行对照 + flakeSummary 通道三态——工程版批 6
     // Task 7 收口门；真 DB + 真 replay 批执行 + 真 IPC handler 直调）
+    // + 启动清扫与最近结果重算（DR 批1 Task 2，DR59/DR60）
     await runPathM(pathD.workspaceId);
 
     // ⑯ 路径 N：批 7 块编辑产物重放两场景（loop over ${item} 插值/

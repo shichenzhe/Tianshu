@@ -155,10 +155,13 @@
  *   （DR 批1 Task 7 收口门，spec 2026-12-19 DR28/DR72——取代批 6 的
  *   flakeSummary；真 IPC handler，路径 L traceRead 同形）：请求计数换版页
  *   造 flaky 用例（failed→passed 两 run）返回近窗新到旧
- *   ["passed","failed"] + 最近一次耗时 + flaky:true、零 run 用例返回零值行
- *   （statuses 空数组、耗时 null）、他人归属用例不在结果集、此刻没有
- *   运行中的用例——真 SQLite 上验证 LEFT JOIN 之上的窗口函数（零 run
- *   用例占一行）与整数出参是 number（deepStrictEqual 不认 bigint）；
+ *   ["passed","failed"] + 最近一次耗时 + flaky:true（在跑的一条不占窗位）、
+ *   零 run 用例返回零值行（statuses 空数组、耗时 null）、直插十二条终态
+ *   的用例只留最新十条（裁窗在真库上成立）、本人在跑的一条进
+ *   runningCaseIds 而他人在跑的那条与他人的用例都不在结果集（两条语句
+ *   的归属过滤）——真 SQLite 上验证 LEFT JOIN 之上的窗口函数（零 run
+ *   用例占一行）与整数出参是 number（deepStrictEqual 不认 bigint）；断言
+ *   后清掉直写的运行行与用例，不给后面的场景留数据；
  *   ③b 启动清扫与最近结果重算（DR 批1 Task 2 收口门，
  *   spec 2026-12-19 DR59/DR60）：真库上执行清扫/收口/重算的裸 SQL——
  *   停在 running 的运行被标 error+unknown、用例三个「最近」字段重算到它
@@ -3948,7 +3951,8 @@ function intervalsOverlap(
  * 区间重叠 + failureHint/通知疑因段；②option=1 串行对照：区间两两不交
  * + 起跑序 === 输入序；③caseRunStats 通道（DR 批1 Task 7 取代批 6 的
  * flakeSummary；真 IPC handler，路径 L traceRead 同形）：抖动用例近窗 /
- * 零值行 / 无权剔除；③b 启动清扫与最近结果重算（DR 批1 Task 2，
+ * 零值行 / 裁窗（十二条留最新十条）/ 运行中用例的归属 / 无权剔除；③b 启动
+ * 清扫与最近结果重算（DR 批1 Task 2，
  * DR59/DR60——单测只钉语句形状，这里在真库上执行 markOrphanRunsError /
  * finishRun / recomputeLastRun 的裸 SQL）；④最近结果列与运行新列（DR
  * 批1 Task 7，DR59/DR60）。
@@ -4334,6 +4338,64 @@ async function runPathM(workspaceId: number): Promise<void> {
         { kind: "goto", url: `${mUrl}/t100` },
       ] satisfies UitestStep[]),
     });
+    // 运行中的运行：直写 testRun 行（不走 replayCase——这里要的就是「在跑」
+    // 的状态，不是真跑）。本人一条 + 他人一条：运行中语句按 userId +
+    // workspaceId 过滤，只有本人的进 runningCaseIds
+    const liveOwnRun = await prisma.testRun.create({
+      data: {
+        caseId: flakyCase.id,
+        triggerType: "replay",
+        stepsSnapshotJson: "[]",
+        status: "running",
+      },
+      select: { id: true },
+    });
+    const liveOtherRun = await prisma.testRun.create({
+      data: {
+        caseId: otherCase.id,
+        triggerType: "replay",
+        stepsSnapshotJson: "[]",
+        status: "running",
+      },
+      select: { id: true },
+    });
+    // 裁窗：十二条终态运行（id 递增），窗口只留最新十条、新到旧。被裁掉的
+    // 最旧两条与窗口内的组合不同、窗口内相邻状态交替——裁错端、裁错条数、
+    // 排错序各自对不上
+    const windowCase = await UitestRepo.createCase({
+      userId: PATH_D_UID,
+      workspaceId,
+      name: "e2e 批1-十二条运行",
+      stepsJson: JSON.stringify([
+        { kind: "goto", url: `${mUrl}/t100` },
+      ] satisfies UitestStep[]),
+    });
+    const windowStatuses = [
+      "error",
+      "failed",
+      "passed",
+      "failed",
+      "error",
+      "passed",
+      "failed",
+      "passed",
+      "passed",
+      "failed",
+      "error",
+      "passed",
+    ] as const;
+    for (const [i, status] of windowStatuses.entries()) {
+      await prisma.testRun.create({
+        data: {
+          caseId: windowCase.id,
+          triggerType: "replay",
+          stepsSnapshotJson: "[]",
+          status,
+          durationMs: (i + 1) * 10,
+        },
+        select: { id: true },
+      });
+    }
     registerUitestIpc(); // 幂等覆盖重取（路径 E/L 先例）
     const electronStub = (await import("electron")) as unknown as {
       ipcMain: { __handlers: Map<string, (...args: unknown[]) => unknown> };
@@ -4349,50 +4411,99 @@ async function runPathM(workspaceId: number): Promise<void> {
       username: "uitest-e2e",
     });
     // 入参是 workspaceId（纯查询的入参形态，uitest:caseList 同款）。下面的
-    // deepStrictEqual 不认 bigint——真库上出参的整数必须是 number
-    const stats = (await caseRunStatsHandler(
-      null,
-      workspaceId,
-      ownerToken,
-    )) as {
-      stats: Array<{
-        caseId: number;
-        statuses: string[];
-        lastDurationMs: number | null;
-        flaky: boolean;
-      }>;
-      runningCaseIds: number[];
-    };
-    const byId = new Map(stats.stats.map((s) => [s.caseId, s]));
-    // 最近一次耗时对 testRun 行比——replayCase 的返回摘要没有耗时字段
-    const flakyRun2Row = await prisma.testRun.findUnique({
-      where: { id: flakyRun2.id },
-    });
-    if (!flakyRun2Row) {
-      fail("路径M 场景3 抖动源次跑行", `run ${flakyRun2.id} 读不回`);
+    // deepStrictEqual 不认 bigint——真库上出参的整数必须是 number。
+    // 调用与断言整段包在 try/finally 里：上面直写的两条 running 运行无论
+    // 成败都要清掉
+    let flakyLastDurationMs: number | null = null;
+    try {
+      const stats = (await caseRunStatsHandler(
+        null,
+        workspaceId,
+        ownerToken,
+      )) as {
+        stats: Array<{
+          caseId: number;
+          statuses: string[];
+          lastDurationMs: number | null;
+          flaky: boolean;
+        }>;
+        runningCaseIds: number[];
+      };
+      const byId = new Map(stats.stats.map((s) => [s.caseId, s]));
+      // 最近一次耗时对 testRun 行比——replayCase 的返回摘要没有耗时字段
+      const flakyRun2Row = await prisma.testRun.findUnique({
+        where: { id: flakyRun2.id },
+      });
+      if (!flakyRun2Row) {
+        fail("路径M 场景3 抖动源次跑行", `run ${flakyRun2.id} 读不回`);
+      }
+      flakyLastDurationMs = flakyRun2Row.durationMs;
+      // 在跑的那条不占窗位：抖动用例的近窗仍只有两条终态
+      deepStrictEqual(
+        byId.get(flakyCase.id),
+        {
+          caseId: flakyCase.id,
+          statuses: ["passed", "failed"],
+          lastDurationMs: flakyRun2Row.durationMs,
+          flaky: true,
+        },
+        "抖动用例近窗统计",
+      );
+      deepStrictEqual(
+        byId.get(zeroCase.id),
+        {
+          caseId: zeroCase.id,
+          statuses: [],
+          lastDurationMs: null,
+          flaky: false,
+        },
+        "零 run 用例零值行",
+      );
+      // 裁窗：十二条只留最新十条（第 3..12 条）、新到旧；最近一次是第 12 条
+      deepStrictEqual(
+        byId.get(windowCase.id),
+        {
+          caseId: windowCase.id,
+          statuses: [...windowStatuses].slice(2).reverse(),
+          lastDurationMs: windowStatuses.length * 10,
+          flaky: true,
+        },
+        "十二条终态只留最新十条、新到旧",
+      );
+      if (byId.has(otherCase.id)) {
+        fail("路径M 场景3 剔除语义", "他人归属用例不得出现在结果集");
+      }
+      // 运行中的用例：恰是本人在跑的那一个——他人在跑的那条不出现（归属
+      // 过滤），number 而非 bigint（deepStrictEqual 不认）
+      deepStrictEqual(
+        stats.runningCaseIds,
+        [flakyCase.id],
+        "运行中的用例：恰是本人在跑的那一个",
+      );
+    } finally {
+      // 清掉本场景直写的运行行。两条 running 若留下：场景 3b 的全局清扫会把
+      // 它们标成 error，并以最大的 id 占进窗口——打断场景 4 的近窗断言
+      await prisma.testRun.deleteMany({
+        where: { id: { in: [liveOwnRun.id, liveOtherRun.id] } },
+      });
+      // 十二条的用例整个删掉（级联清运行与版本行）——不给后面的场景留数据
+      await UitestRepo.deleteCase(windowCase.id, PATH_D_UID);
     }
     deepStrictEqual(
-      byId.get(flakyCase.id),
-      {
-        caseId: flakyCase.id,
-        statuses: ["passed", "failed"],
-        lastDurationMs: flakyRun2Row.durationMs,
-        flaky: true,
-      },
-      "抖动用例近窗统计",
+      await prisma.testRun.count({
+        where: { id: { in: [liveOwnRun.id, liveOtherRun.id] } },
+      }),
+      0,
+      "场景 3 直写的两条 running 运行应已清掉",
     );
     deepStrictEqual(
-      byId.get(zeroCase.id),
-      { caseId: zeroCase.id, statuses: [], lastDurationMs: null, flaky: false },
-      "零 run 用例零值行",
+      await prisma.testCase.count({ where: { id: windowCase.id } }),
+      0,
+      "场景 3 的十二条运行用例应已删掉",
     );
-    if (byId.has(otherCase.id)) {
-      fail("路径M 场景3 剔除语义", "他人归属用例不得出现在结果集");
-    }
-    deepStrictEqual(stats.runningCaseIds, [], "此刻没有运行中的用例");
     pass(
       "路径M 场景3 caseRunStats通道",
-      `真 IPC handler（token 校验链全触达）：抖动用例（failed→passed 两 run）返回近窗新到旧 ["passed","failed"] + 最近一次耗时 ${flakyRun2Row.durationMs}ms + flaky:true；零 run 用例零值行 {statuses:[], lastDurationMs:null, flaky:false}；他人归属用例（user ${PATH_L_OTHER_UID} 用例在场）不在结果集；此刻没有运行中的用例`,
+      `真 IPC handler（token 校验链全触达）：抖动用例（failed→passed 两 run）返回近窗新到旧 ["passed","failed"] + 最近一次耗时 ${flakyLastDurationMs}ms + flaky:true，在跑的一条不占窗位；零 run 用例零值行 {statuses:[], lastDurationMs:null, flaky:false}；十二条终态只留最新十条、新到旧（最近一次耗时 ${windowStatuses.length * 10}ms）；运行中的用例恰是本人在跑的那一个，他人（user ${PATH_L_OTHER_UID}）在跑的那条与他人在场的用例都不在结果集`,
     );
 
     // —— 场景 3b：启动清扫与最近结果重算（DR 批1 Task 2 收口门，DR59/
@@ -4741,8 +4852,14 @@ async function runPathM(workspaceId: number): Promise<void> {
     // 一次耗时也是本次运行的
     const statsAfter = await UitestRepo.caseRunStats(PATH_D_UID, workspaceId);
     const flakyAfter = statsAfter.stats.find((s) => s.caseId === flakyCase.id);
+    if (!flakyAfter) {
+      fail(
+        "路径M 场景4 近窗",
+        `用例 ${flakyCase.id} 不在 caseRunStats 的结果里（实有 ${statsAfter.stats.length} 行：caseId ${statsAfter.stats.map((s) => s.caseId).join(",")}）`,
+      );
+    }
     deepStrictEqual(
-      flakyAfter && {
+      {
         statuses: flakyAfter.statuses,
         lastDurationMs: flakyAfter.lastDurationMs,
       },

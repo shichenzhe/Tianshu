@@ -2126,6 +2126,10 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     prismaStub.testFolder.findFirst.mockResolvedValue(
       folderRow({ id: 9, parentId: 4 }),
     );
+    // 预检两次查询（子目录名 / 上级目录下除自己以外的目录名）无交集
+    prismaStub.testFolder.findMany
+      .mockResolvedValueOnce([{ name: "子A" }])
+      .mockResolvedValueOnce([{ name: "叔A" }]);
     prismaStub.$executeRawUnsafe.mockResolvedValue(3);
     prismaStub.testFolder.updateMany.mockResolvedValue({ count: 2 });
     expect(await UitestRepo.deleteFolder(9, UID)).toEqual({
@@ -2143,6 +2147,13 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     expect(prismaStub.testFolder.deleteMany).toHaveBeenCalledWith({
       where: { id: 9 },
     });
+    // 事务内顺序：目录行先删、子目录后上移——唯一索引按语句执行当时的行
+    // 判定，被删目录自己的那行还在时，与它同名的子目录上移就撞它
+    expect(
+      prismaStub.testFolder.deleteMany.mock.invocationCallOrder[0],
+    ).toBeLessThan(
+      prismaStub.testFolder.updateMany.mock.invocationCallOrder[0]!,
+    );
     expect(prismaStub.testCase.updateMany).not.toHaveBeenCalled();
     prismaStub.testFolder.findFirst.mockResolvedValue(null);
     expect(await UitestRepo.deleteFolder(99, UID)).toEqual({
@@ -2154,6 +2165,81 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     expect(prismaStub.testFolder.findFirst).toHaveBeenLastCalledWith({
       where: { id: 99, userId: UID },
     });
+  });
+
+  it("deleteFolder：子目录上移后与上级目录下的目录（叔目录）重名 → 进事务前预检，抛带名字的可读错误、不动库（DR11：重名报错、不自动改名）", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(
+      folderRow({ id: 9, parentId: 4, name: "支付" }),
+    );
+    // 两次 findMany：被删目录的子目录名 / 上级目录下除自己以外的目录名
+    prismaStub.testFolder.findMany
+      .mockResolvedValueOnce([{ name: "退款" }, { name: "登录" }])
+      .mockResolvedValueOnce([
+        { name: "对账" },
+        { name: "登录" },
+        { name: "退款" },
+      ]);
+    await expect(UitestRepo.deleteFolder(9, UID)).rejects.toThrow(
+      "子目录「登录」「退款」上移后与上级目录下的目录重名，请先重命名",
+    );
+    // 不进事务：用例与目录行都不动
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(prismaStub.testFolder.updateMany).not.toHaveBeenCalled();
+    expect(prismaStub.testFolder.deleteMany).not.toHaveBeenCalled();
+    // 两侧都按用户 + 工作空间收窄；上级那一侧排除被删目录自己
+    expect(prismaStub.testFolder.findMany).toHaveBeenNthCalledWith(1, {
+      where: { userId: UID, workspaceId: 7, parentId: 9 },
+      select: { name: true },
+    });
+    expect(prismaStub.testFolder.findMany).toHaveBeenNthCalledWith(2, {
+      where: { userId: UID, workspaceId: 7, parentId: 4, id: { not: 9 } },
+      select: { name: true },
+    });
+  });
+
+  it("deleteFolder：子目录与被删目录自己同名不算撞（删掉后那个名字就空出来了）→ 照常删、子目录上移", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(
+      folderRow({ id: 9, parentId: 4, name: "支付" }),
+    );
+    prismaStub.testFolder.findMany.mockResolvedValueOnce([{ name: "支付" }]);
+    // 上级那一侧的桩照 where.id.not 过滤：查询没排除被删目录自己时，它的
+    // 同名行会回到结果里、被当成撞名
+    prismaStub.testFolder.findMany.mockImplementationOnce(
+      async (args: { where: { id?: { not?: number } } }) => {
+        const not = args.where.id?.not;
+        return [
+          { id: 9, name: "支付" },
+          { id: 12, name: "对账" },
+        ]
+          .filter((folder) => folder.id !== not)
+          .map((folder) => ({ name: folder.name }));
+      },
+    );
+    prismaStub.$executeRawUnsafe.mockResolvedValue(0);
+    prismaStub.testFolder.updateMany.mockResolvedValue({ count: 1 });
+    expect(await UitestRepo.deleteFolder(9, UID)).toEqual({
+      movedCases: 0,
+      movedFolders: 1,
+    });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("deleteFolder：事务里子目录上移撞唯一索引（预检之后的并发窄窗）→ P2002 转成不带名字的可读错误；非 P2002 的错误原样上抛", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(
+      folderRow({ id: 9, parentId: 4 }),
+    );
+    prismaStub.testFolder.findMany.mockResolvedValue([]);
+    prismaStub.testFolder.updateMany.mockRejectedValueOnce(uniqueViolation());
+    await expect(UitestRepo.deleteFolder(9, UID)).rejects.toThrow(
+      "子目录上移后与上级目录下的目录重名，请先重命名",
+    );
+    prismaStub.testFolder.updateMany.mockRejectedValueOnce(
+      new Error("database is locked"),
+    );
+    await expect(UitestRepo.deleteFolder(9, UID)).rejects.toThrow(
+      "database is locked",
+    );
   });
 
   it("setCasesFolder / setCasesPriority：一条原生 SQL，按 userId + workspaceId 过滤，返回更新行数", async () => {

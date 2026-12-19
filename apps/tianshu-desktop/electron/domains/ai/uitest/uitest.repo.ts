@@ -81,6 +81,16 @@ function folderWriteError(cause: unknown): unknown {
     : cause;
 }
 
+/** 子目录上移撞名的可读文案（删目录，DR11「重名报错、不自动改名」）：
+ *  names 是撞名的子目录名（预检命中时拿得到），兜底路径拿不到名字——
+ *  两种形态后半句相同 */
+function folderMoveClashError(names: readonly string[], cause?: unknown) {
+  const quoted = names.map((name) => `「${name}」`).join("");
+  return new Error(`子目录${quoted}上移后与上级目录下的目录重名，请先重命名`, {
+    cause,
+  });
+}
+
 export default class UitestRepo {
   /** 用例列表：按用户+工作空间过滤，最近编辑在前 */
   static async listCases(
@@ -593,28 +603,77 @@ export default class UitestRepo {
     }
   }
 
-  /** 删目录（DR12）：归属校验后在一个事务里——目录下的用例移到未分组
-   *  （裸 UPDATE 只写 folderId，见本节头注）、子目录上移一级、删目录行；
-   *  返回两个计数供确认框与结果提示。非本人/不存在返回两个 0 不动库
-   *  （deleteCase 口径） */
+  /** 删目录（DR12）：归属校验 → 上移撞名预检（见 requireMovableChildren）→
+   *  一个事务里：目录下的用例移到未分组（裸 UPDATE 只写 folderId，见本节
+   *  头注）、删目录行、子目录上移一级；返回两个计数供确认框与结果提示。
+   *  非本人/不存在返回两个 0 不动库（deleteCase 口径） */
   static async deleteFolder(
     id: number,
     userId: number,
   ): Promise<{ movedCases: number; movedFolders: number }> {
     const owned = await UitestRepo.getFolder(id, userId);
     if (!owned) return { movedCases: 0, movedFolders: 0 };
+    await UitestRepo.requireMovableChildren(owned);
+    try {
+      return await UitestRepo.deleteFolderRow(id, owned.parentId);
+    } catch (cause) {
+      // 预检与事务之间的并发窄窗：事务里会撞唯一索引的只有子目录上移
+      // 一句（用例的 UPDATE 不动索引列、删除不撞）——兜成同一条可读文案
+      if ((cause as { code?: string } | null)?.code === "P2002") {
+        throw folderMoveClashError([], cause);
+      }
+      throw cause;
+    }
+  }
+
+  /** 删目录的事务体（见 deleteFolder）：用例移未分组 → 删目录行 → 子目录
+   *  上移。目录行先删再上移——唯一索引 (userId, workspaceId, parentId,
+   *  name) 按语句执行当时的行判定，被删目录自己的那行还在时，与它同名
+   *  的子目录上移就撞它（同名不算撞名：删掉后那个名字就空出来了） */
+  private static deleteFolderRow(
+    id: number,
+    parentId: number,
+  ): Promise<{ movedCases: number; movedFolders: number }> {
     return prisma.$transaction(async (tx) => {
       const movedCases = await tx.$executeRawUnsafe(
         "UPDATE testCase SET folderId = NULL WHERE folderId = ?",
         id,
       );
+      await tx.testFolder.deleteMany({ where: { id } });
       const moved = await tx.testFolder.updateMany({
         where: { parentId: id },
-        data: { parentId: owned.parentId },
+        data: { parentId },
       });
-      await tx.testFolder.deleteMany({ where: { id } });
       return { movedCases, movedFolders: moved.count };
     });
+  }
+
+  /** 上移撞名预检（DR11：同层不重名，重名报错、不自动改名）：删目录后
+   *  子目录上移一级，与上级目录下已有的目录同名就报可读错误、不进事务
+   *  ——放任进事务则撞唯一索引，整句 updateMany 失败、事务回滚，渲染层
+   *  只能 toast Prisma 的英文报错，且确认框已承诺「子目录将上移一级」。
+   *  被删目录自己不算（删掉后那个名字就空出来了）；名字按目录列表同序
+   *  （name 升序）排，撞名的子目录逐个列出 */
+  private static async requireMovableChildren(
+    folder: TestFolderRow,
+  ): Promise<void> {
+    const scope = { userId: folder.userId, workspaceId: folder.workspaceId };
+    const [children, siblings] = await Promise.all([
+      prisma.testFolder.findMany({
+        where: { ...scope, parentId: folder.id },
+        select: { name: true },
+      }),
+      prisma.testFolder.findMany({
+        where: { ...scope, parentId: folder.parentId, id: { not: folder.id } },
+        select: { name: true },
+      }),
+    ]);
+    const siblingNames = new Set(siblings.map((row) => row.name));
+    const clashing = children
+      .map((row) => row.name)
+      .filter((name) => siblingNames.has(name))
+      .sort();
+    if (clashing.length > 0) throw folderMoveClashError(clashing);
   }
 
   /** 批量移动到目录（DR70 本地字段）：folderId 非空时目标目录须为本人

@@ -3521,6 +3521,8 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       id: 9,
       parentId: 0,
     });
+    // 上移撞名预检：无子目录
+    prismaStub.testFolder.findMany.mockResolvedValue([]);
     prismaStub.$executeRawUnsafe.mockResolvedValue(2);
     prismaStub.testFolder.updateMany.mockResolvedValue({ count: 1 });
     expect(await handler("uitest:folderDelete")(undefined, UID, 9)).toEqual({
@@ -3536,6 +3538,20 @@ describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () =>
       movedFolders: 0,
     });
     expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  it("folderDelete：子目录上移后与上级目录下的目录重名 → 可读错误原样带出（渲染层 toast 这句，不是 Prisma 的 Unique constraint failed）、不进事务", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      parentId: 4,
+    });
+    prismaStub.testFolder.findMany
+      .mockResolvedValueOnce([{ name: "登录" }])
+      .mockResolvedValueOnce([{ name: "登录" }]);
+    await expect(
+      handler("uitest:folderDelete")(undefined, UID, 9),
+    ).rejects.toThrow("子目录「登录」上移后与上级目录下的目录重名，请先重命名");
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
   });
 
   // —— 批量三通道 ————————————————————————————————————————

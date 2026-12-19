@@ -3,3 +3,4 @@
  * 不进主 barrel：Node 侧模块（fs），renderer 与 mobile 不消费。
  */
 export * from "./records";
+export * from "./sync-plan";

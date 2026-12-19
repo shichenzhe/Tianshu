@@ -532,9 +532,16 @@ describe("importFromFile", () => {
     expect(created.every((item) => item.assistantId === undefined)).toBe(true);
   });
 
-  it("导入路径异常映射：归属查询 / 事务抛错 → TRANSCRIPT_IMPORT_FAILED 且先告警", async () => {
+  it("导入路径异常映射：空间不归属 / 归属查询 / 事务抛错 → TRANSCRIPT_IMPORT_FAILED 且先告警", async () => {
     const file = path.join(dir, "..", "in.jsonl");
     writeFileSync(file, source);
+    // 工作空间不存在/非本人（owned null）→ 统一 TRANSCRIPT_IMPORT_FAILED
+    prismaStub.workspace.findFirst.mockResolvedValue(null);
+    await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
+      "TRANSCRIPT_IMPORT_FAILED",
+    );
+    expect(warn).toHaveBeenCalled();
+    warn.mockClear();
     prismaStub.workspace.findFirst.mockRejectedValue(new Error("db down"));
     await expect(makeService().importFromFile(1, 3, file)).rejects.toThrow(
       "TRANSCRIPT_IMPORT_FAILED",

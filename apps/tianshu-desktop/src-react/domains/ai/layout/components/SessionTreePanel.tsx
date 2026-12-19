@@ -61,6 +61,7 @@ import {
   useSidebarExpand,
 } from "../hooks/use-sidebar-expand";
 import { useHostStore } from "../../host-routing/host.store";
+import { remoteConnId } from "@/domains/ai/host-routing/host-route";
 import { useChatStore } from "../../chat/store/chat.store";
 import { useAiUiStore } from "../../store/ai-ui.store";
 import { sessionResourceIndex } from "../../file-window/lib/session-map";
@@ -332,6 +333,29 @@ export default function SessionTreePanel() {
       }
     },
     [queryClient, handleError],
+  );
+
+  /** 导入会话记录（TR 批）：仅本地主机；选文件 → 主进程重建活链为新会话 →
+   *  切过去。取消选文件返回 null 静默；失败经错误码词表提示 */
+  const handleImportTranscript = useCallback(
+    async (workspaceId: number) => {
+      if (remoteConnId() !== null) {
+        toast.info(t("chat:errors.TRANSCRIPT_LOCAL_ONLY"));
+        return;
+      }
+      try {
+        const session = await SessionApi.transcriptImport(workspaceId);
+        if (!session) {
+          return;
+        }
+        await invalidateSessions();
+        selectSession(session.id);
+        toast.success(t("chat:workspace.importTranscriptDone"));
+      } catch (e) {
+        handleError(e);
+      }
+    },
+    [invalidateSessions, selectSession, handleError, t],
   );
 
   /** 项目列表缓存失效（与 GlobalSidebar/面包屑共用 key） */
@@ -809,6 +833,7 @@ export default function SessionTreePanel() {
                     onManageDelete={setDeletingWorkspace}
                     onManageBind={handleBindDirectory}
                     onManageUnbind={setUnbindingWorkspace}
+                    onImportTranscript={handleImportTranscript}
                     onSessionRename={openSessionRenameDialog}
                     onSessionDelete={setDeletingSession}
                     onSessionPin={pinSession}

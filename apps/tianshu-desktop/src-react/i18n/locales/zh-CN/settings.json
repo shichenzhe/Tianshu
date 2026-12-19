@@ -82,7 +82,9 @@
     "relaunchFailed": "重启失败，请手动重启应用",
     "dataRootSetFailed": "数据目录修改失败",
     "dataRootNested": "新目录不能位于当前数据目录之内",
-    "dataRootNotAbsolute": "数据目录必须为绝对路径"
+    "dataRootNotAbsolute": "数据目录必须为绝对路径",
+    "transcriptsEnabled": "会话记录文件",
+    "transcriptsEnabledDesc": "将每个会话逐行保存为 JSONL 文件，供外部工具读取；关闭后不再写入，既有文件保留"
   },
   "executionHistory": {
     "title": "执行历史保留",

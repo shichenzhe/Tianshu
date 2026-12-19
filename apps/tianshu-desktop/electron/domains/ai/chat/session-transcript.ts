@@ -717,7 +717,9 @@ export class SessionTranscriptService {
     return this.persistImport(userId, workspaceId, parsed.value);
   }
 
-  /** 导入目标工作空间归属：校验不过 → WORKSPACE_NOT_FOUND；查询异常 → 映射 */
+  /** 导入目标工作空间归属：校验不过（不存在/非本人）→ 先告警原始错误再
+   *  映射 TRANSCRIPT_IMPORT_FAILED（WORKSPACE_NOT_FOUND 不在词表，渲染
+   *  层无法映射——控制器裁定 2026-12-20）；查询异常同映射 */
   private async ownedImportWorkspace(
     userId: number,
     workspaceId: number,
@@ -729,7 +731,7 @@ export class SessionTranscriptService {
       throw this.importFailed(error);
     }
     if (owned === null) {
-      throw new Error("WORKSPACE_NOT_FOUND");
+      throw this.importFailed(new Error("WORKSPACE_NOT_FOUND"));
     }
   }
 

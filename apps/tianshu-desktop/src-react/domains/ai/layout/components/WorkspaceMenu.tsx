@@ -5,6 +5,7 @@
  */
 import { useTranslation } from "react-i18next";
 import {
+  FileUp,
   FolderInput,
   FolderMinus,
   MoreHorizontal,
@@ -36,6 +37,7 @@ interface WorkspaceMenuProps {
   onDelete: () => void;
   onBindDirectory: () => void;
   onUnbindDirectory: () => void;
+  onImportTranscript?: () => void;
 }
 
 export default function WorkspaceMenu({
@@ -45,6 +47,7 @@ export default function WorkspaceMenu({
   onDelete,
   onBindDirectory,
   onUnbindDirectory,
+  onImportTranscript,
 }: WorkspaceMenuProps) {
   const { t } = useTranslation(["chat", "common"]);
 
@@ -91,6 +94,11 @@ export default function WorkspaceMenu({
                 {t("chat:workspace.unbindDirectory")}
               </DropdownMenuItem>
             )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onImportTranscript}>
+              <FileUp className="mr-2 h-4 w-4" />
+              {t("chat:workspace.importTranscript")}
+            </DropdownMenuItem>
           </>
         )}
         <DropdownMenuSeparator />

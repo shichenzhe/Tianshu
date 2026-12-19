@@ -80,6 +80,10 @@ export const IPC_INVOKE_ALLOWLIST = [
   "session:markRead",
   // 会话绑定/解绑应用（切片 C P1）：appId null=解绑
   "session:setApp",
+  // 会话记录（TR 批）：显示 / 导出 / 导入——仅本地主机
+  "session:transcriptReveal",
+  "session:transcriptExport",
+  "session:transcriptImport",
   "message:listBySession",
   "message:search",
   "assistant:list",

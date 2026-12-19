@@ -82,7 +82,9 @@
     "relaunchFailed": "Restart failed, please restart the app manually",
     "dataRootSetFailed": "Failed to change data directory",
     "dataRootNested": "New directory cannot be inside the current data directory",
-    "dataRootNotAbsolute": "Data directory must be an absolute path"
+    "dataRootNotAbsolute": "Data directory must be an absolute path",
+    "transcriptsEnabled": "Session transcript files",
+    "transcriptsEnabledDesc": "Save each session as a line-by-line JSONL file for external tools; turning this off stops new writes and keeps existing files"
   },
   "executionHistory": {
     "title": "Run History Retention",

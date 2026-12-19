@@ -199,6 +199,27 @@ export class SessionApi {
       (connId) => remote.remoteMarkRead(sessionId, messageId, connId),
     );
   }
+
+  /** 会话记录（TR 批）：以下三项仅本地主机可用——远程态由入口提示，不走
+   *  routeInvoke（远程主机无对应端点，见 spec §10） */
+  static async transcriptReveal(sessionId: number): Promise<void> {
+    return invoke<void>("session:transcriptReveal", sessionId);
+  }
+
+  /** 导出会话记录；用户取消保存对话框返回 null */
+  static async transcriptExport(sessionId: number): Promise<string | null> {
+    return invoke<string | null>("session:transcriptExport", sessionId);
+  }
+
+  /** 导入会话记录到指定工作空间；用户取消选择返回 null */
+  static async transcriptImport(
+    workspaceId: number,
+  ): Promise<SessionRecord | null> {
+    return invoke<SessionRecord | null>(
+      "session:transcriptImport",
+      workspaceId,
+    );
+  }
 }
 
 /** H6 消息分页页形状（["messages"] infinite 缓存的页类型） */

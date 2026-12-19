@@ -47,6 +47,7 @@ interface WorkspaceGroupProps {
   onManageDelete: (workspace: WorkspaceRecord) => void;
   onManageBind: (workspaceId: number) => void;
   onManageUnbind: (workspace: WorkspaceRecord) => void;
+  onImportTranscript?: (workspaceId: number) => void;
   onSessionRename: (session: SessionRecord) => void;
   onSessionDelete: (session: SessionRecord) => void;
   onSessionPin: (session: SessionRecord) => void;
@@ -78,6 +79,7 @@ export const WorkspaceGroup = memo(function WorkspaceGroup({
   onManageDelete,
   onManageBind,
   onManageUnbind,
+  onImportTranscript,
   onSessionRename,
   onSessionDelete,
   onSessionPin,
@@ -129,6 +131,7 @@ export const WorkspaceGroup = memo(function WorkspaceGroup({
             onDelete={() => onManageDelete(workspace)}
             onBindDirectory={() => onManageBind(workspace.id)}
             onUnbindDirectory={() => onManageUnbind(workspace)}
+            onImportTranscript={() => onImportTranscript?.(workspace.id)}
           />
           <IconTooltip label={t("chat:sidebar.newTaskInWorkspace")} side="top">
             <Button

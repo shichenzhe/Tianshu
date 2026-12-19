@@ -46,6 +46,7 @@ import {
   type SessionRow,
 } from "./session-record";
 import { sessionTranscripts } from "./session-transcript";
+import { registerSessionTranscriptIpc } from "./session-transcript-ipc";
 import type { ArtifactListItem } from "../../../../src-react/domains/ai/api/artifact.api";
 import { classifyFileType } from "../library/library.utils";
 import { PROJECT_NOT_FOUND } from "../../project/project.entity";
@@ -295,6 +296,7 @@ export class SessionRepository {
     handleUser("message:search", (_, userId, keyword: string) =>
       this.searchMessages(keyword, userId),
     );
+    registerSessionTranscriptIpc();
   }
 
   /** 校验工作空间归当前用户（不存在与他人所有同报错，不泄露存在性） */

@@ -6,6 +6,8 @@ import { formatDistanceToNow } from "date-fns";
 import { toast } from "sonner";
 import {
   Archive,
+  Download,
+  FileText,
   FolderInput,
   LayoutGrid,
   ListChecks,
@@ -39,9 +41,10 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { type SessionRecord } from "../../api/session.api";
+import SessionApi, { type SessionRecord } from "../../api/session.api";
 import { unreadBadgeText } from "../../chat/lib/session-list";
 import { mapIpcError } from "../../chat/lib/error-message";
+import { useHostStore } from "../../host-routing/host.store";
 
 import { useChatStore } from "../../chat/store/chat.store";
 
@@ -114,6 +117,25 @@ export const TaskTreeItem = memo(function TaskTreeItem({
     ? null
     : unreadBadgeText(session.unreadCount);
 
+  // 会话记录两项（TR 批）：仅本地主机；远程态点击给提示（禁用项挂不了
+  // 提示——照「分享任务」comingSoon 先例）
+  const remoteHost = useHostStore((s) => s.activeHost.kind !== "local");
+  const runTranscriptAction = (action: () => Promise<unknown>) => {
+    if (remoteHost) {
+      toast.info(t("chat:errors.TRANSCRIPT_LOCAL_ONLY"));
+      return;
+    }
+    action().catch((e) => toast.error(mapIpcError(e)));
+  };
+  const revealTranscript = () =>
+    runTranscriptAction(() => SessionApi.transcriptReveal(session.id));
+  const exportTranscript = () =>
+    runTranscriptAction(async () => {
+      if (await SessionApi.transcriptExport(session.id)) {
+        toast.success(t("chat:task.exportTranscriptDone"));
+      }
+    });
+
   // 主窗→文件窗跳转（spec §19 项 1）：invoke fileWindow:open 携 sessionId
   // （文件窗去重聚焦/命中覆盖 sessionId——T28 项 3）；成功不导航（主窗
   // 纯聊仍合法，不强劫持点会话本体），失败 toast 原因
@@ -173,6 +195,14 @@ export const TaskTreeItem = memo(function TaskTreeItem({
           >
             <FolderInput className="mr-2 h-4 w-4" />
             {t("chat:task.openFolder")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={revealTranscript}>
+            <FileText className="mr-2 h-4 w-4" />
+            {t("chat:task.revealTranscript")}
+          </DropdownMenuItem>
+          <DropdownMenuItem onClick={exportTranscript}>
+            <Download className="mr-2 h-4 w-4" />
+            {t("chat:task.exportTranscript")}
           </DropdownMenuItem>
           <DropdownMenuSeparator />
           <DropdownMenuItem

@@ -17,7 +17,8 @@ import {
   type RunRetentionSetting,
   type StorageInfo,
 } from "../api/settings.api";
-import { toOptionMap } from "../model/app-options";
+import { parseBoolOption, toOptionMap } from "../model/app-options";
+import { useSaveOrRevert } from "../model/use-save-or-revert";
 import {
   buildBarSegments,
   formatBytes,
@@ -28,6 +29,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+
+import SettingSwitchRow from "./SettingSwitchRow";
 
 /** 进度条/图例三段视觉（缓存 primary / 其他占用 muted / 可用更浅） */
 const SEGMENT_STYLES: Record<StorageSegment["kind"], string> = {
@@ -44,6 +47,7 @@ const SEGMENT_LABEL_KEYS: Record<StorageSegment["kind"], string> = {
 };
 
 const WORKSPACE_PATH_KEY = "workspacePath";
+const TRANSCRIPTS_ENABLED_KEY = "transcriptsEnabled";
 
 /** 三段占用条 + 图例 + 已用/总量数值 */
 function StorageBar({ info }: { info: StorageInfo }) {
@@ -98,6 +102,9 @@ export default function StorageGroup() {
   const [dataRoot, setDataRoot] = useState<DataRootInfo | null>(null);
   // 执行历史保留配置（null = 未装载，控件禁用并按默认档展示）
   const [retention, setRetention] = useState<RunRetentionSetting | null>(null);
+  // 会话记录文件开关（TR 批）：缺省开；勾选即 settings:set 持久化
+  const [transcriptsEnabled, setTranscriptsEnabled] = useState(true);
+  const saveOrRevert = useSaveOrRevert();
   // 已写入待重启的配置：面板显示重启横条（数据库须冷迁移，重启生效）
   const [pendingRestart, setPendingRestart] = useState(false);
   const [restarting, setRestarting] = useState(false);
@@ -119,6 +126,9 @@ export default function StorageGroup() {
         setWorkspacePath(toOptionMap(items)[WORKSPACE_PATH_KEY] ?? "");
         setDataRoot(root);
         setRetention(retentionConfig);
+        setTranscriptsEnabled(
+          parseBoolOption(toOptionMap(items)[TRANSCRIPTS_ENABLED_KEY], true),
+        );
       })
       .catch(() => toast.error(t("settings:error.loadFailed")))
       .finally(() => {
@@ -294,6 +304,20 @@ export default function StorageGroup() {
           </div>
         )}
       </div>
+
+      {/* 会话记录文件（TR 批）：开关即存；关闭只停写入，既有文件保留 */}
+      <SettingSwitchRow
+        label="settings:storage.transcriptsEnabled"
+        description="settings:storage.transcriptsEnabledDesc"
+        checked={transcriptsEnabled}
+        onCheckedChange={(enabled) => {
+          setTranscriptsEnabled(enabled);
+          saveOrRevert(
+            SettingsApi.set(TRANSCRIPTS_ENABLED_KEY, String(enabled)),
+            () => setTranscriptsEnabled(!enabled),
+          );
+        }}
+      />
 
       {/* 执行历史保留：开关 + 成功/失败保留天数（traceDays/successKeep/
           failureKeep 不暴露 UI——option 直改）；改值即存单字段 patch */}

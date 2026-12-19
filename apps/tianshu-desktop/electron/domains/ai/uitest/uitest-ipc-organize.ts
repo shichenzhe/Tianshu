@@ -1,0 +1,170 @@
+/**
+ * 目录与本地字段七通道（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、
+ * §7 DR66/DR70）：目录四（folderList / folderCreate / folderRename /
+ * folderDelete）+ 用例批量三（caseSetFolder / caseSetPriority /
+ * caseSetEnabled）。由 registerUitestIpc 末尾转调注册——Application 装配
+ * 与 E2E 冒烟都只调 registerUitestIpc，通道集合对外仍是一个入口；本文件
+ * 不反向依赖 uitest-ipc.ts（很重的装配模块，互引还会成环）。
+ * - 入参照两类先例（DR66）：纯查询传 workspaceId 数字（uitest:caseList），
+ *   写操作传一个 input 对象（uitest:caseCreate）；字段走 ipc-args 手写
+ *   校验，坏入参即抛（渲染层原样 toast 文案）。
+ * - 归属在 repo 按 userId（和 workspaceId）过滤：目录 id 必须属于本人
+ *   同一工作空间，他人与不存在同报一类错误（不泄露存在性）。
+ * - 批量三通道出参 { updated, skipped }：skipped = 去重后 id 个数 − 实际
+ *   更新数。caseIds 上限 500（requireCaseIds）——超过要明确报错，不让
+ *   IN 列表撑爆绑定参数上限。
+ * - 目录与优先级是用例的本地字段（DR70）：走 repo 专用方法直写列、不经
+ *   updateCase，团队只读行同样可改；启停逐个经 updateCase——团队只读行
+ *   抛错（R69）计入 skipped，批量不中断。
+ */
+import { handleUser } from "../../../commons/ipc-user";
+import { requireCaseIds, requireIntId } from "./ipc-args";
+import UitestRepo, { FOLDER_NAME_MAX_LENGTH } from "./uitest.repo";
+
+/** 目录名校验（folderCreate / folderRename 共用；DR11：名称非空）：存库的
+ *  是去首尾空格后的名字，长度也按它算——非字符串同按空名处理 */
+function requireFolderName(value: unknown): string {
+  const name = typeof value === "string" ? value.trim() : "";
+  if (name.length === 0) {
+    throw new Error("目录名称不能为空");
+  }
+  if (name.length > FOLDER_NAME_MAX_LENGTH) {
+    throw new Error(`目录名称不能超过 ${FOLDER_NAME_MAX_LENGTH} 个字符`);
+  }
+  return name;
+}
+
+/** 优先级入参（0–3 对应 P0–P3；null=未设置/清除）：取值域之外的数、
+ *  非整数、缺省一律拒绝 */
+function requirePriority(value: unknown): number | null {
+  if (value === null) return null;
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 0 ||
+    value > 3
+  ) {
+    throw new Error("priority 必须为 0–3 或 null");
+  }
+  return value;
+}
+
+/** 批量通道出参：skipped = 去重后 id 个数 − 实际更新数（无权/不存在的
+ *  用例与团队只读行都在这里，不逐个回报——不泄露存在性） */
+function batchResult(
+  selected: number,
+  updated: number,
+): { updated: number; skipped: number } {
+  return { updated, skipped: selected - updated };
+}
+
+/** 注册目录与本地字段七通道（registerUitestIpc 末尾调一次） */
+export function registerUitestOrganizeIpc(): void {
+  handleUser(
+    "uitest:folderList",
+    async (_event, userId, workspaceId: unknown) =>
+      UitestRepo.listFolders(userId, requireIntId(workspaceId, "workspaceId")),
+  );
+
+  handleUser(
+    "uitest:folderCreate",
+    async (
+      _event,
+      userId,
+      input: { workspaceId?: unknown; name?: unknown; parentId?: unknown },
+    ) =>
+      UitestRepo.createFolder({
+        userId,
+        workspaceId: requireIntId(input?.workspaceId, "workspaceId"),
+        // parentId 缺省 0 = 建在根下；null 不当根（要建在根下就不传该键）
+        parentId:
+          input?.parentId === undefined
+            ? 0
+            : requireIntId(input.parentId, "parentId"),
+        name: requireFolderName(input?.name),
+      }),
+  );
+
+  handleUser(
+    "uitest:folderRename",
+    async (_event, userId, id: unknown, name: unknown) =>
+      UitestRepo.renameFolder(
+        requireIntId(id, "folderId"),
+        userId,
+        requireFolderName(name),
+      ),
+  );
+
+  handleUser("uitest:folderDelete", async (_event, userId, id: unknown) =>
+    UitestRepo.deleteFolder(requireIntId(id, "folderId"), userId),
+  );
+
+  handleUser(
+    "uitest:caseSetFolder",
+    async (
+      _event,
+      userId,
+      input: {
+        workspaceId?: unknown;
+        caseIds?: unknown;
+        folderId?: unknown;
+      },
+    ) => {
+      const caseIds = requireCaseIds(input?.caseIds);
+      const workspaceId = requireIntId(input?.workspaceId, "workspaceId");
+      // folderId null = 移到未分组（不查目录）；缺省/非整数拒绝
+      const folderId =
+        input?.folderId === null
+          ? null
+          : requireIntId(input?.folderId, "folderId");
+      const updated = await UitestRepo.setCasesFolder(
+        userId,
+        workspaceId,
+        caseIds,
+        folderId,
+      );
+      return batchResult(caseIds.length, updated);
+    },
+  );
+
+  // 契约载荷带 workspaceId（与 caseSetFolder 同形，渲染层统一传）——优先级
+  // 是用户级本地字段，更新语句只按 userId 过滤，本通道不读该键
+  handleUser(
+    "uitest:caseSetPriority",
+    async (
+      _event,
+      userId,
+      input: { caseIds?: unknown; priority?: unknown },
+    ) => {
+      const caseIds = requireCaseIds(input?.caseIds);
+      const updated = await UitestRepo.setCasesPriority(
+        userId,
+        caseIds,
+        requirePriority(input?.priority),
+      );
+      return batchResult(caseIds.length, updated);
+    },
+  );
+
+  handleUser(
+    "uitest:caseSetEnabled",
+    async (_event, userId, input: { caseIds?: unknown; enabled?: unknown }) => {
+      const caseIds = requireCaseIds(input?.caseIds);
+      const enabled = input?.enabled;
+      if (typeof enabled !== "boolean") {
+        throw new Error("enabled 必须为布尔值");
+      }
+      let updated = 0;
+      for (const caseId of caseIds) {
+        try {
+          await UitestRepo.updateCase(caseId, userId, { enabled });
+          updated += 1;
+        } catch {
+          // 无权/不存在与团队只读行（R69 抛「已发布用例请在团队区编辑」）
+          // 同计 skipped：批量不因单个用例中断，也不泄露他人用例的存在性
+        }
+      }
+      return batchResult(caseIds.length, updated);
+    },
+  );
+}

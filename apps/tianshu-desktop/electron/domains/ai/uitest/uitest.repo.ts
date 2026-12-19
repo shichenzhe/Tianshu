@@ -13,6 +13,9 @@
  * lastRunStatus）只经裸 SQL 写（不刷新 updatedAt）——finishRun 单 run 写、
  * recomputeLastRun 按剩余运行重算；createRun 落 datasetIndex/attempt，
  * finishRun 落调用方算好的 failureCategory（启动清扫的遗留运行归 unknown）。
+ * DR 批1 Task 4（DR10–DR12/DR59/DR70）：目录一组方法（testFolder 的查/建/
+ * 改名/删除——归属、同层重名、深度上限）与本地字段两个方法（folderId /
+ * priority 一条裸 SQL 批量写，不刷新 updatedAt）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -47,6 +50,15 @@ export type TestRunSlimRow = Omit<TestRunRow, "stepsSnapshotJson">;
 export type TestStepResultRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testStepResult.findFirst>>
 >;
+/** 目录行（testFolder，DR 批1 v20）：parentId=0 为根；只存在于桌面端，
+ *  不随团队同步 */
+export type TestFolderRow = NonNullable<
+  Awaited<ReturnType<typeof prisma.testFolder.findFirst>>
+>;
+/** 目录深度上限（DR10）：根下的目录是第 1 层，最多 4 层 */
+export const FOLDER_MAX_DEPTH = 4;
+/** 目录名长度上限（DR11），按字符串的 length 计 */
+export const FOLDER_NAME_MAX_LENGTH = 50;
 /** 中心用例载荷（四期 T4 casePull/caseSync 下行全量六字段；凭据引用不在此
  *  列）。configJson（EN1 工程版批 1）：旧 server 载荷缺席——upsert 侧
  *  归一 null（全缺省，Task 0 兼容定案「字段缺席容 null」） */
@@ -58,6 +70,15 @@ export interface CentralCacheInput {
   stepsJson: string;
   tagsJson?: string | null;
   configJson?: string | null;
+}
+
+/** 目录写入错误转译：testFolder 的唯一索引只有「同层不重名」一条
+ *  ((userId, workspaceId, parentId, name))，P2002 必是同层重名——并发
+ *  双建/双改名窗口里预查拦不住的后写一方靠它兜底；其余错误原样上抛 */
+function folderWriteError(cause: unknown): unknown {
+  return (cause as { code?: string } | null)?.code === "P2002"
+    ? new Error("同一目录下已有同名目录", { cause })
+    : cause;
 }
 
 export default class UitestRepo {
@@ -487,6 +508,212 @@ export default class UitestRepo {
       map.set(caseId, flakeSummaryOf(rows[i].map((r) => r.status)));
     });
     return map;
+  }
+
+  // —— 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、
+  // §7 DR66/DR70）———————————————————————————————————————
+  // 归属一律按 userId（上级/目标目录另须同一 workspaceId），他人与不存在
+  // 同报（getCase 口径，不泄露存在性）。folderId / priority 是用例的本地
+  // 字段：不经 updateCase（R69 对团队只读行拦编辑——本地字段团队只读行
+  // 也可改，DR70），只走裸 UPDATE（DR59：Prisma update 族会连带翻新
+  // @updatedAt，列表「最近编辑」序被打乱、打开中的编辑器乐观锁误判
+  // stale——writeLastRun 同款）。
+
+  /** 目录列表（目录树数据源，DR10）：按用户+工作空间过滤，父目录 id 在
+   *  前、同级按名称升序；树由渲染层按 parentId 组装 */
+  static async listFolders(
+    userId: number,
+    workspaceId: number,
+  ): Promise<TestFolderRow[]> {
+    return prisma.testFolder.findMany({
+      where: { userId, workspaceId },
+      orderBy: [{ parentId: "asc" }, { name: "asc" }],
+    });
+  }
+
+  /** 单个目录：非本人/不存在同报 null（getCase 口径，不泄露存在性） */
+  static async getFolder(
+    id: number,
+    userId: number,
+  ): Promise<TestFolderRow | null> {
+    return prisma.testFolder.findFirst({ where: { id, userId } });
+  }
+
+  /** 建目录（DR11）：parentId=0 建在根下，否则先过上级校验（见
+   *  requireParentFolder）。同层重名不预查——唯一索引就是判据，并发双建
+   *  时后到的一方撞 P2002 转成可读文案 */
+  static async createFolder(input: {
+    userId: number;
+    workspaceId: number;
+    parentId: number;
+    name: string;
+  }): Promise<TestFolderRow> {
+    await UitestRepo.requireParentFolder(input);
+    try {
+      return await prisma.testFolder.create({
+        data: {
+          userId: input.userId,
+          workspaceId: input.workspaceId,
+          parentId: input.parentId,
+          name: input.name,
+        },
+      });
+    } catch (cause) {
+      throw folderWriteError(cause);
+    }
+  }
+
+  /** 改名（DR11：同层不重名，重名报错不自动改名）：归属校验（他人/不存在
+   *  同报「目录不存在或无权访问」）→ 同层重名预查（同用户/工作空间/父目录
+   *  下同名但 id 不同的行——改回原名不算重名）→ update。预查与写入之间
+   *  并发双改名的窗口由唯一索引兜底 */
+  static async renameFolder(
+    id: number,
+    userId: number,
+    name: string,
+  ): Promise<TestFolderRow> {
+    const owned = await UitestRepo.getFolder(id, userId);
+    if (!owned) throw new Error("目录不存在或无权访问");
+    const sibling = await prisma.testFolder.findFirst({
+      where: {
+        userId,
+        workspaceId: owned.workspaceId,
+        parentId: owned.parentId,
+        name,
+        id: { not: id },
+      },
+      select: { id: true },
+    });
+    if (sibling) throw new Error("同一目录下已有同名目录");
+    try {
+      return await prisma.testFolder.update({ where: { id }, data: { name } });
+    } catch (cause) {
+      throw folderWriteError(cause);
+    }
+  }
+
+  /** 删目录（DR12）：归属校验后在一个事务里——目录下的用例移到未分组
+   *  （裸 UPDATE 只写 folderId，见本节头注）、子目录上移一级、删目录行；
+   *  返回两个计数供确认框与结果提示。非本人/不存在返回两个 0 不动库
+   *  （deleteCase 口径） */
+  static async deleteFolder(
+    id: number,
+    userId: number,
+  ): Promise<{ movedCases: number; movedFolders: number }> {
+    const owned = await UitestRepo.getFolder(id, userId);
+    if (!owned) return { movedCases: 0, movedFolders: 0 };
+    return prisma.$transaction(async (tx) => {
+      const movedCases = await tx.$executeRawUnsafe(
+        "UPDATE testCase SET folderId = NULL WHERE folderId = ?",
+        id,
+      );
+      const moved = await tx.testFolder.updateMany({
+        where: { parentId: id },
+        data: { parentId: owned.parentId },
+      });
+      await tx.testFolder.deleteMany({ where: { id } });
+      return { movedCases, movedFolders: moved.count };
+    });
+  }
+
+  /** 批量移动到目录（DR70 本地字段）：folderId 非空时目标目录须为本人
+   *  同一工作空间的目录（他人/不存在同报「目录不存在或无权访问」）；
+   *  null=移到未分组，不查目录。返回实际更新行数——WHERE 按 userId
+   *  过滤，他人/不存在的 id 不命中，调用方据去重后个数算 skipped */
+  static async setCasesFolder(
+    userId: number,
+    workspaceId: number,
+    caseIds: number[],
+    folderId: number | null,
+  ): Promise<number> {
+    if (folderId !== null) {
+      const target = await prisma.testFolder.findFirst({
+        where: { id: folderId, userId, workspaceId },
+        select: { id: true },
+      });
+      if (!target) throw new Error("目录不存在或无权访问");
+    }
+    return UitestRepo.updateCaseLocalField(
+      userId,
+      caseIds,
+      "folderId",
+      folderId,
+    );
+  }
+
+  /** 批量改优先级（DR70 本地字段；0–3 对应 P0–P3，null=清除）：取值域在
+   *  IPC 层校验；返回实际更新行数（同 setCasesFolder） */
+  static async setCasesPriority(
+    userId: number,
+    caseIds: number[],
+    priority: number | null,
+  ): Promise<number> {
+    return UitestRepo.updateCaseLocalField(
+      userId,
+      caseIds,
+      "priority",
+      priority,
+    );
+  }
+
+  /** 建目录的上级校验（parentId=0 建在根下，无需校验）：上级须为本人同一
+   *  工作空间的目录——他人的上级与不存在同报（不泄露存在性）；且上级的
+   *  下一层不得深于 FOLDER_MAX_DEPTH（DR10） */
+  private static async requireParentFolder(input: {
+    userId: number;
+    workspaceId: number;
+    parentId: number;
+  }): Promise<void> {
+    if (input.parentId === 0) return;
+    const parent = await UitestRepo.getFolder(input.parentId, input.userId);
+    if (!parent) throw new Error("上级目录不存在");
+    if (parent.workspaceId !== input.workspaceId) {
+      throw new Error("上级目录不属于当前工作空间");
+    }
+    const depth = await UitestRepo.folderDepth(parent, input.userId);
+    if (depth + 1 > FOLDER_MAX_DEPTH) {
+      throw new Error(`目录层级不能超过 ${FOLDER_MAX_DEPTH} 层`);
+    }
+  }
+
+  /** 目录深度（根下的目录为第 1 层）：自 folder 沿 parentId 逐级上溯到根。
+   *  上溯步数封顶 FOLDER_MAX_DEPTH——合法树必在步数内到根；走满仍未到根
+   *  说明链比上限还深（或成环——parentId 只在建目录与删目录上移两处写入、
+   *  都指向上级，正常路径成不了环），直接回「超限」不再上溯，防止死循环。
+   *  中途祖先行缺失（孤儿链，数据异常）就数到哪儿算哪儿 */
+  private static async folderDepth(
+    folder: TestFolderRow,
+    userId: number,
+  ): Promise<number> {
+    let depth = 1;
+    let parentId = folder.parentId;
+    while (parentId !== 0 && depth <= FOLDER_MAX_DEPTH) {
+      const ancestor = await UitestRepo.getFolder(parentId, userId);
+      if (!ancestor) return depth;
+      depth += 1;
+      parentId = ancestor.parentId;
+    }
+    return parentId === 0 ? depth : FOLDER_MAX_DEPTH + 1;
+  }
+
+  /** 本地字段批量写的单点：一条裸 UPDATE（DR59，见本节头注），全参数化
+   *  ——列名是代码内的固定字面量（只可能是 folderId / priority），值与 id
+   *  全走绑定参数，占位符按 id 个数生成（recomputeLastRun 同款）。空 ids
+   *  不发语句（空 IN 列表是 SQL 语法错），返回 0 */
+  private static async updateCaseLocalField(
+    userId: number,
+    caseIds: number[],
+    column: "folderId" | "priority",
+    value: number | null,
+  ): Promise<number> {
+    if (caseIds.length === 0) return 0;
+    const placeholders = caseIds.map(() => "?").join(", ");
+    return prisma.$executeRawUnsafe(
+      `UPDATE testCase SET ${column} = ? WHERE userId = ? AND id IN (${placeholders})`,
+      value,
+      userId,
+      ...caseIds,
+    );
   }
 
   // —— 凭据 vault（三期 §4.1，均带 userId 隔离）——————————————————

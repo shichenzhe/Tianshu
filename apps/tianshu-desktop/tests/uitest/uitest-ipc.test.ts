@@ -18,6 +18,9 @@
  * 串行链（stop 撞在途 start 排队执行）。
  * handleUser 经捕获 mock 直调 handler（file-write 先例）；prisma/electron/
  * UitestHost 全 stub（uitest-repo.test 先例）。
+ * DR 批1 Task 4（DR66/DR70）：目录与本地字段七通道（注册在
+ * uitest-ipc-organize.ts，registerUitestIpc 末尾转调）——入参校验、
+ * {updated, skipped} 出参、归属被拒不写；仓储语义在 uitest-repo.test。
  */
 import {
   existsSync,
@@ -74,8 +77,18 @@ const prismaStub = vi.hoisted(() => ({
     // appLocale）；per-test mockResolvedValue 配置具体值
     findMany: vi.fn(async (): Array<{ name: string; value: string }> => []),
   },
+  // 目录表（testFolder，DR 批1 v20）：目录与本地字段七通道消费
+  testFolder: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
   $transaction: vi.fn(),
   $executeRawUnsafe: vi.fn(),
+  $queryRawUnsafe: vi.fn(),
 }));
 
 const handleUserMock = vi.hoisted(() => vi.fn());
@@ -333,7 +346,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("二十五通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles）", () => {
+  it("三十二通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；批 6 +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -364,9 +377,16 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:pickStart",
         "uitest:pickCancel",
         "uitest:pickUploadFiles",
+        "uitest:folderList",
+        "uitest:folderCreate",
+        "uitest:folderRename",
+        "uitest:folderDelete",
+        "uitest:caseSetFolder",
+        "uitest:caseSetPriority",
+        "uitest:caseSetEnabled",
       ]),
     );
-    expect(channels).toHaveLength(25);
+    expect(channels).toHaveLength(32);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {
@@ -3337,5 +3357,475 @@ describe("uitest:pickUploadFiles（PA 批 4b）", () => {
     expect(dialogMock.showOpenDialog).toHaveBeenCalledWith({
       properties: ["openFile", "multiSelections"],
     });
+  });
+});
+
+/** 目录与本地字段七通道（DR 批1 Task 4，spec 2026-12-19 DR66/DR70）：入参
+ *  手写校验（ipc-args——requireCaseIds 去重保序、上限 500）+ 归属在 repo
+ *  按 userId（和 workspaceId）过滤；批量三通道出参 {updated, skipped}
+ *  （skipped = 去重后个数 − 实际更新数）。仓储语义的穷举在
+ *  uitest-repo.test「目录与本地字段」——此处只钉通道面：入参→仓储的透传
+ *  形状、校验拒绝、归属被拒时不写（DR81：每个新通道都有别人的 id 被拒）。 */
+describe("目录与本地字段七通道（DR 批1 Task 4，DR66/DR70）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原缺省，防上一测
+    // 的返回值/Once 队列窜位
+    for (const fn of [
+      prismaStub.testFolder.findFirst,
+      prismaStub.testFolder.findMany,
+      prismaStub.testFolder.create,
+      prismaStub.testFolder.update,
+      prismaStub.testFolder.updateMany,
+      prismaStub.testFolder.deleteMany,
+      prismaStub.$executeRawUnsafe,
+      prismaStub.$transaction,
+      prismaStub.testCase.findFirst,
+      prismaStub.testCase.update,
+    ]) {
+      fn.mockReset();
+    }
+    // $transaction 回调形态（uitest-repo.test 同款）：tx 即 stub 本体
+    prismaStub.$transaction.mockImplementation(
+      async (fn: (tx: typeof prismaStub) => Promise<unknown>) => fn(prismaStub),
+    );
+  });
+
+  // —— 目录四通道 ————————————————————————————————————————
+
+  it("folderList：透传 listFolders（userId + workspaceId 归属过滤，parentId、name 升序）；workspaceId 非整数拒绝", async () => {
+    prismaStub.testFolder.findMany.mockResolvedValue([{ id: 3 }]);
+    expect(await handler("uitest:folderList")(undefined, UID, 7)).toEqual([
+      { id: 3 },
+    ]);
+    expect(prismaStub.testFolder.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      orderBy: [{ parentId: "asc" }, { name: "asc" }],
+    });
+    await expect(
+      handler("uitest:folderList")(undefined, UID, "7"),
+    ).rejects.toThrow("workspaceId 必须为整数");
+  });
+
+  it("folderCreate：名称去首尾空格后非空、不超过 50 字；parentId 缺省 0", async () => {
+    prismaStub.testFolder.create.mockResolvedValue({ id: 3 });
+    await handler("uitest:folderCreate")(undefined, UID, {
+      workspaceId: 7,
+      name: "  登录流程  ",
+    });
+    expect(prismaStub.testFolder.create.mock.calls[0]![0].data).toMatchObject({
+      parentId: 0,
+      name: "登录流程",
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "   ",
+      }),
+    ).rejects.toThrow("目录名称不能为空");
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        name: "长".repeat(51),
+      }),
+    ).rejects.toThrow("目录名称不能超过 50 个字符");
+    expect(prismaStub.testFolder.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("folderCreate：恰好 50 字放行；parentId 给了须为整数（null 不当根），userId 由 token 注入", async () => {
+    prismaStub.testFolder.create.mockResolvedValue({ id: 10 });
+    // 上级目录（id 3，根下第 1 层）归属校验桩
+    prismaStub.testFolder.findFirst.mockResolvedValue({
+      id: 3,
+      workspaceId: 7,
+      parentId: 0,
+    });
+    await handler("uitest:folderCreate")(undefined, UID, {
+      workspaceId: 7,
+      parentId: 3,
+      name: "长".repeat(50),
+    });
+    expect(prismaStub.testFolder.create).toHaveBeenCalledWith({
+      data: { userId: UID, workspaceId: 7, parentId: 3, name: "长".repeat(50) },
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: null,
+        name: "子",
+      }),
+    ).rejects.toThrow("parentId 必须为整数");
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, { name: "子" }),
+    ).rejects.toThrow("workspaceId 必须为整数");
+    expect(prismaStub.testFolder.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("归属：folderCreate 的上级目录是别人的/不存在 → 报「上级目录不存在」不建行；本人他空间的上级 → 「上级目录不属于当前工作空间」", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不存在");
+    // 归属查询按 {id, userId}——他人的目录与不存在同报，不泄露存在性
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      workspaceId: 8,
+    });
+    await expect(
+      handler("uitest:folderCreate")(undefined, UID, {
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不属于当前工作空间");
+    expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
+  });
+
+  it("归属：拿别人的目录 id 改名 → 报「目录不存在或无权访问」，不写", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, 9, "新名"),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.testFolder.update).not.toHaveBeenCalled();
+  });
+
+  it("folderRename：名称同样去首尾空格、空名拒绝；改名透传 renameFolder", async () => {
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, 9, "  "),
+    ).rejects.toThrow("目录名称不能为空");
+    await expect(
+      handler("uitest:folderRename")(undefined, UID, "9", "新名"),
+    ).rejects.toThrow("folderId 必须为整数");
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce({ id: 9, name: "旧名" })
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.update.mockResolvedValue({ id: 9, name: "新名" });
+    expect(
+      await handler("uitest:folderRename")(undefined, UID, 9, "  新名 "),
+    ).toMatchObject({ name: "新名" });
+    expect(prismaStub.testFolder.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { name: "新名" },
+    });
+  });
+
+  it("folderDelete：透传 deleteFolder（出参两个计数）；别人的/不存在的目录 → 两个 0，不进事务", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({
+      id: 9,
+      parentId: 0,
+    });
+    prismaStub.$executeRawUnsafe.mockResolvedValue(2);
+    prismaStub.testFolder.updateMany.mockResolvedValue({ count: 1 });
+    expect(await handler("uitest:folderDelete")(undefined, UID, 9)).toEqual({
+      movedCases: 2,
+      movedFolders: 1,
+    });
+    expect(prismaStub.testFolder.deleteMany).toHaveBeenCalledWith({
+      where: { id: 9 },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    expect(await handler("uitest:folderDelete")(undefined, UID, 10)).toEqual({
+      movedCases: 0,
+      movedFolders: 0,
+    });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+  });
+
+  // —— 批量三通道 ————————————————————————————————————————
+
+  it("caseSetFolder：caseIds 去重保序，skipped = 去重后个数 − updated；空数组、非整数、超过 500 个都拒绝", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [4, 4, 5],
+        folderId: null,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [],
+        folderId: null,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1.5],
+        folderId: null,
+      }),
+    ).rejects.toThrow();
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: Array.from({ length: 501 }, (_, i) => i + 1),
+        folderId: null,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    // 去重保序：重复的 4 只传一次，首次出现的先后不变
+    expect(prismaStub.$executeRawUnsafe.mock.calls[0]!.slice(1)).toEqual([
+      null,
+      UID,
+      4,
+      5,
+    ]);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+  });
+
+  it("caseSetFolder：恰好 500 个放行（报错线是「超过 500」），id 全走绑定参数", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(500);
+    const caseIds = Array.from({ length: 500 }, (_, i) => i + 1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds,
+        folderId: null,
+      }),
+    ).toEqual({ updated: 500, skipped: 0 });
+    const [sql, ...params] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
+    expect(sql).toBe(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (" +
+        caseIds.map(() => "?").join(", ") +
+        ")",
+    );
+    expect(params).toEqual([null, UID, ...caseIds]);
+  });
+
+  it("归属：caseSetFolder 的目标目录不属于本人同一工作空间 → 报「目录不存在或无权访问」不写；更新语句按 userId 过滤，他人/不存在的 id 计入 skipped", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: 99,
+      }),
+    ).rejects.toThrow("目录不存在或无权访问");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    // 归属按 id+userId+workspaceId 三键查目标目录——同用户的他空间目录
+    // 也算无权
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 99, userId: UID, workspaceId: 7 },
+      select: { id: true },
+    });
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce({ id: 9 });
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [4, 5],
+        folderId: 9,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?, ?)",
+      9,
+      UID,
+      4,
+      5,
+    );
+  });
+
+  it("caseSetFolder：folderId 只收整数或 null（移到未分组）；缺省/非整数拒绝不写", async () => {
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        folderId: "9",
+      }),
+    ).rejects.toThrow("folderId 必须为整数");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("caseSetEnabled：团队只读行抛错计入 skipped，其余照改", async () => {
+    const owned = (id: number, centralId: string | null) => ({
+      id,
+      stepsJson: "[]",
+      centralId,
+      name: "a",
+      baseUrl: null,
+      description: null,
+      tagsJson: null,
+      configJson: null,
+    });
+    prismaStub.testCase.findFirst
+      .mockResolvedValueOnce(owned(1, null))
+      .mockResolvedValueOnce(owned(2, "c-1"));
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 1 }));
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [1, 2],
+        enabled: false,
+      }),
+    ).toEqual({ updated: 1, skipped: 1 });
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("归属：caseSetEnabled 里别人的/不存在的用例 id → 计入 skipped、不落 update；enabled 非布尔拒绝", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue(null);
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 6],
+        enabled: true,
+      }),
+    ).toEqual({ updated: 0, skipped: 2 });
+    expect(prismaStub.testCase.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 6, userId: UID },
+      select: { id: true, stepsJson: true, centralId: true },
+    });
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5],
+        enabled: "yes",
+      }),
+    ).rejects.toThrow("enabled 必须为布尔值");
+  });
+
+  it("caseSetEnabled：caseIds 同样去重（重复 id 只改一次）", async () => {
+    prismaStub.testCase.findFirst.mockResolvedValue({
+      id: 5,
+      stepsJson: "[]",
+      centralId: null,
+    });
+    prismaStub.testCase.update.mockResolvedValue(makeCaseRow({ id: 5 }));
+    expect(
+      await handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: [5, 5],
+        enabled: false,
+      }),
+    ).toEqual({ updated: 1, skipped: 0 });
+    expect(prismaStub.testCase.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("caseSetPriority：priority 只收 null 或 0–3 的整数", async () => {
+    await expect(
+      handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [1],
+        priority: 4,
+      }),
+    ).rejects.toThrow("priority 必须为 0–3 或 null");
+    for (const priority of [-1, 1.5, "1", undefined]) {
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId: 7,
+          caseIds: [1],
+          priority,
+        }),
+      ).rejects.toThrow("priority 必须为 0–3 或 null");
+    }
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("归属：caseSetPriority 的更新语句按 userId 过滤，他人/不存在的 id 计入 skipped；null=清除优先级", async () => {
+    prismaStub.$executeRawUnsafe.mockResolvedValue(0);
+    expect(
+      await handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: [5],
+        priority: 2,
+      }),
+    ).toEqual({ updated: 0, skipped: 1 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?)",
+      2,
+      UID,
+      5,
+    );
+    await handler("uitest:caseSetPriority")(undefined, UID, {
+      workspaceId: 7,
+      caseIds: [5],
+      priority: null,
+    });
+    expect(prismaStub.$executeRawUnsafe.mock.calls.at(-1)!.slice(1)).toEqual([
+      null,
+      UID,
+      5,
+    ]);
+  });
+
+  it("批量三通道：caseIds 不是数组或含非整数 → 三个通道都拒绝且不写", async () => {
+    for (const caseIds of [undefined, "1,2", null, ["1"]]) {
+      await expect(
+        handler("uitest:caseSetFolder")(undefined, UID, {
+          workspaceId: 7,
+          caseIds,
+          folderId: null,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+      await expect(
+        handler("uitest:caseSetPriority")(undefined, UID, {
+          workspaceId: 7,
+          caseIds,
+          priority: 1,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+      await expect(
+        handler("uitest:caseSetEnabled")(undefined, UID, {
+          caseIds,
+          enabled: true,
+        }),
+      ).rejects.toThrow("caseIds 必须为非空整数数组");
+    }
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("批量三通道：超过 500 个 → 三个通道都明确报错（Review Focus 2），不触仓储", async () => {
+    const tooMany = Array.from({ length: 501 }, (_, i) => i + 1);
+    await expect(
+      handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: tooMany,
+        folderId: null,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    await expect(
+      handler("uitest:caseSetPriority")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: tooMany,
+        priority: 1,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    await expect(
+      handler("uitest:caseSetEnabled")(undefined, UID, {
+        caseIds: tooMany,
+        enabled: true,
+      }),
+    ).rejects.toThrow("一次最多操作 500 个用例");
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("caseSetFolder：上限按去重后的个数算——600 个重复 id 只操作 1 个用例，不报超限", async () => {
+    // 上限守的是进 SQL 的占位符个数（= 去重后的 id 数），不是入参数组长度
+    prismaStub.$executeRawUnsafe.mockResolvedValue(1);
+    expect(
+      await handler("uitest:caseSetFolder")(undefined, UID, {
+        workspaceId: 7,
+        caseIds: Array.from({ length: 600 }, () => 4),
+        folderId: null,
+      }),
+    ).toEqual({ updated: 1, skipped: 0 });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?)",
+      null,
+      UID,
+      4,
+    );
   });
 });

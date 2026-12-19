@@ -10,7 +10,8 @@
  *   （browsers.json 经 require.resolve("playwright-core/package.json") 的
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
- * - IPC 二十五通道（handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
+ * - IPC 通道数照实况数（目录与本地字段七个在 uitest-ipc-organize.ts，
+ *   本文件末尾转调注册；handleUser userId）：CRUD 直通 repo；runList 先 getCase 验
  *   归属（testRun 无 userId 列——null 拒绝不查 runs）；runGet 走
  *   getRunWithSteps（归属内含）；traceRead（工程版批 5 EN13）同归属
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
@@ -98,6 +99,11 @@ import {
 } from "../../console/connections";
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
+import {
+  optionalString,
+  requireIntId,
+  requireNonEmptyString,
+} from "./ipc-args";
 import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
@@ -107,6 +113,7 @@ import {
   makeUitestTools,
   persistUitestOutcomes,
 } from "./uitest-tools";
+import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
 import {
   resolveStorageState,
   CREDENTIAL_FIELD,
@@ -365,13 +372,6 @@ function describeCause(cause: unknown): string {
   return cause instanceof Error ? cause.message : String(cause);
 }
 
-function requireIntId(value: unknown, label: string): number {
-  if (typeof value !== "number" || !Number.isInteger(value)) {
-    throw new Error(`${label} 必须为整数`);
-  }
-  return value;
-}
-
 /** flakeSummary 入参（工程版批 6 EN15）：caseIds 为当前列表可见行 id
  *  （量级几十，200 上限防渲染层异常巨包撑爆通道——exportSpec 同款防御） */
 const flakeSummaryInputSchema = z.object({
@@ -473,22 +473,6 @@ function makeReplayVisual(
     },
     diffByStep,
   };
-}
-
-/** 可选字符串字段校验（undefined 直通；非字符串抛错） */
-function optionalString(value: unknown, label: string): string | undefined {
-  if (value !== undefined && typeof value !== "string") {
-    throw new Error(`${label} 必须为字符串`);
-  }
-  return value as string | undefined;
-}
-
-/** 中心库通道非空字符串校验（connId/centralCaseId） */
-function requireNonEmptyString(value: unknown, label: string): string {
-  if (typeof value !== "string" || value.length === 0) {
-    throw new Error(`${label} 必须为非空字符串`);
-  }
-  return value;
 }
 
 /** 中心 get 端点 query 路径（casePull 的 server 面=get 端点，不另设通道
@@ -1003,11 +987,13 @@ export async function replayCase(
   return best!;
 }
 
-/** 二十五通道注册（Application 装配调一次，browser-actions-ipc 先例；
+/** 通道注册（Application 装配调一次，browser-actions-ipc 先例；
  *  registry 可注入——中心库编排三通道消费连接注册表 request 面，测试
  *  注独立替身，registerServerIpc(registry) 同款口径；含第二批 Task 4
  *  录制四通道 recordStart/recordStop/pickStart/pickCancel；工程版批 6
- *  +flakeSummary；PA 批 4b +pickUploadFiles——通道计数照实况数，裁定 9） */
+ *  +flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 起末尾转调
+ *  registerUitestOrganizeIpc——目录与本地字段七通道在 uitest-ipc-organize；
+ *  通道计数照实况数，裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1864,4 +1850,8 @@ export function registerUitestIpc(
   handleUser("uitest:pickCancel", async () => {
     recorderHost().cancelPick();
   });
+
+  // 目录与本地字段七通道（DR 批1 Task 4）在独立文件注册——Application
+  // 装配与 E2E 冒烟都只调本函数，通道集合对外仍是这一个入口
+  registerUitestOrganizeIpc();
 }

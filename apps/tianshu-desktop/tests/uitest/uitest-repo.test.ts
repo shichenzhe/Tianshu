@@ -13,6 +13,9 @@
  * 「最近」字段（不再 update 用例行——不刷新 updatedAt；只在新运行 id 更大
  * 时写）、createRun 落 datasetIndex/attempt、启动清扫标 error+unknown 后
  * 重算受影响用例（recomputeLastRun）。
+ * DR 批1 Task 4（DR10–DR12/DR59/DR70）：目录一组方法（list/get/create/
+ * rename/delete——归属、同层重名、深度上限）与本地字段两个方法（folderId /
+ * priority 一条裸 SQL 批量写，不刷新 updatedAt）。
  */
 import {
   existsSync,
@@ -33,6 +36,9 @@ const prismaStub = vi.hoisted(() => ({
     update: vi.fn(),
     findFirst: vi.fn(),
     deleteMany: vi.fn(),
+    // DR 批1 Task 4：钉「本地字段只走裸 SQL、不经 Prisma update 族」的
+    // 负向断言面（deleteFolder / setCasesFolder / setCasesPriority）
+    updateMany: vi.fn(),
   },
   testRun: {
     findUnique: vi.fn(),
@@ -60,6 +66,22 @@ const prismaStub = vi.hoisted(() => ({
   $transaction: vi.fn(),
   // 裸 SQL 通道（touchCredentialUsed 绕开 @updatedAt，评审 Important）
   $executeRawUnsafe: vi.fn(),
+  $queryRawUnsafe: vi.fn(),
+  // 目录表（testFolder，DR 批1 v20——Task 4 目录一组方法）
+  testFolder: {
+    findFirst: vi.fn(),
+    findMany: vi.fn(),
+    create: vi.fn(),
+    update: vi.fn(),
+    updateMany: vi.fn(),
+    deleteMany: vi.fn(),
+  },
+  // 版本历史表（testCaseVersion，DR 批1 v20）：Task 4 的实现不触达，
+  // 随本批补桩供后续任务的用例共用
+  testCaseVersion: {
+    create: vi.fn(),
+    deleteMany: vi.fn(),
+  },
 }));
 
 vi.mock("electron", () => ({
@@ -87,6 +109,7 @@ vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 
 import UitestRepo, {
   type TestCaseRow,
+  type TestFolderRow,
   type TestRunRow,
 } from "../../electron/domains/ai/uitest/uitest.repo";
 import { persistUitestOutcomes } from "../../electron/domains/ai/uitest/uitest-tools";
@@ -1827,5 +1850,372 @@ describe("团队凭据对齐 repo（四期四线 T3，spec 2026-11-29 §3）", (
       where: { id: 5, userId: UID },
       select: { name: true, sealedBlob: true },
     });
+  });
+});
+
+/** 目录行夹具（testFolder，DR 批1 v20） */
+function folderRow(overrides: Partial<TestFolderRow> = {}): TestFolderRow {
+  return {
+    id: 3,
+    userId: UID,
+    workspaceId: 7,
+    parentId: 0,
+    name: "登录流程",
+    createdAt: new Date("2026-12-19T00:00:00Z"),
+    updatedAt: new Date("2026-12-19T00:00:00Z"),
+    ...overrides,
+  };
+}
+
+/** 唯一约束冲突（Prisma P2002——testFolder 的唯一索引只有同层不重名一条） */
+const uniqueViolation = () =>
+  Object.assign(new Error("Unique constraint failed"), { code: "P2002" });
+
+/** 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 DR10–DR12/DR59/DR70）：
+ *  目录 CRUD 的归属、同层重名、深度上限、删除三步；folderId / priority
+ *  走一条裸 SQL 批量写（不刷新 updatedAt）。上级链用 findFirst 的 Once
+ *  队列表达（mock 层不走 where 过滤——每条 Once 即一次上溯）。 */
+describe("目录与本地字段（DR 批1 Task 4）", () => {
+  beforeEach(() => {
+    // clearAllMocks 只清 calls 不清实现/Once——本组逐测还原缺省，防上一测
+    // 的返回值/Once 队列窜位
+    for (const fn of [
+      prismaStub.testFolder.findFirst,
+      prismaStub.testFolder.findMany,
+      prismaStub.testFolder.create,
+      prismaStub.testFolder.update,
+      prismaStub.testFolder.updateMany,
+      prismaStub.testFolder.deleteMany,
+      prismaStub.$executeRawUnsafe,
+    ]) {
+      fn.mockReset();
+    }
+  });
+
+  it("listFolders：按 userId+workspaceId 过滤，parentId 升序、同级 name 升序；getFolder 按 {id,userId} 查、查无返回 null", async () => {
+    prismaStub.testFolder.findMany.mockResolvedValue([folderRow()]);
+    expect(await UitestRepo.listFolders(UID, 7)).toEqual([folderRow()]);
+    expect(prismaStub.testFolder.findMany).toHaveBeenCalledWith({
+      where: { userId: UID, workspaceId: 7 },
+      orderBy: [{ parentId: "asc" }, { name: "asc" }],
+    });
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow())
+      .mockResolvedValueOnce(null);
+    expect(await UitestRepo.getFolder(3, UID)).toEqual(folderRow());
+    // 换个 userId 查同一 id → null（归属在 where 里，他人的目录不回行）
+    expect(await UitestRepo.getFolder(3, 4)).toBeNull();
+    expect(prismaStub.testFolder.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 3, userId: 4 },
+    });
+  });
+
+  it("createFolder：根下建目录；同层重名（P2002）转成可读错误", async () => {
+    prismaStub.testFolder.create.mockResolvedValue(folderRow());
+    expect(
+      await UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 0,
+        name: "登录流程",
+      }),
+    ).toMatchObject({ id: 3 });
+    expect(prismaStub.testFolder.create).toHaveBeenCalledWith({
+      data: { userId: UID, workspaceId: 7, parentId: 0, name: "登录流程" },
+    });
+    // 根下建目录不查任何目录行
+    expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    prismaStub.testFolder.create.mockRejectedValueOnce(uniqueViolation());
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 0,
+        name: "登录流程",
+      }),
+    ).rejects.toThrow("同一目录下已有同名目录");
+  });
+
+  it("createFolder：上级目录不存在、或不属于当前工作空间 → 拒绝", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不存在");
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(
+      folderRow({ id: 9, workspaceId: 8 }),
+    );
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不属于当前工作空间");
+    expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
+  });
+
+  it("createFolder：上级归属查询按 {id, userId}——他人的上级目录与不存在同报，不泄露存在性", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).rejects.toThrow("上级目录不存在");
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 9, userId: UID },
+    });
+  });
+
+  it("createFolder：第 4 层下再建子目录被拒；第 3 层下可以", async () => {
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 4, parentId: 3 }))
+      .mockResolvedValueOnce(folderRow({ id: 3, parentId: 2 }))
+      .mockResolvedValueOnce(folderRow({ id: 2, parentId: 1 }))
+      .mockResolvedValueOnce(folderRow({ id: 1, parentId: 0 }));
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 4,
+        name: "太深",
+      }),
+    ).rejects.toThrow("目录层级不能超过 4 层");
+    expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 3, parentId: 2 }))
+      .mockResolvedValueOnce(folderRow({ id: 2, parentId: 1 }))
+      .mockResolvedValueOnce(folderRow({ id: 1, parentId: 0 }));
+    prismaStub.testFolder.create.mockResolvedValue(folderRow());
+    await UitestRepo.createFolder({
+      userId: UID,
+      workspaceId: 7,
+      parentId: 3,
+      name: "第四层",
+    });
+    expect(prismaStub.testFolder.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("createFolder：上级链比上限还深（数据异常）或成环 → 上溯步数封顶后同样报超限，不死循环", async () => {
+    // 5 层链：上级在第 5 层——正常路径建不出来（parentId 只在建目录与
+    // 删目录上移两处写入、都指向上级），只在库被外部改坏时出现
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 5, parentId: 4 }))
+      .mockResolvedValueOnce(folderRow({ id: 4, parentId: 3 }))
+      .mockResolvedValueOnce(folderRow({ id: 3, parentId: 2 }))
+      .mockResolvedValueOnce(folderRow({ id: 2, parentId: 1 }))
+      .mockResolvedValueOnce(folderRow({ id: 1, parentId: 0 }));
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 5,
+        name: "更深",
+      }),
+    ).rejects.toThrow("目录层级不能超过 4 层");
+    expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
+    // 上级与其祖先逐级各查一次，且每一次都带 userId——漏传时 Prisma 把
+    // undefined 当「不过滤」，别人的目录行也能被当成自己的祖先
+    expect(
+      prismaStub.testFolder.findFirst.mock.calls.map(
+        ([arg]: [{ where: { id: number; userId: number } }]) => arg.where,
+      ),
+    ).toEqual([
+      { id: 5, userId: UID },
+      { id: 4, userId: UID },
+      { id: 3, userId: UID },
+      { id: 2, userId: UID },
+      { id: 1, userId: UID },
+    ]);
+    // 成环：每一级都指回环内（findFirst 恒回同一行）——上溯至多再走
+    // FOLDER_MAX_DEPTH 步即收口
+    prismaStub.testFolder.findFirst.mockReset();
+    prismaStub.testFolder.findFirst.mockResolvedValue(
+      folderRow({ id: 6, parentId: 7 }),
+    );
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 7,
+        name: "环",
+      }),
+    ).rejects.toThrow("目录层级不能超过 4 层");
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledTimes(5);
+  });
+
+  it("createFolder：上级的祖先行缺失（孤儿链，数据异常）→ 数到哪儿算哪儿，不误报超限", async () => {
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 9, parentId: 404 }))
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.create.mockResolvedValue(folderRow({ id: 10 }));
+    await expect(
+      UitestRepo.createFolder({
+        userId: UID,
+        workspaceId: 7,
+        parentId: 9,
+        name: "子",
+      }),
+    ).resolves.toMatchObject({ id: 10 });
+  });
+
+  it("renameFolder：归属校验；同层已有同名 → 报重名；正常改名", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValueOnce(null);
+    await expect(UitestRepo.renameFolder(9, UID, "新名")).rejects.toThrow(
+      "目录不存在或无权访问",
+    );
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 9, name: "旧名" }))
+      .mockResolvedValueOnce(folderRow({ id: 8, name: "新名" }));
+    await expect(UitestRepo.renameFolder(9, UID, "新名")).rejects.toThrow(
+      "同一目录下已有同名目录",
+    );
+    expect(prismaStub.testFolder.update).not.toHaveBeenCalled();
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 9, name: "旧名" }))
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.update.mockResolvedValue(
+      folderRow({ id: 9, name: "新名" }),
+    );
+    expect(await UitestRepo.renameFolder(9, UID, "新名")).toMatchObject({
+      name: "新名",
+    });
+    expect(prismaStub.testFolder.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: { name: "新名" },
+    });
+  });
+
+  it("renameFolder：重名预查限定同用户/同工作空间/同父目录/同名/异 id；非唯一冲突的错误原样上抛", async () => {
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 9, name: "旧名" }))
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.update.mockRejectedValueOnce(new Error("db locked"));
+    await expect(UitestRepo.renameFolder(9, UID, "新名")).rejects.toThrow(
+      "db locked",
+    );
+    expect(prismaStub.testFolder.findFirst).toHaveBeenNthCalledWith(2, {
+      where: {
+        userId: UID,
+        workspaceId: 7,
+        parentId: 0,
+        name: "新名",
+        id: { not: 9 },
+      },
+      select: { id: true },
+    });
+    // 并发双改名：预查都没查到、后写的一方撞唯一索引 → 同样转重名文案
+    prismaStub.testFolder.findFirst
+      .mockResolvedValueOnce(folderRow({ id: 9, name: "旧名" }))
+      .mockResolvedValueOnce(null);
+    prismaStub.testFolder.update.mockRejectedValueOnce(uniqueViolation());
+    await expect(UitestRepo.renameFolder(9, UID, "新名")).rejects.toThrow(
+      "同一目录下已有同名目录",
+    );
+  });
+
+  it("deleteFolder：目录下用例移到未分组（原生 SQL，不刷新 updatedAt）、子目录上移、删目录；目录不存在返回两个 0", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(
+      folderRow({ id: 9, parentId: 4 }),
+    );
+    prismaStub.$executeRawUnsafe.mockResolvedValue(3);
+    prismaStub.testFolder.updateMany.mockResolvedValue({ count: 2 });
+    expect(await UitestRepo.deleteFolder(9, UID)).toEqual({
+      movedCases: 3,
+      movedFolders: 2,
+    });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE testCase SET folderId = NULL WHERE folderId = ?",
+      9,
+    );
+    expect(prismaStub.testFolder.updateMany).toHaveBeenCalledWith({
+      where: { parentId: 9 },
+      data: { parentId: 4 },
+    });
+    expect(prismaStub.testFolder.deleteMany).toHaveBeenCalledWith({
+      where: { id: 9 },
+    });
+    expect(prismaStub.testCase.updateMany).not.toHaveBeenCalled();
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    expect(await UitestRepo.deleteFolder(99, UID)).toEqual({
+      movedCases: 0,
+      movedFolders: 0,
+    });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+    // 归属查询按 {id, userId}——他人的目录与不存在同走「两个 0」
+    expect(prismaStub.testFolder.findFirst).toHaveBeenLastCalledWith({
+      where: { id: 99, userId: UID },
+    });
+  });
+
+  it("setCasesFolder / setCasesPriority：一条原生 SQL，按 userId 过滤，返回更新行数", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(folderRow({ id: 9 }));
+    prismaStub.$executeRawUnsafe.mockResolvedValue(2);
+    expect(await UitestRepo.setCasesFolder(UID, 7, [1, 2, 3], 9)).toBe(2);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledWith(
+      "UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (?, ?, ?)",
+      9,
+      UID,
+      1,
+      2,
+      3,
+    );
+    expect(await UitestRepo.setCasesPriority(UID, [1], 2)).toBe(2);
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenLastCalledWith(
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?)",
+      2,
+      UID,
+      1,
+    );
+    // 移到未分组（folderId=null）不校验目录
+    expect(await UitestRepo.setCasesFolder(UID, 7, [1], null)).toBe(2);
+    expect(prismaStub.$executeRawUnsafe.mock.calls.at(-1)!.slice(1)).toEqual([
+      null,
+      UID,
+      1,
+    ]);
+    // 语句只写目标列：不碰 updatedAt，也不经 Prisma update 族（会连带翻新）
+    for (const call of prismaStub.$executeRawUnsafe.mock.calls) {
+      expect(String(call[0])).not.toContain("updatedAt");
+    }
+    expect(prismaStub.testCase.updateMany).not.toHaveBeenCalled();
+    expect(prismaStub.testCase.update).not.toHaveBeenCalled();
+  });
+
+  it("setCasesFolder：目标目录不存在或不属于该工作空间 → 抛错，不写", async () => {
+    prismaStub.testFolder.findFirst.mockResolvedValue(null);
+    await expect(UitestRepo.setCasesFolder(UID, 7, [1], 99)).rejects.toThrow(
+      "目录不存在或无权访问",
+    );
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    // 归属按 id+userId+workspaceId 三键——同用户的他空间目录也算无权
+    expect(prismaStub.testFolder.findFirst).toHaveBeenCalledWith({
+      where: { id: 99, userId: UID, workspaceId: 7 },
+      select: { id: true },
+    });
+  });
+
+  it("setCasesPriority：占位符按 id 个数生成，id 全走绑定参数不拼进 SQL", async () => {
+    const ids = [1, 2, 3, 4, 5];
+    await UitestRepo.setCasesPriority(UID, ids, 0);
+    const [sql, ...params] = prismaStub.$executeRawUnsafe.mock.calls[0]!;
+    expect(sql).toBe(
+      "UPDATE testCase SET priority = ? WHERE userId = ? AND id IN (?, ?, ?, ?, ?)",
+    );
+    expect(params).toEqual([0, UID, ...ids]);
+  });
+
+  it("setCasesFolder / setCasesPriority：caseIds 为空 → 返回 0 且不发语句（空 IN 列表是 SQL 语法错）", async () => {
+    expect(await UitestRepo.setCasesPriority(UID, [], 1)).toBe(0);
+    expect(await UitestRepo.setCasesFolder(UID, 7, [], null)).toBe(0);
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
   });
 });

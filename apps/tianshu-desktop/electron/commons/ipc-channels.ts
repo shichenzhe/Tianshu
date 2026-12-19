@@ -245,6 +245,21 @@ export const IPC_INVOKE_ALLOWLIST = [
   // pickUploadFiles（uitest PA 批 4b Task 7）：「选取本机文件」——主进程开
   // 文件对话框并读文件，通道不收入参（渲染层传不了路径）
   "uitest:pickUploadFiles",
+  // 目录与本地字段七通道（uitest DR 批1 Task 4，spec 2026-12-19 DR66/DR70）
+  // folderList：目录树数据源（userId + workspaceId 过滤）
+  "uitest:folderList",
+  // folderCreate：新建目录（parentId 缺省 0=根；同层重名/超深度/上级不存在报错）
+  "uitest:folderCreate",
+  // folderRename：目录改名（同层不重名，重名报错不自动改名）
+  "uitest:folderRename",
+  // folderDelete：删目录——目录下用例移到未分组、子目录上移，回两个计数
+  "uitest:folderDelete",
+  // caseSetFolder：批量移动到目录（folderId null=未分组）；本地字段，团队只读行也可改
+  "uitest:caseSetFolder",
+  // caseSetPriority：批量改优先级（0–3 / null 清除）；本地字段，团队只读行也可改
+  "uitest:caseSetPriority",
+  // caseSetEnabled：批量启停（逐个经 updateCase——团队只读行计入 skipped）
+  "uitest:caseSetEnabled",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

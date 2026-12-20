@@ -337,18 +337,21 @@
  *   用户新建的工作空间里（路径 D 的空间有前面各路径留下的运行，「恰四
  *   条」的全集断言无从判别）：甲乙两个用例名前缀只差最后一个字符、丙是他
  *   人同空间、丁是本人他空间，六条运行的时间显式给。①查询：无筛选恰四
- *   条、最新在前、分状态计数各 1，行上恰是运行列加用例名与目录（没有步骤
- *   快照与会话 id），日期经 new Date 还原成插入的时刻；筛选逐项只看 id 集
- *   合；a2 的开始时刻钉在 X 上——from=X 含端点、to=X 不含端点（ISO 字符串
- *   与 Date 实例两种入参）；带 status 筛选时 counts 与无筛选时相同；分页三
- *   页；他人用例回空页、他空间的运行只在他空间的查询里出现；三条坏入参文
- *   案逐字。②搜索转义：`%`、`_`、反斜杠三个 LIKE 特殊字符按字面。
- *   判别点是「反斜杠 + 乙」：不转义反斜杠时它吃掉自己、模式变成搜
- *   「乙」，会带出 b1；单独一个反斜杠转不转义都空、不抛（这一条没有判
- *   别力）。③清理预览：期望字节数现算（a1 目录 + runs 目录下全部孤儿目
- *   录），预览零写入，180 天不算 100 天前的 b1 而孤儿仍计入，两条坏入
- *   参文案逐字。④清理真删：候选的行与目录、孤儿目录都没了，非候选的
- *   原样，最近结果重算（甲指向 a2、乙清空、丙丁不动），再预览全 0。
+ *   条、按 id 倒序（自增 id 即创建序——夹具故意让 id 序与开始时间序相反，
+ *   b1 是 100 天前却排第一）、分状态计数各 1，行上恰是运行列加用例名与
+ *   目录（没有步骤快照与会话 id），日期列在出参里是 Date 实例（DR66，断言
+ *   钉住）、读回插入的时刻；筛选逐项只看 id 集合；a2 的开始时刻钉在 X 上
+ *   ——from=X 含端点、to=X 不含端点（ISO 字符串与 Date 实例两种入参）；带
+ *   status 筛选时 counts 与无筛选时相同；分页三页；他人用例回空页、他空间
+ *   的运行只在他空间的查询里出现；三条坏入参文案逐字。②搜索转义：`%`、
+ *   `_`、反斜杠三个 LIKE 特殊字符按字面。判别点是「反斜杠 + 乙」：不转义
+ *   反斜杠时它吃掉自己、模式变成搜「乙」，会带出 b1；单独一个反斜杠转不
+ *   转义都空、不抛（这一条没有判别力）。③清理预览：期望字节数现算（a1 目
+ *   录 + runs 目录下全部孤儿目录），预览零写入，180 天不算 100 天前的 b1 而
+ *   孤儿仍计入，两条坏入参文案逐字。④清理真删：候选的行与目录、孤儿目录
+ *   都没了，非候选的原样，最近结果重算（甲指向 a2、乙清空、丙丁不动），再
+ *   预览全 0；他人的运行目录（给 c1 造一个带文件的）不被当孤儿删——孤儿
+ *   判定不带归属，但 c1 的运行行还在，目录就不是孤儿。
  *   ⑤分批：新用例直插 501 条 40 天前的运行，预览恰多 501、真删后全部
  *   没了——分批的事务（500 + 1）在真库上清得掉；另两条不删的也钉在这
  *   里——运行中的（40 天前开始、没有结束时间）与近期结束的（40 天前开
@@ -10041,8 +10044,8 @@ const NO_LAST_RUN = {
   lastRunAtMs: null,
 };
 
-/** uitest:runListAll 的一行：只列断言读到的键；两个日期列的运行时形状由
- *  本路径取证后写进 PASS 详情（Date 实例还是字符串都能经 new Date 还原） */
+/** uitest:runListAll 的一行：只列断言读到的键；两个日期列在出参里是 Date
+ *  实例（DR66——expectUrunDates 断言钉住，不是 ISO 字符串） */
 interface PathURunRow {
   id: number;
   status: string;
@@ -10051,8 +10054,8 @@ interface PathURunRow {
   datasetIndex: number | null;
   attempt: number | null;
   error: string | null;
-  startedAt: Date | string;
-  finishedAt: Date | string | null;
+  startedAt: Date;
+  finishedAt: Date | null;
   caseName: string;
   folderId: number | null;
 }
@@ -10350,7 +10353,8 @@ function writePathUFile(
 
 /** 夹具·目录与 a1 的步骤结果行：<a1>/step-0.png（1024 字节）、
  *  <a2>/trace.json、孤儿目录 <95000001>/step-0.png（512 字节）、非数字名目录
- *  not-a-run/keep.txt */
+ *  not-a-run/keep.txt、他人的运行目录 <c1>/step-0.png（256 字节——c1 的运行行
+ *  在，就不是孤儿；钉「别人的运行目录不被当孤儿删」，终审修复 F-M3） */
 async function writePathUArtifacts(
   deps: PathUDeps,
   fx: PathUFixture,
@@ -10359,6 +10363,7 @@ async function writePathUArtifacts(
   writePathUFile(deps, String(fx.a2), "trace.json", '{"version":1}');
   writePathUFile(deps, PATH_U_ORPHAN_DIR, "step-0.png", 512);
   writePathUFile(deps, PATH_U_NON_RUN_DIR, "keep.txt", "keep");
+  writePathUFile(deps, String(fx.c1), "step-0.png", 256);
   await deps.prisma.testStepResult.create({
     data: {
       runId: fx.a1,
@@ -10438,31 +10443,45 @@ function expectUrunRows(page: PathURunPage, fx: PathUFixture): void {
   );
 }
 
-/** 场景①a·日期列：经 new Date 还原成插入的时刻（毫秒相等），运行中的
- *  finishedAt 为 null。回 startedAt 在出参里的运行时形状 */
-function expectUrunDates(page: PathURunPage, fx: PathUFixture): string {
+/** 场景①a·日期列：出参里是 Date 实例（DR66——真引擎经原生查询回的就是
+ *  Date，主进程的类型声明 RunListRow 靠这里钉；渲染层另经 WireDate 归一），
+ *  getTime() 读回插入的时刻（毫秒相等），运行中的 finishedAt 为 null */
+function expectUrunDates(page: PathURunPage, fx: PathUFixture): void {
+  // 每一行：startedAt 是 Date 实例，finishedAt 非 null 时也是（整页都查，
+  // 不只查下面读时刻的那几格）
+  for (const { id, startedAt, finishedAt } of page.rows) {
+    if (
+      !(startedAt instanceof Date) ||
+      (finishedAt !== null && !(finishedAt instanceof Date))
+    ) {
+      fail(
+        "路径U 日期列形状",
+        `运行 ${id} 的日期列在出参里不是 Date 实例：startedAt ${shapeOf(startedAt)}、finishedAt ${shapeOf(finishedAt)}（DR66：主进程回 Date）`,
+      );
+    }
+  }
   const byId = new Map(page.rows.map((row) => [row.id, row]));
-  const msOf = (id: number, key: "startedAt" | "finishedAt") =>
-    new Date(byId.get(id)?.[key] as string).getTime();
+  const msOf = (id: number, key: "startedAt" | "finishedAt"): number | null =>
+    byId.get(id)?.[key]?.getTime() ?? null;
   deepStrictEqual(
     [fx.a1, fx.a2, fx.b1].map((id) => msOf(id, "startedAt")),
     [fx.a1StartedAt, fx.x, fx.b1StartedAt].map((at) => at.getTime()),
-    "行上的 startedAt 经 new Date 还原成插入的时刻（毫秒相等）：a1 = 40 天前、a2 = X、b1 = 100 天前",
+    "行上的 startedAt 是 Date 实例、读回插入的时刻（毫秒相等）：a1 = 40 天前、a2 = X、b1 = 100 天前",
   );
   deepStrictEqual(
     [msOf(fx.a1, "finishedAt"), byId.get(fx.a3)?.finishedAt],
     [plus1s(fx.a1StartedAt).getTime(), null],
-    "a1 的 finishedAt 还原成插入的结束时刻（开始 + 1s）；运行中的 a3 没有 finishedAt",
+    "a1 的 finishedAt 是 Date 实例、读回插入的结束时刻（开始 + 1s）；运行中的 a3 没有 finishedAt",
   );
-  return shapeOf(byId.get(fx.a1)?.startedAt);
 }
 
-/** 场景①a：无筛选的一页——恰四条、最新在前、分状态计数各 1；行形状与
- *  日期。回 startedAt 在出参里的运行时形状（写进 PASS 详情） */
+/** 场景①a：无筛选的一页——恰四条、按 id 倒序（自增 id 即创建序；夹具故意
+ *  让 id 序与开始时间序相反：b1 是 100 天前却排第一）、分状态计数各 1；行形状
+ *  与日期（日期列是 Date 实例，断言钉） */
 async function pathUListAllPage(
   deps: PathUDeps,
   fx: PathUFixture,
-): Promise<{ page: PathURunPage; shape: string }> {
+): Promise<{ page: PathURunPage }> {
   const page = await listUruns(deps);
   deepStrictEqual(
     { ids: idsOf(page), total: page.total, counts: page.counts },
@@ -10471,10 +10490,11 @@ async function pathUListAllPage(
       total: 4,
       counts: { passed: 1, failed: 1, error: 1, running: 1 },
     },
-    "无筛选：本用户本空间恰四条、最新在前，他人（丙）与他空间（丁）的运行不算",
+    "无筛选：本用户本空间恰四条、按 id 倒序，他人（丙）与他空间（丁）的运行不算",
   );
   expectUrunRows(page, fx);
-  return { page, shape: expectUrunDates(page, fx) };
+  expectUrunDates(page, fx);
+  return { page };
 }
 
 /** 筛选逐项只断言 id 集合（what 是断言名，filter 是筛选键） */
@@ -10612,7 +10632,7 @@ async function pathUListAllBadInput(deps: PathUDeps): Promise<void> {
 /** 场景①：运行记录查询 uitest:runListAll——无筛选的一页、行形状与日期、
  *  筛选与端点、分页、归属两键、坏入参 */
 async function pathUListAll(deps: PathUDeps, fx: PathUFixture): Promise<void> {
-  const { page, shape } = await pathUListAllPage(deps, fx);
+  const { page } = await pathUListAllPage(deps, fx);
   await pathUListAllFilters(deps, fx);
   await pathUListAllEndpoints(deps, fx);
   await pathUListAllStatusCounts(deps, fx, page);
@@ -10621,7 +10641,7 @@ async function pathUListAll(deps: PathUDeps, fx: PathUFixture): Promise<void> {
   await pathUListAllBadInput(deps);
   pass(
     "路径U 运行记录查询（真库）",
-    `真 prisma + 真 SQLite 上经已注册的通道 handler（user ${PATH_D_UID}，本路径专用空间 ${fx.workspaceId}）：无筛选恰四条、最新在前 [b1 ${fx.b1}, a3 ${fx.a3}, a2 ${fx.a2}, a1 ${fx.a1}]，counts = passed 1 / failed 1 / error 1 / running 1（他人 user ${PATH_U_OTHER_UID} 同空间的 c1 ${fx.c1}、本用户他空间 ${PATH_T_OTHER_WORKSPACE_ID} 的 d1 ${fx.d1} 都不算）；行上恰是运行列加 caseName / folderId（没有 stepsSnapshotJson 与 sessionId），未分组用例的 folderId 为 null；日期经 new Date 还原成插入的时刻——a1 的 startedAt = ${fx.a1StartedAt.toISOString()}（finishedAt = +1s）、a2 的 startedAt = X = ${fx.x.toISOString()}、b1 = ${fx.b1StartedAt.toISOString()}，运行中的 a3 没有 finishedAt；startedAt 在出参里是 ${shape}；筛选逐项只看 id 集合：status=failed → [a2]（该行 failureCategory = timeout、total = 1，counts 与无筛选时完全相同）、triggerType=schedule → [a2]、failureCategory=timeout → [a2]、caseId=乙 → [b1]、from=2 天前 → [a3, a2]、to=50 天前 → [b1]、from=50 天前 + to=10 天前 → [a1]；端点：from=X → [a3, a2]（含端点）、to=X → [b1, a1]（不含端点），ISO 字符串与 Date 实例两种入参形态结果相同；分页 limit=2：offset 0 → [b1, a3]、offset 2 → [a2, a1]（与首页不相交）、offset 10 → []，total 恒为 4；归属：caseId=丙 → 空页、计数全 0，拿他空间的 workspaceId 查恰是 [d1]（本空间的查询里没有它）；坏入参 limit=0 / status=x / from=yesterday 各被拒，文案逐字`,
+    `真 prisma + 真 SQLite 上经已注册的通道 handler（user ${PATH_D_UID}，本路径专用空间 ${fx.workspaceId}）：无筛选恰四条、按 id 倒序（自增 id 即创建序；夹具故意让 id 序与开始时间序相反）[b1 ${fx.b1}, a3 ${fx.a3}, a2 ${fx.a2}, a1 ${fx.a1}]，counts = passed 1 / failed 1 / error 1 / running 1（他人 user ${PATH_U_OTHER_UID} 同空间的 c1 ${fx.c1}、本用户他空间 ${PATH_T_OTHER_WORKSPACE_ID} 的 d1 ${fx.d1} 都不算）；行上恰是运行列加 caseName / folderId（没有 stepsSnapshotJson 与 sessionId），未分组用例的 folderId 为 null；日期列在出参里是 Date 实例（断言钉住，不是 ISO 字符串）、读回插入的时刻——a1 的 startedAt = ${fx.a1StartedAt.toISOString()}（finishedAt = +1s）、a2 的 startedAt = X = ${fx.x.toISOString()}、b1 = ${fx.b1StartedAt.toISOString()}，运行中的 a3 没有 finishedAt；筛选逐项只看 id 集合：status=failed → [a2]（该行 failureCategory = timeout、total = 1，counts 与无筛选时完全相同）、triggerType=schedule → [a2]、failureCategory=timeout → [a2]、caseId=乙 → [b1]、from=2 天前 → [a3, a2]、to=50 天前 → [b1]、from=50 天前 + to=10 天前 → [a1]；端点：from=X → [a3, a2]（含端点）、to=X → [b1, a1]（不含端点），ISO 字符串与 Date 实例两种入参形态结果相同；分页 limit=2：offset 0 → [b1, a3]、offset 2 → [a2, a1]（与首页不相交）、offset 10 → []，total 恒为 4；归属：caseId=丙 → 空页、计数全 0，拿他空间的 workspaceId 查恰是 [d1]（本空间的查询里没有它）；坏入参 limit=0 / status=x / from=yesterday 各被拒，文案逐字`,
   );
 }
 
@@ -10702,7 +10722,7 @@ const pinnedLastRuns = (fx: PathUFixture): LastRunFace[] => [
   NO_LAST_RUN,
 ];
 
-/** 场景③·库与目录的取证面：运行行数、步骤结果行数、本路径建的四个目录在
+/** 场景③·库与目录的取证面：运行行数、步骤结果行数、本路径建的五个目录在
  *  不在、甲乙丙丁的最近结果（预览不得动它们；真删那组的「重算」靠它不
  *  空真） */
 async function pruneStateFace(deps: PathUDeps, fx: PathUFixture) {
@@ -10720,14 +10740,19 @@ async function pruneStateFace(deps: PathUDeps, fx: PathUFixture) {
   };
 }
 
-/** 场景③·预览前的前置取证：本路径建的四个目录都在，甲、乙的最近结果钉在
- *  a1（passed）、b1（error）上，丙、丁的是空值。回取证面（预览之后要原样） */
+/** 场景③·预览前的前置取证：本路径建的五个目录（含他人的 <c1>）都在，甲、乙
+ *  的最近结果钉在 a1（passed）、b1（error）上，丙、丁的是空值。回取证面（预览
+ *  之后要原样） */
 async function expectUPinnedState(deps: PathUDeps, fx: PathUFixture) {
   const face = await pruneStateFace(deps, fx);
   deepStrictEqual(
     face,
-    { ...face, dirs: [true, true, true, true], lastRuns: pinnedLastRuns(fx) },
-    "前置：本路径建的四个目录都在，甲、乙的最近结果钉在 a1（passed）、b1（error）上，丙、丁的是空值",
+    {
+      ...face,
+      dirs: [true, true, true, true, true],
+      lastRuns: pinnedLastRuns(fx),
+    },
+    "前置：本路径建的五个目录（含他人的 <c1>）都在，甲、乙的最近结果钉在 a1（passed）、b1（error）上，丙、丁的是空值",
   );
   return face;
 }
@@ -10748,7 +10773,7 @@ async function expectUPrunePreview(
   deepStrictEqual(
     await pruneStateFace(deps, fx),
     before,
-    "预览零写入：运行行与步骤结果行数不变，本路径建的四个目录都还在，四个用例的最近结果没动",
+    "预览零写入：运行行与步骤结果行数不变，本路径建的五个目录都还在，四个用例的最近结果没动",
   );
   return { runsBefore: before.runs, stepsBefore: before.steps };
 }
@@ -10804,19 +10829,21 @@ async function pathUPrunePreview(
   await expectUPruneBadInput(deps);
   pass(
     "路径U 清理预览（真库真目录）",
-    `真 prisma + 真目录：runs 目录下整数名、库里没有对应运行行的孤儿目录共 ${orphans.length} 个（本路径造的 ${PATH_U_ORPHAN_DIR} 在内），期望字节数现算 = a1 目录 ${a1Bytes} + 孤儿目录之和 = ${bytes}；预览 30 天 → { count: 2, bytes: ${bytes} }（候选 a1 40 天前、b1 100 天前；1 天前的 a2、运行中的 a3、他人的 c1、他空间的 d1 都不是候选），预览后运行行与步骤结果行数不变（${runsBefore} / ${stepsBefore}），本路径建的四个目录都还在、四个用例的最近结果没动（预览前的取证面：甲钉 a1、乙钉 b1，丙丁空值）；预览 180 天 → { count: 0, bytes: ${bytes - a1Bytes} }（b1 不算，孤儿仍计入）；beforeDays=7 被拒「beforeDays 必须为 30 / 90 / 180」、dryRun 缺省被拒「dryRun 必须为布尔值」`,
+    `真 prisma + 真目录：runs 目录下整数名、库里没有对应运行行的孤儿目录共 ${orphans.length} 个（本路径造的 ${PATH_U_ORPHAN_DIR} 在内；他人的 c1 ${fx.c1} 有目录但运行行在，不算孤儿、不计入），期望字节数现算 = a1 目录 ${a1Bytes} + 孤儿目录之和 = ${bytes}；预览 30 天 → { count: 2, bytes: ${bytes} }（候选 a1 40 天前、b1 100 天前；1 天前的 a2、运行中的 a3、他人的 c1、他空间的 d1 都不是候选），预览后运行行与步骤结果行数不变（${runsBefore} / ${stepsBefore}），本路径建的五个目录（含他人的 <c1>）都还在、四个用例的最近结果没动（预览前的取证面：甲钉 a1、乙钉 b1，丙丁空值）；预览 180 天 → { count: 0, bytes: ${bytes - a1Bytes} }（b1 不算，孤儿仍计入）；beforeDays=7 被拒「beforeDays 必须为 30 / 90 / 180」、dryRun 缺省被拒「dryRun 必须为布尔值」`,
   );
   return bytes;
 }
 
-/** 本路径建的四个目录在不在（依次是 <a1>、<a2>、孤儿目录、not-a-run） */
+/** 本路径建的五个目录在不在（依次是 <a1>、<a2>、孤儿目录、not-a-run、他人
+ *  的 <c1>——最后这个钉「别人的运行目录不被当孤儿删」：孤儿判定不带归属，
+ *  但 c1 的运行行在，目录就不是孤儿） */
 const ownDirsFace = (deps: PathUDeps, fx: PathUFixture): boolean[] =>
-  [fx.a1, fx.a2, PATH_U_ORPHAN_DIR, PATH_U_NON_RUN_DIR].map((name) =>
+  [fx.a1, fx.a2, PATH_U_ORPHAN_DIR, PATH_U_NON_RUN_DIR, fx.c1].map((name) =>
     dirExists(deps, name),
   );
 
 /** 场景④·真删后的行与目录：候选的运行行与步骤结果行、候选与孤儿的目录都
- *  没了，非候选的原样 */
+ *  没了，非候选的原样（他人的 <c1> 目录也在——运行行在就不是孤儿） */
 async function expectUPrunedRowsAndDirs(deps: PathUDeps, fx: PathUFixture) {
   const left = await deps.prisma.testRun.findMany({
     where: { id: { in: [fx.a1, fx.a2, fx.a3, fx.b1, fx.c1, fx.d1] } },
@@ -10836,10 +10863,10 @@ async function expectUPrunedRowsAndDirs(deps: PathUDeps, fx: PathUFixture) {
     {
       runsLeft: [fx.a2, fx.a3, fx.c1, fx.d1],
       a1Steps: 0,
-      dirs: [false, true, false, true],
+      dirs: [false, true, false, true, true],
       orphansLeft: [],
     },
-    "真删后：a1、b1 的运行行与 a1 的步骤结果行没了（a2 / a3 / c1 / d1 还在）；<a1> 与孤儿目录没了（runs 目录下不再有孤儿），<a2> 与 not-a-run 还在",
+    "真删后：a1、b1 的运行行与 a1 的步骤结果行没了（a2 / a3 / c1 / d1 还在）；<a1> 与孤儿目录没了（runs 目录下不再有孤儿），<a2>、not-a-run 与他人的 <c1> 还在",
   );
 }
 
@@ -10887,7 +10914,7 @@ async function pathUPruneApply(
   await expectURecomputedLastRun(deps, fx);
   pass(
     "路径U 清理真删（真库真目录）",
-    `真删 30 天 → { count: 2, bytes: ${expectedBytes} }：a1、b1 的运行行与 a1 的步骤结果行没了，a2 / a3 / c1 / d1 还在；<a1> 目录与本路径造的孤儿目录 ${PATH_U_ORPHAN_DIR} 没了（runs 目录下不再有整数名的孤儿目录——前面路径若留下孤儿也一并清掉），<a2>（有 trace.json）与 not-a-run 还在；甲的最近结果从 a1（passed）重算到 a2（failed，lastRunAt = a2 的结束时间），运行中的 a3 不占位；乙的最近结果三个字段清空；丙、丁不是候选、没被重算，三个字段仍是空值；再预览一次 → { count: 0, bytes: 0 }`,
+    `真删 30 天 → { count: 2, bytes: ${expectedBytes} }：a1、b1 的运行行与 a1 的步骤结果行没了，a2 / a3 / c1 / d1 还在；<a1> 目录与本路径造的孤儿目录 ${PATH_U_ORPHAN_DIR} 没了（runs 目录下不再有整数名的孤儿目录——前面路径若留下孤儿也一并清掉），<a2>（有 trace.json）、not-a-run 与他人的 <c1 ${fx.c1}>（有 step-0.png；运行行在就不是孤儿——孤儿判定不带归属，别人的运行目录不被当孤儿删）还在；甲的最近结果从 a1（passed）重算到 a2（failed，lastRunAt = a2 的结束时间），运行中的 a3 不占位；乙的最近结果三个字段清空；丙、丁不是候选、没被重算，三个字段仍是空值；再预览一次 → { count: 0, bytes: 0 }`,
   );
 }
 

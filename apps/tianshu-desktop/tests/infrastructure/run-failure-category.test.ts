@@ -106,6 +106,16 @@ describe("chunkRunIds（v20 回填三：分批）", () => {
     expect(chunkRunIds(range(500))).toHaveLength(1);
     expect(chunkRunIds([])).toEqual([]);
   });
+
+  it("批大小不是正整数（0 / 负数 / NaN / 小数）→ 抛错，不进循环：0 与负数会让非空列表死循环（DR 批1 终审修复的前置守卫）", () => {
+    for (const size of [0, -1, Number.NaN, 1.5]) {
+      expect(() => chunkRunIds([1, 2], size)).toThrow("批大小须为正整数");
+    }
+    // 空列表同样先过守卫（不是「空列表就放过」）
+    expect(() => chunkRunIds([], 0)).toThrow("批大小须为正整数");
+    // 自定义批大小为正整数时照常切分
+    expect(chunkRunIds(range(5), 2)).toEqual([[1, 2], [3, 4], [5]]);
+  });
 });
 
 describe("warnSkippedRunIds（v20 回填三：不留无痕丢行）", () => {

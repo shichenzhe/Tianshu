@@ -69,11 +69,16 @@ export function groupRunsByFailureCategory(
 }
 
 /** 按批大小切分（每批拼一条 UPDATE … IN (…)）；空列表 → 零批，不会拼出
- *  空的 IN () */
+ *  空的 IN ()。批大小须为正整数：0 或负数会让循环步长不成正，非空列表
+ *  死循环——前置守卫挡在循环之前（DR 批1 终审修复；目前没有调用方传
+ *  size，缺省值是常量） */
 export function chunkRunIds(
   ids: readonly number[],
   size: number = RUN_FAILURE_CATEGORY_BATCH_SIZE,
 ): number[][] {
+  if (!Number.isInteger(size) || size <= 0) {
+    throw new Error(`chunkRunIds：批大小须为正整数，收到 ${size}`);
+  }
   const batches: number[][] = [];
   for (let start = 0; start < ids.length; start += size) {
     batches.push(ids.slice(start, start + size));

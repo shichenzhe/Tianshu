@@ -4,8 +4,8 @@
  * 优先级、入口地址、描述、标签——不再要步骤 JSON，建出来的是空壳用例，步骤
  * 进详情页的编辑器里补。
  * - 目录下拉的初值是调用方给的 defaultFolderId（用例页当前选中的目录），没有
- *   就是「未分组」。目录列表走 ["uitest","folders",workspaceId]（与目录树同一个
- *   查询），对话框打开才取。
+ *   就是「未分组」。目录列表走 useFolderList（与目录树、复制对话框、旧详情页
+ *   同一份查询定义），对话框打开才取。
  * - 字段校验与传键：空字段不传键；标签逗号分隔、去首尾空格去空项后转数组
  *   JSON（lib/display 的 tagsToJson）。目录「未分组」与优先级「未设置」
  *   也都不传键——caseCreate 的 folderId 不收 null（主进程会拒），不传就是
@@ -15,14 +15,15 @@
  *   （/module/ai/uitest/case/<id>?edit=1，详情页接这个参数）。
  * - 失败在对话框内统一 toast.error(mapIpcError(e)) 且不关——目录不存在这类
  *   原因是主进程给的中文原文，改一下就能重试，不必重填。提交进行中两个按钮
- *   都禁用，防重复提交、防提交到一半关掉。
+ *   都禁用，防重复提交、防提交到一半关掉。名称 / 入口地址 / 标签框里按回车
+ *   即「确定」（描述框的回车是换行，不提交）。
  * - 表单状态放在内层组件里，它随对话框内容一起挂载、一起卸载：每次打开都是
  *   空表单加调用方当时给的 defaultFolderId，上一次输入不会带进来。
  */
 import { useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -40,7 +41,14 @@ import {
   type UitestPriority,
 } from "../../api/uitest.api";
 import { tagsToJson } from "../../lib/display";
-import { FormField, FormFooter, FolderSelect, PrioritySelect } from "./selects";
+import { useFolderList } from "../../hooks/use-folder-list";
+import {
+  enterToSubmit,
+  FormField,
+  FormFooter,
+  FolderSelect,
+  PrioritySelect,
+} from "./selects";
 
 export interface CreateCaseDialogProps {
   open: boolean;
@@ -58,11 +66,7 @@ export function CreateCaseDialog({
   defaultFolderId,
 }: CreateCaseDialogProps) {
   const { t } = useTranslation(["uitest"]);
-  const { data: folders = [] } = useQuery({
-    queryKey: ["uitest", "folders", workspaceId],
-    queryFn: () => UitestApi.folderList(workspaceId),
-    enabled: open,
-  });
+  const { data: folders = [] } = useFolderList(workspaceId, { enabled: open });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl max-h-[85vh] overflow-y-auto border border-border/50 rounded-lg shadow-lg">
@@ -166,7 +170,12 @@ function CreateCaseForm({
 
   return (
     <>
-      <CreateCaseFields fields={fields} folders={folders} onPatch={patch} />
+      <CreateCaseFields
+        fields={fields}
+        folders={folders}
+        onPatch={patch}
+        onSubmit={() => void handleSubmit()}
+      />
       <FormFooter
         submitting={saving}
         submitDisabled={nameBlank}
@@ -181,10 +190,17 @@ interface CreateCaseFieldsProps {
   fields: CaseFields;
   folders: UitestFolderRow[];
   onPatch: (next: Partial<CaseFields>) => void;
+  /** 单行输入框里按回车（与底部「确定」同一个提交函数） */
+  onSubmit: () => void;
 }
 
 /** 六个字段：名称；目录与优先级并排；入口地址、描述、标签 */
-function CreateCaseFields({ fields, folders, onPatch }: CreateCaseFieldsProps) {
+function CreateCaseFields({
+  fields,
+  folders,
+  onPatch,
+  onSubmit,
+}: CreateCaseFieldsProps) {
   const { t } = useTranslation(["uitest"]);
   const nameFieldId = useId();
   const folderFieldId = useId();
@@ -200,6 +216,7 @@ function CreateCaseFields({ fields, folders, onPatch }: CreateCaseFieldsProps) {
         value={fields.name}
         placeholder={t("uitest:create.namePlaceholder")}
         onChange={(name) => onPatch({ name })}
+        onEnter={onSubmit}
       />
       <div className="grid gap-4 sm:grid-cols-2">
         <FormField id={folderFieldId} label={t("uitest:create.folder")}>
@@ -225,6 +242,7 @@ function CreateCaseFields({ fields, folders, onPatch }: CreateCaseFieldsProps) {
         value={fields.baseUrl}
         placeholder={t("uitest:create.baseUrlPlaceholder")}
         onChange={(baseUrl) => onPatch({ baseUrl })}
+        onEnter={onSubmit}
       />
       <FormField id={descriptionFieldId} label={t("uitest:create.description")}>
         <Textarea
@@ -241,6 +259,7 @@ function CreateCaseFields({ fields, folders, onPatch }: CreateCaseFieldsProps) {
         value={fields.tags}
         placeholder={t("uitest:create.tags")}
         onChange={(tags) => onPatch({ tags })}
+        onEnter={onSubmit}
       />
     </div>
   );
@@ -252,6 +271,8 @@ interface TextFieldProps {
   value: string;
   placeholder: string;
   onChange: (value: string) => void;
+  /** 框里按回车（即「确定」）；不给就没有 */
+  onEnter?: () => void;
 }
 
 /** 带标签的单行输入（名称 / 入口地址 / 标签共用） */
@@ -261,6 +282,7 @@ function TextField({
   value,
   placeholder,
   onChange,
+  onEnter,
 }: TextFieldProps) {
   return (
     <FormField id={id} label={label}>
@@ -269,6 +291,7 @@ function TextField({
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={onEnter === undefined ? undefined : enterToSubmit(onEnter)}
       />
     </FormField>
   );

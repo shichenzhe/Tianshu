@@ -53,6 +53,10 @@
  *   变了才各调一次专用通道 caseSetFolder / caseSetPriority）；接住 ?edit=1
  *   （新建用例对话框创建成功后的落点：加载完直接进编辑态，随后清参）；
  *   返回、删除成功、查无此用例三处导航改指新用例页 /module/ai/uitest/cases。
+ *   DR 批1 终审修复：只改目录 / 优先级也算未保存（离开守卫按草稿与目录 /
+ *   优先级两类脏各出一句文案，两者同时脏用合并文案；目录 / 优先级不进草稿，
+ *   离开就丢）；两个下拉的显示值不再被 `??` 回落成旧值（选「未分组 / 未设置」
+ *   看得见）；删除成功后失效用例列表（带缓存的列表里被删的行不能留着）。
  */
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -135,12 +139,13 @@ import {
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
 import { useConfirm } from "../components/confirm-dialog";
-import { toPriority } from "../components/case-table/case-row-menu";
 import {
   FolderSelect,
   FormField,
   PrioritySelect,
 } from "../components/case-table/selects";
+import { toPriority } from "../lib/case-table";
+import { useFolderList } from "../hooks/use-folder-list";
 
 /** 新用例页（DR 批1）：返回、删除成功、查无此用例三处导航的落点 */
 const CASES_PATH = "/module/ai/uitest/cases";
@@ -579,11 +584,9 @@ export default function CaseDetailView() {
     draftState.beginEdit();
   }
 
-  // 目录下拉数据源（与目录树、新建对话框同一个查询键）：仅编辑态拉取；
-  // 用例没加载时没有 workspaceId，此时查询不启用（0 只是占位）
-  const foldersQuery = useQuery({
-    queryKey: ["uitest", "folders", caseRow?.workspaceId],
-    queryFn: () => UitestApi.folderList(caseRow?.workspaceId ?? 0),
+  // 目录下拉数据源（use-folder-list：与目录树、新建 / 复制对话框同一份查询
+  // 定义）：仅编辑态拉取；用例没加载时没有 workspaceId，此时查询不启用
+  const foldersQuery = useFolderList(caseRow?.workspaceId, {
     enabled: draft !== null && caseRow !== null,
   });
 
@@ -919,13 +922,21 @@ export default function CaseDetailView() {
   );
 
   // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：
-  // dirty 时拦截离开，确认框（useConfirm，DR 批1 Task 15）决定 proceed/reset
-  // （离开保留草稿可恢复）。确认框是异步的：同一次拦截只问一次——记下已问
+  // 草稿脏、或目录 / 优先级改了（DR58 本地字段不进草稿，离开就丢——所以也
+  // 要拦）时拦截离开，确认框（useConfirm，DR 批1 Task 15）决定 proceed/reset
+  // （离开保留草稿可恢复；目录 / 优先级的修改不保留）。metaDirty 以编辑态
+  // 为前提：取消与保存成功都只退出编辑态、不清 metaEdit，没有这个前提的话
+  // 之后离开会误弹。确认框是异步的：同一次拦截只问一次——记下已问
   // 过的那次拦截的目标 location（blocker 停在 blocked 期间它是同一个对象，
   // reset/proceed 之后再拦是新对象）。effect 的依赖在拦截期间可能变（t 随
   // 切换语言换新），重跑时不能再问：再问会把前一个按「取消」结掉——等于
   // 替用户选了留下，框里剩下的那个点「离开」也不再放行
-  const blocker = useBlocker(draftState.dirty);
+  const metaDirty =
+    draft !== null &&
+    metaEdit !== null &&
+    (metaEdit.folderId !== metaEdit.initial.folderId ||
+      metaEdit.priority !== metaEdit.initial.priority);
+  const blocker = useBlocker(draftState.dirty || metaDirty);
   const askedLocationRef = useRef<Location | null | undefined>(undefined);
   useEffect(() => {
     if (blocker.state !== "blocked") return;
@@ -934,14 +945,21 @@ export default function CaseDetailView() {
     askedLocationRef.current = target;
     void confirm({
       title: t("uitest:detail.leaveDirtyTitle"),
-      description: t("uitest:detail.leaveDirtyBody"),
+      // 文案按哪一类脏出：两者都有要点明「草稿保留、目录 / 优先级丢」
+      description: t(
+        draftState.dirty && metaDirty
+          ? "uitest:detail.leaveBothDirtyBody"
+          : metaDirty
+            ? "uitest:detail.leaveMetaDirtyBody"
+            : "uitest:detail.leaveDirtyBody",
+      ),
       confirmLabel: t("uitest:detail.leaveConfirm"),
       destructive: true,
     }).then((leave) => {
       if (leave) blocker.proceed();
       else blocker.reset();
     });
-  }, [blocker, confirm, t]);
+  }, [blocker, confirm, t, draftState.dirty, metaDirty]);
 
   // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
   // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位，
@@ -1127,6 +1145,10 @@ export default function CaseDetailView() {
     try {
       await UitestApi.caseDelete(caseId);
       toast.success(t("uitest:detail.caseDeleted"));
+      // 失效用例列表（不带 workspaceId 的前缀键）：全局 staleTime 30 秒，不失效
+      // 的话回到列表时被删的行还留在缓存里可点可勾。不复用 invalidateCase()
+      // ——它会把还挂着的详情页重拉成 404、多弹一条「用例不存在」
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
       navigate(CASES_PATH);
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
@@ -1396,9 +1418,15 @@ export default function CaseDetailView() {
                   id={folderFieldId}
                   label={t("uitest:detail.editFolder")}
                 >
+                  {/* 高度与邻居的凭据下拉一致（h-8）；显示值在编辑态下就是
+                      表单值——metaEdit.folderId 为 null 正是选了「未分组」，不能
+                      用 ?? 回落成用例的旧目录 */}
                   <FolderSelect
                     id={folderFieldId}
-                    value={metaEdit?.folderId ?? caseRow.folderId}
+                    className="h-8"
+                    value={
+                      metaEdit === null ? caseRow.folderId : metaEdit.folderId
+                    }
                     folders={foldersQuery.data ?? []}
                     allowUngrouped
                     onChange={(folderId) =>
@@ -1414,7 +1442,12 @@ export default function CaseDetailView() {
                 >
                   <PrioritySelect
                     id={priorityFieldId}
-                    value={metaEdit?.priority ?? toPriority(caseRow.priority)}
+                    className="h-8"
+                    value={
+                      metaEdit === null
+                        ? toPriority(caseRow.priority)
+                        : metaEdit.priority
+                    }
                     onChange={(priority) =>
                       setMetaEdit((prev) =>
                         prev === null ? prev : { ...prev, priority },

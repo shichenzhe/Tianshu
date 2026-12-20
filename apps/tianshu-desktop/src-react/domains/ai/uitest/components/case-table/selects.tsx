@@ -15,12 +15,18 @@
  *   触发器上显示的文字由这里显式给（SelectValue 的 children），不靠 Radix 从
  *   选项里注入——目录列表是异步到的，显式给才跟得上。
  * - id 透传给触发器：调用方用 FormField 给出 <Label htmlFor={id}> 关联
- *   （触发器是 button，同样接 htmlFor）。
+ *   （触发器是 button，同样接 htmlFor）。className 也透传给触发器（表单里
+ *   与邻居控件对齐高度）。
  * - FormField / FormFooter：「标签 + 控件」的字段壳与「取消 / 确定」两个按钮，
  *   两个对话框的字段与底部一致——提交进行中两个按钮都禁用，防重复提交、防
  *   提交到一半关掉。
  */
-import { useMemo, type CSSProperties, type ReactNode } from "react";
+import {
+  useMemo,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -52,6 +58,18 @@ const OUTLINE_BUTTON_HOVER =
   "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 // —— 字段壳与底部按钮 ——
+
+/** 单行输入框里的回车即「确定」（表单的隐式提交语义；描述框的回车是换行，
+ *  不用它）。输入法组合中的回车是在选字，不提交。提交条件不满足（名称为空
+ *  等）由对话框自己的提交函数把关 */
+export function enterToSubmit(submit: () => void) {
+  return (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      submit();
+    }
+  };
+}
 
 export interface FormFieldProps {
   /** 控件的 id，同时给标签的 htmlFor */
@@ -121,6 +139,8 @@ export interface FolderSelectProps {
   allowUngrouped: boolean;
   /** 透传给触发器，供 <Label htmlFor={id}> 关联 */
   id?: string;
+  /** 触发器的类名（如表单里与邻居控件对齐高度） */
+  className?: string;
 }
 
 /** 下拉里的一个目录（层序平铺，depth 留给缩进用） */
@@ -160,6 +180,7 @@ export function FolderSelect({
   folders,
   allowUngrouped,
   id,
+  className,
 }: FolderSelectProps) {
   const { t } = useTranslation(["uitest"]);
   const options = useMemo(() => folderOptions(folders), [folders]);
@@ -184,7 +205,7 @@ export function FolderSelect({
         onChange(next === NONE_VALUE ? null : Number(next))
       }
     >
-      <SelectTrigger id={id}>
+      <SelectTrigger id={id} className={className}>
         <SelectValue placeholder={t("uitest:folder.selectPlaceholder")}>
           {label}
         </SelectValue>
@@ -220,6 +241,8 @@ export interface PrioritySelectProps {
   id?: string;
   /** 还没选时触发器显示的占位文案 */
   placeholder?: string;
+  /** 触发器的类名（如表单里与邻居控件对齐高度） */
+  className?: string;
 }
 
 function priorityLabel(t: TFunction, priority: UitestPriority | null): string {
@@ -228,8 +251,9 @@ function priorityLabel(t: TFunction, priority: UitestPriority | null): string {
     : t(`uitest:priority.p${priority}`);
 }
 
-/** 选项的 value → 优先级：P0–P3 之外（「未设置」的哨兵值）一律是 null */
-function toPriority(value: string): UitestPriority | null {
+/** 选项的 value（Radix Select 的字符串）→ 优先级：P0–P3 之外（「未设置」的
+ *  哨兵值）一律是 null。行上的数字列 → 优先级是 lib/case-table 的 toPriority */
+function toPriorityString(value: string): UitestPriority | null {
   return (
     PRIORITY_OPTIONS.find((priority) => String(priority) === value) ?? null
   );
@@ -243,6 +267,7 @@ export function PrioritySelect({
   onChange,
   id,
   placeholder,
+  className,
 }: PrioritySelectProps) {
   const { t } = useTranslation(["uitest"]);
   const selectedValue =
@@ -254,9 +279,9 @@ export function PrioritySelect({
   return (
     <Select
       value={selectedValue}
-      onValueChange={(next) => onChange(toPriority(next))}
+      onValueChange={(next) => onChange(toPriorityString(next))}
     >
-      <SelectTrigger id={id}>
+      <SelectTrigger id={id} className={className}>
         <SelectValue placeholder={placeholder}>
           {value === undefined ? undefined : priorityLabel(t, value)}
         </SelectValue>

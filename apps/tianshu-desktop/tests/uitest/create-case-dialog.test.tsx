@@ -9,6 +9,8 @@
  * - 可选字段填了才传键：标签逗号分隔去空转 JSON、优先级 0 是 P0
  * - 创建成功：先失效 ["uitest","cases"]，再跳 /module/ai/uitest/case/<id>?edit=1
  * - 创建失败：toast 主进程给的原因，对话框不关；提交进行中「确定」禁用
+ * - 名称 / 入口地址 / 标签框里按回车即「确定」（输入法组合中的回车、描述框
+ *   的回车都不提交；DR 批1 终审修复）
  * - FolderSelect：「未分组」+ 按 buildFolderTree 层序缩进的目录；
  *   allowUngrouped 为假时没有「未分组」选项、值为空显示占位；值指向的目录
  *   不在列表里（还没加载到 / 已删）也显示占位
@@ -470,6 +472,71 @@ describe("CreateCaseDialog（DR25）", () => {
       "",
     );
     expect(screen.getByLabelText("目录").textContent).toBe("支付");
+  });
+
+  // —— DR 批1 终审修复（顺手 9）：单行框里回车即「确定」 ——
+  it("名称 / 入口地址 / 标签框里按回车即「确定」：调一次 caseCreate，载荷与点按钮相同", async () => {
+    vi.mocked(UitestApi.caseCreate).mockResolvedValue(createdRow());
+    renderDialog();
+    fillName("  支付回调 ");
+    fireEvent.change(screen.getByLabelText("入口地址"), {
+      target: { value: "https://pay.test" },
+    });
+    fireEvent.change(screen.getByLabelText(/标签/), {
+      target: { value: "冒烟, 核心" },
+    });
+    fireEvent.keyDown(screen.getByLabelText(/标签/), { key: "Enter" });
+    await waitFor(() => expect(UitestApi.caseCreate).toHaveBeenCalledTimes(1));
+    expect(createParams()).toEqual({
+      workspaceId: 7,
+      name: "支付回调",
+      baseUrl: "https://pay.test",
+      tagsJson: '["冒烟","核心"]',
+    });
+  });
+
+  it("名称为空时在入口地址框里按回车不提交（与「确定」同一个闸）", () => {
+    renderDialog();
+    fireEvent.change(screen.getByLabelText("入口地址"), {
+      target: { value: "https://pay.test" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("入口地址"), { key: "Enter" });
+    expect(UitestApi.caseCreate).not.toHaveBeenCalled();
+  });
+
+  it("描述框里的回车是换行，不提交", () => {
+    renderDialog();
+    fillName("支付回调");
+    const description = screen.getByLabelText("描述");
+    fireEvent.change(description, { target: { value: "第一行" } });
+    fireEvent.keyDown(description, { key: "Enter" });
+    expect(UitestApi.caseCreate).not.toHaveBeenCalled();
+  });
+
+  it("输入法组合中的回车是在选字，不提交；组合结束后再按才提交", async () => {
+    vi.mocked(UitestApi.caseCreate).mockResolvedValue(createdRow());
+    renderDialog();
+    fillName("支付回调");
+    const name = screen.getByLabelText("用例名称");
+    fireEvent.keyDown(name, { key: "Enter", isComposing: true });
+    expect(UitestApi.caseCreate).not.toHaveBeenCalled();
+    fireEvent.keyDown(name, { key: "Enter", isComposing: false });
+    await waitFor(() => expect(UitestApi.caseCreate).toHaveBeenCalledTimes(1));
+  });
+
+  it("提交进行中在名称框里再按回车：只调一次 caseCreate", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseCreate).mockReturnValue(pending.promise);
+    renderDialog();
+    fillName("支付回调");
+    fireEvent.keyDown(screen.getByLabelText("用例名称"), { key: "Enter" });
+    expect(UitestApi.caseCreate).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(screen.getByLabelText("用例名称"), { key: "Enter" });
+    expect(UitestApi.caseCreate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(createdRow());
+    });
+    await waitFor(() => expect(navigateMock).toHaveBeenCalledTimes(1));
   });
 });
 

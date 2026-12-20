@@ -295,6 +295,10 @@ function ListStub() {
   return <div data-testid="uitest-list-stub">{pathname}</div>;
 }
 
+/** 本次渲染用的 QueryClient（renderCaseView 每次新建一个并记在这里——用例
+ *  要 spyOn invalidateQueries 断言失效的键时拿它） */
+let queryClient: QueryClient;
+
 /** 路由壳（data router）：useBlocker 要求 DataRouterContext，须
  *  createMemoryRouter + RouterProvider（MemoryRouter+Routes 不提供）；
  *  列表路由替身供删除/脏守卫放行后的落点断言。path 是初始地址（缺省
@@ -318,12 +322,11 @@ function renderCaseView(path = "/module/ai/uitest/case/12") {
     ],
     { initialEntries: [path] },
   );
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   const view = render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+    <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
       <HeaderHost />
     </QueryClientProvider>,
@@ -938,9 +941,164 @@ describe("CaseDetailView 旧详情页过渡（DR 批1 Task 15）", () => {
       target: { value: "改名" },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    // 等整条保存链走完（caseUpdate → applyMetaEdit → 退出编辑态）再断言：
+    // 专用通道在 caseUpdate 之后才可能被调，caseUpdate 一被调就断言的话这两条
+    // 反向断言只是碰巧落在它前面（终审修复：此前靠 mock 的微任务时序）
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
     expect(UitestApi.caseSetFolder).not.toHaveBeenCalled();
     expect(UitestApi.caseSetPriority).not.toHaveBeenCalled();
+  });
+
+  it("选「未分组」/「未设置」后下拉跟着变（不被回落成旧值）；保存时专用通道各收到 null", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, folderId: 1, priority: 1 });
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText(/编辑.*目录/).textContent).toBe("登录"),
+    );
+    // 两个下拉的高度与邻居的凭据下拉一致（h-8）
+    expect(screen.getByLabelText(/编辑.*目录/).className).toContain("h-8");
+    expect(screen.getByLabelText(/编辑.*优先级/).className).toContain("h-8");
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "未分组");
+    await selectOption(screen.getByLabelText(/编辑.*优先级/), "未设置");
+    // 所见即所存：触发器显示「未分组」「未设置」，不是用例原来的目录 / P1
+    await waitFor(() =>
+      expect(screen.getByLabelText(/编辑.*目录/).textContent).toBe("未分组"),
+    );
+    expect(screen.getByLabelText(/编辑.*优先级/).textContent).toBe("未设置");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        folderId: null,
+      }),
+    );
+    expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+      workspaceId: 7,
+      caseIds: [12],
+      priority: null,
+    });
+  });
+
+  // DR 批1 终审修复（必修项 e）：目录 / 优先级不在草稿里，只改它们离开也要拦
+  it("只改目录 → 点「返回」弹确认（目录 / 优先级那一句）：取消留在编辑态、下拉仍是改后的；离开放行", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("有未保存的修改");
+    expect(dialog.textContent).toContain("离开将丢失未保存的目录 / 优先级修改");
+    expect(dialog.textContent).not.toContain("保留草稿");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.getByLabelText(/编辑.*目录/).textContent).toBe("登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "离开",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+  });
+
+  it("草稿与目录同时脏 → 合并文案：草稿保留、目录 / 优先级修改丢失", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      "草稿会保留，但未保存的目录 / 优先级修改会丢失",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  });
+
+  it("点「取消」退出编辑态后离开不弹：metaEdit 还带着改过的值，但脏守卫以编辑态为前提", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("保存成功后离开不弹", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledTimes(1),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("删除成功后失效用例列表（不带 workspaceId 的前缀键）；不复用 invalidateCase——详情键不重拉成 404", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "确定",
+      }),
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).not.toHaveBeenCalledWith({
+      queryKey: ["uitest", "case", 12],
+    });
+    invalidateSpy.mockRestore();
   });
 
   it("只改优先级 → 只调 caseSetPriority，不调 caseSetFolder", async () => {

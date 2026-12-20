@@ -12,16 +12,20 @@
  * - 目录初值取源用例的目录。folderId 按「有没有改动」分支：改选了传新值
  *   （「未分组」是 null，目录是数字）；没改时源在某个目录就传那个目录（主
  *   进程会校验目录归属，比照抄略严），源在「未分组」就不传键（主进程照抄）。
+ *   源用例的目录已经不在目录列表里（别处删了）：列表到手后初值按「未分组」
+ *   ——不改直接提交会按已删的目录发出去、被主进程以「目录不存在」拒掉；列表
+ *   没到手时不判（照源目录给，等列表到了再对），免得把还没到的列表当成空的。
  * - 提交成功：成功提示 → 失效 ["uitest","cases"] → 关对话框，留在列表页
  *   （副本就在列表里）。失败在对话框内统一 toast.error(mapIpcError(e)) 且
- *   不关；提交进行中两个按钮都禁用，防重复提交、防提交到一半关掉。
+ *   不关；提交进行中两个按钮都禁用，防重复提交、防提交到一半关掉。名称框里
+ *   按回车即「确定」。
  * - 表单状态放在内层组件里，它随对话框内容一起挂载、一起卸载：每次打开都
  *   以调用方当时给的源用例为准，上一次的输入不会带进来。
  */
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -43,7 +47,8 @@ import {
   type UitestCaseRow,
   type UitestFolderRow,
 } from "../../api/uitest.api";
-import { FormField, FormFooter, FolderSelect } from "./selects";
+import { useFolderList } from "../../hooks/use-folder-list";
+import { enterToSubmit, FormField, FormFooter, FolderSelect } from "./selects";
 
 export interface DuplicateCaseDialogProps {
   open: boolean;
@@ -65,11 +70,9 @@ export function DuplicateCaseDialog({
   workspaceId,
 }: DuplicateCaseDialogProps) {
   const { t } = useTranslation(["uitest"]);
-  const { data: folders = [] } = useQuery({
-    queryKey: ["uitest", "folders", workspaceId],
-    queryFn: () => UitestApi.folderList(workspaceId),
-    enabled: open,
-  });
+  // 目录列表没到手时是 undefined（与「到手了但是空的」分开：源目录在不在列表
+  // 里要等列表到了才判）
+  const { data: folders } = useFolderList(workspaceId, { enabled: open });
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="border border-border/50 rounded-lg shadow-lg">
@@ -122,9 +125,22 @@ function folderInput(
 interface DuplicateCaseFormProps {
   source: UitestCaseRow | null;
   cases: UitestCaseRow[];
-  folders: UitestFolderRow[];
+  /** 目录列表；undefined = 还没到手 */
+  folders: UitestFolderRow[] | undefined;
   /** 关闭对话框（取消，或提交成功后） */
   onDone: () => void;
+}
+
+/** 目录下拉的初值：源用例的目录；目录列表已到手、而源目录不在其中（已删）
+ *  时按「未分组」——不改直接提交就不会撞主进程的「目录不存在」。列表还没
+ *  到手时不判，照源目录给 */
+function initialFolderId(
+  source: UitestCaseRow | null,
+  folders: UitestFolderRow[] | undefined,
+): number | null {
+  const folderId = source?.folderId ?? null;
+  if (folders === undefined || folderId === null) return folderId;
+  return folders.some((folder) => folder.id === folderId) ? folderId : null;
 }
 
 /** 表单的状态与提交；源用例下拉本身在 SourceSelect */
@@ -142,8 +158,8 @@ function DuplicateCaseForm({
   const options = useMemo(() => sourceOptions(cases, source), [cases, source]);
   const [pickedId, setPickedId] = useState<number | null>(source?.id ?? null);
   const [name, setName] = useState(() => defaultName(t, source));
-  const [folderId, setFolderId] = useState<number | null>(
-    source?.folderId ?? null,
+  const [folderId, setFolderId] = useState<number | null>(() =>
+    initialFolderId(source, folders),
   );
   const [saving, setSaving] = useState(false);
   /** 此刻的源用例：下拉里选中的那一行 */
@@ -151,6 +167,13 @@ function DuplicateCaseForm({
   const trimmedName = name.trim();
   const noSource = active === null;
   const nameBlank = trimmedName === "";
+  // 用户改过目录就不再跟着源目录 / 列表重算（换源用例时重置）
+  const folderTouchedRef = useRef(false);
+  // 目录列表到手（或换源用例）且用户没改过：初值按此刻的源目录与列表重算
+  useEffect(() => {
+    if (folders === undefined || folderTouchedRef.current) return;
+    setFolderId(initialFolderId(active, folders));
+  }, [folders, active]);
 
   /** 换源用例：名称还是上一个源的默认名（或为空）就换成新源的默认名，手改
    *  过的不动；目录一律换成新源的目录 */
@@ -162,7 +185,8 @@ function DuplicateCaseForm({
       trimmedName === defaultName(t, active).trim();
     setPickedId(nextId);
     if (nameIsDefault) setName(defaultName(t, next));
-    setFolderId(next?.folderId ?? null);
+    folderTouchedRef.current = false;
+    setFolderId(initialFolderId(next, folders));
   }
 
   async function handleSubmit() {
@@ -201,15 +225,19 @@ function DuplicateCaseForm({
             id={nameFieldId}
             value={name}
             onChange={(event) => setName(event.target.value)}
+            onKeyDown={enterToSubmit(() => void handleSubmit())}
           />
         </FormField>
         <FormField id={folderFieldId} label={t("uitest:duplicate.folder")}>
           <FolderSelect
             id={folderFieldId}
             value={folderId}
-            folders={folders}
+            folders={folders ?? []}
             allowUngrouped
-            onChange={setFolderId}
+            onChange={(next) => {
+              folderTouchedRef.current = true;
+              setFolderId(next);
+            }}
           />
         </FormField>
       </div>

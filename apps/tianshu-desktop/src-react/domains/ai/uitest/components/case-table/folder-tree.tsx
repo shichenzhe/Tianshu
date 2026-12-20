@@ -16,12 +16,14 @@
  *   一律 toast + 失效查询：新建、改名只失效 folders，删目录会把用例移到
  *   「未分组」，所以 folders 与 cases 都失效。删的是当前选中目录或它的
  *   子孙时回到「全部用例」，不然页面的目录范围就悬空了。失败一律
- *   toast.error(mapIpcError(e))——文案是主进程给的。
+ *   toast.error(mapIpcError(e))——文案是主进程给的。删除有在途守卫
+ *   （useConfirm 一确认就关框）：在途期间入口函数直接返回、该行的删除按钮
+ *   禁用并转圈，到请求返回为止。
  * - 收起与否是受控的（collapsed / onCollapsedChange）：页面经
  *   useFolderTreeCollapsed 持有再传进来。目录与用例数据也经 props 进来
  *   （查询由页面持有），这里只取 useQueryClient 做失效。
  */
-import { useCallback, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,6 +35,7 @@ import {
   FolderPlus,
   Inbox,
   Layers,
+  Loader2,
   Pencil,
   Trash2,
 } from "lucide-react";
@@ -44,6 +47,7 @@ import {
   type UitestCaseRow,
   type UitestFolderRow,
 } from "../../api/uitest.api";
+import { folderListQueryOptions } from "../../hooks/use-folder-list";
 import {
   buildFolderTree,
   folderAndDescendantIds,
@@ -135,6 +139,8 @@ interface FolderActions {
   submitRename: (folderId: number, name: string) => Promise<void>;
   /** 删除：先确认，确认后调 API、提示、失效两个查询；失败 toast */
   requestDelete: (folder: UitestFolderRow) => Promise<void>;
+  /** 正在删除的目录 id（在途：该行的删除按钮禁用并转圈）；null = 没有 */
+  deletingId: number | null;
   /** 确认框的渲染结果，持有者把它放在 JSX 里 */
   dialog: ReactNode;
 }
@@ -149,12 +155,21 @@ function useFolderActions({
   const { t } = useTranslation(["uitest"]);
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
+  // 删除在途：useConfirm 一确认就关框，确认框留驻到请求结束的那道防重保护
+  // 没有了——ref 是判据（入口函数里直接返回），state 只管按钮的禁用态与转圈
+  const deleteInFlightRef = useRef(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
 
   /** 失效查询。withCases = 删目录：目录下的用例会移到「未分组」，用例
-   *  列表跟着变；新建、改名只动目录 */
+   *  列表跟着变；新建、改名只动目录。目录列表的键取自共用的查询定义
+   *  （use-folder-list），与取数方同一份 */
   function invalidate(withCases: boolean): Promise<unknown> {
-    const keys = [["uitest", "folders", workspaceId]];
-    if (withCases) keys.push(["uitest", "cases", workspaceId]);
+    const keys: ReadonlyArray<readonly unknown[]> = withCases
+      ? [
+          folderListQueryOptions(workspaceId).queryKey,
+          ["uitest", "cases", workspaceId],
+        ]
+      : [folderListQueryOptions(workspaceId).queryKey];
     return Promise.all(
       keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
     );
@@ -181,8 +196,9 @@ function useFolderActions({
     if (selectionGone) onSelect("all");
   }
 
-  async function requestDelete(folder: UitestFolderRow): Promise<void> {
-    const confirmed = await confirm({
+  /** 删除前确认（红色确定）：写明用例与子目录的去向 */
+  async function confirmDelete(folder: UitestFolderRow): Promise<boolean> {
+    return confirm({
       title: t("uitest:folder.deleteTitle"),
       description: t("uitest:folder.deleteBody", {
         name: folder.name,
@@ -191,7 +207,16 @@ function useFolderActions({
       }),
       destructive: true,
     });
-    if (!confirmed) return;
+  }
+
+  /** 删除：入口先看守卫（在途中再点不重复弹确认框；确认框关下到请求发出
+   *  之间没有用户事件能插进来，守卫放在出确认框之前），确认后调 API、
+   *  提示、失效两个查询；在途期间该行删除按钮禁用；失败 toast */
+  async function requestDelete(folder: UitestFolderRow): Promise<void> {
+    if (deleteInFlightRef.current) return;
+    if (!(await confirmDelete(folder)) || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeletingId(folder.id);
     try {
       await UitestApi.folderDelete(folder.id);
       toast.success(t("uitest:folder.toastDeleted"));
@@ -199,10 +224,19 @@ function useFolderActions({
       await invalidate(true);
     } catch (e) {
       toast.error(mapIpcError(e));
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeletingId(null);
     }
   }
 
-  return { submitCreate, submitRename, requestDelete, dialog };
+  return {
+    submitCreate,
+    submitRename,
+    requestDelete,
+    deletingId,
+    dialog,
+  };
 }
 
 // —— 组件 ——
@@ -269,6 +303,7 @@ export function FolderTree(props: FolderTreeProps) {
           onCreate={(parentId) => setForm({ parentId })}
           onRename={(folder) => setForm({ rename: folder })}
           onDelete={actions.requestDelete}
+          deletingId={actions.deletingId}
         />
       )}
       {/* 关着就不挂载：每次打开都是新实例，名称不会残留 */}
@@ -323,6 +358,7 @@ function ExpandedFolderTree({
   onCreate,
   onRename,
   onDelete,
+  deletingId,
 }: {
   tree: FolderNode[];
   cases: UitestCaseRow[];
@@ -334,6 +370,7 @@ function ExpandedFolderTree({
   onCreate: (parentId: number) => void;
   onRename: (folder: UitestFolderRow) => void;
   onDelete: (folder: UitestFolderRow) => Promise<void>;
+  deletingId: number | null;
 }) {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -371,6 +408,7 @@ function ExpandedFolderTree({
         onCreate={onCreate}
         onRename={onRename}
         onDelete={onDelete}
+        deletingId={deletingId}
       />
       {/* 底部「新建目录」：高度与左缘对齐上面的行 */}
       <Button
@@ -436,6 +474,7 @@ interface FolderNodesProps {
   onCreate: (parentId: number) => void;
   onRename: (folder: UitestFolderRow) => void;
   onDelete: (folder: UitestFolderRow) => Promise<void>;
+  deletingId: number | null;
 }
 
 /** 一层目录：每项是一行，子目录缩进一级排在下面 */
@@ -469,13 +508,16 @@ interface FolderRowProps {
   onCreate: (parentId: number) => void;
   onRename: (folder: UitestFolderRow) => void;
   onDelete: (folder: UitestFolderRow) => Promise<void>;
+  deletingId: number | null;
 }
 
-/** 目录行的三个行内按钮：新建子目录 / 重命名 / 删除（aria-label 即按钮名） */
+/** 目录行的三个行内按钮：新建子目录 / 重命名 / 删除（aria-label 即按钮名）；
+ *  正在删的目录，删除按钮禁用并转圈 */
 function folderRowActions(
   folder: UitestFolderRow,
   t: TFunction,
   handlers: Pick<FolderRowProps, "onCreate" | "onRename" | "onDelete">,
+  deleting: boolean,
 ): RowAction[] {
   return [
     {
@@ -492,6 +534,8 @@ function folderRowActions(
       label: t("uitest:folder.delete"),
       icon: <Trash2 aria-hidden="true" />,
       run: () => void handlers.onDelete(folder),
+      disabled: deleting,
+      busy: deleting,
     },
   ];
 }
@@ -505,6 +549,7 @@ function FolderRow({
   onCreate,
   onRename,
   onDelete,
+  deletingId,
 }: FolderRowProps) {
   const { t } = useTranslation(["uitest"]);
   const { folder } = node;
@@ -540,7 +585,12 @@ function FolderRow({
         </span>
       </button>
       <RowActions
-        actions={folderRowActions(folder, t, { onCreate, onRename, onDelete })}
+        actions={folderRowActions(
+          folder,
+          t,
+          { onCreate, onRename, onDelete },
+          deletingId === folder.id,
+        )}
       />
     </div>
   );
@@ -550,6 +600,10 @@ interface RowAction {
   label: string;
   icon: ReactNode;
   run: () => void;
+  /** 在途：按钮禁用 */
+  disabled?: boolean;
+  /** 在途：图标换成转圈 */
+  busy?: boolean;
 }
 
 /** 行内三键：常驻 DOM，悬停这一行或键盘聚焦进来才露出。底色与行的
@@ -565,13 +619,18 @@ function RowActions({ actions }: { actions: RowAction[] }) {
           size="icon"
           aria-label={action.label}
           title={action.label}
+          disabled={action.disabled}
           onClick={action.run}
           className={cn(
             "pointer-events-auto h-6 w-6 text-muted-foreground",
             ROW_ACTION_HOVER,
           )}
         >
-          {action.icon}
+          {action.busy ? (
+            <Loader2 className="animate-spin" aria-hidden="true" />
+          ) : (
+            action.icon
+          )}
         </Button>
       ))}
     </div>

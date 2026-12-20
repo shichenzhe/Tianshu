@@ -14,6 +14,8 @@
  * - 没有源用例（source=null）：下拉显示占位、「确定」禁用，选一个才有默认名
  * - 名称去首尾空格后为空时「确定」禁用；提交进行中「确定」禁用；主进程
  *   报错原样 toast、对话框不关
+ * - DR 批1 终审修复：源目录已不在目录列表里时初值按「未分组」（提交发
+ *   null）；列表没到手时不误判；用户改选过就不再重算；名称框回车即确定
  * mock：UitestApi（caseCreate / caseDuplicate / folderList）+ sonner；真实
  * QueryClient 上 spyOn invalidateQueries 断言失效的键；真实 i18n（zh-CN）
  * 据文案断言；仓库未装 jest-dom，断言直读 DOM。Radix 交互桩、selectOption、
@@ -155,13 +157,19 @@ interface DialogOptions {
   cases?: UitestCaseRow[];
   /** 目录列表（folderList 桩的返回值） */
   folders?: UitestFolderRow[];
+  /** 目录列表一直没到（folderList 桩挂在这个 Promise 上）；给了就不看 folders */
+  pendingFolders?: Promise<UitestFolderRow[]>;
   onOpenChange?: (open: boolean) => void;
 }
 
 /** 渲染一个打开着的对话框：先清掉上一个，文档里同一时刻只有一个 */
 function renderDialog(options: DialogOptions = {}) {
   cleanup();
-  vi.mocked(UitestApi.folderList).mockResolvedValue(options.folders ?? []);
+  if (options.pendingFolders !== undefined) {
+    vi.mocked(UitestApi.folderList).mockReturnValue(options.pendingFolders);
+  } else {
+    vi.mocked(UitestApi.folderList).mockResolvedValue(options.folders ?? []);
+  }
   render(
     <QueryClientProvider client={queryClient}>
       <DuplicateCaseDialog
@@ -512,5 +520,75 @@ describe("DuplicateCaseDialog（DR24 / DR26）", () => {
     expect(screen.getByLabelText("源用例").textContent).toBe("团队用例");
     expect(nameInput().value).toBe("团队用例 (副本)");
     expect(folderTrigger().textContent).toBe("未分组");
+  });
+
+  // DR 批1 终审修复：源目录已不存在时缺省提交必败（主进程报「目录不存在」）
+  it("源用例的目录已不在目录列表里：列表到手后初值按「未分组」，不改直接提交发 folderId: null", async () => {
+    vi.mocked(UitestApi.caseDuplicate).mockResolvedValue(createdRow());
+    // 源在「支付」（id=4），列表里只有「结算」
+    renderDialog({ folders: [SETTLE] });
+    await folderShows("未分组");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(1, {
+        name: "登录冒烟 (副本)",
+        folderId: null,
+      }),
+    );
+  });
+
+  it("目录列表还没到手时不误判：触发器先显示占位（不当成「未分组」），列表到了且源目录在其中就显示源目录", async () => {
+    const pending = deferred<UitestFolderRow[]>();
+    renderDialog({ pendingFolders: pending.promise });
+    await screen.findByRole("dialog");
+    expect(folderTrigger().textContent).toContain("选择目录");
+    expect(folderTrigger().textContent).not.toContain("未分组");
+    await act(async () => {
+      pending.resolve([PAY]);
+    });
+    await folderShows("支付");
+  });
+
+  it("用户在列表到手前已经改选了目录：列表到了不再按源目录重算，用户的选择留着", async () => {
+    vi.mocked(UitestApi.caseDuplicate).mockResolvedValue(createdRow());
+    const pending = deferred<UitestFolderRow[]>();
+    renderDialog({ pendingFolders: pending.promise });
+    await screen.findByRole("dialog");
+    // 列表没到，用户先选了「未分组」（此刻唯一可选项）
+    await selectOption(folderTrigger(), "未分组");
+    await act(async () => {
+      pending.resolve([PAY]);
+    });
+    await waitFor(() =>
+      expect(queryClient.getQueryState(["uitest", "folders", 7])?.data).toEqual(
+        [PAY],
+      ),
+    );
+    expect(folderTrigger().textContent).toBe("未分组");
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.caseDuplicate).toHaveBeenCalledWith(1, {
+        name: "登录冒烟 (副本)",
+        folderId: null,
+      }),
+    );
+  });
+
+  it("名称框里按回车即「确定」；输入法组合中的回车是在选字，不提交", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseDuplicate).mockReturnValue(pending.promise);
+    renderDialog();
+    fireEvent.keyDown(nameInput(), { key: "Enter", isComposing: true });
+    expect(UitestApi.caseDuplicate).not.toHaveBeenCalled();
+    fireEvent.keyDown(nameInput(), { key: "Enter" });
+    await waitFor(() =>
+      expect(UitestApi.caseDuplicate).toHaveBeenCalledTimes(1),
+    );
+    // 在途中再按回车：提交函数自己的在途闸拦着，不发第二个
+    fireEvent.keyDown(nameInput(), { key: "Enter" });
+    expect(UitestApi.caseDuplicate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(createdRow());
+    });
   });
 });

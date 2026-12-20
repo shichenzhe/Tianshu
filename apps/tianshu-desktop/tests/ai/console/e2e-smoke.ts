@@ -667,6 +667,8 @@ interface UitestRunFinishedWire {
  *     failed→passed）+ 零 run 用例（retryCount=2）→ flake-summary 聚合
  *     行（flaky/计数/flakeRate/retryCount）+ 零值行 + 未知 id 剔除；
  *     直通通道桌面侧断言（ENDPOINTS 单源常量 + console ipc 注册面文本锚）
+ *  返回值：① claim-owner 得到的 owner 成员 AK（仅此回显一次）——收尾的
+ *  hook 审阅端点是 owner 专属团队面（裁定 R76 / R113），后续链路要用
  */
 async function runTeamChains(
   label: string,
@@ -679,7 +681,7 @@ async function runTeamChains(
    *  其 server.connected 与无关帧随排空丢弃，不扰主控制连接队列——
    *  runSmokeFlow 直连「SSE 首帧 server.connected」断言不受影响 */
   capture: ControlSession,
-): Promise<void> {
+): Promise<string> {
   // R49 分腿断言锚：审计 detail 的来源端记法必须与链路一致——直连腿 ip=
   // 且禁 via=relay；中继腿 via=relay 且禁 ip=（否则等于用 E2E 把 spec
   // 偏差钉成契约——T6 评审 Important 教训）
@@ -2522,6 +2524,7 @@ async function runTeamChains(
       }
     });
   }
+  return owner.ak;
 }
 
 /** run 台账终态轮询（⑥）：真浏览器墙钟（chromium 下载/启动/导航——首次
@@ -2694,6 +2697,151 @@ async function waitForFinishedFrame(
       return event.payload as unknown as UitestRunFinishedWire;
     }
   }
+}
+
+/**
+ * HK 批 3（R82 / R95）：SessionEnd(app_quit) 在真实 SIGTERM 下结算跑完。自建
+ * 一个不清理的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单
+ * 里；runSmokeFlow 的会话在其 finally 里已删，删除面结算后不在名单内），再
+ * 配用户级 SessionEnd hook（慢 2 秒、落标记文件）、按该会话工作空间口径经
+ * owner 端点批准（携 owner 成员 AK——裁定 R113）（指纹含 cwd——审阅口径须与
+ * 评估口径一致），然后给服务端发 SIGTERM 等它自然退出——不走 stopChild 的
+ * 「SIGTERM 等 3 秒、超窗 SIGKILL」（会截断结算）。两套关停监听器并存时
+ * （R95 修前）Nest 的 cleanup 跑完销毁链即以同信号重发终止进程，2 秒的 hook
+ * 必被截断——标记缺席即红。SIGTERM 期间 direct / capture 两条 SSE 控制连接
+ * 保持在线（生产常态：桌面端挂着 /event）——服务端 app.close() 等不完活跃
+ * 连接时靠统一收口的兜底时限强收连接再退出（裁定 R115）；连接被掐断后
+ * DirectControl.pumpSse 自行吞掉（记 failure，不外抛）。
+ */
+async function runSessionEndOnQuitChain(
+  label: string,
+  direct: DirectControl,
+  model: ModelChoice,
+  child: ChildProcess,
+  dataRoot: string,
+  /** runTeamChains 回显的 owner 成员 AK——hooks/* 四端点全 owner 专属 */
+  ownerAk: string,
+): Promise<void> {
+  const tag = `${label} SessionEnd(app_quit)`;
+  /** 携 owner AK 的请求闭包（runTeamChains 的 asMember 同构——RequestFn 形状）：
+   *  hooks/* 四端点全 owner 专属（裁定 R76 / R113），团队面身份取
+   *  x-tianshu-member 头，静态 Bearer 只过 JWT 层 */
+  const asOwner = (
+    method: "GET" | "POST",
+    reqPath: string,
+    body?: unknown,
+  ): Promise<RequestResult> =>
+    direct.request(method, reqPath, body, { memberAk: ownerAk });
+  const modelRowId = await ensureProviderModel(direct, model);
+  const session = (await call(
+    direct.request.bind(direct),
+    `${tag} session/create`,
+    "session/create",
+    { title: "e2e-session-end", currentModelId: modelRowId },
+  )) as { id: number };
+  const accepted = (await call(
+    direct.request.bind(direct),
+    `${tag} session/send`,
+    "session/send",
+    { sessionId: session.id, content: SEND_PROMPT },
+  )) as { accepted: boolean };
+  if (accepted?.accepted !== true) {
+    fail(`${tag} session/send`, `受理载荷异常：${JSON.stringify(accepted)}`);
+  }
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  for (;;) {
+    if (Date.now() >= deadline) {
+      fail(`${tag} 流式事件`, `${STREAM_TIMEOUT_MS}ms 内未等到 finish`);
+    }
+    const event = await nextEventIn(
+      direct,
+      Math.max(1, deadline - Date.now()),
+      `${tag} 流式事件`,
+    );
+    if (event.type !== "message.chunk") continue;
+    const payload = event.payload as {
+      sessionId?: number;
+      chunk?: { type?: string; errorCode?: string; message?: string };
+    };
+    if (payload.sessionId !== session.id || !payload.chunk) continue;
+    if (payload.chunk.type === "error") {
+      fail(
+        `${tag} 流式事件`,
+        `chunk.error ${payload.chunk.errorCode}: ${payload.chunk.message}`,
+      );
+    }
+    if (payload.chunk.type === "finish") break;
+  }
+
+  const marker = path.join(dataRoot, "session-end-ran.txt");
+  fs.writeFileSync(
+    path.join(dataRoot, "settings.json"),
+    JSON.stringify({
+      hooks: {
+        SessionEnd: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: `sleep 2; echo ran > "${marker}"`,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const workspaceId = (
+    await waitForRow(
+      `${tag} 会话工作空间`,
+      path.join(dataRoot, "database", "local.db"),
+      "SELECT workspaceId FROM session WHERE id = ?",
+      [session.id],
+    )
+  ).workspaceId as number;
+  const view = (await call(
+    asOwner,
+    `${tag} hooks/list`,
+    `${ENDPOINTS.hooks.list}?workspaceId=${String(workspaceId)}`,
+    undefined,
+    "GET",
+  )) as { hooks: Array<{ event: string; fingerprint: string }> };
+  const hook = view.hooks.find((item) => item.event === "SessionEnd");
+  if (!hook) {
+    fail(
+      `${tag} hooks/list`,
+      `用户级配置的 SessionEnd 未出现在清单：${JSON.stringify(view).slice(0, 300)}`,
+    );
+  }
+  await call(asOwner, `${tag} hooks/approve`, ENDPOINTS.hooks.approve, {
+    fingerprint: hook.fingerprint,
+    workspaceId,
+  });
+
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", (code) => resolve(code));
+  });
+  child.kill("SIGTERM");
+  const code = await Promise.race([
+    exited,
+    delay(20_000).then(() => "timeout" as const),
+  ]);
+  if (code !== 0) {
+    fail(
+      `${tag} 真信号结算`,
+      `SIGTERM 后退出码 ${String(code)}（期望 0：结算跑完 → app.close() → exit(0)）`,
+    );
+  }
+  if (!fs.existsSync(marker)) {
+    fail(
+      `${tag} 真信号结算`,
+      "SessionEnd hook 未跑完——标记文件缺席（结算被 Nest 自带关停钩子截断？裁定 R95）",
+    );
+  }
+  pass(
+    `${tag} 真信号结算`,
+    "SIGTERM → 慢 2 秒的 SessionEnd hook 跑完落标记 → exit(0)",
+  );
 }
 
 /**
@@ -3085,7 +3233,9 @@ async function runDirect(
     capture = new DirectControl(info.port, info.token);
     // 团队鉴权三链路先行（零模型依赖 fail-fast；其后既有链路即「无 AK
     // 既有面回归」的照常实证——已认领部署非团队面零回归）
-    await runTeamChains(
+    // 返回 owner 的成员 AK：收尾的 hook 审阅端点是 owner 专属团队面（裁定
+    // R76 / R113）——身份取 x-tianshu-member 头，静态 Bearer 只过 JWT 层
+    const ownerAk = await runTeamChains(
       label,
       direct,
       path.join(dataRoot, "database", "local.db"),
@@ -3094,6 +3244,17 @@ async function runDirect(
     );
     if (model) {
       await runSmokeFlow(label, direct, model, true);
+      // HK 批 3（R82 / R95）：直连链收尾走真信号结算用例——它自己发 SIGTERM
+      // 并等进程自然退出（finally 的 stopChild 对已退出的进程为 no-op；其
+      // 「SIGTERM 等 3 秒、超窗 SIGKILL」会截断 SessionEnd 结算）
+      await runSessionEndOnQuitChain(
+        label,
+        direct,
+        model,
+        child,
+        dataRoot,
+        ownerAk,
+      );
     } else {
       log(
         `${label} 模型依赖面跳过（无真实模型——send→流式冒烟需模型，团队链路已跑）`,

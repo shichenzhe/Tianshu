@@ -1,0 +1,182 @@
+// src-react/domains/ai/uitest/components/runs-toolbar.tsx
+/**
+ * 运行记录页工具条（DR 批2 Task 8，规格 DR35）：搜索框、触发方式下拉、时间范围
+ * 下拉、右侧「清理旧记录…」。这里不持状态——筛选在 URL 上（裁定 R-22），每次变化
+ * 原样回传给页面。
+ * - 搜索框是受控输入：文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面
+ *   防抖）。
+ * - 两个下拉都是 Radix Select：value 是字符串、不许空串项——「全部触发方式」用哨兵
+ *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。
+ *   触发器上显示的文字由这里显式给（SelectValue 的 children），不靠 Radix 从选项里
+ *   注入。时间范围触发器带 aria-label——「今天」单独念不出是什么的范围。有条件
+ *   生效时（非「全部触发方式」）触发器高亮。
+ */
+import type { JSX } from "react";
+import { useTranslation } from "react-i18next";
+import { Search, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import type { UitestTriggerType } from "../api/uitest.api";
+import { triggerTypeKey } from "../lib/display";
+import type { RunRange } from "../lib/run-list";
+
+export interface RunsToolbarProps {
+  /** 搜索框里的文字（受控；写回 URL 由页面防抖） */
+  search: string;
+  onSearchChange: (value: string) => void;
+  triggerType: UitestTriggerType | null;
+  onTriggerTypeChange: (value: UitestTriggerType | null) => void;
+  range: RunRange;
+  onRangeChange: (value: RunRange) => void;
+  /** 「清理旧记录…」：对话框由页面打开 */
+  onPruneClick: () => void;
+}
+
+/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
+const HOVER_CLASS =
+  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
+
+/** 「全部触发方式」在 Radix Select 里的哨兵值（value 不许是空串项） */
+const ANY_TRIGGER = "any";
+
+const TRIGGER_TYPES: readonly UitestTriggerType[] = [
+  "replay",
+  "ai",
+  "heal",
+  "schedule",
+];
+const RUN_RANGES: readonly RunRange[] = ["today", "7d", "30d", "all"];
+
+const RANGE_LABEL_KEY: Record<RunRange, string> = {
+  today: "uitest:runs.rangeToday",
+  "7d": "uitest:runs.range7d",
+  "30d": "uitest:runs.range30d",
+  all: "uitest:runs.rangeAll",
+};
+
+/** 下拉的 value（字符串）→ 触发方式；哨兵值与不认识的取值都是 null（不限） */
+function toTriggerType(value: string): UitestTriggerType | null {
+  return TRIGGER_TYPES.find((type) => type === value) ?? null;
+}
+
+function toRunRange(value: string): RunRange {
+  return RUN_RANGES.find((range) => range === value) ?? "all";
+}
+
+export function RunsToolbar({
+  search,
+  onSearchChange,
+  triggerType,
+  onTriggerTypeChange,
+  range,
+  onRangeChange,
+  onPruneClick,
+}: RunsToolbarProps): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <SearchBox value={search} onChange={onSearchChange} />
+      <Select
+        value={triggerType ?? ANY_TRIGGER}
+        onValueChange={(next) => onTriggerTypeChange(toTriggerType(next))}
+      >
+        <SelectTrigger
+          data-testid="runs-trigger"
+          className={cn(
+            "h-7 w-auto min-w-[132px] gap-1 border-border/50",
+            HOVER_CLASS,
+            triggerType !== null &&
+              "border-primary/40 bg-primary-subtle text-primary",
+          )}
+        >
+          <SelectValue>
+            {triggerType === null
+              ? t("uitest:runs.triggerAny")
+              : t(triggerTypeKey(triggerType))}
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent className={POPOVER_CLASS}>
+          <SelectItem value={ANY_TRIGGER}>
+            {t("uitest:runs.triggerAny")}
+          </SelectItem>
+          {TRIGGER_TYPES.map((type) => (
+            <SelectItem key={type} value={type}>
+              {t(triggerTypeKey(type))}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Select
+        value={range}
+        onValueChange={(next) => onRangeChange(toRunRange(next))}
+      >
+        <SelectTrigger
+          data-testid="runs-range"
+          aria-label={t("uitest:runs.rangeLabel")}
+          className={cn(
+            "h-7 w-auto min-w-[104px] gap-1 border-border/50",
+            HOVER_CLASS,
+            range !== "all" &&
+              "border-primary/40 bg-primary-subtle text-primary",
+          )}
+        >
+          <SelectValue>{t(RANGE_LABEL_KEY[range])}</SelectValue>
+        </SelectTrigger>
+        <SelectContent className={POPOVER_CLASS}>
+          {RUN_RANGES.map((option) => (
+            <SelectItem key={option} value={option}>
+              {t(RANGE_LABEL_KEY[option])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        data-testid="runs-prune"
+        className={cn("ml-auto h-7", HOVER_CLASS)}
+        onClick={onPruneClick}
+      >
+        <Trash2 aria-hidden="true" />
+        {t("uitest:runs.prune")}
+      </Button>
+    </div>
+  );
+}
+
+function SearchBox({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div className="relative min-w-[200px] max-w-sm flex-1">
+      <Search
+        className="absolute left-2 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+        aria-hidden="true"
+      />
+      <Input
+        type="search"
+        data-testid="runs-search"
+        className="h-7 pl-8"
+        value={value}
+        placeholder={t("uitest:runs.searchPlaceholder")}
+        aria-label={t("uitest:runs.searchLabel")}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  );
+}

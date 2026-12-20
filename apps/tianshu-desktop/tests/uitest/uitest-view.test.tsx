@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 /**
- * UitestView 模块壳（DR 批 1 Task 10）：嵌套路由容器——顶栏注册三个
- * 分段标签（Link 形态、绝对路径，当前路径命中即选中态——三条分区路径
- * 表驱动各核一遍，DR 批1 终审修复），子页经 Outlet 渲染，壳提供撑满
- * 高度的 flex 列（子页根节点 flex-1 的依赖，jsdom 测不了布局就钉 class
- * ——classList 逐个核，不靠子串），TeamView 的 ?focus= 透传：URL 焦点
- * 参数交给团队面板（跨分区「在团队区打开」），消费后清掉这个参数
- * （replace——后退回上一分区、不重新带回焦点）。
+ * UitestView 模块壳（DR 批 1 Task 10；DR 批2 Task 8 加「运行」标签）：嵌套路由
+ * 容器——顶栏注册四个分段标签（用例 / 运行 / 凭据 / 团队；Link 形态、绝对路径，
+ * 当前路径命中即选中态——分区路径与运行结果页路径表驱动各核一遍，DR 批1 终审
+ * 修复），子页经 Outlet 渲染，壳提供撑满高度的 flex 列（子页根节点 flex-1 的
+ * 依赖，jsdom 测不了布局就钉 class——classList 逐个核，不靠子串），TeamView 的
+ * ?focus= 透传：URL 焦点参数交给团队面板（跨分区「在团队区打开」），消费后清掉
+ * 这个参数（replace——后退回上一分区、不重新带回焦点）。
  * TeamLibraryPanel 用桩替换（team-stub / consume-focus），用位置探针
  * 与后退按钮断言 URL（SearchProbe / go-back）。
  */
@@ -106,18 +106,28 @@ describe("UitestView 模块壳与路由", () => {
   });
 
   it.each([
-    ["/module/ai/uitest/cases", ["true", "false", "false"]],
-    ["/module/ai/uitest/credentials", ["false", "true", "false"]],
-    ["/module/ai/uitest/team", ["false", "false", "true"]],
+    ["/module/ai/uitest/cases", ["true", "false", "false", "false"]],
+    ["/module/ai/uitest/runs", ["false", "true", "false", "false"]],
+    ["/module/ai/uitest/credentials", ["false", "false", "true", "false"]],
+    ["/module/ai/uitest/team", ["false", "false", "false", "true"]],
+    // 运行结果页也在「运行」之下（DR2：/runs/:runId 高亮「运行」）
+    ["/module/ai/uitest/runs/123", ["false", "true", "false", "false"]],
   ])(
-    "顶栏注册三个分段标签，都是链接；在 %s 下只有当前分区的标签选中",
+    "顶栏注册四个分段标签（用例 / 运行 / 凭据 / 团队），都是链接；在 %s 下只有当前分区的标签选中",
     (pathname, selected) => {
       renderShell(pathname);
       const tabs = headerTabs();
       expect(tabs.map((a) => a.getAttribute("href"))).toEqual([
         "/module/ai/uitest/cases",
+        "/module/ai/uitest/runs",
         "/module/ai/uitest/credentials",
         "/module/ai/uitest/team",
+      ]);
+      expect(tabs.map((a) => a.textContent)).toEqual([
+        "用例",
+        "运行",
+        "凭据",
+        "团队",
       ]);
       expect(tabs.map((a) => a.getAttribute("aria-selected"))).toEqual(
         selected,

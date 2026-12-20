@@ -1,0 +1,249 @@
+// src-react/domains/ai/uitest/components/prune-runs-dialog.tsx
+/**
+ * 清理旧记录对话框（DR 批2 Task 8，规格 DR37）：由运行记录页工具条的按钮受控打开
+ * （不做 DialogTrigger 的做法）。天数下拉 30 / 90 / 180（缺省 30）。
+ * - 预览经 React Query 取（键 ["uitest","runs","prunePreview",workspaceId,beforeDays]、
+ *   enabled: open）：打开或换了天数就 dryRun 一次，显示「将删除 N 条运行记录，释放
+ *   约 X」（字节数走 formatBytes）；预览中「正在统计…」、失败显示原因、0 条显示
+ *   「没有可清理的记录」。
+ * - 「删除」（红色）只在预览到手且条数大于 0 时可点。真删走 useMutation：成功
+ *   toast（删掉的条数与释放的体积）、调 onPruned、关框；失败 toast 原因、不关框。
+ *   删除进行中两个按钮都禁用（防重复提交、防删到一半按掉）。
+ * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开天数都回到
+ *   30、预览重新取。失效哪些查询由页面决定（对话框不知道页面有什么），所以只在
+ *   真删成功后回调 onPruned。
+ */
+import { useId, useState, type JSX } from "react";
+import { useTranslation } from "react-i18next";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { formatBytes } from "@/domains/app-settings/model/storage-display";
+import { UitestApi, type UitestRunPruneResult } from "../api/uitest.api";
+import { FormField } from "./case-table/selects";
+
+export interface PruneRunsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** 当前工作空间——runPrune 的入参 */
+  workspaceId: number;
+  /** 真删成功之后（页面据此失效查询） */
+  onPruned: () => void;
+}
+
+/** 天数下拉的三个取值（主进程 runPrune 只收这三个）与缺省值 */
+const PRUNE_DAYS: readonly number[] = [30, 90, 180];
+const DEFAULT_DAYS = 30;
+
+/** 规范里的悬停效果与弹出层样式 */
+const HOVER_CLASS =
+  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
+
+export function PruneRunsDialog({
+  open,
+  onOpenChange,
+  workspaceId,
+  onPruned,
+}: PruneRunsDialogProps): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="border border-border/50 rounded-lg shadow-lg">
+        <DialogHeader>
+          <DialogTitle>{t("uitest:prune.title")}</DialogTitle>
+          {/* 后果写清楚：删了什么、能不能撤销 */}
+          <DialogDescription>{t("uitest:prune.description")}</DialogDescription>
+        </DialogHeader>
+        {/* 关着就不挂载：每次打开天数都回到 30 */}
+        <PruneForm
+          open={open}
+          workspaceId={workspaceId}
+          onPruned={onPruned}
+          onDone={() => onOpenChange(false)}
+        />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 预览（dryRun）：打开或换了天数就重取——键里是工作空间与天数；关着不取 */
+function usePrunePreview(
+  open: boolean,
+  workspaceId: number,
+  beforeDays: number,
+) {
+  return useQuery({
+    queryKey: ["uitest", "runs", "prunePreview", workspaceId, beforeDays],
+    queryFn: () =>
+      UitestApi.runPrune({ workspaceId, beforeDays, dryRun: true }),
+    enabled: open,
+  });
+}
+
+/** 预览 / 完成文案的插值：条数 + 释放的体积（formatBytes） */
+function pruneAmount(result: UitestRunPruneResult): {
+  count: number;
+  size: string;
+} {
+  return { count: result.count, size: formatBytes(result.bytes) };
+}
+
+/** 真删：成功 toast、onPruned、关框；失败 toast 原因、不关框 */
+function usePrune(
+  workspaceId: number,
+  beforeDays: number,
+  onPruned: () => void,
+  onDone: () => void,
+) {
+  const { t } = useTranslation(["uitest"]);
+  return useMutation({
+    mutationFn: () =>
+      UitestApi.runPrune({ workspaceId, beforeDays, dryRun: false }),
+    onSuccess: (result) => {
+      toast.success(t("uitest:prune.done", pruneAmount(result)));
+      onPruned();
+      onDone();
+    },
+    onError: (error) => {
+      toast.error(t("uitest:prune.failed", { message: mapIpcError(error) }));
+    },
+  });
+}
+
+function PruneForm({
+  open,
+  workspaceId,
+  onPruned,
+  onDone,
+}: {
+  open: boolean;
+  workspaceId: number;
+  onPruned: () => void;
+  /** 关闭对话框（取消，或真删成功后） */
+  onDone: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest", "common"]);
+  const daysId = useId();
+  const [beforeDays, setBeforeDays] = useState<number>(DEFAULT_DAYS);
+  const preview = usePrunePreview(open, workspaceId, beforeDays);
+  const prune = usePrune(workspaceId, beforeDays, onPruned, onDone);
+  const canDelete = preview.data !== undefined && preview.data.count > 0;
+  return (
+    <div className="space-y-4">
+      <FormField id={daysId} label={t("uitest:prune.daysLabel")}>
+        <DaysSelect
+          id={daysId}
+          value={beforeDays}
+          disabled={prune.isPending}
+          onChange={setBeforeDays}
+        />
+      </FormField>
+      <div
+        data-testid="prune-preview"
+        className="rounded-md bg-primary-subtle/40 px-3 py-2 text-sm"
+      >
+        <PrunePreviewText preview={preview} />
+      </div>
+      <DialogFooter>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={prune.isPending}
+          className={HOVER_CLASS}
+          onClick={onDone}
+        >
+          {t("common:cancel")}
+        </Button>
+        <Button
+          type="button"
+          variant="destructive"
+          data-testid="prune-confirm"
+          disabled={!canDelete || prune.isPending}
+          onClick={() => prune.mutate()}
+        >
+          {prune.isPending && (
+            <Loader2 className="animate-spin" aria-hidden="true" />
+          )}
+          {prune.isPending
+            ? t("uitest:prune.deleting")
+            : t("uitest:prune.confirm")}
+        </Button>
+      </DialogFooter>
+    </div>
+  );
+}
+
+/** 天数下拉（Radix Select：value 是字符串，翻回数字）；触发器上显示的文字显式给 */
+function DaysSelect({
+  id,
+  value,
+  disabled,
+  onChange,
+}: {
+  /** 透传给触发器，供 <Label htmlFor={id}> 关联 */
+  id: string;
+  value: number;
+  disabled: boolean;
+  onChange: (days: number) => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <Select
+      value={String(value)}
+      onValueChange={(next) => onChange(Number(next))}
+      disabled={disabled}
+    >
+      <SelectTrigger id={id} data-testid="prune-days" className="h-7 w-36">
+        <SelectValue>
+          {t("uitest:prune.daysOption", { days: value })}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent className={POPOVER_CLASS}>
+        {PRUNE_DAYS.map((days) => (
+          <SelectItem key={days} value={String(days)}>
+            {t("uitest:prune.daysOption", { days })}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** 预览文案的四态：统计中 / 失败（原因）/ 0 条 / 条数与体积 */
+function PrunePreviewText({
+  preview,
+}: {
+  preview: ReturnType<typeof usePrunePreview>;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  if (preview.isPending) return <>{t("uitest:prune.loading")}</>;
+  if (preview.isError) {
+    return (
+      <span className="text-destructive">
+        {t("uitest:prune.previewFailed", {
+          message: mapIpcError(preview.error),
+        })}
+      </span>
+    );
+  }
+  if (preview.data.count === 0) return <>{t("uitest:prune.previewNothing")}</>;
+  return <>{t("uitest:prune.preview", pruneAmount(preview.data))}</>;
+}

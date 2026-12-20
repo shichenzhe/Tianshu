@@ -5,6 +5,7 @@
   "tabs": {
     "label": "UI 测试分区",
     "cases": "用例",
+    "runs": "运行",
     "credentials": "凭据",
     "team": "团队"
   },
@@ -627,5 +628,47 @@
     "loadFailed": "这次运行读取失败",
     "missing": "这次运行不存在或已被清理",
     "backToRuns": "返回运行记录"
+  },
+  "runs": {
+    "searchPlaceholder": "搜索用例名",
+    "searchLabel": "搜索用例名",
+    "triggerAny": "全部触发方式",
+    "rangeLabel": "时间范围",
+    "rangeToday": "今天",
+    "range7d": "近 7 天",
+    "range30d": "近 30 天",
+    "rangeAll": "全部",
+    "prune": "清理旧记录…",
+    "colStatus": "状态",
+    "colCase": "用例",
+    "colTrigger": "触发",
+    "colReason": "失败原因",
+    "colPassed": "通过步数",
+    "colFailed": "失败步数",
+    "colDuration": "耗时",
+    "colStartedAt": "开始时间",
+    "empty": "还没有运行记录",
+    "emptyHint": "运行一个用例之后，这里会出现它的运行记录",
+    "emptyFiltered": "没有符合筛选条件的运行记录",
+    "clearFilter": "清除筛选",
+    "loading": "正在读取运行记录…",
+    "loadFailed": "运行记录读取失败",
+    "pageInfo": "第 {{page}} / {{pages}} 页 · 共 {{total}} 条",
+    "prev": "上一页",
+    "next": "下一页"
+  },
+  "prune": {
+    "title": "清理旧记录",
+    "description": "删除指定天数之前的运行记录（运行中的不删），连同它们的步骤结果、截图与网络记录。这一操作不能撤销。",
+    "daysLabel": "删除早于",
+    "daysOption": "{{days}} 天",
+    "preview": "将删除 {{count}} 条运行记录，释放约 {{size}}",
+    "previewNothing": "这个范围之内没有可清理的记录",
+    "previewFailed": "预览失败：{{message}}",
+    "loading": "正在统计…",
+    "confirm": "删除",
+    "deleting": "正在删除…",
+    "done": "已删除 {{count}} 条运行记录，释放约 {{size}}",
+    "failed": "清理失败：{{message}}"
   }
 }

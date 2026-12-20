@@ -1,0 +1,840 @@
+// @vitest-environment jsdom
+/**
+ * 运行记录页 RunsView（DR 批2 Task 8；路由 /module/ai/uitest/runs；规格 DR2、DR35、
+ * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半）：
+ * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败不惊动用户）/
+ *   空两种（没有筛选、有筛选 + 清除筛选）/ 就绪；一个工作空间都没有时不算加载中
+ * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 是「未分组」）、
+ *   触发、失败原因（类别文案；error 作 title；没有显示 —）、通过 / 失败步数、耗时、
+ *   开始时间
+ * - 行点击进运行结果页（navigate 带 state.caseId）；行内用例名链接自己导航、只导
+ *   航一次
+ * - 统计条五格取 counts；点「失败」→ status=failed 且页码回 1；点亮的格再点一次回
+ *   「全部」
+ * - 筛选写进 URL（R-22）：status / trigger / range / page 一律 replace；搜索 300 毫秒
+ *   防抖后写 q（去首尾空格、页码回 1）；URL 的 q 外来地变了输入框跟着变，还没到点
+ *   的防抖作废；卸载时清定时器
+ * - 分页：上一页 / 下一页改 page，首尾页按钮禁用，offset 随页变
+ * - 回到最后一页（R-23）：清理之后当前页空了自动回到最后一页；全删光回第 1 页
+ * - 查询键里放语义筛选、不放算出来的时间下界（R-24）：停在「今天」上连续渲染不重取
+ * - 清理对话框由工具条打开，真删成功后页面失效 ["uitest","runs"]
+ * 路由壳照 run-view.test：createMemoryRouter + RouterProvider，运行结果页的落点是
+ * 显示 pathname + search 的探针；useNavigate 部分替身（行点击断言调用参数，Link
+ * 走真路由）；UitestApi / WorkspaceApi / sonner 替身；真实 i18n（zh-CN）据成品文案
+ * 断言；真实 QueryClient 上 spyOn invalidateQueries 断言失效的键；防抖用例在数据
+ * 到手之后才切假定时器（React Query 的通知批与 waitFor 都靠真计时器）；Radix 交互
+ * 桩与 selectOption 见 case-table-test-utils；仓库未装 jest-dom，断言直读 DOM。
+ */
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
+import { toast } from "sonner";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+  type MockInstance,
+} from "vitest";
+import "../../src-react/i18n";
+import type {
+  UitestRunListPage,
+  UitestRunListRow,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
+import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
+import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
+import {
+  deferred,
+  folder,
+  installRadixStubs,
+  removeRadixStubs,
+  selectOption,
+} from "./case-table-test-utils";
+
+vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
+  UitestApi: {
+    runListAll: vi.fn(),
+    runPrune: vi.fn(),
+    folderList: vi.fn(),
+  },
+}));
+
+vi.mock("../../src-react/domains/ai/api/workspace.api", () => ({
+  WorkspaceApi: { list: vi.fn() },
+}));
+
+vi.mock("sonner", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
+}));
+
+const navigateMock = vi.fn();
+vi.mock("react-router-dom", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-router-dom")>();
+  return { ...actual, useNavigate: () => navigateMock };
+});
+
+import { UitestApi } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import { WorkspaceApi } from "../../src-react/domains/ai/api/workspace.api";
+import RunsView from "../../src-react/domains/ai/uitest/views/RunsView";
+
+// Radix Dialog / Select 在 jsdom 的交互桩（case-table-test-utils）
+beforeAll(installRadixStubs);
+afterAll(removeRadixStubs);
+
+// —— 夹具 ——
+
+const STARTED_AT = "2026-12-19T08:05:00.000Z";
+
+function runRow(
+  p: Partial<UitestRunListRow> & Pick<UitestRunListRow, "id">,
+): UitestRunListRow {
+  return {
+    caseId: 12,
+    triggerType: "replay",
+    status: "passed",
+    passedSteps: 3,
+    failedSteps: 0,
+    totalSteps: 3,
+    durationMs: 1500,
+    error: null,
+    startedAt: STARTED_AT,
+    finishedAt: "2026-12-19T08:05:01.500Z",
+    failureCategory: null,
+    datasetIndex: null,
+    attempt: null,
+    caseName: "登录冒烟",
+    folderId: 3,
+    ...p,
+  };
+}
+
+/** 缺省四行：1 通过（目录「登录流程」）、2 失败（未分组、AI 触发、带 error）、
+ *  3 异常（调度触发、没有耗时）、4 运行中（自愈触发） */
+const ROWS: UitestRunListRow[] = [
+  runRow({ id: 1 }),
+  runRow({
+    id: 2,
+    caseId: 13,
+    caseName: "表单校验",
+    folderId: null,
+    triggerType: "ai",
+    status: "failed",
+    passedSteps: 2,
+    failedSteps: 1,
+    durationMs: 2300,
+    error: "元素未找到：提交按钮",
+    failureCategory: "assertion",
+    startedAt: "2026-12-19T09:10:00.000Z",
+  }),
+  runRow({
+    id: 3,
+    caseId: 14,
+    caseName: "导出报表",
+    triggerType: "schedule",
+    status: "error",
+    passedSteps: 0,
+    failedSteps: 0,
+    durationMs: null,
+    error: "重放中断: launch timeout",
+    failureCategory: "timeout",
+    finishedAt: null,
+  }),
+  runRow({
+    id: 4,
+    triggerType: "heal",
+    status: "running",
+    passedSteps: 1,
+    failedSteps: 0,
+    durationMs: null,
+    finishedAt: null,
+  }),
+];
+
+const COUNTS = { passed: 10, failed: 3, error: 1, running: 2 };
+
+function pageOf(total: number, rows: UitestRunListRow[]): UitestRunListPage {
+  return { rows, total, counts: COUNTS };
+}
+
+/** 缺省的一页：四行、共 120 条（3 页） */
+const PAGE = pageOf(120, ROWS);
+
+const FOLDERS = [folder(3, 0, "登录流程")];
+
+// —— 路由壳 ——
+
+/** 运行结果页的替身：显示 pathname + search（链接导航的落点靠它钉） */
+function Probe() {
+  const { pathname, search } = useLocation();
+  return <div data-testid="probe">{`${pathname}${search}`}</div>;
+}
+
+const ROUTES = [
+  { path: "/module/ai/uitest/runs", element: <RunsView /> },
+  { path: "/module/ai/uitest/runs/:runId", element: <Probe /> },
+];
+
+let queryClient: QueryClient;
+let invalidateSpy: MockInstance<QueryClient["invalidateQueries"]>;
+
+/** 挂页面：entry 缺省是不带筛选的运行记录页（先导到目标路径再挂 RouterProvider） */
+function renderRuns(entry = "/module/ai/uitest/runs") {
+  const router = createMemoryRouter(ROUTES, { initialEntries: [entry] });
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return { ...view, router };
+}
+
+/** 假定时器推进（切到假定时器之后用）：包在 act 里，等导航与查询的微任务落定 */
+function advance(ms: number): Promise<void> {
+  return act(async () => {
+    vi.advanceTimersByTime(ms);
+  });
+}
+
+beforeEach(() => {
+  vi.mocked(WorkspaceApi.list)
+    .mockReset()
+    .mockResolvedValue([{ id: 7, name: "默认空间" } as WorkspaceRecord]);
+  vi.mocked(UitestApi.runListAll).mockReset().mockResolvedValue(PAGE);
+  vi.mocked(UitestApi.folderList).mockReset().mockResolvedValue(FOLDERS);
+  vi.mocked(UitestApi.runPrune).mockReset();
+  vi.mocked(toast.success).mockReset();
+  vi.mocked(toast.error).mockReset();
+  navigateMock.mockReset();
+});
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  invalidateSpy.mockRestore();
+});
+
+// —— 查询助手 ——
+
+/** 某一行里各格的文字，按列序（DR36） */
+function cellTexts(rowId: number): Array<string | null> {
+  return within(screen.getByTestId(`run-row-${rowId}`))
+    .getAllByRole("cell")
+    .map((cell) => cell.textContent);
+}
+
+/** 工具条的搜索框 */
+function searchInput(): HTMLInputElement {
+  return screen.getByTestId("runs-search") as HTMLInputElement;
+}
+
+/** URL 里此刻的查询串（空串 = 没有筛选） */
+const searchOf = (router: { state: { location: { search: string } } }) =>
+  router.state.location.search;
+
+describe("RunsView 四态（DR35；Review Focus 5）", () => {
+  it("读取中：runs-loading 出「正在读取运行记录…」，统计条 / 工具条 / 表格都不出；数据到了进就绪态", async () => {
+    const pending = deferred<UitestRunListPage>();
+    vi.mocked(UitestApi.runListAll).mockReturnValue(pending.promise);
+    renderRuns();
+    expect(screen.getByTestId("runs-loading").textContent).toContain(
+      "正在读取运行记录…",
+    );
+    expect(screen.queryByTestId("chip-all")).toBeNull();
+    expect(screen.queryByTestId("runs-search")).toBeNull();
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    // 工作空间到了 → 列表查询发出，runListAll 未决期间仍是读取态
+    await waitFor(() => expect(UitestApi.runListAll).toHaveBeenCalledTimes(1));
+    expect(screen.getByTestId("runs-loading").textContent).toContain(
+      "正在读取运行记录…",
+    );
+    expect(UitestApi.runListAll).toHaveBeenCalledWith({
+      workspaceId: 7,
+      offset: 0,
+      limit: 50,
+    });
+    await act(async () => {
+      pending.resolve(PAGE);
+    });
+    expect(await screen.findByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+    // 就绪：统计条五格、工具条四件、分页都在
+    expect(screen.getByTestId("chip-all").textContent).toBe("全部 16");
+    for (const testId of [
+      "runs-search",
+      "runs-trigger",
+      "runs-range",
+      "runs-prune",
+    ]) {
+      expect(screen.getByTestId(testId), testId).toBeTruthy();
+    }
+    expect(screen.getByTestId("runs-page-info").textContent).toBe(
+      "第 1 / 3 页 · 共 120 条",
+    );
+  });
+
+  it("出错且没有数据：runs-error 出「运行记录读取失败」与原因、「重试」重新取数；有数据时后台重取失败不进出错态", async () => {
+    vi.mocked(UitestApi.runListAll).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    renderRuns();
+    const error = await screen.findByTestId("runs-error");
+    expect(error.textContent).toContain("运行记录读取失败");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    expect(screen.getByTestId("runs-retry").textContent).toBe("重试");
+    vi.mocked(UitestApi.runListAll).mockResolvedValue(PAGE);
+    fireEvent.click(screen.getByTestId("runs-retry"));
+    expect(await screen.findByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(2);
+    // 有数据时后台重取失败：表格留在原处，不出错态、不弹提示
+    vi.mocked(UitestApi.runListAll).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "runs"] });
+    });
+    expect(screen.getByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("空（没有筛选）：runs-empty「还没有运行记录」+ 提示；不出清除筛选、不出分页", async () => {
+    vi.mocked(UitestApi.runListAll).mockResolvedValue(pageOf(0, []));
+    renderRuns();
+    const empty = await screen.findByTestId("runs-empty");
+    expect(empty.textContent).toContain("还没有运行记录");
+    expect(empty.textContent).toContain(
+      "运行一个用例之后，这里会出现它的运行记录",
+    );
+    expect(screen.queryByTestId("runs-empty-filtered")).toBeNull();
+    expect(screen.queryByTestId("runs-clear-filter")).toBeNull();
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    expect(screen.queryByTestId("runs-page-info")).toBeNull();
+  });
+
+  it("一个工作空间都没有：查询不启用、不算加载中，落空态", async () => {
+    vi.mocked(WorkspaceApi.list).mockResolvedValue([]);
+    renderRuns();
+    expect(await screen.findByTestId("runs-empty")).toBeTruthy();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+    expect(UitestApi.runListAll).not.toHaveBeenCalled();
+  });
+
+  it("空（有筛选）：runs-empty-filtered「没有符合筛选条件的运行记录」+「清除筛选」清掉 URL 筛选、输入框跟着清、还没到点的搜索作废", async () => {
+    vi.mocked(UitestApi.runListAll).mockImplementation(async (input) =>
+      input.status === undefined && input.search === undefined
+        ? PAGE
+        : pageOf(0, []),
+    );
+    const { router } = renderRuns("/module/ai/uitest/runs?status=failed");
+    const empty = await screen.findByTestId("runs-empty-filtered");
+    expect(empty.textContent).toContain("没有符合筛选条件的运行记录");
+    expect(screen.queryByTestId("runs-empty")).toBeNull();
+    expect(screen.getByTestId("chip-failed").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      status: "failed",
+      offset: 0,
+      limit: 50,
+    });
+    // 输入框里敲了字、防抖还没到点：清筛选要把这个词一并作废
+    vi.useFakeTimers();
+    fireEvent.change(searchInput(), { target: { value: "登录" } });
+    expect(searchInput().value).toBe("登录");
+    fireEvent.click(screen.getByTestId("runs-clear-filter"));
+    await advance(0);
+    expect(searchOf(router)).toBe("");
+    expect(searchInput().value).toBe("");
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    // 清筛选之后过了防抖窗口：敲进去的词没有再写回 URL
+    await advance(400);
+    expect(searchOf(router)).toBe("");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 0,
+      limit: 50,
+    });
+    // 假定时器下 findBy* / waitFor 的轮询走不到——数据已在上一步的推进里落定，直接读 DOM
+    expect(screen.getByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-empty-filtered")).toBeNull();
+  });
+});
+
+describe("RunsView 表格（DR36）", () => {
+  it("表头八列；行上 data-status；用例名是链接（指向上一次运行的结果页）", async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    expect(
+      screen.getAllByRole("columnheader").map((th) => th.textContent),
+    ).toEqual([
+      "状态",
+      "用例",
+      "触发",
+      "失败原因",
+      "通过步数",
+      "失败步数",
+      "耗时",
+      "开始时间",
+    ]);
+    expect(screen.getByTestId("run-row-2").getAttribute("data-status")).toBe(
+      "failed",
+    );
+    const link = screen.getByTestId("run-row-link-2");
+    expect(link.getAttribute("href")).toBe("/module/ai/uitest/runs/2");
+    expect(link.textContent).toBe("表单校验");
+  });
+
+  it("表格八列：状态徽标、用例名与第二行目录名、触发、失败原因、通过 / 失败步数、耗时、开始时间；没有原因显示 —", async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    // 失败行：红徽标「失败」、未分组、AI 触发、断言失败（error 挂 title）、2 / 1 步、2.3s
+    const failed = screen.getByTestId("run-row-2");
+    const failedCells = within(failed).getAllByRole("cell");
+    expect(within(failedCells[0]!).getByText("失败").className).toContain(
+      "destructive",
+    );
+    expect(within(failedCells[1]!).getByText("表单校验")).toBeTruthy();
+    expect(within(failedCells[1]!).getByText("未分组")).toBeTruthy();
+    expect(failedCells[2]!.textContent).toBe("AI");
+    expect(failedCells[3]!.textContent).toBe("断言失败");
+    expect(failedCells[3]!.getAttribute("title")).toBe("元素未找到：提交按钮");
+    expect(failedCells.slice(4, 8).map((cell) => cell.textContent)).toEqual([
+      "2",
+      "1",
+      "2.3s",
+      formatDateTime("2026-12-19T09:10:00.000Z"),
+    ]);
+    // 通过行：绿徽标、第二行是目录名、原因 — 且不带 title、1.5s、开始时间
+    const passed = within(screen.getByTestId("run-row-1")).getAllByRole("cell");
+    expect(within(passed[0]!).getByText("通过").className).toContain("emerald");
+    expect(within(passed[1]!).getByText("登录流程")).toBeTruthy();
+    expect(passed[3]!.textContent).toBe("—");
+    expect(passed[3]!.getAttribute("title")).toBeNull();
+    expect(passed[6]!.textContent).toBe("1.5s");
+    expect(passed[7]!.textContent).toBe(formatDateTime(STARTED_AT));
+    // 异常行：调度触发、超时；运行中的行没有耗时
+    const error = cellTexts(3);
+    expect(error.slice(2, 7)).toEqual(["调度", "超时", "0", "0", "-"]);
+    expect(cellTexts(4)[6]).toBe("-");
+  });
+});
+
+describe("RunsView 行点击（DR36）", () => {
+  it("点行进运行结果页：navigate(路径, { state: { caseId } }) 恰一次", async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    fireEvent.click(screen.getByTestId("run-row-2"));
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/2", {
+      state: { caseId: 13 },
+    });
+  });
+
+  it("点行内的用例名链接：链接自己导航（带 state.caseId），不再触发点行的 navigate", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    fireEvent.click(screen.getByTestId("run-row-link-2"));
+    await waitFor(() =>
+      expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/2"),
+    );
+    expect(router.state.location.state).toEqual({ caseId: 13 });
+    expect(screen.getByTestId("probe").textContent).toBe(
+      "/module/ai/uitest/runs/2",
+    );
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("RunsView 统计条（DR35、R-1）", () => {
+  it("五格取 counts（全部 = 四态之和）；点「失败」→ runListAll 带 status=failed、页码回 1；点亮的格再点一次回「全部」", async () => {
+    const { router } = renderRuns("/module/ai/uitest/runs?page=3");
+    await screen.findByTestId("run-row-1");
+    expect(
+      ["all", "passed", "failed", "error", "running"].map(
+        (key) => screen.getByTestId(`chip-${key}`).textContent,
+      ),
+    ).toEqual(["全部 16", "通过 10", "失败 3", "异常 1", "运行中 2"]);
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await waitFor(() => expect(searchOf(router)).toBe("?status=failed"));
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      status: "failed",
+      offset: 0,
+      limit: 50,
+    });
+    expect(screen.getByTestId("chip-failed").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "false",
+    );
+    // 点亮的格再点一次：回「全部」
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await waitFor(() => expect(searchOf(router)).toBe(""));
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 0,
+      limit: 50,
+    });
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+
+  it("「全部」点亮时再点一次仍是「全部」", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    fireEvent.click(screen.getByTestId("chip-all"));
+    expect(searchOf(router)).toBe("");
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+  });
+});
+
+describe("RunsView 筛选写进 URL（R-22）", () => {
+  it("status / trigger / range / page 一律 replace；换筛选页码回 1；时间下界每次取数现算", async () => {
+    const { router } = renderRuns("/module/ai/uitest/runs?page=3");
+    await screen.findByTestId("run-row-1");
+    expect(searchOf(router)).toBe("?page=3");
+    expect(screen.getByTestId("runs-page-info").textContent).toBe(
+      "第 3 / 3 页 · 共 120 条",
+    );
+    expect(screen.getByTestId("runs-trigger").textContent).toContain(
+      "全部触发方式",
+    );
+    expect(screen.getByTestId("runs-range").textContent).toContain("全部");
+    fireEvent.click(screen.getByTestId("chip-failed"));
+    await waitFor(() => expect(searchOf(router)).toBe("?status=failed"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    await selectOption(screen.getByTestId("runs-trigger"), "调度");
+    await waitFor(() =>
+      expect(searchOf(router)).toBe("?status=failed&trigger=schedule"),
+    );
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      status: "failed",
+      triggerType: "schedule",
+      offset: 0,
+      limit: 50,
+    });
+    expect(screen.getByTestId("runs-trigger").textContent).toContain("调度");
+    await selectOption(screen.getByTestId("runs-range"), "近 7 天");
+    await waitFor(() =>
+      expect(searchOf(router)).toBe("?status=failed&trigger=schedule&range=7d"),
+    );
+    const input = vi.mocked(UitestApi.runListAll).mock.lastCall![0];
+    expect(input).toMatchObject({
+      workspaceId: 7,
+      status: "failed",
+      triggerType: "schedule",
+      offset: 0,
+      limit: 50,
+    });
+    // from 是现算的时间下界：此刻往前 7 天（tolerance 5 秒）
+    expect(typeof input.from).toBe("string");
+    expect(
+      Math.abs(Date.now() - 7 * 86_400_000 - Date.parse(input.from!)),
+    ).toBeLessThan(5000);
+    expect(screen.getByTestId("runs-range").textContent).toContain("近 7 天");
+    expect(screen.getByTestId("runs-range").getAttribute("aria-label")).toBe(
+      "时间范围",
+    );
+    // 翻页也是 replace
+    fireEvent.click(screen.getByTestId("runs-next"));
+    await waitFor(() =>
+      expect(searchOf(router)).toBe(
+        "?status=failed&trigger=schedule&range=7d&page=2",
+      ),
+    );
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("搜索 300 毫秒防抖后写 q（去首尾空格、页码回 1）；输入框保留用户敲的原样", async () => {
+    const { router } = renderRuns("/module/ai/uitest/runs?page=2");
+    await screen.findByTestId("run-row-1");
+    // 切假定时器：此刻只剩防抖在用计时器
+    vi.useFakeTimers();
+    fireEvent.change(searchInput(), { target: { value: " 登录 " } });
+    expect(searchInput().value).toBe(" 登录 ");
+    await advance(299);
+    expect(searchOf(router)).toBe("?page=2");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 50,
+      limit: 50,
+    });
+    await advance(1);
+    expect(searchOf(router)).toBe("?q=%E7%99%BB%E5%BD%95");
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "登录",
+      offset: 0,
+      limit: 50,
+    });
+    expect(searchInput().value).toBe(" 登录 ");
+  });
+
+  it("防抖窗口内继续输入：重新计时，只写回最后的词", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.useFakeTimers();
+    fireEvent.change(searchInput(), { target: { value: "登" } });
+    await advance(200);
+    fireEvent.change(searchInput(), { target: { value: "登录冒烟" } });
+    await advance(200);
+    expect(searchOf(router)).toBe("");
+    await advance(100);
+    expect(searchOf(router)).toBe("?q=%E7%99%BB%E5%BD%95%E5%86%92%E7%83%9F");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "登录冒烟",
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("URL 的 q 外来地变了（后退、深链接）：输入框跟着变；落地带 q 时输入框初值就是它", async () => {
+    const { router } = renderRuns(
+      "/module/ai/uitest/runs?q=%E8%A1%A8%E5%8D%95",
+    );
+    await screen.findByTestId("run-row-1");
+    expect(searchInput().value).toBe("表单");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "表单",
+      offset: 0,
+      limit: 50,
+    });
+    await act(async () => {
+      await router.navigate("/module/ai/uitest/runs?q=%E5%AF%BC%E5%87%BA");
+    });
+    expect(searchInput().value).toBe("导出");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "导出",
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("卸载时清掉还没到点的防抖：卸载后不再写 URL", async () => {
+    const { router, unmount } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.useFakeTimers();
+    fireEvent.change(searchInput(), { target: { value: "登录" } });
+    unmount();
+    await advance(400);
+    expect(searchOf(router)).toBe("");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("RunsView 分页（DR36）", () => {
+  it("共 120 条 → 3 页；下一页 / 上一页改 page；首尾页按钮禁用；runListAll 的 offset 随页变", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    const info = () => screen.getByTestId("runs-page-info").textContent;
+    const prev = () => screen.getByTestId("runs-prev") as HTMLButtonElement;
+    const next = () => screen.getByTestId("runs-next") as HTMLButtonElement;
+    expect(info()).toBe("第 1 / 3 页 · 共 120 条");
+    expect(prev().disabled).toBe(true);
+    expect(next().disabled).toBe(false);
+    fireEvent.click(next());
+    await waitFor(() => expect(searchOf(router)).toBe("?page=2"));
+    expect(info()).toBe("第 2 / 3 页 · 共 120 条");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 50,
+      limit: 50,
+    });
+    expect(prev().disabled).toBe(false);
+    fireEvent.click(next());
+    await waitFor(() => expect(searchOf(router)).toBe("?page=3"));
+    expect(info()).toBe("第 3 / 3 页 · 共 120 条");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 100,
+      limit: 50,
+    });
+    expect(next().disabled).toBe(true);
+    // 最后一页上点「下一页」是禁用的：页码不动
+    fireEvent.click(next());
+    expect(searchOf(router)).toBe("?page=3");
+    fireEvent.click(prev());
+    await waitFor(() => expect(searchOf(router)).toBe("?page=2"));
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 50,
+      limit: 50,
+    });
+  });
+});
+
+describe("RunsView 回到最后一页（R-23；Review Focus 5）", () => {
+  it("清理之后当前页空了：第 3 页上失效重取拿到 total 60, rows [] → URL 的 page 变成 2 并重取", async () => {
+    let page = pageOf(200, ROWS);
+    vi.mocked(UitestApi.runListAll).mockImplementation(async () => page);
+    const { router } = renderRuns("/module/ai/uitest/runs?page=3");
+    await screen.findByTestId("run-row-1");
+    expect(screen.getByTestId("runs-page-info").textContent).toBe(
+      "第 3 / 4 页 · 共 200 条",
+    );
+    // 清理把总条数从 200 降到 60：第 3 页已经不存在
+    page = pageOf(60, []);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "runs"] });
+    });
+    await waitFor(() => expect(searchOf(router)).toBe("?page=2"));
+    expect(router.state.historyAction).toBe("REPLACE");
+    // 并以第 2 页重取
+    await waitFor(() =>
+      expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+        workspaceId: 7,
+        offset: 50,
+        limit: 50,
+      }),
+    );
+  });
+
+  it("清理把记录全删光：回到第 1 页（URL 里不留空页号），落空态", async () => {
+    let page = pageOf(120, ROWS);
+    vi.mocked(UitestApi.runListAll).mockImplementation(async () => page);
+    const { router } = renderRuns("/module/ai/uitest/runs?page=2");
+    await screen.findByTestId("run-row-1");
+    page = pageOf(0, []);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "runs"] });
+    });
+    await waitFor(() => expect(searchOf(router)).toBe(""));
+    await waitFor(() =>
+      expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+        workspaceId: 7,
+        offset: 0,
+        limit: 50,
+      }),
+    );
+    expect(await screen.findByTestId("runs-empty")).toBeTruthy();
+  });
+
+  it("页码没超出总页数时不动 URL（筛选后的空页不是「页空了」）", async () => {
+    const { router } = renderRuns("/module/ai/uitest/runs?status=failed");
+    vi.mocked(UitestApi.runListAll).mockResolvedValue(pageOf(3, ROWS));
+    await screen.findByTestId("run-row-1");
+    expect(searchOf(router)).toBe("?status=failed");
+  });
+});
+
+describe("RunsView 查询键（R-24、DR78）", () => {
+  it("查询键里没有算出来的时间下界：停在「今天」上连续渲染不会重复取数", async () => {
+    const { router } = renderRuns("/module/ai/uitest/runs?range=today");
+    await screen.findByTestId("run-row-1");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(1);
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      from: expect.any(String),
+      offset: 0,
+      limit: 50,
+    });
+    // 连续两次渲染（输入框文字变、URL 没变）
+    vi.useFakeTimers();
+    fireEvent.change(searchInput(), { target: { value: "a" } });
+    fireEvent.change(searchInput(), { target: { value: "ab" } });
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(1);
+    const keys = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.queryKey);
+    expect(keys).toContainEqual([
+      "uitest",
+      "runs",
+      "list",
+      7,
+      "all",
+      null,
+      "today",
+      "",
+      1,
+    ]);
+    expect(JSON.stringify(keys)).not.toMatch(/\d{4}-\d{2}-\d{2}T\d{2}:/);
+    expect(searchOf(router)).toBe("?range=today");
+  });
+});
+
+describe("RunsView 清理旧记录入口（DR37）", () => {
+  it('「清理旧记录…」打开对话框；真删成功后页面失效 ["uitest","runs"]（列表重取）', async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    expect(screen.getByTestId("runs-prune").textContent).toContain(
+      "清理旧记录…",
+    );
+    expect(UitestApi.runPrune).not.toHaveBeenCalled();
+    vi.mocked(UitestApi.runPrune).mockResolvedValue({ count: 3, bytes: 4096 });
+    fireEvent.click(screen.getByTestId("runs-prune"));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("清理旧记录")).toBeTruthy();
+    expect(UitestApi.runPrune).toHaveBeenCalledTimes(1);
+    expect(UitestApi.runPrune).toHaveBeenCalledWith({
+      workspaceId: 7,
+      beforeDays: 30,
+      dryRun: true,
+    });
+    await within(dialog).findByText("将删除 3 条运行记录，释放约 4.0 KB");
+    const before = vi.mocked(UitestApi.runListAll).mock.calls.length;
+    fireEvent.click(screen.getByTestId("prune-confirm"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // 真删恰一次（失效 ["uitest","runs"] 前缀会顺带刷新还挂着的预览查询——那之后
+    // 还会有 dryRun: true 的调用，所以不按「最后一次调用」断言）
+    const realDeletes = vi
+      .mocked(UitestApi.runPrune)
+      .mock.calls.filter(([input]) => input.dryRun === false);
+    expect(realDeletes).toEqual([
+      [{ workspaceId: 7, beforeDays: 30, dryRun: false }],
+    ]);
+    expect(toast.success).toHaveBeenCalledWith(
+      "已删除 3 条运行记录，释放约 4.0 KB",
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs"],
+    });
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runListAll).mock.calls.length).toBe(
+        before + 1,
+      ),
+    );
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      offset: 0,
+      limit: 50,
+    });
+  });
+});

@@ -5,7 +5,7 @@
  * 不是各视图测试里手搭的 Route 树——
  * - 模块根 /module/ai/uitest 的 index 重定向到 cases，且是 replace（后退
  *   回到来处，不回到模块根再被弹一次）
- * - cases / credentials / team 三个子路由渲染在模块壳（真实的 UitestView）
+ * - cases / runs / credentials / team 四个子路由渲染在模块壳（真实的 UitestView）
  *   下：壳是它们的父节点、顶栏槽位注册着分段标签且当前分区选中
  * - /module/ai/uitest/runs/:id（运行结果页，DR 批2 Task 7）同样是壳的子路由
  * - /module/ai/uitest/case/:id 与壳平级（详情页自己注册顶栏）：渲染在
@@ -79,6 +79,9 @@ vi.mock("../../src-react/domains/ai/uitest/views/CaseDetailView", () =>
 vi.mock("../../src-react/domains/ai/uitest/views/RunView", () =>
   stubs.view("run-view"),
 );
+vi.mock("../../src-react/domains/ai/uitest/views/RunsView", () =>
+  stubs.view("runs-view"),
+);
 
 import { MemoryRouter, RouterProvider } from "react-router-dom";
 
@@ -122,9 +125,10 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
   });
 
   it.each([
-    ["cases", "cases-view", ["true", "false", "false"]],
-    ["credentials", "credentials-view", ["false", "true", "false"]],
-    ["team", "team-view", ["false", "false", "true"]],
+    ["cases", "cases-view", ["true", "false", "false", "false"]],
+    ["runs", "runs-view", ["false", "true", "false", "false"]],
+    ["credentials", "credentials-view", ["false", "false", "true", "false"]],
+    ["team", "team-view", ["false", "false", "false", "true"]],
   ])(
     "子路由 %s 渲染在模块壳下：壳是它的父节点，顶栏槽位注册着分段标签、当前分区选中",
     async (child, testid, selected) => {
@@ -139,6 +143,19 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
       ).toEqual(selected);
     },
   );
+
+  it("运行记录页 /module/ai/uitest/runs（DR 批2 Task 8）：渲染在模块壳下，「运行」标签选中，运行结果页 RunView 不同时挂", async () => {
+    usePageHeaderStore.getState().setPageHeader(null);
+    await open("/module/ai/uitest/runs");
+    const view = await screen.findByTestId("runs-view");
+    expect(view.parentElement?.classList.contains("flex-col")).toBe(true);
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs");
+    expect(screen.queryByTestId("run-view")).toBeNull();
+    expect(screen.queryByTestId("cases-view")).toBeNull();
+    expect(
+      headerTabs().map((tab) => tab.getAttribute("aria-selected")),
+    ).toEqual(["false", "true", "false", "false"]);
+  });
 
   it("用例详情 /module/ai/uitest/case/:id 与壳平级：渲染在 AI 布局下，模块壳没挂、顶栏不被它注册", async () => {
     usePageHeaderStore.getState().setPageHeader(null);

@@ -103,6 +103,9 @@ const orchestrator = vi.hoisted(() => ({
   errorTurns: 0,
   /** 调 deps.evaluateStop 之前的钩子（槽位守卫用例往 aborts 塞并发流） */
   beforeEvaluate: null as null | (() => void),
+  /** onStreamEnd 之后、evaluateStop 之前的钩子（R69：真身此窗口 =
+   *  await deleteChatThread 的收尾 I/O——断言中止注册是否仍在位） */
+  afterStreamEnd: null as null | (() => void),
   /** evaluateStop 之后、编排器返回之前的钩子（真身此窗口 = emit(finish) →
    *  await transcript.turnEnd 的 I/O 让出点——R59′ 评估后窗口） */
   afterEvaluate: null as null | (() => void),
@@ -140,6 +143,7 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
       await step();
     }
     deps.onStreamEnd(sessionId);
+    orchestrator.afterStreamEnd?.();
     const errorTurn = orchestrator.errorTurns > 0;
     if (errorTurn) {
       orchestrator.errorTurns -= 1;
@@ -165,6 +169,7 @@ beforeEach(() => {
   orchestrator.script.length = 0;
   orchestrator.errorTurns = 0;
   orchestrator.beforeEvaluate = null;
+  orchestrator.afterStreamEnd = null;
   orchestrator.afterEvaluate = null;
   fakeHooks.residentContext.mockReturnValue(undefined);
 });
@@ -488,14 +493,69 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     expect(calls()[1].requestSystem).toContain("图规则");
   });
 
-  it("槽位被并发流接管则放弃评估（不覆盖、不误删）", async () => {
+  it("槽位被并发流接管则放弃评估（不覆盖、不误删）——接管前本流注册仍在位（R69），接管 = 并发流覆盖槽位", async () => {
     const { service, internals } = makeService();
     const foreign = new AbortController();
-    orchestrator.beforeEvaluate = () => internals.aborts.set(1, foreign);
+    orchestrator.beforeEvaluate = () => {
+      // 评估 Stop 的轮次：注册从回合收尾一直保留到评估（onStreamEnd 不释放）
+      expect(internals.aborts.get(1)).toBe(calls()[0].abort);
+      // 收尾的真实 I/O 窗口里并发流接管槽位（覆盖了本流的注册）
+      internals.aborts.set(1, foreign);
+    };
     await send(service);
     expect(calls()).toHaveLength(1);
     expect(fakeHooks.stop).not.toHaveBeenCalled();
+    // 不覆盖并发流的注册、包装层收尾不误删
     expect(internals.aborts.get(1)).toBe(foreign);
+  });
+
+  it("评估 Stop 的轮次：onStreamEnd 之后注册仍在位；压缩轮在 onStreamEnd 释放；信号已中止的轮次在 onStreamEnd 释放（R69）", async () => {
+    // 本用例自足：stop 替身复位为缺省（不续跑）——先前用例的持久实现不残留
+    fakeHooks.stop.mockReset();
+    fakeHooks.stop.mockResolvedValue(null);
+
+    /** 跑一段流，取 onStreamEnd 之后立刻的中止槽位（未取样 = 钩子没被调到） */
+    const slotAfterStreamEnd = async (
+      run: (service: ChatService, internals: Internals) => Promise<void>,
+    ): Promise<unknown> => {
+      const { service, internals } = makeService();
+      let seen: unknown = "未取样";
+      orchestrator.afterStreamEnd = () => {
+        seen = internals.aborts.get(1);
+      };
+      await run(service, internals);
+      return seen;
+    };
+
+    // 评估 Stop 的轮次：编排器收尾的真实 I/O（deleteChatThread）期间「停止」须可达
+    expect(
+      await slotAfterStreamEnd(async (service) => {
+        await send(service);
+      }),
+    ).toBeInstanceOf(AbortController);
+    expect(fakeHooks.stop).toHaveBeenCalledTimes(1);
+
+    // 压缩轮不评估 Stop：注册照常在 onStreamEnd 释放（调用方 compact 已注册）
+    orchestrator.calls.length = 0;
+    expect(
+      await slotAfterStreamEnd(async (_service, internals) => {
+        const abort = new AbortController();
+        internals.aborts.set(1, abort);
+        await internals.compactRound(1, 1, undefined, abort, "manual");
+      }),
+    ).toBeUndefined();
+    expect(calls()[0].turnKind).toBe("compact");
+
+    // 信号已中止的轮次不评估（编排器不再回调）：注册照常在 onStreamEnd 释放
+    orchestrator.calls.length = 0;
+    expect(
+      await slotAfterStreamEnd(async (service, internals) => {
+        orchestrator.script.push(async () => {
+          internals.aborts.get(1)?.abort();
+        });
+        await send(service);
+      }),
+    ).toBeUndefined();
   });
 
   it("续跑意图已登记后、评估后窗口内被停止（R59′）：不续跑、注册释放", async () => {

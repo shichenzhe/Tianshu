@@ -110,6 +110,30 @@ vi.mock("../../electron/domains/ai/chat/agent-runner", () => ({
   }),
 }));
 
+/** 收尾 I/O 窗口钩子（R69）：deleteChatThread 的等待期 = 真身在 onStreamEnd 与
+ *  evaluateStop 之间的真实 I/O——「停止」落在其中是否可达 */
+const turnEndIo = vi.hoisted(() => ({
+  onDeleteThread: null as null | (() => void),
+}));
+vi.mock(
+  "../../electron/domains/ai/orchestration/checkpoint-store",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/orchestration/checkpoint-store")
+      >();
+    return {
+      ...actual,
+      // 保留其余导出，只把 deleteChatThread 换成「真删 → 让出一拍 → 回调」
+      deleteChatThread: async (threadId: string): Promise<void> => {
+        await actual.deleteChatThread(threadId);
+        await new Promise((resolve) => setImmediate(resolve));
+        turnEndIo.onDeleteThread?.();
+      },
+    };
+  },
+);
+
 import ChatService from "../../electron/domains/ai/chat/chat.service";
 import type { SessionRepository } from "../../electron/domains/ai/chat/session.repo";
 
@@ -177,6 +201,7 @@ beforeEach(() => {
   tr.onTurnEnd = null;
   tr.turnStarts = 0;
   tr.turnEnds = 0;
+  turnEndIo.onDeleteThread = null;
   fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
@@ -225,5 +250,30 @@ describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身�
     await promise;
     expect(tr.turnEnds).toBe(1);
     expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("停止落在 deleteChatThread 等待期（R69：收尾的真实 I/O 窗口）→ 不评估、不续跑、注册释放、可再次发送", async () => {
+    const { service, internals } = makeService();
+    const promise = send(service);
+    const controller = internals.aborts.get(1);
+    expect(controller).toBeInstanceOf(AbortController);
+    const seen: unknown[] = [];
+    let fired = false;
+    turnEndIo.onDeleteThread = () => {
+      if (fired) return;
+      fired = true;
+      // 收尾的真实 I/O 期间中止注册仍在位——「停止」须可达（空窗则落空）
+      seen.push(internals.aborts.get(1));
+      service.stop(1);
+    };
+    await promise;
+    expect(seen).toEqual([controller]);
+    // 落在窗口里的「停止」= 评估被收割：不评估（编排器不再回调）、不续跑
+    expect(fakeHooks.stop).not.toHaveBeenCalled();
+    expect(tr.turnEnds).toBe(1);
+    expect(internals.aborts.has(1)).toBe(false);
+    expect((await service.status(1)).streaming).toBe(false);
+    // 注册已释放——后续发送不被 CONCURRENT_REQUEST 挡住
+    await expect(send(service)).resolves.toBeUndefined();
   });
 });

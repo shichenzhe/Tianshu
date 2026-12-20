@@ -1838,16 +1838,20 @@ export default class ChatService {
   }
 
   /** Stop 评估（编排器在 finish 之前回调，裁定 R59）：窗口内重注册中止控制器——
-   *  「停止」可中断评估；槽位已被并发流接管则放弃评估；不续跑或已中止即释放
-   *  （只释放本流注册的那个） */
+   *  「停止」可中断评估；槽位已被并发流接管（里面是别的流的控制器——裁定
+   *  R69：评估 Stop 的轮次注册此刻仍是本流的，槽位空不算被接管）则放弃评估；
+   *  不续跑或已中止即释放（只释放本流注册的那个） */
   private async evaluateStop(
     sessionId: number,
     abort: AbortController,
     input: StopEvaluation,
     onContinue: (continuation: string) => void,
   ): Promise<void> {
-    if (this.aborts.has(sessionId)) {
-      Log.warn(`chat Stop 评估跳过：会话 ${sessionId} 已被并发流接管`);
+    const holder = this.aborts.get(sessionId);
+    if (holder !== undefined && holder !== abort) {
+      Log.warn(
+        `chat Stop 评估跳过：会话 ${sessionId} 的中止注册已被并发流接管`,
+      );
       return;
     }
     this.aborts.set(sessionId, abort);
@@ -1953,8 +1957,14 @@ export default class ChatService {
         agentRunner: this.agentRunner,
         isStreaming: (id) => this.aborts.has(id),
         onStreamEnd: (id) => {
-          this.aborts.delete(id);
           this.snapshots.delete(id);
+          // 将评估 Stop 的轮次：中止注册留到评估之后再释放（R69）——编排器从
+          // 收尾到 evaluateStop 之间有一次真实 I/O（deleteChatThread），空窗里
+          // 落下的「停止」会落空。不评估 Stop 的轮次（压缩轮）与信号已中止的
+          // 轮次（编排器不会再评估）照常在此释放
+          if (!stop || abort.signal.aborted) {
+            this.releaseAbort(id, abort);
+          }
         },
         accumulateSnapshot: (id, chunk) => this.accumulateSnapshot(id, chunk),
         emit: (id, chunk) => this.emit(id, chunk),

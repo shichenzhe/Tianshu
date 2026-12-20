@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
  * UitestView 模块壳（DR 批 1 Task 10）：嵌套路由容器——顶栏注册三个
- * 分段标签（Link 形态、绝对路径，当前路径命中即选中态），子页经
- * Outlet 渲染，壳提供撑满高度的 flex 列（子页根节点 flex-1 的依赖，
- * jsdom 测不了布局就钉 class）；TeamView 的 ?focus= 透传：URL 焦点
+ * 分段标签（Link 形态、绝对路径，当前路径命中即选中态——三条分区路径
+ * 表驱动各核一遍，DR 批1 终审修复），子页经 Outlet 渲染，壳提供撑满
+ * 高度的 flex 列（子页根节点 flex-1 的依赖，jsdom 测不了布局就钉 class
+ * ——classList 逐个核，不靠子串），TeamView 的 ?focus= 透传：URL 焦点
  * 参数交给团队面板（跨分区「在团队区打开」），消费后清掉这个参数
  * （replace——后退回上一分区、不重新带回焦点）。
  * TeamLibraryPanel 用桩替换（team-stub / consume-focus），用位置探针
@@ -67,47 +68,62 @@ function BackButton() {
   return <button data-testid="go-back" onClick={() => navigate(-1)} />;
 }
 
+/** 在壳下渲染一个带 testid 的子页（桩），返回子页根节点（它的父节点即壳） */
+function renderShell(pathname: string, testid = "child-stub") {
+  render(
+    <MemoryRouter initialEntries={[pathname]}>
+      <Routes>
+        <Route path="/module/ai/uitest" element={<UitestView />}>
+          <Route path="*" element={<div data-testid={testid} />} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+  return screen.getByTestId(testid);
+}
+
+/** 取顶栏槽位里注册的分段标签：槽位元素里的 Link 要路由上下文，单独包一层
+ *  MemoryRouter 渲染出来再取 */
+function headerTabs() {
+  const title = usePageHeaderStore.getState().slot?.title;
+  const header = render(<MemoryRouter>{title}</MemoryRouter>);
+  return within(header.container).getAllByRole("tab");
+}
+
 beforeEach(() => {
   usePageHeaderStore.getState().setPageHeader(null);
 });
 afterEach(cleanup);
 
 describe("UitestView 模块壳与路由", () => {
-  it("顶栏注册三个分段标签，都是链接；当前路径的标签为选中态；子页经 Outlet 渲染", () => {
-    render(
-      <MemoryRouter initialEntries={["/module/ai/uitest/credentials"]}>
-        <Routes>
-          <Route path="/module/ai/uitest" element={<UitestView />}>
-            <Route
-              path="credentials"
-              element={<div data-testid="credentials-stub" />}
-            />
-          </Route>
-        </Routes>
-      </MemoryRouter>,
-    );
-    const shell = screen.getByTestId("credentials-stub").parentElement;
-    expect(shell?.className).toContain("flex");
-    expect(shell?.className).toContain("h-full");
-    expect(shell?.className).toContain("flex-col");
-    const title = usePageHeaderStore.getState().slot?.title;
-    const header = render(
-      <MemoryRouter initialEntries={["/module/ai/uitest/credentials"]}>
-        {title}
-      </MemoryRouter>,
-    );
-    const tabs = within(header.container).getAllByRole("tab");
-    expect(tabs.map((a) => a.getAttribute("href"))).toEqual([
-      "/module/ai/uitest/cases",
-      "/module/ai/uitest/credentials",
-      "/module/ai/uitest/team",
-    ]);
-    expect(tabs.map((a) => a.getAttribute("aria-selected"))).toEqual([
-      "false",
-      "true",
-      "false",
-    ]);
+  it("壳是撑满高度的 flex 列（class 逐个核，不靠子串）；子页经 Outlet 渲染在壳下", () => {
+    const child = renderShell("/module/ai/uitest/credentials");
+    const shell = child.parentElement;
+    expect(shell).not.toBeNull();
+    for (const name of ["flex", "h-full", "flex-col"]) {
+      expect(shell?.classList.contains(name), name).toBe(true);
+    }
   });
+
+  it.each([
+    ["/module/ai/uitest/cases", ["true", "false", "false"]],
+    ["/module/ai/uitest/credentials", ["false", "true", "false"]],
+    ["/module/ai/uitest/team", ["false", "false", "true"]],
+  ])(
+    "顶栏注册三个分段标签，都是链接；在 %s 下只有当前分区的标签选中",
+    (pathname, selected) => {
+      renderShell(pathname);
+      const tabs = headerTabs();
+      expect(tabs.map((a) => a.getAttribute("href"))).toEqual([
+        "/module/ai/uitest/cases",
+        "/module/ai/uitest/credentials",
+        "/module/ai/uitest/team",
+      ]);
+      expect(tabs.map((a) => a.getAttribute("aria-selected"))).toEqual(
+        selected,
+      );
+    },
+  );
 
   it("TeamView：URL 带 focus 时把它交给团队面板，消费后清掉这个参数（replace：后退回用例页不带回焦点）", async () => {
     render(

@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+/**
+ * uitest 模块路由表（DR 批1 终审修复 B18）：经真实 router 配置
+ * （src-react/routes/index.tsx）+ RouterProvider 渲染，核的是路由表本身，
+ * 不是各视图测试里手搭的 Route 树——
+ * - 模块根 /module/ai/uitest 的 index 重定向到 cases，且是 replace（后退
+ *   回到来处，不回到模块根再被弹一次）
+ * - cases / credentials / team 三个子路由渲染在模块壳（真实的 UitestView）
+ *   下：壳是它们的父节点、顶栏槽位注册着分段标签且当前分区选中
+ * - /module/ai/uitest/case/:id 与壳平级（详情页自己注册顶栏）：渲染在
+ *   AI 布局下、模块壳没挂
+ * 懒加载视图与布局打桩：布局桩（MainLayout / AiLayout）只渲染 <Outlet/>
+ * 保住路由层级，视图桩渲染一个带 testid 的 div；壳用真实的——它很轻
+ * （一个 store 注册 + 一个 div），顺带核它的懒加载导入路径。
+ * router 是模块级单例，状态跨用例延续：每条用例自己先导航，不依赖先后。
+ * 先例 tests/ai/file-window/module-route-guard.test.tsx（同一套装配）。
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
+
+// 模块级 router 单例 import 期即读初始 hash：hoisted 先行设为模块根
+vi.hoisted(() => {
+  window.location.hash = "#/module/ai/uitest";
+});
+
+vi.mock("../../src-react/lib/ipc", () => ({
+  invoke: () => Promise.resolve(null),
+  on: () => () => undefined,
+}));
+
+// 懒加载视图（Suspense 兜底的 LoadingFallback 也经 useTranslation）：桩文案
+vi.mock("react-i18next", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("react-i18next")>();
+  return { ...actual, useTranslation: () => ({ t: (k: string) => k }) };
+});
+
+/** vi.mock 的 factory：布局桩渲染 testid + <Outlet/>，视图桩只渲染 testid */
+const stubs = vi.hoisted(() => {
+  async function loadReact() {
+    const [{ createElement }, { Outlet }] = await Promise.all([
+      import("react"),
+      import("react-router-dom"),
+    ]);
+    return { createElement, Outlet };
+  }
+  async function layout(testid: string) {
+    const { createElement, Outlet } = await loadReact();
+    return {
+      default: () =>
+        createElement("div", { "data-testid": testid }, createElement(Outlet)),
+    };
+  }
+  async function view(testid: string) {
+    const { createElement } = await loadReact();
+    return { default: () => createElement("div", { "data-testid": testid }) };
+  }
+  return { layout, view };
+});
+
+vi.mock("../../src-react/components/layout/MainLayout", () =>
+  stubs.layout("main-layout"),
+);
+vi.mock("../../src-react/domains/ai/layout/views/AiLayout", () =>
+  stubs.layout("ai-layout"),
+);
+vi.mock("../../src-react/domains/ai/uitest/views/CaseListView", () =>
+  stubs.view("cases-view"),
+);
+vi.mock("../../src-react/domains/ai/uitest/views/CredentialsView", () =>
+  stubs.view("credentials-view"),
+);
+vi.mock("../../src-react/domains/ai/uitest/views/TeamView", () =>
+  stubs.view("team-view"),
+);
+vi.mock("../../src-react/domains/ai/uitest/views/CaseDetailView", () =>
+  stubs.view("case-detail-view"),
+);
+
+import { MemoryRouter, RouterProvider } from "react-router-dom";
+
+import { router } from "../../src-react/routes";
+import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
+
+afterEach(() => {
+  cleanup();
+  usePageHeaderStore.getState().setPageHeader(null);
+});
+
+/** 先把 router 导到目标路径，再挂 RouterProvider */
+async function open(path: string) {
+  await act(async () => {
+    await router.navigate(path);
+  });
+  render(<RouterProvider router={router} />);
+}
+
+/** 顶栏槽位里此刻注册的分段标签（壳挂上才注册；Link 要路由上下文，单独包
+ *  一层 MemoryRouter 渲染出来再取） */
+function headerTabs(): HTMLElement[] {
+  const title = usePageHeaderStore.getState().slot?.title;
+  if (title === undefined) return [];
+  const header = render(<MemoryRouter>{title}</MemoryRouter>);
+  return within(header.container).getAllByRole("tab");
+}
+
+describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
+  it("模块根 /module/ai/uitest 重定向到 cases；是 replace——后退回到来处，不回模块根再被弹一次", async () => {
+    await open("/module/ai/uitest/team");
+    expect(await screen.findByTestId("team-view")).toBeTruthy();
+    await act(() => router.navigate("/module/ai/uitest"));
+    expect(await screen.findByTestId("cases-view")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/cases");
+    // 历史里没有「模块根」这一项：后退回到来处的 team；若是 push，后退会
+    // 落回模块根、再被重定向到 cases
+    await act(() => router.navigate(-1));
+    expect(await screen.findByTestId("team-view")).toBeTruthy();
+    expect(screen.queryByTestId("cases-view")).toBeNull();
+  });
+
+  it.each([
+    ["cases", "cases-view", ["true", "false", "false"]],
+    ["credentials", "credentials-view", ["false", "true", "false"]],
+    ["team", "team-view", ["false", "false", "true"]],
+  ])(
+    "子路由 %s 渲染在模块壳下：壳是它的父节点，顶栏槽位注册着分段标签、当前分区选中",
+    async (child, testid, selected) => {
+      usePageHeaderStore.getState().setPageHeader(null);
+      await open(`/module/ai/uitest/${child}`);
+      const view = await screen.findByTestId(testid);
+      const shell = view.parentElement;
+      expect(shell?.classList.contains("flex-col")).toBe(true);
+      expect(shell?.parentElement).toBe(screen.getByTestId("ai-layout"));
+      expect(
+        headerTabs().map((tab) => tab.getAttribute("aria-selected")),
+      ).toEqual(selected);
+    },
+  );
+
+  it("用例详情 /module/ai/uitest/case/:id 与壳平级：渲染在 AI 布局下，模块壳没挂、顶栏不被它注册", async () => {
+    usePageHeaderStore.getState().setPageHeader(null);
+    await open("/module/ai/uitest/case/9");
+    const view = await screen.findByTestId("case-detail-view");
+    expect(view.parentElement).toBe(screen.getByTestId("ai-layout"));
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/case/9");
+    expect(usePageHeaderStore.getState().slot).toBeNull();
+  });
+});

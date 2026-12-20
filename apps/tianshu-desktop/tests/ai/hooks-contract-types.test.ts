@@ -23,6 +23,8 @@ import type {
   HooksListView as MainHooksListView,
 } from "../../electron/domains/ai/hooks/hook-service";
 import type { ParsedHookFile } from "@tianshu/core/hooks";
+import type { HookConfigErrorCode } from "@tianshu/core/hooks";
+import type { ERROR_CODES } from "../app-settings/hooks-i18n.test";
 
 describe("Hook 契约类型 witness（渲染层 ↔ 主进程编译期绑定）", () => {
   it("运行时占位：类型断言的牙在 typecheck:witness", () => {
@@ -40,5 +42,13 @@ describe("Hook 契约类型 witness（渲染层 ↔ 主进程编译期绑定）"
     expectTypeOf<MainHooksListView>().toMatchTypeOf<HooksListView>();
     expectTypeOf<ParsedHookFile>().toMatchTypeOf<HookConfigFile>();
     expectTypeOf<MainHookRunRecord>().toMatchTypeOf<HookRunRecord>();
+  });
+
+  it("配置解析错误码词表与 core HookConfigErrorCode 穷举绑定（复杂度台账 P3-39 (24)）", () => {
+    // 词表测试（hooks-i18n.test.ts）逐码查 locale；这里钉「清单 = 类型全集」——
+    // core 增码而清单没跟上，witness 段变红，而不是界面静默显示裸码
+    expectTypeOf<HookConfigErrorCode>().toEqualTypeOf<
+      (typeof ERROR_CODES)[number]
+    >();
   });
 });

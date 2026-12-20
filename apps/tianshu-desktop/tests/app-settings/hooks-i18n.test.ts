@@ -1,7 +1,8 @@
 /**
  * Hook 页 locale 一致性（HK 批）：settings.json 的 hooks 子树与 nav.hooks 在
  * zh / en 的 key 集完全一致；解析错误码全集在两语都有文案（core
- * HookConfigErrorCode 的 17 个码——漏一个界面就显示裸码）。
+ * HookConfigErrorCode 的 17 个码——漏一个界面就显示裸码；清单与类型的穷举绑定
+ * 在 tests/ai/hooks-contract-types.test.ts 的 witness 段）。
  * 修复轮 1（审阅 I-1 / 裁定 R64）：另守护主进程 hooks.* 审计事件 ↔
  * security:audit.events 词表——扫 hook-service.ts 的 eventType 字面量，
  * 逐个断言 hooks_<name> 词条两语存在（漏词表 = 审计中心显示裸 eventType）。
@@ -44,7 +45,7 @@ function flatKeys(value: unknown, prefix = ""): string[] {
   );
 }
 
-const ERROR_CODES = [
+export const ERROR_CODES = [
   "invalidJson",
   "rootNotObject",
   "hooksNotObject",
@@ -62,7 +63,7 @@ const ERROR_CODES = [
   "asyncInvalid",
   "readFailed",
   "matcherIgnored",
-];
+] as const;
 
 describe("hooks i18n（zh/en key 对齐）", () => {
   it("zh hooks 子树与 en hooks 子树 key 完全一致；nav.hooks 两语都有", () => {

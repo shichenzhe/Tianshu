@@ -246,6 +246,58 @@ describe("SessionTranscriptService 门面", () => {
     expect(event.report).toHaveLength(4000);
   });
 
+  it("recordHookEvent 经真实投影器落 hook 行：文件不在场时先同步建文件", async () => {
+    const service = makeService();
+    await service.recordHookEvent(12, {
+      event: "PreToolUse",
+      fingerprint: "fp-1",
+      scope: "user",
+      hookType: "command",
+      target: "pre.sh",
+      outcome: "success",
+      exitCode: 0,
+      durationMs: 5,
+      output: "",
+    });
+    // 门面自吞错：落盘失败也不会让用例在调用处抛——必须回读文件断言
+    const records = parseTranscriptText(
+      readFileSync(fileOf(12), "utf8"),
+    ).records;
+    expect(records.map((record) => record.type)).toEqual([
+      "session_meta",
+      "user",
+      "hook",
+    ]);
+    expect(records[2]).toMatchObject({
+      type: "hook",
+      sessionId: 12,
+      event: "PreToolUse",
+      fingerprint: "fp-1",
+      scope: "user",
+      hookType: "command",
+      target: "pre.sh",
+      outcome: "success",
+      exitCode: 0,
+      durationMs: 5,
+    });
+  });
+
+  it("recordHookEvent：开关关闭时不建文件、目录解析器零调用", async () => {
+    const dirOf = vi.fn(() => dir);
+    const service = makeService({ dir: dirOf, isEnabled: async () => false });
+    await service.recordHookEvent(12, {
+      event: "Stop",
+      fingerprint: "fp-2",
+      scope: "user",
+      hookType: "command",
+      target: "stop.sh",
+      outcome: "success",
+      durationMs: 1,
+    });
+    expect(dirOf).not.toHaveBeenCalled();
+    expect(existsSync(dir)).toBe(false);
+  });
+
   it("recordCompact 携显式 trigger 落 compact_boundary", async () => {
     const { state, db } = makeDb();
     const service = makeService({ db });

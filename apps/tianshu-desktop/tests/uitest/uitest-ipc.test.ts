@@ -39,6 +39,9 @@
  * DR 批2 Task 1（DR35/DR36/DR66）：uitest:runListAll（注册在
  * uitest-ipc-runs.ts）——通道总数三十六；入参校验与透传在
  * uitest-ipc-runs.test，SQL 与归一在 uitest-repo.test，这里只钉注册。
+ * DR 批2 Task 2（DR37）：uitest:runPrune（同在 uitest-ipc-runs.ts）——通道
+ * 总数三十七；入参校验与透传在 uitest-ipc-runs.test，候选 SQL / 删行 /
+ * 重算 / 删目录在 uitest-repo.test 的 pruneRuns describe，这里只钉注册。
  */
 import {
   existsSync,
@@ -372,7 +375,7 @@ beforeEach(() => {
 });
 
 describe("registerUitestIpc 通道注册", () => {
-  it("三十六通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll）", () => {
+  it("三十七通道全注册（handleUser 捕获；三期 Task 5 起含凭据三通道 + Task 6 setBaseline + Task 8 exportSpec；四期 T4 +中心库编排三通道；四期四线 T3 +团队凭据上传编排；第二批 Task 4 +录制四通道；工程版批 5 +traceRead；DR 批1 Task 7 +caseRunStats 取代批 6 flakeSummary；PA 批 4b +pickUploadFiles；DR 批1 Task 4 +目录与本地字段七通道；DR 批1 Task 5 +caseDuplicate；DR 批1 Task 8 +runMany/runManyCancel；DR 批2 Task 1 +runListAll；DR 批2 Task 2 +runPrune）", () => {
     const channels = vi
       .mocked(handleUserMock)
       .mock.calls.map(([ch]) => ch as string);
@@ -414,9 +417,10 @@ describe("registerUitestIpc 通道注册", () => {
         "uitest:runMany",
         "uitest:runManyCancel",
         "uitest:runListAll",
+        "uitest:runPrune",
       ]),
     );
-    expect(channels).toHaveLength(36);
+    expect(channels).toHaveLength(37);
   });
 
   it("caseGet 透传 getCase（userId 归属）", async () => {

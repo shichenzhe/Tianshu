@@ -276,6 +276,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   // 出参 { rows, total, counts }，行 / 总数 / 分状态计数恒三条查询；归属
   // 在 repo 的 SQL 里按 userId + workspaceId 过滤
   "uitest:runListAll",
+  // runPrune（uitest DR 批2 Task 2，DR37）：清理旧记录——「清理旧记录」对话
+  // 框的数据面；入参 { workspaceId, beforeDays: 30|90|180, dryRun }，出参
+  // { count, bytes }；dryRun=true 只统计；归属同 runListAll（候选在 repo 的
+  // SQL 里按 userId + workspaceId 过滤，运行中的不删，顺带删孤儿目录）
+  "uitest:runPrune",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

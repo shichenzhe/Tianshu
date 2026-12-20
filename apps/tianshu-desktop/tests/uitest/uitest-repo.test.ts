@@ -26,6 +26,11 @@
  * DR 批2 Task 1（DR35/DR36/DR66）：listAllRuns——跨用例的运行查询，恒三条
  * 原生查询（行 / 总数 / 分状态计数），钉 JOIN 与归属两键、筛选片段与参数
  * 顺序、计数不受状态格影响（R-1）、搜索词转义（R-3）、整数结果归一 number。
+ * DR 批2 Task 2（DR37）：pruneRuns——清理旧记录，钉候选 SQL 的 JOIN、归属
+ * 两键、排除运行中与截止时刻（Review Focus 3 的单测一半）、预览零写入、
+ * 事务里先删步骤结果再删运行行、事务后重算最近结果、候选与孤儿目录都删、
+ * 判孤儿与删行按 500 分批、单个目录删不掉只记 warn。文件系统操作经假的
+ * RunArtifacts（真实现对真目录的测试在 run-artifacts.test）。
  */
 import {
   existsSync,
@@ -122,6 +127,7 @@ import UitestRepo, {
   type TestFolderRow,
   type TestRunRow,
 } from "../../electron/domains/ai/uitest/uitest.repo";
+import type { RunArtifacts } from "../../electron/domains/ai/uitest/run-artifacts";
 import { persistUitestOutcomes } from "../../electron/domains/ai/uitest/uitest-tools";
 import type { StepOutcome, UitestDriver } from "@tianshu/core";
 
@@ -3235,5 +3241,152 @@ describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
     stubQueries([[], [{ total: 1n }], [{ status: "running", n: 1n }]]);
     const page = await UitestRepo.listAllRuns(1, 7, { offset: 0, limit: 50 });
     expect(page.counts).toEqual({ passed: 0, failed: 0, error: 0, running: 1 });
+  });
+});
+
+describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
+  const NOW = new Date("2026-12-20T00:00:00.000Z");
+  const CUTOFF = new Date("2026-11-20T00:00:00.000Z"); // 30 天前
+
+  /** 候选查询（$queryRawUnsafe）的返回：每条候选的 caseId = id × 10 */
+  function candidates(...ids: number[]) {
+    prismaStub.$queryRawUnsafe.mockResolvedValueOnce(
+      ids.map((id) => ({ id, caseId: id * 10 })),
+    );
+  }
+
+  /** 假的目录助手：listRunDirIds 回 dirIds；dirBytes 按目录名（= 运行 id）
+   *  查 bytesOf，没给回 0（对应「这条运行没有目录」）；removeDir 把目录名
+   *  记进 removed——仓储只在盘上确有该目录时才该调它 */
+  function fakeArtifacts(dirIds: number[] = []) {
+    const removed: number[] = [];
+    const bytesOf = new Map<number, number>();
+    const artifacts: RunArtifacts = {
+      listRunDirIds: () => dirIds,
+      dirBytes: (dir) => bytesOf.get(Number(path.basename(dir))) ?? 0,
+      removeDir: (dir) => {
+        removed.push(Number(path.basename(dir)));
+      },
+    };
+    return { artifacts, removed, bytesOf };
+  }
+
+  it("预览：一条选择语句（JOIN、归属两键、排除运行中、按结束或开始时间取早于截止）；不开事务、不删行、不重算、不删目录", async () => {
+    candidates(11, 12);
+    const fake = fakeArtifacts([11, 12, 999]); // 999 是孤儿目录
+    fake.bytesOf.set(11, 300).set(12, 400).set(999, 100);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }, { id: 12 }]);
+    const result = await UitestRepo.pruneRuns(1, 7, 30, true, {
+      ...fake,
+      now: NOW,
+    });
+    const [sql, ...params] = prismaStub.$queryRawUnsafe.mock.calls[0] as [
+      string,
+      ...unknown[],
+    ];
+    expect(sql).toContain("JOIN testCase c ON c.id = r.caseId");
+    expect(sql).toContain("c.userId = ? AND c.workspaceId = ?");
+    expect(sql).toContain("r.status <> 'running'");
+    expect(sql).toContain("COALESCE(r.finishedAt, r.startedAt) < ?");
+    expect(params).toEqual([1, 7, CUTOFF]);
+    expect(result).toEqual({ count: 2, bytes: 800 }); // 两条候选的目录 700 + 孤儿目录 100
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(fake.removed).toEqual([]);
+  });
+
+  it("真删：一个事务里先删步骤结果再删运行行；事务后重算受影响用例；候选与孤儿的目录都删", async () => {
+    candidates(11, 12);
+    const fake = fakeArtifacts([11, 999]); // 12 没有目录
+    fake.bytesOf.set(11, 300).set(999, 100);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }, { id: 12 }]);
+    const result = await UitestRepo.pruneRuns(1, 7, 30, false, {
+      ...fake,
+      now: NOW,
+    });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testStepResult.deleteMany).toHaveBeenCalledWith({
+      where: { runId: { in: [11, 12] } },
+    });
+    expect(prismaStub.testRun.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [11, 12] } },
+    });
+    expect(prismaStub.$executeRawUnsafe).toHaveBeenCalledTimes(1);
+    expect(
+      (prismaStub.$executeRawUnsafe.mock.calls[0] as [string])[0],
+    ).toContain("lastRunId = (SELECT r.id FROM testRun r WHERE");
+    expect(fake.removed).toEqual([11, 999]);
+    expect(result).toEqual({ count: 2, bytes: 400 });
+  });
+
+  it("超过 500 个：判孤儿与删行都分两批（500 + 余数）", async () => {
+    const ids = Array.from({ length: 601 }, (_, i) => i + 1);
+    candidates(...ids);
+    const fake = fakeArtifacts(ids);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 1 }]); // 只有 1 号目录还有运行行
+    await UitestRepo.pruneRuns(1, 7, 30, false, { ...fake, now: NOW });
+    expect(prismaStub.testRun.findMany).toHaveBeenCalledTimes(2);
+    expect(
+      prismaStub.testRun.findMany.mock.calls[0][0].where.id.in,
+    ).toHaveLength(500);
+    expect(
+      prismaStub.testRun.findMany.mock.calls[1][0].where.id.in,
+    ).toHaveLength(101);
+    expect(prismaStub.testStepResult.deleteMany).toHaveBeenCalledTimes(2);
+    expect(
+      prismaStub.testStepResult.deleteMany.mock.calls[0][0].where.runId.in,
+    ).toHaveLength(500);
+    expect(
+      prismaStub.testStepResult.deleteMany.mock.calls[1][0].where.runId.in,
+    ).toHaveLength(101);
+  });
+
+  it("没有可删的：不开事务、不重算，返回全 0", async () => {
+    candidates();
+    const fake = fakeArtifacts();
+    const result = await UitestRepo.pruneRuns(1, 7, 180, false, {
+      ...fake,
+      now: NOW,
+    });
+    expect(result).toEqual({ count: 0, bytes: 0 });
+    expect(prismaStub.testRun.findMany).not.toHaveBeenCalled();
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+  });
+
+  it("真删时没有候选、只有孤儿目录：不开事务、不重算，孤儿目录照删（预览报了的体积要真能释放）", async () => {
+    candidates();
+    const fake = fakeArtifacts([999]);
+    fake.bytesOf.set(999, 100);
+    prismaStub.testRun.findMany.mockResolvedValue([]);
+    const result = await UitestRepo.pruneRuns(1, 7, 180, false, {
+      ...fake,
+      now: NOW,
+    });
+    expect(result).toEqual({ count: 0, bytes: 100 });
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(fake.removed).toEqual([999]);
+  });
+
+  it("一个目录删不掉：记 warn、其余照删、结果不变", async () => {
+    candidates(11, 12);
+    const fake = fakeArtifacts([11, 12]);
+    fake.bytesOf.set(11, 300).set(12, 400);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }, { id: 12 }]);
+    const failing = {
+      ...fake.artifacts,
+      removeDir: (dir: string) => {
+        if (dir.endsWith(`${path.sep}11`)) throw new Error("EBUSY");
+        fake.removed.push(Number(path.basename(dir)));
+      },
+    };
+    const result = await UitestRepo.pruneRuns(1, 7, 30, false, {
+      artifacts: failing,
+      now: NOW,
+    });
+    expect(logMock.warn).toHaveBeenCalledTimes(1);
+    expect(fake.removed).toEqual([12]);
+    expect(result).toEqual({ count: 2, bytes: 700 });
   });
 });

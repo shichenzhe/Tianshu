@@ -8,13 +8,17 @@
  *   坏入参在调仓储之前就被拒（文案渲染层原样 toast）。
  * - 「由 registerUitestIpc 末尾转调注册」这条接线由 uitest-ipc.test 的
  *   通道计数用例钉，这里直接调 registerUitestRunsIpc。
+ * DR 批2 Task 2（DR37/DR66）：uitest:runPrune——清理旧记录通道的入参校验
+ * 与透传面（beforeDays 只收 30 / 90 / 180、dryRun 必给布尔，R-6）；仓储
+ * 语义（候选 SQL、预览零写入、删行 / 重算 / 删目录）在 uitest-repo.test 的
+ * pruneRuns describe。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const handleUserMock = vi.hoisted(() => vi.fn());
 
-/** 仓储替身：uitest:runListAll 只消费 listAllRuns；pruneRuns 是同一通道
- *  文件里清理旧记录通道（DR37）要用的桩，通道随后续任务落地 */
+/** 仓储替身：uitest:runListAll 只消费 listAllRuns，uitest:runPrune 只消费
+ * pruneRuns——仓储整体替换，通道面只看调了谁、传了什么 */
 const repoStub = vi.hoisted(() => ({
   listAllRuns: vi.fn(),
   pruneRuns: vi.fn(),
@@ -185,6 +189,50 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
         workspaceId: 7,
         offset: 0,
         limit: 50,
+      }),
+    ).rejects.toThrow("database is locked");
+  });
+});
+
+describe("uitest:runPrune（DR 批2 Task 2，DR37/DR66）", () => {
+  it("透传：(userId, workspaceId, beforeDays, dryRun)", async () => {
+    repoStub.pruneRuns.mockResolvedValueOnce({ count: 3, bytes: 4096 });
+    await expect(
+      handler("uitest:runPrune")(null, UID, {
+        workspaceId: 7,
+        beforeDays: 30,
+        dryRun: true,
+      }),
+    ).resolves.toEqual({ count: 3, bytes: 4096 });
+    expect(repoStub.pruneRuns).toHaveBeenCalledWith(UID, 7, 30, true);
+  });
+
+  it.each([
+    [
+      { workspaceId: 7, beforeDays: 7, dryRun: true },
+      "beforeDays 必须为 30 / 90 / 180",
+    ],
+    [
+      { workspaceId: 7, beforeDays: "30", dryRun: true },
+      "beforeDays 必须为 30 / 90 / 180",
+    ],
+    [{ workspaceId: 7, beforeDays: 30 }, "dryRun 必须为布尔值"],
+    [{ workspaceId: 7, beforeDays: 30, dryRun: "yes" }, "dryRun 必须为布尔值"],
+    [{ beforeDays: 30, dryRun: true }, "workspaceId 必须为整数"],
+  ])("坏入参即拒：%j", async (input, message) => {
+    await expect(handler("uitest:runPrune")(null, UID, input)).rejects.toThrow(
+      message,
+    );
+    expect(repoStub.pruneRuns).not.toHaveBeenCalled();
+  });
+
+  it("仓储抛错原样上抛", async () => {
+    repoStub.pruneRuns.mockRejectedValueOnce(new Error("database is locked"));
+    await expect(
+      handler("uitest:runPrune")(null, UID, {
+        workspaceId: 7,
+        beforeDays: 30,
+        dryRun: false,
       }),
     ).rejects.toThrow("database is locked");
   });

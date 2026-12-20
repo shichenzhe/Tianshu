@@ -35,6 +35,12 @@
  * 数增长）；归属经用例行按 userId + workspaceId 过滤；筛选片段与绑定参数
  * 由 runListWhere 一处拼装，计数不受状态格影响（R-1），搜索词里 LIKE 的
  * 通配符一律转义（R-3）。
+ * DR 批2 Task 2（DR37）：pruneRuns——清理旧记录（运行记录页「清理旧记录」
+ * 对话框的数据面）：候选由带归属两键的一条原生查询选出（本人、本空间、
+ * 非 running、早于截止时刻），预览零写入；真删在一个事务里按批删步骤
+ * 结果与运行行，事务后对受影响用例重算三个「最近」字段，再删候选与孤儿
+ * 目录（单个目录删不掉只记 warn）。文件系统操作全部经 run-artifacts 的
+ * RunArtifacts 接口（可注入，测试换成假的），本文件不直接遍历与删目录。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -52,10 +58,15 @@ import {
 } from "@tianshu/core";
 import prisma from "../../../commons/prisma-client";
 import Log from "../../../commons/Log";
-import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
+import {
+  appDataHome,
+  uitestBaselinesDir,
+  uitestRunsDir,
+} from "../../../commons/paths";
 import { openSecret } from "../../security/secret-field";
 import { CREDENTIAL_FIELD } from "./uitest-storage-state";
-import type { RunListStatus } from "./ipc-args";
+import { describeCause, type RunListStatus } from "./ipc-args";
+import { nodeRunArtifacts, type RunArtifacts } from "./run-artifacts";
 
 export type TestCaseRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCase.findFirst>>
@@ -122,6 +133,23 @@ export interface RunListPage {
   rows: RunListRow[];
   total: number;
   counts: RunListCounts;
+}
+/** 清理旧记录的可注入依赖（DR 批2 Task 2，DR37）：目录助手与运行目录缺省走
+ *  真实现与数据根，测试换成假的；now 缺省取当前时间（截止时刻由它往前推） */
+export interface RunPruneDeps {
+  /** 缺省 nodeRunArtifacts */
+  artifacts?: RunArtifacts;
+  /** 缺省 uitestRunsDir() */
+  runsDir?: string;
+  /** 缺省 new Date() */
+  now?: Date;
+}
+/** 清理旧记录的结果（通道 uitest:runPrune 的出参） */
+export interface RunPruneResult {
+  /** 删掉（预览时：将删掉）的运行记录条数 */
+  count: number;
+  /** 对应目录与孤儿目录的字节数 */
+  bytes: number;
 }
 /** 目录深度上限（DR10）：根下的目录是第 1 层，最多 4 层 */
 export const FOLDER_MAX_DEPTH = 4;
@@ -365,6 +393,140 @@ async function queryRunListCounts(
     error: nOf("error"),
     running: nOf("running"),
   };
+}
+
+// —— 清理旧记录（DR 批2 Task 2，DR37；裁定 R-6 至 R-8）——————————————————
+// 候选由一条带归属两键的原生查询选出，预览零写入；真删按「事务里删行 →
+// 重算最近结果 → 删目录」的顺序。文件系统操作只经 RunArtifacts。
+
+/** 清理路径上 IN 列表一批的个数上限：判孤儿的 findMany、事务里的两个
+ *  deleteMany 与重算最近结果的调用都按它分批（SQLite 绑定参数上限的安全
+ *  范围内——批 1 的 CASE_IDS_MAX 同一口径） */
+const PRUNE_CHUNK_SIZE = 500;
+
+/** 按 500 个一批切（IN 列表的绑定参数上限，批 1 的 CASE_IDS_MAX 同一口径） */
+function chunked<T>(items: T[], size = PRUNE_CHUNK_SIZE): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
+/** 清理候选（DR37/R-6）：本人、本工作空间、已收口（非 running——运行中的
+ *  不删）、结束或开始时间早于截止时刻的运行。归属经用例行按 userId +
+ *  workspaceId 过滤（testRun 无 userId 列，RUN_LIST_FROM 同款）——别人的
+ *  运行不进候选，也就不会被删；'running' 是 SQL 里的固定字面量（状态值集
+ *  不入参），截止时刻只绑 Date 对象（Prisma 序列化成与列相同的存储格式） */
+const PRUNE_CANDIDATES_SQL =
+  "SELECT r.id AS id, r.caseId AS caseId FROM testRun r " +
+  "JOIN testCase c ON c.id = r.caseId " +
+  "WHERE c.userId = ? AND c.workspaceId = ? AND r.status <> 'running' " +
+  "AND COALESCE(r.finishedAt, r.startedAt) < ? ORDER BY r.id";
+
+/** 候选查询的原始行：整数列放宽到 bigint，出参前归一 number */
+interface PruneCandidateRow {
+  id: number | bigint;
+  caseId: number | bigint;
+}
+
+/** 候选（归一后的行）：id 用来删行与定位目录，caseId 用来重算最近结果 */
+interface PruneCandidate {
+  id: number;
+  caseId: number;
+}
+
+/** 截止时刻：now 往前推 beforeDays 天（滚动窗口，一天按固定毫秒数） */
+function pruneCutoff(now: Date, beforeDays: number): Date {
+  return new Date(now.getTime() - beforeDays * 86_400_000);
+}
+
+/** 候选查询（PRUNE_CANDIDATES_SQL）：三个绑定参数恒是 userId、workspaceId、
+ *  截止时刻；整数结果归一 number——bigint 的 id 与 number 的同名值不相等，
+ *  留成 bigint 会让后面的 IN 列表与 Set 判定对不上 */
+async function queryPruneCandidates(
+  userId: number,
+  workspaceId: number,
+  cutoff: Date,
+): Promise<PruneCandidate[]> {
+  const rows = await prisma.$queryRawUnsafe<PruneCandidateRow[]>(
+    PRUNE_CANDIDATES_SQL,
+    userId,
+    workspaceId,
+    cutoff,
+  );
+  return rows.map((row) => ({
+    id: Number(row.id),
+    caseId: Number(row.caseId),
+  }));
+}
+
+/** runsDir 下有目录、库里却没有对应运行行的 id（孤儿目录——DR37 顺带清）。
+ *  目录是全机一份（不分用户与工作空间），所以这里不带归属过滤：只要有
+ *  运行行——别人的也好、运行中的也好——就不是孤儿 */
+async function findOrphanDirIds(
+  artifacts: RunArtifacts,
+  runsDir: string,
+): Promise<number[]> {
+  const orphans: number[] = [];
+  for (const batch of chunked(artifacts.listRunDirIds(runsDir))) {
+    const alive = await prisma.testRun.findMany({
+      where: { id: { in: batch } },
+      select: { id: true },
+    });
+    const aliveIds = new Set(alive.map((row) => row.id));
+    orphans.push(...batch.filter((id) => !aliveIds.has(id)));
+  }
+  return orphans;
+}
+
+/** 一条运行的产物目录路径：runsDir/<runId>（目录名即运行 id） */
+function runDirOf(runsDir: string, runId: number): string {
+  return path.join(runsDir, String(runId));
+}
+
+/** 一组运行目录的字节数之和：没有目录的（dirBytes 回 0）自然计 0 */
+function sumDirBytes(
+  artifacts: RunArtifacts,
+  runsDir: string,
+  ids: readonly number[],
+): number {
+  return ids.reduce(
+    (sum, id) => sum + artifacts.dirBytes(runDirOf(runsDir, id)),
+    0,
+  );
+}
+
+/** 一个事务里按批删候选：每批先删步骤结果再删运行行（deleteCase 同序） */
+async function deleteCandidateRows(runIds: number[]): Promise<void> {
+  await prisma.$transaction(async (tx) => {
+    for (const batch of chunked(runIds)) {
+      await tx.testStepResult.deleteMany({ where: { runId: { in: batch } } });
+      await tx.testRun.deleteMany({ where: { id: { in: batch } } });
+    }
+  });
+}
+
+/** 逐个删盘上确有的运行目录（调用方给的是清单里该删的那些）。单个删不掉
+ *  只记 warn、继续下一个（R-8）：行已删，目录留着成孤儿，下次清理顺带
+ *  回收；向上抛只会造成「清理失败」假象（deleteCase 清基线失败同口径）。
+ *  本函数不列举目录——列举在动库之前做（applyPrune），行删掉之后只剩
+ *  removeDir 这一个可能失败的点，而它的失败不致命 */
+function removeRunDirs(
+  artifacts: RunArtifacts,
+  runsDir: string,
+  dirIds: readonly number[],
+): void {
+  for (const id of dirIds) {
+    try {
+      artifacts.removeDir(runDirOf(runsDir, id));
+    } catch (cause) {
+      Log.warn("运行目录删除失败（忽略）", {
+        runId: id,
+        cause: describeCause(cause),
+      });
+    }
+  }
 }
 
 export default class UitestRepo {
@@ -990,6 +1152,74 @@ export default class UitestRepo {
     const countWhere = runListWhere({ ...filter, status: undefined });
     const counts = await queryRunListCounts(userId, workspaceId, countWhere);
     return { rows, total, counts };
+  }
+
+  /** 清理旧记录（DR 批2 Task 2，DR37/DR66——运行记录页「清理旧记录」对话框
+   *  的数据面，通道 uitest:runPrune）：候选 = 本人、本工作空间、已收口
+   *  （status <> 'running'——运行中的不删）且结束或开始时间早于「now 往前
+   *  beforeDays 天」的运行（PRUNE_CANDIDATES_SQL）。
+   *  - 预览（dryRun）：只算数，零写入——count 是候选条数，bytes 是候选
+   *    目录与孤儿目录（R-7：uitest/runs/ 下有目录、库里没有对应运行行的
+   *    ——删用例后留下的那种）的字节数之和；count 只数库里的运行行。
+   *  - 真删：一个事务里按批先删步骤结果再删运行行 → 事务后对受影响用例
+   *    重算三个「最近」字段（recomputeLastRun，DR59——否则「最近运行」指向
+   *    已删掉的运行）→ 删候选与孤儿的目录；单个目录删不掉只记 warn，不让
+   *    清理失败（R-8）。没有候选时不开事务、不重算，但孤儿目录照删——预览
+   *    把它的体积报给了用户，确认后得真能释放 */
+  static async pruneRuns(
+    userId: number,
+    workspaceId: number,
+    beforeDays: number,
+    dryRun: boolean,
+    deps: RunPruneDeps = {},
+  ): Promise<RunPruneResult> {
+    const artifacts = deps.artifacts ?? nodeRunArtifacts;
+    const runsDir = deps.runsDir ?? uitestRunsDir();
+    const now = deps.now ?? new Date();
+    const candidates = await queryPruneCandidates(
+      userId,
+      workspaceId,
+      pruneCutoff(now, beforeDays),
+    );
+    const orphanIds = await findOrphanDirIds(artifacts, runsDir);
+    const bytes = sumDirBytes(artifacts, runsDir, [
+      ...candidates.map((row) => row.id),
+      ...orphanIds,
+    ]);
+    if (!dryRun) {
+      await UitestRepo.applyPrune(artifacts, runsDir, candidates, orphanIds);
+    }
+    return { count: candidates.length, bytes };
+  }
+
+  /** 真删的两段：候选非空才做「事务删行 → 重算最近结果」；删目录独立——
+   *  只要有该删的目录（候选的或孤儿的）就做。顺序有讲究：
+   *  - 盘上目录清单在动库之前取（findOrphanDirIds 之后第二次列举）：列举
+   *    失败时整次清理在这里抛出，库未动；行删掉之后不再碰目录列举。
+   *  - 目录在事务提交之后才删——删库失败时目录原样保留。
+   *  - 只删清单里确有的目录（候选的运行未必有目录）；重算按批调（caseIds
+   *    的 IN 列表同样受绑定参数上限约束） */
+  private static async applyPrune(
+    artifacts: RunArtifacts,
+    runsDir: string,
+    candidates: readonly PruneCandidate[],
+    orphanIds: readonly number[],
+  ): Promise<void> {
+    const runIds = candidates.map((row) => row.id);
+    const doomed = new Set([...runIds, ...orphanIds]);
+    const dirIds = doomed.size === 0 ? [] : artifacts.listRunDirIds(runsDir);
+    if (candidates.length > 0) {
+      await deleteCandidateRows(runIds);
+      const caseIds = [...new Set(candidates.map((row) => row.caseId))];
+      for (const batch of chunked(caseIds)) {
+        await UitestRepo.recomputeLastRun(batch);
+      }
+    }
+    removeRunDirs(
+      artifacts,
+      runsDir,
+      dirIds.filter((id) => doomed.has(id)),
+    );
   }
 
   // —— 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、

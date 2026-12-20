@@ -1,34 +1,42 @@
 /**
- * 运行记录查询通道（DR 批2 Task 1，spec 2026-12-19 DR35/DR36/DR66）：
- * uitest:runListAll——跨用例的运行查询，运行记录页（统计条 / 筛选 / 分页
- * 表格）的数据源；行 / 总数 / 分状态计数恒三条原生查询，都在 repo 的
- * listAllRuns。由 registerUitestIpc 末尾转调注册——Application 装配与
- * E2E 冒烟都只调 registerUitestIpc，通道集合对外仍是一个入口；本文件
- * 不 import uitest-ipc.ts（很重的装配模块，互引还会成环——uitest-ipc-batch
- * 同款）。
+ * 运行记录的两个通道（DR 批2 Task 1/2，spec 2026-12-19 DR35/DR36/DR37/
+ * DR66）：
+ * - uitest:runListAll——跨用例的运行查询，运行记录页（统计条 / 筛选 / 分页
+ *   表格）的数据源；行 / 总数 / 分状态计数恒三条原生查询，都在 repo 的
+ *   listAllRuns。
+ * - uitest:runPrune——清理旧记录（DR37，「清理旧记录」对话框的数据面）：
+ *   入参 { workspaceId, beforeDays, dryRun }，出参 { count, bytes }；候选
+ *   选择、删行、重算最近结果、删目录都在 repo 的 pruneRuns（R-6 至 R-8）。
+ * 由 registerUitestIpc 末尾转调注册——Application 装配与 E2E 冒烟都只调
+ * registerUitestIpc，通道集合对外仍是一个入口；本文件不 import
+ * uitest-ipc.ts（很重的装配模块，互引还会成环——uitest-ipc-batch 同款）。
  * - 入参照两类先例（DR66）：纯查询一般只传 workspaceId 数字（同
- *   uitest:caseList）；本通道带一组筛选，取 input 对象形态——{ workspaceId,
- *   caseId?, status?, triggerType?, failureCategory?, from?, to?, search?,
- *   offset, limit }，出参 { rows, total, counts }（counts 按裁定 R-1 加在
- *   规格 DR66 的 { rows, total } 之外：统计条直接用，切换状态格时各格计数
- *   不变）。
+ *   uitest:caseList）；这两个通道都带一组参数，取 input 对象形态——
+ *   runListAll 是 { workspaceId, caseId?, status?, triggerType?,
+ *   failureCategory?, from?, to?, search?, offset, limit }，出参
+ *   { rows, total, counts }（counts 按裁定 R-1 加在规格 DR66 的
+ *   { rows, total } 之外：统计条直接用，切换状态格时各格计数不变）。
  * - 字段走 ipc-args 手写校验，坏入参即抛（渲染层原样 toast 文案），在调
- *   仓储之前就被拒；可选键的形态是「没给就不落键」——filter 里不出现值
- *   为 undefined 的键，search 去首尾空格后为空按没给处理、同样不落键；
- *   from / to 收 ISO 字符串或 Date、非法即拒（R-4）；limit 取 1–200、
- *   offset 非负（R-5）。
+ *   仓储之前就被拒；runListAll 可选键的形态是「没给就不落键」——filter 里
+ *   不出现值为 undefined 的键，search 去首尾空格后为空按没给处理、同样不
+ *   落键；from / to 收 ISO 字符串或 Date、非法即拒（R-4）；limit 取 1–200、
+ *   offset 非负（R-5）。runPrune 三个键都必给：beforeDays 只收
+ *   30 / 90 / 180、dryRun 必须是布尔（R-6）。
  * - 归属在 repo 的 SQL 里（testRun 无 userId 列——经用例行按 userId +
  *   workspaceId 过滤）：别人的用例 id 当 caseId 传进来回空页，不报错、
- *   不泄露存在性。查询失败原样上抛（渲染层 toast），不吞成空页——空页
- *   会被读成「没有运行」。
+ *   不泄露存在性；清理的候选同一条口径——别人的运行不进候选、不会被删。
+ *   查询失败原样上抛（渲染层 toast），不吞成空页——空页会被读成「没有
+ *   运行」。
  */
 import { handleUser } from "../../../commons/ipc-user";
 import {
   optionalIntId,
   optionalIsoDate,
   optionalString,
+  requireBoolean,
   requireFailureHint,
   requireIntId,
+  requirePruneDays,
   requireRunListStatus,
   requireTriggerType,
 } from "./ipc-args";
@@ -135,12 +143,44 @@ function parseRunListInput(input: unknown): {
   };
 }
 
-/** 注册运行记录查询通道（registerUitestIpc 末尾调一次）。handler 与其余
+/** 清理旧记录通道入参的原始形状（三个键都必给；不信任渲染层入参） */
+interface RunPruneInput {
+  workspaceId?: unknown;
+  beforeDays?: unknown;
+  dryRun?: unknown;
+}
+
+/** 清理旧记录的入参整体（DR37/R-6）：workspaceId 整数、beforeDays 取
+ *  30 / 90 / 180 之一、dryRun 布尔。没传对象一律按「缺 workspaceId」拒 */
+function parseRunPruneInput(input: unknown): {
+  workspaceId: number;
+  beforeDays: 30 | 90 | 180;
+  dryRun: boolean;
+} {
+  const body = (input ?? {}) as RunPruneInput;
+  return {
+    workspaceId: requireIntId(body.workspaceId, "workspaceId"),
+    beforeDays: requirePruneDays(body.beforeDays),
+    dryRun: requireBoolean(body.dryRun, "dryRun"),
+  };
+}
+
+/** 注册运行记录的两个通道（registerUitestIpc 末尾调一次）。handler 与其余
  *  通道一样写成 async：校验抛出的错以 rejected Promise 交回调用方（真实
  *  handleUser 的包装本来也是 async） */
 export function registerUitestRunsIpc(): void {
   handleUser("uitest:runListAll", async (_event, userId, input: unknown) => {
     const body = parseRunListInput(input);
     return UitestRepo.listAllRuns(userId, body.workspaceId, body.filter);
+  });
+
+  handleUser("uitest:runPrune", async (_event, userId, input: unknown) => {
+    const body = parseRunPruneInput(input);
+    return UitestRepo.pruneRuns(
+      userId,
+      body.workspaceId,
+      body.beforeDays,
+      body.dryRun,
+    );
   });
 }

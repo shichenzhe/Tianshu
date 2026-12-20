@@ -15,6 +15,9 @@
  * ——共用的 requireOneOf 按取值数组拼报错文案，取值域与提示不分家）与可选
  * 时间 optionalIsoDate。UitestFailureHint 只有类型导入（import type），模块
  * 仍是零运行时依赖。
+ * DR 批2 Task 2（DR37/DR66）：清理旧记录通道 uitest:runPrune 的两个助手
+ * ——beforeDays 的取值域 requirePruneDays（30 / 90 / 180，R-6；requireOneOf
+ * 自此也收数字值集——类型判定按取值数组的元素类型）与布尔 requireBoolean。
  */
 
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
@@ -149,17 +152,15 @@ const FAILURE_HINTS = [
   "unknown",
 ] as const satisfies ReadonlyArray<UitestFailureHint>;
 
-/** 取值域校验（上面三个值集共用）：不在值集里抛「<label> 必须为 a / b / c」
- *  ——文案按取值数组拼，取值域改了提示跟着变 */
-function requireOneOf<T extends string>(
+/** 取值域校验（上面三个值集与清理天数共用）：不在值集里抛「<label> 必须为
+ *  a / b / c」——文案按取值数组拼，取值域改了提示跟着变。类型按取值数组
+ *  首个元素的类型判：字符串值集拒数字，数字值集拒字符串（"30" 不等于 30） */
+function requireOneOf<T extends string | number>(
   value: unknown,
   allowed: readonly T[],
   label: string,
 ): T {
-  if (
-    typeof value !== "string" ||
-    !(allowed as readonly string[]).includes(value)
-  ) {
+  if (typeof value !== typeof allowed[0] || !allowed.includes(value as T)) {
     throw new Error(`${label} 必须为 ${allowed.join(" / ")}`);
   }
   return value as T;
@@ -197,6 +198,22 @@ export function optionalIsoDate(
     throw new Error(`${label} 必须为合法时间`);
   }
   return parsed;
+}
+
+/** 清理旧记录的「早于 N 天」取值域（DR37/R-6——对话框的三个选项，不收别的） */
+const PRUNE_DAYS = [30, 90, 180] as const;
+
+export function requirePruneDays(value: unknown): (typeof PRUNE_DAYS)[number] {
+  return requireOneOf(value, PRUNE_DAYS, "beforeDays");
+}
+
+/** 布尔字段校验（DR 批2 Task 2）：必给——缺、null、字符串化的 "true" 都拒；
+ *  「没给」不等于 false */
+export function requireBoolean(value: unknown, label: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error(`${label} 必须为布尔值`);
+  }
+  return value;
 }
 
 /** 异常的消息文本（非 Error 取 String）——错误文案拼装时的单份口径

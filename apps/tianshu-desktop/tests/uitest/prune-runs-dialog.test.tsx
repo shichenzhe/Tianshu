@@ -8,9 +8,11 @@
  * - 换天数（30 / 90 / 180）重新预览；预览中「正在统计…」；预览为 0 条显示「没有可
  *   清理的记录」且「删除」禁用
  * - 确认：runPrune({ …, dryRun: false }) → 成功 toast、onPruned、关框；进行中按钮
- *   显示「正在删除…」且两个按钮都禁用
+ *   显示「正在删除…」且两个按钮与天数下拉都禁用，Esc / 叉关不掉框（评审修复轮 1），
+ *   落定后才关
  * - 真删失败：toast 报错、对话框不关、还能再试；预览失败：显示预览失败文案，「删除」
  *   禁用
+ * - 预览区 aria-live="polite"（读屏播报「正在统计…」→「将删除 N 条」）
  * - 关闭对话框（取消 / 右上角叉）不触发任何删除
  * UitestApi.runPrune 替身、sonner 替身；selectOption 展开 Radix Select（天数下拉）；
  * 真实 i18n（zh-CN）据成品文案断言；仓库未装 jest-dom，断言直读 DOM。
@@ -160,6 +162,10 @@ describe("PruneRunsDialog（DR 批2 Task 8，DR37）", () => {
     expect(screen.getByTestId("prune-days").textContent).toContain("30 天");
     expect(confirmButton().textContent).toBe("删除");
     expect(confirmButton().disabled).toBe(false);
+    // 读屏播报「正在统计…」→「将删除 N 条」的变化
+    expect(screen.getByTestId("prune-preview").getAttribute("aria-live")).toBe(
+      "polite",
+    );
   });
 
   it("换天数重新预览（90 天）；预览为 0 条显示「没有可清理的记录」且「删除」禁用", async () => {
@@ -236,6 +242,31 @@ describe("PruneRunsDialog（DR 批2 Task 8，DR37）", () => {
     expect(onPruned).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("删除进行中 Esc / 右上角叉不关框（关掉再重开会新建一份 mutation、可再点一次）；真删落定后才关", async () => {
+    const { onPruned } = renderDialog();
+    await screen.findByText("将删除 3 条运行记录，释放约 4.0 KB");
+    const pending = deferred<UitestRunPruneResult>();
+    vi.mocked(UitestApi.runPrune).mockReturnValue(pending.promise);
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(confirmButton().textContent).toBe("正在删除…"));
+    // Radix 的 Escape 监听在 document 上；叉是 DialogContent 自带的关闭按钮
+    fireEvent.keyDown(document.body, { key: "Escape", code: "Escape" });
+    await act(async () => {});
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    // 叉是 DialogContent 自带的关闭按钮（sr-only 文字 Close）
+    const closeButton = within(dialog())
+      .getByText("Close")
+      .closest("button") as HTMLButtonElement;
+    fireEvent.click(closeButton);
+    await act(async () => {});
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(confirmButton().textContent).toBe("正在删除…");
+    expect(onPruned).not.toHaveBeenCalled();
+    await settle(pending, { count: 3, bytes: 4096 });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(onPruned).toHaveBeenCalledTimes(1);
   });
 
   it("真删失败：toast 报错、对话框不关、还能再试", async () => {

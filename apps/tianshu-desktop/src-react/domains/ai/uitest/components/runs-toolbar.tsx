@@ -4,12 +4,14 @@
  * 下拉、右侧「清理旧记录…」。这里不持状态——筛选在 URL 上（裁定 R-22），每次变化
  * 原样回传给页面。
  * - 搜索框是受控输入：文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面
- *   防抖）。
+ *   防抖）。输入法的 compositionstart / compositionend 也原样转给页面——合成期间页面
+ *   不排防抖计时器（拼音中间态不进 URL）。
  * - 两个下拉都是 Radix Select：value 是字符串、不许空串项——「全部触发方式」用哨兵
- *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。
+ *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。选项
+ *   全集取 lib/run-list 导出的 TRIGGER_TYPES / RUN_RANGES（解析 URL 的白名单是同一份）。
  *   触发器上显示的文字由这里显式给（SelectValue 的 children），不靠 Radix 从选项里
  *   注入。时间范围触发器带 aria-label——「今天」单独念不出是什么的范围。有条件
- *   生效时（非「全部触发方式」）触发器高亮。
+ *   生效时（非「全部触发方式」/ 非「全部」）触发器高亮。
  */
 import type { JSX } from "react";
 import { useTranslation } from "react-i18next";
@@ -26,12 +28,17 @@ import {
 import { cn } from "@/lib/utils";
 import type { UitestTriggerType } from "../api/uitest.api";
 import { triggerTypeKey } from "../lib/display";
-import type { RunRange } from "../lib/run-list";
+import { RUN_RANGES, TRIGGER_TYPES, type RunRange } from "../lib/run-list";
+import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
 
 export interface RunsToolbarProps {
   /** 搜索框里的文字（受控；写回 URL 由页面防抖） */
   search: string;
   onSearchChange: (value: string) => void;
+  /** 输入法合成开始：页面作废还没到点的防抖——合成期间不写回 URL */
+  onSearchCompositionStart: () => void;
+  /** 输入法合成结束：之后的输入才排计时器 */
+  onSearchCompositionEnd: () => void;
   triggerType: UitestTriggerType | null;
   onTriggerTypeChange: (value: UitestTriggerType | null) => void;
   range: RunRange;
@@ -40,21 +47,8 @@ export interface RunsToolbarProps {
   onPruneClick: () => void;
 }
 
-/** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
-const HOVER_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
-const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
-
 /** 「全部触发方式」在 Radix Select 里的哨兵值（value 不许是空串项） */
 const ANY_TRIGGER = "any";
-
-const TRIGGER_TYPES: readonly UitestTriggerType[] = [
-  "replay",
-  "ai",
-  "heal",
-  "schedule",
-];
-const RUN_RANGES: readonly RunRange[] = ["today", "7d", "30d", "all"];
 
 const RANGE_LABEL_KEY: Record<RunRange, string> = {
   today: "uitest:runs.rangeToday",
@@ -75,6 +69,8 @@ function toRunRange(value: string): RunRange {
 export function RunsToolbar({
   search,
   onSearchChange,
+  onSearchCompositionStart,
+  onSearchCompositionEnd,
   triggerType,
   onTriggerTypeChange,
   range,
@@ -84,7 +80,12 @@ export function RunsToolbar({
   const { t } = useTranslation(["uitest"]);
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <SearchBox value={search} onChange={onSearchChange} />
+      <SearchBox
+        value={search}
+        onChange={onSearchChange}
+        onCompositionStart={onSearchCompositionStart}
+        onCompositionEnd={onSearchCompositionEnd}
+      />
       <Select
         value={triggerType ?? ANY_TRIGGER}
         onValueChange={(next) => onTriggerTypeChange(toTriggerType(next))}
@@ -157,9 +158,13 @@ export function RunsToolbar({
 function SearchBox({
   value,
   onChange,
+  onCompositionStart,
+  onCompositionEnd,
 }: {
   value: string;
   onChange: (value: string) => void;
+  onCompositionStart: () => void;
+  onCompositionEnd: () => void;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -176,6 +181,8 @@ function SearchBox({
         placeholder={t("uitest:runs.searchPlaceholder")}
         aria-label={t("uitest:runs.searchLabel")}
         onChange={(event) => onChange(event.target.value)}
+        onCompositionStart={onCompositionStart}
+        onCompositionEnd={onCompositionEnd}
       />
     </div>
   );

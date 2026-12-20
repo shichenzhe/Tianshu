@@ -10,6 +10,9 @@
  *   「没给就不落键」的约定一致——对象里不写值为 undefined 的键）。
  * - runChips 是统计条的五格（全部 / 通过 / 失败 / 异常 / 运行中），计数直接
  *   取通道出参的 counts（R-1：切换状态格时各格计数不变，不用再发查询）。
+ * - RUN_CHIPS / RUN_RANGES / TRIGGER_TYPES 是三个取值全集（解析 URL 时的白名单），
+ *   导出给运行记录页与工具条画下拉、把统计条的 key 翻回状态格（Task 8 修复轮 1：
+ *   此前工具条与页面各抄一份）。
  * 零 React 依赖；一律不改入参。
  */
 import type { TFunction } from "i18next";
@@ -48,15 +51,19 @@ export const DEFAULT_RUN_LIST_QUERY: RunListQuery = {
   page: 1,
 };
 
-const RUN_CHIPS: readonly RunChip[] = [
+/** 状态格全集（统计条五格的键；"all" = 不筛状态，其余就是运行状态——通道的
+ *  status 取值）。导出给页面把统计条的 key 翻回状态格（DR 批2 Task 8） */
+export const RUN_CHIPS: readonly RunChip[] = [
   "all",
   "passed",
   "failed",
   "error",
   "running",
 ];
-const RUN_RANGES: readonly RunRange[] = ["today", "7d", "30d", "all"];
-const TRIGGER_TYPES: readonly UitestTriggerType[] = [
+/** 时间范围全集（工具条下拉的四个选项，按显示顺序） */
+export const RUN_RANGES: readonly RunRange[] = ["today", "7d", "30d", "all"];
+/** 触发方式全集（工具条下拉的四个选项） */
+export const TRIGGER_TYPES: readonly UitestTriggerType[] = [
   "replay",
   "ai",
   "heal",

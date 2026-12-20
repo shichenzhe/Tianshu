@@ -5,15 +5,18 @@
  * - 预览经 React Query 取（键 ["uitest","runs","prunePreview",workspaceId,beforeDays]、
  *   enabled: open）：打开或换了天数就 dryRun 一次，显示「将删除 N 条运行记录，释放
  *   约 X」（字节数走 formatBytes）；预览中「正在统计…」、失败显示原因、0 条显示
- *   「没有可清理的记录」。
+ *   「没有可清理的记录」。预览区 aria-live="polite"，读屏播报这段文字的变化。
  * - 「删除」（红色）只在预览到手且条数大于 0 时可点。真删走 useMutation：成功
  *   toast（删掉的条数与释放的体积）、调 onPruned、关框；失败 toast 原因、不关框。
- *   删除进行中两个按钮都禁用（防重复提交、防删到一半按掉）。
+ * - 删除进行中整个表单锁住：两个按钮与天数下拉禁用，Esc / 遮罩 / 叉也关不掉——关掉
+ *   再重开会新建一份 mutation（isPending 为假、预览可能是旧缓存），「删除」就能再点
+ *   一次。锁是一个 ref，mutation 的 onMutate 上锁、onSettled 解锁；Dialog 的
+ *   onOpenChange 在锁着时拒绝关闭，真删成功后的关框走的是直接调外层的 onOpenChange。
  * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开天数都回到
  *   30、预览重新取。失效哪些查询由页面决定（对话框不知道页面有什么），所以只在
  *   真删成功后回调 onPruned。
  */
-import { useId, useState, type JSX } from "react";
+import { useId, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -38,6 +41,7 @@ import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { formatBytes } from "@/domains/app-settings/model/storage-display";
 import { UitestApi, type UitestRunPruneResult } from "../api/uitest.api";
 import { FormField } from "./case-table/selects";
+import { HOVER_CLASS, POPOVER_CLASS } from "./runs-classes";
 
 export interface PruneRunsDialogProps {
   open: boolean;
@@ -52,11 +56,6 @@ export interface PruneRunsDialogProps {
 const PRUNE_DAYS: readonly number[] = [30, 90, 180];
 const DEFAULT_DAYS = 30;
 
-/** 规范里的悬停效果与弹出层样式 */
-const HOVER_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
-const POPOVER_CLASS = "border border-border/50 rounded-lg shadow-lg";
-
 export function PruneRunsDialog({
   open,
   onOpenChange,
@@ -64,8 +63,14 @@ export function PruneRunsDialog({
   onPruned,
 }: PruneRunsDialogProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
+  // 真删进行中的锁：锁着时 Esc / 遮罩 / 叉关不掉框
+  const deleting = useRef(false);
+  const handleOpenChange = (next: boolean) => {
+    if (!next && deleting.current) return;
+    onOpenChange(next);
+  };
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="border border-border/50 rounded-lg shadow-lg">
         <DialogHeader>
           <DialogTitle>{t("uitest:prune.title")}</DialogTitle>
@@ -76,6 +81,7 @@ export function PruneRunsDialog({
         <PruneForm
           open={open}
           workspaceId={workspaceId}
+          deleting={deleting}
           onPruned={onPruned}
           onDone={() => onOpenChange(false)}
         />
@@ -106,8 +112,9 @@ function pruneAmount(result: UitestRunPruneResult): {
   return { count: result.count, size: formatBytes(result.bytes) };
 }
 
-/** 真删：成功 toast、onPruned、关框；失败 toast 原因、不关框 */
+/** 真删：进行中上锁；成功 toast、onPruned、关框；失败 toast 原因、不关框 */
 function usePrune(
+  deleting: { current: boolean },
   workspaceId: number,
   beforeDays: number,
   onPruned: () => void,
@@ -115,6 +122,9 @@ function usePrune(
 ) {
   const { t } = useTranslation(["uitest"]);
   return useMutation({
+    onMutate: () => {
+      deleting.current = true;
+    },
     mutationFn: () =>
       UitestApi.runPrune({ workspaceId, beforeDays, dryRun: false }),
     onSuccess: (result) => {
@@ -125,17 +135,23 @@ function usePrune(
     onError: (error) => {
       toast.error(t("uitest:prune.failed", { message: mapIpcError(error) }));
     },
+    onSettled: () => {
+      deleting.current = false;
+    },
   });
 }
 
 function PruneForm({
   open,
   workspaceId,
+  deleting,
   onPruned,
   onDone,
 }: {
   open: boolean;
   workspaceId: number;
+  /** 外层的锁：真删进行中为 true */
+  deleting: { current: boolean };
   onPruned: () => void;
   /** 关闭对话框（取消，或真删成功后） */
   onDone: () => void;
@@ -144,7 +160,7 @@ function PruneForm({
   const daysId = useId();
   const [beforeDays, setBeforeDays] = useState<number>(DEFAULT_DAYS);
   const preview = usePrunePreview(open, workspaceId, beforeDays);
-  const prune = usePrune(workspaceId, beforeDays, onPruned, onDone);
+  const prune = usePrune(deleting, workspaceId, beforeDays, onPruned, onDone);
   const canDelete = preview.data !== undefined && preview.data.count > 0;
   return (
     <div className="space-y-4">
@@ -158,6 +174,7 @@ function PruneForm({
       </FormField>
       <div
         data-testid="prune-preview"
+        aria-live="polite"
         className="rounded-md bg-primary-subtle/40 px-3 py-2 text-sm"
       >
         <PrunePreviewText preview={preview} />

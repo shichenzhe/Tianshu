@@ -144,11 +144,17 @@ describe("UitestView 模块壳与路由", () => {
         ]}
         initialIndex={1}
       >
-        {/* 探针与后退按钮挂在 Routes 外——后退出 team 分区后仍存活 */}
+        {/* 探针与后退按钮挂在 Routes 外——后退出 team 分区后仍存活；后退的落点
+            cases 也登记成桩——未登记的路径 react-router 会打 No routes matched 的
+            stderr，本文件的输出要保持干净 */}
         <SearchProbe />
         <BackButton />
         <Routes>
           <Route path="/module/ai/uitest/team" element={<TeamView />} />
+          <Route
+            path="/module/ai/uitest/cases"
+            element={<div data-testid="cases-stub" />}
+          />
         </Routes>
       </MemoryRouter>,
     );
@@ -170,5 +176,7 @@ describe("UitestView 模块壳与路由", () => {
         "/module/ai/uitest/cases",
       ),
     );
+    expect(screen.getByTestId("cases-stub")).toBeTruthy();
+    expect(screen.queryByTestId("team-stub")).toBeNull();
   });
 });

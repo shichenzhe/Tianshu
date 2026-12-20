@@ -744,7 +744,8 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     );
     const model = new ScriptedChatModel([say('不该被调用')]);
     // 图 = 既有 Nest 装配图用例 + SessionModule（取 SessionService——send 的
-    // 真实入口；onModuleInit 建默认工作空间，数据根同在临时目录内）
+    // 真实入口；compile() 不触发 onModuleInit，不建默认工作空间，会话由
+    // seedHookSession 预置）
     const moduleRef = await Test.createTestingModule({
       imports: [
         ConfigModule.forRoot({ isGlobal: true, load: [() => ({})] }),

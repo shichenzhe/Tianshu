@@ -6506,6 +6506,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/commons/ipc-channels.t
 
 **Files:**
 - Modify: `packages/tianshu-core/scripts/drift-manifest.json`（`agent-tool-gate` note + 基线；新增 `agent-tool-hooks`、`agent-abort-race` 两对）
+- Modify: `apps/tianshu-desktop/electron/domains/ai/agent/tool-hooks.ts`（Step 2a：类型 import / re-export 块上移到文件顶部——纯位置重排，单独成笔）
 - Modify: `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md:435`（§5.10 远程态）、`:437-439`（§5.11）、`:568` 之后（新增 §5.13）、`:571-603`（§6 模块落点）、`:618`（§7 服务端行）、`:631`（§8 批 3 行）、`:657-668`（§11 验收）
 - Modify: `CLAUDE.md`（hooks 域段落与 core 子路径清单两处子串）
 - Modify: `docs/architecture/glossary.md:73,92,103,108,110`（五处子串 + 三行新词条）
@@ -6517,7 +6518,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/commons/ipc-channels.t
 - Modify: `apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts`（Step 11：直连链收尾的 SessionEnd(app_quit) 真信号结算用例）
 
 **Interfaces:**
-- Consumes: Task 1–7 的全部提交（本任务只改文档与 drift 基线）；drift 巡检 `packages/tianshu-core/scripts/check-drift.mjs`（`--rebase` 把实测归一化差异行数回写 manifest）。
+- Consumes: Task 1–7 的全部提交（本任务只改文档与 drift 基线，外加 Step 2a 桌面 `tool-hooks.ts` 的一处纯位置重排）；drift 巡检 `packages/tianshu-core/scripts/check-drift.mjs`（`--rebase` 把实测归一化差异行数回写 manifest）。
 - Produces: 战线文档与代码一致；`npm run check:drift` 退出码 0。
 
 - [ ] **Step 1: drift 过账前先看现状**
@@ -6546,6 +6547,78 @@ Expected: `exit=0`，`agent-tool-gate` 行为 `[WARN] 差异减少`（实测归�
       "baselineLines": 0,
       "note": "hook 等待与流中止信号的竞速助手 raceWithAbort——HK 批 2 自 tool-gate 抽出、批 3（2026-12-20）服务端 twin 入册；纯函数逐行同构，归一化后应零差异，漂移即警"
     },
+```
+
+- [ ] **Step 2a: 桌面 `tool-hooks.ts` 的类型 import / re-export 块上移——让 twin 以基线 0 入册（纯位置重排）**
+
+服务端 twin 的 `export type {…}` re-export 块在顶部 import 段之后、四个常量之前；桌面文件的 `import type {…}` + `export type {…}` 块落在四个常量之后（批 2 遗留，Task 2 审阅 Minor 8）。drift 归一化只去 import、不去 `export type`，所以两文件此刻的归一化差异是 8 行纯位置差（-4/+4）。入册前把桌面块挪到与服务端同位，`agent-tool-hooks` 就能以基线 `0` 入册（若留到终审修复波再挪，刚入册的基线会立刻失真——裁定 R100）。
+
+`apps/tianshu-desktop/electron/domains/ai/agent/tool-hooks.ts`——删除文件中部（四个常量之后，现为第 33–49 行）的这一段（连同块后多出的那一个空行——常量段与 `/** 端口调用的上下文…` 之间只留一个空行）：
+
+```ts
+import type {
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+} from "@tianshu/core/hooks";
+
+// 端口类型单源在 core（HK 批 3 裁定 R73）——此处 re-export 保既有导入方
+export type {
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+};
+```
+
+并把顶部 import 段（`import type { HookContribution } from "@tianshu/core/hooks";` 到 `import { abortedToolOutcome, raceWithAbort } from "./abort-race";` 这六行）改为：
+
+```ts
+import type {
+  HookContribution,
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+} from "@tianshu/core/hooks";
+import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
+import type { ToolCallBlock } from "../chat/blocks";
+import type { ToolDefinition } from "./file-tools";
+import type { AgentStreamOptions } from "./tool-gate";
+import { abortedToolOutcome, raceWithAbort } from "./abort-race";
+
+// 端口类型单源在 core（HK 批 3 裁定 R73）——此处 re-export 保既有导入方
+export type {
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+};
+```
+
+（其上的文件头注释与 `import type { ToolRunOutcome } from "@tianshu/core";` 不动；`export type` 块之后紧跟原有的四个常量——从 `/** 工具输出 chunk / 回喂尾注的截断上限（防超长输出撑爆渲染层与 DB） */` 起原样。文件其余部分零改动：导出面、运行时依赖、函数体都不变。）
+
+Run（桌面：判定链 twin 用例 + hooks 接线守护）: `cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest run tests/ai/tool-gate-hooks.test.ts tests/ai/hooks-wiring.test.ts > /tmp/tr-batch3/logs/t8-twin-desktop.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+Run: `cd "$W/apps/tianshu-desktop" && rtk proxy npm run typecheck > /tmp/tr-batch3/logs/t8-twin-typecheck.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+Run（E2E 模块图静态核查——本文件不在 uitest 冒烟闭包内，应零变化）: `cd "$W" && rtk proxy node /tmp/tr-batch2/e2e-reach.cjs "$W/apps/tianshu-desktop" > /tmp/tr-batch3/logs/t8-twin-reach.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+Run: `cd "$W" && /usr/bin/git diff --stat apps/tianshu-desktop/electron/domains/ai/agent/tool-hooks.ts > /tmp/tr-batch3/logs/t8-twin-stat.txt; /bin/cat /tmp/tr-batch3/logs/t8-twin-stat.txt`
+Expected: 只有这一个文件，新增行数与删除行数相等（纯移动——`git diff` 的新增行与删除行除位置外逐字相同）。
+
+提交（代码改动单独成笔，不与 Step 10 的文档提交混在一起）:
+
+```bash
+cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/domains/ai/agent/tool-hooks.ts && /usr/bin/git commit -m "refactor(hooks): 桌面 tool-hooks.ts 的类型 import / re-export 块上移到文件顶部（HK 批 3 Task 8）" -m "批 2 遗留：端口五类型的 import type + export type 块落在四个常量之后。服务端 twin（批 3 Task 4）已在顶部；drift 归一化只去 import 不去 export type，两文件差 8 行纯位置差。挪到同位后 agent-tool-hooks 以基线 0 入册（裁定 R100）。纯位置重排：导出面、运行时依赖、函数体零变化。"
 ```
 
 - [ ] **Step 3: 重置基线并人工复核 diff**

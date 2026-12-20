@@ -3289,7 +3289,7 @@ export type {
 };
 ```
 
-（五个 `export interface` 声明本体删除——已由上面的 import + re-export 取代；`TOOL_OUTPUT_SLICE` / `HOOK_DENIED_FALLBACK` 两个常量保留在本文件。）
+（桌面文件头在 Task 2 之后是「import 段 → 四个常量 → 文件中部的 `import type {…}` + `export type {…}` re-export 块」：顶部 import 段整体替换为上面的块，文件中部那段 import + re-export 删除——其内容已含在替换块里；`TOOL_OUTPUT_SLICE` / `HOOK_DENIED_FALLBACK` 与另两个私有常量原样保留。引号 / 分号风格不必手改——服务端 `npm run lint` 的 prettier 会统一成单引号。）
 
 - [ ] **Step 5: `tool-gate.ts` 拆包装层与判定核**
 
@@ -3322,6 +3322,9 @@ import {
   /** 生命周期 hook 端口（HK 批 3）：ChatRunnerService 每流装配注入；无人值守
    *  链路（automation / 编排图 / UI 测试）不注入——判定链零变化 */
   hooks?: ToolHooksPort;
+  /** 成员派发的标识（HK 批 3 裁定 R97）：无头端没有成员派发——恒缺席，只为
+   *  tool-hooks.ts 与桌面逐行同构（toolHookContext 读它组装端口调用上下文） */
+  subagent?: { id: string; name: string };
 ```
 
 **G5 `runToolCall`**——签名不变，函数体替换为包装层；原函数体整体下沉为紧随其后的 `runToolCallCore`（末尾多一个可选参数 `hookPermission?: 'allow' | 'ask'`）。上方说明注释补一段：

@@ -1,0 +1,214 @@
+// @vitest-environment jsdom
+/**
+ * 运行结果页的错误摘要卡 ErrorSummaryCard（DR 批2 Task 6；规格 DR32）：
+ * - 失败 / 异常的运行才出（通过、运行中不出）；
+ * - 标题「第 N 步 · 类别」（类别取运行行的 failureCategory，没有归类显示
+ *   「未知原因」）、原因是第一步失败的 detail；没有失败步（运行级错误）时
+ *   标题是「运行异常」、原因是 run.error；run.error 另在「错误信息」下的
+ *   pre 里原样显示；
+ * - 三个按钮：「让 AI 修复」（仅 failed 且用例在——回调 onHeal）、「在编辑器
+ *   里看这一步」（链到 /module/ai/uitest/case/:id?edit=1&step=N，仅有失败步
+ *   且用例在）、「复制错误信息」（标题 / 原因 / 运行级错误各一行拼进剪贴板，
+ *   成功后文案换成「已复制」）。
+ * MemoryRouter 供链接；useCopyText 用 vi.mock 换成记调用的桩（tests/ai
+ * code-block 先例）；真实 i18n（zh-CN）据成品文案断言。
+ */
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  UitestRunRow,
+  UitestStepRow,
+} from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  ErrorSummaryCard,
+  type ErrorSummaryCardProps,
+} from "../../src-react/domains/ai/uitest/components/run-viewer/error-summary-card";
+import "../../src-react/i18n";
+
+const FAILED_DETAIL = "元素未找到：登录按钮";
+const RUN_ERROR = "页面在步骤之间失去了响应";
+const NOOP = () => {};
+
+/** useCopyText 的桩：copied 由用例拨、copyText 记调用 */
+const copyState = vi.hoisted(() => ({
+  copied: false,
+  copyText: vi.fn<(text: string) => Promise<void>>(),
+}));
+
+vi.mock("../../src-react/domains/ai/chat/hooks/use-copy-text", () => ({
+  useCopyText: () => ({
+    copied: copyState.copied,
+    copyText: copyState.copyText,
+  }),
+}));
+
+function runRow(overrides: Partial<UitestRunRow> = {}): UitestRunRow {
+  return {
+    id: 1,
+    caseId: 12,
+    triggerType: "replay",
+    status: "failed",
+    passedSteps: 2,
+    failedSteps: 1,
+    totalSteps: 5,
+    durationMs: 1200,
+    sessionId: null,
+    stepsSnapshotJson: "[]",
+    error: null,
+    startedAt: "2026-12-20T03:04:05.000Z",
+    finishedAt: "2026-12-20T03:04:06.200Z",
+    failureCategory: "selector",
+    datasetIndex: null,
+    attempt: null,
+    ...overrides,
+  };
+}
+
+function stepRow(overrides: Partial<UitestStepRow> = {}): UitestStepRow {
+  return {
+    id: 31,
+    runId: 1,
+    stepIndex: 2,
+    stepKind: "act",
+    action: "click",
+    status: "failed",
+    detail: FAILED_DETAIL,
+    durationMs: 300,
+    screenshotPath: "uitest/runs/1/step-2.png",
+    diffImageRelPath: null,
+    startedAt: "2026-12-20T03:04:05.500Z",
+    ...overrides,
+  };
+}
+
+/** 第 3 步（顶层序号 2）失败——lib/run-viewer firstFailedStep 的形状 */
+const FIRST_FAILED = { index: 2, row: stepRow() };
+
+function renderCard(overrides: Partial<ErrorSummaryCardProps> = {}) {
+  const props: ErrorSummaryCardProps = {
+    run: runRow(),
+    firstFailed: FIRST_FAILED,
+    caseId: 12,
+    onHeal: NOOP,
+    ...overrides,
+  };
+  return render(
+    <MemoryRouter>
+      <ErrorSummaryCard {...props} />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  copyState.copyText.mockReset();
+  copyState.copied = false;
+});
+
+afterEach(cleanup);
+
+describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
+  it("失败的运行：标题「第 3 步 · 断言失败」（类别取 failureCategory）、原因是第一步失败的 detail", () => {
+    renderCard({ run: runRow({ failureCategory: "assertion" }) });
+    expect(screen.getByTestId("run-error-card")).toBeTruthy();
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 断言失败",
+    );
+    expect(screen.getByTestId("run-error-reason").textContent).toBe(
+      FAILED_DETAIL,
+    );
+    // failed 运行没有运行级错误：不出「错误信息」区
+    expect(screen.queryByTestId("run-error-raw")).toBeNull();
+    expect(screen.queryByText("错误信息")).toBeNull();
+  });
+
+  it("三个按钮：「让 AI 修复」回调 onHeal；「在编辑器里看这一步」链到 /module/ai/uitest/case/12?edit=1&step=2；「复制错误信息」把标题、原因、运行级错误拼进 clipboard", () => {
+    const onHeal = vi.fn();
+    renderCard({
+      run: runRow({ error: RUN_ERROR }),
+      caseId: 12,
+      onHeal,
+    });
+    const heal = screen.getByTestId("run-heal");
+    expect(heal.textContent).toContain("让 AI 修复");
+    fireEvent.click(heal);
+    expect(onHeal).toHaveBeenCalledTimes(1);
+
+    const editor = screen.getByTestId("run-open-in-editor");
+    expect(editor.tagName).toBe("A");
+    expect(editor.textContent).toBe("在编辑器里看这一步");
+    // 标题数到 3（从 1 起），链接的 step 是顶层序号（从 0 起）
+    expect(editor.getAttribute("href")).toBe(
+      "/module/ai/uitest/case/12?edit=1&step=2",
+    );
+
+    const copy = screen.getByTestId("run-copy-error");
+    expect(copy.textContent).toBe("复制错误信息");
+    fireEvent.click(copy);
+    expect(copyState.copyText).toHaveBeenCalledTimes(1);
+    expect(copyState.copyText).toHaveBeenCalledWith(
+      ["第 3 步 · 选择器未命中", FAILED_DETAIL, RUN_ERROR].join("\n"),
+    );
+  });
+
+  it("运行级错误原样显示（run.error 进 pre）；没有失败步时标题是「运行异常」、原因是 run.error", () => {
+    renderCard({
+      run: runRow({
+        status: "error",
+        failureCategory: "navigation",
+        error: RUN_ERROR,
+      }),
+      firstFailed: null,
+    });
+    expect(screen.getByTestId("run-error-title").textContent).toBe("运行异常");
+    expect(screen.getByTestId("run-error-reason").textContent).toBe(RUN_ERROR);
+    const raw = screen.getByTestId("run-error-raw");
+    expect(raw.tagName).toBe("PRE");
+    expect(raw.textContent).toBe(RUN_ERROR);
+    expect(screen.getByText("错误信息").tagName).toBe("P");
+    // 没有失败步就没有「这一步」可看
+    expect(screen.queryByTestId("run-open-in-editor")).toBeNull();
+  });
+
+  it("异常（error）的运行：不出「让 AI 修复」；未知类别显示「未知原因」", () => {
+    renderCard({
+      run: runRow({ status: "error", failureCategory: null, error: RUN_ERROR }),
+      firstFailed: FIRST_FAILED,
+    });
+    expect(screen.queryByTestId("run-heal")).toBeNull();
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 未知原因",
+    );
+    expect(screen.getByTestId("run-error-reason").textContent).toBe(
+      FAILED_DETAIL,
+    );
+    // 运行级错误在下面原样显示
+    expect(screen.getByTestId("run-error-raw").textContent).toBe(RUN_ERROR);
+  });
+
+  it("用例查不到（caseId 为 null）：不出「在编辑器里看这一步」与「让 AI 修复」", () => {
+    renderCard({ caseId: null });
+    expect(screen.queryByTestId("run-open-in-editor")).toBeNull();
+    expect(screen.queryByTestId("run-heal")).toBeNull();
+    // 其余照常：标题、原因、复制
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 选择器未命中",
+    );
+    expect(screen.getByTestId("run-copy-error").textContent).toBe(
+      "复制错误信息",
+    );
+  });
+
+  it("通过 / 运行中的运行不出卡片；复制成功后按钮文案换成「已复制」", () => {
+    const { unmount } = renderCard({ run: runRow({ status: "passed" }) });
+    expect(screen.queryByTestId("run-error-card")).toBeNull();
+    unmount();
+    renderCard({ run: runRow({ status: "running" }) });
+    expect(screen.queryByTestId("run-error-card")).toBeNull();
+    cleanup();
+
+    copyState.copied = true;
+    renderCard();
+    expect(screen.getByTestId("run-copy-error").textContent).toBe("已复制");
+  });
+});

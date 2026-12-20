@@ -1,0 +1,506 @@
+// @vitest-environment jsdom
+/**
+ * 运行结果页左栏的步骤清单 StepListPane（DR 批2 Task 6；规格 DR30，裁定
+ * R-11、R-12）：
+ * - 头部：四态计数、进度条（role=progressbar + aria-valuenow）、三个筛选
+ *   按钮（aria-pressed 与点击回调）；
+ * - 父行（role=option 的按钮）：色点 / 序号 / 类型徽标 / 一句话描述 / 耗时 /
+ *   状态文字；失败或异常时下面一行红字原因；断言的目标在灰色后缀里
+ *   （「可见 · 查询」），动作的句子已带目标、不再加；
+ * - 块：子行缩进、序号 N.1 / N.2，不生成一句话描述（R-12：类型徽标 + 动作 +
+ *   结果原文）；通过的块父行取汇总行的状态与耗时；没有汇总行的失败块父行
+ *   红、原因取第一条失败子行（Review Focus 1 的渲染一半）——默认选谁由
+ *   调用方给，这里只照 props 画 aria-selected；
+ * - 点父行或子行都回调父步的序号；快照解析不出时类型徽标退回结果行的
+ *   stepKind、描述为空。
+ * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。真实 i18n（zh-CN）据
+ * 成品文案断言；清单里没有链接，不需要路由。夹具 groups 用 Task 4 的
+ * groupRunSteps 造。
+ */
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type { UitestStepRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  groupRunSteps,
+  type StepGroup,
+} from "../../src-react/domains/ai/uitest/lib/run-viewer";
+import {
+  StepListPane,
+  type StepListPaneProps,
+} from "../../src-react/domains/ai/uitest/components/run-viewer/step-list-pane";
+import "../../src-react/i18n";
+
+const FAILED_DETAIL = "元素未找到：登录按钮";
+
+const NOOP = () => {};
+
+let nextId = 1;
+
+/** 步骤结果行夹具：缺省通过、无截图 */
+function stepRow(
+  stepIndex: number,
+  overrides: Partial<UitestStepRow> = {},
+): UitestStepRow {
+  return {
+    id: nextId++,
+    runId: 5,
+    stepIndex,
+    stepKind: "act",
+    action: null,
+    status: "passed",
+    detail: null,
+    durationMs: 120,
+    screenshotPath: null,
+    diffImageRelPath: null,
+    startedAt: "2026-12-20T03:04:05.000Z",
+    ...overrides,
+  };
+}
+
+const SNAPSHOT = [
+  { kind: "goto", url: "/login" },
+  {
+    kind: "act",
+    action: "click",
+    locators: [{ by: "role", role: "button", name: "登录" }],
+  },
+  {
+    kind: "expect",
+    matcher: "visible",
+    locators: [{ by: "text", text: "欢迎" }],
+    args: {},
+  },
+] satisfies readonly UitestStep[];
+
+/** 三态结果行：通过 / 失败（带原因）/ 跳过 */
+const ROWS: UitestStepRow[] = [
+  stepRow(0, { stepKind: "goto" }),
+  stepRow(1, {
+    action: "click",
+    status: "failed",
+    detail: FAILED_DETAIL,
+    durationMs: 300,
+  }),
+  stepRow(2, { stepKind: "expect", status: "skipped", durationMs: 0 }),
+];
+const GROUPS = groupRunSteps(ROWS, SNAPSHOT);
+
+const LOOP_SNAPSHOT = [
+  {
+    kind: "loop",
+    count: 2,
+    steps: [
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: ".del" }],
+      },
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: ".ok" }],
+      },
+    ],
+  },
+] satisfies readonly UitestStep[];
+
+/** 通过的循环块：两条子行 + 末尾的汇总行（块类型、通过、耗时 230） */
+const PASSED_LOOP_ROWS: UitestStepRow[] = [
+  stepRow(0, { action: "click", durationMs: 100 }),
+  stepRow(0, { action: "click", durationMs: 80 }),
+  stepRow(0, { stepKind: "loop", durationMs: 230 }),
+];
+
+const BRANCH_SNAPSHOT = [
+  {
+    kind: "branch",
+    condition: { left: "${level}", op: "eq", right: "vip" },
+    then: [
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: ".vip" }],
+      },
+    ],
+    else: [
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "css", selector: ".normal" }],
+      },
+    ],
+  },
+] satisfies readonly UitestStep[];
+
+/** 失败的分支块：第一条子行失败、第二条跳过——没有汇总行 */
+const FAILED_BRANCH_ROWS: UitestStepRow[] = [
+  stepRow(0, {
+    action: "click",
+    status: "failed",
+    detail: "元素未找到：.vip",
+    durationMs: 100,
+  }),
+  stepRow(0, { action: "click", status: "skipped", durationMs: 0 }),
+];
+
+function paneProps(
+  groups: StepGroup[],
+  overrides: Partial<StepListPaneProps> = {},
+): StepListPaneProps {
+  return {
+    groups,
+    counts: { passed: 0, failed: 0, error: 0, skipped: 0 },
+    progress: 0,
+    filter: "all",
+    onFilterChange: NOOP,
+    selected: null,
+    onSelect: NOOP,
+    ...overrides,
+  };
+}
+
+const renderPane = (
+  groups: StepGroup[],
+  overrides?: Partial<StepListPaneProps>,
+) => render(<StepListPane {...paneProps(groups, overrides)} />);
+
+/** 父行的本体（role=option 的按钮）：色点 / 徽标 / 描述 / 原因 / 耗时都在它里面 */
+const optionOf = (row: HTMLElement): HTMLElement =>
+  within(row).getByRole("option");
+
+const dotClassOf = (scope: HTMLElement): string | null | undefined =>
+  scope.querySelector('[data-testid="run-step-dot"]')?.className;
+
+afterEach(cleanup);
+
+describe("StepListPane（DR 批2 Task 6，DR30）", () => {
+  it("三态步骤行：色点 / kind 徽标 / detail / durationMs（迁自 293）", () => {
+    renderPane(GROUPS);
+    const rows = screen.getAllByTestId("run-step-row");
+    expect(rows).toHaveLength(3);
+    expect(rows.map((row) => row.getAttribute("data-step-index"))).toEqual([
+      "0",
+      "1",
+      "2",
+    ]);
+    // 清单本体是带名字的 listbox；普通步只有父行，自己那一行不再画成子行
+    expect(
+      screen.getByRole("listbox", { name: "步骤" }).querySelectorAll("li")
+        .length,
+    ).toBe(3);
+    expect(screen.queryByTestId("run-step-child")).toBeNull();
+    // passed 绿点
+    expect(
+      rows[0].querySelector('[data-testid="run-step-dot"]')?.className,
+    ).toContain("emerald");
+    // failed 红点 + 一句话描述 / 原因 / 耗时
+    expect(
+      rows[1].querySelector('[data-testid="run-step-dot"]')?.className,
+    ).toContain("destructive");
+    expect(rows[1].textContent).toContain("点击「登录」");
+    expect(rows[1].textContent).toContain("元素未找到：登录按钮");
+    expect(rows[1].textContent).toContain("300ms");
+    expect(rows[1].textContent).toContain("失败");
+    // skipped 灰点
+    expect(
+      rows[2].querySelector('[data-testid="run-step-dot"]')?.className,
+    ).toContain("muted");
+    expect(rows[2].textContent).toContain("跳过");
+    // 各槽位：类型徽标走 kind 文案、描述是一句话、原因一行、耗时
+    expect(
+      within(optionOf(rows[0])).getByTestId("run-step-desc").textContent,
+    ).toBe("打开 /login");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-kind").textContent,
+    ).toBe("操作");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-desc").textContent,
+    ).toBe("点击「登录」");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+    ).toBe("元素未找到：登录按钮");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-reason").className,
+    ).toContain("text-destructive");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-duration").textContent,
+    ).toBe("300ms");
+    expect(
+      within(optionOf(rows[2])).getByTestId("run-step-kind").textContent,
+    ).toBe("断言");
+  });
+
+  it("error 步骤行：destructive 色点 + 异常文案 + detail 红（迁自 316）", () => {
+    renderPane(
+      groupRunSteps(
+        [
+          stepRow(0, { stepKind: "goto" }),
+          stepRow(1, {
+            action: "click",
+            status: "error",
+            detail: "浏览器崩溃",
+            durationMs: 50,
+          }),
+        ],
+        SNAPSHOT,
+      ),
+    );
+    const rows = screen.getAllByTestId("run-step-row");
+    expect(rows).toHaveLength(2);
+    // error 与 failed 同红系（RunStatusBadge 先例），文案区分「异常」
+    expect(
+      rows[1].querySelector('[data-testid="run-step-dot"]')?.className,
+    ).toContain("destructive");
+    expect(rows[1].textContent).toContain("异常");
+    // detail 随 error 显红（同 failed 口径）
+    expect(rows[1].querySelector(".text-destructive")?.textContent).toContain(
+      "浏览器崩溃",
+    );
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+    ).toBe("浏览器崩溃");
+  });
+
+  it("通过的循环块：父行绿、下面缩进的子行带 N.1 / N.2 序号、父行耗时取汇总行、没有原因", () => {
+    renderPane(groupRunSteps(PASSED_LOOP_ROWS, LOOP_SNAPSHOT));
+    const parents = screen.getAllByTestId("run-step-row");
+    expect(parents).toHaveLength(1);
+    // 子行在同一个 li 里，两条（汇总行不算子行）
+    const children = within(parents[0]).getAllByTestId("run-step-child");
+    expect(children).toHaveLength(2);
+    expect(
+      children.map((child) => child.getAttribute("data-child-index")),
+    ).toEqual(["1", "2"]);
+    expect(children[0].textContent).toContain("1.1");
+    expect(children[1].textContent).toContain("1.2");
+    expect(
+      children.every((child) => !child.textContent?.includes("loop")),
+    ).toBe(true);
+    // 缩进落在子行的按钮上
+    expect(within(children[0]).getByRole("button").className).toContain("pl-6");
+    // 父行：绿点、循环的一句话、耗时取汇总行的 230ms（不是子行之和 180）、
+    // 没有原因
+    const option = optionOf(parents[0]);
+    expect(dotClassOf(option)).toContain("emerald");
+    expect(within(option).getByTestId("run-step-kind").textContent).toBe(
+      "循环",
+    );
+    expect(within(option).getByTestId("run-step-desc").textContent).toBe(
+      "循环 2 次",
+    );
+    expect(within(option).getByTestId("run-step-duration").textContent).toBe(
+      "230ms",
+    );
+    expect(within(option).getByTestId("run-step-status").textContent).toBe(
+      "通过",
+    );
+    expect(screen.queryByTestId("run-step-reason")).toBeNull();
+  });
+
+  it("失败的分支块：没有汇总行——父行红、原因取第一条失败子行；默认选中由调用方给（Review Focus 1）", () => {
+    const groups = groupRunSteps(FAILED_BRANCH_ROWS, BRANCH_SNAPSHOT);
+    const { rerender } = renderPane(groups, { selected: 0 });
+    expect(screen.getAllByTestId("run-step-row")).toHaveLength(1);
+    // 没有汇总行：两条结果行都是子行
+    expect(screen.getAllByTestId("run-step-child")).toHaveLength(2);
+    const option = screen.getByRole("option");
+    expect(dotClassOf(option)).toContain("destructive");
+    expect(screen.getByTestId("run-step-reason").textContent).toBe(
+      "元素未找到：.vip",
+    );
+    expect(screen.getByTestId("run-step-status").textContent).toBe("失败");
+    // 耗时是叶子行之和（没有汇总行可取）
+    expect(screen.getByTestId("run-step-duration").textContent).toBe("100ms");
+    expect(screen.getByTestId("run-step-desc").textContent).toBe(
+      "分支：${level} eq vip",
+    );
+    // 选谁由调用方定：清单只照 props 画 aria-selected
+    expect(option.getAttribute("aria-selected")).toBe("true");
+    rerender(<StepListPane {...paneProps(groups, { selected: 7 })} />);
+    expect(screen.getByRole("option").getAttribute("aria-selected")).toBe(
+      "false",
+    );
+  });
+
+  it("头部：四态计数、进度条 aria-valuenow、三个筛选按钮的 aria-pressed 与点击回调", () => {
+    const onFilterChange = vi.fn();
+    const { rerender } = renderPane(GROUPS, {
+      counts: { passed: 4, failed: 1, error: 0, skipped: 1 },
+      progress: 100,
+      filter: "problems",
+      onFilterChange,
+    });
+    expect(
+      Array.from(screen.getByTestId("run-steps-counts").children).map(
+        (segment) => segment.textContent,
+      ),
+    ).toEqual(["通过 4", "失败 1", "异常 0", "已跳过 1"]);
+    const bar = screen.getByTestId("run-steps-progress");
+    expect(bar.getAttribute("role")).toBe("progressbar");
+    expect(bar.getAttribute("aria-valuenow")).toBe("100");
+    expect(bar.getAttribute("aria-valuemin")).toBe("0");
+    expect(bar.getAttribute("aria-valuemax")).toBe("100");
+    const filters = ["all", "problems", "skipped"].map((key) =>
+      screen.getByTestId(`run-steps-filter-${key}`),
+    );
+    expect(filters.map((button) => button.textContent)).toEqual([
+      "全部",
+      "失败和异常",
+      "跳过",
+    ]);
+    expect(
+      filters.map((button) => button.getAttribute("aria-pressed")),
+    ).toEqual(["false", "true", "false"]);
+    fireEvent.click(filters[0]);
+    fireEvent.click(filters[2]);
+    expect(onFilterChange.mock.calls).toEqual([["all"], ["skipped"]]);
+    // 进度由调用方给：换成 40 就画 40
+    rerender(<StepListPane {...paneProps(GROUPS, { progress: 40 })} />);
+    const next = screen.getByTestId("run-steps-progress");
+    expect(next.getAttribute("aria-valuenow")).toBe("40");
+    expect((next.firstElementChild as HTMLElement).style.width).toBe("40%");
+  });
+
+  it("点击父行或子行都回调父步的序号", () => {
+    const onSelect = vi.fn();
+    const groups = groupRunSteps(
+      [...FAILED_BRANCH_ROWS, stepRow(1, { stepKind: "goto" })],
+      [...BRANCH_SNAPSHOT, { kind: "goto", url: "/home" }],
+    );
+    renderPane(groups, { onSelect });
+    const [branchRow, gotoRow] = screen.getAllByTestId("run-step-row");
+    fireEvent.click(optionOf(branchRow));
+    expect(onSelect).toHaveBeenLastCalledWith(0);
+    fireEvent.click(
+      within(screen.getAllByTestId("run-step-child")[1]).getByRole("button"),
+    );
+    expect(onSelect).toHaveBeenLastCalledWith(0);
+    fireEvent.click(optionOf(gotoRow));
+    expect(onSelect).toHaveBeenLastCalledWith(1);
+    expect(onSelect).toHaveBeenCalledTimes(3);
+  });
+
+  it("子行不生成一句话描述（R-12）：显示类型徽标 + 动作 + 结果原文，不出现快照里父步的描述", () => {
+    renderPane(groupRunSteps(FAILED_BRANCH_ROWS, BRANCH_SNAPSHOT));
+    const children = screen.getAllByTestId("run-step-child");
+    // 描述只有父行那一句（快照里分支的一句话）；子行不跟着写
+    expect(screen.getAllByTestId("run-step-desc")).toHaveLength(1);
+    expect(screen.getByTestId("run-step-desc").textContent).toBe(
+      "分支：${level} eq vip",
+    );
+    expect(
+      children.every((child) => !child.textContent?.includes("分支")),
+    ).toBe(true);
+    // 第一条子行：类型徽标（结果行的 stepKind）+ 动作 + 结果原文（失败红字）
+    expect(
+      within(children[0]).getByTestId("run-step-child-kind").textContent,
+    ).toBe("act");
+    expect(
+      within(children[0]).getByTestId("run-step-child-action").textContent,
+    ).toBe("click");
+    const detail = within(children[0]).getByTestId("run-step-child-detail");
+    expect(detail.textContent).toBe("元素未找到：.vip");
+    expect(detail.className).toContain("text-destructive");
+    // 第二条子行跳过：灰点、没有结果原文
+    expect(dotClassOf(children[1])).toContain("muted");
+    expect(
+      within(children[1]).queryByTestId("run-step-child-detail"),
+    ).toBeNull();
+  });
+
+  it("快照解析不出：类型徽标退回结果行的 stepKind，描述为空", () => {
+    renderPane(groupRunSteps(ROWS, []));
+    const rows = screen.getAllByTestId("run-step-row");
+    expect(rows).toHaveLength(3);
+    expect(
+      rows.map(
+        (row) => within(optionOf(row)).getByTestId("run-step-kind").textContent,
+      ),
+    ).toEqual(["goto", "act", "expect"]);
+    expect(screen.queryByTestId("run-step-desc")).toBeNull();
+    expect(screen.queryByTestId("run-step-locator")).toBeNull();
+    // 结果行上有的照常：原因、耗时、状态
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-reason").textContent,
+    ).toBe("元素未找到：登录按钮");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-duration").textContent,
+    ).toBe("300ms");
+    expect(
+      within(optionOf(rows[1])).getByTestId("run-step-status").textContent,
+    ).toBe("失败");
+    // 结果行的 stepKind 也是空串：徽标没有文案就不画空壳
+    cleanup();
+    renderPane(groupRunSteps([stepRow(0, { stepKind: "" })], []));
+    expect(screen.getAllByTestId("run-step-row")).toHaveLength(1);
+    expect(screen.queryByTestId("run-step-kind")).toBeNull();
+  });
+
+  it("断言的目标放在描述后的灰色后缀里；动作的句子已带目标、不再加后缀", () => {
+    // 显式注解（不用 satisfies）：五个成员形状各异，字面量联合会被 TS 归一
+    // 出带 undefined 的可选键，传不进 groupRunSteps
+    const snapshot: readonly UitestStep[] = [
+      {
+        kind: "act",
+        action: "click",
+        locators: [{ by: "role", role: "button", name: "登录" }],
+      },
+      {
+        kind: "expect",
+        matcher: "visible",
+        locators: [{ by: "role", role: "button", name: "查询" }],
+        args: {},
+      },
+      { kind: "expect", matcher: "url", args: { contains: "/home" } },
+      {
+        kind: "act",
+        action: "press",
+        locators: [{ by: "role", role: "textbox", name: "搜索框" }],
+        value: "Enter",
+      },
+      {
+        kind: "extract",
+        name: "title",
+        schemaHint: "string",
+        locators: [{ by: "css", selector: "h1" }],
+      },
+    ];
+    renderPane(
+      groupRunSteps(
+        snapshot.map((step, index) =>
+          stepRow(index, { stepKind: step.kind, durationMs: 0 }),
+        ),
+        snapshot,
+      ),
+    );
+    const options = screen.getAllByRole("option");
+    // 动作（click）：句子已写目标
+    expect(within(options[0]).getByTestId("run-step-desc").textContent).toBe(
+      "点击「登录」",
+    );
+    expect(within(options[0]).queryByTestId("run-step-locator")).toBeNull();
+    // 断言：句子里不带目标，目标在灰色后缀里
+    expect(within(options[1]).getByTestId("run-step-desc").textContent).toBe(
+      "可见",
+    );
+    const suffix = within(options[1]).getByTestId("run-step-locator");
+    expect(suffix.textContent).toBe(" · 查询");
+    expect(suffix.className).toContain("text-muted-foreground");
+    // 没有定位链的断言（url）没有后缀
+    expect(within(options[2]).queryByTestId("run-step-locator")).toBeNull();
+    // press / 抽取的句子也不写目标，同样补后缀
+    expect(within(options[3]).getByTestId("run-step-locator").textContent).toBe(
+      " · 搜索框",
+    );
+    expect(within(options[4]).getByTestId("run-step-locator").textContent).toBe(
+      " · h1",
+    );
+  });
+});

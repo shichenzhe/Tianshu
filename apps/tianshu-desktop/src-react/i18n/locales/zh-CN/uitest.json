@@ -596,5 +596,17 @@
     "resultDetail": "结果原文",
     "startedAt": "开始时间",
     "duration": "耗时"
+  },
+  "stepsLabel": "步骤",
+  "stepsFilter": {
+    "all": "全部",
+    "problems": "失败和异常",
+    "skipped": "跳过"
+  },
+  "errorCard": {
+    "stepCategory": "第 {{step}} 步 · {{category}}",
+    "runLevel": "运行异常",
+    "openInEditor": "在编辑器里看这一步",
+    "copy": "复制错误信息"
   }
 }

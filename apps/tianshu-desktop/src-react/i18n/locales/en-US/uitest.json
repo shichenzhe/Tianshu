@@ -596,5 +596,17 @@
     "resultDetail": "Result detail",
     "startedAt": "Started at",
     "duration": "Duration"
+  },
+  "stepsLabel": "Steps",
+  "stepsFilter": {
+    "all": "All",
+    "problems": "Failed and errored",
+    "skipped": "Skipped"
+  },
+  "errorCard": {
+    "stepCategory": "Step {{step}} · {{category}}",
+    "runLevel": "Run error",
+    "openInEditor": "View this step in the editor",
+    "copy": "Copy error message"
   }
 }

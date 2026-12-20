@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省、指纹取小写）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers。Task 2 的落地代码以这些裁定为准（计划内 Task 2 的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。Task 2 的落地代码以这些裁定为准（计划内 Task 2 的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -434,7 +434,7 @@ Expected: 0。（本 worktree 自身不含嵌套 worktree，此例验证 lint �
 
 ### Task 2: core hook 引擎——事件登记表与配置解析
 
-> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R24–R28 与 R30（见计划头「执行期裁定」）——`description` 组级 / 条目级都接受、指纹键末尾带 HTTP headers 规范形、缺省超时取事件登记表（`HOOK_TIMEOUT_DEFAULT_SEC` 已删）、matcher 归一、`hooks: []` 降警告、`systemMessage` 对十二事件全部生效。下文逐字代码是裁定前的版本，**以落地代码为准**。
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R24–R28 与 R30（见计划头「执行期裁定」）——`description` 组级 / 条目级都接受、指纹键末尾带 HTTP headers 规范形、缺省超时取事件登记表（`HOOK_TIMEOUT_DEFAULT_SEC` 已删）、matcher 归一、`hooks: []` 降警告、`systemMessage` 对十二事件全部生效；修复轮 2 再订正 R27（指纹 matcher 取原文）、R32（头名 / 头值按 HTTP 规则校验）、R33（零键 headers 归一）。下文逐字代码是裁定前的版本，**以落地代码为准**。
 
 **Files:**
 - Create: `packages/tianshu-core/src/hooks/events.ts`
@@ -7979,7 +7979,8 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.2 `matcher` 行 | 句末追加「；不支持 matcher 的事件上写了 matcher → 告警 `matcherIgnored` 并忽略」 |
 | §5.2 `指纹` 行 | 整行改为「`sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`——只含执行相关字段，改 `description` 不触发重新审阅。`target` 取变量展开**之后**的命令 / URL，且含 `cwd`（批 2 裁定 R1：带 `${TIANSHU_PROJECT_DIR}` 的命令换工作空间即指向另一份脚本，克隆仓库携带同名配置借不到别处的批准；代价 = 同一命令换工作空间需重新批准）。键数组末尾为 HTTP `headers` 的规范形——头名 trim + 小写、按键名排序的 `[名, 值]` 数组，command 为 null（批 2 裁定 R25：headers 是上线请求的一部分，不进指纹 = 批准后改头即换行为）」 |
 | §5.2 `校验` 行 | 句末追加「；错误以码 + `{ path, detail }` 产出（定位形如 `hooks.Stop[0].hooks[1].timeout`），渲染层经 `settings:hooks.errors.<code>` 映射文案（批 2 裁定 R18）」 |
-| §5.2 `matcher` 行 | 句末追加「；解析期 trim，`*` / 空串等同缺省，指纹取 trim + 小写后的文本——语义相同的写法不重复执行、不重复审批（批 2 裁定 R27）」 |
+| §5.2 `matcher` 行 | 句末追加「；解析期 trim，`*` / 空串等同缺省；指纹取 trim 后的原文、不做大小写折叠（小写化会把 `\d` / `\D` 这类互补的正则类转义并成同一指纹——批 2 裁定 R27）」 |
+| §5.2 `校验` 行（补二） | 追加「；http 的头名须为 HTTP token、头值不得含 CR / LF / NUL（批 2 裁定 R32）」 |
 | §5.2 `timeout` 行 | 「秒，1–600，缺省 60」→「秒，1–600；缺省取事件登记表（`SessionEnd` 5 秒、其余 60 秒——批 2 裁定 R26）」 |
 | §5.2 `hook 类型` 行之后 | 插入一行「`description` \| 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）」 |
 | §5.2 `变量展开` 行 | 句末追加「；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）」 |

@@ -27,7 +27,7 @@ vi.mock("../../../electron/domains/ai/chat/session-transcript", () => ({
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { app } from "electron";
+import { app, BrowserWindow } from "electron";
 import Log from "../../../electron/commons/Log";
 import {
   parseHookConfigFile,
@@ -37,6 +37,7 @@ import {
 import type { HookApprovalValue } from "../../../electron/domains/ai/hooks/hook-approvals";
 import {
   HookService,
+  sendToMainWindow,
   STOP_HOOK_LIMIT_MESSAGE,
 } from "../../../electron/domains/ai/hooks/hook-service";
 
@@ -1485,5 +1486,39 @@ describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", 
     });
     expect(t.command).toHaveBeenCalledTimes(2);
     expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
+  });
+});
+
+describe("hook 事件主窗定向 sendToMainWindow（修复轮 1，审阅 I-2 / 裁定 R65）", () => {
+  /** 替身窗口：只实现 sendToMainWindow 触到的面 */
+  const fakeWindow = () => ({
+    isDestroyed: () => false,
+    webContents: { send: vi.fn() },
+  });
+
+  it("getAllWindows 返回两窗时只向首个发送", () => {
+    const first = fakeWindow();
+    const second = fakeWindow();
+    vi.spyOn(BrowserWindow, "getAllWindows").mockReturnValue([
+      first,
+      second,
+    ] as unknown as ReturnType<typeof BrowserWindow.getAllWindows>);
+    sendToMainWindow("hooks:pending", { count: 1 });
+    expect(first.webContents.send).toHaveBeenCalledWith("hooks:pending", {
+      count: 1,
+    });
+    expect(second.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("首窗已销毁：不发送、不抛（降级态，待审阅仍可在 Hook 页看到）", () => {
+    const destroyed = {
+      isDestroyed: () => true,
+      webContents: { send: vi.fn() },
+    };
+    vi.spyOn(BrowserWindow, "getAllWindows").mockReturnValue([
+      destroyed,
+    ] as unknown as ReturnType<typeof BrowserWindow.getAllWindows>);
+    expect(() => sendToMainWindow("hooks:pending", { count: 1 })).not.toThrow();
+    expect(destroyed.webContents.send).not.toHaveBeenCalled();
   });
 });

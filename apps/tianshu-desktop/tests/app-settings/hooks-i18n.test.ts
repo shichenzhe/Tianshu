@@ -2,6 +2,9 @@
  * Hook 页 locale 一致性（HK 批）：settings.json 的 hooks 子树与 nav.hooks 在
  * zh / en 的 key 集完全一致；解析错误码全集在两语都有文案（core
  * HookConfigErrorCode 的 17 个码——漏一个界面就显示裸码）。
+ * 修复轮 1（审阅 I-1 / 裁定 R64）：另守护主进程 hooks.* 审计事件 ↔
+ * security:audit.events 词表——扫 hook-service.ts 的 eventType 字面量，
+ * 逐个断言 hooks_<name> 词条两语存在（漏词表 = 审计中心显示裸 eventType）。
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,6 +22,18 @@ const en = JSON.parse(
     "utf8",
   ),
 );
+const zhSecurity = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../src-react/i18n/locales/zh-CN/security.json"),
+    "utf8",
+  ),
+) as { audit: { events: Record<string, string> } };
+const enSecurity = JSON.parse(
+  readFileSync(
+    resolve(__dirname, "../../src-react/i18n/locales/en-US/security.json"),
+    "utf8",
+  ),
+) as { audit: { events: Record<string, string> } };
 
 function flatKeys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {
@@ -62,6 +77,41 @@ describe("hooks i18n（zh/en key 对齐）", () => {
   ] as const)("%s 覆盖全部配置解析错误码", (_locale, resource) => {
     for (const code of ERROR_CODES) {
       expect(resource.hooks.errors[code], code).toBeTruthy();
+    }
+  });
+});
+
+describe("主进程 hooks.* 审计事件 ↔ security:audit.events 词表守护（修复轮 1）", () => {
+  it("hook-service 产出的每个 hooks.<name> 事件两语都有词条", () => {
+    const source = readFileSync(
+      resolve(__dirname, "../../electron/domains/ai/hooks/hook-service.ts"),
+      "utf8",
+    );
+    // approved / rejected 是条件表达式字面量（非 eventType: 直写），按引号
+    // 字面量收集（文件内 "hooks.<name>" 串均为审计事件名）
+    const names = [
+      ...new Set(
+        [...source.matchAll(/"hooks\.([A-Za-z]+)"/g)].map((match) => match[1]),
+      ),
+    ];
+    // 已知四事件：approved / rejected / denied / permissionApproved（R48）
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "approved",
+        "rejected",
+        "denied",
+        "permissionApproved",
+      ]),
+    );
+    for (const name of names) {
+      expect(
+        zhSecurity.audit.events[`hooks_${name}`],
+        `zh hooks_${name}`,
+      ).toBeTruthy();
+      expect(
+        enSecurity.audit.events[`hooks_${name}`],
+        `en hooks_${name}`,
+      ).toBeTruthy();
     }
   });
 });

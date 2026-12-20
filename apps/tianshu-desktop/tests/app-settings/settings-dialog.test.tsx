@@ -27,6 +27,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import SettingsDialog from "../../src-react/domains/app-settings/components/SettingsDialog";
 import type { StorageInfo } from "../../src-react/domains/app-settings/api/settings.api";
+import { useSettingsUiStore } from "../../src-react/domains/app-settings/store/settings-ui.store";
 
 // localStorage stub：与 tests/ai/chat-view-edit-optimistic.test.tsx 同款内存
 // stub（常规组字体档位读写 localStorage）
@@ -82,6 +83,22 @@ vi.mock("@/domains/app-settings/components/BackupGroup", () => ({
 // toast mock：断言失败兜底与测试通知成功/失败反馈
 const toastMock = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }));
 vi.mock("sonner", () => ({ toast: toastMock }));
+
+// Hook 页（HK 批修复轮 1，Mi-8e）：HooksApi 整模块替身——HooksGroup 只在
+// hooks tab 渲染，其余用例不受影响
+const hooksApi = vi.hoisted(() => ({
+  list: vi.fn(async () => ({
+    enabled: true,
+    files: [],
+    hooks: [],
+    pendingCount: 0,
+  })),
+  approve: vi.fn(async () => undefined),
+  reject: vi.fn(async () => undefined),
+  recentRuns: vi.fn(async () => []),
+  openConfig: vi.fn(async () => "/p"),
+}));
+vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({ HooksApi: hooksApi }));
 
 // Notification stub：permission 可变（授权分支；测试通知已改走主进程 IPC，
 // 渲染层不再构造）
@@ -710,5 +727,25 @@ describe("SettingsDialog 通知组", () => {
         name: "settings:notification.soundDefault",
       }),
     ).toBeTruthy();
+  });
+});
+
+describe("SettingsDialog Hook 页挂载（HK 批修复轮 1，Mi-8e）", () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    // 复位直达页标记（防泄漏到其它用例的 activeTab 定位）
+    useSettingsUiStore.getState().setSettingsOpen(false);
+  });
+
+  it('openSettings("hooks") 直达 Hook 页并渲染 HooksGroup', async () => {
+    stubInvoke({ "workspace:list": () => [] });
+    act(() => {
+      useSettingsUiStore.getState().openSettings("hooks");
+    });
+    await renderDialog();
+    expect(await screen.findByText("settings:hooks.configTitle")).toBeTruthy();
+    expect(hooksApi.list).toHaveBeenCalled();
   });
 });

@@ -84,7 +84,7 @@ export const IPC_INVOKE_ALLOWLIST = [
   "session:transcriptReveal",
   "session:transcriptExport",
   "session:transcriptImport",
-  // Hook（HK 批）：设置页列表 / 审阅（唯一人口）/ 近期运行 / 打开配置
+  // Hook（HK 批）：设置页列表 / 审阅（唯一入口）/ 近期运行 / 打开配置
   "hooks:list",
   "hooks:approve",
   "hooks:reject",

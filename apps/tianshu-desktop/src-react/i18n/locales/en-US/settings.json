@@ -406,7 +406,7 @@
     "enabled": "Enable hooks",
     "enabledDesc": "Run commands or HTTP endpoints you have approved at key points of a session and of tool calls. No hook runs until you approve it below; changing a command requires a new approval",
     "configTitle": "Config files",
-    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"/.tianshu/hooks/notify.sh",
     "openUser": "Open user-level config",
     "openWorkspace": "Open workspace config",
     "openWorkspaceLocal": "Open workspace-local config",

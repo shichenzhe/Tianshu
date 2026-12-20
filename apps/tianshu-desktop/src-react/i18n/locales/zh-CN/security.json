@@ -86,7 +86,8 @@
       "permission_remembered-revoked-all": "撤销全部工具记忆（{{count}} 条）",
       "hooks_approved": "批准 Hook: {{summary}}",
       "hooks_rejected": "拒绝 Hook: {{summary}}",
-      "hooks_denied": "Hook 拦截: {{summary}}"
+      "hooks_denied": "Hook 拦截: {{summary}}",
+      "hooks_permissionApproved": "Hook 代为批准：{{tool}}（{{event}}）{{summary}}"
     }
   },
   "invalidEntry": "请输入有效内容",

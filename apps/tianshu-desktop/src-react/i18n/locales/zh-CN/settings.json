@@ -406,7 +406,7 @@
     "enabled": "启用 Hook",
     "enabledDesc": "在会话与工具调用的关键节点运行你批准过的命令或 HTTP 接口。任何 Hook 须在下方显式批准后才会执行；改动命令后需要重新批准",
     "configTitle": "配置文件",
-    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"/.tianshu/hooks/notify.sh",
     "openUser": "打开用户级配置",
     "openWorkspace": "打开工作空间配置",
     "openWorkspaceLocal": "打开工作空间本地配置",

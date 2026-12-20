@@ -1,11 +1,14 @@
 /**
  * 设置 → Hook 页（HK 批，spec 2026-12-19 §5.10）：总开关、三处配置入口、解析
  * 错误条、按作用域分组的 Hook 列表（审阅态与操作、内容变化对照）、近期运行表。
- * 批准 / 拒绝是审阅的唯一人口。远程主机态仅提示本地可用（批 3 接主机路由）。
+ * 批准 / 拒绝是审阅的唯一入口。远程主机态仅提示本地可用（批 3 接主机路由）。
+ * 修复轮 1：reload 过期响应守卫（请求序号）、首载完成前不渲染开关、批准 /
+ * 拒绝按指纹在途禁用；审阅条目以实际执行的命令 / URL 为主行（裁定 R66）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
+import { Loader2 } from "lucide-react";
 
 import WorkspaceApi, {
   type WorkspaceRecord,
@@ -37,6 +40,7 @@ import {
   HooksApi,
   type HookApproval,
   type HookConfigFile,
+  type HookConfigIssue,
   type HookListItem,
   type HookRunRecord,
   type HooksListView,
@@ -64,18 +68,29 @@ const RUN_COLUMNS = [
 ] as const;
 
 export default function HooksGroup() {
-  const { t } = useTranslation(["settings"]);
+  const { t } = useTranslation(["settings", "common"]);
   const remote = useHostStore((s) => s.activeHost.kind === "remote");
   const [view, setView] = useState<HooksListView>(EMPTY_VIEW);
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
   const [workspaceId, setWorkspaceId] = useState<number | null>(null);
+  // 首载门（Mi-3）：首个 hooks:list 返回前不渲染开关——否则按 EMPTY_VIEW 的
+  // 缺省开渲染，用户先点关会被带着旧值回来的 setView 拨回「开」
+  const [loaded, setLoaded] = useState(false);
+  // 请求序号（Mi-2）：快速切换工作空间 / 批准在途时先发后到的旧响应不落地
+  const reloadSeq = useRef(0);
+  // 批准 / 拒绝在途指纹集合（Mi-4）：双击不落两条 hooks.approved 审计行
+  const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
 
   const reload = useCallback(async (id: number | null) => {
+    const seq = ++reloadSeq.current;
     const [next, recent] = await Promise.all([
       HooksApi.list(id),
       HooksApi.recentRuns(),
     ]);
+    if (seq !== reloadSeq.current) {
+      return;
+    }
     setView(next);
     setRuns(recent);
   }, []);
@@ -98,7 +113,9 @@ export default function HooksGroup() {
     if (remote) {
       return;
     }
-    void reload(workspaceId).catch((e) => toast.error(mapIpcError(e)));
+    void reload(workspaceId)
+      .catch((e) => toast.error(mapIpcError(e)))
+      .finally(() => setLoaded(true));
   }, [remote, workspaceId, reload]);
 
   if (remote) {
@@ -106,6 +123,16 @@ export default function HooksGroup() {
       <p className="text-sm text-muted-foreground">
         {t("settings:hooks.localOnly")}
       </p>
+    );
+  }
+
+  // 首载完成前整页 loading（StorageGroup 先例）：开关不渲染、空列表不闪
+  if (!loaded) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+        {t("common:loading")}
+      </div>
     );
   }
 
@@ -122,12 +149,22 @@ export default function HooksGroup() {
     fingerprint: string,
     action: "approve" | "reject",
   ): Promise<void> => {
+    if (deciding.has(fingerprint)) {
+      return;
+    }
+    setDeciding((current) => new Set(current).add(fingerprint));
     try {
       const call = action === "approve" ? HooksApi.approve : HooksApi.reject;
       await call(fingerprint, workspaceId);
       await reload(workspaceId);
     } catch (e) {
       toast.error(mapIpcError(e));
+    } finally {
+      setDeciding((current) => {
+        const next = new Set(current);
+        next.delete(fingerprint);
+        return next;
+      });
     }
   };
 
@@ -156,6 +193,7 @@ export default function HooksGroup() {
       />
       <HookList
         hooks={view.hooks}
+        deciding={deciding}
         onDecide={(fingerprint, action) => void decide(fingerprint, action)}
       />
       <RecentRuns runs={runs} />
@@ -242,6 +280,20 @@ function ConfigFiles(props: {
   );
 }
 
+/** 解析错误 / 警告条目行（错误条与警告条共用——DRY） */
+function IssueLine({ issue }: { issue: HookConfigIssue }) {
+  const { t } = useTranslation(["settings"]);
+  return (
+    <li>
+      <span className="font-mono">{issue.path || "<>"}</span>{" "}
+      {t(`settings:hooks.errors.${issue.code}`, {
+        path: issue.path,
+        detail: issue.detail ?? "",
+      })}
+    </li>
+  );
+}
+
 function FileState({ file }: { file: HookConfigFile }) {
   const { t } = useTranslation(["settings"]);
   return (
@@ -254,26 +306,14 @@ function FileState({ file }: { file: HookConfigFile }) {
       {file.state === "error" && (
         <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
           {file.errors.map((issue, index) => (
-            <li key={`${issue.path}-${index}`}>
-              <span className="font-mono">{issue.path || "<>"}</span>{" "}
-              {t(`settings:hooks.errors.${issue.code}`, {
-                path: issue.path,
-                detail: issue.detail ?? "",
-              })}
-            </li>
+            <IssueLine key={`${issue.path}-${index}`} issue={issue} />
           ))}
         </ul>
       )}
       {file.warnings.length > 0 && (
         <ul className="space-y-1 text-xs text-muted-foreground">
           {file.warnings.map((issue, index) => (
-            <li key={`${issue.path}-${index}`}>
-              <span className="font-mono">{issue.path}</span>{" "}
-              {t(`settings:hooks.errors.${issue.code}`, {
-                path: issue.path,
-                detail: issue.detail ?? "",
-              })}
-            </li>
+            <IssueLine key={`${issue.path}-${index}`} issue={issue} />
           ))}
         </ul>
       )}
@@ -284,6 +324,7 @@ function FileState({ file }: { file: HookConfigFile }) {
 /** 按作用域分组的 Hook 列表 */
 function HookList(props: {
   hooks: HookListItem[];
+  deciding: ReadonlySet<string>;
   onDecide: (fingerprint: string, action: "approve" | "reject") => void;
 }) {
   const { t } = useTranslation(["settings"]);
@@ -309,6 +350,7 @@ function HookList(props: {
                 <HookRow
                   key={hook.fingerprint}
                   hook={hook}
+                  deciding={props.deciding.has(hook.fingerprint)}
                   onDecide={props.onDecide}
                 />
               ))}
@@ -322,6 +364,7 @@ function HookList(props: {
 
 function HookRow(props: {
   hook: HookListItem;
+  deciding: boolean;
   onDecide: (fingerprint: string, action: "approve" | "reject") => void;
 }) {
   const { t } = useTranslation(["settings"]);
@@ -329,10 +372,15 @@ function HookRow(props: {
   const pending = hook.approval === "pending";
   return (
     <div className="space-y-2 rounded-lg border border-border/50 bg-card p-3">
+      {/* description 是不可信文本（可能来自克隆来的配置、不进指纹，R24）——
+          次要色辅示；主行 = 实际执行的命令 / URL（裁定 R66） */}
+      {hook.description && (
+        <p className="text-xs text-muted-foreground break-all">
+          {hook.description}
+        </p>
+      )}
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-sm break-all">
-          {hook.description ?? hook.target}
-        </span>
+        <span className="font-mono text-sm break-all">{hook.target}</span>
         <Badge variant="secondary">{hook.event}</Badge>
         {hook.matcher !== null && (
           <Badge variant="outline">
@@ -344,11 +392,6 @@ function HookRow(props: {
         )}
         <StatusBadge approval={hook.approval} />
       </div>
-      {hook.description && (
-        <p className="font-mono text-xs text-muted-foreground break-all">
-          {hook.target}
-        </p>
-      )}
       {/* http hook 的请求头逐行展示：用户批准的是「URL + 头」整体（裁定 R31） */}
       {hook.headers !== null &&
         Object.entries(hook.headers).map(([name, value]) => (
@@ -374,6 +417,7 @@ function HookRow(props: {
         <div className="flex gap-2">
           <Button
             size="sm"
+            disabled={props.deciding}
             onClick={() => props.onDecide(hook.fingerprint, "approve")}
           >
             {t("settings:hooks.approve")}
@@ -382,6 +426,7 @@ function HookRow(props: {
             size="sm"
             variant="outline"
             className={HOVER_CLASS}
+            disabled={props.deciding}
             onClick={() => props.onDecide(hook.fingerprint, "reject")}
           >
             {t("settings:hooks.reject")}

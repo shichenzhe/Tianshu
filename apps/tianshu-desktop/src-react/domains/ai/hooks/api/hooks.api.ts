@@ -7,7 +7,9 @@ import { invoke } from "@/lib/ipc";
 
 export type HookScope = "user" | "workspace" | "workspaceLocal";
 export type HookApproval = "pending" | "approved" | "rejected";
-export type HookOutcome =
+/** 运行结果六值（与 core 的 HookRunOutcome 对齐——core 的 HookOutcome 是
+ *  会话记录里的七值联合，同名不同义，修复轮 1 审阅 Mi-9 改名） */
+export type HookRunOutcome =
   "success" | "blocked" | "error" | "timeout" | "aborted" | "invalidOutput";
 
 export interface HookConfigIssue {
@@ -67,7 +69,7 @@ export interface HookRunRecord {
   hookType: "command" | "http";
   target: string;
   description: string | null;
-  outcome: HookOutcome;
+  outcome: HookRunOutcome;
   exitCode: number | null;
   durationMs: number;
   decision?: string;
@@ -80,7 +82,7 @@ export class HooksApi {
     return invoke<HooksListView>("hooks:list", workspaceId);
   }
 
-  /** 批准——审阅的唯一人口之一 */
+  /** 批准——审阅的唯一入口之一 */
   static approve(
     fingerprint: string,
     workspaceId: number | null,
@@ -88,7 +90,7 @@ export class HooksApi {
     return invoke<void>("hooks:approve", fingerprint, workspaceId);
   }
 
-  /** 拒绝——审阅的唯一人口之一 */
+  /** 拒绝——审阅的唯一入口之一 */
   static reject(
     fingerprint: string,
     workspaceId: number | null,

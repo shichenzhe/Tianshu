@@ -86,7 +86,8 @@
       "permission_remembered-revoked-all": "Revoked all tool memories ({{count}})",
       "hooks_approved": "Hook approved: {{summary}}",
       "hooks_rejected": "Hook rejected: {{summary}}",
-      "hooks_denied": "Hook blocked: {{summary}}"
+      "hooks_denied": "Hook blocked: {{summary}}",
+      "hooks_permissionApproved": "Hook approved on the user's behalf: {{tool}} ({{event}}) {{summary}}"
     }
   },
   "invalidEntry": "Please enter a valid entry",

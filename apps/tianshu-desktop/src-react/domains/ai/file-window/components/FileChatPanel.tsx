@@ -30,6 +30,7 @@ import IconTooltip from "@/components/common/icon-tooltip";
 import ChatPane, {
   type SessionResolverResult,
 } from "@/domains/ai/chat/components/ChatPane";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   blobToBase64,
   isOverLimit,
@@ -349,9 +350,10 @@ export default function FileChatPanel({ tabId }: { tabId: string }) {
                 type="button"
                 aria-label={t("chat:fileWindow.chat.reinject")}
                 onClick={() => {
+                  // Hook 拦截等业务错误经 mapIpcError 带理由提示（修复轮 1
+                  // 审阅 Mi-5：流错误 toast 被抑制后理由在此入口必达）
                   reinject().catch((e) => {
-                    if (!isSessionGoneError(e))
-                      toast.error(t("chat:fileWindow.chat.sendFailed"));
+                    if (!isSessionGoneError(e)) toast.error(mapIpcError(e));
                   });
                 }}
                 className={HEADER_BTN}

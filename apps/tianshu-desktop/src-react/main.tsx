@@ -39,7 +39,8 @@ registerMainWindowNavigate(router);
 initUiDriveListener(router);
 
 // Hook 事件监听（HK 批，spec §5.3）：待审阅提示（直达设置 Hook 页）与
-// hook systemMessage（同上先例：React 外单次注册，事件仅发主窗）
+// hook systemMessage——事件只发主窗（修复轮 1 裁定 R65）；main.tsx 是所有
+// 窗口的共用入口，文件窗注册的监听收不到事件
 initHookEvents();
 
 // 创建 React Query 客户端

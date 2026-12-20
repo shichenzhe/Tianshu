@@ -256,7 +256,8 @@ function productionDeps(): ResolvedDeps {
       sessionTranscripts().existingFilePath(sessionId),
     recordHook: (sessionId, event) =>
       sessionTranscripts().recordHookEvent(sessionId, event),
-    broadcast,
+    // 主窗定向（审阅 I-2 / 裁定 R65）：设置 Hook 页只挂主窗，文件窗收不到
+    broadcast: sendToMainWindow,
     // 归属校验缺省：工作空间不存在或不属于该用户一律按「未绑定」拒绝——
     // 不泄漏工作空间是否存在，也不新增错误码（裁定 R51）
     assertWorkspaceOwned: async (workspaceId, userId) => {
@@ -289,12 +290,14 @@ function hookCwdOf(directoryPath: string | null): string | null {
   return directoryPath ? normalizeWorkspacePath(directoryPath) : null;
 }
 
-/** 全窗口广播（与 ChatService.emit 同款销毁守卫；事件在 IPC_EVENT_ALLOWLIST） */
-function broadcast(channel: string, payload: unknown): void {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.webContents.isDestroyed()) {
-      win.webContents.send(channel, payload);
-    }
+/** 主窗定向发送：设置 Hook 页只挂在主窗（文件窗无侧边栏与设置弹窗），hook
+ *  事件只发主窗——主窗 = getAllWindows 首个（主窗先建不变式，与被控面 ui:*
+ *  的 findMainWindow 同款取法）；主窗缺失 / 已销毁为降级态，不抛（待审阅
+ *  状态仍可在 Hook 页看到）。导出仅为可测 */
+export function sendToMainWindow(channel: string, payload: unknown): void {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
   }
 }
 

@@ -2,10 +2,18 @@
 /**
  * 设置 → Hook 页组件测试（HK 批，spec §5.10）：待审阅项与解析错误渲染、批准带
  * 工作空间 id 并重载、远程主机态只提示本地可用。API 整模块 mock；i18n 以 key
- * 代文案（带插值时附参数，供断言）。
+ * 代文案（带插值时附参数，供断言）。修复轮 1 追加：过期响应守卫 / 首载前开关
+ * 不渲染 / 批准在途禁用（审阅 Mi-2 / Mi-3 / Mi-4）与审阅条目主次（R66）。
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const hostKind = vi.hoisted(() => ({ value: "local" }));
 vi.mock("@/domains/ai/host-routing/host.store", () => ({
@@ -106,6 +114,12 @@ describe("HooksGroup", () => {
     hooksApi.list.mockResolvedValue(view);
   });
 
+  // vitest 未开 globals，RTL 自动清理不生效，显式清理（settings-dialog 同款；
+  // 多用例叠挂会把前一例的开关 / 列表带进本例的 query 断言）
+  afterEach(() => {
+    cleanup();
+  });
+
   it("渲染待审阅项与解析错误；批准带工作空间 id 并重载", async () => {
     render(<HooksGroup />);
     // 两个待审阅 fixture → 多元素，findAllByText（getBy/findBy 遇多匹配抛错）
@@ -132,5 +146,94 @@ describe("HooksGroup", () => {
     render(<HooksGroup />);
     expect(screen.getByText("settings:hooks.localOnly")).toBeTruthy();
     expect(hooksApi.list).not.toHaveBeenCalled();
+  });
+
+  it("挂载后旧口径响应晚到不覆盖新口径列表（Mi-2 竞态守卫）", async () => {
+    const deferred: Array<(v: HooksListView) => void> = [];
+    hooksApi.list.mockImplementation(
+      () => new Promise<HooksListView>((resolve) => deferred.push(resolve)),
+    );
+    render(<HooksGroup />);
+    // 挂载 list(null) 在途；工作空间清单回来选 3 → list(3) 在途
+    await waitFor(() => expect(hooksApi.list).toHaveBeenCalledTimes(2));
+    expect(hooksApi.list).toHaveBeenNthCalledWith(1, null);
+    expect(hooksApi.list).toHaveBeenNthCalledWith(2, 3);
+    // 新请求（工作空间 3 口径）先回
+    await act(async () => {
+      deferred[1]({
+        enabled: true,
+        files: [],
+        hooks: [{ ...pending, target: "/w3/hook.sh", approval: "approved" }],
+        pendingCount: 0,
+      });
+    });
+    expect(await screen.findByText("/w3/hook.sh")).toBeTruthy();
+    // 旧请求（用户级口径）后到——不得覆盖
+    await act(async () => {
+      deferred[0]({
+        enabled: true,
+        files: [],
+        hooks: [{ ...pending, target: "/user/hook.sh", approval: "approved" }],
+        pendingCount: 0,
+      });
+    });
+    expect(screen.queryByText("/user/hook.sh")).toBeNull();
+    expect(screen.getByText("/w3/hook.sh")).toBeTruthy();
+  });
+
+  it("首次 hooks:list 返回前总开关不在文档里（Mi-3 首载门）", async () => {
+    hooksApi.list.mockImplementation(
+      () => new Promise<HooksListView>(() => {}),
+    );
+    render(<HooksGroup />);
+    await waitFor(() => expect(hooksApi.list).toHaveBeenCalled());
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  it("批准在途时该行批准 / 拒绝按钮均禁用（Mi-4 双击防重）", async () => {
+    let resolveApprove: () => void = () => {};
+    hooksApi.approve.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveApprove = resolve;
+        }),
+    );
+    render(<HooksGroup />);
+    await screen.findAllByText("settings:hooks.status.pending");
+    const approveBtn = screen.getAllByText(
+      "settings:hooks.approve",
+    )[0] as HTMLButtonElement;
+    const rejectBtn = screen.getAllByText(
+      "settings:hooks.reject",
+    )[0] as HTMLButtonElement;
+    fireEvent.click(approveBtn);
+    await waitFor(() => expect(approveBtn.disabled).toBe(true));
+    expect(rejectBtn.disabled).toBe(true);
+    // 落定后重载完成，按钮恢复（mock 静态视图仍 pending）
+    await act(async () => {
+      resolveApprove();
+    });
+    await waitFor(() => expect(approveBtn.disabled).toBe(false));
+    expect(hooksApi.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it("审阅条目以 target 为主行（等宽）、description 其上次要显示（R66）", async () => {
+    hooksApi.list.mockResolvedValue({
+      ...view,
+      hooks: [
+        {
+          ...pending,
+          fingerprint: "fp3",
+          description: "描述甲",
+          target: "/w/desc.sh",
+          rawTarget: "desc.sh",
+        },
+      ],
+    });
+    render(<HooksGroup />);
+    const main = await screen.findByText("/w/desc.sh");
+    expect(main.className).toContain("font-mono");
+    const desc = screen.getByText("描述甲");
+    expect(desc.className).toContain("text-muted-foreground");
   });
 });

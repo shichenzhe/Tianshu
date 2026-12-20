@@ -600,7 +600,7 @@
   "stepsLabel": "Steps",
   "stepsFilter": {
     "all": "All",
-    "problems": "Failed and errored",
+    "problems": "Failed / errored",
     "skipped": "Skipped"
   },
   "steps": {

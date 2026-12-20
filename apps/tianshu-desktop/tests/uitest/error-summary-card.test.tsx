@@ -9,7 +9,9 @@
  * - 三个按钮：「让 AI 修复」（仅 failed 且用例在——回调 onHeal）、「在编辑器
  *   里看这一步」（链到 /module/ai/uitest/case/:id?edit=1&step=N，仅有失败步
  *   且用例在）、「复制错误信息」（标题 / 原因 / 运行级错误各一行拼进剪贴板，
- *   成功后文案换成「已复制」）。
+ *   同一句只留第一次出现的；成功后文案换成「已复制」）。
+ * - 原因的退路：失败步的 detail 为 null 时用 run.error，两者皆空不出原因行；
+ *   run.error 是空串时不出「错误信息」区。
  * MemoryRouter 供链接；useCopyText 用 vi.mock 换成记调用的桩（tests/ai
  * code-block 先例）；真实 i18n（zh-CN）据成品文案断言。
  */
@@ -210,5 +212,51 @@ describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
     copyState.copied = true;
     renderCard();
     expect(screen.getByTestId("run-copy-error").textContent).toBe("已复制");
+  });
+
+  it("原因与运行级错误是同一句时（错误步的 detail 就是运行级错误）：复制出去只出现一次", () => {
+    renderCard({
+      run: runRow({ status: "error", error: FAILED_DETAIL }),
+      firstFailed: FIRST_FAILED,
+    });
+    // 卡片上两处照常显示：原因一行、下面的 pre
+    expect(screen.getByTestId("run-error-reason").textContent).toBe(
+      FAILED_DETAIL,
+    );
+    expect(screen.getByTestId("run-error-raw").textContent).toBe(FAILED_DETAIL);
+    fireEvent.click(screen.getByTestId("run-copy-error"));
+    expect(copyState.copyText).toHaveBeenCalledWith(
+      ["第 3 步 · 选择器未命中", FAILED_DETAIL].join("\n"),
+    );
+  });
+
+  it("run.error 是空串：不出「错误信息」区（没有带标题的空 pre）", () => {
+    renderCard({ run: runRow({ error: "" }) });
+    expect(screen.queryByTestId("run-error-raw")).toBeNull();
+    expect(screen.queryByText("错误信息")).toBeNull();
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 选择器未命中",
+    );
+  });
+
+  it("原因的退路：失败步的 detail 为 null 时用 run.error；两者皆空不出原因行", () => {
+    renderCard({
+      firstFailed: { index: 2, row: stepRow({ detail: null }) },
+      run: runRow({ error: RUN_ERROR }),
+    });
+    expect(screen.getByTestId("run-error-reason").textContent).toBe(RUN_ERROR);
+    cleanup();
+    renderCard({
+      firstFailed: { index: 2, row: stepRow({ detail: null }) },
+      run: runRow({ error: null }),
+    });
+    expect(screen.queryByTestId("run-error-reason")).toBeNull();
+    // 卡片其余部分照常
+    expect(screen.getByTestId("run-error-title").textContent).toBe(
+      "第 3 步 · 选择器未命中",
+    );
+    expect(screen.getByTestId("run-copy-error").textContent).toBe(
+      "复制错误信息",
+    );
   });
 });

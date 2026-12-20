@@ -11,15 +11,17 @@
  * 夹具形状以 @tianshu/core/uitest/schema 为准（六种 by，字段名各不相同）。
  */
 import { describe, expect, it } from "vitest";
-import type {
-  ActAction,
-  LocatorChain,
-  UitestStep,
+import {
+  ACT_ACTIONS,
+  type ActAction,
+  type LocatorChain,
+  type UitestStep,
 } from "@tianshu/core/uitest/schema";
 import "../../src-react/i18n";
 import i18n from "../../src-react/i18n";
 import {
   locatorLabel,
+  sentenceOmitsTarget,
   stepSentence,
   type SentenceT,
 } from "../../src-react/domains/ai/uitest/lib/step-sentence";
@@ -435,5 +437,70 @@ describe("locatorLabel", () => {
       "submit-btn",
     );
     expect(locatorLabel([])).toBeNull();
+  });
+});
+
+describe("sentenceOmitsTarget（DR 批2 Task 6：句子里带不带目标）", () => {
+  const omits = (step: UitestStep) => sentenceOmitsTarget(step);
+  /** 带定位链的 act 夹具（drag 另带落点） */
+  const act = (action: ActAction): UitestStep => ({
+    kind: "act",
+    action,
+    locators: byRole("目标"),
+    ...(action === "drag" ? { to: byRole("落点") } : {}),
+  });
+
+  it("断言与抽取恒不带目标；act 里只有 press / upload 不带", () => {
+    for (const action of ACT_ACTIONS) {
+      expect(omits(act(action))).toBe(
+        action === "press" || action === "upload",
+      );
+    }
+    expect(omits(expectStep({ matcher: "visible" }))).toBe(true);
+    expect(
+      omits(expectStep({ matcher: "url", args: { contains: "/x" } })),
+    ).toBe(true);
+    expect(
+      omits({ kind: "extract", name: "订单号", schemaHint: "string" }),
+    ).toBe(true);
+  });
+
+  it("其余 kind 不算：goto / wait（含 selector）/ screenshot / loop / branch", () => {
+    expect(omits({ kind: "goto", url: "/login" })).toBe(false);
+    expect(
+      omits({ kind: "wait", for: "selector", locators: byRole("完成") }),
+    ).toBe(false);
+    expect(omits({ kind: "wait", for: "url", url: "/done" })).toBe(false);
+    expect(omits({ kind: "screenshot" })).toBe(false);
+    expect(omits({ kind: "loop", steps: [] })).toBe(false);
+    expect(
+      omits({
+        kind: "branch",
+        condition: { left: "${a}", op: "exists" },
+        then: [],
+      }),
+    ).toBe(false);
+  });
+
+  it("与成品文案对得上：说不带目标的，句子里确实没有目标名；说带的，句子里有", () => {
+    for (const action of ACT_ACTIONS) {
+      const step = act(action);
+      expect(stepSentence(t, step).includes("目标")).toBe(!omits(step));
+    }
+    // 断言 / 抽取带了定位链也不写目标
+    expect(
+      stepSentence(
+        t,
+        expectStep({ matcher: "visible", locators: byRole("目标") }),
+      ),
+    ).not.toContain("目标");
+    expect(
+      stepSentence(t, {
+        kind: "extract",
+        name: "订单号",
+        schemaHint: "string",
+        locators: byRole("目标"),
+      }),
+    ).not.toContain("目标");
   });
 });

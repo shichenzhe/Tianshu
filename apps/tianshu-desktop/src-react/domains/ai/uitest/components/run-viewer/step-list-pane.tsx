@@ -14,20 +14,24 @@
  * - 父行留状态文字：迁自旧详情页的用例（293 / 316）钉着它，色弱用户也
  *   不必只靠色点分辨。
  * - 一句话描述走 lib/step-sentence。定位器后缀（「 · 查询」）是规格 DR9 的
- *   「定位器列」，只给目标不在句子里的步骤：断言 / 抽取恒不写目标，act 里
- *   只有 press / upload 带了定位链也不写——这些步骤补灰色后缀；其余动作的
- *   句子已经写了目标，不再加（否则读成「点击「登录」 · 登录」）。快照解析
- *   不出时类型徽标退回结果行的 stepKind、描述为空。
+ *   「定位器列」，只给目标不在句子里的步骤（哪些步骤算，由 step-sentence 的
+ *   sentenceOmitsTarget 单份判定：断言 / 抽取，act 里只有 press / upload）；
+ *   其余动作的句子已经写了目标，不再加（否则读成「点击「登录」 · 登录」）。
+ *   快照解析不出时类型徽标退回结果行的 stepKind、描述为空。
  * - 类型徽标：已知 kind（八种）一律走 kindLabelKey 的文案——父行取快照里
  *   这一步的 kind，子行与快照解析不出的父行取结果行的 stepKind
  *   （lib/display 的 stepKindLabelKey）；结果行带了 schema 里没有的值才
- *   显示原值。
+ *   显示原值，空串不画空壳。
  * - 子行（R-12）：块里的结果行（汇总行除外）缩进排在父行下面，序号 N.1、
  *   N.2…，只给类型徽标 + 动作 + 结果原文——结果表里没有子步在块内的位置，
- *   对不上快照，不生成一句话描述。跳过的子行另有灰色的「已跳过」：它没通过、
- *   一般也没有结果原文可看，不给就只剩色点。
+ *   对不上快照，不生成一句话描述。块类型（loop / branch）的子行没有动作，
+ *   它的 detail 是那一轮的结论（「共 2 轮」「命中 then 分支」），当正文显示
+ *   而不是留成只有徽标的空行。状态不只靠色点：跳过的子行给看得见的灰色
+ *   「已跳过」，其余子行给一份只给读屏的状态文字。
  * - 清单为空：筛选「全部」时这次运行一条结果行都没有，否则是筛选筛空了
  *   ——各给一行说明。
+ * - 筛选的开关按钮是 run-viewer/toggle-button 的 ToggleButton（与截图标签的
+ *   模式按钮 / 并排开关共用一份）。
  * - 点父行或子行都是选中这一步（回调父步的序号——右栏看的是整组）。
  */
 import type { JSX } from "react";
@@ -50,9 +54,11 @@ import {
 } from "../../lib/run-viewer";
 import {
   locatorLabel,
+  sentenceOmitsTarget,
   stepSentence,
   type SentenceT,
 } from "../../lib/step-sentence";
+import { ToggleButton } from "./toggle-button";
 
 /** 四种父行状态各多少步（lib/run-viewer 的 stepCounts 的返回形状） */
 export interface StepCounts {
@@ -103,14 +109,13 @@ const FILTERS: ReadonlyArray<{
 /** 类型徽标的外观（父行与子行共用） */
 const BADGE_CLASS = "px-1.5 py-0 text-[10px] font-medium text-muted-foreground";
 
-/** 带定位链的三种步骤 */
-type TargetedStep = Extract<UitestStep, { kind: "act" | "expect" | "extract" }>;
-
-const isTargeted = (step: UitestStep): step is TargetedStep =>
-  step.kind === "act" || step.kind === "expect" || step.kind === "extract";
-
 const isProblem = (status: UitestStepStatus): boolean =>
   status === "failed" || status === "error";
+
+/** 块类型的结果行（loop / branch）：没有动作，detail 是那一轮的结论；与
+ *  lib/run-viewer 的块类型（BLOCK_KINDS）同两个值 */
+const isBlockRow = (row: UitestStepRow): boolean =>
+  row.stepKind === "loop" || row.stepKind === "branch";
 
 /** 结果行上的 stepKind 的徽标文案（子行、快照解析不出的父行共用）：已知
  *  kind 走文案；结果行带了 schema 里没有的值才显示原值 */
@@ -127,23 +132,10 @@ function parentKindLabel(t: SentenceT, group: StepGroup): string {
   return stepKind === undefined ? "" : rowKindLabel(t, stepKind);
 }
 
-/** 句子里没写目标、要靠定位器后缀补上的步骤：断言与抽取恒不写目标；act
- *  里只有 press / upload 带了定位链也不写（口径单份在 lib/step-sentence） */
-function omitsTarget(step: TargetedStep): boolean {
-  switch (step.kind) {
-    case "expect":
-    case "extract":
-      return true;
-    case "act":
-      return step.action === "press" || step.action === "upload";
-  }
-}
-
-/** 定位器后缀（「 · 查询」）：句子里不带目标、且定位链有可读名时才有 */
+/** 定位器后缀（「 · 查询」）：句子里不带目标（lib/step-sentence 的
+ *  sentenceOmitsTarget 单份判定）、且定位链有可读名时才有 */
 function locatorSuffix(step: UitestStep | undefined): string | null {
-  if (step === undefined || !isTargeted(step) || !omitsTarget(step)) {
-    return null;
-  }
+  if (step === undefined || !sentenceOmitsTarget(step)) return null;
   return locatorLabel(step.locators);
 }
 
@@ -226,26 +218,16 @@ function StepFilterBar({
   const { t } = useTranslation(["uitest"]);
   return (
     <div className="flex flex-wrap items-center gap-1">
-      {FILTERS.map(({ key, testId, labelKey }) => {
-        const pressed = filter === key;
-        return (
-          <button
-            key={key}
-            type="button"
-            data-testid={testId}
-            aria-pressed={pressed}
-            className={cn(
-              "cursor-pointer rounded-md border px-2 py-0.5 text-xs transition-colors",
-              pressed
-                ? "border-primary bg-primary text-primary-foreground"
-                : "border-border/50 text-muted-foreground hover:border-primary/30 hover:bg-primary-subtle hover:text-primary",
-            )}
-            onClick={() => onFilterChange(key)}
-          >
-            {t(labelKey)}
-          </button>
-        );
-      })}
+      {FILTERS.map(({ key, testId, labelKey }) => (
+        <ToggleButton
+          key={key}
+          testId={testId}
+          pressed={filter === key}
+          onClick={() => onFilterChange(key)}
+        >
+          {t(labelKey)}
+        </ToggleButton>
+      ))}
     </div>
   );
 }
@@ -351,9 +333,92 @@ function StepOption({
   );
 }
 
-/** 子行的结果原文：失败或异常显红，其余灰；没有（detail 为 null）不出 */
+/** 子行的类型徽标：结果行的 stepKind 没有文案（空串）时不画空壳 */
+function ChildKindBadge({
+  stepKind,
+}: {
+  stepKind: string;
+}): JSX.Element | null {
+  const { t } = useTranslation(["uitest"]);
+  const kind = rowKindLabel(t, stepKind);
+  if (kind.length === 0) return null;
+  return (
+    <Badge
+      data-testid="run-step-child-kind"
+      variant="outline"
+      className={BADGE_CLASS}
+    >
+      {kind}
+    </Badge>
+  );
+}
+
+/** 子行的动作（act 行才有） */
+function ChildAction({
+  action,
+}: {
+  action: string | null;
+}): JSX.Element | null {
+  if (action === null) return null;
+  return (
+    <span
+      data-testid="run-step-child-action"
+      className="font-medium text-muted-foreground"
+    >
+      {action}
+    </span>
+  );
+}
+
+/** 块类型子行的结论：detail 当正文接在徽标后面（那一轮跑完的结论，不是只有
+ *  徽标的空行）；失败或异常显红 */
+function ChildConclusion({ row }: { row: UitestStepRow }): JSX.Element | null {
+  if (!isBlockRow(row) || row.detail === null) return null;
+  return (
+    <span
+      data-testid="run-step-child-conclusion"
+      className={cn(
+        "min-w-0 break-words",
+        isProblem(row.status) ? "text-destructive" : "text-foreground",
+      )}
+    >
+      {row.detail}
+    </span>
+  );
+}
+
+/** 子行的正文与正文一行共用：结果行 + 序号 N.k */
+interface ChildContentProps {
+  row: UitestStepRow;
+  label: string;
+}
+
+/** 子行的正文一行：序号、类型徽标、动作、块类型行的结论 */
+function ChildHeadline({ row, label }: ChildContentProps): JSX.Element {
+  return (
+    <span className="flex flex-wrap items-center gap-1.5 text-xs">
+      <span className="text-muted-foreground">{label}</span>
+      <ChildKindBadge stepKind={row.stepKind} />
+      <ChildAction action={row.action} />
+      <ChildConclusion row={row} />
+    </span>
+  );
+}
+
+/** 子行按钮里的正文：正文一行，下面是结果原文 */
+function ChildRowContent({ row, label }: ChildContentProps): JSX.Element {
+  return (
+    <span className="min-w-0 flex-1">
+      <ChildHeadline row={row} label={label} />
+      <ChildDetail row={row} />
+    </span>
+  );
+}
+
+/** 子行的结果原文（另起一行）：块类型行的 detail 已当结论进了正文；其余行
+ *  失败或异常显红、通过的是灰字；没有（detail 为 null）不出 */
 function ChildDetail({ row }: { row: UitestStepRow }): JSX.Element | null {
-  if (row.detail === null) return null;
+  if (row.detail === null || isBlockRow(row)) return null;
   return (
     <span
       data-testid="run-step-child-detail"
@@ -367,67 +432,53 @@ function ChildDetail({ row }: { row: UitestStepRow }): JSX.Element | null {
   );
 }
 
-/** 子行的状态文字：只给跳过的子行——它没通过、一般也没有结果原文可看，不给
- *  就只剩色点；其余子行的状态由色点与（失败 / 异常的）红字结果原文表达 */
-function ChildStatus({ row }: { row: UitestStepRow }): JSX.Element | null {
+/** 子行的状态文字——状态不只靠色点：跳过的子行给看得见的灰色「已跳过」（它
+ *  一般没有结果原文可看）；其余子行给一份只给读屏的（通过 / 失败 / 异常），
+ *  不添视觉噪音 */
+function ChildStatus({ row }: { row: UitestStepRow }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  if (row.status !== "skipped") return null;
+  if (row.status === "skipped") {
+    return (
+      <span
+        data-testid="run-step-child-status"
+        className="shrink-0 text-xs text-muted-foreground"
+      >
+        {t("uitest:status.skipped")}
+      </span>
+    );
+  }
   return (
-    <span
-      data-testid="run-step-child-status"
-      className="shrink-0 text-xs text-muted-foreground"
-    >
-      {t("uitest:status.skipped")}
+    <span data-testid="run-step-child-sr-status" className="sr-only">
+      {t(stepStatusKey(row.status))}
     </span>
   );
 }
 
-/** 块里的一条子行（R-12）：缩进的按钮——序号 N.k、类型徽标（结果行的
- *  stepKind）、动作、结果原文、跳过时的「已跳过」；点它同样选中这一步 */
-function StepChildRow({
-  row,
-  ordinal,
-  parentIndex,
-  onSelect,
-}: {
+interface ChildRowProps {
   row: UitestStepRow;
   /** 块内第几条（从 1 起） */
   ordinal: number;
   parentIndex: number;
   onSelect: (index: number) => void;
-}): JSX.Element {
-  const { t } = useTranslation(["uitest"]);
+}
+
+/** 子行的按钮：占满宽度、左对齐，缩进 pl-6（嵌套在父行的 li 里） */
+const CHILD_ROW_BUTTON_CLASS =
+  "flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1 pl-6 text-left transition-colors hover:bg-primary-subtle";
+
+/** 块里的一条子行（R-12）：缩进的按钮（正文 + 结果原文 + 状态文字），点它
+ *  同样选中这一步 */
+function StepChildRow(props: ChildRowProps): JSX.Element {
+  const { row, ordinal, parentIndex, onSelect } = props;
   return (
     <li data-testid="run-step-child" data-child-index={ordinal}>
       <button
         type="button"
-        className="flex w-full cursor-pointer items-start gap-2 rounded-md px-2 py-1 pl-6 text-left transition-colors hover:bg-primary-subtle"
+        className={CHILD_ROW_BUTTON_CLASS}
         onClick={() => onSelect(parentIndex)}
       >
         <StepDot status={row.status} className="mt-1.5" />
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-1.5 text-xs">
-            <span className="text-muted-foreground">
-              {parentIndex + 1}.{ordinal}
-            </span>
-            <Badge
-              data-testid="run-step-child-kind"
-              variant="outline"
-              className={BADGE_CLASS}
-            >
-              {rowKindLabel(t, row.stepKind)}
-            </Badge>
-            {row.action !== null && (
-              <span
-                data-testid="run-step-child-action"
-                className="font-medium text-muted-foreground"
-              >
-                {row.action}
-              </span>
-            )}
-          </span>
-          <ChildDetail row={row} />
-        </span>
+        <ChildRowContent row={row} label={`${parentIndex + 1}.${ordinal}`} />
         <ChildStatus row={row} />
       </button>
     </li>

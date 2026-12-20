@@ -9,11 +9,14 @@
  *   原因；断言的目标在灰色后缀里（「可见 · 查询」），动作的句子已带目标、
  *   不再加；
  * - 块：子行缩进、序号 N.1 / N.2，不生成一句话描述（R-12：类型徽标 + 动作 +
- *   结果原文）；跳过的子行另有灰色的「已跳过」，不只靠色点；通过的块父行取
- *   汇总行的状态与耗时；没有汇总行的失败块父行红、原因取第一条失败子行
- *   （Review Focus 1 的渲染一半）——默认选谁由调用方给，这里只照 props 画
- *   aria-current；
- * - 类型徽标：已知 kind 一律走文案，结果行带了未知 kind 才显示原值；
+ *   结果原文）；每条子行都有一份读屏可读的状态（跳过的子行是看得见的灰色
+ *   「已跳过」，其余是 sr-only），不只靠色点；块类型（loop / branch）的子行
+ *   把 detail（「共 2 轮」「命中 then 分支」）当正文显示——那是这一轮的结论，
+ *   不是只有徽标的空行；通过的块父行取汇总行的状态与耗时；没有汇总行的
+ *   失败块父行红、原因取第一条失败子行（Review Focus 1 的渲染一半）——默认
+ *   选谁由调用方给，这里只照 props 画 aria-current；
+ * - 类型徽标：已知 kind 一律走文案，结果行带了未知 kind 才显示原值，空串
+ *   不画空壳；
  * - 点父行或子行都回调父步的序号；快照解析不出时类型徽标退回结果行的
  *   stepKind、描述为空；清单为空按筛选给一行说明。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。真实 i18n（zh-CN）据
@@ -153,6 +156,61 @@ const FAILED_BRANCH_ROWS: UitestStepRow[] = [
   stepRow(0, { action: "click", status: "skipped", durationMs: 0 }),
 ];
 
+/** 两层嵌套（schema 深度上限 2 的合法形态）：外层循环跑 2 轮，每轮里一个
+ *  内层循环（2 轮、每轮一步）加一个分支（then 里一步） */
+const NESTED_SNAPSHOT = [
+  {
+    kind: "loop",
+    count: 2,
+    steps: [
+      {
+        kind: "loop",
+        count: 2,
+        steps: [
+          {
+            kind: "act",
+            action: "click",
+            locators: [{ by: "css", selector: ".row" }],
+          },
+        ],
+      },
+      {
+        kind: "branch",
+        condition: { left: "${vip}", op: "eq", right: "1" },
+        then: [
+          {
+            kind: "act",
+            action: "check",
+            locators: [{ by: "css", selector: ".badge" }],
+          },
+        ],
+      },
+    ],
+  },
+] satisfies readonly UitestStep[];
+
+/** 两层嵌套平铺落表的结果行（EN3：子步与父步同 stepIndex）：每跑完一轮
+ *  外层，落内层的两步、内层循环的汇总行、分支的一步、分支的汇总行；最后是
+ *  外层自己的汇总行。汇总行的 detail 照 core runner 的原文 */
+function nestedRows(): UitestStepRow[] {
+  const round = (): UitestStepRow[] => [
+    stepRow(0, { action: "click" }),
+    stepRow(0, { action: "click" }),
+    stepRow(0, { stepKind: "loop", detail: "共 2 轮", durationMs: 240 }),
+    stepRow(0, { action: "check", durationMs: 30 }),
+    stepRow(0, {
+      stepKind: "branch",
+      detail: "命中 then 分支",
+      durationMs: 50,
+    }),
+  ];
+  return [
+    ...round(),
+    ...round(),
+    stepRow(0, { stepKind: "loop", detail: "共 2 轮", durationMs: 900 }),
+  ];
+}
+
 function paneProps(
   groups: StepGroup[],
   overrides: Partial<StepListPaneProps> = {},
@@ -184,6 +242,16 @@ const dotClassOf = (scope: HTMLElement): string | null | undefined =>
 
 const kindOf = (scope: HTMLElement): string | null =>
   within(scope).queryByTestId("run-step-kind")?.textContent ?? null;
+
+/** 子行里只给读屏的状态文字（sr-only）的成品文案，按子行次序 */
+const srStatuses = (): Array<string | null> =>
+  screen
+    .getAllByTestId("run-step-child")
+    .map(
+      (child) =>
+        within(child).queryByTestId("run-step-child-sr-status")?.textContent ??
+        null,
+    );
 
 afterEach(cleanup);
 
@@ -298,8 +366,14 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     ).toBe(true);
     // 缩进落在子行的按钮上
     expect(within(children[0]).getByRole("button").className).toContain("pl-6");
-    // 通过的子行没有状态文字（有结果原文的非通过状态才另给）
+    // 通过的子行没有看得见的状态文字；状态另有一份只给读屏的（不只靠颜色）
     expect(screen.queryByTestId("run-step-child-status")).toBeNull();
+    expect(srStatuses()).toEqual(["通过", "通过"]);
+    expect(
+      screen
+        .getAllByTestId("run-step-child-sr-status")
+        .every((node) => node.className.includes("sr-only")),
+    ).toBe(true);
     // 父行：绿点、循环的一句话、耗时取汇总行的 230ms（不是子行之和 180）、
     // 没有原因
     const option = parentButtonOf(parents[0]);
@@ -315,6 +389,63 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
       "通过",
     );
     expect(screen.queryByTestId("run-step-reason")).toBeNull();
+  });
+
+  it("两层嵌套（合法深度）：内层汇总行把结论「共 2 轮」当正文显示，不是只有徽标的空行；分支汇总行同理", () => {
+    renderPane(groupRunSteps(nestedRows(), NESTED_SNAPSHOT));
+    const children = screen.getAllByTestId("run-step-child");
+    // 十条子行：外层自己的汇总行不算
+    expect(children).toHaveLength(10);
+    // 第 1.3 行是内层循环的汇总行：没有动作，结论与序号、徽标同在正文一行
+    const conclusion = within(children[2]).getByTestId(
+      "run-step-child-conclusion",
+    );
+    expect(conclusion.textContent).toBe("共 2 轮");
+    expect(conclusion.className).toContain("text-foreground");
+    expect(conclusion.className).not.toContain("text-destructive");
+    expect(
+      within(children[2]).getByTestId("run-step-child-kind").textContent,
+    ).toBe("循环");
+    expect(
+      within(children[2]).queryByTestId("run-step-child-detail"),
+    ).toBeNull();
+    // 第 1.5 行是分支的汇总行
+    expect(
+      within(children[4]).getByTestId("run-step-child-conclusion").textContent,
+    ).toBe("命中 then 分支");
+    expect(
+      within(children[4]).getByTestId("run-step-child-kind").textContent,
+    ).toBe("分支");
+    // 每跑完一轮外层各留一条内层汇总行；外层自己的那条是父行的（耗时 900ms）
+    expect(
+      children.filter((child) => child.textContent?.includes("共 2 轮")),
+    ).toHaveLength(2);
+    expect(screen.getByTestId("run-step-duration").textContent).toBe("900ms");
+    // 普通子行照旧：没有结论，结果原文另起一行（这里没有）
+    expect(
+      within(children[0]).queryByTestId("run-step-child-conclusion"),
+    ).toBeNull();
+  });
+
+  it("块类型的子行失败时（如 loop over 求值失败）：结论照当正文、显红", () => {
+    const DETAIL = "loop over「rows」不是已定义的字符串数组";
+    renderPane(
+      groupRunSteps(
+        [
+          stepRow(0, { action: "click" }),
+          stepRow(0, { stepKind: "loop", status: "failed", detail: DETAIL }),
+        ],
+        NESTED_SNAPSHOT,
+      ),
+    );
+    // 没有汇总行：父行红、原因取这条失败子行
+    expect(screen.getByTestId("run-step-reason").textContent).toBe(DETAIL);
+    expect(screen.getByTestId("run-step-status").textContent).toBe("失败");
+    const conclusion = within(
+      screen.getAllByTestId("run-step-child")[1],
+    ).getByTestId("run-step-child-conclusion");
+    expect(conclusion.textContent).toBe(DETAIL);
+    expect(conclusion.className).toContain("text-destructive");
   });
 
   it("失败的分支块：没有汇总行——父行红、原因取第一条失败子行；默认选中由调用方给（Review Focus 1）", () => {
@@ -444,10 +575,15 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     const detail = within(children[0]).getByTestId("run-step-child-detail");
     expect(detail.textContent).toBe("元素未找到：.vip");
     expect(detail.className).toContain("text-destructive");
+    // 失败的子行：没有看得见的状态文字（红字结果原文已经是），读屏有一份
     expect(
       within(children[0]).queryByTestId("run-step-child-status"),
     ).toBeNull();
-    // 第二条子行跳过：灰点、灰色的「已跳过」（不只靠颜色）、没有结果原文
+    expect(
+      within(children[0]).getByTestId("run-step-child-sr-status").textContent,
+    ).toBe("失败");
+    // 第二条子行跳过：灰点、看得见的灰色「已跳过」（不再叠一份读屏的）、
+    // 没有结果原文
     expect(dotClassOf(children[1])).toContain("muted");
     expect(
       within(children[1]).queryByTestId("run-step-child-detail"),
@@ -455,6 +591,30 @@ describe("StepListPane（DR 批2 Task 6，DR30）", () => {
     const skipped = within(children[1]).getByTestId("run-step-child-status");
     expect(skipped.textContent).toBe("已跳过");
     expect(skipped.className).toContain("text-muted-foreground");
+    expect(
+      within(children[1]).queryByTestId("run-step-child-sr-status"),
+    ).toBeNull();
+  });
+
+  it("子行的 stepKind 是空串：徽标没有文案就不画空壳", () => {
+    renderPane(
+      groupRunSteps(
+        [
+          stepRow(0, { action: "click" }),
+          stepRow(0, { stepKind: "" }),
+          stepRow(0, { stepKind: "loop" }),
+        ],
+        LOOP_SNAPSHOT,
+      ),
+    );
+    const children = screen.getAllByTestId("run-step-child");
+    expect(children).toHaveLength(2);
+    expect(within(children[1]).queryByTestId("run-step-child-kind")).toBeNull();
+    // 行的其余部分照常
+    expect(children[1].textContent).toContain("1.2");
+    expect(
+      within(children[0]).getByTestId("run-step-child-kind").textContent,
+    ).toBe("操作");
   });
 
   it("快照解析不出：类型徽标退回结果行的 stepKind，描述为空", () => {

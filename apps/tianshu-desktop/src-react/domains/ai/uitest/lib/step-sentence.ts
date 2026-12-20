@@ -5,7 +5,8 @@
  * （uitest:sentence.*）。
  * - 只有 act 的句子把目标写进句子（点击「查询」、在「手机号」输入 …）；断言
  *   （expect）的目标由调用方放在单独的「定位器列」里（locatorLabel），句子里
- *   不带。press / upload 两个动作即使带定位链也不写目标。
+ *   不带。press / upload 两个动作即使带定位链也不写目标。哪些步骤属于
+ *   「句子里不带目标」由 sentenceOmitsTarget 单份判定。
  * - 拼装：frames 非空且执行面确实消费 frames 时整句套 inFrame（最外层）
  *   ——口径与同模块的步骤摘要（lib/display 的 framePrefix，PA 批 3）一致，
  *   判据单份在 lib/frames-usage 的 framesConsumedByStep（act / extract /
@@ -59,6 +60,25 @@ export function locatorLabel(
       return first.id;
     case "css":
       return first.selector;
+  }
+}
+
+/** 句子里不带目标的步骤——目标得由调用方另放（规格 DR9 的「定位器列」）：
+ *  断言与抽取恒不写目标；act 里只有 press / upload 带了定位链也不写；其余
+ *  动作与 wait(selector) 的句子自己写了目标，不在此列。判据单份在此（与
+ *  actSentence / expectPhrase 的拼装同口径），运行结果页步骤清单的定位器
+ *  后缀只调用它（DR 批2 Task 6） */
+export function sentenceOmitsTarget(
+  step: UitestStep,
+): step is Extract<UitestStep, { kind: "act" | "expect" | "extract" }> {
+  switch (step.kind) {
+    case "expect":
+    case "extract":
+      return true;
+    case "act":
+      return step.action === "press" || step.action === "upload";
+    default:
+      return false;
   }
 }
 

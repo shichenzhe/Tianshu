@@ -27,7 +27,6 @@ import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestRunStatus, UitestStepRow } from "../../api/uitest.api";
 import { UitestApi } from "../../api/uitest.api";
@@ -38,6 +37,7 @@ import {
   type StepGroup,
 } from "../../lib/run-viewer";
 import { RunImage } from "./run-image";
+import { ToggleButton } from "./toggle-button";
 
 /** 视觉步的三张图 */
 type ShotMode = "actual" | "baseline" | "diff";
@@ -154,36 +154,6 @@ function useSetBaseline(runId: number, caseId: number, step: UitestStepRow) {
   }
 
   return { setting, setBaseline };
-}
-
-/** 小开关按钮（模式按钮组 / 并排开关共用）：aria-pressed，点亮用主题主色 */
-function ToggleButton({
-  testId,
-  pressed,
-  onClick,
-  children,
-}: {
-  testId: string;
-  pressed: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      data-testid={testId}
-      aria-pressed={pressed}
-      className={cn(
-        "cursor-pointer rounded-md border px-2 py-0.5 text-xs transition-colors",
-        pressed
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-border/50 text-muted-foreground hover:border-primary/30 hover:bg-primary-subtle hover:text-primary",
-      )}
-      onClick={onClick}
-    >
-      {children}
-    </button>
-  );
 }
 
 /** diff 率徽标（detail 文案「视觉基线不一致：diff 25% > 阈 2%」解析） */

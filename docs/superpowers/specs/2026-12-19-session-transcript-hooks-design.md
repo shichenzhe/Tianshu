@@ -283,7 +283,7 @@
 | 作用域 | **用户级** `<数据根分组>/settings.json`；**工作空间共享** `<工作空间>/.tianshu/settings.json`；**工作空间本地** `<工作空间>/.tianshu/settings.local.json`（不入库；由界面创建该文件时同时写 `.tianshu/.gitignore`） |
 | 优先序与合并 | 同一事件命中全部作用域的**并集**；去重键 = 指纹（见下），同指纹只执行一次（用户级 > 共享 > 本地，先见者胜）；决议合并按此序定优先级 |
 | hook 类型 | `command`（必填 `command`）与 `http`（必填 `url`，可选 `headers`） |
-| `description` | 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）；不进模型上下文——进模型上下文的 hook 标签取自进指纹的命令 / URL（批 2 裁定 R70）；`description` 只进设置页 / 近期运行 / toast，截 60 字符 |
+| `description` | 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）；不进模型上下文——进模型上下文的 hook 标签取自进指纹的命令 / URL（批 2 裁定 R70）；`description` 只进设置页（全文展示）与 toast 标签（标签压单行截 60 字符） |
 | `timeout` | 秒，1–600；缺省取事件登记表（`SessionEnd` 5 秒、其余 60 秒——批 2 裁定 R26） |
 | `async` | `true` = 后台执行、不等待、输出不生效，只记录 |
 | matcher | 工具名，`A\|B` 或 `*`（正则语义，整串匹配）；对 Tianshu 规范工具名**大小写不敏感**（`Bash` 命中 `bash`，方便从 Claude Code 迁移）；不支持 matcher 的事件上写了 matcher → 告警 `matcherIgnored` 并忽略；解析期 trim，`*` / 空串等同缺省；指纹取 trim 后的原文、不做大小写折叠（小写化会把 `\d` / `\D` 这类互补的正则类转义并成同一指纹——批 2 裁定 R27） |
@@ -320,7 +320,7 @@
   "session_id": "12",
   "transcript_path": "/Users/me/.tianshu/app/transcripts/12.jsonl",  // 记录关闭或不可用时缺席
   "cwd": "/Users/me/project",                                          // 工作空间绑定目录；未绑定为数据根分组目录
-  "permission_mode": "default",                                        // default | full；SessionEnd / SubagentStart / SubagentStop 恒为 default（调用方不传）
+  "permission_mode": "default",                                        // default | full；SessionEnd / PreCompact / SubagentStart / SubagentStop 恒为 default（调用方不传）
   "hook_event_name": "PreToolUse",
   "tool_name": "write", "tool_input": { "path": "…" },                // 事件专属字段
   "agent_id": "reviewer", "agent_type": "reviewer"                    // 仅成员循环内的工具事件：成员 id / 名；由判定链逐次经调用上下文传入（`toolHookContext`：成员标识 + 流中止信号），工具事件的端口每流一个、不绑定成员（批 2 裁定 R42）
@@ -399,7 +399,7 @@
 | `async: true` | 后台执行，不等待，结果只记录 | 同 |
 | 沙箱 | **不包** OS 沙箱、不挂子进程黑名单监控——hook 是用户批准过的本机代码，与 Claude Code 同语义 | — |
 
-执行面补全（批 2 裁定 R37–R41）：命令进程 `exit` 后 stdio 一秒内未关（脚本起了脱离进程组的后台进程）即强制结算并销毁流；HTTP 不跟随重定向（`redirect: "error"`，按非阻断错误结算），响应体流式读取、超 256 KB 即取消；执行面的诊断文案统一中文。http hook 直连目标地址，不经应用的代理设置 / 网络安全门。`runHooks` 的结果记录回调（`onResult`）抛错或 reject 一律吞掉——记录面不得反过来破坏「`runHooks` 永不 reject」（R40）。R38 的理由：已批准的地址就是实际收方——默认跟随重定向会让 307 / 308 把载荷与自定义头重发往未批准的主机。
+执行面补全（批 2 裁定 R37–R41）：命令进程 `exit` 后 stdio 一秒内未关（脚本起了脱离进程组的后台进程）即强制结算并销毁流；HTTP 不跟随重定向（`redirect: "error"`，按非阻断错误结算），响应体流式读取、超 256 KB 即取消；执行面的诊断文案统一中文。http hook 走主进程的全局 `fetch`：随应用代理设置（手动 / 系统 / 直连）并经网络安全门判定，被策略拒绝以 `error` 结算（fail-open）。`runHooks` 的结果记录回调（`onResult`）抛错或 reject 一律吞掉——记录面不得反过来破坏「`runHooks` 永不 reject」（R40）。R38 的理由：已批准的地址就是实际收方——默认跟随重定向会让 307 / 308 把载荷与自定义头重发往未批准的主机。
 
 ### §5.8 上下文注入通道（裁定 B7）
 
@@ -410,7 +410,7 @@
 | `SessionStart` 的 context | 并入 `requestSystem`（`appendRequestContext` 注最后一条 user 消息尾部文本块——回喂副本，不落库、UI 不显示） | 本进程内每回合 |
 | `UserPromptSubmit` 的 context | 同上，接在调用方 `systemContext` 之后 | 仅本轮 |
 | `Stop: block` 的 reason + context | 以**合成 user 轮**再跑一轮（`stop_hook_active: true`）——续跑指令置于刚落库的 assistant 回复之后的回喂副本，不落库、UI 不显示（批 2 裁定 R2：`requestSystem` 注在最后一条 user 消息尾部、位于本轮回复之前，模型看到的历史以自己的终答结尾，位置不对） | 续跑轮 |
-| 工具事件（`PreToolUse` / `PostToolUse` / `PostToolUseFailure`）的 context 与 block reason | 追加到工具结果尾部，带 `[hook <命令 / URL 预览>]` 标签（标签取进指纹的命令 / URL——批 2 裁定 R70） | 随工具块落库，模型下一步即见 |
+| 工具事件（`PreToolUse` / `PostToolUse` / `PostToolUseFailure`）的 context 与 block reason | 追加到工具结果尾部，context 带 `[hook <命令 / URL 预览>]` 标签（标签取进指纹的命令 / URL——批 2 裁定 R70），PostToolUse 阻断理由的标签是事件名 `PostToolUse` | 随工具块落库，模型下一步即见 |
 | `updatedInput` | 以改写后的输入执行；工具结果尾部注明「已按 hook 改写参数执行」+ 改写后的参数（截 2000 字符）。引擎侧 `tool_call.args` 保持模型原值不动（零引擎改动） | — |
 
 **Stop 续跑上限**：每用户回合最多续跑 8 次、**不重置**（续跑轮里调用工具不清零——批 2 裁定 R4）（`STOP_HOOK_MAX_CONTINUATIONS = 8`，对齐 Claude Code / Qwen / Copilot CLI）；续跑轮的 Stop 评估带 `stop_hook_active: true`，超限即停并 `systemMessage` 告知。上下文（`additionalContext` 与纯文本）合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，R6）。
@@ -438,6 +438,134 @@
 
 同一引擎、同一事件集、同一插入点（`core/tools/tool-gate.ts` + `chat-runner.service.ts` + `chat/chat-stream-orchestrator.ts` + 成员循环）。配置 = 服务端数据根 `settings.json` + 工作空间 `.tianshu/`。审阅 = owner 门禁端点（成员不可批准——否则成员可借工作空间配置在服务端主机上以服务进程权限执行命令）；端点 `hooks/list`、`hooks/approve`、`hooks/reject`、`hooks/recentRuns`。桌面单 UI 切到远程主机时，Hook 页经主机路由层走 `server:hooks*` 直通通道（capability `hooks`）。
 
+### §5.12 批 2 实现裁定（2026-12-20）
+
+批 2（HK 桌面，计划 `docs/superpowers/plans/2026-12-20-session-hooks-batch2.md`）在计划期与执行期共形成 72 条裁定。上文各节已按裁定逐处改写；这一节集中保留每条的理由与它对各节的关系，供日后回看与批 3（服务端）复用——批 3 复用同一引擎、同一指纹公式与同一审阅语义，不另起一套。带 ′ 的是对前一条的精确化修订，以带 ′ 的为准。
+
+**计划级裁定（R1–R23）**
+
+| # | 裁定 | 理由 | 对 spec 的关系 |
+|---|---|---|---|
+|---|---|---|---|
+| R1 | hook 指纹 = `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`——含变量展开后的命令 / URL **与 cwd** | spec 指纹用配置原文且不含目录：带 `${TIANSHU_PROJECT_DIR}` 的命令换个工作空间即指向另一份脚本；无变量的相对命令（`npm test`、`sh .tianshu/x.sh`）读的也是工作空间内文件。克隆仓库携带同名配置即可借他处的批准免审执行，批准制失效 | 收紧 §5.2「指纹」；代价 = 同一命令换工作空间需重新批准 |
+| R2 | Stop 续跑指令以**合成 user 轮**（置于刚落库的 assistant 回复之后的回喂副本）交付，不落库 | spec 写「以之为 requestSystem」——`appendRequestContext` 注在最后一条 user 消息尾部，位于本轮 assistant 回复**之前**，模型看到的历史以自己的终答结尾，续跑指令位置错误 | 保留「不新增 user 行」语义，仅改注入位置 |
+| R3 | Stop 续跑触发 = `decision: block` / 退出码 2 阻断性 stderr / **或带 `additionalContext`**（仅上下文时前缀改为「Stop hook 追加了以下说明，请据此继续」） | 对照 Claude Code：Stop 的 additionalContext 同样触发续跑 | 扩展 §5.1 Stop 行 |
+| R4 | Stop 续跑上限：每用户回合 8 次、**不重置**（续跑轮里调用工具不清零） | spec 原文；Claude Code 的「用工具即重置」无上界 | 同 spec |
+| R5 | Stop / SubagentStop：退出码 2 且 stdout 空白、stderr 匹配 `/no such file\|can't open/i` → 降为非阻断 `error`，不续跑 | 脚本缺失会让 8 次续跑全部空转 | 新增 |
+| R6 | `additionalContext` / 纯文本上下文合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，带截断标记） | 对照 Claude Code 同值上限；防 hook 把上下文撑爆 | 新增 |
+| R7 | stdout 仅当整体是单个 `{…}` JSON 对象才算结构化；数组 / 带前导文本的 JSON 按纯文本；`{`开头 `}`结尾但解析失败 = `invalidOutput` | spec §5.5「JSON 对象 → 结构化」 | 同 spec |
+| R8 | 多 hook 的 `updatedInput` 按用户级 → 共享 → 本地**整体替换**（后者覆盖前者），不做浅合并 | spec「依次应用，后者覆盖」；浅合并会拼出谁都没写过的参数 | 同 spec |
+| R9 | `PreToolUse: continue:false` → **工具不执行**（denied，文案 = `stopReason ?? reason`）并中止回合 | Claude Code 是工具照常执行后停；不执行更安全 | 同 spec §5.5「立即终止本回合」的从严读法 |
+| R10 | `PermissionRequest: approve` 可代替**硬线审批**（危险分级 / 批量删除）；黑名单与无人值守强拒在 hook 评估之前已返回，到不了审批点 | PermissionRequest 的价值就是在「真要询问」时自动决议；否则与 `PreToolUse: allow` 完全重复。hook 是用户显式批准过的代码，信任级等同用户本人的决议 | 同 spec「代替用户决议」 |
+| R11 | Stop 续跑轮间照发 `finish`——渲染层已有「内容型 chunk 到达而无流态则补挂流态」，续跑轮自然成为新的流式气泡 | 不改编排器、不加渲染层特例 | 同 spec |
+| R12 | Stop 评估与续跑窗口由 `ChatService` 重注册中止控制器：Stop hook 可跑满超时，「停止」须可中断评估 | 编排器 finally 清注册；不重注册则窗口期内停止按钮失效、并发 send 被放行 | 新增 |
+| R13 | 会话删除时 `SessionEnd(session_deleted)` **先于**记录文件删除（文件删除挂在其结算之后） | 删除场景的 SessionEnd 最常见的用途是归档记录，文件先删则载荷里的 `transcript_path` 永远失效 | 新增 |
+| R14 | 「重新审阅」是**展示态**：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本；不设额外撤销通道 | YAGNI；要撤销改配置一字即重审 | 同 spec §5.10 的读法 |
+| R15 | `hooks()` 未装配时返回 no-op 实例；`Application.ts` 显式 `setHookService(new HookService(...))`，并以源码守护测试钉住装配 | 既有 4000+ 行 `chat.service.test.ts` 不装配 hooks——缺省 no-op 保证零回归 | 新增 |
+| R16 | `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd` | `app.exit` 不经 `before-quit`；改这两条链路要动设置服务同步语义，收益低 | 已知限制，文档明示 |
+| R17 | drift 过账分两次：批 2（Task 6）与批 3（服务端同构后回落） | 桌面先改、服务端批 3 才同构；批 2 只能先抬基线 | 同 spec §8 |
+| R18 | 配置解析错误以错误码 + `{ path, detail }` 产出，渲染层经 `settings:hooks.errors.<code>` 映射文案 | i18n 红线；core 无 i18n | 新增 |
+| R19 | 审阅记录在 spec 的 value 形状上追加 `cwd` 与 `slot`（事件 + matcher + 组序 + 条目序）两个附加字段 | `cwd` 配合 R1 的展示；`slot` 是「内容变化后旧批准对照」的关联键 | 附加字段，向后兼容 |
+| R20 | 提示类事件（SessionStart / UserPromptSubmit）的非阻断错误经 toast 展示；工具事件的非阻断错误只进近期运行与 transcript | spec「stderr 展示给用户」；工具事件每次调用都 toast 会刷屏 | 同 spec 的落法 |
+| R21 | `UserPromptSubmit` 仅 `send` 轮触发；regenerate / editResend / resume 没有新提示，不触发 | 事件语义是「用户提交了提示」 | 同 spec |
+| R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
+| R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
+
+**执行期裁定（R24–R72，逐任务审阅与整分支终审产生）**
+
+| # | 裁定 | 理由 | 对 spec 的关系 |
+|---|---|---|---|
+|---|---|---|---|
+| R24 | `description` 写在组级（该组全部 hook 的人读名）或条目级都接受，条目级优先；不进指纹 | 计划两处表述自相矛盾；两种写法都常见 | 附加字段（§5.2） |
+| R25 | 指纹键末尾追加 HTTP headers 规范形（头名 trim + 小写、按键名排序的 `[名, 值]` 数组，值原样；command 为 null） | headers 不进指纹 = 「批准后换头即换行为」，批准制失效 | 收紧 §5.2「指纹」 |
+| R26 | 缺省超时取事件登记表：`SessionEnd` 5 秒、其余 60 秒 | SessionEnd 跑在退出预算内，60 秒缺省会让退出被拖住 | 细化 §5.2 `timeout` |
+| R27 | matcher 解析期 trim；`*` / 空串归缺省（同指纹）；**指纹取 trim 后的作者原文、不做大小写折叠**（R27′） | R27 初版裁定「指纹小写化」经范围化复审实测会把 `\d` / `\D`、`\s` / `\S` 这类互补正则类转义并成同一指纹而匹配面相反——先批准对真实工具名永不触发的 `\s+`，再换成 `\S+`，批准被借用。`Bash` 与 `bash` 是两个指纹，只会多批准 | 收紧 §5.2 `matcher` |
+| R28 | 组的 `hooks: []` 只是警告并跳过该组，不让整个文件失效 | 骨架 / 半成品配置不应连带失效其他组 | 放宽 §5.2「校验」 |
+| R29 | http hook 的 header 值里 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析、不进指纹）；任一变量未设置即以 `error` 结算、不发送 | 密钥不落配置文件；进指纹则换密钥就要重批 | 扩展 §5.2「变量展开」 |
+| R30 | `systemMessage` 对十二个事件全部生效 | 对照 Claude Code：十二事件的 System message output 均为 Yes | 扩展 §5.1「生效的输出」 |
+| R31 | 审阅记录（option 表 value）与审阅列表条目带 http headers | 审阅者必须看到全部「会改变行为」的内容 | 附加字段（§5.3） |
+| R32 | 头名须匹配 HTTP token、头值禁 CR / LF / NUL | 头注入形态应在解析期拒绝，而不是留给发送器运行期报错 | 新增校验（§5.2） |
+| R33 | 零键 `headers: {}` 归一为 null（与不写同指纹） | 同行为必须同指纹 | 细化 R25 |
+| R34 | 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / permissionDecisionReason / stopReason 与合并结果） | R6 只覆盖了 `additionalContext`；理由通道取 stderr 全长，而执行器缓冲是 1 MB——单个 hook 可以往一轮上下文塞 1 MB | 新增 |
+| R35 | 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始输出预览（无则空串）；提示类事件的 toast 由门面按 outcome 给中文说明 | core 不产出英文人读短语进 UI（主进程文案同为中文的既有口径） | 细化 R20 |
+| R36 | `systemMessage` 上限 500 字符（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`） | 它是 toast 的用户面通道，执行器 1 MB 缓冲不直达界面 | 新增 |
+| R37 | 命令进程 `exit` 后 stdio 一秒内未关（`HOOK_EXIT_GRACE_MS`）即强制结算并销毁三条流；**宽限窗跨过超时点时不把按时退出的 hook 记成 timeout**（R37′：`exit` 先于超时回调则豁免） | 脚本里 `setsid` 起的后台进程脱离进程组、继承 stdio，组杀杀不到它，`close` 永不到来——阻塞事件永久卡住主流程（实测 6 秒后仍未结算）；修复轮 1 引入的 1 秒误判窗会让按时产出的 deny 被 fail-open 丢掉 | fail-open 不变量「hook 不得拖住主流程」的补全（§5.7） |
+| R38 | HTTP 执行器 `redirect: "error"`，不跟随重定向（按非阻断 `error` 结算） | 默认 follow 下已批准的 URL 可经 307 / 308 把载荷（含会话内容）与自定义头重发往未批准的主机——「批准的地址 ≠ 实际收方」 | 收紧 §5.7 |
+| R39 | HTTP 响应体 `getReader()` 流式读取，将超 256 KB 即取消（标记 `…[truncated at N bytes]`） | `response.text()` 整包入内存再截断，环回内足以传载数十 GB | 与命令执行器的流式 1 MB 守卫对称（§5.7） |
+| R40 | `runHooks` 的记录回调 `onResult` 抛错 / reject 一律吞掉 | 同步分支裸调一抛则后续结果不上报、合并不执行、`runHooks` reject，破坏「永不 reject」契约 | 新增 |
+| R41 | core 执行面自造的诊断文案统一中文（`缺少 ${type} 类执行器` / `…[输出超过 N MB，已截断]` / `环境变量未设置：…`） | 它们以 stderr 预览的身份进 toast 与回喂模型；给模型看的机器标记（`truncated N chars` / `_truncated`）不动 | 细化 R35 |
+| R42 | `ToolHooksPort` 的四个 hook 方法**逐次携带调用上下文** `ToolHookCallContext { signal?, subagent? }`（`toolHookContext(agent, abortSignal)` 构造）；端口每流一个、不绑定成员 | `AgentStreamOptions.subagent` 写入后零读点、`{...host.agent}` spread 带给成员的只是主对话端口对象本身——成员的工具事件带不上 `agent_id` / `agent_type`；按成员绑定端口免不了逐调用的中止信号 | 实现 §5.4「仅成员循环内的工具事件」 |
+| R43 | 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）都与流中止信号竞速；中止 = 无决议（Pre：工具不执行、终态「已中断」；PermissionRequest：不挂起、不发 Notification；Post：工具结果原样返回、不接尾注、不 stop）；已中止不再发 Notification | spec §5.7「『停止』不被 hook 拖住」；端口是接口，不认信号的实现不得拖住流（缺省超时 60 秒） | 实现 §5.7「中止」行 |
+| R44 | `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；「信号已中止」早退分支吞掉底层 promise 迟到的 reject（R44′） | 包装层与判定核都要竞速，留在 tool-gate 再导出会形成运行时环；迟到 reject 在流中止后本无消费者 | 内部结构（§6 模块落点） |
+| R45 | 无人值守 agent（`unattended`）一律不评估 hook，即使被误注入 | spec §5.6「无人值守强拒之后才评估」的字面成立；装配层本就不注入，这是纵深防御 | 实现 §5.6 |
+| R46 | PostToolUse / PostToolUseFailure 载荷的 `tool_input` 取**实际执行的输入**（`updatedInput` 改写后） | Post hook 要核对的正是真正执行的参数；各 hook 在 PreToolUse 里看到的仍是原始输入（§5.6） | 明确 §5.1 |
+| R47 | 判定链包装层顺手修：`abortTurn` 抛错不吃掉已算出的结果；Post 路径先出带尾注的终态结果再请求中止；PermissionRequest 无理由拒绝回喂「该操作被 hook 拒绝」（不归因用户）；卡片预览先截工具输出再接尾注（回喂模型的文本完整） | Task 6 审阅 Minor：工具已执行的结果不该被中止请求的异常吃掉；「用户拒绝了此操作」把 hook 的拒绝说成用户的决定 | 细化 §5.8 结果尾注 |
+| R48 | 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（`decision: "allowed"`，detail 带事件名 / 工具名 / 理由）；`hooks.denied` 的 detail 同样带工具名 | hook 批准代替的是用户在审批点的决议，含危险分级 / 批量删除这类硬线审批；用户决议经 `onApprovalResolved` 审计桥留痕，而该桥对 hook 决议有意跳过——不留痕则「hook 静默放行了高危命令」在安全审计日志里不可见 | 扩展 §5.9 审计事件 |
+| R49 | 通用选项通道 `option:create` / `option:update` / `option:delete` 拒绝保留类型 `hookApproval`（`option-store.ts` 单源常量 `HOOK_APPROVAL_TYPE` 与保留类型集） | 全局约束「批准 / 拒绝只经 `hooks:approve` / `hooks:reject`」的字面：通用通道可写任意 type，伪造的审阅行绕过 `hooks.approved` 审计与工作空间归属校验 | 收紧 §5.3 审阅入口 |
+| R50 | hook 审阅记录按数据根共享、不按应用用户隔离（维持 `type="hookApproval"` + `name=指纹`） | 用户级配置文件本就是数据根口径（同机所有应用用户共用一份）；hook 以 OS 账户身份运行——安全边界是 OS 账户；按用户隔离要把 userId 穿透整个 emit 管线（端口与回合级事件只有 sessionId） | 已知行为，明示 §5.3 |
+| R51 | 观测面（toast / 审计 / 解析告警 / 待审阅广播）失败只丢观测、不丢已形成的决议；`guard` 的兜底分支自保护（`warnOnce` 吞 logger 异常、`approvalPending` 加 `.catch`）；工作空间归属校验进生产装配缺省（复用 `ownedWorkspaceId`，不属于该用户按 `HOOK_WORKSPACE_UNBOUND` 拒绝），`decide` 命中已知定义也先校验 | `surface` 在 `guard` 的 task 内抛错会让已给出的 deny 退成 none——fail-open 的对象是引擎故障，不是已形成的拦截；`Log.warn` 一抛端口即 reject；归属校验缺省不校验 = 跨用户读 hook 配置 + 向他人工作空间写骨架与 `.gitignore` | 精确化 §5.6 fail-open；收紧 §5.10 |
+| R52 | `HookService` 构造入参 = 生产依赖的覆盖项（`Partial<HookServiceDeps>`，未给出的取 `productionDeps()`） | 归属校验等安全缺省不可经「不传」绕过——必填只是把负担转嫁给装配点，还会逼出一份重复实现；装配只需 `{ auditSink }` | 内部结构（§6） |
+| R53 | 未选工作空间（零口径）的审阅动作只认作用域为 `user` 的已知定义，其余视同不存在（`HOOK_NOT_FOUND`，不泄漏其存在） | `known` 收录了本进程内任意工作空间的运行时定义——零口径批准不该能批到别的工作空间的 hook | 收紧 §5.3 / §5.10（R55 取代其 `known` 路径） |
+| R54 | `surface` 逐观测点包裹（每条 toast、每条审计各自兜底）；`openPath` 的 reject 包成 `HOOK_OPEN_FAILED:` | 整体包裹时 toast 抛错会连带跳过 `hooks.denied` / `hooks.permissionApproved` 审计——审计留痕与 toast 互不连带 | 精确化 R51 |
+| R55 | `decide` 不再走 `this.known` 捷径——恒按所选口径（用户 + 工作空间）回读配置定位定义（零口径 = 只读用户级文件） | 选中工作空间 B 时 `known` 命中可以批准另一工作空间 A 的运行时定义（归属校验只校验 B；指纹可由公开配置算出，不是秘密）；loader 有 mtime + size 缓存，回读成本可忽略，代码更简单 | 收紧 §5.3 审阅入口（落地时机：整分支终审后的修复波） |
+| R56 | Stop 续跑包装层的中止注册去留用显式 `continuing` 旗标判定，不按 `kind` 判定 | 计划的 `finally { if (kind !== "stopHook" \|\| aborted) release }` 在「续跑轮自身收敛」时 `kind` 已是 stopHook，会把本流的注册漏在表里（`isStreaming` 永真、后续 send 永远 `CONCURRENT_REQUEST`） | R12 的精确化（R59 重构后旗标语义落在 `evaluateStop`） |
+| R57 | Stop 续跑轮沿用请求级上下文（宿主 `systemContext` + UserPromptSubmit 的 `additionalContext`），不清空 | 续跑仍是同一个用户回合（R4）；`systemContext` 是宿主语境（生产里唯一来源是图 AI 面板的「编排指令 + 最新图快照」），对照 Claude Code 该语境随 user 消息留在历史里 | 明确 §5.1 |
+| R58 | 实现者对 Task 8 简报测试的三处订正成立（源码守护正则容忍 prettier 多行链、`not.toMatch` 改 statement 级锚定、编排器替身补全局 `beforeEach` 重置） | 计划逐字测试与 prettier 实际排版不一致 | — |
+| R59 | Stop 评估移进编排器收尾序列：**正常完成且未被中止的回合在推 `finish` 之前**回调 `evaluateStop`（错误轮 / 中止轮 / 压缩轮不调）；评估窗口内重注册中止控制器，槽位已被并发流接管则放弃评估；不续跑或已中止即释放（只释放本流注册的那个） | 评估在 `finish` 之后 = 零 hook 配置的用户每回合 `finish` 后也有跨真实 I/O 的窗口（`status.streaming` 仍真、新 send 得 `CONCURRENT_REQUEST`）；配置了 Stop hook 时评估期间界面已无停止按钮（「停止可中断评估」只在主进程成立）；`onStreamEnd` 到重注册之间会无条件覆盖并发流 | 实现 §5.1「主理人回合正常完成」；R11 不变（续跑轮之间各发一次 `finish`）。**R59′**：包装层早退一律 `releaseAbort`（身份守卫）——续跑意图登记后注册留给续跑轮，而编排器推 `finish` 之后还有回合留痕的真实 I/O 才回到包装层，这一窗口内被「停止」不释放即永久泄漏；评估结束到下一轮起跑之间被停止不空跑续跑轮；回合终态落定之后才落下的「停止」不改写回合状态（仍记 `completed`） |
+| R60 | 回合级事件（SessionStart / UserPromptSubmit / PreCompact）的门面入参带 `signal` 并透传 `runHooks`；`emit` 对已中止的信号直接返回空决议（不读配置、不起进程）；SessionStart 评估被收割 = 视同未触发（不记已 start、不写常驻上下文、压缩补发标记复原），下一回合重评估 | spec §5.7「回合 abortSignal 触发即收割」的回合级半边；否则首回合被停止的会话整个生命周期拿不到 SessionStart 的 `additionalContext`，且不发 SessionEnd | 实现 §5.7「中止」行 |
+| R61 | UserPromptSubmit 评估在 `send()` 里：会话可发送性校验之后、自动压缩与模型切换之前（拦截 = 不压缩、不切模型、不落库）；评估期间被「停止」= 不压缩、用户消息照常落库、回合立即收尾（与压缩轮内被停止的既有路径同形） | 被拦截的提示不该先切会话模型、先起一轮压缩 LLM 调用与 PreCompact hook；不属本人 / 已归档的会话不评估；早退分支会让已发出的消息凭空消失，渲染层流态也没有终态 chunk 收场 | 细化 §5.1 UserPromptSubmit 时序 |
+| R62 | 删除面三处（工作空间删除 / 单会话删除 / 删项目级联）统一为逐会话清理链（SessionEnd 先结算、记录文件随后删，各会话互不等待）；门面记住会话工作目录，SessionEnd 在会话行已删后仍按会话原目录评估 | 批删时记录文件不必等最慢的 SessionEnd hook；`session_deleted` 回落数据根意味着工作空间级 SessionEnd 永不触发 | 补全 §5.1 SessionEnd 触发面。**R62′**：目录记忆**只对 `SessionEnd` 回落**，且只记库内真正返回过的目录（工具面显式传入的不写回）——记忆对其余事件生效会让解绑目录后的回合级 hook 仍按旧目录执行，而工具面 / 设置页已回落数据根（用户在设置页看不到仍在触发的 hook） |
+| R60 补 | SessionStart 评估在途时会话被删除 = 视同收割（不记已 start、不补发 SessionEnd）；删除面对全部被删会话清会话态；入口处五处无守卫的 `aborts.delete` 改身份守卫释放、`compactRound` 重注册加守卫（既有面的同类缺陷） | R60 把「记已 start」移到评估之后，删除若落在评估在途期间会复活已删会话；入口处的无条件删除会在回合异常后的 I/O 窗口里删掉并发流的注册 | 内部结构（§6）；不改外部行为 |
+| R63 | Task 8 同文件小项：`abortTurnByHook` 先中止后通知；门面 `systemMessage` 的广播包 `observe`；hook 口径的工作目录经 `normalizeWorkspacePath` 单源规范化；上下文拼接抽 `joinContextParts`；接线守护加强 | `continue:false` 不因 toast 失败被吞；指纹含 cwd——设置页 / 回合级事件 / 工具事件三处必须同形 | 细化 §5.2 指纹 / §5.7 |
+| R64 | 主进程的四种 `hooks.*` 审计事件（`hooks.approved` / `hooks.rejected` / `hooks.denied` / `hooks.permissionApproved`）在 `security.json` 两语都有词条，并有源码守护（扫门面里 `eventType: "hooks.<name>"` 字面量 ↔ `security:audit.events.hooks_<name>`） | R48 的立意是「hook 静默放行高危命令必须在审计日志里可见」——留了痕但审计中心显示裸事件名等于不可读；主进程审计事件与词表之间原先没有任何钉子 | 扩展 §5.9 审计事件 |
+| R65 | `hooks:pending` / `hooks:systemMessage` 只发主窗（门面的 `broadcast` 改主窗定向：`getAllWindows()` 首个 + 已销毁守卫） | 设置弹窗只挂在主窗侧边栏；文件窗与主窗共用同一份 bundle 和入口，收到事件只会重复弹提示，「去审阅」写进文件窗自己的 store 而无人渲染 | 内部实现（§6）；§5.3 待审阅提示 |
+| R66 | Task 9 审阅 Minor 择要：审阅条目以实际执行的命令 / URL 为主、不可信的 `description` 为辅；`reload` 过期响应守卫、开关首载完成前不渲染、批准 / 拒绝按指纹记在途；`hooks:pending` 固定 toast id、计数校验 `Number.isFinite`；文件窗「重新注入」的失败提示用 `mapIpcError`；`hooks:systemMessage` 的 toast 截断到 300 字符；接线守护与契约类型的编译期绑定（witness 清单）；渲染层 `HookOutcome` 改名 `HookRunOutcome` | 审批页是这道功能的安全边界——`description` 来自可能克隆来的配置、不进指纹，当标题会误导审阅者；其余是小而确定的加固 | 细化 §5.3 审阅列表 / §5.10 |
+| R67 | SessionEnd 的目录记忆只对 `session_deleted` 回落（`app_quit` 回查落空回落数据根）；`onTurnStart` 在 finally 里消费「评估期间被删」标记 | 回查落空 ≠ 已删——解绑目录后退出应用会按已解绑目录多跑一次观测性 hook；标记在求值抛错的异常路径上残留为死重 | 精确化 R62′（§5.1 SessionEnd 行） |
+| R68 | 「打开配置」对工作空间作用域拒绝符号链接目录（`.tianshu` 本身）与非常规文件（配置文件 / `.gitignore`），先验后写、`.gitignore` 改追加写；用户级作用域不设此限 | 仓库可提交符号链接（macOS / Linux 检出即真链接）：`shell.openPath` 会启动链接指向的 `.app`，`.gitignore` 的读-改-写可让 `~/.gitconfig` 这类目标多出一行而整份失效——这条链在用户批准任何 hook 之前就成立；数据根下的符号链接是用户自己的安排 | 收紧 §5.10「打开配置」（§5.3 威胁模型） |
+| R69 | 将评估 Stop 的轮次，中止注册从回合收尾保留到评估结束（`onStreamEnd` 只在「不评估 Stop」或「信号已中止」时释放）；`evaluateStop` 的接管判定改为身份比较 | 编排器从删注册到重注册之间有一次真实 I/O，空窗里落下的「停止」落空，评估照跑还可能续跑 | 精确化 R59 / R12（§5.7「停止不被 hook 拖住」） |
+| R70 | 进模型上下文的 hook 标签（上下文贡献 / 理由 / 阻断尾注）取自进指纹的命令 / URL；`description` 不进模型上下文——只进设置页（全文展示）与 toast 标签（标签压单行截 60 字符） | `description` 不进指纹、模型可直写配置——是唯一不经审阅就能进入模型上下文的自由文本（SessionStart 的还会每轮回喂）；截断只是缩小旁路 | 修订 R24 的适用面（§5.2 `description`） |
+| R71 | 用户主动重启（设置「重启应用」/ 改数据根 / 备份恢复后重启）先结算 SessionEnd 再退出——两处入口经共用助手 `relaunchAppAfterSessionEnd`，hook 门面动态引入 | R16 的代价判断偏保守：两处入口只是 `app.relaunch + app.exit` 薄封装；SessionEnd 最常见的用途是归档，重启恰恰是最该归档的时刻 | 修订 R16（§5.1 SessionEnd 触发点） |
+| R72 | 无人值守纵深防御补全：PermissionRequest / Notification 两处同样以 `agent.hooks && !agent.unattended` 判定 | R45 的字面是「即使被误注入也不评估」，入口预判只挡住了 PreToolUse / PostToolUse | 精确化 R45（§5.6） |
+
+**非裁定的实现口径**
+
+- 合并决议的错误文本取「原始输出预览」（stderr / 响应体优先，无则取运行记录预览）——与执行器的预览优先语义一致。
+- `${TIANSHU_PROJECT_DIR}` 的命令展开是文本替换、不替作者加引号（与 Claude Code 同语义）；路径含空格时写成 `"${TIANSHU_PROJECT_DIR}"/x.sh`（设置页提示给出该写法），环境变量同时导出给子进程。
+- header 值的变量展开只认花括号形 `${VAR}`；`$TOKEN` 不展开也不报错（文档 / 提示里写明）。
+- `HookDecision` 的三个数组字段（`context` / `systemMessages` / `errors`）为 readonly；共享的空决议与失败结果深冻结。
+- 改写后的输入不经 zod 校验直接进工具的 `execute`：hook 是用户显式批准过的本机代码，工具自身的校验失败落 error 臂回喂模型。
+- `PreToolUse: allow` 比工作空间工具记忆略宽（`read` / `ls` 命中文件黑名单时 hook `allow` 可免审）：文件门 block 属询问级，spec §5.6「只跳过询问级审批」成立。
+- 渲染层的 hook 契约类型按先例内联（不跨层 import core / electron），`HookListItem.event` 与 `HookRunRecord` 的 `event` / `decision` / `hookType` 放宽为 `string`；与主进程类型的编译期绑定断言为：`HookListItem` 主进程 → 渲染层全量 + 反向 `Omit<"event">`，`HooksListView` / `HookConfigFile` / `HookRunRecord` 主进程 → 渲染层单向。
+- hook 事件只发主窗的取窗方式与被控面 `ui:*` 相同（`getAllWindows()` 首个）：macOS 下主窗关闭而文件窗存活时，首个窗口是文件窗。
+- `runHooks` 入口的载荷序列化包进「永不 reject」（不可序列化 = 空决议，执行器零调用）。
+- 「内容已变化」的对照（`previousApproval`）限定同作用域、同位置、同目录——用户级与工作空间级的同位置 hook 互不当作「先前批准的版本」。
+- PostToolUse 阻断理由的回喂尾注标签是事件名 `PostToolUse`（不带 description，也不为此扩 `HookDecision` 类型）。
+- `hooks_denied` 审计的摘要由主进程写成「事件 工具名：理由」（词条只插值 `summary`——提示类事件没有工具名）；hook 未给理由时摘要是「hook 未提供理由」。
+- 待审阅计数在设置页载入（`list()`）时按当前口径回落——已从配置里删掉的 hook 不再计入，别的口径的待审阅项不动。
+- 退出流程结束后 `quitting` 复位：退出若被别的 `before-quit` 监听器取消，下一次退出仍结算 SessionEnd。
+- 用户主动重启的共用助手 `electron/commons/app-relaunch.ts` 以**动态 import** 引入门面（与 `settings:set` 的失效钩子同款）——它是 `commons/` 下第一个引用 `domains/` 的文件，仓内目前没有这类分层守护。
+- 从回合收尾到 Stop 评估结束，同会话的 `send` / `regenerate` / `compact` 一律得到并发请求提示、`status().streaming` 为 `true`；错误终态轮的注册同样保留到回合留痕 I/O 之后才释放（R69 的附带效果；`finish` 在评估之后才发出，与「finish 一到会话即可发送」一致；渲染层本地落非流态不受影响）。
+
+**已知行为与挂账**
+
+- 零 hook 配置下每个主理人回合多一次 `lastAssistantId` 查询与 Stop 评估的毫秒级开销（生产路径恒装配、`hooksEnabled` 缺省开）。
+- `permissionMode` 在回合装配时快照；resume 路径的续跑计数重新起算；第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形：上限提示只在 hook 仍要求续跑时出现）。
+- Stop hook 评估期间界面没有「正在运行 Stop hook」的提示（界面仍是流式态、停止按钮可用）。
+- 批量删除会话时 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）。
+- 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级的照常触发；工作空间级 hook 进程因 cwd 不存在而以 error 结算，fail-open）。
+- Stop 续跑轮之间（上一轮 `finish` 到续跑轮首个内容块之间）界面短暂处于非流态，此时发送 / 重新生成得到「并发请求」提示。
+- UserPromptSubmit 评估期间被「停止」时，用户消息留在历史里而没有回复（可「重新生成」续上）。
+- 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框，**新建任务页的入口除外**（该页在发送前已创建会话、发完即跳转，输入不回填——补它需要会话级草稿注入面，留作后续小特性）。
+- hook 事件只发主窗：文件窗会话的 hook 提示（续跑上限、`continue: false` 的说明、非阻断错误）出现在主窗。
+- **批 3 注意**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机。远程主机的早期失败不经 invoke 拒绝，而是由主机路由层合成 `error` chunk 送进同一个消费端——服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截，唯一的 toast 会被抑制且没有 reject 链回填草稿（静默失败）。批 3 须让拦截走会拒绝的路径，或把抑制限定在本机 reject 链；远程主机态下「去审阅」落到的 Hook 页只提示本地可用，也一并收口。
+- 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。
+- SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。
+- http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。
+- `HookOutcome.denied` 自批 2 起不再产出（批 1 预埋值；deny 走 `decision` + `outcome: blocked | success`，服务端同构时勿产）。
+- 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-39 (23)）。
+- 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。
+- 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。
+
 ## §6 模块落点
 
 ```
@@ -459,6 +587,7 @@ packages/tianshu-core/src/
 
 apps/tianshu-desktop/electron/
   commons/paths.ts                              transcriptsDir()
+  commons/app-relaunch.ts                       用户主动重启助手：先结算 SessionEnd 再退出（R71）
   domains/ai/chat/session-transcript.ts         桌面适配：投影器单例（开关 / cwd / 版本）+ 导入落库 + 导出
   domains/ai/chat/session-transcript-ipc.ts     session:transcript* 通道（对话框）
   domains/ai/hooks/hook-config-loader.ts        作用域文件读取与缓存

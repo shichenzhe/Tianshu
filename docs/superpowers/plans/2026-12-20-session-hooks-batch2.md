@@ -8247,3 +8247,179 @@ cd "$W/apps/tianshu-server" && rtk proxy npm test > /tmp/tr-batch2/t10-server.lo
 3. **裁定总表回写**：执行期新增或修订的裁定汇总为 spec §5.12「批 2 实现裁定（2026-12-20）」（计划头「裁定一览」R1–R23 + 台账里执行期的 `Ruling:`），并把台账残留项追加进复杂度台账 P3-39。
 4. **计划「执行记录」**：提交清单、终验矩阵实测、计划代码与实际落地的订正、整分支终审与修复波、残留入账（照批 1 计划同名节的格式）。
 5. 按 `superpowers:finishing-a-development-branch`：本地 main `--ff-only` 合回（不推送）→ 主树验证（重建 protocol / core dist；根 lint 用 `--ignore-pattern '.claude/worktrees/**'`；桌面 vitest + typecheck；packages；server jest）→ 清理 worktree 与分支。
+
+---
+
+## 执行记录（2026-12-20）
+
+分支 `feat/session-hooks-batch2`（worktree `.claude/worktrees/session-jsonl-hooks`），基线 main `c2f7375c`；SDD 流程——每任务实现 + 两段审阅（spec 合规 / 任务质量）+ 修复轮 + 范围复审，T1–T10 完成后整分支终审（opus）→ 唯一一次修复波（A 组 8 条 + F 组 11 条 + 文档回写，10 个提交）→ 唯一一次范围化复审（opus）。**本节是计划与实际落地的差异账**：上文各任务里的逐字代码以本节订正为准；设计口径以 spec 为准（spec 已同步订正，裁定总表见 spec §5.12——计划级 R1–R23 + 执行期 R24–R72）。
+
+### 提交
+
+| 环节 | 提交 |
+|---|---|
+| 本计划 | `40f7afdd` |
+| T1 批 1 残留清偿 | `49ab6bc8`（`mapIpcError` 剥 invoke 包装前缀）、`523a206d`（冲刷竞态 + 注释订正）、`79193b7a`（`origin` 规则 1）、`33ba42de`（根 eslint 忽略嵌套 worktree） |
+| T2 core 事件登记表与配置解析 | `524dc265`、`bc463db7`、`302d55fd`（修复轮 1）、`eadc645f`（修复轮 2） |
+| T3 core 输出解析与决议合并 | `b6d3914d`、`57544168`、`0e22038c`（审阅顺手修两轮） |
+| T4 core 执行器、runHooks 与子路径出口 | `623d33f5`、`ce1cb73e`（修复轮 1）、`1a0dabf6`（修复轮 2） |
+| T5 桌面 hook 基础设施 | `6e232858` |
+| T6 工具判定链接线 | `e19f43ae`、`173793d6`（修复轮 1） |
+| T7 桌面门面、IPC 与宿主接线 | `ca6e9202`、`44208108`（修复轮 1）、`4b765733`（顺手修 2） |
+| T8 聊天链路接线 | `236022b8`、`45ed5497`（修复轮 1）、`5448ea03`（修复轮 2） |
+| T9 渲染层 | `5e0c930a`、`b4fc8796`（修复轮 1） |
+| T10 文档同步与终验 | `ad1f4528`、`8871ddf2`（审阅订正） |
+| 计划回写（裁定与执行期订正注记） | `3a62a9fc`、`6928df33`、`5ecdfa2e`、`04a626c0`、`56671c3b`、`1f727ce5`、`231255ee`、`2fe12313`、`c13cd60f`、`f8be3a29`、`d2e0c6f9`、`588041a2` |
+| 终审修复波 | `1f5bc51b`（R55）、`71d51d5c`（R68）、`58cd076c`（R69）、`3220f432`（R70）、`84f8f0f1`（R72）、`e709b357`（R67）、`d12f966b`（R71）、`e3b35ef3`（审计摘要 / 待审阅计数 / 卡片预览 / 文案）、`4c40fc41`（测试加固）、`f4af6603`（文档回写） |
+| 执行记录与 spec §5.12 | 本提交 |
+
+### 终验矩阵（代码终态 `f4af6603`，控制器在含文档回写的终态树上独立复跑）
+
+| 步骤 | 实测 |
+|---|---|
+| 共享包重建（protocol + core） | exit 0 |
+| packages（`vitest.packages.config.ts`） | exit 0；57 文件 1021 passed |
+| 桌面 vitest 全量 | exit 0；636 文件 7403 passed / 0 skipped |
+| 桌面 typecheck（三段） | exit 0 |
+| lint（根 + 桌面两段） | exit 0 |
+| `check:drift` | exit 0；57 对，告警 0 / 错误 0 / 永久 13 |
+| 服务端 `nest build` + bundle | exit 0 |
+| 服务端 jest | exit 0；151 套件 1636 passed |
+| `npm run test:e2e:server` | 见下「端到端」 |
+| `npm run test:e2e:uitest` | 本机当前环境跑不绿（见下） |
+| E2E 模块图静态核查（T10 Step 2） | exit 0；闭包 79 文件，五个既有 core 子路径均已登记 |
+
+**计数说明**：T10 时点 packages 1015 / 桌面 7368 → 修复波分别 +6 / +35（新增用例的逐文件对账：`hook-service` +12、`hook-config-files` +10、`chat-hooks-integration` +4、`app-relaunch` +3、`tool-gate-hooks` +2 等）。
+
+**`npm run test:e2e:uitest`**：与批 1 同一环境问题——脚本自重执行固定带 `--experimental-transform-types`，node 26 已移除该 flag。裁定不作为本批门禁；以「E2E 模块图静态核查」代偿（T10 Step 2 的脚本：从 `e2e-uitest-smoke.ts` 出发跟随静态与动态 import，核对闭包是否触及 hook 接线文件、是否引入未登记的 `@tianshu/core/*` 子路径）。
+
+### 端到端
+
+**`npm run test:e2e:server`**：环境配方同批 1（`UITEST_BROWSER_PATH` 指向已缓存的 Chrome for Testing + `E2E_MODEL_*` 指向本地 OpenAI 兼容桩模型）。修复波后的终态树（`f4af6603`）复跑：**exit 0；63/63 断言组通过**（直连 + 中继两条链路，约 55 秒；桩模型收到 3 次请求）。服务端本批不接 hook，冒烟模块图只 import `@tianshu/protocol`——验证的是共享包改动零回归。
+
+### spec §11 的 HK 条目核验
+
+| 验收条目 | 证据（用例 → 文件） |
+|---|---|
+| 未批准的 hook 在任何事件上都不执行；批准后按配置触发；改命令后重新待审阅 | 「未批准的 hook 不执行：登记待审阅并广播 hooks:pending；每个指纹只提示一次」「批准后执行并写审计 hooks.approved；拒绝后静默跳过…」「list：按作用域序给出定义与审阅态；内容变化后的待审阅项对照旧批准」→ `tests/ai/hooks/hook-service.test.ts`；审阅入口唯一性 → `tests/app-settings/option-repo-reserved.test.ts` |
+| `PreToolUse: deny` 的工具块为 denied 且理由回喂模型；`allow` 不越过黑名单 / 危险分级 / 批量删除；`ask` 在 full 档仍审批 | 「deny：工具不执行、denied 终态与埋点、回喂文案 = hook 理由；不评估 Post」「allow 不越黑名单 / 危险分级 / 批量删除阈值」「ask 强制审批：full 档亦审」「allow + full 档 + HIGH 命令：危险确认照挂」→ `tests/ai/tool-gate-hooks.test.ts` |
+| `UserPromptSubmit: block` 不落库、发 `HOOK_PROMPT_BLOCKED`、草稿回填 | 「block：不落库、发 HOOK_PROMPT_BLOCKED 错误 chunk、以业务码拒绝、并发注册清理」「评估在自动压缩与模型切换之前（R61：被 block 时零副作用）」→ `tests/ai/chat-hooks.test.ts`；拦截主链「只提示一次 + 草稿回填」→ `tests/ai/hooks-events.test.ts`（`main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住`）与错误码词表守护 `tests/ai/chat-error-codes.test.ts` |
+| `Stop: block` 续跑且不超过 8 轮；`SessionStart` 的 context 在后续每轮可见 | 「上限：每回合最多续跑 8 次，第 9 次评估照跑但以 systemMessage 告知、注册表干净」「续跑一轮后收敛：stopHook 轮以合成 user 轮交付指令、常驻上下文照带…」→ `tests/ai/chat-hooks.test.ts`；真编排器下的注册不泄漏 → `tests/ai/chat-hooks-integration.test.ts` |
+| hook 超时 / 非零退出 / 非法 JSON / 引擎异常均不阻断主流程 | core：`packages/tianshu-core/src/hooks/{output,runner,command-executor,http-executor}.test.ts`；门面：「无 hook 配置：判定为空、零执行；loader 抛错 fail-open」「审计 sink 抛错不丢决议」「广播 / 审计抛错不丢决议」「logger 抛错时端口仍不 reject」→ `tests/ai/hooks/hook-service.test.ts`；判定链「abortTurn 抛错不吃掉已算出的结果」→ `tests/ai/tool-gate-hooks.test.ts` |
+| 无 hook 配置时，聊天链路行为与改动前等价（既有套件全绿） | 既有测试文件只有 10 个被改动：6 个只追加新用例（或为追加而抽出共用入参 / 扩一行 import）——`chat-stream-transcript`、`settings.service`、`settings-dialog`、`ipc-channels`、`project-repo`、core `request-context`；4 个的删改都与 hook 接线无关——批 1 残留清偿的测试重构（`session-transcript` 抽出入参助手、`sync-plan` 子例改写）、重启入口异步化（`backup-ipc`，R71）、清扫日志断言落定等待（server `session-transcript.spec`）。没有为了让接线通过而改动的既有断言 |
+| 终验矩阵全绿；drift 无新 ALERT；README 中英、CLAUDE.md、glossary、specs README 同步 | 上表；`check:drift` 57 对告警 0；T10 两个提交 + 修复波文档回写 + 本提交 |
+
+### 计划代码与实际落地的订正
+
+**core**
+
+- T2：指纹键末尾追加 HTTP headers 规范形（R25；零键 `headers: {}` 归 null，R33）；缺省超时取事件登记表——`SessionEnd` 5 秒、其余 60 秒（R26）；matcher 解析期 trim、`*` / 空串归缺省，指纹取 trim 后的作者原文、不做大小写折叠（R27；R27′ 推翻初版「小写化」——`\d` / `\D` 这类互补正则类转义会被并成同一指纹而匹配面相反）；`description` 组级 / 条目级都接受、条目级优先、不进指纹（R24）；组级 `hooks: []` 降为警告并跳过该组（R28）；头名须为 HTTP token 且不重名、头值禁 CR / LF / NUL（R32）；header 值里的 `${VAR}` 在发送时取自 hook 子进程环境、不进指纹（R29）。
+- T3：回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（R34）；错误条目带 `outcome`、`text` 只放原始输出预览，提示文案由门面按 outcome 给（R35）；`systemMessage` 上限 500 字符（R36）；`systemMessage` 对十二事件全部生效（R30）。
+- T4：命令进程 `exit` 后 stdio 一秒宽限未关即强制结算，宽限窗跨过超时点不把按时退出的 hook 记成 timeout（R37、R37′）；HTTP `redirect: "error"` 不跟随重定向（R38）；响应体流式读取、将超 256 KB 即取消（R39）；`runHooks` 的 `onResult` 抛错 / reject 一律吞掉（R40），载荷不可序列化 = 空决议；core 自造诊断文案统一中文（R41）。
+- 修复波：`hookModelLabel`——进模型上下文的标签取进指纹的展开后 target；`hookLabel`（人读）的 description 分支同样截 60 字符（R70）。
+
+**桌面主进程**
+
+- T1：`mapIpcError` 先剥 Electron invoke 的包装前缀（批 1 残留）。
+- T5：`buildChildEnv` 抽出供命令工具与 hook 执行器共用；loader 把读失败归一为 `readFailed`。
+- T6：`ToolHooksPort` 的四个方法逐次携带调用上下文 `{ signal, subagent }`，端口每流一个、不绑定成员（R42）；三处 hook 等待与流中止信号竞速（R43）；`raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 移入 `agent/abort-race.ts`（R44、R44′）；无人值守一律不评估（R45；R72 补全 PermissionRequest / Notification 两处）；Post 载荷的 `tool_input` 取实际执行的输入（R46）；包装层顺手修——`abortTurn` 抛错不吃掉结果、Post 先出结果再请求中止、无理由拒绝不归因用户、卡片预览先截工具输出（R47），尾注过长时给工具输出保底一半（修复波）。
+- T7：门面构造入参 = 生产依赖的覆盖项（R52）；观测面失败只丢观测不丢决议、`guard` 自保护、归属校验进生产缺省（R51、R54）；通用 `option:*` 通道拒写 `hookApproval` 类型（R49）；审阅记录按数据根共享、不按应用用户隔离（R50）；零口径只认用户级定义（R53）；`decide` 恒回读配置定位定义、进程内已知定义表删除（R55）；「打开配置」对工作空间作用域拒绝符号链接目录与非常规文件（R68）；退出流程结束后 `quitting` 复位、待审阅计数在设置页载入时回落、无理由 deny / approve 的审计摘要兜底（修复波）。
+- T8：`send()` 的顺序 = 可发送性校验 → UserPromptSubmit 评估 → 自动压缩与模型切换 → 回合（R61）；回合级事件带中止信号、SessionStart 被收割视同未触发（R60、R60 补）；Stop 评估由编排器在推 `finish` 之前回调，续跑轮沿用请求级上下文、不沿用中断恢复参数（R59、R59′、R57；包装层的去留用 `continuing` 旗标，R56）；将评估 Stop 的轮次，中止注册保留到评估结束、接管判定为身份比较（R69）；删除面三处统一为逐会话清理链，门面记住会话目录且只对会话被删除触发的 SessionEnd 回落（R62、R62′、R67）；入口处的中止注册一律身份守卫释放（R60 补）；用户主动重启先结算 SessionEnd（R71，修订 R16）。
+
+**渲染层与 i18n**
+
+- T9：审计词条 `hooks.permissionApproved` 与源码守护（R64）；`hooks:pending` / `hooks:systemMessage` 只发主窗（R65）；审阅条目以实际命令 / URL 为主、`description` 为辅，`reload` 过期响应守卫、首载完成前不渲染、批准 / 拒绝按指纹记在途、固定 toast id、`hooks:systemMessage` 截 300 字符、文件窗「重新注入」用 `mapIpcError`、渲染层契约类型与主进程的编译期绑定（R66）；`headersInvalid` 文案覆盖四种成因并带 `{{detail}}`（修复波）。
+
+**T10**：文档 6 个文件（`CLAUDE.md`、README 中英、glossary、specs README、复杂度台账）+ spec 回写 48 行 / 49 条 + 审阅订正 18 处；另携 server `openapi.json` 一行陈旧 summary 的重导出（既有生成物，T10 终验的新鲜度闸暴露）。
+
+### 整分支终审与修复波
+
+终审（opus，`c2f7375c..8871ddf2`，40 提交 / 96 文件）：With fixes——Critical 0 / Important 3 / Minor 12。Important：I-1 `openConfig` 对仓库可控路径跟随符号链接（`shell.openPath` 可启动链接指向的 `.app`、`.gitignore` 整文件回写可破坏任意用户文件——不需要任何 hook 被批准）；I-2 Stop 评估窗口有一段无中止注册的空窗（回合收尾先删注册、真实 I/O 后才重注册，落在其中的「停止」落空）；I-3 不进指纹的 `description` 以标签进模型上下文且不截断。此前挂账的 44 条经逐条裁定，只有 M3-E（= I-3）必须修。
+
+修复波（opus，10 个提交）：A 组 8 条（R55、SessionEnd 目录记忆收窄、在途标记清理、卡片预览保底、审计摘要兜底、server 偶发 flaky 加固、集成测试隔离）+ F 组 11 条（终审 I-1 / I-2 / I-3 与八条 Minor 的择要）+ 文档回写；新增裁定 R67–R72。实现者 6 处偏离均成立：`evaluateStop` 的接管判定在槽位为空时照常评估（处方的 `!== abort` 会让直接调 `streamAndPersist` 的既有用例被跳过）；`let deleted: boolean;` 无初值声明（初值触发 `no-useless-assignment`）；审计段与待审阅回落各抽成一个私有方法；`headersInvalid` 用空格而非冒号分隔 `{{detail}}`（一种成因不带 detail）；另有两处文档的连带订正（spec §5.8 标签措辞、台账 (15) 口径）。
+
+范围化复审（opus，`8871ddf2..f4af6603`）：A1–A8、F-1–F-11 全部 ADDRESSED，代码侧无新的 Critical / Important；修复者的 6 处偏离全部成立；实跑十个相关 spec 全绿。未解决的只有文档（D 组）——修复简报的处方本身有洞：「http hook 不经代理 / 网络安全门」与实现相反（桌面主进程启动即装 undici 全局 dispatcher，http hook 随应用代理设置并经网络安全门判定，被策略拒绝以 `error` 结算）；`permission_mode` 恒 `default` 的事件漏了 `PreCompact`；「截 60 字符」只对 toast 标签成立；PostToolUse 阻断理由的标签说明缺一处。这些属控制器回写范围，随收官提交订正（与本节、spec §5.12 同一提交）——没有第二次修复波。
+
+### 残留（SDD「终审修复波后无第二次修复波」，全部入账）
+
+| # | 项 | 处置 |
+|---|---|---|
+| 1 | 终审挂账池其余 43 条（逐条裁定与理由见本节末「终审挂账池逐条裁定」）：Task 1 三条整洁项；Task 2 九条配置校验边角（command 条目带 headers 静默丢弃、事件级空数组无提示、头值校验只在变量展开之前等——方向都是 fail-open）；Task 3 / 4 / 5 的函数长度与测试形态；Task 6 的 hook `allow` 略宽于工具记忆、改写输入不经 zod（均已裁定）；Task 7 / 8 / 9 的观察项（`hook-service.ts` 偏大、`existsSync` 同步、macOS 主窗关闭时 hook 事件落文件窗等） | 留痕；择要候选：宽限窗用例改 fake timers（M4-C）、Hook 页首载失败渲染错误条（T9-②）、`recordHookEvent → 真实投影器` 组合用例批 3 前补（M7-H） |
+| 2 | `evaluateStop` 的接管判定现为「槽位里是别的流才放弃」（槽位为空照常评估）。处方的「不是本流即放弃」更保守，但既有用例「resume 轮续跑不沿用恢复参数」直接调 `streamAndPersist` 而不注册 | 该用例补注册后把判定收紧为 `!== abort` |
+| 2b | `tests/ai/chat-hooks.test.ts` 有与集成测试同款的跨用例持久实现残留（「上限」用例之后同 describe 的用例实际每次跑满 9 轮，只因不断言次数才全绿） | 后续独立小改：顶层 `beforeEach` 显式复位 |
+| 3 | 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级） | 优化方案（`stop()` 先判已批准的 Stop 定义为空即返回，需拆 emit 管线）记复杂度台账 P3-39 (23) |
+| 4 | 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 无编译期穷举绑定 | P3-39 (24)，批 3 前补进 witness |
+| 5 | SessionEnd / PreCompact / SubagentStart / SubagentStop 的 `permission_mode` 恒 `default`（调用方不传）；http hook 走主进程全局 `fetch`——随应用代理设置并经网络安全门判定，被策略拒绝以 `error` 结算（服务端是否有等价的网络门，批 3 定）；`HookOutcome.denied` 已不再产出；自动更新的 `quitAndInstall` 是否触发 `before-quit` 未验证 | spec 与 P3-39 (20)–(22) 已明示 |
+| 6 | `electron/commons/app-relaunch.ts` 动态引入 `domains/`（仓内首例 commons → domains 的引用，目前没有该类分层守护） | 备案；日后引入分层规则时给它豁免或挪位 |
+| 7 | 既有面：通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用 | 超出本批范围，收尾向用户明示 |
+| 8 | **批 3 陷阱**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机——远程主机的早期失败由主机路由层合成 `error` chunk 送进同一消费端；服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截会静默失败。远程主机态的 Hook 页只提示本地可用 | 批 3 计划须让拦截走会拒绝的路径（或把抑制限定在本机 reject 链），并收口远程主机态 |
+
+**已知行为（裁定不修，收尾向用户明示）**：
+
+- 零 hook 配置下每个主理人回合多一次 `lastAssistantId` 查询与 Stop 评估的毫秒级开销（生产路径恒装配、`hooksEnabled` 缺省开）。
+- `permissionMode` 在回合装配时快照；resume 路径的续跑计数重新起算；第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形：上限提示只在 hook 仍要求续跑时出现）。
+- Stop hook 评估期间界面没有「正在运行 Stop hook」的提示（界面仍是流式态、停止按钮可用）。
+- 批量删除会话时 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）。
+- 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级的照常触发；工作空间级 hook 进程因 cwd 不存在而以 error 结算，fail-open）。
+- Stop 续跑轮之间（上一轮 `finish` 到续跑轮首个内容块之间）界面短暂处于非流态，此时发送 / 重新生成得到「并发请求」提示。
+- UserPromptSubmit 评估期间被「停止」时，用户消息留在历史里而没有回复（可「重新生成」续上）。
+- 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框，**新建任务页的入口除外**（该页在发送前已创建会话、发完即跳转，输入不回填——补它需要会话级草稿注入面，留作后续小特性）。
+- hook 事件只发主窗：文件窗会话的 hook 提示（续跑上限、`continue: false` 的说明、非阻断错误）出现在主窗。
+- 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。
+- SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。
+- http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。
+- `HookOutcome.denied` 自批 2 起不再产出（批 1 预埋值；deny 走 `decision` + `outcome: blocked | success`，服务端同构时勿产）。
+- 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-39 (23)）。
+- 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。
+- 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。
+
+#### 终审挂账池逐条裁定（终审报告原表）
+
+| 条目 | 裁定 | 理由 |
+|---|---|---|
+| M1-1 重复 `import type` | 可挂账 | 纯整洁 |
+| M1-2 历史混入 prettier 修正 | 可挂账 | 不改写历史 |
+| M1-3 同值子例 | 可挂账 | 区分度略降，无错误结论 |
+| M2-A command 带 headers 静默丢弃 | 可挂账 | 不进指纹、不影响执行；顺手加一条 warning 即可 |
+| M2-B 事件级空数组无提示 | 可挂账 | 同上 |
+| M2-C `groupHooksMissing` 兼作两种语境 | 可挂账 | 现文案「缺少…或为空」两语境都读得通 |
+| M2-D `toDefinition` 54 行 | 可挂账 | 可读性 |
+| M2-E 头值校验只在展开前 | 可挂账 | 展开后含 CR/LF 时发送器必拒、按 error 结算（fail-open），不构成注入 |
+| M2-F 注释未提零键归 null | 可挂账 | 文档性 |
+| M2-G `\r`/`\n`/`\0` 单独用例 | 可挂账 | 校验实现正确，只是缺逐字符用例 |
+| M2-H 其余 C0 / DEL / 非 Latin-1 | 可挂账 | 发送器拒、error 结算 |
+| M2-I `Bash` / `bash` 各跑一次 | 可挂账 | 只会多批准、不会少批准（与 R27 同理） |
+| M3-A 函数长度 / 七处 includes | 可挂账 | 风格 |
+| M3-B 截断后多 22 字符 | 可挂账 | 标记本身 |
+| M3-C 枚举校验先于事件门控 | 可挂账 | 非法值按 `invalidOutput` 保守处理，方向安全 |
+| **M3-E description 分支不截断** | **必须修** | 即 Important I-3：不进指纹的文本进模型上下文且不限长，是审阅制的旁路；修法一行 |
+| M3-F 冻结测试未断言 push 抛错 | 可挂账 | `Object.isFrozen` 已足够说明 |
+| M4-A 执行面函数偏长 | 可挂账 | 已拆 `settleChild` / `createCollector` |
+| M4-B `$TOKEN` 不展开 | 可挂账 | 已文档化 |
+| M4-C 宽限窗 deny 用例依赖时序 | 可挂账 | 建议改 fake timers 免 CI 慢机假红 |
+| M5-A 空 cwd 抛错被归一成 readFailed | 可挂账 | 程序员错误被静默成读失败——建议 loader 只捕 fs 错误、让 `parseHookConfigFile` 的 throw 穿出 |
+| M5-B `isApprovalValue` 形状校验 | 可挂账 | 未校验的四个字段在审阅值上无读点 |
+| M5-C 同名多行后行覆盖 | 可挂账 | 写路径 upsert 保证唯一，脏数据才出现 |
+| M-4 `finishWithPostHooks` 死条件 | 可挂账 | 已裁定 |
+| M-8 hook allow 比记忆略宽 | 可挂账 | 已裁定（spec §5.6 成立） |
+| M-10 硬线审批本层不留审计 | 已落地 | `hooks.permissionApproved` |
+| M-11 改写输入不经 zod | 可挂账 | 已裁定（工具自身校验落 error 臂） |
+| M7-B `systemMessage` 广播抛错无用例 | 可挂账 | 现已有「决议带 systemMessage 且广播抛错」用例覆盖 |
+| M7-C 测试卫生 | 可挂账 | — |
+| M7-D 归属查询两次 | 随 A1 消失 | `known` 删除后只剩 `loadScopeFiles` 一次 |
+| M7-D `undefined` 依赖加固 | 可挂账 | 显式传 `undefined` 是测试误用 |
+| M7-D 通用通道写 `type="app"` 行 | 可挂账 | 既有面，收尾向用户明示 |
+| M7-E 每次 `existsSync` | 可挂账 | 主进程同步 fs 是既有模式；量级每事件一次 |
+| M7-F `hook-service.ts` 偏大 | 可挂账 | 台账已记；A1 删 `known` 后再短一截 |
+| M7-G `broadcast` 又一实现 | 可挂账 | 与 `ui:*` 同款，抽公共函数需动既有面 |
+| M7-H `recordHookEvent` → 真投影器未测 | 可挂账 | 建议批 3 前补一条真投影器组合用例 |
+| T8 `beforeEach` 只 `clearAllMocks` | 可挂账 | 默认实现跨用例存留但各自自洽 |
+| T8 Proxy 仓储兜底 | 可挂账 | 测试替身形态 |
+| T8 批删 SessionEnd 并发无上限 | 可挂账 | 已裁定（受众限于本进程 start 过的会话） |
+| T8 删项目先清目录 | 可挂账 | 已裁定（fail-open） |
+| T9-① 开关乐观值被旧响应拨回 | 可挂账 | 窗口 = 一次 `hooks:list`；失败即回滚 |
+| T9-② 首载失败按缺省渲染 | 可挂账 | 最坏显示「开」而真值「关」，点一下即写回真值；建议失败态渲染错误条 |
+| T9-③ 审计词表守护只扫单文件 | 可挂账 | 四事件目前都在单文件且是字面量 |
+| T9-④ macOS 文件窗存活时主窗判定 | 可挂账 | 「主窗先建」既有不变式 |
+| T9-⑤ `recentRuns` 拒绝连带 | 可挂账 | 纯内存读不会 reject |
+| T9 O-1 新建任务页不回填 | 可挂账 | 已入台账（独立小特性） |

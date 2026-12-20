@@ -1935,7 +1935,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 单用例立即跑（member 可，202 受理，caseRun 审计） */
+        /** 单用例立即跑（member 可，202 受理，在途 409，caseRun 审计） */
         post: operations["UitestRunController_caseRun"];
         delete?: never;
         options?: never;
@@ -2054,6 +2054,74 @@ export interface paths {
         };
         /** 本人关注行列表（白名单三字段，createdAt 升序） */
         get: operations["FollowController_followList"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/list": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** hook 审阅清单（owner-only） */
+        get: operations["HooksController_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批准 hook（owner-only） */
+        post: operations["HooksController_approve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/reject": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 拒绝 hook（owner-only） */
+        post: operations["HooksController_reject"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hooks/recent-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 近期 hook 运行记录（owner-only） */
+        get: operations["HooksController_recentRuns"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3905,6 +3973,12 @@ export interface components {
             targetType: "case" | "schedule";
             /** @description 目标 id（centralCaseId 或 automationTask.id 字符串化） */
             targetId: string;
+        };
+        HookDecisionDto: {
+            /** @description 待审阅 hook 的指纹（hooks/list 给出） */
+            fingerprint: string;
+            /** @description 工作空间 id；须与 hooks/list 的审阅口径一致 */
+            workspaceId?: number;
         };
         PermissionRememberedWireDto: {
             /** @description 记忆行标识 */
@@ -7972,6 +8046,138 @@ export interface operations {
                         /** @example true */
                         success?: boolean;
                         data?: components["schemas"]["FollowView"][];
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    HooksController_list: {
+        parameters: {
+            query?: {
+                /** @description 工作空间 id；省略 = 只看用户级配置 */
+                workspaceId?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            enabled: boolean;
+                            files: Record<string, never>[];
+                            hooks: Record<string, never>[];
+                            pendingCount: number;
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    HooksController_approve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HookDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            fingerprint: string;
+                            /** @enum {string} */
+                            approval: "approved";
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    HooksController_reject: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HookDecisionDto"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: {
+                            fingerprint: string;
+                            /** @enum {string} */
+                            approval: "rejected";
+                        };
+                        /** @example success */
+                        message?: string;
+                    };
+                };
+            };
+        };
+    };
+    HooksController_recentRuns: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @example 2000 */
+                        code?: string;
+                        /** @example true */
+                        success?: boolean;
+                        data?: Record<string, never>[];
                         /** @example success */
                         message?: string;
                     };

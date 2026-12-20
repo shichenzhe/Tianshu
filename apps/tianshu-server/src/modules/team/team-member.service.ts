@@ -45,7 +45,9 @@ const DEFAULT_INVITE_TTL_HOURS = 24;
  *  scheduleToggle/scheduleRunNow/caseRun（调度/运行通道写面——uitestHardStop
  *  等系统面审计不在此列不进流）；四期五线通知关注（spec 2026-11-30 §4）扩
  *  一：followToggle（关注切换写面，detail 记 targetType+targetId+动作——
- *  followList 读面无审计不在此列） */
+ *  followList 读面无审计不在此列）；HK 批 3（2026-12-20）扩二：hookApprove /
+ *  hookReject（owner 审阅决议写面——运行期留痕 hookDenied /
+ *  hookPermissionApproved 无归属不进流，R77） */
 export const TEAM_ACTIVITY_ACTIONS = [
   'claimOwner',
   'join',
@@ -71,6 +73,8 @@ export const TEAM_ACTIVITY_ACTIONS = [
   'scheduleRunNow',
   'caseRun',
   'followToggle',
+  'hookApprove',
+  'hookReject',
 ] as const;
 
 /** sha256 hex 摘要（AK/邀请码库存形态——RaAccessKey 同构，spec R45/R59） */

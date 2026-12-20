@@ -300,6 +300,12 @@ const headlessEndpointExpectations = [
         ? ('get' as const)
         : ('post' as const),
   })),
+  // HK 批 3（2026-12-20）：hooks/* 审阅四段（GET 读面 list / recent-runs +
+  // POST 写面 approve / reject——全 owner 专属，R76）
+  { logical: ENDPOINTS.hooks.list, method: 'get' as const },
+  { logical: ENDPOINTS.hooks.approve, method: 'post' as const },
+  { logical: ENDPOINTS.hooks.reject, method: 'post' as const },
+  { logical: ENDPOINTS.hooks.recentRuns, method: 'get' as const },
 ];
 
 /** 核心端点请求字段清单（send/approve 取协议类型共同面；query/run 协议
@@ -445,6 +451,12 @@ const coreRequestFieldExpectations = [
     path: '/library/uploadFile',
     schemaName: 'LibraryUploadFileDto',
     fields: ['name', 'base64', 'parentId'],
+  },
+  // HK 批 3：hook 审阅决议 {fingerprint, workspaceId?}（approve / reject 同 DTO）
+  {
+    path: '/hooks/approve',
+    schemaName: 'HookDecisionDto',
+    fields: ['fingerprint', 'workspaceId'],
   },
 ];
 

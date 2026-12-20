@@ -13,6 +13,7 @@
 // 拦截器 + 过滤器 + 临时库）。
 import { INestApplication } from '@nestjs/common';
 import { FastifyAdapter } from '@nestjs/platform-fastify';
+import { ConfigModule } from '@nestjs/config';
 import * as http from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -521,8 +522,17 @@ describe('TeamModule OnModuleInit 预热（R74 启动 throw——T1 评审 F1）
     process.env[TEAM_KEY_ENV] = 'not-hex-at-all';
     resetTeamMasterKeyCacheForTest();
     try {
+      // HK 批 3 起 TeamModule 导入 HooksModule（→ TranscriptModule），其数据根
+      // 工厂注入 ConfigService——不带 ConfigModule 的裸图在 compile 期即抛
+      // 「can't resolve dependencies of SESSION_TRANSCRIPT_OPTIONS」。图里补
+      // ConfigModule 不改变断言面（OnModuleInit 主密钥预热）；不把两工厂的
+      // ConfigService 改成可选注入 + 缺省回落——生产口径保持缺配置即编译期
+      // 失败（裁定 R108）。
       const moduleRef = await Test.createTestingModule({
-        imports: [TeamModule],
+        imports: [
+          ConfigModule.forRoot({ isGlobal: true, load: [() => ({})] }),
+          TeamModule,
+        ],
       })
         .overrideProvider(PrismaService)
         .useValue(db.prisma)

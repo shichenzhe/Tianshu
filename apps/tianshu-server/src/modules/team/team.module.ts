@@ -18,6 +18,8 @@ import { getTeamMasterKey } from './vault-key';
 import { UitestRunRepository } from './uitest-run.repository';
 import { UitestExecutorService } from './uitest-executor.service';
 import { UitestRunController } from './uitest-run.controller';
+import { HooksModule } from 'src/core/hooks/hooks.module';
+import { HooksController } from './hooks.controller';
 
 /**
  * 团队成员域（一线团队鉴权 spec 2026-11-28 + 四期二线中心用例库
@@ -41,15 +43,19 @@ import { UitestRunController } from './uitest-run.controller';
  * 依赖本 import 就位）。exports 供 MemberGuard（app.module 全局注册消费
  * resolveByAk/touchLastSeen/logAction）与 automation 模块消费
  * （CentralCaseService/UitestExecutorService——uitest 批运行时装配）。
+ * HK 批 3（2026-12-20）增 HooksController——hooks/* 审阅四段（全 owner 专属，
+ * 审计 hookApprove / hookReject 进活动流，裁定 R76 / R77）；import HooksModule
+ * 取 HookService（core 门面的无头端装配）。
  */
 @Module({
-  imports: [PrismaModule, EventBusModule],
+  imports: [PrismaModule, EventBusModule, HooksModule],
   controllers: [
     TeamController,
     CaseLibraryController,
     VaultController,
     UitestRunController,
     FollowController,
+    HooksController,
   ],
   providers: [
     TeamMemberService,
@@ -61,8 +67,10 @@ import { UitestRunController } from './uitest-run.controller';
       // 执行器工厂（dataRoot 非注入类型——config 派生，graph.module 同款）；
       // deps 缺省（真实供给链 + playwright launch——测试经 overrideProvider
       // 替换整 provider 或注入 deps 假浏览器）。ConfigService 可选注入
-      // （四线 vault OnModuleInit 预热 spec 以裸 TeamModule 装配——缺席时
-      // dataRoot 走 env > ~/.tianshu-server 缺省链，chat-runner 同源）；
+      // （原为四线 vault OnModuleInit 预热 spec 的裸 TeamModule 装配而设——
+      // 缺席时 dataRoot 走 env > ~/.tianshu-server 缺省链，chat-runner 同源；
+      // HK 批 3 起 TeamModule 导入 HooksModule，该 spec 改带 ConfigModule，
+      // 本处回落保留不扩散，裁定 R108）；
       // EventBusService 经本模块 imports EventBusModule 就位（五线通知
       // 发布面）
       provide: UitestExecutorService,

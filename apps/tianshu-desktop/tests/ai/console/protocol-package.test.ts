@@ -49,7 +49,7 @@ import {
 } from "../../../src-react/domains/ai/orchestration/api/graph.schema";
 
 describe("@tianshu/protocol 协议包", () => {
-  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault；server 执行批增 uitestRun），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
+  it("CAPABILITIES 值 = spec §3.1+§4.2（GA-T6 增 graph；FA-T1 增 files；一线团队鉴权批增 team；中心用例库批增 caseLibrary；团队凭据 vault 批增 teamVault；server 执行批增 uitestRun；HK 批 3 增 hooks），DESKTOP_CAPABILITIES = spec 2026-10-17 §2.2（UD-T1 增 ui-drive、FA-T2 增 files、MCP 批增 mcp）+ A6 增 monitor 与被控端老常量位同一引用 + CRUD 批增 automation（graph 仍不报）+ 记忆批增 memory + 备份批增 backup", () => {
     expect([...CAPABILITIES]).toEqual([
       "chat",
       "provider",
@@ -65,6 +65,8 @@ describe("@tianshu/protocol 协议包", () => {
       "teamVault",
       // uitest 四期三线 server 执行批（2026-11-29）：uitest-run/* 通道全集
       "uitestRun",
+      // HK 批 3（2026-12-20）：hooks/* 审阅四段（无头端专属）
+      "hooks",
     ]);
     expect([...DESKTOP_CAPABILITIES]).toEqual([
       "chat",
@@ -390,6 +392,14 @@ describe("@tianshu/protocol 协议包", () => {
         runTraceRead: "uitest-run/run-trace-read",
         // 工程版批 6（EN15 flake 聚合）：用例列表抖动率读面（POST 带体）
         flakeSummary: "uitest-run/flake-summary",
+      },
+      // HK 批 3（2026-12-20）：hooks/* 四段（无头端专属审阅面，全 owner 专属
+      // ——GET 读面二段 + POST 写面二段；控制端经 server:hooks* 直通消费）
+      hooks: {
+        list: "hooks/list",
+        approve: "hooks/approve",
+        reject: "hooks/reject",
+        recentRuns: "hooks/recent-runs",
       },
     });
   });

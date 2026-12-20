@@ -276,7 +276,8 @@ export interface GraphChangedPayload {
  * + blob 二编排直调），控制端据此渲染凭据管理区（R76）；uitest 四期三线
  * server 执行批（2026-11-29）增 uitestRun——中心用例库 uitest-run/*
  * 通道全集（调度五段/运行四段），控制端据此渲染团队 tab「调度」「运行」
- * 两区（R92/R96） */
+ * 两区（R92/R96）；HK 批 3（2026-12-20）增 hooks——hooks/* 审阅四段
+ * （全 owner 专属，R76），控制端据此渲染设置页远程态 */
 export const CAPABILITIES = [
   "chat",
   "provider",
@@ -306,6 +307,10 @@ export const CAPABILITIES = [
   // runGet/runArtifact 图像读——数据根相对路径白名单 R94），三上报点
   // [...] 单源自动携带
   "uitestRun",
+  // HK 批 3（2026-12-20）：hooks/* 四段（无头端专属生命周期 hook 审阅面——
+  // 桌面被控面走本地 IPC 不报；控制端设置页远程态据此渲染，四端点全 owner
+  // 专属，R76），三上报点（info / event / relay）单源自动携带
+  "hooks",
 ] as const;
 
 /** 被控桌面端能力（spec §6.1：mirror server-face 报此值——桌面端被控面
@@ -757,6 +762,17 @@ export const ENDPOINTS = {
     followList: "uitest-run/follow-list",
     runTraceRead: "uitest-run/run-trace-read",
     flakeSummary: "uitest-run/flake-summary",
+  },
+  // HK 批 3（2026-12-20 T6）：hooks/* 四段（无头端专属团队审阅面——桌面被控
+  // 面无此概念不实现不报；控制端 T7 wire 消费，键漂移编译期红）。路径以
+  // tianshu-server hooks.controller 实际路由为准；四段全 owner 专属（R76）：
+  // list 未选工作空间只看用户级配置；approve / reject 是审阅的唯一写入面
+  // （带操作者审计 hookApprove / hookReject）；recent-runs 读进程内缓冲
+  hooks: {
+    list: "hooks/list",
+    approve: "hooks/approve",
+    reject: "hooks/reject",
+    recentRuns: "hooks/recent-runs",
   },
 } as const;
 

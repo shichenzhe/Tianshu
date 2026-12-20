@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 /**
  * 实时订阅 hook 与实时画面区（DR 批2 Task 5；规格 DR33，裁定 R-21）：
- * - LiveFrame：不在运行就不渲染（运行结束即隐藏实时区、防滞留——末帧也
- *   不留）；运行中 → jpeg data URL 的 img（alt 专用词条）与「运行中」一行；
- *   运行中无帧 → live 变真起 3 秒内「等待帧…」，到点改口「这次运行没有实时
- *   画面」（R-21）；帧到了文案让位给画面、单 img 恒最新；
+ * - LiveFrame：既没有帧又不在运行 → 不渲染；有帧 → jpeg data URL 的 img
+ *   （alt 专用词条），运行结束后末帧留着；运行中 → 多一行「运行中」；
+ *   运行中无帧 → 进入这个状态起 3 秒内「等待帧…」，到点改口「这次运行没有
+ *   实时画面」（R-21）；帧到了文案让位给画面、单 img 恒最新；
  * - useRunFrames：只认当前 runId 的帧（sessionId 帧与他 run 的帧不采纳）、
  *   新帧替换旧帧、runId 变化清空、卸载退订；
  * - useRunStartedFollow：caseId 匹配且 runId 是数字才回调、不匹配的与 caseId
@@ -105,19 +105,33 @@ describe("LiveFrame（DR 批2 Task 5，DR33）", () => {
     expect(screen.queryByText("这次运行没有实时画面")).toBeNull();
   });
 
-  it("终态运行不显示实时区（防滞留）：带着末帧也不渲染", () => {
-    const { rerender } = render(<LiveFrame frame="LAST" live={false} />);
-    expect(screen.queryByTestId("run-observe")).toBeNull();
-    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
-    // 运行中的那一拍还显示；运行结束的那一刻起就隐藏，上一拍的画面不滞留
-    rerender(<LiveFrame frame="LAST" live />);
+  it("终态运行留着末帧：只出画面，不出「运行中」徽标，也不出等待文案", () => {
+    render(<LiveFrame frame="LAST" live={false} />);
     expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
       "data:image/jpeg;base64,LAST",
     );
-    rerender(<LiveFrame frame="LAST" live={false} />);
-    expect(screen.queryByTestId("run-observe")).toBeNull();
-    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
     expect(screen.queryByTestId("run-observe-live")).toBeNull();
+    expect(screen.queryByText("等待帧…")).toBeNull();
+    expect(screen.queryByText("这次运行没有实时画面")).toBeNull();
+  });
+
+  it("运行结束的那一刻：徽标与等待文案隐藏、画面留着（防的是「运行中」滞留，不是藏画面）", () => {
+    const { rerender } = render(<LiveFrame frame="LAST" live />);
+    expect(screen.getByTestId("run-observe-live").textContent).toContain(
+      "运行中",
+    );
+    rerender(<LiveFrame frame="LAST" live={false} />);
+    expect(screen.getByTestId("run-observe")).toBeTruthy();
+    expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
+      "data:image/jpeg;base64,LAST",
+    );
+    expect(screen.queryByTestId("run-observe-live")).toBeNull();
+    // 没有帧就结束：徽标与等待文案都没了，什么都不留
+    rerender(<LiveFrame frame={null} live />);
+    expect(screen.getByText("等待帧…")).toBeTruthy();
+    rerender(<LiveFrame frame={null} live={false} />);
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    expect(screen.queryByText("等待帧…")).toBeNull();
   });
 
   it("运行中没有帧：先「等待画面」，满 3 秒改「这次运行没有实时画面」（R-21）", () => {

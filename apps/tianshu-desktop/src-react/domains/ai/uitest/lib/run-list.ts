@@ -13,6 +13,8 @@
  * - RUN_CHIPS / RUN_RANGES / TRIGGER_TYPES 是三个取值全集（解析 URL 时的白名单），
  *   导出给运行记录页与工具条画下拉、把统计条的 key 翻回状态格（Task 8 修复轮 1：
  *   此前工具条与页面各抄一份）。
+ * - RUNS_PATH 是运行记录页的路由路径：表格里行链接、运行结果页的「返回」、页面
+ *   自己的回写都从这里取（Task 8 修复轮 2：此前三个文件各抄一份）。
  * 零 React 依赖；一律不改入参。
  */
 import type { TFunction } from "i18next";
@@ -28,6 +30,9 @@ export type RunChip = "all" | "passed" | "failed" | "error" | "running";
 
 /** 时间范围（工具条下拉的四个选项） */
 export type RunRange = "today" | "7d" | "30d" | "all";
+
+/** 运行记录页的路由路径（在 uitest 模块壳下） */
+export const RUNS_PATH = "/module/ai/uitest/runs";
 
 /** 服务端分页的页大小（DR36） */
 export const RUNS_PAGE_SIZE = 50;

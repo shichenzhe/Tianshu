@@ -4,8 +4,10 @@
  * 下拉、右侧「清理旧记录…」。这里不持状态——筛选在 URL 上（裁定 R-22），每次变化
  * 原样回传给页面。
  * - 搜索框是受控输入：文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面
- *   防抖）。输入法的 compositionstart / compositionend 也原样转给页面——合成期间页面
- *   不排防抖计时器（拼音中间态不进 URL）。
+ *   防抖）。输入法的 compositionstart / compositionend 也原样转给页面（compositionend
+ *   带上元素此刻的值）——合成期间页面不排防抖计时器（拼音中间态不进 URL），上屏的
+ *   词由 compositionend 自己补排：原样提交时 React 对值未变的 input 不发 onChange，
+ *   不能指望「compositionend 之后那个 input」去排。
  * - 两个下拉都是 Radix Select：value 是字符串、不许空串项——「全部触发方式」用哨兵
  *   值 any，在 onValueChange 里翻回 null；时间范围的四个值就是 RunRange 本身。选项
  *   全集取 lib/run-list 导出的 TRIGGER_TYPES / RUN_RANGES（解析 URL 的白名单是同一份）。
@@ -37,8 +39,8 @@ export interface RunsToolbarProps {
   onSearchChange: (value: string) => void;
   /** 输入法合成开始：页面作废还没到点的防抖——合成期间不写回 URL */
   onSearchCompositionStart: () => void;
-  /** 输入法合成结束：之后的输入才排计时器 */
-  onSearchCompositionEnd: () => void;
+  /** 输入法合成结束（带元素此刻的值）：页面据此补排——上屏的词到点写回 */
+  onSearchCompositionEnd: (value: string) => void;
   triggerType: UitestTriggerType | null;
   onTriggerTypeChange: (value: UitestTriggerType | null) => void;
   range: RunRange;
@@ -164,7 +166,7 @@ function SearchBox({
   value: string;
   onChange: (value: string) => void;
   onCompositionStart: () => void;
-  onCompositionEnd: () => void;
+  onCompositionEnd: (value: string) => void;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -182,7 +184,9 @@ function SearchBox({
         aria-label={t("uitest:runs.searchLabel")}
         onChange={(event) => onChange(event.target.value)}
         onCompositionStart={onCompositionStart}
-        onCompositionEnd={onCompositionEnd}
+        onCompositionEnd={(event) =>
+          onCompositionEnd(event.currentTarget.value)
+        }
       />
     </div>
   );

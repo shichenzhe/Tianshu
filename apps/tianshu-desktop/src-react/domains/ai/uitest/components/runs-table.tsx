@@ -33,10 +33,9 @@ import {
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestRunListRow } from "../api/uitest.api";
 import { triggerTypeKey } from "../lib/display";
+import { RUNS_PATH } from "../lib/run-list";
 import { HOVER_CLASS } from "./runs-classes";
 import { StatusPill } from "./status-pill";
-
-const RUNS_PATH = "/module/ai/uitest/runs";
 
 /** 失败原因格的占位（没有原因） */
 const EMPTY_CELL = "—";

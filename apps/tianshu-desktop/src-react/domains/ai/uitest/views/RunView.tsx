@@ -65,6 +65,7 @@ import {
 import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
 import { parseStepsOrEmpty } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
+import { RUNS_PATH } from "../lib/run-list";
 import {
   defaultStepIndex,
   effectiveStepSelection,
@@ -77,8 +78,6 @@ import {
   type StepFilter,
   type StepGroup,
 } from "../lib/run-viewer";
-
-const RUNS_PATH = "/module/ai/uitest/runs";
 
 // —— 取数 ——
 

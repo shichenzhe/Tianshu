@@ -11,8 +11,12 @@
  *   不是调用那一刻的——所以页面不让防抖的定时器攥着敲键那一拍的 write，而是经每次渲染
  *   更新的 ref 取最新一份（useRunSearch），防抖窗口内改过的筛选不会被冲掉。
  * - 搜索框是受控输入（useRunSearch）：输入即时上屏、300 毫秒后写回 URL（q 去首尾
- *   空格）；URL 的 q 外来地变了（后退、深链接）输入框跟着变，还没到点的防抖作废；输入法
- *   合成期间不排计时器（拼音中间态不进 URL、不触发取数）；卸载时清定时器。
+ *   空格）；URL 的 q 外来地变了（后退、深链接）输入框跟着变，还没到点的防抖作废，合成
+ *   标记也一并清掉（浏览器可能因此不再发 compositionend，标记不能留成 true）；输入法
+ *   合成期间不排计时器（拼音中间态不进 URL、不触发取数），compositionend 时以元素此刻
+ *   的值补排——上屏的词到点写回，不依赖 input 与 compositionend 的先后（原样提交时
+ *   React 对值未变的 input 不发 onChange，补排只能走 compositionend 这条路）；卸载时清
+ *   定时器。
  * - 取数：workspaceId 取工作空间列表第一条；键 ["uitest","runs","list",workspaceId,
  *   chip,triggerType,range,search,page]——放语义筛选、不放算出来的时间下界（R-24：
  *   相对时间每次渲染都会变，放进键会不停重取）；placeholderData 保留上一份（翻页不闪
@@ -61,6 +65,7 @@ import { useWorkspaceList } from "../hooks/use-uitest-workspace";
 import {
   DEFAULT_RUN_LIST_QUERY,
   RUN_CHIPS,
+  RUNS_PATH,
   parseRunListQuery,
   runChips,
   toRunListInput,
@@ -69,8 +74,6 @@ import {
   type RunChip,
   type RunListQuery,
 } from "../lib/run-list";
-
-const RUNS_PATH = "/module/ai/uitest/runs";
 
 /** 搜索写回 URL 的防抖窗口（R-22） */
 const SEARCH_DEBOUNCE_MS = 300;
@@ -202,7 +205,9 @@ function cancelPending(pending: PendingSearch): void {
 }
 
 /** URL 的 q 外来地变了（后退、清筛选、深链接）：输入框跟着变，还没到点的防抖
- *  作废。自己写回的那一次不算——输入框保留用户敲的原样（含首尾空格） */
+ *  作废，合成标记一并清掉——合成中途来了外来的 q，浏览器可能因此不再发
+ *  compositionend，标记留成 true 的话之后的输入永远不排。自己写回的那一次不算——
+ *  输入框保留用户敲的原样（含首尾空格） */
 function useFollowUrlSearch(
   search: string,
   pending: PendingSearch,
@@ -214,6 +219,7 @@ function useFollowUrlSearch(
       return;
     }
     cancelPending(pending);
+    pending.composing = false;
     setText(search);
   }, [search, pending, setText]);
 }
@@ -245,8 +251,8 @@ interface SearchInput {
   onChange: (value: string) => void;
   /** 输入法合成开始：作废还没到点的计时器，合成期间的输入不排 */
   onCompositionStart: () => void;
-  /** 输入法合成结束：之后的输入才排计时器 */
-  onCompositionEnd: () => void;
+  /** 输入法合成结束（带输入框此刻的值）：据此补排——上屏的词到点写回 */
+  onCompositionEnd: (value: string) => void;
   /** 清筛选：输入框清空、还没到点的防抖作废（URL 上本来就没有这个 q，靠 q 变化
    *  跟随的那条路盖不到它） */
   reset: () => void;
@@ -276,7 +282,8 @@ function useRunSearch(query: RunListQuery, write: WriteQuery): SearchInput {
     text,
     onChange: (value) => scheduleSearch(value, pending, setText, latest),
     onCompositionStart: () => startComposition(pending),
-    onCompositionEnd: () => endComposition(pending),
+    onCompositionEnd: (value) =>
+      endComposition(value, pending, setText, latest),
     reset: () => resetSearch(pending, setText),
   };
 }
@@ -287,8 +294,18 @@ function startComposition(pending: PendingSearch): void {
   cancelPending(pending);
 }
 
-function endComposition(pending: PendingSearch): void {
+/** 输入法合成结束：清掉标记，以输入框此刻的值（上屏的词）补排。不依赖 input 与
+ *  compositionend 的先后——之后的 input 会把计时器重新起算（同一个词，到点只写
+ *  一次）；之前没有 input 排得上（合成中不排；原样提交时 React 对值未变的 input
+ *  根本不发 onChange），所以只能在这里排 */
+function endComposition(
+  value: string,
+  pending: PendingSearch,
+  setText: (text: string) => void,
+  latest: { current: SearchLatest },
+): void {
   pending.composing = false;
+  scheduleSearch(value, pending, setText, latest);
 }
 
 /** 清筛选：输入框清空、还没到点的防抖作废 */

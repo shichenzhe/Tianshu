@@ -678,7 +678,7 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
     expect(searchInput().value).toBe("登录");
   });
 
-  it("输入法合成期间不写回：compositionstart 作废未到点的计时器、合成中的输入不排；合成结束后的输入到点才写入", async () => {
+  it("输入法合成期间不写回：compositionstart 作废未到点的计时器、合成中的输入不排；compositionend 以元素当前值补排，之后再输入就重新计时", async () => {
     const { router } = renderRuns();
     await screen.findByTestId("run-row-1");
     const callsBefore = vi.mocked(UitestApi.runListAll).mock.calls.length;
@@ -697,7 +697,7 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
     fireEvent.change(input, { target: { value: "登录" } });
     await advance(400);
     expect(searchOf(router)).toBe("");
-    // 合成结束（Chromium 在 compositionend 之后才发最后一个 input）：之后的输入才排
+    // 合成结束：补排的是此刻元素里的值；之后又输入了别的词——重新计时，只写最后那个
     fireEvent.compositionEnd(input);
     fireEvent.change(input, { target: { value: "登录冒烟" } });
     await advance(299);
@@ -707,6 +707,85 @@ describe("RunsView 筛选写进 URL（R-22）", () => {
     expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
       workspaceId: 7,
       search: "登录冒烟",
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("输入法「原样提交」：compositionend 之后的 input 值没变、React 不发 onChange——compositionend 自己补排，到点照样写回（评审修复轮 2）", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    const callsBefore = vi.mocked(UitestApi.runListAll).mock.calls.length;
+    vi.useFakeTimers();
+    const input = searchInput();
+    // 中文输入法开着打英文字母后原样上屏：合成中最后一次 input 的值与提交后相同
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "login" } });
+    fireEvent.compositionEnd(input);
+    // Chromium 次序里 compositionend 之后的最后一个 input：值不变 → React 的
+    // ChangeEventPlugin 不触发 onChange（fireEvent.input 不改值，绕不过值跟踪）
+    fireEvent.input(input);
+    expect(input.value).toBe("login");
+    await advance(299);
+    expect(searchOf(router)).toBe("");
+    await advance(1);
+    expect(searchOf(router)).toBe("?q=login");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "login",
+      offset: 0,
+      limit: 50,
+    });
+    // 再过一个窗口也没有第二次写入
+    await advance(400);
+    expect(searchOf(router)).toBe("?q=login");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 1);
+  });
+
+  it("最后一个 input 在 compositionend 之前（Firefox 次序）：上屏的词同样在 compositionend 后 300 毫秒写回，且只写一次", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    const callsBefore = vi.mocked(UitestApi.runListAll).mock.calls.length;
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "denglu" } });
+    fireEvent.change(input, { target: { value: "hanzi" } });
+    await advance(400);
+    expect(searchOf(router)).toBe("");
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore);
+    fireEvent.compositionEnd(input);
+    await advance(300);
+    expect(searchOf(router)).toBe("?q=hanzi");
+    await advance(400);
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(callsBefore + 1);
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "hanzi",
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("合成中 URL 的 q 外来地变了：输入框跟着变、合成标记一并清掉——浏览器因此不再打 compositionend，之后的输入照常排", async () => {
+    const { router } = renderRuns();
+    await screen.findByTestId("run-row-1");
+    vi.useFakeTimers();
+    const input = searchInput();
+    fireEvent.compositionStart(input);
+    fireEvent.change(input, { target: { value: "deng" } });
+    // 后退 / 深链接：输入框被外来 q 改写，合成被浏览器悄悄掐掉（没有 compositionend）
+    await act(async () => {
+      await router.navigate("/module/ai/uitest/runs?q=%E5%AF%BC%E5%87%BA");
+    });
+    expect(input.value).toBe("导出");
+    fireEvent.change(input, { target: { value: "x" } });
+    await advance(300);
+    expect(searchOf(router)).toBe("?q=x");
+    expect(UitestApi.runListAll).toHaveBeenLastCalledWith({
+      workspaceId: 7,
+      search: "x",
       offset: 0,
       limit: 50,
     });

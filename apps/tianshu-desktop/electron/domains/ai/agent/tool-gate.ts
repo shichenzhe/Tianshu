@@ -32,16 +32,22 @@ import { countFilesForEstimate } from "../../security/file-history";
 import type { BackupFileResult } from "../../security/file-history";
 import { getSandboxRunner } from "../../security/sandbox/runner";
 import {
+  abortedToolOutcome,
+  raceWithAbort,
+  TOOL_ABORTED_OUTPUT,
+} from "./abort-race";
+import {
+  askPermissionHook,
+  HOOK_DENIED_FALLBACK,
+  PERMISSION_HOOK_ABORTED,
   runToolCallWithHooks,
   TOOL_OUTPUT_SLICE,
+  toolHookContext,
   type ToolHooksPort,
 } from "./tool-hooks";
 
 /** write 工具被用户拒绝时的回喂文案（spec 决策 #4：拒绝后循环继续） */
 const TOOL_DENIED_OUTPUT = "用户拒绝了此操作";
-
-/** 工具执行被中止时的回喂文案 */
-const TOOL_ABORTED_OUTPUT = "已中断";
 
 /**
  * agent 上下文（P1）：工具执行与审批所需的最小注入集，
@@ -155,7 +161,10 @@ export interface AgentStreamOptions {
    * 无人值守链路（automation / 编排图 / UI 测试）不注，判定链零变化
    */
   hooks?: ToolHooksPort;
-  /** HK 批：成员循环标识（载荷 agent_id / agent_type）；主对话缺席 */
+  /**
+   * HK 批：成员循环标识（经 toolHookContext 进端口调用上下文 → 载荷
+   * agent_id / agent_type）；主对话缺席
+   */
   subagent?: { id: string; name: string };
 }
 
@@ -180,42 +189,6 @@ function summarizeArgs(toolName: string, input: unknown): string {
   } catch {
     return toolName;
   }
-}
-
-/**
- * promise 与中止信号竞速：SDK 流迭代会等待 execute settle，用户中止时
- * 必须主动了结（审批挂起/长执行场景），否则整条流永久悬挂
- */
-function raceWithAbort<T>(
-  promise: Promise<T>,
-  abortSignal: AbortSignal | undefined,
-  onAbort: () => T,
-): Promise<T> {
-  if (!abortSignal) {
-    return promise;
-  }
-  return new Promise<T>((resolve, reject) => {
-    const detach = () => abortSignal.removeEventListener("abort", onAbortEvent);
-    const onAbortEvent = () => {
-      detach();
-      resolve(onAbort());
-    };
-    if (abortSignal.aborted) {
-      onAbortEvent();
-      return;
-    }
-    abortSignal.addEventListener("abort", onAbortEvent, { once: true });
-    promise.then(
-      (value) => {
-        detach();
-        resolve(value);
-      },
-      (error) => {
-        detach();
-        reject(error);
-      },
-    );
-  });
 }
 
 /** 挂起等待审批：推 awaiting-approval 与 approval-request 两 chunk 后等待决议 */
@@ -328,7 +301,14 @@ async function suspendForApproval(
   abortSignal: AbortSignal | undefined,
   onChunk?: (chunk: ChatStreamChunk) => void,
 ): Promise<ApprovalDecision> {
-  agent.hooks?.approvalPending(def.name, input);
+  // 已中止不再发 Notification（「停止」之后不触发任何 hook）；无 hook 路径不受影响
+  if (!abortSignal?.aborted) {
+    agent.hooks?.approvalPending(
+      def.name,
+      input,
+      toolHookContext(agent, abortSignal),
+    );
+  }
   return awaitApproval(def, toolCallId, input, agent, abortSignal, onChunk);
 }
 
@@ -509,7 +489,9 @@ function resolveCommandRisk(toolName: string, input: unknown): CommandRisk {
  * 普通命令（bash 兜底移除）/write 工作空间内/DB 写
  * （AUTO_EXEMPT_WRITE_TOOLS）直执行，其余 write 未记忆挂起审批；
  * full 档=用户显式免责+内置硬线（程序黑名单/危险分级），其余询问全豁免；
- * 拒绝以文案回喂（循环继续）；中止竞速防流悬挂
+ * 拒绝以文案回喂（循环继续）；中止竞速防流悬挂；
+ * HK 批：注入 hooks 且非无人值守时经包装层（tool-hooks.ts）——PreToolUse /
+ * PermissionRequest / PostToolUse 与流中止信号竞速
  */
 export async function runToolCall(
   def: ToolDefinition,
@@ -520,8 +502,13 @@ export async function runToolCall(
   onChunk?: (chunk: ChatStreamChunk) => void,
   finalStates?: Map<string, ToolCallBlock["state"]>,
 ): Promise<ToolRunOutcome> {
-  // HK 批：内置硬线先行——黑名单命中不经 hook（交判定链原路拒绝，hook 无从改写）
-  if (!agent.hooks || resolveCommandGate(agent, def.name, input) === "block") {
+  // HK 批：内置硬线先行——黑名单命中不经 hook（交判定链原路拒绝，hook 无从改写）；
+  // 无人值守链路同样不评估 hook（强拒先于 PreToolUse——spec §5.6）
+  if (
+    !agent.hooks ||
+    agent.unattended ||
+    resolveCommandGate(agent, def.name, input) === "block"
+  ) {
     return runToolCallCore(
       def,
       agent,
@@ -752,8 +739,14 @@ async function runToolCallCore(
   if (needsApproval) {
     // HK 批：PermissionRequest——挂起之前评估；决议代替用户决议（退出码 2 不当
     // 决议——无决议时才推 Notification 并挂起）。hook 决议不走 onApprovalResolved
-    // （那是用户决议的审计面；hook 拦截由门面记 hooks.denied）
-    const hookDecision = await agent.hooks?.permissionRequest(def.name, input);
+    // （那是用户决议的审计面；hook 拦截由门面记 hooks.denied）。等待与流中止信号
+    // 竞速：中止 = 无决议且不挂起（spec §5.7「停止」不被 hook 拖住）
+    const hookDecision = agent.hooks
+      ? await askPermissionHook(agent, def.name, input, abortSignal)
+      : undefined;
+    if (hookDecision === PERMISSION_HOOK_ABORTED) {
+      return abortedToolOutcome(toolCallId, finalStates);
+    }
     const decision: ApprovalDecision = hookDecision
       ? hookDecision.approved
         ? "approved"
@@ -766,10 +759,12 @@ async function runToolCallCore(
           abortSignal,
           onChunk,
         );
-    const deniedOutput = hookDecision?.reason?.trim() || TOOL_DENIED_OUTPUT;
+    // hook 拒绝不归因用户：无理由时用 hook 专用兜底
+    const deniedOutput =
+      hookDecision?.reason?.trim() ||
+      (hookDecision ? HOOK_DENIED_FALLBACK : TOOL_DENIED_OUTPUT);
     if (decision === "aborted") {
-      finalStates?.set(toolCallId, "error");
-      return { text: TOOL_ABORTED_OUTPUT, error: true };
+      return abortedToolOutcome(toolCallId, finalStates);
     }
     if (decision === "denied") {
       finalStates?.set(toolCallId, "denied");

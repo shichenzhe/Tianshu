@@ -14,6 +14,10 @@
  */
 import { describe, expect, it } from "vitest";
 import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  NetworkEntry,
+  UitestTraceStep,
+} from "@tianshu/core/uitest/runner";
 import type { UitestStepRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import {
   STEP_DOT_CLASS,
@@ -26,6 +30,7 @@ import {
   groupRunSteps,
   isBlockStepKind,
   isVisualStepRow,
+  networkRequestsOf,
   parseDiffRatio,
   parseStepParam,
   screenshotRowOf,
@@ -567,6 +572,72 @@ describe("焦点行 / 截图行 / 首个失败步（DR31、DR32）", () => {
         branch([{ ...bareFailed, diffImageRelPath: "uitest/runs/1/d.png" }]),
       ),
     ).toBeNull();
+  });
+
+  it("networkRequestsOf：「网络」标签对一个组列的请求——组内每一行各配一个 trace 步，取 network 的并集，行序即执行序（V-I1）", () => {
+    const entry = (url: string): NetworkEntry => ({
+      ts: 1,
+      url,
+      method: "GET",
+      status: 200,
+    });
+    const traceStep = (network: NetworkEntry[]): UitestTraceStep => ({
+      index: 0,
+      kind: "act",
+      status: "passed",
+      durationMs: 1,
+      network,
+    });
+    // 通过的循环块：两条子行 + 汇总行。汇总行的 trace 步按构造恒无请求（执行核
+    // 对块摘要给 network: []），焦点行正是它——按焦点行取会是空
+    const rows = [
+      row(0, { id: 201, action: "click", durationMs: 100 }),
+      row(0, { id: 202, action: "click", durationMs: 80 }),
+      row(0, {
+        id: 203,
+        stepKind: "loop",
+        detail: "共 2 轮",
+        durationMs: 180,
+      }),
+    ];
+    const group = groupRunSteps(rows, [loopStep])[0]!;
+    expect(focusRowOf(group)).toBe(rows[2]);
+    const byRow = new Map<number, UitestTraceStep | undefined>([
+      [201, traceStep([entry("/a1"), entry("/a2")])],
+      [202, traceStep([entry("/b1")])],
+      [203, traceStep([])],
+    ]);
+    const pair = (r: UitestStepRow) => byRow.get(r.id);
+    expect(networkRequestsOf(group, pair).map((e) => e.url)).toEqual([
+      "/a1",
+      "/a2",
+      "/b1",
+    ]);
+    // 失败的块：全部行都在（焦点行只是第一条失败的子行，之后的行也有请求）
+    const failed = groupRunSteps(
+      [
+        row(0, { id: 211, action: "click", status: "failed" }),
+        row(0, { id: 212, action: "click", status: "skipped", durationMs: 0 }),
+      ],
+      [loopStep],
+    )[0]!;
+    const byRowFailed = new Map<number, UitestTraceStep | undefined>([
+      [211, traceStep([entry("/f1")])],
+      [212, traceStep([])],
+    ]);
+    expect(
+      networkRequestsOf(failed, (r) => byRowFailed.get(r.id)).map((e) => e.url),
+    ).toEqual(["/f1"]);
+    // 非块的组只有一行：就是那一行的请求
+    const plain = groupRunSteps([row(3, { id: 221 })], [actStep])[0]!;
+    expect(
+      networkRequestsOf(plain, (r) =>
+        r.id === 221 ? traceStep([entry("/p")]) : undefined,
+      ).map((e) => e.url),
+    ).toEqual(["/p"]);
+    // 配不上 trace 步的行（trace 侧没有对应步）不贡献请求
+    expect(networkRequestsOf(plain, () => undefined)).toEqual([]);
+    expect(networkRequestsOf(plain, (r) => byRow.get(r.id))).toEqual([]);
   });
 
   it("firstFailedStep：取第一个失败或异常的组里第一条失败或异常的行；全过为 null", () => {

@@ -6,9 +6,10 @@
  *   trace 为 null 的终态运行只剩「截图」+「这次运行没有诊断数据」；运行中
  *   只剩「截图」+ 结束后可看的说明；trace 读取失败给 run.traceLoadFailed、
  *   四个标签照常而网络 / DOM 是空态；换选中的步标签不动（R-13 的推论）；
- * - 焦点行的 trace 步决定网络 / DOM 的内容（R-13）——块步取第一条失败的
- *   子行，不取最后一行；
- * - NetworkTab：本步请求一行一条（方法 / 状态码 / 耗时 / 地址），没有请求给
+ * - 焦点行的 trace 步决定 DOM 与步骤详情的内容（R-13）——块步取第一条失败的
+ *   子行，不取最后一行；「网络」标签对块步取组内每一行配对的 trace 步的
+ *   network 并集（V-I1：通过的块焦点行是汇总行，汇总行恒无请求）；
+ * - NetworkTab：请求一行一条（方法 / 状态码 / 耗时 / 地址），列表为空给
  *   一行说明；下面可展开「本次运行的全部请求（N）」——列表展开才渲染、
  *   自带 testid、0 条时不出折叠器；
  * - DomTab：aria 快照进 pre，没有给「只有失败的步骤会保存 DOM 快照」；
@@ -218,6 +219,36 @@ const LOOP_TRACE: UitestTrace = {
   ],
 };
 
+/** 通过的循环块（EN3 平铺）：两条子行 + 末尾的汇总行——焦点行是汇总行，而
+ *  汇总行的 trace 步按构造恒无请求（执行核对块摘要给 network: []；V-I1） */
+const PASSED_LOOP_ROWS: UitestStepRow[] = [
+  stepRow(0, { id: 21, action: "click", durationMs: 100 }),
+  stepRow(0, { id: 22, action: "click", durationMs: 80 }),
+  stepRow(0, { id: 23, stepKind: "loop", durationMs: 180, detail: "共 2 轮" }),
+];
+const PASSED_LOOP_TRACE: UitestTrace = {
+  ...TRACE,
+  steps: [
+    {
+      index: 0,
+      kind: "act",
+      action: "click",
+      status: "passed",
+      durationMs: 100,
+      network: [ENTRY_A],
+    },
+    {
+      index: 0,
+      kind: "act",
+      action: "click",
+      status: "passed",
+      durationMs: 80,
+      network: [ENTRY_B, ENTRY_C],
+    },
+    { index: 0, kind: "loop", status: "passed", durationMs: 180, network: [] },
+  ],
+};
+
 const TAB_KEYS = ["screenshot", "network", "dom", "detail"] as const;
 const ALL_TAB_IDS = TAB_KEYS.map((key) => `run-view-tab-${key}`);
 
@@ -352,6 +383,52 @@ describe("RunViewer 标签（DR31）", () => {
     expect(screen.getByTestId("run-view-dom").textContent).toBe(ARIA);
   });
 
+  it("通过的循环块：「网络」标签列出各子行的请求（按行序），不是「这一步没有网络请求」——汇总行的 trace 步恒无请求，焦点行不管网络（V-I1）", async () => {
+    renderViewer({
+      steps: PASSED_LOOP_ROWS,
+      group: groupRunSteps(PASSED_LOOP_ROWS, LOOP_SNAPSHOT)[0]!,
+      trace: PASSED_LOOP_TRACE,
+      traceState: "ready",
+      runStatus: "passed",
+    });
+    await screen.findByTestId("run-view-tab-network");
+    fireEvent.click(screen.getByTestId("run-view-tab-network"));
+    expect(screen.queryByText("这一步没有网络请求")).toBeNull();
+    // 两条子行的请求依次列出（第 1 行 1 条、第 2 行 2 条），汇总行没有请求
+    const items = within(screen.getByTestId("trace-network-list")).getAllByRole(
+      "listitem",
+    );
+    expect(items.map((item) => item.textContent)).toEqual([
+      expect.stringContaining("https://a.test/login"),
+      expect.stringContaining("https://a.test/api/login"),
+      expect.stringContaining("https://a.test/logo.png"),
+    ]);
+    // DOM 仍按焦点行（汇总行，没有 aria 快照）：焦点行只管截图 / DOM / 步骤详情
+    fireEvent.click(screen.getByTestId("run-view-tab-dom"));
+    expect(screen.getByText("只有失败的步骤会保存 DOM 快照")).toBeTruthy();
+  });
+
+  it("整组都没有请求：仍是「这一步没有网络请求」，「全部请求」折叠器照常（别处的请求在它里面）", async () => {
+    renderViewer({
+      steps: PASSED_LOOP_ROWS,
+      group: groupRunSteps(PASSED_LOOP_ROWS, LOOP_SNAPSHOT)[0]!,
+      trace: {
+        ...PASSED_LOOP_TRACE,
+        steps: PASSED_LOOP_TRACE.steps.map((step) => ({
+          ...step,
+          network: [],
+        })),
+      },
+      traceState: "ready",
+      runStatus: "passed",
+    });
+    await screen.findByTestId("run-view-tab-network");
+    fireEvent.click(screen.getByTestId("run-view-tab-network"));
+    expect(screen.getByText("这一步没有网络请求")).toBeTruthy();
+    expect(screen.queryByTestId("trace-network-list")).toBeNull();
+    expect(screen.getByText("本次运行的全部请求（4）")).toBeTruthy();
+  });
+
   it("trace 为 null（旧运行 / 验证运行）：只剩「截图」一个标签，下面一行「这次运行没有诊断数据」（R-15）", async () => {
     renderViewer({
       group: GROUPS[1]!,
@@ -477,9 +554,9 @@ describe("RunViewer 标签（DR31）", () => {
 });
 
 describe("NetworkTab", () => {
-  it("本步请求：方法 / 状态码 / 耗时 / 地址各一行；没有请求给一行说明", () => {
+  it("请求列表：方法 / 状态码 / 耗时 / 地址各一行；列表为空给一行说明", () => {
     const { unmount } = render(
-      <NetworkTab traceStep={TRACE.steps[1]} trace={TRACE} />,
+      <NetworkTab requests={TRACE.steps[1]!.network} trace={TRACE} />,
     );
     const stepList = screen.getByTestId("trace-network-list");
     const items = within(stepList).getAllByRole("listitem");
@@ -495,20 +572,15 @@ describe("NetworkTab", () => {
     expect(screen.queryByText("这一步没有网络请求")).toBeNull();
     unmount();
 
-    // traceStep 缺席
-    render(<NetworkTab traceStep={undefined} trace={TRACE} />);
+    // 没有请求（配不上 trace 步、或这一组各行都没有）
+    render(<NetworkTab requests={[]} trace={TRACE} />);
     expect(screen.getByText("这一步没有网络请求")).toBeTruthy();
     expect(screen.queryByTestId("trace-network-list")).toBeNull();
-    cleanup();
-
-    // 本步没有请求
-    render(<NetworkTab traceStep={TRACE.steps[2]} trace={TRACE} />);
-    expect(screen.getByText("这一步没有网络请求")).toBeTruthy();
   });
 
   it("「本次运行的全部请求」：收起时列表不在 DOM 里，展开后按条数列出 trace.network；0 条时不出折叠器", () => {
     const { unmount } = render(
-      <NetworkTab traceStep={TRACE.steps[1]} trace={TRACE} />,
+      <NetworkTab requests={TRACE.steps[1]!.network} trace={TRACE} />,
     );
     const summary = screen.getByText("本次运行的全部请求（4）");
     expect(summary.tagName).toBe("SUMMARY");
@@ -543,7 +615,7 @@ describe("NetworkTab", () => {
     // trace.network 为空：不出折叠器（也不出「（0）」）
     render(
       <NetworkTab
-        traceStep={TRACE.steps[1]}
+        requests={TRACE.steps[1]!.network}
         trace={{ ...TRACE, network: [], networkBuffered: 0 }}
       />,
     );

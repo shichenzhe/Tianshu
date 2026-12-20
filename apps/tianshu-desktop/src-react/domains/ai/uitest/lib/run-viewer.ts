@@ -24,6 +24,10 @@
  * 零 React 依赖；一律不改入参（需要变序的返回新数组）。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type {
+  NetworkEntry,
+  UitestTraceStep,
+} from "@tianshu/core/uitest/runner";
 import type { UitestStepRow, UitestStepStatus } from "../api/uitest.api";
 
 /** 归好组的一步：块步的 rows 是它的全部子行（落表顺序），非块步恰一行 */
@@ -265,6 +269,21 @@ export function stepRowPosition(
   row: UitestStepRow,
 ): number {
   return steps.findIndex((candidate) => candidate.id === row.id);
+}
+
+/** 查看器「网络」标签对一个组要列的请求（终审修复 V-I1）：组内每一行各配
+ *  一个 trace 步、取 network 的并集——行序即执行序，每个 trace 步内已按 ts
+ *  排好。焦点行只管截图 / DOM / 步骤详情，不管这里：通过的块焦点行是汇总行，
+ *  而执行核对块摘要恒给 network: []（core runner 的 buildUitestTrace），按
+ *  焦点行取会让任何有请求的通过块显示「这一步没有网络请求」。非块的组只有
+ *  一行，结果与按焦点行取相同。配对函数由调用方给（TraceStepSection 的
+ *  traceStepAtRow 套上面的 stepRowPosition）——lib 不值引用 components；
+ *  配不上（trace 缺失 / 越界）的行不贡献请求 */
+export function networkRequestsOf(
+  group: StepGroup,
+  traceStepAt: (row: UitestStepRow) => UitestTraceStep | undefined,
+): NetworkEntry[] {
+  return group.rows.flatMap((row) => traceStepAt(row)?.network ?? []);
 }
 
 /** URL 上的 ?step=N：非负整数字符串才有值（从 0 起的顶层步序号，R-10） */

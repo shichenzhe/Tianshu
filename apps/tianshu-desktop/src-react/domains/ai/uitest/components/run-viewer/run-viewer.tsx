@@ -11,8 +11,11 @@
  *   读取失败（error）run.traceLoadFailed 一行，四个标签照常、网络 / DOM
  *   给空态；
  * - 内容跟着焦点行（lib/run-viewer 的 focusRowOf：第一条失败或异常的行，
- *   没有就是汇总行，再没有就是最后一行）——网络 / DOM 取它配对的 trace 步
+ *   没有就是汇总行，再没有就是最后一行）——DOM 取它配对的 trace 步
  *   （traceStepAtRow 的 occurrence 配对），步骤详情取它这一行与快照里这一步；
+ *   「网络」不跟焦点行：对组内每一行各配一个 trace 步、取 network 的并集
+ *   （lib/run-viewer 的 networkRequestsOf；终审修复 V-I1——通过的块焦点行是
+ *   汇总行，而汇总行恒无请求）；
  * - 选中的步换了标签不动（R-13 的推论：用户在「网络」里逐个步点过去看）；
  *   正停在的标签这会儿出不了（如运行结束后 trace 缺档）才回落到截图。
  * - 看图状态（单图看哪一张 + 是否并排）由这里持有、经 props 传给截图标签：
@@ -23,10 +26,15 @@
 import { useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
-import type { UitestTrace, UitestTraceStep } from "@tianshu/core/uitest/runner";
+import type {
+  NetworkEntry,
+  UitestTrace,
+  UitestTraceStep,
+} from "@tianshu/core/uitest/runner";
 import type { UitestRunStatus, UitestStepRow } from "../../api/uitest.api";
 import {
   focusRowOf,
+  networkRequestsOf,
   stepRowPosition,
   type StepGroup,
 } from "../../lib/run-viewer";
@@ -123,19 +131,22 @@ function ViewerTabBar({
   );
 }
 
-/** 「截图」之外的三个标签的面板：内容都对着焦点行与它配对的 trace 步
- *  （截图标签由 RunViewer 直接渲染——它要带上这一层持有的看图状态） */
+/** 「截图」之外的三个标签的面板：DOM 与步骤详情对着焦点行与它配对的 trace
+ *  步，网络对着整组的请求（截图标签由 RunViewer 直接渲染——它要带上这一层
+ *  持有的看图状态） */
 function ViewerPanel({
   tab,
   group,
   focusRow,
   traceStep,
+  requests,
   trace,
 }: {
   tab: Exclude<ViewerTab, "screenshot">;
   group: StepGroup;
   focusRow: UitestStepRow;
   traceStep: UitestTraceStep | undefined;
+  requests: readonly NetworkEntry[];
   trace: UitestTrace | null;
 }) {
   switch (tab) {
@@ -144,7 +155,7 @@ function ViewerPanel({
       return trace === null ? (
         <NoStepRequests />
       ) : (
-        <NetworkTab traceStep={traceStep} trace={trace} />
+        <NetworkTab requests={requests} trace={trace} />
       );
     case "dom":
       return <DomTab traceStep={traceStep} />;
@@ -187,11 +198,12 @@ export function RunViewer({
     ? picked
     : "screenshot";
   const focusRow = focusRowOf(group);
-  const traceStep = traceStepAtRow(
-    steps,
-    stepRowPosition(steps, focusRow),
-    trace,
-  );
+  // 结果行 → 它配对的 trace 步（按行 id 在全序里找下标，再按「该序号第几次
+  // 出现」配对）；焦点行一个，网络要整组每一行
+  const traceStepAt = (row: UitestStepRow): UitestTraceStep | undefined =>
+    traceStepAtRow(steps, stepRowPosition(steps, row), trace);
+  const traceStep = traceStepAt(focusRow);
+  const requests = networkRequestsOf(group, traceStepAt);
   const note = viewerNote(runStatus, traceState);
   return (
     <div className="flex min-h-0 flex-col gap-2">
@@ -215,6 +227,7 @@ export function RunViewer({
             group={group}
             focusRow={focusRow}
             traceStep={traceStep}
+            requests={requests}
             trace={trace}
           />
         )}

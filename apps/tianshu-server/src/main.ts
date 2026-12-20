@@ -28,7 +28,7 @@ import {
   emitNonLoopbackTlsWarning,
   resolveListenHostname,
 } from './commons/web/listen-host';
-import { shutdownAndExit } from './commons/web/shutdown';
+import { nestedShutdownSignals, shutdownAndExit } from './commons/web/shutdown';
 import { HookService } from './core/hooks/hook.service';
 import compression from 'compression';
 
@@ -189,15 +189,16 @@ function initSwagger(app: NestFastifyApplication) {
 }
 
 /**
- * 优雅关闭应用：Nest 生命周期接线 + 统一信号收口。
- * enableShutdownHooks 接通 onModuleDestroy/onApplicationShutdown——
+ * 优雅关闭应用：Nest 生命周期接线 + 统一信号收口。Nest 销毁链
+ * （onModuleDestroy / beforeApplicationShutdown / onApplicationShutdown——
  * 调度器 abort 在途任务、工具桥收敛挂起请求、webhook 中止、Prisma
- * $disconnect；无 hooks 时 SIGTERM（docker stop）直接杀进程这些全不跑，
- * 在途 run 滞留 running 只能靠下次启动 recoverInterruptedRuns 兜底。
- * relay 分支经 beforeAppClose 注入停 relay 前置步骤；收口流程在
- * commons/web/shutdown.ts（旧版 gracefulShutdown 闭包从未被调用，属
- * 死代码；relay 分支原独立信号注册已合并至此）。
- * HK 批 3（R82）：SessionEnd 结算作为关闭前的异步步骤先于 app.close()。
+ * $disconnect）有两个入口：SIGTERM / SIGINT 走统一收口（先结算 SessionEnd
+ * 再 app.close()——HK 批 3 R82 / R95），其余 ShutdownSignal 走 Nest 自带
+ * 关停钩子（nestedShutdownSignals，保持按信号退出的语义）。无 hooks 时
+ * SIGTERM（docker stop）直接杀进程这些全不跑，在途 run 滞留 running 只能靠
+ * 下次启动 recoverInterruptedRuns 兜底。relay 分支经 beforeAppClose 注入停
+ * relay 前置步骤；收口流程在 commons/web/shutdown.ts（旧版 gracefulShutdown
+ * 闭包从未被调用，属死代码；relay 分支原独立信号注册已合并至此）。
  */
 let beforeAppClose: (() => void) | null = null;
 
@@ -213,7 +214,10 @@ async function settleSessionEnd(app: NestFastifyApplication): Promise<void> {
 }
 
 function gracefullShutdown(app: NestFastifyApplication) {
-  app.enableShutdownHooks();
+  // HK 批 3（裁定 R95）：Nest 自带关停钩子只挂统一收口不接管的信号——
+  // SIGTERM / SIGINT 上两套监听器若并存，Nest 的 cleanup 先派发，跑完销毁链
+  // 即以同信号重发终止进程，下面的 SessionEnd 结算拿不到预算
+  app.enableShutdownHooks(nestedShutdownSignals());
   let closing = false;
   const shutdown = (signal: string) => {
     if (closing) {

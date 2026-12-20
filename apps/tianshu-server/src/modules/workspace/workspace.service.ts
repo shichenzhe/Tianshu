@@ -160,12 +160,13 @@ export class WorkspaceService {
       });
       await tx.workspace.delete({ where: { id: dto.id } });
     });
-    // HK：已 start 的会话先结算 SessionEnd(session_deleted)，再删记录文件
-    await this.hooks?.sessionDeleted(sessionIds);
-    // TR：会话记录文件随删（清理非写入，best-effort 门面自吞错——desktop
-    // deleteWorkspace 事务后 remove(sessionIds) 同款；迟于本点的遗漏由
-    // 启动清扫兜底）
-    void this.transcripts?.remove(sessionIds);
+    // HK + TR：SessionEnd(session_deleted) 先结算、记录文件随后删（裁定
+    // R13）——清理链不阻塞删除返回（R96，桌面 deleteWorkspace 同形）；门面
+    // 与投影器均自吞错，迟于本点的遗漏由启动清扫兜底。链头对 hooks 缺席
+    // 兜底（直构可缺省）：可选链会短路整条链
+    void (this.hooks?.sessionDeleted(sessionIds) ?? Promise.resolve()).finally(
+      () => void this.transcripts?.remove(sessionIds),
+    );
     this.publishChanged();
     return null;
   }

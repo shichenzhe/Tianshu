@@ -33,10 +33,8 @@ function messageOf(error: unknown): string {
 
 @Injectable()
 export class HookService extends HookHost {
-  /** 会话记录门面（Nest 图内恒在：HooksModule 导入 TranscriptModule；直构可缺省）。
-   *  可选属性而非 `T | undefined` 必选——裸 HookHost（core 宿主无关本体）方可
-   *  结构性赋给 HookService 参数（测试直驱 deletion 面即此形态），读取面类型不变 */
-  readonly transcripts?: SessionTranscriptService | undefined;
+  /** 会话记录门面（Nest 图内恒在：HooksModule 导入 TranscriptModule；直构可缺省） */
+  readonly transcripts: SessionTranscriptService | undefined;
 
   constructor(
     prisma: PrismaService,

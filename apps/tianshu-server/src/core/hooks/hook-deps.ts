@@ -17,9 +17,9 @@ import {
   type HookAuditEvent,
   type HookHostDeps,
 } from '@tianshu/core/dist/hooks';
-import { PrismaService } from 'src/commons/database/prisma.service';
+import type { PrismaService } from 'src/commons/database/prisma.service';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
-import { EventBusService } from 'src/commons/event-bus/event-bus.service';
+import type { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import { extractAssistantText } from '../chat/assistant-text';
 import type { SessionTranscriptService } from '../session-transcript.service';
 import { normalizeWorkspacePath } from '../tools/workspace-path';

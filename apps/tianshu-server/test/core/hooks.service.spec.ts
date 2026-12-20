@@ -53,7 +53,8 @@ describe('服务端 hook 门面装配与收尾', () => {
     dirs.cleanup();
   });
 
-  /** 假执行器直驱的 HookHost：生产依赖装配（serverHookDeps）+ 真会话记录门面 */
+  /** 假执行器直驱的 HookService：经真实构造函数（生产依赖装配 serverHookDeps +
+   *  依赖覆盖项与 Nest 图外的 HOOKS_DEPS 同形）+ 真会话记录门面 */
   function makeHost(bus?: EventBusService) {
     const runs: HookRun[] = [];
     const command = jest.fn((input: HookExecutionInput) => {
@@ -73,21 +74,15 @@ describe('服务端 hook 门面装配与收尾', () => {
       dataRoot: db.dataRoot,
       appVersion: 'test',
     });
-    const audit: HookAuditEvent[] = [];
-    const host = new HookHost(
-      serverHookDeps({
-        prisma: db.prisma,
-        dataRoot: db.dataRoot,
-        transcripts,
-        bus,
-        audit: (event) => audit.push(event),
-        warn: () => undefined,
-        overrides: {
-          executors: { command, http: jest.fn() },
-        },
-      }),
+    const host = new HookService(
+      db.prisma,
+      db.dataRoot,
+      transcripts,
+      bus,
+      undefined,
+      { executors: { command, http: jest.fn() } },
     );
-    return { host, runs, transcripts, audit };
+    return { host, runs, transcripts };
   }
 
   /** 写用户级配置、按会话所属工作空间口径批准其中唯一一个 hook（经真实审阅写入
@@ -122,6 +117,17 @@ describe('服务端 hook 门面装配与收尾', () => {
       turnKind: 'send',
       permissionMode: 'default',
     });
+
+  /** 轮询等待条件成立（清理链不阻塞删除返回——R96） */
+  async function untilTrue(predicate: () => boolean): Promise<void> {
+    for (let i = 0; i < 500; i += 1) {
+      if (predicate()) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error('等待清理链完成超时');
+  }
 
   it('用户级配置 = 数据根 settings.json；无开关恒开；子进程环境带 TIANSHU_PROJECT_DIR；hook 行落 transcript 且载荷带 transcript_path', async () => {
     const { session } = await seedSession(db, dirs);
@@ -279,6 +285,8 @@ describe('服务端 hook 门面装配与收尾', () => {
       host,
     ).delete({ id: bWorkspaceId });
 
+    // 删除面清理链不阻塞返回（R96）——轮询等两条 SessionEnd 落地
+    await untilTrue(() => runs.length >= 2);
     expect(runs.map((run) => run.event)).toEqual(['SessionEnd', 'SessionEnd']);
     expect(runs.map((run) => run.payload.reason)).toEqual([
       'session_deleted',

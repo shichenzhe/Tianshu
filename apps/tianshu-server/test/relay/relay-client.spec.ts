@@ -1,5 +1,8 @@
 import WebSocket from 'ws';
-import { INestApplication } from '@nestjs/common';
+import { INestApplication, ShutdownSignal } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { instanceId } from 'src/modules/info/info.controller';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
@@ -12,7 +15,10 @@ import {
   stopHeadlessRelay,
   type HeadlessRelayApp,
 } from 'src/relay/relay-client';
-import { shutdownAndExit } from 'src/commons/web/shutdown';
+import {
+  nestedShutdownSignals,
+  shutdownAndExit,
+} from 'src/commons/web/shutdown';
 import { createTestDb, type TestDb } from '../support/test-db';
 import { createTestApp } from '../support/test-app';
 
@@ -409,5 +415,49 @@ describe('shutdownAndExit（统一信号收口，main.ts gracefullShutdown 消�
     }
     expect(calls).toEqual(['settle', 'close']);
     expect(exitCalls).toEqual([0]);
+  });
+});
+
+describe('nestedShutdownSignals（HK 批 3 R95：SIGTERM / SIGINT 只由统一收口接管）', () => {
+  it('缺省排除 SIGTERM / SIGINT，其余 ShutdownSignal 全部交给 Nest 自带关停钩子', () => {
+    const nested = nestedShutdownSignals();
+    expect(nested).not.toContain(ShutdownSignal.SIGTERM);
+    expect(nested).not.toContain(ShutdownSignal.SIGINT);
+    expect([...nested].sort()).toEqual(
+      Object.values(ShutdownSignal)
+        .filter(
+          (signal) =>
+            signal !== ShutdownSignal.SIGTERM &&
+            signal !== ShutdownSignal.SIGINT,
+        )
+        .sort(),
+    );
+  });
+
+  it('与真实 Nest 配合：不给 SIGTERM / SIGINT 挂监听器；其余信号挂上、app.close() 后摘除', async () => {
+    const count = (signal: NodeJS.Signals) => process.listenerCount(signal);
+    const before = {
+      SIGTERM: count('SIGTERM'),
+      SIGINT: count('SIGINT'),
+      SIGHUP: count('SIGHUP'),
+    };
+    const app = await Test.createTestingModule({ providers: [] }).compile();
+    app.enableShutdownHooks(nestedShutdownSignals());
+    expect(count('SIGTERM')).toBe(before.SIGTERM);
+    expect(count('SIGINT')).toBe(before.SIGINT);
+    expect(count('SIGHUP')).toBe(before.SIGHUP + 1);
+    await app.close();
+    expect(count('SIGHUP')).toBe(before.SIGHUP);
+  });
+
+  it('main.ts 接线守护：Nest 自带关停钩子只挂 nestedShutdownSignals()', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../src/main.ts'),
+      'utf8',
+    );
+    expect(source).toMatch(
+      /app\.enableShutdownHooks\(nestedShutdownSignals\(\)\)/,
+    );
+    expect(source).not.toMatch(/app\.enableShutdownHooks\(\)/);
   });
 });

@@ -408,10 +408,12 @@ export class SessionRepository {
       this.prisma.messageRecord.deleteMany({ where: { sessionId: id } }),
       this.prisma.sessionRecord.delete({ where: { id } }),
     ]);
-    // HK：已 start 的会话先结算 SessionEnd(session_deleted)，再删记录文件
-    // （hook 载荷带 transcript_path——文件须在场）
-    await this.hooks?.sessionDeleted([id]);
-    // TR：删会话即删记录文件（best-effort，投影器自吞错）
-    await this.transcripts?.remove([id]);
+    // HK + TR：SessionEnd(session_deleted) 先结算、记录文件随后删（裁定
+    // R13）——清理链不阻塞删除返回（R96：桌面 deleteSession 同形，批删时
+    // 请求不被最慢的 SessionEnd hook 拖住）；两者均自吞错。链头对 hooks
+    // 缺席兜底（直构可缺省）：可选链会短路整条链，记录文件就删不掉了
+    void (this.hooks?.sessionDeleted([id]) ?? Promise.resolve()).finally(
+      () => void this.transcripts?.remove([id]),
+    );
   }
 }

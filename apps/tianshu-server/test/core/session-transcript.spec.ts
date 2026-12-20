@@ -339,6 +339,8 @@ describe('会话记录无头端接线', () => {
     expect(await transcripts.sweepOrphans()).toBe(1);
     expect(existsSync(fileOf(999_001))).toBe(false);
     await new SessionRepository(db.prisma, transcripts).delete(session.id);
+    // 清理链不阻塞删除返回（R96）——等会话尾链排空（remove 已入队在其前）
+    await transcripts.touch(session.id);
     expect(existsSync(fileOf(session.id))).toBe(false);
   }, 15000);
 

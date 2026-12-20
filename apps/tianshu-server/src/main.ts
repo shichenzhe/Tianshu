@@ -199,6 +199,8 @@ function initSwagger(app: NestFastifyApplication) {
  * 下次启动 recoverInterruptedRuns 兜底。relay 分支经 beforeAppClose 注入停
  * relay 前置步骤；收口流程在 commons/web/shutdown.ts（旧版 gracefulShutdown
  * 闭包从未被调用，属死代码；relay 分支原独立信号注册已合并至此）。
+ * app.close() 带 3 秒兜底时限——SSE 客户端在线时 fastify 的 close 等不完活跃
+ * 连接，到时强收（裁定 R115）。
  */
 let beforeAppClose: (() => void) | null = null;
 

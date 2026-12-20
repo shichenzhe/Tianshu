@@ -632,8 +632,6 @@ export class ChatRunnerService implements OnModuleInit {
       });
       // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
       void this.transcripts?.recordCompact(options.sessionId, 'clear');
-      // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
-      void this.transcripts?.recordCompact(options.sessionId, 'clear');
       // 摘要指令走一次普通发送轮（指令落 user 行 + 流式可见，与
       // 桌面 sendRound(COMPACT_DIRECTIVE) 同语义——无头端无自动压缩，
       // 不存在指令豁免问题）

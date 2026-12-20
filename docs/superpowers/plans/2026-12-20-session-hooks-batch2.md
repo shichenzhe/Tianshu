@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。Task 2 / 3 / 4 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。Task 2–6 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -81,6 +81,7 @@ apps/tianshu-desktop/electron/
   domains/app-settings/settings.service.ts            开关写入失效缓存
   domains/ai/agent/child-env.ts                       buildChildEnv 抽出（bash 工具与 hook 共用）
   domains/ai/agent/tool-hooks.ts                      ToolHooksPort 类型 + runToolCallWithHooks（判定链包装层）
+  domains/ai/agent/abort-race.ts                      流中止竞速助手（raceWithAbort / abortedToolOutcome；自 tool-gate.ts 抽出，判定核与包装层共用）
   domains/ai/agent/tool-gate.ts                       runToolCall 拆包装层 + 判定核；三处插入
   domains/ai/agent/{member-loop,dispatch-member-tool,chat-toolset}.ts   subagent 标识 / onMemberStart
   domains/ai/chat/assistant-text.ts                   extractAssistantText 抽出
@@ -3720,6 +3721,8 @@ Expected: 0 或仅 WARN——`agent-command-tool` 对的差异行数下降（`bu
 
 ### Task 6: 工具判定链接线——`runToolCall` 包装层与成员循环标识
 
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R42–R47（见计划头「执行期裁定」）——`ToolHooksPort` 的四个 hook 方法末参为调用上下文 `ToolHookCallContext { signal?, subagent? }`（判定链逐次传入流中止信号与成员标识，`toolHookContext` 构造）；三处 hook 等待与流中止信号竞速（`raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入新模块 `agent/abort-race.ts`，另出 `abortedToolOutcome`）；包装层早退条件加 `agent.unattended ||`；PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 `HOOK_DENIED_FALLBACK`（「该操作被 hook 拒绝」）、卡片预览保留尾注。下文逐字代码是裁定前的版本，**以落地代码为准**。
+
 **Files:**
 - Create: `apps/tianshu-desktop/electron/domains/ai/agent/tool-hooks.ts`
 - Modify: `apps/tianshu-desktop/electron/domains/ai/agent/tool-gate.ts`
@@ -4497,7 +4500,7 @@ HK 批 2（2026-12-20）：桌面侧接入生命周期 hook——runToolCall 拆
 - Test: `apps/tianshu-desktop/tests/ai/hooks/hook-service.test.ts`、`hook-ipc.test.ts`；`apps/tianshu-desktop/tests/commons/ipc-channels.test.ts`（追加一例）
 
 **Interfaces:**
-- Consumes: Task 2–4 `@tianshu/core/hooks`；Task 5 loader / approvals / executors；Task 6 `ToolHooksPort` 及三个 verdict 类型。
+- Consumes: Task 2–4 `@tianshu/core/hooks`；Task 5 loader / approvals / executors；Task 6 `ToolHooksPort` 及三个 verdict 类型，与调用上下文 `ToolHookCallContext { signal?, subagent? }`（判定链逐次传入流中止信号与成员标识——批 2 裁定 R42 / R43）。
 - Produces:
   - `extractAssistantText(blocksJson: string): string`（`chat/assistant-text.ts`）
   - `SessionTranscriptService.recordHookEvent(sessionId, event: HookTranscriptInput): Promise<void>`、`existingFilePath(sessionId): Promise<string | null>`；导出 `HookTranscriptInput = Omit<HookRecord, keyof TranscriptEnvelope | "type">` 与 `workspaceDirectoryOf(workspaceId: number | null): Promise<string | null>`
@@ -4510,7 +4513,7 @@ HK 批 2（2026-12-20）：桌面侧接入生命周期 hook——runToolCall 拆
     - `stop({ sessionId, before, stopHookActive, permissionMode, signal }): Promise<{ continuation: string } | null>`
     - `preCompact({ sessionId, trigger })`、`subagentStart({ sessionId, memberId, memberName, task })`、`subagentStop({ sessionId, memberId, memberName })`
     - `sessionDeleted(sessionIds): Promise<void>`、`endAllOnQuit(): Promise<void>`、`installQuitGuard(): void`
-    - `toolHooksFor({ sessionId, cwd, permissionMode, subagent?, abortTurn }): ToolHooksPort`
+    - `toolHooksFor({ sessionId, cwd, permissionMode, abortTurn }): ToolHooksPort`——端口方法末参 `ctx: ToolHookCallContext`：流中止信号交给 `runHooks` 收割 hook 进程；成员标识进载荷 `agent_id` / `agent_type`（由判定链逐次传入，端口每流一个、不绑定成员——批 2 裁定 R42 / R43）
     - `systemMessage(message: string, sessionId?: number): void`
     - `list(workspaceId: number | null, userId): Promise<HooksListView>`、`approve(fingerprint, userId, workspaceId = null)`、`reject(fingerprint, userId, workspaceId = null)`、`recentRuns(): HookRunRecord[]`、`openConfig(target: HookScope, workspaceId: number | null, userId): Promise<string>`
   - `setHookService(service)`、`hooks(): HookService`（未装配 = no-op 实例，裁定 R15）
@@ -4696,12 +4699,12 @@ describe("总开关", () => {
     const file = hookFile("PreToolUse", "guard.sh");
     const t = makeService({ files: [file], enabled: "false", lastAssistant: { id: 9, text: "x" } });
     const hooks = t.service.toolHooksFor({ sessionId: 1, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
-    expect((await hooks.preToolUse("write", { a: 1 })).decision).toBe("none");
+    expect((await hooks.preToolUse("write", { a: 1 }, {})).decision).toBe("none");
     expect(await t.service.onTurnStart({ sessionId: 1, turnKind: "send", permissionMode: "default" })).toBeUndefined();
     expect(t.loader).not.toHaveBeenCalled();
     t.db.findMany.mockResolvedValue([{ name: "hooksEnabled", value: "true" }]);
     t.service.invalidateEnabled();
-    await hooks.preToolUse("write", { a: 1 });
+    await hooks.preToolUse("write", { a: 1 }, {});
     expect(t.loader).toHaveBeenCalled();
   });
 });
@@ -4786,26 +4789,51 @@ describe("Stop", () => {
 });
 
 describe("工具 hook 面", () => {
-  it("PreToolUse deny / updatedInput / PermissionRequest / Post 的映射；载荷带工具名、输入与成员标识", async () => {
+  it("PreToolUse deny / updatedInput / PermissionRequest / Post 的映射；载荷带工具名、输入与成员标识；中止信号透传执行器", async () => {
     const files = [hookFile("PreToolUse", "pre.sh"), hookFile("PermissionRequest", "perm.sh"), hookFile("PostToolUse", "post.sh")];
     const t = makeService({ files });
     for (const file of files) await t.service.approve(file.hooks[0].fingerprint, 1);
-    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "full", subagent: { id: "reviewer", name: "审查员" }, abortTurn: vi.fn() });
+    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "full", abortTurn: vi.fn() });
+    const controller = new AbortController();
+    const ctx = { subagent: { id: "reviewer", name: "审查员" }, signal: controller.signal };
     t.command.mockResolvedValueOnce({ outcome: "success", exitCode: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: "不行", updatedInput: { path: "b" } } }), stderr: "" });
-    const pre = await hooks.preToolUse("write", { path: "a" });
+    const pre = await hooks.preToolUse("write", { path: "a" }, ctx);
     expect(pre).toMatchObject({ decision: "deny", reason: "不行", updatedInput: { path: "b" }, stop: false });
     expect(JSON.parse(t.command.mock.calls[0][0].payload)).toMatchObject({ tool_name: "write", tool_input: { path: "a" }, agent_id: "reviewer", agent_type: "审查员", permission_mode: "full" });
-    expect(await hooks.permissionRequest("write", { path: "a" })).toBeUndefined();
-    expect(await hooks.postToolUse("write", { path: "a" }, "ok", false)).toEqual({ context: [], blockReasons: [], stop: false });
+    expect(t.command.mock.calls[0][0].signal).toBe(controller.signal);
+    expect(await hooks.permissionRequest("write", { path: "a" }, ctx)).toBeUndefined();
+    expect(await hooks.postToolUse("write", { path: "a" }, "ok", false, ctx)).toEqual({ context: [], blockReasons: [], stop: false });
     expect(t.recordHook).toHaveBeenCalledTimes(3);
+  });
+
+  it("主对话的调用上下文不带成员标识：载荷无 agent_id / agent_type 键", async () => {
+    const file = hookFile("PreToolUse", "pre.sh");
+    const t = makeService({ files: [file] });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
+    await hooks.preToolUse("write", {}, {});
+    const payload = JSON.parse(t.command.mock.calls[0][0].payload);
+    expect(payload).not.toHaveProperty("agent_id");
+    expect(payload).not.toHaveProperty("agent_type");
+  });
+
+  it("中止信号已触发：零执行、空决议（「停止」之后不跑 hook）", async () => {
+    const file = hookFile("PreToolUse", "pre.sh");
+    const t = makeService({ files: [file] });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
+    const controller = new AbortController();
+    controller.abort();
+    expect((await hooks.preToolUse("write", {}, { signal: controller.signal })).decision).toBe("none");
+    expect(t.command).not.toHaveBeenCalled();
   });
 
   it("无 hook 配置：判定为空、零执行；loader 抛错 fail-open", async () => {
     const t = makeService();
     const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
-    expect(await hooks.preToolUse("write", {})).toEqual({ decision: "none", reason: undefined, updatedInput: undefined, context: [], stop: false, stopReason: undefined });
+    expect(await hooks.preToolUse("write", {}, {})).toEqual({ decision: "none", reason: undefined, updatedInput: undefined, context: [], stop: false, stopReason: undefined });
     t.loader.mockRejectedValue(new Error("disk"));
-    expect((await hooks.preToolUse("write", {})).decision).toBe("none");
+    expect((await hooks.preToolUse("write", {}, {})).decision).toBe("none");
   });
 });
 
@@ -4856,7 +4884,7 @@ describe("近期运行 / 系统消息 / 配置打开", () => {
     const t = makeService({ files: [hookFile("PreToolUse", "p.sh")] });
     await t.service.approve(hookFile("PreToolUse", "p.sh").hooks[0].fingerprint, 1);
     const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
-    for (let i = 0; i < 205; i++) await hooks.preToolUse("write", {});
+    for (let i = 0; i < 205; i++) await hooks.preToolUse("write", {}, {});
     expect(t.service.recentRuns()).toHaveLength(200);
     expect(t.recordHook).toHaveBeenCalledWith(2, expect.objectContaining({ event: "PreToolUse", hookType: "command", outcome: "success", target: "p.sh" }));
   });
@@ -5005,6 +5033,7 @@ import type { SecurityEvent } from "../../../../src-react/domains/security/model
 import type {
   PostToolUseVerdict,
   PreToolUseVerdict,
+  ToolHookCallContext,
   ToolHooksPort,
 } from "../agent/tool-hooks";
 import {
@@ -5173,11 +5202,11 @@ interface EmitInput {
   signal?: AbortSignal;
 }
 
+/** 工具事件端口的会话绑定部分；成员标识与中止信号逐次经调用上下文传入（ToolHookCallContext） */
 interface ToolSession {
   sessionId: number;
   cwd: string;
   permissionMode: PermissionMode;
-  subagent?: { id: string; name: string };
 }
 
 function productionDeps(): ResolvedDeps {
@@ -5530,35 +5559,36 @@ export class HookService {
 
   // ---------- 工具 hook 面 ----------
 
-  /** 判定链消费的端口（ChatService.resolveAgentOptions 每流装配一次） */
+  /** 判定链消费的端口（ChatService.resolveAgentOptions 每流装配一次）。成员标识与
+   *  流中止信号由判定链逐次经调用上下文传入（tool-hooks.ts 的 toolHookContext）——
+   *  端口不绑定成员；信号交给 runHooks 收割 hook 进程（spec §5.7） */
   toolHooksFor(input: {
     sessionId: number;
     /** 工作空间绑定目录；未绑定为 null（回落数据根分组目录） */
     cwd: string | null;
     permissionMode: PermissionMode;
-    subagent?: { id: string; name: string };
     abortTurn: (reason: string) => void;
   }): ToolHooksPort {
     const session: ToolSession = {
       sessionId: input.sessionId,
       cwd: input.cwd ?? this.deps.dataHome(),
       permissionMode: input.permissionMode,
-      ...(input.subagent ? { subagent: input.subagent } : {}),
     };
+    const call = (ctx: ToolHookCallContext) => ({ ...session, ...ctx });
     return {
-      preToolUse: async (toolName, toolInput) => {
+      preToolUse: async (toolName, toolInput, ctx) => {
         const decision = await this.emit({
           event: "PreToolUse",
-          ...session,
+          ...call(ctx),
           toolName,
           fields: { tool_name: toolName, tool_input: toolInput },
         });
         return toPreToolUseVerdict(decision);
       },
-      permissionRequest: async (toolName, toolInput) => {
+      permissionRequest: async (toolName, toolInput, ctx) => {
         const decision = await this.emit({
           event: "PermissionRequest",
-          ...session,
+          ...call(ctx),
           toolName,
           fields: { tool_name: toolName, tool_input: toolInput },
         });
@@ -5566,10 +5596,10 @@ export class HookService {
           ? { approved: decision.decision === "approve", reason: decision.reason }
           : undefined;
       },
-      approvalPending: (toolName, toolInput) => {
+      approvalPending: (toolName, toolInput, ctx) => {
         void this.emit({
           event: "Notification",
-          ...session,
+          ...call(ctx),
           toolName,
           fields: {
             message: `${toolName} 请求审批`,
@@ -5579,10 +5609,10 @@ export class HookService {
           },
         });
       },
-      postToolUse: async (toolName, toolInput, toolResponse, failed) => {
+      postToolUse: async (toolName, toolInput, toolResponse, failed, ctx) => {
         const decision = await this.emit({
           event: failed ? "PostToolUseFailure" : "PostToolUse",
-          ...session,
+          ...call(ctx),
           toolName,
           fields: {
             tool_name: toolName,
@@ -7928,7 +7958,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 「模块化业务域」在 `transcript` 条目之后新增：
 
 ```markdown
-- hooks - 生命周期 Hook 域（HK 批 2 桌面 / 批 3 服务端，2026-12-20，设计见同一 spec 的 §5）：十二事件（SessionStart / UserPromptSubmit / PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure / Notification / SubagentStart / SubagentStop / Stop / PreCompact / SessionEnd，事件名与 Claude Code 逐一对应）——引擎单份在 `@tianshu/core/hooks`，桌面 `electron/domains/ai/hooks/`（`hook-config-loader` 三作用域配置读取与 mtime+size 缓存、`hook-approvals` option 表 `type="hookApproval"` 审阅登记、`hook-executors` 执行器装配、`hook-service` 门面、`hook-ipc` 五个 invoke 通道 `hooks:list/approve/reject/recentRuns/openConfig` + 两个事件 `hooks:pending` / `hooks:systemMessage`）；配置三作用域同形（用户级 `<数据根分组>/settings.json`、工作空间共享 `<工作空间>/.tianshu/settings.json`、工作空间本地 `.tianshu/settings.local.json`，界面建该文件时写 `.tianshu/.gitignore`），取并集；缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；http hook 的 header 值里 `${VAR}` 在发送时取自 hook 子进程环境（批准闸之后解析，不进指纹）；**审阅制**——指纹 = `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd, headers 规范形]))`（headers：头名小写并按键名排序，command 为 null），未经用户显式批准一律不执行，改命令 / 换工作空间即重新待审阅，批准 / 拒绝只经 `hooks:approve` / `hooks:reject`（模型无工具可触达，写安全审计 `hooks.approved` / `hooks.rejected`）；触发点经两个接缝注入——`AgentStreamOptions.hooks`（`agent/tool-hooks.ts` 包装 `runToolCall`：内置硬线之后、审批判定之前）与 `ChatService` 的回合包装层（回合级事件；Stop 续跑以合成 user 轮交付、每用户回合上限 8 次不重置）；引擎 fail-open（异常 / 超时 / 非法输出不阻断主流程），无人值守链路（automation / 编排图 / UI 测试）不注入；`hooks()` 未装配返回 no-op（无 hook 场景与既有测试零回归）；渲染层 `src-react/domains/ai/hooks/`（设置 → Hook 页 `HooksGroup`、待审阅 toast 直达、`hooks:systemMessage` 提示）——远程主机态仅提示本地可用（批 3 接 `server:hooks*` 主机路由）
+- hooks - 生命周期 Hook 域（HK 批 2 桌面 / 批 3 服务端，2026-12-20，设计见同一 spec 的 §5）：十二事件（SessionStart / UserPromptSubmit / PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure / Notification / SubagentStart / SubagentStop / Stop / PreCompact / SessionEnd，事件名与 Claude Code 逐一对应）——引擎单份在 `@tianshu/core/hooks`，桌面 `electron/domains/ai/hooks/`（`hook-config-loader` 三作用域配置读取与 mtime+size 缓存、`hook-approvals` option 表 `type="hookApproval"` 审阅登记、`hook-executors` 执行器装配、`hook-service` 门面、`hook-ipc` 五个 invoke 通道 `hooks:list/approve/reject/recentRuns/openConfig` + 两个事件 `hooks:pending` / `hooks:systemMessage`）；配置三作用域同形（用户级 `<数据根分组>/settings.json`、工作空间共享 `<工作空间>/.tianshu/settings.json`、工作空间本地 `.tianshu/settings.local.json`，界面建该文件时写 `.tianshu/.gitignore`），取并集；缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；http hook 的 header 值里 `${VAR}` 在发送时取自 hook 子进程环境（批准闸之后解析，不进指纹）；**审阅制**——指纹 = `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd, headers 规范形]))`（headers：头名小写并按键名排序，command 为 null），未经用户显式批准一律不执行，改命令 / 换工作空间即重新待审阅，批准 / 拒绝只经 `hooks:approve` / `hooks:reject`（模型无工具可触达，写安全审计 `hooks.approved` / `hooks.rejected`）；触发点经两个接缝注入——`AgentStreamOptions.hooks`（`agent/tool-hooks.ts` 包装 `runToolCall`：内置硬线之后、审批判定之前；端口方法逐次携带调用上下文——成员标识进载荷 `agent_id` / `agent_type`、流中止信号让三处 hook 等待随「停止」收割，竞速助手在 `agent/abort-race.ts`）与 `ChatService` 的回合包装层（回合级事件；Stop 续跑以合成 user 轮交付、每用户回合上限 8 次不重置）；引擎 fail-open（异常 / 超时 / 非法输出不阻断主流程），无人值守链路（automation / 编排图 / UI 测试）不注入；`hooks()` 未装配返回 no-op（无 hook 场景与既有测试零回归）；渲染层 `src-react/domains/ai/hooks/`（设置 → Hook 页 `HooksGroup`、待审阅 toast 直达、`hooks:systemMessage` 提示）——远程主机态仅提示本地可用（批 3 接 `server:hooks*` 主机路由）
 ```
 
 (1b) `README.md` 在「Session transcripts」条目之后新增；`README.zh-CN.md` 在「会话记录」条目之后新增（两份同步）：
@@ -8005,6 +8035,9 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.5 表 `2` / 4xx·5xx 行 | 句末追加「；例外见 §5.1 `Stop` 行的脚本缺失型降级（R5）」 |
 | §5.6 `updatedInput` 行 | 「依次应用，后者覆盖前者」→「依次应用，后者**整体替换**前者（不做浅合并——浅合并会拼出谁都没写过的参数，批 2 裁定 R8）」 |
 | §5.6「硬线不被 hook 覆盖」列表 | 在「`PreToolUse: allow` 只跳过**询问级**审批…」之后插入一条「`PermissionRequest: approve` 代替**用户在审批点的决议**——含危险分级 / 批量删除阈值的审批（批 2 裁定 R10：PermissionRequest 的价值就是在「真要询问」时自动决议，否则与 `PreToolUse: allow` 完全重复；hook 是用户显式批准过的代码，信任级等同用户本人的决议）。程序黑名单与无人值守强拒在 hook 评估之前已返回，不在其列」 |
+| §5.4 `agent_id` / `agent_type` 注（补） | 「仅成员循环内的工具事件：成员 id / 名」句末追加「；由判定链逐次经调用上下文传入（`toolHookContext`：成员标识 + 流中止信号），工具事件的端口每流一个、不绑定成员（批 2 裁定 R42）」 |
+| §5.7 中止行（补） | 「回合 `abortSignal` 触发即收割」句末追加「；判定链的三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）另与流中止信号竞速——中止 = 无决议：工具不执行 / 不挂起 / 工具结果原样返回，且「停止」之后不再发 Notification（批 2 裁定 R43：端口是接口，不认信号的实现不得拖住流）」 |
+| §5.6「PreToolUse 在 server 危险工具总闸与无人值守强拒之后才评估」 | 句末追加「；桌面实现：无人值守 agent 一律不评估 hook（即使误注入——纵深防御，批 2 裁定 R45）。PostToolUse / PostToolUseFailure 载荷的 `tool_input` 取**实际执行的输入**（`updatedInput` 改写后；各 hook 在 PreToolUse 里看到的仍是原始输入，批 2 裁定 R46）」 |
 | §5.8 表 `Stop: block` 行 | 「同上——以之为 `requestSystem` 再跑一轮 `streamAndPersist`，**不新增 user 行**」→「以**合成 user 轮**再跑一轮（`stop_hook_active: true`）——续跑指令置于刚落库的 assistant 回复之后的回喂副本，不落库、UI 不显示（批 2 裁定 R2：`requestSystem` 注在最后一条 user 消息尾部、位于本轮回复之前，模型看到的历史以自己的终答结尾，位置不对）」 |
 | §5.8「Stop 续跑上限」段 | 「单回合最多续跑 8 次」→「每用户回合最多续跑 8 次、**不重置**（续跑轮里调用工具不清零——批 2 裁定 R4）」；句末追加「上下文（`additionalContext` 与纯文本）合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，R6）。」 |
 | §5.9 表「用户可见」行 | 句末追加「；非阻断错误：提示类事件（SessionStart / UserPromptSubmit）toast，工具事件只进近期运行与 transcript（批 2 裁定 R20）；`systemMessage` 与续跑上限提示经 `hooks:systemMessage` 广播给渲染层」 |
@@ -8038,6 +8071,7 @@ const SIDE_EFFECT_IMPORT = /(?:^|[;\s])import\s+["']([^"']+)["']/gm;
 const WATCH = [
   "electron/domains/ai/agent/tool-gate.ts",
   "electron/domains/ai/agent/tool-hooks.ts",
+  "electron/domains/ai/agent/abort-race.ts",
   "electron/domains/ai/hooks/hook-service.ts",
   "electron/domains/ai/hooks/hook-ipc.ts",
   "electron/domains/ai/agent/member-loop.ts",

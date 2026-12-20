@@ -5404,7 +5404,7 @@ cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/t
 - Modify: `apps/tianshu-desktop/src-react/i18n/locales/zh-CN/settings.json:417-459`（`hooks` 子树）
 - Modify: `apps/tianshu-desktop/src-react/i18n/locales/en-US/settings.json:417-459`（`hooks` 子树）
 - Modify: `apps/tianshu-desktop/tests/ai/automation-uitest-form.test.tsx:284-295,346-357`（`HostCaps` 字面量补 `hooks`）
-- Test: `apps/tianshu-desktop/tests/app-settings/hooks-group.test.tsx`（远程态三用例）
+- Test: `apps/tianshu-desktop/tests/app-settings/hooks-group.test.tsx`（远程态四用例）
 - Test: `apps/tianshu-desktop/tests/ai/hooks-events.test.ts`（远程帧用例 + 接线守护）
 - Test: `apps/tianshu-desktop/tests/ai/console/server-api-wire.test.ts`（`HooksApi` 主机路由 wire 形状）
 - Test: `apps/tianshu-desktop/tests/ai/console/connections.test.ts:848-983`（通道清单 + 四直通接线）
@@ -5712,7 +5712,16 @@ const hooksApi = vi.hoisted(() => ({
 }));
 ```
 
-`beforeEach` 里 `hostKind.value = "local";` 改为 `hostState.kind = "local"; hostState.hooksCap = true;`。原用例「远程主机态只显示本地可用提示，不发请求」整条替换为三条：
+同时把该文件的 mock 工厂改为同时导出 `isHooksForbidden`（Step 6 的组件以模块级命名导入它，mock 模块缺该导出时运行时抛 `No "isHooksForbidden" export is defined on the … mock`）：
+
+```tsx
+vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({
+  HooksApi: hooksApi,
+  isHooksForbidden: hooksApi.isHooksForbidden,
+}));
+```
+
+`beforeEach` 里 `hostKind.value = "local";` 改为 `hostState.kind = "local"; hostState.hooksCap = true;`。原用例「远程主机态只显示本地可用提示，不发请求」整条替换为四条：
 
 ```tsx
   it("远程主机缺 hooks 能力（旧端）：提示不支持，不发请求", () => {
@@ -5769,10 +5778,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 ```ts
 import { initHookEvents } from "@/domains/ai/hooks/lib/hook-events";
-import {
-  LOCAL_HOST_CAPS,
-  useHostStore,
-} from "@/domains/ai/host-routing/host.store";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 ```
 
 「hook 事件接线守护」`describe` 之前插入：
@@ -5844,13 +5850,13 @@ describe("initHookEvents 远程帧（HK 批 3，裁定 R81）", () => {
 });
 ```
 
-「hook 事件接线守护」的 `it` 末尾追加远程拦截桥两条断言：
+「hook 事件接线守护」的 `it` 末尾追加远程拦截桥两条断言（第一条正则写作 `&&\s*`——仓库 eslint 以 error 级强制 prettier，实现里的条件必在 `&&` 后折行）：
 
 ```ts
     // HK 批 3 远程拦截桥（裁定 R80）：远程主机下 HOOK_PROMPT_BLOCKED 错误
     // chunk 弹与本地 reject 链同款文案（前缀码映射，理由内插）
     expect(send).toMatch(
-      /chunk\.errorCode === "HOOK_PROMPT_BLOCKED" && activeHost\(\)\.kind === "remote"/,
+      /chunk\.errorCode === "HOOK_PROMPT_BLOCKED" &&\s*activeHost\(\)\.kind === "remote"/,
     );
     expect(send).toMatch(
       /toast\.error\(hookPromptBlockedMessage\(chunk\.message\)\)/,
@@ -5979,7 +5985,7 @@ describe("useChatSend 远程拦截桥（HK 批 3，裁定 R80）", () => {
 - [ ] **Step 3: 跑测试确认失败**
 
 Run: `cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest run tests/ai/console/hooks-notice-bridge.test.ts tests/ai/chat-send-remote-block.test.tsx tests/app-settings/hooks-group.test.tsx tests/ai/hooks-events.test.ts > /tmp/tr-batch3/logs/t7-red.log 2>&1; echo "exit=$?"`
-Expected: `exit=1`——`hooks-notice-bridge` 两条红（`hooks.notice` 未进转发白名单，零广播）；`chat-send-remote-block` 远程拦截用例红（仍被抑制、零 toast）；`hooks-group` 远程三条红（仍渲染 `localOnly` 提示）；`hooks-events` 远程帧用例红（未订阅合并通道）。
+Expected: `exit=1`——`hooks-notice-bridge` 两条红（`hooks.notice` 未进转发白名单，零广播）；`chat-send-remote-block` 远程拦截用例红（仍被抑制、零 toast）；`hooks-group` 远程四条红（前三条仍渲染 `localOnly` 提示；第四条因不发请求、错误 toast 不出现）；`hooks-events` 远程帧用例红（未订阅合并通道）。
 
 - [ ] **Step 4: 主进程——通道白名单、转发白名单与四直通**
 
@@ -6056,7 +6062,7 @@ Expected: `exit=1`——`hooks-notice-bridge` 两条红（`hooks.notice` 未进�
 `apps/tianshu-desktop/src-react/domains/ai/hooks/api/hooks.api.ts`——头注释的末句「远程主机态不调用（批 3 接主机路由）。」改为「远程主机态（HK 批 3，裁定 R86）：list / approve / reject / recentRuns 经 routeInvoke 走 `server:hooks*` 四直通（无头端 hooks/* 端点全 owner 专属——成员 403、未知指纹与未绑定空间 404 直出真状态码，信封拆解复用 `ServerApi.requestRemote`）；openConfig 仅本地。」。import 段改为：
 
 ```ts
-import { invoke, type IPCChannel } from "@/lib/ipc";
+import { invoke } from "@/lib/ipc";
 import { routeInvoke } from "@/domains/ai/host-routing/host-route";
 import {
   RemoteRequestError,
@@ -6454,7 +6460,7 @@ error 分支（`} else if (chunk.type === "error") {` 起）替换为：
 
 - [ ] **Step 8: 既有测试的清单更新**
 
-`apps/tianshu-desktop/tests/ai/console/connections.test.ts`——`describe("IPC 装配（registerServerIpc）")` 首条 `it` 的标题：`124 通道注册（` 改为 `128 通道注册（`，并在标题末尾 `+runTraceRead 直通）` 之前插入 `；HK 批 3 +hooks 审阅四直通`。通道清单数组在 `"server:graphToggle",` 之后插入四项（字母序）：
+`apps/tianshu-desktop/tests/ai/console/connections.test.ts`——`describe("IPC 装配（registerServerIpc）")` 首条 `it` 的标题：`124 通道注册（` 改为 `129 通道注册（`（数组实测 125 条，不是下文预设的 124——先数一遍确认，不是则以实际长度 + 4 为准），并在标题末尾 `+runTraceRead 直通` 之后、收尾的 `）` 之前插入 `；HK 批 3 +hooks 审阅四直通`。通道清单数组在 `"server:graphToggle",` 之后插入四项（字母序）：
 
 ```ts
         "server:hooksApprove",
@@ -6517,7 +6523,7 @@ error 分支（`} else if (chunk.type === "error") {` 起）替换为：
 - [ ] **Step 9: 跑测试确认通过**
 
 Run: `cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest run tests/ai/console tests/app-settings tests/ai/hooks-events.test.ts tests/ai/chat-send-remote-block.test.tsx tests/commons/ipc-channels.test.ts tests/ai/host-routing tests/ai/map-ipc-error.test.ts tests/ai/hooks > /tmp/tr-batch3/logs/t7-green.log 2>&1; echo "exit=$?"`
-Expected: `exit=0`——新建两份 spec 全过；`hooks-group` 远程四条全过且本地五条零回归；`hooks-events` 远程帧三条 + 接线守护全过；`connections` 128 通道清单与四直通接线全过。
+Expected: `exit=0`——新建两份 spec 全过；`hooks-group` 远程四条全过且本地五条零回归；`hooks-events` 远程帧三条 + 接线守护全过；`connections` 129 通道清单与四直通接线全过。
 
 Run: `cd "$W/apps/tianshu-desktop" && rtk proxy npm run typecheck > /tmp/tr-batch3/logs/t7-typecheck.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`

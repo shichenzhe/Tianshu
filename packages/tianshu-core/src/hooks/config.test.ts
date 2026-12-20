@@ -103,6 +103,29 @@ describe("parseHookConfigFile", () => {
     expect(new Set(file.hooks.map((def) => def.fingerprint)).size).toBe(3);
   });
 
+  it("description 优先序：条目级非空白优先，未写条目级则继承组级", () => {
+    const file = parse(
+      JSON.stringify({
+        hooks: {
+          PostToolUse: [
+            {
+              description: "组级名",
+              hooks: [
+                { type: "command", command: "a.sh", description: "条目名" },
+                { type: "command", command: "b.sh" },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(file.state).toBe("ok");
+    expect(file.hooks.map((def) => def.description)).toEqual([
+      "条目名",
+      "组级名",
+    ]);
+  });
+
   it("文件缺席 → missing；无 hooks 键 / 空 hooks → ok 且零定义", () => {
     expect(parse(null)).toMatchObject({
       state: "missing",

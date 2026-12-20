@@ -7539,7 +7539,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts &
 - 桌面：636 文件 / 7407 条全过，但 vitest 捕获 1 个未处理错误——`tests/ai/model-picker-type-filter.test.tsx` 里弹层卸载后 `@radix-ui/react-focus-scope` 的自动聚焦定时器派发 `CustomEvent` 时抛 `parameter 1 is not of type 'Event'`（定时器落在测试环境拆除之后）。
 - 服务端：157 套件 156 过 1 失败、1722 条 1721 过 1 失败——`test/modules/session-resume.spec.ts` ④ 在 `waitFor` 见到 `finish` 块后同步断言收尾 `session.updated`，而两者之间隔一次 Prisma 读（`getSessionSummary`），全量并行负载下轮询先到即失败。
 
-两处文件本批均未改；本批加在恢复轮上的步骤（Stop 评估、回合留痕）都排在 `finish` 之前，`dispatchResumeTurn` 到 `publishSessionUpdated` 之间没有新增 await，没有拉长这段间隙；批 2 / 批 3 此前的全量日志里两条均零出现。同一棵树复核（HEAD 不变；`dist` 在首跑后被 E2E 冒烟脚本按同一份源码重建过）：服务端该 spec 隔离重跑 3 次均 exit 0（每次 5 条全过），服务端全量重跑 exit 0（157 / 1722），桌面全量重跑 exit 0（636 / 7407，无未处理错误）。按「终审后不开第二个修复波」不在本批修，两条记复杂度台账 P3-40 (15)。
+两处文件本批均未改；本批加在恢复轮上的步骤（Stop 评估、回合留痕）都排在 `finish` 之前，`dispatchResumeTurn` 到 `publishSessionUpdated` 之间没有新增 await，没有拉长这段间隙；批 2 / 批 3 此前的全量日志里两条均零出现，服务端那条在批 1 终审里已作为既有 flaky 登记在复杂度台账 P3-38 (11)，此前只是没有被实跑命中。同一棵树复核（HEAD 不变；`dist` 在首跑后被 E2E 冒烟脚本按同一份源码重建过）：服务端该 spec 隔离重跑 3 次均 exit 0（每次 5 条全过），服务端全量重跑 exit 0（157 / 1722），桌面全量重跑 exit 0（636 / 7407，无未处理错误）。按「终审后不开第二个修复波」不在本批修，两条记复杂度台账 P3-40 (15)。
 
 ### 端到端
 

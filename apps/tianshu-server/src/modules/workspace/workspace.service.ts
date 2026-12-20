@@ -4,6 +4,7 @@ import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
+import { HookService } from 'src/core/hooks/hook.service';
 import { WorkspaceIdDto } from './dto/workspace-id.dto';
 import { WorkspaceSaveDto } from './dto/workspace-save.dto';
 
@@ -34,6 +35,9 @@ export class WorkspaceService {
     // TR：会话记录门面（ChatCoreModule 导出；测试直构可缺省）
     @Optional()
     private readonly transcripts?: SessionTranscriptService,
+    // HK：hook 门面（ChatCoreModule 导出；测试直构可缺省）——删会话前结算 SessionEnd
+    @Optional()
+    private readonly hooks?: HookService,
   ) {}
 
   /** 批③（2026-11-01）：写后发 workspace.changed 列表级刷新信号（SSE/relay
@@ -156,6 +160,8 @@ export class WorkspaceService {
       });
       await tx.workspace.delete({ where: { id: dto.id } });
     });
+    // HK：已 start 的会话先结算 SessionEnd(session_deleted)，再删记录文件
+    await this.hooks?.sessionDeleted(sessionIds);
     // TR：会话记录文件随删（清理非写入，best-effort 门面自吞错——desktop
     // deleteWorkspace 事务后 remove(sessionIds) 同款；迟于本点的遗漏由
     // 启动清扫兜底）

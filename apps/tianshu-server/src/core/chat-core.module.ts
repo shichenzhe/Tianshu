@@ -8,6 +8,9 @@
  * （缺省 sandboxEnabled=true，内置敏感路径保护即生效），闭包实时读配置。
  * HTTP 节点守卫策略（逃生口 2026-11-04）同宿主装配：tianshu.graph 段
  * → installGraphHttpUrlPolicy（缺省严拦，见 graph-executor seam 注释）。
+ * 会话记录门面（TR 批）与生命周期 hook 门面（HK 批 3）各成模块（TranscriptModule
+ * / HooksModule）并在此再导出——HooksModule 需要与 ChatRunnerService 同一个
+ * SessionTranscriptService 实例，而 Nest 的 provider 只能在自身模块上下文解析。
  */
 import { Injectable, Module, type OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -23,17 +26,13 @@ import {
   resolveDataRoot,
   type ChatRunnerDeps,
 } from './chat-runner.service';
-import { SwaggerConfig } from 'src/commons/config/swagger-config.entity';
+import { HooksModule } from './hooks/hooks.module';
+import { TranscriptModule } from './transcript.module';
 import {
   installCommandGate,
   makeCommandDecider,
 } from 'src/core/security/command-gate';
 import { installFileGate, makeFileDecider } from 'src/core/security/file-gate';
-import {
-  SESSION_TRANSCRIPT_OPTIONS,
-  SessionTranscriptService,
-  type SessionTranscriptOptions,
-} from './session-transcript.service';
 
 /** 两门装配器（OnModuleInit 宿主；导出装配函数供单测直调） */
 export function installSecurityGates(configService: ConfigService): void {
@@ -110,7 +109,10 @@ class SecurityGateInstaller implements OnModuleInit {
 }
 
 @Module({
-  imports: [PrismaModule],
+  // TranscriptModule（会话记录门面）与 HooksModule（生命周期 hook 门面，HK 批 3
+  // 裁定 R74）经本模块再导出——消费 ChatCoreModule 的模块（session /
+  // workspace / permission）直接注入两个门面，无须各自再导入
+  imports: [PrismaModule, TranscriptModule, HooksModule],
   providers: [
     {
       provide: CHAT_RUNNER_DEPS,
@@ -146,28 +148,9 @@ class SecurityGateInstaller implements OnModuleInit {
           }),
       }),
     },
-    {
-      provide: SESSION_TRANSCRIPT_OPTIONS,
-      inject: [ConfigService],
-      useFactory: (configService: ConfigService): SessionTranscriptOptions => ({
-        dataRoot: resolveDataRoot(
-          configService.get<TianshuConfig>(
-            'tianshu',
-            TianshuConfigEntity.getDefault(),
-          ).dataRoot,
-        ),
-        appVersion: String(
-          configService.get<SwaggerConfig>(
-            'swagger',
-            SwaggerConfig.getDefault(),
-          ).version,
-        ),
-      }),
-    },
-    SessionTranscriptService,
     SecurityGateInstaller,
     ChatRunnerService,
   ],
-  exports: [ChatRunnerService, SessionTranscriptService],
+  exports: [ChatRunnerService, TranscriptModule, HooksModule],
 })
 export class ChatCoreModule {}

@@ -375,4 +375,39 @@ describe('shutdownAndExit（统一信号收口，main.ts gracefullShutdown 消�
     expect(brokenClose).toHaveBeenCalledTimes(1);
     expect(exitCalls).toEqual([0]);
   });
+
+  it('关闭前的异步步骤（HK 批 3 R82：SessionEnd 结算）先于 app.close()；步骤抛错仍继续关闭并退出', async () => {
+    const calls: string[] = [];
+    const close = jest.fn(() => {
+      calls.push('close');
+      return Promise.resolve();
+    });
+    exitCalls.length = 0;
+    await shutdownAndExit(
+      { close },
+      () => calls.push('before'),
+      () => {
+        calls.push('settle');
+        return Promise.resolve();
+      },
+    );
+    expect(calls).toEqual(['before', 'settle', 'close']);
+    expect(exitCalls).toEqual([0]);
+
+    exitCalls.length = 0;
+    calls.length = 0;
+    const errorSpy = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+    try {
+      await shutdownAndExit({ close }, undefined, () => {
+        calls.push('settle');
+        return Promise.reject(new Error('hook 结算失败'));
+      });
+    } finally {
+      errorSpy.mockRestore();
+    }
+    expect(calls).toEqual(['settle', 'close']);
+    expect(exitCalls).toEqual([0]);
+  });
 });

@@ -1,0 +1,51 @@
+/**
+ * 会话记录门面模块（HK 批 3 Task 3，裁定 R74）：SessionTranscriptService 原在
+ * ChatCoreModule 内装配；HooksModule 需要同一实例（hook 行留痕 / 载荷
+ * transcript_path），而 Nest 的 provider 只能在自身模块上下文解析——抽出独立
+ * 模块供两者导入。Nest 按模块类缓存实例：HooksModule 与 ChatCoreModule 导入
+ * 的是同一个 TranscriptModule，SessionTranscriptService 全进程单例。
+ * dataRoot 经 TIANSHU_DATA_ROOT 环境变量可覆盖（与桌面端测试隔离约定同构）。
+ */
+import { Module } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { PrismaModule } from 'src/commons/database/prisma.module';
+import { resolveDataRoot } from 'src/commons/util/path.util';
+import { SwaggerConfig } from 'src/commons/config/swagger-config.entity';
+import type { TianshuConfig } from 'src/commons/config/tianshu-config.entity';
+import { TianshuConfig as TianshuConfigEntity } from 'src/commons/config/tianshu-config.entity';
+import {
+  SESSION_TRANSCRIPT_OPTIONS,
+  SessionTranscriptService,
+  type SessionTranscriptOptions,
+} from './session-transcript.service';
+
+/** config 口径的数据根（本模块与 HooksModule 的工厂共用） */
+export function dataRootOf(configService: ConfigService): string {
+  const tianshu = configService.get<TianshuConfig>(
+    'tianshu',
+    TianshuConfigEntity.getDefault(),
+  );
+  return resolveDataRoot(tianshu.dataRoot);
+}
+
+@Module({
+  imports: [PrismaModule],
+  providers: [
+    {
+      provide: SESSION_TRANSCRIPT_OPTIONS,
+      inject: [ConfigService],
+      useFactory: (configService: ConfigService): SessionTranscriptOptions => ({
+        dataRoot: dataRootOf(configService),
+        appVersion: String(
+          configService.get<SwaggerConfig>(
+            'swagger',
+            SwaggerConfig.getDefault(),
+          ).version,
+        ),
+      }),
+    },
+    SessionTranscriptService,
+  ],
+  exports: [SessionTranscriptService],
+})
+export class TranscriptModule {}

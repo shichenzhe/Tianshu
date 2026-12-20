@@ -100,6 +100,7 @@ export {
   type ChatStreamOptions,
 } from './chat/chat-stream-orchestrator';
 import { collectChatToolDefinitions } from './chat/chat-toolset';
+import { extractAssistantText } from './chat/assistant-text';
 export type { ChatStreamResult } from './chat/chat-stream-orchestrator';
 import {
   IMAGE_MIME_OF,
@@ -197,23 +198,6 @@ export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
  */
 const COMPACT_DIRECTIVE =
   '请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。';
-
-/** assistant blocks JSON → 纯文本（text 块拼接；解析失败返回空串——
- *  mirror chat.service extractAssistantText 无头版，compact 摘要回填用） */
-function extractAssistantText(blocksJson: string): string {
-  try {
-    const blocks = JSON.parse(blocksJson) as Array<{
-      type: string;
-      text?: string;
-    }>;
-    return blocks
-      .filter((block) => block.type === 'text')
-      .map((block) => block.text ?? '')
-      .join('\n');
-  } catch {
-    return '';
-  }
-}
 
 /** ~ 展开（config.yml dataRoot 支持 ~ 前缀） */
 function expandHome(p: string): string {

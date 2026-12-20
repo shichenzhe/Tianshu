@@ -14,6 +14,7 @@ import { SessionQueryDecoder } from './session.querydecoder';
 import { BusinessException } from 'src/commons/exception/bussiness-exception';
 import { ErrorCodeEnum } from 'src/commons/exception/error-code.enum';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
+import { HookService } from 'src/core/hooks/hook.service';
 
 /** 默认工作空间名（伴生单用户模式，无项目体系） */
 const DEFAULT_WORKSPACE_NAME = 'default';
@@ -51,6 +52,9 @@ export class SessionRepository {
     // TR：会话记录门面（ChatCoreModule 导出；测试直构可缺省）
     @Optional()
     private readonly transcripts?: SessionTranscriptService,
+    // HK：hook 门面（ChatCoreModule 导出；测试直构可缺省）——删会话前结算 SessionEnd
+    @Optional()
+    private readonly hooks?: HookService,
   ) {}
 
   /**
@@ -404,6 +408,9 @@ export class SessionRepository {
       this.prisma.messageRecord.deleteMany({ where: { sessionId: id } }),
       this.prisma.sessionRecord.delete({ where: { id } }),
     ]);
+    // HK：已 start 的会话先结算 SessionEnd(session_deleted)，再删记录文件
+    // （hook 载荷带 transcript_path——文件须在场）
+    await this.hooks?.sessionDeleted([id]);
     // TR：删会话即删记录文件（best-effort，投影器自吞错）
     await this.transcripts?.remove([id]);
   }

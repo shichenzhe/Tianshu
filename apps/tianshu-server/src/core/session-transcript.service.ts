@@ -1,11 +1,12 @@
 /**
  * 会话记录（transcript）无头端门面（TR 批，spec 2026-12-19 §4.7 裁定 A9）：
  * 以 Nest 提供者包 core 投影器——接线点与桌面一一对应（ChatRunnerService
- * 的落库 / 删尾改写 / 压缩 / 回合起止、SessionRepository.delete）。无开关
+ * 的落库 / 删尾改写 / 压缩 / 回合起止、SessionRepository.delete；hook 门面（HK 批 3）：hook 行留痕与 transcript_path）。无开关
  * （恒开）、无导入导出端点。失败不外抛：投影器自吞错，本类只接 warn 日志。
  */
 import { Inject, Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import path from 'node:path';
+import { existsSync } from 'node:fs';
 import {
   SessionTranscriptProjector,
   TRANSCRIPT_DIR_NAME,
@@ -15,6 +16,7 @@ import {
   type TranscriptTurnHooks,
   type TruncateInput,
 } from '@tianshu/core/dist/session-transcript';
+import type { HookTranscriptInput } from '@tianshu/core/dist/hooks';
 import { PrismaService } from 'src/commons/database/prisma.service';
 
 /**
@@ -161,5 +163,24 @@ export class SessionTranscriptService implements OnModuleInit {
   /** 删除库里已不存在的会话的记录文件；返回删除数 */
   sweepOrphans(): Promise<number> {
     return this.projector.sweepOrphans();
+  }
+
+  /** hook 运行留痕（HK 批 spec §4.3）：每次运行一行 hook——门面自吞错 */
+  recordHookEvent(
+    sessionId: number,
+    event: HookTranscriptInput,
+  ): Promise<void> {
+    return this.projector.appendEvent(sessionId, { type: 'hook', ...event });
+  }
+
+  /** 记录文件已在场的绝对路径（hook 载荷 transcript_path）：未建返回 null——
+   *  不触发同步、不建文件（服务端恒开，无开关分支） */
+  existingFilePath(sessionId: number): Promise<string | null> {
+    try {
+      const filePath = this.projector.pathOf(sessionId);
+      return Promise.resolve(existsSync(filePath) ? filePath : null);
+    } catch {
+      return Promise.resolve(null);
+    }
   }
 }

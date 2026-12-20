@@ -29,6 +29,7 @@ import {
   resolveListenHostname,
 } from './commons/web/listen-host';
 import { shutdownAndExit } from './commons/web/shutdown';
+import { HookService } from './core/hooks/hook.service';
 import compression from 'compression';
 
 async function bootstrap() {
@@ -196,8 +197,20 @@ function initSwagger(app: NestFastifyApplication) {
  * relay 分支经 beforeAppClose 注入停 relay 前置步骤；收口流程在
  * commons/web/shutdown.ts（旧版 gracefulShutdown 闭包从未被调用，属
  * 死代码；relay 分支原独立信号注册已合并至此）。
+ * HK 批 3（R82）：SessionEnd 结算作为关闭前的异步步骤先于 app.close()。
  */
 let beforeAppClose: (() => void) | null = null;
+
+/** HK 批 3（R82）：停机先结算 SessionEnd(app_quit)——须在 app.close() 之前：
+ *  PrismaService.onModuleDestroy 断库，而评估要读审阅表与消息；不挂 Nest 销毁
+ *  钩子（其调用序取决于模块注册序）。未装配 HookService 或结算异常都不拦退出 */
+async function settleSessionEnd(app: NestFastifyApplication): Promise<void> {
+  try {
+    await app.get(HookService, { strict: false }).endAllOnQuit();
+  } catch (error) {
+    console.error('[shutdown] SessionEnd 结算异常（继续关闭）:', error);
+  }
+}
 
 function gracefullShutdown(app: NestFastifyApplication) {
   app.enableShutdownHooks();
@@ -209,7 +222,9 @@ function gracefullShutdown(app: NestFastifyApplication) {
     }
     closing = true;
     console.log(`收到 ${signal} 信号，开始优雅关闭...`);
-    return shutdownAndExit(app, beforeAppClose ?? undefined);
+    return shutdownAndExit(app, beforeAppClose ?? undefined, () =>
+      settleSessionEnd(app),
+    );
   };
   process.once('SIGTERM', () => void shutdown('SIGTERM'));
   process.once('SIGINT', () => void shutdown('SIGINT'));

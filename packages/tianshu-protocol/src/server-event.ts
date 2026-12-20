@@ -196,6 +196,15 @@ export interface UitestRunFinishedPayload {
   audienceMemberIds: string[];
 }
 
+/** hooks.notice 载荷（HK 批 3 R81）：kind 决定其余字段——pending 带 count，
+ *  systemMessage 带 message 与可选 sessionId */
+export interface HooksNoticePayload {
+  kind: "pending" | "systemMessage";
+  count?: number;
+  message?: string;
+  sessionId?: number;
+}
+
 /**
  * 桥工具执行结果（TB-T3 上提单份，spec §2.2）：控制端桌面执行完经
  * POST tool/respond 回传的 result 载荷（请求侧对应 ToolRequestPayload——
@@ -209,7 +218,7 @@ export type BridgeToolResult =
   { ok: true; output: string } | { ok: false; error: string };
 
 /** 控制端事件全量（= FaceEvent ∪ 连接级合成 server.connected ∪ 无头端
- * 编排/桥/uitest 通知事件） */
+ * 编排/桥/uitest/hook 通知事件） */
 export type ServerEvent =
   | {
       type: "server.connected";
@@ -231,7 +240,14 @@ export type ServerEvent =
   | { type: "automation.changed"; payload: AutomationChangedPayload }
   | { type: "graph.changed"; payload: GraphChangedPayload }
   | { type: "tool.request"; payload: ToolRequestPayload }
-  | { type: "uitestRun.finished"; payload: UitestRunFinishedPayload };
+  | { type: "uitestRun.finished"; payload: UitestRunFinishedPayload }
+  /** 生命周期 hook 提示（HK 批 3 R81）：pending = 有待审阅的 hook（count =
+   *  当前待审阅数）；systemMessage = 给用户看的说明（Stop 续跑上限、continue:
+   *  false 的理由）。无头端 HookService 产出，控制端 Hook 页 / toast 消费 */
+  | {
+      type: "hooks.notice";
+      payload: HooksNoticePayload;
+    };
 
 /** graph.changed 事件载荷（orchestration 路由化批 2026-11-10）：图定义
  * 级变更信号——无头端写面（graph 模块端点 + workflow_write 对话工具）

@@ -1,8 +1,9 @@
 // 生命周期 hook 审阅端点（HK 批 3 Task 6；裁定 R76 / R77）HTTP e2e：四端点
 // owner 专属（member 403；无成员头 401）；hooks/list 未选工作空间只看用户级
 // 配置（数据根 settings.json）；approve 落 option 表 hookApproval 行、写带
-// 操作者的审计并进活动流；HOOK_NOT_FOUND / HOOK_WORKSPACE_UNBOUND 直出 404
-// 信封（message 恰为错误码——控制端按码映射文案）；recent-runs 读进程内
+// 操作者的审计并进活动流（只记指纹与事件，R110）；HOOK_NOT_FOUND /
+// HOOK_WORKSPACE_UNBOUND 直出 404 信封（message 恰为错误码——控制端按码映射
+// 文案；定位与门面写入两处同翻译，表外错误原样上抛）；recent-runs 读进程内
 // 缓冲；ENDPOINTS.hooks 四键全路径串 + capability hooks 在册（协议单源）。
 // 真装配照 follow.controller.spec harness（createTeamTestApp 真守卫链 + 真临时
 // 库——HooksModule 随 TeamModule 进图，不替换任何 provider；本 spec 不评估
@@ -173,6 +174,28 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
         .set(asMember(ownerAk))
         .expect(400);
     });
+
+    it('表外错误原样上抛：门面以非门面码拒绝 → 不落 404 / HOOK_NOT_FOUND，走全局兜底信封', async () => {
+      const listSpy = jest
+        .spyOn(app.get(HookService), 'list')
+        .mockRejectedValue(new Error('DISK_BROKEN'));
+      try {
+        // TeamStatusFilter 只翻译四类异常——其余落全局 HttpExceptionFilter：
+        // HTTP 200 + code 5000（INTERNAL_SERVER_ERROR）+ message 为原始错误
+        const res = await request(server)
+          .get('/hooks/list')
+          .set(asMember(ownerAk))
+          .expect(200);
+        expect(asApiBody<null>(res)).toEqual({
+          code: '5000',
+          success: false,
+          data: null,
+          message: 'DISK_BROKEN',
+        });
+      } finally {
+        listSpy.mockRestore();
+      }
+    });
   });
 
   describe('POST /hooks/approve 与 /hooks/reject', () => {
@@ -198,9 +221,10 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
       const log = await db.prisma.memberActionLog.findFirst({
         where: { action: 'hookApprove', memberId: ownerMemberId },
       });
-      expect(log?.detail).toBe(
-        'fingerprint=' + fingerprint + ';event=Stop;target=echo stop',
-      );
+      expect(log?.detail).toBe('fingerprint=' + fingerprint + ';event=Stop');
+      // 目标原文（命令 / URL）不进全员可读的活动流（裁定 R110）——writeUserConfig
+      // 里 Stop 的命令是 echo stop
+      expect(log?.detail).not.toContain('echo stop');
       const feed = await svc.listActivity(100);
       expect(
         feed.some(
@@ -231,6 +255,61 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
         where: { action: 'hookReject', memberId: ownerMemberId },
       });
       expect(log).toBeTruthy();
+    });
+
+    it('拒绝回读：option 表 hookApproval 行决议 rejected；hooks/list 不再待审阅（pendingCount 相应减一）', async () => {
+      writeUserConfig();
+      const before = await listAsOwner();
+      const fingerprint = before.body.hooks[0].fingerprint;
+      // 同一指纹被前面的用例决议过时起点已非待审阅——减一只对「此前待审阅」成立
+      const wasPending = before.body.hooks[0].approval === 'pending';
+      await request(server)
+        .post('/hooks/reject')
+        .set(asMember(ownerAk))
+        .send({ fingerprint })
+        .expect(200);
+
+      const row = await db.prisma.option.findFirst({
+        where: { type: 'hookApproval', name: fingerprint },
+      });
+      expect(row).toBeTruthy();
+      expect(JSON.parse(row!.value)).toMatchObject({ decision: 'rejected' });
+
+      const after = await listAsOwner();
+      expect(after.body.hooks[0].approval).toBe('rejected');
+      expect(after.body.pendingCount).toBe(
+        before.body.pendingCount - (wasPending ? 1 : 0),
+      );
+    });
+
+    it('门面写入抛 HOOK_NOT_FOUND（定位后配置被改的窗口）→ 404 信封、message 恰为错误码；不落审计', async () => {
+      writeUserConfig();
+      const { body } = await listAsOwner();
+      const fingerprint = body.hooks[0].fingerprint;
+      const before = await db.prisma.memberActionLog.count({
+        where: { memberId: ownerMemberId, action: { startsWith: 'hook' } },
+      });
+      const approveSpy = jest
+        .spyOn(app.get(HookService), 'approve')
+        .mockRejectedValue(new Error('HOOK_NOT_FOUND'));
+      try {
+        const res = await request(server)
+          .post('/hooks/approve')
+          .set(asMember(ownerAk))
+          .send({ fingerprint })
+          .expect(404);
+        expect(asApiBody<null>(res)).toMatchObject({
+          success: false,
+          data: null,
+          message: 'HOOK_NOT_FOUND',
+        });
+      } finally {
+        approveSpy.mockRestore();
+      }
+      const after = await db.prisma.memberActionLog.count({
+        where: { memberId: ownerMemberId, action: { startsWith: 'hook' } },
+      });
+      expect(after).toBe(before);
     });
 
     it('未知指纹 → 404 信封，message 恰为 HOOK_NOT_FOUND；不落审计', async () => {
@@ -266,6 +345,15 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
         .expect(403);
     });
 
+    it('reject：member → 403（owner 门），code 为 4030', async () => {
+      const res = await request(server)
+        .post('/hooks/reject')
+        .set(asMember(jiaAk))
+        .send({ fingerprint: 'any' })
+        .expect(403);
+      expect(asApiBody<null>(res).code).toBe('4030');
+    });
+
     it('缺 fingerprint → 400 真实状态码', async () => {
       await request(server)
         .post('/hooks/approve')
@@ -289,6 +377,10 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
         .get('/hooks/recent-runs')
         .set(asMember(jiaAk))
         .expect(403);
+    });
+
+    it('无成员头（只带静态 Bearer）→ 401（@TeamFace 强制）', async () => {
+      await request(server).get('/hooks/recent-runs').set(bearer()).expect(401);
     });
   });
 
@@ -332,6 +424,7 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
         expect(second.app.get(HookService)).toBe(viaController);
       } finally {
         await second.app.close();
+        second.app.get(LoggerFactory).closeAll();
       }
     });
   });

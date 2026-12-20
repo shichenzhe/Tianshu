@@ -173,16 +173,13 @@ export class HooksController {
   @TeamFace('owner')
   @ApiOperation({ summary: '近期 hook 运行记录（owner-only）' })
   @ApiWrappedOk({ type: 'array', items: { type: 'object' } })
-  // 类型感知 lint（tool-gate-hooks.spec 备案先例同款）：读面为 core 门面
-  // 进程内缓冲的同步透传——保留 async 维持控制器 handler 形状一致
-  // eslint-disable-next-line @typescript-eslint/require-await
-  async recentRuns(): Promise<HookRunRecord[]> {
+  recentRuns(): HookRunRecord[] {
     return this.hooks.recentRuns();
   }
 
-  /** 决议：按所选口径回读配置定位定义（事件 / 目标写审计）→ 门面写入（唯一
-   *  写入口，内部再定位一次——指纹可由公开配置算出，两次读取同为配置文件
-   *  现值）→ 带操作者留痕 */
+  /** 决议：按所选口径回读配置定位定义（写审计只记指纹与事件——目标原文不进
+   *  全员可读的活动流，裁定 R110）→ 门面写入（唯一写入口，内部再定位一次——
+   *  指纹可由公开配置算出，两次读取同为配置文件现值）→ 带操作者留痕 */
   private async decide(
     actor: MemberContext,
     dto: HookDecisionDto,
@@ -190,15 +187,29 @@ export class HooksController {
   ): Promise<HookDecisionView> {
     const workspaceId = dto.workspaceId ?? null;
     const item = await this.reviewedItem(dto.fingerprint, workspaceId);
-    if (decision === 'approved') {
-      await this.hooks.approve(dto.fingerprint, COMPANION_USER_ID, workspaceId);
-    } else {
-      await this.hooks.reject(dto.fingerprint, COMPANION_USER_ID, workspaceId);
+    // 门面内部再定位一次：两次读取之间配置被改的窗口里抛出的门面错误码
+    // 同样翻译（落 404 而非全局兜底）
+    try {
+      if (decision === 'approved') {
+        await this.hooks.approve(
+          dto.fingerprint,
+          COMPANION_USER_ID,
+          workspaceId,
+        );
+      } else {
+        await this.hooks.reject(
+          dto.fingerprint,
+          COMPANION_USER_ID,
+          workspaceId,
+        );
+      }
+    } catch (error) {
+      throwFaceNotFound(error);
     }
     await this.teamMembers.logAction(
       actor.memberId,
       decision === 'approved' ? 'hookApprove' : 'hookReject',
-      `fingerprint=${item.fingerprint};event=${item.event};target=${item.target}`,
+      `fingerprint=${item.fingerprint};event=${item.event}`,
     );
     return { fingerprint: dto.fingerprint, approval: decision };
   }

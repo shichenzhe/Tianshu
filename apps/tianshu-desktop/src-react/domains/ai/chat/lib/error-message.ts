@@ -16,8 +16,7 @@ const PREFIX_SEPARATOR = ": ";
 /** Electron invoke 拒绝包装：handler 抛错后渲染层拿到的 message 形如
  *  `Error invoking remote method '<通道>': Error: <原消息>`（preload 的 invoke
  *  直通不剥）——不剥壳则码表精确匹配落空，用户看到原始包装串 */
-const INVOKE_WRAPPER_RE =
-  /^Error invoking remote method '[^']*': (?:Error: )?/;
+const INVOKE_WRAPPER_RE = /^Error invoking remote method '[^']*': (?:Error: )?/;
 
 export function mapIpcError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);

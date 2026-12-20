@@ -11,8 +11,17 @@ import prettierPlugin from "eslint-plugin-prettier";
 
 export default defineConfig([
   {
-    // `.superpowers/` 是 SDD 草稿目录（git 忽略）：含探针 .mjs 与 diff/log，误扫必红
-    ignores: ["node_modules", "dist", "**/dist", "apps", ".superpowers"],
+    // `.superpowers/` 是 SDD 草稿目录（git 忽略）：含探针 .mjs 与 diff/log，误扫必红；
+    // `.claude/worktrees/` 是嵌套 worktree：副本与主树同在时 typescript-eslint 报
+    // 「multiple candidate TSConfigRootDirs」整片假红（2026-12-20 实测 598 条）
+    ignores: [
+      "node_modules",
+      "dist",
+      "**/dist",
+      "apps",
+      ".superpowers",
+      ".claude/worktrees",
+    ],
   },
   js.configs.recommended,
   tseslint.configs.recommended,

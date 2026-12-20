@@ -6,7 +6,10 @@
  * requirePriorityOrNull——新建用例与批量改优先级共用同一份取值域判断）与
  * 可选 id 的 optionalIntId / optionalIntIdOrNull。本模块零依赖（不引 prisma/
  * electron），只做「不信任渲染层入参」的手写校验：坏入参即抛，渲染层原样
- * toast 文案（requireIntId 族口径）。
+ * toast 文案（requireIntId 族口径）。DR 批1 终审修复：另收编 describeCause
+ * （异常的消息文本）——uitest-ipc.ts / uitest-tools.ts / case-batch-run.ts
+ * 此前各有一份逐字相同的文件内私有副本；它不是校验，放在这里只因为本模块
+ * 零依赖（case-batch-run 的零 Electron 依赖不因此破例）。
  */
 
 export function requireIntId(value: unknown, label: string): number {
@@ -113,4 +116,10 @@ export function requirePriorityOrNull(value: unknown): number | null {
     throw new Error(`${INVALID_PRIORITY} 或 null`);
   }
   return value;
+}
+
+/** 异常的消息文本（非 Error 取 String）——错误文案拼装时的单份口径
+ *  （uitest-ipc.ts / uitest-tools.ts / case-batch-run.ts 共用） */
+export function describeCause(cause: unknown): string {
+  return cause instanceof Error ? cause.message : String(cause);
 }

@@ -8,10 +8,15 @@
  * 零 Electron 依赖：重放与事件推送都靠注入（vitest 直测），IPC 与日志在
  * 通道层（uitest-ipc-batch.ts）。
  * - 单个用例的重放抛错不拖累后面的：收进它的结果行（status "error"，文案
- *   取异常消息），finished 事件不带 runId——没有建出运行行可指。归属拒绝
- *   （用例不存在或无权访问）也走这条路：replayCase 按 userId 查不到就抛。
+ *   取异常消息），finished 事件不带 runId——抛错路径上拿不到 runId（replayCase
+ *   不返回摘要。DR 批1 终审修复订正：此前写的是「没有建出运行行可指」，对
+ *   它的基建失败路径不成立——运行行已建、已收口 error、广播过带 runId 的
+ *   uitest:runFinished，然后才上抛；批 2 的运行页深链要用事件里的 runId，
+ *   别指望 finished 事件带它）。归属拒绝（用例不存在或无权访问）也走这条
+ *   路：replayCase 按 userId 查不到就抛——这时才真的没有运行行。
  * - 去重保序：同一个用例在一次批量里只跑一次（在首次出现的位置）。
  */
+import { describeCause } from "./ipc-args";
 
 /** 一个用例在批量里的结局。skipped 只来自停止：轮到它之前整批已被停，
  *  它没有开跑 */
@@ -66,14 +71,8 @@ export function cancelCaseBatch(): boolean {
   return true;
 }
 
-/** 异常的消息文本（非 Error 取 String）——uitest-ipc.ts / uitest-tools.ts
- *  同款的文件内私有副本：本模块零依赖，不为此 import 装配模块 */
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
-}
-
 /** 重放的结局：正常返回取摘要（runId 可指）；抛错收成 error 结果行（文案
- *  取异常消息，没有运行行可指）——不让整批中断 */
+ *  取异常消息，runId 拿不到——finished 事件不带它）——不让整批中断 */
 async function replayOne(
   caseId: number,
   deps: BatchRunDeps,
@@ -126,10 +125,7 @@ function skipped(caseId: number): BatchRunItem {
 export async function runCasesInBatch(
   userId: number,
   caseIds: number[],
-  deps: {
-    replay: (caseId: number) => Promise<BatchReplayResult>;
-    emit: (event: BatchProgressEvent) => void;
-  },
+  deps: BatchRunDeps,
 ): Promise<BatchRunItem[]> {
   if (currentBatch !== null) throw new Error(BATCH_IN_PROGRESS);
   const batch = { cancelled: false };

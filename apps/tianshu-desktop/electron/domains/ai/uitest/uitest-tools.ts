@@ -163,6 +163,7 @@ import { assertUrl } from "../../security/assert-url";
 import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
+import { describeCause } from "./ipc-args";
 import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
 import { annotateSnapshotFrames } from "./uitest-frame";
 import type UitestRepo from "./uitest.repo";
@@ -252,10 +253,6 @@ interface AriaSnapshotArgs {
 
 interface AriaSnapshotFace {
   ariaSnapshot(args: AriaSnapshotArgs): Promise<string>;
-}
-
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /** 快照回喂截断（PA 批 1）：在上限内最后一个换行处切——aria 表按全文解析，

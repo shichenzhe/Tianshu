@@ -100,6 +100,7 @@ import {
 import { registerTools } from "../agent/tool-registry";
 import { assertUrl } from "../../security/assert-url";
 import {
+  describeCause,
   optionalIntId,
   optionalString,
   requireIntId,
@@ -374,10 +375,6 @@ export function installUitestTools(): void {
       resolveLocale: currentUitestLocale,
     }),
   );
-}
-
-function describeCause(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
 }
 
 /** IO 异常是否 ENOENT（基线缺失判定的窄口径——其余 IO 异常不静默吞） */

@@ -243,13 +243,32 @@ function useHeal(
   };
 }
 
-/** 返回按钮的去处（R-17）：站内来过（历史里有前一项）就后退；直接落在运行页
- *  （没有历史，location.key 为 default）就去运行记录页 */
+/** 站内历史栈的下标（浏览器 / hash 历史）——react-router 的 getUrlBasedHistory
+ *  把它放在 window.history.state.idx：本窗口的第一条应用记录是 0，push 才 +1、
+ *  replace 只换 key 不换下标；拿不到（内存路由、还没初始化）为 null */
+function historyIndex(): number | null {
+  const state: unknown = window.history.state;
+  if (typeof state !== "object" || state === null) return null;
+  const idx = (state as { idx?: unknown }).idx;
+  return typeof idx === "number" ? idx : null;
+}
+
+/** 站内历史里有没有可以回去的前一项（R-17）。不能只看 location.key：点某一步
+ *  的 setSearchParams(…, { replace: true }) 会换 key——直接落在运行页的用户点过
+ *  一步就会被判成「站内来过」，后退一格会退到应用之外。所以有下标时以下标为
+ *  准（0 就是首项）；拿不到下标（测试里的内存路由）才退回 key 判据 */
+function hasPreviousEntry(locationKey: string): boolean {
+  const idx = historyIndex();
+  return idx === null ? locationKey !== "default" : idx > 0;
+}
+
+/** 返回按钮的去处（R-17）：站内有前一项就后退；直接落在运行页（首项、没有
+ *  可退的）就去运行记录页 */
 function useBack(): () => void {
   const navigate = useNavigate();
   const { key } = useLocation();
   return () => {
-    if (key !== "default") navigate(-1);
+    if (hasPreviousEntry(key)) navigate(-1);
     else navigate(RUNS_PATH);
   };
 }

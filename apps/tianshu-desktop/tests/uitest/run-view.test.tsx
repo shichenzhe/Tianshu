@@ -410,7 +410,12 @@ beforeEach(() => {
   });
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  // 「返回」判据会读 window.history.state.idx（浏览器 / hash 历史的栈内下标；
+  // 内存路由不读它）——摆过的用例之间还原成 jsdom 的初始值
+  window.history.replaceState(null, "");
+});
 
 describe("RunView 四态与空态（DR34；Review Focus 5）", () => {
   it("四态：读取中 / 读取出错（重试按钮重新取数）/ 不存在 / 就绪（DR34；Review Focus 5）", async () => {
@@ -564,6 +569,49 @@ describe("RunView 标题行", () => {
     renderRunView("/module/ai/uitest/runs/1");
     fireEvent.click(await screen.findByTestId("run-view-back"));
     await waitFor(() => expect(probeText()).toBe("/module/ai/uitest/runs"));
+  });
+
+  it("返回（R-17 边界）：直接落在运行页、点过某一步（key 已被换掉）之后再点返回——历史下标是首项，仍去运行记录页", async () => {
+    // 浏览器 / hash 历史把栈内下标放在 window.history.state.idx（首项 0；replace
+    // 换 key 不换下标）。内存路由不读它，这里摆成首项只是给判据读
+    window.history.replaceState({ idx: 0 }, "");
+    const { router } = renderRunView("/module/ai/uitest/runs/1");
+    await screen.findByTestId("run-view-case-link");
+    fireEvent.click(rowButton(1));
+    await waitFor(() => expect(router.state.location.search).toBe("?step=1"));
+    // 只看 key 在这一拍会误判成「站内来过」
+    expect(router.state.location.key).not.toBe("default");
+    const navigateSpy = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByTestId("run-view-back"));
+    await waitFor(() => expect(probeText()).toBe("/module/ai/uitest/runs"));
+    expect(navigateSpy.mock.calls.map((call) => call[0])).toEqual([
+      "/module/ai/uitest/runs",
+    ]);
+  });
+
+  it("返回（R-17 边界）：历史下标大于 0 → 后退（站内来过、key 非 default 落回来处；刷新落在栈中间、key 是 default 也请求后退）", async () => {
+    window.history.replaceState({ idx: 2 }, "");
+    // 站内来过：从用例页点进运行页，返回回到用例页
+    const { router } = renderRunView("/module/ai/uitest/case/12");
+    await act(async () => {
+      await router.navigate("/module/ai/uitest/runs/1");
+    });
+    const navigateSpy = vi.spyOn(router, "navigate");
+    fireEvent.click(await screen.findByTestId("run-view-back"));
+    await waitFor(() => expect(probeText()).toBe("/module/ai/uitest/case/12"));
+    expect(navigateSpy.mock.calls.map((call) => call[0])).toEqual([-1]);
+    navigateSpy.mockRestore();
+    cleanup();
+
+    // 刷新落在栈中间：hash 历史的 key 读回 default，但下标说明站内有前一项——
+    // 仍请求后退（内存路由没有前一项可退，只断言请求）
+    window.history.replaceState({ idx: 2 }, "");
+    const fresh = renderRunView("/module/ai/uitest/runs/1");
+    expect(fresh.router.state.location.key).toBe("default");
+    const freshSpy = vi.spyOn(fresh.router, "navigate");
+    fireEvent.click(await screen.findByTestId("run-view-back"));
+    await waitFor(() => expect(freshSpy).toHaveBeenCalledWith(-1));
+    expect(freshSpy.mock.calls.map((call) => call[0])).toEqual([-1]);
   });
 
   it("数据集与重试徽标：第 2 组、第 3 次尝试；attempt 为 1 时不显示（R-16）", async () => {

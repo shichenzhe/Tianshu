@@ -4,8 +4,9 @@
  * 语言文件里登记了（en-US 的键集合由 uitest-i18n-keys.test 守）。
  * - 断言（expect）的句子里不带目标（目标放单独的「定位器列」）；只有 act 把
  *   目标写进句子；press / upload 两个动作即使带定位链也不写目标
- * - 拼装：frames 非空整句套「（框架内）」、dialog 接在句尾、expect 的 not 在
- *   句首加「不」
+ * - 拼装：frames 非空且执行面确实消费 frames 时整句套「（框架内）」（与摘要
+ *   framePrefix 同口径——wait url / expect url 这类执行面忽略 frames 的形态
+ *   不套）、dialog 接在句尾、expect 的 not 在句首加「不」
  * - locatorLabel：定位链第一条的可访问名，没有就显示选择器
  * 夹具形状以 @tianshu/core/uitest/schema 为准（六种 by，字段名各不相同）。
  */
@@ -28,7 +29,15 @@ const byRole = (name: string): LocatorChain => [
   { by: "role", role: "button", name },
 ];
 const css = (selector: string): LocatorChain => [{ by: "css", selector }];
+/** 两层 frame 路径（FramePath：外层 → 内层每层一条定位链） */
 const frames = [css("#outer"), css("#nested")];
+
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+
+/** expect 夹具：kind 固定、args 缺省空对象；frames 带上与否由调用方给 */
+const expectStep = (
+  step: Partial<ExpectStep> & Pick<ExpectStep, "matcher">,
+): ExpectStep => ({ args: {}, ...step, kind: "expect" });
 
 /** 规则表（DR9）：每行是「步骤 → 成品文案」 */
 const CASES: Array<[UitestStep, string]> = [
@@ -216,7 +225,7 @@ describe("stepSentence 规则表里带「可选值」的各支", () => {
     ).toBe("把「源」拖到「目标」，弹窗选「取消」");
   });
 
-  it("frames 非空整句套「（框架内）」：在最外层（dialog 之外、not 之外）；frames 空数组不套", () => {
+  it("frames 非空且执行面消费 frames 时整句套「（框架内）」：在最外层（dialog 之外、not 之外）；frames 空数组不套", () => {
     expect(
       stepSentence(t, {
         kind: "act",
@@ -227,14 +236,15 @@ describe("stepSentence 规则表里带「可选值」的各支", () => {
       }),
     ).toBe("（框架内）点击「删除」，弹窗选「接受」");
     expect(
-      stepSentence(t, {
-        kind: "expect",
-        matcher: "visible",
-        locators: byRole("提交"),
-        args: {},
-        not: true,
-        frames,
-      }),
+      stepSentence(
+        t,
+        expectStep({
+          matcher: "visible",
+          locators: byRole("提交"),
+          not: true,
+          frames,
+        }),
+      ),
     ).toBe("（框架内）不可见");
     expect(
       stepSentence(t, {
@@ -244,22 +254,83 @@ describe("stepSentence 规则表里带「可选值」的各支", () => {
         frames: [],
       }),
     ).toBe("点击「x」");
-    // wait(selector) 与 extract 同样套
+  });
+
+  it("框架前缀按执行面是否消费 frames 把关（与摘要 framePrefix 同口径）：wait url 等不消费的形态带了 frames 也不套；wait selector 与带定位链的 act 才套", () => {
+    // 两个夹具都恒带非空 frames（两层路径）——下面各句的差别只在形态
+    const wait = (step: Extract<UitestStep, { kind: "wait" }>) => ({
+      ...step,
+      frames,
+    });
+    const framed = (step: Parameters<typeof expectStep>[0]) =>
+      expectStep({ ...step, frames });
+    // 不套：wait 的非 selector 各态（执行面忽略 frames）
+    expect(
+      stepSentence(t, wait({ kind: "wait", for: "url", url: "/done" })),
+    ).toBe("等地址包含 /done");
+    expect(
+      stepSentence(t, wait({ kind: "wait", for: "timeout", ms: 500 })),
+    ).toBe("等 500 毫秒");
+    expect(stepSentence(t, wait({ kind: "wait", for: "networkidle" }))).toBe(
+      "等网络空闲",
+    );
+    expect(
+      stepSentence(t, wait({ kind: "wait", for: "netMock", times: 2 })),
+    ).toBe("等请求命中 2 次");
+    // 不套：expect 里 frames 被忽略的形态——url / title / dialog / download 与
+    // 不带定位链的 screenshot（全视口视觉断言）
+    expect(
+      stepSentence(t, framed({ matcher: "url", args: { contains: "/home" } })),
+    ).toBe("地址包含 /home");
+    expect(
+      stepSentence(t, framed({ matcher: "title", args: { text: "首页" } })),
+    ).toBe("标题包含「首页」");
+    expect(
+      stepSentence(
+        t,
+        framed({ matcher: "dialog", args: { text: "确定删除？" } }),
+      ),
+    ).toBe("弹出提示包含「确定删除？」");
+    expect(stepSentence(t, framed({ matcher: "download" }))).toBe("触发下载");
+    expect(stepSentence(t, framed({ matcher: "screenshot" }))).toBe(
+      "与基线截图一致",
+    );
+    // 套：同一个 framed 夹具、带定位链的 screenshot 是元素级截图（执行面在
+    // frame 内解析定位链）——这句同时证明上面各句的夹具确实带着 frames
+    expect(
+      stepSentence(
+        t,
+        framed({ matcher: "screenshot", locators: byRole("图表") }),
+      ),
+    ).toBe("（框架内）与基线截图一致");
+    // 套：wait(selector) 与带定位链的 act 消费 frames
+    expect(
+      stepSentence(
+        t,
+        wait({ kind: "wait", for: "selector", locators: byRole("完成") }),
+      ),
+    ).toBe("（框架内）等「完成」出现");
     expect(
       stepSentence(t, {
-        kind: "wait",
-        for: "selector",
-        locators: byRole("x"),
+        kind: "act",
+        action: "click",
+        locators: byRole("删除"),
         frames,
       }),
-    ).toBe("（框架内）等「x」出现");
+    ).toBe("（框架内）点击「删除」");
+    // extract 恒消费 frames
+    expect(
+      stepSentence(t, {
+        kind: "extract",
+        name: "订单号",
+        schemaHint: "string",
+        locators: byRole("订单"),
+        frames,
+      }),
+    ).toBe("（框架内）抽取 订单号");
   });
 
   it("expect 的各断言短语；not 在句首加「不」；attr 的值缺省时是「存在」", () => {
-    const expectStep = (
-      step: Partial<Extract<UitestStep, { kind: "expect" }>> &
-        Pick<Extract<UitestStep, { kind: "expect" }>, "matcher">,
-    ) => ({ args: {}, ...step, kind: "expect" }) satisfies UitestStep;
     expect(stepSentence(t, expectStep({ matcher: "visible" }))).toBe("可见");
     expect(
       stepSentence(t, expectStep({ matcher: "value", args: { value: "abc" } })),

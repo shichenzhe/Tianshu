@@ -154,8 +154,9 @@ export function filterStepGroups(
   }
 }
 
-/** 实际选中的步：选中的仍在可见集合里就保留，被筛选藏掉了（或没有选中）
- *  落到第一行；可见集合为空则没有选中 */
+/** 实际选中的步：选中的仍在可见集合里就保留；没有选中、或选中的不在可见
+ *  集合里（被筛选藏掉了）→ 第一行的序号——清单非空时调用方总会给一个选中
+ *  行；可见集合为空则没有选中 */
 export function effectiveStepSelection(
   visible: readonly StepGroup[],
   selected: number | null,

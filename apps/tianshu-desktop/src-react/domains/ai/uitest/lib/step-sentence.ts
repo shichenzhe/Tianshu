@@ -6,19 +6,24 @@
  * - 只有 act 的句子把目标写进句子（点击「查询」、在「手机号」输入 …）；断言
  *   （expect）的目标由调用方放在单独的「定位器列」里（locatorLabel），句子里
  *   不带。press / upload 两个动作即使带定位链也不写目标。
- * - 拼装：frames 非空时整句套 inFrame（最外层）；act 带 dialog 时句尾接
- *   dialogAccept / dialogDismiss；expect 带 not 时句首加 not。
+ * - 拼装：frames 非空且执行面确实消费 frames 时整句套 inFrame（最外层）
+ *   ——口径与同模块的步骤摘要（lib/display 的 framePrefix，PA 批 3）一致，
+ *   判据单份在 lib/frames-usage 的 framesConsumedByStep（act / extract /
+ *   expect 里 frames 未被忽略的形态 / wait(selector)）；wait url、expect url
+ *   这类执行面忽略 frames 的形态带了 frames 也不套，免得读成「在框架里
+ *   执行」。act 带 dialog 时句尾接 dialogAccept / dialogDismiss；expect 带
+ *   not 时句首加 not。
  * - 断言参数的键取 lib/display 的 expectArgKey（与步骤摘要同一份对应）；attr
  *   的属性名 / 可选值、title 的 text 自己取。
  * 零 React 依赖；不改入参。
  */
-import {
-  framesOf,
-  type ActAction,
-  type LocatorChain,
-  type UitestStep,
+import type {
+  ActAction,
+  LocatorChain,
+  UitestStep,
 } from "@tianshu/core/uitest/schema";
 import { expectArgKey, type ExpectMatcher } from "./display";
+import { framesConsumedByStep, isFrameScopedStep } from "./frames-usage";
 
 /** 文案函数（i18next 的 t 的子集；测试传真实 i18n） */
 export type SentenceT = (key: string, opts?: Record<string, unknown>) => string;
@@ -230,8 +235,20 @@ function bodySentence(t: SentenceT, step: UitestStep): string {
   }
 }
 
-/** 一步的一句话描述：正文之外，frames 非空时整句套「（框架内）」 */
+/** 框架前缀的判据（与 lib/display 的 framePrefix 同口径，PA 批 3）：frames
+ *  非空且执行面确实消费 frames（framesConsumedByStep）；不在可带 frames 的
+ *  四臂（act / extract / expect / wait）里的 kind 一律不套 */
+function hasFramePrefix(step: UitestStep): boolean {
+  return (
+    isFrameScopedStep(step) &&
+    (step.frames?.length ?? 0) > 0 &&
+    framesConsumedByStep(step)
+  );
+}
+
+/** 一步的一句话描述：正文之外，frames 非空且执行面消费 frames 时整句套
+ *  「（框架内）」 */
 export function stepSentence(t: SentenceT, step: UitestStep): string {
   const body = bodySentence(t, step);
-  return framesOf(step)?.length ? say(t, "inFrame", { text: body }) : body;
+  return hasFramePrefix(step) ? say(t, "inFrame", { text: body }) : body;
 }

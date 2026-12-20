@@ -3812,15 +3812,35 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       .filter((run) => run.event === 'Stop')
       .map((run) => run.payload.stop_hook_active);
     expect(stopFlags).toEqual([false, true]);
-    const kinds = parseTranscriptText(
+    const records = parseTranscriptText(
       readFileSync(
         join(db.dataRoot, 'transcripts', `${sessionId}.jsonl`),
         'utf8',
       ),
-    )
-      .records.filter((record) => record.type === 'turn_start')
+    ).records;
+    const kinds = records
+      .filter((record) => record.type === 'turn_start')
       .map((record) => (record as { kind: string }).kind);
     expect(kinds).toEqual(['send', 'stopHook']);
+    // Stop 的留痕行落在所属回合内、turn_end 是该回合记录的末行（批 1 Task 9 裁定；
+    // 桌面同构）——评估若排在 turnEnd 之后，这里会出现「turn_end 之后的 hook 行」
+    const shape = records
+      .filter((record) =>
+        ['turn_start', 'turn_end', 'hook'].includes(record.type),
+      )
+      .map((record) =>
+        record.type === 'hook'
+          ? `hook:${(record as { event: string }).event}`
+          : record.type,
+      );
+    expect(shape).toEqual([
+      'turn_start',
+      'hook:Stop',
+      'turn_end',
+      'turn_start',
+      'hook:Stop',
+      'turn_end',
+    ]);
   });
 
   it('Stop 续跑上限（R4：每用户回合 8 次、不重置）：到限经 hooks.notice 提示后本轮结束', async () => {
@@ -4100,12 +4120,13 @@ export interface TurnInput {
 
 并把其后两处 `ctx.systemWithSummary`（`requestBaselineTokens` 的 `system:` 与 `runChatStream` 的 `system:`）改为 `system`、两处 `history: ctx.history` 改为 `history`。
 
-**4e.** finally 末段——在 `deleteChatThread` 的 try/catch 之后、`if (terminalChunk) { options.onChunk?.(terminalChunk); }` 之前插入：
+**4e.** finally 段——在 `deps.voidApprovals(sessionId);` 之后、`if (deps.transcript) {`（回合留痕 `turnEnd`）之前插入（裁定 R94：评估排在 `turnEnd` 之前——Stop hook 的留痕行落在所属回合内、`turn_end` 仍是该回合记录的末行；批 1 Task 9 裁定「turn_end 为回合末行」，桌面同构处 Stop 留痕行同样先于 `turn_end`）：
 
 ```ts
       // HK：Stop 评估在 finish 之前（仅正常完成且未被中止的回合，裁定 R59）——
       // spec §5.1「主理人回合正常完成」：错误轮 / 中止轮不评估；评估失败不影响
-      // 终态 chunk 与回合留痕
+      // 终态 chunk 与回合留痕。排在回合留痕 turnEnd 之前（裁定 R94）：Stop 的
+      // 留痕行入尾链先于 turn_end——turn_end 仍是该回合记录的末行
       if (terminalChunk?.type === 'finish' && !abort.signal.aborted) {
         try {
           await deps.evaluateStop?.();
@@ -6488,6 +6509,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/commons/ipc-channels.t
 - Modify: `README.md:47`、`README.zh-CN.md:47`
 - Modify: `apps/tianshu-server/README.md`（新增「生命周期 Hook」节 + 移植来源表一行）
 - Modify: `apps/tianshu-server/CLAUDE.md`（新增「生命周期 Hook」节）
+- Modify: `apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts`（Step 11：直连链收尾的 SessionEnd(app_quit) 真信号结算用例）
 
 **Interfaces:**
 - Consumes: Task 1–7 的全部提交（本任务只改文档与 drift 基线）；drift 巡检 `packages/tianshu-core/scripts/check-drift.mjs`（`--rebase` 把实测归一化差异行数回写 manifest）。
@@ -6786,6 +6808,173 @@ Expected: `exit=1`（零命中）——旧表述（camelCase 端点名、「远�
 
 ```bash
 cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md docs/superpowers/specs/README.md CLAUDE.md docs/architecture/glossary.md docs/architecture/complexity-budget.md README.md README.zh-CN.md apps/tianshu-server/README.md apps/tianshu-server/CLAUDE.md && /usr/bin/git commit -m "docs(hooks): 批 3 收官文档——drift 过账、spec §5.13 裁定总表与两端差异、CLAUDE.md / glossary / 复杂度台账 / README 同步（HK 批 3 Task 8）" -m "agent-tool-gate 在服务端同构判定核后基线回落，agent-tool-hooks / agent-abort-race 两对 twin 入册。spec §5.10 / §5.11 按落地形态订正（端点 kebab-case、无总开关、MemberActionLog 留痕、hooks.notice、停机结算），新增 §5.13 批 3 裁定 R73–R86、两端差异速览与已知行为；§6 / §7 / §8 / §11 同步。复杂度台账 P3-39 (8)(21)(24) 关账、P3-40 入册。裁定 R84。"
+```
+
+- [ ] **Step 11: E2E 冒烟增一条 SessionEnd(app_quit) 真信号结算用例**
+
+停机结算（裁定 R82）只在真实信号下才算成立——「两套关停监听器并存」的缺陷（裁定 R95）在单测里抓不到：jest 进程里不能发真实信号（Nest 的 `cleanup` 会真的 `process.kill`）。给 `test:e2e:server` 的直连链补一条收尾用例：自建一个**不清理**的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单内；`runSmokeFlow` 的会话在其 `finally` 里已删，删除面结算后不在名单内），配用户级 SessionEnd hook（慢 2 秒、落标记文件）并按该会话工作空间口径经 owner 端点批准（指纹含 cwd——审阅口径须与评估口径一致），然后给服务端发 SIGTERM 等它自然退出——不走 `stopChild` 的「SIGTERM 等 3 秒、超窗 SIGKILL」（会截断结算）。断言退出码 0 且标记在场；R95 修前 Nest 的 `cleanup` 跑完销毁链即以同信号重发终止进程，2 秒的 hook 必被截断——标记缺席即红。
+
+`apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts`：
+
+**（a）** 在 `runSmokeFlow` 的函数定义之前新增函数：
+
+```ts
+/**
+ * HK 批 3（R82 / R95）：SessionEnd(app_quit) 在真实 SIGTERM 下结算跑完。自建
+ * 一个不清理的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单
+ * 里；runSmokeFlow 的会话在其 finally 里已删，删除面结算后不在名单内），再
+ * 配用户级 SessionEnd hook（慢 2 秒、落标记文件）、按该会话工作空间口径经
+ * owner 端点批准（指纹含 cwd——审阅口径须与评估口径一致），然后给服务端发
+ * SIGTERM 等它自然退出——不走 stopChild 的「SIGTERM 等 3 秒、超窗 SIGKILL」
+ * （会截断结算）。两套关停监听器并存时（R95 修前）Nest 的 cleanup 跑完销毁
+ * 链即以同信号重发终止进程，2 秒的 hook 必被截断——标记缺席即红。
+ */
+async function runSessionEndOnQuitChain(
+  label: string,
+  direct: DirectControl,
+  model: ModelChoice,
+  child: ChildProcess,
+  dataRoot: string,
+): Promise<void> {
+  const tag = `${label} SessionEnd(app_quit)`;
+  const modelRowId = await ensureProviderModel(direct, model);
+  const session = (await call(
+    direct.request.bind(direct),
+    `${tag} session/create`,
+    "session/create",
+    { title: "e2e-session-end", currentModelId: modelRowId },
+  )) as { id: number };
+  const accepted = (await call(
+    direct.request.bind(direct),
+    `${tag} session/send`,
+    "session/send",
+    { sessionId: session.id, content: SEND_PROMPT },
+  )) as { accepted: boolean };
+  if (accepted?.accepted !== true) {
+    fail(`${tag} session/send`, `受理载荷异常：${JSON.stringify(accepted)}`);
+  }
+  const deadline = Date.now() + STREAM_TIMEOUT_MS;
+  for (;;) {
+    if (Date.now() >= deadline) {
+      fail(`${tag} 流式事件`, `${STREAM_TIMEOUT_MS}ms 内未等到 finish`);
+    }
+    const event = await nextEventIn(
+      direct,
+      Math.max(1, deadline - Date.now()),
+      `${tag} 流式事件`,
+    );
+    if (event.type !== "message.chunk") continue;
+    const payload = event.payload as {
+      sessionId?: number;
+      chunk?: { type?: string; errorCode?: string; message?: string };
+    };
+    if (payload.sessionId !== session.id || !payload.chunk) continue;
+    if (payload.chunk.type === "error") {
+      fail(
+        `${tag} 流式事件`,
+        `chunk.error ${payload.chunk.errorCode}: ${payload.chunk.message}`,
+      );
+    }
+    if (payload.chunk.type === "finish") break;
+  }
+
+  const marker = path.join(dataRoot, "session-end-ran.txt");
+  fs.writeFileSync(
+    path.join(dataRoot, "settings.json"),
+    JSON.stringify({
+      hooks: {
+        SessionEnd: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command: `sleep 2; echo ran > "${marker}"`,
+              },
+            ],
+          },
+        ],
+      },
+    }),
+  );
+  const workspaceId = (
+    await waitForRow(
+      `${tag} 会话工作空间`,
+      path.join(dataRoot, "database", "local.db"),
+      "SELECT workspaceId FROM session WHERE id = ?",
+      [session.id],
+    )
+  ).workspaceId as number;
+  const view = (await call(
+    direct.request.bind(direct),
+    `${tag} hooks/list`,
+    `${ENDPOINTS.hooks.list}?workspaceId=${String(workspaceId)}`,
+    undefined,
+    "GET",
+  )) as { hooks: Array<{ event: string; fingerprint: string }> };
+  const hook = view.hooks.find((item) => item.event === "SessionEnd");
+  if (!hook) {
+    fail(
+      `${tag} hooks/list`,
+      `用户级配置的 SessionEnd 未出现在清单：${JSON.stringify(view).slice(0, 300)}`,
+    );
+  }
+  await call(
+    direct.request.bind(direct),
+    `${tag} hooks/approve`,
+    ENDPOINTS.hooks.approve,
+    { fingerprint: hook.fingerprint, workspaceId },
+  );
+
+  const exited = new Promise<number | null>((resolve) => {
+    child.once("exit", (code) => resolve(code));
+  });
+  child.kill("SIGTERM");
+  const code = await Promise.race([
+    exited,
+    delay(20_000).then(() => "timeout" as const),
+  ]);
+  if (code !== 0) {
+    fail(
+      `${tag} 真信号结算`,
+      `SIGTERM 后退出码 ${String(code)}（期望 0：结算跑完 → app.close() → exit(0)）`,
+    );
+  }
+  if (!fs.existsSync(marker)) {
+    fail(
+      `${tag} 真信号结算`,
+      "SessionEnd hook 未跑完——标记文件缺席（结算被 Nest 自带关停钩子截断？裁定 R95）",
+    );
+  }
+  pass(
+    `${tag} 真信号结算`,
+    "SIGTERM → 慢 2 秒的 SessionEnd hook 跑完落标记 → exit(0)",
+  );
+}
+```
+
+**（b）** `runDirect` 里 `await runSmokeFlow(label, direct, model, true);` 之后追加：
+
+```ts
+      // HK 批 3（R82 / R95）：直连链收尾走真信号结算用例——它自己发 SIGTERM
+      // 并等进程自然退出（finally 的 stopChild 对已退出的进程为 no-op；其
+      // 「SIGTERM 等 3 秒、超窗 SIGKILL」会截断 SessionEnd 结算）
+      await runSessionEndOnQuitChain(label, direct, model, child, dataRoot);
+```
+
+Run（E2E 须带环境——`UITEST_BROWSER_PATH` + `E2E_MODEL_*`；控制器派发时给出取值或运行脚本）:
+`cd "$W/apps/tianshu-desktop" && <带环境> rtk proxy npm run test:e2e:server > /tmp/tr-batch3/logs/t8-e2e-server.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`；`/usr/bin/grep -a -c "PASS 直连链路 SessionEnd(app_quit) 真信号结算" /tmp/tr-batch3/logs/t8-e2e-server.log` 输出 `1`。E2E 脚本自己会跑服务端 `npm run build`——其后再跑服务端 `npm test` 之前须按序补 `node scripts/build-bundle.mjs` → `node scripts/export-openapi.mjs`（pretest 新鲜度闸）。
+
+Run: `cd "$W/apps/tianshu-desktop" && rtk proxy npm run typecheck > /tmp/tr-batch3/logs/t8-e2e-typecheck.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+Run: `cd "$W" && rtk proxy npm run lint > /tmp/tr-batch3/logs/t8-e2e-lint.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+- [ ] **Step 12: 提交（E2E 用例）**
+
+```bash
+cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts && /usr/bin/git commit -m "test(hooks): E2E 直连链增 SessionEnd(app_quit) 真信号结算用例（HK 批 3 Task 8）" -m "自建不清理的会话并跑一轮后，配慢 2 秒的用户级 SessionEnd hook 经 owner 端点批准，给服务端发 SIGTERM 等它自然退出——断言退出码 0 且 hook 落的标记文件在场。单测抓不到「两套关停监听器并存」这类只在真实信号下暴露的缺陷（裁定 R82 / R95）。"
 ```
 
 ---

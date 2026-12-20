@@ -47,6 +47,10 @@ describe("通用 option 通道拒写保留类型（hookApproval）", () => {
   });
 
   it("非保留类型照常透传 prisma", async () => {
+    // 测试卫生（顺手修 2 E-3）：断言不依赖此前用例的零触达
+    vi.mocked(prisma.option.create).mockClear();
+    vi.mocked(prisma.option.updateMany).mockClear();
+    vi.mocked(prisma.option.deleteMany).mockClear();
     const repo = new OptionRepository();
     vi.mocked(prisma.option.create).mockResolvedValue({ id: 9 } as never);
     vi.mocked(prisma.option.updateMany).mockResolvedValue({ count: 1 });

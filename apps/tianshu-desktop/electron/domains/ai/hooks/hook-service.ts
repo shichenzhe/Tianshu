@@ -6,7 +6,8 @@
  * 审阅制：指纹未批准一律不执行；被拒的静默跳过；待审阅的登记并广播
  * hooks:pending（每个指纹只提示一次）。
  * hooks() 未装配时返回 no-op 实例（裁定 R15）——Application.ts 显式
- * setHookService(new HookService({ auditSink }))。
+ * setHookService(new HookService({ auditSink }))（构造入参 = 生产依赖的
+ * 覆盖项，未给出的取 productionDeps()，裁定 R52）。
  */
 import { app, BrowserWindow, shell } from "electron";
 import Log from "../../../commons/Log";
@@ -331,11 +332,12 @@ export class HookService {
   private enabled: boolean | null = null;
   private quitting = false;
 
-  /** 空入参 = 全用生产缺省（productionDeps 展开兜齐必填项——含归属校验，
-   *  修复轮 C：接口层必填强制测试 / 装配方显式注入） */
-  constructor(deps: HookServiceDeps = {} as HookServiceDeps) {
-    this.deps = { ...productionDeps(), ...deps } as ResolvedDeps;
-    this.noop = deps.noop === true;
+  /** 装配入参：生产依赖的覆盖项——未给出的取 productionDeps()（归属校验等
+   *  安全缺省不可经「不传」绕过，裁定 R52）；`{ noop: true }` = 未装配的
+   *  no-op 实例（其归属校验恒拒，未装配期防御） */
+  constructor(overrides: Partial<HookServiceDeps> = {}) {
+    this.deps = { ...productionDeps(), ...overrides } as ResolvedDeps;
+    this.noop = overrides.noop === true;
   }
 
   // ---------- 总开关 ----------
@@ -594,7 +596,9 @@ export class HookService {
       }
       this.quitting = true;
       event.preventDefault();
-      void this.endAllOnQuit().finally(() => app.quit());
+      void this.endAllOnQuit()
+        .catch(noop)
+        .finally(() => app.quit());
     });
   }
 
@@ -746,7 +750,12 @@ export class HookService {
         { cause: error },
       );
     }
-    const error = await this.deps.openPath(filePath);
+    const error = await this.deps
+      .openPath(filePath)
+      .catch(
+        (openError: unknown) =>
+          `打开失败：${openError instanceof Error ? openError.message : String(openError)}`,
+      );
     if (error) {
       throw new Error(`HOOK_OPEN_FAILED: ${error}`);
     }
@@ -827,8 +836,7 @@ export class HookService {
       signal: input.signal,
       onResult: (result) => this.record(sessionId, result),
     });
-    // 观测面（toast / 审计）失败只丢观测，不丢已形成的决议（修复轮 A）
-    this.observe(() => this.surface(input, decision));
+    this.surface(input, decision);
     return decision;
   }
 
@@ -969,9 +977,23 @@ export class HookService {
   /** 决议的可观测面：systemMessage 与提示事件的非阻断错误 → toast；
    *  拦截 → 审计 hooks.denied；PermissionRequest 的 hook 批准 → 审计
    *  hooks.permissionApproved（代替用户决议——含硬线审批——须留痕：用户决议的
-   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48） */
+   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48）。
+   *  逐观测点各自 observe（裁定 R54）：toast 失败不连带跳过审计留痕 */
   private surface(input: EmitInput, decision: HookDecision): void {
     const sessionId = input.sessionId;
+    for (const message of decision.systemMessages) {
+      this.observe(() => this.systemMessage(message, sessionId ?? undefined));
+    }
+    if (PROMPT_EVENTS.has(input.event)) {
+      for (const error of decision.errors) {
+        this.observe(() =>
+          this.systemMessage(
+            `[hook ${error.label}] ${error.text || OUTCOME_NOTE[error.outcome]}`,
+            sessionId ?? undefined,
+          ),
+        );
+      }
+    }
     const auditBase = {
       detail: {
         event: input.event,
@@ -980,35 +1002,28 @@ export class HookService {
       },
       ...(sessionId !== null ? { sessionId } : {}),
     };
-    for (const message of decision.systemMessages) {
-      this.systemMessage(message, sessionId ?? undefined);
-    }
-    if (PROMPT_EVENTS.has(input.event)) {
-      for (const error of decision.errors) {
-        this.systemMessage(
-          `[hook ${error.label}] ${error.text || OUTCOME_NOTE[error.outcome]}`,
-          sessionId ?? undefined,
-        );
-      }
-    }
     const denied =
       decision.decision === "deny" || decision.decision === "block";
     if (denied && DENIED_AUDIT_EVENTS.has(input.event)) {
-      this.deps.auditSink?.({
-        eventType: "hooks.denied",
-        decision: "blocked",
-        ...auditBase,
-      });
+      this.observe(() =>
+        this.deps.auditSink?.({
+          eventType: "hooks.denied",
+          decision: "blocked",
+          ...auditBase,
+        }),
+      );
     }
     if (
       decision.decision === "approve" &&
       input.event === "PermissionRequest"
     ) {
-      this.deps.auditSink?.({
-        eventType: "hooks.permissionApproved",
-        decision: "allowed",
-        ...auditBase,
-      });
+      this.observe(() =>
+        this.deps.auditSink?.({
+          eventType: "hooks.permissionApproved",
+          decision: "allowed",
+          ...auditBase,
+        }),
+      );
     }
   }
 
@@ -1018,14 +1033,21 @@ export class HookService {
     userId: number,
     workspaceId: number | null,
   ): Promise<void> {
-    // 归属校验先行且恒执行（修复轮 C）：命中进程内已知定义也不例外
-    await this.assertOwned(workspaceId, userId);
+    // 进程内已知定义：选中工作空间时先校验归属；未选工作空间 = 只看用户级
+    // 配置，别的工作空间的运行时定义视同不存在（不泄漏其存在——裁定 R53）
+    const known = this.known.get(fingerprint);
+    const fromKnown =
+      known !== undefined && (workspaceId !== null || known.scope === "user");
+    if (fromKnown) {
+      await this.assertOwned(workspaceId, userId);
+    }
     // 重启后设置页直接批准：进程内没见过该定义——按工作空间回读配置定位
-    const def =
-      this.known.get(fingerprint) ??
-      (await this.loadScopeFiles(userId, workspaceId)).files
-        .flatMap((file) => file.hooks)
-        .find((candidate) => candidate.fingerprint === fingerprint);
+    // （loadScopeFiles 内部已做归属校验——known 未命中时不再重复查询）
+    const def = fromKnown
+      ? known
+      : (await this.loadScopeFiles(userId, workspaceId)).files
+          .flatMap((file) => file.hooks)
+          .find((candidate) => candidate.fingerprint === fingerprint);
     if (!def) {
       throw new Error("HOOK_NOT_FOUND");
     }

@@ -905,6 +905,46 @@ describe("观测面失败不丢决议（修复轮 A）", () => {
     });
     expect(t.command).not.toHaveBeenCalled();
   });
+
+  it("决议带 systemMessage 且广播抛错：决议与审计都保留（toast 与审计解耦）", async () => {
+    const files = [hookFile("PermissionRequest", "perm.sh")];
+    const t = makeService({ files });
+    await t.service.approve(files[0].hooks[0].fingerprint, 1);
+    t.broadcast.mockImplementation(() => {
+      throw new Error("broadcast down");
+    });
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    t.command.mockResolvedValueOnce({
+      outcome: "success",
+      exitCode: 0,
+      stdout: JSON.stringify({
+        decision: "block",
+        reason: "策略拒绝",
+        systemMessage: "y",
+      }),
+      stderr: "",
+    });
+    await expect(
+      hooks.permissionRequest("bash", { command: "ls" }, {}),
+    ).resolves.toEqual({ approved: false, reason: "策略拒绝" });
+    // toast（systemMessage→broadcast）抛错不得连带跳过 hooks.denied 审计
+    expect(t.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: "hooks.denied",
+        decision: "blocked",
+        detail: {
+          event: "PermissionRequest",
+          tool: "bash",
+          summary: "策略拒绝",
+        },
+      }),
+    );
+  });
 });
 
 describe("guard 兜底分支自保护（修复轮 B：端口永不 reject 的结构保证）", () => {
@@ -1018,6 +1058,33 @@ describe("归属校验（修复轮 C / D）", () => {
     expect(source).toContain("assertWorkspaceOwned: async");
     expect(source).toContain("ownedWorkspaceId(");
     expect(source).not.toContain("assertWorkspaceOwned?.(");
+    // 顺手修 2（裁定 R52）：构造入参 = 生产依赖的覆盖项——安全缺省不可经
+    // 「不传」绕过（Partial 覆盖面 + productionDeps 合并）
+    expect(source).toContain(
+      "constructor(overrides: Partial<HookServiceDeps> = {})",
+    );
+    expect(source).toContain("...productionDeps(), ...overrides");
+  });
+
+  it("零口径下别的工作空间的已知定义不可批准；用户级照常（裁定 R53）", async () => {
+    const files = [
+      hookFile("Stop", "x.sh", "workspace"),
+      hookFile("Stop", "y.sh"),
+    ];
+    const t = makeService({ files });
+    // 选中工作空间（归属正常）时 list：workspace 级与 user 级定义都进 known
+    await t.service.list(7, 1);
+    const workspaceFp = files[0].hooks[0].fingerprint;
+    const userFp = files[1].hooks[0].fingerprint;
+    // 未选工作空间：workspace 级已知定义视同不存在——不校验归属也不写审阅表
+    await expect(t.service.approve(workspaceFp, 1, null)).rejects.toThrow(
+      "HOOK_NOT_FOUND",
+    );
+    expect(t.db.updateMany).not.toHaveBeenCalled();
+    expect(t.db.create).not.toHaveBeenCalled();
+    // 用户级定义的零口径批准照常成功
+    await expect(t.service.approve(userFp, 1, null)).resolves.toBeUndefined();
+    expect(t.db.create).toHaveBeenCalled();
   });
 });
 
@@ -1036,6 +1103,8 @@ describe("installQuitGuard 三态（修复轮 D-4）", () => {
   };
 
   it("无在册会话不拦；有在册会话拦一道、结算后放行；退出中再触发直接放行", async () => {
+    // 测试卫生（顺手修 2 E-3）：断言不依赖此前用例对 app.quit 的零触达
+    vi.mocked(app.quit).mockClear();
     // 态一：无在册会话——不 preventDefault、不调 app.quit
     const idle = makeService();
     idle.service.installQuitGuard();
@@ -1121,6 +1190,14 @@ describe("修复轮顺手项", () => {
     t.createConfigFile.mockRejectedValueOnce(new Error("disk full"));
     await expect(t.service.openConfig("workspaceLocal", 3, 1)).rejects.toThrow(
       "HOOK_OPEN_FAILED: disk full",
+    );
+  });
+
+  it("openConfig 打开失败（openPath reject）：同样包成 HOOK_OPEN_FAILED（顺手修 2 E-1）", async () => {
+    const t = makeService();
+    t.openPath.mockRejectedValueOnce(new Error("no app"));
+    await expect(t.service.openConfig("workspaceLocal", 3, 1)).rejects.toThrow(
+      "HOOK_OPEN_FAILED: 打开失败：no app",
     );
   });
 });

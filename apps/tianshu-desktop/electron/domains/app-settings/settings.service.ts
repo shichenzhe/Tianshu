@@ -109,6 +109,12 @@ export default class SettingsService {
         if (name === OPTION_NAMES.transcriptsEnabled) {
           invalidateTranscriptEnabled();
         }
+        // HK：Hook 总开关写入后丢弃读值缓存（下次使用重读生效）
+        if (name === OPTION_NAMES.hooksEnabled) {
+          void import("../ai/hooks/hook-service").then((m) =>
+            m.hooks().invalidateEnabled(),
+          );
+        }
       },
     );
     // webhook 全局端口：专用通道承载试绑与占用回滚（通用 set 只写

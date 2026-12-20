@@ -13,15 +13,18 @@
  */
 import { app, shell } from "electron";
 import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
 import {
   parseTranscriptImport,
   SessionTranscriptProjector,
   TRANSCRIPT_MESSAGE_SELECT,
   type CompactRecordTrigger,
+  type HookRecord,
   type ImportedMessage,
   type SubagentStatus,
   type SyncOptions,
   type TranscriptDb,
+  type TranscriptEnvelope,
   type TranscriptImport,
   type TranscriptImportError,
   type TranscriptImportResult,
@@ -76,6 +79,12 @@ export interface SubagentEventInput {
   outputTokens?: number;
   durationMs: number;
 }
+
+/** hook 运行行的门面入参（信封由投影器补） */
+export type HookTranscriptInput = Omit<
+  HookRecord,
+  keyof TranscriptEnvelope | "type"
+>;
 
 export interface SessionTranscriptDeps {
   /** 记录目录（惰性——首次真正要写才解析；生产 = transcriptsDir()） */
@@ -185,7 +194,7 @@ function transcriptDbOf(db: TranscriptPrisma): TranscriptDb {
   };
 }
 
-async function workspaceDirectoryOf(
+export async function workspaceDirectoryOf(
   workspaceId: number | null,
 ): Promise<string | null> {
   if (workspaceId === null) {
@@ -668,6 +677,31 @@ export class SessionTranscriptService {
     return this.guard(undefined, (projector) =>
       projector.appendEvent(sessionId, subagentEventRecord(event)),
     );
+  }
+
+  /** hook 运行留痕（HK 批 spec §4.3）：每次运行一行 hook——门面自吞错；
+   *  开关关 / 替身库缺委托即缺席 */
+  recordHookEvent(
+    sessionId: number,
+    event: HookTranscriptInput,
+  ): Promise<void> {
+    return this.guard(undefined, (projector) =>
+      projector.appendEvent(sessionId, { type: "hook", ...event }),
+    );
+  }
+
+  /** 记录文件已在场的绝对路径（hook 载荷 transcript_path）：关闭 / 未建 /
+   *  不可用返回 null——不触发同步、不建文件 */
+  async existingFilePath(sessionId: number): Promise<string | null> {
+    try {
+      if (!(await this.deps.isEnabled())) {
+        return null;
+      }
+      const filePath = this.projectorOf().pathOf(sessionId);
+      return existsSync(filePath) ? filePath : null;
+    } catch {
+      return null;
+    }
   }
 
   /** 删会话即删文件：清理非写入，不受开关约束（替身库缺委托即缺席短路）；

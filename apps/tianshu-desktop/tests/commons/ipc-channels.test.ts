@@ -180,3 +180,21 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     expect(isInvokeAllowed("uitest:runDelete")).toBe(false);
   });
 });
+
+describe("ipc-channels Hook 域通道（HK 批）", () => {
+  it("invoke 放行 hooks:* 五通道；事件放行 hooks:pending / hooks:systemMessage", () => {
+    for (const channel of [
+      "hooks:list",
+      "hooks:approve",
+      "hooks:reject",
+      "hooks:recentRuns",
+      "hooks:openConfig",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    expect(IPC_EVENT_ALLOWLIST).toContain("hooks:pending");
+    expect(IPC_EVENT_ALLOWLIST).toContain("hooks:systemMessage");
+    expect(isEventAllowed("hooks:pending")).toBe(true);
+  });
+});

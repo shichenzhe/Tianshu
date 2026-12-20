@@ -112,6 +112,7 @@ import { toLangChainTools } from "../orchestration/langchain-tool-adapter";
 import type { HandoverModelTextFn } from "./handover-summary";
 import { SessionRepository, type AppendMessageParams } from "./session.repo";
 import { sessionTranscripts } from "./session-transcript";
+import { extractAssistantText } from "./assistant-text";
 import type { TruncateInput, TurnKind } from "@tianshu/core/session-transcript";
 import { registerTools } from "../agent/tool-registry";
 import {
@@ -239,22 +240,6 @@ const isCompactDirective = (content: string): boolean =>
 const AUTO_COMPACT_TRIGGER_RATIO = 0.8;
 /** 自动压缩冷却带：上次压缩后成本需再涨 20% 才可再压（防每轮连压） */
 const AUTO_COMPACT_COOLDOWN_GROWTH = 1.2;
-
-/** assistant blocks JSON → 纯文本(text 块拼接;解析失败返回空串) */
-function extractAssistantText(blocksJson: string): string {
-  try {
-    const blocks = JSON.parse(blocksJson) as Array<{
-      type: string;
-      text?: string;
-    }>;
-    return blocks
-      .filter((block) => block.type === "text")
-      .map((block) => block.text ?? "")
-      .join("\n");
-  } catch {
-    return "";
-  }
-}
 
 /**
  * 数据安全装配（SP4）：ChatService 构造注入，闭包实时读安全中心配置

@@ -1,0 +1,1232 @@
+/**
+ * 生命周期 hook 门面（HK 批，spec 2026-12-19 §5）：宿主适配层——读配置
+ * （hook-config-loader）、审阅过滤（hook-approvals）、载荷与执行（core
+ * runHooks）、transcript hook 行 / 近期运行 / 审计 / 渲染层广播 / 退出时限 /
+ * 设置页数据。fail-open：任何异常自吞不阻断主流程（同类告警只记一次）。
+ * 审阅制：指纹未批准一律不执行；被拒的静默跳过；待审阅的登记并广播
+ * hooks:pending（每个指纹只提示一次）。
+ * hooks() 未装配时返回 no-op 实例（裁定 R15）——Application.ts 显式
+ * setHookService(new HookService({ auditSink }))。
+ */
+import { app, BrowserWindow, shell } from "electron";
+import fs from "node:fs/promises";
+import path from "node:path";
+
+import Log from "../../../commons/Log";
+import { appDataHome } from "../../../commons/paths";
+import prisma from "../../../commons/prisma-client";
+import {
+  getAppOptionMap,
+  OPTION_NAMES,
+  parseBoolOption,
+  type OptionPrismaLike,
+} from "../../app-settings/option-store";
+import type { TurnKind } from "@tianshu/core/session-transcript";
+import {
+  EMPTY_HOOK_DECISION,
+  HOOK_SCOPE_ORDER,
+  buildHookPayload,
+  joinHookContributions,
+  mergeHookConfigs,
+  runHooks,
+  selectHooksForEvent,
+  type HookDecision,
+  type HookDefinition,
+  type HookEventName,
+  type HookExecutor,
+  type HookPayloadBase,
+  type HookRunOutcome,
+  type HookPermissionMode,
+  type HookResult,
+  type HookScope,
+  type HookType,
+  type ParsedHookFile,
+} from "@tianshu/core/hooks";
+import { extractAssistantText } from "../chat/assistant-text";
+import {
+  sessionTranscripts,
+  workspaceDirectoryOf,
+  type HookTranscriptInput,
+} from "../chat/session-transcript";
+import type { SecurityEvent } from "../../../../src-react/domains/security/model/types";
+import type {
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+} from "../agent/tool-hooks";
+import {
+  createHookConfigLoader,
+  hookConfigPath,
+  type HookConfigLoadFn,
+} from "./hook-config-loader";
+import {
+  listHookApprovals,
+  setHookApproval,
+  type HookApprovalDb,
+  type HookApprovalValue,
+} from "./hook-approvals";
+import { createHookExecutors, hookChildEnv } from "./hook-executors";
+
+/** Stop 续跑上限（每用户回合；裁定 R4：不重置） */
+export const STOP_HOOK_MAX_CONTINUATIONS = 8;
+export const STOP_HOOK_LIMIT_MESSAGE = `Stop hook 续跑已达本轮上限（${STOP_HOOK_MAX_CONTINUATIONS} 次），到此结束`;
+/** 应用退出时 SessionEnd 的总预算（spec §9） */
+export const SESSION_END_BUDGET_MS = 5_000;
+/** 近期运行环形缓冲容量（spec §5.9） */
+const RECENT_RUNS_LIMIT = 200;
+/** transcript hook 行里 target 的截断长度 */
+const TRANSCRIPT_TARGET_SLICE = 500;
+/** 界面「打开配置」在文件缺席时写入的骨架 */
+const HOOK_CONFIG_SKELETON = '{\n  "hooks": {}\n}\n';
+/** hook 拦截而未给理由时的文案 */
+const HOOK_BLOCK_FALLBACK = "已被 hook 拦截";
+/** 「拦截」审计面只记这三个事件（hook 拦下了工具调用或用户消息，spec §5.9） */
+const DENIED_AUDIT_EVENTS: ReadonlySet<string> = new Set([
+  "PreToolUse",
+  "PermissionRequest",
+  "UserPromptSubmit",
+]);
+/** 提示类事件：非阻断错误经 toast 展示（裁定 R20） */
+const PROMPT_EVENTS: ReadonlySet<string> = new Set([
+  "SessionStart",
+  "UserPromptSubmit",
+]);
+const STOP_BLOCKED_PREFIX =
+  "上一轮回答被 Stop hook 拦下，请根据以下说明继续完成本轮任务后再结束：";
+const STOP_CONTEXT_PREFIX =
+  "Stop hook 为本轮追加了以下说明，请据此继续后再结束：";
+/** 非阻断错误的中文说明（错误条目无输出预览时用；主进程文案，同 STOP_HOOK_LIMIT_MESSAGE 先例——裁定 R35） */
+const OUTCOME_NOTE: Readonly<Record<HookRunOutcome, string>> = {
+  success: "",
+  blocked: "阻断",
+  error: "出错",
+  timeout: "超时",
+  aborted: "已中止",
+  invalidOutput: "输出无效",
+};
+
+export type HookStartSource = "startup" | "resume" | "compact";
+type PermissionMode = HookPermissionMode;
+
+export interface HookRunRecord {
+  at: number;
+  sessionId: number | null;
+  event: HookEventName;
+  scope: HookScope;
+  hookType: HookType;
+  target: string;
+  description: string | null;
+  outcome: HookResult["outcome"];
+  exitCode: number | null;
+  durationMs: number;
+  decision?: string;
+  /** 输出预览（stderr 优先） */
+  summary: string;
+}
+
+export interface HookListItem {
+  fingerprint: string;
+  event: HookEventName;
+  matcher: string | null;
+  type: HookType;
+  /** 变量展开后的命令 / URL（实际执行内容） */
+  target: string;
+  rawTarget: string;
+  /** http 的请求头（解析期展开后的原样文本）——审阅列表须让用户看到头（裁定 R31） */
+  headers: Record<string, string> | null;
+  description: string | null;
+  scope: HookScope;
+  configPath: string;
+  cwd: string;
+  async: boolean;
+  timeoutSec: number;
+  approval: "pending" | "approved" | "rejected";
+  /** 同一位置先前批准过的版本（内容变化后的对照，裁定 R14 / R19） */
+  previous: {
+    decision: "approved" | "rejected";
+    target: string;
+    decidedAt: string;
+  } | null;
+}
+
+export interface HooksListView {
+  enabled: boolean;
+  files: ParsedHookFile[];
+  hooks: HookListItem[];
+  pendingCount: number;
+}
+
+export interface PromptHookVerdict {
+  /** 仅本轮的 additionalContext */
+  context?: string;
+  /** 非空 = 本轮不发送 */
+  blockReason?: string;
+}
+
+export interface HookServiceDeps {
+  /** option 表（开关 + 审阅）；缺省 prisma */
+  db?: HookApprovalDb & OptionPrismaLike;
+  loader?: HookConfigLoadFn;
+  executors?: Record<HookType, HookExecutor>;
+  /** 会话运行目录（工作空间绑定目录；未绑定为 null） */
+  cwdOfSession?: (sessionId: number) => Promise<string | null>;
+  messageCount?: (sessionId: number) => Promise<number>;
+  lastAssistantMessage?: (
+    sessionId: number,
+  ) => Promise<{ id: number; text: string } | null>;
+  transcriptPathOf?: (sessionId: number) => Promise<string | null>;
+  recordHook?: (sessionId: number, event: HookTranscriptInput) => Promise<void>;
+  auditSink?: (event: SecurityEvent) => void;
+  broadcast?: (channel: string, payload: unknown) => void;
+  assertWorkspaceOwned?: (workspaceId: number, userId: number) => Promise<void>;
+  workspaceDirectoryOf?: (workspaceId: number) => Promise<string | null>;
+  /** 「打开配置」时文件缺席则建骨架（工作空间本地档同时写 .gitignore） */
+  createConfigFile?: (filePath: string, scope: HookScope) => Promise<void>;
+  openPath?: (filePath: string) => Promise<string>;
+  dataHome?: () => string;
+  now?: () => number;
+  sessionEndBudgetMs?: number;
+  /** no-op 实例：一切评估短路（hooks() 未装配时的缺省，裁定 R15） */
+  noop?: boolean;
+}
+
+type RequiredDeps = Required<
+  Pick<
+    HookServiceDeps,
+    | "db"
+    | "loader"
+    | "executors"
+    | "cwdOfSession"
+    | "messageCount"
+    | "lastAssistantMessage"
+    | "transcriptPathOf"
+    | "recordHook"
+    | "broadcast"
+    | "workspaceDirectoryOf"
+    | "createConfigFile"
+    | "openPath"
+    | "dataHome"
+    | "now"
+    | "sessionEndBudgetMs"
+  >
+>;
+type ResolvedDeps = RequiredDeps &
+  Pick<HookServiceDeps, "auditSink" | "assertWorkspaceOwned">;
+
+interface EmitInput {
+  event: HookEventName;
+  sessionId: number | null;
+  /** 工具面端口逐流解析好的运行目录（缺席按会话解析） */
+  cwd?: string | null;
+  permissionMode?: PermissionMode;
+  toolName?: string;
+  fields?: Record<string, unknown>;
+  subagent?: { id: string; name: string };
+  signal?: AbortSignal;
+}
+
+/** 工具事件端口的会话绑定部分；成员标识与中止信号逐次经调用上下文传入（ToolHookCallContext） */
+interface ToolSession {
+  sessionId: number;
+  cwd: string;
+  permissionMode: PermissionMode;
+}
+
+function productionDeps(): ResolvedDeps {
+  return {
+    db: prisma.option,
+    loader: createHookConfigLoader(),
+    executors: createHookExecutors(),
+    cwdOfSession: sessionWorkingDirectory,
+    messageCount: (sessionId) => prisma.message.count({ where: { sessionId } }),
+    lastAssistantMessage: async (sessionId) => {
+      const rows = await prisma.message.findMany({
+        where: { sessionId, role: "assistant" },
+        orderBy: { id: "desc" },
+        take: 1,
+        select: { id: true, blocks: true },
+      });
+      const last = rows[0];
+      return last
+        ? { id: last.id, text: extractAssistantText(last.blocks) }
+        : null;
+    },
+    transcriptPathOf: (sessionId) =>
+      sessionTranscripts().existingFilePath(sessionId),
+    recordHook: (sessionId, event) =>
+      sessionTranscripts().recordHookEvent(sessionId, event),
+    broadcast,
+    workspaceDirectoryOf,
+    createConfigFile: createConfigSkeleton,
+    openPath: (filePath) => shell.openPath(filePath),
+    dataHome: appDataHome,
+    now: Date.now,
+    sessionEndBudgetMs: SESSION_END_BUDGET_MS,
+  };
+}
+
+async function sessionWorkingDirectory(
+  sessionId: number,
+): Promise<string | null> {
+  const row = await prisma.session.findFirst({
+    where: { id: sessionId },
+    select: { workspaceId: true },
+  });
+  return row ? workspaceDirectoryOf(row.workspaceId) : null;
+}
+
+/** 全窗口广播（与 ChatService.emit 同款销毁守卫；事件在 IPC_EVENT_ALLOWLIST） */
+function broadcast(channel: string, payload: unknown): void {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.webContents.isDestroyed()) {
+      win.webContents.send(channel, payload);
+    }
+  }
+}
+
+async function createConfigSkeleton(
+  filePath: string,
+  scope: HookScope,
+): Promise<void> {
+  await fs.mkdir(path.dirname(filePath), { recursive: true });
+  await fs
+    .writeFile(filePath, HOOK_CONFIG_SKELETON, { flag: "wx" })
+    .catch((error: unknown) => {
+      if (!isErrno(error, "EEXIST")) {
+        throw error;
+      }
+    });
+  if (scope === "workspaceLocal") {
+    await ensureGitignore(path.join(path.dirname(filePath), ".gitignore"));
+  }
+}
+
+/** 工作空间本地配置不入库（spec §5.2）：界面创建该文件时同时写 .gitignore */
+async function ensureGitignore(gitignorePath: string): Promise<void> {
+  const ENTRY = "settings.local.json";
+  const current = await fs
+    .readFile(gitignorePath, "utf8")
+    .catch((error: unknown) =>
+      isErrno(error, "ENOENT") ? "" : Promise.reject(error),
+    );
+  if (current.split(/\r?\n/).includes(ENTRY)) {
+    return;
+  }
+  const next =
+    current === "" || current.endsWith("\n") ? current : `${current}\n`;
+  await fs.writeFile(gitignorePath, `${next}${ENTRY}\n`);
+}
+
+function isErrno(error: unknown, code: string): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === code
+  );
+}
+
+/** Stop 续跑指令（回喂模型，合成 user 轮——裁定 R2 / R3） */
+function stopContinuation(
+  decision: HookDecision,
+): { continuation: string } | null {
+  const context = joinHookContributions(decision.context);
+  if (decision.decision !== "block" && !context) {
+    return null;
+  }
+  const head =
+    decision.decision === "block"
+      ? [STOP_BLOCKED_PREFIX, decision.reason?.trim()]
+      : [STOP_CONTEXT_PREFIX];
+  return {
+    continuation: [...head, context]
+      .filter((part) => part?.trim())
+      .join("\n\n"),
+  };
+}
+
+export class HookService {
+  private readonly deps: ResolvedDeps;
+  private readonly noop: boolean;
+  private readonly recent: HookRunRecord[] = [];
+  /** 待审阅：指纹 → 定义（发现即登记，决议后移除） */
+  private readonly pending = new Map<string, HookDefinition>();
+  /** 见过的定义：指纹 → 定义（批准 / 拒绝时取元数据） */
+  private readonly known = new Map<string, HookDefinition>();
+  /** 本进程内触发过 SessionStart 的会话（SessionEnd 的受众） */
+  private readonly startedSessions = new Set<number>();
+  /** 压缩完成、下一回合补发 SessionStart(source=compact) 的会话 */
+  private readonly compactPending = new Set<number>();
+  /** 会话常驻上下文（SessionStart 的 additionalContext） */
+  private readonly sessionContext = new Map<number, string>();
+  private readonly loggedFiles = new WeakSet<ParsedHookFile>();
+  private readonly warned = new Set<string>();
+  private approvals: Promise<Map<string, HookApprovalValue>> | null = null;
+  private enabled: boolean | null = null;
+  private quitting = false;
+
+  constructor(deps: HookServiceDeps = {}) {
+    this.deps = { ...productionDeps(), ...deps } as ResolvedDeps;
+    this.noop = deps.noop === true;
+  }
+
+  // ---------- 总开关 ----------
+
+  /** option 表 hooksEnabled（缺省开）；读值缓存，settings:set 写入后失效 */
+  async isEnabled(): Promise<boolean> {
+    if (this.noop) {
+      return false;
+    }
+    if (this.enabled !== null) {
+      return this.enabled;
+    }
+    try {
+      const map = await getAppOptionMap(this.db(), [OPTION_NAMES.hooksEnabled]);
+      this.enabled = parseBoolOption(map.get(OPTION_NAMES.hooksEnabled), true);
+    } catch (error) {
+      this.warnOnce("enabled", "读取 hooksEnabled 失败，按开处理", error);
+      this.enabled = true;
+    }
+    return this.enabled;
+  }
+
+  invalidateEnabled(): void {
+    this.enabled = null;
+  }
+
+  // ---------- 回合级事件 ----------
+
+  /** 回合起点：SessionStart 评估（压缩轮 / Stop 续跑轮由调用方不调）；返回会话
+   *  常驻上下文（spec §5.1：本进程内后续每轮回喂） */
+  async onTurnStart(input: {
+    sessionId: number;
+    turnKind: TurnKind;
+    permissionMode: PermissionMode;
+  }): Promise<string | undefined> {
+    if (!(await this.isEnabled())) {
+      return undefined;
+    }
+    return this.guard(
+      "onTurnStart",
+      async () => {
+        const sessionId = input.sessionId;
+        const afterCompact = this.compactPending.delete(sessionId);
+        if (afterCompact || !this.startedSessions.has(sessionId)) {
+          const source = await this.startSource(sessionId, afterCompact);
+          this.startedSessions.add(sessionId);
+          const decision = await this.emit({
+            event: "SessionStart",
+            sessionId,
+            permissionMode: input.permissionMode,
+            fields: { source },
+          });
+          this.setSessionContext(
+            sessionId,
+            joinHookContributions(decision.context),
+          );
+        }
+        return this.sessionContext.get(sessionId);
+      },
+      undefined,
+    );
+  }
+
+  residentContext(sessionId: number): string | undefined {
+    return this.sessionContext.get(sessionId);
+  }
+
+  /** 压缩摘要回填成功后调用：下一回合补发 SessionStart(source=compact) */
+  noteCompact(sessionId: number): void {
+    if (!this.noop) {
+      this.compactPending.add(sessionId);
+    }
+  }
+
+  /** 用户提交提示（落库之前）：blockReason 非空 = 本轮不发送 */
+  async userPromptSubmit(input: {
+    sessionId: number;
+    prompt: string;
+    permissionMode: PermissionMode;
+  }): Promise<PromptHookVerdict> {
+    if (!(await this.isEnabled())) {
+      return {};
+    }
+    return this.guard(
+      "userPromptSubmit",
+      async () => {
+        const decision = await this.emit({
+          event: "UserPromptSubmit",
+          sessionId: input.sessionId,
+          permissionMode: input.permissionMode,
+          fields: { prompt: input.prompt },
+        });
+        return {
+          ...(decision.decision === "block"
+            ? { blockReason: decision.reason?.trim() || HOOK_BLOCK_FALLBACK }
+            : {}),
+          ...(decision.context.length > 0
+            ? { context: joinHookContributions(decision.context) }
+            : {}),
+        };
+      },
+      {},
+    );
+  }
+
+  /** 回合开始前取最后一条 assistant 消息 id（Stop 评估的「有无新输出」基准） */
+  async lastAssistantId(sessionId: number): Promise<number | null> {
+    if (this.noop || !(await this.isEnabled())) {
+      return null;
+    }
+    return this.guard(
+      "lastAssistantId",
+      async () => (await this.deps.lastAssistantMessage(sessionId))?.id ?? null,
+      null,
+    );
+  }
+
+  /** 主理人回合正常完成后评估：返回续跑指令，或 null = 本轮到此结束 */
+  async stop(input: {
+    sessionId: number;
+    /** 回合开始前的最后 assistant id；无新输出不评估 */
+    before: number | null;
+    stopHookActive: boolean;
+    permissionMode: PermissionMode;
+    signal: AbortSignal | undefined;
+  }): Promise<{ continuation: string } | null> {
+    if (!(await this.isEnabled())) {
+      return null;
+    }
+    return this.guard(
+      "stop",
+      async () => {
+        const last = await this.deps.lastAssistantMessage(input.sessionId);
+        if (!last || last.id === input.before) {
+          return null;
+        }
+        const decision = await this.emit({
+          event: "Stop",
+          sessionId: input.sessionId,
+          permissionMode: input.permissionMode,
+          signal: input.signal,
+          fields: {
+            stop_hook_active: input.stopHookActive,
+            last_assistant_message: last.text,
+          },
+        });
+        return stopContinuation(decision);
+      },
+      null,
+    );
+  }
+
+  async preCompact(input: {
+    sessionId: number;
+    trigger: "manual" | "auto";
+  }): Promise<void> {
+    await this.emit({
+      event: "PreCompact",
+      sessionId: input.sessionId,
+      fields: { trigger: input.trigger, custom_instructions: null },
+    });
+  }
+
+  async subagentStart(input: {
+    sessionId: number;
+    memberId: string;
+    memberName: string;
+    task: string;
+  }): Promise<void> {
+    const agent = { id: input.memberId, name: input.memberName };
+    await this.emit({
+      event: "SubagentStart",
+      sessionId: input.sessionId,
+      subagent: agent,
+      fields: { agent_id: agent.id, agent_type: agent.name, task: input.task },
+    });
+  }
+
+  async subagentStop(input: {
+    sessionId: number;
+    memberId: string;
+    memberName: string;
+  }): Promise<void> {
+    await this.emit({
+      event: "SubagentStop",
+      sessionId: input.sessionId,
+      subagent: { id: input.memberId, name: input.memberName },
+      fields: {
+        agent_id: input.memberId,
+        agent_type: input.memberName,
+        stop_hook_active: false,
+      },
+    });
+  }
+
+  // ---------- 会话生命周期收尾 ----------
+
+  /** 会话被删除：对已 start 的会话发 SessionEnd(session_deleted) 并清会话态 */
+  async sessionDeleted(sessionIds: readonly number[]): Promise<void> {
+    for (const sessionId of sessionIds) {
+      if (!this.startedSessions.delete(sessionId)) {
+        continue;
+      }
+      await this.emit({
+        event: "SessionEnd",
+        sessionId,
+        fields: { reason: "session_deleted" },
+      });
+      this.forgetSession(sessionId);
+    }
+  }
+
+  /** 应用退出：对本进程内触发过 SessionStart 的会话发 SessionEnd(app_quit)；
+   *  总预算到点中止信号（执行器随即收割），只发一次 */
+  async endAllOnQuit(): Promise<void> {
+    const sessionIds = [...this.startedSessions];
+    this.startedSessions.clear();
+    if (this.noop || sessionIds.length === 0) {
+      return;
+    }
+    const controller = new AbortController();
+    // 双保险：信号让执行器收割；race 兜住不认信号的执行器（退出不被 hook 拖住）
+    const budget = new Promise<void>((resolve) => {
+      setTimeout(() => {
+        controller.abort();
+        resolve();
+      }, this.deps.sessionEndBudgetMs);
+    });
+    await Promise.race([
+      Promise.all(
+        sessionIds.map((sessionId) =>
+          this.emit({
+            event: "SessionEnd",
+            sessionId,
+            signal: controller.signal,
+            fields: { reason: "app_quit" },
+          }),
+        ),
+      ),
+      budget,
+    ]);
+  }
+
+  /** before-quit 拦一道：有在册会话才拦（同步短路），SessionEnd 结算后放行 */
+  installQuitGuard(): void {
+    app.on("before-quit", (event) => {
+      if (this.noop || this.quitting || this.startedSessions.size === 0) {
+        return;
+      }
+      this.quitting = true;
+      event.preventDefault();
+      void this.endAllOnQuit().finally(() => app.quit());
+    });
+  }
+
+  /** 给用户看的提示（Stop 续跑上限、continue:false 的说明）→ 渲染层 toast */
+  systemMessage(message: string, sessionId?: number): void {
+    if (this.noop || message.trim() === "") {
+      return;
+    }
+    this.deps.broadcast("hooks:systemMessage", { message, sessionId });
+  }
+
+  // ---------- 工具 hook 面 ----------
+
+  /** 判定链消费的端口（ChatService.resolveAgentOptions 每流装配一次）。成员标识与
+   *  流中止信号由判定链逐次经调用上下文传入（tool-hooks.ts 的 toolHookContext）——
+   *  端口不绑定成员；信号交给 runHooks 收割 hook 进程（spec §5.7） */
+  toolHooksFor(input: {
+    sessionId: number;
+    /** 工作空间绑定目录；未绑定为 null（回落数据根分组目录） */
+    cwd: string | null;
+    permissionMode: PermissionMode;
+    abortTurn: (reason: string) => void;
+  }): ToolHooksPort {
+    const session: ToolSession = {
+      sessionId: input.sessionId,
+      cwd: input.cwd ?? this.deps.dataHome(),
+      permissionMode: input.permissionMode,
+    };
+    const call = (ctx: ToolHookCallContext) => ({ ...session, ...ctx });
+    return {
+      preToolUse: async (toolName, toolInput, ctx) => {
+        const decision = await this.emit({
+          event: "PreToolUse",
+          ...call(ctx),
+          toolName,
+          fields: { tool_name: toolName, tool_input: toolInput },
+        });
+        return toPreToolUseVerdict(decision);
+      },
+      permissionRequest: async (toolName, toolInput, ctx) => {
+        const decision = await this.emit({
+          event: "PermissionRequest",
+          ...call(ctx),
+          toolName,
+          fields: { tool_name: toolName, tool_input: toolInput },
+        });
+        return decision.decision === "approve" || decision.decision === "block"
+          ? {
+              approved: decision.decision === "approve",
+              reason: decision.reason,
+            }
+          : undefined;
+      },
+      approvalPending: (toolName, toolInput, ctx) => {
+        void this.emit({
+          event: "Notification",
+          ...call(ctx),
+          toolName,
+          fields: {
+            message: `${toolName} 请求审批`,
+            title: "需要你的确认",
+            tool_name: toolName,
+            tool_input: toolInput,
+          },
+        });
+      },
+      postToolUse: async (toolName, toolInput, toolResponse, failed, ctx) => {
+        const decision = await this.emit({
+          event: failed ? "PostToolUseFailure" : "PostToolUse",
+          ...call(ctx),
+          toolName,
+          fields: {
+            tool_name: toolName,
+            tool_input: toolInput,
+            tool_response: toolResponse,
+            ...(failed ? { error: toolResponse } : {}),
+          },
+        });
+        return toPostToolUseVerdict(decision);
+      },
+      abortTurn: input.abortTurn,
+    };
+  }
+
+  // ---------- 设置页数据 ----------
+
+  async list(
+    workspaceId: number | null,
+    userId: number,
+  ): Promise<HooksListView> {
+    const { files, base } = await this.loadScopeFiles(userId, workspaceId);
+    const approvals = await this.approvalMap();
+    const hooks = mergeHookConfigs(files).map((def) => {
+      this.known.set(def.fingerprint, def);
+      return toListItem(def, base, approvals);
+    });
+    return {
+      enabled: await this.isEnabled(),
+      files,
+      hooks,
+      pendingCount: hooks.filter((hook) => hook.approval === "pending").length,
+    };
+  }
+
+  /** 批准（hooks:approve 通道；模型无工具可触达）。未选工作空间时只对数据根
+   *  分组目录口径生效（指纹含 cwd——裁定 R1） */
+  async approve(
+    fingerprint: string,
+    userId: number,
+    workspaceId: number | null = null,
+  ): Promise<void> {
+    await this.decide(fingerprint, "approved", userId, workspaceId);
+  }
+
+  /** 拒绝（hooks:reject 通道） */
+  async reject(
+    fingerprint: string,
+    userId: number,
+    workspaceId: number | null = null,
+  ): Promise<void> {
+    await this.decide(fingerprint, "rejected", userId, workspaceId);
+  }
+
+  recentRuns(): HookRunRecord[] {
+    return [...this.recent];
+  }
+
+  /** 设置页「打开配置」：校验归属 → 缺文件建骨架 → 系统打开 */
+  async openConfig(
+    target: HookScope,
+    workspaceId: number | null,
+    userId: number,
+  ): Promise<string> {
+    const dir =
+      target === "user"
+        ? null
+        : await this.resolveDirOrThrow(workspaceId, userId);
+    const filePath = hookConfigPath(target, dir ?? this.deps.dataHome());
+    await this.deps.createConfigFile(filePath, target);
+    const error = await this.deps.openPath(filePath);
+    if (error) {
+      throw new Error(`HOOK_OPEN_FAILED: ${error}`);
+    }
+    return filePath;
+  }
+
+  // ---------- 内部 ----------
+
+  private db(): HookApprovalDb & OptionPrismaLike {
+    return this.deps.db;
+  }
+
+  private async startSource(
+    sessionId: number,
+    afterCompact: boolean,
+  ): Promise<HookStartSource> {
+    if (afterCompact) {
+      return "compact";
+    }
+    return (await this.deps.messageCount(sessionId)) <= 1
+      ? "startup"
+      : "resume";
+  }
+
+  private setSessionContext(sessionId: number, context: string): void {
+    if (context === "") {
+      this.sessionContext.delete(sessionId);
+    } else {
+      this.sessionContext.set(sessionId, context);
+    }
+  }
+
+  private forgetSession(sessionId: number): void {
+    this.sessionContext.delete(sessionId);
+    this.compactPending.delete(sessionId);
+  }
+
+  /** 通用触发：fail-open，永不 reject；无已批准定义时零执行 */
+  private emit(input: EmitInput): Promise<HookDecision> {
+    if (this.noop) {
+      return Promise.resolve(EMPTY_HOOK_DECISION);
+    }
+    return this.guard(
+      `emit:${input.event}`,
+      () => this.emitWhenEnabled(input),
+      EMPTY_HOOK_DECISION,
+    );
+  }
+
+  /** 总开关关 = 一切短路（不读配置、不查消息） */
+  private async emitWhenEnabled(input: EmitInput): Promise<HookDecision> {
+    return (await this.isEnabled())
+      ? this.emitApproved(input)
+      : EMPTY_HOOK_DECISION;
+  }
+
+  private async emitApproved(input: EmitInput): Promise<HookDecision> {
+    const cwd =
+      input.cwd ??
+      (input.sessionId === null
+        ? null
+        : await this.deps.cwdOfSession(input.sessionId)) ??
+      this.deps.dataHome();
+    const defs = await this.activeDefs(input.event, cwd, input.toolName);
+    if (defs.length === 0) {
+      return EMPTY_HOOK_DECISION;
+    }
+    const sessionId = input.sessionId;
+    const decision = await runHooks({
+      defs,
+      payload: buildHookPayload(
+        await this.payloadBase(input, cwd),
+        input.fields ?? {},
+      ),
+      cwd,
+      env: hookChildEnv(cwd),
+      executors: this.deps.executors,
+      signal: input.signal,
+      onResult: (result) => this.record(sessionId, result),
+    });
+    this.surface(input, decision);
+    return decision;
+  }
+
+  private async payloadBase(
+    input: EmitInput,
+    cwd: string,
+  ): Promise<HookPayloadBase> {
+    const transcriptPath =
+      input.sessionId === null
+        ? null
+        : await this.deps.transcriptPathOf(input.sessionId);
+    return {
+      session_id: input.sessionId === null ? null : String(input.sessionId),
+      ...(transcriptPath ? { transcript_path: transcriptPath } : {}),
+      cwd,
+      permission_mode: input.permissionMode ?? "default",
+      hook_event_name: input.event,
+      ...(input.subagent
+        ? { agent_id: input.subagent.id, agent_type: input.subagent.name }
+        : {}),
+    };
+  }
+
+  /** 三作用域并集 → 事件 / matcher 过滤 → 审阅过滤（未批准不执行） */
+  private async activeDefs(
+    event: HookEventName,
+    cwd: string,
+    toolName?: string,
+  ): Promise<HookDefinition[]> {
+    const files = await Promise.all(
+      HOOK_SCOPE_ORDER.map((scope) => this.deps.loader(scope, cwd)),
+    );
+    for (const file of files) {
+      this.logParseIssues(file);
+    }
+    const approvals = await this.approvalMap();
+    const active: HookDefinition[] = [];
+    for (const def of selectHooksForEvent(
+      mergeHookConfigs(files),
+      event,
+      toolName,
+    )) {
+      this.known.set(def.fingerprint, def);
+      const state = approvals.get(def.fingerprint)?.decision;
+      if (state === "approved") {
+        active.push(def);
+      } else if (state === undefined) {
+        this.notePending(def);
+      }
+    }
+    return active;
+  }
+
+  /** 审阅表读一次缓存；决议后失效 */
+  private approvalMap(): Promise<Map<string, HookApprovalValue>> {
+    if (!this.approvals) {
+      this.approvals = listHookApprovals(this.db()).catch((error: unknown) => {
+        this.approvals = null;
+        this.warnOnce("approvals", "读取审阅表失败（本轮按未批准处理）", error);
+        return new Map<string, HookApprovalValue>();
+      });
+    }
+    return this.approvals;
+  }
+
+  private notePending(def: HookDefinition): void {
+    if (this.pending.has(def.fingerprint)) {
+      return;
+    }
+    this.pending.set(def.fingerprint, def);
+    this.deps.broadcast("hooks:pending", { count: this.pending.size });
+  }
+
+  private logParseIssues(file: ParsedHookFile): void {
+    if (file.errors.length === 0 || this.loggedFiles.has(file)) {
+      return;
+    }
+    this.loggedFiles.add(file);
+    Log.warn(
+      `[hooks] 配置解析错误（该文件整体不生效）${file.path}: ${file.errors
+        .map((issue) => `${issue.path || "<根>"} ${issue.code}`)
+        .join("; ")}`,
+    );
+  }
+
+  /** 一次运行入近期运行与 transcript（spec §5.9） */
+  private record(sessionId: number | null, result: HookResult): void {
+    const { def } = result;
+    this.recent.push({
+      at: this.deps.now(),
+      sessionId,
+      event: def.event,
+      scope: def.scope,
+      hookType: def.type,
+      target: def.target,
+      description: def.description,
+      outcome: result.outcome,
+      exitCode: result.exitCode,
+      durationMs: result.durationMs,
+      ...(result.decision ? { decision: result.decision } : {}),
+      summary: result.output,
+    });
+    if (this.recent.length > RECENT_RUNS_LIMIT) {
+      this.recent.splice(0, this.recent.length - RECENT_RUNS_LIMIT);
+    }
+    if (sessionId !== null) {
+      void this.deps
+        .recordHook(sessionId, hookTranscriptInput(result))
+        .catch(noop);
+    }
+  }
+
+  /** 决议的可观测面：systemMessage 与提示事件的非阻断错误 → toast；
+   *  拦截 → 审计 hooks.denied；PermissionRequest 的 hook 批准 → 审计
+   *  hooks.permissionApproved（代替用户决议——含硬线审批——须留痕：用户决议的
+   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48） */
+  private surface(input: EmitInput, decision: HookDecision): void {
+    const sessionId = input.sessionId;
+    const auditBase = {
+      detail: {
+        event: input.event,
+        ...(input.toolName ? { tool: input.toolName } : {}),
+        summary: decision.reason ?? "",
+      },
+      ...(sessionId !== null ? { sessionId } : {}),
+    };
+    for (const message of decision.systemMessages) {
+      this.systemMessage(message, sessionId ?? undefined);
+    }
+    if (PROMPT_EVENTS.has(input.event)) {
+      for (const error of decision.errors) {
+        this.systemMessage(
+          `[hook ${error.label}] ${error.text || OUTCOME_NOTE[error.outcome]}`,
+          sessionId ?? undefined,
+        );
+      }
+    }
+    const denied =
+      decision.decision === "deny" || decision.decision === "block";
+    if (denied && DENIED_AUDIT_EVENTS.has(input.event)) {
+      this.deps.auditSink?.({
+        eventType: "hooks.denied",
+        decision: "blocked",
+        ...auditBase,
+      });
+    }
+    if (
+      decision.decision === "approve" &&
+      input.event === "PermissionRequest"
+    ) {
+      this.deps.auditSink?.({
+        eventType: "hooks.permissionApproved",
+        decision: "allowed",
+        ...auditBase,
+      });
+    }
+  }
+
+  private async decide(
+    fingerprint: string,
+    decision: "approved" | "rejected",
+    userId: number,
+    workspaceId: number | null,
+  ): Promise<void> {
+    // 重启后设置页直接批准：进程内没见过该定义——按工作空间回读配置定位
+    const def =
+      this.known.get(fingerprint) ??
+      (await this.loadScopeFiles(userId, workspaceId)).files
+        .flatMap((file) => file.hooks)
+        .find((candidate) => candidate.fingerprint === fingerprint);
+    if (!def) {
+      throw new Error("HOOK_NOT_FOUND");
+    }
+    const value: HookApprovalValue = {
+      decision,
+      event: def.event,
+      ...(def.matcher !== null ? { matcher: def.matcher } : {}),
+      type: def.type,
+      target: def.target,
+      headers: def.headers,
+      scopes: [def.scope],
+      decidedAt: new Date(this.deps.now()).toISOString(),
+      cwd: def.cwd,
+      slot: def.slot,
+    };
+    await setHookApproval(this.db(), fingerprint, value);
+    this.approvals = null;
+    this.pending.delete(fingerprint);
+    this.deps.auditSink?.({
+      eventType: decision === "approved" ? "hooks.approved" : "hooks.rejected",
+      decision,
+      // http hook 连请求头一并入账（头模板原文——环境变量此刻尚未解析，裁定 R29 / R31）
+      detail: {
+        summary: `${def.event} ${def.target}`,
+        ...(def.headers ? { headers: def.headers } : {}),
+      },
+    });
+  }
+
+  /** 设置页口径的配置快照：未选工作空间只看用户级（以数据根分组目录为 cwd） */
+  private async loadScopeFiles(
+    userId: number,
+    workspaceId: number | null,
+  ): Promise<{ files: ParsedHookFile[]; base: string }> {
+    const dir =
+      workspaceId === null
+        ? null
+        : await this.resolveWorkspaceDir(workspaceId, userId);
+    const base = dir ?? this.deps.dataHome();
+    const scopes: HookScope[] = dir === null ? ["user"] : [...HOOK_SCOPE_ORDER];
+    return {
+      files: await Promise.all(
+        scopes.map((scope) => this.deps.loader(scope, base)),
+      ),
+      base,
+    };
+  }
+
+  private async resolveDirOrThrow(
+    workspaceId: number | null,
+    userId: number,
+  ): Promise<string> {
+    if (workspaceId === null) {
+      throw new Error("HOOK_WORKSPACE_REQUIRED");
+    }
+    const dir = await this.resolveWorkspaceDir(workspaceId, userId);
+    if (!dir) {
+      throw new Error("HOOK_WORKSPACE_UNBOUND");
+    }
+    return dir;
+  }
+
+  /** 归属校验（注入 assertWorkspaceOwned，缺省不校验——测试）→ 库内绑定目录 */
+  private async resolveWorkspaceDir(
+    workspaceId: number,
+    userId: number,
+  ): Promise<string | null> {
+    await this.deps.assertWorkspaceOwned?.(workspaceId, userId);
+    return this.deps.workspaceDirectoryOf(workspaceId);
+  }
+
+  private async guard<T>(
+    label: string,
+    task: () => Promise<T>,
+    fallback: T,
+  ): Promise<T> {
+    try {
+      return await task();
+    } catch (error) {
+      this.warnOnce(label, `hook ${label} 失败（fail-open）`, error);
+      return fallback;
+    }
+  }
+
+  /** 同类告警只记一次（防每工具调用刷屏） */
+  private warnOnce(key: string, message: string, error: unknown): void {
+    if (this.warned.has(key)) {
+      return;
+    }
+    this.warned.add(key);
+    Log.warn(`[hooks] ${message}`, error);
+  }
+}
+
+function noop(): void {
+  // transcript 留痕失败不影响主流程（门面已自吞错，此为防御）
+}
+
+function toPreToolUseVerdict(decision: HookDecision): PreToolUseVerdict {
+  return {
+    decision:
+      decision.decision === "deny" ||
+      decision.decision === "ask" ||
+      decision.decision === "allow"
+        ? decision.decision
+        : "none",
+    ...(decision.reason ? { reason: decision.reason } : {}),
+    ...(decision.updatedInput.present
+      ? { updatedInput: decision.updatedInput.value }
+      : {}),
+    // 拷贝出可变数组：决议侧是 readonly（EMPTY 单例冻结），判定链类型为可变
+    context: [...decision.context],
+    stop: !decision.continueRun,
+    ...(decision.stopReason ? { stopReason: decision.stopReason } : {}),
+  };
+}
+
+function toPostToolUseVerdict(decision: HookDecision): PostToolUseVerdict {
+  const blocked = decision.decision === "block";
+  return {
+    context: [...decision.context],
+    blockReasons:
+      blocked && decision.reason
+        ? [{ label: "block", text: decision.reason }]
+        : [],
+    stop: !decision.continueRun,
+    ...(decision.stopReason ? { stopReason: decision.stopReason } : {}),
+  };
+}
+
+function toListItem(
+  def: HookDefinition,
+  cwd: string,
+  approvals: Map<string, HookApprovalValue>,
+): HookListItem {
+  const record = approvals.get(def.fingerprint);
+  const approval = record?.decision ?? "pending";
+  return {
+    fingerprint: def.fingerprint,
+    event: def.event,
+    matcher: def.matcher,
+    type: def.type,
+    target: def.target,
+    rawTarget: def.rawTarget,
+    headers: def.headers,
+    description: def.description,
+    scope: def.scope,
+    configPath: def.configPath,
+    cwd: def.cwd,
+    async: def.async,
+    timeoutSec: def.timeoutMs / 1000,
+    approval,
+    previous:
+      approval === "pending" ? previousApproval(def, cwd, approvals) : null,
+  };
+}
+
+/** 同一位置（slot）同目录下先前批准过的版本——内容变化后的对照（裁定 R14 / R19） */
+function previousApproval(
+  def: HookDefinition,
+  cwd: string,
+  approvals: Map<string, HookApprovalValue>,
+): HookListItem["previous"] {
+  let latest: HookApprovalValue | undefined;
+  for (const [fingerprint, value] of approvals) {
+    const sameSlot =
+      value.slot === def.slot &&
+      value.cwd === cwd &&
+      fingerprint !== def.fingerprint;
+    if (
+      sameSlot &&
+      value.decision === "approved" &&
+      (!latest || value.decidedAt > latest.decidedAt)
+    ) {
+      latest = value;
+    }
+  }
+  return latest
+    ? {
+        decision: latest.decision,
+        target: latest.target,
+        decidedAt: latest.decidedAt,
+      }
+    : null;
+}
+
+function hookTranscriptInput(result: HookResult): HookTranscriptInput {
+  const { def } = result;
+  return {
+    event: def.event,
+    fingerprint: def.fingerprint,
+    scope: def.scope,
+    hookType: def.type,
+    target: def.rawTarget.slice(0, TRANSCRIPT_TARGET_SLICE),
+    outcome: result.outcome,
+    ...(result.exitCode !== null ? { exitCode: result.exitCode } : {}),
+    durationMs: result.durationMs,
+    ...(result.decision ? { decision: result.decision } : {}),
+    ...(result.reason ? { reason: result.reason } : {}),
+    output: result.output,
+  };
+}
+
+// ---------- 进程内单例 ----------
+
+let installed: HookService | null = null;
+
+/** 装配（Application.ts 启动时一次）；重复装配以后到者为准 */
+export function setHookService(service: HookService): void {
+  installed = service;
+}
+
+const NOOP = new HookService({ noop: true });
+
+/** 取门面：未装配返回 no-op 实例（裁定 R15） */
+export function hooks(): HookService {
+  return installed ?? NOOP;
+}

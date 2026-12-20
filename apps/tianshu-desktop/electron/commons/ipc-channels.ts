@@ -84,6 +84,12 @@ export const IPC_INVOKE_ALLOWLIST = [
   "session:transcriptReveal",
   "session:transcriptExport",
   "session:transcriptImport",
+  // Hook（HK 批）：设置页列表 / 审阅（唯一人口）/ 近期运行 / 打开配置
+  "hooks:list",
+  "hooks:approve",
+  "hooks:reject",
+  "hooks:recentRuns",
+  "hooks:openConfig",
   "message:listBySession",
   "message:search",
   "assistant:list",
@@ -695,6 +701,9 @@ export const IPC_EVENT_ALLOWLIST = [
   "uitest:recordStep",
   "uitest:recordStatus",
   "uitest:pickResult",
+  // Hook：待审阅提示（toast 直达设置页）/ systemMessage
+  "hooks:pending",
+  "hooks:systemMessage",
 ] as const;
 
 /** 动态事件通道前缀（chat:stream:<sessionId>、terminal:data:<ptyId>、terminal:exit:<ptyId>、

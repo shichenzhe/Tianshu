@@ -14,7 +14,8 @@ export type SettingsTab =
   | "memory"
   | "appearance"
   | "shortcuts"
-  | "security";
+  | "security"
+  | "hooks";
 
 interface SettingsUiState {
   settingsOpen: boolean;

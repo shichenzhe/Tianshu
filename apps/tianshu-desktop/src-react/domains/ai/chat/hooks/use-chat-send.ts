@@ -12,6 +12,7 @@ import ChatApi, {
   type ChatModelParams,
   type ChatSendImage,
 } from "../../api/chat.api";
+import { isStreamErrorToastSuppressed } from "../lib/error-message";
 import { memberStreamKey, useChatStore } from "../store/chat.store";
 import { StreamBuffer } from "../store/stream-buffer";
 import {
@@ -98,11 +99,14 @@ export function useChatSend(sessionId: number) {
           appendDelta(sessionId, "thinking", flushed);
         }
       } else if (chunk.type === "error") {
-        // 主文案用错误码映射的 i18n 文案，原始 upstream 信息作详情
         endStream();
-        toast.error(t(`chat:errors.${chunk.errorCode ?? "UNKNOWN"}`), {
-          description: chunk.message,
-        });
+        // 主文案用错误码映射的 i18n 文案，原始 upstream 信息作详情；
+        // HK：Hook 拦截提示的错误气泡由 reject 链给，此处不重复弹
+        if (!isStreamErrorToastSuppressed(chunk.errorCode)) {
+          toast.error(t(`chat:errors.${chunk.errorCode ?? "UNKNOWN"}`), {
+            description: chunk.message,
+          });
+        }
       } else if (chunk.type === "finish") {
         endStream();
       } else if (chunk.type === "title-updated") {

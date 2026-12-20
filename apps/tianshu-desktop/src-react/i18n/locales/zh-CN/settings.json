@@ -7,7 +7,8 @@
     "memory": "记忆与进化",
     "appearance": "外观",
     "shortcuts": "快捷键",
-    "security": "安全中心"
+    "security": "安全中心",
+    "hooks": "Hook"
   },
   "groups": {
     "general": "常规",
@@ -400,5 +401,79 @@
   },
   "security": {
     "encryptDegraded": "系统密钥链不可用，API 密钥加密保护已降级：密钥仍以密文存储，但主密钥以明文存于本机数据库，拿到数据库文件即可解密。建议启用系统密钥链服务（如 Linux 上的 libsecret / keyring）后重启应用。"
+  },
+  "hooks": {
+    "enabled": "启用 Hook",
+    "enabledDesc": "在会话与工具调用的关键节点运行你批准过的命令或 HTTP 接口。任何 Hook 须在下方显式批准后才会执行；改动命令后需要重新批准",
+    "configTitle": "配置文件",
+    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "openUser": "打开用户级配置",
+    "openWorkspace": "打开工作空间配置",
+    "openWorkspaceLocal": "打开工作空间本地配置",
+    "workspaceLabel": "工作空间",
+    "noWorkspace": "没有已绑定目录的工作空间",
+    "matcher": "匹配",
+    "asyncBadge": "后台",
+    "fileState": {
+      "missing": "文件不存在——点击上方按钮创建",
+      "ok": "已加载",
+      "error": "有错误，整个文件不生效"
+    },
+    "listTitle": "Hook 列表",
+    "listEmpty": "还没有配置任何 Hook",
+    "scope": {
+      "user": "用户级",
+      "workspace": "工作空间共享",
+      "workspaceLocal": "工作空间本地"
+    },
+    "status": {
+      "pending": "待审阅",
+      "approved": "已批准",
+      "rejected": "已拒绝"
+    },
+    "changed": "内容已变化，需重新审阅",
+    "previous": "先前批准的版本",
+    "approve": "批准",
+    "reject": "拒绝",
+    "recentTitle": "近期运行",
+    "recentEmpty": "还没有运行记录",
+    "col": {
+      "time": "时间",
+      "event": "事件",
+      "source": "来源",
+      "outcome": "结果",
+      "duration": "耗时",
+      "detail": "说明"
+    },
+    "outcome": {
+      "success": "成功",
+      "blocked": "阻断",
+      "error": "错误",
+      "timeout": "超时",
+      "aborted": "已中止",
+      "invalidOutput": "输出无效"
+    },
+    "pendingToast": "检测到 {{count}} 个待审阅的 Hook",
+    "goReview": "去审阅",
+    "localOnly": "Hook 仅在本地主机可用",
+    "errors": {
+      "invalidJson": "不是合法的 JSON：{{detail}}",
+      "rootNotObject": "文件内容必须是一个 JSON 对象",
+      "hooksNotObject": "hooks 必须是对象",
+      "unknownEvent": "未知事件名 {{detail}}",
+      "eventNotArray": "事件的值必须是数组",
+      "groupNotObject": "事件数组的每一项必须是对象",
+      "groupHooksMissing": "缺少 hooks 数组，或数组为空",
+      "hookNotObject": "hooks 数组的每一项必须是对象",
+      "unknownType": "未知类型 {{detail}}（支持 command / http）",
+      "commandMissing": "缺少 command",
+      "urlInvalid": "url 必须是 http(s) 地址",
+      "headersInvalid": "headers 必须是值全为字符串的对象",
+      "matcherInvalid": "matcher 不是合法的正则表达式",
+      "timeoutOutOfRange": "timeout 须为 1–600 的整数（秒）",
+      "asyncInvalid": "async 必须是布尔值",
+      "readFailed": "读取文件失败：{{detail}}",
+      "matcherIgnored": "该事件不支持 matcher，已忽略"
+    }
   }
 }

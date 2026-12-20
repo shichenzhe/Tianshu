@@ -13,6 +13,7 @@ import { initSkin } from "./stores/skin.store";
 import { initFontScale } from "@/domains/app-settings/model/font-scale";
 import { registerMainWindowNavigate } from "@/domains/ai/file-window/lib/main-window-navigate";
 import { initUiDriveListener } from "@/domains/ai/server/lib/ui-drive-listener";
+import { initHookEvents } from "@/domains/ai/hooks/lib/hook-events";
 import { registerQueryInvalidation } from "@/lib/query-invalidate-events";
 import { hostScopedQueryHash } from "@/domains/ai/host-routing/host-query";
 import "./i18n";
@@ -36,6 +37,10 @@ registerMainWindowNavigate(router);
 // ui:openSession/notify/openRoute 时激活会话/sonner toast/白名单路由跳转
 // （事件仅发主窗 webContents，文件窗注册无副作用——同上先例）
 initUiDriveListener(router);
+
+// Hook 事件监听（HK 批，spec §5.3）：待审阅提示（直达设置 Hook 页）与
+// hook systemMessage（同上先例：React 外单次注册，事件仅发主窗）
+initHookEvents();
 
 // 创建 React Query 客户端
 const queryClient = new QueryClient({

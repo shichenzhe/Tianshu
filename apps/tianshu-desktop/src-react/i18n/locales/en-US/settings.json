@@ -7,7 +7,8 @@
     "memory": "Memory & Evolution",
     "appearance": "Appearance",
     "shortcuts": "Shortcuts",
-    "security": "Security Center"
+    "security": "Security Center",
+    "hooks": "Hooks"
   },
   "groups": {
     "general": "General",
@@ -400,5 +401,79 @@
   },
   "security": {
     "encryptDegraded": "System keychain is unavailable and API key encryption is degraded: keys are still stored encrypted, but the master key is stored in plaintext in the local database, so anyone with the database file can decrypt them. Enable the OS keychain service (e.g. libsecret / keyring on Linux) and restart the app."
+  },
+  "hooks": {
+    "enabled": "Enable hooks",
+    "enabledDesc": "Run commands or HTTP endpoints you have approved at key points of a session and of tool calls. No hook runs until you approve it below; changing a command requires a new approval",
+    "configTitle": "Config files",
+    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "openUser": "Open user-level config",
+    "openWorkspace": "Open workspace config",
+    "openWorkspaceLocal": "Open workspace-local config",
+    "workspaceLabel": "Workspace",
+    "noWorkspace": "No workspace with a bound directory",
+    "matcher": "matcher",
+    "asyncBadge": "background",
+    "fileState": {
+      "missing": "File does not exist — use the button above to create it",
+      "ok": "Loaded",
+      "error": "Has errors; the whole file is ignored"
+    },
+    "listTitle": "Hooks",
+    "listEmpty": "No hooks configured yet",
+    "scope": {
+      "user": "User",
+      "workspace": "Workspace (shared)",
+      "workspaceLocal": "Workspace (local)"
+    },
+    "status": {
+      "pending": "Needs review",
+      "approved": "Approved",
+      "rejected": "Rejected"
+    },
+    "changed": "Content changed — review again",
+    "previous": "Previously approved version",
+    "approve": "Approve",
+    "reject": "Reject",
+    "recentTitle": "Recent runs",
+    "recentEmpty": "No runs yet",
+    "col": {
+      "time": "Time",
+      "event": "Event",
+      "source": "Source",
+      "outcome": "Outcome",
+      "duration": "Duration",
+      "detail": "Detail"
+    },
+    "outcome": {
+      "success": "Success",
+      "blocked": "Blocked",
+      "error": "Error",
+      "timeout": "Timeout",
+      "aborted": "Aborted",
+      "invalidOutput": "Invalid output"
+    },
+    "pendingToast": "{{count}} hook(s) need your review",
+    "goReview": "Review",
+    "localOnly": "Hooks are available on the local host only",
+    "errors": {
+      "invalidJson": "Not valid JSON: {{detail}}",
+      "rootNotObject": "The file must contain a JSON object",
+      "hooksNotObject": "hooks must be an object",
+      "unknownEvent": "Unknown event {{detail}}",
+      "eventNotArray": "The value of an event must be an array",
+      "groupNotObject": "Each item of an event array must be an object",
+      "groupHooksMissing": "hooks array is missing or empty",
+      "hookNotObject": "Each item of the hooks array must be an object",
+      "unknownType": "Unknown type {{detail}} (command / http)",
+      "commandMissing": "command is missing",
+      "urlInvalid": "url must be an http(s) URL",
+      "headersInvalid": "headers must be an object whose values are all strings",
+      "matcherInvalid": "matcher is not a valid regular expression",
+      "timeoutOutOfRange": "timeout must be an integer between 1 and 600 (seconds)",
+      "asyncInvalid": "async must be a boolean",
+      "readFailed": "Failed to read the file: {{detail}}",
+      "matcherIgnored": "This event does not support matcher; ignored"
+    }
   }
 }

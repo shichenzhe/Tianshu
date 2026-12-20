@@ -36,3 +36,12 @@ export function mapIpcError(e: unknown): string {
   }
   return message;
 }
+
+/** 流式 error chunk 里不走通用 toast 的码：HOOK_PROMPT_BLOCKED 的错误气泡与
+ *  草稿回填走 ChatPane handleSend 的 reject 链（mapIpcError 前缀码插值理由）——
+ *  此处再弹即重复 */
+export function isStreamErrorToastSuppressed(
+  errorCode: string | undefined,
+): boolean {
+  return errorCode === "HOOK_PROMPT_BLOCKED";
+}

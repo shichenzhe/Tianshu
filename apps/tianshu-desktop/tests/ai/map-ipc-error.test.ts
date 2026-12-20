@@ -9,7 +9,10 @@ import { describe, expect, it, vi } from "vitest";
 const tMock = vi.hoisted(() => vi.fn((key: string) => `t:${key}`));
 vi.mock("@/i18n", () => ({ default: { t: tMock } }));
 
-import { mapIpcError } from "../../src-react/domains/ai/chat/lib/error-message";
+import {
+  isStreamErrorToastSuppressed,
+  mapIpcError,
+} from "../../src-react/domains/ai/chat/lib/error-message";
 
 const WRAP = (channel: string, inner: string): string =>
   `Error invoking remote method '${channel}': ${inner}`;
@@ -49,5 +52,11 @@ describe("mapIpcError", () => {
   it("不在码表的消息：剥壳后原样透传；无包装的普通消息不变", () => {
     expect(mapIpcError(new Error(WRAP("x:y", "Error: boom")))).toBe("boom");
     expect(mapIpcError(new Error("boom"))).toBe("boom");
+  });
+
+  it("流错误 chunk：HOOK_PROMPT_BLOCKED 不走通用 toast（错误气泡由 reject 链给，避免重复）", () => {
+    expect(isStreamErrorToastSuppressed("HOOK_PROMPT_BLOCKED")).toBe(true);
+    expect(isStreamErrorToastSuppressed("NO_MODEL")).toBe(false);
+    expect(isStreamErrorToastSuppressed(undefined)).toBe(false);
   });
 });

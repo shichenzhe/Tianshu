@@ -377,6 +377,10 @@ export const CHAT_BIZ_ERROR_CODES = [
   "TRANSCRIPT_IMPORT_NOT_TRANSCRIPT",
   "TRANSCRIPT_IMPORT_UNSUPPORTED_SCHEMA",
   "TRANSCRIPT_IMPORT_EMPTY",
+  // 生命周期 Hook（HK 批）：审阅 / 打开配置的业务码
+  "HOOK_NOT_FOUND",
+  "HOOK_WORKSPACE_REQUIRED",
+  "HOOK_WORKSPACE_UNBOUND",
 ] as const;
 export type ChatBizErrorCode = (typeof CHAT_BIZ_ERROR_CODES)[number];
 
@@ -391,6 +395,10 @@ export const CHAT_BIZ_PREFIXED_ERROR_CODES = [
   "SPEC_EXPORT_TOO_LARGE",
   // 会话记录导入：detail = 损坏行的行号（逗号分隔，spec §4.6「报行号」）
   "TRANSCRIPT_IMPORT_CORRUPT_LINES",
+  // 生命周期 Hook（HK 批）：HOOK_PROMPT_BLOCKED 的 detail = 拦截理由；
+  // HOOK_OPEN_FAILED 的 detail = 系统打开失败的说明
+  "HOOK_PROMPT_BLOCKED",
+  "HOOK_OPEN_FAILED",
 ] as const;
 export type ChatBizPrefixedErrorCode =
   (typeof CHAT_BIZ_PREFIXED_ERROR_CODES)[number];

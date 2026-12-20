@@ -1,6 +1,6 @@
 /**
  * 设置面板对话框
- * 左栏固定宽导航（通用/个性化/记忆与进化/外观/快捷键/安全中心六页），右栏按导航
+ * 左栏固定宽导航（通用/个性化/记忆与进化/外观/快捷键/安全中心/Hook 八页），右栏按导航
  * 整页切换：通用页五分组（常规/权限/存储/备份/通知）、其余页各自整页
  */
 
@@ -14,6 +14,7 @@ import {
   Settings,
   Shield,
   UserRound,
+  Webhook,
   type LucideIcon,
 } from "lucide-react";
 
@@ -25,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import SecurityCenter from "@/domains/security/components/SecurityCenter";
+import HooksGroup from "@/domains/ai/hooks/components/HooksGroup";
 import SettingsGroup from "./SettingsGroup";
 import GeneralGroup from "./GeneralGroup";
 import ServicesGroup from "./ServicesGroup";
@@ -54,6 +56,7 @@ const NAV_ITEMS: { id: SettingsTab; icon: LucideIcon }[] = [
   { id: "memory", icon: Lightbulb },
   { id: "appearance", icon: Palette },
   { id: "shortcuts", icon: Keyboard },
+  { id: "hooks", icon: Webhook },
   { id: "security", icon: Shield },
 ];
 
@@ -104,8 +107,13 @@ export default function SettingsDialog({
               </button>
             ))}
           </nav>
-          {/* 右栏：按导航整页切换安全中心页/快捷键页/个性化页/记忆页/外观页/通用页 */}
-          {activeTab === "security" ? (
+          {/* 右栏：按导航整页切换 Hook 页/安全中心页/快捷键页/个性化页/记忆页/外观页/通用页 */}
+          {activeTab === "hooks" ? (
+            /* Hook 页：生命周期 hook 的开关 / 配置入口 / 审阅 / 近期运行 */
+            <div className="flex-1 overflow-y-auto p-6 space-y-8">
+              <HooksGroup />
+            </div>
+          ) : activeTab === "security" ? (
             <div className="flex-1 overflow-y-auto p-6">
               <SecurityCenter />
             </div>

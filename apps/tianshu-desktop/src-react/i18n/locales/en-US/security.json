@@ -83,7 +83,10 @@
       "network_blocked": "Blocked network request: {{host}} (rule: {{rule}}, layer: {{source}})",
       "permission_full-revoked": "Revoked all full access ({{count}} sessions)",
       "permission_remembered-revoked": "Revoked tool memory: {{tool}} ({{workspace}})",
-      "permission_remembered-revoked-all": "Revoked all tool memories ({{count}})"
+      "permission_remembered-revoked-all": "Revoked all tool memories ({{count}})",
+      "hooks_approved": "Hook approved: {{summary}}",
+      "hooks_rejected": "Hook rejected: {{summary}}",
+      "hooks_denied": "Hook blocked: {{summary}}"
     }
   },
   "invalidEntry": "Please enter a valid entry",

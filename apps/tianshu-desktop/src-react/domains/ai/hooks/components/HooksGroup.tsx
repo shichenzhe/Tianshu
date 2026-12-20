@@ -1,0 +1,460 @@
+/**
+ * 设置 → Hook 页（HK 批，spec 2026-12-19 §5.10）：总开关、三处配置入口、解析
+ * 错误条、按作用域分组的 Hook 列表（审阅态与操作、内容变化对照）、近期运行表。
+ * 批准 / 拒绝是审阅的唯一人口。远程主机态仅提示本地可用（批 3 接主机路由）。
+ */
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { toast } from "sonner";
+
+import WorkspaceApi, {
+  type WorkspaceRecord,
+} from "@/domains/ai/api/workspace.api";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
+import { SettingsApi } from "@/domains/app-settings/api/settings.api";
+import SettingSwitchRow from "@/domains/app-settings/components/SettingSwitchRow";
+
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+
+import {
+  HooksApi,
+  type HookApproval,
+  type HookConfigFile,
+  type HookListItem,
+  type HookRunRecord,
+  type HooksListView,
+  type HookScope,
+} from "../api/hooks.api";
+
+const HOOKS_ENABLED_KEY = "hooksEnabled";
+const SCOPE_ORDER: HookScope[] = ["user", "workspace", "workspaceLocal"];
+const HOVER_CLASS =
+  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+const EMPTY_VIEW: HooksListView = {
+  enabled: true,
+  files: [],
+  hooks: [],
+  pendingCount: 0,
+};
+const RECENT_TABLE_ROWS = 50;
+const RUN_COLUMNS = [
+  "time",
+  "event",
+  "source",
+  "outcome",
+  "duration",
+  "detail",
+] as const;
+
+export default function HooksGroup() {
+  const { t } = useTranslation(["settings"]);
+  const remote = useHostStore((s) => s.activeHost.kind === "remote");
+  const [view, setView] = useState<HooksListView>(EMPTY_VIEW);
+  const [runs, setRuns] = useState<HookRunRecord[]>([]);
+  const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
+  const [workspaceId, setWorkspaceId] = useState<number | null>(null);
+
+  const reload = useCallback(async (id: number | null) => {
+    const [next, recent] = await Promise.all([
+      HooksApi.list(id),
+      HooksApi.recentRuns(),
+    ]);
+    setView(next);
+    setRuns(recent);
+  }, []);
+
+  // 工作空间清单：缺省选第一个已绑定目录的（未选时只看用户级配置）
+  useEffect(() => {
+    if (remote) {
+      return;
+    }
+    void WorkspaceApi.list()
+      .then((all) => {
+        const bound = all.filter((workspace) => workspace.directoryPath);
+        setWorkspaces(bound);
+        setWorkspaceId((current) => current ?? bound[0]?.id ?? null);
+      })
+      .catch((e) => toast.error(mapIpcError(e)));
+  }, [remote]);
+
+  useEffect(() => {
+    if (remote) {
+      return;
+    }
+    void reload(workspaceId).catch((e) => toast.error(mapIpcError(e)));
+  }, [remote, workspaceId, reload]);
+
+  if (remote) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("settings:hooks.localOnly")}
+      </p>
+    );
+  }
+
+  /** 总开关：乐观更新，失败回滚 */
+  const setEnabled = (next: boolean): void => {
+    setView((current) => ({ ...current, enabled: next }));
+    SettingsApi.set(HOOKS_ENABLED_KEY, String(next)).catch((e) => {
+      setView((current) => ({ ...current, enabled: !next }));
+      toast.error(mapIpcError(e));
+    });
+  };
+
+  const decide = async (
+    fingerprint: string,
+    action: "approve" | "reject",
+  ): Promise<void> => {
+    try {
+      const call = action === "approve" ? HooksApi.approve : HooksApi.reject;
+      await call(fingerprint, workspaceId);
+      await reload(workspaceId);
+    } catch (e) {
+      toast.error(mapIpcError(e));
+    }
+  };
+
+  const open = async (target: HookScope): Promise<void> => {
+    try {
+      await HooksApi.openConfig(target, target === "user" ? null : workspaceId);
+    } catch (e) {
+      toast.error(mapIpcError(e));
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      <SettingSwitchRow
+        label="settings:hooks.enabled"
+        description="settings:hooks.enabledDesc"
+        checked={view.enabled}
+        onCheckedChange={setEnabled}
+      />
+      <ConfigFiles
+        files={view.files}
+        workspaces={workspaces}
+        workspaceId={workspaceId}
+        onWorkspace={setWorkspaceId}
+        onOpen={(target) => void open(target)}
+      />
+      <HookList
+        hooks={view.hooks}
+        onDecide={(fingerprint, action) => void decide(fingerprint, action)}
+      />
+      <RecentRuns runs={runs} />
+    </div>
+  );
+}
+
+function SectionTitle({ children }: { children: string }) {
+  return (
+    <h3 className="text-sm font-medium text-muted-foreground">{children}</h3>
+  );
+}
+
+/** 三处配置入口 + 各文件状态与解析错误条 */
+function ConfigFiles(props: {
+  files: HookConfigFile[];
+  workspaces: WorkspaceRecord[];
+  workspaceId: number | null;
+  onWorkspace: (id: number | null) => void;
+  onOpen: (target: HookScope) => void;
+}) {
+  const { t } = useTranslation(["settings"]);
+  return (
+    <section className="space-y-3">
+      <SectionTitle>{t("settings:hooks.configTitle")}</SectionTitle>
+      <div className="space-y-3 rounded-lg border border-border/50 bg-card p-4">
+        <p className="text-xs text-muted-foreground">
+          {t("settings:hooks.configHint")}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className={HOVER_CLASS}
+            onClick={() => props.onOpen("user")}
+          >
+            {t("settings:hooks.openUser")}
+          </Button>
+          <Select
+            value={props.workspaceId === null ? "" : String(props.workspaceId)}
+            onValueChange={(value) =>
+              props.onWorkspace(value === "" ? null : Number(value))
+            }
+            disabled={props.workspaces.length === 0}
+          >
+            <SelectTrigger
+              className="w-56"
+              aria-label={t("settings:hooks.workspaceLabel")}
+            >
+              <SelectValue placeholder={t("settings:hooks.noWorkspace")} />
+            </SelectTrigger>
+            <SelectContent>
+              {props.workspaces.map((workspace) => (
+                <SelectItem key={workspace.id} value={String(workspace.id)}>
+                  {workspace.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Button
+            variant="outline"
+            size="sm"
+            className={HOVER_CLASS}
+            disabled={props.workspaceId === null}
+            onClick={() => props.onOpen("workspace")}
+          >
+            {t("settings:hooks.openWorkspace")}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className={HOVER_CLASS}
+            disabled={props.workspaceId === null}
+            onClick={() => props.onOpen("workspaceLocal")}
+          >
+            {t("settings:hooks.openWorkspaceLocal")}
+          </Button>
+        </div>
+        {props.files.map((file) => (
+          <FileState key={file.path} file={file} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function FileState({ file }: { file: HookConfigFile }) {
+  const { t } = useTranslation(["settings"]);
+  return (
+    <div className="space-y-1">
+      <p className="text-xs text-muted-foreground">
+        <span className="font-mono break-all">{file.path}</span>
+        {" — "}
+        {t(`settings:hooks.fileState.${file.state}`)}
+      </p>
+      {file.state === "error" && (
+        <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">
+          {file.errors.map((issue, index) => (
+            <li key={`${issue.path}-${index}`}>
+              <span className="font-mono">{issue.path || "<>"}</span>{" "}
+              {t(`settings:hooks.errors.${issue.code}`, {
+                path: issue.path,
+                detail: issue.detail ?? "",
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+      {file.warnings.length > 0 && (
+        <ul className="space-y-1 text-xs text-muted-foreground">
+          {file.warnings.map((issue, index) => (
+            <li key={`${issue.path}-${index}`}>
+              <span className="font-mono">{issue.path}</span>{" "}
+              {t(`settings:hooks.errors.${issue.code}`, {
+                path: issue.path,
+                detail: issue.detail ?? "",
+              })}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** 按作用域分组的 Hook 列表 */
+function HookList(props: {
+  hooks: HookListItem[];
+  onDecide: (fingerprint: string, action: "approve" | "reject") => void;
+}) {
+  const { t } = useTranslation(["settings"]);
+  return (
+    <section className="space-y-3">
+      <SectionTitle>{t("settings:hooks.listTitle")}</SectionTitle>
+      {props.hooks.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t("settings:hooks.listEmpty")}
+        </p>
+      ) : (
+        SCOPE_ORDER.map((scope) => {
+          const group = props.hooks.filter((hook) => hook.scope === scope);
+          if (group.length === 0) {
+            return null;
+          }
+          return (
+            <div key={scope} className="space-y-2">
+              <p className="text-xs font-medium text-muted-foreground">
+                {t(`settings:hooks.scope.${scope}`)}
+              </p>
+              {group.map((hook) => (
+                <HookRow
+                  key={hook.fingerprint}
+                  hook={hook}
+                  onDecide={props.onDecide}
+                />
+              ))}
+            </div>
+          );
+        })
+      )}
+    </section>
+  );
+}
+
+function HookRow(props: {
+  hook: HookListItem;
+  onDecide: (fingerprint: string, action: "approve" | "reject") => void;
+}) {
+  const { t } = useTranslation(["settings"]);
+  const { hook } = props;
+  const pending = hook.approval === "pending";
+  return (
+    <div className="space-y-2 rounded-lg border border-border/50 bg-card p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm break-all">
+          {hook.description ?? hook.target}
+        </span>
+        <Badge variant="secondary">{hook.event}</Badge>
+        {hook.matcher !== null && (
+          <Badge variant="outline">
+            {t("settings:hooks.matcher")}: {hook.matcher}
+          </Badge>
+        )}
+        {hook.async && (
+          <Badge variant="outline">{t("settings:hooks.asyncBadge")}</Badge>
+        )}
+        <StatusBadge approval={hook.approval} />
+      </div>
+      {hook.description && (
+        <p className="font-mono text-xs text-muted-foreground break-all">
+          {hook.target}
+        </p>
+      )}
+      {/* http hook 的请求头逐行展示：用户批准的是「URL + 头」整体（裁定 R31） */}
+      {hook.headers !== null &&
+        Object.entries(hook.headers).map(([name, value]) => (
+          <p
+            key={name}
+            className="font-mono text-xs text-muted-foreground break-all"
+          >
+            {`${name}: ${value}`}
+          </p>
+        ))}
+      <p className="text-xs text-muted-foreground">
+        {t(`settings:hooks.scope.${hook.scope}`)} · {hook.type} ·{" "}
+        {hook.timeoutSec}s ·{" "}
+        <span className="font-mono break-all">{hook.cwd}</span>
+      </p>
+      {pending && hook.previous && (
+        <p className="text-xs text-destructive">
+          {t("settings:hooks.changed")} — {t("settings:hooks.previous")}:{" "}
+          <span className="font-mono break-all">{hook.previous.target}</span>
+        </p>
+      )}
+      {pending && (
+        <div className="flex gap-2">
+          <Button
+            size="sm"
+            onClick={() => props.onDecide(hook.fingerprint, "approve")}
+          >
+            {t("settings:hooks.approve")}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            className={HOVER_CLASS}
+            onClick={() => props.onDecide(hook.fingerprint, "reject")}
+          >
+            {t("settings:hooks.reject")}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StatusBadge({ approval }: { approval: HookApproval }) {
+  const { t } = useTranslation(["settings"]);
+  const variant =
+    approval === "pending"
+      ? "default"
+      : approval === "approved"
+        ? "secondary"
+        : "outline";
+  return (
+    <Badge variant={variant}>{t(`settings:hooks.status.${approval}`)}</Badge>
+  );
+}
+
+/** 近期运行表（最近 50 条，新的在前） */
+function RecentRuns({ runs }: { runs: HookRunRecord[] }) {
+  const { t } = useTranslation(["settings"]);
+  return (
+    <section className="space-y-3">
+      <SectionTitle>{t("settings:hooks.recentTitle")}</SectionTitle>
+      {runs.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t("settings:hooks.recentEmpty")}
+        </p>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              {RUN_COLUMNS.map((column) => (
+                <TableHead key={column}>
+                  {t(`settings:hooks.col.${column}`)}
+                </TableHead>
+              ))}
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {runs
+              .slice(-RECENT_TABLE_ROWS)
+              .reverse()
+              .map((run, index) => (
+                <TableRow key={`${run.at}-${index}`}>
+                  <TableCell className="whitespace-nowrap text-xs">
+                    {new Date(run.at).toLocaleTimeString()}
+                  </TableCell>
+                  <TableCell className="text-xs">{run.event}</TableCell>
+                  <TableCell className="text-xs">
+                    {t(`settings:hooks.scope.${run.scope}`)}
+                  </TableCell>
+                  <TableCell className="text-xs">
+                    {t(`settings:hooks.outcome.${run.outcome}`)}
+                  </TableCell>
+                  <TableCell className="text-xs">{run.durationMs} ms</TableCell>
+                  <TableCell
+                    className="max-w-md truncate text-xs text-muted-foreground"
+                    title={run.summary}
+                  >
+                    {run.decision ? `${run.decision}: ` : ""}
+                    {run.summary}
+                  </TableCell>
+                </TableRow>
+              ))}
+          </TableBody>
+        </Table>
+      )}
+    </section>
+  );
+}

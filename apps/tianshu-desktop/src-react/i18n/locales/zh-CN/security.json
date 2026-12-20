@@ -83,7 +83,10 @@
       "network_blocked": "已拦截网络请求：{{host}}（规则：{{rule}}，层：{{source}}）",
       "permission_full-revoked": "收回全部完全访问（{{count}} 个会话）",
       "permission_remembered-revoked": "撤销工具记忆：{{tool}}（{{workspace}}）",
-      "permission_remembered-revoked-all": "撤销全部工具记忆（{{count}} 条）"
+      "permission_remembered-revoked-all": "撤销全部工具记忆（{{count}} 条）",
+      "hooks_approved": "批准 Hook: {{summary}}",
+      "hooks_rejected": "拒绝 Hook: {{summary}}",
+      "hooks_denied": "Hook 拦截: {{summary}}"
     }
   },
   "invalidEntry": "请输入有效内容",

@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。Task 2 的落地代码以这些裁定为准（计划内 Task 2 的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。Task 2 / 3 / 4 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -2324,6 +2324,8 @@ Run：同 Step 2。Expected: 0。若个别断言因实现细节（如 `ignoredFi
 ---
 
 ### Task 4: core hook 引擎——执行器、runHooks 与子路径出口
+
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R37–R41（见计划头「执行期裁定」）——进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`，且宽限窗跨过超时点不把按时退出的 hook 记成 timeout）；HTTP `redirect: "error"`；响应体 `getReader()` 流式限长（标记 `…[truncated at N bytes]`）；`onResult` 抛错 / reject 一律吞掉；执行面诊断文案统一中文；`CommandExecutorDeps` / `HttpExecutorDeps` 已导出。下文逐字代码是裁定前的版本，**以落地代码为准**。
 
 **Files:**
 - Create: `packages/tianshu-core/src/hooks/runner.ts`、`command-executor.ts`、`http-executor.ts`、`index.ts`
@@ -7995,6 +7997,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.2 `hook 类型` 行之后 | 插入一行「`description` \| 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）」 |
 | §5.2 `变量展开` 行 | 句末追加「；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）。命令里的展开是文本替换、不替作者加引号——路径含空格时写成 `"${TIANSHU_PROJECT_DIR}"/x.sh`（设置页提示给出该写法）」 |
 | §5.2 `校验` 行（补） | 「有错的文件整体不生效」后追加「；组的 `hooks` 为空数组只是警告并跳过该组（批 2 裁定 R28）」 |
+| §5.7 执行器表（补） | 表后追加一段「执行面补全（批 2 裁定 R37–R41）：命令进程 `exit` 后 stdio 一秒内未关（脚本起了脱离进程组的后台进程）即强制结算并销毁流；HTTP 不跟随重定向（`redirect: "error"`，按非阻断错误结算），响应体流式读取、超 256 KB 即取消；执行面的诊断文案统一中文」（R38 的理由：已批准的地址就是实际收方——默认跟随重定向会让 307 / 308 把载荷与自定义头重发往未批准的主机） |
 | §5.1 `Notification` / `SubagentStart` / `SubagentStop` / `PreCompact` / `SessionEnd` 行 | 「仅记录」→「仅记录（`systemMessage` 仍生效——批 2 裁定 R30，对照 Claude Code：十二个事件的 System message output 均为 Yes）」 || §5.3 value 形状 | `…, target, scopes[], decidedAt }` → `…, target, scopes[], decidedAt, cwd, slot }`，句末追加「（`cwd` / `slot`——事件 + matcher + 组序 + 条目序——是批 2 追加的附加字段：前者配合指纹含目录的展示，后者是「内容变化后旧批准对照」的关联键，R19）」 |
 | §5.3「被拒的定义若再次出现且内容未变，保持静默。」之后 | 追加「「重新审阅」是展示态：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本，不设撤销通道（批 2 裁定 R14）。」 |
 | §5.3 列表末尾 | 追加「设置页没有会话上下文：工作空间口径由下拉选择，缺省取第一个已绑定目录的工作空间；未选时只看用户级配置，批准仅对数据根分组目录口径生效（批 2 裁定 R23）。」 |

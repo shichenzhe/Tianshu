@@ -502,6 +502,31 @@ src-react/domains/ai/uitest/
 
 **以后再做的**（本轮明确不做）：运行前覆盖变量、目录与用例的拖拽、AI 工具面设置优先级和目录、运行录像、编辑器内嵌实时画面、自动清理旧记录、团队侧的目录和优先级同步、凭据变化进版本历史、循环块内部的逐步差异。
 
+## 15. 执行期勘误（2026-12-20，批 1）
+
+批 1（用例库）执行期间确认的勘正，Task 16 收尾时追加。§0–§14 的正文保持原样；写批 2–4 的计划时以本节为准。标「订正」的是原文与实现不一致、以实现为准的；标「补充」的是原文没写、实现时才定下来的。计划文档的同类勘误见 `docs/superpowers/plans/2026-12-19-uitest-desktop-ui-redesign-batch1.md` 末尾的「执行期勘误」。
+
+- **DR1 / §9（补充）**：模块壳要提供撑满高度的 flex 列——`<div className="flex h-full flex-col">` 包住 `<Outlet />`，三个子页根节点的 `flex-1` 依赖它（裸 `<Outlet />` 下加载 / 空 / 出错态贴顶，面板的 `overflow-y-auto` 失去高度约束）。顶栏分段标签的 `to` 用绝对路径：标签经 page-header store 在 TopBar 位置渲染，那里没有当前路由的上下文，相对路径 `to="cases"` 会解析成 `/cases`。原文只说「标签是 `<Link>`」、结构图写「注册分段标签 + `<Outlet/>`」。
+- **DR7（补充）**：团队页读到 `focus` 后用 `setSearchParams` 只删这一个参数（写回时 `replace`）。批 4 给团队页加别的查询参数时不被一并清掉。原文只说「聚焦该用例并清掉这个参数」。
+- **DR10（补充）**：上级不在列表里的目录（`parentId` 为 0，或上级已不存在）当根处理；目录成环（数据异常）时环里每个目录各成一个根——两种异常都不丢目录、不死循环。原文只定义了正常的嵌套。
+- **DR12（补充）**：删目录时子目录上移若与上级目录下的目录同名，报错、不自动改名（与 DR11 一致）：预检命中时报「子目录「X」「Y」上移后与上级目录下的目录重名，请先重命名」，不进事务；被删目录自己不算（删掉后那个名字就空出来了）。放任进事务会撞唯一索引，渲染层只能 toast Prisma 的英文报错，而确认框已经承诺了「子目录将上移一级」。
+- **DR22（订正）**：批量条的按钮补一个「优先级…」——运行、移动到…、优先级…、启用、停用、删除、取消选择。原文清单没有它，但 DR70 把 `uitest:caseSetPriority` 定为批量通道并写明团队只读行也能改；批量条加它才与 DR70 一致，多选后统一改优先级也是常见操作。
+- **DR23（订正）**：三处。
+  - 批量被停止后的结果提示带「其余 N 个未运行」，级别是警告而不是成功（停止了不算成功完成，哪怕跑完的都通过）。
+  - 进度条挂在右栏顶部，放在「空态 / 有表格」两种页面形态之外——切到一个没有用例的目录时不能随之消失。原文「回到页面时进度条还在」只覆盖了离开再回来。
+  - 进度按 `finished` 事件数：`done` 事件的 `index` 恒等于 `total`（DR69 的载荷定义没说这一点）。渲染进程重载后进度条不会重新出现（没有「查询当前批量进度」的通道，见复杂度台账 P3-42）。
+- **DR25 / DR5（补充，批 1 的过渡行为）**：`?edit=1` 对没有编辑入口的行（已发布行、步骤解析不了的行）与盘上有未保存草稿时只清参、不进编辑态；同一次 `?edit=1` 只处理一次（路由器清参后 React 侧还会短暂读到旧参数，否则点「取消」会被拉回编辑态）。原文 DR25「创建后直接进详情页的编辑态」在这三种情况下不成立。
+- **DR26（补充）**：「凭据照抄」含旧的登录态文件路径 `storageStateRelPath`——读侧按 `credentialId ?? relPath` 取登录态，回落路径还在，vault 之前的老用例只有后者。原文只写「凭据」。
+- **DR28（补充）**：`caseRunStats` 对零 run 的用例也给一行零值（`statuses` 为空、`lastDurationMs` 为 null、`flaky` 为 false）——近窗查询从 `testCase` 出发 `LEFT JOIN testRun`，而不是从 `testRun` 出发再按用例过滤（那样只产出有运行的用例）。原文「每个用例」的字面已含，这里钉明。
+- **DR61（订正）**：版本来源的判定复用 `uitest_save_case` 里已经算好的 `triggerType`（`"ai" | "heal"`），直接作为 `versionSource` 传下去；不抽谓词函数。原文「把谓词抽成一个小函数，两处共用」——`triggerType` 就是那个判定的产物，版本来源与运行的触发类型在这一个工具里是同一个值。
+- **DR66 的通道表（订正）**：四个通道的入参以实现为准。
+  - `uitest:caseSetFolder`：入参 `{ workspaceId, caseIds, folderId }`，`folderId` 可为 `null`（移到未分组）。原文 `{caseIds, folderId}` 漏了 `workspaceId`——「归属按 userId（和 workspaceId）过滤」是 DR66 自己的要求，批量写的 `WHERE` 两键都带。
+  - `uitest:caseSetPriority`：入参 `{ workspaceId, caseIds, priority }`，`priority` 可为 `null`（未设置）。同上。
+  - `uitest:caseSetEnabled`：入参 `{ caseIds, enabled }`，与原文一致、不带 `workspaceId`——它逐个经 `updateCase` 写，归属按 userId 预检。
+  - `uitest:caseDuplicate`：`folderId` 三态——不传 = 照抄源目录、`null` = 副本放到未分组、数字 = 指定目录（校验归属：须为本人、且与源用例同一工作空间）。原文的 `folderId?` 没有定 `null` 的含义。
+- **§11 测试策略（订正）**：`.tsx` 测试与 E2E 脚本在类型检查门内（`tsconfig.witness.json` 的 include 含 `tests/uitest/**/*.tsx`，`tsconfig.e2e.json` 含两个 E2E 入口），`.ts` 测试不在。仓库没装 jest-dom，断言直读 DOM。`tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` 批 1 后是 28 项。桌面 E2E 批 1 后是 64 条（路径 A–T）——C14 与 §11 表格里的「十九条路径」是批 1 之前的数。
+- **§13 文档同步（订正）**：`npm run test:e2e:ui` 失效的原因——`vitest.e2e.config.ts` 的 include 指向 `tests/ai/server/e2e-ui-smoke.ts`，而文件在 2026-12-02 `domains/server → console` 改名时随目录搬到了 `tests/ai/console/e2e-ui-smoke.ts`（提交 `6d762943`），include 没跟着改。不在本战线修，已入复杂度台账 P3-39。另：术语表在批 1 只加「目录」「版本历史」两个词与「本地字段 / 中心库同步字段」的区分；「概览」「运行记录」随批 2、批 4 的页面一起加。
+
 ## 附：[M] 裁定一览
 
 用户没有逐条确认过的裁定，全在这里。审定时重点看。

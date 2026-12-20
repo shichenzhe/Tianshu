@@ -87,6 +87,7 @@
 | chunk / delta / part | 同一族流式增量在三层的三种叫法（onTextDelta 回调 / `text-delta` chunk 类型 / `handleToolCallPart` 内部） |
 | 乐观锁 | graphs 域叫 `VERSION_CONFLICT`，中心用例库叫 409 `VersionConflictError`——同概念两名 |
 | host/主机 | **本地/远程主机的切换单位**（HostSwitcher 切换、`host-routing` 主机路由层、「主机页」词根）；≠ relay 租户，≠被控端本身——host 是控制端视角的「对端」抽象（本地 host=桌面自己） |
+| 本地字段 vs 中心库同步字段 | uitest 用例（`testCase`）的两类字段（DR58，2026-12-19）。**本地字段**指目录（`folderId`）与优先级（`priority`）：只存在于桌面端，不随「发布到团队 / 从团队同步」走；团队只读行也能改——走专用通道 `uitest:caseSetFolder` / `uitest:caseSetPriority`，不经 `updateCase`、不受 R69 拦截。版本历史同为桌面端本地数据。**中心库同步字段**指随中心用例库走的六个字段：名称 `name`、入口地址 `baseUrl`、描述 `description`、步骤 `stepsJson`、标签 `tagsJson`、配置 `configJson`（`uitest.repo.ts` 的 `upsertCentralCache` 里的 `sixFields`）；拉取与同步只刷新这六个，拉取来的团队用例落在未分组、优先级未设置 |
 
 ## 九、核心概念速查（非易混，新人必识）
 
@@ -98,6 +99,8 @@
 | TOFU | 首连主机指纹信任（Trust On First Use）；connections.confirmFingerprint 确认仪式 + confirmedAt 钉扎，重建 transport 强校验 |
 | 专家团/主理人 | assistant 表 expertType=team 的聚合专家（成员动态增删）；UI 双态编辑器（我的+市场） |
 | uitest 执行轨道 | Playwright 真浏览器用例域（录制/确定性重放/视觉基线/凭据 vault/中心用例库/server 执行）；四期五战线见 specs 索引 |
+| 目录（用例目录） | `testFolder` 表（DR 批 1 起，桌面端本地数据）：可嵌套，深度上限 4 层（`FOLDER_MAX_DEPTH`），同级按名称排序、同层不重名（唯一索引 `(userId, workspaceId, parentId, name)`，重名报错、不自动改名）。用例页左栏的目录树；选中目录时表格显示该目录**及其所有子目录**下的用例；「未分组」收没有目录的行与目录已不存在的行 |
+| 版本历史（本地） | `testCaseVersion` 表（DR 批 1 起在仓储层记录，界面在批 3）：用例的内容字段每变一次记一版，来源五种（`human / ai / heal / team / rollback`），每用例保留最近 100 版（`CASE_VERSION_KEEP`）；只存在于桌面端——与团队区中心用例库的版本是两套，不随团队同步 |
 | Supervisor | console 域的本地无头端启停器（dev 态 spawn 兄弟仓产物；打包态前置拒绝） |
 | artifact | 消息产出物（生成的代码/文档等）+ artifactFavorite 收藏；存数据根相对路径 |
 | 双份文件 | desktop 与 server 各一份的仓储（`automation.repo.ts` ↔ `automation.repository.ts` 等 57 对），由 `npm run check:drift` 守护；**改动任一侧前先跑它** |

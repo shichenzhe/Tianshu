@@ -2435,3 +2435,121 @@ Task 16（收尾）依赖以上全部
 ```
 
 后端（Task 1–8）与前端（Task 9–12）在 Task 13 之前互不依赖，可以并行；Task 13 起需要后端全部就位，因为渲染层的类型照主进程的出参写。
+
+---
+
+## 执行期勘误（2026-12-20）
+
+> 批 1 的 Task 1–15 已全部实现并逐个过审（分支 `uitest-dr-batch1`），本节是 Task 16 收尾时追加的。计划正文保持原样（历史文档），这里只记「原计划怎么写 → 实际应该怎样 → 为什么」，读者是写批 2–4 计划的人。`F\d+` 是执行期台账（`.superpowers/sdd/2026-12-19-uitest-desktop-ui-redesign-batch1/progress.md`）里的裁定号。规格文档的同类勘误见它的 §15。
+
+### 1. Global Constraints 的订正
+
+- **类型检查门**：原文「测试文件不在类型检查门内（`npm run typecheck` 只管 `src-react/` 和 `electron/`），手工构造的夹具缺字段不会被工具发现」只对 `.ts` 测试成立。`npm run typecheck` 是三段：`tsc --noEmit`（`src-react/` 与 `electron/`）、`tsconfig.witness.json`（include 含 `tests/uitest/**/*.tsx`）、`tsconfig.e2e.json`（两个 E2E 入口 `tests/ai/uitest/e2e-uitest-smoke.ts` 与 `tests/ai/console/e2e-smoke.ts`）。**`.tsx` 测试与 E2E 脚本在门内、必须类型干净；`.ts` 测试不在。** 夹具缺字段：`.tsx` 里的会被 tsc 发现（`UitestCaseRow` 多必填列时，`.tsx` 测试里手工构造的夹具要逐个补字段，否则 tsc 会红），`.ts` 里的不会。
+- **jest-dom**：仓库没装 `@testing-library/jest-dom`，`toHaveAttribute` / `toBeDisabled` / `toHaveTextContent` / `toBeInTheDocument` 都没有。断言直读 DOM：`getAttribute(...)`、`(el as HTMLButtonElement).disabled`、`textContent`。
+- **通道计数**：原文「Task 4 后 32，Task 5 后 33，Task 7 一删一加仍是 33，Task 8 后 35」是 `tests/uitest/uitest-ipc.test.ts` 的 `toHaveLength`，最终 35。另一处计数在 `tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE`：Task 13 删掉 `uitest:flakeSummary` 孤儿项后是 28 项，用例名里的「二十八通道」与 `toHaveLength(28)` 要一起改。**删 IPC 通道前先查渲染层**——通道名的类型取自白名单（`src-react/lib/ipc.ts` 的 `IPCChannel` 就是 `IpcInvokeChannel`），先删白名单项会让 `src-react/` 编译期红；做法是白名单留孤儿项，等删调用方时连带删。
+
+### 2. 逐任务的勘误
+
+**Task 1（迁移）**
+
+- 提交时已知的三处（v20 真库重放断言的归属文件、v20 只用无参数 SQL、详情路由本批不入壳）已写回原文，不重复。
+- 回填一不按状态过滤：原文的 SQL 取「运行 id 最大的一条」，不看状态——迁移时若有遗留的 `running` 行，会回填成 `lastRunStatus='running'`；靠启动清扫（`markOrphanRunsError`）之后的 `recomputeLastRun` 覆盖（它只看已收口的运行）。
+- 原文 Step 7 说「`uitest-ipc.test.ts` 的两个夹具」，文件里只有 `makeCaseRow`，没有 `makeRunRow`（**F7**）——给它补用例的五个新字段即可。
+
+**Task 2（运行收尾）**
+
+- `finishRun` 里 `finishedAt` 只取一次 `new Date()`，`finishedAt` 与用例的 `lastRunAt` 共用同一时刻（各取一次会让 `lastRunAt` 晚于 `finishedAt` 一个库往返的毫秒数）。
+- E2E 路径 M 多了场景 3b（启动清扫与最近结果重算）：原文只有单测钉裸 SQL 的语句形状，真库上清扫之后三个「最近」字段的重算没有用例。
+
+**Task 4（目录与本地字段）**
+
+- 批量写的归属：原文的 SQL 是 `UPDATE testCase SET folderId = ? WHERE userId = ? AND id IN (…)`，漏了 `workspaceId`——规格 DR66 是「按 userId（和 workspaceId）」，目录的校验本来就按两键，用例这一半漏了。实际是 `WHERE userId = ? AND workspaceId = ? AND id IN (…)`，单点在 `updateCaseLocalField`。
+- 删目录时子目录上移会撞「叔目录」同名（根下有「登录」与「支付/登录」，删「支付」时「登录」上移撞根下的「登录」）。原文没有预检这一步——照原文实现会撞唯一索引、事务回滚，渲染层只能 toast Prisma 的英文报错。实际先预检并报可读错误——`子目录「X」「Y」上移后与上级目录下的目录重名，请先重命名`，不自动改名（与 DR11 一致）。
+- `deleteFolder` 事务内的顺序：原文是「用例移未分组 → 子目录上移（`updateMany`）→ 删目录行（`deleteMany`）」；实际是「用例移未分组 → 删目录行 → 子目录上移」。唯一索引 `(userId, workspaceId, parentId, name)` 按语句执行当时的行判定——被删目录自己的那行还在时，与它同名的子目录上移就撞它，删掉后那个名字才空出来。
+- E2E 多了路径 T（真 prisma + 真 SQLite 上走目录、本地字段、复制与版本记录）：单测的 prisma 是桩，证不了唯一索引真触发与 P2002 转译、null 绑定、事务回滚、裸 UPDATE 不翻新 `updatedAt`、版本裁剪真删行。
+
+**Task 5（新建、复制）**
+
+- `uitest:caseDuplicate` 的 `folderId` 是三态：不传 = 照抄源目录、`null` = 副本放到未分组、数字 = 指定目录（校验归属：须为本人、且与源用例同一工作空间）。原文的类型是 `folderId?: number`，没有定 `null` 的含义；渲染层的 `toEqual` 忽略 `undefined` 但不忽略 `null`，三态必须定清。
+- 「凭据照抄」要连旧的登录态文件路径 `storageStateRelPath` 一起抄：读侧按 `credentialId ?? relPath` 取登录态，vault 之前的老用例只有后者——只抄 `credentialId`，这类用例的副本不带登录态。
+
+**Task 6（版本记录）**
+
+- 版本来源的判定复用 `uitest-tools.ts` 里算好的 `triggerType`（`"ai" | "heal"`），与原文一致；规格 DR61 写的「把谓词抽成一个小函数，两处共用」不需要——勘误记在规格 §15。
+
+**Task 7（`caseRunStats`）**
+
+- **F8**：近窗 SQL 要从 `testCase` 出发 `LEFT JOIN testRun`。原文的 SQL 从 `testRun` 出发再按用例过滤，只产出有终态运行的用例——与同一任务 E2E 场景 3 的断言（零 run 用例有零值行）和规格 DR28「每个用例」都矛盾，照原文实现 E2E 必红。
+- **F1**：E2E 场景 3 的 `lastDurationMs` 要从 `testRun` 行读（`prisma.testRun.findUnique(...)`）；原文写 `flakyRun2.durationMs`，而 `runCase` 的返回值 `ReplayRunSummary` 没有 `durationMs`。
+- 真 Prisma 的 `$queryRawUnsafe` 对没有声明类型的整数返回 `bigint`，出参一律 `Number()` 归一（渲染层按 `number` 比对）；近窗的大小取 core 的 `FLAKE_WINDOW`，SQL 里不另写数字。
+- E2E 多了场景 4（最近结果列与运行新列在真库上的行为）。
+
+**Task 9（渲染层接口、纯函数库、共用小组件）**
+
+- `buildFolderTree` 用例的期望值是 `[1, 3, 5]`：原文写 `[1, 3]`，注释却说「父目录不存在的目录当根处理」，期望值与注释对不上——上级不在列表里的目录当根处理。
+- `LastRunsBar` 的 `statuses` 入参是**新到旧**，与主进程 `caseRunStats` 同向，渲染左旧右新。原文的用例把入参当旧到新用（`["passed","failed","error"]` 期望「最旧七格是空的」），照原文会让小格子左右颠倒。
+- 标签多选是**命中任一**（OR），与优先级多选同向。
+- `StatusPill` 的运行中徽标用 `primary`：原文「其余 `variant="secondary"`」把它一并归了进去，是笔误（规格 C1 是「运行中用 primary」）。
+- `StatChips` 每格带 `data-testid="chip-<key>"`（**F2**）——Task 13 的用例按它取元素。
+
+**Task 10（模块壳与路由）**
+
+- **F9**：分段标签的 `to` 要用绝对路径（`/module/ai/uitest/<key>`）。标签经 page-header store 在 TopBar 位置渲染，那里没有 uitest 的路由上下文，相对路径 `to="cases"` 解析出来是 `/cases`。
+- **F10**：`TeamView` 清参的用例不能断言 `useNavigate` 替身——`setSearchParams` 内部走 react-router 的私有 navigate，模块替身拦不到；要观察 URL（位置探针）。
+- **F11**：壳不能只返回裸 `<Outlet />`，要包 `<div className="flex h-full flex-col">`——三个子页根节点的 `flex-1` 依赖它（裸 Outlet 下加载 / 空 / 出错态贴顶，面板的 `overflow-y-auto` 失去高度约束）。这个容器来自改造前的旧壳；`AiLayout.tsx` 是薄壳先例（它包的是 `<div className="h-full min-w-0 flex-1">`）。
+
+**Task 11（目录树）**
+
+- `useFolderTreeCollapsed` 必须对 `window.matchMedia` 做存在性守卫：`tests/setup.ts` 没给 jsdom 装 `matchMedia`，原文只有「窄窗口缺省收起」一条用例自己装了桩，其余直接渲染的用例会抛错。
+- 读不了 `localStorage` 时当作「没存值」、继续按窗口宽度定。
+- 行尾计数：「未分组」= `scopeCases(cases, folders, "none").length`，含目录已不存在的行（另一个窗口删了目录，或数据异常——Review Focus #3）。
+- 删除目录后若选中的是被删目录或其子孙，要 `onSelect("all")`，否则目录范围指向一个不存在的目录。
+
+**Task 12（新建与复制对话框）**
+
+- **F5**：用例的选择器用既有文案取值——`create.name` 是「用例名称」、`create.tags` 是「标签（逗号分隔）」（原文按「名称」「标签」取）；不为一个用例改既有文案。
+- `create.steps` / `stepsPlaceholder` / `stepsInvalid` 三个键本任务不删（旧 `components/CreateCaseDialog.tsx` 还在用，提前删会让批 1 中间态显示裸键），Task 13 连带删——现状是三个键与旧对话框都已不在。
+- 两个下拉的接口补 `id?: string`，透传给 `SelectTrigger`，调用方用 `<Label htmlFor={id}>` 关联。
+- 复制对话框的 `folderId` 按「目录有没有改动」分支：没改且源目录是数字 → 传那个数字；没改且源目录是 `null` → 不传键；改了 → 传新值。
+- **F12**：文案键补 `duplicate.defaultName`、`duplicate.sourcePlaceholder`、`folder.selectPlaceholder`。
+
+**Task 13（新用例页）**
+
+- Files 漏了 `electron/commons/ipc-channels.ts` 与 `tests/commons/ipc-channels.test.ts`：删 `uitest:flakeSummary` 孤儿项，`toHaveLength(29)` 改 28，删「待删的孤儿项」那条用例。
+- **F3**：文案键补 `list.emptyTitle` / `emptyHint` / `goNewTask`（取自 DR27 的空态文案）。
+- **F4**：「筛选变化清空已选」用例改用复选框状态断言（行 `data-testid="case-check-<id>"`、表头 `case-check-all`）——批量条是 Task 14 的产物，本任务断言不了它。
+- `useCaseTable()` 实际**无参**：原文写 `useCaseTable({ workspaceId })`，又让 hook 自己查工作空间列表，自相矛盾。返回值多 `workspaceId` / `fetching` / `tagOptions` / `backgroundError`。
+- `CaseRowMenu` 的 props 是 `{ row, run, workspaceId, teamConnId, onDuplicate, onMove, children }`（原文 `{ row, onDuplicate, children }`）。
+- 标签筛选的选项按**全部用例**的并集算（规格 DR15 的字面）：按目录范围算的话，切到一个没有该标签的目录后筛选仍在生效、下拉里却没有可取消的那一项。
+- 「刷新 / 重试」只重拉启用中的查询：React Query 的 `refetch()` 对 `enabled: false` 的查询照样发请求——一个工作空间都没有时后三个查询不启用，重拉它们拿不到工作空间 id、只会被主进程拒掉，页面翻成出错态。
+- 旧测试 8 条里：「刷新在途 animate-spin」保留；「201 行 / 恰 200 行 flakeSummary 降级」随通道消失（由「`caseRunStats` 恒两次查询」取代）；「入口地址」的断言不搬（DR16 没有这一列，它只参与搜索）。
+
+**Task 14（批量操作与批量运行进度）**
+
+- 批量条多一个「优先级…」按钮（`data-testid="batch-priority"`），与行菜单共用 `PriorityDialog`（规格 DR22 的按钮清单要补一项，见规格 §15）。
+- 进度**不能读 `done` 事件的 `index`**（恒等于 `total`），要数 `finished` 事件。
+- `UitestApi.runMany` 的 invoke 挂到整批结束才返回——界面走 `uitest:batchProgress` 事件，reject 只处理「没能发起」（如「已有批量运行在进行中」）。
+- 原文的用例有两处笔误：「已有批量在跑时再点运行」缺「点 `batch-run`」与 `await waitFor`（不点运行就没有 toast 可断言）；「一次选中超过 500 行」里的 `toBeDisabled()` 按「没装 jest-dom」改直读 `disabled`。
+- **F13**：被停止的批量的结果提示要带「其余 N 个未运行」、级别是 warning 而不是 success；文案键补 `batch.priority` / `stoppingHint` / `progressIndex` / `priorityMixed` / `resultSkipped`。
+- `BatchProgressBar` 接 `cases` prop 并挂在右栏顶部（挂在表格上方会随空目录分支卸载）。
+- 批量改优先级时各行不一致 → 不预选、「确定」禁用。
+
+**Task 15（旧详情页）**
+
+- **F14**：「目录和优先级没改 → 不调专用通道」这条用例的正文是空断言（不渲染、不进编辑态，任何实现下都通过）——正文要进编辑态、只改别的字段保存后再断言。
+- 接 `?edit=1` 要加「同一次只处理一次」的 ref：路由器清参后 React 侧还会短暂读到旧参数，否则点「取消」会被拉回编辑态。对没有编辑入口的行（已发布行、步骤解析不了的行）与盘上有未保存草稿时只清参、不进编辑态。
+
+**Task 16（收尾）**
+
+- E2E 现为 **64 条**（基线 61 + Task 2 场景 3b + Task 4 路径 T + Task 7 场景 4），不是原文的「条数比执行前多 1」。
+
+### 3. 后续批次会引用的接口形状（与计划字面不同的，以代码为准）
+
+- `hooks/use-case-table.ts`：`useCaseTable()` 无参。
+- `components/case-table/batch-bar.tsx`：`BatchBar` 的 props 比 Task 14 的计划多 `busy` / `running` / `onPriority`。
+- `components/case-table/priority-dialog.tsx`：共享的「优先级…」对话框（行菜单与批量条共用），`{ open, onOpenChange, workspaceId, caseIds, initial, onApplied? }`。
+- `components/case-table/selects.tsx`：`FolderSelect` / `PrioritySelect` / `FormField` / `FormFooter`；`PrioritySelect` 的 `value` 可为 `undefined`（未选）、可选 `placeholder`。
+- `components/case-table/move-to-dialog.tsx`：`MoveToDialog` 比 Task 13 的计划多一个可选的 `onMoved?`。
+- `store/batch-run.store.ts`：`reduceBatchProgress` / `useBatchRunStore` / `notifyBatchResult`。
+- 测试工具：`tests/uitest/case-table-test-utils.ts`（`folder()`、`ISO`、`installRadixStubs` / `removeRadixStubs`、`MOUSE_POINTER_DOWN`、`selectOption`、`deferred`、`openRowMenu`）——写批 2–4 的测试先用它，不要再抄一份。
+- 测试环境事实：`tests/setup.ts` 没给 jsdom 装 `window.matchMedia`；`useSearchParams` 的 setter 不经可替身的 `useNavigate`，断言 URL 用位置探针；测试里的 `selectOption(trigger, optionName)` 是本仓的本地辅助（展开 Radix Select），不是 Testing Library 的 `fireEvent.selectOptions`。

@@ -2290,7 +2290,10 @@ import {
 import { HookHost, type HookHostDeps } from '@tianshu/core/dist/hooks';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
-import type { SessionTranscriptService } from '../session-transcript.service';
+// Nest 注入参数——须用值 import：`import type` 会让 design:paramtypes 落成全局
+// Function（图里找不到的 provider），@Optional() 下静默注入 undefined（会话记录
+// 门面接不上，hook 行不落盘且 transcript_path 恒空）
+import { SessionTranscriptService } from '../session-transcript.service';
 import { HookAuditRecorder } from './hook-audit.recorder';
 import { serverHookDeps } from './hook-deps';
 
@@ -2300,7 +2303,8 @@ export const HOOKS_DATA_ROOT = Symbol('HOOKS_DATA_ROOT');
  *  假 loader；生产为 null（全量生产依赖） */
 export const HOOKS_DEPS = Symbol('HOOKS_DEPS');
 
-const logger = new Logger(HookService.name);
+// 字符串字面量而非 HookService.name：本行在类声明之前，取类名会落 TDZ
+const logger = new Logger('HookService');
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);

@@ -6674,7 +6674,7 @@ Expected: `exit=0`，`agent-tool-gate` 行为 `[WARN] 差异减少`（实测归�
 
 - [ ] **Step 2: manifest 增两对并更新 `agent-tool-gate` 的说明**
 
-`packages/tianshu-core/scripts/drift-manifest.json`——`agent-tool-gate` 条目的 `note` 末尾把「服务端批 3 同构后回落；」改为「HK 批 3（2026-12-20）服务端同构——runToolCall 拆包装层 + 判定核（PreToolUse 预决议 / PermissionRequest 插入 / PostToolUse 留痕），`raceWithAbort` 抽出到 `abort-race.ts`（twin 入册 agent-abort-race）、三处 hook 插入入 `tool-hooks.ts`（twin 入册 agent-tool-hooks）；基线回落过账，残余分叉 = 无头端硬线三件（allowDangerousTools 前置门 / COMMAND_DISABLED_OUTPUT / BULK_DELETE_DISABLED_OUTPUT）与 autoDenyApprovals 短路序（裁定 R78）；」。紧接该条目之后插入两条（`baselineLines` 先填 0，Step 3 的 `--rebase` 会回写实测值）：
+`packages/tianshu-core/scripts/drift-manifest.json`——`agent-tool-gate` 条目的 `note` 末尾把「服务端批 3 同构后回落；」改为「HK 批 3（2026-12-20）服务端同构——runToolCall 拆包装层 + 判定核（PreToolUse 预决议 / PermissionRequest 插入 / PostToolUse 留痕），`raceWithAbort` 抽出到 `abort-race.ts`（twin 入册 agent-abort-race）、三处 hook 插入入 `tool-hooks.ts`（twin 入册 agent-tool-hooks）；基线回落过账，残余分叉 = 无头端硬线三件（allowDangerousTools 前置门 / COMMAND_DISABLED_OUTPUT / BULK_DELETE_DISABLED_OUTPUT）与 autoDenyApprovals 短路序（裁定 R78）；」。紧接该条目之后插入两条（`baselineLines` 先填 0，Step 3 的 `--rebase` 会回写实测值；两条都设 `"tolerance": 0`——逐行同构的 twin 漂移即警，缺省容差 2 会让 1–2 行差异静默通过，裁定 R114）：
 
 ```json
     {
@@ -6683,6 +6683,7 @@ Expected: `exit=0`，`agent-tool-gate` 行为 `[WARN] 差异减少`（实测归�
       "serverPath": "src/core/tools/tool-hooks.ts",
       "baselineDiff": false,
       "baselineLines": 0,
+      "tolerance": 0,
       "note": "runToolCall 的三处 hook 插入（PreToolUse 预决议 / PermissionRequest 插入 / PostToolUse 留痕）——HK 批 3（2026-12-20）服务端 twin 入册：与桌面 tool-hooks.ts 逐行同构，仅 import 面不同（端口类型桌面取 @tianshu/core/hooks 源、server 取 @tianshu/core/dist/hooks；归一化去 import 后应零差异），漂移即警；端口五类型单源在 core tool-port.ts，两端只做 import + re-export"
     },
     {
@@ -6691,6 +6692,7 @@ Expected: `exit=0`，`agent-tool-gate` 行为 `[WARN] 差异减少`（实测归�
       "serverPath": "src/core/tools/abort-race.ts",
       "baselineDiff": false,
       "baselineLines": 0,
+      "tolerance": 0,
       "note": "hook 等待与流中止信号的竞速助手 raceWithAbort——HK 批 2 自 tool-gate 抽出、批 3（2026-12-20）服务端 twin 入册；纯函数逐行同构，归一化后应零差异，漂移即警"
     },
 ```
@@ -7034,9 +7036,262 @@ Expected: `exit=1`（零命中）——旧表述（camelCase 端点名、「远�
 cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md docs/superpowers/specs/README.md CLAUDE.md docs/architecture/glossary.md docs/architecture/complexity-budget.md README.md README.zh-CN.md apps/tianshu-server/README.md apps/tianshu-server/CLAUDE.md && /usr/bin/git commit -m "docs(hooks): 批 3 收官文档——drift 过账、spec §5.13 裁定总表与两端差异、CLAUDE.md / glossary / 复杂度台账 / README 同步（HK 批 3 Task 8）" -m "agent-tool-gate 在服务端同构判定核后基线回落，agent-tool-hooks / agent-abort-race 两对 twin 入册。spec §5.10 / §5.11 按落地形态订正（端点 kebab-case、无总开关、MemberActionLog 留痕、hooks.notice、停机结算），新增 §5.13 批 3 裁定 R73–R86、两端差异速览与已知行为；§6 / §7 / §8 / §11 同步。复杂度台账 P3-39 (8)(21)(24) 关账、P3-40 入册。裁定 R84。"
 ```
 
+- [ ] **Step 10a: 统一收口给 `app.close()` 加兜底时限（裁定 R115）**
+
+执行期发现的既有缺陷（非本批引入）：fastify 缺省 `forceCloseConnections: 'idle'` 只收空闲连接，桌面控制端的 `/event` SSE 长连接与在途请求它都等；Nest 的 `close()` 次序是 `onModuleDestroy` → `beforeApplicationShutdown` → `httpAdapter.close()`（卡点）→ `onApplicationShutdown`——有客户端在线（生产的常态）时 SIGTERM 后进程不退出（docker stop 宽限 10 秒后被 SIGKILL），spec §11「先结算 SessionEnd 再退出」的「再退出」不成立，Step 11 的 E2E 用例带着自己的两条 SSE 控制连接发 SIGTERM 必红。修法：`shutdownAndExit` 给 `app.close()` 加 3 秒兜底时限，到时经原生 `http.Server#closeAllConnections()` 强收全部连接，让 close 跑完销毁链再 `exit(0)`（不强退——在途请求有此时限排空）。不取 `forceCloseConnections: true`（在途普通请求被立刻掐断，且逻辑落在 Nest 入口不可单测）；SessionEnd 预算 5 秒 + 3 秒 < docker 缺省宽限 10 秒；`relay-admin` 同走 `shutdownAndExit(app)`，不必改。
+
+`apps/tianshu-server/src/commons/web/shutdown.ts`——整文件替换为：
+
+```ts
+/**
+ * 统一优雅关闭收口（main.ts 信号入口消费）：可选前置钩子（relay 分支
+ * 注入停 relay 客户端）→ 可选的关闭前异步步骤（SessionEnd 结算——须早于
+ * Nest 销毁钩子断库）→ app.close()（跑完整的 Nest 销毁链：调度器 abort
+ * 在途任务 / 工具桥收敛 / webhook 中止 / Prisma $disconnect；带兜底时限，
+ * 见 CLOSE_FALLBACK_MS）→ 退出进程。
+ * 只跑钩子不关 app 的话 fastify 仍监听，首个 Ctrl-C 后进程不退出（T15/T16
+ * minor F2 原症状）；close 异常也保证退出。
+ */
+import { ShutdownSignal } from '@nestjs/common';
+
+export interface ShutdownApp {
+  close(): Promise<void>;
+  /** Nest 的 getHttpServer()——返回原生 http.Server；测试替身可缺省 */
+  getHttpServer?(): unknown;
+}
+
+/** 统一收口自己接管的信号（main.ts gracefullShutdown 的 process.once 清单中
+ *  属于 Nest ShutdownSignal 的那部分——SIGBREAK 不在其列） */
+const OWNED_SHUTDOWN_SIGNALS: readonly ShutdownSignal[] = [
+  ShutdownSignal.SIGTERM,
+  ShutdownSignal.SIGINT,
+];
+
+/** 交给 Nest 自带关停钩子的信号 = 全部 ShutdownSignal 去掉统一收口接管的
+ *  （HK 批 3 裁定 R95）。同一信号上两套监听器不能并存：Nest 的 cleanup 先注册
+ *  先派发，跑完销毁链即自行摘监听并以同信号重发终止进程——后注册的统一收口
+ *  里的 SessionEnd 结算拿不到预算（R82 不成立，且 fail-open 下静默失败）。
+ *  这两个信号由统一收口处理：shutdownAndExit 的 app.close() 跑的就是同一条
+ *  销毁链，环节不缺 */
+export function nestedShutdownSignals(
+  owned: readonly ShutdownSignal[] = OWNED_SHUTDOWN_SIGNALS,
+): ShutdownSignal[] {
+  return Object.values(ShutdownSignal).filter(
+    (signal) => !owned.includes(signal),
+  );
+}
+
+/** app.close() 的兜底时限（HK 批 3 裁定 R115）：fastify 缺省只收空闲连接
+ *  （forceCloseConnections: 'idle'），桌面控制端的 /event SSE 长连接与在途
+ *  请求它都等——Nest 的 close() 走到 httpAdapter.close() 就卡住，其后段的
+ *  销毁钩子与进程退出都到不了（有客户端在线时 SIGTERM 后进程不退出）。
+ *  时限内没关完就强收全部 HTTP 连接让 close 走完；在途请求有此时限跑完。
+ *  SessionEnd 结算预算 5 秒 + 本时限 3 秒 < docker stop 缺省宽限 10 秒 */
+export const CLOSE_FALLBACK_MS = 3_000;
+
+/** app.close() 加兜底时限：到时强收全部 HTTP 连接（不强退——close 跑完
+ *  销毁链再退出）；原生服务端缺席 / 不支持 closeAllConnections 时无事发生 */
+async function closeWithFallback(app: ShutdownApp): Promise<void> {
+  const forceTimer = setTimeout(() => {
+    const server = app.getHttpServer?.() as
+      { closeAllConnections?: () => void } | undefined;
+    server?.closeAllConnections?.();
+  }, CLOSE_FALLBACK_MS);
+  try {
+    await app.close();
+  } finally {
+    clearTimeout(forceTimer);
+  }
+}
+
+export async function shutdownAndExit(
+  app: ShutdownApp,
+  beforeClose?: () => void,
+  /** 关闭应用之前的异步步骤（HK 批 3 R82：SessionEnd 结算——须早于 Nest
+   *  销毁钩子里的 PrismaService 断库）；抛错不拦关闭 */
+  beforeShutdown?: () => Promise<void>,
+): Promise<void> {
+  beforeClose?.();
+  try {
+    await beforeShutdown?.();
+  } catch (error) {
+    console.error('[shutdown] 关闭前异步步骤异常:', error);
+  }
+  try {
+    await closeWithFallback(app);
+  } catch (error) {
+    console.error('[shutdown] 应用关闭异常:', error);
+  }
+  process.exit(0);
+}
+```
+
+`apps/tianshu-server/src/main.ts`——只改 `gracefullShutdown` 的文档注释（代码零改动），原文最后两行：
+
+```
+ * relay 前置步骤；收口流程在 commons/web/shutdown.ts（旧版 gracefulShutdown
+ * 闭包从未被调用，属死代码；relay 分支原独立信号注册已合并至此）。
+```
+
+改为：
+
+```
+ * relay 前置步骤；收口流程在 commons/web/shutdown.ts（旧版 gracefulShutdown
+ * 闭包从未被调用，属死代码；relay 分支原独立信号注册已合并至此）。
+ * app.close() 带 3 秒兜底时限——SSE 客户端在线时 fastify 的 close 等不完活跃
+ * 连接，到时强收（裁定 R115）。
+```
+
+新建 `apps/tianshu-server/test/commons/web/shutdown.spec.ts`：
+
+```ts
+/**
+ * shutdownAndExit 的 app.close() 兜底时限（HK 批 3 裁定 R115）：fastify 缺省
+ * 只收空闲连接（forceCloseConnections: 'idle'），SSE 长连接在线时 app.close()
+ * 永不返回——时限内没关完就强收全部 HTTP 连接让 close 跑完，再退出进程。
+ * 既有用例（调用次序 / close 异常也退出 / 第三参）在
+ * test/relay/relay-client.spec.ts。
+ */
+import {
+  CLOSE_FALLBACK_MS,
+  shutdownAndExit,
+} from '../../../src/commons/web/shutdown';
+import type { ShutdownApp } from '../../../src/commons/web/shutdown';
+
+/** close() 挂起到「强收连接」或外部放行为止的替身 app——SSE 在线时 Nest
+ *  close() 的真实形态（走到 httpAdapter.close() 等活跃连接）。forceable =
+ *  原生服务端可强收；no-server = 替身没有 getHttpServer；no-method = 原生
+ *  服务端没有 closeAllConnections */
+function hangingApp(mode: 'forceable' | 'no-server' | 'no-method'): {
+  app: ShutdownApp;
+  calls: string[];
+  closeStarted: Promise<void>;
+  closeAllConnections: jest.Mock;
+  release: () => void;
+} {
+  const calls: string[] = [];
+  let markCloseStarted: () => void = () => undefined;
+  const closeStarted = new Promise<void>((resolve) => {
+    markCloseStarted = resolve;
+  });
+  let finishClose: () => void = () => undefined;
+  const closeAllConnections = jest.fn(() => {
+    calls.push('force');
+    finishClose();
+  });
+  const app: ShutdownApp = {
+    close: () => {
+      calls.push('close');
+      markCloseStarted();
+      return new Promise<void>((resolve) => {
+        finishClose = resolve;
+      });
+    },
+    ...(mode === 'no-server'
+      ? {}
+      : {
+          getHttpServer: () =>
+            mode === 'forceable' ? { closeAllConnections } : {},
+        }),
+  };
+  return {
+    app,
+    calls,
+    closeStarted,
+    closeAllConnections,
+    release: () => finishClose(),
+  };
+}
+
+describe('shutdownAndExit：app.close() 兜底时限（HK 批 3 R115）', () => {
+  const exitCalls: (number | undefined)[] = [];
+  let exitSpy: jest.SpyInstance;
+
+  beforeAll(() => {
+    // process.exit 钉住不真退（测试进程保活）；退出码断言依赖调用记录
+    exitSpy = jest
+      .spyOn(process, 'exit')
+      .mockImplementation((code?: number) => {
+        exitCalls.push(code);
+        return undefined as never;
+      });
+  });
+
+  afterAll(() => {
+    exitSpy.mockRestore();
+  });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    exitCalls.length = 0;
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('close 在时限内返回：不强收连接，跑完即 exit(0)（兜底计时器已清）', async () => {
+    const closeAllConnections = jest.fn();
+    await shutdownAndExit({
+      close: () => Promise.resolve(),
+      getHttpServer: () => ({ closeAllConnections }),
+    });
+    await jest.advanceTimersByTimeAsync(CLOSE_FALLBACK_MS * 2);
+    expect(closeAllConnections).not.toHaveBeenCalled();
+    expect(exitCalls).toEqual([0]);
+  });
+
+  it('close 挂起（SSE 在线）：时限内不强收不退出；到时强收全部连接 → close 跑完 → exit(0)', async () => {
+    const { app, calls, closeStarted, closeAllConnections } =
+      hangingApp('forceable');
+    const pending = shutdownAndExit(app);
+    await closeStarted;
+    await jest.advanceTimersByTimeAsync(CLOSE_FALLBACK_MS - 1);
+    expect(closeAllConnections).not.toHaveBeenCalled();
+    expect(exitCalls).toEqual([]);
+
+    await jest.advanceTimersByTimeAsync(CLOSE_FALLBACK_MS);
+    await pending;
+    // 强收在 close 发起之后、进程退出之前；close 跑完销毁链才退（不强退）
+    expect(calls).toEqual(['close', 'force']);
+    expect(closeAllConnections).toHaveBeenCalledTimes(1);
+    expect(exitCalls).toEqual([0]);
+  });
+
+  it('拿不到可强收的原生服务端：到点不抛也不替 close 收尾；close 何时跑完何时退出', async () => {
+    const modes: Array<'no-server' | 'no-method'> = ['no-server', 'no-method'];
+    for (const mode of modes) {
+      exitCalls.length = 0;
+      const { app, calls, closeStarted, release } = hangingApp(mode);
+      const pending = shutdownAndExit(app);
+      await closeStarted;
+      await jest.advanceTimersByTimeAsync(CLOSE_FALLBACK_MS + 1);
+      expect(calls).toEqual(['close']);
+      expect(exitCalls).toEqual([]);
+      release();
+      await pending;
+      expect(exitCalls).toEqual([0]);
+    }
+  });
+});
+```
+
+Run（RED——只落 spec）: `cd "$W/apps/tianshu-server" && rtk proxy npm test -- test/commons/web/shutdown.spec.ts > /tmp/tr-batch3/logs/t8-fix1-jest-red.log 2>&1; echo "exit=$?"`
+Expected: `exit` 非 0。实际形态是 ts-jest 类型诊断让新 spec 整文件编译失败（TS2305 `CLOSE_FALLBACK_MS` 未导出 / TS2353 `getHttpServer` 不在 `ShutdownApp` 上）——要看到行为层面的红，临时给 `shutdown.ts` 垫上只含类型与常量、无行为的 `CLOSE_FALLBACK_MS` 与可选 `getHttpServer?()` 再跑：恰 1 条红（「close 挂起（SSE 在线）」——`await pending` 永不返回而超时），另两条在实现前即绿；垫片随下面的整文件替换被覆盖
+
+Run（GREEN——`shutdown.ts` / `main.ts` 落地后，连同既有的收口用例）: `cd "$W/apps/tianshu-server" && rtk proxy npm test -- test/commons/web/shutdown.spec.ts test/relay/relay-client.spec.ts test/core/hooks.service.spec.ts > /tmp/tr-batch3/logs/t8-fix1-jest-green.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`
+
+Run: `cd "$W/apps/tianshu-server" && rtk proxy npm run lint > /tmp/tr-batch3/logs/t8-fix1-server-lint.log 2>&1; echo "exit=$?"`
+Expected: `exit=0`；lint 脚本带 `--fix`，其后若 `/usr/bin/git status --short` 出现 `M apps/tianshu-server/test/team/uitest-run.controller.spec.ts`（被重排的既有格式债文件，与本批无关）则 `/usr/bin/git restore` 这一个文件
+
+```bash
+cd "$W" && /usr/bin/git add apps/tianshu-server/src/commons/web/shutdown.ts apps/tianshu-server/src/main.ts apps/tianshu-server/test/commons/web/shutdown.spec.ts && /usr/bin/git commit -m "fix(server): 统一收口给 app.close() 加 3 秒兜底时限——SSE 客户端在线时到时强收连接再退出（HK 批 3 R115）" -m "fastify 缺省 forceCloseConnections: 'idle' 只收空闲连接，桌面控制端的 /event SSE 长连接让 app.close() 永不返回（Nest 的 close() 卡在 httpAdapter.close()，其后段销毁钩子与进程退出都到不了）——有客户端在线时 SIGTERM 后进程不退出，docker stop 宽限后被 SIGKILL。时限内没关完就经原生 http.Server#closeAllConnections() 强收全部连接，让 close 跑完销毁链再 exit(0)；在途请求有此时限排空。SessionEnd 预算 5 秒 + 3 秒 < docker 缺省宽限 10 秒。既有缺陷（非本批引入），因它直接决定 spec §11「先结算 SessionEnd 再退出」在客户端在线时是否成立而并入 HK 批 3。"
+```
+
 - [ ] **Step 11: E2E 冒烟增一条 SessionEnd(app_quit) 真信号结算用例**
 
-停机结算（裁定 R82）只在真实信号下才算成立——「两套关停监听器并存」的缺陷（裁定 R95）在单测里抓不到：jest 进程里不能发真实信号（Nest 的 `cleanup` 会真的 `process.kill`）。给 `test:e2e:server` 的直连链补一条收尾用例：自建一个**不清理**的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单内；`runSmokeFlow` 的会话在其 `finally` 里已删，删除面结算后不在名单内），配用户级 SessionEnd hook（慢 2 秒、落标记文件）并按该会话工作空间口径经 owner 端点批准（指纹含 cwd——审阅口径须与评估口径一致），然后给服务端发 SIGTERM 等它自然退出——不走 `stopChild` 的「SIGTERM 等 3 秒、超窗 SIGKILL」（会截断结算）。断言退出码 0 且标记在场；R95 修前 Nest 的 `cleanup` 跑完销毁链即以同信号重发终止进程，2 秒的 hook 必被截断——标记缺席即红。
+停机结算（裁定 R82）只在真实信号下才算成立——「两套关停监听器并存」的缺陷（裁定 R95）在单测里抓不到：jest 进程里不能发真实信号（Nest 的 `cleanup` 会真的 `process.kill`）。给 `test:e2e:server` 的直连链补一条收尾用例：自建一个**不清理**的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单内；`runSmokeFlow` 的会话在其 `finally` 里已删，删除面结算后不在名单内），配用户级 SessionEnd hook（慢 2 秒、落标记文件）并按该会话工作空间口径经 owner 端点批准（指纹含 cwd——审阅口径须与评估口径一致），然后给服务端发 SIGTERM 等它自然退出——不走 `stopChild` 的「SIGTERM 等 3 秒、超窗 SIGKILL」（会截断结算）。断言退出码 0 且标记在场；R95 修前 Nest 的 `cleanup` 跑完销毁链即以同信号重发终止进程，2 秒的 hook 必被截断——标记缺席即红。两处 `hooks/*` 调用须携 **owner 的成员 AK**——`hooks/list` / `hooks/approve` 是 `@TeamFace('owner')` 团队面，身份取 `x-tianshu-member` 头，静态 Bearer 只过 JWT 层，裸调必 401（裁定 R113：`runTeamChains` 把 claim-owner 回显的 `owner.ak` 返回出来，`runDirect` 接住传给用例，用例内经 `asOwner` 闭包调用）。SIGTERM 期间 E2E 自己的两条 SSE 控制连接保持在线（生产常态：桌面端挂着 `/event`）——依赖 Step 10a 的 `app.close()` 兜底时限（裁定 R115）。
 
 `apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts`：
 
@@ -7048,10 +7303,14 @@ cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json do
  * 一个不清理的会话并跑一轮（每轮起点评估 SessionStart——它才在停机结算名单
  * 里；runSmokeFlow 的会话在其 finally 里已删，删除面结算后不在名单内），再
  * 配用户级 SessionEnd hook（慢 2 秒、落标记文件）、按该会话工作空间口径经
- * owner 端点批准（指纹含 cwd——审阅口径须与评估口径一致），然后给服务端发
- * SIGTERM 等它自然退出——不走 stopChild 的「SIGTERM 等 3 秒、超窗 SIGKILL」
- * （会截断结算）。两套关停监听器并存时（R95 修前）Nest 的 cleanup 跑完销毁
- * 链即以同信号重发终止进程，2 秒的 hook 必被截断——标记缺席即红。
+ * owner 端点批准（携 owner 成员 AK——裁定 R113）（指纹含 cwd——审阅口径须与
+ * 评估口径一致），然后给服务端发 SIGTERM 等它自然退出——不走 stopChild 的
+ * 「SIGTERM 等 3 秒、超窗 SIGKILL」（会截断结算）。两套关停监听器并存时
+ * （R95 修前）Nest 的 cleanup 跑完销毁链即以同信号重发终止进程，2 秒的 hook
+ * 必被截断——标记缺席即红。SIGTERM 期间 direct / capture 两条 SSE 控制连接
+ * 保持在线（生产常态：桌面端挂着 /event）——服务端 app.close() 等不完活跃
+ * 连接时靠统一收口的兜底时限强收连接再退出（裁定 R115）；连接被掐断后
+ * DirectControl.pumpSse 自行吞掉（记 failure，不外抛）。
  */
 async function runSessionEndOnQuitChain(
   label: string,
@@ -7059,8 +7318,19 @@ async function runSessionEndOnQuitChain(
   model: ModelChoice,
   child: ChildProcess,
   dataRoot: string,
+  /** runTeamChains 回显的 owner 成员 AK——hooks/* 四端点全 owner 专属 */
+  ownerAk: string,
 ): Promise<void> {
   const tag = `${label} SessionEnd(app_quit)`;
+  /** 携 owner AK 的请求闭包（runTeamChains 的 asMember 同构——RequestFn 形状）：
+   *  hooks/* 四端点全 owner 专属（裁定 R76 / R113），团队面身份取
+   *  x-tianshu-member 头，静态 Bearer 只过 JWT 层 */
+  const asOwner = (
+    method: "GET" | "POST",
+    reqPath: string,
+    body?: unknown,
+  ): Promise<RequestResult> =>
+    direct.request(method, reqPath, body, { memberAk: ownerAk });
   const modelRowId = await ensureProviderModel(direct, model);
   const session = (await call(
     direct.request.bind(direct),
@@ -7129,7 +7399,7 @@ async function runSessionEndOnQuitChain(
     )
   ).workspaceId as number;
   const view = (await call(
-    direct.request.bind(direct),
+    asOwner,
     `${tag} hooks/list`,
     `${ENDPOINTS.hooks.list}?workspaceId=${String(workspaceId)}`,
     undefined,
@@ -7142,12 +7412,10 @@ async function runSessionEndOnQuitChain(
       `用户级配置的 SessionEnd 未出现在清单：${JSON.stringify(view).slice(0, 300)}`,
     );
   }
-  await call(
-    direct.request.bind(direct),
-    `${tag} hooks/approve`,
-    ENDPOINTS.hooks.approve,
-    { fingerprint: hook.fingerprint, workspaceId },
-  );
+  await call(asOwner, `${tag} hooks/approve`, ENDPOINTS.hooks.approve, {
+    fingerprint: hook.fingerprint,
+    workspaceId,
+  });
 
   const exited = new Promise<number | null>((resolve) => {
     child.once("exit", (code) => resolve(code));
@@ -7176,18 +7444,36 @@ async function runSessionEndOnQuitChain(
 }
 ```
 
-**（b）** `runDirect` 里 `await runSmokeFlow(label, direct, model, true);` 之后追加：
+**（b）** `runDirect` 里 `await runTeamChains(…)` 的调用改为接住返回的 owner 成员 AK（裁定 R113），其后 `await runSmokeFlow(label, direct, model, true);` 之后追加：
 
 ```ts
+    // 返回 owner 的成员 AK：收尾的 hook 审阅端点是 owner 专属团队面（裁定
+    // R76 / R113）——身份取 x-tianshu-member 头，静态 Bearer 只过 JWT 层
+    const ownerAk = await runTeamChains(
+      label,
+      direct,
+      path.join(dataRoot, "database", "local.db"),
+      false,
+      capture,
+    );
+    if (model) {
+      await runSmokeFlow(label, direct, model, true);
       // HK 批 3（R82 / R95）：直连链收尾走真信号结算用例——它自己发 SIGTERM
       // 并等进程自然退出（finally 的 stopChild 对已退出的进程为 no-op；其
       // 「SIGTERM 等 3 秒、超窗 SIGKILL」会截断 SessionEnd 结算）
-      await runSessionEndOnQuitChain(label, direct, model, child, dataRoot);
+      await runSessionEndOnQuitChain(
+        label,
+        direct,
+        model,
+        child,
+        dataRoot,
+        ownerAk,
+      );
 ```
 
-Run（E2E 须带环境——`UITEST_BROWSER_PATH` + `E2E_MODEL_*`；控制器派发时给出取值或运行脚本）:
-`cd "$W/apps/tianshu-desktop" && <带环境> rtk proxy npm run test:e2e:server > /tmp/tr-batch3/logs/t8-e2e-server.log 2>&1; echo "exit=$?"`
-Expected: `exit=0`；`/usr/bin/grep -a -c "PASS 直连链路 SessionEnd(app_quit) 真信号结算" /tmp/tr-batch3/logs/t8-e2e-server.log` 输出 `1`。E2E 脚本自己会跑服务端 `npm run build`——其后再跑服务端 `npm test` 之前须按序补 `node scripts/build-bundle.mjs` → `node scripts/export-openapi.mjs`（pretest 新鲜度闸）。
+Run（E2E 须经控制器的运行脚本——它起一次性桩模型并带齐 `UITEST_BROWSER_PATH` + `E2E_MODEL_*`）:
+`bash /tmp/tr-batch3/run-e2e.sh t8 > /tmp/tr-batch3/logs/t8-run-e2e.out 2>&1; echo "exit=$?"`
+Expected: 脚本 `exit=0` 且 `t8-run-e2e.out` 里有 `e2e-server exit=0`；`/usr/bin/grep -a -c "PASS 直连链路 SessionEnd(app_quit) 真信号结算" /tmp/tr-batch3/t8-11-e2e-server.log` 输出 `1`（E2E 日志在 `/tmp/tr-batch3/` 下、不在 `logs/` 里）。E2E 脚本自己会跑服务端 `npm run build`——其后再跑服务端 `npm test` 之前须按序补 `node scripts/build-bundle.mjs` → `node scripts/export-openapi.mjs`（pretest 新鲜度闸）。
 
 Run: `cd "$W/apps/tianshu-desktop" && rtk proxy npm run typecheck > /tmp/tr-batch3/logs/t8-e2e-typecheck.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`
@@ -7195,10 +7481,14 @@ Expected: `exit=0`
 Run: `cd "$W" && rtk proxy npm run lint > /tmp/tr-batch3/logs/t8-e2e-lint.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`
 
-- [ ] **Step 12: 提交（E2E 用例）**
+- [ ] **Step 12: 提交（manifest 容差与 E2E 用例；服务端修复的提交见 Step 10a）**
 
 ```bash
-cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts && /usr/bin/git commit -m "test(hooks): E2E 直连链增 SessionEnd(app_quit) 真信号结算用例（HK 批 3 Task 8）" -m "自建不清理的会话并跑一轮后，配慢 2 秒的用户级 SessionEnd hook 经 owner 端点批准，给服务端发 SIGTERM 等它自然退出——断言退出码 0 且 hook 落的标记文件在场。单测抓不到「两套关停监听器并存」这类只在真实信号下暴露的缺陷（裁定 R82 / R95）。"
+cd "$W" && /usr/bin/git add packages/tianshu-core/scripts/drift-manifest.json && /usr/bin/git commit -m "chore(hooks): drift 清单两对判定链 twin 的容差设为 0（HK 批 3 Task 8）" -m "agent-tool-hooks / agent-abort-race 与桌面逐行同构，note 写明漂移即警；缺省容差 2 会让 1–2 行差异静默通过。裁定 R114。"
+```
+
+```bash
+cd "$W" && /usr/bin/git add apps/tianshu-desktop/tests/ai/console/e2e-smoke.ts && /usr/bin/git commit -m "test(hooks): E2E 直连链增 SessionEnd(app_quit) 真信号结算用例（HK 批 3 Task 8）" -m "自建不清理的会话并跑一轮后，配慢 2 秒的用户级 SessionEnd hook 经 owner 端点批准（携 owner 成员 AK——hooks/* 是 owner 专属团队面，裁定 R113），给服务端发 SIGTERM 等它自然退出——断言退出码 0 且 hook 落的标记文件在场。SIGTERM 期间 E2E 的两条 SSE 控制连接保持在线（生产常态），覆盖统一收口的 close 兜底时限（裁定 R115）。单测抓不到「两套关停监听器并存」这类只在真实信号下暴露的缺陷（裁定 R82 / R95）。"
 ```
 
 ---

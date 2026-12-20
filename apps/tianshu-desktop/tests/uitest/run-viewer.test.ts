@@ -623,6 +623,22 @@ describe("焦点行 / 截图行 / 首个失败步（DR31、DR32）", () => {
     expect(stepRowPosition([], failedChild)).toBe(-1);
   });
 
+  it("stepRowPosition：行是拷贝出来的也能配对（按行 id，不靠对象引用）", () => {
+    const steps = [
+      row(0, { id: 101, stepKind: "goto" }),
+      row(1, { id: 102 }),
+      row(1, { id: 103 }),
+    ];
+    // 页面若传了拷贝过的行（不是 steps 里的同一批对象），照样找得到下标
+    const copied = (id: number): UitestStepRow => ({
+      ...steps.find((candidate) => candidate.id === id)!,
+    });
+    expect(stepRowPosition(steps, copied(103))).toBe(2);
+    expect(stepRowPosition(steps, copied(101))).toBe(0);
+    // id 对不上（别的运行的行）：-1
+    expect(stepRowPosition(steps, row(1, { id: 999 }))).toBe(-1);
+  });
+
   it("parseStepParam：'3' → 3；'abc'、'-1'、''、null → null", () => {
     expect(parseStepParam("3")).toBe(3);
     expect(parseStepParam("0")).toBe(0);

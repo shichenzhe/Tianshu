@@ -5,11 +5,13 @@
  *   一条一行；这一步没有请求、或 trace 里配不上这一步（trace 缺失 / 读取
  *   失败）给一行说明；
  * - 下面：可展开的「本次运行的全部请求（N）」——trace.network 全量快照
- *   （环形缓冲 NETWORK_BUFFER_MAX=500 有界）。
+ *   （环形缓冲 NETWORK_BUFFER_MAX=500 有界）。列表展开才渲染（几百条上限
+ *   的列表不常驻 DOM）；N 为 0 时不出折叠器；全部列表用自己的 testid
+ *   （run-view-network-all），不与步骤列表的 trace-network-list 撞。
  * 条目列表的渲染单份是 TraceStepSection 的 NetworkEntryList（与旧详情页 /
  * 团队面板选中步下方的 trace 段同一份）。
  */
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import type { UitestTrace, UitestTraceStep } from "@tianshu/core/uitest/runner";
 import { NetworkEntryList } from "../TraceStepSection";
@@ -31,20 +33,32 @@ export function NoStepRequests(): JSX.Element {
   );
 }
 
-/** 「本次运行的全部请求（N）」折叠器：展开列出 trace.network */
+/** 「本次运行的全部请求（N）」折叠器：展开 / 收起由 open 属性管（按需渲染
+ *  列表）——拦下 summary 点击的浏览器默认切换，状态走 React */
 function AllRequests({ trace }: { trace: UitestTrace }) {
   const { t } = useTranslation(["uitest"]);
+  const [open, setOpen] = useState(false);
   return (
     <details
       data-testid="run-view-all-requests"
+      open={open}
       className="rounded-md border border-border/50"
     >
-      <summary className="cursor-pointer select-none px-2 py-1 text-xs font-medium text-foreground hover:bg-primary-subtle">
+      <summary
+        className="cursor-pointer select-none px-2 py-1 text-xs font-medium text-foreground hover:bg-primary-subtle"
+        onClick={(e) => {
+          e.preventDefault();
+          setOpen((current) => !current);
+        }}
+      >
         {t("uitest:viewer.allRequests", { count: trace.network.length })}
       </summary>
-      {trace.network.length > 0 && (
+      {open && (
         <div className="px-2 pb-2">
-          <NetworkEntryList entries={trace.network} />
+          <NetworkEntryList
+            entries={trace.network}
+            testId="run-view-network-all"
+          />
         </div>
       )}
     </details>
@@ -60,7 +74,7 @@ export function NetworkTab({ traceStep, trace }: NetworkTabProps): JSX.Element {
       ) : (
         <NetworkEntryList entries={requests} />
       )}
-      <AllRequests trace={trace} />
+      {trace.network.length > 0 && <AllRequests trace={trace} />}
     </div>
   );
 }

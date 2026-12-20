@@ -24,9 +24,11 @@ import {
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
+import type { UitestTrace } from "@tianshu/core/uitest/runner";
 import type {
   UitestRunStatus,
   UitestStepRow,
@@ -36,7 +38,13 @@ import {
   groupRunSteps,
   type StepGroup,
 } from "../../src-react/domains/ai/uitest/lib/run-viewer";
-import { ScreenshotTab } from "../../src-react/domains/ai/uitest/components/run-viewer/screenshot-tab";
+import {
+  DEFAULT_SHOT_VIEW,
+  ScreenshotTab,
+  type ScreenshotTabProps,
+  type ShotView,
+} from "../../src-react/domains/ai/uitest/components/run-viewer/screenshot-tab";
+import { RunViewer } from "../../src-react/domains/ai/uitest/components/run-viewer/run-viewer";
 import { RunImage } from "../../src-react/domains/ai/uitest/components/run-viewer/run-image";
 import "../../src-react/i18n";
 
@@ -133,6 +141,15 @@ function visualGroup(
   return groupRunSteps(rows, VISUAL_STEPS)[1]!;
 }
 
+/** 带看图状态的挂载壳：看图状态由调用方持有（RunViewer 就是这么用的——
+ *  切到别的标签再回来不丢），这里用一个持状态的包装代替 */
+type HarnessProps = Omit<ScreenshotTabProps, "view" | "onViewChange">;
+
+function ShotViewHarness(props: HarnessProps) {
+  const [view, setView] = useState<ShotView>(DEFAULT_SHOT_VIEW);
+  return <ScreenshotTab {...props} view={view} onViewChange={setView} />;
+}
+
 function renderTab(group: StepGroup, runStatus: UitestRunStatus = "failed") {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -141,7 +158,7 @@ function renderTab(group: StepGroup, runStatus: UitestRunStatus = "failed") {
   const view = (current: StepGroup, status: UitestRunStatus) => (
     <QueryClientProvider client={client}>
       <MemoryRouter>
-        <ScreenshotTab
+        <ShotViewHarness
           runId={runId}
           caseId={CASE_ID}
           runStatus={status}
@@ -188,7 +205,7 @@ describe("ScreenshotTab 非视觉步的失败截图（迁自 344 / 356 / 362）"
     expect(screen.queryByTestId("run-view-side-by-side")).toBeNull();
   });
 
-  it("点击缩略图弹出放大 Dialog", async () => {
+  it("点击图片弹出放大 Dialog", async () => {
     renderTab(failedGroup());
     fireEvent.click(await screen.findByTestId("run-step-shot"));
     expect(await screen.findByText("失败截图")).toBeTruthy();
@@ -488,5 +505,67 @@ describe("RunImage 两种尺寸", () => {
     renderImage("full");
     expect(await screen.findByText("截图加载失败")).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
+  });
+});
+
+describe("看图状态跨标签保持（由 RunViewer 持有，评审修复轮 1）", () => {
+  it("切到「网络」再回「截图」：并排开关与看图模式都保持", async () => {
+    const rows = [
+      row(0, { runId: 3, stepKind: "goto" }),
+      row(1, {
+        runId: 3,
+        stepKind: "expect",
+        status: "failed",
+        detail: "视觉基线不一致：diff 25% > 阈 2%",
+        screenshotPath: ACTUAL,
+        diffImageRelPath: DIFF,
+      }),
+    ];
+    const group = groupRunSteps(rows, VISUAL_STEPS)[1]!;
+    // 有 trace 才出得了「网络」标签（里面配不上步不要紧——这里只看截图标签）
+    const trace: UitestTrace = {
+      version: 1,
+      runId: 3,
+      caseId: CASE_ID,
+      finishedAt: 9,
+      steps: [],
+      network: [],
+      networkBuffered: 0,
+    };
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <MemoryRouter>
+          <RunViewer
+            runId={3}
+            caseId={CASE_ID}
+            steps={rows}
+            group={group}
+            trace={trace}
+            traceState="ready"
+            runStatus="failed"
+          />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const pressed = (testId: string) =>
+      screen.getByTestId(testId).getAttribute("aria-pressed");
+    await screen.findByTestId("run-step-actual");
+    fireEvent.click(screen.getByTestId("run-view-side-by-side"));
+    fireEvent.click(screen.getByTestId("run-view-mode-baseline"));
+    expect(pressed("run-view-side-by-side")).toBe("true");
+    expect(pressed("run-view-mode-baseline")).toBe("true");
+    // 去网络看一眼（截图标签被卸下）
+    fireEvent.click(screen.getByTestId("run-view-tab-network"));
+    expect(screen.queryByTestId("run-step-visual")).toBeNull();
+    // 回来：并排还开着、仍看基线——两张图都在
+    fireEvent.click(screen.getByTestId("run-view-tab-screenshot"));
+    expect(await screen.findByTestId("run-step-baseline")).toBeTruthy();
+    expect(pressed("run-view-side-by-side")).toBe("true");
+    expect(pressed("run-view-mode-baseline")).toBe("true");
+    expect(screen.getByTestId("run-step-actual")).toBeTruthy();
   });
 });

@@ -90,12 +90,15 @@ function NetworkEntryItem({
   );
 }
 
-/** 网络条目列表：一条请求一行（data-testid=trace-network-list）；空给一行
- *  说明（data-testid=trace-network-empty） */
+/** 网络条目列表：一条请求一行（data-testid 缺省 trace-network-list——同屏
+ *  有两份列表时调用方可另给）；空给一行说明（data-testid=trace-network-empty） */
 export function NetworkEntryList({
   entries,
+  testId = "trace-network-list",
 }: {
   entries: readonly NetworkEntry[];
+  /** 列表 <ul> 的 data-testid */
+  testId?: string;
 }) {
   const { t } = useTranslation(["uitest"]);
   if (entries.length === 0) {
@@ -111,7 +114,7 @@ export function NetworkEntryList({
   const noStatus = t("uitest:run.traceNetworkNoStatus");
   return (
     <ul
-      data-testid="trace-network-list"
+      data-testid={testId}
       className="mt-1 max-h-40 space-y-0.5 overflow-y-auto"
     >
       {entries.map((entry, i) => (

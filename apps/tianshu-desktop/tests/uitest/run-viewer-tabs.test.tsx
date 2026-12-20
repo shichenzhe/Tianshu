@@ -9,7 +9,8 @@
  * - 焦点行的 trace 步决定网络 / DOM 的内容（R-13）——块步取第一条失败的
  *   子行，不取最后一行；
  * - NetworkTab：本步请求一行一条（方法 / 状态码 / 耗时 / 地址），没有请求给
- *   一行说明；下面可展开「本次运行的全部请求（N）」；
+ *   一行说明；下面可展开「本次运行的全部请求（N）」——列表展开才渲染、
+ *   自带 testid、0 条时不出折叠器；
  * - DomTab：aria 快照进 pre，没有给「只有失败的步骤会保存 DOM 快照」；
  * - StepDetailTab：步骤 JSON（可复制）、开始时间、耗时、结果原文。
  * api mock 只留 readScreenshot / setBaseline（截图标签会读图）；sonner
@@ -296,19 +297,24 @@ describe("RunViewer 标签（DR31）", () => {
     expect(selectedTab()).toBe("run-view-tab-screenshot");
     expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
 
-    // 网络：焦点行的 trace 步——两条请求（第 0 步的那条不在里面）+ 全部请求折叠器
+    // 网络：焦点行的 trace 步——两条请求（第 0 步的那条不在里面）；「全部
+    // 请求」折叠器收起时列表不在 DOM 里（按需渲染），展开才出
     fireEvent.click(screen.getByTestId("run-view-tab-network"));
     expect(selectedTab()).toBe("run-view-tab-network");
     expect(screen.queryByTestId("run-step-shot")).toBeNull();
-    const lists = screen.getAllByTestId("trace-network-list");
-    expect(lists).toHaveLength(2);
-    const [stepList, allList] = lists;
+    const stepList = screen.getByTestId("trace-network-list");
     expect(within(stepList).getAllByRole("listitem")).toHaveLength(2);
     expect(stepList.textContent).toContain("POST");
     expect(stepList.textContent).toContain("https://a.test/api/login");
     expect(stepList.textContent).not.toContain("https://a.test/login");
-    expect(within(allList).getAllByRole("listitem")).toHaveLength(4);
     expect(screen.getByText("本次运行的全部请求（4）")).toBeTruthy();
+    expect(screen.queryByTestId("run-view-network-all")).toBeNull();
+    fireEvent.click(screen.getByText("本次运行的全部请求（4）"));
+    expect(
+      within(screen.getByTestId("run-view-network-all")).getAllByRole(
+        "listitem",
+      ),
+    ).toHaveLength(4);
 
     // DOM：焦点行的 aria 快照
     fireEvent.click(screen.getByTestId("run-view-tab-dom"));
@@ -339,9 +345,8 @@ describe("RunViewer 标签（DR31）", () => {
     expect(await screen.findByTestId("run-view-tab-network")).toBeTruthy();
     fireEvent.click(screen.getByTestId("run-view-tab-network"));
     // 取的是失败子行（occurrence 0）；若错取最后一行（跳过的子行）会是空态
-    const lists = screen.getAllByTestId("trace-network-list");
-    expect(lists).toHaveLength(2);
-    expect(within(lists[0]).getAllByText("POST")).toHaveLength(1);
+    const stepList = screen.getByTestId("trace-network-list");
+    expect(within(stepList).getAllByText("POST")).toHaveLength(1);
     expect(screen.queryByText("这一步没有网络请求")).toBeNull();
     fireEvent.click(screen.getByTestId("run-view-tab-dom"));
     expect(screen.getByTestId("run-view-dom").textContent).toBe(ARIA);
@@ -444,10 +449,9 @@ describe("RunViewer 标签（DR31）", () => {
     expect(selectedTab()).toBe("run-view-tab-network");
     expect(screen.queryByTestId("run-step-shot")).toBeNull();
     // 内容换成第 0 步（goto）的那一条请求
-    const lists = screen.getAllByTestId("trace-network-list");
-    expect(lists).toHaveLength(2);
-    expect(within(lists[0]).getAllByRole("listitem")).toHaveLength(1);
-    expect(lists[0].textContent).toContain("https://a.test/login");
+    const stepList = screen.getByTestId("trace-network-list");
+    expect(within(stepList).getAllByRole("listitem")).toHaveLength(1);
+    expect(stepList.textContent).toContain("https://a.test/login");
   });
 
   it("运行中停在「截图」；结束后 trace 缺档仍只有「截图」且换成缺档说明", async () => {
@@ -477,7 +481,7 @@ describe("NetworkTab", () => {
     const { unmount } = render(
       <NetworkTab traceStep={TRACE.steps[1]} trace={TRACE} />,
     );
-    const [stepList, allList] = screen.getAllByTestId("trace-network-list");
+    const stepList = screen.getByTestId("trace-network-list");
     const items = within(stepList).getAllByRole("listitem");
     expect(items).toHaveLength(2);
     expect(items[0]!.textContent).toContain("POST");
@@ -489,13 +493,12 @@ describe("NetworkTab", () => {
     expect(items[1]!.textContent).toContain("无响应");
     expect(items[1]!.textContent).toContain("5ms");
     expect(screen.queryByText("这一步没有网络请求")).toBeNull();
-    expect(within(allList).getAllByRole("listitem")).toHaveLength(4);
     unmount();
 
     // traceStep 缺席
     render(<NetworkTab traceStep={undefined} trace={TRACE} />);
     expect(screen.getByText("这一步没有网络请求")).toBeTruthy();
-    expect(screen.getAllByTestId("trace-network-list")).toHaveLength(1);
+    expect(screen.queryByTestId("trace-network-list")).toBeNull();
     cleanup();
 
     // 本步没有请求
@@ -503,22 +506,50 @@ describe("NetworkTab", () => {
     expect(screen.getByText("这一步没有网络请求")).toBeTruthy();
   });
 
-  it("「本次运行的全部请求」展开后列出 trace.network，带条数", () => {
-    render(<NetworkTab traceStep={TRACE.steps[1]} trace={TRACE} />);
+  it("「本次运行的全部请求」：收起时列表不在 DOM 里，展开后按条数列出 trace.network；0 条时不出折叠器", () => {
+    const { unmount } = render(
+      <NetworkTab traceStep={TRACE.steps[1]} trace={TRACE} />,
+    );
     const summary = screen.getByText("本次运行的全部请求（4）");
     expect(summary.tagName).toBe("SUMMARY");
     const details = screen.getByTestId("run-view-all-requests");
     expect(details.tagName).toBe("DETAILS");
     expect(details.hasAttribute("open")).toBe(false);
+    // 收起：几百条上限的列表不常驻 DOM；全部列表用自己的 testid，不与步骤列表撞
+    expect(within(details).queryAllByRole("listitem")).toHaveLength(0);
+    expect(screen.getAllByTestId("trace-network-list")).toHaveLength(1);
     fireEvent.click(summary);
     expect(details.hasAttribute("open")).toBe(true);
-    const items = within(details).getAllByRole("listitem");
-    expect(items.map((item) => item.textContent)).toEqual([
+    const all = screen.getByTestId("run-view-network-all");
+    expect(all.tagName).toBe("UL");
+    expect(
+      within(all)
+        .getAllByRole("listitem")
+        .map((i) => i.textContent),
+    ).toEqual([
       expect.stringContaining("https://a.test/login"),
       expect.stringContaining("https://a.test/api/login"),
       expect.stringContaining("https://a.test/logo.png"),
       expect.stringContaining("https://a.test/after"),
     ]);
+    // 步骤列表仍是原来那一份
+    expect(screen.getAllByTestId("trace-network-list")).toHaveLength(1);
+    // 收回去：列表再次离开 DOM
+    fireEvent.click(summary);
+    expect(details.hasAttribute("open")).toBe(false);
+    expect(screen.queryByTestId("run-view-network-all")).toBeNull();
+    unmount();
+
+    // trace.network 为空：不出折叠器（也不出「（0）」）
+    render(
+      <NetworkTab
+        traceStep={TRACE.steps[1]}
+        trace={{ ...TRACE, network: [], networkBuffered: 0 }}
+      />,
+    );
+    expect(screen.queryByTestId("run-view-all-requests")).toBeNull();
+    expect(screen.queryByText("本次运行的全部请求（0）")).toBeNull();
+    expect(screen.getByTestId("trace-network-list")).toBeTruthy();
   });
 });
 
@@ -556,7 +587,7 @@ describe("StepDetailTab", () => {
     await waitFor(() =>
       expect(navigator.clipboard.writeText).toHaveBeenCalledWith(stepJson),
     );
-    // 成功后 2 秒内按钮上显示「已复制」
+    // 成功后 1.5 秒内按钮上显示「已复制」（use-copy-text 1500 毫秒复位）
     expect(copy.textContent).toContain("已复制");
     expect(toast.success).toHaveBeenCalledWith("已复制");
     // 开始时间 / 耗时

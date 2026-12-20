@@ -15,6 +15,9 @@
  *   （traceStepAtRow 的 occurrence 配对），步骤详情取它这一行与快照里这一步；
  * - 选中的步换了标签不动（R-13 的推论：用户在「网络」里逐个步点过去看）；
  *   正停在的标签这会儿出不了（如运行结束后 trace 缺档）才回落到截图。
+ * - 看图状态（单图看哪一张 + 是否并排）由这里持有、经 props 传给截图标签：
+ *   切到别的标签再回来不丢（截图标签切走时会被卸下）；换 run 时页面给本
+ *   组件加 key 重挂，随之复位。
  * 帧流订阅与实时画面不在这里（页面用 useRunFrames + LiveFrame）。
  */
 import { useState, type JSX } from "react";
@@ -30,7 +33,11 @@ import {
 import { traceStepAtRow, type TraceLoadState } from "../TraceStepSection";
 import { DomTab } from "./dom-tab";
 import { NetworkTab, NoStepRequests } from "./network-tab";
-import { ScreenshotTab } from "./screenshot-tab";
+import {
+  DEFAULT_SHOT_VIEW,
+  ScreenshotTab,
+  type ShotView,
+} from "./screenshot-tab";
 import { StepDetailTab } from "./step-detail-tab";
 
 export type ViewerTab = "screenshot" | "network" | "dom" | "detail";
@@ -116,36 +123,22 @@ function ViewerTabBar({
   );
 }
 
-/** 当前标签的面板：内容都对着焦点行与它配对的 trace 步 */
+/** 「截图」之外的三个标签的面板：内容都对着焦点行与它配对的 trace 步
+ *  （截图标签由 RunViewer 直接渲染——它要带上这一层持有的看图状态） */
 function ViewerPanel({
   tab,
-  runId,
-  caseId,
-  runStatus,
   group,
   focusRow,
   traceStep,
   trace,
 }: {
-  tab: ViewerTab;
-  runId: number;
-  caseId: number;
-  runStatus: UitestRunStatus;
+  tab: Exclude<ViewerTab, "screenshot">;
   group: StepGroup;
   focusRow: UitestStepRow;
   traceStep: UitestTraceStep | undefined;
   trace: UitestTrace | null;
 }) {
   switch (tab) {
-    case "screenshot":
-      return (
-        <ScreenshotTab
-          runId={runId}
-          caseId={caseId}
-          runStatus={runStatus}
-          group={group}
-        />
-      );
     case "network":
       // trace 读取失败时没有 trace 可列：只给「这一步没有网络请求」
       return trace === null ? (
@@ -164,7 +157,8 @@ export interface RunViewerProps {
   runId: number;
   caseId: number;
   runStatus: UitestRunStatus;
-  /** 这次运行的全部结果行（全序，trace 配对要数 occurrence） */
+  /** 这次运行的全部结果行（全序——trace 配对要数同一步第几次出现）。按行
+   *  id 配对：与 group.rows 不必是同一批对象，拷贝过的行也行 */
   steps: UitestStepRow[];
   /** 查看器正在看的那一组结果行 */
   group: StepGroup;
@@ -183,6 +177,8 @@ export function RunViewer({
 }: RunViewerProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [picked, setPicked] = useState<ViewerTab>("screenshot");
+  // 看图状态记在这一层：截图标签切走时会被卸下，回来时接着上次的看
+  const [shotView, setShotView] = useState<ShotView>(DEFAULT_SHOT_VIEW);
   const tabs = diagnosticsAvailable(runStatus, traceState)
     ? TABS
     : TABS.slice(0, 1);
@@ -204,16 +200,24 @@ export function RunViewer({
         <p className="text-xs text-muted-foreground">{t(NOTE_KEY[note])}</p>
       )}
       <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
-        <ViewerPanel
-          tab={active}
-          runId={runId}
-          caseId={caseId}
-          runStatus={runStatus}
-          group={group}
-          focusRow={focusRow}
-          traceStep={traceStep}
-          trace={trace}
-        />
+        {active === "screenshot" ? (
+          <ScreenshotTab
+            runId={runId}
+            caseId={caseId}
+            runStatus={runStatus}
+            group={group}
+            view={shotView}
+            onViewChange={setShotView}
+          />
+        ) : (
+          <ViewerPanel
+            tab={active}
+            group={group}
+            focusRow={focusRow}
+            traceStep={traceStep}
+            trace={trace}
+          />
+        )}
       </div>
     </div>
   );

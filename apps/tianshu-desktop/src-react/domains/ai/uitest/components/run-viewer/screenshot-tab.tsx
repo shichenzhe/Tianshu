@@ -14,15 +14,15 @@
  *   按钮；实际图恒有——这里只接得到带截图的行）、「并排」开关（有几张图
  *   摆几张）、diff 率徽标、「设为新基线」（run 结束才出——IPC 侧同样校验
  *   实际图与视觉步，双层 gating，三期 R29①；成功后失效基线图的缓存）。
- *   看图模式与并排开关记在本层：换选中的步不复位（中间夹着非视觉步也
- *   不复位）；新选的步没有正在看的那张图（换到没有差异图的步）时回落到
- *   默认的「实际」。
+ *   看图状态（单图看哪一张 + 是否并排）由查看器持有（RunViewer 经 view /
+ *   onViewChange 传入）——换选中的步、切到别的标签再回来都不复位；新选的
+ *   步没有正在看的那张图（换到没有差异图的步）时回落到默认的「实际」。
  * 读图件是 run-image 的 RunImage（按钮 + 放大 Dialog）。
  */
 import { useState, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -113,8 +113,20 @@ function NoScreenshot({ caseId }: { caseId: number }) {
   );
 }
 
+/** 基线图已被覆盖：失效这一张的缓存（下次渲染读新图） */
+async function invalidateBaselineImage(
+  queryClient: QueryClient,
+  runId: number,
+  caseId: number,
+  step: UitestStepRow,
+): Promise<void> {
+  await queryClient.invalidateQueries({
+    queryKey: ["uitest", "screenshot", runId, baselineRelPath(caseId, step)],
+  });
+}
+
 /** 「设为新基线」的进行中态与动作（三期 R29① 口径照旧）：成功 toast 并
- *  失效基线图缓存（下次渲染读新图）；业务拒绝与异常都 toast.error */
+ *  失效基线图缓存；业务拒绝与异常都 toast.error */
 function useSetBaseline(runId: number, caseId: number, step: UitestStepRow) {
   const { t } = useTranslation(["uitest"]);
   const queryClient = useQueryClient();
@@ -124,21 +136,14 @@ function useSetBaseline(runId: number, caseId: number, step: UitestStepRow) {
     setSetting(true);
     try {
       const result = await UitestApi.setBaseline(runId, step.stepIndex);
-      if (result.ok) {
-        toast.success(t("uitest:run.baselineSet"));
-        await queryClient.invalidateQueries({
-          queryKey: [
-            "uitest",
-            "screenshot",
-            runId,
-            baselineRelPath(caseId, step),
-          ],
-        });
-      } else {
+      if (!result.ok) {
         toast.error(
           t("uitest:run.baselineSetFailed", { message: result.error }),
         );
+        return;
       }
+      toast.success(t("uitest:run.baselineSet"));
+      await invalidateBaselineImage(queryClient, runId, caseId, step);
     } catch (e) {
       toast.error(
         t("uitest:run.baselineSetFailed", { message: mapIpcError(e) }),
@@ -314,25 +319,21 @@ function VisualStepBlock({
   runStatus,
   step,
   actualPath,
-  picked,
-  onModeChange,
-  sideBySide,
-  onSideBySideChange,
+  view,
+  onViewChange,
 }: {
   runId: number;
   caseId: number;
   runStatus: UitestRunStatus;
   step: UitestStepRow;
   actualPath: string;
-  picked: ShotMode;
-  onModeChange: (mode: ShotMode) => void;
-  sideBySide: boolean;
-  onSideBySideChange: (sideBySide: boolean) => void;
+  view: ShotView;
+  onViewChange: (view: ShotView) => void;
 }) {
   const images = shotImages(caseId, actualPath, step);
   // 正在看的那张这一步没有（换到没有差异图的步）→ 回落到默认的「实际」
-  const active = images.some(({ mode }) => mode === picked)
-    ? picked
+  const active = images.some(({ mode }) => mode === view.mode)
+    ? view.mode
     : DEFAULT_MODE;
   const { setting, setBaseline } = useSetBaseline(runId, caseId, step);
   const diffRatio = parseDiffRatio(step.detail);
@@ -341,9 +342,11 @@ function VisualStepBlock({
       <VisualToolbar
         modes={images.map(({ mode }) => mode)}
         active={active}
-        onModeChange={onModeChange}
-        sideBySide={sideBySide}
-        onSideBySideChange={onSideBySideChange}
+        onModeChange={(mode) => onViewChange({ ...view, mode })}
+        sideBySide={view.sideBySide}
+        onSideBySideChange={(sideBySide) =>
+          onViewChange({ ...view, sideBySide })
+        }
       >
         {diffRatio !== null && <DiffBadge ratio={diffRatio} />}
         {runStatus !== "running" && (
@@ -356,12 +359,26 @@ function VisualStepBlock({
       <ShotRow
         runId={runId}
         images={
-          sideBySide ? images : images.filter(({ mode }) => mode === active)
+          view.sideBySide
+            ? images
+            : images.filter(({ mode }) => mode === active)
         }
       />
     </div>
   );
 }
+
+/** 看图状态：单图看哪一张 + 是否并排。由查看器持有（RunViewer）——换选中的
+ *  步、切到别的标签再回来都不丢；页面换 run 时查看器重挂，随之复位 */
+export interface ShotView {
+  mode: ShotMode;
+  sideBySide: boolean;
+}
+
+export const DEFAULT_SHOT_VIEW: ShotView = {
+  mode: DEFAULT_MODE,
+  sideBySide: false,
+};
 
 export interface ScreenshotTabProps {
   runId: number;
@@ -369,6 +386,9 @@ export interface ScreenshotTabProps {
   runStatus: UitestRunStatus;
   /** 查看器正在看的那一组结果行 */
   group: StepGroup;
+  /** 看图状态（调用方持有） */
+  view: ShotView;
+  onViewChange: (view: ShotView) => void;
 }
 
 export function ScreenshotTab({
@@ -376,11 +396,10 @@ export function ScreenshotTab({
   caseId,
   runStatus,
   group,
+  view,
+  onViewChange,
 }: ScreenshotTabProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
-  // 看图模式与并排开关记在本层：换选中的步（中间夹着非视觉步）也不复位
-  const [picked, setPicked] = useState<ShotMode>(DEFAULT_MODE);
-  const [sideBySide, setSideBySide] = useState(false);
   const shotRow = screenshotRowOf(group);
   const shotPath = shotRow?.screenshotPath ?? null;
   // screenshotRowOf 只返回有图的行：拿不到图就是整组没有截图
@@ -405,10 +424,8 @@ export function ScreenshotTab({
       runStatus={runStatus}
       step={shotRow}
       actualPath={shotPath}
-      picked={picked}
-      onModeChange={setPicked}
-      sideBySide={sideBySide}
-      onSideBySideChange={setSideBySide}
+      view={view}
+      onViewChange={onViewChange}
     />
   );
 }

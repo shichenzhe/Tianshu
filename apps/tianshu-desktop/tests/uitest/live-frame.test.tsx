@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /**
  * 实时订阅 hook 与实时画面区（DR 批2 Task 5；规格 DR33，裁定 R-21）：
- * - LiveFrame：终态且无帧不渲染；有帧 → jpeg data URL 的 img（alt 专用词条）；
+ * - LiveFrame：不在运行就不渲染（运行结束即隐藏实时区、防滞留——末帧也
+ *   不留）；运行中 → jpeg data URL 的 img（alt 专用词条）与「运行中」一行；
  *   运行中无帧 → live 变真起 3 秒内「等待帧…」，到点改口「这次运行没有实时
  *   画面」（R-21）；帧到了文案让位给画面、单 img 恒最新；
  * - useRunFrames：只认当前 runId 的帧（sessionId 帧与他 run 的帧不采纳）、
@@ -104,11 +105,18 @@ describe("LiveFrame（DR 批2 Task 5，DR33）", () => {
     expect(screen.queryByText("这次运行没有实时画面")).toBeNull();
   });
 
-  it("终态运行留着末帧：只出画面，不出「运行中」徽标", () => {
-    render(<LiveFrame frame="LAST" live={false} />);
+  it("终态运行不显示实时区（防滞留）：带着末帧也不渲染", () => {
+    const { rerender } = render(<LiveFrame frame="LAST" live={false} />);
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
+    // 运行中的那一拍还显示；运行结束的那一刻起就隐藏，上一拍的画面不滞留
+    rerender(<LiveFrame frame="LAST" live />);
     expect(screen.getByTestId("run-observe-frame").getAttribute("src")).toBe(
       "data:image/jpeg;base64,LAST",
     );
+    rerender(<LiveFrame frame="LAST" live={false} />);
+    expect(screen.queryByTestId("run-observe")).toBeNull();
+    expect(screen.queryByTestId("run-observe-frame")).toBeNull();
     expect(screen.queryByTestId("run-observe-live")).toBeNull();
   });
 
@@ -170,6 +178,22 @@ describe("LiveFrame（DR 批2 Task 5，DR33）", () => {
     rerender(<LiveFrame frame={null} live={false} />);
     expect(screen.queryByTestId("run-observe")).toBeNull();
     // 下一段运行开始：回到「等待帧…」并重新计时
+    rerender(<LiveFrame frame={null} live />);
+    expect(screen.getByText("等待帧…")).toBeTruthy();
+    expect(screen.queryByText("这次运行没有实时画面")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(3000);
+    });
+    expect(screen.getByText("这次运行没有实时画面")).toBeTruthy();
+  });
+
+  it("挂载时不在运行、之后才开始运行：等待窗口从开始运行的那一拍起算", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(<LiveFrame frame={null} live={false} />);
+    act(() => {
+      vi.advanceTimersByTime(5000);
+    });
+    // 不在运行的那段时间不算在窗口里：新 run 一开始是「等待帧…」
     rerender(<LiveFrame frame={null} live />);
     expect(screen.getByText("等待帧…")).toBeTruthy();
     expect(screen.queryByText("这次运行没有实时画面")).toBeNull();

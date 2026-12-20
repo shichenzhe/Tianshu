@@ -247,12 +247,14 @@ export function screenshotRowOf(group: StepGroup): UitestStepRow | null {
   );
 }
 
-/** 行在全序结果里的下标（trace 配对 traceStepAtRow 的入参）；不在结果里 -1 */
+/** 行在全序结果里的下标（trace 配对 traceStepAtRow 的入参）。按行 id 找、
+ *  不要求是同一个对象——查看器的 group.rows 与页面给的 steps 不必是同一批
+ *  引用（拷贝过的行也配得上）；不在结果里 -1 */
 export function stepRowPosition(
   steps: readonly UitestStepRow[],
   row: UitestStepRow,
 ): number {
-  return steps.indexOf(row);
+  return steps.findIndex((candidate) => candidate.id === row.id);
 }
 
 /** URL 上的 ?step=N：非负整数字符串才有值（从 0 起的顶层步序号，R-10） */

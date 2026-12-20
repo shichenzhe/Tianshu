@@ -81,7 +81,15 @@ function productionDeps(db: HookApprovalDb & OptionPrismaLike): HookHostDeps {
       const map = await getAppOptionMap(db, [OPTION_NAMES.hooksEnabled]);
       return parseBoolOption(map.get(OPTION_NAMES.hooksEnabled), true);
     },
-    warn: (message, error) => Log.warn(message, error),
+    // 门面的告警出口：单参调用不得补 undefined 第二参（Log.format 会把它输出成
+    // 字面 "undefined"）
+    warn: (message, error) => {
+      if (error === undefined) {
+        Log.warn(message);
+      } else {
+        Log.warn(message, error);
+      }
+    },
     cwdOfSession: sessionWorkingDirectory,
     messageCount: (sessionId) => prisma.message.count({ where: { sessionId } }),
     lastAssistantMessage: async (sessionId) => {

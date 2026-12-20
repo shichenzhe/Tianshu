@@ -111,10 +111,18 @@ describe("HookHost 宿主注入面", () => {
     expect(t.command.mock.calls[0][0].env.TIANSHU_PROJECT_DIR).toBe(CWD);
     expect(t.enabled).toHaveBeenCalled();
 
-    const off = makeHost({ isEnabled: async () => false });
+    // 开关关闭：已批准的 hook 也不执行（评估被开关短路；approve / decide 链
+    // 不设总开关闸——批 2 既有语义，关闭态批准照常写表）；翻开关 + 失效缓存后
+    // 同一份已批准定义即执行——钉死开关读值被评估消费（HK 批 3 修复轮 1）
+    let enabled = false;
+    const off = makeHost({ isEnabled: async () => enabled });
     await off.host.approve(off.file.hooks[0].fingerprint, 1);
     await portOf(off.host).preToolUse("write", {}, {});
     expect(off.command).not.toHaveBeenCalled();
+    enabled = true;
+    off.host.invalidateEnabled();
+    await portOf(off.host).preToolUse("write", {}, {});
+    expect(off.command).toHaveBeenCalledTimes(1);
   });
 
   it("告警只经宿主 warn 出口；用户级配置路径取自 userConfigPath", async () => {
@@ -140,6 +148,13 @@ describe("HookHost 宿主注入面", () => {
     expect(createConfigFile).toHaveBeenCalledWith(
       `${CWD}/settings.json`,
       "user",
+    );
+  });
+
+  it("宿主缺 createConfigFile / openPath 时 openConfig 降级：不建骨架、不打开、返回用户级配置路径且不抛（裁定 R88）", async () => {
+    const t = makeHost();
+    await expect(t.host.openConfig("user", null, 1)).resolves.toBe(
+      `${CWD}/settings.json`,
     );
   });
 

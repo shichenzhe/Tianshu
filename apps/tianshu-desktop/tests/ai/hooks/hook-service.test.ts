@@ -25,8 +25,9 @@ vi.mock("../../../electron/domains/ai/chat/session-transcript", () => ({
   workspaceDirectoryOf: vi.fn(),
 }));
 
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import path from "node:path";
+import path, { resolve } from "node:path";
 import { app, BrowserWindow } from "electron";
 import Log from "../../../electron/commons/Log";
 import {
@@ -1338,6 +1339,24 @@ describe("归属校验（修复轮 C / D）", () => {
     expect(source).toContain("constructor(overrides: HookServiceDeps = {})");
     expect(source).toContain("productionDeps(overrides.db ?? prisma.option)");
     expect(source).toContain("} as HookHostDeps)");
+  });
+
+  it("HOOK_APPROVAL_TYPE：option-store 字面量与 core 单源相等（两处定义，防漂移）", async () => {
+    const core = await import("@tianshu/core/hooks");
+    const { HOOK_APPROVAL_TYPE } =
+      await import("../../../electron/domains/app-settings/option-store");
+    expect(HOOK_APPROVAL_TYPE).toBe(core.HOOK_APPROVAL_TYPE);
+    expect(HOOK_APPROVAL_TYPE).toBe("hookApproval");
+  });
+
+  it("告警适配器按实参个数转发：单参告警不补 undefined 第二参（HK 批 3 修复轮 1）", () => {
+    const source = readFileSync(
+      resolve(__dirname, "../../../electron/domains/ai/hooks/hook-service.ts"),
+      "utf8",
+    );
+    expect(source).toMatch(
+      /warn: \(message, error\) => \{\s*if \(error === undefined\) \{\s*Log\.warn\(message\);/,
+    );
   });
 
   it("零口径下别的工作空间的定义不可批准（回读只见用户级文件，不泄漏其存在）；用户级照常（裁定 R53 / R55）", async () => {

@@ -4,14 +4,16 @@
  * 系统行为流程共用；写为 upsert 语义（updateMany 命中 0 行则 create），
  * 与 option:update（仅 updateMany）互补。
  */
-import { HOOK_APPROVAL_TYPE } from "@tianshu/core/hooks";
 
 /** 设置项统一落在 option 表的 type 值 */
 export const APP_OPTION_TYPE = "app";
 
 /** hook 审阅记录的 option 行类型（HK 批）：写入只经 hooks:approve / hooks:reject。
- *  常量单源在 core（HK 批 3 裁定 R73）——此处 re-export 保既有导入方 */
-export { HOOK_APPROVAL_TYPE };
+ *  与 `@tianshu/core/hooks`（approvals.ts）的同名常量是两处字面量定义——此处
+ *  不得 import 该子路径：option-store 在 uitest E2E 冒烟的 plain-node 模块图内
+ *  （uitest-ipc → uitest-locale → 本文件），值导入会让整套冒烟 ERR_MODULE_NOT_FOUND
+ *  （HK 批 3 裁定 R91）；两处相等由 tests/ai/hooks/hook-service.test.ts 钉住 */
+export const HOOK_APPROVAL_TYPE = "hookApproval";
 
 /** 保留的选项类型：通用 option:create / update / delete 一律拒写——
  *  审阅入口保持唯一（写入口自带审计与工作空间归属校验，裁定 R49） */

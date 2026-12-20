@@ -175,7 +175,7 @@ export interface HookHostDeps {
   executors: Record<HookType, HookExecutor>;
   /** hook 子进程环境（宿主：命令工具同款子进程环境 + TIANSHU_PROJECT_DIR=cwd） */
   childEnv: (cwd: string) => NodeJS.ProcessEnv;
-  /** 会话运行目录（工作空间绑定目录；未绑定为 null） */
+  /** 会话运行目录（工作空间绑定目录；未绑定为 null）——须为 hook 口径（绝对、去尾分隔符）：指纹含 cwd，宿主负责规范化 */
   cwdOfSession: (sessionId: number) => Promise<string | null>;
   messageCount: (sessionId: number) => Promise<number>;
   lastAssistantMessage: (

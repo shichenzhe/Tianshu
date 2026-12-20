@@ -1,0 +1,220 @@
+// src-react/domains/ai/uitest/components/run-viewer/run-viewer.tsx
+/**
+ * 运行查看器（DR 批2 Task 5；规格 DR31，裁定 R-13、R-15）：运行结果页右栏
+ * ——标签壳 + 四个标签：截图（screenshot-tab）/ 网络（network-tab）/ DOM
+ * 快照（dom-tab）/ 步骤详情（step-detail-tab）。
+ * - 标签是内联的 role="tablist" / role="tab" 按钮（run-view-tab-<key> +
+ *   aria-selected；仓库没有 tabs 组件，不另引依赖）；
+ * - 诊断三标签能不能看（R-15）：运行中只留「截图」+「结束后可看」的说明；
+ *   旧运行 / 验证运行没有 trace（absent）只留「截图」+「没有诊断数据」；
+ *   trace 还在读（pending）只留「截图」且不下结论——读到了再长出三个；
+ *   读取失败（error）run.traceLoadFailed 一行，四个标签照常、网络 / DOM
+ *   给空态；
+ * - 内容跟着焦点行（lib/run-viewer 的 focusRowOf：第一条失败或异常的行，
+ *   没有就是汇总行，再没有就是最后一行）——网络 / DOM 取它配对的 trace 步
+ *   （traceStepAtRow 的 occurrence 配对），步骤详情取它这一行与快照里这一步；
+ * - 选中的步换了标签不动（R-13 的推论：用户在「网络」里逐个步点过去看）；
+ *   正停在的标签这会儿出不了（如运行结束后 trace 缺档）才回落到截图。
+ * 帧流订阅与实时画面不在这里（页面用 useRunFrames + LiveFrame）。
+ */
+import { useState, type JSX } from "react";
+import { useTranslation } from "react-i18next";
+import { cn } from "@/lib/utils";
+import type { UitestTrace, UitestTraceStep } from "@tianshu/core/uitest/runner";
+import type { UitestRunStatus, UitestStepRow } from "../../api/uitest.api";
+import {
+  focusRowOf,
+  stepRowPosition,
+  type StepGroup,
+} from "../../lib/run-viewer";
+import { traceStepAtRow, type TraceLoadState } from "../TraceStepSection";
+import { DomTab } from "./dom-tab";
+import { NetworkTab, NoStepRequests } from "./network-tab";
+import { ScreenshotTab } from "./screenshot-tab";
+import { StepDetailTab } from "./step-detail-tab";
+
+export type ViewerTab = "screenshot" | "network" | "dom" | "detail";
+
+interface TabDef {
+  key: ViewerTab;
+  labelKey: string;
+}
+
+const TABS: ReadonlyArray<TabDef> = [
+  { key: "screenshot", labelKey: "uitest:viewer.tabScreenshot" },
+  { key: "network", labelKey: "uitest:viewer.tabNetwork" },
+  { key: "dom", labelKey: "uitest:viewer.tabDom" },
+  { key: "detail", labelKey: "uitest:viewer.tabDetail" },
+];
+
+/** 标签栏下面的说明行：运行中 / 没有诊断数据 / 读取失败；没有为 null */
+type ViewerNote = "pending" | "none" | "error" | null;
+
+const NOTE_KEY: Record<Exclude<ViewerNote, null>, string> = {
+  pending: "uitest:viewer.pendingDiagnostics",
+  none: "uitest:viewer.noDiagnostics",
+  error: "uitest:run.traceLoadFailed",
+};
+
+/** 诊断三标签现在能不能看（R-15）：运行中、trace 还没读到、旧运行没有
+ *  trace 时只留「截图」；读取失败时照常给四个（网络 / DOM 是空态） */
+function diagnosticsAvailable(
+  runStatus: UitestRunStatus,
+  traceState: TraceLoadState,
+): boolean {
+  return (
+    runStatus !== "running" &&
+    (traceState === "ready" || traceState === "error")
+  );
+}
+
+/** 标签栏下面的说明行选哪条：运行中 > 读取失败 > 没有诊断数据 */
+function viewerNote(
+  runStatus: UitestRunStatus,
+  traceState: TraceLoadState,
+): ViewerNote {
+  if (runStatus === "running") return "pending";
+  if (traceState === "error") return "error";
+  if (traceState === "absent") return "none";
+  return null;
+}
+
+function ViewerTabBar({
+  tabs,
+  active,
+  onSelect,
+}: {
+  tabs: ReadonlyArray<TabDef>;
+  active: ViewerTab;
+  onSelect: (tab: ViewerTab) => void;
+}) {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      role="tablist"
+      className="inline-flex items-start self-start rounded-lg border border-border/50 bg-primary-subtle/30 p-0.5 text-xs"
+    >
+      {tabs.map(({ key, labelKey }) => (
+        <button
+          key={key}
+          type="button"
+          role="tab"
+          data-testid={`run-view-tab-${key}`}
+          aria-selected={active === key}
+          className={cn(
+            "cursor-pointer rounded-md px-2.5 py-1 transition-colors",
+            active === key
+              ? "bg-primary text-primary-foreground"
+              : "text-muted-foreground hover:text-primary",
+          )}
+          onClick={() => onSelect(key)}
+        >
+          {t(labelKey)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** 当前标签的面板：内容都对着焦点行与它配对的 trace 步 */
+function ViewerPanel({
+  tab,
+  runId,
+  caseId,
+  runStatus,
+  group,
+  focusRow,
+  traceStep,
+  trace,
+}: {
+  tab: ViewerTab;
+  runId: number;
+  caseId: number;
+  runStatus: UitestRunStatus;
+  group: StepGroup;
+  focusRow: UitestStepRow;
+  traceStep: UitestTraceStep | undefined;
+  trace: UitestTrace | null;
+}) {
+  switch (tab) {
+    case "screenshot":
+      return (
+        <ScreenshotTab
+          runId={runId}
+          caseId={caseId}
+          runStatus={runStatus}
+          group={group}
+        />
+      );
+    case "network":
+      // trace 读取失败时没有 trace 可列：只给「这一步没有网络请求」
+      return trace === null ? (
+        <NoStepRequests />
+      ) : (
+        <NetworkTab traceStep={traceStep} trace={trace} />
+      );
+    case "dom":
+      return <DomTab traceStep={traceStep} />;
+    case "detail":
+      return <StepDetailTab step={group.step} row={focusRow} />;
+  }
+}
+
+export interface RunViewerProps {
+  runId: number;
+  caseId: number;
+  runStatus: UitestRunStatus;
+  /** 这次运行的全部结果行（全序，trace 配对要数 occurrence） */
+  steps: UitestStepRow[];
+  /** 查看器正在看的那一组结果行 */
+  group: StepGroup;
+  trace: UitestTrace | null;
+  traceState: TraceLoadState;
+}
+
+export function RunViewer({
+  runId,
+  caseId,
+  runStatus,
+  steps,
+  group,
+  trace,
+  traceState,
+}: RunViewerProps): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  const [picked, setPicked] = useState<ViewerTab>("screenshot");
+  const tabs = diagnosticsAvailable(runStatus, traceState)
+    ? TABS
+    : TABS.slice(0, 1);
+  // 选中的步换了标签不动；正停在的标签这会儿出不了才回落到截图
+  const active: ViewerTab = tabs.some(({ key }) => key === picked)
+    ? picked
+    : "screenshot";
+  const focusRow = focusRowOf(group);
+  const traceStep = traceStepAtRow(
+    steps,
+    stepRowPosition(steps, focusRow),
+    trace,
+  );
+  const note = viewerNote(runStatus, traceState);
+  return (
+    <div className="flex min-h-0 flex-col gap-2">
+      <ViewerTabBar tabs={tabs} active={active} onSelect={setPicked} />
+      {note !== null && (
+        <p className="text-xs text-muted-foreground">{t(NOTE_KEY[note])}</p>
+      )}
+      <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
+        <ViewerPanel
+          tab={active}
+          runId={runId}
+          caseId={caseId}
+          runStatus={runStatus}
+          group={group}
+          focusRow={focusRow}
+          traceStep={traceStep}
+          trace={trace}
+        />
+      </div>
+    </div>
+  );
+}

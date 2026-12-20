@@ -180,7 +180,8 @@
   "observe": {
     "running": "运行中",
     "waiting": "等待帧…",
-    "frameAlt": "重放实时画面"
+    "frameAlt": "重放实时画面",
+    "noFrame": "这次运行没有实时画面"
   },
   "team": {
     "selectLabel": "团队连接",
@@ -573,5 +574,27 @@
     "loopAny": "循环",
     "branch": "分支：{{left}} {{op}} {{right}}",
     "branchNoRight": "分支：{{left}} {{op}}"
+  },
+  "viewer": {
+    "tabScreenshot": "截图",
+    "tabNetwork": "网络",
+    "tabDom": "DOM 快照",
+    "tabDetail": "步骤详情",
+    "noDiagnostics": "这次运行没有诊断数据",
+    "pendingDiagnostics": "运行结束后可以查看网络请求与 DOM 快照",
+    "noScreenshot": "这一步没有截图",
+    "openStepScreenshots": "去用例配置里打开「每步截图」",
+    "modeActual": "实际",
+    "modeBaseline": "基线",
+    "modeDiff": "差异",
+    "sideBySide": "并排",
+    "noStepRequests": "这一步没有网络请求",
+    "allRequests": "本次运行的全部请求（{{count}}）",
+    "domOnlyFailed": "只有失败的步骤会保存 DOM 快照",
+    "copyJson": "复制 JSON",
+    "noStepJson": "这次运行的步骤快照里没有这一步",
+    "resultDetail": "结果原文",
+    "startedAt": "开始时间",
+    "duration": "耗时"
   }
 }

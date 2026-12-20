@@ -8,13 +8,19 @@
  * - DOM：ariaSnapshot 折叠 <pre>（core 组装侧已截 8KB——TRACE_ARIA_MAX）
  * - 旧 run / 无 trace.json（trace null）整段不渲染；trace 拉取失败给
  *   一行降级文案（不阻塞步骤行本体）
+ * 网络条目列表抽成 NetworkEntryList（DR 批2 Task 5）：选中步下方的 trace 段
+ * 与运行查看器的「网络」标签（run-viewer/network-tab）共用这一份。
  * trace 数据源与选中态在各面板（本地 UitestApi.readTrace / 远程
  * UitestRunApi.runTraceRead + React Query），本组件只做纯展示。
  */
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
-import type { UitestTrace, UitestTraceStep } from "@tianshu/core/uitest/runner";
+import type {
+  NetworkEntry,
+  UitestTrace,
+  UitestTraceStep,
+} from "@tianshu/core/uitest/runner";
 
 /** trace 拉取状态（面板侧由 useQuery 派生）：absent=trace null（旧 run
  *  无档）——整段不渲染 */
@@ -53,6 +59,68 @@ export function traceStepAtRow(
   return trace.steps.filter((step) => step.index === index)[occurrence];
 }
 
+/** 网络条目一行：方法 / 状态码 / 耗时 / 地址 */
+function NetworkEntryItem({
+  entry,
+  noStatus,
+}: {
+  entry: NetworkEntry;
+  /** 状态码缺席（请求失败）时顶上的文案 */
+  noStatus: string;
+}) {
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs">
+      <span className="shrink-0 font-medium text-muted-foreground">
+        {entry.method}
+      </span>
+      <span
+        className={`shrink-0 font-medium ${networkStatusClass(entry.status)}`}
+      >
+        {entry.status ?? noStatus}
+      </span>
+      {entry.durationMs !== undefined && (
+        <span className="shrink-0 text-muted-foreground">
+          {formatDuration(entry.durationMs)}
+        </span>
+      )}
+      <span className="min-w-0 break-all text-muted-foreground">
+        {entry.url}
+      </span>
+    </li>
+  );
+}
+
+/** 网络条目列表：一条请求一行（data-testid=trace-network-list）；空给一行
+ *  说明（data-testid=trace-network-empty） */
+export function NetworkEntryList({
+  entries,
+}: {
+  entries: readonly NetworkEntry[];
+}) {
+  const { t } = useTranslation(["uitest"]);
+  if (entries.length === 0) {
+    return (
+      <p
+        data-testid="trace-network-empty"
+        className="text-xs text-muted-foreground"
+      >
+        {t("uitest:run.traceNetworkEmpty")}
+      </p>
+    );
+  }
+  const noStatus = t("uitest:run.traceNetworkNoStatus");
+  return (
+    <ul
+      data-testid="trace-network-list"
+      className="mt-1 max-h-40 space-y-0.5 overflow-y-auto"
+    >
+      {entries.map((entry, i) => (
+        <NetworkEntryItem key={i} entry={entry} noStatus={noStatus} />
+      ))}
+    </ul>
+  );
+}
+
 /** 选中步下方 trace 段（网络/DOM 两节）：网络列表 url/method/status/
  *  durationMs；DOM=ariaSnapshot 折叠 pre（undefined 步不落键——节隐藏） */
 export function TraceStepSection({ step }: { step: UitestTraceStep }) {
@@ -66,43 +134,7 @@ export function TraceStepSection({ step }: { step: UitestTraceStep }) {
         <p className="text-xs font-medium text-foreground">
           {t("uitest:run.traceNetworkTitle", { count: step.network.length })}
         </p>
-        {step.network.length === 0 ? (
-          <p
-            data-testid="trace-network-empty"
-            className="text-xs text-muted-foreground"
-          >
-            {t("uitest:run.traceNetworkEmpty")}
-          </p>
-        ) : (
-          <ul
-            data-testid="trace-network-list"
-            className="mt-1 max-h-40 space-y-0.5 overflow-y-auto"
-          >
-            {step.network.map((entry, i) => (
-              <li
-                key={i}
-                className="flex flex-wrap items-baseline gap-x-1.5 font-mono text-xs"
-              >
-                <span className="shrink-0 font-medium text-muted-foreground">
-                  {entry.method}
-                </span>
-                <span
-                  className={`shrink-0 font-medium ${networkStatusClass(entry.status)}`}
-                >
-                  {entry.status ?? t("uitest:run.traceNetworkNoStatus")}
-                </span>
-                {entry.durationMs !== undefined && (
-                  <span className="shrink-0 text-muted-foreground">
-                    {formatDuration(entry.durationMs)}
-                  </span>
-                )}
-                <span className="min-w-0 break-all text-muted-foreground">
-                  {entry.url}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
+        <NetworkEntryList entries={step.network} />
       </div>
       {step.ariaSnapshot !== undefined && (
         <details

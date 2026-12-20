@@ -180,7 +180,8 @@
   "observe": {
     "running": "Running",
     "waiting": "Waiting for frames…",
-    "frameAlt": "Live replay view"
+    "frameAlt": "Live replay view",
+    "noFrame": "No live frames for this run"
   },
   "team": {
     "selectLabel": "Team connection",
@@ -573,5 +574,27 @@
     "loopAny": "Loop",
     "branch": "Branch: {{left}} {{op}} {{right}}",
     "branchNoRight": "Branch: {{left}} {{op}}"
+  },
+  "viewer": {
+    "tabScreenshot": "Screenshot",
+    "tabNetwork": "Network",
+    "tabDom": "DOM snapshot",
+    "tabDetail": "Step details",
+    "noDiagnostics": "This run has no diagnostics data",
+    "pendingDiagnostics": "Network requests and DOM snapshots will be available after the run finishes",
+    "noScreenshot": "No screenshot for this step",
+    "openStepScreenshots": "Turn on \"Screenshot each step\" in the case settings",
+    "modeActual": "Actual",
+    "modeBaseline": "Baseline",
+    "modeDiff": "Diff",
+    "sideBySide": "Side by side",
+    "noStepRequests": "No network requests for this step",
+    "allRequests": "All requests in this run ({{count}})",
+    "domOnlyFailed": "DOM snapshots are saved only for failed steps",
+    "copyJson": "Copy JSON",
+    "noStepJson": "The step snapshot of this run does not contain this step",
+    "resultDetail": "Result detail",
+    "startedAt": "Started at",
+    "duration": "Duration"
   }
 }

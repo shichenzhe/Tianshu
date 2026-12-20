@@ -38,7 +38,6 @@ import { Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { formatDuration } from "@/domains/ai/automation/lib/run-display";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import type { UitestStep } from "@tianshu/core/uitest/schema";
@@ -68,6 +67,9 @@ import {
   STEP_STATUS_CLASS,
 } from "../lib/run-viewer";
 import { RunStatusBadge } from "./RunStatusBadge";
+// 读图件（缩略图 + 放大 Dialog）DR 批2 Task 5 起单份在 run-viewer/run-image
+// （旧 ShotPreview 原样搬去改名 RunImage；本页与新运行结果页共用）
+import { RunImage } from "./run-viewer/run-image";
 import {
   StepTraceBlock,
   traceStepAtRow,
@@ -136,67 +138,7 @@ export interface RunDetailProps {
   caseRow: UitestCaseRow;
 }
 
-/** 读图预览（读经 screenshotRead IPC——runs 域/三期 baselines 域共用）：
- *  缩略图点击弹出放大 Dialog；读取失败占位文案 */
-function ShotPreview({
-  runId,
-  relPath,
-  label,
-  testId,
-}: {
-  runId: number;
-  relPath: string;
-  /** 缩略图 alt 与放大 Dialog 标题 */
-  label: string;
-  testId: string;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  const [open, setOpen] = useState(false);
-  const shotQuery = useQuery({
-    queryKey: ["uitest", "screenshot", runId, relPath],
-    queryFn: () => UitestApi.readScreenshot(runId, relPath),
-    retry: false,
-  });
-  if (shotQuery.isError) {
-    return (
-      <p className="mt-1 text-xs text-muted-foreground">
-        {t("uitest:run.screenshotFailed")}
-      </p>
-    );
-  }
-  if (!shotQuery.data) {
-    return (
-      <div className="mt-1 flex h-16 w-24 items-center justify-center rounded-md border border-border/50 bg-muted/40">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-      </div>
-    );
-  }
-  const src = `data:image/png;base64,${shotQuery.data}`;
-  return (
-    <>
-      <button
-        type="button"
-        data-testid={testId}
-        className="mt-1 block cursor-pointer overflow-hidden rounded-md border border-border/50 transition-colors hover:border-primary/30"
-        onClick={() => setOpen(true)}
-      >
-        <img src={src} alt={label} className="h-16 w-auto object-cover" />
-      </button>
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-3xl border border-border/50 rounded-lg shadow-lg">
-          <DialogTitle className="text-sm font-medium">{label}</DialogTitle>
-          <img
-            src={src}
-            alt={label}
-            className="max-h-[70vh] w-full rounded-md object-contain"
-          />
-        </DialogContent>
-      </Dialog>
-    </>
-  );
-}
-
-/** 失败步截图预览（ShotPreview 既有形态：失败截图标题） */
+/** 失败步截图预览（图位 run-step-shot：失败截图标题） */
 function StepScreenshot({
   runId,
   relPath,
@@ -206,7 +148,7 @@ function StepScreenshot({
 }) {
   const { t } = useTranslation(["uitest"]);
   return (
-    <ShotPreview
+    <RunImage
       runId={runId}
       relPath={relPath}
       label={t("uitest:run.screenshotTitle")}
@@ -299,7 +241,7 @@ function VisualStepBlock({
           <p className="text-xs text-muted-foreground">
             {t("uitest:run.baselineImg")}
           </p>
-          <ShotPreview
+          <RunImage
             runId={runId}
             relPath={baselineRel}
             label={t("uitest:run.baselineImg")}
@@ -311,7 +253,7 @@ function VisualStepBlock({
             <p className="text-xs text-muted-foreground">
               {t("uitest:run.actualImg")}
             </p>
-            <ShotPreview
+            <RunImage
               runId={runId}
               relPath={step.screenshotPath!}
               label={t("uitest:run.actualImg")}
@@ -324,7 +266,7 @@ function VisualStepBlock({
             <p className="text-xs text-muted-foreground">
               {t("uitest:run.diffImg")}
             </p>
-            <ShotPreview
+            <RunImage
               runId={runId}
               relPath={step.diffImageRelPath}
               label={t("uitest:run.diffImg")}

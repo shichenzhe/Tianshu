@@ -10,6 +10,7 @@ import {
   EMPTY_HOOK_DECISION,
   HOOK_CONTEXT_MAX_CHARS,
   HOOK_REASON_MAX_CHARS,
+  HOOK_SYSTEM_MESSAGE_MAX_CHARS,
   joinHookContributions,
   mergeHookResults,
   parseHookResult,
@@ -279,14 +280,28 @@ describe("parseHookResult：出口 × 输出矩阵", () => {
     expect(stopped.parsed.stopReason).toContain("truncated");
   });
 
-  it("失败结果共享常量冻结：parsed / updatedInput / EMPTY_HOOK_DECISION 不可原地改", () => {
+  it("失败结果共享常量冻结：parsed / updatedInput / EMPTY_HOOK_DECISION 深冻结不可原地改", () => {
     expect(Object.isFrozen(EMPTY_HOOK_DECISION)).toBe(true);
+    expect(Object.isFrozen(EMPTY_HOOK_DECISION.context)).toBe(true);
+    expect(Object.isFrozen(EMPTY_HOOK_DECISION.systemMessages)).toBe(true);
+    expect(Object.isFrozen(EMPTY_HOOK_DECISION.errors)).toBe(true);
     const result = run("PreToolUse", "");
     expect(Object.isFrozen(result.parsed)).toBe(true);
     expect(Object.isFrozen(result.parsed.updatedInput)).toBe(true);
     expect(() => {
       (result.parsed as { continueRun: boolean }).continueRun = false;
     }).toThrow();
+  });
+
+  it("systemMessage 截 500：toast 用户面通道，1 MB 缓冲不直达界面", () => {
+    const result = run(
+      "PreToolUse",
+      JSON.stringify({ systemMessage: "m".repeat(1000) }),
+    );
+    expect(result.parsed.systemMessage).toContain("truncated");
+    expect(result.parsed.systemMessage?.length ?? 0).toBeLessThanOrEqual(
+      HOOK_SYSTEM_MESSAGE_MAX_CHARS + 50,
+    );
   });
 
   it("未知 outcome 兜底为 error：不落入成功路径、无决议", () => {
@@ -456,6 +471,27 @@ describe("mergeHookResults", () => {
     ]);
     expect(merged.reason).toContain("truncated");
     expect(merged.reason?.length ?? 0).toBeLessThanOrEqual(
+      HOOK_REASON_MAX_CHARS + 50,
+    );
+  });
+
+  it("合并后的 stopReason 同样截回喂上限（denied 文案回喂通道）", () => {
+    const merged = mergeHookResults([
+      run(
+        "PostToolUse",
+        JSON.stringify({ continue: false, stopReason: "a".repeat(1500) }),
+        {},
+        { event: "PostToolUse" },
+      ),
+      run(
+        "PostToolUse",
+        JSON.stringify({ continue: false, stopReason: "b".repeat(1500) }),
+        {},
+        { event: "PostToolUse" },
+      ),
+    ]);
+    expect(merged.stopReason).toContain("truncated");
+    expect(merged.stopReason?.length ?? 0).toBeLessThanOrEqual(
       HOOK_REASON_MAX_CHARS + 50,
     );
   });

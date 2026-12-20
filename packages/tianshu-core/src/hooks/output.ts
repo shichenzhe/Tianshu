@@ -29,6 +29,8 @@ export const HOOK_OUTPUT_PREVIEW_CHARS = 2000;
 /** 回喂模型的文本上限（阻断理由 / 结构化 reason / stopReason，裁定 R34——
  *  与输出预览同值、语义不同：一个进运行记录，一个进上下文） */
 export const HOOK_REASON_MAX_CHARS = 2000;
+/** systemMessage 上限：toast 的用户面通道，执行器 1 MB 缓冲不直达界面 */
+export const HOOK_SYSTEM_MESSAGE_MAX_CHARS = 500;
 
 /** Stop 类事件脚本缺失的 stderr 特征（大小写不敏感，裁定 R5） */
 const MISSING_SCRIPT_RE = /no such file|can't open/i;
@@ -125,10 +127,10 @@ export interface HookDecision {
   stopReason?: string;
   updatedInput: HookUpdatedInput;
   /** additionalContext（与纯文本上下文）按作用域序 */
-  context: HookContribution[];
-  systemMessages: string[];
+  context: readonly HookContribution[];
+  systemMessages: readonly string[];
   /** 非阻断错误（出错 / 超时 / 中止 / 输出无效 / 不当决议的阻断出口） */
-  errors: HookErrorNote[];
+  errors: readonly HookErrorNote[];
 }
 
 // 失败结果共享的单例：冻结防下游原地修改全局污染（审阅 Minor-4）
@@ -146,9 +148,9 @@ const NO_FIELDS: Readonly<ParsedHookFields> = Object.freeze({
 export const EMPTY_HOOK_DECISION: Readonly<HookDecision> = Object.freeze({
   continueRun: true,
   updatedInput: NO_INPUT,
-  context: [],
-  systemMessages: [],
-  errors: [],
+  context: Object.freeze([]),
+  systemMessages: Object.freeze([]),
+  errors: Object.freeze([]),
 });
 
 type Decided = HookResult & { decision: HookDecisionKind };
@@ -500,7 +502,7 @@ function composeFields(
     systemMessage:
       meta.outputs.includes("systemMessage") &&
       typeof top.systemMessage === "string"
-        ? top.systemMessage
+        ? truncateHookText(top.systemMessage, HOOK_SYSTEM_MESSAGE_MAX_CHARS)
         : undefined,
     ...(decision ? { decision } : {}),
     ...(decision && typeof top.reason === "string"
@@ -558,7 +560,12 @@ function withStopReason(results: readonly HookResult[]): {
   stopReason?: string;
 } {
   const reasons = stopReasonsOf(results);
-  return reasons.length > 0 ? { stopReason: reasons.join("\n") } : {};
+  // 拼接后同样过回喂上限（denied 文案回喂通道，同 R34 口径）
+  return reasons.length > 0
+    ? {
+        stopReason: truncateHookText(reasons.join("\n"), HOOK_REASON_MAX_CHARS),
+      }
+    : {};
 }
 
 function stopReasonsOf(results: readonly HookResult[]): string[] {

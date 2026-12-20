@@ -1,0 +1,190 @@
+/**
+ * hook 命令执行器（HK 批，spec 2026-12-19 §5.7）：`/bin/sh -c <command>`——与
+ * bash 工具底座同形（非 win32 detached 自成进程组）；stdin 写入载荷后关闭；
+ * stdout / stderr 各 1 MB，超限杀进程、结果 error；到点 SIGKILL 进程组、结果
+ * timeout；外部中止信号触发即收割、结果 aborted（「停止」不被 hook 拖住）。
+ * 不包 OS 沙箱、不挂子进程黑名单监控——hook 是用户批准过的本机代码。
+ */
+import { spawn } from "node:child_process";
+import type { HookExecResult, HookExitOutcome } from "./output";
+import type { HookExecutionInput, HookExecutor } from "./runner";
+
+export const HOOK_SHELL = "/bin/sh";
+export const HOOK_EXEC_MAX_BUFFER = 1024 * 1024;
+const OVERFLOW_NOTE = "\n[hook output exceeded 1 MB]";
+
+interface Killable {
+  pid: number | undefined;
+  kill: (signal?: NodeJS.Signals) => boolean;
+}
+
+interface CommandExecutorDeps {
+  spawn?: typeof spawn;
+  platform?: NodeJS.Platform;
+  /** win32 下 ComSpec 的来源 */
+  env?: NodeJS.ProcessEnv;
+  /** 进程击杀（测试注入） */
+  kill?: (child: Killable) => void;
+}
+
+interface RunState {
+  timedOut: boolean;
+  aborted: boolean;
+  overflow: boolean;
+  settled: boolean;
+}
+
+/** 杀进程组（detached 自成一组，连带子进程）；组已不在则退回直接杀 */
+function killProcessGroup(child: Killable): void {
+  try {
+    if (child.pid !== undefined) {
+      process.kill(-child.pid, "SIGKILL");
+      return;
+    }
+  } catch {
+    // ESRCH：进程组已退出
+  }
+  try {
+    child.kill("SIGKILL");
+  } catch {
+    // 已退出
+  }
+}
+
+/** 带上限的输出收集：超限丢弃后续块并告知调用方 */
+function createCollector(): {
+  push: (chunk: Buffer) => boolean;
+  text: () => string;
+} {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  return {
+    push(chunk) {
+      size += chunk.length;
+      if (size > HOOK_EXEC_MAX_BUFFER) {
+        return true;
+      }
+      chunks.push(chunk);
+      return false;
+    },
+    text: () => Buffer.concat(chunks).toString("utf8"),
+  };
+}
+
+function outcomeOf(
+  code: number | null,
+  state: RunState,
+  spawnFailed: boolean,
+): HookExitOutcome {
+  if (state.aborted) {
+    return "aborted";
+  }
+  if (state.timedOut) {
+    return "timeout";
+  }
+  if (spawnFailed || state.overflow) {
+    return "error";
+  }
+  if (code === 0) {
+    return "success";
+  }
+  return code === 2 ? "blocked" : "error";
+}
+
+export function createCommandExecutor(
+  deps: CommandExecutorDeps = {},
+): HookExecutor {
+  const spawnFn = deps.spawn ?? spawn;
+  const windows = (deps.platform ?? process.platform) === "win32";
+  const kill = deps.kill ?? killProcessGroup;
+  return async (input) => {
+    if (input.signal?.aborted) {
+      return { outcome: "aborted", exitCode: null, stdout: "", stderr: "" };
+    }
+    const file = windows ? deps.env?.ComSpec || "cmd.exe" : HOOK_SHELL;
+    const args = windows
+      ? ["/d", "/s", "/c", input.def.target]
+      : ["-c", input.def.target];
+    const child = spawnFn(file, args, {
+      cwd: input.cwd,
+      env: input.env,
+      detached: !windows,
+      windowsHide: true,
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    return settleChild(child as unknown as KillableWithStreams, input, kill);
+  };
+}
+
+interface KillableWithStreams extends Killable {
+  stdin: {
+    end: (data: string) => void;
+    on: (event: "error", listener: () => void) => void;
+  } | null;
+  stdout: {
+    on: (event: "data", listener: (chunk: Buffer) => void) => void;
+  } | null;
+  stderr: {
+    on: (event: "data", listener: (chunk: Buffer) => void) => void;
+  } | null;
+  on: (event: "error" | "close", listener: (arg?: unknown) => void) => void;
+}
+
+function settleChild(
+  child: KillableWithStreams,
+  input: HookExecutionInput,
+  kill: (child: Killable) => void,
+): Promise<HookExecResult> {
+  return new Promise((resolve) => {
+    const state: RunState = {
+      timedOut: false,
+      aborted: false,
+      overflow: false,
+      settled: false,
+    };
+    const out = createCollector();
+    const err = createCollector();
+    const stop = () => kill(child);
+    const onAbort = () => {
+      state.aborted = true;
+      stop();
+    };
+    const finish = (code: number | null, spawnError?: Error) => {
+      if (state.settled) {
+        return;
+      }
+      state.settled = true;
+      clearTimeout(timer);
+      input.signal?.removeEventListener("abort", onAbort);
+      const note = state.overflow ? OVERFLOW_NOTE : "";
+      resolve({
+        outcome: outcomeOf(code, state, spawnError !== undefined),
+        exitCode: code,
+        stdout: out.text(),
+        stderr: (spawnError?.message ?? "") + err.text() + note,
+      });
+    };
+    const timer = setTimeout(() => {
+      state.timedOut = true;
+      stop();
+    }, input.def.timeoutMs);
+    input.signal?.addEventListener("abort", onAbort, { once: true });
+    const collect =
+      (target: ReturnType<typeof createCollector>) => (chunk: Buffer) => {
+        if (state.settled) {
+          return;
+        }
+        if (target.push(chunk)) {
+          state.overflow = true;
+          stop();
+        }
+      };
+    child.stdout?.on("data", collect(out));
+    child.stderr?.on("data", collect(err));
+    // 子进程不读 stdin 即退出：EPIPE 不当错误
+    child.stdin?.on("error", () => {});
+    child.stdin?.end(input.payload);
+    child.on("error", (error) => finish(null, error as Error));
+    child.on("close", (code) => finish(typeof code === "number" ? code : null));
+  });
+}

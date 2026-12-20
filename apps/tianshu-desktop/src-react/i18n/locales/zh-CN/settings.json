@@ -456,7 +456,7 @@
     },
     "pendingToast": "检测到 {{count}} 个待审阅的 Hook",
     "goReview": "去审阅",
-    "remoteUnsupported": "该主机版本不支持 Hook 审阅",
+    "remoteUnsupported": "该主机不提供 Hook 审阅",
     "remoteOwnerOnly": "Hook 审阅仅限 owner：当前成员账号无权查看",
     "errors": {
       "invalidJson": "不是合法的 JSON：{{detail}}",

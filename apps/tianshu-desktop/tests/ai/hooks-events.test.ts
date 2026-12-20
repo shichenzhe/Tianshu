@@ -181,7 +181,7 @@ describe("initHookEvents 远程帧（HK 批 3，裁定 R81）", () => {
 });
 
 describe("hook 事件接线守护（Mi-8b，读源码断言非注释行）", () => {
-  it("main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住", () => {
+  it("main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住，远程主机拦截桥另弹同款文案", () => {
     const main = nonCommentLines("../../src-react/main.tsx");
     expect(main).toMatch(/initHookEvents\(\);/);
     const send = nonCommentLines(

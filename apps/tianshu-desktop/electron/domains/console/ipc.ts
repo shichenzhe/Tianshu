@@ -10,11 +10,12 @@
 // 事件桥（Transport onEvent → 渲染层）：
 // - message.chunk → `server:chunk:<connId>:<sessionId>`（chunk 载荷）
 // - session.updated / session.error / server.connected / graph.run.updated /
-//   hooks.notice / automation.changed → `server:event:<connId>` 合并通道（载荷
+//   automation.changed → `server:event:<connId>` 合并通道（载荷
 //   {type, payload}——单一订阅口消费全部非 chunk 事件，T17/T18/T8 无需双通道；
-//   graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员；
-//   hooks.notice 为无头端 hook 门面提示（HK 批 3 R81——本地 hooks:pending /
-//   hooks:systemMessage 的远程对应））
+//   graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员）
+// - hooks.notice → 同一合并通道但只发主窗（HK 批 3 R81；批 2 R65 的远程
+//   同构——无头端 hook 门面提示是本地 hooks:pending / hooks:systemMessage 的
+//   远程对应，设置 Hook 页与「去审阅」只挂主窗，文件窗收到即重复弹）
 // - server.connected 同时在注册表就地消化为连接态（下发渲染层是 spec §13
 //   项 2 重连全量刷新信号：订阅方 refetch 会话列表/连接态，消卡流式态）
 // - tool.request（TB-T2，spec §4.3）→ bridge-executor（隐藏桥窗执行 + write
@@ -26,6 +27,7 @@ import { BrowserWindow, ipcMain } from "electron";
 import fs from "node:fs";
 import path from "node:path";
 import { ENDPOINTS, type UitestRunFinishedPayload } from "@tianshu/protocol";
+import { sendToMainWindow } from "../../commons/main-window";
 import {
   localServerStatus,
   serverConnections,
@@ -149,6 +151,13 @@ export function registerServerIpc(
     if (event.type === "server.connected") {
       invalidateSelfMemberId(connId);
     }
+    // HK 批 3（裁定 R81；批 2 R65 的远程同构）：无头端 hook 门面提示（待审阅
+    // 计数 / hook 的 systemMessage）只发主窗——设置 Hook 页与「去审阅」只在
+    // 主窗，并入下面的全窗口广播会让文件窗重复弹 toast、按钮无处可去
+    if (event.type === "hooks.notice") {
+      sendToMainWindow(`server:event:${connId}`, event);
+      return;
+    }
     if (
       event.type === "session.updated" ||
       event.type === "session.error" ||
@@ -161,10 +170,7 @@ export function registerServerIpc(
       // 批③（2026-11-01）：空间/项目变更列表级刷新信号——远程主机态侧栏
       // 分组树失效消费（HostSwitcher onRemoteEvent 分支）
       event.type === "workspace.changed" ||
-      event.type === "project.changed" ||
-      // HK 批 3（裁定 R81）：无头端 hook 门面提示（待审阅计数 / hook 的
-      // systemMessage）——渲染层 Hook 事件监听按激活主机消费
-      event.type === "hooks.notice"
+      event.type === "project.changed"
     ) {
       broadcast(`server:event:${connId}`, event);
     }

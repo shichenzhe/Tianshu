@@ -7,7 +7,8 @@
  * 的监听收不到事件）。载荷 typeof 复核——主进程未验型的值不透传给 toast。
  * 远程主机（HK 批 3，裁定 R81）：无头端提示经 server:event:<connId> 合并
  * 通道的 hooks.notice 帧到达——订阅绑定当前激活主机的 connId，主机切换经
- * zustand subscribe 感知（旧订阅退订），非激活主机的帧不进本监听。
+ * zustand subscribe 感知（旧订阅退订），非激活主机的帧不进本监听；主进程
+ * 对该帧同样只发主窗（批 2 R65 的远程同构），文件窗的监听收不到。
  */
 import { toast } from "sonner";
 

@@ -123,6 +123,9 @@ const view: HooksListView = {
 describe("HooksGroup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // 清掉上一例排队的一次性拒绝（mockRejectedValueOnce 不随 clearAllMocks
+    // 出队——会泄漏进下一例的前几次调用）
+    hooksApi.list.mockReset();
     hostState.kind = "local";
     hostState.hooksCap = true;
     hooksApi.list.mockResolvedValue(view);
@@ -182,13 +185,19 @@ describe("HooksGroup", () => {
 
   it("远程主机成员账号（403）：整页提示仅 owner 可审阅，不弹错误 toast", async () => {
     hostState.kind = "remote";
-    hooksApi.list.mockRejectedValueOnce(
+    // 真服务端每次都 403——首载与选中工作空间后的重载都落在 owner-only 提示
+    // 上；用 once 队列时第二次加载会成功、组件翻回列表页，钉不住终态
+    hooksApi.list.mockRejectedValue(
       Object.assign(new Error("Forbidden resource"), { code: "4030" }),
     );
     render(<HooksGroup />);
     expect(
       await screen.findByText("settings:hooks.remoteOwnerOnly"),
     ).toBeTruthy();
+    // 终态：工作空间清单回来后的第二次加载仍是 403（提示在、列表不在）
+    await waitFor(() => expect(hooksApi.list).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("settings:hooks.remoteOwnerOnly")).toBeTruthy();
+    expect(screen.queryByText("settings:hooks.status.pending")).toBeNull();
     expect(toastMock.error).not.toHaveBeenCalled();
   });
 

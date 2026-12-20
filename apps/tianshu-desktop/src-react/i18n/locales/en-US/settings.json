@@ -456,7 +456,7 @@
     },
     "pendingToast": "{{count}} hook(s) need your review",
     "goReview": "Review",
-    "remoteUnsupported": "This host version does not support hook review",
+    "remoteUnsupported": "This host does not provide hook review",
     "remoteOwnerOnly": "Hook review is owner-only: the current member account cannot view it",
     "errors": {
       "invalidJson": "Not valid JSON: {{detail}}",

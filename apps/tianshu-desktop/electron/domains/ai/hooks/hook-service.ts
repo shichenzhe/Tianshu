@@ -12,8 +12,9 @@
  * setHookService(new HookService({ auditSink }))。
  * 公开面保持上收前的全部导出名（类型自 core re-export）——既有导入方零改动。
  */
-import { app, BrowserWindow, shell } from "electron";
+import { app, shell } from "electron";
 import Log from "../../../commons/Log";
+import { sendToMainWindow } from "../../../commons/main-window";
 import { appDataHome, userSettingsPath } from "../../../commons/paths";
 import prisma from "../../../commons/prisma-client";
 import {
@@ -41,6 +42,10 @@ import {
 import type { SecurityEvent } from "../../../../src-react/domains/security/model/types";
 import { createHookConfigLoader } from "./hook-config-loader";
 import { createHookExecutors, hookChildEnv } from "./hook-executors";
+
+// hook 事件的主窗定向发送（裁定 R65）——单源在 commons（HK 批 3 修复轮 1，
+// 控制端事件桥的远程 hooks.notice 帧同款），此处 re-export 保既有导入方
+export { sendToMainWindow };
 
 export {
   HookHost,
@@ -142,17 +147,6 @@ async function sessionWorkingDirectory(
 /** hook 口径的工作目录：库内绑定目录经与工具面同款的规范化 */
 function hookCwdOf(directoryPath: string | null): string | null {
   return directoryPath ? normalizeWorkspacePath(directoryPath) : null;
-}
-
-/** 主窗定向发送：设置 Hook 页只挂在主窗（文件窗无侧边栏与设置弹窗），hook
- *  事件只发主窗——主窗 = getAllWindows 首个（主窗先建不变式，与被控面 ui:*
- *  的 findMainWindow 同款取法）；主窗缺失 / 已销毁为降级态，不抛（待审阅
- *  状态仍可在 Hook 页看到）。导出仅为可测 */
-export function sendToMainWindow(channel: string, payload: unknown): void {
-  const win = BrowserWindow.getAllWindows()[0];
-  if (win && !win.isDestroyed()) {
-    win.webContents.send(channel, payload);
-  }
 }
 
 export class HookService extends HookHost {

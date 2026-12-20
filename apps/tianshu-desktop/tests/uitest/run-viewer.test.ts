@@ -147,7 +147,10 @@ describe("groupRunSteps（DR 批2 Task 4，DR30；Review Focus 1）", () => {
     expect(group.reason).toBe("文本不包含「退出」");
   });
 
-  it("嵌套块：里层块的汇总行与子行都归在最外层的序号下，里层的汇总行不被当成父行的", () => {
+  it("嵌套块：里层块的汇总行与子行都归在最外层的序号下，里层的汇总行不被当成父行的；父行耗时不重复计里层块", () => {
+    // 外层循环（序号 2）里有一个通过的内层循环、其后一步异常——外层失败、没有汇总行。
+    // 执行核（runner.ts runBlockSteps → runLoop）先落内层的子行、再落内层汇总行
+    // （耗时以块首起算，已覆盖它自己的子行），都带着外层的序号
     const rows = [
       row(2, { stepKind: "act", action: "fill", durationMs: 4 }), // 里层循环第 1 轮
       row(2, {
@@ -166,8 +169,117 @@ describe("groupRunSteps（DR 批2 Task 4，DR30；Review Focus 1）", () => {
     const [group] = groupRunSteps(rows, [actStep, actStep, loopStep]);
     expect(group.summary).toBeNull();
     expect(group.status).toBe("error");
-    expect(group.durationMs).toBe(14);
+    // 叶子行 4 + 6；里层汇总行（4，已覆盖它前面那片叶子）不再加——否则多算一个里层块的时长
+    expect(group.durationMs).toBe(10);
     expect(group.reason).toBe("节点已分离");
+  });
+
+  it("多层嵌套每片叶子只计一次：外层失败时，已通过的内层块的汇总行跳过、它们的子行各计一次；全部通过时仍取外层汇总行", () => {
+    // 夹具照执行核的落表顺序造（runBlockSteps：子步逐个落表，嵌套块递归——
+    // 先落它自己的子行、再落它的汇总行；外层块失败就不落外层汇总行）。
+    // 外层分支（序号 3，失败）：act A → 内层循环 count 2（体：act B、act C）→
+    // 内层分支（then：act D）→ act E 失败
+    const act = (action: string, durationMs: number) =>
+      row(3, { stepKind: "act", action, durationMs });
+    const rows = [
+      act("fill", 4),
+      act("click", 1), // 内层循环第 1 轮
+      act("check", 1),
+      act("click", 1), // 内层循环第 2 轮
+      act("check", 1),
+      row(3, {
+        stepKind: "loop",
+        status: "passed",
+        detail: "共 2 轮",
+        durationMs: 9,
+      }), // 内层循环汇总（覆盖上面四片叶子）
+      act("press", 3),
+      row(3, {
+        stepKind: "branch",
+        status: "passed",
+        detail: "命中 then 分支",
+        durationMs: 5,
+      }), // 内层分支汇总（覆盖 act D）
+      row(3, {
+        stepKind: "act",
+        action: "click",
+        status: "failed",
+        detail: "[branch:eq] 元素未找到",
+        durationMs: 6,
+      }),
+    ];
+    const [group] = groupRunSteps(rows, [
+      actStep,
+      actStep,
+      actStep,
+      branchStep,
+    ]);
+    expect(group.summary).toBeNull();
+    expect(group.status).toBe("failed");
+    // 叶子：4 + 1 + 1 + 1 + 1 + 3 + 6；两条内层汇总行（9、5）不计——整组直接求和会得 31
+    expect(group.durationMs).toBe(17);
+    expect(group.reason).toBe("[branch:eq] 元素未找到");
+
+    // 三层嵌套（外层分支 → 内层循环 → 再内层分支）超出 schema 的深度上限
+    // （schemaDepth：块体算一层、最深 2），真实数据里不会有——这里只钉「跳过
+    // 内层汇总行」的规则与层数无关：两层的汇总都跳过，叶子各计一次
+    const deep = [
+      act("click", 3), // 再内层分支的 then
+      row(3, {
+        stepKind: "branch",
+        status: "passed",
+        detail: "命中 then 分支",
+        durationMs: 5,
+      }),
+      act("fill", 2), // 内层循环里、再内层分支之后的叶子
+      row(3, {
+        stepKind: "loop",
+        status: "passed",
+        detail: "共 1 轮",
+        durationMs: 12,
+      }),
+      row(3, {
+        stepKind: "act",
+        action: "click",
+        status: "error",
+        detail: "节点已分离",
+        durationMs: 6,
+      }),
+    ];
+    const [deepGroup] = groupRunSteps(deep, [
+      actStep,
+      actStep,
+      actStep,
+      branchStep,
+    ]);
+    expect(deepGroup.status).toBe("error");
+    // 叶子：3 + 2 + 6；汇总 5、12 不计
+    expect(deepGroup.durationMs).toBe(11);
+
+    // 外层整组通过：末尾是外层汇总行，父行直接取它的耗时（不求和、不看内层）
+    const passed = [
+      act("click", 1),
+      row(3, {
+        stepKind: "loop",
+        status: "passed",
+        detail: "共 1 轮",
+        durationMs: 7,
+      }),
+      row(3, {
+        stepKind: "branch",
+        status: "passed",
+        detail: "命中 then 分支",
+        durationMs: 20,
+      }),
+    ];
+    const [passedGroup] = groupRunSteps(passed, [
+      actStep,
+      actStep,
+      actStep,
+      branchStep,
+    ]);
+    expect(passedGroup.summary).toBe(passed[2]);
+    expect(passedGroup.durationMs).toBe(20);
   });
 
   it("快照越界或为空：step 为 undefined；是不是块退回看最后一行的 stepKind", () => {

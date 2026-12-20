@@ -7,11 +7,17 @@
  *   结果行就都归在它下面（EN3 平铺落表——块内子步与父步同 stepIndex）。
  *   「汇总行」= 组内最后一行、且是块类型（loop / branch）、且通过：有汇总行
  *   时父行取它的状态与耗时；没有汇总行说明块失败了，父行取子行里最坏的
- *   （异常 > 失败 > 跳过 > 通过），耗时是子行之和。嵌套块里内层汇总行不在
- *   末尾时自然不会被当成父行的。
+ *   （异常 > 失败 > 跳过 > 通过），耗时是组内叶子行之和。嵌套块里内层汇总行
+ *   不在末尾时自然不会被当成父行的。
+ * - 父行耗时不重复计：没有汇总行时组内求和，但跳过「块类型且通过」的行——
+ *   那是嵌套在里面、已经通过的内层块的汇总行（执行核在外层组的中途落表，
+ *   耗时以它自己的块首起算、已覆盖它自己的子行）；把它和它的子行一起加会
+ *   多算一个内层块的时长。规则与嵌套层数无关：每片叶子只计一次。
  * - 筛选 / 计数 / 默认选中只看父行状态——子行不单独参与（R-11）。
  * - 视觉步判定、diff 率解析、步骤状态色点 / 文字色四件从 components/
- *   RunDetail.tsx 原样搬出（旧文件改从这里引；四个定义全程只有一份）。
+ *   RunDetail.tsx 原样搬出（旧详情页改从这里引，与新运行结果页共用这一份；
+ *   components/StepTimeline.tsx 另有一份同名的 STEP_STATUS_CLASS，不在本次
+ *   收编范围）。
  * 零 React 依赖；一律不改入参（需要变序的返回新数组）。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
@@ -31,7 +37,7 @@ export interface StepGroup {
   rows: UitestStepRow[];
   /** 汇总行的；没有汇总行取 rows 里最坏的 */
   status: UitestStepStatus;
-  /** 汇总行的；否则 rows 求和 */
+  /** 汇总行的；否则组内叶子行之和（跳过已通过的内层块汇总行，见 sumLeafDuration） */
   durationMs: number;
   /** 失败 / 异常时第一条失败或异常行的 detail */
   reason: string | null;
@@ -96,8 +102,23 @@ function worstStatus(rows: readonly UitestStepRow[]): UitestStepStatus {
   return worst;
 }
 
+/** 已通过的内层块的汇总行（块类型且通过）：没有外层汇总行的组里，这样的行
+ *  都是嵌套在里面且已通过的内层块留下的——外层块自己的汇总行只在整组通过
+ *  时出现在末尾，那时父行直接取它、不走求和 */
+const isPassedBlockRow = (row: UitestStepRow): boolean =>
+  row.status === "passed" && BLOCK_KINDS.has(row.stepKind);
+
+/** 没有汇总行时父行的耗时：组内叶子行之和——内层块的汇总行跳过（它的耗时
+ *  已覆盖它自己的子行），它的子行各计一次；每片叶子只计一次 */
+function sumLeafDuration(rows: readonly UitestStepRow[]): number {
+  return rows.reduce(
+    (sum, row) => (isPassedBlockRow(row) ? sum : sum + (row.durationMs ?? 0)),
+    0,
+  );
+}
+
 /** 同一序号的结果行 → 一组：父行状态 / 耗时取汇总行的，没有汇总行取最坏 /
- *  求和；原因只在失败或异常时给 */
+ *  叶子求和；原因只在失败或异常时给 */
 function toGroup(
   index: number,
   step: UitestStep | undefined,
@@ -114,9 +135,7 @@ function toGroup(
     summary,
     rows,
     status,
-    durationMs:
-      summary?.durationMs ??
-      rows.reduce((sum, row) => sum + (row.durationMs ?? 0), 0),
+    durationMs: summary?.durationMs ?? sumLeafDuration(rows),
     reason: isProblemStatus(status) ? (problem?.detail ?? null) : null,
   };
 }

@@ -59,7 +59,8 @@ import {
 } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
 // 步骤状态色点 / 文字色、视觉步判定、diff 率解析（DR 批2 Task 4 从本文件
-// 搬到 lib/run-viewer，新旧运行页共用一份）
+// 搬到 lib/run-viewer，本文件与新的运行结果页共用这一份；StepTimeline 另有
+// 一份同名的 STEP_STATUS_CLASS，不在那次收编范围）
 import {
   isVisualStepRow,
   parseDiffRatio,

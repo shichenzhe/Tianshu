@@ -209,6 +209,27 @@ vi.mock("../../electron/domains/ai/uitest/binary-resolver", () => ({
   resolveChromiumBinary: resolveChromiumBinaryMock,
 }));
 
+/** @tianshu/core runTestSteps 替身钩（DR 批2 终审修复 F-M1）：缺省原样透传
+ *  （runner 全真，既有用例零影响）；个别用例经 next 塞一次返回值——要钉
+ *  「finishRun 的 durationMs 不含块汇总行」得让 outcomes 带一条汇总行，
+ *  真跑 runner 对 fake page 的各步行耗时都是 0、没有判别力（uitest-tools.test
+ *  的 runnerCalls.options 同款包装）。用例之间在 beforeEach 清掉没消费的 */
+const runnerOverride = vi.hoisted(() => ({
+  next: null as null | (() => Promise<unknown>),
+}));
+vi.mock("@tianshu/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@tianshu/core")>();
+  return {
+    ...actual,
+    runTestSteps: (...args: Parameters<typeof actual.runTestSteps>) => {
+      const once = runnerOverride.next;
+      if (once === null) return actual.runTestSteps(...args);
+      runnerOverride.next = null;
+      return once() as ReturnType<typeof actual.runTestSteps>;
+    },
+  };
+});
+
 /** 录制宿主装配 deps 形状（RecorderHostDeps 的测试侧投影——参数宽化，
  *  直调驱动回调→广播接线断言） */
 interface RecorderDepsShape {
@@ -371,6 +392,7 @@ function makeCaseRow(overrides: Record<string, unknown> = {}) {
 beforeEach(() => {
   vi.clearAllMocks();
   browserWindowMock.getAllWindows.mockReturnValue([]);
+  runnerOverride.next = null;
   registerUitestIpc();
 });
 
@@ -914,6 +936,34 @@ describe("uitest:runCase 重放（openEphemeral 无会话场景）", () => {
     );
     // 验证 context 必收口
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("finishRun 的 durationMs 不含块汇总行（终审修复 F-M1）：子行 10 + 20、汇总 30 → 30（不是 60）", async () => {
+    stubHappyPath();
+    // 带块的 outcomes（runner 平铺口径：子行与汇总行的 index 都是父步的）：
+    // 两轮 goto 各一行 + 一条「共 2 轮」的 loop 汇总行（durationMs 已覆盖子行）
+    runnerOverride.next = async () => ({
+      status: "passed",
+      outcomes: [
+        { index: 0, kind: "goto", status: "passed", durationMs: 10 },
+        { index: 0, kind: "goto", status: "passed", durationMs: 20 },
+        {
+          index: 0,
+          kind: "loop",
+          status: "passed",
+          durationMs: 30,
+          detail: "共 2 轮",
+        },
+      ],
+    });
+    await handler("uitest:runCase")(undefined, UID, 5);
+    // 步骤结果行三行照落（步骤计数的口径不动）；耗时只数子行
+    expect(prismaStub.testStepResult.create).toHaveBeenCalledTimes(3);
+    expect(prismaStub.testRun.update).toHaveBeenCalledWith({
+      where: { id: 9 },
+      data: expect.objectContaining({ status: "passed", durationMs: 30 }),
+      select: { caseId: true },
+    });
   });
 
   it("用例不存在/非本人 → 拒绝且不建 run", async () => {

@@ -164,6 +164,7 @@ import { sealSecret } from "../../security/secret-field";
 import type { ToolContext, ToolDefinition } from "../agent/file-tools";
 import { fail } from "../agent/file-tools";
 import { describeCause } from "./ipc-args";
+import { runDurationMs } from "./run-duration";
 import { CONTEXT_VIEWPORT, type UitestHost } from "./uitest-browser";
 import { annotateSnapshotFrames } from "./uitest-frame";
 import type UitestRepo from "./uitest.repo";
@@ -2008,10 +2009,9 @@ export function makeUitestTools(deps: UitestToolsDeps): ToolDefinition[] {
           passedSteps,
           failedSteps,
           totalSteps: steps.length,
-          durationMs: results.outcomes.reduce(
-            (sum, o) => sum + o.durationMs,
-            0,
-          ),
+          // 运行耗时不含块汇总行（终审修复 F-M1，见 run-duration；
+          // replayCase 同一处口径）
+          durationMs: runDurationMs(results.outcomes),
           ...(results.error !== undefined ? { error: results.error } : {}),
           // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
           failureCategory: failureCategoryOf(

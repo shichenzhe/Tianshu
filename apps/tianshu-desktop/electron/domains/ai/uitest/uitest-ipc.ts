@@ -115,6 +115,7 @@ import UitestRepo from "./uitest.repo";
 import { CONTEXT_VIEWPORT, UitestHost } from "./uitest-browser";
 import { sanitizeSpecSaveName } from "./spec-save";
 import { readUploadFiles } from "./upload-pick";
+import { runDurationMs } from "./run-duration";
 import {
   failureCategoryOf,
   makeUitestTools,
@@ -873,10 +874,10 @@ export async function replayCase(
           passedSteps,
           failedSteps,
           totalSteps: steps.length,
-          durationMs: results.outcomes.reduce(
-            (sum, o) => sum + o.durationMs,
-            0,
-          ),
+          // 运行耗时不含块汇总行（终审修复 F-M1，见 run-duration）：通过的
+          // loop / branch 各有一条已覆盖子行耗时的汇总行，全加会把块时长
+          // 多算一遍——步骤计数三个字段的口径不动
+          durationMs: runDurationMs(results.outcomes),
           ...(results.error !== undefined ? { error: results.error } : {}),
           // DR60：失败归类由调用方算好传入（通过的运行 undefined——不落键）
           failureCategory: failureCategoryOf(

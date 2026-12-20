@@ -118,6 +118,12 @@ vi.mock("../../electron/domains/security/secret-field", () => secretFieldMock);
 const runnerCalls = vi.hoisted(() => ({
   options: [] as Array<Record<string, unknown>>,
 }));
+/** 一次性替身钩（DR 批2 终审修复 F-M1）：next 非空时下一次 runTestSteps 不
+ *  跑真 runner、直接回它的返回值——钉「finishRun 的 durationMs 不含块汇总
+ *  行」要 outcomes 带汇总行，真跑 runner 对 fake page 的各步行耗时都是 0 */
+const runnerOverride = vi.hoisted(() => ({
+  next: null as null | (() => Promise<unknown>),
+}));
 vi.mock("@tianshu/core", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@tianshu/core")>();
   return {
@@ -128,6 +134,11 @@ vi.mock("@tianshu/core", async (importOriginal) => {
       options: Record<string, unknown>,
     ) => {
       runnerCalls.options.push(options);
+      const once = runnerOverride.next;
+      if (once !== null) {
+        runnerOverride.next = null;
+        return once() as ReturnType<typeof actual.runTestSteps>;
+      }
       return actual.runTestSteps(
         driver as never,
         steps as never,
@@ -2080,6 +2091,37 @@ describe("uitest_save_case", () => {
     );
     expect(ephemeralCloses).toHaveLength(1);
     expect(ephemeralCloses[0]).toHaveBeenCalledTimes(1);
+  });
+
+  it("验证重放的 finishRun：durationMs 不含块汇总行（终审修复 F-M1）——子行 10 + 20、汇总 30 → 30（不是 60）", async () => {
+    const harness = makeHarness();
+    await runTypicalSession(harness);
+    // 带块的 outcomes（runner 平铺口径：子行与汇总行的 index 都是父步的）：
+    // 两轮 goto 各一行 + 一条「共 2 轮」的 loop 汇总行（durationMs 已覆盖子行）
+    runnerOverride.next = async () => ({
+      status: "passed",
+      outcomes: [
+        { index: 0, kind: "goto", status: "passed", durationMs: 10 },
+        { index: 0, kind: "goto", status: "passed", durationMs: 20 },
+        {
+          index: 0,
+          kind: "loop",
+          status: "passed",
+          durationMs: 30,
+          detail: "共 2 轮",
+        },
+      ],
+    });
+    const out = await harness.byName("uitest_save_case").execute(CTX, {
+      name: "登录冒烟",
+    });
+    expect(isToolError(out)).toBe(false);
+    // 步骤结果行三行照落（步骤计数的口径不动）；耗时只数子行
+    expect(harness.repo.recordStepResult).toHaveBeenCalledTimes(3);
+    expect(harness.repo.finishRun).toHaveBeenCalledWith(
+      77,
+      expect.objectContaining({ status: "passed", durationMs: 30 }),
+    );
   });
 
   it("验证失败：通过率/首失败 detail 回喂；失败步强制截图；run 收口 failed", async () => {

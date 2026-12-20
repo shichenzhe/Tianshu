@@ -1,8 +1,8 @@
 // src-react/domains/ai/uitest/components/TraceStepSection.tsx
 /**
- * run 终态 trace 步渲染段（工程版批 5 EN13，Task 4）：本地 RunDetail 与
- * 团队 TeamRunPanel 两消费面同构共用（DRY 单份）——选中步下方展
- * 「网络/DOM」段：
+ * run 终态 trace 步渲染段（工程版批 5 EN13，Task 4）：团队 TeamRunPanel 选中步
+ * 下方展「网络/DOM」段（本地那一侧的消费面原是旧详情页的 RunDetail，已随旧页
+ * 退役——运行结果页的查看器只复用下面的 NetworkEntryList 与 traceStepAtRow）：
  * - 网络：该步归属 NetworkEntry 列表（method/status/durationMs/url）；
  *   status 着色照步骤状态色点先例（2xx 绿 / ≥400 红 / 其余灰）
  * - DOM：ariaSnapshot 折叠 <pre>（core 组装侧已截 8KB——TRACE_ARIA_MAX）
@@ -26,8 +26,8 @@ import type {
  *  无档）——整段不渲染 */
 export type TraceLoadState = "pending" | "error" | "ready" | "absent";
 
-/** 网络状态码着色（无 HTTP 着色现款——照 StepResultRow 步骤状态色点
- *  先例映射：成功绿 / 客户端与服务端错误红 / 无响应与其余灰） */
+/** 网络状态码着色（无 HTTP 着色现款——照步骤状态色点先例（lib/run-viewer 的
+ *  STEP_DOT_CLASS）映射：成功绿 / 客户端与服务端错误红 / 无响应与其余灰） */
 function networkStatusClass(status: number | undefined): string {
   if (status === undefined) return "text-muted-foreground";
   if (status >= 200 && status < 300) {

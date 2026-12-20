@@ -17,7 +17,7 @@
  *   步骤统计）+ 按中心用例筛选（缺省全员 run 面）+ 行点击展开 runGet
  *   详情（步骤行 + 截图/diff 内嵌图——runArtifact 流读图拼 data URL，
  *   library readImage 消费先例同款；步骤行点击选中看「网络/DOM」trace
- *   段——工程版批 5 EN13 runTraceRead，与本地 RunDetail 同构）
+ *   段——工程版批 5 EN13 runTraceRead，与本地运行结果页的查看器同构）
  * - 用例列表行「运行」按钮（caseRun 受理）在父面 CentralCaseRow
  * - 关注铃铛（四期五线 T3，spec 2026-11-30 §3）：调度行 schedule 粒度
  *   铃铛（following/onToggleFollow 父面下传——乐观态与用例行铃铛共用）；
@@ -497,8 +497,8 @@ function RunArtifactImage({
 
 /** run 详情（runGet 聚合展开）：头部（状态/触发来源/步骤统计/耗时/错误
  *  原文）+ 步骤行（标题/状态/耗时 + 截图与 diff 内嵌图；EN13 点击选中
- *  → 选中步下方展「网络/DOM」trace 段——runTraceRead，与本地 RunDetail
- *  同构，渲染单份在 TraceStepSection） */
+ *  → 选中步下方展「网络/DOM」trace 段——runTraceRead，与本地运行结果页
+ *  查看器的「网络 / DOM」标签同一份渲染（TraceStepSection）） */
 function TeamRunDetailSection({
   connId,
   runId,
@@ -518,7 +518,7 @@ function TeamRunDetailSection({
   });
   // run 终态 trace（EN13）：详情成功拉到后才拉（runId 必已知——未知 id
   // 404 语义已在 runGet 直出，此处理论不触）；旧 run {trace:null} 段隐藏。
-  // running 门（fix r1，照本地 RunDetail 同构）：运行中不拉不缓存——
+  // running 门（fix r1，照本地运行结果页 RunView 的 useRunTrace 同构）：运行中不拉不缓存——
   // runFinished 事件失效详情（下方订阅）→ status 翻终态 → 门放行重拉
   const traceQuery = useQuery({
     queryKey: ["uitest", "teamRunTrace", connId, runId],
@@ -632,8 +632,8 @@ function TeamRunDetailSection({
               )}
             </p>
             {/* errorText 对每一步都是 outcome.detail（server 侧映射）——通过步
-                挂着「出现对话框并已取消」这类提示时也非空。取色照 RunDetail
-                按状态：failed / error 红字，其余弱化色 */}
+                挂着「出现对话框并已取消」这类提示时也非空。取色照本地运行结果页
+                的步骤清单按状态：failed / error 红字，其余弱化色 */}
             {step.errorText !== null && (
               <p
                 className={`mt-0.5 text-xs ${

@@ -109,7 +109,7 @@ function emit(channel: string, payload: unknown) {
   }
 }
 
-// —— 夹具（run-detail.test.tsx 原样搬） ——
+// —— 夹具（run-detail.test.tsx 原样搬；errorDetail() 来自 credential-panel.test） ——
 
 const STEPS_JSON = JSON.stringify([
   { kind: "goto", url: "/login" },

@@ -119,8 +119,7 @@
     "stepsReadOnly": "——已转为只读",
     "runsTitle": "运行历史（{{count}}）",
     "runsEmpty": "暂无运行记录，点「重放」跑一次",
-    "runsLoadFailed": "运行历史加载失败：{{message}}",
-    "runLoadFailed": "运行详情加载失败：{{message}}"
+    "runsLoadFailed": "运行历史加载失败：{{message}}"
   },
   "step": {
     "kindGoto": "打开",

@@ -221,7 +221,8 @@ export interface UitestStepRow {
   id: number;
   runId: number;
   stepIndex: number;
-  /** goto | act | extract | expect | wait | screenshot */
+  /** goto | act | extract | expect | wait | screenshot | loop | branch（块类型
+   *  的行是循环 / 分支的汇总行——判据单份在 lib/run-viewer 的 isBlockStepKind） */
   stepKind: string;
   /** act 动作（枚举单份 `ACT_ACTIONS`） */
   action: string | null;

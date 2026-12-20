@@ -119,8 +119,7 @@
     "stepsReadOnly": " — set to read-only",
     "runsTitle": "Run history ({{count}})",
     "runsEmpty": "No runs yet. Hit Replay to run once",
-    "runsLoadFailed": "Failed to load runs: {{message}}",
-    "runLoadFailed": "Failed to load run detail: {{message}}"
+    "runsLoadFailed": "Failed to load runs: {{message}}"
   },
   "step": {
     "kindGoto": "Open",
@@ -530,7 +529,7 @@
     "actClick": "Click \"{{target}}\"",
     "actDblclick": "Double-click \"{{target}}\"",
     "actRightclick": "Right-click \"{{target}}\"",
-    "actHover": "Hover \"{{target}}\"",
+    "actHover": "Hover over \"{{target}}\"",
     "actScroll": "Scroll \"{{target}}\"",
     "actCheck": "Check \"{{target}}\"",
     "actUncheck": "Uncheck \"{{target}}\"",
@@ -559,7 +558,7 @@
     "expectChecked": "checked",
     "expectScreenshot": "matches the baseline screenshot",
     "expectDialog": "dialog message contains \"{{text}}\"",
-    "expectDownload": "triggers a download \"{{name}}\"",
+    "expectDownload": "triggers a download named \"{{name}}\"",
     "expectDownloadAny": "triggers a download",
     "extract": "Extract {{name}}",
     "waitTimeout": "Wait {{ms}} ms",
@@ -582,7 +581,7 @@
     "tabNetwork": "Network",
     "tabDom": "DOM snapshot",
     "tabDetail": "Step details",
-    "noDiagnostics": "This run has no diagnostics data",
+    "noDiagnostics": "This run has no diagnostic data",
     "pendingDiagnostics": "Network requests and DOM snapshots will be available after the run finishes",
     "noScreenshot": "No screenshot for this step",
     "modeActual": "Actual",

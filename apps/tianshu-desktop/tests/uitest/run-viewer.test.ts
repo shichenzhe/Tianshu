@@ -9,7 +9,8 @@
  * - isBlockStepKind：结果行上的 stepKind 是不是块类型——归组的回退分支与运行
  *   结果页步骤清单共用的单份判定（DR 批2 Task 6）；
  * - 视觉步判定与 diff 率解析、状态色点 / 文字色四件从 RunDetail.tsx 原样搬出
- *   的定义在这里直测钉值（渲染面的回归仍在 run-detail.test.tsx）。
+ *   的定义在这里直测钉值（渲染面的回归在 run-viewer-screenshot /
+ *   run-viewer-tabs / step-list-pane 三个测试）。
  * 夹具字段对着 api/uitest.api.ts 的 UitestStepRow 与 core schema 补全。
  */
 import { describe, expect, it } from "vitest";

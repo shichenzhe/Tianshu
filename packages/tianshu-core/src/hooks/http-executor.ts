@@ -1,8 +1,10 @@
 /**
  * hook HTTP 执行器（HK 批，spec 2026-12-19 §5.7）：`fetch(url, { method: "POST",
  * headers, body })`——请求体为载荷 JSON；AbortController 合并超时与外部中止
- * 信号；响应体 256 KB；2xx 成功、4xx·5xx 阻断（响应体作 stderr）、其余状态
- * 非阻断错误。只用全局 fetch（不引 undici Agent——与内嵌 fetch 须同源）。
+ * 信号；响应体 256 KB（getReader 流式限长，裁定 R39）；2xx 成功、4xx·5xx
+ * 阻断（响应体作 stderr）、其余状态非阻断错误；不跟随重定向（redirect:
+ * "error"，裁定 R38——已批准 URL 不得经 307/308 把载荷发往别的主机）。只用
+ * 全局 fetch（不引 undici Agent——与内嵌 fetch 须同源）。
  * 请求头：配置头优先；header 值里的 `${VAR}` 在此刻才取自 hook 子进程环境
  * （批准闸之后解析，不进指纹——裁定 R29），任一变量未设置即以 error 结算、不发送。
  */
@@ -12,7 +14,7 @@ import type { HookExecutor } from "./runner";
 
 export const HOOK_HTTP_BODY_LIMIT = 256 * 1024;
 
-interface HttpExecutorDeps {
+export interface HttpExecutorDeps {
   fetch?: typeof fetch;
 }
 
@@ -21,6 +23,35 @@ function statusOutcome(status: number): HookExitOutcome {
     return "success";
   }
   return status >= 400 && status < 600 ? "blocked" : "error";
+}
+
+/** 响应体流式限长（裁定 R39）：按字节累计，将超上限即 cancel 不再读；
+ *  截断时尾部带字节口径标记。body 为 null（空体状态等）回退 text() 截断 */
+async function readBody(response: Response): Promise<string> {
+  if (response.body === null) {
+    return truncateHookText(await response.text(), HOOK_HTTP_BODY_LIMIT);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) {
+      break;
+    }
+    bytes += value.byteLength;
+    if (bytes > HOOK_HTTP_BODY_LIMIT) {
+      await reader.cancel();
+      return (
+        text +
+        decoder.decode() +
+        `\n…[truncated at ${HOOK_HTTP_BODY_LIMIT} bytes]`
+      );
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
 }
 
 const CONTENT_TYPE = "application/json";
@@ -102,12 +133,10 @@ export function createHttpExecutor(deps: HttpExecutorDeps = {}): HookExecutor {
         method: "POST",
         headers: resolved.headers,
         body: input.payload,
+        redirect: "error",
         signal: controller.signal,
       });
-      const body = truncateHookText(
-        await response.text(),
-        HOOK_HTTP_BODY_LIMIT,
-      );
+      const body = await readBody(response);
       const outcome = statusOutcome(response.status);
       return {
         outcome,

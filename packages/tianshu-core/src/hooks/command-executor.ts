@@ -3,7 +3,11 @@
  * bash 工具底座同形（非 win32 detached 自成进程组）；stdin 写入载荷后关闭；
  * stdout / stderr 各 1 MB，超限杀进程、结果 error；到点 SIGKILL 进程组、结果
  * timeout；外部中止信号触发即收割、结果 aborted（「停止」不被 hook 拖住）。
- * 不包 OS 沙箱、不挂子进程黑名单监控——hook 是用户批准过的本机代码。
+ * 进程 exit 后 stdio 被脱离进程组的孙进程持有时，close 永不到来——宽限
+ * `HOOK_EXIT_GRACE_MS` 到期强制结算并销毁三条流（裁定 R37），阻塞事件不被
+ * 后台进程拖住。不包 OS 沙箱、不挂子进程黑名单监控——hook 是用户批准过的
+ * 本机代码。win32 降级：`process.kill(-pid)` 抛错后回退 `child.kill`，只杀
+ * `cmd.exe`，实际命令进程可能残留（平台债已裁定不做适配）。
  */
 import { spawn } from "node:child_process";
 import type { HookExecResult, HookExitOutcome } from "./output";
@@ -11,14 +15,16 @@ import type { HookExecutionInput, HookExecutor } from "./runner";
 
 export const HOOK_SHELL = "/bin/sh";
 export const HOOK_EXEC_MAX_BUFFER = 1024 * 1024;
-const OVERFLOW_NOTE = "\n[hook output exceeded 1 MB]";
+/** 进程已 exit 而 stdio 未关（孙进程持有管道）时的强制结算宽限（裁定 R37） */
+export const HOOK_EXIT_GRACE_MS = 1_000;
+const OVERFLOW_NOTE = `\n…[输出超过 ${HOOK_EXEC_MAX_BUFFER / 1024 / 1024} MB，已截断]`;
 
 interface Killable {
   pid: number | undefined;
   kill: (signal?: NodeJS.Signals) => boolean;
 }
 
-interface CommandExecutorDeps {
+export interface CommandExecutorDeps {
   spawn?: typeof spawn;
   platform?: NodeJS.Platform;
   /** win32 下 ComSpec 的来源 */
@@ -120,14 +126,20 @@ interface KillableWithStreams extends Killable {
   stdin: {
     end: (data: string) => void;
     on: (event: "error", listener: () => void) => void;
+    destroy?: () => void;
   } | null;
   stdout: {
     on: (event: "data", listener: (chunk: Buffer) => void) => void;
+    destroy?: () => void;
   } | null;
   stderr: {
     on: (event: "data", listener: (chunk: Buffer) => void) => void;
+    destroy?: () => void;
   } | null;
-  on: (event: "error" | "close", listener: (arg?: unknown) => void) => void;
+  on: (
+    event: "error" | "exit" | "close",
+    listener: (arg?: unknown) => void,
+  ) => void;
 }
 
 function settleChild(
@@ -149,12 +161,18 @@ function settleChild(
       state.aborted = true;
       stop();
     };
+    // exit 事件带来的退出码——宽限到期强制结算时用它（close 没来过）
+    let exitCode: number | null = null;
+    let graceTimer: NodeJS.Timeout | undefined;
     const finish = (code: number | null, spawnError?: Error) => {
       if (state.settled) {
         return;
       }
       state.settled = true;
       clearTimeout(timer);
+      if (graceTimer !== undefined) {
+        clearTimeout(graceTimer);
+      }
       input.signal?.removeEventListener("abort", onAbort);
       const note = state.overflow ? OVERFLOW_NOTE : "";
       resolve({
@@ -163,6 +181,14 @@ function settleChild(
         stdout: out.text(),
         stderr: (spawnError?.message ?? "") + err.text() + note,
       });
+    };
+    // 宽限到期 stdio 仍未关（孙进程持有管道，R37）——销毁三条流、丢弃此后
+    // 到达的输出，按 exit 码强制结算
+    const forceSettle = () => {
+      child.stdin?.destroy?.();
+      child.stdout?.destroy?.();
+      child.stderr?.destroy?.();
+      finish(exitCode);
     };
     const timer = setTimeout(() => {
       state.timedOut = true;
@@ -174,7 +200,7 @@ function settleChild(
         if (state.settled) {
           return;
         }
-        if (target.push(chunk)) {
+        if (target.push(chunk) && !state.overflow) {
           state.overflow = true;
           stop();
         }
@@ -185,6 +211,12 @@ function settleChild(
     child.stdin?.on("error", () => {});
     child.stdin?.end(input.payload);
     child.on("error", (error) => finish(null, error as Error));
+    child.on("exit", (code) => {
+      exitCode = typeof code === "number" ? code : null;
+      if (!state.settled && graceTimer === undefined) {
+        graceTimer = setTimeout(forceSettle, HOOK_EXIT_GRACE_MS);
+      }
+    });
     child.on("close", (code) => finish(typeof code === "number" ? code : null));
   });
 }

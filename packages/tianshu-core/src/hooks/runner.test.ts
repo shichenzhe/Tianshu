@@ -148,7 +148,7 @@ describe("runHooks", () => {
       defs: [def({ type: "http" })],
       executors: { command: async () => ok() } as never,
     });
-    expect(decision.errors[0]?.text).toBe("no executor for http");
+    expect(decision.errors[0]?.text).toBe("缺少 http 类执行器");
     const controller = new AbortController();
     controller.abort();
     const spy = { calls: 0 };
@@ -166,5 +166,63 @@ describe("runHooks", () => {
     });
     expect(aborted.decision).toBeUndefined();
     expect(spy.calls).toBe(0);
+  });
+
+  it("onResult 抛错 → 不 reject、后续结果照常上报，决议与不抛时相同", async () => {
+    const defs = [def({ target: "a.sh" }), def({ target: "b.sh" })];
+    const executors = { command: async () => DENY, http: async () => ok() };
+    const plain = await runHooks({ ...base, defs, executors });
+    const calls: string[] = [];
+    const throwing = await runHooks({
+      ...base,
+      defs,
+      executors,
+      onResult: (result) => {
+        calls.push(result.def.target);
+        throw new Error("callback boom");
+      },
+    });
+    expect(throwing).toEqual(plain);
+    expect(calls).toEqual(["a.sh", "b.sh"]);
+  });
+
+  it("执行器同步抛（非 async 函数）→ 该 hook 按非阻断 error 结算、其余照常", async () => {
+    const decision = await runHooks({
+      ...base,
+      defs: [
+        def({ target: "boom.sh", rawTarget: "boom.sh" }),
+        def({ type: "http", target: "https://ok", rawTarget: "https://ok" }),
+      ],
+      executors: {
+        command: (() => {
+          throw new Error("sync boom");
+        }) as HookExecutor,
+        http: async () => DENY,
+      },
+    });
+    expect(decision.decision).toBe("deny");
+    expect(decision.errors).toEqual([
+      { label: "boom.sh", text: "sync boom", outcome: "error" },
+    ]);
+  });
+
+  it("async 定义的执行器 reject → 不产生 unhandled rejection", async () => {
+    const seen: unknown[] = [];
+    const onUnhandled = (reason: unknown) => seen.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      await runHooks({
+        ...base,
+        defs: [def({ async: true, target: "bg-boom.sh" })],
+        executors: {
+          command: () => Promise.reject(new Error("bg boom")),
+          http: async () => ok(),
+        },
+      });
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(seen).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
   });
 });

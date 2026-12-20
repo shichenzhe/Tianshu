@@ -54,6 +54,8 @@ describe("createHttpExecutor", () => {
       method: "POST",
       body: '{"hook_event_name":"Stop"}',
     });
+    // 不跟随重定向（裁定 R38）：已批准 URL 不得经 307/308 把载荷发往别的主机
+    expect(init.redirect).toBe("error");
     expect(init.headers).toEqual({
       "content-type": "application/json",
       Authorization: "Bearer t",
@@ -103,11 +105,15 @@ describe("createHttpExecutor", () => {
     [500, "blocked"],
     [304, "error"],
   ] as const)("%i → %s，响应体进 stderr", async (status, outcome) => {
-    // 304 按 fetch 规范无响应体——Response 构造器带体即抛（Node 26 实测），
-    // 该行改用只含 status/text 的最小响应替身，保住「其余状态 → 非阻断错误」断言
+    // Fetch 规范：空体状态拒绝带体的 Response 构造——304 行改用只含
+    // status/text 的最小响应替身，保住「其余状态 → 非阻断错误」断言
     const fetchStub =
       status === 304
-        ? ((async () => ({ status, text: async () => "why" })) as never)
+        ? ((async () => ({
+            status,
+            body: null,
+            text: async () => "why",
+          })) as never)
         : ((async () => new Response("why", { status })) as never);
     const result = await createHttpExecutor({ fetch: fetchStub })(input());
     expect(result).toMatchObject({ outcome, exitCode: status, stderr: "why" });
@@ -149,5 +155,25 @@ describe("createHttpExecutor", () => {
     expect(result.outcome).toBe("success");
     expect(result.stdout).toContain("truncated");
     expect(result.stdout.length).toBeLessThan(256 * 1024 + 40);
+  });
+
+  it("响应体流式限长（R39）：按需生产的长流不读到底，读取次数有界", async () => {
+    const chunk = "z".repeat(64 * 1024);
+    let pulls = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls += 1;
+        controller.enqueue(new TextEncoder().encode(chunk));
+      },
+    });
+    const streaming = createHttpExecutor({
+      fetch: (async () => new Response(stream, { status: 200 })) as never,
+    });
+    const result = await streaming(input());
+    expect(result.outcome).toBe("success");
+    expect(result.stdout).toContain("truncated at");
+    // 文本有界（≤ 上限字节解码 + 标记），且没有把无限流读到底
+    expect(result.stdout.length).toBeLessThan(256 * 1024 + 100);
+    expect(pulls).toBeLessThanOrEqual((256 * 1024) / (64 * 1024) + 2);
   });
 });

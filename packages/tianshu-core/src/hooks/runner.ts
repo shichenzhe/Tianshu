@@ -51,7 +51,7 @@ export async function runHooks(
   for (const def of options.defs) {
     if (def.async) {
       void executeOne(def, payload, options)
-        .then((result) => options.onResult?.(result))
+        .then((result) => report(options, result))
         .catch(noop);
     } else {
       awaited.push(def);
@@ -64,13 +64,22 @@ export async function runHooks(
     awaited.map((def) => executeOne(def, payload, options)),
   );
   for (const result of results) {
-    options.onResult?.(result);
+    report(options, result);
   }
   return mergeHookResults(results);
 }
 
 function noop(): void {
-  // async 定义的记录回调抛错不影响主流程
+  // async 定义链路的兜底：report 已吞记录回调的错，这里再兜 executeOne 自身
+}
+
+/** 上报助手：记录回调抛错不影响主流程（同步与 async 路径共用） */
+function report(options: RunHooksOptions, result: HookResult): void {
+  try {
+    options.onResult?.(result);
+  } catch {
+    // 吞错——hook 运行记录的失败不拖垮主流程
+  }
 }
 
 async function executeOne(
@@ -92,7 +101,7 @@ async function executeOne(
         },
         startedAt,
       )
-    : failed(def, startedAt, `no executor for ${def.type}`);
+    : failed(def, startedAt, `缺少 ${def.type} 类执行器`);
   return parseHookResult(def.event, raw);
 }
 

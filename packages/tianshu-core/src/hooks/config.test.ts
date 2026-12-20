@@ -395,6 +395,56 @@ describe("parseHookConfigFile", () => {
     );
     expect(file.hooks[0].headers).toEqual({ "X-Token": "/w-t" });
   });
+
+  it("头名含空格 / 头值含 CRLF → headersInvalid（R32）；正常头名照常", () => {
+    const space = parse(
+      '{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://x", "headers": {"X Bad": "v"}}]}]}}',
+    );
+    expect(space.errors[0]).toMatchObject({
+      code: "headersInvalid",
+      detail: "X Bad",
+    });
+    const crlf = parse(
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "http",
+                  url: "https://x",
+                  headers: { "X-Good": "a\r\nInjected: 1" },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(crlf.errors[0]).toMatchObject({
+      code: "headersInvalid",
+      detail: "X-Good",
+    });
+    const fine = parse(
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "http",
+                  url: "https://x",
+                  headers: { "X-Good": "v", Authorization: "Bearer t" },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(fine.state).toBe("ok");
+    expect(fine.errors).toEqual([]);
+  });
 });
 
 describe("指纹（裁定 R1 / R25–R27）", () => {
@@ -467,6 +517,20 @@ describe("指纹（裁定 R1 / R25–R27）", () => {
     expect(fpOf(http({ "X-Token": "t" }))).toBe(fpOf(http({ "x-token": "t" })));
   });
 
+  it("零键 headers 与缺省同指纹（解析期归一为 null）", () => {
+    const text = (headers?: Record<string, string>): string =>
+      JSON.stringify({
+        hooks: {
+          Stop: [{ hooks: [{ type: "http", url: "https://x/hook", headers }] }],
+        },
+      });
+    const empty = parse(text({}));
+    const omitted = parse(text(undefined));
+    expect(empty.hooks[0].headers).toBeNull();
+    expect(omitted.hooks[0].headers).toBeNull();
+    expect(empty.hooks[0].fingerprint).toBe(omitted.hooks[0].fingerprint);
+  });
+
   it("event / matcher / type 任一改 → 不同指纹", () => {
     const fpOf = (text: string): string => parse(text).hooks[0].fingerprint;
     const stop = JSON.stringify({
@@ -502,7 +566,7 @@ describe("指纹（裁定 R1 / R25–R27）", () => {
     expect(fpOf(command)).not.toBe(fpOf(hyp));
   });
 
-  it("matcher 归一（R27）：* / 空串 / 缺省三者同指纹；Bash 与 bash 同指纹；定义 matcher 存 trim 后原文", () => {
+  it("matcher 归一（修订 R27）：* / 空串 / 缺省三者同指纹；指纹取 trim 后原文不做大小写折叠；定义 matcher 存 trim 后原文", () => {
     const group = (matcher?: string): string =>
       JSON.stringify({
         hooks: {
@@ -514,8 +578,27 @@ describe("指纹（裁定 R1 / R25–R27）", () => {
     const wildcard = fpOf("*");
     expect(wildcard).toBe(fpOf(""));
     expect(wildcard).toBe(fpOf(undefined));
-    expect(fpOf("Bash")).toBe(fpOf("bash"));
+    expect(fpOf("Bash")).not.toBe(fpOf("bash"));
     expect(parse(group(" Bash ")).hooks[0].matcher).toBe("Bash");
+  });
+
+  it("指纹 matcher 不折叠正则转义（修订 R27）：\\d+ 与 \\D+ 指纹不同且命中面相反", () => {
+    const group = (matcher: string): string =>
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [{ matcher, hooks: [{ type: "command", command: "x" }] }],
+        },
+      });
+    const digit = parse(group("\\d+"));
+    const nonDigit = parse(group("\\D+"));
+    expect(digit.hooks[0].fingerprint).not.toBe(nonDigit.hooks[0].fingerprint);
+    const defs = mergeHookConfigs([digit, nonDigit]);
+    expect(
+      selectHooksForEvent(defs, "PreToolUse", "123").map((def) => def.matcher),
+    ).toEqual(["\\d+"]);
+    expect(
+      selectHooksForEvent(defs, "PreToolUse", "Bash").map((def) => def.matcher),
+    ).toEqual(["\\D+"]);
   });
 });
 

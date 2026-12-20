@@ -61,7 +61,7 @@ export interface HookConfigIssue {
 
 export interface HookDefinition {
   event: HookEventName;
-  /** 归一后的 matcher：非 matcher 事件恒 null */
+  /** 归一后的 matcher：非 matcher 事件恒 null；`*` / 空串也归 null（全匹配） */
   matcher: string | null;
   type: HookType;
   /** 变量展开后的命令 / URL——执行与指纹用 */
@@ -341,9 +341,9 @@ function validateEntry(
     if (!isStringRecord(entry.headers)) {
       return { path: `${path}.headers`, code: "headersInvalid" };
     }
-    const headerNames = validateHeaderNames(entry.headers, path);
-    if (headerNames !== null) {
-      return headerNames;
+    const headerIssue = validateHeaders(entry.headers, path);
+    if (headerIssue !== null) {
+      return headerIssue;
     }
   }
   if (entry.timeout !== undefined && !isTimeoutSec(entry.timeout)) {
@@ -367,16 +367,20 @@ function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
-/** 头名校验（裁定 R25）：trim 后非空、规范形（trim + 小写）不重名；
- *  违者 headersInvalid，detail = 头名原文 */
-function validateHeaderNames(
+/** HTTP token 头名（RFC 7230 token 字符集，不含空白与分隔符） */
+const HTTP_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
+
+/** HTTP 头校验（裁定 R25 / R32）：头名 trim 后非空、是 HTTP token、规范形
+ *  （trim + 小写）不重名；头值不含 CR / LF / NUL；违者 headersInvalid，
+ *  detail = 头名原文 */
+function validateHeaders(
   headers: Record<string, string>,
   path: string,
 ): HookConfigIssue | null {
   const seen = new Set<string>();
-  for (const name of Object.keys(headers)) {
+  for (const [name, value] of Object.entries(headers)) {
     const trimmed = name.trim();
-    if (trimmed === "") {
+    if (trimmed === "" || !HTTP_HEADER_NAME_RE.test(trimmed)) {
       return { path: `${path}.headers`, code: "headersInvalid", detail: name };
     }
     const normalized = trimmed.toLowerCase();
@@ -384,6 +388,9 @@ function validateHeaderNames(
       return { path: `${path}.headers`, code: "headersInvalid", detail: name };
     }
     seen.add(normalized);
+    if (/[\r\n\0]/.test(value)) {
+      return { path: `${path}.headers`, code: "headersInvalid", detail: name };
+    }
   }
   return null;
 }
@@ -430,9 +437,14 @@ function toDefinition(
       ? entry.timeout
       : entryCtx.meta.defaultTimeoutMs / 1000) * 1000;
   const async = entry.async === true;
-  const headers =
+  const expandedHeaders =
     type === "http" && entry.headers !== undefined
       ? expandHeaders(entry.headers as Record<string, string>, ctx.cwd)
+      : null;
+  // 零键 headers 与缺省发出的请求相同——归一为 null（执行面与指纹面同值）
+  const headers =
+    expandedHeaders !== null && Object.keys(expandedHeaders).length > 0
+      ? expandedHeaders
       : null;
   const slot = [
     entryCtx.meta.name,
@@ -458,9 +470,9 @@ function toDefinition(
     slot,
     fingerprint: hookFingerprint({
       event: entryCtx.meta.name,
-      // 匹配大小写不敏感：Bash 与 bash 是同一个定义（裁定 R27）
-      matcher:
-        entryCtx.matcher === null ? null : entryCtx.matcher.toLowerCase(),
+      // 指纹取 trim 后原文、不做大小写折叠（修订 R27）：小写化会把 \d+ 与
+      // \D+ 等互补类转义并成同一指纹，批准可被借用——只会多批准、不会少批准
+      matcher: entryCtx.matcher,
       type,
       target,
       timeoutMs,

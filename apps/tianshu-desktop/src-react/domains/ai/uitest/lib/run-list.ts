@@ -4,7 +4,8 @@
  * R-22）：筛选放 URL 查询参数（status / trigger / range / q / page）——进运行
  * 结果页再返回是这个页面的主路径，筛选不在 URL 里就会在返回时丢。
  * - parseRunListQuery / toRunListSearchParams 互逆：等于缺省值的键不写；读
- *   回来对不认识的取值一律回落缺省、不抛（URL 可以被手改）。
+ *   回来对不认识的取值一律回落缺省、不抛（URL 可以被手改；页码有上界
+ *   MAX_RUNS_PAGE）。
  * - toRunListInput 把页面查询翻成通道入参：服务端分页每页 50，时间下界按
  *   「今天 / 近 7 天 / 近 30 天」从 now 算；等于缺省的可选键不落（与主进程
  *   「没给就不落键」的约定一致——对象里不写值为 undefined 的键）。
@@ -36,6 +37,16 @@ export const RUNS_PATH = "/module/ai/uitest/runs";
 
 /** 服务端分页的页大小（DR36） */
 export const RUNS_PAGE_SIZE = 50;
+
+/** 页码上界（终审修复 R-b5，C-M6）：再大的页码只会是手改的 URL——不设上界的话
+ *  (page - 1) * RUNS_PAGE_SIZE 会溢出主进程对 offset 的安全整数校验，页面落错误态
+ *  且重试必败；超出回到第 1 页，与其它非法值同一处理 */
+export const MAX_RUNS_PAGE = 1_000_000_000;
+
+/** 运行记录页列表查询的键前缀：RunsView 的查询键以它开头（后接 workspaceId 与五个
+ *  筛选）；用例的改名 / 移目录 / 删除之后按它失效（hooks/invalidate-after-case-write）
+ *  ——取数方与失效方共用一份，别各写各的 */
+export const RUNS_LIST_KEY_PREFIX = ["uitest", "runs", "list"] as const;
 
 /** 运行记录页的筛选（URL 查询参数的形状） */
 export interface RunListQuery {
@@ -88,10 +99,13 @@ function pick<T extends string, F>(
     : fallback;
 }
 
-/** 页码：只认十进制非负整数字符串且不小于 1，其余回到第 1 页 */
+/** 页码：只认十进制非负整数字符串、不小于 1 且不超过 MAX_RUNS_PAGE，其余回到
+ *  第 1 页 */
 function parsePage(raw: string | null): number {
   const n = raw !== null && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
-  return Number.isSafeInteger(n) && n >= 1 ? n : DEFAULT_RUN_LIST_QUERY.page;
+  return Number.isSafeInteger(n) && n >= 1 && n <= MAX_RUNS_PAGE
+    ? n
+    : DEFAULT_RUN_LIST_QUERY.page;
 }
 
 /** URL 查询参数 → 筛选：缺的、不认识的取值一律回落缺省 */

@@ -91,6 +91,18 @@ describe("parseRunListQuery / toRunListSearchParams（DR 批2 Task 4，DR35）",
       ).toBe(1);
     }
   });
+
+  it("页码有上界 1e9：超出回到第 1 页（手改的超大页码会让 (page - 1) * 50 溢出主进程对 offset 的安全整数校验，页面落错误态且重试必败；C-M6）", () => {
+    expect(parseRunListQuery(new URLSearchParams("page=1000000000")).page).toBe(
+      1_000_000_000,
+    );
+    for (const bad of ["1000000001", "1000000000000000"]) {
+      expect(
+        parseRunListQuery(new URLSearchParams({ page: bad })).page,
+        `page=${bad}`,
+      ).toBe(1);
+    }
+  });
 });
 
 describe("rangeStart（DR35）", () => {

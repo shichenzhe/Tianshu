@@ -2,6 +2,7 @@
  * hook 审阅登记单测（HK 批，spec §5.3）：option 表 type=hookApproval 的读
  * （坏行跳过）与 upsert（先 updateMany 命中 0 行则 create——SQLite 下 NULL
  * userId 互异）；进程内写尾串行（并发批准不乱序）。
+ * HK 批 3 Task 2（裁定 R73）：随实现自桌面 tests/ai/hooks 上收。
  */
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -10,7 +11,7 @@ import {
   setHookApproval,
   type HookApprovalDb,
   type HookApprovalValue,
-} from "../../../electron/domains/ai/hooks/hook-approvals";
+} from "./approvals";
 
 const value = (target: string): HookApprovalValue => ({
   decision: "approved",

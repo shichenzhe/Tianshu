@@ -4,7 +4,7 @@
  * HookConfigErrorCode 的 17 个码——漏一个界面就显示裸码；清单与类型的穷举绑定
  * 在 tests/ai/hooks-contract-types.test.ts 的 witness 段）。
  * 修复轮 1（审阅 I-1 / 裁定 R64）：另守护主进程 hooks.* 审计事件 ↔
- * security:audit.events 词表——扫 hook-service.ts 的 eventType 字面量，
+ * security:audit.events 词表——扫 core 门面 host.ts 的 eventType 字面量，
  * 逐个断言 hooks_<name> 词条两语存在（漏词表 = 审计中心显示裸 eventType）。
  */
 import { readFileSync } from "node:fs";
@@ -95,9 +95,9 @@ describe("hooks i18n（zh/en key 对齐）", () => {
 });
 
 describe("主进程 hooks.* 审计事件 ↔ security:audit.events 词表守护（修复轮 1）", () => {
-  it("hook-service 产出的每个 hooks.<name> 事件两语都有词条", () => {
+  it("core 门面（HookHost）产出的每个 hooks.<name> 事件两语都有词条", () => {
     const source = readFileSync(
-      resolve(__dirname, "../../electron/domains/ai/hooks/hook-service.ts"),
+      resolve(__dirname, "../../../../packages/tianshu-core/src/hooks/host.ts"),
       "utf8",
     );
     // approved / rejected 是条件表达式字面量（非 eventType: 直写），按引号

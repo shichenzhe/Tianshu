@@ -8,10 +8,11 @@
  * 空间之外（`shell.openPath` 会启动链接指向的应用、整文件回写会改写链接
  * 目标）。只防仓库内容——不防有本机写权限、能在 lstat 与写之间换文件的
  * 本地进程。
+ * HK 批 3 Task 2（裁定 R73）：自桌面 hook-config-files.ts 原样上收，桌面与服务端共用。
  */
 import fs from "node:fs/promises";
 import path from "node:path";
-import type { HookScope } from "@tianshu/core/hooks";
+import type { HookScope } from "./config";
 
 /** 界面「打开配置」在文件缺席时写入的骨架 */
 const HOOK_CONFIG_SKELETON = '{\n  "hooks": {}\n}\n';

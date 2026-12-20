@@ -30,68 +30,22 @@ const HOOK_STOP_FALLBACK = "hook 要求终止本回合";
 /** 改写后参数回显上限（spec §5.8） */
 const REWRITTEN_INPUT_SLICE = 2000;
 
-export interface PreToolUseVerdict {
-  decision: "allow" | "deny" | "ask" | "none";
-  reason?: string;
-  /** 在场 = 以改写后的输入执行 */
-  updatedInput?: unknown;
-  /** 追加进工具结果尾部的 additionalContext */
-  context: HookContribution[];
-  /** continue: false——工具不执行并中止本回合（裁定 R9） */
-  stop: boolean;
-  stopReason?: string;
-}
+import type {
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+} from "@tianshu/core/hooks";
 
-export interface PermissionRequestVerdict {
-  approved: boolean;
-  reason?: string;
-}
-
-export interface PostToolUseVerdict {
-  context: HookContribution[];
-  /** decision: block 的理由——追加进工具结果尾部回喂模型 */
-  blockReasons: HookContribution[];
-  /** continue: false——中止本回合 */
-  stop: boolean;
-  stopReason?: string;
-}
-
-/** 单次工具调用的 hook 上下文：流中止信号（hook 等待随「停止」收割）与
- *  成员标识（载荷 agent_id / agent_type；主对话缺席） */
-export interface ToolHookCallContext {
-  signal?: AbortSignal;
-  subagent?: { id: string; name: string };
-}
-
-/** 判定链消费的 hook 面：由 ChatService 经 AgentStreamOptions.hooks 注入。
- *  三个会等待的方法都与调用方的流中止信号竞速——中止 = 无决议 */
-export interface ToolHooksPort {
-  preToolUse(
-    toolName: string,
-    input: unknown,
-    ctx: ToolHookCallContext,
-  ): Promise<PreToolUseVerdict>;
-  /** 无决议返回 undefined */
-  permissionRequest(
-    toolName: string,
-    input: unknown,
-    ctx: ToolHookCallContext,
-  ): Promise<PermissionRequestVerdict | undefined>;
-  /** Notification：审批即将挂起（不等待） */
-  approvalPending(
-    toolName: string,
-    input: unknown,
-    ctx: ToolHookCallContext,
-  ): void;
-  postToolUse(
-    toolName: string,
-    input: unknown,
-    toolResponse: string,
-    failed: boolean,
-    ctx: ToolHookCallContext,
-  ): Promise<PostToolUseVerdict>;
-  abortTurn(reason: string): void;
-}
+// 端口类型单源在 core（HK 批 3 裁定 R73）——此处 re-export 保既有导入方
+export type {
+  PermissionRequestVerdict,
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHookCallContext,
+  ToolHooksPort,
+};
 
 /** 端口调用的上下文：流中止信号 + 成员标识（member-loop 写在 agent 上）；
  *  缺席的键不出现（测试断言与载荷构建都按「无即不带」） */

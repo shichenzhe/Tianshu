@@ -31,10 +31,10 @@ import { app, BrowserWindow } from "electron";
 import Log from "../../../electron/commons/Log";
 import {
   parseHookConfigFile,
+  type HookApprovalValue,
   type HookScope,
   type ParsedHookFile,
 } from "@tianshu/core/hooks";
-import type { HookApprovalValue } from "../../../electron/domains/ai/hooks/hook-approvals";
 import {
   HookService,
   sendToMainWindow,
@@ -1335,10 +1335,9 @@ describe("归属校验（修复轮 C / D）", () => {
     expect(source).not.toContain("assertWorkspaceOwned?.(");
     // 顺手修 2（裁定 R52）：构造入参 = 生产依赖的覆盖项——安全缺省不可经
     // 「不传」绕过（Partial 覆盖面 + productionDeps 合并）
-    expect(source).toContain(
-      "constructor(overrides: Partial<HookServiceDeps> = {})",
-    );
-    expect(source).toContain("...productionDeps(), ...overrides");
+    expect(source).toContain("constructor(overrides: HookServiceDeps = {})");
+    expect(source).toContain("productionDeps(overrides.db ?? prisma.option)");
+    expect(source).toContain("} as HookHostDeps)");
   });
 
   it("零口径下别的工作空间的定义不可批准（回读只见用户级文件，不泄漏其存在）；用户级照常（裁定 R53 / R55）", async () => {

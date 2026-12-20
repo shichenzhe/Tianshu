@@ -2,16 +2,14 @@
  * hook 配置文件落盘助手单测（HK 批修复轮 F-5）：骨架创建（父目录、已存在
  * 不覆盖）与 workspaceLocal 档的 .gitignore 维护（三种初始态 / 已有行幂等 /
  * user 档不碰）。真实临时目录。
+ * HK 批 3 Task 2（裁定 R73）：随实现自桌面 tests/ai/hooks 上收。
  */
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
-import {
-  createHookConfigFile,
-  ensureGitignore,
-} from "../../../electron/domains/ai/hooks/hook-config-files";
+import { createHookConfigFile, ensureGitignore } from "./config-files";
 
 const dirs: string[] = [];
 

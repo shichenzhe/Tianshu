@@ -1,17 +1,21 @@
 /**
  * hook 审阅登记（HK 批，spec 2026-12-19 §5.3）：option 表 type="hookApproval"、
- * name=指纹、value=审阅值（应用级，userId 为 NULL）。任何 hook 指纹未经用户
- * 显式批准一律不执行——写入只经 hooks:approve / hooks:reject 两个 handleUser
- * 通道（hook-ipc.ts），模型没有工具能触达。写为 upsert：先 updateMany 命中 0
- * 行则 create（SQLite 下 NULL userId 互异，不能用唯一键 upsert）；进程内写尾
- * 串行，并发批准不乱序。
+ * name=指纹、value=审阅值（应用级，不按用户分）。任何 hook 指纹未经用户
+ * 显式批准一律不执行——写入只经宿主的审阅入口（桌面 hooks:approve /
+ * hooks:reject 两个 handleUser 通道；服务端 hooks/approve / hooks/reject 两个
+ * owner 专属端点），模型没有工具能触达。写为 upsert：先 updateMany 命中 0
+ * 行则 create（桌面 SQLite 下 NULL userId 互异，不能用唯一键 upsert）；进程内
+ * 写尾串行，并发批准不乱序。
+ * HK 批 3 Task 2（裁定 R73）：自桌面 hook-approvals.ts 上收，桌面与服务端共用；
+ * 常量单源在此——桌面 option-store 的保留类型守卫（RESERVED_OPTION_TYPES）
+ * 引用此处。
  */
-import { HOOK_APPROVAL_TYPE } from "../../app-settings/option-store";
-import type { HookEventName, HookScope, HookType } from "@tianshu/core/hooks";
+import type { HookScope } from "../session-transcript";
+import type { HookEventName } from "./events";
+import type { HookType } from "./config";
 
-// 常量单源在 option-store（HK 修复轮 R49：option.repo 拒写保留类型同用一处；
-// 避免 option 域反向依赖 ai/hooks）——此处 re-export 保既有导入方
-export { HOOK_APPROVAL_TYPE };
+/** hook 审阅记录的 option 行类型：写入只经审阅入口 */
+export const HOOK_APPROVAL_TYPE = "hookApproval";
 
 export interface HookApprovalValue {
   decision: "approved" | "rejected";

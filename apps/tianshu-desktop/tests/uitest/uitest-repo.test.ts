@@ -3126,7 +3126,10 @@ describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
     expect(rowsSql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
     expect(rowsSql).toContain("ORDER BY r.id DESC LIMIT ? OFFSET ?");
     expect(rowsSql).not.toContain("LIKE");
+    // R-2 的两个不取的列都要钉：只钉 stepsSnapshotJson 时，有人把
+    // sessionId 加回 SELECT 照样绿
     expect(rowsSql).not.toContain("stepsSnapshotJson");
+    expect(rowsSql).not.toContain("sessionId");
     expect(rowsParams).toEqual([1, 7, 50, 0]);
     expect(calls[1][0]).toMatch(
       /^SELECT COUNT\(\*\) AS total FROM testRun r JOIN testCase c/,
@@ -3143,7 +3146,7 @@ describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
     });
   });
 
-  it("全部筛选：七个过滤片段各出现一次，参数顺序固定；计数查询不带状态", async () => {
+  it("全部筛选：七个过滤片段各出现一次，参数顺序固定；总数含状态筛选、计数查询不带状态", async () => {
     stubQueries([[], [{ total: 1n }], []]);
     await UitestRepo.listAllRuns(1, 7, {
       caseId: 12,
@@ -3156,9 +3159,8 @@ describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
       offset: 20,
       limit: 50,
     });
-    const [rows, , counts] = prismaStub.$queryRawUnsafe.mock.calls as Array<
-      [string, ...unknown[]]
-    >;
+    const [rows, total, counts] = prismaStub.$queryRawUnsafe.mock
+      .calls as Array<[string, ...unknown[]]>;
     for (const part of [
       "r.caseId = ?",
       "r.status = ?",
@@ -3182,6 +3184,20 @@ describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
       "%登录%",
       50,
       20,
+    ]);
+    // 总数含状态筛选（R-1 的另一半）：total 是当前状态格下的条数，分页靠
+    // 它——若总数查询也换成不带状态的那组参数，分页总数就对不上状态格
+    expect(total[0]).toContain("r.status = ?");
+    expect(total.slice(1)).toEqual([
+      1,
+      7,
+      12,
+      "failed",
+      "schedule",
+      "timeout",
+      from,
+      to,
+      "%登录%",
     ]);
     expect(counts[0]).not.toContain("r.status = ?");
     expect(counts.slice(1)).toEqual([

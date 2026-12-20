@@ -51,18 +51,32 @@ beforeEach(() => {
 });
 
 describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
-  it("透传：userId 取自 token，入参解成 workspaceId 与过滤对象", async () => {
+  // 本组对 filter 的断言一律 toStrictEqual：toHaveBeenCalledWith 族把
+  // 「值为 undefined 的键」与「没有键」视为相等，钉不住「不落键」
+  it("透传：userId 取自 token，入参解成 workspaceId 与过滤对象（取值域三个键的合法值原样过）", async () => {
     await handler("uitest:runListAll")(null, UID, {
       workspaceId: 7,
+      caseId: 12,
       status: "failed",
+      triggerType: "schedule",
+      failureCategory: "timeout",
       offset: 20,
       limit: 50,
     });
-    expect(repoStub.listAllRuns).toHaveBeenCalledWith(UID, 7, {
-      status: "failed",
-      offset: 20,
-      limit: 50,
-    });
+    expect(repoStub.listAllRuns.mock.calls).toStrictEqual([
+      [
+        UID,
+        7,
+        {
+          caseId: 12,
+          status: "failed",
+          triggerType: "schedule",
+          failureCategory: "timeout",
+          offset: 20,
+          limit: 50,
+        },
+      ],
+    ]);
   });
 
   it("没给的可选键不落键", async () => {
@@ -71,10 +85,9 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
       offset: 0,
       limit: 50,
     });
-    expect(repoStub.listAllRuns).toHaveBeenCalledWith(UID, 7, {
-      offset: 0,
-      limit: 50,
-    });
+    expect(repoStub.listAllRuns.mock.calls).toStrictEqual([
+      [UID, 7, { offset: 0, limit: 50 }],
+    ]);
   });
 
   it("搜索词去首尾空格；只剩空格就不落键", async () => {
@@ -90,15 +103,11 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
       offset: 0,
       limit: 50,
     });
-    expect(repoStub.listAllRuns).toHaveBeenNthCalledWith(1, UID, 7, {
-      search: "登录",
-      offset: 0,
-      limit: 50,
-    });
-    expect(repoStub.listAllRuns).toHaveBeenNthCalledWith(2, UID, 7, {
-      offset: 0,
-      limit: 50,
-    });
+    expect(repoStub.listAllRuns.mock.calls).toStrictEqual([
+      [UID, 7, { search: "登录", offset: 0, limit: 50 }],
+      // 只剩空格 = 没给：filter 里没有 search 这个键（不是值为 undefined）
+      [UID, 7, { offset: 0, limit: 50 }],
+    ]);
   });
 
   it("from / to：ISO 字符串与 Date 都收", async () => {
@@ -128,13 +137,20 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
       "failureCategory 必须为 assertion / timeout / network / navigation / selector / credential / unknown",
     ],
     ["from", "yesterday", "from 必须为合法时间"],
+    // Invalid Date 实例也是非法时间；null 不算「没给」（不设边界就不传该键）
+    ["from", new Date(NaN), "from 必须为合法时间"],
+    ["from", null, "from 必须为合法时间"],
+    ["to", "yesterday", "to 必须为合法时间"],
     ["limit", 0, "limit 必须为 1–200 的整数"],
     ["limit", 201, "limit 必须为 1–200 的整数"],
     ["limit", 1.5, "limit 必须为 1–200 的整数"],
     ["offset", -1, "offset 必须为非负整数"],
+    ["offset", 1.5, "offset 必须为非负整数"],
     ["caseId", "7", "caseId 必须为整数"],
     ["search", 7, "search 必须为字符串"],
-  ])("坏入参即拒：%s=%j", async (key, value, message) => {
+    // 标题用 %o 而不是 %j：%j 把 Invalid Date 序列化成 null，会和真正的
+    // null 条重名
+  ])("坏入参即拒：%s=%o", async (key, value, message) => {
     await expect(
       handler("uitest:runListAll")(null, UID, {
         workspaceId: 7,
@@ -150,6 +166,16 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
     await expect(
       handler("uitest:runListAll")(null, UID, { offset: 0, limit: 50 }),
     ).rejects.toThrow("workspaceId 必须为整数");
+  });
+
+  it("分页两个键必给：缺 limit / 缺 offset 即拒", async () => {
+    await expect(
+      handler("uitest:runListAll")(null, UID, { workspaceId: 7, offset: 0 }),
+    ).rejects.toThrow("limit 必须为 1–200 的整数");
+    await expect(
+      handler("uitest:runListAll")(null, UID, { workspaceId: 7, limit: 50 }),
+    ).rejects.toThrow("offset 必须为非负整数");
+    expect(repoStub.listAllRuns).not.toHaveBeenCalled();
   });
 
   it("仓储抛错原样上抛", async () => {

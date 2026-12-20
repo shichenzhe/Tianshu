@@ -36,6 +36,9 @@
  * 状态机在 case-batch-run.test，这里钉通道面：observe=false（零 CDP）、
  * batchProgress 载荷、入参校验（空/非整数/超过 500）、归属（别人的用例
  * id 收进结果行、不建运行行）、进行中再发起被拒与停止通道接线。
+ * DR 批2 Task 1（DR35/DR36/DR66）：uitest:runListAll（注册在
+ * uitest-ipc-runs.ts）——通道总数三十六；入参校验与透传在
+ * uitest-ipc-runs.test，SQL 与归一在 uitest-repo.test，这里只钉注册。
  */
 import {
   existsSync,

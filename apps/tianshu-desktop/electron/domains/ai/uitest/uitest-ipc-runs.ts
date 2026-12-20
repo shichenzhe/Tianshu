@@ -13,9 +13,10 @@
  *   规格 DR66 的 { rows, total } 之外：统计条直接用，切换状态格时各格计数
  *   不变）。
  * - 字段走 ipc-args 手写校验，坏入参即抛（渲染层原样 toast 文案），在调
- *   仓储之前就被拒；可选键的形态是「没给就不落键」，search 去首尾空格后
- *   为空也不落键；from / to 收 ISO 字符串或 Date、非法即拒（R-4）；limit
- *   取 1–200、offset 非负（R-5）。
+ *   仓储之前就被拒；可选键的形态是「没给就不落键」——filter 里不出现值
+ *   为 undefined 的键，search 去首尾空格后为空按没给处理、同样不落键；
+ *   from / to 收 ISO 字符串或 Date、非法即拒（R-4）；limit 取 1–200、
+ *   offset 非负（R-5）。
  * - 归属在 repo 的 SQL 里（testRun 无 userId 列——经用例行按 userId +
  *   workspaceId 过滤）：别人的用例 id 当 caseId 传进来回空页，不报错、
  *   不泄露存在性。查询失败原样上抛（渲染层 toast），不吞成空页——空页
@@ -80,17 +81,20 @@ function requireOffset(value: unknown): number {
   return value;
 }
 
-/** 可选键的统一形态：没给（undefined）回空对象、不落键；给了就过 parse
- *  （坏值由 parse 抛），回只含这一个键的对象。计算键的对象字面量只能推
- *  成索引签名，键其实就是传入的 key——断言回具体键的类型 */
+/** 可选键的统一形态：没给（undefined）、或解析结果为空（undefined——如只剩
+ *  空格的搜索词）都回空对象、不落键；解析出值才回只含这一个键的对象——
+ *  filter 里不出现值为 undefined 的键。计算键的对象字面量只能推成索引
+ *  签名，键其实就是传入的 key——断言回具体键的类型 */
 function optionalKey<K extends string, V>(
   key: K,
   value: unknown,
   parse: (raw: unknown) => V,
 ): Partial<Record<K, V>> {
-  return value === undefined
+  if (value === undefined) return {};
+  const parsed = parse(value);
+  return parsed === undefined
     ? {}
-    : ({ [key]: parse(value) } as Partial<Record<K, V>>);
+    : ({ [key]: parsed } as Partial<Record<K, V>>);
 }
 
 /** 搜索词：去首尾空格；只剩空格视为没给（不落键）——不拿空串去 LIKE */

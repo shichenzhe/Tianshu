@@ -195,10 +195,14 @@ function waitSentence(t: SentenceT, step: WaitStep): string {
       return say(t, "waitUrl", { url: step.url ?? "" });
     case "networkidle":
       return say(t, "waitNetworkidle");
-    case "netMock":
+    case "netMock": {
+      // 带上在等的那个请求（urlPattern——编辑器闸的必填项；规格 DR9 勘误）：
+      // 两个 netMock 等待步此前都是「等请求命中 N 次」，清单里分不清
+      const pattern = step.urlPattern ?? "";
       return step.times === undefined
-        ? say(t, "waitNetMockAny")
-        : say(t, "waitNetMock", { times: step.times });
+        ? say(t, "waitNetMockAny", { pattern })
+        : say(t, "waitNetMock", { pattern, times: step.times });
+    }
     case "selector": {
       const target = locatorLabel(step.locators);
       return target === null

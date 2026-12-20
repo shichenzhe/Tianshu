@@ -159,7 +159,17 @@ const CASES: Array<[UitestStep, string]> = [
   ],
   [{ kind: "wait", for: "url", url: "/done" }, "等地址包含 /done"],
   [{ kind: "wait", for: "networkidle" }, "等网络空闲"],
-  [{ kind: "wait", for: "netMock", times: 2 }, "等请求命中 2 次"],
+  // netMock 等待步带上 urlPattern（规格 DR9 勘误，L-M3）：两个 netMock 等待步
+  // 此前在清单里分不清在等哪个请求
+  [
+    {
+      kind: "wait",
+      for: "netMock",
+      urlPattern: "/api/x",
+      times: 2,
+    },
+    "等「/api/x」命中 2 次",
+  ],
   [{ kind: "screenshot", note: "下单后" }, "截图（下单后）"],
   [{ kind: "loop", over: "items", steps: [] }, "遍历 items"],
   [{ kind: "loop", count: 3, steps: [] }, "循环 3 次"],
@@ -277,8 +287,11 @@ describe("stepSentence 规则表里带「可选值」的各支", () => {
       "等网络空闲",
     );
     expect(
-      stepSentence(t, wait({ kind: "wait", for: "netMock", times: 2 })),
-    ).toBe("等请求命中 2 次");
+      stepSentence(
+        t,
+        wait({ kind: "wait", for: "netMock", urlPattern: "/api/x", times: 2 }),
+      ),
+    ).toBe("等「/api/x」命中 2 次");
     // 不套：expect 里 frames 被忽略的形态——url / title / dialog / download 与
     // 不带定位链的 screenshot（全视口视觉断言）
     expect(
@@ -372,13 +385,14 @@ describe("stepSentence 规则表里带「可选值」的各支", () => {
     ).toBe("不属性 disabled 存在");
   });
 
-  it("wait 的可选值缺省：没有定位链「等元素出现」、没有次数「等请求命中」", () => {
+  it("wait 的可选值缺省：没有定位链「等元素出现」、没有次数「等「…」命中」", () => {
     expect(stepSentence(t, { kind: "wait", for: "selector" })).toBe(
       "等元素出现",
     );
+    // netMock：句子带上在等的那个请求（urlPattern）；没给次数只说「命中」
     expect(
       stepSentence(t, { kind: "wait", for: "netMock", urlPattern: "/api/x" }),
-    ).toBe("等请求命中");
+    ).toBe("等「/api/x」命中");
     expect(stepSentence(t, { kind: "wait", for: "timeout" })).toBe("等 0 毫秒");
   });
 

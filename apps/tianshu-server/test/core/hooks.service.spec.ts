@@ -2,8 +2,8 @@
 // R82）：真临时库 + 真配置文件 + 假执行器（不起子进程）直驱——钉住服务端依赖
 // 装配面（用户级配置路径 / 无开关 / 子进程环境 / transcript 接线 / 留痕 /
 // 提示事件）、Nest 装配图（HooksModule ↔ TranscriptModule）与删除面的
-// SessionEnd(session_deleted)。停机结算的时序断言在 relay-client.spec 的
-// shutdownAndExit 用例。
+// SessionEnd(session_deleted)（工作空间批删逐会话各起一条链）。停机结算的
+// 时序断言在 relay-client.spec 的 shutdownAndExit 用例。
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigModule } from '@nestjs/config';
@@ -54,21 +54,30 @@ describe('服务端 hook 门面装配与收尾', () => {
   });
 
   /** 假执行器直驱的 HookService：经真实构造函数（生产依赖装配 serverHookDeps +
-   *  依赖覆盖项与 Nest 图外的 HOOKS_DEPS 同形）+ 真会话记录门面 */
-  function makeHost(bus?: EventBusService) {
+   *  依赖覆盖项与 Nest 图外的 HOOKS_DEPS 同形）+ 真会话记录门面。hold = 指定
+   *  会话的执行器调用压在闸上（清理链 settle 时序断言用） */
+  function makeHost(
+    bus?: EventBusService,
+    hold?: { sessionId: number; gate: Promise<void> },
+  ) {
     const runs: HookRun[] = [];
-    const command = jest.fn((input: HookExecutionInput) => {
+    const command = jest.fn(async (input: HookExecutionInput) => {
       runs.push({
         event: input.def.event,
         env: input.env,
         payload: JSON.parse(input.payload) as Record<string, unknown>,
       });
-      return Promise.resolve({
+      const sessionId = (JSON.parse(input.payload) as { session_id?: string })
+        .session_id;
+      if (hold && sessionId === String(hold.sessionId)) {
+        await hold.gate;
+      }
+      return {
         outcome: 'success' as const,
         exitCode: 0,
         stdout: '',
         stderr: '',
-      });
+      };
     });
     const transcripts = new SessionTranscriptService(db.prisma, {
       dataRoot: db.dataRoot,
@@ -296,6 +305,70 @@ describe('服务端 hook 门面装配与收尾', () => {
     expect(runs[0].env.TIANSHU_PROJECT_DIR).toBe(
       normalizeWorkspacePath(dirs.workspace),
     );
+  });
+
+  it('工作空间批删（终审 Minor 1）：逐会话各起一条 SessionEnd 链——sessionDeleted 恰两次、每次带单元素数组；两条链都 settle 之前不删记录文件', async () => {
+    const a = await seedSession(db, dirs);
+    const workspaceId = await workspaceIdOf(a.session.id);
+    // seedSession 每次新建空间——批删须两个会话同属一个工作空间
+    const b = await db.prisma.sessionRecord.create({
+      data: { workspaceId, currentModelId: a.model.id, title: 't', userId: 1 },
+    });
+    // 会话 a 的 SessionEnd 执行器压在闸上：它的清理链迟迟不 settle
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const { host, runs, transcripts } = makeHost(undefined, {
+      sessionId: a.session.id,
+      gate,
+    });
+    await approveUserHook(host, workspaceId, 'SessionEnd', 'echo end');
+    await turnStart(host, a.session.id);
+    await turnStart(host, b.id);
+    // sessionDeleted 用透传 spy（默认实现调原方法）——只记调用形状；remove 记调用
+    const deletedSpy = jest.spyOn(host, 'sessionDeleted');
+    const removeSpy = jest
+      .spyOn(transcripts, 'remove')
+      .mockResolvedValue(undefined);
+    try {
+      await new WorkspaceService(
+        db.prisma,
+        new EventBusService(),
+        transcripts,
+        host,
+      ).delete({ id: workspaceId });
+
+      // 删除返回时两条链都已发起（清理链不阻塞返回——R96）；各自只带一个 id
+      expect(deletedSpy).toHaveBeenCalledTimes(2);
+      const shapes = deletedSpy.mock.calls.map(([ids]) => [...ids]);
+      expect(shapes.map((ids) => ids.length)).toEqual([1, 1]);
+      expect(new Set(shapes.map((ids) => ids[0]))).toEqual(
+        new Set([a.session.id, b.id]),
+      );
+      // 会话 a 的链被压住 = 两条链未全部 settle：记录文件尚未删
+      expect(removeSpy).not.toHaveBeenCalled();
+
+      open();
+      await untilTrue(() => removeSpy.mock.calls.length > 0);
+      expect(removeSpy).toHaveBeenCalledTimes(1);
+      expect([...removeSpy.mock.calls[0][0]].sort()).toEqual(
+        [a.session.id, b.id].sort(),
+      );
+      // 两条链各结算一次 SessionEnd(session_deleted)
+      expect(runs.map((run) => run.event)).toEqual([
+        'SessionEnd',
+        'SessionEnd',
+      ]);
+      expect(runs.map((run) => run.payload.reason)).toEqual([
+        'session_deleted',
+        'session_deleted',
+      ]);
+    } finally {
+      open();
+      deletedSpy.mockRestore();
+      removeSpy.mockRestore();
+    }
   });
 
   it('Nest 图：HooksModule 装配出 HookService，会话记录门面为真身且全图同一实例；依赖覆盖项经 HOOKS_DEPS 注入', async () => {

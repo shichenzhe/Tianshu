@@ -52,7 +52,9 @@ export async function hookWorkspaceDirectoryOf(
     where: { id: workspaceId },
     select: { directoryPath: true },
   });
-  return row?.directoryPath ? normalizeWorkspacePath(row.directoryPath) : null;
+  return row?.directoryPath?.trim()
+    ? normalizeWorkspacePath(row.directoryPath)
+    : null;
 }
 
 /** 会话运行目录：会话所属工作空间的绑定目录（未绑定 / 会话不存在为 null） */

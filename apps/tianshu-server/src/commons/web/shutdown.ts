@@ -16,7 +16,7 @@ export interface ShutdownApp {
 }
 
 /** 统一收口自己接管的信号（main.ts gracefullShutdown 的 process.once 清单中
- *  属于 Nest ShutdownSignal 的那部分——SIGBREAK 不在其列） */
+ * 属于 Nest ShutdownSignal 的那部分——SIGBREAK 不在其列） */
 const OWNED_SHUTDOWN_SIGNALS: readonly ShutdownSignal[] = [
   ShutdownSignal.SIGTERM,
   ShutdownSignal.SIGINT,
@@ -27,7 +27,10 @@ const OWNED_SHUTDOWN_SIGNALS: readonly ShutdownSignal[] = [
  *  先派发，跑完销毁链即自行摘监听并以同信号重发终止进程——后注册的统一收口
  *  里的 SessionEnd 结算拿不到预算（R82 不成立，且 fail-open 下静默失败）。
  *  这两个信号由统一收口处理：shutdownAndExit 的 app.close() 跑的就是同一条
- *  销毁链，环节不缺 */
+ *  销毁链，环节不缺
+ *  返回值必须非空：Nest 的 enableShutdownHooks([]) 回退为挂全部信号——
+ *  OWNED_SHUTDOWN_SIGNALS 若日后扩到全量会静默反转这里的意图（缺省清单由
+ *  test/relay/relay-client.spec.ts 钉住） */
 export function nestedShutdownSignals(
   owned: readonly ShutdownSignal[] = OWNED_SHUTDOWN_SIGNALS,
 ): ShutdownSignal[] {
@@ -48,9 +51,13 @@ export const CLOSE_FALLBACK_MS = 3_000;
  *  销毁链再退出）；原生服务端缺席 / 不支持 closeAllConnections 时无事发生 */
 async function closeWithFallback(app: ShutdownApp): Promise<void> {
   const forceTimer = setTimeout(() => {
-    const server = app.getHttpServer?.() as
-      { closeAllConnections?: () => void } | undefined;
-    server?.closeAllConnections?.();
+    try {
+      const server = app.getHttpServer?.() as
+        { closeAllConnections?: () => void } | undefined;
+      server?.closeAllConnections?.();
+    } catch (error) {
+      console.error('[shutdown] 强收 HTTP 连接异常（继续等待 close）:', error);
+    }
   }, CLOSE_FALLBACK_MS);
   try {
     await app.close();

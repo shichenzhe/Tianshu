@@ -161,12 +161,16 @@ export class WorkspaceService {
       await tx.workspace.delete({ where: { id: dto.id } });
     });
     // HK + TR：SessionEnd(session_deleted) 先结算、记录文件随后删（裁定
-    // R13）——清理链不阻塞删除返回（R96，桌面 deleteWorkspace 同形）；门面
-    // 与投影器均自吞错，迟于本点的遗漏由启动清扫兜底。链头对 hooks 缺席
-    // 兜底（直构可缺省）：可选链会短路整条链
-    void (this.hooks?.sessionDeleted(sessionIds) ?? Promise.resolve()).finally(
-      () => void this.transcripts?.remove(sessionIds),
-    );
+    // R13）——逐会话各起一条链、互不等待（桌面 deleteWorkspace 同形，裁定
+    // R62），全部完成再删记录文件；清理链不阻塞删除返回（R96）。门面与
+    // 投影器均自吞错，迟于本点的遗漏由启动清扫兜底。hooks 缺席时直接走
+    // 投影器（可选链会短路整条链）
+    const hooks = this.hooks;
+    void (
+      hooks
+        ? Promise.all(sessionIds.map((id) => hooks.sessionDeleted([id])))
+        : Promise.resolve()
+    ).finally(() => void this.transcripts?.remove(sessionIds));
     this.publishChanged();
     return null;
   }

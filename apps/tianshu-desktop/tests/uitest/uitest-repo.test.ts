@@ -31,6 +31,10 @@
  * 事务里先删步骤结果再删运行行、事务后重算最近结果、候选与孤儿目录都删、
  * 判孤儿与删行按 500 分批、单个目录删不掉只记 warn。文件系统操作经假的
  * RunArtifacts（真实现对真目录的测试在 run-artifacts.test）。
+ * DR 批2 终审修复（F-M2 / F-M3 / F-M4 / F-M7）：两处 DELETE 的 where 带归属
+ * 谓词（候选里混进别人的运行也删不到——重算与删目录同样只针对真正删掉
+ * 的）、判孤儿的 findMany 恰按批查且不带归属、事务超时 30 秒、目录读取失败
+ * 包成「运行目录读取失败: …」而库的错误原样上抛。
  */
 import {
   existsSync,
@@ -2197,9 +2201,10 @@ describe("目录与本地字段（DR 批1 Task 4）", () => {
     expect(prismaStub.testFolder.create).not.toHaveBeenCalled();
     // 上级与其祖先逐级各查一次，且每一次都带 userId——漏传时 Prisma 把
     // undefined 当「不过滤」，别人的目录行也能被当成自己的祖先
+    // （calls 的元素是 any[]，解构成元组类型过不了类型检查——按 call[0] 取）
     expect(
       prismaStub.testFolder.findFirst.mock.calls.map(
-        ([arg]: [{ where: { id: number; userId: number } }]) => arg.where,
+        (call) => (call[0] as { where: { id: number; userId: number } }).where,
       ),
     ).toEqual([
       { id: 5, userId: UID },
@@ -3248,6 +3253,16 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
   const NOW = new Date("2026-12-20T00:00:00.000Z");
   const CUTOFF = new Date("2026-11-20T00:00:00.000Z"); // 30 天前
 
+  /** 归属选回（终审修复 F-M2）：删行前事务里按 { userId, workspaceId,
+   *  id IN } 选回本人用例——缺省「批里的用例都是本人的」（实参里的 id 原样
+   *  回），要模拟「候选里混进别人的运行」的用例自行覆盖返回值 */
+  beforeEach(() => {
+    prismaStub.testCase.findMany.mockImplementation(
+      async (args: { where: { id: { in: number[] } } }) =>
+        args.where.id.in.map((id) => ({ id })),
+    );
+  });
+
   /** 候选查询（$queryRawUnsafe）的返回：每条候选的 caseId = id × 10 */
   function candidates(...ids: number[]) {
     prismaStub.$queryRawUnsafe.mockResolvedValueOnce(
@@ -3289,6 +3304,12 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     expect(sql).toContain("r.status <> 'running'");
     expect(sql).toContain("COALESCE(r.finishedAt, r.startedAt) < ?");
     expect(params).toEqual([1, 7, CUTOFF]);
+    // 判孤儿（终审修复 F-M3）：恰一次、恰按批查「这些 id 里还有运行行的」，
+    // 不带归属——目录是全机一份，别人的、运行中的运行行在就不是孤儿
+    // （toStrictEqual：where 里多出 userId 之类的键会红）
+    expect(prismaStub.testRun.findMany.mock.calls).toStrictEqual([
+      [{ where: { id: { in: [11, 12, 999] } }, select: { id: true } }],
+    ]);
     expect(result).toEqual({ count: 2, bytes: 800 }); // 两条候选的目录 700 + 孤儿目录 100
     expect(prismaStub.$transaction).not.toHaveBeenCalled();
     expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
@@ -3305,12 +3326,33 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
       now: NOW,
     });
     expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+    // 超时放宽到 30 秒（终审修复 F-M4）：不传就是 Prisma 交互式事务的默认
+    // 5 秒，重用户第一次大清理在冷缓存 / 杀毒介入时会被锁在门外
+    expect(prismaStub.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+      timeout: 30_000,
+    });
+    // 归属谓词在 DELETE 自身（终审修复 F-M2）：事务里先按本次调用方的
+    // userId + workspaceId 选回本批候选涉及的用例，两处 where 只放行所属
+    // 用例在选回结果里的运行
+    expect(prismaStub.testCase.findMany.mock.calls).toStrictEqual([
+      [
+        {
+          where: { userId: 1, workspaceId: 7, id: { in: [110, 120] } },
+          select: { id: true },
+        },
+      ],
+    ]);
     expect(prismaStub.testStepResult.deleteMany).toHaveBeenCalledWith({
       where: { runId: { in: [11, 12] } },
     });
     expect(prismaStub.testRun.deleteMany).toHaveBeenCalledWith({
-      where: { id: { in: [11, 12] } },
+      where: { id: { in: [11, 12] }, caseId: { in: [110, 120] } },
     });
+    // 事务删行先于重算最近结果（invocationCallOrder——deleteFolder 同款钉法）：
+    // 先重算后删行时「最近运行」会指向随后被删掉的运行
+    expect(
+      prismaStub.testRun.deleteMany.mock.invocationCallOrder.at(-1),
+    ).toBeLessThan(prismaStub.$executeRawUnsafe.mock.invocationCallOrder[0]!);
     // 重算最近结果：恰一次，实参是两条候选的用例 id（不是运行 id）
     const recompute = prismaStub.$executeRawUnsafe.mock.calls[0] as [
       string,
@@ -3323,6 +3365,111 @@ describe("pruneRuns（DR 批2 Task 2，DR37）", () => {
     expect(recompute.slice(1)).toEqual([110, 120]);
     expect(fake.removed).toEqual([11, 999]);
     expect(result).toEqual({ count: 2, bytes: 400 });
+  });
+
+  it("归属谓词（终审修复 F-M2）：候选里混进别人的运行——它的运行行与步骤结果行删不到，不重算它的用例，它的目录也不删", async () => {
+    candidates(11, 12);
+    const fake = fakeArtifacts([11, 12, 999]);
+    fake.bytesOf.set(11, 300).set(12, 400);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }, { id: 12 }]);
+    // 选回的本人用例只有 110：120 是别人的（或他空间的）——候选查询本不该
+    // 给出它，这里模拟实参混进了别人的运行 12
+    prismaStub.testCase.findMany.mockResolvedValueOnce([{ id: 110 }]);
+    const result = await UitestRepo.pruneRuns(1, 7, 30, false, {
+      ...fake,
+      now: NOW,
+    });
+    expect(prismaStub.testCase.findMany).toHaveBeenCalledWith({
+      where: { userId: 1, workspaceId: 7, id: { in: [110, 120] } },
+      select: { id: true },
+    });
+    expect(prismaStub.testStepResult.deleteMany).toHaveBeenCalledWith({
+      where: { runId: { in: [11] } },
+    });
+    expect(prismaStub.testRun.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: [11] }, caseId: { in: [110] } },
+    });
+    // 重算只算本人的用例；目录只删真正删了行的运行的（12 的目录还在）与孤儿的
+    expect(prismaStub.$executeRawUnsafe.mock.calls[0].slice(1)).toEqual([110]);
+    expect(fake.removed).toEqual([11, 999]);
+    expect(result).toEqual({ count: 2, bytes: 700 });
+  });
+
+  it("归属谓词（终审修复 F-M2）：一批里没有本人的运行——这一批不发 DELETE、不重算，孤儿目录照删", async () => {
+    candidates(11);
+    const fake = fakeArtifacts([11, 999]);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }]);
+    prismaStub.testCase.findMany.mockResolvedValueOnce([]);
+    await UitestRepo.pruneRuns(1, 7, 30, false, { ...fake, now: NOW });
+    expect(prismaStub.$transaction).toHaveBeenCalledTimes(1);
+    expect(prismaStub.testStepResult.deleteMany).not.toHaveBeenCalled();
+    expect(prismaStub.testRun.deleteMany).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(fake.removed).toEqual([999]);
+  });
+
+  it("目录列举失败（终审修复 F-M7）：包成「运行目录读取失败: …」抛出；预览与真删都到不了写库那一步，目录不动", async () => {
+    candidates(11);
+    const fake = fakeArtifacts([11]);
+    const broken = {
+      ...fake.artifacts,
+      listRunDirIds: () => {
+        throw new Error("EACCES: permission denied, scandir 'C:\\runs'");
+      },
+    };
+    await expect(
+      UitestRepo.pruneRuns(1, 7, 30, true, { artifacts: broken, now: NOW }),
+    ).rejects.toThrow(
+      "运行目录读取失败: EACCES: permission denied, scandir 'C:\\runs'",
+    );
+    candidates(11);
+    await expect(
+      UitestRepo.pruneRuns(1, 7, 30, false, { artifacts: broken, now: NOW }),
+    ).rejects.toThrow("运行目录读取失败: EACCES");
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(prismaStub.$executeRawUnsafe).not.toHaveBeenCalled();
+    expect(fake.removed).toEqual([]);
+  });
+
+  it("真删时第二次列举失败（终审修复 F-M7）：事务尚未开、目录未删", async () => {
+    candidates(11);
+    const fake = fakeArtifacts([11]);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }]);
+    const flaky = {
+      ...fake.artifacts,
+      listRunDirIds: vi
+        .fn<() => number[]>()
+        .mockReturnValueOnce([11])
+        .mockImplementationOnce(() => {
+          throw new Error("EBUSY: resource busy or locked, scandir 'C:\\runs'");
+        }),
+    };
+    await expect(
+      UitestRepo.pruneRuns(1, 7, 30, false, { artifacts: flaky, now: NOW }),
+    ).rejects.toThrow("运行目录读取失败: EBUSY");
+    expect(prismaStub.$transaction).not.toHaveBeenCalled();
+    expect(fake.removed).toEqual([]);
+  });
+
+  it("算字节失败（终审修复 F-M7）：同样包一层；库的错误不包、原文样上抛", async () => {
+    candidates(11);
+    const fake = fakeArtifacts([11]);
+    prismaStub.testRun.findMany.mockResolvedValue([{ id: 11 }]);
+    const noBytes = {
+      ...fake.artifacts,
+      dirBytes: () => {
+        throw new Error("EPERM: operation not permitted");
+      },
+    };
+    await expect(
+      UitestRepo.pruneRuns(1, 7, 30, true, { artifacts: noBytes, now: NOW }),
+    ).rejects.toThrow("运行目录读取失败: EPERM: operation not permitted");
+    prismaStub.$queryRawUnsafe.mockRejectedValueOnce(
+      new Error("database is locked"),
+    );
+    await expect(
+      UitestRepo.pruneRuns(1, 7, 30, true, { ...fake, now: NOW }),
+    ).rejects.toThrow("database is locked");
   });
 
   it("重算最近结果：实参是候选的用例 id，同一用例的多条候选只算一次", async () => {

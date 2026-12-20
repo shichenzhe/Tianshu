@@ -8,6 +8,8 @@
  *   都不算；
  * - dirBytes：递归求和文件字节数，目录不存在回 0；
  * - removeDir：连内容一起删，目录不存在不抛（rmSync force）。
+ * DR 批2 终审修复（F-M7）：listRunDirIds 只把 ENOENT 归空——其余错误照抛
+ * （传一个文件路径当 runsDir → ENOTDIR），包文案是仓储的事（uitest-repo.test）。
  */
 import fs from "node:fs";
 import os from "node:os";
@@ -42,6 +44,13 @@ describe("run-artifacts（DR 批2 Task 2，DR37）", () => {
     fs.writeFileSync(path.join(root, "9"), "x");
     expect(nodeRunArtifacts.listRunDirIds(root)).toEqual([3, 12, 2147483647]);
     expect(nodeRunArtifacts.listRunDirIds(path.join(root, "nope"))).toEqual([]);
+  });
+
+  it("listRunDirIds：runsDir 不是目录（传了一个文件）→ 抛 ENOTDIR，不归空（只有 ENOENT 才归空）", () => {
+    fs.writeFileSync(path.join(root, "a-file"), "x");
+    expect(() =>
+      nodeRunArtifacts.listRunDirIds(path.join(root, "a-file")),
+    ).toThrow("ENOTDIR");
   });
 
   it("dirBytes：递归求和；目录不存在回 0", () => {

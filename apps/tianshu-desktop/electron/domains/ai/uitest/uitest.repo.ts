@@ -41,6 +41,10 @@
  * 结果与运行行，事务后对受影响用例重算三个「最近」字段，再删候选与孤儿
  * 目录（单个目录删不掉只记 warn）。文件系统操作全部经 run-artifacts 的
  * RunArtifacts 接口（可注入，测试换成假的），本文件不直接遍历与删目录。
+ * DR 批2 终审修复：两处 DELETE 自带归属谓词（事务里先按 userId +
+ * workspaceId 选回本人用例，候选实参里混进别人的运行也删不到——重算与删
+ * 目录同样只针对真正删掉的）、事务超时放宽到 30 秒、目录读取失败包成
+ * 「运行目录读取失败: …」。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -405,7 +409,7 @@ async function queryRunListCounts(
 const PRUNE_CHUNK_SIZE = 500;
 
 /** 按 500 个一批切（IN 列表的绑定参数上限，批 1 的 CASE_IDS_MAX 同一口径） */
-function chunked<T>(items: T[], size = PRUNE_CHUNK_SIZE): T[][] {
+function chunked<T>(items: readonly T[], size = PRUNE_CHUNK_SIZE): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) {
     out.push(items.slice(i, i + size));
@@ -469,7 +473,8 @@ async function findOrphanDirIds(
   runsDir: string,
 ): Promise<number[]> {
   const orphans: number[] = [];
-  for (const batch of chunked(artifacts.listRunDirIds(runsDir))) {
+  const dirIds = readRunDirs(() => artifacts.listRunDirIds(runsDir));
+  for (const batch of chunked(dirIds)) {
     const alive = await prisma.testRun.findMany({
       where: { id: { in: batch } },
       select: { id: true },
@@ -478,6 +483,19 @@ async function findOrphanDirIds(
     orphans.push(...batch.filter((id) => !aliveIds.has(id)));
   }
   return orphans;
+}
+
+/** 读运行目录（列举 / 算字节）失败时包一层可读文案再抛（终审修复 F-M7）：
+ *  ENOENT 已在 run-artifacts 归空，到这里的都是「目录读不了」——裸抛出去
+ *  渲染层 toast 的是 EACCES: permission denied, scandir 'C:\…'；只包目录
+ *  读取这一段，候选查询与删行的错误原样上抛（uitest-ipc「截图读取失败:
+ *  …」同款先例） */
+function readRunDirs<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (cause) {
+    throw new Error(`运行目录读取失败: ${describeCause(cause)}`, { cause });
+  }
 }
 
 /** 一条运行的产物目录路径：runsDir/<runId>（目录名即运行 id） */
@@ -497,14 +515,74 @@ function sumDirBytes(
   );
 }
 
-/** 一个事务里按批删候选：每批先删步骤结果再删运行行（deleteCase 同序） */
-async function deleteCandidateRows(runIds: number[]): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    for (const batch of chunked(runIds)) {
-      await tx.testStepResult.deleteMany({ where: { runId: { in: batch } } });
-      await tx.testRun.deleteMany({ where: { id: { in: batch } } });
-    }
+/** 交互式事务的超时（终审修复 F-M4）：Prisma 缺省 5 秒——SQLite 删行在冷
+ *  缓存 / 杀毒介入时可能越线，重用户第一次大清理会被锁在门外、同一范围再点
+ *  还是超时。失败是安全的：整体回滚、目录未动 */
+const PRUNE_TX_TIMEOUT_MS = 30_000;
+
+/** 事务客户端在本路径用到的三个模型（归属选回 + 两处删行）：交互式事务
+ *  回传的 tx 满足它；单测里 tx 即 prisma 桩本体 */
+type PruneTx = Pick<typeof prisma, "testCase" | "testRun" | "testStepResult">;
+
+/** 本批候选涉及的用例里归本次调用方的那些（id）：按 userId + workspaceId
+ *  选回——他人的与他空间的不在（RUN_LIST_FROM 同一对键） */
+async function ownedCaseIds(
+  tx: PruneTx,
+  userId: number,
+  workspaceId: number,
+  batch: readonly PruneCandidate[],
+): Promise<number[]> {
+  const caseIds = [...new Set(batch.map((row) => row.caseId))];
+  const rows = await tx.testCase.findMany({
+    where: { userId, workspaceId, id: { in: caseIds } },
+    select: { id: true },
   });
+  return rows.map((row) => row.id);
+}
+
+/** 删一批候选，归属谓词在 DELETE 自身（终审修复 F-M2）：两处 deleteMany 的
+ *  where 只放行「所属用例是本次调用方的」运行——先在同一事务里选回本人用例
+ *  （ownedCaseIds；testRun / testStepResult 与 testCase 之间没有关系，Prisma
+ *  的关系过滤用不上），再只删 caseId 在选回结果里的候选，候选实参里即便混进
+ *  别人的运行也删不到。每批先删步骤结果再删运行行（deleteCase 同序）；一批
+ *  里没有本人的运行就跳过（in 空数组本也无害，省一次往返——deleteCase 同
+ *  口径）。回这一批真正删了行的候选，重算最近结果与删目录只用它们 */
+async function deleteOwnedBatch(
+  tx: PruneTx,
+  userId: number,
+  workspaceId: number,
+  batch: readonly PruneCandidate[],
+): Promise<PruneCandidate[]> {
+  const owned = new Set(await ownedCaseIds(tx, userId, workspaceId, batch));
+  const mine = batch.filter((row) => owned.has(row.caseId));
+  if (mine.length === 0) return [];
+  const runIds = mine.map((row) => row.id);
+  await tx.testStepResult.deleteMany({ where: { runId: { in: runIds } } });
+  await tx.testRun.deleteMany({
+    where: { id: { in: runIds }, caseId: { in: [...owned] } },
+  });
+  return mine;
+}
+
+/** 一个事务里按批删候选（每批见 deleteOwnedBatch）；回真正删了行的候选
+ *  （跨批合并）。超时见 PRUNE_TX_TIMEOUT_MS */
+async function deleteCandidateRows(
+  userId: number,
+  workspaceId: number,
+  candidates: readonly PruneCandidate[],
+): Promise<PruneCandidate[]> {
+  const deleted: PruneCandidate[] = [];
+  await prisma.$transaction(
+    async (tx) => {
+      for (const batch of chunked(candidates)) {
+        deleted.push(
+          ...(await deleteOwnedBatch(tx, userId, workspaceId, batch)),
+        );
+      }
+    },
+    { timeout: PRUNE_TX_TIMEOUT_MS },
+  );
+  return deleted;
 }
 
 /** 逐个删盘上确有的运行目录（调用方给的是清单里该删的那些）。单个删不掉
@@ -1161,11 +1239,14 @@ export default class UitestRepo {
    *  - 预览（dryRun）：只算数，零写入——count 是候选条数，bytes 是候选
    *    目录与孤儿目录（R-7：uitest/runs/ 下有目录、库里没有对应运行行的
    *    ——删用例后留下的那种）的字节数之和；count 只数库里的运行行。
-   *  - 真删：一个事务里按批先删步骤结果再删运行行 → 事务后对受影响用例
-   *    重算三个「最近」字段（recomputeLastRun，DR59——否则「最近运行」指向
-   *    已删掉的运行）→ 删候选与孤儿的目录；单个目录删不掉只记 warn，不让
-   *    清理失败（R-8）。没有候选时不开事务、不重算，但孤儿目录照删——预览
-   *    把它的体积报给了用户，确认后得真能释放 */
+   *  - 真删：一个事务里按批先删步骤结果再删运行行（DELETE 自带归属谓词，
+   *    见 deleteOwnedBatch）→ 事务后对真正删掉运行的用例重算三个「最近」
+   *    字段（recomputeLastRun，DR59——否则「最近运行」指向已删掉的运行）→
+   *    删候选与孤儿的目录；单个目录删不掉只记 warn，不让清理失败（R-8）。
+   *    没有候选时不开事务、不重算，但孤儿目录照删——预览把它的体积报给了
+   *    用户，确认后得真能释放。
+   *  - 目录列举 / 算字节失败抛「运行目录读取失败: …」（readRunDirs），预览
+   *    与真删都在动库之前；库的错误原样上抛 */
   static async pruneRuns(
     userId: number,
     workspaceId: number,
@@ -1182,43 +1263,59 @@ export default class UitestRepo {
       pruneCutoff(now, beforeDays),
     );
     const orphanIds = await findOrphanDirIds(artifacts, runsDir);
-    const bytes = sumDirBytes(artifacts, runsDir, [
-      ...candidates.map((row) => row.id),
-      ...orphanIds,
-    ]);
+    const bytes = readRunDirs(() =>
+      sumDirBytes(artifacts, runsDir, [
+        ...candidates.map((row) => row.id),
+        ...orphanIds,
+      ]),
+    );
     if (!dryRun) {
-      await UitestRepo.applyPrune(artifacts, runsDir, candidates, orphanIds);
+      await UitestRepo.applyPrune(
+        userId,
+        workspaceId,
+        artifacts,
+        runsDir,
+        candidates,
+        orphanIds,
+      );
     }
     return { count: candidates.length, bytes };
   }
 
   /** 真删的两段：候选非空才做「事务删行 → 重算最近结果」；删目录独立——
-   *  只要有该删的目录（候选的或孤儿的）就做。顺序有讲究：
+   *  只要有该删的目录（真正删掉行的候选的、或孤儿的）就做。顺序有讲究：
    *  - 盘上目录清单在动库之前取（findOrphanDirIds 之后第二次列举）：列举
    *    失败时整次清理在这里抛出，库未动；行删掉之后不再碰目录列举。
    *  - 目录在事务提交之后才删——删库失败时目录原样保留。
-   *  - 只删清单里确有的目录（候选的运行未必有目录）；重算按批调（caseIds
-   *    的 IN 列表同样受绑定参数上限约束） */
+   *  - 只删清单里确有的目录（候选的运行未必有目录）；重算与删目录都只用
+   *    deleteCandidateRows 回的「真正删掉行的候选」（归属谓词拦下的一并不
+   *    碰）；重算按批调（caseIds 的 IN 列表同样受绑定参数上限约束） */
   private static async applyPrune(
+    userId: number,
+    workspaceId: number,
     artifacts: RunArtifacts,
     runsDir: string,
     candidates: readonly PruneCandidate[],
     orphanIds: readonly number[],
   ): Promise<void> {
-    const runIds = candidates.map((row) => row.id);
-    const doomed = new Set([...runIds, ...orphanIds]);
-    const dirIds = doomed.size === 0 ? [] : artifacts.listRunDirIds(runsDir);
-    if (candidates.length > 0) {
-      await deleteCandidateRows(runIds);
-      const caseIds = [...new Set(candidates.map((row) => row.caseId))];
-      for (const batch of chunked(caseIds)) {
-        await UitestRepo.recomputeLastRun(batch);
-      }
+    const doomed = new Set([...candidates.map((row) => row.id), ...orphanIds]);
+    const dirIds =
+      doomed.size === 0
+        ? []
+        : readRunDirs(() => artifacts.listRunDirIds(runsDir));
+    const deleted =
+      candidates.length === 0
+        ? []
+        : await deleteCandidateRows(userId, workspaceId, candidates);
+    const caseIds = [...new Set(deleted.map((row) => row.caseId))];
+    for (const batch of chunked(caseIds)) {
+      await UitestRepo.recomputeLastRun(batch);
     }
+    const goneDirs = new Set([...orphanIds, ...deleted.map((row) => row.id)]);
     removeRunDirs(
       artifacts,
       runsDir,
-      dirIds.filter((id) => doomed.has(id)),
+      dirIds.filter((id) => goneDirs.has(id)),
     );
   }
 

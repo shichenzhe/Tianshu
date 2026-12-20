@@ -57,6 +57,7 @@ import type {
   UitestRunStatus,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import type { WorkspaceRecord } from "../../src-react/domains/ai/api/workspace.api";
+import type { ConnectionView } from "../../src-react/domains/ai/server/api/server.api";
 import { formatDateTime } from "../../src-react/domains/ai/automation/lib/run-display";
 import { toast } from "sonner";
 import {
@@ -719,6 +720,48 @@ describe("CaseListView 行菜单（DR18）", () => {
         folderId: null,
       }),
     );
+  });
+
+  it("从团队同步：团队只读行菜单「从团队同步」→ caseSyncFromTeam(id, connId) →「已同步」，失效用例列表与运行列表（同步把团队侧的用例名写回本地，运行列表的 caseName 跟着变；R-b3 补遗）", async () => {
+    // 发布 / 同步的目标连接：已配置 memberAk 且已连接者取首个
+    vi.mocked(ServerApi.listConnections).mockResolvedValue({
+      activeConnId: "c1",
+      connections: [
+        {
+          id: "c1",
+          name: "团队无头端",
+          mode: "direct",
+          state: "connected",
+          capabilities: ["chat", "team", "caseLibrary"],
+          memberAk: "ak-1",
+        } as ConnectionView,
+      ],
+    });
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", centralId: "cc-9" }),
+    ]);
+    vi.mocked(UitestApi.caseSyncFromTeam).mockResolvedValue({
+      synced: true,
+      detached: false,
+    });
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: "从团队同步" }),
+    );
+    await waitFor(() =>
+      expect(UitestApi.caseSyncFromTeam).toHaveBeenCalledWith(1, "c1"),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("已同步团队最新版本"),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", "list"],
+    });
   });
 
   it("优先级…：下拉初值是这一行现在的优先级；选「未设置」传 null、选 P2 传 2，之后失效用例列表", async () => {

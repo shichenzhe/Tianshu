@@ -27,8 +27,9 @@
  *   list.deleteBody，红色确定）。
  * - 改动了用例数据（启停、删除、发布、同步、运行、优先级）之后失效
  *   ["uitest","cases"] 前缀键——同时命中带与不带 workspaceId 的列表查询。删除
- *   另外失效运行列表（invalidateAfterCaseWrite：删用例级联删运行行，运行记录页
- *   JOIN 不到这一行了）。
+ *   与从团队同步另外失效运行列表（invalidateAfterCaseWrite：删用例级联删运行行，
+ *   运行记录页 JOIN 不到这一行了；同步把团队侧的用例名写回本地，运行列表行的
+ *   caseName 跟着变）。
  * - 在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步四件事共用一个 ref
  *   守卫 + busy 状态——useConfirm 一确认就关框、菜单项选中时菜单也已关，在途
  *   窗口里没有留驻的闸；在途中「⋯」触发器看着是禁用（aria-disabled）并
@@ -224,7 +225,8 @@ function useRowMenuActions({
   }
 
   /** 失效用例列表（["uitest","cases"] 前缀键，带与不带 workspaceId 的都命中）——
-   *  启停 / 发布 / 同步用；删除走 invalidateAfterCaseWrite（连带运行列表） */
+   *  只有启停 / 发布用（不进运行列表）；删除与从团队同步走
+   *  invalidateAfterCaseWrite（连带运行列表） */
   async function invalidateCases(): Promise<void> {
     await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
   }
@@ -308,7 +310,8 @@ function useRowMenuActions({
   }
 
   /** 从团队同步（R67/R68）：detached=true=中心已删（主进程已恢复私有
-   *  可编辑），toast 后失效列表即得；成功为五字段权威刷新 */
+   *  可编辑），toast 后失效列表即得；成功为五字段权威刷新——用例名也在其中
+   *  （主进程经 upsertCentralCache 落 name），所以连同运行列表一起失效 */
   async function handleSync() {
     if (teamConnId === null) {
       toast.error(t("uitest:list.publishNoConnection"));
@@ -325,7 +328,7 @@ function useRowMenuActions({
         } else {
           toast.success(t("uitest:list.toastSynced"));
         }
-        await invalidateCases();
+        await invalidateAfterCaseWrite(queryClient);
       } catch (e) {
         reportFailure(e);
       }

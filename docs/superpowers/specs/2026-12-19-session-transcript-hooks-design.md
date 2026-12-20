@@ -109,7 +109,7 @@
 4. 配置变更的信任模型分三派：工作区信任门控（Claude Code、Codex、Gemini、Qwen、Cursor、Copilot CLI、Devin）；绑定指纹、变更即复审（Codex 按定义哈希、Gemini 按名称 + 命令、Qwen 按精确配置、Hermes 按命令串）；无独立信任步骤（Kimi、iFlow、OpenClaw「放置即启用」、Cline）。全行业对「克隆进来的恶意仓库配置」与「模型自己改写配置」两个向量都只是部分覆盖。
 5. Stop 防循环：`stop_hook_active` 标志加硬上限——Claude Code / Copilot CLI / Qwen 为 8，Cursor / Amp 为 5，Kimi 仅 1。
 
-**天枢的取法**：契约层（事件名、配置形状、stdin 字段、退出码、JSON 输出）照搬 Claude Code，使既有脚本与使用心智零迁移；安全层取严——**逐 hook 指纹批准制**（裁定 B3），两个向量都堵死。缺省超时取 60 秒（Qwen 同款；Claude Code 的 600 秒对桌面应用的交互等待过长，上限仍开到 600 供批处理类脚本）；Stop 续跑上限取 8（Claude Code 同款）；`if` / `once` / `asyncRewake` / `onFailure: block` / `prompt`·`agent` 型 hook 不取（YAGNI，非目标）。
+**天枢的取法**：契约层（事件名、配置形状、stdin 字段、退出码、JSON 输出）照搬 Claude Code，使既有脚本与使用心智零迁移；安全层取严——**逐 hook 指纹批准制**（裁定 B3），两个向量都堵死。批准制覆盖的是 hook **定义**（命令串 / URL）；定义所引用的文件不在指纹内——批准 `npm test`、`sh .tianshu/hooks/lint.sh` 这类引用工作空间内文件的命令，等于信任该工作空间的全部写者，这是与 Claude Code 同款的既有限制（第三向量，批 3 裁定 R118：文档明示，引擎级缓解记台账）。缺省超时取 60 秒（Qwen 同款；Claude Code 的 600 秒对桌面应用的交互等待过长，上限仍开到 600 供批处理类脚本）；Stop 续跑上限取 8（Claude Code 同款）；`if` / `once` / `asyncRewake` / `onFailure: block` / `prompt`·`agent` 型 hook 不取（YAGNI，非目标）。
 
 ## §4 TR：会话记录 JSONL
 
@@ -305,7 +305,7 @@
 - 定义变了（命令改一个字符）= 新指纹 = 重新待审阅。被拒的定义若再次出现且内容未变，保持静默。「重新审阅」是展示态：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本，不设撤销通道（批 2 裁定 R14）。
 - **批准/拒绝是唯一的入口**：`hooks:approve` / `hooks:reject` 两个 IPC 通道（服务端为 owner 门禁端点），模型没有任何工具能触达；写入安全审计（`hooks.approved` / `hooks.rejected`）。
 - 发现待审阅项时：渲染层广播 `hooks:pending` → toast「检测到 N 个待审阅的 Hook」带「去审阅」直达设置页。每个指纹集只提示一次；`hooks:pending` 与 `hooks:systemMessage` 只发主窗（设置弹窗只挂在主窗，文件窗无设置入口——批 2 裁定 R65）；同一时刻只保留一条待审阅 toast（固定 id，计数更新）。
-- 对照：Claude Code 是「会话启动时快照为可信基线，会话中变更待审」——磁盘上已有的配置在启动时被直接信任。天枢取严的理由：Tianshu 的 `write` 工具对工作空间内路径免审，模型可直写 `.tianshu/settings.json`；克隆的仓库也可携带该文件。两个向量在批准制下都失效。
+- 对照：Claude Code 是「会话启动时快照为可信基线，会话中变更待审」——磁盘上已有的配置在启动时被直接信任。天枢取严的理由：Tianshu 的 `write` 工具对工作空间内路径免审，模型可直写 `.tianshu/settings.json`；克隆的仓库也可携带该文件。两个向量在批准制下都失效。**审阅制不覆盖的第三向量**：已批准命令所引用的工作空间文件（脚本、`package.json` 的 scripts 等）内容变了，指纹不变、批准仍命中——多成员部署时等于「批准 = 信任该工作空间全部写者」；建议批准的命令只引用工作空间外的用户级脚本或绝对路径（批 3 裁定 R118）。
 - 设置页没有会话上下文：工作空间口径由下拉选择，缺省取第一个已绑定目录的工作空间；未选时只看用户级配置，批准仅对数据根分组目录口径生效（批 2 裁定 R23）。
 - 审阅记录按数据根共享、不按应用用户隔离：用户级配置文件本就是数据根口径，hook 进程以 OS 账户身份运行——安全边界是 OS 账户（批 2 裁定 R50）。审阅记录的写入只经 `hooks:approve` / `hooks:reject`：通用 `option:*` 通道拒写 `hookApproval` 类型（伪造的审阅行会绕过 `hooks.approved` 审计与工作空间归属校验，批 2 裁定 R49）。
 - 审阅动作恒按所选口径（用户 + 工作空间）回读配置定位定义，不走进程内已知定义的捷径（批 2 裁定 R55）。
@@ -436,14 +436,14 @@
 
 ### §5.11 服务端（裁定 B11）
 
-同一引擎、同一事件集、同一插入点（`core/tools/tool-gate.ts` + `chat-runner.service.ts` + `chat/chat-stream-orchestrator.ts` + 成员循环）。门面本体是 `@tianshu/core/hooks` 的宿主无关类 `HookHost`（批 3 裁定 R73），无头端 `HookService extends HookHost` 只做依赖注入（`HooksModule`）。
+同一引擎、同一插入点（`core/tools/tool-gate.ts` + `chat-runner.service.ts` + `chat/chat-stream-orchestrator.ts`）；**事件集 10/12**——无头端没有成员派发，`SubagentStart` / `SubagentStop` 没有触发点；`PreCompact` 只在显式压缩（`session/compact`）触发，`trigger` 恒为 `manual`（无头端没有自动压缩；批 3 裁定 R119）。门面本体是 `@tianshu/core/hooks` 的宿主无关类 `HookHost`（批 3 裁定 R73），无头端 `HookService extends HookHost` 只做依赖注入（`HooksModule`）。
 
 - **配置**：数据根 `settings.json`（用户级）+ 工作空间 `.tianshu/`（共享 / 本地）。无总开关（恒开，裁定 R75）。
-- **审阅**：owner 门禁端点——成员不可批准，否则成员可借工作空间配置在服务端主机上以服务进程权限执行命令。四端点全 owner 专属（裁定 R76）：`GET hooks/list`、`POST hooks/approve`、`POST hooks/reject`、`GET hooks/recent-runs`（capability `hooks`；wire 路径按仓内 kebab-case 惯例）。不暴露「打开配置」。门面错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 直出 404，信封 `message` 恰为错误码。
-- **留痕**：`MemberActionLog`（裁定 R77）——审阅 `hookApprove` / `hookReject` 带操作者、进团队活动流；运行期 `hookDenied` / `hookPermissionApproved` 无归属、不进活动流。
+- **审阅**：owner 门禁端点——成员不可批准，否则成员可借工作空间配置在服务端主机上以服务进程权限执行命令。**部署须知**：门禁只管「谁能引入 / 批准 hook 定义」；批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入），`UserPromptSubmit` / `Stop` / `PostToolUse` 的触发时机在成员手里——多成员部署建议只批准引用工作空间外（用户级脚本 / 绝对路径）的命令（裁定 R118）。四端点全 owner 专属（裁定 R76）：`GET hooks/list`、`POST hooks/approve`、`POST hooks/reject`、`GET hooks/recent-runs`（capability `hooks`；wire 路径按仓内 kebab-case 惯例）。不暴露「打开配置」。门面错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 直出 404，信封 `message` 恰为错误码。
+- **留痕**：`MemberActionLog`（裁定 R77）——审阅 `hookApprove` / `hookReject` 带操作者、进团队活动流（detail 只记 `fingerprint` 与 `event`，不记命令 / URL 原文——活动流全员可读，裁定 R110）；运行期 `hookDenied` / `hookPermissionApproved` 无归属、不进活动流。
 - **提示**：SSE 事件 `hooks.notice`（裁定 R81）；用户消息被拦截只经 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由，裁定 R79）。
 - **执行面**（裁定 R83）：命令 hook 子进程环境 = 服务进程环境 + `TIANSHU_PROJECT_DIR`；http hook 直连（无头端没有代理与网络安全门）。无人值守链路（automation / 编排图 / UI 测试）同样不注入。
-- **停机**（裁定 R82）：SIGTERM / SIGINT 时在 `app.close()` 之前结算本进程内活跃会话的 `SessionEnd`（预算 5 秒；只接管这两个信号，其余信号不结算——裁定 R95）——`HookService` 不挂 Nest 销毁钩子（`PrismaService` 在 `onModuleDestroy` 断库）。删除会话 / 工作空间时先结算 `SessionEnd(session_deleted)` 再删记录文件（不阻塞删除请求，裁定 R96）。
+- **停机**（裁定 R82）：SIGTERM / SIGINT 时在 `app.close()` 之前结算本进程内活跃会话的 `SessionEnd`（预算 5 秒；只接管这两个信号，其余信号不结算——裁定 R95）——`HookService` 不挂 Nest 销毁钩子（`PrismaService` 在 `onModuleDestroy` 断库）。删除会话 / 工作空间时先结算 `SessionEnd(session_deleted)` 再删记录文件（不阻塞删除请求，裁定 R96；批删时逐会话各起一条链、互不等待）。有客户端在线（桌面端挂着 `/event` SSE 长连接）时同样退出：`app.close()` 带 3 秒兜底时限——fastify 缺省只收空闲连接，到时强收全部 HTTP 连接让 close 走完再退（裁定 R115；停机最长 5 秒 + 3 秒 = 8 秒，小于 docker 缺省宽限 10 秒）。
 
 桌面单 UI 切到远程主机时，Hook 页经主机路由层走 `server:hooks*` 直通通道；用户消息被拦截时桌面把流内 `HOOK_PROMPT_BLOCKED` 错误 chunk 弹成与本地同款的提示（裁定 R80）。
 
@@ -590,11 +590,11 @@
 | R79 | 用户消息被拦截只经 `session.error`：runner 抛 `HOOK_PROMPT_BLOCKED: <理由>`，`describeSendError` 拆前缀码 | 服务端失败呈现的单一出口；另发 chunk 会与主机路由层合成的 error chunk 重复 | 同 §5.10 |
 | R80 | 远程拦截桥：桌面 `use-chat-send` 在远程主机下把流内 `HOOK_PROMPT_BLOCKED` 错误 chunk 弹成与本地 reject 链同款的文案（前缀码映射，理由内插）；本地主机同一条 chunk 仍不弹 | 流错误 toast 的抑制不分主机，而远程 `send` 202 即受理、不会因拦截拒绝——不补这一处，远程拦截被吞成静默 | 订正 §5.12「批 3 注意」 |
 | R81 | 服务端提示经新 SSE 事件 `hooks.notice`（`{ kind: "pending" \| "systemMessage"; count?; message?; sessionId? }`）；桌面主进程转发该事件（只发主窗——批 2 R65 的远程同构，裁定 R111），`hook-events.ts` 只处理当前激活主机的帧 | 服务端到桌面的既有通知通道只有 SSE 总线事件 | 新增 |
-| R82 | 停机结算走 `shutdownAndExit` 第三参（`app.close()` 之前），`HookService` 不挂 Nest 销毁钩子；两处删除面先结算 SessionEnd 再删记录文件（清理链不阻塞删除请求，裁定 R96） | `PrismaService` 在 `onModuleDestroy` 断库，而 Nest 按模块注册逆序调用销毁钩子 | 代价：停机多等最多 5 秒 |
+| R82 | 停机结算走 `shutdownAndExit` 第三参（`app.close()` 之前），`HookService` 不挂 Nest 销毁钩子；两处删除面先结算 SessionEnd 再删记录文件（清理链不阻塞删除请求，裁定 R96） | `PrismaService` 在 `onModuleDestroy` 断库，而 Nest 按模块注册逆序调用销毁钩子 | 代价：停机多等最多 5 秒（有客户端在线时再加 `app.close()` 的 3 秒兜底时限，裁定 R115——最长 8 秒） |
 | R83 | 子进程环境 = 服务进程环境 + `TIANSHU_PROJECT_DIR`；http hook 直连 | 服务端进程环境即部署者给定，无交互式代理设置 | 代价：http hook 不受网络策略约束 |
 | R84 | drift：`agent-tool-gate` 同构后回落；`agent-tool-hooks`、`agent-abort-race` 两对入册 | 双份判定链接线层是 §7「twin」测试策略的载体 | 同 §7 |
 | R85 | 服务端中止注册改身份守卫释放（`releaseAbort(sessionId, controller)`） | Stop 续跑等「同一会话新流接管」路径下，旧流 finally 会误删新流的注册（R60 的服务端同构） | 新增 |
-| R86 | 远程态 Hook 页：无总开关与「打开配置」；缺 `hooks` 能力提示主机版本不支持；成员 403 提示仅 owner 可审阅；四读写方法经 `routeInvoke` 走 `server:hooks*`，信封拆解复用 `requestRemote` | 设置页此前只有本地通道先例；远程不能改本机文件 | 代价：远程主机的配置编辑要登录主机改文件 |
+| R86 | 远程态 Hook 页：无总开关与「打开配置」；缺 `hooks` 能力提示该主机不提供 Hook 审阅（措辞经 R112 中性化——远程主机也可以是被控桌面端，与版本无关）；成员 403 提示仅 owner 可审阅；四读写方法经 `routeInvoke` 走 `server:hooks*`，信封拆解复用 `requestRemote` | 设置页此前只有本地通道先例；远程不能改本机文件 | 代价：远程主机的配置编辑要登录主机改文件 |
 
 **两端差异速览**
 
@@ -607,7 +607,8 @@
 | 提示事件 | 主窗 IPC `hooks:pending` / `hooks:systemMessage` | SSE `hooks.notice` |
 | 命令 hook 环境 | 命令工具同款子进程环境 + `TIANSHU_PROJECT_DIR` | 服务进程环境 + `TIANSHU_PROJECT_DIR` |
 | http hook | 走应用代理与网络安全门 | 直连 |
-| 退出 / 停机 | `before-quit` + 用户主动重启显式结算 | `shutdownAndExit` 关闭前步骤 |
+| 退出 / 停机 | `before-quit` + 用户主动重启显式结算 | `shutdownAndExit` 关闭前步骤；`app.close()` 带 3 秒兜底时限（裁定 R115） |
+| 事件集 | 12 事件（含成员派发的 `SubagentStart` / `SubagentStop`）；`PreCompact` 有自动与手动两种 `trigger` | 10 事件——无成员派发，`SubagentStart` / `SubagentStop` 不触发；没有自动压缩，`PreCompact` 只在显式 `session/compact` 触发（`trigger` 恒为 `manual`）（裁定 R119） |
 
 **已知行为与挂账**
 
@@ -616,13 +617,49 @@
 - 用户消息在无头端被拦截时，移动端与其它 SSE 消费方收到的是通用 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由）——没有专属样式。
 - `TeamModule` 导入 `HooksModule`：裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`（`TranscriptModule` 的工厂注入 `ConfigService`）；`createTeamTestApp` 已带。
 - SIGKILL 不结算 `SessionEnd`；`app.close()` 的非信号路径（测试装配）同样不结算。
-- 详见复杂度台账 P3-39（批 3 关账项）与 P3-40。
 - 统一收口只接管 SIGTERM / SIGINT（`enableShutdownHooks(nestedShutdownSignals())`，裁定 R95）：SIGHUP / SIGQUIT 等其余信号不做 `SessionEnd` 结算——Nest 自带的关停钩子跑完销毁链即以同信号重发终止进程；收口进行中再次收到 SIGTERM 按缺省处置立即终止。
-- 删除会话 / 工作空间的清理链不阻塞删除请求返回（裁定 R96）：`SessionEnd(session_deleted)` 结算完再删记录文件，但 HTTP 请求不等待它——进程紧接着退出时清理链可能没跑完（启动清扫兜底记录文件）。
+- 有客户端在线（桌面端挂着 `/event` SSE）时同样能退出（裁定 R115）：fastify 缺省 `forceCloseConnections: 'idle'` 只收空闲连接，`app.close()` 等不完活跃连接——统一收口给它 3 秒兜底时限，到时强收全部 HTTP 连接让 close 走完再退；代价是停机最长 5 秒结算 + 3 秒 = 8 秒，在途请求在时限后被掐断（修前是只要有客户端在线，SIGTERM 后进程就退不出）。
+- 删除会话 / 工作空间的清理链不阻塞删除请求返回（裁定 R96）：`SessionEnd(session_deleted)` 结算完再删记录文件，但 HTTP 请求不等待它——进程紧接着退出时清理链可能没跑完（启动清扫兜底记录文件）；批删工作空间时逐会话各起一条链、互不等待，全部完成再删记录文件（与桌面裁定 R62 同形）。
 - 回合的 Stop 评估窗口内被「停止」：回合输出已完整，`turn_end.status` 记 `completed`（裁定 R104，桌面同款）。
 - 审批决议的续跑被 UserPromptSubmit 拦截时，载荷是 `APPROVAL_RESUME_FAILED` 码 + 原始 `HOOK_PROMPT_BLOCKED: <理由>` message（桌面本地同款）——远程拦截桥只特判 `HOOK_PROMPT_BLOCKED` 码，这一形态走通用错误提示。
 - 判定链 twin（`tool-hooks.ts` / `abort-race.ts`）的两处固有差异，不改变模型可见文案：`raceWithAbort` 的拒绝值不再包一层 Error（裁定 R101）；已中止的早退路径吞掉迟到的 reject（严格更安全）。
 - 远程主机下用户消息被 hook 拦截时，桌面弹出与本地同款的提示，但不回填草稿框——拦截只经流内错误 chunk 到达（裁定 R80 的既定范围；本地主机走 `send()` 的 reject 链，会回填）。
+- 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）。
+- 详见复杂度台账 P3-39（批 2 关账项，其中 (3) 已随门面上收改指 core `host.ts`）与 P3-40（批 3 关账项，含终审后推迟处置的各项）。
+
+**执行期裁定（R87–R120，2026-12-21）**
+
+| 裁定 | 决定 | 理由 | 代价 / 影响 |
+|---|---|---|---|
+| R87 | `host.ts` 不含进程内单例段（`setHookService` / `hooks()` / `NOOP` 留在桌面薄适配） | 计划漏列这条删除，但改名后的类与简报接口一致指向删除 | 内部结构 |
+| R88 | `HookHostDeps` 的 `broadcast` / `createConfigFile` / `openPath` 保持可选、以 `?.` 调用 | `strictNullChecks` 下宿主缺席即跳过；两端生产装配恒提供这三者 | 宿主漏装配时静默跳过而非抛错 |
+| R89 | `approvals.ts` 的 `HookEventName` 取自 `./events` | `./config` 未 re-export 该类型 | 无 |
+| R90 | 计划逐字代码里的排版瑕疵由实现者按仓库 lint 门自行修正 | 格式而非行为 | 无 |
+| R91 | `HOOK_APPROVAL_TYPE` 在桌面 `option-store.ts` 保留字面量并 re-export，core 的同名常量供 core 与服务端消费，相等由桌面测试钉住 | 桌面 `option-store.ts` 在 uitest E2E 冒烟的 plain-node 模块图内，值导入 core 子路径会让整套冒烟 `ERR_MODULE_NOT_FOUND` | 两处字面量（测试钉住） |
+| R92 | 桌面薄适配的告警出口按实参个数转发 | 两参写法会把 `undefined` 输出成字面量 | 无 |
+| R93 | Nest 注入参数用值 import；模块级 Logger 的名字用字符串字面量 | `import type` 让 `design:paramtypes` 落成全局 `Function`，`@Optional()` 下静默注入 undefined；类声明之前读 `.name` 是 TDZ | 无（计划订正） |
+| R94 | 服务端的 Stop 评估排在回合留痕 `transcript.turnEnd` 之前 | 评估在后会让 Stop hook 的留痕行落在 `turn_end` 之后（`turn_end` 须为回合末行） | `turn_end` 的 `durationMs` 含 Stop 评估耗时（桌面同款） |
+| R95 | `enableShutdownHooks` 只挂统一收口不接管的信号（`nestedShutdownSignals()`） | Nest 的 `cleanup` 与 `process.once` 并存时 SessionEnd 结算拿不到预算；`app.close()` 与 `cleanup` 是同一条销毁链 | SIGHUP 等其余信号不做 SessionEnd 结算；返回值须非空（Nest 对 `[]` 回退为挂全部信号） |
+| R96 | 两处删除面的 SessionEnd 清理链不阻塞删除返回；链头对 `hooks` 缺席兜底 | `await` 会把删除请求的时延绑在 SessionEnd hook 上；可选链在 `hooks` 缺席时短路整条链 | 进程紧接着退出时清理链可能没跑完（启动清扫兜底） |
+| R97 | 服务端 `AgentStreamOptions` 增 `subagent?`（恒缺席） | 只为 `tool-hooks.ts` 与桌面逐行同构 | 无（纯类型面预留） |
+| R98 | 五个入口的 `aborts.delete` 全部改身份守卫释放 | 计划只列三处；无条件删除会删掉并发流新注册的控制器 | 无（严格更安全） |
+| R99–R102 | Task 4 审阅通过，Minor 留终审；桌面 `tool-hooks.ts` 类型块上移改在 Task 8 Step 2a 处理；`abort-race.ts` twin 的 `reject(error)` 保留行内 lint disable；「逐字节等价」改述为「行为等价」 | 保 twin 零差异与刚入册的基线；免得终审按「逐字节」字面追问 | twin 两处固有差异（见上「已知行为」） |
+| R103 | hook 上下文经 `appendRequestContext` 注最后一条 user 消息尾部，`system` 不变 | 并入 system 会让前缀缓存逐轮 miss，且 twin 上分叉 | 无 |
+| R104 | Stop 评估窗口内被「停止」→ `turn_end.status` 记 `completed` | 回合输出已完整、`finish` 照发 | 无 |
+| R105–R107 | Task 5 修复轮范围与实现者 8 处偏差成立；修复轮自己引入的两行重复立即去重 | 修的都是计划与计划的测试代码 | 无 |
+| R108 | 裸装配 `TeamModule` 的测试图补 `ConfigModule`，不把核心模块的 `ConfigService` 改成可选注入 | 为单个 spec 设的可选注入权宜不推广到核心模块；缺配置保持编译期失败 | 无 |
+| R109 | `openapi.json` 随端点变更同批提交 | tracked 生成物的先例 | 无 |
+| R110 | Task 6 审阅通过；审阅审计 detail 收窄为 `fingerprint` + `event` | 活动流全员可读，hook 目标原文只该出现在 owner 专属的审阅列表 | 活动流里看不到被批准的是哪条命令 |
+| R111 | 远程 `hooks.notice` 帧只发主窗；主窗定向助手抽到 `electron/commons/main-window.ts` 单源 | 全窗口广播会让文件窗重复弹 toast、按钮无处可去（批 2 R65） | 内部实现 |
+| R112 | Task 7 审阅 Minor 处置（M1 / M3 / M5 修；M2 / M4 / M6 不改） | 修复轮只收口用户可见的行为缺口与会误导的测试 / 注释 / 文案 | 无 |
+| R113 | E2E 真信号用例的 `hooks/*` 调用携 owner 成员 AK | 四端点是 `@TeamFace('owner')` 团队面，裸调必 401 | 无 |
+| R114 | drift 清单两对判定链 twin 设 `tolerance: 0` | 逐行同构、漂移即警；缺省容差 2 会放过 1–2 行差异 | 无关紧要的排版改动也会红 |
+| R115 | 统一收口 `shutdownAndExit` 给 `app.close()` 加 3 秒兜底时限，到时强收全部 HTTP 连接让 close 走完再退 | fastify 缺省只收空闲连接——有 SSE 客户端在线时 `app.close()` 永不返回、进程不退出（既有缺陷，决定 spec §11「先结算再退出」在客户端在线时是否成立） | 停机最长 5 + 3 = 8 秒；在途请求在时限后被掐断 |
+| R116 | Task 8 审阅通过；Minor 分流（四条入终审修复波、三条文档回写、E2E 同形循环不改） | — | 无 |
+| R117 | 终审后一次修复波：三条核心不变量用例、审计 detail 去 `target`、批删链逐会话并行、收口三处、四处重复定义与各任务 Minor；其余推迟记台账 | 终审 4 Important 里两条是代码、两条是文档；机械照抄类与要动 drift 册内文件的项不混进修复波 | 修复波偏大，由范围化复审与终验矩阵兜底；推迟项在台账可见 |
+| R118 | 「已批准命令引用的工作空间文件不在指纹内」只做文档明示，引擎级缓解记台账 | 与 Claude Code 同款的既有限制；内容哈希入指纹会让每次脚本改动都重新待审阅 | 多成员部署者须读部署须知 |
+| R119 | 服务端事件集 10/12 按文档差异处置 | 无头端没有成员派发这一功能面，事件无从触发 | 部署者配 `SubagentStart` 不触发 |
+| R120 | `relay-admin/main.ts` 的旧关停形态不入修复波 | 该图没有 `HooksModule`，没有 SessionEnd 可丢；后果是销毁钩子可能各跑两次、仍以 0 退出 | relay-admin 停机时偶发一次重复的 `$disconnect` 日志 |
 
 ## §6 模块落点
 
@@ -739,5 +776,5 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 - 无 hook 配置时，聊天链路行为与改动前逐字节等价（既有套件零改动全绿）。
 - 无头端：未批准的 hook 同样不执行；成员账号访问四个审阅端点得 403；批准后审阅审计进团队活动流，运行期拦截留痕落 `MemberActionLog`。
 - 桌面切到远程无头主机：设置 → Hook 页显示该主机的清单并可批准 / 拒绝（无总开关与「打开配置」）；用户消息被该主机的 hook 拦截时桌面弹出带理由的提示。
-- 无头端收到 SIGTERM 时先结算活跃会话的 `SessionEnd` 再退出；删除会话 / 工作空间先结算 `SessionEnd(session_deleted)` 再删记录文件。
+- 无头端收到 SIGTERM 时先结算活跃会话的 `SessionEnd` 再退出（有客户端在线时同样成立——`app.close()` 兜底时限，裁定 R115）；删除会话 / 工作空间先结算 `SessionEnd(session_deleted)` 再删记录文件。
 - 终验矩阵全绿（§7）；drift 无新 ALERT；README 中英、CLAUDE.md、glossary、specs README 同步。

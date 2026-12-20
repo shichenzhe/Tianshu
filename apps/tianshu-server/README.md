@@ -202,10 +202,18 @@ npm run test:e2e:graph
 
 ## 生命周期 Hook（HK 批 3）
 
-会话与工具调用的十二个节点上运行 **owner 批准过的** shell 命令或 HTTP
-接口（事件名、matcher、JSON 输出协议与桌面端及 Claude Code 同形；引擎
+会话与工具调用的十个节点上运行 **owner 批准过的** shell 命令或 HTTP
+接口（无头端没有成员派发：`SubagentStart` / `SubagentStop` 不触发；没有
+自动压缩，`PreCompact` 只在显式 `session/compact` 触发。事件名、matcher、
+JSON 输出协议与桌面端及 Claude Code 同形；引擎
 单份 `@tianshu/core/hooks`，设计见
 `docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md` §5）。
+
+**部署须知（多成员）**：审阅门禁只管「谁能引入 / 批准 hook 定义」。批准一条
+引用工作空间内文件的命令（`npm test`、`sh .tianshu/hooks/lint.sh` 等），
+等于信任该工作空间的全部写者——成员经会话的 `write` 工具对工作空间内路径
+免审，而 `UserPromptSubmit` / `Stop` / `PostToolUse` 的触发时机在成员手里。
+多成员部署建议只批准引用工作空间外（用户级脚本 / 绝对路径）的命令。
 
 - **配置**：数据根 `settings.json`（用户级）+ 工作空间
   `.tianshu/settings.json`（共享）/ `.tianshu/settings.local.json`（本地），
@@ -225,7 +233,8 @@ npm run test:e2e:graph
   `TIANSHU_PROJECT_DIR`（工作空间绑定目录）；http hook 直连（无代理与
   网络安全门）。无人值守链路（automation / 编排图 / UI 测试）不触发
 - **停机**：SIGTERM / SIGINT 时先为本进程内活跃会话结算 `SessionEnd`
-  （预算 5 秒）再关闭
+  （预算 5 秒）再关闭；有客户端在线（SSE 长连接）时同样退出——`app.close()`
+  带 3 秒兜底时限，到时强收连接
 
 ## 桌面工具桥（browser 四件）
 

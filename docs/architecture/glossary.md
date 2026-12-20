@@ -110,7 +110,7 @@
 | 续跑（stopHook 轮） | `Stop` hook 阻断后把理由喂回模型再跑一轮；每用户回合上限 8 次、不重置 |
 | `HookHost` | 生命周期 Hook 门面本体（`@tianshu/core/hooks` 的 `host.ts`，宿主无关）；桌面与无头端的 `HookService` 都 `extends HookHost`、只留各自的依赖装配——**两个同名类不是同一个**：桌面在 `electron/domains/ai/hooks/hook-service.ts`（进程内单例 `hooks()`），无头端在 `apps/tianshu-server/src/core/hooks/hook.service.ts`（Nest 提供者，`HooksModule` 导出） |
 | `hooks.notice` | 无头端 hook 门面提示的 SSE 事件（`{ kind: "pending" \| "systemMessage", … }`）——桌面 `hooks:pending` / `hooks:systemMessage` 两个 IPC 事件的远程对应，经 `server:event:<connId>` 合并通道到渲染层 |
-| `shutdownAndExit` | 无头端的信号收口入口（`commons/web/shutdown.ts`）：同步前置钩子 `beforeClose`（停 relay 客户端）→ 关闭前异步步骤 `beforeShutdown`（HK 批 3 增：`app.close()` 之前结算 `SessionEnd`）→ `app.close()`（Nest 销毁钩子：调度器 / 工具桥 / Prisma 断库）→ `process.exit(0)` |
+| `shutdownAndExit` | 无头端的信号收口入口（`commons/web/shutdown.ts`）：同步前置钩子 `beforeClose`（停 relay 客户端）→ 关闭前异步步骤 `beforeShutdown`（HK 批 3 增：`app.close()` 之前结算 `SessionEnd`）→ `app.close()`（Nest 销毁钩子：调度器 / 工具桥 / Prisma 断库；带 3 秒兜底时限——有 SSE 客户端在线时到时强收连接，裁定 R115）→ `process.exit(0)` |
 | 合成 user 轮 | 回喂副本里接在刚落库的 assistant 回复之后的 user 消息（`appendSyntheticUserTurn`），库与界面都没有这一行——目前只有 Stop 续跑用 |
 
 ---

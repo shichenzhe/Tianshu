@@ -96,7 +96,14 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
   各导入一次（全进程单例）
 - **不挂 Nest 销毁钩子**：`PrismaService.onModuleDestroy` 断库且 Nest 按
   模块注册逆序调用——`SessionEnd` 结算走 `shutdownAndExit` 第三参
-  （`app.close()` 之前，见 `main.ts`）
+  （`app.close()` 之前，见 `main.ts`）；`app.close()` 带 3 秒兜底时限——有
+  SSE 客户端在线时到时强收连接再退（裁定 R115）
+- 事件集 10/12：无头端没有成员派发，`SubagentStart` / `SubagentStop` 不
+  触发；没有自动压缩，`PreCompact` 只在显式 `session/compact` 触发
+  （`trigger` 恒为 `manual`）
+- 多成员部署须知：批准引用工作空间内文件的命令 = 信任该工作空间全部写者
+  （成员经会话 `write` 工具对工作空间内路径免审）——建议只批准引用工作
+  空间外的命令（spec §5.11，裁定 R118）
 - 审阅端点在 `modules/team/hooks.controller.ts`（四端点全 `@TeamFace('owner')`，
   DTO 内联）；门面错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 翻译
   为 `NotFoundException`，经 `TeamStatusFilter` 直出 404、信封 `message`

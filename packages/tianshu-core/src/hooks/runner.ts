@@ -1,8 +1,8 @@
 /**
  * runHooks：同事件多 hook 并行执行并合并决议（HK 批，spec 2026-12-19 §5.6）。
  * 执行器注入（命令 / HTTP 由宿主装配）；本模块 fail-open——执行器抛错或缺席
- * 按非阻断错误结算，runHooks 自身永不 reject。`async: true` 的定义后台执行、
- * 不等待，输出不生效、结算后只经 onResult 记录。
+ * 按非阻断错误结算，runHooks 自身永不 reject（载荷不可序列化 = 空决议、零执行）。
+ * `async: true` 的定义后台执行、不等待，输出不生效、结算后只经 onResult 记录。
  */
 import type { HookDefinition, HookType } from "./config";
 import {
@@ -46,7 +46,13 @@ export async function runHooks(
   if (options.signal?.aborted) {
     return EMPTY_HOOK_DECISION;
   }
-  const payload = JSON.stringify(options.payload);
+  let payload: string;
+  try {
+    payload = JSON.stringify(options.payload);
+  } catch {
+    // 「永不 reject」闭合到入口（载荷不可序列化 = 无决议，fail-open）
+    return EMPTY_HOOK_DECISION;
+  }
   const awaited: HookDefinition[] = [];
   for (const def of options.defs) {
     if (def.async) {

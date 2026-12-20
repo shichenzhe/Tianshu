@@ -451,6 +451,31 @@ describe("调用上下文（spec §5.4 / §5.7）", () => {
     );
     expect(outcome).toEqual({ text: COMMAND_UNATTENDED_OUTPUT, error: true });
     expect(hooks.preToolUse).not.toHaveBeenCalled();
+    expect(hooks.postToolUse).not.toHaveBeenCalled();
+  });
+
+  it("无人值守纵深防御补全（R72）：误注入 hooks 走到审批时 PermissionRequest 不评估、Notification 不发，照常挂起等用户决议", async () => {
+    const hooks = makeHooks({
+      // 若被误评估，这个替身会「代为批准」——工具直接执行、不询问用户
+      permissionRequest: vi.fn(async () => ({ approved: true })),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks, {
+      unattended: true,
+      requestApproval: vi.fn(async () => false),
+    });
+    const outcome = await t.run(gated(execute), { path: "a.txt" });
+    expect(hooks.permissionRequest).not.toHaveBeenCalled();
+    expect(hooks.approvalPending).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+    // 用户决议照旧：挂起询问、决议经 onApprovalResolved 留痕
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(t.resolved).toHaveBeenCalledWith(
+      "demo_write",
+      "denied",
+      expect.any(String),
+    );
+    expect(outcome).toEqual({ text: "用户拒绝了此操作", error: true });
   });
 });
 

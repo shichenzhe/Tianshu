@@ -301,8 +301,9 @@ async function suspendForApproval(
   abortSignal: AbortSignal | undefined,
   onChunk?: (chunk: ChatStreamChunk) => void,
 ): Promise<ApprovalDecision> {
-  // 已中止不再发 Notification（「停止」之后不触发任何 hook）；无 hook 路径不受影响
-  if (!abortSignal?.aborted) {
+  // 已中止不再发 Notification（「停止」之后不触发任何 hook）；无 hook 路径不受影响；
+  // 无人值守纵深防御（R45 / R72）：误注入 hooks 也不发
+  if (!abortSignal?.aborted && !agent.unattended) {
     agent.hooks?.approvalPending(
       def.name,
       input,
@@ -740,10 +741,13 @@ async function runToolCallCore(
     // HK 批：PermissionRequest——挂起之前评估；决议代替用户决议（退出码 2 不当
     // 决议——无决议时才推 Notification 并挂起）。hook 决议不走 onApprovalResolved
     // （那是用户决议的审计面；hook 拦截由门面记 hooks.denied）。等待与流中止信号
-    // 竞速：中止 = 无决议且不挂起（spec §5.7「停止」不被 hook 拖住）
-    const hookDecision = agent.hooks
-      ? await askPermissionHook(agent, def.name, input, abortSignal)
-      : undefined;
+    // 竞速：中止 = 无决议且不挂起（spec §5.7「停止」不被 hook 拖住）。
+    // 无人值守纵深防御（R45 / R72）：入口预判只挡住 Pre / Post，走到审批的
+    // 误注入同样不评估——判定核不经 hook 改写
+    const hookDecision =
+      agent.hooks && !agent.unattended
+        ? await askPermissionHook(agent, def.name, input, abortSignal)
+        : undefined;
     if (hookDecision === PERMISSION_HOOK_ABORTED) {
       return abortedToolOutcome(toolCallId, finalStates);
     }

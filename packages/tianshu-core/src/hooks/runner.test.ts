@@ -1,10 +1,11 @@
 /**
  * runHooks 单测（HK 批，spec §5.6）：并行执行与合并、载荷序列化与透传、
- * async 后台不等待、执行器抛错的 fail-open、缺执行器、进入时已中止。
+ * async 后台不等待、执行器抛错的 fail-open、缺执行器、进入时已中止、
+ * 载荷不可序列化（入口即空决议）。
  */
 import { describe, expect, it } from "vitest";
 import type { HookDefinition } from "./config";
-import type { HookExecResult } from "./output";
+import { EMPTY_HOOK_DECISION, type HookExecResult } from "./output";
 import { runHooks, type HookExecutor } from "./runner";
 
 const def = (over: Partial<HookDefinition> = {}): HookDefinition => ({
@@ -140,6 +141,29 @@ describe("runHooks", () => {
     expect(decision.errors).toEqual([
       { label: "https://x", text: "ECONNREFUSED", outcome: "error" },
     ]);
+  });
+
+  it("载荷不可序列化（循环引用）→ 以空决议 resolve、执行器零调用、不上报（「永不 reject」闭合到入口）", async () => {
+    const payload: Record<string, unknown> = { hook_event_name: "PreToolUse" };
+    payload.self = payload;
+    const spy = { calls: 0 };
+    const reported: string[] = [];
+    const decision = await runHooks({
+      ...base,
+      payload,
+      defs: [def({ target: "sync.sh" }), def({ async: true, target: "bg.sh" })],
+      executors: {
+        command: async () => {
+          spy.calls += 1;
+          return ok();
+        },
+        http: async () => ok(),
+      },
+      onResult: (result) => reported.push(result.def.target),
+    });
+    expect(decision).toBe(EMPTY_HOOK_DECISION);
+    expect(spy.calls).toBe(0);
+    expect(reported).toEqual([]);
   });
 
   it("缺对应类型的执行器 → error；进入时信号已中止 → 空决议、零执行", async () => {

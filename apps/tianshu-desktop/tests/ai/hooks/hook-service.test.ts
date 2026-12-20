@@ -332,6 +332,78 @@ describe("审阅制（spec §5.3）", () => {
       },
     });
   });
+
+  it("「先前批准的版本」对照限定同作用域：用户级同位置的批准不套到工作空间级 hook 上；同作用域照常对照；缺 scopes 的旧值不参与对照", async () => {
+    const userOld = hookFile("Stop", "old.sh");
+    const workspaceNew = hookFile("Stop", "new.sh", "workspace");
+    // slot 不含作用域：两条定义同事件、同组序、同条目序、同目录
+    expect(workspaceNew.hooks[0].slot).toBe(userOld.hooks[0].slot);
+    const approved = (
+      target: string,
+      scope: HookScope,
+      slot: string,
+    ): HookApprovalValue => ({
+      decision: "approved",
+      event: "Stop",
+      type: "command",
+      target,
+      headers: null,
+      scopes: [scope],
+      decidedAt: "2026-12-19T00:00:00.000Z",
+      cwd: CWD,
+      slot,
+    });
+    const previousOf = async (
+      files: ParsedHookFile[],
+      approvals: Map<string, HookApprovalValue>,
+      target: string,
+    ) =>
+      (await makeService({ files, approvals }).service.list(7, 1)).hooks.find(
+        (hook) => hook.target === target,
+      )?.previous;
+
+    // 用户级已批准 × 工作空间级同位置的新 hook：不是「内容已变化」
+    expect(
+      await previousOf(
+        [userOld, workspaceNew],
+        new Map([
+          [
+            userOld.hooks[0].fingerprint,
+            approved("old.sh", "user", userOld.hooks[0].slot),
+          ],
+        ]),
+        "new.sh",
+      ),
+    ).toBeNull();
+
+    // 同作用域同位置：照常给出对照
+    const workspaceOlder = hookFile("Stop", "older.sh", "workspace");
+    expect(
+      await previousOf(
+        [workspaceOlder, workspaceNew],
+        new Map([
+          [
+            workspaceOlder.hooks[0].fingerprint,
+            approved("older.sh", "workspace", workspaceOlder.hooks[0].slot),
+          ],
+        ]),
+        "new.sh",
+      ),
+    ).toMatchObject({ decision: "approved", target: "older.sh" });
+
+    // 缺 scopes 字段的旧值 / 脏值：不参与对照
+    const legacy = {
+      ...approved("legacy.sh", "workspace", workspaceNew.hooks[0].slot),
+      scopes: undefined,
+    } as unknown as HookApprovalValue;
+    expect(
+      await previousOf(
+        [workspaceNew],
+        new Map([["fp-legacy", legacy]]),
+        "new.sh",
+      ),
+    ).toBeNull();
+  });
 });
 
 describe("总开关", () => {

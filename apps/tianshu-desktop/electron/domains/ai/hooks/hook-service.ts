@@ -1277,7 +1277,9 @@ function toListItem(
   };
 }
 
-/** 同一位置（slot）同目录下先前批准过的版本——内容变化后的对照（裁定 R14 / R19） */
+/** 同一位置（slot）同作用域同目录下先前批准过的版本——内容变化后的对照
+ *  （裁定 R14 / R19）。slot 不含作用域：对照另比作用域——用户级与工作空间级
+ *  的同位置 hook 互不当作「先前批准的版本」；缺 scopes 的旧值 / 脏值不参与 */
 function previousApproval(
   def: HookDefinition,
   cwd: string,
@@ -1288,6 +1290,7 @@ function previousApproval(
     const sameSlot =
       value.slot === def.slot &&
       value.cwd === cwd &&
+      value.scopes?.[0] === def.scope &&
       fingerprint !== def.fingerprint;
     if (
       sameSlot &&

@@ -419,11 +419,11 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     expect(screen.queryByTestId("batch-progress")).toBeNull();
   });
 
-  it("停止失败（主进程报错）：原样 toast", async () => {
+  /** 跑起一个两例的批量并点「停止」（runManyCancel 的桩由调用方给） */
+  async function startBatchAndPressStop(): Promise<void> {
     vi.mocked(UitestApi.runMany).mockReturnValue(
       deferred<UitestBatchRunItem[]>().promise,
     );
-    vi.mocked(UitestApi.runManyCancel).mockRejectedValue(new Error("通道断了"));
     renderList();
     await screen.findByText("登录冒烟");
     selectRows(1, 2);
@@ -438,7 +438,48 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() =>
+      expect(UitestApi.runManyCancel).toHaveBeenCalledTimes(1),
+    );
+  }
+
+  it("停止失败（主进程报错）：原样 toast，按钮回到「停止」且可点（stopping 复位，能重试）", async () => {
+    vi.mocked(UitestApi.runManyCancel).mockRejectedValue(new Error("通道断了"));
+    await startBatchAndPressStop();
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("通道断了"));
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "停止" })).toBeTruthy(),
+    );
+    expect(screen.queryByRole("button", { name: "正在停止…" })).toBeNull();
+    expect(
+      (screen.getByRole("button", { name: "停止" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(screen.getByTestId("batch-progress").textContent).not.toContain(
+      COPY.stoppingHint,
+    );
+    // 能重试：通道恢复后再点一次「停止」，这次记到了主进程
+    vi.mocked(UitestApi.runManyCancel).mockResolvedValue({ cancelled: true });
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() =>
+      expect(UitestApi.runManyCancel).toHaveBeenCalledTimes(2),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "正在停止…" })).toBeTruthy(),
+    );
+  });
+
+  it("主进程已没有批量在跑（runManyCancel 回 { cancelled: false }）：同样复位，按钮回到「停止」", async () => {
+    vi.mocked(UitestApi.runManyCancel).mockResolvedValue({ cancelled: false });
+    await startBatchAndPressStop();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "停止" })).toBeTruthy(),
+    );
+    expect(
+      (screen.getByRole("button", { name: "停止" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("已有批量在跑时再点运行：主进程报错，原样 toast", async () => {
@@ -456,6 +497,47 @@ describe("CaseListView 批量运行（DR23 / DR69）", () => {
     expect(screen.queryByTestId("batch-progress")).toBeNull();
     await waitFor(() => expect(barButton("batch-run").disabled).toBe(false));
     expect(screen.getByText("已选 2 项")).toBeTruthy();
+  });
+
+  it("面板层只订「有没有批量在跑」的布尔值：进度条本身照旧逐事件更新", async () => {
+    vi.mocked(UitestApi.runMany).mockReturnValue(
+      deferred<UitestBatchRunItem[]>().promise,
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    fireEvent.click(screen.getByTestId("batch-run"));
+    await waitFor(() => expect(UitestApi.runMany).toHaveBeenCalledWith([1, 2]));
+    act(() => {
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 1,
+        total: 2,
+        caseId: 1,
+      });
+    });
+    expect(screen.getByTestId("batch-progress").textContent).toContain(
+      "1 / 2：登录冒烟",
+    );
+    act(() => {
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "finished",
+        index: 1,
+        total: 2,
+        caseId: 1,
+        runId: 99,
+        status: "passed",
+      });
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 2,
+        total: 2,
+        caseId: 2,
+      });
+    });
+    expect(screen.getByTestId("batch-progress").textContent).toContain(
+      "2 / 2：表单校验",
+    );
   });
 
   it("进度条不依赖批量条：没选行也出；用例已不在列表里（找不到名称）时只显示序号", async () => {
@@ -841,6 +923,98 @@ describe("CaseListView 批量操作的在途防重", () => {
     await waitFor(() => expect(screen.queryByTestId("batch-bar")).toBeNull());
     expect(toast.info).not.toHaveBeenCalled();
   });
+
+  it("批量启停中途失败（主进程逐个写、不回滚）：toast 原因并失效用例列表，已改的行界面不停在旧值", async () => {
+    vi.mocked(UitestApi.caseSetEnabled).mockRejectedValue(
+      new Error("database is locked"),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    fireEvent.click(screen.getByTestId("batch-disable"));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("操作失败：database is locked"),
+    );
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "cases"],
+    });
+    // 在途结束：按钮恢复
+    await waitFor(() =>
+      expect(barButton("batch-disable").disabled).toBe(false),
+    );
+  });
+});
+
+describe("CaseListView 幽灵选中（选中的用例在别处被删）", () => {
+  it("重拉后不在列表里的 id 被剪掉：批量条计数与发给通道的 caseIds 都不含它", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+    // 他处删了用例 2：runFinished 触发重拉，列表里没有它了
+    vi.mocked(UitestApi.caseList).mockResolvedValue([CASES[0]!, CASES[2]!]);
+    await invalidateUitest();
+    await waitFor(() => expect(screen.queryByTestId("case-row-2")).toBeNull());
+    await waitFor(() => expect(screen.getByText("已选 1 项")).toBeTruthy());
+    expect(checkboxState("case-check-1")).toBe("checked");
+    vi.mocked(UitestApi.runMany).mockReturnValue(
+      deferred<UitestBatchRunItem[]>().promise,
+    );
+    fireEvent.click(screen.getByTestId("batch-run"));
+    await waitFor(() => expect(UitestApi.runMany).toHaveBeenCalledWith([1]));
+  });
+
+  it("行集没变的重拉（运行结束、排序）不剪：已选保留", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    selectRows(1, 2);
+    await invalidateUitest();
+    await waitFor(() => expect(UitestApi.caseList).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("已选 2 项")).toBeTruthy();
+    expect(checkboxState("case-check-1")).toBe("checked");
+    expect(checkboxState("case-check-2")).toBe("checked");
+  });
+});
+
+describe("CaseListView 加载态 / 出错态下的批量进度条", () => {
+  it("加载态：进度条与「停止」在（用例名还没到，只显示序号）", async () => {
+    vi.mocked(UitestApi.caseList).mockReturnValue(
+      deferred<UitestCaseRow[]>().promise,
+    );
+    renderList();
+    expect(await screen.findByText("正在加载用例…")).toBeTruthy();
+    act(() =>
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 1,
+        total: 2,
+        caseId: 1,
+      }),
+    );
+    expect(screen.getByTestId("batch-progress").textContent).toContain("1 / 2");
+    expect(screen.getByRole("button", { name: "停止" })).toBeTruthy();
+  });
+
+  it("出错态：进度条与「停止」在，「重试」也在——不必先等列表恢复才能停", async () => {
+    vi.mocked(UitestApi.caseList).mockRejectedValue(new Error("磁盘坏了"));
+    vi.mocked(UitestApi.runManyCancel).mockResolvedValue({ cancelled: true });
+    renderList();
+    expect(await screen.findByText("用例加载失败：磁盘坏了")).toBeTruthy();
+    act(() =>
+      useBatchRunStore.getState().onBatchProgress({
+        phase: "started",
+        index: 1,
+        total: 2,
+        caseId: 1,
+      }),
+    );
+    expect(screen.getByTestId("batch-progress").textContent).toContain("1 / 2");
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    await waitFor(() =>
+      expect(UitestApi.runManyCancel).toHaveBeenCalledTimes(1),
+    );
+    expect(screen.getByRole("button", { name: "重试" })).toBeTruthy();
+  });
 });
 
 describe("CaseListView 批量运行相关的两条边角行为（Task 13 评审点名）", () => {
@@ -872,6 +1046,48 @@ describe("CaseListView 批量运行相关的两条边角行为（Task 13 评审�
     // 生效的格变了（running → all），已选照 DR21 清空
     expect(checkboxState("case-check-1")).toBe("unchecked");
     expect(rowIds()).toEqual([1, 2, 3]);
+  });
+
+  it("格回落后又有用例开跑：「运行中」格回到统计条上也不复活——仍是「全部」，已选不再清空（批量运行里两个用例之间的抖动）", async () => {
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(statsOf({}, [1]));
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("chip-running"));
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    // 第 1 个用例跑完：runFinished 的重拉落在「没有运行中的用例」的窗口里 → 回落
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["passed"] }),
+    );
+    await invalidateUitest();
+    await waitFor(() =>
+      expect(screen.queryByTestId("chip-running")).toBeNull(),
+    );
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(rowIds()).toEqual([1, 2, 3]);
+    // 全部行下勾两行
+    selectRows(2, 3);
+    expect(checkboxState("case-check-2")).toBe("checked");
+    expect(checkboxState("case-check-3")).toBe("checked");
+    // 第 2 个用例开跑：「运行中」格回到统计条上
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["passed"] }, [2]),
+    );
+    await invalidateUitest();
+    await waitFor(() =>
+      expect(screen.getByTestId("chip-running").textContent).toBe("运行中 1"),
+    );
+    // 不复活：点中的格已被改写成「全部」，表格不缩到那一个运行行、已选不清
+    expect(screen.getByTestId("chip-all").getAttribute("aria-pressed")).toBe(
+      "true",
+    );
+    expect(
+      screen.getByTestId("chip-running").getAttribute("aria-pressed"),
+    ).toBe("false");
+    expect(rowIds()).toEqual([1, 2, 3]);
+    expect(checkboxState("case-check-2")).toBe("checked");
+    expect(checkboxState("case-check-3")).toBe("checked");
   });
 
   it("切到一个没有运行中用例的目录：「运行中」格不在统计条上，筛选同样回到「全部」", async () => {

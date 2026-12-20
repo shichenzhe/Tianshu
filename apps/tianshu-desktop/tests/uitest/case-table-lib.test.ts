@@ -2,6 +2,8 @@
  * 用例表格纯函数库（DR 批1 Task 9，lib/case-table.ts；规格 DR10、DR14–DR17）：
  * 目录范围、筛选、排序、统计条计数与目录树组装。Review Focus 3 / 5 钉在此：
  * 用例的目录已不存在时落在「未分组」不丢；搜索去首尾空格、不分大小写。
+ * isPublished / toPriority 两个判定（表格徽标、两个「仅」筛选、下拉初值
+ * 共用；DR 批1 终审修复 B16 收进这里）另有直测。
  */
 import { describe, expect, it } from "vitest";
 import type {
@@ -15,14 +17,19 @@ import {
   PRIORITY_OPTIONS,
   allTags,
   buildFolderTree,
+  caseTags,
   filterCases,
   folderAndDescendantIds,
+  isPublished,
   matchesChip,
   scopeCases,
   sortCases,
   summarizeCases,
+  toPriority,
 } from "../../src-react/domains/ai/uitest/lib/case-table";
 
+// 纯 .ts 测试不引 case-table-test-utils（那边带 Radix 交互桩与 DOM 工具）：
+// 这里自带一份 folder() 夹具，与它的同名导出逐字相同
 function folder(id: number, parentId: number, name: string): UitestFolderRow {
   return {
     id,
@@ -433,5 +440,43 @@ describe("buildFolderTree / folderAndDescendantIds / allTags", () => {
         row(3, null, { tagsJson: null }),
       ]),
     ).toEqual(["a"]);
+  });
+});
+
+describe("isPublished / toPriority / caseTags（表格徽标、两个「仅」筛选、搜索与下拉共用的判定）", () => {
+  it("isPublished：centralId 非空串才算已发布；null 与空串都算未发布——两个「仅」筛选与它同口径", () => {
+    const rows = [
+      row(1, null, { centralId: "c-1" }),
+      row(2, null, { centralId: "" }),
+      row(3, null, { centralId: null }),
+    ];
+    expect(rows.map((r) => isPublished(r))).toEqual([true, false, false]);
+    expect(
+      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyTeam: true })),
+    ).toEqual([1]);
+    expect(
+      ids(filterCases(rows, { ...EMPTY_CASE_FILTER, onlyPrivate: true })),
+    ).toEqual([2, 3]);
+  });
+
+  it("toPriority：行上的优先级列（number | null）→ 下拉取值；0–3 之外（未设置、异常值）都当未设置", () => {
+    const values: Array<number | null> = [0, 1, 2, 3, null, 4, -1];
+    expect(values.map((value) => toPriority(value))).toEqual([
+      0,
+      1,
+      2,
+      3,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("caseTags：去首尾空格、去空项、去重（重复标签只出一个徽标）；坏 JSON 当没有标签", () => {
+    expect(
+      caseTags(row(1, null, { tagsJson: '["冒烟", " 冒烟 ", " 核心", ""]' })),
+    ).toEqual(["冒烟", "核心"]);
+    expect(caseTags(row(2, null, { tagsJson: "not json" }))).toEqual([]);
+    expect(caseTags(row(3, null, { tagsJson: null }))).toEqual([]);
   });
 });

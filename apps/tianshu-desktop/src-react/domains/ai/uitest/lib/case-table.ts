@@ -75,11 +75,30 @@ export interface CaseSummary {
 /** 优先级下拉的取值（P0–P3） */
 export const PRIORITY_OPTIONS: readonly UitestPriority[] = [0, 1, 2, 3];
 
-/** 行的标签：去首尾空格、去空项；tagsJson 不是合法的字符串数组时为空 */
-function tagsOf(row: UitestCaseRow): string[] {
-  return parseCaseTags(row.tagsJson)
+/** 已发布 / 已拉取行（centralId 非空串）：只读缓存——R69 repo 拦编辑 / 删除，
+ *  UI 双层移除入口。表格的「团队只读」徽标、批量条的归属拆分与「仅团队
+ *  只读 / 仅私有」两个筛选共用这一个判定；空串按未发布算（与主进程仓储
+ *  的真值判定同口径） */
+export function isPublished(row: UitestCaseRow): boolean {
+  return typeof row.centralId === "string" && row.centralId !== "";
+}
+
+/** 行上的优先级列（testCase.priority，number | null）→ UitestPriority：
+ *  0–3 之外（未设置、异常值）都当未设置。表格的优先级格、「优先级…」
+ *  对话框的下拉初值与旧详情页的编辑表单共用 */
+export function toPriority(value: number | null): UitestPriority | null {
+  return PRIORITY_OPTIONS.find((priority) => priority === value) ?? null;
+}
+
+/** 行的标签：去首尾空格、去空项、去重；tagsJson 不是合法的字符串数组时
+ *  为空。筛选（搜索 / 标签）、标签选项与表格的标签徽标共用——几处看到的是
+ *  同一批标签；去重让重复的标签只出一个徽标（tagsToJson 与 AI 写入的
+ *  tagsJson 都不保证不重复，重复 key 在 React 里会告警） */
+export function caseTags(row: UitestCaseRow): string[] {
+  const tags = parseCaseTags(row.tagsJson)
     .map((tag) => tag.trim())
     .filter((tag) => tag !== "");
+  return [...new Set(tags)];
 }
 
 /** 这一行是否落在「未分组」：没有目录，或者目录已经不在目录列表里 */
@@ -131,25 +150,27 @@ export function scopeCases(
 /** 行是否满足全部筛选条件（DR15）：搜索命中名称 / 入口地址 / 标签 / 描述
  *  （已去首尾空格、不分大小写）；优先级命中任一所选；标签也命中任一所选
  *  （同页的优先级多选同为命中任一——两个多选项语义一致）；仅团队只读 /
- *  仅私有。条件之间取交集 */
+ *  仅私有按 isPublished 判（两个「仅」互斥，工具条勾一个自动取消另一个）。
+ *  条件之间取交集 */
 function matchesFilter(
   row: UitestCaseRow,
   filter: CaseFilter,
   needle: string,
   priorities: ReadonlySet<number>,
 ): boolean {
-  const tags = tagsOf(row);
+  const tags = caseTags(row);
   const haystack = [row.name, row.baseUrl ?? "", ...tags, row.description ?? ""]
     .join("\n")
     .toLowerCase();
+  const published = isPublished(row);
   return (
     haystack.includes(needle) &&
     (filter.priorities.length === 0 ||
       (row.priority !== null && priorities.has(row.priority))) &&
     (filter.tags.length === 0 ||
       filter.tags.some((tag) => tags.includes(tag))) &&
-    (!filter.onlyTeam || row.centralId !== null) &&
-    (!filter.onlyPrivate || row.centralId === null)
+    (!filter.onlyTeam || published) &&
+    (!filter.onlyPrivate || !published)
   );
 }
 
@@ -175,15 +196,26 @@ const LAST_STATUS_RANK: Record<UitestRunStatus, number> = {
   passed: 2,
 };
 
+/** 按步骤排序时每行的步骤数（比较器现解析的话，500 行约 4500 次比较要
+ *  解析约 9000 次 stepsJson——DR 批1 终审修复：先按行算好一次） */
+type StepCounts = ReadonlyMap<UitestCaseRow, number>;
+
+const NO_STEP_COUNTS: StepCounts = new Map();
+
+function countStepsOf(cases: UitestCaseRow[]): StepCounts {
+  return new Map(cases.map((row) => [row, countSteps(row.stepsJson)]));
+}
+
 /** 降序方向的比较器（负数 = a 在前）。降序是每个键「要紧的在前」：名称
- *  Z→A、P0 在前、步骤多的在前、失败在前、新的在前 */
+ *  Z→A、P0 在前、步骤多的在前、失败在前、新的在前。只有步骤键读第三个
+ *  参数（调用方预先算好的步骤数） */
 const DESC_COMPARATORS: Record<
   SortableKey,
-  (a: UitestCaseRow, b: UitestCaseRow) => number
+  (a: UitestCaseRow, b: UitestCaseRow, stepCounts: StepCounts) => number
 > = {
   name: (a, b) => b.name.localeCompare(a.name),
   priority: (a, b) => a.priority! - b.priority!,
-  steps: (a, b) => countSteps(b.stepsJson) - countSteps(a.stepsJson),
+  steps: (a, b, stepCounts) => stepCounts.get(b)! - stepCounts.get(a)!,
   lastStatus: (a, b) =>
     LAST_STATUS_RANK[a.lastRunStatus!] - LAST_STATUS_RANK[b.lastRunStatus!],
   lastRunAt: (a, b) => Date.parse(b.lastRunAt!) - Date.parse(a.lastRunAt!),
@@ -212,12 +244,13 @@ export function sortCases(
   const key: SortableKey = sort.key;
   const compare = DESC_COMPARATORS[key];
   const sign = sort.dir === "desc" ? 1 : -1;
+  const stepCounts = key === "steps" ? countStepsOf(cases) : NO_STEP_COUNTS;
   return [...cases].sort((a, b) => {
     const emptyA = isEmptyFor(key, a);
     const emptyB = isEmptyFor(key, b);
     if (emptyA !== emptyB) return emptyA ? 1 : -1;
     if (emptyA) return 0;
-    return compare(a, b) * sign;
+    return compare(a, b, stepCounts) * sign;
   });
 }
 
@@ -284,7 +317,7 @@ export function summarizeCases(
 export function allTags(cases: UitestCaseRow[]): string[] {
   const tags = new Set<string>();
   for (const row of cases) {
-    for (const tag of tagsOf(row)) tags.add(tag);
+    for (const tag of caseTags(row)) tags.add(tag);
   }
   return [...tags].sort((a, b) => a.localeCompare(b));
 }

@@ -27,11 +27,21 @@
  *   batch-run.store：运行 / 移动到… / 优先级… / 启用 / 停用 / 删除；团队
  *   只读行不参与启用、停用、删除（执行后提示跳过了几个），移动与优先级照常
  *   生效；一个在途标志管全部操作，在途时批量条按钮禁用。进度条挂在右栏
- *   顶部、不随空态分支卸载——切到一个没有用例的目录时正在跑的批量照样看得见。
+ *   顶部、不随空态分支卸载——切到一个没有用例的目录时正在跑的批量照样看得见；
+ *   加载 / 出错态同样在（出错态下只能先点「重试」等列表恢复，正在跑的批量
+ *   不能因此没有「停止」）。
+ * - 目录树收起且范围不是「全部用例」时，工具条上给一枚「目录：X ✕」范围
+ *   标签（收起后没有别处写着表格显示的是哪个目录）。
  * - 发布 / 同步的目标连接照旧页面取（["server","connections"]），经
  *   rowActions 传给每一行的菜单。
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { Link } from "react-router-dom";
@@ -60,11 +70,7 @@ import { MoveToDialog } from "../components/case-table/move-to-dialog";
 import { PriorityDialog } from "../components/case-table/priority-dialog";
 import { BatchBar } from "../components/case-table/batch-bar";
 import { BatchProgressBar } from "../components/case-table/batch-progress-bar";
-import {
-  isPublished,
-  toPriority,
-  type CaseRowActions,
-} from "../components/case-table/case-row-menu";
+import type { CaseRowActions } from "../components/case-table/case-row-menu";
 import { CaseTable } from "../components/case-table/case-table";
 import { CaseToolbar } from "../components/case-table/case-toolbar";
 import { useConfirm } from "../components/confirm-dialog";
@@ -73,13 +79,17 @@ import { StatChips, type Chip } from "../components/stat-chips";
 import {
   UitestApi,
   type UitestCaseRow,
+  type UitestFolderRow,
   type UitestPriority,
 } from "../api/uitest.api";
 import { useBatchRunStore } from "../store/batch-run.store";
 import {
   EMPTY_CASE_FILTER,
+  isPublished,
+  toPriority,
   type CaseFilter,
   type CaseSummary,
+  type FolderScope,
   type HealthChip,
 } from "../lib/case-table";
 import {
@@ -94,10 +104,22 @@ export default function CaseListView() {
   const teamConnId = useTeamConnId();
   useBackgroundFailureNotice(table.backgroundError);
 
-  if (table.loading) return <LoadingState />;
+  // 加载 / 出错态占满整块（目录树也不出），进度条仍挂在顶部
+  if (table.loading) {
+    return (
+      <FullState cases={table.cases}>
+        <LoadingState />
+      </FullState>
+    );
+  }
   if (table.error !== null) {
     return (
-      <ErrorState message={table.error} onRetry={() => void table.refetch()} />
+      <FullState cases={table.cases}>
+        <ErrorState
+          message={table.error}
+          onRetry={() => void table.refetch()}
+        />
+      </FullState>
     );
   }
   return (
@@ -121,7 +143,28 @@ export default function CaseListView() {
           />
         </aside>
       )}
-      <CaseListPane table={table} teamConnId={teamConnId} />
+      <CaseListPane
+        table={table}
+        teamConnId={teamConnId}
+        folderTreeCollapsed={collapsed}
+      />
+    </div>
+  );
+}
+
+/** 加载 / 出错态的壳：占满整块，顶部仍是批量运行进度条（DR23——进度条不随
+ *  页面形态卸载；这两个状态下 cases 是空的，进度条只丢名称不丢功能） */
+function FullState({
+  cases,
+  children,
+}: {
+  cases: UitestCaseRow[];
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
+      <BatchProgressBar cases={cases} />
+      {children}
     </div>
   );
 }
@@ -297,7 +340,9 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
   // 「运行」正在发起：从点下到 invoke 落定（挂到整批结束）
   const [starting, setStarting] = useState(false);
   const [priorityOpen, setPriorityOpen] = useState(false);
-  const progress = useBatchRunStore((state) => state.progress);
+  // 只订一个布尔值：每个 started / finished 事件都换新的 progress 对象，订
+  // 整个对象会让面板层连同表格逐事件重渲染；进度条自己去读它要的
+  const batchRunning = useBatchRunStore((state) => state.progress !== null);
   const { selected: selectedIds, clear } = table.selection;
   const selectedRows = useMemo(
     () => rowsOf(table.cases, selectedIds),
@@ -329,6 +374,8 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
     }
   }
 
+  /** 批量启停：主进程逐个写、不回滚，中途失败时已改的行库里已变——catch 里
+   *  也失效列表，界面才不会停在旧值 */
   async function setEnabled(enabled: boolean): Promise<void> {
     setBusy(true);
     try {
@@ -340,6 +387,7 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
       await settle();
     } catch (cause) {
       reportFailure(cause);
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
     } finally {
       setBusy(false);
     }
@@ -398,7 +446,7 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
 
   return {
     busy,
-    running: starting || progress !== null,
+    running: starting || batchRunning,
     count: selectedIds.length,
     hasTeamRows: selectedRows.some(isPublished),
     handlers: {
@@ -415,19 +463,35 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
   };
 }
 
-/** 用例列表里被选中的行（按 id 查；选中的 id 已不在列表里的不算） */
+/** 用例列表里被选中的行（按 id 查；选中的 id 已不在列表里的不算——useCaseTable
+ *  的 selection.retain 已经把这类 id 剪掉，这里的过滤只是按 id 取行） */
 function rowsOf(cases: UitestCaseRow[], ids: number[]): UitestCaseRow[] {
   const wanted = new Set(ids);
   return cases.filter((row) => wanted.has(row.id));
 }
 
-/** 右栏：统计条、工具条、批量运行进度条、批量条、表格与两个空态 */
+/** 目录树收起时工具条上范围标签的文字：选中目录的名称；「未分组」。「全部
+ *  用例」不出；目录已不在列表里（useScopeFallback 随即回「全部用例」）也不出 */
+function scopeChipName(
+  scope: FolderScope,
+  folders: UitestFolderRow[],
+  t: TFunction,
+): string | null {
+  if (scope === "none") return t("uitest:folder.ungrouped");
+  if (typeof scope !== "number") return null;
+  return folders.find((folder) => folder.id === scope)?.name ?? null;
+}
+
+/** 右栏：统计条、工具条、批量条、表格与两个空态；批量运行进度条在右栏顶部、
+ *  两种页面形态之外（加载 / 出错态由 CaseListView 的 FullState 挂同一个） */
 function CaseListPane({
   table,
   teamConnId,
+  folderTreeCollapsed,
 }: {
   table: UseCaseTableResult;
   teamConnId: string | null;
+  folderTreeCollapsed: boolean;
 }) {
   const { t } = useTranslation(["uitest"]);
   // 对话框只在有工作空间时开得了（没有工作空间时「新建用例」禁用）
@@ -436,6 +500,9 @@ function CaseListPane({
   const batch = useBatchActions({ table, openMove: dialogs.openMove });
   const filterActive = isFilterActive(table.filter) || table.chip !== "all";
   const refresh = () => void table.refetch();
+  const scopeName = folderTreeCollapsed
+    ? scopeChipName(table.scope, table.folders, t)
+    : null;
 
   return (
     <div className="flex min-w-0 flex-1 flex-col gap-3 overflow-hidden p-3">
@@ -468,6 +535,8 @@ function CaseListPane({
             canCreate={table.workspaceId !== undefined}
             onCreateBlank={dialogs.openCreate}
             onCreateDuplicate={() => dialogs.openDuplicate(null)}
+            scopeName={scopeName}
+            onClearScope={() => table.setScope("all")}
           />
           {/* 表格之上：批量条（有选中行才出） */}
           <BatchBar

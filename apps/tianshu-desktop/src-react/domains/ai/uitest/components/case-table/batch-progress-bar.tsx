@@ -6,8 +6,10 @@
  *   已不在列表里（跑的过程中被删了、或列表还没拉到）就只显示序号。
  * - 「停止」是「跑完手里这个再停」：点了先把 store 的 stopping 置真——按钮
  *   变成「正在停止…」并禁用，旁边写明何时停——再调 runManyCancel；主进程
- *   报错原样 toast。进度条随 done 事件消失（单次重放预算上限 15 分钟，停止
- *   之后最坏也要等这么久）。
+ *   报错原样 toast。没记到主进程（报错，或主进程已无批量、回
+ *   { cancelled: false }）就把 stopping 拨回去，按钮回到「停止」可重试。
+ *   进度条随 done 事件消失（单次重放预算上限 15 分钟，停止之后最坏也要等
+ *   这么久）。
  * - 状态在模块级 store 里：用户离开用例页运行照常进行，回到页面时进度条
  *   还在（DR23）。
  */
@@ -55,12 +57,18 @@ function finishedPercent(progress: BatchProgressState): number {
   return Math.min(Math.max(finished / progress.total, 0), 1) * 100;
 }
 
-/** 「停止」：先置 stopping（按钮立刻变成「正在停止…」），再让主进程记下 */
+/** 「停止」：先置 stopping（按钮立刻变成「正在停止…」），再让主进程记下。
+ *  没记到主进程就复位，按钮回到「停止」可重试——报错 toast 后复位；主进程
+ *  已经没有批量在跑时它回 { cancelled: false }（不抛），同样复位（不复位的
+ *  话按钮会停在「正在停止…」并禁用到 done 到达） */
 async function stopBatch(): Promise<void> {
-  useBatchRunStore.getState().markStopping();
+  const store = useBatchRunStore.getState();
+  store.markStopping();
   try {
-    await UitestApi.runManyCancel();
+    const { cancelled } = await UitestApi.runManyCancel();
+    if (!cancelled) store.resetStopping();
   } catch (e) {
+    store.resetStopping();
     toast.error(mapIpcError(e));
   }
 }

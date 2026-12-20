@@ -8,7 +8,8 @@
  * 颜色沿用先例：通过 emerald、失败与异常 destructive、没有 secondary；
  * 运行中（类型上在场）用主题主色。
  * 整条是一个 role="img"，读屏器只读汇总；格子自身藏起来，免得读成十次
- * 「色块」。汇总同时挂 title，给分不清红绿的人一个悬停提示。
+ * 「色块」。汇总同时挂 title，给分不清红绿的人一个悬停提示。汇总里的
+ * 「N 次失败」含异常——与同页统计条「失败」同口径。
  */
 import { useTranslation } from "react-i18next";
 import { cn } from "@/lib/utils";
@@ -38,7 +39,9 @@ export function LastRunsBar({ statuses }: { statuses: UitestRunStatus[] }) {
   const summary = t("uitest:lastRuns.summary", {
     total: shown.length,
     passed: shown.filter((status) => status === "passed").length,
-    failed: shown.filter((status) => status === "failed").length,
+    // 失败含异常：与同页统计条「失败」同口径（两个红格不能读成「1 次失败」）
+    failed: shown.filter((status) => status === "failed" || status === "error")
+      .length,
   });
   return (
     <div

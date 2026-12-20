@@ -4,7 +4,8 @@
  * （count 为 0 时不渲染）。左边「已选 N 项」，其后是六个操作按钮——运行、
  * 移动到…、优先级…、启用、停用、删除；最右「取消选择」。
  * - 选中超过 500 行（主进程各批量通道 caseIds 的上限）：六个操作按钮全部
- *   禁用并写明上限（batch.limit）。「取消选择」不受限——退路要留着。
+ *   禁用并写明上限（batch.limit，数字由 BATCH_LIMIT 插值——文案里不再另写
+ *   一个 500）。「取消选择」不受限——退路要留着。
  * - busy（有批量操作在途：删除逐个进行中等）时六个操作按钮同样禁用，防连点
  *   再发一批（useConfirm 一确认就关框，在途窗口里按钮就是唯一的闸）。
  * - running（已有批量在跑，或正在发起）：「运行」禁用——主进程同一时间只许
@@ -177,7 +178,7 @@ function BatchSummary({
       )}
       {overLimit && (
         <span className="text-xs text-destructive">
-          {t("uitest:batch.limit")}
+          {t("uitest:batch.limit", { limit: BATCH_LIMIT })}
         </span>
       )}
     </div>

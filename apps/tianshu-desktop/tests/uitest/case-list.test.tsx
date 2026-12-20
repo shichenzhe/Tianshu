@@ -19,6 +19,9 @@
  *   选中目录已不存在时回到「全部用例」；行点击进详情，团队只读行也能点进去
  * - 「新建用例 ▾」（DR24）：空白用例的目录取目录树当前选中的目录；复制用例
  *   的源下拉列的是未过滤的全量行
+ * - DR 批1 终审修复：表头粘住配分离边框模型的类名契约；DR28 的查询次数
+ *   （201 行三个列表查询各 1 次）；「仅团队只读」「仅私有」互斥；目录树收起
+ *   时的范围标签
  * mock：UitestApi / WorkspaceApi / ServerApi.listConnections / sonner；
  * useNavigate 部分替身；真实 i18n（zh-CN）据文案断言；真实 QueryClient 上
  * spyOn invalidateQueries 断言失效的键；仓库未装 jest-dom，断言直读 DOM。
@@ -390,7 +393,32 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
     expect(screen.getAllByRole("button", { name: "更多操作" })).toHaveLength(3);
   });
 
-  it("行内重放 runCase 显式 observe:false；跑完提示沿用 list.toastRunDone，失效用例列表，不进详情", async () => {
+  it("表头粘住配分离边框模型：行分隔线挂在单元格上——表 border-separate，tr 的边框关掉，th / td 带 border-b，末行 td 不带（类名契约，视觉效果待目视）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    const table = screen.getByRole("table");
+    expect(table.classList.contains("border-separate")).toBe(true);
+    expect(table.classList.contains("border-spacing-0")).toBe(true);
+    const head = table.querySelector("thead")!;
+    // 表头：tr 的边框关掉、边框挪到 th（颜色照基件的表头色）
+    const headRow = head.querySelector("tr")!;
+    expect(headRow.classList.contains("border-b")).toBe(false);
+    expect(headRow.classList.contains("border-b-0")).toBe(true);
+    expect(head.className).toContain("[&_th]:border-b");
+    expect(head.className).toContain("[&_th]:border-primary/10");
+    // 表体：每行的边框挪到 td；末行的 td 不带下边框（:last-child 限定类在每行
+    // 上，运行时只有最后一行命中）
+    const rows = screen.getAllByTestId(/^case-row-\d+$/);
+    expect(rows.length).toBeGreaterThan(1);
+    for (const row of rows) {
+      expect(row.classList.contains("border-b")).toBe(false);
+      expect(row.className).toContain("[&_td]:border-b");
+      expect(row.className).toContain("[&_td]:border-primary/8");
+    }
+    expect(rows.at(-1)!.className).toContain("[&:last-child_td]:border-b-0");
+  });
+
+  it("行内重放 runCase 显式 observe:false；跑完提示沿用 list.toastRunDone，失效用例列表与运行统计，不进详情", async () => {
     vi.mocked(UitestApi.runCase).mockResolvedValue({
       id: 99,
       status: "passed",
@@ -410,10 +438,58 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("重放完成：通过"),
     );
+    // 最近结果在用例行上、近 N 次在运行统计里：两个查询一起失效
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
     });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runStats"],
+    });
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("行内重放失败：toast 带原因（list.actionFailed），不弹「重放完成」；「运行」按钮恢复可用，不进详情", async () => {
+    vi.mocked(UitestApi.runCase).mockRejectedValue(new Error("浏览器启动失败"));
+    renderList();
+    const buttons = await screen.findAllByRole("button", {
+      name: "运行",
+    });
+    fireEvent.click(buttons[0]!);
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("操作失败：浏览器启动失败"),
+    );
+    expect(toast.success).not.toHaveBeenCalled();
+    await waitFor(() =>
+      expect((buttons[0] as HTMLButtonElement).disabled).toBe(false),
+    );
+    expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("行操作格在菜单开着时保持露出：容器带 has-[[data-state=open]]:opacity-100（键盘开菜单后焦点在 Portal 的菜单项上，focus-within 不成立；类名契约，视觉效果待目视）", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    const trigger = within(screen.getByTestId("case-row-1")).getByRole(
+      "button",
+      { name: "更多操作" },
+    );
+    expect(trigger.parentElement?.className).toContain(
+      "has-[[data-state=open]]:opacity-100",
+    );
+  });
+
+  it("标签徽标与搜索 / 标签筛选同一批标签：去首尾空格、去重——重复与带空格的标签只出一个徽标", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        tagsJson: '["冒烟", " 冒烟 ", "核心"]',
+      }),
+    ]);
+    renderList();
+    await screen.findByText("登录冒烟");
+    const row = within(screen.getByTestId("case-row-1"));
+    expect(row.getAllByText("冒烟")).toHaveLength(1);
+    expect(row.getAllByText("核心")).toHaveLength(1);
   });
 });
 
@@ -491,11 +567,12 @@ describe("CaseListView 行菜单（DR18）", () => {
     expect(UitestApi.caseDelete).not.toHaveBeenCalled();
   });
 
-  it("打开：菜单「打开」→ 进详情页", async () => {
+  it("打开：菜单「打开」→ 进详情页（恰好一次——菜单项的点击不泄漏成行点击）", async () => {
     renderList();
     await screen.findByText("登录冒烟");
     openRowMenu(1);
     fireEvent.click(await screen.findByRole("menuitem", { name: "打开" }));
+    expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/case/1");
   });
 
@@ -801,6 +878,21 @@ describe("CaseListView 统计条与近 10 次（DR14 / DR28）", () => {
     expect(cells.filter((cls) => cls.includes("bg-secondary"))).toHaveLength(8);
   });
 
+  it("DR28：查询次数不随用例数增长——201 行时 caseList / folderList / caseRunStats 各 1 次，runList 零调用", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue(
+      Array.from({ length: 201 }, (_, i) =>
+        caseRow({ id: i + 1, name: `用例 ${i + 1}` }),
+      ),
+    );
+    renderList();
+    await screen.findByText("用例 201");
+    expect(UitestApi.runList).not.toHaveBeenCalled();
+    expect(UitestApi.caseList).toHaveBeenCalledTimes(1);
+    expect(UitestApi.folderList).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(UitestApi.caseRunStats)).toHaveBeenCalledTimes(1);
+    expect(screen.getAllByTestId(/^case-row-\d+$/)).toHaveLength(201);
+  }, 60_000);
+
   it("不稳定的行：名称旁带「不稳定」徽标", async () => {
     vi.mocked(UitestApi.caseRunStats).mockResolvedValue({
       stats: NO_RUN_STATS.stats.map((stat) =>
@@ -907,7 +999,43 @@ describe("CaseListView 搜索、筛选、排序与统计条点击（DR15 / DR17 
     await waitFor(() => expect(rowIds()).toEqual([1, 2, 3]));
   });
 
-  it("「其它」筛选：勾「仅团队只读」只留团队只读的行", async () => {
+  // DR21「筛选条件变化时清空选择」的另两条路径（此前只钉了搜索与优先级筛选）
+  it("点统计条的格也清空已选：勾两行后点「通过」，留下的那一行变成未选", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-check-1"));
+    fireEvent.click(screen.getByTestId("case-check-2"));
+    expect(checkboxState("case-check-2")).toBe("checked");
+    fireEvent.click(screen.getByTestId("chip-passed"));
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    await waitFor(() =>
+      expect(checkboxState("case-check-1")).toBe("unchecked"),
+    );
+    expect(checkboxState("case-check-all")).toBe("unchecked");
+  });
+
+  it("切目录也清空已选：勾两行后切到仍含这两行的目录，留下的两行都变成未选", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue(
+      CASES.map((row, index) => ({ ...row, folderId: index < 2 ? 1 : null })),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("case-check-1"));
+    fireEvent.click(screen.getByTestId("case-check-2"));
+    expect(checkboxState("case-check-2")).toBe("checked");
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    await waitFor(() =>
+      expect(checkboxState("case-check-1")).toBe("unchecked"),
+    );
+    expect(checkboxState("case-check-2")).toBe("unchecked");
+    expect(checkboxState("case-check-all")).toBe("unchecked");
+  });
+
+  it("「其它」筛选：勾「仅团队只读」只留团队只读的行；两个「仅」互斥——再勾「仅私有」自动取消前一个", async () => {
     vi.mocked(UitestApi.caseList).mockResolvedValue([
       caseRow({ id: 1, name: "登录冒烟" }),
       caseRow({ id: 2, name: "团队用例", centralId: "cc-9" }),
@@ -919,10 +1047,25 @@ describe("CaseListView 搜索、筛选、排序与统计条点击（DR15 / DR17 
       await screen.findByRole("menuitemcheckbox", { name: "仅团队只读" }),
     );
     await waitFor(() => expect(rowIds()).toEqual([2]));
+    const teamItem = screen.getByRole("menuitemcheckbox", {
+      name: "仅团队只读",
+    });
+    expect(teamItem.getAttribute("aria-checked")).toBe("true");
+    // 再勾「仅私有」：前一个自动取消（都勾上必得空结果），只剩私有用例
     fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅私有" }));
-    await waitFor(() =>
-      expect(screen.queryByTestId(/^case-row-\d+$/)).toBeNull(),
-    );
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    expect(teamItem.getAttribute("aria-checked")).toBe("false");
+    expect(
+      screen
+        .getByRole("menuitemcheckbox", { name: "仅私有" })
+        .getAttribute("aria-checked"),
+    ).toBe("true");
+    // 按钮的选中数是 1（不是 2）
+    expect(screen.getByTestId("filter-other").textContent).toBe("其它1");
+    // 取消「仅私有」不动另一个（已经是取消的）：恢复全部
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "仅私有" }));
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    expect(screen.getByTestId("filter-other").textContent).toBe("其它");
   });
 
   it("标签筛选（多选）：勾一个标签只留带它的行，菜单不因勾选而关；按钮带选中数", async () => {
@@ -1216,5 +1359,60 @@ describe("CaseListView 新建用例 ▾（DR24 / DR25）", () => {
       (option) => option.textContent,
     );
     expect(names).toEqual(["登录冒烟", "表单校验", "新录制用例"]);
+  });
+});
+
+/** DR 批1 终审修复：目录树收起后当前目录范围不可见——工具条给范围标签 */
+describe("CaseListView 目录树收起时的范围标签", () => {
+  it("收起且范围是某目录 → 工具条出「目录：登录 ✕」；点 ✕ 回「全部用例」、标签消失；树展开时与范围为「全部用例」时不出", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([folder(1, 0, "登录")]);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({ id: 1, name: "登录冒烟", folderId: 1 }),
+      caseRow({ id: 2, name: "散装用例" }),
+    ]);
+    renderList();
+    await screen.findByText("散装用例");
+    // 收起、范围为全部用例：没有范围标签
+    fireEvent.click(screen.getByRole("button", { name: "收起目录" }));
+    expect(screen.queryByTestId("scope-chip")).toBeNull();
+    // 展开目录树、选中「登录」，再收起：表格只剩这个目录的行，标签写明是哪个
+    fireEvent.click(screen.getByRole("button", { name: "展开目录" }));
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-1")).getByText("登录"),
+    );
+    await waitFor(() => expect(rowIds()).toEqual([1]));
+    expect(screen.queryByTestId("scope-chip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "收起目录" }));
+    expect(screen.getByTestId("scope-chip").textContent).toBe("目录：登录");
+    // 关掉即回「全部用例」
+    fireEvent.click(screen.getByTestId("scope-chip-clear"));
+    await waitFor(() => expect(rowIds()).toEqual([1, 2]));
+    expect(screen.queryByTestId("scope-chip")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "展开目录" }));
+    expect(
+      within(screen.getByTestId("folder-row-all"))
+        .getByRole("button")
+        .getAttribute("aria-pressed"),
+    ).toBe("true");
+  });
+
+  it("范围是「未分组」时标签写「目录：未分组」", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(
+      within(screen.getByTestId("folder-row-none")).getByText("未分组"),
+    );
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("folder-row-none"))
+          .getByRole("button")
+          .getAttribute("aria-pressed"),
+      ).toBe("true"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "收起目录" }));
+    expect(screen.getByTestId("scope-chip").textContent).toBe("目录：未分组");
+    expect(
+      screen.getByTestId("scope-chip-clear").getAttribute("aria-label"),
+    ).toBe("清除目录范围");
   });
 });

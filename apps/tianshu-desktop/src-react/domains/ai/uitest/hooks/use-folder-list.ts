@@ -1,0 +1,32 @@
+// src-react/domains/ai/uitest/hooks/use-folder-list.ts
+/**
+ * 目录列表查询（DR 批1 终审修复，必修项 g）：目录树（useCaseTable）、新建 /
+ * 复制用例对话框、旧详情页的编辑表单四处共用同一份查询定义——键字面量与
+ * queryFn 此前逐字重复，取数方与失效方（目录树的写操作）各写各的容易漂。
+ * - folderListQueryOptions(workspaceId)：键 ["uitest","folders",workspaceId]
+ *   与 queryFn；失效方拿它的 queryKey。
+ * - useFolderList(workspaceId, { enabled })：启用条件各处不同（对话框开着才
+ *   取、旧详情页进了编辑态才取、目录树恒取），由调用方给；workspaceId 还没
+ *   解析出来时不取——键里带 undefined，不拿 0 去建键。
+ */
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { UitestApi, type UitestFolderRow } from "../api/uitest.api";
+
+/** 目录列表的查询键与取数（取数方与失效方共用） */
+export function folderListQueryOptions(workspaceId: number | undefined) {
+  return {
+    queryKey: ["uitest", "folders", workspaceId] as const,
+    // workspaceId 未解析时查询不启用（enabled 由调用方给），queryFn 不会跑
+    queryFn: () => UitestApi.folderList(workspaceId as number),
+  };
+}
+
+export function useFolderList(
+  workspaceId: number | undefined,
+  { enabled }: { enabled: boolean },
+): UseQueryResult<UitestFolderRow[]> {
+  return useQuery({
+    ...folderListQueryOptions(workspaceId),
+    enabled: enabled && workspaceId !== undefined,
+  });
+}

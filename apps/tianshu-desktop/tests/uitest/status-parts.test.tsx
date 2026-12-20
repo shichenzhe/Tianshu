@@ -81,7 +81,7 @@ describe("StatusPill", () => {
 });
 
 describe("LastRunsBar", () => {
-  it("LastRunsBar：十个格子，左旧右新，通过绿、失败红、异常红、没有灰；aria-label 汇总", () => {
+  it("LastRunsBar：十个格子，左旧右新，通过绿、失败红、异常红、没有灰；aria-label 汇总（失败含异常）", () => {
     // 入参与 caseRunStats 同向（新到旧）：最新的「异常」排第一个
     render(<LastRunsBar statuses={["error", "failed", "passed"]} />);
     const cells = screen.getAllByTestId("last-runs-cell");
@@ -90,8 +90,9 @@ describe("LastRunsBar", () => {
     expect(cells[7]!.className).toContain("emerald");
     expect(cells[8]!.className).toContain("destructive");
     expect(cells[9]!.className).toContain("destructive"); // 最新的「异常」在最右
+    // 两个红格读作「2 次失败」——异常并入失败，与统计条同口径
     expect(screen.getByRole("img").getAttribute("aria-label")).toBe(
-      "近 3 次：1 次通过，1 次失败",
+      "近 3 次：1 次通过，2 次失败",
     );
   });
 

@@ -14,9 +14,16 @@
  * - 目录范围、筛选、统计条任一变化就清空已选——避免「选了却看不见」（DR21）。
  * - 统计条点的是「运行中」而这一格已经不在统计条上（它计数为 0 就不显示：
  *   运行结束了，或切到一个没有运行中用例的目录）时，生效的格回落到「全部」
- *   ——不回落的话筛选还在生效、页面上却看不到任何点亮的格。回落只派生、不
- *   改写点的是哪一格：这一格回到统计条上（又有用例在跑）筛选照样生效，而
- *   生效的格一变同样清空已选。
+ *   ——不回落的话筛选还在生效、页面上却看不到任何点亮的格。回落分两层：
+ *   派生的生效格（effect 落地前的一帧不出现空表）+ 一个把点中的格真正改写成
+ *   「全部」的 effect（不复活：批量运行里两个用例之间主进程要关浏览器，重拉
+ *   必然落在一帧「没有运行中的用例」上——只派生的话下一个用例开跑、这一格
+ *   回到统计条上时筛选会自动扣回「运行中」并再清一次已选，表格在全部行与
+ *   单个运行行之间来回跳）。用户点的「运行中」在运行结束后被改回「全部」
+ *   是合理的：那一格计数为 0 就不显示，界面上已经没有可点的控件来取消它。
+ * - 用例行集变了（选中的用例在别处被删、重拉后不在列表里）时把已选收敛为
+ *   与当前行集的交集（selection.retain）——批量条的计数与发给批量通道的
+ *   caseIds 都不含看不见的 id。
  * - 选中的目录已经不在目录列表里（别处删了）时回到「全部用例」，目录范围不
  *   悬在一个不存在的目录上。
  * - 换一列排序时的起始方向：名称 A→Z；其余是各自的「要紧的在前」（P0 在前、
@@ -50,6 +57,7 @@ import {
   type HealthChip,
 } from "../lib/case-table";
 import { useRowSelection, type RowSelection } from "./use-row-selection";
+import { useFolderList } from "./use-folder-list";
 
 /** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
  *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
@@ -82,7 +90,8 @@ export interface UseCaseTableResult {
   setScope: (scope: FolderScope) => void;
   filter: CaseFilter;
   setFilter: (next: CaseFilter) => void;
-  /** 生效的统计条格：点的是 "running" 而这一格已不在统计条上时是 "all" */
+  /** 生效的统计条格：点的是 "running" 而这一格已不在统计条上时是 "all"
+   *  （派生回落；随后 effect 把点中的格也改写成 "all"） */
   chip: HealthChip;
   setChip: (chip: HealthChip) => void;
   sort: CaseSort;
@@ -162,11 +171,8 @@ function useCaseQueries(): CaseQueries {
     queryFn: () => UitestApi.caseList(ws),
     enabled,
   });
-  const foldersQuery = useQuery({
-    queryKey: ["uitest", "folders", workspaceId],
-    queryFn: () => UitestApi.folderList(ws),
-    enabled,
-  });
+  // 目录列表与三个对话框、旧详情页共用一份查询定义（use-folder-list）
+  const foldersQuery = useFolderList(workspaceId, { enabled });
   const statsQuery = useQuery({
     queryKey: ["uitest", "runStats", workspaceId],
     queryFn: () => UitestApi.caseRunStats(ws),
@@ -230,17 +236,40 @@ function useScopeFallback(
   }, [folders, scope, setScope]);
 }
 
-/** 目录范围、筛选、生效的统计条格任一变化（三者合起来的键变了）就清空已选 */
+/** 目录范围、筛选、生效的统计条格、工作空间任一变化（四者合起来的键变了）
+ *  就清空已选——换工作空间时前三者可能都没变，别的空间的 id 不能留在已选里 */
 function useClearSelectionOnChange(clear: () => void, viewKey: string): void {
   useEffect(() => {
     clear();
   }, [viewKey, clear]);
 }
 
+/** 用例行集变了就把已选收敛为交集：剪掉已不在列表里的 id（幽灵选中） */
+function useRetainSelection(
+  retain: (ids: number[]) => void,
+  cases: UitestCaseRow[],
+): void {
+  useEffect(() => {
+    retain(cases.map((row) => row.id));
+  }, [retain, cases]);
+}
+
 /** 点的是「运行中」而这一格已不在统计条上（计数为 0 不显示）时回落到
- *  「全部」：只派生，不改写用户点的是哪一格 */
+ *  「全部」：派生——effect 落地前的一帧不出现空表 */
 function effectiveChip(chip: HealthChip, summary: CaseSummary): HealthChip {
   return chip === "running" && summary.running === 0 ? "all" : chip;
+}
+
+/** 同一个回落的改写一半：把点中的格真正置成「全部」，这一格回到统计条上时
+ *  不复活（成因见文件头注释） */
+function useChipFallback(
+  pickedChip: HealthChip,
+  running: number,
+  setChip: (chip: HealthChip) => void,
+): void {
+  useEffect(() => {
+    if (pickedChip === "running" && running === 0) setChip("all");
+  }, [pickedChip, running, setChip]);
 }
 
 export function useCaseTable(): UseCaseTableResult {
@@ -250,7 +279,7 @@ export function useCaseTable(): UseCaseTableResult {
   const [pickedChip, setChip] = useState<HealthChip>("all");
   const [sort, setSort] = useState<CaseSort>(DEFAULT_CASE_SORT);
   const selection = useRowSelection();
-  const { clear } = selection;
+  const { clear, retain } = selection;
 
   const cases = queries.casesQuery.data ?? NO_ROWS;
   const folders = queries.foldersQuery.data ?? NO_FOLDERS;
@@ -265,6 +294,7 @@ export function useCaseTable(): UseCaseTableResult {
   );
 
   useScopeFallback(scope, setScope, queries.foldersQuery.data);
+  useRetainSelection(retain, cases);
 
   const scoped = useMemo(
     () => scopeCases(cases, folders, scope),
@@ -275,7 +305,11 @@ export function useCaseTable(): UseCaseTableResult {
     [scoped, statsById, runningCaseIds],
   );
   const chip = effectiveChip(pickedChip, summary);
-  useClearSelectionOnChange(clear, JSON.stringify([scope, filter, chip]));
+  useChipFallback(pickedChip, summary.running, setChip);
+  useClearSelectionOnChange(
+    clear,
+    JSON.stringify([queries.workspaceId, scope, filter, chip]),
+  );
   // 标签选项按全部用例算，不按目录范围内的行算：见 UseCaseTableResult.tagOptions
   const tagOptions = useMemo(() => allTags(cases), [cases]);
   const rows = useMemo(

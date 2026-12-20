@@ -18,8 +18,14 @@
  *   React 树冒上来也一并拦住。
  * - 行点击进详情，团队只读行也能点进去（DR18）。行尾悬停（或键盘聚焦进来）
  *   露出「运行」与「⋯」（CaseRowMenu）；两处「运行」共用 useRunCase 的一份。
+ * - 表头粘住（sticky）配的是分离边框模型，行分隔线挂在 td / th 上而不是 tr
+ *   ——见表格处的说明；jsdom 不应用 CSS，这条只有代码依据、待目视。
+ * - 行是 memo 组件（DR 批1 终审修复）：行收的都是稳定引用（行对象、目录名
+ *   表、运行统计、布尔值、稳定的 toggle 与 rowActions），输入没变的行在
+ *   翻另一行的复选框、某一行自己开跑时不再重渲染——行里有复选框、菜单、
+ *   对话框根和两处 JSON 解析，上百行时这是表格重渲染的大头。
  */
-import { useMemo, type AriaAttributes, type MouseEvent } from "react";
+import { memo, useMemo, type AriaAttributes, type MouseEvent } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -53,15 +59,19 @@ import type {
   UitestFolderRow,
   UitestRunStatus,
 } from "../../api/uitest.api";
-import type { CaseSort, CaseSortKey } from "../../lib/case-table";
-import { countSteps, parseCaseTags } from "../../lib/display";
+import {
+  caseTags,
+  isPublished,
+  toPriority,
+  type CaseSort,
+  type CaseSortKey,
+} from "../../lib/case-table";
+import { countSteps } from "../../lib/display";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import { LastRunsBar } from "../last-runs-bar";
 import { StatusPill } from "../status-pill";
 import {
   CaseRowMenu,
-  isPublished,
-  toPriority,
   useRunCase,
   type CaseRowActions,
   type RunCaseAction,
@@ -110,7 +120,13 @@ export function CaseTable({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-border/50">
-      <table className="w-full caption-bottom text-sm">
+      {/* 粘住的表头要配分离边框模型：Tailwind preflight 给 table 的是
+          border-collapse: collapse，粘住的 thead 的下边框会随滚动走掉。但
+          分离模型里 tr 上的边框一律被忽略（CSS 2.1 §17.6.1），而表格基件
+          （components/ui/table.tsx）的边框挂在 tr 上——所以这里把边框挪到
+          单元格：关掉 tr 的边框，th / td 各带上同款 border-b（颜色照基件：
+          表头 primary/10、表体 primary/8），末行的 td 去掉。基件本身不动 */}
+      <table className="w-full caption-bottom text-sm border-separate border-spacing-0">
         <CaseTableHead
           sort={sort}
           onSort={onSort}
@@ -126,7 +142,7 @@ export function CaseTable({
               stat={statsById.get(row.id)}
               running={runningIds.has(row.id)}
               selected={selection.isSelected(row.id)}
-              selection={selection}
+              onToggle={selection.toggle}
               rowActions={rowActions}
             />
           ))}
@@ -153,8 +169,8 @@ function CaseTableHead({
 }) {
   const { t } = useTranslation(["uitest"]);
   return (
-    <TableHeader className="sticky top-0 z-10 bg-background">
-      <TableRow className="hover:bg-transparent">
+    <TableHeader className="sticky top-0 z-10 bg-background [&_tr]:border-b-0 [&_th]:border-b [&_th]:border-primary/10">
+      <TableRow className="border-b-0 hover:bg-transparent">
         <TableHead className="w-10">
           <Checkbox
             data-testid="case-check-all"
@@ -258,7 +274,8 @@ interface CaseTableRowProps {
   stat: UitestCaseRunStat | undefined;
   running: boolean;
   selected: boolean;
-  selection: RowSelection;
+  /** 行复选框：切换这一行的选中（useRowSelection 的 toggle，引用稳定） */
+  onToggle: (id: number) => void;
   rowActions: CaseRowActions;
 }
 
@@ -267,13 +284,18 @@ function stopRowClick(event: MouseEvent<HTMLElement>): void {
   event.stopPropagation();
 }
 
-function CaseTableRow({
+/** 表体行的边框挂在单元格上（分离边框模型不看 tr 的边框——见表格处的说明）；
+ *  末行的 td 不带下边框 */
+const BODY_ROW_BORDER_CLASS =
+  "border-b-0 [&_td]:border-b [&_td]:border-primary/8 [&:last-child_td]:border-b-0";
+
+const CaseTableRow = memo(function CaseTableRow({
   row,
   folderNames,
   stat,
   running,
   selected,
-  selection,
+  onToggle,
   rowActions,
 }: CaseTableRowProps) {
   const { t } = useTranslation(["uitest"]);
@@ -283,7 +305,7 @@ function CaseTableRow({
   return (
     <TableRow
       data-testid={`case-row-${row.id}`}
-      className="group cursor-pointer"
+      className={cn("group cursor-pointer", BODY_ROW_BORDER_CLASS)}
       onClick={() => navigate(`/module/ai/uitest/case/${row.id}`)}
     >
       <TableCell className="w-10" onClick={stopRowClick}>
@@ -291,7 +313,7 @@ function CaseTableRow({
           data-testid={`case-check-${row.id}`}
           aria-label={row.name}
           checked={selected}
-          onCheckedChange={() => selection.toggle(row.id)}
+          onCheckedChange={() => onToggle(row.id)}
         />
       </TableCell>
       <NameCell row={row} flaky={stat?.flaky === true} />
@@ -317,7 +339,7 @@ function CaseTableRow({
       <RowActionsCell row={row} run={run} rowActions={rowActions} />
     </TableRow>
   );
-}
+});
 
 /** 这一行的目录名：没目录、或目录已不在列表里（别处删了）都算「未分组」 */
 function folderName(
@@ -351,7 +373,8 @@ function NameCell({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {
 /** 名称下的标签与徽标：团队只读、不稳定、已停用；一个都没有时不占高度 */
 function RowBadges({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {
   const { t } = useTranslation(["uitest"]);
-  const tags = parseCaseTags(row.tagsJson);
+  // 与搜索 / 标签筛选同一批标签（去空格、去重）：重复标签只出一个徽标
+  const tags = caseTags(row);
   const published = isPublished(row);
   if (tags.length === 0 && !published && !flaky && row.enabled) return null;
   return (
@@ -402,7 +425,9 @@ function LastResultCell({
   );
 }
 
-/** 行操作格：悬停这一行或键盘聚焦进来才露出的「运行」与「⋯」 */
+/** 行操作格：悬停这一行或键盘聚焦进来才露出的「运行」与「⋯」；菜单开着
+ *  时焦点在 Portal 里的菜单项上（不在这一格内），触发器带 data-state=open，
+ *  菜单开着期间保持露出（DR 批1 终审修复；jsdom 不应用 CSS，待目视） */
 function RowActionsCell({
   row,
   run,
@@ -417,7 +442,7 @@ function RowActionsCell({
   const buttonClass = "h-7 w-7 hover:bg-primary-subtle hover:text-primary";
   return (
     <TableCell className="w-20" onClick={stopRowClick}>
-      <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+      <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
         <IconTooltip label={runLabel}>
           <Button
             type="button"

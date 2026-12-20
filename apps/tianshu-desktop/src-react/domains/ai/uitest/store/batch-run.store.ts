@@ -11,13 +11,16 @@
  * - index === 1 的 started 是新的一批：计数从头算、stopping 复位、上一批的
  *   结果摘要作废。之后几个用例的 started 只是推进度，计数与 stopping 沿用。
  * - markStopping 只改 progress.stopping 一个标志（「跑完手里这个再停」）；
- *   没有进度时什么都不做。
+ *   没有进度时什么都不做。resetStopping 把它拨回去：「停止」没能记到主进程
+ *   （runManyCancel 报错，或主进程已没有批量在跑、回 { cancelled: false }）时
+ *   调——不复位的话按钮会停在「正在停止…」并禁用到整批结束，用户没法重试。
  * - 模块加载时订阅一次事件（window.ipcRenderer 不存在或没有 on 就跳过——
  *   测试环境里没有它，进度由测试直接调 onBatchProgress 驱动）；拿到摘要就
  *   弹结果提示（notifyBatchResult：被停止 toast.warning，否则有失败或异常
  *   toast.error，其余 toast.success；没跑完的写明「其余 N 个未运行」）。
  * - 已知且本批不处理：渲染进程重载后主进程的批量可能还在跑，但没有通道
- *   可查，进度条不会重新出现。
+ *   可查——进度条要到下一条事件才重新出现，且计数从那条事件起算，重载前
+ *   跑完的在结果摘要里记成「未运行」（复杂度台账 P3-42、P3-77）。
  */
 import { create } from "zustand";
 import type { TFunction } from "i18next";
@@ -197,6 +200,9 @@ interface BatchRunState {
   onBatchProgress: (event: UitestBatchProgress) => BatchResultSummary | null;
   /** 点了「停止」：跑完手里这个再停（主进程的 runManyCancel 负责真的停） */
   markStopping: () => void;
+  /** 「停止」没记到主进程（runManyCancel 报错 / 主进程已无批量）：把 stopping
+   *  拨回去，按钮回到「停止」可重试；没有进度时什么都不做 */
+  resetStopping: () => void;
   clearResult: () => void;
 }
 
@@ -219,6 +225,12 @@ export const useBatchRunStore = create<BatchRunState>((set, get) => ({
       state.progress === null || state.progress.stopping
         ? state
         : { progress: { ...state.progress, stopping: true } },
+    ),
+  resetStopping: () =>
+    set((state) =>
+      state.progress === null || !state.progress.stopping
+        ? state
+        : { progress: { ...state.progress, stopping: false } },
     ),
   clearResult: () => set({ result: null }),
 }));

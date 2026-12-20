@@ -417,8 +417,10 @@ export class UitestApi {
   }
 
   /** 某用例运行历史（最新在前；opts.limit 缺省全量）；opts.slim=true 主
-   *  进程 omit 剔除 stepsSnapshotJson 大列——徽标查询只读摘要列（slim 行
-   *  不含该字段，消费方勿读），详情展开不传取全量 */
+   *  进程 omit 剔除 stepsSnapshotJson 大列（slim 行不含该字段，消费方勿
+   *  读）。DR 批1 起列表「近 N 次」走 caseRunStats 的近窗查询，渲染层已无
+   *  传 slim 的调用方——只有旧详情页的运行历史在用、取全量；slim 入参留给
+   *  只读摘要列的后来者 */
   static async runList(
     caseId: number,
     opts?: { limit?: number; slim?: boolean },

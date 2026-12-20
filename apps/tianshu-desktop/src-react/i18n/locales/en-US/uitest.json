@@ -1,5 +1,4 @@
 {
-  "pageTitle": "UI Tests",
   "sidebar": {
     "entry": "UI Tests"
   },
@@ -30,16 +29,12 @@
     "actionFailed": "Action failed: {{message}}"
   },
   "list": {
-    "columnLastRunAt": "Last Run",
-    "empty": "No test cases yet. Ask a member in chat to record one",
     "createButton": "New Case",
-    "runButton": "Run",
     "refreshButton": "Refresh",
     "loadFailed": "Failed to load cases: {{message}}",
     "retry": "Retry",
     "deleteTitle": "Delete Case",
     "deleteBody": "Delete case \"{{name}}\"? All of its run history will be removed too",
-    "noRun": "Not run",
     "toastDeleted": "Case deleted",
     "toastRunDone": "Replay finished: {{status}}",
     "actionFailed": "Action failed: {{message}}",
@@ -113,6 +108,8 @@
     "discardDraft": "Discard",
     "leaveDirtyTitle": "Unsaved changes",
     "leaveDirtyBody": "Leaving keeps the draft for later. Leave anyway?",
+    "leaveMetaDirtyBody": "Leaving will discard the unsaved folder / priority changes. Leave anyway?",
+    "leaveBothDirtyBody": "The draft is kept, but the unsaved folder / priority changes will be lost. Leave anyway?",
     "leaveConfirm": "Leave",
     "caseDeleted": "Case deleted",
     "save": "Save",
@@ -431,7 +428,6 @@
     "flaky": "Flaky"
   },
   "lastRuns": {
-    "label": "Last 10",
     "summary": "Last {{total}}: {{passed}} passed, {{failed}} failed"
   },
   "folder": {
@@ -485,6 +481,8 @@
     "onlyPrivate": "Private only",
     "clearFilters": "Clear filters",
     "count": "{{count}} in total",
+    "scopeChip": "Folder: {{name}}",
+    "scopeChipClear": "Clear folder scope",
     "selectAll": "Select all",
     "loading": "Loading cases…",
     "newMenu": "New case",
@@ -511,7 +509,7 @@
     "delete": "Delete",
     "clear": "Clear selection",
     "skippedTeam": "Skipped {{count}} team read-only case(s)",
-    "limit": "At most 500 cases per batch operation",
+    "limit": "At most {{limit}} cases per batch operation",
     "progress": "{{index}} / {{total}}: {{name}}",
     "progressIndex": "{{index}} / {{total}}",
     "stop": "Stop",

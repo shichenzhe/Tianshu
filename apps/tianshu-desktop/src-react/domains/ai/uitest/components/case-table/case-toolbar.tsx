@@ -6,15 +6,19 @@
  *   ——一次勾几个不用重开。标签的选项是全部用例标签的并集（DR15，
  *   useCaseTable 的 tagOptions），不随目录范围变：勾着的标签换了目录也
  *   还在下拉里、按钮上照旧带选中数。一个标签都没有时「标签」按钮禁用。
- * - 「其它」是两个开关项：仅团队只读、仅私有。
+ * - 「其它」是两个开关项：仅团队只读、仅私有——两个「仅」按定义互斥，勾上
+ *   一个自动取消另一个（都勾上必得空结果）。
  * - 有条件生效时按钮高亮并带选中数（如「优先级 2」）。
  * - 筛选条件由 useCaseTable 持有，这里每次整体回传一个新的 CaseFilter；
  *   过滤本身在渲染层做（lib/case-table 的 filterCases），不发请求。
+ * - 目录树收起时表格可能只显示某个目录的子集，页面上却没有任何地方写着
+ *   是哪个目录：收起且范围不是「全部用例」时工具条给一枚「目录：X ✕」标签，
+ *   关掉即回「全部用例」（「未分组」同理）。
  * - 「新建用例 ▾」两个菜单项：空白用例（CreateCaseDialog）、复制用例…
  *   （DuplicateCaseDialog）——对话框由页面打开。没有工作空间时禁用。
  */
 import { useTranslation } from "react-i18next";
-import { ChevronDown, Plus, RefreshCw, Search } from "lucide-react";
+import { ChevronDown, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -44,6 +48,11 @@ export interface CaseToolbarProps {
   onCreateBlank: () => void;
   /** 「复制用例…」：没有当前行，源用例在对话框里选 */
   onCreateDuplicate: () => void;
+  /** 目录树收起时的当前范围名（目录名或「未分组」）；null = 「全部用例」
+   *  或树展开着，不出范围标签 */
+  scopeName?: string | null;
+  /** 范围标签上的关闭：回「全部用例」 */
+  onClearScope?: () => void;
 }
 
 /** 规范里的悬停效果：悬停底色 / 文字 / 边框跟随主题 */
@@ -145,19 +154,31 @@ export function CaseToolbar({
   canCreate,
   onCreateBlank,
   onCreateDuplicate,
+  scopeName = null,
+  onClearScope,
 }: CaseToolbarProps) {
   const { t } = useTranslation(["uitest"]);
   const patch = (next: Partial<CaseFilter>) =>
     onFilterChange({ ...filter, ...next });
+  // 两个「仅」互斥：勾上一个就把另一个取消；取消一个不动另一个
   const toggleOther = (key: OtherFilterKey) =>
-    patch(
-      key === "onlyTeam"
-        ? { onlyTeam: !filter.onlyTeam }
-        : { onlyPrivate: !filter.onlyPrivate },
-    );
+    key === "onlyTeam"
+      ? patch(
+          filter.onlyTeam
+            ? { onlyTeam: false }
+            : { onlyTeam: true, onlyPrivate: false },
+        )
+      : patch(
+          filter.onlyPrivate
+            ? { onlyPrivate: false }
+            : { onlyPrivate: true, onlyTeam: false },
+        );
 
   return (
     <div className="flex flex-wrap items-center gap-2">
+      {scopeName !== null && onClearScope !== undefined && (
+        <ScopeChip name={scopeName} onClear={onClearScope} />
+      )}
       <SearchBox
         value={filter.search}
         onChange={(search) => patch({ search })}
@@ -260,5 +281,30 @@ function SearchBox({
         onChange={(event) => onChange(event.target.value)}
       />
     </div>
+  );
+}
+
+/** 目录树收起时的范围标签：「目录：登录 ✕」——关掉回「全部用例」。树展开时
+ *  目录树自己高亮着选中项，不需要它 */
+function ScopeChip({ name, onClear }: { name: string; onClear: () => void }) {
+  const { t } = useTranslation(["uitest"]);
+  const clearLabel = t("uitest:table.scopeChipClear");
+  return (
+    <span
+      data-testid="scope-chip"
+      className="inline-flex h-7 items-center gap-1 rounded-md border border-primary/30 bg-primary-subtle pl-2 pr-1 text-xs text-primary"
+    >
+      {t("uitest:table.scopeChip", { name })}
+      <button
+        type="button"
+        data-testid="scope-chip-clear"
+        aria-label={clearLabel}
+        title={clearLabel}
+        onClick={onClear}
+        className="rounded p-0.5 hover:bg-primary/10"
+      >
+        <X className="size-3" aria-hidden="true" />
+      </button>
+    </span>
   );
 }

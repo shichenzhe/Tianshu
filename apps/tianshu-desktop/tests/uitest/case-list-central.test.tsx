@@ -22,7 +22,9 @@
  *   列表刷新恢复可编辑；成功 → 已同步 toast；credentialSkipped=true →
  *   「团队凭据已删除，本地保留副本」toast
  * - 「在团队区打开」→ navigate('/module/ai/uitest/team?focus=<centralId>')
- *   （TeamView 接 ?focus=，Task 10）
+ *   （TeamView 接 ?focus=，Task 10；中心 id 经 encodeURIComponent）
+ * - 行级操作的在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步在途时
+ *   「⋯」触发器禁用并转圈，连点只发一次
  * 表格里每行都有复选框（role=checkbox），携带对话框的勾选框按
  * data-testid="publish-carry-checkbox" 认。菜单开着时页面其余部分被
  * aria-hidden，菜单外元素的 role 查询要放在开菜单之前。
@@ -31,11 +33,13 @@
  * Radix 交互桩、openRowMenu 等共用件见 case-table-test-utils。
  */
 import {
+  act,
   cleanup,
   fireEvent,
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -60,6 +64,7 @@ import type { ConnectionView } from "../../src-react/domains/ai/server/api/serve
 import ServerApi from "../../src-react/domains/ai/server/api/server.api";
 import { toast } from "sonner";
 import {
+  deferred,
   installRadixStubs,
   openRowMenu,
   removeRadixStubs,
@@ -411,8 +416,7 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
     // invalidate → refetch 到已发布行：只读徽标
     expect(await screen.findByText(COPY.teamReadonlyBadge)).toBeTruthy();
     expect(toast.success).toHaveBeenCalledWith(COPY.publishOk);
-    // 表格里不再有启停开关；离线重放保留（菜单外元素的查询放在开菜单之前）
-    expect(screen.queryByRole("switch")).toBeNull();
+    // 离线重放保留（菜单外元素的查询放在开菜单之前）
     expect(screen.getByRole("button", { name: "运行" })).toBeTruthy();
 
     openRowMenu(1);
@@ -435,8 +439,6 @@ describe("CaseListView 发布成功三件套（徽标 / 编辑删除入口移除
     ]);
     renderList();
     expect(await screen.findByText(COPY.teamReadonlyBadge)).toBeTruthy();
-    expect(screen.queryByRole("switch")).toBeNull();
-    expect(screen.queryByRole("button", { name: "删除用例" })).toBeNull();
     openRowMenu(1);
     for (const name of READONLY_MENU) {
       expect(await screen.findByRole("menuitem", { name })).toBeTruthy();
@@ -639,5 +641,241 @@ describe("CaseListView 在团队区打开", () => {
     expect(navigateMock).toHaveBeenCalledWith(
       "/module/ai/uitest/team?focus=cc-9",
     );
+  });
+
+  it("中心 id 含 & / # 时编码后再拼进查询串", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        baseUrl: "https://a.test",
+        centralId: "a&b #1",
+      }),
+    ]);
+    renderList();
+    await screen.findByText(COPY.teamReadonlyBadge);
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.openInTeamButton }),
+    );
+    expect(navigateMock).toHaveBeenCalledWith(
+      "/module/ai/uitest/team?focus=a%26b%20%231",
+    );
+  });
+});
+
+/** 行尾「⋯」触发器（在途防重与失败分支两组用例共用） */
+function rowMenuTrigger(rowId: number): HTMLButtonElement {
+  return within(screen.getByTestId(`case-row-${rowId}`)).getByRole("button", {
+    name: "更多操作",
+  }) as HTMLButtonElement;
+}
+
+/** 这一行里的转圈（在途时触发器旁有一枚，平时没有） */
+function spinnerIn(rowId: number): Element | null {
+  return screen.getByTestId(`case-row-${rowId}`).querySelector(".animate-spin");
+}
+
+/** DR 批1 终审修复（必修项 b）：useConfirm 一确认就关框、菜单项选中时菜单
+ *  也已关——启停 / 删除 / 发布 / 同步四件事在途窗口里没有留驻的闸。现在
+ *  「⋯」触发器在途时禁用（旁转圈），入口函数里 ref 守卫直接返回 */
+describe("CaseListView 行级操作的在途防重", () => {
+  /** 等到触发器进入在途态（禁用 + aria-busy + 旁转圈） */
+  async function expectBusy(rowId: number): Promise<void> {
+    await waitFor(() => expect(rowMenuTrigger(rowId).disabled).toBe(true));
+    expect(rowMenuTrigger(rowId).getAttribute("aria-busy")).toBe("true");
+    expect(spinnerIn(rowId)).not.toBeNull();
+  }
+
+  it("停用在途：触发器禁用并转圈，重开不了菜单——连点只发一个 caseUpdate；返回后恢复", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseUpdate).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    await expectBusy(1);
+    // 再去开菜单：开不了，通道还是只发了一次
+    openRowMenu(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(caseRow({ id: 1, name: "登录冒烟", enabled: false }));
+    });
+    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+    expect(
+      screen.getByTestId("case-row-1").querySelector(".animate-spin"),
+    ).toBeNull();
+  });
+
+  it("删除在途：确认后、caseDelete 返回前触发器禁用，不会再弹第二个确认框、不发第二个 caseDelete", async () => {
+    const pending = deferred<number>();
+    vi.mocked(UitestApi.caseDelete).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "删除用例" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "确定",
+      }),
+    );
+    await waitFor(() => expect(UitestApi.caseDelete).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await expectBusy(1);
+    openRowMenu(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(UitestApi.caseDelete).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(1);
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("用例已删除"),
+    );
+    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+  });
+
+  it("发布在途（经中继的网络往返可达数秒）：窗口内重开菜单再点「发布到团队」不发第二个 casePublishToTeam", async () => {
+    const pending = deferred<{ centralId: string; version: number }>();
+    vi.mocked(UitestApi.casePublishToTeam).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.publishButton }),
+    );
+    await waitFor(() =>
+      expect(UitestApi.casePublishToTeam).toHaveBeenCalledTimes(1),
+    );
+    await expectBusy(1);
+    openRowMenu(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(UitestApi.casePublishToTeam).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ centralId: "cc-9", version: 1 });
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.publishOk),
+    );
+    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+  });
+
+  it("从团队同步在途：窗口内重开菜单再点「从团队同步」不发第二个 caseSyncFromTeam", async () => {
+    const pending = deferred<{ synced: boolean; detached: boolean }>();
+    vi.mocked(UitestApi.caseSyncFromTeam).mockReturnValue(pending.promise);
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        baseUrl: "https://a.test",
+        centralId: "cc-9",
+      }),
+    ]);
+    renderList();
+    await screen.findByText(COPY.teamReadonlyBadge);
+    openRowMenu(1);
+    fireEvent.click(
+      await screen.findByRole("menuitem", { name: COPY.syncButton }),
+    );
+    await waitFor(() =>
+      expect(UitestApi.caseSyncFromTeam).toHaveBeenCalledTimes(1),
+    );
+    await expectBusy(1);
+    openRowMenu(1);
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(UitestApi.caseSyncFromTeam).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve({ synced: true, detached: false });
+    });
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(COPY.toastSynced),
+    );
+    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+  });
+});
+
+/** DR 批1 终审修复：行级四件事的失败分支此前无用例——失败走同一条
+ *  list.actionFailed 提示（带主进程给的原因）、不弹成功提示，在途态复位
+ *  （触发器恢复可点，可以改了再试） */
+describe("CaseListView 行级操作的失败分支", () => {
+  const FAILED = "操作失败：数据库只读";
+
+  /** 做出动作，然后：出现带原因的失败提示、期间没有成功提示、触发器回到
+   *  可用、转圈消失 */
+  async function expectFailure(
+    rowId: number,
+    action: () => void | Promise<void>,
+  ): Promise<void> {
+    const successes = vi.mocked(toast.success).mock.calls.length;
+    await action();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(FAILED));
+    expect(vi.mocked(toast.success).mock.calls.length).toBe(successes);
+    await waitFor(() => expect(rowMenuTrigger(rowId).disabled).toBe(false));
+    expect(spinnerIn(rowId)).toBeNull();
+  }
+
+  it("停用失败：toast 带原因；在途态复位，可以再点", async () => {
+    vi.mocked(UitestApi.caseUpdate).mockRejectedValue(new Error("数据库只读"));
+    renderList();
+    await screen.findByText("登录冒烟");
+    await expectFailure(1, async () => {
+      openRowMenu(1);
+      fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    });
+  });
+
+  it("删除失败：确认后通道报错——toast 带原因，不弹「用例已删除」", async () => {
+    vi.mocked(UitestApi.caseDelete).mockRejectedValue(new Error("数据库只读"));
+    renderList();
+    await screen.findByText("登录冒烟");
+    await expectFailure(1, async () => {
+      openRowMenu(1);
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: "删除用例" }),
+      );
+      fireEvent.click(
+        within(await screen.findByRole("alertdialog")).getByRole("button", {
+          name: "确定",
+        }),
+      );
+    });
+  });
+
+  it("发布失败（通道报错，不是 UI 预检拒发）：toast 带原因，不弹发布成功", async () => {
+    vi.mocked(UitestApi.casePublishToTeam).mockRejectedValue(
+      new Error("数据库只读"),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    await expectFailure(1, async () => {
+      openRowMenu(1);
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: COPY.publishButton }),
+      );
+    });
+  });
+
+  it("从团队同步失败：toast 带原因，不弹已同步", async () => {
+    vi.mocked(UitestApi.caseSyncFromTeam).mockRejectedValue(
+      new Error("数据库只读"),
+    );
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        baseUrl: "https://a.test",
+        centralId: "cc-9",
+      }),
+    ]);
+    renderList();
+    await screen.findByText(COPY.teamReadonlyBadge);
+    await expectFailure(1, async () => {
+      openRowMenu(1);
+      fireEvent.click(
+        await screen.findByRole("menuitem", { name: COPY.syncButton }),
+      );
+    });
   });
 });

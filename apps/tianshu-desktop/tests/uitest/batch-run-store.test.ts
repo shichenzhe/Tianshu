@@ -6,7 +6,8 @@
  *   的个数算（done 的 index 恒等于 total，不能当进度用）；index=1 的 started
  *   是新的一批，计数从头算、stopping 复位
  * - useBatchRunStore：onBatchProgress 落 state 并返回摘要；markStopping 只改
- *   标志（stopping 带进后面的事件）；clearResult 清摘要
+ *   标志（stopping 带进后面的事件）；resetStopping 把它拨回去（「停止」没记到
+ *   主进程时调）；clearResult 清摘要
  * - notifyBatchResult：被停止 → toast.warning（不算成功完成）；否则有失败或
  *   异常 toast.error，其余 toast.success；文案带总数与三个计数，没跑完的
  *   （skipped > 0）追加「，其余 N 个未运行」
@@ -273,6 +274,33 @@ describe("useBatchRunStore", () => {
     expect(useBatchRunStore.getState().result).toBeNull();
     // 没有进度时点停止：不凭空造出进度
     useBatchRunStore.getState().markStopping();
+    expect(useBatchRunStore.getState().progress).toBeNull();
+  });
+
+  it("resetStopping 把标志拨回去（runManyCancel 没记到主进程时调）；已是 false 或没有进度时原样", () => {
+    const progress = {
+      index: 2,
+      total: 3,
+      caseId: 11,
+      phase: "started" as const,
+      stopping: true,
+    };
+    useBatchRunStore.setState({
+      progress,
+      result: null,
+      counts: EMPTY_BATCH_COUNTS,
+    });
+    useBatchRunStore.getState().resetStopping();
+    expect(useBatchRunStore.getState().progress).toEqual({
+      ...progress,
+      stopping: false,
+    });
+    // 已经没在停：原样返回（不换新对象，订阅方不多渲染一遍）
+    const settled = useBatchRunStore.getState().progress;
+    useBatchRunStore.getState().resetStopping();
+    expect(useBatchRunStore.getState().progress).toBe(settled);
+    useBatchRunStore.setState({ progress: null });
+    useBatchRunStore.getState().resetStopping();
     expect(useBatchRunStore.getState().progress).toBeNull();
   });
 

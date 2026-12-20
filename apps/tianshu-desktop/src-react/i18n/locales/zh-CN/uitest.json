@@ -1,5 +1,4 @@
 {
-  "pageTitle": "UI 测试",
   "sidebar": {
     "entry": "UI 测试"
   },
@@ -30,16 +29,12 @@
     "actionFailed": "操作失败：{{message}}"
   },
   "list": {
-    "columnLastRunAt": "最近运行",
-    "empty": "暂无用例，可在对话中让成员录制生成",
     "createButton": "新建用例",
-    "runButton": "运行",
     "refreshButton": "刷新",
     "loadFailed": "用例加载失败：{{message}}",
     "retry": "重试",
     "deleteTitle": "删除用例",
     "deleteBody": "确定删除用例「{{name}}」？其全部运行历史将一并删除",
-    "noRun": "未运行",
     "toastDeleted": "用例已删除",
     "toastRunDone": "重放完成：{{status}}",
     "actionFailed": "操作失败：{{message}}",
@@ -113,6 +108,8 @@
     "discardDraft": "丢弃",
     "leaveDirtyTitle": "有未保存的修改",
     "leaveDirtyBody": "离开将保留草稿，可稍后恢复。确定离开？",
+    "leaveMetaDirtyBody": "离开将丢失未保存的目录 / 优先级修改。确定离开？",
+    "leaveBothDirtyBody": "草稿会保留，但未保存的目录 / 优先级修改会丢失。确定离开？",
     "leaveConfirm": "离开",
     "caseDeleted": "用例已删除",
     "save": "保存",
@@ -431,7 +428,6 @@
     "flaky": "不稳定"
   },
   "lastRuns": {
-    "label": "近 10 次",
     "summary": "近 {{total}} 次：{{passed}} 次通过，{{failed}} 次失败"
   },
   "folder": {
@@ -485,6 +481,8 @@
     "onlyPrivate": "仅私有",
     "clearFilters": "清除筛选",
     "count": "共 {{count}} 条",
+    "scopeChip": "目录：{{name}}",
+    "scopeChipClear": "清除目录范围",
     "selectAll": "全选",
     "loading": "正在加载用例…",
     "newMenu": "新建用例",
@@ -511,7 +509,7 @@
     "delete": "删除",
     "clear": "取消选择",
     "skippedTeam": "已跳过 {{count}} 个团队只读用例",
-    "limit": "单次最多操作 500 个用例",
+    "limit": "单次最多操作 {{limit}} 个用例",
     "progress": "{{index}} / {{total}}：{{name}}",
     "progressIndex": "{{index}} / {{total}}",
     "stop": "停止",

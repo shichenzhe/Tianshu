@@ -7,9 +7,10 @@
  *   列表（最近结果在行上）与运行统计（近 10 次）。
  * - CaseRowMenu：行尾「⋯」的触发器由调用方经 children 传入（表格把它放在行
  *   操作格里，菜单右对齐）。私有行：打开、运行、复制一份、移动到…、优先级…、
- *   停用或启用、发布到团队、删除用例。团队只读行（centralId 非空）：打开、
- *   运行、从团队同步、在团队区打开、移动到…、优先级…（目录与优先级是本地
- *   字段，DR70；启停与删除被 R69 拦，UI 双层不给入口）。
+ *   停用或启用、发布到团队、删除用例。团队只读行（centralId 非空串，判定是
+ *   lib/case-table 的 isPublished）：打开、运行、从团队同步、在团队区打开、
+ *   移动到…、优先级…（目录与优先级是本地字段，DR70；启停与删除被 R69 拦，
+ *   UI 双层不给入口）。
  * - 发布相关的分流是旧 CaseRow 的原样搬迁，逻辑不改：publishBlockKey /
  *   handlePublish / doPublish / handleSync 与三种同步提示——
  *   R62/R73 拒发 UI 预检双层（登录态文件行永久拒发，文案引导重录铸凭据；
@@ -26,9 +27,14 @@
  *   list.deleteBody，红色确定）。
  * - 改动了用例数据（启停、删除、发布、同步、运行、优先级）之后失效
  *   ["uitest","cases"] 前缀键——同时命中带与不带 workspaceId 的列表查询。
+ * - 在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步四件事共用一个 ref
+ *   守卫 + busy 状态——useConfirm 一确认就关框、菜单项选中时菜单也已关，在途
+ *   窗口里没有留驻的闸；在途中「⋯」触发器禁用并转圈（可见反馈），入口函数
+ *   里直接返回（判据）。
  */
 import {
   useCallback,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -46,6 +52,7 @@ import {
   Flag,
   FolderInput,
   FolderOpen,
+  Loader2,
   Play,
   RefreshCw,
   Trash2,
@@ -59,12 +66,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
-import {
-  UitestApi,
-  type UitestCaseRow,
-  type UitestPriority,
-} from "../../api/uitest.api";
-import { PRIORITY_OPTIONS } from "../../lib/case-table";
+import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
+import { isPublished, toPriority } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
 import { useConfirm } from "../confirm-dialog";
 import { PriorityDialog } from "./priority-dialog";
@@ -133,19 +136,6 @@ export interface CaseRowMenuProps extends CaseRowActions {
   children: ReactElement;
 }
 
-/** 已发布/已拉取行（centralId 非空）：只读缓存——R69 repo 拦编辑/删除，
- *  UI 双层移除入口，编辑走团队区。表格的「团队只读」徽标同一个判定 */
-export function isPublished(row: UitestCaseRow): boolean {
-  return typeof row.centralId === "string" && row.centralId !== "";
-}
-
-/** 行上的优先级列（testCase.priority，number | null）→ UitestPriority：
- *  0–3 之外（未设置、异常值）都当未设置。表格的优先级格与「优先级…」对话框
- *  的下拉初值共用 */
-export function toPriority(value: number | null): UitestPriority | null {
-  return PRIORITY_OPTIONS.find((priority) => priority === value) ?? null;
-}
-
 /** 发布拒发 UI 预检（R62/R73 双层的 UI 侧；主进程前置仍兜底）——四期四线
  *  R85 三态：登录态文件行永久拒发（legacy 不可携带，文案引导重录铸凭据）；
  *  缺 baseUrl 拒发；credentialId 行不再裸拒发——开携带对话框（勾选面） */
@@ -173,8 +163,8 @@ interface RowMenuActions {
   publish: () => void;
   doPublish: (opts?: PublishOptions) => Promise<void>;
   sync: () => Promise<void>;
-  publishing: boolean;
-  syncing: boolean;
+  /** 启停 / 删除 / 发布 / 同步四件事里有在途的：触发器禁用并转圈 */
+  busy: boolean;
   /** 登录态用例的携带对话框开没开 */
   carryOpen: boolean;
   setCarryOpen: (open: boolean) => void;
@@ -183,7 +173,12 @@ interface RowMenuActions {
 }
 
 /** 行菜单各项的行为：打开 / 启停 / 删除 / 发布 / 同步。发布分流四件是旧
- *  CaseRow 的原样搬迁 */
+ *  CaseRow 的原样搬迁。
+ *  在途防重：useConfirm 一确认就关框，菜单项选中时菜单也已关——在途窗口里
+ *  没有留驻的闸。四件事共用一个 ref 守卫（判据：state 更新是异步的，挡不住
+ *  同一轮的连点）加一个 busy 状态（可见反馈：「⋯」触发器禁用并转圈）。
+ *  守卫放在动作入口（删除在出确认框之前；发布 / 同步在前置提示之后、通道
+ *  调用之前） */
 function useRowMenuActions({
   row,
   teamConnId,
@@ -195,46 +190,69 @@ function useRowMenuActions({
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
-  const [publishing, setPublishing] = useState(false);
-  const [syncing, setSyncing] = useState(false);
+  const busyRef = useRef(false);
+  const [busy, setBusy] = useState(false);
   const [carryOpen, setCarryOpen] = useState(false);
 
-  async function handleToggle(next: boolean) {
+  /** 四件事共用的在途闸：在途中再进来直接返回；跑完（成功或失败）复位 */
+  async function exclusive(action: () => Promise<void>): Promise<void> {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
     try {
-      await UitestApi.caseUpdate(row.id, { enabled: next });
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+      await action();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
   }
 
+  function reportFailure(e: unknown): void {
+    toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+  }
+
+  /** 失效用例列表（["uitest","cases"] 前缀键，带与不带 workspaceId 的都命中） */
+  async function invalidateCases(): Promise<void> {
+    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+  }
+
+  async function handleToggle(next: boolean) {
+    await exclusive(async () => {
+      try {
+        await UitestApi.caseUpdate(row.id, { enabled: next });
+        await invalidateCases();
+      } catch (e) {
+        reportFailure(e);
+      }
+    });
+  }
+
   /** 删除：先确认（红色确定、写明运行历史一并删），确认后调通道、提示、
-   *  失效列表；失败 toast */
+   *  失效列表；失败 toast。入口守卫在出确认框之前 */
   async function requestDelete() {
+    if (busyRef.current) return;
     const confirmed = await confirm({
       title: t("uitest:list.deleteTitle"),
       description: t("uitest:list.deleteBody", { name: row.name }),
       destructive: true,
     });
-    if (!confirmed) return;
-    try {
-      await UitestApi.caseDelete(row.id);
-      toast.success(t("uitest:list.toastDeleted"));
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    }
+    if (!confirmed || busyRef.current) return;
+    await exclusive(async () => {
+      try {
+        await UitestApi.caseDelete(row.id);
+        toast.success(t("uitest:list.toastDeleted"));
+        await invalidateCases();
+      } catch (e) {
+        reportFailure(e);
+      }
+    });
   }
 
   /** 发布到团队（R61 + 四期四线 R85 三态）：UI 预检分流——legacy 登录态
    *  文件拒发引导重录 / 缺 baseUrl 拒发 / 无连接前置提示（评审 M1——不
    *  开携带对话框）/ 登录态行开携带对话框（勾选面）/ 普通行直发（通道
    *  调用与二线零 diff）；成功 toast 后失效列表——centralId 已由主进程
-   *  回填，行即转只读缓存形态 */
+   *  回填，行即转只读缓存形态。在途中前置提示照旧给，通道不再发 */
   function handlePublish() {
     const blocked = publishBlockKey(row);
     if (blocked !== null) {
@@ -248,33 +266,31 @@ function useRowMenuActions({
     }
     if (row.credentialId !== null) {
       // 登录态用例：携带对话框（勾选默认开 + 团队名缺省本地凭据名）
-      setCarryOpen(true);
+      if (!busyRef.current) setCarryOpen(true);
       return;
     }
     void doPublish(undefined);
   }
 
   /** 通道调用收口（普通行直发 opts=undefined——载荷恰 {caseId, connId}
-   *  二线零 diff；携带路径带 carryCredential/teamCredentialName） */
+   *  二线零 diff；携带路径带 carryCredential/teamCredentialName）。携带对话框
+   *  的「发布」也走这里：对话框开着时在途窗口里再确认一次不会发第二个 */
   async function doPublish(opts?: PublishOptions) {
     if (teamConnId === null) {
       toast.error(t("uitest:list.publishNoConnection"));
       return;
     }
-    setPublishing(true);
-    try {
-      await (opts === undefined
-        ? UitestApi.casePublishToTeam(row.id, teamConnId)
-        : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
-      toast.success(t("uitest:list.publishOk"));
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setPublishing(false);
-    }
+    await exclusive(async () => {
+      try {
+        await (opts === undefined
+          ? UitestApi.casePublishToTeam(row.id, teamConnId)
+          : UitestApi.casePublishToTeam(row.id, teamConnId, opts));
+        toast.success(t("uitest:list.publishOk"));
+        await invalidateCases();
+      } catch (e) {
+        reportFailure(e);
+      }
+    });
   }
 
   /** 从团队同步（R67/R68）：detached=true=中心已删（主进程已恢复私有
@@ -284,38 +300,37 @@ function useRowMenuActions({
       toast.error(t("uitest:list.publishNoConnection"));
       return;
     }
-    setSyncing(true);
-    try {
-      const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
-      if (result.detached) {
-        toast.info(t("uitest:list.toastDetached"));
-      } else if (result.credentialSkipped === true) {
-        // R83：中心凭据软删跳过对齐——本地保留副本，用例照常可用
-        toast.warning(t("uitest:team.credentialSkippedToast"));
-      } else {
-        toast.success(t("uitest:list.toastSynced"));
+    await exclusive(async () => {
+      try {
+        const result = await UitestApi.caseSyncFromTeam(row.id, teamConnId);
+        if (result.detached) {
+          toast.info(t("uitest:list.toastDetached"));
+        } else if (result.credentialSkipped === true) {
+          // R83：中心凭据软删跳过对齐——本地保留副本，用例照常可用
+          toast.warning(t("uitest:team.credentialSkippedToast"));
+        } else {
+          toast.success(t("uitest:list.toastSynced"));
+        }
+        await invalidateCases();
+      } catch (e) {
+        reportFailure(e);
       }
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "cases"],
-      });
-    } catch (e) {
-      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
-    } finally {
-      setSyncing(false);
-    }
+    });
   }
 
   return {
     openDetail: () => navigate(`/module/ai/uitest/case/${row.id}`),
+    // 中心 id 编码后再拼进查询串：含 & / # / 空格时参数不会被截
     openInTeam: () =>
-      navigate(`/module/ai/uitest/team?focus=${row.centralId as string}`),
+      navigate(
+        `/module/ai/uitest/team?focus=${encodeURIComponent(row.centralId as string)}`,
+      ),
     toggleEnabled: (next) => void handleToggle(next),
     requestDelete,
     publish: handlePublish,
     doPublish,
     sync: handleSync,
-    publishing,
-    syncing,
+    busy,
     carryOpen,
     setCarryOpen,
     confirmDialog: dialog,
@@ -392,8 +407,21 @@ export function CaseRowMenu({
 
   return (
     <>
+      {/* 在途反馈：菜单已关，菜单项的 disabled 不算可见——「⋯」触发器旁转圈 */}
+      {actions.busy && (
+        <Loader2
+          className="size-4 animate-spin text-muted-foreground"
+          aria-hidden="true"
+        />
+      )}
       <DropdownMenu>
-        <DropdownMenuTrigger asChild>{children}</DropdownMenuTrigger>
+        <DropdownMenuTrigger
+          asChild
+          disabled={actions.busy}
+          aria-busy={actions.busy}
+        >
+          {children}
+        </DropdownMenuTrigger>
         <DropdownMenuContent
           align="end"
           className="border border-border/50 rounded-lg shadow-lg"
@@ -416,7 +444,7 @@ export function CaseRowMenu({
                 icon={<RefreshCw aria-hidden="true" />}
                 label={t("uitest:list.syncButton")}
                 onSelect={() => void actions.sync()}
-                disabled={actions.syncing}
+                disabled={actions.busy}
               />
               {/* 在团队区打开：切团队分区并聚焦该中心用例 */}
               <MenuLine
@@ -455,6 +483,7 @@ export function CaseRowMenu({
                     : "uitest:rowMenu.enable",
                 )}
                 onSelect={() => actions.toggleEnabled(!row.enabled)}
+                disabled={actions.busy}
               />
               <DropdownMenuSeparator />
               {/* 发布到团队：拒发 UI 预检先行分流（登录态/baseUrl/无连接） */}
@@ -462,7 +491,7 @@ export function CaseRowMenu({
                 icon={<CloudUpload aria-hidden="true" />}
                 label={t("uitest:list.publishButton")}
                 onSelect={actions.publish}
-                disabled={actions.publishing}
+                disabled={actions.busy}
               />
               <DropdownMenuSeparator />
               <MenuLine
@@ -470,6 +499,7 @@ export function CaseRowMenu({
                 label={t("uitest:rowMenu.delete")}
                 destructive
                 onSelect={() => void actions.requestDelete()}
+                disabled={actions.busy}
               />
             </>
           )}

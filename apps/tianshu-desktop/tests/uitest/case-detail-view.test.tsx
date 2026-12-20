@@ -1,18 +1,13 @@
 // @vitest-environment jsdom
 /**
- * CaseDetailView 重放观察主路径（R21 review Important 1）：视图层订阅
- * uitest:runStarted——payload.caseId 匹配当前用例时立即 setExpandedRunId
- * 自动展开该 run 详情（RunDetail 观察区随之挂载收帧，不再等 runCase
- * 完成后才展开）；caseId 不匹配忽略；卸载 off。
- * 三期 Task 1：另订阅 uitest:runFinished（完成事件，与 observe 解耦，
- * 手动与 automation observe 双路径）——caseId 匹配 → 失效该 run 详情
- * 单数键 ["uitest","run",runId] refetch（幂等补充：既有 handleReplay
- * 完成失效与 liveRunIdRef catch 路径保留不动；统一收口 automation
- * observe 完成面——事件驱动，无 handleReplay 在场也刷新）；followup
- * T1 minor①：同失效运行历史复数键 ["uitest","runs",caseId]——否则
- * observe 场景运行列表行徽标滞留 running；不匹配忽略；卸载 off。
- * 此前缺口：「打开用例页 → 点重放」全程无展开行，runStarted/帧广播零
- * 消费者，实时观察在主路径不可见。
+ * CaseDetailView 跟随新运行与运行历史跳转（DR 批2 Task 9，规格 DR23；裁定
+ * R-25）：视图层订阅 uitest:runStarted——payload.caseId 匹配当前用例时跳到
+ * 该运行的结果页（/module/ai/uitest/runs/<runId>，压栈，来路带用例 id），
+ * 右栏运行历史行点击同样跳转；页内不再内嵌运行详情（RunDetail 退役，行为
+ * 迁到 RunView——见 run-view.test.tsx），runFinished 订阅删掉（终态刷新由
+ * 全局失效负责）；caseId 不匹配忽略；卸载 off。
+ * 此前（R21 review Important 1）的做法是 runStarted 时在页内展开该 run
+ * 详情；更早的缺口是「打开用例页 → 点重放」全程无展开行。
  * 编辑器一批 Task 7 编辑面集成：元数据/凭据表单 + StepsEditor + 乐观锁
  * （caseUpdate 全量 patch 含 expectedUpdatedAt，冲突 toast 且保持编辑
  * 态）+ 草稿恢复提示条（persisted && draft===null 门控）+ useBlocker
@@ -20,7 +15,7 @@
  * 路由壳：createMemoryRouter + RouterProvider（data router——useBlocker
  * 要求 DataRouterContext，MemoryRouter+Routes 不提供）；api mock：
  * UitestApi（含 credentialList）+ CaseStaleConflictError 同 mock 命名
- * 空间单实例（视图 instanceof 判别成立）；ipc 事件桩照 run-detail.test
+ * 空间单实例（视图 instanceof 判别成立）；ipc 事件桩照 live-frame.test
  * （window.ipcRenderer on/off 数组注册表）；真实 i18n（zh-CN）。
  * PA 批 4b 合并后补充修复（台账 P3-12）：表单模式保存先过一遍 parseSteps
  * ——完整度闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸
@@ -62,7 +57,6 @@ import type {
   UitestCaseRow,
   UitestCredentialRow,
   UitestFolderRow,
-  UitestRunDetail,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
@@ -121,7 +115,7 @@ import { useUitestStore } from "../../src-react/domains/ai/uitest/store/uitest.s
 import { usePageHeaderStore } from "../../src-react/components/layout/page-header.store";
 import CaseDetailView from "../../src-react/domains/ai/uitest/views/CaseDetailView";
 
-// —— ipc 事件桩：数组注册表（run-detail.test 先例） ——
+// —— ipc 事件桩：数组注册表（live-frame.test 同款） ——
 type Handler = (event: unknown, ...args: unknown[]) => void;
 const listeners = new Map<string, Handler[]>();
 const offSpies: Array<ReturnType<typeof vi.fn>> = [];
@@ -238,42 +232,12 @@ const RUN_ROW_BASE = {
   attempt: null,
 };
 
-/** 运行中的 run 行（真实链路：runStarted 时视图刷新 runs 列表，含
- *  running 行——fixture 直接建模刷新后的列表） */
+/** 运行中的 run 行（右栏运行历史的首行——行点击跳转用例点它的状态徽标） */
 const RUN_ROW_RUNNING = {
   id: 9,
   ...RUN_ROW_BASE,
   status: "running" as const,
   finishedAt: null,
-};
-
-const RUNNING_DETAIL: UitestRunDetail = {
-  run: { ...RUN_ROW_RUNNING },
-  steps: [],
-};
-
-/** 终态详情（完成/中断后 runGet 应 refetch 到的形状——running 徽标 /
- *  空 steps 的滞留态的反面） */
-const FAILED_DETAIL: UitestRunDetail = {
-  run: {
-    ...RUN_ROW_RUNNING,
-    status: "failed",
-    passedSteps: 0,
-    failedSteps: 1,
-    error: "元素未找到：登录按钮",
-    finishedAt: "2026-11-26T00:00:02.000Z",
-  },
-  steps: [],
-};
-
-const ERROR_DETAIL: UitestRunDetail = {
-  run: {
-    ...RUN_ROW_RUNNING,
-    status: "error",
-    error: "重放中断: launch timeout",
-    finishedAt: "2026-11-26T00:00:02.000Z",
-  },
-  steps: [],
 };
 
 /** 页头宿主替身：渲染 usePageHeaderStore 槽位（重放/删除按钮注册在顶栏，
@@ -295,21 +259,39 @@ function ListStub() {
   return <div data-testid="uitest-list-stub">{pathname}</div>;
 }
 
+/** 运行结果页替身：渲染当前路径与来路 state——运行历史行点击 / runStarted
+ *  跳转的落点（DR 批2 Task 9）。内存路由的扁平路由表没有根路由，导航到
+ *  未登记的路径会抛异常而不是渲染 404，所以这条必须登记 */
+function RunStub() {
+  const { pathname, state } = useLocation();
+  return (
+    <div data-testid="uitest-run-stub">
+      {pathname}
+      {JSON.stringify(state)}
+    </div>
+  );
+}
+
 /** 本次渲染用的 QueryClient（renderCaseView 每次新建一个并记在这里——用例
  *  要 spyOn invalidateQueries 断言失效的键时拿它） */
 let queryClient: QueryClient;
 
 /** 路由壳（data router）：useBlocker 要求 DataRouterContext，须
  *  createMemoryRouter + RouterProvider（MemoryRouter+Routes 不提供）；
- *  列表路由替身供删除/脏守卫放行后的落点断言。path 是初始地址（缺省
- *  第 12 号用例的详情页，不带查询参数）；返回值带 router——查当前地址
- *  （?edit=1 清参后的 search 与导航动作）用 */
+ *  列表与运行结果两条路由替身供删除/脏守卫放行、运行历史跳转的落点断言。
+ *  path 是初始地址（缺省第 12 号用例的详情页，不带查询参数）；返回值带
+ *  router——查当前地址（?edit=1 清参后的 search 与导航动作）、在
+ *  router.navigate 上 spy 用 */
 function renderCaseView(path = "/module/ai/uitest/case/12") {
   const router = createMemoryRouter(
     [
       {
         path: "/module/ai/uitest/case/:id",
         element: <CaseDetailView />,
+      },
+      {
+        path: "/module/ai/uitest/runs/:runId",
+        element: <RunStub />,
       },
       {
         path: "/module/ai/uitest",
@@ -393,11 +375,8 @@ beforeEach(() => {
         finishedAt: "2026-11-26T00:00:01.000Z",
       },
     ]);
-  vi.mocked(UitestApi.runGet)
-    .mockReset()
-    .mockImplementation(async (runId: number) =>
-      runId === 9 ? RUNNING_DETAIL : null,
-    );
+  // 页内不再拉运行详情（DR 批2 Task 9）：runGet 只留桩，用例断言它没被调用
+  vi.mocked(UitestApi.runGet).mockReset().mockResolvedValue(null);
   vi.mocked(UitestApi.caseUpdate).mockReset();
   vi.mocked(UitestApi.runCase).mockReset();
   vi.mocked(UitestApi.caseDelete).mockReset().mockResolvedValue(1);
@@ -425,177 +404,131 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-describe("CaseDetailView runStarted 自动展开（重放观察主路径）", () => {
-  it("初始无展开行（runGet 未调用），视图订阅 runStarted", async () => {
+/** DR 批2 Task 9（规格 DR23、DR79；裁定 R-25）：旧详情页的右栏不再内嵌运行
+ *  详情——运行历史行点击与 runStarted 都改为跳到运行结果页
+ *  （/module/ai/uitest/runs/<runId>，压栈，来路 state 带用例 id——那次运行
+ *  已被清理时结果页靠它给「打开用例」）。页内没有运行详情键了：runFinished
+ *  订阅删掉，终态刷新由全局失效负责（页面行为在 run-view.test.tsx 的
+ *  「运行结束」用例里）；caseId 不匹配忽略；卸载 off。导航断言走真实内存
+ *  路由：router.navigate 上 spy 钉次数与实参，router.state 钉落点与压栈 */
+describe("CaseDetailView 运行历史跳转与跟随新运行（DR 批2 Task 9，R-25）", () => {
+  it("初始：页内不拉运行详情（runGet 未调用），视图订阅 runStarted", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
     expect(listeners.get("uitest:runStarted")).toHaveLength(1);
   });
 
-  it("runStarted（caseId 匹配）→ 立即展开该 run（runGet 拉详情并渲染）", async () => {
-    renderCaseView();
+  it("运行历史行点击 → 进这次运行的结果页（压栈，来路带用例 id）；页内不展开运行详情", async () => {
+    const { router } = renderCaseView();
     await screen.findByText("登录冒烟");
-    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    await waitFor(() =>
-      expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledWith(9),
-    );
-    // 展开的运行详情渲染（RunDetail 观察区随之挂载，实时收 runId 帧）
-    expect(await screen.findByTestId("run-detail-header")).toBeTruthy();
+    const navigateSpy = vi.spyOn(router, "navigate");
+    // 右栏第一行是 id 9 的运行（runList 夹具首行，运行中；比用例名晚一拍
+    // 渲染）——点它的状态徽标
+    fireEvent.click(await screen.findByText("运行中"));
+    expect(navigateSpy).toHaveBeenCalledTimes(1);
+    expect(navigateSpy.mock.calls[0][0]).toBe("/module/ai/uitest/runs/9");
+    // 第二参带 state（react-router 内部还会往里加 fromRouteId，比不了整参）；
+    // 精确的来路 state 与「压栈」由 router.state 钉
+    expect(navigateSpy.mock.calls[0][1]).toMatchObject({
+      state: { caseId: 12 },
+    });
+    await screen.findByTestId("uitest-run-stub");
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
+    expect(router.state.location.state).toEqual({ caseId: 12 });
+    expect(router.state.historyAction).toBe("PUSH");
+    // 页内没有运行详情：不拉 runGet
+    expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
   });
 
-  it("caseId 不匹配的 runStarted 忽略（不展开）", async () => {
-    renderCaseView();
+  it("runStarted（caseId 匹配）→ 跳到该运行的结果页（压栈，来路带用例 id）", async () => {
+    const { router } = renderCaseView();
     await screen.findByText("登录冒烟");
+    const navigateSpy = vi.spyOn(router, "navigate");
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    expect(navigateSpy).toHaveBeenCalledTimes(1);
+    expect(navigateSpy.mock.calls[0][0]).toBe("/module/ai/uitest/runs/9");
+    // 第二参带 state（react-router 内部还会往里加 fromRouteId，比不了整参）；
+    // 精确的来路 state 与「压栈」由 router.state 钉
+    expect(navigateSpy.mock.calls[0][1]).toMatchObject({
+      state: { caseId: 12 },
+    });
+    await screen.findByTestId("uitest-run-stub");
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
+    expect(router.state.location.state).toEqual({ caseId: 12 });
+    expect(router.state.historyAction).toBe("PUSH");
+    // 运行历史键照旧失效（回到本页时列表是新的：此刻 run 行已落库 running）
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", 12],
+    });
+    // 不在页内展开运行详情（R-25）：不拉 runGet
+    expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
+  });
+
+  it("caseId 不匹配的 runStarted 忽略（不跳转）", async () => {
+    const { router } = renderCaseView();
+    await screen.findByText("登录冒烟");
+    const navigateSpy = vi.spyOn(router, "navigate");
     act(() => emit("uitest:runStarted", { runId: 5, caseId: 999 }));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalledWith(5);
-    expect(screen.queryByTestId("run-detail-header")).toBeNull();
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/case/12");
+    // 运行历史也不失效（挂载时取过 1 次，不因他用例的开跑再取）
+    expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(1);
   });
 
-  it("卸载 off：runStarted/runFinished 监听器均移除", async () => {
+  it("点「重放」：开跑即被带到这次运行的结果页；重放完成后不再弹「重放完成」", async () => {
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    const { router } = renderCaseView();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "重放" }));
+    // 详情页上的重放带实时画面（DR23：不传 observe:false）
+    await waitFor(() =>
+      expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledWith(12),
+    );
+    // 重放完成（runCase 落定 → 刷新用例行）：不再弹「重放完成」
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["uitest", "case", 12],
+      }),
+    );
+    expect(
+      toast
+        .getToasts()
+        .some((x) => String((x as ToastT).title).includes("重放完成")),
+    ).toBe(false);
+    // 开跑：主进程推 runStarted → 页面跟到这次运行
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByTestId("uitest-run-stub");
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
+    expect(router.state.location.state).toEqual({ caseId: 12 });
+  });
+
+  it("卸载 off：runStarted 监听器移除；页面不再订阅 runFinished（R-25）", async () => {
     const { unmount } = renderCaseView();
     await screen.findByText("登录冒烟");
     expect(listeners.get("uitest:runStarted")).toHaveLength(1);
-    expect(listeners.get("uitest:runFinished")).toHaveLength(1);
+    // 页内没有运行详情了：终态刷新靠全局失效，这里不订阅 runFinished
+    expect(listeners.get("uitest:runFinished")).toBeUndefined();
     unmount();
     expect((listeners.get("uitest:runStarted") ?? []).length).toBe(0);
-    expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
-    // 五订阅各一个 off（runStarted + runFinished + 第二批 Task 5 三录制
-    // 事件订阅——recordStep/recordStatus/pickResult），且全部已调用
-    expect(offSpies).toHaveLength(5);
+    // 四订阅各一个 off（runStarted + 第二批 Task 5 三录制事件订阅——
+    // recordStep/recordStatus/pickResult），且全部已调用
+    expect(offSpies).toHaveLength(4);
     for (const spy of offSpies) {
       expect(spy).toHaveBeenCalled();
     }
-  });
-});
-
-/** 完成链路失效单数键（fix round 2 回归钉）：自动展开的详情查询键
- *  ["uitest","run",runId] 无人失效时，展开区在重放完成后永远渲染
- *  running 徽标 + 空步骤（refetchOnWindowFocus:false + staleTime 下
- *  永不 refetch）——「让 AI 修复」与失败截图不出现 */
-describe("CaseDetailView 重放完成失效 run 详情键", () => {
-  it("重放完成 → 详情键失效 refetch：failed 徽标 + 「让 AI 修复」出现", async () => {
-    let detail: UitestRunDetail = RUNNING_DETAIL;
-    vi.mocked(UitestApi.runGet)
-      .mockReset()
-      .mockImplementation(async (runId: number) =>
-        runId === 9 ? detail : null,
-      );
-    vi.mocked(UitestApi.runCase).mockResolvedValue({
-      id: 9,
-      status: "failed",
-      passedSteps: 0,
-      failedSteps: 1,
-      totalSteps: 1,
-      error: "元素未找到：登录按钮",
-    });
-    renderCaseView();
-    await screen.findByText("登录冒烟");
-    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    await screen.findByTestId("run-detail-header");
-    // 重放完成：runGet 数据源切终态后触发完成链路
-    detail = FAILED_DETAIL;
-    fireEvent.click(screen.getByRole("button", { name: "重放" }));
-    expect(
-      await screen.findByRole("button", { name: "让 AI 修复" }),
-    ).toBeTruthy();
-  });
-
-  it("重放中断（runCase reject）→ 展开详情同样失效 refetch（error 徽标，不滞留 running）", async () => {
-    let detail: UitestRunDetail = RUNNING_DETAIL;
-    vi.mocked(UitestApi.runGet)
-      .mockReset()
-      .mockImplementation(async (runId: number) =>
-        runId === 9 ? detail : null,
-      );
-    vi.mocked(UitestApi.runCase).mockRejectedValue(new Error("launch timeout"));
-    renderCaseView();
-    await screen.findByText("登录冒烟");
-    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    await screen.findByTestId("run-detail-header");
-    detail = ERROR_DETAIL;
-    fireEvent.click(screen.getByRole("button", { name: "重放" }));
-    // 初始 fetch 1 次 + 失效 refetch 1 次
-    await waitFor(() =>
-      expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2),
-    );
-    expect(await screen.findByText("异常")).toBeTruthy();
-  });
-});
-
-/** 三期 Task 1：runFinished 完成事件订阅失效（幂等补充）——automation
- *  observe 场景无 handleReplay 在场，完成面统一由事件驱动：caseId 匹配
- *  当前用例 → 失效该 run 详情单数键 + 运行历史复数键（followup T1
- *  minor①，行徽标滞留 running 缺口）refetch；不匹配忽略；卸载 off。 */
-describe("CaseDetailView runFinished 完成事件订阅（三期 Task 1）", () => {
-  it("匹配 runFinished → run 详情单数键失效 refetch（failed 徽标 + 「让 AI 修复」出现）", async () => {
-    let detail: UitestRunDetail = RUNNING_DETAIL;
-    vi.mocked(UitestApi.runGet)
-      .mockReset()
-      .mockImplementation(async (runId: number) =>
-        runId === 9 ? detail : null,
-      );
-    renderCaseView();
-    await screen.findByText("登录冒烟");
-    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    await screen.findByTestId("run-detail-header");
-    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
-    // automation observe 完成面：无 handleReplay/runCase 在场——完成事件
-    // 单独驱动详情刷新（runGet 数据源切终态后失效 refetch 到终态）
-    detail = FAILED_DETAIL;
-    act(() =>
-      emit("uitest:runFinished", {
-        runId: 9,
-        caseId: 12,
-        status: "failed",
-      }),
-    );
-    expect(
-      await screen.findByRole("button", { name: "让 AI 修复" }),
-    ).toBeTruthy();
-    // 初始 fetch 1 次 + 事件失效 refetch 1 次
-    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(2);
-    // 运行历史复数键 ["uitest","runs",caseId] 同步失效 refetch（挂载 1 次
-    // + runStarted 刷新 1 次 + runFinished 失效 1 次）——automation
-    // observe 场景运行列表行徽标滞留 running 的缺口钉（followup T1 minor①）
-    await waitFor(() =>
-      expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(3),
-    );
-  });
-
-  it("caseId 不匹配的 runFinished 忽略（详情不 refetch）", async () => {
-    renderCaseView();
-    await screen.findByText("登录冒烟");
-    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    await screen.findByTestId("run-detail-header");
-    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
-    act(() =>
-      emit("uitest:runFinished", {
-        runId: 9,
-        caseId: 999,
-        status: "passed",
-      }),
-    );
-    await act(async () => {
-      await Promise.resolve();
-    });
-    // 无失效：runGet 仍只初始 1 次（若缺 caseId 守卫会误失效 ["uitest","run",9]）；
-    // 运行历史复数键同样不失效（挂载 1 次 + runStarted 刷新 1 次 = 2，
-    // 不因 runFinished 再增）
-    expect(vi.mocked(UitestApi.runGet)).toHaveBeenCalledTimes(1);
-    expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole("button", { name: "让 AI 修复" })).toBeNull();
-  });
-
-  it("卸载 off：runFinished 监听器移除", async () => {
-    const { unmount } = renderCaseView();
-    await screen.findByText("登录冒烟");
-    expect(listeners.get("uitest:runFinished")).toHaveLength(1);
-    unmount();
-    expect((listeners.get("uitest:runFinished") ?? []).length).toBe(0);
   });
 });
 

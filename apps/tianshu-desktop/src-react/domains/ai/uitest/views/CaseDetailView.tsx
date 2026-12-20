@@ -3,8 +3,8 @@
  * 用例详情页（T11，automation TaskDetailView 先例风格；T12 运行详情
  * 完整版接入；编辑器一批 Task 7 编辑面集成）：
  * - 顶栏（page-header）：返回 + 用例名 + 删除（confirm → caseDelete →
- *   回列表）/ 导出 spec / 重放（runCase → 刷新运行历史并展开新 run
- *   详情态）；
+ *   回列表）/ 导出 spec / 重放（runCase → 开跑后由 runStarted 订阅带到
+ *   这次运行的结果页，DR23）；
  * - 左栏：信息行（名称/入口地址/启停开关 caseUpdate enabled）+ 步骤区
  *   （只读 StepTimeline）；「编辑信息」/「编辑步骤」进入统一编辑态
  *   （编辑器一批 Task 7，spec R6/R8/R9）——信息卡变元数据表单（名称/
@@ -25,12 +25,13 @@
  *   或反斜杠、内容长度上限等）不再经表单模式落库，toast 带原因、保持
  *   编辑态；
  * - 右栏：运行历史列表（triggerType 徽标/status/durationMs/startedAt），
- *   行点击展开运行详情（components/RunDetail：通过率头/三态步骤行/
- *   失败截图预览/「让 AI 修复」入口）；
- * - 完成事件订阅（三期 Task 1）：uitest:runFinished（caseId 匹配）失效
- *   run 详情单数键 + 运行历史复数键（followup T1 minor①）refetch——
- *   automation observe 完成面统一收口（幂等补充，与既有 handleReplay
- *   失效并存）；
+ *   行点击进这次运行的结果页（DR 批2 Task 9，裁定 R-25：此前在页内展开
+ *   components/RunDetail——该组件已退役，运行详情单份在运行结果页 RunView）；
+ * - runStarted 订阅（R21 review Important 1）：uitest:runStarted（caseId
+ *   匹配）→ 跳到该运行的结果页（压栈，「返回」回到用例页）并失效运行历史
+ *   复数键；订阅走 hooks/use-run-observe 的 useRunStartedFollow（单份实现）。
+ *   三期 Task 1 的 runFinished 订阅已删（R-25）——页内没有运行详情键了，
+ *   刷新由全局失效负责（src-react/lib/query-invalidate-events.ts）；
  * - 录制编排（第二批 Task 5）：recordStart/recordStop/pickStart IPC +
  *   三事件消费（recordStep 经 insertStep 插入——selected 非 null 插
  *   selected+1 否则尾（R20），插入后锚点随插推进（fix #1）且补丁走
@@ -118,13 +119,12 @@ import {
   countSteps,
   parseCaseTags,
   parseStepsOrEmpty,
-  runStatusKey,
   triggerTypeKey,
 } from "../lib/display";
 import { buildSpecSource } from "../lib/spec-export";
 import { formShowsFrameBlock, isFrameScopedStep } from "../lib/frames-usage";
+import { RUNS_PATH } from "../lib/run-list";
 import { RunStatusBadge } from "../components/RunStatusBadge";
-import RunDetail from "../components/RunDetail";
 import StepTimeline from "../components/StepTimeline";
 import StepsEditor from "../components/editor/steps-editor";
 import {
@@ -146,6 +146,7 @@ import {
 } from "../components/case-table/selects";
 import { toPriority } from "../lib/case-table";
 import { useFolderList } from "../hooks/use-folder-list";
+import { useRunStartedFollow } from "../hooks/use-run-observe";
 
 /** 新用例页（DR 批1）：返回、删除成功、查无此用例三处导航的落点 */
 const CASES_PATH = "/module/ai/uitest/cases";
@@ -363,67 +364,20 @@ function assertStepOf(result: PickResult): UitestStep {
   return withPickedFrames(draft, result.frames);
 }
 
-/** 展开的运行详情（runGet 取数 + store 回填，渲染 components/RunDetail） */
-function RunDetailSection({
-  runId,
-  caseRow,
-}: {
-  runId: number;
-  caseRow: UitestCaseRow;
-}) {
+/** 单条运行行：triggerType 徽标 + 状态徽标 + 通过步数/耗时 + 时间；行点击
+ *  进这次运行的结果页（DR 批2 Task 9，裁定 R-25——不再在页内展开运行详情）。
+ *  压栈：结果页的「返回」回到用例页；来路带用例 id，运行已被清理时结果页
+ *  靠它给「打开用例」 */
+function RunRow({ run, caseId }: { run: UitestRunRow; caseId: number }) {
   const { t } = useTranslation(["uitest"]);
-  const setCurrentRun = useUitestStore((s) => s.setCurrentRun);
-  const detailQuery = useQuery({
-    queryKey: ["uitest", "run", runId],
-    queryFn: () => UitestApi.runGet(runId),
-  });
-  useEffect(() => {
-    setCurrentRun(detailQuery.data ?? null);
-  }, [detailQuery.data, setCurrentRun]);
-  // 收起/换 run 时清空，防上一 run 详情残留串页
-  useEffect(() => () => setCurrentRun(null), [setCurrentRun]);
-
-  if (detailQuery.isLoading) {
-    return (
-      <div className="flex justify-center p-3">
-        <Loader2 className="h-4 w-4 animate-spin text-primary" />
-      </div>
-    );
-  }
-  const detail = detailQuery.data;
-  if (detail === null || detail === undefined || detailQuery.isError) {
-    return (
-      <p className="p-3 text-sm text-destructive">
-        {t("uitest:detail.runLoadFailed", {
-          message: detailQuery.isError
-            ? mapIpcError(detailQuery.error)
-            : t("uitest:detail.notFound"),
-        })}
-      </p>
-    );
-  }
-  return <RunDetail detail={detail} caseRow={caseRow} />;
-}
-
-/** 单条运行行：triggerType 徽标 + 状态徽标 + 通过步数/耗时 + 时间；
- *  行点击展开运行详情态（再点收起） */
-function RunRow({
-  run,
-  caseRow,
-  expanded,
-  onToggle,
-}: {
-  run: UitestRunRow;
-  caseRow: UitestCaseRow;
-  expanded: boolean;
-  onToggle: () => void;
-}) {
-  const { t } = useTranslation(["uitest"]);
+  const navigate = useNavigate();
   return (
     <div className="border-b border-border/30">
       <div
         className="flex cursor-pointer items-center gap-2 px-4 py-2.5 hover:bg-primary-subtle"
-        onClick={onToggle}
+        onClick={() =>
+          navigate(`${RUNS_PATH}/${run.id}`, { state: { caseId } })
+        }
       >
         <Badge
           variant="outline"
@@ -443,7 +397,6 @@ function RunRow({
         {formatDateTime(run.startedAt)} ·{" "}
         {formatDuration(run.durationMs ?? undefined)}
       </p>
-      {expanded && <RunDetailSection runId={run.id} caseRow={caseRow} />}
     </div>
   );
 }
@@ -459,11 +412,7 @@ export default function CaseDetailView() {
   const setCurrentCaseRuns = useUitestStore((s) => s.setCurrentCaseRuns);
   const [running, setRunning] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [expandedRunId, setExpandedRunId] = useState<number | null>(null);
   const notFoundRef = useRef(false);
-  // 最近一次 runStarted 的 runId（中断路径失效单数详情键用——handleReplay
-  // 的 catch 里拿不到 runCase 的返回，state 又可能因点击后未重渲而陈旧）
-  const liveRunIdRef = useRef<number | null>(null);
   const { confirm, dialog } = useConfirm();
   const [searchParams, setSearchParams] = useSearchParams();
   const folderFieldId = useId();
@@ -476,56 +425,19 @@ export default function CaseDetailView() {
   // 目录与优先级的表单值（见 MetaEdit）：进入编辑态那一刻经 initMetaEdit 初始化
   const [metaEdit, setMetaEdit] = useState<MetaEdit | null>(null);
 
-  // 重放实时观察主路径（R21，review Important 1）：runStarted（caseId
-  // 匹配当前用例）→ 立即展开该 run 详情——RunDetail 观察区随之挂载收
-  // 帧，不再等 runCase 完成后才展开（「打开用例页 → 点重放」全程可看）；
-  // 同时刷新运行历史列表（此刻 run 行已落库 running，列表还是旧数据，
-  // 不刷则无 id 命中行、展开落空）
-  useEffect(() => {
-    const onStarted = (_event: unknown, ...args: unknown[]) => {
-      const payload = args[0] as
-        { runId?: number; caseId?: number } | undefined;
-      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
-        return;
-      }
-      liveRunIdRef.current = payload.runId;
-      setExpandedRunId(payload.runId);
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-    };
-    // listener 签名 (event, ...args)（载荷取 args[0]，FilePreview 同口径）
-    const off = window.ipcRenderer?.on("uitest:runStarted", onStarted);
-    return () => off?.();
-  }, [caseId, queryClient]);
-
-  // 完成事件失效（三期 Task 1，幂等补充）：replayCase 返回前推
-  // uitest:runFinished（与 observe 解耦，手动与 automation observe 双路径
-  // 共用）——payload.caseId 匹配当前用例 → 失效该 run 详情单数键，展开区
-  // refetch 到终态；同时失效运行历史复数键（followup T1 minor①：
-  // automation observe 场景无 handleReplay 在场，run 行 status 已落终态而
-  // 列表不刷，行徽标滞留 running）。既有 handleReplay 完成失效与
-  // liveRunIdRef catch 路径保留不动（幂等防御）；此订阅统一收口
-  // automation observe 完成面（该场景无 handleReplay 在场，完成通知仅此
-  // 一路）。不匹配忽略；卸载 off。
-  useEffect(() => {
-    const onFinished = (_event: unknown, ...args: unknown[]) => {
-      const payload = args[0] as
-        { runId?: number; caseId?: number; status?: string } | undefined;
-      if (payload?.caseId !== caseId || typeof payload.runId !== "number") {
-        return;
-      }
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "run", payload.runId],
-      });
-      void queryClient.invalidateQueries({
-        queryKey: ["uitest", "runs", caseId],
-      });
-    };
-    // listener 签名 (event, ...args)（同 onStarted 口径）
-    const off = window.ipcRenderer?.on("uitest:runFinished", onFinished);
-    return () => off?.();
-  }, [caseId, queryClient]);
+  // 跟随本用例的新运行（DR 批2 Task 9，裁定 R-25；订阅单份在
+  // useRunStartedFollow）：runStarted（caseId 匹配当前用例）→ 开跑就跳到这次
+  // 运行的结果页（实时画面在那里看）——压栈，结果页的「返回」回到用例页；
+  // 来路带用例 id，运行已被清理时结果页靠它给「打开用例」。同时失效运行
+  // 历史键：此刻 run 行已落库 running，缓存里还是旧数据，不失效的话回到
+  // 本页时列表里没有这次运行。runFinished 不在这里订阅——页内没有运行详情
+  // 键了，终态刷新由全局失效负责
+  useRunStartedFollow(caseId, (runId) => {
+    void queryClient.invalidateQueries({
+      queryKey: ["uitest", "runs", caseId],
+    });
+    navigate(`${RUNS_PATH}/${runId}`, { state: { caseId } });
+  });
 
   const caseQuery = useQuery({
     queryKey: ["uitest", "case", caseId],
@@ -962,8 +874,8 @@ export default function CaseDetailView() {
   }, [blocker, confirm, t, draftState.dirty, metaDirty]);
 
   // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
-  // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位，
-  // 防展开中的运行详情被 store 清掉；离开详情复位选中用例（连带运行态）
+  // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位
+  // （它会连带清空 store 里的运行历史与运行态）；离开详情复位选中用例
   const selectedIdRef = useRef<number | null>(null);
   useEffect(() => {
     const nextId = caseRow?.id ?? null;
@@ -1010,38 +922,22 @@ export default function CaseDetailView() {
     }
   }
 
+  /** 重放：详情页上的运行带实时画面（DR23），开跑后由 runStarted 订阅把用户
+   *  带到这次运行的结果页——结果就在眼前，跑完不再提示（DR 批2 Task 9）；
+   *  跑完刷新运行历史与用例行（最近结果），回到本页时是新的 */
   async function handleReplay() {
     setRunning(true);
     try {
-      const summary = await UitestApi.runCase(caseId);
+      await UitestApi.runCase(caseId);
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "runs", caseId],
-      });
-      // 自动展开的详情键一并失效（fix round 2）：runStarted 自动展开挂载
-      // 的 ["uitest","run",runId] 查询无人失效会永远渲染 running 徽标 +
-      // 空步骤（refetchOnWindowFocus:false + staleTime 下永不 refetch），
-      // 「让 AI 修复」/失败截图不出现
-      await queryClient.invalidateQueries({
-        queryKey: ["uitest", "run", summary.id],
       });
       await invalidateCase();
-      setExpandedRunId(summary.id);
-      toast.success(
-        t("uitest:list.toastRunDone", {
-          status: t(runStatusKey(summary.status)),
-        }),
-      );
     } catch (e) {
-      // 失败路径后端也已收口 error run 落库，运行历史一并刷新；自动展开
-      // 的详情同样失效（runId 取 runStarted 记录——catch 无 summary）
+      // 失败路径后端也已收口 error run 落库，运行历史一并刷新
       await queryClient.invalidateQueries({
         queryKey: ["uitest", "runs", caseId],
       });
-      if (liveRunIdRef.current !== null) {
-        await queryClient.invalidateQueries({
-          queryKey: ["uitest", "run", liveRunIdRef.current],
-        });
-      }
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     } finally {
       setRunning(false);
@@ -1182,7 +1078,8 @@ export default function CaseDetailView() {
     }
   }
 
-  // 顶栏：返回 + 用例名 + 删除/导出 spec/重放（AI 修复入口挂在失败 run 详情内）
+  // 顶栏：返回 + 用例名 + 删除/导出 spec/重放（失败运行的「让 AI 修复」入口
+  // 在运行结果页，DR 批2 Task 9 起本页不再内嵌运行详情）
   usePageHeader(
     caseRow
       ? {
@@ -1618,15 +1515,7 @@ export default function CaseDetailView() {
           ) : (
             <div className="flex-1 overflow-y-auto">
               {runs.map((run) => (
-                <RunRow
-                  key={run.id}
-                  run={run}
-                  caseRow={caseRow}
-                  expanded={expandedRunId === run.id}
-                  onToggle={() =>
-                    setExpandedRunId(expandedRunId === run.id ? null : run.id)
-                  }
-                />
+                <RunRow key={run.id} run={run} caseId={caseId} />
               ))}
             </div>
           )}

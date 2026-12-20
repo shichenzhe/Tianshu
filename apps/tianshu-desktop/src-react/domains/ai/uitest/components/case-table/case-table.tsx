@@ -12,6 +12,12 @@
  *   "never")——「运行中」不当成最近结果，正在运行的行在旁边另加一个转圈的
  *   「运行中」，上一次跑完的结果照旧显示（DR20）。近 10 次格是 LastRunsBar
  *   （statuses 已是新到旧，原样传）。耗时读运行统计的 lastDurationMs。
+ * - 「最近结果」与「最近运行」两格可点（DR20，DR 批2 Task 9）：有最近一次
+ *   运行（lastRunId 非空）时格里的徽标 / 时间包成按钮
+ *   （data-testid="last-result-link-<id>" / "last-run-link-<id>"），点了进
+ *   那次运行的结果页，来路 state 带用例 id——那次运行已被清理时结果页靠
+ *   它给「打开用例」；点击不冒泡成「进详情」。转圈的「运行中」不在按钮里
+ *   ——进行中的那次运行还没写进 lastRunId，要看实时画面走运行记录页。
  * - 多选（DR21）：行复选框 data-testid="case-check-<id>"、表头 case-check-all
  *   （全选当前过滤结果，全选 / 半选 / 未选三态）。复选框与行尾按钮的点击不
  *   冒泡成「进详情」——在操作格上拦，Portal 里的菜单项、对话框里的点击沿
@@ -25,7 +31,13 @@
  *   翻另一行的复选框、某一行自己开跑时不再重渲染——行里有复选框、菜单、
  *   对话框根和两处 JSON 解析，上百行时这是表格重渲染的大头。
  */
-import { memo, useMemo, type AriaAttributes, type MouseEvent } from "react";
+import {
+  memo,
+  useMemo,
+  type AriaAttributes,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
@@ -67,6 +79,7 @@ import {
   type CaseSortKey,
 } from "../../lib/case-table";
 import { countSteps } from "../../lib/display";
+import { RUNS_PATH } from "../../lib/run-list";
 import type { RowSelection } from "../../hooks/use-row-selection";
 import { LastRunsBar } from "../last-runs-bar";
 import { StatusPill } from "../status-pill";
@@ -334,7 +347,9 @@ const CaseTableRow = memo(function CaseTableRow({
         {formatDuration(stat?.lastDurationMs ?? undefined)}
       </TableCell>
       <TableCell className="text-muted-foreground tabular-nums">
-        {row.lastRunAt === null ? EMPTY_CELL : formatDateTime(row.lastRunAt)}
+        <LastRunLink row={row} testId={`last-run-link-${row.id}`}>
+          {row.lastRunAt === null ? EMPTY_CELL : formatDateTime(row.lastRunAt)}
+        </LastRunLink>
       </TableCell>
       <RowActionsCell row={row} run={run} rowActions={rowActions} />
     </TableRow>
@@ -407,7 +422,38 @@ function RowBadges({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {
   );
 }
 
-/** 最近结果：上一次跑完的结果；正在运行时旁边另加转圈的「运行中」 */
+/** 「最近结果」与「最近运行」两格共用的跳转（DR20）：有最近一次运行
+ *  （lastRunId 非空）就把内容包成进那次运行结果页的按钮，没有就原样渲染
+ *  （从未跑过的行两格都不可点）。点击不冒泡成「进详情」 */
+function LastRunLink({
+  row,
+  testId,
+  children,
+}: {
+  row: UitestCaseRow;
+  testId: string;
+  children: ReactNode;
+}) {
+  const navigate = useNavigate();
+  const runId = row.lastRunId;
+  if (runId === null) return children;
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      className="cursor-pointer rounded hover:text-primary"
+      onClick={(event) => {
+        stopRowClick(event);
+        navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });
+      }}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** 最近结果：上一次跑完的结果（有最近一次运行时可点进那次运行，DR20）；
+ *  正在运行时旁边另加转圈的「运行中」——它不在按钮里 */
 function LastResultCell({
   row,
   running,
@@ -418,7 +464,9 @@ function LastResultCell({
   return (
     <TableCell data-testid={`last-result-${row.id}`}>
       <div className="flex items-center gap-1.5">
-        <StatusPill status={row.lastRunStatus ?? "never"} />
+        <LastRunLink row={row} testId={`last-result-link-${row.id}`}>
+          <StatusPill status={row.lastRunStatus ?? "never"} />
+        </LastRunLink>
         {running && <StatusPill status="running" />}
       </div>
     </TableCell>

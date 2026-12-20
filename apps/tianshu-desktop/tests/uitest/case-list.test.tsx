@@ -4,8 +4,9 @@
  * DR27、DR28）：
  * - 表格：列按 DR16；名称格第二行是标签徽标（停用的行名称变灰并带「已停用」
  *   徽标）；「最近结果」格是 StatusPill（通过绿 / 失败红 / 未运行灰），正在
- *   运行的行在它旁边转圈、最近结果仍是上一次的结果；近 10 次来自 caseRunStats
- *   的 statuses——不再逐行 runList
+ *   运行的行在它旁边转圈、最近结果仍是上一次的结果；两格可点进最近一次运行的
+ *   结果页（DR20，DR 批2 Task 9——转圈的「运行中」不可点）；近 10 次来自
+ *   caseRunStats 的 statuses——不再逐行 runList
  * - 行尾「运行」每行一个，runCase 显式 observe:false（R18 省流），跑完提示
  *   沿用 list.toastRunDone
  * - 行菜单（DR18）：停用 / 启用 → caseUpdate(id, { enabled })；删除 → 确认框
@@ -268,6 +269,14 @@ function cellTexts(rowId: number): Array<string | null> {
     .map((cell) => cell.textContent);
 }
 
+/** 某一行的「最近运行」时间格（第 9 列——列序见 case-table.tsx 头注释；
+ *  这格没有 testid，按列序取） */
+function lastRunCell(rowId: number): HTMLElement {
+  return within(screen.getByTestId(`case-row-${rowId}`)).getAllByRole(
+    "cell",
+  )[8]!;
+}
+
 /** 工具条的搜索框 */
 function searchInput(): HTMLInputElement {
   return screen.getByPlaceholderText(
@@ -333,6 +342,65 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
     expect(
       within(screen.getByTestId("last-result-3")).getByText("未运行").className,
     ).toContain("bg-secondary");
+  });
+
+  // DR20（DR 批2 Task 9）：「最近结果」与「最近运行」两格可点，打开最近一次
+  // 运行的结果页（/module/ai/uitest/runs/<lastRunId>），来路带上用例 id——
+  // 那次运行已被清理时结果页靠它给「打开用例」
+  it("DR20：「最近结果」可点——点它进运行结果页，不触发进详情", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("last-result-link-2"));
+    // 恰一次导航：进的是运行结果页（压栈），不是用例详情
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/12", {
+      state: { caseId: 2 },
+    });
+  });
+
+  it("DR20：「最近运行」的时间也可点进同一次运行；从未跑过的行两格里没有可点元素", async () => {
+    renderList();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByTestId("last-run-link-1"));
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/11", {
+      state: { caseId: 1 },
+    });
+    // 从未跑过的行（lastRunId 为空）：两格照旧只显示徽标 /「-」，没有链接
+    expect(
+      within(screen.getByTestId("last-result-3")).queryByRole("button"),
+    ).toBeNull();
+    expect(within(lastRunCell(3)).queryByRole("button")).toBeNull();
+    expect(within(lastRunCell(3)).queryByRole("link")).toBeNull();
+    expect(screen.queryByTestId("last-result-link-3")).toBeNull();
+    expect(screen.queryByTestId("last-run-link-3")).toBeNull();
+    expect(lastRunCell(3).textContent).toBe("-");
+  });
+
+  it("DR20：正在运行的行——转圈的「运行中」不在「最近结果」的链接里；点链接进的是上一次跑完的那次运行", async () => {
+    vi.mocked(UitestApi.caseList).mockResolvedValue([
+      caseRow({
+        id: 1,
+        name: "登录冒烟",
+        lastRunStatus: "failed",
+        lastRunId: 12,
+      }),
+    ]);
+    vi.mocked(UitestApi.caseRunStats).mockResolvedValue(
+      statsOf({ 1: ["failed"] }, [1]),
+    );
+    renderList();
+    await screen.findByText("登录冒烟");
+    expect(screen.getByTestId("last-result-1").textContent).toContain("运行中");
+    const link = screen.getByTestId("last-result-link-1");
+    expect(within(link).getByText("失败")).toBeTruthy();
+    // 进行中的那次运行还没写进 lastRunId：转圈徽标保持不可点
+    expect(within(link).queryByText("运行中")).toBeNull();
+    fireEvent.click(link);
+    expect(navigateMock).toHaveBeenCalledTimes(1);
+    expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/12", {
+      state: { caseId: 1 },
+    });
   });
 
   it("列：名称 / 目录 / 优先级 / 步骤数 / 最近结果 / 近 10 次 / 耗时 / 最近运行；没有值的格是「-」", async () => {

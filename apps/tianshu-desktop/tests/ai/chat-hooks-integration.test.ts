@@ -165,7 +165,9 @@ type Internals = {
   collectToolDefinitions: (...args: unknown[]) => unknown[];
 };
 
-function makeService(): { service: ChatService; internals: Internals } {
+/** 会话仓储替身（显式成员清单）——本文件流真正用到的成员；未知成员即抛错：
+ *  不再以 Proxy 兜底任意成员（一律返回 null 的静默替身会掩盖接线断点） */
+function makeSessionRepo(): SessionRepository {
   const sessions: Record<string, ReturnType<typeof vi.fn>> = {
     getSession: vi.fn(async () => ({
       id: 1,
@@ -181,12 +183,18 @@ function makeService(): { service: ChatService; internals: Internals } {
     setSessionModel: vi.fn(async () => undefined),
     updateSummary: vi.fn(async () => undefined),
   };
-  const service = new ChatService(
-    new Proxy(sessions, {
-      get: (target, key: string) =>
-        key in target ? target[key] : vi.fn(async () => null),
-    }) as unknown as SessionRepository,
-  );
+  return new Proxy(sessions, {
+    get: (target, key) => {
+      if (typeof key === "string" && !(key in target)) {
+        throw new Error(`sessions 替身缺少成员：${key}`);
+      }
+      return Reflect.get(target, key);
+    },
+  }) as unknown as SessionRepository;
+}
+
+function makeService(): { service: ChatService; internals: Internals } {
+  const service = new ChatService(makeSessionRepo());
   const internals = service as unknown as Internals;
   vi.spyOn(internals, "assembleContext").mockResolvedValue(ctx);
   vi.spyOn(internals, "collectToolDefinitions").mockReturnValue([]);
@@ -198,11 +206,15 @@ const send = (service: ChatService) =>
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // 用例里改写过的替身显复位（clearAllMocks 不还原实现——mockResolvedValue 的
+  // 持久实现会跨用例存留）：先清 once 队列与实现，再设回缺省，每个用例自足
+  fakeHooks.stop.mockReset();
+  fakeHooks.stop.mockResolvedValue(null);
+  fakeHooks.residentContext.mockReturnValue(undefined);
   tr.onTurnEnd = null;
   tr.turnStarts = 0;
   tr.turnEnds = 0;
   turnEndIo.onDeleteThread = null;
-  fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
 describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身）", () => {
@@ -275,5 +287,24 @@ describe("Stop 评估后收尾窗口（R59′：ChatService × 编排器真身�
     expect((await service.status(1)).streaming).toBe(false);
     // 注册已释放——后续发送不被 CONCURRENT_REQUEST 挡住
     await expect(send(service)).resolves.toBeUndefined();
+  });
+});
+
+describe("替身纪律（修复波 A8：隔离与显式替身）", () => {
+  it("sessions 仓储是显式成员清单：未知成员即抛错，不静默兜底 null（掩盖接线断点）", () => {
+    const repo = makeSessionRepo() as unknown as Record<string, () => unknown>;
+    expect(repo.getSession).toBeTypeOf("function");
+    expect(() => repo.bogusMember()).toThrow(
+      "sessions 替身缺少成员：bogusMember",
+    );
+  });
+
+  it("跨用例隔离 ①：本用例故意留下 stop 的持久实现（不自行复位）", () => {
+    fakeHooks.stop.mockResolvedValue({ continuation: "残留" });
+    expect(fakeHooks.stop()).resolves.toEqual({ continuation: "残留" });
+  });
+
+  it("跨用例隔离 ②：下一用例开始时 stop 替身已是缺省（不续跑）——beforeEach 显式复位，持久实现不跨用例存留", async () => {
+    await expect(fakeHooks.stop()).resolves.toBeNull();
   });
 });

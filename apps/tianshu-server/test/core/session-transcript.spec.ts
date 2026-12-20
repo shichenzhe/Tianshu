@@ -358,34 +358,40 @@ describe('会话记录无头端接线', () => {
     writeFileSync(fileOf(999_201), '');
     writeFileSync(fileOf(999_202), '');
     const logSpy = jest.spyOn(Logger.prototype, 'log');
-    transcripts.onModuleInit();
-    await waitFor(() => {
-      expect(existsSync(fileOf(999_201))).toBe(false);
-      expect(existsSync(fileOf(999_202))).toBe(false);
-    });
-    expect(logSpy).toHaveBeenCalledWith(
-      `会话记录启动清扫完成：目录 ${path.join(dirs.dataRoot, 'transcripts')}，删除孤儿文件 2 个`,
-    );
-    logSpy.mockRestore();
-    // 投影器 sweepOrphans 拒绝（生产不会发生——投影器自吞错）：只记 warn、不拒绝
-    const inner = (
-      transcripts as unknown as {
-        projector: { sweepOrphans: () => Promise<number> };
-      }
-    ).projector;
     const warnSpy = jest.spyOn(Logger.prototype, 'warn');
-    jest
-      .spyOn(inner, 'sweepOrphans')
-      .mockRejectedValueOnce(new Error('EACCES'));
-    await expect(
-      (
-        transcripts as unknown as { sweepOnStartup: () => Promise<void> }
-      ).sweepOnStartup(),
-    ).resolves.toBeUndefined();
-    expect(warnSpy).toHaveBeenCalledWith(
-      `会话记录启动清扫失败：目录 ${path.join(dirs.dataRoot, 'transcripts')}（EACCES）`,
-    );
-    warnSpy.mockRestore();
+    try {
+      transcripts.onModuleInit();
+      // fire-and-forget：清扫经目录列举后才入各会话尾链；完成日志比文件删除晚一个
+      // await——日志断言与删除落定放进同一个轮询（并行 worker 下曾偶发 0 次）
+      await waitFor(() => {
+        expect(existsSync(fileOf(999_201))).toBe(false);
+        expect(existsSync(fileOf(999_202))).toBe(false);
+        expect(logSpy).toHaveBeenCalledWith(
+          `会话记录启动清扫完成：目录 ${path.join(dirs.dataRoot, 'transcripts')}，删除孤儿文件 2 个`,
+        );
+      });
+      // 投影器 sweepOrphans 拒绝（生产不会发生——投影器自吞错）：只记 warn、不拒绝
+      const inner = (
+        transcripts as unknown as {
+          projector: { sweepOrphans: () => Promise<number> };
+        }
+      ).projector;
+      jest
+        .spyOn(inner, 'sweepOrphans')
+        .mockRejectedValueOnce(new Error('EACCES'));
+      await expect(
+        (
+          transcripts as unknown as { sweepOnStartup: () => Promise<void> }
+        ).sweepOnStartup(),
+      ).resolves.toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledWith(
+        `会话记录启动清扫失败：目录 ${path.join(dirs.dataRoot, 'transcripts')}（EACCES）`,
+      );
+    } finally {
+      // 断言失败也不把 spy 泄漏给后续用例
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   }, 15000);
 
   // F10（终审修复波）：取行 select 单源 core——服务端门面不再手抄八列

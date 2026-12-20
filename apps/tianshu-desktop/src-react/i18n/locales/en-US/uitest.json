@@ -585,7 +585,6 @@
     "noDiagnostics": "This run has no diagnostics data",
     "pendingDiagnostics": "Network requests and DOM snapshots will be available after the run finishes",
     "noScreenshot": "No screenshot for this step",
-    "openStepScreenshots": "Turn on \"Screenshot each step\" in the case settings",
     "modeActual": "Actual",
     "modeBaseline": "Baseline",
     "modeDiff": "Diff",

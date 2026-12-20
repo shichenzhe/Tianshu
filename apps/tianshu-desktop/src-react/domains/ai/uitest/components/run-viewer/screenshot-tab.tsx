@@ -3,11 +3,13 @@
  * 运行查看器的「截图」标签（DR 批2 Task 5；规格 DR31，裁定 R-13、R-20、
  * R-27）：显示这一组结果行里要看的那张截图（lib/run-viewer 的
  * screenshotRowOf——焦点行的，没有就取组内第一张有图的行），放大显示
- * （DR31「当前步的截图放大显示，可点开全屏」——图位全用 RunImage 的 full
+ * （DR31「当前步的截图放大显示，可点开全屏」——读图件 RunImage 只有这一种
  * 形态；并排时几张图均分宽度）。
- * - 没有截图（用例没开「每步截图」，或这一步被跳过没落图）：一行说明 +
- *   去用例配置的链接（R-27；视觉步也不例外——DR31「没有截图时显示这一步
- *   没有截图」）；
+ * - 没有截图（这一步被跳过没落图；用例配置里也没有「每步截图」开关——那是批 3
+ *   的事）：一行说明 +「打开用例」的链接（R-27；DR 批2 终审修复 D-I1：提示不再
+ *   指向批 3 才有的开关与配置标签页——批 2 单独合并后那是照做不了的操作，批 3
+ *   做开关时再把专门的提示加回来；视觉步也不例外——DR31「没有截图时显示这
+ *   一步没有截图」）；
  * - 非视觉步：失败截图一张（图位 run-step-shot）；
  * - 视觉步（三期 R27 双信源判定）：容器 run-step-visual——模式按钮组
  *   「实际 / 基线 / 差异」各只加载那一张（R-20；差异图行上带了才出「差异」
@@ -94,7 +96,8 @@ function shotImages(
   return images;
 }
 
-/** 没有截图的步：一行说明 + 去用例配置的链接（R-27） */
+/** 没有截图的步：一行说明 +「打开用例」的链接（指向用例页，不带 ?tab=config
+ *  ——批 2 没有配置标签页，D-I1） */
 function NoScreenshot({ caseId }: { caseId: number }) {
   const { t } = useTranslation(["uitest"]);
   return (
@@ -104,10 +107,10 @@ function NoScreenshot({ caseId }: { caseId: number }) {
     >
       <p>{t("uitest:viewer.noScreenshot")}</p>
       <Link
-        to={`/module/ai/uitest/case/${caseId}?tab=config`}
+        to={`/module/ai/uitest/case/${caseId}`}
         className="text-primary hover:underline"
       >
-        {t("uitest:viewer.openStepScreenshots")}
+        {t("uitest:runView.openCase")}
       </Link>
     </div>
   );
@@ -258,7 +261,6 @@ function ShotSlot({
         relPath={image.relPath}
         label={label}
         testId={SLOT_TEST_ID[image.mode]}
-        size="full"
       />
     </div>
   );
@@ -383,7 +385,6 @@ export function ScreenshotTab({
         relPath={shotPath}
         label={t("uitest:run.screenshotTitle")}
         testId="run-step-shot"
-        size="full"
       />
     );
   }

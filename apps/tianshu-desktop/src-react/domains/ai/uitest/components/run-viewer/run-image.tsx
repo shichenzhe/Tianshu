@@ -4,25 +4,19 @@
  * 基线 / 差异图共用）：readScreenshot（经 screenshotRead IPC，runs 域与
  * baselines 基线域同一个口）返回 png base64，拼 data URL；读取中转圈占位、
  * 失败给占位文案、成功给图片按钮（data-testid=testId），点击弹出放大 Dialog。
- * 两种显示形态（size，img 上带 data-size 标记）：
- * - thumb（缺省）：64px 高的缩略图——时间线 / 旧详情页的步骤行里用，调用处
- *   不变；
- * - full：占满容器宽度、等比不裁切、高度自适应——运行结果页右栏查看器用
- *   （规格 DR31「当前步的截图放大显示，可点开全屏」）；放大框随之开到视口
- *   的 90%（图等比缩放不溢出）。
+ * 只有一种显示形态：占满容器宽度、等比不裁切、高度自适应——运行结果页右栏
+ * 查看器用（规格 DR31「当前步的截图放大显示，可点开全屏」）；放大框开到视口
+ * 的 90%（图等比缩放不溢出）。旧详情页步骤行里的缩略图形态随旧页退场（DR
+ * 批2 终审修复 V-M2），不再保留 size 开关——免得新调用方漏传就静默得到缩略图。
  * 查询键 ["uitest","screenshot",runId,relPath]——「设为新基线」成功后失效的
- * 就是它（screenshot-tab）；两种形态共用同一个键。
+ * 就是它（screenshot-tab）。
  */
 import { useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { cn } from "@/lib/utils";
 import { UitestApi } from "../../api/uitest.api";
-
-/** 图的显示形态：thumb 缩略图 / full 放大显示 */
-export type RunImageSize = "thumb" | "full";
 
 export interface RunImageProps {
   runId: number;
@@ -32,51 +26,31 @@ export interface RunImageProps {
   label: string;
   /** 图片按钮的 data-testid */
   testId: string;
-  /** 显示形态；缺省 thumb（旧详情页不变） */
-  size?: RunImageSize;
 }
 
-/** 放大看图：full 开到视口的 90%（图在剩余空间里等比缩放、不溢出）；
- *  thumb 沿用三期的小框（宽至多 3xl、图高至多 70vh） */
+/** 放大看图：开到视口的 90%（图在剩余空间里等比缩放、不溢出） */
 function ImageZoomDialog({
   open,
   onOpenChange,
   src,
   label,
-  large,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   src: string;
   label: string;
-  large: boolean;
-}) {
+}): JSX.Element {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        className={cn(
-          "border border-border/50 rounded-lg shadow-lg",
-          large
-            ? "flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-2 overflow-hidden p-4"
-            : "max-w-3xl",
-        )}
-      >
+      <DialogContent className="flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-2 overflow-hidden border border-border/50 rounded-lg shadow-lg p-4">
         <DialogTitle className="text-sm font-medium">{label}</DialogTitle>
-        {large ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center">
-            <img
-              src={src}
-              alt={label}
-              className="max-h-full max-w-full rounded-md object-contain"
-            />
-          </div>
-        ) : (
+        <div className="flex min-h-0 flex-1 items-center justify-center">
           <img
             src={src}
             alt={label}
-            className="max-h-[70vh] w-full rounded-md object-contain"
+            className="max-h-full max-w-full rounded-md object-contain"
           />
-        )}
+        </div>
       </DialogContent>
     </Dialog>
   );
@@ -87,7 +61,6 @@ export function RunImage({
   relPath,
   label,
   testId,
-  size = "thumb",
 }: RunImageProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const [open, setOpen] = useState(false);
@@ -96,7 +69,6 @@ export function RunImage({
     queryFn: () => UitestApi.readScreenshot(runId, relPath),
     retry: false,
   });
-  const full = size === "full";
   if (shotQuery.isError) {
     return (
       <p className="mt-1 text-xs text-muted-foreground">
@@ -106,12 +78,7 @@ export function RunImage({
   }
   if (!shotQuery.data) {
     return (
-      <div
-        className={cn(
-          "mt-1 flex items-center justify-center rounded-md border border-border/50 bg-muted/40",
-          full ? "h-32 w-full" : "h-16 w-24",
-        )}
-      >
+      <div className="mt-1 flex h-32 w-full items-center justify-center rounded-md border border-border/50 bg-muted/40">
         <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
       </div>
     );
@@ -122,26 +89,17 @@ export function RunImage({
       <button
         type="button"
         data-testid={testId}
-        className={cn(
-          "mt-1 block cursor-pointer overflow-hidden rounded-md border border-border/50 transition-colors hover:border-primary/30",
-          full && "w-full",
-        )}
+        className="mt-1 block w-full cursor-pointer overflow-hidden rounded-md border border-border/50 transition-colors hover:border-primary/30"
         onClick={() => setOpen(true)}
       >
-        {/* full：占满宽度、等比不裁切；thumb：64px 高的缩略图 */}
-        <img
-          src={src}
-          alt={label}
-          data-size={size}
-          className={full ? "h-auto w-full" : "h-16 w-auto object-cover"}
-        />
+        {/* 占满宽度、等比不裁切 */}
+        <img src={src} alt={label} className="h-auto w-full" />
       </button>
       <ImageZoomDialog
         open={open}
         onOpenChange={setOpen}
         src={src}
         label={label}
-        large={full}
       />
     </>
   );

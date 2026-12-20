@@ -585,7 +585,6 @@
     "noDiagnostics": "这次运行没有诊断数据",
     "pendingDiagnostics": "运行结束后可以查看网络请求与 DOM 快照",
     "noScreenshot": "这一步没有截图",
-    "openStepScreenshots": "去用例配置里打开「每步截图」",
     "modeActual": "实际",
     "modeBaseline": "基线",
     "modeDiff": "差异",

@@ -6,9 +6,11 @@
  * - 视觉步：默认只显示「实际」一张，切「基线」「差异」各只加载那一张
  *   （R-20）；开「并排」后有几张图摆几张；diff 率徽标与「设为新基线」
  *   （gating / 成功失效基线缓存 / 业务拒绝 toast 照三期 R29①）；
- * - 没有截图的步：一行说明 + 指向用例配置的链接（R-27）。
- * - 图在查看器里是放大显示（DR31：img data-size=full）；RunImage 缺省仍是
- *   缩略图（旧详情页不变）。
+ * - 没有截图的步：「这一步没有截图」+「打开用例」的链接（R-27；批 2 没有配置
+ *   标签页与「每步截图」开关——那是批 3 的事，提示不指向它，DR 批2 终审修复
+ *   D-I1）；
+ * - 读图件 RunImage 只有一种形态：放大显示（DR31「当前步的截图放大显示，可
+ *   点开全屏」）。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。本批的形态有意变了
  * 的一处：视觉步不再默认三图并排——迁过来的用例先点 run-view-side-by-side
  * 再断言三张图。
@@ -21,6 +23,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -374,16 +377,16 @@ describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {
     ).toBe("true");
   });
 
-  it("没有截图的步：「这一步没有截图」+ 指向用例配置的链接（DR31，R-27）", () => {
+  it("没有截图的步：「这一步没有截图」+「打开用例」的链接——指向用例页、不带 ?tab=config（批 2 没有配置标签页，D-I1）", () => {
     const group = groupRunSteps([row(0, { stepKind: "goto" })], STEPS)[0]!;
     renderTab(group);
     expect(screen.queryByTestId("run-step-shot")).toBeNull();
     const empty = screen.getByTestId("run-view-no-screenshot");
     expect(empty.textContent).toContain("这一步没有截图");
-    expect(empty.textContent).toContain("去用例配置里打开「每步截图」");
-    expect(empty.querySelector("a")?.getAttribute("href")).toBe(
-      "/module/ai/uitest/case/12?tab=config",
-    );
+    // 不指向批 3 才有的「每步截图」开关（照做不了的操作）
+    expect(empty.textContent).not.toContain("每步截图");
+    const link = within(empty).getByRole("link", { name: "打开用例" });
+    expect(link.getAttribute("href")).toBe("/module/ai/uitest/case/12");
     expect(UitestApi.readScreenshot).not.toHaveBeenCalled();
   });
 
@@ -424,16 +427,10 @@ describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {
   });
 });
 
-/** 图的尺寸形态：img 上的 data-size（thumb = 时间线 / 旧详情页的缩略图；
- *  full = 查看器里放大显示，DR31） */
-const sizeOf = (testId: string) =>
-  screen.getByTestId(testId).querySelector("img")?.getAttribute("data-size");
-
-describe("查看器里的截图放大显示（DR31）", () => {
-  it("非视觉步的截图是大图形态（img data-size=full）；点击仍弹出放大对话框", async () => {
+describe("查看器里的截图点击放大（DR31）", () => {
+  it("非视觉步的截图点击弹出放大对话框（图等比缩放在 90% 视口的框里）", async () => {
     renderTab(failedGroup());
     const shot = await screen.findByTestId("run-step-shot");
-    expect(sizeOf("run-step-shot")).toBe("full");
     expect(shot.tagName).toBe("BUTTON");
     fireEvent.click(shot);
     const dialog = await screen.findByRole("dialog");
@@ -443,16 +440,12 @@ describe("查看器里的截图放大显示（DR31）", () => {
     );
   });
 
-  it("视觉步的图位单图与并排都是大图；并排时点哪张都能放大", async () => {
+  it("视觉步并排时三张图都在；点哪张都能放大", async () => {
     renderTab(visualGroup("failed"));
-    const actual = await screen.findByTestId("run-step-actual");
-    expect(actual.querySelector("img")?.getAttribute("data-size")).toBe("full");
+    await screen.findByTestId("run-step-actual");
     fireEvent.click(screen.getByTestId("run-view-side-by-side"));
     await screen.findByTestId("run-step-diff");
-    // 查看器里没有缩略图：文档里每个 img 都是大图形态
-    expect(
-      screen.getAllByRole("img").map((img) => img.getAttribute("data-size")),
-    ).toEqual(["full", "full", "full"]);
+    expect(screen.getAllByRole("img")).toHaveLength(3);
     for (const key of ["baseline", "actual", "diff"]) {
       expect(
         screen.getByTestId(`run-step-${key}`).querySelector("img"),
@@ -464,8 +457,8 @@ describe("查看器里的截图放大显示（DR31）", () => {
   });
 });
 
-describe("RunImage 两种尺寸", () => {
-  function renderImage(size?: "thumb" | "full") {
+describe("RunImage", () => {
+  function renderImage() {
     return render(
       <QueryClientProvider
         client={
@@ -477,32 +470,32 @@ describe("RunImage 两种尺寸", () => {
           relPath="uitest/runs/1/step-1.png"
           label="失败截图"
           testId="run-step-shot"
-          size={size}
         />
       </QueryClientProvider>,
     );
   }
 
-  it("缺省是缩略图形态（旧详情页不变）；size=full 是大图", async () => {
-    const { unmount } = renderImage();
-    expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
-    expect(sizeOf("run-step-shot")).toBe("thumb");
-    unmount();
-    renderImage("full");
-    expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
-    expect(sizeOf("run-step-shot")).toBe("full");
-    // 读的还是同一张图（尺寸只是显示形态）
+  it("读图：readScreenshot → data URL img；点击弹出放大对话框", async () => {
+    renderImage();
+    const shot = await screen.findByTestId("run-step-shot");
     expect(UitestApi.readScreenshot).toHaveBeenCalledWith(
       1,
       "uitest/runs/1/step-1.png",
     );
+    expect(shot.querySelector("img")?.getAttribute("src")).toBe(
+      "data:image/png;base64,QUJD",
+    );
+    fireEvent.click(shot);
+    expect((await screen.findByRole("dialog")).textContent).toContain(
+      "失败截图",
+    );
   });
 
-  it("大图读取失败：占位文案照常、没有图", async () => {
+  it("读取失败：占位文案照常、没有图", async () => {
     vi.mocked(UitestApi.readScreenshot).mockRejectedValue(
       new Error("read failed"),
     );
-    renderImage("full");
+    renderImage();
     expect(await screen.findByText("截图加载失败")).toBeTruthy();
     expect(screen.queryByRole("img")).toBeNull();
   });

@@ -55,8 +55,9 @@ beforeEach(() => {
 });
 
 describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
-  // 本组对 filter 的断言一律 toStrictEqual：toHaveBeenCalledWith 族把
-  // 「值为 undefined 的键」与「没有键」视为相等，钉不住「不落键」
+  // 本组断言「filter 对象不落没给的键」的用例用 toStrictEqual：toHaveBeenCalledWith
+  // 族把「值为 undefined 的键」与「没有键」视为相等，钉不住「不落键」；
+  // from / to 那条只断言解析出的两个 Date（toBe），不走这条
   it("透传：userId 取自 token，入参解成 workspaceId 与过滤对象（取值域三个键的合法值原样过）", async () => {
     await handler("uitest:runListAll")(null, UID, {
       workspaceId: 7,
@@ -141,6 +142,12 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
       "failureCategory 必须为 assertion / timeout / network / navigation / selector / credential / unknown",
     ],
     ["from", "yesterday", "from 必须为合法时间"],
+    // 只收 ISO 形状（YYYY-MM-DDTHH:mm:ss 起头，终审修复 F-M5）：new Date 解析
+    // 得动的 "1"（2001-01-01）、"2026"、"12/01/2026"（按本地时区）也拒——
+    // 报错文案说的是「合法时间」，对这三类此前并不成立
+    ["from", "1", "from 必须为合法时间"],
+    ["from", "2026", "from 必须为合法时间"],
+    ["from", "12/01/2026", "from 必须为合法时间"],
     // Invalid Date 实例也是非法时间；null 不算「没给」（不设边界就不传该键）
     ["from", new Date(NaN), "from 必须为合法时间"],
     ["from", null, "from 必须为合法时间"],
@@ -150,6 +157,8 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
     ["limit", 1.5, "limit 必须为 1–200 的整数"],
     ["offset", -1, "offset 必须为非负整数"],
     ["offset", 1.5, "offset 必须为非负整数"],
+    // 上界：MAX_SAFE_INTEGER 本身合法，再多 1 就不是安全整数了
+    ["offset", Number.MAX_SAFE_INTEGER + 1, "offset 必须为非负整数"],
     ["caseId", "7", "caseId 必须为整数"],
     ["search", 7, "search 必须为字符串"],
     // 标题用 %o 而不是 %j：%j 把 Invalid Date 序列化成 null，会和真正的
@@ -165,6 +174,28 @@ describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
     ).rejects.toThrow(message);
     expect(repoStub.listAllRuns).not.toHaveBeenCalled();
   });
+
+  it("offset 取 MAX_SAFE_INTEGER 本身合法（上界含端点）", async () => {
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      offset: Number.MAX_SAFE_INTEGER,
+      limit: 50,
+    });
+    expect(repoStub.listAllRuns).toHaveBeenCalledWith(UID, 7, {
+      offset: Number.MAX_SAFE_INTEGER,
+      limit: 50,
+    });
+  });
+
+  it.each([null, "x", 7, true])(
+    "入参不是对象（%j）→ 一律按「缺 workspaceId」拒",
+    async (input) => {
+      await expect(
+        handler("uitest:runListAll")(null, UID, input),
+      ).rejects.toThrow("workspaceId 必须为整数");
+      expect(repoStub.listAllRuns).not.toHaveBeenCalled();
+    },
+  );
 
   it("缺 workspaceId 即拒", async () => {
     await expect(
@@ -219,6 +250,9 @@ describe("uitest:runPrune（DR 批2 Task 2，DR37/DR66）", () => {
     [{ workspaceId: 7, beforeDays: 30 }, "dryRun 必须为布尔值"],
     [{ workspaceId: 7, beforeDays: 30, dryRun: "yes" }, "dryRun 必须为布尔值"],
     [{ beforeDays: 30, dryRun: true }, "workspaceId 必须为整数"],
+    // 入参不是对象：一律按「缺 workspaceId」拒
+    [null, "workspaceId 必须为整数"],
+    [7, "workspaceId 必须为整数"],
   ])("坏入参即拒：%j", async (input, message) => {
     await expect(handler("uitest:runPrune")(null, UID, input)).rejects.toThrow(
       message,

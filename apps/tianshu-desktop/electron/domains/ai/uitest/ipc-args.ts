@@ -18,6 +18,9 @@
  * DR 批2 Task 2（DR37/DR66）：清理旧记录通道 uitest:runPrune 的两个助手
  * ——beforeDays 的取值域 requirePruneDays（30 / 90 / 180，R-6；requireOneOf
  * 自此也收数字值集——类型判定按取值数组的元素类型）与布尔 requireBoolean。
+ * DR 批2 终审修复（F-M5 / F-M8）：optionalIsoDate 只收 ISO 形状的字符串
+ * （new Date 解析得动的别的写法也拒）；FAILURE_HINTS 改钉双向（core 的
+ * UitestFailureHint 多一个值、少一个值都在编译期报错）。
  */
 
 import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
@@ -140,17 +143,20 @@ export type RunListStatus = (typeof RUN_LIST_STATUSES)[number];
 /** 触发方式值集（testRun.triggerType 列；与仓储 createRun 的入参同值） */
 const TRIGGER_TYPES = ["replay", "ai", "heal", "schedule"] as const;
 
-/** 失败归类值集（testRun.failureCategory 列，DR60）——satisfies 钉住每个
- *  字面量都是 core 的 UitestFailureHint（写错一个字面量编译期就报） */
-const FAILURE_HINTS = [
-  "assertion",
-  "timeout",
-  "network",
-  "navigation",
-  "selector",
-  "credential",
-  "unknown",
-] as const satisfies ReadonlyArray<UitestFailureHint>;
+/** 失败归类值集（testRun.failureCategory 列，DR60）——钉双向：satisfies
+ *  Record<UitestFailureHint, true> 让 core 的 UitestFailureHint 多一个值
+ *  （这里缺键）、少一个值（这里多写一个键）都在编译期报错；键序即报错文案
+ *  的取值序 */
+const FAILURE_HINTS = {
+  assertion: true,
+  timeout: true,
+  network: true,
+  navigation: true,
+  selector: true,
+  credential: true,
+  unknown: true,
+} as const satisfies Record<UitestFailureHint, true>;
+const FAILURE_HINT_VALUES = Object.keys(FAILURE_HINTS) as UitestFailureHint[];
 
 /** 取值域校验（上面三个值集与清理天数共用）：不在值集里抛「<label> 必须为
  *  a / b / c」——文案按取值数组拼，取值域改了提示跟着变。类型按取值数组
@@ -177,24 +183,37 @@ export function requireTriggerType(
 }
 
 export function requireFailureHint(value: unknown): UitestFailureHint {
-  return requireOneOf(value, FAILURE_HINTS, "failureCategory");
+  return requireOneOf(value, FAILURE_HINT_VALUES, "failureCategory");
 }
 
-/** 可选时间（运行记录查询的 from / to，R-4）：undefined 直通；Date 实例与
- *  可解析的字符串回 Date，解不出的（Invalid Date、NaN）抛「<label> 必须为
- *  合法时间」；其余类型同抛——null 不算「没给」（不设边界就不传该键） */
+/** ISO 时间的起头形状（YYYY-MM-DDTHH:mm:ss——渲染层 toISOString() 的前 19 位）：
+ *  optionalIsoDate 只收这样的字符串 */
+const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}/;
+
+/** Date 实例 → 本身；ISO 形状的字符串 → 解析；其余（别的写法、别的类型）
+ *  → null。解出 Invalid Date 的也归 null */
+function parseIsoDate(value: unknown): Date | null {
+  const parsed =
+    value instanceof Date
+      ? value
+      : typeof value === "string" && ISO_DATE_PREFIX.test(value)
+        ? new Date(value)
+        : null;
+  return parsed !== null && !Number.isNaN(parsed.getTime()) ? parsed : null;
+}
+
+/** 可选时间（运行记录查询的 from / to，R-4）：undefined 直通；只收 Date 实例
+ *  与 ISO 形状的字符串（见 ISO_DATE_PREFIX）——`new Date` 解析得动的别的写法
+ *  （"1"、"2026"、"12/01/2026"）与解不出的（Invalid Date、NaN）一律抛
+ *  「<label> 必须为合法时间」，文案说的才是真话；其余类型同抛——null 不算
+ *  「没给」（不设边界就不传该键）。渲染层只发 toISOString()，不受影响 */
 export function optionalIsoDate(
   value: unknown,
   label: string,
 ): Date | undefined {
   if (value === undefined) return undefined;
-  const parsed =
-    value instanceof Date
-      ? value
-      : typeof value === "string"
-        ? new Date(value)
-        : null;
-  if (parsed === null || Number.isNaN(parsed.getTime())) {
+  const parsed = parseIsoDate(value);
+  if (parsed === null) {
     throw new Error(`${label} 必须为合法时间`);
   }
   return parsed;

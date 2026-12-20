@@ -5047,7 +5047,6 @@ const STOP_CONTEXT_PREFIX =
 const OUTCOME_NOTE: Readonly<Record<HookRunOutcome, string>> = {
   success: "",
   blocked: "阻断",
-  denied: "已拒绝",
   error: "出错",
   timeout: "超时",
   aborted: "已中止",
@@ -7116,7 +7115,6 @@ export type HookApproval = "pending" | "approved" | "rejected";
 export type HookOutcome =
   | "success"
   | "blocked"
-  | "denied"
   | "error"
   | "timeout"
   | "aborted"
@@ -7778,7 +7776,6 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "outcome": {
       "success": "成功",
       "blocked": "阻断",
-      "denied": "拦截",
       "error": "错误",
       "timeout": "超时",
       "aborted": "已中止",
@@ -7858,7 +7855,6 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "outcome": {
       "success": "Success",
       "blocked": "Blocked",
-      "denied": "Denied",
       "error": "Error",
       "timeout": "Timeout",
       "aborted": "Aborted",

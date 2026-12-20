@@ -1,0 +1,521 @@
+// src-react/domains/ai/uitest/views/RunView.tsx
+/**
+ * 运行结果页（DR 批2 Task 7；路由 /module/ai/uitest/runs/:runId，在模块壳下——
+ * 顶栏「运行」标签 Task 8 加；规格 DR2、DR5、DR23、DR29、DR32、DR33、DR34，
+ * 裁定 R-9、R-10、R-16 至 R-19、R-21）：标题行（components/run-viewer/
+ * run-header）+ 两栏——左 320px 步骤清单（StepListPane），右自适应：实时画面
+ * （LiveFrame）、错误摘要卡（ErrorSummaryCard）、运行查看器（RunViewer）。
+ * - 取数：runId 取自路由参数（纯数字才合法，否则按「不存在」处理、不发
+ *   runGet）；运行 ["uitest","run",runId]（runGet）、用例 ["uitest","case",
+ *   caseId]（caseGet——拿到运行之后才查，RunPage 只在就绪态挂）、trace
+ *   ["uitest","trace",runId]（readTrace，retry: false，运行结束后才启用——
+ *   运行中拉会把 {trace:null} 落进缓存且无人失效，旧详情页的同一道门）；帧
+ *   useRunFrames(runId ?? 0)（运行 id 从 1 起，0 不会有帧命中）。
+ * - 四态：读取中 / 读取出错（重试）/ 不存在（runGet 回 null 或路由参数不合法
+ *   ——空态给「打开用例」（来路 location.state.caseId 是数字才有）与「返回运行
+ *   记录」）/ 就绪。失效重拉失败时手里还有数据就照旧显示，不退回出错态。
+ *   用例读取失败不挡页面：toast 一次原因，标题行不出用例名、不说「已删除」。
+ * - 跟随新运行（Review Focus 4）：useRunStartedFollow——同一用例又开跑了一次
+ *   就 replace 切到新运行（来路 state 带用例 id）；新运行若已异常收口，页面按
+ *   它的状态走、实时区不挂；旧运行的帧由 useRunFrames 按 runId 过滤、不再
+ *   采纳。页面不订阅 runFinished——全局失效（lib/query-invalidate-events）
+ *   会刷新运行键（R-25）。
+ * - 选中与筛选（R-10）：?step=N 是 URL 上的选中步；没给、或被筛选藏掉了，
+ *   默认第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL
+ *   （replace）。筛选是页面内状态，换运行复位（RunPage 以 run.id 为 key）。
+ * - 「重新运行」（DR23、R-19）：runCase 不等结果——invoke 挂到整次运行结束
+ *   才返回，开跑后 runStarted 已把页面切到新运行；发起失败 toast、不切页；
+ *   「正在发起」在 finally 里组件仍挂载才清。
+ * - 「让 AI 修复」照旧详情页 handleHeal：buildHealPrompt 写 sessionStorage，
+ *   跳 /module/ai/new（标题行与错误摘要卡两处入口同一个动作）。
+ */
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useTranslation } from "react-i18next";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { CircleAlert, FileX, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
+import type { UitestTrace } from "@tianshu/core/uitest/runner";
+import {
+  UitestApi,
+  type UitestCaseRow,
+  type UitestRunDetail,
+  type UitestRunRow,
+  type UitestRunStatus,
+  type UitestStepRow,
+} from "../api/uitest.api";
+import { EmptyState } from "../components/empty-state";
+import type { TraceLoadState } from "../components/TraceStepSection";
+import { ErrorSummaryCard } from "../components/run-viewer/error-summary-card";
+import { LiveFrame } from "../components/run-viewer/live-frame";
+import { RunHeader } from "../components/run-viewer/run-header";
+import { RunViewer } from "../components/run-viewer/run-viewer";
+import {
+  StepListPane,
+  type StepCounts,
+} from "../components/run-viewer/step-list-pane";
+import { useRunFrames, useRunStartedFollow } from "../hooks/use-run-observe";
+import { parseStepsOrEmpty } from "../lib/display";
+import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
+import {
+  defaultStepIndex,
+  effectiveStepSelection,
+  filterStepGroups,
+  firstFailedStep,
+  groupRunSteps,
+  parseStepParam,
+  stepCounts,
+  stepProgress,
+  type StepFilter,
+  type StepGroup,
+} from "../lib/run-viewer";
+
+const RUNS_PATH = "/module/ai/uitest/runs";
+
+// —— 取数 ——
+
+/** 这次运行的详情（runGet）；路由参数不合法时查询不启用（enabled——queryFn
+ *  里的 null 分支走不到） */
+function useRunDetail(runId: number | null) {
+  return useQuery({
+    queryKey: ["uitest", "run", runId],
+    queryFn: async () => (runId === null ? null : UitestApi.runGet(runId)),
+    enabled: runId !== null,
+  });
+}
+
+/** 运行终态 trace（EN13；retry: false）。运行中不拉——runStarted 先于浏览器
+ *  启动推送，这时拉会把 {trace:null} 落进缓存且无人失效，终态后段会一直陈旧
+ *  且与「旧运行无档」不可分辨（旧详情页的同一道门）。禁用期间 isPending 为
+ *  真，查看器据此只留「截图」 */
+function useRunTrace(
+  runId: number,
+  runStatus: UitestRunStatus,
+): { trace: UitestTrace | null; state: TraceLoadState } {
+  const traceQuery = useQuery({
+    queryKey: ["uitest", "trace", runId],
+    queryFn: () => UitestApi.readTrace(runId),
+    retry: false,
+    enabled: runStatus !== "running",
+  });
+  const trace = traceQuery.data?.trace ?? null;
+  const state: TraceLoadState = traceQuery.isError
+    ? "error"
+    : traceQuery.isPending
+      ? "pending"
+      : trace === null
+        ? "absent"
+        : "ready";
+  return { trace, state };
+}
+
+/** 用例读取失败不挡页面（运行是主体）：提示一次原因。依赖取「是否失败 +
+ *  错误对象」——同一错误重拉再失败各提示一次 */
+function useCaseLoadFailureNotice(isError: boolean, error: Error | null): void {
+  const { t } = useTranslation(["uitest"]);
+  useEffect(() => {
+    if (isError) {
+      toast.error(t("uitest:list.loadFailed", { message: mapIpcError(error) }));
+    }
+  }, [isError, error, t]);
+}
+
+// —— 页面内的状态 ——
+
+interface StepSelection {
+  /** 这次运行的全部组（父行） */
+  groups: StepGroup[];
+  /** 筛选后可见的组（清单画的是它） */
+  visible: StepGroup[];
+  /** 实际选中的步（顶层序号）；可见集合为空时为 null */
+  selected: number | null;
+  /** 选中的那一组；没有为 null（右栏不出查看器） */
+  selectedGroup: StepGroup | null;
+  counts: StepCounts;
+  progress: number;
+  filter: StepFilter;
+  setFilter: (filter: StepFilter) => void;
+  select: (index: number) => void;
+}
+
+/** 步骤归组、筛选与选中（R-10）：?step=N 是选中的步；没给、或被筛选藏掉了
+ *  → 第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL（replace） */
+function useStepSelection(
+  steps: UitestStepRow[],
+  snapshotJson: string,
+  totalSteps: number,
+): StepSelection {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [filter, setFilter] = useState<StepFilter>("all");
+  const groups = useMemo(
+    () => groupRunSteps(steps, parseStepsOrEmpty(snapshotJson)),
+    [steps, snapshotJson],
+  );
+  const visible = useMemo(
+    () => filterStepGroups(groups, filter),
+    [groups, filter],
+  );
+  const selected = effectiveStepSelection(
+    visible,
+    parseStepParam(searchParams.get("step")) ?? defaultStepIndex(groups),
+  );
+  const select = (index: number) =>
+    setSearchParams(
+      (prev) => {
+        prev.set("step", String(index));
+        return prev;
+      },
+      { replace: true },
+    );
+  return {
+    groups,
+    visible,
+    selected,
+    selectedGroup: visible.find((group) => group.index === selected) ?? null,
+    counts: stepCounts(groups),
+    progress: stepProgress(groups, totalSteps),
+    filter,
+    setFilter,
+    select,
+  };
+}
+
+/** 组件仍挂载的标记（异步收尾里判）——lib/hooks 的 useMounted 是渲染期的
+ *  布尔值，异步函数的闭包里读到的是卸载前那一拍，判不出卸载 */
+function useMountedFlag() {
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  return mounted;
+}
+
+/** 「重新运行」（DR23、R-19）：runCase 不等结果——发起后由跟随逻辑切页。
+ *  发起失败 toast、不切页；「正在发起」在 finally 里组件仍挂载才清（切到新
+ *  运行后本页已卸载） */
+function useRerun(caseId: number): {
+  starting: boolean;
+  run: () => Promise<void>;
+} {
+  const { t } = useTranslation(["uitest"]);
+  const mounted = useMountedFlag();
+  const [starting, setStarting] = useState(false);
+
+  async function run(): Promise<void> {
+    setStarting(true);
+    try {
+      await UitestApi.runCase(caseId);
+    } catch (e) {
+      toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      if (mounted.current) setStarting(false);
+    }
+  }
+
+  return { starting, run };
+}
+
+/** 「让 AI 修复」（照旧详情页 handleHeal）：prompt 写 sessionStorage 后跳新建
+ *  任务页（预填不自动发送）；用例不在无从修——调用方不出入口，这里再守一道 */
+function useHeal(
+  run: UitestRunRow,
+  steps: UitestStepRow[],
+  caseRow: UitestCaseRow | null,
+): () => void {
+  const { t } = useTranslation(["uitest"]);
+  const navigate = useNavigate();
+  return () => {
+    if (caseRow === null) return;
+    const prompt = buildHealPrompt(t, { caseRow, run, steps });
+    sessionStorage.setItem(HEAL_PROMPT_STORAGE_KEY, prompt);
+    navigate("/module/ai/new");
+  };
+}
+
+/** 返回按钮的去处（R-17）：站内来过（历史里有前一项）就后退；直接落在运行页
+ *  （没有历史，location.key 为 default）就去运行记录页 */
+function useBack(): () => void {
+  const navigate = useNavigate();
+  const { key } = useLocation();
+  return () => {
+    if (key !== "default") navigate(-1);
+    else navigate(RUNS_PATH);
+  };
+}
+
+/** 跟随同一用例的新运行（Review Focus 4）：runStarted 的 caseId 匹配就
+ *  replace 切到新运行的结果页；来路 state 带用例 id——新运行不存在时「打开
+ *  用例」靠它 */
+function useFollowNewRun(caseId: number): void {
+  const navigate = useNavigate();
+  useRunStartedFollow(caseId, (id) =>
+    navigate(`/module/ai/uitest/runs/${id}`, {
+      replace: true,
+      state: { caseId },
+    }),
+  );
+}
+
+/** 来路带来的用例 id（location.state.caseId）：是数字才有 */
+function caseIdFromState(state: unknown): number | null {
+  if (typeof state !== "object" || state === null) return null;
+  const caseId = (state as { caseId?: unknown }).caseId;
+  return typeof caseId === "number" ? caseId : null;
+}
+
+// —— 四态里的三态 ——
+
+function RunLoading(): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid="run-view-loading"
+      className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground"
+    >
+      <Loader2
+        className="h-4 w-4 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      {t("uitest:runView.loading")}
+    </div>
+  );
+}
+
+function RunLoadError({
+  error,
+  onRetry,
+}: {
+  error: Error | null;
+  onRetry: () => void;
+}): JSX.Element {
+  const { t } = useTranslation(["uitest", "common"]);
+  return (
+    <div
+      data-testid="run-view-error"
+      className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center"
+    >
+      <CircleAlert
+        className="h-10 w-10 text-destructive/60"
+        aria-hidden="true"
+      />
+      <p className="text-sm text-destructive">
+        {t("uitest:runView.loadFailed")}
+      </p>
+      {error !== null && (
+        <p className="text-xs text-muted-foreground">{mapIpcError(error)}</p>
+      )}
+      <Button
+        data-testid="run-view-retry"
+        variant="outline"
+        className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        onClick={onRetry}
+      >
+        {t("common:retry")}
+      </Button>
+    </div>
+  );
+}
+
+const OUTLINE_BUTTON_CLASS =
+  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
+
+/** 运行不存在（runGet 回 null，或路由参数不合法）：知道是哪个用例时能回用例
+ *  （R-18），恒给「返回运行记录」 */
+function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
+  const { t } = useTranslation(["uitest"]);
+  return (
+    <div
+      data-testid="run-view-missing"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <EmptyState
+        icon={<FileX className="h-12 w-12" aria-hidden="true" />}
+        title={t("uitest:runView.missing")}
+        actions={
+          <>
+            {caseId !== null && (
+              <Button asChild>
+                <Link
+                  data-testid="run-view-open-case-missing"
+                  to={`/module/ai/uitest/case/${caseId}`}
+                >
+                  {t("uitest:runView.openCase")}
+                </Link>
+              </Button>
+            )}
+            <Button asChild variant="outline" className={OUTLINE_BUTTON_CLASS}>
+              <Link data-testid="run-view-back-to-runs" to={RUNS_PATH}>
+                {t("uitest:runView.backToRuns")}
+              </Link>
+            </Button>
+          </>
+        }
+      />
+    </div>
+  );
+}
+
+// —— 就绪态 ——
+
+/** 左栏：步骤清单。放在高度有界的格子里——清单本体的滚动才不会带着头部走 */
+function RunStepPane({ selection }: { selection: StepSelection }): JSX.Element {
+  return (
+    <aside className="flex min-h-0 w-[320px] shrink-0 flex-col">
+      <StepListPane
+        groups={selection.visible}
+        counts={selection.counts}
+        progress={selection.progress}
+        filter={selection.filter}
+        onFilterChange={selection.setFilter}
+        selected={selection.selected}
+        onSelect={selection.select}
+      />
+    </aside>
+  );
+}
+
+/** 右栏：实时画面、错误摘要卡、运行查看器（没有可看的组时不出查看器——
+ *  清单那边已经说明了为什么是空的）。查看器以 run.id 为 key：换运行时标签
+ *  选择与看图模式随之复位 */
+function RunDetailPane({
+  run,
+  steps,
+  groups,
+  group,
+  frame,
+  trace,
+  traceState,
+  caseId,
+  onHeal,
+}: {
+  run: UitestRunRow;
+  steps: UitestStepRow[];
+  groups: StepGroup[];
+  group: StepGroup | null;
+  frame: string | null;
+  trace: UitestTrace | null;
+  traceState: TraceLoadState;
+  caseId: number | null;
+  onHeal: () => void;
+}): JSX.Element {
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2">
+      <LiveFrame frame={frame} live={run.status === "running"} />
+      <ErrorSummaryCard
+        run={run}
+        firstFailed={firstFailedStep(groups)}
+        caseId={caseId}
+        onHeal={onHeal}
+      />
+      {group !== null && (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <RunViewer
+            key={run.id}
+            runId={run.id}
+            caseId={run.caseId}
+            runStatus={run.status}
+            steps={steps}
+            group={group}
+            trace={trace}
+            traceState={traceState}
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 就绪态的页面：标题行 + 两栏。拿运行之后才查用例（caseGet）；用例名、
+ *  修复与「打开用例」的入口都以它为准 */
+function RunPage({
+  detail,
+  frame,
+}: {
+  detail: UitestRunDetail;
+  frame: string | null;
+}): JSX.Element {
+  const { run, steps } = detail;
+  const caseQuery = useQuery({
+    queryKey: ["uitest", "case", run.caseId],
+    queryFn: () => UitestApi.caseGet(run.caseId),
+  });
+  useCaseLoadFailureNotice(caseQuery.isError, caseQuery.error);
+  const trace = useRunTrace(run.id, run.status);
+  const selection = useStepSelection(
+    steps,
+    run.stepsSnapshotJson,
+    run.totalSteps,
+  );
+  const rerun = useRerun(run.caseId);
+  const caseRow = caseQuery.data ?? null;
+  const heal = useHeal(run, steps, caseRow);
+  const back = useBack();
+  useFollowNewRun(run.caseId);
+  return (
+    <>
+      <RunHeader
+        run={run}
+        caseName={caseRow?.name ?? null}
+        caseId={caseRow?.id ?? null}
+        caseMissing={caseQuery.isSuccess && caseQuery.data === null}
+        onBack={back}
+        onRerun={() => void rerun.run()}
+        rerunning={rerun.starting}
+        onHeal={heal}
+      />
+      <div className="flex min-h-0 flex-1 gap-3 p-3">
+        <RunStepPane selection={selection} />
+        <RunDetailPane
+          run={run}
+          steps={steps}
+          groups={selection.groups}
+          group={selection.selectedGroup}
+          frame={frame}
+          trace={trace.trace}
+          traceState={trace.state}
+          caseId={caseRow?.id ?? null}
+          onHeal={heal}
+        />
+      </div>
+    </>
+  );
+}
+
+export default function RunView(): JSX.Element {
+  const { runId: runIdParam } = useParams<{ runId: string }>();
+  // 路由参数纯数字才合法（规则单份在 parseStepParam）；其余按「不存在」处理
+  const runId = parseStepParam(runIdParam);
+  const frame = useRunFrames(runId ?? 0);
+  const runQuery = useRunDetail(runId);
+  const { state } = useLocation();
+  if (runId === null) return <RunMissing caseId={caseIdFromState(state)} />;
+  const detail = runQuery.data;
+  if (detail === undefined) {
+    if (runQuery.isError) {
+      return (
+        <RunLoadError
+          error={runQuery.error}
+          onRetry={() => void runQuery.refetch()}
+        />
+      );
+    }
+    return <RunLoading />;
+  }
+  if (detail === null) return <RunMissing caseId={caseIdFromState(state)} />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      <RunPage key={detail.run.id} detail={detail} frame={frame} />
+    </div>
+  );
+}

@@ -613,5 +613,19 @@
     "runLevel": "Run error",
     "openInEditor": "View this step in the editor",
     "copy": "Copy error message"
+  },
+  "runView": {
+    "title": "Run #{{id}}",
+    "caseMissing": "Case deleted",
+    "datasetIndex": "Dataset {{index}}",
+    "attempt": "Attempt {{attempt}}",
+    "rerun": "Run again",
+    "menu": "More actions",
+    "copyRunId": "Copy run ID",
+    "openCase": "Open case",
+    "loading": "Loading this run…",
+    "loadFailed": "Failed to load this run",
+    "missing": "This run does not exist or has been cleaned up",
+    "backToRuns": "Back to runs"
   }
 }

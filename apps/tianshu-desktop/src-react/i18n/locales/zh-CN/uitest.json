@@ -613,5 +613,19 @@
     "runLevel": "运行异常",
     "openInEditor": "在编辑器里看这一步",
     "copy": "复制错误信息"
+  },
+  "runView": {
+    "title": "运行 #{{id}}",
+    "caseMissing": "用例已删除",
+    "datasetIndex": "第 {{index}} 组",
+    "attempt": "第 {{attempt}} 次尝试",
+    "rerun": "重新运行",
+    "menu": "更多操作",
+    "copyRunId": "复制运行编号",
+    "openCase": "打开用例",
+    "loading": "正在读取这次运行…",
+    "loadFailed": "这次运行读取失败",
+    "missing": "这次运行不存在或已被清理",
+    "backToRuns": "返回运行记录"
   }
 }

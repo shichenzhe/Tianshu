@@ -7,6 +7,7 @@
  *   回到来处，不回到模块根再被弹一次）
  * - cases / credentials / team 三个子路由渲染在模块壳（真实的 UitestView）
  *   下：壳是它们的父节点、顶栏槽位注册着分段标签且当前分区选中
+ * - /module/ai/uitest/runs/:id（运行结果页，DR 批2 Task 7）同样是壳的子路由
  * - /module/ai/uitest/case/:id 与壳平级（详情页自己注册顶栏）：渲染在
  *   AI 布局下、模块壳没挂
  * 懒加载视图与布局打桩：布局桩（MainLayout / AiLayout）只渲染 <Outlet/>
@@ -74,6 +75,9 @@ vi.mock("../../src-react/domains/ai/uitest/views/TeamView", () =>
 );
 vi.mock("../../src-react/domains/ai/uitest/views/CaseDetailView", () =>
   stubs.view("case-detail-view"),
+);
+vi.mock("../../src-react/domains/ai/uitest/views/RunView", () =>
+  stubs.view("run-view"),
 );
 
 import { MemoryRouter, RouterProvider } from "react-router-dom";
@@ -143,5 +147,19 @@ describe("uitest 模块路由表（routes/index.tsx，真实 router）", () => {
     expect(view.parentElement).toBe(screen.getByTestId("ai-layout"));
     expect(router.state.location.pathname).toBe("/module/ai/uitest/case/9");
     expect(usePageHeaderStore.getState().slot).toBeNull();
+  });
+
+  it("/module/ai/uitest/runs/:id 渲染在模块壳下（DR 批2 Task 7）", async () => {
+    usePageHeaderStore.getState().setPageHeader(null);
+    await open("/module/ai/uitest/runs/12");
+    const view = await screen.findByTestId("run-view");
+    // 壳是它的父节点（顶栏分段标签照常注册）；AI 布局在壳外面
+    const shell = view.parentElement;
+    expect(shell?.classList.contains("flex-col")).toBe(true);
+    expect(shell?.parentElement).toBe(screen.getByTestId("ai-layout"));
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/12");
+    // 用例列表是另一个子路由，不同时挂
+    expect(screen.queryByTestId("cases-view")).toBeNull();
+    expect(headerTabs().length).toBeGreaterThan(0);
   });
 });

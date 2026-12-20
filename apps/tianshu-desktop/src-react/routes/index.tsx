@@ -72,6 +72,8 @@ const TeamView = lazy(() => import("@/domains/ai/uitest/views/TeamView"));
 const CaseDetailView = lazy(
   () => import("@/domains/ai/uitest/views/CaseDetailView"),
 );
+// UI 测试运行结果页（DR 批2 Task 7：标题行 + 步骤清单 + 运行查看器）
+const RunView = lazy(() => import("@/domains/ai/uitest/views/RunView"));
 // 监控页（Token 消耗与工具调用统计）
 const MonitorView = lazy(
   () => import("@/domains/ai/monitor/views/MonitorView"),
@@ -289,6 +291,15 @@ export const router = createHashRouter([
                     element: (
                       <LazyWrapper>
                         <CaseListView />
+                      </LazyWrapper>
+                    ),
+                  },
+                  {
+                    // 运行结果页（DR 批2 Task 7；顶栏「运行」标签 Task 8 加）
+                    path: "runs/:runId",
+                    element: (
+                      <LazyWrapper>
+                        <RunView />
                       </LazyWrapper>
                     ),
                   },

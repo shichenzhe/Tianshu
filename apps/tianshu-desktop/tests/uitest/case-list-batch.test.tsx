@@ -642,6 +642,10 @@ describe("CaseListView 批量操作与团队只读行（DR22、Review Focus 4）
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
     });
+    // 删用例级联删运行行：运行列表一并失效（R-b3）
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", "list"],
+    });
     await waitFor(() => expect(screen.queryByTestId("batch-bar")).toBeNull());
     expect(navigateMock).not.toHaveBeenCalled();
   });

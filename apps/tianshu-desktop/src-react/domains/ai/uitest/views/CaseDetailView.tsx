@@ -149,6 +149,7 @@ import {
 } from "../components/case-table/selects";
 import { toPriority } from "../lib/case-table";
 import { useFolderList } from "../hooks/use-folder-list";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 import { useRunStartedFollow } from "../hooks/use-run-observe";
 
 /** 新用例页（DR 批1）：返回、删除成功、查无此用例三处导航的落点 */
@@ -927,7 +928,7 @@ export default function CaseDetailView() {
     await queryClient.invalidateQueries({
       queryKey: ["uitest", "case", caseId],
     });
-    await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+    await invalidateAfterCaseWrite(queryClient);
   }
 
   async function handleToggle(next: boolean) {
@@ -1061,10 +1062,11 @@ export default function CaseDetailView() {
     try {
       await UitestApi.caseDelete(caseId);
       toast.success(t("uitest:detail.caseDeleted"));
-      // 失效用例列表（不带 workspaceId 的前缀键）：全局 staleTime 30 秒，不失效
-      // 的话回到列表时被删的行还留在缓存里可点可勾。不复用 invalidateCase()
-      // ——它会把还挂着的详情页重拉成 404、多弹一条「用例不存在」
-      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      // 失效用例列表（不带 workspaceId 的前缀键）与运行列表（删用例级联删运行行）：
+      // 全局 staleTime 30 秒，不失效的话回到列表 / 切到「运行」时被删的行还留在缓存
+      // 里可点可勾。不复用 invalidateCase()——它会把还挂着的详情页重拉成 404、
+      // 多弹一条「用例不存在」
+      await invalidateAfterCaseWrite(queryClient);
       navigate(CASES_PATH);
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));

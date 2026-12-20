@@ -97,6 +97,7 @@ import {
   type BackgroundFailure,
   type UseCaseTableResult,
 } from "../hooks/use-case-table";
+import { invalidateAfterCaseWrite } from "../hooks/invalidate-after-case-write";
 
 export default function CaseListView() {
   const table = useCaseTable();
@@ -324,7 +325,8 @@ interface BatchActionsDeps {
 }
 
 /** 批量条各按钮的行为（DR22）。改动用例的操作（移动、优先级、启停、删除）
- *  成功后失效 ["uitest","cases"] 并清空已选；运行只是发起，选择保留。
+ *  成功后失效用例列表并清空已选（删除还连带运行列表——删用例级联删运行行，
+ *  invalidateAfterCaseWrite）；运行只是发起，选择保留。
  *  - 一个在途标志（busy）管全部操作：useConfirm 一确认就关框，删除逐个进行
  *    期间批量条按钮就是唯一的闸——在途时禁用，防连点再发一批。
  *  - 运行：runMany 的 invoke 挂到整批结束才返回，界面上的进度与结果提示
@@ -349,7 +351,7 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
     [table.cases, selectedIds],
   );
 
-  /** 改动了用例的批量操作成功后的收尾：失效用例列表、清空已选 */
+  /** 启停成功后的收尾：失效用例列表、清空已选 */
   async function settle(): Promise<void> {
     await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
     clear();
@@ -402,13 +404,15 @@ function useBatchActions({ table, openMove }: BatchActionsDeps) {
     });
   }
 
-  /** 删除之后的收尾：失效列表、清空已选、跳过提示；全部删掉报删了几个，
-   *  中途失败报原因（已删掉的那几个不能再留在表格里） */
+  /** 删除之后的收尾：失效用例列表与运行列表（删用例级联删运行行——不走 settle，
+   *  启停用不着动运行列表）、清空已选、跳过提示；全部删掉报删了几个，中途失败报
+   *  原因（已删掉的那几个不能再留在表格里） */
   async function reportDeleted(
     outcome: DeleteOutcome,
     teamCount: number,
   ): Promise<void> {
-    await settle();
+    await invalidateAfterCaseWrite(queryClient);
+    clear();
     notifySkipped(teamCount);
     if (outcome.failure === null) {
       toast.success(t("uitest:batch.toastDeleted", { count: outcome.deleted }));

@@ -606,7 +606,7 @@ describe("CaseListView 行菜单（DR18）", () => {
     );
   });
 
-  it("删除：菜单「删除用例」→ 确认框（标题与后果写明用例名）→ caseDelete(id) → 提示「用例已删除」", async () => {
+  it("删除：菜单「删除用例」→ 确认框（标题与后果写明用例名）→ caseDelete(id) → 提示「用例已删除」，失效用例列表与运行列表（删用例级联删运行行；C-M3 / R-b3）", async () => {
     vi.mocked(UitestApi.caseDelete).mockResolvedValue(1);
     renderList();
     await screen.findByText("登录冒烟");
@@ -625,6 +625,12 @@ describe("CaseListView 行菜单（DR18）", () => {
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
+    });
+    // 运行列表行的 caseName / folderId 是 JOIN 用例行的当前值，删用例还级联删它的
+    // 运行行：不失效 ["uitest","runs","list"] 的话 30 秒 staleTime 内切到「运行」
+    // 标签还是 fresh、不重取，已删用例的行还留着
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", "list"],
     });
     expect(navigateMock).not.toHaveBeenCalled();
   });
@@ -663,7 +669,7 @@ describe("CaseListView 行菜单（DR18）", () => {
     expect(navigateMock).not.toHaveBeenCalled();
   });
 
-  it("移动到…：没选目录不能确认；选目录后 caseSetFolder({ workspaceId, caseIds, folderId })，提示并失效；选「未分组」传 null", async () => {
+  it("移动到…：没选目录不能确认；选目录后 caseSetFolder({ workspaceId, caseIds, folderId })，提示并失效用例列表与运行列表（运行记录页第二行的目录名 JOIN 的是用例行当前的目录；R-b3）；选「未分组」传 null", async () => {
     vi.mocked(UitestApi.folderList).mockResolvedValue([
       folder(1, 0, "登录"),
       folder(2, 0, "支付"),
@@ -695,6 +701,9 @@ describe("CaseListView 行菜单（DR18）", () => {
     expect(toast.success).toHaveBeenCalledWith("已移动 1 个用例");
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", "list"],
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 

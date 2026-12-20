@@ -1076,7 +1076,7 @@ describe("CaseDetailView 旧详情页过渡（DR 批1 Task 15）", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });
 
-  it("删除成功后失效用例列表（不带 workspaceId 的前缀键）；不复用 invalidateCase——详情键不重拉成 404", async () => {
+  it("删除成功后失效用例列表（不带 workspaceId 的前缀键）与运行列表（删用例级联删运行行，R-b3）；不复用 invalidateCase——详情键不重拉成 404", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
@@ -1091,6 +1091,9 @@ describe("CaseDetailView 旧详情页过渡（DR 批1 Task 15）", () => {
     );
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "cases"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", "list"],
     });
     expect(invalidateSpy).not.toHaveBeenCalledWith({
       queryKey: ["uitest", "case", 12],

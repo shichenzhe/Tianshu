@@ -8,9 +8,10 @@
  *   分组」。FolderSelect 里 null 就是「未分组」，所以拿一个不可能出现在目录
  *   列表里的数（UNCHOSEN）表示「还没选」——值不在列表里时它显示占位。
  * - 确认调 caseSetFolder（选「未分组」传 folderId: null），成功提示
- *   folder.toastMoved（带实际更新数）并失效 ["uitest","cases"]（不带
- *   workspaceId 的前缀键，新旧列表查询都命中），调 onMoved（批量条借此清空
- *   已选；行菜单不用），关对话框。
+ *   folder.toastMoved（带实际更新数）并失效用例列表与运行列表
+ *   （invalidateAfterCaseWrite——运行记录页第二行的目录名 JOIN 的是用例行当前的
+ *   目录；用例列表键是不带 workspaceId 的前缀，新旧列表查询都命中），调 onMoved
+ *   （批量条借此清空已选；行菜单不用），关对话框。
  * - 失败在对话框内统一 toast.error(mapIpcError(e)) 且不关；提交进行中两个
  *   按钮都禁用，防重复提交、防提交到一半关掉。
  * - 表单状态放在内层组件里，随对话框内容一起挂载、一起卸载：每次打开都是
@@ -28,6 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestFolderRow } from "../../api/uitest.api";
+import { invalidateAfterCaseWrite } from "../../hooks/invalidate-after-case-write";
 import { FolderSelect, FormField, FormFooter } from "./selects";
 
 export interface MoveToDialogProps {
@@ -112,7 +114,7 @@ function MoveToForm({
         folderId: picked,
       });
       toast.success(t("uitest:folder.toastMoved", { count: updated }));
-      await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
+      await invalidateAfterCaseWrite(queryClient);
       onMoved?.();
       onDone();
     } catch (e) {

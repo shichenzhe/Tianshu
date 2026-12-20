@@ -26,7 +26,9 @@
  *   （TeamView 接 ?focus=）。删除走 useConfirm（list.deleteTitle /
  *   list.deleteBody，红色确定）。
  * - 改动了用例数据（启停、删除、发布、同步、运行、优先级）之后失效
- *   ["uitest","cases"] 前缀键——同时命中带与不带 workspaceId 的列表查询。
+ *   ["uitest","cases"] 前缀键——同时命中带与不带 workspaceId 的列表查询。删除
+ *   另外失效运行列表（invalidateAfterCaseWrite：删用例级联删运行行，运行记录页
+ *   JOIN 不到这一行了）。
  * - 在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步四件事共用一个 ref
  *   守卫 + busy 状态——useConfirm 一确认就关框、菜单项选中时菜单也已关，在途
  *   窗口里没有留驻的闸；在途中「⋯」触发器看着是禁用（aria-disabled）并
@@ -74,6 +76,7 @@ import {
 import { cn } from "@/lib/utils";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import { UitestApi, type UitestCaseRow } from "../../api/uitest.api";
+import { invalidateAfterCaseWrite } from "../../hooks/invalidate-after-case-write";
 import { isPublished, toPriority } from "../../lib/case-table";
 import { runStatusKey } from "../../lib/display";
 import { useConfirm } from "../confirm-dialog";
@@ -220,7 +223,8 @@ function useRowMenuActions({
     toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
   }
 
-  /** 失效用例列表（["uitest","cases"] 前缀键，带与不带 workspaceId 的都命中） */
+  /** 失效用例列表（["uitest","cases"] 前缀键，带与不带 workspaceId 的都命中）——
+   *  启停 / 发布 / 同步用；删除走 invalidateAfterCaseWrite（连带运行列表） */
   async function invalidateCases(): Promise<void> {
     await queryClient.invalidateQueries({ queryKey: ["uitest", "cases"] });
   }
@@ -236,8 +240,9 @@ function useRowMenuActions({
     });
   }
 
-  /** 删除：先确认（红色确定、写明运行历史一并删），确认后调通道、提示、
-   *  失效列表；失败 toast。入口守卫在出确认框之前 */
+  /** 删除：先确认（红色确定、写明运行历史一并删），确认后调通道、提示、失效
+   *  用例列表与运行列表（运行历史随用例级联删了）；失败 toast。入口守卫在出确认框
+   *  之前 */
   async function requestDelete() {
     if (busyRef.current) return;
     const confirmed = await confirm({
@@ -250,7 +255,7 @@ function useRowMenuActions({
       try {
         await UitestApi.caseDelete(row.id);
         toast.success(t("uitest:list.toastDeleted"));
-        await invalidateCases();
+        await invalidateAfterCaseWrite(queryClient);
       } catch (e) {
         reportFailure(e);
       }

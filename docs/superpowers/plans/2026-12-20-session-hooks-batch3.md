@@ -4939,16 +4939,15 @@ Expected: `exit=1`——编译失败（`ENDPOINTS.hooks` 不存在），或 404 
   "uitestRun",
   // HK 批 3（2026-12-20）：hooks/* 四段（无头端专属生命周期 hook 审阅面——
   // 桌面被控面走本地 IPC 不报；控制端设置页远程态据此渲染，四端点全 owner
-  // 专属，R76），三上报点 [...] 单源自动携带
+  // 专属，R76），三上报点（info / event / relay）单源自动携带
   "hooks",
 ] as const;
 ```
 
-同文件 `ENDPOINTS` 在 `uitestRun: {...},` 之后、对象闭合 `} as const;` 之前追加一组：
+同文件 `ENDPOINTS` 在 `uitestRun` 组的闭合 `},` 之后、对象闭合 `} as const;` 之前追加 `hooks` 一组（下面代码块的首尾两行是既有上下文——`uitestRun` 组的末项与闭合、对象闭合——原样保留、不要改动，只在二者之间插入）：
 
 ```ts
-  uitestRun: {
-    // （uitestRun 组原样保留）
+    flakeSummary: "uitest-run/flake-summary",
   },
   // HK 批 3（2026-12-20 T6）：hooks/* 四段（无头端专属团队审阅面——桌面被控
   // 面无此概念不实现不报；控制端 T7 wire 消费，键漂移编译期红）。路径以

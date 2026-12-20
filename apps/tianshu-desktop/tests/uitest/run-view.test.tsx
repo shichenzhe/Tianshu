@@ -957,7 +957,10 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
 
   it("同一用例连续两次 runStarted（相邻两条只隔几毫秒——数据集 / 重试的快速失败）→ 依次跟随、停在最后一条（B2-M1）", async () => {
     // 新运行 9、10 的 runGet 都悬着：跟到 9 之后页面停在读取态，直到放行
-    const pending = new Map<number, ReturnType<typeof deferred>>();
+    const pending = new Map<
+      number,
+      ReturnType<typeof deferred<UitestRunDetail | null>>
+    >();
     for (const id of [9, 10]) {
       pending.set(id, deferred<UitestRunDetail | null>());
     }

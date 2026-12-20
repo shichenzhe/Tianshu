@@ -157,7 +157,7 @@
 | `turn_start` | `turnKey`、`kind: "send" \| "regenerate" \| "editResend" \| "compact" \| "resume" \| "stopHook"`、`resumed` | `streamAndPersist` 起点 |
 | `turn_end` | `turnKey`、`status: "completed" \| "aborted" \| "error" \| "interrupted"`、`errorCode?`、`errorMessage?`、`durationMs?`、`usage?`、`assistantMessageId?` | `streamAndPersist` 收尾（`interrupted` = 异常逃逸未落终态——库里不留行，只有这里有痕迹） |
 | `subagent` | `memberId`、`memberName`、`task`、`round`、`status: "done" \| "error" \| "aborted"`、`report?`（截 4000 字符）、`inputTokens?`、`outputTokens?`、`durationMs?` | 成员派发收敛 |
-| `hook` | `event`、`fingerprint`、`scope`、`hookType`（command / http——信封判别符已占用 `type`）、`target`（命令/URL 预览，截 500）、`outcome`、`exitCode?`、`durationMs`、`decision?`、`reason?`、`output?`（截 2000） | 每次 hook 运行 |
+| `hook` | `event`、`fingerprint`、`scope`、`hookType`（command / http——信封判别符已占用 `type`）、`target`（命令/URL 预览，截 500）、`outcome`（success / blocked / error / timeout / aborted / invalidOutput——`denied` 值自批 2 起不再产出：deny 走 `decision` + `outcome: blocked \| success`，服务端同构时勿产）、`exitCode?`、`durationMs`、`decision?`、`reason?`、`output?`（截 2000） | 每次 hook 运行 |
 
 设计要点：
 
@@ -251,7 +251,7 @@
 | `SubagentStop` | `dispatch` 成员循环收敛 | `agent_id`、`agent_type`、`stop_hook_active` | 仅记录（`systemMessage` 仍生效——R30）；`block` 续跑不支持，记日志提示 |
 | `Stop` | 主理人回合正常完成（assistant 落库后；压缩摘要轮不触发） | `stop_hook_active`、`last_assistant_message` | `decision: block` + `reason`、退出码 2 的阻断性 stderr、**或 `additionalContext`**——三者任一即**续跑**（批 2 裁定 R3；退出码 2 且 stdout 空白、stderr 匹配 `/no such file\|can't open/i` 的脚本缺失型错误降为非阻断 `error`、不续跑，R5）、`systemMessage`；评估时机：主理人回合**正常完成且未被中止**时，在本轮 `finish` 推给界面之前评估（错误轮 / 中止轮不评估——provider 故障不被放大成多轮）；评估期间界面仍是流式态，「停止」可中断评估（回合输出已完整，回合记录仍为 completed）；续跑轮之间各发一次 `finish`（批 2 裁定 R59 / R59′）。续跑轮沿用本回合的请求级上下文（宿主语境与 UserPromptSubmit 的 `additionalContext`），不沿用中断恢复参数（R57） |
 | `PreCompact` | 压缩摘要轮之前 | `trigger: manual \| auto`、`custom_instructions: null` | 仅记录（`systemMessage` 仍生效——R30） |
-| `SessionEnd` | 应用退出（`before-quit`，总预算 5 秒；`app.exit` 路径——重启应用 / 改数据根 / 备份恢复后重启——不触发，批 2 裁定 R16；本进程内触发过 `SessionStart` 的会话）/ 会话被删除（三处删除面：删除工作空间 / 删除会话 / 删除项目级联；逐会话各成一链——SessionEnd 先结算、记录文件随后删，互不等待；会话行已删后仍按会话原工作目录评估，工作空间级 SessionEnd 照常触发；该目录记忆只对 SessionEnd 回落——解绑目录后其余事件与工具面 / 设置页一同回落数据根，批 2 裁定 R13 / R62 / R62′） | `reason: app_quit \| session_deleted` | 仅记录（`systemMessage` 仍生效——R30） |
+| `SessionEnd` | 应用退出（`before-quit`，总预算 5 秒；用户主动重启——设置「重启应用」/ 改数据根 / 备份恢复后重启——同样先结算 `SessionEnd` 再退出：`app.exit` 不经 `before-quit`，两处重启入口经共用助手显式结算，批 2 裁定 R71（修订 R16）；本进程内触发过 `SessionStart` 的会话）/ 会话被删除（三处删除面：删除工作空间 / 删除会话 / 删除项目级联；逐会话各成一链——SessionEnd 先结算、记录文件随后删，互不等待；会话行已删后仍按会话原工作目录评估，工作空间级 SessionEnd 照常触发；该目录记忆只对会话被删除触发的 SessionEnd 回落（批 2 裁定 R67）——解绑目录后其余事件与工具面 / 设置页一同回落数据根，批 2 裁定 R13 / R62 / R62′） | `reason: app_quit \| session_deleted` | 仅记录（`systemMessage` 仍生效——R30） |
 
 事件登记表（`@tianshu/core/hooks/events.ts`）是**唯一**声明处：每个事件一条记录 `{ name, matcher, blocking, context, defaultTimeoutMs, outputs, exit2Blocks, plainStdoutAsContext, stopLike }`，载荷字段构建与输出校验都读登记表——新增事件只改这一处。
 
@@ -283,14 +283,14 @@
 | 作用域 | **用户级** `<数据根分组>/settings.json`；**工作空间共享** `<工作空间>/.tianshu/settings.json`；**工作空间本地** `<工作空间>/.tianshu/settings.local.json`（不入库；由界面创建该文件时同时写 `.tianshu/.gitignore`） |
 | 优先序与合并 | 同一事件命中全部作用域的**并集**；去重键 = 指纹（见下），同指纹只执行一次（用户级 > 共享 > 本地，先见者胜）；决议合并按此序定优先级 |
 | hook 类型 | `command`（必填 `command`）与 `http`（必填 `url`，可选 `headers`） |
-| `description` | 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24） |
+| `description` | 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）；不进模型上下文——进模型上下文的 hook 标签取自进指纹的命令 / URL（批 2 裁定 R70）；`description` 只进设置页 / 近期运行 / toast，截 60 字符 |
 | `timeout` | 秒，1–600；缺省取事件登记表（`SessionEnd` 5 秒、其余 60 秒——批 2 裁定 R26） |
 | `async` | `true` = 后台执行、不等待、输出不生效，只记录 |
 | matcher | 工具名，`A\|B` 或 `*`（正则语义，整串匹配）；对 Tianshu 规范工具名**大小写不敏感**（`Bash` 命中 `bash`，方便从 Claude Code 迁移）；不支持 matcher 的事件上写了 matcher → 告警 `matcherIgnored` 并忽略；解析期 trim，`*` / 空串等同缺省；指纹取 trim 后的原文、不做大小写折叠（小写化会把 `\d` / `\D` 这类互补的正则类转义并成同一指纹——批 2 裁定 R27） |
 | 指纹 | `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`——只含执行相关字段，改 `description` 不触发重新审阅。`target` 取变量展开**之后**的命令 / URL，且含 `cwd`（批 2 裁定 R1：带 `${TIANSHU_PROJECT_DIR}` 的命令换工作空间即指向另一份脚本，克隆仓库携带同名配置借不到别处的批准；代价 = 同一命令换工作空间需重新批准）。键数组末尾为 HTTP `headers` 的规范形——头名 trim + 小写、按键名排序的 `[名, 值]` 数组，command 为 null（批 2 裁定 R25：headers 是上线请求的一部分，不进指纹 = 批准后改头即换行为）；`cwd` 一律取规范化后的工作空间绑定目录（设置页 / 回合级事件 / 工具事件三处同形，批 2 裁定 R63） |
 | 变量展开 | 命令、URL、header 值里的 `${TIANSHU_PROJECT_DIR}`（工作空间绑定目录；未绑定为数据根分组目录）。其余 `${…}` 原样留给 shell；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）。命令里的展开是文本替换、不替作者加引号——路径含空格时写成 `"${TIANSHU_PROJECT_DIR}"/x.sh`（设置页提示给出该写法） |
 | 校验 | 未知事件名、未知类型、缺 `command`/`url`、超时越界、非法 JSON ——**逐文件**收集为错误清单；错误以码 + `{ path, detail }` 产出（定位形如 `hooks.Stop[0].hooks[1].timeout`），渲染层经 `settings:hooks.errors.<code>` 映射文案（批 2 裁定 R18）；http 的头名须为 HTTP token、头值不得含 CR / LF / NUL（批 2 裁定 R32）；有错的文件整体不生效，其余文件照常；组的 `hooks` 为空数组只是警告并跳过该组（批 2 裁定 R28） |
-| 缓存 | 按 `mtime + size` 缓存解析结果；每次触发对各作用域（未选工作空间目录时只有用户级，否则三个）各 stat 一次（开销可忽略），未变即用缓存，读失败按失败态缓存、下次 stat 成功即重读；没有已批准定义时零执行 |
+| 缓存 | 按 `mtime + size` 缓存解析结果；每次触发对三作用域各 stat 一次（开销可忽略）；设置页未选工作空间时只读用户级，未变即用缓存，读失败按失败态缓存、下次 stat 成功即重读；没有已批准定义时零执行 |
 
 ### §5.3 审阅制（裁定 B3）
 
@@ -320,7 +320,7 @@
   "session_id": "12",
   "transcript_path": "/Users/me/.tianshu/app/transcripts/12.jsonl",  // 记录关闭或不可用时缺席
   "cwd": "/Users/me/project",                                          // 工作空间绑定目录；未绑定为数据根分组目录
-  "permission_mode": "default",                                        // default | full
+  "permission_mode": "default",                                        // default | full；SessionEnd / SubagentStart / SubagentStop 恒为 default（调用方不传）
   "hook_event_name": "PreToolUse",
   "tool_name": "write", "tool_input": { "path": "…" },                // 事件专属字段
   "agent_id": "reviewer", "agent_type": "reviewer"                    // 仅成员循环内的工具事件：成员 id / 名；由判定链逐次经调用上下文传入（`toolHookContext`：成员标识 + 流中止信号），工具事件的端口每流一个、不绑定成员（批 2 裁定 R42）
@@ -382,7 +382,7 @@
 - `PreToolUse: allow` 只跳过**询问级**审批（与工作空间工具记忆同位）；程序黑名单、危险分级 HIGH/CRITICAL、批量删除阈值在 `allow` 之后照常审批。
 - `PermissionRequest: approve` 代替**用户在审批点的决议**——含危险分级 / 批量删除阈值的审批（批 2 裁定 R10：PermissionRequest 的价值就是在「真要询问」时自动决议，否则与 `PreToolUse: allow` 完全重复；hook 是用户显式批准过的代码，信任级等同用户本人的决议）。程序黑名单与无人值守强拒在 hook 评估之前已返回，不在其列。
 - `deny` 永远生效；`ask` 强制审批，`full` 档亦审（与危险分级同语义）。
-- PreToolUse 在 server 危险工具总闸与无人值守强拒**之后**才评估；桌面实现：无人值守 agent 一律不评估 hook（即使误注入——纵深防御，批 2 裁定 R45）。PostToolUse / PostToolUseFailure 载荷的 `tool_input` 取**实际执行的输入**（`updatedInput` 改写后；各 hook 在 PreToolUse 里看到的仍是原始输入，批 2 裁定 R46）。
+- PreToolUse 在 server 危险工具总闸与无人值守强拒**之后**才评估；桌面实现：无人值守 agent 一律不评估 hook（即使误注入——纵深防御，批 2 裁定 R45；PermissionRequest / Notification 同样不评估，R72）。PostToolUse / PostToolUseFailure 载荷的 `tool_input` 取**实际执行的输入**（`updatedInput` 改写后；各 hook 在 PreToolUse 里看到的仍是原始输入，批 2 裁定 R46）。
 - hook 被拒/超时/出错 = 无决议，绝不等于 allow；fail-open 的对象是引擎故障——**已形成的决议不因观测面（toast / 审计 / 告警）失败而作废**（批 2 裁定 R51）。
 
 ### §5.7 执行器（裁定 B4）
@@ -395,11 +395,11 @@
 | 输入 | stdin 写入载荷 JSON 后关闭 | 请求体 |
 | 输出上限 | stdout / stderr 各 1 MB，超限杀进程、结果 `error` | 响应体 256 KB |
 | 超时 | 到点 `SIGKILL` 进程组，结果 `timeout`（非阻断） | AbortController，结果 `timeout` |
-| 中止 | 回合 `abortSignal` 触发即收割，结果 `aborted`——「停止」不被 hook 拖住；判定链的三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）另与流中止信号竞速——中止 = 无决议：工具不执行 / 不挂起 / 工具结果原样返回，且「停止」之后不再发 Notification（批 2 裁定 R43：端口是接口，不认信号的实现不得拖住流）；回合级事件（SessionStart / UserPromptSubmit / PreCompact）的评估同样随回合中止信号收割——已中止的信号不评估；SessionStart 评估被收割视同未触发，下一回合重新评估（批 2 裁定 R60） | 同 |
+| 中止 | 回合 `abortSignal` 触发即收割，结果 `aborted`——「停止」不被 hook 拖住；判定链的三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）另与流中止信号竞速——中止 = 无决议：工具不执行 / 不挂起 / 工具结果原样返回，且「停止」之后不再发 Notification（批 2 裁定 R43：端口是接口，不认信号的实现不得拖住流）；回合级事件（SessionStart / UserPromptSubmit / PreCompact）的评估同样随回合中止信号收割——已中止的信号不评估；SessionStart 评估被收割视同未触发，下一回合重新评估（批 2 裁定 R60）；评估 Stop 的轮次，中止注册从回合收尾一直保留到评估结束——收尾的真实 I/O 期间「停止」同样可达（批 2 裁定 R69） | 同 |
 | `async: true` | 后台执行，不等待，结果只记录 | 同 |
 | 沙箱 | **不包** OS 沙箱、不挂子进程黑名单监控——hook 是用户批准过的本机代码，与 Claude Code 同语义 | — |
 
-执行面补全（批 2 裁定 R37–R41）：命令进程 `exit` 后 stdio 一秒内未关（脚本起了脱离进程组的后台进程）即强制结算并销毁流；HTTP 不跟随重定向（`redirect: "error"`，按非阻断错误结算），响应体流式读取、超 256 KB 即取消；执行面的诊断文案统一中文。`runHooks` 的结果记录回调（`onResult`）抛错或 reject 一律吞掉——记录面不得反过来破坏「`runHooks` 永不 reject」（R40）。R38 的理由：已批准的地址就是实际收方——默认跟随重定向会让 307 / 308 把载荷与自定义头重发往未批准的主机。
+执行面补全（批 2 裁定 R37–R41）：命令进程 `exit` 后 stdio 一秒内未关（脚本起了脱离进程组的后台进程）即强制结算并销毁流；HTTP 不跟随重定向（`redirect: "error"`，按非阻断错误结算），响应体流式读取、超 256 KB 即取消；执行面的诊断文案统一中文。http hook 直连目标地址，不经应用的代理设置 / 网络安全门。`runHooks` 的结果记录回调（`onResult`）抛错或 reject 一律吞掉——记录面不得反过来破坏「`runHooks` 永不 reject」（R40）。R38 的理由：已批准的地址就是实际收方——默认跟随重定向会让 307 / 308 把载荷与自定义头重发往未批准的主机。
 
 ### §5.8 上下文注入通道（裁定 B7）
 
@@ -410,7 +410,7 @@
 | `SessionStart` 的 context | 并入 `requestSystem`（`appendRequestContext` 注最后一条 user 消息尾部文本块——回喂副本，不落库、UI 不显示） | 本进程内每回合 |
 | `UserPromptSubmit` 的 context | 同上，接在调用方 `systemContext` 之后 | 仅本轮 |
 | `Stop: block` 的 reason + context | 以**合成 user 轮**再跑一轮（`stop_hook_active: true`）——续跑指令置于刚落库的 assistant 回复之后的回喂副本，不落库、UI 不显示（批 2 裁定 R2：`requestSystem` 注在最后一条 user 消息尾部、位于本轮回复之前，模型看到的历史以自己的终答结尾，位置不对） | 续跑轮 |
-| 工具事件（`PreToolUse` / `PostToolUse` / `PostToolUseFailure`）的 context 与 block reason | 追加到工具结果尾部，带 `[hook <描述或命令预览>]` 标签 | 随工具块落库，模型下一步即见 |
+| 工具事件（`PreToolUse` / `PostToolUse` / `PostToolUseFailure`）的 context 与 block reason | 追加到工具结果尾部，带 `[hook <命令 / URL 预览>]` 标签（标签取进指纹的命令 / URL——批 2 裁定 R70） | 随工具块落库，模型下一步即见 |
 | `updatedInput` | 以改写后的输入执行；工具结果尾部注明「已按 hook 改写参数执行」+ 改写后的参数（截 2000 字符）。引擎侧 `tool_call.args` 保持模型原值不动（零引擎改动） | — |
 
 **Stop 续跑上限**：每用户回合最多续跑 8 次、**不重置**（续跑轮里调用工具不清零——批 2 裁定 R4）（`STOP_HOOK_MAX_CONTINUATIONS = 8`，对齐 Claude Code / Qwen / Copilot CLI）；续跑轮的 Stop 评估带 `stop_hook_active: true`，超限即停并 `systemMessage` 告知。上下文（`additionalContext` 与纯文本）合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，R6）。
@@ -428,7 +428,7 @@
 ### §5.10 界面面
 
 - **设置 → Hook 页**（左栏导航新增一项，`HooksGroup`）：总开关 `hooksEnabled`（缺省开）；「打开用户级配置」「打开工作空间配置」（按所选工作空间，缺省第一个已绑定目录的工作空间；未绑定时禁用）；各作用域文件的解析错误条；hook 列表（按作用域分组）：描述或命令预览、事件与 matcher 徽标、状态徽标（待审阅 / 已批准 / 已拒绝）、操作（批准 / 拒绝；内容变化后自动回到待审阅，并对照展示旧批准的版本）；近期运行表。
-- 工作空间作用域的读配置 / 打开 / 批准一律先校验工作空间归属（不属于该用户按『未绑定』拒绝）；界面创建工作空间本地配置时同时把 `settings.local.json` 写进 `<工作空间>/.tianshu/.gitignore`（批 2 裁定 R51）。
+- 工作空间作用域的读配置 / 打开 / 批准一律先校验工作空间归属（不属于该用户按『未绑定』拒绝）；界面创建工作空间本地配置时同时把 `settings.local.json` 写进 `<工作空间>/.tianshu/.gitignore`（批 2 裁定 R51）。工作空间里的 `.tianshu` 目录、配置文件与 `.gitignore` 须是真实目录与常规文件——符号链接一律拒绝（仓库可提交符号链接；用户级不设此限，批 2 裁定 R68）。
 - **待审阅提示**：toast + 直达。
 - **提示被拦**：「提示被 Hook 拦截」是一次性 toast——主进程广播 `HOOK_PROMPT_BLOCKED` 错误 chunk 后以同码拒绝 `chat:send`，渲染层只提示一次（流错误 toast 抑制），聊天区不留痕（被拦截的提示不落库）；输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填（批 2 已知近似）。
 - 聊天内不单独展示 hook 运行行（效果经工具卡与气泡已可见；运行明细在设置页）。

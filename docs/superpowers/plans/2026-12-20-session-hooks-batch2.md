@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。**Task 7 开工前的补充裁定**：R48 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（代替用户决议——含危险分级 / 批量删除的硬线审批——须留痕：用户决议的审计桥对 hook 决议有意跳过；Task 6 审阅 Minor-10）。**Task 7 审阅产出**：R49 通用 `option:create` / `update` / `delete` 拒写保留类型 `hookApproval`（审阅入口唯一——写入口自带审计与工作空间归属校验）；R50 hook 审阅记录按数据根共享、不按应用用户隔离（用户级配置文件本就是数据根口径，hook 以 OS 账户身份运行——安全边界是 OS 账户）；R51 观测面失败只丢观测不丢决议、`guard` 兜底分支自保护（端口永不 reject）、归属校验进生产装配缺省且 `decide` 恒先校验；顺手修 2 再补 R52（`HookService` 构造入参 = 生产依赖的覆盖项 `Partial<HookServiceDeps>`，安全缺省不可经「不传」绕过）、R53（零口径审阅只认 `scope === "user"` 的已知定义）、R54（`surface` 逐观测点包裹——toast 失败不连带跳过审计）。Task 8 审阅后再补 R55（`decide` 不走进程内已知定义的捷径，恒按所选口径回读配置——整分支终审后的修复波落地）、R56（续跑包装层的中止注册去留用显式旗标判定）、R57（Stop 续跑轮沿用请求级上下文）、R58（Task 8 实现者对简报测试的三处订正成立）、R59（Stop 评估移进编排器收尾序列——正常完成且未被中止的回合在推 `finish` 之前回调 `evaluateStop`，评估窗口内中止注册在位、槽位被并发流接管则放弃；包装层早退一律身份守卫释放，评估后窗口内被停止不泄漏注册，回合终态落定后才落下的停止不改写回合状态，R59′）、R60（回合级事件带 `signal`；已中止的信号不评估；SessionStart 被收割 = 视同未触发）、R61（UserPromptSubmit 评估在会话可发送性校验之后、自动压缩与模型切换之前；评估期间被停止 = 不压缩、用户消息照常落库、回合立即收尾）、R62（删除面三处统一逐会话清理链；SessionEnd 按会话原工作目录评估——目录记忆只对 SessionEnd 回落、只记库内真正返回过的目录，R62′；SessionStart 评估在途时会话被删除视同收割）、R63（`abortTurnByHook` 先中止后通知、`systemMessage` 广播自兜、hook 口径工作目录规范化单源、上下文拼接去重、接线守护加强）。Task 2–8 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。**Task 7 开工前的补充裁定**：R48 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（代替用户决议——含危险分级 / 批量删除的硬线审批——须留痕：用户决议的审计桥对 hook 决议有意跳过；Task 6 审阅 Minor-10）。**Task 7 审阅产出**：R49 通用 `option:create` / `update` / `delete` 拒写保留类型 `hookApproval`（审阅入口唯一——写入口自带审计与工作空间归属校验）；R50 hook 审阅记录按数据根共享、不按应用用户隔离（用户级配置文件本就是数据根口径，hook 以 OS 账户身份运行——安全边界是 OS 账户）；R51 观测面失败只丢观测不丢决议、`guard` 兜底分支自保护（端口永不 reject）、归属校验进生产装配缺省且 `decide` 恒先校验；顺手修 2 再补 R52（`HookService` 构造入参 = 生产依赖的覆盖项 `Partial<HookServiceDeps>`，安全缺省不可经「不传」绕过）、R53（零口径审阅只认 `scope === "user"` 的已知定义）、R54（`surface` 逐观测点包裹——toast 失败不连带跳过审计）。Task 8 审阅后再补 R55（`decide` 不走进程内已知定义的捷径，恒按所选口径回读配置——整分支终审后的修复波落地）、R56（续跑包装层的中止注册去留用显式旗标判定）、R57（Stop 续跑轮沿用请求级上下文）、R58（Task 8 实现者对简报测试的三处订正成立）、R59（Stop 评估移进编排器收尾序列——正常完成且未被中止的回合在推 `finish` 之前回调 `evaluateStop`，评估窗口内中止注册在位、槽位被并发流接管则放弃；包装层早退一律身份守卫释放，评估后窗口内被停止不泄漏注册，回合终态落定后才落下的停止不改写回合状态，R59′）、R60（回合级事件带 `signal`；已中止的信号不评估；SessionStart 被收割 = 视同未触发）、R61（UserPromptSubmit 评估在会话可发送性校验之后、自动压缩与模型切换之前；评估期间被停止 = 不压缩、用户消息照常落库、回合立即收尾）、R62（删除面三处统一逐会话清理链；SessionEnd 按会话原工作目录评估——目录记忆只对 SessionEnd 回落、只记库内真正返回过的目录，R62′；SessionStart 评估在途时会话被删除视同收割）、R63（`abortTurnByHook` 先中止后通知、`systemMessage` 广播自兜、hook 口径工作目录规范化单源、上下文拼接去重、接线守护加强）。Task 9 审阅后再补 R64（主进程第四种审计事件 `hooks.permissionApproved` 补两语词条，并加「门面审计事件 ↔ 审计词表」源码守护）、R65（`hooks:pending` / `hooks:systemMessage` 只发主窗——门面的 `broadcast` 改主窗定向，设置弹窗只挂在主窗）、R66（Hook 页加固与审阅条目主次——以实际执行的命令 / URL 为主、不可信的 `description` 为辅；流错误 toast 抑制的接线守护；渲染层契约类型与主进程类型的编译期绑定；`HookOutcome` 改名 `HookRunOutcome`）。Task 2–9 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -103,7 +103,7 @@ apps/tianshu-desktop/electron/
 
 apps/tianshu-desktop/src-react/domains/
   ai/hooks/api/hooks.api.ts
-  ai/hooks/lib/hook-events.ts                         hooks:pending / hooks:systemMessage 监听
+  ai/hooks/lib/hook-events.ts                         hooks:pending / hooks:systemMessage 监听（两个事件只发主窗，裁定 R65）
   ai/hooks/components/HooksGroup.tsx                  设置页
   ai/chat/hooks/use-chat-send.ts                      HOOK_PROMPT_BLOCKED 不重复弹 toast
   ai/chat/lib/error-message.ts                        剥 invoke 包装前缀；isStreamErrorToastSuppressed
@@ -6103,7 +6103,7 @@ export function hooks(): HookService {
 ```ts
 /**
  * Hook IPC 通道（HK 批，spec 2026-12-19 §5.3 / §5.10）：设置页的列表 / 批准 /
- * 拒绝 / 近期运行 / 打开配置五项。批准与拒绝是审阅的唯一人口（handleUser
+ * 拒绝 / 近期运行 / 打开配置五项。批准与拒绝是审阅的唯一入口（handleUser
  * 校验登录态；模型没有任何工具能触达）。业务在 hook-service.ts；门面以错误
  * 码拒绝，渲染层经 mapIpcError 映射文案。
  */
@@ -6144,7 +6144,7 @@ export function registerHookIpc(service: HookService): void {
 `electron/commons/ipc-channels.ts`：`IPC_INVOKE_ALLOWLIST` 的 `"session:transcriptImport"` 之后追加
 
 ```ts
-  // Hook（HK 批）：设置页列表 / 审阅（唯一人口）/ 近期运行 / 打开配置
+  // Hook（HK 批）：设置页列表 / 审阅（唯一入口）/ 近期运行 / 打开配置
   "hooks:list",
   "hooks:approve",
   "hooks:reject",
@@ -6934,6 +6934,8 @@ Expected: 0。
 - Consumes: Task 7 的 IPC 通道与视图形状；Task 1 的 `mapIpcError`（已剥 invoke 包装前缀）；`useSettingsUiStore.getState().openSettings("hooks")`。
 - Produces: `HooksApi`（`list / approve / reject / recentRuns / openConfig`）、渲染层契约类型 `HookScope` / `HookApproval` / `HookConfigIssue` / `HookConfigFile` / `HookListItem` / `HooksListView` / `HookRunRecord`、`initHookEvents(): () => void`、`isStreamErrorToastSuppressed(errorCode)`、设置页 tab `"hooks"`；错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_REQUIRED` / `HOOK_WORKSPACE_UNBOUND`（裸码）与 `HOOK_PROMPT_BLOCKED` / `HOOK_OPEN_FAILED`（前缀码）。
 
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R64–R66（见计划头「执行期裁定」）——主进程的第四种审计事件 `hooks.permissionApproved` 补两语词条，并加「门面审计事件 ↔ `security:audit.events.hooks_*`」源码守护；`hooks:pending` / `hooks:systemMessage` 只发主窗（门面 `broadcast` 改主窗定向——下文「事件仅发主窗」的注释前提至此成立）；Hook 页加固（`reload` 过期响应守卫、开关在首次加载完成前不渲染、批准 / 拒绝按指纹记在途、`FileState` 的 issue 行抽 `IssueLine`）；`hooks:pending` 用固定 toast id 合并、计数校验用 `Number.isFinite`；文件窗「重新注入」的失败提示改用 `mapIpcError`；审阅条目改以实际执行的命令 / URL 为主、`description` 为辅；`hooks:systemMessage` 的 toast 文案截断到 300 字符；补接线守护与契约类型的编译期绑定（`tests/ai/hooks-contract-types.test.ts` 进 witness 清单）；渲染层 `HookOutcome` 改名 `HookRunOutcome`。下文逐字代码是裁定前的版本，**以落地代码为准**。
+
 - [ ] **Step 1: 写三份失败测试**
 
 `tests/app-settings/hooks-group.test.tsx`：
@@ -7269,12 +7271,12 @@ export class HooksApi {
     return invoke<HooksListView>("hooks:list", workspaceId);
   }
 
-  /** 批准——审阅的唯一人口之一 */
+  /** 批准——审阅的唯一入口之一 */
   static approve(fingerprint: string, workspaceId: number | null): Promise<void> {
     return invoke<void>("hooks:approve", fingerprint, workspaceId);
   }
 
-  /** 拒绝——审阅的唯一人口之一 */
+  /** 拒绝——审阅的唯一入口之一 */
   static reject(fingerprint: string, workspaceId: number | null): Promise<void> {
     return invoke<void>("hooks:reject", fingerprint, workspaceId);
   }
@@ -7342,7 +7344,7 @@ export function initHookEvents(): () => void {
 /**
  * 设置 → Hook 页（HK 批，spec 2026-12-19 §5.10）：总开关、三处配置入口、解析
  * 错误条、按作用域分组的 Hook 列表（审阅态与操作、内容变化对照）、近期运行表。
- * 批准 / 拒绝是审阅的唯一人口。远程主机态仅提示本地可用（批 3 接主机路由）。
+ * 批准 / 拒绝是审阅的唯一入口。远程主机态仅提示本地可用（批 3 接主机路由）。
  */
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -7813,7 +7815,7 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "enabled": "启用 Hook",
     "enabledDesc": "在会话与工具调用的关键节点运行你批准过的命令或 HTTP 接口。任何 Hook 须在下方显式批准后才会执行；改动命令后需要重新批准",
     "configTitle": "配置文件",
-    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"/.tianshu/hooks/notify.sh",
     "openUser": "打开用户级配置",
     "openWorkspace": "打开工作空间配置",
     "openWorkspaceLocal": "打开工作空间本地配置",
@@ -7892,7 +7894,7 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "enabled": "Enable hooks",
     "enabledDesc": "Run commands or HTTP endpoints you have approved at key points of a session and of tool calls. No hook runs until you approve it below; changing a command requires a new approval",
     "configTitle": "Config files",
-    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
+    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"/.tianshu/hooks/notify.sh",
     "openUser": "Open user-level config",
     "openWorkspace": "Open workspace config",
     "openWorkspaceLocal": "Open workspace-local config",
@@ -8051,7 +8053,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 (1e) `docs/architecture/complexity-budget.md`「P3」表在 `P3-38` 行之后新增（终审若有新发现，控制器在收官时追加到本行）：
 
 ```markdown
-| P3-39 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`，渲染层在该窗口把续跑轮当新的流式气泡——窗口内输入框短暂可发，并发 send 由重注册的中止控制器兜住；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths`；(10) http hook 的 header 值只展开花括号形 `${VAR}`（不含 `$VAR`），取自 hook 子进程环境（裁定 R29），未设置的变量以 error 结算、不发送 | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；其余观察 |
+| P3-39 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`（R11），渲染层在该窗口把续跑轮当新的流式气泡——窗口内界面短暂非流态而主进程仍视为在途，此时发送 / 重新生成得到并发请求提示；Stop 评估本身在本轮 `finish` 之前进行（R59：评估期间界面仍是流式态、停止按钮可用），评估期间界面没有「正在运行 Stop hook」的提示；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths`；(10) http hook 的 header 值只展开花括号形 `${VAR}`（不含 `$VAR`），取自 hook 子进程环境（裁定 R29），未设置的变量以 error 结算、不发送；(11) 批量删除会话时各会话的 SessionEnd hook 并发起子进程、没有并发上限（受众限于本进程内触发过 SessionStart 的会话）；(12) 删除项目时工作空间目录先被清理，工作空间级 SessionEnd 的配置文件已不存在（用户级照常触发；工作空间级 hook 进程因 cwd 不存在以 error 结算，fail-open）；(13) 门面记住会话最后一次绑定的运行目录、只供 SessionEnd 回落（R62′）——解绑目录后该会话被删除时 SessionEnd 仍按原绑定目录评估一次工作空间级 hook（仅记录事件、无拦截力）；(14) `permissionMode` 在回合装配时快照、中断恢复路径的 Stop 续跑计数重新起算、第 9 次 Stop hook 先执行再判上限（与 Claude Code 同形）；(15) 零 hook 配置下每个主理人回合多一次最近 assistant 消息查询与 Stop 评估的毫秒级开销（生产路径恒装配、开关缺省开）；(16) UserPromptSubmit 评估期间被「停止」时用户消息照常落库而没有回复（可「重新生成」续上，R61）；(17) 新建任务页（落地页）发出的首条消息被 hook 拦截时提示带理由、但输入不回填——该页在发送前已创建会话并发完即跳转，主聊天视图的输入框没有会话级草稿注入面（补它是独立的小特性）；(18) 「提示被 Hook 拦截」是一次性 toast，聊天区不留痕（被拦截的提示不落库是设计）；(19) `hooks:pending` 与 `hooks:systemMessage` 只发主窗（R65）——文件窗会话的 hook 提示出现在主窗 | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；(5) 需要时在渲染层加「评估中」提示；其余观察 |
 ```
 
 (1f) spec 裁定回写（`docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`；逐处改，保持原表结构）：
@@ -8101,6 +8103,10 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.2 `指纹` 行（补） | 句末追加「；`cwd` 一律取规范化后的工作空间绑定目录（设置页 / 回合级事件 / 工具事件三处同形，批 2 裁定 R63）」 |
 | §5.3「审阅」列表末尾（补三） | 追加「审阅动作恒按所选口径（用户 + 工作空间）回读配置定位定义，不走进程内已知定义的捷径（批 2 裁定 R55）。」 |
 | §5.9 表「用户可见」行（补） | 句末追加「；`continue: false` 的说明先中止在途流再提示，提示失败不影响中止（批 2 裁定 R63）」 |
+| §5.9 审计事件（补二） | 列表追加一条「`hooks.permissionApproved` 等四种 `hooks.*` 审计事件在审计中心按 `security:audit.events.hooks_*` 两语词条显示，并有源码守护（门面新增审计事件而漏词表时测试即红——批 2 裁定 R64）」 |
+| §5.10「聊天区错误气泡」 | 读法写明：「提示被 Hook 拦截」是一次性 toast——主进程广播 `HOOK_PROMPT_BLOCKED` 错误 chunk 后以同码拒绝 `chat:send`，渲染层只提示一次（流错误 toast 抑制），聊天区不留痕（被拦截的提示不落库）；输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填（批 2 已知近似） |
+| §5.3 待审阅提示（补） | 追加「`hooks:pending` 与 `hooks:systemMessage` 只发主窗（设置弹窗只挂在主窗，文件窗无设置入口——批 2 裁定 R65）；同一时刻只保留一条待审阅 toast（固定 id，计数更新）」 |
+| §5.3 审阅列表（补二） | 追加「条目以**实际执行的命令 / URL** 为主、`description` 为辅——`description` 来自配置文件、不进指纹，是不可信文本（批 2 裁定 R66）」 |
 | §8 表 `批 2（HK 桌面）` 行的计划列 | 「批 1 合并后出计划」→「`docs/superpowers/plans/2026-12-20-session-hooks-batch2.md`」 |
 
 - [ ] **Step 2: E2E 模块图静态核查**

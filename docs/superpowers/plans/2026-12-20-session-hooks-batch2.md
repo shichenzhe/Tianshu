@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。**Task 7 开工前的补充裁定**：R48 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（代替用户决议——含危险分级 / 批量删除的硬线审批——须留痕：用户决议的审计桥对 hook 决议有意跳过；Task 6 审阅 Minor-10）。Task 2–6 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。**Task 7 开工前的补充裁定**：R48 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（代替用户决议——含危险分级 / 批量删除的硬线审批——须留痕：用户决议的审计桥对 hook 决议有意跳过；Task 6 审阅 Minor-10）。**Task 7 审阅产出**：R49 通用 `option:create` / `update` / `delete` 拒写保留类型 `hookApproval`（审阅入口唯一——写入口自带审计与工作空间归属校验）；R50 hook 审阅记录按数据根共享、不按应用用户隔离（用户级配置文件本就是数据根口径，hook 以 OS 账户身份运行——安全边界是 OS 账户）；R51 观测面失败只丢观测不丢决议、`guard` 兜底分支自保护（端口永不 reject）、归属校验进生产装配缺省且 `decide` 恒先校验。Task 2–7 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -78,6 +78,8 @@ apps/tianshu-desktop/electron/
   commons/paths.ts                                    + userSettingsPath()
   commons/ipc-channels.ts                             hooks:* 五个 invoke 通道 + 两个事件通道
   domains/app-settings/option-store.ts                + hooksEnabled
+  domains/app-settings/option-store.ts（同文件）       + HOOK_APPROVAL_TYPE / RESERVED_OPTION_TYPES（通用通道拒写审阅行）
+  domains/option/option.repo.ts                        保留类型拒写（审阅入口唯一，裁定 R49）
   domains/app-settings/settings.service.ts            开关写入失效缓存
   domains/ai/agent/child-env.ts                       buildChildEnv 抽出（bash 工具与 hook 共用）
   domains/ai/agent/tool-hooks.ts                      ToolHooksPort 类型 + runToolCallWithHooks（判定链包装层）
@@ -92,6 +94,7 @@ apps/tianshu-desktop/electron/
   domains/ai/hooks/hook-config-loader.ts              作用域文件读取与 mtime+size 缓存
   domains/ai/hooks/hook-approvals.ts                  option 表审阅登记
   domains/ai/hooks/hook-executors.ts                  执行器装配（env / cwd）
+  domains/ai/hooks/hook-config-files.ts               配置骨架与工作空间 .tianshu/.gitignore 助手（Task 7 修复轮抽出）
   domains/ai/hooks/hook-service.ts                    门面：emit + 会话态 + 近期运行 + 审计 + 退出
   domains/ai/hooks/hook-ipc.ts                        hooks:* 通道
   Application.ts                                      装配
@@ -4491,6 +4494,8 @@ HK 批 2（2026-12-20）：桌面侧接入生命周期 hook——runToolCall 拆
 
 ### Task 7: 桌面 hook 门面、IPC 与宿主接线
 
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R49–R51（见计划头「执行期裁定」）——prisma 为 default import、审阅表句柄是 `prisma.option`；`EmitInput` 增 `cwd`（端口逐流解析好的运行目录优先，缺席才按会话回查）；`list().pendingCount` 取列表内待审阅条数（`hooks:pending` 事件另用运行时计数）；verdict 的 `context` 拷贝自 readonly 数组；观测面（toast / 审计 / 解析告警 / 待审阅广播）失败只丢观测、不丢已形成的决议；`warnOnce` 自吞 logger 异常、`approvalPending` 加 `.catch`（端口永不 reject 的结构保证）；`assertWorkspaceOwned` 必填且 `productionDeps()` 提供缺省（复用 `ownedWorkspaceId`，不属该用户按 `HOOK_WORKSPACE_UNBOUND` 拒绝），`decide` 恒先校验归属；`openConfig` 校验 `target` 并把建文件失败包成 `HOOK_OPEN_FAILED:`；配置骨架 / `.gitignore` 助手抽出到 `hooks/hook-config-files.ts`；通用 `option:create` / `update` / `delete` 拒写保留类型 `hookApproval`（`option-store.ts` 单源常量）。下文逐字代码是裁定前的版本，**以落地代码为准**。
+
 **Files:**
 - Create: `apps/tianshu-desktop/electron/domains/ai/chat/assistant-text.ts`（`extractAssistantText` 从 chat.service.ts 抽出）
 - Modify: `apps/tianshu-desktop/electron/domains/ai/chat/chat.service.ts`（改为 import）
@@ -8080,6 +8085,9 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.8「Stop 续跑上限」段 | 「单回合最多续跑 8 次」→「每用户回合最多续跑 8 次、**不重置**（续跑轮里调用工具不清零——批 2 裁定 R4）」；句末追加「上下文（`additionalContext` 与纯文本）合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，R6）。」 |
 | §5.9 表「用户可见」行 | 句末追加「；非阻断错误：提示类事件（SessionStart / UserPromptSubmit）toast，工具事件只进近期运行与 transcript（批 2 裁定 R20）；`systemMessage` 与续跑上限提示经 `hooks:systemMessage` 广播给渲染层」 |
 | §5.9 审计事件 | 列表追加一条「`hooks.permissionApproved`：PermissionRequest 的 hook `approve`——代替用户决议（含危险分级 / 批量删除的硬线审批），用户决议的审计桥对 hook 决议有意跳过，故由门面留痕（批 2 裁定 R48）」 |
+| §5.3「审阅」列表末尾（补二） | 追加「审阅记录按数据根共享、不按应用用户隔离：用户级配置文件本就是数据根口径，hook 进程以 OS 账户身份运行——安全边界是 OS 账户（批 2 裁定 R50）。审阅记录的写入只经 `hooks:approve` / `hooks:reject`：通用 `option:*` 通道拒写 `hookApproval` 类型（伪造的审阅行会绕过 `hooks.approved` 审计与工作空间归属校验，批 2 裁定 R49）」 |
+| §5.6「hook 被拒/超时/出错 = 无决议，绝不等于 allow」 | 句末追加「；fail-open 的对象是引擎故障——**已形成的决议不因观测面（toast / 审计 / 告警）失败而作废**（批 2 裁定 R51）」 |
+| §5.10 配置打开（补） | 追加「工作空间作用域的读配置 / 打开 / 批准一律先校验工作空间归属（不属于该用户按『未绑定』拒绝）；界面创建工作空间本地配置时同时把 `settings.local.json` 写进 `<工作空间>/.tianshu/.gitignore`（批 2 裁定 R51）」 |
 | §5.10 第一条 | 「（当前工作空间；未绑定目录时禁用）」→「（按所选工作空间，缺省第一个已绑定目录的工作空间；未绑定时禁用）」；「操作（批准 / 拒绝 / 重新审阅——内容变化后旧批准的指纹对照展示）」→「操作（批准 / 拒绝；内容变化后自动回到待审阅，并对照展示旧批准的版本）」 |
 | §5.10 列表末尾 | 追加「远程主机态：Hook 页只提示本地可用（批 3 接 `server:hooks*` 主机路由）。」 |
 | §8 表 `批 2（HK 桌面）` 行的计划列 | 「批 1 合并后出计划」→「`docs/superpowers/plans/2026-12-20-session-hooks-batch2.md`」 |

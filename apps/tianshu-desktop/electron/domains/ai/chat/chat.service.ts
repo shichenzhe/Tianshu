@@ -760,7 +760,8 @@ export default class ChatService {
     try {
       await this.compactRound(sessionId, userId, sender, abort, trigger);
     } finally {
-      this.aborts.delete(sessionId);
+      // 只释放本流注册（回合收尾的 I/O 窗口内并发流可能已接管槽位）
+      this.releaseAbort(sessionId, abort);
     }
   }
 
@@ -795,8 +796,11 @@ export default class ChatService {
       return;
     }
     // 摘要轮的 streamAndPersist finally 已清注册：恢复之，摘要回填写期间
-    // 注册不悬空（stop/并发语义连续）；最终清理归调用方
-    this.aborts.set(sessionId, abort);
+    // 注册不悬空（stop/并发语义连续）；槽位已被并发流接管时不覆盖
+    // （autoCompactIfBudgeted 的 catch 同款守卫）；最终清理归调用方
+    if (!this.aborts.has(sessionId)) {
+      this.aborts.set(sessionId, abort);
+    }
     // id desc = 最新一条（2026-11-01 审查快修：createdAt 毫秒精度下
     // 同毫秒双消息可能取错行，server 同款已用 id 序）
     const rows = await prisma.message.findMany({
@@ -886,8 +890,8 @@ export default class ChatService {
       );
     } catch (error) {
       // 早期失败清理注册（send 同口径）；streamAndPersist 的 finally 已清
-      // 理时此处为幂等空操作
-      this.aborts.delete(sessionId);
+      // 理时此处为幂等空操作；只释放本流注册（I/O 窗口内并发流可能已接管）
+      this.releaseAbort(sessionId, abort);
       throw error;
     }
   }
@@ -921,8 +925,9 @@ export default class ChatService {
       await this.sendRound(params, userId, sender, abort, "send", hookContext);
     } catch (error) {
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
-      // streamAndPersist 的 finally 已清理时此处为幂等空操作
-      this.aborts.delete(params.sessionId);
+      // streamAndPersist 的 finally 已清理时此处为幂等空操作；只释放本流
+      // 注册（收尾 I/O 窗口内并发流可能已接管槽位）
+      this.releaseAbort(params.sessionId, abort);
       throw error;
     }
   }
@@ -1261,7 +1266,8 @@ export default class ChatService {
         "regenerate",
       );
     } catch (error) {
-      this.aborts.delete(sessionId);
+      // 只释放本流注册（收尾 I/O 窗口内并发流可能已接管槽位）
+      this.releaseAbort(sessionId, abort);
       throw error;
     }
   }
@@ -1338,8 +1344,8 @@ export default class ChatService {
       );
     } catch (error) {
       // 早期失败同样清理注册(与 send 一致)；streamAndPersist 的 finally
-      // 已清理时此处为幂等空操作
-      this.aborts.delete(sessionId);
+      // 已清理时此处为幂等空操作；只释放本流注册（I/O 窗口内并发流可能已接管）
+      this.releaseAbort(sessionId, abort);
       throw error;
     }
   }
@@ -1790,6 +1796,12 @@ export default class ChatService {
     for (let continuations = 0; ; continuations += 1) {
       const before =
         kind === "compact" ? null : await hooks().lastAssistantId(sessionId);
+      // 续跑轮起跑前已被「停止」：不空跑一轮（R59′——首轮不适用：首轮之前
+      // 没有任何终态 chunk 可收场，必须照常进 runTurn）
+      if (continuations > 0 && abort.signal.aborted) {
+        this.releaseAbort(sessionId, abort);
+        return;
+      }
       const continuation = await this.runTurn(
         sessionId,
         userId,
@@ -1813,6 +1825,9 @@ export default class ChatService {
         },
       );
       if (continuation === undefined || abort.signal.aborted) {
+        // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
+        // 释放本流注册（身份守卫，不动并发流）——R59′
+        this.releaseAbort(sessionId, abort);
         return;
       }
       // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
@@ -1832,6 +1847,7 @@ export default class ChatService {
     onContinue: (continuation: string) => void,
   ): Promise<void> {
     if (this.aborts.has(sessionId)) {
+      Log.warn(`chat Stop 评估跳过：会话 ${sessionId} 已被并发流接管`);
       return;
     }
     this.aborts.set(sessionId, abort);

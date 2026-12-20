@@ -1341,3 +1341,149 @@ describe("回合级事件随「停止」收割与收割语义（修复轮 R60 / 
     });
   });
 });
+
+describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", () => {
+  it("解绑目录后回合级事件回落数据根、SessionEnd 仍按原目录（R62′）", async () => {
+    const files = [
+      hookFile("UserPromptSubmit", "g.sh"),
+      hookFile("SessionStart", "s.sh"),
+      hookFile("SessionEnd", "e.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    t.cwdOfSession.mockResolvedValue("/ws/alpha");
+    await t.service.userPromptSubmit({
+      sessionId: 1,
+      prompt: "hi",
+      permissionMode: "default",
+    });
+    expect(JSON.parse(t.command.mock.calls[0][0].payload).cwd).toBe(
+      "/ws/alpha",
+    );
+    // 解绑目录：库内回查落空 → 回合级事件与工具面 / 设置页一起回落数据根
+    t.cwdOfSession.mockResolvedValue(null);
+    await t.service.userPromptSubmit({
+      sessionId: 1,
+      prompt: "again",
+      permissionMode: "default",
+    });
+    expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
+    // SessionEnd（会话行已删后发出）仍按记住的原工作目录
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    t.command.mockClear();
+    await t.service.sessionDeleted([1]);
+    expect(JSON.parse(t.command.mock.calls[0][0].payload)).toMatchObject({
+      hook_event_name: "SessionEnd",
+      cwd: "/ws/alpha",
+    });
+  });
+
+  it("工具面显式传入的 cwd 不写回记忆（R62′）：SessionEnd 仍按原绑定目录", async () => {
+    const files = [
+      hookFile("UserPromptSubmit", "g.sh"),
+      hookFile("PreToolUse", "p.sh"),
+      hookFile("SessionStart", "s.sh"),
+      hookFile("SessionEnd", "e.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    t.cwdOfSession.mockResolvedValue("/ws/alpha");
+    await t.service.userPromptSubmit({
+      sessionId: 1,
+      prompt: "hi",
+      permissionMode: "default",
+    });
+    // 解绑后经工具面触发一次工具事件：cwd 显式 = 数据根，不回写记忆
+    t.cwdOfSession.mockResolvedValue(null);
+    const port = t.service.toolHooksFor({
+      sessionId: 1,
+      cwd: null,
+      permissionMode: "default",
+      abortTurn: () => undefined,
+    });
+    await port.preToolUse("write", {}, {});
+    expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    t.command.mockClear();
+    await t.service.sessionDeleted([1]);
+    expect(JSON.parse(t.command.mock.calls[0][0].payload)).toMatchObject({
+      hook_event_name: "SessionEnd",
+      cwd: "/ws/alpha",
+    });
+  });
+
+  it("SessionStart 评估期间会话被删：不复活已删会话、退出不补发 SessionEnd(app_quit)（M-2）", async () => {
+    const files = [
+      hookFile("SessionStart", "s.sh"),
+      hookFile("SessionEnd", "e.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    t.command.mockImplementationOnce(() =>
+      gate.then(() => ({
+        outcome: "success" as const,
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+      })),
+    );
+    const turn = t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    // 让出两拍：评估到达执行器（startingSessions 标记已落、执行挂起）
+    await new Promise((resolve) => setImmediate(resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(t.command).toHaveBeenCalledTimes(1);
+    // 评估在途（执行器挂起）时删除会话：标记「评估期间被删」
+    await t.service.sessionDeleted([1]);
+    release();
+    await turn;
+    expect(t.service.residentContext(1)).toBeUndefined();
+    // 已删会话不复活：退出时不补发 SessionEnd(app_quit)——执行器仅首轮那一次
+    await t.service.endAllOnQuit();
+    expect(t.command).toHaveBeenCalledTimes(1);
+  });
+
+  it("未 start 的会话删除后会话目录记忆清除（M-3）：之后该会话的事件回落数据根", async () => {
+    const files = [
+      hookFile("UserPromptSubmit", "g.sh"),
+      hookFile("SessionStart", "s.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    t.cwdOfSession.mockResolvedValue("/ws/alpha");
+    await t.service.userPromptSubmit({
+      sessionId: 1,
+      prompt: "hi",
+      permissionMode: "default",
+    });
+    // 未 start 的会话删除：不发 SessionEnd，但会话态（目录记忆）应清
+    await t.service.sessionDeleted([1]);
+    t.cwdOfSession.mockResolvedValue(null);
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    expect(t.command).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
+  });
+});

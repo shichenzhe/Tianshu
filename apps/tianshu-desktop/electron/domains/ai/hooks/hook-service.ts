@@ -327,13 +327,18 @@ export class HookService {
   private readonly known = new Map<string, HookDefinition>();
   /** 本进程内触发过 SessionStart 的会话（SessionEnd 的受众） */
   private readonly startedSessions = new Set<number>();
+  /** SessionStart 评估在途的会话（删除面据此标记「评估期间被删」） */
+  private readonly startingSessions = new Set<number>();
+  /** SessionStart 评估在途期间被删除的会话（评估结束时消费，恒短命） */
+  private readonly deletedWhileStarting = new Set<number>();
   /** 压缩完成、下一回合补发 SessionStart(source=compact) 的会话 */
   private readonly compactPending = new Set<number>();
   /** 会话常驻上下文（SessionStart 的 additionalContext） */
   private readonly sessionContext = new Map<number, string>();
-  /** 会话 → 最近一次解析成功的 hook 运行目录（R62：session_deleted 在会话行
-   *  已删之后发出，回查落空时用记住的目录——工作空间级 SessionEnd hook 才能
-   *  触发） */
+  /** 会话最后一次绑定的运行目录——只供会话删除后的 SessionEnd 回落（R62′：
+   *  session_deleted 在会话行已删之后发出，回查落空时用原目录——工作空间级
+   *  SessionEnd hook 才能触发；对其余事件不生效，解绑目录后回合级 hook 与
+   *  工具面 / 设置页一起回落数据根） */
   private readonly sessionCwd = new Map<number, string>();
   private readonly loggedFiles = new WeakSet<ParsedHookFile>();
   private readonly warned = new Set<string>();
@@ -396,18 +401,26 @@ export class HookService {
         const sessionId = input.sessionId;
         const afterCompact = this.compactPending.delete(sessionId);
         if (afterCompact || !this.startedSessions.has(sessionId)) {
-          const source = await this.startSource(sessionId, afterCompact);
-          const decision = await this.emit({
-            event: "SessionStart",
-            sessionId,
-            permissionMode: input.permissionMode,
-            signal: input.signal,
-            fields: { source },
-          });
-          // 评估被「停止」收割 = 视同未触发：不记已 start、不写常驻上下文；
-          // 压缩补发标记复原，下一回合重新评估（R60）
-          if (input.signal?.aborted) {
-            if (afterCompact) {
+          // 「评估在途」标记先于第一个 await（startSource 是库读）——删除面据此标记
+          this.startingSessions.add(sessionId);
+          let decision: HookDecision;
+          try {
+            const source = await this.startSource(sessionId, afterCompact);
+            decision = await this.emit({
+              event: "SessionStart",
+              sessionId,
+              permissionMode: input.permissionMode,
+              signal: input.signal,
+              fields: { source },
+            });
+          } finally {
+            this.startingSessions.delete(sessionId);
+          }
+          // 评估被「停止」收割、或评估期间会话被删 = 视同未触发：不记已 start、
+          // 不写常驻上下文；前者把压缩补发标记复原，下一回合重新评估（R60）
+          const deleted = this.deletedWhileStarting.delete(sessionId);
+          if (input.signal?.aborted || deleted) {
+            if (afterCompact && !deleted) {
               this.compactPending.add(sessionId);
             }
             return this.sessionContext.get(sessionId);
@@ -564,17 +577,21 @@ export class HookService {
 
   // ---------- 会话生命周期收尾 ----------
 
-  /** 会话被删除：对已 start 的会话发 SessionEnd(session_deleted) 并清会话态 */
+  /** 会话被删除：对已 start 的会话发 SessionEnd(session_deleted)；全部被删会话
+   *  的会话态一并清；SessionStart 评估在途的按「评估期间被删」标记，评估结束时
+   *  视同未触发（不复活已删会话） */
   async sessionDeleted(sessionIds: readonly number[]): Promise<void> {
     for (const sessionId of sessionIds) {
-      if (!this.startedSessions.delete(sessionId)) {
-        continue;
+      if (this.startingSessions.has(sessionId)) {
+        this.deletedWhileStarting.add(sessionId);
       }
-      await this.emit({
-        event: "SessionEnd",
-        sessionId,
-        fields: { reason: "session_deleted" },
-      });
+      if (this.startedSessions.delete(sessionId)) {
+        await this.emit({
+          event: "SessionEnd",
+          sessionId,
+          fields: { reason: "session_deleted" },
+        });
+      }
       this.forgetSession(sessionId);
     }
   }
@@ -847,25 +864,25 @@ export class HookService {
   }
 
   private async emitApproved(input: EmitInput): Promise<HookDecision> {
-    const cwd =
-      input.cwd ??
-      (input.sessionId === null
-        ? null
-        : await this.deps.cwdOfSession(input.sessionId)) ??
-      (input.sessionId === null
-        ? undefined
-        : this.sessionCwd.get(input.sessionId)) ??
-      this.deps.dataHome();
-    // 记住解析成功的运行目录（R62）：会话删除后回查落空时 SessionEnd 仍按
-    // 原工作目录结算（工作空间级 hook 才能触发）
-    if (input.sessionId !== null) {
-      this.sessionCwd.set(input.sessionId, cwd);
+    const sessionId = input.sessionId;
+    // 运行目录：工具面端口显式给定的优先；否则按会话回查库内绑定目录。SessionEnd
+    // 是唯一在会话行（或其绑定）已删之后发出的事件，回查落空时才用记住的原目录
+    // （R62′）——记忆不对其余事件生效：解绑目录后回合级 hook 必须同工具面 /
+    // 设置页一起回落数据根。只记库内真正返回过的目录，不由记忆读出的值回写
+    let cwd = input.cwd ?? null;
+    if (cwd === null && sessionId !== null) {
+      cwd = await this.deps.cwdOfSession(sessionId);
+      if (cwd !== null) {
+        this.sessionCwd.set(sessionId, cwd);
+      } else if (input.event === "SessionEnd") {
+        cwd = this.sessionCwd.get(sessionId) ?? null;
+      }
     }
+    cwd ??= this.deps.dataHome();
     const defs = await this.activeDefs(input.event, cwd, input.toolName);
     if (defs.length === 0) {
       return EMPTY_HOOK_DECISION;
     }
-    const sessionId = input.sessionId;
     const decision = await runHooks({
       defs,
       payload: buildHookPayload(

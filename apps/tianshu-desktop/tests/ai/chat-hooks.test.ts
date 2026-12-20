@@ -103,11 +103,14 @@ const orchestrator = vi.hoisted(() => ({
   errorTurns: 0,
   /** 调 deps.evaluateStop 之前的钩子（槽位守卫用例往 aborts 塞并发流） */
   beforeEvaluate: null as null | (() => void),
+  /** evaluateStop 之后、编排器返回之前的钩子（真身此窗口 = emit(finish) →
+   *  await transcript.turnEnd 的 I/O 让出点——R59′ 评估后窗口） */
+  afterEvaluate: null as null | (() => void),
 }));
 vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
   // R59 形态替身：收尾序列 = 脚本步 → onStreamEnd →（未中止且非错误轮）
-  // evaluateStop（在 finish 之前——替身不推 chunk，时序真身在
-  // chat-stream-transcript.test.ts 钉）
+  // evaluateStop（在 finish 之前）→ 让出一拍（真身的 turnEnd I/O 窗口）→
+  // afterEvaluate 钩子 → 返回
   streamAndPersist: async (
     deps: {
       onStreamEnd: (id: number) => void;
@@ -144,6 +147,9 @@ vi.mock("../../electron/domains/ai/chat/chat-stream-orchestrator", () => ({
     if (deps.evaluateStop && !errorTurn && !abort.signal.aborted) {
       orchestrator.beforeEvaluate?.();
       await deps.evaluateStop();
+      // R59′ 真身形态：评估后、编排器返回之前还有 turnEnd 的 I/O 让出点
+      await new Promise((resolve) => setImmediate(resolve));
+      orchestrator.afterEvaluate?.();
     }
   },
 }));
@@ -159,6 +165,7 @@ beforeEach(() => {
   orchestrator.script.length = 0;
   orchestrator.errorTurns = 0;
   orchestrator.beforeEvaluate = null;
+  orchestrator.afterEvaluate = null;
   fakeHooks.residentContext.mockReturnValue(undefined);
 });
 
@@ -491,7 +498,34 @@ describe("Stop（评估由编排器在 finish 之前回调——R59）", () => {
     expect(internals.aborts.get(1)).toBe(foreign);
   });
 
-  it("abortTurnByHook 先中止后通知（H.2）：continue:false 的中止不被观测面吞掉", async () => {
+  it("续跑意图已登记后、评估后窗口内被停止（R59′）：不续跑、注册释放", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    const promise = send(service);
+    const controller = internals.aborts.get(1);
+    orchestrator.afterEvaluate = () => controller?.abort();
+    await promise;
+    expect(calls()).toHaveLength(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("续跑轮起跑前（lastAssistantId 等待期）被停止（R59′）：不起第二轮、注册释放", async () => {
+    const { service, internals } = makeService();
+    fakeHooks.stop.mockResolvedValueOnce({ continuation: "继续" });
+    const promise = send(service);
+    const controller = internals.aborts.get(1);
+    fakeHooks.lastAssistantId
+      .mockResolvedValueOnce(null)
+      .mockImplementationOnce(async () => {
+        controller?.abort();
+        return null;
+      });
+    await promise;
+    expect(calls()).toHaveLength(1);
+    expect(internals.aborts.has(1)).toBe(false);
+  });
+
+  it("注入的 abortTurn 闭包先中止后通知（H.2）：continue:false 的中止不被观测面吞掉", async () => {
     const { internals } = makeService();
     await internals.resolveAgentOptions({ workspaceId: 3 }, 1, 9);
     // 真实包装层闭包在 toolHooksFor 的入参里（端口替身本身不带包装）

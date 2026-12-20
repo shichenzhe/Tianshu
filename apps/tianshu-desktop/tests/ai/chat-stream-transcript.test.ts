@@ -51,11 +51,24 @@ vi.mock(
   "../../electron/domains/ai/orchestration/langchain-model-factory",
   () => ({ createChatModel: () => ({}) }),
 );
+// checkpoint-store 透传 + deleteChatThread 换 spy（行为不变）：R59 修复轮 E
+// 需要断言「Stop 评估晚于 thread 清理」的先后（invocationCallOrder）
+vi.mock(
+  "../../electron/domains/ai/orchestration/checkpoint-store",
+  async (importOriginal) => {
+    const actual =
+      await importOriginal<
+        typeof import("../../electron/domains/ai/orchestration/checkpoint-store")
+      >();
+    return { ...actual, deleteChatThread: vi.fn(actual.deleteChatThread) };
+  },
+);
 
 import {
   streamAndPersist,
   type StreamDeps,
 } from "../../electron/domains/ai/chat/chat-stream-orchestrator";
+import { deleteChatThread } from "../../electron/domains/ai/orchestration/checkpoint-store";
 
 const ctx = {
   systemWithSummary: "sys",
@@ -394,5 +407,28 @@ describe("streamAndPersist Stop 评估时序（HK 修复轮 R59）", () => {
       12,
       expect.objectContaining({ status: "completed" }),
     );
+  });
+});
+
+describe("streamAndPersist 收尾段「停止」的回合状态（HK 修复轮 E / M-1）", () => {
+  it("正常完成的回合在 Stop 评估期间被停止：turnEnd 仍记 completed、finish 照发、不续跑；评估晚于 thread 清理", async () => {
+    const transcript = hooks();
+    const abort = new AbortController();
+    const evaluateStop = vi.fn(async () => {
+      // 「停止」落在 Stop 评估期间：回合输出已完整、finish 将照发
+      abort.abort();
+    });
+    const deps = { ...makeDeps(undefined, transcript), evaluateStop };
+    await streamAndPersist(deps, 12, 1, abort);
+    expect(evaluateStop).toHaveBeenCalledTimes(1);
+    expect(deps.emit).toHaveBeenCalledWith(12, { type: "finish" });
+    expect(transcript.turnEnd).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({ status: "completed" }),
+    );
+    // 评估在 thread 终态清理之后（评估期被停止不留恢复标记的前提）
+    expect(
+      vi.mocked(deleteChatThread).mock.invocationCallOrder[0],
+    ).toBeLessThan(evaluateStop.mock.invocationCallOrder[0]);
   });
 });

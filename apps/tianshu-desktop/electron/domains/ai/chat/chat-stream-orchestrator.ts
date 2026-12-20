@@ -125,8 +125,9 @@ export interface StreamDeps {
    *  未装配记录面）不记 */
   transcript?: TranscriptTurnHooks;
   /** Stop 评估钩子（HK 批，裁定 R59）：正常完成且未被中止的回合在推 finish
-   *  之前回调——评估期间界面仍是流式态，「停止」可中断评估；缺席（测试替身 /
-   *  压缩轮 / 无 hook 场景）不调。钩子自兜不抛，编排器再兜一层 */
+   *  之前回调——评估期间界面仍是流式态，「停止」可中断评估。缺席（测试替身 /
+   *  压缩轮）不调；生产里非压缩轮一律注入，零 hook 配置时由门面短路。
+   *  钩子自兜不抛，编排器再兜一层 */
   evaluateStop?: () => Promise<void>;
 }
 
@@ -182,6 +183,9 @@ export async function streamAndPersist(
   // ——超时即 deny，流照常收敛，均在 try 内走完）；异常逃逸（意外中断，
   // 含 assistant 落库失败等不落终态形态）保持 false → thread 保留供恢复
   let turnConcluded = false;
+  /** 终态落定时中止信号是否已触发——收尾段（thread 清理 / Stop 评估）期间才
+   *  落下的「停止」不改写回合状态：回合输出已完整，记 completed（修复轮 E） */
+  let abortedAtConclusion = false;
   /** 终态 chunk（A2 批 Task 4 时序裁定）：try 内算定，finally 清 thread
    *  后再推——finish/error 后渲染层 status 重拉刷新恢复标记，不得见到
    *  「终态已判、thread 未删」的残留窗口；异常逃逸路径无终态 chunk */
@@ -457,6 +461,7 @@ export async function streamAndPersist(
     // 算定全部走完——finally 据此清本轮 thread 后推终态（异常路径保持
     // false 保留 thread，无终态 chunk）
     turnConcluded = true;
+    abortedAtConclusion = abort.signal.aborted;
   } catch (error) {
     // TR：try 体内异常逃逸的错误文案留痕素材——记下后原样重抛（同一
     // 实例，不改写不吞），finally 的 turnEnd 以 interrupted 状态并入
@@ -503,7 +508,7 @@ export async function streamAndPersist(
         turnKey,
         status: turnEndStatusOf({
           concluded: turnConcluded,
-          aborted: abort.signal.aborted,
+          aborted: abortedAtConclusion,
           errorTerminal: terminalChunk?.type === "error",
         }),
         durationMs: Date.now() - startedAt,

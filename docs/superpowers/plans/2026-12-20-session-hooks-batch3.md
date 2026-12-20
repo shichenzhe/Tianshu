@@ -5394,7 +5394,10 @@ cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/t
 
 **Files:**
 - Modify: `apps/tianshu-desktop/electron/commons/ipc-channels.ts:597-602`（`IPC_INVOKE_ALLOWLIST` 增四通道）
-- Modify: `apps/tianshu-desktop/electron/domains/console/ipc.ts:8-15`（头注释事件桥清单）、`:134-165`（转发白名单）、`:919-921` 之后（四直通注册）
+- Modify: `apps/tianshu-desktop/electron/domains/console/ipc.ts:8-15`（头注释事件桥清单）、`:134-165`（`hooks.notice` 定向分支）、`:919-921` 之后（四直通注册）
+- Create: `apps/tianshu-desktop/electron/commons/main-window.ts`（主窗定向发送单源——裁定 R111）
+- Modify: `apps/tianshu-desktop/electron/domains/ai/hooks/hook-service.ts`（本地 `sendToMainWindow` 改为自 commons import + re-export——裁定 R111）
+- Modify: `apps/tianshu-desktop/src-react/main.tsx:41-44`（注释：远程帧同款只发主窗）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/host-routing/host.store.ts:10-53`（`HostCaps.hooks`）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/hooks/api/hooks.api.ts`（四方法路由化）
 - Modify: `apps/tianshu-desktop/src-react/domains/ai/hooks/components/HooksGroup.tsx`（远程态）
@@ -5416,6 +5419,7 @@ cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/t
 **Interfaces:**
 - Consumes: 协议 `ENDPOINTS.hooks` 四键与 capability `"hooks"`（Task 6）、`HooksNoticePayload`（Task 3）、`routeInvoke` / `activeHost` / `useHostStore`（`host-routing`）、`requestRemote` / `RemoteRequestError`（`server/api/server.api`）、`remoteHandler` / `remoteGetHandler`（`console/ipc.ts`）、`mapIpcError` / `isStreamErrorToastSuppressed`（`chat/lib/error-message`）。
 - Produces:
+  - `electron/commons/main-window.ts` 的 `sendToMainWindow(channel, payload)`：主窗定向发送单源（`hook-service.ts` re-export 保既有导入方；本地 `hooks:pending` / `hooks:systemMessage` 与远程 `hooks.notice` 帧共用——批 2 R65 / 批 3 R111）。
   - IPC 四通道：`server:hooksList`（GET，query `{ workspaceId? }`）、`server:hooksApprove`（POST `{ fingerprint, workspaceId? }`）、`server:hooksReject`（POST 同形）、`server:hooksRecentRuns`（GET `{}`）——末位参 `connId`。
   - `HostCaps.hooks: boolean`（本地恒 `true`；远程 = 上报 capability `hooks`）。
   - `hooks.api.ts` 新导出 `HOOKS_FORBIDDEN_CODE = "4030"`、`isHooksForbidden(e: unknown): boolean`、`HookDecisionView`；`HooksApi.list/approve/reject/recentRuns` 签名不变（UI 调用点零改动），`openConfig` 仍仅本地。
@@ -5429,19 +5433,28 @@ cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/t
 ```ts
 // @vitest-environment node
 /**
- * 主进程事件桥 hooks.notice 转发（HK 批 3 Task 7，裁定 R81）：无头端 hook 门面
- * 的提示（待审阅计数 / hook 的 systemMessage）经 server:event:<connId> 合并
- * 通道到达渲染层——本地 hooks:pending / hooks:systemMessage 两个 IPC 事件的
- * 远程对应。注册表替身沿 uitest-notify.test stubRegistry 先例：只观测事件
- * 出口，不起真连接。
+ * 主进程事件桥 hooks.notice 转发（HK 批 3 Task 7，裁定 R81；修复轮 1——批 2
+ * R65 的远程同构）：无头端 hook 门面的提示（待审阅计数 / hook 的
+ * systemMessage）经 server:event:<connId> 合并通道到达渲染层——本地
+ * hooks:pending / hooks:systemMessage 两个 IPC 事件的远程对应；与本地同款
+ * 只发主窗（设置 Hook 页与「去审阅」只挂主窗；文件窗收到会重复弹 toast
+ * 且按钮无处可去）。注册表替身沿 uitest-notify.test stubRegistry 先例：只
+ * 观测事件出口，不起真连接。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const webContentsSend = vi.hoisted(() => vi.fn());
+/** 两扇窗口：首项为主窗（主窗先建不变式），其余为文件窗 */
+const windows = vi.hoisted(() => {
+  const makeWindow = () => ({
+    isDestroyed: vi.fn(() => false),
+    webContents: { send: vi.fn() },
+  });
+  return { main: makeWindow(), file: makeWindow() };
+});
 
 vi.mock("electron", () => ({
   BrowserWindow: {
-    getAllWindows: vi.fn(() => [{ webContents: { send: webContentsSend } }]),
+    getAllWindows: vi.fn(() => [windows.main, windows.file]),
   },
   ipcMain: { handle: vi.fn() },
   app: { isPackaged: false },
@@ -5484,21 +5497,30 @@ function sinkOf(setEventSink: ReturnType<typeof vi.fn>) {
 }
 
 beforeEach(() => {
-  webContentsSend.mockReset();
+  windows.main.webContents.send.mockReset();
+  windows.file.webContents.send.mockReset();
+  windows.main.isDestroyed.mockReturnValue(false);
 });
 
 describe("registerServerIpc 事件桥：hooks.notice", () => {
-  it("pending 帧广播到 server:event:<connId>（载荷原样），不触发请求", () => {
+  it("pending 帧只发主窗的 server:event:<connId>（载荷原样），不触发请求", () => {
     const { registry, setEventSink, request } = stubRegistry();
     registerServerIpc(registry);
-    const event = { type: "hooks.notice", payload: { kind: "pending", count: 2 } };
+    const event = {
+      type: "hooks.notice",
+      payload: { kind: "pending", count: 2 },
+    };
     sinkOf(setEventSink)("conn-9", event);
-    expect(webContentsSend).toHaveBeenCalledWith("server:event:conn-9", event);
+    expect(windows.main.webContents.send).toHaveBeenCalledWith(
+      "server:event:conn-9",
+      event,
+    );
+    expect(windows.file.webContents.send).not.toHaveBeenCalled();
     // 提示面纯渲染层消费——主进程无消费链
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("systemMessage 帧同样转发（带 sessionId 时原样）", () => {
+  it("systemMessage 帧同样只发主窗（带 sessionId 时原样）", () => {
     const { registry, setEventSink } = stubRegistry();
     registerServerIpc(registry);
     const event = {
@@ -5506,7 +5528,40 @@ describe("registerServerIpc 事件桥：hooks.notice", () => {
       payload: { kind: "systemMessage", message: "续跑已达上限", sessionId: 7 },
     };
     sinkOf(setEventSink)("conn-9", event);
-    expect(webContentsSend).toHaveBeenCalledWith("server:event:conn-9", event);
+    expect(windows.main.webContents.send).toHaveBeenCalledWith(
+      "server:event:conn-9",
+      event,
+    );
+    expect(windows.file.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("主窗已销毁：降级不抛，也不回退发给文件窗", () => {
+    windows.main.isDestroyed.mockReturnValue(true);
+    const { registry, setEventSink } = stubRegistry();
+    registerServerIpc(registry);
+    expect(() =>
+      sinkOf(setEventSink)("conn-9", {
+        type: "hooks.notice",
+        payload: { kind: "pending", count: 1 },
+      }),
+    ).not.toThrow();
+    expect(windows.main.webContents.send).not.toHaveBeenCalled();
+    expect(windows.file.webContents.send).not.toHaveBeenCalled();
+  });
+
+  it("其余白名单事件仍是全窗口广播（session.updated 两窗都收到）", () => {
+    const { registry, setEventSink } = stubRegistry();
+    registerServerIpc(registry);
+    const event = { type: "session.updated", payload: { id: 1 } };
+    sinkOf(setEventSink)("conn-9", event);
+    expect(windows.main.webContents.send).toHaveBeenCalledWith(
+      "server:event:conn-9",
+      event,
+    );
+    expect(windows.file.webContents.send).toHaveBeenCalledWith(
+      "server:event:conn-9",
+      event,
+    );
   });
 });
 ```
@@ -5721,7 +5776,7 @@ vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({
 }));
 ```
 
-`beforeEach` 里 `hostKind.value = "local";` 改为 `hostState.kind = "local"; hostState.hooksCap = true;`。原用例「远程主机态只显示本地可用提示，不发请求」整条替换为四条：
+`beforeEach` 里 `vi.clearAllMocks();` 之后加 `hooksApi.list.mockReset();`（清掉上一例排队的一次性拒绝——`mockRejectedValueOnce` 不随 `clearAllMocks` 出队，会泄漏进下一例的前几次调用），`hostKind.value = "local";` 改为 `hostState.kind = "local"; hostState.hooksCap = true;`。原用例「远程主机态只显示本地可用提示，不发请求」整条替换为四条：
 
 ```tsx
   it("远程主机缺 hooks 能力（旧端）：提示不支持，不发请求", () => {
@@ -5751,14 +5806,21 @@ vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({
 
   it("远程主机成员账号（403）：整页提示仅 owner 可审阅，不弹错误 toast", async () => {
     hostState.kind = "remote";
-    hooksApi.list.mockRejectedValueOnce(
+    // 真服务端每次都 403——首载与选中工作空间后的重载都落在 owner-only 提示
+    // 上；用 once 队列时第二次加载会成功、组件翻回列表页，钉不住终态
+    hooksApi.list.mockRejectedValue(
       Object.assign(new Error("Forbidden resource"), { code: "4030" }),
     );
     render(<HooksGroup />);
     expect(
       await screen.findByText("settings:hooks.remoteOwnerOnly"),
     ).toBeTruthy();
+    // 终态：工作空间清单回来后的第二次加载仍是 403（提示在、列表不在）
+    await waitFor(() => expect(hooksApi.list).toHaveBeenCalledTimes(2));
+    expect(screen.getByText("settings:hooks.remoteOwnerOnly")).toBeTruthy();
+    expect(screen.queryByText("settings:hooks.status.pending")).toBeNull();
     expect(toastMock.error).not.toHaveBeenCalled();
+  });
   });
 
   it("远程主机其它失败：错误 toast（mapIpcError 文案）", async () => {
@@ -5985,7 +6047,7 @@ describe("useChatSend 远程拦截桥（HK 批 3，裁定 R80）", () => {
 - [ ] **Step 3: 跑测试确认失败**
 
 Run: `cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest run tests/ai/console/hooks-notice-bridge.test.ts tests/ai/chat-send-remote-block.test.tsx tests/app-settings/hooks-group.test.tsx tests/ai/hooks-events.test.ts > /tmp/tr-batch3/logs/t7-red.log 2>&1; echo "exit=$?"`
-Expected: `exit=1`——`hooks-notice-bridge` 两条红（`hooks.notice` 未进转发白名单，零广播）；`chat-send-remote-block` 远程拦截用例红（仍被抑制、零 toast）；`hooks-group` 远程四条红（前三条仍渲染 `localOnly` 提示；第四条因不发请求、错误 toast 不出现）；`hooks-events` 远程帧用例红（未订阅合并通道）。
+Expected: `exit=1`——`hooks-notice-bridge` 两条红（定向分支未落地，主窗零发送；「主窗已销毁」「其余白名单仍广播」两条在实现前即绿）；`chat-send-remote-block` 远程拦截用例红（仍被抑制、零 toast）；`hooks-group` 远程四条红（前三条仍渲染 `localOnly` 提示；第四条因不发请求、错误 toast 不出现）；`hooks-events` 远程帧用例红（未订阅合并通道）。
 
 - [ ] **Step 4: 主进程——通道白名单、转发白名单与四直通**
 
@@ -6002,19 +6064,50 @@ Expected: `exit=1`——`hooks-notice-bridge` 两条红（`hooks.notice` 未进�
   "server:hooksRecentRuns",
 ```
 
-`apps/tianshu-desktop/electron/domains/console/ipc.ts`：
-
-头注释事件桥清单那三行（`- session.updated / session.error / server.connected / graph.run.updated /` … `graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员）`）在 `graph.run.updated /` 之后插入 `hooks.notice /`，并在该条末尾补一句 `；hooks.notice 为无头端 hook 门面提示（HK 批 3 R81——本地 hooks:pending / hooks:systemMessage 的远程对应）`。
-
-转发白名单（`event.type === "project.changed"` 之后）追加：
+`apps/tianshu-desktop/electron/commons/main-window.ts`（新建——主窗定向发送单源，裁定 R111：远程 `hooks.notice` 只发主窗）：
 
 ```ts
-      // HK 批 3（裁定 R81）：无头端 hook 门面提示（待审阅计数 / hook 的
-      // systemMessage）——渲染层 Hook 事件监听按激活主机消费
-      event.type === "hooks.notice"
+import { BrowserWindow } from "electron";
+
+/** 主窗定向发送（HK 批 2 裁定 R65；HK 批 3 修复轮 1 抽到 commons——hook 门面
+ *  与控制端事件桥共用）：设置 Hook 页与「去审阅」只挂主窗的事件不走全窗口
+ *  广播——main.tsx 是所有窗口的共用入口，文件窗注册的监听收到会重复弹
+ *  toast 且按钮无处可去。主窗 = getAllWindows 首个（主窗先建不变式，与
+ *  被控面 ui:* 的 findMainWindow 同款取法）；主窗缺失 / 已销毁为降级态，
+ *  不抛（待审阅状态仍可在 Hook 页看到） */
+export function sendToMainWindow(channel: string, payload: unknown): void {
+  const win = BrowserWindow.getAllWindows()[0];
+  if (win && !win.isDestroyed()) {
+    win.webContents.send(channel, payload);
+  }
+}
 ```
 
-（原末行 `event.type === "project.changed"` 之后补 `||`。）
+`apps/tianshu-desktop/electron/domains/ai/hooks/hook-service.ts`——删掉本地的 `sendToMainWindow`（其上方 `/** 主窗定向发送：…导出仅为可测 */` 注释一并删），electron import 去掉不再使用的 `BrowserWindow`；import 段加 `import { sendToMainWindow } from "../../../commons/main-window";`，import 段之后加 `export { sendToMainWindow };`（`export { … } from` 不把名字带进本模块作用域，而 `broadcast: sendToMainWindow` 还要用它）；`tests/ai/hooks/hook-service.test.ts` 里那两条 `sendToMainWindow` 用例经 re-export 继续覆盖，不改。
+
+`apps/tianshu-desktop/electron/domains/console/ipc.ts`：
+
+import 段加 `import { sendToMainWindow } from "../../commons/main-window";`。
+
+头注释事件桥清单那条（`- session.updated / session.error / server.connected / graph.run.updated /` … `graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员）`）之后另起一条：
+
+```
+// - hooks.notice → 同一合并通道但只发主窗（HK 批 3 R81；批 2 R65 的远程
+//   同构——无头端 hook 门面提示是本地 hooks:pending / hooks:systemMessage 的
+//   远程对应，设置 Hook 页与「去审阅」只挂主窗，文件窗收到即重复弹）
+```
+
+`if (event.type === "server.connected") { invalidateSelfMemberId(connId); }` 之后、全窗口广播白名单 `if (` 之前追加（**不**把 `hooks.notice` 并进白名单——`main.tsx` 是所有窗口的共用入口、Toaster 挂应用根，全窗口广播会让每个文件窗重复弹 toast，「去审阅」在文件窗无处可去）：
+
+```ts
+    // HK 批 3（裁定 R81；批 2 R65 的远程同构）：无头端 hook 门面提示（待审阅
+    // 计数 / hook 的 systemMessage）只发主窗——设置 Hook 页与「去审阅」只在
+    // 主窗，并入下面的全窗口广播会让文件窗重复弹 toast、按钮无处可去
+    if (event.type === "hooks.notice") {
+      sendToMainWindow(`server:event:${connId}`, event);
+      return;
+    }
+```
 
 `server:uitestRunFlakeSummary` 注册段之后追加：
 

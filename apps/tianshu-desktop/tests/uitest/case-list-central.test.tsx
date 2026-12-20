@@ -24,7 +24,9 @@
  * - 「在团队区打开」→ navigate('/module/ai/uitest/team?focus=<centralId>')
  *   （TeamView 接 ?focus=，Task 10；中心 id 经 encodeURIComponent）
  * - 行级操作的在途防重（DR 批1 终审修复）：启停 / 删除 / 发布 / 同步在途时
- *   「⋯」触发器禁用并转圈，连点只发一次
+ *   「⋯」触发器看着禁用（aria-disabled，不用原生 disabled）并转圈、开不了
+ *   菜单，连点只发一次；在途期间焦点回到触发器、行操作格容器保持露出
+ *   （DR 批1 P3-87：类名契约，jsdom 不应用 CSS，视觉效果待目视）
  * 表格里每行都有复选框（role=checkbox），携带对话框的勾选框按
  * data-testid="publish-carry-checkbox" 认。菜单开着时页面其余部分被
  * aria-hidden，菜单外元素的 role 查询要放在开菜单之前。
@@ -35,6 +37,7 @@
 import {
   act,
   cleanup,
+  createEvent,
   fireEvent,
   render,
   screen,
@@ -676,18 +679,43 @@ function spinnerIn(rowId: number): Element | null {
   return screen.getByTestId(`case-row-${rowId}`).querySelector(".animate-spin");
 }
 
+/** 行操作格容器：触发器往上第一个带 opacity-0 的 div（默认隐藏的操作格） */
+function rowActionsBox(rowId: number): HTMLElement {
+  return rowMenuTrigger(rowId).closest("div.opacity-0") as HTMLElement;
+}
+
+/** 等到触发器进入在途态：aria-busy + aria-disabled + 旁转圈。不是原生
+ *  disabled——Radix 关菜单时把焦点还给触发器，原生禁用的按钮聚不上焦（P3-87） */
+async function expectBusy(rowId: number): Promise<void> {
+  await waitFor(() =>
+    expect(rowMenuTrigger(rowId).getAttribute("aria-busy")).toBe("true"),
+  );
+  expect(rowMenuTrigger(rowId).getAttribute("aria-disabled")).toBe("true");
+  expect(rowMenuTrigger(rowId).disabled).toBe(false);
+  expect(spinnerIn(rowId)).not.toBeNull();
+}
+
+/** 等到在途结束（成功或失败）：aria-busy / aria-disabled 复位、转圈消失，
+ *  触发器始终没有原生 disabled */
+async function expectIdle(rowId: number): Promise<void> {
+  await waitFor(() =>
+    expect(rowMenuTrigger(rowId).getAttribute("aria-busy")).toBe("false"),
+  );
+  expect(rowMenuTrigger(rowId).getAttribute("aria-disabled")).toBe("false");
+  expect(rowMenuTrigger(rowId).disabled).toBe(false);
+  expect(spinnerIn(rowId)).toBeNull();
+}
+
 /** DR 批1 终审修复（必修项 b）：useConfirm 一确认就关框、菜单项选中时菜单
  *  也已关——启停 / 删除 / 发布 / 同步四件事在途窗口里没有留驻的闸。现在
- *  「⋯」触发器在途时禁用（旁转圈），入口函数里 ref 守卫直接返回 */
+ *  「⋯」触发器在途时显示禁用态（旁转圈、开不了菜单），入口函数里 ref 守卫
+ *  直接返回。
+ *  P3-87（合并前补修）：禁用态用 aria-disabled 而不是原生 disabled——原生
+ *  禁用会让 Radix 关菜单时还焦点落空，键盘用户做完一次操作焦点掉到页面底部；
+ *  触发器带 aria-busy，行操作格容器靠 has-[[aria-busy=true]]:opacity-100 在
+ *  途期间保持露出（此前转圈与禁用态渲染在 opacity-0 的容器里看不见） */
 describe("CaseListView 行级操作的在途防重", () => {
-  /** 等到触发器进入在途态（禁用 + aria-busy + 旁转圈） */
-  async function expectBusy(rowId: number): Promise<void> {
-    await waitFor(() => expect(rowMenuTrigger(rowId).disabled).toBe(true));
-    expect(rowMenuTrigger(rowId).getAttribute("aria-busy")).toBe("true");
-    expect(spinnerIn(rowId)).not.toBeNull();
-  }
-
-  it("停用在途：触发器禁用并转圈，重开不了菜单——连点只发一个 caseUpdate；返回后恢复", async () => {
+  it("停用在途：触发器显示禁用态并转圈，重开不了菜单——连点只发一个 caseUpdate；返回后恢复", async () => {
     const pending = deferred<UitestCaseRow>();
     vi.mocked(UitestApi.caseUpdate).mockReturnValue(pending.promise);
     renderList();
@@ -703,13 +731,89 @@ describe("CaseListView 行级操作的在途防重", () => {
     await act(async () => {
       pending.resolve(caseRow({ id: 1, name: "登录冒烟", enabled: false }));
     });
-    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
-    expect(
-      screen.getByTestId("case-row-1").querySelector(".animate-spin"),
-    ).toBeNull();
+    await expectIdle(1);
+    // 成功返回后菜单能重新打开
+    openRowMenu(1);
+    expect(await screen.findByRole("menu")).toBeTruthy();
   });
 
-  it("删除在途：确认后、caseDelete 返回前触发器禁用，不会再弹第二个确认框、不发第二个 caseDelete", async () => {
+  it("停用在途：选中菜单项后焦点回到「⋯」触发器（不是 body）；行操作格容器带 has-[[aria-busy=true]]:opacity-100，里面有转圈", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseUpdate).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    await expectBusy(1);
+    // 菜单已关：Radix 把焦点还给触发器——它不再是原生 disabled，focus() 生效
+    await waitFor(() => expect(document.activeElement).toBe(rowMenuTrigger(1)));
+    // 露出路径（类名契约）：菜单已关、指针多半不在本行，靠触发器上的 aria-busy
+    expect(
+      rowActionsBox(1).classList.contains("has-[[aria-busy=true]]:opacity-100"),
+    ).toBe(true);
+    expect(rowActionsBox(1).querySelector("svg.animate-spin")).not.toBeNull();
+    await act(async () => {
+      pending.resolve(caseRow({ id: 1, name: "登录冒烟", enabled: false }));
+    });
+    await expectIdle(1);
+  });
+
+  it("在途中指针（pointerDown）与键盘（Enter、空格、ArrowDown）都打不开菜单：触发器 data-state 仍是 closed，文档里没有 role=menu", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseUpdate).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
+    await expectBusy(1);
+    const trigger = rowMenuTrigger(1);
+    fireEvent.pointerDown(trigger, { button: 0 });
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute("data-state")).toBe("closed");
+    expect(screen.queryByRole("menu")).toBeNull();
+    for (const key of ["Enter", " ", "ArrowDown", "ArrowUp"]) {
+      fireEvent.keyDown(trigger, { key });
+      expect(trigger.getAttribute("data-state")).toBe("closed");
+      expect(screen.queryByRole("menu")).toBeNull();
+    }
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pending.resolve(caseRow({ id: 1, name: "登录冒烟", enabled: false }));
+    });
+    await expectIdle(1);
+  });
+
+  it("在途中按 Tab 不被拦（守卫只拦会开菜单的键）：事件没有 defaultPrevented", async () => {
+    const pending = deferred<UitestCaseRow>();
+    vi.mocked(UitestApi.caseUpdate).mockReturnValue(pending.promise);
+    renderList();
+    await screen.findByText("登录冒烟");
+    openRowMenu(1);
+    fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
+    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    await expectBusy(1);
+    const trigger = rowMenuTrigger(1);
+    const tab = createEvent.keyDown(trigger, { key: "Tab" });
+    fireEvent(trigger, tab);
+    expect(tab.defaultPrevented).toBe(false);
+    // 对照：会开菜单的键被拦了
+    const enter = createEvent.keyDown(trigger, { key: "Enter" });
+    fireEvent(trigger, enter);
+    expect(enter.defaultPrevented).toBe(true);
+    const arrow = createEvent.keyDown(trigger, { key: "ArrowDown" });
+    fireEvent(trigger, arrow);
+    expect(arrow.defaultPrevented).toBe(true);
+    expect(screen.queryByRole("menu")).toBeNull();
+    await act(async () => {
+      pending.resolve(caseRow({ id: 1, name: "登录冒烟", enabled: false }));
+    });
+    await expectIdle(1);
+  });
+
+  it("删除在途：确认后、caseDelete 返回前触发器显示禁用态、行操作格保持露出，不会再弹第二个确认框、不发第二个 caseDelete", async () => {
     const pending = deferred<number>();
     vi.mocked(UitestApi.caseDelete).mockReturnValue(pending.promise);
     renderList();
@@ -724,6 +828,13 @@ describe("CaseListView 行级操作的在途防重", () => {
     await waitFor(() => expect(UitestApi.caseDelete).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     await expectBusy(1);
+    // 露出不靠焦点：确认框一关焦点落到 body（useConfirm 的 AlertDialog 没有
+    // trigger，Radix 关框时不还焦点——实测，这里不钉这个落点），容器照样靠
+    // aria-busy 露出
+    expect(
+      rowActionsBox(1).classList.contains("has-[[aria-busy=true]]:opacity-100"),
+    ).toBe(true);
+    expect(rowActionsBox(1).querySelector("svg.animate-spin")).not.toBeNull();
     openRowMenu(1);
     expect(screen.queryByRole("menu")).toBeNull();
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -734,7 +845,7 @@ describe("CaseListView 行级操作的在途防重", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("用例已删除"),
     );
-    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+    await expectIdle(1);
   });
 
   it("发布在途（经中继的网络往返可达数秒）：窗口内重开菜单再点「发布到团队」不发第二个 casePublishToTeam", async () => {
@@ -759,7 +870,7 @@ describe("CaseListView 行级操作的在途防重", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(COPY.publishOk),
     );
-    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+    await expectIdle(1);
   });
 
   it("从团队同步在途：窗口内重开菜单再点「从团队同步」不发第二个 caseSyncFromTeam", async () => {
@@ -792,7 +903,7 @@ describe("CaseListView 行级操作的在途防重", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith(COPY.toastSynced),
     );
-    await waitFor(() => expect(rowMenuTrigger(1).disabled).toBe(false));
+    await expectIdle(1);
   });
 });
 
@@ -812,11 +923,10 @@ describe("CaseListView 行级操作的失败分支", () => {
     await action();
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(FAILED));
     expect(vi.mocked(toast.success).mock.calls.length).toBe(successes);
-    await waitFor(() => expect(rowMenuTrigger(rowId).disabled).toBe(false));
-    expect(spinnerIn(rowId)).toBeNull();
+    await expectIdle(rowId);
   }
 
-  it("停用失败：toast 带原因；在途态复位，可以再点", async () => {
+  it("停用失败：toast 带原因；在途态复位（aria-busy / aria-disabled 回到 false，没有原生 disabled），菜单能重新打开，可以再点", async () => {
     vi.mocked(UitestApi.caseUpdate).mockRejectedValue(new Error("数据库只读"));
     renderList();
     await screen.findByText("登录冒烟");
@@ -824,6 +934,8 @@ describe("CaseListView 行级操作的失败分支", () => {
       openRowMenu(1);
       fireEvent.click(await screen.findByRole("menuitem", { name: "停用" }));
     });
+    openRowMenu(1);
+    expect(await screen.findByRole("menu")).toBeTruthy();
   });
 
   it("删除失败：确认后通道报错——toast 带原因，不弹「用例已删除」", async () => {

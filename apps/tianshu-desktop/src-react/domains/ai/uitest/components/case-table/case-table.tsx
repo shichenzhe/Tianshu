@@ -427,7 +427,8 @@ function LastResultCell({
 
 /** 行操作格：悬停这一行或键盘聚焦进来才露出的「运行」与「⋯」；菜单开着
  *  时焦点在 Portal 里的菜单项上（不在这一格内），触发器带 data-state=open，
- *  菜单开着期间保持露出（DR 批1 终审修复；jsdom 不应用 CSS，待目视） */
+ *  菜单开着期间保持露出（DR 批1 终审修复）。行级操作在途期间同样保持露出
+ *  ——aria-busy 在触发器上（P3-87）；jsdom 不应用 CSS，真浏览器效果待目视 */
 function RowActionsCell({
   row,
   run,
@@ -442,7 +443,7 @@ function RowActionsCell({
   const buttonClass = "h-7 w-7 hover:bg-primary-subtle hover:text-primary";
   return (
     <TableCell className="w-20" onClick={stopRowClick}>
-      <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100">
+      <div className="flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-state=open]]:opacity-100 has-[[aria-busy=true]]:opacity-100">
         <IconTooltip label={runLabel}>
           <Button
             type="button"
@@ -460,12 +461,18 @@ function RowActionsCell({
             )}
           </Button>
         </IconTooltip>
+        {/* 「⋯」触发器在途时带 aria-disabled（不用原生 disabled，理由见
+            case-row-menu.tsx）：Button 基类只有 disabled: 的禁用外观，这里补
+            aria-: 的同款 */}
         <CaseRowMenu row={row} run={run} {...rowActions}>
           <Button
             type="button"
             variant="ghost"
             size="icon"
-            className={buttonClass}
+            className={cn(
+              buttonClass,
+              "aria-disabled:pointer-events-none aria-disabled:opacity-50",
+            )}
             aria-label={t("uitest:table.rowMenu")}
           >
             <Ellipsis aria-hidden="true" />

@@ -18,7 +18,9 @@
  *   子孙时回到「全部用例」，不然页面的目录范围就悬空了。失败一律
  *   toast.error(mapIpcError(e))——文案是主进程给的。删除有在途守卫
  *   （useConfirm 一确认就关框）：在途期间入口函数直接返回、该行的删除按钮
- *   禁用并转圈，到请求返回为止。
+ *   显示禁用态并转圈（aria-disabled + 事件由 ref 守卫挡，不用原生 disabled；
+ *   按钮带 aria-busy，行内按钮容器在途期间保持露出——P3-87），到请求返回
+ *   为止。
  * - 收起与否是受控的（collapsed / onCollapsedChange）：页面经
  *   useFolderTreeCollapsed 持有再传进来。目录与用例数据也经 props 进来
  *   （查询由页面持有），这里只取 useQueryClient 做失效。
@@ -139,7 +141,7 @@ interface FolderActions {
   submitRename: (folderId: number, name: string) => Promise<void>;
   /** 删除：先确认，确认后调 API、提示、失效两个查询；失败 toast */
   requestDelete: (folder: UitestFolderRow) => Promise<void>;
-  /** 正在删除的目录 id（在途：该行的删除按钮禁用并转圈）；null = 没有 */
+  /** 正在删除的目录 id（在途：该行的删除按钮显示禁用态并转圈）；null = 没有 */
   deletingId: number | null;
   /** 确认框的渲染结果，持有者把它放在 JSX 里 */
   dialog: ReactNode;
@@ -156,7 +158,8 @@ function useFolderActions({
   const queryClient = useQueryClient();
   const { confirm, dialog } = useConfirm();
   // 删除在途：useConfirm 一确认就关框，确认框留驻到请求结束的那道防重保护
-  // 没有了——ref 是判据（入口函数里直接返回），state 只管按钮的禁用态与转圈
+  // 没有了——ref 是判据（入口函数里直接返回），state 只管按钮的禁用态外观
+  // （aria-disabled）与转圈
   const deleteInFlightRef = useRef(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
 
@@ -211,7 +214,8 @@ function useFolderActions({
 
   /** 删除：入口先看守卫（在途中再点不重复弹确认框；确认框关下到请求发出
    *  之间没有用户事件能插进来，守卫放在出确认框之前），确认后调 API、
-   *  提示、失效两个查询；在途期间该行删除按钮禁用；失败 toast */
+   *  提示、失效两个查询；在途期间该行删除按钮显示禁用态——鼠标与键盘的
+   *  点击都会真的走到这里，靠这个 ref 守卫挡；失败 toast */
   async function requestDelete(folder: UitestFolderRow): Promise<void> {
     if (deleteInFlightRef.current) return;
     if (!(await confirmDelete(folder)) || deleteInFlightRef.current) return;
@@ -512,7 +516,7 @@ interface FolderRowProps {
 }
 
 /** 目录行的三个行内按钮：新建子目录 / 重命名 / 删除（aria-label 即按钮名）；
- *  正在删的目录，删除按钮禁用并转圈 */
+ *  正在删的目录，删除按钮显示禁用态（aria-disabled）并转圈 */
 function folderRowActions(
   folder: UitestFolderRow,
   t: TFunction,
@@ -600,17 +604,21 @@ interface RowAction {
   label: string;
   icon: ReactNode;
   run: () => void;
-  /** 在途：按钮禁用 */
+  /** 在途：按钮显示禁用态——渲染成 aria-disabled，不用原生 disabled（原生
+   *  禁用的按钮聚不上焦，确认框关下后键盘用户的焦点会掉到页面底部）；点击
+   *  仍会走到 run，由 requestDelete 入口的 ref 守卫挡 */
   disabled?: boolean;
-  /** 在途：图标换成转圈 */
+  /** 在途：图标换成转圈，按钮带 aria-busy */
   busy?: boolean;
 }
 
 /** 行内三键：常驻 DOM，悬停这一行或键盘聚焦进来才露出。底色与行的
- *  选中 / 悬停底色同一个（都是 primary-subtle），露出时盖得住计数 */
+ *  选中 / 悬停底色同一个（都是 primary-subtle），露出时盖得住计数。删除
+ *  在途期间保持露出（P3-87）：确认框已关、焦点未必落在这一格，靠删除按钮上
+ *  的 aria-busy 兜住；jsdom 不应用 CSS，真浏览器效果待目视 */
 function RowActions({ actions }: { actions: RowAction[] }) {
   return (
-    <div className="pointer-events-none absolute inset-y-0 right-0.5 flex items-center gap-0.5 rounded-md bg-primary-subtle opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
+    <div className="pointer-events-none absolute inset-y-0 right-0.5 flex items-center gap-0.5 rounded-md bg-primary-subtle opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100 has-[[aria-busy=true]]:opacity-100">
       {actions.map((action) => (
         <Button
           key={action.label}
@@ -619,11 +627,13 @@ function RowActions({ actions }: { actions: RowAction[] }) {
           size="icon"
           aria-label={action.label}
           title={action.label}
-          disabled={action.disabled}
+          aria-disabled={action.disabled}
+          aria-busy={action.busy}
           onClick={action.run}
           className={cn(
             "pointer-events-auto h-6 w-6 text-muted-foreground",
             ROW_ACTION_HOVER,
+            "aria-disabled:pointer-events-none aria-disabled:opacity-50",
           )}
         >
           {action.busy ? (

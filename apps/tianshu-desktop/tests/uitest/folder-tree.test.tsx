@@ -12,7 +12,9 @@
  * - 删除：确认框写明用例与子目录的去向，确认后调 folderDelete 并失效
  *   folders 与 cases 两个查询；删的是选中目录（或它的子孙）时回到
  *   「全部用例」；取消不删；失败原样 toast；在途防重（DR 批1 终审修复：
- *   确认后到返回前该行的删除按钮禁用并转圈，连点只发一次）
+ *   确认后到返回前该行的删除按钮显示禁用态并转圈，连点只发一次；P3-87：
+ *   禁用态是 aria-disabled 而不是原生 disabled——点击由 ref 守卫挡，行内按钮
+ *   容器靠 aria-busy 在途期间保持露出）
  * - 收起 / 展开：受控切换；useFolderTreeCollapsed 没存值且窄窗口才缺省
  *   收起，存值优先于窗口宽度，切换后写回 localStorage（"true" / "false"）
  * mock：UitestApi 三个目录方法 + sonner（写法照 case-list-central.test）；
@@ -507,9 +509,9 @@ describe("FolderTree", () => {
   });
 
   // DR 批1 终审修复（必修项 b）：useConfirm 一确认就关框，确认框留驻到请求
-  // 结束的那道防重保护没有了——在途期间该行的删除按钮禁用并转圈，入口函数
-  // 里直接返回
-  it("删除在途：确认后、folderDelete 返回前该行「删除」按钮禁用并转圈，再点不弹第二个确认框、不发第二个 folderDelete；返回后恢复", async () => {
+  // 结束的那道防重保护没有了——在途期间该行的删除按钮显示禁用态并转圈，点击
+  // 由入口函数的 ref 守卫挡。P3-87：禁用态是 aria-disabled 而不是原生 disabled
+  it("删除在途：确认后、folderDelete 返回前该行「删除」按钮显示禁用态（aria-disabled，不是原生 disabled）并转圈，再点不弹第二个确认框、不发第二个 folderDelete；返回后恢复", async () => {
     const pending = deferred<{ movedCases: number; movedFolders: number }>();
     vi.mocked(UitestApi.folderDelete).mockReturnValue(pending.promise);
     const deleteButton = (rowId: number) =>
@@ -522,10 +524,18 @@ describe("FolderTree", () => {
       expect(UitestApi.folderDelete).toHaveBeenCalledTimes(1),
     );
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    // 在途：该行的删除按钮禁用、图标换成转圈；别的行不受影响
-    await waitFor(() => expect(deleteButton(1).disabled).toBe(true));
+    // 在途：该行的删除按钮 aria-busy + aria-disabled（没有原生 disabled——
+    // 点击会真的走到处理函数）、图标换成转圈；别的行不受影响
+    await waitFor(() =>
+      expect(deleteButton(1).getAttribute("aria-busy")).toBe("true"),
+    );
+    expect(deleteButton(1).getAttribute("aria-disabled")).toBe("true");
+    expect(deleteButton(1).disabled).toBe(false);
     expect(deleteButton(1).querySelector(".animate-spin")).not.toBeNull();
+    expect(deleteButton(2).getAttribute("aria-busy")).toBe("false");
+    expect(deleteButton(2).getAttribute("aria-disabled")).toBe("false");
     expect(deleteButton(2).disabled).toBe(false);
+    // 真实点击：走到 requestDelete 的入口，被 deleteInFlightRef 挡住
     fireEvent.click(deleteButton(1));
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(UitestApi.folderDelete).toHaveBeenCalledTimes(1);
@@ -535,8 +545,44 @@ describe("FolderTree", () => {
     await waitFor(() =>
       expect(toast.success).toHaveBeenCalledWith("目录已删除"),
     );
-    await waitFor(() => expect(deleteButton(1).disabled).toBe(false));
+    await waitFor(() =>
+      expect(deleteButton(1).getAttribute("aria-busy")).toBe("false"),
+    );
+    expect(deleteButton(1).getAttribute("aria-disabled")).toBe("false");
+    expect(deleteButton(1).disabled).toBe(false);
     expect(deleteButton(1).querySelector(".animate-spin")).toBeNull();
+  });
+
+  // P3-87：确认框一关焦点就落到 body（useConfirm 的 AlertDialog 没有 trigger，
+  // Radix 关框时不还焦点——jsdom 实测，这里不钉落点），行内按钮容器靠删除
+  // 按钮上的 aria-busy 保持露出；类名契约，jsdom 不应用 CSS，视觉效果待目视
+  it("删除在途：确认后行内按钮容器带 has-[[aria-busy=true]]:opacity-100、里面有转圈——露出不靠焦点", async () => {
+    const pending = deferred<{ movedCases: number; movedFolders: number }>();
+    vi.mocked(UitestApi.folderDelete).mockReturnValue(pending.promise);
+    const deleteButton = (rowId: number) =>
+      within(screen.getByTestId(`folder-row-${rowId}`)).getByRole("button", {
+        name: "删除",
+      }) as HTMLButtonElement;
+    fireEvent.click(deleteButton(1));
+    fireEvent.click(await screen.findByRole("button", { name: "确定" }));
+    await waitFor(() =>
+      expect(UitestApi.folderDelete).toHaveBeenCalledTimes(1),
+    );
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() =>
+      expect(deleteButton(1).getAttribute("aria-busy")).toBe("true"),
+    );
+    const box = deleteButton(1).parentElement as HTMLElement;
+    expect(box.classList.contains("has-[[aria-busy=true]]:opacity-100")).toBe(
+      true,
+    );
+    expect(box.querySelector("svg.animate-spin")).not.toBeNull();
+    await act(async () => {
+      pending.resolve({ movedCases: 1, movedFolders: 1 });
+    });
+    await waitFor(() =>
+      expect(deleteButton(1).getAttribute("aria-busy")).toBe("false"),
+    );
   });
 
   it("确认框里是红色确定按钮，两个数是直接放在该目录下的用例数与直接子目录数", async () => {

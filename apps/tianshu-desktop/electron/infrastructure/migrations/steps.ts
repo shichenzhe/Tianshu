@@ -672,8 +672,12 @@ async function writeFailureCategories(
  * ① 两张新表 + 索引（ensureUitestDesktopUiTables）；
  * ② 八个补列（ensureUitestDesktopUiColumns——testCase 五列 + testRun
  *   三列）；
- * ③ 回填一：最近结果两列——每个用例取运行 id 最大的一条（与
- *   lastRunOfCase 同序；既有 lastRunAt 不动）；
+ * ③ 回填一：最近结果两列——每个用例取运行 id 最大的一条已收口运行
+ *   （`status <> 'running'`，与 recomputeLastRun「只看已收口的运行」同口径；
+ *   DR 批1 终审修复：遗留的 running 运行不占位，否则升级那次启动在清扫
+ *   跑完之前，所在用例的「最近结果」是 running；只有 running 运行的用例
+ *   两列保持 NULL，交给启动清扫后的 recomputeLastRun。与 lastRunOfCase
+ *   同序；既有 lastRunAt 不动）；
  * ④ 回填二：每个现有用例生成第 1 版——source=human，内容取当前状态，
  *   时间取 updatedAt；已有版本行的用例不重复生成；
  * ⑤ 回填三：已有失败/异常运行的失败归类（backfillRunFailureCategory）。
@@ -681,10 +685,12 @@ async function writeFailureCategories(
 export async function ensureUitestDesktopUi(): Promise<void> {
   await ensureUitestDesktopUiTables();
   await ensureUitestDesktopUiColumns();
+  // 'running' 是 SQL 里的固定字面量（状态值集不入参——本步骤只用不带绑定
+  // 参数的裸 SQL，见 ensureUitestDesktopUi 头注）
   await prisma.$executeRawUnsafe(`
     UPDATE testCase SET
-      lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1),
-      lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id ORDER BY r.id DESC LIMIT 1)
+      lastRunId = (SELECT r.id FROM testRun r WHERE r.caseId = testCase.id AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1),
+      lastRunStatus = (SELECT r.status FROM testRun r WHERE r.caseId = testCase.id AND r.status <> 'running' ORDER BY r.id DESC LIMIT 1)
     WHERE lastRunId IS NULL
   `);
   await prisma.$executeRawUnsafe(`

@@ -413,7 +413,8 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
         "testCaseVersion_userId_caseId_index",
       ]),
     );
-    // 回填一：最近结果两列（取运行 id 最大的那条）
+    // 回填一：最近结果两列（取运行 id 最大的那条已收口运行——running 不占位，
+    // 过滤的专测在下一条用例）
     expect(
       db
         .prepare(
@@ -470,6 +471,76 @@ describe.skipIf(!Database)("AR-T2 迁移 runner（真库重放）", () => {
       db.prepare("SELECT COUNT(*) AS n FROM testCaseVersion").get(),
     ).toEqual({ n: 3 });
     expect(currentVersion()).toBe(FINAL);
+  });
+
+  it("v20 回填一只看已收口的运行（DR 批1 终审修复）：最新一条运行在跑的用例回填到它之前最近的一条已收口运行；只有 running 运行的用例两列保持 NULL；重跑幂等", async () => {
+    await openFreshDb("app-v20-running");
+    await runMigrations(19, RUNNABLE);
+    const db = realDb.current;
+    const insertCase = db.prepare(
+      "INSERT INTO testCase (userId, workspaceId, name, stepsJson, updatedAt) VALUES (3, 7, ?, '[]', ?)",
+    );
+    const mixedCase = Number(
+      insertCase.run("先跑完后在跑", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const runningOnlyCase = Number(
+      insertCase.run("只在跑", "2026-12-01 00:00:00").lastInsertRowid,
+    );
+    const insertRun = db.prepare(
+      "INSERT INTO testRun (caseId, triggerType, status, stepsSnapshotJson, finishedAt) VALUES (?, 'replay', ?, '[]', ?)",
+    );
+    // 应用中断遗留的 running 行（启动清扫之前跑迁移——升级那次启动的实况）：
+    // 一条已收口 + 一条更大的 running；另一用例只有 running
+    const closedRun = Number(
+      insertRun.run(mixedCase, "failed", "2026-12-04 00:00:00").lastInsertRowid,
+    );
+    const runningRun = Number(
+      insertRun.run(mixedCase, "running", null).lastInsertRowid,
+    );
+    const onlyRunningRun = Number(
+      insertRun.run(runningOnlyCase, "running", null).lastInsertRowid,
+    );
+    // 取证前置：遗留 running 行的 id 确实更大——否则「没占位」的断言空真
+    expect(runningRun).toBeGreaterThan(closedRun);
+
+    await runMigrations(FINAL, RUNNABLE);
+
+    const lastRun = (caseId: number) =>
+      db
+        .prepare("SELECT lastRunId, lastRunStatus FROM testCase WHERE id = ?")
+        .get(caseId);
+    // 与 recomputeLastRun「只看已收口的运行」同口径：遗留的 running 运行不
+    // 占位——升级那次启动在清扫跑完之前，所在用例的「最近结果」不会是
+    // running；回填到它之前最近的一条已收口运行
+    expect(lastRun(mixedCase)).toEqual({
+      lastRunId: closedRun,
+      lastRunStatus: "failed",
+    });
+    // 只有 running 运行的用例：两个子查询都是 NULL，两列保持 NULL（清扫把
+    // 遗留运行改成 error 之后由 recomputeLastRun 写入）
+    expect(lastRun(runningOnlyCase)).toEqual({
+      lastRunId: null,
+      lastRunStatus: null,
+    });
+    // 重跑幂等：两列不被更大的 running 行改写
+    await expect(MIGRATIONS[19]!.up()).resolves.toBeUndefined();
+    expect(lastRun(mixedCase)).toEqual({
+      lastRunId: closedRun,
+      lastRunStatus: "failed",
+    });
+    expect(lastRun(runningOnlyCase)).toEqual({
+      lastRunId: null,
+      lastRunStatus: null,
+    });
+    expect(currentVersion()).toBe(FINAL);
+    // 遗留的 running 行自己没被迁移动过（清扫是运行期的事）
+    const untouched = db
+      .prepare("SELECT id, status FROM testRun WHERE id IN (?, ?)")
+      .all(runningRun, onlyRunningRun);
+    expect(untouched).toEqual([
+      { id: runningRun, status: "running" },
+      { id: onlyRunningRun, status: "running" },
+    ]);
   });
 
   it("失败中止与断点续跑：坏步 throw 且版本停在失败前一步；干净 registry 续跑到终版", async () => {

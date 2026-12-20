@@ -749,7 +749,8 @@ export default class UitestRepo {
   /** 启动清扫（R12）：应用中断遗留的 running run 批量标 error（T9 装配
    * 时调用）；返回受影响行数。DR59/DR60：中断原因无从得知，遗留运行归
    *  unknown；清扫改写了终态——随后对受影响用例（去重）重算三个「最近」
-   *  字段（v20 回填一留下的 lastRunStatus='running' 一并覆盖）。先查后标：
+   *  字段（遗留运行此前不占位——v20 回填一与 writeLastRun 都不写 running，
+   *  重算是把刚改成 error 的那条算进来）。先查后标：
    *  受影响用例取自标记前的查询（updateMany 不回行）；没有遗留运行时
    *  不标不重算 */
   static async markOrphanRunsError(): Promise<number> {

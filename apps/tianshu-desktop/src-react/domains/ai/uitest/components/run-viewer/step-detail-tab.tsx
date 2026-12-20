@@ -16,6 +16,7 @@ import {
   formatDuration,
 } from "@/domains/ai/automation/lib/run-display";
 import type { UitestStepRow } from "../../api/uitest.api";
+import { HOVER_CLASS } from "../runs-classes";
 
 export interface StepDetailTabProps {
   /** 这次运行的步骤快照里这一步；快照解析失败或越界时 undefined */
@@ -66,7 +67,7 @@ function StepJson({ step }: { step: UitestStep | undefined }) {
           data-testid="run-view-copy-json"
           variant="outline"
           size="sm"
-          className="h-6 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+          className={`h-6 px-2 text-xs ${HOVER_CLASS}`}
           onClick={() => void copyText(json)}
         >
           {t(copied ? "common:copied" : "uitest:viewer.copyJson")}

@@ -38,6 +38,7 @@ import {
   screenshotRowOf,
   type StepGroup,
 } from "../../lib/run-viewer";
+import { HOVER_CLASS } from "../runs-classes";
 import { RunImage } from "./run-image";
 import { ToggleButton } from "./toggle-button";
 
@@ -187,7 +188,7 @@ function SetBaselineButton({
       data-testid="run-step-set-baseline"
       variant="outline"
       size="sm"
-      className="h-6 px-2 text-xs hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+      className={`h-6 px-2 text-xs ${HOVER_CLASS}`}
       disabled={setting}
       onClick={onClick}
     >

@@ -59,6 +59,7 @@ import {
 } from "../api/uitest.api";
 import { EmptyState } from "../components/empty-state";
 import type { TraceLoadState } from "../components/TraceStepSection";
+import { HOVER_CLASS } from "../components/runs-classes";
 import { ErrorSummaryCard } from "../components/run-viewer/error-summary-card";
 import { LiveFrame } from "../components/run-viewer/live-frame";
 import { RunHeader } from "../components/run-viewer/run-header";
@@ -350,7 +351,7 @@ function RunLoadError({
       <Button
         data-testid="run-view-retry"
         variant="outline"
-        className="hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+        className={HOVER_CLASS}
         onClick={onRetry}
       >
         {t("common:retry")}
@@ -358,9 +359,6 @@ function RunLoadError({
     </div>
   );
 }
-
-const OUTLINE_BUTTON_CLASS =
-  "hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 /** 运行不存在（runGet 回 null，或路由参数不合法）：知道是哪个用例时能回用例
  *  （R-18），恒给「返回运行记录」 */
@@ -386,7 +384,7 @@ function RunMissing({ caseId }: { caseId: number | null }): JSX.Element {
                 </Link>
               </Button>
             )}
-            <Button asChild variant="outline" className={OUTLINE_BUTTON_CLASS}>
+            <Button asChild variant="outline" className={HOVER_CLASS}>
               <Link data-testid="run-view-back-to-runs" to={RUNS_PATH}>
                 {t("uitest:runView.backToRuns")}
               </Link>

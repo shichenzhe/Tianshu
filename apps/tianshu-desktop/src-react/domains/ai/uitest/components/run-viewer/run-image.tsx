@@ -17,6 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { UitestApi } from "../../api/uitest.api";
+import { POPOVER_CLASS } from "../runs-classes";
 
 export interface RunImageProps {
   runId: number;
@@ -42,7 +43,9 @@ function ImageZoomDialog({
 }): JSX.Element {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-2 overflow-hidden border border-border/50 rounded-lg shadow-lg p-4">
+      <DialogContent
+        className={`flex h-[90vh] w-[90vw] max-w-[90vw] flex-col gap-2 overflow-hidden ${POPOVER_CLASS} p-4`}
+      >
         <DialogTitle className="text-sm font-medium">{label}</DialogTitle>
         <div className="flex min-h-0 flex-1 items-center justify-center">
           <img

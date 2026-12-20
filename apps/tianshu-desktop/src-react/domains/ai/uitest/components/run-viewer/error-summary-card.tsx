@@ -23,6 +23,7 @@ import { Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow, UitestStepRow } from "../../api/uitest.api";
+import { HOVER_CLASS } from "../runs-classes";
 import type { SentenceT } from "../../lib/step-sentence";
 
 export interface ErrorSummaryCardProps {
@@ -34,10 +35,6 @@ export interface ErrorSummaryCardProps {
   /** 「让 AI 修复」：prompt 组装与跳转由页面做 */
   onHeal: () => void;
 }
-
-/** 卡片上的小按钮共用的外观（照旧详情页头部按钮） */
-const BUTTON_CLASS =
-  "h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 const isFailedRun = (status: UitestRunRow["status"]): boolean =>
   status === "failed" || status === "error";
@@ -150,7 +147,7 @@ function HealButton({ onHeal }: { onHeal: () => void }): JSX.Element {
       data-testid="run-heal"
       variant="outline"
       size="sm"
-      className={BUTTON_CLASS}
+      className={`h-7 ${HOVER_CLASS}`}
       onClick={onHeal}
     >
       <Sparkles className="h-4 w-4" />
@@ -167,7 +164,7 @@ function EditorLinkButton({ path }: { path: string }): JSX.Element {
       data-testid="run-open-in-editor"
       variant="outline"
       size="sm"
-      className={BUTTON_CLASS}
+      className={`h-7 ${HOVER_CLASS}`}
       asChild
     >
       <Link to={path}>{t("uitest:errorCard.openInEditor")}</Link>
@@ -184,7 +181,7 @@ function CopyErrorButton({ text }: { text: string }): JSX.Element {
       data-testid="run-copy-error"
       variant="outline"
       size="sm"
-      className={BUTTON_CLASS}
+      className={`h-7 ${HOVER_CLASS}`}
       onClick={() => void copyText(text)}
     >
       {t(copied ? "common:copied" : "uitest:errorCard.copy")}

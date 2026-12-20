@@ -47,6 +47,7 @@ import {
 import { useCopyText } from "@/domains/ai/chat/hooks/use-copy-text";
 import type { UitestRunRow } from "../../api/uitest.api";
 import { triggerTypeKey } from "../../lib/display";
+import { HOVER_CLASS, POPOVER_CLASS } from "../runs-classes";
 import { StatusPill } from "../status-pill";
 
 export interface RunHeaderProps {
@@ -64,10 +65,6 @@ export interface RunHeaderProps {
   rerunning: boolean;
   onHeal: () => void;
 }
-
-/** 标题行里小按钮共用的外观（照旧详情页头部按钮 / 错误摘要卡） */
-const BUTTON_CLASS =
-  "h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30";
 
 /** 「用例名 › 运行 #id」：用例名是链到用例页的 Link；查不到是占位文案；
  *  还没拿到（还在查、读取失败）这一段连同「›」都不出 */
@@ -179,7 +176,7 @@ function RerunButton({
       data-testid="run-view-rerun"
       variant="outline"
       size="sm"
-      className={BUTTON_CLASS}
+      className={`h-7 ${HOVER_CLASS}`}
       disabled={run.status === "running" || rerunning}
       onClick={onRerun}
     >
@@ -201,7 +198,7 @@ function HealButton({ onHeal }: { onHeal: () => void }): JSX.Element {
       data-testid="run-view-heal"
       variant="outline"
       size="sm"
-      className={BUTTON_CLASS}
+      className={`h-7 ${HOVER_CLASS}`}
       onClick={onHeal}
     >
       <Sparkles aria-hidden="true" />
@@ -248,10 +245,7 @@ function RunMenu({
           <Ellipsis aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent
-        align="end"
-        className="border border-border/50 rounded-lg shadow-lg"
-      >
+      <DropdownMenuContent align="end" className={POPOVER_CLASS}>
         <DropdownMenuItem
           data-testid="run-view-copy-id"
           onSelect={() => void copyText(String(run.id))}

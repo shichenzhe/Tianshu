@@ -6416,7 +6416,7 @@ error 分支（`} else if (chunk.type === "error") {` 起）替换为：
         "server:hooksReject",
 ```
 
-（改前先数一遍数组现有长度，确认确为 124——不是则以实际长度 + 4 为准。）同文件末尾（vault 五通道接线用例之后）追加：
+（改前先数一遍数组现有长度，确认确为 124——不是则以实际长度 + 4 为准。）同一个 describe（`连接成员 AK（memberAk，团队批 T5 R58）`，文件里最后一个 describe）里、vault 五通道接线用例的 `});` 之后与 `untilConnState` 局部助手之前追加——新用例用到该 describe 内的 `untilConnState`，不能放到 describe 之外（文件最末的 `});` 之后会找不到名字）：
 
 ```ts
   it("server:hooks* 四通道接线：GET 读面 list（query 串化）/recent-runs + POST 写面 approve/reject，路径=ENDPOINTS.hooks 逐字（openConfig 无直通）", async () => {

@@ -2320,6 +2320,10 @@ describe("uitest_save_case", () => {
       triggerType: "heal",
       sessionId: 5,
     });
+    // DR68 / 裁定 8：验证重放的 run 不落数据集序号与尝试序号（两键都不传，
+    // 列保持 NULL）。toMatchObject 放过多余键，这里钉键不存在
+    expect(repo.createRun.mock.calls[0][0]).not.toHaveProperty("attempt");
+    expect(repo.createRun.mock.calls[0][0]).not.toHaveProperty("datasetIndex");
   });
 
   it("更新模式非 failed 最近 run → ai；新建模式不查 lastRunOfCase", async () => {

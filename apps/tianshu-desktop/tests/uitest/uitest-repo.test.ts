@@ -774,7 +774,8 @@ describe("运行查询", () => {
     expect(windowSql).toContain(
       "ROW_NUMBER() OVER (PARTITION BY c.id ORDER BY r.id DESC)",
     );
-    expect(windowSql).toContain("WHERE rn <= 10");
+    // 窗口大小钉数值本身：`toContain("WHERE rn <= 10")` 对 `rn <= 100` 同样放行
+    expect(/WHERE rn <= (\d+) ORDER/.exec(windowSql)?.[1]).toBe("10");
     // 归属按 userId + workspaceId 过滤，值全走绑定参数。子句钉文本：两个
     // 条件必须是 AND——OR 会让同空间的他人、他空间的本人漏进结果
     expect(windowSql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
@@ -2602,6 +2603,11 @@ describe("新建带目录与优先级、复制用例（DR 批1 Task 5）", () =>
     expect(data).not.toHaveProperty("centralId");
     // 照抄的源目录不再查一遍（它写入时就过过归属校验）
     expect(prismaStub.testFolder.findFirst).not.toHaveBeenCalled();
+    // 副本的版本是第 1 版、来源 human（DR61：复制是界面写径——版本号不照抄
+    // 源行，也不因源行是团队只读行而记 team）
+    expect(prismaStub.testCaseVersion.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ caseId: 2, version: 1, source: "human" }),
+    });
     prismaStub.testCase.findFirst.mockResolvedValue(null);
     await expect(
       UitestRepo.duplicateCase(9, UID, { name: "x" }),

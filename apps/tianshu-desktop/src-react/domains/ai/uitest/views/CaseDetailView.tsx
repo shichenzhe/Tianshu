@@ -47,10 +47,22 @@
  *   先开空白会话（R19）；启动参数 startUrl 仅绝对 http(s)、credentialId
  *   非 null 才传键；
  * - 查询失败显式错误态（回填 store currentCaseError），不静默空态。
+ * - DR 批1 Task 15（旧详情页过渡——整体重建在批 3）：两个系统确认框（脏
+ *   守卫、删除）换成 useConfirm；编辑表单加「目录」「优先级」两个下拉
+ *   （DR58 本地字段——不进 caseUpdate，保存时与进入编辑态那一刻的初值比较，
+ *   变了才各调一次专用通道 caseSetFolder / caseSetPriority）；接住 ?edit=1
+ *   （新建用例对话框创建成功后的落点：加载完直接进编辑态，随后清参）；
+ *   返回、删除成功、查无此用例三处导航改指新用例页 /module/ai/uitest/cases。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useNavigate, useParams } from "react-router-dom";
+import {
+  useBlocker,
+  useNavigate,
+  useParams,
+  useSearchParams,
+  type Location,
+} from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import {
@@ -94,6 +106,7 @@ import {
   type AssertPickKind,
   type PickResult,
   type UitestCaseRow,
+  type UitestPriority,
   type UitestRunRow,
 } from "../api/uitest.api";
 import { useUitestStore } from "../store/uitest.store";
@@ -121,6 +134,63 @@ import {
   useCaseDraft,
   type CaseEditDraft,
 } from "../components/editor/use-case-draft";
+import { useConfirm } from "../components/confirm-dialog";
+import { toPriority } from "../components/case-table/case-row-menu";
+import {
+  FolderSelect,
+  FormField,
+  PrioritySelect,
+} from "../components/case-table/selects";
+
+/** 新用例页（DR 批1）：返回、删除成功、查无此用例三处导航的落点 */
+const CASES_PATH = "/module/ai/uitest/cases";
+
+/** 编辑态里目录与优先级的表单值（DR58 本地字段，不进 CaseEditDraft、不走
+ *  caseUpdate）。initial 是进入编辑态那一刻 caseRow 上的值——保存时与表单
+ *  值比较，变了才调专用通道 */
+interface MetaEdit {
+  /** null = 未分组 */
+  folderId: number | null;
+  /** null = 未设置 */
+  priority: UitestPriority | null;
+  initial: { folderId: number | null; priority: UitestPriority | null };
+}
+
+/** 专用通道单发：失败只 toast 原因、不抛（见 applyMetaEdit） */
+async function reportFailure(run: () => Promise<unknown>): Promise<void> {
+  try {
+    await run();
+  } catch (e) {
+    toast.error(mapIpcError(e));
+  }
+}
+
+/** 保存时的目录与优先级：与进入编辑态那一刻的初值比较，变了才各调一次专用
+ *  通道（caseIds 只有本例；不带 expectedUpdatedAt——本地字段直接写列）。
+ *  专用通道失败只提示原因、不回滚已成功的 caseUpdate，调用方照旧失效缓存 */
+async function applyMetaEdit(
+  meta: MetaEdit,
+  row: UitestCaseRow,
+): Promise<void> {
+  if (meta.folderId !== meta.initial.folderId) {
+    await reportFailure(() =>
+      UitestApi.caseSetFolder({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        folderId: meta.folderId,
+      }),
+    );
+  }
+  if (meta.priority !== meta.initial.priority) {
+    await reportFailure(() =>
+      UitestApi.caseSetPriority({
+        workspaceId: row.workspaceId,
+        caseIds: [row.id],
+        priority: meta.priority,
+      }),
+    );
+  }
+}
 
 /** 逗号分隔标签输入 → 去空数组（保存时转 tagsJson；不去重） */
 function tagsToArray(tags: string): string[] {
@@ -389,6 +459,17 @@ export default function CaseDetailView() {
   // 最近一次 runStarted 的 runId（中断路径失效单数详情键用——handleReplay
   // 的 catch 里拿不到 runCase 的返回，state 又可能因点击后未重渲而陈旧）
   const liveRunIdRef = useRef<number | null>(null);
+  const { confirm, dialog } = useConfirm();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const folderFieldId = useId();
+  const priorityFieldId = useId();
+  // 删除在途：useConfirm 一确认就关框，确认框留驻到请求结束的那道防重保护
+  // 没有了——在途期间入口禁用，入口函数里也直接返回（ref 是判据，state
+  // 只管按钮的禁用态）
+  const [deleting, setDeleting] = useState(false);
+  const deleteInFlightRef = useRef(false);
+  // 目录与优先级的表单值（见 MetaEdit）：进入编辑态那一刻经 initMetaEdit 初始化
+  const [metaEdit, setMetaEdit] = useState<MetaEdit | null>(null);
 
   // 重放实时观察主路径（R21，review Important 1）：runStarted（caseId
   // 匹配当前用例）→ 立即展开该 run 详情——RunDetail 观察区随之挂载收
@@ -481,6 +562,58 @@ export default function CaseDetailView() {
     () => stepsSourceError(savedStepsJson),
     [savedStepsJson],
   );
+
+  /** 目录与优先级的表单值按 caseRow 初始化（初值一并记下，保存时比较）——
+   *  进入编辑态的入口都要先调它：两个编辑按钮与 ?edit=1 经 enterEdit，
+   *  「恢复草稿」在按钮里单独调 */
+  function initMetaEdit() {
+    if (caseRow === null) return;
+    const folderId = caseRow.folderId;
+    const priority = toPriority(caseRow.priority);
+    setMetaEdit({ folderId, priority, initial: { folderId, priority } });
+  }
+
+  /** 进入编辑态（「编辑信息」/「编辑步骤」/ ?edit=1 三处入口） */
+  function enterEdit() {
+    initMetaEdit();
+    draftState.beginEdit();
+  }
+
+  // 目录下拉数据源（与目录树、新建对话框同一个查询键）：仅编辑态拉取；
+  // 用例没加载时没有 workspaceId，此时查询不启用（0 只是占位）
+  const foldersQuery = useQuery({
+    queryKey: ["uitest", "folders", caseRow?.workspaceId],
+    queryFn: () => UitestApi.folderList(caseRow?.workspaceId ?? 0),
+    enabled: draft !== null && caseRow !== null,
+  });
+
+  // 接住 ?edit=1（DR25；DR5：本批只做 ?edit=1 进编辑态，?tab= 与 &step=N
+  // 是批 3 的事）：新建用例对话框创建成功后跳 /case/<id>?edit=1——用例加载
+  // 完、本地没有未保存的草稿（内存 draft 为空、盘上也没有 persisted 草稿）
+  // 时直接进入编辑态，走的是「编辑信息」同一条路（没有编辑入口的行——已
+  // 发布行 R69、步骤解析不了的行——同样进不去）；随后清掉参数（replace，
+  // 不留一条带参历史）——不清的话，之后每次回到非编辑态（取消）都会被再
+  // 拉回编辑态。本批详情页只有 edit 一个查询参数，所以整包清空；批 3 加
+  // ?tab= 与 &step=N 时要改成只删 edit
+  const wantsEdit = searchParams.get("edit") === "1";
+  // 同一次 ?edit=1 只处理一次：RouterProvider 把路由状态同步给 React 要滞后
+  // 一拍（实测：router.state 已清参、useSearchParams 还读到带参的旧地址）——
+  // 这期间别的更新（取消编辑、丢弃草稿）让 effect 重跑，不能再进一次编辑
+  // 态、也不能再发一次清参导航。参数从地址上消失后重新武装，之后再来的
+  // ?edit=1 照常接
+  const handledEditRef = useRef(false);
+  useEffect(() => {
+    if (!wantsEdit) {
+      handledEditRef.current = false;
+      return;
+    }
+    if (caseRow === null || handledEditRef.current) return;
+    handledEditRef.current = true;
+    setSearchParams({}, { replace: true });
+    if (draft !== null || draftState.persisted) return;
+    if (caseRow.centralId !== null || stepsError !== null) return;
+    enterEdit();
+  }, [caseRow, draft, draftState.persisted, wantsEdit, setSearchParams]);
 
   // —— 录制编排（第二批 Task 5，spec R15/R17/R19/R20/R21/R22）——————————
   // 编辑器不自持录制态：本视图持 recording（recordStatus 三态驱动）与
@@ -786,15 +919,29 @@ export default function CaseDetailView() {
   );
 
   // 路由脏守卫（data router 前提——useBlocker 要求 DataRouterContext）：
-  // dirty 时拦截离开，confirm 决定 proceed/reset（离开保留草稿可恢复）
+  // dirty 时拦截离开，确认框（useConfirm，DR 批1 Task 15）决定 proceed/reset
+  // （离开保留草稿可恢复）。确认框是异步的：同一次拦截只问一次——记下已问
+  // 过的那次拦截的目标 location（blocker 停在 blocked 期间它是同一个对象，
+  // reset/proceed 之后再拦是新对象）。effect 的依赖在拦截期间可能变（t 随
+  // 切换语言换新），重跑时不能再问：再问会把前一个按「取消」结掉——等于
+  // 替用户选了留下，框里剩下的那个点「离开」也不再放行
   const blocker = useBlocker(draftState.dirty);
+  const askedLocationRef = useRef<Location | null | undefined>(undefined);
   useEffect(() => {
-    if (blocker.state === "blocked") {
-      const leave = window.confirm(t("uitest:detail.leaveDirtyBody"));
+    if (blocker.state !== "blocked") return;
+    const target = blocker.location;
+    if (askedLocationRef.current === target) return;
+    askedLocationRef.current = target;
+    void confirm({
+      title: t("uitest:detail.leaveDirtyTitle"),
+      description: t("uitest:detail.leaveDirtyBody"),
+      confirmLabel: t("uitest:detail.leaveConfirm"),
+      destructive: true,
+    }).then((leave) => {
       if (leave) blocker.proceed();
       else blocker.reset();
-    }
-  }, [blocker, t]);
+    });
+  }, [blocker, confirm, t]);
 
   // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
   // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位，
@@ -825,7 +972,7 @@ export default function CaseDetailView() {
     ) {
       notFoundRef.current = true;
       toast.error(t("uitest:detail.notFound"));
-      navigate("/module/ai/uitest", { replace: true });
+      navigate(CASES_PATH, { replace: true });
     }
   }, [caseQuery.isLoading, caseQuery.data, navigate, t]);
 
@@ -899,6 +1046,9 @@ export default function CaseDetailView() {
   // 「改了又改回」假阳性）；tagsJson 维持恒发（"[]" 即清标签）
   async function handleSaveEdit() {
     if (draft === null || caseRow === null) return;
+    // 目录/优先级这一刻的表单值与初值（DR58）：caseUpdate 成功之后才比较、
+    // 才调专用通道——取点击这一刻的快照，不取之后的 state
+    const meta = metaEdit;
     // 保险（终审修复波）：草稿基准解析不了——解析失败会被吞成空草稿，
     // 完整度门对空数组放行；编辑入口此时已收走，这一道管的是经「恢复
     // 草稿」进来的编辑面（旧草稿不能写回去覆盖解析不了的步骤）
@@ -944,6 +1094,9 @@ export default function CaseDetailView() {
       // 保存成功即退出编辑：录制中先停录（fix #3——同取消路径，本条已
       // 落库、后续录制步骤无处落地的会话不悬空）
       if (recording) stopOwnedRecording();
+      // 目录 / 优先级（DR58 本地字段）：变了才各调一次专用通道；失败只
+      // 提示原因、不回滚已成功的 caseUpdate，缓存照旧失效（applyMetaEdit）
+      if (meta !== null) await applyMetaEdit(meta, caseRow);
       await invalidateCase();
       toast.success(t("uitest:detail.stepsSaved"));
     } catch (e) {
@@ -958,20 +1111,28 @@ export default function CaseDetailView() {
     }
   }
 
-  // 删除入口（confirm 二次确认 → caseDelete 应用层级联清运行与截图 →
-  // toast + 回列表）；centralId 非空团队只读行不渲染入口（R69）
+  // 删除入口（确认框二次确认 → caseDelete 应用层级联清运行与截图 →
+  // toast + 回新用例页）；centralId 非空团队只读行不渲染入口（R69）。
+  // 在途防重见 deleteInFlightRef 处的说明
   async function handleDelete() {
-    if (caseRow === null) return;
-    const confirmed = window.confirm(
-      t("uitest:detail.deleteConfirmBody", { name: caseRow.name }),
-    );
-    if (!confirmed) return;
+    if (caseRow === null || deleteInFlightRef.current) return;
+    const ok = await confirm({
+      title: t("uitest:detail.deleteConfirmTitle"),
+      description: t("uitest:detail.deleteConfirmBody", { name: caseRow.name }),
+      destructive: true,
+    });
+    if (!ok || deleteInFlightRef.current) return;
+    deleteInFlightRef.current = true;
+    setDeleting(true);
     try {
       await UitestApi.caseDelete(caseId);
       toast.success(t("uitest:detail.caseDeleted"));
-      navigate("/module/ai/uitest");
+      navigate(CASES_PATH);
     } catch (e) {
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
+    } finally {
+      deleteInFlightRef.current = false;
+      setDeleting(false);
     }
   }
 
@@ -1010,7 +1171,7 @@ export default function CaseDetailView() {
                 size="icon"
                 className="h-7 w-7"
                 aria-label={t("uitest:detail.back")}
-                onClick={() => navigate("/module/ai/uitest")}
+                onClick={() => navigate(CASES_PATH)}
               >
                 <ArrowLeft className="h-4 w-4" />
               </Button>
@@ -1028,6 +1189,7 @@ export default function CaseDetailView() {
                   variant="outline"
                   size="sm"
                   className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
+                  disabled={deleting}
                   onClick={() => void handleDelete()}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -1111,7 +1273,11 @@ export default function CaseDetailView() {
                       variant="outline"
                       size="sm"
                       className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                      onClick={() => draftState.restorePersisted()}
+                      onClick={() => {
+                        // 草稿里没有目录与优先级：下拉按用例当前值初始化
+                        initMetaEdit();
+                        draftState.restorePersisted();
+                      }}
                     >
                       {t("uitest:detail.restoreDraft")}
                     </Button>
@@ -1142,7 +1308,7 @@ export default function CaseDetailView() {
                         variant="ghost"
                         size="sm"
                         className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                        onClick={() => draftState.beginEdit()}
+                        onClick={enterEdit}
                       >
                         {t("uitest:detail.editCase")}
                       </Button>
@@ -1171,7 +1337,7 @@ export default function CaseDetailView() {
                       variant="ghost"
                       size="sm"
                       className="h-7 hover:bg-primary-subtle hover:text-primary hover:border-primary/30"
-                      onClick={() => draftState.beginEdit()}
+                      onClick={enterEdit}
                     >
                       {t("uitest:detail.editSteps")}
                     </Button>
@@ -1190,8 +1356,11 @@ export default function CaseDetailView() {
             </>
           ) : (
             <>
-              {/* 元数据表单（名称/入口地址/描述/标签/登录态凭据，R9）；
-                  sr-only 前缀作无障碍名（编辑模式上下文 + 字段名） */}
+              {/* 元数据表单（名称/入口地址/目录/优先级/描述/标签/登录态凭据，
+                  R9；DR58 目录与优先级是本地字段——保存时变了才各调一次专用
+                  通道，不进 caseUpdate）；sr-only 前缀作无障碍名（编辑模式
+                  上下文 + 字段名）——目录与优先级两个字段的标签本身就是
+                  「编辑目录」「编辑优先级」，不加前缀 */}
               <div className="space-y-3 rounded-lg border border-border/50 p-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="case-edit-name">
@@ -1223,6 +1392,36 @@ export default function CaseDetailView() {
                     }
                   />
                 </div>
+                <FormField
+                  id={folderFieldId}
+                  label={t("uitest:detail.editFolder")}
+                >
+                  <FolderSelect
+                    id={folderFieldId}
+                    value={metaEdit?.folderId ?? caseRow.folderId}
+                    folders={foldersQuery.data ?? []}
+                    allowUngrouped
+                    onChange={(folderId) =>
+                      setMetaEdit((prev) =>
+                        prev === null ? prev : { ...prev, folderId },
+                      )
+                    }
+                  />
+                </FormField>
+                <FormField
+                  id={priorityFieldId}
+                  label={t("uitest:detail.editPriority")}
+                >
+                  <PrioritySelect
+                    id={priorityFieldId}
+                    value={metaEdit?.priority ?? toPriority(caseRow.priority)}
+                    onChange={(priority) =>
+                      setMetaEdit((prev) =>
+                        prev === null ? prev : { ...prev, priority },
+                      )
+                    }
+                  />
+                </FormField>
                 <div className="space-y-1.5">
                   <Label htmlFor="case-edit-description">
                     <span className="sr-only">
@@ -1400,6 +1599,8 @@ export default function CaseDetailView() {
           )}
         </div>
       </div>
+      {/* 确认框（脏守卫、删除）的落点：随本视图挂载、卸载 */}
+      {dialog}
     </div>
   );
 }

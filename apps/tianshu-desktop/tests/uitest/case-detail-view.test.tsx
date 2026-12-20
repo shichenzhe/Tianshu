@@ -26,6 +26,10 @@
  * ——完整度闸不镜像 schema 的全部规则，手写文件名含 `/` 的 upload 步按闸
  * 是「完整」的，此前能从表单模式落库（落库后详情面转只读、编辑器里没有
  * 修复出口）；两道闸的先后（完整度闸先于 schema 校验）；文件末尾 describe。
+ * DR 批1 Task 15（旧详情页过渡）：确认框替换系统弹窗（useConfirm，两条旧
+ * confirm 用例改写）、编辑表单加目录与优先级（专用通道 caseSetFolder /
+ * caseSetPriority）、接住 ?edit=1（新建用例对话框创建成功后的落点）、返回
+ * 类导航改指新用例页 /module/ai/uitest/cases（列表替身渲染当前路径来钉）。
  */
 import {
   act,
@@ -34,9 +38,14 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import {
+  createMemoryRouter,
+  RouterProvider,
+  useLocation,
+} from "react-router-dom";
 import { toast, type ToastT } from "sonner";
 import {
   afterEach,
@@ -48,9 +57,11 @@ import {
   vi,
 } from "vitest";
 import "../../src-react/i18n";
+import i18n from "i18next";
 import type {
   UitestCaseRow,
   UitestCredentialRow,
+  UitestFolderRow,
   UitestRunDetail,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 
@@ -74,6 +85,10 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
       recordStop: vi.fn(),
       pickStart: vi.fn(),
       pickCancel: vi.fn(),
+      // DR 批1 Task 15：编辑表单的目录下拉数据源与保存时的两个专用通道
+      caseSetFolder: vi.fn(),
+      caseSetPriority: vi.fn(),
+      folderList: vi.fn(),
     },
   };
 });
@@ -192,6 +207,21 @@ const CREDENTIALS: UitestCredentialRow[] = [
   },
 ];
 
+/** 目录行夹具（DR 批1 Task 15：编辑表单目录下拉的数据源）——照
+ *  UitestFolderRow 给齐字段，调用方只覆盖要用的 */
+function folderRow(overrides: Partial<UitestFolderRow>): UitestFolderRow {
+  return {
+    id: 1,
+    userId: 1,
+    workspaceId: 7,
+    parentId: 0,
+    name: "登录",
+    createdAt: "2026-12-19T00:00:00.000Z",
+    updatedAt: "2026-12-19T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
 const RUN_ROW_BASE = {
   caseId: 12,
   triggerType: "replay" as const,
@@ -258,10 +288,19 @@ function HeaderHost() {
   );
 }
 
+/** 列表页替身：渲染当前路径——返回类导航的目标（DR 批1 起新用例页
+ *  /module/ai/uitest/cases）靠它钉；模块根 /module/ai/uitest 仍指向同一个替身 */
+function ListStub() {
+  const { pathname } = useLocation();
+  return <div data-testid="uitest-list-stub">{pathname}</div>;
+}
+
 /** 路由壳（data router）：useBlocker 要求 DataRouterContext，须
  *  createMemoryRouter + RouterProvider（MemoryRouter+Routes 不提供）；
- *  列表路由替身供删除/脏守卫放行后的落点断言 */
-function renderCaseView() {
+ *  列表路由替身供删除/脏守卫放行后的落点断言。path 是初始地址（缺省
+ *  第 12 号用例的详情页，不带查询参数）；返回值带 router——查当前地址
+ *  （?edit=1 清参后的 search 与导航动作）用 */
+function renderCaseView(path = "/module/ai/uitest/case/12") {
   const router = createMemoryRouter(
     [
       {
@@ -270,12 +309,16 @@ function renderCaseView() {
       },
       {
         path: "/module/ai/uitest",
-        element: <div data-testid="uitest-list-stub" />,
+        element: <ListStub />,
+      },
+      {
+        path: "/module/ai/uitest/cases",
+        element: <ListStub />,
       },
     ],
-    { initialEntries: ["/module/ai/uitest/case/12"] },
+    { initialEntries: [path] },
   );
-  return render(
+  const view = render(
     <QueryClientProvider
       client={
         new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -285,6 +328,7 @@ function renderCaseView() {
       <HeaderHost />
     </QueryClientProvider>,
   );
+  return { ...view, router };
 }
 
 /** Radix Select 选项切换（编辑面凭据下拉；step-forms.test 先例） */
@@ -366,6 +410,14 @@ beforeEach(() => {
   // 会同步抛 unhandled TypeError（vitest 对 unhandled error exit 1，CI Test
   // 红的构成之一，2026-12-07 annotations 取证定案）
   vi.mocked(UitestApi.pickCancel).mockReset().mockResolvedValue(undefined);
+  // DR 批1 Task 15：目录列表缺省为空；两个专用通道缺省成功（改一行）
+  vi.mocked(UitestApi.folderList).mockReset().mockResolvedValue([]);
+  vi.mocked(UitestApi.caseSetFolder)
+    .mockReset()
+    .mockResolvedValue({ updated: 1, skipped: 0 });
+  vi.mocked(UitestApi.caseSetPriority)
+    .mockReset()
+    .mockResolvedValue({ updated: 1, skipped: 0 });
 });
 
 afterEach(cleanup);
@@ -665,8 +717,8 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
     expect(screen.queryByText("检测到未保存的草稿")).toBeNull();
   });
 
-  it("脏编辑路由拦截：confirm 拒绝留在编辑态；确认后放行回列表", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+  // DR 批1 Task 15：脏守卫与删除的系统确认框换成 useConfirm（alertdialog）
+  it("脏编辑路由拦截：确认框点「取消」留在编辑态；点「离开」放行回列表", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
@@ -674,37 +726,63 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
       target: { value: "改名" },
     });
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
-    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
-    // reset 留页：编辑态仍在
+    fireEvent.click(await screen.findByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(screen.getByLabelText(/编辑.*名称/)).toBeTruthy();
-    confirmSpy.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    fireEvent.click(await screen.findByRole("button", { name: "离开" }));
     await waitFor(() =>
       expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
     );
-    confirmSpy.mockRestore();
   });
 
-  it("删除入口：confirm 确认 → caseDelete + toast + 回列表", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+  /** DR 批1 Task 15：确认框是异步的，脏守卫的 effect 在拦截期间可能因依赖
+   *  变化重跑——现实的触发是 t 随切换语言换新（普通重渲染不换 blocker
+   *  对象，实测不触发）。同一次拦截只问一次：再问会把前一个按「取消」结掉
+   *  （等于替用户选了留下），之后点「离开」也不再放行 */
+  it("脏守卫确认框开着时切换语言：不重复弹框，点「离开」照常放行", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await screen.findByRole("alertdialog");
+    try {
+      await act(async () => {
+        await i18n.changeLanguage("en-US");
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      // 还是原来那个确认框（没被重新问一次换成英文的）
+      expect(screen.getByRole("alertdialog").textContent).toContain("离开");
+      fireEvent.click(screen.getByRole("button", { name: "离开" }));
+      await waitFor(() =>
+        expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+      );
+    } finally {
+      await act(async () => {
+        await i18n.changeLanguage("zh-CN");
+      });
+    }
+  });
+
+  it("删除入口：确认框写明用例名；点「确定」→ caseDelete + toast + 回列表", async () => {
     renderCaseView();
     await screen.findByText("登录冒烟");
     fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
-    expect(confirmSpy).toHaveBeenCalledWith(
-      expect.stringContaining("登录冒烟"),
+    expect((await screen.findByRole("alertdialog")).textContent).toContain(
+      "登录冒烟",
     );
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     await waitFor(() =>
       expect(vi.mocked(UitestApi.caseDelete)).toHaveBeenCalledWith(12),
     );
     await waitFor(() =>
       expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
     );
-    await waitFor(() =>
-      expect(
-        toast.getToasts().some((t) => (t as ToastT).title === "用例已删除"),
-      ).toBe(true),
-    );
-    confirmSpy.mockRestore();
   });
 
   it("centralId 非空（团队只读行）：编辑/删除入口均不渲染（R69）", async () => {
@@ -806,6 +884,275 @@ describe("CaseDetailView 编辑面集成（编辑器一批 Task 7）", () => {
   });
 });
 
+/** DR 批1 Task 15（旧详情页过渡，详情页整体重建在批 3）：编辑表单加目录与
+ *  优先级——保存时与进入编辑态那一刻的初值比较，变了才各调一次专用通道
+ *  （caseSetFolder / caseSetPriority，不带 expectedUpdatedAt，DR58 本地字段）；
+ *  接住 ?edit=1（新建用例对话框创建成功后的落点）；返回类导航改指新用例页
+ *  /module/ai/uitest/cases；删除的在途防重（useConfirm 一确认就关框，旧
+ *  window.confirm 留驻到 finally 的那道保护要留个等价的）。 */
+describe("CaseDetailView 旧详情页过渡（DR 批1 Task 15）", () => {
+  it("编辑信息里改目录和优先级 → 保存成功后各调一次专用通道（不带 expectedUpdatedAt）", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    await selectOption(screen.getByLabelText(/编辑.*优先级/), "P1");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(UitestApi.caseSetFolder).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        folderId: 1,
+      }),
+    );
+    expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+      workspaceId: 7,
+      caseIds: [12],
+      priority: 1,
+    });
+  });
+
+  it("目录和优先级没改 → 不调专用通道", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, folderId: 1, priority: 1 });
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    // 目录列表仅编辑态拉取（非编辑态不取）
+    expect(UitestApi.folderList).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    // 两个下拉按用例当前的目录与优先级初始化（不是占位，也不是「未分组 / 未设置」）
+    await waitFor(() =>
+      expect(screen.getByLabelText(/编辑.*目录/).textContent).toBe("登录"),
+    );
+    expect(screen.getByLabelText(/编辑.*优先级/).textContent).toBe("P1");
+    await waitFor(() => expect(UitestApi.folderList).toHaveBeenCalledWith(7));
+    // 只改名称：目录与优先级没动 → 保存不发专用通道
+    fireEvent.change(screen.getByLabelText(/编辑.*名称/), {
+      target: { value: "改名" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1));
+    expect(UitestApi.caseSetFolder).not.toHaveBeenCalled();
+    expect(UitestApi.caseSetPriority).not.toHaveBeenCalled();
+  });
+
+  it("只改优先级 → 只调 caseSetPriority，不调 caseSetFolder", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*优先级/), "P2");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(UitestApi.caseSetPriority).toHaveBeenCalledWith({
+        workspaceId: 7,
+        caseIds: [12],
+        priority: 2,
+      }),
+    );
+    expect(UitestApi.caseSetFolder).not.toHaveBeenCalled();
+  });
+
+  it("目录改了但专用通道失败：提示原因，不回滚已成功的 caseUpdate，缓存照旧失效", async () => {
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    vi.mocked(UitestApi.caseSetFolder).mockRejectedValue(
+      new Error("目录不存在"),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "编辑信息" }));
+    await selectOption(screen.getByLabelText(/编辑.*目录/), "登录");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === "目录不存在"),
+      ).toBe(true),
+    );
+    expect(UitestApi.caseUpdate).toHaveBeenCalledTimes(1);
+    // 详情键照旧失效（初始 1 次 + 失效 1 次）
+    await waitFor(() => expect(UitestApi.caseGet).toHaveBeenCalledTimes(2));
+    // 保存本身成功：照旧退出编辑态
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+  });
+
+  it("带 ?edit=1 进入页面：加载完直接是编辑态", async () => {
+    renderCaseView("/module/ai/uitest/case/12?edit=1");
+    expect(await screen.findByLabelText(/编辑.*名称/)).toBeTruthy();
+  });
+
+  it("?edit=1 进入后参数清掉（replace）：退出编辑态不会再被拉回编辑态", async () => {
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByLabelText(/编辑.*名称/);
+    // 清参是 replace（初始是 POP；push 会留一条带 ?edit=1 的历史）
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(router.state.historyAction).toBe("REPLACE");
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+    await waitFor(() =>
+      expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull(),
+    );
+    // 参数没清的话，draft 归空后 effect 会再进一次编辑态
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull();
+  });
+
+  it("已发布行带 ?edit=1 进入：不进编辑态（已发布行没有编辑入口，R69），参数照清", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, centralId: "c-1" });
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull();
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+  });
+
+  it("本地有未保存的草稿时带 ?edit=1 进入：不强行进入编辑态，草稿提示条照出，参数照清", async () => {
+    localStorage.setItem(
+      "uitest-case-draft-12",
+      JSON.stringify({
+        name: "草稿名",
+        baseUrl: "https://a.test",
+        description: "",
+        tags: "",
+        credentialId: null,
+        steps: [{ kind: "goto", url: "/login" }],
+      }),
+    );
+    const { router } = renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    expect(screen.getByText("检测到未保存的草稿")).toBeTruthy();
+    expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull();
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    // 丢弃草稿回到非编辑态后，也不会被参数拉进编辑态（参数已清）
+    fireEvent.click(screen.getByRole("button", { name: "丢弃" }));
+    await waitFor(() =>
+      expect(screen.queryByText("检测到未保存的草稿")).toBeNull(),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull();
+  });
+
+  it("恢复草稿进编辑态：目录与优先级下拉同样按用例当前值初始化", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, folderId: 1, priority: 3 });
+    vi.mocked(UitestApi.folderList).mockResolvedValue([
+      folderRow({ id: 1, name: "登录" }),
+    ]);
+    localStorage.setItem(
+      "uitest-case-draft-12",
+      JSON.stringify({
+        name: "草稿名",
+        baseUrl: "https://a.test",
+        description: "",
+        tags: "",
+        credentialId: null,
+        steps: [{ kind: "goto", url: "/login" }],
+      }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "恢复草稿" }));
+    await screen.findByTestId("steps-editor");
+    await waitFor(() =>
+      expect(screen.getByLabelText(/编辑.*目录/).textContent).toBe("登录"),
+    );
+    expect(screen.getByLabelText(/编辑.*优先级/).textContent).toBe("P3");
+  });
+
+  it("删除在途：「删除用例」入口禁用，不会再发第二个 caseDelete；删完回列表", async () => {
+    let finishDelete!: (deleted: number) => void;
+    vi.mocked(UitestApi.caseDelete).mockReturnValue(
+      new Promise<number>((resolve) => {
+        finishDelete = resolve;
+      }),
+    );
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
+    // 确认后框立刻关；caseDelete 在途期间入口禁用，点了也不发第二个
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(UitestApi.caseDelete).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(
+        (screen.getByRole("button", { name: "删除用例" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true),
+    );
+    const deleteButton = screen.getByRole("button", { name: "删除用例" });
+    fireEvent.click(deleteButton);
+    expect(UitestApi.caseDelete).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await act(async () => {
+      finishDelete(1);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId("uitest-list-stub")).toBeTruthy(),
+    );
+  });
+
+  it("删除：确认框点「取消」不调 caseDelete", async () => {
+    renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(UitestApi.caseDelete).not.toHaveBeenCalled();
+    expect(screen.getByText("登录冒烟")).toBeTruthy();
+  });
+
+  it("返回、删除成功、查无此用例：三处导航都落到新用例页 /module/ai/uitest/cases", async () => {
+    const expectListPath = async () => {
+      await screen.findByTestId("uitest-list-stub");
+      expect(screen.getByTestId("uitest-list-stub").textContent).toBe(
+        "/module/ai/uitest/cases",
+      );
+    };
+    // 顶栏返回（非编辑态，不触发脏守卫）
+    const viewed = renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "返回" }));
+    await expectListPath();
+    viewed.unmount();
+
+    // 删除成功（提示「用例已删除」——旧用例断言过的，改写后的用例体不带）
+    const deleted = renderCaseView();
+    await screen.findByText("登录冒烟");
+    fireEvent.click(screen.getByRole("button", { name: "删除用例" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
+    await expectListPath();
+    await waitFor(() =>
+      expect(
+        toast.getToasts().some((t) => (t as ToastT).title === "用例已删除"),
+      ).toBe(true),
+    );
+    deleted.unmount();
+
+    // 查无此用例（toast 后 replace 回列表）
+    vi.mocked(UitestApi.caseGet).mockReset().mockResolvedValue(null);
+    renderCaseView();
+    await expectListPath();
+  });
+});
+
 // PA 批 4b 终审修复波（终审 I-1）：自己解析不了的步骤转只读（本地行一般
 // 不会解析失败——团队区 CentralCaseEditor 同款守卫的纵深防御）。此前草稿
 // 来源 parseStepsOrEmpty 把解析失败吞成空草稿：编辑器显示零步、不报错。
@@ -849,6 +1196,17 @@ describe("CaseDetailView 解析不了的步骤转只读（PA 批 4b 终审修复
     const note = screen.getByTestId("steps-readonly-note").textContent ?? "";
     expect(note).toContain("步骤校验失败：");
     expect(note).toContain("已转为只读");
+  });
+
+  it("带 ?edit=1 进入（DR 批1 Task 15）：入口条件与两个编辑按钮同一道，同样不开编辑面", async () => {
+    vi.mocked(UitestApi.caseGet)
+      .mockReset()
+      .mockResolvedValue({ ...CASE_ROW, stepsJson: WARP_STEPS_JSON });
+    renderCaseView("/module/ai/uitest/case/12?edit=1");
+    await screen.findByText("登录冒烟");
+    expect(screen.queryByLabelText(/编辑.*名称/)).toBeNull();
+    expect(screen.queryByTestId("steps-editor")).toBeNull();
+    expect(screen.getByTestId("steps-readonly-note")).toBeTruthy();
   });
 
   it("编辑器自身的保存入口：编辑面挂载后点保存 → 直接拒绝（toast 带原因），caseUpdate 没被调", async () => {

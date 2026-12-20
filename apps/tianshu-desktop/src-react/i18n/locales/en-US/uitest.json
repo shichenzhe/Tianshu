@@ -104,6 +104,8 @@
     "staleConflict": "This case was updated by another window or AI — refresh and retry",
     "credential": "Login credential",
     "credentialNone": "None (anonymous replay)",
+    "editFolder": "Edit folder",
+    "editPriority": "Edit priority",
     "tags": "Tags (comma separated)",
     "description": "Description",
     "draftFound": "Unsaved draft found",

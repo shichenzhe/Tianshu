@@ -104,6 +104,8 @@
     "staleConflict": "用例已被其他窗口或 AI 更新，请刷新后重试",
     "credential": "登录态凭据",
     "credentialNone": "无（匿名重放）",
+    "editFolder": "编辑目录",
+    "editPriority": "编辑优先级",
     "tags": "标签（逗号分隔）",
     "description": "描述",
     "draftFound": "检测到未保存的草稿",

@@ -56,6 +56,8 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省、指纹取小写）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers。Task 2 的落地代码以这些裁定为准（计划内 Task 2 的逐字代码是裁定前的版本）。
+
 ## 文件结构
 
 ```
@@ -431,6 +433,8 @@ Expected: 0。（本 worktree 自身不含嵌套 worktree，此例验证 lint �
 ---
 
 ### Task 2: core hook 引擎——事件登记表与配置解析
+
+> **执行期订正（2026-12-20）**：本任务审阅后追加裁定 R24–R28 与 R30（见计划头「执行期裁定」）——`description` 组级 / 条目级都接受、指纹键末尾带 HTTP headers 规范形、缺省超时取事件登记表（`HOOK_TIMEOUT_DEFAULT_SEC` 已删）、matcher 归一、`hooks: []` 降警告、`systemMessage` 对十二事件全部生效。下文逐字代码是裁定前的版本，**以落地代码为准**。
 
 **Files:**
 - Create: `packages/tianshu-core/src/hooks/events.ts`
@@ -2333,7 +2337,7 @@ Run：同 Step 2。Expected: 0。若个别断言因实现细节（如 `ignoredFi
   - `RunHooksOptions { defs; payload: Record<string, unknown>; cwd; env; executors: Record<HookType, HookExecutor>; signal?; onResult?(result: HookResult) }`
   - `runHooks(options): Promise<HookDecision>`——永不 reject
   - `HOOK_SHELL = "/bin/sh"`、`HOOK_EXEC_MAX_BUFFER = 1024 * 1024`、`createCommandExecutor(deps?)`
-  - `HOOK_HTTP_BODY_LIMIT = 256 * 1024`、`createHttpExecutor(deps?)`
+  - `HOOK_HTTP_BODY_LIMIT = 256 * 1024`、`createHttpExecutor(deps?)`、`expandHeaderEnv(headers, env)`（header 值里的 `${VAR}` 发送时取自环境——裁定 R29）
   - 子路径出口 `@tianshu/core/hooks`（`export *` 六个模块）
 
 - [ ] **Step 1: 写 `runner.test.ts`**
@@ -2586,7 +2590,8 @@ describe("createCommandExecutor", () => {
 /**
  * hook HTTP 执行器单测（HK 批，spec §5.7）：方法 / 头 / 体、2xx 成功、
  * 4xx·5xx 阻断、其余状态非阻断错误、超时与外部中止的区分、网络错误、
- * 响应体 256 KB 截断。
+ * 响应体 256 KB 截断；header 值的环境变量展开（裁定 R29）与 content-type
+ * 的优先序。
  */
 import { describe, expect, it, vi } from "vitest";
 import type { HookDefinition } from "./config";
@@ -2606,6 +2611,7 @@ const input = (signal?: AbortSignal): HookExecutionInput => ({
     description: null,
     scope: "user",
     configPath: "/u/settings.json",
+    cwd: "/w",
     slot: "s",
     fingerprint: "fp",
   },
@@ -2624,6 +2630,37 @@ describe("createHttpExecutor", () => {
     expect(url).toBe("https://example.internal/hook");
     expect(init).toMatchObject({ method: "POST", body: '{"hook_event_name":"Stop"}' });
     expect(init.headers).toEqual({ "content-type": "application/json", Authorization: "Bearer t" });
+  });
+
+  it("header 值里的 ${VAR} 在发送时取自环境（裁定 R29）；任一变量未设置 → error 且不发送", async () => {
+    const fetchSpy = vi.fn(async () => new Response("ok", { status: 200 }));
+    const executor = createHttpExecutor({ fetch: fetchSpy as never });
+    const withEnv = input();
+    withEnv.def = {
+      ...withEnv.def,
+      headers: { Authorization: "Bearer ${HOOK_TOKEN}", "X-Dir": "${TIANSHU_PROJECT_DIR}/x" },
+    };
+    withEnv.env = { HOOK_TOKEN: "s3cret", TIANSHU_PROJECT_DIR: "/w" };
+    await executor(withEnv);
+    const [, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(init.headers).toEqual({
+      "content-type": "application/json",
+      Authorization: "Bearer s3cret",
+      "X-Dir": "/w/x",
+    });
+    const unset = await executor({ ...withEnv, env: { TIANSHU_PROJECT_DIR: "/w" } });
+    expect(unset).toMatchObject({ outcome: "error", exitCode: null });
+    expect(unset.stderr).toContain("HOOK_TOKEN");
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("配置头优先：配置自带 content-type（任意大小写）时不覆盖", async () => {
+    const fetchSpy = vi.fn(async () => new Response("ok", { status: 200 }));
+    const custom = input();
+    custom.def = { ...custom.def, headers: { "Content-Type": "text/plain" } };
+    await createHttpExecutor({ fetch: fetchSpy as never })(custom);
+    const [, init] = fetchSpy.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get("content-type")).toBe("text/plain");
   });
 
   it.each([[400, "blocked"], [404, "blocked"], [500, "blocked"], [304, "error"]] as const)("%i → %s，响应体进 stderr", async (status, outcome) => {
@@ -2957,6 +2994,8 @@ function settleChild(
  * headers, body })`——请求体为载荷 JSON；AbortController 合并超时与外部中止
  * 信号；响应体 256 KB；2xx 成功、4xx·5xx 阻断（响应体作 stderr）、其余状态
  * 非阻断错误。只用全局 fetch（不引 undici Agent——与内嵌 fetch 须同源）。
+ * 请求头：配置头优先；header 值里的 `${VAR}` 在此刻才取自 hook 子进程环境
+ * （批准闸之后解析，不进指纹——裁定 R29），任一变量未设置即以 error 结算、不发送。
  */
 import { truncateHookText } from "./events";
 import type { HookExecResult, HookExitOutcome } from "./output";
@@ -2975,11 +3014,67 @@ function statusOutcome(status: number): HookExitOutcome {
   return status >= 400 && status < 600 ? "blocked" : "error";
 }
 
+const CONTENT_TYPE = "application/json";
+
+type ResolvedHeaders =
+  | { headers: Record<string, string> }
+  | { missing: string[] };
+
+/** 请求头：配置头优先；配置自带 content-type（大小写不敏感）时不覆盖 */
+function resolveHeaders(
+  configured: Record<string, string> | null,
+  env: Record<string, string | undefined>,
+): ResolvedHeaders {
+  const expanded = expandHeaderEnv(configured ?? {}, env);
+  if (expanded.missing.length > 0) {
+    return { missing: expanded.missing };
+  }
+  const names = Object.keys(expanded.headers).map((name) => name.toLowerCase());
+  return {
+    headers: {
+      ...expanded.headers,
+      ...(names.includes("content-type") ? {} : { "content-type": CONTENT_TYPE }),
+    },
+  };
+}
+
+/** header 值里的 `${VAR}` 取自 env（裁定 R29：批准闸之后解析，不进指纹）；
+ *  未设置的变量记入 missing（值先置空——调用方不发送） */
+export function expandHeaderEnv(
+  headers: Record<string, string>,
+  env: Record<string, string | undefined>,
+): { headers: Record<string, string>; missing: string[] } {
+  const missing = new Set<string>();
+  const expanded = Object.fromEntries(
+    Object.entries(headers).map(([name, value]) => [
+      name,
+      value.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g, (_match, name: string) => {
+        const found = env[name];
+        if (found === undefined) {
+          missing.add(name);
+          return "";
+        }
+        return found;
+      }),
+    ]),
+  );
+  return { headers: expanded, missing: [...missing] };
+}
+
 export function createHttpExecutor(deps: HttpExecutorDeps = {}): HookExecutor {
   const fetchFn = deps.fetch ?? fetch;
   return async (input) => {
     if (input.signal?.aborted) {
       return { outcome: "aborted", exitCode: null, stdout: "", stderr: "" };
+    }
+    const resolved = resolveHeaders(input.def.headers, input.env);
+    if ("missing" in resolved) {
+      return {
+        outcome: "error",
+        exitCode: null,
+        stdout: "",
+        stderr: `环境变量未设置：${resolved.missing.join(", ")}`,
+      };
     }
     const controller = new AbortController();
     let timedOut = false;
@@ -2992,7 +3087,7 @@ export function createHttpExecutor(deps: HttpExecutorDeps = {}): HookExecutor {
     try {
       const response = await fetchFn(input.def.target, {
         method: "POST",
-        headers: { "content-type": "application/json", ...input.def.headers },
+        headers: resolved.headers,
         body: input.payload,
         signal: controller.signal,
       });
@@ -3215,6 +3310,7 @@ const value = (target: string): HookApprovalValue => ({
   matcher: undefined,
   type: "command",
   target,
+  headers: null,
   scopes: ["user"],
   decidedAt: "2026-12-20T00:00:00.000Z",
   cwd: "/w",
@@ -3481,6 +3577,9 @@ export interface HookApprovalValue {
   type: HookType;
   /** 变量展开后的命令 / URL（裁定 R1） */
   target: string;
+  /** http 的请求头（解析期展开后的原样文本，含 `${VAR}` 模板；command 恒 null）——
+   *  用户批准的是「URL + 头」整体（裁定 R31） */
+  headers: Record<string, string> | null;
   scopes: HookScope[];
   decidedAt: string;
   /** 运行目录（裁定 R1 / R19） */
@@ -4566,6 +4665,7 @@ describe("审阅制（spec §5.3）", () => {
       event: "Stop",
       type: "command",
       target: "old.sh",
+      headers: null,
       scopes: ["user"],
       decidedAt: "2026-12-19T00:00:00.000Z",
       cwd: CWD,
@@ -4970,6 +5070,8 @@ export interface HookListItem {
   /** 变量展开后的命令 / URL（实际执行内容） */
   target: string;
   rawTarget: string;
+  /** http 的请求头（解析期展开后的原样文本）——审阅列表须让用户看到头（裁定 R31） */
+  headers: Record<string, string> | null;
   description: string | null;
   scope: HookScope;
   configPath: string;
@@ -5730,6 +5832,7 @@ export class HookService {
       ...(def.matcher !== null ? { matcher: def.matcher } : {}),
       type: def.type,
       target: def.target,
+      headers: def.headers,
       scopes: [def.scope],
       decidedAt: new Date(this.deps.now()).toISOString(),
       cwd: def.cwd,
@@ -5741,7 +5844,11 @@ export class HookService {
     this.deps.auditSink?.({
       eventType: decision === "approved" ? "hooks.approved" : "hooks.rejected",
       decision,
-      detail: { summary: `${def.event} ${def.target}` },
+      // http hook 连请求头一并入账（头模板原文——环境变量此刻尚未解析，裁定 R29 / R31）
+      detail: {
+        summary: `${def.event} ${def.target}`,
+        ...(def.headers ? { headers: def.headers } : {}),
+      },
     });
   }
 
@@ -5838,6 +5945,7 @@ function toListItem(
     type: def.type,
     target: def.target,
     rawTarget: def.rawTarget,
+    headers: def.headers,
     description: def.description,
     scope: def.scope,
     configPath: def.configPath,
@@ -6792,6 +6900,7 @@ const pending: HookListItem = {
   type: "command",
   target: "/w/notify.sh",
   rawTarget: "notify.sh",
+  headers: null,
   description: null,
   scope: "user",
   configPath: "/u/settings.json",
@@ -6800,6 +6909,15 @@ const pending: HookListItem = {
   timeoutSec: 60,
   approval: "pending",
   previous: null,
+};
+const pendingHttp: HookListItem = {
+  ...pending,
+  fingerprint: "fp2",
+  event: "PostToolUse",
+  type: "http",
+  target: "https://example.internal/hook",
+  rawTarget: "https://example.internal/hook",
+  headers: { Authorization: "Bearer ${HOOK_TOKEN}" },
 };
 const view: HooksListView = {
   enabled: true,
@@ -6813,8 +6931,8 @@ const view: HooksListView = {
       warnings: [],
     },
   ],
-  hooks: [pending],
-  pendingCount: 1,
+  hooks: [pending, pendingHttp],
+  pendingCount: 2,
 };
 
 describe("HooksGroup", () => {
@@ -6828,7 +6946,9 @@ describe("HooksGroup", () => {
     render(<HooksGroup />);
     expect(await screen.findByText("settings:hooks.status.pending")).toBeTruthy();
     expect(screen.getByText(/settings:hooks\.errors\.unknownEvent/)).toBeTruthy();
-    fireEvent.click(screen.getByText("settings:hooks.approve"));
+    // http hook 的请求头逐行可见（裁定 R31）
+    expect(screen.getByText("Authorization: Bearer ${HOOK_TOKEN}")).toBeTruthy();
+    fireEvent.click(screen.getAllByText("settings:hooks.approve")[0]);
     await waitFor(() => expect(hooksApi.approve).toHaveBeenCalledWith("fp1", 3));
     // 未选工作空间一次 + 选中后一次 + 批准后重载一次
     expect(hooksApi.list).toHaveBeenCalledTimes(3);
@@ -7013,6 +7133,8 @@ export interface HookListItem {
   /** 变量展开后的命令 / URL（实际执行内容） */
   target: string;
   rawTarget: string;
+  /** http 的请求头（原样文本）——审阅时须看得到（裁定 R31） */
+  headers: Record<string, string> | null;
   description: string | null;
   scope: HookScope;
   configPath: string;
@@ -7404,6 +7526,13 @@ function HookRow(props: { hook: HookListItem; onDecide: (fingerprint: string, ac
       {hook.description && (
         <p className="font-mono text-xs text-muted-foreground break-all">{hook.target}</p>
       )}
+      {/* http hook 的请求头逐行展示：用户批准的是「URL + 头」整体（裁定 R31） */}
+      {hook.headers !== null &&
+        Object.entries(hook.headers).map(([name, value]) => (
+          <p key={name} className="font-mono text-xs text-muted-foreground break-all">
+            {`${name}: ${value}`}
+          </p>
+        ))}
       <p className="text-xs text-muted-foreground">
         {t(`settings:hooks.scope.${hook.scope}`)} · {hook.type} · {hook.timeoutSec}s ·{" "}
         <span className="font-mono break-all">{hook.cwd}</span>
@@ -7787,7 +7916,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 「模块化业务域」在 `transcript` 条目之后新增：
 
 ```markdown
-- hooks - 生命周期 Hook 域（HK 批 2 桌面 / 批 3 服务端，2026-12-20，设计见同一 spec 的 §5）：十二事件（SessionStart / UserPromptSubmit / PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure / Notification / SubagentStart / SubagentStop / Stop / PreCompact / SessionEnd，事件名与 Claude Code 逐一对应）——引擎单份在 `@tianshu/core/hooks`，桌面 `electron/domains/ai/hooks/`（`hook-config-loader` 三作用域配置读取与 mtime+size 缓存、`hook-approvals` option 表 `type="hookApproval"` 审阅登记、`hook-executors` 执行器装配、`hook-service` 门面、`hook-ipc` 五个 invoke 通道 `hooks:list/approve/reject/recentRuns/openConfig` + 两个事件 `hooks:pending` / `hooks:systemMessage`）；配置三作用域同形（用户级 `<数据根分组>/settings.json`、工作空间共享 `<工作空间>/.tianshu/settings.json`、工作空间本地 `.tianshu/settings.local.json`，界面建该文件时写 `.tianshu/.gitignore`），取并集；**审阅制**——指纹 = `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`，未经用户显式批准一律不执行，改命令 / 换工作空间即重新待审阅，批准 / 拒绝只经 `hooks:approve` / `hooks:reject`（模型无工具可触达，写安全审计 `hooks.approved` / `hooks.rejected`）；触发点经两个接缝注入——`AgentStreamOptions.hooks`（`agent/tool-hooks.ts` 包装 `runToolCall`：内置硬线之后、审批判定之前）与 `ChatService` 的回合包装层（回合级事件；Stop 续跑以合成 user 轮交付、每用户回合上限 8 次不重置）；引擎 fail-open（异常 / 超时 / 非法输出不阻断主流程），无人值守链路（automation / 编排图 / UI 测试）不注入；`hooks()` 未装配返回 no-op（无 hook 场景与既有测试零回归）；渲染层 `src-react/domains/ai/hooks/`（设置 → Hook 页 `HooksGroup`、待审阅 toast 直达、`hooks:systemMessage` 提示）——远程主机态仅提示本地可用（批 3 接 `server:hooks*` 主机路由）
+- hooks - 生命周期 Hook 域（HK 批 2 桌面 / 批 3 服务端，2026-12-20，设计见同一 spec 的 §5）：十二事件（SessionStart / UserPromptSubmit / PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure / Notification / SubagentStart / SubagentStop / Stop / PreCompact / SessionEnd，事件名与 Claude Code 逐一对应）——引擎单份在 `@tianshu/core/hooks`，桌面 `electron/domains/ai/hooks/`（`hook-config-loader` 三作用域配置读取与 mtime+size 缓存、`hook-approvals` option 表 `type="hookApproval"` 审阅登记、`hook-executors` 执行器装配、`hook-service` 门面、`hook-ipc` 五个 invoke 通道 `hooks:list/approve/reject/recentRuns/openConfig` + 两个事件 `hooks:pending` / `hooks:systemMessage`）；配置三作用域同形（用户级 `<数据根分组>/settings.json`、工作空间共享 `<工作空间>/.tianshu/settings.json`、工作空间本地 `.tianshu/settings.local.json`，界面建该文件时写 `.tianshu/.gitignore`），取并集；缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；http hook 的 header 值里 `${VAR}` 在发送时取自 hook 子进程环境（批准闸之后解析，不进指纹）；**审阅制**——指纹 = `sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd, headers 规范形]))`（headers：头名小写并按键名排序，command 为 null），未经用户显式批准一律不执行，改命令 / 换工作空间即重新待审阅，批准 / 拒绝只经 `hooks:approve` / `hooks:reject`（模型无工具可触达，写安全审计 `hooks.approved` / `hooks.rejected`）；触发点经两个接缝注入——`AgentStreamOptions.hooks`（`agent/tool-hooks.ts` 包装 `runToolCall`：内置硬线之后、审批判定之前）与 `ChatService` 的回合包装层（回合级事件；Stop 续跑以合成 user 轮交付、每用户回合上限 8 次不重置）；引擎 fail-open（异常 / 超时 / 非法输出不阻断主流程），无人值守链路（automation / 编排图 / UI 测试）不注入；`hooks()` 未装配返回 no-op（无 hook 场景与既有测试零回归）；渲染层 `src-react/domains/ai/hooks/`（设置 → Hook 页 `HooksGroup`、待审阅 toast 直达、`hooks:systemMessage` 提示）——远程主机态仅提示本地可用（批 3 接 `server:hooks*` 主机路由）
 ```
 
 (1b) `README.md` 在「Session transcripts」条目之后新增；`README.zh-CN.md` 在「会话记录」条目之后新增（两份同步）：
@@ -7819,7 +7948,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 
 ```markdown
 | 生命周期 Hook（hook） | 十二事件（与 Claude Code 逐一对应）上运行用户批准过的命令 / HTTP 接口；引擎单份 `@tianshu/core/hooks`，fail-open，无人值守链路（automation / 编排图 / UI 测试）不注入；配置三作用域（用户级 `settings.json` / 工作空间共享 `.tianshu/settings.json` / 工作空间本地 `.tianshu/settings.local.json`）取并集（HK 批，spec 2026-12-19 §5） |
-| hook 指纹 | `[event, matcher, type, 变量展开后的 target, timeoutSec, async, cwd]` 的 sha256——审阅制的键：改命令 / 改超时 / 换工作空间都是新指纹、重新待审阅；改 `description` 不变 |
+| hook 指纹 | `[event, matcher, type, 变量展开后的 target, timeoutSec, async, cwd, http headers 规范形]` 的 sha256——审阅制的键：改命令 / 改超时 / 换工作空间都是新指纹、重新待审阅；改 `description` 不变 |
 | 续跑（stopHook 轮） | `Stop` hook 阻断后把理由喂回模型再跑一轮；每用户回合上限 8 次、不重置 |
 | 合成 user 轮 | 回喂副本里接在刚落库的 assistant 回复之后的 user 消息（`appendSyntheticUserTurn`），库与界面都没有这一行——目前只有 Stop 续跑用 |
 ```
@@ -7833,7 +7962,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 (1e) `docs/architecture/complexity-budget.md`「P3」表在 `P3-38` 行之后新增（终审若有新发现，控制器在收官时追加到本行）：
 
 ```markdown
-| P3-39 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`，渲染层在该窗口把续跑轮当新的流式气泡——窗口内输入框短暂可发，并发 send 由重注册的中止控制器兜住；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths` | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；其余观察 |
+| P3-39 | HK 批 2（生命周期 Hook 桌面）观察项与已知近似：(1) `app.exit` 路径（重启应用 / 改数据根后重启）不触发 `SessionEnd`——只走 `before-quit`（预算 5 秒）；(2) 审阅制指纹含 `cwd`——同一条命令在每个工作空间口径下各需批准一次，设置页一次只按所选工作空间口径展示；(3) `hook-service.ts` 单文件偏大（emit 编排 / 会话态簿记 / 设置页数据 / 退出四块同址），再长即拆；(4) 门面的会话态（SessionStart 已触发集 / 压缩标记 / 最近 assistant id）纯内存——进程重启即失，`SessionStart` 按「本进程内」语义重发属预期；(5) Stop 续跑轮间照发 `finish`，渲染层在该窗口把续跑轮当新的流式气泡——窗口内输入框短暂可发，并发 send 由重注册的中止控制器兜住；(6) `Notification` 与 `PermissionRequest` 同时触发，前者仅记录；(7) `SubagentStop` / `PreCompact` 仅记录、不支持阻断；(8) 远程主机态 Hook 页只提示本地可用——批 3 接主机路由；(9) `npm run test:e2e:uitest` 的模块图不含 hook 接线（本批 Step 2 的静态核查），日后引到时须登记 `coreSubpaths`；(10) http hook 的 header 值只展开花括号形 `${VAR}`（不含 `$VAR`），取自 hook 子进程环境（裁定 R29），未设置的变量以 error 结算、不发送 | HK 批 2 计划级已知近似（2026-12-20 入册） | (2) 动审阅制时评估按「配置文件 + 位置」批准；(3) 再动门面时拆；(8) 批 3；其余观察 |
 ```
 
 (1f) spec 裁定回写（`docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md`；逐处改，保持原表结构）：
@@ -7848,9 +7977,14 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.1 `SessionEnd` 行的触发点 | 「应用退出（本进程内触发过 `SessionStart` 的会话）/ 会话被删除」→「应用退出（`before-quit`，总预算 5 秒；`app.exit` 路径——重启应用 / 改数据根——不触发，批 2 裁定 R16；本进程内触发过 `SessionStart` 的会话）/ 会话被删除（**先于**记录文件删除，R13）」 |
 | §5.1 表后「事件登记表…每个事件一条记录」句 | 记录形状改为 `{ name, matcher, blocking, context, defaultTimeoutMs, outputs, exit2Blocks, plainStdoutAsContext, stopLike }` |
 | §5.2 `matcher` 行 | 句末追加「；不支持 matcher 的事件上写了 matcher → 告警 `matcherIgnored` 并忽略」 |
-| §5.2 `指纹` 行 | 整行改为「`sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`——只含执行相关字段，改 `description` 不触发重新审阅。`target` 取变量展开**之后**的命令 / URL，且含 `cwd`（批 2 裁定 R1：带 `${TIANSHU_PROJECT_DIR}` 的命令换工作空间即指向另一份脚本，克隆仓库携带同名配置借不到别处的批准；代价 = 同一命令换工作空间需重新批准）」 |
+| §5.2 `指纹` 行 | 整行改为「`sha256(JSON.stringify([event, matcher, type, 展开后 target, timeoutSec, async, cwd]))`——只含执行相关字段，改 `description` 不触发重新审阅。`target` 取变量展开**之后**的命令 / URL，且含 `cwd`（批 2 裁定 R1：带 `${TIANSHU_PROJECT_DIR}` 的命令换工作空间即指向另一份脚本，克隆仓库携带同名配置借不到别处的批准；代价 = 同一命令换工作空间需重新批准）。键数组末尾为 HTTP `headers` 的规范形——头名 trim + 小写、按键名排序的 `[名, 值]` 数组，command 为 null（批 2 裁定 R25：headers 是上线请求的一部分，不进指纹 = 批准后改头即换行为）」 |
 | §5.2 `校验` 行 | 句末追加「；错误以码 + `{ path, detail }` 产出（定位形如 `hooks.Stop[0].hooks[1].timeout`），渲染层经 `settings:hooks.errors.<code>` 映射文案（批 2 裁定 R18）」 |
-| §5.3 value 形状 | `…, target, scopes[], decidedAt }` → `…, target, scopes[], decidedAt, cwd, slot }`，句末追加「（`cwd` / `slot`——事件 + matcher + 组序 + 条目序——是批 2 追加的附加字段：前者配合指纹含目录的展示，后者是「内容变化后旧批准对照」的关联键，R19）」 |
+| §5.2 `matcher` 行 | 句末追加「；解析期 trim，`*` / 空串等同缺省，指纹取 trim + 小写后的文本——语义相同的写法不重复执行、不重复审批（批 2 裁定 R27）」 |
+| §5.2 `timeout` 行 | 「秒，1–600，缺省 60」→「秒，1–600；缺省取事件登记表（`SessionEnd` 5 秒、其余 60 秒——批 2 裁定 R26）」 |
+| §5.2 `hook 类型` 行之后 | 插入一行「`description` \| 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）」 |
+| §5.2 `变量展开` 行 | 句末追加「；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）」 |
+| §5.2 `校验` 行（补） | 「有错的文件整体不生效」后追加「；组的 `hooks` 为空数组只是警告并跳过该组（批 2 裁定 R28）」 |
+| §5.1 `Notification` / `SubagentStart` / `SubagentStop` / `PreCompact` / `SessionEnd` 行 | 「仅记录」→「仅记录（`systemMessage` 仍生效——批 2 裁定 R30，对照 Claude Code：十二个事件的 System message output 均为 Yes）」 || §5.3 value 形状 | `…, target, scopes[], decidedAt }` → `…, target, scopes[], decidedAt, cwd, slot }`，句末追加「（`cwd` / `slot`——事件 + matcher + 组序 + 条目序——是批 2 追加的附加字段：前者配合指纹含目录的展示，后者是「内容变化后旧批准对照」的关联键，R19）」 |
 | §5.3「被拒的定义若再次出现且内容未变，保持静默。」之后 | 追加「「重新审阅」是展示态：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本，不设撤销通道（批 2 裁定 R14）。」 |
 | §5.3 列表末尾 | 追加「设置页没有会话上下文：工作空间口径由下拉选择，缺省取第一个已绑定目录的工作空间；未选时只看用户级配置，批准仅对数据根分组目录口径生效（批 2 裁定 R23）。」 |
 | §5.5 表 `0` / 2xx 行 | 「stdout（响应体）是 JSON 对象 → 结构化输出；否则按纯文本处理」→「stdout（响应体）整体是单个 JSON 对象 → 结构化输出；数组、带前后缀文本的 JSON、非 JSON 一律按纯文本（批 2 裁定 R7）」 |

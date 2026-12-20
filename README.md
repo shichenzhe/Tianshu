@@ -44,6 +44,7 @@ English · [简体中文](README.zh-CN.md)
 - **Two-tier permissions**: under Default, file writes and commands require per-action approval; Full Access requires an explicit risk confirmation and lives only in session memory — a restart resets it
 - **Three session modes**: Agent (full capability) / Ask (pure Q&A) / Plan (produce a complete plan first, act only after confirmation)
 - **Session transcripts**: every interactive session is mirrored to an append-only JSONL file under the data root — reveal it in your file manager, export it, or import one to rebuild a session (turn off under Settings → Storage)
+- **Lifecycle hooks**: run your own shell commands or HTTP endpoints at twelve session and tool-call points (Claude Code–compatible event names, matchers and JSON output protocol) — configured in `settings.json` at the user, shared-workspace and local-workspace scopes; nothing runs until you approve it under Settings → Hooks
 
 ### 🔌 MCP Connectors
 

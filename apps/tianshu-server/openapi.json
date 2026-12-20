@@ -6006,7 +6006,7 @@
             }
           }
         },
-        "summary": "单用例立即跑（member 可，202 受理，caseRun 审计）",
+        "summary": "单用例立即跑（member 可，202 受理，在途 409，caseRun 审计）",
         "tags": [
           "团队-UI 测试运行"
         ]

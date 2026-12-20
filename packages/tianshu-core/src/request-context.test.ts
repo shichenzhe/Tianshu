@@ -8,6 +8,7 @@ import { withTimeBlock, formatTimeContext } from "./time-context";
 import {
   appendRequestContext,
   appendSyntheticUserTurn,
+  joinContextParts,
 } from "./request-context";
 
 /** 2026-09-23 为周三，本地时区 09:05（月参数 0 起：8 = 9 月） */
@@ -114,5 +115,33 @@ describe("appendSyntheticUserTurn", () => {
 
   it("空白文本返回同一引用", () => {
     expect(appendSyntheticUserTurn(history, "  ")).toBe(history);
+  });
+});
+
+describe("joinContextParts", () => {
+  it("过滤缺席段后以空行连接；全缺席 = undefined", () => {
+    expect(joinContextParts(undefined, "甲", undefined, "乙")).toBe("甲\n\n乙");
+    expect(joinContextParts(undefined, undefined)).toBeUndefined();
+    expect(joinContextParts()).toBeUndefined();
+  });
+
+  it("单个片段原样返回；空白片段按「非空」参与拼接（注入端另行按空白判空）", () => {
+    expect(joinContextParts("甲")).toBe("甲");
+    expect(joinContextParts("  ", undefined)).toBe("  ");
+  });
+
+  it("与 appendRequestContext 组合：空白拼接结果不触发注入（同一引用）", () => {
+    const history = [msg("user", "问")];
+    expect(
+      appendRequestContext(history, joinContextParts(undefined, "  ")),
+    ).toBe(history);
+    const out = appendRequestContext(
+      history,
+      joinContextParts("需求：用中文回答", "常驻：保持简洁"),
+    );
+    expect(parseBlocks(out[0].blocks)).toEqual([
+      { type: "text", text: "问" },
+      { type: "text", text: "需求：用中文回答\n\n常驻：保持简洁" },
+    ]);
   });
 });

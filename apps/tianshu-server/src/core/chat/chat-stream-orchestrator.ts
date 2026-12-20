@@ -14,9 +14,9 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { openSecret } from 'src/commons/security/secret-field';
 import type { PrismaService } from 'src/commons/database/prisma.service';
 import {
+  appendRequestContext,
   appendSyntheticUserTurn,
   effectiveContextWindow as effectiveContextWindowOf,
-  joinContextParts,
   modelFamilyKey,
   recordLlmCall,
   requestBaselineTokens,
@@ -101,8 +101,9 @@ export interface ChatStreamDeps {
 
 /** 回合级装配入参（HK 批 3） */
 export interface TurnInput {
-  /** 并入 system 的请求级上下文（UserPromptSubmit 的 additionalContext 与
-   *  SessionStart 常驻上下文的拼接结果）；缺席 = 用组装面的 system */
+  /** 请求级上下文（UserPromptSubmit 的 additionalContext 与 SessionStart 常驻
+   *  上下文的拼接结果）——经 appendRequestContext 注最后一条 user 消息尾部
+   *  文本块（回喂副本，不落库；spec §5.8，裁定 R103）；缺席 = 不注入 */
   requestSystem?: string;
   /** 回喂副本末尾追加的合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
   trailingUserTurn?: string;
@@ -169,7 +170,7 @@ export async function loadFallbackModel(
   upperLayers: Array<
     { temperature?: number; topP?: number; maxTokens?: number } | undefined
   >,
-  deps: ChatStreamDeps,
+  deps: Omit<ChatStreamDeps, 'onStreamEnd'>,
 ): Promise<
   | {
       chatModel: BaseChatModel;
@@ -258,8 +259,9 @@ export async function loadFallbackModel(
  * resume（resumeTurn 远程化批 Task 1，desktop A2 批 Task 4 mirror）：中断
  * 轮 null 重入——thread/turnKey 复用探测出的 pending 轮（不重分配、不批
  * 清、输入 null 重入），收尾照常终态清理。
- * HK 批 3：请求级 / 常驻上下文并入 system、Stop 续跑指令以合成 user 轮追加在
- * 回喂副本末尾（TurnInput）——基线计数与 runChatStream 同源同值；正常完成的
+ * HK 批 3：请求级 / 常驻上下文经 appendRequestContext 注最后一条 user 消息尾部、
+ * Stop 续跑指令以合成 user 轮追加在回喂副本末尾（TurnInput）——system 恒为
+ * systemWithSummary（前缀稳定），基线计数与 runChatStream 同源同值；正常完成的
  * 回合在推 finish 之前回调 evaluateStop。
  */
 export async function streamAndPersist(
@@ -298,19 +300,28 @@ export async function streamAndPersist(
   // （意外中断，含 assistant 落库失败等不落终态形态）保持 false → thread
   // 保留供恢复探测
   let turnConcluded = false;
+  /** 终态落定时中止信号是否已触发——收尾段（Stop 评估）期间才落下的「停止」
+   *  不改写回合状态：回合输出已完整，记 completed（桌面修复轮 E 同款，裁定 R104） */
+  let abortedAtConclusion = false;
   /** 终态 chunk（desktop A2 批 Task 4 时序裁定 mirror）：try 内算定，
    *  finally 清 thread 后再推——finish/error 后控制端 status 重拉刷新
    *  恢复标记时不得见到「终态已判、thread 未删」的残留窗口；异常逃逸
    *  路径无终态 chunk */
   let terminalChunk: ChatStreamChunk | null = null;
   const ctx = await deps.assembleContext(sessionId, userId);
-  // HK 批 3：请求级 / 常驻上下文并入 system（与会话常驻上下文拼接后的结果）；
-  // Stop 续跑指令以合成 user 轮追加在回喂副本末尾（不落库，裁定 R2）——
-  // 基线计数与 runChatStream 同源同值
-  const system = joinContextParts(ctx.systemWithSummary, turn.requestSystem);
-  const history = turn.trailingUserTurn
-    ? appendSyntheticUserTurn(ctx.history, turn.trailingUserTurn)
-    : ctx.history;
+  // HK 批 3（裁定 R103）：system 恒为 systemWithSummary（B4 批 Task 3 前缀稳定
+  // 改造——连续轮次 system 字节一致是 Anthropic 前缀缓存生效前提）。hook 上下文
+  // （UserPromptSubmit 的 additionalContext 与 SessionStart 常驻上下文）经
+  // appendRequestContext 注最后一条 user 消息尾部文本块（spec §5.8；注入仅改回喂
+  // 副本，DB blocks / UI 不动）。Stop 续跑指令先以合成 user 轮追加在回喂副本末尾
+  // （不落库，裁定 R2），上下文再注在它尾部——与桌面同序
+  const system = ctx.systemWithSummary;
+  const history = appendRequestContext(
+    turn.trailingUserTurn
+      ? appendSyntheticUserTurn(ctx.history, turn.trailingUserTurn)
+      : ctx.history,
+    turn.requestSystem,
+  );
   // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
   // ——desktop 同款装配形态；ask 模式空集）
   const toolDefinitions =
@@ -517,6 +528,7 @@ export async function streamAndPersist(
     // 埋点 + 终态 chunk 算定全部走完——finally 据此清本轮 thread 后推
     // 终态（异常路径保持 false 保留 thread，无终态 chunk）
     turnConcluded = true;
+    abortedAtConclusion = abort.signal.aborted;
   } catch (error) {
     // TR：try 体内异常逃逸的错误文案留痕素材——记下后原样重抛（同一
     // 实例，不改写不吞），finally 的 turnEnd 以 interrupted 状态并入
@@ -552,7 +564,7 @@ export async function streamAndPersist(
         turnKey,
         status: turnEndStatusOf({
           concluded: turnConcluded,
-          aborted: abort.signal.aborted,
+          aborted: abortedAtConclusion,
           errorTerminal: terminalChunk?.type === 'error',
         }),
         durationMs: Date.now() - startedAt,

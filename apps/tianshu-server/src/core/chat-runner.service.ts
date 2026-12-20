@@ -618,6 +618,13 @@ export class ChatRunnerService implements OnModuleInit {
       if (session.archivedAt) {
         throw new Error('ARCHIVED_SESSION');
       }
+      // HK：PreCompact（压缩摘要轮之前；评估随「停止」收割）——先评估、后清
+      // 压缩态（桌面同序：两端留痕行序一致）
+      await this.hooks?.preCompact({
+        sessionId: options.sessionId,
+        trigger: 'manual',
+        signal: abort.signal,
+      });
       // 清旧压缩态（mirror compactRound 首步 updateSummary(null, null)）
       await this.prisma.sessionRecord.update({
         where: { id: options.sessionId },
@@ -625,12 +632,8 @@ export class ChatRunnerService implements OnModuleInit {
       });
       // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
       void this.transcripts?.recordCompact(options.sessionId, 'clear');
-      // HK：PreCompact（压缩摘要轮之前；评估随「停止」收割）
-      await this.hooks?.preCompact({
-        sessionId: options.sessionId,
-        trigger: 'manual',
-        signal: abort.signal,
-      });
+      // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
+      void this.transcripts?.recordCompact(options.sessionId, 'clear');
       // 摘要指令走一次普通发送轮（指令落 user 行 + 流式可见，与
       // 桌面 sendRound(COMPACT_DIRECTIVE) 同语义——无头端无自动压缩，
       // 不存在指令豁免问题）
@@ -655,8 +658,11 @@ export class ChatRunnerService implements OnModuleInit {
         return;
       }
       // 摘要轮 streamAndPersist finally 已清注册：恢复之，摘要回填写期间
-      // stop/并发守卫不缺位（mirror compactRound 同款重注册）
-      this.aborts.set(options.sessionId, abort);
+      // stop/并发守卫不缺位（mirror compactRound 同款重注册）；槽位已被并发流
+      // 接管时不覆盖（桌面同款守卫）；最终清理归调用方 finally
+      if (!this.aborts.has(options.sessionId)) {
+        this.aborts.set(options.sessionId, abort);
+      }
       const rows = await this.prisma.messageRecord.findMany({
         where: { sessionId: options.sessionId, role: 'assistant' },
         orderBy: { createdAt: 'desc' },
@@ -972,12 +978,6 @@ export class ChatRunnerService implements OnModuleInit {
     let resumeArg = resume;
     let trailing: string | undefined;
     for (let continuations = 0; ; continuations += 1) {
-      // 续跑轮起跑前已被「停止」：不空跑一轮（首轮不适用——首轮之前没有任何
-      // 终态 chunk 可收场，必须照常进 runTurn）
-      if (continuations > 0 && abort.signal.aborted) {
-        this.releaseAbort(sessionId, abort);
-        return;
-      }
       const stop =
         this.hooks && kind !== 'compact'
           ? {
@@ -986,6 +986,13 @@ export class ChatRunnerService implements OnModuleInit {
               stopHookActive: kind === 'stopHook',
             }
           : undefined;
+      // 续跑轮起跑前已被「停止」：不空跑一轮（首轮不适用——首轮之前没有任何
+      // 终态 chunk 可收场，必须照常进 runTurn）；检查排在 lastAssistantId 的
+      // DB 读之后（桌面同序——读窗口里落下的「停止」也不空跑）
+      if (continuations > 0 && abort.signal.aborted) {
+        this.releaseAbort(sessionId, abort);
+        return;
+      }
       const continuation = await this.runTurn(
         sessionId,
         userId,
@@ -1104,7 +1111,9 @@ export class ChatRunnerService implements OnModuleInit {
               permissionMode: this.hookPermissionMode(sessionId),
               signal: abort.signal,
             });
-    const effectiveSystem = joinContextParts(request.requestSystem, resident);
+    // 请求级上下文 = UserPromptSubmit 的 additionalContext 在前、SessionStart 常驻
+    // 上下文在后（spec §5.8）——编排器把它注在最后一条 user 消息尾部（R103）
+    const requestContext = joinContextParts(request.requestSystem, resident);
     let continuation: string | undefined;
     const stop = request.stop;
     return streamAndPersist(
@@ -1116,9 +1125,9 @@ export class ChatRunnerService implements OnModuleInit {
       {
         ...this.streamDeps(),
         onStreamEnd: (id) => {
-          // 将评估 Stop 的轮次：中止注册留到评估之后再释放——编排器从收尾到
-          // evaluateStop 之间有一次真实 I/O（deleteChatThread），空窗里落下的
-          // 「停止」会落空。不评估 Stop 的轮次与信号已中止的轮次照常在此释放
+          // 将评估 Stop 的轮次：中止注册留到评估之后再释放——评估期间「停止」须
+          // 可达（R69；注册在 evaluateStop 的 finally 或包装层收尾处按身份守卫释放）。
+          // 不评估 Stop 的轮次与信号已中止的轮次照常在此释放
           if (!stop || abort.signal.aborted) {
             this.releaseAbort(id, abort);
           }
@@ -1133,7 +1142,7 @@ export class ChatRunnerService implements OnModuleInit {
       },
       request.kind,
       {
-        requestSystem: effectiveSystem,
+        requestSystem: requestContext,
         trailingUserTurn: request.trailingUserTurn,
       },
     )
@@ -1149,8 +1158,10 @@ export class ChatRunnerService implements OnModuleInit {
       });
   }
 
-  /** 四刀（OM-S4e）依赖面：组装/工具集/落库回调 + aborts/approvals 运行态窄面 */
-  private streamDeps(): ChatStreamDeps {
+  /** 四刀（OM-S4e）依赖面：组装/工具集/落库回调 + aborts/approvals 运行态窄面。
+   *  onStreamEnd 不在此提供（M2 修复轮）：完整依赖面只能在 runTurn 里由显式的
+   *  身份守卫版本补齐——无条件删注册与 R85/R98 相悖 */
+  private streamDeps(): Omit<ChatStreamDeps, 'onStreamEnd'> {
     return {
       prisma: this.prisma,
       logger: this.logger,
@@ -1161,7 +1172,6 @@ export class ChatRunnerService implements OnModuleInit {
       collectToolDefinitions: (ctx) => this.collectToolDefinitions(ctx),
       appendMessage: (params) => this.appendMessage(params),
       resolveChatCheckpointer: () => this.resolveChatCheckpointer(),
-      onStreamEnd: (sessionId) => this.aborts.delete(sessionId),
       voidApprovals: (sessionId) => this.approvals.voidAll(sessionId),
       // TR：回合起止钩子（门面缺席 = 测试直构，记录面零介入）
       ...(this.transcripts ? { transcript: this.transcripts.turnHooks() } : {}),

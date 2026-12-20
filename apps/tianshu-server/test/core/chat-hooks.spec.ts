@@ -78,8 +78,12 @@ const say = (delta: string): StepScript => ({
 });
 
 /** 造会话并取其工作空间 id（审阅须经会话工作空间口径——指纹含 cwd） */
-async function seedHookSession(db: TestDb, dirs: TestDirs) {
-  const { session } = await seedSession(db, dirs);
+async function seedHookSession(
+  db: TestDb,
+  dirs: TestDirs,
+  sessionOverrides: Record<string, unknown> = {},
+) {
+  const { session } = await seedSession(db, dirs, sessionOverrides);
   const workspaceId = (
     await db.prisma.sessionRecord.findFirstOrThrow({
       where: { id: session.id },
@@ -181,6 +185,16 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
   const systemOf = (messages: unknown[]): string =>
     String((messages[0] as { content?: unknown } | undefined)?.content);
 
+  /** LangChain MessageContent → 纯文本（字符串原样；文本块数组按块拼接） */
+  const textOf = (content: unknown): string =>
+    typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content
+            .map((part) => String((part as { text?: unknown }).text ?? ''))
+            .join('\n')
+        : String(content);
+
   async function untilTrue(check: () => boolean): Promise<void> {
     for (let i = 0; i < 100 && !check(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 10));
@@ -210,8 +224,16 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     expect(runner.stop(sessionId)).toBe(false);
   });
 
-  it('UserPromptSubmit 的 additionalContext 与 SessionStart 常驻上下文并入 system；常驻在本进程后续每轮回喂', async () => {
-    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+  it('UserPromptSubmit 的 additionalContext 与 SessionStart 常驻上下文注最后一条 user 消息尾部（system 不变，R103）；常驻在本进程后续每轮回喂', async () => {
+    // 带提示词的助手：让 SystemMessage 在场——「system 不带 hook 上下文」的断言
+    // 才有区分力（无助手提示 / 技能 / 摘要的会话不前置 SystemMessage；先例
+    // chat-runner.spec 的 seedAnthropicSession）
+    const assistant = await db.prisma.assistant.create({
+      data: { name: 'ctx-assist', systemPrompt: '稳定 system 字节锚' },
+    });
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs, {
+      assistantId: assistant.id,
+    });
     writeHookConfig(['UserPromptSubmit', 'SessionStart']);
     // UserPromptSubmit 只第一回合给 additionalContext（开关断言用：第二回合
     // 不含它才说明上下文未沉淀为常驻——每回合新给的 context 本就该进本轮）
@@ -233,12 +255,35 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     await runner.run({ sessionId, content: '第一问' });
     await runner.run({ sessionId, content: '第二问' });
 
-    const first = systemOf(model.callsLog[0].messages);
-    expect(first).toContain('需求：用中文回答');
-    expect(first).toContain('常驻：保持简洁');
-    const second = systemOf(model.callsLog[1].messages);
-    expect(second).toContain('常驻：保持简洁');
-    expect(second).not.toContain('需求：用中文回答');
+    // hook 上下文注最后一条 user 消息尾部文本块：原文在前，请求级（仅本轮）
+    // 接常驻（spec §5.8 的次序）
+    const first = model.callsLog[0].messages;
+    const firstTail = textOf(first[first.length - 1].content);
+    // 各段带引擎加的 `[hook <命令 / URL 预览>]` 标签（批 2 裁定 R70——标签取进
+    // 指纹的命令；真门面 joinHookContributions 的行为，桌面 twin 用假门面所以
+    // 无标签），故按段定位比次序、不按整串比较
+    expect(firstTail).toContain(
+      '[hook echo UserPromptSubmit] 需求：用中文回答',
+    );
+    expect(firstTail).toContain('[hook echo SessionStart] 常驻：保持简洁');
+    expect(firstTail.indexOf('第一问')).toBeLessThan(
+      firstTail.indexOf('需求：用中文回答'),
+    );
+    expect(firstTail.indexOf('需求：用中文回答')).toBeLessThan(
+      firstTail.indexOf('常驻：保持简洁'),
+    );
+    // system 在场、带助手提示词，且不带 hook 上下文（前缀稳定：连续轮次
+    // system 字节一致——hook 每轮给的上下文不进 system，裁定 R103）
+    expect(first[0].getType()).toBe('system');
+    expect(systemOf(first)).toContain('稳定 system 字节锚');
+    expect(systemOf(first)).not.toContain('需求：用中文回答');
+    expect(systemOf(first)).not.toContain('常驻：保持简洁');
+    const second = model.callsLog[1].messages;
+    const secondTail = textOf(second[second.length - 1].content);
+    expect(secondTail).toContain('第二问');
+    expect(secondTail).toContain('常驻：保持简洁');
+    expect(secondTail).not.toContain('需求：用中文回答');
+    expect(systemOf(second)).toBe(systemOf(first));
     // SessionStart 本进程每会话只评估一次；UserPromptSubmit 每回合
     expect(runs.filter((run) => run.event === 'SessionStart')).toHaveLength(1);
     expect(runs.filter((run) => run.event === 'UserPromptSubmit')).toHaveLength(
@@ -465,14 +510,121 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     expect(runner.stop(sessionId)).toBe(false);
   });
 
+  it('正常完成的回合在 Stop 评估期间被停止：turn_end 仍记 completed、finish 照发、不续跑、注册释放（R104）', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: db.dataRoot,
+      appVersion: 'test',
+    });
+    // 声明与赋值分离（Stop 回调须前向引用 runner，而 runner 构造又依赖
+    // hooks——构造序所迫，prefer-const 不适用）
+    // eslint-disable-next-line prefer-const
+    let hooked: ChatRunnerService | undefined;
+    const { hooks } = makeHooks(
+      {
+        // 「停止」落在 Stop 评估期间：回合输出已完整、finish 将照发
+        Stop: () => {
+          hooked?.stop(sessionId);
+          return says({ decision: 'block', reason: '不该续跑' });
+        },
+      },
+      { transcripts },
+    );
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner([say('完')], hooks, transcripts);
+    hooked = runner;
+    const chunks: ChatStreamChunk[] = [];
+    await runner.run({
+      sessionId,
+      content: '开始',
+      onChunk: (chunk) => chunks.push(chunk),
+    });
+    expect(model.calls).toBe(1);
+    expect(chunks.filter((chunk) => chunk.type === 'finish')).toHaveLength(1);
+    expect(runner.stop(sessionId)).toBe(false);
+    await transcripts.touch(sessionId);
+    const records = parseTranscriptText(
+      readFileSync(
+        join(db.dataRoot, 'transcripts', `${sessionId}.jsonl`),
+        'utf8',
+      ),
+    ).records;
+    expect(
+      records.filter((record) => record.type === 'turn_start'),
+    ).toHaveLength(1);
+    // 修复前这里读评估后的实时信号 → aborted（回合输出完整却记成中止）
+    expect(
+      records
+        .filter((record) => record.type === 'turn_end')
+        .map((record) => (record as { status: string }).status),
+    ).toEqual(['completed']);
+  });
+
+  it('续跑意图登记后、收尾窗口内被停止：不续跑、注册不泄漏、可再次发送', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['Stop']);
+    const transcripts = new SessionTranscriptService(db.prisma, {
+      dataRoot: db.dataRoot,
+      appVersion: 'test',
+    });
+    let stopCalls = 0;
+    const { hooks } = makeHooks(
+      {
+        Stop: () => {
+          stopCalls += 1;
+          return stopCalls === 1
+            ? says({ decision: 'block', reason: '继续' })
+            : OK;
+        },
+      },
+      { transcripts },
+    );
+    await approveAll(hooks, workspaceId);
+    const { runner, model } = makeRunner(
+      [say('初稿'), say('再次发送')],
+      hooks,
+      transcripts,
+    );
+    let finishes = 0;
+    await runner.run({
+      sessionId,
+      content: '写文章',
+      // 「停止」落在首个 finish 推出之后（Stop 评估已登记续跑意图、注册留给
+      // 续跑轮）——续跑轮起跑前的窗口
+      onChunk: (chunk) => {
+        if (chunk.type === 'finish' && finishes === 0) {
+          finishes += 1;
+          runner.stop(sessionId);
+        }
+      },
+    });
+    expect(model.calls).toBe(1);
+    expect(finishes).toBe(1);
+    await transcripts.touch(sessionId);
+    const records = parseTranscriptText(
+      readFileSync(
+        join(db.dataRoot, 'transcripts', `${sessionId}.jsonl`),
+        'utf8',
+      ),
+    ).records;
+    expect(
+      records.filter((record) => record.type === 'turn_start'),
+    ).toHaveLength(1);
+    expect(runner.stop(sessionId)).toBe(false);
+    // 泄漏的后果是再次发送永远 CONCURRENT_REQUEST——必须可再发送
+    await runner.run({ sessionId, content: '再来' });
+    expect(model.calls).toBe(2);
+  });
+
   it('describeSendError（R79）：HOOK_PROMPT_BLOCKED 前缀码拆出 hook 理由；其余错误码照旧', () => {
     expect(
       describeSendError(new Error('HOOK_PROMPT_BLOCKED: 今晚不加班')),
     ).toEqual({ code: 'HOOK_PROMPT_BLOCKED', message: '今晚不加班' });
-    expect(describeSendError(new Error('NO_MODEL'))).toEqual({
-      code: 'NO_MODEL',
-      message: expect.stringContaining('未选择模型'),
-    });
+    expect(describeSendError(new Error('NO_MODEL')).code).toBe('NO_MODEL');
+    expect(describeSendError(new Error('NO_MODEL')).message).toContain(
+      '未选择模型',
+    );
     expect(describeSendError(new Error('WHATEVER'))).toEqual({
       code: 'WHATEVER',
       message: '会话执行失败: WHATEVER',

@@ -570,8 +570,9 @@ export default function CaseDetailView() {
     nonce: number;
   } | null>(null);
   // 事件回调闭包免重订阅的最新 draft（录制事件随时到达，订阅不随 draft
-  // 变化重建；ref 经 effect 同步——RunDetail targetRef 先例）。注意其
-  // steps 只作编辑态守卫——写补丁一律走函数式（fix #2）
+  // 变化重建；ref 经 effect 同步——hooks/use-run-observe 的
+  // useRunStartedFollow 同款）。注意其 steps 只作编辑态守卫——写补丁一律
+  // 走函数式（fix #2）
   const draftRef = useRef(draft);
   useEffect(() => {
     draftRef.current = draft;

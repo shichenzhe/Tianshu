@@ -51,7 +51,7 @@ export default function NewTaskView() {
 
   // 外部预填（uitest 域「让 AI 修复」经 sessionStorage 传递 prompt，
   // T12）：挂载时读取一次即清除；只填输入框不自动发送，用户确认后发
-  // （key 单份在 uitest/lib/heal-prompt，写入方 = RunDetail）
+  // （key 单份在 uitest/lib/heal-prompt，写入方 = 运行结果页 RunView）
   useState(() => {
     const prompt = sessionStorage.getItem(HEAL_PROMPT_STORAGE_KEY);
     if (prompt !== null) {

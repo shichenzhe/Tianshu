@@ -712,10 +712,11 @@ export const IPC_EVENT_ALLOWLIST = [
   "backup:progress",
   // UI 测试观察帧流（uitest T7/T9）：CDP screencast 帧 jpeg base64 推渲染层
   // DetailPanel 测试观察 tab（preload 拒听非白名单事件）；runStarted（二期
-  // T4/R21）：重放 runId 先行事件（createRun 后推送，RunDetail 据此挂载
-  // 「运行中」实时区并切帧目标）；runFinished（三期 Task 1）：重放完成
-  // 事件（replayCase 返回前推送、与 observe 解耦，payload {runId, caseId,
-  // status}，CaseDetailView 据此失效 run 详情单数键）
+  // T4/R21）：重放 runId 先行事件（createRun 后推送；运行结果页 RunView 据
+  // 此切到新运行并收它的帧，旧详情页 CaseDetailView 据此跳到这次运行的
+  // 结果页）；runFinished（三期 Task 1）：重放完成事件（replayCase 返回前
+  // 推送、与 observe 解耦，payload {runId, caseId, status}；渲染层由
+  // src-react/lib/query-invalidate-events 全局失效 ["uitest"] 前缀来刷新）
   "uitest:screencastFrame",
   "uitest:runStarted",
   "uitest:runFinished",

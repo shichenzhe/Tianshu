@@ -6,7 +6,7 @@
  * name+schemaHint / wait 条件要点 / screenshot note）。可选 results
  * （运行详情态）：按 stepIndex 对齐叠加行尾步骤状态与 detail 文本。
  * T12 收敛：摘要/kind 文案与 parseSteps 校验文案走 lib/display 单份；
- * 运行详情的截图预览/耗时由 components/RunDetail 承载。
+ * 运行结果的截图预览/耗时由运行结果页承载（components/run-viewer）。
  * 解析失败/空步骤各给显式态，不静默空白。
  */
 import { useTranslation } from "react-i18next";

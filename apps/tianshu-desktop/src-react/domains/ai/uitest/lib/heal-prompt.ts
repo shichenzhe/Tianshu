@@ -27,7 +27,7 @@ import {
 import type { UitestCaseRow, UitestRunDetail } from "../api/uitest.api";
 import { kindLabelKey, parseStepsOrEmpty } from "./display";
 
-/** 新建任务页读取的 sessionStorage key（写入方 = RunDetail） */
+/** 新建任务页读取的 sessionStorage key（写入方 = 运行结果页 RunView） */
 export const HEAL_PROMPT_STORAGE_KEY = "uitest-heal-prompt";
 /** prompt 软上限（与输入卡 2000 字提示线同量级，留模板余量） */
 export const HEAL_PROMPT_SOFT_LIMIT = 1900;

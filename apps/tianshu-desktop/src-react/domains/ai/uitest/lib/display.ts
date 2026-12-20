@@ -4,7 +4,7 @@
  * 状态/触发来源/步骤 kind 的 i18n key 拼接、步骤计数、parseSteps 校验
  * 文案与步骤摘要。upperFirst、parseStepsOrEmpty（兜底解析→空列表）、
  * 「parseSteps 抛错→文案」与「标签输入→tagsJson」单份在此
- * （StepTimeline/create-case-dialog/CaseDetailView/RunDetail 共用）。
+ * （StepTimeline/create-case-dialog/CaseDetailView/RunView 等共用）。
  * runStatusKey 对 status 穷举但消费侧不写依赖 running 死分支的穷举
  * switch（runCase 返回恒为终态）。
  * stepKindLabelKey（DR 批2 Task 6）：结果行上的 stepKind 是 string（不是
@@ -77,7 +77,7 @@ export function triggerTypeKey(triggerType: UitestTriggerType): string {
   return `uitest:run.trigger${upperFirst(triggerType)}`;
 }
 
-/** 步骤快照防御解析：成功得步骤序列，失败得空列表（RunDetail 快照对照 /
+/** 步骤快照防御解析：成功得步骤序列，失败得空列表（RunView 快照对照 /
  *  heal-prompt 修复组装 / countSteps 三处同形 try/catch 兜底收敛单份，
  *  合后跟进批 DRY） */
 export function parseStepsOrEmpty(stepsJson: string): UitestStep[] {
@@ -267,8 +267,8 @@ function waitSummary(step: Extract<UitestStep, { kind: "wait" }>): string {
   return `${head}selector ${chain}`.trim();
 }
 
-/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与
- *  RunDetail 共用单份） */
+/** 各 kind 摘要正文（kind 名/图标之外的补充信息；StepTimeline 与编辑器
+ *  StepsEditor 共用单份——运行结果页的清单走 lib/step-sentence） */
 export function stepSummaryText(step: UitestStep): string {
   switch (step.kind) {
     case "goto":

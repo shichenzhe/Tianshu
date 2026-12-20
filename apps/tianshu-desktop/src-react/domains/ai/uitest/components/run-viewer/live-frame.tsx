@@ -12,9 +12,8 @@
  *   干等）。每次进入这个状态都重新起算——页面经 runStarted 切到新 run 时
  *   本组件可能不重挂，只是帧被清空（R-33）。
  * live 只管「运行中」徽标与等待文案：运行结束后这两样隐藏，末帧留着可
- * 看——与旧详情页的守卫（RunDetail.tsx 的 liveVisible）同口径；防的是
- * 「运行中」无限期滞留（runStarted 先于浏览器启动推送、启动失败时 run 落
- * terminal），不是藏画面。
+ * 看；防的是「运行中」无限期滞留（runStarted 先于浏览器启动推送、启动
+ * 失败时 run 落 terminal），不是藏画面。
  * 迁自 components/RunDetail.tsx 的观察区（旧详情页那份随旧页退场）。
  */
 import { useEffect, useState, type JSX } from "react";

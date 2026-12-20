@@ -2453,7 +2453,7 @@ describe("runHooks", () => {
       },
     });
     expect(decision.decision).toBe("deny");
-    expect(decision.errors).toEqual([{ label: "https://x", text: "ECONNREFUSED" }]);
+    expect(decision.errors).toEqual([{ label: "https://x", text: "ECONNREFUSED", outcome: "error" }]);
   });
 
   it("缺对应类型的执行器 → error；进入时信号已中止 → 空决议、零执行", async () => {
@@ -4753,7 +4753,7 @@ describe("UserPromptSubmit", () => {
     expect(await t.service.userPromptSubmit({ sessionId: 5, prompt: "hi", permissionMode: "default" })).toEqual({ context: "[hook ctx.sh] 注意时间" });
     t.command.mockResolvedValueOnce({ outcome: "timeout", exitCode: null, stdout: "", stderr: "" });
     await t.service.userPromptSubmit({ sessionId: 5, prompt: "hi", permissionMode: "default" });
-    expect(t.broadcast).toHaveBeenCalledWith("hooks:systemMessage", { message: "[hook ctx.sh] timeout", sessionId: 5 });
+    expect(t.broadcast).toHaveBeenCalledWith("hooks:systemMessage", { message: "[hook ctx.sh] 超时", sessionId: 5 });
   });
 });
 
@@ -4986,6 +4986,7 @@ import {
   type HookEventName,
   type HookExecutor,
   type HookPayloadBase,
+  type HookRunOutcome,
   type HookPermissionMode,
   type HookResult,
   type HookScope,
@@ -5042,6 +5043,16 @@ const STOP_BLOCKED_PREFIX =
   "上一轮回答被 Stop hook 拦下，请根据以下说明继续完成本轮任务后再结束：";
 const STOP_CONTEXT_PREFIX =
   "Stop hook 为本轮追加了以下说明，请据此继续后再结束：";
+/** 非阻断错误的中文说明（错误条目无输出预览时用；主进程文案，同 STOP_HOOK_LIMIT_MESSAGE 先例——裁定 R35） */
+const OUTCOME_NOTE: Readonly<Record<HookRunOutcome, string>> = {
+  success: "",
+  blocked: "阻断",
+  denied: "已拒绝",
+  error: "出错",
+  timeout: "超时",
+  aborted: "已中止",
+  invalidOutput: "输出无效",
+};
 
 export type HookStartSource = "startup" | "resume" | "compact";
 type PermissionMode = HookPermissionMode;
@@ -5797,7 +5808,10 @@ export class HookService {
     }
     if (PROMPT_EVENTS.has(event)) {
       for (const error of decision.errors) {
-        this.systemMessage(`[hook ${error.label}] ${error.text}`, sessionId ?? undefined);
+        this.systemMessage(
+          `[hook ${error.label}] ${error.text || OUTCOME_NOTE[error.outcome]}`,
+          sessionId ?? undefined,
+        );
       }
     }
     const denied = decision.decision === "deny" || decision.decision === "block";

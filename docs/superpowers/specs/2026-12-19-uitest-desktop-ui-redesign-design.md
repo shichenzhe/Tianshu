@@ -502,7 +502,9 @@ src-react/domains/ai/uitest/
 
 **以后再做的**（本轮明确不做）：运行前覆盖变量、目录与用例的拖拽、AI 工具面设置优先级和目录、运行录像、编辑器内嵌实时画面、自动清理旧记录、团队侧的目录和优先级同步、凭据变化进版本历史、循环块内部的逐步差异。
 
-## 15. 执行期勘误（2026-12-20，批 1）
+## 15. 执行期勘误
+
+### 批 1（用例库，2026-12-20）
 
 批 1（用例库）执行期间确认的勘正，Task 16 收尾时追加。§0–§14 的正文保持原样；写批 2–4 的计划时以本节为准。标「订正」的是原文与实现不一致、以实现为准的；标「补充」的是原文没写、实现时才定下来的。计划文档的同类勘误见 `docs/superpowers/plans/2026-12-19-uitest-desktop-ui-redesign-batch1.md` 末尾的「执行期勘误」。
 
@@ -529,6 +531,45 @@ src-react/domains/ai/uitest/
 - **DR66 的通道表——`uitest:runMany`（订正，终审修复波）**：返回项的 `status` 与 `finished` 事件的 `runId` 取的是 `replayCase` 返回的那条运行的摘要（通道层注入的 `replay` 就是它），不是原文的「该用例最后一条运行」。`replayCase` 的选法是工程版批 1 EN5 的那条：数据集展开的多条运行里取 `failed` 的那组（多组都失败取最后一组；首组是 `error` 时保持首组），没有 `failed` 取首组；组内重试时末次尝试不是 `failed` 就取末次，否则取首次。用例的 `lastRunStatus` / `lastRunId`（列表「最近结果」）按 id 最大的已收口运行。单 run 用例两者相同；多 run 时会分叉——数据集 `[失败, 通过]`：批量结果是 failed、`finished.runId` 指那条失败的运行，而「最近结果」是通过；数据集 `[通过, 通过]`、重试耗尽 `[失败, 失败]`：`status` 一致，`finished.runId` 指的不是最后一条。取 `failed` 的那条是刻意的（计划 Task 8 即如此）：有一组数据没过就该算没过，那条失败才是可操作的。批 2 的运行页深链用事件里的 `runId`，不要按「最后一条运行」去对它。
 - **§11 测试策略（订正）**：`.tsx` 测试与 E2E 脚本在类型检查门内（`tsconfig.witness.json` 的 include 含 `tests/uitest/**/*.tsx`，`tsconfig.e2e.json` 含两个 E2E 入口），`.ts` 测试不在。仓库没装 jest-dom，断言直读 DOM。`tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` 批 1 后是 28 项。桌面 E2E 批 1 后是 64 条（路径 A–T）——C14 与 §11 表格里的「十九条路径」是批 1 之前的数。
 - **§13 文档同步（订正）**：`npm run test:e2e:ui` 失效的原因——`vitest.e2e.config.ts` 的 include 指向 `tests/ai/server/e2e-ui-smoke.ts`，而文件在 2026-12-02 `domains/server → console` 改名时随目录搬到了 `tests/ai/console/e2e-ui-smoke.ts`（提交 `6d762943`），include 没跟着改。不在本战线修，已入复杂度台账 P3-39。另：术语表在批 1 只加「目录」「版本历史」两个词与「本地字段 / 中心库同步字段」的区分；「概览」「运行记录」随批 2、批 4 的页面一起加。
+
+### 批 2（运行结果，2026-12-21）
+
+批 2（运行结果）执行期间确认的勘正，Task 10 收尾时追加。口径同上：标「订正」的是原文与实现不一致、以实现为准的；标「补充」的是原文没写、实现时才定下来的。这里只记与规格条文相关的；计划文档自身的勘误（任务级细节、被更正的三条裁定 R-11 / R-17 / R-23）见 `docs/superpowers/plans/2026-12-20-uitest-desktop-ui-redesign-batch2.md` 末尾的「执行期勘误」。
+
+- **DR9（补充）**：一句话描述落在 `lib/step-sentence.ts`（`stepSentence`）——现在只有运行结果页的步骤清单在用（`components/run-viewer/step-list-pane.tsx`），批 3 的 `StepList`（DR42）接上后两处共用。实现时定下来的细则三条。目标：只有 act 把目标写进句子（「点击「查询」」），断言 / 抽取与 press / upload 的目标由调用方放在单独的「定位器列」里（`locatorLabel`；哪些步骤属于这一类由 `sentenceOmitsTarget` 单份判定）——原文「断言的目标放在单独的定位器列」对 press / upload 也成立，它们的句子只有按键与文件数。框架前缀「（框架内）」只给「frames 非空且执行面确实消费 frames」的步骤（`framesConsumedByStep`，与步骤摘要的 `framePrefix` 同口径）——`wait url`、`expect url` 这类执行面忽略 frames 的形态带了 frames 也不套，免得读成「在框架里执行」。`not` 按 DR9 原文在句首加「不」（「不文本包含「欢迎」」）；改成自然语序要按 matcher 加否定键，属规格变更，本批没做，留给用户定。另：没带的参数按空串或 0 渲染（「等 0 毫秒」）——不完整步骤被编辑器的完整度闸拦着，落库的步骤不会这样。
+- **DR20 / DR23（补充）**：用例页「最近结果」格在有 `lastRunId` 时包成按钮，点了带 `state.caseId` 进运行结果页；进行中的那次运行还没写进 `lastRunId`，格里的「运行中」徽标不在链接里——要看实时画面走运行结果页。旧详情页：运行历史行点击与 `runStarted`（同一用例）都跳到运行结果页（带 `state.caseId`），页内不再有运行详情、`runFinished` 订阅删掉，刷新由全局失效负责。过渡期行为（批 3 重建时一并定）：编辑态草稿脏时点「重放」→ 开跑后程序化导航撞上离开守卫（`useBlocker`），弹「有未保存的修改」；选「留下」则运行在后台跑完。
+- **DR29（补充）**：标题行拆在 `components/run-viewer/run-header.tsx`。「让 AI 修复」仅 `failed` 且用例查得到（与 DR32 的摘要卡同一个门、同一个处理函数——修复要用到用例行），跳新任务页 `/module/ai/new`。用例查不到（`caseGet` 回 null）时「用例名」那一段出占位「用例已删除」且不是链接；用例读取失败时 toast 一次原因、这一段先不出、不说「已删除」。「复制运行编号」成功后 1.5 秒内显示「已复制」。
+- **DR30（订正 + 补充）**：
+  - 订正：「没有汇总行说明块失败了」对运行中的块与被跳过的块不成立——没有汇总行只说明块还没有通过；父行取子行里最坏的状态，这条规则不变。
+  - 补充（耗时算法，原文没规定）：有汇总行取汇总行的；没有汇总行取组内叶子行之和，跳过「块类型且通过」的行——那是嵌套在里面、已经通过的内层块的汇总行（执行核在外层组的中途落表，耗时以它自己的块首起算、已覆盖它自己的子行），把它和它的子行一起加会把内层块多算一遍。
+  - 补充（子行）：子行不生成一句话描述（结果表里没有子步在块内的位置，对不上快照），显示「类型徽标 + 动作 + 结果原文」，序号 `N.1`、`N.2`…；块类型的子行（内层块的汇总行）把 `detail`（如「共 2 轮」）按普通文字显示；类型徽标对已知的 kind 翻译出来，结果行带了 schema 里没有的值才显示原值；每条子行有读屏可读的状态文字。
+  - 补充（结构）：清单是普通 `<ul aria-label>` + 按钮行，选中用 `aria-current="true"`——不是 listbox（没有方向键游走的 listbox 是半套部件；§14「上下键移动选中」本批没做）。
+- **DR31（订正 + 补充）**：
+  - 订正：「没有截图时显示「这一步没有截图」」对视觉步同样成立——视觉步没有实际截图（被跳过、没落图）时不单摆基线，整组按空态处理并链接到用例配置。
+  - 补充：截图按大图显示（`run-image.tsx` 的 `RunImage`，放大框占视口 90%）；「实际 / 基线 / 差异」单图模式只加载选中的那一张，差异图行上带了才出「差异」，「并排」打开后有几张图摆几张；看图状态（单图看哪一张、是否并排）由查看器持有——换选中的步、切到别的标签再回来都不复位，页面换运行时复位。「设为新基线」只在运行结束后出。
+  - 补充（存量行为，台账 P3-91）：「基线」一张恒按旧名 `uitest/baselines/<caseId>/step-<n>.png` 请求，主进程 `uitest:screenshotRead` 对 baselines 域回「同目录 `step-<n>@*.png` 里 mtime 最新的一份」——多视口基线并存时，预览的不是这次运行按视口比对的那一份（预览近似）。
+  - 补充：诊断三标签的可用性——运行中只留「截图」加「结束后可看」；没有 trace（迁移前的旧运行、验证运行）只留「截图」加「没有诊断数据」；trace 读取失败时四个标签照常、网络 / DOM 给空态。「网络」是当前步的请求加可展开的「本次运行的全部请求（N）」（trace 的环形缓冲 500 条上限）。
+- **DR32（补充）**：「在编辑器里看这一步」跳 `?edit=1&step=N`，N 是从 0 起的顶层序号、与运行结果页的 `?step=N` 同口径——批 3 的编辑器沿用；错误摘要卡与标题行的两个「让 AI 修复」共用一个处理函数。
+- **DR33（订正 + 补充）**：
+  - 订正：「数据集和重试会产生多条运行，实时画面只挂第一条（现状如此），后面的按条切过去」——实际是按用例跟随：同一用例的 `runStarted` 到了，页面就 `replace` 切到新运行（计划裁定 R-19）；数据集、重试的多条运行依次跟过去、停在最后一条，每条都看得到实时画面，帧按 runId 过滤不串台；用户仍可从运行记录页逐条回看。旧详情页的订阅本就按 caseId 切页，「只挂第一条」与它不符。
+  - 补充（实时区的三态）：运行中且还没收到帧显示「等待画面」，满 3 秒仍无帧改「这次运行没有实时画面」，帧到了替换成画面；运行结束后「运行中」徽标与等待文案隐藏、末帧留着可看；既没有帧又不在运行时整个区域不渲染。行运行 / 批量运行 / 定时回归（`observe=false`）的结果页，3 秒后看到的是「没有实时画面」的说明（台账 P3-66 随之清偿）。
+- **DR34（补充）**：「打开用例」只在来路带了用例 id（路由 `state.caseId`）时出现——运行记录页、用例页「最近结果」、旧详情页导航时都带；直接贴 URL 进来没有，只给「返回运行记录」。路由参数不是纯数字按不存在处理、不发查询。
+- **DR35 / DR36（补充）**：筛选放 URL 查询参数（`status` / `trigger` / `range` / `q` / `page`，等于缺省值的键不写）；搜索 300 毫秒防抖，输入法合成期间不写回、上屏后补排。统计条五格的计数来自通道出参的 `counts`、不受状态格影响。表格用裸 `<table>` + 表格基件——基件 `<Table>` 自带一层 `overflow-auto` 包裹，粘性表头贴不住（批 1 的 `CaseTable` 同款）；行内用例名是做同一件事的 `Link`（键盘可达），行点击只导航一次；失败原因格是类别文案、没有显示「—」，运行级错误挂在这一格的 `title` 上。空态里统计条与工具条都留着（空态也要能改筛选、能清理），分页只在有行时渲染。
+- **DR37（订正 + 补充）**：
+  - 订正：「再重算受影响用例的最近结果」在事务提交之后、删目录之前做，按 500 个用例一批调 `recomputeLastRun`（它的 `IN` 列表同受 SQLite 绑定参数上限约束——计划漏了这一点）。
+  - 补充（候选）：本人、本工作空间、`status <> 'running'`、`COALESCE(finishedAt, startedAt)` 早于截止时刻——运行中的被状态与时间两个条件各自拦下（E2E 路径 U 钉了「40 天前开始、状态仍是 running」的不在候选里）；`beforeDays` 只收 30 / 90 / 180。
+  - 补充（预览与孤儿目录）：预览零写入；`count` 只数库里的运行行，`bytes` 是候选目录与孤儿目录（`uitest/runs/` 下名字是整数、库里没有对应 `testRun` 行的子目录）的字节数之和；孤儿目录不分归属（目录是全机一份，只要有运行行——别人的、运行中的——就不是孤儿），没有候选时也照删。
+  - 补充（真删的顺序与取舍，台账 P3-94）：盘上目录清单在动库之前取 → 一个事务里按批删步骤结果再删运行行 → 重算最近结果 → 删候选与孤儿的目录；单个目录删不掉只记 warn（行已删、目录留下成孤儿，下次清理顺带回收）；`bytes` 在删之前算、目录删不掉也计入（对话框写的是「释放约」）。
+  - 补充（对话框）：预览经 React Query 取（键 `["uitest","runs","prunePreview",workspaceId,beforeDays]`，`enabled: open`）；删除进行中拒绝关框（Esc / 遮罩 / 叉），否则关框重开后可以再点一次「删除」；真删成功后除运行列表外还失效 `["uitest","cases"]` / `["uitest","runStats"]`（主进程重算了最近结果，全局 staleTime 30 秒）。
+  - 补充（回到最后一页）：清理之后当前页空了自动回到最后一页，总页数至少 1——全删光回第 1 页；回退在途的空占位按读取态显示，不闪空态。
+- **DR66 的通道表（订正）**：
+  - `uitest:runListAll`：出参在 `{ rows, total }` 之外多一个 `counts`（通过 / 失败 / 异常 / 运行中各多少条，按「除状态之外的同一组筛选」算——统计条用它，切换状态格时各格计数不变）。行不带 `stepsSnapshotJson` 与 `sessionId`（一页 50 条、每条整份步骤快照没有消费方），带 `caseName` 与 `folderId`；日期在出参里是 ISO 字符串（主进程回 `Date` 实例，渲染层归一）。`from` 含、`to` 不含；`limit` 取值 1–200；别人的用例 id 当 `caseId` 传进来回空页，不报错、不泄露存在性。三条查询（一页行 / 总数 / 分状态计数）依次执行、不在同一事务（台账 P3-93）。
+  - `uitest:runPrune`：入参与原文一致，`beforeDays` 只收 30 / 90 / 180；出参 `{ count, bytes }` 的口径见 DR37。
+  - 「用例详情的运行记录标签页带 `caseId` 调它」是批 3 的事——本批只有运行记录页在调；旧通道 `uitest:runList` 本批不动，留给批 3（DR72）。
+- **DR78（订正）**：查询键的实际形状——运行记录页 `["uitest","runs","list",workspaceId,状态格,触发方式,时间范围,搜索词,页码]`（第三个元素是 `"list"`；旧详情页的 `["uitest","runs",caseId]` 保留到批 3，两者不相撞，但 `runStarted` 的 `["uitest","runs"]` 前缀失效同时盖到两者）；运行详情 `["uitest","run",runId]`；trace `["uitest","trace",runId]`（运行结束后才启用——运行中拉会把 `{trace:null}` 落进缓存且无人失效）；截图 `["uitest","screenshot",runId,相对路径]`；清理预览 `["uitest","runs","prunePreview",workspaceId,beforeDays]`；用例 `["uitest","case",caseId]`。原文的 `["uitest","runs",筛选]` 字面成立，只是键里放的是语义筛选、不放算出来的时间下界（相对时间每次渲染都变，放进键会不停重取）。
+- **DR79 / DR80 / §9（订正 + 补充）**：`components/RunDetail.tsx` 与 `tests/uitest/run-detail.test.tsx` 已于批 2 删除；搬出的四个定义（`isVisualStepRow` / `parseDiffRatio` / `STEP_DOT_CLASS` / `STEP_STATUS_CLASS`）在 `lib/run-viewer.ts`——`components/StepTimeline.tsx` 另有一份同名的 `STEP_STATUS_CLASS`，批 4 随文件删除（DR55）。`TraceStepSection.tsx` 保留（团队面板与新查看器都在用它的 `NetworkEntryList` / `traceStepAtRow` / `TraceLoadState`）。§9 结构图里批 2 实际落的文件：`components/run-viewer/` 下 `run-viewer.tsx`（标签壳）、`screenshot-tab.tsx`、`network-tab.tsx`、`dom-tab.tsx`、`step-detail-tab.tsx`、`run-image.tsx`、`live-frame.tsx`、`step-list-pane.tsx`、`error-summary-card.tsx`、`run-header.tsx`、`toggle-button.tsx`；`components/` 下 `runs-toolbar.tsx`、`runs-table.tsx`、`runs-states.tsx`、`runs-classes.ts`、`prune-runs-dialog.tsx`；`lib/` 下 `run-viewer.ts`、`run-list.ts`、`step-sentence.ts`；`hooks/use-run-observe.ts`（`useRunFrames` / `useRunStartedFollow`）与 `hooks/use-uitest-workspace.ts`；路由 `uitest/runs`（`RunsView`）与 `uitest/runs/:runId`（`RunView`），顶栏标签「用例 / 运行 / 凭据 / 团队」。DR80「那 61 条用例是这次抽取的回归网」：`case-detail-view.test.tsx` 批 2 后是 **78 条**（原 81 条里受影响的 9 条——4 改写、5 删除——加 2 条新用例），批 3 抽取录制编排时以 78 条为准。
+- **§11 测试策略（订正）**：桌面 E2E 批 2 后是 **69 条**（路径 A–U；批 2 加路径 U 五组断言——运行记录查询、搜索转义、清理预览、清理真删、清理分批）。`run-detail.test.tsx`（29 条）已随 `RunDetail.tsx` 删除——它钉的行为在 Task 5 / Task 7 已由 `run-view.test.tsx`、`run-viewer-screenshot.test.tsx`、`run-viewer.test.tsx`、`run-viewer-tabs.test.tsx` 与 `live-frame.test.tsx` 接住，Task 9 删旧文件前逐条核过落点；`credential-panel.test.tsx` 8 → 7（「RunDetail error 步骤行」那条随组件删除）。`tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` 批 2 后是 30 项（白名单里的 uitest invoke 通道 37 个，仍缺 7 个——台账 P3-40）。
+- **§13 文档同步（订正）**：术语表批 2 加的是「运行记录 / 运行结果」一对——§13 原文列的四个词里没有「运行结果」，两页名字相近，一并入表（`docs/architecture/glossary.md` §八）；「概览」仍随批 4。
 
 ## 附：[M] 裁定一览
 

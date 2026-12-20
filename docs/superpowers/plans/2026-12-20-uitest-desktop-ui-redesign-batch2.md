@@ -29,13 +29,13 @@
 
 - **R-9** 实时订阅拆成两个 hook：`useRunFrames(runId)` 只认当前这次运行的帧；`useRunStartedFollow(caseId, onStarted)` 订阅 `uitest:runStarted`，页面自己决定怎么导航。「是否在运行」只看 `run.status === "running"`，不再由事件置位——旧实现里 `runStarted` 置的 `live` 与 run 状态是两份真相。
 - **R-10** `?step=N` 的 N 是从 0 起的顶层步序号（与 `stepIndex` 同口径）；界面上的「第 N 步」「N.1」一律从 1 起显示。批 3 的「在编辑器里看这一步」`?edit=1&step=N` 沿用这个口径。默认选中不写进 URL，用户点了某一步才写。
-- **R-11** 步骤归组：按顶层序号分组；「汇总行」= 组内最后一行、且是块类型（`loop` / `branch`）、且通过。父行状态取汇总行的，没有汇总行取组内最坏的（异常 > 失败 > 跳过 > 通过）；父行耗时取汇总行的，没有就组内求和。
+- **R-11** 步骤归组：按顶层序号分组；「汇总行」= 组内最后一行、且是块类型（`loop` / `branch`）、且通过。父行状态取汇总行的，没有汇总行取组内最坏的（异常 > 失败 > 跳过 > 通过）；父行耗时取汇总行的，没有就组内求和。 **【执行期更正，2026-12-21】**「没有就组内求和」要补一句：跳过「块类型且通过」的行（已通过的内层块的汇总行）——失败的外层块里有通过的内层块时，全组求和会把内层块多算一遍。见末尾「执行期勘误」§2 的 Task 4。
 - **R-12** 子行不生成一句话描述（结果表里没有子步在块内的位置，对不上快照）——显示「类型徽标 + 动作 + 结果原文」，序号 `N.1`、`N.2`…。
 - **R-13** 查看器看一个块时取的「焦点行」是组内第一条失败或异常的行，没有就是汇总行，再没有就是最后一行；截图取焦点行的，没有就取组内第一张有图的行。
 - **R-14** 标签用内联的 `role="tab"` 按钮实现（仓库没有 `tabs.tsx`，不新增依赖）。
 - **R-15** trace 为 null（迁移前的旧运行、会话里保存用例时的验证运行）时隐藏网络 / DOM / 步骤详情三个标签，标签栏下面一行说明；运行中同理，并写明结束后可看。
 - **R-16** 「第 j 次尝试」只在 `attempt > 1` 时显示（第一次尝试是常态，不显示）；「第 i 组」在 `datasetIndex` 非 null 时显示。
-- **R-17** 「返回」：站内有过导航（`location.key !== "default"`）就 `navigate(-1)`，否则去运行记录页。
+- **R-17** 「返回」：站内有过导航（`location.key !== "default"`）就 `navigate(-1)`，否则去运行记录页。 **【执行期更正，2026-12-21】**判据从 `location.key` 改为历史栈下标（`window.history.state.idx > 0`；拿不到下标时退回看 key）——`replace` 写 `?step=N` 会换 key，只看 key 会把「直接落地、点过一步」误判成站内来过。见末尾「执行期勘误」§2 的 Task 7。
 - **R-18** 运行不存在时，「打开用例」只在来路带了用例 id（路由 `state.caseId`）时出现；否则只给「返回运行记录」。
 - **R-19** 「重新运行」不等这次运行结束；同一用例的 `runStarted` 到了，页面就切到新的运行（`replace`，不堆历史）。数据集、重试会连续产生多次运行，页面逐次跟过去——规格 DR33 说「实时画面只挂第一条，后面的按条切过去」，自动跟随是它的超集，用户仍然可以点运行记录页逐条回看。「让 AI 修复」只在运行状态是 `failed` 时出现。
 - **R-20** 视觉步的截图标签默认显示「实际」；「并排」打开后有几张图摆几张；单图模式只加载选中的那一张。
@@ -44,7 +44,7 @@
 **运行记录页**
 
 - **R-22** 运行记录页的筛选放 URL 查询参数（`status` / `trigger` / `range` / `q` / `page`），时间范围缺省「全部」。理由：进运行结果页再返回是这个页面的主路径，筛选不在 URL 里就会在返回时丢。搜索输入 300 毫秒防抖。（批 1 的用例页把筛选放在组件状态里，进详情再返回会丢——两页做法不一致，记进复杂度台账，批 4 收尾时统一。）
-- **R-23** 清理之后当前页空了（总条数变少）自动回到最后一页。
+- **R-23** 清理之后当前页空了（总条数变少）自动回到最后一页。 **【执行期更正，2026-12-21】**Task 8 的 Step 里写的 `total > 0` 前提去掉：`rows` 为空且 `page > totalPages(total)` 就回拨（`totalPages` 至少 1，全删光回第 1 页，URL 里不留空页号）。见末尾「执行期勘误」§2 的 Task 8。
 - **R-24** 运行记录页的查询键里放语义筛选（状态格、触发方式、时间范围、搜索词、页码），不放算出来的时间下界——相对时间每次渲染都会变，放进键会不停重取；下界在取数时现算。
 
 **接线**
@@ -1816,6 +1816,127 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 
 ---
 
-## 执行期勘误
+## 执行期勘误（2026-12-21）
 
-（执行期追加：原计划怎么写 → 实际怎样 → 为什么。读者是写批 3、批 4 计划的人。）
+> 批 2 的 Task 1–9 已全部实现并逐个过审（分支 `uitest-dr-batch2`），本节是 Task 10 收尾时追加的。计划正文保持原样（历史文档），这里只记「原计划怎么写 → 实际怎样 → 为什么」，读者是写批 3、批 4 计划的人。计划正文与派单简报分开记：标「（简报）」的是计划正文没写、派单时写错或写漏的——它们不是对计划的勘误，记下来是因为后续批次的派单会踩同样的坑。规格文档的同类勘误见它的 §15「批 2」。
+
+### 1. Global Constraints 与裁定一览的订正
+
+- **E2E 条数**：原文「现 64 条，本批加到 68 条」→ 实际 **69 条**（Task 2 评审补的第五组：501 条运行的分批事务在真库上清得掉）。
+- **裁定一览**：R-11、R-17、R-23 三条已就地标注更正（见该节）。R-9 补一条实现事实：`useRunStartedFollow(caseId, onStarted)` 是 `uitest:runStarted` 订阅的单份实现（`hooks/use-run-observe.ts`），`RunView` 与旧详情页都只用它——批 3 重建详情页时沿用，别再手写第三份监听。
+- **函数不超过 20 行**：声明式 JSX 组件与只调 hook、拼返回对象的装配 hook 按「有逻辑分支的函数 20 行以内」执行（`useRunsPage` 27 行、`RunPage` 53 行等经评审豁免）——口径未成文，台账 P3-96。
+- **Task 4 Step 6「四个定义全程只有一份」**：实情是 `components/StepTimeline.tsx` 另有一份同名的 `STEP_STATUS_CLASS`——它随 DR55 在批 4 删除，届时才真的只有一份。
+- **本机环境（派单要带）**：裸 `grep` 被接管，模式里含双引号恒不命中（Task 9 Interfaces 行与 Step 8 的 `grep` 都会假阴性）——查带引号的串用 Grep 工具或 `/usr/bin/grep`；react-router 7.18.3 的 `createMemoryRouter` 配没有根路由的扁平路由表时，导航到未登记路径会抛异常而不是渲染 404——页面测试的跳转目标必须登记；`@types/react` 19 下没有全局 `JSX` 命名空间，组件文件要 `import type { JSX } from "react"`。
+
+### 2. 逐任务的勘误
+
+**Task 1（`uitest:runListAll`）**
+
+- Step 7 的通道 handler 骨架写成同步函数，与它自己的 `rejects` 测试矛盾（校验抛出的错要以 rejected Promise 交回）→ 写成 `async`（`handleUser` 的包装本来也是 async），两个通道都是。
+- Step 1 仓储测试夹具里的 `const DAY` 没有用例用到、lint 报错 → 删。
+- `RUN_LIST_STATUSES` 在 Interfaces 块是导出的、Step 7 片段写成不导出 → 以 Interfaces 为准（`ipc-args.ts` 导出）。
+- `optionalIsoDate` 的规则补一句「Invalid Date 实例也拒」（`new Date("…")` 解得出但 `getTime()` 是 NaN 的也拒）。
+
+**Task 2（`uitest:runPrune`、`run-artifacts.ts`）**
+
+- Step 7 第 6 步「候选与孤儿的目录逐个 `artifacts.removeDir`」与同任务的测试期望（没有目录的候选不出现在 `removed` 里）冲突 → 以测试为准：盘上目录清单在动库之前取（列举失败时整次清理在这里抛出、库未动），只删清单里确有的目录。
+- `recomputeLastRun` 对去重后的 caseId 按 500 一批调——计划漏了它的 `IN` 也受绑定参数上限约束。
+- `dirBytes` 用 `lstatSync`（不跟随符号链接 / 联接，与 `rmSync` 递归删时不跟随的行为一致——算进去的就是会被删掉的）；`requireOneOf` 放宽为也收数字值集（`beforeDays` 的 30 / 90 / 180）；Step 1 夹具的 `mkdirSync` 缺 `recursive: true`。
+- 简报之外补的一条测试：真删时没有候选、只有孤儿目录，第一版不删孤儿；现在删目录只看 `dryRun`，事务与重算才看候选是否为空——预览把孤儿的体积报给了用户，确认后得真能释放。
+
+**Task 3（E2E 路径 U）**
+
+- 路径 U 用新建的工作空间（`runPathU()` 自己建），不是路径 D 的——路径 D 的空间里有前面路径留下的几十条运行，`total === 4` 在那里不成立；用户与 token 仍是路径 D 的。
+- 「`workspaceId: PATH_T_OTHER_WORKSPACE_ID` → 不含 `d1`」这条断言写错了——丁是本用户在他空间的用例，带那个 id 查本来就该返回 d1 → 改为「本空间查询没有 d1、他空间查询恰是 `[d1]`」。
+- 「搜一个反斜杠 → 空、不抛（不转义的话 `ESCAPE '\'` 后面没有字符，SQLite 会报错）」是错的——搜一个反斜杠时模式是「百分号 + 反斜杠 + 百分号」，转义符后面跟的是包裹的百分号，不报错；转义与不转义都返回空，这条断言空真 → 反斜杠的判别点换成「反斜杠 + 乙」（不转义时反斜杠吃掉自己、模式变成搜「乙」，会带出乙的 b1），单独一个反斜杠只钉「空、不抛」。
+- 「运行中的不删」只被时间条件掩护（夹具里的 running 运行是现在开始的，`status <> 'running'` 写错时不会红）→ 夹具加一条 40 天前开始、状态仍是 `running` 的运行，断言预览的 `count` 不含它、真删之后它还在；另加一条「40 天前开始、10 天前才结束」的也不在候选里（候选按 `COALESCE(finishedAt, startedAt)` 判）。
+- 断言组 68 → 69：评审补充的第五组（给新用例直插 501 条 40 天前的运行，预览恰多 501、真删后全部没了）。
+- 期望字节数不写死（PF-2）：前面的路径可能留下孤儿目录，测试先自己算；本次整跑现算得 1536。
+- 控制器派单时补的四条不在计划正文里：`from` 含端点 / `to` 不含端点各钉一条、带 `status` 筛选时 `counts` 与不带时完全相同、行的 `startedAt` / `finishedAt` 经 `new Date(...)` 能还原成插入的时刻、第五组。
+
+**Task 4（渲染层接口、三个纯函数库）**
+
+- （简报）「`run-detail.test.tsx` 61 条」写错——它是 29 条（计划正文写的 29 是对的），61 是 `case-detail-view.test.tsx` 的数。
+- Step 2 / 3 的夹具简写与类型不符：`UitestStepRow.startedAt` 是 `string`（计划写 `null`）、缺 `runId`；act 臂 `locators` 必填（press 夹具也要带）；expect 臂 `args` 必填；extract 臂 `schemaHint` 必填；upload 的 `files` 元素是 `{ name, content }`；branch 的 `op` 合法值是 `eq / neq / contains / exists`（计划测试行的 `"=="` 不合法，预期文案是 `分支：${mode} eq edit`）。
+- 「失败的分支块」的耗时预期 25 只有在跳过行 `durationMs: 0` 时成立（夹具缺省是 10，求和 35）——真实落表里跳过行就是 0。
+- 接口块的 `type SentenceT` 要导出（测试要 import 它）。
+- 拼装规则「`step.frames` 非空时整句套 `sentence.inFrame`」欠精确 → 口径是「frames 非空且执行面消费 frames（`framesConsumedByStep`）」，与 `lib/display.ts` 的 `framePrefix` 一致；`wait url` 这类忽略 frames 的步骤加前缀会误导。
+- 裁定 R-11「没有汇总行就组内求和」欠精确 → 跳过「块类型且通过」的行；「嵌套块」用例的耗时预期 14 → 10（已就地标注）。
+- 嵌套夹具的深度上限是 2 层（core `schema.ts` 的 `schemaDepth`），三层的不收——控制器派单要的「三层嵌套」夹具造不出来；实现者以两层形态为主证据，另留一段标注「超出 schema 深度上限、只钉规则与层数无关」的断言。
+- `toRunRow` / `toRunListRow` 共用抽出的 `toRunDates`（行为不变的去重），`tests/uitest/uitest-api-runs.test.ts` 直测封装层的日期归一。
+- 「四个定义全程只有一份」与实情不符（`StepTimeline.tsx` 另有一份）——见 §1。
+- 「不文本包含「欢迎」」的语序：规格 DR9 原文是「`not` 前面加「不」」，照规格做；是否改成自然语序留给用户定。
+
+**Task 5（实时订阅 hook 与右栏查看器）**
+
+- `@types/react` 19 下没有全局 `JSX` 命名空间——组件文件要 `import type { JSX } from "react"`（见 §1）。
+- Step 6「没有 `screenshotPath` 时不出「实际」且默认选「基线」」经 `screenshotRowOf` 流程不可达（它只返回有实际图的行）→ 以「空态」为准（规格 DR31「没有截图时显示这一步没有截图」）；视觉步没有实际图也是空态、不单摆基线——旧详情页是单摆的，这是有意的差异。
+- `RunImage` 在查看器里按大图显示（规格 DR31「放大显示，可点开全屏」），不是旧时间线的 64px 缩略图——`RunImage` 加 `size?: "thumb" | "full"`，查看器一律 full、并排均分宽度、放大框占视口 90%。
+- `stepRowPosition` 从 `steps.indexOf(row)` 改为按行 `id` 配对（`RunViewer` 的 `group.rows` 与 `steps` 不再要求是同一批引用）。
+- 「复制成功后 2 秒内显示已复制」→ 1.5 秒（`useCopyText` 的复位时长是 1500 毫秒）。
+- `ToggleButton`（模式按钮）应从 Task 5 起就放在 `components/run-viewer/toggle-button.tsx`——计划没写这个文件，Task 6 评审时才从 `screenshot-tab.tsx` 里抽出来给步骤清单共用。
+- 终态的实时区：运行结束后**末帧留着可看**，只隐藏「运行中」徽标与等待文案。控制器中途裁定过「终态隐藏实时区」（按旧文件头注释的「防滞留」），复审时对着旧代码核实——旧实现的守卫只藏徽标与等待文案、帧图明确「末帧可留观」，更正回实现者最初的做法。
+- 看图状态（单图看哪一张、是否并排）从 `ScreenshotTab` 上提到 `RunViewer` 持有（`ScreenshotTab` 多了必填的 `view` / `onViewChange`）——切到别的标签再回来不丢；`RunViewer` 以 `key={run.id}` 重挂，换运行时复位（计划没写这个 key，是派单带的）。
+- 自审修掉两处真机闪烁：换 run 时旧帧闪现（`useRunFrames` 把帧连同 runId 一起存）、切到新 run 时旧结论挂上去（`RunPage` 以 run.id 为 key）。
+
+**Task 6（左栏步骤清单与错误摘要卡）**
+
+- 步骤清单不用 `role="listbox"` / `role="option"` / `aria-selected`（计划 Step 与派单里都写过）→ 普通 `<ul aria-label>` + 按钮行，选中用 `aria-current="true"`——没有方向键游走的 listbox 是半套部件；ARIA 也不允许 option 含交互子元素。
+- 类型徽标要把已知的 kind 翻译出来（`lib/display.ts` 新增 `stepKindLabelKey`），未知的才显示原值——对不上快照的子行、快照解析不出的父行都只能靠结果行的 `stepKind`（string）出徽标。
+- 「定位器后缀」只给句子里不带目标的步骤加（断言、抽取、press / upload）——字面做法会让动作步读成「点击「登录」 · 登录」；判定从 `lib/step-sentence.ts` 导出单份（`sentenceOmitsTarget`）。
+- 块类型的子行（内层块的汇总行）把 `detail`（如「共 2 轮」）按普通文字显示——它是那一轮的结论，不是空行；子行的状态要有读屏可读的文字（跳过的显示「已跳过」），不能只靠颜色。
+- 清单空态、进度条的可访问名各补文案键（`steps.empty` / `steps.emptyFiltered` / `steps.progressLabel`）。
+- 块类型判定从 `lib/run-viewer.ts` 导出单份（`isBlockStepKind`），lib 内与组件都调它。
+- `Object.hasOwn` 是 `src-react` 里第一处使用（ES2022，tsconfig 的 lib 里有）。
+
+**Task 7（运行结果页 `RunView`）**
+
+- R-17 的判据（已就地标注）：`window.history.state.idx > 0` 才 `navigate(-1)`，`idx === 0` 去运行记录页，拿不到下标（内存路由）时退回看 key。hash 路由下 `window.history.state` 的形状控制器用探针核过：首项 `{"idx":0}`（key `default`）、push 下标加一、replace 不带 state 时下标不变而 key 换。
+- Step 1 的探针路由是 `/module/ai/new`（计划写成 `/module/ai/uitest/new`）——「让 AI 修复」跳的是新任务页。
+- （简报）`errorDetail()` 夹具旧测试里没有，要新写；计划写「迁自 `run-detail.test.tsx` 的 11 条」，实际列了 10 条。
+- `StepListPane` 要放进高度有界的格子（左栏根 `flex min-h-0 flex-col`、清单 `flex-1 overflow-auto`），否则头部跟着滚——组件自己不收 `className`（Task 6 评审带进来的）。
+- 标题行拆到了 `components/run-viewer/run-header.tsx`（`RunView.tsx` 仍 539 行，超过计划的 400 行线——留给整分支终审按 `RunsView` 的口径拆）；`common:retry` 加在两份 `common.json` 顶层。
+- 同一用例连续两次 `runStarted` 的跟随裁定：保持按 caseId 跟随、页面停在最后一条（规格 DR33 的「只挂第一条」是对旧行为的描述且与旧代码不符，见规格 §15）。
+- 其余偏差——`RunHeader` 多一个 `caseMissing` prop、两个额外 testid、用例读取失败 toast 一次且不挡页面、可见集合为空时不渲染查看器、「重新运行」的发起中状态随页面重挂复位——全部接受。
+
+**Task 8（运行记录页 `RunsView`、「运行」标签、清理对话框）**
+
+- 「URL 里的 `q` 变了（后退、清筛选）输入框跟着变」欠精确——清筛选时若防抖还没到点，URL 上根本没有 `q`，要显式清输入框（`useRunSearch` 多返回 `reset()`）。
+- `setSearchParams` 的函数式更新拿到的是「创建 setter 那次渲染」的 `searchParams`，不是此刻的 URL——防抖到点的写回要经 ref 取页面最近一次渲染的那一份（`useSearchRefs` 的 `latest`），否则 300 毫秒窗口内改过的筛选会被搜索词写回冲掉（评审 Important，修复轮 1）。
+- 搜索框要处理输入法合成——合成中不排计时器，`compositionend` 时以元素当前值补排（React 对值未变的 `input` 不发 `onChange`；第一次修复只清标记不补排，引入了「上屏的词永不搜索」的回归，修复轮 2 更正）。`RunsToolbarProps` 因此多两个必给的回调 `onSearchCompositionStart` / `onSearchCompositionEnd(value: string)`。
+- 表格用裸 `<table>` + 表格基件（计划写 `<Table>`）——`<Table>` 自带一层 `overflow-auto` 包裹，粘性表头粘不住；照批 1 的 `CaseTable`，边框挪到单元格。
+- R-23 去掉 `total > 0` 前提（已就地标注）；回退的过渡期空占位按读取态显示（表格区），不闪空态。
+- `onPruned` 除运行列表外还失效 `["uitest","cases"]` / `["uitest","runStats"]`——主进程真删后会重算受影响用例的最近结果（R-8），全局 staleTime 30 秒。
+- `RunsView.tsx` 不该是一个文件（第一版 737 行）——拆出 `components/runs-table.tsx`（表格 + 分页）、`runs-states.tsx`（三个非就绪态）、`runs-classes.ts`（`HOVER_CLASS` / `POPOVER_CLASS`）；`lib/run-list.ts` 导出 `RUN_CHIPS` / `RUN_RANGES` / `TRIGGER_TYPES` / `RUNS_PATH`（`RUNS_PATH` 曾有三个文件各抄一份，修复轮 2 收成一份）。
+- （简报）`UitestRunListRow` 的日期是 ISO 字符串（`string` / `string | null`），不是 `Date`。
+- 空态里统计条与工具条都留着、分页只在有行时渲染；删除进行中拒绝关框（Esc / 遮罩 / 叉），否则关框重开后可以再点一次「删除」；下拉触发器带生效高亮；预览区 `aria-live="polite"`。
+- `useRunsPage` 27 行经裁定豁免（装配 hook）——见 §1 的 20 行口径。
+
+**Task 9（入口接线与旧组件退役）**
+
+- `case-detail-view.test.tsx` 实有 81 条（规格 §11 的表与派单写 61），受影响 9 条（计划写 8——593「卸载 off：runFinished 监听器移除」没列表，订阅按 R-25 删掉后无从成立）：4 改写 + 5 删除，加 2 条新用例后 78 条。
+- `case-detail-view.test.tsx` 不用 `navigateMock`（走真实内存路由）——钉法是 `vi.spyOn(router, "navigate")`，第二参只能 `toMatchObject`（react-router 内部会加 `fromRouteId`），精确值由 `router.state` 钉；要登记探针路由 `/module/ai/uitest/runs/:runId`。
+- 计划之外要补三条用例——运行中的转圈徽标不在「最近结果」链接里、运行历史行点击跳转、点重放被带到结果页且不再弹「重放完成」。
+- 旧详情页的 `runStarted` 订阅改用 `useRunStartedFollow`（不留第三份手写监听）。
+- 计划 Interfaces 行与 Step 8 的 `grep` 在本机假阴性（模式含双引号）——用 Grep 工具核「全仓对 RunDetail 的引用」。
+- 退役还要清两样（计划文件清单外）：`store/uitest.store.ts` 的 `currentRun` / `setCurrentRun` 成了无写入方也无读取方的死状态（已删）；把 `RunDetail` 当成现存写入方 / 承载方的过时注释订正到现在的承载方（历史沿革的说法没动）。
+- `credential-panel.test.tsx` 多删一行只给那条用例用的 mock 与两个类型导入；孤儿文案键只有 `detail.runLoadFailed`（两份 `uitest.json` 各一处）——按约定没删，留给终审与其他孤儿键一并清。
+- 编辑态草稿脏时点「重放」→ `runStarted` → 程序化 `navigate()` 撞上 `useBlocker`，弹「有未保存的修改」——接受为过渡期行为（选「留下」则运行在后台跑完，右栏运行历史经全局失效刷新）；批 3 重建详情页时定。见规格 §15 的 DR20 / DR23。
+- 规格的 DR80 写「那 61 条用例是这次抽取的回归网」——现在是 78 条（规格 §15 已订正）。
+
+**Task 10（收尾）**
+
+- 全量验证在最终树（`b58a121c`）上：`npm run typecheck` 三段 0 错、`npm run lint` 0 错；`npx vitest run tests/uitest tests/commons/ipc-channels.test.ts` 64 个文件 1799 条，只有 `binary-resolver.test.ts` 的 4 条 Windows 基线失败（权限位 `0o755` 的断言）；`npm run test:e2e:uitest` 69/69；`npx prisma generate` 后 `git status` 为空。
+- E2E 的输出噪音（迁移链的 `execute sql` / `SQL文件不存在 …upgrade-data.sql`、`ExperimentalWarning: Transform Types`、路径 T 的 `prisma:error`）是存量，入台账 P3-95（`prisma:error` 那一段批 1 已记 P3-41）。
+- 入台账的欠账八条（P3-91 至 P3-98）与十一条既有条目的批 2 补记，见 `docs/architecture/complexity-budget.md`；评审延后的 Minor 留给整分支终审分诊后由控制器统一补。
+
+### 3. 后续批次会引用的接口形状（与计划字面不同的，以代码为准）
+
+- `api/uitest.api.ts`：`UitestRunListInput`（可选键 `caseId` / `status` / `triggerType` / `failureCategory` / `from` / `to`（ISO 字符串）/ `search`，必给 `offset` / `limit`）、`UitestRunListRow`（不带步骤快照与会话 id，日期是 ISO 字符串）、`UitestRunListCounts`、`UitestRunListPage`（`{ rows, total, counts }`）、`UitestRunPruneResult`（`{ count, bytes }`）；封装 `UitestApi.runListAll(input)`、`UitestApi.runPrune({ workspaceId, beforeDays, dryRun })`。
+- `lib/run-viewer.ts`：`StepGroup`（`index` / `step` / `isBlock` / `summary` / `rows` / `status` / `durationMs` / `reason`）、`groupRunSteps(steps, snapshot)`、`filterStepGroups`、`effectiveStepSelection(visible, selected)`、`defaultStepIndex(groups)`、`stepCounts`、`stepProgress`、`firstFailedStep`、`focusRowOf`、`screenshotRowOf`、`stepRowPosition`（按行 id）、`parseStepParam`（`?step=N` 的解析）、`isBlockStepKind`、`isVisualStepRow`、`parseDiffRatio`、`STEP_DOT_CLASS` / `STEP_STATUS_CLASS`。
+- `lib/run-list.ts`：`RunListQuery`、`parseRunListQuery` / `toRunListSearchParams`（互逆）、`toRunListInput`、`runChips`、`totalPages`（至少 1）、常量 `RUNS_PATH`（`"/module/ai/uitest/runs"`）、`RUNS_PAGE_SIZE`（50）、`RUN_CHIPS` / `RUN_RANGES` / `TRIGGER_TYPES`。
+- `lib/step-sentence.ts`：`stepSentence(t, step)`、`locatorLabel`、`sentenceOmitsTarget`、`SentenceT`；`lib/display.ts` 新导出 `stepKindLabelKey(stepKind)`，`ExpectMatcher` / `expectArgKey` 已导出——批 3 的步骤标签页（DR42）直接用它们。
+- `hooks/use-run-observe.ts`：`useRunFrames(runId)`（只认当前 runId 的帧，换 run 即清空）、`useRunStartedFollow(caseId, onStarted)`；`hooks/use-uitest-workspace.ts`：`useWorkspaceList()`。
+- 组件：`RunViewer`（`runId` / `caseId` / `runStatus` / `steps` / `group` / `trace` / `traceState`，以 `key={run.id}` 重挂）；`StepListPane`（`groups` / `counts` / `progress` / `filter` / `onFilterChange` / `selected` / `onSelect`，要放进高度有界的格子）；`ErrorSummaryCard`（`run` / `firstFailed` / `caseId` / `onHeal`）；`RunHeader`（`run` / `caseName` / `caseId` / `caseMissing` / `onBack` / `onRerun` / `rerunning` / `onHeal`）；`RunImage`（`runId` / `relPath` / `label` / `testId` / `size?: "thumb" | "full"`）；`ToggleButton`（`testId` / `pressed` / `onClick`）；`RunsToolbar`（含 `onSearchCompositionStart` / `onSearchCompositionEnd`）；`PruneRunsDialog`（`open` / `onOpenChange` / `workspaceId` / `onPruned`）。
+- 路由与查询键：`uitest/runs`（`RunsView`）、`uitest/runs/:runId`（`RunView`，来路带 `state.caseId`）；`["uitest","runs","list",…]`、`["uitest","run",runId]`、`["uitest","trace",runId]`、`["uitest","screenshot",runId,相对路径]`、`["uitest","runs","prunePreview",workspaceId,beforeDays]`——批 3 删 `uitest:runList` 时连同旧详情页的 `["uitest","runs",caseId]` 一起处置（DR72）。
+- 测试环境事实（批 1 的清单之外）：React Query 的通知批走宏任务（`act(async)` 里 resolve 之后 DOM 不一定更新，断言前 `waitFor`）；vitest 假定时器下 `findBy*` / `waitFor` 的轮询走不到（推进后同步读 DOM）；`useMutation` 的 `mutationFn` 在点击之后的微任务才发；失效一个前缀会立刻刷新其下还挂着的查询；`vi.spyOn(router, "navigate")` 的第二参只能 `toMatchObject`；`selectOption` 从 `tests/uitest/case-table-test-utils.ts` 引（本地另有拷贝的五个旧测试文件留给终审）。

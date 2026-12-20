@@ -88,6 +88,7 @@
 | 乐观锁 | graphs 域叫 `VERSION_CONFLICT`，中心用例库叫 409 `VersionConflictError`——同概念两名 |
 | host/主机 | **本地/远程主机的切换单位**（HostSwitcher 切换、`host-routing` 主机路由层、「主机页」词根）；≠ relay 租户，≠被控端本身——host 是控制端视角的「对端」抽象（本地 host=桌面自己） |
 | 本地字段 vs 中心库同步字段 | uitest 用例（`testCase`）的两类字段（DR58，2026-12-19）。**本地字段**指目录（`folderId`）与优先级（`priority`）：只存在于桌面端，不随「发布到团队 / 从团队同步」走；团队只读行也能改——走专用通道 `uitest:caseSetFolder` / `uitest:caseSetPriority`，不经 `updateCase`、不受 R69 拦截。版本历史同为桌面端本地数据。**中心库同步字段**指随中心用例库走的六个字段：名称 `name`、入口地址 `baseUrl`、描述 `description`、步骤 `stepsJson`、标签 `tagsJson`、配置 `configJson`（`uitest.repo.ts` 的 `upsertCentralCache` 里的 `sixFields`）；拉取与同步只刷新这六个，拉取来的团队用例落在未分组、优先级未设置 |
+| 运行记录 / 运行结果 | uitest 桌面端两张名字相近的页面（DR 批 2，2026-12-21）。**运行记录**（`RunsView`，路由 `/module/ai/uitest/runs`，顶栏「运行」标签）是跨用例的运行历史列表：统计条、筛选（放 URL 查询参数）、分页、「清理旧记录…」，数据面是 `uitest:runListAll`（行类型 `UitestRunListRow`——不带步骤快照与会话 id）。**运行结果**（`RunView`，路由 `/module/ai/uitest/runs/:runId`）是一次运行的详情：左栏步骤清单、右栏查看器（截图 / 网络 / DOM 快照 / 步骤详情）、实时画面与错误摘要卡，数据面是 `uitest:runGet` 加 `uitest:traceRead` / `uitest:screenshotRead`。两页的「运行」都是 `testRun` 表的一行；用例页的「最近结果」、旧详情页的运行历史与它发起的重放（开跑后）都跳到运行结果页，用例页的行运行与批量运行不跳（没有实时画面）。⚠️ 同名异义：自动化域的「运行记录」是调度域的东西（`automationRun`，见 §三）；批 3 的用例详情页另有「运行记录」标签页（DR39 / DR44），是带 `caseId` 调同一个 `uitest:runListAll` 的按用例视图。旧组件 `RunDetail.tsx`（原「运行详情」）已随 DR 批 2 退役，运行详情单份在 `RunView` |
 
 ## 九、核心概念速查（非易混，新人必识）
 

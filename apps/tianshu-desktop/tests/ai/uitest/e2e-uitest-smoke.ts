@@ -11,7 +11,7 @@
  * - 路径 A 全绿重放：本地测试页（点击计数/输入框/select/800ms 迟到按钮）
  *   上经 runTestSteps + makePlaywrightDriver 真跑九步，断言全 passed 且
  *   screenshot Buffer 带 PNG 魔数（顺带核实 page.screenshot 默认 PNG——
- *   RunDetail data URL 前缀 image/png 的依据）；
+ *   运行结果页截图（run-viewer 的 RunImage）数据 URL 前缀 image/png 的依据）；
  * - 路径 B 失败取证：expect text 断错误值 → 断言 status failed、失败步
  *   detail 含 diff 文案、driver.screenshot() 取证截图落临时文件可写
  *   （persistUitestOutcomes 失败步截图同款机制，run 结束随 workDir 删除
@@ -1291,7 +1291,7 @@ async function runPathA(
     }
     pass(
       "路径A 全绿重放",
-      `${steps.length} 步全 passed；screenshot ${shot.length}B PNG 魔数 ✓（page.screenshot 默认 PNG——RunDetail data URL 前缀应为 image/png）`,
+      `${steps.length} 步全 passed；screenshot ${shot.length}B PNG 魔数 ✓（page.screenshot 默认 PNG——运行结果页截图的数据 URL 前缀应为 image/png）`,
     );
   } finally {
     await context.close().catch(() => {});

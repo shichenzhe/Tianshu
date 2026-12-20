@@ -518,6 +518,7 @@ src-react/domains/ai/uitest/
 - **DR25 / DR5（补充，批 1 的过渡行为）**：`?edit=1` 对没有编辑入口的行（已发布行、步骤解析不了的行）与盘上有未保存草稿时只清参、不进编辑态；同一次 `?edit=1` 只处理一次（路由器清参后 React 侧还会短暂读到旧参数，否则点「取消」会被拉回编辑态）。原文 DR25「创建后直接进详情页的编辑态」在这三种情况下不成立。
 - **DR26（补充）**：「凭据照抄」含旧的登录态文件路径 `storageStateRelPath`——读侧按 `credentialId ?? relPath` 取登录态，回落路径还在，vault 之前的老用例只有后者。原文只写「凭据」。
 - **DR28（补充）**：`caseRunStats` 对零 run 的用例也给一行零值（`statuses` 为空、`lastDurationMs` 为 null、`flaky` 为 false）——近窗查询从 `testCase` 出发 `LEFT JOIN testRun`，而不是从 `testRun` 出发再按用例过滤（那样只产出有运行的用例）。原文「每个用例」的字面已含，这里钉明。
+- **DR28 的通道表（订正，终审修复波）**：`uitest:caseRunStats` 出参里每用例那一项的字段名是 `flaky`（通道表写的是 `flake`）——与 core `flakeSummaryOf().flaky`、渲染层 `UitestCaseRunStat` 同名。
 - **DR57（订正，终审修复波）**：回填一的 `lastRunId` / `lastRunStatus` 取每个用例 **id 最大的一条已收口运行**（子查询带 `status <> 'running'`），不是原文的「id 最大的一条运行记录」——与启动清扫之后 `recomputeLastRun` 的「只看已收口的运行」同口径。照原文回填的话，升级那次启动在清扫跑完之前，有遗留运行的用例「最近结果」是 running。现在回填到遗留运行之前最近的一条已收口运行；只有 running 运行的用例两列保持 NULL，清扫之后由重算写入。
 - **DR61（订正）**：版本来源的判定复用 `uitest_save_case` 里已经算好的 `triggerType`（`"ai" | "heal"`），直接作为 `versionSource` 传下去；不抽谓词函数。原文「把谓词抽成一个小函数，两处共用」——`triggerType` 就是那个判定的产物，版本来源与运行的触发类型在这一个工具里是同一个值。
 - **DR66 的通道表（订正）**：四个通道的入参以实现为准。
@@ -525,6 +526,7 @@ src-react/domains/ai/uitest/
   - `uitest:caseSetPriority`：入参 `{ workspaceId, caseIds, priority }`，`priority` 可为 `null`（未设置）。同上。
   - `uitest:caseSetEnabled`：入参 `{ caseIds, enabled }`，与原文一致、不带 `workspaceId`——它逐个经 `updateCase` 写，归属按 userId 预检。
   - `uitest:caseDuplicate`：`folderId` 三态——不传 = 照抄源目录、`null` = 副本放到未分组、数字 = 指定目录（校验归属：须为本人、且与源用例同一工作空间）。原文的 `folderId?` 没有定 `null` 的含义。
+- **DR66 的通道表——`uitest:runMany`（订正，终审修复波）**：返回项的 `status` 与 `finished` 事件的 `runId` 取的是 `replayCase` 返回的那条运行的摘要（通道层注入的 `replay` 就是它），不是原文的「该用例最后一条运行」。`replayCase` 的选法是工程版批 1 EN5 的那条：数据集展开的多条运行里取 `failed` 的那组（多组都失败取最后一组；首组是 `error` 时保持首组），没有 `failed` 取首组；组内重试时末次尝试不是 `failed` 就取末次，否则取首次。用例的 `lastRunStatus` / `lastRunId`（列表「最近结果」）按 id 最大的已收口运行。单 run 用例两者相同；多 run 时会分叉——数据集 `[失败, 通过]`：批量结果是 failed、`finished.runId` 指那条失败的运行，而「最近结果」是通过；数据集 `[通过, 通过]`、重试耗尽 `[失败, 失败]`：`status` 一致，`finished.runId` 指的不是最后一条。取 `failed` 的那条是刻意的（计划 Task 8 即如此）：有一组数据没过就该算没过，那条失败才是可操作的。批 2 的运行页深链用事件里的 `runId`，不要按「最后一条运行」去对它。
 - **§11 测试策略（订正）**：`.tsx` 测试与 E2E 脚本在类型检查门内（`tsconfig.witness.json` 的 include 含 `tests/uitest/**/*.tsx`，`tsconfig.e2e.json` 含两个 E2E 入口），`.ts` 测试不在。仓库没装 jest-dom，断言直读 DOM。`tests/commons/ipc-channels.test.ts` 的 `UITEST_INVOKE` 批 1 后是 28 项。桌面 E2E 批 1 后是 64 条（路径 A–T）——C14 与 §11 表格里的「十九条路径」是批 1 之前的数。
 - **§13 文档同步（订正）**：`npm run test:e2e:ui` 失效的原因——`vitest.e2e.config.ts` 的 include 指向 `tests/ai/server/e2e-ui-smoke.ts`，而文件在 2026-12-02 `domains/server → console` 改名时随目录搬到了 `tests/ai/console/e2e-ui-smoke.ts`（提交 `6d762943`），include 没跟着改。不在本战线修，已入复杂度台账 P3-39。另：术语表在批 1 只加「目录」「版本历史」两个词与「本地字段 / 中心库同步字段」的区分；「概览」「运行记录」随批 2、批 4 的页面一起加。
 

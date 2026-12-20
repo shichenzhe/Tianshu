@@ -31,12 +31,22 @@ import { assessCommandRisk, type CommandRisk } from '../security/command-risk';
 import { fileGate } from '../security/file-gate';
 import type { FileAccessDecision } from '../security/file-policy';
 import type { SecurityEventSink } from './security-events';
+import {
+  HOOK_DENIED_FALLBACK,
+  PERMISSION_HOOK_ABORTED,
+  askPermissionHook,
+  runToolCallWithHooks,
+  toolHookContext,
+  type ToolHooksPort,
+} from './tool-hooks';
+import {
+  TOOL_ABORTED_OUTPUT,
+  abortedToolOutcome,
+  raceWithAbort,
+} from './abort-race';
 
 /** write 工具被用户拒绝时的回喂文案（拒绝后循环继续） */
 const TOOL_DENIED_OUTPUT = '用户拒绝了此操作';
-
-/** 工具执行被中止时的回喂文案 */
-const TOOL_ABORTED_OUTPUT = '已中断';
 
 /** 工具输出 chunk / 落库截断上限，防止超长输出撑爆协议与 DB */
 const TOOL_OUTPUT_SLICE = 2000;
@@ -92,6 +102,12 @@ export interface AgentStreamOptions {
   /** 无应答方裁定（T7）：true 时需审批操作不挂起，直接以
    *  APPROVAL_AUTO_DENIED_OUTPUT 拒绝（denied chunk 回喂，循环继续） */
   autoDenyApprovals?: boolean;
+  /** 生命周期 hook 端口（HK 批 3）：ChatRunnerService 每流装配注入；无人值守
+   *  链路（automation / 编排图 / UI 测试）不注入——判定链零变化 */
+  hooks?: ToolHooksPort;
+  /** 成员派发的标识（HK 批 3 裁定 R97）：无头端没有成员派发——恒缺席，只为
+   *  tool-hooks.ts 与桌面逐行同构（toolHookContext 读它组装端口调用上下文） */
+  subagent?: { id: string; name: string };
   /** 安全事件上报：透传给工具 ctx（bash 拦截/cwd 回退） */
   onSecurityEvent?: SecurityEventSink;
   /** 审批决议审计：approved/denied 由 runToolCall 决议分支回调 */
@@ -151,43 +167,6 @@ function summarizeArgs(toolName: string, input: unknown): string {
   } catch {
     return toolName;
   }
-}
-
-/**
- * promise 与中止信号竞速：流迭代会等待 execute settle，用户中止时
- * 必须主动了结（审批挂起/长执行场景），否则整条流永久悬挂
- */
-function raceWithAbort<T>(
-  promise: Promise<T>,
-  abortSignal: AbortSignal | undefined,
-  onAbort: () => T,
-): Promise<T> {
-  if (!abortSignal) {
-    return promise;
-  }
-  return new Promise<T>((resolve, reject) => {
-    const detach = () => abortSignal.removeEventListener('abort', onAbortEvent);
-    const onAbortEvent = () => {
-      detach();
-      resolve(onAbort());
-    };
-    if (abortSignal.aborted) {
-      onAbortEvent();
-      return;
-    }
-    abortSignal.addEventListener('abort', onAbortEvent, { once: true });
-    promise.then(
-      (value) => {
-        detach();
-        resolve(value);
-      },
-      (error) => {
-        detach();
-        // 原样转发拒绝（eslint 要求 Error 形；非 Error 包一层保留信息）
-        reject(error instanceof Error ? error : new Error(String(error)));
-      },
-    );
-  });
 }
 
 /** 挂起等待审批：推 awaiting-approval 与 approval-request 两 chunk 后等待决议 */
@@ -268,6 +247,29 @@ async function awaitApproval(
     abortSignal,
     () => 'aborted',
   );
+}
+
+/** 挂起审批（HK 批 3）：先发 Notification（审批即将挂起需用户关注），再等
+ *  用户决议 */
+async function suspendForApproval(
+  def: ToolDefinition,
+  toolCallId: string,
+  input: unknown,
+  agent: AgentStreamOptions,
+  abortSignal: AbortSignal | undefined,
+  onChunk?: (chunk: ChatStreamChunk) => void,
+): Promise<ApprovalDecision> {
+  // 已中止不再发 Notification（「停止」之后不触发任何 hook）；无 hook 路径不受
+  // 影响（桌面 twin 另有 unattended 纵深防御——无头端无人值守链路不注入
+  // hooks，无此旗标）
+  if (!abortSignal?.aborted) {
+    agent.hooks?.approvalPending(
+      def.name,
+      input,
+      toolHookContext(agent, abortSignal),
+    );
+  }
+  return awaitApproval(def, toolCallId, input, agent, abortSignal, onChunk);
 }
 
 export const COMMAND_BLOCKED_OUTPUT =
@@ -472,6 +474,9 @@ function resolveCommandRisk(toolName: string, input: unknown): CommandRisk {
  * write 未记忆挂起审批；
  * 拒绝以文案回喂（循环继续）；autoDenyApprovals 不挂起直接拒；中止竞速
  * 防流悬挂
+ * HK 批 3：注入 hooks 时经包装层（tool-hooks.ts）——PreToolUse /
+ * PermissionRequest / PostToolUse 与流中止信号竞速；内置硬线
+ * （危险工具门 / 命令门 block / 批量删除门）命中不经 hook（裁定 R78）
  */
 export async function runToolCall(
   def: ToolDefinition,
@@ -481,6 +486,65 @@ export async function runToolCall(
   abortSignal: AbortSignal | undefined,
   onChunk?: (chunk: ChatStreamChunk) => void,
   finalStates?: Map<string, ToolCallBlock['state']>,
+): Promise<ToolRunOutcome> {
+  // HK 批 3（R78）：未注入 hooks 或内置硬线命中 → 判定链原路（硬线不经 hook，
+  // hook 无从改写）；无人值守链路不注入 hooks
+  if (!agent.hooks || (await hardLineBeforeHooks(def, agent, input))) {
+    return runToolCallCore(
+      def,
+      agent,
+      toolCallId,
+      input,
+      abortSignal,
+      onChunk,
+      finalStates,
+    );
+  }
+  return runToolCallWithHooks({
+    hooks: agent.hooks,
+    def,
+    agent,
+    toolCallId,
+    input,
+    abortSignal,
+    onChunk,
+    finalStates,
+    runCore: runToolCallCore,
+  });
+}
+
+/** 内置硬线预判（裁定 R78）：危险工具门 / 命令门 block / 批量删除门命中即先于
+ *  PreToolUse 拒绝。批量删除预估在此对原始入参算一次只为定次序——判定核对
+ *  实际执行的入参（可能被 hook 改写）照常重算 */
+async function hardLineBeforeHooks(
+  def: ToolDefinition,
+  agent: AgentStreamOptions,
+  input: unknown,
+): Promise<boolean> {
+  if (def.name === 'bash' && !agent.allowDangerousTools) {
+    return true;
+  }
+  if (resolveCommandGate(agent, def.name, input) === 'block') {
+    return true;
+  }
+  return (
+    !agent.allowDangerousTools &&
+    (await resolveBulkDelete(agent, def.name, input)) !== null
+  );
+}
+
+/** 判定核（HK 批 3 拆分）：hookPermission = PreToolUse 的 allow / ask 预决议——
+ *  allow 与工作空间工具记忆同位（只跳过询问级审批，硬线不受抑）；ask 强制
+ *  审批、full 亦审 */
+async function runToolCallCore(
+  def: ToolDefinition,
+  agent: AgentStreamOptions,
+  toolCallId: string,
+  input: unknown,
+  abortSignal: AbortSignal | undefined,
+  onChunk?: (chunk: ChatStreamChunk) => void,
+  finalStates?: Map<string, ToolCallBlock['state']>,
+  hookPermission?: 'allow' | 'ask',
 ): Promise<ToolRunOutcome> {
   // 危险工具门（spec §12 偏离 2）：先于一切判定——allowDangerousTools
   // 缺省 false（安全侧），bash 整体不可用
@@ -613,12 +677,16 @@ export async function runToolCall(
   const askLevelActive =
     def.kind === 'write' && (gate === 'ask' || fileGateDecision === 'block');
   const remembered =
-    (writeFallbackBase || askLevelActive) &&
-    (await agent.isToolAllowed(def.name, input));
+    // HK 批 3：PreToolUse allow 与工作空间记忆同位（只跳过询问级审批）
+    hookPermission === 'allow' ||
+    ((writeFallbackBase || askLevelActive) &&
+      (await agent.isToolAllowed(def.name, input)));
   const writeFallbackNeedsApproval = writeFallbackBase && !remembered;
   const needsApproval =
     // 危险分级（spec §4.5）：先于 fullAccess 短路——full 也审
     commandRisk !== null ||
+    // HK 批 3：PreToolUse ask 强制审批（与危险分级同语义，full 亦审）
+    hookPermission === 'ask' ||
     // full（bypass，2026-10-23 三档递进裁定）：一切询问消失——程序黑名单
     // 与危险分级已前置，此处只剩询问面（allowDangerousTools=false 的
     // 危险工具门不受档位影响照常强拒）
@@ -629,7 +697,9 @@ export async function runToolCall(
             fileGateDecision === 'block' ||
             writeFallbackNeedsApproval))));
   if (needsApproval) {
-    // T7 无头裁定：无应答方不挂起（挂起=永久悬挂），denied chunk 提示 config 放行
+    // T7 无头裁定：无应答方不挂起（挂起=永久悬挂），denied chunk 提示 config 放行。
+    // HK 批 3（R78）：短路先于 PermissionRequest / Notification——无应答方时不
+    // 挂起 = 无审批点可代决议
     if (agent.autoDenyApprovals) {
       return denyWithChunk(
         agent,
@@ -640,39 +710,60 @@ export async function runToolCall(
         onChunk,
       );
     }
-    const decision = await awaitApproval(
-      def,
-      toolCallId,
-      input,
-      agent,
-      abortSignal,
-      onChunk,
-    );
+    // HK 批 3：PermissionRequest——挂起之前评估；决议代替用户决议（退出码 2 不当
+    // 决议——无决议时才推 Notification 并挂起）。hook 决议不走 onApprovalResolved
+    // （那是用户决议的审计面；hook 拦截由门面记 hooks.denied）。等待与流中止信号
+    // 竞速：中止 = 无决议且不挂起（spec §5.7「停止」不被 hook 拖住）
+    const hookDecision = agent.hooks
+      ? await askPermissionHook(agent, def.name, input, abortSignal)
+      : undefined;
+    if (hookDecision === PERMISSION_HOOK_ABORTED) {
+      return abortedToolOutcome(toolCallId, finalStates);
+    }
+    const decision: ApprovalDecision = hookDecision
+      ? hookDecision.approved
+        ? 'approved'
+        : 'denied'
+      : await suspendForApproval(
+          def,
+          toolCallId,
+          input,
+          agent,
+          abortSignal,
+          onChunk,
+        );
+    // hook 拒绝不归因用户：无理由时用 hook 专用兜底
+    const deniedOutput =
+      hookDecision?.reason?.trim() ||
+      (hookDecision ? HOOK_DENIED_FALLBACK : TOOL_DENIED_OUTPUT);
     if (decision === 'aborted') {
-      finalStates?.set(toolCallId, 'error');
-      return { text: TOOL_ABORTED_OUTPUT, error: true };
+      return abortedToolOutcome(toolCallId, finalStates);
     }
     if (decision === 'denied') {
-      agent.onApprovalResolved?.(
-        def.name,
-        decision,
-        summarizeArgs(def.name, input),
-      );
+      if (!hookDecision) {
+        agent.onApprovalResolved?.(
+          def.name,
+          decision,
+          summarizeArgs(def.name, input),
+        );
+      }
       return denyWithChunk(
         agent,
         toolCallId,
         def,
-        TOOL_DENIED_OUTPUT,
+        deniedOutput,
         finalStates,
         onChunk,
       );
     }
     // aborted/denied 均已 return，此处必为 approved（审计：批准决议）
-    agent.onApprovalResolved?.(
-      def.name,
-      decision,
-      summarizeArgs(def.name, input),
-    );
+    if (!hookDecision) {
+      agent.onApprovalResolved?.(
+        def.name,
+        decision,
+        summarizeArgs(def.name, input),
+      );
+    }
   }
   const toolStartedAt = Date.now();
   onChunk?.({

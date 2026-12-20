@@ -12,9 +12,9 @@ import os from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { toolError } from "@tianshu/core";
+import { buildChildEnv } from "./child-env";
 import type { ToolDefinition } from "./file-tools";
 import { watchCommandTree } from "../../security/child-monitor";
-import { getNetworkGate } from "../../security/network-gate";
 import type { SandboxRunner } from "../../security/sandbox/runner";
 import type { SecurityEventSink } from "../../../../src-react/domains/security/model/types";
 
@@ -94,12 +94,6 @@ export function isDangerousCommand(command: string): boolean {
 /** 命令指纹（SP1 审计）：sha256 hex——脱敏留痕（preview 截断 + hash 可对账） */
 function commandSha256(command: string): string {
   return createHash("sha256").update(command).digest("hex");
-}
-
-/** 子进程 env（SP5）：网络安全门装且本地代理启动时注入 proxy 指向，缺省继承 */
-function buildChildEnv(): NodeJS.ProcessEnv | undefined {
-  const proxyEnv = getNetworkGate()?.childProxyEnv();
-  return proxyEnv ? { ...process.env, ...proxyEnv } : undefined;
 }
 
 // ---------- bash 工具 ----------

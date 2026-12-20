@@ -18,6 +18,8 @@ export const OPTION_NAMES = {
   autoUpdateSkills: "autoUpdateSkills",
   /** 会话记录文件（TR 批）：缺省开——读值走 parseBoolOption(raw, true) */
   transcriptsEnabled: "transcriptsEnabled",
+  /** 生命周期 Hook 总开关（HK 批）：缺省开——读值走 parseBoolOption(raw, true) */
+  hooksEnabled: "hooksEnabled",
 } as const;
 
 /** prisma option delegate 结构子集（真实客户端/测试 stub 均可注入） */

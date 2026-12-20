@@ -82,6 +82,11 @@ export function transcriptsDir(): string {
   return appDataDir("transcripts");
 }
 
+/** 用户级设置文件（HK 批：用户级 hook 配置所在；与工作空间 .tianshu/settings.json 同形） */
+export function userSettingsPath(): string {
+  return path.join(appDataHome(), "settings.json");
+}
+
 export function projectsDir(): string {
   return appDataDir("projects");
 }

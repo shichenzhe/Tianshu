@@ -23,6 +23,9 @@
  * DR 批1 Task 7（DR28/DR72）：caseRunStats 取代工程版批 6 的 flakeSummaries
  * ——固定两次原生查询（从 testCase 左连接的近 10 次终态窗口 + 正在运行的
  * 用例），钉 SQL 形状与绑定参数、零 run 用例的零值行、整数结果归一 number。
+ * DR 批2 Task 1（DR35/DR36/DR66）：listAllRuns——跨用例的运行查询，恒三条
+ * 原生查询（行 / 总数 / 分状态计数），钉 JOIN 与归属两键、筛选片段与参数
+ * 顺序、计数不受状态格影响（R-1）、搜索词转义（R-3）、整数结果归一 number。
  */
 import {
   existsSync,
@@ -3079,5 +3082,142 @@ describe("版本记录（DR 批1 Task 6）", () => {
       "已发布用例请在团队区编辑",
     );
     expect(prismaStub.testCaseVersion.deleteMany).not.toHaveBeenCalled();
+  });
+});
+
+describe("listAllRuns（DR 批2 Task 1，DR35/DR36/DR66）", () => {
+  const from = new Date("2026-12-01T00:00:00.000Z");
+  const to = new Date("2026-12-10T00:00:00.000Z");
+
+  beforeEach(() => {
+    // 本组各用例挂 mockImplementation 按调用次序回结果——逐测还原实现，
+    // 上一测的队列不跨测生效（顶层 clearAllMocks 只清调用记录）
+    prismaStub.$queryRawUnsafe.mockReset();
+  });
+
+  function stubQueries(results: unknown[]) {
+    prismaStub.$queryRawUnsafe.mockImplementation(async () => results.shift());
+  }
+
+  it("无筛选：恒三条查询；行查询带 JOIN、归属两键、倒序分页；总数与计数各一条", async () => {
+    stubQueries([
+      [
+        {
+          id: 9,
+          caseId: 4,
+          status: "failed",
+          caseName: "登录",
+          folderId: null,
+        },
+      ],
+      [{ total: 5n }],
+      [
+        { status: "failed", n: 2n },
+        { status: "passed", n: 3n },
+      ],
+    ]);
+    const page = await UitestRepo.listAllRuns(1, 7, { offset: 0, limit: 50 });
+    const calls = prismaStub.$queryRawUnsafe.mock.calls.map(
+      (c) => c as [string, ...unknown[]],
+    );
+    expect(calls).toHaveLength(3);
+    const [rowsSql, ...rowsParams] = calls[0];
+    expect(rowsSql).toContain("JOIN testCase c ON c.id = r.caseId");
+    expect(rowsSql).toContain("WHERE c.userId = ? AND c.workspaceId = ?");
+    expect(rowsSql).toContain("ORDER BY r.id DESC LIMIT ? OFFSET ?");
+    expect(rowsSql).not.toContain("LIKE");
+    expect(rowsSql).not.toContain("stepsSnapshotJson");
+    expect(rowsParams).toEqual([1, 7, 50, 0]);
+    expect(calls[1][0]).toMatch(
+      /^SELECT COUNT\(\*\) AS total FROM testRun r JOIN testCase c/,
+    );
+    expect(calls[1].slice(1)).toEqual([1, 7]);
+    expect(calls[2][0]).toContain("GROUP BY r.status");
+    expect(calls[2].slice(1)).toEqual([1, 7]);
+    expect(page.total).toBe(5);
+    expect(page.counts).toEqual({ passed: 3, failed: 2, error: 0, running: 0 });
+    expect(page.rows[0]).toMatchObject({
+      id: 9,
+      caseName: "登录",
+      folderId: null,
+    });
+  });
+
+  it("全部筛选：七个过滤片段各出现一次，参数顺序固定；计数查询不带状态", async () => {
+    stubQueries([[], [{ total: 1n }], []]);
+    await UitestRepo.listAllRuns(1, 7, {
+      caseId: 12,
+      status: "failed",
+      triggerType: "schedule",
+      failureCategory: "timeout",
+      from,
+      to,
+      search: "登录",
+      offset: 20,
+      limit: 50,
+    });
+    const [rows, , counts] = prismaStub.$queryRawUnsafe.mock.calls as Array<
+      [string, ...unknown[]]
+    >;
+    for (const part of [
+      "r.caseId = ?",
+      "r.status = ?",
+      "r.triggerType = ?",
+      "r.failureCategory = ?",
+      "r.startedAt >= ?",
+      "r.startedAt < ?",
+      "c.name LIKE ? ESCAPE",
+    ]) {
+      expect(rows[0], `缺 ${part}`).toContain(part);
+    }
+    expect(rows.slice(1)).toEqual([
+      1,
+      7,
+      12,
+      "failed",
+      "schedule",
+      "timeout",
+      from,
+      to,
+      "%登录%",
+      50,
+      20,
+    ]);
+    expect(counts[0]).not.toContain("r.status = ?");
+    expect(counts.slice(1)).toEqual([
+      1,
+      7,
+      12,
+      "schedule",
+      "timeout",
+      from,
+      to,
+      "%登录%",
+    ]);
+  });
+
+  it("搜索词转义：反斜杠、百分号、下划线按字面匹配；去首尾空格", async () => {
+    stubQueries([[], [{ total: 0n }], []]);
+    await UitestRepo.listAllRuns(1, 7, {
+      search: " 50%_a\\b ",
+      offset: 0,
+      limit: 50,
+    });
+    const pattern = (prismaStub.$queryRawUnsafe.mock.calls[0] as unknown[]).at(
+      -3,
+    );
+    expect(pattern).toBe("%50\\%\\_a\\\\b%");
+  });
+
+  it("搜索词只有空格：不产生 LIKE 片段", async () => {
+    stubQueries([[], [{ total: 0n }], []]);
+    await UitestRepo.listAllRuns(1, 7, { search: "   ", offset: 0, limit: 50 });
+    expect(prismaStub.$queryRawUnsafe.mock.calls[0][0]).not.toContain("LIKE");
+  });
+
+  it("某种状态一条都没有：计数里它是 0", async () => {
+    stubQueries([[], [{ total: 1n }], [{ status: "running", n: 1n }]]);
+    const page = await UitestRepo.listAllRuns(1, 7, { offset: 0, limit: 50 });
+    expect(page.counts).toEqual({ passed: 0, failed: 0, error: 0, running: 1 });
   });
 });

@@ -271,6 +271,11 @@ export const IPC_INVOKE_ALLOWLIST = [
   // 进度经事件 uitest:batchProgress 推送（见 EVENT 白名单）
   "uitest:runMany",
   "uitest:runManyCancel",
+  // runListAll（uitest DR 批2 Task 1，DR35/DR36/DR66）：跨用例的运行查询——
+  // 运行记录页的数据源；入参一个 input 对象（workspaceId + 筛选 + 分页），
+  // 出参 { rows, total, counts }，行 / 总数 / 分状态计数恒三条查询；归属
+  // 在 repo 的 SQL 里按 userId + workspaceId 过滤
+  "uitest:runListAll",
   // 监控模块（token/工具监控）
   "monitor:stats",
   // 编排域（LangGraph）

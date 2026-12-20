@@ -1,0 +1,165 @@
+/**
+ * 运行记录通道单测（DR 批2 Task 1，DR35/DR36/DR66）：uitest:runListAll——
+ * 跨用例的运行查询通道的入参校验与透传面。
+ * - handleUser 经捕获 mock 直调 handler（uitest-ipc.test 先例）；仓储整体
+ *   替换——SQL 形状与绑定参数在 uitest-repo.test 钉，这里只测通道面
+ *   （userId 取自 token、入参解成 workspaceId 与过滤对象）。
+ * - 可选键的形态是「没给就不落键」：渲染层传来的每个键都先过手写校验，
+ *   坏入参在调仓储之前就被拒（文案渲染层原样 toast）。
+ * - 「由 registerUitestIpc 末尾转调注册」这条接线由 uitest-ipc.test 的
+ *   通道计数用例钉，这里直接调 registerUitestRunsIpc。
+ */
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const handleUserMock = vi.hoisted(() => vi.fn());
+
+/** 仓储替身：uitest:runListAll 只消费 listAllRuns；pruneRuns 是同一通道
+ *  文件里清理旧记录通道（DR37）要用的桩，通道随后续任务落地 */
+const repoStub = vi.hoisted(() => ({
+  listAllRuns: vi.fn(),
+  pruneRuns: vi.fn(),
+}));
+
+vi.mock("../../electron/commons/ipc-user", () => ({
+  handleUser: handleUserMock,
+}));
+vi.mock("../../electron/domains/ai/uitest/uitest.repo", () => ({
+  default: repoStub,
+}));
+
+import { registerUitestRunsIpc } from "../../electron/domains/ai/uitest/uitest-ipc-runs";
+
+/** 测试用户 id（handleUser 剥 token 后注入） */
+const UID = 3;
+
+/** 取已注册的 handler（registerUitestRunsIpc 后 handleUser 捕获） */
+function handler(channel: string) {
+  const call = vi
+    .mocked(handleUserMock)
+    .mock.calls.find(([ch]) => ch === channel);
+  if (!call) throw new Error(`handler ${channel} 未注册`);
+  return call[1] as (
+    event: unknown,
+    userId: number,
+    ...args: unknown[]
+  ) => Promise<unknown>;
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  registerUitestRunsIpc();
+});
+
+describe("uitest:runListAll（DR 批2 Task 1，DR66）", () => {
+  it("透传：userId 取自 token，入参解成 workspaceId 与过滤对象", async () => {
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      status: "failed",
+      offset: 20,
+      limit: 50,
+    });
+    expect(repoStub.listAllRuns).toHaveBeenCalledWith(UID, 7, {
+      status: "failed",
+      offset: 20,
+      limit: 50,
+    });
+  });
+
+  it("没给的可选键不落键", async () => {
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      offset: 0,
+      limit: 50,
+    });
+    expect(repoStub.listAllRuns).toHaveBeenCalledWith(UID, 7, {
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("搜索词去首尾空格；只剩空格就不落键", async () => {
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      search: " 登录 ",
+      offset: 0,
+      limit: 50,
+    });
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      search: "  ",
+      offset: 0,
+      limit: 50,
+    });
+    expect(repoStub.listAllRuns).toHaveBeenNthCalledWith(1, UID, 7, {
+      search: "登录",
+      offset: 0,
+      limit: 50,
+    });
+    expect(repoStub.listAllRuns).toHaveBeenNthCalledWith(2, UID, 7, {
+      offset: 0,
+      limit: 50,
+    });
+  });
+
+  it("from / to：ISO 字符串与 Date 都收", async () => {
+    const iso = "2026-12-01T00:00:00.000Z";
+    await handler("uitest:runListAll")(null, UID, {
+      workspaceId: 7,
+      from: iso,
+      to: new Date(iso),
+      offset: 0,
+      limit: 50,
+    });
+    const filter = repoStub.listAllRuns.mock.calls[0][2];
+    expect(filter.from?.toISOString()).toBe(iso);
+    expect(filter.to?.toISOString()).toBe(iso);
+  });
+
+  it.each([
+    ["status", "x", "status 必须为 running / passed / failed / error"],
+    [
+      "triggerType",
+      "manual",
+      "triggerType 必须为 replay / ai / heal / schedule",
+    ],
+    [
+      "failureCategory",
+      "crash",
+      "failureCategory 必须为 assertion / timeout / network / navigation / selector / credential / unknown",
+    ],
+    ["from", "yesterday", "from 必须为合法时间"],
+    ["limit", 0, "limit 必须为 1–200 的整数"],
+    ["limit", 201, "limit 必须为 1–200 的整数"],
+    ["limit", 1.5, "limit 必须为 1–200 的整数"],
+    ["offset", -1, "offset 必须为非负整数"],
+    ["caseId", "7", "caseId 必须为整数"],
+    ["search", 7, "search 必须为字符串"],
+  ])("坏入参即拒：%s=%j", async (key, value, message) => {
+    await expect(
+      handler("uitest:runListAll")(null, UID, {
+        workspaceId: 7,
+        offset: 0,
+        limit: 50,
+        [key]: value,
+      }),
+    ).rejects.toThrow(message);
+    expect(repoStub.listAllRuns).not.toHaveBeenCalled();
+  });
+
+  it("缺 workspaceId 即拒", async () => {
+    await expect(
+      handler("uitest:runListAll")(null, UID, { offset: 0, limit: 50 }),
+    ).rejects.toThrow("workspaceId 必须为整数");
+  });
+
+  it("仓储抛错原样上抛", async () => {
+    repoStub.listAllRuns.mockRejectedValueOnce(new Error("database is locked"));
+    await expect(
+      handler("uitest:runListAll")(null, UID, {
+        workspaceId: 7,
+        offset: 0,
+        limit: 50,
+      }),
+    ).rejects.toThrow("database is locked");
+  });
+});

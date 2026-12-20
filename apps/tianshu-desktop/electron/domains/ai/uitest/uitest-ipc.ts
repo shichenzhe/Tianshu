@@ -11,8 +11,9 @@
  *   dirname 拼取——exports map 不含 browsers.json 子路径）；降级系统 Edge
  *   （source==="channel"）记 Winston warn；
  * - IPC 通道数照实况数（目录与本地字段七个、复制用例一个与用例运行统计
- *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，都
- *   由本文件末尾转调注册；handleUser userId）：
+ *   一个在 uitest-ipc-organize.ts，批量运行两个在 uitest-ipc-batch.ts，跨
+ *   用例的运行查询一个在 uitest-ipc-runs.ts，都由本文件末尾转调注册；
+ *   handleUser userId）：
  *   CRUD 直通
  *   repo（caseCreate 多收目录与优先级两个可选键，DR 批1 Task 5 / DR67——目录
  *   给了先过归属 DR66）；runList 先 getCase 验
@@ -118,6 +119,7 @@ import {
 } from "./uitest-tools";
 import { registerUitestOrganizeIpc } from "./uitest-ipc-organize";
 import { registerUitestBatchIpc } from "./uitest-ipc-batch";
+import { registerUitestRunsIpc } from "./uitest-ipc-runs";
 import type { BatchProgressEvent } from "./case-batch-run";
 import {
   resolveStorageState,
@@ -1000,7 +1002,9 @@ export async function replayCase(
  *  （Task 5）与用例运行统计通道 caseRunStats（Task 7，取代批 6 的
  *  flakeSummary）在 uitest-ipc-organize；DR 批1 Task 8 起末尾另调
  *  registerUitestBatchIpc——批量运行两通道在 uitest-ipc-batch（replayCase
- *  由这里注入）；通道计数照实况数，裁定 9） */
+ *  由这里注入）；DR 批2 Task 1 起末尾另调 registerUitestRunsIpc——跨用例
+ *  的运行查询通道 runListAll 在 uitest-ipc-runs；通道计数照实况数，
+ *  裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1863,4 +1867,9 @@ export function registerUitestIpc(
     replay: (userId, caseId) => replayCase(userId, caseId, { observe: false }),
     emit: (event) => sendScreencastFrame("uitest:batchProgress", event),
   });
+
+  // 跨用例的运行查询通道（DR 批2 Task 1，DR35/DR36/DR66）：运行记录页的
+  // 数据源——行 / 总数 / 分状态计数恒三条原生查询，归属过滤在 repo 的
+  // SQL 里；入参校验在 uitest-ipc-runs（ipc-args 助手）
+  registerUitestRunsIpc();
 }

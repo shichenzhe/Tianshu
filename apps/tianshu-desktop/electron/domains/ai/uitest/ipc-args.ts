@@ -10,7 +10,14 @@
  * （异常的消息文本）——uitest-ipc.ts / uitest-tools.ts / case-batch-run.ts
  * 此前各有一份逐字相同的文件内私有副本；它不是校验，放在这里只因为本模块
  * 零依赖（case-batch-run 的零 Electron 依赖不因此破例）。
+ * DR 批2 Task 1（DR36/DR66）：运行记录查询通道 uitest:runListAll 的取值域
+ * 三个外壳（requireRunListStatus / requireTriggerType / requireFailureHint
+ * ——共用的 requireOneOf 按取值数组拼报错文案，取值域与提示不分家）与可选
+ * 时间 optionalIsoDate。UitestFailureHint 只有类型导入（import type），模块
+ * 仍是零运行时依赖。
  */
+
+import type { UitestFailureHint } from "@tianshu/core/uitest/failure-classify";
 
 export function requireIntId(value: unknown, label: string): number {
   if (typeof value !== "number" || !Number.isInteger(value)) {
@@ -116,6 +123,80 @@ export function requirePriorityOrNull(value: unknown): number | null {
     throw new Error(`${INVALID_PRIORITY} 或 null`);
   }
   return value;
+}
+
+/** 运行状态值集（testRun.status 列；运行记录页状态格的取值，DR35） */
+export const RUN_LIST_STATUSES = [
+  "running",
+  "passed",
+  "failed",
+  "error",
+] as const;
+export type RunListStatus = (typeof RUN_LIST_STATUSES)[number];
+
+/** 触发方式值集（testRun.triggerType 列；与仓储 createRun 的入参同值） */
+const TRIGGER_TYPES = ["replay", "ai", "heal", "schedule"] as const;
+
+/** 失败归类值集（testRun.failureCategory 列，DR60）——satisfies 钉住每个
+ *  字面量都是 core 的 UitestFailureHint（写错一个字面量编译期就报） */
+const FAILURE_HINTS = [
+  "assertion",
+  "timeout",
+  "network",
+  "navigation",
+  "selector",
+  "credential",
+  "unknown",
+] as const satisfies ReadonlyArray<UitestFailureHint>;
+
+/** 取值域校验（上面三个值集共用）：不在值集里抛「<label> 必须为 a / b / c」
+ *  ——文案按取值数组拼，取值域改了提示跟着变 */
+function requireOneOf<T extends string>(
+  value: unknown,
+  allowed: readonly T[],
+  label: string,
+): T {
+  if (
+    typeof value !== "string" ||
+    !(allowed as readonly string[]).includes(value)
+  ) {
+    throw new Error(`${label} 必须为 ${allowed.join(" / ")}`);
+  }
+  return value as T;
+}
+
+export function requireRunListStatus(value: unknown): RunListStatus {
+  return requireOneOf(value, RUN_LIST_STATUSES, "status");
+}
+
+export function requireTriggerType(
+  value: unknown,
+): "replay" | "ai" | "heal" | "schedule" {
+  return requireOneOf(value, TRIGGER_TYPES, "triggerType");
+}
+
+export function requireFailureHint(value: unknown): UitestFailureHint {
+  return requireOneOf(value, FAILURE_HINTS, "failureCategory");
+}
+
+/** 可选时间（运行记录查询的 from / to，R-4）：undefined 直通；Date 实例与
+ *  可解析的字符串回 Date，解不出的（Invalid Date、NaN）抛「<label> 必须为
+ *  合法时间」；其余类型同抛——null 不算「没给」（不设边界就不传该键） */
+export function optionalIsoDate(
+  value: unknown,
+  label: string,
+): Date | undefined {
+  if (value === undefined) return undefined;
+  const parsed =
+    value instanceof Date
+      ? value
+      : typeof value === "string"
+        ? new Date(value)
+        : null;
+  if (parsed === null || Number.isNaN(parsed.getTime())) {
+    throw new Error(`${label} 必须为合法时间`);
+  }
+  return parsed;
 }
 
 /** 异常的消息文本（非 Error 取 String）——错误文案拼装时的单份口径

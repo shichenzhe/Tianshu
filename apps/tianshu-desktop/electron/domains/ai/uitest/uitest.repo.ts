@@ -30,6 +30,11 @@
  * ——恒两条原生查询（从 testCase 左连接的每用例近 10 次终态窗口 + 正在
  * 运行的用例），查询次数不随用例数增长；归属在 SQL 里按 userId +
  * workspaceId 过滤。
+ * DR 批2 Task 1（DR35/DR36/DR66）：listAllRuns——跨用例的运行查询（运行记录
+ * 页的数据源），恒三条原生查询（一页行 / 总数 / 分状态计数，次数不随运行
+ * 数增长）；归属经用例行按 userId + workspaceId 过滤；筛选片段与绑定参数
+ * 由 runListWhere 一处拼装，计数不受状态格影响（R-1），搜索词里 LIKE 的
+ * 通配符一律转义（R-3）。
  * 纯 repo 无 IPC（通道在 T9 注册，automation.repo 先例的分壳位）；
  * prisma 单例直引，测试经 vi.mock commons/prisma-client stub。
  * 截图证据落数据根 uitest/ 子树（R9：不复用 artifact 表）——落盘根经
@@ -50,6 +55,7 @@ import Log from "../../../commons/Log";
 import { appDataHome, uitestBaselinesDir } from "../../../commons/paths";
 import { openSecret } from "../../security/secret-field";
 import { CREDENTIAL_FIELD } from "./uitest-storage-state";
+import type { RunListStatus } from "./ipc-args";
 
 export type TestCaseRow = NonNullable<
   Awaited<ReturnType<typeof prisma.testCase.findFirst>>
@@ -82,6 +88,40 @@ export interface CaseRunStat {
   statuses: UitestRunStatus[];
   lastDurationMs: number | null;
   flaky: boolean;
+}
+/** 跨用例运行查询的筛选（DR 批2 Task 1，DR36）：可选键给了才进 WHERE；分页
+ *  两个键必给（offset 从 0 起、limit 是页大小） */
+export interface RunListFilter {
+  caseId?: number;
+  status?: RunListStatus;
+  triggerType?: "replay" | "ai" | "heal" | "schedule";
+  failureCategory?: UitestFailureHint;
+  /** 开始时间下界（含） */
+  from?: Date;
+  /** 开始时间上界（不含） */
+  to?: Date;
+  /** 用例名的字面包含，不分大小写 */
+  search?: string;
+  offset: number;
+  limit: number;
+}
+/** 运行列表的一行（R-2）：不带 stepsSnapshotJson 与 sessionId（整份步骤快照
+ *  在列表里没有消费方，详情走 getRunWithSteps），带用例名与目录 */
+export type RunListRow = Omit<TestRunRow, "sessionId" | "stepsSnapshotJson"> & {
+  caseName: string;
+  folderId: number | null;
+};
+/** 当前筛选下各状态的运行条数（R-1：按「除状态之外的同一组筛选」算） */
+export interface RunListCounts {
+  passed: number;
+  failed: number;
+  error: number;
+  running: number;
+}
+export interface RunListPage {
+  rows: RunListRow[];
+  total: number;
+  counts: RunListCounts;
 }
 /** 目录深度上限（DR10）：根下的目录是第 1 层，最多 4 层 */
 export const FOLDER_MAX_DEPTH = 4;
@@ -217,6 +257,113 @@ function runStatOf(
         ? null
         : Number(latest.durationMs),
     flaky: flakeSummaryOf(statuses).flaky,
+  };
+}
+
+/** 三条运行列表查询共用的 FROM 与归属子句（DR66）：testRun 没有 userId 列，
+ *  归属经用例行按 userId + workspaceId 过滤——他人与他空间的运行不出现；
+ *  两个键恒是每条语句的前两个绑定参数 */
+const RUN_LIST_FROM =
+  "FROM testRun r JOIN testCase c ON c.id = r.caseId WHERE c.userId = ? AND c.workspaceId = ?";
+
+/** 用例名的字面包含（R-3）：LIKE 的通配符与转义符一律转义（SQLite 的
+ *  ESCAPE '\'）——搜 % 不会把所有运行都列出来 */
+function escapeLike(term: string): string {
+  return term.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
+
+/** 一组 WHERE 片段与它对应的绑定参数（片段按出现顺序、参数一一对应） */
+interface RunListWhere {
+  sql: string;
+  params: unknown[];
+}
+
+/** 三条查询共用的过滤片段（DR36）：键按固定顺序出现，没给的键不落片段也
+ *  不落参数。日期只绑 Date 对象（Prisma 序列化成与列相同的存储格式——绑
+ *  字符串会在同一天的边界上比错）；search 去首尾空格后为空视为没给 */
+function runListWhere(filter: RunListFilter): RunListWhere {
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  const add = (sql: string, value: unknown) => {
+    parts.push(sql);
+    params.push(value);
+  };
+  if (filter.caseId !== undefined) add("AND r.caseId = ?", filter.caseId);
+  if (filter.status !== undefined) add("AND r.status = ?", filter.status);
+  if (filter.triggerType !== undefined)
+    add("AND r.triggerType = ?", filter.triggerType);
+  if (filter.failureCategory !== undefined)
+    add("AND r.failureCategory = ?", filter.failureCategory);
+  if (filter.from !== undefined) add("AND r.startedAt >= ?", filter.from);
+  if (filter.to !== undefined) add("AND r.startedAt < ?", filter.to);
+  const search = filter.search?.trim();
+  if (search) add("AND c.name LIKE ? ESCAPE '\\'", `%${escapeLike(search)}%`);
+  return { sql: parts.join(" "), params };
+}
+
+/** 分状态计数的原始行（GROUP BY r.status）：整数结果回 bigint，出参前归一 */
+interface RunStatusCountRow {
+  status: string;
+  n: number | bigint;
+}
+
+/** 运行列表的一页行（listAllRuns 的第一条语句，DR35/R-2）：自增 id 即时间序
+ *  （listRuns 同口径），最新在前；不取 stepsSnapshotJson 与 sessionId，带
+ *  用例名与目录；LIMIT / OFFSET 走绑定参数 */
+async function queryRunListRows(
+  userId: number,
+  workspaceId: number,
+  filter: RunListFilter,
+  where: RunListWhere,
+): Promise<RunListRow[]> {
+  return prisma.$queryRawUnsafe<RunListRow[]>(
+    "SELECT r.id, r.caseId, r.triggerType, r.status, r.passedSteps, r.failedSteps, r.totalSteps, r.durationMs, r.error, r.startedAt, r.finishedAt, r.failureCategory, r.datasetIndex, r.attempt, c.name AS caseName, c.folderId AS folderId " +
+      `${RUN_LIST_FROM} ${where.sql} ORDER BY r.id DESC LIMIT ? OFFSET ?`,
+    userId,
+    workspaceId,
+    ...where.params,
+    filter.limit,
+    filter.offset,
+  );
+}
+
+/** 符合筛选的运行总数（listAllRuns 的第二条语句）：COUNT(*) 恒回一行，
+ *  整数结果归一 number */
+async function queryRunListTotal(
+  userId: number,
+  workspaceId: number,
+  where: RunListWhere,
+): Promise<number> {
+  const rows = await prisma.$queryRawUnsafe<Array<{ total: number | bigint }>>(
+    `SELECT COUNT(*) AS total ${RUN_LIST_FROM} ${where.sql}`,
+    userId,
+    workspaceId,
+    ...where.params,
+  );
+  return Number(rows[0]?.total ?? 0);
+}
+
+/** 分状态计数（listAllRuns 的第三条语句，R-1）：一条都没有的状态补 0，
+ *  整数结果归一 number；出参恒带四个状态键——库里的 status 不在值集内的
+ *  行不占键 */
+async function queryRunListCounts(
+  userId: number,
+  workspaceId: number,
+  countWhere: RunListWhere,
+): Promise<RunListCounts> {
+  const grouped = await prisma.$queryRawUnsafe<RunStatusCountRow[]>(
+    `SELECT r.status AS status, COUNT(*) AS n ${RUN_LIST_FROM} ${countWhere.sql} GROUP BY r.status`,
+    userId,
+    workspaceId,
+    ...countWhere.params,
+  );
+  const nOf = (status: RunListStatus) =>
+    Number(grouped.find((row) => row.status === status)?.n ?? 0);
+  return {
+    passed: nOf("passed"),
+    failed: nOf("failed"),
+    error: nOf("error"),
+    running: nOf("running"),
   };
 }
 
@@ -823,6 +970,26 @@ export default class UitestRepo {
       stats: [...byCase].map(([caseId, rows]) => runStatOf(caseId, rows)),
       runningCaseIds: running.map((row) => Number(row.caseId)),
     };
+  }
+
+  /** 跨用例的运行查询（DR 批2 Task 1，DR35/DR36/DR66——运行记录页的数据
+   *  面）：恒三条原生查询、不随运行数增长，顺序固定——一页行、总数、分状
+   *  态计数（queryRunListRows / queryRunListTotal / queryRunListCounts）。
+   *  归属在 SQL 里按 userId + workspaceId 过滤：别人的用例 id 当 caseId
+   *  传进来回空页（{ rows: [], total: 0, counts 全 0 }），不报错、不泄露
+   *  存在性（R-5）。计数不受状态格影响（R-1）——统计条的四个数字按「除
+   *  状态之外的同一组筛选」算，切换状态格时保持不变 */
+  static async listAllRuns(
+    userId: number,
+    workspaceId: number,
+    filter: RunListFilter,
+  ): Promise<RunListPage> {
+    const where = runListWhere(filter);
+    const rows = await queryRunListRows(userId, workspaceId, filter, where);
+    const total = await queryRunListTotal(userId, workspaceId, where);
+    const countWhere = runListWhere({ ...filter, status: undefined });
+    const counts = await queryRunListCounts(userId, workspaceId, countWhere);
+    return { rows, total, counts };
   }
 
   // —— 目录与本地字段（DR 批1 Task 4，spec 2026-12-19 §5.2 DR10–DR12、

@@ -166,11 +166,14 @@ describe("ipc-channels uitest 域通道（T9 装配）", () => {
     // 时间只许一个手动批量），runManyCancel 停止（跑完手里这个再停）
     "uitest:runMany",
     "uitest:runManyCancel",
+    // 跨用例的运行查询（DR 批2 Task 1，DR35/DR36/DR66）：运行记录页的数据源
+    // ——行 / 总数 / 分状态计数恒三条查询
+    "uitest:runListAll",
   ] as const;
 
-  it("invoke 放行 uitest 二十八通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8））", () => {
+  it("invoke 放行 uitest 二十九通道（CRUD 四 + 用例查 + 重放 + 运行查二 + 截图预览 + trace 读（批 5 EN13）+ 用例运行统计（DR 批1 Task 7，取代抖动聚合）+ 凭据三 + 录制四 + 目录与本地字段七（DR 批1 Task 4）+ 复制用例（DR 批1 Task 5）+ 批量运行二（DR 批1 Task 8）+ 运行记录查询与清理（DR 批2））", () => {
     // 清单长度与用例名里的计数一致（少登记一项名字就成了空话）
-    expect(UITEST_INVOKE).toHaveLength(28);
+    expect(UITEST_INVOKE).toHaveLength(29);
     for (const ch of UITEST_INVOKE) {
       expect(IPC_INVOKE_ALLOWLIST).toContain(ch);
       expect(isInvokeAllowed(ch)).toBe(true);

@@ -23,6 +23,7 @@ import {
   DISPATCH_MEMBER_TOOL_NAME,
   makeMemberCallRecorder,
   type DispatchMemberDoneEvent,
+  type DispatchMemberStartEvent,
 } from "../agent/dispatch-member-tool";
 import type { AgentStreamOptions } from "../agent/tool-gate";
 import {
@@ -37,6 +38,7 @@ import { mergeExpertSkills, parseJsonStringArray } from "./expert-catalog";
 import { buildTeamLeadSystem, parseTeamMembers } from "./expert-team";
 import { openProviderSecrets } from "../provider/provider-runtime";
 import { sessionTranscripts } from "./session-transcript";
+import { hooks } from "../hooks/hook-service";
 
 /** 助手行类型（原 chat.service 模块级定义随迁） */
 type AssistantRow = NonNullable<
@@ -424,9 +426,23 @@ export async function assembleChatContext(
               sessionId,
               modelId,
             }),
-            // TR：成员派发收敛 → transcript subagent 行（门面自吞错）
-            onMemberDone: (event: DispatchMemberDoneEvent) =>
-              void sessionTranscripts().recordSubagentEvent(sessionId, event),
+            // HK：成员循环启动 → SubagentStart（门面自吞错）
+            onMemberStart: (event: DispatchMemberStartEvent) =>
+              void hooks().subagentStart({
+                sessionId,
+                memberId: event.memberId,
+                memberName: event.memberName,
+                task: event.task,
+              }),
+            // TR：成员派发收敛 → transcript subagent 行；HK：SubagentStop（仅记录）
+            onMemberDone: (event: DispatchMemberDoneEvent) => {
+              void sessionTranscripts().recordSubagentEvent(sessionId, event);
+              void hooks().subagentStop({
+                sessionId,
+                memberId: event.memberId,
+                memberName: event.memberName,
+              });
+            },
           }
         : null,
     baseSystem,

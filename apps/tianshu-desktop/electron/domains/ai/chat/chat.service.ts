@@ -82,6 +82,12 @@ import {
   type TitleCompletionCtx,
 } from "./chat-aux-completions";
 import { appendRequestContext } from "./request-context";
+import { appendSyntheticUserTurn } from "@tianshu/core/request-context";
+import {
+  hooks,
+  STOP_HOOK_LIMIT_MESSAGE,
+  STOP_HOOK_MAX_CONTINUATIONS,
+} from "../hooks/hook-service";
 import {
   estimateMessageTokens,
   estimateReserveTokens,
@@ -738,6 +744,8 @@ export default class ChatService {
     abort: AbortController,
     trigger: "manual" | "auto",
   ): Promise<void> {
+    // HK：PreCompact——压缩摘要轮之前（仅记录；门面自吞错）
+    await hooks().preCompact({ sessionId, trigger });
     await this.sessions.updateSummary(sessionId, null, null);
     void sessionTranscripts().recordCompact(sessionId, "clear");
     await this.sendRound(
@@ -774,6 +782,8 @@ export default class ChatService {
     }
     await this.sessions.updateSummary(sessionId, summaryText, last.id);
     void sessionTranscripts().recordCompact(sessionId, trigger);
+    // HK：压缩完成——下一回合补发 SessionStart(source=compact) 并刷新常驻上下文
+    hooks().noteCompact(sessionId);
   }
 
   /**
@@ -906,6 +916,16 @@ export default class ChatService {
       );
     }
 
+    // HK：UserPromptSubmit——用户消息落库之前（仅 send 轮；拦截 = 不落库、发
+    // HOOK_PROMPT_BLOCKED、渲染层回填草稿）；additionalContext 接在调用方
+    // systemContext 之后（仅本轮）
+    const requestSystem = [
+      params.systemContext,
+      await this.hookPromptContext(params, turnKind),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+
     // 用户消息立即落库 + 首条消息自动起标题；图片附件（多模态输入）
     // 一并写入 blocks（ImageBlock 存相对数据根路径，回喂时读盘转
     // image part；读不到的单图降级占位，不阻断整条消息）。workspace
@@ -949,11 +969,40 @@ export default class ChatService {
       abort,
       sender,
       params.overrides,
-      params.systemContext,
+      requestSystem || undefined,
       undefined,
       undefined,
       turnKind,
     );
+  }
+
+  /** UserPromptSubmit：block → 发 HOOK_PROMPT_BLOCKED 错误 chunk 并以业务码拒绝
+   *  （前缀码，渲染层 mapIpcError 插值理由）；返回 additionalContext */
+  private async hookPromptContext(
+    params: ChatSendParams,
+    turnKind: TurnKind,
+  ): Promise<string | undefined> {
+    if (turnKind !== "send") {
+      return undefined;
+    }
+    const verdict = await hooks().userPromptSubmit({
+      sessionId: params.sessionId,
+      prompt: params.content,
+      permissionMode: this.hookPermissionMode(params.sessionId),
+    });
+    if (verdict.blockReason) {
+      this.emit(params.sessionId, {
+        type: "error",
+        errorCode: "HOOK_PROMPT_BLOCKED",
+        message: verdict.blockReason,
+      });
+      throw new Error(`HOOK_PROMPT_BLOCKED: ${verdict.blockReason}`);
+    }
+    return verdict.context;
+  }
+
+  private hookPermissionMode(sessionId: number): "default" | "full" {
+    return this.permissionCenter.get(sessionId) === "full" ? "full" : "default";
   }
 
   /**
@@ -1072,7 +1121,12 @@ export default class ChatService {
         modelFamilyKey(calibration.providerType, calibration.modelName),
       );
       const historyCost = trimHistoryToolOutputs(
-        appendRequestContext(ctx.history, params.systemContext),
+        appendRequestContext(
+          ctx.history,
+          [params.systemContext, hooks().residentContext(params.sessionId)]
+            .filter(Boolean)
+            .join("\n\n") || undefined,
+        ),
         { skipForCache: ctx.providerRow.type === "anthropic" },
       ).reduce(
         (sum, m) => sum + estimateMessageTokens(m.blocks, calibration),
@@ -1391,6 +1445,13 @@ export default class ChatService {
       // SP3 文件判定门：同命令门共享模块单例
       decideFileAccess: fileGate,
       onSecurityEvent: (event) => this.auditSink?.(event),
+      // HK 批：生命周期 hook 面——仅此处装配（无人值守链路不注，判定链零变化）
+      hooks: hooks().toolHooksFor({
+        sessionId,
+        cwd: directoryPath ? (workspaceDir ?? null) : null,
+        permissionMode: this.hookPermissionMode(sessionId),
+        abortTurn: (reason) => this.abortTurnByHook(sessionId, reason),
+      }),
       onApprovalResolved: (toolName, decision, argSummary) => {
         // 决议词汇对齐审计侧：内部 denied 记 rejected（AuditDecision 与 UI i18n 词汇）
         const audited = decision === "approved" ? "approved" : "rejected";
@@ -1403,6 +1464,12 @@ export default class ChatService {
         });
       },
     };
+  }
+
+  /** hook 要求终止本回合（continue:false）：说明告知用户后中止在途流 */
+  private abortTurnByHook(sessionId: number, reason: string): void {
+    hooks().systemMessage(reason, sessionId);
+    this.aborts.get(sessionId)?.abort();
   }
 
   /**
@@ -1655,13 +1722,10 @@ export default class ChatService {
   }
 
   /**
-   * 通用编排：解析模型/助手 → 合并参数 → 截断历史 → agent 流式执行 →
-   * 持久化（AbortController 由调用方在首个 await 前注册并传入，此处负责
-   * finally 清理）。resume（A2 批 Task 4）：中断轮 null 重入——thread/
-   * turnKey 复用探测出的 pending 轮，收尾照常终态清理。AR-T5 第四刀：
-   * 实现迁 chat-stream-orchestrator.streamAndPersist——服务核心能力经
-   * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
-   * 事件面/记录钩子等）
+   * 回合编排包装（HK 批，裁定 R11 / R12）：每轮交 runTurn；主理人回合正常完成
+   * 后评估 Stop——续跑 = 全新一轮（turnKind=stopHook），指令以合成 user 轮交付；
+   * 编排器每轮返回即清中止注册，评估与续跑窗口由此处重注册（Stop hook 可跑满
+   * 超时，「停止」须可中断评估）。压缩轮 / 中止轮不评估。
    */
   private async streamAndPersist(
     sessionId: number,
@@ -1674,9 +1738,122 @@ export default class ChatService {
     resume?: { threadId: string; turnKey: string },
     turnKind: TurnKind = "send",
   ): Promise<void> {
+    let kind = turnKind;
+    let request = requestSystem;
+    let trailing: string | undefined;
+    for (let continuations = 0; ; continuations += 1) {
+      const before =
+        kind === "compact" ? null : await hooks().lastAssistantId(sessionId);
+      await this.runTurn(
+        sessionId,
+        userId,
+        abort,
+        sender,
+        overrides,
+        request,
+        maxSteps,
+        resume,
+        kind,
+        trailing,
+      );
+      if (kind === "compact" || abort.signal.aborted) {
+        return;
+      }
+      this.aborts.set(sessionId, abort);
+      // 本轮评估结论是否续跑：决定评估窗口注册的去留（续跑轮的流窗口
+      // 沿用本注册——runTurn 不再注册；用显式旗标而非 kind 判定，续跑轮
+      // 自身收敛时 kind 已是 stopHook，按 kind 判会把注册漏在表里）
+      let continuing = false;
+      try {
+        const stop = await hooks().stop({
+          sessionId,
+          before,
+          stopHookActive: kind === "stopHook",
+          permissionMode: this.hookPermissionMode(sessionId),
+          signal: abort.signal,
+        });
+        // 评估期间被「停止」：不续跑
+        if (!stop || abort.signal.aborted) {
+          return;
+        }
+        if (continuations >= STOP_HOOK_MAX_CONTINUATIONS) {
+          hooks().systemMessage(STOP_HOOK_LIMIT_MESSAGE, sessionId);
+          return;
+        }
+        kind = "stopHook";
+        request = undefined;
+        trailing = stop.continuation;
+        continuing = true;
+      } finally {
+        if (!continuing || abort.signal.aborted) {
+          this.releaseAbort(sessionId, abort);
+        }
+      }
+    }
+  }
+
+  /** 只释放本流注册的中止控制器（不动并发流重新注册的那个） */
+  private releaseAbort(sessionId: number, abort: AbortController): void {
+    if (this.aborts.get(sessionId) === abort) {
+      this.aborts.delete(sessionId);
+    }
+  }
+
+  /** 回喂副本末尾追加合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
+  private async assembleTurnContext(
+    sessionId: number,
+    userId: number,
+    overrides: ChatModelParams | undefined,
+    trailingUserTurn?: string,
+  ) {
+    const ctx = await this.assembleContext(sessionId, userId, overrides);
+    return trailingUserTurn
+      ? {
+          ...ctx,
+          history: appendSyntheticUserTurn(ctx.history, trailingUserTurn),
+        }
+      : ctx;
+  }
+
+  /**
+   * 通用编排（单轮）：解析模型/助手 → 合并参数 → 截断历史 → agent 流式执行 →
+   * 持久化（AbortController 由调用方在首个 await 前注册并传入，此处负责
+   * finally 清理）。resume（A2 批 Task 4）：中断轮 null 重入——thread/
+   * turnKey 复用探测出的 pending 轮，收尾照常终态清理。AR-T5 第四刀：
+   * 实现迁 chat-stream-orchestrator.streamAndPersist——服务核心能力经
+   * StreamDeps 注入下行（成员见该接口定义：组装/工具集/fallback/快照/
+   * 事件面/记录钩子等）
+   */
+  private async runTurn(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+    sender?: WebContents,
+    overrides?: ChatModelParams,
+    requestSystem?: string,
+    maxSteps: number = DEFAULT_MAX_STEPS,
+    resume?: { threadId: string; turnKey: string },
+    turnKind: TurnKind = "send",
+    trailingUserTurn?: string,
+  ): Promise<void> {
+    // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
+    // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）
+    const resident =
+      turnKind === "compact"
+        ? undefined
+        : turnKind === "stopHook"
+          ? hooks().residentContext(sessionId)
+          : await hooks().onTurnStart({
+              sessionId,
+              turnKind,
+              permissionMode: this.hookPermissionMode(sessionId),
+            });
+    const request =
+      [requestSystem, resident].filter(Boolean).join("\n\n") || undefined;
     return streamAndPersist(
       {
-        assembleContext: (id, uid, ov) => this.assembleContext(id, uid, ov),
+        assembleContext: (id, uid, ov) =>
+          this.assembleTurnContext(id, uid, ov, trailingUserTurn),
         effectiveContextWindow: (modelRow, providerRow) =>
           this.effectiveContextWindow(modelRow, providerRow),
         collectToolDefinitions: (...args) =>
@@ -1707,7 +1884,7 @@ export default class ChatService {
       abort,
       sender,
       overrides,
-      requestSystem,
+      request,
       maxSteps,
       resume,
       turnKind,

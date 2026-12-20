@@ -38,3 +38,19 @@ export function appendRequestContext(
   }
   return history;
 }
+
+/** 历史末尾追加一条合成 user 轮（回喂副本，不落库、UI 不显示）——HK 批 Stop
+ *  续跑指令须置于刚落库的 assistant 回复之后（appendRequestContext 注的是最后
+ *  一条 user 消息尾部，位置在本轮回复之前，裁定 R2）。空白文本原样返回同一引用 */
+export function appendSyntheticUserTurn(
+  history: Array<{ role: "user" | "assistant"; blocks: string }>,
+  text: string,
+): Array<{ role: "user" | "assistant"; blocks: string }> {
+  if (!text || text.trim() === "") {
+    return history;
+  }
+  return [
+    ...history,
+    { role: "user", blocks: serializeBlocks([{ type: "text", text }]) },
+  ];
+}

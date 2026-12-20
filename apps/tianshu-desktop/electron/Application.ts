@@ -107,6 +107,8 @@ import {
 import { sweepStaleTempStorageStates } from "./domains/ai/uitest/uitest-storage-state";
 import UitestRepo from "./domains/ai/uitest/uitest.repo";
 import { sessionTranscripts } from "./domains/ai/chat/session-transcript";
+import { HookService, setHookService } from "./domains/ai/hooks/hook-service";
+import { registerHookIpc } from "./domains/ai/hooks/hook-ipc";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
@@ -351,6 +353,14 @@ export default class Application {
     // 均注入 prisma 单例；init 恢复审计链尾，失败仅日志不阻塞启动
     const auditLogService = new AuditLogService();
     await auditLogService.init().catch((e) => Log.error("审计链恢复失败", e));
+    // HK 批：生命周期 hook 门面——审计链就绪后装配（审阅决议 / hook 拦截经同一
+    // 审计链留痕）；退出守卫（SessionEnd 总预算 5 秒）与 hooks:* 通道
+    const hookService = new HookService({
+      auditSink: (event) => auditLogService.append(event),
+    });
+    setHookService(hookService);
+    hookService.installQuitGuard();
+    registerHookIpc(hookService);
     // 项目域审计（批8 P2）：删项目/挂载变更/删资产入审计链——仓储先于
     // auditLogService 构造，经安装式 sink 接线（terminal 同款模式，缺席静默）
     this.projectRepo!.installAuditSink((event) =>

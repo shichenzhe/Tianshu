@@ -5,7 +5,10 @@
 import { describe, expect, it } from "vitest";
 import { parseBlocks, serializeBlocks } from "./blocks";
 import { withTimeBlock, formatTimeContext } from "./time-context";
-import { appendRequestContext } from "./request-context";
+import {
+  appendRequestContext,
+  appendSyntheticUserTurn,
+} from "./request-context";
 
 /** 2026-09-23 为周三，本地时区 09:05（月参数 0 起：8 = 9 月） */
 const NOW = new Date(2026, 8, 23, 9, 5);
@@ -84,5 +87,32 @@ describe("appendRequestContext", () => {
     ]);
     // 序列化往返无损
     expect(parseBlocks(out[0].blocks)).toHaveLength(3);
+  });
+});
+
+describe("appendSyntheticUserTurn", () => {
+  const history = [
+    {
+      role: "user" as const,
+      blocks: JSON.stringify([{ type: "text", text: "问" }]),
+    },
+    {
+      role: "assistant" as const,
+      blocks: JSON.stringify([{ type: "text", text: "答" }]),
+    },
+  ];
+
+  it("在末尾追加合成 user 轮，原历史不动", () => {
+    const next = appendSyntheticUserTurn(history, "继续");
+    expect(next).toHaveLength(3);
+    expect(next[2]).toEqual({
+      role: "user",
+      blocks: JSON.stringify([{ type: "text", text: "继续" }]),
+    });
+    expect(history).toHaveLength(2);
+  });
+
+  it("空白文本返回同一引用", () => {
+    expect(appendSyntheticUserTurn(history, "  ")).toBe(history);
   });
 });

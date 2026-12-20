@@ -45,6 +45,7 @@ import {
   type DispatchMemberCallEvent,
   type DispatchMemberDoneEvent,
   type DispatchMemberRunResult,
+  type DispatchMemberStartEvent,
 } from "./dispatch-member-tool";
 import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
 
@@ -122,6 +123,8 @@ export interface MemberAssembly {
   settleApproval?: (toolCallId: string, approved: boolean) => boolean;
   /** 成员调用埋点（可观测性批，口径不变） */
   onMemberCall?: (event: DispatchMemberCallEvent) => void;
+  /** 成员循环启动回调（HK 批 SubagentStart）：缺席不报（测试） */
+  onMemberStart?: (event: DispatchMemberStartEvent) => void;
   /** 成员派发收敛回调（TR 批 transcript subagent 行；成败皆报） */
   onMemberDone?: (event: DispatchMemberDoneEvent) => void;
 }
@@ -261,6 +264,8 @@ export async function runMemberAgent(
         args,
       );
     },
+    // HK 批：成员标识进载荷 agent_id / agent_type（主对话缺席）
+    subagent: { id: member.id, name: member.name },
   };
   // —— 流式转发（A2 批 Task 2）：文本/步骤包装 memberUpdate，审批链原样透传 ——
   let taskSent = false;

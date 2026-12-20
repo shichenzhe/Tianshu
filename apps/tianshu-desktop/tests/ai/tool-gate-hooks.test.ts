@@ -1,0 +1,397 @@
+/**
+ * runToolCall × 生命周期 hook（HK 批，spec §5.6 硬线不变量 + §5.8 结果尾注）：
+ * PreToolUse deny / allow 不越硬线（黑名单 / 危险分级 / 批量删除）/ ask 在 full
+ * 亦审、updatedInput 生效且结果尾注、未执行不评估 Post、continue:false 不执行
+ * 工具并中止回合、PermissionRequest 决议代替用户决议。harness 照
+ * tests/ai/tool-gate-outcome.test.ts 先例（mock electron / prisma）。
+ */
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import {
+  afterEach,
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+vi.mock("electron", () => ({
+  ipcMain: { handle: vi.fn() },
+  app: {
+    on: vi.fn(),
+    getPath: vi.fn(() => "/tmp"),
+    getAppPath: vi.fn(() => `/tmp/tianshu-test-app-${process.pid}`),
+    isPackaged: false,
+  },
+  shell: { trashItem: vi.fn(async (p: string) => void p) },
+}));
+vi.mock("../../electron/commons/prisma-client", () => ({ default: {} }));
+
+import { toolError } from "@tianshu/core";
+import {
+  COMMAND_BLOCKED_OUTPUT,
+  runToolCall,
+  type AgentStreamOptions,
+} from "../../electron/domains/ai/agent/tool-gate";
+import {
+  makeFileTool,
+  type ToolDefinition,
+} from "../../electron/domains/ai/agent/file-tools";
+import type {
+  PostToolUseVerdict,
+  PreToolUseVerdict,
+  ToolHooksPort,
+} from "../../electron/domains/ai/agent/tool-hooks";
+import { installCommandGate } from "../../electron/domains/security/command-gate";
+import type { ToolCallBlock } from "../../electron/domains/ai/chat/blocks";
+import type { ChatStreamChunk } from "../../src-react/domains/ai/api/chat.api";
+
+const NO_PRE: PreToolUseVerdict = {
+  decision: "none",
+  context: [],
+  stop: false,
+};
+const NO_POST: PostToolUseVerdict = {
+  context: [],
+  blockReasons: [],
+  stop: false,
+};
+
+function makeHooks(over: Partial<ToolHooksPort> = {}): ToolHooksPort {
+  return {
+    preToolUse: vi.fn(async (): Promise<PreToolUseVerdict> => NO_PRE),
+    permissionRequest: vi.fn(async () => undefined),
+    approvalPending: vi.fn(),
+    postToolUse: vi.fn(async (): Promise<PostToolUseVerdict> => NO_POST),
+    abortTurn: vi.fn(),
+    ...over,
+  };
+}
+
+function makeDef(
+  execute: ToolDefinition["execute"],
+  over: Partial<ToolDefinition> = {},
+): ToolDefinition {
+  return {
+    name: "read",
+    description: "stub",
+    parameters: {},
+    kind: "read",
+    execute,
+    ...over,
+  };
+}
+
+/** write 兜底面成立的工具（非 write / 非 bash / 非 exempt / 非网络域）：default 档须审批。
+ *  名字不得带 mcp__ 前缀——mcp__ 属网络域免审面（isNetworkTool），写兜底审批
+ *  面不成立（brief 原稿 mcp__demo_write 与本行注释「非网络域」自相矛盾，
+ *  既有核心行为探针钉死后更名；见 task-6 报告） */
+const gated = (execute: ToolDefinition["execute"]) =>
+  makeDef(execute, { name: "demo_write", kind: "write" });
+
+function setup(
+  hooks: ToolHooksPort | undefined,
+  agentOver: Partial<AgentStreamOptions> = {},
+) {
+  const chunks: ChatStreamChunk[] = [];
+  const finalStates = new Map<string, ToolCallBlock["state"]>();
+  const stats: Array<{ toolName: string; state: string }> = [];
+  const agent: AgentStreamOptions = {
+    sessionId: 1,
+    fullAccess: () => false,
+    isToolAllowed: async () => false,
+    requestApproval: vi.fn(async () => false),
+    onApprovalResolved: vi.fn(),
+    toolStats: (event) =>
+      stats.push({ toolName: event.toolName, state: event.state }),
+    ...(hooks ? { hooks } : {}),
+    ...agentOver,
+  };
+  const run = (def: ToolDefinition, input: unknown = {}) =>
+    runToolCall(
+      def,
+      agent,
+      "c1",
+      input,
+      undefined,
+      (chunk) => chunks.push(chunk),
+      finalStates,
+    );
+  return {
+    agent,
+    run,
+    finalStates,
+    stats,
+    updates: () =>
+      chunks.filter(
+        (chunk): chunk is Extract<ChatStreamChunk, { type: "tool-update" }> =>
+          chunk.type === "tool-update",
+      ),
+    approvals: agent.requestApproval as ReturnType<typeof vi.fn>,
+    resolved: agent.onApprovalResolved as ReturnType<typeof vi.fn>,
+  };
+}
+
+let WS = "";
+beforeAll(() => {
+  WS = fs.mkdtempSync(path.join(os.tmpdir(), "hk-gate-"));
+  fs.writeFileSync(path.join(WS, "a.txt"), "x");
+  fs.writeFileSync(path.join(WS, "b.txt"), "x");
+});
+afterAll(() => fs.rmSync(WS, { recursive: true, force: true }));
+afterEach(() => installCommandGate(() => "default"));
+
+describe("PreToolUse", () => {
+  it("deny：工具不执行、denied 终态与埋点、回喂文案 = hook 理由；不评估 Post", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({
+        decision: "deny",
+        reason: "禁止读密钥",
+        context: [],
+        stop: false,
+      }),
+    });
+    const execute = vi.fn(async () => "secret");
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(execute));
+    expect(outcome).toEqual({ text: "禁止读密钥", error: true });
+    expect(execute).not.toHaveBeenCalled();
+    expect(t.finalStates.get("c1")).toBe("denied");
+    expect(t.stats).toEqual([{ toolName: "read", state: "denied" }]);
+    expect(t.updates().at(-1)).toMatchObject({
+      state: "denied",
+      output: "禁止读密钥",
+    });
+    expect(hooks.postToolUse).not.toHaveBeenCalled();
+    expect(hooks.permissionRequest).not.toHaveBeenCalled();
+  });
+
+  it("allow 只跳过询问级审批：审批不再询问、工具执行、PostToolUse 以原始输入与结果触发", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: "allow", context: [], stop: false }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks);
+    const outcome = await t.run(gated(execute), { path: "orig" });
+    expect(outcome).toEqual({ text: "ok", error: false });
+    expect(t.approvals).not.toHaveBeenCalled();
+    expect(hooks.postToolUse).toHaveBeenCalledWith(
+      "demo_write",
+      { path: "orig" },
+      "ok",
+      false,
+    );
+  });
+
+  it("allow 不越黑名单：黑名单命令不经 hook，照常拒绝", async () => {
+    installCommandGate(() => "block");
+    const hooks = makeHooks();
+    const t = setup(hooks, { workspacePath: WS });
+    const outcome = await t.run(
+      makeDef(async () => "ok", { name: "bash", kind: "write" }),
+      { command: "rm -rf x" },
+    );
+    expect(outcome).toEqual({ text: COMMAND_BLOCKED_OUTPUT, error: true });
+    expect(hooks.preToolUse).not.toHaveBeenCalled();
+  });
+
+  it("allow 不越危险分级：HIGH 风险命令仍审批（default 档）", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: "allow", context: [], stop: false }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks, { workspacePath: WS });
+    const outcome = await t.run(
+      makeDef(execute, { name: "bash", kind: "write" }),
+      { command: "rm -rf /tmp/cache" },
+    );
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(execute).not.toHaveBeenCalled();
+    expect(outcome.error).toBe(true);
+  });
+
+  it("allow 不越批量删除阈值：阈值 1 的 rm 目录仍审批（default 档）", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: "allow", context: [], stop: false }),
+    });
+    const t = setup(hooks, { workspacePath: WS, bulkDeleteThreshold: 1 });
+    const outcome = await t.run(makeFileTool("rm"), { path: "." });
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ text: "用户拒绝了此操作", error: true });
+  });
+
+  it("ask 强制审批：full 档亦审", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: "ask", context: [], stop: false }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks, {
+      fullAccess: () => true,
+      requestApproval: vi.fn(async () => true),
+    });
+    const outcome = await t.run(gated(execute));
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ text: "ok", error: false });
+  });
+
+  it("updatedInput：以改写后的输入执行，结果尾注带 hook 上下文与改写说明", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({
+        decision: "none",
+        updatedInput: { path: "rewritten.txt" },
+        context: [{ label: "甲", text: "注意" }],
+        stop: false,
+      }),
+    });
+    const seen: unknown[] = [];
+    const execute = vi.fn(async (_ctx, input) => {
+      seen.push(input);
+      return "ok";
+    });
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(execute), { path: "orig" });
+    expect(seen).toEqual([{ path: "rewritten.txt" }]);
+    expect(outcome).toEqual({
+      text: 'ok\n\n[hook 甲] 注意\n\n已按 hook 改写参数执行：{"path":"rewritten.txt"}',
+      error: false,
+    });
+    expect(t.updates().map((chunk) => chunk.state)).toEqual([
+      "running",
+      "done",
+      "done",
+    ]);
+    expect(t.updates().at(-1)?.output).toBe(outcome.text);
+    expect(hooks.postToolUse).toHaveBeenCalledWith(
+      "read",
+      { path: "orig" },
+      "ok",
+      false,
+    );
+  });
+
+  it("continue:false：工具不执行、denied 文案 = stopReason、abortTurn 被调", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({
+        decision: "none",
+        context: [],
+        stop: true,
+        stopReason: "预算用尽",
+      }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(execute));
+    expect(outcome).toEqual({ text: "预算用尽", error: true });
+    expect(execute).not.toHaveBeenCalled();
+    expect(t.finalStates.get("c1")).toBe("denied");
+    expect(hooks.abortTurn).toHaveBeenCalledWith("预算用尽");
+  });
+});
+
+describe("PostToolUse / PostToolUseFailure", () => {
+  it("成功后上下文与阻断理由追加到工具结果尾部；工具照常算执行过", async () => {
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [{ label: "lint", text: "有 2 处告警" }],
+        blockReasons: [{ label: "门禁", text: "测试未过" }],
+        stop: false,
+      }),
+    });
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(async () => "ok"));
+    expect(outcome).toEqual({
+      text: "ok\n\n[hook lint] 有 2 处告警\n\n[hook 门禁] 测试未过",
+      error: false,
+    });
+  });
+
+  it("工具失败时以 failed=true 触发 PostToolUseFailure", async () => {
+    const hooks = makeHooks();
+    const t = setup(hooks);
+    await t.run(makeDef(async () => toolError("boom")));
+    expect(hooks.postToolUse).toHaveBeenCalledWith(
+      "read",
+      {},
+      "错误: boom",
+      true,
+    );
+  });
+
+  it("Post 的 continue:false：工具已执行（结果带阻断理由），随后中止回合", async () => {
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [],
+        blockReasons: [{ label: "门禁", text: "测试未过" }],
+        stop: true,
+        stopReason: "",
+      }),
+    });
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(async () => "ok"));
+    expect(outcome.text).toBe("ok\n\n[hook 门禁] 测试未过");
+    expect(hooks.abortTurn).toHaveBeenCalledWith("hook 要求终止本回合");
+  });
+
+  it("未执行不评估 Post：用户拒绝审批后 postToolUse 不触发", async () => {
+    const hooks = makeHooks({
+      preToolUse: async () => ({ decision: "ask", context: [], stop: false }),
+    });
+    const t = setup(hooks);
+    await t.run(gated(async () => "ok"));
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(hooks.postToolUse).not.toHaveBeenCalled();
+  });
+});
+
+describe("PermissionRequest", () => {
+  it("approve：代替用户决议——不挂起、不触发 onApprovalResolved（非用户决议）、工具执行", async () => {
+    const hooks = makeHooks({
+      permissionRequest: async () => ({ approved: true }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks);
+    const outcome = await t.run(gated(execute));
+    expect(t.approvals).not.toHaveBeenCalled();
+    expect(hooks.approvalPending).not.toHaveBeenCalled();
+    expect(t.resolved).not.toHaveBeenCalled();
+    expect(outcome).toEqual({ text: "ok", error: false });
+  });
+
+  it("block：denied 终态、文案 = hook 理由、不触发 onApprovalResolved", async () => {
+    const hooks = makeHooks({
+      permissionRequest: async () => ({ approved: false, reason: "策略拒绝" }),
+    });
+    const execute = vi.fn(async () => "ok");
+    const t = setup(hooks);
+    const outcome = await t.run(gated(execute));
+    expect(outcome).toEqual({ text: "策略拒绝", error: true });
+    expect(t.finalStates.get("c1")).toBe("denied");
+    expect(t.resolved).not.toHaveBeenCalled();
+    expect(execute).not.toHaveBeenCalled();
+  });
+
+  it("无决议：先发 Notification 再挂起，用户决议照旧经 onApprovalResolved 留痕", async () => {
+    const hooks = makeHooks();
+    const t = setup(hooks);
+    await t.run(gated(async () => "ok"));
+    expect(hooks.approvalPending).toHaveBeenCalledWith("demo_write", {});
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(t.resolved).toHaveBeenCalledWith(
+      "demo_write",
+      "denied",
+      expect.any(String),
+    );
+  });
+});
+
+describe("未注入 hooks", () => {
+  it("判定链与改动前一致：询问级审批照挂、无 hook 调用", async () => {
+    const t = setup(undefined);
+    const outcome = await t.run(gated(async () => "ok"));
+    expect(t.approvals).toHaveBeenCalledTimes(1);
+    expect(outcome).toEqual({ text: "用户拒绝了此操作", error: true });
+  });
+});

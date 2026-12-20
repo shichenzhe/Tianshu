@@ -81,6 +81,13 @@ export interface DispatchMemberDoneEvent {
   durationMs: number;
 }
 
+/** 成员循环启动事件（HK 批 SubagentStart）：runMember 之前上报 */
+export interface DispatchMemberStartEvent {
+  memberId: string;
+  memberName: string;
+  task: string;
+}
+
 /** 工具构造依赖（每请求装配，见文件头注释） */
 export interface DispatchMemberDeps {
   members: TeamMember[];
@@ -89,6 +96,8 @@ export interface DispatchMemberDeps {
   runMember: DispatchMemberRunFn;
   /** 成员调用埋点（可观测性批）：成功调度后上报；缺席不埋（测试） */
   onMemberCall?: (event: DispatchMemberCallEvent) => void;
+  /** 成员循环启动回调（HK 批 SubagentStart）：缺席不报（测试） */
+  onMemberStart?: (event: DispatchMemberStartEvent) => void;
   /** 成员派发收敛回调（TR 批 transcript）：成败皆报；缺席不报（测试） */
   onMemberDone?: (event: DispatchMemberDoneEvent) => void;
   /** 当次流中止信号在位判定（失败路径区分 aborted / error）；缺席按 error */
@@ -279,6 +288,16 @@ export function makeDispatchMemberTool(
       // TR：收敛事件底稿——成败两路都在 finally 上报（status 按路径改写）
       let done = memberDoneDraft(member, args, (memberDoneRound += 1));
       try {
+        // HK：SubagentStart——成员循环启动之前（回调抛错就地吞掉，同 onMemberDone）
+        try {
+          deps.onMemberStart?.({
+            memberId: member.id,
+            memberName: member.name,
+            task: args.task,
+          });
+        } catch {
+          // 防御路径：不记日志不上抛
+        }
         // 产出原文直返（协议不变）：截断/汇总由主理人统筹（协作铁律 #2/#3）
         const run = await deps.runMember(member, args.task, args.context);
         done = doneWithReport(done, run);

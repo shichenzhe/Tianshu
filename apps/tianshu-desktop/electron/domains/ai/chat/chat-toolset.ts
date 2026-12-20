@@ -262,6 +262,7 @@ export function collectChatToolDefinitions(
           round: (memberRoundSeq += 1),
         }),
       onMemberCall: team.onMemberCall,
+      onMemberStart: team.onMemberStart,
       onMemberDone: team.onMemberDone,
       isAborted: () => team.abortSignal?.aborted === true,
     }),

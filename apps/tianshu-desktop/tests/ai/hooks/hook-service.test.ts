@@ -1298,6 +1298,17 @@ describe("修复轮顺手项", () => {
     );
   });
 
+  it("openConfig 建骨架被拒（符号链接防御，R68）：以 HOOK_OPEN_FAILED 拒绝且不调用系统打开", async () => {
+    const t = makeService();
+    t.createConfigFile.mockRejectedValueOnce(
+      new Error("/ws/.tianshu/settings.local.json 是符号链接——已拒绝"),
+    );
+    await expect(t.service.openConfig("workspaceLocal", 3, 1)).rejects.toThrow(
+      /^HOOK_OPEN_FAILED: .*符号链接/,
+    );
+    expect(t.openPath).not.toHaveBeenCalled();
+  });
+
   it("openConfig 打开失败（openPath reject）：同样包成 HOOK_OPEN_FAILED（顺手修 2 E-1）", async () => {
     const t = makeService();
     t.openPath.mockRejectedValueOnce(new Error("no app"));

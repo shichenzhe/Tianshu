@@ -432,11 +432,20 @@
 - **待审阅提示**：toast + 直达。
 - **提示被拦**：「提示被 Hook 拦截」是一次性 toast——主进程广播 `HOOK_PROMPT_BLOCKED` 错误 chunk 后以同码拒绝 `chat:send`，渲染层只提示一次（流错误 toast 抑制），聊天区不留痕（被拦截的提示不落库）；输入回填草稿框。例外：新建任务页的入口在发送前已创建会话，输入不回填（批 2 已知近似）。
 - 聊天内不单独展示 hook 运行行（效果经工具卡与气泡已可见；运行明细在设置页）。
-- 远程主机态：Hook 页只提示本地可用（批 3 接 `server:hooks*` 主机路由）。
+- 远程主机态（批 3，裁定 R86）：Hook 页渲染同一列表与审阅面，数据经 `server:hooks*` 四直通走无头端 `hooks/*` 端点——无总开关（服务端恒开）、无「打开配置」入口（配置文件在远端，须登录主机编辑；文件缺席时文案指向该主机）；连接缺 `hooks` 能力提示该主机不提供 Hook 审阅；成员账号（端点 403）整页提示仅 owner 可审阅。待审阅 / systemMessage 提示经 SSE `hooks.notice` 帧到达（订阅绑定当前激活主机；主进程只发主窗，与本地同款——裁定 R111）。
 
 ### §5.11 服务端（裁定 B11）
 
-同一引擎、同一事件集、同一插入点（`core/tools/tool-gate.ts` + `chat-runner.service.ts` + `chat/chat-stream-orchestrator.ts` + 成员循环）。配置 = 服务端数据根 `settings.json` + 工作空间 `.tianshu/`。审阅 = owner 门禁端点（成员不可批准——否则成员可借工作空间配置在服务端主机上以服务进程权限执行命令）；端点 `hooks/list`、`hooks/approve`、`hooks/reject`、`hooks/recentRuns`。桌面单 UI 切到远程主机时，Hook 页经主机路由层走 `server:hooks*` 直通通道（capability `hooks`）。
+同一引擎、同一事件集、同一插入点（`core/tools/tool-gate.ts` + `chat-runner.service.ts` + `chat/chat-stream-orchestrator.ts` + 成员循环）。门面本体是 `@tianshu/core/hooks` 的宿主无关类 `HookHost`（批 3 裁定 R73），无头端 `HookService extends HookHost` 只做依赖注入（`HooksModule`）。
+
+- **配置**：数据根 `settings.json`（用户级）+ 工作空间 `.tianshu/`（共享 / 本地）。无总开关（恒开，裁定 R75）。
+- **审阅**：owner 门禁端点——成员不可批准，否则成员可借工作空间配置在服务端主机上以服务进程权限执行命令。四端点全 owner 专属（裁定 R76）：`GET hooks/list`、`POST hooks/approve`、`POST hooks/reject`、`GET hooks/recent-runs`（capability `hooks`；wire 路径按仓内 kebab-case 惯例）。不暴露「打开配置」。门面错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 直出 404，信封 `message` 恰为错误码。
+- **留痕**：`MemberActionLog`（裁定 R77）——审阅 `hookApprove` / `hookReject` 带操作者、进团队活动流；运行期 `hookDenied` / `hookPermissionApproved` 无归属、不进活动流。
+- **提示**：SSE 事件 `hooks.notice`（裁定 R81）；用户消息被拦截只经 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由，裁定 R79）。
+- **执行面**（裁定 R83）：命令 hook 子进程环境 = 服务进程环境 + `TIANSHU_PROJECT_DIR`；http hook 直连（无头端没有代理与网络安全门）。无人值守链路（automation / 编排图 / UI 测试）同样不注入。
+- **停机**（裁定 R82）：SIGTERM / SIGINT 时在 `app.close()` 之前结算本进程内活跃会话的 `SessionEnd`（预算 5 秒；只接管这两个信号，其余信号不结算——裁定 R95）——`HookService` 不挂 Nest 销毁钩子（`PrismaService` 在 `onModuleDestroy` 断库）。删除会话 / 工作空间时先结算 `SessionEnd(session_deleted)` 再删记录文件（不阻塞删除请求，裁定 R96）。
+
+桌面单 UI 切到远程主机时，Hook 页经主机路由层走 `server:hooks*` 直通通道；用户消息被拦截时桌面把流内 `HOOK_PROMPT_BLOCKED` 错误 chunk 弹成与本地同款的提示（裁定 R80）。
 
 ### §5.12 批 2 实现裁定（2026-12-20）
 
@@ -557,7 +566,7 @@
 - UserPromptSubmit 评估期间被「停止」时，用户消息留在历史里而没有回复（可「重新生成」续上）。
 - 「提示被 Hook 拦截」是一次性 toast（聊天区不留痕——被拦截的提示不落库）；输入回填草稿框，**新建任务页的入口除外**（该页在发送前已创建会话、发完即跳转，输入不回填——补它需要会话级草稿注入面，留作后续小特性）。
 - hook 事件只发主窗：文件窗会话的 hook 提示（续跑上限、`continue: false` 的说明、非阻断错误）出现在主窗。
-- **批 3 注意**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机。远程主机的早期失败不经 invoke 拒绝，而是由主机路由层合成 `error` chunk 送进同一个消费端——服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截，唯一的 toast 会被抑制且没有 reject 链回填草稿（静默失败）。批 3 须让拦截走会拒绝的路径，或把抑制限定在本机 reject 链；远程主机态下「去审阅」落到的 Hook 页只提示本地可用，也一并收口。
+- **批 3 注意**：流错误 toast 的抑制（`isStreamErrorToastSuppressed`）不分主机。远程主机的早期失败不经 invoke 拒绝，而是由主机路由层合成 `error` chunk 送进同一个消费端——服务端若以 `HOOK_PROMPT_BLOCKED` 码经 `session.error` 送拦截，唯一的 toast 会被抑制且没有 reject 链回填草稿（静默失败）。批 3 须让拦截走会拒绝的路径，或把抑制限定在本机 reject 链；远程主机态下「去审阅」落到的 Hook 页只提示本地可用，也一并收口。（批 3 已收口，见 §5.13 R80 / R86）
 - 通用 `option:create` / `option:update` 仍可写 `type="app"` 行绕过 `settings:set` 的副作用（既有面，不在本批范围）。
 - SessionEnd / PreCompact / SubagentStart / SubagentStop 载荷的 `permission_mode` 恒为 `default`（调用方不传）。
 - http hook 走主进程的全局 `fetch`：随应用代理设置并经网络安全门（`PolicyDispatcher`）判定，被策略拒绝以 `error` 结算（fail-open）。终审 Minor 12 的前提「全局 fetch 不读代理设置」不成立——桌面主进程启动即装 undici 全局 dispatcher；服务端（批 3）是否有等价的网络门另定。
@@ -565,6 +574,55 @@
 - 零 hook 配置下每回合的实际开销是两次最近 assistant 消息查询 + 两次目录回查 + 三次 stat（毫秒级；优化方案见复杂度台账 P3-39 (23)）。
 - 自动更新的 `quitAndInstall` 是否触发 `before-quit` 未经验证（用户主动重启的两处入口已显式结算 SessionEnd，R71）。
 - 词表错误码清单（`hooks-i18n.test.ts`）是手抄列表，与 core 的 `HookConfigErrorCode` 之间没有编译期穷举绑定（批 3 前补进 witness）。
+
+### §5.13 批 3 实现裁定（2026-12-20）
+
+批 3（HK 服务端，计划 `docs/superpowers/plans/2026-12-20-session-hooks-batch3.md`）复用批 2 的引擎、指纹公式与审阅语义；门面上收到 core 后两端各留薄适配。计划级裁定如下；执行期裁定记在计划「执行记录」。
+
+| # | 裁定 | 理由 | 对 spec 的关系 |
+|---|---|---|---|
+| R73 | 门面上收 core：`@tianshu/core/hooks` 新增宿主无关门面 `HookHost`（`host.ts`）及 `approvals.ts`（审阅登记；`HOOK_APPROVAL_TYPE` 在 core 与桌面 `option-store.ts` 是两处字面量、相等测试钉住——R91：桌面该文件值导入 core 子路径会进 uitest E2E 冒烟的模块图）、`config-loader.ts`（用户级路径经依赖注入）、`config-files.ts`、`tool-port.ts`（判定链消费的端口类型）；桌面 `HookService extends HookHost`，只保留生产依赖装配、Electron 退出守卫与进程内单例 | 「同一引擎、同一事件集、同一插入点」与 DRY；审阅制的安全语义只能有一份 | 代价：批 2 的桌面门面代码被移动，靠「既有 hook 用例零改动全绿 + git 重命名相似度」守护行为等价 |
+| R74 | 服务端装配形态：会话记录门面抽成 `TranscriptModule`；`HooksModule`（`src/core/hooks/`）导入 `TranscriptModule` 与 `EventBusModule`，`HookService extends HookHost` 以类类型可选注入 `SessionTranscriptService`；`ChatCoreModule` 导入并再导出两者；`ChatRunnerService` 增可选依赖 `hooks?: HookService`（未装配 = 零介入）；`TeamModule` 只导入 `HooksModule` | Nest 的 provider 只能在自身模块上下文解析；动态模块两份配置会产出两个 `HookService` 实例 | 新增 |
+| R75 | 服务端无总开关（恒开）；用户级配置 = `<数据根>/settings.json` | 无头端没有交互式设置面 | 代价：想临时停用只能清空配置文件 |
+| R76 | 审阅端点全部 owner 专属：`hooks/list`、`hooks/approve`、`hooks/reject`、`hooks/recent-runs`；capability `hooks`；wire 路径按 kebab-case（§5.11 原文 `hooks/recentRuns` 照此订正）；`HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 由控制器翻译为 404，信封 `message` 恰为错误码 | 成员可借工作空间配置在服务端主机上以服务进程权限执行命令；桌面 `mapIpcError` 靠精确码映射文案 | 代价：成员看不到审阅列表 |
+| R77 | 留痕落 `MemberActionLog`：审阅 `hookApprove` / `hookReject` 由控制器带操作者写并进活动流；运行期 `hookDenied` / `hookPermissionApproved` 由门面 `auditSink` 直写（memberId 空串，不进活动流） | 服务端无 `securityAuditLog` 表 | 代价：运行期留痕只能查库 |
+| R78 | `autoDenyApprovals` 短路先于 PermissionRequest / Notification；危险工具总闸与批量删除门先于 PreToolUse；黑名单命中不经 hook | 无应答方时不挂起 = 无审批点可代决议；无人值守链路的安全裁定不得被 hook 松动 | 代价：无审批模式的会话里 PermissionRequest 没有触发时机 |
+| R79 | 用户消息被拦截只经 `session.error`：runner 抛 `HOOK_PROMPT_BLOCKED: <理由>`，`describeSendError` 拆前缀码 | 服务端失败呈现的单一出口；另发 chunk 会与主机路由层合成的 error chunk 重复 | 同 §5.10 |
+| R80 | 远程拦截桥：桌面 `use-chat-send` 在远程主机下把流内 `HOOK_PROMPT_BLOCKED` 错误 chunk 弹成与本地 reject 链同款的文案（前缀码映射，理由内插）；本地主机同一条 chunk 仍不弹 | 流错误 toast 的抑制不分主机，而远程 `send` 202 即受理、不会因拦截拒绝——不补这一处，远程拦截被吞成静默 | 订正 §5.12「批 3 注意」 |
+| R81 | 服务端提示经新 SSE 事件 `hooks.notice`（`{ kind: "pending" \| "systemMessage"; count?; message?; sessionId? }`）；桌面主进程转发该事件（只发主窗——批 2 R65 的远程同构，裁定 R111），`hook-events.ts` 只处理当前激活主机的帧 | 服务端到桌面的既有通知通道只有 SSE 总线事件 | 新增 |
+| R82 | 停机结算走 `shutdownAndExit` 第三参（`app.close()` 之前），`HookService` 不挂 Nest 销毁钩子；两处删除面先结算 SessionEnd 再删记录文件（清理链不阻塞删除请求，裁定 R96） | `PrismaService` 在 `onModuleDestroy` 断库，而 Nest 按模块注册逆序调用销毁钩子 | 代价：停机多等最多 5 秒 |
+| R83 | 子进程环境 = 服务进程环境 + `TIANSHU_PROJECT_DIR`；http hook 直连 | 服务端进程环境即部署者给定，无交互式代理设置 | 代价：http hook 不受网络策略约束 |
+| R84 | drift：`agent-tool-gate` 同构后回落；`agent-tool-hooks`、`agent-abort-race` 两对入册 | 双份判定链接线层是 §7「twin」测试策略的载体 | 同 §7 |
+| R85 | 服务端中止注册改身份守卫释放（`releaseAbort(sessionId, controller)`） | Stop 续跑等「同一会话新流接管」路径下，旧流 finally 会误删新流的注册（R60 的服务端同构） | 新增 |
+| R86 | 远程态 Hook 页：无总开关与「打开配置」；缺 `hooks` 能力提示主机版本不支持；成员 403 提示仅 owner 可审阅；四读写方法经 `routeInvoke` 走 `server:hooks*`，信封拆解复用 `requestRemote` | 设置页此前只有本地通道先例；远程不能改本机文件 | 代价：远程主机的配置编辑要登录主机改文件 |
+
+**两端差异速览**
+
+| 项 | 桌面本地 | 无头服务端 |
+| --- | --- | --- |
+| 总开关 | `hooksEnabled`（缺省开） | 无（恒开） |
+| 用户级配置 | `<数据根分组>/settings.json` | `<数据根>/settings.json` |
+| 审阅入口 | 本地 IPC `hooks:*`（登录用户） | 团队面 `hooks/*` 四端点（owner 专属） |
+| 审计载体 | `securityAuditLog`（`hooks.*` 四事件） | `MemberActionLog`（`hookApprove` / `hookReject` / `hookDenied` / `hookPermissionApproved`） |
+| 提示事件 | 主窗 IPC `hooks:pending` / `hooks:systemMessage` | SSE `hooks.notice` |
+| 命令 hook 环境 | 命令工具同款子进程环境 + `TIANSHU_PROJECT_DIR` | 服务进程环境 + `TIANSHU_PROJECT_DIR` |
+| http hook | 走应用代理与网络安全门 | 直连 |
+| 退出 / 停机 | `before-quit` + 用户主动重启显式结算 | `shutdownAndExit` 关闭前步骤 |
+
+**已知行为与挂账**
+
+- 服务端审阅决议对配置文件读两次（控制器按所选口径定位定义以写审计，门面写入时再定位一次）——两次同为配置文件现值；指纹不是秘密，无提权面。
+- 无头端没有创建配置文件的界面入口：配置文件须登录主机手工创建；远程 Hook 页对缺席文件只给路径与提示。
+- 用户消息在无头端被拦截时，移动端与其它 SSE 消费方收到的是通用 `session.error`（code `HOOK_PROMPT_BLOCKED`、message = 理由）——没有专属样式。
+- `TeamModule` 导入 `HooksModule`：裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`（`TranscriptModule` 的工厂注入 `ConfigService`）；`createTeamTestApp` 已带。
+- SIGKILL 不结算 `SessionEnd`；`app.close()` 的非信号路径（测试装配）同样不结算。
+- 详见复杂度台账 P3-39（批 3 关账项）与 P3-40。
+- 统一收口只接管 SIGTERM / SIGINT（`enableShutdownHooks(nestedShutdownSignals())`，裁定 R95）：SIGHUP / SIGQUIT 等其余信号不做 `SessionEnd` 结算——Nest 自带的关停钩子跑完销毁链即以同信号重发终止进程；收口进行中再次收到 SIGTERM 按缺省处置立即终止。
+- 删除会话 / 工作空间的清理链不阻塞删除请求返回（裁定 R96）：`SessionEnd(session_deleted)` 结算完再删记录文件，但 HTTP 请求不等待它——进程紧接着退出时清理链可能没跑完（启动清扫兜底记录文件）。
+- 回合的 Stop 评估窗口内被「停止」：回合输出已完整，`turn_end.status` 记 `completed`（裁定 R104，桌面同款）。
+- 审批决议的续跑被 UserPromptSubmit 拦截时，载荷是 `APPROVAL_RESUME_FAILED` 码 + 原始 `HOOK_PROMPT_BLOCKED: <理由>` message（桌面本地同款）——远程拦截桥只特判 `HOOK_PROMPT_BLOCKED` 码，这一形态走通用错误提示。
+- 判定链 twin（`tool-hooks.ts` / `abort-race.ts`）的两处固有差异，不改变模型可见文案：`raceWithAbort` 的拒绝值不再包一层 Error（裁定 R101）；已中止的早退路径吞掉迟到的 reject（严格更安全）。
+- 远程主机下用户消息被 hook 拦截时，桌面弹出与本地同款的提示，但不回填草稿框——拦截只经流内错误 chunk 到达（裁定 R80 的既定范围；本地主机走 `send()` 的 reject 链，会回填）。
 
 ## §6 模块落点
 
@@ -583,6 +641,11 @@ packages/tianshu-core/src/
     output.ts         输出解析 + 决议合并（纯）
     runner.ts         runHooks：编排执行与合并（执行器注入，纯）
     command-executor.ts / http-executor.ts
+    approvals.ts      审阅登记（option 表 hookApproval 行；HOOK_APPROVAL_TYPE 与桌面 option-store.ts 两处字面量、相等测试钉住）
+    config-loader.ts  三作用域配置文件读取与缓存（用户级路径经依赖注入）
+    config-files.ts   配置骨架与工作空间 .tianshu/.gitignore 助手
+    tool-port.ts      判定链消费的端口类型
+    host.ts           宿主无关门面 HookHost（批 3：自桌面 hook-service.ts 上收）
     index.ts          子路径出口
 
 apps/tianshu-desktop/electron/
@@ -590,18 +653,26 @@ apps/tianshu-desktop/electron/
   commons/app-relaunch.ts                       用户主动重启助手：先结算 SessionEnd 再退出（R71）
   domains/ai/chat/session-transcript.ts         桌面适配：投影器单例（开关 / cwd / 版本）+ 导入落库 + 导出
   domains/ai/chat/session-transcript-ipc.ts     session:transcript* 通道（对话框）
-  domains/ai/hooks/hook-config-loader.ts        作用域文件读取与缓存
-  domains/ai/hooks/hook-approvals.ts            option 表审阅登记
-  domains/ai/hooks/hook-config-files.ts         配置骨架与工作空间 .tianshu/.gitignore 助手
-  domains/ai/hooks/hook-service.ts              门面：emit + 会话态 + 近期运行 + 审计
+  domains/ai/hooks/hook-config-loader.ts        薄适配：注入桌面用户级配置路径
+  commons/main-window.ts                        主窗定向发送（hook 提示只发主窗：本地与远程同款）
+  domains/ai/hooks/hook-service.ts              薄适配：HookService extends HookHost（生产装配 / 退出守卫 / 单例）
   domains/ai/hooks/hook-executors.ts            执行器装配（env / cwd / 子进程环境）
   domains/ai/hooks/hook-ipc.ts                  hooks:* 通道
   domains/ai/agent/tool-hooks.ts                runToolCall 的三处插入——PreToolUse / PermissionRequest / PostToolUse（薄，判定链不膨胀）
   domains/ai/agent/abort-race.ts                hook 等待与流中止信号的竞速助手
 
 apps/tianshu-server/src/core/
-  session-transcript.service.ts                 无头端门面：Nest 提供者包投影器（令牌 SESSION_TRANSCRIPT_OPTIONS；恒开、启动清扫）
-  （HK 批）hooks/…                               引擎适配 + 端点
+  session-transcript.service.ts                 无头端门面：投影器 + hook 行追加（恒开、启动清扫）
+  transcript.module.ts                          会话记录门面的 Nest 模块（ChatCoreModule / HooksModule 共用同一实例）
+  hooks/hooks.module.ts                         HooksModule：数据根工厂 / 留痕落库 / HookService
+  hooks/hook.service.ts                         HookService extends HookHost（无头端依赖注入）
+  hooks/hook-deps.ts                            生产依赖装配（配置 / 执行器 / 伴生用户工作空间归属 / hooks.notice）
+  hooks/hook-audit.recorder.ts                  运行期留痕 → MemberActionLog
+  tools/tool-hooks.ts / abort-race.ts           判定链包装层与竞速助手（桌面 twin）
+  chat/assistant-text.ts                        assistant blocks → 纯文本
+
+apps/tianshu-server/src/modules/team/
+  hooks.controller.ts                           hooks/* 审阅四端点（owner 专属，DTO 内联）
 
 apps/tianshu-desktop/src-react/domains/ai/hooks/
   api/hooks.api.ts  components/HooksGroup.tsx  lib/hook-events.ts  （设置页挂载于 app-settings/SettingsDialog）
@@ -618,7 +689,7 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 | core 单测（同目录 `.test.ts`，`npm run test:packages`） | 记录编解码与容错解析；追加计划八条规则逐条；文件层串行追加 / 残行自愈 / 外部改动重扫；导入活链重建（墓碑 / 改写 / 压缩点映射 / 坏行拒绝）；配置校验全错误形态、合并去重、指纹稳定性、matcher、变量展开；载荷构建；输出解析（退出码 × JSON × 纯文本）与合并优先级；`runHooks` 用假执行器覆盖并行 / 超时 / 中止 / async / fail-open；`command-executor` 用真 `/bin/sh` 跑临时脚本（退出码 0/2/9、stdin 回显、超时杀组） |
 | 桌面单测（`tests/ai/`、`tests/security/`） | `SessionTranscriptService`（prisma 桩 + 临时目录）：落库同步、改写重录、删尾墓碑、压缩边界、孤儿重建、开关关闭零写入、失败不外抛；`runToolCall`：hook deny / allow 不越硬线 / ask 强制 full 亦审 / `updatedInput` 生效且结果尾注 / 未注 hooks 零变化；`ChatService`：`UserPromptSubmit` 拦截发 error chunk 且不落库、context 进 `requestSystem`、`SessionStart` source 三态与常驻 context、Stop 续跑与 8 次上限、压缩轮不触发 Stop；审阅制：未批准不执行、改 description 不重审、改命令重审；退出时 `SessionEnd` 限时 |
 | 桌面组件 | Hook 设置页渲染与操作、错误码词表双向守护、IPC 通道白名单 |
-| 服务端（jest） | transcript 接线点；hook 端点 owner 门禁；`tool-gate` twin 的 hook 行为 |
+| 服务端（jest） | transcript 接线点；`HookService` 装配面 / 未批准提示 / 留痕 / 删除面 / Nest 装配图（`test/core/hooks.service.spec.ts`）；判定链 twin：PreToolUse deny / allow 不越硬线 / ask / `updatedInput` / PermissionRequest 代批准 / 硬线不经 hook / `autoDenyApprovals` 短路（`test/core/tool-gate-hooks.spec.ts`、`test/core/abort-race.spec.ts`）；聊天链路：UserPromptSubmit 拦截与上下文 / Stop 续跑与上限 / PreCompact / 工具 hook / 中止注册（`test/core/chat-hooks.spec.ts`）；审阅端点 owner 门禁与协议单源（`test/team/hooks.controller.spec.ts`）；SDK 契约与桌面协议守护两张字面表同步 |
 | 端到端 | 桌面 `npm run test:e2e:uitest` 不回归（core 子路径自举登记）；服务端 `npm run test:e2e:server`。**复跑前提（批 1 实跑结论，2026-12-20）**：服务端冒烟的直连链含首用浏览器下载（约 192 MiB，Google 存储，窗口 120 秒），慢网络下须以 `UITEST_BROWSER_PATH` 预置浏览器，否则团队链在 ⑥ 中止、其后的聊天冒烟不会执行；聊天冒烟的模型凭据须 `E2E_MODEL_BASE_URL` / `E2E_MODEL_API_KEY` / `E2E_MODEL_MODEL` 全配（dev 库回退的密钥服务端打不开）。批 1 在此前提下 63/63 断言组全过：两条链路的服务端控制台均有记录面启动清扫行；聊天冒烟后记录文件依次为 `session_meta` → `user` → `turn_start` → `assistant` → `turn_end`；删会话后记录文件消失 |
 | 终验矩阵 | packages + 桌面全量 vitest + 三段 typecheck + server jest + `npm run check:drift` + server `nest build`，全部看真实退出码 |
 
@@ -628,7 +699,7 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 |---|---|---|
 | **批 1（TR）** | core 记录模块 + 桌面接线（同步 / 删除 / 清扫 / 开关）+ 导入导出与 Finder + 设置项 + 服务端 transcript 接线 + 文档 | `docs/superpowers/plans/2026-12-19-session-transcript-hooks-batch1.md` |
 | **批 2（HK 桌面）** | 批 1 残留清偿（`mapIpcError` 剥 Electron invoke 包装前缀等三项，见批 1 计划「执行记录」）+ core hook 引擎 + 桌面执行器与门面 + 审阅制 + 十二事件接线 + 审计 / 近期运行 + 设置页 / toast / 拦截回填 + 文档 | `docs/superpowers/plans/2026-12-20-session-hooks-batch2.md` |
-| **批 3（HK 服务端）** | 服务端 hook 接线 + owner 审阅端点 + `server:hooks*` 直通与主机路由 + drift 入册过账 + 战线收官文档 | 批 2 合并后出计划 |
+| **批 3（HK 服务端）** | 服务端 hook 接线 + owner 审阅端点 + `server:hooks*` 直通与主机路由 + drift 入册过账 + 战线收官文档 | `docs/superpowers/plans/2026-12-20-session-hooks-batch3.md` |
 
 ## §9 可用性代价表
 
@@ -666,4 +737,7 @@ apps/tianshu-desktop/src-react/domains/ai/hooks/
 - `Stop: block` 续跑且不超过 8 轮；`SessionStart` 的 context 在后续每轮可见。
 - hook 超时 / 非零退出 / 非法 JSON / 引擎异常均不阻断主流程。
 - 无 hook 配置时，聊天链路行为与改动前逐字节等价（既有套件零改动全绿）。
+- 无头端：未批准的 hook 同样不执行；成员账号访问四个审阅端点得 403；批准后审阅审计进团队活动流，运行期拦截留痕落 `MemberActionLog`。
+- 桌面切到远程无头主机：设置 → Hook 页显示该主机的清单并可批准 / 拒绝（无总开关与「打开配置」）；用户消息被该主机的 hook 拦截时桌面弹出带理由的提示。
+- 无头端收到 SIGTERM 时先结算活跃会话的 `SessionEnd` 再退出；删除会话 / 工作空间先结算 `SessionEnd(session_deleted)` 再删记录文件。
 - 终验矩阵全绿（§7）；drift 无新 ALERT；README 中英、CLAUDE.md、glossary、specs README 同步。

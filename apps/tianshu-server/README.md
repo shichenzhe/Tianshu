@@ -200,6 +200,33 @@ cd <mirror 仓>
 npm run test:e2e:graph
 ```
 
+## 生命周期 Hook（HK 批 3）
+
+会话与工具调用的十二个节点上运行 **owner 批准过的** shell 命令或 HTTP
+接口（事件名、matcher、JSON 输出协议与桌面端及 Claude Code 同形；引擎
+单份 `@tianshu/core/hooks`，设计见
+`docs/superpowers/specs/2026-12-19-session-transcript-hooks-design.md` §5）。
+
+- **配置**：数据根 `settings.json`（用户级）+ 工作空间
+  `.tianshu/settings.json`（共享）/ `.tianshu/settings.local.json`（本地），
+  三处取并集。无头端**没有总开关**（恒开——想停用就清空配置）；配置文件
+  须登录主机手工创建
+- **审阅**：任何 hook 指纹未经 owner 显式批准一律不执行。四端点全 owner
+  专属（成员 403）：`GET /hooks/list`、`POST /hooks/approve`、
+  `POST /hooks/reject`、`GET /hooks/recent-runs`（capability `hooks`）；
+  桌面控制端「设置 → Hook」切到本主机时经此审阅。未知指纹 / 未绑定空间
+  404，信封 `message` 恰为错误码
+- **留痕**：`MemberActionLog`——审阅 `hookApprove` / `hookReject`（进团队
+  活动流）；运行期 `hookDenied` / `hookPermissionApproved`（无归属，不进
+  活动流）
+- **提示**：SSE 事件 `hooks.notice`（待审阅计数 / hook 的 systemMessage）；
+  用户消息被拦截经 `session.error`（code `HOOK_PROMPT_BLOCKED`）
+- **执行面**：命令 hook 经 `/bin/sh -c`，子进程环境 = 服务进程环境 +
+  `TIANSHU_PROJECT_DIR`（工作空间绑定目录）；http hook 直连（无代理与
+  网络安全门）。无人值守链路（automation / 编排图 / UI 测试）不触发
+- **停机**：SIGTERM / SIGINT 时先为本进程内活跃会话结算 `SessionEnd`
+  （预算 5 秒）再关闭
+
 ## 桌面工具桥（browser 四件）
 
 chat 会话中模型调用 browser 四工具（`browser_snapshot` / `browser_navigate`
@@ -383,6 +410,7 @@ JWT 签名密钥除外——已外移 `.env` 的 `JWT_SECRET`（spec §13 项 6�
 | `src/core/library/`（library.repository.ts + library-tools.ts）                                                                                                                                                              | mirror `electron/domains/ai/library/library.repo.ts`（检索段）；`library_search` 工具 mirror **无对应**（agent 工具清单查证无资料库项——2026-10-18，mirror 检索面为 graph librarySearch/vectorSearch 节点 + LibraryRepository.search IPC）                                                    | PL-2 检索链：libraryItem 表逐字段摘取（@@map 保留原表名）；repository 摘 search/getById（写面零摘——library 写侧属后续「library 同步/上传」批）+ findFilesByNames（工具命中回联配套）；library_search 为 server 新建 read 工具——执行体接 graph vector-store 余弦检索（embedding 无独立配置面：query 经资料库块现有模型 embedTexts 向量化、同模型过滤；空库如实空结果不炸不伪造），注册 chat collectToolDefinitions 常驻 + tool-registry（graph LLM 节点 tools:true 自动获得）；双份面待 PL-T3 入 drift 巡检                                             |
 | `prisma/schema.prisma` Project/PlanItem/SkillRecord                                                                                                                                                                          | `120586f` 的 `prisma/schema.prisma` project/planItem/skillRecord                                                                                                                                                                                                                             | 逐字段摘表（plan_* 工具属地落库与 create_skill 入表所需；@@map 保留原表名）                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `test/helpers/scripted-chat-model.ts`、`test/core/run-chat-stream.spec.ts`、`test/core/chat-runner.spec.ts`、`test/core/skill-prompt.spec.ts`                                                                                | mirror `tests/ai/helpers/scripted-chat-model.ts`、`tests/ai/agent-loop.test.ts`、`tests/ai/skill-prompt.test.ts`                                                                                                                                                                             | vitest→jest 适配（FakeStreamingChatModel 手法 + agent loop 4 用例 + 本仓新增 bash 门控/文本增量序两用例；chat-runner 为本仓新写：临时库 e2e 验证落库/chunk 序/审批/并发守卫）；skill-prompt 5 用例为 T5 遗留补齐                                                                                                                                                                                                                                                                                                                                |
+| `src/core/tools/tool-hooks.ts` + `abort-race.ts` | 桌面 `electron/domains/ai/agent/tool-hooks.ts` / `abort-race.ts`（HK 批 3，2026-12-20） | 判定链 twin 逐行同构：`runToolCall` 的三处 hook 插入（PreToolUse 预决议 / PermissionRequest / PostToolUse）与流中止竞速助手——端口类型单源 `@tianshu/core/hooks`（`tool-port.ts`），两端只做 import + re-export；两文件入 drift 巡检（`agent-tool-hooks` / `agent-abort-race`），`tool-gate.ts` 同批同构判定核（残余分叉见 manifest 条目说明） |
 
 ## 开发流（@tianshu/* 共享包与双份文件）
 

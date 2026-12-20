@@ -86,6 +86,28 @@ Fastify → JwtAuthGuard/RolesGuard → 拦截器前置（RequestLogger 等）�
 - **密钥/联动 env**：`RA_INTERNAL_SECRET`（与 relay `--internal-secret` 同一秘密——kick/stats/CRL 控制信道；与 Ed25519 密钥分域）、`RA_RELAY_BASE_URL`（kick/stats 联动目标；缺失/不可达 **warn-degrade**——禁用照常、CRL 不受影响）、`RA_DATA_DIR`（Ed25519 私钥落点 `<dir>/keys/relay-access.pem` 0600；公钥自私钥派生，**勿读伴随落盘公钥文件**——换私钥后陈旧陷阱）、`JWT_SECRET`（管理员登录，脚手架 .env 同款）
 - **RA 路由不入主 OpenAPI**（独立入口）：改 relay-admin 控制器不会触发 `check-openapi-fresh` 门禁——守护靠 `test/relay-admin/` jest 套件；relay 独立镜像 `Dockerfile.relay`（零业务代码，最终层仅 5 个 relay js + ws + 协议常量包）
 
+## 生命周期 Hook（HK 批 3，spec 2026-12-19 §5.11 / §5.13）
+
+- 门面本体是 `@tianshu/core/hooks` 的宿主无关类 `HookHost`；本仓
+  `src/core/hooks/hook.service.ts` 的 `HookService extends HookHost` 只做
+  依赖注入（`hook-deps.ts` 生产依赖装配；令牌 `HOOKS_DATA_ROOT` /
+  `HOOKS_DEPS`——后者测试经 `overrideProvider` 注入假执行器，生产为 null）。`HooksModule` 导入
+  `TranscriptModule` 与 `EventBusModule`；`ChatCoreModule` 与 `TeamModule`
+  各导入一次（全进程单例）
+- **不挂 Nest 销毁钩子**：`PrismaService.onModuleDestroy` 断库且 Nest 按
+  模块注册逆序调用——`SessionEnd` 结算走 `shutdownAndExit` 第三参
+  （`app.close()` 之前，见 `main.ts`）
+- 审阅端点在 `modules/team/hooks.controller.ts`（四端点全 `@TeamFace('owner')`，
+  DTO 内联）；门面错误码 `HOOK_NOT_FOUND` / `HOOK_WORKSPACE_UNBOUND` 翻译
+  为 `NotFoundException`，经 `TeamStatusFilter` 直出 404、信封 `message`
+  恰为错误码
+- 裸装配 `TeamModule` 的测试图须有全局 `ConfigModule`（`TranscriptModule`
+  的工厂注入 `ConfigService`）——`createTeamTestApp` 已带
+- 无头端无总开关；无人值守链路（automation / 编排图 / UI 测试）不注入
+  hooks；http hook 直连（无网络门）
+- 改 `packages/tianshu-core/src/hooks/` 后须 `npm run sync:core`（jest 经
+  `@tianshu/core/dist/hooks` 读 dist）
+
 ## 开发规范
 
 - 文件名 `kebab-case`；变量/函数 camelCase；类 PascalCase

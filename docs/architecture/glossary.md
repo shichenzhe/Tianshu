@@ -70,7 +70,7 @@
 
 同一挂起审批机制的演进链：`approvalPending` 表（DB）→ `ApprovalCoordinator`（协调器）→ `approval-request` chunk（流帧）→ `awaiting-approval` 工具态 → `RestoredApprovalItem`（重启恢复 wire 型）→ `pendingApprovals` 字段 → 决议通道三名（本地 `agent:approve` / 远程 `approveSession` / 成员宿主 `settleApproval`）。
 
-**不属此族（易误归）**：生命周期 Hook 的「审阅」（HK 批，2026-12-20）——用户对 **hook 指纹**的一次性批准 / 拒绝，存 `option` 表 `type="hookApproval"`，无挂起 / 超时 / 重启恢复语义，通道是 `hooks:approve` / `hooks:reject`（不是 `agent:approve`）。hook 输出里的 `PermissionRequest: approve` 才与本族有关——它是**代替用户对挂起审批做决议**；`PreToolUse` 的 `allow / deny / ask` 则是 hook 对工具调用的判定。三个词都带 approve / allow，对象各不相同：配置信任、代理决议、工具判定。
+**不属此族（易误归）**：生命周期 Hook 的「审阅」（HK 批，2026-12-20）——用户对 **hook 指纹**的一次性批准 / 拒绝，存 `option` 表 `type="hookApproval"`，无挂起 / 超时 / 重启恢复语义，通道是 `hooks:approve` / `hooks:reject`（不是 `agent:approve`）；无头端是团队面 `hooks/approve` / `hooks/reject` 端点（owner 专属），桌面远程态经 `server:hooksApprove` / `server:hooksReject` 直通。hook 输出里的 `PermissionRequest: approve` 才与本族有关——它是**代替用户对挂起审批做决议**；`PreToolUse` 的 `allow / deny / ask` 则是 hook 对工具调用的判定。三个词都带 approve / allow，对象各不相同：配置信任、代理决议、工具判定。
 
 ## 七、历史与代号
 
@@ -89,7 +89,7 @@
 | chunk / delta / part | 同一族流式增量在三层的三种叫法（onTextDelta 回调 / `text-delta` chunk 类型 / `handleToolCallPart` 内部） |
 | 乐观锁 | graphs 域叫 `VERSION_CONFLICT`，中心用例库叫 409 `VersionConflictError`——同概念两名 |
 | host/主机 | **本地/远程主机的切换单位**（HostSwitcher 切换、`host-routing` 主机路由层、「主机页」词根）；≠ relay 租户，≠被控端本身——host 是控制端视角的「对端」抽象（本地 host=桌面自己） |
-| `hook` | 三义：React Hook（`use*`，渲染层）/ Node 模块加载钩子（`e2e-uitest-smoke.ts` 里的 `hooks.mjs`、`hooksDir`、`hookFileUrl` 遍布，与业务无关）/ **生命周期 Hook**（HK 批：`@tianshu/core/hooks`、`electron/domains/ai/hooks/`、`src-react/domains/ai/hooks/`、设置 → Hook 页）——`hooks:` 前缀的 IPC 通道一律指第三义 |
+| `hook` | 三义：React Hook（`use*`，渲染层）/ Node 模块加载钩子（`e2e-uitest-smoke.ts` 里的 `hooks.mjs`、`hooksDir`、`hookFileUrl` 遍布，与业务无关）/ **生命周期 Hook**（HK 批：`@tianshu/core/hooks`、`electron/domains/ai/hooks/`、`src-react/domains/ai/hooks/`、无头端 `apps/tianshu-server/src/core/hooks/`、设置 → Hook 页）——`hooks:` 前缀的本地 IPC 通道与 `server:hooks*` 远程直通通道一律指第三义 |
 
 ## 九、核心概念速查（非易混，新人必识）
 
@@ -103,11 +103,14 @@
 | uitest 执行轨道 | Playwright 真浏览器用例域（录制/确定性重放/视觉基线/凭据 vault/中心用例库/server 执行）；四期五战线见 specs 索引 |
 | Supervisor | console 域的本地无头端启停器（dev 态 spawn 兄弟仓产物；打包态前置拒绝） |
 | artifact | 消息产出物（生成的代码/文档等）+ artifactFavorite 收藏；存数据根相对路径 |
-| 双份文件 | desktop 与 server 各一份的仓储（`automation.repo.ts` ↔ `automation.repository.ts` 等 57 对），由 `npm run check:drift` 守护；**改动任一侧前先跑它** |
+| 双份文件 | desktop 与 server 各一份的仓储（`automation.repo.ts` ↔ `automation.repository.ts` 等 59 对），由 `npm run check:drift` 守护；HK 批 3 增判定链 twin `tool-hooks.ts` ↔ `tool-hooks.ts`、`abort-race.ts` ↔ `abort-race.ts`；**改动任一侧前先跑它** |
 | transcript（会话记录） | 库为真源的 append-only JSONL 投影文件（`<数据根分组>/transcripts/<sessionId>.jsonl`）+ 库里没有的留痕（被删尾旧分支的墓碑、回合起止、成员派发、hook 运行）；**不是**会话域真源——列表/搜索/归档/隔离全部仍查库；亦是 hook 载荷 `transcript_path` 的所指（TR/HK 批，spec 2026-12-19） |
-| 生命周期 Hook（hook） | 十二事件（与 Claude Code 逐一对应）上运行用户批准过的命令 / HTTP 接口；引擎单份 `@tianshu/core/hooks`，fail-open，无人值守链路（automation / 编排图 / UI 测试）不注入；配置三作用域（用户级 `settings.json` / 工作空间共享 `.tianshu/settings.json` / 工作空间本地 `.tianshu/settings.local.json`）取并集（HK 批，spec 2026-12-19 §5） |
+| 生命周期 Hook（hook） | 十二事件（与 Claude Code 逐一对应）上运行用户批准过的命令 / HTTP 接口；引擎单份 `@tianshu/core/hooks`，fail-open，无人值守链路（automation / 编排图 / UI 测试）不注入；配置三作用域（用户级 `settings.json` / 工作空间共享 `.tianshu/settings.json` / 工作空间本地 `.tianshu/settings.local.json`）取并集（HK 批，spec 2026-12-19 §5）；无头端无总开关（恒开），审阅端点全 owner 专属（HK 批 3） |
 | hook 指纹 | `[event, matcher, type, 变量展开后的 target, timeoutSec, async, cwd, http headers 规范形]` 的 sha256——审阅制的键：改命令 / 改超时 / 换工作空间都是新指纹、重新待审阅；改 `description` 不变 |
 | 续跑（stopHook 轮） | `Stop` hook 阻断后把理由喂回模型再跑一轮；每用户回合上限 8 次、不重置 |
+| `HookHost` | 生命周期 Hook 门面本体（`@tianshu/core/hooks` 的 `host.ts`，宿主无关）；桌面与无头端的 `HookService` 都 `extends HookHost`、只留各自的依赖装配——**两个同名类不是同一个**：桌面在 `electron/domains/ai/hooks/hook-service.ts`（进程内单例 `hooks()`），无头端在 `apps/tianshu-server/src/core/hooks/hook.service.ts`（Nest 提供者，`HooksModule` 导出） |
+| `hooks.notice` | 无头端 hook 门面提示的 SSE 事件（`{ kind: "pending" \| "systemMessage", … }`）——桌面 `hooks:pending` / `hooks:systemMessage` 两个 IPC 事件的远程对应，经 `server:event:<connId>` 合并通道到渲染层 |
+| `shutdownAndExit` | 无头端的信号收口入口（`commons/web/shutdown.ts`）：同步前置钩子 `beforeClose`（停 relay 客户端）→ 关闭前异步步骤 `beforeShutdown`（HK 批 3 增：`app.close()` 之前结算 `SessionEnd`）→ `app.close()`（Nest 销毁钩子：调度器 / 工具桥 / Prisma 断库）→ `process.exit(0)` |
 | 合成 user 轮 | 回喂副本里接在刚落库的 assistant 回复之后的 user 消息（`appendSyntheticUserTurn`），库与界面都没有这一行——目前只有 Stop 续跑用 |
 
 ---

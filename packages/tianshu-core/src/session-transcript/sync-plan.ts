@@ -319,8 +319,10 @@ function messageRecord(
 }
 
 /**
- * origin 口径：孤儿重建「回到规则 1」——import 身份保留，其余按规则 1
- * （有消息 backfill、无消息 new）；非孤儿显式 input.origin 优先。
+ * origin 口径：孤儿重建「回到规则 1」——import 身份保留，其余按规则 1；
+ * 非孤儿显式 input.origin 优先。规则 1 的「历史」= 库内不止触发回合的那条
+ * 消息：交互首回合首建时，触发回合的用户消息先于同步落库（sendRound 先
+ * appendMessage），单条不算历史——记 new。
  */
 function originOf(
   input: PlanTranscriptSyncInput,
@@ -329,7 +331,7 @@ function originOf(
   if (stale && input.index?.origin === "import") {
     return "import";
   }
-  const fallback = input.messageIds.length > 0 ? "backfill" : "new";
+  const fallback = input.messageIds.length > 1 ? "backfill" : "new";
   return stale ? fallback : (input.origin ?? fallback);
 }
 

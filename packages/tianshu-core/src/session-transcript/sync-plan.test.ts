@@ -237,6 +237,19 @@ describe("planTranscriptSync", () => {
     expect(plan.index.messages.size).toBe(2);
   });
 
+  it("规则 1：无文件仅一条消息（交互首回合首建）→ origin=new——触发回合的用户消息不算历史", () => {
+    const plan = planTranscriptSync({
+      ...base,
+      index: null,
+      messageIds: [1],
+      rows: [row(1)],
+    });
+    expect(plan.records[0]).toMatchObject({
+      type: "session_meta",
+      origin: "new",
+    });
+  });
+
   it("规则 2：库行 createdAt 与 meta 不符 → 孤儿重建（新 sessionUuid，全量重录）", () => {
     const first = planTranscriptSync({
       ...base,
@@ -254,7 +267,7 @@ describe("planTranscriptSync", () => {
     expect(plan.rebuilt).toBe(true);
     expect(plan.records[0]).toMatchObject({
       type: "session_meta",
-      origin: "backfill",
+      origin: "new",
     });
     expect(plan.records).toHaveLength(2);
     expect(plan.index.sessionUuid).not.toBe(first.index.sessionUuid);

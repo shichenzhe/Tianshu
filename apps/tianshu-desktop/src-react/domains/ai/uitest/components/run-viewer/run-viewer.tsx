@@ -3,8 +3,10 @@
  * 运行查看器（DR 批2 Task 5；规格 DR31，裁定 R-13、R-15）：运行结果页右栏
  * ——标签壳 + 四个标签：截图（screenshot-tab）/ 网络（network-tab）/ DOM
  * 快照（dom-tab）/ 步骤详情（step-detail-tab）。
- * - 标签是内联的 role="tablist" / role="tab" 按钮（run-view-tab-<key> +
- *   aria-selected；仓库没有 tabs 组件，不另引依赖）；
+ * - 标签是内联的 role="tablist" / role="tab" 按钮（id / testid 都是
+ *   run-view-tab-<key> + aria-selected；面板 role="tabpanel" 经 aria-labelledby
+ *   指向选中的标签；仓库没有 tabs 组件，不另引依赖——roving tabindex / 方向键
+ *   不在本批）；
  * - 诊断三标签能不能看（R-15）：运行中只留「截图」+「结束后可看」的说明；
  *   旧运行 / 验证运行没有 trace（absent）只留「截图」+「没有诊断数据」；
  *   trace 还在读（pending）只留「截图」且不下结论——读到了再长出三个；
@@ -114,6 +116,7 @@ function ViewerTabBar({
           key={key}
           type="button"
           role="tab"
+          id={`run-view-tab-${key}`}
           data-testid={`run-view-tab-${key}`}
           aria-selected={active === key}
           className={cn(
@@ -211,7 +214,13 @@ export function RunViewer({
       {note !== null && (
         <p className="text-xs text-muted-foreground">{t(NOTE_KEY[note])}</p>
       )}
-      <div role="tabpanel" className="min-h-0 flex-1 overflow-auto">
+      {/* 面板的可访问名指向选中的那个标签（半套 APG tabs：roving tabindex /
+          方向键 / aria-controls 不在本批，入台账） */}
+      <div
+        role="tabpanel"
+        aria-labelledby={`run-view-tab-${active}`}
+        className="min-h-0 flex-1 overflow-auto"
+      >
         {active === "screenshot" ? (
           <ScreenshotTab
             runId={runId}

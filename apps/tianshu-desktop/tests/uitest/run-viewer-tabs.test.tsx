@@ -324,6 +324,11 @@ describe("RunViewer 标签（DR31）", () => {
       "步骤详情",
     ]);
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
+    // 面板的可访问名指向选中的那个标签（aria-labelledby → 选中 tab 的 id）
+    const labelledBy = () =>
+      screen.getByRole("tabpanel").getAttribute("aria-labelledby");
+    expect(labelledBy()).toBe("run-view-tab-screenshot");
+    expect(document.getElementById(labelledBy()!)?.textContent).toBe("截图");
     // 默认停在「截图」：焦点行（失败步）的截图
     expect(selectedTab()).toBe("run-view-tab-screenshot");
     expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
@@ -332,6 +337,7 @@ describe("RunViewer 标签（DR31）", () => {
     // 请求」折叠器收起时列表不在 DOM 里（按需渲染），展开才出
     fireEvent.click(screen.getByTestId("run-view-tab-network"));
     expect(selectedTab()).toBe("run-view-tab-network");
+    expect(labelledBy()).toBe("run-view-tab-network");
     expect(screen.queryByTestId("run-step-shot")).toBeNull();
     const stepList = screen.getByTestId("trace-network-list");
     expect(within(stepList).getAllByRole("listitem")).toHaveLength(2);

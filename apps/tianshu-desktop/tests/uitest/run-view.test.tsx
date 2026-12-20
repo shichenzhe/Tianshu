@@ -542,6 +542,8 @@ describe("RunView 标题行", () => {
     expect(link.tagName).toBe("A");
     expect(link.textContent).toBe("登录冒烟");
     expect(link.getAttribute("href")).toBe("/module/ai/uitest/case/12");
+    // 名字被截断出省略号时全名靠 title 读（B2-M7）
+    expect(link.getAttribute("title")).toBe("登录冒烟");
     expect(header().textContent).toContain("运行 #1");
     // 没有数据集 / 重试：两个徽标都不出
     expect(screen.queryByTestId("run-view-dataset")).toBeNull();

@@ -269,12 +269,9 @@ function cellTexts(rowId: number): Array<string | null> {
     .map((cell) => cell.textContent);
 }
 
-/** 某一行的「最近运行」时间格（第 9 列——列序见 case-table.tsx 头注释；
- *  这格没有 testid，按列序取） */
+/** 某一行的「最近运行」时间格（data-testid="last-run-<id>"） */
 function lastRunCell(rowId: number): HTMLElement {
-  return within(screen.getByTestId(`case-row-${rowId}`)).getAllByRole(
-    "cell",
-  )[8]!;
+  return screen.getByTestId(`last-run-${rowId}`);
 }
 
 /** 工具条的搜索框 */
@@ -361,7 +358,15 @@ describe("CaseListView 表格行（DR16 / DR19 / DR20 / DR28）", () => {
   it("DR20：「最近运行」的时间也可点进同一次运行；从未跑过的行两格里没有可点元素", async () => {
     renderList();
     await screen.findByText("登录冒烟");
-    fireEvent.click(screen.getByTestId("last-run-link-1"));
+    // 可访问名：时间串自己不说明是什么（B2-M6）——按钮带 aria-label
+    const lastRun = screen.getByTestId("last-run-link-1");
+    expect(lastRun.getAttribute("aria-label")).toBe("查看最近一次运行的结果");
+    expect(lastRun.className).toContain("focus-visible:ring-primary");
+    // 「最近结果」那格的按钮：名字仍是徽标文字（通过 / 失败），同样有键盘焦点环
+    const lastResult = screen.getByTestId("last-result-link-2");
+    expect(lastResult.getAttribute("aria-label")).toBeNull();
+    expect(lastResult.className).toContain("focus-visible:ring-primary");
+    fireEvent.click(lastRun);
     expect(navigateMock).toHaveBeenCalledTimes(1);
     expect(navigateMock).toHaveBeenCalledWith("/module/ai/uitest/runs/11", {
       state: { caseId: 1 },

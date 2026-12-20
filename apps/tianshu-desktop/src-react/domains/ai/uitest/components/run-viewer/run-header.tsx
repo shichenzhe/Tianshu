@@ -87,6 +87,7 @@ function RunTitle({
         data-testid="run-view-case-link"
         to={`/module/ai/uitest/case/${caseId}`}
         className="truncate text-primary hover:underline"
+        title={caseName}
       >
         {caseName}
       </Link>

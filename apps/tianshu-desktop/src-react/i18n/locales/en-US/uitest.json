@@ -55,6 +55,7 @@
     "toastSynced": "Synced the latest team version",
     "toastDetached": "Central case deleted — restored as a private editable case",
     "noMatch": "No cases match the filters",
+    "lastRunLinkLabel": "View the latest run",
     "emptyTitle": "No cases yet",
     "emptyHint": "You can also have AI record one in a conversation",
     "goNewTask": "New task"

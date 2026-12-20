@@ -14,9 +14,11 @@
  *   （statuses 已是新到旧，原样传）。耗时读运行统计的 lastDurationMs。
  * - 「最近结果」与「最近运行」两格可点（DR20，DR 批2 Task 9）：有最近一次
  *   运行（lastRunId 非空）时格里的徽标 / 时间包成按钮
- *   （data-testid="last-result-link-<id>" / "last-run-link-<id>"），点了进
- *   那次运行的结果页，来路 state 带用例 id——那次运行已被清理时结果页靠
- *   它给「打开用例」；点击不冒泡成「进详情」。转圈的「运行中」不在按钮里
+ *   （data-testid="last-result-link-<id>" / "last-run-link-<id>"，两格自身是
+ *   "last-result-<id>" / "last-run-<id>"），点了进那次运行的结果页，来路 state
+ *   带用例 id——那次运行已被清理时结果页靠它给「打开用例」；点击不冒泡成
+ *   「进详情」。两个按钮都有键盘焦点环；「最近运行」的按钮带 aria-label
+ *   （时间是裸时间串，自己不说明是什么）。转圈的「运行中」不在按钮里
  *   ——进行中的那次运行还没写进 lastRunId，要看实时画面走运行记录页。
  * - 多选（DR21）：行复选框 data-testid="case-check-<id>"、表头 case-check-all
  *   （全选当前过滤结果，全选 / 半选 / 未选三态）。复选框与行尾按钮的点击不
@@ -346,8 +348,15 @@ const CaseTableRow = memo(function CaseTableRow({
       <TableCell className="text-muted-foreground tabular-nums">
         {formatDuration(stat?.lastDurationMs ?? undefined)}
       </TableCell>
-      <TableCell className="text-muted-foreground tabular-nums">
-        <LastRunLink row={row} testId={`last-run-link-${row.id}`}>
+      <TableCell
+        data-testid={`last-run-${row.id}`}
+        className="text-muted-foreground tabular-nums"
+      >
+        <LastRunLink
+          row={row}
+          testId={`last-run-link-${row.id}`}
+          label={t("uitest:list.lastRunLinkLabel")}
+        >
           {row.lastRunAt === null ? EMPTY_CELL : formatDateTime(row.lastRunAt)}
         </LastRunLink>
       </TableCell>
@@ -424,14 +433,19 @@ function RowBadges({ row, flaky }: { row: UitestCaseRow; flaky: boolean }) {
 
 /** 「最近结果」与「最近运行」两格共用的跳转（DR20）：有最近一次运行
  *  （lastRunId 非空）就把内容包成进那次运行结果页的按钮，没有就原样渲染
- *  （从未跑过的行两格都不可点）。点击不冒泡成「进详情」 */
+ *  （从未跑过的行两格都不可点）。点击不冒泡成「进详情」。键盘焦点环两格
+ *  都有；可访问名只有「最近运行」格给 label（时间是裸时间串，自己不说明是
+ *  什么）——「最近结果」格的名字就是徽标文字（通过 / 失败），不另给 */
 function LastRunLink({
   row,
   testId,
+  label,
   children,
 }: {
   row: UitestCaseRow;
   testId: string;
+  /** 按钮的可访问名（aria-label）；不给就用内容 */
+  label?: string;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
@@ -441,7 +455,8 @@ function LastRunLink({
     <button
       type="button"
       data-testid={testId}
-      className="cursor-pointer rounded hover:text-primary"
+      aria-label={label}
+      className="cursor-pointer rounded hover:text-primary focus-visible:ring-1 focus-visible:ring-primary"
       onClick={(event) => {
         stopRowClick(event);
         navigate(`${RUNS_PATH}/${runId}`, { state: { caseId: row.id } });

@@ -1372,6 +1372,49 @@ describe("installQuitGuard 三态（修复轮 D-4）", () => {
     expect(event.preventDefault).toHaveBeenCalledTimes(1);
     expect(vi.mocked(app.quit)).toHaveBeenCalledTimes(1);
   });
+
+  it("第一次退出被取消后再次退出：守卫仍拦截并结算新启动的会话（R67）", async () => {
+    vi.mocked(app.quit).mockClear();
+    const files = [
+      hookFile("SessionStart", "s.sh"),
+      hookFile("SessionEnd", "e.sh"),
+    ];
+    const t = makeService({ files, messageCount: 1 });
+    for (const file of files)
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    const start = (sessionId: number) =>
+      t.service.onTurnStart({
+        sessionId,
+        turnKind: "send",
+        permissionMode: "default",
+      });
+    t.service.installQuitGuard();
+    const event = { preventDefault: vi.fn() };
+
+    // 第一次退出：拦一道、结算会话 1、调 app.quit——app.quit 在这里是替身，
+    // 退出流程到此「被取消」（如被别的 before-quit 监听器拦下），进程继续
+    await start(1);
+    lastQuitGuard()(event);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(app.quit)).toHaveBeenCalledTimes(1);
+    expect(t.command).toHaveBeenCalledTimes(2);
+
+    // 之后新会话启动、再次退出：quitting 已复位——仍拦截、仍结算（不复位则
+    // 本进程后续真正退出时不再发 SessionEnd）
+    await start(2);
+    t.command.mockClear();
+    lastQuitGuard()(event);
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(vi.mocked(app.quit)).toHaveBeenCalledTimes(2);
+    expect(t.command).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(t.command.mock.calls[0][0].payload)).toMatchObject({
+      hook_event_name: "SessionEnd",
+      session_id: "2",
+      reason: "app_quit",
+    });
+  });
 });
 
 describe("修复轮顺手项", () => {
@@ -1563,7 +1606,7 @@ describe("回合级事件随「停止」收割与收割语义（修复轮 R60 / 
     );
   });
 
-  it("SessionEnd 用会话原工作目录（R62）：会话行已删、回查落空时用记住的目录", async () => {
+  it("会话被删除触发的 SessionEnd 用会话原工作目录（R62）：会话行已删、回查落空时用记住的目录", async () => {
     const files = [
       hookFile("SessionStart", "s.sh"),
       hookFile("SessionEnd", "e.sh"),
@@ -1580,8 +1623,8 @@ describe("回合级事件随「停止」收割与收割语义（修复轮 R60 / 
     expect(JSON.parse(t.command.mock.calls[0][0].payload).cwd).toBe(
       "/ws/alpha",
     );
-    // 会话删除后 cwdOfSession 回查落空（会话行已删）：SessionEnd 仍用
-    // 记住的工作目录（否则工作空间级 SessionEnd hook 永远不触发）
+    // 会话删除后 cwdOfSession 回查落空（会话行已删）：SessionEnd(session_deleted)
+    // 仍用记住的工作目录（否则工作空间级 SessionEnd hook 永远不触发）
     t.cwdOfSession.mockResolvedValue(null);
     t.command.mockClear();
     await t.service.sessionDeleted([1]);
@@ -1594,7 +1637,7 @@ describe("回合级事件随「停止」收割与收割语义（修复轮 R60 / 
 });
 
 describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", () => {
-  it("解绑目录后回合级事件回落数据根、SessionEnd 仍按原目录（R62′）", async () => {
+  it("解绑目录后回合级事件回落数据根、会话被删除触发的 SessionEnd 仍按原目录（R62′ / R67）", async () => {
     const files = [
       hookFile("UserPromptSubmit", "g.sh"),
       hookFile("SessionStart", "s.sh"),
@@ -1620,7 +1663,8 @@ describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", 
       permissionMode: "default",
     });
     expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
-    // SessionEnd（会话行已删后发出）仍按记住的原工作目录
+    // SessionEnd(session_deleted——会话行已删后发出）仍按记住的原工作目录：
+    // 目录记忆只对会话被删除回落
     await t.service.onTurnStart({
       sessionId: 1,
       turnKind: "send",
@@ -1634,7 +1678,7 @@ describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", 
     });
   });
 
-  it("工具面显式传入的 cwd 不写回记忆（R62′）：SessionEnd 仍按原绑定目录", async () => {
+  it("工具面显式传入的 cwd 不写回记忆（R62′）：会话被删除触发的 SessionEnd 仍按原绑定目录", async () => {
     const files = [
       hookFile("UserPromptSubmit", "g.sh"),
       hookFile("PreToolUse", "p.sh"),
@@ -1736,6 +1780,71 @@ describe("会话目录记忆与会话删除（修复轮 R62′ / M-2 / M-3）", 
     });
     expect(t.command).toHaveBeenCalledTimes(2);
     expect(JSON.parse(t.command.mock.calls[1][0].payload).cwd).toBe(CWD);
+  });
+
+  it("会话解绑目录后 endAllOnQuit：SessionEnd(app_quit) 回落数据根——不按旧目录执行工作空间级 hook（R67）", async () => {
+    const DIR = "/ws/alpha";
+    // 用户级 SessionEnd 登记在数据根口径；工作空间级 SessionEnd 登记在旧目录口径
+    const userEnd = hookFile("SessionEnd", "user-end.sh");
+    const workspaceEnd = hookFile("SessionEnd", "ws-end.sh", "workspace", DIR);
+    const t = makeService({
+      files: [userEnd, workspaceEnd],
+      messageCount: 1,
+      cwdOfSession: async () => DIR,
+      workspaceDirs: { 7: DIR },
+    });
+    t.loader.mockImplementation(loaderByDir([userEnd, workspaceEnd]));
+    await t.service.approve(workspaceEnd.hooks[0].fingerprint, 1, 7);
+    await t.service.approve(userEnd.hooks[0].fingerprint, 1, null);
+    await t.service.onTurnStart({
+      sessionId: 1,
+      turnKind: "send",
+      permissionMode: "default",
+    });
+    // 解绑目录：库内回查落空（≠ 已删——会话行仍在）后退出应用
+    t.cwdOfSession.mockResolvedValue(null);
+    t.command.mockClear();
+    await t.service.endAllOnQuit();
+    // 回查落空回落数据根：按数据根口径评估，旧目录的工作空间级 hook 不执行
+    expect(t.command).toHaveBeenCalledTimes(1);
+    const call = t.command.mock.calls[0][0];
+    expect(JSON.parse(call.payload)).toMatchObject({
+      hook_event_name: "SessionEnd",
+      reason: "app_quit",
+      cwd: CWD,
+    });
+    expect(call.cwd).toBe(CWD);
+    // 执行的是数据根口径的用户级 hook；旧目录口径的工作空间级 hook 未执行
+    expect(call.def.target).toBe("user-end.sh");
+  });
+
+  it("SessionStart 评估在途时会话被删、且 startSource 抛错 → 不残留「评估期间被删」标记、不记已 start、不外抛（R67）", async () => {
+    const file = hookFile("SessionStart", "s.sh");
+    const t = makeService({ files: [file], messageCount: 1 });
+    await t.service.approve(file.hooks[0].fingerprint, 1);
+    // startSource 的库读（消息计数）在途时删除会话，随后读失败——异常路径
+    t.messageCount.mockImplementationOnce(async () => {
+      await t.service.sessionDeleted([1]);
+      throw new Error("db down");
+    });
+    const start = () =>
+      t.service.onTurnStart({
+        sessionId: 1,
+        turnKind: "send",
+        permissionMode: "default",
+      });
+    await expect(start()).resolves.toBeUndefined();
+    const internals = t.service as unknown as {
+      deletedWhileStarting: Set<number>;
+      startedSessions: Set<number>;
+    };
+    // 标记恒短命：求值抛错的异常路径上也消费掉，不留永不可达的标记
+    expect(internals.deletedWhileStarting.size).toBe(0);
+    expect(internals.startedSessions.has(1)).toBe(false);
+    // 同会话之后再评估不被残留标记误判为「评估期间被删」
+    await start();
+    expect(t.command).toHaveBeenCalledTimes(1);
+    expect(internals.startedSessions.has(1)).toBe(true);
   });
 });
 

@@ -1,19 +1,25 @@
 // @vitest-environment jsdom
 /**
- * 清理旧记录对话框 PruneRunsDialog（DR 批2 Task 8；规格 DR37）：
- * - 打开即预览：runPrune({ workspaceId, beforeDays: 30, dryRun: true })，显示「将删除
+ * 清理旧记录对话框 PruneRunsDialog（DR 批2 Task 8；规格 DR37；终审修复 R-b1 / R-b7）：
+ * - 打开即预览：runPrune({ workspaceId: 7, beforeDays: 30, dryRun: true })，显示「将删除
  *   N 条运行记录，释放约 X」（size 走 formatBytes）；预览经 React Query 取（键
- *   ["uitest","runs","prunePreview",workspaceId,beforeDays]、enabled: open）——关着
- *   时不发
- * - 换天数（30 / 90 / 180）重新预览；预览中「正在统计…」；预览为 0 条显示「没有可
- *   清理的记录」且「删除」禁用
+ *   ["uitest","prunePreview",workspaceId,beforeDays]、enabled: open）——关着时不发；
+ *   键不在 ["uitest","runs"] 下，runStarted 对那个前缀的失效不再让开着的对话框
+ *   重算预览（A-M7）
+ * - 换天数（30 / 90 / 180）重新预览；预览中「正在统计…」；预览为 0 条且没有残留
+ *   目录显示「没有可清理的记录」且「删除」禁用
+ * - 只有残留目录（0 条、bytes > 0）：预览「没有早于 N 天的运行记录；将清理约 X 的
+ *   残留目录」、「删除」可点，点了发 dryRun: false，成功 toast 是只清目录的变体
+ *   （C-I1：主进程对「没有候选、只有孤儿目录」照删目录，界面上要走得到）
+ * - 「删除」只在预览此刻可信时可点：预览成功后后台重取失败（同键失败保留上次的
+ *   data）→ 禁用；真删成功之后到关框之间（退出动画期间）不可再点（C-M1）
  * - 确认：runPrune({ …, dryRun: false }) → 成功 toast、onPruned、关框；进行中按钮
  *   显示「正在删除…」且两个按钮与天数下拉都禁用，Esc / 叉关不掉框（评审修复轮 1），
  *   落定后才关
  * - 真删失败：toast 报错、对话框不关、还能再试；预览失败：显示预览失败文案，「删除」
  *   禁用
  * - 预览区 aria-live="polite"（读屏播报「正在统计…」→「将删除 N 条」）
- * - 关闭对话框（取消 / 右上角叉）不触发任何删除
+ * - 关闭对话框（取消 / 右上角叉）不触发任何删除；确认键的文字取 common:delete（D-M2）
  * UitestApi.runPrune 替身、sonner 替身；selectOption 展开 Radix Select（天数下拉）；
  * 真实 i18n（zh-CN）据成品文案断言；仓库未装 jest-dom，断言直读 DOM。
  */
@@ -66,15 +72,23 @@ afterAll(removeRadixStubs);
 let queryClient: QueryClient;
 
 /** 受控挂载：open 是本地的 state（对话框自己请求关框时真的会关）；外部按钮模拟
- *  页面把它打开 */
+ *  页面把它打开。holdOpen：压下关框请求——真删成功后 onDone 调外层的 onOpenChange
+ *  (false)，真浏览器里 Radix 的退出动画让内容再挂约 200 毫秒；jsdom 没有动画、
+ *  关了立刻卸载，用它把「成功到关框之间」这个窗口撑开 */
 function Harness({
   initialOpen,
   onPruned,
+  holdOpen = false,
 }: {
   initialOpen: boolean;
   onPruned: () => void;
+  holdOpen?: boolean;
 }) {
   const [open, setOpen] = useState(initialOpen);
+  const handleOpenChange = (next: boolean) => {
+    if (!next && holdOpen) return;
+    setOpen(next);
+  };
   return (
     <QueryClientProvider client={queryClient}>
       <button data-testid="open-dialog" onClick={() => setOpen(true)}>
@@ -82,7 +96,7 @@ function Harness({
       </button>
       <PruneRunsDialog
         open={open}
-        onOpenChange={setOpen}
+        onOpenChange={handleOpenChange}
         workspaceId={7}
         onPruned={onPruned}
       />
@@ -90,9 +104,15 @@ function Harness({
   );
 }
 
-function renderDialog(initialOpen = true) {
+function renderDialog(initialOpen = true, holdOpen = false) {
   const onPruned = vi.fn();
-  render(<Harness initialOpen={initialOpen} onPruned={onPruned} />);
+  render(
+    <Harness
+      initialOpen={initialOpen}
+      onPruned={onPruned}
+      holdOpen={holdOpen}
+    />,
+  );
   return { onPruned };
 }
 
@@ -101,9 +121,11 @@ const confirmButton = () =>
   screen.getByTestId("prune-confirm") as HTMLButtonElement;
 const previewText = () => screen.getByTestId("prune-preview").textContent;
 
-/** 缺省替身：30 天预览 3 条 / 4 KB，90 天预览 0 条，真删删掉 3 条 */
+/** 缺省替身：30 天预览 3 条 / 4 KB，90 天与 180 天预览 0 条；真删删掉 3 条（real
+ *  覆写真删的结果） */
 function stubPrune(
   overrides: Partial<Record<"30" | "90" | "180", UitestRunPruneResult>> = {},
+  real: UitestRunPruneResult = { count: 3, bytes: 4096 },
 ): void {
   vi.mocked(UitestApi.runPrune).mockImplementation(
     async ({ beforeDays, dryRun }) => {
@@ -113,7 +135,7 @@ function stubPrune(
         180: { count: 0, bytes: 0 },
         ...overrides,
       };
-      return dryRun ? byDays[beforeDays]! : { count: 3, bytes: 4096 };
+      return dryRun ? byDays[beforeDays]! : real;
     },
   );
 }
@@ -168,7 +190,7 @@ describe("PruneRunsDialog（DR 批2 Task 8，DR37）", () => {
     );
   });
 
-  it("换天数重新预览（90 天）；预览为 0 条显示「没有可清理的记录」且「删除」禁用", async () => {
+  it("换天数重新预览（90 天）；预览为 0 条且没有残留目录（bytes 0）显示「没有可清理的记录」且「删除」禁用", async () => {
     // 90 天的预览攥在手里：先看到「正在统计…」
     const pending = deferred<UitestRunPruneResult>();
     vi.mocked(UitestApi.runPrune).mockImplementation(async ({ beforeDays }) =>
@@ -190,6 +212,90 @@ describe("PruneRunsDialog（DR 批2 Task 8，DR37）", () => {
     );
     expect(confirmButton().disabled).toBe(true);
     expect(screen.getByTestId("prune-days").textContent).toContain("90 天");
+  });
+
+  it("只有残留目录（0 条、4096 字节）：预览「没有早于 30 天的运行记录；将清理约 4.0 KB 的残留目录」、「删除」可点；点了发 dryRun: false，成功 toast 是只清目录的变体（C-I1）", async () => {
+    const orphans = { count: 0, bytes: 4096 };
+    stubPrune({ 30: orphans }, orphans);
+    const { onPruned } = renderDialog();
+    await waitFor(() =>
+      expect(previewText()).toBe(
+        "没有早于 30 天的运行记录；将清理约 4.0 KB 的残留目录",
+      ),
+    );
+    expect(screen.queryByText("这个范围之内没有可清理的记录")).toBeNull();
+    expect(confirmButton().disabled).toBe(false);
+    fireEvent.click(confirmButton());
+    await waitFor(() =>
+      expect(UitestApi.runPrune).toHaveBeenCalledWith({
+        workspaceId: 7,
+        beforeDays: 30,
+        dryRun: false,
+      }),
+    );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    // 不说「已删除 0 条运行记录」
+    expect(toast.success).toHaveBeenCalledWith(
+      "没有可清理的运行记录；已清理约 4.0 KB 的残留目录",
+    );
+    expect(onPruned).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it('预览键不在 ["uitest","runs"] 下：runStarted 对那个前缀的失效不再让开着的对话框重算预览（A-M7）', async () => {
+    renderDialog();
+    await screen.findByText("将删除 3 条运行记录，释放约 4.0 KB");
+    const keys = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.queryKey);
+    expect(keys).toContainEqual(["uitest", "prunePreview", 7, 30]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest", "runs"] });
+    });
+    expect(UitestApi.runPrune).toHaveBeenCalledTimes(1);
+    // 整体失效（runFinished）照旧盖得到：预览重取一次
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["uitest"] });
+    });
+    expect(UitestApi.runPrune).toHaveBeenCalledTimes(2);
+    expect(confirmButton().disabled).toBe(false);
+  });
+
+  it("预览成功后后台重取失败：显示「预览失败：…」、「删除」禁用——同键失败保留上次的 data，不能靠它可点（C-M1）", async () => {
+    renderDialog();
+    await screen.findByText("将删除 3 条运行记录，释放约 4.0 KB");
+    expect(confirmButton().disabled).toBe(false);
+    vi.mocked(UitestApi.runPrune).mockRejectedValueOnce(
+      new Error("数据库已关闭"),
+    );
+    await act(async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["uitest", "prunePreview"],
+      });
+    });
+    await waitFor(() => expect(previewText()).toBe("预览失败：数据库已关闭"));
+    expect(confirmButton().disabled).toBe(true);
+  });
+
+  it("真删成功之后到关框之间「删除」不可再点：退出动画期间不发第二次真删（C-M1）", async () => {
+    // 关框请求被压着：模拟退出动画那约 200 毫秒里内容还挂着
+    const { onPruned } = renderDialog(true, true);
+    await screen.findByText("将删除 3 条运行记录，释放约 4.0 KB");
+    fireEvent.click(confirmButton());
+    await waitFor(() => expect(toast.success).toHaveBeenCalledTimes(1));
+    expect(onPruned).toHaveBeenCalledTimes(1);
+    // 成功了、框还没关：按钮文字已回到「删除」，但不可点
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(confirmButton().textContent).toBe("删除");
+    expect(confirmButton().disabled).toBe(true);
+    fireEvent.click(confirmButton());
+    await act(async () => {});
+    const realDeletes = vi
+      .mocked(UitestApi.runPrune)
+      .mock.calls.filter(([input]) => input.dryRun === false);
+    expect(realDeletes).toHaveLength(1);
+    expect(toast.success).toHaveBeenCalledTimes(1);
   });
 
   it("180 天也是合法取值：换过去即以 180 天重新预览", async () => {

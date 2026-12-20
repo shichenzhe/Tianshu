@@ -653,22 +653,24 @@
     "clearFilter": "Clear filters",
     "loading": "Loading runs…",
     "loadFailed": "Failed to load runs",
+    "folderLoadFailed": "Failed to load folders: {{message}}",
     "pageInfo": "Page {{page}} / {{pages}} · {{total}} runs",
     "prev": "Previous",
     "next": "Next"
   },
   "prune": {
     "title": "Clean up old runs",
-    "description": "Deletes the runs started before the selected age (running ones are kept), together with their step results, screenshots and network logs. This cannot be undone.",
+    "description": "Deletes runs that ended more than the selected number of days ago (runs still in progress are kept), together with their step results, screenshots and network logs. This cannot be undone.",
     "daysLabel": "Older than",
     "daysOption": "{{days}} days",
     "preview": "{{count}} runs will be deleted, freeing about {{size}}",
+    "previewOrphans": "No runs older than {{days}} days; about {{size}} of leftover run folders will be removed.",
     "previewNothing": "Nothing to clean up in this range",
     "previewFailed": "Preview failed: {{message}}",
     "loading": "Counting…",
-    "confirm": "Delete",
     "deleting": "Deleting…",
     "done": "Deleted {{count}} runs, freed about {{size}}",
+    "doneOrphans": "No runs to delete; about {{size}} of leftover run folders were removed.",
     "failed": "Clean-up failed: {{message}}"
   }
 }

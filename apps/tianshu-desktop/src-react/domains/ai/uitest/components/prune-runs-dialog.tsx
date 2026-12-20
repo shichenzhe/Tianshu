@@ -2,12 +2,21 @@
 /**
  * 清理旧记录对话框（DR 批2 Task 8，规格 DR37）：由运行记录页工具条的按钮受控打开
  * （不做 DialogTrigger 的做法）。天数下拉 30 / 90 / 180（缺省 30）。
- * - 预览经 React Query 取（键 ["uitest","runs","prunePreview",workspaceId,beforeDays]、
+ * - 预览经 React Query 取（键 ["uitest","prunePreview",workspaceId,beforeDays]、
  *   enabled: open）：打开或换了天数就 dryRun 一次，显示「将删除 N 条运行记录，释放
- *   约 X」（字节数走 formatBytes）；预览中「正在统计…」、失败显示原因、0 条显示
+ *   约 X」（字节数走 formatBytes）；预览中「正在统计…」、失败显示原因；0 条但有
+ *   残留目录（bytes > 0——删用例会留下没有运行记录的目录，DR37 的动机场景）显示
+ *   「没有早于 N 天的运行记录；将清理约 X 的残留目录」，0 条且无残留目录才显示
  *   「没有可清理的记录」。预览区 aria-live="polite"，读屏播报这段文字的变化。
- * - 「删除」（红色）只在预览到手且条数大于 0 时可点。真删走 useMutation：成功
- *   toast（删掉的条数与释放的体积）、调 onPruned、关框；失败 toast 原因、不关框。
+ *   键不放在 ["uitest","runs"] 下（终审修复 R-b1，A-M7）：runStarted 每次开跑都失效
+ *   那个前缀，批量运行期间开着对话框的话每个用例开跑都要重算一遍预览（候选查询 +
+ *   孤儿目录扫描 + 同步字节统计）；现在只有 runFinished 的整体失效与页面清理后的
+ *   收尾（RunsView 的 usePruneSettled）盖得到它。
+ * - 「删除」（红色）只在预览到手、此刻可信（没在出错态、真删没成功过——成功后的
+ *   退出动画期间再点会发第二次真删）且有东西可删时可点：运行候选，或只有残留目录
+ *   （主进程对「没有候选、只有孤儿目录」照删目录，界面上要走得到）。真删走
+ *   useMutation：成功 toast（删掉的条数与释放的体积；只清了目录的变体不说「已删除
+ *   0 条」）、调 onPruned、关框；失败 toast 原因、不关框。
  * - 删除进行中整个表单锁住：两个按钮与天数下拉禁用，Esc / 遮罩 / 叉也关不掉——关掉
  *   再重开会新建一份 mutation（isPending 为假、预览可能是旧缓存），「删除」就能再点
  *   一次。锁是一个 ref，mutation 的 onMutate 上锁、onSettled 解锁；Dialog 的
@@ -18,6 +27,7 @@
  */
 import { useId, useRef, useState, type JSX } from "react";
 import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2 } from "lucide-react";
@@ -97,11 +107,16 @@ function usePrunePreview(
   beforeDays: number,
 ) {
   return useQuery({
-    queryKey: ["uitest", "runs", "prunePreview", workspaceId, beforeDays],
+    queryKey: ["uitest", "prunePreview", workspaceId, beforeDays],
     queryFn: () =>
       UitestApi.runPrune({ workspaceId, beforeDays, dryRun: true }),
     enabled: open,
   });
+}
+
+/** 释放的体积（formatBytes）：有候选与只有残留目录两种文案共用 */
+function freedSize(result: UitestRunPruneResult): string {
+  return formatBytes(result.bytes);
 }
 
 /** 预览 / 完成文案的插值：条数 + 释放的体积（formatBytes） */
@@ -109,7 +124,15 @@ function pruneAmount(result: UitestRunPruneResult): {
   count: number;
   size: string;
 } {
-  return { count: result.count, size: formatBytes(result.bytes) };
+  return { count: result.count, size: freedSize(result) };
+}
+
+/** 真删成功的提示：有候选报条数与体积；没有候选（只清了残留目录）不说「已删除
+ *  0 条运行记录」 */
+function pruneDoneText(t: TFunction, result: UitestRunPruneResult): string {
+  return result.count === 0
+    ? t("uitest:prune.doneOrphans", { size: freedSize(result) })
+    : t("uitest:prune.done", pruneAmount(result));
 }
 
 /** 真删：进行中上锁；成功 toast、onPruned、关框；失败 toast 原因、不关框 */
@@ -128,7 +151,7 @@ function usePrune(
     mutationFn: () =>
       UitestApi.runPrune({ workspaceId, beforeDays, dryRun: false }),
     onSuccess: (result) => {
-      toast.success(t("uitest:prune.done", pruneAmount(result)));
+      toast.success(pruneDoneText(t, result));
       onPruned();
       onDone();
     },
@@ -161,7 +184,14 @@ function PruneForm({
   const [beforeDays, setBeforeDays] = useState<number>(DEFAULT_DAYS);
   const preview = usePrunePreview(open, workspaceId, beforeDays);
   const prune = usePrune(deleting, workspaceId, beforeDays, onPruned, onDone);
-  const canDelete = preview.data !== undefined && preview.data.count > 0;
+  // 「删除」可点：预览到手且此刻可信（出错态里 React Query 同键失败保留上次的
+  // data；真删成功后的退出动画期间再点会发第二次真删），且有东西可删——运行候选，
+  // 或只有残留目录（主进程对「没有候选、只有孤儿目录」照删目录）
+  const canDelete =
+    preview.data !== undefined &&
+    !preview.isError &&
+    !prune.isSuccess &&
+    (preview.data.count > 0 || preview.data.bytes > 0);
   return (
     <div className="space-y-4">
       <FormField id={daysId} label={t("uitest:prune.daysLabel")}>
@@ -177,7 +207,7 @@ function PruneForm({
         aria-live="polite"
         className="rounded-md bg-primary-subtle/40 px-3 py-2 text-sm"
       >
-        <PrunePreviewText preview={preview} />
+        <PrunePreviewText preview={preview} beforeDays={beforeDays} />
       </div>
       <DialogFooter>
         <Button
@@ -199,9 +229,7 @@ function PruneForm({
           {prune.isPending && (
             <Loader2 className="animate-spin" aria-hidden="true" />
           )}
-          {prune.isPending
-            ? t("uitest:prune.deleting")
-            : t("uitest:prune.confirm")}
+          {prune.isPending ? t("uitest:prune.deleting") : t("common:delete")}
         </Button>
       </DialogFooter>
     </div>
@@ -244,11 +272,15 @@ function DaysSelect({
   );
 }
 
-/** 预览文案的四态：统计中 / 失败（原因）/ 0 条 / 条数与体积 */
+/** 预览文案的五态：统计中 / 失败（原因）/ 条数与体积 / 只有残留目录（天数与
+ *  体积）/ 没有可清理的（0 条且无残留目录） */
 function PrunePreviewText({
   preview,
+  beforeDays,
 }: {
   preview: ReturnType<typeof usePrunePreview>;
+  /** 当前选的天数：只有残留目录的文案里要报「早于 N 天」 */
+  beforeDays: number;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   if (preview.isPending) return <>{t("uitest:prune.loading")}</>;
@@ -261,6 +293,18 @@ function PrunePreviewText({
       </span>
     );
   }
-  if (preview.data.count === 0) return <>{t("uitest:prune.previewNothing")}</>;
-  return <>{t("uitest:prune.preview", pruneAmount(preview.data))}</>;
+  if (preview.data.count > 0) {
+    return <>{t("uitest:prune.preview", pruneAmount(preview.data))}</>;
+  }
+  if (preview.data.bytes > 0) {
+    return (
+      <>
+        {t("uitest:prune.previewOrphans", {
+          days: beforeDays,
+          size: freedSize(preview.data),
+        })}
+      </>
+    );
+  }
+  return <>{t("uitest:prune.previewNothing")}</>;
 }

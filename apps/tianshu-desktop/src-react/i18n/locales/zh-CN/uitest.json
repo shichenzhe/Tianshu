@@ -653,6 +653,7 @@
     "clearFilter": "清除筛选",
     "loading": "正在读取运行记录…",
     "loadFailed": "运行记录读取失败",
+    "folderLoadFailed": "目录列表读取失败：{{message}}",
     "pageInfo": "第 {{page}} / {{pages}} 页 · 共 {{total}} 条",
     "prev": "上一页",
     "next": "下一页"
@@ -663,12 +664,13 @@
     "daysLabel": "删除早于",
     "daysOption": "{{days}} 天",
     "preview": "将删除 {{count}} 条运行记录，释放约 {{size}}",
+    "previewOrphans": "没有早于 {{days}} 天的运行记录；将清理约 {{size}} 的残留目录",
     "previewNothing": "这个范围之内没有可清理的记录",
     "previewFailed": "预览失败：{{message}}",
     "loading": "正在统计…",
-    "confirm": "删除",
     "deleting": "正在删除…",
     "done": "已删除 {{count}} 条运行记录，释放约 {{size}}",
+    "doneOrphans": "没有可清理的运行记录；已清理约 {{size}} 的残留目录",
     "failed": "清理失败：{{message}}"
   }
 }

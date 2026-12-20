@@ -82,6 +82,7 @@
       "serverPath": "src/core/tools/tool-hooks.ts",
       "baselineDiff": false,
       "baselineLines": 0,
+      "tolerance": 0,
       "note": "runToolCall 的三处 hook 插入（PreToolUse 预决议 / PermissionRequest 插入 / PostToolUse 留痕）——HK 批 3（2026-12-20）服务端 twin 入册：与桌面 tool-hooks.ts 逐行同构，仅 import 面不同（端口类型桌面取 @tianshu/core/hooks 源、server 取 @tianshu/core/dist/hooks；归一化去 import 后应零差异），漂移即警；端口五类型单源在 core tool-port.ts，两端只做 import + re-export"
     },
     {
@@ -90,6 +91,7 @@
       "serverPath": "src/core/tools/abort-race.ts",
       "baselineDiff": false,
       "baselineLines": 0,
+      "tolerance": 0,
       "note": "hook 等待与流中止信号的竞速助手 raceWithAbort——HK 批 2 自 tool-gate 抽出、批 3（2026-12-20）服务端 twin 入册；纯函数逐行同构，归一化后应零差异，漂移即警"
     },
     {

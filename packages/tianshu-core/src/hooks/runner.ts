@@ -73,12 +73,13 @@ function noop(): void {
   // async 定义链路的兜底：report 已吞记录回调的错，这里再兜 executeOne 自身
 }
 
-/** 上报助手：记录回调抛错不影响主流程（同步与 async 路径共用） */
+/** 上报助手：记录回调同步抛与异步 reject 都吞掉——不影响主流程、不外泄
+ *  unhandledRejection（同步与 async 路径共用，修复轮二） */
 function report(options: RunHooksOptions, result: HookResult): void {
   try {
-    options.onResult?.(result);
+    Promise.resolve(options.onResult?.(result)).catch(noop);
   } catch {
-    // 吞错——hook 运行记录的失败不拖垮主流程
+    // 吞同步抛——hook 运行记录的失败不拖垮主流程
   }
 }
 

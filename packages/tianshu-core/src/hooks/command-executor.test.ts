@@ -5,11 +5,10 @@
 import { EventEmitter } from "node:events";
 import os from "node:os";
 import { realpathSync } from "node:fs";
-import { spawn as realSpawn } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import type { HookDefinition } from "./config";
 import { createCommandExecutor, HOOK_EXIT_GRACE_MS } from "./command-executor";
-import type { HookExecutionInput } from "./runner";
+import { runHooks, type HookExecutionInput } from "./runner";
 
 const executor = createCommandExecutor();
 
@@ -131,6 +130,39 @@ describe("createCommandExecutor", () => {
     expect(Date.now() - startedAt).toBeLessThan(300 + HOOK_EXIT_GRACE_MS * 2);
   });
 
+  it("宽限窗跨过超时点：按时 exit 的 hook 不误判 timeout，deny 照常生效（修复轮二）", async () => {
+    // 先输出合法 deny JSON、再起 detached 孙进程持 stdio、主脚本 exit 0——
+    // exit 在超时点之前、close 被拖住：超时不得置 timedOut，宽限到期按真实
+    // 结果结算（success + deny 生效）
+    const onTimeDeny = [
+      `"${process.execPath}" -e`,
+      '\'console.log(JSON.stringify({hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:"no"}}));',
+      'require("node:child_process").spawn(process.execPath,',
+      '["-e", "setTimeout(() => {}, 3000)"],',
+      '{ detached: true, stdio: "inherit" }).unref()\'',
+    ].join(" ");
+    const exec = input(onTimeDeny, { timeoutMs: 1_000, event: "PreToolUse" });
+    const startedAt = Date.now();
+    const decision = await runHooks({
+      defs: [exec.def],
+      payload: { hook_event_name: "PreToolUse" },
+      cwd: exec.cwd,
+      env: exec.env,
+      executors: {
+        command: executor,
+        http: async () => ({
+          outcome: "success",
+          exitCode: 0,
+          stdout: "",
+          stderr: "",
+        }),
+      },
+    });
+    expect(decision.decision).toBe("deny");
+    expect(decision.reason).toBe("no");
+    expect(Date.now() - startedAt).toBeLessThan(HOOK_EXIT_GRACE_MS * 2);
+  });
+
   it("deps.kill 注入面：超时路径以进程组形态（-pid）杀，同组 sleep 一并被收", async () => {
     const groupPids: Array<number | undefined> = [];
     const injected = createCommandExecutor({
@@ -155,15 +187,17 @@ describe("createCommandExecutor", () => {
     expect(() => process.kill(-groupPids[0]!, 0)).toThrow();
   });
 
-  it("缺省杀组：进程组已不在（ESRCH）时回退 child.kill", async () => {
-    // 真死进程的 pid：非组长，-pid 组不存在 → process.kill(-pid) 必 ESRCH
-    const dead = realSpawn(process.execPath, ["-e", ""]);
-    await new Promise<void>((resolve) => dead.on("exit", () => resolve()));
+  it("缺省杀组：进程组已不在（ESRCH）时回退 child.kill（不发真信号）", async () => {
+    // process.kill 打桩对负 pid 抛 ESRCH——不拿真 pid 发 SIGKILL（pid 回填成
+    // 别的组长会误杀无关进程组，修复轮二）；假 spawn 观察 child.kill 回退
+    const killSpy = vi.spyOn(process, "kill").mockImplementation((() => {
+      throw Object.assign(new Error("kill ESRCH"), { code: "ESRCH" });
+    }) as typeof process.kill);
     let child!: EventEmitter & { pid: number; kill: ReturnType<typeof vi.fn> };
     const fallback = createCommandExecutor({
       spawn: (() => {
         child = Object.assign(new EventEmitter(), {
-          pid: dead.pid,
+          pid: 999_999,
           kill: vi.fn(() => {
             child.emit("exit", null);
             child.emit("close", null);
@@ -175,9 +209,16 @@ describe("createCommandExecutor", () => {
         return child;
       }) as never,
     });
-    const result = await fallback(input("sleep 5", { timeoutMs: 50 }));
-    expect(result).toMatchObject({ outcome: "timeout", exitCode: null });
-    expect(child.kill).toHaveBeenCalled();
+    let result!: Awaited<ReturnType<typeof executor>>;
+    try {
+      result = await fallback(input("sleep 5", { timeoutMs: 50 }));
+      // 断言须在 mockRestore 之前——restore 会清空 spy 的调用记录
+      expect(result).toMatchObject({ outcome: "timeout", exitCode: null });
+      expect(killSpy).toHaveBeenCalledWith(-999_999, "SIGKILL");
+      expect(child.kill).toHaveBeenCalled();
+    } finally {
+      killSpy.mockRestore();
+    }
   });
 
   it("win32：ComSpec 拼装 /d /s /c 参数", async () => {

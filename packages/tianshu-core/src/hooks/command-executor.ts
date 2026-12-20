@@ -163,6 +163,9 @@ function settleChild(
     };
     // exit 事件带来的退出码——宽限到期强制结算时用它（close 没来过）
     let exitCode: number | null = null;
+    // 进程是否已 exit：已按时 exit 而 close 被孙进程拖住时，超时点不得
+    // 误置 timedOut——该 hook 实际按时结束，宽限到期按真实结果结算（修复轮二）
+    let exited = false;
     let graceTimer: NodeJS.Timeout | undefined;
     const finish = (code: number | null, spawnError?: Error) => {
       if (state.settled) {
@@ -191,6 +194,9 @@ function settleChild(
       finish(exitCode);
     };
     const timer = setTimeout(() => {
+      if (exited) {
+        return;
+      }
       state.timedOut = true;
       stop();
     }, input.def.timeoutMs);
@@ -212,6 +218,7 @@ function settleChild(
     child.stdin?.end(input.payload);
     child.on("error", (error) => finish(null, error as Error));
     child.on("exit", (code) => {
+      exited = true;
       exitCode = typeof code === "number" ? code : null;
       if (!state.settled && graceTimer === undefined) {
         graceTimer = setTimeout(forceSettle, HOOK_EXIT_GRACE_MS);

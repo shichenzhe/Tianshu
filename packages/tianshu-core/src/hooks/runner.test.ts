@@ -225,4 +225,31 @@ describe("runHooks", () => {
       process.off("unhandledRejection", onUnhandled);
     }
   });
+
+  it("onResult 返回 rejected promise → 不产生 unhandled rejection（修复轮二）", async () => {
+    const seen: unknown[] = [];
+    const onUnhandled = (reason: unknown) => seen.push(reason);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let release!: (result: HookExecResult) => void;
+      const decision = await runHooks({
+        ...base,
+        defs: [def({ async: true, target: "bg-reject.sh" })],
+        executors: {
+          command: () =>
+            new Promise<HookExecResult>((resolve) => {
+              release = resolve;
+            }),
+          http: async () => ok(),
+        },
+        onResult: () => Promise.reject(new Error("async report boom")),
+      });
+      expect(decision.decision).toBeUndefined();
+      release(ok());
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(seen).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
 });

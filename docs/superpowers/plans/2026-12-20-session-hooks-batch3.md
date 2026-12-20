@@ -5322,7 +5322,7 @@ Run: `cd "$W/apps/tianshu-server" && rtk proxy npm run lint > /tmp/tr-batch3/log
 Expected: `exit=0`（`lint` 脚本带 `--fix`——提交前 `git diff` 确认只有本任务的文件被格式化）
 
 Run: `cd "$W" && rtk proxy node packages/tianshu-core/scripts/check-drift.mjs > /tmp/tr-batch3/logs/t6-drift.log 2>&1; echo "exit=$?"`
-Expected: Task 8 入册前的中间态——`agent-tool-gate` 因 Task 4 的编辑超容差而 exit 1 属预期，**不得出现**其它文件名（出现即说明本任务改了双份文件）。
+Expected: `exit=0`。Task 8 过账前的中间态——只有 `agent-tool-gate` 出 `[WARN] 差异减少` 属预期（Task 4 接线后归一化差异 222 < 基线 295；减少仅警告不判红），**不得出现** `[ALERT]`（增长超容差）或其它文件名的 `[WARN]` 行（出现即说明本任务改了双份文件）；`[ALERT]` 即 exit 1。
 
 - [ ] **Step 10: 提交**
 
@@ -6523,7 +6523,7 @@ cd "$W" && /usr/bin/git add apps/tianshu-desktop/electron/commons/ipc-channels.t
 - [ ] **Step 1: drift 过账前先看现状**
 
 Run: `cd "$W" && rtk proxy npm run check:drift > /tmp/tr-batch3/logs/t8-drift-before.log 2>&1; echo "exit=$?"`
-Expected: `exit=1`，且输出里 `[ALERT]` 行**只有** `agent-tool-gate`（Task 4 在服务端侧同构了判定核——基线 295 是批 2 桌面单侧改动的读数）。出现别的 ALERT 即停手上报（说明前序任务改了未入册的双份文件）。
+Expected: `exit=0`，`agent-tool-gate` 行为 `[WARN] 差异减少`（实测归一化差异 222 < 基线 295——Task 4 在服务端侧同构了判定核；基线 295 是批 2 桌面单侧改动的读数，差异减少仅警告不判红）。出现任何 `[ALERT]`（增长超容差）或别的文件名的 `[WARN]` 即停手上报（说明前序任务改了未入册的双份文件）。
 
 - [ ] **Step 2: manifest 增两对并更新 `agent-tool-gate` 的说明**
 

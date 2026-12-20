@@ -16,10 +16,13 @@
  *   记录」）/ 就绪。失效重拉失败时手里还有数据就照旧显示，不退回出错态。
  *   用例读取失败不挡页面：toast 一次原因，标题行不出用例名、不说「已删除」。
  * - 跟随新运行（Review Focus 4）：useRunStartedFollow——同一用例又开跑了一次
- *   就 replace 切到新运行（来路 state 带用例 id）；新运行若已异常收口，页面按
- *   它的状态走、实时区不挂；旧运行的帧由 useRunFrames 按 runId 过滤、不再
- *   采纳。页面不订阅 runFinished——全局失效（lib/query-invalidate-events）
- *   会刷新运行键（R-25）。
+ *   就 replace 切到新运行（来路 state 带用例 id），依次跟随、停在最后一条；
+ *   订阅挂在页面层（本组件，排在所有早返回之前）而不在 RunPage 里——跟到新
+ *   运行、新运行的 runGet 未落定的那段读取态里订阅不断，数据集 / 重试相邻
+ *   两条 runStarted 只隔几毫秒也不会漏。新运行若已异常收口，页面按它的状态
+ *   走、实时区不挂；旧运行的帧由 useRunFrames 按 runId 过滤、不再采纳。页面
+ *   不订阅 runFinished——全局失效（lib/query-invalidate-events）会刷新运行键
+ *   （R-25）。
  * - 选中与筛选（R-10）：?step=N 是 URL 上的选中步；没给、或被筛选藏掉了，
  *   默认第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL
  *   （replace）。筛选是页面内状态，换运行复位（RunPage 以 run.id 为 key）。
@@ -146,13 +149,16 @@ interface StepSelection {
 }
 
 /** 步骤归组、筛选与选中（R-10）：?step=N 是选中的步；没给、或被筛选藏掉了
- *  → 第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL（replace） */
+ *  → 第一条失败或异常的步，再没有就第一步；点某一步把 step 写进 URL（replace，
+ *  带上来路的 state——react-router 以调用方给的 state 为准，不带会把来路的
+ *  caseId 清掉，之后「这次运行不存在」的空态就出不了「打开用例」） */
 function useStepSelection(
   steps: UitestStepRow[],
   snapshotJson: string,
   totalSteps: number,
 ): StepSelection {
   const [searchParams, setSearchParams] = useSearchParams();
+  const { state } = useLocation();
   const [filter, setFilter] = useState<StepFilter>("all");
   const groups = useMemo(
     () => groupRunSteps(steps, parseStepsOrEmpty(snapshotJson)),
@@ -172,7 +178,7 @@ function useStepSelection(
         prev.set("step", String(index));
         return prev;
       },
-      { replace: true },
+      { replace: true, state },
     );
   return {
     groups,
@@ -274,8 +280,13 @@ function useBack(): () => void {
 
 /** 跟随同一用例的新运行（Review Focus 4）：runStarted 的 caseId 匹配就
  *  replace 切到新运行的结果页；来路 state 带用例 id——新运行不存在时「打开
- *  用例」靠它 */
-function useFollowNewRun(caseId: number): void {
+ *  用例」靠它。挂在 RunView（对 runId 始终挂载的页面层，排在所有早返回
+ *  之前），不挂在以 run.id 为 key 的 RunPage 里：跟到新运行的那一拍到新
+ *  RunPage 挂载之间（新运行的 runGet 未落定、页面在读取态）订阅不断——数据
+ *  集 / 重试的相邻两条 runStarted 只隔几毫秒，挂在 RunPage 里会漏掉后一条、
+ *  页面停在中间某条（裁定：依次跟随、停在最后一条）。caseId 为 null（数据
+ *  未到、来路也没带用例 id）时不订阅 */
+function useFollowNewRun(caseId: number | null): void {
   const navigate = useNavigate();
   useRunStartedFollow(caseId, (id) =>
     navigate(`/module/ai/uitest/runs/${id}`, {
@@ -479,7 +490,6 @@ function RunPage({
   const caseRow = caseQuery.data ?? null;
   const heal = useHeal(run, steps, caseRow);
   const back = useBack();
-  useFollowNewRun(run.caseId);
   return (
     <>
       <RunHeader
@@ -517,6 +527,9 @@ export default function RunView(): JSX.Element {
   const frame = useRunFrames(runId ?? 0);
   const runQuery = useRunDetail(runId);
   const { state } = useLocation();
+  // 跟随订阅挂在页面层、排在所有早返回之前：跟到新运行的读取态期间
+  // （runQuery.data 未到）用来路 state 里的用例 id 顶着，订阅不断
+  useFollowNewRun(runQuery.data?.run.caseId ?? caseIdFromState(state));
   if (runId === null) return <RunMissing caseId={caseIdFromState(state)} />;
   const detail = runQuery.data;
   if (detail === undefined) {

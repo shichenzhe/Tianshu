@@ -640,6 +640,14 @@ describe("RunView 标题行", () => {
     expect(screen.queryByTestId("run-view-attempt")).toBeNull();
   });
 
+  it("用例还在查 / 读取失败时「重新运行」照常可点（只有查到 null 才不出）", async () => {
+    // 用例读取失败（caseId 为 null 但不是 caseMissing）：运行主体在，重新运行照常
+    vi.mocked(UitestApi.caseGet).mockRejectedValue(new Error("数据库已关闭"));
+    renderRunView();
+    await screen.findByTestId("run-view-header");
+    expect(screen.getByTestId("run-view-rerun")).toBeTruthy();
+  });
+
   it("⋯ 菜单：复制运行编号写 clipboard；「打开用例」链到用例页", async () => {
     const { router } = renderRunView();
     await caseLoaded();
@@ -674,7 +682,7 @@ describe("RunView 标题行", () => {
     expect(probeText()).toBe("/module/ai/uitest/case/12");
   });
 
-  it("用例已删除：标题是占位文案、不是链接；不出修复按钮与「打开用例」（DR34）", async () => {
+  it("用例已删除：标题是占位文案、不是链接；不出修复按钮、「打开用例」与「重新运行」（DR34；B2-M3）", async () => {
     vi.mocked(UitestApi.caseGet).mockResolvedValue(null);
     renderRunView();
     await screen.findByTestId("run-view-case-missing");
@@ -683,6 +691,9 @@ describe("RunView 标题行", () => {
     expect(screen.queryByTestId("run-view-case-link")).toBeNull();
     expect(screen.queryByRole("link", { name: "用例已删除" })).toBeNull();
     expect(screen.queryByTestId("run-view-heal")).toBeNull();
+    // 三个要用到用例的动作同一口径：用例没了就不出——「重新运行」点了也只会
+    // 得到「用例不存在或无权访问」
+    expect(screen.queryByTestId("run-view-rerun")).toBeNull();
     // 错误摘要卡上同样没有「让 AI 修复」与「在编辑器里看这一步」（Task 6 的门）
     expect(screen.queryByTestId("run-heal")).toBeNull();
     expect(screen.queryByTestId("run-open-in-editor")).toBeNull();
@@ -862,6 +873,20 @@ describe("RunView 选中与筛选（R-10）", () => {
     fireEvent.click(rowButton(2));
     await waitFor(() => expect(router.state.location.search).toBe("?step=2"));
   });
+
+  it("?step=N 的写入保留来路的 state：带 state.caseId 进来、点某一步之后 location.state 仍是 { caseId }（B2-M2）", async () => {
+    // 来路带了用例 id（用例页的运行行）：运行被清理后结果页靠它给「打开用例」
+    const { router } = renderRunView({
+      pathname: "/module/ai/uitest/runs/1",
+      state: { caseId: 12 },
+    });
+    await screen.findByTestId("run-view-header");
+    expect(router.state.location.state).toEqual({ caseId: 12 });
+    fireEvent.click(rowButton(0));
+    await waitFor(() => expect(router.state.location.search).toBe("?step=0"));
+    // 点过一步（replace 写入）之后来路的 state 还在
+    expect(router.state.location.state).toEqual({ caseId: 12 });
+  });
 });
 
 describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
@@ -920,6 +945,56 @@ describe("RunView 实时区与跟随新运行（Review Focus 4）", () => {
       "data:image/jpeg;base64,RUN9",
     );
     expect(screen.queryByTestId("run-observe-live")).toBeNull();
+  });
+
+  it("同一用例连续两次 runStarted（相邻两条只隔几毫秒——数据集 / 重试的快速失败）→ 依次跟随、停在最后一条（B2-M1）", async () => {
+    // 新运行 9、10 的 runGet 都悬着：跟到 9 之后页面停在读取态，直到放行
+    const pending = new Map<number, ReturnType<typeof deferred>>();
+    for (const id of [9, 10]) {
+      pending.set(id, deferred<UitestRunDetail | null>());
+    }
+    vi.mocked(UitestApi.runGet).mockImplementation(async (id) => {
+      const d = pending.get(id);
+      return d === undefined ? withId(1, runningDetail()) : d.promise;
+    });
+    const { router } = renderRunView();
+    await screen.findByTestId("run-view-header");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    // 跟到 9：新运行的 runGet 未落定 → 读取态。按旧结构（订阅挂在以 run.id
+    // 为 key 的 RunPage 里）此刻 RunPage 已卸载、订阅断开，下一条 runStarted
+    // 会漏掉——同一个 tick 里连发两条钉不住这个空窗（导航是异步的，第二条
+    // 到达时旧 RunPage 还没卸载），所以等读取态出现再发第二条
+    await screen.findByTestId("run-view-loading");
+    act(() => emit("uitest:runStarted", { runId: 10, caseId: 12 }));
+    await act(async () => {
+      pending.get(9)!.resolve(withId(9, errorDetail()));
+      pending.get(10)!.resolve(withId(10, errorDetail()));
+    });
+    await screen.findByText("运行 #10");
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/10");
+    expect(screen.queryByText("运行 #9")).toBeNull();
+  });
+
+  it("直接落在运行页、数据未到时（来路也没带用例 id）来的 runStarted 不跟随——没有要跟的用例；拿到运行后同一用例的 runStarted 照常跟随", async () => {
+    const pending = deferred<UitestRunDetail | null>();
+    vi.mocked(UitestApi.runGet).mockImplementation((id) =>
+      id === 1 ? pending.promise : Promise.resolve(withId(9, runningDetail())),
+    );
+    const { router } = renderRunView();
+    await screen.findByTestId("run-view-loading");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/1");
+    expect(screen.queryByText("运行 #9")).toBeNull();
+    await act(async () => {
+      pending.resolve(withId(1, runningDetail()));
+    });
+    await screen.findByTestId("run-view-header");
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await screen.findByText("运行 #9");
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
   });
 
   it("caseId 不匹配的 runStarted 忽略，不切页（迁自 511）", async () => {

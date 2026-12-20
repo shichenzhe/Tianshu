@@ -1008,7 +1008,7 @@ describe("RunsView 查询键（R-24、DR78）", () => {
 });
 
 describe("RunsView 清理旧记录入口（DR37）", () => {
-  it('「清理旧记录…」打开对话框；真删成功后页面失效 ["uitest","runs"]（列表重取）', async () => {
+  it('「清理旧记录…」打开对话框；真删成功后页面失效 ["uitest","runs"]（列表重取）与被清掉的运行在缓存里的详情 / 诊断 / 截图（B2-M4）', async () => {
     renderRuns();
     await screen.findByTestId("run-row-1");
     expect(screen.getByTestId("runs-prune").textContent).toContain(
@@ -1040,9 +1040,23 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
     expect(toast.success).toHaveBeenCalledWith(
       "已删除 3 条运行记录，释放约 4.0 KB",
     );
-    expect(invalidateSpy).toHaveBeenCalledWith({
-      queryKey: ["uitest", "runs"],
-    });
+    // 真删之后失效：运行列表与预览、用例列表与运行统计（主进程重算了最近结果，
+    // R-8），以及被清掉的运行在缓存里的详情 / trace / 截图——不失效的话 30 秒
+    // 内经历史回到那一页会看到整页幽灵页，而不是「这次运行不存在或已被清理」
+    // （DR 批2 终审修复 B2-M4）
+    const invalidated = invalidateSpy.mock.calls.map(
+      ([filters]) => filters?.queryKey,
+    );
+    expect(invalidated).toEqual(
+      expect.arrayContaining([
+        ["uitest", "runs"],
+        ["uitest", "cases"],
+        ["uitest", "runStats"],
+        ["uitest", "run"],
+        ["uitest", "trace"],
+        ["uitest", "screenshot"],
+      ]),
+    );
     await waitFor(() =>
       expect(vi.mocked(UitestApi.runListAll).mock.calls.length).toBe(
         before + 1,

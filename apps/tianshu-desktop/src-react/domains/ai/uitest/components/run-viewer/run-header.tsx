@@ -13,8 +13,10 @@
  *   非 null 出「第 i 组」，attempt > 1 才出「第 j 次尝试」）、步数摘要
  *   （run.stepsSummary，沿用旧详情页头部）；右侧开始时间 · 耗时（运行中耗时
  *   未定，formatDuration 给「-」）；
- * - 「重新运行」（DR23、R-19）：运行中或正在发起时禁用；「让 AI 修复」仅
- *   failed 且用例在（与错误摘要卡同一个门；prompt 组装与跳转在页面 onHeal）；
+ * - 「重新运行」（DR23、R-19）：运行中或正在发起时禁用；用例查不到（caseMissing）
+ *   时不出——与「让 AI 修复」「打开用例」同一口径，点了也只会得到「用例不存在
+ *   或无权访问」；用例还在查、或读取失败时照常可点。「让 AI 修复」仅 failed 且
+ *   用例在（与错误摘要卡同一个门；prompt 组装与跳转在页面 onHeal）；
  * - 「⋯」菜单：「复制运行编号」（useCopyText：写 clipboard + toast，成功后
  *   1.5 秒内文案换成「已复制」）、「打开用例」（Link，用例在才出）。
  */
@@ -53,7 +55,8 @@ export interface RunHeaderProps {
   caseName: string | null;
   /** 所属用例的 id；没拿到为 null——不出「让 AI 修复」与「打开用例」 */
   caseId: number | null;
-  /** 用例查不到（caseGet 回 null）：用例名那一段出占位文案 */
+  /** 用例查不到（caseGet 回 null）：用例名那一段出占位文案；三个要用到用例的
+   *  动作（重新运行 / 让 AI 修复 / 打开用例）都不出 */
   caseMissing: boolean;
   onBack: () => void;
   onRerun: () => void;
@@ -295,7 +298,9 @@ export function RunHeader({
       />
       <RunFacts run={run} />
       <RunTime run={run} />
-      <RerunButton run={run} rerunning={rerunning} onRerun={onRerun} />
+      {!caseMissing && (
+        <RerunButton run={run} rerunning={rerunning} onRerun={onRerun} />
+      )}
       {run.status === "failed" && caseId !== null && (
         <HealButton onHeal={onHeal} />
       )}

@@ -334,7 +334,10 @@ function useLastPageFallback(
 }
 
 /** 清理成功后的收尾（真删之后页面据此失效）：运行列表与预览（["uitest","runs"]），
- *  以及主进程重算了最近结果的用例列表与运行统计（R-8） */
+ *  主进程重算了最近结果的用例列表与运行统计（R-8），以及被清掉的运行在缓存里的
+ *  详情 / trace / 截图（["uitest","run"] / ["uitest","trace"] / ["uitest","screenshot"]
+ *  三个前缀——不失效的话 staleTime 内经历史回到那一页会是整页幽灵页，而不是
+ *  「这次运行不存在或已被清理」） */
 function usePruneSettled(): () => void {
   const queryClient = useQueryClient();
   return () => {
@@ -342,6 +345,9 @@ function usePruneSettled(): () => void {
       ["uitest", "runs"],
       ["uitest", "cases"],
       ["uitest", "runStats"],
+      ["uitest", "run"],
+      ["uitest", "trace"],
+      ["uitest", "screenshot"],
     ]) {
       void queryClient.invalidateQueries({ queryKey });
     }

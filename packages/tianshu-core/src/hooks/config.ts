@@ -23,7 +23,6 @@ export const HOOK_SCOPE_ORDER: readonly HookScope[] = [
   "workspaceLocal",
 ];
 
-export const HOOK_TIMEOUT_DEFAULT_SEC = 60;
 export const HOOK_TIMEOUT_MIN_SEC = 1;
 export const HOOK_TIMEOUT_MAX_SEC = 600;
 /** 命令 / URL / header 值里可展开的变量（其余 `${…}` 原样留给 shell） */
@@ -48,7 +47,8 @@ export type HookConfigErrorCode =
   | "matcherInvalid"
   | "timeoutOutOfRange"
   | "asyncInvalid"
-  // 以下两条只由宿主产出：读文件失败（loader）/ matcher 写在了非 matcher 事件上（警告）
+  // readFailed 只由宿主产出（loader 读文件失败）；matcherIgnored 由本模块
+  // 产出（matcher 写在非 matcher 事件上——警告）
   | "readFailed"
   | "matcherIgnored";
 
@@ -129,6 +129,10 @@ function isPlainObject(value: unknown): value is PlainObject {
 }
 
 export function parseHookConfigFile(input: ParseHookFileInput): ParsedHookFile {
+  if (typeof input.cwd !== "string" || input.cwd.trim() === "") {
+    // 宿主传错的程序员错误，宁可响亮地炸
+    throw new Error("parseHookConfigFile: cwd 必须是非空字符串");
+  }
   const base: ParsedHookFile = {
     scope: input.scope,
     path: input.path,
@@ -162,7 +166,8 @@ export function parseHookConfigFile(input: ParseHookFileInput): ParsedHookFile {
 function parseRoot(text: string, ctx: ParseContext): HookDefinition[] {
   let root: unknown;
   try {
-    root = JSON.parse(text);
+    // 去掉文件头的 UTF-8 BOM（Windows 记事本常见）
+    root = JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     ctx.errors.push({
       path: "",
@@ -225,8 +230,16 @@ function parseGroup(
     ? group.description.trim()
     : null;
   const entries = group.hooks;
-  if (!Array.isArray(entries) || entries.length === 0) {
+  if (!Array.isArray(entries)) {
     ctx.errors.push({
+      path: `${groupCtx.path}.hooks`,
+      code: "groupHooksMissing",
+    });
+    return [];
+  }
+  if (entries.length === 0) {
+    // 空组 = 该事件暂时没有 hook（模板 / 清空）：跳过并告警，不连坐整个文件（裁定 R28）
+    ctx.warnings.push({
       path: `${groupCtx.path}.hooks`,
       code: "groupHooksMissing",
     });
@@ -253,7 +266,7 @@ function resolveMatcher(
     return null;
   }
   if (typeof raw !== "string") {
-    ctx.errors.push({ path, code: "matcherInvalid", detail: "not a string" });
+    ctx.errors.push({ path, code: "matcherInvalid", detail: String(raw) });
     return null;
   }
   if (!groupCtx.meta.matcher) {
@@ -264,11 +277,16 @@ function resolveMatcher(
     });
     return null;
   }
-  if (!isRegExp(raw)) {
+  // 归一（裁定 R27）：* / 空串 = 全匹配，与缺省同指纹；其余存 trim 后原文
+  const trimmed = raw.trim();
+  if (trimmed === "" || trimmed === "*") {
+    return null;
+  }
+  if (!isRegExp(trimmed)) {
     ctx.errors.push({ path, code: "matcherInvalid", detail: raw });
     return null;
   }
-  return raw;
+  return trimmed;
 }
 
 function isRegExp(pattern: string): boolean {
@@ -319,12 +337,14 @@ function validateEntry(
       detail: String(entry.url),
     };
   }
-  if (
-    entry.type === "http" &&
-    entry.headers !== undefined &&
-    !isStringRecord(entry.headers)
-  ) {
-    return { path: `${path}.headers`, code: "headersInvalid" };
+  if (entry.type === "http" && entry.headers !== undefined) {
+    if (!isStringRecord(entry.headers)) {
+      return { path: `${path}.headers`, code: "headersInvalid" };
+    }
+    const headerNames = validateHeaderNames(entry.headers, path);
+    if (headerNames !== null) {
+      return headerNames;
+    }
   }
   if (entry.timeout !== undefined && !isTimeoutSec(entry.timeout)) {
     return {
@@ -345,6 +365,27 @@ function validateEntry(
 
 function isNonBlankString(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
+}
+
+/** 头名校验（裁定 R25）：trim 后非空、规范形（trim + 小写）不重名；
+ *  违者 headersInvalid，detail = 头名原文 */
+function validateHeaderNames(
+  headers: Record<string, string>,
+  path: string,
+): HookConfigIssue | null {
+  const seen = new Set<string>();
+  for (const name of Object.keys(headers)) {
+    const trimmed = name.trim();
+    if (trimmed === "") {
+      return { path: `${path}.headers`, code: "headersInvalid", detail: name };
+    }
+    const normalized = trimmed.toLowerCase();
+    if (seen.has(normalized)) {
+      return { path: `${path}.headers`, code: "headersInvalid", detail: name };
+    }
+    seen.add(normalized);
+  }
+  return null;
 }
 
 function isStringRecord(value: unknown): value is Record<string, string> {
@@ -382,10 +423,12 @@ function toDefinition(
 ): HookDefinition {
   const type = entry.type as HookType;
   const rawTarget = (type === "command" ? entry.command : entry.url) as string;
+  const target = expandHookVariables(rawTarget, ctx.cwd);
+  // 缺省超时取事件登记表（裁定 R26）——SessionEnd 5 秒、其余 60 秒
   const timeoutMs =
     (typeof entry.timeout === "number"
       ? entry.timeout
-      : HOOK_TIMEOUT_DEFAULT_SEC) * 1000;
+      : entryCtx.meta.defaultTimeoutMs / 1000) * 1000;
   const async = entry.async === true;
   const headers =
     type === "http" && entry.headers !== undefined
@@ -401,7 +444,7 @@ function toDefinition(
     event: entryCtx.meta.name,
     matcher: entryCtx.matcher,
     type,
-    target: expandHookVariables(rawTarget, ctx.cwd),
+    target,
     rawTarget,
     headers,
     timeoutMs,
@@ -415,12 +458,15 @@ function toDefinition(
     slot,
     fingerprint: hookFingerprint({
       event: entryCtx.meta.name,
-      matcher: entryCtx.matcher,
+      // 匹配大小写不敏感：Bash 与 bash 是同一个定义（裁定 R27）
+      matcher:
+        entryCtx.matcher === null ? null : entryCtx.matcher.toLowerCase(),
       type,
-      target: expandHookVariables(rawTarget, ctx.cwd),
+      target,
       timeoutMs,
       async,
       cwd: ctx.cwd,
+      headers,
     }),
   };
 }
@@ -431,7 +477,7 @@ function expandHeaders(
 ): Record<string, string> {
   return Object.fromEntries(
     Object.entries(headers).map(([key, value]) => [
-      key,
+      key.trim(),
       expandHookVariables(value, cwd),
     ]),
   );
@@ -449,10 +495,29 @@ export interface HookFingerprintInput {
   async: boolean;
   /** 运行目录：同一命令换目录 = 另一份代码（裁定 R1） */
   cwd: string;
+  /** http 专用（值已展开）；command 恒 null——入指纹（裁定 R25） */
+  headers: Record<string, string> | null;
 }
 
-/** 审阅去重键（裁定 R1）：只含执行相关字段——改 description 不触发重新审阅；
- *  含展开后的 target 与 cwd——克隆仓库携带同名配置借不到别处的批准 */
+/** 指纹用的 headers 规范形（裁定 R25）：头名去首尾空白并小写（HTTP 头名大小写不敏感）、
+ *  按键名排序的 [名, 值] 数组；值原样——含 `${VAR}` 模板文本（环境变量在发送时才解析，
+ *  不进指纹，裁定 R29） */
+function fingerprintHeaders(
+  headers: Record<string, string> | null,
+): Array<[string, string]> | null {
+  if (headers === null) {
+    return null;
+  }
+  return Object.entries(headers)
+    .map(([name, value]): [string, string] => [
+      name.trim().toLowerCase(),
+      value,
+    ])
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));
+}
+
+/** 审阅去重键（裁定 R1 / R25）：只含执行相关字段——改 description 不触发重新审阅；
+ *  含展开后的 target、cwd 与 headers 规范形——克隆仓库携带同名配置借不到别处的批准 */
 export function hookFingerprint(input: HookFingerprintInput): string {
   const key = JSON.stringify([
     input.event,
@@ -462,6 +527,7 @@ export function hookFingerprint(input: HookFingerprintInput): string {
     input.timeoutMs / 1000,
     input.async,
     input.cwd,
+    fingerprintHeaders(input.headers),
   ]);
   return createHash("sha256").update(key).digest("hex");
 }

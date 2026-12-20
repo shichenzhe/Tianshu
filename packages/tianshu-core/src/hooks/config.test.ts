@@ -15,6 +15,7 @@ import {
   selectHooksForEvent,
   type HookScope,
   type ParsedHookFile,
+  type ParseHookFileInput,
 } from "./config";
 
 const CWD = "/w";
@@ -33,7 +34,7 @@ function parse(
   });
 }
 
-/** spec §5.2 样例原文 */
+/** 取自 spec §5.2 样例（header 值改为 ${TIANSHU_PROJECT_DIR} 展开；环境变量在发送时解析，裁定 R29） */
 const SAMPLE = JSON.stringify({
   hooks: {
     PostToolUse: [
@@ -126,6 +127,48 @@ describe("parseHookConfigFile", () => {
     ]);
   });
 
+  it("条目级 description 空白 → 回落组级", () => {
+    const file = parse(
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              description: "组名",
+              hooks: [{ type: "command", command: "a.sh", description: "   " }],
+            },
+          ],
+        },
+      }),
+    );
+    expect(file.hooks[0].description).toBe("组名");
+  });
+
+  it("带 UTF-8 BOM 的合法文件 → ok", () => {
+    const text = `\uFEFF${JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "x" }] }] },
+    })}`;
+    expect(parse(text).state).toBe("ok");
+  });
+
+  it("cwd 非字符串或空白 → 抛错（宿主传错的程序员错误）", () => {
+    const input = (cwd: unknown): ParseHookFileInput =>
+      ({
+        scope: "user",
+        path: userPath,
+        text: "{}",
+        cwd,
+      }) as ParseHookFileInput;
+    expect(() => parseHookConfigFile(input(undefined))).toThrow(
+      "parseHookConfigFile: cwd 必须是非空字符串",
+    );
+    expect(() => parseHookConfigFile(input(""))).toThrow(
+      "parseHookConfigFile: cwd 必须是非空字符串",
+    );
+    expect(() => parseHookConfigFile(input("  "))).toThrow(
+      "parseHookConfigFile: cwd 必须是非空字符串",
+    );
+  });
+
   it("文件缺席 → missing；无 hooks 键 / 空 hooks → ok 且零定义", () => {
     expect(parse(null)).toMatchObject({
       state: "missing",
@@ -202,6 +245,41 @@ describe("parseHookConfigFile", () => {
       "asyncInvalid",
       "hooks.Stop[0].hooks[0].async",
     ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "async": "true"}]}]}}',
+      "asyncInvalid",
+      "hooks.Stop[0].hooks[0].async",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "async": 1}]}]}}',
+      "asyncInvalid",
+      "hooks.Stop[0].hooks[0].async",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": 1.5}]}]}}',
+      "timeoutOutOfRange",
+      "hooks.Stop[0].hooks[0].timeout",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": "30"}]}]}}',
+      "timeoutOutOfRange",
+      "hooks.Stop[0].hooks[0].timeout",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "x", "timeout": true}]}]}}',
+      "timeoutOutOfRange",
+      "hooks.Stop[0].hooks[0].timeout",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://x", "headers": {"  ": "v"}}]}]}}',
+      "headersInvalid",
+      "hooks.Stop[0].hooks[0].headers",
+    ],
+    [
+      '{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://x", "headers": {"X-A": "1", " x-a ": "2"}}]}]}}',
+      "headersInvalid",
+      "hooks.Stop[0].hooks[0].headers",
+    ],
   ])("错误形态 %s → %s @ %s（有错的文件整体不生效）", (text, code, path) => {
     const file = parse(withValidSibling(text));
     expect(file.state).toBe("error");
@@ -235,9 +313,91 @@ describe("parseHookConfigFile", () => {
     expect(file.hooks.map((def) => def.timeoutMs)).toEqual([600_000, 1_000]);
     expect(file.hooks[0].async).toBe(true);
   });
+
+  it("缺省超时取事件登记表（R26）：SessionEnd 省略 → 5000；显式与缺省同指纹（SessionEnd 5 / Stop 60）", () => {
+    const fpOf = (text: string): string => parse(text).hooks[0].fingerprint;
+    const omitted = JSON.stringify({
+      hooks: { SessionEnd: [{ hooks: [{ type: "command", command: "x" }] }] },
+    });
+    expect(parse(omitted).hooks[0].timeoutMs).toBe(5_000);
+    const explicit = JSON.stringify({
+      hooks: {
+        SessionEnd: [
+          { hooks: [{ type: "command", command: "x", timeout: 5 }] },
+        ],
+      },
+    });
+    expect(parse(explicit).hooks[0].timeoutMs).toBe(5_000);
+    expect(fpOf(explicit)).toBe(fpOf(omitted));
+    const stopExplicit = JSON.stringify({
+      hooks: {
+        Stop: [{ hooks: [{ type: "command", command: "y", timeout: 60 }] }],
+      },
+    });
+    const stopOmitted = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "y" }] }] },
+    });
+    expect(fpOf(stopExplicit)).toBe(fpOf(stopOmitted));
+  });
+
+  it("空组 hooks: [] 降警告（R28）：文件 ok、同文件其余 hook 照常；hooks 缺失 / 非数组仍 error", () => {
+    const file = parse(
+      JSON.stringify({
+        hooks: {
+          Stop: [{ hooks: [{ type: "command", command: "notify.sh" }] }],
+          PreToolUse: [{ hooks: [] }],
+        },
+      }),
+    );
+    expect(file.state).toBe("ok");
+    expect(file.hooks.map((def) => def.target)).toEqual(["notify.sh"]);
+    expect(file.warnings).toEqual([
+      { path: "hooks.PreToolUse[0].hooks", code: "groupHooksMissing" },
+    ]);
+    expect(parse('{"hooks": {"Stop": [{}]}}').state).toBe("error");
+    expect(parse('{"hooks": {"Stop": [{"hooks": "x"}]}}').state).toBe("error");
+  });
+
+  it("headersInvalid 的 detail = 空白 / 冲突头名原文（R25）", () => {
+    const blank = parse(
+      '{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://x", "headers": {"  ": "v"}}]}]}}',
+    );
+    expect(blank.errors[0]).toMatchObject({
+      code: "headersInvalid",
+      detail: "  ",
+    });
+    const dup = parse(
+      '{"hooks": {"Stop": [{"hooks": [{"type": "http", "url": "https://x", "headers": {"X-A": "1", " x-a ": "2"}}]}]}}',
+    );
+    expect(dup.errors[0]).toMatchObject({
+      code: "headersInvalid",
+      detail: " x-a ",
+    });
+  });
+
+  it("头名归一：headers 键存 trim 后原文（保留大小写），值照常展开", () => {
+    const file = parse(
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "http",
+                  url: "https://x",
+                  headers: { " X-Token ": "${TIANSHU_PROJECT_DIR}-t" },
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    expect(file.hooks[0].headers).toEqual({ "X-Token": "/w-t" });
+  });
 });
 
-describe("指纹（裁定 R1）", () => {
+describe("指纹（裁定 R1 / R25–R27）", () => {
   const base = {
     event: "Stop" as const,
     matcher: null,
@@ -246,9 +406,10 @@ describe("指纹（裁定 R1）", () => {
     timeoutMs: 60_000,
     async: false,
     cwd: CWD,
+    headers: null,
   };
 
-  it("只含执行相关字段：改 description 不变；改命令 / 超时 / async / cwd 任一即变", () => {
+  it("只含执行相关字段：改 description 不变；改命令 / 超时 / async / cwd / headers 任一即变", () => {
     const fp = hookFingerprint(base);
     expect(hookFingerprint({ ...base })).toBe(fp);
     const files = (description: string): string =>
@@ -266,6 +427,7 @@ describe("指纹（裁定 R1）", () => {
     expect(hookFingerprint({ ...base, timeoutMs: 30_000 })).not.toBe(fp);
     expect(hookFingerprint({ ...base, async: true })).not.toBe(fp);
     expect(hookFingerprint({ ...base, cwd: "/other" })).not.toBe(fp);
+    expect(hookFingerprint({ ...base, headers: { "X-A": "1" } })).not.toBe(fp);
   });
 
   it("指纹取变量展开后的命令：同配置在不同工作空间 = 不同指纹", () => {
@@ -286,6 +448,74 @@ describe("指纹（裁定 R1）", () => {
     expect(
       expandHookVariables("a ${TIANSHU_PROJECT_DIR}/b ${HOME} $X", CWD),
     ).toBe("a /w/b ${HOME} $X");
+  });
+
+  it("headers 入指纹（R25）：仅 headers 不同 → 不同；键序 / 头名大小写不同 → 相同", () => {
+    const http = (headers: Record<string, string>): string =>
+      JSON.stringify({
+        hooks: {
+          Stop: [{ hooks: [{ type: "http", url: "https://x/hook", headers }] }],
+        },
+      });
+    const fpOf = (text: string): string => parse(text).hooks[0].fingerprint;
+    expect(fpOf(http({ Authorization: "Bearer a" }))).not.toBe(
+      fpOf(http({ Authorization: "Bearer b" })),
+    );
+    expect(fpOf(http({ "A-Head": "1", "B-Head": "2" }))).toBe(
+      fpOf(http({ "B-Head": "2", "A-Head": "1" })),
+    );
+    expect(fpOf(http({ "X-Token": "t" }))).toBe(fpOf(http({ "x-token": "t" })));
+  });
+
+  it("event / matcher / type 任一改 → 不同指纹", () => {
+    const fpOf = (text: string): string => parse(text).hooks[0].fingerprint;
+    const stop = JSON.stringify({
+      hooks: {
+        Stop: [
+          { hooks: [{ type: "command", command: "notify.sh", timeout: 60 }] },
+        ],
+      },
+    });
+    const sessionEnd = JSON.stringify({
+      hooks: {
+        SessionEnd: [
+          { hooks: [{ type: "command", command: "notify.sh", timeout: 60 }] },
+        ],
+      },
+    });
+    expect(fpOf(stop)).not.toBe(fpOf(sessionEnd));
+    const matcherText = (matcher: string): string =>
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [
+            { matcher, hooks: [{ type: "command", command: "x.sh" }] },
+          ],
+        },
+      });
+    expect(fpOf(matcherText("write"))).not.toBe(fpOf(matcherText("edit")));
+    const command = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "command", command: "https://x" }] }] },
+    });
+    const hyp = JSON.stringify({
+      hooks: { Stop: [{ hooks: [{ type: "http", url: "https://x" }] }] },
+    });
+    expect(fpOf(command)).not.toBe(fpOf(hyp));
+  });
+
+  it("matcher 归一（R27）：* / 空串 / 缺省三者同指纹；Bash 与 bash 同指纹；定义 matcher 存 trim 后原文", () => {
+    const group = (matcher?: string): string =>
+      JSON.stringify({
+        hooks: {
+          PreToolUse: [{ matcher, hooks: [{ type: "command", command: "x" }] }],
+        },
+      });
+    const fpOf = (matcher?: string): string =>
+      parse(group(matcher)).hooks[0].fingerprint;
+    const wildcard = fpOf("*");
+    expect(wildcard).toBe(fpOf(""));
+    expect(wildcard).toBe(fpOf(undefined));
+    expect(fpOf("Bash")).toBe(fpOf("bash"));
+    expect(parse(group(" Bash ")).hooks[0].matcher).toBe("Bash");
   });
 });
 
@@ -357,22 +587,14 @@ describe("mergeHookConfigs / selectHooksForEvent", () => {
 
 describe("hookLabel", () => {
   it("描述优先；否则命令 / URL 压成单行截 60 字符", () => {
-    expect(
-      hookLabel({
-        description: "写盘后跑 lint",
-        rawTarget: "x",
-        type: "command",
-      }),
-    ).toBe("写盘后跑 lint");
-    expect(
-      hookLabel({
-        description: null,
-        rawTarget: "  a\n  b  ",
-        type: "command",
-      }),
-    ).toBe("a b");
-    expect(
-      hookLabel({ description: null, rawTarget: "y".repeat(70), type: "http" }),
-    ).toBe(`${"y".repeat(60)}…`);
+    expect(hookLabel({ description: "写盘后跑 lint", rawTarget: "x" })).toBe(
+      "写盘后跑 lint",
+    );
+    expect(hookLabel({ description: null, rawTarget: "  a\n  b  " })).toBe(
+      "a b",
+    );
+    expect(hookLabel({ description: null, rawTarget: "y".repeat(70) })).toBe(
+      `${"y".repeat(60)}…`,
+    );
   });
 });

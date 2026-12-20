@@ -105,7 +105,7 @@ export const HOOK_EVENTS: readonly HookEventMeta[] = [
     exit2Blocks: true,
     plainStdoutAsContext: true,
   }),
-  event("Notification", { outputs: [] }),
+  event("Notification", { outputs: ["systemMessage"] }),
   event("Stop", {
     blocking: true,
     outputs: ["decision", "additionalContext", "systemMessage"],
@@ -114,12 +114,12 @@ export const HOOK_EVENTS: readonly HookEventMeta[] = [
   }),
   event("SubagentStart", { outputs: ["systemMessage"] }),
   event("SubagentStop", { outputs: ["systemMessage"], stopLike: true }),
-  event("PreCompact", { outputs: [] }),
+  event("PreCompact", { outputs: ["systemMessage"] }),
   event("SessionStart", { context: "session", plainStdoutAsContext: true }),
   event("SessionEnd", {
     context: "session",
     defaultTimeoutMs: SESSION_END_TIMEOUT_MS,
-    outputs: [],
+    outputs: ["systemMessage"],
   }),
 ];
 
@@ -184,15 +184,22 @@ export function buildHookPayload(
   return payload;
 }
 
-/** 单字段截断：字符串直接截；对象 / 数组序列化后超限则降为 `{ _truncated, preview }` */
+/** 单字段截断：字符串直接截；不可序列化（循环引用 / BigInt）降为
+ *  `{ _unserializable: true }`；对象 / 数组序列化后超限则降为
+ *  `{ _truncated, preview }`——不让载荷构建抛 */
 export function truncateHookField(value: unknown): unknown {
   if (typeof value === "string") {
     return truncateHookText(value, HOOK_PAYLOAD_FIELD_LIMIT);
   }
+  let text: string | undefined;
+  try {
+    text = JSON.stringify(value);
+  } catch {
+    return { _unserializable: true };
+  }
   if (value === null || typeof value !== "object") {
     return value;
   }
-  const text = JSON.stringify(value);
   if (text === undefined || text.length <= HOOK_PAYLOAD_FIELD_LIMIT) {
     return value;
   }

@@ -10,6 +10,7 @@ import {
   HOOK_PAYLOAD_FIELD_LIMIT,
   buildHookPayload,
   hookEventMeta,
+  isHookEventName,
   truncateHookField,
   type HookEventName,
 } from "./events";
@@ -33,6 +34,155 @@ describe("hook 事件登记表", () => {
   it("十二事件逐一在册、名字互不重复", () => {
     expect([...HOOK_EVENT_NAMES].sort()).toEqual([...NAMES].sort());
     expect(new Set(HOOK_EVENT_NAMES).size).toBe(12);
+  });
+
+  it("全表快照：十二行九字段逐一钉死（systemMessage 对全部事件生效）", () => {
+    expect(HOOK_EVENTS).toEqual([
+      {
+        name: "PreToolUse",
+        matcher: true,
+        blocking: true,
+        context: "tool",
+        defaultTimeoutMs: 60_000,
+        outputs: [
+          "permissionDecision",
+          "updatedInput",
+          "additionalContext",
+          "continue",
+          "systemMessage",
+        ],
+        exit2Blocks: true,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "PostToolUse",
+        matcher: true,
+        blocking: true,
+        context: "tool",
+        defaultTimeoutMs: 60_000,
+        outputs: ["decision", "additionalContext", "continue", "systemMessage"],
+        exit2Blocks: true,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "PostToolUseFailure",
+        matcher: true,
+        blocking: false,
+        context: "tool",
+        defaultTimeoutMs: 60_000,
+        outputs: ["additionalContext", "systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "PermissionRequest",
+        matcher: true,
+        blocking: true,
+        context: "tool",
+        defaultTimeoutMs: 60_000,
+        outputs: ["decision", "systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "UserPromptSubmit",
+        matcher: false,
+        blocking: true,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["decision", "additionalContext", "systemMessage"],
+        exit2Blocks: true,
+        plainStdoutAsContext: true,
+        stopLike: false,
+      },
+      {
+        name: "Notification",
+        matcher: false,
+        blocking: false,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "Stop",
+        matcher: false,
+        blocking: true,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["decision", "additionalContext", "systemMessage"],
+        exit2Blocks: true,
+        plainStdoutAsContext: false,
+        stopLike: true,
+      },
+      {
+        name: "SubagentStart",
+        matcher: false,
+        blocking: false,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "SubagentStop",
+        matcher: false,
+        blocking: false,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: true,
+      },
+      {
+        name: "PreCompact",
+        matcher: false,
+        blocking: false,
+        context: "turn",
+        defaultTimeoutMs: 60_000,
+        outputs: ["systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+      {
+        name: "SessionStart",
+        matcher: false,
+        blocking: false,
+        context: "session",
+        defaultTimeoutMs: 60_000,
+        outputs: ["additionalContext", "systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: true,
+        stopLike: false,
+      },
+      {
+        name: "SessionEnd",
+        matcher: false,
+        blocking: false,
+        context: "session",
+        defaultTimeoutMs: 5_000,
+        outputs: ["systemMessage"],
+        exit2Blocks: false,
+        plainStdoutAsContext: false,
+        stopLike: false,
+      },
+    ]);
+  });
+
+  it("isHookEventName：在册名 true；未知名 / 非字符串 false", () => {
+    expect(isHookEventName("Stop")).toBe(true);
+    expect(isHookEventName("nope")).toBe(false);
+    expect(isHookEventName(42)).toBe(false);
   });
 
   it("matcher 事件恰为工具四件；其余事件 matcher 无效", () => {
@@ -158,5 +308,12 @@ describe("buildHookPayload", () => {
     expect(big).toMatchObject({ _truncated: true });
     expect(truncateHookField({ a: 1 })).toEqual({ a: 1 });
     expect(truncateHookField(42)).toBe(42);
+  });
+
+  it("不可序列化输入（循环引用 / BigInt）降为 _unserializable，不抛", () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    expect(truncateHookField(circular)).toEqual({ _unserializable: true });
+    expect(truncateHookField(10n)).toEqual({ _unserializable: true });
   });
 });

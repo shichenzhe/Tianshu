@@ -4287,7 +4287,7 @@ catch 内 `this.aborts.delete(options.sessionId);` 改为 `this.releaseAbort(opt
 
 finally 内 `this.aborts.delete(options.sessionId);` 改为 `this.releaseAbort(options.sessionId, abort);`。
 
-**6f. `resumeTurn`**——catch 内 `this.aborts.delete(sessionId);` 改为 `this.releaseAbort(sessionId, abort);`。
+**6f.** `resumeTurn` 的 catch 内 `this.aborts.delete(sessionId);` 改为 `this.releaseAbort(sessionId, abort);`；`regenerate` 与 `editAndResend` 的 catch 内 `this.aborts.delete(options.sessionId);` 同样改为 `this.releaseAbort(options.sessionId, abort);`（五个入口全部改身份守卫释放——裁定 R85 / R98：回合异常后的 I/O 窗口里，无条件删除会删掉并发流新注册的控制器；桌面批 2 的「R60 补」同款）。
 
 **6g.** 私有方法 `streamAndPersist` 整体替换为下面五个方法：
 
@@ -6208,19 +6208,22 @@ export class HooksApi {
 
 JSX 里 `<SettingSwitchRow … />` 整段包进 `{!remote && (…)}`，`<ConfigFiles … />` 增一个 prop `canOpen={!remote}`。
 
-`ConfigFiles` 的 props 类型增 `canOpen: boolean;`；三个「打开」按钮（`openUser` / `openWorkspace` / `openWorkspaceLocal`）包进同一个条件块：
+`ConfigFiles` 的 props 类型增 `canOpen: boolean;`；三个「打开」按钮按**原有布局次序**各自条件渲染——`Select` 工作空间选择器留在原位、远程态照常可用（选哪个工作空间的 hook 由它决定）；按钮本体原样移入、不挪位：`openUser` 包进 `{props.canOpen && (…)}`，`Select` 之后的 `openWorkspace` / `openWorkspaceLocal` 两枚包进同一个 `{props.canOpen && (<>…</>)}`：
 
 ```tsx
           {props.canOpen && (
+            <Button …openUser…原样…>
+          )}
+          <Select …原样不动…>
+          {props.canOpen && (
             <>
-              <Button …openUser…>
-              <Button …openWorkspace…>
-              <Button …openWorkspaceLocal…>
+              <Button …openWorkspace…原样…>
+              <Button …openWorkspaceLocal…原样…>
             </>
           )}
 ```
 
-（三个按钮原样移入，`Select` 留在块外。）`{props.files.map((file) => (<FileState key={file.path} file={file} />))}` 改为 `<FileState key={file.path} file={file} canOpen={props.canOpen} />`。`FileState` 改为：
+（本地主机态渲染结果与改动前逐像素一致。）`{props.files.map((file) => (<FileState key={file.path} file={file} />))}` 改为 `<FileState key={file.path} file={file} canOpen={props.canOpen} />`。`FileState` 改为：
 
 ```tsx
 function FileState({

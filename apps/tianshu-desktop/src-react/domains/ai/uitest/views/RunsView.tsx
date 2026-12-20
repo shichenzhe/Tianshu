@@ -20,9 +20,12 @@
  * - 取数：workspaceId 取工作空间列表第一条；键 ["uitest","runs","list",workspaceId,
  *   chip,triggerType,range,search,page]——放语义筛选、不放算出来的时间下界（R-24：
  *   相对时间每次渲染都会变，放进键会不停重取）；placeholderData 保留上一份（翻页不闪
- *   白）；一个工作空间都没有时查询不启用、也不算加载中。目录名用 useFolderList。刷新由
- *   全局失效负责（lib/query-invalidate-events：runStarted 失效 ["uitest","runs"]、
- *   runFinished 失效 ["uitest"]），页面不订阅事件。
+ *   白）；一个工作空间都没有时查询不启用、也不算加载中，页面按空页显示——占位的
+ *   旧列表不留在页面上（workspaceId 从有到无时列表查询换了键、不再启用），「清理旧
+ *   记录…」禁用。目录名用 useFolderList：首次读取失败并入出错判定（否则所有行的第二
+ *   行都静默显示「未分组」），有数据之后的重取失败 toast 一次原因——批 1 用例页的
+ *   口径。刷新由全局失效负责（lib/query-invalidate-events：runStarted 失效
+ *   ["uitest","runs"]、runFinished 失效 ["uitest"]），页面不订阅事件。
  * - 四态：读取中 / 出错且没有数据（重试；有数据时后台重取失败不惊动用户）/ 空（没有
  *   筛选：「还没有运行记录」；有筛选：「没有符合筛选条件的运行记录」+ 清除筛选）/
  *   就绪。数据到手后的三种形态里统计条与工具条都在——空态也要能改筛选、能清理。占位
@@ -30,9 +33,11 @@
  * - 统计条：runChips(counts)；点亮的格再点一次、点「全部」都回「全部」。
  * - 回到最后一页（R-23）：数据到手后这一页空了、页码却超出总页数 → 把页码写成总页数
  *   （清理把记录全删光时回第 1 页——totalPages 至少 1）。
- * - 清理：工具条开对话框；真删成功后页面失效 ["uitest","runs"]（列表与预览），以及
- *   ["uitest","cases"] / ["uitest","runStats"]（主进程清理后会重算受影响用例的最近
- *   结果，R-8）。
+ * - 清理：工具条开对话框；真删成功后页面失效七个前缀（usePruneSettled）——运行列表
+ *   ["uitest","runs"]、对话框的预览 ["uitest","prunePreview"]（预览键不在 runs 下，
+ *   得单列）、主进程重算了最近结果的用例列表与运行统计 ["uitest","cases"] /
+ *   ["uitest","runStats"]（R-8），以及被清掉的运行在缓存里的详情 / trace / 截图
+ *   ["uitest","run"] / ["uitest","trace"] / ["uitest","screenshot"]。
  */
 import {
   useCallback,
@@ -44,9 +49,16 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  useQuery,
+  useQueryClient,
+  type UseQueryResult,
+} from "@tanstack/react-query";
+import { toast } from "sonner";
+import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
+  type UitestFolderRow,
   type UitestRunListPage,
   type UitestRunListRow,
 } from "../api/uitest.api";
@@ -64,6 +76,7 @@ import { useFolderList } from "../hooks/use-folder-list";
 import { useWorkspaceList } from "../hooks/use-uitest-workspace";
 import {
   DEFAULT_RUN_LIST_QUERY,
+  RUNS_LIST_KEY_PREFIX,
   RUN_CHIPS,
   RUNS_PATH,
   parseRunListQuery,
@@ -98,8 +111,11 @@ interface RunListState {
   loading: boolean;
   /** 这一页空着但还没落定（占位数据是空的、或回退在途）：表格区显示读取态 */
   pagePending: boolean;
-  /** 出错且没有数据时的错误（有数据时的失败不在这里）；null = 没有出错 */
+  /** 首次读取就失败的查询的原因——工作空间、运行列表、目录列表里有一个还没拿到
+   *  数据就失败了；null = 没有这种失败。有数据之后的失败不在这里 */
   error: Error | null;
+  /** 目录列表（表格第二行的目录名）；有数据之后的重取失败由页面提示 */
+  folders: UseQueryResult<UitestFolderRow[]>;
   refetch: () => Promise<void>;
 }
 
@@ -107,9 +123,7 @@ interface RunListState {
 function useRunListQuery(query: RunListQuery, workspaceId: number | undefined) {
   return useQuery({
     queryKey: [
-      "uitest",
-      "runs",
-      "list",
+      ...RUNS_LIST_KEY_PREFIX,
       workspaceId,
       query.chip,
       query.triggerType,
@@ -140,26 +154,52 @@ function isEmptyPending(
   );
 }
 
-/** 跨用例的运行查询；一个工作空间都没有时查询不启用、永远 pending——不算加载中；工作
- *  空间读取失败也算出错（否则页面停在加载态） */
+/** 跨用例的运行查询；一个工作空间都没有时列表与目录查询不启用、永远 pending——不算
+ *  加载中。出错只算首次读取就失败的（没有数据可显示）：工作空间、运行列表、目录
+ *  列表任一——工作空间失败的话页面会停在加载态，目录列表失败的话所有行的第二行都
+ *  静默显示「未分组」。有数据之后的失败留给页面提示（目录列表）或静默（运行列表） */
 function useRunList(query: RunListQuery): RunListState {
   const workspaces = useWorkspaceList();
   const workspaceId = workspaces.data?.[0]?.id;
   const enabled = workspaceId !== undefined;
   const runs = useRunListQuery(query, workspaceId);
-  const failed = workspaces.isError ? workspaces : runs;
+  const folders = useFolderList(workspaceId, { enabled });
+  const failed = [workspaces, runs, folders].find(
+    (item) => item.error !== null && item.data === undefined,
+  );
   // 没启用的查询不参与重拉：refetch 对禁用的查询照样发请求（use-case-table 同理）
-  const refetchable = enabled ? [workspaces, runs] : [workspaces];
+  const refetchable = enabled ? [workspaces, runs, folders] : [workspaces];
   return {
     workspaceId,
     data: runs.data,
     loading: workspaces.isPending || (enabled && runs.isPending),
-    pagePending: isEmptyPending(query, runs),
-    error: failed.error,
+    // 一个工作空间都没有时列表查询永远不落定：按空页显示，不是读取态
+    pagePending: enabled && isEmptyPending(query, runs),
+    error: failed === undefined ? null : failed.error,
+    folders,
     refetch: async () => {
       await Promise.all(refetchable.map((item) => item.refetch()));
     },
   };
+}
+
+/** 目录列表有数据之后的重取失败：toast 一次原因，页面照旧——批 1 用例页对同一件事
+ *  的口径（use-case-table 的 backgroundError + CaseListView 的
+ *  useBackgroundFailureNotice；两页统一时收成一份，台账 P3-92）。依赖取「原因 +
+ *  该查询第几次失败」——同一原因连着失败两次也各提示一次 */
+function useFolderFailureNotice(
+  folders: UseQueryResult<UitestFolderRow[]>,
+): void {
+  const { t } = useTranslation(["uitest"]);
+  const message =
+    folders.error !== null && folders.data !== undefined
+      ? mapIpcError(folders.error)
+      : null;
+  useEffect(() => {
+    if (message !== null) {
+      toast.error(t("uitest:runs.folderLoadFailed", { message }));
+    }
+  }, [message, folders.errorUpdateCount, t]);
 }
 
 // —— 筛选写回 URL ——
@@ -333,16 +373,18 @@ function useLastPageFallback(
   }, [overshoot, last, write]);
 }
 
-/** 清理成功后的收尾（真删之后页面据此失效）：运行列表与预览（["uitest","runs"]），
- *  主进程重算了最近结果的用例列表与运行统计（R-8），以及被清掉的运行在缓存里的
- *  详情 / trace / 截图（["uitest","run"] / ["uitest","trace"] / ["uitest","screenshot"]
- *  三个前缀——不失效的话 staleTime 内经历史回到那一页会是整页幽灵页，而不是
- *  「这次运行不存在或已被清理」） */
+/** 清理成功后的收尾（真删之后页面据此失效）：运行列表（["uitest","runs"]）、对话框
+ *  的预览（["uitest","prunePreview"]——预览键不在 ["uitest","runs"] 下，不单列的话
+ *  staleTime 内重开对话框还是删前那份预览）、主进程重算了最近结果的用例列表与运行
+ *  统计（R-8），以及被清掉的运行在缓存里的详情 / trace / 截图（["uitest","run"] /
+ *  ["uitest","trace"] / ["uitest","screenshot"] 三个前缀——不失效的话 staleTime 内经
+ *  历史回到那一页会是整页幽灵页，而不是「这次运行不存在或已被清理」） */
 function usePruneSettled(): () => void {
   const queryClient = useQueryClient();
   return () => {
     for (const queryKey of [
       ["uitest", "runs"],
+      ["uitest", "prunePreview"],
       ["uitest", "cases"],
       ["uitest", "runStats"],
       ["uitest", "run"],
@@ -368,19 +410,19 @@ interface RunsPageState extends RunListState {
 function useRunsPage(): RunsPageState {
   const { query, update } = useRunsQuery();
   const list = useRunList(query);
-  const folders = useFolderList(list.workspaceId, {
-    enabled: list.workspaceId !== undefined,
-  });
+  useFolderFailureNotice(list.folders);
   const search = useRunSearch(query, update);
   useLastPageFallback(query.page, list.data, update);
   const [pruneOpen, setPruneOpen] = useState(false);
   const folderNames = useMemo(
     () =>
-      new Map((folders.data ?? []).map((folder) => [folder.id, folder.name])),
-    [folders.data],
+      new Map(
+        (list.folders.data ?? []).map((folder) => [folder.id, folder.name]),
+      ),
+    [list.folders.data],
   );
   const onPruned = usePruneSettled();
-  // 取数的六个字段原样带上
+  // 取数的字段原样带上
   return {
     ...list,
     query,
@@ -398,7 +440,9 @@ function useRunsPage(): RunsPageState {
 export default function RunsView(): JSX.Element {
   const state = useRunsPage();
   if (state.loading) return <RunsLoading />;
-  if (state.error !== null && state.data === undefined) {
+  // 首次读取就失败的查询（工作空间 / 运行列表 / 目录列表之一）→ 出错态带重试。
+  // 目录列表失败时运行列表可能已有数据，也进这里：表格的第二行会全是「未分组」
+  if (state.error !== null) {
     return (
       <RunsLoadError error={state.error} onRetry={() => void state.refetch()} />
     );
@@ -409,13 +453,18 @@ export default function RunsView(): JSX.Element {
 /** 数据到手后的页面：统计条、工具条、表格（或读取态 / 空态）、分页、清理对话框 */
 function RunsPane({ state }: { state: RunsPageState }): JSX.Element {
   const navigate = useNavigate();
-  const page = state.data ?? EMPTY_PAGE;
+  // 一个工作空间都没有时按空页显示：workspaceId 从有到无（别处删光了唯一的工作
+  // 空间）后列表查询换了键、不再启用，placeholderData 还让上一份（旧工作空间的）
+  // 列表留在页面上
+  const page =
+    state.workspaceId === undefined ? EMPTY_PAGE : (state.data ?? EMPTY_PAGE);
   // 行点击：进这次运行的结果页，来路带上用例 id（运行被清理时结果页据此给「打开用例」）
   const openRun = (row: UitestRunListRow) =>
     navigate(`${RUNS_PATH}/${row.id}`, { state: { caseId: row.caseId } });
+  const noWorkspace = state.workspaceId === undefined;
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-3">
-      <RunsControls state={state} page={page} />
+      <RunsControls state={state} page={page} pruneDisabled={noWorkspace} />
       <RunsBody state={state} page={page} onOpen={openRun} />
       <PruneRunsDialog
         open={state.pruneOpen}
@@ -430,9 +479,12 @@ function RunsPane({ state }: { state: RunsPageState }): JSX.Element {
 function RunsControls({
   state,
   page,
+  pruneDisabled,
 }: {
   state: RunsPageState;
   page: UitestRunListPage;
+  /** 没有工作空间：「清理旧记录…」禁用（对话框拿不到工作空间） */
+  pruneDisabled: boolean;
 }): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   const { query, update, search } = state;
@@ -452,6 +504,7 @@ function RunsControls({
         onTriggerTypeChange={(triggerType) => update({ triggerType, page: 1 })}
         range={query.range}
         onRangeChange={(range) => update({ range, page: 1 })}
+        pruneDisabled={pruneDisabled}
         onPruneClick={() => state.setPruneOpen(true)}
       />
     </>

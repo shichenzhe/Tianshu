@@ -1,8 +1,8 @@
 // src-react/domains/ai/uitest/components/runs-toolbar.tsx
 /**
  * 运行记录页工具条（DR 批2 Task 8，规格 DR35）：搜索框、触发方式下拉、时间范围
- * 下拉、右侧「清理旧记录…」。这里不持状态——筛选在 URL 上（裁定 R-22），每次变化
- * 原样回传给页面。
+ * 下拉、右侧「清理旧记录…」（没有工作空间时禁用）。这里不持状态——筛选在 URL 上
+ * （裁定 R-22），每次变化原样回传给页面。
  * - 搜索框是受控输入：文字与 onChange 都由页面给（输入即时上屏，写回 URL 由页面
  *   防抖）。输入法的 compositionstart / compositionend 也原样转给页面（compositionend
  *   带上元素此刻的值）——合成期间页面不排防抖计时器（拼音中间态不进 URL），上屏的
@@ -47,6 +47,8 @@ export interface RunsToolbarProps {
   onRangeChange: (value: RunRange) => void;
   /** 「清理旧记录…」：对话框由页面打开 */
   onPruneClick: () => void;
+  /** 「清理旧记录…」禁用（没有工作空间——对话框拿不到 workspaceId，预览必败） */
+  pruneDisabled: boolean;
 }
 
 /** 「全部触发方式」在 Radix Select 里的哨兵值（value 不许是空串项） */
@@ -77,6 +79,7 @@ export function RunsToolbar({
   onTriggerTypeChange,
   range,
   onRangeChange,
+  pruneDisabled,
   onPruneClick,
 }: RunsToolbarProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
@@ -148,6 +151,7 @@ export function RunsToolbar({
         size="sm"
         data-testid="runs-prune"
         className={cn("ml-auto h-7", HOVER_CLASS)}
+        disabled={pruneDisabled}
         onClick={onPruneClick}
       >
         <Trash2 aria-hidden="true" />

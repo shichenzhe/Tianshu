@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 /**
  * 运行记录页 RunsView（DR 批2 Task 8；路由 /module/ai/uitest/runs；规格 DR2、DR35、
- * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半）：
+ * DR36、DR68、DR78，裁定 R-22 至 R-24；Review Focus 5 的后一半；终审修复 R-b1 /
+ * R-b2 / R-b4 / R-b6）：
  * - 四态：读取中 / 出错且没有数据（重试重新取数；有数据时后台重取失败不惊动用户）/
  *   空两种（没有筛选、有筛选 + 清除筛选）/ 就绪；一个工作空间都没有时不算加载中
- * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 是「未分组」）、
- *   触发、失败原因（类别文案；error 作 title；没有显示 —）、通过 / 失败步数、耗时、
- *   开始时间
+ * - 出错判定含目录列表的首次读取失败（否则所有行的第二行都静默显示「未分组」）；
+ *   目录列表有数据之后的重取失败 toast 一次原因（批 1 用例页的口径）
+ * - 表格八列（DR36）：状态、用例（第二行目录名，folderId 为 null 或目录已不在列表里
+ *   是「未分组」）、触发、失败原因（类别文案；error 作 title；没有显示 —）、通过 /
+ *   失败步数、耗时、开始时间
  * - 行点击进运行结果页（navigate 带 state.caseId）；行内用例名链接自己导航、只导
  *   航一次
  * - 统计条五格取 counts；点「失败」→ status=failed 且页码回 1；点亮的格再点一次回
@@ -19,8 +22,10 @@
  * - 回到最后一页（R-23）：清理之后当前页空了自动回到最后一页，回退期间不闪空态；全删
  *   光回第 1 页；有行的页与范围内的空页都不回退
  * - 工作空间读取失败进出错态，此时「重试」只重拉工作空间
+ * - 工作空间从有到无：占位的旧列表不留在页面上（落空态），「清理旧记录…」禁用
  * - 查询键里放语义筛选、不放算出来的时间下界（R-24）：停在「今天」上连续渲染不重取
- * - 清理对话框由工具条打开，真删成功后页面失效 ["uitest","runs"]
+ * - 清理对话框由工具条打开，真删成功后页面失效 ["uitest","runs"] 与预览
+ *   ["uitest","prunePreview"]
  * 路由壳照 run-view.test：createMemoryRouter + RouterProvider，运行结果页的落点是
  * 显示 pathname + search 的探针；useNavigate 部分替身（行点击断言调用参数，Link
  * 走真路由）；UitestApi / WorkspaceApi / sonner 替身；真实 i18n（zh-CN）据成品文案
@@ -128,8 +133,9 @@ function runRow(
   };
 }
 
-/** 缺省四行：1 通过（目录「登录流程」）、2 失败（未分组、AI 触发、带 error）、
- *  3 异常（调度触发、没有耗时）、4 运行中（自愈触发） */
+/** 缺省五行：1 通过（目录「登录流程」）、2 失败（未分组、AI 触发、带 error）、
+ *  3 异常（调度触发、没有耗时）、4 运行中（自愈触发）、5 目录已不在列表里（也显示
+ *  「未分组」） */
 const ROWS: UitestRunListRow[] = [
   runRow({ id: 1 }),
   runRow({
@@ -168,6 +174,7 @@ const ROWS: UitestRunListRow[] = [
     durationMs: null,
     finishedAt: null,
   }),
+  runRow({ id: 5, caseId: 15, caseName: "目录已删的用例", folderId: 999 }),
 ];
 
 const COUNTS = { passed: 10, failed: 3, error: 1, running: 2 };
@@ -249,6 +256,11 @@ function cellTexts(rowId: number): Array<string | null> {
 /** 工具条的搜索框 */
 function searchInput(): HTMLInputElement {
   return screen.getByTestId("runs-search") as HTMLInputElement;
+}
+
+/** 工具条的「清理旧记录…」 */
+function pruneButton(): HTMLButtonElement {
+  return screen.getByTestId("runs-prune") as HTMLButtonElement;
 }
 
 /** URL 里此刻的查询串（空串 = 没有筛选） */
@@ -362,12 +374,89 @@ describe("RunsView 四态（DR35；Review Focus 5）", () => {
     expect(screen.queryByTestId("runs-page-info")).toBeNull();
   });
 
-  it("一个工作空间都没有：查询不启用、不算加载中，落空态", async () => {
+  it("一个工作空间都没有：查询不启用、不算加载中，落空态，「清理旧记录…」禁用", async () => {
     vi.mocked(WorkspaceApi.list).mockResolvedValue([]);
     renderRuns();
     expect(await screen.findByTestId("runs-empty")).toBeTruthy();
     expect(screen.queryByTestId("runs-loading")).toBeNull();
     expect(UitestApi.runListAll).not.toHaveBeenCalled();
+    expect(pruneButton().disabled).toBe(true);
+  });
+
+  it("工作空间从有到无（别处删光了唯一的工作空间）：占位的旧列表不留在页面上，落空态，「清理旧记录…」禁用（C-M4）", async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    expect(pruneButton().disabled).toBe(false);
+    vi.mocked(WorkspaceApi.list).mockResolvedValue([]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    });
+    expect(await screen.findByTestId("runs-empty")).toBeTruthy();
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+    expect(screen.getByTestId("chip-all").textContent).toBe("全部 0");
+    expect(pruneButton().disabled).toBe(true);
+    // 旧工作空间的列表查询不再启用，也不再有新的取数
+    expect(UitestApi.runListAll).toHaveBeenCalledTimes(1);
+  });
+
+  it("工作空间从有到无、占位的那一页本身是空的：不卡在读取态（列表查询已不启用，永远不会落定），照旧是空态", async () => {
+    vi.mocked(UitestApi.runListAll).mockResolvedValue(pageOf(0, []));
+    renderRuns();
+    expect(await screen.findByTestId("runs-empty")).toBeTruthy();
+    vi.mocked(WorkspaceApi.list).mockResolvedValue([]);
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+    });
+    // 等到工作空间为无的渲染落地（按钮禁用）再看表格区
+    await waitFor(() => expect(pruneButton().disabled).toBe(true));
+    expect(screen.getByTestId("runs-empty")).toBeTruthy();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+  });
+
+  it("目录列表首次读取失败也进出错态（原因写明）——否则所有行的第二行都静默显示「未分组」；「重试」重拉后恢复（C-M2）", async () => {
+    vi.mocked(UitestApi.folderList).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    renderRuns();
+    const error = await screen.findByTestId("runs-error");
+    expect(error.textContent).toContain("运行记录读取失败");
+    expect(error.textContent).toContain("数据库已关闭");
+    expect(screen.queryByTestId("run-row-1")).toBeNull();
+    expect(screen.queryByTestId("runs-loading")).toBeNull();
+    vi.mocked(UitestApi.folderList).mockResolvedValue(FOLDERS);
+    fireEvent.click(screen.getByTestId("runs-retry"));
+    expect(await screen.findByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(
+      within(screen.getByTestId("run-row-1")).getByText("登录流程"),
+    ).toBeTruthy();
+    expect(UitestApi.folderList).toHaveBeenCalledTimes(2);
+  });
+
+  it("目录列表有数据之后的重取失败：toast 一次原因，表格留在原处（目录名还是上次取到的）；同一原因再失败一次再提示一次（C-M2）", async () => {
+    renderRuns();
+    await screen.findByTestId("run-row-1");
+    expect(toast.error).not.toHaveBeenCalled();
+    vi.mocked(UitestApi.folderList).mockRejectedValue(
+      new Error("数据库已关闭"),
+    );
+    const refail = () =>
+      act(async () => {
+        await queryClient.invalidateQueries({
+          queryKey: ["uitest", "folders"],
+        });
+      });
+    await refail();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1));
+    expect(toast.error).toHaveBeenCalledWith("目录列表读取失败：数据库已关闭");
+    expect(screen.getByTestId("run-row-1")).toBeTruthy();
+    expect(screen.queryByTestId("runs-error")).toBeNull();
+    expect(
+      within(screen.getByTestId("run-row-1")).getByText("登录流程"),
+    ).toBeTruthy();
+    await refail();
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(2));
   });
 
   it("空（有筛选）：runs-empty-filtered「没有符合筛选条件的运行记录」+「清除筛选」清掉 URL 筛选、输入框跟着清、还没到点的搜索作废", async () => {
@@ -470,6 +559,10 @@ describe("RunsView 表格（DR36）", () => {
     const error = cellTexts(3);
     expect(error.slice(2, 7)).toEqual(["调度", "超时", "0", "0", "-"]);
     expect(cellTexts(4)[6]).toBe("-");
+    // 目录已不在列表里（别处删了）：第二行也是「未分组」，不是空白（C-M7）
+    const gone = within(screen.getByTestId("run-row-5")).getAllByRole("cell");
+    expect(within(gone[1]!).getByText("目录已删的用例")).toBeTruthy();
+    expect(within(gone[1]!).getByText("未分组")).toBeTruthy();
   });
 });
 
@@ -1008,7 +1101,7 @@ describe("RunsView 查询键（R-24、DR78）", () => {
 });
 
 describe("RunsView 清理旧记录入口（DR37）", () => {
-  it('「清理旧记录…」打开对话框；真删成功后页面失效 ["uitest","runs"]（列表重取）与被清掉的运行在缓存里的详情 / 诊断 / 截图（B2-M4）', async () => {
+  it('「清理旧记录…」打开对话框；真删成功后页面失效 ["uitest","runs"]（列表重取）、预览 ["uitest","prunePreview"]（键不在 runs 下，不单列的话 staleTime 内重开对话框还是删前那份预览）与被清掉的运行在缓存里的详情 / 诊断 / 截图（B2-M4 / R-b1）', async () => {
     renderRuns();
     await screen.findByTestId("run-row-1");
     expect(screen.getByTestId("runs-prune").textContent).toContain(
@@ -1029,7 +1122,7 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
     const before = vi.mocked(UitestApi.runListAll).mock.calls.length;
     fireEvent.click(screen.getByTestId("prune-confirm"));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    // 真删恰一次（失效 ["uitest","runs"] 前缀会顺带刷新还挂着的预览查询——那之后
+    // 真删恰一次（失效 ["uitest","prunePreview"] 会顺带刷新还挂着的预览查询——那之后
     // 还会有 dryRun: true 的调用，所以不按「最后一次调用」断言）
     const realDeletes = vi
       .mocked(UitestApi.runPrune)
@@ -1040,8 +1133,8 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
     expect(toast.success).toHaveBeenCalledWith(
       "已删除 3 条运行记录，释放约 4.0 KB",
     );
-    // 真删之后失效：运行列表与预览、用例列表与运行统计（主进程重算了最近结果，
-    // R-8），以及被清掉的运行在缓存里的详情 / trace / 截图——不失效的话 30 秒
+    // 真删之后失效：运行列表、对话框的预览、用例列表与运行统计（主进程重算了最近
+    // 结果，R-8），以及被清掉的运行在缓存里的详情 / trace / 截图——不失效的话 30 秒
     // 内经历史回到那一页会看到整页幽灵页，而不是「这次运行不存在或已被清理」
     // （DR 批2 终审修复 B2-M4）
     const invalidated = invalidateSpy.mock.calls.map(
@@ -1050,6 +1143,7 @@ describe("RunsView 清理旧记录入口（DR37）", () => {
     expect(invalidated).toEqual(
       expect.arrayContaining([
         ["uitest", "runs"],
+        ["uitest", "prunePreview"],
         ["uitest", "cases"],
         ["uitest", "runStats"],
         ["uitest", "run"],

@@ -25,6 +25,15 @@ import { normalizeWorkspacePath } from '../tools/workspace-path';
 import { loadPersonalization } from '../personalization';
 import type { PermissionStore } from '../tools/permission-mode';
 import type { ApprovalCoordinator } from '../tools/approval';
+import type { HookPermissionMode } from '@tianshu/core/dist/hooks';
+
+/** hook 载荷的权限档位：会话 full 授权为 full，其余 default（门面各触发点同款） */
+export function hookPermissionModeOf(
+  permissions: Pick<PermissionStore, 'get'>,
+  sessionId: number,
+): HookPermissionMode {
+  return permissions.get(sessionId) === 'full' ? 'full' : 'default';
+}
 
 /** 组装面所需的运行配置窄面（服务 ChatRunnerConfig 结构兼容直传） */
 export interface ChatAssemblyConfig {
@@ -376,11 +385,8 @@ export async function assembleChatContext(
         ? {
             hooks: deps.toolHooksFor({
               sessionId,
-              cwd: workspaceDir ?? null,
-              permissionMode:
-                deps.permissions.get(sessionId) === 'full'
-                  ? ('full' as const)
-                  : ('default' as const),
+              cwd: workspaceDir,
+              permissionMode: hookPermissionModeOf(deps.permissions, sessionId),
             }),
           }
         : {}),

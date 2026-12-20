@@ -33,7 +33,6 @@ import {
 } from '@nestjs/common';
 import path from 'node:path';
 import fs from 'node:fs';
-import os from 'node:os';
 import type { BaseChatModel } from '@langchain/core/language_models/chat_models';
 // 值导入（非 import type）：Nest DI 按 emitDecoratorMetadata 解析构造参数，
 // type-only 导入会退化为 Function 导致 ChatCoreModule 装配失败
@@ -79,6 +78,7 @@ import { createPrismaApprovalStore } from './tools/approval-store';
 import { PermissionStore, type AccessMode } from './tools/permission-mode';
 import {
   assembleChatContext,
+  hookPermissionModeOf,
   type AssembledContext,
   type ChatContextAssemblyDeps,
   type ToolHooksInput,
@@ -116,8 +116,13 @@ import {
   type ChatStreamDeps,
 } from './chat/chat-stream-orchestrator';
 import type { ChatAccessMode } from '../commons/config/tianshu-config.entity';
+import { resolveDataRoot } from '../commons/util/path.util';
 import { SessionTranscriptService } from './session-transcript.service';
 import type { TurnKind } from '@tianshu/core/dist/session-transcript';
+// 终审修复波（A3）：数据根解析的单源在 commons/util/path.util（files / backup /
+// transcript / team 等面同款）；既有导入方（chat-core.module / automation 面 /
+// graph executor-runtime / session.service）沿用本出口
+export { resolveDataRoot };
 
 /** run 入参（T7 send 端点调用面） */
 export interface ChatRunnerRunOptions {
@@ -226,22 +231,6 @@ export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
  */
 const COMPACT_DIRECTIVE =
   '请把以上对话压缩为一份简洁的上下文摘要,供后续对话直接引用:保留关键事实、已做的决定、未决事项、重要的文件路径/引用与代码要点,关键事项的发生日期与路径保留原样(供 search_history 检索回捞),舍弃寒暄与过程细节。直接输出摘要正文,不要任何前言。';
-
-/** ~ 展开（config.yml dataRoot 支持 ~ 前缀） */
-function expandHome(p: string): string {
-  if (p === '~') return os.homedir();
-  if (p.startsWith('~/') || p.startsWith('~\\')) {
-    return path.join(os.homedir(), p.slice(2));
-  }
-  return p;
-}
-
-/** 数据根解析：TIANSHU_DATA_ROOT 环境变量 > 配置值（缺省 ~/.tianshu-server） */
-export function resolveDataRoot(configured: string): string {
-  return process.env.TIANSHU_DATA_ROOT
-    ? process.env.TIANSHU_DATA_ROOT
-    : expandHome(configured);
-}
 
 @Injectable()
 export class ChatRunnerService implements OnModuleInit {
@@ -1071,9 +1060,9 @@ export class ChatRunnerService implements OnModuleInit {
     }
   }
 
-  /** hook 载荷的权限档位：会话 full 授权为 full，其余 default */
+  /** hook 载荷的权限档位（单源 hookPermissionModeOf——组装面同款） */
   private hookPermissionMode(sessionId: number): HookPermissionMode {
-    return this.permissions.get(sessionId) === 'full' ? 'full' : 'default';
+    return hookPermissionModeOf(this.permissions, sessionId);
   }
 
   /** hook 要求终止回合（continue:false）：中止本流并提示用户（桌面 abortTurnByHook

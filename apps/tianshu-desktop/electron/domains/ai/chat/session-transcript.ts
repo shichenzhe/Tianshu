@@ -14,17 +14,16 @@
 import { app, shell } from "electron";
 import fs from "node:fs/promises";
 import { existsSync } from "node:fs";
+import type { HookTranscriptInput } from "@tianshu/core/hooks";
 import {
   parseTranscriptImport,
   SessionTranscriptProjector,
   TRANSCRIPT_MESSAGE_SELECT,
   type CompactRecordTrigger,
-  type HookRecord,
   type ImportedMessage,
   type SubagentStatus,
   type SyncOptions,
   type TranscriptDb,
-  type TranscriptEnvelope,
   type TranscriptImport,
   type TranscriptImportError,
   type TranscriptImportResult,
@@ -80,11 +79,9 @@ export interface SubagentEventInput {
   durationMs: number;
 }
 
-/** hook 运行行的门面入参（信封由投影器补） */
-export type HookTranscriptInput = Omit<
-  HookRecord,
-  keyof TranscriptEnvelope | "type"
->;
+/** hook 运行行的门面入参（信封由投影器补）——单源在 @tianshu/core/hooks（纯
+ *  类型导入，运行时零依赖边）；此处 re-export 保既有导入方 */
+export type { HookTranscriptInput };
 
 export interface SessionTranscriptDeps {
   /** 记录目录（惰性——首次真正要写才解析；生产 = transcriptsDir()） */

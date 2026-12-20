@@ -6,6 +6,7 @@
 import {
   createHookConfigLoader as createCoreHookConfigLoader,
   hookConfigPath as coreHookConfigPath,
+  type HookConfigLoaderDeps as CoreHookConfigLoaderDeps,
   type HookConfigLoadFn,
   type HookScope,
 } from "@tianshu/core/hooks";
@@ -13,10 +14,11 @@ import { userSettingsPath } from "../../../commons/paths";
 
 export type { HookConfigLoadFn };
 
-export interface HookConfigLoaderDeps {
-  readFile?: (filePath: string) => Promise<string>;
-  stat?: (filePath: string) => Promise<{ mtimeMs: number; size: number }>;
-}
+/** 桌面适配层的加载器依赖 = core 的依赖去掉用户级配置路径（本层绑定数据根分组目录） */
+export type HookConfigLoaderDeps = Omit<
+  CoreHookConfigLoaderDeps,
+  "userConfigPath"
+>;
 
 /** 作用域 → 配置文件路径（用户级 = 数据根分组目录下 settings.json） */
 export function hookConfigPath(scope: HookScope, cwd: string): string {

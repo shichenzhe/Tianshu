@@ -4602,6 +4602,8 @@ cd "$W" && /usr/bin/git add packages/tianshu-core/src/request-context.ts apps/ti
 - Modify: `apps/tianshu-server/test/sdk-contract.spec.ts:231-309`（`headlessEndpointExpectations` 增四条）
 - Modify: `apps/tianshu-desktop/tests/ai/console/protocol-package.test.ts:52-70`（`CAPABILITIES` 字面表）、`:378-393`（`ENDPOINTS.uitestRun` 段之后增 `hooks` 段）
 - Modify: `apps/tianshu-server/sdk/api-types.d.ts`（再生，tracked）
+- Modify: `apps/tianshu-server/openapi.json`（再生，tracked——随端点变更同批入库，裁定 R109）
+- Modify: `apps/tianshu-server/test/team/vault.controller.spec.ts`（末尾小节「TeamModule OnModuleInit 预热」的裸图补 `ConfigModule`——裁定 R108）
 - Test: `apps/tianshu-server/test/team/hooks.controller.spec.ts`（新建）
 
 **Interfaces:**
@@ -4926,6 +4928,51 @@ describe('HooksController（HK 批 3 Task 6——owner 审阅端点）', () => {
 });
 ```
 
+- [ ] **Step 1a: 追加「同实例」用例（Task 3 审阅 ⚠️ 的点名项——执行期补入）**
+
+生产图里 `TeamModule` 与 `ChatCoreModule` 各导入一次 `HooksModule`，Nest 按模块类缓存实例——审阅端点读写的门面必须就是聊天链路评估时用的那个（近期运行缓冲 / 会话常驻上下文 / 待审阅计数都是进程内状态）。在上面的 spec 的 import 段补四行（`HooksController` 紧跟 `TeamMemberService` 那行，其余三行按该文件既有 import 顺序落位）：
+
+```ts
+import { ChatCoreModule } from 'src/core/chat-core.module';
+import { ChatRunnerService } from 'src/core/chat-runner.service';
+import { HookService } from 'src/core/hooks/hook.service';
+import { HooksController } from 'src/modules/team/hooks.controller';
+```
+
+外层 describe 的最后一个 `describe(...)`（`ENDPOINTS.hooks` 四键与 `CAPABILITIES` 那一节）收尾的 `});` 之后、文件末尾的 `});` 之前追加：
+
+```ts
+  describe('Nest 装配图（裁定 R74：HooksModule 单例）', () => {
+    it('HooksController 与 ChatRunnerService 持有同一个 HookService——审阅面与评估面是同一实例', async () => {
+      // 生产图里 TeamModule 与 ChatCoreModule 各导入一次 HooksModule：Nest 模块单例
+      // ——审阅端点经门面读写的进程内状态（近期运行缓冲 / 会话常驻上下文 / 待审阅
+      // 计数）必须就是聊天链路评估时用的那个门面。另起一个图核对（团队模块 +
+      // 聊天核心模块）；生产执行器在图内但本用例不评估任何 hook
+      const second = await createTeamTestApp(db, [ChatCoreModule]);
+      try {
+        // 断言拆离泛型调用（no-unnecessary-type-assertion）——hooks 为私有
+        // 字段，须经 unknown 桥接读取
+        const controllerInstance = second.app.get(HooksController);
+        const viaController: HookService = (
+          controllerInstance as unknown as { hooks: HookService }
+        ).hooks;
+        const runnerInstance = second.app.get(ChatRunnerService);
+        const viaRunner: HookService | undefined = (
+          runnerInstance as unknown as {
+            hooks?: HookService;
+          }
+        ).hooks;
+        expect(viaRunner).toBeDefined();
+        expect(viaRunner).toBe(viaController);
+        expect(second.app.get(HookService)).toBe(viaController);
+      } finally {
+        await second.app.close();
+      }
+    });
+  });
+```
+
+本条另起一个图（`createTeamTestApp(db, [ChatCoreModule])`——团队模块 + 聊天核心模块），不替换任何 provider；生产执行器在图内但本用例不评估任何 hook。Step 9 的用例数因此为 15（Step 1 的四个 describe 14 条 + 本条 1 条）。
 - [ ] **Step 2: 跑测试确认失败**
 
 Run: `cd "$W/apps/tianshu-server" && rtk proxy npm test -- test/team/hooks.controller.spec.ts > /tmp/tr-batch3/logs/t6-red.log 2>&1; echo "exit=$?"`
@@ -5313,7 +5360,7 @@ Expected: `exit=0`；`/usr/bin/grep -c '"/hooks/list"\|"/hooks/approve"\|"/hooks
 - [ ] **Step 9: 跑测试确认通过**
 
 Run: `cd "$W/apps/tianshu-server" && rtk proxy npm test -- test/team/hooks.controller.spec.ts test/sdk-contract.spec.ts test/sdk-export.spec.ts test/team > /tmp/tr-batch3/logs/t6-green.log 2>&1; echo "exit=$?"`
-Expected: `exit=0`——新 spec 13 条全过；`sdk-contract` 正向四条 + 反向对照（`/hooks/*` 已在 `ENDPOINTS`）+ 请求面一条全绿；既有团队面 spec（随 `TeamModule` 多进一个 `HooksModule`）零回归。
+Expected: `exit=0`——新 spec 15 条全过（Step 1 的四个 describe 14 条 + Step 1a 的同实例用例 1 条）；`sdk-contract` 正向四条 + 反向对照（`/hooks/*` 已在 `ENDPOINTS`）+ 请求面一条全绿；既有团队面 spec（随 `TeamModule` 多进一个 `HooksModule`）零回归——但有一处必现回归要先处置（裁定 R108）：`test/team/vault.controller.spec.ts` 末尾小节「TeamModule OnModuleInit 预热」用不带 `ConfigModule` 的裸图装配 `TeamModule`，`HooksModule → TranscriptModule` 的数据根工厂注入 `ConfigService` 后 compile 期即抛「can't resolve dependencies of SESSION_TRANSCRIPT_OPTIONS」。处置（Step 5 改完 `team.module.ts` 之后、跑本步之前）：① 该 spec 的 import 段加 `import { ConfigModule } from '@nestjs/config';`（放在 `@nestjs/platform-fastify` 那行之后），裸图改为 `imports: [ConfigModule.forRoot({ isGlobal: true, load: [() => ({})] }), TeamModule]`（与 Task 3 / Task 5 的「Nest 装配图」用例同款；断言面是 OnModuleInit 主密钥预热，不变）；② `team.module.ts` 里 `UitestExecutorService` 工厂头注释的括注「（四线 vault OnModuleInit 预热 spec 以裸 TeamModule 装配——缺席时 dataRoot 走 env > ~/.tianshu-server 缺省链，chat-runner 同源）」订正为「（原为四线 vault OnModuleInit 预热 spec 的裸 TeamModule 装配而设——缺席时 dataRoot 走 env > ~/.tianshu-server 缺省链，chat-runner 同源；HK 批 3 起 TeamModule 导入 HooksModule，该 spec 改带 ConfigModule，本处回落保留不扩散，裁定 R108）」；③ **不要**把 `TranscriptModule` / `HooksModule` 两工厂的 `ConfigService` 改成可选注入 + 缺省回落——生产口径保持缺配置即编译期失败。
 
 Run（桌面侧两张字面表）: `cd "$W/apps/tianshu-desktop" && rtk proxy node ../../node_modules/.bin/vitest run tests/ai/console/protocol-package.test.ts > /tmp/tr-batch3/logs/t6-desktop.log 2>&1; echo "exit=$?"`
 Expected: `exit=0`
@@ -5327,7 +5374,7 @@ Expected: `exit=0`。Task 8 过账前的中间态——只有 `agent-tool-gate` 
 - [ ] **Step 10: 提交**
 
 ```bash
-cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/tianshu-server/src/modules/team/hooks.controller.ts apps/tianshu-server/src/modules/team/team.module.ts apps/tianshu-server/src/modules/team/team-member.service.ts apps/tianshu-server/test/sdk-contract.spec.ts apps/tianshu-server/test/team/hooks.controller.spec.ts apps/tianshu-server/sdk/api-types.d.ts apps/tianshu-desktop/tests/ai/console/protocol-package.test.ts && /usr/bin/git commit -m "feat(hooks): owner 审阅端点与协议入册——hooks/* 四端点、capability hooks、SDK 再生（HK 批 3 Task 6）" -m "团队面新增 HooksController：GET hooks/list（未选工作空间只看用户级配置）、POST hooks/approve / hooks/reject（审阅的唯一写入面——带操作者落 hookApprove / hookReject 审计并进团队活动流）、GET hooks/recent-runs；四端点全 owner 专属。门面错误码 HOOK_NOT_FOUND / HOOK_WORKSPACE_UNBOUND 翻译为 404 直出，信封 message 恰为错误码。协议包新增 ENDPOINTS.hooks 四键与 capability hooks，服务端 SDK 契约清单与桌面协议守护字面表同步，sdk/api-types.d.ts 再生。裁定 R76 / R77。"
+cd "$W" && /usr/bin/git add packages/tianshu-protocol/src/server-event.ts apps/tianshu-server/src/modules/team/hooks.controller.ts apps/tianshu-server/src/modules/team/team.module.ts apps/tianshu-server/src/modules/team/team-member.service.ts apps/tianshu-server/test/sdk-contract.spec.ts apps/tianshu-server/test/team/hooks.controller.spec.ts apps/tianshu-server/sdk/api-types.d.ts apps/tianshu-server/openapi.json apps/tianshu-desktop/tests/ai/console/protocol-package.test.ts apps/tianshu-server/test/team/vault.controller.spec.ts && /usr/bin/git commit -m "feat(hooks): owner 审阅端点与协议入册——hooks/* 四端点、capability hooks、SDK 再生（HK 批 3 Task 6）" -m "团队面新增 HooksController：GET hooks/list（未选工作空间只看用户级配置）、POST hooks/approve / hooks/reject（审阅的唯一写入面——带操作者落 hookApprove / hookReject 审计并进团队活动流）、GET hooks/recent-runs；四端点全 owner 专属。门面错误码 HOOK_NOT_FOUND / HOOK_WORKSPACE_UNBOUND 翻译为 404 直出，信封 message 恰为错误码。协议包新增 ENDPOINTS.hooks 四键与 capability hooks，服务端 SDK 契约清单与桌面协议守护字面表同步，sdk/api-types.d.ts 再生。裁定 R76 / R77。" -m "既有 vault 预热 spec 的裸装配图补 ConfigModule——TeamModule 自此经 HooksModule → TranscriptModule 依赖 ConfigService，生产注入口径不变（缺配置仍在编译期失败，裁定 R108）；openapi.json 随端点变更同批入库（裁定 R109）。"
 ```
 
 ---

@@ -7722,7 +7722,7 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "enabled": "启用 Hook",
     "enabledDesc": "在会话与工具调用的关键节点运行你批准过的命令或 HTTP 接口。任何 Hook 须在下方显式批准后才会执行；改动命令后需要重新批准",
     "configTitle": "配置文件",
-    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录",
+    "configHint": "三处作用域写法相同：{\"hooks\": {\"事件名\": [{\"matcher\": \"工具名（可选）\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}。命令与 URL 里的 ${TIANSHU_PROJECT_DIR} 会替换为工作空间目录；路径可能含空格时写成 \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
     "openUser": "打开用户级配置",
     "openWorkspace": "打开工作空间配置",
     "openWorkspaceLocal": "打开工作空间本地配置",
@@ -7802,7 +7802,7 @@ export function isStreamErrorToastSuppressed(errorCode: string | undefined): boo
     "enabled": "Enable hooks",
     "enabledDesc": "Run commands or HTTP endpoints you have approved at key points of a session and of tool calls. No hook runs until you approve it below; changing a command requires a new approval",
     "configTitle": "Config files",
-    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory",
+    "configHint": "All three scopes share one shape: {\"hooks\": {\"EventName\": [{\"matcher\": \"toolName (optional)\", \"hooks\": [{\"type\": \"command\", \"command\": \"...\"}]}]}}. ${TIANSHU_PROJECT_DIR} in commands and URLs expands to the workspace directory; if the path may contain spaces, write it as \"${TIANSHU_PROJECT_DIR}\"]/.tianshu/hooks/notify.sh",
     "openUser": "Open user-level config",
     "openWorkspace": "Open workspace config",
     "openWorkspaceLocal": "Open workspace-local config",
@@ -7983,7 +7983,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.2 `校验` 行（补二） | 追加「；http 的头名须为 HTTP token、头值不得含 CR / LF / NUL（批 2 裁定 R32）」 |
 | §5.2 `timeout` 行 | 「秒，1–600，缺省 60」→「秒，1–600；缺省取事件登记表（`SessionEnd` 5 秒、其余 60 秒——批 2 裁定 R26）」 |
 | §5.2 `hook 类型` 行之后 | 插入一行「`description` \| 可选；写在组级（该组全部 hook 的人读名）或条目级（优先）——审阅列表里显示，不进指纹（批 2 裁定 R24）」 |
-| §5.2 `变量展开` 行 | 句末追加「；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）」 |
+| §5.2 `变量展开` 行 | 句末追加「；http hook 的 header 值里其余 `${VAR}` 在**发送时**取自 hook 子进程环境（批准闸之后解析，不进指纹），任一变量未设置即以 error 结算、不发送（批 2 裁定 R29）。命令里的展开是文本替换、不替作者加引号——路径含空格时写成 `"${TIANSHU_PROJECT_DIR}"/x.sh`（设置页提示给出该写法）」 |
 | §5.2 `校验` 行（补） | 「有错的文件整体不生效」后追加「；组的 `hooks` 为空数组只是警告并跳过该组（批 2 裁定 R28）」 |
 | §5.1 `Notification` / `SubagentStart` / `SubagentStop` / `PreCompact` / `SessionEnd` 行 | 「仅记录」→「仅记录（`systemMessage` 仍生效——批 2 裁定 R30，对照 Claude Code：十二个事件的 System message output 均为 Yes）」 || §5.3 value 形状 | `…, target, scopes[], decidedAt }` → `…, target, scopes[], decidedAt, cwd, slot }`，句末追加「（`cwd` / `slot`——事件 + matcher + 组序 + 条目序——是批 2 追加的附加字段：前者配合指纹含目录的展示，后者是「内容变化后旧批准对照」的关联键，R19）」 |
 | §5.3「被拒的定义若再次出现且内容未变，保持静默。」之后 | 追加「「重新审阅」是展示态：内容变化 = 新指纹 = 自动回到待审阅，列表对照展示旧批准版本，不设撤销通道（批 2 裁定 R14）。」 |

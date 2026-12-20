@@ -502,9 +502,10 @@ function subagentEventRecord(event: SubagentEventInput) {
 }
 
 /** 导出缺省文件名：<安全化标题>-<sessionId>.jsonl（按码点截断防切断代理对）。
- *  安全化比 media-export 的 sanitizeSaveName（只清 NUL 且取 basename）更严：
- *  另清 Windows 非法字符（\ / : * ? " < > |）与 U+0000–U+001F 控制字符、
- *  折叠空白 */
+ *  与 media-export 的 sanitizeSaveName 同属文件名清洗但面向不同：那边防目录
+ *  注入（取 basename + 剔除跨平台非法字符 + 改写为 mime 扩展名），这边面向
+ *  人读的标题——把 Windows 非法字符（\ / : * ? " < > |）与 U+0000–U+001F
+ *  控制字符统一改写为 _（而非剔除，保留词界）并折叠空白 */
 export function safeExportName(title: string, sessionId: number): string {
   const safe = Array.from(
     title
@@ -576,21 +577,36 @@ export class SessionTranscriptService {
 
   /** 改写待办登记（无论开关状态）：重开后同步才能把这条消息以 rev+1 重录 */
   private noteRewritten(sessionId: number, messageId: number): void {
-    let pending = this.pendingRewritten.get(sessionId);
-    if (!pending) {
-      pending = new Set<number>();
-      this.pendingRewritten.set(sessionId, pending);
-    }
-    pending.add(messageId);
+    this.mergePendingRewritten(sessionId, new Set([messageId]));
   }
 
-  /** 待办冲刷进投影器（逐会话，登记成功才清；失败落入 guard 兜底、待办保留） */
+  /** 待办并入当前会话的集合（无则建） */
+  private mergePendingRewritten(sessionId: number, batch: Set<number>): void {
+    const pending = this.pendingRewritten.get(sessionId) ?? new Set<number>();
+    for (const messageId of batch) {
+      pending.add(messageId);
+    }
+    this.pendingRewritten.set(sessionId, pending);
+  }
+
+  /** 待办冲刷进投影器（逐会话）：先把集合从表里摘下再 await——冲刷在途的
+   *  新登记落进新集合，不被结算后的删除误清；登记失败把这批并回当前待办后
+   *  上抛（落 guard 兜底、待办保留） */
   private async flushPendingRewritten(
     projector: SessionTranscriptProjector,
   ): Promise<void> {
-    for (const [sessionId, pending] of [...this.pendingRewritten]) {
-      await projector.markDirty(sessionId, [...pending]);
+    for (const sessionId of [...this.pendingRewritten.keys()]) {
+      const batch = this.pendingRewritten.get(sessionId);
+      if (!batch) {
+        continue;
+      }
       this.pendingRewritten.delete(sessionId);
+      try {
+        await projector.markDirty(sessionId, [...batch]);
+      } catch (error) {
+        this.mergePendingRewritten(sessionId, batch);
+        throw error;
+      }
     }
   }
 

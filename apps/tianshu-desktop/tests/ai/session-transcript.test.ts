@@ -72,6 +72,7 @@ import {
   sessionTranscripts,
 } from "../../electron/domains/ai/chat/session-transcript";
 import { OPTION_NAMES } from "../../electron/domains/app-settings/option-store";
+import type { TruncateInput } from "@tianshu/core/session-transcript";
 
 const TS = "2026-12-01T00:00:00.000Z";
 
@@ -288,6 +289,15 @@ describe("SessionTranscriptService 门面", () => {
   // F2（终审修复波）：开关关闭期间的编辑重发——重开后被改写的消息仍须重录
   const REWRITTEN_BLOCKS = '[{"type":"text","text":"改过"}]';
 
+  /** 关态 recordTruncate 的入参字面量（editAndResend：改写消息 1、删尾消息 2）
+   *  ——「关态 recordTruncate」与「冲刷在途」两例共用 */
+  const offStateTruncateInput = (): TruncateInput => ({
+    reason: "editAndResend",
+    keepUpToMessageId: 1,
+    deletedMessageIds: [2],
+    rewrittenMessageId: 1,
+  });
+
   it("关态 recordTruncate：文件字节不变、不解析目录（惰性）；重开后下一次 sync 以 rev 2 重录改写行并补 reconcile 墓碑", async () => {
     const { state, db } = makeDb();
     state.messages.push(messageRow(2, "assistant"));
@@ -306,12 +316,7 @@ describe("SessionTranscriptService 门面", () => {
     state.messages[0] = { ...messageRow(1), blocks: REWRITTEN_BLOCKS };
     state.messages.pop();
     await expect(
-      service.recordTruncate(12, {
-        reason: "editAndResend",
-        keepUpToMessageId: 1,
-        deletedMessageIds: [2],
-        rewrittenMessageId: 1,
-      }),
+      service.recordTruncate(12, offStateTruncateInput()),
     ).resolves.toBeUndefined();
     expect(readFileSync(fileOf(12), "utf8")).toBe(before);
     expect(await service.sync(12)).toBeNull();
@@ -393,6 +398,45 @@ describe("SessionTranscriptService 门面", () => {
     } finally {
       markDirty.mockRestore();
     }
+  });
+
+  it("冲刷在途的新登记不丢：先摘下集合再 await，期间登记的改写落入新集合（批 1 残留 P3-38 (9)）", async () => {
+    const { state, db } = makeDb();
+    state.messages.push(messageRow(5));
+    let enabled = true;
+    const service = makeService({ db, isEnabled: async () => enabled });
+    // 关态登记一条待办（id 1），重开后发起 sync——冲刷卡在闸门上
+    enabled = false;
+    await service.recordTruncate(12, offStateTruncateInput());
+    enabled = true;
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      openGate = resolve;
+    });
+    const projector = (
+      service as unknown as { projectorOf: () => SessionTranscriptProjector }
+    ).projectorOf();
+    const markDirty = vi
+      .spyOn(projector, "markDirty")
+      .mockImplementationOnce(async () => {
+        await gate;
+      });
+    const inFlight = service.sync(12);
+    await Promise.resolve();
+    // 冲刷在途 + 开关被关：新的改写待办（id 5）必须活过这次冲刷
+    enabled = false;
+    await service.recordTruncate(12, {
+      ...offStateTruncateInput(),
+      rewrittenMessageId: 5,
+    });
+    enabled = true;
+    openGate();
+    await inFlight;
+    // 不在此 mockRestore：一次性实现耗尽后 spy 自动透传原实现并继续记录——
+    // 第二次 sync 的真实 markDirty 调用须被断言捕获（mockRestore 会清记录）
+    await service.sync(12);
+    expect(markDirty).toHaveBeenLastCalledWith(12, [5]);
+    markDirty.mockRestore();
   });
 
   it("显式动作不经 guard：关态期间的改写待办在导出前同样补登记（导出文件与库一致）", async () => {

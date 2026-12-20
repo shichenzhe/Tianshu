@@ -4,14 +4,10 @@
 // Stop 续跑（R2 / R59）与上限（R4）、PreCompact 与压缩后补发
 // SessionStart(compact)、工具 hook（PreToolUse deny）与留痕、Stop 评估窗口的
 // 中止注册（R69 / R85）、Nest 装配图（ChatCoreModule → HookService）、发送面
-// 错误码映射。
-// eslint 并检适配（tool-gate-hooks.spec.ts 备案先例同款）：桌面 vitest 无此三
-// 规则——断言取 LangChain MessageContent 的字符串形态（no-base-to-string）、
-// 桩回调 async 无 await（require-await）、jest.fn 入参仅供 mock.calls[0][0]
-// 类型面（no-unused-vars）系环境噪音
-/* eslint-disable @typescript-eslint/no-base-to-string */
-/* eslint-disable @typescript-eslint/require-await */
-/* eslint-disable @typescript-eslint/no-unused-vars */
+// 错误码映射；终审修复波钉住三条核心不变量（R79 经真实派发路径 / 无人值守
+// 装配零介入 / 压缩轮不评估 Stop）。
+// eslint 并检适配（tool-gate-hooks.spec.ts 备案先例同款）：桌面 vitest 无这些
+// 类型感知规则——仅对仍报的行加行级 disable（见各处行内说明）
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ConfigModule } from '@nestjs/config';
@@ -24,19 +20,25 @@ import {
   type HookExecutionInput,
 } from '@tianshu/core/dist/hooks';
 import { parseTranscriptText } from '@tianshu/core/dist/session-transcript';
-import type { ChatStreamChunk } from '@tianshu/protocol';
+import type { ChatStreamChunk, ServerEvent } from '@tianshu/protocol';
 import { PrismaService } from 'src/commons/database/prisma.service';
 import { EventBusModule } from 'src/commons/event-bus/event-bus.module';
 import { EventBusService } from 'src/commons/event-bus/event-bus.service';
+import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 import { ChatCoreModule } from 'src/core/chat-core.module';
 import {
   CHAT_RUNNER_DEPS,
   ChatRunnerService,
 } from 'src/core/chat-runner.service';
+import type { AssembledContext } from 'src/core/chat/chat-context-assembly';
 import { HookAuditRecorder } from 'src/core/hooks/hook-audit.recorder';
 import { HOOKS_DEPS, HookService } from 'src/core/hooks/hook.service';
 import { SessionTranscriptService } from 'src/core/session-transcript.service';
-import { describeSendError } from 'src/modules/session/session.service';
+import { SessionModule } from 'src/modules/session/session.module';
+import {
+  describeSendError,
+  SessionService,
+} from 'src/modules/session/session.service';
 import {
   ScriptedChatModel,
   type StepScript,
@@ -191,6 +193,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       ? content
       : Array.isArray(content)
         ? content
+            // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
             .map((part) => String((part as { text?: unknown }).text ?? ''))
             .join('\n')
         : String(content);
@@ -333,6 +336,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     // LangChain 1.x HumanMessage.getType() = 'human'（仓内先例
     // session-compact-polish.spec 同款）
     expect(last.getType()).toBe('human');
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
     expect(String(last.content)).toContain('补一段总结');
     expect(
       await db.prisma.messageRecord.count({
@@ -459,6 +463,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
 
     const second = model.callsLog[1].messages;
     const toolMessage = second.find((message) => message.getType() === 'tool');
+    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- 断言取 LangChain MessageContent 的字符串形态（桌面 vitest 无此规则）
     expect(String(toolMessage?.content)).toBe('禁止读密钥');
     expect(JSON.stringify(second)).not.toContain('TOP-SECRET');
     expect(runs.map((run) => run.event)).toEqual(['PreToolUse']);
@@ -617,6 +622,63 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     expect(model.calls).toBe(2);
   });
 
+  it('无人值守装配零介入：同一份已批准配置（PreToolUse + Stop）下，非流式装配的工具门禁入参没有 hooks 端口（流式装配有）；非流式公开入口跑完假执行器调用计数为 0', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['PreToolUse', 'Stop']);
+    const { hooks, command } = makeHooks({});
+    await approveAll(hooks, workspaceId);
+    const { runner } = makeRunner([say('润色结果')], hooks);
+    // assembleContext 为私有方法——经 unknown 桥接读取（断言拆离泛型调用）
+    const bridge = runner as unknown as {
+      assembleContext(
+        sessionId: number,
+        userId: number,
+        streaming?: boolean,
+      ): Promise<AssembledContext>;
+    };
+    // 非流式 = automation / 辅助面经 auxDeps() 走的入口；流式 = 聊天流（第三参）
+    const unattended = await bridge.assembleContext(
+      sessionId,
+      COMPANION_USER_ID,
+    );
+    const streamed = await bridge.assembleContext(
+      sessionId,
+      COMPANION_USER_ID,
+      true,
+    );
+    expect(unattended.agent.hooks).toBeUndefined();
+    expect(streamed.agent.hooks).toBeDefined();
+
+    // 非流式公开入口各跑一次：用量拆解（经 auxDeps 走非流式组装）与润色
+    // （一次性补全）——门面端口缺席，hook 一次都不评估
+    expect(await runner.getUsageBreakdown(sessionId)).not.toBeNull();
+    await runner.polish({ workspaceId, text: '待润色', style: 'professional' });
+    expect(command).not.toHaveBeenCalled();
+  });
+
+  it('压缩轮不评估 Stop：compact 走完只评估 PreCompact（trigger: manual）、事件序列里没有 Stop；同一配置下随后的普通回合评估 Stop', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['PreCompact', 'Stop', 'SessionStart']);
+    const { hooks, runs } = makeHooks({});
+    await approveAll(hooks, workspaceId);
+    const { runner } = makeRunner([say('这是摘要'), say('好的')], hooks);
+    await runner.compact({ sessionId });
+
+    const compactEvents = runs.map((run) => run.event);
+    expect(
+      compactEvents.filter((event) => event === 'PreCompact'),
+    ).toHaveLength(1);
+    expect(
+      runs.find((run) => run.event === 'PreCompact')?.payload,
+    ).toMatchObject({ trigger: 'manual' });
+    expect(compactEvents).not.toContain('Stop');
+
+    // 在场守卫：配置与批准确实生效——同一份配置下普通回合会评估 Stop
+    await runner.run({ sessionId, content: '继续' });
+    const runEvents = runs.slice(compactEvents.length).map((run) => run.event);
+    expect(runEvents).toContain('Stop');
+  });
+
   it('describeSendError（R79）：HOOK_PROMPT_BLOCKED 前缀码拆出 hook 理由；其余错误码照旧', () => {
     expect(
       describeSendError(new Error('HOOK_PROMPT_BLOCKED: 今晚不加班')),
@@ -635,6 +697,7 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
     const { sessionId, workspaceId } = await seedHookSession(db, dirs);
     writeHookConfig(['SessionStart']);
     // 入参显式标注（类型面）：断言处 mock.calls[0][0] 须经 HookExecutionInput
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars, @typescript-eslint/require-await -- 入参仅供 mock.calls 的类型面、桩回调无 await（桌面 vitest 无此两规则）
     const command = jest.fn(async (_input: HookExecutionInput) => ({ ...OK }));
     const model = new ScriptedChatModel([say('好')]);
     const moduleRef = await Test.createTestingModule({
@@ -669,6 +732,71 @@ describe('聊天链路 × 生命周期 hook（无头端）', () => {
       expect(command).toHaveBeenCalledTimes(1);
       expect(command.mock.calls[0][0].def.event).toBe('SessionStart');
     } finally {
+      await moduleRef.close();
+    }
+  });
+
+  it('R79 经真实派发路径：SessionService.send → dispatchRound 的拦截以 session.error 回传 HOOK_PROMPT_BLOCKED + hook 理由；用户消息不落库、模型零调用', async () => {
+    const { sessionId, workspaceId } = await seedHookSession(db, dirs);
+    writeHookConfig(['UserPromptSubmit']);
+    const command = jest.fn(() =>
+      Promise.resolve(says({ decision: 'block', reason: '今晚不加班' })),
+    );
+    const model = new ScriptedChatModel([say('不该被调用')]);
+    // 图 = 既有 Nest 装配图用例 + SessionModule（取 SessionService——send 的
+    // 真实入口；onModuleInit 建默认工作空间，数据根同在临时目录内）
+    const moduleRef = await Test.createTestingModule({
+      imports: [
+        ConfigModule.forRoot({ isGlobal: true, load: [() => ({})] }),
+        EventBusModule,
+        ChatCoreModule,
+        SessionModule,
+      ],
+    })
+      .overrideProvider(PrismaService)
+      .useValue(db.prisma)
+      .overrideProvider(CHAT_RUNNER_DEPS)
+      .useValue({
+        modelFactory: () => model,
+        config: () => ({
+          dataRoot: db.dataRoot,
+          allowDangerousTools: false,
+          deleteProtection: true,
+          accessMode: 'default',
+        }),
+      })
+      .overrideProvider(HOOKS_DEPS)
+      .useValue({ executors: { command, http: jest.fn() } })
+      .compile();
+    const events: ServerEvent[] = [];
+    const unsubscribe = moduleRef
+      .get(EventBusService)
+      .subscribe((event) => events.push(event));
+    try {
+      await approveAll(moduleRef.get(HookService), workspaceId);
+      // send 为 202 受理即返回（setImmediate 异步派发）——轮询到 session.error
+      const accepted = await moduleRef
+        .get(SessionService)
+        .send({ sessionId, content: '写个报告' });
+      expect(accepted).toEqual({ accepted: true });
+      await untilTrue(() =>
+        events.some((event) => event.type === 'session.error'),
+      );
+      const error = events.find(
+        (event): event is Extract<ServerEvent, { type: 'session.error' }> =>
+          event.type === 'session.error',
+      );
+      // code 取前缀码、message 恰为 hook 理由（不带前缀码）
+      expect(error?.payload.sessionId).toBe(sessionId);
+      expect(error?.payload.code).toBe('HOOK_PROMPT_BLOCKED');
+      expect(error?.payload.message).toBe('今晚不加班');
+      // 拦截 = 本轮不发送、不落库
+      expect(
+        await db.prisma.messageRecord.count({ where: { sessionId } }),
+      ).toBe(0);
+      expect(model.calls).toBe(0);
+    } finally {
+      unsubscribe();
       await moduleRef.close();
     }
   });

@@ -1865,7 +1865,7 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 - 嵌套夹具的深度上限是 2 层（core `schema.ts` 的 `schemaDepth`），三层的不收——控制器派单要的「三层嵌套」夹具造不出来；实现者以两层形态为主证据，另留一段标注「超出 schema 深度上限、只钉规则与层数无关」的断言。
 - `toRunRow` / `toRunListRow` 共用抽出的 `toRunDates`（行为不变的去重），`tests/uitest/uitest-api-runs.test.ts` 直测封装层的日期归一。
 - 「四个定义全程只有一份」与实情不符（`StepTimeline.tsx` 另有一份）——见 §1。
-- 「不文本包含「欢迎」」的语序：规格 DR9 原文是「`not` 前面加「不」」，照规格做；是否改成自然语序留给用户定。
+- 「不文本包含「欢迎」」的语序：规格 DR9 原文是「`not` 前面加「不」」，照规格做；改成自然语序要按 matcher 加否定键，属规格变更，本批没做。
 
 **Task 5（实时订阅 hook 与右栏查看器）**
 
@@ -1893,7 +1893,8 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 
 - R-17 的判据（已就地标注）：`window.history.state.idx > 0` 才 `navigate(-1)`，`idx === 0` 去运行记录页，拿不到下标（内存路由）时退回看 key。hash 路由下 `window.history.state` 的形状控制器用探针核过：首项 `{"idx":0}`（key `default`）、push 下标加一、replace 不带 state 时下标不变而 key 换。
 - Step 1 的探针路由是 `/module/ai/new`（计划写成 `/module/ai/uitest/new`）——「让 AI 修复」跳的是新任务页。
-- （简报）`errorDetail()` 夹具旧测试里没有，要新写；计划写「迁自 `run-detail.test.tsx` 的 11 条」，实际列了 10 条。
+- （简报）`errorDetail()` 夹具旧测试里没有，要新写（计划 Task 9 写的是「`errorDetail` 夹具（若只它用）」，没说它在旧测试里）。
+- Step 里「迁自 `run-detail.test.tsx` 的 11 条」实际列了 10 条（Task 5 的同一句写 11 条、列的也是 11 条，对得上）。
 - `StepListPane` 要放进高度有界的格子（左栏根 `flex min-h-0 flex-col`、清单 `flex-1 overflow-auto`），否则头部跟着滚——组件自己不收 `className`（Task 6 评审带进来的）。
 - 标题行拆到了 `components/run-viewer/run-header.tsx`（`RunView.tsx` 仍 539 行，超过计划的 400 行线——留给整分支终审按 `RunsView` 的口径拆）；`common:retry` 加在两份 `common.json` 顶层。
 - 同一用例连续两次 `runStarted` 的跟随裁定：保持按 caseId 跟随、页面停在最后一条（规格 DR33 的「只挂第一条」是对旧行为的描述且与旧代码不符，见规格 §15）。
@@ -1921,7 +1922,7 @@ git commit -m "docs(uitest): DR 批2 Task 10——文档同步（路由、术语
 - 计划 Interfaces 行与 Step 8 的 `grep` 在本机假阴性（模式含双引号）——用 Grep 工具核「全仓对 RunDetail 的引用」。
 - 退役还要清两样（计划文件清单外）：`store/uitest.store.ts` 的 `currentRun` / `setCurrentRun` 成了无写入方也无读取方的死状态（已删）；把 `RunDetail` 当成现存写入方 / 承载方的过时注释订正到现在的承载方（历史沿革的说法没动）。
 - `credential-panel.test.tsx` 多删一行只给那条用例用的 mock 与两个类型导入；孤儿文案键只有 `detail.runLoadFailed`（两份 `uitest.json` 各一处）——按约定没删，留给终审与其他孤儿键一并清。
-- 编辑态草稿脏时点「重放」→ `runStarted` → 程序化 `navigate()` 撞上 `useBlocker`，弹「有未保存的修改」——接受为过渡期行为（选「留下」则运行在后台跑完，右栏运行历史经全局失效刷新）；批 3 重建详情页时定。见规格 §15 的 DR20 / DR23。
+- 编辑态草稿脏时点「重放」→ `runStarted` → 程序化 `navigate()` 撞上 `useBlocker`，弹「有未保存的修改」（确认框是「离开」加缺省的「取消」）——接受为过渡期行为（选「取消」则运行在后台跑完，右栏运行历史经全局失效刷新）；批 3 重建详情页时定。见规格 §15 的 DR20 / DR23。
 - 规格的 DR80 写「那 61 条用例是这次抽取的回归网」——现在是 78 条（规格 §15 已订正）。
 
 **Task 10（收尾）**

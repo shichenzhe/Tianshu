@@ -14,29 +14,19 @@
  * 由此而来；主对话缺席该键。
  */
 import type { ToolRunOutcome } from "@tianshu/core";
-import type { HookContribution } from "@tianshu/core/hooks";
-import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
-import type { ToolCallBlock } from "../chat/blocks";
-import type { ToolDefinition } from "./file-tools";
-import type { AgentStreamOptions } from "./tool-gate";
-import { abortedToolOutcome, raceWithAbort } from "./abort-race";
-
-/** 工具输出 chunk / 回喂尾注的截断上限（防超长输出撑爆渲染层与 DB） */
-export const TOOL_OUTPUT_SLICE = 2000;
-/** hook 拒绝而未给理由时的回喂文案（Pre 路径与 PermissionRequest 路径共用） */
-export const HOOK_DENIED_FALLBACK = "该操作被 hook 拒绝";
-/** hook 要求终止回合而未给说明时的文案 */
-const HOOK_STOP_FALLBACK = "hook 要求终止本回合";
-/** 改写后参数回显上限（spec §5.8） */
-const REWRITTEN_INPUT_SLICE = 2000;
-
 import type {
+  HookContribution,
   PermissionRequestVerdict,
   PostToolUseVerdict,
   PreToolUseVerdict,
   ToolHookCallContext,
   ToolHooksPort,
 } from "@tianshu/core/hooks";
+import type { ChatStreamChunk } from "../../../../src-react/domains/ai/api/chat.api";
+import type { ToolCallBlock } from "../chat/blocks";
+import type { ToolDefinition } from "./file-tools";
+import type { AgentStreamOptions } from "./tool-gate";
+import { abortedToolOutcome, raceWithAbort } from "./abort-race";
 
 // 端口类型单源在 core（HK 批 3 裁定 R73）——此处 re-export 保既有导入方
 export type {
@@ -46,6 +36,15 @@ export type {
   ToolHookCallContext,
   ToolHooksPort,
 };
+
+/** 工具输出 chunk / 回喂尾注的截断上限（防超长输出撑爆渲染层与 DB） */
+export const TOOL_OUTPUT_SLICE = 2000;
+/** hook 拒绝而未给理由时的回喂文案（Pre 路径与 PermissionRequest 路径共用） */
+export const HOOK_DENIED_FALLBACK = "该操作被 hook 拒绝";
+/** hook 要求终止回合而未给说明时的文案 */
+const HOOK_STOP_FALLBACK = "hook 要求终止本回合";
+/** 改写后参数回显上限（spec §5.8） */
+const REWRITTEN_INPUT_SLICE = 2000;
 
 /** 端口调用的上下文：流中止信号 + 成员标识（member-loop 写在 agent 上）；
  *  缺席的键不出现（测试断言与载荷构建都按「无即不带」） */

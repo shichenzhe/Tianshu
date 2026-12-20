@@ -4,7 +4,14 @@
  * automationTask.uitestTargetJson / automationRun.uitestResultJson，
  * ALTER ADD COLUMN 增量）+ v4 三处（三期凭据 vault credentialRecord
  * 建表全列 + testCase.credentialId / testStepResult.diffImageRelPath
- * 两 ALTER）+ v5 一列（四期中心用例库 testCase.centralId）——prisma/
+ * 两 ALTER）+ v5 一列（四期中心用例库 testCase.centralId）+ v6 一列与
+ * 一个唯一索引（四期四线团队凭据 vault credentialRecord.teamCredentialId
+ * 与并发防重）+ v7 一表（llmCalibration 建表与族键唯一索引）。v18 起带
+ * 版本的代码步骤（migrations/steps.ts——不走 script/vN 文件面，读源文本
+ * 断言）：v18 testCase 中心缓存并发防重唯一索引、v19 testCase.configJson
+ * 一列、v20（DR 批1）testFolder / testCaseVersion 两张新表（列名序列 +
+ * 唯一索引 / 索引）与八个新列（testCase 五列 + testRun 三列的 ALTER 与
+ * pragma 列守卫）——prisma/
  * schema.prisma 与 electron/
  * infrastructure/script/vN/upgrade-table.sql 必须逐列对齐——列名序列 /
  * 类型映射 / 可空性（`?` ↔ NULL|NOT NULL）/ 默认值存在性（@default ↔

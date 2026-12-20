@@ -11,7 +11,8 @@
  * 缓存行直写（不经 updateCase，否则自拦）+ detachCentral 恢复私有。
  * DR 批1 Task 2（DR59/DR60）：用例三个「最近」字段（lastRunAt/lastRunId/
  * lastRunStatus）只经裸 SQL 写（不刷新 updatedAt）——finishRun 单 run 写、
- * recomputeLastRun 按剩余运行重算；createRun 落 datasetIndex/attempt，
+ * recomputeLastRun 按已收口（非 running）的运行重算；createRun 落
+ * datasetIndex/attempt，
  * finishRun 落调用方算好的 failureCategory（启动清扫的遗留运行归 unknown）。
  * DR 批1 Task 4（DR10–DR12/DR59/DR70）：目录一组方法（testFolder 的查/建/
  * 改名/删除——归属、同层重名、深度上限）与本地字段两个方法（folderId /
@@ -70,10 +71,12 @@ export type TestFolderRow = NonNullable<
 /** 运行状态值集（testRun.status 列；与渲染层 uitest.api.ts 的同名类型同值） */
 export type UitestRunStatus = "running" | "passed" | "failed" | "error";
 /** 用例近窗统计（DR 批1 Task 7，DR28——列表每行「最近 10 次」小格子与
- *  「不稳定」徽标的数据源）：statuses 新到旧、只含跑完的运行、最多 10 个；
- *  lastDurationMs 是最近一次跑完的运行耗时（没有跑完的运行为 null）；
- *  flaky 取 core 的 flakeSummaryOf——近窗 passed 与 failed 并存才算抖动
- *  （全 failed=稳定失败；error 占窗位但不进分子分母） */
+ *  「不稳定」徽标的数据源）：statuses 新到旧、只含跑完的运行、最多
+ *  FLAKE_WINDOW 个（core 的常量，现值 10——窗口大小只有这一个来源，与
+ *  flakeSummaryOf 的抖动窗口同一个）；lastDurationMs 是最近一次跑完的
+ *  运行耗时（没有跑完的运行为 null）；flaky 取 core 的 flakeSummaryOf——
+ *  近窗 passed 与 failed 并存才算抖动（全 failed=稳定失败；error 占窗位
+ *  但不进分子分母） */
 export interface CaseRunStat {
   caseId: number;
   statuses: UitestRunStatus[];
@@ -962,11 +965,13 @@ export default class UitestRepo {
   }
 
   /** 上移撞名预检（DR11：同层不重名，重名报错、不自动改名）：删目录后
-   *  子目录上移一级，与上级目录下已有的目录同名就报可读错误、不进事务
-   *  ——放任进事务则撞唯一索引，整句 updateMany 失败、事务回滚，渲染层
-   *  只能 toast Prisma 的英文报错，且确认框已承诺「子目录将上移一级」。
-   *  被删目录自己不算（删掉后那个名字就空出来了）；名字按目录列表同序
-   *  （name 升序）排，撞名的子目录逐个列出 */
+   *  子目录上移一级，与上级目录下已有的目录同名就报可读错误（带撞名的
+   *  子目录名）、不进事务——放任进事务会撞唯一索引、整句 updateMany 失败、
+   *  事务回滚，deleteFolder 的兜底只报得出不带名字的那句文案，而确认框
+   *  已承诺「子目录将上移一级」；预检留着撞名，兜底只管预检之后并发窄窗
+   *  里的那次（事务回滚这条路在真引擎上没有回归钉，只有单测的 mock 证
+   *  ——复杂度台账 P3-53）。被删目录自己不算（删掉后那个名字就空出来了）；
+   *  名字按目录列表同序（name 升序）排，撞名的子目录逐个列出 */
   private static async requireMovableChildren(
     folder: TestFolderRow,
   ): Promise<void> {

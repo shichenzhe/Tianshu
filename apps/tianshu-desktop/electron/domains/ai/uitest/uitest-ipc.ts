@@ -618,8 +618,9 @@ interface ReplayRunSummary {
  *  不传 opts 除 runStarted 恒发（DR 批1 DR68——事件与 observe 解耦，「开始
  *  运行」不取决于是否观察）外行为不变；createRun 后先推 uitest:runStarted
  *  {runId, caseId}（runId 先行，渲染层先挂观察区再收帧），observe=true 时
- *  再对 ephemeral page 开 CDP screencast 推 runId 帧（帧流只在 observe 时
- *  开——automation observe 与手动重放共用），执行完 finally stop；启动失败
+ *  再对 ephemeral page 开 CDP screencast 推 runId 帧（实时观察流，R21，
+ *  spec §4；帧流只在 observe 时开——automation observe 与手动重放共用），
+ *  执行完 finally stop；启动失败
  *  吞错不拖垮重放（照 T8 launchScreencast 口径，兜底 detach 已开会话）。
  *  三期 Task 1 完成事件：finishRun 后返回前广播 uitest:runFinished
  *  {runId, caseId, status}（status 与 finishRun 落库同源；重放中断 catch

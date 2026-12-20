@@ -9303,8 +9303,11 @@ async function pathTDeleteFolder(deps: PathTDeps): Promise<void> {
   );
   deepStrictEqual(await parentOf(sameInner.id), 0, "同名子目录应落到根下");
   // c. 叔目录撞名：根下已有「e2e 批1-撞名」，被删目录下也有一个——上移
-  //    后同层重名。先取证数据未变，再断言文案：预检拦下时不进事务；放任
-  //    进事务则靠回滚——两条路径都必须如此
+  //    后同层重名。这一腿走的是预检（requireMovableChildren：文案带撞名的
+  //    子目录名、不进事务），下面的「数据未变」是预检拦下的结果。预检之后
+  //    并发窄窗里的事务内兜底（P2002 → 不带名字的同一句文案 → 事务回滚）
+  //    这条 E2E 没有走到——只有 uitest-repo.test 的 mock 证（台账 P3-53）。
+  //    先取证数据未变，再断言文案
   await createFolder("e2e 批1-撞名", 0);
   const clashVictim = await createFolder("e2e 批1-要删的", 0);
   const clashChild = await createFolder("e2e 批1-撞名", clashVictim.id);
@@ -9866,11 +9869,15 @@ async function pathTVersionRecord(deps: PathTDeps): Promise<void> {
  * caseSetEnabled / caseDelete 四个通道加 upsertCentralCache 直调；
  * registerUitestIpc → stub handlers map → generateUserToken 真签发，路径 M
  * caseRunStats 直调同形）。为什么单测不够：单测的 prisma 是桩，证不了
- * 唯一索引真触发与 P2002 转译、null 绑定、交互事务回滚、裸 UPDATE 不翻新
- * updatedAt、version 自增真落库与版本行裁剪真删行——这些此前只有不入库的
- * 探针证明过（评审 ⚠️），这条路径把它们钉在仓内。排在最后：留下的目录、
- * 他空间用例与团队缓存行数据没有后续路径可影响；读面都按本路径的 id 取，
- * 不受前面路径遗留数据的影响。
+ * 唯一索引真触发与 P2002 转译、null 绑定、交互事务在真引擎上执行并提交
+ * （删目录的三句——常规删与同名子目录两条腿，后者钉住「先删目录行再上移」
+ * 的次序）、裸 UPDATE 不翻新 updatedAt、version 自增真落库与版本行裁剪
+ * 真删行——这些此前只有不入库的探针证明过（评审 ⚠️），这条路径把它们钉
+ * 在仓内。没有钉的：删目录事务内的撞名兜底（预检之后、并发窄窗里的
+ * P2002 → 不带名字的文案 → 事务回滚）——场景③c 被预检拦在事务之前，回滚
+ * 这条路只有单测的 mock 证、没有真引擎钉（复杂度台账 P3-53）。排在最后：
+ * 留下的目录、他空间用例与团队缓存行数据没有后续路径可影响；读面都按本
+ * 路径的 id 取，不受前面路径遗留数据的影响。
  */
 async function runPathT(workspaceId: number): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))

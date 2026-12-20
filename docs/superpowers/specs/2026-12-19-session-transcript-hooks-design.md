@@ -627,7 +627,7 @@
 - 审阅制不覆盖「已批准命令所引用的工作空间文件内容」这一向量（批 2 继承、批 3 在多成员面放大）：批准引用工作空间内文件的命令 = 信任该工作空间全部写者（含成员经会话 `write` 工具的写入）——部署须知见 §5.11 与 `apps/tianshu-server/README.md`；引擎级缓解候选（相对路径脚本内容哈希入指纹 / 工作空间 HEAD 变更即复审）记复杂度台账 P3-40（裁定 R118）。
 - 详见复杂度台账 P3-39（批 2 关账项，其中 (3) 已随门面上收改指 core `host.ts`）与 P3-40（批 3 关账项，含终审后推迟处置的各项）。
 
-**执行期裁定（R87–R120，2026-12-21）**
+**执行期裁定（R87–R122，2026-12-21）**
 
 | 裁定 | 决定 | 理由 | 代价 / 影响 |
 |---|---|---|---|
@@ -660,6 +660,8 @@
 | R118 | 「已批准命令引用的工作空间文件不在指纹内」只做文档明示，引擎级缓解记台账 | 与 Claude Code 同款的既有限制；内容哈希入指纹会让每次脚本改动都重新待审阅 | 多成员部署者须读部署须知 |
 | R119 | 服务端事件集 10/12 按文档差异处置 | 无头端没有成员派发这一功能面，事件无从触发 | 部署者配 `SubagentStart` 不触发 |
 | R120 | `relay-admin/main.ts` 的旧关停形态不入修复波 | 该图没有 `HooksModule`，没有 SessionEnd 可丢；后果是销毁钩子可能各跑两次、仍以 0 退出 | relay-admin 停机时偶发一次重复的 `$disconnect` 日志 |
+| R121 | 范围化复审后的残留处置：复审新增的 Minor（F6.1 用例注释把不会触发的 `onModuleInit` 写成事实）由原实现者顺手订正；复审的范围外观察只入账不改码——`library-disk.repository.ts` 的第三份 `expandHome` / 无参 `resolveDataRoot()`、`session-transcript.service.ts` 的 `workspaceDirectoryOf` 不 trim 不规范化、`hooks.controller.ts` 的 `decide` 约 30 行、`relay-client.spec.ts` 以真 `console.error` 打一行；修复波处方 F6.2 把 `polishChatText` 举为非流式入口示例不准（真正经 `auxDeps()` 的是 `usageBreakdown`） | SDD：终审修复波后无第二个修复波，复审只此一次；顺手订正只限注释 | 处方示例的偏差不回改，在计划执行记录里订正 |
+| R122 | 终验首跑的两条非零退出码判为既有抖动，同一棵树重跑全零即放行，不在本批修 | 桌面 `tests/ai/model-picker-type-filter.test.tsx`（Radix FocusScope 卸载后的自动聚焦定时器落在测试环境拆除之后）与服务端 `test/modules/session-resume.spec.ts` ④（`finish` 块后对 `session.updated` 的同步断言，两者之间隔一次 Prisma 读）两处文件本批未改；本批加在恢复轮上的 Stop 评估与回合留痕都排在 `finish` 之前，没有拉长这段间隙 | 若实为本批引入的竞态：恢复轮偶发少一条收尾事件——与 E2E 64/64、隔离重跑 3/3、全量重跑 1722/1722 不符；两条记复杂度台账 P3-40 (15) |
 
 ## §6 模块落点
 

@@ -5,10 +5,12 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  HOOK_LABEL_MAX_CHARS,
   HOOK_SCOPE_ORDER,
   expandHookVariables,
   hookFingerprint,
   hookLabel,
+  hookModelLabel,
   matchesTool,
   mergeHookConfigs,
   parseHookConfigFile,
@@ -668,7 +670,7 @@ describe("mergeHookConfigs / selectHooksForEvent", () => {
   });
 });
 
-describe("hookLabel", () => {
+describe("hookLabel（人读标签：设置页 / 近期运行 / toast）", () => {
   it("描述优先；否则命令 / URL 压成单行截 60 字符", () => {
     expect(hookLabel({ description: "写盘后跑 lint", rawTarget: "x" })).toBe(
       "写盘后跑 lint",
@@ -683,5 +685,61 @@ describe("hookLabel", () => {
 
   it("description 含换行也压成单行（标签插值防跨行）", () => {
     expect(hookLabel({ description: "A\n\nB", rawTarget: "" })).toBe("A B");
+  });
+
+  it("超长 description 同样截到 HOOK_LABEL_MAX_CHARS（不因走了描述分支而免截，R70）", () => {
+    expect(hookLabel({ description: "d".repeat(100), rawTarget: "x" })).toBe(
+      `${"d".repeat(HOOK_LABEL_MAX_CHARS)}…`,
+    );
+    // 截断边界：恰 60 字符不截，61 字符截
+    expect(hookLabel({ description: "e".repeat(60), rawTarget: "x" })).toBe(
+      "e".repeat(60),
+    );
+    expect(hookLabel({ description: "e".repeat(61), rawTarget: "x" })).toBe(
+      `${"e".repeat(60)}…`,
+    );
+  });
+});
+
+describe("hookModelLabel（进模型上下文的标签——裁定 R70）", () => {
+  it("取进指纹的展开后 target（命令 / URL 预览），不看 description", () => {
+    expect(hookModelLabel({ target: "npm run lint" })).toBe("npm run lint");
+    expect(
+      hookModelLabel({
+        target: "https://example.com/hook?x=1",
+      }),
+    ).toBe("https://example.com/hook?x=1");
+    // 类型只认 target：带 description 的定义传进来，标签仍是命令
+    const def = parse(
+      JSON.stringify({
+        hooks: {
+          PostToolUse: [
+            {
+              matcher: "write",
+              hooks: [
+                {
+                  type: "command",
+                  command: "./lint.sh",
+                  description: "写盘后跑 lint",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ).hooks[0];
+    expect(hookModelLabel(def)).toBe("./lint.sh");
+  });
+
+  it("压单行并截 HOOK_LABEL_MAX_CHARS（变量展开后的命令换目录即换标签）", () => {
+    expect(hookModelLabel({ target: "  a\n  b  " })).toBe("a b");
+    expect(hookModelLabel({ target: "y".repeat(70) })).toBe(
+      `${"y".repeat(HOOK_LABEL_MAX_CHARS)}…`,
+    );
+    expect(
+      hookModelLabel({
+        target: expandHookVariables("${TIANSHU_PROJECT_DIR}/x.sh", "/w"),
+      }),
+    ).toBe("/w/x.sh");
   });
 });

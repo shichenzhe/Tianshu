@@ -27,7 +27,8 @@ export const HOOK_TIMEOUT_MIN_SEC = 1;
 export const HOOK_TIMEOUT_MAX_SEC = 600;
 /** 命令 / URL / header 值里可展开的变量（其余 `${…}` 原样留给 shell） */
 export const HOOK_VARIABLE = "TIANSHU_PROJECT_DIR";
-/** 描述缺省时命令 / URL 预览的截断长度 */
+/** 标签（命令 / URL 预览 / description）的截断长度——人读标签与进模型上下文的
+ *  标签同值（裁定 R70） */
 export const HOOK_LABEL_MAX_CHARS = 60;
 
 /** 错误码：渲染层经 `settings:hooks.errors.<code>` 映射文案 */
@@ -593,15 +594,23 @@ export function selectHooksForEvent(
   });
 }
 
-/** 人读标签：描述优先，否则命令 / URL 压成单行截 HOOK_LABEL_MAX_CHARS */
+/** 进模型上下文的标签：取进指纹的命令 / URL（展开后 target——裁定 R70），
+ *  压单行截 HOOK_LABEL_MAX_CHARS。description 不进指纹、不经审阅，不得以标签
+ *  形态进入模型上下文 */
+export function hookModelLabel(def: Pick<HookDefinition, "target">): string {
+  return clipLabel(def.target);
+}
+
+/** 人读标签（设置页 / 近期运行 / toast）：描述优先，否则命令 / URL；同样压单行截断 */
 export function hookLabel(
   def: Pick<HookDefinition, "description" | "rawTarget">,
 ): string {
-  if (def.description) {
-    // 压成单行：标签会被 `[hook 标签] ` 前缀插值，多行会产出跨行前缀
-    return def.description.replace(/\s+/g, " ").trim();
-  }
-  const flat = def.rawTarget.replace(/\s+/g, " ").trim();
+  return clipLabel(def.description || def.rawTarget);
+}
+
+function clipLabel(text: string): string {
+  // 压成单行：标签会被 `[hook 标签] ` 前缀插值，多行会产出跨行前缀
+  const flat = text.replace(/\s+/g, " ").trim();
   return flat.length > HOOK_LABEL_MAX_CHARS
     ? `${flat.slice(0, HOOK_LABEL_MAX_CHARS)}…`
     : flat;

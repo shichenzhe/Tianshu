@@ -1233,13 +1233,17 @@ function toPreToolUseVerdict(decision: HookDecision): PreToolUseVerdict {
   };
 }
 
+/** PostToolUse / PostToolUseFailure 的映射：阻断理由（decision: block 的 reason）
+ *  作为尾注回喂模型——标签是事件名 `PostToolUse`（模型看到
+ *  `[hook PostToolUse] <理由>`；不带 description、也不为此扩 HookDecision 类型
+ *  ——裁定 R70。PostToolUseFailure 登记表不产出 decision，无阻断理由路径） */
 function toPostToolUseVerdict(decision: HookDecision): PostToolUseVerdict {
   const blocked = decision.decision === "block";
   return {
     context: [...decision.context],
     blockReasons:
       blocked && decision.reason
-        ? [{ label: "block", text: decision.reason }]
+        ? [{ label: "PostToolUse", text: decision.reason }]
         : [],
     stop: !decision.continueRun,
     ...(decision.stopReason ? { stopReason: decision.stopReason } : {}),

@@ -3,7 +3,7 @@
  * 纯函数（禁 import electron / fs）：退出码 × JSON × 纯文本的语义全部读事件
  * 登记表（events.ts）。结构化输出非法 → invalidOutput，按非阻断错误处理。
  */
-import { hookLabel, type HookDefinition } from "./config";
+import { hookLabel, hookModelLabel, type HookDefinition } from "./config";
 import {
   hookEventMeta,
   truncateHookText,
@@ -67,7 +67,9 @@ const TOP_LEVEL_TYPES = [
 
 /** 带来源标签的一段文本（上下文 / 阻断理由 / 非阻断错误） */
 export interface HookContribution {
-  /** hook 描述或命令 / URL 预览 */
+  /** 来源标签：进模型上下文的贡献（context）取进指纹的命令 / URL 预览
+   *  （hookModelLabel——裁定 R70：description 不进指纹、不经审阅，不得以标签
+   *  形态进入模型上下文）；错误条目只供 toast，取人读标签（hookLabel） */
   label: string;
   text: string;
 }
@@ -622,7 +624,8 @@ function contributions(
 ): HookContribution[] {
   return results
     .map((result) => ({
-      label: normalizeLabel(hookLabel(result.def)),
+      // 进模型上下文的标签取自进指纹的命令 / URL（R70）
+      label: normalizeLabel(hookModelLabel(result.def)),
       text: pick(result)?.trim() ?? "",
     }))
     .filter((contribution) => contribution.text !== "");

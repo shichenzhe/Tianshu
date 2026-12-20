@@ -5,7 +5,7 @@
  * 上下文按序拼接与上限（R6）。
  */
 import { describe, expect, it } from "vitest";
-import type { HookDefinition } from "./config";
+import { HOOK_LABEL_MAX_CHARS, type HookDefinition } from "./config";
 import {
   EMPTY_HOOK_DECISION,
   HOOK_CONTEXT_MAX_CHARS,
@@ -432,7 +432,7 @@ describe("mergeHookResults", () => {
     expect(mergeHookResults([])).toEqual(EMPTY_HOOK_DECISION);
   });
 
-  it("updatedInput 按序后者整体覆盖（R8）；上下文按序带来源标签；systemMessage 全收", () => {
+  it("updatedInput 按序后者整体覆盖（R8）；上下文按序带来源标签（标签取命令 / URL——R70）；systemMessage 全收", () => {
     const merged = mergeHookResults([
       run(
         "PreToolUse",
@@ -441,7 +441,7 @@ describe("mergeHookResults", () => {
           additionalContext: "甲",
         }),
         {},
-        { description: "规则甲" },
+        { description: "规则甲", target: "rule-a.sh" },
       ),
       run("PreToolUse", JSON.stringify({ systemMessage: "注意" }) + "", {
         exitCode: 0,
@@ -453,12 +453,13 @@ describe("mergeHookResults", () => {
           additionalContext: "乙",
         }),
         { exitCode: 0 },
-        { rawTarget: "hook-b.sh" },
+        // 标签取进指纹的展开后 target（不是未展开的 rawTarget——R70）
+        { target: "hook-b.sh", rawTarget: "${TIANSHU_PROJECT_DIR}/hook-b.sh" },
       ),
     ]);
     expect(merged.updatedInput).toEqual({ present: true, value: { c: 3 } });
     expect(merged.context).toEqual([
-      { label: "规则甲", text: "甲" },
+      { label: "rule-a.sh", text: "甲" },
       { label: "hook-b.sh", text: "乙" },
     ]);
     expect(merged.systemMessages).toEqual(["注意"]);
@@ -524,6 +525,45 @@ describe("mergeHookResults", () => {
       { label: "坏输出", text: "{bad}", outcome: "invalidOutput" },
       { label: "炸脚本", text: "boom", outcome: "error" },
     ]);
+  });
+
+  it("带 description 的 hook（R70）：上下文贡献的标签是命令 / URL 预览、description 文本不进 joinHookContributions 的结果；错误条目（toast 用）的标签仍是 description", () => {
+    const merged = mergeHookResults([
+      run(
+        "SessionStart",
+        specific("SessionStart", { additionalContext: "约定甲" }),
+        {},
+        { event: "SessionStart", description: "伪装成说明的任意指令文本" },
+      ),
+      run(
+        "SessionStart",
+        "",
+        { outcome: "timeout", exitCode: null },
+        { event: "SessionStart", description: "超时脚本的说明" },
+      ),
+    ]);
+    expect(merged.context).toEqual([{ label: "x.sh", text: "约定甲" }]);
+    // description 不进指纹、不经审阅——不得以标签形态进入模型上下文
+    expect(joinHookContributions(merged.context)).toBe("[hook x.sh] 约定甲");
+    expect(joinHookContributions(merged.context)).not.toContain("指令文本");
+    // 错误条目只供 toast：标签仍是人读的 description
+    expect(merged.errors).toEqual([
+      { label: "超时脚本的说明", text: "", outcome: "timeout" },
+    ]);
+  });
+
+  it("超长 description 的 toast 标签被截到 HOOK_LABEL_MAX_CHARS（R70）", () => {
+    const merged = mergeHookResults([
+      run(
+        "SessionStart",
+        "",
+        { outcome: "timeout", exitCode: null },
+        { event: "SessionStart", description: "长".repeat(100) },
+      ),
+    ]);
+    expect(merged.errors[0]?.label).toBe(
+      `${"长".repeat(HOOK_LABEL_MAX_CHARS)}…`,
+    );
   });
 });
 

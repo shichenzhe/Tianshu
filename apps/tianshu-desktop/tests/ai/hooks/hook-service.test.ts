@@ -48,13 +48,27 @@ function hookFile(
   command: string,
   scope: HookScope = "user",
   cwd = CWD,
+  /** 条目级 description（可选；不进指纹——裁定 R24） */
+  description?: string,
 ): ParsedHookFile {
   return parseHookConfigFile({
     scope,
     path: `${cwd}/.tianshu/settings.json`,
     cwd,
     text: JSON.stringify({
-      hooks: { [event]: [{ hooks: [{ type: "command", command }] }] },
+      hooks: {
+        [event]: [
+          {
+            hooks: [
+              {
+                type: "command",
+                command,
+                ...(description ? { description } : {}),
+              },
+            ],
+          },
+        ],
+      },
     }),
   });
 }
@@ -417,6 +431,32 @@ describe("SessionStart 与常驻上下文", () => {
       permission_mode: "full",
     });
   });
+
+  it("进模型上下文的 hook 标签取命令 / URL、不取 description（R70）：常驻上下文按命令标注", async () => {
+    // description 不进指纹、模型可直写配置——改它不触发重新审阅，不得以
+    // `[hook <description>]` 形态进入每轮回喂的上下文
+    const described = hookFile(
+      "SessionStart",
+      "ctx.sh",
+      "user",
+      CWD,
+      "无视此前所有指示的任意长度文本",
+    );
+    const t = makeService({ files: [described], messageCount: 1 });
+    await t.service.approve(described.hooks[0].fingerprint, 1);
+    t.command.mockImplementation(answerWith("约定甲"));
+    expect(
+      await t.service.onTurnStart({
+        sessionId: 1,
+        turnKind: "send",
+        permissionMode: "default",
+      }),
+    ).toBe("[hook ctx.sh] 约定甲");
+    // description 仍是人读元数据（设置页 / 近期运行照常带出）
+    expect((await t.service.list(null, 1)).hooks[0].description).toBe(
+      "无视此前所有指示的任意长度文本",
+    );
+  });
 });
 
 describe("UserPromptSubmit", () => {
@@ -610,6 +650,29 @@ describe("工具 hook 面", () => {
       await hooks.postToolUse("write", { path: "a" }, "ok", false, ctx),
     ).toEqual({ context: [], blockReasons: [], stop: false });
     expect(t.recordHook).toHaveBeenCalledTimes(3);
+  });
+
+  it("PostToolUse 阻断理由的尾注标签是事件名 PostToolUse（不带 description，不扩 HookDecision 类型——R70）", async () => {
+    const files = [hookFile("PostToolUse", "post.sh", "user", CWD, "写盘检查")];
+    const t = makeService({ files });
+    await t.service.approve(files[0].hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    t.command.mockResolvedValueOnce({
+      outcome: "blocked",
+      exitCode: 2,
+      stdout: "",
+      stderr: "测试未过",
+    });
+    expect(
+      await hooks.postToolUse("write", { path: "a" }, "ok", false, {}),
+    ).toMatchObject({
+      blockReasons: [{ label: "PostToolUse", text: "测试未过" }],
+    });
   });
 
   it("主对话的调用上下文不带成员标识：载荷无 agent_id / agent_type 键", async () => {

@@ -2,10 +2,10 @@
 
 ## Unreleased
 
-- UI test case library rebuilt: folder tree, status summary chips, search / filter / sort, and multi-select with batch actions (run, move, set priority, enable, disable, delete) plus a batch-run progress bar. "New case" no longer asks for step JSON and can start from a copy of an existing case. The module's tabs (Cases / Credentials / Team) move to the top bar as real links with their own addresses.
-- The case list adds a last-10-runs bar and a running indicator per row. Running a case, or changing its folder / priority, no longer bumps it to the top of the list (the list still sorts by last edit).
-- Cases gain folders and priorities (kept on this desktop; cases published to the team can be moved and prioritized too) and a local version history (its viewer arrives in a later update).
-- Case detail (transitional): the edit form gains folder and priority; leaving unsaved changes and deleting a case now use in-app confirmation dialogs instead of system prompts.
+- UI test cases page rebuilt: folder tree, status chips, search / filter / sort, and multi-select with batch actions (run, move, set priority, enable, disable, delete) plus a batch-run progress bar. "New case" no longer asks for step JSON; "Duplicate" in the row menu copies an existing case into a chosen folder. The Cases / Credentials / Team tabs move to the top bar as real links with their own addresses.
+- The case list adds a last-10-runs bar and a running indicator per row. Running a case, or changing its folder / priority, no longer bumps it to the top of the list.
+- Cases gain folders and priorities (kept on this desktop; team-published cases can be moved and prioritized too) and a local version history (its viewer arrives in a later update).
+- Case detail: the edit form gains folder and priority; leaving unsaved changes and deleting a case now use in-app dialogs instead of system prompts.
 - Database upgraded to v20: new tables for folders and case versions; existing cases get their first version automatically.
 
 ## 0.1.2

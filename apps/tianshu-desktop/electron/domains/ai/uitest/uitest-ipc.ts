@@ -638,7 +638,9 @@ interface ReplayRunSummary {
  *  - vars（EN2）：runTestSteps 收 mergeVars(cfg.vars, datasetRow,
  *    opts.varsOverride)（后层胜；varsOverride 为 IPC/调度触发面入参）；
  *  - datasets（EN5）：非空数组每行展开一条独立 run（聚合不合并——各 run
- *    独立 createRun/finishRun，摘要取首个失败 run，无失败取首个）；
+ *    独立 createRun/finishRun；返回摘要取 failed 的那组，多组都失败取
+ *    最后一组、首组是 error 时保持首组，没有 failed 取首组——选法全文见
+ *    replayCase 末尾的组装注释，规格 §15 DR66 订正）；
  *  - retryCount（EN5）：单 run 执行函数外围重试循环——仅 failed 重试、
  *    error 不重试（基建故障重试无益）、上限 2（schema 面 zod 钳制），
  *    重试轮次经返回摘要 error 前缀「[retry 第N次]」留痕；每 attempt 全新
@@ -946,8 +948,10 @@ export async function replayCase(
     }
   };
   // EN5 外围组装：datasets 每行一 run（空/缺席 = 单 run 无 dataset 行）；
-  // retry 仅 failed 触发（error/基建上抛不重试）；返回摘要取首个失败 run，
-  // 无失败取首个（spec EN5 定案）。best! 安全：rows 至少一项、attempt 至少
+  // retry 仅 failed 触发（error/基建上抛不重试）。返回摘要的选法（规格 §15
+  // DR66 订正——不是「首个失败 run」）：组间取 failed 的那组，多组都失败取
+  // 最后一组，首组是 error 时保持首组，没有 failed 取首组；组内末次尝试不是
+  // failed 就取末次，否则取首次。best! 安全：rows 至少一项、attempt 至少
   // 执行一次，datasetResult 必非 null。DR60：datasetIndex 只在 datasets
   // 展开时有值（第几组，从 1 起），attempt 恒落（内层循环变量加一）
   const datasetRows = cfg?.datasets;
@@ -981,7 +985,7 @@ export async function replayCase(
       datasetResult.status === "failed" &&
       best.status !== "error"
     ) {
-      best = datasetResult; // 返回摘要取首个失败 run，无失败取首个（spec EN5 定案）
+      best = datasetResult; // failed 组覆盖前面的 passed 组：多组都失败取最后一组；best 是 error（首组）时上面已拦，保持首组
     }
   }
   return best!;

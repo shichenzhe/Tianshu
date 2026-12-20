@@ -64,10 +64,10 @@ const CASE_IDS_MAX = 500;
 const INVALID_CASE_IDS = "caseIds 必须为非空整数数组";
 
 /**
- * 批量通道的 caseIds（caseSetFolder / caseSetPriority / caseSetEnabled）：
- * 非空整数数组，去重保序（Set 的迭代序即首次出现序）。上限按去重后的
- * 个数算——真正进 SQL 的只有去重后的 id；超过上限抛的文案渲染层直接
- * toast。
+ * 批量通道的 caseIds（caseSetFolder / caseSetPriority / caseSetEnabled，批量
+ * 运行 uitest:runMany 也过这一道——上限对批量运行同样生效）：非空整数数组，
+ * 去重保序（Set 的迭代序即首次出现序）。上限按去重后的个数算——真正进
+ * SQL 的只有去重后的 id；超过上限抛的文案渲染层直接 toast。
  */
 export function requireCaseIds(value: unknown): number[] {
   if (!Array.isArray(value) || value.length === 0) {

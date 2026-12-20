@@ -342,14 +342,18 @@
  *   合；a2 的开始时刻钉在 X 上——from=X 含端点、to=X 不含端点（ISO 字符串
  *   与 Date 实例两种入参）；带 status 筛选时 counts 与无筛选时相同；分页三
  *   页；他人用例回空页、他空间的运行只在他空间的查询里出现；三条坏入参文
- *   案逐字。②搜索转义：`%`、`_`、单独一个反斜杠都按字面（不转义则分别多
- *   出三条 / 四条 / 报错）。③清理预览：期望字节数现算（a1 目录 + runs 目
- *   录下全部孤儿目录），预览零写入，180 天不算 100 天前的 b1 而孤儿仍计
- *   入，两条坏入参文案逐字。④清理真删：候选的行与目录、孤儿目录都没了，
- *   非候选的原样，最近结果重算（运行中的不占位、没有已收口运行的清空），
- *   再预览全 0。⑤分批：新用例直插 501 条 40 天前的运行，预览恰多 501、
- *   真删后全部没了——分批的事务（500 + 1）在真库上清得掉。没有钉的：
- *   「运行中的不删」只被时间条件掩护。排在最后，留下的数据没有后续路径。
+ *   案逐字。②搜索转义：`%`、`_`、反斜杠三个 LIKE 特殊字符按字面。
+ *   判别点是「反斜杠 + 乙」：不转义反斜杠时它吃掉自己、模式变成搜
+ *   「乙」，会带出 b1；单独一个反斜杠转不转义都空、不抛（这一条没有判
+ *   别力）。③清理预览：期望字节数现算（a1 目录 + runs 目录下全部孤儿目
+ *   录），预览零写入，180 天不算 100 天前的 b1 而孤儿仍计入，两条坏入
+ *   参文案逐字。④清理真删：候选的行与目录、孤儿目录都没了，非候选的
+ *   原样，最近结果重算（甲指向 a2、乙清空、丙丁不动），再预览全 0。
+ *   ⑤分批：新用例直插 501 条 40 天前的运行，预览恰多 501、真删后全部
+ *   没了——分批的事务（500 + 1）在真库上清得掉；另两条不删的也钉在这
+ *   里——运行中的（40 天前开始、没有结束时间）与近期结束的（40 天前开
+ *   始、10 天前结束）都不在候选里，真删后还在。排在最后，留下的数据没
+ *   有后续路径。
  *
  * 运行：npm run test:e2e:uitest（node 原生 types，文件名无 .test. 段不进
  * vitest 常规集）。与 server e2e-smoke（tests/ai/console/e2e-smoke.ts）的
@@ -10121,6 +10125,16 @@ interface PathUChunked {
   last: number;
   startedAtMs: number;
 }
+/** 场景⑤里两条不删的运行：运行中的 r1（没有结束时间）与它所属的用例、
+ *  10 天前才结束的 f1 与它所属的用例；两条都是 40 天前开始的 */
+interface PathUProtected {
+  runningCaseId: number;
+  runningRunId: number;
+  recentCaseId: number;
+  recentRunId: number;
+  startedAtMs: number;
+  finishedAtMs: number;
+}
 
 /** 直插一条运行（执行时步骤快照恒 "[]"），回 id */
 async function insertRun(
@@ -10205,14 +10219,15 @@ async function orphanDirIdsOf(deps: PathUDeps): Promise<number[]> {
   return ids.filter((id) => !aliveIds.has(id));
 }
 /** 用例三个「最近」字段的取证面 */
-async function lastRunFace(
-  deps: PathUDeps,
-  caseId: number,
-): Promise<{
+interface LastRunFace {
   lastRunId: number | null;
   lastRunStatus: string | null;
   lastRunAtMs: number | null;
-}> {
+}
+async function lastRunFace(
+  deps: PathUDeps,
+  caseId: number,
+): Promise<LastRunFace> {
   const row = await deps.prisma.testCase.findUniqueOrThrow({
     where: { id: caseId },
     select: { lastRunId: true, lastRunStatus: true, lastRunAt: true },
@@ -10222,6 +10237,14 @@ async function lastRunFace(
     lastRunStatus: row.lastRunStatus,
     lastRunAtMs: row.lastRunAt?.getTime() ?? null,
   };
+}
+/** 几个用例的最近结果取证面（按入参顺序，逐个读） */
+async function lastRunFaces(deps: PathUDeps, caseIds: number[]) {
+  const faces: LastRunFace[] = [];
+  for (const caseId of caseIds) {
+    faces.push(await lastRunFace(deps, caseId));
+  }
+  return faces;
 }
 /** 日期值在通道出参里的运行时形状 */
 const shapeOf = (value: unknown): string =>
@@ -10347,28 +10370,37 @@ async function writePathUArtifacts(
   });
 }
 
-/** 夹具·最近结果：直插的运行不写用例的三个「最近」字段——一条裸 UPDATE 把
- *  甲钉到 a1（passed）、乙钉到 b1（error），日期只绑 Date 对象 */
+/** 把用例的三个「最近」字段钉在某条运行上（直插的运行不写它们；日期只绑
+ *  Date 对象） */
+async function pinLastRun(
+  prisma: PathUPrisma,
+  caseId: number,
+  runId: number,
+  status: string,
+  at: Date,
+): Promise<void> {
+  await prisma.$executeRawUnsafe(
+    "UPDATE testCase SET lastRunId = ?, lastRunStatus = ?, lastRunAt = ? WHERE id = ?",
+    runId,
+    status,
+    at,
+    caseId,
+  );
+}
+
+/** 夹具·最近结果：甲钉到 a1（passed）、乙钉到 b1（error） */
 async function pinPathULastRun(
   deps: PathUDeps,
   fx: PathUFixture,
 ): Promise<void> {
-  const pin =
-    "UPDATE testCase SET lastRunId = ?, lastRunStatus = ?, lastRunAt = ? WHERE id = ?";
-  await deps.prisma.$executeRawUnsafe(
-    pin,
+  await pinLastRun(
+    deps.prisma,
+    fx.caseA,
     fx.a1,
     "passed",
     plus1s(fx.a1StartedAt),
-    fx.caseA,
   );
-  await deps.prisma.$executeRawUnsafe(
-    pin,
-    fx.b1,
-    "error",
-    fx.b1StartedAt,
-    fx.caseB,
-  );
+  await pinLastRun(deps.prisma, fx.caseB, fx.b1, "error", fx.b1StartedAt);
 }
 
 /** 夹具入口：用例、六条运行、目录与最近结果 */
@@ -10593,7 +10625,10 @@ async function pathUListAll(deps: PathUDeps, fx: PathUFixture): Promise<void> {
   );
 }
 
-/** 场景②·四个搜索词：`%` 与 `_` 按字面、完整用例名、去首尾空格 */
+/** 场景②·六个搜索词：`%`、`_`、反斜杠三个 LIKE 特殊字符按字面，用例名的
+ *  一部分，去首尾空格。反斜杠的判别点是「反斜杠 + 乙」：不转义反斜杠时它
+ *  吃掉自己、模式变成「%乙%」，会带出乙的 b1；单独一个反斜杠转不转义都空
+ *  （反斜杠转义掉的是包裹的百分号，SQLite 不报错）——只钉「空、不抛」 */
 async function expectUSearchTerms(
   deps: PathUDeps,
   fx: PathUFixture,
@@ -10601,7 +10636,9 @@ async function expectUSearchTerms(
   for (const [what, search, expected] of [
     ["% 是字面", "批2-1%", [fx.b1]],
     ["_ 是字面", "批2-_", []],
-    ["完整用例名", PATH_U_CASE_A_NAME, [fx.a3, fx.a2, fx.a1]],
+    ["单独一个反斜杠", "\\", []],
+    ["反斜杠 + 乙（反斜杠是字面）", "\\乙", []],
+    ["用例名的一部分", "批2-10甲", [fx.a3, fx.a2, fx.a1]],
     ["带首尾空格", `  ${PATH_U_CASE_B_NAME} `, [fx.b1]],
   ] as const) {
     const page = await listUruns(deps, { search });
@@ -10613,38 +10650,17 @@ async function expectUSearchTerms(
   }
 }
 
-/** 场景②·转义符：单独一个反斜杠按字面——空且不抛（不转义的话 ESCAPE 后面
- *  没有字符，SQLite 会报错） */
-async function expectUBackslashSearch(deps: PathUDeps): Promise<void> {
-  const thrown = await deps.caller.rejectionOf(
-    "uitest:runListAll",
-    runListInput(deps, { search: "\\" }),
-  );
-  if (thrown) {
-    fail(
-      "路径U 搜索转义（反斜杠）",
-      `搜一个反斜杠不应抛，实抛「${thrown.message}」`,
-    );
-  }
-  deepStrictEqual(
-    await listUruns(deps, { search: "\\" }),
-    EMPTY_RUN_PAGE,
-    "search「\\」（反斜杠是字面）：空",
-  );
-}
-
 /** 场景②：搜索转义——LIKE 的通配符（% _）与转义符（\）按字面匹配（R-3）。
  *  甲乙两个名字的前缀只差最后一个字符：不转义的话「批2-1%」会带出甲的三条、
- *  「批2-_」会命中四条 */
+ *  「批2-_」会命中四条；不转义反斜杠的话「反斜杠 + 乙」会带出乙 */
 async function pathUSearchEscape(
   deps: PathUDeps,
   fx: PathUFixture,
 ): Promise<void> {
   await expectUSearchTerms(deps, fx);
-  await expectUBackslashSearch(deps);
   pass(
     "路径U 搜索转义（真库）",
-    `真 SQLite 上 LIKE ... ESCAPE：用例名「${PATH_U_CASE_A_NAME}」与「${PATH_U_CASE_B_NAME}」的前缀只差最后一个字符——search「批2-1%」→ 只 [b1 ${fx.b1}]（% 是字面；不转义会把甲的三条也带出来）、「批2-_」→ []（不转义 _ 匹配任意一个字符，会命中甲乙全部四条）、单独一个反斜杠 → [] 且不抛（不转义的话 ESCAPE 后面没有字符，SQLite 会报错）、「${PATH_U_CASE_A_NAME}」→ [a3, a2, a1]、「  ${PATH_U_CASE_B_NAME} 」（带首尾空格）→ [b1]`,
+    `真 SQLite 上 LIKE ... ESCAPE：用例名「${PATH_U_CASE_A_NAME}」与「${PATH_U_CASE_B_NAME}」的前缀只差最后一个字符——search「批2-1%」→ 只 [b1 ${fx.b1}]（% 是字面；不转义会把甲的三条也带出来）、「批2-_」→ []（不转义 _ 匹配任意一个字符，会命中甲乙全部四条）、「反斜杠 + 乙」→ []（反斜杠是字面；不转义时反斜杠吃掉自己、模式变成搜「乙」，会带出 b1）、单独一个反斜杠 → [] 且不抛（这一条没有判别力：转不转义都空）、「批2-10甲」→ [a3, a2, a1]、「  ${PATH_U_CASE_B_NAME} 」（带首尾空格）→ [b1]`,
   );
 }
 
@@ -10668,14 +10684,52 @@ async function expectedPruneBytes(
   return { a1Bytes, orphans, bytes };
 }
 
-/** 场景③·库与目录的取证面：运行行数、步骤结果行数、本路径建的四个目录在不在 */
+/** 预览之前四个用例的最近结果该有的样子：夹具把甲钉到 a1（passed，a1 开始
+ *  + 1s）、乙钉到 b1（error，b1 的开始时刻）；丙、丁夹具没钉，三个字段是
+ *  空值 */
+const pinnedLastRuns = (fx: PathUFixture): LastRunFace[] => [
+  {
+    lastRunId: fx.a1,
+    lastRunStatus: "passed",
+    lastRunAtMs: plus1s(fx.a1StartedAt).getTime(),
+  },
+  {
+    lastRunId: fx.b1,
+    lastRunStatus: "error",
+    lastRunAtMs: fx.b1StartedAt.getTime(),
+  },
+  NO_LAST_RUN,
+  NO_LAST_RUN,
+];
+
+/** 场景③·库与目录的取证面：运行行数、步骤结果行数、本路径建的四个目录在
+ *  不在、甲乙丙丁的最近结果（预览不得动它们；真删那组的「重算」靠它不
+ *  空真） */
 async function pruneStateFace(deps: PathUDeps, fx: PathUFixture) {
   const { prisma } = deps;
   return {
     runs: await prisma.testRun.count(),
     steps: await prisma.testStepResult.count(),
     dirs: ownDirsFace(deps, fx),
+    lastRuns: await lastRunFaces(deps, [
+      fx.caseA,
+      fx.caseB,
+      fx.caseC,
+      fx.caseD,
+    ]),
   };
+}
+
+/** 场景③·预览前的前置取证：本路径建的四个目录都在，甲、乙的最近结果钉在
+ *  a1（passed）、b1（error）上，丙、丁的是空值。回取证面（预览之后要原样） */
+async function expectUPinnedState(deps: PathUDeps, fx: PathUFixture) {
+  const face = await pruneStateFace(deps, fx);
+  deepStrictEqual(
+    face,
+    { ...face, dirs: [true, true, true, true], lastRuns: pinnedLastRuns(fx) },
+    "前置：本路径建的四个目录都在，甲、乙的最近结果钉在 a1（passed）、b1（error）上，丙、丁的是空值",
+  );
+  return face;
 }
 
 /** 场景③·预览 30 天：候选两条、字节数 = a1 目录 + 全部孤儿目录，且零写入。
@@ -10685,12 +10739,7 @@ async function expectUPrunePreview(
   fx: PathUFixture,
   bytes: number,
 ): Promise<{ runsBefore: number; stepsBefore: number }> {
-  const before = await pruneStateFace(deps, fx);
-  deepStrictEqual(
-    before.dirs,
-    [true, true, true, true],
-    "前置：本路径建的四个目录都在",
-  );
+  const before = await expectUPinnedState(deps, fx);
   deepStrictEqual(
     await pruneU(deps, 30, true),
     { count: 2, bytes },
@@ -10699,7 +10748,7 @@ async function expectUPrunePreview(
   deepStrictEqual(
     await pruneStateFace(deps, fx),
     before,
-    "预览零写入：运行行与步骤结果行数不变，本路径建的四个目录都还在",
+    "预览零写入：运行行与步骤结果行数不变，本路径建的四个目录都还在，四个用例的最近结果没动",
   );
   return { runsBefore: before.runs, stepsBefore: before.steps };
 }
@@ -10755,7 +10804,7 @@ async function pathUPrunePreview(
   await expectUPruneBadInput(deps);
   pass(
     "路径U 清理预览（真库真目录）",
-    `真 prisma + 真目录：runs 目录下整数名、库里没有对应运行行的孤儿目录共 ${orphans.length} 个（本路径造的 ${PATH_U_ORPHAN_DIR} 在内），期望字节数现算 = a1 目录 ${a1Bytes} + 孤儿目录之和 = ${bytes}；预览 30 天 → { count: 2, bytes: ${bytes} }（候选 a1 40 天前、b1 100 天前；1 天前的 a2、运行中的 a3、他人的 c1、他空间的 d1 都不是候选），预览后运行行与步骤结果行数不变（${runsBefore} / ${stepsBefore}），本路径建的四个目录都还在；预览 180 天 → { count: 0, bytes: ${bytes - a1Bytes} }（b1 不算，孤儿仍计入）；beforeDays=7 被拒「beforeDays 必须为 30 / 90 / 180」、dryRun 缺省被拒「dryRun 必须为布尔值」`,
+    `真 prisma + 真目录：runs 目录下整数名、库里没有对应运行行的孤儿目录共 ${orphans.length} 个（本路径造的 ${PATH_U_ORPHAN_DIR} 在内），期望字节数现算 = a1 目录 ${a1Bytes} + 孤儿目录之和 = ${bytes}；预览 30 天 → { count: 2, bytes: ${bytes} }（候选 a1 40 天前、b1 100 天前；1 天前的 a2、运行中的 a3、他人的 c1、他空间的 d1 都不是候选），预览后运行行与步骤结果行数不变（${runsBefore} / ${stepsBefore}），本路径建的四个目录都还在、四个用例的最近结果没动（预览前的取证面：甲钉 a1、乙钉 b1，丙丁空值）；预览 180 天 → { count: 0, bytes: ${bytes - a1Bytes} }（b1 不算，孤儿仍计入）；beforeDays=7 被拒「beforeDays 必须为 30 / 90 / 180」、dryRun 缺省被拒「dryRun 必须为布尔值」`,
   );
   return bytes;
 }
@@ -10794,20 +10843,26 @@ async function expectUPrunedRowsAndDirs(deps: PathUDeps, fx: PathUFixture) {
   );
 }
 
-/** 场景④·真删后的最近结果：甲重算到 a2（failed，运行中的 a3 不占位），乙
- *  没有已收口的运行、三个字段清空；再预览全 0（写死的 0） */
+/** 场景④·真删后四个用例的最近结果该有的样子：甲 → a2（failed，a2 结束的
+ *  时刻；运行中的 a3 不占位），乙 → 清空（没有已收口的运行），丙、丁 → 仍
+ *  是空值（不是候选，没被重算） */
+const recomputedLastRuns = (fx: PathUFixture): LastRunFace[] => [
+  {
+    lastRunId: fx.a2,
+    lastRunStatus: "failed",
+    lastRunAtMs: plus1s(fx.x).getTime(),
+  },
+  NO_LAST_RUN,
+  NO_LAST_RUN,
+  NO_LAST_RUN,
+];
+
+/** 场景④·真删后的最近结果重算取证；再预览全 0（写死的 0） */
 async function expectURecomputedLastRun(deps: PathUDeps, fx: PathUFixture) {
   deepStrictEqual(
-    [await lastRunFace(deps, fx.caseA), await lastRunFace(deps, fx.caseB)],
-    [
-      {
-        lastRunId: fx.a2,
-        lastRunStatus: "failed",
-        lastRunAtMs: plus1s(fx.x).getTime(),
-      },
-      NO_LAST_RUN,
-    ],
-    "甲的最近结果重算到 a2（failed，lastRunAt = a2 的结束时间），乙的三个字段清空",
+    await lastRunFaces(deps, [fx.caseA, fx.caseB, fx.caseC, fx.caseD]),
+    recomputedLastRuns(fx),
+    "甲的最近结果重算到 a2（failed，lastRunAt = a2 的结束时间），乙的三个字段清空；丙、丁的三个字段仍是空值（不是候选，没被重算）",
   );
   deepStrictEqual(
     await pruneU(deps, 30, true),
@@ -10816,37 +10871,13 @@ async function expectURecomputedLastRun(deps: PathUDeps, fx: PathUFixture) {
   );
 }
 
-/** 场景④·前置取证：甲、乙的最近结果钉在 a1（passed）、b1（error）上（否则
- *  「重算」断言空真） */
-async function expectUPinnedLastRun(
-  deps: PathUDeps,
-  fx: PathUFixture,
-): Promise<void> {
-  deepStrictEqual(
-    [await lastRunFace(deps, fx.caseA), await lastRunFace(deps, fx.caseB)],
-    [
-      {
-        lastRunId: fx.a1,
-        lastRunStatus: "passed",
-        lastRunAtMs: plus1s(fx.a1StartedAt).getTime(),
-      },
-      {
-        lastRunId: fx.b1,
-        lastRunStatus: "error",
-        lastRunAtMs: fx.b1StartedAt.getTime(),
-      },
-    ],
-    "前置：甲、乙的最近结果钉在 a1（passed）、b1（error）上",
-  );
-}
-
-/** 场景④：清理真删——出参与预览相同；真删后的行、目录与最近结果各自取证 */
+/** 场景④：清理真删——出参与预览相同（「重算」的前置——甲 a1 / 乙 b1——由
+ *  第三组预览前的取证面钉住）；真删后的行、目录与最近结果各自取证 */
 async function pathUPruneApply(
   deps: PathUDeps,
   fx: PathUFixture,
   expectedBytes: number,
 ) {
-  await expectUPinnedLastRun(deps, fx);
   deepStrictEqual(
     await pruneU(deps, 30, false),
     { count: 2, bytes: expectedBytes },
@@ -10856,7 +10887,7 @@ async function pathUPruneApply(
   await expectURecomputedLastRun(deps, fx);
   pass(
     "路径U 清理真删（真库真目录）",
-    `真删 30 天 → { count: 2, bytes: ${expectedBytes} }：a1、b1 的运行行与 a1 的步骤结果行没了，a2 / a3 / c1 / d1 还在；<a1> 目录与本路径造的孤儿目录 ${PATH_U_ORPHAN_DIR} 没了（runs 目录下不再有整数名的孤儿目录——前面路径若留下孤儿也一并清掉），<a2>（有 trace.json）与 not-a-run 还在；甲的最近结果从 a1（passed）重算到 a2（failed，lastRunAt = a2 的结束时间），运行中的 a3 不占位；乙的最近结果三个字段清空；再预览一次 → { count: 0, bytes: 0 }`,
+    `真删 30 天 → { count: 2, bytes: ${expectedBytes} }：a1、b1 的运行行与 a1 的步骤结果行没了，a2 / a3 / c1 / d1 还在；<a1> 目录与本路径造的孤儿目录 ${PATH_U_ORPHAN_DIR} 没了（runs 目录下不再有整数名的孤儿目录——前面路径若留下孤儿也一并清掉），<a2>（有 trace.json）与 not-a-run 还在；甲的最近结果从 a1（passed）重算到 a2（failed，lastRunAt = a2 的结束时间），运行中的 a3 不占位；乙的最近结果三个字段清空；丙、丁不是候选、没被重算，三个字段仍是空值；再预览一次 → { count: 0, bytes: 0 }`,
   );
 }
 
@@ -10930,18 +10961,17 @@ async function chunkedFace(deps: PathUDeps, fat: PathUChunked) {
   };
 }
 
-/** 场景⑤·最近结果：一条裸 UPDATE 把用例的三个「最近」字段钉在这批的最后
- *  一条上 */
+/** 场景⑤·最近结果：用例的三个「最近」字段钉在这批的最后一条上 */
 async function pinChunkedLastRun(
   deps: PathUDeps,
   fat: PathUChunked,
 ): Promise<void> {
-  await deps.prisma.$executeRawUnsafe(
-    "UPDATE testCase SET lastRunId = ?, lastRunStatus = ?, lastRunAt = ? WHERE id = ?",
+  await pinLastRun(
+    deps.prisma,
+    fat.caseId,
     fat.last,
     "passed",
     new Date(fat.startedAtMs),
-    fat.caseId,
   );
 }
 
@@ -10979,15 +11009,123 @@ async function expectUChunkedCleared(
   );
 }
 
+/** 经通道建一个用例（本路径空间），回 id */
+async function createUcase(deps: PathUDeps, name: string): Promise<number> {
+  const { call, workspaceId } = deps.caller;
+  const created = await call<PathTCaseRow>("uitest:caseCreate", {
+    workspaceId,
+    name,
+  });
+  return created.id;
+}
+
+/** 场景⑤·夹具：r1——运行中，40 天前开始、没有结束时间；所属用例的最近
+ *  结果钉在它上（它若被误删，重算会把三个字段清空——断言靠这一点变红） */
+async function seedRunningProtected(deps: PathUDeps, startedAt: Date) {
+  const caseId = await createUcase(deps, "e2e 批2-运行中");
+  const runId = await insertRun(
+    deps.prisma,
+    caseId,
+    "replay",
+    "running",
+    startedAt,
+  );
+  await pinLastRun(deps.prisma, caseId, runId, "running", startedAt);
+  return { caseId, runId };
+}
+
+/** 场景⑤·夹具：f1——passed，40 天前开始、10 天前才结束 */
+async function seedRecentProtected(
+  deps: PathUDeps,
+  at: { startedAt: Date; finishedAt: Date },
+) {
+  const caseId = await createUcase(deps, "e2e 批2-近期结束");
+  const runId = await insertRun(
+    deps.prisma,
+    caseId,
+    "replay",
+    "passed",
+    at.startedAt,
+    {
+      finishedAt: at.finishedAt,
+    },
+  );
+  return { caseId, runId };
+}
+
+/** 场景⑤·夹具：另建两个用例各直插一条 40 天前开始的运行——r1 运行中、f1
+ *  10 天前才结束；按开始时间它们本该是候选，按状态与结束时间不是 */
+async function seedProtectedRuns(deps: PathUDeps): Promise<PathUProtected> {
+  const startedAt = daysAgo(40);
+  const finishedAt = daysAgo(10);
+  const running = await seedRunningProtected(deps, startedAt);
+  const recent = await seedRecentProtected(deps, { startedAt, finishedAt });
+  return {
+    runningCaseId: running.caseId,
+    runningRunId: running.runId,
+    recentCaseId: recent.caseId,
+    recentRunId: recent.runId,
+    startedAtMs: startedAt.getTime(),
+    finishedAtMs: finishedAt.getTime(),
+  };
+}
+
+/** 场景⑤·两条不删的取证面：运行行（id、状态、结束时刻，id 升序）与 r1
+ *  所属用例的最近结果 */
+async function protectedFace(deps: PathUDeps, prot: PathUProtected) {
+  const left = await deps.prisma.testRun.findMany({
+    where: { id: { in: [prot.runningRunId, prot.recentRunId] } },
+    select: { id: true, status: true, finishedAt: true },
+    orderBy: { id: "asc" },
+  });
+  return {
+    runs: left.map((row) => ({
+      id: row.id,
+      status: row.status,
+      finishedAtMs: row.finishedAt?.getTime() ?? null,
+    })),
+    runningCase: await lastRunFace(deps, prot.runningCaseId),
+  };
+}
+
+/** 场景⑤·两条不删的该有的样子（夹具刚建好时与真删之后期望相同） */
+const protectedExpect = (prot: PathUProtected) => ({
+  runs: [
+    { id: prot.runningRunId, status: "running", finishedAtMs: null },
+    { id: prot.recentRunId, status: "passed", finishedAtMs: prot.finishedAtMs },
+  ],
+  runningCase: {
+    lastRunId: prot.runningRunId,
+    lastRunStatus: "running",
+    lastRunAtMs: prot.startedAtMs,
+  },
+});
+
+/** 场景⑤·两条不删的取证（夹具刚建好时与真删之后各一次，期望相同） */
+async function expectUProtectedRuns(
+  deps: PathUDeps,
+  prot: PathUProtected,
+  when: string,
+) {
+  deepStrictEqual(
+    await protectedFace(deps, prot),
+    protectedExpect(prot),
+    `${when}：运行中的运行 ${prot.runningRunId}（40 天前开始、没有结束时间）与 10 天前才结束的运行 ${prot.recentRunId}（40 天前开始）都在，前一条所属用例的最近结果仍指向它`,
+  );
+}
+
 /** 场景⑤·先预览后真删，出参相同：count 恰比上一组之后的基础值多 501（本批
- *  没有目录，bytes 不变） */
+ *  没有目录，bytes 不变）；r1、f1 不算在 count 里 */
 async function expectUChunkedPruneOut(deps: PathUDeps, base: PathUPruneResult) {
   const expected = {
     count: base.count + PATH_U_CHUNKED_RUNS,
     bytes: base.bytes,
   };
   for (const [dryRun, what] of [
-    [true, "候选恰比上一组之后的基础值多 501 条（本批没有目录，bytes 不变）"],
+    [
+      true,
+      "候选恰比上一组之后的基础值多 501 条（本批没有目录，bytes 不变；运行中的 r1 与 10 天前才结束的 f1 不算）",
+    ],
     [false, "与预览相同"],
   ] as const) {
     deepStrictEqual(
@@ -10999,17 +11137,22 @@ async function expectUChunkedPruneOut(deps: PathUDeps, base: PathUPruneResult) {
 }
 
 /** 场景⑤：分批的事务在真库上清得掉——预览的 count 恰比上一组之后的基础值
- *  多 501，真删后 501 条运行行与步骤结果行全部没了、最近结果清空 */
+ *  多 501，真删后 501 条运行行与步骤结果行全部没了、最近结果清空；另两条
+ *  按开始时间本该是候选、按状态与结束时间不是的运行（r1 运行中、f1 近期
+ *  才结束）不算在 count 里、真删后还在 */
 async function pathUPruneChunked(deps: PathUDeps): Promise<void> {
   const base = await pruneU(deps, 30, true);
   const fat = await seedChunkedRuns(deps);
   await pinChunkedLastRun(deps, fat);
   await expectUChunkedSeeded(deps, fat);
+  const prot = await seedProtectedRuns(deps);
+  await expectUProtectedRuns(deps, prot, "夹具刚建好时");
   await expectUChunkedPruneOut(deps, base);
   await expectUChunkedCleared(deps, fat);
+  await expectUProtectedRuns(deps, prot, "真删后");
   pass(
     "路径U 清理分批（真库）",
-    `经通道建新用例「e2e 批2-${PATH_U_CHUNKED_RUNS}条」（case ${fat.caseId}），prisma.testRun.createMany 直插 ${PATH_U_CHUNKED_RUNS} 条 40 天前的 passed 运行（id ${fat.first}..${fat.last} 连续，开始与结束时间显式给，stepsSnapshotJson 为 "[]"）、每条一条步骤结果行，最近结果用一条裸 UPDATE 钉在最后一条上：预览 30 天的 count 恰比上一组之后的基础值（${base.count} 条 / ${base.bytes} 字节）多 ${PATH_U_CHUNKED_RUNS}，真删后 ${PATH_U_CHUNKED_RUNS} 条运行行与步骤结果行全部没了、用例的 lastRunId 为 null——分批的事务（500 + 1）在真库上清得掉`,
+    `经通道建新用例「e2e 批2-${PATH_U_CHUNKED_RUNS}条」（case ${fat.caseId}），prisma.testRun.createMany 直插 ${PATH_U_CHUNKED_RUNS} 条 40 天前的 passed 运行（id ${fat.first}..${fat.last} 连续，开始与结束时间显式给，stepsSnapshotJson 为 "[]"）、每条一条步骤结果行，最近结果钉在最后一条上；另建两个用例各直插一条 40 天前开始的运行——运行中的 ${prot.runningRunId}（没有结束时间，所属用例 ${prot.runningCaseId} 的最近结果钉在它上）与 10 天前才结束的 ${prot.recentRunId}（passed）：预览 30 天的 count 恰比上一组之后的基础值（${base.count} 条 / ${base.bytes} 字节）多 ${PATH_U_CHUNKED_RUNS}（这两条不算），真删后 ${PATH_U_CHUNKED_RUNS} 条运行行与步骤结果行全部没了、用例的 lastRunId 为 null，这两条还在、运行中那条所属用例的最近结果仍指向它——分批的事务（500 + 1）在真库上清得掉，「运行中的不删」与「按结束时间算」各钉了一条`,
   );
 }
 
@@ -11022,10 +11165,10 @@ async function pathUPruneChunked(deps: PathUDeps): Promise<void> {
  * 有证据。为什么用自己的工作空间：同一个用户在路径 D 的空间里已有前面各
  * 路径留下的几十条运行，「恰四条」的全集断言与 offset 越界在那里无从判别
  * ——本路径给同一个用户新建一个空间，夹具与查询都落在它里面；运行目录是
- * 全机一份，前面路径留下的孤儿目录照单全收（期望字节数现算）。没有钉的：
- * 「运行中的不删」只被时间条件掩护（a3 是现在开始的——status <> 'running'
- *  字面量写错时这条路径不会红）。排在最后：留下的运行中的 a3、用例与 <a2>
- *  目录没有后续路径可影响。
+ * 全机一份，前面路径留下的孤儿目录照单全收（期望字节数现算）。「运行中的
+ * 不删」与「按结束时间算」在第五组各钉一条：a3 是现在开始的，只靠它时
+ * status <> 'running' 与 COALESCE 写错都不会红。排在最后：留下的运行中的
+ * a3 与 r1、用例与 <a2> 目录没有后续路径可影响。
  */
 async function runPathU(): Promise<void> {
   const prisma = (await import("../../../electron/commons/prisma-client.ts"))

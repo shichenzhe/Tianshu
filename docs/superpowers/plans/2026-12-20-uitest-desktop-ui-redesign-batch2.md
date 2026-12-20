@@ -793,8 +793,8 @@ Expected: 64 条全 PASS（这一步只证明抽取没有改变行为）
    - 归属：`caseId: 丙` → `{ rows: [], total: 0, counts: { passed: 0, failed: 0, error: 0, running: 0 } }`；`workspaceId: PATH_T_OTHER_WORKSPACE_ID` → 不含 `d1`。
    - 坏入参：`limit: 0`、`status: "x"`、`from: "yesterday"` 各被拒，文案逐字（「limit 必须为 1–200 的整数」「status 必须为 running / passed / failed / error」「from 必须为合法时间」）。
 2. `pass("路径U 搜索转义（真库）", …)`——`search: "批2-1%"` → 只 `[b1]`（`%` 是字面；不转义的话它是通配符，会把 `批2-10甲` 的三条也带出来）；`search: "批2-_"` → 空（没有名字含下划线；不转义的话 `_` 匹配任意一个字符，会命中甲乙全部四条）；搜一个反斜杠（JS 里写成 `"\\"`）→ 空、不抛（不转义的话 `ESCAPE '\'` 后面没有字符，SQLite 会报错）；`search: "批2-10甲"` → `[a3, a2, a1]`；`search: "  批2-1%乙 "` → `[b1]`。
-3. `pass("路径U 清理预览（真库真目录）", …)`——`runPrune({ workspaceId, beforeDays: 30, dryRun: true })` → `{ count: 2, bytes: 1536 }`（候选 `a1`、`b1`；`a1` 的 1024 + 孤儿的 512；`b1` 没有目录）；库里行数不变、四个目录都还在；`beforeDays: 180` → `{ count: 0, bytes: 512 }`（100 天前的 `b1` 不算，孤儿仍计入）；`beforeDays: 7` 被拒「beforeDays 必须为 30 / 90 / 180」；`dryRun` 缺省被拒「dryRun 必须为布尔值」。
-4. `pass("路径U 清理真删（真库真目录）", …)`——`runPrune({ workspaceId, beforeDays: 30, dryRun: false })` → `{ count: 2, bytes: 1536 }`；`a1`、`b1` 的运行行没了，`a1` 的步骤结果行没了；`a2`、`a3`、`c1`、`d1` 还在；`<a1>` 目录与孤儿目录没了，`<a2>` 目录（有 `trace.json`）与 `not-a-run` 还在；甲的 `lastRunId === a2` 且 `lastRunStatus === "failed"`（重算取最近一条已收口的运行，运行中的 `a3` 不算），乙的 `lastRunId === null`；再预览一次 → `{ count: 0, bytes: 0 }`。
+3. `pass("路径U 清理预览（真库真目录）", …)`——期望字节数不写死：前面的路径可能留下孤儿目录（删用例不回收运行目录），所以测试先自己算一遍 `expectedBytes` = `a1` 目录的字节数（1024）+ `uitestRunsDir()` 下每个「名字是整数、`testRun` 里没有对应行」的目录的字节数之和（用 `fs.readdirSync` + `prisma.testRun.findMany({ select: { id: true } })` 算，目录内字节用 `nodeRunArtifacts.dirBytes`）。然后 `runPrune({ workspaceId, beforeDays: 30, dryRun: true })` → `{ count: 2, bytes: expectedBytes }`（候选 `a1`、`b1`；`b1` 没有目录）；库里行数不变、本路径建的四个目录都还在；`beforeDays: 180` → `{ count: 0, bytes: expectedBytes - 1024 }`（100 天前的 `b1` 不算，孤儿仍计入）；`beforeDays: 7` 被拒「beforeDays 必须为 30 / 90 / 180」；`dryRun` 缺省被拒「dryRun 必须为布尔值」。
+4. `pass("路径U 清理真删（真库真目录）", …)`——`runPrune({ workspaceId, beforeDays: 30, dryRun: false })` → `{ count: 2, bytes: expectedBytes }`；`a1`、`b1` 的运行行没了，`a1` 的步骤结果行没了；`a2`、`a3`、`c1`、`d1` 还在；`<a1>` 目录与本路径建的孤儿目录没了（前面路径留下的孤儿目录顺带清掉），`<a2>` 目录（有 `trace.json`）与 `not-a-run` 还在；甲的 `lastRunId === a2` 且 `lastRunStatus === "failed"`（重算取最近一条已收口的运行，运行中的 `a3` 不算），乙的 `lastRunId === null`；再预览一次 → `{ count: 0, bytes: 0 }`（孤儿已全部清掉——这一条是写死的 0）。
 
 主序列加注释「㉓ 路径 U：运行记录查询与清理旧记录（DR 批2 Task 3 收口门；真 prisma + 真 SQLite + 真目录上经已注册的通道 handler……排在路径 T 之后）」。
 
@@ -1054,7 +1054,7 @@ it.each([
   [{ kind: "act", action: "fill", locators: byRole("手机号"), value: "13800000000" }, "在「手机号」输入 13800000000"],
   [{ kind: "act", action: "check", locators: byRole("使用积分") }, "勾选「使用积分」"],
   [{ kind: "act", action: "press", value: "Enter" }, "按 Enter"],
-  [{ kind: "act", action: "drag", locators: byRole("源"), to: "目标" }, "把「源」拖到「目标」"],
+  [{ kind: "act", action: "drag", locators: byRole("源"), to: byRole("目标") }, "把「源」拖到「目标」"],
   [{ kind: "act", action: "upload", locators: byRole("上传"), files: ["a.txt", "b.txt"] }, "上传 2 个文件"],
   [{ kind: "expect", matcher: "text", locators: byRole("标题"), args: { text: "欢迎" } }, "文本包含「欢迎」"],
   [{ kind: "expect", matcher: "visible", locators: byRole("提交"), not: true }, "不可见"],
@@ -1161,7 +1161,7 @@ Expected: FAIL——找不到模块 `run-list` / `run-viewer` / `step-sentence`
 | | | `sentence.waitNetworkidle` | `等网络空闲` |
 | | | `sentence.waitNetMock` | `等请求命中 {{times}} 次` |
 | | | `sentence.waitNetMockAny` | `等请求命中` |
-| `sentence.withTarget` | `{{target}} {{text}}` | `sentence.screenshot` | `截图` |
+| | | `sentence.screenshot` | `截图` |
 | | | `sentence.screenshotNote` | `截图（{{note}}）` |
 | | | `sentence.loopOver` | `遍历 {{over}}` |
 | | | `sentence.loopCount` | `循环 {{count}} 次` |
@@ -1169,7 +1169,7 @@ Expected: FAIL——找不到模块 `run-list` / `run-viewer` / `step-sentence`
 | | | `sentence.branch` | `分支：{{left}} {{op}} {{right}}` |
 | | | `sentence.branchNoRight` | `分支：{{left}} {{op}}` |
 
-拼装规则：`locatorLabel(step.locators)` 非 null 时作 `target`；`step.frames` 非空时整句套 `sentence.inFrame`；`step.dialog` 带了在句尾接 `dialogAccept` / `dialogDismiss`；`expect` 带 `not` 在句首加 `sentence.not`；元素类断言（text / visible / value / count / attr / enabled / editable / checked）在有 `target` 时前面拼「`{{target}}` 」（`sentence.withTarget` = `{{target}} {{text}}`）。act 的 `to` 是拖拽目标的定位链，`targetName` 同 `locatorLabel`。
+拼装规则：`locatorLabel(step.locators)` 非 null 时作 `target`（只有 act 的句子把目标写进句子——`点击「查询」`、`在「手机号」输入 …`）；`step.frames` 非空时整句套 `sentence.inFrame`；`step.dialog` 带了在句尾接 `dialogAccept` / `dialogDismiss`；`expect` 带 `not` 在句首加 `sentence.not`。**断言（expect）的句子里不带目标**——规格 DR9 把目标放在单独的「定位器列」里；运行页的步骤清单在句子后面接灰色的 `locatorLabel` 后缀（Task 6）。act 的 `to` 是拖拽目标的定位链（`LocatorChain`），`locatorLabel(step.to)` 取它的名字。
 
 - [ ] **Step 7: 抽出 `useWorkspaceList`，`use-case-table.ts` 改用它**
 
@@ -1282,7 +1282,7 @@ describe("useRunStartedFollow", () => {
 迁自 `run-detail.test.tsx` 的 11 条，断言不变：
 
 - 344 `screenshotPath → readScreenshot → data URL img`、356 `点击缩略图弹出放大 Dialog`、362 `读取失败：占位文案不空白`（非视觉的失败步：直接显示 `run-step-shot`）。
-- 600 `视觉步三图并排`（本批的形态：打开「并排」后基线 / 实际 / 差异三张 `img` + `readScreenshot` 三路相对路径——迁过来时先点 `run-view-side-by-side`）、625 `diff 率徽标：detail 文案解析 25%`、632 `设为新基线按钮：terminal + 有 actual 可见；点击调 IPC（runId+stepIndex）+ 成功 toast`、641 `业务拒绝（ok:false）→ toast.error 携主进程 error 文案`、653 `gating：run running → 按钮不渲染`、660 `gating：无 actual → 按钮不渲染且不读实际图`、668 `非视觉步（act 失败）不渲染视觉块与按钮`、674 `捕获通过步（已捕获基线）：基线+实际两图、无 diff 图与徽标、按钮可用`。
+- 600 `视觉步三图并排`（本批的形态：打开「并排」后基线 / 实际 / 差异三张 `img` + `readScreenshot` 三路相对路径——迁过来时先点 `run-view-side-by-side`；674 同样要先开「并排」才看得见两张图）、625 `diff 率徽标：detail 文案解析 25%`、632 `设为新基线按钮：terminal + 有 actual 可见；点击调 IPC（runId+stepIndex）+ 成功 toast`、641 `业务拒绝（ok:false）→ toast.error 携主进程 error 文案`、653 `gating：run running → 按钮不渲染`、660 `gating：无 actual → 按钮不渲染且不读实际图`、668 `非视觉步（act 失败）不渲染视觉块与按钮`、674 `捕获通过步（已捕获基线）：基线+实际两图、无 diff 图与徽标、按钮可用`。
 
 新增 3 条：
 
@@ -1438,7 +1438,7 @@ describe("ErrorSummaryCard（DR 批2 Task 6，DR32）", () => {
   it("三个按钮：「让 AI 修复」回调 onHeal；「在编辑器里看这一步」链到 /module/ai/uitest/case/12?edit=1&step=2；「复制错误信息」把标题、原因、运行级错误拼进 clipboard", ...);
   it("运行级错误原样显示（run.error 进 pre）；没有失败步时标题是「运行异常」、原因是 run.error", ...);
   it("异常（error）的运行：不出「让 AI 修复」；未知类别显示「未知原因」", ...);
-  it("用例查不到（caseId 为 null）：不出「在编辑器里看这一步」", ...);
+  it("用例查不到（caseId 为 null）：不出「在编辑器里看这一步」与「让 AI 修复」", ...);
 });
 ```
 
@@ -1454,7 +1454,7 @@ Expected: FAIL——找不到模块 `run-viewer/step-list-pane`
   - 列表 `<ul role="listbox" aria-label={t("uitest:stepsLabel")}>`，每个组一个 `<li role="option" aria-selected data-testid="run-step-row" data-step-index={index}>`：状态点（`run-step-dot`，色取 Task 4 搬到 `lib/run-viewer.ts` 的 `STEP_DOT_CLASS`：通过 `bg-emerald-500`、失败与异常 `bg-destructive`、跳过 `bg-muted-foreground/40`）、序号 `index + 1`、类型徽标（`Badge variant="outline"`，`group.step` 有就 `t(kindLabelKey(group.step.kind))`，没有就 `group.rows.at(-1)?.stepKind ?? ""`）、一句话描述（`stepSentence(t, group.step)` 加上 `locatorLabel` 非 null 时的灰色后缀「 · 查询」）、耗时 `formatDuration(group.durationMs)`；`group.reason` 非 null 时下面一行红字（`run-step-reason`，`text-destructive`）。
   - 子行（`group.rows` 里除汇总行以外的每一行）：缩进的 `<li data-testid="run-step-child" data-child-index="k">`——色点、序号 `${index + 1}.${k}`、类型徽标（取该行的 `stepKind`）、`action`、失败或异常时红字的 `detail`（R-12）。
   - 点父行或子行都 `onSelect(group.index)`。父行与子行的本体各是一个占满宽度、左对齐的 `<button type="button">`（键盘可达）；子行缩进（`pl-6`）。
-- `error-summary-card.tsx`：容器 `run-error-card`；标题 `run-error-title`（`errorCard.stepCategory` = `第 {{step}} 步 · {{category}}`，`step = index + 1`，`category = t("uitest:failureHint_" + (run.failureCategory ?? "unknown"))`；没有失败步用 `errorCard.runLevel` = `运行异常`）；原因 `run-error-reason`；`run.error` 非 null 时下面是 `run.errorTitle` 加 `<pre data-testid="run-error-raw">`；按钮「让 AI 修复」（`run-heal`，仅 `run.status === "failed"`，文案 `run.healButton`）、「在编辑器里看这一步」（`run-open-in-editor`，`<Link>` 到 `/module/ai/uitest/case/${caseId}?edit=1&step=${index}`，仅有失败步且 `caseId !== null` 时出现，文案 `errorCard.openInEditor`）、「复制错误信息」（`run-copy-error`，`copyText([标题, 原因, run.error].filter(Boolean).join("\n"))`，成功后 2 秒内文案换成 `common:copied`「已复制」）。
+- `error-summary-card.tsx`：容器 `run-error-card`；标题 `run-error-title`（`errorCard.stepCategory` = `第 {{step}} 步 · {{category}}`，`step = index + 1`，`category = t("uitest:failureHint_" + (run.failureCategory ?? "unknown"))`；没有失败步用 `errorCard.runLevel` = `运行异常`）；原因 `run-error-reason`；`run.error` 非 null 时下面是 `run.errorTitle` 加 `<pre data-testid="run-error-raw">`；按钮「让 AI 修复」（`run-heal`，仅 `run.status === "failed"` 且 `caseId !== null`——修复要用到用例行，用例没了就无从修；与 Task 7 标题行的同一个条件，文案 `run.healButton`）、「在编辑器里看这一步」（`run-open-in-editor`，`<Link>` 到 `/module/ai/uitest/case/${caseId}?edit=1&step=${index}`，仅有失败步且 `caseId !== null` 时出现，文案 `errorCard.openInEditor`）、「复制错误信息」（`run-copy-error`，`copyText([标题, 原因, run.error].filter(Boolean).join("\n"))`，成功后 2 秒内文案换成 `common:copied`「已复制」）。
 
 本任务的文案键（`uitest.json` 两份同步，zh-CN 原文）：`stepsLabel` = `步骤`、`stepsFilter.all` = `全部`、`stepsFilter.problems` = `失败和异常`、`stepsFilter.skipped` = `跳过`、`errorCard.stepCategory` = `第 {{step}} 步 · {{category}}`、`errorCard.runLevel` = `运行异常`、`errorCard.openInEditor` = `在编辑器里看这一步`、`errorCard.copy` = `复制错误信息`。四态计数的文案用已有的 `uitest:status.passed` / `failed` / `error` / `skipped`。
 
@@ -1686,7 +1686,7 @@ git commit -m "feat(uitest): DR 批2 Task 8——运行记录页 RunsView、「�
 - Modify: `src-react/domains/ai/uitest/components/case-table/case-table.tsx`（DR20）
 - Modify: `src-react/domains/ai/uitest/views/CaseDetailView.tsx`（运行历史跳转、`runStarted` 跳转、去掉内嵌运行详情）
 - Delete: `src-react/domains/ai/uitest/components/RunDetail.tsx`、`tests/uitest/run-detail.test.tsx`
-- Modify: `tests/uitest/case-list.test.tsx`（DR20 两条）、`tests/uitest/case-detail-view.test.tsx`（9 条改写或删除）、`tests/uitest/credential-panel.test.tsx`（删末尾那条 RunDetail 用例与它的夹具、import）
+- Modify: `tests/uitest/case-list.test.tsx`（DR20 两条）、`tests/uitest/case-detail-view.test.tsx`（8 条：4 条改写、4 条删除）、`tests/uitest/credential-panel.test.tsx`（删末尾那条 RunDetail 用例与它的夹具、import）
 
 **Interfaces:**
 - Consumes: 路由 `/module/ai/uitest/runs/:runId`（Task 7）。
@@ -1705,7 +1705,7 @@ it("DR20：「最近运行」的时间也可点进同一次运行；从未跑过
 
 - [ ] **Step 2: 写失败的旧详情页测试改写**（`tests/uitest/case-detail-view.test.tsx`）
 
-三个 describe 的 9 条用例改成 4 条（运行详情不再内嵌在详情页里，其余 5 条的行为搬去了 Task 7 的 `run-view.test.tsx`）：
+三个 describe 里的 8 条用例：4 条改写、4 条删除（运行详情不再内嵌在详情页里，删掉的 4 条所钉的行为搬到了 Task 7 的 `run-view.test.tsx`）：
 
 | 旧行 | 旧用例 | 处置 |
 |---|---|---|

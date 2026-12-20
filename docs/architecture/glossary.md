@@ -70,7 +70,7 @@
 
 同一挂起审批机制的演进链：`approvalPending` 表（DB）→ `ApprovalCoordinator`（协调器）→ `approval-request` chunk（流帧）→ `awaiting-approval` 工具态 → `RestoredApprovalItem`（重启恢复 wire 型）→ `pendingApprovals` 字段 → 决议通道三名（本地 `agent:approve` / 远程 `approveSession` / 成员宿主 `settleApproval`）。
 
-**不属此族（易误归）**：生命周期 Hook 的「审阅」（HK 批，2026-12-20）——用户对 **hook 指纹**的一次性批准 / 拒绝，存 `option` 表 `type="hookApproval"`，无挂起 / 超时 / 重启恢复语义，通道是 `hooks:approve` / `hooks:reject`（不是 `agent:approve`）。hook 输出里的 `PermissionRequest: approve` 才与上表有关——它是**代替用户对挂起审批做决议**；`PreToolUse` 的 `allow / deny / ask` 则是 hook 对工具调用的判定。三个词都带 approve / allow，对象各不相同：配置信任、代理决议、工具判定。
+**不属此族（易误归）**：生命周期 Hook 的「审阅」（HK 批，2026-12-20）——用户对 **hook 指纹**的一次性批准 / 拒绝，存 `option` 表 `type="hookApproval"`，无挂起 / 超时 / 重启恢复语义，通道是 `hooks:approve` / `hooks:reject`（不是 `agent:approve`）。hook 输出里的 `PermissionRequest: approve` 才与本族有关——它是**代替用户对挂起审批做决议**；`PreToolUse` 的 `allow / deny / ask` 则是 hook 对工具调用的判定。三个词都带 approve / allow，对象各不相同：配置信任、代理决议、工具判定。
 
 ## 七、历史与代号
 

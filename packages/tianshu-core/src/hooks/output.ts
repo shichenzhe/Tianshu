@@ -26,6 +26,9 @@ export type HookPermissionDecision = "allow" | "deny" | "ask";
 export const HOOK_CONTEXT_MAX_CHARS = 10_000;
 /** 运行记录里的输出预览长度 */
 export const HOOK_OUTPUT_PREVIEW_CHARS = 2000;
+/** 回喂模型的文本上限（阻断理由 / 结构化 reason / stopReason，裁定 R34——
+ *  与输出预览同值、语义不同：一个进运行记录，一个进上下文） */
+export const HOOK_REASON_MAX_CHARS = 2000;
 
 /** Stop 类事件脚本缺失的 stderr 特征（大小写不敏感，裁定 R5） */
 const MISSING_SCRIPT_RE = /no such file|can't open/i;
@@ -65,6 +68,12 @@ export interface HookContribution {
   /** hook 描述或命令 / URL 预览 */
   label: string;
   text: string;
+}
+
+/** 决议里的非阻断错误条目：`text` 是原始输出预览（无则空串），种类看
+ *  `outcome`——文案由宿主按 outcome 给（core 不产出人读短语） */
+export interface HookErrorNote extends HookContribution {
+  outcome: HookRunOutcome;
 }
 
 export interface HookExecResult {
@@ -119,24 +128,28 @@ export interface HookDecision {
   context: HookContribution[];
   systemMessages: string[];
   /** 非阻断错误（出错 / 超时 / 中止 / 输出无效 / 不当决议的阻断出口） */
-  errors: HookContribution[];
+  errors: HookErrorNote[];
 }
 
-const NO_INPUT: HookUpdatedInput = { present: false, value: undefined };
-const NO_FIELDS: ParsedHookFields = {
+// 失败结果共享的单例：冻结防下游原地修改全局污染（审阅 Minor-4）
+const NO_INPUT: Readonly<HookUpdatedInput> = Object.freeze({
+  present: false,
+  value: undefined,
+});
+const NO_FIELDS: Readonly<ParsedHookFields> = Object.freeze({
   continueRun: undefined,
   stopReason: undefined,
   updatedInput: NO_INPUT,
   additionalContext: undefined,
   systemMessage: undefined,
-};
-export const EMPTY_HOOK_DECISION: HookDecision = {
+});
+export const EMPTY_HOOK_DECISION: Readonly<HookDecision> = Object.freeze({
   continueRun: true,
   updatedInput: NO_INPUT,
   context: [],
   systemMessages: [],
   errors: [],
-};
+});
 
 type Decided = HookResult & { decision: HookDecisionKind };
 interface PermissionFields {
@@ -198,6 +211,11 @@ export function parseHookResult(
   if (raw.outcome === "blocked") {
     return parseBlockedExit(meta, raw);
   }
+  if (raw.outcome !== "success") {
+    // 兜底（审阅 Minor-5）：日后 HookExitOutcome 扩值漏改时，未知出口
+    // 不落入成功路径——按非阻断 error 结算，无决议
+    return plainResult(raw, "error");
+  }
   const read = readStructured(raw.stdout);
   if (read === "text") {
     return parsePlainText(meta, raw);
@@ -209,7 +227,11 @@ export function parseHookResult(
 }
 
 function parseBlockedExit(meta: HookEventMeta, raw: HookRawResult): HookResult {
-  const reason = raw.stderr.trim() || raw.stdout.trim();
+  // 回喂上限（裁定 R34）：执行器缓冲 1 MB，不截可单 hook 塞爆一轮上下文
+  const reason = truncateHookText(
+    raw.stderr.trim() || raw.stdout.trim(),
+    HOOK_REASON_MAX_CHARS,
+  );
   const missingScript =
     meta.stopLike &&
     raw.stdout.trim() === "" &&
@@ -221,6 +243,8 @@ function parseBlockedExit(meta: HookEventMeta, raw: HookRawResult): HookResult {
   return decidedResult(
     raw,
     "blocked",
+    // PreToolUse 的阻断决议是 deny、其余阻断事件是 block——登记表未为
+    // 这一区别设字段，新增 exit2Blocks 事件时注意
     meta.name === "PreToolUse" ? "deny" : "block",
     reason,
   );
@@ -245,10 +269,15 @@ function parseStructured(
   }
   const { fields, ignored } = read;
   const decision = fields.permissionDecision ?? fields.decision;
-  const reason =
+  const reasonText =
     fields.permissionDecision !== undefined
       ? fields.permissionReason
       : fields.reason;
+  // 回喂上限（裁定 R34）：结构化 reason / permissionDecisionReason 同通道
+  const reason =
+    reasonText === undefined
+      ? undefined
+      : truncateHookText(reasonText, HOOK_REASON_MAX_CHARS);
   return {
     ...decidedResult(raw, "success", decision, reason),
     ignoredFields: ignored,
@@ -299,10 +328,22 @@ function readFields(
   if (top.continue !== undefined && !meta.outputs.includes("continue")) {
     ignored.push("continue");
   }
+  // stopReason 只在 continue 生效的事件有意义，否则同样只记录（Minor-3）
+  if (top.stopReason !== undefined && !meta.outputs.includes("continue")) {
+    ignored.push("stopReason");
+  }
   const decision = readDecision(meta, top, ignored);
   if (!decision.ok) return { invalid: decision.field };
   const permission = readPermission(meta, specific, ignored);
   if (!permission.ok) return { invalid: permission.field };
+  // 孤立的 reason（没有任何生效决议 accompany）不生效，记入 ignored（Minor-3）
+  if (
+    top.reason !== undefined &&
+    decision.value === undefined &&
+    permission.value.permissionDecision === undefined
+  ) {
+    ignored.push("reason");
+  }
   const context = readContext(meta, specific, ignored);
   if (!context.ok) return { invalid: context.field };
   const input = readUpdatedInput(meta, specific, ignored);
@@ -370,6 +411,10 @@ function readPermission(
 ): Read<PermissionFields> {
   const raw = specific.permissionDecision;
   if (raw === undefined) {
+    // 孤立的 permissionDecisionReason（没有 permissionDecision）不生效（Minor-3）
+    if (specific.permissionDecisionReason !== undefined) {
+      ignored.push("hookSpecificOutput.permissionDecisionReason");
+    }
     return { ok: true, value: {} };
   }
   if (raw !== "allow" && raw !== "deny" && raw !== "ask") {
@@ -446,7 +491,10 @@ function composeFields(
     continueRun: meta.outputs.includes("continue")
       ? (top.continue as boolean | undefined)
       : undefined,
-    stopReason: typeof top.stopReason === "string" ? top.stopReason : undefined,
+    stopReason:
+      meta.outputs.includes("continue") && typeof top.stopReason === "string"
+        ? truncateHookText(top.stopReason, HOOK_REASON_MAX_CHARS)
+        : undefined,
     updatedInput,
     additionalContext,
     systemMessage:
@@ -488,7 +536,10 @@ export function mergeHookResults(results: readonly HookResult[]): HookDecision {
     .join("\n");
   return {
     ...(strongest ? { decision: strongest } : {}),
-    ...(reason ? { reason } : {}),
+    // 合并后的回喂上限（裁定 R34）：多个同档理由拼接后可能超限
+    ...(reason
+      ? { reason: truncateHookText(reason, HOOK_REASON_MAX_CHARS) }
+      : {}),
     continueRun: results.every((result) => result.parsed.continueRun !== false),
     ...withStopReason(results),
     updatedInput: lastUpdatedInput(results),
@@ -499,7 +550,7 @@ export function mergeHookResults(results: readonly HookResult[]): HookDecision {
     systemMessages: results
       .map((result) => result.parsed.systemMessage?.trim() ?? "")
       .filter(Boolean),
-    errors: contributions(results.filter(isNonBlocking), nonBlockingText),
+    errors: errorNotes(results),
   };
 }
 
@@ -539,7 +590,23 @@ function isNonBlocking(result: HookResult): boolean {
 }
 
 function nonBlockingText(result: HookResult): string {
-  return result.output || result.outcome;
+  // 只放原始预览（裁定 R35）：无预览为空串，outcome 名不当 text——
+  // 文案由宿主按 outcome 给，core 不产出人读短语
+  return result.output.trim();
+}
+
+/** 错误条目不过滤空 text：outcome 本身仍是信息（裁定 R35） */
+function errorNotes(results: readonly HookResult[]): HookErrorNote[] {
+  return results.filter(isNonBlocking).map((result) => ({
+    label: normalizeLabel(hookLabel(result.def)),
+    text: nonBlockingText(result),
+    outcome: result.outcome,
+  }));
+}
+
+/** 标签压单行：多行 description / 直接构造的贡献不得产出跨行前缀（Minor-1） */
+function normalizeLabel(label: string): string {
+  return label.replace(/\s+/g, " ").trim();
 }
 
 function contributions(
@@ -548,7 +615,7 @@ function contributions(
 ): HookContribution[] {
   return results
     .map((result) => ({
-      label: hookLabel(result.def),
+      label: normalizeLabel(hookLabel(result.def)),
       text: pick(result)?.trim() ?? "",
     }))
     .filter((contribution) => contribution.text !== "");
@@ -560,7 +627,7 @@ export function joinHookContributions(
   entries: readonly HookContribution[],
 ): string {
   const joined = entries
-    .map((entry) => `[hook ${entry.label}] ${entry.text}`)
+    .map((entry) => `[hook ${normalizeLabel(entry.label)}] ${entry.text}`)
     .join("\n\n");
   return truncateHookText(joined, HOOK_CONTEXT_MAX_CHARS);
 }

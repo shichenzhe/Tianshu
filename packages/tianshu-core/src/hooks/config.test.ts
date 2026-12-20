@@ -680,4 +680,8 @@ describe("hookLabel", () => {
       `${"y".repeat(60)}…`,
     );
   });
+
+  it("description 含换行也压成单行（标签插值防跨行）", () => {
+    expect(hookLabel({ description: "A\n\nB", rawTarget: "" })).toBe("A B");
+  });
 });

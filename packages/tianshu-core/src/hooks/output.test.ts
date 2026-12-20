@@ -9,6 +9,7 @@ import type { HookDefinition } from "./config";
 import {
   EMPTY_HOOK_DECISION,
   HOOK_CONTEXT_MAX_CHARS,
+  HOOK_REASON_MAX_CHARS,
   joinHookContributions,
   mergeHookResults,
   parseHookResult,
@@ -242,6 +243,118 @@ describe("parseHookResult：出口 × 输出矩阵", () => {
       run("PreToolUse", specific("PreToolUse")).parsed.updatedInput.present,
     ).toBe(false);
   });
+
+  it("回喂文本上限（R34）：阻断理由 / 结构化 reason / permissionDecisionReason / stopReason 截 2000", () => {
+    const blocked = run("PreToolUse", "", {
+      outcome: "blocked",
+      exitCode: 2,
+      stderr: "x".repeat(5000),
+    });
+    expect(blocked.reason).toContain("truncated");
+    expect(blocked.reason?.length ?? 0).toBeLessThanOrEqual(
+      HOOK_REASON_MAX_CHARS + 50,
+    );
+    const structured = run(
+      "PermissionRequest",
+      JSON.stringify({ decision: "block", reason: "y".repeat(5000) }),
+    );
+    expect(structured.reason).toContain("truncated");
+    expect(structured.reason?.length ?? 0).toBeLessThanOrEqual(
+      HOOK_REASON_MAX_CHARS + 50,
+    );
+    const perm = run(
+      "PreToolUse",
+      specific("PreToolUse", {
+        permissionDecision: "deny",
+        permissionDecisionReason: "z".repeat(5000),
+      }),
+    );
+    expect(perm.reason).toContain("truncated");
+    const stopped = run(
+      "PostToolUse",
+      JSON.stringify({ continue: false, stopReason: "s".repeat(5000) }),
+      {},
+      { event: "PostToolUse" },
+    );
+    expect(stopped.parsed.stopReason).toContain("truncated");
+  });
+
+  it("失败结果共享常量冻结：parsed / updatedInput / EMPTY_HOOK_DECISION 不可原地改", () => {
+    expect(Object.isFrozen(EMPTY_HOOK_DECISION)).toBe(true);
+    const result = run("PreToolUse", "");
+    expect(Object.isFrozen(result.parsed)).toBe(true);
+    expect(Object.isFrozen(result.parsed.updatedInput)).toBe(true);
+    expect(() => {
+      (result.parsed as { continueRun: boolean }).continueRun = false;
+    }).toThrow();
+  });
+
+  it("未知 outcome 兜底为 error：不落入成功路径、无决议", () => {
+    const weird = run("PreToolUse", '{"decision":"deny","reason":"x"}', {
+      outcome: "weird" as never,
+      exitCode: 0,
+    });
+    expect(weird.outcome).toBe("error");
+    expect(weird.decision).toBeUndefined();
+  });
+
+  it("孤立 / 事件不认的字段记入 ignored：stopReason、reason、permissionDecisionReason", () => {
+    expect(
+      run("Stop", JSON.stringify({ stopReason: "为何" })).ignoredFields,
+    ).toEqual(["stopReason"]);
+    expect(
+      run("PreToolUse", JSON.stringify({ reason: "没人陪我" })).ignoredFields,
+    ).toEqual(["reason"]);
+    expect(
+      run(
+        "PreToolUse",
+        specific("PreToolUse", { permissionDecisionReason: "孤理由" }),
+      ).ignoredFields,
+    ).toEqual(["hookSpecificOutput.permissionDecisionReason"]);
+  });
+
+  it("失败出口不读 stdout：超时 / 中止即使 stdout 带合法 allow JSON 也无决议、无 updatedInput", () => {
+    for (const outcome of ["timeout", "aborted"] as const) {
+      const result = run(
+        "PreToolUse",
+        specific("PreToolUse", {
+          permissionDecision: "allow",
+          updatedInput: { a: 1 },
+        }),
+        { outcome, exitCode: null },
+      );
+      expect(result.outcome).toBe(outcome);
+      expect(result.decision).toBeUndefined();
+      expect(result.parsed.updatedInput.present).toBe(false);
+    }
+  });
+
+  it("stderr 空时阻断理由取 stdout；UserPromptSubmit 退出码 2 = block", () => {
+    expect(
+      run("Stop", "stdout 理由", { outcome: "blocked", exitCode: 2 }),
+    ).toMatchObject({
+      outcome: "blocked",
+      decision: "block",
+      reason: "stdout 理由",
+    });
+    expect(
+      run("UserPromptSubmit", "", {
+        outcome: "blocked",
+        exitCode: 2,
+        stderr: "改天",
+      }),
+    ).toMatchObject({ decision: "block", reason: "改天" });
+  });
+
+  it("additionalContext 非字符串 / decision 枚举越界 → invalidOutput", () => {
+    expect(
+      run("PreToolUse", specific("PreToolUse", { additionalContext: 42 }))
+        .outcome,
+    ).toBe("invalidOutput");
+    expect(
+      run("PermissionRequest", JSON.stringify({ decision: "deny" })).outcome,
+    ).toBe("invalidOutput");
+  });
 });
 
 describe("mergeHookResults", () => {
@@ -336,7 +449,18 @@ describe("mergeHookResults", () => {
     expect(merged.systemMessages).toEqual(["注意"]);
   });
 
-  it("非阻断出口进 errors（标签 + 输出预览）；有决议的 blocked 不进 errors", () => {
+  it("合并后的 reason 同样截回喂上限（R34）", () => {
+    const merged = mergeHookResults([
+      decided("deny", "a".repeat(1500)),
+      decided("deny", "b".repeat(1500)),
+    ]);
+    expect(merged.reason).toContain("truncated");
+    expect(merged.reason?.length ?? 0).toBeLessThanOrEqual(
+      HOOK_REASON_MAX_CHARS + 50,
+    );
+  });
+
+  it("非阻断出口进 errors（标签 + outcome + 原始预览）；有决议的 blocked 不进 errors", () => {
     const merged = mergeHookResults([
       run(
         "PreToolUse",
@@ -348,26 +472,37 @@ describe("mergeHookResults", () => {
       run(
         "PreToolUse",
         "",
+        { outcome: "error", exitCode: 1, stderr: "boom" },
+        { description: "炸脚本" },
+      ),
+      run(
+        "PreToolUse",
+        "",
         { outcome: "blocked", exitCode: 2, stderr: "拒" },
         { description: "拦截" },
       ),
     ]);
     expect(merged.decision).toBe("deny");
     expect(merged.errors).toEqual([
-      { label: "慢脚本", text: "timeout" },
-      { label: "坏输出", text: "{bad}" },
+      { label: "慢脚本", text: "", outcome: "timeout" },
+      { label: "坏输出", text: "{bad}", outcome: "invalidOutput" },
+      { label: "炸脚本", text: "boom", outcome: "error" },
     ]);
   });
 });
 
 describe("joinHookContributions", () => {
-  it("每条带 [hook 标签] 前缀、空行分隔、合并后截 10,000 字符（R6）", () => {
+  it("每条带 [hook 标签] 前缀、空行分隔、合并后截 10,000 字符（R6）；标签压单行；空入参空串", () => {
     expect(
       joinHookContributions([
         { label: "甲", text: "a" },
         { label: "乙", text: "b" },
       ]),
     ).toBe("[hook 甲] a\n\n[hook 乙] b");
+    expect(joinHookContributions([{ label: "A\nB", text: "x" }])).toBe(
+      "[hook A B] x",
+    );
+    expect(joinHookContributions([])).toBe("");
     const joined = joinHookContributions([
       { label: "x", text: "y".repeat(HOOK_CONTEXT_MAX_CHARS + 50) },
     ]);

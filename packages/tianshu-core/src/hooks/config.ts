@@ -598,7 +598,8 @@ export function hookLabel(
   def: Pick<HookDefinition, "description" | "rawTarget">,
 ): string {
   if (def.description) {
-    return def.description;
+    // 压成单行：标签会被 `[hook 标签] ` 前缀插值，多行会产出跨行前缀
+    return def.description.replace(/\s+/g, " ").trim();
   }
   const flat = def.rawTarget.replace(/\s+/g, " ").trim();
   return flat.length > HOOK_LABEL_MAX_CHARS

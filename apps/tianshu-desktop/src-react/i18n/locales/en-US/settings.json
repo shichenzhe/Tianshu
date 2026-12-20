@@ -468,7 +468,7 @@
       "unknownType": "Unknown type {{detail}} (command / http)",
       "commandMissing": "command is missing",
       "urlInvalid": "url must be an http(s) URL",
-      "headersInvalid": "headers must be an object whose values are all strings",
+      "headersInvalid": "Invalid headers (must be an object whose values are all strings; header names must be valid HTTP tokens and unique; values must not contain line breaks) {{detail}}",
       "matcherInvalid": "matcher is not a valid regular expression",
       "timeoutOutOfRange": "timeout must be an integer between 1 and 600 (seconds)",
       "asyncInvalid": "async must be a boolean",

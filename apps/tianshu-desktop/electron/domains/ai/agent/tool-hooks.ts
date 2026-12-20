@@ -340,10 +340,13 @@ function withNote(
   return { text, error: outcome.error };
 }
 
-/** 卡片预览：先截工具输出再接尾注——长输出的尾注不被头截断吞掉 */
+/** 卡片预览：先截工具输出再接尾注——长输出的尾注不被头截断吞掉；尾注过长时
+ *  给工具输出保底一半（回喂模型的文本不受影响，仍是完整的尾注） */
 function previewWithNote(toolText: string, note: string): string {
-  const room = TOOL_OUTPUT_SLICE - note.length - 2;
-  return room > 0
-    ? `${toolText.slice(0, room)}\n\n${note}`
-    : note.slice(0, TOOL_OUTPUT_SLICE);
+  const headRoom = Math.max(
+    TOOL_OUTPUT_SLICE - note.length - 2,
+    TOOL_OUTPUT_SLICE / 2,
+  );
+  const noteRoom = TOOL_OUTPUT_SLICE - headRoom - 2;
+  return `${toolText.slice(0, headRoom)}\n\n${note.slice(0, noteRoom)}`;
 }

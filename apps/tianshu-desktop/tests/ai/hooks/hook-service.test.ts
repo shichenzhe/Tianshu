@@ -252,6 +252,47 @@ describe("审阅制（spec §5.3）", () => {
     expect(t.broadcast).toHaveBeenCalledTimes(1);
   });
 
+  it("待审阅计数回落：某口径下删掉一条待审阅 hook 后 list() 不再计入，另一工作空间的待审阅项不受影响；随后广播的计数已回落", async () => {
+    const DIR_A = "/ws/alpha";
+    const DIR_B = "/ws/beta";
+    // 工作空间 A 的配置有 P / Q 两条、B 有 R 一条（均待审阅）
+    const files = [
+      hookFile("Stop", "p.sh", "workspace", DIR_A),
+      hookFile("Stop", "q.sh", "workspace", DIR_A),
+      hookFile("Stop", "r.sh", "workspace", DIR_B),
+    ];
+    const t = makeService({
+      files,
+      workspaceDirs: { 1: DIR_A, 2: DIR_B },
+      cwdOfSession: async (sessionId) => (sessionId === 1 ? DIR_A : DIR_B),
+      lastAssistant: { id: 9, text: "答" },
+    });
+    t.loader.mockImplementation(loaderByDir(files));
+    const stop = (sessionId: number) =>
+      t.service.stop({
+        sessionId,
+        before: 3,
+        stopHookActive: false,
+        permissionMode: "default",
+        signal: undefined,
+      });
+    // 运行时求值：A 的两条与 B 的一条先后登记待审阅
+    await stop(1);
+    await stop(2);
+    expect(t.broadcast).toHaveBeenLastCalledWith("hooks:pending", { count: 3 });
+
+    // 用户从 A 的配置里删掉 Q，然后打开设置页（A 口径）
+    files.splice(1, 1);
+    const view = await t.service.list(1, 7);
+    expect(view.hooks.map((hook) => hook.target)).toEqual(["p.sh"]);
+    expect(view.pendingCount).toBe(1);
+
+    // B 新增一条待审阅 hook S：广播计数 = P + R + S = 3（Q 已回落；不回落则 4）
+    files.push(hookFile("Stop", "s.sh", "workspace", DIR_B));
+    await stop(2);
+    expect(t.broadcast).toHaveBeenLastCalledWith("hooks:pending", { count: 3 });
+  });
+
   it("批准后执行并写审计 hooks.approved；拒绝后静默跳过、不再提示、写 hooks.rejected", async () => {
     const file = hookFile("Stop", "notify.sh");
     const fingerprint = file.hooks[0].fingerprint;
@@ -815,7 +856,7 @@ describe("工具 hook 面", () => {
     );
   });
 
-  it("PermissionRequest block：写审计 hooks.denied，detail 带工具名", async () => {
+  it("PermissionRequest block：写审计 hooks.denied，detail 带工具名与事件、摘要 = 「事件 工具：理由」", async () => {
     const files = [hookFile("PermissionRequest", "perm.sh")];
     const t = makeService({ files });
     await t.service.approve(files[0].hooks[0].fingerprint, 1);
@@ -841,13 +882,80 @@ describe("工具 hook 面", () => {
         detail: {
           event: "PermissionRequest",
           tool: "bash",
-          summary: "策略拒绝",
+          summary: "PermissionRequest bash：策略拒绝",
         },
       }),
     );
     expect(t.audit).not.toHaveBeenCalledWith(
       expect.objectContaining({ eventType: "hooks.permissionApproved" }),
     );
+  });
+
+  it("hook 未给理由的 deny / block / approve：审计摘要是兜底文案（不留空摘要）；工具事件的摘要带事件与工具名", async () => {
+    const files = [
+      hookFile("PreToolUse", "pre.sh"),
+      hookFile("PermissionRequest", "perm.sh"),
+    ];
+    const t = makeService({ files });
+    for (const file of files) {
+      await t.service.approve(file.hooks[0].fingerprint, 1);
+    }
+    const hooks = t.service.toolHooksFor({
+      sessionId: 2,
+      cwd: CWD,
+      permissionMode: "default",
+      abortTurn: vi.fn(),
+    });
+    t.audit.mockClear();
+    const settle = (stdout: unknown) =>
+      t.command.mockResolvedValueOnce({
+        outcome: "success",
+        exitCode: 0,
+        stdout: JSON.stringify(stdout),
+        stderr: "",
+      });
+    // PreToolUse deny 无理由
+    settle({
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+      },
+    });
+    await hooks.preToolUse("write", { path: "a" }, {});
+    // PermissionRequest block 无理由
+    settle({ decision: "block" });
+    await hooks.permissionRequest("bash", { command: "ls" }, {});
+    // PermissionRequest approve 无理由
+    settle({ decision: "approve" });
+    await hooks.permissionRequest("bash", { command: "ls" }, {});
+    expect(
+      t.audit.mock.calls.map(([event]) => [event.eventType, event.detail]),
+    ).toEqual([
+      [
+        "hooks.denied",
+        {
+          event: "PreToolUse",
+          tool: "write",
+          summary: "PreToolUse write：hook 未提供理由",
+        },
+      ],
+      [
+        "hooks.denied",
+        {
+          event: "PermissionRequest",
+          tool: "bash",
+          summary: "PermissionRequest bash：hook 未提供理由",
+        },
+      ],
+      [
+        "hooks.permissionApproved",
+        {
+          event: "PermissionRequest",
+          tool: "bash",
+          summary: "hook 未提供理由",
+        },
+      ],
+    ]);
   });
 
   it("无 hook 配置：判定为空、零执行；loader 抛错 fail-open", async () => {
@@ -1106,7 +1214,7 @@ describe("观测面失败不丢决议（修复轮 A）", () => {
         detail: {
           event: "PermissionRequest",
           tool: "bash",
-          summary: "策略拒绝",
+          summary: "PermissionRequest bash：策略拒绝",
         },
       }),
     );

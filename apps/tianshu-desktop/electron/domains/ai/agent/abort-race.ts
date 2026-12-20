@@ -1,5 +1,6 @@
 /**
- * 流中止竞速助手（HK 批 2 Task 6 修复轮自 tool-gate.ts 抽出，逐字等价）：
+ * 流中止竞速助手（HK 批 2 Task 6 修复轮自 tool-gate.ts 抽出，结算值等价；已中止
+ * 早退路径吞没迟到的 reject（R44′））：
  * SDK 流迭代会等待 execute settle，用户中止时必须主动了结（审批挂起 / 长执行 /
  * hook 等待场景），否则整条流永久悬挂。tool-gate.ts（判定核）与 tool-hooks.ts
  * （hook 包装层）共用——运行时依赖保持单向：tool-gate → tool-hooks → 本文件。

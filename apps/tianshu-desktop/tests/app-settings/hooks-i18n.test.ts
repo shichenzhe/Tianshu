@@ -79,6 +79,18 @@ describe("hooks i18n（zh/en key 对齐）", () => {
       expect(resource.hooks.errors[code], code).toBeTruthy();
     }
   });
+
+  it("headersInvalid 文案覆盖全部成因（值非字符串 / 头名非 HTTP token / 头名重复 / 头值含换行）并带 {{detail}}——两语同批", () => {
+    // IssueLine 把 detail 传进 t()：词条不插值就会丢掉出错的头名原文
+    for (const resource of [zh, en]) {
+      expect(resource.hooks.errors.headersInvalid).toContain("{{detail}}");
+      expect(resource.hooks.errors.headersInvalid).toContain("HTTP token");
+    }
+    expect(zh.hooks.errors.headersInvalid).toContain("不重复");
+    expect(zh.hooks.errors.headersInvalid).toContain("换行");
+    expect(en.hooks.errors.headersInvalid).toContain("unique");
+    expect(en.hooks.errors.headersInvalid).toContain("line breaks");
+  });
 });
 
 describe("主进程 hooks.* 审计事件 ↔ security:audit.events 词表守护（修复轮 1）", () => {

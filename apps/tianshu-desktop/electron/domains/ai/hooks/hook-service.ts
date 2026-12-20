@@ -80,6 +80,8 @@ const RECENT_RUNS_LIMIT = 200;
 const TRANSCRIPT_TARGET_SLICE = 500;
 /** hook 拦截而未给理由时的文案 */
 const HOOK_BLOCK_FALLBACK = "已被 hook 拦截";
+/** hook 未给理由时的审计摘要（审计中心不留空摘要） */
+const AUDIT_SUMMARY_NO_REASON = "hook 未提供理由";
 /** 「拦截」审计面只记这三个事件（hook 拦下了工具调用或用户消息，spec §5.9） */
 const DENIED_AUDIT_EVENTS: ReadonlySet<string> = new Set([
   "PreToolUse",
@@ -750,15 +752,31 @@ export class HookService {
   ): Promise<HooksListView> {
     const { files, base } = await this.loadScopeFiles(userId, workspaceId);
     const approvals = await this.approvalMap();
-    const hooks = mergeHookConfigs(files).map((def) =>
-      toListItem(def, base, approvals),
-    );
+    const merged = mergeHookConfigs(files);
+    this.prunePending(files, merged);
+    const hooks = merged.map((def) => toListItem(def, base, approvals));
     return {
       enabled: await this.isEnabled(),
       files,
       hooks,
       pendingCount: hooks.filter((hook) => hook.approval === "pending").length,
     };
+  }
+
+  /** 待审阅计数回落（设置页载入时）：当前口径下已从配置里删掉的 hook 不再计入
+   *  ——只清本口径文件里的条目（pending 是跨工作空间的全局表，别的口径的待审阅
+   *  项不动）；def.configPath 与 ParsedHookFile.path 是同一字符串口径 */
+  private prunePending(
+    files: ParsedHookFile[],
+    merged: HookDefinition[],
+  ): void {
+    const listedFiles = new Set(files.map((file) => file.path));
+    const listed = new Set(merged.map((def) => def.fingerprint));
+    for (const [fingerprint, def] of this.pending) {
+      if (listedFiles.has(def.configPath) && !listed.has(fingerprint)) {
+        this.pending.delete(fingerprint);
+      }
+    }
   }
 
   /** 批准（hooks:approve 通道；模型无工具可触达）。未选工作空间时只对数据根
@@ -1043,11 +1061,8 @@ export class HookService {
     }
   }
 
-  /** 决议的可观测面：systemMessage 与提示事件的非阻断错误 → toast；
-   *  拦截 → 审计 hooks.denied；PermissionRequest 的 hook 批准 → 审计
-   *  hooks.permissionApproved（代替用户决议——含硬线审批——须留痕：用户决议的
-   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48）。
-   *  逐观测点各自 observe（裁定 R54）：toast 失败不连带跳过审计留痕 */
+  /** 决议的可观测面：systemMessage 与提示事件的非阻断错误 → toast；拦截 /
+   *  代为批准 → 审计（auditDecision） */
   private surface(input: EmitInput, decision: HookDecision): void {
     const sessionId = input.sessionId;
     for (const message of decision.systemMessages) {
@@ -1063,14 +1078,21 @@ export class HookService {
         );
       }
     }
-    const auditBase = {
-      detail: {
-        event: input.event,
-        ...(input.toolName ? { tool: input.toolName } : {}),
-        summary: decision.reason ?? "",
-      },
-      ...(sessionId !== null ? { sessionId } : {}),
-    };
+    this.auditDecision(input, decision);
+  }
+
+  /** 拦截 → 审计 hooks.denied；PermissionRequest 的 hook 批准 → 审计
+   *  hooks.permissionApproved（代替用户决议——含硬线审批——须留痕：用户决议的
+   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48）。hook 未给理由时
+   *  摘要给兜底文案（审计中心不留空摘要）；hooks.denied 的词条只插值 summary——
+   *  摘要由这里写成「事件 工具：理由」（提示类事件没有工具名，不带）；
+   *  hooks.permissionApproved 的词条已带 {{tool}} / {{event}}，摘要只有理由。
+   *  两条审计各自 observe（裁定 R54）：前一条失败不连带跳过后一条 */
+  private auditDecision(input: EmitInput, decision: HookDecision): void {
+    const reason = decision.reason?.trim() || AUDIT_SUMMARY_NO_REASON;
+    const scope =
+      input.sessionId !== null ? { sessionId: input.sessionId } : {};
+    const tool = input.toolName ? { tool: input.toolName } : {};
     const denied =
       decision.decision === "deny" || decision.decision === "block";
     if (denied && DENIED_AUDIT_EVENTS.has(input.event)) {
@@ -1078,7 +1100,14 @@ export class HookService {
         this.deps.auditSink?.({
           eventType: "hooks.denied",
           decision: "blocked",
-          ...auditBase,
+          detail: {
+            event: input.event,
+            ...tool,
+            summary: input.toolName
+              ? `${input.event} ${input.toolName}：${reason}`
+              : reason,
+          },
+          ...scope,
         }),
       );
     }
@@ -1090,7 +1119,8 @@ export class HookService {
         this.deps.auditSink?.({
           eventType: "hooks.permissionApproved",
           decision: "allowed",
-          ...auditBase,
+          detail: { event: input.event, ...tool, summary: reason },
+          ...scope,
         }),
       );
     }

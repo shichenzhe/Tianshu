@@ -598,6 +598,29 @@ describe("审阅顺手修", () => {
     expect(preview.endsWith("\n\n[hook lint] 注意")).toBe(true);
   });
 
+  it("尾注自身超长：卡片预览给工具输出保底一半（TOOL_OUTPUT_SLICE / 2）、尾注被截断、总长恰为上限；回喂模型的文本里尾注完整", async () => {
+    const note = "y".repeat(2500);
+    const hooks = makeHooks({
+      postToolUse: async () => ({
+        context: [{ label: "lint", text: note }],
+        blockReasons: [],
+        stop: false,
+      }),
+    });
+    const long = "x".repeat(3000);
+    const t = setup(hooks);
+    const outcome = await t.run(makeDef(async () => long));
+    // 回喂模型的文本不受影响：工具输出 + 完整尾注
+    expect(outcome.text).toBe(`${long}\n\n[hook lint] ${note}`);
+    const preview = t.updates().at(-1)?.output ?? "";
+    // 保底一半：预览以工具输出开头（不被尾注整个占掉），尾注被截断
+    expect(preview.startsWith(`${long.slice(0, 1000)}\n\n[hook lint] `)).toBe(
+      true,
+    );
+    expect(preview).not.toContain(note);
+    expect(preview.length).toBe(2000);
+  });
+
   it("改写成 HIGH 命令仍被危险分级拦下（各道门按改写后的输入重跑）", async () => {
     const hooks = makeHooks({
       preToolUse: async () => ({

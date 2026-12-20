@@ -1,4 +1,5 @@
-/** 流中止竞速助手（HK 批 2 Task 6 修复轮：自 tool-gate.ts 抽出，行为逐字等价） */
+/** 流中止竞速助手（HK 批 2 Task 6 修复轮：自 tool-gate.ts 抽出，结算值等价；
+ *  已中止早退路径吞没迟到的 reject（R44′）） */
 import { describe, expect, it, vi } from "vitest";
 import {
   abortedToolOutcome,

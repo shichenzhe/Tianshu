@@ -468,7 +468,7 @@
       "unknownType": "未知类型 {{detail}}（支持 command / http）",
       "commandMissing": "缺少 command",
       "urlInvalid": "url 必须是 http(s) 地址",
-      "headersInvalid": "headers 必须是值全为字符串的对象",
+      "headersInvalid": "headers 不合法（须是值全为字符串的对象，头名为合法 HTTP token 且不重复，头值不含换行） {{detail}}",
       "matcherInvalid": "matcher 不是合法的正则表达式",
       "timeoutOutOfRange": "timeout 须为 1–600 的整数（秒）",
       "asyncInvalid": "async 必须是布尔值",

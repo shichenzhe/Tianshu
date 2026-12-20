@@ -22,7 +22,7 @@ function row(
 }
 
 describe("runDurationMs（终审修复 F-M1：块汇总行不计）", () => {
-  it("通过的循环块：子行 10 + 20、汇总 30 → 40（不是 70）", () => {
+  it("通过的循环块：子行 10 + 20、汇总 30 不计，块外的 5 与 7 照数 → 42（不是 72）", () => {
     const outcomes = [
       row("goto", "passed", 5, 0),
       row("goto", "passed", 10), // 块内第 1 轮

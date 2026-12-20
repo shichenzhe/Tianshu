@@ -326,8 +326,6 @@ export class HookService {
   private readonly recent: HookRunRecord[] = [];
   /** 待审阅：指纹 → 定义（发现即登记，决议后移除） */
   private readonly pending = new Map<string, HookDefinition>();
-  /** 见过的定义：指纹 → 定义（批准 / 拒绝时取元数据） */
-  private readonly known = new Map<string, HookDefinition>();
   /** 本进程内触发过 SessionStart 的会话（SessionEnd 的受众） */
   private readonly startedSessions = new Set<number>();
   /** SessionStart 评估在途的会话（删除面据此标记「评估期间被删」） */
@@ -743,10 +741,9 @@ export class HookService {
   ): Promise<HooksListView> {
     const { files, base } = await this.loadScopeFiles(userId, workspaceId);
     const approvals = await this.approvalMap();
-    const hooks = mergeHookConfigs(files).map((def) => {
-      this.known.set(def.fingerprint, def);
-      return toListItem(def, base, approvals);
-    });
+    const hooks = mergeHookConfigs(files).map((def) =>
+      toListItem(def, base, approvals),
+    );
     return {
       enabled: await this.isEnabled(),
       files,
@@ -941,7 +938,6 @@ export class HookService {
       event,
       toolName,
     )) {
-      this.known.set(def.fingerprint, def);
       const state = approvals.get(def.fingerprint)?.decision;
       if (state === "approved") {
         active.push(def);
@@ -1095,21 +1091,13 @@ export class HookService {
     userId: number,
     workspaceId: number | null,
   ): Promise<void> {
-    // 进程内已知定义：选中工作空间时先校验归属；未选工作空间 = 只看用户级
-    // 配置，别的工作空间的运行时定义视同不存在（不泄漏其存在——裁定 R53）
-    const known = this.known.get(fingerprint);
-    const fromKnown =
-      known !== undefined && (workspaceId !== null || known.scope === "user");
-    if (fromKnown) {
-      await this.assertOwned(workspaceId, userId);
-    }
-    // 重启后设置页直接批准：进程内没见过该定义——按工作空间回读配置定位
-    // （loadScopeFiles 内部已做归属校验——known 未命中时不再重复查询）
-    const def = fromKnown
-      ? known
-      : (await this.loadScopeFiles(userId, workspaceId)).files
-          .flatMap((file) => file.hooks)
-          .find((candidate) => candidate.fingerprint === fingerprint);
+    // 审阅动作恒按所选口径回读配置定位定义（R55）：不用进程内见过的定义——
+    // 那会收录本进程内任意工作空间的运行时求值结果，选中工作空间 B 时命中
+    // A 的定义就能批准 A 的 hook；指纹可由公开配置算出，不是秘密。归属校验
+    // 在 loadScopeFiles 里（R51）；零口径只读用户级文件（R53）
+    const def = (await this.loadScopeFiles(userId, workspaceId)).files
+      .flatMap((file) => file.hooks)
+      .find((candidate) => candidate.fingerprint === fingerprint);
     if (!def) {
       throw new Error("HOOK_NOT_FOUND");
     }

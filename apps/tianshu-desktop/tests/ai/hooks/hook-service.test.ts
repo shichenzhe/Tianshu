@@ -47,11 +47,12 @@ function hookFile(
   event: string,
   command: string,
   scope: HookScope = "user",
+  cwd = CWD,
 ): ParsedHookFile {
   return parseHookConfigFile({
     scope,
-    path: `${CWD}/.tianshu/settings.json`,
-    cwd: CWD,
+    path: `${cwd}/.tianshu/settings.json`,
+    cwd,
     text: JSON.stringify({
       hooks: { [event]: [{ hooks: [{ type: "command", command }] }] },
     }),
@@ -67,6 +68,32 @@ const missing = (scope: HookScope, cwd: string): ParsedHookFile => ({
   warnings: [],
 });
 
+/** 同作用域多文件（每个 hookFile 单事件）合并为一个 ParsedHookFile——
+ *  loader 签名是每作用域一份文件，真实系统里同作用域 hooks 同住一个文件 */
+function mergeSameScope(hits: ParsedHookFile[], scope: HookScope, cwd: string) {
+  if (hits.length === 0) {
+    return missing(scope, cwd);
+  }
+  return { ...hits[0], hooks: hits.flatMap((file) => file.hooks) };
+}
+
+/** 按请求 cwd 取文件的 loader 实现（多工作空间用例用）：真实 loader 的缓存键
+ *  含 cwd（裁定 R1）——文件里 hook 的解析 cwd 须与请求一致；无 hook 的文件
+ *  （缺席 / 解析失败）不设限 */
+const loaderByDir =
+  (files: ParsedHookFile[]) =>
+  async (scope: HookScope, cwd: string): Promise<ParsedHookFile> =>
+    mergeSameScope(
+      files.filter(
+        (file) =>
+          file.scope === scope &&
+          (file.hooks.length === 0 ||
+            file.hooks.every((hook) => hook.cwd === cwd)),
+      ),
+      scope,
+      cwd,
+    );
+
 interface Options {
   files?: ParsedHookFile[];
   approvals?: Map<string, HookApprovalValue>;
@@ -75,6 +102,8 @@ interface Options {
   lastAssistant?: { id: number; text: string };
   transcriptPath?: string;
   cwdOfSession?: (sessionId: number) => Promise<string | null>;
+  /** 工作空间 id → 绑定目录（缺省一律 CWD） */
+  workspaceDirs?: Record<number, string>;
 }
 
 function makeService(options: Options = {}) {
@@ -114,15 +143,13 @@ function makeService(options: Options = {}) {
       },
     ),
   };
-  // 同作用域多文件（每个 hookFile 单事件）合并为一个 ParsedHookFile——
-  // loader 签名是每作用域一份文件，真实系统里同作用域 hooks 同住一个文件
-  const loader = vi.fn(async (scope: HookScope, cwd: string) => {
-    const files = (options.files ?? []).filter((file) => file.scope === scope);
-    if (files.length === 0) {
-      return missing(scope, cwd);
-    }
-    return { ...files[0], hooks: files.flatMap((file) => file.hooks) };
-  });
+  const loader = vi.fn(async (scope: HookScope, cwd: string) =>
+    mergeSameScope(
+      (options.files ?? []).filter((file) => file.scope === scope),
+      scope,
+      cwd,
+    ),
+  );
   const command = vi.fn(async () => ({
     outcome: "success" as const,
     exitCode: 0,
@@ -144,19 +171,21 @@ function makeService(options: Options = {}) {
   const cwdOfSession = vi.fn(options.cwdOfSession ?? (async () => CWD)) as (
     sessionId: number,
   ) => Promise<string | null>;
+  const messageCount = vi.fn(async () => options.messageCount ?? 1);
   const service = new HookService({
     db,
     loader,
     executors: { command, http },
     cwdOfSession,
-    messageCount: async () => options.messageCount ?? 1,
+    messageCount,
     lastAssistantMessage: async () => options.lastAssistant ?? null,
     transcriptPathOf: async () => options.transcriptPath ?? null,
     recordHook,
     auditSink: audit,
     broadcast,
     assertWorkspaceOwned: owned,
-    workspaceDirectoryOf: async () => CWD,
+    workspaceDirectoryOf: async (workspaceId: number) =>
+      options.workspaceDirs?.[workspaceId] ?? CWD,
     createConfigFile,
     openPath,
     dataHome: () => CWD,
@@ -177,6 +206,7 @@ function makeService(options: Options = {}) {
     createConfigFile,
     openPath,
     cwdOfSession,
+    messageCount,
   };
 }
 
@@ -994,10 +1024,11 @@ describe("guard 兜底分支自保护（修复轮 B：端口永不 reject 的结
 });
 
 describe("归属校验（修复轮 C / D）", () => {
-  it("归属失败：list / openConfig / approve 一律拒绝且不建文件（含 known 命中路径）", async () => {
+  it("归属失败：list / openConfig / approve 一律拒绝且不建文件（approve 恒回读配置——回读前即校验归属，R55 / R51）", async () => {
     const file = hookFile("Stop", "x.sh");
     const t = makeService({ files: [file] });
-    // 归属正常时先 list 一次：定义进 known（证明已知定义的批准路径也校验）
+    // 归属正常时先 list 一次：之后归属失效，审阅动作仍须重新校验（不存在
+    // 「进程内见过就免校验」的捷径——R55）
     await t.service.list(7, 1);
     t.owned.mockRejectedValue(new Error("HOOK_WORKSPACE_UNBOUND"));
     await expect(t.service.list(7, 1)).rejects.toThrow(
@@ -1067,17 +1098,18 @@ describe("归属校验（修复轮 C / D）", () => {
     expect(source).toContain("...productionDeps(), ...overrides");
   });
 
-  it("零口径下别的工作空间的已知定义不可批准；用户级照常（裁定 R53）", async () => {
+  it("零口径下别的工作空间的定义不可批准（回读只见用户级文件，不泄漏其存在）；用户级照常（裁定 R53 / R55）", async () => {
     const files = [
       hookFile("Stop", "x.sh", "workspace"),
       hookFile("Stop", "y.sh"),
     ];
     const t = makeService({ files });
-    // 选中工作空间（归属正常）时 list：workspace 级与 user 级定义都进 known
+    // 先以选中工作空间的口径读一遍配置（运行时 / 设置页都见过两条定义）
     await t.service.list(7, 1);
     const workspaceFp = files[0].hooks[0].fingerprint;
     const userFp = files[1].hooks[0].fingerprint;
-    // 未选工作空间：workspace 级已知定义视同不存在——不校验归属也不写审阅表
+    // 未选工作空间：审阅动作只回读用户级文件——workspace 级定义视同不存在，
+    // 不校验归属也不写审阅表
     await expect(t.service.approve(workspaceFp, 1, null)).rejects.toThrow(
       "HOOK_NOT_FOUND",
     );
@@ -1086,6 +1118,78 @@ describe("归属校验（修复轮 C / D）", () => {
     // 用户级定义的零口径批准照常成功
     await expect(t.service.approve(userFp, 1, null)).resolves.toBeUndefined();
     expect(t.db.create).toHaveBeenCalled();
+  });
+});
+
+describe("审阅动作恒回读配置定位定义（R55：不走进程内已知定义的捷径）", () => {
+  const DIR_A = "/ws/alpha";
+  const DIR_B = "/ws/beta";
+  const stopArgs = {
+    sessionId: 1,
+    before: 3,
+    stopHookActive: false,
+    permissionMode: "default" as const,
+    signal: undefined,
+  };
+
+  /** 工作空间 A（归该用户）的工作空间配置里有一条 hook；B 名下没有配置 */
+  function twoWorkspaces() {
+    const fileA = hookFile("Stop", "a.sh", "workspace", DIR_A);
+    const t = makeService({
+      files: [fileA],
+      workspaceDirs: { 1: DIR_A, 2: DIR_B },
+      cwdOfSession: async () => DIR_A,
+      lastAssistant: { id: 9, text: "答" },
+    });
+    t.loader.mockImplementation(loaderByDir([fileA]));
+    return { t, fingerprint: fileA.hooks[0].fingerprint };
+  }
+
+  it("选中工作空间 B 时不能批准工作空间 A 的运行时定义：HOOK_NOT_FOUND 且审阅表无此批准", async () => {
+    const { t, fingerprint } = twoWorkspaces();
+    // 运行时求值与以 A 为口径的设置页读取都见过这条定义；指纹可由公开
+    // 配置算出、不是秘密——不能凭「进程内见过」跨工作空间批准
+    await t.service.stop(stopArgs);
+    expect(t.broadcast).toHaveBeenCalledWith("hooks:pending", { count: 1 });
+    await t.service.list(1, 7);
+    // 以 B 为口径批准 A 的指纹：按 B 的口径回读配置定位不到这条定义
+    await expect(t.service.approve(fingerprint, 7, 2)).rejects.toThrow(
+      "HOOK_NOT_FOUND",
+    );
+    expect(t.rows).toHaveLength(0);
+    expect(t.db.updateMany).not.toHaveBeenCalled();
+    expect(t.db.create).not.toHaveBeenCalled();
+  });
+
+  it("对照：以 A 为口径批准 A 的定义成功；批准一次只做一次归属校验", async () => {
+    const { t, fingerprint } = twoWorkspaces();
+    await t.service.list(1, 7);
+    t.owned.mockClear();
+    await expect(t.service.approve(fingerprint, 7, 1)).resolves.toBeUndefined();
+    expect(t.owned).toHaveBeenCalledTimes(1);
+    expect(t.owned).toHaveBeenCalledWith(1, 7);
+    expect(t.rows).toHaveLength(1);
+  });
+
+  it("运行时见过的定义被配置改写后：批准旧指纹 HOOK_NOT_FOUND（不批已不存在的定义），批准新指纹成功", async () => {
+    const v1 = hookFile("Stop", "v1.sh");
+    const v2 = hookFile("Stop", "v2.sh");
+    const t = makeService({
+      files: [v2],
+      lastAssistant: { id: 9, text: "答" },
+    });
+    // 运行时求值看到的是 v1；此后配置文件被改写为 v2（命令变 → 指纹变）
+    t.loader.mockResolvedValueOnce(v1);
+    await t.service.stop(stopArgs);
+    expect(t.broadcast).toHaveBeenCalledWith("hooks:pending", { count: 1 });
+    await expect(t.service.approve(v1.hooks[0].fingerprint, 1)).rejects.toThrow(
+      "HOOK_NOT_FOUND",
+    );
+    expect(t.rows).toHaveLength(0);
+    await expect(
+      t.service.approve(v2.hooks[0].fingerprint, 1),
+    ).resolves.toBeUndefined();
+    expect(JSON.parse(t.rows[0].value)).toMatchObject({ target: "v2.sh" });
   });
 });
 

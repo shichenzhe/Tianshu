@@ -23,12 +23,14 @@
  *   形态读 runs/<runId>/trace.json（replayCase run 终态经 core
  *   buildUitestTrace 组装落盘——落盘失败吞错记日志不掩 run 结论；旧
  *   run 无档/损坏宽容 {trace:null}）；screenshotRead 先 runGet 验归属 + 截图
- *   路径限定数据根 uitest/runs/<runId>/ 内（绑当次 runId，拼绝对路径后
- *   前缀校验，防 ../ 穿越与跨 run 越权读取；三期 R27 扩基线域
- *   uitest/baselines/<run.caseId>/——C1 同款绑定）；runCase 重放（无会话
- *   场景）：getCase → createRun(replay) → openEphemeral → runTestSteps →
- *   逐步落库 → finishRun → run 摘要（三期 R40：openEphemeral 前按用例行
- *   credentialId ?? relPath 解析登录态，vault 解封经临时文件，finally 删；
+ *   路径限定数据根下两个域内——uitest/runs/<runId>/（绑当次 runId，拼绝对
+ *   路径后前缀校验，防 ../ 穿越与跨 run 越权读取；diff 图同在本域）与
+ *   uitest/baselines/<run.caseId>/（三期 R27 扩基线域，绑当 run 所属用例
+ *   ——C1 同款绑定）；runCase 重放（无会话场景）：getCase → createRun(replay)
+ *   → openEphemeral → runTestSteps → 步骤结果整批落库（runTestSteps 返回后
+ *   persistUitestOutcomes 一次写入）→ finishRun → run 摘要（三期 R40：
+ *   openEphemeral 前按用例行 credentialId ?? relPath 解析登录态，vault 解封
+ *   经临时文件，finally 删；
  *   三期 Task 6：runTestSteps 注入真实文件 IO 的视觉 ctx——基线/ diff 落盘
  *   + saveDiff 相对路径经 persist 面入 testStepResult.diffImageRelPath）；
  *   uitest:setBaseline（三期 R29①）：视觉步「设为新基线」——校验 run→用例
@@ -614,7 +616,8 @@ interface ReplayRunSummary {
 }
 
 /** runCase 重放主体（无会话场景，spec §6）：createRun(triggerType 缺省
- *  replay) → 独立临时 context 跑 runTestSteps → 逐步落库（失败步截图）→
+ *  replay) → 独立临时 context 跑 runTestSteps → 步骤结果整批落库
+ *  （runTestSteps 返回后 persistUitestOutcomes 一次写入，含失败步截图）→
  *  finishRun → 摘要；createRun 后任一环中断 best-effort 把 run 收口 error
  *  （防悬挂 running——R12 启动清扫只兜应用重启）。二期参数化（automation
  *  定时回归 T3 复用）：opts.triggerType 透传 createRun（schedule），IPC 面
@@ -1005,8 +1008,7 @@ export async function replayCase(
  *  registerUitestBatchIpc——批量运行两通道在 uitest-ipc-batch（replayCase
  *  由这里注入）；DR 批2 Task 1 起末尾另调 registerUitestRunsIpc——跨用例
  *  的运行查询通道 runListAll（Task 1）与清理旧记录通道 runPrune（Task 2）
- *  在 uitest-ipc-runs；通道计数照实况数，
- *  裁定 9） */
+ *  在 uitest-ipc-runs；通道计数照实况数，见裁定 9） */
 export function registerUitestIpc(
   registry: ConnectionRegistry = serverConnections,
 ): void {
@@ -1288,9 +1290,10 @@ export function registerUitestIpc(
       ) {
         throw new Error("截图路径越界");
       }
-      // EN12 批 4（Task 3 review P1-2 + Task 5 P2 顺序反转）：前端
-      // RunDetail 基线图仍拼旧名 relPath（step-<n>.png），而批 4 写侧一律
-      // 落新名——baselines 域旧名形状请求「新名候选优先」：同目录
+      // EN12 批 4（Task 3 review P1-2 + Task 5 P2 顺序反转）：运行结果页的
+      // 截图标签（run-viewer/screenshot-tab.tsx 的 baselineRelPath）仍拼旧名
+      // relPath（step-<n>.png），而批 4 写侧一律落新名——baselines 域旧名形状
+      // 请求「新名候选优先」：同目录
       // step-<n>@*.png 取 mtime 最新（多 viewport 并存取最新=预览近似
       // 语义），命中即返回；「旧名文件存在 + bless 落新名」混合并存窗口
       // 里旧名直读会滞留 bless 前旧图（执行面 loadBaseline 新名优先，

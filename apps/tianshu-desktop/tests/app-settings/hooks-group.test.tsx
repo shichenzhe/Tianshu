@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 /**
  * 设置 → Hook 页组件测试（HK 批，spec §5.10）：待审阅项与解析错误渲染、批准带
- * 工作空间 id 并重载、远程主机态只提示本地可用。API 整模块 mock；i18n 以 key
- * 代文案（带插值时附参数，供断言）。修复轮 1 追加：过期响应守卫 / 首载前开关
- * 不渲染 / 批准在途禁用（审阅 Mi-2 / Mi-3 / Mi-4）与审阅条目主次（R66）。
+ * 工作空间 id 并重载、远程主机态三态：缺能力 / 有能力同面 / 成员 403。API 整
+ * 模块 mock；i18n 以 key 代文案（带插值时附参数，供断言）。修复轮 1 追加：过
+ * 期响应守卫 / 首载前开关不渲染 / 批准在途禁用（审阅 Mi-2 / Mi-3 / Mi-4）与
+ * 审阅条目主次（R66）。
  */
 import {
   act,
@@ -15,11 +16,18 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const hostKind = vi.hoisted(() => ({ value: "local" }));
+const hostState = vi.hoisted(() => ({ kind: "local", hooksCap: true }));
 vi.mock("@/domains/ai/host-routing/host.store", () => ({
   useHostStore: (
-    selector: (state: { activeHost: { kind: string } }) => unknown,
-  ) => selector({ activeHost: { kind: hostKind.value } }),
+    selector: (state: {
+      activeHost: { kind: string };
+      caps: { hooks: boolean };
+    }) => unknown,
+  ) =>
+    selector({
+      activeHost: { kind: hostState.kind },
+      caps: { hooks: hostState.hooksCap },
+    }),
 }));
 const hooksApi = vi.hoisted(() => ({
   list: vi.fn(),
@@ -27,8 +35,13 @@ const hooksApi = vi.hoisted(() => ({
   reject: vi.fn(async () => undefined),
   recentRuns: vi.fn(async () => []),
   openConfig: vi.fn(async () => "/p"),
+  isHooksForbidden: (e: unknown) =>
+    (e as { code?: unknown } | null)?.code === "4030",
 }));
-vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({ HooksApi: hooksApi }));
+vi.mock("@/domains/ai/hooks/api/hooks.api", () => ({
+  HooksApi: hooksApi,
+  isHooksForbidden: hooksApi.isHooksForbidden,
+}));
 const workspaceApi = vi.hoisted(() => ({
   list: vi.fn(async () => [
     {
@@ -110,7 +123,8 @@ const view: HooksListView = {
 describe("HooksGroup", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    hostKind.value = "local";
+    hostState.kind = "local";
+    hostState.hooksCap = true;
     hooksApi.list.mockResolvedValue(view);
   });
 
@@ -141,11 +155,49 @@ describe("HooksGroup", () => {
     expect(hooksApi.list).toHaveBeenCalledTimes(3);
   });
 
-  it("远程主机态只显示本地可用提示，不发请求", () => {
-    hostKind.value = "remote";
+  it("远程主机缺 hooks 能力（旧端）：提示不支持，不发请求", () => {
+    hostState.kind = "remote";
+    hostState.hooksCap = false;
     render(<HooksGroup />);
-    expect(screen.getByText("settings:hooks.localOnly")).toBeTruthy();
+    expect(screen.getByText("settings:hooks.remoteUnsupported")).toBeTruthy();
     expect(hooksApi.list).not.toHaveBeenCalled();
+  });
+
+  it("远程主机：同一列表与审阅面——无总开关、无「打开配置」入口；批准带工作空间 id", async () => {
+    hostState.kind = "remote";
+    render(<HooksGroup />);
+    expect(
+      (await screen.findAllByText("settings:hooks.status.pending")).length,
+    ).toBe(2);
+    expect(screen.queryByRole("switch")).toBeNull();
+    expect(screen.queryByText("settings:hooks.openUser")).toBeNull();
+    expect(screen.queryByText("settings:hooks.openWorkspace")).toBeNull();
+    expect(screen.queryByText("settings:hooks.openWorkspaceLocal")).toBeNull();
+    expect(hooksApi.openConfig).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByText("settings:hooks.approve")[0]);
+    await waitFor(() =>
+      expect(hooksApi.approve).toHaveBeenCalledWith("fp1", 3),
+    );
+  });
+
+  it("远程主机成员账号（403）：整页提示仅 owner 可审阅，不弹错误 toast", async () => {
+    hostState.kind = "remote";
+    hooksApi.list.mockRejectedValueOnce(
+      Object.assign(new Error("Forbidden resource"), { code: "4030" }),
+    );
+    render(<HooksGroup />);
+    expect(
+      await screen.findByText("settings:hooks.remoteOwnerOnly"),
+    ).toBeTruthy();
+    expect(toastMock.error).not.toHaveBeenCalled();
+  });
+
+  it("远程主机其它失败：错误 toast（mapIpcError 文案）", async () => {
+    hostState.kind = "remote";
+    hooksApi.list.mockRejectedValueOnce(new Error("HOOK_NOT_FOUND"));
+    render(<HooksGroup />);
+    await waitFor(() => expect(toastMock.error).toHaveBeenCalled());
+    expect(screen.queryByText("settings:hooks.remoteOwnerOnly")).toBeNull();
   });
 
   it("挂载后旧口径响应晚到不覆盖新口径列表（Mi-2 竞态守卫）", async () => {

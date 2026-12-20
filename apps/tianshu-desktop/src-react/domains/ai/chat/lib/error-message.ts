@@ -45,3 +45,10 @@ export function isStreamErrorToastSuppressed(
 ): boolean {
   return errorCode === "HOOK_PROMPT_BLOCKED";
 }
+
+/** 流式 error chunk 的 Hook 拦截文案——与本地 send() reject 链同一映射（前缀码
+ *  插值理由）。远程主机 send 202 即受理、不因拦截拒绝，拦截只经这条 error
+ *  chunk 到达（HK 批 3 远程拦截桥，裁定 R80） */
+export function hookPromptBlockedMessage(message: string): string {
+  return mapIpcError(new Error(`HOOK_PROMPT_BLOCKED: ${message}`));
+}

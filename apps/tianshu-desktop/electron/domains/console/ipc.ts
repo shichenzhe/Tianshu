@@ -10,9 +10,11 @@
 // 事件桥（Transport onEvent → 渲染层）：
 // - message.chunk → `server:chunk:<connId>:<sessionId>`（chunk 载荷）
 // - session.updated / session.error / server.connected / graph.run.updated /
-//   automation.changed → `server:event:<connId>` 合并通道（载荷
+//   hooks.notice / automation.changed → `server:event:<connId>` 合并通道（载荷
 //   {type, payload}——单一订阅口消费全部非 chunk 事件，T17/T18/T8 无需双通道；
-//   graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员）
+//   graph/automation 事件仅无头端发布，GA-T6 起 ServerEvent 联合成员；
+//   hooks.notice 为无头端 hook 门面提示（HK 批 3 R81——本地 hooks:pending /
+//   hooks:systemMessage 的远程对应））
 // - server.connected 同时在注册表就地消化为连接态（下发渲染层是 spec §13
 //   项 2 重连全量刷新信号：订阅方 refetch 会话列表/连接态，消卡流式态）
 // - tool.request（TB-T2，spec §4.3）→ bridge-executor（隐藏桥窗执行 + write
@@ -159,7 +161,10 @@ export function registerServerIpc(
       // 批③（2026-11-01）：空间/项目变更列表级刷新信号——远程主机态侧栏
       // 分组树失效消费（HostSwitcher onRemoteEvent 分支）
       event.type === "workspace.changed" ||
-      event.type === "project.changed"
+      event.type === "project.changed" ||
+      // HK 批 3（裁定 R81）：无头端 hook 门面提示（待审阅计数 / hook 的
+      // systemMessage）——渲染层 Hook 事件监听按激活主机消费
+      event.type === "hooks.notice"
     ) {
       broadcast(`server:event:${connId}`, event);
     }
@@ -918,6 +923,26 @@ export function registerServerIpc(
   ipcMain.handle(
     "server:uitestRunFlakeSummary",
     remoteHandler(registry, ENDPOINTS.uitestRun.flakeSummary),
+  );
+  // —— Hook 审阅四直通（HK 批 3 Task 7，裁定 R86）：list / recent-runs 读面
+  //    GET + approve / reject 写面 POST；四端点在被控端全 owner 专属（成员
+  //    403、未知指纹 / 未绑定空间 404 直出真状态码，控制端原样透传）；
+  //    openConfig 无直通——无头端没有可打开配置文件的界面 ——
+  ipcMain.handle(
+    "server:hooksList",
+    remoteGetHandler(registry, ENDPOINTS.hooks.list),
+  );
+  ipcMain.handle(
+    "server:hooksApprove",
+    remoteHandler(registry, ENDPOINTS.hooks.approve),
+  );
+  ipcMain.handle(
+    "server:hooksReject",
+    remoteHandler(registry, ENDPOINTS.hooks.reject),
+  );
+  ipcMain.handle(
+    "server:hooksRecentRuns",
+    remoteGetHandler(registry, ENDPOINTS.hooks.recentRuns),
   );
   // —— 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程收敛挂起审批
   // （命中消费返回 true；未知/已超时返回 false——渲染层示 stale） ——

@@ -292,6 +292,7 @@ beforeEach(() => {
       files: true,
       graph: true,
       runSessions: true,
+      hooks: true,
     },
   });
   vi.mocked(WorkspaceApi.list).mockReset().mockResolvedValue(WORKSPACES);
@@ -354,6 +355,7 @@ describe("CreateTaskDialog 类型三选互斥", () => {
         files: false,
         graph: true,
         runSessions: false,
+        hooks: false,
       },
     });
     renderDialog();

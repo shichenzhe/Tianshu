@@ -7,7 +7,7 @@
  * 锁死（跨段终验清单「载荷字段接线」项——层间 mock（session-route.test）
  * 断言不到 wire 层，错位即由此漏网）。
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const invokeMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/ipc", () => ({
@@ -23,6 +23,12 @@ import CaseLibraryApi, {
 import VaultApi from "../../../src-react/domains/ai/uitest/api/vault.api";
 import UitestRunApi from "../../../src-react/domains/ai/uitest/api/uitest-run.api";
 import { RemoteRequestError } from "../../../src-react/domains/ai/server/api/server.api";
+import {
+  HOOKS_FORBIDDEN_CODE,
+  HooksApi,
+  isHooksForbidden,
+} from "../../../src-react/domains/ai/hooks/api/hooks.api";
+import { useHostStore } from "../../../src-react/domains/ai/host-routing/host.store";
 
 const OK_ENVELOPE = {
   status: 200,
@@ -734,5 +740,132 @@ describe("follow 两直通 wire 形状（server:uitestRunFollow*）", () => {
   it("两通道在 invoke 白名单（preload 放行面）", () => {
     expect(IPC_INVOKE_ALLOWLIST).toContain("server:uitestRunFollowToggle");
     expect(IPC_INVOKE_ALLOWLIST).toContain("server:uitestRunFollowList");
+  });
+});
+
+/** Hook 审阅四直通的主机路由 wire 形状（HK 批 3 Task 7，裁定 R86）：HooksApi
+ *  四方法——本地走原 IPC 通道（参数逐字不变），远程走 server:hooks* 四通道
+ *  （connId 末位参，VaultApi 同形）；业务错信封 → RemoteRequestError（成员
+ *  403 / 未知指纹与未绑定空间 404 在被控端直出真状态码，控制端不二次判权）。 */
+describe("HooksApi 主机路由 wire 形状（server:hooks* 四直通）", () => {
+  const switchRemote = (): void => {
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
+  };
+
+  afterEach(() => {
+    useHostStore.getState().switchHost({ kind: "local" });
+  });
+
+  it("本地主机：原 IPC 通道，参数逐字不变", async () => {
+    await HooksApi.list(null);
+    await HooksApi.approve("fp1", 3);
+    await HooksApi.reject("fp1", null);
+    await HooksApi.recentRuns();
+    expect(invokeMock.mock.calls).toEqual([
+      ["hooks:list", null],
+      ["hooks:approve", "fp1", 3],
+      ["hooks:reject", "fp1", null],
+      ["hooks:recentRuns"],
+    ]);
+  });
+
+  it("远程主机：GET 读面 query 串化（未选工作空间发 {}）+ POST 写面载荷 + connId 末位", async () => {
+    switchRemote();
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { enabled: true, files: [], hooks: [], pendingCount: 0 },
+        message: "success",
+      },
+    });
+    const view = await HooksApi.list(null);
+    expect(invokeMock).toHaveBeenLastCalledWith("server:hooksList", {}, "c1");
+    expect(view.pendingCount).toBe(0);
+    await HooksApi.list(3);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:hooksList",
+      { workspaceId: 3 },
+      "c1",
+    );
+
+    invokeMock.mockResolvedValue({
+      status: 200,
+      body: {
+        code: "2000",
+        success: true,
+        data: { fingerprint: "fp1", approval: "approved" },
+        message: "success",
+      },
+    });
+    await HooksApi.approve("fp1", 3);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:hooksApprove",
+      { fingerprint: "fp1", workspaceId: 3 },
+      "c1",
+    );
+    await HooksApi.reject("fp1", null);
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:hooksReject",
+      { fingerprint: "fp1" },
+      "c1",
+    );
+    await HooksApi.recentRuns();
+    expect(invokeMock).toHaveBeenLastCalledWith(
+      "server:hooksRecentRuns",
+      {},
+      "c1",
+    );
+  });
+
+  it("远程业务错信封 → RemoteRequestError；成员 403 由 isHooksForbidden 判定（信封 message 为错误码原样保留）", async () => {
+    switchRemote();
+    invokeMock.mockResolvedValue({
+      status: 404,
+      body: {
+        code: "4040",
+        success: false,
+        data: null,
+        message: "HOOK_NOT_FOUND",
+      },
+    });
+    const missing = await HooksApi.approve("gone", null).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(missing).toMatchObject({
+      code: "4040",
+      message: "HOOK_NOT_FOUND",
+    });
+    expect(isHooksForbidden(missing)).toBe(false);
+
+    invokeMock.mockResolvedValue({
+      status: 403,
+      body: {
+        code: "4030",
+        success: false,
+        data: null,
+        message: "Forbidden resource",
+      },
+    });
+    const forbidden = await HooksApi.list(null).then(
+      () => null,
+      (e: unknown) => e,
+    );
+    expect(isHooksForbidden(forbidden)).toBe(true);
+    expect(HOOKS_FORBIDDEN_CODE).toBe("4030");
+  });
+
+  it("四直通在 invoke 白名单；openConfig 无远程通道", () => {
+    for (const channel of [
+      "server:hooksList",
+      "server:hooksApprove",
+      "server:hooksReject",
+      "server:hooksRecentRuns",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+    }
+    expect(IPC_INVOKE_ALLOWLIST).not.toContain("server:hooksOpenConfig");
   });
 });

@@ -197,4 +197,17 @@ describe("ipc-channels Hook 域通道（HK 批）", () => {
     expect(IPC_EVENT_ALLOWLIST).toContain("hooks:systemMessage");
     expect(isEventAllowed("hooks:pending")).toBe(true);
   });
+
+  it("invoke 放行 server:hooks* 四直通（HK 批 3 远程态）；openConfig 无远程通道", () => {
+    for (const channel of [
+      "server:hooksList",
+      "server:hooksApprove",
+      "server:hooksReject",
+      "server:hooksRecentRuns",
+    ]) {
+      expect(IPC_INVOKE_ALLOWLIST).toContain(channel);
+      expect(isInvokeAllowed(channel)).toBe(true);
+    }
+    expect(isInvokeAllowed("server:hooksOpenConfig")).toBe(false);
+  });
 });

@@ -1,9 +1,17 @@
 /**
  * Hook 设置 API（HK 批，spec 2026-12-19 §5.10）：通道由主进程 hook-ipc.ts 提供。
  * 契约内联（不跨层 import electron 文件——GA-T3 先例）；渲染层不得 import
- * `@tianshu/core/hooks`（Node 侧子路径）。远程主机态不调用（批 3 接主机路由）。
+ * `@tianshu/core/hooks`（Node 侧子路径）。远程主机态（HK 批 3，裁定 R86）：
+ * list / approve / reject / recentRuns 经 routeInvoke 走 `server:hooks*` 四直通
+ * （无头端 hooks/* 端点全 owner 专属——成员 403、未知指纹与未绑定空间 404
+ * 直出真状态码，信封拆解复用 `ServerApi.requestRemote`）；openConfig 仅本地。
  */
 import { invoke } from "@/lib/ipc";
+import { routeInvoke } from "@/domains/ai/host-routing/host-route";
+import {
+  RemoteRequestError,
+  requestRemote,
+} from "@/domains/ai/server/api/server.api";
 
 export type HookScope = "user" | "workspace" | "workspaceLocal";
 export type HookApproval = "pending" | "approved" | "rejected";
@@ -76,10 +84,41 @@ export interface HookRunRecord {
   summary: string;
 }
 
+/** 成员访问 owner 专属审阅端点：被控端 403 直出（ErrorCodeEnum.FORBIDDEN） */
+export const HOOKS_FORBIDDEN_CODE = "4030";
+
+/** 是否「成员账号无权审阅」（远程 403）——设置页据此给 owner-only 提示而非错误 toast */
+export function isHooksForbidden(e: unknown): boolean {
+  return e instanceof RemoteRequestError && e.code === HOOKS_FORBIDDEN_CODE;
+}
+
+/** approve / reject 远程出参（被控端 hooks.controller HookDecisionView 同形） */
+export interface HookDecisionView {
+  fingerprint: string;
+  approval: HookApproval;
+}
+
+/** POST 写面载荷（未选工作空间不带 workspaceId——被控端 DTO 该字段可选） */
+function decisionBody(
+  fingerprint: string,
+  workspaceId: number | null,
+): { fingerprint: string; workspaceId?: number } {
+  return {
+    fingerprint,
+    ...(workspaceId === null ? {} : { workspaceId }),
+  };
+}
+
 export class HooksApi {
   /** 列表 / 配置文件状态 / 审阅态（未选工作空间只看用户级） */
   static list(workspaceId: number | null): Promise<HooksListView> {
-    return invoke<HooksListView>("hooks:list", workspaceId);
+    return routeInvoke({ ch: "hooks:list", args: [workspaceId] }, (connId) =>
+      requestRemote<HooksListView>(
+        "server:hooksList",
+        workspaceId === null ? {} : { workspaceId },
+        connId,
+      ),
+    );
   }
 
   /** 批准——审阅的唯一入口之一 */
@@ -87,7 +126,16 @@ export class HooksApi {
     fingerprint: string,
     workspaceId: number | null,
   ): Promise<void> {
-    return invoke<void>("hooks:approve", fingerprint, workspaceId);
+    return routeInvoke(
+      { ch: "hooks:approve", args: [fingerprint, workspaceId] },
+      async (connId) => {
+        await requestRemote<HookDecisionView>(
+          "server:hooksApprove",
+          decisionBody(fingerprint, workspaceId),
+          connId,
+        );
+      },
+    );
   }
 
   /** 拒绝——审阅的唯一入口之一 */
@@ -95,12 +143,23 @@ export class HooksApi {
     fingerprint: string,
     workspaceId: number | null,
   ): Promise<void> {
-    return invoke<void>("hooks:reject", fingerprint, workspaceId);
+    return routeInvoke(
+      { ch: "hooks:reject", args: [fingerprint, workspaceId] },
+      async (connId) => {
+        await requestRemote<HookDecisionView>(
+          "server:hooksReject",
+          decisionBody(fingerprint, workspaceId),
+          connId,
+        );
+      },
+    );
   }
 
   /** 近期运行（进程内环形缓冲） */
   static recentRuns(): Promise<HookRunRecord[]> {
-    return invoke<HookRunRecord[]>("hooks:recentRuns");
+    return routeInvoke({ ch: "hooks:recentRuns", args: [] }, (connId) =>
+      requestRemote<HookRunRecord[]>("server:hooksRecentRuns", {}, connId),
+    );
   }
 
   /** 打开配置文件（缺席时建骨架） */

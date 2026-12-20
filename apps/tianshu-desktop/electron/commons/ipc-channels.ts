@@ -598,6 +598,14 @@ export const IPC_INVOKE_ALLOWLIST = [
   // flake 聚合直通（工程版批 6 EN15）：用例列表抖动率读面 POST 带体
   // 透传（centralCaseId 键控 + retryCount 附带，Task 6 消费）
   "server:uitestRunFlakeSummary",
+  // Hook 审阅四直通（HK 批 3 Task 7，裁定 R86）：读面 GET 两通道（list /
+  // recent-runs）+ 写面 POST 两通道（approve / reject）透传；四端点在被控端
+  // 全 owner 专属（成员 403 / 未知指纹与未绑定空间 404 直出真状态码，控制端
+  // 原样透传）；openConfig 无直通（无头端不暴露）
+  "server:hooksList",
+  "server:hooksApprove",
+  "server:hooksReject",
+  "server:hooksRecentRuns",
   // 桥审批应答（TB-T2，spec §4.2）：渲染层审批卡 → 主进程 bridge-executor
   // 收敛挂起审批（本地通道，非远程透传——执行与 respond 回传都在主进程）
   "server:bridgeDecision",

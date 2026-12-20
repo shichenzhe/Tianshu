@@ -21,6 +21,8 @@ export interface HostCaps {
   graph: boolean;
   /** 固定运行会话入口；远程端在 Task 9 才按 capability 开启 */
   runSessions: boolean;
+  /** 生命周期 hook 审阅面（仅无头主机上报；本地经 IPC 恒可用） */
+  hooks: boolean;
 }
 
 /** 本地主机能力恒全集（spec：本地是真全集——所有域可用） */
@@ -35,6 +37,7 @@ export const LOCAL_HOST_CAPS: HostCaps = {
   files: true,
   graph: false,
   runSessions: true,
+  hooks: true,
 };
 
 /** 远程主机 caps 由连接运行时上报 capabilities 推导 */
@@ -53,6 +56,8 @@ export function capsOfCapabilities(capabilities: string[]): HostCaps {
     files: has("files"),
     graph: has("graph"),
     runSessions: has("runSessions"),
+    // HK 批 3：hooks 审阅四端点——旧无头端不上报则设置页提示不支持
+    hooks: has("hooks"),
   };
 }
 

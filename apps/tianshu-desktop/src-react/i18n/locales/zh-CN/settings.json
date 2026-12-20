@@ -416,6 +416,7 @@
     "asyncBadge": "后台",
     "fileState": {
       "missing": "文件不存在——点击上方按钮创建",
+      "missingRemote": "文件不存在——请在该主机上创建",
       "ok": "已加载",
       "error": "有错误，整个文件不生效"
     },
@@ -455,7 +456,8 @@
     },
     "pendingToast": "检测到 {{count}} 个待审阅的 Hook",
     "goReview": "去审阅",
-    "localOnly": "Hook 仅在本地主机可用",
+    "remoteUnsupported": "该主机版本不支持 Hook 审阅",
+    "remoteOwnerOnly": "Hook 审阅仅限 owner：当前成员账号无权查看",
     "errors": {
       "invalidJson": "不是合法的 JSON：{{detail}}",
       "rootNotObject": "文件内容必须是一个 JSON 对象",

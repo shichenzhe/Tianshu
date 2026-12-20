@@ -12,7 +12,11 @@ import ChatApi, {
   type ChatModelParams,
   type ChatSendImage,
 } from "../../api/chat.api";
-import { isStreamErrorToastSuppressed } from "../lib/error-message";
+import {
+  hookPromptBlockedMessage,
+  isStreamErrorToastSuppressed,
+} from "../lib/error-message";
+import { activeHost } from "@/domains/ai/host-routing/host.store";
 import { memberStreamKey, useChatStore } from "../store/chat.store";
 import { StreamBuffer } from "../store/stream-buffer";
 import {
@@ -101,8 +105,15 @@ export function useChatSend(sessionId: number) {
       } else if (chunk.type === "error") {
         endStream();
         // 主文案用错误码映射的 i18n 文案，原始 upstream 信息作详情；
-        // HK：Hook 拦截提示的错误气泡由 reject 链给，此处不重复弹
-        if (!isStreamErrorToastSuppressed(chunk.errorCode)) {
+        // HK：本地主机的 Hook 拦截由 send() 的 reject 链弹（前缀码文案，理由
+        // 内插），此处不重复；远程主机 send 202 即受理、不因拦截拒绝——拦截
+        // 只经这条 error chunk 到达，弹与本地 reject 链同款文案（裁定 R80）
+        if (
+          chunk.errorCode === "HOOK_PROMPT_BLOCKED" &&
+          activeHost().kind === "remote"
+        ) {
+          toast.error(hookPromptBlockedMessage(chunk.message));
+        } else if (!isStreamErrorToastSuppressed(chunk.errorCode)) {
           toast.error(t(`chat:errors.${chunk.errorCode ?? "UNKNOWN"}`), {
             description: chunk.message,
           });

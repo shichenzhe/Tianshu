@@ -90,6 +90,9 @@ describe("host.store", () => {
     expect(caps.graph).toBe(true);
     expect(caps.files).toBe(false);
     expect(capsOfCapabilities([]).chat).toBe(false);
+    // HK 批 3：hooks 仅无头主机上报 capability 才开（被控桌面端不报）
+    expect(capsOfCapabilities(["chat"]).hooks).toBe(false);
+    expect(capsOfCapabilities(["chat", "hooks"]).hooks).toBe(true);
   });
 });
 

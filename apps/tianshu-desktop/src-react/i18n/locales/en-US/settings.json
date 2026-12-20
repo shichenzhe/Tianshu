@@ -416,6 +416,7 @@
     "asyncBadge": "background",
     "fileState": {
       "missing": "File does not exist — use the button above to create it",
+      "missingRemote": "File does not exist — create it on that host",
       "ok": "Loaded",
       "error": "Has errors; the whole file is ignored"
     },
@@ -455,7 +456,8 @@
     },
     "pendingToast": "{{count}} hook(s) need your review",
     "goReview": "Review",
-    "localOnly": "Hooks are available on the local host only",
+    "remoteUnsupported": "This host version does not support hook review",
+    "remoteOwnerOnly": "Hook review is owner-only: the current member account cannot view it",
     "errors": {
       "invalidJson": "Not valid JSON: {{detail}}",
       "rootNotObject": "The file must contain a JSON object",

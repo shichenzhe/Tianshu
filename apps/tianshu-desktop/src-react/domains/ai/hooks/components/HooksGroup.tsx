@@ -1,7 +1,10 @@
 /**
  * 设置 → Hook 页（HK 批，spec 2026-12-19 §5.10）：总开关、三处配置入口、解析
  * 错误条、按作用域分组的 Hook 列表（审阅态与操作、内容变化对照）、近期运行表。
- * 批准 / 拒绝是审阅的唯一入口。远程主机态仅提示本地可用（批 3 接主机路由）。
+ * 批准 / 拒绝是审阅的唯一入口。远程主机态（HK 批 3，裁定 R86）：同一列表与
+ * 审阅面走 server:hooks* 直通——无总开关（服务端恒开）、无「打开配置」入口
+ * （无头端没有可打开文件的界面）；缺 hooks 能力的旧端提示不支持；成员账号
+ * （owner 专属端点 403）整页提示仅 owner 可审阅。
  * 修复轮 1：reload 过期响应守卫（请求序号）、首载完成前不渲染开关、批准 /
  * 拒绝按指纹在途禁用；审阅条目以实际执行的命令 / URL 为主行（裁定 R66）。
  */
@@ -38,6 +41,7 @@ import {
 
 import {
   HooksApi,
+  isHooksForbidden,
   type HookApproval,
   type HookConfigFile,
   type HookConfigIssue,
@@ -70,6 +74,8 @@ const RUN_COLUMNS = [
 export default function HooksGroup() {
   const { t } = useTranslation(["settings", "common"]);
   const remote = useHostStore((s) => s.activeHost.kind === "remote");
+  // 远程主机是否上报 hooks 能力（本地恒全集）
+  const hooksCapable = useHostStore((s) => s.caps.hooks);
   const [view, setView] = useState<HooksListView>(EMPTY_VIEW);
   const [runs, setRuns] = useState<HookRunRecord[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceRecord[]>([]);
@@ -81,6 +87,8 @@ export default function HooksGroup() {
   const reloadSeq = useRef(0);
   // 批准 / 拒绝在途指纹集合（Mi-4）：双击不落两条 hooks.approved 审计行
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
+  // 远程成员账号访问 owner 专属端点（403）——整页换成 owner-only 提示
+  const [forbidden, setForbidden] = useState(false);
 
   const reload = useCallback(async (id: number | null) => {
     const seq = ++reloadSeq.current;
@@ -95,11 +103,9 @@ export default function HooksGroup() {
     setRuns(recent);
   }, []);
 
-  // 工作空间清单：缺省选第一个已绑定目录的（未选时只看用户级配置）
+  // 工作空间清单：缺省选第一个已绑定目录的（未选时只看用户级配置）；远程
+  // 主机为该主机的清单（WorkspaceApi.list 已主机路由化）
   useEffect(() => {
-    if (remote) {
-      return;
-    }
     void WorkspaceApi.list()
       .then((all) => {
         const bound = all.filter((workspace) => workspace.directoryPath);
@@ -110,18 +116,25 @@ export default function HooksGroup() {
   }, [remote]);
 
   useEffect(() => {
-    if (remote) {
+    if (remote && !hooksCapable) {
       return;
     }
+    setForbidden(false);
     void reload(workspaceId)
-      .catch((e) => toast.error(mapIpcError(e)))
+      .catch((e) => {
+        if (isHooksForbidden(e)) {
+          setForbidden(true);
+          return;
+        }
+        toast.error(mapIpcError(e));
+      })
       .finally(() => setLoaded(true));
-  }, [remote, workspaceId, reload]);
+  }, [remote, hooksCapable, workspaceId, reload]);
 
-  if (remote) {
+  if (remote && !hooksCapable) {
     return (
       <p className="text-sm text-muted-foreground">
-        {t("settings:hooks.localOnly")}
+        {t("settings:hooks.remoteUnsupported")}
       </p>
     );
   }
@@ -133,6 +146,14 @@ export default function HooksGroup() {
         <Loader2 className="h-3.5 w-3.5 animate-spin" />
         {t("common:loading")}
       </div>
+    );
+  }
+
+  if (forbidden) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {t("settings:hooks.remoteOwnerOnly")}
+      </p>
     );
   }
 
@@ -178,18 +199,21 @@ export default function HooksGroup() {
 
   return (
     <div className="space-y-8">
-      <SettingSwitchRow
-        label="settings:hooks.enabled"
-        description="settings:hooks.enabledDesc"
-        checked={view.enabled}
-        onCheckedChange={setEnabled}
-      />
+      {!remote && (
+        <SettingSwitchRow
+          label="settings:hooks.enabled"
+          description="settings:hooks.enabledDesc"
+          checked={view.enabled}
+          onCheckedChange={setEnabled}
+        />
+      )}
       <ConfigFiles
         files={view.files}
         workspaces={workspaces}
         workspaceId={workspaceId}
         onWorkspace={setWorkspaceId}
         onOpen={(target) => void open(target)}
+        canOpen={!remote}
       />
       <HookList
         hooks={view.hooks}
@@ -214,6 +238,7 @@ function ConfigFiles(props: {
   workspaceId: number | null;
   onWorkspace: (id: number | null) => void;
   onOpen: (target: HookScope) => void;
+  canOpen: boolean;
 }) {
   const { t } = useTranslation(["settings"]);
   return (
@@ -224,14 +249,16 @@ function ConfigFiles(props: {
           {t("settings:hooks.configHint")}
         </p>
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            className={HOVER_CLASS}
-            onClick={() => props.onOpen("user")}
-          >
-            {t("settings:hooks.openUser")}
-          </Button>
+          {props.canOpen && (
+            <Button
+              variant="outline"
+              size="sm"
+              className={HOVER_CLASS}
+              onClick={() => props.onOpen("user")}
+            >
+              {t("settings:hooks.openUser")}
+            </Button>
+          )}
           <Select
             value={props.workspaceId === null ? "" : String(props.workspaceId)}
             onValueChange={(value) =>
@@ -253,27 +280,31 @@ function ConfigFiles(props: {
               ))}
             </SelectContent>
           </Select>
-          <Button
-            variant="outline"
-            size="sm"
-            className={HOVER_CLASS}
-            disabled={props.workspaceId === null}
-            onClick={() => props.onOpen("workspace")}
-          >
-            {t("settings:hooks.openWorkspace")}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            className={HOVER_CLASS}
-            disabled={props.workspaceId === null}
-            onClick={() => props.onOpen("workspaceLocal")}
-          >
-            {t("settings:hooks.openWorkspaceLocal")}
-          </Button>
+          {props.canOpen && (
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                className={HOVER_CLASS}
+                disabled={props.workspaceId === null}
+                onClick={() => props.onOpen("workspace")}
+              >
+                {t("settings:hooks.openWorkspace")}
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className={HOVER_CLASS}
+                disabled={props.workspaceId === null}
+                onClick={() => props.onOpen("workspaceLocal")}
+              >
+                {t("settings:hooks.openWorkspaceLocal")}
+              </Button>
+            </>
+          )}
         </div>
         {props.files.map((file) => (
-          <FileState key={file.path} file={file} />
+          <FileState key={file.path} file={file} canOpen={props.canOpen} />
         ))}
       </div>
     </section>
@@ -294,14 +325,25 @@ function IssueLine({ issue }: { issue: HookConfigIssue }) {
   );
 }
 
-function FileState({ file }: { file: HookConfigFile }) {
+function FileState({
+  file,
+  canOpen,
+}: {
+  file: HookConfigFile;
+  canOpen: boolean;
+}) {
   const { t } = useTranslation(["settings"]);
+  // 远程态没有「创建」入口：缺席文案不指向按钮
+  const stateKey =
+    !canOpen && file.state === "missing"
+      ? "settings:hooks.fileState.missingRemote"
+      : `settings:hooks.fileState.${file.state}`;
   return (
     <div className="space-y-1">
       <p className="text-xs text-muted-foreground">
         <span className="font-mono break-all">{file.path}</span>
         {" — "}
-        {t(`settings:hooks.fileState.${file.state}`)}
+        {t(stateKey)}
       </p>
       {file.state === "error" && (
         <ul className="space-y-1 rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">

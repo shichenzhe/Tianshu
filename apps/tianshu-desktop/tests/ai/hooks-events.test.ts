@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const listeners = vi.hoisted(
   () => new Map<string, (event: unknown, ...args: unknown[]) => void>(),
@@ -35,6 +35,7 @@ vi.mock("@/domains/app-settings/store/settings-ui.store", () => ({
 }));
 
 import { initHookEvents } from "@/domains/ai/hooks/lib/hook-events";
+import { useHostStore } from "@/domains/ai/host-routing/host.store";
 
 const emit = (channel: string, payload: unknown) =>
   listeners.get(channel)?.({}, payload);
@@ -114,6 +115,71 @@ describe("initHookEvents", () => {
   });
 });
 
+describe("initHookEvents 远程帧（HK 批 3，裁定 R81）", () => {
+  let dispose: () => void = () => {};
+
+  beforeEach(() => {
+    listeners.clear();
+    vi.clearAllMocks();
+    useHostStore.getState().switchHost({ kind: "local" });
+    dispose = initHookEvents();
+  });
+
+  afterEach(() => {
+    dispose();
+    useHostStore.getState().switchHost({ kind: "local" });
+  });
+
+  it("本地主机不订阅远程合并通道；切到远程后订阅该连接并消费 hooks.notice 两类帧", () => {
+    expect(listeners.has("server:event:c1")).toBe(false);
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
+    expect(listeners.has("server:event:c1")).toBe(true);
+    emit("server:event:c1", {
+      type: "hooks.notice",
+      payload: { kind: "pending", count: 3 },
+    });
+    expect(toastMock).toHaveBeenLastCalledWith(
+      'settings:hooks.pendingToast:{"count":3}',
+      expect.objectContaining({ id: "hooks:pending" }),
+    );
+    emit("server:event:c1", {
+      type: "hooks.notice",
+      payload: { kind: "systemMessage", message: "远端续跑已达上限" },
+    });
+    expect(toastMock).toHaveBeenLastCalledWith("远端续跑已达上限");
+  });
+
+  it("只处理当前激活主机的帧：切换主机后旧连接退订，旧连接的帧不再弹", () => {
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c2" });
+    expect(listeners.has("server:event:c1")).toBe(false);
+    expect(listeners.has("server:event:c2")).toBe(true);
+    emit("server:event:c1", {
+      type: "hooks.notice",
+      payload: { kind: "pending", count: 1 },
+    });
+    expect(toastMock).not.toHaveBeenCalled();
+    emit("server:event:c2", {
+      type: "hooks.notice",
+      payload: { kind: "pending", count: 1 },
+    });
+    expect(toastMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("非 hooks.notice 帧与形状不合法的载荷不弹；解绑后远程订阅一并退订", () => {
+    useHostStore.getState().switchHost({ kind: "remote", connId: "c1" });
+    emit("server:event:c1", { type: "session.updated", payload: {} });
+    emit("server:event:c1", {
+      type: "hooks.notice",
+      payload: { kind: "pending", count: "many" },
+    });
+    emit("server:event:c1", { type: "hooks.notice", payload: null });
+    expect(toastMock).not.toHaveBeenCalled();
+    dispose();
+    expect(listeners.has("server:event:c1")).toBe(false);
+  });
+});
+
 describe("hook 事件接线守护（Mi-8b，读源码断言非注释行）", () => {
   it("main.tsx 调用 initHookEvents()；use-chat-send 流错误 toast 被抑制谓词包住", () => {
     const main = nonCommentLines("../../src-react/main.tsx");
@@ -125,5 +191,13 @@ describe("hook 事件接线守护（Mi-8b，读源码断言非注释行）", () 
       /if \(!isStreamErrorToastSuppressed\(chunk\.errorCode\)\)/,
     );
     expect(send).toMatch(/toast\.error\(t\(`chat:errors\./);
+    // HK 批 3 远程拦截桥（裁定 R80）：远程主机下 HOOK_PROMPT_BLOCKED 错误
+    // chunk 弹与本地 reject 链同款文案（前缀码映射，理由内插）
+    expect(send).toMatch(
+      /chunk\.errorCode === "HOOK_PROMPT_BLOCKED" &&\s*activeHost\(\)\.kind === "remote"/,
+    );
+    expect(send).toMatch(
+      /toast\.error\(hookPromptBlockedMessage\(chunk\.message\)\)/,
+    );
   });
 });

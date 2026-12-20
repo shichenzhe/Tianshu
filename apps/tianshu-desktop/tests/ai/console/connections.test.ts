@@ -846,7 +846,7 @@ describe("session 透传与 invalid-token 连接态", () => {
 });
 
 describe("IPC 装配（registerServerIpc）", () => {
-  it("124 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点、P2-4 +automationToggle；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通；uitest 批5 EN13 +runTraceRead 直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
+  it("129 通道注册（run-session 批 +automationRunGroups/runById/ensureRunSession；orchestration 批 +graphToggle/graphRuns/graphRunNodes、切换即连批 +connectionActivate；automation/library 批 +automationRuns+library 十七端点、挂账收口批 +automationStats/libraryAddFiles/libraryImportFolder；P1 尾 +sessionRead；T17 +sessionApprove；审批消费批 T4 +sessionStatus；resumeTurn 远程化批 Task 3 +sessionResumeTurn；GA-T8 +graph/automation 九端点、P2-4 +automationToggle；UD-T2 +ui 三端点；TB-T2 +bridgeDecision；模型面 +provider 查存/删/测/拉取五端点；会话 +sessionDelete/update/regenerate；专家 +assistantQuery；CU 批 +editAndResend/accessMode；AL 批 +usage/skills 三端点；PM 批 +skillsSetEnabled；FA-T3 +files 三端点；WH 消费端批 +webhook 配置三端点；A9 会话内工具批 +compact/polish；P0-1 +monitorStats；TOFU 仪式批 +connectionConfirmFingerprint；团队批 T5 +team 九端点；中心用例库批 T4 +caseLibrary 十端点；团队凭据 vault 批 T3 +vault 元数据五直通——upload/get blob 面不注册；server 执行批 +uitestRun 九直通、通知关注批 +follow 两直通；uitest 批5 EN13 +runTraceRead 直通；HK 批 3 +hooks 审阅四直通）；sessionList 走活动连接；事件桥推 server:chunk:*/server:event:*", async () => {
     const port = await reservePort();
     const face = await FakeFace.start(port, "face-token");
     const registry = newRegistry();
@@ -900,6 +900,10 @@ describe("IPC 装配（registerServerIpc）", () => {
         "server:graphRuns",
         "server:graphSave",
         "server:graphToggle",
+        "server:hooksApprove",
+        "server:hooksList",
+        "server:hooksRecentRuns",
+        "server:hooksReject",
         "server:libraryAddFiles",
         "server:libraryAddLink",
         "server:libraryCreateFile",
@@ -1530,6 +1534,55 @@ describe("连接成员 AK（memberAk，团队批 T5 R58）", () => {
           ([channel]) =>
             channel === "server:vaultUpload" || channel === "server:vaultGet",
         ),
+      ).toBeUndefined();
+    } finally {
+      await face.kill();
+    }
+  });
+
+  it("server:hooks* 四通道接线：GET 读面 list（query 串化）/recent-runs + POST 写面 approve/reject，路径=ENDPOINTS.hooks 逐字（openConfig 无直通）", async () => {
+    const port = await reservePort();
+    const face = await FakeFace.start(port, "face-token");
+    const registry = newRegistry();
+    try {
+      await registry.saveConnection({
+        ...DIRECT_CONFIG,
+        baseUrl: `http://127.0.0.1:${port}`,
+        memberAk: "tsm-ak-header",
+      });
+      await untilConnState(registry, "conn-1", "connected");
+      // 只取本轮注册的 handler（跨用例累积防串——caseLibrary 接线同款切片）
+      const callsBefore = vi.mocked(ipcMain.handle).mock.calls.length;
+      registerServerIpc(registry);
+      const handlers = vi.mocked(ipcMain.handle).mock.calls.slice(callsBefore);
+      const invokeChannel = async (channel: string, ...rest: unknown[]) => {
+        const handler = handlers.find((c) => c[0] === channel)?.[1] as (
+          ...args: unknown[]
+        ) => Promise<unknown>;
+        expect(handler).toBeTruthy();
+        return handler({}, ...rest);
+      };
+      await invokeChannel("server:hooksList", { workspaceId: 3 }, "conn-1");
+      await invokeChannel("server:hooksRecentRuns", {}, "conn-1");
+      await invokeChannel(
+        "server:hooksApprove",
+        { fingerprint: "fp1", workspaceId: 3 },
+        "conn-1",
+      );
+      await invokeChannel(
+        "server:hooksReject",
+        { fingerprint: "fp1" },
+        "conn-1",
+      );
+      expect(face.wireRequests.map((r) => r.path)).toEqual([
+        "/hooks/list?workspaceId=3",
+        "/hooks/recent-runs",
+        "/hooks/approve",
+        "/hooks/reject",
+      ]);
+      // openConfig 反断言：无头端不暴露，注册面不设渲染层通道
+      expect(
+        handlers.find(([channel]) => channel === "server:hooksOpenConfig"),
       ).toBeUndefined();
     } finally {
       await face.kill();

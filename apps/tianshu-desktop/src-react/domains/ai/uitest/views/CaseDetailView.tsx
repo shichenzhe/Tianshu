@@ -4,7 +4,8 @@
  * 完整版接入；编辑器一批 Task 7 编辑面集成）：
  * - 顶栏（page-header）：返回 + 用例名 + 删除（confirm → caseDelete →
  *   回列表）/ 导出 spec / 重放（runCase → 开跑后由 runStarted 订阅带到
- *   这次运行的结果页，DR23）；
+ *   这次运行的结果页，DR23——只跟本页发起的重放；定时回归、会话里的重放
+ *   是后台运行，不带走页面）；
  * - 左栏：信息行（名称/入口地址/启停开关 caseUpdate enabled）+ 步骤区
  *   （只读 StepTimeline）；「编辑信息」/「编辑步骤」进入统一编辑态
  *   （编辑器一批 Task 7，spec R6/R8/R9）——信息卡变元数据表单（名称/
@@ -28,8 +29,10 @@
  *   行点击进这次运行的结果页（DR 批2 Task 9，裁定 R-25：此前在页内展开
  *   components/RunDetail——该组件已退役，运行详情单份在运行结果页 RunView）；
  * - runStarted 订阅（R21 review Important 1）：uitest:runStarted（caseId
- *   匹配）→ 跳到该运行的结果页（压栈，「返回」回到用例页）并失效运行历史
- *   复数键；订阅走 hooks/use-run-observe 的 useRunStartedFollow（单份实现）。
+ *   匹配）→ 失效运行历史复数键；是本页点「重放」发起的那次才跳到该运行的
+ *   结果页（压栈，「返回」回到用例页）。订阅走 hooks/use-run-observe 的
+ *   useRunStartedFollow——页面层跟随订阅的单份实现（全局失效另有一份，在
+ *   src-react/lib/query-invalidate-events.ts；别再手写第三份）。
  *   三期 Task 1 的 runFinished 订阅已删（R-25）——页内没有运行详情键了，
  *   刷新由全局失效负责（src-react/lib/query-invalidate-events.ts）；
  * - 录制编排（第二批 Task 5）：recordStart/recordStop/pickStart IPC +
@@ -422,20 +425,31 @@ export default function CaseDetailView() {
   // 只管按钮的禁用态）
   const [deleting, setDeleting] = useState(false);
   const deleteInFlightRef = useRef(false);
+  // 本页点过「重放」、这次运行还没开跑：handleReplay 调 runCase 前置位，
+  // runStarted 订阅回调里读一次即清（只跟本页发起的那一次）；runCase 落定
+  // 时在 finally 复位——发起在落库前就被拒的话不会有 runStarted，别处之后
+  // 发起的运行不能被当成本页发起的
+  const replayWantedRef = useRef(false);
   // 目录与优先级的表单值（见 MetaEdit）：进入编辑态那一刻经 initMetaEdit 初始化
   const [metaEdit, setMetaEdit] = useState<MetaEdit | null>(null);
 
-  // 跟随本用例的新运行（DR 批2 Task 9，裁定 R-25；订阅单份在
-  // useRunStartedFollow）：runStarted（caseId 匹配当前用例）→ 开跑就跳到这次
-  // 运行的结果页（实时画面在那里看）——压栈，结果页的「返回」回到用例页；
-  // 来路带用例 id，运行已被清理时结果页靠它给「打开用例」。同时失效运行
-  // 历史键：此刻 run 行已落库 running，缓存里还是旧数据，不失效的话回到
-  // 本页时列表里没有这次运行。runFinished 不在这里订阅——页内没有运行详情
-  // 键了，终态刷新由全局失效负责
+  // 跟随本页发起的重放（DR23 原文：用例详情页上发起的运行带实时画面，开跑后
+  // 跳到这次运行的结果页；DR 批2 Task 9 / 终审修复 B2-I1；订阅单份在
+  // useRunStartedFollow）：runStarted（caseId 匹配当前用例）先失效运行历史键
+  // ——此刻 run 行已落库 running，缓存里还是旧数据，不失效的话回到本页时列表
+  // 里没有这次运行；定时回归、会话里的重放是后台运行，只做这一步（右栏那一
+  // 行照常出现，用户正在读用例或编辑步骤，页面不离开）。随后读并清
+  // replayWantedRef：只有本页点过「重放」的那一次才跳到这次运行的结果页
+  // （实时画面在那里看）——压栈，结果页的「返回」回到用例页；来路带用例 id，
+  // 运行已被清理时结果页靠它给「打开用例」。runFinished 不在这里订阅——页内
+  // 没有运行详情键了，终态刷新由全局失效负责
   useRunStartedFollow(caseId, (runId) => {
     void queryClient.invalidateQueries({
       queryKey: ["uitest", "runs", caseId],
     });
+    const wanted = replayWantedRef.current;
+    replayWantedRef.current = false;
+    if (!wanted) return;
     navigate(`${RUNS_PATH}/${runId}`, { state: { caseId } });
   });
 
@@ -508,8 +522,10 @@ export default function CaseDetailView() {
   // 时直接进入编辑态，走的是「编辑信息」同一条路（没有编辑入口的行——已
   // 发布行 R69、步骤解析不了的行——同样进不去）；随后清掉参数（replace，
   // 不留一条带参历史）——不清的话，之后每次回到非编辑态（取消）都会被再
-  // 拉回编辑态。本批详情页只有 edit 一个查询参数，所以整包清空；批 3 加
-  // ?tab= 与 &step=N 时要改成只删 edit
+  // 拉回编辑态。本页只认 edit 一个参数，所以整包清空；批 2 起运行结果页的
+  // 错误摘要卡会发 ?edit=1&step=N（「在编辑器里看这一步」）——step 本页不
+  // 认、随整包清掉，落在步骤区顶上而不是那一步（过渡期可接受；批 3 重建
+  // 详情页时改成只删 edit、接住 step 与 tab）
   const wantsEdit = searchParams.get("edit") === "1";
   // 同一次 ?edit=1 只处理一次：RouterProvider 把路由状态同步给 React 要滞后
   // 一拍（实测：router.state 已清参、useSearchParams 还读到带参的旧地址）——
@@ -876,7 +892,7 @@ export default function CaseDetailView() {
 
   // 详情态回填 store（T10 契约）；选中回填按 id 门控——同 id 的数据刷新
   // （启停/编辑保存/窗口聚焦 refetch）不重放 setCurrentCase 的整体复位
-  // （它会连带清空 store 里的运行历史与运行态）；离开详情复位选中用例
+  // （它会连带清空 store 里的运行历史）；离开详情复位选中用例
   const selectedIdRef = useRef<number | null>(null);
   useEffect(() => {
     const nextId = caseRow?.id ?? null;
@@ -923,10 +939,12 @@ export default function CaseDetailView() {
     }
   }
 
-  /** 重放：详情页上的运行带实时画面（DR23），开跑后由 runStarted 订阅把用户
-   *  带到这次运行的结果页——结果就在眼前，跑完不再提示（DR 批2 Task 9）；
-   *  跑完刷新运行历史与用例行（最近结果），回到本页时是新的 */
+  /** 重放：详情页上发起的运行带实时画面（DR23），开跑后由上面的 runStarted
+   *  订阅把用户带到这次运行的结果页——只跟本页发起的（调 runCase 前置
+   *  replayWantedRef）；结果就在眼前，跑完不再提示（DR 批2 Task 9）；跑完
+   *  刷新运行历史与用例行（最近结果），回到本页时是新的 */
   async function handleReplay() {
+    replayWantedRef.current = true;
     setRunning(true);
     try {
       await UitestApi.runCase(caseId);
@@ -941,6 +959,7 @@ export default function CaseDetailView() {
       });
       toast.error(t("uitest:list.actionFailed", { message: mapIpcError(e) }));
     } finally {
+      replayWantedRef.current = false;
       setRunning(false);
     }
   }

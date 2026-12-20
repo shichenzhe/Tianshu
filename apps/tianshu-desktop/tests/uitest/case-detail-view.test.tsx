@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 /**
  * CaseDetailView 跟随新运行与运行历史跳转（DR 批2 Task 9，规格 DR23；裁定
- * R-25）：视图层订阅 uitest:runStarted——payload.caseId 匹配当前用例时跳到
- * 该运行的结果页（/module/ai/uitest/runs/<runId>，压栈，来路带用例 id），
- * 右栏运行历史行点击同样跳转；页内不再内嵌运行详情（RunDetail 退役，行为
- * 迁到 RunView——见 run-view.test.tsx），runFinished 订阅删掉（终态刷新由
- * 全局失效负责）；caseId 不匹配忽略；卸载 off。
+ * R-25；DR 批2 终审修复 B2-I1）：视图层订阅 uitest:runStarted——payload.caseId
+ * 匹配当前用例时失效运行历史；只有本页点「重放」发起的那次才跳到该运行的
+ * 结果页（/module/ai/uitest/runs/<runId>，压栈，来路带用例 id——DR23 原文
+ * 「用例详情页上发起的运行」；定时回归、会话里的重放是后台运行，不带走
+ * 页面），右栏运行历史行点击同样跳转；页内不再内嵌运行详情（RunDetail 退役，
+ * 行为迁到 RunView——见 run-view.test.tsx），runFinished 订阅删掉（终态刷新
+ * 由全局失效负责）；caseId 不匹配忽略；卸载 off。
  * 此前（R21 review Important 1）的做法是 runStarted 时在页内展开该 run
  * 详情；更早的缺口是「打开用例页 → 点重放」全程无展开行。
  * 编辑器一批 Task 7 编辑面集成：元数据/凭据表单 + StepsEditor + 乐观锁
@@ -90,9 +92,11 @@ vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => {
 import {
   UitestApi,
   CaseStaleConflictError,
+  type UitestRunSummary,
 } from "../../src-react/domains/ai/uitest/api/uitest.api";
 import { serializeSteps, type UitestStep } from "@tianshu/core/uitest/schema";
 import { parseStepsError } from "../../src-react/domains/ai/uitest/lib/display";
+import { deferred } from "./case-table-test-utils";
 
 // localStorage stub（use-case-draft.test 同款）：本仓 vitest jsdom 环境下
 // 裸 localStorage 全局为 undefined（Node 26 原生面另打实验警告），而
@@ -143,6 +147,10 @@ function emit(channel: string, payload: unknown) {
     handler({}, payload);
   }
 }
+
+/** 此刻有没有标题含这段文字的 toast（本文件的 sonner 是真 toast，没打桩） */
+const hasToast = (fragment: string): boolean =>
+  toast.getToasts().some((x) => String((x as ToastT).title).includes(fragment));
 
 const CASE_ROW: UitestCaseRow = {
   id: 12,
@@ -404,13 +412,15 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-/** DR 批2 Task 9（规格 DR23、DR79；裁定 R-25）：旧详情页的右栏不再内嵌运行
- *  详情——运行历史行点击与 runStarted 都改为跳到运行结果页
+/** DR 批2 Task 9（规格 DR23、DR79；裁定 R-25；终审修复 B2-I1）：旧详情页的
+ *  右栏不再内嵌运行详情——运行历史行点击跳到运行结果页
  *  （/module/ai/uitest/runs/<runId>，压栈，来路 state 带用例 id——那次运行
- *  已被清理时结果页靠它给「打开用例」）。页内没有运行详情键了：runFinished
- *  订阅删掉，终态刷新由全局失效负责（页面行为在 run-view.test.tsx 的
- *  「运行结束」用例里）；caseId 不匹配忽略；卸载 off。导航断言走真实内存
- *  路由：router.navigate 上 spy 钉次数与实参，router.state 钉落点与压栈 */
+ *  已被清理时结果页靠它给「打开用例」）；runStarted 只跟本页点「重放」发起的
+ *  那一次（DR23 原文「用例详情页上发起的运行」），别处发起的（定时回归、
+ *  会话里的重放）只失效运行历史、不离开页面。页内没有运行详情键了：
+ *  runFinished 订阅删掉，终态刷新由全局失效负责（页面行为在 run-view.test
+ *  .tsx 的「运行结束」用例里）；caseId 不匹配忽略；卸载 off。导航断言走真实
+ *  内存路由：router.navigate 上 spy 钉次数与实参，router.state 钉落点与压栈 */
 describe("CaseDetailView 运行历史跳转与跟随新运行（DR 批2 Task 9，R-25）", () => {
   it("初始：页内不拉运行详情（runGet 未调用），视图订阅 runStarted", async () => {
     renderCaseView();
@@ -441,29 +451,23 @@ describe("CaseDetailView 运行历史跳转与跟随新运行（DR 批2 Task 9�
     expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
   });
 
-  it("runStarted（caseId 匹配）→ 跳到该运行的结果页（压栈，来路带用例 id）", async () => {
+  it("没点过「重放」时来一条本用例的 runStarted（定时回归 / 会话里的重放）→ 只失效运行历史，不跳转（DR23 原文；B2-I1）", async () => {
     const { router } = renderCaseView();
     await screen.findByText("登录冒烟");
     const navigateSpy = vi.spyOn(router, "navigate");
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
-    expect(navigateSpy).toHaveBeenCalledTimes(1);
-    expect(navigateSpy.mock.calls[0][0]).toBe("/module/ai/uitest/runs/9");
-    // 第二参带 state（react-router 内部还会往里加 fromRouteId，比不了整参）；
-    // 精确的来路 state 与「压栈」由 router.state 钉
-    expect(navigateSpy.mock.calls[0][1]).toMatchObject({
-      state: { caseId: 12 },
+    await act(async () => {
+      await Promise.resolve();
     });
-    await screen.findByTestId("uitest-run-stub");
-    expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
-    expect(router.state.location.state).toEqual({ caseId: 12 });
-    expect(router.state.historyAction).toBe("PUSH");
-    // 运行历史键照旧失效（回到本页时列表是新的：此刻 run 行已落库 running）
+    // 后台运行不带走页面：用户正在读用例或编辑步骤，页面自己不能走
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/case/12");
+    expect(screen.queryByTestId("uitest-run-stub")).toBeNull();
+    // 运行历史键照旧失效（右栏那一行照常出现：此刻 run 行已落库 running）
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: ["uitest", "runs", 12],
     });
-    // 不在页内展开运行详情（R-25）：不拉 runGet
-    expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
   });
 
   it("caseId 不匹配的 runStarted 忽略（不跳转）", async () => {
@@ -480,15 +484,12 @@ describe("CaseDetailView 运行历史跳转与跟随新运行（DR 批2 Task 9�
     expect(vi.mocked(UitestApi.runList)).toHaveBeenCalledTimes(1);
   });
 
-  it("点「重放」：开跑即被带到这次运行的结果页；重放完成后不再弹「重放完成」", async () => {
-    vi.mocked(UitestApi.runCase).mockResolvedValue({
-      id: 9,
-      status: "passed",
-      passedSteps: 1,
-      failedSteps: 0,
-      totalSteps: 1,
-      error: null,
-    });
+  it("点「重放」→ 开跑即被带到这次运行的结果页（压栈，来路带用例 id；B2-I1）", async () => {
+    // runCase 的 invoke 要等整次运行结束才返回，而主进程在 createRun 之后立刻
+    // 推 runStarted——所以 runStarted 一定先于 handleReplay 的收尾到达；这里让
+    // runCase 悬着，模拟这个时序
+    const pending = deferred<UitestRunSummary>();
+    vi.mocked(UitestApi.runCase).mockReturnValue(pending.promise);
     const { router } = renderCaseView();
     const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
     await screen.findByText("登录冒烟");
@@ -497,22 +498,85 @@ describe("CaseDetailView 运行历史跳转与跟随新运行（DR 批2 Task 9�
     await waitFor(() =>
       expect(vi.mocked(UitestApi.runCase)).toHaveBeenCalledWith(12),
     );
-    // 重放完成（runCase 落定 → 刷新用例行）：不再弹「重放完成」
-    await waitFor(() =>
-      expect(invalidateSpy).toHaveBeenCalledWith({
-        queryKey: ["uitest", "case", 12],
-      }),
-    );
-    expect(
-      toast
-        .getToasts()
-        .some((x) => String((x as ToastT).title).includes("重放完成")),
-    ).toBe(false);
     // 开跑：主进程推 runStarted → 页面跟到这次运行
     act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
     await screen.findByTestId("uitest-run-stub");
     expect(router.state.location.pathname).toBe("/module/ai/uitest/runs/9");
     expect(router.state.location.state).toEqual({ caseId: 12 });
+    // 压栈：结果页的「返回」回到用例页
+    expect(router.state.historyAction).toBe("PUSH");
+    // 跟随时运行历史键照旧失效（回到本页时列表是新的）
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "runs", 12],
+    });
+    // 不在页内展开运行详情（R-25）：不拉 runGet
+    expect(vi.mocked(UitestApi.runGet)).not.toHaveBeenCalled();
+    // 运行结束（页面已离开，收尾照做、不再有提示）
+    await act(async () => {
+      pending.resolve({
+        id: 9,
+        status: "passed",
+        passedSteps: 1,
+        failedSteps: 0,
+        totalSteps: 1,
+        error: null,
+      });
+      await pending.promise;
+    });
+    expect(hasToast("重放完成")).toBe(false);
+  });
+
+  it("重放完成不再弹「重放完成」：等「重放」按钮恢复可用（收尾全做完）再断言", async () => {
+    vi.mocked(UitestApi.runCase).mockResolvedValue({
+      id: 9,
+      status: "passed",
+      passedSteps: 1,
+      failedSteps: 0,
+      totalSteps: 1,
+      error: null,
+    });
+    renderCaseView();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    await screen.findByText("登录冒烟");
+    const replay = screen.getByRole("button", { name: "重放" });
+    fireEvent.click(replay);
+    expect(replay.hasAttribute("disabled")).toBe(true);
+    // 重放完成：runCase 落定 → 刷新用例行 → finally 里按钮恢复可用。等到按钮
+    // 恢复再断言没有「重放完成」——收尾（含可能出现在 try 段末尾的 toast）
+    // 都在它之前做完，不靠时序运气
+    await waitFor(() => expect(replay.hasAttribute("disabled")).toBe(false));
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["uitest", "case", 12],
+    });
+    expect(hasToast("重放完成")).toBe(false);
+  });
+
+  it("重放发起失败（runCase 拒绝）→ toast 报错、运行历史失效、不跳转；之后的 runStarted 也不带走页面", async () => {
+    vi.mocked(UitestApi.runCase).mockRejectedValue(new Error("已有运行在跑"));
+    const { router } = renderCaseView();
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+    const navigateSpy = vi.spyOn(router, "navigate");
+    await screen.findByText("登录冒烟");
+    const replay = screen.getByRole("button", { name: "重放" });
+    fireEvent.click(replay);
+    await waitFor(() => expect(hasToast("操作失败：已有运行在跑")).toBe(true));
+    // 失败路径后端也已收口 error run 落库：运行历史一并刷新
+    await waitFor(() =>
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["uitest", "runs", 12],
+      }),
+    );
+    await waitFor(() => expect(replay.hasAttribute("disabled")).toBe(false));
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/case/12");
+    // 发起没成：「要跟这次运行」的意愿已随 finally 复位——之后别处发起的运行
+    // （定时回归、会话里的重放）不带走页面
+    act(() => emit("uitest:runStarted", { runId: 9, caseId: 12 }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(navigateSpy).not.toHaveBeenCalled();
+    expect(router.state.location.pathname).toBe("/module/ai/uitest/case/12");
   });
 
   it("卸载 off：runStarted 监听器移除；页面不再订阅 runFinished（R-25）", async () => {

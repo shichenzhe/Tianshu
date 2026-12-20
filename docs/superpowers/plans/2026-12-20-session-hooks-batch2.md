@@ -56,7 +56,7 @@
 | R22 | `SessionStart` 触发面 = 除 compact 轮与 stopHook 轮外的每种回合（send / regenerate / editResend / resume） | spec「本进程内该会话的首个回合起点」 | 同 spec |
 | R23 | 设置页的工作空间口径缺省取**第一个已绑定目录的工作空间**，下拉可切换；没有任何已绑定目录的工作空间时只看用户级配置（此时批准仅对数据根分组目录口径生效） | 设置页没有「当前会话」上下文，必须选一个工作空间口径才能加载共享 / 本地配置并计算指纹（R1 含 cwd）；批 1 的 `session-transcript-ipc` 同样是「未选工作空间 = 用户级」口径 | 新增；代价 = 用户批准的是所选工作空间口径，换工作空间需重批（R1 既有代价） |
 
-**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。Task 2–6 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
+**执行期裁定**（逐任务审阅产生，记 SDD 台账，收官时回写 spec §5.12）：R24 `description` 组级与条目级都接受（条目级优先）；R25 指纹键末尾追加 HTTP headers 规范形；R26 缺省超时取事件登记表（`SessionEnd` 5 秒、其余 60 秒）；R27 matcher 归一（trim、`*` / 空串 = 缺省；指纹取 trim 后原文、不做大小写折叠——小写化会合并 `\d` / `\D` 这类互补转义，R27′）；R28 组的 `hooks: []` 降为警告；R29 http header 值里的 `${VAR}` 发送时取自 hook 子进程环境、不进指纹；R30 `systemMessage` 对十二事件全部生效；R31 审阅记录与审阅列表带 http headers；R32 头名须为 HTTP token、头值禁 CR / LF / NUL；R33 零键 `headers` 归一为 null。**Task 3 审阅产出**：R34 回喂文本上限 `HOOK_REASON_MAX_CHARS = 2000`（阻断理由 / 结构化 reason / stopReason 与合并结果）；R35 决议的错误条目带 `outcome`（`HookErrorNote`），`text` 只放原始预览，提示类事件的 toast 由门面按 outcome 给中文说明；R36 `systemMessage` 上限 500（`HOOK_SYSTEM_MESSAGE_MAX_CHARS`）；`HookDecision` 的三个数组字段为 readonly。**Task 4 审阅产出**：R37 进程 `exit` 后 stdio 未关则 1 秒宽限到期强制结算（`HOOK_EXIT_GRACE_MS`）；R38 HTTP `redirect: "error"` 不跟随重定向；R39 响应体 `getReader()` 流式限长；R40 `onResult` 抛错 / reject 一律吞掉；R41 执行面诊断文案统一中文。**Task 6 审阅产出**：R42 `ToolHooksPort` 的 hook 方法逐次携带调用上下文 `ToolHookCallContext { signal?, subagent? }`（成员标识与流中止信号由判定链传入，端口每流一个、不绑定成员）；R43 三处 hook 等待（PreToolUse / PermissionRequest / PostToolUse）与流中止信号竞速——中止 = 无决议；R44 `raceWithAbort` 与 `TOOL_ABORTED_OUTPUT` 自 `tool-gate.ts` 移入 `agent/abort-race.ts`；R45 无人值守 agent 一律不评估 hook；R46 PostToolUse / PostToolUseFailure 的 `tool_input` 取实际执行的输入；R47 审阅顺手修（`abortTurn` 抛错不吃掉结果、Post 路径先出结果再中止、PermissionRequest 无理由拒绝用 hook 专用兜底、卡片预览保留尾注）。**Task 7 开工前的补充裁定**：R48 门面对 PermissionRequest 的 hook `approve` 写审计 `hooks.permissionApproved`（代替用户决议——含危险分级 / 批量删除的硬线审批——须留痕：用户决议的审计桥对 hook 决议有意跳过；Task 6 审阅 Minor-10）。Task 2–6 的落地代码以这些裁定为准（计划内对应任务的逐字代码是裁定前的版本）。
 
 ## 文件结构
 
@@ -4828,6 +4828,27 @@ describe("工具 hook 面", () => {
     expect(t.command).not.toHaveBeenCalled();
   });
 
+  it("PermissionRequest approve：写审计 hooks.permissionApproved（代替用户决议——含硬线审批——须留痕）", async () => {
+    const files = [hookFile("PermissionRequest", "perm.sh")];
+    const t = makeService({ files });
+    await t.service.approve(files[0].hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
+    t.command.mockResolvedValueOnce({ outcome: "success", exitCode: 0, stdout: JSON.stringify({ decision: "approve", reason: "白名单内" }), stderr: "" });
+    expect(await hooks.permissionRequest("bash", { command: "ls" }, {})).toEqual({ approved: true, reason: "白名单内" });
+    expect(t.audit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "hooks.permissionApproved", decision: "allowed", sessionId: 2, detail: { event: "PermissionRequest", tool: "bash", summary: "白名单内" } }));
+  });
+
+  it("PermissionRequest block：写审计 hooks.denied，detail 带工具名", async () => {
+    const files = [hookFile("PermissionRequest", "perm.sh")];
+    const t = makeService({ files });
+    await t.service.approve(files[0].hooks[0].fingerprint, 1);
+    const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
+    t.command.mockResolvedValueOnce({ outcome: "success", exitCode: 0, stdout: JSON.stringify({ decision: "block", reason: "策略拒绝" }), stderr: "" });
+    expect(await hooks.permissionRequest("bash", { command: "ls" }, {})).toEqual({ approved: false, reason: "策略拒绝" });
+    expect(t.audit).toHaveBeenCalledWith(expect.objectContaining({ eventType: "hooks.denied", decision: "blocked", detail: { event: "PermissionRequest", tool: "bash", summary: "策略拒绝" } }));
+    expect(t.audit).not.toHaveBeenCalledWith(expect.objectContaining({ eventType: "hooks.permissionApproved" }));
+  });
+
   it("无 hook 配置：判定为空、零执行；loader 抛错 fail-open", async () => {
     const t = makeService();
     const hooks = t.service.toolHooksFor({ sessionId: 2, cwd: CWD, permissionMode: "default", abortTurn: vi.fn() });
@@ -5735,7 +5756,7 @@ export class HookService {
       signal: input.signal,
       onResult: (result) => this.record(sessionId, result),
     });
-    this.surface(input.event, sessionId, decision);
+    this.surface(input, decision);
     return decision;
   }
 
@@ -5832,12 +5853,23 @@ export class HookService {
   }
 
   /** 决议的可观测面：systemMessage 与提示事件的非阻断错误 → toast；
-   *  拦截 → 审计 hooks.denied */
-  private surface(event: HookEventName, sessionId: number | null, decision: HookDecision): void {
+   *  拦截 → 审计 hooks.denied；PermissionRequest 的 hook 批准 → 审计
+   *  hooks.permissionApproved（代替用户决议——含硬线审批——须留痕：用户决议的
+   *  审计桥 onApprovalResolved 对 hook 决议有意跳过，裁定 R48） */
+  private surface(input: EmitInput, decision: HookDecision): void {
+    const sessionId = input.sessionId;
+    const auditBase = {
+      detail: {
+        event: input.event,
+        ...(input.toolName ? { tool: input.toolName } : {}),
+        summary: decision.reason ?? "",
+      },
+      ...(sessionId !== null ? { sessionId } : {}),
+    };
     for (const message of decision.systemMessages) {
       this.systemMessage(message, sessionId ?? undefined);
     }
-    if (PROMPT_EVENTS.has(event)) {
+    if (PROMPT_EVENTS.has(input.event)) {
       for (const error of decision.errors) {
         this.systemMessage(
           `[hook ${error.label}] ${error.text || OUTCOME_NOTE[error.outcome]}`,
@@ -5846,12 +5878,18 @@ export class HookService {
       }
     }
     const denied = decision.decision === "deny" || decision.decision === "block";
-    if (denied && DENIED_AUDIT_EVENTS.has(event)) {
+    if (denied && DENIED_AUDIT_EVENTS.has(input.event)) {
       this.deps.auditSink?.({
         eventType: "hooks.denied",
         decision: "blocked",
-        detail: { event, summary: decision.reason ?? "" },
-        ...(sessionId !== null ? { sessionId } : {}),
+        ...auditBase,
+      });
+    }
+    if (decision.decision === "approve" && input.event === "PermissionRequest") {
+      this.deps.auditSink?.({
+        eventType: "hooks.permissionApproved",
+        decision: "allowed",
+        ...auditBase,
       });
     }
   }
@@ -8041,6 +8079,7 @@ Expected: 0（`tests/app-settings/memory-i18n.test.ts` 等既有守护一并绿�
 | §5.8 表 `Stop: block` 行 | 「同上——以之为 `requestSystem` 再跑一轮 `streamAndPersist`，**不新增 user 行**」→「以**合成 user 轮**再跑一轮（`stop_hook_active: true`）——续跑指令置于刚落库的 assistant 回复之后的回喂副本，不落库、UI 不显示（批 2 裁定 R2：`requestSystem` 注在最后一条 user 消息尾部、位于本轮回复之前，模型看到的历史以自己的终答结尾，位置不对）」 |
 | §5.8「Stop 续跑上限」段 | 「单回合最多续跑 8 次」→「每用户回合最多续跑 8 次、**不重置**（续跑轮里调用工具不清零——批 2 裁定 R4）」；句末追加「上下文（`additionalContext` 与纯文本）合并后截 10,000 字符（`HOOK_CONTEXT_MAX_CHARS`，R6）。」 |
 | §5.9 表「用户可见」行 | 句末追加「；非阻断错误：提示类事件（SessionStart / UserPromptSubmit）toast，工具事件只进近期运行与 transcript（批 2 裁定 R20）；`systemMessage` 与续跑上限提示经 `hooks:systemMessage` 广播给渲染层」 |
+| §5.9 审计事件 | 列表追加一条「`hooks.permissionApproved`：PermissionRequest 的 hook `approve`——代替用户决议（含危险分级 / 批量删除的硬线审批），用户决议的审计桥对 hook 决议有意跳过，故由门面留痕（批 2 裁定 R48）」 |
 | §5.10 第一条 | 「（当前工作空间；未绑定目录时禁用）」→「（按所选工作空间，缺省第一个已绑定目录的工作空间；未绑定时禁用）」；「操作（批准 / 拒绝 / 重新审阅——内容变化后旧批准的指纹对照展示）」→「操作（批准 / 拒绝；内容变化后自动回到待审阅，并对照展示旧批准的版本）」 |
 | §5.10 列表末尾 | 追加「远程主机态：Hook 页只提示本地可用（批 3 接 `server:hooks*` 主机路由）。」 |
 | §8 表 `批 2（HK 桌面）` 行的计划列 | 「批 1 合并后出计划」→「`docs/superpowers/plans/2026-12-20-session-hooks-batch2.md`」 |

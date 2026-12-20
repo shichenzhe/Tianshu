@@ -7,6 +7,8 @@
  *   （R-20）；开「并排」后有几张图摆几张；diff 率徽标与「设为新基线」
  *   （gating / 成功失效基线缓存 / 业务拒绝 toast 照三期 R29①）；
  * - 没有截图的步：一行说明 + 指向用例配置的链接（R-27）。
+ * - 图在查看器里是放大显示（DR31：img data-size=full）；RunImage 缺省仍是
+ *   缩略图（旧详情页不变）。
  * 标「迁自 N」的用例来自 run-detail.test.tsx 第 N 行。本批的形态有意变了
  * 的一处：视觉步不再默认三图并排——迁过来的用例先点 run-view-side-by-side
  * 再断言三张图。
@@ -35,6 +37,7 @@ import {
   type StepGroup,
 } from "../../src-react/domains/ai/uitest/lib/run-viewer";
 import { ScreenshotTab } from "../../src-react/domains/ai/uitest/components/run-viewer/screenshot-tab";
+import { RunImage } from "../../src-react/domains/ai/uitest/components/run-viewer/run-image";
 import "../../src-react/i18n";
 
 vi.mock("../../src-react/domains/ai/uitest/api/uitest.api", () => ({
@@ -401,5 +404,89 @@ describe("ScreenshotTab 单图 / 并排与空态（R-20、R-27）", () => {
     expect(
       screen.getByTestId("run-step-actual").querySelector("img"),
     ).not.toBeNull();
+  });
+});
+
+/** 图的尺寸形态：img 上的 data-size（thumb = 时间线 / 旧详情页的缩略图；
+ *  full = 查看器里放大显示，DR31） */
+const sizeOf = (testId: string) =>
+  screen.getByTestId(testId).querySelector("img")?.getAttribute("data-size");
+
+describe("查看器里的截图放大显示（DR31）", () => {
+  it("非视觉步的截图是大图形态（img data-size=full）；点击仍弹出放大对话框", async () => {
+    renderTab(failedGroup());
+    const shot = await screen.findByTestId("run-step-shot");
+    expect(sizeOf("run-step-shot")).toBe("full");
+    expect(shot.tagName).toBe("BUTTON");
+    fireEvent.click(shot);
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("失败截图");
+    expect(dialog.querySelector("img")?.getAttribute("src")).toBe(
+      "data:image/png;base64,QUJD",
+    );
+  });
+
+  it("视觉步的图位单图与并排都是大图；并排时点哪张都能放大", async () => {
+    renderTab(visualGroup("failed"));
+    const actual = await screen.findByTestId("run-step-actual");
+    expect(actual.querySelector("img")?.getAttribute("data-size")).toBe("full");
+    fireEvent.click(screen.getByTestId("run-view-side-by-side"));
+    await screen.findByTestId("run-step-diff");
+    // 查看器里没有缩略图：文档里每个 img 都是大图形态
+    expect(
+      screen.getAllByRole("img").map((img) => img.getAttribute("data-size")),
+    ).toEqual(["full", "full", "full"]);
+    for (const key of ["baseline", "actual", "diff"]) {
+      expect(
+        screen.getByTestId(`run-step-${key}`).querySelector("img"),
+        key,
+      ).not.toBeNull();
+    }
+    fireEvent.click(screen.getByTestId("run-step-diff"));
+    expect((await screen.findByRole("dialog")).textContent).toContain("差异");
+  });
+});
+
+describe("RunImage 两种尺寸", () => {
+  function renderImage(size?: "thumb" | "full") {
+    return render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <RunImage
+          runId={1}
+          relPath="uitest/runs/1/step-1.png"
+          label="失败截图"
+          testId="run-step-shot"
+          size={size}
+        />
+      </QueryClientProvider>,
+    );
+  }
+
+  it("缺省是缩略图形态（旧详情页不变）；size=full 是大图", async () => {
+    const { unmount } = renderImage();
+    expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
+    expect(sizeOf("run-step-shot")).toBe("thumb");
+    unmount();
+    renderImage("full");
+    expect(await screen.findByTestId("run-step-shot")).toBeTruthy();
+    expect(sizeOf("run-step-shot")).toBe("full");
+    // 读的还是同一张图（尺寸只是显示形态）
+    expect(UitestApi.readScreenshot).toHaveBeenCalledWith(
+      1,
+      "uitest/runs/1/step-1.png",
+    );
+  });
+
+  it("大图读取失败：占位文案照常、没有图", async () => {
+    vi.mocked(UitestApi.readScreenshot).mockRejectedValue(
+      new Error("read failed"),
+    );
+    renderImage("full");
+    expect(await screen.findByText("截图加载失败")).toBeTruthy();
+    expect(screen.queryByRole("img")).toBeNull();
   });
 });

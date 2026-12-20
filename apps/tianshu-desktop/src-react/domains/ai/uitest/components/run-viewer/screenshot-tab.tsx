@@ -2,19 +2,22 @@
 /**
  * 运行查看器的「截图」标签（DR 批2 Task 5；规格 DR31，裁定 R-13、R-20、
  * R-27）：显示这一组结果行里要看的那张截图（lib/run-viewer 的
- * screenshotRowOf——焦点行的，没有就取组内第一张有图的行）。
+ * screenshotRowOf——焦点行的，没有就取组内第一张有图的行），放大显示
+ * （DR31「当前步的截图放大显示，可点开全屏」——图位全用 RunImage 的 full
+ * 形态；并排时几张图均分宽度）。
  * - 没有截图（用例没开「每步截图」，或这一步被跳过没落图）：一行说明 +
  *   去用例配置的链接（R-27；视觉步也不例外——DR31「没有截图时显示这一步
  *   没有截图」）；
  * - 非视觉步：失败截图一张（图位 run-step-shot）；
  * - 视觉步（三期 R27 双信源判定）：容器 run-step-visual——模式按钮组
- *   「实际 / 基线 / 差异」各只加载那一张（R-20；行上没带的图不出按钮）、「并排」
- *   开关（有几张图摆几张）、diff 率徽标、「设为新基线」（run 结束且这一步有
- *   实际图才出——IPC 侧同样校验，双层 gating，三期 R29①；成功后失效基线图
- *   的缓存）。
+ *   「实际 / 基线 / 差异」各只加载那一张（R-20；差异图行上带了才出「差异」
+ *   按钮；实际图恒有——这里只接得到带截图的行）、「并排」开关（有几张图
+ *   摆几张）、diff 率徽标、「设为新基线」（run 结束才出——IPC 侧同样校验
+ *   实际图与视觉步，双层 gating，三期 R29①；成功后失效基线图的缓存）。
  *   看图模式与并排开关记在本层：换选中的步不复位（中间夹着非视觉步也
- *   不复位）；新选的步没有正在看的那张图时回落到默认（实际，否则基线）。
- * 读图件是 run-image 的 RunImage（缩略图 + 放大 Dialog）。
+ *   不复位）；新选的步没有正在看的那张图（换到没有差异图的步）时回落到
+ *   默认的「实际」。
+ * 读图件是 run-image 的 RunImage（按钮 + 放大 Dialog）。
  */
 import { useState, type JSX, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
@@ -39,8 +42,8 @@ import { RunImage } from "./run-image";
 /** 视觉步的三张图 */
 type ShotMode = "actual" | "baseline" | "diff";
 
-/** 三张图的固定次序（模式按钮组、单图默认值、并排摆放共用；首项是默认） */
-const MODE_ORDER: readonly ShotMode[] = ["actual", "baseline", "diff"];
+/** 单图模式的默认一张 */
+const DEFAULT_MODE: ShotMode = "actual";
 
 /** 模式按钮文案 */
 const MODE_LABEL_KEY: Record<ShotMode, string> = {
@@ -49,14 +52,14 @@ const MODE_LABEL_KEY: Record<ShotMode, string> = {
   diff: "uitest:viewer.modeDiff",
 };
 
-/** 图位文案（缩略图 alt / 放大标题 / 并排时的标签；沿用三期词条） */
+/** 图位文案（图的 alt / 放大标题 / 并排时的标签；沿用三期词条） */
 const SLOT_LABEL_KEY: Record<ShotMode, string> = {
   actual: "uitest:run.actualImg",
   baseline: "uitest:run.baselineImg",
   diff: "uitest:run.diffImg",
 };
 
-/** 图位缩略图按钮的 testid（沿用三期） */
+/** 图位图片按钮的 testid（沿用三期） */
 const SLOT_TEST_ID: Record<ShotMode, string> = {
   actual: "run-step-actual",
   baseline: "run-step-baseline",
@@ -67,17 +70,28 @@ const SLOT_TEST_ID: Record<ShotMode, string> = {
 const baselineRelPath = (caseId: number, step: UitestStepRow): string =>
   `uitest/baselines/${caseId}/step-${step.stepIndex}.png`;
 
-/** 这一步三张图各自的相对路径；行上没带的（实际 / 差异）不出键 */
-function imagePaths(
+/** 这一步的一张图：哪一张 + 相对数据根的路径 */
+interface ShotImage {
+  mode: ShotMode;
+  relPath: string;
+}
+
+/** 这一步看得见的图，按模式按钮组的次序：实际图恒有（本文件只接得到带
+ *  截图的行——screenshotRowOf 的返回），基线路径按约定拼，差异图行上带了
+ *  才有 */
+function shotImages(
   caseId: number,
+  actualPath: string,
   step: UitestStepRow,
-): Partial<Record<ShotMode, string>> {
-  const paths: Partial<Record<ShotMode, string>> = {
-    baseline: baselineRelPath(caseId, step),
-  };
-  if (step.screenshotPath !== null) paths.actual = step.screenshotPath;
-  if (step.diffImageRelPath !== null) paths.diff = step.diffImageRelPath;
-  return paths;
+): ShotImage[] {
+  const images: ShotImage[] = [
+    { mode: "actual", relPath: actualPath },
+    { mode: "baseline", relPath: baselineRelPath(caseId, step) },
+  ];
+  if (step.diffImageRelPath !== null) {
+    images.push({ mode: "diff", relPath: step.diffImageRelPath });
+  }
+  return images;
 }
 
 /** 没有截图的步：一行说明 + 去用例配置的链接（R-27） */
@@ -181,7 +195,7 @@ function DiffBadge({ ratio }: { ratio: string }) {
   );
 }
 
-/** 「设为新基线」按钮（出不出由调用方 gating：run 结束且这一步有实际图） */
+/** 「设为新基线」按钮（出不出由调用方 gating：run 结束） */
 function SetBaselineButton({
   setting,
   onClick,
@@ -202,33 +216,6 @@ function SetBaselineButton({
       {setting && <Loader2 className="h-3 w-3 animate-spin" />}
       {t("uitest:run.setBaseline")}
     </Button>
-  );
-}
-
-/** 一个图位：并排时顶上带标签 */
-function ShotSlot({
-  runId,
-  mode,
-  relPath,
-  captioned,
-}: {
-  runId: number;
-  mode: ShotMode;
-  relPath: string;
-  captioned: boolean;
-}) {
-  const { t } = useTranslation(["uitest"]);
-  const label = t(SLOT_LABEL_KEY[mode]);
-  return (
-    <div className="min-w-0">
-      {captioned && <p className="text-xs text-muted-foreground">{label}</p>}
-      <RunImage
-        runId={runId}
-        relPath={relPath}
-        label={label}
-        testId={SLOT_TEST_ID[mode]}
-      />
-    </div>
   );
 }
 
@@ -276,40 +263,57 @@ function VisualToolbar({
   );
 }
 
-/** 这次要摆的图：单图模式一张，并排时这一步有几张摆几张（多张时带标签） */
-function ShotRow({
+/** 一个图位：放大显示（占满自己分到的宽度）；并排时顶上带标签 */
+function ShotSlot({
   runId,
-  shown,
-  paths,
+  image,
+  captioned,
 }: {
   runId: number;
-  shown: readonly ShotMode[];
-  paths: Partial<Record<ShotMode, string>>;
+  image: ShotImage;
+  captioned: boolean;
 }) {
+  const { t } = useTranslation(["uitest"]);
+  const label = t(SLOT_LABEL_KEY[image.mode]);
   return (
-    <div className="flex flex-wrap items-start gap-3">
-      {shown.map((mode) => {
-        const relPath = paths[mode];
-        return relPath === undefined ? null : (
-          <ShotSlot
-            key={mode}
-            runId={runId}
-            mode={mode}
-            relPath={relPath}
-            captioned={shown.length > 1}
-          />
-        );
-      })}
+    <div className="min-w-0 flex-1 basis-0">
+      {captioned && <p className="text-xs text-muted-foreground">{label}</p>}
+      <RunImage
+        runId={runId}
+        relPath={image.relPath}
+        label={label}
+        testId={SLOT_TEST_ID[image.mode]}
+        size="full"
+      />
     </div>
   );
 }
 
-/** 视觉步展开块：工具行 + 图 */
+/** 这次要摆的图：单图模式一张占满宽度，并排时这一步有几张摆几张、均分
+ *  宽度（多张时带标签） */
+function ShotRow({ runId, images }: { runId: number; images: ShotImage[] }) {
+  return (
+    <div className="flex items-start gap-3">
+      {images.map((image) => (
+        <ShotSlot
+          key={image.mode}
+          runId={runId}
+          image={image}
+          captioned={images.length > 1}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** 视觉步展开块：工具行 + 图。actualPath 是这一行的实际图路径（结果行上的
+ *  screenshotPath；调用方保证有——没有截图的行走不到这里） */
 function VisualStepBlock({
   runId,
   caseId,
   runStatus,
   step,
+  actualPath,
   picked,
   onModeChange,
   sideBySide,
@@ -319,28 +323,30 @@ function VisualStepBlock({
   caseId: number;
   runStatus: UitestRunStatus;
   step: UitestStepRow;
+  actualPath: string;
   picked: ShotMode;
   onModeChange: (mode: ShotMode) => void;
   sideBySide: boolean;
   onSideBySideChange: (sideBySide: boolean) => void;
 }) {
-  const paths = imagePaths(caseId, step);
-  const modes = MODE_ORDER.filter((mode) => paths[mode] !== undefined);
-  // 正在看的那张这一步没有（换步后）→ 回落到默认：有实际图是实际，否则基线
-  const active = modes.includes(picked) ? picked : modes[0]!;
+  const images = shotImages(caseId, actualPath, step);
+  // 正在看的那张这一步没有（换到没有差异图的步）→ 回落到默认的「实际」
+  const active = images.some(({ mode }) => mode === picked)
+    ? picked
+    : DEFAULT_MODE;
   const { setting, setBaseline } = useSetBaseline(runId, caseId, step);
   const diffRatio = parseDiffRatio(step.detail);
   return (
     <div data-testid="run-step-visual" className="space-y-2">
       <VisualToolbar
-        modes={modes}
+        modes={images.map(({ mode }) => mode)}
         active={active}
         onModeChange={onModeChange}
         sideBySide={sideBySide}
         onSideBySideChange={onSideBySideChange}
       >
         {diffRatio !== null && <DiffBadge ratio={diffRatio} />}
-        {runStatus !== "running" && step.screenshotPath !== null && (
+        {runStatus !== "running" && (
           <SetBaselineButton
             setting={setting}
             onClick={() => void setBaseline()}
@@ -349,8 +355,9 @@ function VisualStepBlock({
       </VisualToolbar>
       <ShotRow
         runId={runId}
-        shown={sideBySide ? modes : [active]}
-        paths={paths}
+        images={
+          sideBySide ? images : images.filter(({ mode }) => mode === active)
+        }
       />
     </div>
   );
@@ -372,7 +379,7 @@ export function ScreenshotTab({
 }: ScreenshotTabProps): JSX.Element {
   const { t } = useTranslation(["uitest"]);
   // 看图模式与并排开关记在本层：换选中的步（中间夹着非视觉步）也不复位
-  const [picked, setPicked] = useState<ShotMode>("actual");
+  const [picked, setPicked] = useState<ShotMode>(DEFAULT_MODE);
   const [sideBySide, setSideBySide] = useState(false);
   const shotRow = screenshotRowOf(group);
   const shotPath = shotRow?.screenshotPath ?? null;
@@ -387,6 +394,7 @@ export function ScreenshotTab({
         relPath={shotPath}
         label={t("uitest:run.screenshotTitle")}
         testId="run-step-shot"
+        size="full"
       />
     );
   }
@@ -396,6 +404,7 @@ export function ScreenshotTab({
       caseId={caseId}
       runStatus={runStatus}
       step={shotRow}
+      actualPath={shotPath}
       picked={picked}
       onModeChange={setPicked}
       sideBySide={sideBySide}

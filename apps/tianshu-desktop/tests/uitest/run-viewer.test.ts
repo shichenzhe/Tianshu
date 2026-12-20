@@ -1,0 +1,581 @@
+/**
+ * 运行结果页纯函数库（DR 批2 Task 4，lib/run-viewer.ts；规格 DR30–DR32，裁定
+ * R-10、R-11、R-13）：
+ * - groupRunSteps：按顶层步序号归组——块（loop / branch）以汇总行为父行状态，
+ *   没有汇总行取子行里最坏的、耗时求和、原因取第一条失败或异常行；快照不可用
+ *   时是不是块退回看该组最后一行的 stepKind；
+ * - 筛选 / 默认选中 / 计数 / 进度只看父行状态（子行不单独参与，R-11）；
+ * - 焦点行 / 截图行 / 首个失败步（R-13）；
+ * - 视觉步判定与 diff 率解析、状态色点 / 文字色四件从 RunDetail.tsx 原样搬出
+ *   的定义在这里直测钉值（渲染面的回归仍在 run-detail.test.tsx）。
+ * 夹具字段对着 api/uitest.api.ts 的 UitestStepRow 与 core schema 补全。
+ */
+import { describe, expect, it } from "vitest";
+import type { LocatorChain, UitestStep } from "@tianshu/core/uitest/schema";
+import type { UitestStepRow } from "../../src-react/domains/ai/uitest/api/uitest.api";
+import {
+  STEP_DOT_CLASS,
+  STEP_STATUS_CLASS,
+  defaultStepIndex,
+  effectiveStepSelection,
+  filterStepGroups,
+  firstFailedStep,
+  focusRowOf,
+  groupRunSteps,
+  isVisualStepRow,
+  parseDiffRatio,
+  parseStepParam,
+  screenshotRowOf,
+  stepCounts,
+  stepProgress,
+  stepRowPosition,
+} from "../../src-react/domains/ai/uitest/lib/run-viewer";
+
+let nextId = 1;
+
+/** 步骤结果行夹具：缺省通过、耗时 10ms、无 detail / 截图 / 动作；id 自增 */
+function row(
+  stepIndex: number,
+  overrides: Partial<UitestStepRow> = {},
+): UitestStepRow {
+  return {
+    id: nextId++,
+    runId: 1,
+    stepIndex,
+    stepKind: "act",
+    action: null,
+    status: "passed",
+    detail: null,
+    durationMs: 10,
+    screenshotPath: null,
+    diffImageRelPath: null,
+    startedAt: "2026-12-20T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+const byRole = (name: string): LocatorChain => [
+  { by: "role", role: "button", name },
+];
+
+const actStep = {
+  kind: "act",
+  action: "click",
+  locators: byRole("登录"),
+} satisfies UitestStep;
+const gotoStep = { kind: "goto", url: "/home" } satisfies UitestStep;
+const loopStep = {
+  kind: "loop",
+  over: "items",
+  steps: [],
+} satisfies UitestStep;
+const branchStep = {
+  kind: "branch",
+  condition: { left: "${mode}", op: "eq", right: "edit" },
+  then: [],
+} satisfies UitestStep;
+const screenshotStep = {
+  kind: "expect",
+  matcher: "screenshot",
+  args: {},
+} satisfies UitestStep;
+
+const indices = (groups: readonly { index: number }[]) =>
+  groups.map((g) => g.index);
+
+describe("groupRunSteps（DR 批2 Task 4，DR30；Review Focus 1）", () => {
+  it("非块步：一步一组，状态与耗时就是那一行的；step 是快照里同序号的那一步", () => {
+    const groups = groupRunSteps(
+      [row(0), row(1, { status: "failed", detail: "超时", durationMs: 30 })],
+      [actStep, actStep],
+    );
+    expect(
+      groups.map((g) => [
+        g.index,
+        g.isBlock,
+        g.status,
+        g.durationMs,
+        g.summary,
+        g.rows.length,
+      ]),
+    ).toEqual([
+      [0, false, "passed", 10, null, 1],
+      [1, false, "failed", 30, null, 1],
+    ]);
+    expect(groups[1].reason).toBe("超时");
+    expect(groups[0].step).toBe(actStep);
+    expect(groups[1].step).toBe(actStep);
+    expect(groups[1].rows).toHaveLength(1);
+  });
+
+  it("通过的循环块：子行归到父步下，最后一行是汇总行——父行取汇总行的状态与耗时，没有原因", () => {
+    const rows = [
+      row(1, { stepKind: "act", action: "fill" }),
+      row(1, { stepKind: "act", action: "click" }),
+      row(1, {
+        stepKind: "loop",
+        status: "passed",
+        detail: "共 2 轮",
+        durationMs: 99,
+      }),
+    ];
+    const [group] = groupRunSteps(rows, [loopStep]);
+    expect(group.isBlock).toBe(true);
+    expect(group.summary).toBe(rows[2]);
+    expect(group.rows).toEqual(rows);
+    expect(group.status).toBe("passed");
+    expect(group.durationMs).toBe(99);
+    expect(group.reason).toBeNull();
+  });
+
+  it("失败的分支块：没有汇总行——父行取最坏状态、耗时是子行之和、原因取第一条失败行", () => {
+    const rows = [
+      row(1, { stepKind: "goto", status: "passed", durationMs: 5 }),
+      // 跳过的子行没有耗时（落表为 0，与真实运行同形）
+      row(1, { stepKind: "expect", status: "skipped", durationMs: 0 }),
+      row(1, {
+        stepKind: "expect",
+        status: "failed",
+        detail: "文本不包含「退出」",
+        durationMs: 20,
+      }),
+    ];
+    const [group] = groupRunSteps(rows, [branchStep]);
+    expect(group.summary).toBeNull();
+    expect(group.status).toBe("failed");
+    expect(group.durationMs).toBe(25);
+    expect(group.reason).toBe("文本不包含「退出」");
+  });
+
+  it("嵌套块：里层块的汇总行与子行都归在最外层的序号下，里层的汇总行不被当成父行的", () => {
+    const rows = [
+      row(2, { stepKind: "act", action: "fill", durationMs: 4 }), // 里层循环第 1 轮
+      row(2, {
+        stepKind: "loop",
+        status: "passed",
+        detail: "共 1 轮",
+        durationMs: 4,
+      }), // 里层汇总
+      row(2, {
+        stepKind: "act",
+        status: "error",
+        detail: "节点已分离",
+        durationMs: 6,
+      }),
+    ];
+    const [group] = groupRunSteps(rows, [actStep, actStep, loopStep]);
+    expect(group.summary).toBeNull();
+    expect(group.status).toBe("error");
+    expect(group.durationMs).toBe(14);
+    expect(group.reason).toBe("节点已分离");
+  });
+
+  it("快照越界或为空：step 为 undefined；是不是块退回看最后一行的 stepKind", () => {
+    const [noSnapshot] = groupRunSteps(
+      [row(0, { stepKind: "loop", detail: "共 1 轮" })],
+      [],
+    );
+    expect(noSnapshot.step).toBeUndefined();
+    expect(noSnapshot.isBlock).toBe(true);
+    expect(noSnapshot.summary).not.toBeNull();
+    // 越界同理：快照比序号短
+    const [outOfRange] = groupRunSteps(
+      [row(5, { stepKind: "branch", detail: "走 then" })],
+      [actStep],
+    );
+    expect(outOfRange.step).toBeUndefined();
+    expect(outOfRange.isBlock).toBe(true);
+    expect(outOfRange.summary?.status).toBe("passed");
+    // 快照里有这一步就以快照为准：快照说不是块，行上的 stepKind 不参与
+    const [snapshotWins] = groupRunSteps(
+      [row(0, { stepKind: "loop", detail: "共 1 轮" })],
+      [actStep],
+    );
+    expect(snapshotWins.isBlock).toBe(false);
+    expect(snapshotWins.summary).toBeNull();
+  });
+
+  it("最坏状态的次序：异常 > 失败 > 跳过 > 通过；原因取第一条失败或异常行；保持首次出现的顺序", () => {
+    const errorOverFailed = groupRunSteps(
+      [
+        row(0, { status: "failed", detail: "先失败", durationMs: 1 }),
+        row(0, { status: "error", detail: "后异常", durationMs: 2 }),
+      ],
+      [loopStep],
+    )[0];
+    expect(errorOverFailed.status).toBe("error");
+    expect(errorOverFailed.durationMs).toBe(3);
+    // 原因是第一条失败或异常行（失败在前），不是最坏的那一条
+    expect(errorOverFailed.reason).toBe("先失败");
+
+    const failedOverSkipped = groupRunSteps(
+      [
+        row(0, { status: "skipped", durationMs: 0 }),
+        row(0, { status: "failed", detail: null, durationMs: 2 }),
+      ],
+      [branchStep],
+    )[0];
+    expect(failedOverSkipped.status).toBe("failed");
+    // 失败行自己没有 detail 时原因就是 null（透传，不编造）
+    expect(failedOverSkipped.reason).toBeNull();
+
+    const skippedOverPassed = groupRunSteps(
+      [
+        row(0, { status: "passed" }),
+        row(0, { status: "skipped", durationMs: 0 }),
+      ],
+      [branchStep],
+    )[0];
+    expect(skippedOverPassed.status).toBe("skipped");
+    expect(skippedOverPassed.reason).toBeNull();
+
+    const allSkipped = groupRunSteps(
+      [row(0, { stepKind: "loop", status: "skipped", durationMs: 0 })],
+      [loopStep],
+    )[0];
+    expect(allSkipped.isBlock).toBe(true);
+    expect(allSkipped.summary).toBeNull();
+    expect(allSkipped.status).toBe("skipped");
+
+    // 顺序按首次出现，不按序号大小重排
+    const order = groupRunSteps(
+      [row(2), row(0), row(1), row(2, { status: "failed", detail: "x" })],
+      [actStep, actStep, actStep],
+    );
+    expect(indices(order)).toEqual([2, 0, 1]);
+    expect(order[0].rows).toHaveLength(2);
+    expect(order[0].status).toBe("failed");
+    expect(order[1].index).toBe(0);
+    expect(order[2].index).toBe(1);
+
+    expect(groupRunSteps([], [actStep])).toEqual([]);
+  });
+});
+
+describe("筛选 / 默认选中 / 计数 / 进度（DR30）", () => {
+  // 四组：通过的 goto、失败的分支块（子行里有一条 skipped）、异常的 act、跳过的 act
+  const goto = row(0, { stepKind: "goto" });
+  const blockChildren = [
+    row(1, { stepKind: "act", action: "click" }),
+    row(1, { stepKind: "expect", status: "skipped", durationMs: 0 }),
+    row(1, {
+      stepKind: "expect",
+      status: "failed",
+      detail: "文本不包含「退出」",
+      durationMs: 20,
+    }),
+  ];
+  const errorAct = row(2, { status: "error", detail: "浏览器崩溃" });
+  const skippedAct = row(3, { status: "skipped", durationMs: 0 });
+  const groups = groupRunSteps(
+    [goto, ...blockChildren, errorAct, skippedAct],
+    [gotoStep, branchStep, actStep, actStep],
+  );
+
+  it("筛选「失败和异常」「跳过」按父行状态留整块；子行不单独参与", () => {
+    expect(indices(groups)).toEqual([0, 1, 2, 3]);
+    // all：全留，返回新数组（不改入参）
+    const all = filterStepGroups(groups, "all");
+    expect(all).not.toBe(groups);
+    expect(indices(all)).toEqual([0, 1, 2, 3]);
+    // problems：失败的块与异常的 act；块里通过 / 跳过的子行跟着整块留下
+    const problems = filterStepGroups(groups, "problems");
+    expect(indices(problems)).toEqual([1, 2]);
+    expect(problems[0].rows).toEqual(blockChildren);
+    expect(problems[0].rows).toHaveLength(3);
+    // skipped：只有父行是跳过的组——块里那条跳过的子行不算
+    const skipped = filterStepGroups(groups, "skipped");
+    expect(indices(skipped)).toEqual([3]);
+    // 入参没被动过
+    expect(groups).toHaveLength(4);
+    expect(filterStepGroups([], "problems")).toEqual([]);
+  });
+
+  it("默认选中第一条失败或异常的步；全过选第一步；空结果没有选中", () => {
+    // 第一个失败或异常的组是失败的块（序号 1），不是后面那个异常的 act
+    expect(defaultStepIndex(groups)).toBe(1);
+    expect(
+      defaultStepIndex(filterStepGroups(groups, "problems").slice(1)),
+    ).toBe(2);
+    const allPassed = groupRunSteps(
+      [row(0), row(1), row(2)],
+      [actStep, actStep, actStep],
+    );
+    expect(defaultStepIndex(allPassed)).toBe(0);
+    // 全过或全跳过（没有失败和异常）时也是第一步
+    expect(defaultStepIndex(filterStepGroups(groups, "skipped"))).toBe(3);
+    // 异常在失败之前时选异常那一步（按出现顺序取第一条，不比谁更坏）
+    expect(
+      defaultStepIndex(
+        groupRunSteps(
+          [
+            row(0, { status: "error", detail: "浏览器崩溃" }),
+            row(1, { status: "failed", detail: "x" }),
+          ],
+          [actStep, actStep],
+        ),
+      ),
+    ).toBe(0);
+    expect(defaultStepIndex([])).toBeNull();
+  });
+
+  it("计数按父行状态；进度 = 已出结果的步数 / totalSteps，封顶 100", () => {
+    // 块只按父行计一次（失败）；它那条跳过的子行不进 skipped
+    expect(stepCounts(groups)).toEqual({
+      passed: 1,
+      failed: 1,
+      error: 1,
+      skipped: 1,
+    });
+    expect(stepCounts([])).toEqual({
+      passed: 0,
+      failed: 0,
+      error: 0,
+      skipped: 0,
+    });
+    // 四步都出结果：totalSteps=4 → 100；只跑到一半：8 步里 4 步 → 50
+    expect(stepProgress(groups, 4)).toBe(100);
+    expect(stepProgress(groups, 8)).toBe(50);
+    // 快照步数比已出结果的少（封顶，不出 133）
+    expect(stepProgress(groups, 3)).toBe(100);
+    // 取整：1/3 → 33、2/3 → 67
+    expect(stepProgress(groups.slice(0, 1), 3)).toBe(33);
+    expect(stepProgress(groups.slice(0, 2), 3)).toBe(67);
+    expect(stepProgress([], 5)).toBe(0);
+    expect(stepProgress(groups, 0)).toBe(0);
+    expect(stepProgress(groups, -1)).toBe(0);
+  });
+
+  it("effectiveStepSelection：选中的步被筛选藏掉时落到第一行", () => {
+    const problems = filterStepGroups(groups, "problems");
+    // 选中的是通过的 goto（序号 0）——被「失败和异常」藏掉了 → 落到第一行（序号 1）
+    expect(effectiveStepSelection(problems, 0)).toBe(1);
+    // 选中的仍在可见集合里：原样保留（不是第一行也保留）
+    expect(effectiveStepSelection(problems, 2)).toBe(2);
+    expect(effectiveStepSelection(groups, 3)).toBe(3);
+    // 没有选中（URL 里没给 step）时是第一行
+    expect(effectiveStepSelection(problems, null)).toBe(1);
+    expect(effectiveStepSelection(groups, null)).toBe(0);
+    // 空结果：没有可落的行
+    expect(effectiveStepSelection([], 0)).toBeNull();
+    expect(effectiveStepSelection([], null)).toBeNull();
+  });
+});
+
+describe("焦点行 / 截图行 / 首个失败步（DR31、DR32）", () => {
+  // 失败的分支块：通过的子行有图、跳过的子行、失败的子行（焦点）
+  const shotChild = row(1, {
+    stepKind: "act",
+    action: "click",
+    screenshotPath: "uitest/runs/1/step-1.png",
+  });
+  const skippedChild = row(1, {
+    stepKind: "expect",
+    status: "skipped",
+    durationMs: 0,
+  });
+  const failedChild = row(1, {
+    stepKind: "expect",
+    status: "failed",
+    detail: "文本不包含「退出」",
+    screenshotPath: "uitest/runs/1/step-3.png",
+  });
+  const errorChild = row(1, {
+    stepKind: "act",
+    status: "error",
+    detail: "节点已分离",
+  });
+  const branch = (children: UitestStepRow[]) =>
+    groupRunSteps(children, [branchStep])[0];
+
+  it("块的焦点行是第一条失败或异常的子行；全过是汇总行", () => {
+    expect(focusRowOf(branch([shotChild, skippedChild, failedChild]))).toBe(
+      failedChild,
+    );
+    // 失败或异常的行里取第一条（出现在前的），不是最坏的
+    expect(focusRowOf(branch([failedChild, errorChild]))).toBe(failedChild);
+    expect(focusRowOf(branch([errorChild, failedChild]))).toBe(errorChild);
+    // 全过的块：汇总行
+    const summary = row(1, {
+      stepKind: "branch",
+      status: "passed",
+      detail: "走 then",
+      durationMs: 30,
+    });
+    expect(focusRowOf(branch([shotChild, summary]))).toBe(summary);
+    // 没有失败行也没有汇总行（整块被跳过）：最后一行
+    const skippedBlock = row(0, {
+      stepKind: "branch",
+      status: "skipped",
+      durationMs: 0,
+    });
+    expect(focusRowOf(groupRunSteps([skippedBlock], [branchStep])[0])).toBe(
+      skippedBlock,
+    );
+    // 非块步：就是那一行（通过 / 失败都一样）
+    const plain = row(0, { status: "failed", detail: "超时" });
+    expect(focusRowOf(groupRunSteps([plain], [actStep])[0])).toBe(plain);
+    const passed = row(0);
+    expect(focusRowOf(groupRunSteps([passed], [actStep])[0])).toBe(passed);
+  });
+
+  it("截图行：焦点行有图取焦点行；焦点行没图取组内第一张有图的；都没有为 null", () => {
+    // 焦点行（失败的子行）自己有图：取它，不取更早那张通过的子行
+    expect(
+      screenshotRowOf(branch([shotChild, skippedChild, failedChild])),
+    ).toBe(failedChild);
+    // 焦点行没图：组内第一张有图的行（按落表顺序）
+    const bareFailed = { ...failedChild, screenshotPath: null };
+    expect(screenshotRowOf(branch([shotChild, skippedChild, bareFailed]))).toBe(
+      shotChild,
+    );
+    // 焦点行在前的失败行有图，后面的通过行也有图：仍取焦点行
+    const laterShot = {
+      ...skippedChild,
+      screenshotPath: "uitest/runs/1/x.png",
+    };
+    expect(screenshotRowOf(branch([failedChild, laterShot]))).toBe(failedChild);
+    // 都没有图：null
+    expect(screenshotRowOf(branch([skippedChild, bareFailed]))).toBeNull();
+    // 全过的块：汇总行没图，取子行里第一张
+    const summary = row(1, {
+      stepKind: "branch",
+      status: "passed",
+      detail: "走 then",
+      durationMs: 30,
+    });
+    expect(screenshotRowOf(branch([shotChild, summary]))).toBe(shotChild);
+    expect(screenshotRowOf(branch([skippedChild, summary]))).toBeNull();
+    // diff 图不算「有图」（看的是 screenshotPath）
+    expect(
+      screenshotRowOf(
+        branch([{ ...bareFailed, diffImageRelPath: "uitest/runs/1/d.png" }]),
+      ),
+    ).toBeNull();
+  });
+
+  it("firstFailedStep：取第一个失败或异常的组里第一条失败或异常的行；全过为 null", () => {
+    const goto = row(0, { stepKind: "goto" });
+    const block = [shotChild, skippedChild, failedChild];
+    const laterError = row(2, { status: "error", detail: "浏览器崩溃" });
+    const groups = groupRunSteps(
+      [goto, ...block, laterError],
+      [gotoStep, branchStep, actStep],
+    );
+    // 第一个失败或异常的组是块（序号 1），行是块里第一条失败或异常的子行
+    expect(firstFailedStep(groups)).toEqual({ index: 1, row: failedChild });
+    // 块通过了时轮到后面那个异常的 act
+    const passedSummary = row(1, {
+      stepKind: "branch",
+      status: "passed",
+      detail: "走 then",
+      durationMs: 30,
+    });
+    expect(
+      firstFailedStep(
+        groupRunSteps(
+          [goto, shotChild, passedSummary, laterError],
+          [gotoStep, branchStep, actStep],
+        ),
+      ),
+    ).toEqual({ index: 2, row: laterError });
+    // 非块的失败步
+    const plain = row(0, { status: "failed", detail: "超时" });
+    expect(firstFailedStep(groupRunSteps([plain], [actStep]))).toEqual({
+      index: 0,
+      row: plain,
+    });
+    // 全过 / 空：null
+    expect(
+      firstFailedStep(groupRunSteps([row(0), row(1)], [actStep, actStep])),
+    ).toBeNull();
+    expect(firstFailedStep([])).toBeNull();
+  });
+
+  it("stepRowPosition：行在全序结果里的下标（trace 配对的入参）", () => {
+    const steps = [
+      row(0, { stepKind: "goto" }),
+      shotChild,
+      skippedChild,
+      failedChild,
+    ];
+    expect(stepRowPosition(steps, failedChild)).toBe(3);
+    expect(stepRowPosition(steps, skippedChild)).toBe(2);
+    expect(stepRowPosition(steps, steps[0])).toBe(0);
+    // 同序号的多行各是各的下标（配对按「该序号第几次出现」数）
+    expect(new Set(steps.map((r) => stepRowPosition(steps, r)))).toEqual(
+      new Set([0, 1, 2, 3]),
+    );
+    // 不在结果里：-1
+    expect(stepRowPosition(steps, row(9))).toBe(-1);
+    expect(stepRowPosition([], failedChild)).toBe(-1);
+  });
+
+  it("parseStepParam：'3' → 3；'abc'、'-1'、''、null → null", () => {
+    expect(parseStepParam("3")).toBe(3);
+    expect(parseStepParam("0")).toBe(0);
+    expect(parseStepParam("abc")).toBeNull();
+    expect(parseStepParam("-1")).toBeNull();
+    expect(parseStepParam("")).toBeNull();
+    expect(parseStepParam(null)).toBeNull();
+    expect(parseStepParam(undefined)).toBeNull();
+    // 带空格、小数、带其它字符的都不算整数字符串
+    expect(parseStepParam(" 3")).toBeNull();
+    expect(parseStepParam("3 ")).toBeNull();
+    expect(parseStepParam("3.0")).toBeNull();
+    expect(parseStepParam("3x")).toBeNull();
+  });
+
+  it("从 RunDetail.tsx 搬出的四件：视觉步判定、diff 率解析、状态色点 / 文字色", () => {
+    // 视觉步：快照 matcher=screenshot 首选
+    expect(
+      isVisualStepRow(row(0, { stepKind: "expect" }), screenshotStep),
+    ).toBe(true);
+    // 快照缺失 / 解析失败时 detail 文案前缀兜底（三种视觉步产物）
+    const visualDetail = (detail: string) =>
+      row(0, { stepKind: "expect", status: "failed", detail });
+    expect(
+      isVisualStepRow(
+        visualDetail("视觉基线不一致：diff 25% > 阈 2%"),
+        undefined,
+      ),
+    ).toBe(true);
+    expect(isVisualStepRow(visualDetail("基线尺寸过期：…"), undefined)).toBe(
+      true,
+    );
+    expect(isVisualStepRow(visualDetail("已捕获基线"), undefined)).toBe(true);
+    // 非视觉：别的 detail、或 detail 相同但不是 expect 行
+    expect(isVisualStepRow(visualDetail("元素未找到"), undefined)).toBe(false);
+    expect(
+      isVisualStepRow(
+        row(0, { stepKind: "act", detail: "已捕获基线" }),
+        undefined,
+      ),
+    ).toBe(false);
+    expect(isVisualStepRow(row(0, { stepKind: "expect" }), actStep)).toBe(
+      false,
+    );
+    expect(isVisualStepRow(row(0, { stepKind: "expect" }), undefined)).toBe(
+      false,
+    );
+
+    // diff 率：取 diff 值百分数；非视觉失败步与 null 不命中
+    expect(parseDiffRatio("视觉基线不一致：diff 25% > 阈 2%")).toBe("25%");
+    expect(parseDiffRatio("视觉基线不一致：diff 12.5% > 阈 2%")).toBe("12.5%");
+    expect(parseDiffRatio("元素未找到：登录按钮")).toBeNull();
+    expect(parseDiffRatio(null)).toBeNull();
+
+    expect(STEP_DOT_CLASS).toEqual({
+      passed: "bg-emerald-500",
+      failed: "bg-destructive",
+      error: "bg-destructive",
+      skipped: "bg-muted-foreground/40",
+    });
+    expect(STEP_STATUS_CLASS).toEqual({
+      passed: "text-emerald-600 dark:text-emerald-400",
+      failed: "text-destructive",
+      error: "text-destructive",
+      skipped: "text-muted-foreground",
+    });
+  });
+});

@@ -136,13 +136,14 @@ function locatorsSummary(locators: LocatorChain): string {
   return locators.map(hintSummary).join(" >> ");
 }
 
-type ExpectMatcher = Extract<UitestStep, { kind: "expect" }>["matcher"];
+export type ExpectMatcher = Extract<UitestStep, { kind: "expect" }>["matcher"];
 type ActStep = Extract<UitestStep, { kind: "act" }>;
 
 /** expect 摘要取值的 args 键（null = 该 matcher 的参数不进摘要）。dialog
  *  （PA 批 4c）与 text 同键——消息包含；download 的 name 可选（建议文件名
- *  的 glob），带了才进摘要 */
-function expectArgKey(
+ *  的 glob），带了才进摘要。step-sentence（DR 批2）的断言短语句取同一个键，
+ *  matcher → 参数键的对应只在这一份 */
+export function expectArgKey(
   matcher: ExpectMatcher,
 ): "text" | "contains" | "value" | "expected" | "name" | null {
   switch (matcher) {

@@ -1,0 +1,237 @@
+// src-react/domains/ai/uitest/lib/step-sentence.ts
+/**
+ * 步骤的「一句话描述」（DR 批2 Task 4；规格 2026-12-19 DR9）：把一步翻成人读
+ * 得懂的短句——用例页与运行结果页的步骤清单共用。纯函数，文案全走 i18n
+ * （uitest:sentence.*）。
+ * - 只有 act 的句子把目标写进句子（点击「查询」、在「手机号」输入 …）；断言
+ *   （expect）的目标由调用方放在单独的「定位器列」里（locatorLabel），句子里
+ *   不带。press / upload 两个动作即使带定位链也不写目标。
+ * - 拼装：frames 非空时整句套 inFrame（最外层）；act 带 dialog 时句尾接
+ *   dialogAccept / dialogDismiss；expect 带 not 时句首加 not。
+ * - 断言参数的键取 lib/display 的 expectArgKey（与步骤摘要同一份对应）；attr
+ *   的属性名 / 可选值、title 的 text 自己取。
+ * 零 React 依赖；不改入参。
+ */
+import {
+  framesOf,
+  type ActAction,
+  type LocatorChain,
+  type UitestStep,
+} from "@tianshu/core/uitest/schema";
+import { expectArgKey, type ExpectMatcher } from "./display";
+
+/** 文案函数（i18next 的 t 的子集；测试传真实 i18n） */
+export type SentenceT = (key: string, opts?: Record<string, unknown>) => string;
+
+type ActStep = Extract<UitestStep, { kind: "act" }>;
+type ExpectStep = Extract<UitestStep, { kind: "expect" }>;
+type WaitStep = Extract<UitestStep, { kind: "wait" }>;
+type ExpectArgs = ExpectStep["args"];
+
+/** 取 sentence 一组的文案（key 不带前缀） */
+const say = (
+  t: SentenceT,
+  key: string,
+  opts?: Record<string, unknown>,
+): string => t(`uitest:sentence.${key}`, opts);
+
+/** 定位链第一条的可访问名；没有名字显示选择器（role 无名回 `role:<角色>`，
+ *  其余各取自己的可读值）；定位链缺省或为空为 null */
+export function locatorLabel(
+  locators: LocatorChain | undefined,
+): string | null {
+  const first = locators?.[0];
+  if (first === undefined) return null;
+  switch (first.by) {
+    case "role":
+      return first.name || `role:${first.role}`;
+    case "text":
+    case "placeholder":
+      return first.text;
+    case "label":
+      return first.label;
+    case "testId":
+      return first.id;
+    case "css":
+      return first.selector;
+  }
+}
+
+/** 只带目标的动作 → 文案键 */
+const TARGET_ACT_KEYS: Partial<Record<ActAction, string>> = {
+  click: "actClick",
+  dblclick: "actDblclick",
+  rightclick: "actRightclick",
+  hover: "actHover",
+  scroll: "actScroll",
+  check: "actCheck",
+  uncheck: "actUncheck",
+};
+
+/** act 的一句话（不含对话框后缀）：按动作取文案；目标取定位链的可读名 */
+function actSentence(t: SentenceT, step: ActStep): string {
+  const target = locatorLabel(step.locators) ?? "";
+  switch (step.action) {
+    case "fill":
+    case "select":
+      return valueAct(t, step.action, target, step.value);
+    case "press":
+      return say(t, "actPress", { value: step.value ?? "" });
+    case "drag":
+      return say(t, "actDrag", {
+        target,
+        to: locatorLabel(step.to) ?? "",
+      });
+    case "upload":
+      return say(t, "actUpload", { count: step.files?.length ?? 0 });
+    default:
+      return say(t, TARGET_ACT_KEYS[step.action] ?? "actGeneric", { target });
+  }
+}
+
+/** fill / select：带值是「输入 X」「选择 X」，没带值省略后半句 */
+function valueAct(
+  t: SentenceT,
+  action: "fill" | "select",
+  target: string,
+  value: string | undefined,
+): string {
+  if (value === undefined) {
+    return say(t, action === "fill" ? "actFillNoValue" : "actSelectNoValue", {
+      target,
+    });
+  }
+  return say(t, action === "fill" ? "actFill" : "actSelect", { target, value });
+}
+
+/** act 带 dialog 时的句尾；不带是空串 */
+function dialogSuffix(t: SentenceT, step: ActStep): string {
+  if (step.dialog === undefined) return "";
+  return say(t, step.dialog === "accept" ? "dialogAccept" : "dialogDismiss");
+}
+
+/** attr：值缺省是「属性 X 存在」，带值是「属性 X 为 Y」 */
+function attrPhrase(t: SentenceT, args: ExpectArgs): string {
+  const name = String(args.name ?? "");
+  return args.value === undefined
+    ? say(t, "expectAttrExists", { name })
+    : say(t, "expectAttr", { name, value: String(args.value) });
+}
+
+/** download：name 可选（建议文件名的 glob），带了才进句子 */
+function downloadPhrase(t: SentenceT, args: ExpectArgs): string {
+  return args.name === undefined
+    ? say(t, "expectDownloadAny")
+    : say(t, "expectDownload", { name: String(args.name) });
+}
+
+/** 其余断言的文案键（attr / download 的可选值两支见上） */
+const EXPECT_PHRASE: Record<
+  Exclude<ExpectMatcher, "attr" | "download">,
+  string
+> = {
+  text: "expectText",
+  visible: "expectVisible",
+  url: "expectUrl",
+  value: "expectValue",
+  count: "expectCount",
+  title: "expectTitle",
+  enabled: "expectEnabled",
+  editable: "expectEditable",
+  checked: "expectChecked",
+  screenshot: "expectScreenshot",
+  dialog: "expectDialog",
+};
+
+/** 断言短语的参数：有参数键的（expectArgKey——与摘要同一口径）给那个键，
+ *  title 给 text；无参数断言是空对象。没带的参数按空串，不留 i18next 的
+ *  占位符 */
+function expectOpts(
+  matcher: Exclude<ExpectMatcher, "attr" | "download">,
+  args: ExpectArgs,
+): Record<string, string> {
+  const arg = expectArgKey(matcher) ?? (matcher === "title" ? "text" : null);
+  return arg === null ? {} : { [arg]: String(args[arg] ?? "") };
+}
+
+/** 断言短语（不带目标；not 前缀由 bodySentence 统一加） */
+function expectPhrase(t: SentenceT, step: ExpectStep): string {
+  const { matcher, args } = step;
+  if (matcher === "attr") return attrPhrase(t, args);
+  if (matcher === "download") return downloadPhrase(t, args);
+  return say(t, EXPECT_PHRASE[matcher], expectOpts(matcher, args));
+}
+
+function waitSentence(t: SentenceT, step: WaitStep): string {
+  switch (step.for) {
+    case "timeout":
+      return say(t, "waitTimeout", { ms: step.ms ?? 0 });
+    case "url":
+      return say(t, "waitUrl", { url: step.url ?? "" });
+    case "networkidle":
+      return say(t, "waitNetworkidle");
+    case "netMock":
+      return step.times === undefined
+        ? say(t, "waitNetMockAny")
+        : say(t, "waitNetMock", { times: step.times });
+    case "selector": {
+      const target = locatorLabel(step.locators);
+      return target === null
+        ? say(t, "waitSelectorAny")
+        : say(t, "waitSelector", { target });
+    }
+  }
+}
+
+function loopSentence(
+  t: SentenceT,
+  step: Extract<UitestStep, { kind: "loop" }>,
+): string {
+  if (step.over !== undefined) return say(t, "loopOver", { over: step.over });
+  if (step.count !== undefined)
+    return say(t, "loopCount", { count: step.count });
+  return say(t, "loopAny");
+}
+
+function branchSentence(
+  t: SentenceT,
+  step: Extract<UitestStep, { kind: "branch" }>,
+): string {
+  const { left, op, right } = step.condition;
+  return right === undefined
+    ? say(t, "branchNoRight", { left, op })
+    : say(t, "branch", { left, op, right });
+}
+
+/** 各 kind 的句子正文（不含框架前缀）：对话框后缀接在 act 句尾，not 加在
+ *  断言短语句首 */
+function bodySentence(t: SentenceT, step: UitestStep): string {
+  switch (step.kind) {
+    case "goto":
+      return say(t, "goto", { url: step.url });
+    case "act":
+      return actSentence(t, step) + dialogSuffix(t, step);
+    case "expect": {
+      const phrase = expectPhrase(t, step);
+      return step.not === true ? say(t, "not") + phrase : phrase;
+    }
+    case "extract":
+      return say(t, "extract", { name: step.name });
+    case "wait":
+      return waitSentence(t, step);
+    case "screenshot":
+      return step.note === undefined
+        ? say(t, "screenshot")
+        : say(t, "screenshotNote", { note: step.note });
+    case "loop":
+      return loopSentence(t, step);
+    case "branch":
+      return branchSentence(t, step);
+  }
+}
+
+/** 一步的一句话描述：正文之外，frames 非空时整句套「（框架内）」 */
+export function stepSentence(t: SentenceT, step: UitestStep): string {
+  const body = bodySentence(t, step);
+  return framesOf(step)?.length ? say(t, "inFrame", { text: body }) : body;
+}

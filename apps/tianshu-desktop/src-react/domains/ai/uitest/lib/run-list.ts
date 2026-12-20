@@ -1,0 +1,174 @@
+// src-react/domains/ai/uitest/lib/run-list.ts
+/**
+ * 运行记录页查询纯函数库（DR 批2 Task 4；规格 2026-12-19 DR35、DR36，裁定
+ * R-22）：筛选放 URL 查询参数（status / trigger / range / q / page）——进运行
+ * 结果页再返回是这个页面的主路径，筛选不在 URL 里就会在返回时丢。
+ * - parseRunListQuery / toRunListSearchParams 互逆：等于缺省值的键不写；读
+ *   回来对不认识的取值一律回落缺省、不抛（URL 可以被手改）。
+ * - toRunListInput 把页面查询翻成通道入参：服务端分页每页 50，时间下界按
+ *   「今天 / 近 7 天 / 近 30 天」从 now 算；等于缺省的可选键不落（与主进程
+ *   「没给就不落键」的约定一致——对象里不写值为 undefined 的键）。
+ * - runChips 是统计条的五格（全部 / 通过 / 失败 / 异常 / 运行中），计数直接
+ *   取通道出参的 counts（R-1：切换状态格时各格计数不变，不用再发查询）。
+ * 零 React 依赖；一律不改入参。
+ */
+import type { TFunction } from "i18next";
+import type {
+  UitestRunListCounts,
+  UitestRunListInput,
+  UitestTriggerType,
+} from "../api/uitest.api";
+import type { Chip } from "../components/stat-chips";
+
+/** 状态格：all = 不筛状态；其余就是运行状态（通道的 status 取值） */
+export type RunChip = "all" | "passed" | "failed" | "error" | "running";
+
+/** 时间范围（工具条下拉的四个选项） */
+export type RunRange = "today" | "7d" | "30d" | "all";
+
+/** 服务端分页的页大小（DR36） */
+export const RUNS_PAGE_SIZE = 50;
+
+/** 运行记录页的筛选（URL 查询参数的形状） */
+export interface RunListQuery {
+  chip: RunChip;
+  triggerType: UitestTriggerType | null;
+  range: RunRange;
+  search: string;
+  /** 页码，从 1 起 */
+  page: number;
+}
+
+/** 缺省筛选：全部状态、不限触发方式与时间、无搜索词、第 1 页 */
+export const DEFAULT_RUN_LIST_QUERY: RunListQuery = {
+  chip: "all",
+  triggerType: null,
+  range: "all",
+  search: "",
+  page: 1,
+};
+
+const RUN_CHIPS: readonly RunChip[] = [
+  "all",
+  "passed",
+  "failed",
+  "error",
+  "running",
+];
+const RUN_RANGES: readonly RunRange[] = ["today", "7d", "30d", "all"];
+const TRIGGER_TYPES: readonly UitestTriggerType[] = [
+  "replay",
+  "ai",
+  "heal",
+  "schedule",
+];
+const DAY_MS = 86_400_000;
+
+/** 取值在值集里才认，不认识的回落到 fallback（URL 可以被手改——不认识的
+ *  取值不当筛选用，也不抛） */
+function pick<T extends string, F>(
+  raw: string | null,
+  allowed: readonly T[],
+  fallback: F,
+): T | F {
+  return raw !== null && (allowed as readonly string[]).includes(raw)
+    ? (raw as T)
+    : fallback;
+}
+
+/** 页码：只认十进制非负整数字符串且不小于 1，其余回到第 1 页 */
+function parsePage(raw: string | null): number {
+  const n = raw !== null && /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  return Number.isSafeInteger(n) && n >= 1 ? n : DEFAULT_RUN_LIST_QUERY.page;
+}
+
+/** URL 查询参数 → 筛选：缺的、不认识的取值一律回落缺省 */
+export function parseRunListQuery(params: URLSearchParams): RunListQuery {
+  return {
+    chip: pick(params.get("status"), RUN_CHIPS, DEFAULT_RUN_LIST_QUERY.chip),
+    triggerType: pick(params.get("trigger"), TRIGGER_TYPES, null),
+    range: pick(params.get("range"), RUN_RANGES, DEFAULT_RUN_LIST_QUERY.range),
+    search: params.get("q") ?? DEFAULT_RUN_LIST_QUERY.search,
+    page: parsePage(params.get("page")),
+  };
+}
+
+/** 筛选 → URL 查询参数（parseRunListQuery 的逆）：等于缺省值的键不写 */
+export function toRunListSearchParams(query: RunListQuery): URLSearchParams {
+  const params = new URLSearchParams();
+  if (query.chip !== DEFAULT_RUN_LIST_QUERY.chip) {
+    params.set("status", query.chip);
+  }
+  if (query.triggerType !== DEFAULT_RUN_LIST_QUERY.triggerType) {
+    params.set("trigger", String(query.triggerType));
+  }
+  if (query.range !== DEFAULT_RUN_LIST_QUERY.range) {
+    params.set("range", query.range);
+  }
+  if (query.search !== DEFAULT_RUN_LIST_QUERY.search) {
+    params.set("q", query.search);
+  }
+  if (query.page !== DEFAULT_RUN_LIST_QUERY.page) {
+    params.set("page", String(query.page));
+  }
+  return params;
+}
+
+/** 时间范围的下界：今天 = 本地当天 0 点；近 7 / 30 天 = 从 now 往前推；全部
+ *  没有下界 */
+export function rangeStart(
+  range: RunRange,
+  now: Date = new Date(),
+): Date | undefined {
+  switch (range) {
+    case "today":
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    case "7d":
+      return new Date(now.getTime() - 7 * DAY_MS);
+    case "30d":
+      return new Date(now.getTime() - 30 * DAY_MS);
+    case "all":
+      return undefined;
+  }
+}
+
+/** 筛选 → 通道入参：offset 按页算、limit 恒为页大小、时间下界是 ISO 字符串；
+ *  搜索去首尾空格。等于缺省的可选键不落（主进程按「没给就不落键」校验） */
+export function toRunListInput(
+  query: RunListQuery,
+  workspaceId: number,
+  now: Date = new Date(),
+): UitestRunListInput {
+  const from = rangeStart(query.range, now);
+  const search = query.search.trim();
+  return {
+    workspaceId,
+    ...(query.chip !== "all" ? { status: query.chip } : {}),
+    ...(query.triggerType !== null ? { triggerType: query.triggerType } : {}),
+    ...(from !== undefined ? { from: from.toISOString() } : {}),
+    ...(search !== "" ? { search } : {}),
+    offset: (query.page - 1) * RUNS_PAGE_SIZE,
+    limit: RUNS_PAGE_SIZE,
+  };
+}
+
+/** 统计条五格：全部 / 通过 / 失败 / 异常 / 运行中——「全部」是四态之和，
+ *  其余直接取 counts */
+export function runChips(counts: UitestRunListCounts, t: TFunction): Chip[] {
+  return [
+    {
+      key: "all",
+      label: t("uitest:chips.all"),
+      count: counts.passed + counts.failed + counts.error + counts.running,
+    },
+    { key: "passed", label: t("uitest:chips.passed"), count: counts.passed },
+    { key: "failed", label: t("uitest:chips.failed"), count: counts.failed },
+    { key: "error", label: t("uitest:chips.error"), count: counts.error },
+    { key: "running", label: t("uitest:chips.running"), count: counts.running },
+  ];
+}
+
+/** 总页数（每页 RUNS_PAGE_SIZE 条）：至少 1——一条都没有时也停在第 1 页 */
+export function totalPages(total: number): number {
+  return Math.max(1, Math.ceil(total / RUNS_PAGE_SIZE));
+}

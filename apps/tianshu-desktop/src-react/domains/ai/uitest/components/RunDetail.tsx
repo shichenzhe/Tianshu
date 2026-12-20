@@ -49,7 +49,6 @@ import {
   type UitestCaseRow,
   type UitestRunDetail,
   type UitestStepRow,
-  type UitestStepStatus,
 } from "../api/uitest.api";
 import {
   kindLabelKey,
@@ -59,6 +58,14 @@ import {
   triggerTypeKey,
 } from "../lib/display";
 import { buildHealPrompt, HEAL_PROMPT_STORAGE_KEY } from "../lib/heal-prompt";
+// 步骤状态色点 / 文字色、视觉步判定、diff 率解析（DR 批2 Task 4 从本文件
+// 搬到 lib/run-viewer，新旧运行页共用一份）
+import {
+  isVisualStepRow,
+  parseDiffRatio,
+  STEP_DOT_CLASS,
+  STEP_STATUS_CLASS,
+} from "../lib/run-viewer";
 import { RunStatusBadge } from "./RunStatusBadge";
 import {
   StepTraceBlock,
@@ -127,22 +134,6 @@ export interface RunDetailProps {
   /** 所属用例（修复 prompt 的用例名/caseId/入口来源） */
   caseRow: UitestCaseRow;
 }
-
-/** 状态色点（passed 绿 / failed|error 红 / skipped 灰；error 与 failed 同
- *  红系照 RunStatusBadge 先例，文案/图标区分；主题规则只禁硬编码蓝） */
-const STEP_DOT_CLASS: Record<UitestStepStatus, string> = {
-  passed: "bg-emerald-500",
-  failed: "bg-destructive",
-  error: "bg-destructive",
-  skipped: "bg-muted-foreground/40",
-};
-
-const STEP_STATUS_CLASS: Record<UitestStepStatus, string> = {
-  passed: "text-emerald-600 dark:text-emerald-400",
-  failed: "text-destructive",
-  error: "text-destructive",
-  skipped: "text-muted-foreground",
-};
 
 /** 读图预览（读经 screenshotRead IPC——runs 域/三期 baselines 域共用）：
  *  缩略图点击弹出放大 Dialog；读取失败占位文案 */
@@ -221,35 +212,6 @@ function StepScreenshot({
       testId="run-step-shot"
     />
   );
-}
-
-/**
- * 视觉步判定（三期 R27，双信源）：步快照 matcher=screenshot 首选；
- * 快照缺失/解析失败时 detail 文案前缀兜底（core runner 文案锚——视觉
- * 不一致/尺寸过期/已捕获基线三种 detail 恒为视觉步产物）。
- */
-function isVisualStepRow(
-  step: UitestStepRow,
-  capture: UitestStep | undefined,
-): boolean {
-  if (capture?.kind === "expect" && capture.matcher === "screenshot") {
-    return true;
-  }
-  return (
-    step.stepKind === "expect" &&
-    step.detail !== null &&
-    (step.detail.startsWith("视觉基线不一致") ||
-      step.detail.startsWith("基线尺寸过期") ||
-      step.detail.startsWith("已捕获基线"))
-  );
-}
-
-/** diff 率解析（detail 文案锚「视觉基线不一致：diff 25% > 阈 2%」）：
- *  取 diff 值百分数文案，非视觉失败步 detail 不命中返回 null */
-function parseDiffRatio(detail: string | null): string | null {
-  if (detail === null) return null;
-  const m = detail.match(/diff\s+([\d.]+%)/);
-  return m ? m[1] : null;
 }
 
 /**

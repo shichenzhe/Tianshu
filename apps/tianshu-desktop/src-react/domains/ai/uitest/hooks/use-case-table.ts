@@ -31,7 +31,6 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
-import { WorkspaceApi } from "@/domains/ai/api/workspace.api";
 import { mapIpcError } from "@/domains/ai/chat/lib/error-message";
 import {
   UitestApi,
@@ -58,6 +57,7 @@ import {
 } from "../lib/case-table";
 import { useRowSelection, type RowSelection } from "./use-row-selection";
 import { useFolderList } from "./use-folder-list";
+import { useWorkspaceList } from "./use-uitest-workspace";
 
 /** 已有数据时的后台重拉失败（不进出错态）：原因与这是该查询第几次失败——
  *  页面按它提示，同一原因连着失败两次也各提示一次（点「刷新」失败不能像
@@ -159,10 +159,8 @@ function failedWithData(
 /** 四个查询并行（DR28）。在途是四个查询的汇总：任一在途即在途；失败分两种
  *  （failedWithoutData / failedWithData）；重拉只拉启用中的 */
 function useCaseQueries(): CaseQueries {
-  const workspacesQuery = useQuery({
-    queryKey: ["workspaces"],
-    queryFn: () => WorkspaceApi.list(),
-  });
+  // 工作空间列表与运行记录页共用一份查询定义（use-uitest-workspace）
+  const workspacesQuery = useWorkspaceList();
   const workspaceId = workspacesQuery.data?.[0]?.id;
   const enabled = workspaceId !== undefined;
   const ws = workspaceId as number;

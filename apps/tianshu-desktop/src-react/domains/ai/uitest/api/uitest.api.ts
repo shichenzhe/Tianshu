@@ -280,6 +280,60 @@ export interface UitestRunSummary {
 export type UitestSetBaselineResult =
   { ok: true } | { ok: false; error: string };
 
+/** 跨用例运行查询入参（uitest:runListAll，DR 批2 Task 4 / DR36）：workspaceId
+ *  与分页两键必给；其余筛选键可选——等于缺省的不落键（主进程的约定是
+ *  「没给就不落键」，对象里不写值为 undefined 的键）。offset 从 0 起、limit
+ *  取 1–200；from 是开始时间下界（含）、to 是上界（不含），都是 ISO 字符串
+ *  （主进程 new Date 解析，非法即拒）；search 是用例名的字面包含 */
+export interface UitestRunListInput {
+  workspaceId: number;
+  caseId?: number;
+  status?: UitestRunStatus;
+  triggerType?: UitestTriggerType;
+  failureCategory?: UitestFailureHint;
+  /** 开始时间下界（含），ISO */
+  from?: string;
+  /** 开始时间上界（不含），ISO */
+  to?: string;
+  search?: string;
+  offset: number;
+  limit: number;
+}
+
+/** 运行列表的一行（DR 批2，R-2）：运行行去掉 sessionId 与 stepsSnapshotJson
+ *  （一页 50 条、每条整份步骤快照没有消费方，详情走 runGet），带用例名与
+ *  所在目录 */
+export type UitestRunListRow = Omit<
+  UitestRunRow,
+  "sessionId" | "stepsSnapshotJson"
+> & {
+  caseName: string;
+  folderId: number | null;
+};
+
+/** 当前筛选下各状态的运行条数（R-1：按「除状态之外的同一组筛选」算——
+ *  切换状态格时各格计数不变） */
+export interface UitestRunListCounts {
+  passed: number;
+  failed: number;
+  error: number;
+  running: number;
+}
+
+/** 运行列表的一页（uitest:runListAll 出参） */
+export interface UitestRunListPage {
+  rows: UitestRunListRow[];
+  total: number;
+  counts: UitestRunListCounts;
+}
+
+/** 清理旧记录的结果（uitest:runPrune 出参，DR 批2 / DR37）：count 是删掉
+ *  （预览时：将删掉）的运行记录条数，bytes 是对应目录的字节数 */
+export interface UitestRunPruneResult {
+  count: number;
+  bytes: number;
+}
+
 /** wire 行日期字段：结构化克隆到达为 Date，JSON 中转则为 string */
 type WireDate = Date | string;
 
@@ -295,6 +349,23 @@ interface CaseWireRow extends Omit<
 interface RunWireRow extends Omit<UitestRunRow, "startedAt" | "finishedAt"> {
   startedAt: WireDate;
   finishedAt: WireDate | null;
+}
+
+/** 运行列表行的线上形状（uitest:runListAll）：日期列与运行行同形，只差
+ *  sessionId / stepsSnapshotJson 两个非日期列 */
+interface RunListWireRow extends Omit<
+  UitestRunListRow,
+  "startedAt" | "finishedAt"
+> {
+  startedAt: WireDate;
+  finishedAt: WireDate | null;
+}
+
+/** 运行列表一页的线上形状（rows 的两个日期待归一） */
+interface RunListWirePage {
+  rows: RunListWireRow[];
+  total: number;
+  counts: UitestRunListCounts;
 }
 
 interface StepWireRow extends Omit<UitestStepRow, "startedAt"> {
@@ -341,12 +412,29 @@ function toFolderRow(row: FolderWireRow): UitestFolderRow {
   };
 }
 
-function toRunRow(row: RunWireRow): UitestRunRow {
+/** 运行行的两个日期归一：startedAt 必有、finishedAt 运行中为 null（运行行与
+ *  运行列表行共用——两者只差 sessionId / stepsSnapshotJson 两个非日期列） */
+function toRunDates<
+  T extends { startedAt: WireDate; finishedAt: WireDate | null },
+>(
+  row: T,
+): Omit<T, "startedAt" | "finishedAt"> & {
+  startedAt: string;
+  finishedAt: string | null;
+} {
   return {
     ...row,
     startedAt: iso(row.startedAt),
     finishedAt: row.finishedAt === null ? null : iso(row.finishedAt),
   };
+}
+
+function toRunRow(row: RunWireRow): UitestRunRow {
+  return toRunDates(row);
+}
+
+function toRunListRow(row: RunListWireRow): UitestRunListRow {
+  return toRunDates(row);
 }
 
 function toStepRow(row: StepWireRow): UitestStepRow {
@@ -445,6 +533,32 @@ export class UitestApi {
       run: toRunRow(detail.run),
       steps: detail.steps.map(toStepRow),
     };
+  }
+
+  /** 跨用例的运行查询（DR 批2，DR35 / DR36）：运行记录页的数据源——行 / 总数 /
+   *  分状态计数一条通道取回；行上的两个日期过 iso() 归一（结构化克隆到达为
+   *  Date 实例，运行中的 finishedAt 为 null）。入参校验、归属与错误文案都在
+   *  主进程（offset / limit 必给，可选键缺省不落），这里薄封装、失败原样上抛 */
+  static async runListAll(
+    input: UitestRunListInput,
+  ): Promise<UitestRunListPage> {
+    const page = await invoke<RunListWirePage>("uitest:runListAll", input);
+    return {
+      total: page.total,
+      counts: page.counts,
+      rows: page.rows.map(toRunListRow),
+    };
+  }
+
+  /** 清理旧记录（DR 批2，DR37）：beforeDays 取 30 / 90 / 180（主进程校验），
+   *  dryRun=true 只预算将删的条数与字节数、零写入；返回删掉（预览时：将删
+   *  掉）的条数与字节数 */
+  static async runPrune(input: {
+    workspaceId: number;
+    beforeDays: number;
+    dryRun: boolean;
+  }): Promise<UitestRunPruneResult> {
+    return invoke<UitestRunPruneResult>("uitest:runPrune", input);
   }
 
   /** 失败步截图预览（主进程限定数据根 uitest/runs/ 子树防穿越）；

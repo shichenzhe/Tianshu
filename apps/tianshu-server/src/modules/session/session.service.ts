@@ -50,9 +50,25 @@ const SEND_ERROR_MESSAGES: Record<string, string> = {
   RESUME_THREAD_LOST: '恢复点已丢失，原轮次无法继续',
 };
 
+/** UserPromptSubmit 拦截的 runner 错误形态（HK 批 3 裁定 R79）：
+ *  `HOOK_PROMPT_BLOCKED: <hook 理由>`——code 取前缀码，message 取理由 */
+const HOOK_PROMPT_BLOCKED = 'HOOK_PROMPT_BLOCKED';
+const HOOK_PROMPT_BLOCKED_PREFIX = `${HOOK_PROMPT_BLOCKED}: `;
+
 /** runner 异常 → session.error 载荷（未知错误原码透传便于排查） */
-function describeSendError(error: unknown): { code: string; message: string } {
+export function describeSendError(error: unknown): {
+  code: string;
+  message: string;
+} {
   const code = error instanceof Error ? error.message : String(error);
+  // HK 批 3（裁定 R79）：hook 拦截的用户消息不落库——message 带 hook 给出的理由
+  // （桌面同码：toast 文案 chat:errors.HOOK_PROMPT_BLOCKED + description = 理由）
+  if (code.startsWith(HOOK_PROMPT_BLOCKED_PREFIX)) {
+    return {
+      code: HOOK_PROMPT_BLOCKED,
+      message: code.slice(HOOK_PROMPT_BLOCKED_PREFIX.length),
+    };
+  }
   return {
     code,
     message: SEND_ERROR_MESSAGES[code] ?? `会话执行失败: ${code}`,

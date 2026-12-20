@@ -14,7 +14,9 @@ import type { BaseChatModel } from '@langchain/core/language_models/chat_models'
 import { openSecret } from 'src/commons/security/secret-field';
 import type { PrismaService } from 'src/commons/database/prisma.service';
 import {
+  appendSyntheticUserTurn,
   effectiveContextWindow as effectiveContextWindowOf,
+  joinContextParts,
   modelFamilyKey,
   recordLlmCall,
   requestBaselineTokens,
@@ -92,6 +94,18 @@ export interface ChatStreamDeps {
   voidApprovals(sessionId: number): void;
   /** 会话记录回合钩子（TR 批）：起点 / 收尾留痕；缺席（测试直构）不记 */
   transcript?: TranscriptTurnHooks;
+  /** HK（R59）：正常完成且未被中止的回合在推 finish 之前回调（Stop 评估——
+   *  调用方在此决定是否续跑）；评估失败不影响终态 chunk 与回合留痕。缺席不回调 */
+  evaluateStop?: () => Promise<void>;
+}
+
+/** 回合级装配入参（HK 批 3） */
+export interface TurnInput {
+  /** 并入 system 的请求级上下文（UserPromptSubmit 的 additionalContext 与
+   *  SessionStart 常驻上下文的拼接结果）；缺席 = 用组装面的 system */
+  requestSystem?: string;
+  /** 回喂副本末尾追加的合成 user 轮（Stop 续跑指令，不落库——裁定 R2） */
+  trailingUserTurn?: string;
 }
 
 /** ImageBlock mime 按扩展名（mirror workspace-files IMAGE_MIME 同口径） */
@@ -243,7 +257,10 @@ export async function loadFallbackModel(
  * 截断历史 → agent 流式执行 → 持久化（finally 清理注册并作废未决审批）。
  * resume（resumeTurn 远程化批 Task 1，desktop A2 批 Task 4 mirror）：中断
  * 轮 null 重入——thread/turnKey 复用探测出的 pending 轮（不重分配、不批
- * 清、输入 null 重入），收尾照常终态清理
+ * 清、输入 null 重入），收尾照常终态清理。
+ * HK 批 3：请求级 / 常驻上下文并入 system、Stop 续跑指令以合成 user 轮追加在
+ * 回喂副本末尾（TurnInput）——基线计数与 runChatStream 同源同值；正常完成的
+ * 回合在推 finish 之前回调 evaluateStop。
  */
 export async function streamAndPersist(
   sessionId: number,
@@ -253,6 +270,7 @@ export async function streamAndPersist(
   resume: { threadId: string; turnKey: string } | undefined,
   deps: ChatStreamDeps,
   turnKind: TurnKind = 'send',
+  turn: TurnInput = {},
 ): Promise<void> {
   const startedAt = Date.now();
   // 每轮 thread（desktop A2 批 Task 3 裁定 1 mirror）：turnKey 发送时分配
@@ -286,6 +304,13 @@ export async function streamAndPersist(
    *  路径无终态 chunk */
   let terminalChunk: ChatStreamChunk | null = null;
   const ctx = await deps.assembleContext(sessionId, userId);
+  // HK 批 3：请求级 / 常驻上下文并入 system（与会话常驻上下文拼接后的结果）；
+  // Stop 续跑指令以合成 user 轮追加在回喂副本末尾（不落库，裁定 R2）——
+  // 基线计数与 runChatStream 同源同值
+  const system = joinContextParts(ctx.systemWithSummary, turn.requestSystem);
+  const history = turn.trailingUserTurn
+    ? appendSyntheticUserTurn(ctx.history, turn.trailingUserTurn)
+    : ctx.history;
   // 工具定义单次装配双消费（B4 T5：基线计数与 runChatStream 同集同值
   // ——desktop 同款装配形态；ask 模式空集）
   const toolDefinitions =
@@ -301,9 +326,9 @@ export async function streamAndPersist(
     modelName: ctx.modelRow.modelId,
   };
   const { baseline: calibrationBaseline } = requestBaselineTokens({
-    system: ctx.systemWithSummary,
+    system,
     toolDefinitions,
-    history: ctx.history,
+    history,
     contextWindow: ctx.contextWindow,
     maxTokens: ctx.merged.maxTokens,
     skipForCache: ctx.providerRow.type === 'anthropic',
@@ -363,8 +388,8 @@ export async function streamAndPersist(
             },
           }
         : {}),
-      system: ctx.systemWithSummary,
-      history: ctx.history,
+      system: system,
+      history: history,
       contextWindow: ctx.contextWindow,
       params: ctx.merged,
       // Anthropic 前缀缓存断点（B4 批 Task 4 mirror 补装，B2 批 Task 6
@@ -503,6 +528,20 @@ export async function streamAndPersist(
     // 中断/收尾：作废本会话未决审批（resolve false），释放挂起的
     // execute；会话维度隔离——他会话并发流的挂起审批不受影响
     deps.voidApprovals(sessionId);
+    // HK：Stop 评估在 finish 之前（仅正常完成且未被中止的回合，裁定 R59）——
+    // spec §5.1「主理人回合正常完成」：错误轮 / 中止轮不评估；评估失败不影响
+    // 终态 chunk 与回合留痕。排在回合留痕 turnEnd 之前（裁定 R94）：Stop 的
+    // 留痕行入尾链先于 turn_end——turn_end 仍是该回合记录的末行
+    if (terminalChunk?.type === 'finish' && !abort.signal.aborted) {
+      try {
+        await deps.evaluateStop?.();
+      } catch (error) {
+        deps.logger.warn(
+          `chat Stop 评估失败 (session ${sessionId})`,
+          error instanceof Error ? error.stack : String(error),
+        );
+      }
+    }
     // TR：回合收尾留痕（await 同步 + turn_end）——异常逃逸 interrupted / 用户
     // 中止 aborted / 错误轮 error / 其余 completed；钩子永不拒绝。先于终态
     // chunk 后推（偏离简报的 finally 末尾位）：finish chunk 对控制端可见时

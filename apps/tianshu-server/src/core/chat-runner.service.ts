@@ -41,7 +41,12 @@ import { PrismaService } from 'src/commons/database/prisma.service';
 import { COMPANION_USER_ID } from 'src/commons/config/tianshu-config.entity';
 // 纯逻辑实现自 @tianshu/core 包消费（RC-T5 接入，mirror 为准——原
 // src/core/chat/ 本地副本已删）；块类型契约在 @tianshu/protocol
-import { serializeBlocks } from '@tianshu/core';
+import { joinContextParts, serializeBlocks } from '@tianshu/core';
+import {
+  STOP_HOOK_LIMIT_MESSAGE,
+  STOP_HOOK_MAX_CONTINUATIONS,
+  type HookPermissionMode,
+} from '@tianshu/core/dist/hooks';
 import type {
   ChatStreamChunk,
   MessageBlock,
@@ -76,7 +81,9 @@ import {
   assembleChatContext,
   type AssembledContext,
   type ChatContextAssemblyDeps,
+  type ToolHooksInput,
 } from './chat/chat-context-assembly';
+import { HookService } from './hooks/hook.service';
 import {
   autotitleChatSession,
   chatRunFollowupContext,
@@ -188,6 +195,27 @@ export interface ChatRunnerDeps {
   onContinuationChunk?: (sessionId: number, chunk: ChatStreamChunk) => void;
 }
 
+/** Stop 评估入参（编排器在 finish 之前回调，裁定 R59） */
+interface StopEvaluation {
+  /** 回合开始前最后一条 assistant 消息 id；无新输出不评估 */
+  before: number | null;
+  /** 续跑已达本轮上限（到限只提示不续跑，裁定 R4） */
+  limitReached: boolean;
+  stopHookActive: boolean;
+}
+
+/** 单轮请求（回合包装层 → runTurn） */
+interface TurnRequest {
+  kind: TurnKind;
+  /** Stop 续跑指令（合成 user 轮，不落库） */
+  trailingUserTurn?: string;
+  resume?: { threadId: string; turnKey: string };
+  /** 请求级上下文（UserPromptSubmit 的 additionalContext） */
+  requestSystem?: string;
+  /** 在场 = 本轮正常完成后评估 Stop */
+  stop?: StopEvaluation;
+}
+
 /** Nest 注入 token（缺席时构造缺省依赖，直连单测无需装配） */
 export const CHAT_RUNNER_DEPS = Symbol('CHAT_RUNNER_DEPS');
 
@@ -241,6 +269,9 @@ export class ChatRunnerService implements OnModuleInit {
     // TR：会话记录门面（ChatCoreModule 提供；测试直构可缺省——记录面零介入）
     @Optional()
     private readonly transcripts?: SessionTranscriptService,
+    // HK：hook 门面（ChatCoreModule 导出；测试直构可缺省——hook 面零介入）
+    @Optional()
+    private readonly hooks?: HookService,
   ) {
     this.deps = {
       modelFactory: deps.modelFactory ?? createChatModel,
@@ -299,6 +330,19 @@ export class ChatRunnerService implements OnModuleInit {
       if (session.archivedAt) {
         throw new Error('ARCHIVED_SESSION');
       }
+      // HK 批 3（裁定 R79）：UserPromptSubmit——用户消息落库与请求级模型写回之前
+      // 评估；拦截 = 本轮不发送、不落库，以 HOOK_PROMPT_BLOCKED 前缀码抛出（发送面
+      // describeSendError 拆出 reason 作 message，不另发 error chunk）。评估随
+      // 「停止」收割（signal 透传门面）
+      const promptVerdict = await this.hooks?.userPromptSubmit({
+        sessionId: options.sessionId,
+        prompt: options.content,
+        permissionMode: this.hookPermissionMode(options.sessionId),
+        signal: abort.signal,
+      });
+      if (promptVerdict?.blockReason) {
+        throw new Error(`HOOK_PROMPT_BLOCKED: ${promptVerdict.blockReason}`);
+      }
       // 请求级模型覆盖写回前校验存在性（mirror session.repo assertModelOwned
       // 语义）：无效 modelId 在用户消息落库前干净失败，脏值不进会话当前值
       // （错误口径与 assembleContext 既有 MODEL_OR_PROVIDER_MISSING 一致）
@@ -353,11 +397,19 @@ export class ChatRunnerService implements OnModuleInit {
         options.content,
         this.auxDeps(),
       );
-      await this.streamAndPersist(options.sessionId, userId, abort, options);
+      await this.streamAndPersist(
+        options.sessionId,
+        userId,
+        abort,
+        options,
+        undefined,
+        'send',
+        promptVerdict?.context,
+      );
     } catch (error) {
       // 早期失败（会话不存在/未选模型等）也要清理注册，避免映射表泄漏；
       // streamAndPersist 的 finally 已清理时此处为幂等空操作
-      this.aborts.delete(options.sessionId);
+      this.releaseAbort(options.sessionId, abort);
       throw error;
     }
   }
@@ -446,7 +498,7 @@ export class ChatRunnerService implements OnModuleInit {
         'regenerate',
       );
     } catch (error) {
-      this.aborts.delete(options.sessionId);
+      this.releaseAbort(options.sessionId, abort);
       throw error;
     }
   }
@@ -530,7 +582,7 @@ export class ChatRunnerService implements OnModuleInit {
         'editResend',
       );
     } catch (error) {
-      this.aborts.delete(options.sessionId);
+      this.releaseAbort(options.sessionId, abort);
       throw error;
     }
   }
@@ -573,6 +625,12 @@ export class ChatRunnerService implements OnModuleInit {
       });
       // TR：清压缩态留痕（fire-and-forget，投影器自吞错）
       void this.transcripts?.recordCompact(options.sessionId, 'clear');
+      // HK：PreCompact（压缩摘要轮之前；评估随「停止」收割）
+      await this.hooks?.preCompact({
+        sessionId: options.sessionId,
+        trigger: 'manual',
+        signal: abort.signal,
+      });
       // 摘要指令走一次普通发送轮（指令落 user 行 + 流式可见，与
       // 桌面 sendRound(COMPACT_DIRECTIVE) 同语义——无头端无自动压缩，
       // 不存在指令豁免问题）
@@ -618,8 +676,10 @@ export class ChatRunnerService implements OnModuleInit {
       });
       // TR：压缩回填留痕（fire-and-forget，投影器自吞错）
       void this.transcripts?.recordCompact(options.sessionId, 'manual');
+      // HK：压缩完成——下一回合补发 SessionStart(source=compact)
+      this.hooks?.noteCompact(options.sessionId);
     } finally {
-      this.aborts.delete(options.sessionId);
+      this.releaseAbort(options.sessionId, abort);
     }
   }
 
@@ -777,7 +837,7 @@ export class ChatRunnerService implements OnModuleInit {
     } catch (error) {
       // 早期失败清理注册（run 同口径）；streamAndPersist 的 finally 已清
       // 理时此处为幂等空操作
-      this.aborts.delete(sessionId);
+      this.releaseAbort(sessionId, abort);
       throw error;
     }
   }
@@ -892,31 +952,201 @@ export class ChatRunnerService implements OnModuleInit {
     }
   }
 
-  private streamAndPersist(
+  /**
+   * 回合编排包装（HK 批 3：桌面 chat.service 回合包装层的无头同构，裁定 R11 /
+   * R12 / R59）：每轮交 runTurn；Stop 评估由编排器在推 finish 之前回调——评估
+   * 期间「停止」可中断评估。续跑 = 全新一轮（turnKind=stopHook），指令以合成
+   * user 轮交付；恢复参数不沿用（R2）、请求级上下文沿用（R57）。压缩轮 / 中止轮 /
+   * 错误终态轮不评估。hook 门面未装配（测试直构）时等价于改动前的单轮委托。
+   */
+  private async streamAndPersist(
     sessionId: number,
     userId: number,
     abort: AbortController,
     options: ChatRunnerRunOptions,
     resume?: { threadId: string; turnKey: string },
     turnKind: TurnKind = 'send',
+    requestSystem?: string,
   ): Promise<void> {
+    let kind = turnKind;
+    let resumeArg = resume;
+    let trailing: string | undefined;
+    for (let continuations = 0; ; continuations += 1) {
+      // 续跑轮起跑前已被「停止」：不空跑一轮（首轮不适用——首轮之前没有任何
+      // 终态 chunk 可收场，必须照常进 runTurn）
+      if (continuations > 0 && abort.signal.aborted) {
+        this.releaseAbort(sessionId, abort);
+        return;
+      }
+      const stop =
+        this.hooks && kind !== 'compact'
+          ? {
+              before: await this.hooks.lastAssistantId(sessionId),
+              limitReached: continuations >= STOP_HOOK_MAX_CONTINUATIONS,
+              stopHookActive: kind === 'stopHook',
+            }
+          : undefined;
+      const continuation = await this.runTurn(
+        sessionId,
+        userId,
+        abort,
+        options,
+        {
+          kind,
+          trailingUserTurn: trailing,
+          resume: resumeArg,
+          requestSystem,
+          stop,
+        },
+      );
+      if (continuation === undefined || abort.signal.aborted) {
+        // 续跑意图已登记（注册留给续跑轮）而评估后的收尾窗口内被「停止」：
+        // 释放本流注册（身份守卫，不动并发流）
+        this.releaseAbort(sessionId, abort);
+        return;
+      }
+      // 续跑 = 全新一轮（R2）：恢复参数不沿用；请求级上下文沿用（R57）
+      kind = 'stopHook';
+      resumeArg = undefined;
+      trailing = continuation;
+    }
+  }
+
+  /** Stop 评估（编排器在 finish 之前回调，裁定 R59）：窗口内重注册中止控制器——
+   *  「停止」可中断评估；槽位已被并发流接管（里面是别的流的控制器——裁定 R69：
+   *  槽位空不算被接管）则放弃评估；不续跑或已中止即释放（只释放本流注册的） */
+  private async evaluateStop(
+    sessionId: number,
+    abort: AbortController,
+    input: StopEvaluation,
+    onContinue: (continuation: string) => void,
+  ): Promise<void> {
+    const hooks = this.hooks;
+    if (!hooks) {
+      return;
+    }
+    const holder = this.aborts.get(sessionId);
+    if (holder !== undefined && holder !== abort) {
+      this.logger.warn(
+        `chat Stop 评估跳过：会话 ${sessionId} 的中止注册已被并发流接管`,
+      );
+      return;
+    }
+    this.aborts.set(sessionId, abort);
+    let continuing = false;
+    try {
+      const stop = await hooks.stop({
+        sessionId,
+        before: input.before,
+        stopHookActive: input.stopHookActive,
+        permissionMode: this.hookPermissionMode(sessionId),
+        signal: abort.signal,
+      });
+      // 评估期间被「停止」：不续跑
+      if (!stop || abort.signal.aborted) {
+        return;
+      }
+      if (input.limitReached) {
+        hooks.systemMessage(STOP_HOOK_LIMIT_MESSAGE, sessionId);
+        return;
+      }
+      onContinue(stop.continuation);
+      continuing = true;
+    } finally {
+      if (!continuing || abort.signal.aborted) {
+        this.releaseAbort(sessionId, abort);
+      }
+    }
+  }
+
+  /** 只释放本流注册的中止控制器（不动并发流重新注册的那个；裁定 R85） */
+  private releaseAbort(sessionId: number, abort: AbortController): void {
+    if (this.aborts.get(sessionId) === abort) {
+      this.aborts.delete(sessionId);
+    }
+  }
+
+  /** hook 载荷的权限档位：会话 full 授权为 full，其余 default */
+  private hookPermissionMode(sessionId: number): HookPermissionMode {
+    return this.permissions.get(sessionId) === 'full' ? 'full' : 'default';
+  }
+
+  /** hook 要求终止回合（continue:false）：中止本流并提示用户（桌面 abortTurnByHook
+   *  同构） */
+  private abortTurnByHook(sessionId: number, reason: string): void {
+    this.aborts.get(sessionId)?.abort();
+    this.hooks?.systemMessage(reason, sessionId);
+  }
+
+  /**
+   * 单轮编排（HK 批 3：桌面 runTurn 无头同构）：SessionStart / 常驻上下文 →
+   * 编排器 streamAndPersist → 返回 Stop 续跑指令（评估由编排器在 finish 之前
+   * 回调；不评估 / 不续跑为 undefined）
+   */
+  private async runTurn(
+    sessionId: number,
+    userId: number,
+    abort: AbortController,
+    options: ChatRunnerRunOptions,
+    request: TurnRequest,
+  ): Promise<string | undefined> {
+    // HK：会话常驻上下文（SessionStart 的 additionalContext）并入请求级上下文；
+    // 压缩轮不带；Stop 续跑轮沿用既有常驻（不再触发 SessionStart）；信号已中止
+    // （如 UserPromptSubmit 评估中被停止）不评估——视同未触发
+    const resident =
+      !this.hooks || request.kind === 'compact' || abort.signal.aborted
+        ? undefined
+        : request.kind === 'stopHook'
+          ? this.hooks.residentContext(sessionId)
+          : await this.hooks.onTurnStart({
+              sessionId,
+              turnKind: request.kind,
+              permissionMode: this.hookPermissionMode(sessionId),
+              signal: abort.signal,
+            });
+    const effectiveSystem = joinContextParts(request.requestSystem, resident);
+    let continuation: string | undefined;
+    const stop = request.stop;
     return streamAndPersist(
       sessionId,
       userId,
       abort,
       options,
-      resume,
-      this.streamDeps(),
-      turnKind,
-    ).catch(async (error: unknown) => {
-      // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
-      // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
-      await this.transcripts?.turnInterrupted(
-        sessionId,
-        error instanceof Error ? error.message : String(error),
-      );
-      throw error;
-    });
+      request.resume,
+      {
+        ...this.streamDeps(),
+        onStreamEnd: (id) => {
+          // 将评估 Stop 的轮次：中止注册留到评估之后再释放——编排器从收尾到
+          // evaluateStop 之间有一次真实 I/O（deleteChatThread），空窗里落下的
+          // 「停止」会落空。不评估 Stop 的轮次与信号已中止的轮次照常在此释放
+          if (!stop || abort.signal.aborted) {
+            this.releaseAbort(id, abort);
+          }
+        },
+        // HK（R59）：正常完成的回合在推 finish 之前回调 Stop 评估
+        evaluateStop: stop
+          ? () =>
+              this.evaluateStop(sessionId, abort, stop, (text) => {
+                continuation = text;
+              })
+          : undefined,
+      },
+      request.kind,
+      {
+        requestSystem: effectiveSystem,
+        trailingUserTurn: request.trailingUserTurn,
+      },
+    )
+      .then(() => continuation)
+      .catch(async (error: unknown) => {
+        // TR：编排器收尾面之外的异常逃逸（预检段抛错）——未收尾回合补记
+        // interrupted 后原样上抛（门面自吞错，不改既有错误传播）
+        await this.transcripts?.turnInterrupted(
+          sessionId,
+          error instanceof Error ? error.message : String(error),
+        );
+        throw error;
+      });
   }
 
   /** 四刀（OM-S4e）依赖面：组装/工具集/落库回调 + aborts/approvals 运行态窄面 */
@@ -927,7 +1157,7 @@ export class ChatRunnerService implements OnModuleInit {
       modelFactory: this.deps.modelFactory,
       config: () => this.config(),
       assembleContext: (sessionId, userId) =>
-        this.assembleContext(sessionId, userId),
+        this.assembleContext(sessionId, userId, true),
       collectToolDefinitions: (ctx) => this.collectToolDefinitions(ctx),
       appendMessage: (params) => this.appendMessage(params),
       resolveChatCheckpointer: () => this.resolveChatCheckpointer(),
@@ -947,12 +1177,16 @@ export class ChatRunnerService implements OnModuleInit {
   private assembleContext(
     sessionId: number,
     userId: number,
+    streaming = false,
   ): Promise<AssembledContext> {
-    return assembleChatContext(sessionId, userId, this.assemblyDeps());
+    return assembleChatContext(sessionId, userId, this.assemblyDeps(streaming));
   }
 
-  /** 首刀（OM-S4b）依赖面：回调倒置——迁出模块经此窄面访问服务运行态 */
-  private assemblyDeps(): ChatContextAssemblyDeps {
+  /** 首刀（OM-S4b）依赖面：回调倒置——迁出模块经此窄面访问服务运行态。
+   *  streaming = 聊天流（true 时才提供工具 hook 端口装配）；用量拆解 / 标题 /
+   *  润色等旁路面与无人值守链路不走 hook（端口缺席，判定链零变化） */
+  private assemblyDeps(streaming: boolean): ChatContextAssemblyDeps {
+    const hooks = this.hooks;
     return {
       prisma: this.prisma,
       config: () => this.config(),
@@ -964,6 +1198,19 @@ export class ChatRunnerService implements OnModuleInit {
         lastUserMessageIdOf(sessionId, { prisma: this.prisma }),
       runFollowupContext: (sessionId, userId) =>
         chatRunFollowupContext(sessionId, userId, this.auxDeps()),
+      // HK 批 3：工具 hook 端口——仅聊天流且门面已装配时提供
+      ...(streaming && hooks
+        ? {
+            toolHooksFor: (input: ToolHooksInput) =>
+              hooks.toolHooksFor({
+                sessionId: input.sessionId,
+                cwd: input.cwd,
+                permissionMode: input.permissionMode,
+                abortTurn: (reason: string) =>
+                  this.abortTurnByHook(input.sessionId, reason),
+              }),
+          }
+        : {}),
     };
   }
 

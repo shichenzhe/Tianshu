@@ -20,6 +20,7 @@ import {
 import { buildSystemPrompt, type SkillSummary } from '../skill-prompt';
 import { loadSkills, type SkillInfo } from '../tools/skill-loader';
 import type { AgentStreamOptions } from '../tools/tool-gate';
+import type { ToolHooksPort } from '../tools/tool-hooks';
 import { normalizeWorkspacePath } from '../tools/workspace-path';
 import { loadPersonalization } from '../personalization';
 import type { PermissionStore } from '../tools/permission-mode';
@@ -33,6 +34,14 @@ export interface ChatAssemblyConfig {
   approvalTimeoutMs?: number;
 }
 
+/** 工具 hook 端口装配入参（HK 批 3）：ChatRunnerService 提供装配函数 */
+export interface ToolHooksInput {
+  sessionId: number;
+  /** 会话工作空间绑定目录（规范化后）；未绑定为 null（门面回落数据根） */
+  cwd: string | null;
+  permissionMode: 'default' | 'full';
+}
+
 /** 首刀依赖注入面：数据访问 + 配置派生 + 运行态窄面（回调倒置） */
 export interface ChatContextAssemblyDeps {
   prisma: PrismaService;
@@ -43,6 +52,9 @@ export interface ChatContextAssemblyDeps {
   approvals: Pick<ApprovalCoordinator, 'request'>;
   lastUserMessageId(sessionId: number): Promise<number | null>;
   runFollowupContext(sessionId: number, userId: number): Promise<string | null>;
+  /** HK 批 3：工具 hook 端口装配（仅聊天流由 ChatRunnerService 提供；无人值守
+   *  链路不给——agent.hooks 缺席，判定链零变化） */
+  toolHooksFor?: (input: ToolHooksInput) => ToolHooksPort;
 }
 
 /** P3 计划模式指令段（设计 spec §4 逐字；原 run-chat-stream.ts 副本迁入） */
@@ -359,6 +371,19 @@ export async function assembleChatContext(
       autoDenyApprovals: !(
         config.accessMode === 'auto-approve' || config.accessMode === 'manual'
       ),
+      // HK 批 3：生命周期 hook 端口——仅聊天面装配（无人值守链路不给 toolHooksFor）
+      ...(deps.toolHooksFor
+        ? {
+            hooks: deps.toolHooksFor({
+              sessionId,
+              cwd: workspaceDir ?? null,
+              permissionMode:
+                deps.permissions.get(sessionId) === 'full'
+                  ? ('full' as const)
+                  : ('default' as const),
+            }),
+          }
+        : {}),
       deleteProtection: config.deleteProtection,
       trashRoot: deps.trashRoot(),
     },

@@ -84,6 +84,7 @@ import {
 import {
   appendRequestContext,
   appendSyntheticUserTurn,
+  joinContextParts,
 } from "./request-context";
 import {
   hooks,
@@ -338,14 +339,6 @@ type SkillDisabledLookup = {
     Array<{ name: string; source: string; enabled: boolean }>
   >;
 };
-
-/** 请求级上下文拼接（HK 修复轮 H.1 去重）：过滤缺席段后以空行连接，全空 =
- *  undefined（三处同形：sendRound 拼接 / runTurn 并入常驻 / probeSendCost 估算） */
-function joinContextParts(
-  ...parts: Array<string | undefined>
-): string | undefined {
-  return parts.filter(Boolean).join("\n\n") || undefined;
-}
 
 /** Stop 评估入参（编排器在 finish 之前回调，裁定 R59） */
 interface StopEvaluation {

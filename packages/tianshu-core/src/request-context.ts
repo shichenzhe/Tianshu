@@ -54,3 +54,12 @@ export function appendSyntheticUserTurn(
     { role: "user", blocks: serializeBlocks([{ type: "text", text }]) },
   ];
 }
+
+/** 请求级上下文拼接（HK 修复轮 H.1 去重；HK 批 3 Task 5 自桌面 chat.service 私有
+ *  函数上收——桌面 sendRound / runTurn / probeSendCost 三处与服务端回合包装层
+ *  同用）：过滤缺席段后以空行连接，全空 = undefined。纯函数 */
+export function joinContextParts(
+  ...parts: Array<string | undefined>
+): string | undefined {
+  return parts.filter(Boolean).join("\n\n") || undefined;
+}

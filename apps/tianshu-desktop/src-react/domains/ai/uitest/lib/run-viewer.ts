@@ -18,6 +18,9 @@
  *   RunDetail.tsx 原样搬出（旧详情页改从这里引，与新运行结果页共用这一份；
  *   components/StepTimeline.tsx 另有一份同名的 STEP_STATUS_CLASS，不在本次
  *   收编范围）。
+ * - 结果行上的 stepKind 是不是块类型由 isBlockStepKind 单份判定——本文件的
+ *   归组回退分支与运行结果页步骤清单（块类型的子行把 detail 当结论显示）
+ *   共用（DR 批2 Task 6）。
  * 零 React 依赖；一律不改入参（需要变序的返回新数组）。
  */
 import type { UitestStep } from "@tianshu/core/uitest/schema";
@@ -49,6 +52,13 @@ export type StepFilter = "all" | "problems" | "skipped";
 /** 块类型的 stepKind（loop / branch 两个受控复合 kind 在结果行上的落表值） */
 const BLOCK_KINDS: ReadonlySet<string> = new Set(["loop", "branch"]);
 
+/** 结果行上的 stepKind 是不是块类型（loop / branch）——判据单份：本文件的
+ *  归组回退分支与运行结果页步骤清单（块类型的子行把 detail 当结论显示）
+ *  共用（DR 批2 Task 6） */
+export function isBlockStepKind(stepKind: string): boolean {
+  return BLOCK_KINDS.has(stepKind);
+}
+
 /** 状态的坏度（数值大的更坏）：异常 > 失败 > 跳过 > 通过 */
 const STATUS_RANK: Record<UitestStepStatus, number> = {
   error: 3,
@@ -67,9 +77,9 @@ function isBlockGroup(
   rows: readonly UitestStepRow[],
 ): boolean {
   if (step !== undefined) {
-    return step.kind === "loop" || step.kind === "branch";
+    return isBlockStepKind(step.kind);
   }
-  return BLOCK_KINDS.has(rows[rows.length - 1]?.stepKind ?? "");
+  return isBlockStepKind(rows[rows.length - 1]?.stepKind ?? "");
 }
 
 /** 汇总行：块通过时的最后一行（块类型且通过）；其余 null */
@@ -81,7 +91,7 @@ function summaryRowOf(
   return isBlock &&
     last !== undefined &&
     last.status === "passed" &&
-    BLOCK_KINDS.has(last.stepKind)
+    isBlockStepKind(last.stepKind)
     ? last
     : null;
 }
@@ -106,7 +116,7 @@ function worstStatus(rows: readonly UitestStepRow[]): UitestStepStatus {
  *  都是嵌套在里面且已通过的内层块留下的——外层块自己的汇总行只在整组通过
  *  时出现在末尾，那时父行直接取它、不走求和 */
 const isPassedBlockRow = (row: UitestStepRow): boolean =>
-  row.status === "passed" && BLOCK_KINDS.has(row.stepKind);
+  row.status === "passed" && isBlockStepKind(row.stepKind);
 
 /** 没有汇总行时父行的耗时：组内叶子行之和——内层块的汇总行跳过（它的耗时
  *  已覆盖它自己的子行），它的子行各计一次；每片叶子只计一次 */

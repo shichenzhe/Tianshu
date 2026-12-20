@@ -49,6 +49,7 @@ import {
 import {
   STEP_DOT_CLASS,
   STEP_STATUS_CLASS,
+  isBlockStepKind,
   type StepFilter,
   type StepGroup,
 } from "../../lib/run-viewer";
@@ -111,11 +112,6 @@ const BADGE_CLASS = "px-1.5 py-0 text-[10px] font-medium text-muted-foreground";
 
 const isProblem = (status: UitestStepStatus): boolean =>
   status === "failed" || status === "error";
-
-/** 块类型的结果行（loop / branch）：没有动作，detail 是那一轮的结论；与
- *  lib/run-viewer 的块类型（BLOCK_KINDS）同两个值 */
-const isBlockRow = (row: UitestStepRow): boolean =>
-  row.stepKind === "loop" || row.stepKind === "branch";
 
 /** 结果行上的 stepKind 的徽标文案（子行、快照解析不出的父行共用）：已知
  *  kind 走文案；结果行带了 schema 里没有的值才显示原值 */
@@ -373,7 +369,7 @@ function ChildAction({
 /** 块类型子行的结论：detail 当正文接在徽标后面（那一轮跑完的结论，不是只有
  *  徽标的空行）；失败或异常显红 */
 function ChildConclusion({ row }: { row: UitestStepRow }): JSX.Element | null {
-  if (!isBlockRow(row) || row.detail === null) return null;
+  if (!isBlockStepKind(row.stepKind) || row.detail === null) return null;
   return (
     <span
       data-testid="run-step-child-conclusion"
@@ -418,7 +414,7 @@ function ChildRowContent({ row, label }: ChildContentProps): JSX.Element {
 /** 子行的结果原文（另起一行）：块类型行的 detail 已当结论进了正文；其余行
  *  失败或异常显红、通过的是灰字；没有（detail 为 null）不出 */
 function ChildDetail({ row }: { row: UitestStepRow }): JSX.Element | null {
-  if (row.detail === null || isBlockRow(row)) return null;
+  if (row.detail === null || isBlockStepKind(row.stepKind)) return null;
   return (
     <span
       data-testid="run-step-child-detail"

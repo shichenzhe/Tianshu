@@ -7,28 +7,34 @@
 import type { JSX, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
+interface ToggleButtonProps {
+  testId: string;
+  pressed: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}
+
+/** 外观：点亮用主题主色；未点亮灰字，悬停跟随主题 */
+const toggleClass = (pressed: boolean): string =>
+  cn(
+    "cursor-pointer rounded-md border px-2 py-0.5 text-xs transition-colors",
+    pressed
+      ? "border-primary bg-primary text-primary-foreground"
+      : "border-border/50 text-muted-foreground hover:border-primary/30 hover:bg-primary-subtle hover:text-primary",
+  );
+
 export function ToggleButton({
   testId,
   pressed,
   onClick,
   children,
-}: {
-  testId: string;
-  pressed: boolean;
-  onClick: () => void;
-  children: ReactNode;
-}): JSX.Element {
+}: ToggleButtonProps): JSX.Element {
   return (
     <button
       type="button"
       data-testid={testId}
       aria-pressed={pressed}
-      className={cn(
-        "cursor-pointer rounded-md border px-2 py-0.5 text-xs transition-colors",
-        pressed
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-border/50 text-muted-foreground hover:border-primary/30 hover:bg-primary-subtle hover:text-primary",
-      )}
+      className={toggleClass(pressed)}
       onClick={onClick}
     >
       {children}

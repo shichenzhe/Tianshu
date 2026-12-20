@@ -6,6 +6,8 @@
  *   时是不是块退回看该组最后一行的 stepKind；
  * - 筛选 / 默认选中 / 计数 / 进度只看父行状态（子行不单独参与，R-11）；
  * - 焦点行 / 截图行 / 首个失败步（R-13）；
+ * - isBlockStepKind：结果行上的 stepKind 是不是块类型——归组的回退分支与运行
+ *   结果页步骤清单共用的单份判定（DR 批2 Task 6）；
  * - 视觉步判定与 diff 率解析、状态色点 / 文字色四件从 RunDetail.tsx 原样搬出
  *   的定义在这里直测钉值（渲染面的回归仍在 run-detail.test.tsx）。
  * 夹具字段对着 api/uitest.api.ts 的 UitestStepRow 与 core schema 补全。
@@ -22,6 +24,7 @@ import {
   firstFailedStep,
   focusRowOf,
   groupRunSteps,
+  isBlockStepKind,
   isVisualStepRow,
   parseDiffRatio,
   parseStepParam,
@@ -705,5 +708,28 @@ describe("焦点行 / 截图行 / 首个失败步（DR31、DR32）", () => {
       error: "text-destructive",
       skipped: "text-muted-foreground",
     });
+  });
+});
+
+describe("isBlockStepKind（DR 批2 Task 6：块类型判定单份）", () => {
+  it("loop / branch 为真；其余六种 kind 为假", () => {
+    expect(isBlockStepKind("loop")).toBe(true);
+    expect(isBlockStepKind("branch")).toBe(true);
+    for (const kind of [
+      "goto",
+      "act",
+      "extract",
+      "expect",
+      "wait",
+      "screenshot",
+    ]) {
+      expect(isBlockStepKind(kind)).toBe(false);
+    }
+  });
+
+  it("空串、未知的 kind、大小写不同的写法为假", () => {
+    expect(isBlockStepKind("")).toBe(false);
+    expect(isBlockStepKind("legacy")).toBe(false);
+    expect(isBlockStepKind("Loop")).toBe(false);
   });
 });
